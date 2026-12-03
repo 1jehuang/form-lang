@@ -15,5 +15,10 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `Tactics.lean` | `complete_of_ops` (per-operation ε = 0 check); `potential_bound` (generic lower-bound technique) |
 | `Ledger.lean` | Assumption ledger, ledgered `Claim`s, foreign `Contract`s whose exactness is an assumption |
 | `Example.lean` | Bulk copy: exact cost, lower bound over all programs, optimal at its layer and on the machine, zero assumptions |
+| `Footprint.lean` | Peak and retained memory; `peak_covers`, `peak_seq_le` (budgets compose), `no_leak` |
+| `Calibrate.lean` | Counts to time/energy via measured unit costs; linear, monotone, `time_compile` |
+| `Online.lean` | Competitive ratios; optimal ⇒ 1-competitive; ratios transfer down layers |
+| `Interference.lean` | Interference as an explicit stream; worst case over all streams; `isolated_cost` |
+| `Properties.lean` | Termination, determinism, no failure outcome in the core |
 
 Build: `lake build`. Audit: `lake env lean Audit.lean`.
