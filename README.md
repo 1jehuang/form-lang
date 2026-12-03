@@ -10,5 +10,10 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `Core.lean` | Core calculus with exact state-threaded cost `step : Op → St → St × Cost R`; `cost_seq`: costs compose exactly |
 | `Refine.lean` | Layers (`Impl`) with exact cost refinement; `compile_sim`: compiled programs cost exactly what the upper model says; `Impl.comp`: layers stack |
 | `Optimal.lean` | `Optimal`, cost-complete (ε = 0) interfaces; `optimal_transfer`, `Complete.comp`, `optimal_on_machine`; `exec_mono`, `bound_preserved`: improvements below never break bounds above |
+| `Stack.lean` | `Tower`: stacks of any depth; `Tower.optimal_on_machine`, `Tower.cost_on_machine` |
+| `Gap.lean` | `LowerBound`, `WithinGap`; `optimal_of_gap_zero`; lower bounds and gaps transfer down through layers |
+| `Tactics.lean` | `complete_of_ops` (per-operation ε = 0 check); `potential_bound` (generic lower-bound technique) |
+| `Ledger.lean` | Assumption ledger, ledgered `Claim`s, foreign `Contract`s whose exactness is an assumption |
+| `Example.lean` | Bulk copy: exact cost, lower bound over all programs, optimal at its layer and on the machine, zero assumptions |
 
 Build: `lake build`. Audit: `lake env lean Audit.lean`.

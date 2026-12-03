@@ -7,3 +7,12 @@ open FormLang
 #print axioms FormLang.Impl.optimal_on_machine
 #print axioms FormLang.exec_mono
 #print axioms FormLang.bound_preserved
+#print axioms FormLang.Tower.optimal_on_machine
+#print axioms FormLang.Impl.lowerBound_transfer
+#print axioms FormLang.Impl.gap_transfer
+#print axioms FormLang.optimal_of_gap_zero
+#print axioms FormLang.Impl.complete_of_ops
+#print axioms FormLang.potential_bound
+#print axioms FormLang.Contract.costClaim
+#print axioms FormLang.Example.copyBlocks_optimal_on_machine
+#eval (FormLang.cost FormLang.Example.Bulk (FormLang.Example.copyBlocks 5) 0).get .copy
