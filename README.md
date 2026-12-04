@@ -49,6 +49,7 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `TenancySet.lean` | n-set cache, PCID-tagged set TLB: `flush_ni`, `flush_cost_exact`, `pcid_not_enough`, `cache_/tlb_flush_necessary` (shared sets), `colored_ni`, `colored_price_zero` (page coloring: price 0) |
 | `TenancyLink.lean` | `Link.kp` (KParams over the cold-partition VM): `link_lrun`, `hw_refines_kernel`, `set_end_to_end` (Linux ld/st tier only) |
 | `TenancySetMin.lean` | `cache_reset_per_set` (every NI switch flushes or touches each shared set), `cache_price_lower`, eviction design `evict_set_ni` with exact cost `estep` |
+| `TenancySetTlb.lean` | PCID TLB: `dom_other`, `dom_run`, `tlb_reset_per_set` (every NI switch flushes the TLB or retags each shared TLB set), `tlb_price_lower` |
 | `TenancyLru.lean` | w-way LRU set: `flush_ni`, `lru_leaks` (associativity alone leaks), `lru_flush_necessary` (any w), `waypart_ni` (way partitioning: price 0) |
 | `TenancyCores.lean` | Cores with private L1 + shared LLC: `shared_llc_leaks` (cross-core, per-core flushes can't help), `core_sharing_leaks`, `pinned_colored_ni` (core scheduling + LLC coloring: price 0), `gang_ni` |
 | `TenancySpec.lean` | Speculation (Spectre-v1 gadget in a bounds-checked side-door call, colored caches): `spec_leaks` (no barrier), `fence_ni` (timing included), `fence_price` (exactly +1 instr per call) |

@@ -222,3 +222,8 @@ open FormLang
 #print axioms FormLang.Tenancy.Spec.mask_ni
 #print axioms FormLang.Tenancy.Spec.unmitigated_leaks
 #print axioms FormLang.Tenancy.Spec.mask_cheaper
+#print axioms FormLang.Tenancy.SetHw.dom_other
+#print axioms FormLang.Tenancy.SetHw.dom_run
+#print axioms FormLang.Tenancy.SetHw.tlb_avoid
+#print axioms FormLang.Tenancy.SetHw.tlb_reset_per_set
+#print axioms FormLang.Tenancy.SetHw.tlb_price_lower
