@@ -183,3 +183,14 @@ open FormLang
 #print axioms FormLang.Tenancy.Spec.spec_leaks
 #print axioms FormLang.Tenancy.Spec.fence_ni
 #print axioms FormLang.Tenancy.Spec.fence_price
+#print axioms FormLang.RustLink2.linuxRunM_eff
+#print axioms FormLang.RustLink2.restore_owner_only
+#print axioms FormLang.RustLink2.casMap_acl
+#print axioms FormLang.RustLink2.casMap_budget
+#print axioms FormLang.RustLink2.drain_ok
+#print axioms FormLang.RustLink2.unmapDeferred_defers_only_safe
+#print axioms FormLang.RustLink2.snapshot_ok
+#print axioms FormLang.RustLink2.mmapPopulate_alloc_fail
+#print axioms FormLang.RustLink2.linuxRunM_matches_mirror
+#print axioms FormLang.RustLink2.restore_matches_mirror
+#print axioms FormLang.RustLink2.unmapDeferred_matches_mirror

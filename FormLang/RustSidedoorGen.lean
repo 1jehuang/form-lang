@@ -93,15 +93,4 @@ def check (k : KernelSt) (cap : SideCap) (owner right : Nat) : Bool :=
 def mayDefer (unaware_threads : Nat) : Bool :=
   unaware_threads == 0
 
-/-- SHA-256 prefixes of the Rust functions mirrored by hand in RustLink.lean. -/
-def pins : List (String × String) := [
-  ("drain", "409cc184e49b5dff"),
-  ("snapshot", "ed079e1f8b7c2286"),
-  ("restore", "f152ee9fa51bc417"),
-  ("cas_map", "6867506dc6e39e06"),
-  ("unmap_deferred", "d6bef9256f9301b2"),
-  ("on_enter_user", "15d3828a064874d6"),
-  ("on_tenant_switch", "fbfc246160c057b6"),
-  ("add_thread", "08d0fc8f07858f05")]
-
 end FormLang.RustGen
