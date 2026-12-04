@@ -65,6 +65,7 @@ import FormLang.TenancyJointMachine
 import FormLang.TenancyShared
 import FormLang.X86
 import FormLang.TenancyX86
+import FormLang.TenancyJointShared
 import FormLang.Sys.Exec
 import FormLang.Sys.Core
 import FormLang.Sys.Layout

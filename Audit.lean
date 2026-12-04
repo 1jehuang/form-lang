@@ -425,3 +425,7 @@ open FormLang
 #print axioms FormLang.Sys.Examples.bulkCopy_isa
 #print axioms FormLang.Sys.Examples.snapshot_spec
 #eval FormLang.Sys.showCost (FormLang.Sys.costOf (FormLang.Sys.Examples.copyN 8 (FormLang.Sys.arg 0) (FormLang.Sys.arg 1)))
+#print axioms FormLang.Tenancy.JointShared.dsh_coh_zero
+#print axioms FormLang.Tenancy.JointShared.dsh_ni
+#print axioms FormLang.Tenancy.JointShared.dsh_provides
+#print axioms FormLang.Tenancy.JointShared.jms_theorem

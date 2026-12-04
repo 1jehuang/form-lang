@@ -49,6 +49,14 @@ flush-and-reload eviction `epre`, fencing with `fs ≥ 1`, IBPB, SSBD, same core
 `joint_provides` states the price as the sum `0 + (0 + ...)` of per-channel prices,
 via the generic `Joint.dprod_provides` (product price = π₁ + π₂).
 
+**Seven components (`TenancyJointShared.jms_theorem`).** The coupled shared-state
+machine below is the seventh component of the synchronous product: `JMS = dprod JM DSh`
+is NI with timing included and cost-complete (price 0) relative to `JE` with a dedicated
+coupled machine per tenant. Limits: CAS is excluded from `DSh` because the Design-level
+`NI` cannot declassify the shared CAS sequence (`shared_ni` does). The coupled state is
+not shared with the other six components' states. Its `coh` cost is dropped, which is
+exact since it is 0 without CAS (`dsh_coh_zero`).
+
 **Shared-state coupling (`TenancyShared`).** Here all structures live in one state and
 feed each other inside a step: a TLB miss walks the page table, loading the PTE line
 through the same cache (filling and possibly evicting it), then the data line goes
@@ -121,6 +129,7 @@ with every `πᵢ = 0`.
 | Interleaved composition | `Machine.machine_theorem`, `Compose.sum_ni` | `TenancyMachine.lean`, `TenancyCompose.lean` |
 | Price additivity of the product | `Joint.dprod_ni`, `Joint.dprod_provides` | `TenancyJoint.lean` |
 | Synchronous whole machine: NI + CostComplete | `JointMachine.joint_theorem`, `joint_ni`, `joint_provides` | `TenancyJointMachine.lean` |
+| Plus the coupled shared-state machine | `JointShared.jms_theorem`, `dsh_ni`, `dsh_provides` | `TenancyJointShared.lean` |
 | Shared-state coupling: counterexamples | `Shared.cas_leaks`, `Shared.pt_leaks` | `TenancyShared.lean` |
 | Shared-state coupling: NI with declassified CAS, exact cost | `Shared.shared_ni`, `strict_ni`, `shared_exact`, `shared_cost_complete` | `TenancyShared.lean` |
 
