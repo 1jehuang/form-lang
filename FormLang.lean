@@ -12,3 +12,8 @@ import FormLang.Calibrate
 import FormLang.Online
 import FormLang.Properties
 import FormLang.Interference
+import FormLang.Pareto
+import FormLang.Tail
+import FormLang.Failure
+import FormLang.Security
+import FormLang.OnlineOpt
