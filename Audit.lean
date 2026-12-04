@@ -265,3 +265,4 @@ open FormLang
 #print axioms FormLang.Tenancy.SpecV2.Ssb.ssbd_cost
 #print axioms FormLang.Tenancy.SpecV2.Ssb.perbuf_cost
 #print axioms FormLang.Tenancy.Capstone.capstone
+#print axioms FormLang.Tenancy.Pareto.pareto
