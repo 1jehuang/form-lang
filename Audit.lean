@@ -531,3 +531,10 @@ open FormLang
 #print axioms FormLang.X86.Plru.plru_hit_again
 #print axioms FormLang.X86.Plru.plru_pcid_switch_leaks
 #print axioms FormLang.X86.Plru.plru_smt_leaks
+#print axioms FormLang.X86.RestoreHw.restore_price
+#print axioms FormLang.X86.RestoreHw.hstepF_ne
+#print axioms FormLang.X86.RestoreHw.stepF_own
+#print axioms FormLang.X86.RestoreHw.stepF_other
+#print axioms FormLang.X86.RestoreHw.hobsF_ni
+#print axioms FormLang.X86.RestoreHw.x86F_ni
+#print axioms FormLang.X86.RestoreHw.x86F_ni_start

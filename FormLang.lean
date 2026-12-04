@@ -74,6 +74,7 @@ import FormLang.X86Restore
 import FormLang.X86Stlb
 import FormLang.X86CoreSched
 import FormLang.X86Plru
+import FormLang.X86RestoreHw
 import FormLang.Sys.Exec
 import FormLang.Sys.Core
 import FormLang.Sys.Layout
