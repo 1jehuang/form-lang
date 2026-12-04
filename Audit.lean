@@ -176,3 +176,7 @@ open FormLang
 #print axioms FormLang.Tenancy.Lru.obs_others
 #print axioms FormLang.Tenancy.Lru.lru_flush_necessary
 #print axioms FormLang.Tenancy.Lru.waypart_ni
+#print axioms FormLang.Tenancy.Cores.shared_llc_leaks
+#print axioms FormLang.Tenancy.Cores.core_sharing_leaks
+#print axioms FormLang.Tenancy.Cores.pinned_colored_ni
+#print axioms FormLang.Tenancy.Cores.gang_ni
