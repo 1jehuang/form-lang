@@ -120,3 +120,9 @@ open FormLang
 #print axioms FormLang.Tenancy.Isa.caller_cost_e2e
 #print axioms FormLang.Tenancy.Isa.deferred_invisible
 #print axioms FormLang.Tenancy.Isa.end_to_end
+#print axioms FormLang.Tenancy.Hw.kernel_implements
+#print axioms FormLang.Tenancy.Hw.hw_kernel_ni
+#print axioms FormLang.Tenancy.Hw.miss_necessary
+#print axioms FormLang.Tenancy.Hw.tlb_flush_necessary
+#print axioms FormLang.Tenancy.Hw.cache_flush_necessary
+#print axioms FormLang.Tenancy.Hw.kernel_price_minimal
