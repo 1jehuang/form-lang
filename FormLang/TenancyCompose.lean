@@ -168,4 +168,79 @@ theorem prod_ni (C D : Chan Tn) (WC : List C.Op → Prop) (IC : C.St → Prop)
   rw [prod_obs C D u t s1 s2 hw.1, prod_obs C D u _ s1 s2 (agree_purge C D u t hw.1), p1, p2,
     hC u _ s1 hw.2.1 hi.1, hD u _ s2 hw.2.2 hi.2]
 
+/-! ## Projections: the composed NI implies each component's NI -/
+
+@[simp] theorem lefts_map_inl {A B : Type} (t : List A) : lefts (t.map (Sum.inl : A → A ⊕ B)) = t := by
+  induction t <;> simp_all [lefts]
+@[simp] theorem rights_map_inl {A B : Type} (t : List A) : rights (t.map (Sum.inl : A → A ⊕ B)) = [] := by
+  induction t <;> simp_all [rights]
+@[simp] theorem lefts_map_inr {A B : Type} (t : List B) : lefts (t.map (Sum.inr : B → A ⊕ B)) = [] := by
+  induction t <;> simp_all [lefts]
+@[simp] theorem rights_map_inr {A B : Type} (t : List B) : rights (t.map (Sum.inr : B → A ⊕ B)) = t := by
+  induction t <;> simp_all [rights]
+
+theorem sum_obs_inl (C D : Chan Tn) (u : Tn) : ∀ (t : List C.Op) (s : C.St) (s' : D.St),
+    (sum C D).obs u (t.map Sum.inl) (s, s') = (C.obs u t s).map Sum.inl
+  | [], _, _ => rfl
+  | a :: t, s, s' => by
+    have ih := sum_obs_inl C D u t (C.step a s).1 s'
+    have e : (sum C D).obs u (Sum.inl a :: t.map Sum.inl) (s, s') = (if C.owner a = u then
+        [((sum C D).step (.inl a) (s, s')).2] else []) ++ (sum C D).obs u (t.map Sum.inl) ((C.step a s).1, s') := rfl
+    show (sum C D).obs u (Sum.inl a :: t.map Sum.inl) (s, s') = _
+    rw [e, ih]; by_cases h : C.owner a = u <;> simp [Chan.obs, h] <;> rfl
+
+theorem sum_obs_inr (C D : Chan Tn) (u : Tn) : ∀ (t : List D.Op) (s : C.St) (s' : D.St),
+    (sum C D).obs u (t.map Sum.inr) (s, s') = (D.obs u t s').map Sum.inr
+  | [], _, _ => rfl
+  | b :: t, s, s' => by
+    have ih := sum_obs_inr C D u t s (D.step b s').1
+    have e : (sum C D).obs u (Sum.inr b :: t.map Sum.inr) (s, s') = (if D.owner b = u then
+        [((sum C D).step (.inr b) (s, s')).2] else []) ++ (sum C D).obs u (t.map Sum.inr) (s, (D.step b s').1) := rfl
+    show (sum C D).obs u (Sum.inr b :: t.map Sum.inr) (s, s') = _
+    rw [e, ih]; by_cases h : D.owner b = u <;> simp [Chan.obs, h] <;> rfl
+
+theorem sum_purge_inl (C D : Chan Tn) (u : Tn) (t : List C.Op) :
+    (sum C D).purge u (t.map Sum.inl) = (C.purge u t).map Sum.inl := by
+  induction t with
+  | nil => rfl
+  | cons a t ih =>
+    show (sum C D).purge u (Sum.inl a :: t.map Sum.inl) = _
+    have e : (sum C D).purge u (Sum.inl a :: t.map Sum.inl) =
+        (if C.owner a = u then ([Sum.inl a] : List (sum C D).Op) else []) ++ (sum C D).purge u (t.map Sum.inl) := by
+      by_cases h : C.owner a = u
+      · rw [if_pos h]; exact List.filter_cons_of_pos (decide_eq_true (show (sum C D).owner (Sum.inl a) = u from h))
+      · rw [if_neg h]; exact List.filter_cons_of_neg (by simp only [decide_eq_true_eq]; exact (show ¬ (sum C D).owner (Sum.inl a) = u from h))
+    rw [e, ih]; by_cases h : C.owner a = u <;> simp [Chan.purge, List.filter_cons, h] <;> rfl
+
+theorem sum_purge_inr (C D : Chan Tn) (u : Tn) (t : List D.Op) :
+    (sum C D).purge u (t.map Sum.inr) = (D.purge u t).map Sum.inr := by
+  induction t with
+  | nil => rfl
+  | cons b t ih =>
+    show (sum C D).purge u (Sum.inr b :: t.map Sum.inr) = _
+    have e : (sum C D).purge u (Sum.inr b :: t.map Sum.inr) =
+        (if D.owner b = u then ([Sum.inr b] : List (sum C D).Op) else []) ++ (sum C D).purge u (t.map Sum.inr) := by
+      by_cases h : D.owner b = u
+      · rw [if_pos h]; exact List.filter_cons_of_pos (decide_eq_true (show (sum C D).owner (Sum.inr b) = u from h))
+      · rw [if_neg h]; exact List.filter_cons_of_neg (by simp only [decide_eq_true_eq]; exact (show ¬ (sum C D).owner (Sum.inr b) = u from h))
+    rw [e, ih]; by_cases h : D.owner b = u <;> simp [Chan.purge, List.filter_cons, h] <;> rfl
+
+theorem sum_ni_left (C D : Chan Tn) (W : List (sum C D).Op → Prop) (I : (sum C D).St → Prop)
+    (h : (sum C D).NIw W I) (s' : D.St) :
+    C.NIw (fun t => W (t.map Sum.inl)) (fun s => I (s, s')) := by
+  intro u t s hw hi
+  have e := h u _ (s, s') hw hi
+  rw [sum_purge_inl] at e
+  exact (List.map_inj_right (fun _ _ h => Sum.inl.inj h)).1
+    ((sum_obs_inl C D u _ _ _).symm.trans (e.trans (sum_obs_inl C D u _ _ _)))
+
+theorem sum_ni_right (C D : Chan Tn) (W : List (sum C D).Op → Prop) (I : (sum C D).St → Prop)
+    (h : (sum C D).NIw W I) (s : C.St) :
+    D.NIw (fun t => W (t.map Sum.inr)) (fun s' => I (s, s')) := by
+  intro u t s' hw hi
+  have e := h u _ (s, s') hw hi
+  rw [sum_purge_inr] at e
+  exact (List.map_inj_right (fun _ _ h => Sum.inr.inj h)).1
+    ((sum_obs_inr C D u _ _ _).symm.trans (e.trans (sum_obs_inr C D u _ _ _)))
+
 end FormLang.Tenancy.Compose

@@ -280,3 +280,6 @@ open FormLang
 #print axioms FormLang.Tenancy.Compose.prod_obs
 #print axioms FormLang.Tenancy.Compose.prod_purge
 #print axioms FormLang.Tenancy.Compose.prod_ni
+#print axioms FormLang.Isa.compile_complete
+#print axioms FormLang.Isa.compile_iff
+#print axioms FormLang.Isa.diverge_preserved

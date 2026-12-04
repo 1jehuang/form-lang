@@ -63,6 +63,7 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `TenancyCompose.lean` | Channel composition with disjoint state: `sum_ni` (interleaved: each op to one channel), `prod_ni` (synchronous: each op drives both, owners agree) |
 | `TenancyLink2.lean` | Whole kernel on shared set hardware: Linux tier, side-door programs (seq/branch on own state/loops), share, snap/fork/restore: `sim_prog`, `frame`, `hw_refines_kernel2`, `full_end_to_end` (NI + Provides at π) |
 | `TenancyLink2Color.lean` | Colored hardware, no switch code: `colored_refines_kernel`, `colored_end_to_end` (NI + CostComplete, price 0); restore excluded |
+| `Backward.lean` | Backward simulation: every completed machine run is a source run with the same state and cost (`compile_complete`); source and machine semantics coincide exactly (`compile_iff`); divergence is preserved |
 
 Not in scope of a Lean formalization (tooling or hardware work): the Rust-like surface syntax and compiler, a full x86/RISC-V ISA model (the small ISA here is the stand-in; its faithfulness is a ledger entry), independent certificate re-checkers, and hardware calibration in CI.
 

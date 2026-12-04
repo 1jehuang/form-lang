@@ -26,6 +26,7 @@ import FormLang.Surface
 import FormLang.Isa
 import FormLang.Compiler
 import FormLang.Design
+import FormLang.Backward
 import FormLang.Lemmas
 import FormLang.ISA
 import FormLang.Snapshot
