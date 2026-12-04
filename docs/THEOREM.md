@@ -134,6 +134,7 @@ with every `πᵢ = 0`.
 | Whole kernel implemented on shared x86 (no flush), timing included | `X86.Link.x86_refines_kernel`, `x86_end_to_end` | `TenancyLinkX86.lean` |
 | Seven components with CAS, shared CAS sequence declassified | `Declass.jmsc_theorem`, `dshc_nid`, `dprod_nid` | `TenancyDeclass.lean` |
 | One-state, one-instruction machine: declassified NI (timing included) and cost-complete | `Merged.merged_theorem`, `m7_run` | `TenancyMerged.lean` |
+| Restore implemented by real x86 instructions; isolation preserved; restore timing public | `Restore.rseq_spec`, `rseq_cost`, `rmixF_other`, `rmixF_own` | `X86Restore.lean` |
 | Shared-state coupling: counterexamples | `Shared.cas_leaks`, `Shared.pt_leaks` | `TenancyShared.lean` |
 | Shared-state coupling: NI with declassified CAS, exact cost | `Shared.shared_ni`, `strict_ni`, `shared_exact`, `shared_cost_complete` | `TenancyShared.lean` |
 
@@ -178,6 +179,7 @@ What the proofs take as given, or do not model at all:
   spec that requires no TLB entry (current PCID or global) for the page. `TenancyIsa` and the snapshot VM layer are ported
   (`TenancyX86.end_to_end`, `X86.Snapshot.caller_cost`); the RISC-V files remain for history.
 - **CAS declassification (`Declass.jmsc_theorem`).** The order, issuers and operands of CAS on shared lines are public (`NID` keeps them in the purged trace). Coherence misses are reported as cache misses in `Link.Res` (`scostC`). The components are still a synchronous product, not one state.
+- **Concrete restore (`Restore.rseq_spec`).** The address list `L` must enumerate exactly the tenant's addresses. The concrete sequence flushes the tenant's TLB/PSC slices and leaves its cache sets as they were, so `x86_refines_kernel` (exact costs equal to the spec) remains stated for the model `rmix`; for the concrete sequence we prove isolation (`rmixF_other`, `rmixF_own`, `rseq_cost`), not cost equality with the spec.
 - **Merged machine (`Merged.merged_theorem`).** One record and one instruction stream, but each component still updates only its own field: no cross-component interaction (e.g. the shared-memory field and the cache-set field do not alias).
 - **Kernel on x86 (`X86.Link.x86_refines_kernel`).** Needs the start state to satisfy `Ni.Inv` and well-formed traces (tenant programs use only their own context; branches read only the tenant's view). `restore` reloads the tenant's TLB/paging-structure-cache slice and colored cache sets from the snapshot (`rmix`): a model operation, since real x86 cannot load TLB entries. The world-switch price `swc` is a chosen constant.
 - **Bounded TLB and paging-structure caches (`Ni.evict`).** User steps evict, per PCID, every other entry in the accessed direct-mapped set (`NT = 64` TLB sets, `NP = 16` sets per cache level), so `x86_ni` and `x86_refines_kernel` hold with bounded capacity (`evict_bound`). Capacity is partitioned by PCID. `shared_evict_leaks` shows that eviction shared across PCIDs breaks isolation. Real replacement policies (LRU, associativity, shared STLB) are not modeled.

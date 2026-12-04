@@ -496,3 +496,12 @@ open FormLang
 #print axioms FormLang.Tenancy.Merged.fl_owner
 #print axioms FormLang.Tenancy.Merged.fl_unfl
 #print axioms FormLang.Tenancy.Merged.merged_theorem
+#print axioms FormLang.X86.Restore.runI_append
+#print axioms FormLang.X86.Restore.cp1_run
+#print axioms FormLang.X86.Restore.cpAll_run
+#print axioms FormLang.X86.Restore.rseq_spec
+#print axioms FormLang.X86.Restore.rseq_cost
+#print axioms FormLang.X86.Restore.rmixF_inv
+#print axioms FormLang.X86.Restore.rmixF_other
+#print axioms FormLang.X86.Restore.rmixF_own
+#print axioms FormLang.X86.Restore.rmixF_rmix
