@@ -161,3 +161,10 @@ open FormLang
 #print axioms FormLang.Tenancy.Link.link_lrun
 #print axioms FormLang.Tenancy.Link.hw_refines_kernel
 #print axioms FormLang.Tenancy.Link.set_end_to_end
+#print axioms FormLang.Tenancy.SetHw.cache_after
+#print axioms FormLang.Tenancy.SetHw.cmiss_outside
+#print axioms FormLang.Tenancy.SetHw.cache_reset_per_set
+#print axioms FormLang.Tenancy.SetHw.cache_price_lower
+#print axioms FormLang.Tenancy.SetHw.loads_run
+#print axioms FormLang.Tenancy.SetHw.estep
+#print axioms FormLang.Tenancy.SetHw.evict_set_ni
