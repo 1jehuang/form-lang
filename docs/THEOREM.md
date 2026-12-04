@@ -139,9 +139,15 @@ What the proofs take as given, or do not model at all:
   rule, a PCID-tagged TLB that page-table stores do not update, INVLPG (current PCID),
   INVPCID types 0-3, LFENCE, and WRMSR to IA32_PRED_CMD (IBPB clears the BTB) and
   IA32_SPEC_CTRL, global pages (`G`, kept across PCIDs and CR3 writes, INVPCID 2 vs 3) and
-  2 MiB / 1 GiB pages (`PS`; the TLB caches the 4 KiB piece, a legal splintering).
+  2 MiB / 1 GiB pages (`PS`; the TLB caches the 4 KiB piece, a legal splintering),
+  R/W and U/S permissions ANDed across levels and checked at CPL 3 (`ro_write_faults`,
+  `user_sup_faults`; the TLB caches effective W/U), and accessed/dirty bits: walks set
+  A in every entry read, a permitted walking store sets D in the leaf, and a store hit
+  whose cached D is clear re-walks (`store_sets_D`, `xlate_AD`). Software page-table
+  writes are still counted only by `ptWrite`; hardware A/D updates are separated
+  (`noptw_pt` allows only A/D-set entries to change).
   Assumed, not proved, to match the SDM: word-addressed memory, the kernel direct map
-  as an identity window above `KBASE`, CR4.PGE always on, no permission/U-S/NX bits, no accessed/dirty bits, no faults as exceptions
+  as an identity window above `KBASE`, CR4.PGE and CR0.WP always on, no NX/SMEP/SMAP/PKU, A/D set non-atomically within the walk, no faults as exceptions
   (a failed walk is a no-op), no paging-structure caches, a walk costs one load per entry read,
   and SPEC_CTRL bits are stored but their speculative effect lives in the
   `TenancySpecV2` channel models. `snapshot` is re-proved on x86 (`X86.Snapshot`) with a

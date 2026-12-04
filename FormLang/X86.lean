@@ -54,6 +54,8 @@ structure MSt where
   tlb : Nat → Nat → Option Nat
   btb : Nat → Option Nat
   specCtrl : Nat
+  /-- Current privilege level (3 = user). -/
+  cpl : Nat := 0
 
 def upd (f : Nat → Nat) (a v : Nat) : Nat → Nat := fun x => if x = a then v else f x
 
@@ -71,23 +73,56 @@ def gBit (e : Nat) : Bool := e / 256 % 2 = 1
 range, so no PCID operation reaches it). -/
 def GTAG : Nat := 4096
 
-/-- Walk from level `l` (3 = PML4, 2 = PDPT, 1 = PD, 0 = PT) at table `b`. Returns the
-4 KiB frame backing `va` and the global bit of the leaf, and the number of entries
-read. A `PS` bit at level 2 (1 GiB page) or level 1 (2 MiB page) ends the walk; the
-TLB then caches the 4 KiB piece of the large page that `va` falls in. -/
-def walkL (mem : Nat → Nat) (va : Nat) : Nat → Nat → Option (Nat × Bool) × Nat
-  | 0, b => let e := mem (b + idx va 0)
-      (if present e then some (nextBase e, gBit e) else none, 1)
-  | l + 1, b => let e := mem (b + idx va (l + 1))
-      if present e then
+def wBit (e : Nat) : Bool := e / 2 % 2 = 1
+def uBit (e : Nat) : Bool := e / 4 % 2 = 1
+def aBit (e : Nat) : Bool := e / 32 % 2 = 1
+def dBit (e : Nat) : Bool := e / 64 % 2 = 1
+/-- Hardware sets the accessed bit (bit 5). -/
+def setA (e : Nat) : Nat := if aBit e then e else e + 32
+/-- Hardware sets the dirty bit (bit 6). -/
+def setD (e : Nat) : Nat := if dBit e then e else e + 64
+/-- An entry carrying a hardware-set A or D bit. -/
+def AD (e : Nat) : Prop := e / 32 % 4 ≠ 0
+
+/-- A walk leaf: 4 KiB frame, effective W and U (ANDed over levels), G, and the
+address of the leaf entry. -/
+structure Leaf where
+  frame : Nat
+  w : Bool
+  u : Bool
+  g : Bool
+  addr : Nat
+
+/-- Walk from level `l` (3 = PML4, 2 = PDPT, 1 = PD, 0 = PT) at table `b`, with the
+permissions accumulated so far. Sets the accessed bit of every present entry it reads.
+Returns the leaf (or a fault), the number of entries read, and the new memory. A `PS`
+bit at level 2 (1 GiB) or 1 (2 MiB) ends the walk; the TLB then caches the 4 KiB piece
+of the large page that `va` falls in. -/
+def walkL (va : Nat) : Nat → Nat → Bool → Bool → (Nat → Nat) → Option Leaf × Nat × (Nat → Nat)
+  | l, b, w, u, mem =>
+    let a := b + idx va l
+    let e := mem a
+    if present e then
+      let m1 := upd mem a (setA e)
+      let w' := w && wBit e
+      let u' := u && uBit e
+      match l with
+      | 0 => (some ⟨nextBase e, w', u', gBit e, a⟩, 1, m1)
+      | l + 1 =>
         if (l + 1 = 1 ∨ l + 1 = 2) ∧ psBit e then
-          (some (e / 2 ^ (12 + 9 * (l + 1)) * 2 ^ (12 + 9 * (l + 1)) +
-            va % 2 ^ (12 + 9 * (l + 1)) / 4096 * 4096, gBit e), 1)
-        else let r := walkL mem va l (nextBase e); (r.1, r.2 + 1)
-      else (none, 1)
+          (some ⟨e / 2 ^ (12 + 9 * (l + 1)) * 2 ^ (12 + 9 * (l + 1)) +
+            va % 2 ^ (12 + 9 * (l + 1)) / 4096 * 4096, w', u', gBit e, a⟩, 1, m1)
+        else let r := walkL va l (nextBase e) w' u' m1; (r.1, r.2.1 + 1, r.2.2)
+    else (none, 1, mem)
 
 /-- The 4-level walk from the root. -/
-def walk (mem : Nat → Nat) (r va : Nat) : Option (Nat × Bool) × Nat := walkL mem va 3 r
+def walk (mem : Nat → Nat) (r va : Nat) : Option Leaf × Nat × (Nat → Nat) :=
+  walkL va 3 r true true mem
+
+/-- TLB entries cache `frame + 2·W + 4·U + 64·D`. -/
+def enc (f : Nat) (w u d : Bool) : Nat :=
+  f + (if w then 2 else 0) + (if u then 4 else 0) + (if d then 64 else 0)
+def fr (v : Nat) : Nat := v / 4096 * 4096
 
 /-- TLB lookup: the current PCID's entry, else a global entry. -/
 def look (t : Nat → Nat → Option Nat) (q v : Nat) : Option Nat :=
@@ -95,16 +130,42 @@ def look (t : Nat → Nat → Option Nat) (q v : Nat) : Option Nat :=
   | some f => some f
   | none => t GTAG v
 
-/-- Translate: kernel direct map, else TLB, else walk and fill (global leaves under
-`GTAG`). Returns the physical address (if mapped), the new TLB and the walk loads. -/
-def xlate (s : MSt) (va : Nat) : Option Nat × (Nat → Nat → Option Nat) × Nat :=
-  if KBASE ≤ va then (some (va - KBASE), s.tlb, 0) else
+/-- Access allowed by cached or walked permissions: writes need W (CR0.WP on), user
+accesses need U. -/
+def allowed (wr user w u : Bool) : Bool := (!wr || w) && (!user || u)
+
+/-- Translate for a read (`wr = false`) or write. Kernel direct map; else a TLB hit with
+sufficient permissions (a write to an entry whose cached D is clear re-walks to set D);
+else walk (setting A bits), check permissions, set D on writes, fill (global leaves under
+`GTAG`). Returns the physical address or a fault, the new TLB, the walk loads and the
+new memory. -/
+def xmiss (s : MSt) (va : Nat) (wr : Bool) :
+    Option Nat × (Nat → Nat → Option Nat) × Nat × (Nat → Nat) :=
+  let r := walk s.mem (root s) va
+  match r.1 with
+  | none => (none, s.tlb, r.2.1, r.2.2)
+  | some L =>
+    if allowed wr (decide (s.cpl = 3)) L.w L.u then
+      (some (L.frame + va % 4096),
+        fun q v => if q = (if L.g then GTAG else pcid s) ∧ v = vpn va
+          then some (enc L.frame L.w L.u (wr || dBit (r.2.2 L.addr))) else s.tlb q v,
+        r.2.1, if wr then upd r.2.2 L.addr (setD (r.2.2 L.addr)) else r.2.2)
+    else (none, s.tlb, r.2.1, r.2.2)
+
+/-- Usable TLB hit: present, and for writes the cached D bit is set. -/
+def hitOk (s : MSt) (va : Nat) (wr : Bool) : Bool :=
   match look s.tlb (pcid s) (vpn va) with
-  | some f => (some (f + va % 4096), s.tlb, 0)
-  | none => match walk s.mem (root s) va with
-    | (none, w) => (none, s.tlb, w)
-    | (some (f, g), w) => (some (f + va % 4096),
-        fun q v => if q = (if g then GTAG else pcid s) ∧ v = vpn va then some f else s.tlb q v, w)
+  | some v => !wr || dBit v
+  | none => false
+
+def xlate (s : MSt) (va : Nat) (wr : Bool) :
+    Option Nat × (Nat → Nat → Option Nat) × Nat × (Nat → Nat) :=
+  if KBASE ≤ va then (some (va - KBASE), s.tlb, 0, s.mem) else
+  if hitOk s va wr then
+    let v := (look s.tlb (pcid s) (vpn va)).getD 0
+    ((if allowed wr (decide (s.cpl = 3)) (wBit v) (uBit v) then some (fr v + va % 4096) else none),
+      s.tlb, 0, s.mem)
+  else xmiss s va wr
 
 def invPage (t : Nat → Nat → Option Nat) (q v : Nat) : Nat → Nat → Option Nat :=
   fun q' v' => if q' = q ∧ v' = v then none else t q' v'
@@ -126,13 +187,14 @@ inductive Insn
 def step : Insn → MSt → MSt × Cost Res
   | .mov rd v, s => ({ s with reg := upd s.reg rd v }, cv 1 0 0 0 0 0 0 0)
   | .add rd a b, s => ({ s with reg := upd s.reg rd (s.reg a + s.reg b) }, cv 1 0 0 0 0 0 0 0)
-  | .ld rd ra, s => match xlate s (s.reg ra) with
-    | (some pa, t, w) => ({ s with reg := upd s.reg rd (s.mem pa), tlb := t }, cv 1 1 1 0 0 w 0 0)
-    | (none, t, w) => ({ s with tlb := t }, cv 1 0 0 0 0 w 0 0)
-  | .st ra rs, s => match xlate s (s.reg ra) with
-    | (some pa, t, w) => ({ s with mem := upd s.mem pa (s.reg rs), tlb := t },
+  | .ld rd ra, s => match xlate s (s.reg ra) false with
+    | (some pa, t, w, m) => ({ s with reg := upd s.reg rd (m pa), tlb := t, mem := m },
+        cv 1 1 1 0 0 w 0 0)
+    | (none, t, w, m) => ({ s with tlb := t, mem := m }, cv 1 0 0 0 0 w 0 0)
+  | .st ra rs, s => match xlate s (s.reg ra) true with
+    | (some pa, t, w, m) => ({ s with mem := upd m pa (s.reg rs), tlb := t },
         cv 1 1 0 (if PT ≤ pa then 1 else 0) 0 w 0 0)
-    | (none, t, w) => ({ s with tlb := t }, cv 1 0 0 0 0 w 0 0)
+    | (none, t, w, m) => ({ s with tlb := t, mem := m }, cv 1 0 0 0 0 w 0 0)
   | .movCr3 rs, s => let v := s.reg rs
       let c := v % 2 ^ 63
       ({ s with cr3 := c, tlb := if v / 2 ^ 63 % 2 = 1 then s.tlb else invPcid s.tlb (c % 4096) },
@@ -211,68 +273,172 @@ theorem specctrl_set (s : MSt) (h1 : s.reg 1 = SPEC_CTRL) :
 /-- `LFENCE` changes no architectural state and costs exactly one fence. -/
 theorem lfence_spec (s : MSt) : step .lfence s = (s, cv 1 0 0 0 0 0 1 0) := rfl
 
-/-- A walk reads between 1 and 4 entries. -/
-theorem walkL_len (mem : Nat → Nat) (va : Nat) : ∀ l b, 1 ≤ (walkL mem va l b).2 ∧ (walkL mem va l b).2 ≤ l + 1
-  | 0, b => by simp only [walkL]; omega
-  | l + 1, b => by
-    have ih := walkL_len mem va l
-    simp only [walkL]; split
-    · split
-      · omega
-      · have := ih (nextBase (mem (b + idx va (l + 1)))); omega
-    · omega
+/-- A walk reads between 1 and `l + 1` entries. -/
+theorem walkL_len (va : Nat) : ∀ l b w u mem,
+    1 ≤ (walkL va l b w u mem).2.1 ∧ (walkL va l b w u mem).2.1 ≤ l + 1
+  | 0, b, w, u, mem => by rw [walkL]; split <;> simp
+  | l + 1, b, w, u, mem => by
+    rw [walkL]; split
+    · simp only; split
+      · simp
+      · have := walkL_len va l (nextBase (mem (b + idx va (l + 1))))
+          (w && wBit (mem (b + idx va (l + 1)))) (u && uBit (mem (b + idx va (l + 1))))
+          (upd mem (b + idx va (l + 1)) (setA (mem (b + idx va (l + 1)))))
+        simp only; omega
+    · simp
+
+theorem setA_AD (e : Nat) : AD (setA e) := by
+  unfold setA AD aBit; split <;> simp_all <;> omega
+
+theorem setD_AD (e : Nat) : AD (setD e) := by
+  unfold setD AD dBit; split <;> simp_all <;> omega
+
+theorem setD_dBit (e : Nat) : dBit (setD e) = true := by
+  unfold setD dBit; split <;> simp_all <;> omega
+
+/-- Memory changes only by hardware-set A/D bits. -/
+def ADonly (m m' : Nat → Nat) : Prop := ∀ a, m' a = m a ∨ AD (m' a)
+
+theorem ADonly_refl (m : Nat → Nat) : ADonly m m := fun _ => Or.inl rfl
+
+theorem ADonly_trans {m1 m2 m3 : Nat → Nat} (h1 : ADonly m1 m2) (h2 : ADonly m2 m3) : ADonly m1 m3 :=
+  fun a => by
+    rcases h2 a with h | h
+    · rcases h1 a with h' | h'
+      · exact Or.inl (h.trans h')
+      · exact Or.inr (h ▸ h')
+    · exact Or.inr h
+
+theorem ADonly_upd {m : Nat → Nat} {a v : Nat} (hv : AD v) : ADonly m (upd m a v) := fun x => by
+  simp only [upd]; split
+  · exact Or.inr hv
+  · exact Or.inl rfl
+
+/-- The walk only sets A bits. -/
+theorem walkL_AD (va : Nat) : ∀ l b w u mem, ADonly mem (walkL va l b w u mem).2.2
+  | 0, b, w, u, mem => by
+    rw [walkL]; split
+    · exact ADonly_upd (setA_AD _)
+    · exact ADonly_refl _
+  | l + 1, b, w, u, mem => by
+    rw [walkL]; split
+    · simp only; split
+      · exact ADonly_upd (setA_AD _)
+      · exact ADonly_trans (ADonly_upd (setA_AD _)) (walkL_AD va l _ _ _ _)
+    · exact ADonly_refl _
+
+theorem xmiss_AD (s : MSt) (va : Nat) (wr : Bool) : ADonly s.mem (xmiss s va wr).2.2.2 := by
+  have hw : ADonly s.mem (walk s.mem (root s) va).2.2 := walkL_AD va 3 (root s) true true s.mem
+  unfold xmiss; generalize walk s.mem (root s) va = r at *
+  rcases r with ⟨_ | L, c, m⟩
+  · exact hw
+  · dsimp only; split
+    · cases wr
+      · exact hw
+      · exact ADonly_trans hw (ADonly_upd (setD_AD _))
+    · exact hw
+
+theorem xlate_AD (s : MSt) (va : Nat) (wr : Bool) : ADonly s.mem (xlate s va wr).2.2.2 := by
+  unfold xlate; split
+  · exact ADonly_refl _
+  · split
+    · exact ADonly_refl _
+    · exact xmiss_AD s va wr
+
+theorem hitOk_none (s : MSt) (va : Nat) (wr : Bool) (h : look s.tlb (pcid s) (vpn va) = none) :
+    hitOk s va wr = false := by simp [hitOk, h]
+
+theorem xlate_miss (s : MSt) (va : Nat) (wr : Bool) (hk : va < KBASE)
+    (hm : look s.tlb (pcid s) (vpn va) = none) : xlate s va wr = xmiss s va wr := by
+  simp [xlate, Nat.not_le.mpr hk, hitOk_none s va wr hm]
 
 /-- A TLB miss costs between 1 and 4 page-table loads (4 for 4 KiB, 3 for 2 MiB, 2 for
 1 GiB pages, fewer on a fault). -/
-theorem miss_walks (s : MSt) (va : Nat) (hk : va < KBASE)
+theorem miss_walks (s : MSt) (va : Nat) (wr : Bool) (hk : va < KBASE)
     (hm : look s.tlb (pcid s) (vpn va) = none) :
-    1 ≤ (xlate s va).2.2 ∧ (xlate s va).2.2 ≤ 4 := by
-  have := walkL_len s.mem va 3 (root s)
-  simp only [xlate, if_neg (Nat.not_le.mpr hk), hm]
-  split <;> rename_i heq <;> (simp only [walk] at heq; rw [heq] at this; simpa using this)
+    1 ≤ (xlate s va wr).2.2.1 ∧ (xlate s va wr).2.2.1 ≤ 4 := by
+  have := walkL_len va 3 (root s) true true s.mem
+  rw [xlate_miss s va wr hk hm]; unfold xmiss walk at *
+  generalize walkL va 3 (root s) true true s.mem = r at *
+  rcases r with ⟨_ | L, c, m⟩
+  · exact this
+  · dsimp only; split <;> exact this
 
-/-- A TLB hit (own PCID or global) does not walk and returns the cached frame (possibly
-stale: stores do not update the TLB). -/
-theorem hit_nowalk (s : MSt) (va f : Nat) (hk : va < KBASE) (hh : look s.tlb (pcid s) (vpn va) = some f) :
-    xlate s va = (some (f + va % 4096), s.tlb, 0) := by
-  simp only [xlate, if_neg (Nat.not_le.mpr hk), hh]
+/-- A read hit (own PCID or global) with sufficient cached permissions does not walk
+and returns the cached frame (possibly stale: stores do not update the TLB). -/
+theorem hit_nowalk (s : MSt) (va f : Nat) (hk : va < KBASE) (hh : look s.tlb (pcid s) (vpn va) = some f)
+    (ha : allowed false (decide (s.cpl = 3)) (wBit f) (uBit f) = true) :
+    xlate s va false = (some (fr f + va % 4096), s.tlb, 0, s.mem) := by
+  have ho : hitOk s va false = true := by simp [hitOk, hh]
+  simp only [xlate, Nat.not_le.mpr hk, if_false, ho, if_true, hh, Option.getD_some, ha]
+
+/-- A write through a read-only mapping (W clear at any level) faults on a miss. -/
+theorem ro_write_faults (s : MSt) (va : Nat) (L : Leaf) (c : Nat) (m : Nat → Nat) (hk : va < KBASE)
+    (hm : look s.tlb (pcid s) (vpn va) = none) (hw : walk s.mem (root s) va = (some L, c, m))
+    (hL : L.w = false) : (xlate s va true).1 = none := by
+  rw [xlate_miss s va true hk hm]; unfold xmiss; rw [hw]
+  simp [allowed, hL]
+
+/-- A user access to a supervisor mapping (U clear at any level) faults on a miss. -/
+theorem user_sup_faults (s : MSt) (va : Nat) (wr : Bool) (L : Leaf) (c : Nat) (m : Nat → Nat)
+    (hk : va < KBASE) (hu : s.cpl = 3)
+    (hm : look s.tlb (pcid s) (vpn va) = none) (hw : walk s.mem (root s) va = (some L, c, m))
+    (hL : L.u = false) : (xlate s va wr).1 = none := by
+  rw [xlate_miss s va wr hk hm]; unfold xmiss; rw [hw]
+  simp [allowed, hL, hu]
+
+/-- A permitted store that walks sets the dirty bit of the leaf entry. -/
+theorem store_sets_D (s : MSt) (va : Nat) (L : Leaf) (c : Nat) (m : Nat → Nat) (hk : va < KBASE)
+    (hm : look s.tlb (pcid s) (vpn va) = none) (hw : walk s.mem (root s) va = (some L, c, m))
+    (ha : allowed true (decide (s.cpl = 3)) L.w L.u = true) :
+    dBit ((xlate s va true).2.2.2 L.addr) = true := by
+  rw [xlate_miss s va true hk hm]; unfold xmiss; rw [hw]
+  simp [ha, upd, setD_dBit]
 
 /-- Concrete 4 KiB walk: PML4 at `0x1000`, PDPT `0x2000`, PD `0x3000`, PT `0x4000`, all
-indexing entry 0, mapping virtual page 0 to frame `0x5000`, not global, 4 loads. -/
+indexing entry 0 and writable/user, mapping virtual page 0 to frame `0x5000`, 4 loads;
+the walk sets A in the PML4 entry (`0x2007` becomes `0x2027`). -/
 theorem walk_example :
-    walk (fun a => if a = 0x1000 then 0x2001 else if a = 0x2000 then 0x3001
-      else if a = 0x3000 then 0x4001 else if a = 0x4000 then 0x5001 else 0) 0x1000 0x123 =
-      (some (0x5000, false), 4) := by decide
+    let M := fun a => if a = 0x1000 then 0x2007 else if a = 0x2000 then 0x3007
+      else if a = 0x3000 then 0x4007 else if a = 0x4000 then 0x5007 else 0
+    let r := walk M 0x1000 0x123
+    (r.1.map (fun L => (L.frame, L.w, L.u, L.g)), r.2.1, r.2.2 0x1000) =
+      (some (0x5000, true, true, false), 4, 0x2027) := by decide
 
-/-- Concrete 2 MiB page with `G` set: the PD entry has `PS` (bit 7) and `G` (bit 8);
-virtual `0x3456` lands in 4 KiB piece 3 of the large frame at `0x200000`; 3 loads. -/
+/-- Concrete 2 MiB page with `G` set: the PD entry has `PS` (bit 7) and `G` (bit 8), and
+`W` clear; virtual `0x3456` lands in 4 KiB piece 3 of the large frame at `0x200000`;
+3 loads; read-only. -/
 theorem walk_example_2m :
-    walk (fun a => if a = 0x1000 then 0x2001 else if a = 0x2000 then 0x3001
-      else if a = 0x3000 then 0x200000 + 0x181 else 0) 0x1000 0x3456 =
-      (some (0x203000, true), 3) := by decide
+    let r := walk (fun a => if a = 0x1000 then 0x2007 else if a = 0x2000 then 0x3007
+      else if a = 0x3000 then 0x200000 + 0x185 else 0) 0x1000 0x3456
+    (r.1.map (fun L => (L.frame, L.w, L.g)), r.2.1) = (some (0x203000, false, true), 3) := by decide
 
 /-- Concrete 1 GiB page: `PS` in the PDPT entry ends the walk after 2 loads. -/
 theorem walk_example_1g :
-    walk (fun a => if a = 0x1000 then 0x2001 else if a = 0x2000 then 0x40000000 + 0x81 else 0)
-      0x1000 0x5000 = (some (0x40005000, false), 2) := by decide
+    let r := walk (fun a => if a = 0x1000 then 0x2007 else if a = 0x2000 then 0x40000000 + 0x87 else 0)
+      0x1000 0x5000
+    (r.1.map (fun L => L.frame), r.2.1) = (some 0x40005000, 2) := by decide
 
-/-- A non-present PML4 entry faults after one load. -/
+/-- A non-present PML4 entry faults after one load and changes nothing. -/
 theorem walk_notpresent (mem : Nat → Nat) (r va : Nat) (h : present (mem (r + idx va 3)) = false) :
-    walk mem r va = (none, 1) := by
+    walk mem r va = (none, 1, mem) := by
   simp [walk, walkL, h]
 
 /-! ## Drop-in facts for the lower-bound library -/
 
-theorem xlate_keeps (s : MSt) (va : Nat) (q v : Nat) (h : s.tlb q v ≠ none) :
-    (xlate s va).2.1 q v ≠ none := by
-  unfold xlate; split
+theorem xlate_keeps (s : MSt) (va : Nat) (wr : Bool) (q v : Nat) (h : s.tlb q v ≠ none) :
+    (xlate s va wr).2.1 q v ≠ none := by
+  unfold xlate
+  split
   · exact h
   · split
     · exact h
-    · split
+    · unfold xmiss; generalize walk s.mem (root s) va = r
+      rcases r with ⟨_ | L, c, m⟩
       · exact h
-      · simp only; repeat' split
-        all_goals simp_all
+      · dsimp only; split
+        · dsimp only; split <;> (split <;> first | exact h | simp)
+        · exact h
 
 /-- No TLB-control instruction ⇒ CR3 unchanged and no TLB entry disappears (walks only fill). -/
 theorem noflush_tlb (o : Insn) (s : MSt) (h : (step o s).2.get .flush = 0) :
@@ -280,31 +446,37 @@ theorem noflush_tlb (o : Insn) (s : MSt) (h : (step o s).2.get .flush = 0) :
   cases o with
   | ld rd ra =>
     simp only [step]; split <;> rename_i heq <;>
-      exact ⟨rfl, fun q v hv => by have := xlate_keeps s (s.reg ra) q v hv; rw [heq] at this; exact this⟩
+      exact ⟨rfl, fun q v hv => by
+        have := xlate_keeps s (s.reg ra) false q v hv; rw [heq] at this; exact this⟩
   | st ra rs =>
     simp only [step]; split <;> rename_i heq <;>
-      exact ⟨rfl, fun q v hv => by have := xlate_keeps s (s.reg ra) q v hv; rw [heq] at this; exact this⟩
+      exact ⟨rfl, fun q v hv => by
+        have := xlate_keeps s (s.reg ra) true q v hv; rw [heq] at this; exact this⟩
   | wrmsr => simp only [step]; split <;> (try split) <;> exact ⟨rfl, fun _ _ h => h⟩
   | movCr3 | invlpg | invpcid => simp [step, cv] at h
   | _ => exact ⟨rfl, fun _ _ h => h⟩
 
-/-- No page-table write ⇒ the page-table region is unchanged. -/
+/-- No page-table write ⇒ the page-table region changes only by hardware A/D bits. -/
 theorem noptw_pt (o : Insn) (s : MSt) (h : (step o s).2.get .ptWrite = 0) :
-    ∀ a, PT ≤ a → (step o s).1.mem a = s.mem a := by
+    ∀ a, PT ≤ a → (step o s).1.mem a = s.mem a ∨ AD ((step o s).1.mem a) := by
   intro a ha
   cases o with
   | st ra rs =>
+    have hx := xlate_AD s (s.reg ra) true a
     simp only [step] at h ⊢
-    split at h <;> rename_i heq <;> simp only [heq] at h ⊢
+    split at h <;> rename_i heq <;> simp only [heq] at h hx ⊢
     · simp only [cv] at h
       split at h
       · cases h
       · simp only [upd]; split
         · subst_vars; omega
-        · rfl
-  | ld => simp only [step]; split <;> rfl
-  | wrmsr => simp only [step]; split <;> (try split) <;> rfl
-  | _ => rfl
+        · exact hx
+    · exact hx
+  | ld rd ra =>
+    have hx := xlate_AD s (s.reg ra) false a
+    simp only [step]; split <;> rename_i heq <;> simp only [heq] at hx ⊢ <;> exact hx
+  | wrmsr => simp only [step]; split <;> (try split) <;> exact Or.inl rfl
+  | _ => exact Or.inl rfl
 
 /-- Every page-table write is a memory access. -/
 theorem ptw_le_line (o : Insn) (s : MSt) : (step o s).2.get .ptWrite ≤ (step o s).2.get .line := by
@@ -383,12 +555,21 @@ theorem needs_flush (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p) Q
 theorem needs_ptWrite (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p) Q) (s : MSt)
     (hs : Needed p s) : 1 ≤ (cost Machine Q s).get .ptWrite := by
   apply Nat.pos_of_ne_zero; intro h0
-  have hpt := zero_preserves step .ptWrite (fun a b => ∀ x, PT ≤ x → b.mem x = a.mem x)
-    (fun _ _ _ => rfl) (fun _ _ _ h1 h2 x hx => (h2 x hx).trans (h1 x hx))
+  have hpt := zero_preserves step .ptWrite
+    (fun a b => ∀ x, PT ≤ x → b.mem x = a.mem x ∨ AD (b.mem x))
+    (fun _ _ _ => Or.inl rfl)
+    (fun _ _ _ h1 h2 x hx => by
+      rcases h2 x hx with h | h
+      · rcases h1 x hx with h' | h'
+        · exact Or.inl (h.trans h')
+        · exact Or.inr (h ▸ h')
+      · exact Or.inr h)
     (fun o s h => noptw_pt o s h) Q s h0
-  have := (hQ s).1
-  rw [show (post Machine Q s).mem (PT + p) = s.mem (PT + p) from hpt _ (Nat.le_add_right _ _)] at this
-  exact hs.1 this
+  have hro := (hQ s).1
+  rcases hpt _ (Nat.le_add_right PT p) with h | h
+  · exact hs.1 (h.symm.trans hro)
+  · have h' : AD RO := (show (exec step Q s).1.mem (PT + p) = RO from hro) ▸ h
+    simp [AD, RO] at h'
 
 theorem needs_line (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p) Q) (s : MSt)
     (hs : Needed p s) : 1 ≤ (cost Machine Q s).get .line :=
