@@ -168,3 +168,11 @@ open FormLang
 #print axioms FormLang.Tenancy.SetHw.loads_run
 #print axioms FormLang.Tenancy.SetHw.estep
 #print axioms FormLang.Tenancy.SetHw.evict_set_ni
+#print axioms FormLang.Tenancy.Lru.flush_ni
+#print axioms FormLang.Tenancy.Lru.lru_leaks
+#print axioms FormLang.Tenancy.Lru.take_erase
+#print axioms FormLang.Tenancy.Lru.R_top
+#print axioms FormLang.Tenancy.Lru.evicted
+#print axioms FormLang.Tenancy.Lru.obs_others
+#print axioms FormLang.Tenancy.Lru.lru_flush_necessary
+#print axioms FormLang.Tenancy.Lru.waypart_ni
