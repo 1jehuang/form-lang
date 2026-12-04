@@ -266,3 +266,6 @@ open FormLang
 #print axioms FormLang.Tenancy.SpecV2.Ssb.perbuf_cost
 #print axioms FormLang.Tenancy.Capstone.capstone
 #print axioms FormLang.Tenancy.Pareto.pareto
+#print axioms FormLang.RustHalLink.munmap_within_price
+#print axioms FormLang.RustHalLink.mprotect_excess
+#print axioms FormLang.RustHalLink.mmap_excess

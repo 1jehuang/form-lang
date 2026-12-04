@@ -31,4 +31,15 @@ def halMayCharge : MCall → List HalCost
   | .copyBytes _ => []
   | .switchRoot => [.Cr3Switch]
 
+/-- Real Linux mm syscall handlers (crates/kernel/src/linux_abi.rs). -/
+inductive Sys | mmap | munmap | mprotect
+  deriving DecidableEq, Repr
+
+/-- Over-approximation of the counters each real handler may bump (call
+closure over crates/kernel/src + crates/hal/src, merged by fn name). -/
+def sysMayCharge : Sys → List HalCost
+  | .mmap => [.Cr3Switch, .Ipi, .TlbLocalPage, .TlbLocalFull, .TlbRemotePage, .TlbRemoteFull, .PageZeroed, .FrameAlloc]
+  | .munmap => [.Ipi, .TlbLocalPage, .TlbLocalFull, .TlbRemotePage, .TlbRemoteFull]
+  | .mprotect => [.Ipi, .TlbLocalPage, .TlbLocalFull, .TlbRemotePage, .TlbRemoteFull, .PageZeroed, .PtPageAlloc, .FrameAlloc]
+
 end FormLang.RustGen
