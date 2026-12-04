@@ -130,6 +130,7 @@ with every `πᵢ = 0`.
 | Price additivity of the product | `Joint.dprod_ni`, `Joint.dprod_provides` | `TenancyJoint.lean` |
 | Synchronous whole machine: NI + CostComplete | `JointMachine.joint_theorem`, `joint_ni`, `joint_provides` | `TenancyJointMachine.lean` |
 | Plus the coupled shared-state machine | `JointShared.jms_theorem`, `dsh_ni`, `dsh_provides` | `TenancyJointShared.lean` |
+| x86 tenant isolation via PCIDs (no flush on switch), timing included | `X86.Ni.x86_ni`, `ustep_congr`, `ustep_other`; `global_leaks` | `X86Ni.lean` |
 | Shared-state coupling: counterexamples | `Shared.cas_leaks`, `Shared.pt_leaks` | `TenancyShared.lean` |
 | Shared-state coupling: NI with declassified CAS, exact cost | `Shared.shared_ni`, `strict_ni`, `shared_exact`, `shared_cost_complete` | `TenancyShared.lean` |
 
@@ -173,6 +174,16 @@ What the proofs take as given, or do not model at all:
   `TenancySpecV2` channel models. `snapshot` is re-proved on x86 (`X86.Snapshot`) with a
   spec that requires no TLB entry (current PCID or global) for the page. `TenancyIsa` and the snapshot VM layer are ported
   (`TenancyX86.end_to_end`, `X86.Snapshot.caller_cost`); the RISC-V files remain for history.
+- **x86 tenant isolation (`X86Ni.x86_ni`).** Proved on the x86 step itself for user
+  code (`mov`, `add`, `ld`, `st`, `lfence`) under any schedule of world switches that
+  load CR3 (no flush), registers, CPL 3 and PKRU. Assumed, not proved: the tenant
+  configuration `Cfg` (distinct PCIDs; each tenant's tables `Good`: table pages and data
+  frames owned by it, table pages not data-mapped, no global leaves) and the initial
+  `Inv`; user accesses at or above `KBASE` fault at the cost of one instruction (the
+  direct map is supervisor-only; no walk is charged); tables change only in A/D bits (no
+  kernel remapping during the run); TLB and paging-structure caches are unbounded, so
+  capacity eviction is not modeled; no data cache yet. `global_leaks` shows the
+  no-global-leaf condition is needed.
 - **Stall prices are parameters.** The fence stall `fs`, IBPB cost `cI`, retpoline
   penalty `r` and SSBD stall `sd` are inputs. They are not derived from a
   microarchitecture.
