@@ -243,3 +243,7 @@ open FormLang
 #print axioms FormLang.Tenancy.Conc.own_step
 #print axioms FormLang.Tenancy.Conc.round_ni
 #print axioms FormLang.Tenancy.Conc.tdma_ni
+#print axioms FormLang.RustTenancyLink.admitted_wf
+#print axioms FormLang.RustTenancyLink.rust_admitted_refines
+#print axioms FormLang.RustTenancyLink.checkM_ok
+#print axioms FormLang.RustTenancyLink.ownC_of_nomem

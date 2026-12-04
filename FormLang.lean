@@ -51,3 +51,4 @@ import FormLang.TenancySpecMit
 import FormLang.TenancySetTlb
 import FormLang.TenancyCoresMin
 import FormLang.TenancyConc
+import FormLang.RustTenancyLink
