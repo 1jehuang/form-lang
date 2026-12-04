@@ -35,3 +35,4 @@ import FormLang.Tenancy
 import FormLang.TenancyToy
 import FormLang.TenancyIsa
 import FormLang.TenancyHw
+import FormLang.TenancyMixed

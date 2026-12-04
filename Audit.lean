@@ -126,3 +126,7 @@ open FormLang
 #print axioms FormLang.Tenancy.Hw.tlb_flush_necessary
 #print axioms FormLang.Tenancy.Hw.cache_flush_necessary
 #print axioms FormLang.Tenancy.Hw.kernel_price_minimal
+#print axioms FormLang.Tenancy.Mixed.inv_step
+#print axioms FormLang.Tenancy.Mixed.mixed_unaware_linux
+#print axioms FormLang.Tenancy.Mixed.naive_deferral_breaks
+#print axioms FormLang.Tenancy.Mixed.aware_only_no_shootdown
