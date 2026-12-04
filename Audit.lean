@@ -389,3 +389,19 @@ open FormLang
 #print axioms FormLang.X86.walkL_len
 #print axioms FormLang.X86.walk_example_2m
 #print axioms FormLang.X86.walk_example_1g
+#print axioms FormLang.X86.walkL_AD
+#print axioms FormLang.X86.xlate_AD
+#print axioms FormLang.X86.ro_write_faults
+#print axioms FormLang.X86.user_sup_faults
+#print axioms FormLang.X86.store_sets_D
+#print axioms FormLang.X86.xlate_miss
+#print axioms FormLang.Isa.exec_sound
+#print axioms FormLang.Isa.while_exact
+#print axioms FormLang.Isa.Triple.isa
+#print axioms FormLang.Sys.sys_correct
+#print axioms FormLang.Sys.sys_straight
+#print axioms FormLang.Sys.Layout.offset_size_le
+#print axioms FormLang.Sys.Examples.bulkCopy_spec
+#print axioms FormLang.Sys.Examples.bulkCopy_isa
+#print axioms FormLang.Sys.Examples.snapshot_spec
+#eval FormLang.Sys.showCost (FormLang.Sys.costOf (FormLang.Sys.Examples.copyN 8 (FormLang.Sys.arg 0) (FormLang.Sys.arg 1)))

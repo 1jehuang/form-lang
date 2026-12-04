@@ -104,3 +104,20 @@ Honest limits of these results:
 * Mixed aware/unaware threads are modeled for one page's permissions only (`TenancyMixed`). Linux semantics is the reference syscall-code semantics, not a model of Linux.
 * `sidedoor_cas_map_zero_copy` and `sidedoor_batch_map_exact` are not formalized here (the CoW public map is `share`).
 * Not yet connected: the framekernel Rust code (Kani contracts in rust-kernel share names only, no refinement proof links them), a real x86 model (the ISA here is a RISC-V subset stand-in), real TLB/cache timing, and hardware page-table partitioning.
+
+## `Sys`: the Lean-native systems language (`FormLang/Sys/`)
+
+Lean runs at compile time; only the emitted `Stmt` runs on the machine. A
+`Sys` program is a code generator, so its meaning *is* `Eval` of the code it
+emits and `compile_correct` carries behaviour and exact cost to the ISA with
+no extra trusted translation.
+
+| File | Result |
+|---|---|
+| `Sys/Exec.lean` | Fuel interpreter `exec` with `exec_sound`; straight-line code cost `scost` is state independent (`straight_eval`); exact loop rule `while_exact` (cost `n·(brC+body+brC)+brC`); cost-exact Hoare triples (`Triple.seq/ifz/whilenz/straight/conseq`) and `Triple.isa` |
+| `Sys/Core.lean` | `Exp` (runtime word in a register), `Sys` builder: `imm add sub load store fence`, mutable updates, `ifZero`, `whileNz`, compile-time `unroll`, inline `asm`; `sys_correct`, `sys_straight`; `simp_cost` tactic |
+| `Sys/Layout.lean` | Struct layouts with compile-time offsets (offset 0 emits nothing); `offset_size_le`: every field is in bounds |
+| `Sys/Examples.lean` | `copyN` (unrolled, cost by `simp_cost`); `bulkCopy` runtime loop: for every `n`, disjoint buffers, terminates, copies exactly, costs exactly `6+7n` instr, `n` loads, `n` stores, `2n+1` branches on the ISA; `snapshot` via `Workspace` layout: COW mark, 0 data copied, exactly 4 instr / 1 load / 1 store / 1 flush |
+
+The ISA gained a `fence` instruction and a `flush` resource for this. Roadmap,
+including self-hosting: `docs/SYS.md`.

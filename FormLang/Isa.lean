@@ -16,9 +16,11 @@ set_option linter.deprecated false
 
 namespace FormLang.Isa
 
-inductive Res | instr | load | store | branch deriving DecidableEq
+/-- `flush`: ordering fences / TLB-coherence flushes (the `sfence` in `snapshot`). -/
+inductive Res | instr | load | store | branch | flush deriving DecidableEq
 
-def mk (i l s b : Nat) : Cost Res := ⟨fun | .instr => i | .load => l | .store => s | .branch => b⟩
+def mk (i l s b : Nat) (f : Nat := 0) : Cost Res :=
+  ⟨fun | .instr => i | .load => l | .store => s | .branch => b | .flush => f⟩
 
 inductive Basic where
   | li (rd n : Nat)
@@ -26,6 +28,8 @@ inductive Basic where
   | sub (rd a b : Nat)
   | ld (rd ra : Nat)
   | st (ra rs : Nat)
+  /-- Memory/translation fence: no data effect, costs one flush. -/
+  | fence
 
 inductive Instr where
   | basic (b : Basic)
@@ -44,10 +48,12 @@ def execB : Basic → MSt → MSt
   | .sub rd a b, s => { s with regs := upd s.regs rd (s.regs a - s.regs b) }
   | .ld rd ra, s => { s with regs := upd s.regs rd (s.mem (s.regs ra)) }
   | .st ra rs, s => { s with mem := upd s.mem (s.regs ra) (s.regs rs) }
+  | .fence, s => s
 
 def bcost : Basic → Cost Res
   | .ld .. => mk 1 1 0 0
   | .st .. => mk 1 0 1 0
+  | .fence => mk 1 0 0 0 1
   | _ => mk 1 0 0 0
 
 /-- Cost of a branch or jump. -/
