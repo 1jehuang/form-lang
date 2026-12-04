@@ -42,3 +42,4 @@ import FormLang.TenancyLink
 import FormLang.TenancySetMin
 import FormLang.TenancyLru
 import FormLang.TenancyCores
+import FormLang.TenancySpec

@@ -51,6 +51,7 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `TenancySetMin.lean` | `cache_reset_per_set` (every NI switch flushes or touches each shared set), `cache_price_lower`, eviction design `evict_set_ni` with exact cost `estep` |
 | `TenancyLru.lean` | w-way LRU set: `flush_ni`, `lru_leaks` (associativity alone leaks), `lru_flush_necessary` (any w), `waypart_ni` (way partitioning: price 0) |
 | `TenancyCores.lean` | Cores with private L1 + shared LLC: `shared_llc_leaks` (cross-core, per-core flushes can't help), `core_sharing_leaks`, `pinned_colored_ni` (core scheduling + LLC coloring: price 0), `gang_ni` |
+| `TenancySpec.lean` | Speculation (Spectre-v1 gadget in a bounds-checked side-door call, colored caches): `spec_leaks` (no barrier), `fence_ni` (timing included), `fence_price` (exactly +1 instr per call) |
 
 Not in scope of a Lean formalization (tooling or hardware work): the Rust-like surface syntax and compiler, a full x86/RISC-V ISA model (the small ISA here is the stand-in; its faithfulness is a ledger entry), independent certificate re-checkers, and hardware calibration in CI.
 
@@ -79,7 +80,7 @@ Build: `lake build`. Audit: `lake env lean Audit.lean`.
 
 Honest limits of these results:
 
-* `Tenancy.lean` virtualizes per tenant. `TenancyHw`/`TenancySet` discharge this on shared-hardware models (one memory, set-indexed direct-mapped cache, PCID set TLB, single core): flush kernel and colored kernel are NI with timing included at exact prices. LRU associativity (`TenancyLru`, single set) and multi-core with a shared LLC (`TenancyCores`, loads only, sequential interleaving) are modeled. Not modeled: other replacement policies, prefetchers, coherence traffic, speculative execution; `TenancyLink` links only the Linux ld/st tier to `Tenancy.KParams`.
+* `Tenancy.lean` virtualizes per tenant. `TenancyHw`/`TenancySet` discharge this on shared-hardware models (one memory, set-indexed direct-mapped cache, PCID set TLB, single core): flush kernel and colored kernel are NI with timing included at exact prices. LRU associativity (`TenancyLru`, single set) and multi-core with a shared LLC (`TenancyCores`, loads only, sequential interleaving) are modeled. Not modeled: other replacement policies, prefetchers, coherence traffic; speculation only as one bounds-check-bypass gadget per call (`TenancySpec`, barrier necessity shown by counterexample, not over all designs); `TenancyLink` links only the Linux ld/st tier to `Tenancy.KParams`.
 * Universality covers designs built on the same machine model (`Grounded`); designs with other primitives are out of scope. With timing excluded, the kernel is compared with each design's solo cost, not its (possibly luckier) shared cost.
 * Minimality: misses necessary for all NI designs; flushes necessary among memory-free switches when tenants share a set; with memory-touching switches, a flush or an access per resource is necessary and eviction is an NI alternative (`isolation_price`); that no access mix beats both under every weighting is not proven. Under page coloring the price is 0.
 * Mixed aware/unaware threads are modeled for one page's permissions only (`TenancyMixed`). Linux semantics is the reference syscall-code semantics, not a model of Linux.

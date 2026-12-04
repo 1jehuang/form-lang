@@ -180,3 +180,6 @@ open FormLang
 #print axioms FormLang.Tenancy.Cores.core_sharing_leaks
 #print axioms FormLang.Tenancy.Cores.pinned_colored_ni
 #print axioms FormLang.Tenancy.Cores.gang_ni
+#print axioms FormLang.Tenancy.Spec.spec_leaks
+#print axioms FormLang.Tenancy.Spec.fence_ni
+#print axioms FormLang.Tenancy.Spec.fence_price
