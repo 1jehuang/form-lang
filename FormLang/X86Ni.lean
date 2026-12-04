@@ -557,7 +557,7 @@ inductive UInsn
 
 /-- One user instruction. Kernel addresses (`≥ KBASE`) fault for user code (the direct
 map's entries are supervisor-only); the fault costs one instruction. -/
-def ustep : UInsn → MSt → MSt × Cost Res
+def ustep0 : UInsn → MSt → MSt × Cost Res
   | .mov rd v, s => step (.mov rd v) s
   | .add rd a b, s => step (.add rd a b) s
   | .ld rd ra, s => if KBASE ≤ s.reg ra then (s, cv 1 0 0 0 0 0 0 0) else step (.ld rd ra) s
@@ -565,10 +565,10 @@ def ustep : UInsn → MSt → MSt × Cost Res
   | .lfence, s => step .lfence s
 
 /-- User steps touch only registers, memory, the TLB and the paging-structure caches. -/
-theorem ustep_ctx (i : UInsn) (s : MSt) :
-    (ustep i s).1.cr3 = s.cr3 ∧ (ustep i s).1.cpl = s.cpl ∧ (ustep i s).1.pkru = s.pkru ∧
-    (ustep i s).1.smap = s.smap ∧ (ustep i s).1.ac = s.ac := by
-  cases i <;> simp only [ustep, step] <;> (repeat' split) <;> simp
+theorem ustep0_ctx (i : UInsn) (s : MSt) :
+    (ustep0 i s).1.cr3 = s.cr3 ∧ (ustep0 i s).1.cpl = s.cpl ∧ (ustep0 i s).1.pkru = s.pkru ∧
+    (ustep0 i s).1.smap = s.smap ∧ (ustep0 i s).1.ac = s.ac := by
+  cases i <;> simp only [ustep0, step] <;> (repeat' split) <;> simp
 
 theorem mstep_frame {Tn : Type} {own : Nat → Tn} {isPT : Nat → Bool} {u : Tn} {m m' : Nat → Nat}
     (h : MStep own isPT u m m') (a : Nat) (ha : own a ≠ u) : m' a = m a := by
@@ -578,9 +578,9 @@ theorem mstep_frame {Tn : Type} {own : Nat → Tn} {isPT : Nat → Bool} {u : Tn
 
 /-- A user step of the running tenant `v` keeps the invariant, changes memory only at
 addresses `v` owns, and changes the TLB and caches only under `v`'s PCID. -/
-theorem ustep_inv (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v) :
-    Inv C (ustep i s).1 ∧ (∀ a, C.own a ≠ v → (ustep i s).1.mem a = s.mem a) ∧
-    (∀ q, q ≠ P C v → (ustep i s).1.tlb q = s.tlb q ∧ (ustep i s).1.psc q = s.psc q) := by
+theorem ustep0_inv (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v) :
+    Inv C (ustep0 i s).1 ∧ (∀ a, C.own a ≠ v → (ustep0 i s).1.mem a = s.mem a) ∧
+    (∀ q, q ≠ P C v → (ustep0 i s).1.tlb q = s.tlb q ∧ (ustep0 i s).1.psc q = s.psc q) := by
   have triv : Inv C s ∧ (∀ a, C.own a ≠ v → s.mem a = s.mem a) ∧
       (∀ q, q ≠ P C v → s.tlb q = s.tlb q ∧ s.psc q = s.psc q) :=
     ⟨hI, fun _ _ => rfl, fun _ _ => ⟨rfl, rfl⟩⟩
@@ -590,7 +590,7 @@ theorem ustep_inv (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.
   | add rd a b => exact triv
   | lfence => exact triv
   | ld rd ra =>
-    simp only [ustep]; split
+    simp only [ustep0]; split
     · exact triv
     · next hk =>
       obtain ⟨x1, x2, x3, x4⟩ := xlate_inv C hI hc (s.reg ra) false (by omega)
@@ -601,7 +601,7 @@ theorem ustep_inv (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.
       all_goals exact ⟨inv_of C hI (minv_step _ _ _ hI.1 x1) x3 x4 f1 f2,
         mstep_frame x1, fun q hq => ⟨x3 q hq, f1 q hq⟩⟩
   | st ra rs =>
-    simp only [ustep]; split
+    simp only [ustep0]; split
     · exact triv
     · next hk =>
       obtain ⟨x1, x2, x3, x4⟩ := xlate_inv C hI hc (s.reg ra) true (by omega)
@@ -621,14 +621,14 @@ theorem ustep_inv (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.
         simp only [upd, if_neg hne]; exact mstep_frame x1 a ha
 
 /-- The data cache changes only in sets of the running tenant's color. -/
-theorem ustep_dc (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v)
-    (a : Nat) (ha : C.own a ≠ v) : (ustep i s).1.dc (cset a) = s.dc (cset a) := by
+theorem ustep0_dc (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v)
+    (a : Nat) (ha : C.own a ≠ v) : (ustep0 i s).1.dc (cset a) = s.dc (cset a) := by
   cases i with
   | mov rd x => rfl
   | add rd x y => rfl
   | lfence => rfl
   | ld rd ra =>
-    simp only [ustep]; split
+    simp only [ustep0]; split
     · rfl
     · next hk =>
       have x2 := (xlate_inv C hI hc (s.reg ra) false (by omega)).2.1
@@ -638,7 +638,7 @@ theorem ustep_dc (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.c
       · have hne : cset a ≠ cset pa := fun h => ha ((C.colored a pa h).trans (x2 pa rfl).1)
         simp only [dcAcc, if_neg hk, dupd, if_neg hne]
   | st ra rs =>
-    simp only [ustep]; split
+    simp only [ustep0]; split
     · rfl
     · next hk =>
       have x2 := (xlate_inv C hI hc (s.reg ra) true (by omega)).2.1
@@ -672,27 +672,27 @@ theorem Lo.trans {u : Tn} {s1 s2 s3 : MSt} (h : Lo C u s1 s2) (h' : Lo C u s2 s3
     fun a ha => (h.2.2.2 a ha).trans (h'.2.2.2 a ha)⟩
 
 /-- Another tenant's step leaves `u`'s view unchanged. -/
-theorem ustep_other (i : UInsn) {s : MSt} {u v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v)
-    (hne : v ≠ u) : Lo C u (ustep i s).1 s := by
-  obtain ⟨-, h2, h3⟩ := ustep_inv C i hI hc
+theorem ustep0_other (i : UInsn) {s : MSt} {u v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v)
+    (hne : v ≠ u) : Lo C u (ustep0 i s).1 s := by
+  obtain ⟨-, h2, h3⟩ := ustep0_inv C i hI hc
   have hq : P C u ≠ P C v := fun h => hne (C.pcid_inj u v h).symm
   exact ⟨fun a ha => h2 a (by rw [ha]; exact Ne.symm hne), (h3 _ hq).1, (h3 _ hq).2,
-    fun a ha => ustep_dc C i hI hc a (by rw [ha]; exact Ne.symm hne)⟩
+    fun a ha => ustep0_dc C i hI hc a (by rw [ha]; exact Ne.symm hne)⟩
 
 /-- The running tenant's step depends only on its view and its context: equal costs,
 registers and views afterwards. -/
-theorem ustep_congr (i : UInsn) {s1 s2 : MSt} {u : Tn} (hI1 : Inv C s1) (hI2 : Inv C s2)
+theorem ustep0_congr (i : UInsn) {s1 s2 : MSt} {u : Tn} (hI1 : Inv C s1) (hI2 : Inv C s2)
     (hc1 : s1.cr3 = C.cr3 u) (hc2 : s2.cr3 = C.cr3 u) (hr : s1.reg = s2.reg)
     (hal : allowed s1 = allowed s2) (hL : Lo C u s1 s2) :
-    (ustep i s1).2 = (ustep i s2).2 ∧ (ustep i s1).1.reg = (ustep i s2).1.reg ∧
-    Lo C u (ustep i s1).1 (ustep i s2).1 := by
+    (ustep0 i s1).2 = (ustep0 i s2).2 ∧ (ustep0 i s1).1.reg = (ustep0 i s2).1.reg ∧
+    Lo C u (ustep0 i s1).1 (ustep0 i s2).1 := by
   obtain ⟨hA, ht, hps, hd⟩ := hL
   cases i with
-  | mov rd x => exact ⟨rfl, by simp only [ustep, step, hr], hA, ht, hps, hd⟩
-  | add rd a b => exact ⟨rfl, by simp only [ustep, step, hr], hA, ht, hps, hd⟩
+  | mov rd x => exact ⟨rfl, by simp only [ustep0, step, hr], hA, ht, hps, hd⟩
+  | add rd a b => exact ⟨rfl, by simp only [ustep0, step, hr], hA, ht, hps, hd⟩
   | lfence => exact ⟨rfl, hr, hA, ht, hps, hd⟩
   | ld rd ra =>
-    simp only [ustep, ← hr]; split
+    simp only [ustep0, ← hr]; split
     · exact ⟨rfl, hr, hA, ht, hps, hd⟩
     · next hk =>
       obtain ⟨x1, x2, x3, x4⟩ := xlate_congr C hI1 hI2 hc1 hc2 hal ht hps hA (s1.reg ra) false (by omega)
@@ -715,7 +715,7 @@ theorem ustep_congr (i : UInsn) {s1 s2 : MSt} {u : Tn} (hI1 : Inv C s1) (hI2 : I
           rw [x4 pa (hpa pa rfl).1]
         · intro a ha; simp only [dcAcc, if_neg hk]; exact d2 a ha
   | st ra rs =>
-    simp only [ustep, ← hr]; split
+    simp only [ustep0, ← hr]; split
     · exact ⟨rfl, hr, hA, ht, hps, hd⟩
     · next hk =>
       obtain ⟨x1, x2, x3, x4⟩ := xlate_congr C hI1 hI2 hc1 hc2 hal ht hps hA (s1.reg ra) true (by omega)
@@ -735,6 +735,134 @@ theorem ustep_congr (i : UInsn) {s1 s2 : MSt} {u : Tn} (hI1 : Inv C s1) (hI2 : I
         · show _ + cd (dcMiss s1 _ pa) = _ + cd (dcMiss s2 _ pa)
           simp only [dcMiss, if_neg hk, d1]
         · intro a ha; simp only [dcAcc, if_neg hk]; exact d2 a ha
+
+/-! ## Bounded TLB and paging-structure caches with eviction -/
+
+/-- TLB capacity per PCID: direct-mapped, `NT` sets. -/
+def NT : Nat := 64
+/-- Paging-structure-cache capacity per PCID and level: direct-mapped, `NP` sets. -/
+def NP : Nat := 16
+
+/-- Eviction on fill: after an access to `va` under PCID `q`, every other entry of `q` in
+the same set is evicted, in the TLB and in each paging-structure-cache level. So each
+PCID holds at most `NT` TLB entries and `NP` entries per cache level. -/
+def evict (q va : Nat) (s : MSt) : MSt :=
+  { s with tlb := fun q' v => if q' = q ∧ v ≠ vpn va ∧ v % NT = vpn va % NT then none else s.tlb q' v, psc := fun q' k key => if q' = q ∧ key ≠ pkey va k ∧ key % NP = pkey va k % NP then none else s.psc q' k key }
+
+/-- User steps on the bounded caches: the unbounded step, then eviction in the
+accessed sets. -/
+def ustep (i : UInsn) (s : MSt) : MSt × Cost Res :=
+  match i with
+  | .ld _ ra => (evict (pcid s) (s.reg ra) (ustep0 i s).1, (ustep0 i s).2)
+  | .st ra _ => (evict (pcid s) (s.reg ra) (ustep0 i s).1, (ustep0 i s).2)
+  | _ => ustep0 i s
+
+theorem evict_inv (q va : Nat) {s : MSt} (hI : Inv C s) : Inv C (evict q va s) := by
+  refine ⟨hI.1, fun x => ?_, fun w x e he => ?_, fun w k key r hr => ?_⟩
+  · simp only [evict]; split
+    · rfl
+    · exact hI.2.1 x
+  · simp only [evict] at he; split at he
+    · exact absurd he (by simp)
+    · exact hI.2.2.1 w x e he
+  · simp only [evict] at hr; split at hr
+    · exact absurd hr (by simp)
+    · exact hI.2.2.2 w k key r hr
+
+theorem evict_slice (q va q' : Nat) (s : MSt) (h : q' ≠ q) :
+    (evict q va s).tlb q' = s.tlb q' ∧ (evict q va s).psc q' = s.psc q' := by
+  refine ⟨funext fun v => ?_, funext fun k => funext fun key => ?_⟩ <;> simp [evict, h]
+
+theorem evict_congr (q va q' : Nat) (s1 s2 : MSt) (ht : s1.tlb q' = s2.tlb q')
+    (hp : s1.psc q' = s2.psc q') :
+    (evict q va s1).tlb q' = (evict q va s2).tlb q' ∧ (evict q va s1).psc q' = (evict q va s2).psc q' := by
+  refine ⟨funext fun v => ?_, funext fun k => funext fun key => ?_⟩
+  · simp only [evict]; split
+    · rfl
+    · exact congrFun ht v
+  · simp only [evict]; split
+    · rfl
+    · exact congrFun (congrFun hp k) key
+
+/-- **Capacity.** After an access, the accessed TLB set of the PCID holds only the
+accessed page, and each paging-structure-cache set only the accessed region. -/
+theorem evict_bound (q va : Nat) (s : MSt) (v : Nat) (hv : v ≠ vpn va) (hs : v % NT = vpn va % NT) :
+    (evict q va s).tlb q v = none := by simp [evict, hv, hs]
+
+theorem evict_bound_psc (q va k key : Nat) (s : MSt) (hk : key ≠ pkey va k)
+    (hs : key % NP = pkey va k % NP) : (evict q va s).psc q k key = none := by
+  simp [evict, hk, hs]
+
+/-- Eviction shared across PCIDs (a capacity-limited TLB that is not partitioned). -/
+def evictShared (va : Nat) (s : MSt) : MSt :=
+  { s with tlb := fun q' v => if v ≠ vpn va ∧ v % NT = vpn va % NT then none else s.tlb q' v }
+
+/-- **Shared capacity leaks.** Tenant A (PCID 1) has page 0 cached. Tenant B (PCID 2)
+touches page 64, in the same set. With shared eviction A's entry is gone (A's next
+access walks: B's access pattern is visible in A's timing); with per-PCID eviction it
+stays. -/
+theorem shared_evict_leaks :
+    let s : MSt := { reg := fun _ => 0, mem := fun _ => 0, cr3 := 8192 + 2, tlb := fun q v => if q = 1 ∧ v = 0 then some 7 else none, btb := fun _ => none, specCtrl := 0 }
+    (evictShared (64 * 4096) s).tlb 1 0 = none ∧ (evict 2 (64 * 4096) s).tlb 1 0 = some 7 := by
+  decide
+
+theorem ustep_ctx (i : UInsn) (s : MSt) :
+    (ustep i s).1.cr3 = s.cr3 ∧ (ustep i s).1.cpl = s.cpl ∧ (ustep i s).1.pkru = s.pkru ∧
+    (ustep i s).1.smap = s.smap ∧ (ustep i s).1.ac = s.ac := by
+  cases i <;> exact ustep0_ctx _ s
+
+theorem ustep_inv (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v) :
+    Inv C (ustep i s).1 ∧ (∀ a, C.own a ≠ v → (ustep i s).1.mem a = s.mem a) ∧
+    (∀ q, q ≠ P C v → (ustep i s).1.tlb q = s.tlb q ∧ (ustep i s).1.psc q = s.psc q) := by
+  obtain ⟨a, b, c⟩ := ustep0_inv C i hI hc
+  have hp := pcid_of C hc
+  have ev : ∀ va, Inv C (evict (pcid s) va (ustep0 i s).1) ∧
+      (∀ a, C.own a ≠ v → (evict (pcid s) va (ustep0 i s).1).mem a = s.mem a) ∧
+      (∀ q, q ≠ P C v → (evict (pcid s) va (ustep0 i s).1).tlb q = s.tlb q ∧
+        (evict (pcid s) va (ustep0 i s).1).psc q = s.psc q) := fun va =>
+    ⟨evict_inv C _ _ a, b, fun q hq => by
+      obtain ⟨t1, t2⟩ := evict_slice (pcid s) va q (ustep0 i s).1 (by rw [hp]; exact hq)
+      exact ⟨t1.trans (c q hq).1, t2.trans (c q hq).2⟩⟩
+  cases i with
+  | ld rd ra => exact ev _
+  | st ra rs => exact ev _
+  | mov rd x => exact ⟨a, b, c⟩
+  | add rd x y => exact ⟨a, b, c⟩
+  | lfence => exact ⟨a, b, c⟩
+
+theorem ustep_dc (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v)
+    (a : Nat) (ha : C.own a ≠ v) : (ustep i s).1.dc (cset a) = s.dc (cset a) := by
+  cases i <;> exact ustep0_dc C _ hI hc a ha
+
+/-- Another tenant's step leaves `u`'s view unchanged. -/
+theorem ustep_other (i : UInsn) {s : MSt} {u v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v)
+    (hne : v ≠ u) : Lo C u (ustep i s).1 s := by
+  obtain ⟨-, h2, h3⟩ := ustep_inv C i hI hc
+  have hq : P C u ≠ P C v := fun h => hne (C.pcid_inj u v h).symm
+  exact ⟨fun a ha => h2 a (by rw [ha]; exact Ne.symm hne), (h3 _ hq).1, (h3 _ hq).2,
+    fun a ha => ustep_dc C i hI hc a (by rw [ha]; exact Ne.symm hne)⟩
+
+/-- The running tenant's step on the bounded caches depends only on its view and its
+context: equal costs, registers and views afterwards (evictions included). -/
+theorem ustep_congr (i : UInsn) {s1 s2 : MSt} {u : Tn} (hI1 : Inv C s1) (hI2 : Inv C s2)
+    (hc1 : s1.cr3 = C.cr3 u) (hc2 : s2.cr3 = C.cr3 u) (hr : s1.reg = s2.reg)
+    (hal : allowed s1 = allowed s2) (hL : Lo C u s1 s2) :
+    (ustep i s1).2 = (ustep i s2).2 ∧ (ustep i s1).1.reg = (ustep i s2).1.reg ∧
+    Lo C u (ustep i s1).1 (ustep i s2).1 := by
+  obtain ⟨e1, e2, e3⟩ := ustep0_congr C i hI1 hI2 hc1 hc2 hr hal hL
+  have p1 := pcid_of C hc1
+  have p2 := pcid_of C hc2
+  have ev : ∀ va, Lo C u (evict (pcid s1) va (ustep0 i s1).1) (evict (pcid s2) va (ustep0 i s2).1) :=
+    fun va => by
+      rw [p1, p2]
+      obtain ⟨t, q⟩ := evict_congr (P C u) va (P C u) _ _ e3.2.1 e3.2.2.1
+      exact ⟨e3.1, t, q, e3.2.2.2⟩
+  cases i with
+  | ld rd ra => exact ⟨e1, e2, by have := ev (s1.reg ra); simp only [ustep]; rw [← hr]; exact this⟩
+  | st ra rs => exact ⟨e1, e2, by have := ev (s1.reg ra); simp only [ustep]; rw [← hr]; exact this⟩
+  | mov rd x => exact ⟨e1, e2, e3⟩
+  | add rd x y => exact ⟨e1, e2, e3⟩
+  | lfence => exact ⟨e1, e2, e3⟩
 
 /-! ## Scheduling and noninterference -/
 

@@ -443,6 +443,13 @@ open FormLang
 #print axioms FormLang.X86.Ni.run_rel
 #print axioms FormLang.X86.Ni.x86_ni
 #print axioms FormLang.X86.Ni.global_leaks
+#print axioms FormLang.X86.Ni.evict_inv
+#print axioms FormLang.X86.Ni.evict_slice
+#print axioms FormLang.X86.Ni.evict_congr
+#print axioms FormLang.X86.Ni.evict_bound
+#print axioms FormLang.X86.Ni.evict_bound_psc
+#print axioms FormLang.X86.Ni.shared_evict_leaks
+#print axioms FormLang.X86.Ni.ustep0_congr
 #print axioms FormLang.X86.Link.sim_ins
 #print axioms FormLang.X86.Link.sim_prog
 #print axioms FormLang.X86.Link.frame
