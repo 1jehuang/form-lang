@@ -988,6 +988,39 @@ theorem reachable_good (tr : List Op) : Good c (run c tr init0) := good_run c (g
 `RustAddrSpace` (only Rust-admitted page-table/frame steps), so `sep` holds. -/
 theorem reachable_mem (tr : List Op) : Reach (run c tr init0).mem := (reachable_good c tr).1
 
+theorem under_mono {p a b : List Nat} (ha : a ≠ [0x2f]) (hb : b ≠ [0x2f])
+    (hpa : underP p a = true) (hpb : underP p b = true) (h : a.length ≤ b.length) :
+    underP b a = true := by
+  simp only [underP, ha, hb, ite_false, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+    List.isPrefixOf_iff_prefix] at hpa hpb ⊢
+  have hab := List.prefix_of_prefix_length_le hpa.1 hpb.1 h
+  refine ⟨hab, ?_⟩
+  rcases Nat.lt_or_eq_of_le h with hl | hl
+  · right
+    rcases hpa.2 with e | e
+    · obtain ⟨s, hs⟩ := hpb.1; have := congrArg List.length hs; simp at this; omega
+    · obtain ⟨s, hs⟩ := hpb.1
+      rw [← hs, List.getElem?_append_left hl] at e; exact e
+  · left; exact hl.symm
+
+/-- **C2 reduced to a per-pair configuration check**: tenant roots are
+disjoint subtrees as soon as no root is `/` and no root is under another
+(`mount_path::under_spec` on the roots themselves, decidable at mount time). -/
+theorem roots_disjoint_of_siblings (hne : ∀ u, c.root u ≠ [0x2f])
+    (hsib : ∀ u v, u ≠ v → underP (c.root v) (c.root u) = false) : RootsDisjoint c := by
+  intro u v p huv hu hv
+  rcases Nat.le_total (c.root u).length (c.root v).length with h | h
+  · have := under_mono (hne u) (hne v) hu hv h; rw [hsib u v huv] at this; cases this
+  · have := under_mono (hne v) (hne u) hv hu h; rw [hsib v u (Ne.symm huv)] at this; cases this
+
+/-- `noninterference` with C2 replaced by the per-pair root check. -/
+theorem noninterference_siblings (hne : ∀ u, c.root u ≠ [0x2f])
+    (hsib : ∀ u v, u ≠ v → underP (c.root v) (c.root u) = false) (u : Nat) (tr : List Op) :
+    view c u (run c tr init0) = view c u (run c (purge u tr) init0) ∧
+      outs c u tr init0 = outs c u (purge u tr) init0 :=
+  noninterference c (roots_disjoint_of_siblings c hne hsib) u tr
+
+
 end
 
 open FormLang.RustGen in
