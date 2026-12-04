@@ -467,4 +467,17 @@ theorem addC_eq_release {bd x y r : Nat} {s s' : W} (h : run (addC bd x y) s = (
     r = addW bd x y := by
   obtain ⟨rfl, hb, -⟩ := addC_ok h; simp [addW, Nat.mod_eq_of_lt hb]
 
+/-! ### (d) M → Prog embedding: `rk.lcode` is the extracted op
+
+`linuxRunP` is generated from the same Rust `linux_run` body as `linuxRunM`
+(the extractor's fail-closed `embed`). It is the phase-1 Linux tier *by
+definition*, and its `Prog` cost is exactly what the monadic op charges. -/
+
+theorem rk_lcode_extracted : RustLink.rk.lcode = linuxRunP := by
+  funext op; cases op <;> rfl
+
+theorem linuxRunM_embed (op : LinuxOp) (b : Nat) :
+    Eff (linuxRunM op b) (cost HalM (linuxRunP op) ()) := by
+  rw [← rk_lcode_extracted]; exact linuxRunM_matches_mirror op b
+
 end FormLang.RustLink2

@@ -234,3 +234,5 @@ open FormLang
 #print axioms FormLang.Tenancy.SetHw.tlb_price_lower
 #print axioms FormLang.Tenancy.Cores.coloring_necessary
 #print axioms FormLang.Tenancy.Cores.core_sched_necessary
+#print axioms FormLang.RustLink2.rk_lcode_extracted
+#print axioms FormLang.RustLink2.linuxRunM_embed

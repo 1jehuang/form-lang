@@ -118,4 +118,25 @@ def unmapDeferred (cap : SideCap) (shared_cross_tenant : Bool) (pages : Nat) (ba
   modify fun s => { s with dom := { s.dom with pending := v } }
   return true
 
+/-- Cost skeleton of `linux_run` as a `Prog` (generated embedding). -/
+def linuxRunP (op : LinuxOp) : Prog MCall Unit :=
+  (match op with
+    | .MmapPopulate pages =>
+      (.rep (pages)
+        (.seq
+        (.op .freshFrame)
+        (.op .map4k)))
+    | .Munmap pages =>
+      (.seq
+      (.rep (pages)
+        (.op .unmap4k))
+      (.op .flush))
+    | .Mprotect pages =>
+      (.seq
+      (.rep (pages)
+        (.op .protect4k))
+      (.op .flush))
+    | .Rw len =>
+      (.op (.copyBytes (len))))
+
 end FormLang.RustGen
