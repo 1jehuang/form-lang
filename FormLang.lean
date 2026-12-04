@@ -33,3 +33,4 @@ import FormLang.Boundary
 import FormLang.Tradeoff
 import FormLang.Tenancy
 import FormLang.TenancyToy
+import FormLang.TenancyIsa

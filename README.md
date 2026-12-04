@@ -40,6 +40,40 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `Compiler.lean` | Source language (basic ops, seq, `ifz`, `while`, `asm`) with a cost semantics that charges control flow; `compile_correct`: compiled code has the same final state and exactly the same cost vector, anywhere in any image; source determinism; separate compilation (`link`) |
 | `Design.lean` | Progress (no stuck states); no free lunch; `language_complete`: every machine program is expressible at identical cost; `optimal_on_isa`: optimal in the language ⇒ optimal against all machine code; certified checkers (store-freedom); certified rewrites (dead-store elimination, congruence) |
 
+| `Tenancy.lean` | Multi-tenant noninterference defined independently (purge style; timing included or excluded as a parameter); `Provides`/cost-completeness relative to a design; `ni_transfer`, `no_secure_provides`; partitioned designs are noninterfering; the two-tier kernel (Linux tier + side door): `kernel_ni`, `linux_zero_cost`, `union_complete`, `universal_included`/`secure_cost_complete` (every operation of every secure design on the same machine at exactly its cost + isolation price π); invariants `cap_tenant_scoped`, `share_public_only`, `cross_tenant_flush_unskippable`, `fork_reseeds`, `restore_owner_only`; `unaware_linux_only`; `quota_bounds_aware` |
+| `TenancyToy.lean` | Two tenants on a shared machine (register + cache tag): `toy_impossible` (no design is both noninterfering and cost-complete vs the bare machine, at any price), toy kernels noninterfering, price exact, `isolation_price_minimal` (every timing-noninterfering design pays the miss the kernel pays) |
+| `TenancyIsa.lean` | Kernel on the RISC-V subset: `sidedoor_snapshot_o1`, `sidedoor_flush_scoped` (deferred flush saves the caller's flush, never the world-switch flush), `mprotect_zero_cost`, `caller_cost_e2e` (through the snapshot VM tower to the machine), `deferred_invisible`, combined `end_to_end` |
+
 Not in scope of a Lean formalization (tooling or hardware work): the Rust-like surface syntax and compiler, a full x86/RISC-V ISA model (the small ISA here is the stand-in; its faithfulness is a ledger entry), independent certificate re-checkers, and hardware calibration in CI.
 
 Build: `lake build`. Audit: `lake env lean Audit.lean`.
+
+## Secure cost-completeness: theorem to claim map
+
+| Plain-language claim | Theorem(s) | Kani name (rust-kernel) |
+|---|---|---|
+| Linux syscalls cost exactly their HAL code, no hidden surcharge beyond the isolation price π | `KParams.linux_zero_cost`, `Isa.mprotect_zero_cost` | `linux_zero_cost` |
+| Linux tier + side door is cost-complete up to π: any machine program on your own partition is one operation | `KParams.union_complete`, `KParams.linux_in_side` | |
+| "Secure" is noninterference, defined without reference to any kernel; timing is a parameter (ledger entry `timingLedger` when excluded) | `NI`, `Timing`, `NI.weaken` | |
+| The kernel is noninterfering, timing included | `KParams.kernel_ni`, `Toy.secureK_ni` | |
+| Everything any secure design on the same machine offers a tenant, the kernel offers at exactly that cost + π | `KParams.universal_included`, `KParams.secure_cost_complete`, `KParams.universal_excluded` (timing excluded: vs solo cost) | |
+| The price π is minimal among secure designs (toy: the miss) | `Toy.isolation_price_minimal`, `Toy.secureK_price`, `Toy.dataK_exact` (price 0 on results only) | |
+| Impossible: no design is both cost-complete vs the bare machine and noninterfering | `no_secure_provides`, `Toy.toy_impossible`, `Toy.toy_not_complete` | |
+| Capabilities scoped to own tenant | `KParams.cap_tenant_scoped` | `cap_tenant_scoped` |
+| Cross-tenant sharing only of public content, O(1) | `KParams.share_public_only` | `share_public_only` |
+| Kernel flushes protecting others cannot be skipped | `KParams.cross_tenant_flush_unskippable`, `Isa.sidedoor_flush_scoped` | `cross_tenant_flush_unskippable` |
+| Snapshot is O(1) | `Isa.sidedoor_snapshot_o1` | `sidedoor_snapshot_o1` |
+| Fork/restore reseed the CSPRNG | `KParams.fork_reseeds`, `KParams.fresh_step` | `sidedoor_snapshot_o1` (covers) |
+| Restore only by owner | `KParams.restore_owner_only` | `sidedoor_snapshot_o1` (covers) |
+| Unaware programs see a Linux trace under any mix of aware programs (deferred flush, fork/snapshot, CoW shares hidden) | `KParams.unaware_linux_only`, `Isa.deferred_invisible` | `unaware_linux_only` |
+| Quotas bound aware programs' effect on unaware ones | `Local.quota_bounds_aware` | `quota_bounds_aware` |
+| End to end on the ISA model | `Isa.end_to_end`, `Isa.caller_cost_e2e` | |
+
+Honest limits of these results:
+
+* The kernel model virtualizes per tenant: each tenant's partition is a whole machine state, and the world switch is one abstract price π. That the physical machine implements partitions and the switch at price π is an assumption, not proven against a shared-hardware model (only the toy machine models the shared register and cache tag).
+* Universality covers designs built on the same machine model (`Grounded`); designs with other primitives are out of scope. With timing excluded, the kernel is compared with each design's solo cost, not its (possibly luckier) shared cost.
+* Minimality of π is proven on the toy machine for the miss resource only; the kernel's flush is one way to pay it, not proven necessary.
+* Tenants are processes; threads of one process mixing aware and unaware code are not modeled. Linux semantics is the reference syscall-code semantics, not a model of Linux.
+* `sidedoor_cas_map_zero_copy` and `sidedoor_batch_map_exact` are not formalized here (the CoW public map is `share`).
+* Not yet connected: the framekernel Rust code (Kani contracts in rust-kernel share names only, no refinement proof links them), a real x86 model (the ISA here is a RISC-V subset stand-in), real TLB/cache timing, and hardware page-table partitioning.
