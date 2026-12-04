@@ -538,3 +538,17 @@ open FormLang
 #print axioms FormLang.X86.RestoreHw.hobsF_ni
 #print axioms FormLang.X86.RestoreHw.x86F_ni
 #print axioms FormLang.X86.RestoreHw.x86F_ni_start
+#print axioms FormLang.X86.StlbLink.tacc_congr
+#print axioms FormLang.X86.StlbLink.tacc_other
+#print axioms FormLang.X86.StlbLink.sim_prog2
+#print axioms FormLang.X86.StlbLink.frame2
+#print axioms FormLang.X86.StlbLink.step_own2
+#print axioms FormLang.X86.StlbLink.step_other2
+#print axioms FormLang.X86.StlbLink.link2
+#print axioms FormLang.X86.StlbLink.x86s_refines_kernel
+#print axioms FormLang.X86.StlbLink.x86s_end_to_end
+#print axioms FormLang.X86.StlbLink.frW
+#print axioms FormLang.X86.StlbLink.stepFl_own
+#print axioms FormLang.X86.StlbLink.stepFl_other
+#print axioms FormLang.X86.StlbLink.hobsFl_ni
+#print axioms FormLang.X86.StlbLink.x86fl_ni
