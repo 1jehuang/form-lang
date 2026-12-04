@@ -375,3 +375,11 @@ open FormLang
 #print axioms FormLang.X86.Snapshot.needs_insn
 #print axioms FormLang.X86.Snapshot.lowerBound
 #print axioms FormLang.X86.Snapshot.optimal_resources
+#print axioms FormLang.X86.Snapshot.caller_cost
+#print axioms FormLang.Tenancy.X86.sidedoor_snapshot_o1
+#print axioms FormLang.Tenancy.X86.deferred_cost
+#print axioms FormLang.Tenancy.X86.sidedoor_flush_scoped
+#print axioms FormLang.Tenancy.X86.mprotect_zero_cost
+#print axioms FormLang.Tenancy.X86.caller_cost_e2e
+#print axioms FormLang.Tenancy.X86.deferred_invisible
+#print axioms FormLang.Tenancy.X86.end_to_end

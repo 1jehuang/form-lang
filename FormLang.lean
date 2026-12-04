@@ -64,3 +64,4 @@ import FormLang.TenancyJoint
 import FormLang.TenancyJointMachine
 import FormLang.TenancyShared
 import FormLang.X86
+import FormLang.TenancyX86

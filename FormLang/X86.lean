@@ -344,6 +344,27 @@ theorem optimal_resources (p : Nat) (s : MSt) (hs : Needed p s) (r : Res) (hr : 
   have hs' : s.mem (PT + p) ≠ RO ∧ s.tlb (pcid s) p ≠ none := hs
   rw [cost_exact]; unfold lb; rw [if_pos hs']; cases r <;> simp_all [cv]
 
+/-! ## The VM layer callers see -/
+
+inductive VMOp | snapshot
+
+def VM (_p : Nat) : Iface Res where
+  Op := VMOp
+  St := Nat
+  step | .snapshot, _ => (RO, cv 5 1 0 1 1 0 0 0)
+
+def vmImpl (p : Nat) : Impl (VM p) Machine where
+  abs t := t.mem (PT + p)
+  code | .snapshot => code p
+  exact o t := by
+    cases o
+    exact ⟨(meets p t).1, cost_exact p t⟩
+
+/-- Any caller program, compiled to x86, costs exactly its VM-level cost. -/
+theorem caller_cost (p : Nat) (P : Prog VMOp Nat) (t : MSt) :
+    cost Machine ((vmImpl p).compile P) t = cost (VM p) P (t.mem (PT + p)) :=
+  (vmImpl p).cost_compile P t
+
 end Snapshot
 
 end FormLang.X86

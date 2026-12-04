@@ -144,8 +144,8 @@ What the proofs take as given, or do not model at all:
   (a failed walk is a no-op), no paging-structure caches, a walk costs exactly 4 loads,
   and SPEC_CTRL bits are stored but their speculative effect lives in the
   `TenancySpecV2` channel models. `snapshot` is re-proved on x86 (`X86.Snapshot`) with a
-  spec that requires no current-PCID TLB entry for the page. The tenancy layers above
-  (`TenancyIsa`, `Snapshot`) still use the RISC-V `ISA.lean`; porting them is open.
+  spec that requires no current-PCID TLB entry for the page. `TenancyIsa` and the snapshot VM layer are ported
+  (`TenancyX86.end_to_end`, `X86.Snapshot.caller_cost`); the RISC-V files remain for history.
 - **Stall prices are parameters.** The fence stall `fs`, IBPB cost `cI`, retpoline
   penalty `r` and SSBD stall `sd` are inputs. They are not derived from a
   microarchitecture.
