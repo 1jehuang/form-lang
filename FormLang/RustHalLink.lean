@@ -44,8 +44,13 @@ theorem zero_free_sound (c : MCall) (h0 : (charge c).get .zero = 0) :
     none_of [.PageZeroed] (halMayCharge c) = true := by
   cases c <;> first | (revert h0; decide) | rfl
 
-/-- `switchRoot` (snapshot/restore) does exactly one kind of hardware work: a CR3 load. -/
-theorem switchRoot_only_cr3 : halMayCharge .switchRoot = [.Cr3Switch] := by decide
+/-- `switchRoot` (snapshot/restore) may do only CR3 work plus local TLB
+invalidation: since the PCID switch path (`pcid::switch_cr3` / KPTI CR3
+pair) can reach `tlb::exec` for a recycled PCID, the extracted may-set grew
+from `[Cr3Switch]` to include local page/full flushes. Never a remote
+shootdown, allocation, zeroing or copy. -/
+theorem switchRoot_only_cr3 :
+    halMayCharge .switchRoot = [.Cr3Switch, .TlbLocalPage, .TlbLocalFull] := by decide
 
 /-! ### (e) Real mm syscalls vs the `linux_run` price list
 
