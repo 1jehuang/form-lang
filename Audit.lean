@@ -274,6 +274,11 @@ open FormLang
 #print axioms FormLang.RustTenancyLink.uacc_own
 #print axioms FormLang.RustTenancyLink.uaccess_wf
 #print axioms FormLang.RustTenancyLink.rust_uaccess_refines
+#print axioms FormLang.RustAddrSpace.sep
+#print axioms FormLang.RustAddrSpace.frameOwner_eq
+#print axioms FormLang.RustAddrSpace.paging_wf
+#print axioms FormLang.RustAddrSpace.rust_paging_refines
+#print axioms FormLang.RustAddrSpace.verus_facts_pinned
 #print axioms FormLang.Tenancy.Compose.sum_obs
 #print axioms FormLang.Tenancy.Compose.sum_purge
 #print axioms FormLang.Tenancy.Compose.sum_ni

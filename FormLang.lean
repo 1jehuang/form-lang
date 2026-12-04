@@ -53,6 +53,7 @@ import FormLang.TenancySetTlb
 import FormLang.TenancyCoresMin
 import FormLang.TenancyConc
 import FormLang.RustTenancyLink
+import FormLang.RustAddrSpace
 import FormLang.TenancySetEvict
 import FormLang.TenancySpecV2
 import FormLang.TenancyCapstone
