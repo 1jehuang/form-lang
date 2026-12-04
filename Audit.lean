@@ -247,3 +247,7 @@ open FormLang
 #print axioms FormLang.RustTenancyLink.rust_admitted_refines
 #print axioms FormLang.RustTenancyLink.checkM_ok
 #print axioms FormLang.RustTenancyLink.ownC_of_nomem
+#print axioms FormLang.Tenancy.SetHw.tlb_evict_leaks
+#print axioms FormLang.Tenancy.SetHw.loads_runK
+#print axioms FormLang.Tenancy.SetHw.kstep
+#print axioms FormLang.Tenancy.SetHw.kevict_ni
