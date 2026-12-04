@@ -216,3 +216,9 @@ open FormLang
 #print axioms FormLang.Tenancy.Link2.linkC
 #print axioms FormLang.Tenancy.Link2.colored_refines_kernel
 #print axioms FormLang.Tenancy.Link2.colored_end_to_end
+#print axioms FormLang.Tenancy.Spec.mit_ni
+#print axioms FormLang.Tenancy.Spec.mit_necessary
+#print axioms FormLang.Tenancy.Spec.fence_ni'
+#print axioms FormLang.Tenancy.Spec.mask_ni
+#print axioms FormLang.Tenancy.Spec.unmitigated_leaks
+#print axioms FormLang.Tenancy.Spec.mask_cheaper
