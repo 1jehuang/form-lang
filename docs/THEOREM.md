@@ -49,6 +49,23 @@ flush-and-reload eviction `epre`, fencing with `fs ≥ 1`, IBPB, SSBD, same core
 `joint_provides` states the price as the sum `0 + (0 + ...)` of per-channel prices,
 via the generic `Joint.dprod_provides` (product price = π₁ + π₂).
 
+**Shared-state coupling (`TenancyShared`).** Here all structures live in one state and
+feed each other inside a step: a TLB miss walks the page table, loading the PTE line
+through the same cache (filling and possibly evicting it), then the data line goes
+through the cache; a transient load runs the same translate-and-access path (it fills
+TLB and cache, its result is dropped); a CAS on a shared line goes through the shared
+LLC set and per-core L1 with write-invalidate coherence, visible as a coherence-miss
+cost. Plain NI is false, with two machine-checked counterexamples: `cas_leaks` (another
+tenant's CAS invalidates my L1 copy) and `pt_leaks` (uncolored page-table lines: another
+tenant's walk warms my PTE line). Minimal fix: data and page-table lines colored to their
+owner, shared lines in uncolored sets, transient loads masked into the caller's region,
+and the **sequence of shared-line CAS operations is declassified** (stated leakage).
+`shared_ni`: each tenant's view (results and all costs) depends only on its own ops and
+the CAS sequence; `strict_ni`: plain NI on CAS-free traces. `shared_exact`: per-tenant
+results and per-event costs are identical to a reference with a dedicated machine per
+tenant and CAS broadcast to all copies, so `shared_cost_complete` holds at price 0 in
+every resource. `fix_inhabited` shows the coloring hypotheses are satisfiable.
+
 ## Cheapest choices (Pareto)
 
 `FormLang.Tenancy.Pareto.pareto`: for each channel, the chosen mitigation costs no
@@ -104,6 +121,8 @@ with every `πᵢ = 0`.
 | Interleaved composition | `Machine.machine_theorem`, `Compose.sum_ni` | `TenancyMachine.lean`, `TenancyCompose.lean` |
 | Price additivity of the product | `Joint.dprod_ni`, `Joint.dprod_provides` | `TenancyJoint.lean` |
 | Synchronous whole machine: NI + CostComplete | `JointMachine.joint_theorem`, `joint_ni`, `joint_provides` | `TenancyJointMachine.lean` |
+| Shared-state coupling: counterexamples | `Shared.cas_leaks`, `Shared.pt_leaks` | `TenancyShared.lean` |
+| Shared-state coupling: NI with declassified CAS, exact cost | `Shared.shared_ni`, `strict_ni`, `shared_exact`, `shared_cost_complete` | `TenancyShared.lean` |
 
 (Namespaces are under `FormLang.Tenancy`.)
 
@@ -131,10 +150,13 @@ What the proofs take as given, or do not model at all:
 - **Initial states.** Several results need an initial state that satisfies an
   invariant: `EInv`, `KInv`, and `Conc.Inv` (each L1 holds only its own tenant's lines).
 - **Restore** is excluded from the colored whole-kernel link.
-- **Cross-channel coupling** is synchronous, not through shared state: in `JM` every op and
-  every switch drives all channels together and costs add, but each channel keeps its own
-  state component. One structure (say, one cache) feeding another (the TLB) inside a
-  single step is not modeled.
+- **Cross-channel coupling.** `JM` couples channels synchronously with separate state.
+  `TenancyShared` models shared-state coupling (page walk through the cache, transient
+  fills of cache and TLB, CAS coherence) in one state, but over a smaller structure set:
+  a direct-mapped cache, a one-level page walk (one PTE line per address), no BTB or
+  store buffer, and no `Link2` kernel refinement. Its leakage is the declassified
+  shared-CAS sequence (who, when, which line), and it needs the coloring hypotheses
+  `hcol`, `hpte`, `hshc` and the transient-load mask (the `ok` guard).
 - **Joint reference machine.** Whole-machine cost-completeness is relative to `JE` (the
   listed alternatives per channel; the cores channel is compared with itself). It also
   needs `hGW` (G's code is `Wq`), `fs ≥ 1`, and eviction start states with `KInv`/`EInv`
