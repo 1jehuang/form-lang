@@ -303,3 +303,13 @@ open FormLang
 #print axioms FormLang.Tenancy.Machine.machine_theorem
 #print axioms FormLang.Tenancy.Machine.kernel_of_machine
 #print axioms FormLang.Tenancy.Machine.side_of_machine
+#print axioms FormLang.Tenancy.Joint.toD_view
+#print axioms FormLang.Tenancy.Joint.toD_purge
+#print axioms FormLang.Tenancy.Joint.toD_ni
+#print axioms FormLang.Tenancy.Joint.toD_sim
+#print axioms FormLang.Tenancy.Joint.dprod_view
+#print axioms FormLang.Tenancy.Joint.dprod_purge
+#print axioms FormLang.Tenancy.Joint.dprod_ni
+#print axioms FormLang.Tenancy.Joint.lrel_zip
+#print axioms FormLang.Tenancy.Joint.dprod_provides
+#print axioms FormLang.Tenancy.Joint.provides_refl

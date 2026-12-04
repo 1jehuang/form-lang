@@ -59,3 +59,4 @@ import FormLang.TenancyCapstone
 import FormLang.TenancyPareto
 import FormLang.TenancyCompose
 import FormLang.TenancyMachine
+import FormLang.TenancyJoint
