@@ -524,3 +524,10 @@ open FormLang
 #print axioms FormLang.X86.CoreSched.pinned_NI
 #print axioms FormLang.X86.CoreSched.pcid_switch_leaks
 #print axioms FormLang.X86.CoreSched.smt_leaks
+#print axioms FormLang.X86.Plru.gen
+#print axioms FormLang.X86.Plru.flush_ni
+#print axioms FormLang.X86.Plru.pinned_ni
+#print axioms FormLang.X86.Plru.pinned_NI
+#print axioms FormLang.X86.Plru.plru_hit_again
+#print axioms FormLang.X86.Plru.plru_pcid_switch_leaks
+#print axioms FormLang.X86.Plru.plru_smt_leaks
