@@ -395,6 +395,16 @@ open FormLang
 #print axioms FormLang.X86.user_sup_faults
 #print axioms FormLang.X86.store_sets_D
 #print axioms FormLang.X86.xlate_miss
+#print axioms FormLang.X86.miss_denied
+#print axioms FormLang.X86.hit_denied
+#print axioms FormLang.X86.smap_denies
+#print axioms FormLang.X86.stac_allows
+#print axioms FormLang.X86.pkey_ad_denies
+#print axioms FormLang.X86.pkey_wd_denies
+#print axioms FormLang.X86.pkey_ignores_sup
+#print axioms FormLang.X86.nx_denies
+#print axioms FormLang.X86.smep_denies
+#print axioms FormLang.X86.walk_example_xd_pk
 #print axioms FormLang.Isa.exec_sound
 #print axioms FormLang.Isa.while_exact
 #print axioms FormLang.Isa.Triple.isa

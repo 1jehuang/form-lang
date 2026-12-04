@@ -145,9 +145,14 @@ What the proofs take as given, or do not model at all:
   A in every entry read, a permitted walking store sets D in the leaf, and a store hit
   whose cached D is clear re-walks (`store_sets_D`, `xlate_AD`). Software page-table
   writes are still counted only by `ptWrite`; hardware A/D updates are separated
-  (`noptw_pt` allows only A/D-set entries to change).
+  (`noptw_pt` allows only A/D-set entries to change). XD (ORed over levels, gated by
+  EFER.NXE), SMEP and SMAP (with RFLAGS.AC) and protection keys (leaf bits 59..62, PKRU
+  AD/WD on user pages, read live so PKRU writes need no flush) are modeled as permission
+  predicates (`allowed`, `fetchAllowed`; `smap_denies`, `pkey_ad_denies`, `nx_denies`,
+  `smep_denies`, `hit_denied`). Instruction fetch is not a machine step (code is not in
+  modeled memory), so XD and SMEP are checked only by `fetchAllowed`.
   Assumed, not proved, to match the SDM: word-addressed memory, the kernel direct map
-  as an identity window above `KBASE`, CR4.PGE and CR0.WP always on, no NX/SMEP/SMAP/PKU, A/D set non-atomically within the walk, no faults as exceptions
+  as an identity window above `KBASE`, CR4.PGE and CR0.WP always on, no WRPKRU/STAC/CLAC instructions (PKRU, AC, NXE, SMEP, SMAP are state fields), A/D set non-atomically within the walk, no faults as exceptions
   (a failed walk is a no-op), no paging-structure caches, a walk costs one load per entry read,
   and SPEC_CTRL bits are stored but their speculative effect lives in the
   `TenancySpecV2` channel models. `snapshot` is re-proved on x86 (`X86.Snapshot`) with a

@@ -56,6 +56,12 @@ structure MSt where
   specCtrl : Nat
   /-- Current privilege level (3 = user). -/
   cpl : Nat := 0
+  /-- `EFER.NXE`, `CR4.SMEP`, `CR4.SMAP`, `RFLAGS.AC`, and the `PKRU` register. -/
+  nxe : Bool := true
+  smep : Bool := true
+  smap : Bool := true
+  ac : Bool := false
+  pkru : Nat := 0
 
 def upd (f : Nat → Nat) (a v : Nat) : Nat → Nat := fun x => if x = a then v else f x
 
@@ -64,7 +70,11 @@ def root (s : MSt) : Nat := s.cr3 / 4096 * 4096
 def vpn (va : Nat) : Nat := va / 4096
 def idx (va lvl : Nat) : Nat := va / 2 ^ (12 + 9 * lvl) % 512
 def present (e : Nat) : Bool := e % 2 = 1
-def nextBase (e : Nat) : Nat := e / 4096 * 4096
+/-- Physical address bits 12..51 of an entry (bits 52..63 hold PK and XD). -/
+def nextBase (e : Nat) : Nat := e % 2 ^ 52 / 4096 * 4096
+def xdBit (e : Nat) : Bool := e / 2 ^ 63 % 2 = 1
+/-- Protection key, bits 59..62 of the leaf. -/
+def pkOf (e : Nat) : Nat := e / 2 ^ 59 % 16
 
 def psBit (e : Nat) : Bool := e / 128 % 2 = 1
 def gBit (e : Nat) : Bool := e / 256 % 2 = 1
@@ -92,37 +102,42 @@ structure Leaf where
   u : Bool
   g : Bool
   addr : Nat
+  /-- Effective execute-disable (ORed over levels) and the leaf's protection key. -/
+  nx : Bool := false
+  pk : Nat := 0
 
 /-- Walk from level `l` (3 = PML4, 2 = PDPT, 1 = PD, 0 = PT) at table `b`, with the
 permissions accumulated so far. Sets the accessed bit of every present entry it reads.
 Returns the leaf (or a fault), the number of entries read, and the new memory. A `PS`
 bit at level 2 (1 GiB) or 1 (2 MiB) ends the walk; the TLB then caches the 4 KiB piece
 of the large page that `va` falls in. -/
-def walkL (va : Nat) : Nat → Nat → Bool → Bool → (Nat → Nat) → Option Leaf × Nat × (Nat → Nat)
-  | l, b, w, u, mem =>
+def walkL (va : Nat) : Nat → Nat → Bool → Bool → Bool → (Nat → Nat) → Option Leaf × Nat × (Nat → Nat)
+  | l, b, w, u, x, mem =>
     let a := b + idx va l
     let e := mem a
     if present e then
       let m1 := upd mem a (setA e)
       let w' := w && wBit e
       let u' := u && uBit e
+      let x' := x || xdBit e
       match l with
-      | 0 => (some ⟨nextBase e, w', u', gBit e, a⟩, 1, m1)
+      | 0 => (some ⟨nextBase e, w', u', gBit e, a, x', pkOf e⟩, 1, m1)
       | l + 1 =>
         if (l + 1 = 1 ∨ l + 1 = 2) ∧ psBit e then
-          (some ⟨e / 2 ^ (12 + 9 * (l + 1)) * 2 ^ (12 + 9 * (l + 1)) +
-            va % 2 ^ (12 + 9 * (l + 1)) / 4096 * 4096, w', u', gBit e, a⟩, 1, m1)
-        else let r := walkL va l (nextBase e) w' u' m1; (r.1, r.2.1 + 1, r.2.2)
+          (some ⟨e % 2 ^ 52 / 2 ^ (12 + 9 * (l + 1)) * 2 ^ (12 + 9 * (l + 1)) +
+            va % 2 ^ (12 + 9 * (l + 1)) / 4096 * 4096, w', u', gBit e, a, x', pkOf e⟩, 1, m1)
+        else let r := walkL va l (nextBase e) w' u' x' m1; (r.1, r.2.1 + 1, r.2.2)
     else (none, 1, mem)
 
 /-- The 4-level walk from the root. -/
 def walk (mem : Nat → Nat) (r va : Nat) : Option Leaf × Nat × (Nat → Nat) :=
-  walkL va 3 r true true mem
+  walkL va 3 r true true false mem
 
-/-- TLB entries cache `frame + 2·W + 4·U + 64·D`. -/
-def enc (f : Nat) (w u d : Bool) : Nat :=
-  f + (if w then 2 else 0) + (if u then 4 else 0) + (if d then 64 else 0)
-def fr (v : Nat) : Nat := v / 4096 * 4096
+/-- TLB entries cache `frame + 2·W + 4·U + 64·D + 2^59·PK + 2^63·XD`, the PTE layout. -/
+def enc (L : Leaf) (d : Bool) : Nat :=
+  L.frame % 2 ^ 52 + (if L.w then 2 else 0) + (if L.u then 4 else 0) + (if d then 64 else 0) +
+    L.pk % 16 * 2 ^ 59 + (if L.nx then 2 ^ 63 else 0)
+def fr (v : Nat) : Nat := nextBase v
 
 /-- TLB lookup: the current PCID's entry, else a global entry. -/
 def look (t : Nat → Nat → Option Nat) (q v : Nat) : Option Nat :=
@@ -130,9 +145,20 @@ def look (t : Nat → Nat → Option Nat) (q v : Nat) : Option Nat :=
   | some f => some f
   | none => t GTAG v
 
-/-- Access allowed by cached or walked permissions: writes need W (CR0.WP on), user
-accesses need U. -/
-def allowed (wr user w u : Bool) : Bool := (!wr || w) && (!user || u)
+/-- Data access allowed by cached or walked permissions (SDM 4.6): writes need W
+(CR0.WP on, so also in supervisor mode); user mode needs U; supervisor access to a user
+page faults under SMAP unless RFLAGS.AC; on user pages the protection key's PKRU
+access-disable bit blocks all data access and write-disable blocks writes. -/
+def allowed (s : MSt) (wr w u : Bool) (pk : Nat) : Bool :=
+  let user := decide (s.cpl = 3)
+  (!wr || w) && (!user || u) && !(s.smap && !user && u && !s.ac) &&
+    (!u || (s.pkru / 2 ^ (2 * pk) % 2 == 0 && (!wr || s.pkru / 2 ^ (2 * pk + 1) % 2 == 0)))
+
+/-- Instruction fetch allowed: XD (with EFER.NXE) forbids it, user mode needs U, and
+SMEP forbids supervisor fetch from user pages. Protection keys do not apply to fetches. -/
+def fetchAllowed (s : MSt) (u nx : Bool) : Bool :=
+  let user := decide (s.cpl = 3)
+  !(s.nxe && nx) && (!user || u) && !(s.smep && !user && u)
 
 /-- Translate for a read (`wr = false`) or write. Kernel direct map; else a TLB hit with
 sufficient permissions (a write to an entry whose cached D is clear re-walks to set D);
@@ -145,10 +171,10 @@ def xmiss (s : MSt) (va : Nat) (wr : Bool) :
   match r.1 with
   | none => (none, s.tlb, r.2.1, r.2.2)
   | some L =>
-    if allowed wr (decide (s.cpl = 3)) L.w L.u then
+    if allowed s wr L.w L.u L.pk then
       (some (L.frame + va % 4096),
         fun q v => if q = (if L.g then GTAG else pcid s) ∧ v = vpn va
-          then some (enc L.frame L.w L.u (wr || dBit (r.2.2 L.addr))) else s.tlb q v,
+          then some (enc L (wr || dBit (r.2.2 L.addr))) else s.tlb q v,
         r.2.1, if wr then upd r.2.2 L.addr (setD (r.2.2 L.addr)) else r.2.2)
     else (none, s.tlb, r.2.1, r.2.2)
 
@@ -163,7 +189,7 @@ def xlate (s : MSt) (va : Nat) (wr : Bool) :
   if KBASE ≤ va then (some (va - KBASE), s.tlb, 0, s.mem) else
   if hitOk s va wr then
     let v := (look s.tlb (pcid s) (vpn va)).getD 0
-    ((if allowed wr (decide (s.cpl = 3)) (wBit v) (uBit v) then some (fr v + va % 4096) else none),
+    ((if allowed s wr (wBit v) (uBit v) (pkOf v) then some (fr v + va % 4096) else none),
       s.tlb, 0, s.mem)
   else xmiss s va wr
 
@@ -274,15 +300,16 @@ theorem specctrl_set (s : MSt) (h1 : s.reg 1 = SPEC_CTRL) :
 theorem lfence_spec (s : MSt) : step .lfence s = (s, cv 1 0 0 0 0 0 1 0) := rfl
 
 /-- A walk reads between 1 and `l + 1` entries. -/
-theorem walkL_len (va : Nat) : ∀ l b w u mem,
-    1 ≤ (walkL va l b w u mem).2.1 ∧ (walkL va l b w u mem).2.1 ≤ l + 1
-  | 0, b, w, u, mem => by rw [walkL]; split <;> simp
-  | l + 1, b, w, u, mem => by
+theorem walkL_len (va : Nat) : ∀ l b w u x mem,
+    1 ≤ (walkL va l b w u x mem).2.1 ∧ (walkL va l b w u x mem).2.1 ≤ l + 1
+  | 0, b, w, u, x, mem => by rw [walkL]; split <;> simp
+  | l + 1, b, w, u, x, mem => by
     rw [walkL]; split
     · simp only; split
       · simp
       · have := walkL_len va l (nextBase (mem (b + idx va (l + 1))))
           (w && wBit (mem (b + idx va (l + 1)))) (u && uBit (mem (b + idx va (l + 1))))
+          (x || xdBit (mem (b + idx va (l + 1))))
           (upd mem (b + idx va (l + 1)) (setA (mem (b + idx va (l + 1)))))
         simp only; omega
     · simp
@@ -315,20 +342,20 @@ theorem ADonly_upd {m : Nat → Nat} {a v : Nat} (hv : AD v) : ADonly m (upd m a
   · exact Or.inl rfl
 
 /-- The walk only sets A bits. -/
-theorem walkL_AD (va : Nat) : ∀ l b w u mem, ADonly mem (walkL va l b w u mem).2.2
-  | 0, b, w, u, mem => by
+theorem walkL_AD (va : Nat) : ∀ l b w u x mem, ADonly mem (walkL va l b w u x mem).2.2
+  | 0, b, w, u, x, mem => by
     rw [walkL]; split
     · exact ADonly_upd (setA_AD _)
     · exact ADonly_refl _
-  | l + 1, b, w, u, mem => by
+  | l + 1, b, w, u, x, mem => by
     rw [walkL]; split
     · simp only; split
       · exact ADonly_upd (setA_AD _)
-      · exact ADonly_trans (ADonly_upd (setA_AD _)) (walkL_AD va l _ _ _ _)
+      · exact ADonly_trans (ADonly_upd (setA_AD _)) (walkL_AD va l _ _ _ _ _)
     · exact ADonly_refl _
 
 theorem xmiss_AD (s : MSt) (va : Nat) (wr : Bool) : ADonly s.mem (xmiss s va wr).2.2.2 := by
-  have hw : ADonly s.mem (walk s.mem (root s) va).2.2 := walkL_AD va 3 (root s) true true s.mem
+  have hw : ADonly s.mem (walk s.mem (root s) va).2.2 := walkL_AD va 3 (root s) true true false s.mem
   unfold xmiss; generalize walk s.mem (root s) va = r at *
   rcases r with ⟨_ | L, c, m⟩
   · exact hw
@@ -357,9 +384,9 @@ theorem xlate_miss (s : MSt) (va : Nat) (wr : Bool) (hk : va < KBASE)
 theorem miss_walks (s : MSt) (va : Nat) (wr : Bool) (hk : va < KBASE)
     (hm : look s.tlb (pcid s) (vpn va) = none) :
     1 ≤ (xlate s va wr).2.2.1 ∧ (xlate s va wr).2.2.1 ≤ 4 := by
-  have := walkL_len va 3 (root s) true true s.mem
+  have := walkL_len va 3 (root s) true true false s.mem
   rw [xlate_miss s va wr hk hm]; unfold xmiss walk at *
-  generalize walkL va 3 (root s) true true s.mem = r at *
+  generalize walkL va 3 (root s) true true false s.mem = r at *
   rcases r with ⟨_ | L, c, m⟩
   · exact this
   · dsimp only; split <;> exact this
@@ -367,7 +394,7 @@ theorem miss_walks (s : MSt) (va : Nat) (wr : Bool) (hk : va < KBASE)
 /-- A read hit (own PCID or global) with sufficient cached permissions does not walk
 and returns the cached frame (possibly stale: stores do not update the TLB). -/
 theorem hit_nowalk (s : MSt) (va f : Nat) (hk : va < KBASE) (hh : look s.tlb (pcid s) (vpn va) = some f)
-    (ha : allowed false (decide (s.cpl = 3)) (wBit f) (uBit f) = true) :
+    (ha : allowed s false (wBit f) (uBit f) (pkOf f) = true) :
     xlate s va false = (some (fr f + va % 4096), s.tlb, 0, s.mem) := by
   have ho : hitOk s va false = true := by simp [hitOk, hh]
   simp only [xlate, Nat.not_le.mpr hk, if_false, ho, if_true, hh, Option.getD_some, ha]
@@ -387,10 +414,66 @@ theorem user_sup_faults (s : MSt) (va : Nat) (wr : Bool) (L : Leaf) (c : Nat) (m
   rw [xlate_miss s va wr hk hm]; unfold xmiss; rw [hw]
   simp [allowed, hL, hu]
 
+/-- A denied access on a TLB miss faults. -/
+theorem miss_denied (s : MSt) (va : Nat) (wr : Bool) (L : Leaf) (c : Nat) (m : Nat → Nat)
+    (hk : va < KBASE) (hm : look s.tlb (pcid s) (vpn va) = none)
+    (hw : walk s.mem (root s) va = (some L, c, m)) (hd : allowed s wr L.w L.u L.pk = false) :
+    (xlate s va wr).1 = none := by
+  rw [xlate_miss s va wr hk hm]; unfold xmiss; rw [hw]; simp [hd]
+
+/-- A denied access on a usable TLB hit faults (the cached permissions are rechecked,
+and PKRU/SMAP state is read live, so changing PKRU needs no TLB flush). -/
+theorem hit_denied (s : MSt) (va f : Nat) (wr : Bool) (hk : va < KBASE)
+    (hh : look s.tlb (pcid s) (vpn va) = some f) (ho : hitOk s va wr = true)
+    (hd : allowed s wr (wBit f) (uBit f) (pkOf f) = false) : (xlate s va wr).1 = none := by
+  simp [xlate, Nat.not_le.mpr hk, ho, hh, hd]
+
+/-- SMAP: a supervisor data access to a user page faults when RFLAGS.AC is clear. -/
+theorem smap_denies (s : MSt) (wr w : Bool) (pk : Nat) (hc : s.cpl ≠ 3) (hs : s.smap = true)
+    (ha : s.ac = false) : allowed s wr w true pk = false := by
+  simp [allowed, hc, hs, ha]
+
+/-- With RFLAGS.AC set (STAC), the supervisor may read a user page (key permitting). -/
+theorem stac_allows (s : MSt) (pk : Nat) (hc : s.cpl ≠ 3) (ha : s.ac = true)
+    (hp : s.pkru / 2 ^ (2 * pk) % 2 = 0) : allowed s false false true pk = true := by
+  simp [allowed, hc, ha, hp]
+
+/-- PKRU access-disable for a key blocks reads of user pages with that key. -/
+theorem pkey_ad_denies (s : MSt) (wr w : Bool) (pk : Nat) (hp : s.pkru / 2 ^ (2 * pk) % 2 = 1) :
+    allowed s wr w true pk = false := by
+  simp [allowed, hp]
+
+/-- PKRU write-disable blocks writes but not reads. -/
+theorem pkey_wd_denies (s : MSt) (pk : Nat) (hp : s.pkru / 2 ^ (2 * pk + 1) % 2 = 1) :
+    allowed s true true true pk = false := by
+  simp [allowed, hp]
+
+/-- Protection keys do not restrict supervisor pages. -/
+theorem pkey_ignores_sup (s : MSt) (wr : Bool) (pk : Nat) (hc : s.cpl ≠ 3) :
+    allowed s wr true false pk = true := by
+  simp [allowed, hc]
+
+/-- XD with EFER.NXE forbids instruction fetch. -/
+theorem nx_denies (s : MSt) (u : Bool) (hn : s.nxe = true) : fetchAllowed s u true = false := by
+  simp [fetchAllowed, hn]
+
+/-- SMEP forbids supervisor fetches from user pages. -/
+theorem smep_denies (s : MSt) (nx : Bool) (hc : s.cpl ≠ 3) (hs : s.smep = true) :
+    fetchAllowed s true nx = false := by
+  simp [fetchAllowed, hc, hs]
+
+/-- Concrete walk with XD in the PD entry only and key 5 in the leaf: XD propagates
+down (ORed), the key comes from the leaf, and the frame ignores bits 52..63. -/
+theorem walk_example_xd_pk :
+    let r := walk (fun a => if a = 0x1000 then 0x2007 else if a = 0x2000 then 0x3007
+      else if a = 0x3000 then 2 ^ 63 + 0x4007 else if a = 0x4000 then 5 * 2 ^ 59 + 0x5007 else 0)
+      0x1000 0x123
+    r.1.map (fun L => (L.frame, L.nx, L.pk)) = some (0x5000, true, 5) := by decide
+
 /-- A permitted store that walks sets the dirty bit of the leaf entry. -/
 theorem store_sets_D (s : MSt) (va : Nat) (L : Leaf) (c : Nat) (m : Nat → Nat) (hk : va < KBASE)
     (hm : look s.tlb (pcid s) (vpn va) = none) (hw : walk s.mem (root s) va = (some L, c, m))
-    (ha : allowed true (decide (s.cpl = 3)) L.w L.u = true) :
+    (ha : allowed s true L.w L.u L.pk = true) :
     dBit ((xlate s va true).2.2.2 L.addr) = true := by
   rw [xlate_miss s va true hk hm]; unfold xmiss; rw [hw]
   simp [ha, upd, setD_dBit]
