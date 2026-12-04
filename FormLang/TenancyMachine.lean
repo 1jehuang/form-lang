@@ -197,6 +197,7 @@ end
 /-! ## The composed machine -/
 
 section
+open Link2
 variable (n : Nat) (own col : Nat → Tn) (K : Tn) (k : Nat → Nat) (P : Nat) (msk : Tn → Nat → Nat)
   (cI r sd : Nat) (pin : Tn → Nat) (m : Nat → Nat)
 

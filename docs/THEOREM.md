@@ -35,7 +35,9 @@ The theorem's arguments are the parameters: `n` (sets), `own` (address owner), `
 **Important caveat.** Today the capstone is a *conjunction*: items 2 to 6 are each
 proved against their own small hardware model, and those models share only the
 tenant type and the ownership map. Only item 1 runs through the full kernel link
-(`TenancyLink2`). Composing all channels in one machine is in progress (item 21).
+(`TenancyLink2`). All six channels are composed into one machine (`TenancyMachine.machine`) with a single
+theorem `machine_theorem`: the machine is NI, and its kernel tier refines Link2 and is
+cost-complete. Each op drives exactly one channel and channel states are disjoint.
 
 ## Cheapest choices (Pareto)
 
@@ -114,5 +116,7 @@ What the proofs take as given, or do not model at all:
 - **Initial states.** Several results need an initial state that satisfies an
   invariant: `EInv`, `KInv`, and `Conc.Inv` (each L1 holds only its own tenant's lines).
 - **Restore** is excluded from the colored whole-kernel link.
-- **Composition across channels** is not yet proved (see the caveat above).
+- **Cross-channel interaction** is not modeled: `machine` composes channels with disjoint
+  state (`sum_ni`). Shared microarchitectural state between channels would need `prod_ni`
+  or a joint model. Cost-completeness is proved for the kernel tier only.
 - **Concurrency** is lock-step rounds, serialized in list order within a round.
