@@ -138,13 +138,14 @@ What the proofs take as given, or do not model at all:
   subset: 4-level paging with present bits, CR3 = base | PCID with the bit-63 no-flush
   rule, a PCID-tagged TLB that page-table stores do not update, INVLPG (current PCID),
   INVPCID types 0-3, LFENCE, and WRMSR to IA32_PRED_CMD (IBPB clears the BTB) and
-  IA32_SPEC_CTRL. Assumed, not proved, to match the SDM: word-addressed memory, no
-  global pages, no large pages (the kernel direct map is an identity window above
-  `KBASE`), no permission/U-S/NX bits, no accessed/dirty bits, no faults as exceptions
-  (a failed walk is a no-op), no paging-structure caches, a walk costs exactly 4 loads,
+  IA32_SPEC_CTRL, global pages (`G`, kept across PCIDs and CR3 writes, INVPCID 2 vs 3) and
+  2 MiB / 1 GiB pages (`PS`; the TLB caches the 4 KiB piece, a legal splintering).
+  Assumed, not proved, to match the SDM: word-addressed memory, the kernel direct map
+  as an identity window above `KBASE`, CR4.PGE always on, no permission/U-S/NX bits, no accessed/dirty bits, no faults as exceptions
+  (a failed walk is a no-op), no paging-structure caches, a walk costs one load per entry read,
   and SPEC_CTRL bits are stored but their speculative effect lives in the
   `TenancySpecV2` channel models. `snapshot` is re-proved on x86 (`X86.Snapshot`) with a
-  spec that requires no current-PCID TLB entry for the page. `TenancyIsa` and the snapshot VM layer are ported
+  spec that requires no TLB entry (current PCID or global) for the page. `TenancyIsa` and the snapshot VM layer are ported
   (`TenancyX86.end_to_end`, `X86.Snapshot.caller_cost`); the RISC-V files remain for history.
 - **Stall prices are parameters.** The fence stall `fs`, IBPB cost `cI`, retpoline
   penalty `r` and SSBD stall `sd` are inputs. They are not derived from a

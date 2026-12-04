@@ -383,3 +383,9 @@ open FormLang
 #print axioms FormLang.Tenancy.X86.caller_cost_e2e
 #print axioms FormLang.Tenancy.X86.deferred_invisible
 #print axioms FormLang.Tenancy.X86.end_to_end
+#print axioms FormLang.X86.invpcid_single_keeps_global
+#print axioms FormLang.X86.invpcid_nonglobal
+#print axioms FormLang.X86.movCr3_keeps_global
+#print axioms FormLang.X86.walkL_len
+#print axioms FormLang.X86.walk_example_2m
+#print axioms FormLang.X86.walk_example_1g

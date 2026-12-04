@@ -8,16 +8,20 @@ import FormLang.Gap
 State: general registers, physical memory (word-addressed), `CR3`, a PCID-tagged TLB,
 the indirect-branch predictor (BTB) and the `IA32_SPEC_CTRL` MSR.
 
-* **4-level paging.** `walk` reads PML4, PDPT, PD, PT entries (9 index bits each,
-  bits 47..12 of the virtual address), checks the present bit (bit 0) at each level,
-  and takes the next table's base from bits 12 and up. Every walk counts 4 `walk` loads.
+* **4-level paging with large pages.** `walk` reads PML4, PDPT, PD, PT entries (9 index
+  bits each, bits 47..12 of the virtual address), checks the present bit (bit 0) at
+  each level, and takes the next table's base from bits 12 and up. `PS` (bit 7) in a
+  PDPT/PD entry maps a 1 GiB/2 MiB page and ends the walk. `walk` loads = entries read.
+* **Global pages.** `G` (bit 8) in the leaf (CR4.PGE assumed on): the translation is
+  cached under tag `GTAG`, matching every PCID. MOV CR3 and INVPCID types 0/1/3 keep it;
+  INVLPG and INVPCID type 2 remove it.
 * **CR3 / PCID.** `CR3 = base | pcid` with the PCID in bits 11..0. `MOV CR3` with bit 63
   set keeps the TLB; with bit 63 clear it invalidates the entries of the new PCID
-  (SDM Vol. 3A 4.10.4.1; global pages are not modeled).
+  (SDM Vol. 3A 4.10.4.1).
 * **TLB.** Indexed by (PCID, virtual page). A miss walks and fills; a faulting walk
   fills nothing. Stores to page tables do *not* update the TLB.
 * **INVLPG** invalidates one page in the current PCID. **INVPCID** types 0 (one address
-  in a PCID), 1 (one PCID), 2 and 3 (all PCIDs; identical here since no global pages).
+  in a PCID), 1 (one PCID), 2 (all, including global), 3 (all except global).
 * **LFENCE** is a speculation barrier (`fence` resource). **WRMSR** with `ECX = 0x49`
   (`IA32_PRED_CMD`) and `EAX` bit 0 is **IBPB**: it clears the BTB. `ECX = 0x48` writes
   `IA32_SPEC_CTRL` (bit 0 IBRS, bit 1 STIBP, bit 2 SSBD).
@@ -60,26 +64,47 @@ def idx (va lvl : Nat) : Nat := va / 2 ^ (12 + 9 * lvl) % 512
 def present (e : Nat) : Bool := e % 2 = 1
 def nextBase (e : Nat) : Nat := e / 4096 * 4096
 
-/-- One level of the walk. -/
-def lvl (mem : Nat → Nat) (va : Nat) (l : Nat) (b : Option Nat) : Option Nat :=
-  match b with
-  | none => none
-  | some base => let e := mem (base + idx va l); if present e then some (nextBase e) else none
+def psBit (e : Nat) : Bool := e / 128 % 2 = 1
+def gBit (e : Nat) : Bool := e / 256 % 2 = 1
 
-/-- The 4-level walk: PML4 (level 3) → PDPT → PD → PT (level 0); returns the frame base. -/
-def walk (mem : Nat → Nat) (r va : Nat) : Option Nat :=
-  lvl mem va 0 (lvl mem va 1 (lvl mem va 2 (lvl mem va 3 (some r))))
+/-- The TLB tag under which global translations are cached (outside the 12-bit PCID
+range, so no PCID operation reaches it). -/
+def GTAG : Nat := 4096
 
-/-- Translate: kernel direct map, else TLB, else walk and fill. Returns the physical
-address (if mapped), the new TLB and the number of walk loads. -/
+/-- Walk from level `l` (3 = PML4, 2 = PDPT, 1 = PD, 0 = PT) at table `b`. Returns the
+4 KiB frame backing `va` and the global bit of the leaf, and the number of entries
+read. A `PS` bit at level 2 (1 GiB page) or level 1 (2 MiB page) ends the walk; the
+TLB then caches the 4 KiB piece of the large page that `va` falls in. -/
+def walkL (mem : Nat → Nat) (va : Nat) : Nat → Nat → Option (Nat × Bool) × Nat
+  | 0, b => let e := mem (b + idx va 0)
+      (if present e then some (nextBase e, gBit e) else none, 1)
+  | l + 1, b => let e := mem (b + idx va (l + 1))
+      if present e then
+        if (l + 1 = 1 ∨ l + 1 = 2) ∧ psBit e then
+          (some (e / 2 ^ (12 + 9 * (l + 1)) * 2 ^ (12 + 9 * (l + 1)) +
+            va % 2 ^ (12 + 9 * (l + 1)) / 4096 * 4096, gBit e), 1)
+        else let r := walkL mem va l (nextBase e); (r.1, r.2 + 1)
+      else (none, 1)
+
+/-- The 4-level walk from the root. -/
+def walk (mem : Nat → Nat) (r va : Nat) : Option (Nat × Bool) × Nat := walkL mem va 3 r
+
+/-- TLB lookup: the current PCID's entry, else a global entry. -/
+def look (t : Nat → Nat → Option Nat) (q v : Nat) : Option Nat :=
+  match t q v with
+  | some f => some f
+  | none => t GTAG v
+
+/-- Translate: kernel direct map, else TLB, else walk and fill (global leaves under
+`GTAG`). Returns the physical address (if mapped), the new TLB and the walk loads. -/
 def xlate (s : MSt) (va : Nat) : Option Nat × (Nat → Nat → Option Nat) × Nat :=
   if KBASE ≤ va then (some (va - KBASE), s.tlb, 0) else
-  match s.tlb (pcid s) (vpn va) with
+  match look s.tlb (pcid s) (vpn va) with
   | some f => (some (f + va % 4096), s.tlb, 0)
   | none => match walk s.mem (root s) va with
-    | none => (none, s.tlb, 4)
-    | some f => (some (f + va % 4096),
-        fun q v => if q = pcid s ∧ v = vpn va then some f else s.tlb q v, 4)
+    | (none, w) => (none, s.tlb, w)
+    | (some (f, g), w) => (some (f + va % 4096),
+        fun q v => if q = (if g then GTAG else pcid s) ∧ v = vpn va then some f else s.tlb q v, w)
 
 def invPage (t : Nat → Nat → Option Nat) (q v : Nat) : Nat → Nat → Option Nat :=
   fun q' v' => if q' = q ∧ v' = v then none else t q' v'
@@ -112,10 +137,14 @@ def step : Insn → MSt → MSt × Cost Res
       let c := v % 2 ^ 63
       ({ s with cr3 := c, tlb := if v / 2 ^ 63 % 2 = 1 then s.tlb else invPcid s.tlb (c % 4096) },
         cv 1 0 0 0 1 0 0 0)
-  | .invlpg ra, s => ({ s with tlb := invPage s.tlb (pcid s) (vpn (s.reg ra)) }, cv 1 0 0 0 1 0 0 0)
+  | .invlpg ra, s =>
+      ({ s with tlb := invPage (invPage s.tlb (pcid s) (vpn (s.reg ra))) GTAG (vpn (s.reg ra)) },
+        cv 1 0 0 0 1 0 0 0)
   | .invpcid ty rq ra, s =>
-      ({ s with tlb := if ty = 0 then invPage s.tlb (s.reg rq) (vpn (s.reg ra))
-          else if ty = 1 then invPcid s.tlb (s.reg rq) else fun _ _ => none },
+      ({ s with tlb := if ty = 0 then invPage s.tlb (s.reg rq % 4096) (vpn (s.reg ra))
+          else if ty = 1 then invPcid s.tlb (s.reg rq % 4096)
+          else if ty = 2 then fun _ _ => none
+          else fun q v => if q = GTAG then s.tlb q v else none },
         cv 1 0 0 0 1 0 0 0)
   | .lfence, s => (s, cv 1 0 0 0 0 0 1 0)
   | .wrmsr, s =>
@@ -129,19 +158,36 @@ abbrev Machine : Iface Res := ⟨Insn, MSt, step⟩
 
 /-! ## Instruction semantics facts -/
 
-/-- `INVLPG` removes exactly the current PCID's entry for that page. -/
+/-- `INVLPG` removes the current PCID's entry and the global entry for that page. -/
 theorem invlpg_spec (ra : Nat) (s : MSt) (q v : Nat) :
     (step (.invlpg ra) s).1.tlb q v =
+      if q = GTAG ∧ v = vpn (s.reg ra) then none else
       if q = pcid s ∧ v = vpn (s.reg ra) then none else s.tlb q v := rfl
 
-/-- `INVPCID` type 1 removes exactly one PCID's entries. -/
+/-- `INVPCID` type 1 removes exactly one PCID's entries, keeping global ones. -/
 theorem invpcid_single (rq ra : Nat) (s : MSt) (q v : Nat) :
-    (step (.invpcid 1 rq ra) s).1.tlb q v = if q = s.reg rq then none else s.tlb q v := rfl
+    (step (.invpcid 1 rq ra) s).1.tlb q v = if q = s.reg rq % 4096 then none else s.tlb q v := rfl
 
-/-- `INVPCID` type 2/3 clears everything. -/
-theorem invpcid_all (ty rq ra : Nat) (h : 2 ≤ ty) (s : MSt) (q v : Nat) :
-    (step (.invpcid ty rq ra) s).1.tlb q v = none := by
-  simp only [step]; rw [if_neg (by omega), if_neg (by omega)]
+theorem invpcid_single_keeps_global (rq ra : Nat) (s : MSt) (v : Nat) :
+    (step (.invpcid 1 rq ra) s).1.tlb GTAG v = s.tlb GTAG v := by
+  show (if GTAG = s.reg rq % 4096 then none else s.tlb GTAG v) = _
+  rw [if_neg]; have := Nat.mod_lt (s.reg rq) (by decide : 4096 > 0); simp [GTAG] at *; omega
+
+/-- `INVPCID` type 2 clears everything, including global entries. -/
+theorem invpcid_all (rq ra : Nat) (s : MSt) (q v : Nat) :
+    (step (.invpcid 2 rq ra) s).1.tlb q v = none := rfl
+
+/-- `INVPCID` type 3 clears everything except global entries. -/
+theorem invpcid_nonglobal (rq ra : Nat) (s : MSt) (q v : Nat) :
+    (step (.invpcid 3 rq ra) s).1.tlb q v = if q = GTAG then s.tlb q v else none := rfl
+
+/-- `MOV CR3` never touches global entries. -/
+theorem movCr3_keeps_global (rs : Nat) (s : MSt) (v : Nat) :
+    (step (.movCr3 rs) s).1.tlb GTAG v = s.tlb GTAG v := by
+  simp only [step]; split
+  · rfl
+  · simp only [invPcid]; rw [if_neg]
+    have := Nat.mod_lt (s.reg rs % 2 ^ 63) (by decide : 4096 > 0); simp [GTAG] at *; omega
 
 /-- `MOV CR3` with bit 63 set (no-flush) keeps every TLB entry. -/
 theorem movCr3_noflush (rs : Nat) (s : MSt) (h : s.reg rs / 2 ^ 63 % 2 = 1) :
@@ -165,28 +211,55 @@ theorem specctrl_set (s : MSt) (h1 : s.reg 1 = SPEC_CTRL) :
 /-- `LFENCE` changes no architectural state and costs exactly one fence. -/
 theorem lfence_spec (s : MSt) : step .lfence s = (s, cv 1 0 0 0 0 0 1 0) := rfl
 
-/-- A TLB miss walks all four levels: the walk cost is 4 loads of page-table entries. -/
-theorem miss_walks (s : MSt) (va : Nat) (hk : va < KBASE) (hm : s.tlb (pcid s) (vpn va) = none) :
-    (xlate s va).2.2 = 4 := by
-  simp only [xlate, if_neg (Nat.not_le.mpr hk), hm]; split <;> rfl
+/-- A walk reads between 1 and 4 entries. -/
+theorem walkL_len (mem : Nat → Nat) (va : Nat) : ∀ l b, 1 ≤ (walkL mem va l b).2 ∧ (walkL mem va l b).2 ≤ l + 1
+  | 0, b => by simp only [walkL]; omega
+  | l + 1, b => by
+    have ih := walkL_len mem va l
+    simp only [walkL]; split
+    · split
+      · omega
+      · have := ih (nextBase (mem (b + idx va (l + 1)))); omega
+    · omega
 
-/-- A TLB hit does not walk and returns the cached frame (possibly stale: stores do not
-update the TLB). -/
-theorem hit_nowalk (s : MSt) (va f : Nat) (hk : va < KBASE) (hh : s.tlb (pcid s) (vpn va) = some f) :
+/-- A TLB miss costs between 1 and 4 page-table loads (4 for 4 KiB, 3 for 2 MiB, 2 for
+1 GiB pages, fewer on a fault). -/
+theorem miss_walks (s : MSt) (va : Nat) (hk : va < KBASE)
+    (hm : look s.tlb (pcid s) (vpn va) = none) :
+    1 ≤ (xlate s va).2.2 ∧ (xlate s va).2.2 ≤ 4 := by
+  have := walkL_len s.mem va 3 (root s)
+  simp only [xlate, if_neg (Nat.not_le.mpr hk), hm]
+  split <;> rename_i heq <;> (simp only [walk] at heq; rw [heq] at this; simpa using this)
+
+/-- A TLB hit (own PCID or global) does not walk and returns the cached frame (possibly
+stale: stores do not update the TLB). -/
+theorem hit_nowalk (s : MSt) (va f : Nat) (hk : va < KBASE) (hh : look s.tlb (pcid s) (vpn va) = some f) :
     xlate s va = (some (f + va % 4096), s.tlb, 0) := by
   simp only [xlate, if_neg (Nat.not_le.mpr hk), hh]
 
-/-- Concrete 4-level walk: PML4 at `0x1000`, PDPT `0x2000`, PD `0x3000`, PT `0x4000`, all
-indexing entry 0, mapping virtual page 0 to frame `0x5000`. -/
+/-- Concrete 4 KiB walk: PML4 at `0x1000`, PDPT `0x2000`, PD `0x3000`, PT `0x4000`, all
+indexing entry 0, mapping virtual page 0 to frame `0x5000`, not global, 4 loads. -/
 theorem walk_example :
     walk (fun a => if a = 0x1000 then 0x2001 else if a = 0x2000 then 0x3001
       else if a = 0x3000 then 0x4001 else if a = 0x4000 then 0x5001 else 0) 0x1000 0x123 =
-      some 0x5000 := by decide
+      (some (0x5000, false), 4) := by decide
 
-/-- A non-present entry at any level faults. -/
+/-- Concrete 2 MiB page with `G` set: the PD entry has `PS` (bit 7) and `G` (bit 8);
+virtual `0x3456` lands in 4 KiB piece 3 of the large frame at `0x200000`; 3 loads. -/
+theorem walk_example_2m :
+    walk (fun a => if a = 0x1000 then 0x2001 else if a = 0x2000 then 0x3001
+      else if a = 0x3000 then 0x200000 + 0x181 else 0) 0x1000 0x3456 =
+      (some (0x203000, true), 3) := by decide
+
+/-- Concrete 1 GiB page: `PS` in the PDPT entry ends the walk after 2 loads. -/
+theorem walk_example_1g :
+    walk (fun a => if a = 0x1000 then 0x2001 else if a = 0x2000 then 0x40000000 + 0x81 else 0)
+      0x1000 0x5000 = (some (0x40005000, false), 2) := by decide
+
+/-- A non-present PML4 entry faults after one load. -/
 theorem walk_notpresent (mem : Nat → Nat) (r va : Nat) (h : present (mem (r + idx va 3)) = false) :
-    walk mem r va = none := by
-  simp [walk, lvl, h]
+    walk mem r va = (none, 1) := by
+  simp [walk, walkL, h]
 
 /-! ## Drop-in facts for the lower-bound library -/
 
@@ -198,7 +271,8 @@ theorem xlate_keeps (s : MSt) (va : Nat) (q v : Nat) (h : s.tlb q v ≠ none) :
     · exact h
     · split
       · exact h
-      · simp only; split <;> simp_all
+      · simp only; repeat' split
+        all_goals simp_all
 
 /-- No TLB-control instruction ⇒ CR3 unchanged and no TLB entry disappears (walks only fill). -/
 theorem noflush_tlb (o : Insn) (s : MSt) (h : (step o s).2.get .flush = 0) :
@@ -255,7 +329,7 @@ Shipped code:
     mov  r3, p<<12
     invlpg [r3]
 
-Spec: the entry is read-only and the current PCID holds no TLB entry for page `p`. -/
+Spec: the entry is read-only and no TLB entry (current PCID or global) maps page `p`. -/
 
 namespace Snapshot
 
@@ -265,12 +339,12 @@ def code (p : Nat) : Prog Insn MSt :=
   .seq (.op (.mov 1 (KBASE + (PT + p)))) (.seq (.op (.mov 2 RO))
     (.seq (.op (.st 1 2)) (.seq (.op (.mov 3 (p * 4096))) (.op (.invlpg 3)))))
 
-def spec (p : Nat) : MSt → MSt → Prop := fun _ s' => s'.mem (PT + p) = RO ∧ s'.tlb (pcid s') p = none
+def spec (p : Nat) : MSt → MSt → Prop := fun _ s' => s'.mem (PT + p) = RO ∧ look s'.tlb (pcid s') p = none
 
 theorem meets (p : Nat) : Meets Machine (spec p) (code p) := by
   intro s
   have hk : KBASE ≤ KBASE + (PT + p) := Nat.le_add_right _ _
-  simp [spec, post, code, exec, seqC, step, upd, xlate, hk, invPage, vpn, pcid]
+  simp [spec, post, code, exec, seqC, step, upd, xlate, hk, invPage, vpn, pcid, look]
 
 theorem cost_exact (p : Nat) (s : MSt) : cost Machine (code p) s = cv 5 1 0 1 1 0 0 0 := by
   apply Cost.ext; funext r
@@ -278,7 +352,7 @@ theorem cost_exact (p : Nat) (s : MSt) : cost Machine (code p) s = cv 5 1 0 1 1 
   have : PT ≤ PT + p := Nat.le_add_right _ _
   cases r <;> simp [cost, code, exec, seqC, step, cv, upd, xlate, hk, this]
 
-def Needed (p : Nat) (s : MSt) : Prop := s.mem (PT + p) ≠ RO ∧ s.tlb (pcid s) p ≠ none
+def Needed (p : Nat) (s : MSt) : Prop := s.mem (PT + p) ≠ RO ∧ look s.tlb (pcid s) p ≠ none
 
 theorem needs_flush (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p) Q) (s : MSt)
     (hs : Needed p s) : 1 ≤ (cost Machine Q s).get .flush := by
@@ -291,7 +365,20 @@ theorem needs_flush (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p) Q
   obtain ⟨_, hn⟩ := hQ s
   have hpc : pcid (post Machine Q s) = pcid s := by simp only [pcid]; rw [show (post Machine Q s).cr3 = s.cr3 from hp.1]
   rw [hpc] at hn
-  exact hp.2 _ _ hs.2 hn
+  apply hs.2
+  simp only [look] at hn ⊢
+  split at hn
+  · simp at hn
+  · rename_i h1
+    have e1 : s.tlb (pcid s) p = none := by
+      cases hc : s.tlb (pcid s) p with
+      | none => rfl
+      | some _ => exact absurd h1 (hp.2 _ _ (by simp [hc]))
+    have e2 : s.tlb GTAG p = none := by
+      cases hc : s.tlb GTAG p with
+      | none => rfl
+      | some _ => exact absurd hn (hp.2 _ _ (by simp [hc]))
+    rw [e1, e2]
 
 theorem needs_ptWrite (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p) Q) (s : MSt)
     (hs : Needed p s) : 1 ≤ (cost Machine Q s).get .ptWrite := by
@@ -321,7 +408,7 @@ theorem needs_insn (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p) Q)
   omega
 
 def lb (p : Nat) (s : MSt) : Cost Res :=
-  if s.mem (PT + p) ≠ RO ∧ s.tlb (pcid s) p ≠ none then cv 2 1 0 1 1 0 0 0 else 0
+  if s.mem (PT + p) ≠ RO ∧ look s.tlb (pcid s) p ≠ none then cv 2 1 0 1 1 0 0 0 else 0
 
 theorem lowerBound (p : Nat) : LowerBound Machine (spec p) (lb p) := by
   intro Q hQ s r
@@ -341,7 +428,7 @@ theorem lowerBound (p : Nat) : LowerBound Machine (spec p) (lb p) := by
 (address and value setup, and the INVLPG operand). -/
 theorem optimal_resources (p : Nat) (s : MSt) (hs : Needed p s) (r : Res) (hr : r ≠ .insn) :
     (cost Machine (code p) s).get r = (lb p s).get r := by
-  have hs' : s.mem (PT + p) ≠ RO ∧ s.tlb (pcid s) p ≠ none := hs
+  have hs' : s.mem (PT + p) ≠ RO ∧ look s.tlb (pcid s) p ≠ none := hs
   rw [cost_exact]; unfold lb; rw [if_pos hs']; cases r <;> simp_all [cv]
 
 /-! ## The VM layer callers see -/
