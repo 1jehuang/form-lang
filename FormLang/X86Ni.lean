@@ -358,6 +358,8 @@ structure Cfg (Tn : Type) where
   cr3 : Tn → Nat
   pk : Tn → Nat
   pcid_inj : ∀ u v, cr3 u % 4096 = cr3 v % 4096 → u = v
+  /-- Page coloring of the data cache: addresses in the same set have the same owner. -/
+  colored : ∀ a b, cset a = cset b → own a = own b
   good : ∀ u, Good own isPT T u 3 (cr3 u / 4096 * 4096)
 
 variable {Tn : Type} (C : Cfg Tn)
@@ -618,22 +620,64 @@ theorem ustep_inv (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.
         have hne : a ≠ pa := by rintro rfl; exact ha po
         simp only [upd, if_neg hne]; exact mstep_frame x1 a ha
 
-/-- Tenant `u`'s view of the machine: its memory, its TLB slice, its cache slice. -/
-def Lo (u : Tn) (s1 s2 : MSt) : Prop :=
-  Agree C.own u s1.mem s2.mem ∧ s1.tlb (P C u) = s2.tlb (P C u) ∧ s1.psc (P C u) = s2.psc (P C u)
+/-- The data cache changes only in sets of the running tenant's color. -/
+theorem ustep_dc (i : UInsn) {s : MSt} {v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v)
+    (a : Nat) (ha : C.own a ≠ v) : (ustep i s).1.dc (cset a) = s.dc (cset a) := by
+  cases i with
+  | mov rd x => rfl
+  | add rd x y => rfl
+  | lfence => rfl
+  | ld rd ra =>
+    simp only [ustep]; split
+    · rfl
+    · next hk =>
+      have x2 := (xlate_inv C hI hc (s.reg ra) false (by omega)).2.1
+      simp only [step]
+      generalize xlate s (s.reg ra) false = X at x2
+      rcases X with ⟨_ | pa, t, w, m⟩ <;> dsimp only at x2 ⊢
+      · have hne : cset a ≠ cset pa := fun h => ha ((C.colored a pa h).trans (x2 pa rfl).1)
+        simp only [dcAcc, if_neg hk, dupd, if_neg hne]
+  | st ra rs =>
+    simp only [ustep]; split
+    · rfl
+    · next hk =>
+      have x2 := (xlate_inv C hI hc (s.reg ra) true (by omega)).2.1
+      simp only [step]
+      generalize xlate s (s.reg ra) true = X at x2
+      rcases X with ⟨_ | pa, t, w, m⟩ <;> dsimp only at x2 ⊢
+      · have hne : cset a ≠ cset pa := fun h => ha ((C.colored a pa h).trans (x2 pa rfl).1)
+        simp only [dcAcc, if_neg hk, dupd, if_neg hne]
 
-theorem Lo.refl (u : Tn) (s : MSt) : Lo C u s s := ⟨fun _ _ => rfl, rfl, rfl⟩
+/-- Data-cache accesses at a tenant's own address agree when its colored sets agree. -/
+theorem dc_congr {u : Tn} {d1 d2 : Nat → Option Nat}
+    (hd : ∀ a, C.own a = u → d1 (cset a) = d2 (cset a)) {pa : Nat} (hp : C.own pa = u) :
+    dmissOf d1 pa = dmissOf d2 pa ∧ ∀ a, C.own a = u →
+      dupd d1 (cset pa) (some (ctag pa)) (cset a) = dupd d2 (cset pa) (some (ctag pa)) (cset a) := by
+  refine ⟨by simp only [dmissOf, hd pa hp], fun a ha => ?_⟩
+  simp only [dupd]; split
+  · rfl
+  · exact hd a ha
+
+/-- Tenant `u`'s view of the machine: its memory, its TLB and paging-structure-cache
+slices, and the data-cache sets of its color. -/
+def Lo (u : Tn) (s1 s2 : MSt) : Prop :=
+  Agree C.own u s1.mem s2.mem ∧ s1.tlb (P C u) = s2.tlb (P C u) ∧ s1.psc (P C u) = s2.psc (P C u) ∧
+  ∀ a, C.own a = u → s1.dc (cset a) = s2.dc (cset a)
+
+theorem Lo.refl (u : Tn) (s : MSt) : Lo C u s s := ⟨fun _ _ => rfl, rfl, rfl, fun _ _ => rfl⟩
 theorem Lo.symm {u : Tn} {s1 s2 : MSt} (h : Lo C u s1 s2) : Lo C u s2 s1 :=
-  ⟨fun a ha => (h.1 a ha).symm, h.2.1.symm, h.2.2.symm⟩
+  ⟨fun a ha => (h.1 a ha).symm, h.2.1.symm, h.2.2.1.symm, fun a ha => (h.2.2.2 a ha).symm⟩
 theorem Lo.trans {u : Tn} {s1 s2 s3 : MSt} (h : Lo C u s1 s2) (h' : Lo C u s2 s3) : Lo C u s1 s3 :=
-  ⟨fun a ha => (h.1 a ha).trans (h'.1 a ha), h.2.1.trans h'.2.1, h.2.2.trans h'.2.2⟩
+  ⟨fun a ha => (h.1 a ha).trans (h'.1 a ha), h.2.1.trans h'.2.1, h.2.2.1.trans h'.2.2.1,
+    fun a ha => (h.2.2.2 a ha).trans (h'.2.2.2 a ha)⟩
 
 /-- Another tenant's step leaves `u`'s view unchanged. -/
 theorem ustep_other (i : UInsn) {s : MSt} {u v : Tn} (hI : Inv C s) (hc : s.cr3 = C.cr3 v)
     (hne : v ≠ u) : Lo C u (ustep i s).1 s := by
   obtain ⟨-, h2, h3⟩ := ustep_inv C i hI hc
   have hq : P C u ≠ P C v := fun h => hne (C.pcid_inj u v h).symm
-  exact ⟨fun a ha => h2 a (by rw [ha]; exact Ne.symm hne), (h3 _ hq).1, (h3 _ hq).2⟩
+  exact ⟨fun a ha => h2 a (by rw [ha]; exact Ne.symm hne), (h3 _ hq).1, (h3 _ hq).2,
+    fun a ha => ustep_dc C i hI hc a (by rw [ha]; exact Ne.symm hne)⟩
 
 /-- The running tenant's step depends only on its view and its context: equal costs,
 registers and views afterwards. -/
@@ -642,14 +686,14 @@ theorem ustep_congr (i : UInsn) {s1 s2 : MSt} {u : Tn} (hI1 : Inv C s1) (hI2 : I
     (hal : allowed s1 = allowed s2) (hL : Lo C u s1 s2) :
     (ustep i s1).2 = (ustep i s2).2 ∧ (ustep i s1).1.reg = (ustep i s2).1.reg ∧
     Lo C u (ustep i s1).1 (ustep i s2).1 := by
-  obtain ⟨hA, ht, hps⟩ := hL
+  obtain ⟨hA, ht, hps, hd⟩ := hL
   cases i with
-  | mov rd x => exact ⟨rfl, by simp only [ustep, step, hr], hA, ht, hps⟩
-  | add rd a b => exact ⟨rfl, by simp only [ustep, step, hr], hA, ht, hps⟩
-  | lfence => exact ⟨rfl, hr, hA, ht, hps⟩
+  | mov rd x => exact ⟨rfl, by simp only [ustep, step, hr], hA, ht, hps, hd⟩
+  | add rd a b => exact ⟨rfl, by simp only [ustep, step, hr], hA, ht, hps, hd⟩
+  | lfence => exact ⟨rfl, hr, hA, ht, hps, hd⟩
   | ld rd ra =>
     simp only [ustep, ← hr]; split
-    · exact ⟨rfl, hr, hA, ht, hps⟩
+    · exact ⟨rfl, hr, hA, ht, hps, hd⟩
     · next hk =>
       obtain ⟨x1, x2, x3, x4⟩ := xlate_congr C hI1 hI2 hc1 hc2 hal ht hps hA (s1.reg ra) false (by omega)
       have hpa := (xlate_inv C hI1 hc1 (s1.reg ra) false (by omega)).2.1
@@ -662,26 +706,35 @@ theorem ustep_congr (i : UInsn) {s1 s2 : MSt} {u : Tn} (hI1 : Inv C s1) (hI2 : I
       dsimp only at x1 x2 x3 x4 hpa ⊢
       subst x1 x2
       rcases o2 with _ | pa
-      · exact ⟨rfl, rfl, x4, x3, hf⟩
-      · refine ⟨rfl, ?_, x4, x3, hf⟩
-        show upd s1.reg rd (m1 pa) = upd s1.reg rd (m2 pa)
-        rw [x4 pa (hpa pa rfl).1]
+      · exact ⟨rfl, rfl, x4, x3, hf, hd⟩
+      · obtain ⟨d1, d2⟩ := dc_congr C hd (hpa pa rfl).1
+        refine ⟨?_, ?_, x4, x3, hf, ?_⟩
+        · show _ + cd (dcMiss s1 _ pa) = _ + cd (dcMiss s2 _ pa)
+          simp only [dcMiss, if_neg hk, d1]
+        · show upd s1.reg rd (m1 pa) = upd s1.reg rd (m2 pa)
+          rw [x4 pa (hpa pa rfl).1]
+        · intro a ha; simp only [dcAcc, if_neg hk]; exact d2 a ha
   | st ra rs =>
     simp only [ustep, ← hr]; split
-    · exact ⟨rfl, hr, hA, ht, hps⟩
+    · exact ⟨rfl, hr, hA, ht, hps, hd⟩
     · next hk =>
       obtain ⟨x1, x2, x3, x4⟩ := xlate_congr C hI1 hI2 hc1 hc2 hal ht hps hA (s1.reg ra) true (by omega)
+      have hpa := (xlate_inv C hI1 hc1 (s1.reg ra) true (by omega)).2.1
       have hf := fillPsc_congr C hI1 hc1 hc2 hps hA (s1.reg ra)
       simp only [step, ← hr]
-      generalize xlate s1 (s1.reg ra) true = X1 at x1 x2 x3 x4
+      generalize xlate s1 (s1.reg ra) true = X1 at x1 x2 x3 x4 hpa
       generalize xlate s2 (s1.reg ra) true = X2 at x1 x2 x3 x4
       rcases X1 with ⟨o1, t1, w1, m1⟩
       rcases X2 with ⟨o2, t2, w2, m2⟩
-      dsimp only at x1 x2 x3 x4 ⊢
+      dsimp only at x1 x2 x3 x4 hpa ⊢
       subst x1 x2
       rcases o2 with _ | pa
-      · exact ⟨rfl, rfl, x4, x3, hf⟩
-      · exact ⟨rfl, rfl, agree_upd _ x4 _ _, x3, hf⟩
+      · exact ⟨rfl, rfl, x4, x3, hf, hd⟩
+      · obtain ⟨d1, d2⟩ := dc_congr C hd (hpa pa rfl).1
+        refine ⟨?_, rfl, agree_upd _ x4 _ _, x3, hf, ?_⟩
+        · show _ + cd (dcMiss s1 _ pa) = _ + cd (dcMiss s2 _ pa)
+          simp only [dcMiss, if_neg hk, d1]
+        · intro a ha; simp only [dcAcc, if_neg hk]; exact d2 a ha
 
 /-! ## Scheduling and noninterference -/
 

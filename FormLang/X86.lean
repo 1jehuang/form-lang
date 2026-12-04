@@ -36,11 +36,26 @@ exact cost, and per-resource lower bounds over every program.
 namespace FormLang.X86
 
 /-- `flush` counts TLB-control instructions (MOV CR3, INVLPG, INVPCID). -/
-inductive Res | insn | line | load | ptWrite | flush | walk | fence | ibpb deriving DecidableEq
+inductive Res | insn | line | load | ptWrite | flush | walk | fence | ibpb | dmiss deriving DecidableEq
 
 def cv (insn line load ptw flush walk fence ibpb : Nat) : Cost Res :=
   ⟨fun | .insn => insn | .line => line | .load => load | .ptWrite => ptw | .flush => flush
-       | .walk => walk | .fence => fence | .ibpb => ibpb⟩
+       | .walk => walk | .fence => fence | .ibpb => ibpb | .dmiss => 0⟩
+
+/-- `k` data-cache misses. -/
+def cd (k : Nat) : Cost Res := ⟨fun | .dmiss => k | _ => 0⟩
+
+/-- Data cache geometry: 8-word lines, 4096 direct-mapped sets indexed by line number,
+so the set's top 3 bits are the physical page color `pa / 4096 % 8`. Physically
+indexed and tagged, shared by all PCIDs; page walks do not go through it. -/
+def ctag (pa : Nat) : Nat := pa / 8
+def cset (pa : Nat) : Nat := pa / 8 % 4096
+
+def dupd (c : Nat → Option Nat) (i : Nat) (x : Option Nat) : Nat → Option Nat :=
+  fun j => if j = i then x else c j
+
+/-- Misses of a data access at `pa` (0 or 1). -/
+def dmissOf (c : Nat → Option Nat) (pa : Nat) : Nat := if c (cset pa) = some (ctag pa) then 0 else 1
 
 def PT : Nat := 1 <<< 20
 def KBASE : Nat := 1 <<< 47
@@ -66,6 +81,8 @@ structure MSt where
   level-`k` table (0 = PT, 1 = PD, 2 = PDPT) for the region `key = va / 2^(21+9k)`, with
   the permissions accumulated above it. -/
   psc : Nat → Nat → Nat → Option (Nat × Bool × Bool × Bool) := fun _ _ _ => none
+  /-- Data cache: `dc set = some tag`. -/
+  dc : Nat → Option Nat := fun _ => none
 
 def upd (f : Nat → Nat) (a v : Nat) : Nat → Nat := fun x => if x = a then v else f x
 
@@ -248,6 +265,12 @@ def xlate (s : MSt) (va : Nat) (wr : Bool) :
       s.tlb, 0, s.mem)
   else xmiss s va wr
 
+/-- User-range accesses go through the data cache; kernel direct-map accesses are not
+modeled through it. -/
+def dcAcc (s : MSt) (va pa : Nat) : Nat → Option Nat :=
+  if KBASE ≤ va then s.dc else dupd s.dc (cset pa) (some (ctag pa))
+def dcMiss (s : MSt) (va pa : Nat) : Nat := if KBASE ≤ va then 0 else dmissOf s.dc pa
+
 def invPage (t : Nat → Nat → Option Nat) (q v : Nat) : Nat → Nat → Option Nat :=
   fun q' v' => if q' = q ∧ v' = v then none else t q' v'
 def invPcid (t : Nat → Nat → Option Nat) (q : Nat) : Nat → Nat → Option Nat :=
@@ -269,11 +292,11 @@ def step : Insn → MSt → MSt × Cost Res
   | .mov rd v, s => ({ s with reg := upd s.reg rd v }, cv 1 0 0 0 0 0 0 0)
   | .add rd a b, s => ({ s with reg := upd s.reg rd (s.reg a + s.reg b) }, cv 1 0 0 0 0 0 0 0)
   | .ld rd ra, s => match xlate s (s.reg ra) false with
-    | (some pa, t, w, m) => ({ s with reg := upd s.reg rd (m pa), tlb := t, mem := m, psc := fillPsc s (s.reg ra) }, cv 1 1 1 0 0 w 0 0)
+    | (some pa, t, w, m) => ({ s with reg := upd s.reg rd (m pa), tlb := t, mem := m, psc := fillPsc s (s.reg ra), dc := dcAcc s (s.reg ra) pa }, cv 1 1 1 0 0 w 0 0 + cd (dcMiss s (s.reg ra) pa))
     | (none, t, w, m) => ({ s with tlb := t, mem := m, psc := fillPsc s (s.reg ra) },
         cv 1 0 0 0 0 w 0 0)
   | .st ra rs, s => match xlate s (s.reg ra) true with
-    | (some pa, t, w, m) => ({ s with mem := upd m pa (s.reg rs), tlb := t, psc := fillPsc s (s.reg ra) }, cv 1 1 0 (if PT ≤ pa then 1 else 0) 0 w 0 0)
+    | (some pa, t, w, m) => ({ s with mem := upd m pa (s.reg rs), tlb := t, psc := fillPsc s (s.reg ra), dc := dcAcc s (s.reg ra) pa }, cv 1 1 0 (if PT ≤ pa then 1 else 0) 0 w 0 0 + cd (dcMiss s (s.reg ra) pa))
     | (none, t, w, m) => ({ s with tlb := t, mem := m, psc := fillPsc s (s.reg ra) },
         cv 1 0 0 0 0 w 0 0)
   | .movCr3 rs, s => let v := s.reg rs
@@ -685,15 +708,15 @@ theorem noptw_pt (o : Insn) (s : MSt) (h : (step o s).2.get .ptWrite = 0) :
 
 /-- Every page-table write is a memory access. -/
 theorem ptw_le_line (o : Insn) (s : MSt) : (step o s).2.get .ptWrite ≤ (step o s).2.get .line := by
-  cases o <;> simp only [step] <;> (try split) <;> (try split) <;> simp only [cv] <;> (try split) <;> omega
+  cases o <;> simp only [step] <;> (try split) <;> (try split) <;> simp only [cv, cd, Cost.add_get, Nat.add_zero] <;> (try split) <;> omega
 
 /-- Every TLB-control instruction is an instruction. -/
 theorem flush_le_insn (o : Insn) (s : MSt) : (step o s).2.get .flush ≤ (step o s).2.get .insn := by
-  cases o <;> simp only [step] <;> (try split) <;> (try split) <;> simp [cv]
+  cases o <;> simp only [step] <;> (try split) <;> (try split) <;> simp [cv, cd]
 
 theorem fp_le_insn (o : Insn) (s : MSt) :
     (step o s).2.get .flush + (step o s).2.get .ptWrite ≤ (step o s).2.get .insn := by
-  cases o <;> simp only [step] <;> (try split) <;> (try split) <;> simp only [cv] <;> (try split) <;> omega
+  cases o <;> simp only [step] <;> (try split) <;> (try split) <;> simp only [cv, cd, Cost.add_get, Nat.add_zero] <;> (try split) <;> omega
 
 /-! ## `snapshot` on x86
 
@@ -727,7 +750,7 @@ theorem cost_exact (p : Nat) (s : MSt) : cost Machine (code p) s = cv 5 1 0 1 1 
   apply Cost.ext; funext r
   have hk : KBASE ≤ KBASE + (PT + p) := Nat.le_add_right _ _
   have : PT ≤ PT + p := Nat.le_add_right _ _
-  cases r <;> simp [cost, code, exec, seqC, step, cv, upd, xlate, hk, this]
+  cases r <;> simp [cost, code, exec, seqC, step, cv, cd, dcMiss, upd, xlate, hk, this]
 
 def Needed (p : Nat) (s : MSt) : Prop := s.mem (PT + p) ≠ RO ∧ look s.tlb (pcid s) p ≠ none
 

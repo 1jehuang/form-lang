@@ -436,6 +436,8 @@ open FormLang
 #print axioms FormLang.X86.Ni.fillPsc_inv
 #print axioms FormLang.X86.Ni.fillPsc_congr
 #print axioms FormLang.X86.Ni.ustep_inv
+#print axioms FormLang.X86.Ni.ustep_dc
+#print axioms FormLang.X86.Ni.dc_congr
 #print axioms FormLang.X86.Ni.ustep_other
 #print axioms FormLang.X86.Ni.ustep_congr
 #print axioms FormLang.X86.Ni.run_rel

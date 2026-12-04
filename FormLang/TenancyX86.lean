@@ -50,7 +50,7 @@ theorem sidedoor_snapshot_o1 (u : Tn) (p : Nat) (q : Part MSt) :
 theorem deferred_cost (p : Nat) (s : MSt) : cost Machine (deferred p) s = cv 3 1 0 1 0 0 0 0 := by
   simp only [cost, deferred, exec, seqC, step]
   refine Cost.ext (funext fun r => ?_)
-  cases r <;> simp [cv, upd, PT, xlate, KBASE]
+  cases r <;> simp [cv, cd, dcMiss, upd, PT, xlate, KBASE]
 
 /-- **Deferred flush is scoped to the caller.** The deferred snapshot marks the
 entry read-only and skips the caller's own `INVLPG` (saving two instructions and
