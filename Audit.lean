@@ -194,3 +194,12 @@ open FormLang
 #print axioms FormLang.RustLink2.linuxRunM_matches_mirror
 #print axioms FormLang.RustLink2.restore_matches_mirror
 #print axioms FormLang.RustLink2.unmapDeferred_matches_mirror
+#print axioms FormLang.RustLink2.addThread_ok
+#print axioms FormLang.RustLink2.becomeAware_ok
+#print axioms FormLang.RustLink2.call_total
+#print axioms FormLang.RustLink2.drain_total
+#print axioms FormLang.RustLink2.snapshot_total
+#print axioms FormLang.RustLink2.casMap_cost
+#print axioms FormLang.RustLink2.rk_cShare_extracted
+#print axioms FormLang.RustLink2.rk_cSnap_extracted
+#print axioms FormLang.RustLink2.addC_eq_release
