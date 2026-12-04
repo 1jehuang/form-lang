@@ -66,6 +66,7 @@ import FormLang.TenancyShared
 import FormLang.X86
 import FormLang.TenancyX86
 import FormLang.TenancyJointShared
+import FormLang.TenancyDeclass
 import FormLang.X86Ni
 import FormLang.TenancyLinkX86
 import FormLang.Sys.Exec

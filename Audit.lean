@@ -479,3 +479,12 @@ open FormLang
 #print axioms FormLang.Sys.Lower.bulkCopy_store_optimal
 #print axioms FormLang.SelfHost.self_hosted_correct
 #print axioms FormLang.SelfHost.bootstrap_fixpoint
+#print axioms FormLang.Tenancy.Declass.purge_keep
+#print axioms FormLang.Tenancy.Declass.ni_nid
+#print axioms FormLang.Tenancy.Declass.nid_false_iff
+#print axioms FormLang.Tenancy.Declass.dprod_nid
+#print axioms FormLang.Tenancy.Declass.dshc_view
+#print axioms FormLang.Tenancy.Declass.dshrc_view
+#print axioms FormLang.Tenancy.Declass.dshc_nid
+#print axioms FormLang.Tenancy.Declass.dshc_provides
+#print axioms FormLang.Tenancy.Declass.jmsc_theorem
