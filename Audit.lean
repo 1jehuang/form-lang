@@ -236,3 +236,10 @@ open FormLang
 #print axioms FormLang.Tenancy.Cores.core_sched_necessary
 #print axioms FormLang.RustLink2.rk_lcode_extracted
 #print axioms FormLang.RustLink2.linuxRunM_embed
+#print axioms FormLang.Tenancy.Conc.contention_leaks
+#print axioms FormLang.Tenancy.Conc.coherence_leaks
+#print axioms FormLang.Tenancy.Conc.inv_step
+#print axioms FormLang.Tenancy.Conc.other_step
+#print axioms FormLang.Tenancy.Conc.own_step
+#print axioms FormLang.Tenancy.Conc.round_ni
+#print axioms FormLang.Tenancy.Conc.tdma_ni

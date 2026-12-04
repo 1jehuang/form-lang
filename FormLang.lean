@@ -50,3 +50,4 @@ import FormLang.TenancyLink2Color
 import FormLang.TenancySpecMit
 import FormLang.TenancySetTlb
 import FormLang.TenancyCoresMin
+import FormLang.TenancyConc
