@@ -66,3 +66,10 @@ open FormLang
 #print axioms FormLang.shipped_spec
 #print axioms FormLang.shipped_exact
 #print axioms FormLang.shipped_optimal
+#print axioms FormLang.Tradeoff.store_complete
+#print axioms FormLang.Tradeoff.fastN_pareto_machine
+#print axioms FormLang.Tradeoff.leanN_pareto_machine
+#print axioms FormLang.Tradeoff.hidden_not_complete
+#print axioms FormLang.Tradeoff.hidden_optimal_at_layer
+#print axioms FormLang.Tradeoff.hidden_not_optimal_on_machine
+#print axioms FormLang.Tradeoff.price_of_hiding
