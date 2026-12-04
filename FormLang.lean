@@ -17,3 +17,9 @@ import FormLang.Tail
 import FormLang.Failure
 import FormLang.Security
 import FormLang.OnlineOpt
+import FormLang.Concurrency
+import FormLang.Diff
+import FormLang.Erasure
+import FormLang.Separation
+import FormLang.Chain
+import FormLang.Surface

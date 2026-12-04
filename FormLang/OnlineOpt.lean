@@ -94,7 +94,7 @@ theorem adversary (B : Nat) : (problem B).AdversaryBound 2 1 := by
   intro (k : Nat)
   refine ⟨k, ?_⟩
   show 2 * (if k < B then k else B) ≤ (if k < k then k else (k - 1) + B) + 1
-  simp only [Nat.lt_irrefl, if_false]
+  simp only [Nat.lt_irrefl, ite_false]
   split <;> omega
 
 theorem breakeven_best (B : Nat) : (problem B).BestOnline B 2 0 1 :=

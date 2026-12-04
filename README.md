@@ -20,5 +20,18 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `Online.lean` | Competitive ratios; optimal ⇒ 1-competitive; ratios transfer down layers |
 | `Interference.lean` | Interference as an explicit stream; worst case over all streams; `isolated_cost` |
 | `Properties.lean` | Termination, determinism, no failure outcome in the core |
+| `Pareto.lean` | Instance optimality, Pareto optimality (transfers down layers), optimality within a design class, optimality conditional on a ledgered conjecture |
+| `Tail.lean` | Proven worst case per path, tail bounds over weighted distributions (a p99 is a theorem), sensitivity (no cliffs) |
+| `Failure.lean` | Failures as specified outcomes; `exec_allowed`: no unspecified failure in any program; out-of-memory as an outcome, budgets never exceeded |
+| `Security.lean` | `post_indep_cost`: safety never depends on the cost model; `ct_exec`: constant time; tenant work bounds; owned vs shared memory never double counted |
+| `OnlineOpt.lean` | Best-possible online via adversary bounds; optimal under a recorded workload model (ledgered); ski rental: break-even is 2-competitive and no deterministic policy beats it |
+| `Concurrency.lean` | Deadlock freedom, ranked progress: every schedule finishes within a bound (no livelock, starvation, unbounded waits); per-request progress for servers that run forever; two-thread lock example |
+| `Diff.lean` | Cost over recorded traces, exact build cost diffs, improvements give non-positive diffs, closed-form scaling |
+| `Erasure.lean` | Ghost state erased with exactly unchanged behaviour and cost; proven invariants remove runtime checks |
+| `Separation.lean` | Heaps, footprints, locality; frame rule including exact cost |
+| `Chain.lean` | Properties such as tenant isolation survive every refinement step down to the machine; one ledgered machine theorem |
+| `Surface.lean` | `fn ... ensures ... cost` contracts with lower bound and gap, effects in signatures, enforced budgets, packages, versions checked by proof |
+
+Not in scope of a Lean formalization (tooling or hardware work): the Rust-like surface syntax and compiler, a formal x86/RISC-V ISA model, independent certificate re-checkers, and hardware calibration in CI.
 
 Build: `lake build`. Audit: `lake env lean Audit.lean`.
