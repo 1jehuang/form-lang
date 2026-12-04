@@ -60,3 +60,4 @@ import FormLang.TenancyPareto
 import FormLang.TenancyCompose
 import FormLang.TenancyMachine
 import FormLang.TenancyJoint
+import FormLang.TenancyJointMachine

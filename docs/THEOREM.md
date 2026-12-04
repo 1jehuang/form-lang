@@ -39,6 +39,16 @@ tenant type and the ownership map. Only item 1 runs through the full kernel link
 theorem `machine_theorem`: the machine is NI, and its kernel tier refines Link2 and is
 cost-complete. Each op drives exactly one channel and channel states are disjoint.
 
+**Synchronous composition (`TenancyJointMachine.joint_theorem`).** In `JM` one joint
+operation of a tenant runs on all six channels in the same step (kernel/colored
+hierarchy, kernel-PCID eviction, v1 cache, BTB, store buffer, multicore L1/LLC/bus),
+so a tenant change switches every channel at once. Its cost is the sum of the six
+channel costs. `joint_theorem`: `JM` is NI with timing included, and cost-complete
+relative to `JE` = (any grounded secure kernel design `G` with well-formed code,
+flush-and-reload eviction `epre`, fencing with `fs ≥ 1`, IBPB, SSBD, same cores).
+`joint_provides` states the price as the sum `0 + (0 + ...)` of per-channel prices,
+via the generic `Joint.dprod_provides` (product price = π₁ + π₂).
+
 ## Cheapest choices (Pareto)
 
 `FormLang.Tenancy.Pareto.pareto`: for each channel, the chosen mitigation costs no
@@ -49,9 +59,11 @@ more than each proved-secure alternative.
 - TLB: kernel-PCID eviction saves one instruction, `n - 1` TLB misses, and the flush
   compared with flush-based eviction.
 
-The comparison covers only the listed alternatives. That the cost of the whole
-design is minimised by picking the cheapest option per channel rests on the prices
-adding up independently, which is argued here, not proved.
+The comparison covers only the listed alternatives. Additivity is now proved:
+`Joint.dprod_provides` says that when each channel provides its alternative at price
+`πᵢ`, the synchronous product provides the product at `Σ πᵢ`, and
+`JointMachine.joint_provides` instantiates it over whole traces (not only single steps)
+with every `πᵢ = 0`.
 
 ## Why the mitigations are needed (necessity)
 
@@ -89,6 +101,9 @@ adding up independently, which is argued here, not proved.
 | Spectre v2 and v4 mitigations | `SpecV2.Btb.*_ni`, `SpecV2.Ssb.ssbd_ni`, `perbuf_ni` | `TenancySpecV2.lean` |
 | Capstone | `Capstone.capstone` | `TenancyCapstone.lean` |
 | Pareto | `Pareto.pareto` | `TenancyPareto.lean` |
+| Interleaved composition | `Machine.machine_theorem`, `Compose.sum_ni` | `TenancyMachine.lean`, `TenancyCompose.lean` |
+| Price additivity of the product | `Joint.dprod_ni`, `Joint.dprod_provides` | `TenancyJoint.lean` |
+| Synchronous whole machine: NI + CostComplete | `JointMachine.joint_theorem`, `joint_ni`, `joint_provides` | `TenancyJointMachine.lean` |
 
 (Namespaces are under `FormLang.Tenancy`.)
 
@@ -116,7 +131,12 @@ What the proofs take as given, or do not model at all:
 - **Initial states.** Several results need an initial state that satisfies an
   invariant: `EInv`, `KInv`, and `Conc.Inv` (each L1 holds only its own tenant's lines).
 - **Restore** is excluded from the colored whole-kernel link.
-- **Cross-channel interaction** is not modeled: `machine` composes channels with disjoint
-  state (`sum_ni`). Shared microarchitectural state between channels would need `prod_ni`
-  or a joint model. Cost-completeness is proved for the kernel tier only.
+- **Cross-channel coupling** is synchronous, not through shared state: in `JM` every op and
+  every switch drives all channels together and costs add, but each channel keeps its own
+  state component. One structure (say, one cache) feeding another (the TLB) inside a
+  single step is not modeled.
+- **Joint reference machine.** Whole-machine cost-completeness is relative to `JE` (the
+  listed alternatives per channel; the cores channel is compared with itself). It also
+  needs `hGW` (G's code is `Wq`), `fs ≥ 1`, and eviction start states with `KInv`/`EInv`
+  and equal memory. Retpoline is covered by `pareto`, not by `JE`.
 - **Concurrency** is lock-step rounds, serialized in list order within a round.
