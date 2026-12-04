@@ -72,3 +72,5 @@ import FormLang.Sys.Layout
 import FormLang.Sys.Examples
 import FormLang.Sys.Encode
 import FormLang.Sys.Opt
+import FormLang.Sys.Alloc
+import FormLang.Sys.Mmio
