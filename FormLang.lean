@@ -23,3 +23,6 @@ import FormLang.Erasure
 import FormLang.Separation
 import FormLang.Chain
 import FormLang.Surface
+import FormLang.Lemmas
+import FormLang.ISA
+import FormLang.Snapshot

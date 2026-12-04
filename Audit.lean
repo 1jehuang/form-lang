@@ -50,3 +50,11 @@ open FormLang
 #print axioms FormLang.Fn.optimal_of_all
 #print axioms FormLang.Fn.not_uses
 #print axioms FormLang.version_compatible
+#print axioms FormLang.zero_preserves
+#print axioms FormLang.dominated
+#print axioms FormLang.ISA.Snapshot.meets
+#print axioms FormLang.ISA.Snapshot.cost_exact
+#print axioms FormLang.ISA.Snapshot.lowerBound
+#print axioms FormLang.ISA.Snapshot.optimal_resources
+#print axioms FormLang.ISA.Snapshot.gap
+#print axioms FormLang.ISA.Snapshot.caller_cost
