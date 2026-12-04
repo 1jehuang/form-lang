@@ -42,4 +42,23 @@ def sysMayCharge : Sys → List HalCost
   | .munmap => [.Ipi, .TlbLocalPage, .TlbLocalFull, .TlbRemotePage, .TlbRemoteFull]
   | .mprotect => [.Ipi, .TlbLocalPage, .TlbLocalFull, .TlbRemotePage, .TlbRemoteFull, .PageZeroed, .PtPageAlloc, .FrameAlloc]
 
+def USER_MIN : Nat := 65536
+def USER_MAX : Nat := 140737488351232
+
+/-- `hal::uaccess::is_valid_user_range` (extracted; `u64` add overflow is the `2^64` test). -/
+def isValidUserRange (p len : Nat) : Bool :=
+  if len = 0 then decide (USER_MIN ≤ p ∧ p < USER_MAX)
+  else if decide (p < USER_MIN) then false
+  else if p + len < 2 ^ 64 then decide ((p + len) ≤ USER_MAX) else false
+
+/-- `hal::pt_core::is_valid_user_range` (Verus-verified mirror, extracted). -/
+def isValidUserRangeCore (p len : Nat) : Bool :=
+  if len = 0 then decide (USER_MIN ≤ p ∧ p < USER_MAX)
+  else if decide (p < USER_MIN) then false
+  else if p + len < 2 ^ 64 then decide ((p + len) ≤ USER_MAX) else false
+
+/-- Extractor-checked: every usercopy runs the raw copy only inside `copy_checked`,
+after `validate_copy_span` -> `UserPages::new` -> `is_valid_user_range`. -/
+def copyGated : Bool := true
+
 end FormLang.RustGen

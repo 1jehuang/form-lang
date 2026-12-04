@@ -1,5 +1,6 @@
 import FormLang.RustLink2
 import FormLang.TenancyLink2
+import FormLang.RustHalCostGen
 
 /-!
 # (f) Rust-side admission discharges the TenancyLink2 hypotheses
@@ -81,5 +82,79 @@ state (no memory), e.g. the side door's census/pending-flush tests. -/
 theorem ownC_of_nomem (u : Nat) (c : VSt → Bool)
     (hc : ∀ s s' : VSt, s.reg = s'.reg → s.cache = s'.cache → s.tlb = s'.tlb → c s = c s') :
     OwnC own u c := fun s s' _ hr hca ht => hc s s' hr hca ht
+
+/-! ### (g) Owner-of-page from the extracted uaccess gate
+
+Each tenant runs in its own address space; globally, tenant `u`'s user window
+is the slab `[u * USER_MAX, (u+1) * USER_MAX)` (`glob u va`). Ownership is then
+`ownU a = a / USER_MAX`, no longer an arbitrary `own`. An access is admitted
+when its user address lies in a range that passed the extracted
+`hal::uaccess::is_valid_user_range` (which every usercopy runs first:
+`copyGated`, extractor-checked). The remaining model assumption is the
+per-tenant address-space separation itself (`glob`), i.e. each tenant's CR3. -/
+
+def glob (u va : Nat) : Nat := u * USER_MAX + va
+def ownU (a : Nat) : Nat := a / USER_MAX
+
+theorem uaccess_core_agree : isValidUserRange = isValidUserRangeCore := rfl
+
+/-- Every byte of a range accepted by the extracted gate is a user address below `USER_MAX`. -/
+theorem valid_in_window {p len i : Nat} (h : isValidUserRange p len = true) (hi : i < len) :
+    p + i < USER_MAX := by
+  unfold isValidUserRange at h
+  have hl : len ≠ 0 := by omega
+  simp only [hl, ↓reduceIte] at h
+  split at h
+  · exact absurd h (by simp)
+  · split at h
+    · have := of_decide_eq_true h; omega
+    · exact absurd h (by simp)
+
+theorem ownU_glob {u va : Nat} (h : va < USER_MAX) : ownU (glob u va) = u := by
+  unfold ownU glob
+  have hp : 0 < USER_MAX := by decide
+  rw [Nat.mul_comm, Nat.mul_add_div hp, Nat.div_eq_of_lt h, Nat.add_zero]
+
+/-- A byte reached through the uaccess gate in `u`'s address space is owned by `u`. -/
+def UAcc (u a : Nat) : Prop := ∃ va len i, isValidUserRange va len = true ∧ i < len ∧ a = glob u (va + i)
+
+theorem uacc_own {u a : Nat} (h : UAcc u a) : ownU a = u := by
+  obtain ⟨va, len, i, hv, hi, rfl⟩ := h; exact ownU_glob (valid_in_window hv hi)
+
+def UAdmU (u : Nat) : Prog VOp VSt → Prop
+  | .op (.acc o) => UAcc u o.addr
+  | .op .cold => False
+  | .skip => True
+  | .seq p q => UAdmU u p ∧ UAdmU u q
+  | .ite c p q => OwnC ownU u c ∧ UAdmU u p ∧ UAdmU u q
+  | .rep _ p => UAdmU u p
+
+theorem uadmU_wq {u : Nat} : ∀ q, UAdmU u q → Wq ownU u q
+  | .op (.acc _), h => uacc_own h
+  | .op .cold, h => h.elim
+  | .skip, _ => trivial
+  | .seq p q, h => ⟨uadmU_wq p h.1, uadmU_wq q h.2⟩
+  | .ite _ p q, h => ⟨h.1, uadmU_wq p h.2.1, uadmU_wq q h.2.2⟩
+  | .rep _ p, h => uadmU_wq p h
+
+def OpAdmU : (kp n).Op Nat → Prop
+  | .lin u l => UAcc u l.addr
+  | .side u q => UAdmU u q
+  | _ => True
+
+/-- **uaccess-admitted traces are well formed** with the derived owner `ownU`. -/
+theorem uaccess_wf (t : List ((kp n).Op Nat)) (h : ∀ o ∈ t, OpAdmU n o) : WF n ownU t := by
+  intro o ho
+  have := h o ho
+  cases o with
+  | lin u l => exact uacc_own this
+  | side u q => exact uadmU_wq q this
+  | _ => trivial
+
+/-- Hardware refinement for traces whose every access passed the extracted uaccess gate. -/
+theorem rust_uaccess_refines (u : Nat) (t : List ((kp n).Op Nat))
+    (h : ∀ o ∈ t, OpAdmU n o) (s : SetHw.S Nat) :
+    hobs n ownU u t (h0 s) = view u (((kp n).Kernel Nat).run (t.map (liftOp n)) ((kp n).init (v0 s))) :=
+  hw_refines_kernel2 n ownU u t (uaccess_wf n t h) s
 
 end FormLang.RustTenancyLink
