@@ -131,6 +131,7 @@ with every `πᵢ = 0`.
 | Synchronous whole machine: NI + CostComplete | `JointMachine.joint_theorem`, `joint_ni`, `joint_provides` | `TenancyJointMachine.lean` |
 | Plus the coupled shared-state machine | `JointShared.jms_theorem`, `dsh_ni`, `dsh_provides` | `TenancyJointShared.lean` |
 | x86 tenant isolation via PCIDs (no flush on switch), timing included | `X86.Ni.x86_ni`, `ustep_congr`, `ustep_other`, `ustep_dc`, `dc_congr`; `global_leaks` | `X86Ni.lean` |
+| Whole kernel implemented on shared x86 (no flush), timing included | `X86.Link.x86_refines_kernel`, `x86_end_to_end` | `TenancyLinkX86.lean` |
 | Shared-state coupling: counterexamples | `Shared.cas_leaks`, `Shared.pt_leaks` | `TenancyShared.lean` |
 | Shared-state coupling: NI with declassified CAS, exact cost | `Shared.shared_ni`, `strict_ni`, `shared_exact`, `shared_cost_complete` | `TenancyShared.lean` |
 
@@ -174,6 +175,7 @@ What the proofs take as given, or do not model at all:
   `TenancySpecV2` channel models. `snapshot` is re-proved on x86 (`X86.Snapshot`) with a
   spec that requires no TLB entry (current PCID or global) for the page. `TenancyIsa` and the snapshot VM layer are ported
   (`TenancyX86.end_to_end`, `X86.Snapshot.caller_cost`); the RISC-V files remain for history.
+- **Kernel on x86 (`X86.Link.x86_refines_kernel`).** Needs the start state to satisfy `Ni.Inv` and well-formed traces (tenant programs use only their own context; branches read only the tenant's view). `restore` reloads the tenant's TLB/paging-structure-cache slice and colored cache sets from the snapshot (`rmix`): a model operation, since real x86 cannot load TLB entries. The world-switch price `swc` is a chosen constant.
 - **x86 data cache (`X86.MSt.dc`).** One level, direct-mapped, 4096 sets of 8-word lines, user-range accesses only (kernel direct-map accesses bypass it). NI assumes page coloring: addresses mapping to the same set share an owner (`Cfg.colored`). No eviction or replacement policy beyond direct mapping, and no prefetching.
 - **x86 tenant isolation (`X86Ni.x86_ni`).** Proved on the x86 step itself for user
   code (`mov`, `add`, `ld`, `st`, `lfence`) under any schedule of world switches that
