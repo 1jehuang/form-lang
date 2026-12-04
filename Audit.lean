@@ -232,3 +232,5 @@ open FormLang
 #print axioms FormLang.Tenancy.SetHw.tlb_avoid
 #print axioms FormLang.Tenancy.SetHw.tlb_reset_per_set
 #print axioms FormLang.Tenancy.SetHw.tlb_price_lower
+#print axioms FormLang.Tenancy.Cores.coloring_necessary
+#print axioms FormLang.Tenancy.Cores.core_sched_necessary

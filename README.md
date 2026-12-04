@@ -52,6 +52,7 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `TenancySetTlb.lean` | PCID TLB: `dom_other`, `dom_run`, `tlb_reset_per_set` (every NI switch flushes the TLB or retags each shared TLB set), `tlb_price_lower` |
 | `TenancyLru.lean` | w-way LRU set: `flush_ni`, `lru_leaks` (associativity alone leaks), `lru_flush_necessary` (any w), `waypart_ni` (way partitioning: price 0) |
 | `TenancyCores.lean` | Cores with private L1 + shared LLC: `shared_llc_leaks` (cross-core, per-core flushes can't help), `core_sharing_leaks`, `pinned_colored_ni` (core scheduling + LLC coloring: price 0), `gang_ni` |
+| `TenancyCoresMin.lean` | For all ownership maps and pinnings: `coloring_necessary` (with per-core L1 flushes, NI forces different tenants into different LLC sets), `core_sched_necessary` (without flushes, NI forces different tenants onto different cores) |
 | `TenancySpec.lean` | Speculation (Spectre-v1 gadget in a bounds-checked side-door call, colored caches): `spec_leaks` (no barrier), `fence_ni` (timing included), `fence_price` (exactly +1 instr per call) |
 | `TenancySpecMit.lean` | All transient-load mitigation designs: `mit_ni` (transient loads in own memory suffice), `mit_necessary` (any foreign transient load leaks), `fence_ni'`, `mask_ni` (index masking), `unmitigated_leaks`, `mask_cheaper` |
 | `TenancyLink2.lean` | Whole kernel on shared set hardware: Linux tier, side-door programs (seq/branch on own state/loops), share, snap/fork/restore: `sim_prog`, `frame`, `hw_refines_kernel2`, `full_end_to_end` (NI + Provides at π) |
