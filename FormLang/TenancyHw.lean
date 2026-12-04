@@ -375,4 +375,101 @@ theorem kernel_price_minimal (pre : Tn → Op → List I) (hni : HwNI own pre) (
     have := key _ ⟨fun _ => 0, none, none⟩ hm hc ht
     simp [π]; omega
 
+/-! ## Switches that may touch memory: flush or evict -/
+
+/-- **Reset is necessary** (no restriction on the switch): every noninterfering
+design's switch code contains, for the cache, a cache flush or a memory access, and
+for the TLB, a TLB flush or a memory access. -/
+theorem reset_necessary (pre : Tn → Op → List I) (hni : HwNI own pre) (A B : Tn)
+    (hAB : A ≠ B) (x y : Nat) (hx : own x = A) (hy : own y = B) (s : S) :
+    (∃ i ∈ pre B (.ld y), i = .fc ∨ ∃ a, Acc a i) ∧
+    (∃ i ∈ pre B (.ld y), i = .ft ∨ ∃ a, Acc a i) := by
+  have hmf : (∀ i ∈ pre B (.ld y), ∀ a, ¬ Acc a i) → MemFree (pre B (.ld y)) := by
+    intro h i hi
+    cases i with
+    | ld a => exact absurd rfl (h _ hi a)
+    | st a v => exact absurd rfl (h _ hi a)
+    | fc => exact Or.inl rfl
+    | ft => exact Or.inr (Or.inl rfl)
+    | nop => exact Or.inr (Or.inr rfl)
+  constructor
+  · refine Classical.byContradiction fun hn => ?_
+    have hna : ∀ i ∈ pre B (.ld y), ∀ a, ¬ Acc a i := fun i hi a ha => hn ⟨i, hi, Or.inr ⟨a, ha⟩⟩
+    exact hn ⟨_, cache_flush_necessary pre hni A B hAB x y hx hy s (hmf hna), Or.inl rfl⟩
+  · refine Classical.byContradiction fun hn => ?_
+    have hna : ∀ i ∈ pre B (.ld y), ∀ a, ¬ Acc a i := fun i hi a ha => hn ⟨i, hi, Or.inr ⟨a, ha⟩⟩
+    exact hn ⟨_, tlb_flush_necessary pre hni A B hAB x y hx hy s (hmf hna), Or.inl rfl⟩
+
+/-- The eviction switch: access a kernel line `k` instead of flushing. -/
+def epre (k : Nat) : Tn → Op → List I := fun _ _ => [.ld k]
+
+/-- Eviction price: one instruction, one cache miss, one TLB miss, no flush. -/
+def πe : C := ⟨1, 1, 1, 0⟩
+
+/-- Well-formed traces: tenants access only their own addresses, never `k`. -/
+def WF (k : Nat) (t : List (Tn × Op)) : Prop := ∀ p ∈ t, own p.2.addr = p.1 ∧ p.2.addr ≠ k
+
+/-- **Eviction also implements partitions**, at price `πe`, on well-formed traces
+from a state not holding `k`. -/
+theorem evict_implements (k : Nat) (u : Tn) (t : List (Tn × Op)) (ht : WF (own := own) k t) (s : S)
+    (hc : s.cache ≠ some k) (htl : s.tlb ≠ some k) (m : Nat → Nat)
+    (hm : ∀ a, own a = u → s.mem a = m a) :
+    obs own (epre k) u t s = (vobs own u t m).map (fun x => (x.1, πe + x.2)) := by
+  induction t generalizing s m with
+  | nil => rfl
+  | cons p t ih =>
+    obtain ⟨v, o⟩ := p
+    obtain ⟨ho, hk⟩ := ht _ List.mem_cons_self
+    have ht' : WF (own := own) k t := fun q hq => ht q (List.mem_cons_of_mem _ hq)
+    simp only at ho hk
+    have hck : ¬ s.cache = some k := hc
+    have htk : ¬ s.tlb = some k := htl
+    have hka : ¬ some k = some o.addr := by simpa [eq_comm] using hk
+    cases o with
+    | ld a =>
+      simp only [Op.addr] at ho hk hka
+      by_cases hv : v = u
+      · subst hv
+        simp only [obs, vobs, step, epre, exL, ex1, ↓reduceIte, ho, List.map_cons,
+          List.singleton_append, Op.addr, Op.raw, acc, hck, htk, hka]
+        refine List.cons_eq_cons.2 ⟨?_, ih ht' _ (by simpa using hk) (by simpa using hk) _ hm⟩
+        rw [hm a ho]; refine Prod.ext rfl (C.ext' ?_ ?_ ?_ ?_) <;> simp [πe] <;> rfl
+      · simp only [obs, hv, ↓reduceIte, List.nil_append, vobs]
+        refine ih ht' _ ?_ ?_ _ ?_ <;> simp [step, epre, exL, ex1, ho, Op.raw, Op.addr, hk]
+        exact hm
+    | st a x =>
+      simp only [Op.addr] at ho hk hka
+      by_cases hv : v = u
+      · subst hv
+        simp only [obs, vobs, step, epre, exL, ex1, ↓reduceIte, ho, List.map_cons,
+          List.singleton_append, Op.addr, Op.raw, acc, hck, htk, hka]
+        refine List.cons_eq_cons.2 ⟨?_, ih ht' _ (by simpa using hk) (by simpa using hk) _ ?_⟩
+        · rw [hm a ho]; refine Prod.ext rfl (C.ext' ?_ ?_ ?_ ?_) <;> simp [πe] <;> rfl
+        · intro b hb; simp only [upd]; split <;> simp_all
+      · simp only [obs, hv, ↓reduceIte, List.nil_append, vobs]
+        refine ih ht' _ ?_ ?_ _ ?_ <;> simp [step, epre, exL, ex1, ho, Op.raw, Op.addr, hk]
+        intro b hb
+        have hba : b ≠ a := fun e => hv (ho.symm.trans (e ▸ hb))
+        simp [upd, hba, hm b hb]
+
+theorem wf_purge (k : Nat) (u : Tn) (t : List (Tn × Op)) (ht : WF (own := own) k t) :
+    WF (own := own) k (purge u t) := fun p hp => ht p (List.mem_filter.1 hp).1
+
+/-- **The eviction switch is noninterfering** (timing included) on well-formed traces. -/
+theorem evict_ni (k : Nat) (u : Tn) (t : List (Tn × Op)) (ht : WF (own := own) k t) (s : S)
+    (hc : s.cache ≠ some k) (htl : s.tlb ≠ some k) :
+    obs own (epre k) u t s = obs own (epre k) u (purge u t) s := by
+  rw [evict_implements k u t ht s hc htl s.mem (fun _ _ => rfl),
+    evict_implements k u _ (wf_purge k u t ht) s hc htl s.mem (fun _ _ => rfl), vobs_purge own u t]
+
+/-- **Price of isolation = the cheaper reset.** For any cost weights, the cheaper of
+the flush switch (`π`) and the eviction switch (`πe`) is a valid price, and every
+noninterfering design's switch contains a flush or an access for each resource, so
+its switch costs at least one instruction plus, per resource, a flush or an access. -/
+def wcost (w : C) (c : C) : Nat := w.instr * c.instr + w.cmiss * c.cmiss + w.tmiss * c.tmiss + w.flush * c.flush
+
+theorem isolation_price (w : C) : min (wcost w π) (wcost w πe) =
+    min (2 * w.instr + 2 * w.flush) (w.instr + w.cmiss + w.tmiss) := by
+  simp [wcost, π, πe]; omega
+
 end FormLang.Tenancy.Hw

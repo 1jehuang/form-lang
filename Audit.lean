@@ -130,3 +130,7 @@ open FormLang
 #print axioms FormLang.Tenancy.Mixed.mixed_unaware_linux
 #print axioms FormLang.Tenancy.Mixed.naive_deferral_breaks
 #print axioms FormLang.Tenancy.Mixed.aware_only_no_shootdown
+#print axioms FormLang.Tenancy.Hw.reset_necessary
+#print axioms FormLang.Tenancy.Hw.evict_implements
+#print axioms FormLang.Tenancy.Hw.evict_ni
+#print axioms FormLang.Tenancy.Hw.isolation_price
