@@ -1,0 +1,118 @@
+# What is proved about the two-tier multi-tenant kernel
+
+This page explains in plain language what the Lean development proves, what it
+assumes, and which Lean name backs each claim. Everything listed here builds with
+zero `sorry` and only Lean's standard axioms (`propext`, `Classical.choice`,
+`Quot.sound`). See `Audit.lean`.
+
+## The headline (capstone)
+
+`FormLang.Tenancy.Capstone.capstone` (`FormLang/TenancyCapstone.lean`) says that for
+the chosen kernel design:
+
+1. **Whole kernel.** The hardware running the kernel (Linux loads/stores, side-door
+   programs, snapshots, fork, share) shows each tenant exactly what the abstract
+   kernel shows it, cycle costs included. The kernel is noninterfering (no tenant can
+   learn anything about another tenant, including through timing). It is also
+   cost-complete: anything a secure design can do, this one does at no extra cost.
+   The hardware uses page coloring.
+2. **TLB without flushes.** Evicting with kernel-owned lines under a dedicated kernel
+   PCID is noninterfering with no flush at all.
+3. **Spectre v1** (bounds-check bypass) is closed by masking indices into the
+   caller's region.
+4. **Spectre v2** (branch target injection) is closed by a per-tenant tagged BTB.
+5. **Spectre v4** (store bypass) is closed by a per-tenant kernel scratch buffer.
+6. **Several cores running at once** are noninterfering when tenants are pinned to
+   distinct cores, the LLC is colored, the bus is time-sliced (TDMA), and no cache
+   line is shared.
+
+The theorem's arguments are the parameters: `n` (sets), `own` (address owner), `col`
+(coloring) with `own a = col (a % n)`, `G`/`hG` (a grounded secure reference design),
+`m` (initial memory), `K` and `k` (kernel PCID and lines, `k j % n = j`), `P` and `msk`
+(masking into the caller's region), `cI`, `r`, `sd` (stall prices), and an injective
+`pin`.
+
+**Important caveat.** Today the capstone is a *conjunction*: items 2 to 6 are each
+proved against their own small hardware model, and those models share only the
+tenant type and the ownership map. Only item 1 runs through the full kernel link
+(`TenancyLink2`). Composing all channels in one machine is in progress (item 21).
+
+## Cheapest choices (Pareto)
+
+`FormLang.Tenancy.Pareto.pareto`: for each channel, the chosen mitigation costs no
+more than each proved-secure alternative.
+- v1: masking (+1) beats a fence (+`fs`) iff `fs > 1`.
+- v2: tagging (≤ 1) beats IBPB (`cI + 1`) and is no worse than retpoline (`r ≥ 1`).
+- v4: the per-tenant buffer is cheaper than SSBD iff `sd > 0`.
+- TLB: kernel-PCID eviction saves one instruction, `n - 1` TLB misses, and the flush
+  compared with flush-based eviction.
+
+The comparison covers only the listed alternatives. That the cost of the whole
+design is minimised by picking the cheapest option per channel rests on the prices
+adding up independently, which is argued here, not proved.
+
+## Why the mitigations are needed (necessity)
+
+| Claim | Lean name |
+|---|---|
+| A shared cache set must be flushed or touched by every secure switch | `SetHw.cache_reset_per_set`, `cache_price_lower` |
+| Every shared PCID-tagged TLB set must be flushed or retagged | `SetHw.tlb_reset_per_set`, `tlb_price_lower` |
+| Eviction without a TLB flush under the tenant's PCID leaks | `SetHw.tlb_evict_leaks` |
+| LRU associativity alone leaks, so a flush is needed for any number of ways | `Lru.lru_leaks`, `lru_flush_necessary` |
+| A shared LLC leaks across cores, and per-core flushes cannot help | `Cores.shared_llc_leaks` |
+| With per-core flushes, coloring is necessary | `Cores.coloring_necessary` |
+| Without flushes, core scheduling is necessary | `Cores.core_sched_necessary` |
+| Bus contention leaks despite core scheduling and coloring | `Conc.contention_leaks` |
+| A shared line leaks through coherence, even with TDMA | `Conc.coherence_leaks` |
+| Any transient load of another tenant's address leaks | `Spec.mit_necessary`, `unmitigated_leaks` |
+| A shared BTB leaks | `SpecV2.Btb.btb_leaks` |
+| Store bypass leaks the previous caller's value | `SpecV2.Ssb.ssb_leaks` |
+
+## Claim to Lean name
+
+| Claim | Lean name | File |
+|---|---|---|
+| Hardware refines the full kernel (flush variant) | `Link2.hw_refines_kernel2`, `full_end_to_end` | `TenancyLink2.lean` |
+| Hardware refines the full kernel (colored, restore excluded) | `Link2.colored_refines_kernel`, `colored_end_to_end` | `TenancyLink2Color.lean` |
+| Linux tier link | `Link.hw_refines_kernel`, `set_end_to_end` | `TenancyLink.lean` |
+| Flush-based switch is NI with exact cost | `SetHw.flush_ni`, `flush_cost_exact` | `TenancySet.lean` |
+| Coloring is NI at price 0 | `SetHw.colored_ni`, `colored_price_zero` | `TenancySet.lean` |
+| Eviction switch is NI with exact cost | `SetHw.evict_set_ni`, `estep` | `TenancySetMin.lean` |
+| Kernel-PCID eviction, no flush, is NI with exact cost | `SetHw.kevict_ni`, `kstep` | `TenancySetEvict.lean` |
+| Way partitioning is NI | `Lru.waypart_ni` | `TenancyLru.lean` |
+| Core scheduling and coloring, or gang flushing, are NI | `Cores.pinned_colored_ni`, `gang_ni` | `TenancyCores.lean` |
+| Concurrency with TDMA is NI | `Conc.tdma_ni` | `TenancyConc.lean` |
+| Spectre v1 fence and its price | `Spec.fence_ni`, `fence_price` | `TenancySpec.lean` |
+| Spectre v1 mitigations, all designs | `Spec.mit_ni`, `mask_ni`, `fence_ni'`, `mask_cheaper` | `TenancySpecMit.lean` |
+| Spectre v2 and v4 mitigations | `SpecV2.Btb.*_ni`, `SpecV2.Ssb.ssbd_ni`, `perbuf_ni` | `TenancySpecV2.lean` |
+| Capstone | `Capstone.capstone` | `TenancyCapstone.lean` |
+| Pareto | `Pareto.pareto` | `TenancyPareto.lean` |
+
+(Namespaces are under `FormLang.Tenancy`.)
+
+## Assumption ledger
+
+What the proofs take as given, or do not model at all:
+
+- **ISA faithfulness.** The hardware models are small, abstract, and written by hand:
+  direct-mapped or w-way LRU caches, PCID-tagged TLBs, a BTB with 0/1
+  misprediction cost, and a store-bypass scratch buffer. The results hold for these
+  models. Whether real CPUs behave like them is an assumption.
+- **Stall prices are parameters.** The fence stall `fs`, IBPB cost `cI`, retpoline
+  penalty `r` and SSBD stall `sd` are inputs. They are not derived from a
+  microarchitecture.
+- **Bus contention.** This is modeled as one cycle per other request in the same
+  round, not as a queueing model. TDMA is modeled as a flag that removes
+  contention, and its bandwidth cost is not quantified.
+- **Not modeled:** hardware prefetchers, DRAM banks and row buffers, power and
+  frequency channels, interrupts, SMT port contention, and transient-execution
+  variants other than v1, v2 and v4 (for example MDS or L1TF).
+- **uaccess / ownership** is modeled as hypotheses: `Link2.WF`, `Wq`, `OkOp` and
+  `OwnC` (every side-door access targets an own address, and branches read only own
+  state). Linking these to the Rust code's invariants is butterfly's work in the
+  `Rust*` files.
+- **Initial states.** Several results need an initial state that satisfies an
+  invariant: `EInv`, `KInv`, and `Conc.Inv` (each L1 holds only its own tenant's lines).
+- **Restore** is excluded from the colored whole-kernel link.
+- **Composition across channels** is not yet proved (see the caveat above).
+- **Concurrency** is lock-step rounds, serialized in list order within a round.
