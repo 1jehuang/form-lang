@@ -74,3 +74,5 @@ import FormLang.Sys.Encode
 import FormLang.Sys.Opt
 import FormLang.Sys.Alloc
 import FormLang.Sys.Mmio
+import FormLang.Sys.Lower
+import FormLang.SelfHost
