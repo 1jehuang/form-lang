@@ -203,3 +203,16 @@ open FormLang
 #print axioms FormLang.RustLink2.rk_cShare_extracted
 #print axioms FormLang.RustLink2.rk_cSnap_extracted
 #print axioms FormLang.RustLink2.addC_eq_release
+#print axioms FormLang.Tenancy.Link2.sim_prog
+#print axioms FormLang.Tenancy.Link2.frame
+#print axioms FormLang.Tenancy.Link2.side_step
+#print axioms FormLang.Tenancy.Link2.step_own
+#print axioms FormLang.Tenancy.Link2.step_other
+#print axioms FormLang.Tenancy.Link2.link
+#print axioms FormLang.Tenancy.Link2.hw_refines_kernel2
+#print axioms FormLang.Tenancy.Link2.full_end_to_end
+#print axioms FormLang.Tenancy.Link2.sim_progC
+#print axioms FormLang.Tenancy.Link2.frameC
+#print axioms FormLang.Tenancy.Link2.linkC
+#print axioms FormLang.Tenancy.Link2.colored_refines_kernel
+#print axioms FormLang.Tenancy.Link2.colored_end_to_end
