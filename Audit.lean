@@ -251,3 +251,16 @@ open FormLang
 #print axioms FormLang.Tenancy.SetHw.loads_runK
 #print axioms FormLang.Tenancy.SetHw.kstep
 #print axioms FormLang.Tenancy.SetHw.kevict_ni
+#print axioms FormLang.Tenancy.SpecV2.Btb.btb_leaks
+#print axioms FormLang.Tenancy.SpecV2.Btb.ibpb_ni
+#print axioms FormLang.Tenancy.SpecV2.Btb.retp_ni
+#print axioms FormLang.Tenancy.SpecV2.Btb.tagged_ni
+#print axioms FormLang.Tenancy.SpecV2.Btb.btb_cheapest
+#print axioms FormLang.Tenancy.SpecV2.Btb.ibpb_cost
+#print axioms FormLang.Tenancy.SpecV2.Btb.retp_cost
+#print axioms FormLang.Tenancy.SpecV2.Btb.tagged_cost_le
+#print axioms FormLang.Tenancy.SpecV2.Ssb.ssb_leaks
+#print axioms FormLang.Tenancy.SpecV2.Ssb.ssbd_ni
+#print axioms FormLang.Tenancy.SpecV2.Ssb.perbuf_ni
+#print axioms FormLang.Tenancy.SpecV2.Ssb.ssbd_cost
+#print axioms FormLang.Tenancy.SpecV2.Ssb.perbuf_cost
