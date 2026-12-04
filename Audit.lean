@@ -222,6 +222,11 @@ open FormLang
 #print axioms FormLang.Tenancy.Spec.mask_ni
 #print axioms FormLang.Tenancy.Spec.unmitigated_leaks
 #print axioms FormLang.Tenancy.Spec.mask_cheaper
+#print axioms FormLang.RustHalLink.stale_ops_no_tlb
+#print axioms FormLang.RustHalLink.flush_free_sound
+#print axioms FormLang.RustHalLink.alloc_free_sound
+#print axioms FormLang.RustHalLink.zero_free_sound
+#print axioms FormLang.RustHalLink.switchRoot_only_cr3
 #print axioms FormLang.Tenancy.SetHw.dom_other
 #print axioms FormLang.Tenancy.SetHw.dom_run
 #print axioms FormLang.Tenancy.SetHw.tlb_avoid

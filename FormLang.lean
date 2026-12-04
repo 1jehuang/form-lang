@@ -39,6 +39,7 @@ import FormLang.TenancyMixed
 import FormLang.TenancySet
 import FormLang.RustLink
 import FormLang.RustLink2
+import FormLang.RustHalLink
 import FormLang.TenancyLink
 import FormLang.TenancySetMin
 import FormLang.TenancyLru
