@@ -60,6 +60,7 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `TenancySpecV2.lean` | Spectre v2/v4. BTB: `btb_leaks` (shared BTB), `ibpb_ni` (price cI+1/branch), `retp_ni` (price r/branch), `tagged_ni` (per-tenant tags, ≤1), `btb_cheapest`. Store bypass: `ssb_leaks` (stale scratch value reaches next caller's cache), `ssbd_ni` (+sd stall/call), `perbuf_ni` (per-tenant scratch buffer, no stall) |
 | `TenancyCapstone.lean` | `capstone`: one statement for the chosen design (colored whole-kernel refinement + NI + cost-completeness, kernel-PCID eviction, v1 masking, tagged BTB, per-tenant scratch, pinning+coloring+TDMA). A conjunction over separate channel models, not one composed machine |
 | `TenancyPareto.lean` | `pareto`: per channel the chosen mitigation is no costlier than each secure alternative (v1 mask vs fence, v2 tagged vs IBPB/retpoline, v4 per-tenant buffer vs SSBD, kernel-PCID eviction vs `epre`), with exact conditions |
+| `TenancyCompose.lean` | Channel composition with disjoint state: `sum_ni` (interleaved: each op to one channel), `prod_ni` (synchronous: each op drives both, owners agree) |
 | `TenancyLink2.lean` | Whole kernel on shared set hardware: Linux tier, side-door programs (seq/branch on own state/loops), share, snap/fork/restore: `sim_prog`, `frame`, `hw_refines_kernel2`, `full_end_to_end` (NI + Provides at π) |
 | `TenancyLink2Color.lean` | Colored hardware, no switch code: `colored_refines_kernel`, `colored_end_to_end` (NI + CostComplete, price 0); restore excluded |
 

@@ -56,3 +56,4 @@ import FormLang.TenancySetEvict
 import FormLang.TenancySpecV2
 import FormLang.TenancyCapstone
 import FormLang.TenancyPareto
+import FormLang.TenancyCompose

@@ -269,3 +269,9 @@ open FormLang
 #print axioms FormLang.RustHalLink.munmap_within_price
 #print axioms FormLang.RustHalLink.mprotect_excess
 #print axioms FormLang.RustHalLink.mmap_excess
+#print axioms FormLang.Tenancy.Compose.sum_obs
+#print axioms FormLang.Tenancy.Compose.sum_purge
+#print axioms FormLang.Tenancy.Compose.sum_ni
+#print axioms FormLang.Tenancy.Compose.prod_obs
+#print axioms FormLang.Tenancy.Compose.prod_purge
+#print axioms FormLang.Tenancy.Compose.prod_ni
