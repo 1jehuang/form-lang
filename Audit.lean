@@ -412,6 +412,9 @@ open FormLang
 #print axioms FormLang.X86.invlpg_clears_psc
 #print axioms FormLang.X86.movCr3_psc
 #print axioms FormLang.X86.invpcid_all_clears_psc
+#print axioms FormLang.X86.ad_atomic_keeps_store
+#print axioms FormLang.X86.ad_plain_loses_store
+#print axioms FormLang.X86.walkL_atomic_leaf
 #print axioms FormLang.Isa.exec_sound
 #print axioms FormLang.Isa.while_exact
 #print axioms FormLang.Isa.Triple.isa

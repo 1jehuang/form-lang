@@ -601,6 +601,34 @@ theorem invpcid_all_clears_psc (ty rq ra : Nat) (h : 2 ≤ ty) (s : MSt) (q k ke
     (step (.invpcid ty rq ra) s).1.psc q k key = none := by
   simp [step, show ¬ ty ≤ 1 by omega]
 
+/-! ### Atomic A/D updates
+
+The SDM requires the processor to set A/D with a locked read-modify-write of the entry's
+*current* value. Model one interleaving point: software stores `v` to the entry between
+the walker's read (which saw `e`) and its update. -/
+
+/-- Locked RMW: set A on whatever the entry holds now. -/
+def adAtomic (mem : Nat → Nat) (a : Nat) : Nat → Nat := upd mem a (setA (mem a))
+/-- Non-atomic write-back of the value the walker read. -/
+def adPlain (mem : Nat → Nat) (a e : Nat) : Nat → Nat := upd mem a (setA e)
+
+/-- The atomic update keeps an interleaved software store (only A is added). -/
+theorem ad_atomic_keeps_store (mem : Nat → Nat) (a v : Nat) :
+    adAtomic (upd mem a v) a a = setA v := by simp [adAtomic, upd]
+
+/-- The plain write-back loses it: software clears `P` (unmaps) after the walker read a
+present entry, and the plain update re-maps the page. -/
+theorem ad_plain_loses_store :
+    adPlain (upd (fun _ => 0) 0 0) 0 0x5001 0 ≠ 0 ∧ adAtomic (upd (fun _ => 0) 0 0) 0 0 = setA 0 := by
+  decide
+
+/-- The model's walker is atomic: within a step it reads and updates the same value, so
+each A update equals the locked RMW. -/
+theorem walkL_atomic_leaf (va b : Nat) (w u x : Bool) (mem : Nat → Nat)
+    (hp : present (mem (b + idx va 0)) = true) :
+    (walkL va 0 b w u x mem).2.2 = adAtomic mem (b + idx va 0) := by
+  rw [walkL]; simp [hp, adAtomic]
+
 /-! ## Drop-in facts for the lower-bound library -/
 
 theorem xlate_keeps (s : MSt) (va : Nat) (wr : Bool) (q v : Nat) (h : s.tlb q v ≠ none) :

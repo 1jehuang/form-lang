@@ -158,7 +158,7 @@ What the proofs take as given, or do not model at all:
   `invpcid_all_clears_psc`). Fills happen on every user-range load/store from a fresh
   root walk (one legal policy among those the SDM allows).
   Assumed, not proved, to match the SDM: word-addressed memory, the kernel direct map
-  as an identity window above `KBASE`, CR4.PGE and CR0.WP always on, no WRPKRU/STAC/CLAC instructions (PKRU, AC, NXE, SMEP, SMAP are state fields), A/D set non-atomically within the walk, no faults as exceptions
+  as an identity window above `KBASE`, CR4.PGE and CR0.WP always on, no WRPKRU/STAC/CLAC instructions (PKRU, AC, NXE, SMEP, SMAP are state fields), A/D atomicity argued only for one interleaving point (`ad_atomic_keeps_store`, `ad_plain_loses_store`, `walkL_atomic_leaf`; the machine is single-core so every step is atomic), no faults as exceptions
   (a failed walk is a no-op), a walk costs one load per entry read,
   and SPEC_CTRL bits are stored but their speculative effect lives in the
   `TenancySpecV2` channel models. `snapshot` is re-proved on x86 (`X86.Snapshot`) with a
