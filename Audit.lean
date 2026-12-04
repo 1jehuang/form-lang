@@ -488,3 +488,11 @@ open FormLang
 #print axioms FormLang.Tenancy.Declass.dshc_nid
 #print axioms FormLang.Tenancy.Declass.dshc_provides
 #print axioms FormLang.Tenancy.Declass.jmsc_theorem
+#print axioms FormLang.Tenancy.Merged.dpurge_map
+#print axioms FormLang.Tenancy.Merged.nid_of_run
+#print axioms FormLang.Tenancy.Merged.provides_of_run
+#print axioms FormLang.Tenancy.Merged.m7_step
+#print axioms FormLang.Tenancy.Merged.m7_run
+#print axioms FormLang.Tenancy.Merged.fl_owner
+#print axioms FormLang.Tenancy.Merged.fl_unfl
+#print axioms FormLang.Tenancy.Merged.merged_theorem
