@@ -73,3 +73,16 @@ open FormLang
 #print axioms FormLang.Tradeoff.hidden_optimal_at_layer
 #print axioms FormLang.Tradeoff.hidden_not_optimal_on_machine
 #print axioms FormLang.Tradeoff.price_of_hiding
+#print axioms FormLang.Isa.Steps.shift
+#print axioms FormLang.Isa.Steps.det
+#print axioms FormLang.Isa.compile_correct
+#print axioms FormLang.Isa.machine_eq_source
+#print axioms FormLang.Isa.Eval.det
+#print axioms FormLang.Isa.link
+#print axioms FormLang.Isa.progress
+#print axioms FormLang.Isa.no_free_lunch
+#print axioms FormLang.Isa.language_complete
+#print axioms FormLang.Isa.optimal_on_isa
+#print axioms FormLang.Isa.storeChecker
+#print axioms FormLang.Isa.Refines.seq
+#print axioms FormLang.Isa.dse
