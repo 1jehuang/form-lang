@@ -134,6 +134,18 @@ What the proofs take as given, or do not model at all:
   direct-mapped or w-way LRU caches, PCID-tagged TLBs, a BTB with 0/1
   misprediction cost, and a store-bypass scratch buffer. The results hold for these
   models. Whether real CPUs behave like them is an assumption.
+- **ISA faithfulness, x86-64 subset (`X86.lean`).** The bottom ISA is now an x86-64
+  subset: 4-level paging with present bits, CR3 = base | PCID with the bit-63 no-flush
+  rule, a PCID-tagged TLB that page-table stores do not update, INVLPG (current PCID),
+  INVPCID types 0-3, LFENCE, and WRMSR to IA32_PRED_CMD (IBPB clears the BTB) and
+  IA32_SPEC_CTRL. Assumed, not proved, to match the SDM: word-addressed memory, no
+  global pages, no large pages (the kernel direct map is an identity window above
+  `KBASE`), no permission/U-S/NX bits, no accessed/dirty bits, no faults as exceptions
+  (a failed walk is a no-op), no paging-structure caches, a walk costs exactly 4 loads,
+  and SPEC_CTRL bits are stored but their speculative effect lives in the
+  `TenancySpecV2` channel models. `snapshot` is re-proved on x86 (`X86.Snapshot`) with a
+  spec that requires no current-PCID TLB entry for the page. The tenancy layers above
+  (`TenancyIsa`, `Snapshot`) still use the RISC-V `ISA.lean`; porting them is open.
 - **Stall prices are parameters.** The fence stall `fs`, IBPB cost `cI`, retpoline
   penalty `r` and SSBD stall `sd` are inputs. They are not derived from a
   microarchitecture.
