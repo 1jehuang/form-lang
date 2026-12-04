@@ -58,3 +58,11 @@ open FormLang
 #print axioms FormLang.ISA.Snapshot.optimal_resources
 #print axioms FormLang.ISA.Snapshot.gap
 #print axioms FormLang.ISA.Snapshot.caller_cost
+#print axioms FormLang.Impl.withGlue
+#print axioms FormLang.Impl.fused_exact
+#print axioms FormLang.Impl.crossing_exact
+#print axioms FormLang.Impl.fused_le_called
+#print axioms FormLang.Pipeline.sound
+#print axioms FormLang.shipped_spec
+#print axioms FormLang.shipped_exact
+#print axioms FormLang.shipped_optimal

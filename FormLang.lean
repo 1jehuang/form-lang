@@ -26,3 +26,4 @@ import FormLang.Surface
 import FormLang.Lemmas
 import FormLang.ISA
 import FormLang.Snapshot
+import FormLang.Boundary

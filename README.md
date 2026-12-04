@@ -35,6 +35,7 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `ISA.lean` | Formal RISC-V subset (li, addi, ld, sd, sfence.vma) with registers, memory, page table in memory, TLB, and per-resource costs |
 | `Snapshot.lean` | The spec's `snapshot` on the ISA: meets spec, exact cost (4 insns, 1 line, 0 loads, 1 PT write, 1 flush, independent of workspace size), lower bound over all machine programs, optimal on flushes, PT writes, lines, loads; gap is 2 instructions; VM layer with exact caller costs |
 
+| `Boundary.lean` | Boundary glue as explicit cost: `withGlue` (crossings cost exactly their declared price), `fused_exact` (fused boundaries add zero), `fused_le_called` (merging never worse); compiler passes proven no worse, `shipped_spec`/`shipped_exact`/`shipped_optimal`: shipped code costs at most (exactly, with exact passes) the stated source cost and stays optimal; call/ret example |
 Not in scope of a Lean formalization (tooling or hardware work): the Rust-like surface syntax and compiler, a formal x86/RISC-V ISA model, independent certificate re-checkers, and hardware calibration in CI.
 
 Build: `lake build`. Audit: `lake env lean Audit.lean`.
