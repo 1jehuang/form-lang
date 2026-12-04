@@ -513,3 +513,14 @@ open FormLang
 #print axioms FormLang.X86.Stlb.part_run
 #print axioms FormLang.X86.Stlb.lrel_refl
 #print axioms FormLang.X86.Stlb.part_cost_complete
+#print axioms FormLang.X86.CoreSched.cupd_same
+#print axioms FormLang.X86.CoreSched.cupd_other
+#print axioms FormLang.X86.CoreSched.purge_cons_own
+#print axioms FormLang.X86.CoreSched.purge_cons_other
+#print axioms FormLang.X86.CoreSched.run_cons
+#print axioms FormLang.X86.CoreSched.gen
+#print axioms FormLang.X86.CoreSched.flush_ni
+#print axioms FormLang.X86.CoreSched.pinned_ni
+#print axioms FormLang.X86.CoreSched.pinned_NI
+#print axioms FormLang.X86.CoreSched.pcid_switch_leaks
+#print axioms FormLang.X86.CoreSched.smt_leaks
