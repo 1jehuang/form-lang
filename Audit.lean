@@ -405,6 +405,13 @@ open FormLang
 #print axioms FormLang.X86.nx_denies
 #print axioms FormLang.X86.smep_denies
 #print axioms FormLang.X86.walk_example_xd_pk
+#print axioms FormLang.X86.start_le
+#print axioms FormLang.X86.psc_hit_ignores_upper
+#print axioms FormLang.X86.psc_hit_one_load
+#print axioms FormLang.X86.psc_empty_root
+#print axioms FormLang.X86.invlpg_clears_psc
+#print axioms FormLang.X86.movCr3_psc
+#print axioms FormLang.X86.invpcid_all_clears_psc
 #print axioms FormLang.Isa.exec_sound
 #print axioms FormLang.Isa.while_exact
 #print axioms FormLang.Isa.Triple.isa

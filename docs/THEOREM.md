@@ -151,9 +151,15 @@ What the proofs take as given, or do not model at all:
   predicates (`allowed`, `fetchAllowed`; `smap_denies`, `pkey_ad_denies`, `nx_denies`,
   `smep_denies`, `hit_denied`). Instruction fetch is not a machine step (code is not in
   modeled memory), so XD and SMEP are checked only by `fetchAllowed`.
+  Paging-structure caches (PDPTE/PDE/PML4E-level, PCID-tagged, holding table base and
+  accumulated W/U/XD): walks start at the deepest hit (`psc_hit_one_load`) and ignore
+  rewritten upper entries until invalidation (`psc_hit_ignores_upper`); INVLPG, flushing
+  MOV CR3 and INVPCID drop them (`invlpg_clears_psc`, `movCr3_psc`,
+  `invpcid_all_clears_psc`). Fills happen on every user-range load/store from a fresh
+  root walk (one legal policy among those the SDM allows).
   Assumed, not proved, to match the SDM: word-addressed memory, the kernel direct map
   as an identity window above `KBASE`, CR4.PGE and CR0.WP always on, no WRPKRU/STAC/CLAC instructions (PKRU, AC, NXE, SMEP, SMAP are state fields), A/D set non-atomically within the walk, no faults as exceptions
-  (a failed walk is a no-op), no paging-structure caches, a walk costs one load per entry read,
+  (a failed walk is a no-op), a walk costs one load per entry read,
   and SPEC_CTRL bits are stored but their speculative effect lives in the
   `TenancySpecV2` channel models. `snapshot` is re-proved on x86 (`X86.Snapshot`) with a
   spec that requires no TLB entry (current PCID or global) for the page. `TenancyIsa` and the snapshot VM layer are ported

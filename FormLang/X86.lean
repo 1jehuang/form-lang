@@ -62,6 +62,10 @@ structure MSt where
   smap : Bool := true
   ac : Bool := false
   pkru : Nat := 0
+  /-- Paging-structure caches (SDM 4.10.3): `psc pcid k key` caches the base of the
+  level-`k` table (0 = PT, 1 = PD, 2 = PDPT) for the region `key = va / 2^(21+9k)`, with
+  the permissions accumulated above it. -/
+  psc : Nat → Nat → Nat → Option (Nat × Bool × Bool × Bool) := fun _ _ _ => none
 
 def upd (f : Nat → Nat) (a v : Nat) : Nat → Nat := fun x => if x = a then v else f x
 
@@ -133,6 +137,57 @@ def walkL (va : Nat) : Nat → Nat → Bool → Bool → Bool → (Nat → Nat) 
 def walk (mem : Nat → Nat) (r va : Nat) : Option Leaf × Nat × (Nat → Nat) :=
   walkL va 3 r true true false mem
 
+/-- Pure prefix walk from level `l` down to the level-`k` table: its base and the
+permissions accumulated above it, if every entry on the way is present and not a
+large-page leaf. -/
+def pre (mem : Nat → Nat) (va k : Nat) : Nat → Nat → Bool → Bool → Bool →
+    Option (Nat × Bool × Bool × Bool)
+  | l, b, w, u, x =>
+    if l = k then some (b, w, u, x) else
+    match l with
+    | 0 => none
+    | l + 1 =>
+      let e := mem (b + idx va (l + 1))
+      if present e && !((l + 1 = 1 ∨ l + 1 = 2) && psBit e) then
+        pre mem va k l (nextBase e) (w && wBit e) (u && uBit e) (x || xdBit e)
+      else none
+
+def pkey (va k : Nat) : Nat := va / 2 ^ (21 + 9 * k)
+
+/-- Where a walk starts: the deepest paging-structure-cache hit for the current PCID,
+else the root. -/
+def start (s : MSt) (va : Nat) : Nat × Nat × Bool × Bool × Bool :=
+  match s.psc (pcid s) 0 (pkey va 0) with
+  | some (b, w, u, x) => (0, b, w, u, x)
+  | none => match s.psc (pcid s) 1 (pkey va 1) with
+    | some (b, w, u, x) => (1, b, w, u, x)
+    | none => match s.psc (pcid s) 2 (pkey va 2) with
+      | some (b, w, u, x) => (2, b, w, u, x)
+      | none => (3, root s, true, true, false)
+
+theorem start_le (s : MSt) (va : Nat) : (start s va).1 ≤ 3 := by
+  unfold start; repeat' split
+  all_goals simp
+
+/-- The walk the hardware performs: from the paging-structure-cache start point. -/
+def walkFrom (s : MSt) (va : Nat) : Option Leaf × Nat × (Nat → Nat) :=
+  let st := start s va
+  walkL va st.1 st.2.1 st.2.2.1 st.2.2.2.1 st.2.2.2.2 s.mem
+
+/-- Fill the paging-structure caches for `va` from the current tables (the SDM permits
+caching any present, non-leaf prefix; the fill reads the tables from the root). -/
+def fillPsc (s : MSt) (va : Nat) : Nat → Nat → Nat → Option (Nat × Bool × Bool × Bool) :=
+  if KBASE ≤ va then s.psc else
+  fun q k key => if q = pcid s ∧ k ≤ 2 ∧ key = pkey va k then
+    match pre s.mem va k 3 (root s) true true false with
+    | some p => some p
+    | none => s.psc q k key
+  else s.psc q k key
+
+def pscInv (c : Nat → Nat → Nat → Option (Nat × Bool × Bool × Bool)) (q : Nat) :
+    Nat → Nat → Nat → Option (Nat × Bool × Bool × Bool) :=
+  fun q' k key => if q' = q then none else c q' k key
+
 /-- TLB entries cache `frame + 2·W + 4·U + 64·D + 2^59·PK + 2^63·XD`, the PTE layout. -/
 def enc (L : Leaf) (d : Bool) : Nat :=
   L.frame % 2 ^ 52 + (if L.w then 2 else 0) + (if L.u then 4 else 0) + (if d then 64 else 0) +
@@ -167,7 +222,7 @@ else walk (setting A bits), check permissions, set D on writes, fill (global lea
 new memory. -/
 def xmiss (s : MSt) (va : Nat) (wr : Bool) :
     Option Nat × (Nat → Nat → Option Nat) × Nat × (Nat → Nat) :=
-  let r := walk s.mem (root s) va
+  let r := walkFrom s va
   match r.1 with
   | none => (none, s.tlb, r.2.1, r.2.2)
   | some L =>
@@ -214,25 +269,25 @@ def step : Insn → MSt → MSt × Cost Res
   | .mov rd v, s => ({ s with reg := upd s.reg rd v }, cv 1 0 0 0 0 0 0 0)
   | .add rd a b, s => ({ s with reg := upd s.reg rd (s.reg a + s.reg b) }, cv 1 0 0 0 0 0 0 0)
   | .ld rd ra, s => match xlate s (s.reg ra) false with
-    | (some pa, t, w, m) => ({ s with reg := upd s.reg rd (m pa), tlb := t, mem := m },
-        cv 1 1 1 0 0 w 0 0)
-    | (none, t, w, m) => ({ s with tlb := t, mem := m }, cv 1 0 0 0 0 w 0 0)
+    | (some pa, t, w, m) => ({ s with reg := upd s.reg rd (m pa), tlb := t, mem := m, psc := fillPsc s (s.reg ra) }, cv 1 1 1 0 0 w 0 0)
+    | (none, t, w, m) => ({ s with tlb := t, mem := m, psc := fillPsc s (s.reg ra) },
+        cv 1 0 0 0 0 w 0 0)
   | .st ra rs, s => match xlate s (s.reg ra) true with
-    | (some pa, t, w, m) => ({ s with mem := upd m pa (s.reg rs), tlb := t },
-        cv 1 1 0 (if PT ≤ pa then 1 else 0) 0 w 0 0)
-    | (none, t, w, m) => ({ s with tlb := t, mem := m }, cv 1 0 0 0 0 w 0 0)
+    | (some pa, t, w, m) => ({ s with mem := upd m pa (s.reg rs), tlb := t, psc := fillPsc s (s.reg ra) }, cv 1 1 0 (if PT ≤ pa then 1 else 0) 0 w 0 0)
+    | (none, t, w, m) => ({ s with tlb := t, mem := m, psc := fillPsc s (s.reg ra) },
+        cv 1 0 0 0 0 w 0 0)
   | .movCr3 rs, s => let v := s.reg rs
       let c := v % 2 ^ 63
-      ({ s with cr3 := c, tlb := if v / 2 ^ 63 % 2 = 1 then s.tlb else invPcid s.tlb (c % 4096) },
+      ({ s with cr3 := c, tlb := if v / 2 ^ 63 % 2 = 1 then s.tlb else invPcid s.tlb (c % 4096), psc := if v / 2 ^ 63 % 2 = 1 then s.psc else pscInv s.psc (c % 4096) },
         cv 1 0 0 0 1 0 0 0)
   | .invlpg ra, s =>
-      ({ s with tlb := invPage (invPage s.tlb (pcid s) (vpn (s.reg ra))) GTAG (vpn (s.reg ra)) },
+      ({ s with tlb := invPage (invPage s.tlb (pcid s) (vpn (s.reg ra))) GTAG (vpn (s.reg ra)), psc := pscInv s.psc (pcid s) },
         cv 1 0 0 0 1 0 0 0)
   | .invpcid ty rq ra, s =>
       ({ s with tlb := if ty = 0 then invPage s.tlb (s.reg rq % 4096) (vpn (s.reg ra))
           else if ty = 1 then invPcid s.tlb (s.reg rq % 4096)
           else if ty = 2 then fun _ _ => none
-          else fun q v => if q = GTAG then s.tlb q v else none },
+          else fun q v => if q = GTAG then s.tlb q v else none, psc := if ty ≤ 1 then pscInv s.psc (s.reg rq % 4096) else fun _ _ _ => none },
         cv 1 0 0 0 1 0 0 0)
   | .lfence, s => (s, cv 1 0 0 0 0 0 1 0)
   | .wrmsr, s =>
@@ -355,8 +410,8 @@ theorem walkL_AD (va : Nat) : ∀ l b w u x mem, ADonly mem (walkL va l b w u x 
     · exact ADonly_refl _
 
 theorem xmiss_AD (s : MSt) (va : Nat) (wr : Bool) : ADonly s.mem (xmiss s va wr).2.2.2 := by
-  have hw : ADonly s.mem (walk s.mem (root s) va).2.2 := walkL_AD va 3 (root s) true true false s.mem
-  unfold xmiss; generalize walk s.mem (root s) va = r at *
+  have hw : ADonly s.mem (walkFrom s va).2.2 := walkL_AD va _ _ _ _ _ s.mem
+  unfold xmiss; generalize walkFrom s va = r at *
   rcases r with ⟨_ | L, c, m⟩
   · exact hw
   · dsimp only; split
@@ -384,9 +439,12 @@ theorem xlate_miss (s : MSt) (va : Nat) (wr : Bool) (hk : va < KBASE)
 theorem miss_walks (s : MSt) (va : Nat) (wr : Bool) (hk : va < KBASE)
     (hm : look s.tlb (pcid s) (vpn va) = none) :
     1 ≤ (xlate s va wr).2.2.1 ∧ (xlate s va wr).2.2.1 ≤ 4 := by
-  have := walkL_len va 3 (root s) true true false s.mem
-  rw [xlate_miss s va wr hk hm]; unfold xmiss walk at *
-  generalize walkL va 3 (root s) true true false s.mem = r at *
+  have h1 := walkL_len va (start s va).1 (start s va).2.1 (start s va).2.2.1 (start s va).2.2.2.1
+    (start s va).2.2.2.2 s.mem
+  have h2 := start_le s va
+  have : 1 ≤ (walkFrom s va).2.1 ∧ (walkFrom s va).2.1 ≤ 4 := by unfold walkFrom; dsimp only; omega
+  rw [xlate_miss s va wr hk hm]; unfold xmiss at *
+  generalize walkFrom s va = r at *
   rcases r with ⟨_ | L, c, m⟩
   · exact this
   · dsimp only; split <;> exact this
@@ -401,7 +459,7 @@ theorem hit_nowalk (s : MSt) (va f : Nat) (hk : va < KBASE) (hh : look s.tlb (pc
 
 /-- A write through a read-only mapping (W clear at any level) faults on a miss. -/
 theorem ro_write_faults (s : MSt) (va : Nat) (L : Leaf) (c : Nat) (m : Nat → Nat) (hk : va < KBASE)
-    (hm : look s.tlb (pcid s) (vpn va) = none) (hw : walk s.mem (root s) va = (some L, c, m))
+    (hm : look s.tlb (pcid s) (vpn va) = none) (hw : walkFrom s va = (some L, c, m))
     (hL : L.w = false) : (xlate s va true).1 = none := by
   rw [xlate_miss s va true hk hm]; unfold xmiss; rw [hw]
   simp [allowed, hL]
@@ -409,7 +467,7 @@ theorem ro_write_faults (s : MSt) (va : Nat) (L : Leaf) (c : Nat) (m : Nat → N
 /-- A user access to a supervisor mapping (U clear at any level) faults on a miss. -/
 theorem user_sup_faults (s : MSt) (va : Nat) (wr : Bool) (L : Leaf) (c : Nat) (m : Nat → Nat)
     (hk : va < KBASE) (hu : s.cpl = 3)
-    (hm : look s.tlb (pcid s) (vpn va) = none) (hw : walk s.mem (root s) va = (some L, c, m))
+    (hm : look s.tlb (pcid s) (vpn va) = none) (hw : walkFrom s va = (some L, c, m))
     (hL : L.u = false) : (xlate s va wr).1 = none := by
   rw [xlate_miss s va wr hk hm]; unfold xmiss; rw [hw]
   simp [allowed, hL, hu]
@@ -417,7 +475,7 @@ theorem user_sup_faults (s : MSt) (va : Nat) (wr : Bool) (L : Leaf) (c : Nat) (m
 /-- A denied access on a TLB miss faults. -/
 theorem miss_denied (s : MSt) (va : Nat) (wr : Bool) (L : Leaf) (c : Nat) (m : Nat → Nat)
     (hk : va < KBASE) (hm : look s.tlb (pcid s) (vpn va) = none)
-    (hw : walk s.mem (root s) va = (some L, c, m)) (hd : allowed s wr L.w L.u L.pk = false) :
+    (hw : walkFrom s va = (some L, c, m)) (hd : allowed s wr L.w L.u L.pk = false) :
     (xlate s va wr).1 = none := by
   rw [xlate_miss s va wr hk hm]; unfold xmiss; rw [hw]; simp [hd]
 
@@ -472,7 +530,7 @@ theorem walk_example_xd_pk :
 
 /-- A permitted store that walks sets the dirty bit of the leaf entry. -/
 theorem store_sets_D (s : MSt) (va : Nat) (L : Leaf) (c : Nat) (m : Nat → Nat) (hk : va < KBASE)
-    (hm : look s.tlb (pcid s) (vpn va) = none) (hw : walk s.mem (root s) va = (some L, c, m))
+    (hm : look s.tlb (pcid s) (vpn va) = none) (hw : walkFrom s va = (some L, c, m))
     (ha : allowed s true L.w L.u L.pk = true) :
     dBit ((xlate s va true).2.2.2 L.addr) = true := by
   rw [xlate_miss s va true hk hm]; unfold xmiss; rw [hw]
@@ -507,6 +565,42 @@ theorem walk_notpresent (mem : Nat → Nat) (r va : Nat) (h : present (mem (r + 
     walk mem r va = (none, 1, mem) := by
   simp [walk, walkL, h]
 
+/-- A PDE-cache hit starts the walk at the page table: the walk reads only the PT
+entry, whatever the upper-level entries now say (they may have been rewritten since the
+cache was filled; only an invalidation makes the change visible). -/
+theorem psc_hit_ignores_upper (s : MSt) (va b : Nat) (w u x : Bool)
+    (h : s.psc (pcid s) 0 (pkey va 0) = some (b, w, u, x)) :
+    walkFrom s va = walkL va 0 b w u x s.mem := by
+  simp [walkFrom, start, h]
+
+/-- So a PDE-cache hit costs exactly one page-table load. -/
+theorem psc_hit_one_load (s : MSt) (va b : Nat) (w u x : Bool)
+    (h : s.psc (pcid s) 0 (pkey va 0) = some (b, w, u, x)) : (walkFrom s va).2.1 = 1 := by
+  rw [psc_hit_ignores_upper s va b w u x h]
+  have := walkL_len va 0 b w u x s.mem; omega
+
+/-- With an empty cache for the current PCID the walk starts at the root. -/
+theorem psc_empty_root (s : MSt) (va : Nat) (h : ∀ k key, s.psc (pcid s) k key = none) :
+    walkFrom s va = walk s.mem (root s) va := by
+  simp [walkFrom, start, walk, h]
+
+/-- `INVLPG` drops every paging-structure-cache entry of the current PCID. -/
+theorem invlpg_clears_psc (ra : Nat) (s : MSt) (k key : Nat) :
+    (step (.invlpg ra) s).1.psc (pcid s) k key = none := by
+  simp [step, pscInv]
+
+/-- A flushing `MOV CR3` drops the new PCID's paging-structure-cache entries; with the
+no-flush bit they are kept. -/
+theorem movCr3_psc (rs : Nat) (s : MSt) (k key : Nat) :
+    (step (.movCr3 rs) s).1.psc (s.reg rs % 2 ^ 63 % 4096) k key =
+      if s.reg rs / 2 ^ 63 % 2 = 1 then s.psc (s.reg rs % 2 ^ 63 % 4096) k key else none := by
+  simp only [step]; split <;> simp [pscInv]
+
+/-- `INVPCID` types 2 and 3 drop all paging-structure-cache entries. -/
+theorem invpcid_all_clears_psc (ty rq ra : Nat) (h : 2 ≤ ty) (s : MSt) (q k key : Nat) :
+    (step (.invpcid ty rq ra) s).1.psc q k key = none := by
+  simp [step, show ¬ ty ≤ 1 by omega]
+
 /-! ## Drop-in facts for the lower-bound library -/
 
 theorem xlate_keeps (s : MSt) (va : Nat) (wr : Bool) (q v : Nat) (h : s.tlb q v ≠ none) :
@@ -516,7 +610,7 @@ theorem xlate_keeps (s : MSt) (va : Nat) (wr : Bool) (q v : Nat) (h : s.tlb q v 
   · exact h
   · split
     · exact h
-    · unfold xmiss; generalize walk s.mem (root s) va = r
+    · unfold xmiss; generalize walkFrom s va = r
       rcases r with ⟨_ | L, c, m⟩
       · exact h
       · dsimp only; split
