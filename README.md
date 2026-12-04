@@ -44,6 +44,10 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `TenancyToy.lean` | Two tenants on a shared machine (register + cache tag): `toy_impossible` (no design is both noninterfering and cost-complete vs the bare machine, at any price), toy kernels noninterfering, price exact, `isolation_price_minimal` (every timing-noninterfering design pays the miss the kernel pays) |
 | `TenancyIsa.lean` | Kernel on the RISC-V subset: `sidedoor_snapshot_o1`, `sidedoor_flush_scoped` (deferred flush saves the caller's flush, never the world-switch flush), `mprotect_zero_cost`, `caller_cost_e2e` (through the snapshot VM tower to the machine), `deferred_invisible`, combined `end_to_end` |
 
+| `TenancyHw.lean` | Shared memory + cache tag + TLB entry: `kernel_implements` (flush kernel = cold private partitions + π), `hw_kernel_ni`; `miss_necessary` (all NI designs); `cache_/tlb_flush_necessary`, `kernel_price_minimal` (memory-free switches); `reset_necessary` (flush or access, all switches); `evict_implements`/`evict_ni`, `isolation_price` (price = cheaper of flush and eviction) |
+| `TenancyMixed.lean` | Aware + unaware threads in one address space: `naive_deferral_breaks`, `mixed_unaware_linux` (lazy shootdown), `aware_only_no_shootdown` |
+| `TenancySet.lean` | n-set cache, PCID-tagged set TLB: `flush_ni`, `flush_cost_exact`, `pcid_not_enough`, `cache_/tlb_flush_necessary` (shared sets), `colored_ni`, `colored_price_zero` (page coloring: price 0) |
+
 Not in scope of a Lean formalization (tooling or hardware work): the Rust-like surface syntax and compiler, a full x86/RISC-V ISA model (the small ISA here is the stand-in; its faithfulness is a ledger entry), independent certificate re-checkers, and hardware calibration in CI.
 
 Build: `lake build`. Audit: `lake env lean Audit.lean`.
@@ -71,9 +75,9 @@ Build: `lake build`. Audit: `lake env lean Audit.lean`.
 
 Honest limits of these results:
 
-* The kernel model virtualizes per tenant: each tenant's partition is a whole machine state, and the world switch is one abstract price π. That the physical machine implements partitions and the switch at price π is an assumption, not proven against a shared-hardware model (only the toy machine models the shared register and cache tag).
+* `Tenancy.lean` virtualizes per tenant. `TenancyHw`/`TenancySet` discharge this on shared-hardware models (one memory, set-indexed direct-mapped cache, PCID set TLB, single core): flush kernel and colored kernel are NI with timing included at exact prices. Not modeled: associativity/replacement policy, prefetchers, multi-core, speculative execution, and the link from these models to `Tenancy.KParams`.
 * Universality covers designs built on the same machine model (`Grounded`); designs with other primitives are out of scope. With timing excluded, the kernel is compared with each design's solo cost, not its (possibly luckier) shared cost.
-* Minimality of π is proven on the toy machine for the miss resource only; the kernel's flush is one way to pay it, not proven necessary.
-* Tenants are processes; threads of one process mixing aware and unaware code are not modeled. Linux semantics is the reference syscall-code semantics, not a model of Linux.
+* Minimality: misses necessary for all NI designs; flushes necessary among memory-free switches when tenants share a set; with memory-touching switches, a flush or an access per resource is necessary and eviction is an NI alternative (`isolation_price`); that no access mix beats both under every weighting is not proven. Under page coloring the price is 0.
+* Mixed aware/unaware threads are modeled for one page's permissions only (`TenancyMixed`). Linux semantics is the reference syscall-code semantics, not a model of Linux.
 * `sidedoor_cas_map_zero_copy` and `sidedoor_batch_map_exact` are not formalized here (the CoW public map is `share`).
 * Not yet connected: the framekernel Rust code (Kani contracts in rust-kernel share names only, no refinement proof links them), a real x86 model (the ISA here is a RISC-V subset stand-in), real TLB/cache timing, and hardware page-table partitioning.

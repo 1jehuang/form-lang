@@ -134,3 +134,11 @@ open FormLang
 #print axioms FormLang.Tenancy.Hw.evict_implements
 #print axioms FormLang.Tenancy.Hw.evict_ni
 #print axioms FormLang.Tenancy.Hw.isolation_price
+#print axioms FormLang.Tenancy.SetHw.obs_rel
+#print axioms FormLang.Tenancy.SetHw.flush_ni
+#print axioms FormLang.Tenancy.SetHw.flush_cost_exact
+#print axioms FormLang.Tenancy.SetHw.pcid_not_enough
+#print axioms FormLang.Tenancy.SetHw.colored_ni
+#print axioms FormLang.Tenancy.SetHw.colored_price_zero
+#print axioms FormLang.Tenancy.SetHw.tlb_flush_necessary
+#print axioms FormLang.Tenancy.SetHw.cache_flush_necessary
