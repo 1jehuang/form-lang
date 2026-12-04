@@ -140,6 +140,7 @@ with every `πᵢ = 0`.
 | Same, for every replacement policy incl. tree pseudo-LRU | `Plru.flush_ni`, `Plru.pinned_NI`, `plru_pcid_switch_leaks`, `plru_smt_leaks` | `X86Plru.lean` |
 | x86 kernel with concrete restore (`invpcid` + copy) is NI with full costs; restore price public | `RestoreHw.x86F_ni`, `x86F_ni_start`, `restore_price` | `X86RestoreHw.lean` |
 | x86 kernel with per-core STLBs: refinement, NI and cost-completeness on dedicated cores; NI with flush on shared cores | `StlbLink.x86s_end_to_end`, `x86fl_ni` | `X86StlbLink.lean` |
+| Cross-tenant-only STLB flush leaks even with padded price | `XFlush.xflush_leaks` | `X86XFlush.lean` |
 | Shared-state coupling: counterexamples | `Shared.cas_leaks`, `Shared.pt_leaks` | `TenancyShared.lean` |
 | Shared-state coupling: NI with declassified CAS, exact cost | `Shared.shared_ni`, `strict_ni`, `shared_exact`, `shared_cost_complete` | `TenancyShared.lean` |
 

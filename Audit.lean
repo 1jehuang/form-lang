@@ -552,3 +552,4 @@ open FormLang
 #print axioms FormLang.X86.StlbLink.stepFl_other
 #print axioms FormLang.X86.StlbLink.hobsFl_ni
 #print axioms FormLang.X86.StlbLink.x86fl_ni
+#print axioms FormLang.X86.XFlush.xflush_leaks
