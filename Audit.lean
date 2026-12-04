@@ -505,3 +505,11 @@ open FormLang
 #print axioms FormLang.X86.Restore.rmixF_other
 #print axioms FormLang.X86.Restore.rmixF_own
 #print axioms FormLang.X86.Restore.rmixF_rmix
+#print axioms FormLang.X86.Stlb.lru_hit_again
+#print axioms FormLang.X86.Stlb.lru_len
+#print axioms FormLang.X86.Stlb.stlb_leaks
+#print axioms FormLang.X86.Stlb.part_gen
+#print axioms FormLang.X86.Stlb.part_ni
+#print axioms FormLang.X86.Stlb.part_run
+#print axioms FormLang.X86.Stlb.lrel_refl
+#print axioms FormLang.X86.Stlb.part_cost_complete
