@@ -97,3 +97,5 @@ import FormLang.Sys.KFork
 import FormLang.Sys.Syscall
 import FormLang.Sys.Drivers
 import FormLang.SelfHost
+import FormLang.Front.Syntax
+import FormLang.Front.Machine
