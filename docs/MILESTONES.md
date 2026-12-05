@@ -46,3 +46,14 @@ Use case: framekernel (`~/rust-kernel`) proves its safe logic in Verus, but the 
 8. Measure: report framekernel's Miri/Kani harness count and agent check-wait time before and after, so the gain is shown with numbers.
 
 Out of scope here: assembly entry/syscall/context switch (M2.4) and cross-CPU memory ordering (no relaxed-memory model yet; framekernel keeps Loom/Shuttle for that).
+
+## Status (2026-12-04)
+
+M1: steps 1-7 done (Sys/Call, Data, Sep, Arena, Wp, WpCtl; Front/*; Stage1/* with
+`stage1_spec : CompilerSpec stage1`). Step 8 is now a theorem. Next: stage-2
+byte-identical self-compile, then removing Lean from the build path.
+
+M2: steps 1-10 done in first form (Tlb, Bound, Trap, PageTable, Kernel, KSnapshot,
+KFork, Syscall, Drivers, KCapstone2 `kernel_ni2`). Step 11: boots on QEMU RV64,
+measured 463 RV64 instrs = predicted (backend not yet verified). Gaps: one-level
+page tables (ISA lacks shift/mask), frozen tables, shared trap frame.
