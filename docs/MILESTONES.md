@@ -57,3 +57,15 @@ M2: steps 1-10 done in first form (Tlb, Bound, Trap, PageTable, Kernel, KSnapsho
 KFork, Syscall, Drivers, KCapstone2 `kernel_ni2`). Step 11: boots on QEMU RV64,
 measured 463 RV64 instrs = predicted (backend not yet verified). Gaps: one-level
 page tables (ISA lacks shift/mask), frozen tables, shared trap frame.
+
+## M4: x86-TSO memory model and fence proofs (replacing Loom)
+
+Use case: framekernel checks cross-CPU memory ordering with Loom (exhaustive but only tiny tests) and Shuttle (random sampling). Verus proves concurrent algorithms but treats atomics as sequentially consistent, so it cannot show the chosen orderings are strong enough. A proof over the x86 memory model covers every execution with any number of CPUs.
+
+1. x86-TSO in Lean: per-CPU FIFO store buffers, a shared memory, and buffer flush steps. Locked RMW (`lock cmpxchg`, `xchg`) and `mfence` drain the buffer. Follow the Sewell et al. x86-TSO model and record any gap from the Intel SDM as a ledgered assumption.
+2. Reduction theorem: a program whose every store-then-load to a different address (the only x86 reordering) is separated by a fence or locked op behaves as under sequential consistency. Then SC proofs (Verus, `Concurrency.lean`) carry over to the hardware.
+3. Fence checker: a decidable check over `Sys`/x86 code that finds every store→load pair needing a fence, proved sound against (2). Prove that each fence it requires is necessary with a litmus counterexample (SB/Dekker), as `Snapshot.lean` already does on RISC-V.
+4. Rust atomics mapping: model how rustc/LLVM lower `Relaxed/Acquire/Release/AcqRel/SeqCst` loads, stores, RMWs and fences on x86-64 (all loads are acquire, all stores are release, SeqCst store = `xchg` or `mov`+`mfence`). Record the mapping as a ledgered `Contract`. State per framekernel primitive which orderings are required.
+5. First targets in framekernel: the spinlock (`spinlock_plan`), the frame allocator's per-CPU caches and refill (hog's Loom model), the IPI quota and wake/kick paths (dove/hatchling), and the core-scheduling gate (`coresched`). Each gets a TSO proof. Its Loom test stays only as a cross-check.
+6. Litmus validation: run the herd `x86tso.cat` litmus suite against the Lean model and check the outcomes agree, so the model itself is tested.
+7. Include TLB and page-walk ordering as a follow-on (needed for shootdowns and PT updates), sharing the TLB added in M2.2.
