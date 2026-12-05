@@ -226,4 +226,61 @@ theorem good_push' {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} (it : 
   exact ⟨good_push it hg p8 (pr 10 (by decide) (by decide) (by decide))
     (pr 9 (by decide) (by decide) (by decide)) (henc ▸ pat) pm, pr⟩
 
+@[simp] theorem assemble_append' (A B : List Instr) :
+    assemble (A ++ B) = assemble A ++ assemble B := by simp [assemble]
+
+/-- Push step in continuation style. -/
+theorem push_k {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} (it : Item)
+    {k ra rb : Nat} {rest : Stmt} {Q : MSt → Prop} (hg : Good c W done st)
+    (h5a : ra ≠ 5) (h6a : ra ≠ 6) (h8a : ra ≠ 8) (h5b : rb ≠ 5) (h6b : rb ≠ 6) (h8b : rb ≠ 8)
+    (henc : it.enc = [k, st.regs ra, st.regs rb])
+    (hk : ∀ st', Good c (it :: W) done st' →
+      (∀ r, r ≠ 5 → r ≠ 6 → r ≠ 8 → st'.regs r = st.regs r) → Runs rest st' Q) :
+    Runs (push k ra rb ⨾ rest) st Q := by
+  apply Runs.seq; apply Runs.lf rfl
+  obtain ⟨g, r⟩ := good_push' it k ra rb hg h5a h6a h8a h5b h6b h8b henc
+  exact hk _ g r
+
+theorem push_last {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} (it : Item)
+    {k ra rb : Nat} {Q : MSt → Prop} (hg : Good c W done st)
+    (h5a : ra ≠ 5) (h6a : ra ≠ 6) (h8a : ra ≠ 8) (h5b : rb ≠ 5) (h6b : rb ≠ 6) (h8b : rb ≠ 8)
+    (henc : it.enc = [k, st.regs ra, st.regs rb])
+    (hk : ∀ st', Good c (it :: W) done st' →
+      (∀ r, r ≠ 5 → r ≠ 6 → r ≠ 8 → st'.regs r = st.regs r) → Q st') :
+    Runs (push k ra rb) st Q := by
+  apply Runs.lf rfl
+  obtain ⟨g, r⟩ := good_push' it k ra rb hg h5a h6a h8a h5b h6b h8b henc
+  exact hk _ g r
+
+theorem seq_case {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} {a : Nat} {s t : Stmt}
+    (hg : Good c W done st) (hv : Valid c W)
+    (hva : At c.M a (ser (.seq s t)) ∧ c.Bb ≤ a ∧ a + (ser (.seq s t)).length ≤ c.SB)
+    (he : done ++ assemble (compile (.seq s t)) ++ outW W = c.tot) (h11 : st.regs 11 = a) :
+    Runs cSeq st (Post c (sz (.seq s t) + wtW W)) := by
+  have hin := good_read hg hva
+  obtain ⟨hM, hb1, hb2⟩ := hva
+  simp only [ser, At_cons, At_append, List.length_cons, List.length_append] at hin hM hb2
+  apply Runs.seq; apply Runs.lf rfl
+  apply Runs.seq; apply scan_spec s
+  · lsimp; rw [h11]; exact hin.1.2
+  intro st1 h1 h2 hm hR
+  simp only [lrun, execB, li, addI, upd_apply, Nat.reduceEqDiff, ↓reduceIte] at h1 hm hR
+  have g1 := good_same (st' := st1) hg hm (hR 8 (by decide)) (hR 9 (by decide)) (hR 10 (by decide))
+  refine push_k (.comp (st1.regs 1) t) g1 (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) rfl fun st2 g2 r2 => ?_
+  apply Runs.seq; apply Runs.lf rfl
+  apply Runs.seq; apply Runs.lf rfl
+  refine push_last (.comp (a + 1) s) (by lsimp; exact g2) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by lsimp; simp [Item.enc, r2 11 (by decide) (by decide)
+      (by decide), hR 11 (by decide), h11]) fun st3 g3 _ => ?_
+  refine ⟨_, done, ?_, g3, ?_, ?_⟩
+  · simp [Item.wt, sz]; omega
+  · intro a' s' hmem
+    simp only [List.mem_cons, Item.comp.injEq] at hmem
+    rcases hmem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | hmem
+    · exact ⟨hM.1.2, by omega, by omega⟩
+    · rw [h1, h11]; exact ⟨At_eq hM.2 (by omega), by omega, by omega⟩
+    · exact hv _ _ hmem
+  · simpa [compile, assemble_append', List.append_assoc, Item.out] using he
+
 end FormLang.SelfHost.Stage1
