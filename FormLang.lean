@@ -93,4 +93,5 @@ import FormLang.Sys.Arena
 import FormLang.Sys.Wp
 import FormLang.Sys.WpCtl
 import FormLang.Sys.PageTable
+import FormLang.Sys.KFork
 import FormLang.SelfHost
