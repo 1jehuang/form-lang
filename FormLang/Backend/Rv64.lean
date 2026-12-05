@@ -1,0 +1,292 @@
+import FormLang.Sys.Kernel
+import FormLang.Sys.Mmio
+
+/-!
+# RV64 backend: `Isa.Instr` to RV64GC machine code, bootable on `qemu-system-riscv64 virt`
+
+This is an *engineering* backend (not yet a verified one): it turns the
+abstract ISA into real RV64 encodings and a bare-metal ELF, so the exact cost
+model can be compared with retired-instruction counts on a real (emulated) machine.
+
+## Machine model mapping
+
+* Isa register `r` (0 ≤ r ≤ 26) lives in RV register `x(5 + r)`. `x3` (`gp`) holds the
+  base of Isa memory, `x4` (`tp`) is the lowering scratch register.
+* Isa memory is word addressed. Word `a` is the 8-byte doubleword at virtual address
+  `gp + 8 a`, `gp = 0x4000_0000` (S-mode, Sv39). The virtual page holding words
+  `0x1000 ..` (Isa `Mmio.UART`) is mapped onto the physical 16550 UART at `0x1000_0000`,
+  so `Mmio.putc` is a genuine MMIO store, unchanged by the backend. All other pages
+  map to RAM at `0x8010_0000 ..`.
+* Values are 64-bit. Isa `add` is unbounded `Nat` addition; the backend agrees as long
+  as no value reaches `2^64` (an assumption, not checked). Isa `sub` is truncated
+  subtraction, lowered faithfully (4 instructions).
+
+## Per-instruction expansion (`rvLen`)
+
+| Isa            | RV64                                    | count |
+|----------------|-----------------------------------------|-------|
+| `li rd n`      | `addi` / `lui+addiw` / recursive `slli` | 1..8 (`li`) |
+| `add`          | `add`                                   | 1 |
+| `sub`          | `sltu; sub; addi -1; and`               | 4 |
+| `ld` / `st`    | `slli tp,ra,3; add tp,tp,gp; ld/sd`     | 3 |
+| `fence`        | `sfence.vma`                            | 1 |
+| `bz` / `jmp`   | `beq r,x0` / `jal x0`                   | 1 |
+
+The program falls off its end into an `ecall`, which traps to the M-mode monitor;
+it reads `minstret` (exact under `-icount shift=0`), prints it in decimal on the
+UART and powers off through the `sifive_test` device.
+-/
+
+namespace FormLang.Backend.Rv64
+open Isa
+
+/-! ## Encodings -/
+
+def bits (v : Int) (w : Nat) : Nat := (v % (2 ^ w : Int)).toNat
+
+def rType (f7 rs2 rs1 f3 rd op : Nat) : Nat :=
+  f7 <<< 25 ||| rs2 <<< 20 ||| rs1 <<< 15 ||| f3 <<< 12 ||| rd <<< 7 ||| op
+def iType (imm : Int) (rs1 f3 rd op : Nat) : Nat :=
+  bits imm 12 <<< 20 ||| rs1 <<< 15 ||| f3 <<< 12 ||| rd <<< 7 ||| op
+def sType (imm : Int) (rs2 rs1 f3 op : Nat) : Nat :=
+  let i := bits imm 12
+  (i >>> 5) <<< 25 ||| rs2 <<< 20 ||| rs1 <<< 15 ||| f3 <<< 12 ||| (i &&& 31) <<< 7 ||| op
+def bType (imm : Int) (rs2 rs1 f3 : Nat) : Nat :=
+  let i := bits imm 13
+  ((i >>> 12) &&& 1) <<< 31 ||| ((i >>> 5) &&& 63) <<< 25 ||| rs2 <<< 20 ||| rs1 <<< 15 |||
+    f3 <<< 12 ||| ((i >>> 1) &&& 15) <<< 8 ||| ((i >>> 11) &&& 1) <<< 7 ||| 0x63
+def jType (imm : Int) (rd : Nat) : Nat :=
+  let i := bits imm 21
+  ((i >>> 20) &&& 1) <<< 31 ||| ((i >>> 1) &&& 1023) <<< 21 ||| ((i >>> 11) &&& 1) <<< 20 |||
+    ((i >>> 12) &&& 255) <<< 12 ||| rd <<< 7 ||| 0x6f
+
+def addi (rd rs : Nat) (i : Int) := iType i rs 0 rd 0x13
+def addiw (rd rs : Nat) (i : Int) := iType i rs 0 rd 0x1b
+def slli (rd rs sh : Nat) := iType sh rs 1 rd 0x13
+def lui (rd : Nat) (i : Int) := bits i 20 <<< 12 ||| rd <<< 7 ||| 0x37
+def add (rd a b : Nat) := rType 0 b a 0 rd 0x33
+def sub (rd a b : Nat) := rType 0x20 b a 0 rd 0x33
+def sltu (rd a b : Nat) := rType 0 b a 3 rd 0x33
+def and (rd a b : Nat) := rType 0 b a 7 rd 0x33
+def divu (rd a b : Nat) := rType 1 b a 5 rd 0x33
+def remu (rd a b : Nat) := rType 1 b a 7 rd 0x33
+def ld (rd rs : Nat) (o : Int := 0) := iType o rs 3 rd 0x03
+def lbu (rd rs : Nat) (o : Int := 0) := iType o rs 4 rd 0x03
+def sd (rs2 rs1 : Nat) (o : Int := 0) := sType o rs2 rs1 3 0x23
+def sw (rs2 rs1 : Nat) (o : Int := 0) := sType o rs2 rs1 2 0x23
+def sb (rs2 rs1 : Nat) (o : Int := 0) := sType o rs2 rs1 0 0x23
+def beq (a b : Nat) (o : Int) := bType o b a 0
+def bne (a b : Nat) (o : Int) := bType o b a 1
+def jal (rd : Nat) (o : Int) := jType o rd
+def csrrw (rd csr rs : Nat) := iType csr rs 1 rd 0x73
+def csrrs (rd csr rs : Nat) := iType csr rs 2 rd 0x73
+def csrrc (rd csr rs : Nat) := iType csr rs 3 rd 0x73
+def csrw (csr rs : Nat) := csrrw 0 csr rs
+def csrr (rd csr : Nat) := csrrs rd csr 0
+def ecall : Nat := 0x00000073
+def mret : Nat := 0x30200073
+def sfenceVma : Nat := 0x12000073
+
+/-- Signed 64-bit view of a word. -/
+def toS64 (n : Nat) : Int := if n < 2 ^ 63 then n else (n : Int) - 2 ^ 64
+
+def fits (v : Int) (w : Nat) : Bool := -(2 ^ (w - 1) : Int) ≤ v && v < 2 ^ (w - 1)
+
+/-- Materialise a signed 64-bit constant (the standard RV64 `li` expansion). -/
+def liS (rd : Nat) : Nat → Int → List Nat
+  | 0, _ => []
+  | fuel + 1, v =>
+    if fits v 12 then [addi rd 0 v]
+    else if fits v 32 then
+      let hi := (v + 0x800) / 4096
+      let lo := v - hi * 4096
+      lui rd hi :: (if lo = 0 then [] else [addiw rd rd lo])
+    else
+      let lo := ((v % 4096) + 2048) % 4096 - 2048
+      let hi := (v - lo) / 4096
+      liS rd fuel hi ++ slli rd rd 12 :: (if lo = 0 then [] else [addi rd rd lo])
+
+def li (rd : Nat) (n : Nat) : List Nat := liS rd 12 (toS64 n)
+
+/-! ## Lowering -/
+
+def GP := 3
+def TP := 4
+def reg (r : Nat) : Except String Nat :=
+  if r ≤ 26 then .ok (5 + r) else .error s!"Isa register {r} has no RV64 home (max 26)"
+
+def lowerB : Basic → Except String (List Nat)
+  | .li rd n => do
+    if n ≥ 2 ^ 64 then throw s!"constant {n} exceeds 64 bits"
+    return li (← reg rd) n
+  | .add rd a b => do return [add (← reg rd) (← reg a) (← reg b)]
+  | .sub rd a b => do
+    let (d, x, y) := (← reg rd, ← reg a, ← reg b)
+    return [sltu TP x y, sub d x y, addi TP TP (-1), and d d TP]
+  | .ld rd ra => do return [slli TP (← reg ra) 3, add TP TP GP, ld (← reg rd) TP]
+  | .st ra rs => do return [slli TP (← reg ra) 3, add TP TP GP, sd (← reg rs) TP]
+  | .fence => return [sfenceVma]
+
+/-- RV64 length of one Isa instruction (branches/jumps are always one instruction). -/
+def rvLen : Instr → Nat
+  | .basic b => match lowerB b with | .ok l => l.length | .error _ => 0
+  | _ => 1
+
+/-- Lower a code image. Control transfers may target `0 .. C.length` (the end is the
+halt `ecall`, appended here). -/
+def lower (C : List Instr) : Except String (List Nat) := do
+  let lens := C.map rvLen
+  let offs := (lens.foldl (fun (acc : List Nat × Nat) l => (acc.1 ++ [acc.2], acc.2 + l)) ([], 0))
+  let starts := offs.1 ++ [offs.2]
+  let tgt (pc : Nat) (d : Int) : Except String Int := do
+    let t := (pc : Int) + d
+    if t < 0 || t > C.length then throw s!"jump target {t} out of image at pc {pc}"
+    return 4 * ((starts[t.toNat]! : Int) - starts[pc]!)
+  let mut out := #[]
+  for (ins, pc) in C.zipIdx do
+    match ins with
+    | .basic b => out := out ++ (← lowerB b)
+    | .bz r d =>
+      let o ← tgt pc d
+      if !fits o 13 then throw s!"bz offset {o} out of range"
+      out := out.push (beq (← reg r) 0 o)
+    | .jmp d =>
+      let o ← tgt pc d
+      if !fits o 21 then throw s!"jmp offset {o} out of range"
+      out := out.push (jal 0 o)
+  return (out.push ecall).toList
+
+/-! ## Reference interpreter: Isa cost and predicted RV64 dynamic count -/
+
+structure Run where
+  st : MSt
+  cost : Cost Res
+  rv : Nat
+  halted : Bool
+
+def interp (C : List Instr) (st : MSt) (fuel : Nat) : Run := Id.run do
+  let mut pc : Int := 0
+  let mut s := st
+  let mut c : Cost Res := 0
+  let mut rv := 0
+  for _ in [0:fuel] do
+    match fetch C pc with
+    | none => return ⟨s, c, rv + 1, pc = C.length⟩  -- `+1`: the halting `ecall`
+    | some i =>
+      let (pc', s', ci) := stepI i pc s
+      pc := pc'; s := s'; c := c + ci; rv := rv + rvLen i
+  return ⟨s, c, rv, false⟩
+
+/-! ## Boot image -/
+
+def RAM : Nat := 0x80000000
+def ROOT : Nat := RAM + 0x1000
+def L1 : Nat := RAM + 0x2000
+def L0 : Nat := RAM + 0x3000
+def PAYLOAD : Nat := RAM + 0x4000
+def DATA_PA : Nat := RAM + 0x100000
+def DIGITS : Nat := RAM + 0xF0000
+def GP_VA : Nat := 0x40000000
+def UART_PA : Nat := 0x10000000
+def TEST_PA : Nat := 0x100000
+
+def pteLeafRW (pa : Nat) : Nat := (pa >>> 12) <<< 10 ||| 0xC7
+def pteLeafRWX (pa : Nat) : Nat := (pa >>> 12) <<< 10 ||| 0xCF
+def pteTable (pa : Nat) : Nat := (pa >>> 12) <<< 10 ||| 0x1
+
+/-- Page tables: VA gigapage `0x8000_0000` identity (code), VA `0x4000_0000 + 4K i` →
+RAM, except Isa page 8 (words `0x1000..`) → UART. -/
+def pageTables : Array Nat := Id.run do
+  let mut t := Array.replicate (3 * 512) 0
+  t := t.set! 1 (pteTable L1)
+  t := t.set! 2 (pteLeafRWX RAM)
+  t := t.set! 512 (pteTable L0)
+  for i in [0:512] do
+    let pa := if i = Sys.Mmio.UART.base * 8 / 4096 then UART_PA else DATA_PA + 4096 * i
+    t := t.set! (1024 + i) (pteLeafRW pa)
+  return t
+
+/-- Print a string on the UART (`x11` holds the UART address). -/
+def puts (s : String) : List Nat := s.toList.flatMap fun ch => li 12 ch.toNat ++ [sb 12 11]
+
+/-- Print `x8` in decimal (clobbers x8, x13..x16). -/
+def putDec : List Nat :=
+  li 13 (DIGITS + 32) ++ li 16 (DIGITS + 32) ++ [addi 14 0 10] ++
+  [ remu 15 8 14, addi 15 15 48, addi 13 13 (-1), sb 15 13, divu 8 8 14, bne 8 0 (-20) ] ++
+  [ lbu 15 13, sb 15 11, addi 13 13 1, bne 13 16 (-12) ]
+
+def CSR_MSTATUS := 0x300
+def CSR_MTVEC := 0x305
+def CSR_MSCRATCH := 0x340
+def CSR_MEPC := 0x341
+def CSR_MCAUSE := 0x342
+def CSR_MTVAL := 0x343
+def CSR_SATP := 0x180
+def CSR_PMPCFG0 := 0x3a0
+def CSR_PMPADDR0 := 0x3b0
+def CSR_MINSTRET := 0xB02
+
+/-- M-mode trap handler: on an S-mode `ecall`, print the retired-instruction delta;
+otherwise print the fault. Then power off. -/
+def handler : List Nat :=
+  let pre := [csrr 6 CSR_MINSTRET, csrr 5 CSR_MSCRATCH, sub 8 6 5] ++ li 11 UART_PA ++
+    [csrr 9 CSR_MCAUSE, addi 10 0 9]
+  let fault := puts "\n[rv64] FAULT mcause=" ++ [csrr 8 CSR_MCAUSE] ++ putDec ++
+    puts " mepc=" ++ [csrr 8 CSR_MEPC] ++ putDec ++ puts " mtval=" ++ [csrr 8 CSR_MTVAL] ++
+    putDec ++ puts "\n" ++ li 17 TEST_PA ++ li 12 0x13333 ++ [sw 12 17, jal 0 0]
+  let ok := puts "\n[rv64] instret=" ++ putDec ++ puts "\n" ++ li 17 TEST_PA ++ li 12 0x5555 ++
+    [sw 12 17, jal 0 0]
+  pre ++ [beq 9 10 (4 * (fault.length + 1))] ++ fault ++ ok
+
+/-- M-mode boot: PMP open, Sv39 on, drop to S-mode at the payload with all Isa
+registers zeroed, after sampling `minstret`. -/
+def boot (handlerAddr : Nat) : List Nat :=
+  li 5 handlerAddr ++ [csrw CSR_MTVEC 5] ++
+  li 5 0x3fffffffffffff ++ [csrw CSR_PMPADDR0 5] ++ li 5 0x1f ++ [csrw CSR_PMPCFG0 5] ++
+  li 5 ((8 <<< 60) ||| (ROOT >>> 12)) ++ [csrw CSR_SATP 5] ++
+  li 5 (1 <<< 12) ++ [csrrc 0 CSR_MSTATUS 5] ++ li 5 (1 <<< 11) ++ [csrrs 0 CSR_MSTATUS 5] ++
+  li 5 PAYLOAD ++ [csrw CSR_MEPC 5] ++ li GP GP_VA ++
+  (List.range 27).map (fun i => addi (5 + i) 0 0) ++
+  [csrr TP CSR_MINSTRET, csrw CSR_MSCRATCH TP, addi TP 0 0, mret]
+
+def le (n w : Nat) : List UInt8 := (List.range w).map fun i => ((n >>> (8 * i)) % 256).toUInt8
+def words32 (l : List Nat) : List UInt8 := l.flatMap (le · 4)
+
+/-- Flat image loaded at `RAM`. -/
+def image (C : List Instr) : Except String ByteArray := do
+  let payload ← lower C
+  -- boot length does not depend on the handler address as long as it is < 2^31.
+  let bootLen := (boot (RAM + 0x800)).length
+  if bootLen * 4 > 0x800 then throw "boot stub too large"
+  let hAddr := RAM + 0x800
+  let mut b : Array UInt8 := Array.replicate 0x4000 0
+  let put (b : Array UInt8) (off : Nat) (bs : List UInt8) : Array UInt8 :=
+    (bs.zipIdx.foldl (fun b (x, i) => b.set! (off + i) x) b)
+  b := put b 0 (words32 (boot hAddr))
+  if handler.length * 4 > 0x800 then throw "handler too large"
+  b := put b 0x800 (words32 handler)
+  b := put b 0x1000 (pageTables.toList.flatMap (le · 8))
+  let pl := words32 payload
+  if pl.length > 0xEC000 then throw "payload too large"
+  return ⟨b ++ pl.toArray⟩
+
+/-- Minimal ELF64 (RISC-V, one `PT_LOAD` at `RAM`). -/
+def elf (img : ByteArray) : ByteArray :=
+  let n := img.size
+  let hdr :=
+    [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0].map (·.toUInt8) ++ le 0 8 ++
+    le 2 2 ++ le 0xF3 2 ++ le 1 4 ++ le RAM 8 ++ le 64 8 ++ le 0 8 ++ le 0 4 ++
+    le 64 2 ++ le 56 2 ++ le 1 2 ++ le 64 2 ++ le 0 2 ++ le 0 2
+  let ph := le 1 4 ++ le 7 4 ++ le 0x1000 8 ++ le RAM 8 ++ le RAM 8 ++ le n 8 ++ le n 8 ++
+    le 0x1000 8
+  let pad := List.replicate (0x1000 - hdr.length - ph.length) (0 : UInt8)
+  ⟨(hdr ++ ph ++ pad).toArray⟩ ++ img
+
+end FormLang.Backend.Rv64
+
+/-! ## Measured (QEMU 11.1.2, `virt`, `-icount shift=0`, `scripts/rv64-qemu.sh`)
+
+Kernel demo (`Rv64Main.kernel`): UART prints `Sys kernel on RV64: BCABCA`;
+Isa cost 258 instr / 36 ld / 55 st / 13 br; predicted RV64 dynamic count 463;
+measured `minstret` delta 466 = 463 + 3 monitor instructions (calibrated by the
+empty program). Exact match. -/
