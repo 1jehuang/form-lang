@@ -93,6 +93,31 @@ Not in scope of a Lean formalization (tooling or hardware work): the Rust-like s
 
 Build: `lake build`. Audit: `lake env lean Audit.lean`.
 
+## Building without Lean (stage-2 bootstrap)
+
+Lean checks proofs; it is not needed to compile form-lang programs.
+
+```
+scripts/build.sh prog.txt prog.bin   # text -> front -> stage1 on QEMU RV64 -> Isa image
+scripts/bootstrap.sh                 # stage-2 fixed point check
+```
+
+* `bootstrap/seed.elf` is `front ⨾ stage1` (`Stage2.pipeline`), compiled once by
+  stage 0 and lowered to RV64. `build.sh` loads the program text (one char per
+  word) at `Front.TXT`, boots the seed in `qemu-system-riscv64 virt -m 256M`, and
+  dumps the image from `OUT` (length recorded at `OUT-1`). Only QEMU, bash and
+  python3 are used.
+* `Stage2.stage1_fixpoint` (`bootstrap_fixpoint` + `stage1_spec`) proves that
+  stage 1 on its own source writes exactly `assemble (compile stage1)`, and
+  `pipeline_correct` covers text input.
+* `scripts/bootstrap.sh` checks this by running it. The `exec` interpreter runs
+  stage 1 on `ser stage1`, and the seed runs on RV64 on `bootstrap/stage1.txt`.
+  Both outputs must be byte-identical to `assemble (compile stage1)`: 1692 words,
+  13536 bytes, about 8.7M RV64 instructions. The script also fails if the
+  committed seed or source no longer matches what Lean produces.
+* Still in Lean: the Isa-to-RV64 lowering (`Backend/Rv64.lean`). Because of the
+  fixed point, the seed only has to be regenerated when stage 1 changes.
+
 ## Secure cost-completeness: theorem to claim map
 
 | Plain-language claim | Theorem(s) | Kani name (rust-kernel) |

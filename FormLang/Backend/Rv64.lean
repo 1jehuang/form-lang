@@ -190,12 +190,19 @@ def GP_VA : Nat := 0x40000000
 def UART_PA : Nat := 0x10000000
 def TEST_PA : Nat := 0x100000
 
+/-- Megapage-backed data above the first 2 MiB of Isa memory (needs `-m 256M`). -/
+def BIG_PA : Nat := RAM + 0x2000000
+def MEGAS : Nat := 64
+/-- Physical address of Isa word `a` (for host-side loading and dumping). -/
+def wordPA (a : Nat) : Nat :=
+  if a * 8 < 0x200000 then DATA_PA + a * 8 else BIG_PA + a * 8
+
 def pteLeafRW (pa : Nat) : Nat := (pa >>> 12) <<< 10 ||| 0xC7
 def pteLeafRWX (pa : Nat) : Nat := (pa >>> 12) <<< 10 ||| 0xCF
 def pteTable (pa : Nat) : Nat := (pa >>> 12) <<< 10 ||| 0x1
 
 /-- Page tables: VA gigapage `0x8000_0000` identity (code), VA `0x4000_0000 + 4K i` →
-RAM, except Isa page 8 (words `0x1000..`) → UART. -/
+RAM (first 2 MiB via 4K pages, then megapages), except Isa page 8 (words `0x1000..`) → UART. -/
 def pageTables : Array Nat := Id.run do
   let mut t := Array.replicate (3 * 512) 0
   t := t.set! 1 (pteTable L1)
@@ -204,6 +211,9 @@ def pageTables : Array Nat := Id.run do
   for i in [0:512] do
     let pa := if i = Sys.Mmio.UART.base * 8 / 4096 then UART_PA else DATA_PA + 4096 * i
     t := t.set! (1024 + i) (pteLeafRW pa)
+  -- Isa words `0x40000 ..` (2 MiB megapages `i ≥ 1`, up to `16 Mi` words) → RAM at `BIG_PA`.
+  for i in [1:MEGAS] do
+    t := t.set! (512 + i) (pteLeafRW (BIG_PA + 0x200000 * i))
   return t
 
 /-- Print a string on the UART (`x11` holds the UART address). -/
