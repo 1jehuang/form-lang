@@ -96,6 +96,7 @@ import FormLang.Sys.PageTable
 import FormLang.Sys.KFork
 import FormLang.Sys.Syscall
 import FormLang.Sys.KCapstone
+import FormLang.Sys.KCapstone2
 import FormLang.Sys.Drivers
 import FormLang.SelfHost
 import FormLang.Front.Syntax
