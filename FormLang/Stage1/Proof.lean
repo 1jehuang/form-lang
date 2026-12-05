@@ -408,4 +408,57 @@ theorem while_case {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} {a r :
     | (simp only [At_cons, At_nil, and_true]; lsimp; ifs; simp [f13, hrv, h2, g9, g1.2.2.2.2.1])
     | (lsimp; simp [Item.enc, h2])
 
+theorem comp_case {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} {a : Nat} {s : Stmt}
+    (hg : Good c W done st) (hv : Valid c W)
+    (hva : At c.M a (ser s) ∧ c.Bb ≤ a ∧ a + (ser s).length ≤ c.SB)
+    (he : done ++ assemble (compile s) ++ outW W = c.tot) (h11 : st.regs 11 = a) :
+    Runs cComp st (Post c (sz s + wtW W)) := by
+  have hin := good_read hg hva
+  apply Runs.seq; apply Runs.lf rfl
+  have g' := fun {st' : MSt} (hm : st'.mem = st.mem) (h8 : st'.regs 8 = st.regs 8)
+    (h9 : st'.regs 9 = st.regs 9) (h10 : st'.regs 10 = st.regs 10) => good_same hg hm h8 h9 h10
+  cases s with
+  | basic b =>
+    have t0 : st.mem a = 0 := hin 0 (by simp [ser])
+    apply Runs.ifz _ (fun h => absurd (by lsimp; rw [h11, t0]) h)
+    intro _; exact basic_case (g' rfl rfl rfl rfl) hv hva he (by lsimp; exact h11)
+  | seq s t =>
+    have t0 : st.mem a = 1 := hin 0 (by simp [ser])
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.ifz _ (fun h => absurd (by lsimp; rw [h11, t0]) h); intro _
+    exact seq_case (g' rfl rfl rfl rfl) hv hva he (by lsimp; exact h11)
+  | ifz r s t =>
+    have t0 : st.mem a = 2 := hin 0 (by simp [ser])
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.ifz _ (fun h => absurd (by lsimp; rw [h11, t0]) h); intro _
+    exact ifz_case (g' rfl rfl rfl rfl) hv hva he (by lsimp; exact h11)
+  | whilenz r s =>
+    have t0 : st.mem a = 3 := hin 0 (by simp [ser])
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.ifz _ (fun h => absurd (by lsimp; rw [h11, t0]) h); intro _
+    exact while_case (g' rfl rfl rfl rfl) hv hva he (by lsimp; exact h11)
+  | asm D =>
+    have t0 : st.mem a = 4 := hin 0 (by simp [ser])
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
+    apply Runs.seq; apply Runs.lf rfl
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
+    exact asm_case (g' rfl rfl rfl rfl) hv hva he (by lsimp; exact h11)
+
 end FormLang.SelfHost.Stage1

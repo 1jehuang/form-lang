@@ -63,6 +63,13 @@ theorem Runs.lf {s : Stmt} (hs : LoopFree s = true) {st : MSt} {Q : MSt → Prop
     (h : Q (lrun s st)) : Runs s st Q :=
   let ⟨c, e⟩ := lrun_runs s hs st; ⟨_, c, e, h⟩
 
+theorem Runs.ifz {r : Nat} {s t : Stmt} {st : MSt} {Q : MSt → Prop}
+    (hz : st.regs r = 0 → Runs s st Q) (hn : st.regs r ≠ 0 → Runs t st Q) :
+    Runs (.ifz r s t) st Q := by
+  by_cases h : st.regs r = 0
+  · obtain ⟨st', c, e, q⟩ := hz h; exact ⟨st', _, .ifz_z h e, q⟩
+  · obtain ⟨st', c, e, q⟩ := hn h; exact ⟨st', _, .ifz_nz h e, q⟩
+
 /-- Loop rule: `I n st` with `n` a decreasing measure. -/
 theorem Runs.loop {r : Nat} {body : Stmt} (I : Nat → MSt → Prop) (Q : MSt → Prop)
     (hexit : ∀ n st, I n st → st.regs r = 0 → Q st)
