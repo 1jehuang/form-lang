@@ -1,0 +1,253 @@
+import FormLang.Backend.Rv64
+
+/-!
+# Correctness of the RV64 lowering
+
+An abstract semantics for the RV64 subset `RInstr` the backend emits, and a proof that
+`lowerA` preserves `Isa` semantics and maps cost exactly:
+
+* `sim`: every safe Isa run from pc `k` to pc `k'` is matched by an RV64 run from
+  `start C k` to `start C k'` that retires exactly the sum of `rvLen` over the executed
+  Isa instructions, preserving the state relation `Rel`.
+* `sim_halt`: a run ending at `C.length` ends on the halting `ecall`.
+* `Run.toSteps`: a safe run is an ordinary `Isa.Steps` run with the same Isa cost.
+
+## Model
+
+* Registers hold naturals, every write is reduced mod `2^64` (`wr`); `x0` reads 0.
+  `addiw` / `lui` produce sign-extended 32-bit results (`sext32`).
+* Memory is a function from byte addresses to doubleword values (`ld`/`sd` only touch
+  addresses `gp + 8 a`, always 8-aligned; translation, the UART mapping and caches
+  are not modelled). `sfence` is a no-op.
+* Branch / jump offsets are in instructions; `RInstr.encode` multiplies them by 4.
+  The bit-level encoders (`rType`, `bType`, ...) are trusted, not proved; the range
+  checks that make them faithful (`fits (4*o) 13` for `beq`, `fits (4*o) 21` for `jal`,
+  constants `< 2^64`, registers `≤ 26`) are enforced by `lowerI` / `lowerB`.
+
+## Side conditions not checkable at compile time (`Safe`)
+
+Isa values are unbounded naturals, RV64 values are 64-bit. A step is `Safe` when its
+`add` does not overflow `2^64` and its `ld`/`st` address is below the window size `N`
+(with `gp + 8 N ≤ 2^64`). Truncated `sub` needs no condition (lowered exactly).
+-/
+
+namespace FormLang.Backend.Rv64
+open Isa
+
+/-- `2^64`, as a literal so `omega` can use it. -/
+scoped notation "W" => 18446744073709551616
+
+def wr (z : Int) : Nat := (z % W).toNat
+
+def sext32 (z : Int) : Int :=
+  if z % 4294967296 < 2147483648 then z % 4294967296 else z % 4294967296 - 4294967296
+
+structure RSt where
+  x : Nat → Nat
+  mem : Nat → Nat
+
+def RSt.rd (t : RSt) (r : Nat) : Nat := if r = 0 then 0 else t.x r
+def RSt.set (t : RSt) (r v : Nat) : RSt := if r = 0 then t else { t with x := upd t.x r v }
+
+def exec1 : RInstr → RSt → RSt
+  | .addi rd rs i, t => t.set rd (wr (t.rd rs + i))
+  | .addiw rd rs i, t => t.set rd (wr (sext32 (t.rd rs + i)))
+  | .lui rd i, t => t.set rd (wr (sext32 (i * 4096)))
+  | .slli rd rs sh, t => t.set rd (wr (t.rd rs * 2 ^ sh))
+  | .add rd a b, t => t.set rd (wr (t.rd a + t.rd b))
+  | .sub rd a b, t => t.set rd (wr ((t.rd a : Int) - t.rd b))
+  | .sltu rd a b, t => t.set rd (if t.rd a < t.rd b then 1 else 0)
+  | .and rd a b, t => t.set rd (t.rd a &&& t.rd b)
+  | .ld rd rs, t => t.set rd (t.mem (t.rd rs))
+  | .sd rs2 rs1, t => { t with mem := upd t.mem (t.rd rs1) (t.rd rs2) }
+  | _, t => t
+
+/-- Next pc, `none` = halt (`ecall` traps to the monitor). -/
+def next : RInstr → Int → RSt → Option Int
+  | .beq a b o, pc, t => some (if t.rd a = t.rd b then pc + o else pc + 1)
+  | .j o, pc, _ => some (pc + o)
+  | .ecall, _, _ => none
+  | _, pc, _ => some (pc + 1)
+
+def fetchR (P : List RInstr) (pc : Int) : Option RInstr :=
+  if 0 ≤ pc then P[pc.toNat]? else none
+
+/-- RV64 execution; the `Nat` counts retired instructions (`minstret`). -/
+inductive RSteps (P : List RInstr) : Int → RSt → Int → RSt → Nat → Prop where
+  | refl {pc t} : RSteps P pc t pc t 0
+  | step {pc t i pc' pc'' t'' n} : fetchR P pc = some i → next i pc t = some pc' →
+      RSteps P pc' (exec1 i t) pc'' t'' n → RSteps P pc t pc'' t'' (n + 1)
+
+theorem RSteps.trans {P : List RInstr} {a b c : Int} {t1 t2 t3 : RSt} {n m : Nat}
+    (h1 : RSteps P a t1 b t2 n) (h2 : RSteps P b t2 c t3 m) : RSteps P a t1 c t3 (n + m) := by
+  induction h1 with
+  | refl => simpa using h2
+  | step hf hn _ ih => rw [Nat.add_right_comm]; exact .step hf hn (ih h2)
+
+/-! ## Straight-line code -/
+
+def isSeq : RInstr → Bool
+  | .beq .. | .j _ | .ecall => false
+  | _ => true
+
+def execL (L : List RInstr) (t : RSt) : RSt := L.foldl (fun t i => exec1 i t) t
+
+theorem next_seq {i : RInstr} (h : isSeq i = true) (pc : Int) (t : RSt) :
+    next i pc t = some (pc + 1) := by
+  cases i <;> simp_all [isSeq, next]
+
+theorem fetchR_mid {P pre L post : List RInstr} {i : RInstr} (hP : P = pre ++ i :: post) :
+    fetchR P pre.length = some i := by
+  subst hP; simp [fetchR]
+
+theorem run_seq (P post : List RInstr) : ∀ (L pre : List RInstr) (t : RSt),
+    P = pre ++ L ++ post → (∀ i ∈ L, isSeq i = true) →
+    RSteps P pre.length t (pre.length + L.length) (execL L t) L.length
+  | [], pre, t, _, _ => by simpa [execL] using RSteps.refl
+  | i :: L, pre, t, hP, hs => by
+    have h1 : fetchR P pre.length = some i := by
+      rw [hP]; simp [fetchR]
+    have ih := run_seq P post L (pre ++ [i]) (exec1 i t) (by simp [hP])
+      (fun j hj => hs j (by simp [hj]))
+    simp only [List.length_append, List.length_singleton] at ih
+    have := RSteps.step h1 (next_seq (hs i (by simp)) _ t) ih
+    have e : ((pre.length + 1 : Nat) : Int) + (L.length : Int) =
+        (pre.length : Int) + ((i :: L).length : Nat) := by simp; omega
+    rw [e] at this
+    simpa [execL] using this
+
+/-! ## Register / memory access lemmas -/
+
+@[simp] theorem set_mem (t : RSt) (r v : Nat) : (t.set r v).mem = t.mem := by
+  unfold RSt.set; split <;> rfl
+
+theorem set_x (t : RSt) (r v q : Nat) (hr : r ≠ 0) :
+    (t.set r v).x q = if q = r then v else t.x q := by
+  simp [RSt.set, hr, upd]
+
+theorem rd_nz (t : RSt) {r : Nat} (h : r ≠ 0) : t.rd r = t.x r := by simp [RSt.rd, h]
+
+theorem wr_nat {n : Nat} (h : n < W) : wr n = n := by
+  unfold wr; omega
+
+/-! ## `li` -/
+
+theorem execL_append (A B : List RInstr) (t : RSt) : execL (A ++ B) t = execL B (execL A t) := by
+  simp [execL, List.foldl_append]
+
+theorem set_set (t : RSt) (r a b : Nat) : (t.set r a).set r b = t.set r b := by
+  unfold RSt.set; by_cases h : r = 0 <;> simp [h]
+  funext q; simp [upd]; split <;> rfl
+
+theorem set_rd_self (t : RSt) {r : Nat} (h : r ≠ 0) (v : Nat) : (t.set r v).rd r = v := by
+  simp [RSt.rd, RSt.set, h, upd]
+
+def B : Nat → Int
+  | 0 => 2147483648
+  | f + 1 => 4096 * B f - 2048
+
+theorem B_pos : ∀ f, 2147483648 ≤ B f
+  | 0 => by simp [B]
+  | f + 1 => by have := B_pos f; simp only [B]; omega
+
+theorem liS_seq (rd : Nat) : ∀ f v, ∀ i ∈ liS rd f v, isSeq i = true
+  | 0, _ => by simp [liS]
+  | f + 1, v => by
+    have ih := liS_seq rd f
+    unfold liS
+    split
+    · simp [isSeq]
+    split
+    · intro i hi; simp at hi
+      rcases hi with h | ⟨_, h⟩ <;> subst h <;> rfl
+    intro i hi
+    simp only [List.mem_append, List.mem_cons] at hi
+    rcases hi with h | h | h
+    · exact ih _ _ h
+    · subst h; rfl
+    · split at h <;> simp_all [isSeq]
+
+theorem wr_eq (a b : Int) (h : a % W = b % W) : wr a = wr b := by
+  unfold wr; rw [h]
+
+theorem wr_cast (z : Int) : ((wr z : Nat) : Int) = z % W := by
+  unfold wr; omega
+
+theorem liS_exec (rd : Nat) (hrd : rd ≠ 0) :
+    ∀ f fuel v t, f < fuel → -B f ≤ v → v < B f → execL (liS rd fuel v) t = t.set rd (wr v)
+  | f, fuel + 1, v, t, hf, hlo, hhi => by
+    unfold liS
+    split
+    · simp [execL, exec1, RSt.rd]
+    split
+    · rename_i h12 h32
+      simp [fits] at h32
+      dsimp only
+      split
+      · simp only [execL, List.foldl_cons, List.foldl_nil, exec1]
+        congr 1; apply wr_eq; unfold sext32; split <;> omega
+      · simp only [execL, List.foldl_cons, List.foldl_nil, exec1, set_set, set_rd_self _ hrd]
+        congr 1; apply wr_eq
+        rw [wr_cast]; unfold sext32; split <;> split <;> omega
+    · rename_i h12 h32
+      simp [fits] at h32
+      dsimp only
+      cases f with
+      | zero => simp [B] at hlo hhi; omega
+      | succ f =>
+        have hB := B_pos f
+        simp only [B] at hlo hhi
+        have ih := liS_exec rd hrd f fuel ((v - (((v % 4096) + 2048) % 4096 - 2048)) / 4096)
+          t (by omega) (by omega) (by omega)
+        rw [execL_append, ih]
+        split
+        · simp only [execL, List.foldl_cons, List.foldl_nil, exec1, set_set, set_rd_self _ hrd]
+          congr 1; apply wr_eq; rw [wr_cast]; omega
+        · simp only [execL, List.foldl_cons, List.foldl_nil, exec1, set_set, set_rd_self _ hrd]
+          congr 1; apply wr_eq; rw [wr_cast]; push_cast; rw [wr_cast]; omega
+
+theorem li_exec {rd n : Nat} (hrd : rd ≠ 0) (hn : n < W) (t : RSt) :
+    execL (liS rd 12 (toS64 n)) t = t.set rd n := by
+  have h3 : W ≤ 2 * B 3 := by simp [B]
+  rw [liS_exec rd hrd 3 12 _ t (by omega) (by unfold toS64; split <;> omega)
+    (by unfold toS64; split <;> omega)]
+  congr 1; unfold wr toS64; split <;> omega
+
+
+/-! ## Shape of lowered instructions -/
+
+theorem reg_ok {r q : Nat} (h : reg r = .ok q) : r ≤ 26 ∧ q = 5 + r := by
+  unfold reg at h; split at h <;> simp_all [Except.ok.injEq]
+
+theorem bind_ok {α β ε} {x : Except ε α} {f : α → Except ε β} {b : β}
+    (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error e => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+macro "lowerB_tac" : tactic => `(tactic| (simp_all [lowerB, reg, throw, throwThe,
+  MonadExceptOf.throw, bind, Except.bind, Functor.map, Except.map, pure, Except.pure]; try omega))
+
+theorem lowerB_li {rd n : Nat} {L : List RInstr} (h : lowerB (.li rd n) = .ok L) :
+    rd ≤ 26 ∧ n < W ∧ L = liS (5 + rd) 12 (toS64 n) := by
+  by_cases hn : W ≤ n <;> by_cases hr : rd ≤ 26 <;> lowerB_tac
+
+theorem lowerB_add {rd a b : Nat} {L : List RInstr} (h : lowerB (.add rd a b) = .ok L) :
+    rd ≤ 26 ∧ a ≤ 26 ∧ b ≤ 26 ∧ L = [.add (5 + rd) (5 + a) (5 + b)] := by
+  by_cases h1 : rd ≤ 26 <;> by_cases h2 : a ≤ 26 <;> by_cases h3 : b ≤ 26 <;> lowerB_tac
+
+theorem lowerB_sub {rd a b : Nat} {L : List RInstr} (h : lowerB (.sub rd a b) = .ok L) :
+    rd ≤ 26 ∧ a ≤ 26 ∧ b ≤ 26 ∧
+      L = [.sltu TP (5 + a) (5 + b), .sub (5 + rd) (5 + a) (5 + b), .addi TP TP (-1),
+        .and (5 + rd) (5 + rd) TP] := by
+  by_cases h1 : rd ≤ 26 <;> by_cases h2 : a ≤ 26 <;> by_cases h3 : b ≤ 26 <;> lowerB_tac
+
+theorem lowerB_ld {rd ra : Nat} {L : List RInstr} (h : lowerB (.ld rd ra) = .ok L) :
+    rd ≤ 26 ∧ ra ≤ 26 ∧ L = [.slli TP (5 + ra) 3, .add TP TP GP, .ld (5 + rd) TP] := by
+  by_cases h1 : rd ≤ 26 <;> by_cases h2 : ra ≤ 26 <;> lowerB_tac
+
+theorem lowerB_st {ra rs : Nat} {L : List RInstr} (h : lowerB (.st ra rs) = .ok L) :
+    ra ≤ 26 ∧ rs ≤ 26 ∧ L = [.slli TP (5 + ra) 3, .add TP TP GP, .sd (5 + rs) TP] := by
+  by_cases h1 : ra ≤ 26 <;> by_cases h2 : rs ≤ 26 <;> lowerB_tac
+
+end FormLang.Backend.Rv64

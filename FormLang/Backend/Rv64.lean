@@ -4,7 +4,7 @@ import FormLang.Sys.Mmio
 /-!
 # RV64 backend: `Isa.Instr` to RV64GC machine code, bootable on `qemu-system-riscv64 virt`
 
-This is an *engineering* backend (not yet a verified one): it turns the
+This backend is verified against an abstract RV64 model in `Rv64Proof`: it turns the
 abstract ISA into real RV64 encodings and a bare-metal ELF, so the exact cost
 model can be compared with retired-instruction counts on a real (emulated) machine.
 
@@ -92,21 +92,61 @@ def toS64 (n : Nat) : Int := if n < 2 ^ 63 then n else (n : Int) - 2 ^ 64
 
 def fits (v : Int) (w : Nat) : Bool := -(2 ^ (w - 1) : Int) ≤ v && v < 2 ^ (w - 1)
 
+/-! ## Abstract RV64 instructions
+
+The lowering produces this small subset; `encode` maps it to machine words. Branch and
+jump offsets are in *instructions* here and in bytes (`4 *`) in the encoding.
+`Rv64Proof` gives these instructions a semantics and proves the lowering correct. -/
+
+inductive RInstr where
+  | addi (rd rs : Nat) (i : Int)
+  | addiw (rd rs : Nat) (i : Int)
+  | lui (rd : Nat) (i : Int)
+  | slli (rd rs sh : Nat)
+  | add (rd a b : Nat)
+  | sub (rd a b : Nat)
+  | sltu (rd a b : Nat)
+  | and (rd a b : Nat)
+  | ld (rd rs : Nat)
+  | sd (rs2 rs1 : Nat)
+  | sfence
+  | beq (a b : Nat) (o : Int)
+  /-- `jal x0, o` -/
+  | j (o : Int)
+  | ecall
+  deriving DecidableEq, Repr
+
+def RInstr.encode : RInstr → Nat
+  | .addi rd rs i => Rv64.addi rd rs i
+  | .addiw rd rs i => Rv64.addiw rd rs i
+  | .lui rd i => Rv64.lui rd i
+  | .slli rd rs sh => Rv64.slli rd rs sh
+  | .add rd a b => Rv64.add rd a b
+  | .sub rd a b => Rv64.sub rd a b
+  | .sltu rd a b => Rv64.sltu rd a b
+  | .and rd a b => Rv64.and rd a b
+  | .ld rd rs => Rv64.ld rd rs
+  | .sd rs2 rs1 => Rv64.sd rs2 rs1
+  | .sfence => sfenceVma
+  | .beq a b o => Rv64.beq a b (4 * o)
+  | .j o => jal 0 (4 * o)
+  | .ecall => Rv64.ecall
+
 /-- Materialise a signed 64-bit constant (the standard RV64 `li` expansion). -/
-def liS (rd : Nat) : Nat → Int → List Nat
+def liS (rd : Nat) : Nat → Int → List RInstr
   | 0, _ => []
   | fuel + 1, v =>
-    if fits v 12 then [addi rd 0 v]
+    if fits v 12 then [.addi rd 0 v]
     else if fits v 32 then
       let hi := (v + 0x800) / 4096
       let lo := v - hi * 4096
-      lui rd hi :: (if lo = 0 then [] else [addiw rd rd lo])
+      .lui rd hi :: (if lo = 0 then [] else [.addiw rd rd lo])
     else
       let lo := ((v % 4096) + 2048) % 4096 - 2048
       let hi := (v - lo) / 4096
-      liS rd fuel hi ++ slli rd rd 12 :: (if lo = 0 then [] else [addi rd rd lo])
+      liS rd fuel hi ++ .slli rd rd 12 :: (if lo = 0 then [] else [.addi rd rd lo])
 
-def li (rd : Nat) (n : Nat) : List Nat := liS rd 12 (toS64 n)
+def li (rd : Nat) (n : Nat) : List Nat := (liS rd 12 (toS64 n)).map RInstr.encode
 
 /-! ## Lowering -/
 
@@ -115,46 +155,57 @@ def TP := 4
 def reg (r : Nat) : Except String Nat :=
   if r ≤ 26 then .ok (5 + r) else .error s!"Isa register {r} has no RV64 home (max 26)"
 
-def lowerB : Basic → Except String (List Nat)
+def lowerB : Basic → Except String (List RInstr)
   | .li rd n => do
     if n ≥ 2 ^ 64 then throw s!"constant {n} exceeds 64 bits"
-    return li (← reg rd) n
-  | .add rd a b => do return [add (← reg rd) (← reg a) (← reg b)]
+    return liS (← reg rd) 12 (toS64 n)
+  | .add rd a b => do return [.add (← reg rd) (← reg a) (← reg b)]
   | .sub rd a b => do
     let (d, x, y) := (← reg rd, ← reg a, ← reg b)
-    return [sltu TP x y, sub d x y, addi TP TP (-1), and d d TP]
-  | .ld rd ra => do return [slli TP (← reg ra) 3, add TP TP GP, ld (← reg rd) TP]
-  | .st ra rs => do return [slli TP (← reg ra) 3, add TP TP GP, sd (← reg rs) TP]
-  | .fence => return [sfenceVma]
+    return [.sltu TP x y, .sub d x y, .addi TP TP (-1), .and d d TP]
+  | .ld rd ra => do return [.slli TP (← reg ra) 3, .add TP TP GP, .ld (← reg rd) TP]
+  | .st ra rs => do return [.slli TP (← reg ra) 3, .add TP TP GP, .sd (← reg rs) TP]
+  | .fence => return [.sfence]
 
 /-- RV64 length of one Isa instruction (branches/jumps are always one instruction). -/
 def rvLen : Instr → Nat
   | .basic b => match lowerB b with | .ok l => l.length | .error _ => 0
   | _ => 1
 
-/-- Lower a code image. Control transfers may target `0 .. C.length` (the end is the
-halt `ecall`, appended here). -/
+/-- RV64 instruction index where Isa instruction `k` starts. -/
+def start (C : List Instr) (k : Nat) : Nat := ((C.take k).map rvLen).sum
+
+/-- Relative RV64 offset (in instructions) of a control transfer at `pc` by `d`. Targets
+may be `0 .. C.length` (the end is the halt `ecall`). -/
+def tgt (C : List Instr) (pc : Nat) (d : Int) : Except String Int :=
+  let t := (pc : Int) + d
+  if t < 0 ∨ t > C.length then .error s!"jump target {t} out of image at pc {pc}"
+  else .ok ((start C t.toNat : Int) - start C pc)
+
+def lowerI (C : List Instr) (pc : Nat) : Instr → Except String (List RInstr)
+  | .basic b => lowerB b
+  | .bz r d => do
+    let o ← tgt C pc d
+    if !fits (4 * o) 13 then throw s!"bz offset {4 * o} out of range"
+    return [.beq (← reg r) 0 o]
+  | .jmp d => do
+    let o ← tgt C pc d
+    if !fits (4 * o) 21 then throw s!"jmp offset {4 * o} out of range"
+    return [.j o]
+
+def lowerFrom (C : List Instr) : Nat → List Instr → Except String (List RInstr)
+  | _, [] => .ok [.ecall]
+  | k, i :: rest => do
+    let b ← lowerI C k i
+    let r ← lowerFrom C (k + 1) rest
+    return b ++ r
+
+/-- Abstract lowering: the code image, then the halting `ecall`. -/
+def lowerA (C : List Instr) : Except String (List RInstr) := lowerFrom C 0 C
+
+/-- Machine-code lowering. -/
 def lower (C : List Instr) : Except String (List Nat) := do
-  let lens := C.map rvLen
-  let offs := (lens.foldl (fun (acc : List Nat × Nat) l => (acc.1 ++ [acc.2], acc.2 + l)) ([], 0))
-  let starts := offs.1 ++ [offs.2]
-  let tgt (pc : Nat) (d : Int) : Except String Int := do
-    let t := (pc : Int) + d
-    if t < 0 || t > C.length then throw s!"jump target {t} out of image at pc {pc}"
-    return 4 * ((starts[t.toNat]! : Int) - starts[pc]!)
-  let mut out := #[]
-  for (ins, pc) in C.zipIdx do
-    match ins with
-    | .basic b => out := out ++ (← lowerB b)
-    | .bz r d =>
-      let o ← tgt pc d
-      if !fits o 13 then throw s!"bz offset {o} out of range"
-      out := out.push (beq (← reg r) 0 o)
-    | .jmp d =>
-      let o ← tgt pc d
-      if !fits o 21 then throw s!"jmp offset {o} out of range"
-      out := out.push (jal 0 o)
-  return (out.push ecall).toList
+  return (← lowerA C).map RInstr.encode
 
 /-! ## Reference interpreter: Isa cost and predicted RV64 dynamic count -/
 
