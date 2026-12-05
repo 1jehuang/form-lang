@@ -10,7 +10,7 @@ An abstract semantics for the RV64 subset `RInstr` the backend emits, and a proo
   `start C k` to `start C k'` that retires exactly the sum of `rvLen` over the executed
   Isa instructions, preserving the state relation `Rel`.
 * `sim_halt`: a run ending at `C.length` ends on the halting `ecall`.
-* `Run.toSteps`: a safe run is an ordinary `Isa.Steps` run with the same Isa cost.
+* `SRun.toSteps`: a safe run is an ordinary `Isa.Steps` run with the same Isa cost.
 
 ## Model
 
@@ -444,5 +444,150 @@ theorem start_succ (C : List Instr) {k : Nat} (hk : k < C.length) :
 
 theorem start_len (C : List Instr) : start C C.length = (C.map rvLen).sum := by
   unfold start; rw [List.take_of_length_le (Nat.le_refl _)]
+
+/-! ## Whole-program simulation -/
+
+/-- A safe Isa run that also counts the RV64 instructions its lowering retires. -/
+inductive SRun (C : List Instr) (N : Nat) : Int → MSt → Int → MSt → Cost Res → Nat → Prop where
+  | refl {pc s} : SRun C N pc s pc s 0 0
+  | step {pc s i pc' s' c pc'' s'' c' n} :
+      fetch C pc = some i → stepI i pc s = (pc', s', c) → Safe N i s →
+      SRun C N pc' s' pc'' s'' c' n → SRun C N pc s pc'' s'' (c + c') (rvLen i + n)
+
+theorem SRun.toSteps {C N a s b s' c n} (h : SRun C N a s b s' c n) : Steps C a s b s' c := by
+  induction h with
+  | refl => exact .refl
+  | step hf hs _ _ ih => exact .step hf hs ih
+
+theorem RSteps.one {P : List RInstr} {pc pc' : Int} {t : RSt} {i : RInstr}
+    (hf : fetchR P pc = some i) (hn : next i pc t = some pc') : RSteps P pc t pc' (exec1 i t) 1 :=
+  .step hf hn .refl
+
+/-- **Simulation.** A safe Isa run of `C` from `pc` to `pc'` with Isa cost `c` is matched
+by an RV64 run of `lowerA C` from `start C pc` to `start C pc'` retiring exactly `n`
+instructions, where `n` sums `rvLen` over the executed Isa instructions. -/
+theorem sim {C : List Instr} {P : List RInstr} {gp N : Nat} (hP : lowerA C = .ok P)
+    {pc pc' : Int} {s s' : MSt} {c : Cost Res} {n : Nat} (h : SRun C N pc s pc' s' c n) :
+    ∀ t, 0 ≤ pc → pc ≤ C.length → Rel gp N s t →
+    ∃ t', RSteps P (start C pc.toNat) t (start C pc'.toNat) t' n ∧ Rel gp N s' t' ∧
+      0 ≤ pc' ∧ pc' ≤ C.length := by
+  have lay := (lowerFrom_layout C C 0 P hP).1
+  induction h with
+  | refl => intro t h0 h1 hR; exact ⟨t, .refl, hR, h0, h1⟩
+  | @step pc s i pc' s' c pc'' s'' c' n hf hst hsafe _ ih =>
+    intro t h0 _ hR
+    simp only [fetch, h0, if_true] at hf
+    have hk : pc.toNat < C.length := by
+      rcases Nat.lt_or_ge pc.toNat C.length with h | h
+      · exact h
+      · rw [List.getElem?_eq_none h] at hf; cases hf
+    have hi : C[pc.toNat] = i := by rw [List.getElem?_eq_getElem hk] at hf; simpa using hf
+    obtain ⟨b, pre, post, hb, hPb, hpre⟩ := lay pc.toNat hk
+    simp only [Nat.zero_add, hi] at hb
+    have hpre' : pre.length = start C pc.toNat := hpre
+    have hs1 := start_succ C hk
+    rw [hi] at hs1
+    cases i with
+    | basic bb =>
+      simp only [stepI, Prod.mk.injEq] at hst
+      obtain ⟨rfl, rfl, rfl⟩ := hst
+      simp only [lowerI] at hb
+      obtain ⟨R1, hseq⟩ := sim_basic hb hR hsafe
+      have r1 := run_seq P post b pre t (by simp [hPb]) hseq
+      obtain ⟨t', r2, R2, h2⟩ := ih (execL b t) (by omega) (by omega) R1
+      have hl := lowerI_len (C := C) (pc := pc.toNat) (i := .basic bb) hb
+      have e1 : ((pre.length : Int) + (b.length : Int)) = ((start C (pc + 1).toNat : Nat) : Int) := by
+        rw [show (pc + 1).toNat = pc.toNat + 1 by omega, hs1, hpre', hl]; omega
+      rw [e1] at r1
+      have := r1.trans r2
+      rw [hpre', hl] at this
+      exact ⟨t', this, R2, h2⟩
+    | bz r d =>
+      obtain ⟨hr, o, ho, rfl⟩ := lowerI_bz hb
+      obtain ⟨g0, g1, ho'⟩ := tgt_ok ho
+      rw [show (pc.toNat : Int) = pc by omega] at g0 g1 ho'
+      have hf' : fetchR P pre.length = some (.beq (5 + r) 0 o) := by rw [hPb]; simp [fetchR]
+      simp only [stepI, Prod.mk.injEq] at hst
+      obtain ⟨rfl, rfl, rfl⟩ := hst
+      have hrd : t.rd (5 + r) = s.regs r := hR.rd hr
+      have e0 : exec1 (.beq (5 + r) 0 o) t = t := rfl
+      have hz0 : t.rd 0 = 0 := rfl
+      by_cases hz : s.regs r = 0
+      · simp only [hz, if_true] at ih ⊢
+        obtain ⟨t', r2, R2, h2⟩ := ih t (by omega) (by omega) hR
+        have hn : next (.beq (5 + r) 0 o) pre.length t = some (start C (pc + d).toNat) := by
+          simp only [next, hrd, hz, hz0, if_true]; rw [hpre', ho']
+          simp; omega
+        have := (RSteps.one hf' hn).trans (e0 ▸ r2)
+        rw [hpre'] at this
+        exact ⟨t', by simpa [rvLen, Nat.add_comm] using this, R2, h2⟩
+      · simp only [hz, if_false] at ih ⊢
+        obtain ⟨t', r2, R2, h2⟩ := ih t (by omega) (by omega) hR
+        have hn : next (.beq (5 + r) 0 o) pre.length t = some (start C (pc + 1).toNat) := by
+          simp only [next, hrd, hz, hz0, if_true, if_false]
+          rw [show (pc + 1).toNat = pc.toNat + 1 by omega, hs1, hpre']; simp [rvLen]
+        have := (RSteps.one hf' hn).trans (e0 ▸ r2)
+        rw [hpre'] at this
+        exact ⟨t', by simpa [rvLen, Nat.add_comm] using this, R2, h2⟩
+    | jmp d =>
+      obtain ⟨o, ho, rfl⟩ := lowerI_jmp hb
+      obtain ⟨g0, g1, ho'⟩ := tgt_ok ho
+      rw [show (pc.toNat : Int) = pc by omega] at g0 g1 ho'
+      have hf' : fetchR P pre.length = some (.j o) := by rw [hPb]; simp [fetchR]
+      simp only [stepI, Prod.mk.injEq] at hst
+      obtain ⟨rfl, rfl, rfl⟩ := hst
+      have e0 : exec1 (.j o) t = t := rfl
+      obtain ⟨t', r2, R2, h2⟩ := ih t (by omega) (by omega) hR
+      have hn : next (.j o) pre.length t = some (start C (pc + d).toNat) := by
+        simp only [next]; rw [hpre', ho']; simp; omega
+      have := (RSteps.one hf' hn).trans (e0 ▸ r2)
+      rw [hpre'] at this
+      exact ⟨t', by simpa [rvLen, Nat.add_comm] using this, R2, h2⟩
+
+/-- A run reaching the end of the Isa image stops on the halting `ecall`. -/
+theorem sim_halt {C : List Instr} {P : List RInstr} (hP : lowerA C = .ok P) :
+    fetchR P (start C C.length) = some .ecall := by
+  obtain ⟨pre, h1, h2⟩ := (lowerFrom_layout C C 0 P hP).2
+  rw [start_len, ← h2, h1]; simp [fetchR]
+
+/-- End-to-end: a safe Isa run from 0 to the end of `C` with Isa cost `c` is an RV64 run of
+`lowerA C` from 0 to its halting `ecall` retiring exactly `n` instructions (`n` the sum of
+`rvLen` along the run; `minstret` is then `n + 1` counting the `ecall`), ending in a state
+that represents the Isa result. -/
+theorem lowerA_correct {C : List Instr} {P : List RInstr} {gp N : Nat} (hP : lowerA C = .ok P)
+    {s s' : MSt} {c : Cost Res} {n : Nat} (h : SRun C N 0 s C.length s' c n) {t : RSt}
+    (hR : Rel gp N s t) :
+    Steps C 0 s C.length s' c ∧ ∃ t', RSteps P 0 t (start C C.length) t' n ∧ Rel gp N s' t' ∧
+      fetchR P (start C C.length) = some .ecall := by
+  obtain ⟨t', r, R, -⟩ := sim hP h t (by omega) (by omega) hR
+  exact ⟨h.toSteps, t', by simpa [start] using r, R, sim_halt hP⟩
+
+/-! ## Cost map: RV64 instructions per Isa instruction -/
+
+theorem rvLen_add {rd a b : Nat} (h1 : rd ≤ 26) (h2 : a ≤ 26) (h3 : b ≤ 26) :
+    rvLen (.basic (.add rd a b)) = 1 := by
+  simp [rvLen, lowerB, reg, h1, h2, h3, bind, Except.bind, pure, Except.pure]
+theorem rvLen_sub {rd a b : Nat} (h1 : rd ≤ 26) (h2 : a ≤ 26) (h3 : b ≤ 26) :
+    rvLen (.basic (.sub rd a b)) = 4 := by
+  simp [rvLen, lowerB, reg, h1, h2, h3, bind, Except.bind, pure, Except.pure]
+theorem rvLen_ld {rd ra : Nat} (h1 : rd ≤ 26) (h2 : ra ≤ 26) : rvLen (.basic (.ld rd ra)) = 3 := by
+  simp [rvLen, lowerB, reg, h1, h2, bind, Except.bind, pure, Except.pure, Functor.map, Except.map]
+theorem rvLen_st {ra rs : Nat} (h1 : ra ≤ 26) (h2 : rs ≤ 26) : rvLen (.basic (.st ra rs)) = 3 := by
+  simp [rvLen, lowerB, reg, h1, h2, bind, Except.bind, pure, Except.pure, Functor.map, Except.map]
+theorem rvLen_fence : rvLen (.basic .fence) = 1 := rfl
+theorem rvLen_bz (r : Nat) (d : Int) : rvLen (.bz r d) = 1 := rfl
+theorem rvLen_jmp (d : Int) : rvLen (.jmp d) = 1 := rfl
+
+theorem liS_len_pos (rd : Nat) : ∀ f v, 0 < f → 0 < (liS rd f v).length
+  | f + 1, v, _ => by unfold liS; split; · simp
+                      split; · simp
+                      simp; omega
+
+/-- `li` costs at least one RV64 instruction (its exact count is `rvLen`, data dependent). -/
+theorem rvLen_li {rd n : Nat} (h1 : rd ≤ 26) (h2 : n < W) :
+    1 ≤ rvLen (.basic (.li rd n)) := by
+  have : lowerB (.li rd n) = .ok (liS (5 + rd) 12 (toS64 n)) := by
+    simp [lowerB, reg, h1, bind, Except.bind, pure, Except.pure, Functor.map, Except.map]; omega
+  simp only [rvLen, this]; exact liS_len_pos _ _ _ (by decide)
 
 end FormLang.Backend.Rv64
