@@ -357,4 +357,55 @@ theorem ifz_case {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} {a r : N
     | (simp only [At_cons, At_nil, and_true]; lsimp; ifs; simp [e13, f13, hrv, h2', g9, g2.2.2.2.2.1])
     | (lsimp; simp [Item.enc, e14, f14])
 
+theorem while_case {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} {a r : Nat} {s : Stmt}
+    (hg : Good c W done st) (hv : Valid c W)
+    (hva : At c.M a (ser (.whilenz r s)) ∧ c.Bb ≤ a ∧ a + (ser (.whilenz r s)).length ≤ c.SB)
+    (he : done ++ assemble (compile (.whilenz r s)) ++ outW W = c.tot) (h11 : st.regs 11 = a) :
+    Runs cWhile st (Post c (sz (.whilenz r s) + wtW W)) := by
+  have hin := good_read hg hva
+  obtain ⟨hM, hb1, hb2⟩ := hva
+  simp only [ser, At_cons, List.length_cons] at hin hM hb2
+  obtain ⟨-, hr, hs⟩ := hin
+  obtain ⟨g10, g8, gs, gM, g9, go, gt, gB, gd⟩ := hg
+  have hl := tot_len he
+  simp only [compile, assemble_append', List.length_append, assemble_length, List.length_cons,
+    List.length_nil] at hl
+  apply Runs.seq; apply Runs.lf rfl
+  apply Runs.seq; apply scan_spec s
+  · lsimp; rw [h11]; exact hs
+  intro st1 h1 h2 hm1 hR1
+  simp only [lrun, execB, li, addI, ldI, upd_apply, Nat.reduceEqDiff, ↓reduceIte] at h1 hm1 hR1
+  iterate 11 (apply Runs.seq; apply Runs.lf rfl)
+  have f9 := hR1 9 (by decide); have f8 := hR1 8 (by decide); have f10 := hR1 10 (by decide)
+  have f13 := hR1 13 (by decide); have f14 := hR1 14 (by decide)
+  simp only [Nat.reduceEqDiff, ↓reduceIte, h11] at f9 f8 f10 f13 f14
+  have g1 : Good c W done st1 :=
+    ⟨by omega, by omega, hm1 ▸ gs, hm1 ▸ gM, by omega, hm1 ▸ go, gt, gB, gd⟩
+  have hrv : st.mem (a + 1) = r := hr
+  refine push_k (.jmp 1 ((compile s).length + 1))
+    (good_out (xs := encode (.bz r ((compile s).length + 2))) g1
+    ?_ ?_ ?_ ?_ ?_ ?_) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    ?_ fun st3 g3 r3 => ?_
+  all_goals try simp only [encode_bz', List.length_cons, List.length_nil]
+  rotate_right
+  · refine push_last (.comp (a + 2) s) g3 (by decide) (by decide)
+      (by decide) (by decide) (by decide) (by decide) ?_ fun st5 g5 _ => ?_
+    · rw [r3 14 (by decide) (by decide) (by decide)]; lsimp
+      simp only [Item.enc, f14]
+    refine ⟨_, _, ?_, g5, ?_, ?_⟩
+    · simp [Item.wt, sz]; omega
+    · intro a' s' hmem
+      simp only [List.mem_cons, Item.comp.injEq, reduceCtorEq, false_or] at hmem
+      rcases hmem with ⟨rfl, rfl⟩ | hmem
+      · exact ⟨hM.2.2, by omega, by omega⟩
+      · exact hv _ _ hmem
+    · simpa [compile, List.append_assoc, Item.out, assemble] using he
+  all_goals first
+    | omega
+    | (lsimp; done)
+    | (lsimp; omega)
+    | (intro x hx; lsimp; ifs)
+    | (simp only [At_cons, At_nil, and_true]; lsimp; ifs; simp [f13, hrv, h2, g9, g1.2.2.2.2.1])
+    | (lsimp; simp [Item.enc, h2])
+
 end FormLang.SelfHost.Stage1
