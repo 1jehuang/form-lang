@@ -250,4 +250,125 @@ theorem lowerB_st {ra rs : Nat} {L : List RInstr} (h : lowerB (.st ra rs) = .ok 
     ra ≤ 26 ∧ rs ≤ 26 ∧ L = [.slli TP (5 + ra) 3, .add TP TP GP, .sd (5 + rs) TP] := by
   by_cases h1 : ra ≤ 26 <;> by_cases h2 : rs ≤ 26 <;> lowerB_tac
 
+/-! ## State relation and per-instruction simulation -/
+
+/-- Isa state `s` is represented by RV64 state `t`: `gp` in `x3`, Isa register `r` in
+`x(5+r)`, Isa word `a < N` at byte address `gp + 8 a`, all values 64-bit. -/
+structure Rel (gp N : Nat) (s : MSt) (t : RSt) : Prop where
+  gpx : t.x 3 = gp
+  reg : ∀ r ≤ 26, t.x (5 + r) = s.regs r
+  word : ∀ r ≤ 26, s.regs r < W
+  mem : ∀ a < N, t.mem (gp + 8 * a) = s.mem a
+  mword : ∀ a < N, s.mem a < W
+  room : gp + 8 * N ≤ W
+
+/-- Run-time side conditions of one Isa step. -/
+def Safe (N : Nat) : Instr → MSt → Prop
+  | .basic (.add _ a b), s => s.regs a + s.regs b < W
+  | .basic (.ld _ ra), s => s.regs ra < N
+  | .basic (.st ra _), s => s.regs ra < N
+  | _, _ => True
+
+theorem Rel.set {gp N s t} (h : Rel gp N s t) {rd v : Nat} (hrd : rd ≤ 26) (hv : v < W) :
+    Rel gp N { s with regs := upd s.regs rd v } (t.set (5 + rd) v) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, h.room⟩
+  · rw [set_x _ _ _ _ (by omega), if_neg (by omega), h.gpx]
+  · intro r hr; rw [set_x _ _ _ _ (by omega)]; simp [upd]
+    by_cases e : r = rd
+    · simp [e]
+    · simp [e, h.reg r hr]
+  · intro r hr; simp [upd]; split
+    · exact hv
+    · exact h.word r hr
+  · intro a ha; simp [h.mem a ha]
+  · exact h.mword
+
+theorem Rel.congr {gp N s t t'} (h : Rel gp N s t) (hx : ∀ q, q ≠ 4 → t'.x q = t.x q)
+    (hm : t'.mem = t.mem) : Rel gp N s t' := by
+  refine ⟨?_, ?_, h.word, ?_, h.mword, h.room⟩
+  · rw [hx 3 (by decide), h.gpx]
+  · intro r hr; rw [hx _ (by omega), h.reg r hr]
+  · intro a ha; rw [hm, h.mem a ha]
+
+theorem Rel.rd {gp N s t} (h : Rel gp N s t) {r : Nat} (hr : r ≤ 26) : t.rd (5 + r) = s.regs r := by
+  rw [rd_nz _ (by omega), h.reg r hr]
+
+theorem rd_set (t : RSt) (r v q : Nat) (hq : q ≠ 0) :
+    (t.set r v).rd q = if q = r then v else t.rd q := by
+  unfold RSt.rd RSt.set; by_cases h : r = 0 <;> by_cases e : q = r <;> simp_all [upd]
+
+theorem sim_basic {gp N : Nat} {b : Basic} {L : List RInstr} {s : MSt} {t : RSt}
+    (hL : lowerB b = .ok L) (hR : Rel gp N s t) (hs : Safe N (.basic b) s) :
+    Rel gp N (execB b s) (execL L t) ∧ ∀ i ∈ L, isSeq i = true := by
+  cases b with
+  | li rd n =>
+    obtain ⟨hr, hn, rfl⟩ := lowerB_li hL
+    refine ⟨?_, liS_seq _ _ _⟩
+    rw [li_exec (by omega) hn]; exact hR.set hr hn
+  | add rd a b =>
+    obtain ⟨hr, ha, hb, rfl⟩ := lowerB_add hL
+    simp only [Safe] at hs
+    refine ⟨?_, by simp [isSeq]⟩
+    simp only [execL, List.foldl_cons, List.foldl_nil, exec1, hR.rd ha, hR.rd hb, execB]
+    have : wr ((s.regs a : Int) + s.regs b) = s.regs a + s.regs b := by
+      rw [← wr_nat hs]; rfl
+    rw [this]; exact hR.set hr hs
+  | sub rd a b =>
+    obtain ⟨hr, ha, hb, rfl⟩ := lowerB_sub hL
+    refine ⟨?_, by simp [isSeq]⟩
+    have wa := hR.word a ha; have wb := hR.word b hb
+    have hv : s.regs a - s.regs b < W := by omega
+    simp only [execL, List.foldl_cons, List.foldl_nil, exec1, execB, TP]
+    refine (hR.set hr hv).congr ?_ (by simp)
+    intro q hq
+    simp (disch := omega) only [set_x, rd_set, if_pos, if_neg, ite_true, ite_false, hR.rd ha, hR.rd hb]
+    split
+    · rename_i e; subst e
+      by_cases lt : s.regs a < s.regs b
+      · simp [lt, wr]; omega
+      · simp only [lt, if_false]
+        have e1 : wr ((s.regs a : Int) - s.regs b) = s.regs a - s.regs b := by unfold wr; omega
+        have e2 : wr ((0 : Nat) + -1 : Int) = 2 ^ 64 - 1 := by decide
+        rw [e1, e2, Nat.and_two_pow_sub_one_eq_mod]; omega
+    · rfl
+  | ld rd ra =>
+    obtain ⟨hr, ha, rfl⟩ := lowerB_ld hL
+    simp only [Safe] at hs
+    refine ⟨?_, by simp [isSeq]⟩
+    have room := hR.room
+    simp only [execL, List.foldl_cons, List.foldl_nil, exec1, execB, TP, GP]
+    refine (hR.set hr (hR.mword _ hs)).congr ?_ (by simp)
+    intro q hq
+    simp (disch := omega) only [set_x, rd_set, if_pos, if_neg, ite_true, ite_false, hR.rd ha, set_mem]
+    split
+    · rw [rd_nz _ (by decide), hR.gpx]
+      have e : wr (((wr ((s.regs ra : Int) * 2 ^ 3) : Nat) : Int) + (gp : Int)) = gp + 8 * s.regs ra := by
+        rw [wr_cast]; unfold wr; omega
+      rw [e, hR.mem _ hs]
+    · rfl
+  | st ra rs =>
+    obtain ⟨hr, hs', rfl⟩ := lowerB_st hL
+    simp only [Safe] at hs
+    refine ⟨?_, by simp [isSeq]⟩
+    have room := hR.room
+    simp only [execL, List.foldl_cons, List.foldl_nil, exec1, execB, TP, GP]
+    simp (disch := omega) only [set_x, rd_set, if_pos, if_neg, ite_true, ite_false, hR.rd hr, hR.rd hs', set_mem]
+    rw [rd_nz _ (by decide), hR.gpx]
+    have e : wr (((wr ((s.regs ra : Int) * 2 ^ 3) : Nat) : Int) + (gp : Int)) = gp + 8 * s.regs ra := by
+      rw [wr_cast]; unfold wr; omega
+    rw [e]
+    refine ⟨?_, ?_, hR.word, ?_, ?_, hR.room⟩
+    · simp (disch := omega) only [set_x, if_neg, hR.gpx]
+    · intro r h; simp (disch := omega) only [set_x, if_neg, hR.reg r h]
+    · intro a ha; simp only [upd]
+      by_cases e : a = s.regs ra
+      · subst e; simp
+      · rw [if_neg (by omega), if_neg e, hR.mem a ha]
+    · intro a ha; simp only [upd]; split
+      · exact hR.word rs hs'
+      · exact hR.mword a ha
+  | fence =>
+    simp [lowerB, pure, Except.pure] at hL; subst hL
+    exact ⟨by simpa [execL, exec1, execB] using hR, by simp [isSeq]⟩
+
 end FormLang.Backend.Rv64
