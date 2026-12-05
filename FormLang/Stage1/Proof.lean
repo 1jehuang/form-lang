@@ -501,4 +501,48 @@ theorem main_step {c : Ctx} {n : Nat} {st : MSt} (hi : Inv c n st) (h19 : st.reg
     · lsimp; rw [← ht.2.1]; congr 1; omega
     · lsimp; rw [← ht.2.2]; congr 1; omega
 
+theorem main_loop {c : Ctx} {n : Nat} {st : MSt} (hi : Inv c n st) :
+    Runs (.whilenz 19 mainBody) st fun st' => At st'.mem OUT c.tot := by
+  refine Runs.loop (Inv c) _ ?_ (fun n st hi h => main_step hi h) n st hi
+  rintro n st ⟨W, done, -, hg, -, he, e19⟩ h0
+  cases W with
+  | cons => simp at e19; omega
+  | nil => simp at he; exact he ▸ hg.2.2.2.2.2.1
+
+/-- **Stage 1 meets the self-hosting obligation.** -/
+theorem stage1_spec : CompilerSpec stage1 := by
+  intro s st hin
+  suffices h : Runs stage1 st fun st' => At st'.mem OUT (assemble (compile s)) by
+    obtain ⟨st', c, e, q⟩ := h; exact ⟨st', c, e, q⟩
+  apply Runs.seq; apply Runs.lf rfl
+  apply Runs.seq; apply scan_spec s
+  · lsimp; exact hin
+  intro st1 h1 h2 hm1 _
+  simp only [lrun, execB, li, upd_apply, Nat.reduceEqDiff, ↓reduceIte] at h1
+  apply Runs.seq; apply Runs.lf rfl
+  apply Runs.seq; apply copy_spec (ser s)
+  · lsimp; rw [hm1]; exact hin
+  · lsimp; omega
+  · lsimp; omega
+  intro st2 _ h9 hat hm2 hR2
+  simp only [lrun, execB, li, addI, subI, upd_apply, Nat.reduceEqDiff, ↓reduceIte] at h9 hat hm2
+  have e20 := hR2 20 (by decide) (by decide) (by decide) (by decide) (by decide)
+  simp only [lrun, execB, li, addI, subI, upd_apply, Nat.reduceEqDiff, ↓reduceIte] at e20
+  rw [h1, h2] at e20 h9 hat hm2
+  apply Runs.seq; apply Runs.lf rfl
+  apply main_loop (c := ⟨st2.mem, IN + (ser s).length + OUT + 4 * (compile s).length,
+    IN + (ser s).length + OUT + 4 * (compile s).length + (ser s).length,
+    assemble (compile s)⟩) (n := sz s)
+  refine ⟨[.comp (IN + (ser s).length + OUT + 4 * (compile s).length) s], [], by simp [wtW, Item.wt],
+    ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, by simp [Item.out], ?_⟩
+  all_goals try dsimp only
+  all_goals first
+    | ((try lsimp); (try simp only [List.length_cons, List.length_nil]); omega)
+    | (simp only [stk_cons, stk_nil, List.nil_append, Item.enc, At_cons, At_nil, and_true]; lsimp; ifs; simp; omega)
+    | (intro x hx1 hx2; lsimp; rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)])
+    | (simp [At]; done)
+    | (rw [assemble_length]; omega)
+    | (intro a s2 h; simp only [List.mem_singleton, Item.comp.injEq] at h
+       obtain ⟨rfl, rfl⟩ := h; dsimp only; exact ⟨At_eq hat (by omega), by omega, by omega⟩)
+
 end FormLang.SelfHost.Stage1
