@@ -88,4 +88,5 @@ import FormLang.Sys.Trap
 import FormLang.Sys.Sep
 import FormLang.Sys.Arena
 import FormLang.Sys.Wp
+import FormLang.Sys.WpCtl
 import FormLang.SelfHost
