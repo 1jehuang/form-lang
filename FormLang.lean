@@ -94,4 +94,5 @@ import FormLang.Sys.Wp
 import FormLang.Sys.WpCtl
 import FormLang.Sys.PageTable
 import FormLang.Sys.KFork
+import FormLang.Sys.Syscall
 import FormLang.SelfHost
