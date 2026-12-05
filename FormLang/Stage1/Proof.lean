@@ -130,7 +130,7 @@ def Post (c : Ctx) (n : Nat) (st : MSt) : Prop :=
 
 /-- Evaluate straight-line code symbolically. -/
 macro "lsimp" : tactic => `(tactic|
-  simp only [lrun, execB, li, addI, subI, ldI, stI, emitW, push, upd_apply, Nat.reduceEqDiff,
+  simp only [lrun, execB, li, addI, subI, ldI, stI, emitW, push, pop, upd_apply, Nat.reduceEqDiff,
     ↓reduceIte])
 
 /-- Resolve `if` on linear address (in)equalities. -/
@@ -330,7 +330,7 @@ theorem ifz_case {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} {a r : N
   · iterate 3 (apply Runs.seq; apply Runs.lf rfl)
     have r15 := r3 15 (by decide) (by decide) (by decide)
     have r16 := r3 16 (by decide) (by decide) (by decide)
-    simp only [lrun, execB, li, addI, subI, ldI, stI, emitW, push, upd_apply, Nat.reduceEqDiff,
+    simp only [lrun, execB, li, addI, subI, ldI, stI, emitW, push, pop, upd_apply, Nat.reduceEqDiff,
       ↓reduceIte] at r15 r16
     refine push_k (.jmp 0 ((compile s).length + 1))
       (good_same g3 (by lsimp) (by lsimp) (by lsimp) (by lsimp)) (by decide) (by decide)
@@ -460,5 +460,45 @@ theorem comp_case {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} {a : Na
     apply Runs.seq; apply Runs.lf rfl
     apply Runs.ifz (fun h => absurd h (by lsimp; rw [h11, t0]; decide)); intro _
     exact asm_case (g' rfl rfl rfl rfl) hv hva he (by lsimp; exact h11)
+
+/-- Main-loop invariant indexed by the remaining work measure. -/
+def Inv (c : Ctx) (n : Nat) (st : MSt) : Prop :=
+  ∃ W done, wtW W = n ∧ Good c W done st ∧ Valid c W ∧ done ++ outW W = c.tot ∧
+    st.regs 19 = 3 * W.length
+
+theorem main_step {c : Ctx} {n : Nat} {st : MSt} (hi : Inv c n st) (h19 : st.regs 19 ≠ 0) :
+    Runs mainBody st fun st' => ∃ m < n, Inv c m st' := by
+  obtain ⟨W, done, rfl, hg, hv, he, e19⟩ := hi
+  cases W with
+  | nil => simp at e19; exact absurd e19 h19
+  | cons it W =>
+  have ht := good_top hg
+  apply Runs.seq; apply Runs.lf rfl
+  have g1 : Good c W done (lrun pop st) :=
+    good_pop hg (by lsimp) (by lsimp; have := hg.2.1; simp at this; omega) (by lsimp) (by lsimp)
+  have hg8 := hg.2.1
+  simp only [List.length_cons] at hg8
+  have post : ∀ st', Post c (it.wt + wtW W) st' →
+      Runs (subI 19 8 10) st' fun st'' => ∃ m < it.wt + wtW W, Inv c m st'' := by
+    rintro st' ⟨W', d', hlt, hg', hv', he'⟩
+    apply Runs.lf rfl
+    refine ⟨wtW W', hlt, W', d', rfl, good_same hg' (by lsimp) (by lsimp) (by lsimp) (by lsimp),
+      hv', he', ?_⟩
+    lsimp; rw [hg'.2.1, hg'.1]; omega
+  apply Runs.seq
+  cases it with
+  | comp a s =>
+    simp only [Item.enc, At_cons, At_nil, and_true] at ht
+    apply Runs.ifz _ (fun h => absurd (by lsimp; rw [← ht.1]; congr 1; omega) h); intro _
+    refine (comp_case g1 (fun a s h => hv a s (List.mem_cons_of_mem _ h))
+      (hv a s List.mem_cons_self) (by simpa [Item.out] using he) ?_).mono post
+    lsimp; rw [← ht.2.1]; congr 1; omega
+  | jmp a b =>
+    simp only [Item.enc, At_cons, At_nil, and_true] at ht
+    apply Runs.ifz (fun h => absurd h (by lsimp; rw [show st.regs 8 - 3 = c.SB + 3 * W.length by omega, ht.1]; decide)); intro _
+    refine (jmp_case g1 (fun a s h => hv a s (List.mem_cons_of_mem _ h))
+      (by simpa [Item.out] using he) ?_ ?_).mono post
+    · lsimp; rw [← ht.2.1]; congr 1; omega
+    · lsimp; rw [← ht.2.2]; congr 1; omega
 
 end FormLang.SelfHost.Stage1
