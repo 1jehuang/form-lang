@@ -17,6 +17,10 @@ One kernel, assembled from the verified pieces:
   then `Trap.switch`, whose fence flushes the TLB, `Trap.switch_tlb_flushed`),
   tenant allocation (`Kernel.tAlloc`) and snapshot freeze (`KSnapshot.freeze`).
 
+Address translation is not modelled here: tenants are isolated by the
+bounds check against the table. The page-table side (`PageTable.switch_sound`,
+`Tlb.fence_necessary`) is what the tick's fence discharges.
+
 Tenants are `0 .. N-1`; the kernel is tenant `N`, owning the table, the frames
 (at `FR + 4u`, above the table), `CUR` and the snapshot areas.
 
@@ -360,5 +364,91 @@ theorem kernel_obs (N FR P : Nat) (own : Nat → Nat) (hL : Layout N FR own) (u 
     {L : List (Nat × Cost Res)} (h : Run N FR own u t st L) :
     L.map Prod.snd = (purge u t).map (fun p => kcost p.2 (decide (own (opAddr p.2) = u))) := by
   rw [run_obs N FR P own hL u h ⟨st.mem, fun _ _ => false⟩ hU hI (fun _ _ => rfl), obsK_snd]
+
+
+/-! ## Kernel events: scheduler tick, allocation, freeze -/
+
+theorem switch_mem (a b S k : Nat) (hk : k ≤ S) (x : MSt) (m : Nat) :
+    (srun (Trap.switch a b S k) x).mem m = if a ≤ m ∧ m < a + k then x.regs (m - a) else x.mem m := by
+  simp only [Trap.switch, srun]
+  rw [(Trap.restore_spec b S _ k hk).2]
+  exact (Trap.save_spec a S x k hk).2 m
+
+/-- Scheduler tick: advance `CUR` round-robin (`Kernel.yield`), then switch
+context from frame `a` to frame `b` through the TLB fence (`Trap.switch`). -/
+def tick (a b k : Nat) : Stmt := .seq (gen yield) (Trap.switch a b SCR k)
+
+theorem tick_straight (a b k : Nat) : Straight (tick a b k) = true := by
+  show (Straight (gen yield) && Straight (Trap.switch a b SCR k)) = true
+  rw [Trap.switch_straight]; rfl
+
+theorem tick_cost (a b k : Nat) : scost (tick a b k) = mk 6 2 1 0 0 + mk (4 * k + 1) k k 0 1 := by
+  show scost (gen yield) + scost (Trap.switch a b SCR k) = _
+  rw [Trap.switch_cost, show scost (gen yield) = mk 6 2 1 0 0 from yield_cost]
+
+/-- **The tick is a kernel event**, with exact ISA cost, and it advances `CUR`
+along the ring (`Kernel.yield_ring` gives fairness). -/
+theorem tick_kev (N : Nat) (own : Nat → Nat) (a b k : Nat) (hk : k ≤ SCR) (hcur : own CUR = N)
+    (ha : ∀ j, j < k → own (a + j) = N) (hab : rec N ≤ a) (st : MSt) :
+    Steps (compile (tick a b k)) 0 st (compile (tick a b k)).length (srun (tick a b k) st)
+        (mk 6 2 1 0 0 + mk (4 * k + 1) k k 0 1) ∧
+      KOnly N own st (srun (tick a b k) st) ∧
+      (srun (tick a b k) st).mem CUR = st.mem (st.mem CUR + 3) := by
+  obtain ⟨y1, -, y3, -⟩ := yield_spec st
+  have hm : ∀ m, m < a → m ≠ CUR → (srun (tick a b k) st).mem m = st.mem m := by
+    intro m hm hc
+    show (srun (Trap.switch a b SCR k) (srun (gen yield) st)).mem m = _
+    rw [switch_mem a b SCR k hk, if_neg (by omega), y3 m hc]
+  have hown : ∀ m, own m ≠ N → (srun (tick a b k) st).mem m = st.mem m := by
+    intro m hm'
+    show (srun (Trap.switch a b SCR k) (srun (gen yield) st)).mem m = _
+    rw [switch_mem a b SCR k hk, if_neg, y3 m (fun e => hm' (e ▸ hcur))]
+    intro h; apply hm'; have := ha (m - a) (by omega); rwa [show a + (m - a) = m by omega] at this
+  refine ⟨tick_cost a b k ▸ compile_run (straight_eval _ (tick_straight a b k) st), ⟨hown, ?_⟩, ?_⟩
+  · intro i hi
+    simp only [rec, TT] at hab
+    exact ⟨hm _ (by simp only [rec, TT]; omega) (by simp only [rec, TT, CUR]; omega),
+      hm _ (by simp only [rec, TT]; omega) (by simp only [rec, TT, CUR]; omega)⟩
+  · show (srun (Trap.switch a b SCR k) (srun (gen yield) st)).mem CUR = _
+    rw [switch_mem a b SCR k hk, if_neg (by simp only [rec, TT, CUR] at hab ⊢; omega), y1]
+
+/-- **Allocation is a kernel event**: `tAlloc` for tenant `i` bumps its
+kernel-owned heap pointer `rec i + 2` only, at exact cost `mk 6 1 1 0 0`. -/
+theorem alloc_kev (N : Nat) (own : Nat → Nat) (n i : Nat) (hhp : own (rec i + 2) = N)
+    (st : MSt) (hr : st.regs 0 = rec i) :
+    Steps (compile (gen (tAlloc n))) 0 st (compile (gen (tAlloc n))).length
+        (srun (gen (tAlloc n)) st) (mk 6 1 1 0 0) ∧
+      KOnly N own st (srun (gen (tAlloc n)) st) ∧
+      (srun (gen (tAlloc n)) st).regs 18 = st.mem (rec i + 2) := by
+  obtain ⟨h18, -, hm, hs⟩ := tAlloc_spec n st
+  rw [hr] at h18 hm
+  refine ⟨hs, ⟨fun a ha => hm a (fun e => ha (e ▸ hhp)), fun j _ => ⟨hm _ ?_, hm _ ?_⟩⟩, h18⟩ <;>
+    simp only [rec, TT] <;> omega
+
+/-- **Freeze is a kernel event**: snapshotting `[b, b+n)` into a kernel-owned
+area `[s, s+n)` above the table writes only that area, at exact cost
+`bulkCost n` on the ISA. -/
+theorem freeze_kev (N : Nat) (own : Nat → Nat) (st : MSt) (s b n : Nat) (h0 : st.regs 0 = s)
+    (h1 : st.regs 1 = b) (h2 : st.regs 2 = n) (hd : KSnapshot.Disj b s n)
+    (hs : ∀ j, s ≤ j → j < s + n → own j = N) (hsN : rec N ≤ s) :
+    ∃ st', Steps (compile (gen KSnapshot.freeze)) 0 st (compile (gen KSnapshot.freeze)).length st'
+        (Examples.bulkCost n) ∧ KOnly N own st st' ∧ ∀ k, k < n → st'.mem (s + k) = st.mem (b + k) := by
+  obtain ⟨st', he, hc, ho⟩ := KSnapshot.freeze_spec st s b n h0 h1 h2 hd
+  refine ⟨st', sys_correct _ he, ⟨fun a ha => ho a (fun h => ha (hs a h.1 h.2)),
+    fun i hi => ⟨ho _ ?_, ho _ ?_⟩⟩, hc⟩ <;> simp only [rec, TT] at hsN ⊢ <;> omega
+
+
+abbrev rec_2 : Nat := rec 2
+
+/-! ## The hypotheses are satisfiable: a two-tenant instance -/
+
+/-- Tenant 0 owns `[100, 200)`, tenant 1 owns `[200, 300)`, the kernel the rest. -/
+def own2 (a : Nat) : Nat := if 100 ≤ a ∧ a < 200 then 0 else if 200 ≤ a ∧ a < 300 then 1 else 2
+
+example : Layout 2 rec_2 own2 := by
+  refine ⟨Nat.le_refl _, fun i hi => ?_⟩
+  rcases (show i = 0 ∨ i = 1 by omega) with rfl | rfl <;>
+    refine ⟨by decide, by decide, fun j hj => ?_⟩ <;>
+    rcases (show j = 0 ∨ j = 1 ∨ j = 2 by omega) with rfl | rfl | rfl <;> decide
 
 end FormLang.Sys.KCapstone
