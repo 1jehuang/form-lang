@@ -239,4 +239,126 @@ theorem kcall_step (N FR P : Nat) (own : Nat → Nat) (hL : Layout N FR own) (u 
     show st1.mem _ = _
     rw [hs1m, if_pos (by omega)]; congr 1; omega
 
+
+/-! ## Whole-kernel runs on the ISA image -/
+
+/-- A kernel event touches only kernel memory and keeps every tenant's bounds. -/
+def KOnly (N : Nat) (own : Nat → Nat) (st st' : MSt) : Prop :=
+  (∀ a, own a ≠ N → st'.mem a = st.mem a) ∧
+    ∀ i, i < N → st'.mem (rec i) = st.mem (rec i) ∧ st'.mem (rec i + 1) = st.mem (rec i + 1)
+
+/-- A run of the compiled kernel on a trace of syscalls `(tenant, op)`, with
+arbitrary kernel events (any compiled code satisfying `KOnly`) interleaved
+anywhere. `L` collects tenant `u`'s observations: the result register and the
+exact ISA cost of each of its own syscalls. -/
+inductive Run (N FR : Nat) (own : Nat → Nat) (u : Nat) :
+    List (Nat × Op) → MSt → List (Nat × Cost Res) → Prop where
+  | nil (st : MSt) : Run N FR own u [] st []
+  | sys {v : Nat} {o : Op} {t : List (Nat × Op)} {st st' : MSt} {c : Cost Res}
+      {L : List (Nat × Cost Res)} :
+      Steps (compile (kcall FR v)) 0 (arm o st) (compile (kcall FR v)).length st' c →
+      Run N FR own u t st' L →
+      Run N FR own u ((v, o) :: t) st ((if v = u then [(st'.regs RES, c)] else []) ++ L)
+  | kev {t : List (Nat × Op)} {st st' : MSt} {L : List (Nat × Cost Res)} (code : Stmt)
+      {c : Cost Res} :
+      Steps (compile code) 0 st (compile code).length st' c → KOnly N own st st' →
+      Run N FR own u t st' L → Run N FR own u t st L
+
+/-- The spec-level observation: results from `Tenancy.Spec.step`, exact costs `kcost`. -/
+def obsK (own : Nat → Nat) (P u : Nat) : List (Nat × Op) → S Nat → List (Nat × Cost Res)
+  | [], _ => []
+  | (v, o) :: t, s =>
+    (if v = u then [((step own P true v o s).2.1, kcost o (decide (own (opAddr o) = v)))] else []) ++
+      obsK own P u t (step own P true v o s).1
+
+def Users (N : Nat) (t : List (Nat × Op)) : Prop := ∀ p, p ∈ t → p.1 < N
+
+/-- Every kernel run computes exactly the spec observations. -/
+theorem run_obs (N FR P : Nat) (own : Nat → Nat) (hL : Layout N FR own) (u : Nat)
+    {t : List (Nat × Op)} {st : MSt} {L : List (Nat × Cost Res)} (hr : Run N FR own u t st L) :
+    ∀ s, Users N t → Inv N own st → Rel N own s st → L = obsK own P u t s := by
+  induction hr with
+  | nil => intro _ _ _ _; rfl
+  | @sys v o t st st' c L hs _ ih =>
+    intro s hU hI hR
+    have hv : v < N := hU (v, o) (List.mem_cons_self ..)
+    obtain ⟨st'', he, hR', hres, hI', -⟩ := kcall_step N FR P own hL v hv o s (arm o st) hI hR
+      (by simp [arm, upd]) (by simp [arm, upd]) (by simp [arm, upd])
+    obtain ⟨e1, e2⟩ := Steps.det (fetch_end _) hs (compile_run he)
+    subst e1; subst e2
+    simp only [obsK]; rw [hres]
+    congr 1
+    exact ih _ (fun p hp => hU p (List.mem_cons_of_mem _ hp)) hI' hR'
+  | kev _ _ hk _ ih =>
+    intro s hU hI hR
+    obtain ⟨hk1, hk2⟩ := hk
+    refine ih s hU (fun i hi a => ?_) (fun a ha => by rw [hk1 a ha, hR a ha])
+    rw [(hk2 i hi).1, (hk2 i hi).2]; exact hI i hi a
+
+/-- **Totality.** The kernel runs every trace of user syscalls. -/
+theorem kernel_total (N FR P : Nat) (own : Nat → Nat) (hL : Layout N FR own) (u : Nat) :
+    ∀ (t : List (Nat × Op)) (st : MSt) (s : S Nat), Users N t → Inv N own st → Rel N own s st →
+      ∃ L, Run N FR own u t st L
+  | [], st, _, _, _, _ => ⟨[], .nil st⟩
+  | (v, o) :: t, st, s, hU, hI, hR => by
+    obtain ⟨st', he, hR', -, hI', -⟩ := kcall_step N FR P own hL v (hU _ (List.mem_cons_self ..))
+      o s (arm o st) hI hR (by simp [arm, upd]) (by simp [arm, upd]) (by simp [arm, upd])
+    obtain ⟨L, hL'⟩ := kernel_total N FR P own hL u t st' _
+      (fun p hp => hU p (List.mem_cons_of_mem _ hp)) hI' hR'
+    exact ⟨_, .sys (compile_run he) hL'⟩
+
+theorem obsK_fst (own : Nat → Nat) (P u : Nat) : ∀ t s,
+    (obsK own P u t s).map Prod.fst = (obs own P true u t s).map Prod.fst
+  | [], _ => rfl
+  | (v, o) :: t, s => by
+    simp only [obsK, obs, List.map_append, obsK_fst own P u t]
+    split <;> rfl
+
+theorem obsK_snd (own : Nat → Nat) (P u : Nat) : ∀ t s,
+    (obsK own P u t s).map Prod.snd =
+      (purge u t).map (fun p => kcost p.2 (decide (own (opAddr p.2) = u)))
+  | [], _ => rfl
+  | (v, o) :: t, s => by
+    simp only [obsK, purge, List.filter_cons, List.map_append, obsK_snd own P u t]
+    by_cases h : v = u
+    · subst h; simp [purge]
+    · simp [h, purge]
+
+theorem purge_purge (u : Nat) (t : List (Nat × Op)) : purge u (purge u t) = purge u t := by
+  simp [purge, List.filter_filter]
+
+theorem list_eq_of_maps {L L' : List (Nat × Cost Res)} (h1 : L.map Prod.fst = L'.map Prod.fst)
+    (h2 : L.map Prod.snd = L'.map Prod.snd) : L = L' := by
+  rw [← List.zip_unzip L, ← List.zip_unzip L', List.unzip_fst, List.unzip_snd, List.unzip_fst,
+    List.unzip_snd, h1, h2]
+
+/-- **Spec-level NI with exact cost**, from `Tenancy.Spec.fence_ni`. -/
+theorem obsK_ni (own : Nat → Nat) (P u : Nat) (t : List (Nat × Op)) (s : S Nat) :
+    obsK own P u t s = obsK own P u (purge u t) s :=
+  list_eq_of_maps (by rw [obsK_fst, obsK_fst, fence_ni own P u t s])
+    (by rw [obsK_snd, obsK_snd, purge_purge])
+
+/-- **Kernel noninterference with exact cost, on the ISA image.** Run the
+compiled kernel on any trace of syscalls by tenants `< N`, with any kernel
+events interleaved; tenant `u` observes (results, exact costs) `L`. Run it on
+`u`'s syscalls alone, with or without kernel events, observing `L'`. Then
+`L = L'`: neither other tenants nor the kernel's own activity can influence
+anything `u` sees, including timing. -/
+theorem kernel_ni (N FR P : Nat) (own : Nat → Nat) (hL : Layout N FR own) (u : Nat)
+    (t : List (Nat × Op)) (st : MSt) (hU : Users N t) (hI : Inv N own st)
+    {L L' : List (Nat × Cost Res)}
+    (h : Run N FR own u t st L) (h' : Run N FR own u (purge u t) st L') : L = L' := by
+  let s0 : S Nat := ⟨st.mem, fun _ _ => false⟩
+  have hR : Rel N own s0 st := fun _ _ => rfl
+  rw [run_obs N FR P own hL u h s0 hU hI hR,
+    run_obs N FR P own hL u h' s0 (fun p hp => hU p (List.mem_filter.1 hp).1) hI hR]
+  exact obsK_ni own P u t s0
+
+/-- And what `u` observes is exactly its spec results with exact syscall costs. -/
+theorem kernel_obs (N FR P : Nat) (own : Nat → Nat) (hL : Layout N FR own) (u : Nat)
+    (t : List (Nat × Op)) (st : MSt) (hU : Users N t) (hI : Inv N own st)
+    {L : List (Nat × Cost Res)} (h : Run N FR own u t st L) :
+    L.map Prod.snd = (purge u t).map (fun p => kcost p.2 (decide (own (opAddr p.2) = u))) := by
+  rw [run_obs N FR P own hL u h ⟨st.mem, fun _ _ => false⟩ hU hI (fun _ _ => rfl), obsK_snd]
+
 end FormLang.Sys.KCapstone
