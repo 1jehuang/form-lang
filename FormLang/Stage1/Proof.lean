@@ -205,4 +205,25 @@ theorem asm_case {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} {a : Nat
         (hR 10 (by decide) (by decide) (by decide) (by decide) (by decide)) h9 hat hm, hv,
       by simpa using he⟩
 
+theorem push_facts (k ra rb : Nat) (st : MSt) (h5a : ra ≠ 5) (h6a : ra ≠ 6) (h8a : ra ≠ 8)
+    (h5b : rb ≠ 5) (h6b : rb ≠ 6) (h8b : rb ≠ 8) :
+    (lrun (push k ra rb) st).regs 8 = st.regs 8 + 3 ∧
+    At (lrun (push k ra rb) st).mem (st.regs 8) [k, st.regs ra, st.regs rb] ∧
+    (∀ x, x < st.regs 8 ∨ st.regs 8 + 3 ≤ x → (lrun (push k ra rb) st).mem x = st.mem x) ∧
+    (∀ r, r ≠ 5 → r ≠ 6 → r ≠ 8 → (lrun (push k ra rb) st).regs r = st.regs r) := by
+  lsimp
+  simp only [h5a, h6a, h8a, h5b, h6b, h8b,
+    ↓reduceIte]
+  refine ⟨trivial, ?_, fun x hx => by ifs, fun r h5 h6 h8 => by simp [h5, h6, h8]⟩
+  simp only [At_cons, At_nil, and_true, upd_apply]; ifs; simp
+
+theorem good_push' {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} (it : Item)
+    (k ra rb : Nat) (hg : Good c W done st) (h5a : ra ≠ 5) (h6a : ra ≠ 6) (h8a : ra ≠ 8)
+    (h5b : rb ≠ 5) (h6b : rb ≠ 6) (h8b : rb ≠ 8) (henc : it.enc = [k, st.regs ra, st.regs rb]) :
+    Good c (it :: W) done (lrun (push k ra rb) st) ∧
+    ∀ r, r ≠ 5 → r ≠ 6 → r ≠ 8 → (lrun (push k ra rb) st).regs r = st.regs r := by
+  obtain ⟨p8, pat, pm, pr⟩ := push_facts k ra rb st h5a h6a h8a h5b h6b h8b
+  exact ⟨good_push it hg p8 (pr 10 (by decide) (by decide) (by decide))
+    (pr 9 (by decide) (by decide) (by decide)) (henc ▸ pat) pm, pr⟩
+
 end FormLang.SelfHost.Stage1
