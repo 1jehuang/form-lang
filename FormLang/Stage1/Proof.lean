@@ -283,4 +283,78 @@ theorem seq_case {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} {a : Nat
     · exact hv _ _ hmem
   · simpa [compile, assemble_append', List.append_assoc, Item.out] using he
 
+@[simp] theorem encode_bz' (r n : Nat) : encode (.bz r ((n : Int) + 2)) = [6, r, 0, n + 2] := by
+  simp only [encode, encInt]; rw [if_pos (by omega)]; simp; omega
+@[simp] theorem encode_jmp_pos (n : Nat) : encode (.jmp ((n : Int) + 1)) = [7, 0, n + 1, 0] := by
+  simp only [encode, encInt]; rw [if_pos (by omega)]; simp
+@[simp] theorem encode_jmp_neg (n : Nat) : encode (.jmp (-((n : Int) + 1))) = [7, 1, n + 1, 0] := by
+  simp only [encode, encInt]; rw [if_neg (by omega)]; simp
+
+theorem ifz_case {c : Ctx} {W : List Item} {done : List Nat} {st : MSt} {a r : Nat} {s t : Stmt}
+    (hg : Good c W done st) (hv : Valid c W)
+    (hva : At c.M a (ser (.ifz r s t)) ∧ c.Bb ≤ a ∧ a + (ser (.ifz r s t)).length ≤ c.SB)
+    (he : done ++ assemble (compile (.ifz r s t)) ++ outW W = c.tot) (h11 : st.regs 11 = a) :
+    Runs cIfz st (Post c (sz (.ifz r s t) + wtW W)) := by
+  have hin := good_read hg hva
+  obtain ⟨hM, hb1, hb2⟩ := hva
+  simp only [ser, At_cons, At_append, List.length_cons, List.length_append] at hin hM hb2
+  obtain ⟨⟨-, hr, hs⟩, ht⟩ := hin
+  obtain ⟨g10, g8, gs, gM, g9, go, gt, gB, gd⟩ := hg
+  have hl := tot_len he
+  simp only [compile, assemble_append', List.length_append, assemble_length, List.length_cons,
+    List.length_nil] at hl
+  apply Runs.seq; apply Runs.lf rfl
+  apply Runs.seq; apply scan_spec s
+  · lsimp; rw [h11]; exact hs
+  intro st1 h1 h2 hm1 hR1
+  apply Runs.seq; apply Runs.lf rfl
+  apply Runs.seq; apply scan_spec t
+  · lsimp; rw [h1]; lsimp; rw [hm1, h11]; exact At_eq ht (by omega)
+  intro st2 h1' h2' hm2 hR2
+  simp only [lrun, execB, li, addI, ldI, upd_apply, Nat.reduceEqDiff, ↓reduceIte] at h1 hm1 hR1 h1' hm2 hR2
+  iterate 8 (apply Runs.seq; apply Runs.lf rfl)
+  have e9 := hR2 9 (by decide); have e8 := hR2 8 (by decide); have e10 := hR2 10 (by decide)
+  have f9 := hR1 9 (by decide); have f8 := hR1 8 (by decide); have f10 := hR1 10 (by decide)
+  have e13 := hR2 13 (by decide); have f13 := hR1 13 (by decide)
+  have e14 := hR2 14 (by decide); have f14 := hR1 14 (by decide)
+  have e15 := hR2 15 (by decide); have e16 := hR2 16 (by decide)
+  simp only [Nat.reduceEqDiff, ↓reduceIte, h11] at e9 e8 e10 f9 f8 f10 e13 f13 e14 f14 e15 e16
+  have g2 : Good c W done st2 :=
+    ⟨by omega, by omega, hm2 ▸ hm1 ▸ gs, hm2 ▸ hm1 ▸ gM, by omega, hm2 ▸ hm1 ▸ go, gt, gB, gd⟩
+  have hrv : st.mem (a + 1) = r := hr
+  refine push_k (.comp (a + 2) s) (good_out (xs := encode (.bz r ((compile t).length + 2))) g2
+    ?_ ?_ ?_ ?_ ?_ ?_) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    ?_ fun st3 g3 r3 => ?_
+  all_goals try simp only [encode_bz', List.length_cons, List.length_nil]
+  rotate_right
+  · iterate 3 (apply Runs.seq; apply Runs.lf rfl)
+    have r15 := r3 15 (by decide) (by decide) (by decide)
+    have r16 := r3 16 (by decide) (by decide) (by decide)
+    simp only [lrun, execB, li, addI, subI, ldI, stI, emitW, push, upd_apply, Nat.reduceEqDiff,
+      ↓reduceIte] at r15 r16
+    refine push_k (.jmp 0 ((compile s).length + 1))
+      (good_same g3 (by lsimp) (by lsimp) (by lsimp) (by lsimp)) (by decide) (by decide)
+      (by decide) (by decide) (by decide) (by decide) (by lsimp; simp [Item.enc, r15, e15, h2])
+      fun st4 g4 r4 => ?_
+    refine push_last (.comp (a + ((ser s).length + 1 + 1)) t) g4 (by decide) (by decide)
+      (by decide) (by decide) (by decide) (by decide) ?_ fun st5 g5 _ => ?_
+    · rw [r4 16 (by decide) (by decide) (by decide)]; lsimp
+      simp only [Item.enc, r16, e16, h1, h11]; simp only [List.cons.injEq, and_true, true_and, and_self]; omega
+    refine ⟨_, _, ?_, g5, ?_, ?_⟩
+    · simp [Item.wt, sz]; omega
+    · intro a' s' hmem
+      simp only [List.mem_cons, Item.comp.injEq, reduceCtorEq, false_or] at hmem
+      rcases hmem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | hmem
+      · exact ⟨hM.2, by omega, by omega⟩
+      · exact ⟨hM.1.2.2, by omega, by omega⟩
+      · exact hv _ _ hmem
+    · simpa [compile, List.append_assoc, Item.out, assemble] using he
+  all_goals first
+    | omega
+    | (lsimp; done)
+    | (lsimp; omega)
+    | (intro x hx; lsimp; ifs)
+    | (simp only [At_cons, At_nil, and_true]; lsimp; ifs; simp [e13, f13, hrv, h2', g9, g2.2.2.2.2.1])
+    | (lsimp; simp [Item.enc, e14, f14])
+
 end FormLang.SelfHost.Stage1
