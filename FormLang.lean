@@ -81,4 +81,5 @@ import FormLang.Sys.Opt
 import FormLang.Sys.Alloc
 import FormLang.Sys.Mmio
 import FormLang.Sys.Lower
+import FormLang.Sys.Sep
 import FormLang.SelfHost
