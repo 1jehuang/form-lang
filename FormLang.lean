@@ -82,6 +82,8 @@ import FormLang.Sys.Alloc
 import FormLang.Sys.Mmio
 import FormLang.Sys.Lower
 import FormLang.Sys.Call
+import FormLang.Sys.Kernel
+import FormLang.Sys.KSnapshot
 import FormLang.Sys.Tlb
 import FormLang.Sys.Bound
 import FormLang.Sys.Trap
