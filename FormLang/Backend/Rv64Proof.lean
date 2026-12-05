@@ -371,4 +371,78 @@ theorem sim_basic {gp N : Nat} {b : Basic} {L : List RInstr} {s : MSt} {t : RSt}
     simp [lowerB, pure, Except.pure] at hL; subst hL
     exact ⟨by simpa [execL, exec1, execB] using hR, by simp [isSeq]⟩
 
+/-! ## Code layout -/
+
+theorem tgt_ok {C : List Instr} {pc : Nat} {d o : Int} (h : tgt C pc d = .ok o) :
+    0 ≤ (pc : Int) + d ∧ (pc : Int) + d ≤ C.length ∧
+      o = (start C ((pc : Int) + d).toNat : Int) - start C pc := by
+  unfold tgt at h; dsimp only at h; split at h
+  · cases h
+  · rename_i hc; simp at h; refine ⟨by omega, by omega, h.symm⟩
+
+theorem lowerI_bz {C : List Instr} {pc r : Nat} {d : Int} {b : List RInstr}
+    (h : lowerI C pc (.bz r d) = .ok b) :
+    r ≤ 26 ∧ ∃ o, tgt C pc d = .ok o ∧ b = [.beq (5 + r) 0 o] := by
+  unfold lowerI at h
+  cases ht : tgt C pc d with
+  | error e => simp [ht, bind, Except.bind] at h
+  | ok o =>
+    by_cases hf : fits (4 * o) 13 <;> by_cases hr : r ≤ 26 <;>
+      simp_all [bind, Except.bind, reg, throw, throwThe, MonadExceptOf.throw, Functor.map,
+        Except.map, pure, Except.pure] <;> omega
+
+theorem lowerI_jmp {C : List Instr} {pc : Nat} {d : Int} {b : List RInstr}
+    (h : lowerI C pc (.jmp d) = .ok b) : ∃ o, tgt C pc d = .ok o ∧ b = [.j o] := by
+  unfold lowerI at h
+  cases ht : tgt C pc d with
+  | error e => simp [ht, bind, Except.bind] at h
+  | ok o =>
+    by_cases hf : fits (4 * o) 21 <;>
+      simp_all [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
+
+theorem lowerI_len {C : List Instr} {pc : Nat} {i : Instr} {b : List RInstr}
+    (h : lowerI C pc i = .ok b) : b.length = rvLen i := by
+  cases i with
+  | basic bb => simp only [lowerI] at h; simp [rvLen, h]
+  | bz r d => obtain ⟨_, o, _, rfl⟩ := lowerI_bz h; rfl
+  | jmp d => obtain ⟨o, _, rfl⟩ := lowerI_jmp h; rfl
+
+theorem lowerFrom_layout (C : List Instr) : ∀ (L : List Instr) (k : Nat) (P : List RInstr),
+    lowerFrom C k L = .ok P →
+    (∀ j (hj : j < L.length), ∃ b pre post, lowerI C (k + j) L[j] = .ok b ∧
+      P = pre ++ b ++ post ∧ pre.length = ((L.take j).map rvLen).sum) ∧
+    (∃ pre, P = pre ++ [.ecall] ∧ pre.length = (L.map rvLen).sum)
+  | [], k, P, h => by
+    simp [lowerFrom] at h; subst h
+    exact ⟨fun j hj => by simp at hj, [], by simp, by simp⟩
+  | i :: L, k, P, h => by
+    simp only [lowerFrom, bind, Except.bind] at h
+    split at h; · cases h
+    rename_i b0 hb0
+    split at h; · cases h
+    rename_i R hR
+    simp [pure, Except.pure] at h; subst h
+    have hl := lowerI_len hb0
+    obtain ⟨ih1, ih2⟩ := lowerFrom_layout C L (k + 1) R hR
+    refine ⟨?_, ?_⟩
+    · intro j hj
+      cases j with
+      | zero => exact ⟨b0, [], R, by simpa using hb0, by simp, by simp⟩
+      | succ j =>
+        obtain ⟨b, pre, post, h1, h2, h3⟩ := ih1 j (by simp at hj; omega)
+        refine ⟨b, b0 ++ pre, post, ?_, by simp [h2], ?_⟩
+        · simpa [Nat.add_assoc, Nat.add_comm 1 j] using h1
+        · simp [h3, hl]
+    · obtain ⟨pre, h1, h2⟩ := ih2
+      exact ⟨b0 ++ pre, by simp [h1], by simp [h2, hl]⟩
+
+theorem start_succ (C : List Instr) {k : Nat} (hk : k < C.length) :
+    start C (k + 1) = start C k + rvLen C[k] := by
+  unfold start; rw [List.take_add_one, List.getElem?_eq_getElem hk]
+  simp only [Option.toList, List.map_append, List.sum_append, List.map_cons, List.map_nil,
+    List.sum_cons, List.sum_nil, Nat.add_zero]
+
+theorem start_len (C : List Instr) : start C C.length = (C.map rvLen).sum := by
+  unfold start; rw [List.take_of_length_le (Nat.le_refl _)]
+
 end FormLang.Backend.Rv64
