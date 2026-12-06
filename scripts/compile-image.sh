@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lean-free build: text -> front -> stage1 (seed ELF on QEMU RV64) -> Isa image.
-#   scripts/build.sh SRC.txt OUT.bin [SEED.elf]
+#   scripts/compile-image.sh SRC.txt OUT.bin [SEED.elf]
 # OUT.bin is `assemble (compile s)` as 8-byte little-endian words.
 set -euo pipefail
 src=$1 out=$2 seed=${3:-$(dirname "$0")/../bootstrap/seed.elf}

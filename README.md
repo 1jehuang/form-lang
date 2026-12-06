@@ -2,6 +2,8 @@
 
 Lean 4 formal core of the proof language described at https://jcode.sh/proof-language.
 
+Release builds now require a whole-artifact runtime certificate under a registered task/target/workload policy; see `docs/RUNTIME-RELEASE.md`. The bootstrap compiler still emits development images without claiming runtime optimality.
+
 Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 
 | File | Result |
@@ -98,12 +100,12 @@ Build: `lake build`. Audit: `lake env lean Audit.lean`.
 Lean checks proofs; it is not needed to compile form-lang programs.
 
 ```
-scripts/build.sh prog.txt prog.bin   # text -> front -> stage1 on QEMU RV64 -> Isa image
+scripts/compile-image.sh prog.txt prog.bin   # text -> front -> stage1 on QEMU RV64 -> Isa image
 scripts/bootstrap.sh                 # stage-2 fixed point check
 ```
 
 * `bootstrap/seed.elf` is `front ⨾ stage1` (`Stage2.pipeline`), compiled once by
-  stage 0 and lowered to RV64. `build.sh` loads the program text (one char per
+  stage 0 and lowered to RV64. `compile-image.sh` loads the program text (one char per
   word) at `Front.TXT`, boots the seed in `qemu-system-riscv64 virt -m 256M`, and
   dumps the image from `OUT` (length recorded at `OUT-1`). Only QEMU, bash and
   python3 are used.

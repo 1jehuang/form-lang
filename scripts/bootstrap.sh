@@ -10,7 +10,7 @@ lake build bootstrap >/dev/null 2>&1
 lake exe bootstrap "$O"                     # exec interpreter fixpoint check
 cmp bootstrap/seed.elf "$O/seed.elf" && cmp bootstrap/stage1.txt "$O/stage1.txt" \
   || { echo "committed bootstrap/ is stale: cp $O/{seed.elf,stage1.txt} bootstrap/"; exit 1; }
-scripts/build.sh bootstrap/stage1.txt "$O/stage2.bin"
+scripts/compile-image.sh bootstrap/stage1.txt "$O/stage2.bin"
 if cmp "$O/stage2.bin" "$O/expected.bin"; then
   echo "bootstrap: stage1(stage1.txt) on RV64 == assemble(compile stage1), byte-identical ($(stat -c%s "$O/expected.bin") bytes)"
 else echo "bootstrap: MISMATCH"; exit 1; fi

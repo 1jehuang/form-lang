@@ -493,3 +493,6 @@ open FormLang
 #print axioms FormLang.X86.StlbLink.hobsFl_ni
 #print axioms FormLang.X86.StlbLink.x86fl_ni
 #print axioms FormLang.X86.XFlush.xflush_leaks
+#print axioms FormLang.Runtime.Certificate.ofBounds
+#print axioms FormLang.Runtime.Certificate.transfer
+#print axioms FormLang.Runtime.rejectsSlower
