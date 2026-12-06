@@ -33,3 +33,5 @@ Next experiment: randomized, separate sessions and output locations; repeat acro
 `SimdPairSum.lean` proves both consume exactly `n` words under the same full-grade cursor-and-sum contract. In the input-load trace model, the scalar uses `n` load instructions and the pair loop uses `n/2 + n%2`, minimal among traces covering the slice with at most two words per load. At 512 words that is **512 vs 256 input loads**, not total instructions or cycles. `X86PairSum.lean` pins the full linked symbol to a reviewed whole-routine interpretation, not a proof from a general x86 ISA semantics; wider-vector competitors are outside the load lower bound.
 
 Observed on a Core Ultra X9 388H (Linux CPU 0, 512 hot words, 12 rotating-order rounds × 8192 calls): median ns/call **scalar 482.20, SSE2 263.22, optimized Rust 123.09**. SIMD was about 1.83× faster than our scalar code; Rust was faster than both. Timing varies with clock and system load. No new axioms or production instructions were introduced.
+
+For the subsequent FormLang-generated AVX2 implementation, same-ISA Rust controls, and raw timing results, see `race/README.md`.
