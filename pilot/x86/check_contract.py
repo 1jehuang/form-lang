@@ -13,6 +13,7 @@ from check_bytes import ROOT, extract
 # extra proof connecting its operational interpretation to the emitted bytes.
 TARGETS = {
     'form_strict_sum': ('StrictX86Sum', ['checked', 'checkedOptimal', 'slower_not_optimal']),
+    'form_sum_pair': ('X86PairSum', ['checked', 'linked', 'loads_optimal']),
     'form_copy': ('X86CopyFn', ['checked', 'linked']),
     'form_sum': ('X86SliceSumFn', ['strict', 'optimal']),
 }

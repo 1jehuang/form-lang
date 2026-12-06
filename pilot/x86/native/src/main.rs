@@ -47,6 +47,7 @@ fn check_copy() {
 }
 extern "C" {
     fn form_sum(a: *const u64, n: usize) -> u64;
+    fn form_sum_pair(a: *const u64, n: usize) -> u64;
     fn form_find(a: *const u8, n: usize, needle: u8) -> usize;
 }
 #[inline(never)]
@@ -71,11 +72,21 @@ fn check_reads() {
         *x = next(&mut seed);
     }
     a[..2].copy_from_slice(&[u64::MAX, 1]);
-    for n in 0..=a.len() {
-        let expected = a[..n].iter().map(|&v| v as u128).sum::<u128>() as u64;
-        unsafe {
-            assert_eq!(form_sum(a.as_ptr(), n), expected);
-            assert_eq!(rust_sum(a.as_ptr(), n), expected);
+    for offset in 0..2 {
+        let xs = &a[offset..];
+        for n in 0..=xs.len() {
+            let expected = xs[..n].iter().map(|&v| v as u128).sum::<u128>() as u64;
+            for f in [
+                form_sum as unsafe extern "C" fn(*const u64, usize) -> u64,
+                form_sum_pair,
+                rust_sum,
+            ] {
+                assert_eq!(
+                    unsafe { f(xs.as_ptr(), n) },
+                    expected,
+                    "offset={offset} n={n}"
+                );
+            }
         }
     }
     let check = |a: &[u8], v: u8, expected| unsafe {
@@ -103,15 +114,15 @@ fn check_reads() {
 }
 // Alternate first implementation each round. Time the same number of calls and
 // same fixture. Report per-call medians and full observed range, not cycle bounds.
-fn bench(name: &str, mut run: impl FnMut(bool)) {
+fn bench<const K: usize>(name: &str, labels: [&str; K], mut run: impl FnMut(usize)) {
     const N: usize = 8192;
-    let mut times = [Vec::new(), Vec::new()];
+    let mut times = labels.map(|_| Vec::new());
     for round in 0..13 {
-        for j in 0..2 {
-            let k = (round + j) % 2;
+        for j in 0..K {
+            let k = (round + j) % K;
             let start = Instant::now();
             for _ in 0..N {
-                run(k == 1);
+                run(k);
             }
             let t = start.elapsed().as_nanos() as f64 / N as f64;
             if round != 0 {
@@ -120,7 +131,7 @@ fn bench(name: &str, mut run: impl FnMut(bool)) {
         }
     }
     print!("{name}");
-    for (name, mut ts) in ["Rust", "GAS"].into_iter().zip(times) {
+    for (name, mut ts) in labels.into_iter().zip(times) {
         ts.sort_by(f64::total_cmp);
         print!(
             " {name} {:.2} [{:.2},{:.2}]",
@@ -137,11 +148,12 @@ fn main() {
     println!("boundary, canary and seeded comparisons passed");
     let mut seed = 0x2e21;
     let a: [u64; 512] = std::array::from_fn(|_| next(&mut seed));
-    bench("sum/512", |asm| unsafe {
-        black_box((if asm { form_sum } else { rust_sum })(
-            black_box(a.as_ptr()),
-            black_box(a.len()),
-        ));
+    bench("sum/512", ["Rust", "scalar", "SSE2"], |k| unsafe {
+        black_box(([
+            rust_sum as unsafe extern "C" fn(*const u64, usize) -> u64,
+            form_sum,
+            form_sum_pair,
+        ][k])(black_box(a.as_ptr()), black_box(a.len())));
     });
     for (name, i) in [
         ("first", 0),
@@ -153,8 +165,8 @@ fn main() {
         if i < b.len() {
             b[i] = 1;
         }
-        bench(name, |asm| unsafe {
-            black_box((if asm { form_find } else { rust_find })(
+        bench(name, ["Rust", "GAS"], |asm| unsafe {
+            black_box((if asm == 1 { form_find } else { rust_find })(
                 black_box(b.as_ptr()),
                 black_box(b.len()),
                 black_box(1),
@@ -163,8 +175,8 @@ fn main() {
     }
     let src: [u8; FRAME + 1] = std::array::from_fn(|_| next(&mut seed) as u8);
     let mut dst = [0; FRAME + 1];
-    bench("copy/4096", |asm| unsafe {
-        (if asm { form_copy } else { rust_copy })(
+    bench("copy/4096", ["Rust", "GAS"], |asm| unsafe {
+        (if asm == 1 { form_copy } else { rust_copy })(
             black_box(dst.as_mut_ptr()),
             black_box(src.as_ptr()),
         );

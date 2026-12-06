@@ -17,6 +17,7 @@ if python3 ../check_bytes.py "$tmp/mutant" >"$tmp/proof" 2>&1; then echo 'mutant
 grep -F 'Lean rejected' "$tmp/proof" || { cat "$tmp/proof" >&2; exit 1; }
 justrust build --release
 python3 ../check_contract.py target/release/form-x86-native form_sum
+python3 ../check_contract.py target/release/form-x86-native form_sum_pair
 # Copy is a correctness-only control, not a release-grade declaration.
 python3 ../check_bytes.py target/release/form-x86-native
 if python3 ../check_contract.py target/release/form-x86-native form_copy >"$tmp/grade" 2>&1; then
