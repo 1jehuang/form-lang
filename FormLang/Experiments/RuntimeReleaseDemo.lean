@@ -61,4 +61,62 @@ theorem noCommonWinner : ¬ ∃ bs, Certificate policy bs ∧ Certificate altern
       (b.fastest second Copies.viaSecond)
   | viaSecond => exact slowerCannotPass a
 
+/-- Two equally weighted inputs. The long input doubles opcode latencies. -/
+inductive Input where
+  | short
+  | long
+
+def releaseProfile : Profile where
+  Case := Input
+  nonempty := ⟨.short⟩
+  correct := Copies
+  cycles i bs := match i with
+    | .short => policy.cycles bs
+    | .long => 2 * policy.cycles bs
+
+theorem releaseCert : Pointwise releaseProfile first := by
+  intro i
+  constructor
+  · exact Copies.viaFirst
+  · intro other h
+    change Copies other at h
+    cases i <;> cases h <;> decide
+
+/-- Now opcode 2 wins on the short input, but opcode 1 still wins on the long one. -/
+def crossover : Profile where
+  Case := Input
+  nonempty := ⟨.short⟩
+  correct := Copies
+  cycles i bs := match i with
+    | .short => alternate.cycles bs
+    | .long => 2 * policy.cycles bs
+
+/-- Summing both cycle counts ranks artifacts just as their exact mean does. -/
+def total : Policy where
+  correct := Copies
+  cycles bs := crossover.cycles Input.short bs + crossover.cycles Input.long bs
+
+theorem aggregateCert : Certificate total first where
+  correct := Copies.viaFirst
+  fastest := by intro other h; cases h <;> decide
+
+/-- The totals are 8 versus 10, but the short input takes 4 versus 2. -/
+theorem aggregateHidesLoss : total.cycles first < total.cycles second ∧
+    crossover.cycles Input.short second < crossover.cycles Input.short first := by decide
+
+theorem aggregateWinnerCannotPass : ¬ Pointwise crossover first := by
+  intro h
+  exact rejectsSlower (a := first) (p := crossover.atCase Input.short) Copies.viaSecond
+    aggregateHidesLoss.2 (h Input.short)
+
+/-- Neither implementation passes the per-input gate for this profile. -/
+theorem crossoverHasNoWinner : ¬ ∃ bs, Pointwise crossover bs := by
+  rintro ⟨bs, h⟩
+  have ok : Copies bs := (h Input.short).correct
+  cases ok with
+  | viaFirst => exact aggregateWinnerCannotPass h
+  | viaSecond =>
+    exact rejectsSlower (a := second) (p := crossover.atCase Input.long) Copies.viaFirst
+      (by decide) (h Input.long)
+
 end FormLang.Experiments.RuntimeReleaseDemo
