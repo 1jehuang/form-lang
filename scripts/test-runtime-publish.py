@@ -15,13 +15,15 @@ class Publish(unittest.TestCase):
             def run(profile, proof):
                 return subprocess.run([ROOT/'scripts/release-runtime.py', src, dst, '--profile', profile,
                                        '--certificate', DEMO + '.' + proof], capture_output=True, text=True)
-            profile = 'demo-copy/toy-v1/min-cycles'
+            profile = 'demo-copy/toy-v2/every-case'
             src.write_bytes(b'\1\0')
-            passed = run(profile, 'cert')
+            self.assertNotEqual(run(profile, 'cert').returncode, 0)  # old single-case certificate
+            self.assertFalse(dst.exists())
+            passed = run(profile, 'releaseCert')
             self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
             self.assertEqual(dst.read_bytes(), src.read_bytes())
             src.write_bytes(b'\2\0')
-            for key, proof in [(profile, 'cert'), (profile, 'alternateCert'), ('form-isa/kernel/real', 'cert')]:
+            for key, proof in [(profile, 'releaseCert'), (profile, 'alternateCert'), ('form-isa/kernel/real', 'cert')]:
                 self.assertNotEqual(run(key, proof).returncode, 0)
                 self.assertEqual(dst.read_bytes(), b'\1\0')
             for extra in [[], [profile, DEMO+'.cert'], ['form-isa/kernel/real', DEMO+'.cert']]:

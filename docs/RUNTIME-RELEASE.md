@@ -1,11 +1,11 @@
 # What “runtime optimal” means at release
 
-`FormLang.Runtime.Program p` contains exact final bytes and a mandatory `Certificate p bytes`. The fixed policy identifies the task, target, input and initial-state assumptions, and **one** natural-valued timing objective. It is selected by the release authority, not inferred from an implementation's favorite resource. The certificate must establish:
+`FormLang.Runtime.Program p` contains exact final bytes and a mandatory `Pointwise p bytes` proof (`EveryInput p.atCase bytes`). The fixed policy identifies the task, target, input and initial-state assumptions, and a nonempty set of allowed input/initial-state cases with a cycle count per case. It is selected by the release authority, not inferred from an implementation's favorite resource. The certificate must establish:
 
 1. These bytes satisfy `p.correct` (the policy must specify target legality, required behavior and termination).
-2. For **every other byte string** satisfying the same policy, these bytes cost no more under `p.cycles`. The model may not quietly exclude legal competitors such as SIMD if the claim is for the whole target.
+2. For **each** permitted input and initial-state case, and **every other byte string correct for the entire task**, these bytes cost no more under `p.cycles` for that case. A release authority must cover the intended cases, not choose a sample or hide an average in a singleton profile. The model may not quietly exclude legal competitors such as SIMD if the claim is for the whole target.
 
-A program can supply a time lower bound for all competitors and a matching upper bound for itself (`Certificate.ofBounds`). Benchmark results, word counts and a Pareto certificate at a source interface are not this proof. `Certificate.transfer` states additional hypotheses needed to move the result to another model. These hypotheses are not supplied for physical CPUs. `EveryInput` is the stronger per-input claim; it may have no winner. `Coverage` means an actual admitted program exists for **each** promised task. Declaring a type does not prove coverage.
+A program can supply a time lower bound for all competitors and a matching upper bound for itself (`Certificate.ofBounds`). Benchmark results, word counts and a Pareto certificate at a source interface are not this proof. `Certificate.transfer` states additional hypotheses needed to move the result to another model. These hypotheses are not supplied for physical CPUs. `EveryInput` is mandatory at release; it may have no winner even when an aggregate timing objective has one. `Coverage` means an actual admitted program exists for **each** promised task. Declaring a type does not prove coverage.
 
 ## Enforced boundary
 
@@ -19,10 +19,12 @@ Registered profiles are in `config/runtime-policies.json`. The only current entr
 d=$(mktemp -d)
 printf '\001\000' > "$d/candidate"
 scripts/release-runtime.py "$d/candidate" "$d/released" \
-  --profile demo-copy/toy-v1/min-cycles \
-  --certificate FormLang.Experiments.RuntimeReleaseDemo.cert
+  --profile demo-copy/toy-v2/every-case \
+  --certificate FormLang.Experiments.RuntimeReleaseDemo.releaseCert
 python3 scripts/test-runtime-release.py
 python3 scripts/test-runtime-publish.py
 ```
 
 The two correct demo programs have equal lengths, but one takes 2 modeled cycles and the other 4. Changing the bytes or substituting a certificate for the opposite timing profile is rejected. This proves the enforcement mechanism works; it is not evidence for physical CPU timing or an optimizer that finds proofs for arbitrary programs.
+
+The crossover regression proves the distinction: totals of 8 versus 10 favor the first artifact, but it loses 4 versus 2 on the short input. Neither artifact can be released under that profile.
