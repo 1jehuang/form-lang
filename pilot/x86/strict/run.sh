@@ -6,7 +6,12 @@ cd "$(dirname "$0")/../../.."
 strict=pilot/x86/strict
 lake build FormLang.StrictX86Sum
 bytes=$(lake env lean --run pilot/x86/emit_strict_sum.lean)
-python3 - "$strict/src/emitted.inc" "$bytes" <<'PY'
+# Hosted mirroring excludes gitignored files. Keep this generated input visible
+# only for the duration of the build, without replacing a user's existing file.
+inc=$strict/src/emitted.inc
+( set -o noclobber; : > "$inc" ) || exit 1
+trap 'rm -f "$inc"' EXIT
+python3 - "$inc" "$bytes" <<'PY'
 import pathlib, sys
 s = sys.argv[2].split()
 if not s or not all(x.isascii() and x.isdecimal() and 0 <= int(x) < 256 for x in s):
