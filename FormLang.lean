@@ -104,3 +104,4 @@ import FormLang.Front.Machine
 import FormLang.Stage1.Proof
 import FormLang.Stage2.Bootstrap
 import FormLang.Backend.Rv64Proof
+import FormLang.Asm
