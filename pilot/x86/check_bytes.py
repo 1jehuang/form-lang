@@ -19,7 +19,7 @@ def require(ok, why):
         raise ValueError(why)
 
 
-def extract(data, name):
+def extract(data, name, expected_size=8):
     def block(pos, size):
         require(0 <= pos <= len(data) - size, 'extent outside file')
         return data[pos:pos + size]
@@ -55,7 +55,9 @@ def extract(data, name):
                      if pt == 1 and va <= addr and addr+n <= va+filesz]
             require(len(loads) == 1 and loads[0][0] & 1 and loads[0][1] == start,
                     'extent not mapped by matching executable PT_LOAD')
-            require(n == 8, 'expected complete eight-byte symbol extent')
+            require(n > 0, 'empty symbol extent')
+            if expected_size is not None:
+                require(n == expected_size, 'unexpected symbol extent (expected complete eight-byte symbol extent)' if expected_size == 8 else 'unexpected symbol extent')
             found.add((addr, start, n))
     require(len(found) == 1, 'missing or ambiguous function symbol')
     _, start, n = found.pop()

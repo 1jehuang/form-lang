@@ -59,6 +59,14 @@ theorem Budgeted.holds {f : Fn I} {b : I.St → Cost R} (h : Budgeted f b) (s : 
 
 end Fn
 
+/-- A release surface for functions that must attain their lower bound on
+every modeled resource. A plain `Fn` is not implicitly promoted. -/
+structure ZeroGapFn (I : Iface R) extends Fn I where
+  zeroGap : ∀ r, toFn.OptimalOn r
+
+theorem ZeroGapFn.optimal {I : Iface R} (f : ZeroGapFn I) :
+    Optimal I f.spec f.body := f.toFn.optimal_of_all f.zeroGap
+
 /-- A package: a model interface plus a version implementing it on `L`. -/
 structure Pkg (I L : Iface R) where
   impl : Impl I L

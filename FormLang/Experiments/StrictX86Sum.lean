@@ -84,6 +84,17 @@ def checked : ZeroGapFn machine where
   toFn := sumFn
   zeroGap := fun _ _ => rfl
 
+/-- A functionally equivalent MOV + ADD is rejected by the optimality
+requirement, not by the behavior contract. -/
+def slower : Prog machine.Op machine.St := .op ⟨[.movRaxRdi, .addRaxRsi]⟩
+
+theorem slower_correct : Meets machine spec slower := fun _ => rfl
+
+theorem slower_not_optimal : ¬ Optimal machine spec slower := by
+  intro h
+  have impossible := h.2 checked.body checked.spec_ok ⟨0, 0, []⟩ ()
+  exact (by decide : ¬ (2 ≤ 1)) impossible
+
 example : certifiedBytes = [0x48, 0x8d, 0x04, 0x37, 0xc3] := rfl
 example : ¬ Meets machine spec (.op ⟨[]⟩) := by
   intro h

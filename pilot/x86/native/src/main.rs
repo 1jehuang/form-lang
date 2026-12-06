@@ -1,7 +1,8 @@
 use std::{arch::global_asm, hint::black_box, time::Instant};
 
 const FRAME: usize = 4096;
-global_asm!(include_str!("leaf.S"), count = const FRAME + cfg!(feature="frame4097") as usize);
+global_asm!(include_str!("checked.S"), mutant = const cfg!(feature="frame4097") as usize);
+global_asm!(include_str!("leaf.S"));
 extern "C" {
     fn form_copy(dst: *mut u8, src: *const u8);
 }

@@ -12,13 +12,58 @@ namespace FormLang.X86SliceSumFn
    other than the displayed register effects are not exposed. -/
 inductive Kernel where | scalar deriving DecidableEq, Repr
 
+inductive Instr where
+  | xorEaxEax | testRsiRsi | jzRel8 (disp : UInt8) | addRaxAtRdi
+  | advanceRdi8 | decRsi | jnzRel8 (disp : UInt8) | ret
+
+def Instr.encode : Instr → List UInt8
+  | .xorEaxEax => [0x31, 0xc0]
+  | .testRsiRsi => [0x48, 0x85, 0xf6]
+  | .jzRel8 d => [0x74, d]
+  | .addRaxAtRdi => [0x48, 0x03, 0x07]
+  | .advanceRdi8 => [0x48, 0x83, 0xc7, 0x08]
+  | .decRsi => [0x48, 0xff, 0xce]
+  | .jnzRel8 d => [0x75, d]
+  | .ret => [0xc3]
+
+-- This is target assembly, not the `asm!` portable Form ISA notation.
+declare_syntax_cat x86SumOp
+syntax "xor" "eax" "," "eax" : x86SumOp
+syntax "test" "rsi" "," "rsi" : x86SumOp
+syntax "jz8" num : x86SumOp
+syntax "add" "rax" "," "[" "rdi" "]" : x86SumOp
+syntax "add" "rdi" "," num : x86SumOp
+syntax "dec" "rsi" : x86SumOp
+syntax "jnz8" num : x86SumOp
+syntax "ret" : x86SumOp
+syntax "x86SumOp%" x86SumOp : term
+syntax "x86sum!" "{" (x86SumOp ";")* "}" : term
+macro_rules
+  | `(x86SumOp% xor eax, eax) => `(Instr.xorEaxEax)
+  | `(x86SumOp% test rsi, rsi) => `(Instr.testRsiRsi)
+  | `(x86SumOp% jz8 $d:num) => `(Instr.jzRel8 ((⟨$d, by decide⟩ : Fin 256).val.toUInt8))
+  | `(x86SumOp% add rax, [rdi]) => `(Instr.addRaxAtRdi)
+  | `(x86SumOp% add rdi, $d:num) => `(by
+    have _width : ($d : Nat) = 8 := by decide
+    exact Instr.advanceRdi8)
+  | `(x86SumOp% dec rsi) => `(Instr.decRsi)
+  | `(x86SumOp% jnz8 $d:num) => `(Instr.jnzRel8 ((⟨$d, by decide⟩ : Fin 256).val.toUInt8))
+  | `(x86SumOp% ret) => `(Instr.ret)
+  | `(x86sum! { $[$ops:x86SumOp;]* }) => `(([$[x86SumOp% $ops],*] : List Instr))
+
+def assembly := x86sum! {
+  xor eax, eax; test rsi, rsi; jz8 12;
+  add rax, [rdi]; add rdi, 8; dec rsi; jnz8 0xf4; ret;
+}
+
+def certifiedBytes : List UInt8 := assembly.flatMap Instr.encode
+
+-- Independent recognition pins the opcodes and both branch targets. An edit
+-- to the source block cannot silently inherit the old loop interpretation.
 def decode : List UInt8 → Option Kernel
   | [0x31,0xc0, 0x48,0x85,0xf6, 0x74,0x0c, 0x48,0x03,0x07,
      0x48,0x83,0xc7,0x08, 0x48,0xff,0xce, 0x75,0xf4, 0xc3] => some .scalar
   | _ => none
-
--- Extracted from objdump -d --disassemble=form_sum of the linked pilot.
-def certifiedBytes : List UInt8 := [0x31,0xc0,0x48,0x85,0xf6,0x74,0x0c,0x48,0x03,0x07,0x48,0x83,0xc7,0x08,0x48,0xff,0xce,0x75,0xf4,0xc3]
 
 structure St where
   pos : Nat
@@ -80,6 +125,10 @@ def declare (bytes : List UInt8) (ok : (decode bytes).isSome) : Fn iface where
 
 def checked : Fn iface := declare certifiedBytes (by decide)
 
-theorem optimal : Optimal iface checked.spec checked.body := checked.optimal_of_all (fun _ _ => rfl)
+def strict : ZeroGapFn iface where
+  toFn := checked
+  zeroGap := fun _ _ => rfl
+
+theorem optimal : Optimal iface checked.spec checked.body := strict.optimal
 
 end FormLang.X86SliceSumFn
