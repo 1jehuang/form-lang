@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 [[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'requires Linux x86-64' >&2; exit 1; }
 strict=pilot/x86/strict
-lake build FormLang.StrictX86Sum
+lake build FormLang.Experiments.StrictX86Sum
 bytes=$(lake env lean --run pilot/x86/emit_strict_sum.lean)
 # Hosted mirroring excludes gitignored files. Keep this generated input visible
 # only for the duration of the build, without replacing a user's existing file.
