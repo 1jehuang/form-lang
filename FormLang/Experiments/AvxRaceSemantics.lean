@@ -1,4 +1,6 @@
 import FormLang.Experiments.AvxRaceEmitter
+import FormLang.Surface
+import FormLang.Tactics
 import Std
 
 namespace FormLang.AvxRaceSemantics
@@ -62,5 +64,51 @@ private theorem perm_acc (m : Nat → UInt64) {xs ys : List Nat} (h : xs.Perm ys
 theorem equals_scalar (m : Nat → UInt64) :
     result.eval m = (List.range 512).foldl (fun t i => t + m i) 0 := by
   simpa only [eval_acc, UInt64.zero_add] using perm_acc m permutes 0
+
+/-- A logical input cursor for streaming composition, not a claim that the
+    machine leaf modifies RDI. Exact cost counts operand words, not cycles,
+    cache traffic, instructions, or an unrestricted lower bound for summation. -/
+structure Stream where
+  mem : Nat → UInt64
+  pos : Nat
+  acc : UInt64
+
+inductive Op where | clear | one | leaf
+
+def reads := loads.length * 4
+
+set_option maxRecDepth 8192 in
+theorem reads_eq : reads = 512 := by decide +kernel
+
+def step : Op → Stream → Stream × Cost Unit
+  | .clear, s => ({s with acc := 0}, 0)
+  | .one, s => ({s with pos := s.pos+1, acc := s.acc + s.mem s.pos}, ⟨fun _ => 1⟩)
+  | .leaf, s => ({s with pos := s.pos+reads, acc := result.eval (fun i => s.mem (s.pos+i))},
+                 ⟨fun _ => reads⟩)
+
+def iface : Iface Unit := ⟨Op, Stream, step⟩
+def spec (s t : Stream) := t = ⟨s.mem, s.pos+512,
+  (List.range 512).foldl (fun a i => a + s.mem (s.pos+i)) 0⟩
+def charge (_ : Stream) : Cost Unit := ⟨fun _ => 512⟩
+
+private theorem cursor (o : Op) (s : Stream) :
+    (step o s).1.pos ≤ s.pos + (step o s).2.get () := by
+  cases o <;> exact Nat.le_refl _
+
+/-- Full evidence against all programs over `iface`, for `spec` including
+    input consumption. The scalar clear/read operations are available too. -/
+def strict : Fn iface .full where
+  body := .op .leaf
+  spec := spec
+  costFn := charge
+  lowerBound := charge
+  spec_ok s := by simp [spec, post, iface, exec, step, reads_eq, equals_scalar]
+  cost_exact s := by simp [cost, iface, exec, step, reads_eq, charge]
+  lb_valid Q h s _ := by
+    have hp := potential_bound step Stream.pos () cursor Q s
+    change (post iface Q s).pos ≤ s.pos + (cost iface Q s).get () at hp
+    rw [show post iface Q s = _ from h s] at hp
+    exact Nat.le_of_add_le_add_left hp
+  certificate := fun _ _ => rfl
 
 end FormLang.AvxRaceSemantics
