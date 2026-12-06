@@ -69,3 +69,5 @@ Use case: framekernel checks cross-CPU memory ordering with Loom (exhaustive but
 5. First targets in framekernel: the spinlock (`spinlock_plan`), the frame allocator's per-CPU caches and refill (hog's Loom model), the IPI quota and wake/kick paths (dove/hatchling), and the core-scheduling gate (`coresched`). Each gets a TSO proof. Its Loom test stays only as a cross-check.
 6. Litmus validation: run the herd `x86tso.cat` litmus suite against the Lean model and check the outcomes agree, so the model itself is tested.
 7. Include TLB and page-walk ordering as a follow-on (needed for shootdowns and PT updates), sharing the TLB added in M2.2.
+
+Native assembly vs. Rust experiment (timings, linked-byte proof, and mutant controls): `pilot/x86/README.md`.
