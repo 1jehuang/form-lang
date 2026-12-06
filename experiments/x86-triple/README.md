@@ -3,7 +3,7 @@
 From the repository root, run:
 
 ```sh
-lake env lean FormLang/X86TripleFusion.lean
+lake env lean FormLang/Experiments/X86TripleFusion.lean
 obj=$(mktemp)
 as --64 experiments/x86-triple/triple.s -o "$obj"
 objdump -d -Mintel "$obj"
