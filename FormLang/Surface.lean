@@ -1,4 +1,4 @@
-import FormLang.Gap
+import FormLang.Pareto
 import FormLang.Ledger
 
 /-!
@@ -18,7 +18,7 @@ version with the same model leaves every caller's behaviour and cost unchanged
 namespace FormLang
 variable {R : Type}
 
-structure Fn (I : Iface R) where
+structure FnEvidence (I : Iface R) where
   body : Prog I.Op I.St
   spec : I.St → I.St → Prop
   costFn : I.St → Cost R
@@ -27,45 +27,56 @@ structure Fn (I : Iface R) where
   cost_exact : ∀ s, cost I body s = costFn s
   lb_valid : LowerBound I spec lowerBound
 
-namespace Fn
+namespace FnEvidence
 variable {I : Iface R}
 
 /-- The reported gap is always valid against every correct program. -/
-theorem gap_known (f : Fn I) (gap : I.St → Cost R) (hg : WithinGap I f.body f.lowerBound gap) :
+theorem gap_known (f : FnEvidence I) (gap : I.St → Cost R) (hg : WithinGap I f.body f.lowerBound gap) :
     ∀ Q, Meets I f.spec Q → ∀ s, f.costFn s ≤ cost I Q s + gap s := by
   intro Q hQ s; rw [← f.cost_exact]; exact gap_vs_any f.lb_valid hg Q hQ s
 
 /-- Resource `r` is labelled optimal when the exact cost meets the lower bound. -/
-def OptimalOn (f : Fn I) (r : R) : Prop := ∀ s, (f.costFn s).get r = (f.lowerBound s).get r
+def OptimalOn (f : FnEvidence I) (r : R) : Prop := ∀ s, (f.costFn s).get r = (f.lowerBound s).get r
 
 /-- Optimal on every resource means optimal outright. -/
-theorem optimal_of_all (f : Fn I) (h : ∀ r, f.OptimalOn r) : Optimal I f.spec f.body :=
+theorem optimal_of_all (f : FnEvidence I) (h : ∀ r, f.OptimalOn r) : Optimal I f.spec f.body :=
   ⟨f.spec_ok, fun Q hQ s r => by rw [f.cost_exact, h r s]; exact f.lb_valid Q hQ s r⟩
 
 /-- Effects in the signature: resource `r` may be used iff some state uses it. -/
-def Uses (f : Fn I) (r : R) : Prop := ∃ s, 0 < (f.costFn s).get r
+def Uses (f : FnEvidence I) (r : R) : Prop := ∃ s, 0 < (f.costFn s).get r
 
 /-- A signature that declares resource `r` unused is a proof that `r` is never used. -/
-theorem not_uses (f : Fn I) (r : R) (h : ¬ f.Uses r) : ∀ s, (cost I f.body s).get r = 0 := by
+theorem not_uses (f : FnEvidence I) (r : R) (h : ¬ f.Uses r) : ∀ s, (cost I f.body s).get r = 0 := by
   intro s; rw [f.cost_exact]
   exact Nat.eq_zero_of_not_pos fun hp => h ⟨s, hp⟩
 
 /-- A budget enforced at check time. -/
-structure Budgeted (f : Fn I) (budget : I.St → Cost R) : Prop where
+structure Budgeted (f : FnEvidence I) (budget : I.St → Cost R) : Prop where
   within : ∀ s, f.costFn s ≤ budget s
 
-theorem Budgeted.holds {f : Fn I} {b : I.St → Cost R} (h : Budgeted f b) (s : I.St) :
+theorem Budgeted.holds {f : FnEvidence I} {b : I.St → Cost R} (h : Budgeted f b) (s : I.St) :
     cost I f.body s ≤ b s := by rw [f.cost_exact]; exact h.within s
 
-end Fn
+end FnEvidence
 
-/-- A release surface for functions that must attain their lower bound on
-every modeled resource. A plain `Fn` is not implicitly promoted. -/
-structure ZeroGapFn (I : Iface R) extends Fn I where
-  zeroGap : ∀ r, toFn.OptimalOn r
+/-- A public declaration names the strength of its guarantee at its type. -/
+inductive OptimalityGrade where | full | pareto
 
-theorem ZeroGapFn.optimal {I : Iface R} (f : ZeroGapFn I) :
-    Optimal I f.spec f.body := f.toFn.optimal_of_all f.zeroGap
+/-- Raw behavior, exact cost and a lower bound are evidence, not a released function.
+Full declarations attain their advertised bound on every resource; Pareto declarations
+rule out any correct competitor that improves one resource without worsening another. -/
+structure Fn (I : Iface R) (grade : OptimalityGrade) extends FnEvidence I where
+  certificate : match grade with
+    | .full => ∀ r, toFnEvidence.OptimalOn r
+    | .pareto => Pareto I spec body
+
+theorem Fn.optimal {I : Iface R} (f : Fn I .full) : Optimal I f.spec f.body :=
+  f.toFnEvidence.optimal_of_all f.certificate
+
+theorem Fn.pareto {I : Iface R} {g : OptimalityGrade} (f : Fn I g) : Pareto I f.spec f.body := by
+  cases g with
+  | full => exact Pareto.of_optimal f.optimal
+  | pareto => exact f.certificate
 
 /-- A package: a model interface plus a version implementing it on `L`. -/
 structure Pkg (I L : Iface R) where

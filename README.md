@@ -30,7 +30,7 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `Erasure.lean` | Ghost state erased with exactly unchanged behaviour and cost; proven invariants remove runtime checks |
 | `Separation.lean` | Heaps, footprints, locality; frame rule including exact cost |
 | `Chain.lean` | Properties such as tenant isolation survive every refinement step down to the machine; one ledgered machine theorem |
-| `Surface.lean` | `fn ... ensures ... cost` contracts with lower bound and gap, effects in signatures, enforced budgets, packages, versions checked by proof |
+| `Surface.lean` | `Fn I .full` requires exact cost equal to a valid lower bound on every resource; `Fn I .pareto` requires a proof that no correct competitor dominates it. `FnEvidence` alone is not a certified function. |
 | `Lemmas.lean` | Generic lower-bound lemmas: zero use of a resource preserves what only that resource can change; additive resource dominance |
 | `ISA.lean` | Formal RISC-V subset (li, addi, ld, sd, sfence.vma) with registers, memory, page table in memory, TLB, and per-resource costs |
 | `Snapshot.lean` | The spec's `snapshot` on the ISA: meets spec, exact cost (4 insns, 1 line, 0 loads, 1 PT write, 1 flush, independent of workspace size), lower bound over all machine programs, optimal on flushes, PT writes, lines, loads; gap is 2 instructions; VM layer with exact caller costs |

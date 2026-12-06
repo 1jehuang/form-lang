@@ -79,7 +79,7 @@ def Kernel.count (k : Kernel) := k.a.toNat + 256*k.b.toNat + 65536*k.c.toNat + 1
 
 def Kernel.bytes (k : Kernel) : List UInt8 := [0xb9,k.a,k.b,k.c,k.e,0xf3,0xa4,0xc3]
 
-def Kernel.check (k : Kernel) (h : k.count = 4096) : Fn iface where
+def Kernel.check (k : Kernel) (h : k.count = 4096) : FnEvidence iface where
   body := .op ⟨k.count, by omega⟩
   spec := spec
   costFn := fun _ => ⟨fun _ => 4096⟩
@@ -89,7 +89,7 @@ def Kernel.check (k : Kernel) (h : k.count = 4096) : Fn iface where
   lb_valid := valid
 
 def frame : Kernel := ⟨0,16,0,0⟩
-def checked : Fn iface := frame.check rfl
+def checked : FnEvidence iface := frame.check rfl
 def certifiedBytes := frame.bytes
 
 theorem linked (s : State) : FramePilot.execute certifiedBytes s.mem s.src s.dst =

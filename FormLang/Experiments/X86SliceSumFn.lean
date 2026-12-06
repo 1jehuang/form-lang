@@ -110,7 +110,7 @@ theorem cursor (o : Op) (s : St) : (step o s).1.pos ≤ s.pos + (step o s).2.get
   | one => cases h : s.rest <;> simp [step,h]
   | kernel k => cases k; simp [step, Kernel.run, loop_eq]
 
-def declare (bytes : List UInt8) (ok : (decode bytes).isSome) : Fn iface where
+def declare (bytes : List UInt8) (ok : (decode bytes).isSome) : FnEvidence iface where
   body := .op (.kernel ((decode bytes).get ok))
   spec := spec
   costFn := lower
@@ -123,11 +123,11 @@ def declare (bytes : List UInt8) (ok : (decode bytes).isSome) : Fn iface where
     rw [show post iface Q s = _ from h s] at hp
     exact Nat.le_of_add_le_add_left hp
 
-def checked : Fn iface := declare certifiedBytes (by decide)
+def checked : FnEvidence iface := declare certifiedBytes (by decide)
 
-def strict : ZeroGapFn iface where
-  toFn := checked
-  zeroGap := fun _ _ => rfl
+def strict : Fn iface .full where
+  toFnEvidence := checked
+  certificate := fun _ _ => rfl
 
 theorem optimal : Optimal iface checked.spec checked.body := strict.optimal
 

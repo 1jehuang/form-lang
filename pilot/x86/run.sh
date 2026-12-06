@@ -17,7 +17,12 @@ if python3 ../check_bytes.py "$tmp/mutant" >"$tmp/proof" 2>&1; then echo 'mutant
 grep -F 'Lean rejected' "$tmp/proof" || { cat "$tmp/proof" >&2; exit 1; }
 justrust build --release
 python3 ../check_contract.py target/release/form-x86-native form_sum
-python3 ../check_contract.py target/release/form-x86-native form_copy
+# Copy is a correctness-only control, not a release-grade declaration.
+python3 ../check_bytes.py target/release/form-x86-native
+if python3 ../check_contract.py target/release/form-x86-native form_copy >"$tmp/grade" 2>&1; then
+  echo 'evidence-only copy unexpectedly received a full certificate' >&2; exit 1
+fi
+grep -F 'FnEvidence' "$tmp/grade"
 cpu=${CPU:-$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')}
 echo "Benchmark pinned to CPU $cpu"
 taskset -c "$cpu" target/release/form-x86-native

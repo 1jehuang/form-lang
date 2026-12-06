@@ -71,7 +71,7 @@ theorem lower : LowerBound machine spec (fun _ => tally 1) := by
   change 1 ≤ (cost machine q s).get ()
   omega
 
-def sumFn : Fn machine where
+def sumFn : FnEvidence machine where
   body := body
   spec := spec
   costFn := fun _ => tally 1
@@ -80,9 +80,9 @@ def sumFn : Fn machine where
   cost_exact := fun _ => rfl
   lb_valid := lower
 
-def checked : ZeroGapFn machine where
-  toFn := sumFn
-  zeroGap := fun _ _ => rfl
+def checked : Fn machine .full where
+  toFnEvidence := sumFn
+  certificate := fun _ _ => rfl
 
 /-- A functionally equivalent MOV + ADD is rejected by the optimality
 requirement, not by the behavior contract. -/
