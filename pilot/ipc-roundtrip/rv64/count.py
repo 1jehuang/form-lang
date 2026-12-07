@@ -2,9 +2,11 @@
 import re
 import subprocess
 import sys
+from bound import check
 from collections import Counter
 
 elf, trace = sys.argv[1:]
+expected = check(elf)
 sym = {f[2]: int(f[0], 16) for line in subprocess.check_output(['nm', elf], text=True).splitlines()
        if len(f := line.split()) == 3}
 start, end, reply = (sym[k] for k in ('a_send', 'a_return', 'b_reply'))
@@ -40,4 +42,6 @@ for line in open(trace):
         faults.append(pcs[-1])
 if pcs is not None or len(counts) != 256:
     raise ValueError('incomplete byte sweep')
+if set(counts) != {expected} or expected != 175:
+    raise ValueError(f'trace/model mismatch or changed cost: {Counter(counts)}, model={expected}')
 print('retired guest instructions per full echo (cost: number of samples):', dict(Counter(counts)))
