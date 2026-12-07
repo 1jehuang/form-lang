@@ -99,10 +99,41 @@ cycle metric. Encoded bytes have no boundary surcharge. -/
 inductive Metric where
   | cycles | size
 
+/-- The toy has two disjoint one-byte cells. Its input is initialized and
+read-only, and its output is write-only. Both cases use this same layout. -/
+def inputCell : Memory.Region :=
+  ⟨1, 0, 1, true, true, false, false, fun addr => addr = 0⟩
+
+def outputCell : Memory.Region :=
+  ⟨2, 1, 1, true, false, true, false, fun _ => False⟩
+
+def loadInput : Memory.Attempt := ⟨inputCell, 1, 0, 1, 1, .read⟩
+def storeOutput : Memory.Attempt := ⟨outputCell, 2, 1, 1, 1, .write⟩
+
+/-- Each reachable copy reads input and writes output. Halt, illegal opcodes
+and end of code stop execution without a data access. Even an unterminated
+copy prefix therefore exposes its attempts. -/
+def attempts : Bytes → Memory.Attempt → Prop
+  | [], _ => False
+  | op :: rest, e => (op = 1 ∨ op = 2) ∧
+      (e = loadInput ∨ e = storeOutput ∨ attempts rest e)
+
+theorem attemptsValid {bs : Bytes} {e : Memory.Attempt} (h : attempts bs e) :
+    Memory.Valid 2 e := by
+  induction bs with
+  | nil => exact False.elim h
+  | cons op rest ih =>
+    rcases h.2 with rfl | rfl | later
+    · simp [Memory.Valid, loadInput, inputCell]
+    · simp [Memory.Valid, storeOutput, outputCell]
+    · exact ih later
+
 /-- Toy reference specification in release observables: both input cases,
 all byte strings, any shared per-case overhead, and a terminating boundary. -/
 def referenceView (overhead : Input → Nat) : WorldView Metric where
   profile := { releaseProfile with cycles := fun i bs => releaseProfile.cycles i bs + overhead i }
+  attempted := fun _ => attempts
+  addressLimit := 2
   behaves := fun _ bs => Copies bs
   cost := fun i bs m => match m with
     | .cycles => releaseProfile.cycles i bs + overhead i
@@ -115,6 +146,8 @@ def releasePolicy : ReleaseContract where
   toHardwareContract := documented
   Metric := Metric
   metricsNonempty := ⟨.cycles⟩
+  attempted _ _ := attempts
+  addressLimit _ := 2
   behaves _ _ bs := Copies bs
   cost w i bs m := match m with
     | .cycles => (documented.profile w).cycles i bs
@@ -133,7 +166,8 @@ theorem fullCert : Released releasePolicy first where
   hardwareExact := by
     intro v
     exact ⟨fun ⟨w,h⟩ => ⟨w,trivial,h⟩, fun ⟨w,_,h⟩ => ⟨w,h⟩⟩
-  correct := fun _ _ => ⟨Copies.viaFirst, fun _ => Copies.viaFirst⟩
+  correct := fun _ _ => ⟨Copies.viaFirst, (fun _ => Copies.viaFirst),
+    fun _ _ h => attemptsValid h⟩
   pareto := by
     intro w hw i b hb _ m
     cases m with
