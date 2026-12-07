@@ -110,3 +110,5 @@ import FormLang.Asm
 import FormLang.Hardware.Xps388H
 
 import FormLang.Hardware.X86Leaf
+
+import FormLang.Hardware.IntelSDM.PackedAdd

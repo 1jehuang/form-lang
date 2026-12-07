@@ -1,0 +1,12 @@
+# Intel SDM conformance ledger
+
+**Status: mechanically checked against a transcription; independent specification review pending.** This ledger concerns architecture documentation, not inspection of a laptop or silicon certification. It is not a registered release policy.
+
+Reference: Intel 64 and IA-32 Architectures Software Developer’s Manual, Volume 1, December 2024, order 253665-086US. Obtain the PDF from `https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf`, save as `intel-v1-dec24.pdf`, then run `sha256sum -c /path/to/config/intel-sdm/volume1.sha256` in its directory. Build the proof with `lake build FormLang.Hardware.IntelSDM.PackedAdd`.
+
+| Scope | Source and translation | Mechanically checked result |
+|---|---|---|
+| Active destination quadwords, legacy register-register 128-bit PADDQ | §11.4.2 describes packed quadword addition; §9.3 explains truncating wraparound. Transcription: add corresponding input lanes modulo 2^64. | `legacy_exact`: for arbitrary pre-state, register choices and proposed active destination, the reference accepts it iff it equals the implementation’s result. |
+| Active destination quadwords, VEX.256 register-register VPADDQ | Table 14-18 identifies 256-bit promotion under AVX2. Apply the same arithmetic independently to four quadwords. | `avx2_exact`: the same iff for all four destination lanes, including aliased register choices. |
+
+Assumptions: decoded legal register operands, enabled feature and OS state, normal completion. This scope does not specify decoding, faults, flags, upper bits outside the active destination, memory, instruction scheduling or timing. Other FormLang modules may address some of those subjects; this ledger does not certify them. Reviewers should check the opcode-specific operation and overflow clauses against the corresponding pinned Volume 2 entry before approving a broader instruction claim. Independent reviewers should record document digests, scope, theorem names and review revision; until then this remains a checked transcription, not independently approved conformance.
