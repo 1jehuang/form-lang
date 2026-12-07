@@ -15,11 +15,38 @@ survives the switch. No general scheduler, asynchronous queue, or timing claim.
 `IpcRv64.send` selects the peer, deposits the message in kernel memory, sets
 the running endpoint and loads the delivery register. The existing Sys compiler
 and RV64 lowering generate that code. Native assembly handles trap CSRs, saved
-PCs, PMP and register clearing. The two labeled fault continuations and the
+PCs, PMP and register clearing. The labeled fault continuations and the
 terminal report are test instrumentation, not a general fault recovery API.
 
-Acceptance requires a U-origin load access fault at each expected PC with the
-other task's data address in mtval, both tasks accessing their own data, B
-receiving 41, and A receiving B's reply 42. Unexpected traps, a wrong payload,
-a missing fault, a hang, or missing UART success line fail the run.
-This is an observed machine integration test, not a proof of noninterference.
+Isolation setup initializes two private owner words to 123. Each task attempts to
+load and overwrite the other word with zero. The trap checks U origin, exact
+load/store access-fault cause, PC and target address. Both owners check the
+original value after the peer's store attempt. A warm-up rendezvous runs these
+probes and leaves B blocked on reply before the measured sweep.
+
+## Observed cost under `../CONTRACT.md`
+
+On QEMU 11.1.4, TCG `virt`, `-cpu rv64`, 128 MiB, one hart, no firmware and
+machine interrupts disabled, all 256 byte values echoed correctly. Each full
+interval cost **199 retired guest instructions** for ELF SHA-256
+`e06db547ab6e648698465ceadc281b54be54b367a6722ece14b9ab3fc557458b`.
+These are 256 successive warm rendezvous in ascending byte order, not samples
+from arbitrary machine states. B stores and reloads the received byte in its
+private page before returning it. The loop and result check are outside.
+
+`count.py` uses external QEMU tracing with one instruction per translation
+block and block chaining disabled. There is **zero guest counter overhead**:
+no CSR reads, guest marker instructions, or sampling interrupts. Host logging
+is expensive and host time is not measured. Start at the dispatch of `a_send`
+(the caller ECALL), stop immediately before `a_return` (first caller instruction
+after MRET). Both complete M-mode trap paths, both MRETs, and the responder's
+U-mode load/store and control flow are included. Each interval had 201 dispatch
+records. Two are synchronous ECALL exceptions which did not retire. The parser
+checks both exception PCs, causes and both trap entries, rejects unexpected
+events and repeated dispatches, and subtracts those two exceptions, not MRETs.
+This retirement reconstruction is specific to this successful no-interrupt
+straight-line/branch workload and QEMU trace semantics, not a general QEMU PMU.
+The script prints emulator version and ELF digest on every run.
+
+Not a cycle count, physical-board test, universal bound, Linux comparison,
+or formal proof of kernel isolation. No change to production APIs or axioms.

@@ -7,6 +7,11 @@ _start:
   csrw mtvec, t0
   csrw mie, zero
   csrw mstatus, zero
+  li t1, 123
+  la t0, a_data
+  sd t1, 0(t0)
+  la t0, b_data
+  sd t1, 0(t0)
   li a0, 0
   j dispatch
 
@@ -20,6 +25,8 @@ trap:
   bnez t0, fail
   csrr t0, mcause
   li t1, 5
+  beq t0, t1, denied
+  li t1, 7
   beq t0, t1, denied
   li t1, 8
   bne t0, t1, fail
@@ -43,7 +50,15 @@ denied:
   j 2f
 1:la t1, a_probe
   la t2, b_data
-2:csrr t3, mepc
+2:csrr t3, mcause
+  li t4, 7
+  bne t3, t4, 3f
+  la t1, a_store
+  beqz t0, 4f
+  la t1, b_store
+4:
+  addi t0, t0, 2 # distinct store-fault bits
+3:csrr t3, mepc
   bne t3, t1, fail
   csrr t3, mtval
   bne t3, t2, fail
@@ -92,7 +107,7 @@ done:
   bnez t0, fail
   la t1, faults
   ld t0, 0(t1)
-  li t1, 3
+  li t1, 15
   bne t0, t1, fail
   la t0, passed
   li t3, 0x5555
@@ -111,7 +126,7 @@ report:
   sw t3, 0(t1)
   j 2b
 .section .rodata
-passed: .asciz "PASS: A->B->A payload; A/B peer loads denied\n"
+passed: .asciz "PASS: 256 echoes; both peer loads/stores denied; owner sentinels intact\n"
 failed: .asciz "FAIL\n"
 .data
 .balign 8
@@ -119,29 +134,44 @@ state: .dword 0,0,0
 pcs: .dword a_code,b_code
 faults: .dword 0
 
+.macro probe peer, label, store_label
+  la t0, \peer
+\label: ld t1, 0(t0)
+  la t0, \peer
+\store_label: sd zero, 0(t0)
+.endm
 .section .task_a,"ax"
-  la t0, a_data
-  li a0, 41
-  sd a0, 0(t0)
-  la t0, b_data
-a_probe: ld t1, 0(t0)
-  la t0, a_data
-  ld a0, 0(t0)
+  probe b_data, a_probe, a_store
+  li a0, 256 # warm-up rendezvous: B checks its sentinel and probes A
   ecall
-  li t0, 42
-  bne a0, t0, a_bad
+  la t0, a_data
+  ld t1, 0(t0)
+  li t2, 123
+  bne t1, t2, a_bad
+  li a0, 0
+a_loop:
+  la t0, a_data
+  sd a0, 8(t0)
+a_send: ecall
+a_return:
+  la t0, a_data
+  ld t1, 8(t0)
+  bne a0, t1, a_bad
+  addi a0, a0, 1
+  li t1, 256
+  bne a0, t1, a_loop
 a_done: ecall
 a_bad: unimp
 
 .section .task_b,"ax"
+  probe a_data, b_probe, b_store
   la t0, b_data
-  sd a0, 0(t0)
-  la t0, a_data
-b_probe: ld t1, 0(t0)
+  ld t1, 0(t0)
+  li t2, 123
+  bne t1, t2, b_bad
+b_reply: ecall
   la t0, b_data
-  ld a0, 0(t0)
-  li t0, 41
-  bne a0, t0, b_bad
-  addi a0, a0, 1
-  ecall
+  sd a0, 8(t0)
+  ld a0, 8(t0)
+  j b_reply
 b_bad: unimp
