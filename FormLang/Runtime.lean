@@ -72,20 +72,44 @@ theorem Guaranteed.restrict {c : HardwareContract} {a : Artifact} (h : Guarantee
     Guaranteed { c with allowed := fun w => c.allowed w ∧ extra w, consistent } a :=
   fun w hw => h w hw.1
 
-structure Program (c : HardwareContract) where
-  bytes : Artifact
-  certified : Guaranteed c bytes
+/-- Policy fixed by review, not by the proof author. `cost` measures the whole
+artifact. `body` and `glue` must account for that cost without dropping a
+crossing; `boundaryOK` names the independent semantic boundary obligation. -/
+structure ReleaseContract extends HardwareContract where
+  Metric : Type
+  metricsNonempty : Nonempty Metric
+  behaves : (w : World) → (profile w).Case → Artifact → Prop
+  cost : (w : World) → (profile w).Case → Artifact → Metric → Nat
+  body : (w : World) → (profile w).Case → Artifact → Metric → Nat
+  glue : (w : World) → (profile w).Case → Artifact → Metric → Nat
+  boundaryOK : (w : World) → (profile w).Case → Artifact → Prop
+  runtimeMinimum : Bool
 
-theorem Program.correct {c : HardwareContract} (a : Program c) (w : c.World)
-    (hw : c.allowed w) : (c.profile w).correct a.bytes := by
-  obtain ⟨i⟩ := (c.profile w).nonempty
-  exact (a.certified w hw i).correct
+/-- Competitors must implement the whole task, not just the compared case. -/
+def ReleaseContract.Correct (c : ReleaseContract) (w : c.World) (a : Artifact) : Prop :=
+  (c.profile w).correct a ∧ ∀ i, c.behaves w i a
+
+structure Released (c : ReleaseContract) (a : Artifact) : Prop where
+  correct : ∀ w, c.allowed w → c.Correct w a
+  pareto : ∀ w, c.allowed w → ∀ i b, c.Correct w b →
+    (∀ m, c.cost w i b m ≤ c.cost w i a m) → ∀ m, ¬ c.cost w i b m < c.cost w i a m
+  boundary : ∀ w, c.allowed w → ∀ i, c.boundaryOK w i a
+  accounted : ∀ w, c.allowed w → ∀ i m, c.cost w i a m = c.body w i a m + c.glue w i a m
+  runtime : c.runtimeMinimum = true → ∀ w, c.allowed w → ∀ i b, c.Correct w b →
+    (c.profile w).cycles i a ≤ (c.profile w).cycles i b
+
+structure Program (c : ReleaseContract) where
+  bytes : Artifact
+  certified : Released c bytes
+
+theorem Program.correct {c : ReleaseContract} (a : Program c) (w : c.World)
+    (hw : c.allowed w) : (c.profile w).correct a.bytes := (a.certified.correct w hw).1
 
 theorem rejectsOnOneCase {p : Profile} {a b : Artifact} (i : p.Case)
     (hb : p.correct b) (h : p.cycles i b < p.cycles i a) : ¬ Pointwise p a :=
   fun cert => rejectsSlower (p := p.atCase i) hb h (cert i)
 
 /-- Sound admission alone does not imply coverage of all promised tasks. -/
-def Coverage {Task : Type} (spec : Task → HardwareContract) : Prop := ∀ t, Nonempty (Program (spec t))
+def Coverage {Task : Type} (spec : Task → ReleaseContract) : Prop := ∀ t, Nonempty (Program (spec t))
 
 end FormLang.Runtime

@@ -94,6 +94,42 @@ theorem releaseCert : Guaranteed documented first := by
   exact ⟨(singleWorldCert i).correct, fun other h => Nat.add_le_add_right
     ((singleWorldCert i).fastest other h) (overhead i)⟩
 
+/-- The toy external interval includes a common entry/exit charge in the
+cycle metric. Encoded bytes have no boundary surcharge. -/
+inductive Metric where
+  | cycles | size
+
+def releasePolicy : ReleaseContract where
+  toHardwareContract := documented
+  Metric := Metric
+  metricsNonempty := ⟨.cycles⟩
+  behaves _ _ bs := Copies bs
+  cost w i bs m := match m with
+    | .cycles => (documented.profile w).cycles i bs
+    | .size => bs.length
+  body _ i bs m := match m with
+    | .cycles => releaseProfile.cycles i bs
+    | .size => bs.length
+  glue w i _ m := match m with
+    | .cycles => w i
+    | .size => 0
+  boundaryOK _ _ bs := bs.getLast? = some 0
+  runtimeMinimum := true
+
+theorem fullCert : Released releasePolicy first where
+  correct := fun _ _ => ⟨Copies.viaFirst, fun _ => Copies.viaFirst⟩
+  pareto := by
+    intro w hw i b hb _ m
+    cases m with
+    | cycles => exact Nat.not_lt_of_ge ((releaseCert w hw i).fastest b hb.1)
+    | size =>
+      have h : Copies b := hb.1
+      change ¬ b.length < first.length
+      cases h <;> decide
+  boundary := by intros; rfl
+  accounted := by intro w _ i m; cases m <;> rfl
+  runtime := fun _ w hw i b hb => (releaseCert w hw i).fastest b hb.1
+
 /-- Now opcode 2 wins on the short input, but opcode 1 still wins on the long one. -/
 def crossover : Profile where
   Case := Input
