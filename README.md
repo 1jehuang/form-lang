@@ -112,11 +112,11 @@ scripts/bootstrap.sh                 # stage-2 fixed point check
 * `Stage2.stage1_fixpoint` (`bootstrap_fixpoint` + `stage1_spec`) proves that
   stage 1 on its own source writes exactly `assemble (compile stage1)`, and
   `pipeline_correct` covers text input.
-* `scripts/bootstrap.sh` checks this by running it. The `exec` interpreter runs
-  stage 1 on `ser stage1`, and the seed runs on RV64 on `bootstrap/stage1.txt`.
-  Both outputs must be byte-identical to `assemble (compile stage1)`: 1692 words,
-  13536 bytes, about 8.7M RV64 instructions. The script also fails if the
-  committed seed or source no longer matches what Lean produces.
+* `scripts/bootstrap.sh` runs the committed seed on `bootstrap/stage1.txt` and
+  checks the resulting Form ISA image against `bootstrap/stage2.sha256` without
+  invoking Lean. `scripts/bootstrap.sh --check-reference` additionally checks the
+  Lean interpreter run, regenerates the seed and source, and compares the QEMU
+  output byte for byte with `assemble (compile stage1)` (1692 words).
 * Still in Lean: the Isa-to-RV64 lowering (`Backend/Rv64.lean`). Because of the
   fixed point, the seed only has to be regenerated when stage 1 changes.
 

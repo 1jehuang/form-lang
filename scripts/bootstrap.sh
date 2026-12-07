@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Stage-2 bootstrap check: the seed (stage 0 build of front ⨾ stage1) compiles
-# stage 1's own source text on QEMU RV64; the output must be byte-identical to
-# assemble (compile stage1). Also re-runs the Lean `exec` interpreter check and
-# confirms the committed seed/source are up to date.
+# Check the stage-2 development image using only the shipped bootstrap inputs.
+# --check-reference additionally regenerates all inputs with the Lean checker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-O=${1:-${TMPDIR:-/tmp}/formlang-bootstrap}
-lake build bootstrap >/dev/null 2>&1
-lake exe bootstrap "$O"                     # exec interpreter fixpoint check
-cmp bootstrap/seed.elf "$O/seed.elf" && cmp bootstrap/stage1.txt "$O/stage1.txt" \
-  || { echo "committed bootstrap/ is stale: cp $O/{seed.elf,stage1.txt} bootstrap/"; exit 1; }
+reference=false
+if [[ ${1:-} == --check-reference ]]; then reference=true; shift; fi
+if (( $# > 1 )); then echo 'usage: bootstrap.sh [--check-reference] [output-directory]' >&2; exit 2; fi
+if (( $# )); then O=$1; mkdir -p "$O"; else O=$(mktemp -d); trap 'rm -rf "$O"' EXIT; fi
 scripts/compile-image.sh bootstrap/stage1.txt "$O/stage2.bin"
-if cmp "$O/stage2.bin" "$O/expected.bin"; then
-  echo "bootstrap: stage1(stage1.txt) on RV64 == assemble(compile stage1), byte-identical ($(stat -c%s "$O/expected.bin") bytes)"
-else echo "bootstrap: MISMATCH"; exit 1; fi
+printf '%s  %s\n' "$(cat bootstrap/stage2.sha256)" "$O/stage2.bin" | sha256sum --check
+if $reference; then
+  # Generate in a fresh directory, never over the committed inputs.
+  ref=$(mktemp -d "$O/reference.XXXXXXXX")
+  lake exe bootstrap "$ref"
+  cmp bootstrap/seed.elf "$ref/seed.elf"
+  cmp bootstrap/stage1.txt "$ref/stage1.txt"
+  cmp "$O/stage2.bin" "$ref/expected.bin"
+fi
