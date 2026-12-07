@@ -28,8 +28,13 @@ probes and leaves B blocked on reply before the measured sweep.
 
 On QEMU 11.1.4, TCG `virt`, `-cpu rv64`, 128 MiB, one hart, no firmware and
 machine interrupts disabled, all 256 byte values echoed correctly. Each full
-interval cost **199 retired guest instructions** for ELF SHA-256
-`e06db547ab6e648698465ceadc281b54be54b367a6722ece14b9ab3fc557458b`.
+interval cost **175 retired guest instructions** for ELF SHA-256
+`6f8c05516c8cb5bc796b6be7e6a38e595224ef20fa38c92752c86fac12f4d2a6`.
+The previous binary at `b91d5ec` (SHA-256
+`e06db547ab6e648698465ceadc281b54be54b367a6722ece14b9ab3fc557458b`)
+needed 199 on the same emulator. Programming the common PMP permissions only
+at boot and loading linker-encoded per-task addresses saves 24 instructions
+per round trip; each handoff still writes both PMP address CSRs before MRET.
 These are 256 successive warm rendezvous in ascending byte order, not samples
 from arbitrary machine states. B stores and reloads the received byte in its
 private page before returning it. The loop and result check are outside.
@@ -40,7 +45,7 @@ no CSR reads, guest marker instructions, or sampling interrupts. Host logging
 is expensive and host time is not measured. Start at the dispatch of `a_send`
 (the caller ECALL), stop immediately before `a_return` (first caller instruction
 after MRET). Both complete M-mode trap paths, both MRETs, and the responder's
-U-mode load/store and control flow are included. Each interval had 201 dispatch
+U-mode load/store and control flow are included. Each interval had 177 dispatch
 records. Two are synchronous ECALL exceptions which did not retire. The parser
 checks both exception PCs, causes and both trap entries, rejects unexpected
 events and repeated dispatches, and subtracts those two exceptions, not MRETs.

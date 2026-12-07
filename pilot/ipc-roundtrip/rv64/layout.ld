@@ -10,3 +10,8 @@ SECTIONS {
   ASSERT(SIZEOF(.b) <= 4096, "B text overflow")
   . = ALIGN(4096); b_data = .;
 }
+/* Absolute PMP addresses for aligned 4 KiB NAPOT regions. */
+a_rx = (ABSOLUTE(a_code) >> 2) | 511;
+b_rx = (ABSOLUTE(b_code) >> 2) | 511;
+a_rw = (ABSOLUTE(a_data) >> 2) | 511;
+b_rw = (ABSOLUTE(b_data) >> 2) | 511;

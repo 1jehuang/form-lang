@@ -7,6 +7,9 @@ _start:
   csrw mtvec, t0
   csrw mie, zero
   csrw mstatus, zero
+  # Immutable permissions; only the encoded page addresses switch later.
+  li t1, 0x1b1d
+  csrw pmpcfg0, t1
   li t1, 123
   la t0, a_data
   sd t1, 0(t0)
@@ -80,22 +83,13 @@ dispatch:
   slli t1, t0, 3
   la t2, pcs
   add t2, t2, t1
-  ld t2, 0(t2)
-  csrw mepc, t2
-  la t1, a_code
-  la t2, a_data
-  beqz t0, 1f
-  la t1, b_code
-  la t2, b_data
-1: # Two unlocked 4 KiB NAPOT entries, RX text and RW private memory.
-  srli t1, t1, 2
-  ori t1, t1, 511
-  srli t2, t2, 2
-  ori t2, t2, 511
+  ld t1, 0(t2)
+  csrw mepc, t1
+  # Linker-encoded NAPOT addresses indexed in parallel with the saved PCs.
+  ld t1, 16(t2)
   csrw pmpaddr0, t1
-  csrw pmpaddr1, t2
-  li t1, 0x1b1d
-  csrw pmpcfg0, t1
+  ld t1, 32(t2)
+  csrw pmpaddr1, t1
 scrub:
   .irp r,1,2,3,4,5,6,7,8,9,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
     li x\r, 0
@@ -132,6 +126,8 @@ failed: .asciz "FAIL\n"
 .balign 8
 state: .dword 0,0,0
 pcs: .dword a_code,b_code
+     .dword a_rx,b_rx
+     .dword a_rw,b_rw
 faults: .dword 0
 
 .macro probe peer, label, store_label
