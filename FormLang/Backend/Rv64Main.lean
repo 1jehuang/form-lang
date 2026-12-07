@@ -59,6 +59,11 @@ def kernel : Stmt := seqs <|
 
 def st0 : MSt := ⟨fun _ => 0, fun _ => 0⟩
 
+/-- Explicit zero address in a virtual temporary, outside the mapped ABI
+register file. Source writes word zero from r0 without clobbering a caller
+register. The RV payload must be a single SD followed by the common ECALL. -/
+def storeWordZero : Stmt := gen (do let p ← imm 0; store p (arg 0)) 27
+
 /-- UART text predicted by the reference Isa semantics (stores into the UART word). -/
 def uartOut (C : List Instr) (fuel : Nat) : String := Id.run do
   let mut pc : Int := 0
@@ -86,7 +91,8 @@ open FormLang.Backend.Rv64Demo in
 def main (args : List String) : IO UInt32 := do
   let dir := args.headD "."
   IO.FS.createDirAll dir
-  let progs := [("empty", ([] : List Instr)), ("kernel", compile kernel)]
+  let progs := [("empty", ([] : List Instr)), ("kernel", compile kernel),
+                ("store-zero", compile storeWordZero)]
   for (name, C) in progs do
     match image C with
     | .error e => IO.eprintln s!"{name}: {e}"; return 1

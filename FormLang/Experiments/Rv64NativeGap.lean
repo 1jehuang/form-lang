@@ -1,6 +1,9 @@
 import FormLang.Backend.Rv64Proof
 
-/-! The source interface is exactly one `Isa.ld` into source register 0, with any
+/-! `lowerA` below denotes the legacy generic core; the normal emitter uses
+`lowerProgram`. The regression at the end closes the historical separation on
+that path. Neither core nor new result makes a hardware cycle claim.
+The source interface is exactly one `Isa.ld` into source register 0, with any
 allocatable address register whose entry value is zero. GP is initialized to the
 backend base. The observation is the returned doubleword and unchanged memory;
 TP is scratch. Cost counts `RSteps` from entry to the common terminating `ecall`,
@@ -117,5 +120,18 @@ theorem store_separation : ∃ (s : MSt) (t u : RSt), Rel GP_VA 1 s t ∧
     simp [s, t, GP, show 5+r ≠ 3 by omega]
   obtain ⟨u, run, halt, post⟩ := native_write h
   exact ⟨s, t, u, h, run, halt, post, no_source_write_at_one s (by decide)⟩
+
+/-- The actual Sys source is ordinary `imm`/`store`. Starting the builder at
+27 makes the zero-address scratch virtual; r0..26 and gp stay represented. -/
+def sysWrite : Stmt := Sys.gen (do let p ← Sys.imm 0; Sys.store p (Sys.arg 0)) 27
+
+theorem store_gap_closed {gp N s t} (mapped : 0 < N) (h : Rel gp N s t) :
+    lowerProgram (compile sysWrite) = .ok nativeStore ∧
+    lower (compile sysWrite) = .ok [0x0051b023, 0x00000073] ∧
+    ∃ u, RSteps nativeStore 0 t 1 u 1 ∧ fetchR nativeStore 1 = some .ecall ∧
+      Rel gp N (writeZero s) u ∧ u.mem gp = s.regs 0 := by
+  obtain ⟨u, run, halt, post⟩ := native_write h
+  have v := post.mem 0 mapped
+  exact ⟨rfl, rfl, u, run, halt, post, by simpa [writeZero, upd] using v⟩
 
 end FormLang.Experiments.Rv64NativeGap

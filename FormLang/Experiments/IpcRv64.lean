@@ -47,7 +47,7 @@ end FormLang.Experiments.IpcRv64
 open FormLang FormLang.Isa FormLang.Sys FormLang.Backend.Rv64 FormLang.Experiments.IpcRv64 in
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected assembly output path")
-  let .ok code := lowerA (compile send) | throw (IO.userError "RV64 lowering failed")
+  let .ok code := lowerProgram (compile send) | throw (IO.userError "RV64 lowering failed")
   -- The standalone backend ends in ECALL. Embed the same body as an M-mode leaf.
   unless code.getLast? == some .ecall do throw (IO.userError "missing halt sentinel")
   IO.FS.writeFile path <| ".text\n.global ipc_send\nipc_send:\n" ++
