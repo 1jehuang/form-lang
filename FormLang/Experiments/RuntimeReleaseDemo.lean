@@ -74,13 +74,25 @@ def releaseProfile : Profile where
     | .short => policy.cycles bs
     | .long => 2 * policy.cycles bs
 
-theorem releaseCert : Pointwise releaseProfile first := by
+theorem singleWorldCert : Pointwise releaseProfile first := by
   intro i
   constructor
   · exact Copies.viaFirst
   · intro other h
     change Copies other at h
     cases i <;> cases h <;> decide
+
+/-- Toy documentation leaves the common per-case overhead unspecified. -/
+def documented : HardwareContract where
+  World := Input → Nat
+  allowed := fun _ => True
+  consistent := ⟨fun _ => 0, trivial⟩
+  profile overhead := { releaseProfile with cycles := fun i bs => releaseProfile.cycles i bs + overhead i }
+
+theorem releaseCert : Guaranteed documented first := by
+  intro overhead _ i
+  exact ⟨(singleWorldCert i).correct, fun other h => Nat.add_le_add_right
+    ((singleWorldCert i).fastest other h) (overhead i)⟩
 
 /-- Now opcode 2 wins on the short input, but opcode 1 still wins on the long one. -/
 def crossover : Profile where

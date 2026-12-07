@@ -55,20 +55,37 @@ def Profile.atCase (p : Profile) (i : p.Case) : Policy := ⟨p.correct, p.cycles
 
 def Pointwise (p : Profile) (bytes : Artifact) : Prop := EveryInput p.atCase bytes
 
-/-- The only runtime release type: one binary and a proof for *all* cases. -/
-structure Program (p : Profile) where
-  bytes : Artifact
-  certified : Pointwise p bytes
+/-- A reviewed specification constrains possible implementations, rather than
+assigning an assumed value to an undocumented parameter. -/
+structure HardwareContract where
+  World : Type
+  allowed : World → Prop
+  consistent : ∃ w, allowed w
+  profile : World → Profile
 
-theorem Program.correct {p : Profile} (a : Program p) : p.correct a.bytes := by
-  obtain ⟨i⟩ := p.nonempty
-  exact (a.certified i).correct
+def Guaranteed (c : HardwareContract) (bytes : Artifact) : Prop :=
+  ∀ w, c.allowed w → Pointwise (c.profile w) bytes
+
+/-- Restricting the possible worlds preserves every established guarantee. -/
+theorem Guaranteed.restrict {c : HardwareContract} {a : Artifact} (h : Guaranteed c a)
+    (extra : c.World → Prop) (consistent : ∃ w, c.allowed w ∧ extra w) :
+    Guaranteed { c with allowed := fun w => c.allowed w ∧ extra w, consistent } a :=
+  fun w hw => h w hw.1
+
+structure Program (c : HardwareContract) where
+  bytes : Artifact
+  certified : Guaranteed c bytes
+
+theorem Program.correct {c : HardwareContract} (a : Program c) (w : c.World)
+    (hw : c.allowed w) : (c.profile w).correct a.bytes := by
+  obtain ⟨i⟩ := (c.profile w).nonempty
+  exact (a.certified w hw i).correct
 
 theorem rejectsOnOneCase {p : Profile} {a b : Artifact} (i : p.Case)
     (hb : p.correct b) (h : p.cycles i b < p.cycles i a) : ¬ Pointwise p a :=
   fun cert => rejectsSlower (p := p.atCase i) hb h (cert i)
 
 /-- Sound admission alone does not imply coverage of all promised tasks. -/
-def Coverage {Task : Type} (spec : Task → Profile) : Prop := ∀ t, Nonempty (Program (spec t))
+def Coverage {Task : Type} (spec : Task → HardwareContract) : Prop := ∀ t, Nonempty (Program (spec t))
 
 end FormLang.Runtime

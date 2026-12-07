@@ -15,9 +15,10 @@ class Publish(unittest.TestCase):
             def run(profile, proof):
                 return subprocess.run([ROOT/'scripts/release-runtime.py', src, dst, '--profile', profile,
                                        '--certificate', DEMO + '.' + proof], capture_output=True, text=True)
-            profile = 'demo-copy/toy-v2/every-case'
+            profile = 'demo-copy/toy-v3/every-world'
             src.write_bytes(b'\1\0')
-            self.assertNotEqual(run(profile, 'cert').returncode, 0)  # old single-case certificate
+            for proof in ('cert', 'singleWorldCert'):
+                self.assertNotEqual(run(profile, proof).returncode, 0)
             self.assertFalse(dst.exists())
             passed = run(profile, 'releaseCert')
             self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)

@@ -50,7 +50,7 @@ def check(root, path, policy, cert):
 set_option autoImplicit false
 set_option maxRecDepth 32768
 set_option maxHeartbeats 8000000
-theorem runtimeGateChecked : _root_.FormLang.Runtime.Pointwise _root_.{policy} ([{literal}] : List UInt8) := @_root_.{cert}
+theorem runtimeGateChecked : _root_.FormLang.Runtime.Guaranteed _root_.{policy} ([{literal}] : List UInt8) := @_root_.{cert}
 open Lean in
 run_meta do
   let info ← getConstInfo ``runtimeGateChecked
