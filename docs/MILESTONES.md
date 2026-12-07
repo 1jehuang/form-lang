@@ -47,16 +47,14 @@ Use case: framekernel (`~/rust-kernel`) proves its safe logic in Verus, but the 
 
 Out of scope here: assembly entry/syscall/context switch (M2.4) and cross-CPU memory ordering (no relaxed-memory model yet; framekernel keeps Loom/Shuttle for that).
 
-## Status (2026-12-04)
+## Verified checkpoints and next gates (2026-12-06)
 
-M1: steps 1-7 done (Sys/Call, Data, Sep, Arena, Wp, WpCtl; Front/*; Stage1/* with
-`stage1_spec : CompilerSpec stage1`). Step 8 is now a theorem. Next: stage-2
-byte-identical self-compile, then removing Lean from the build path.
-
-M2: steps 1-10 done in first form (Tlb, Bound, Trap, PageTable, Kernel, KSnapshot,
-KFork, Syscall, Drivers, KCapstone2 `kernel_ni2`). Step 11: boots on QEMU RV64,
-measured 463 RV64 instrs = predicted (backend not yet verified). Gaps: one-level
-page tables (ISA lacks shift/mask), frozen tables, shared trap frame.
+| Track | Established | Next acceptance gate |
+|---|---|---|
+| M1: bootstrap | `scripts/bootstrap.sh` runs the committed RV64 seed without Lean and checks the stage-2 digest. `--check-reference` also regenerates the seed and source and compares all 13,536 output bytes to the Lean reference. The output is a Form ISA image, not a replacement RV64 seed ELF. | Audit the dependencies and axioms of the compiler theorems. Keep seed regeneration distinct from Lean-free image compilation and from certified runtime release. |
+| M2: kernel | `scripts/rv64-qemu.sh` checks UART and measured 463 payload instructions against 463 predicted. `Backend/Rv64Proof.lean` proves simulation for safe runs of the abstract lowered instructions. | Connect the bit encoders to decoding semantics. The QEMU observation does not prove the bytes correct for every input. One-level frozen page tables and the shared trap frame also remain limitations. |
+| M3: HAL | `pilot/x86` checks linked copy bytes in a restricted data-memory model. It is a userspace pilot, not a deployed kernel leaf. | Establish the ABI wrapper contract (including preserved registers and stack) before counting a kernel substitution. Keep Rust and its checks until differential and kernel gates pass. |
+| M4: ordering | `Experiments/X86Tso.lean` models FIFO draining and local forwarding. `Experiments/StoreBufferLitmus.lean` enumerates the two-store/two-load test: either single fence still permits both-zero, but fencing both threads rules it out. Build with `lake build FormLang.Experiments.StoreBufferLitmus`. | Add locked RMW semantics and independent litmus comparison before generalizing to the reduction and checker below. This finite result is not a general SC reduction. |
 
 ## M4: x86-TSO memory model and fence proofs (replacing Loom)
 
