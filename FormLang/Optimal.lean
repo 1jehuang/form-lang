@@ -38,6 +38,16 @@ def Complete (A : Impl I L) : Prop :=
   ∀ Q : Prog L.Op L.St, ∃ Q' : Prog I.Op I.St, ∀ t,
     A.abs (post L Q t) = post I Q' (A.abs t) ∧ cost I Q' (A.abs t) ≤ cost L Q t
 
+/-- Completeness cannot hold if a permitted lower program can turn a hidden
+state distinction into an upper-visible result. This obstruction is semantic:
+no choice of instruction selector or cost estimate repairs the interface. -/
+theorem not_complete_of_distinguishable (A : Impl I L) (Q : Prog L.Op L.St)
+    {u v : L.St} (same : A.abs u = A.abs v)
+    (different : A.abs (post L Q u) ≠ A.abs (post L Q v)) : ¬ A.Complete := by
+  intro h
+  obtain ⟨P, covers⟩ := h.2 Q
+  exact different ((covers u).1.trans (same ▸ (covers v).1.symm))
+
 /-- The specification seen through the abstraction. -/
 def pull (A : Impl I L) (spec : I.St → I.St → Prop) : L.St → L.St → Prop :=
   fun t t' => spec (A.abs t) (A.abs t')
