@@ -203,9 +203,38 @@ def lowerFrom (C : List Instr) : Nat → List Instr → Except String (List RIns
 /-- Abstract lowering: the code image, then the halting `ecall`. -/
 def lowerA (C : List Instr) : Except String (List RInstr) := lowerFrom C 0 C
 
+/-- `known` records a preceding definition of the virtual address temporary as zero.
+The temporary has no physical home. All other uses still pass through `reg`. -/
+def lowerZeroB (known : Bool) : Basic → Except String (Bool × List RInstr)
+  | .li 27 0 => .ok (true, [])
+  | .ld rd 27 => do
+    if !known then throw "uninitialized zero address temporary"
+    return (known, [.ld (← reg rd) GP])
+  | .st 27 rs => do
+    if !known then throw "uninitialized zero address temporary"
+    return (known, [.sd (← reg rs) GP])
+  | b => do return (known, ← lowerB b)
+
+/-- Straight-line lowering, threading the static zero fact from left to right. -/
+def lowerZeroFrom (known : Bool) : List Instr → Except String (List RInstr)
+  | [] => .ok [.ecall]
+  | .basic b :: rest => do
+    let (next, chunk) ← lowerZeroB known b
+    return chunk ++ (← lowerZeroFrom next rest)
+  | _ :: _ => .error "zero address temporary requires straight-line code"
+
+def usesZeroTemp (C : List Instr) : Bool := C.any fun
+  | .basic (.li 27 0) => true
+  | _ => false
+
+/-- Normal lowering. Programs without a virtual zero definition keep the original
+branch layout and lowering, including its register checks. -/
+def lowerProgram (C : List Instr) : Except String (List RInstr) :=
+  if usesZeroTemp C then lowerZeroFrom false C else lowerA C
+
 /-- Machine-code lowering. -/
 def lower (C : List Instr) : Except String (List Nat) := do
-  return (← lowerA C).map RInstr.encode
+  return (← lowerProgram C).map RInstr.encode
 
 /-! ## Reference interpreter: Isa cost and predicted RV64 dynamic count -/
 
@@ -219,13 +248,21 @@ def interp (C : List Instr) (st : MSt) (fuel : Nat) : Run := Id.run do
   let mut pc : Int := 0
   let mut s := st
   let mut c : Cost Res := 0
+  let zeroMode := usesZeroTemp C
+  let mut known := false
   let mut rv := 0
   for _ in [0:fuel] do
     match fetch C pc with
     | none => return ⟨s, c, rv + 1, pc = C.length⟩  -- `+1`: the halting `ecall`
     | some i =>
       let (pc', s', ci) := stepI i pc s
-      pc := pc'; s := s'; c := c + ci; rv := rv + rvLen i
+      pc := pc'; s := s'; c := c + ci
+      match zeroMode, i with
+      | true, .basic b =>
+        match lowerZeroB known b with
+        | .ok (next, chunk) => known := next; rv := rv + chunk.length
+        | .error _ => rv := rv + rvLen i
+      | _, _ => rv := rv + rvLen i
   return ⟨s, c, rv, false⟩
 
 /-! ## Boot image -/
