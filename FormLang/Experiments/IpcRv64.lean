@@ -17,6 +17,10 @@ def send : Stmt := gen switchPeer
 
 theorem switch_cost : costOf switchPeer = mk 5 1 1 0 0 := by simp_cost
 
+theorem switch_run (s : MSt) : Steps (compile send) 0 s (compile send).length
+    (srun send s) (mk 5 1 1 0 0) :=
+  switch_cost ▸ sys_straight switchPeer rfl s
+
 theorem switch_spec (s : MSt) :
     (srun send s).mem 0 = 1 - s.mem 0 ∧
     (srun send s).regs 5 = s.regs 5 ∧
