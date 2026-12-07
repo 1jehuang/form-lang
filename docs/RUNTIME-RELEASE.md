@@ -6,6 +6,8 @@ The authority pins a versioned key from `config/runtime-policies.json`, not a ca
 
 * Scoped hardware exactness (`hardwareExact`): both directions of correspondence between the reviewed reference worlds and the model’s permitted worlds, including the whole profile, behavior, metrics and boundary accounting for all bytes, not just the candidate. A reference can permit many values for unknown details. This does not establish that the reference exhausts physical silicon: source fidelity and scope remain review obligations. An exploratory hardware description alone is not eligible for certification.
 * Global task correctness plus the specified case behavior for the exact artifact. Worlds, cases and resource types cannot be empty.
+* **Mandatory memory safety:** for each permitted world and case, every read, write or free attempted at any reachable prefix must satisfy `Runtime.Memory.Valid` in its pre-access state. This includes failed attempts, nonterminating executions and wrapper/foreign code in scope, not merely the final state. The independently reviewed reference fixes the access relation and address limit for every candidate and competitor. An optimizer can delete, reorder or introduce accesses provided the resulting bytes still satisfy the behavior contract and all their accesses are valid. No ownership syntax or single proof strategy is prescribed.
+* **Review boundary:** the reference must faithfully derive all attempts, live allocations, instance identity across address reuse, permissions, width, alignment and initialized bytes from actual execution. An empty inventory is sound only for code with no such attempts. The release theorem cannot repair an incomplete reference. This sequential access predicate is not by itself a data-race, leak-freedom, or physical hardware guarantee.
 * All reviewed boundary preconditions/effects are discharged (`boundaryOK`), and whole-artifact cost equals body plus boundary overhead, for every declared resource. A modular proof should compose caller and callee evidence, including wrappers, allocation and copies. Unresolved external assumptions belong in the contract, not private axioms.
 * No globally correct competing byte string weakly improves every declared metric and strictly improves one on that case. The claim is relative to the reviewed model, not universal physical optimality.
 * If the contract requests minimum runtime, also prove no globally correct competitor takes fewer modeled cycles on that case. Measurement does not discharge this obligation. A direct proof and a proof via a cost-complete compiler stack are both accepted if they establish the same proposition about the final bytes.
@@ -15,7 +17,7 @@ The publisher stages a regular file (current cap 1 MiB), checks the exact named 
 ```sh
 d=$(mktemp -d)
 printf '\001\000' > "$d/candidate"
-scripts/release-runtime.py "$d/candidate" "$d/copy.zip" --profile demo-copy/toy-v5/exact-scope --certificate FormLang.Experiments.RuntimeReleaseDemo.fullCert
+scripts/release-runtime.py "$d/candidate" "$d/copy.zip" --profile demo-copy/toy-v6/exact-scope --certificate FormLang.Experiments.RuntimeReleaseDemo.fullCert
 unzip -l "$d/copy.zip"
 python3 scripts/test-runtime-release.py
 python3 scripts/test-runtime-publish.py

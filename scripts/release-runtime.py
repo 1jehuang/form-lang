@@ -42,8 +42,10 @@ def main():
                         '--certificate', args.certificate], check=True)
         rev = subprocess.check_output(['git','rev-parse','HEAD'], cwd=ROOT, text=True).strip()
         sources = {}
-        for decl in (args.certificate, policy['policy'], 'FormLang.Runtime.Released'):
-            name = decl.rsplit('.',1)[0].replace('.','/') + '.lean'
+        modules = {d.rsplit('.', 1)[0] for d in (args.certificate, policy['policy'])}
+        modules.update(('FormLang.Runtime', 'FormLang.RuntimeMemory'))
+        for module in sorted(modules):
+            name = module.replace('.', '/') + '.lean'
             sources[name] = (ROOT/name).read_bytes()
             pinned = subprocess.check_output(['git','show',f'{rev}:{name}'], cwd=ROOT)
             if pinned != sources[name]:

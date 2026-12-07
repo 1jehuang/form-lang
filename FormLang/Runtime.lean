@@ -1,3 +1,5 @@
+import FormLang.RuntimeMemory
+
 /-! Whole-artifact runtime admission. The release authority selects the policy;
     a candidate supplies only a proof about the actual final bytes. `cycles` is
     a target model's *specified workload objective*, never an inferred hardware
@@ -81,6 +83,8 @@ structure WorldView (Metric : Type) where
   body : profile.Case → Artifact → Metric → Nat
   glue : profile.Case → Artifact → Metric → Nat
   boundaryOK : profile.Case → Artifact → Prop
+  addressLimit : Nat
+  attempted : profile.Case → Artifact → Memory.Attempt → Prop
 
 /-- Policy fixed by review, not by the proof author. `cost` measures the whole
 artifact. `body` and `glue` must account for that cost without dropping a
@@ -93,6 +97,10 @@ structure ReleaseContract extends HardwareContract where
   body : (w : World) → (profile w).Case → Artifact → Metric → Nat
   glue : (w : World) → (profile w).Case → Artifact → Metric → Nat
   boundaryOK : (w : World) → (profile w).Case → Artifact → Prop
+  /-- End-exclusive address limit and all attempted accesses at every reachable
+  prefix, including failed accesses, across the whole artifact and its boundary. -/
+  addressLimit : World → Nat
+  attempted : (w : World) → (profile w).Case → Artifact → Memory.Attempt → Prop
   runtimeMinimum : Bool
 
   /-- Independently reviewed reference relation. Unspecified quantities admit
@@ -100,14 +108,17 @@ structure ReleaseContract extends HardwareContract where
   reference : WorldView Metric → Prop
 
 def ReleaseContract.view (c : ReleaseContract) (w : c.World) : WorldView c.Metric :=
-  ⟨c.profile w, c.behaves w, c.cost w, c.body w, c.glue w, c.boundaryOK w⟩
+  ⟨c.profile w, c.behaves w, c.cost w, c.body w, c.glue w, c.boundaryOK w, c.addressLimit w, c.attempted w⟩
 
 def ReleaseContract.Exact (c : ReleaseContract) : Prop :=
   ∀ v, c.reference v ↔ ∃ w, c.allowed w ∧ c.view w = v
 
+def ReleaseContract.MemorySafe (c : ReleaseContract) (w : c.World) (a : Artifact) : Prop :=
+  ∀ i e, c.attempted w i a e → Memory.Valid (c.addressLimit w) e
+
 /-- Competitors must implement the whole task, not just the compared case. -/
 def ReleaseContract.Correct (c : ReleaseContract) (w : c.World) (a : Artifact) : Prop :=
-  (c.profile w).correct a ∧ ∀ i, c.behaves w i a
+  (c.profile w).correct a ∧ (∀ i, c.behaves w i a) ∧ c.MemorySafe w a
 
 structure Released (c : ReleaseContract) (a : Artifact) : Prop where
   hardwareExact : c.Exact
@@ -118,6 +129,12 @@ structure Released (c : ReleaseContract) (a : Artifact) : Prop where
   accounted : ∀ w, c.allowed w → ∀ i m, c.cost w i a m = c.body w i a m + c.glue w i a m
   runtime : c.runtimeMinimum = true → ∀ w, c.allowed w → ∀ i b, c.Correct w b →
     (c.profile w).cycles i a ≤ (c.profile w).cycles i b
+
+/-- One invalid intermediate attempt suffices to reject the exact final bytes. -/
+theorem rejectsInvalidAccess {c : ReleaseContract} {a : Artifact} {w : c.World}
+    (hw : c.allowed w) {i : (c.profile w).Case} {e : Memory.Attempt}
+    (seen : c.attempted w i a e) (invalid : ¬ Memory.Valid (c.addressLimit w) e) :
+    ¬ Released c a := fun h => invalid ((h.correct w hw).2.2 i e seen)
 
 /-- Assume/guarantee boundary composition. The bridge must establish the next
 callee's precondition for the actual intermediate state, not just its type. -/
