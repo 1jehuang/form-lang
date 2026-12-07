@@ -166,3 +166,11 @@ no extra trusted translation.
 
 The ISA gained a `fence` instruction and a `flush` resource for this. Roadmap,
 including self-hosting: `docs/SYS.md`.
+
+## License
+
+FormLang is source-available under the [FormLang Community License 1.0](LICENSE).
+Evaluation is free for everyone. Production use is free up to and including a
+US$200 million equity valuation. Above that threshold, contact the repository
+owner for a separate commercial license. See the license for parent-company
+rules, valuation dates, the transition period and treatment of compiler output.
