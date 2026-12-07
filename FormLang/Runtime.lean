@@ -98,6 +98,20 @@ structure Released (c : ReleaseContract) (a : Artifact) : Prop where
   runtime : c.runtimeMinimum = true → ∀ w, c.allowed w → ∀ i b, c.Correct w b →
     (c.profile w).cycles i a ≤ (c.profile w).cycles i b
 
+/-- Assume/guarantee boundary composition. The bridge must establish the next
+callee's precondition for the actual intermediate state, not just its type. -/
+theorem callChain {S : Type} {pre mid post : S → Prop} {f g : S → S}
+    (caller : ∀ s, pre s → mid (f s)) (callee : ∀ s, mid s → post (g s)) :
+    ∀ s, pre s → post (g (f s)) := fun s h => callee _ (caller s h)
+
+/-- One legal competitor in one permitted case suffices to deny release. -/
+theorem rejectsDominated {c : ReleaseContract} {a b : Artifact} (w : c.World)
+    (hw : c.allowed w) (i : (c.profile w).Case) (ok : c.Correct w b)
+    (weak : ∀ m, c.cost w i b m ≤ c.cost w i a m)
+    (strict : ∃ m, c.cost w i b m < c.cost w i a m) : ¬ Released c a := by
+  obtain ⟨m, hm⟩ := strict
+  exact fun h => h.pareto w hw i b ok weak m hm
+
 structure Program (c : ReleaseContract) where
   bytes : Artifact
   certified : Released c bytes
