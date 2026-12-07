@@ -8,6 +8,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* Measurement harnesses may supply hooks with -include HEADER. */
+#ifndef IPC_BEGIN
+#define IPC_BEGIN() ((void)0)
+#endif
+#ifndef IPC_END
+#define IPC_END() ((void)0)
+#endif
+
 static ssize_t receive(int fd, unsigned char *byte) {
     ssize_t n;
     do { n = read(fd, byte, 1); } while (n < 0 && errno == EINTR);
@@ -66,7 +74,11 @@ int main(int argc, char **argv) {
     unsigned char ready;
     int ok = receive(reply[0], &ready) == 1 && ready == READY;
     /* Only the following call belongs to the conceptual workload interval. */
-    if (ok) ok = round_trips(request[1], reply[0], count);
+    if (ok) {
+        IPC_BEGIN();
+        ok = round_trips(request[1], reply[0], count);
+        IPC_END();
+    }
     close(request[1]);
     close(reply[0]);
     int status;
