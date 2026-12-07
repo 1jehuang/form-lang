@@ -15,7 +15,8 @@ class ReleaseGate(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.repo = Path(temp.name)
-        for file in ('lean-toolchain', 'FormLang/Runtime.lean', 'scripts/check-runtime-release.py'):
+        for file in ('lean-toolchain', 'FormLang/Runtime.lean', 'FormLang/RuntimeMemory.lean',
+                     'scripts/check-runtime-release.py'):
             dest = cls.repo / file
             dest.parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / file, dest)
@@ -35,8 +36,22 @@ theorem singleWorld : Pointwise base [0,128,255] := by
   change (if i then 3 else 2*3) ≤ (if i then other.length else 2*other.length)
   rw [h]; exact Nat.le_refl _
 def hw : HardwareContract := ⟨Bool, fun _ => True, ⟨true,trivial⟩, fun _ => base⟩
-def ref : WorldView Unit := ⟨base, fun _ a => a.length = 3, fun _ a _ => a.length,
-  fun _ a _ => a.length, fun _ _ _ => 0, fun _ a => a.length = 3⟩
+-- The alternate three-byte program still returns the required result, but
+-- attempts a read after its allocation has been freed.
+def alternate : Artifact := [0,129,255]
+def deadRead : Memory.Attempt :=
+  ⟨⟨7, 0, 1, false, true, false, false, fun _ => True⟩, 7, 0, 1, 1, .read⟩
+def accesses (_ : Bool) (a : Artifact) (e : Memory.Attempt) : Prop :=
+  a = alternate ∧ e = deadRead
+def ref : WorldView Unit where
+  profile := base
+  behaves := fun _ a => a.length = 3
+  cost := fun _ a _ => a.length
+  body := fun _ a _ => a.length
+  glue := fun _ _ _ => 0
+  boundaryOK := fun _ a => a.length = 3
+  attempted := accesses
+  addressLimit := 256
 def p : ReleaseContract where
   toHardwareContract := hw
   Metric := Unit
@@ -46,6 +61,8 @@ def p : ReleaseContract where
   body := fun _ _ a _ => a.length
   glue := fun _ _ _ _ => 0
   boundaryOK := fun _ _ a => a.length = 3
+  attempted := fun _ => accesses
+  addressLimit := fun _ => 256
   runtimeMinimum := false
   reference := fun v => v = ref
 -- Without runtime claims the release still needs every other obligation.
@@ -53,7 +70,10 @@ theorem good : Released p [0,128,255] where
   hardwareExact := by
     intro v
     exact ⟨fun h => ⟨true,trivial,h.symm⟩, fun ⟨_,_,h⟩ => h.symm⟩
-  correct := by intro w hw; exact ⟨rfl, fun _ => rfl⟩
+  correct := by
+    intro w _
+    exact ⟨rfl, fun _ => rfl, fun _ _ seen =>
+      False.elim ((by decide : ([0,128,255] : Artifact) ≠ alternate) seen.1)⟩
   pareto := by
     intro w hw i b hb _ _
     have h : b.length = 3 := hb.1
@@ -62,6 +82,23 @@ theorem good : Released p [0,128,255] where
   boundary := by intros; rfl
   accounted := by intros; rfl
   runtime := by intro h; cases h
+theorem alternateFinal (w : p.World) : (p.profile w).correct alternate ∧
+    ∀ i, p.behaves w i alternate := ⟨rfl, fun _ => rfl⟩
+theorem noDeadRead : ¬ Released p alternate := by
+  intro h
+  have valid := (h.correct true trivial).2.2 true deadRead ⟨rfl,rfl⟩
+  exact Bool.noConfusion valid.1
+-- Deleting the sole attempt would make even the alternate artifact memory
+-- safe in the model. The unchanged independent reference excludes that model.
+def omitted : ReleaseContract := {p with attempted := fun _ _ _ _ => False}
+theorem omittedSafe : omitted.MemorySafe true alternate := fun _ _ h => h.elim
+theorem omittedNotExact : ¬ omitted.Exact := by
+  intro exactModel
+  obtain ⟨w, _, same⟩ := (exactModel ref).1 rfl
+  let observes (v : WorldView Unit) : Prop := ∃ i, v.attempted i alternate deadRead
+  have yes : observes ref := ⟨true,rfl,rfl⟩
+  rw [← same] at yes
+  exact yes.elim (fun _ seen => seen)
 def q : ReleaseContract := {p with boundaryOK := fun _ _ _ => False}
 def undercount : ReleaseContract := {p with glue := fun _ _ _ _ => 1}
 theorem noBoundary : ¬ Released q [0,128,255] := fun h => h.boundary true trivial true
@@ -101,7 +138,7 @@ end FormLang.Fixture
     def test_controls(self):
         self.check(True)
         for kwargs in [dict(data=b'\x00\x81\xff'), dict(data=b'\x00\x80\xff\x00'),
-                       dict(policy='q'), dict(policy='unknown'), dict(cert='absent'),
+                       dict(policy='omitted'), dict(policy='q'), dict(policy='unknown'), dict(cert='absent'),
                        dict(policy='missing'), dict(policy='invented'), dict(policy='undercount'), dict(cert='old'), dict(cert='one'), dict(cert='singleWorld'), dict(cert='bad'), dict(cert='unfinished'), dict(policy='p\n#exit')]:
             with self.subTest(**kwargs):
                 self.check(False, **kwargs)
