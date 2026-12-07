@@ -13,6 +13,7 @@ if $reference; then
   # Generate in a fresh directory, never over the committed inputs.
   ref=$(mktemp -d "$O/reference.XXXXXXXX")
   lake exe bootstrap "$ref"
+  lake env lean scripts/BootstrapAudit.lean
   cmp bootstrap/seed.elf "$ref/seed.elf"
   cmp bootstrap/stage1.txt "$ref/stage1.txt"
   cmp "$O/stage2.bin" "$ref/expected.bin"
