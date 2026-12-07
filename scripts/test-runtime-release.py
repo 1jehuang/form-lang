@@ -35,6 +35,8 @@ theorem singleWorld : Pointwise base [0,128,255] := by
   change (if i then 3 else 2*3) ≤ (if i then other.length else 2*other.length)
   rw [h]; exact Nat.le_refl _
 def hw : HardwareContract := ⟨Bool, fun _ => True, ⟨true,trivial⟩, fun _ => base⟩
+def ref : WorldView Unit := ⟨base, fun _ a => a.length = 3, fun _ a _ => a.length,
+  fun _ a _ => a.length, fun _ _ _ => 0, fun _ a => a.length = 3⟩
 def p : ReleaseContract where
   toHardwareContract := hw
   Metric := Unit
@@ -45,8 +47,12 @@ def p : ReleaseContract where
   glue := fun _ _ _ _ => 0
   boundaryOK := fun _ _ a => a.length = 3
   runtimeMinimum := false
+  reference := fun v => v = ref
 -- Without runtime claims the release still needs every other obligation.
 theorem good : Released p [0,128,255] where
+  hardwareExact := by
+    intro v
+    exact ⟨fun h => ⟨true,trivial,h.symm⟩, fun ⟨_,_,h⟩ => h.symm⟩
   correct := by intro w hw; exact ⟨rfl, fun _ => rfl⟩
   pareto := by
     intro w hw i b hb _ _
@@ -62,6 +68,18 @@ theorem noBoundary : ¬ Released q [0,128,255] := fun h => h.boundary true trivi
 theorem noFreeGlue : ¬ Released undercount [0,128,255] := by
   intro h
   exact (by decide : ¬ 3 = 3 + 1) (h.accounted true trivial true ())
+def missing : ReleaseContract := { p with reference := fun _ => True }
+def invented : ReleaseContract := { p with reference := fun _ => False }
+theorem noInvented : ¬ Released invented [0,128,255] := fun h =>
+  (h.hardwareExact (invented.view true)).2 ⟨true,trivial,rfl⟩
+theorem noMissing : ¬ Released missing [0,128,255] := by
+  intro h
+  let alien : WorldView Unit := {ref with boundaryOK := fun _ _ => False}
+  obtain ⟨w,_,same⟩ := (h.hardwareExact alien).1 trivial
+  let test (v : WorldView Unit) : Prop := ∀ i, v.boundaryOK i [0,128,255]
+  have yes : test (missing.view w) := fun _ => rfl
+  rw [same] at yes
+  exact yes true
 theorem one : Certificate (base.atCase true) [0,128,255] := singleWorld true
 theorem old : Guaranteed hw [0,128,255] := fun _ _ => singleWorld
 axiom hole : Released p [0,128,255]
@@ -84,7 +102,7 @@ end FormLang.Fixture
         self.check(True)
         for kwargs in [dict(data=b'\x00\x81\xff'), dict(data=b'\x00\x80\xff\x00'),
                        dict(policy='q'), dict(policy='unknown'), dict(cert='absent'),
-                       dict(policy='undercount'), dict(cert='old'), dict(cert='one'), dict(cert='singleWorld'), dict(cert='bad'), dict(cert='unfinished'), dict(policy='p\n#exit')]:
+                       dict(policy='missing'), dict(policy='invented'), dict(policy='undercount'), dict(cert='old'), dict(cert='one'), dict(cert='singleWorld'), dict(cert='bad'), dict(cert='unfinished'), dict(policy='p\n#exit')]:
             with self.subTest(**kwargs):
                 self.check(False, **kwargs)
 

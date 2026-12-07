@@ -99,6 +99,18 @@ cycle metric. Encoded bytes have no boundary surcharge. -/
 inductive Metric where
   | cycles | size
 
+/-- Toy reference specification in release observables: both input cases,
+all byte strings, any shared per-case overhead, and a terminating boundary. -/
+def referenceView (overhead : Input → Nat) : WorldView Metric where
+  profile := { releaseProfile with cycles := fun i bs => releaseProfile.cycles i bs + overhead i }
+  behaves := fun _ bs => Copies bs
+  cost := fun i bs m => match m with
+    | .cycles => releaseProfile.cycles i bs + overhead i
+    | .size => bs.length
+  body := fun i bs m => match m with | .cycles => releaseProfile.cycles i bs | .size => bs.length
+  glue := fun i _ m => match m with | .cycles => overhead i | .size => 0
+  boundaryOK := fun _ bs => bs.getLast? = some 0
+
 def releasePolicy : ReleaseContract where
   toHardwareContract := documented
   Metric := Metric
@@ -115,8 +127,12 @@ def releasePolicy : ReleaseContract where
     | .size => 0
   boundaryOK _ _ bs := bs.getLast? = some 0
   runtimeMinimum := true
+  reference v := ∃ overhead, referenceView overhead = v
 
 theorem fullCert : Released releasePolicy first where
+  hardwareExact := by
+    intro v
+    exact ⟨fun ⟨w,h⟩ => ⟨w,trivial,h⟩, fun ⟨w,_,h⟩ => ⟨w,h⟩⟩
   correct := fun _ _ => ⟨Copies.viaFirst, fun _ => Copies.viaFirst⟩
   pareto := by
     intro w hw i b hb _ m

@@ -18,7 +18,7 @@ class Publish(unittest.TestCase):
             def run(profile, proof):
                 return subprocess.run([ROOT/'scripts/release-runtime.py', src, dst, '--profile', profile,
                                        '--certificate', DEMO + '.' + proof], capture_output=True, text=True)
-            profile = 'demo-copy/toy-v4/certified'
+            profile = 'demo-copy/toy-v5/exact-scope'
             src.write_bytes(b'\1\0')
             for proof in ('cert', 'singleWorldCert', 'releaseCert'):
                 self.assertNotEqual(run(profile, proof).returncode, 0)

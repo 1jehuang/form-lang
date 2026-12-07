@@ -72,6 +72,16 @@ theorem Guaranteed.restrict {c : HardwareContract} {a : Artifact} (h : Guarantee
     Guaranteed { c with allowed := fun w => c.allowed w ∧ extra w, consistent } a :=
   fun w hw => h w hw.1
 
+/-- Release-visible semantics of one world. Equality compares predicates and
+cost functions for ALL bytes and cases, not samples or the candidate alone. -/
+structure WorldView (Metric : Type) where
+  profile : Profile
+  behaves : profile.Case → Artifact → Prop
+  cost : profile.Case → Artifact → Metric → Nat
+  body : profile.Case → Artifact → Metric → Nat
+  glue : profile.Case → Artifact → Metric → Nat
+  boundaryOK : profile.Case → Artifact → Prop
+
 /-- Policy fixed by review, not by the proof author. `cost` measures the whole
 artifact. `body` and `glue` must account for that cost without dropping a
 crossing; `boundaryOK` names the independent semantic boundary obligation. -/
@@ -85,11 +95,22 @@ structure ReleaseContract extends HardwareContract where
   boundaryOK : (w : World) → (profile w).Case → Artifact → Prop
   runtimeMinimum : Bool
 
+  /-- Independently reviewed reference relation. Unspecified quantities admit
+  all permitted values; the model must neither drop nor invent observable worlds. -/
+  reference : WorldView Metric → Prop
+
+def ReleaseContract.view (c : ReleaseContract) (w : c.World) : WorldView c.Metric :=
+  ⟨c.profile w, c.behaves w, c.cost w, c.body w, c.glue w, c.boundaryOK w⟩
+
+def ReleaseContract.Exact (c : ReleaseContract) : Prop :=
+  ∀ v, c.reference v ↔ ∃ w, c.allowed w ∧ c.view w = v
+
 /-- Competitors must implement the whole task, not just the compared case. -/
 def ReleaseContract.Correct (c : ReleaseContract) (w : c.World) (a : Artifact) : Prop :=
   (c.profile w).correct a ∧ ∀ i, c.behaves w i a
 
 structure Released (c : ReleaseContract) (a : Artifact) : Prop where
+  hardwareExact : c.Exact
   correct : ∀ w, c.allowed w → c.Correct w a
   pareto : ∀ w, c.allowed w → ∀ i b, c.Correct w b →
     (∀ m, c.cost w i b m ≤ c.cost w i a m) → ∀ m, ¬ c.cost w i b m < c.cost w i a m
