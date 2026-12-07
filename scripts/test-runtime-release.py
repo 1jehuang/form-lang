@@ -34,13 +34,39 @@ theorem singleWorld : Pointwise base [0,128,255] := by
   change other.length = 3 at h
   change (if i then 3 else 2*3) ≤ (if i then other.length else 2*other.length)
   rw [h]; exact Nat.le_refl _
-def p : HardwareContract := ⟨Bool, fun _ => True, ⟨true,trivial⟩, fun _ => base⟩
-def q : HardwareContract := ⟨Bool, fun _ => True, ⟨true,trivial⟩, fun w => if w then base else otherProfile⟩
-theorem good : Guaranteed p [0,128,255] := fun _ _ => singleWorld
+def hw : HardwareContract := ⟨Bool, fun _ => True, ⟨true,trivial⟩, fun _ => base⟩
+def p : ReleaseContract where
+  toHardwareContract := hw
+  Metric := Unit
+  metricsNonempty := ⟨()⟩
+  behaves := fun _ _ a => a.length = 3
+  cost := fun _ _ a _ => a.length
+  body := fun _ _ a _ => a.length
+  glue := fun _ _ _ _ => 0
+  boundaryOK := fun _ _ a => a.length = 3
+  runtimeMinimum := false
+-- Without runtime claims the release still needs every other obligation.
+theorem good : Released p [0,128,255] where
+  correct := by intro w hw; exact ⟨rfl, fun _ => rfl⟩
+  pareto := by
+    intro w hw i b hb _ _
+    have h : b.length = 3 := hb.1
+    change ¬ b.length < 3
+    rw [h]; decide
+  boundary := by intros; rfl
+  accounted := by intros; rfl
+  runtime := by intro h; cases h
+def q : ReleaseContract := {p with boundaryOK := fun _ _ _ => False}
+def undercount : ReleaseContract := {p with glue := fun _ _ _ _ => 1}
+theorem noBoundary : ¬ Released q [0,128,255] := fun h => h.boundary true trivial true
+theorem noFreeGlue : ¬ Released undercount [0,128,255] := by
+  intro h
+  exact (by decide : ¬ 3 = 3 + 1) (h.accounted true trivial true ())
 theorem one : Certificate (base.atCase true) [0,128,255] := singleWorld true
-axiom hole : Guaranteed p [0,128,255]
-theorem bad : Guaranteed p [0,128,255] := hole
-theorem unfinished : Guaranteed p [0,128,255] := by sorry
+theorem old : Guaranteed hw [0,128,255] := fun _ _ => singleWorld
+axiom hole : Released p [0,128,255]
+theorem bad : Released p [0,128,255] := hole
+theorem unfinished : Released p [0,128,255] := by sorry
 end FormLang.Fixture
 ''')
 
@@ -58,7 +84,7 @@ end FormLang.Fixture
         self.check(True)
         for kwargs in [dict(data=b'\x00\x81\xff'), dict(data=b'\x00\x80\xff\x00'),
                        dict(policy='q'), dict(policy='unknown'), dict(cert='absent'),
-                       dict(cert='one'), dict(cert='singleWorld'), dict(cert='bad'), dict(cert='unfinished'), dict(policy='p\n#exit')]:
+                       dict(policy='undercount'), dict(cert='old'), dict(cert='one'), dict(cert='singleWorld'), dict(cert='bad'), dict(cert='unfinished'), dict(policy='p\n#exit')]:
             with self.subTest(**kwargs):
                 self.check(False, **kwargs)
 
