@@ -25,13 +25,20 @@ theorem avx2_exact (s : Vectors) (d a b : Reg) (out : Ymm) :
     Reference (s a) (s b) out ↔ out = vpaddq256 s d a b d := by
   rw [ref_iff, show vpaddq256 s d a b d = _ from funext (vpaddq256_lanes s d a b)]
 
-/-- Observations for the two pinned register encodings: destination arithmetic,
+theorem avx128_exact (s : Vectors) (d a b : Reg) (out : Xmm) :
+    Reference (xmm s a) (xmm s b) out ↔ out = xmm (vpaddq128 s d a b) d := by
+  rw [ref_iff, show xmm (vpaddq128 s d a b) d = _ from funext (vpaddq128_low s d a b)]
+
+/-- Observations for the three pinned register encodings: destination arithmetic,
 legacy upper-lane preservation, and the complete non-destination frame. -/
 def StepSpec (op : PackedDecode.Op) (s t : Vectors) : Prop :=
   (∀ r : Reg, r ≠ 0 → t r = s r) ∧ match op with
   | .addXmm0Xmm1 => Reference (xmm s 0) (xmm s 1) (xmm t 0) ∧
       ∀ i : Fin 4, 2 ≤ i.val → t 0 i = s 0 i
   | .addYmm0Ymm1Ymm2 => Reference (s 1) (s 2) (t 0)
+
+  | .addXmm0Xmm1Xmm2 => Reference (xmm s 1) (xmm s 2) (xmm t 0) ∧
+      ∀ i : Fin 4, 2 ≤ i.val → t 0 i = 0
 
 /-- Exact result of fetching the specified complete encoding under normal
 completion assumptions. Not a decoder for alternative encodings. -/
@@ -60,6 +67,18 @@ theorem bytes_exact (op : PackedDecode.Op) (f : PackedDecode.Features) (s t : Ve
       funext r; by_cases hr : r = 0
       · subst r; exact ((avx2_exact _ _ _ _ _).1 lanes).symm
       · simp [vpaddq256, put, hr, frame r hr]
+    rw [same]
+  · intro he; cases he
+    refine ⟨fun r hr => put_other _ _ _ _ hr, (avx128_exact _ _ _ _ _).2 rfl, ?_⟩
+    intro i hi; exact (upper_difference s 0 1 2 i hi).2
+  · rintro ⟨frame, lo, hi⟩
+    have eqn := (avx128_exact s 0 1 2 (xmm t 0)).1 lo
+    have same : vpaddq128 s 0 1 2 = t := by
+      funext r i; by_cases hr : r = 0
+      · subst r; by_cases low : i.val < 2
+        · exact (congrFun eqn (⟨i.val,low⟩ : Fin 2)).symm
+        · exact ((upper_difference s 0 1 2 i (by omega)).2).trans (hi i (by omega)).symm
+      · simp [vpaddq128, put, hr, frame r hr]
     rw [same]
 
 end FormLang.Hardware.IntelSDM.PackedAdd

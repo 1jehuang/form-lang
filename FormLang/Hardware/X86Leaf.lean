@@ -18,6 +18,8 @@ def executePacked (f : Features) (bs : List UInt8) (s : Vectors) : Except Refusa
   | .ready .addXmm0Xmm1 => .ok (paddq s 0 1)
   | .ready .addYmm0Ymm1Ymm2 => .ok (vpaddq256 s 0 1 2)
 
+  | .ready .addXmm0Xmm1Xmm2 => .ok (vpaddq128 s 0 1 2)
+
 theorem avx2_result (f : Features) (s : Vectors) (h : enabled f .addYmm0Ymm1Ymm2 = true) :
     ∃ t, executePacked f [0xc5,0xf5,0xd4,0xc2] s = .ok t ∧
       (∀ i, t 0 i = s 1 i + s 2 i) ∧ ∀ r : Reg, r ≠ 0 → t r = s r := by
