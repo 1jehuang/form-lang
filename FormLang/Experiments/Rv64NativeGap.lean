@@ -49,4 +49,73 @@ theorem no_exact_match (a : Fin 27) (P : List RInstr) (hc : lowerA (source a) = 
     change some (RInstr.add TP TP GP) = some RInstr.ecall at halt
     cases halt
 
+/-! ## Unrestricted source lists, current compiler, safe simulated runs -/
+open Isa
+
+private theorem store_cost {C P pc ra rs} (ok : lowerA C = .ok P)
+    (hf : fetch C pc = some (.basic (.st ra rs))) : rvLen (.basic (.st ra rs)) = 3 := by
+  unfold fetch at hf
+  split at hf <;> try contradiction
+  obtain ⟨hk, hi⟩ := List.getElem?_eq_some_iff.mp hf
+  obtain ⟨b, _, _, hb, _, _⟩ := (lowerFrom_layout C C 0 P ok).1 pc.toNat hk
+  rw [hi] at hb
+  obtain ⟨ha, hs, _⟩ := lowerB_st hb
+  exact rvLen_st ha hs
+
+/-- Independent of program shape, control flow, PCs, and window size. -/
+theorem memory_change_cost {C P N a s b u c n} (ok : lowerA C = .ok P)
+    (run : SRun C N a s b u c n) (change : s.mem ≠ u.mem) : 3 ≤ n := by
+  induction run with
+  | refl => exact False.elim (change rfl)
+  | @step pc s i pc' s' c stop u rest n hf hs _ _ ih =>
+    by_cases same : s.mem = s'.mem
+    · have := ih (fun h => change (same.trans h)); omega
+    · cases i with
+      | basic inst =>
+        cases inst <;> simp only [stepI, Prod.mk.injEq] at hs <;> obtain ⟨_, rfl, _⟩ := hs <;> try exact False.elim (same rfl)
+        rw [store_cost ok hf]; omega
+      | bz | jmp => simp_all [stepI]
+
+def writeZero (s : MSt) : MSt := {s with mem := upd s.mem 0 (s.regs 0)}
+def nativeStore : List RInstr := [.sd 5 GP, .ecall]
+
+/-- Native code implements the complete represented post-state, not just its word zero. -/
+theorem native_write {gp N s t} (h : Rel gp N s t) :
+    ∃ u, RSteps nativeStore 0 t 1 u 1 ∧ fetchR nativeStore 1 = some .ecall ∧
+      Rel gp N (writeZero s) u := by
+  refine ⟨_, RSteps.one (i := .sd 5 GP) rfl rfl, rfl, ?_⟩
+  refine ⟨h.gpx, h.reg, h.word, ?_, ?_, h.room⟩
+  · intro a ha
+    change upd t.mem (t.rd GP) (t.rd 5) (gp + 8*a) = upd s.mem 0 (s.regs 0) a
+    rw [GP, rd_nz _ (by decide), h.gpx, show t.rd 5 = s.regs 0 from h.rd (r := 0) (by decide)]
+    by_cases hz : a = 0
+    · simp [hz, upd]
+    · simp [upd, hz, show 8*a ≠ 0 by omega, h.mem a ha]
+  · intro a ha
+    change upd s.mem 0 (s.regs 0) a < _
+    by_cases hz : a = 0 <;> simp [upd, hz, h.word 0 (by decide), h.mword a ha]
+
+/-- On inputs where the store is observable, not even a source program chosen
+for that individual input can safely implement it at the native cost of one. -/
+theorem no_source_write_at_one {N} (s : MSt) (different : s.mem 0 ≠ s.regs 0) :
+    ¬ ∃ C P u c, lowerA C = .ok P ∧ SRun C N 0 s C.length u c 1 ∧ u.mem 0 = s.regs 0 := by
+  rintro ⟨C, P, u, c, ok, run, wrote⟩
+  have := memory_change_cost ok run (fun e => different ((congrFun e 0).trans wrote))
+  omega
+
+/-- Concrete nonvacuous separation: one mapped word, initially zero, input one.
+The existential input is chosen before the universal exclusion of source lists. -/
+theorem store_separation : ∃ (s : MSt) (t u : RSt), Rel GP_VA 1 s t ∧
+    RSteps nativeStore 0 t 1 u 1 ∧ fetchR nativeStore 1 = some .ecall ∧
+    Rel GP_VA 1 (writeZero s) u ∧
+    ¬ ∃ C P v c, lowerA C = .ok P ∧ SRun C 1 0 s C.length v c 1 ∧ v.mem 0 = s.regs 0 := by
+  let s : MSt := ⟨fun _ => 1, fun _ => 0⟩
+  let t : RSt := ⟨fun r => if r = GP then GP_VA else 1, fun _ => 0⟩
+  have h : Rel GP_VA 1 s t := by
+    refine ⟨rfl, ?_, fun _ _ => by change 1 < 18446744073709551616; decide, fun _ _ => rfl, fun _ _ => by change 0 < 18446744073709551616; decide, by decide⟩
+    intro r _
+    simp [s, t, GP, show 5+r ≠ 3 by omega]
+  obtain ⟨u, run, halt, post⟩ := native_write h
+  exact ⟨s, t, u, h, run, halt, post, no_source_write_at_one s (by decide)⟩
+
 end FormLang.Experiments.Rv64NativeGap
