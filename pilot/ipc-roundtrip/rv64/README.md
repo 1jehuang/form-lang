@@ -12,8 +12,8 @@ one word in a0, blocks the caller until its peer sends, and resumes with the
 received word in a0. All other integer registers are clobbered. Private data
 survives the switch. No general scheduler, asynchronous queue, or timing claim.
 
-`IpcRv64.send` selects the peer, deposits the message in kernel memory, sets
-the running endpoint and loads the delivery register. The existing Sys compiler
+`IpcRv64.send` switches the memory-resident endpoint selector and leaves the
+payload in `a0`. There is no queued message or kernel inbox copy. The existing Sys compiler
 and RV64 lowering generate that code. Native assembly handles trap CSRs, saved
 PCs, PMP and register clearing. The labeled fault continuations and the
 terminal report are test instrumentation, not a general fault recovery API.
