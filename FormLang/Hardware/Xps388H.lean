@@ -50,4 +50,31 @@ def footprint (start bytes : Nat) := if bytes = 0 then 0 else (start+bytes-1)/64
 
 theorem pageFootprint (k : Nat) : footprint (64*k) 4096 = 64 := by unfold footprint; simp; omega
 
+/-- Reference specification by individual byte address, independent of the
+closed-form footprint. Addresses belong to one nonwrapping address space. -/
+def touches (start size line : Nat) : Prop :=
+  ∃ address, start ≤ address ∧ address < start + size ∧ address / 64 = line
+
+/-- Exact in both directions, for every offset and size including empty ranges. -/
+theorem footprint_exact (start size line : Nat) :
+    touches start size line ↔ start / 64 ≤ line ∧ line < start / 64 + footprint start size := by
+  unfold touches footprint
+  split <;> rename_i h
+  · subst size; simp; omega
+  · constructor
+    · rintro ⟨a, ha, hb, rfl⟩; omega
+    · intro bounds
+      by_cases inside : start ≤ 64 * line
+      · exact ⟨64 * line, inside, by omega, by omega⟩
+      · exact ⟨start, Nat.le_refl _, by omega, by omega⟩
+
+/-- Safe query: a wrapping 64-bit interval has no result in this scope. -/
+def footprint64 (start : UInt64) (size : Nat) : Option Nat :=
+  if start.toNat + size ≤ 2^64 then some (footprint start.toNat size) else none
+
+example : footprint64 63 2 = some 2 := by decide
+example : footprint64 0xffffffffffffffff 1 = some 1 := by decide
+example : footprint64 0xffffffffffffffff 2 = none := by decide
+example : footprint64 63 0 = some 0 := by decide
+
 end FormLang.Hardware.Xps388H
