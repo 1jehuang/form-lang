@@ -9,6 +9,12 @@ This is a bootable **two-task kernel**, not a general-purpose operating system. 
 3. From `linux/`, run `./fetch.sh && ./run.sh 256` on a compatible x86-64 host. See `linux/README.md` for the pinned distribution, firmware, toolchain, and results. These batch timer readings are diagnostic only.
 4. `counter/run.sh` is an independent emulator sanity check: the delta between adjacent counter reads enclosing a NOP is 2; replacing the NOP with a trapping ECALL and reading immediately in the trap handler gives 1. The Sys trace contains no guest measurement instructions.
 
+## What the Linux comparison isolates
+
+The two programs implement the same *observable exchange*, not the same kernel interface. Each Sys trap simultaneously sends to the only other task and waits for a reply. No file descriptor or pipe queue is needed. The syscall ABI allows every integer register other than `a0` to be clobbered; native glue scrubs them instead of preserving arbitrary user contexts. The two PMP layouts are fixed at link time. Linux instead performs separate `read` and `write` operations through file descriptors using its normal pipe and scheduler paths. Both sampled Linux intervals were free of timer interrupts, so those samples cannot be dismissed as timer interrupts falling inside the measured span.
+
+Only the endpoint-switch leaf is compiled from Sys. In the pinned Sys ELF `ipc_send` is 13 instructions including `ret`, called twice. That accounts for 26 of the 175 retirements; the other 149 are user code and native trap/dispatch glue. The store-minimality proof is not an instruction-minimality proof. In particular the compiler materializes the address of selector word zero and implements general saturating subtraction, although the selector is known to be a bit under the benchmark ABI.
+
 ## Results and scope
 
 * **Proved in Lean:** `switch_run`, `switch_spec`, and `switch_store_lb` show that the compiled Form ISA handoff preserves the payload, switches a valid selector, and uses one store. Every ISA competitor changing that memory-resident selector needs at least one store. Keeping the selector outside memory would be a different ABI. The proof does not cover all native trap code or establish minimal total instructions.
