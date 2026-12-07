@@ -52,7 +52,8 @@ def flipSign (w : Word) : Word := w ^^^ 0x8000000000000000
   simp [classify]
 theorem flip_finite (w : Word) : finiteValue (flipSign w) =
     (finiteValue w).map (fun d => {d with negative := !d.negative}) := by
-  by_cases h : exponent w = 2047 <;> by_cases z : exponent w = 0 <;> simp only [finiteValue, flip_exponent, flip_fraction, flip_sign, h, z, if_true, if_false] <;> rfl
+    by_cases h : exponent w = 2047 <;> by_cases z : exponent w = 0 <;>
+      simp only [finiteValue, flip_exponent, flip_fraction, flip_sign, h, z, ite_true, ite_false] <;> rfl
 
 example : finiteValue 0 = some ⟨false, 0, -1074⟩ ∧
     finiteValue 0x8000000000000000 = some ⟨true, 0, -1074⟩ := by decide
