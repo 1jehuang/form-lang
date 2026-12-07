@@ -15,6 +15,8 @@ The two programs implement the same *observable exchange*, not the same kernel i
 
 Only the endpoint-switch leaf is compiled from Sys. In the pinned Sys ELF `ipc_send` is 13 instructions including `ret`, called twice. That accounts for 26 of the 175 retirements; the other 149 are user code and native trap/dispatch glue. The store-minimality proof is not an instruction-minimality proof. In particular the compiler materializes the address of selector word zero and implements general saturating subtraction, although the selector is known to be a bit under the benchmark ABI.
 
+A matched control replaced only `ipc_send` with `ld t0,0(gp)`, `xori t0,t0,1`, `sd t0,0(gp)`, `ret`. On QEMU 11.1.4, using the standalone full-interval counter from `2283733`, all 256 rounds took 157 retired instructions and the same isolation probes passed. This saves nine instructions per handoff and two handoffs per echo. The XOR toggle assumes a valid selector (0 or 1); it is not equivalent to saturating subtraction for arbitrary corrupted selector values. This is a counterexample to instruction optimality under the benchmark ABI, not a replacement for the proved Sys implementation.
+
 ## Results and scope
 
 * **Proved in Lean:** `switch_run`, `switch_spec`, and `switch_store_lb` show that the compiled Form ISA handoff preserves the payload, switches a valid selector, and uses one store. Every ISA competitor changing that memory-resident selector needs at least one store. Keeping the selector outside memory would be a different ABI. The proof does not cover all native trap code or establish minimal total instructions.
