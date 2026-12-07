@@ -17,3 +17,5 @@ Reference: a line is touched iff at least one byte address of the requested inte
 | Cache contents, eviction, hardware prefetch and timing | Not inputs to the mathematical line-address set. No hit, fill or cycle conclusion. |
 | Page translation and virtual aliases | No address-space conversion; do not interpret a virtual footprint as a physical one. |
 | General program execution and system peripherals | Outside scope; no inference of correctness, termination, or optimality for binaries. |
+
+`lake build FormLang.Experiments.XpsSumFootprint` checks `linked_lines`: for the complete recognized SSE2 pair-sum symbol, every valid nonwrapping slice has the specified wrapping sum and exactly the input-line set computed by the target model. The proof walks individual 8/16-byte load events including the odd tail. The existing whole-symbol recognizer and sequential cursor interpretation remain trust boundaries; this is not a general x86 instruction decoder or a hardware release certificate.
