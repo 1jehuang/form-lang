@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/../../.."
+out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+lake build FormLang.Backend.Rv64
+lake env lean --run FormLang/Experiments/IpcRv64.lean "$out/send.S"
+clang --target=riscv64-unknown-elf -march=rv64im_zicsr -mabi=lp64 -nostdlib -fuse-ld=lld \
+  -Wl,--no-relax,-T,"$here/layout.ld" "$here/kernel.S" "$out/send.S" -o "$out/kernel.elf"
+timeout 10 "${QEMU:-qemu-system-riscv64}" -M virt -smp 1 -m 128M -bios none \
+  -nographic -monitor none -kernel "$out/kernel.elf" | tee "$out/uart"
+grep -Fxq 'PASS: A->B->A payload; A/B peer loads denied' "$out/uart"
