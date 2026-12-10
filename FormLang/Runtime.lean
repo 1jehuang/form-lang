@@ -120,6 +120,21 @@ def ReleaseContract.MemorySafe (c : ReleaseContract) (w : c.World) (a : Artifact
 def ReleaseContract.Correct (c : ReleaseContract) (w : c.World) (a : Artifact) : Prop :=
   (c.profile w).correct a ∧ (∀ i, c.behaves w i a) ∧ c.MemorySafe w a
 
+/-- Task behavior alone (termination and specified behavior), without the
+memory-safety requirement. -/
+def ReleaseContract.Functional (c : ReleaseContract) (w : c.World) (a : Artifact) : Prop :=
+  (c.profile w).correct a ∧ ∀ i, c.behaves w i a
+
+/-- **Safety is zero cost.** Every functionally correct artifact, safe or not,
+has a memory-safe correct artifact that is no worse on every case, every
+declared metric and modeled cycles. Then requiring safety never excludes a
+better program, so optimality among safe artifacts is optimality among all
+functionally correct ones (`Released.paretoFunctional`). -/
+def ReleaseContract.SafetyZeroCost (c : ReleaseContract) (w : c.World) : Prop :=
+  ∀ b, c.Functional w b → ∃ b', c.Correct w b' ∧
+    (∀ i m, c.cost w i b' m ≤ c.cost w i b m) ∧
+    (∀ i, (c.profile w).cycles i b' ≤ (c.profile w).cycles i b)
+
 structure Released (c : ReleaseContract) (a : Artifact) : Prop where
   hardwareExact : c.Exact
   correct : ∀ w, c.allowed w → c.Correct w a
@@ -129,6 +144,37 @@ structure Released (c : ReleaseContract) (a : Artifact) : Prop where
   accounted : ∀ w, c.allowed w → ∀ i m, c.cost w i a m = c.body w i a m + c.glue w i a m
   runtime : c.runtimeMinimum = true → ∀ w, c.allowed w → ∀ i b, c.Correct w b →
     (c.profile w).cycles i a ≤ (c.profile w).cycles i b
+  /-- Release gate: the safety requirement costs nothing in every permitted world. -/
+  safetyFree : ∀ w, c.allowed w → c.SafetyZeroCost w
+
+/-- No functionally correct competitor, even a memory-unsafe one, dominates a
+released artifact. -/
+theorem Released.paretoFunctional {c : ReleaseContract} {a : Artifact} (h : Released c a)
+    {w : c.World} (hw : c.allowed w) (i : (c.profile w).Case) {b : Artifact}
+    (hb : c.Functional w b) (weak : ∀ m, c.cost w i b m ≤ c.cost w i a m) :
+    ∀ m, ¬ c.cost w i b m < c.cost w i a m := by
+  obtain ⟨b', hb', hle, _⟩ := h.safetyFree w hw b hb
+  intro m hm
+  exact h.pareto w hw i b' hb' (fun m => Nat.le_trans (hle i m) (weak m)) m
+    (Nat.lt_of_le_of_lt (hle i m) hm)
+
+/-- With a runtime-minimum contract, no functionally correct competitor, even a
+memory-unsafe one, takes fewer modeled cycles. -/
+theorem Released.runtimeFunctional {c : ReleaseContract} {a : Artifact} (h : Released c a)
+    (hr : c.runtimeMinimum = true) {w : c.World} (hw : c.allowed w)
+    (i : (c.profile w).Case) {b : Artifact} (hb : c.Functional w b) :
+    (c.profile w).cycles i a ≤ (c.profile w).cycles i b := by
+  obtain ⟨b', hb', _, hcy⟩ := h.safetyFree w hw b hb
+  exact Nat.le_trans (h.runtime hr w hw i b' hb') (hcy i)
+
+/-- If a functionally correct artifact beats every safe one, release is denied:
+the contract's safety requirement would cost performance. -/
+theorem rejectsCostlySafety {c : ReleaseContract} {a : Artifact} {w : c.World}
+    (hw : c.allowed w) {b : Artifact} (hb : c.Functional w b) (i : (c.profile w).Case)
+    (m : c.Metric) (better : ∀ b', c.Correct w b' → c.cost w i b m < c.cost w i b' m) :
+    ¬ Released c a := fun h => by
+  obtain ⟨b', hb', hle, _⟩ := h.safetyFree w hw b hb
+  exact Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (hle i m) (better b' hb'))
 
 /-- One invalid intermediate attempt suffices to reject the exact final bytes. -/
 theorem rejectsInvalidAccess {c : ReleaseContract} {a : Artifact} {w : c.World}

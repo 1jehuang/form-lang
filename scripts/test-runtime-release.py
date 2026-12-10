@@ -82,6 +82,16 @@ theorem good : Released p [0,128,255] where
   boundary := by intros; rfl
   accounted := by intros; rfl
   runtime := by intro h; cases h
+  safetyFree := by
+    intro w _ b hb
+    have h : b.length = 3 := hb.1
+    refine ⟨[0,128,255], ⟨rfl, fun _ => rfl, fun _ _ seen =>
+      False.elim ((by decide : ([0,128,255] : Artifact) ≠ alternate) seen.1)⟩,
+      fun _ _ => ?_, fun i => ?_⟩
+    · change 3 ≤ b.length; omega
+    · change Bool at i
+      change (if i then 3 else 2*3) ≤ (if i then b.length else 2*b.length)
+      rw [h]; exact Nat.le_refl _
 theorem alternateFinal (w : p.World) : (p.profile w).correct alternate ∧
     ∀ i, p.behaves w i alternate := ⟨rfl, fun _ => rfl⟩
 theorem noDeadRead : ¬ Released p alternate := by

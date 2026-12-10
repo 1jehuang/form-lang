@@ -179,6 +179,8 @@ theorem fullCert : Released releasePolicy first where
   boundary := by intros; rfl
   accounted := by intro w _ i m; cases m <;> rfl
   runtime := fun _ w hw i b hb => (releaseCert w hw i).fastest b hb.1
+  safetyFree := fun _ _ b hb => ⟨b, ⟨hb.1, hb.2, fun _ _ h => attemptsValid h⟩,
+    fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
 /-- Now opcode 2 wins on the short input, but opcode 1 still wins on the long one. -/
 def crossover : Profile where
