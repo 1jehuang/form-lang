@@ -94,6 +94,7 @@ import FormLang.Sys.Arena
 import FormLang.Sys.Wp
 import FormLang.Sys.WpCtl
 import FormLang.Sys.PageTable
+import FormLang.Sys.X86Pte
 import FormLang.Sys.KFork
 import FormLang.Sys.Syscall
 import FormLang.Sys.KCapstone
@@ -115,6 +116,7 @@ import FormLang.Hardware.X86Leaf
 import FormLang.Hardware.IntelSDM.PackedAdd
 import FormLang.Hardware.Binary64
 import FormLang.Hardware.PagedRam
+import FormLang.Hardware.UserCopy
 import FormLang.Hardware.PackedExecution
 import FormLang.Hardware.Dma
 import FormLang.Hardware.DeviceBoundary
