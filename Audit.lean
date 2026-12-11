@@ -500,3 +500,11 @@ open FormLang
 #print axioms FormLang.Fixup.UserCopy.uc_contract
 #print axioms FormLang.Fixup.UserCopy.uc_total
 #print axioms FormLang.Hardware.UserCopy.x86_contract
+#print axioms FormLang.Sys.X86Pte.pteSet_post
+#print axioms FormLang.Sys.X86Pte.pteSet_cost
+#print axioms FormLang.Sys.X86Pte.pteSet_tlb
+#print axioms FormLang.Sys.X86Pte.pteClear_faults
+#print axioms FormLang.Sys.X86Pte.pteSet_maps
+#print axioms FormLang.Sys.X86Pte.noflush_stale
+#print axioms FormLang.Sys.X86Pte.cleared_faults
+#print axioms FormLang.Sys.X86Pte.stale_tbl

@@ -73,3 +73,5 @@ Native assembly vs. Rust experiment (timings, linked-byte proof, and mutant cont
 ## Co-development with framekernel
 
 Kernel-driven language gaps are tracked in `~/rust-kernel/docs/FORM-CODEV.md` (G1-G8). M3 items map to G1-G4.
+
+G5 (FormLang side): `FormLang/Sys/X86Pte.lean`, PTE write/clear + `invlpg` on `X86.Machine` (exact state/cost, TLB effect, clear faults, set maps, unflushed-stale witness). G6 (semantics): fault outcome and fixup tables in `FormLang/Failure.lean` (`Fixup`), `copy_from_user` contract, x86 binding `FormLang/Hardware/UserCopy.lean`. Open: emitting the fixup entry in the `.o` (needs G2), byte widths (G10), Sys-to-x86 lowering of these sequences (G1).

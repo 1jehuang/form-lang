@@ -94,6 +94,7 @@ import FormLang.Sys.Arena
 import FormLang.Sys.Wp
 import FormLang.Sys.WpCtl
 import FormLang.Sys.PageTable
+import FormLang.Sys.X86Pte
 import FormLang.Sys.KFork
 import FormLang.Sys.Syscall
 import FormLang.Sys.KCapstone
