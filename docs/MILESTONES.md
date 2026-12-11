@@ -73,3 +73,5 @@ Native assembly vs. Rust experiment (timings, linked-byte proof, and mutant cont
 ## Co-development with framekernel
 
 Kernel-driven language gaps are tracked in `~/rust-kernel/docs/FORM-CODEV.md` (G1-G8). M3 items map to G1-G4.
+
+G10 (byte memory): `FormLang/Experiments/ByteMem.lean`, build with `lake build FormLang.Experiments.ByteMem`. Byte-addressed `BSt`, 8/16/32/64-bit little-endian `ld`/`st` with an alignment precondition (misaligned accesses are stuck, hardware behavior left open). `lower_bulkCopy`: `lower (gen bulkCopy)` is the 8-byte-stride program; `bulkCopy8_spec`/`bulkCopy8_words` give a byte-exact copy at exactly `bulkCost n`. `frameZero_spec`: 4096 bytes zeroed from any 8-aligned base at exactly 2566 instr, 0 loads, 512 stores, 1025 branches. Open: generic lowering simulation for all word programs, ISA compile for `BStmt`, x86 emission, promotion out of `Experiments/`.
