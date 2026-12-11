@@ -69,3 +69,7 @@ Use case: framekernel checks cross-CPU memory ordering with Loom (exhaustive but
 7. Include TLB and page-walk ordering as a follow-on (needed for shootdowns and PT updates), sharing the TLB added in M2.2.
 
 Native assembly vs. Rust experiment (timings, linked-byte proof, and mutant controls): `pilot/x86/README.md`.
+
+## Co-development with framekernel
+
+Kernel-driven language gaps are tracked in `~/rust-kernel/docs/FORM-CODEV.md` (G1-G8). M3 items map to G1-G4.
