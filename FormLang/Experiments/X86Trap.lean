@@ -294,4 +294,137 @@ theorem irq_roundtrip (rs : List Nat) (f : St → Option St) (handler : Nat) (gf
   · show t3.kgs = s.gs; rw [k3]; rfl
   · show t3.gs = s.kgs; rw [g3]; rfl
 
+/-! ## SYSCALL entry / SYSRET exit -/
+
+/-- Per-CPU slot offsets (relative to the kernel GS base): saved user RSP and
+kernel stack top. -/
+def USP : Nat := 0
+def KSP : Nat := 1
+
+def sysStub (rs : List Nat) (f : St → Option St) : NR :=
+  ⟨[Ins.swapgs, Ins.stGs USP, Ins.ldGs KSP] ++
+    (pushes rs ++ (Ins.body f :: (pops rs ++ [Ins.ldGs USP, Ins.swapgs]))), .sysretq⟩
+
+/-- **Syscall round trip.** From any state with canonical `rip`, a kernel
+stack `K` (read from the per-CPU slot) with room for the saved registers and
+not covering the saved-RSP slot, and a total body meeting `KBody` (frame and
+saved-RSP slot kept), the stub returns to the next user instruction. Saved
+GPRs get their post-`SYSCALL` values, RCX = return `rip`, RFLAGS =
+`sysretFlags` of the user flags, user RSP and GS restored. The exit never
+faults in ring 0. -/
+theorem syscall_roundtrip (rs : List Nat) (f : St → Option St)
+    (hf : KBody rs.length [USP] f) (ht : Total f) (s : St)
+    (hc : canonical s.rip) (hrcx : RCX ∈ rs) (hr11 : R11 ∈ rs)
+    (hK : rs.length ≤ s.mem (s.kgs + KSP))
+    (hslot : s.kgs + USP < s.mem (s.kgs + KSP) - rs.length ∨ s.mem (s.kgs + KSP) ≤ s.kgs + USP) :
+    ∃ fin, (sysStub rs f).run (syscallEv s) = some fin ∧
+      (∀ q ∈ rs, fin.gpr q = (syscallEv s).gpr q) ∧ fin.gpr RCX = s.rip ∧
+      fin.rip = s.rip ∧ fin.rflags = sysretFlags s.rflags ∧ fin.rsp = s.rsp ∧
+      fin.cs = UCS ∧ cpl fin = 3 ∧ fin.gs = s.gs ∧ fin.kgs = s.kgs := by
+  let K := s.mem (s.kgs + KSP)
+  let t0 := syscallEv s
+  let t1 : St := { t0 with gs := s.kgs, kgs := s.gs, mem := upd t0.mem (s.kgs + USP) s.rsp,
+                           rsp := K }
+  let t2 : St := { t1 with rsp := t1.rsp - rs.length, mem := pushedMem t1 rs }
+  obtain ⟨t3, h3⟩ := ht t2
+  obtain ⟨r3, c3, g3, k3, m3, sl3⟩ := hf t2 t3 h3
+  have hm : ∀ i, i < rs.length → t3.mem (t3.rsp + rs.length - 1 - i) = t0.gpr (rs.getD i 0) := by
+    intro i hi
+    have e : t2.rsp = K - rs.length := rfl
+    rw [r3, m3 _ (by omega) (by omega)]
+    simp only [t2, pushedMem, t1]
+    rw [if_pos (by omega)]; congr 2; omega
+  obtain ⟨g, hg, hin, -⟩ := run_pops rs t0.gpr t3 [Ins.ldGs USP, Ins.swapgs] hm
+  have usp : t3.mem (t3.gs + USP) = s.rsp := by
+    rw [g3, sl3 USP (by simp)]
+    simp only [t2, pushedMem, t1, upd]
+    rw [if_neg (by omega)]; simp
+  have c3' : t3.cs = KCS := by rw [c3]; rfl
+  have eK : t3.rsp + rs.length = K := by rw [r3]; show K - rs.length + rs.length = K; omega
+  let t4 : St := { t3 with gpr := g, rsp := s.rsp, gs := t3.kgs, kgs := t3.gs }
+  have hrun : (sysStub rs f).run t0 = term .sysretq t4 := by
+    have c0 : cpl t0 = 0 := by simp [t0, cpl, syscallEv, KCS]
+    have e1 : ∀ rest, run (Ins.swapgs :: Ins.stGs USP :: Ins.ldGs KSP :: rest) t0 = run rest t1 := by
+      intro rest
+      simp only [run, step, c0, if_true, Option.bind_some]
+      have : (upd t0.mem (t0.kgs + USP) t0.rsp) (t0.kgs + KSP) = K := by
+        simp [upd, USP, KSP]; rfl
+      rw [this]; rfl
+    simp only [NR.run, sysStub, List.cons_append, List.nil_append]
+    rw [e1, run_pushes rs _ _ (by simpa using hK)]
+    simp only [run, step]
+    rw [show ({ t1 with rsp := t1.rsp - rs.length, mem := pushedMem t1 rs } : St) = t2 from rfl, h3]
+    simp only [Option.bind_some, hg, run, step]
+    simp [t4, cpl, c3', KCS, usp]
+  have rcx : g RCX = s.rip := by rw [hin RCX hrcx]; simp [t0, syscallEv, upd, RCX, R11]
+  have r11 : g R11 = s.rflags := by rw [hin R11 hr11]; simp [t0, syscallEv, upd, RCX, R11]
+  have hc4 : cpl t4 = 0 := by simp [t4, cpl, c3', KCS]
+  refine ⟨{ t4 with rip := s.rip, rflags := sysretFlags s.rflags, cs := UCS, ss := USS },
+    hrun.trans (by simp [term, hc4, t4, rcx, r11, hc]), hin, rcx, rfl, rfl, rfl, rfl, by simp [cpl, UCS], ?_, ?_⟩
+  · show t3.kgs = s.gs; rw [k3]
+  · show t3.gs = s.kgs; rw [g3]
+
+/-! ## Necessity of the contract clauses (counterexamples) -/
+
+/-- `SYSRET` with a non-canonical RCX faults while still at CPL 0 (SDM: #GP(0)
+taken in ring 0, with user RSP already loaded). -/
+theorem sysret_noncanonical (t : St) (h : ¬ canonical (t.gpr RCX)) : term .sysretq t = none := by
+  simp [term, h]
+
+/-- A concrete user state. -/
+def u0 : St :=
+  { gpr := fun _ => 0, rsp := 0x7000, rip := 0x400000, rflags := 0x202, cs := UCS, ss := USS,
+    gs := 0x11, kgs := 1000, mem := fun a => if a = 1000 + KSP then 500 else 0, rsp0 := 600,
+    lstar := 0xffff800000001000, fmask := 0x200 }
+
+/-- A body that overwrites the saved RCX slot with a non-canonical value
+(`ptrace` `SETREGS` on a syscall frame). It breaks only the frame clause. -/
+def badBody : St → Option St := fun t => some { t with mem := upd t.mem (t.rsp + 1) (2 ^ 63) }
+
+/-- **The frame clause is necessary.** With `badBody`, the stub reaches
+`sysretq` at CPL 0 with the user RSP loaded, and `sysretq` faults. -/
+theorem sysret_frame_needed :
+    ∃ t, run (sysStub [RCX, R11] badBody).code (syscallEv u0) = some t ∧ cpl t = 0 ∧
+      t.rsp = u0.rsp ∧ (sysStub [RCX, R11] badBody).run (syscallEv u0) = none := by
+  refine ⟨_, rfl, rfl, rfl, ?_⟩
+  simp [NR.run, sysStub, run, step, pushes, pops, term, badBody, syscallEv, u0, upd, cpl, KCS,
+    canonical, RCX, R11, USP, KSP]
+
+/-- Stub variant with the exit `swapgs` dropped. -/
+def irqNoSwap (rs : List Nat) (f : St → Option St) : NR :=
+  ⟨Ins.swapgs :: (pushes rs ++ (Ins.body f :: pops rs)), .iretq⟩
+
+/-- **Missing `swapgs` leaks the kernel GS base.** The identity body, the
+concrete user state: the stub returns to CPL 3 with `gs` = the kernel's
+per-CPU base instead of the user's. -/
+theorem missing_swapgs_leaks :
+    ∃ fin, (irqNoSwap [] some).run (deliver 0 id u0) = some fin ∧ cpl fin = 3 ∧
+      fin.gs = u0.kgs ∧ fin.gs ≠ u0.gs := by
+  refine ⟨_, rfl, rfl, rfl, by decide⟩
+
+/-- The SysV return contract for a `call`ed procedure: same CPL, return to the
+address on the stack, return address popped, callee-saved registers kept. -/
+def SysVPost (s fin : St) : Prop :=
+  cpl fin = cpl s ∧ fin.rip = s.mem s.rsp ∧ fin.rsp = s.rsp + 1 ∧
+    ∀ q ∈ [3, 5, 12, 13, 14, 15], fin.gpr q = s.gpr q
+
+/-- **Not SysV.** Any exit from CPL 0 to CPL 3 violates the SysV return
+contract, whatever the procedure. -/
+theorem iret_exit_not_sysv (s fin : St) (h0 : cpl s = 0) (h3 : cpl fin = 3) : ¬ SysVPost s fin :=
+  fun h => by rw [h.1, h0] at h3; exact absurd h3 (by decide)
+
+/-- The interrupt stub instantiated with every GPR (RSP is its own field). -/
+def allGpr : List Nat := [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+theorem irq_roundtrip_all (f : St → Option St) (handler : Nat) (gf : Nat → Nat)
+    (hf : KBody 20 [] f) (ht : Total f) (s : St) (hu : cpl s = 3) (hc : canonical s.rip)
+    (hk : 20 ≤ s.rsp0) :
+    ∃ fin, (irqStub allGpr f).run (deliver handler gf s) = some fin ∧
+      (∀ q, q < 16 → q ≠ 4 → fin.gpr q = s.gpr q) ∧ fin.rsp = s.rsp ∧ fin.rip = s.rip ∧
+      fin.rflags = s.rflags ∧ cpl fin = 3 ∧ fin.gs = s.gs := by
+  obtain ⟨fin, h, hg, hr, hi, hfl, -, -, hcpl, hgs, -⟩ :=
+    irq_roundtrip allGpr f handler gf hf ht s hu hc hk
+  refine ⟨fin, h, fun q hq h4 => hg q ?_, hr, hi, hfl, hcpl, hgs⟩
+  simp only [allGpr, List.mem_cons, List.not_mem_nil]; omega
+
 end FormLang.Experiments.X86Trap
