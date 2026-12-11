@@ -101,6 +101,7 @@ import FormLang.Sys.KCapstone
 import FormLang.Sys.KCapstone2
 import FormLang.Sys.Drivers
 import FormLang.Sys.Tso
+import FormLang.Sys.ByteMem
 import FormLang.SelfHost
 import FormLang.Front.Syntax
 import FormLang.Front.Machine
