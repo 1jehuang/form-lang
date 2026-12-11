@@ -114,6 +114,7 @@ import FormLang.Hardware.X86Leaf
 import FormLang.Hardware.IntelSDM.PackedAdd
 import FormLang.Hardware.Binary64
 import FormLang.Hardware.PagedRam
+import FormLang.Hardware.UserCopy
 import FormLang.Hardware.PackedExecution
 import FormLang.Hardware.Dma
 import FormLang.Hardware.DeviceBoundary

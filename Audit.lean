@@ -496,3 +496,7 @@ open FormLang
 #print axioms FormLang.Runtime.Certificate.ofBounds
 #print axioms FormLang.Runtime.Certificate.transfer
 #print axioms FormLang.Runtime.rejectsSlower
+#print axioms FormLang.Fixup.run_no_unhandled
+#print axioms FormLang.Fixup.UserCopy.uc_contract
+#print axioms FormLang.Fixup.UserCopy.uc_total
+#print axioms FormLang.Hardware.UserCopy.x86_contract
