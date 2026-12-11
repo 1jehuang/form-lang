@@ -34,8 +34,8 @@ Results (proved):
 
 * `xsave_frame`: XSAVE changes only `[base, base + size rfbm)` and no register.
 * `xrstor_frame`: XRSTOR changes no memory and no component outside RFBM.
-* `roundtrip`: XSAVE, then **any** code that keeps XCR0 and does not write the
-  area, then XRSTOR with the same mask: every requested enabled component gets
+* `roundtrip`: XSAVE, then **any** code that does not write the
+  area (XCR0 is fixed by the layout), then XRSTOR with the same mask: every requested enabled component gets
   its saved value back; others keep whatever the intermediate code left.
 * `switch_roundtrip`: two threads with disjoint areas; A is saved, B restored,
   B runs (anything not touching A's area), B saved, A restored: A's requested
