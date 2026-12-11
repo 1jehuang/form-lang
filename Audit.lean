@@ -508,3 +508,7 @@ open FormLang
 #print axioms FormLang.Sys.X86Pte.noflush_stale
 #print axioms FormLang.Sys.X86Pte.cleared_faults
 #print axioms FormLang.Sys.X86Pte.stale_tbl
+#print axioms FormLang.Backend.X64.compile_correct
+#print axioms FormLang.Backend.X64.sim
+#print axioms FormLang.Backend.X64.wrapper_correct
+#print axioms FormLang.Backend.X64.wrapper_sysv
