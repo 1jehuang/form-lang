@@ -239,14 +239,16 @@ private theorem one (cfg : Config s b cap p hi) (j : Job) (hj : Ready hi p m j)
 
 /-- Arbitrarily interleaved invocations. No CAS operands, ownership tokens,
     retry counts, success bits or history annotations required as input. -/
-inductive Run (s b cap p hi : Nat) : Mem → List Job → Nat → Prop
-  | init {m : Mem} : m 0 = b → m 1 = s → Run s b cap p hi m [] 0
-  | refill {m js g now} : Run s b cap p hi m js g → now ≤ hi →
-      Run s b cap p hi m (.refill now :: js) g
-  | take {m js g} : Run s b cap p hi m js g → Run s b cap p hi m (.take :: js) g
-  | step {m g j left right} : Run s b cap p hi m (left ++ j :: right) g →
-      Run s b cap p hi (tick cap p m j).mem (left ++ (tick cap p m j).next :: right)
-        (g + (tick cap p m j).grants)
+inductive Execution (stepFn : Nat → Nat → Mem → Job → Out) (s b cap p hi : Nat) : Mem → List Job → Nat → Prop
+  | init {m : Mem} : m 0 = b → m 1 = s → Execution stepFn s b cap p hi m [] 0
+  | refill {m js g now} : Execution stepFn s b cap p hi m js g → now ≤ hi →
+      Execution stepFn s b cap p hi m (.refill now :: js) g
+  | take {m js g} : Execution stepFn s b cap p hi m js g → Execution stepFn s b cap p hi m (.take :: js) g
+  | step {m g j left right} : Execution stepFn s b cap p hi m (left ++ j :: right) g →
+      Execution stepFn s b cap p hi (stepFn cap p m j).mem (left ++ (stepFn cap p m j).next :: right)
+        (g + (stepFn cap p m j).grants)
+
+abbrev Run := Execution tick
 
 variable {js : List Job}
 
@@ -301,4 +303,126 @@ theorem retry_25 :
   -- Decidable equality on job constructors is not needed.
   exact ⟨rfl, rfl, rfl⟩
 
+/-! ## Linked BIOS `ipi_quota::pay_debt` (release LTO)
+
+Offsets relative to pay_debt. From the first period load (+cf) through
+both take continuations (+b0 = wait, +1a8 = pay). Register renaming from
+standalone refill: RSI→RDI, R8→RSI, R9→R8, R10→R9. The take uses RCX for
+desired and tests RAX directly. The loops no longer have a RET between
+them: project each as its own invocation, allowing arbitrary interference
+between them. Fixed code, ordinary unexceptional x86 semantics and the
+manually lifted nonbranch instructions are trusted. We check all RIP
+operands against BUCKET and compute all CAS branch destinations from code.
+-/
+namespace Bios
+
+abbrev Bytes := List Nat
+
+private def rip (next dst : Nat) : Bytes :=
+  let d := dst - next
+  [d%256, d/256%256, d/65536%256, d/16777216%256]
+
+-- Pinned non-relocated instructions, with positive RIP-relative disp32.
+def image (base bucket : Nat) : Bytes :=
+  [0x4c,0x8b,0x05] ++ rip (base+0xd6) (bucket+16) ++ -- cf mov    BUCKET+16
+  [0x48,0x8b,0x35] ++ rip (base+0xdd) (bucket+8) ++ -- d6 mov    BUCKET+8
+  [0x48,0x8b,0x0d] ++ rip (base+0xe4) (bucket+24) ++ -- dd mov    BUCKET+24
+  [0x4d,0x85,0xc0] ++ -- e4 test   %r8,%r8
+  [0x75,0x3a] ++ -- e7 jne    139963
+  [0x48,0x39,0xcf] ++ -- e9 cmp    %rcx,%rdi
+  [0x0f,0x86,0x93,0x00,0x00,0x00] ++ -- ec jbe    1399c5
+  [0xe9,0xda,0x00,0x00,0x00] ++ -- f2 jmp    139a11
+  [0x66,0x0f,0x1f,0x84,0x00,0x00,0x00,0x00,0x00] ++ -- f7 nopw   0x0(%rax,%rax,1)
+  [0x31,0xd2] ++ -- 100 xor    %edx,%edx
+  [0x49,0xf7,0xf0] ++ -- 102 div    %r8
+  [0x48,0x89,0xc2] ++ -- 105 mov    %rax,%rdx
+  [0x49,0x89,0xd1] ++ -- 108 mov    %rdx,%r9
+  [0x4d,0x0f,0xaf,0xc8] ++ -- 10b imul   %r8,%r9
+  [0x49,0x01,0xc9] ++ -- 10f add    %rcx,%r9
+  [0x48,0x89,0xc8] ++ -- 112 mov    %rcx,%rax
+  [0xf0,0x4c,0x0f,0xb1,0x0d] ++ rip (base+0x11e) (bucket+24) ++ -- 115 lock cmpxchg %r9,BUCKET+24
+  [0x48,0x89,0xc1] ++ -- 11e mov    %rax,%rcx
+  [0x74,0x2d] ++ -- 121 je     139990
+  [0x48,0x89,0xf8] ++ -- 123 mov    %rdi,%rax
+  [0x48,0x29,0xc8] ++ -- 126 sub    %rcx,%rax
+  [0x76,0x5a] ++ -- 129 jbe    1399c5
+  [0x49,0x39,0xc0] ++ -- 12b cmp    %rax,%r8
+  [0x77,0x55] ++ -- 12e ja     1399c5
+  [0x48,0x89,0xc2] ++ -- 130 mov    %rax,%rdx
+  [0x4c,0x09,0xc2] ++ -- 133 or     %r8,%rdx
+  [0x48,0xc1,0xea,0x20] ++ -- 136 shr    $0x20,%rdx
+  [0x75,0xc4] ++ -- 13a jne    139940
+  [0x31,0xd2] ++ -- 13c xor    %edx,%edx
+  [0x41,0xf7,0xf0] ++ -- 13e div    %r8d
+  [0x89,0xc2] ++ -- 141 mov    %eax,%edx
+  [0xeb,0xc3] ++ -- 143 jmp    139948
+  [0x66,0x66,0x2e,0x0f,0x1f,0x84,0x00,0x00,0x00,0x00,0x00] ++ -- 145 data16 cs nopw 0x0(%rax,%rax,1)
+  [0x48,0x8b,0x05] ++ rip (base+0x157) (bucket+0) ++ -- 150 mov    BUCKET+0
+  [0x66,0x0f,0x1f,0x84,0x00,0x00,0x00,0x00,0x00] ++ -- 157 nopw   0x0(%rax,%rax,1)
+  [0x48,0x39,0xf0] ++ -- 160 cmp    %rsi,%rax
+  [0x48,0x89,0xf1] ++ -- 163 mov    %rsi,%rcx
+  [0x48,0x0f,0x42,0xc8] ++ -- 166 cmovb  %rax,%rcx
+  [0x48,0x89,0xf7] ++ -- 16a mov    %rsi,%rdi
+  [0x48,0x29,0xcf] ++ -- 16d sub    %rcx,%rdi
+  [0x48,0x01,0xd1] ++ -- 170 add    %rdx,%rcx
+  [0x48,0x39,0xfa] ++ -- 173 cmp    %rdi,%rdx
+  [0x48,0x0f,0x43,0xce] ++ -- 176 cmovae %rsi,%rcx
+  [0xf0,0x48,0x0f,0xb1,0x0d] ++ rip (base+0x183) (bucket+0) ++ -- 17a lock cmpxchg %rcx,BUCKET+0
+  [0x75,0xdb] ++ -- 183 jne    1399a0
+  [0x48,0x8b,0x05] ++ rip (base+0x18c) (bucket+0) ++ -- 185 mov    BUCKET+0
+  [0x0f,0x1f,0x40,0x00] ++ -- 18c nopl   0x0(%rax)
+  [0x48,0x85,0xc0] ++ -- 190 test   %rax,%rax
+  [0x0f,0x84,0x17,0xff,0xff,0xff] ++ -- 193 je     1398f0
+  [0x48,0x8d,0x48,0xff] ++ -- 199 lea    -0x1(%rax),%rcx
+  [0xf0,0x48,0x0f,0xb1,0x0d] ++ rip (base+0x1a6) (bucket+0) ++ -- 19d lock cmpxchg %rcx,BUCKET+0
+  [0x75,0xe8] -- 1a6 jne    1399d0
+
+/-- PC after a taken rel8. -/
+def dst (bytes : Bytes) (pc : Nat) :=
+  let d := bytes[pc+1-0xcf]?.getD 0
+  if d < 128 then pc+2+d else pc+2+d-256
+
+def accept (base bucket : Nat) (bytes : Bytes) : Bool :=
+  decide (base + 0x1a6 ≤ bucket ∧ bucket + 24 < base + 2^31 ∧ bucket + 32 ≤ W ∧
+    bucket % 8 = 0 ∧ bytes = image base bucket ∧
+    dst bytes 0x121 = 0x150 ∧ dst bytes 0x183 = 0x160 ∧ dst bytes 0x1a6 = 0x190)
+
+/-- Use ZF and the actual encoded destinations to select each continuation.
+    The remaining fixed straight-line and pre-CAS blocks share the lifts above. -/
+def retire (bytes : Bytes) (cap p : Nat) (m : Mem) : Job → Out
+  | .claim now l =>
+    let ax := now - l
+    if now ≤ l then ⟨m, .done, 0⟩ else
+    if p > ax then ⟨m, .done, 0⟩ else
+    let dx := if (ax ||| p) >>> 32 ≠ 0 then wide.run ax p else (ax % 2^32) / (p % 2^32)
+    let pc := if m 0 = l then dst bytes 0x121 else 0x123
+    ⟨locked m 0 l ((dx*p%W+l)%W), if pc = 0x150 then .loadCredit now dx else .claim now (m 0), 0⟩
+  | .credit now k t =>
+    let pc := if m 1 ≠ t then dst bytes 0x183 else 0x185
+    ⟨(addTokens.run m now k t cap).mem, if pc = 0x160 then .credit now k (m 1) else .done, 0⟩
+  | .debit t =>
+    if t = 0 then ⟨m, .done, 0⟩ else
+    let pc := if m 1 ≠ t then dst bytes 0x1a6 else 0x1a8
+    let m' := locked m 1 t (t-1)
+    if pc = 0x190 then ⟨m', .debit (m 1), 0⟩ else ⟨m', .done, 1⟩
+  | j => tick cap p m j
+
+theorem branches {base bucket bytes} (ok : accept base bucket bytes) : retire bytes = tick := by
+  obtain ⟨_, _, _, _, _, h, c, d⟩ := of_decide_eq_true ok
+  funext cap p m j
+  cases j with
+  | claim now l => by_cases e : m 0 = l <;> simp [retire, tick, compute, advance, h, e]
+  | credit now k t => by_cases e : m 1 = t <;> simp [retire, tick, addTokens, c, e]
+  | debit t => by_cases e : m 1 = t <;> simp [retire, tick, subtract, d, e]
+  | _ => rfl
+
+theorem certificate {base bucket bytes} (ok : accept base bucket bytes)
+    (cfg : Config s b cap p hi) (r : Execution (retire bytes) s b cap p hi m js g) :
+    (∃ ths z n, History s b cap p hi ⟨ths, m⟩ g (pending js) z n) ∧
+    g ≤ s + (hi-b)/p ∧ ∀ j ∈ js, (retire bytes cap p m j).next = .done →
+      Floor p (retire bytes cap p m j).mem j := by
+  rw [branches ok] at r ⊢
+  exact ⟨replay cfg r, (grants_bound cfg r).1, fun _ => exit_floor cfg r⟩
+
+end Bios
 end FormLang.Sys.Tso.Ipi.BucketCode

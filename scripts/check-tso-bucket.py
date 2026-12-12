@@ -2,14 +2,16 @@
 """Check the lifted loops in FormLang.Sys.TsoBucketCode against a full HAL object.
 
 Run from anywhere: scripts/check-tso-bucket.py [path/to/rust-kernel]
-Requires lake, GNU objdump and rustc with target x86_64-unknown-none.
+Requires lake, GNU binutils, stable rustc with x86_64-unknown-none and cached
+Cargo dependencies (the same release build as check-tso-retry.py).
 Snapshot: rust-kernel 5f8feb9a638e, rustc 1.99.1 (58cf8f9c3). No stub
-modules. This checks standalone public methods, NOT callers' inlined copies.
+modules. Checks standalone methods and the BIOS inlined pay_debt loops.
 """
 import argparse
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -53,10 +55,49 @@ def method(obj, name, expected_relocs=None):
     return data
 
 
+def linked(kernel):
+    os.environ['FRAMEKERNEL'] = str(kernel)
+    retry = runpy.run_path(str(ROOT / 'scripts/check-tso-retry.py'))
+    elf = retry['build']()
+    output = retry['output']
+    symbols = output('nm', '-SC', elf).splitlines()
+
+    def symbol(name):
+        [(addr, size)] = [(int(a, 16), int(n, 16)) for line in symbols
+                          if len(fields := line.split(None, 3)) == 4
+                          for a, n, _, label in [fields] if label == 'hal::ipi_quota::' + name]
+        return addr, size
+
+    base, size = symbol('pay_debt')
+    bucket, width = symbol('BUCKET')
+    if width != 32 or size < 0x1a8:
+        raise SystemExit('unexpected BIOS symbol size')
+    start = base + 0xcf
+    dump = output('objdump', '-wd', f'--start-address={start}',
+                  f'--stop-address={base + 0x1a8}', elf)
+    raw = bytearray()
+    for pc, data in re.findall(r'^\s*([0-9a-f]+):\t([0-9a-f ]+)\t', dump, re.M):
+        if int(pc, 16) != start + len(raw):
+            raise SystemExit('noncontiguous pay_debt disassembly')
+        raw.extend(bytes.fromhex(data))
+    if len(raw) != 0x1a8 - 0xcf:
+        raise SystemExit('truncated pay_debt disassembly')
+    checks = ['open Bios', 'set_option maxRecDepth 4096', 'set_option maxHeartbeats 4000000',
+              f'def code : Bytes := {list(raw)}',
+              f'theorem accepted : accept {base} {bucket} code = true := by decide +kernel',
+              '#check certificate accepted']
+    for off in [0x115, 0x11a, 0x122, 0x183, 0x1a7]:
+        i = off - 0xcf
+        checks.append(f'example : accept {base} {bucket} (code.set {i} {raw[i] ^ 1}) = false '
+                      ':= by decide +kernel')
+    print(f'BIOS pay_debt +0xcf..+0x1a8 at {start:#x}, BUCKET at {bucket:#x}', flush=True)
+    return checks
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('kernel', nargs='?', type=Path,
-                        default=os.getenv('RUST_KERNEL_DIR', ROOT.parent / 'rust-kernel'))
+                        default=os.getenv('FRAMEKERNEL', ROOT.parent / 'rust-kernel'))
     src = parser.parse_args().kernel.resolve() / 'crates/hal/src'
     if not (src / 'ipi_bucket.rs').is_file():
         raise SystemExit(f'expected kernel sources in {src}')
@@ -94,10 +135,11 @@ def main():
             raise SystemExit(f'{body}: opcode drift at {pc:#x}')
         bad = data[:pc] + bytes([new]) + data[pc+1:]
         checks.append(f'example : {body} ≠ "{bad.hex()}" := by decide +kernel')
+    checks.extend(linked(src.parents[2]))
     subprocess.run(['lake', 'env', 'lean', '--stdin'], cwd=ROOT, check=True,
                    text=True, input='\n'.join(checks) + '\n')
     print(f'{TARGET}: HAL refill_at {len(refill)} B, try_take {len(take)} B matched; '
-          'lost-retry Rust mutant and 4 object mutants rejected')
+          'lost-retry Rust mutant and 4 object mutants rejected, BIOS matched and 5 mutants rejected')
 
 
 if __name__ == '__main__':
