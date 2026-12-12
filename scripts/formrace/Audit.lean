@@ -1,0 +1,31 @@
+import FormLang.Sys.KRace
+
+#print axioms FormLang.Sys.KCarve.no_overflow
+#print axioms FormLang.Sys.KCarve.carve_fit
+#print axioms FormLang.Sys.KCarve.carve_miss
+#print axioms FormLang.Sys.KCarve.carve_zero
+#print axioms FormLang.Sys.KCarve.carve_isa
+#print axioms FormLang.Sys.KMap.run
+#print axioms FormLang.Sys.KMap.run_isa
+#print axioms FormLang.Sys.KMap.Result.reject
+#print axioms FormLang.Sys.KMap.Result.success
+#print axioms FormLang.Sys.KMap.Result.frame
+#print axioms FormLang.Sys.KMap.Result.other
+#print axioms FormLang.Sys.KMap.Result.outside
+#print axioms FormLang.Sys.KMap.Result.safe
+#print axioms FormLang.Sys.KMap.Result.after_fence
+#print axioms FormLang.Sys.KReady.covers
+#print axioms FormLang.Sys.KReady.schedule_spec
+#print axioms FormLang.Sys.KReady.selection
+#print axioms FormLang.Sys.KReady.no_ready
+#print axioms FormLang.Sys.KReady.isolated
+#print axioms FormLang.Sys.KReady.register_frame
+#print axioms FormLang.Sys.KPipe.send_code
+#print axioms FormLang.Sys.KPipe.receive_code
+#print axioms FormLang.Sys.KPipe.send_ok
+#print axioms FormLang.Sys.KPipe.receive_ok
+#print axioms FormLang.Sys.KPipe.send_full
+#print axioms FormLang.Sys.KPipe.receive_empty
+#print axioms FormLang.Sys.KPipe.init
+#print axioms FormLang.Sys.KPipe.send_fifo
+#print axioms FormLang.Sys.KPipe.receive_fifo

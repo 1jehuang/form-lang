@@ -86,6 +86,7 @@ import FormLang.Sys.Lower
 import FormLang.Sys.Call
 import FormLang.Sys.Data
 import FormLang.Sys.Kernel
+import FormLang.Sys.KRace
 import FormLang.Sys.KSnapshot
 import FormLang.Sys.Tlb
 import FormLang.Sys.Bound

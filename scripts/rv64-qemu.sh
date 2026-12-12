@@ -10,7 +10,7 @@ run() { timeout 30 "$Q" -M virt -bios none -nographic -icount shift=0 -kernel "$
 base=$(run empty | sed -n 's/.*instret=\([0-9]*\).*/\1/p' | tr -d '\r')
 overhead=$((base - 1))   # empty payload = the single halting ecall
 fail=0
-for p in kernel store-zero; do
+for p in kernel store-zero form-kernel; do
   out=$(run "$p" | tr -d '\r')
   got=$(sed -n 's/.*instret=\([0-9]*\).*/\1/p' <<<"$out")
   pred=$(sed -n 's/rv_dynamic_pred=//p' "$O/$p.expect")
@@ -18,6 +18,9 @@ for p in kernel store-zero; do
   text=$(printf '%s' "$out" | sed '/\[rv64\]/d')
   echo "$p: measured=$((got - overhead)) predicted=$pred (monitor overhead $overhead)"
   [ "$((got - overhead))" = "$pred" ] || { echo "  MISMATCH instret"; fail=1; }
+  if [[ $p == form-kernel && $text != AMPSCI ]]; then
+    echo "  independent kernel oracle expected AMPSCI, got [$text]"; fail=1
+  fi
   if [[ $p == store-zero ]]; then
     [[ $((got - base)) == 1 ]] || { echo '  expected one payload instruction above empty'; fail=1; }
   fi

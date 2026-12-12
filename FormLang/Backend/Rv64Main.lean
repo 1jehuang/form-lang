@@ -1,4 +1,5 @@
 import FormLang.Backend.Rv64
+import FormLang.Sys.KRace
 
 /-!
 # `rv64boot`: build bootable RV64 ELF images of `Sys` programs
@@ -9,6 +10,7 @@ import FormLang.Backend.Rv64
 * `kernel.elf` : the `Sys` multi-tenant kernel demo (banner, ring of 3 tenants,
   6 scheduler `yield`s in a `whilenz` loop printing the running tenant, one
   `tAlloc` per round),
+* `form-kernel.elf`: independent supervisor workload with IPC and dynamic mapping.
 * `kernel.expect` : predicted UART text and predicted counts.
 -/
 
@@ -92,7 +94,7 @@ def main (args : List String) : IO UInt32 := do
   let dir := args.headD "."
   IO.FS.createDirAll dir
   let progs := [("empty", ([] : List Instr)), ("kernel", compile kernel),
-                ("store-zero", compile storeWordZero)]
+                ("store-zero", compile storeWordZero), ("form-kernel", compile KRace.kernel)]
   for (name, C) in progs do
     match image C with
     | .error e => IO.eprintln s!"{name}: {e}"; return 1
