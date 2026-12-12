@@ -1,3 +1,4 @@
+import FormLang.Architecture
 import FormLang.Cost
 import FormLang.Core
 import FormLang.Refine

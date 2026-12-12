@@ -838,3 +838,10 @@ open FormLang
 #print axioms FormLang.Sys.Tso.Ipi.BucketCode.retry_25
 #print axioms FormLang.Sys.Tso.Ipi.BucketCode.Bios.branches
 #print axioms FormLang.Sys.Tso.Ipi.BucketCode.Bios.certificate
+#print axioms FormLang.Architecture.Implements.total
+#print axioms FormLang.Architecture.Implements.refines
+#print axioms FormLang.Architecture.Implements.trace
+#print axioms FormLang.Architecture.weakFair.progress
+#print axioms FormLang.Architecture.Example.progress
+#print axioms FormLang.Architecture.Example.rejected
+#print axioms FormLang.Architecture.Snapshot.implementation

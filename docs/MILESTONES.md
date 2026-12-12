@@ -190,3 +190,27 @@ progress, writeback safety in the model, and reference-counted root operations.
 Costs count root operations only, excluding payload construction and recursive
 reclamation. Neither this nor the linear `KSnapshot` copy model proves constant
 cost for production process snapshots or Rust VFS updates.
+
+## M5: Native architectural specification and refinement (in progress)
+
+`FormLang.Architecture` is the Lean-native checked interface. Define a `Spec`
+(initial states, enabled actions, allowed transitions with cost, safety and its
+inductive proofs) and a state projection. Construct `Certified spec view` with
+`program` and `checked`. Lean derives the obligation from that exact `Sys`
+generator. For each safe enabled input it must terminate and implement an
+allowed step. `Implements.total` and `Implements.refines` transfer this to the
+compiled Form ISA, using determinism for every completed run. `Implements.trace`
+lifts it to successive calls starting in an initial state with enabled dispatch.
+
+`Example.progress` demonstrates `leadsTo` on compiled calls. `Example.rejected`
+proves that adding two instead of one cannot meet the same contract, even at
+the same instruction cost. `Snapshot.implementation` checks the existing Sys
+snapshot's root write, frame, result register and cost, preserving a reserved
+word provided the root is not that word. Build with `lake build FormLang.Architecture`.
+
+Scope: action boundaries, not concurrent intermediate states. `weakFair.progress`
+requires an explicit fairness hypothesis. No scheduler fairness is inferred.
+Open: compose concurrent components with interference and stuttering, certify
+initialization and dispatch in the kernel, produce counterexample traces, and
+require certificates through the final binary release path. Unregistered Sys
+programs are not automatically covered.
