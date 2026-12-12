@@ -1,4 +1,4 @@
-# Multiboot v1, flat protected mode, paging off. One CPU, no external IRQs.
+# Multiboot v1, flat protected mode, paging off. One CPU, only IRQ0 unmasked.
 .section .multiboot,"a"
 .long 0x1badb002, 0, -0x1badb002
 
@@ -8,6 +8,7 @@
 .set NX, 0x8000000000000000
 .set FRAME, 22*8                 # 15 GPRs, vector, error, five iret words
 .set TOP, 16384                  # job base to TSS.RSP0
+.set TICKS, 3                    # total IRQ0 deliveries per job
 
 .text
 .code32
@@ -50,6 +51,9 @@ long_mode:
     mov $0x8e00, %edx
     call gate
     loop 1b
+    # EDI now points at vector 32. DPL0 interrupt gate, not a user INT.
+    mov $timer_gate, %eax
+    call gate
     mov $idt+128*16, %edi
     mov $yield_gate, %eax
     mov $0xee00, %edx
@@ -70,6 +74,34 @@ long_mode:
     mov $0x3fb, %dx
     mov $3, %al
     out %al, %dx
+    # PIT channel 0, rate generator, divisor 59659 (~20 Hz). Program
+    # before resetting the PICs to discard any initial rising edge.
+    mov $0x34, %al
+    out %al, $0x43
+    mov $59659, %ax
+    out %al, $0x40
+    mov %ah, %al
+    out %al, $0x40
+    # Cascaded 8259s: vectors 32..47, slave on IRQ2, 8086 mode.
+    mov $0x11, %al
+    out %al, $0x20
+    out %al, $0xa0
+    mov $32, %al
+    out %al, $0x21
+    mov $40, %al
+    out %al, $0xa1
+    mov $4, %al
+    out %al, $0x21
+    mov $2, %al
+    out %al, $0xa1
+    mov $1, %al
+    out %al, $0x21
+    out %al, $0xa1
+    mov $0xff, %al
+    out %al, $0xa1
+    mov $0xfe, %al
+    out %al, $0x21
+    # IF stays clear until IRETQ to ring 3.
     mov $jobA, %eax
     jmp resume
 
@@ -100,6 +132,10 @@ trap\i:
     pushq $\i
     jmp interrupt
 .endr
+timer_gate:
+    pushq $0
+    pushq $32
+    jmp interrupt
 yield_gate:
     pushq $0
     pushq $128
@@ -121,14 +157,29 @@ interrupt:
     mov %cr3, %rax
     cmp 8(%rbx), %rax
     jne failed
+    cmpq $32, 120(%rsp)
+    jne synchronous
+.ifdef SPINNER
+    call trace_tick
+.endif
+    mov $0x20, %al
+    out %al, $0x20               # master EOI, including the last tick
+    jmp classify
+synchronous:
     call trace
 
-    # The only resumable event is yield. Pass no user-controlled address.
+classify:
+    # Timer delivery bypasses the invocation trace/reset hook.
     mov %rbx, %rdi
     mov 16(%rbx), %rsi
     xor %edx, %edx
     cmpq $128, 120(%rsp)
+    je validate
+    cmpq $32, 120(%rsp)
     jne dispatch
+    decq 40(%rbx)                # private budget, never replenished on yield
+    jz dispatch                  # exhausted: publish zero, never retry
+validate:
     # A user can load an arbitrary (even noncanonical) RSP before INT.
     # Never risk a ring-0 IRET fault on a malformed continuation.
     cmpq $0x1b, 168(%rsp)
@@ -221,10 +272,11 @@ data\id:
 stack\id: .zero 4096
 job\id:
     .quad job\id, root\id, job\peer, data\id, \va
-    .zero TOP-FRAME-40
+    .quad TICKS
+    .zero TOP-FRAME-48
     .quad 0,0,0,\va              # r15..r12
     .zero 11*8 + 16
-    .quad user_entry, 0x23, 2, UTOP, 0x1b
+    .quad user_entry, 0x23, 0x202, UTOP, 0x1b
 .endm
 space A,B,A,64,24
 space B,A,B,96,16

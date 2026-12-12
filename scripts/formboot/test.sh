@@ -14,23 +14,31 @@ for name in retire dispatch_isa; do
     grep -Eq "^'$name' depends on axioms: \\[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\\]$" "$d/axioms"
 done
 cp "$src"/{fixture.inc,console.inc,kernel.ld,qemu.sh} "$d/"
+bash "$src/qemu.sh" "$d" spinner
 reject() {
     local status=0
-    bash "$d/qemu.sh" "$d" >"$d/log" 2>&1 || status=$?
-    # Require a clean QEMU completion rejected by the transcript oracle.
-    if [[ $status != 1 ]] || ! grep -Fxq "FORM BOOT FAIL (case $2, QEMU status 33)" "$d/log"; then
+    bash "$d/qemu.sh" "$d" "$2" >"$d/log" 2>&1 || status=$?
+    # Require clean completion except for the deliberately stalled IRQ test.
+    if [[ $status != 1 ]] || ! grep -Fxq "FORM BOOT FAIL (case $2, QEMU status ${3:-33})" "$d/log"; then
         cat "$d/log" >&2
         echo "mutation not detected as expected: $1" >&2
         exit 1
     fi
     echo "rejected: $1"
 }
+sed '/master EOI/d' "$src/boot.S" >"$d/boot.S"
+reject 'missing IRQ0 EOI' spinner 124
+# Not just any timeout: exactly one tick and one healthy yield.
+head -n 2 "$d/golden" | cmp - "$d/serial"
+sed 's/^\.set TICKS, 3/.set TICKS, 4/' "$src/boot.S" >"$d/boot.S"
+reject 'late spinner retirement' spinner
+[[ $(grep -c '^0000000000201000 0000000000000020 ' "$d/serial") == 4 ]]
 sed '/no peer B mapping/s/\.quad 0/.quad dataB + NX + 7/' "$src/boot.S" >"$d/boot.S"
 reject 'peer PTE exposed' 2
 sed 's/stack\\id + NX/stackA + NX/' "$src/boot.S" >"$d/boot.S"
 reject 'shared user stack' 0
 # shellcheck disable=SC2016  # literal assembler immediate
-sed '/^    call trace/a\    movq $0, 24(%rsp)' "$src/boot.S" >"$d/boot.S"
+sed '/^    call trace$/a\    movq $0, 24(%rsp)' "$src/boot.S" >"$d/boot.S"
 reject 'lost register' 0
 cp "$src/boot.S" "$d/"
 # A valid linked symbol with no allocator behavior must not pass the smoke.

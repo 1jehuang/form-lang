@@ -9,6 +9,17 @@ cd "$1"
 record() { printf '%016x ' "$@"; printf '\n'; }
 expected() {
     local sp=0x204ff0
+    if [[ $1 == spinner ]]; then
+        local -a tick=(0x201000 32 0 0 "$sp" 0x201080 64 -1 0)
+        record "${tick[@]}"
+        record 0x202000 128 0 0 "$sp" 0x202090 80 0x202080 1
+        record "${tick[@]}"
+        record 0x202000 128 0 0 "$sp" 0x202090 80 0x202080 0
+        record "${tick[@]}"
+        record 0x202000 129 0 0 "$sp" 0x2020e0 0 0x202090 1
+        echo 'FORM BOOT DONE'
+        return
+    fi
     record 0x201000 128 0 0 "$sp" 0x201098 40 0x201080 1
     record 0x202000 128 0 0 "$sp" 0x202090 80 0x202080 1
     if (( $1 == 0 || $1 == 11 )); then
@@ -30,12 +41,19 @@ expected() {
     echo 'FORM BOOT DONE'
 }
 run() {
-    local status=0
-    as --64 -I "$src" --defsym CASE="$1" -o boot.o "$src/boot.S"
+    local status=0 limit=15s
+    local -a defs=(--defsym CASE="$1")
+    if [[ $1 == spinner ]]; then
+        limit=5s
+        defs=(--defsym CASE=0 --defsym SPINNER=1)
+    fi
+    as --64 -I "$src" "${defs[@]}" -o boot.o "$src/boot.S"
     ld -m elf_x86_64 -z max-page-size=4096 -T "$src/kernel.ld" \
         -o kernel boot.o dispatch.o payload.o
     objcopy -O elf32-i386 kernel boot.elf
-    timeout 15s qemu-system-x86_64 -accel tcg -m 32M -display none -monitor none \
+    # Drive the PIT from guest execution rather than host scheduling delays.
+    timeout "$limit" qemu-system-x86_64 -accel tcg -icount shift=5,sleep=off \
+        -m 32M -display none -monitor none \
         -serial stdio -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=4 \
         -kernel boot.elf >serial || status=$?
     if [[ $1 == 10 ]]; then
@@ -48,6 +66,11 @@ run() {
         exit 1
     fi
 }
+if [[ ${2:-} == spinner ]]; then
+    run spinner
+    echo 'FORM SPINNER PASS: 3 IRQ0 deliveries, A retired, B completed'
+    exit 0
+fi
 run 0
 echo 'form_carve fit OK'
 echo 'form_carve rejection OK'

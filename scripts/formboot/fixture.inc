@@ -3,6 +3,14 @@
 user_entry:
     sub $16, %rsp
     mov %r12, (%rsp)
+.ifdef SPINNER
+    cmp $A, %r12
+    jne healthy
+spin:
+    inc %r13
+    jmp spin
+healthy:
+.endif
     mov 32(%r12), %rdx
     call invoke
     int $0x80
@@ -65,6 +73,29 @@ invoke:
 
 # Read only kernel-owned aliases, even on faults with a bogus user RSP.
 .text
+.ifdef SPINNER
+# Require an in-service IRQ0 before EOI and forward progress in the loop.
+.pushsection .data
+last_count: .quad 0
+.popsection
+trace_tick:
+    mov $0x0b, %al
+    out %al, $0x20
+    in $0x20, %al
+    test $1, %al
+    jz failed
+    cmp $jobA, %rbx
+    jne failed
+    cmpq $spin, 8+136(%rsp)
+    jb failed
+    cmpq $healthy, 8+136(%rsp)
+    jae failed
+    mov 8+16(%rsp), %rax         # saved R13
+    cmp last_count, %rax
+    jbe failed
+    mov %rax, last_count
+    # Fall through to the ordinary fixture record.
+.endif
 trace:
     mov 32(%rbx), %rax
     call hex
