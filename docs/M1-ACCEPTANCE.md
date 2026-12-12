@@ -93,3 +93,13 @@ checks that the reference parses this as `.asm []` and emits zero words.
 The correct end is `OUT`, but `execute` requires `OUT < end`. A host fix must
 handle a legitimate empty image without treating an absent cursor as success.
 The gate and runner were not changed for this audit.
+
+### Follow-up: empty output fixed
+
+The runner now accepts an explicitly reported `end = OUT`, while an absent
+cursor remains an error. The serialized-source adapter accepts `A n` nodes
+with exactly `4*n` instruction words. Both runner modes now compile `A 0`
+and `S A 0 A 0` to empty output in the normal bootstrap controls. A compiler
+that returns without setting the cursor is rejected. The full
+`scripts/bootstrap.sh --check-reference` gate passed with these new controls.
+This resolves the concrete host bug, not the other original M1 gaps above.

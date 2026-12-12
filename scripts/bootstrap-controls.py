@@ -23,9 +23,20 @@ with TemporaryDirectory() as tmp:
         if output.read_bytes() != pack('<4Q', 0, 7, n, 0):
             sys.exit(f'wrong non-self compilation for L 7 {n}')
         output.unlink()
+    # An explicitly reported empty image is valid. A missing output cursor is not.
+    for probe in ('A 0\n', 'S\nA 0\nA 0\n'):
+        text.write_text(probe, encoding='ascii')
+        run(cmd, check=True, capture_output=True)
+        if output.read_bytes() != b'':
+            sys.exit('empty program produced a nonempty image')
+        output.unlink()
+    image.write_bytes(pack('<4Q', 0, 0, 0, 0))
+    result = run(cmd, capture_output=True)
+    if not result.returncode or b'invalid output cursor' not in result.stderr or output.exists():
+        sys.exit('missing output cursor was accepted')
     # Corrupt the fetched first opcode, not the seed, source or expected bytes.
     image.write_bytes(pack('<Q', 255) + code[8:])
     result = run(cmd, capture_output=True)
     if not result.returncode or b'unsupported opcode 255 at 0' not in result.stderr or output.exists():
         sys.exit('corrupt compiler was not rejected at fetch')
-    print('Controls: distinct non-self outputs and corrupt compiler rejection OK')
+    print('Controls: distinct and empty outputs, missing cursor and corrupt compiler rejection OK')

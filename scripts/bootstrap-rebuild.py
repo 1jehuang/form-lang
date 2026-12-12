@@ -21,7 +21,11 @@ def serialize(text):
             raise ValueError(f'invalid node: {line}')
         pending -= 1
         operands = list(map(int, args))
-        if tag in ('S', 'I', 'W'):
+        if tag == 'A':
+            if not operands or len(operands) != 1 + 4 * operands[0]:
+                raise ValueError(f'invalid assembly node: {line}')
+            words.extend([4, *operands])
+        elif tag in ('S', 'I', 'W'):
             if len(args) != int(tag != 'S'):
                 raise ValueError(line)
             pending += 1 if tag == 'W' else 2
@@ -52,8 +56,8 @@ def execute(image, source, fuel=5_000_000, *, text=False):
     for steps in range(fuel):
         if pc == len(code):
             # Use the compiler's output cursor, never the expected image size.
-            end = mem[OUT-1] if text else r[9]
-            if not OUT < end <= OUT + 4 * len(source) or (end-OUT) % 4:
+            end = mem.get(OUT-1, 0) if text else r[9]
+            if not OUT <= end <= OUT + 4 * len(source) or (end-OUT) % 4:
                 raise ValueError('invalid output cursor')
             return encode(mem[i] for i in range(OUT, end)), steps
         if not 0 <= pc < len(code):
