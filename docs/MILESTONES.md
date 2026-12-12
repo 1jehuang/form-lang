@@ -214,3 +214,26 @@ Open: compose concurrent components with interference and stuttering, certify
 initialization and dispatch in the kernel, produce counterexample traces, and
 require certificates through the final binary release path. Unregistered Sys
 programs are not automatically covered.
+
+## M6: Verified architecture synthesis and design-space exploration (in progress)
+
+`FormLang.Architecture.Synthesis.Family` maps design choices to M5-certified
+implementations of one spec and observation map. Supply an exact cost proof
+per action, or use `Family.straight` to derive prices from the generated code.
+`Family.compiled` ties the quoted cost to the compiled Form ISA run.
+
+`frontier` filters a finite pool by an executable constraint, then compares
+all five ISA resource counts. `mem_frontier` proves both directions: every
+admissible nondominated entry survives and no other entry does. Equal-cost
+entries are retained. `synthesize` attaches membership evidence to each result;
+`implementation` extracts the certified Sys generator. The pairwise search is
+quadratic. Only `undominated` with a coverage proof extends the result to an
+entire family. `optimal_of_bound` instead requires an attained lower bound.
+
+Run `lake build FormLang.Architecture.Lookup`. The example generates lookup
+and arithmetic implementations of 4x with optional leading fences. One load
+versus two adds is a tradeoff. Forbid loads and the two-add implementation
+is optimal even with arbitrarily many fences in the grammar. The contract
+assumes a prepared table. This does not price its construction, compare cycles,
+or claim optimality over arbitrary ISA programs. Open: synthesis of new design
+grammars, pruning during generation, workload-wide costs and scheduler designs.

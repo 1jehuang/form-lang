@@ -845,3 +845,10 @@ open FormLang
 #print axioms FormLang.Architecture.Example.progress
 #print axioms FormLang.Architecture.Example.rejected
 #print axioms FormLang.Architecture.Snapshot.implementation
+#print axioms FormLang.Architecture.Synthesis.beats_iff
+#print axioms FormLang.Architecture.Synthesis.Family.compiled
+#print axioms FormLang.Architecture.Synthesis.Family.mem_frontier
+#print axioms FormLang.Architecture.Synthesis.Family.undominated
+#print axioms FormLang.Architecture.Synthesis.Family.optimal_of_bound
+#print axioms FormLang.Architecture.Synthesis.Lookup.pareto
+#print axioms FormLang.Architecture.Synthesis.Lookup.optimal
