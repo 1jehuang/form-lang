@@ -95,6 +95,8 @@ Not in scope of a Lean formalization (tooling or hardware work): the Rust-like s
 
 Build: `lake build`. Audit: `lake env lean Audit.lean`.
 
+Check edited proofs with `scripts/check-proof.py FormLang/Sys/Tso.lean` after building imports. The checker times Lean theorem commands synchronously to avoid counting waits for earlier proofs. It warns at 500 ms, highlights proofs above 2 s, and shows 100–499 ms timings with `--profile`. These are advisory wall times, not evidence of exhaustive search. Plain `lake build` stays parallel and does not emit these hints.
+
 ## Building without Lean (stage-2 bootstrap)
 
 Lean checks proofs; it is not needed to compile form-lang programs.
