@@ -11,4 +11,5 @@ scripts/formboot/test.sh
 scripts/serverless.sh
 python3 scripts/kpages/test.py .lake/serverless/paired.elf
 python3 scripts/serverless/test_ingress.py
+python3 scripts/serverless/test_limits.py
 printf 'Form serverless development checks passed. Production release remains blocked.\n'

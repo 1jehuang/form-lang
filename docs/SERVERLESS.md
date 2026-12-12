@@ -29,8 +29,14 @@ process environment or peer. Input is newline-delimited JSON, not a network
 listener. Resubmit with the next epoch, not the same one. `{"epoch":1,
 "cancel":true}` revokes an unused ticket, not a running process. A durable
 charge precedes execution. Failure can lose a response, but does not refund
-fuel or roll back an epoch. Reserve host resources separately: bytecode fuel
-does not limit VM creation, disk, request rate, waiting or output traffic.
+fuel or roll back an epoch. Linux `prlimit` is required. The adapter enforces a single in-flight call per
+account via advisory locking and a durable 8-call burst with one token per
+second, including empty calls and cancellations. One session parses up to 1024
+records. Booting uses a 10-second QEMU deadline, 2 GiB address-space limit,
+limited file descriptors and a bounded serial transcript. These are local
+limits, not cluster-wide capacity management. A trusted supervisor must still
+bound account and session creation, aggregate CPU, memory, storage and I/O.
+The lock does not fence a VM orphaned by an uncatchable host crash.
 The ctypes adapter `local.py` is a native differential harness, not isolation.
 
 ## Evidence and trusted boundary

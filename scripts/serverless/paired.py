@@ -1,6 +1,8 @@
 """Boot two bounded bytecode invocations, never arbitrary native payloads."""
 from argparse import ArgumentParser
 from pathlib import Path
+import os
+import signal
 import struct
 import sys
 import subprocess
@@ -13,6 +15,31 @@ def encode(arg, program, gas):
     if not (0 <= arg < 256 and 0 <= gas <= 256 and len(program) <= 256):
         raise ValueError('invalid invocation bounds')
     return struct.pack('<259Q', arg, len(program), gas, *program.ljust(256, b'\0'))
+
+
+def bounded(argv, timeout, directory, *, vm=False):
+    """Keep launcher input private and bound diagnostics and descendants."""
+    limits = ['prlimit', '--core=0', '--fsize=65536', '--nofile=128',
+              '--cpu=' + str(timeout)]
+    if vm:
+        limits.append('--as=2147483648')
+    with tempfile.TemporaryFile(dir=directory) as capture:
+        proc = subprocess.Popen([*limits, '--', *argv], cwd=ROOT, start_new_session=True,
+                                stdin=subprocess.DEVNULL, stdout=capture, stderr=subprocess.DEVNULL)
+        try:
+            status = proc.wait(timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            raise
+        capture.seek(0)
+        out = capture.read(4097)
+        if len(out) > 4096:
+            raise RuntimeError('oversized guest or checker output')
+        return status, out
 
 
 def boot(image, first, second):
@@ -29,15 +56,16 @@ def boot(image, first, second):
             blob[off:off + 259 * 8] = encode(*job)
         elf = d / 'jobs.elf'
         elf.write_bytes(blob)
-        subprocess.run([sys.executable, 'scripts/kpages/check.py', elf.resolve()],
-                       cwd=ROOT, check=True, stdout=subprocess.PIPE, timeout=30)
-        q = subprocess.run(['qemu-system-x86_64', '-nodefaults', '-display', 'none',
+        status, _ = bounded([sys.executable, 'scripts/kpages/check.py', elf.resolve()], 30, d)
+        if status != 0:
+            raise RuntimeError('image rejected')
+        status, output = bounded(['qemu-system-x86_64', '-nodefaults', '-display', 'none',
                             '-accel', 'tcg', '-m', '32M', '-monitor', 'none', '-serial', 'stdio',
                             '-nic', 'none', '-no-reboot', '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
-                            '-kernel', elf], timeout=10, stdout=subprocess.PIPE, text=True)
-        lines = q.stdout.splitlines()
-        if q.returncode != 33 or len(lines) != 3 or lines[2] != 'FORM BOOT DONE':
-            raise RuntimeError(f'incomplete guest execution: {q.returncode} {lines}')
+                            '-kernel', elf], 10, d, vm=True)
+        lines = output.decode('ascii').splitlines()
+        if status != 33 or len(lines) != 3 or lines[2] != 'FORM BOOT DONE':
+            raise RuntimeError(f'incomplete guest execution: {status} {lines}')
         results = []
         for i, line in enumerate(lines[:2]):
             slot, ok, value = [int(word, 16) for word in line.split()]

@@ -7,7 +7,9 @@ cannot authorize replay from the same account. Trusted storage must exclude
 rollback and concurrent replacement of the database.
 """
 import argparse
+import fcntl
 import json
+import time
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -18,6 +20,10 @@ from paired import boot, ROOT
 
 IMAGE = ROOT / '.lake/serverless/paired.elf'
 MAX = (1 << 64) - 1
+# Integer token bucket: 8 immediate calls, then one per second. Accounted
+# separately from VM fuel so zero-length calls and cancellations are bounded.
+PERIOD = 1_000_000_000
+BURST = 8
 
 
 def init(path, fuel):
@@ -48,6 +54,17 @@ def invoke(path, request, execute=boot):
                 or len(code) % 2):
             return {'status': 'rejected'}
         program = bytes.fromhex(code)
+    # Dedicated advisory lock spans both reservation and execution. Never
+    # hold a SQLite transaction while booting a VM. Fail closed on contention.
+    with path.with_suffix(path.suffix + '.busy').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {'status': 'rejected'}
+        return _reserved(path, epoch, cancel, program, request.get('input'), execute)
+
+
+def _reserved(path, epoch, cancel, program, arg, execute):
     uri = path.resolve().as_uri() + '?mode=rw'
     with closing(sqlite3.connect(uri, uri=True)) as db, db:
         db.execute('PRAGMA synchronous=FULL')
@@ -55,6 +72,15 @@ def invoke(path, request, execute=boot):
         current, fuel = map(int, db.execute('SELECT epoch, fuel FROM lane WHERE id=1').fetchone())
         if epoch != current or len(program) > fuel:
             return {'status': 'rejected'}
+        db.execute('CREATE TABLE IF NOT EXISTS rate(id INTEGER PRIMARY KEY CHECK(id=1), '
+                   'updated INTEGER NOT NULL, credit INTEGER NOT NULL)')
+        now = time.time_ns()
+        updated, credit = db.execute('SELECT updated, credit FROM rate WHERE id=1').fetchone() or (now, BURST*PERIOD)
+        # A backward clock step must not grant extra tokens.
+        credit = min(BURST*PERIOD, credit + max(0, now - updated))
+        if credit < PERIOD:
+            return {'status': 'rejected'}
+        db.execute('INSERT OR REPLACE INTO rate VALUES(1,?,?)', (max(now, updated), credit-PERIOD))
         db.execute('UPDATE lane SET epoch=?,fuel=? WHERE id=1',
                    (str(epoch + 1), str(fuel - len(program))))
     if cancel:
@@ -74,7 +100,11 @@ def unique(pairs):
 
 
 def serve(path, stream):
-    while line := stream.readline(1025):
+    # Bound parser work per session, even when nothing is admitted.
+    for _ in range(1024):
+        line = stream.readline(1025)
+        if not line:
+            return
         if len(line) > 1024 or not line.endswith(b'\n'):
             raise SystemExit('oversize or incomplete record')
         try:
