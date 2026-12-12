@@ -19,7 +19,8 @@ that `lowerA` preserves `Isa` semantics with an exact retired-instruction count.
   `ret`) are given their SDM effect on the 64-bit GPRs and on `CF`/`ZF` (the only
   flags read). `X86` register values are unbounded naturals, like its `add`; `sub`
   wraps mod `2^64`.
-* Branch offsets count instructions; the byte encoders in `X64` are trusted.
+* Branch offsets count instructions; `X64Enc` proves the byte encoder against an
+  SDM decoder.
 
 ## Side conditions (`Safe`)
 

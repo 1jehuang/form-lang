@@ -20,7 +20,7 @@ Preconditions (not checked by the proof): the stack and Isa window are in the
 kernel direct map of the `X86` model (`KBASE + 48 ≤ rsp`), register and memory
 values are 64-bit, and the Isa run is `Safe`. Not covered: red zone use (none is
 made), signals/interrupts, unwinding tables, vector/x87 state (untouched by the
-emitted code but not modeled), and the byte encoder (trusted).
+emitted code but not modeled). The byte encoder is proved in `X64Enc`.
 -/
 
 set_option linter.deprecated false

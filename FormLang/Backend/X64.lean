@@ -40,8 +40,9 @@ Supported Isa subset: `li`, `add`, `sub`, `ld`, `st`, `ldw`, `stw`, `bz`, `jmp`.
 | `jmp d`    | `jmp rel32`                                                  | 1 |
 
 Abstract branch offsets count instructions; `encodeAll` converts them to byte
-displacements. The byte encoders are trusted (checked by `objdump` and by running
-the object, `scripts/x64-obj.sh`), not proved.
+displacements. `X64Enc.encodeAll_dec` proves the bytes decode, under an SDM-based
+decoder, to exactly the lowered instructions with branches landing on their
+targets; `scripts/x64-dec.sh` checks that decoder against `objdump`.
 -/
 
 namespace FormLang.Backend.X64
@@ -160,7 +161,7 @@ def fnCode (C : List Instr) (base : Nat) : Except String (List XInstr) := do
   if base ≥ W64 then throw "base exceeds 64 bits"
   return pro base ++ (← lowerA C (epi ++ [.ret]))
 
-/-! ## Byte encoding (trusted) -/
+/-! ## Byte encoding (proved against an SDM decoder in `X64Enc`) -/
 
 def le (n w : Nat) : List UInt8 := (List.range w).map fun i => ((n >>> (8 * i)) % 256).toUInt8
 def leI (v : Int) (w : Nat) : List UInt8 := le (v % (2 ^ (8 * w) : Int)).toNat w
@@ -223,20 +224,30 @@ def enc (rel : Int) : XInstr → Except String (List UInt8)
 /-- Byte length (independent of displacements). -/
 def blen (i : XInstr) : Nat := match enc 0 i with | .ok b => b.length | .error _ => 0
 
+/-- Byte offset of instruction `k`. -/
+def bpos (P : List XInstr) (k : Nat) : Nat := ((P.take k).map blen).sum
+
+/-- Byte displacement of the branch at `k` (to the start of instruction `k + o`,
+from the end of instruction `k`). -/
+def relAt (P : List XInstr) (k : Nat) : XInstr → Int
+  | .jz o | .jmp o => (bpos P (k + o).toNat : Int) - bpos P (k + 1)
+  | _ => 0
+
+/-- Branch targets lie in `[0, |P|]`. -/
+def brOk (P : List XInstr) (k : Nat) : XInstr → Bool
+  | .jz o | .jmp o => decide (0 ≤ (k : Int) + o ∧ (k : Int) + o ≤ P.length)
+  | _ => true
+
+def encFrom (P : List XInstr) : Nat → List XInstr → Except String (List UInt8)
+  | _, [] => .ok []
+  | k, i :: rest => do
+    if !brOk P k i then throw s!"branch at {k} out of image"
+    let b ← enc (relAt P k i) i
+    let r ← encFrom P (k + 1) rest
+    return b ++ r
+
 def encodeAll (P : List XInstr) : Except String ByteArray := do
-  let lens := P.map blen
-  let pos (k : Nat) : Int := ((lens.take k).sum : Nat)
-  let mut out : Array UInt8 := #[]
-  for (i, k) in P.zipIdx do
-    let rel := match i with
-      | .jz o | .jmp o => pos (k + o).toNat - pos (k + 1)
-      | _ => 0
-    match i with
-    | .jz o | .jmp o =>
-      if (k : Int) + o < 0 ∨ (k : Int) + o > P.length then throw s!"branch at {k} out of image"
-    | _ => pure ()
-    out := out ++ (← enc rel i).toArray
-  return ⟨out⟩
+  return ⟨(← encFrom P 0 P).toArray⟩
 
 /-! ## Relocatable ELF64 object (x86-64, `ET_REL`)
 
