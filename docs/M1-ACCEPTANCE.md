@@ -1,0 +1,95 @@
+# M1 acceptance audit, 2026-12-12
+
+**Development gate passed. Original M1 remains open.** The shipped RV64 seed
+ran once under QEMU. The resulting Form compiler recompiled its own raw text
+byte for byte under the Python Form ISA interpreter. It did not emit a new
+native ELF. The original contract is [MILESTONES.md, M1](MILESTONES.md#m1-self-hosting),
+not just the [development check](M1.md).
+
+## Ten original requirements
+
+**Proved** means a Lean result within the stated model and hypotheses.
+**Observed** means an executable check on these inputs. **Open** identifies
+what the evidence does not establish. Names below refer to `FormLang`.
+
+| # | Requirement | Evidence and remaining work |
+|---|---|---|
+| 1 | Calls, frames, return addresses and bounded stack in cost | **Proved:** `Sys.Call.bsteps_isa` implements dispatch with return tags. For recursive `tri`, `triCost_eq` gives the exact body cost and `tri_isa` gives machine execution and unchanged final memory outside `2n+1` stack words. **Open:** final memory equality is not a peak-depth invariant. Supply a stack high-water bound in the cost discipline for calls, not just this example. |
+| 2 | Tagged unions and `match` in `Sys` | **Proved:** `Sys.Data.mkRect_spec` checks construction and `Triple.matchT` verifies dispatch to the indexed arm. `construct` and `matchTag` are `Sys` operations. |
+| 3 | Arenas, linked trees, separation assertions over `MSt.mem` | **Proved:** `Sys.Arena.alloc_arena` splits sufficient space while preserving a frame. `getLeft_spec` reads a child and `setVal_tree` preserves the separated tree assertion on value update. |
+| 4 | Std.Do / `mvcgen` to `Triple` | **Proved:** `Sys.Wp.sys_of_do`, `swap_isa` and `Sys.WpCtl.Triple.of_D` bridge straight code and successful fuel-indexed control flow. `WpCtl.orDefault_D` exercises `mvcgen` on a branch. |
+| 5 | Strings, byte buffers, source in and binary out | **Proved:** `Sys.ByteMem.rdLE_wrLE`, `bulkCopy8_spec` and `Stage2.pipeline_with_length` cover byte operations and the memory contract. Input is NUL-terminated character words at `TXT`, output starts at `OUT`, exclusive end at `OUT-1`. **Observed:** host loading and little-endian file extraction. **Open:** these are not verified `Sys` file operations or a general string implementation. The host misses empty output (below). |
+| 6 | Port lexer, parser and AST to `Sys` and agree with Lean | **Proved:** `Front.fin_lex_parse` and `front_correct` stream `ser s` for `parse cs = some s`, no embedded zero, `TXT + cs.length < IN` and correctly loaded input. **Open:** `Front.front` is a `Stmt`, not a high-level `Sys` program. No equivalent rejection theorem for malformed input. |
+| 7 | Port `compile` to `Sys` and agree with stage 0 | **Proved:** `SelfHost.Stage1.stage1_spec` satisfies `CompilerSpec` for every `Stmt` supplied as `ser s` at `IN`, writing `assemble (compile s)`. `Stage2.stage1_with_length` also proves the end in register 9. **Open:** `stage1` is implemented directly as `Stmt`, the target of `Sys`, not as the requested `Sys` port. |
+| 8 | Stage-0-built stage 1 equals stage 0 on all inputs | **Proved:** `M1Acceptance.stage1Image` executes the emitted Form image on every serialized `Stmt`. `pipelineImage` covers every accepted text under #6. Both prove word equality and exact end, not just a matching prefix. **Observed:** both concrete images match Lean. **Open:** the `Sys` implementation requirement remains. These quantifiers do not cover arbitrary byte streams or certify the finite host runner. |
+| 9 | Stage-1 binary compiles itself with byte identity | **Proved:** `Stage2.stage1_fixpoint`, `two_generations` and `text_fixed_point` give source and Form machine fixed points. The next machine fetches the preceding output with separate fresh data. **Observed:** both complete file pairs matched, including lengths. Only the stage1-only path uses a Python serialization adapter. **Open:** no native compiler replacement or proof of the RV64/QEMU/host execution chain. |
+| 10 | Lean only as checker, no `sorry` or custom axioms | **Observed:** the default build passed without Lean or Lake on `PATH`. The 25 `BootstrapAudit.lean` roots and three separate roots below passed transitive `collectAxioms` checks allowing only `propext`, `Classical.choice`, `Quot.sound`, excluding `sorryAx`. **Open:** Lean still generates the native seed and reference artifacts. The audit covers those roots, not every repository declaration or executable. |
+
+## Reproduce from the repository root
+
+Bash, Python 3, GNU coreutils, `cmp`, QEMU RV64 and the repository Lake toolchain
+are required. The run used scratch `m1.4AneV1tV` under `$JCODE_SCRATCH_DIR`.
+Starting HEAD was `1d0298bb5838bf49ee5eff7f5f00567e439a620d` with local changes,
+not a pristine checkout. Relevant working tree SHA-256 values:
+
+```text
+a5d40c1e6824455627c772cd5d29cea7590c311872c7f6c0e2a4e9381c5da00d  scripts/bootstrap.sh
+574898fc7354bc8db7f05dd153e35c2b43a04998f0ba65a0f7004aac506020f0  FormLang/Stage2/Bootstrap.lean
+54550db9de783d9861f09c9c3a810429971a9b668fd79e131063a84580800b57  bootstrap/seed.elf
+```
+
+```bash
+set -eo pipefail
+D=$(mktemp -d "$JCODE_SCRATCH_DIR/m1.XXXXXXXX")
+scripts/bootstrap.sh --check-reference "$D/out" 2>&1 | tee "$D/gate.log" | tail -32
+out=$D/out
+cmp "$out/compiler2.bin" "$out/compiler3.bin"
+cmp "$out/stage2.bin" "$out/stage3.bin"
+cmp "$out/stage3.bin" "$out"/reference.*/expected.bin
+cmp "$out/compiler3.bin" "$out"/reference.*/compiler.bin
+grep -c '^M1:' "$D/gate.log"
+lake env lean scripts/m1-acceptance.lean
+```
+
+Gate, independent comparisons and supplemental Lean check exited 0. The gate
+also matched the seed, both printed sources and serialization against Lake,
+checked both pinned digests, and ran the Lean source interpreter (1,692 words).
+Both runners compiled the distinct literal probes 41 and 42 correctly and
+rejected opcode 255 at PC 0. `Stage2/Main.lean` checks printed round trips
+by comparing serializations, not by proving parser equality for all programs.
+
+| Output | Bytes | Form steps to emit | SHA-256 |
+|---|---:|---:|---|
+| `compiler2.bin` = `compiler3.bin` | 24,544 | RV64 seed, then 559,958 | `9b766a170d480c59f12d1dbc9055c8043c6c5be44d3ebb8cf1711806fbd45012` |
+| `stage1.ser` | 17,376 | host adapter | `dc0b3179b48ddf77dd6481b672252e972b1fe548a4cf03eae2dd78b835ff11f9` |
+| `stage2.bin` = `stage3.bin` | 13,536 | 288,812 then 111,475 | `31a92a617c7a7eae9914089a7f78413637a426557316572b77ca6924e3b43dff` |
+
+The supplemental check is **not** part of `bootstrap.sh`. It lifts the
+source-level results to `StepsF` for an instruction store containing the
+stage-0 image at `OUT`, not only for self-input. Form uses natural numbers
+and separate instruction/data stores. This is not a proof about Python.
+
+Default build with restricted tool search path (also exited 0):
+
+```bash
+Q=${QEMU:-$(command -v qemu-system-riscv64 || echo ~/.local/qemu-rv/usr/bin/qemu-system-riscv64)}
+mkdir "$D/bin"
+for t in bash dirname mkdir mktemp python3 seq grep sleep cp sed tr cat sha256sum cmp mv rm; do
+  ln -s "$(type -P "$t")" "$D/bin/$t"
+done
+env -i HOME="$HOME" PATH="$D/bin" QEMU="$Q" scripts/bootstrap.sh "$D/plain"
+cmp "$D/plain/compiler3.bin" "$D/out/compiler3.bin"
+cmp "$D/plain/stage3.bin" "$D/out/stage3.bin"
+```
+
+## Reproducible open boundary, separate from the passing gate
+
+```bash
+printf 'A 0\n' | python3 scripts/bootstrap-rebuild.py --text "$out/compiler3.bin" /dev/stdin "$D/empty.bin"
+```
+
+Observed exit 1, `ValueError: invalid output cursor`. `M1Acceptance.emptyAssembly`
+checks that the reference parses this as `.asm []` and emits zero words.
+The correct end is `OUT`, but `execute` requires `OUT < end`. A host fix must
+handle a legitimate empty image without treating an absent cursor as success.
+The gate and runner were not changed for this audit.
