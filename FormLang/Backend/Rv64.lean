@@ -166,6 +166,7 @@ def lowerB : Basic → Except String (List RInstr)
   | .ld rd ra => do return [.slli TP (← reg ra) 3, .add TP TP GP, .ld (← reg rd) TP]
   | .st ra rs => do return [.slli TP (← reg ra) 3, .add TP TP GP, .sd (← reg rs) TP]
   | .fence => return [.sfence]
+  | .ldw .. | .stw .. => throw "sub-word accesses are not supported by the RV64 backend"
 
 /-- RV64 length of one Isa instruction (branches/jumps are always one instruction). -/
 def rvLen : Instr → Nat

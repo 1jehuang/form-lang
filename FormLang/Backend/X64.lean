@@ -11,8 +11,8 @@ that model lacks, and proves the lowering correct with exact retired-instruction
 count. `X64Abi` proves the SysV wrapper preserves callee-saved registers, `rsp`
 and the return address.
 
-Supported Isa subset: `li`, `add`, `sub`, `ld`, `st`, `bz`, `jmp` (everything
-`bulkCopy` uses). `fence` is rejected.
+Supported Isa subset: `li`, `add`, `sub`, `ld`, `st`, `ldw`, `stw`, `bz`, `jmp`.
+`fence` is rejected.
 
 ## Machine model mapping
 
@@ -20,7 +20,9 @@ Supported Isa subset: `li`, `add`, `sub`, `ld`, `st`, `bz`, `jmp` (everything
   argument registers, in order), 16..21 → `rax r10 r11 rbx rbp r12`. Others are
   rejected. `r15` holds the base `gp` of Isa memory, `r14` and `r13` are lowering
   scratch, `rsp` is never touched by the body.
-* Isa word `a` is the 8-byte quadword at virtual address `gp + 8 a`.
+* Isa word `a` is the 8-byte quadword at virtual address `gp + 8 a`. Sub-word
+  accesses (`ldw`/`stw`) take a byte address `x`: virtual address `gp + x`, byte
+  `x % 8` of word `x / 8`.
 * Isa `add` is unbounded, lowered to `lea` (wraps at `2^64`); the proof carries the
   side condition that no sum reaches `2^64`. Isa `sub` truncates at 0, lowered exactly
   with `sub`/`cmovb`.
@@ -33,11 +35,14 @@ Supported Isa subset: `li`, `add`, `sub`, `ld`, `st`, `bz`, `jmp` (everything
 | `ld`       | `lea r14, [r15 + ra*8]; mov rd, [r14]`                       | 2 |
 | `st`       | `lea r14, [r15 + ra*8]; mov [r14], rs`                       | 2 |
 | `bz r d`   | `test r, r; jz rel32`                                        | 2 |
+| `ldw k`    | `lea r14, [r15 + ra]; movzx rd, byte/word [r14]` or `mov rd32, [r14]` | 2 |
+| `stw k`    | `lea r14, [r15 + ra]; mov [r14], rs8/rs16/rs32`              | 2 |
 | `jmp d`    | `jmp rel32`                                                  | 1 |
 
 Abstract branch offsets count instructions; `encodeAll` converts them to byte
-displacements. The byte encoders are trusted (checked by `objdump` and by running
-the object, `scripts/x64-obj.sh`), not proved.
+displacements. `X64Enc.encodeAll_dec` proves the bytes decode, under an SDM-based
+decoder, to exactly the lowered instructions with branches landing on their
+targets; `scripts/x64-dec.sh` checks that decoder against `objdump`.
 -/
 
 namespace FormLang.Backend.X64
@@ -64,6 +69,12 @@ inductive XInstr where
   | push (r : Nat)
   | pop (r : Nat)
   | ret
+  /-- Zero-extending `k`-byte load `rd ← [ra]`, `k ∈ {1, 2, 4}`
+  (`movzx r64, m8`, `movzx r64, m16`, `mov r32, m32`). -/
+  | ldz (k rd ra : Nat)
+  /-- Store the low `k` bytes of `rs` at `[ra]`, `k ∈ {1, 2, 4}`
+  (`mov m8, r8`, `mov m16, r16`, `mov m32, r32`). -/
+  | stn (k ra rs : Nat)
   deriving DecidableEq, Repr
 
 /-! ## Registers -/
@@ -99,6 +110,8 @@ def lowerB : Basic → Except String (List XInstr)
   | .ld rd ra => do return [.leaS T GP (← home ra), .ld (← home rd) T]
   | .st ra rs => do return [.leaS T GP (← home ra), .st T (← home rs)]
   | .fence => throw "fence is not supported by the x86-64 backend"
+  | .ldw k rd ra => do return [.lea T GP (← home ra), .ldz k.bytes (← home rd) T]
+  | .stw k ra rs => do return [.lea T GP (← home ra), .stn k.bytes T (← home rs)]
 
 def xLen : Instr → Nat
   | .basic b => match lowerB b with | .ok l => l.length | .error _ => 0
@@ -148,7 +161,7 @@ def fnCode (C : List Instr) (base : Nat) : Except String (List XInstr) := do
   if base ≥ W64 then throw "base exceeds 64 bits"
   return pro base ++ (← lowerA C (epi ++ [.ret]))
 
-/-! ## Byte encoding (trusted) -/
+/-! ## Byte encoding (proved against an SDM decoder in `X64Enc`) -/
 
 def le (n w : Nat) : List UInt8 := (List.range w).map fun i => ((n >>> (8 * i)) % 256).toUInt8
 def leI (v : Int) (w : Nat) : List UInt8 := le (v % (2 ^ (8 * w) : Int)).toNat w
@@ -161,12 +174,14 @@ def modrm (md reg rm : Nat) : UInt8 := (64 * md + 8 * (reg % 8) + rm % 8).toUInt
 def rr (w : Nat) (op : List UInt8) (reg rm : Nat) : List UInt8 :=
   [rex w reg 0 rm] ++ op ++ [modrm 3 reg rm]
 
-/-- Memory operand `[base]`. -/
-def memB (op : List UInt8) (reg base : Nat) : List UInt8 :=
-  [rex 1 reg 0 base] ++ op ++
+/-- Memory operand `[base]`, `REX.W = w`, optional legacy prefix `pre` (`66`). -/
+def memW (pre : List UInt8) (w : Nat) (op : List UInt8) (reg base : Nat) : List UInt8 :=
+  pre ++ [rex w reg 0 base] ++ op ++
   (if base % 8 = 4 then [modrm 0 reg 4, 0x24]
    else if base % 8 = 5 then [modrm 1 reg 5, 0]
    else [modrm 0 reg base])
+
+def memB (op : List UInt8) (reg base : Nat) : List UInt8 := memW [] 1 op reg base
 
 /-- `lea reg, [base + idx * 2^sc]` -/
 def leaSib (reg base idx sc : Nat) : Except String (List UInt8) :=
@@ -197,24 +212,42 @@ def enc (rel : Int) : XInstr → Except String (List UInt8)
   | .push r => .ok (pushPop 0x50 r)
   | .pop r => .ok (pushPop 0x58 r)
   | .ret => .ok [0xC3]
+  | .ldz 1 rd ra => .ok (memB [0x0F, 0xB6] rd ra)
+  | .ldz 2 rd ra => .ok (memB [0x0F, 0xB7] rd ra)
+  | .ldz 4 rd ra => .ok (memW [] 0 [0x8B] rd ra)
+  | .ldz _ _ _ => .error "load width"
+  | .stn 1 ra rs => .ok (memW [] 0 [0x88] rs ra)
+  | .stn 2 ra rs => .ok (memW [0x66] 0 [0x89] rs ra)
+  | .stn 4 ra rs => .ok (memW [] 0 [0x89] rs ra)
+  | .stn _ _ _ => .error "store width"
 
 /-- Byte length (independent of displacements). -/
 def blen (i : XInstr) : Nat := match enc 0 i with | .ok b => b.length | .error _ => 0
 
+/-- Byte offset of instruction `k`. -/
+def bpos (P : List XInstr) (k : Nat) : Nat := ((P.take k).map blen).sum
+
+/-- Byte displacement of the branch at `k` (to the start of instruction `k + o`,
+from the end of instruction `k`). -/
+def relAt (P : List XInstr) (k : Nat) : XInstr → Int
+  | .jz o | .jmp o => (bpos P (k + o).toNat : Int) - bpos P (k + 1)
+  | _ => 0
+
+/-- Branch targets lie in `[0, |P|]`. -/
+def brOk (P : List XInstr) (k : Nat) : XInstr → Bool
+  | .jz o | .jmp o => decide (0 ≤ (k : Int) + o ∧ (k : Int) + o ≤ P.length)
+  | _ => true
+
+def encFrom (P : List XInstr) : Nat → List XInstr → Except String (List UInt8)
+  | _, [] => .ok []
+  | k, i :: rest => do
+    if !brOk P k i then throw s!"branch at {k} out of image"
+    let b ← enc (relAt P k i) i
+    let r ← encFrom P (k + 1) rest
+    return b ++ r
+
 def encodeAll (P : List XInstr) : Except String ByteArray := do
-  let lens := P.map blen
-  let pos (k : Nat) : Int := ((lens.take k).sum : Nat)
-  let mut out : Array UInt8 := #[]
-  for (i, k) in P.zipIdx do
-    let rel := match i with
-      | .jz o | .jmp o => pos (k + o).toNat - pos (k + 1)
-      | _ => 0
-    match i with
-    | .jz o | .jmp o =>
-      if (k : Int) + o < 0 ∨ (k : Int) + o > P.length then throw s!"branch at {k} out of image"
-    | _ => pure ()
-    out := out ++ (← enc rel i).toArray
-  return ⟨out⟩
+  return ⟨(← encFrom P 0 P).toArray⟩
 
 /-! ## Relocatable ELF64 object (x86-64, `ET_REL`)
 

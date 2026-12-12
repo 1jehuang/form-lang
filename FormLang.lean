@@ -117,6 +117,7 @@ import FormLang.Stage2.Bootstrap
 import FormLang.Backend.Rv64Proof
 import FormLang.Backend.X64Abi
 import FormLang.Backend.X64Sys
+import FormLang.Backend.X64Enc
 import FormLang.Asm
 
 import FormLang.Hardware.Xps388H

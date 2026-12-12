@@ -370,6 +370,8 @@ theorem sim_basic {gp N : Nat} {b : Basic} {L : List RInstr} {s : MSt} {t : RSt}
   | fence =>
     simp [lowerB, pure, Except.pure] at hL; subst hL
     exact ⟨by simpa [execL, exec1, execB] using hR, by simp [isSeq]⟩
+  | ldw => simp [lowerB, throw, throwThe, MonadExceptOf.throw] at hL
+  | stw => simp [lowerB, throw, throwThe, MonadExceptOf.throw] at hL
 
 /-! ## Code layout -/
 

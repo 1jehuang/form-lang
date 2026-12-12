@@ -26,6 +26,9 @@ def decInt (s m : Nat) : Int := if s = 0 then (m : Int) else -(m : Int)
 theorem decInt_encInt (d : Int) : decInt (encInt d).1 (encInt d).2 = d := by
   unfold encInt decInt; split <;> simp <;> omega
 
+def encSW : SW → Nat | .b1 => 0 | .b2 => 1 | .b4 => 2
+def decSW : Nat → Option SW | 0 => some .b1 | 1 => some .b2 | 2 => some .b4 | _ => none
+
 def encode : Instr → List Nat
   | .basic (.li rd n) => [0, rd, n, 0]
   | .basic (.add rd a b) => [1, rd, a, b]
@@ -33,6 +36,8 @@ def encode : Instr → List Nat
   | .basic (.ld rd ra) => [3, rd, ra, 0]
   | .basic (.st ra rs) => [4, ra, rs, 0]
   | .basic .fence => [5, 0, 0, 0]
+  | .basic (.ldw k rd ra) => [8, rd, ra, encSW k]
+  | .basic (.stw k ra rs) => [9, ra, rs, encSW k]
   | .bz r d => [6, r, (encInt d).1, (encInt d).2]
   | .jmp d => [7, (encInt d).1, (encInt d).2, 0]
 
@@ -46,12 +51,14 @@ def decode1 (op a b c : Nat) : Option Instr :=
   | 5 => some (.basic .fence)
   | 6 => some (.bz a (decInt b c))
   | 7 => some (.jmp (decInt a b))
+  | 8 => (decSW c).map fun k => .basic (.ldw k a b)
+  | 9 => (decSW c).map fun k => .basic (.stw k a b)
   | _ => none
 
 theorem decode1_encode (i : Instr) :
     decode1 ((encode i)[0]!) ((encode i)[1]!) ((encode i)[2]!) ((encode i)[3]!) = some i := by
   rcases i with (b | ⟨r, d⟩ | d)
-  · cases b <;> rfl
+  · cases b <;> (try rename_i k _ _; cases k) <;> rfl
   · simp [encode, decode1, decInt_encInt]
   · simp [encode, decode1, decInt_encInt]
 

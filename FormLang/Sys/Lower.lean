@@ -31,6 +31,12 @@ theorem stepI_writes (i : Instr) (pc : Int) (s : MSt) :
       split at hj
       · simp [*]
       · exact absurd rfl hj
+    | stw k ra rs =>
+      refine ⟨[s.regs ra / 8], rfl, fun j hj => ?_⟩
+      simp only [stepI, execB, upd] at hj
+      split at hj
+      · simp [*]
+      · exact absurd rfl hj
     | _ => exact ⟨[], rfl, fun j hj => absurd rfl hj⟩
   | bz => exact ⟨[], rfl, fun j hj => absurd rfl hj⟩
   | jmp => exact ⟨[], rfl, fun j hj => absurd rfl hj⟩

@@ -20,7 +20,7 @@ Preconditions (not checked by the proof): the stack and Isa window are in the
 kernel direct map of the `X86` model (`KBASE + 48 ≤ rsp`), register and memory
 values are 64-bit, and the Isa run is `Safe`. Not covered: red zone use (none is
 made), signals/interrupts, unwinding tables, vector/x87 state (untouched by the
-emitted code but not modeled), and the byte encoder (trusted).
+emitted code but not modeled). The byte encoder is proved in `X64Enc`.
 -/
 
 set_option linter.deprecated false
@@ -40,7 +40,7 @@ theorem pop_eq {r : Nat} {t : XSt} (hr : r ≠ RSP) (h : X86.KBASE ≤ t.r RSP) 
   rw [x86_ld h]
 
 @[simp] theorem exec1_df (i : XInstr) (t : XSt) : (exec1 i t).df = t.df := by
-  cases i <;> simp [exec1, x86] <;> split <;> simp
+  cases i <;> simp [exec1, x86, subLd, subSt] <;> split <;> simp
 
 theorem execL_df (L : List XInstr) (t : XSt) : (execL L t).df = t.df := by
   induction L generalizing t with

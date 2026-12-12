@@ -26,8 +26,12 @@ import FormLang.Sys.Examples
   a necessary precondition), the lowered byte program runs from any byte state
   representing the start (`BRel`) to one representing the result, at exactly
   the same cost. `lower_sim_unique`: that is the only byte run.
-* ISA compile: `raise` reads a byte program with only 64-bit scale-8 accesses
-  back as a word program (`lower_raise`), `bcompile = compile ∘ raise`,
+* Sub-word accesses: ISA `ldw`/`stw` (byte address, 1/2/4 bytes, bytes of the
+  little-endian word view) lower to scale-1 `w8`/`w16`/`w32` accesses.
+  `rdLE_sub`, `rdLE_wrLE_sub`: an aligned sub-word access is `getB`/`putB` on the
+  word view, so `lower_sim` covers them under the alignment guard in `Fit64`.
+* ISA compile: `raise` reads a byte program with 64-bit scale-8 and sub-word
+  scale-1 accesses back as a word program (`lower_raise`), `bcompile = compile ∘ raise`,
   `bcompile_correct`. `bcompile_bulkCopy8`, `bcompile_frameZero8`; the x86 side
   is `Backend.X64Sys`.
 * `frameZero8 = lower frameZeroW` (word base): `frameZero8_spec` (proved through
@@ -280,9 +284,80 @@ theorem bwhile_exact {r : Nat} {body : BStmt} {c : Cost Res} (I : Nat → BSt �
     have := BEval.w_nz hnz hb hw
     simpa [nsm, Cost.add_assoc] using this
 
+/-! ## Sub-word accesses as digits of the word view -/
+
+/-- Reads split at any byte boundary. -/
+theorem rdLE_add (i j : Nat) (m : Nat → Nat) (a : Nat) :
+    rdLE (i + j) m a = rdLE i m a + 256 ^ i * rdLE j m (a + i) := by
+  induction i generalizing a with
+  | zero => simp [rdLE]
+  | succ i ih =>
+    rw [show i + 1 + j = (i + j) + 1 by omega]
+    simp only [rdLE, ih (a + 1), Nat.pow_succ, show a + 1 + i = a + (i + 1) by omega]
+    rw [Nat.mul_add, ← Nat.mul_assoc, Nat.mul_comm 256 (256 ^ i)]; omega
+
+/-- A word as low part, middle `k` bytes at offset `o`, and high part. -/
+theorem getB_split (lo mid hi P K : Nat) (hP : 0 < P) (hlo : lo < P) (hmid : mid < K) :
+    (lo + P * (mid + K * hi)) / P % K = mid := by
+  rw [Nat.add_mul_div_left _ _ hP, Nat.div_eq_of_lt hlo, Nat.zero_add, Nat.add_mul_mod_self_left,
+    Nat.mod_eq_of_lt hmid]
+
+/-- An aligned sub-word access lies inside one 8-byte word. -/
+theorem sw_inside (k : SW) (x : Nat) (h : x % k.bytes = 0) : x % 8 + k.bytes ≤ 8 := by
+  cases k <;> simp [SW.bytes] at * <;> omega
+
+/-- The bytes of word `x / 8` around the `k`-byte window at `x`. -/
+theorem rdLE_window (k : SW) (m : Nat → Nat) (x : Nat) (h : x % k.bytes = 0) :
+    rdLE 8 m (8 * (x / 8)) = rdLE (x % 8) m (8 * (x / 8)) + 256 ^ (x % 8) *
+      (rdLE k.bytes m x + 256 ^ k.bytes * rdLE (8 - x % 8 - k.bytes) m (x + k.bytes)) := by
+  have hi := sw_inside k x h
+  have e := rdLE_add (x % 8) (k.bytes + (8 - x % 8 - k.bytes)) m (8 * (x / 8))
+  rw [show x % 8 + (k.bytes + (8 - x % 8 - k.bytes)) = 8 by omega, rdLE_add,
+    show 8 * (x / 8) + x % 8 = x by omega] at e
+  exact e
+
+/-- **Aligned sub-word load = digits of the word view.** -/
+theorem rdLE_sub (k : SW) (m : Nat → Nat) (x : Nat) (h : x % k.bytes = 0) :
+    rdLE k.bytes m x = getB (rdLE 8 m (8 * (x / 8))) (x % 8) k.bytes := by
+  rw [rdLE_window k m x h, getB]
+  exact ((getB_split _ _ _ _ _ (Nat.pow_pos (by decide)) (rdLE_lt _ _ _)
+    (rdLE_lt _ _ _))).symm
+
+/-- **Aligned sub-word store = `putB` on the word view.** -/
+theorem rdLE_wrLE_sub (k : SW) (m : Nat → Nat) (x v a : Nat) (h : x % k.bytes = 0) :
+    rdLE 8 (wrLE k.bytes m x v) (8 * a) =
+      if a = x / 8 then putB (rdLE 8 m (8 * a)) (x % 8) k.bytes v else rdLE 8 m (8 * a) := by
+  have hi := sw_inside k x h
+  split
+  · next e =>
+    subst e
+    rw [rdLE_window k _ x h, rdLE_window k m x h, rdLE_wrLE]
+    rw [rdLE_congr (x % 8) (wrLE k.bytes m x v) m _ (fun y h1 h2 => by rw [wrLE_at, if_neg (by omega)]),
+      rdLE_congr (8 - x % 8 - k.bytes) (wrLE k.bytes m x v) m _
+        (fun y h1 h2 => by rw [wrLE_at, if_neg (by omega)])]
+    have hm := (getB_split (rdLE (x % 8) m (8 * (x / 8))) (rdLE k.bytes m x)
+      (rdLE (8 - x % 8 - k.bytes) m (x + k.bytes)) (256 ^ (x % 8)) (256 ^ k.bytes)
+      (Nat.pow_pos (by decide)) (rdLE_lt _ _ _) (rdLE_lt _ _ _))
+    unfold putB getB
+    rw [hm]
+    generalize rdLE (x % 8) m (8 * (x / 8)) = lo
+    generalize rdLE k.bytes m x = mid
+    generalize rdLE (8 - x % 8 - k.bytes) m (x + k.bytes) = hi
+    generalize 256 ^ (x % 8) = P
+    generalize 256 ^ k.bytes = K
+    rw [Nat.mul_add, Nat.mul_add, Nat.mul_comm mid P, Nat.mul_comm (v % K) P]
+    omega
+  · next e =>
+    apply rdLE_congr; intro y h1 h2; rw [wrLE_at, if_neg (by omega)]
+
 /-! ## Lowering word programs to 8-byte strides -/
 
-/-- Word `ld`/`st` become 64-bit accesses with scale 8; the rest is unchanged. -/
+def _root_.FormLang.Isa.SW.width : SW → Width | .b1 => .w8 | .b2 => .w16 | .b4 => .w32
+
+@[simp] theorem _root_.FormLang.Isa.SW.width_bytes (k : SW) : k.width.bytes = k.bytes := by cases k <;> rfl
+
+/-- Word `ld`/`st` become 64-bit accesses with scale 8; sub-word `ldw`/`stw` (byte
+addresses) become `w`-byte accesses with scale 1; the rest is unchanged. -/
 def lowerB : Basic → BBasic
   | .li rd n => .li rd n
   | .add rd a b => .add rd a b
@@ -290,6 +365,8 @@ def lowerB : Basic → BBasic
   | .ld rd ra => .ld .w64 8 rd ra
   | .st ra rs => .st .w64 8 ra rs
   | .fence => .fence
+  | .ldw k rd ra => .ld k.width 1 rd ra
+  | .stw k ra rs => .st k.width 1 ra rs
 
 /-- Inline machine code (`asm`) is not lowered, except the empty block. -/
 def lower : Stmt → Option BStmt
@@ -303,9 +380,17 @@ def lower : Stmt → Option BStmt
 /-- Lowering preserves per-instruction cost. -/
 theorem lowerB_cost (b : Basic) : bbcost (lowerB b) = bcost b := by cases b <;> rfl
 
-/-- Lowered accesses are always aligned: word programs never fault after lowering. -/
-theorem lowerB_ok (b : Basic) (st : BSt) : (lowerB b).ok st := by
-  cases b <;> simp [lowerB, BBasic.ok, Aligned, Width.bytes, Nat.mul_mod_right]
+/-- Sub-word accesses are aligned to their width (no constraint on other instructions). -/
+def SubAligned : Basic → (Nat → Nat) → Prop
+  | .ldw k _ ra, r => r ra % k.bytes = 0
+  | .stw k ra _, r => r ra % k.bytes = 0
+  | _, _ => True
+
+/-- Lowered word accesses are always aligned; sub-word accesses are aligned when
+their byte address is. -/
+theorem lowerB_ok (b : Basic) (st : BSt) (h : SubAligned b st.regs) : (lowerB b).ok st := by
+  cases b <;> simp_all [lowerB, SubAligned, BBasic.ok, Aligned, Nat.mul_mod_right] <;>
+    simp [Width.bytes]
 
 /-- The 64-bit word view of a byte memory: word `a` is bytes `[8a, 8a+8)`. -/
 def wordView (m : Nat → Nat) (a : Nat) : Nat := rdLE 8 m (8 * a)
@@ -609,7 +694,12 @@ store as `0`), so it is a precondition, stated as the guard of a `GEval` run. -/
 
 def Fit64 : Basic → MSt → Prop
   | .st _ rs, st => st.regs rs < 2 ^ 64
+  | .ldw k _ ra, st => st.regs ra % k.bytes = 0
+  | .stw k ra _, st => st.regs ra % k.bytes = 0
   | _, _ => True
+
+theorem Fit64.sub {b : Basic} {st : MSt} (h : Fit64 b st) : SubAligned b st.regs := by
+  cases b <;> simp_all [Fit64, SubAligned]
 
 def BRel (st : MSt) (b : BSt) : Prop :=
   b.regs = st.regs ∧ WF b.mem ∧ ∀ a, wordView b.mem a = st.mem a
@@ -618,9 +708,21 @@ theorem sim_basic {bb : Basic} {st : MSt} {b : BSt} (hr : BRel st b) (hf : Fit64
     BRel (execB bb st) (bexec (lowerB bb) b) := by
   obtain ⟨hreg, hwf, hm⟩ := hr
   refine ⟨?_, bexec_wf _ _ hwf, ?_⟩
-  · cases bb <;> simp [lowerB, bexec, execB, hreg, Width.bytes, ← hm, wordView]
+  · cases bb with
+    | ldw k rd ra =>
+      simp only [Fit64] at hf
+      simp only [lowerB, bexec, execB, hreg, SW.width_bytes, Nat.one_mul]
+      rw [rdLE_sub k _ _ hf, ← wordView, hm]
+    | _ => simp [lowerB, bexec, execB, hreg, Width.bytes, ← hm, wordView]
   · intro a
     cases bb with
+    | stw k ra rs =>
+      simp only [Fit64] at hf
+      simp only [lowerB, bexec, execB, SW.width_bytes, Nat.one_mul, wordView, upd, hreg]
+      rw [rdLE_wrLE_sub k _ _ _ _ hf]
+      split
+      · next e => rw [e, ← wordView, hm]
+      · exact hm a
     | st ra rs =>
       simp only [lowerB, bexec, execB, Width.bytes, wordView, upd]
       simp only [Fit64] at hf
@@ -669,7 +771,7 @@ theorem lower_sim {s : Stmt} {st st' : MSt} {c : Cost Res} (h : GEval Fit64 s st
   | @basic bb st hf =>
     intro p b hl hr
     simp only [lower, Option.some.injEq] at hl; subst hl
-    exact ⟨_, lowerB_cost bb ▸ .basic (lowerB_ok bb b), sim_basic hr hf⟩
+    exact ⟨_, lowerB_cost bb ▸ .basic (lowerB_ok bb b (hr.1 ▸ hf.sub)), sim_basic hr hf⟩
   | @seq s t st st1 st2 c1 c2 h1 h2 ih1 ih2 =>
     intro p b hl hr
     rcases lower_seq hl with ⟨rfl, hl⟩ | ⟨p1, p2, hl1, hl2, rfl⟩
@@ -739,10 +841,11 @@ theorem brel_wordOf (b : BSt) (hwf : WF b.mem) : BRel (wordOf b) b := ⟨rfl, hw
 
 /-! ## Compiling byte programs to the ISA
 
-The ISA is word-addressed. `raise` reads a byte program back as a word program
-when every access is a 64-bit access with scale 8 (an 8-byte stride), which is
-exactly the image of `lower`; other widths and scales have no ISA form and are
-rejected. `bcompile p` compiles `raise p` with the verified `compile`. -/
+The ISA memory is word-addressed, with sub-word `ldw`/`stw` on byte addresses.
+`raise` reads a byte program back as an ISA program when every access is a
+64-bit access with scale 8 (an 8-byte stride, ISA `ld`/`st`) or an 8/16/32-bit
+access with scale 1 (ISA `ldw`/`stw`), which is exactly the image of `lower`;
+other width/scale pairs have no ISA form and are rejected. `bcompile p` compiles `raise p` with the verified `compile`. -/
 
 def raiseB : BBasic → Option Basic
   | .li rd n => some (.li rd n)
@@ -751,6 +854,12 @@ def raiseB : BBasic → Option Basic
   | .ld .w64 8 rd ra => some (.ld rd ra)
   | .st .w64 8 ra rs => some (.st ra rs)
   | .fence => some .fence
+  | .ld .w8 1 rd ra => some (.ldw .b1 rd ra)
+  | .ld .w16 1 rd ra => some (.ldw .b2 rd ra)
+  | .ld .w32 1 rd ra => some (.ldw .b4 rd ra)
+  | .st .w8 1 ra rs => some (.stw .b1 ra rs)
+  | .st .w16 1 ra rs => some (.stw .b2 ra rs)
+  | .st .w32 1 ra rs => some (.stw .b4 ra rs)
   | _ => none
 
 def raise : BStmt → Option Stmt
@@ -761,7 +870,8 @@ def raise : BStmt → Option Stmt
 
 def bcompile (p : BStmt) : Option (List Instr) := (raise p).map compile
 
-theorem raiseB_lowerB (b : Basic) : raiseB (lowerB b) = some b := by cases b <;> rfl
+theorem raiseB_lowerB (b : Basic) : raiseB (lowerB b) = some b := by
+  cases b <;> (try rename_i k _ _; cases k) <;> rfl
 
 theorem lowerB_raiseB {bb : BBasic} {b : Basic} (h : raiseB bb = some b) : lowerB b = bb := by
   unfold raiseB at h; split at h <;> first | (cases h; rfl) | cases h

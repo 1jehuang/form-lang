@@ -52,6 +52,16 @@ def execT : Basic → TSt → TSt × Cost Res
   | .st ra rs, t =>
     let (pa, tl, c) := xl t (t.m.regs ra)
     (⟨{ t.m with mem := upd t.m.mem pa (t.m.regs rs) }, tl⟩, bcost (.st ra rs) + c)
+  | .ldw k rd ra, t =>
+    let x := t.m.regs ra
+    let (pa, tl, c) := xl t (x / 8)
+    (⟨{ t.m with regs := upd t.m.regs rd (getB (t.m.mem pa) (x % 8) k.bytes) }, tl⟩,
+      bcost (.ldw k rd ra) + c)
+  | .stw k ra rs, t =>
+    let x := t.m.regs ra
+    let (pa, tl, c) := xl t (x / 8)
+    (⟨{ t.m with mem := upd t.m.mem pa (putB (t.m.mem pa) (x % 8) k.bytes (t.m.regs rs)) }, tl⟩,
+      bcost (.stw k ra rs) + c)
   | .fence, t => (⟨t.m, fun _ => none⟩, bcost .fence)
   | b, t => (⟨execB b t.m, t.tlb⟩, bcost b)
 
@@ -59,6 +69,12 @@ def execT : Basic → TSt → TSt × Cost Res
 def execR : Basic → MSt → MSt
   | .ld rd ra, m => { m with regs := upd m.regs rd (m.mem (walk m (m.regs ra))) }
   | .st ra rs, m => { m with mem := upd m.mem (walk m (m.regs ra)) (m.regs rs) }
+  | .ldw k rd ra, m =>
+    let pa := walk m (m.regs ra / 8)
+    { m with regs := upd m.regs rd (getB (m.mem pa) (m.regs ra % 8) k.bytes) }
+  | .stw k ra rs, m =>
+    let pa := walk m (m.regs ra / 8)
+    { m with mem := upd m.mem pa (putB (m.mem pa) (m.regs ra % 8) k.bytes (m.regs rs)) }
   | b, m => execB b m
 
 def runT : List Basic → TSt → TSt × Cost Res
@@ -97,6 +113,8 @@ theorem tlb_step {t : TSt} (h : Coh t) (b : Basic) :
   cases b with
   | ld rd ra => exact coh_fill h _
   | st ra rs => exact coh_fill h _
+  | ldw => exact coh_fill h _
+  | stw => exact coh_fill h _
   | fence => intro u pa hu; simp [execT] at hu
   | li => exact h
   | add => exact h
@@ -242,6 +260,8 @@ theorem tlb_persists {v pa : Nat} : ∀ (bs : List Basic) (t : TSt),
     | fence => simp [Tlb.fenceFree] at hf
     | ld rd ra => exact tlb_persists bs _ hf (xl_keep h _)
     | st ra rs => exact tlb_persists bs _ hf (xl_keep h _)
+    | ldw => exact tlb_persists bs _ hf (xl_keep h _)
+    | stw => exact tlb_persists bs _ hf (xl_keep h _)
     | li => exact tlb_persists bs _ hf h
     | add => exact tlb_persists bs _ hf h
     | sub => exact tlb_persists bs _ hf h
