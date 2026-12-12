@@ -44,6 +44,7 @@ def render (pc n : Nat) : XInstr → String
   | .push r => s!"push {r64[r]!}"
   | .pop r => s!"pop {r64[r]!}"
   | .ret => "ret"
+  | .mfence => "mfence"
   | .ldz 1 rd b => s!"movzx {r64[rd]!},BYTE PTR {mem b}"
   | .ldz 2 rd b => s!"movzx {r64[rd]!},WORD PTR {mem b}"
   | .ldz _ rd b => s!"mov {r32[rd]!},DWORD PTR {mem b}"
@@ -53,6 +54,15 @@ def render (pc n : Nat) : XInstr → String
 
 def regs : List Nat := List.range 16
 
+open FormLang.Sys FormLang.Isa in
+def fenced := lowerA (compile (gen (do
+  store (arg 0) (arg 1)
+  fence
+  load (arg 2))))
+
+-- Check placement as well as the mnemonic and byte length checked by objdump.
+example : fenced = .ok [.leaS T GP 7, .st T 6, .mfence, .leaS T GP 2, .ld 0 T, .ret] := rfl
+
 def forms : List (XInstr × Int) :=
   (regs.flatMap fun a => regs.flatMap fun b =>
     [.ld a b, .st a b, .movR a b, .subR a b, .cmovb a b, .ldz 1 a b, .ldz 2 a b, .ldz 4 a b,
@@ -60,6 +70,7 @@ def forms : List (XInstr × Int) :=
     (if b = 4 then [] else [.lea a 15 b, .leaS a b b, .lea a b b])).map (·, 0) ++
   (regs.flatMap fun a => [.zero a, .test a, .push a, .pop a, .movI a (2 ^ 64 - 1 - a),
     .movI a (a * 0x0123456789abcdef % 2 ^ 64)]).map (·, 0) ++
+  (fenced.toOption.getD []).map (·, 0) ++
   [(.ret, 0), (.jz 0, 0), (.jz 0, -6), (.jz 0, 1000), (.jz 0, -(2 ^ 31)), (.jz 0, 2 ^ 31 - 1),
     (.jmp 0, 0), (.jmp 0, -5), (.jmp 0, 77777), (.jmp 0, -(2 ^ 31)), (.jmp 0, 2 ^ 31 - 1)]
 

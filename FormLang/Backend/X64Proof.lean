@@ -87,6 +87,8 @@ def exec1 : XInstr → XSt → XSt
   | .test r, t => { t with cf := false, zf := decide (t.r r = 0) }
   | .push r, t => x86 (.st RSP r) (t.set RSP (t.r RSP - 8))
   | .pop r, t => (x86 (.ld r RSP) t).set RSP (t.r RSP + 8)
+  -- Sequential projection: no store buffer or inter-thread observations in XSt.
+  | .mfence, t => t
   | .ret, t => t.set RSP (t.r RSP + 8)
   | .jz _, t | .jmp _, t => t
   | .ldz k rd ra, t => subLd k rd ra t
@@ -218,7 +220,8 @@ theorem lowerB_st {ra rs : Nat} {L : List XInstr} (h : lowerB (.st ra rs) = .ok 
     ∃ qa qs, homeO ra = some qa ∧ homeO rs = some qs ∧ L = [.leaS T GP qa, .st T qs] := by
   cases h1 : homeO ra <;> cases h2 : homeO rs <;> lowerB_tac
 
-theorem lowerB_fence {L : List XInstr} (h : lowerB .fence = .ok L) : False := by lowerB_tac
+theorem lowerB_fence {L : List XInstr} (h : lowerB .fence = .ok L) : L = [.mfence] :=
+  (Except.ok.inj h).symm
 
 theorem lowerB_ldw {k : SW} {rd ra : Nat} {L : List XInstr} (h : lowerB (.ldw k rd ra) = .ok L) :
     ∃ qd qa, homeO rd = some qd ∧ homeO ra = some qa ∧ L = [.lea T GP qa, .ldz k.bytes qd T] := by
@@ -456,7 +459,9 @@ theorem sim_basic {E : Env} {b : Basic} {L : List XInstr} {s : MSt} {t : XSt}
     · intro p hp
       simp only [setM_mem, X86.upd]
       rw [if_neg (fun e => hs.2.2 (by rw [← e]; exact hp))]; simp [exec1, hR.frame p hp]
-  | fence => exact (lowerB_fence hL).elim
+  | fence =>
+    rw [lowerB_fence hL]
+    exact ⟨hR, by simp [isSeq]⟩
   | ldw k rd ra =>
     obtain ⟨qd, qa, hd, ha, rfl⟩ := lowerB_ldw hL
     simp only [Safe, SubWin] at hs

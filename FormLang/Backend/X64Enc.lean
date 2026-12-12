@@ -110,6 +110,7 @@ def d0F (wb rb xb bb : Nat) (hx : Bool) : List Nat → Option (XInstr × Nat)
     let mr := dModrm rb xb bb t2
     if op2 = 0x84 then
       if hx then none else (rel4 t2).map fun o => (.jz o, 6)
+    else if op2 = 0xAE ∧ hx = false ∧ t2.head? = some 0xF0 then some (.mfence, 3)
     else if op2 = 0x42 ∧ wb = 1 then (mReg mr).map fun (rg, r, n) => (.cmovb rg r, n + 2)
     else if op2 = 0xB6 ∧ wb = 1 then (mNo mr).map fun (rg, b, n) => (.ldz 1 rg b, n + 2)
     else if op2 = 0xB7 ∧ wb = 1 then (mNo mr).map fun (rg, b, n) => (.ldz 2 rg b, n + 2)
@@ -185,7 +186,7 @@ def XOk : XInstr → Prop
   | .ld a b | .st a b | .movR a b | .subR a b | .cmovb a b => a < 16 ∧ b < 16
   | .zero r | .test r | .push r | .pop r => r < 16
   | .ldz k a b | .stn k a b => (k = 1 ∨ k = 2 ∨ k = 4) ∧ a < 16 ∧ b < 16
-  | .jz _ | .jmp _ | .ret => True
+  | .jz _ | .jmp _ | .ret | .mfence => True
 
 /-- The instruction with its branch displacement replaced by `rel`. -/
 def withRel (rel : Int) : XInstr → XInstr
@@ -334,6 +335,7 @@ theorem dec_rr (w : Nat) (op : List UInt8) (reg rm : Nat) (hw : w ≤ 1) (hr : r
       true (op.map UInt8.toNat ++ (modrm 3 reg rm).toNat :: rest)) := by
   simp only [rr]; bytes; rw [dec_rex w reg 0 rm hw hr (by omega) hb]; try simp
 
+set_option maxHeartbeats 300000 in
 theorem enc_dec {rel : Int} {i : XInstr} {bs : List UInt8} (hi : XOk i) (h : enc rel i = .ok bs)
     (rest : List Nat) : dec (bs.map UInt8.toNat ++ rest) = some (withRel rel i, bs.length) := by
   cases i with
@@ -415,6 +417,9 @@ theorem enc_dec {rel : Int} {i : XInstr} {bs : List UInt8} (hi : XOk i) (h : enc
     · simp only [h8, if_false]; bytes
       rw [dec_plain _ _ (by omega) (by omega)]; body
       simp [withRel] <;> omega
+  | mfence =>
+    cases h
+    rfl
   | ret =>
     simp only [enc, Except.ok.injEq] at h; subst h
     bytes; rw [dec_plain _ _ (by decide) (by decide)]; body; simp [withRel]
@@ -550,7 +555,7 @@ theorem lowerB_xok {b : Basic} {L : List XInstr} (h : lowerB b = .ok L) : ∀ i 
   | st ra rs =>
     obtain ⟨qa, qs, ha, hs, rfl⟩ := lowerB_st h
     simp [XOk, (home_lt hs).1, (home_lt ha).1, (home_lt ha).2, T, GP]
-  | fence => exact (lowerB_fence h).elim
+  | fence => simp [lowerB_fence h, XOk]
   | ldw k rd ra =>
     obtain ⟨qd, qa, hd, ha, rfl⟩ := lowerB_ldw h
     cases k <;> simp [XOk, SW.bytes, (home_lt hd).1, (home_lt ha).1, (home_lt ha).2, T, GP]
@@ -642,6 +647,9 @@ instruction or rejects them, so `enc_dec` fails for a mutated `enc`. Registers:
 
 def bytesOf (l : List UInt8) : List Nat := l.map UInt8.toNat
 
+/-- Neither LFENCE nor SFENCE is the required full memory fence. -/
+theorem mutant_mfence : dec [0x0F, 0xAE, 0xE8] = none ∧ dec [0x0F, 0xAE, 0xF8] = none ∧
+    dec [0x0F, 0xAE] = none := by decide
 /-- ModRM reg/rm swapped in a store. -/
 theorem mutant_st_swap : dec (bytesOf (memB [0x89] 14 6)) ≠ some (.st 14 6, 3) := by decide
 /-- `REX.W` dropped from a 64-bit load: a 32-bit zero-extending load. -/

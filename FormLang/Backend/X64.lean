@@ -12,7 +12,7 @@ count. `X64Abi` proves the SysV wrapper preserves callee-saved registers, `rsp`
 and the return address.
 
 Supported Isa subset: `li`, `add`, `sub`, `ld`, `st`, `ldw`, `stw`, `bz`, `jmp`.
-`fence` is rejected.
+`fence` lowers to `mfence` for memory ordering only, not TLB invalidation.
 
 ## Machine model mapping
 
@@ -69,6 +69,7 @@ inductive XInstr where
   | push (r : Nat)
   | pop (r : Nat)
   | ret
+  | mfence
   /-- Zero-extending `k`-byte load `rd ← [ra]`, `k ∈ {1, 2, 4}`
   (`movzx r64, m8`, `movzx r64, m16`, `mov r32, m32`). -/
   | ldz (k rd ra : Nat)
@@ -109,7 +110,7 @@ def lowerB : Basic → Except String (List XInstr)
     return [.movR T x, .zero U, .subR T y, .cmovb T U, .movR d T]
   | .ld rd ra => do return [.leaS T GP (← home ra), .ld (← home rd) T]
   | .st ra rs => do return [.leaS T GP (← home ra), .st T (← home rs)]
-  | .fence => throw "fence is not supported by the x86-64 backend"
+  | .fence => .ok [.mfence]
   | .ldw k rd ra => do return [.lea T GP (← home ra), .ldz k.bytes (← home rd) T]
   | .stw k ra rs => do return [.lea T GP (← home ra), .stn k.bytes T (← home rs)]
 
@@ -212,6 +213,7 @@ def enc (rel : Int) : XInstr → Except String (List UInt8)
   | .push r => .ok (pushPop 0x50 r)
   | .pop r => .ok (pushPop 0x58 r)
   | .ret => .ok [0xC3]
+  | .mfence => .ok [0x0F, 0xAE, 0xF0]
   | .ldz 1 rd ra => .ok (memB [0x0F, 0xB6] rd ra)
   | .ldz 2 rd ra => .ok (memB [0x0F, 0xB7] rd ra)
   | .ldz 4 rd ra => .ok (memW [] 0 [0x8B] rd ra)
