@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the actual BIOS release ELF, then kernel-check the linked retry CFG.
 
-Run after lake build FormLang.Sys.TsoRetry. Requires a sibling rust-kernel
+Run after lake build FormLang.Sys.TsoLinked. Requires a sibling rust-kernel
 (or FRAMEKERNEL), cached Cargo deps, stable x86_64-unknown-none and GNU
 binutils. Trust Cargo/rustc, symbol and DWARF provenance and byte extraction,
 not a source-to-code proof. No writing to the sibling's target directory.
@@ -81,12 +81,14 @@ def extract(elf):
 
 def check(base, hook, raw):
     # All verdicts are Lean reductions on the exact bytes, not Python matches.
-    script = f'''import FormLang.Sys.TsoRetry
+    script = f'''import FormLang.Sys.TsoLinked
 open FormLang.Sys.Tso.Retry
 set_option maxRecDepth 4096
 set_option maxHeartbeats 2000000
 def image : Bytes := {list(raw)}
 theorem linked : accept {base} {hook} image = true := by decide +kernel
+#check FormLang.Sys.Tso.Linked.certificate linked
+#check FormLang.Sys.Tso.Linked.observed linked
 #check retry_safe linked
 #check retry_observed linked
 #check service_cadence linked
