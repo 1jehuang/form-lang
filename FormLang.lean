@@ -1,3 +1,4 @@
+import FormLang.Architecture.Dispatch
 import FormLang.Architecture.Lookup
 import FormLang.Architecture
 import FormLang.Cost

@@ -215,7 +215,7 @@ initialization and dispatch in the kernel, produce counterexample traces, and
 require certificates through the final binary release path. Unregistered Sys
 programs are not automatically covered.
 
-## M6: Verified architecture synthesis and design-space exploration (in progress)
+## M6: Verified architecture synthesis and design-space exploration (certified component grammars)
 
 `FormLang.Architecture.Synthesis.Family` maps design choices to M5-certified
 implementations of one spec and observation map. Supply an exact cost proof
@@ -235,5 +235,36 @@ and arithmetic implementations of 4x with optional leading fences. One load
 versus two adds is a tradeoff. Forbid loads and the two-add implementation
 is optimal even with arbitrarily many fences in the grammar. The contract
 assumes a prepared table. This does not price its construction, compare cycles,
-or claim optimality over arbitrary ISA programs. Open: synthesis of new design
-grammars, pruning during generation, workload-wide costs and scheduler designs.
+or claim optimality over arbitrary ISA programs.
+
+### From examples to a compiled workload
+
+1. Define a `Family` for a common M5 contract. `Family.mix` selects a certified
+   implementation per action at generation time, with no runtime dispatch.
+2. Give `Grammar.solve` example policies, a fallback for unobserved actions, a
+   finite action workload, an admissibility predicate and optional seed policies.
+   `Grammar.mem_discover` characterizes the inferred grammar: exactly the
+   independent recombinations of observed choices on the workload. It does not
+   invent new primitives or prove untrusted snippets correct. Seeds are extra
+   candidates, so include any mandatory restrictions in the predicate.
+3. Search branches on the first action. A cheap resource-wise lower bound counts
+   repeated actions but need not itself be achievable. Strict domination by an
+   allowed seed skips expansion. `Grammar.solve_exact` proves the same winner
+   membership as exhaustive search, including ties. Unpruned combinations may
+   still grow exponentially. Ordering and duplicate counts are not guaranteed.
+4. `Grammar.solve_compiled` proves admissibility, nondominance and a safe
+   compiled ISA run with exact summed price. `Family.EnabledWorkload` requires
+   each action enabled after every permitted outcome. No concurrent interference,
+   device timings or binary-level deployment are inferred.
+
+`Dispatch` synthesizes a two-tenant controller from two examples, one optimizing
+`Kernel.yield` and one optimizing read-only successor lookup. Neither example
+implements the winning combination. Under `Scheduler.ready` (intact two-record
+ring and valid current pointer), the winner is componentwise optimal for **all**
+finite workloads over these choices. `fair_ticks` covers consecutive dispatches,
+not indefinite peeking. For tick/peek/tick, the baseline uses 17 instructions,
+6 loads and 2 stores versus 14, 3 and 2. These are Form ISA counts. The general
+kernel scheduler is not replaced with this specialization.
+
+Run `lake build FormLang.Architecture.Dispatch` then
+`lake env lean --run scripts/Synthesis.lean` for the executable cross-check.

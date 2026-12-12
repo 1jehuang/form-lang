@@ -124,5 +124,17 @@ theorem solve_exact [DecidableEq I] (examples : List (A → I)) (base : A → I)
   | cons a as =>
     rw [solve, Family.search_exact, Family.mem_workloadFrontier_iff, Family.mem_workloadFrontier_iff]
     simp only [List.mem_append, mem_exhaustive F examples base (show a ∈ a :: as by simp)]
+
+/-- Public extraction guarantee, including the empty workload. -/
+theorem solve_compiled [DecidableEq I] {examples : List (A → I)} {base : A → I}
+    {work : List A} {allow : (A → I) → Bool} {seed : List (A → I)} {p : A → I}
+    (win : p ∈ solve F examples base work allow seed) (s : MSt) (hs : D.safe (view s))
+    (ha : Family.EnabledWorkload D (view s) work) :
+    let code := compile (F.mix.workloadCode p work)
+    allow p = true ∧ (∀ q ∈ seed ++ discover examples base work, allow q = true →
+      ¬ Dominates (F.mix.totalPrice q work) (F.mix.totalPrice p work)) ∧
+    ∃ t, Steps code 0 s code.length t (F.mix.totalPrice p work) ∧ D.safe (view t) := by
+  obtain ⟨_, ok, best⟩ := F.mix.mem_workloadFrontier_iff.mp ((solve_exact F ..).mp win)
+  exact ⟨ok, best, F.mix.compiled_workload p s work hs ha⟩
 end Grammar
 end FormLang.Architecture.Synthesis

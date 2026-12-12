@@ -852,3 +852,14 @@ open FormLang
 #print axioms FormLang.Architecture.Synthesis.Family.optimal_of_bound
 #print axioms FormLang.Architecture.Synthesis.Lookup.pareto
 #print axioms FormLang.Architecture.Synthesis.Lookup.optimal
+#print axioms FormLang.Architecture.Synthesis.Grammar.mem_discover
+#print axioms FormLang.Architecture.Synthesis.Grammar.solve_exact
+#print axioms FormLang.Architecture.Synthesis.Grammar.solve_compiled
+#print axioms FormLang.Architecture.Synthesis.Family.prune_exact
+#print axioms FormLang.Architecture.Synthesis.Family.compiled_workload
+#print axioms FormLang.Architecture.Synthesis.Scheduler.fair
+#print axioms FormLang.Architecture.Synthesis.Dispatch.synthesized
+#print axioms FormLang.Architecture.Synthesis.Dispatch.novel
+#print axioms FormLang.Architecture.Synthesis.Dispatch.optimal
+#print axioms FormLang.Architecture.Synthesis.Dispatch.fair_ticks
+#print axioms FormLang.Architecture.Synthesis.Dispatch.run

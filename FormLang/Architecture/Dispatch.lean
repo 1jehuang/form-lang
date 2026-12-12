@@ -104,11 +104,18 @@ theorem enabled (s : MSt) (as : List Action) : Family.EnabledWorkload controller
 
 def image := compile (designs.mix.workloadCode winner work)
 
+/-- Bound is measured in actual dispatches, not in peeks or wall time. -/
+theorem fair_ticks (x : Nat → MSt) (c : Nat → Cost Res) (hs : ready (x 0))
+    (runs : ∀ n, Run (designs.mix.build winner).program (x n) tick (x (n+1)) (c n))
+    (n j : Nat) (hj : j < 2) : ∃ k, k < 2 ∧ (x (n+k)).mem CUR = rec j :=
+  Scheduler.fair (winner tick) x c hs runs n j hj
+
 theorem run (s : MSt) (hs : ready s) :
     ∃ t, Steps image 0 s image.length t (mk 14 3 2 0) ∧ ready t := by
   have price : designs.mix.totalPrice winner work = mk 14 3 2 0 := by apply cost_ext <;> rfl
   rw [← price]
-  exact designs.mix.compiled_workload winner s work hs (enabled s work)
+  have win : winner ∈ results := by have eq : results = [winner] := rfl; rw [eq]; simp
+  exact (Grammar.solve_compiled designs win s hs (enabled s work)).2.2
 
 theorem baseline_cost : designs.mix.totalPrice fallback work = mk 17 6 2 0 := by
   apply cost_ext <;> rfl
