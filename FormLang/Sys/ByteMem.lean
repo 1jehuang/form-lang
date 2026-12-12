@@ -26,8 +26,12 @@ import FormLang.Sys.Examples
   a necessary precondition), the lowered byte program runs from any byte state
   representing the start (`BRel`) to one representing the result, at exactly
   the same cost. `lower_sim_unique`: that is the only byte run.
-* ISA compile: `raise` reads a byte program with only 64-bit scale-8 accesses
-  back as a word program (`lower_raise`), `bcompile = compile ∘ raise`,
+* Sub-word accesses: ISA `ldw`/`stw` (byte address, 1/2/4 bytes, bytes of the
+  little-endian word view) lower to scale-1 `w8`/`w16`/`w32` accesses.
+  `rdLE_sub`, `rdLE_wrLE_sub`: an aligned sub-word access is `getB`/`putB` on the
+  word view, so `lower_sim` covers them under the alignment guard in `Fit64`.
+* ISA compile: `raise` reads a byte program with 64-bit scale-8 and sub-word
+  scale-1 accesses back as a word program (`lower_raise`), `bcompile = compile ∘ raise`,
   `bcompile_correct`. `bcompile_bulkCopy8`, `bcompile_frameZero8`; the x86 side
   is `Backend.X64Sys`.
 * `frameZero8 = lower frameZeroW` (word base): `frameZero8_spec` (proved through
@@ -837,10 +841,11 @@ theorem brel_wordOf (b : BSt) (hwf : WF b.mem) : BRel (wordOf b) b := ⟨rfl, hw
 
 /-! ## Compiling byte programs to the ISA
 
-The ISA is word-addressed. `raise` reads a byte program back as a word program
-when every access is a 64-bit access with scale 8 (an 8-byte stride), which is
-exactly the image of `lower`; other widths and scales have no ISA form and are
-rejected. `bcompile p` compiles `raise p` with the verified `compile`. -/
+The ISA memory is word-addressed, with sub-word `ldw`/`stw` on byte addresses.
+`raise` reads a byte program back as an ISA program when every access is a
+64-bit access with scale 8 (an 8-byte stride, ISA `ld`/`st`) or an 8/16/32-bit
+access with scale 1 (ISA `ldw`/`stw`), which is exactly the image of `lower`;
+other width/scale pairs have no ISA form and are rejected. `bcompile p` compiles `raise p` with the verified `compile`. -/
 
 def raiseB : BBasic → Option Basic
   | .li rd n => some (.li rd n)

@@ -14,6 +14,8 @@ derives such runs from source runs, so `Stmt` programs and byte programs that
   ending in a state that represents the source result (`Rel`).
 * `bx64_correct`: for a byte program `p` with `raise p = some s`, one run gives
   the byte result (`BEval`, via `lower_sim`), the ISA result and the x86 result.
+* `descW_x64`: a sub-word leaf (8/16/32-bit field stores and loads), byte, ISA and
+  x86 results, exactly 22 x86 instructions.
 * `frameZero8_x64`, `bulkCopy8_x64`: the two G4 leaves, for every input meeting
   the stated window preconditions. `frameZero8_lowers`, `bulkCopy8_lowers`: the
   lowerings succeed (checked by evaluation, no `native_decide`).
@@ -363,5 +365,59 @@ theorem bulkCopy8_x64 {E : Env} {P : List XInstr}
   have e2 : xs Examples.body = 11 := rfl
   rw [e1, e2] at x
   exact ⟨st', hm, ⟨b', e, r⟩, t', by rw [show 14 * st.regs 2 + 7 = 5 + (st.regs 2 * (11 + 3) + 2) by omega]; exact x, R, f⟩
+
+
+/-! ## A sub-word leaf: 8/16/32-bit descriptor fields
+
+`descW` (byte address `p = r0`, 8-aligned, value `v = r1`): stores `v` as a byte at
+`p`, a 16-bit field at `p + 2`, a 32-bit field at `p + 4`, then copies the dword at
+`p` to `p + 8` and the 16-bit word at `p + 4` to `p + 12`. Every access is a
+sub-word `ldw`/`stw`, so it exercises the whole sub-word path: byte lowering,
+ISA, and x86 (`movzx`, `mov r32`, `mov m8/m16/m32`). -/
+
+def descW : Stmt :=
+  .seq (.seq (.seq (.seq (.seq (.seq (.seq (.seq (.seq (.seq (.seq (.seq (.seq (.seq
+    (.basic (.stw .b1 0 1))
+    (.basic (.li 16 2))) (.basic (.add 17 0 16))) (.basic (.stw .b2 17 1)))
+    (.basic (.li 16 4))) (.basic (.add 18 0 16))) (.basic (.stw .b4 18 1)))
+    (.basic (.ldw .b4 19 0)))
+    (.basic (.li 16 8))) (.basic (.add 20 0 16))) (.basic (.stw .b4 20 19)))
+    (.basic (.ldw .b2 21 18)))
+    (.basic (.li 16 12))) (.basic (.add 17 0 16))) (.basic (.stw .b2 17 21))
+
+def descB : BStmt := (lower descW).getD (.basic .fence)
+theorem raise_descB : raise descB = some descW := rfl
+theorem descW_straight : Straight descW = true := rfl
+theorem xs_descW : xs descW = 22 := rfl
+theorem descW_lowers : ∃ P, lowerA (compile descW) = .ok P := ⟨_, rfl⟩
+
+theorem descW_guard (E : Env) (st : MSt) (hp : st.regs 0 % 8 = 0) (hg : E.gp % 8 = 0)
+    (hw : Win E (st.regs 0 / 8) ∧ Win E (st.regs 0 / 8 + 1)) (hpw : st.regs 0 + 16 ≤ W) :
+    GOk (fun b s => Fit64 b s ∧ SafeG E b s) descW st := by
+  have e2 : (st.regs 0 + 2) / 8 = st.regs 0 / 8 := by omega
+  have e4 : (st.regs 0 + 4) / 8 = st.regs 0 / 8 := by omega
+  have e8 : (st.regs 0 + 8) / 8 = st.regs 0 / 8 + 1 := by omega
+  have e12 : (st.regs 0 + 12) / 8 = st.regs 0 / 8 + 1 := by omega
+  simp [GOk, descW, srun, execB, upd, Fit64, SafeG, Safe, SubWin, SW.bytes, e2, e4, e8, e12, hw, hg]
+  omega
+
+/-- **`descW` on x86.** For every Isa state with an 8-aligned byte address `p` whose
+two words are in the window: with any byte state representing `st`, the lowered
+byte program `descB` reaches a byte state representing `srun descW st`; the x86
+code of `compile descW` runs to its `ret` in exactly 22 instructions and represents
+the same result. -/
+theorem descW_x64 {E : Env} {P : List XInstr} (hP : lowerA (compile descW) = .ok P) (st : MSt)
+    (hp : st.regs 0 % 8 = 0) (hg : E.gp % 8 = 0)
+    (hw : Win E (st.regs 0 / 8) ∧ Win E (st.regs 0 / 8 + 1)) (hpw : st.regs 0 + 16 ≤ W)
+    {t : XSt} (hR : Rel E st t) {b : BSt} (hb : BRel st b) :
+    (∃ b', BEval descB b b' (scost descW) ∧ BRel (srun descW st) b') ∧
+    ∃ t', XSteps P 0 t (start (compile descW) (compile descW).length) t' 22 ∧
+      Rel E (srun descW st) t' ∧
+      fetchX P (start (compile descW) (compile descW).length) = some .ret := by
+  have hG := gstraight _ _ (descW_guard E st hp hg hw hpw)
+  obtain ⟨-, hb', -⟩ := bcompile_correct raise_descB (hG.mono fun _ _ x => x.1) hb
+  obtain ⟨-, r⟩ := gsrun_straight (hG.mono fun _ _ x => x.2) descW_straight
+  obtain ⟨-, t', x, R, f⟩ := compile_correct hP ((r (codeAt_self _)).cast (by omega) (by simp) rfl) hR
+  exact ⟨hb', t', xs_descW ▸ x, R, f⟩
 
 end FormLang.Backend.X64
