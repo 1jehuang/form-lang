@@ -99,26 +99,52 @@ def tenant (i : Bool) : Observer system Nat Bool where
         rw [live]; exact hn.1.1
     · simp only [eq, ↓reduceIte]; exact hn.2 i eq
 
-/-- Actual caller may reload its argument registers between invocations.
-The shared-memory trace is continuous across each ABI handoff. -/
+/-- Registers, inputs, and unrelated memory may change between calls. Only the
+owner's slot needs protection. Finite prefixes include the final retirement. -/
 theorem no_resurrection (i : Bool) (x : Trace MSt) (events : Nat → Bool × Bool)
-    (step : ∀ n, ∃ t c, Enabled system (x n) (events n) ∧
-      Step system (x n) (events n) t c ∧ (x (n+1)).mem = t.mem)
-    {n : Nat} (dead : (x n).mem (slot i) = 0) : always x (fun s => s.mem (slot i) = 0) n := by
-  intro m le
+    {n m : Nat} (le : n ≤ m) (dead : (x n).mem (slot i) = 0)
+    (step : ∀ k, n ≤ k → k < m → ∃ t c, Enabled system (x k) (events k) ∧
+      Step system (x k) (events k) t c ∧ (x (k+1)).mem (slot i) = t.mem (slot i)) :
+    (x m).mem (slot i) = 0 := by
   induction le with
   | refl => exact dead
-  | @step k _ ih =>
-    obtain ⟨t, _, he, run, eq⟩ := step k
+  | @step k hk ih =>
+    have prev := ih fun j hj lt => step j hj (Nat.lt_succ_of_lt lt)
+    obtain ⟨t, _, he, run, eq⟩ := step k hk (Nat.lt_succ_self k)
     have safe : (localSpec (events k).1).safe (x k) := .inl he.1
     have hn := ((system (events k).1).impl.checked.refines safe he run).1
-    by_cases a : i = (events k).1
-    · have h : Live (x k) (events k).1 := he.1
+    have foreign : i ≠ (events k).1 := by
+      intro a
+      have h : Live (x k) (events k).1 := he.1
       rw [← a] at h
       have nz : token i ≠ 0 := by cases i <;> decide
-      exact False.elim (nz (h.symm.trans ih))
-    · have h := hn.2.2.2.1 (slot i) (by cases i <;> cases e : (events k).1 <;> simp_all [slot, token]) (outside i)
-      exact (congrFun eq _).trans (h.trans ih)
+      exact nz (h.symm.trans prev)
+    have neq : slot i ≠ slot (events k).1 := by
+      generalize (events k).1 = j at foreign ⊢
+      cases i <;> cases j <;> first | contradiction | decide
+    exact eq.trans ((hn.2.2.2.1 (slot i) neq (outside i)).trans prev)
+
+/-- Dispatch stops iff neither slot is live. In particular it cannot choose
+an unknown token from a safe state. -/
+theorem decision {s t : MSt} {e : Bool × Bool} {c : Cost Res}
+    (hs : Safe system s) (he : Enabled system s e) (run : Step system s e t c) :
+    (t.mem result = 0 ↔ ∀ j, t.mem (slot j) = 0) ∧
+    (t.mem result ≠ 0 → ∃ j, Live t j ∧ t.mem result = token j) := by
+  have hn := ((system e.1).impl.checked.refines (hs e.1) he run).1
+  have cur : t.mem (slot e.1) = resume e.1 e.2 := hn.1
+  have peer : t.mem (slot (!e.1)) = s.mem (slot (!e.1)) := hn.2.1
+  have out : t.mem result = pick (resume e.1 e.2) (s.mem (slot (!e.1))) := hn.2.2.1
+  have sel : t.mem result = pick (t.mem (slot e.1)) (t.mem (slot (!e.1))) := by rw [peer,cur,out]
+  have safe := (linked.checked.refines hs he run).2
+  have live : ∀ j, t.mem (slot j) ≠ 0 → Live t j := fun j h =>
+    Or.resolve_right (show Live t j ∨ t.mem (slot j) = 0 from safe j) h
+  rw [sel]; unfold pick
+  by_cases empty : t.mem (slot (!e.1)) = 0
+  · rw [ite_eq_left empty]
+    refine ⟨⟨fun hz j => ?_, fun h => h _⟩, fun h => ⟨e.1, live _ h, live _ h⟩⟩
+    cases j <;> cases h : e.1 <;> simp_all
+  · rw [ite_eq_right empty]
+    exact ⟨⟨fun h => False.elim (empty h), fun h => h _⟩, fun h => ⟨_, live _ h, live _ h⟩⟩
 
 /-- Read the token and peer pointer from the same snapshot as the page check. -/
 def initialWord (b : ByteArray) (j : Nat) := KBootPages.le b (8192 + (8*j - 0x101000)) 8

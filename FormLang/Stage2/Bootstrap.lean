@@ -117,7 +117,7 @@ theorem pipeline_with_length (cs : List Nat) (s : Stmt) (hp : parse cs = some s)
     simpa [recordLen, lrun, execB, upd_apply, hne] using ha i hi
   · simp [recordLen, lrun, execB, upd_apply, hr]
 
-private theorem load_at {m : Nat → Nat} {base : Nat} {xs : List Nat} (h : At m base xs) :
+theorem load_at {m : Nat → Nat} {base : Nat} {xs : List Nat} (h : At m base xs) :
     loadImg m base xs = m := by
   funext a
   unfold loadImg

@@ -15,7 +15,9 @@ else
 fi
 trap 'rm -rf "$O"' EXIT
 scripts/compile-image.sh bootstrap/pipeline.txt "$O/compiler2.bin"
-(cd "$O" && printf '%s  compiler2.bin\n' "$(cat "$OLDPWD/bootstrap/compiler.sha256")" | sha256sum --check)
+digest=$(cat bootstrap/compiler.sha256)
+[[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo 'invalid compiler digest' >&2; exit 1; }
+(cd "$O" && printf '%s  compiler2.bin\n' "$digest" | sha256sum --check)
 python3 scripts/bootstrap-rebuild.py --text "$O/compiler2.bin" bootstrap/pipeline.txt "$O/compiler3.bin"
 cmp "$O/compiler2.bin" "$O/compiler3.bin"
 python3 scripts/bootstrap-rebuild.py --text "$O/compiler3.bin" bootstrap/stage1.txt "$O/stage2.bin"

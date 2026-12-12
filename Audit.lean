@@ -1,5 +1,10 @@
 import FormLang
 open FormLang
+#print axioms FormLang.Architecture.BootProgress.Execution.safe_input
+#print axioms FormLang.Architecture.BootProgress.Execution.safe_output
+#print axioms FormLang.Architecture.BootProgress.Execution.peer_selected
+#print axioms FormLang.Architecture.BootProgress.Execution.bounded_wait
+#print axioms FormLang.Architecture.BootProgress.Execution.terminal
 #print axioms FormLang.cost_seq
 #print axioms FormLang.Impl.compile_sim
 #print axioms FormLang.Impl.optimal_transfer

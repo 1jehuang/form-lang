@@ -30,9 +30,12 @@ theorem transition_homed (t : Tenant) (b : Bool) (op : Op) :
 
 /-- SysV (epoch, charge, address of word zero) → decision. Unlike fnCode,
 load GP from the third argument instead of embedding an absolute address. -/
-def admissionObject (sym : String) (t : Tenant) (b : Bool) (op : Op) : Except String ByteArray := do
+def admissionBytes (t : Tenant) (b : Bool) (op : Op) : Except String ByteArray := do
   let body ← lowerA (compile (gen (transition t b op))) (epi ++ [.ret])
   let code := saved.map XInstr.push ++ [.movR GP 2] ++ body
-  return elfObj sym (← encodeAll code)
+  encodeAll code
+
+def admissionObject (sym : String) (t : Tenant) (b : Bool) (op : Op) : Except String ByteArray := do
+  return elfObj sym (← admissionBytes t b op)
 
 end FormLang.Sys.KAdmission

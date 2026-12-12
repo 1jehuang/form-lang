@@ -1,4 +1,4 @@
-import FormLang.Sys.KBootPages
+import FormLang.Architecture.PairedImage
 open FormLang.Sys.KBootPages
 
 private instance (b : ByteArray) (r : Nat) (k : Access) (v p : Nat) :
@@ -26,8 +26,11 @@ def main : IO UInt32 := do
   if !accept b then
     IO.eprintln "FAIL: Lean rejected page tables or job CR3"
     return 1
+  if !FormLang.Architecture.PairedImage.accept b then
+    IO.eprintln "FAIL: paired dispatcher initialization or executable bytes"
+    return 1
   if !probes b .a || !probes b .b then
     IO.eprintln "FAIL: walk probes"
     return 1
-  IO.println "PASS: both job CR3s and 4096 paging entries"
+  IO.println "PASS: both job CR3s and 4096 paging entries, tokens and nine linked functions"
   return 0

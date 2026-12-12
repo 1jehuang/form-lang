@@ -2,7 +2,18 @@
 # Internal driver. $1 is the private build directory with both Form objects.
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
+# test.sh copies this driver and the assembly fixtures to a private directory.
+cert=$src
+if [[ ! -f $cert/CarveBytes.lean ]]; then
+    cert=$PWD/scripts/formboot
+fi
 cd "$1"
+reference=$PWD/carve.expected
+(
+    cd "$cert/../.."
+    lake build FormLang.Sys.KCarveX64 FormLang.Backend.X64Dispatch >/dev/null
+    lake env lean --run scripts/formboot/CarveBytes.lean "$reference"
+)
 
 # Compare the whole serial transcript, not a guest-supplied success substring.
 # Job VA, vector, error, CR2 (PF only), user RSP, cursor, remaining, output, flag.
@@ -51,6 +62,7 @@ run() {
     ld -m elf_x86_64 -z max-page-size=4096 -T "$src/kernel.ld" \
         -o kernel boot.o dispatch.o payload.o
     objcopy -O elf32-i386 kernel boot.elf
+    LC_ALL=C python3 "$cert/check-carve.py" "$reference" kernel boot.elf
     # Drive the PIT from guest execution rather than host scheduling delays.
     timeout "$limit" qemu-system-x86_64 -accel tcg -icount shift=5,sleep=off \
         -m 32M -display none -monitor none \

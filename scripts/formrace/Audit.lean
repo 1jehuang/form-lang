@@ -1,3 +1,8 @@
+import FormLang.Sys.KImage
+import FormLang.Architecture.PairedImage
+import FormLang.Architecture.Counterexample
+import FormLang.Backend.X64DispatchLow
+import FormLang.Sys.KCarveX64
 import FormLang.Sys.KRace
 import FormLang.Sys.KAccess
 import FormLang.Sys.KTrace
@@ -80,3 +85,35 @@ import FormLang.Sys.KWake
 #print axioms FormLang.Sys.KWake.invariant
 #print axioms FormLang.Sys.KWake.no_lost_wakeup
 #print axioms FormLang.Sys.KWake.Sample.initial_safe
+#print axioms FormLang.Architecture.Concurrent.link
+#print axioms FormLang.Architecture.Concurrent.Observer.trace
+#print axioms FormLang.Architecture.Concurrent.leadsTo_stutter
+#print axioms FormLang.Architecture.Counterexample.sound
+#print axioms FormLang.Architecture.Counterexample.complete
+#print axioms FormLang.Architecture.Counterexample.shortest
+#print axioms FormLang.Architecture.Counterexample.LostUpdate.found_race
+#print axioms FormLang.Architecture.Counterexample.LostUpdate.atomic_control
+#print axioms FormLang.Architecture.BootDispatch.unique
+#print axioms FormLang.Architecture.BootDispatch.dominates
+#print axioms FormLang.Architecture.BootDispatch.dispatch_exact
+#print axioms FormLang.Architecture.BootPair.compatible
+#print axioms FormLang.Architecture.BootPair.tenant
+#print axioms FormLang.Architecture.BootPair.no_resurrection
+#print axioms FormLang.Architecture.BootPair.decision
+#print axioms FormLang.Architecture.BootPair.initialized
+#print axioms FormLang.Architecture.PairedImage.initialization
+#print axioms FormLang.Architecture.PairedImage.linked
+#print axioms FormLang.Architecture.PairedImage.confinement
+#print axioms FormLang.Backend.X64.Dispatch.decoded
+#print axioms FormLang.Backend.X64.Dispatch.exactObject
+#print axioms FormLang.Backend.X64.Dispatch.sysv
+#print axioms FormLang.Backend.X64.Dispatch.Low.execute
+#print axioms FormLang.Backend.X64.Dispatch.Low.paired
+#print axioms FormLang.Sys.KCarve.carve_srun
+#print axioms FormLang.Sys.KCarve.carve_sysv
+#print axioms FormLang.Sys.KCarve.decoded
+#print axioms FormLang.Sys.KCarve.exactObject
+#print axioms FormLang.Sys.KImage.execution
+#print axioms FormLang.Sys.KImage.history_iff
+#print axioms FormLang.Sys.KImage.capstone
+#print axioms FormLang.Sys.KImage.compile_handler

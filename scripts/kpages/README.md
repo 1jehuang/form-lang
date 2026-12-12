@@ -3,7 +3,7 @@
 From the form-lang root (use `bash scripts/serverless.sh` only if the ELF is absent):
 
 ```sh
-lake build FormLang.Sys.KBootPages
+lake build FormLang.Architecture.PairedImage
 python3 scripts/kpages/check.py .lake/serverless/paired.elf
 python3 scripts/kpages/test.py .lake/serverless/paired.elf
 printf 'import FormLang.Sys.KBootPages\n#print axioms FormLang.Sys.KBootPages.linked_no_cross\n' | lake env lean --stdin

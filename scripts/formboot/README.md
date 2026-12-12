@@ -61,9 +61,11 @@ checkout's emitter, not untrusted ELF input.
   record for a valid yield or resumable tick, zero otherwise. Form stores it, chooses the
   runnable peer first, otherwise the token, and writes the result. Zero
   means stop. Assembly reloads CR3 and TSS.RSP0 and restores via IRETQ.
-  `Dispatch.lean` proves the compiled Form ISA memory transition and
-  retirement choice. This is not a proof of native bytes, assembly,
-  mappings, linker, processor, QEMU or end-to-end isolation.
+  `BootDispatch` selects a certified implementation. `X64Dispatch` and
+  `KCarveX64` pin the emitted bodies and decoder boundaries. Both linked
+  ELF containers are checked before launch. `X64DispatchLow` proves the
+  dispatcher body under explicit identity-translation hits. These are not
+  proofs of the assembly, linker, processor, QEMU or end-to-end isolation.
 
 ## Timer retirement
 
@@ -110,7 +112,8 @@ boots check supervisor and peer protection (including the supervisor alias
 of live B data), text write, NX fetch, I/O, invalid opcode with null stack,
 guard and malformed yield. The survivor must complete. `test.sh` also
 requires cleanly terminating but incorrect images to be rejected: exposed
-peer PTE, shared stack, clobbered saved R12 and no-op allocator.
+peer PTE, shared stack and clobbered saved R12. Byte mutants of both
+functions and the no-op allocator are rejected before boot.
 
 This is a static, single-CPU integer-only experiment. No
 other device IRQ service, FP/SIMD

@@ -41,6 +41,21 @@ reject 'shared user stack' 0
 sed '/^    call trace$/a\    movq $0, 24(%rsp)' "$src/boot.S" >"$d/boot.S"
 reject 'lost register' 0
 cp "$src/boot.S" "$d/"
-# A valid linked symbol with no allocator behavior must not pass the smoke.
+# Compare linked bytes before launch, separately from transcript failures.
+reject_bytes() {
+    local status=0
+    bash "$src/qemu.sh" "$d" spinner >"$d/log" 2>&1 || status=$?
+    if [[ $status != 1 ]] || ! grep -Fq "$1" "$d/log"; then
+        cat "$d/log" >&2; echo "missing pre-boot rejection: $1" >&2; exit 1
+    fi
+    echo "rejected before boot: $1"
+}
+for target in dispatch payload; do
+    objcopy --dump-section .text="$d/text" "$d/$target.o" "$d/original.o"
+    printf '\x4d' | dd of="$d/text" bs=1 seek=10 conv=notrunc status=none
+    objcopy --update-section .text="$d/text" "$d/original.o" "$d/$target.o"
+    if [[ $target == dispatch ]]; then reject_bytes 'form_dispatch+0xa'; else reject_bytes 'form_carve+0xa'; fi
+    mv "$d/original.o" "$d/$target.o"
+done
 printf '.text\n.globl form_carve\nform_carve: ret\n.section .note.GNU-stack,"",@progbits\n' | as --64 -o "$d/payload.o"
-reject 'empty payload' 0
+reject_bytes 'expected one global form_carve function'
