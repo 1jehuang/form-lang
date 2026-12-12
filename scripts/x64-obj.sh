@@ -26,6 +26,8 @@ cc -O2 -Wall -o "$O/harness_uc" "$(dirname "$0")/x64/harness_uc.c" "$U"
 # Mutants must be rejected: no table (unhandled fault, exit 3), landing on ret (wrong count).
 for m in notable land; do
   cc -O2 -Wall -o "$O/harness_uc_$m" "$(dirname "$0")/x64/harness_uc.c" "$O/form_copy_from_user_mut_$m.o"
-  if "$O/harness_uc_$m" >/dev/null 2>&1; then echo "mutant $m survived"; exit 1; fi
-  echo "mutant $m killed"
+  rc=0; "$O/harness_uc_$m" >/dev/null 2>&1 || rc=$?
+  want=$([ $m = notable ] && echo 3 || echo 1)
+  [ $rc = "$want" ] || { echo "mutant $m: exit $rc, expected $want"; exit 1; }
+  echo "mutant $m killed (exit $rc)"
 done

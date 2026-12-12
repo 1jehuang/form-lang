@@ -43,8 +43,10 @@ int main(void) {
   sa.sa_sigaction = on_segv;
   sa.sa_flags = SA_SIGINFO;
   sigaction(SIGSEGV, &sa, 0);
-  if (__stop___ex_table - __start___ex_table != 1) { puts("expected one fixup entry"); return 1; }
+  long ne = __stop___ex_table - __start___ex_table;
+  if (ne > 1) { puts("expected one fixup entry"); return 1; }
   const struct ex *e = __start___ex_table;
+  if (ne == 1)
   const uint8_t *ip = (const uint8_t *)((uintptr_t)&e->insn + e->insn);
   if ((uintptr_t)ip - (uintptr_t)form_copy_from_user != 0x1d || ip[0] != 0x48 || ip[1] != 0x8b || ip[2] != 0x06) {
     puts("fixup insn is not the user load mov rax,[rsi]"); return 1;
