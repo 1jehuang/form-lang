@@ -4,7 +4,7 @@ import FormLang.Sys.Kernel
 Fixed-slot invocation admission. Specialize `transition` to a target tenant,
 slot and operation. The kernel authenticates the caller via Kernel.CUR, not
 an argument. r0 = expected epoch, r1 = positive reservation (repeat on
-both dispatch and finish), r16 = success bit. Scratch r16..46 is private.
+both dispatch and finish), r16 = success bit. Scratch r16..19 is private.
 
 Reserve a separate seven-word row per tenant after 65536 Kernel records:
 immutable capacity, then two (phase, epoch, charge) triples. Start with zero
@@ -65,62 +65,82 @@ private def chain : List Basic → Stmt
   | [] => .skip
   | x :: xs => .seq (.basic x) (chain xs)
 
--- r19/21/23 retain the only store destinations. Each comparison gets
--- its own guard: even summing the differences could overflow a word.
-private def checks (t : Tenant) (b : Bool) (op : Op) : Stmt :=
-  let old := if op = .reserve then 32 else 1
-  chain [ .li 16 (rec t.val), .li 17 CUR, .ld 18 17,
-    .li 19 (slot t b), .ld 20 19, .li 21 (slot t b + 1), .ld 22 21,
-    .li 23 (slot t b + 2), .ld 24 23, .li 25 (slot t (!b) + 2), .ld 26 25,
-    .li 27 (row t), .ld 28 27, .li 29 op.before, .li 30 (maxWord - 1),
-    .li 31 1, .li 32 0, .sub 33 16 18, .sub 34 18 16,
-    .sub 35 20 29, .sub 36 29 20, .sub 37 22 0, .sub 38 0 22,
-    .sub 39 0 30, .sub 40 31 1, .sub 41 24 old, .sub 42 old 24,
-    .sub 43 28 26, .sub 44 1 43, .li 45 maxWord, .sub 46 28 45 ]
+-- Each block ends in one saturating difference in r16. Branch immediately
+-- so both directions of equality can share r17/r18 without summing or spilling.
+private def checks (t : Tenant) (b : Bool) (op : Op) : List (List Basic) :=
+  let p := slot t b
+  let old := if op = .reserve then 18 else 1
+  [ [.li 17 CUR, .ld 17 17, .li 18 (rec t.val), .sub 16 17 18],
+    [.sub 16 18 17],
+    [.li 17 p, .ld 17 17, .li 18 op.before, .sub 16 17 18],
+    [.sub 16 18 17],
+    [.li 17 (p+1), .ld 17 17, .sub 16 17 0],
+    [.sub 16 0 17],
+    [.li 18 (maxWord - 1), .sub 16 0 18],
+    [.li 18 1, .sub 16 18 1],
+    [.li 17 (p+2), .ld 17 17, .li 18 0, .sub 16 17 old],
+    [.sub 16 old 17],
+    [.li 17 (row t), .ld 17 17, .li 18 maxWord, .sub 16 17 18],
+    [.li 18 (slot t (!b) + 2), .ld 18 18, .sub 19 17 18, .sub 16 1 19] ]
 
-private def writeSlot (op : Op) : Stmt :=
-  chain [ .li 16 op.after, .st 19 16, .li 17 (if op = .finish then 1 else 0),
-    .add 18 0 17, .st 21 18, .st 23 (if op = .finish then 32 else 1), .li 16 1 ]
+private def writeSlot (p : Nat) (op : Op) : Stmt :=
+  chain [ .li 17 p, .li 16 op.after, .st 17 16,
+    .li 17 (p+1), .li 18 (if op = .finish then 1 else 0),
+    .add 16 0 18, .st 17 16,
+    .li 17 (p+2), .li 18 0, .st 17 (if op = .finish then 18 else 1), .li 16 1 ]
 
-private def guards : List Nat → Stmt → Stmt
+private def guards : List (List Basic) → Stmt → Stmt
   | [], k => k
-  | r :: rs, k => .ifz r (guards rs k) (.basic (.li 16 0))
-
-private def tests := [33,34,35,36,37,38,39,40,41,42,44,46]
+  | x :: xs, k => .seq (chain x) (.ifz 16 (guards xs k) (.basic (.li 16 0)))
 
 /-- Standalone entry point with fixed ABI. -/
 def transition (t : Tenant) (b : Bool) (op : Op) : Sys Exp := do
-  emit (.seq (checks t b op) (guards tests (writeSlot op)))
+  emit (guards (checks t b op) (writeSlot (slot t b) op))
   return arg 16
 
-private def Pass (s : MSt) : List Nat → Prop
+private def Pass : List (List Basic) → MSt → Prop
+  | [], _ => True
+  | x :: xs, s => let v := srun (chain x) s; v.regs 16 = 0 ∧ Pass xs v
+
+private def Clean : List (List Basic) → Prop
   | [] => True
-  | r :: rs => s.regs r = 0 ∧ Pass s rs
+  | x :: xs => (∀ s, (srun (chain x) s).mem = s.mem) ∧ Clean xs
 
-private theorem guarded (rs : List Nat) (s : MSt) (k : Stmt) (hk : Straight k = true) :
-    ∃ u c, Eval (guards rs k) s u c ∧
-      ((Pass s rs ∧ u = srun k s) ∨ (¬ Pass s rs ∧ u.regs 16 = 0 ∧ u.mem = s.mem)) := by
-  induction rs with
+private theorem guarded (xs : List (List Basic)) (s : MSt) (k : Stmt)
+    (hk : Straight k = true) (hc : Clean xs) :
+    ∃ u c, Eval (guards xs k) s u c ∧
+      ((Pass xs s ∧ u = srun k (xs.foldl (fun v x => srun (chain x) v) s)) ∨
+       (¬ Pass xs s ∧ u.regs 16 = 0 ∧ u.mem = s.mem)) := by
+  induction xs generalizing s with
   | nil => exact ⟨_, _, straight_eval k hk s, .inl ⟨trivial, rfl⟩⟩
-  | cons r rs ih =>
-    by_cases h : s.regs r = 0
-    · obtain ⟨u,c,e,p⟩ := ih
-      exact ⟨_, _, .ifz_z h e, by simpa [Pass, h] using p⟩
-    · exact ⟨_, _, .ifz_nz h .basic, .inr ⟨fun a => h a.1, rfl, rfl⟩⟩
-
-private def ready (t : Tenant) (b : Bool) (op : Op) (s : MSt) :=
-  srun (checks t b op) s
+  | cons x xs ih =>
+    let v := srun (chain x) s
+    have hx : Straight (chain x) = true := by
+      clear v hc
+      induction x with
+      | nil => rfl
+      | cons a l h => simp [chain, Straight, h]
+    have e := straight_eval _ hx s
+    have hm : v.mem = s.mem := hc.1 s
+    by_cases h : v.regs 16 = 0
+    · obtain ⟨u,c,ev,p⟩ := ih v hc.2
+      refine ⟨_, _, .seq e (.ifz_z h ev), ?_⟩
+      rcases p with ⟨ok,rfl⟩ | ⟨no,hz,he⟩
+      · exact .inl ⟨⟨h,ok⟩,rfl⟩
+      · exact .inr ⟨fun a => no a.2,hz,he.trans hm⟩
+    · exact ⟨_, _, .seq e (.ifz_nz h .basic), .inr ⟨fun a => h a.1, rfl, hm⟩⟩
 
 private theorem check_spec (t : Tenant) (b : Bool) (op : Op) (s : MSt) :
-    Pass (ready t b op s) tests ↔ Allowed t b op s := by
+    Pass (checks t b op) s ↔ Allowed t b op s := by
   by_cases h : op = .reserve <;>
-    simp [tests, Pass, ready, checks, h, chain, srun, execB, upd, Allowed, maxWord, Nat.sub_eq_zero_iff_le] <;> omega
+    simp [Pass, checks, h, chain, srun, execB, upd, Allowed, maxWord, Nat.sub_eq_zero_iff_le] <;> omega
 
 private theorem write_spec (t : Tenant) (b : Bool) (op : Op) (s : MSt) :
-    let u := srun (writeSlot op) (ready t b op s)
+    let ready := (checks t b op).foldl (fun v x => srun (chain x) v) s
+    let u := srun (writeSlot (slot t b) op) ready
     u.regs 16 = 1 ∧ u.mem = commit t b op s := by
   by_cases h : op = .finish <;>
-    simp [writeSlot, ready, checks, h, chain, srun, execB, upd, commit]
+    simp [writeSlot, checks, h, chain, srun, execB, upd, commit]
 
 def Result (t : Tenant) (b : Bool) (op : Op) (s u : MSt) : Prop :=
   (Allowed t b op s ∧ u.regs 16 = 1 ∧ u.mem = commit t b op s) ∨
@@ -129,13 +149,13 @@ def Result (t : Tenant) (b : Bool) (op : Op) (s u : MSt) : Prop :=
 /-- Total, including malformed inputs. No invariant needed for exact rejection. -/
 theorem transition_spec (t : Tenant) (b : Bool) (op : Op) (s : MSt) :
     ∃ u c, Eval (gen (transition t b op)) s u c ∧ Result t b op s u := by
-  obtain ⟨u,c,e,h⟩ := guarded tests (ready t b op s) (writeSlot op) rfl
-  have init : Eval (checks t b op) s (ready t b op s) _ := straight_eval _ rfl s
-  refine ⟨u, _, .seq init e, ?_⟩
+  have clean : Clean (checks t b op) := by simp [Clean, checks, chain, srun, execB]
+  obtain ⟨u,c,e,h⟩ := guarded _ s (writeSlot (slot t b) op) rfl clean
+  refine ⟨u, c, e, ?_⟩
   rw [check_spec] at h
-  rcases h with ⟨ha,rfl⟩ | ⟨hn,hz,hm⟩
+  rcases h with ⟨ha,rfl⟩ | hn
   · exact .inl ⟨ha, write_spec t b op s⟩
-  · exact .inr ⟨hn,hz,hm.trans (by simp [ready, checks, chain, srun, execB])⟩
+  · exact .inr hn
 
 /-- Both queued and running jobs consume the tenant's protected capacity. -/
 def Valid (m : Mem) : Prop := ∀ t : Tenant,
