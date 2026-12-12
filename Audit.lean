@@ -1,5 +1,14 @@
 import FormLang
 open FormLang
+#print axioms FormLang.Architecture.BootCacheLive.loads_preserve
+#print axioms FormLang.Architecture.BootExecution.execution
+#print axioms FormLang.Architecture.BootExecution.retired_stays_retired
+#print axioms FormLang.Sys.Tso.Prefix.observable_trace
+#print axioms FormLang.Sys.Tso.Prefix.history_transfer
+#print axioms FormLang.Sys.Tso.Control.Run.project
+#print axioms FormLang.Sys.Tso.Control.run_invariant
+#print axioms FormLang.Stage2.SysCompiler.compiler_gen
+#print axioms FormLang.Stage2.pipeline_code
 #print axioms FormLang.Architecture.BootProgress.Execution.safe_input
 #print axioms FormLang.Architecture.BootProgress.Execution.safe_output
 #print axioms FormLang.Architecture.BootProgress.Execution.peer_selected

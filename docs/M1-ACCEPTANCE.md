@@ -6,6 +6,23 @@ byte for byte under the Python Form ISA interpreter. It did not emit a new
 native ELF. The original contract is [MILESTONES.md, M1](MILESTONES.md#m1-self-hosting),
 not just the [development check](M1.md).
 
+## Production Sys port follow-up
+
+`Stage2.pipeline` is now generated from `Stage2.SysCompiler.compiler`, a Sys
+composition of the explicit `ValidationSys.frontend` and `SysCodegen.codegen`
+ports plus the output-end store. These are constructed from arithmetic,
+memory and control combinators, not `emit` of the old whole program.
+`pipeline_code` proves exactly the former complete syntax, so the seed bytes
+and existing accepted-input correctness/fixed-point contracts are unchanged.
+This closes the historical **Stmt-only construction** gap in rows 6 and 7
+below. It does not close malformed-input rejection or native ELF reproduction.
+
+The native RV64 adapter `compile-image.sh` also accepts a valid empty image,
+checks the input fits below `IN`, and rejects a missing, unaligned or out-of-span
+output cursor. `test-compile-image.py` exercises those guards independently;
+actual QEMU seed runs for `A 0` and `F` produced zero and four Form words.
+These host checks do not prove total parser agreement for arbitrary bytes.
+
 ## Ten original requirements
 
 **Proved** means a Lean result within the stated model and hypotheses.

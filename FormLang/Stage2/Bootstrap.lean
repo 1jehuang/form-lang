@@ -1,5 +1,6 @@
 import FormLang.Stage1.Proof
 import FormLang.Front.Machine
+import FormLang.Stage2.SysCompiler
 
 /-!
 # Stage 2: the bootstrap fixed point, instantiated and executed
@@ -37,7 +38,11 @@ def LENW : Nat := OUT - 1
 def recordLen : Stmt := .seq (.basic (.li 5 LENW)) (.basic (.st 5 9))
 
 /-- **The seed**: the full text-to-image build path as one program. -/
-def pipeline : Stmt := .seq front (.seq stage1 recordLen)
+def pipeline : Stmt := Sys.gen SysCompiler.compiler
+
+/-- The Sys port preserves the whole existing seed image, including its I/O ABI. -/
+theorem pipeline_code : pipeline = .seq front (.seq stage1 recordLen) :=
+  SysCompiler.compiler_gen
 
 theorem pipeline_correct (cs : List Nat) (s : Stmt) (hparse : parse cs = some s)
     (hz : ∀ c ∈ cs, c ≠ 0) (st : MSt) (hin : At st.mem TXT (cs ++ [0]))
@@ -108,6 +113,7 @@ theorem pipeline_with_length (cs : List Nat) (s : Stmt) (hp : parse cs = some s)
     (hlen : TXT + cs.length < IN) :
     Runs pipeline st fun out => At out.mem OUT (assemble (compile s)) ∧
       out.mem LENW = OUT + (assemble (compile s)).length := by
+  rw [pipeline_code]
   obtain ⟨mid, _, ef, h⟩ := front_correct cs s hp hz st hin hlen
   obtain ⟨last, _, es, ha, hr⟩ := stage1_with_length s mid h
   obtain ⟨_, el⟩ := lrun_runs recordLen rfl last

@@ -11,7 +11,9 @@ import FormLang.Sys.Examples
 -- M1 evidence roots, including their transitive dependencies (not a text search).
 open Lean FormLang in
 run_meta do
-  for n in #[``Sys.Call.bsteps_isa, ``Sys.Call.tri_isa, ``Sys.Call.triCost_eq,
+  for n in #[``Stage2.SysCompiler.compiler_gen, ``Stage2.pipeline_code,
+             ``Stage2.ValidationSys.frontend_correct, ``Stage2.SysCodegen.codegen_spec,
+             ``Sys.Call.bsteps_isa, ``Sys.Call.tri_isa, ``Sys.Call.triCost_eq,
              ``Sys.Data.Triple.matchT, ``Sys.Data.mkRect_spec,
              ``Sys.Arena.alloc_arena, ``Sys.Arena.getLeft_spec, ``Sys.Arena.setVal_tree,
              ``Sys.Wp.sys_of_do, ``Sys.Wp.swap_isa, ``Sys.WpCtl.Triple.of_D,
