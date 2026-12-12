@@ -27,7 +27,7 @@ from the Intel SDM (Vol. 2, ch. 2 "Instruction Format" and the opcode tables):
 * `encList_dec`: for the whole image, instruction `k` of `P` is decoded at byte
   offset `pos P k`, and a branch with instruction offset `o` carries the byte
   displacement `pos P (k + o) - pos P (k + 1)`: it lands on instruction `k + o`.
-* `fnCode_ok`: every instruction the backend emits is `XOk`; `object_decodes`
+* `fnCode_xok`: every instruction the backend emits is `XOk`; `object_decodes`
   combines both for `fnCode`, the bytes placed in the `.text` of `object`.
 
 Trusted after this module: `dec` as a reading of the SDM (checked differentially
@@ -585,7 +585,7 @@ theorem lowerFrom_xok (C : List Instr) (tail : List XInstr) (ht : ∀ x ∈ tail
     · exact lowerFrom_xok C tail ht L (k + 1) R hR x hx
 
 /-- Every instruction of `fnCode` is well formed. -/
-theorem fnCode_ok {C : List Instr} {base : Nat} {P : List XInstr} (h : fnCode C base = .ok P) :
+theorem fnCode_xok {C : List Instr} {base : Nat} {P : List XInstr} (h : fnCode C base = .ok P) :
     ∀ x ∈ P, XOk x := by
   simp only [fnCode, bind, Except.bind] at h
   split at h
@@ -611,7 +611,7 @@ theorem object_decodes {C : List Instr} {base : Nat} {P : List XInstr} {B : List
     B.length = bpos P P.length ∧ ∀ k (hk : k < P.length),
       dec ((B.map UInt8.toNat).drop (bpos P k)) = some (withRel (relAt P k P[k]) P[k], blen P[k]) ∧
       brOk P k P[k] = true :=
-  encodeAll_dec hB (fnCode_ok hP)
+  encodeAll_dec hB (fnCode_xok hP)
 
 theorem encodeAll_ok {P : List XInstr} {B : ByteArray} (h : encodeAll P = .ok B) :
     ∃ L, encFrom P 0 P = .ok L ∧ B = ⟨L.toArray⟩ := by
