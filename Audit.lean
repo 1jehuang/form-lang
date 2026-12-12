@@ -512,6 +512,11 @@ open FormLang
 #print axioms FormLang.Backend.X64.sim
 #print axioms FormLang.Backend.X64.wrapper_correct
 #print axioms FormLang.Backend.X64.wrapper_sysv
+#print axioms FormLang.Backend.X64.uc_x64
+#print axioms FormLang.Backend.X64.uc_x64_contract
+#print axioms FormLang.Backend.X64.unhandled_stuck
+#print axioms FormLang.Backend.X64.uc_obj_table
+#print axioms FormLang.Backend.X64.uc_obj_bytes
 #print axioms FormLang.Sys.X86Ctl.ring3_gp
 #print axioms FormLang.Sys.X86Ctl.wrcr3_pcid
 #print axioms FormLang.Sys.X86Ctl.wrcr3_nopcid_full
