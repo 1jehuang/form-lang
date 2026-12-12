@@ -29,6 +29,7 @@ cmp "$O/stage2.bin" "$O/stage3.bin"
 if $reference; then
   python3 scripts/bootstrap-controls.py "$O/stage2.bin"
   python3 scripts/bootstrap-controls.py --text "$O/compiler3.bin"
+  bash scripts/compiler-rejection.sh
   ref=$(mktemp -d "$O/reference.XXXXXXXX")
   lake exe bootstrap "$ref"
   lake build FormLang.Sys.{Call,Data,Arena,Wp,WpCtl,ByteMem,Examples}

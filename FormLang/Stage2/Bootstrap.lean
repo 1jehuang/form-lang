@@ -40,8 +40,9 @@ def recordLen : Stmt := .seq (.basic (.li 5 LENW)) (.basic (.st 5 9))
 /-- **The seed**: the full text-to-image build path as one program. -/
 def pipeline : Stmt := Sys.gen SysCompiler.compiler
 
-/-- The Sys port preserves the whole existing seed image, including its I/O ABI. -/
-theorem pipeline_code : pipeline = .seq front (.seq stage1 recordLen) :=
+/-- The native guard branches to code generation or the failure cursor store. -/
+theorem pipeline_code : pipeline = .seq (.seq front SysValidate.guardStmt)
+    (.ifz 23 (.seq stage1 recordLen) SysCompiler.failureStmt) :=
   SysCompiler.compiler_gen
 
 theorem pipeline_correct (cs : List Nat) (s : Stmt) (hparse : parse cs = some s)
@@ -114,14 +115,27 @@ theorem pipeline_with_length (cs : List Nat) (s : Stmt) (hp : parse cs = some s)
     Runs pipeline st fun out => At out.mem OUT (assemble (compile s)) ∧
       out.mem LENW = OUT + (assemble (compile s)).length := by
   rw [pipeline_code]
-  obtain ⟨mid, _, ef, h⟩ := front_correct cs s hp hz st hin hlen
+  obtain ⟨mid, _, ef, hstatus, h⟩ := SysValidate.checkedFrontend_accept cs s hp hz st hin hlen
+  rw [SysValidate.checkedFrontend_gen] at ef
   obtain ⟨last, _, es, ha, hr⟩ := stage1_with_length s mid h
   obtain ⟨_, el⟩ := lrun_runs recordLen rfl last
-  refine ⟨_, _, .seq ef (.seq es el), ?_, ?_⟩
+  refine ⟨_, _, .seq ef (.ifz_z hstatus (.seq es el)), ?_, ?_⟩
   · intro i hi
     have hne : OUT + i ≠ LENW := by unfold LENW OUT; omega
     simpa [recordLen, lrun, execB, upd_apply, hne] using ha i hi
   · simp [recordLen, lrun, execB, upd_apply, hr]
+
+/-- Rejected trailing statements cannot leave a stale successful end pointer.
+This is a concrete native-runtime guard, not a host reference-parser check. -/
+theorem pipeline_reject_trailing (st : MSt)
+    (hin : At st.mem TXT (Validation.malformed ++ [0])) :
+    Runs pipeline st fun out => out.mem LENW = 0 := by
+  rw [pipeline_code]
+  obtain ⟨mid, _, ev, status⟩ := SysValidate.checkedFrontend_reject_malformed st hin
+  rw [SysValidate.checkedFrontend_gen] at ev
+  obtain ⟨_, failure⟩ := lrun_runs SysCompiler.failureStmt rfl mid
+  exact ⟨_, _, .seq ev (.ifz_nz status failure), by
+    simp [SysCompiler.failureStmt, lrun, execB, upd_apply, LENW]⟩
 
 theorem load_at {m : Nat → Nat} {base : Nat} {xs : List Nat} (h : At m base xs) :
     loadImg m base xs = m := by

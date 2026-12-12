@@ -12,10 +12,18 @@ not just the [development check](M1.md).
 composition of the explicit `ValidationSys.frontend` and `SysCodegen.codegen`
 ports plus the output-end store. These are constructed from arithmetic,
 memory and control combinators, not `emit` of the old whole program.
-`pipeline_code` proves exactly the former complete syntax, so the seed bytes
-and existing accepted-input correctness/fixed-point contracts are unchanged.
+The initial port preserved the former complete syntax. The production pipeline
+now additionally runs `SysValidate.guard` and skips code generation on a nonzero
+status, clearing `LENW` instead of leaving a stale successful cursor. The seed
+and compiler digest have been regenerated after native, self-interpreted and
+reference outputs agreed byte for byte. The accepted-input correctness and
+fixed-point contracts still hold, now through the guard. `pipeline_reject_trailing`
+proves the full compiler clears the output cursor for the `F F` counterexample.
 This closes the historical **Stmt-only construction** gap in rows 6 and 7
-below. It does not close malformed-input rejection or native ELF reproduction.
+below. The guard universally rejects a suffix after a valid serialized prefix,
+not arbitrary malformed prefixes or invalid raw opcodes. General parser
+rejection and native ELF reproduction remain open. `scripts/compiler-rejection.sh`
+checks `F F` and `F0` on the actual RV64 seed, with no reference parser at runtime.
 
 The native RV64 adapter `compile-image.sh` also accepts a valid empty image,
 checks the input fits below `IN`, and rejects a missing, unaligned or out-of-span

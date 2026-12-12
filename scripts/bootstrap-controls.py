@@ -30,6 +30,13 @@ with TemporaryDirectory() as tmp:
         if output.read_bytes() != b'':
             sys.exit('empty program produced a nonempty image')
         output.unlink()
+    if sys.argv[1] == '--text':
+        for probe in ('F F\n', 'F0\n'):
+            text.write_text(probe, encoding='ascii')
+            rejected = run(cmd, capture_output=True)
+            if (not rejected.returncode or b'invalid output cursor' not in rejected.stderr
+                    or output.exists()):
+                sys.exit('runtime compiler guard accepted trailing input')
     image.write_bytes(pack('<4Q', 0, 0, 0, 0))
     result = run(cmd, capture_output=True)
     if not result.returncode or b'invalid output cursor' not in result.stderr or output.exists():
@@ -39,4 +46,4 @@ with TemporaryDirectory() as tmp:
     result = run(cmd, capture_output=True)
     if not result.returncode or b'unsupported opcode 255 at 0' not in result.stderr or output.exists():
         sys.exit('corrupt compiler was not rejected at fetch')
-    print('Controls: distinct and empty outputs, missing cursor and corrupt compiler rejection OK')
+    print('Controls: distinct/empty outputs, trailing input, missing cursor and corrupt compiler rejection OK')
