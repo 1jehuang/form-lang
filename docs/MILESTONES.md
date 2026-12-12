@@ -58,11 +58,13 @@ Out of scope here: assembly entry/syscall/context switch (M2.4) and cross-CPU me
 
 ## M4: x86-TSO memory model and fence proofs (replacing Loom)
 
-**Status (2026-12-12): model gate implemented. Production replacement of
-Loom/Shuttle is not established.** Run `scripts/check-m4.sh` from the repo
+**Status (2026-12-12): production checks for selected framekernel paths.**
+Run `scripts/check-m4-production.sh` for the full gate below. Keep Loom and
+Shuttle for cross-checking implementation behavior beyond these projections.
+Run `scripts/check-m4.sh` for the standalone model gate from the repo
 with Lean/Lake, rustc (x86-64 Linux target), Python 3, GNU objdump and herd7
 on PATH (`HERD7` or `~/.opam/herd/bin/herd7` also works). This builds the
-production library, audits 131 declarations, checks Rust assembly, compares
+production library, audits the M4 declarations, checks Rust assembly, compares
 litmus outcomes and checks instruction decoding. The herd driver is a test
 only. All theorem names below are in `FormLang.Sys.Tso` unless qualified.
 
@@ -100,25 +102,62 @@ only. All theorem names below are in `FormLang.Sys.Tso` unless qualified.
      sends. `enqueue_before_pick` and `pick_before_enqueue` cover bounded
      idle handoffs with scheduler locking and an assumed interrupt latch.
 6. **M4.6, validation.** `scripts/tso-herd.py` compares sets of projected
-   final states against herd7 `x86tso.cat`. Observed 45 outcomes across 10
-   local tests, two mutants rejected. Not the entire upstream corpus. The
-   tested frontend cannot run the locked XADD and CMPXCHG forms.
+   final states against herd7. The 10 X86 tests use `x86tso.cat`. The five
+   locked X86_64 tests use `x86tso-mixed.cat`. See the separate mismatch below.
 7. **M4.7, translations.** `FormLang.Sys.TsoPaging.shootdown_fresh` covers
    one writer, arbitrary readers, atomic one-level walks and acknowledged
-   invalidations. Early invalidation or a drain alone can leave stale entries.
+   invalidations. `TsoReclaim` extends the cut to deferred user-leaf retirement.
 
-**Before retiring the implementation checks:**
+### Production checks and boundaries
 
-- [ ] Bind real control flow, retries, atomics and generated concurrent machine
-  code to these protocol traces. Connect any reused Verus SC postconditions
-  to the same state and observations. No general Verus bridge is claimed.
-- [ ] Extend the allocator proof beyond two recycled frames, cover IPI debt
-  and actual interrupt delivery, and discharge scheduling progress assumptions.
-- [ ] Extend shootdowns to in-flight walks, competing writers, PCIDs and safe
-  reclamation before claiming full page-table lifecycle safety.
-- [ ] Expand differential coverage when the herd frontend supports missing
-  locked operations. Keep unsupported operations explicit rather than replacing
-  them with plain reads or writes.
+`scripts/check-m4-production.sh` requires a trusted `../rust-kernel` (or set
+`FRAMEKERNEL`), stable Cargo with cached dependencies and `x86_64-unknown-none`,
+GNU binutils including `addr2line`, and Verus (`VERUS` can point to its binary).
+Use a Linux x86-64 host. The checks build kernel code, including the linked
+release BIOS executable. They do not boot it or execute privileged operations.
+A changed compiler layout must be reviewed, not silently re-baselined.
+
+* **Retry loops.** `Linked.certificate` composes the checked BIOS
+  `SpinLock<PipeBuf>::lock` retry prefix with the TSO and lock trace proofs.
+  `Linked.observed` exhibits a failed CAS followed by successful acquisition
+  and publication. Assume a returning, noninterfering service hook. The bucket
+  gate checks `refill_at` and `try_take` in the HAL object and the inlined
+  `pay_debt` CAS region in the BIOS image. `Ipi.BucketCode.Bios.certificate`
+  relates accepted retry branches to quota histories. These are specific
+  binary layouts with manually assigned instruction effects, not verified
+  rustc, the whole linker, or arbitrary loop decoding.
+* **Verus.** `Verus.transfer` states the general simulation obligation.
+  `Verus.SpinPlan.refine` projects lock release at FIFO flush rather than
+  enqueue. `verified` discharges the trace postcondition in Lean. In parallel,
+  `scripts/m4/spin_projection.rs` uses the production `spinlock_plan.rs`
+  definitions and its `lemma_trace_inv` under Verus. The translation of the
+  common contract is manual. Neither prover trusts a new axiom for the other.
+* **Allocator.** `Pool` handles arbitrary bitmap sizes, multi-page carve,
+  return and reuse under FIFO publication. Its domain is one contiguous
+  region with an empty fallback stack and authorized returns. The HAL test
+  compares data operations, not DMA, CoW ownership or a proof of hint caches.
+* **IPI.** `Ipi.Debt.settled` accounts for grants, charges, throttling and
+  outstanding debt across 256 slots. `drain` requires positive burst and period,
+  exclusive payment per slot, and fair refill opportunities. `Delivery` covers
+  a remote wake of a single eligible idle BSP task through rescheduling, with
+  reliable APIC routing and fair service. Not general scheduler starvation
+  freedom. Host tests replace hardware hooks and check both routing paths.
+* **Reclamation.** `FormLang.Sys.TsoReclaim.retire_safe` covers competing
+  writes, stale ACKs, paired PCID invalidation and in-flight walks under the
+  receipt and coverage contract. The old frame must not be reinstalled. It
+  does not establish absence of DMA or other owners.
+* **Locked litmus tests.** 58 projected outcomes agree over 15 cases. For
+  `CMPXCHG` use the real locked instruction. The installed herd7 7.56+03
+  rejects `xaddq`, so recover the old value from the read of a locked ADD
+  event pair, only when the result has no further use. The native check runs
+  actual locked XADD and CMPXCHG, checking 5,000 samples including result
+  registers against Lean. Samples are not exhaustive.
+
+**Known discrepancy:** the separate CAS(1,1) diagnostic on a zero word finds
+an extra outcome `(1,0,1,1)` in the installed mixed CAT model. Neither
+operational CAS can produce the first 1. Adding `acyclic rf | rmw` removes
+it in the diagnostic only. No such filter is used for the agreement tests.
+Do not claim general equivalence to herd or full kernel refinement.
 
 Native assembly vs. Rust experiment (timings, linked-byte proof, and mutant controls): `pilot/x86/README.md`.
 
