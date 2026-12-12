@@ -169,7 +169,7 @@ private theorem scanBody_code  :
         (add_code 4 1 5 >>>ₚ load_code 4 4 >>>ₚ add_code 2 2 4 >>>ₚ add_code 6 4 4 >>>ₚ add_code 6 6 6 >>>ₚ        
          add_code 1 1 6 >>>ₚ li_code 5 2 >>>ₚ add_code 1 1 5 >>>ₚ li_code 5 1 >>>ₚ sub_code 3 3 5))))
 
-private theorem scan_code  :
+theorem scan_code  :
     Emits (scan) (SelfHost.Stage1.scan) :=
   li_code 3 1 >>>ₚ li_code 2 0 >>>ₚ loop_ok (Sys.arg 3) scanBody_code
 

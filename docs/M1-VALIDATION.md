@@ -67,6 +67,50 @@ cursor to the transducer, including malformed streams.
 No `sorry`, custom axioms, `native_decide`, reference artifact substitution, or
 host-only rejection claim is used by these proofs.
 
+## Runtime span guard follow-up
+
+`FormLang/Stage2/SysValidate.lean` adds an actual runtime Sys guard, not a host
+precheck. It saves the frontend's exact emitted end in register 21, invokes the
+high-level Sys prefix scanner, and compares its consumed end against that saved
+end. Register 23 is the status: zero means exact span consumption. The guard
+reserves registers 21 through 24 and does not write memory.
+
+* `guard_spec` proves, for **every** statement `s` and arbitrary suffix, that
+  input `ser s ++ suffix` with the correct exclusive end terminates with status
+  exactly `suffix.length`, the exact consumed and saved ends, and all memory
+  unchanged. Scanner registers 1 through 6 cannot clobber the saved span.
+* `guard_accept` and `guard_reject_suffix` derive success for an empty suffix
+  and failure for every nonempty suffix after a valid serialized prefix.
+* `Validation.front_total_with_end` retains the frontend's exact output cursor,
+  including on malformed text. No host-supplied expected image length is used.
+* `checkedFrontend_accept` proves that **every** source accepted by the reference
+  parser passes the actual frontend-plus-guard with unchanged serialized output.
+* `checkedFrontend_reject_malformed` proves that `F F` returns nonzero runtime
+  status for every correctly loaded initial state.
+* `checkedFrontend_reject_isa` lifts that rejection to `Steps` of the actual
+  compiled Form ISA image. This is not a proof of the RV64/QEMU/host chain.
+
+Reproduce the additional checks with:
+
+```bash
+lake build FormLang.Stage2.SysValidate
+lake env lean --run scripts/SysValidate.lean
+```
+
+The script audits nine proof roots transitively and executes 15 streams using
+both the source interpreter and the **compiled Form ISA instruction interpreter**.
+It checks identical statuses, preservation of every serialized word and the
+saved frontend cursor, and RV64 lowering admissibility. It includes eight valid
+programs, six malformed/trailing programs that return nonzero status, and one
+explicit remaining-gap regression: `A 1 255 0 0 0` still passes this span check,
+even though the reference parser rejects its invalid opcode.
+
+The exact limitation matters: this is not a full syntax validator. Invalid raw
+assembly opcodes and other malformed serialized prefixes are not covered by the
+valid-prefix suffix theorem. The unbounded scanner's termination contract still
+requires a valid serialized prefix. Production branch wiring and native seed
+regeneration are separate bootstrap-integration changes, not claimed here.
+
 ## Original scope still open
 
 This change does not supply complete native rejection of arbitrary malformed

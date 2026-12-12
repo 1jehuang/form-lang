@@ -17,9 +17,10 @@ open Isa SelfHost SelfHost.Stage1 Front
 
 /-- The real machine front end terminates on every bounded NUL-free input and
 writes exactly the streaming transducer output. It does not validate syntax. -/
-theorem front_total (cs : List Nat) (hz : ∀ c ∈ cs, c ≠ 0)
+theorem front_total_with_end (cs : List Nat) (hz : ∀ c ∈ cs, c ≠ 0)
     (st : MSt) (hin : At st.mem TXT (cs ++ [0])) (hlen : TXT + cs.length < IN) :
-    Runs front st fun out => At out.mem IN (fin cs (none, ⟨0, 0, []⟩)).out := by
+    Runs front st fun out => At out.mem IN (fin cs (none, ⟨0, 0, []⟩)).out ∧
+      out.regs 2 = IN + (fin cs (none, ⟨0, 0, []⟩)).out.length := by
   simp only [front]
   repeat (apply Runs.seq; apply Runs.lf rfl)
   apply Runs.seq
@@ -33,7 +34,7 @@ theorem front_total (cs : List Nat) (hz : ∀ c ∈ cs, c ≠ 0)
       apply Runs.lf LF_body
       have := (body_spec 0 acc x st' hr (by rw [h3])).1
       have e : (charStep 0 (acc, x)).2 = fin cs (none, ⟨0, 0, []⟩) := by rw [← hf]; rfl
-      rw [e] at this; exact this.out
+      rw [e] at this; exact ⟨this.out, this.q⟩
   · -- one character
     rintro n st' ⟨rest, acc, x, hn, hz', hat, hlt, h3, hr, hf, hmt⟩ h0
     cases rest with
@@ -71,6 +72,12 @@ theorem front_total (cs : List Nat) (hz : ∀ c ∈ cs, c ≠ 0)
         by simp [lrun, li, ldI, execB], by simp [lrun, li, ldI, execB], by decide,
         by simp [lrun, li, ldI, execB], by simp [lrun, li, ldI, execB], by simp⟩
     · intro a _; simp [lrun, li, ldI, execB]
+
+/-- Streaming correctness with the cursor component forgotten. -/
+theorem front_total (cs : List Nat) (hz : ∀ c ∈ cs, c ≠ 0)
+    (st : MSt) (hin : At st.mem TXT (cs ++ [0])) (hlen : TXT + cs.length < IN) :
+    Runs front st fun out => At out.mem IN (fin cs (none, ⟨0, 0, []⟩)).out :=
+  (front_total_with_end cs hz st hin hlen).mono fun _ h => h.1
 
 /-- A malformed token suffix after `F` is rejected for any nonempty suffix. -/
 theorem parseN_fence_suffix (n : Nat) (rest : List Tok) :
