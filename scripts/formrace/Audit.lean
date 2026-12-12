@@ -1,4 +1,9 @@
 import FormLang.Sys.KRace
+import FormLang.Sys.KAccess
+import FormLang.Sys.KTrace
+import FormLang.Sys.KAdmissionX64
+import FormLang.Sys.KBootPages
+import FormLang.Sys.KWake
 
 #print axioms FormLang.Sys.KCarve.no_overflow
 #print axioms FormLang.Sys.KCarve.carve_fit
@@ -29,3 +34,49 @@ import FormLang.Sys.KRace
 #print axioms FormLang.Sys.KPipe.init
 #print axioms FormLang.Sys.KPipe.send_fifo
 #print axioms FormLang.Sys.KPipe.receive_fifo
+#print axioms FormLang.Sys.KGuest.interpret_span
+#print axioms FormLang.Sys.KGuest.guest_correct
+#print axioms FormLang.Sys.KGuest.guest_isa
+#print axioms FormLang.Sys.KScrub.scrub_spec
+#print axioms FormLang.Sys.KScrub.scrub_isa
+#print axioms FormLang.Sys.KScrub.result
+#print axioms FormLang.Sys.KScrub.full_clear
+#print axioms FormLang.Sys.KScrub.isolation
+#print axioms FormLang.Sys.KScrub.reuse
+#print axioms FormLang.Sys.KService.purge
+#print axioms FormLang.Sys.KService.noninterference
+#print axioms FormLang.Sys.KService.budget
+#print axioms FormLang.Sys.KService.trace_budget
+#print axioms FormLang.Sys.KService.stale
+#print axioms FormLang.Sys.KService.no_replay
+#print axioms FormLang.Sys.KInvoke.terminates
+#print axioms FormLang.Sys.KInvoke.contract
+#print axioms FormLang.Sys.KInvoke.isolation
+#print axioms FormLang.Sys.KTrace.Call.refines
+#print axioms FormLang.Sys.KTrace.Call.total
+#print axioms FormLang.Sys.KTrace.Trace.refines
+#print axioms FormLang.Sys.KTrace.total
+#print axioms FormLang.Sys.KTrace.noninterference
+#print axioms FormLang.Sys.KAccess.guest_prefix
+#print axioms FormLang.Sys.KAccess.reset_prefix
+#print axioms FormLang.Sys.KAdmission.layout
+#print axioms FormLang.Sys.KAdmission.Allowed.bounds
+#print axioms FormLang.Sys.KAdmission.transition_spec
+#print axioms FormLang.Sys.KAdmission.valid_empty
+#print axioms FormLang.Sys.KAdmission.Frame.other
+#print axioms FormLang.Sys.KAdmission.machine_safe
+#print axioms FormLang.Sys.KAdmission.reject
+#print axioms FormLang.Sys.KAdmission.arena_bounds
+#print axioms FormLang.Sys.KAdmission.transition_homed
+#print axioms FormLang.Sys.KBootPages.checked
+#print axioms FormLang.Sys.KBootPages.confinement
+#print axioms FormLang.Sys.KBootPages.no_cross
+#print axioms FormLang.Sys.KBootPages.linked_no_cross
+#print axioms FormLang.Sys.KWake.enqueue
+#print axioms FormLang.Sys.KWake.full
+#print axioms FormLang.Sys.KWake.block
+#print axioms FormLang.Sys.KWake.dequeue
+#print axioms FormLang.Sys.KWake.dispatch
+#print axioms FormLang.Sys.KWake.invariant
+#print axioms FormLang.Sys.KWake.no_lost_wakeup
+#print axioms FormLang.Sys.KWake.Sample.initial_safe
