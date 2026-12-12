@@ -19,7 +19,7 @@ class PriorityGateTest(unittest.TestCase):
             shutil.copy(SCRIPT, repo / 'scripts' / SCRIPT.name)
             bin_dir = root / 'bin'
             bin_dir.mkdir()
-            for name in ['lake', 'check-m4-production.sh', 'form-kernel.sh',
+            for name in ['lake', 'check-m4-production.sh', 'form-kernel.sh', 'check-boot-refinement.sh',
                          'bootstrap.sh', 'test.sh']:
                 if name == 'lake':
                     path = bin_dir / name

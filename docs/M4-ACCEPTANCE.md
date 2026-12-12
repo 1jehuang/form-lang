@@ -79,8 +79,17 @@ clobber, explicit fence and composed swaps). The decoder agreed with objdump
 on 3,649 instructions.
 **Open.** `SC.solo_redundant` shows why the stronger demand that every flagged
 site be necessary is false for this conservative scan. Rejection is not a
-race witness. No minimality, general branch/loop checker, or simulation of
-interleaved x64 instruction execution by TSO steps follows from byte equality.
+  race witness. Byte equality alone supplies no interleaving proof.
+  `X64TsoRefine` now separately simulates supported straight-line native bodies,
+  and `TsoPrefix.observable_trace` proves coherent mapped observations at every
+  retirement/flush, including the LEA/MOV gap. `TsoControl` adds static-PC
+  runtime branches with persistent invariants and projects dynamic executions
+  to the existing data semantics. `X64TsoControl.trace_sim` covers TEST/Jcc and
+  independently scheduled competitor stores/flushes for its polling/writer
+  roles. It uses identity register/address cells, not general allocated code
+  and decoded byte execution. Minimal fence selection and a general concurrent
+  branch/loop compiler/checker remain open. See `M4-PREFIX.md` and
+  `M4-NATIVE-CONTROL.md` for exact contracts.
 
 ### 4. Rust atomics and primitive orders
 

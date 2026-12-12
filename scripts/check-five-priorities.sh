@@ -44,10 +44,10 @@ run_gate() {
     printf '%s exited %s\n' "$name" "$status"
 }
 run_gate build lake build FormLang
-run_gate m5 bash -c 'lake env lean scripts/ArchitectureProgress.lean && lake env lean scripts/BootProgress.lean && lake env lean scripts/BootExecution.lean'
+run_gate m5 bash -c 'lake env lean scripts/ArchitectureProgress.lean && lake env lean scripts/BootProgress.lean && lake env lean scripts/BootExecution.lean && lake env lean scripts/BootNativeExecution.lean'
 run_gate m6 bash -c 'lake env lean --run scripts/Synthesis.lean && scripts/formboot/test.sh'
-run_gate m4 bash -c 'scripts/check-m4-production.sh && lake env lean scripts/TsoPrefix.lean && lake env lean scripts/TsoControl.lean'
-run_gate m2 scripts/form-kernel.sh
+run_gate m4 bash -c 'scripts/check-m4-production.sh && lake env lean scripts/TsoPrefix.lean && lake env lean scripts/TsoControl.lean && lake env lean scripts/X64TsoControl.lean'
+run_gate m2 bash -c 'scripts/form-kernel.sh && scripts/check-boot-refinement.sh "$1/boot"' _ "$report"
 run_gate m1 scripts/bootstrap.sh --check-reference "$report/bootstrap"
 snapshot > "$report/end.txt"
 if ! cmp -s "$report/start.txt" "$report/end.txt"; then

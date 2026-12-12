@@ -52,11 +52,14 @@ but its visibility assumption fails and it never exceeds zero.
   the relevant memory ordering and synchronization. `Counterexample.LostUpdate`
   illustrates the distinction with an abstract load/store race. Its bounded
   atomic control is not evidence of machine atomicity.
-* `BootPair.tenant` hides foreign calls at the token level. A retired tenant
-  cannot keep dispatching, so unconditional recurrence is inappropriate.
-  Boot progress still needs a live-until-retirement scheduling argument,
-  ABI setup and actual dispatch evidence. Token preservation alone cannot
-  force retirement. A halted system also needs a finite or terminal trace rule.
+* The finite gap now has `BootProgress.Execution` and the operational
+  `BootExecution` driver, including bounded waiting, actual returned-token
+  selection and halt iff both jobs retired. `BootNativeExecution.History`
+  derives those facts from completed low-VA native dispatcher body runs;
+  native and abstract instruction counts are mapped, not equated.
+  The general native constructor still requires per-call `Low.Entry`, valid
+  initialization and an active finite prefix. It does not derive interrupt,
+  ABI-wrapper, assembly driver or loader behavior from whole-machine execution.
 * Connect initialization, dispatch, interference and scheduling assumptions
   to the deployed machine execution and enforce certificate coverage in the
   release path. These proofs do not establish that connection.

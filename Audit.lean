@@ -1,5 +1,15 @@
 import FormLang
 open FormLang
+#print axioms FormLang.Architecture.BootCacheWalk.xmiss_walk
+#print axioms FormLang.Architecture.BootCacheWalk.xlate_no_cross
+#print axioms FormLang.Architecture.BootCacheWalk.Ready.switch
+#print axioms FormLang.Architecture.BootCacheWalk.Ready.loads
+#print axioms FormLang.Backend.X64Trap.irq_bytes_roundtrip
+#print axioms FormLang.Architecture.BootNativeExecution.call_agrees
+#print axioms FormLang.Architecture.BootNativeExecution.History.execution
+#print axioms FormLang.Architecture.BootNativeExecution.History.retired_stays_retired
+#print axioms FormLang.Backend.X64.Carve.Low.execute_contract
+#print axioms FormLang.Backend.X64.TsoControl.trace_sim
 #print axioms FormLang.Architecture.BootCacheLive.loads_preserve
 #print axioms FormLang.Architecture.BootExecution.execution
 #print axioms FormLang.Architecture.BootExecution.retired_stays_retired
