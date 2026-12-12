@@ -102,6 +102,9 @@ long_mode:
     mov $0xfe, %al
     out %al, $0x21
     # IF stays clear until IRETQ to ring 3.
+.ifdef SERVICE
+    call start_service
+.endif
     mov $jobA, %eax
     jmp resume
 
@@ -194,6 +197,15 @@ validate:
     jae dispatch
     mov %rbx, %rdx
 dispatch:
+.ifdef SERVICE
+    test %rdx, %rdx
+    jnz 1f
+    call end_service
+    mov %rbx, %rdi
+    mov 16(%rbx), %rsi
+    xor %edx, %edx
+1:
+.endif
     mov $next, %ecx
     shr $3, %rdi
     shr $3, %rsi
@@ -254,6 +266,9 @@ root\id: .quad l3\id + 7
 l3\id: .quad l2\id + 7
 .balign 4096
 l2\id: .quad 0x83, l1\id + 7
+.ifdef SERVICE
+    .quad NX + 0x400083, NX + 0x600083  # supervisor only, quota metadata
+.endif
 .balign 4096
 l1\id:
     .quad 0x200005               # shared user RX

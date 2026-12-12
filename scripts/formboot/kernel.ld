@@ -6,6 +6,7 @@ SECTIONS {
     .rodata : { *(.rodata .rodata.*) }
     .data ALIGN(4096) : { *(.data .data.*) }
     .bss : { *(.bss .bss.*) }
+    .admission ALIGN(4096) : { *kadmission_*.o(.text) }
     ASSERT(. <= 2M, "kernel exceeds supervisor map")
     .user 2M : { *(.user) *payload.o(.text) }
     ASSERT(DEFINED(form_invoke) ? (form_invoke >= 2M && form_invoke < 2M + 4096) : (form_carve >= 2M && form_carve < 2M + 4096), "bad user entry")

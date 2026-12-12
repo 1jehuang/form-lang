@@ -23,7 +23,8 @@ def expected (t : Tenant) (level i : Nat) : Nat :=
   match level with
   | 0 => if i = 0 then (root t + 1)*4096 + 7 else 0
   | 1 => if i = 0 then (root t + 2)*4096 + 7 else 0
-  | 2 => if i = 0 then 131 else if i = 1 then (root t + 3)*4096 + 7 else 0
+  | 2 => if i = 0 then 131 else if i = 1 then (root t + 3)*4096 + 7
+         else if i = 2 then 2^63 + 0x400083 else if i = 3 then 2^63 + 0x600083 else 0
   | _ => if i = 0 then 0x200005 else
          if i = slot t then 2^63 + (root t + 4)*4096 + 7 else
          if i = 4 then 2^63 + (root t + 5)*4096 + 7 else 0
@@ -68,7 +69,8 @@ private theorem step {b : ByteArray} (h : check b) (t : Tenant) (l i : Nat)
   have u := ok.2.1
   have casesL : l = 0 ∨ l = 1 ∨ l = 2 := by omega
   rcases casesL with rfl | rfl | rfl <;> simp only [expected] at u ⊢ <;>
-    by_cases h0 : i = 0 <;> by_cases h1 : i = 1 <;> simp [h0, h1] at u ⊢ <;> cases t <;> decide
+    by_cases h0 : i = 0 <;> by_cases h1 : i = 1 <;> simp [h0, h1] at u ⊢ <;>
+    first | (cases t <;> decide) | (by_cases h2 : i = 2 <;> by_cases h3 : i = 3 <;> simp [h2,h3] at u)
 
 def privateByte (t : Tenant) (p : Nat) : Prop :=
   (root t + 4)*4096 ≤ p ∧ p < (root t + 6)*4096

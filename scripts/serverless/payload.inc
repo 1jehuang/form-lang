@@ -26,7 +26,7 @@ trace:
     cmpq $128, 8+120(%rsp)
     je yielded
     cmpq $129, 8+120(%rsp)
-    jne failed
+    jne aborted
     # Emit only the trusted slot id and validated response. Do not dereference
     # user-supplied registers or return register dumps on exceptions.
     mov 24(%rbx), %rsi
@@ -47,19 +47,18 @@ valid:
     call hex
     mov $10, %al
     call putc
-    # Clear the data and user stack through trusted supervisor aliases.
-    # These are two contiguous pages in the shared bootstrap. Verify the
-    # entire region is zero before scheduling the peer.
-    sub $8, %rsp
-    mov 24(%rbx), %rdi
-    shr $3, %rdi
-    mov $1024, %esi
-    call form_reset
-    add $8, %rsp
-    mov 24(%rbx), %rdi
-    mov $1024, %ecx
+    ret
+aborted:
+    # An exception is local to this job. Report no raw registers or stack.
+    mov 32(%rbx), %rax
+    call hex
     xor %eax, %eax
-    repe scasq
-    jne failed
+    call hex
+    xor %eax, %eax
+    call hex
+    mov $10, %al
+    call putc
 yielded:
     ret
+
+.include "lifecycle.inc"

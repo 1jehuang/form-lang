@@ -10,8 +10,7 @@ printf 'import FormLang.Sys.KBootPages\n#print axioms FormLang.Sys.KBootPages.li
 ```
 
 Replace the positional path with the exact ELF to check, including after input
-patching. Use only the same immutable snapshot after success. This is an offline
-host gate, not installed in boot or the existing invocation scripts. Nonzero
+patching. Use only the same immutable snapshot after success. The host gate runs on the patched private copy before every paired QEMU boot. Nonzero
 exit means do not use the image. Build the Lean module from trusted sources
 before checking. `Check.lean` alone skips the ELF envelope check.
 
@@ -52,13 +51,12 @@ Only the first 259 words at data are free inputs (not an input validator).
 
 Both stacks use VA 0x204000. The pinned ELF32 second PT_LOAD maps file
 [0x2000,0x18000) to physical [0x101000,0x117000) with equal file/memory size.
-The other loads start at physical 0x100000 and 0x200000 and do not overlap.
+The other loads start at physical 0x100000, 0x117000 and 0x200000 and do not overlap.
 The envelope binds headers, multiboot entry, boot controls, resume code,
 other job fields, payload and symbols. It is intentionally build-specific.
-Two observed builds with identical paging layout are pinned (original SHA-256):
-
-- 101096 bytes, `3cb608388e8bbc1069d23aaa32e090f71ec6da4cae9538f047d65ee6da5f35b6`
-- 101224 bytes, IRQ0, `5fe39fe2ed3ffe211d08549e2e563ba11498848ca0040481625c4cb2bc1e95a1`
+The paired quota build (105836 bytes) is pinned. Before input patching its
+SHA-256 is `583088f231ac1b479f028ffdd746107b2d4659f4fc031f17b7311d5be1ae2ccc`.
+Supervisor-only NX huge pages at 4 and 6 MiB hold CUR and the two quota rows.
 
 For a new build, review `readelf -lW`, `nm -n`, linked boot/resume instructions
 and the above offsets before authorizing any new masked digest. Never derive
@@ -79,7 +77,7 @@ hardware metadata accesses, register leakage, speculation, timing, availability
 or general information-flow security. Treat the whole shared code page,
 including any loader tail, as public and free of secrets.
 
-`test.py` requires two accepts and 17 specific rejects on separate copies:
-12 through Lean (peer aliases, permission changes, huge pages, redirected and
+`test.py` requires two accepts and 19 specific rejects on separate copies:
+14 through Lean (peer aliases, permission changes, huge pages, redirected and
 unused entries, swapped job roots), four envelope failures (load address,
 initial CR3, NXE, job pointer), one truncation. A checker crash is not a pass.

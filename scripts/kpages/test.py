@@ -39,6 +39,8 @@ def main(src):
             ('A executable peer alias in guard', 0x7018, 0x111005),
             ('B writable shared text', 0x11000, 0x200007),
             ('A executable stack', 0x7020, 0x108007),
+            ('A quota metadata exposed', 0x6018, NX | 0x600087),
+            ('B quota CUR exposed', 0x10010, NX | 0x400087),
             ('A supervisor huge page user bit', 0x6000, 0x87),
             ('B PDPT huge page', 0xf000, 0x87),
             ('A redirected PML4', 0x4000, 0x10e007),

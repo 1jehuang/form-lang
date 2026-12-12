@@ -2,6 +2,7 @@
 from argparse import ArgumentParser
 from pathlib import Path
 import struct
+import sys
 import subprocess
 import tempfile
 
@@ -19,20 +20,17 @@ def boot(image, first, second):
     # RAM inside the ELF, never assembler source or executable machine code.
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
-        sections = subprocess.check_output(['objdump', '-h', image], text=True)
-        addr, off, size = [(int(f[3], 16), int(f[5], 16), int(f[2], 16))
-                           for line in sections.splitlines() if len(f := line.split()) >= 6
-                           and f[1] == '.data'][0]
-        syms = subprocess.check_output(['nm', image], text=True).splitlines()
-        blob = bytearray(image.read_bytes())
-        for name, job in [('dataA', first), ('dataB', second)]:
-            sym, = [int(row.split()[0], 16) for row in syms if row.endswith(' ' + name)]
-            pos = sym - addr
-            if sym % 4096 or not 0 <= pos <= size - 8192:
-                raise ValueError('invalid data slot layout')
-            blob[off + pos:off + pos + 259 * 8] = encode(*job)
+        # Never parse or execute an unpinned ELF. The checker also locks the
+        # loader envelope to the two file offsets below. The private copy is
+        # the exact snapshot booted, not a second read of the caller's path.
+        with image.open('rb') as src:
+            blob = bytearray(src.read(105837))
+        for off, job in [(0x8000, first), (0x12000, second)]:
+            blob[off:off + 259 * 8] = encode(*job)
         elf = d / 'jobs.elf'
         elf.write_bytes(blob)
+        subprocess.run([sys.executable, 'scripts/kpages/check.py', elf.resolve()],
+                       cwd=ROOT, check=True, stdout=subprocess.PIPE, timeout=30)
         q = subprocess.run(['qemu-system-x86_64', '-nodefaults', '-display', 'none',
                             '-accel', 'tcg', '-m', '32M', '-monitor', 'none', '-serial', 'stdio',
                             '-nic', 'none', '-no-reboot', '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
