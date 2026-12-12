@@ -170,6 +170,7 @@ resume:
     iretq
 
 .include "fixture.inc"
+.include "console.inc"
 
 .data
 .balign 16
@@ -194,6 +195,7 @@ next: .quad 0
 idt: .zero 4096
 
 # Separate complete walks. Supervisor aliases include both backing pages.
+.globl dataA, dataB, stackA, stackB
 .macro space id, peer, va, cap, fit
 .balign 4096
 root\id: .quad l3\id + 7

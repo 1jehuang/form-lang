@@ -13,7 +13,7 @@ lake env lean --run "$src/Dispatch.lean" "$d/dispatch.o" >"$d/axioms"
 for name in retire dispatch_isa; do
     grep -Eq "^'$name' depends on axioms: \\[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\\]$" "$d/axioms"
 done
-cp "$src"/{fixture.inc,kernel.ld,qemu.sh} "$d/"
+cp "$src"/{fixture.inc,console.inc,kernel.ld,qemu.sh} "$d/"
 reject() {
     local status=0
     bash "$d/qemu.sh" "$d" >"$d/log" 2>&1 || status=$?

@@ -10,3 +10,18 @@ lake env lean --run scripts/serverless/emit.lean "$d"
 cc -nostdlib -shared -Wl,-z,noexecstack,-z,relro,-z,now -o "$d/form.so" "$d/invoke.o" "$d/reset.o"
 timeout 30s python3 scripts/serverless/check.py "$d/form.so"
 mv "$d/form.so" .lake/serverless/form.so
+# Use the same privilege-transition and dispatch implementation as the fault
+# gate, substituting the wordcode workload for the allocator test fixture.
+root=$PWD
+lake env lean --run scripts/formboot/Dispatch.lean "$d/dispatch.o"
+cp scripts/serverless/payload.inc "$d/fixture.inc"
+cp "$d/invoke.o" "$d/payload.o"
+(
+  cd "$d"
+  as --64 -I "$root/scripts/formboot" -o boot.o "$root/scripts/formboot/boot.S"
+  ld -m elf_x86_64 -z max-page-size=4096 -T "$root/scripts/formboot/kernel.ld" \
+      -o kernel boot.o dispatch.o reset.o payload.o
+  objcopy -O elf32-i386 kernel paired.elf
+)
+python3 scripts/serverless/paired.py --image "$d/paired.elf" --check
+mv "$d/paired.elf" .lake/serverless/paired.elf
