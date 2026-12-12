@@ -1,7 +1,7 @@
 import Std
 
 /-!
-# Experiment (G14): the device as a memory observer
+# Sys (G14): the device as a memory observer
 
 A single CPU publishes a DMA descriptor and rings a UC doorbell. The device,
 on each doorbell write `(reg, p)`, reads the descriptor at address `p` from its
@@ -32,10 +32,10 @@ allowed executions:
   non-coherent DMA always sees stale data, SFENCE does not help, CLFLUSH does.
 
 Not imported by production modules. Build with
-`lake env lean FormLang/Experiments/X86DeviceObserver.lean`.
+`lake env lean FormLang/Sys/X86DeviceObserver.lean`.
 -/
 
-namespace FormLang.Experiments.X86DeviceObserver
+namespace FormLang.Sys.X86DeviceObserver
 
 inductive Kind | wb | wbNc | wc | uc
   deriving DecidableEq, Repr
@@ -226,4 +226,4 @@ theorem all_progress : [wbProg, wcProg, wcFence, ncProg, ncFence, ncFlush].all
     (fun p => !(traces (size ⟨p, [], [], [], []⟩) ⟨p, [], [], [], []⟩).isEmpty) = true := by
   decide +kernel
 
-end FormLang.Experiments.X86DeviceObserver
+end FormLang.Sys.X86DeviceObserver

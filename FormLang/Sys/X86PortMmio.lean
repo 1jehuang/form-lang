@@ -1,7 +1,7 @@
 import Std
 
 /-!
-# Experiment (G7): port I/O and MMIO intrinsics with device specs
+# Sys (G7): port I/O and MMIO intrinsics with device specs
 
 Intrinsics `rd`/`wr` over two address spaces:
 
@@ -26,10 +26,10 @@ for every device behaviour the spec admits; nothing beyond it is assumed.
   allowed world drops the byte.
 
 Not imported by production modules. Build with
-`lake env lean FormLang/Experiments/X86PortMmio.lean`.
+`lake env lean FormLang/Sys/X86PortMmio.lean`.
 -/
 
-namespace FormLang.Experiments.X86PortMmio
+namespace FormLang.Sys.X86PortMmio
 
 inductive Width | b8 | b16 | b32 | b64
   deriving DecidableEq, Repr
@@ -196,4 +196,4 @@ theorem rejected {S} {D : DeviceSpec S} {α} {s tr x s'} {k : Nat → Prog α} :
     ¬ Run D s (.rd .port 0x60 .b64 k) tr x s' ∧ ¬ Run D s (.rd .mmio 2 .b32 k) tr x s' := by
   constructor <;> intro h <;> cases h <;> simp_all [admitted, Width.bytes]
 
-end FormLang.Experiments.X86PortMmio
+end FormLang.Sys.X86PortMmio

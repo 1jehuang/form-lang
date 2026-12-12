@@ -1,7 +1,7 @@
 import Std
 
 /-!
-# Experiment (G13): environment-oracle instructions
+# Sys (G13): environment-oracle instructions
 
 `rdrand`, `rdseed`, `rdtscp`, `cpuid` and `xgetbv` return values chosen by the
 machine, not computed from program state. A `World` fixes those choices for one
@@ -22,10 +22,10 @@ satisfying `Valid`, and `Valid` only records restrictions the Intel SDM states
   other ECX values are `unspecified`, not given a guessed meaning.
 
 Not imported by production modules. Build with
-`lake env lean FormLang/Experiments/X86Oracle.lean`.
+`lake env lean FormLang/Sys/X86Oracle.lean`.
 -/
 
-namespace FormLang.Experiments.X86Oracle
+namespace FormLang.Sys.X86Oracle
 
 structure World where
   rand : Nat → Option Nat      -- outcome of the n-th RDRAND attempt
@@ -208,4 +208,4 @@ theorem readXcr0_spec (w : World) (hv : Valid w) (c : Ctr) :
 theorem xgetbv_ud_without_osxsave (w : World) (c : Ctr) (h : w.osxsave = false) (e : Nat) :
     (exec w c (.xgetbv e)).1 = .ud := by simp [exec, h]
 
-end FormLang.Experiments.X86Oracle
+end FormLang.Sys.X86Oracle

@@ -47,7 +47,7 @@ Results (proved):
 
 set_option linter.deprecated false
 
-namespace FormLang.Experiments.X86Xsave
+namespace FormLang.Sys.X86Xsave
 
 /-- A CPUID-determined XSAVE layout for component values of type `V`. -/
 structure Layout (V : Type) where
@@ -244,4 +244,4 @@ example (L : Layout V) (h : L.size = fun _ => 512) (mid : XSt V → XSt V)
     rwa [show 4096 + (a - 4096) = a by omega] at this) s (by decide)
   exact ⟨s1, s2, h1, h2, p⟩
 
-end FormLang.Experiments.X86Xsave
+end FormLang.Sys.X86Xsave

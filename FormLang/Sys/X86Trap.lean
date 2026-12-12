@@ -49,7 +49,7 @@ Results (all proved, no axioms beyond Lean's core):
 
 set_option linter.deprecated false
 
-namespace FormLang.Experiments.X86Trap
+namespace FormLang.Sys.X86Trap
 
 def upd (f : Nat → Nat) (k v : Nat) : Nat → Nat := fun j => if j = k then v else f j
 
@@ -427,4 +427,4 @@ theorem irq_roundtrip_all (f : St → Option St) (handler : Nat) (gf : Nat → N
   refine ⟨fin, h, fun q hq h4 => hg q ?_, hr, hi, hfl, hcpl, hgs⟩
   simp only [allGpr, List.mem_cons, List.not_mem_nil]; omega
 
-end FormLang.Experiments.X86Trap
+end FormLang.Sys.X86Trap

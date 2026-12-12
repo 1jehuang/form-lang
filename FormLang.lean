@@ -103,6 +103,12 @@ import FormLang.Sys.KCapstone2
 import FormLang.Sys.Drivers
 import FormLang.Sys.Tso
 import FormLang.Sys.ByteMem
+import FormLang.Sys.X86PortMmio
+import FormLang.Sys.X86Trap
+import FormLang.Sys.X86Xsave
+import FormLang.Sys.X86Oracle
+import FormLang.Sys.X86DeviceObserver
+import FormLang.Sys.X86Spec
 import FormLang.SelfHost
 import FormLang.Front.Syntax
 import FormLang.Front.Machine

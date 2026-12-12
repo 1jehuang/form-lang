@@ -55,7 +55,7 @@ Results (proved):
 
 set_option linter.deprecated false
 
-namespace FormLang.Experiments.X86Spec
+namespace FormLang.Sys.X86Spec
 
 def upd {α : Type} (f : Nat → α) (k : Nat) (v : α) : Nat → α := fun j => if j = k then v else f j
 
@@ -374,4 +374,4 @@ theorem placement_cost (body : List KI) :
       ((bcost body).1 + 1, (bcost body).2.1 + 1, (bcost body).2.2) := by
   simp [bcost, cnt_append, cnt, verwC, ibpbC, fenceC]; omega
 
-end FormLang.Experiments.X86Spec
+end FormLang.Sys.X86Spec

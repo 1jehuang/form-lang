@@ -47,8 +47,8 @@ open FormLang
 #print axioms FormLang.remove_check
 #print axioms FormLang.frame
 #print axioms FormLang.Tower.preserved_on_machine
-#print axioms FormLang.Fn.optimal_of_all
-#print axioms FormLang.Fn.not_uses
+#print axioms FormLang.FnEvidence.optimal_of_all
+#print axioms FormLang.FnEvidence.not_uses
 #print axioms FormLang.version_compatible
 #print axioms FormLang.zero_preserves
 #print axioms FormLang.dominated
