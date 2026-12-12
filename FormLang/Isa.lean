@@ -22,6 +22,17 @@ inductive Res | instr | load | store | branch | flush deriving DecidableEq
 def mk (i l s b : Nat) (f : Nat := 0) : Cost Res :=
   ⟨fun | .instr => i | .load => l | .store => s | .branch => b | .flush => f⟩
 
+/-- Sub-word access width: 1, 2 or 4 bytes. -/
+inductive SW | b1 | b2 | b4 deriving DecidableEq, Repr
+
+def SW.bytes : SW → Nat | .b1 => 1 | .b2 => 2 | .b4 => 4
+
+/-- Bytes `[o, o + k)` of the little-endian word `w`. -/
+def getB (w o k : Nat) : Nat := w / 256 ^ o % 256 ^ k
+
+/-- `w` with bytes `[o, o + k)` replaced by the low `k` bytes of `v`. -/
+def putB (w o k v : Nat) : Nat := w - getB w o k * 256 ^ o + v % 256 ^ k * 256 ^ o
+
 inductive Basic where
   | li (rd n : Nat)
   | add (rd a b : Nat)
@@ -30,6 +41,11 @@ inductive Basic where
   | st (ra rs : Nat)
   /-- Memory/translation fence: no data effect, costs one flush. -/
   | fence
+  /-- Sub-word load, zero-extended. `regs ra` is a *byte* address `x`: byte `x` is
+  byte `x % 8` of the little-endian word `x / 8`. -/
+  | ldw (k : SW) (rd ra : Nat)
+  /-- Sub-word store of the low `k` bytes of `rs` at byte address `regs ra`. -/
+  | stw (k : SW) (ra rs : Nat)
 
 inductive Instr where
   | basic (b : Basic)
@@ -49,10 +65,15 @@ def execB : Basic → MSt → MSt
   | .ld rd ra, s => { s with regs := upd s.regs rd (s.mem (s.regs ra)) }
   | .st ra rs, s => { s with mem := upd s.mem (s.regs ra) (s.regs rs) }
   | .fence, s => s
+  | .ldw k rd ra, s =>
+    { s with regs := upd s.regs rd (getB (s.mem (s.regs ra / 8)) (s.regs ra % 8) k.bytes) }
+  | .stw k ra rs, s =>
+    let x := s.regs ra
+    { s with mem := upd s.mem (x / 8) (putB (s.mem (x / 8)) (x % 8) k.bytes (s.regs rs)) }
 
 def bcost : Basic → Cost Res
-  | .ld .. => mk 1 1 0 0
-  | .st .. => mk 1 0 1 0
+  | .ld .. | .ldw .. => mk 1 1 0 0
+  | .st .. | .stw .. => mk 1 0 1 0
   | .fence => mk 1 0 0 0 1
   | _ => mk 1 0 0 0
 

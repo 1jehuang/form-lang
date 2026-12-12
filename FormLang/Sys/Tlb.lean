@@ -51,6 +51,16 @@ def execT (ptb : Nat) : Basic → TSt → TSt × Cost Res
   | .st ra rs, t =>
     let (pa, tl, c) := xl ptb t (t.m.regs ra)
     (⟨{ t.m with mem := upd t.m.mem pa (t.m.regs rs) }, tl⟩, bcost (.st ra rs) + c)
+  | .ldw k rd ra, t =>
+    let x := t.m.regs ra
+    let (pa, tl, c) := xl ptb t (x / 8)
+    (⟨{ t.m with regs := upd t.m.regs rd (getB (t.m.mem pa) (x % 8) k.bytes) }, tl⟩,
+      bcost (.ldw k rd ra) + c)
+  | .stw k ra rs, t =>
+    let x := t.m.regs ra
+    let (pa, tl, c) := xl ptb t (x / 8)
+    (⟨{ t.m with mem := upd t.m.mem pa (putB (t.m.mem pa) (x % 8) k.bytes (t.m.regs rs)) }, tl⟩,
+      bcost (.stw k ra rs) + c)
   | .fence, t => (⟨t.m, fun _ => none⟩, bcost .fence)
   | b, t => (⟨execB b t.m, t.tlb⟩, bcost b)
 
@@ -58,6 +68,12 @@ def execT (ptb : Nat) : Basic → TSt → TSt × Cost Res
 def execR (ptb : Nat) : Basic → MSt → MSt
   | .ld rd ra, m => { m with regs := upd m.regs rd (m.mem (walk ptb m (m.regs ra))) }
   | .st ra rs, m => { m with mem := upd m.mem (walk ptb m (m.regs ra)) (m.regs rs) }
+  | .ldw k rd ra, m =>
+    let pa := walk ptb m (m.regs ra / 8)
+    { m with regs := upd m.regs rd (getB (m.mem pa) (m.regs ra % 8) k.bytes) }
+  | .stw k ra rs, m =>
+    let pa := walk ptb m (m.regs ra / 8)
+    { m with mem := upd m.mem pa (putB (m.mem pa) (m.regs ra % 8) k.bytes (m.regs rs)) }
   | b, m => execB b m
 
 def runT (ptb : Nat) : List Basic → TSt → TSt × Cost Res
@@ -74,6 +90,7 @@ def Coh (ptb : Nat) (t : TSt) : Prop := ∀ v pa, t.tlb v = some pa → walk ptb
 /-- A store whose (architectural) target lies in the page table `[ptb, ∞)`. -/
 def ptStore (ptb : Nat) : Basic → MSt → Bool
   | .st ra _, m => decide (ptb ≤ walk ptb m (m.regs ra))
+  | .stw _ ra _, m => decide (ptb ≤ walk ptb m (m.regs ra / 8))
   | _, _ => false
 
 theorem xl_coh {ptb : Nat} {t : TSt} (h : Coh ptb t) (v : Nat) : (xl ptb t v).1 = walk ptb t.m v := by
@@ -108,6 +125,15 @@ theorem coh_step {ptb : Nat} {t : TSt} (h : Coh ptb t) (b : Basic) (hb : ptStore
     · next he => exact absurd (he ▸ Nat.le_add_right ptb u) hb
     · exact hf
   | fence => intro u pa hu; simp [execT] at hu
+  | ldw k rd ra => intro u pa hu; exact coh_fill h _ u pa hu
+  | stw k ra rs =>
+    intro u pa hu
+    have hf := coh_fill h _ u pa hu
+    simp only [ptStore, decide_eq_false_iff_not] at hb
+    simp only [execT, walk] at hf ⊢
+    rw [xl_coh h]; unfold upd; split
+    · next he => exact absurd (he ▸ Nat.le_add_right ptb u) hb
+    · exact hf
   | li => exact h
   | add => exact h
   | sub => exact h
@@ -172,6 +198,8 @@ theorem tlb_persists (ptb : Nat) {v pa : Nat} : ∀ (bs : List Basic) (t : TSt),
     | fence => simp [fenceFree] at hf
     | ld rd ra => exact tlb_persists ptb bs _ hf (xl_keep h _)
     | st ra rs => exact tlb_persists ptb bs _ hf (xl_keep h _)
+    | ldw => exact tlb_persists ptb bs _ hf (xl_keep h _)
+    | stw => exact tlb_persists ptb bs _ hf (xl_keep h _)
     | li => exact tlb_persists ptb bs _ hf h
     | add => exact tlb_persists ptb bs _ hf h
     | sub => exact tlb_persists ptb bs _ hf h

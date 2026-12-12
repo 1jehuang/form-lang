@@ -126,7 +126,7 @@ def Checker.both {α : Type} {P Q : α → Prop} (c1 : Checker α P) (c2 : Check
     exact ⟨c1.sound a h.1, c2.sound a h.2⟩
 
 def noStoreB : Basic → Bool
-  | .st .. => false
+  | .st .. | .stw .. => false
   | _ => true
 
 def noStoreI : Instr → Bool

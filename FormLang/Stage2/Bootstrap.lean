@@ -55,6 +55,8 @@ def basicText : Basic → String
   | .ld d a => s!"R {d} {a}"
   | .st a v => s!"T {a} {v}"
   | .fence => "F"
+  | .ldw k d a => s!"RW{k.bytes} {d} {a}"
+  | .stw k a v => s!"TW{k.bytes} {a} {v}"
 
 def toText : Stmt → String
   | .basic b => basicText b

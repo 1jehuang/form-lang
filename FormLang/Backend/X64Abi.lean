@@ -40,7 +40,7 @@ theorem pop_eq {r : Nat} {t : XSt} (hr : r ≠ RSP) (h : X86.KBASE ≤ t.r RSP) 
   rw [x86_ld h]
 
 @[simp] theorem exec1_df (i : XInstr) (t : XSt) : (exec1 i t).df = t.df := by
-  cases i <;> simp [exec1, x86] <;> split <;> simp
+  cases i <;> simp [exec1, x86, subLd, subSt] <;> split <;> simp
 
 theorem execL_df (L : List XInstr) (t : XSt) : (execL L t).df = t.df := by
   induction L generalizing t with

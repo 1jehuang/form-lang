@@ -47,6 +47,30 @@ def XSt.r (t : XSt) (q : Nat) : Nat := t.m.reg q
 def XSt.set (t : XSt) (q v : Nat) : XSt := { t with m := { t.m with reg := X86.upd t.m.reg q v } }
 def x86 (i : X86.Insn) (t : XSt) : XSt := { t with m := (X86.step i t.m).1 }
 
+/-- Sub-word accesses. `X86.MSt.mem` holds the quadword `[p, p + 8)` at each
+8-aligned physical address `p` (the convention of its 64-bit `ld`/`st`). A
+`k`-byte access at physical `pa` with `pa % 8 + k ≤ 8` reads or rewrites bytes
+`[pa % 8, pa % 8 + k)` of the cell `pa - pa % 8`. Translation, TLB, paging-structure
+cache and data cache updates are those of `X86.step`'s `ld`/`st`. Accesses that
+cross a quadword are outside the model (the lowering only emits aligned ones). -/
+def cell (pa : Nat) : Nat := pa - pa % 8
+
+def subLd (k rd ra : Nat) (t : XSt) : XSt :=
+  match X86.xlate t.m (t.r ra) false with
+  | (some pa, tl, _, m) => { t with m := { t.m with
+      reg := X86.upd t.m.reg rd (getB (m (cell pa)) (pa % 8) k), tlb := tl, mem := m,
+      psc := X86.fillPsc t.m (t.r ra), dc := X86.dcAcc t.m (t.r ra) pa } }
+  | (none, tl, _, m) => { t with m := { t.m with
+      tlb := tl, mem := m, psc := X86.fillPsc t.m (t.r ra) } }
+
+def subSt (k ra rs : Nat) (t : XSt) : XSt :=
+  match X86.xlate t.m (t.r ra) true with
+  | (some pa, tl, _, m) => { t with m := { t.m with
+      mem := X86.upd m (cell pa) (putB (m (cell pa)) (pa % 8) k (t.r rs)), tlb := tl,
+      psc := X86.fillPsc t.m (t.r ra), dc := X86.dcAcc t.m (t.r ra) pa } }
+  | (none, tl, _, m) => { t with m := { t.m with
+      tlb := tl, mem := m, psc := X86.fillPsc t.m (t.r ra) } }
+
 def exec1 : XInstr → XSt → XSt
   | .movI rd n, t => x86 (.mov rd n) t
   | .lea rd a b, t => x86 (.add rd a b) t
@@ -64,6 +88,8 @@ def exec1 : XInstr → XSt → XSt
   | .pop r, t => (x86 (.ld r RSP) t).set RSP (t.r RSP + 8)
   | .ret, t => t.set RSP (t.r RSP + 8)
   | .jz _, t | .jmp _, t => t
+  | .ldz k rd ra, t => subLd k rd ra t
+  | .stn k ra rs, t => subSt k ra rs t
 
 /-- Next pc; `ret` leaves the code image (`none`). -/
 def next : XInstr → Int → XSt → Option Int
@@ -138,6 +164,20 @@ theorem x86_st {ra rs : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) :
   simp only [XSt.r] at h
   simp [x86, XSt.setM, X86.step, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h]
 
+/-- Sub-word load in the direct map: a register write, nothing else. -/
+theorem subLd_dm {k rd ra : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) :
+    subLd k rd ra t = t.set rd (getB (t.m.mem (cell (t.r ra - X86.KBASE)))
+      ((t.r ra - X86.KBASE) % 8) k) := by
+  simp only [XSt.r] at h
+  simp [subLd, XSt.set, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h]
+
+/-- Sub-word store in the direct map: one memory cell, nothing else. -/
+theorem subSt_dm {k ra rs : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) :
+    subSt k ra rs t = t.setM (cell (t.r ra - X86.KBASE))
+      (putB (t.m.mem (cell (t.r ra - X86.KBASE))) ((t.r ra - X86.KBASE) % 8) k (t.r rs)) := by
+  simp only [XSt.r] at h
+  simp [subSt, XSt.setM, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h]
+
 /-! ## Register homes -/
 
 theorem homeO_ne {r q : Nat} (h : homeO r = some q) :
@@ -178,6 +218,14 @@ theorem lowerB_st {ra rs : Nat} {L : List XInstr} (h : lowerB (.st ra rs) = .ok 
   cases h1 : homeO ra <;> cases h2 : homeO rs <;> lowerB_tac
 
 theorem lowerB_fence {L : List XInstr} (h : lowerB .fence = .ok L) : False := by lowerB_tac
+
+theorem lowerB_ldw {k : SW} {rd ra : Nat} {L : List XInstr} (h : lowerB (.ldw k rd ra) = .ok L) :
+    ∃ qd qa, homeO rd = some qd ∧ homeO ra = some qa ∧ L = [.lea T GP qa, .ldz k.bytes qd T] := by
+  cases h1 : homeO rd <;> cases h2 : homeO ra <;> lowerB_tac
+
+theorem lowerB_stw {k : SW} {ra rs : Nat} {L : List XInstr} (h : lowerB (.stw k ra rs) = .ok L) :
+    ∃ qa qs, homeO ra = some qa ∧ homeO rs = some qs ∧ L = [.lea T GP qa, .stn k.bytes T qs] := by
+  cases h1 : homeO ra <;> cases h2 : homeO rs <;> lowerB_tac
 
 /-! ## Straight-line code -/
 
@@ -222,6 +270,11 @@ structure Env where
 def Win (E : Env) (a : Nat) : Prop :=
   X86.KBASE ≤ E.gp + 8 * a ∧ E.gp + 8 * a < W ∧ ¬ E.F (E.gp + 8 * a - X86.KBASE)
 
+/-- A sub-word access at byte address `x`: its word is in the window, it is aligned
+to its width, and the base is quadword aligned (so it stays inside the word). -/
+def SubWin (E : Env) (k : SW) (x : Nat) : Prop :=
+  Win E (x / 8) ∧ x % k.bytes = 0 ∧ E.gp % 8 = 0
+
 structure Rel (E : Env) (s : MSt) (t : XSt) : Prop where
   gpx : t.r GP = E.gp
   rsp : t.r RSP = E.sp
@@ -236,6 +289,8 @@ def Safe (E : Env) : Instr → MSt → Prop
   | .basic (.add _ a b), s => s.regs a + s.regs b < W
   | .basic (.ld _ ra), s => Win E (s.regs ra)
   | .basic (.st ra _), s => Win E (s.regs ra)
+  | .basic (.ldw k _ ra), s => SubWin E k (s.regs ra)
+  | .basic (.stw k ra _), s => SubWin E k (s.regs ra)
   | _, _ => True
 
 theorem Rel.set {E s t} (h : Rel E s t) {rd q v : Nat} (hq : homeO rd = some q) (hv : v < W) :
@@ -264,6 +319,55 @@ theorem Rel.congr {E s t t'} (h : Rel E s t) (hx : ∀ q, q ≠ U → q ≠ T �
   · intro r q hr; obtain ⟨_, _, h13, h14, _⟩ := homeO_ne hr; rw [hx q h13 h14, h.reg r q hr]
   · intro a ha; rw [hm, h.mem a ha]
   · intro p hp; rw [hm, h.frame p hp]
+
+theorem kbase_mod : X86.KBASE % 8 = 0 := by unfold X86.KBASE; decide
+
+theorem sw_in (k : SW) (x : Nat) (h : x % k.bytes = 0) : x % 8 + k.bytes ≤ 8 := by
+  cases k <;> simp [SW.bytes] at * <;> omega
+
+theorem getB_lt (k : SW) (w o : Nat) : getB w o k.bytes < W := by
+  have := Nat.mod_lt (w / 256 ^ o) (Nat.pow_pos (n := k.bytes) (by decide : 0 < 256))
+  unfold getB; cases k <;> simp only [SW.bytes] at * <;> omega
+
+/-- Replacing bytes inside a 64-bit word keeps it a 64-bit word. -/
+theorem putB_lt {w o kb v : Nat} (hw : w < W) (h : o + kb ≤ 8) : putB w o kb v < W := by
+  unfold putB getB
+  have hP : 0 < 256 ^ o := Nat.pow_pos (by decide)
+  have hK : 0 < 256 ^ kb := Nat.pow_pos (by decide)
+  have hR : 256 ^ o * 256 ^ kb * 256 ^ (8 - o - kb) = W := by
+    rw [← Nat.pow_add, ← Nat.pow_add, show o + kb + (8 - o - kb) = 8 by omega]
+  -- w = lo + P * (mid + K * hi)
+  generalize hPd : 256 ^ o = P at *
+  generalize hKd : 256 ^ kb = K at *
+  generalize 256 ^ (8 - o - kb) = R at *
+  have e1 := Nat.mod_add_div w P
+  have e2 := Nat.mod_add_div (w / P) K
+  have hlo := Nat.mod_lt w hP
+  have hvm := Nat.mod_lt v hK
+  have hmid := Nat.mod_lt (w / P) hK
+  generalize w % P = lo at *
+  generalize w / P / K = hi at *
+  generalize w / P % K = mid at *
+  generalize v % K = vm at *
+  generalize w / P = q at *
+  subst e1 e2
+  -- hi < R
+  have hhi : hi < R := by
+    apply Nat.lt_of_not_le; intro hle
+    have : P * K * R ≤ P * K * hi := Nat.mul_le_mul_left _ hle
+    have : P * K * hi ≤ lo + P * (mid + K * hi) := by
+      rw [Nat.mul_add, Nat.mul_assoc]; omega
+    omega
+  have h1 : P * (vm + K * hi) + lo < P * K * (hi + 1) := by
+    have : P * vm + P * 1 ≤ P * K := by rw [← Nat.mul_add]; exact Nat.mul_le_mul_left _ (by omega)
+    rw [Nat.mul_add, Nat.mul_add, Nat.mul_assoc]; omega
+  have h2 : P * K * (hi + 1) ≤ P * K * R := Nat.mul_le_mul_left _ hhi
+  have h3 : mid * P ≤ lo + P * (mid + K * hi) := by
+    rw [Nat.mul_comm mid P, Nat.mul_add]; omega
+  rw [Nat.mul_comm vm P]
+  have : lo + P * (mid + K * hi) - mid * P + P * vm = lo + P * (vm + K * hi) := by
+    rw [Nat.mul_add, Nat.mul_add, Nat.mul_comm mid P]; omega
+  omega
 
 theorem wr_nat {n : Nat} (h : n < W) : wr n = n := by unfold wr; omega
 
@@ -352,6 +456,67 @@ theorem sim_basic {E : Env} {b : Basic} {L : List XInstr} {s : MSt} {t : XSt}
       simp only [setM_mem, X86.upd]
       rw [if_neg (fun e => hs.2.2 (by rw [← e]; exact hp))]; simp [exec1, hR.frame p hp]
   | fence => exact (lowerB_fence hL).elim
+  | ldw k rd ra =>
+    obtain ⟨qd, qa, hd, ha, rfl⟩ := lowerB_ldw hL
+    simp only [Safe, SubWin] at hs
+    obtain ⟨hw, hal, hg⟩ := hs
+    refine ⟨?_, by simp [isSeq]⟩
+    obtain ⟨_, _, _, a14, a15⟩ := homeO_ne ha
+    obtain ⟨_, _, d13, d14, _⟩ := homeO_ne hd
+    have hT : (exec1 (.lea T GP qa) t).r T = E.gp + s.regs ra := by
+      simp [exec1, x86_add, hR.gpx, hR.reg ra qa ha]
+    have hw1 := hw.1
+    have hk : X86.KBASE ≤ (exec1 (.lea T GP qa) t).r T := by rw [hT]; omega
+    have hc : cell (E.gp + s.regs ra - X86.KBASE) = E.gp + 8 * (s.regs ra / 8) - X86.KBASE := by
+      unfold cell; have := kbase_mod; omega
+    have ho : (E.gp + s.regs ra - X86.KBASE) % 8 = s.regs ra % 8 := by have := kbase_mod; omega
+    simp only [execL, List.foldl_cons, List.foldl_nil]
+    rw [show exec1 (.ldz k.bytes qd T) _ = _ from subLd_dm hk, hT, hc, ho]
+    simp only [execB]
+    refine (hR.set hd (getB_lt k _ _)).congr ?_ (by simp [exec1, x86_add])
+    intro q q13 q14
+    simp only [set_r, exec1, x86_add]
+    split
+    · simp [hR.mem _ hw]
+    · simp_all [T]
+  | stw k ra rs =>
+    obtain ⟨qa, qs, ha, hs', rfl⟩ := lowerB_stw hL
+    simp only [Safe, SubWin] at hs
+    obtain ⟨hw, hal, hg⟩ := hs
+    refine ⟨?_, by simp [isSeq]⟩
+    obtain ⟨_, _, _, a14, a15⟩ := homeO_ne ha
+    obtain ⟨_, _, _, s14, _⟩ := homeO_ne hs'
+    have hT : (exec1 (.lea T GP qa) t).r T = E.gp + s.regs ra := by
+      simp [exec1, x86_add, hR.gpx, hR.reg ra qa ha]
+    have hw1 := hw.1
+    have hk : X86.KBASE ≤ (exec1 (.lea T GP qa) t).r T := by rw [hT]; omega
+    have hc : cell (E.gp + s.regs ra - X86.KBASE) = E.gp + 8 * (s.regs ra / 8) - X86.KBASE := by
+      unfold cell; have := kbase_mod; omega
+    have ho : (E.gp + s.regs ra - X86.KBASE) % 8 = s.regs ra % 8 := by have := kbase_mod; omega
+    simp only [execL, List.foldl_cons, List.foldl_nil]
+    rw [show exec1 (.stn k.bytes T qs) _ = _ from subSt_dm hk, hT, hc, ho]
+    have hrs : (exec1 (.lea T GP qa) t).r qs = s.regs rs := by
+      simp [exec1, x86_add, T] at *; simp [s14, hR.reg rs qs hs']
+    have hmem : (exec1 (.lea T GP qa) t).m.mem = t.m.mem := rfl
+    rw [hrs, hmem, hR.mem _ hw]
+    simp only [execB]
+    refine ⟨?_, ?_, ?_, hR.word, ?_, ?_, ?_⟩
+    · simp [exec1, x86_add, T, GP]; exact hR.gpx
+    · simp [exec1, x86_add, T, RSP]; exact hR.rsp
+    · intro r q hr; obtain ⟨_, _, _, q14, _⟩ := homeO_ne hr
+      simp [exec1, x86_add, T] at *; simp [q14, hR.reg r q hr]
+    · intro a ha'
+      simp only [setM_mem, X86.upd, upd]
+      by_cases e : a = s.regs ra / 8
+      · subst e; simp
+      · have k1 := ha'.1
+        rw [if_neg (by omega), if_neg e]; simp [exec1, x86_add, hR.mem a ha']
+    · intro a ha'; simp only [upd]; split
+      · next e => subst e; exact putB_lt (hR.mword _ hw) (sw_in k _ hal)
+      · exact hR.mword a ha'
+    · intro p hp
+      simp only [setM_mem, X86.upd]
+      rw [if_neg (fun e => hw.2.2 (by rw [← e]; exact hp))]; simp [exec1, x86_add, hR.frame p hp]
 
 /-! ## Code layout -/
 
