@@ -78,3 +78,24 @@ G10 (byte memory): `FormLang/Sys/ByteMem.lean` (in the main library). Byte-addre
 G5 (FormLang side): `FormLang/Sys/X86Pte.lean`, PTE write/clear + `invlpg` on `X86.Machine` (exact state/cost, TLB effect, clear faults, set maps, unflushed-stale witness). G6 (semantics): fault outcome and fixup tables in `FormLang/Failure.lean` (`Fixup`), `copy_from_user` contract, x86 binding `FormLang/Hardware/UserCopy.lean`. G6 (`.o`): `Backend/X64.lean` emits `__ex_table` (Linux relative `{insn, fixup, write}`, two `R_X86_64_PC32` relocations per entry against `.text`) via `objectLeaf`; `form_copy_from_user.o` is the hand-written leaf `ucCode` with entry `ucTable` (user load `.text+0x1d` to landing `.text+0x33`). `Backend/X64UserCopy.lean`: faulting semantics `FSteps` (user-half loads read a user view, a fault resumes at the table landing, no entry is stuck: `unhandled_stuck`); `uc_x64` proves the x86 run refines `Fixup.UserCopy` (`rax` = `rem`, destination quadwords = `dst`) and `uc_x64_contract` the machine contract (callee-saved, `rsp`, `DF`, physical frame preserved); `uc_obj_table`/`uc_obj_bytes` tie the table bytes to `ucTable`. `scripts/x64-obj.sh` runs a SIGSEGV-driven differential test (4000 cases, ~1800 faulting, observed) and kills two mutants (no table, wrong landing). Open: byte granularity (G10), `copy_to_user` (faulting stores), binding the quadword user view to the x86 page walk, Sys-to-x86 lowering of user accesses (G1), proved encoders/ELF writer.
 
 G9 (FormLang side, partial): `FormLang/Sys/X86Ctl.lean`, CR0/CR3/CR4 and RDMSR/WRMSR as ring-0 intrinsics over `X86.Machine` (ring-3 `#GP`; CR3 write = base PCID semantics when CR4.PCIDE, else full non-global flush of the address space; CR4 PGE/PCIDE flush rules, SMEP/SMAP; EFER.NXE, SPEC_CTRL, IBPB; exact model cost). Open: `lidt`/`ltr`, `swapgs`, `sti`/`cli`/`hlt`, kernel use, lowering (G1).
+
+### G16: frame ABI handoff
+
+`lake exe x64obj OUT` emits `form_frame_abi.rs` alongside `form_bulk_copy.o` and
+`form_frame_zero.o`. The frame leaf descriptions supply the names and integer
+argument lists. Rust must call them with `extern "sysv64"` even for UEFI. The
+HAL checks the generated file against its included copy and pins both ELF
+inputs before conversion. `scripts/verify-form-leaf.py` in Framekernel checks
+both `.text` sequences in the UEFI image and rejects ABI and object mutations.
+This is a drift check, not a proof of ELF/COFF, Rust or the linker. `Audit.lean`
+now includes the byte lowering, encoder and six promoted `Sys/X86*` models.
+
+### G8 and G21: explicitly built experiments
+
+`lake build FormLang.Experiments.TsoTicket FormLang.Experiments.TsoWriteback
+FormLang.Experiments.SharedSnapshot` checks ticket-lock exclusion and fair
+progress, writeback safety in the model, and reference-counted root operations.
+`forkUpdate_isolated` preserves the original after editing a detached copy.
+Costs count root operations only, excluding payload construction and recursive
+reclamation. Neither this nor the linear `KSnapshot` copy model proves constant
+cost for production process snapshots or Rust VFS updates.
