@@ -12,7 +12,9 @@ with TemporaryDirectory() as tmp:
     serialized, output = root / 'probe.ser', root / 'probe.bin'
     cmd = [sys.executable, Path(__file__).with_name('bootstrap-rebuild.py'),
            image, text, serialized, output]
-    code = Path(sys.argv[1]).read_bytes()
+    if sys.argv[1] == '--text':
+        cmd = cmd[:2] + ['--text', image, text, output]
+    code = Path(sys.argv[-1]).read_bytes()
     image.write_bytes(code)
     # A copied compiler or a baked-in self image cannot compile both probes.
     for n in (41, 42):

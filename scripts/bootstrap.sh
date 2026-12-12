@@ -14,7 +14,11 @@ else
   O=$(mktemp -d)
 fi
 trap 'rm -rf "$O"' EXIT
-scripts/compile-image.sh bootstrap/stage1.txt "$O/stage2.bin"
+scripts/compile-image.sh bootstrap/pipeline.txt "$O/compiler2.bin"
+(cd "$O" && printf '%s  compiler2.bin\n' "$(cat "$OLDPWD/bootstrap/compiler.sha256")" | sha256sum --check)
+python3 scripts/bootstrap-rebuild.py --text "$O/compiler2.bin" bootstrap/pipeline.txt "$O/compiler3.bin"
+cmp "$O/compiler2.bin" "$O/compiler3.bin"
+python3 scripts/bootstrap-rebuild.py --text "$O/compiler3.bin" bootstrap/stage1.txt "$O/stage2.bin"
 digest=$(cat bootstrap/stage2.sha256)
 [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "invalid stage2 digest" >&2; exit 1; }
 (cd "$O" && printf '%s  stage2.bin\n' "$digest" | sha256sum --check)
@@ -22,17 +26,20 @@ python3 scripts/bootstrap-rebuild.py "$O/stage2.bin" bootstrap/stage1.txt "$O/st
 cmp "$O/stage2.bin" "$O/stage3.bin"
 if $reference; then
   python3 scripts/bootstrap-controls.py "$O/stage2.bin"
+  python3 scripts/bootstrap-controls.py --text "$O/compiler3.bin"
   ref=$(mktemp -d "$O/reference.XXXXXXXX")
   lake exe bootstrap "$ref"
   lake build FormLang.Sys.{Call,Data,Arena,Wp,WpCtl,ByteMem,Examples}
   lake env lean scripts/BootstrapAudit.lean
   cmp bootstrap/seed.elf "$ref/seed.elf"
   cmp bootstrap/stage1.txt "$ref/stage1.txt"
+  cmp bootstrap/pipeline.txt "$ref/pipeline.txt"
+  cmp "$O/compiler3.bin" "$ref/compiler.bin"
   cmp "$O/stage1.ser" "$ref/stage1.ser"
   cmp "$O/stage2.bin" "$ref/expected.bin"
   echo 'Reference: seed, text, serialized input, image and proof audit OK'
 fi
-(cd "$O" && sha256sum stage1.ser stage2.bin stage3.bin)
+(cd "$O" && sha256sum compiler2.bin compiler3.bin stage1.ser stage2.bin stage3.bin)
 if (( $# )); then
   for f in "$O"/*; do mv -T "$f" "$1/${f##*/}"; done
 fi

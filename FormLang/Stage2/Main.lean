@@ -14,6 +14,10 @@ def main (args : List String) : IO UInt32 := do
   let dir := args.headD "."
   IO.FS.createDirAll dir
   unless toText_ok do IO.eprintln "toText/parse roundtrip FAILED"; return 1
+  unless (Front.parseString pipelineText).map ser == some (ser pipeline) do
+    IO.eprintln "full compiler text roundtrip FAILED"; return 1
+  IO.FS.writeFile s!"{dir}/pipeline.txt" pipelineText
+  IO.FS.writeBinFile s!"{dir}/compiler.bin" ⟨((assemble (compile pipeline)).flatMap (le · 8)).toArray⟩
   let exp := assemble (compile stage1)
   match image (compile pipeline) with
   | .error e => IO.eprintln e; return 1

@@ -19,7 +19,8 @@ run_meta do
              ``Front.fin_lex_parse, ``Front.front_correct, ``Isa.exec_sound,
              ``SelfHost.Stage1.stage1_spec, ``Stage2.stage1_fixpoint,
              ``Stage2.pipeline_correct, ``Stage2.stage1_with_length,
-             ``Stage2.pipeline_with_length, ``Stage2.image_rebuild, ``Stage2.two_generations] do
+             ``Stage2.pipeline_with_length, ``Stage2.image_rebuild, ``Stage2.two_generations,
+             ``Stage2.text_fixed_point] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

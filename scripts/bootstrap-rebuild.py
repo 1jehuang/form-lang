@@ -8,7 +8,7 @@ from pathlib import Path
 from struct import iter_unpack, pack
 import sys
 
-IN, OUT = 0x100000, 0x200000
+TXT, IN, OUT = 0x80000, 0x100000, 0x200000
 
 
 def serialize(text):
@@ -42,17 +42,20 @@ def encode(words):
     return b''.join(pack('<Q', w) for w in words)
 
 
-def execute(image, source, fuel=5_000_000):
+def execute(image, source, fuel=5_000_000, *, text=False):
     code = list(iter_unpack('<4Q', image))
-    mem = dict(enumerate(source, IN))
+    if text and (not source or 0 in source or TXT + len(source) >= IN):
+        raise ValueError('invalid input text span')
+    mem = dict(enumerate(source, TXT if text else IN))
     r = defaultdict(int)
     pc = 0
     for steps in range(fuel):
         if pc == len(code):
             # Use the compiler's output cursor, never the expected image size.
-            if not OUT < r[9] <= OUT + 4 * len(source):
+            end = mem[OUT-1] if text else r[9]
+            if not OUT < end <= OUT + 4 * len(source) or (end-OUT) % 4:
                 raise ValueError('invalid output cursor')
-            return encode(mem[i] for i in range(OUT, r[9])), steps
+            return encode(mem[i] for i in range(OUT, end)), steps
         if not 0 <= pc < len(code):
             raise ValueError(f'invalid pc: {pc}')
         op, a, b, c = code[pc]
@@ -79,6 +82,12 @@ def execute(image, source, fuel=5_000_000):
 
 
 if __name__ == '__main__':
+    if sys.argv[1] == '--text':
+        compiler, text, output = map(Path, sys.argv[2:])
+        result, count = execute(compiler.read_bytes(), text.read_bytes(), text=True)
+        output.write_bytes(result)
+        print(f'Form frontend: {compiler}({text}) -> {output} ({len(result)} bytes, {count} steps)')
+        sys.exit(0)
     compiler, text, serialized, output = map(Path, sys.argv[1:])
     source = serialize(text.read_text('ascii'))
     serialized.write_bytes(encode(source))
