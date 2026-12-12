@@ -1,0 +1,85 @@
+# M4 native static control: proved polling/writer scope
+
+## Contract
+
+`FormLang/Backend/X64TsoControl.lean` proves a retirement-by-retirement
+refinement from two immutable native CFGs to `Sys.Tso.Control` static-PC CFGs.
+Any number of CPUs may independently execute either role. Every global step
+selects one CPU and either retires one instruction or flushes one FIFO head.
+No fairness, termination, loop-unrolling bound or SC observation premise is used.
+
+| Role | Source static image | Native `XInstr` image |
+| --- | --- | --- |
+| Poll | load r0 from [r1]; branchZero r0 to 0; jump 2 | ld r0,[r1]; test r0; jz -2; jmp 0 |
+| Writer | enqueue [r1] := r0; jump 0 | st [r1],r0; jmp -1 |
+
+Offsets count native instructions, following `X64Proof.next`, not bytes.
+The poll exit is an explicit self-loop, not a halting instruction.
+
+## Actual PC and flags, not an atomic branch
+
+The native CPU stores an `Int` PC and a saved ZF. Fetch reads the immutable
+`XInstr` image at that PC with `X64Proof.fetchX`. TEST obtains its ZF from the
+existing `X64Proof.exec1`; JZ and JMP obtain their PC from the existing
+`X64Proof.next`. The sequential machine adapter supplies arbitrary irrelevant
+memory and translation fields. These fields are not used for control retirement.
+
+The simulation relation distinguishes these phases:
+
+* Source PC 0, native PC 0: load pending.
+* Source PC 1, native PC 1: TEST pending, old flags unrestricted.
+* Source PC 1, native PC 2: JZ pending, ZF equals the saved register's zero test.
+* Source PC 2, native PC 3: explicit exit self-jump.
+
+TEST is one source stutter. JZ is a distinct source branch step. Competitor
+stores and flushes may occur before or after either retirement. JZ tests the
+saved load value even if shared memory has changed since TEST. Registers and
+queues match exactly. Memory operations have the same modulo-64-bit data
+rules as `X64TsoRefine.Retire`, witnessed by `load_tso` and `store_tso`.
+
+## Theorems and assumptions
+
+* `local_sim`: one actual retirement or FIFO flush is a source step or stutter.
+* `step_sim`: the same result for any selected CPU, preserving all other CPUs.
+* `trace_sim`: one coherent `TsoPrefix.Trace` of source steps/stutters and a
+  pointwise `TsoPrefix.Aligned Related` witness for every native sample.
+* `boolean_safe`: `Sys.Tso.Control.Inv` at entry implies every future numeric
+  `Fits` condition, using `Control.run_invariant` through all runtime back edges.
+
+The general theorem's `Safe` premise is only a numeric no-truncation condition:
+all reachable reads from a CPU's current address and register r0 fit 64 bits.
+It is not a simulation premise. `boolean_safe` discharges it from an initial
+Boolean memory/register/queue invariant and Boolean source code. That initial
+invariant is proved, not assumed, for the concrete two-CPU regression.
+The regression checks a writer retirement and a separate writer flush between
+TEST and JZ. Memory becomes one, but JZ correctly follows the saved zero value
+back to PC 0. It also checks the nonzero exit and independent writer JMP.
+
+## Deliberate limitations
+
+This is a supported polling/writer instance, not a compiler correctness theorem
+for arbitrary CFGs or arbitrary competitors. Competitors must match one of the
+two supported roles. Source register indices and abstract memory locations are
+identified with native GPR indices and native byte-cell addresses. There is no
+`homeO` register allocation or `GP + 8*a` address rebasing claim here. The load
+and store semantics are the abstract native TSO cell model, not an overlapping
+byte memory model, instruction-fetch model, paging model or decoded executable.
+No claim about alignment, hardware address validity, final linked bytes,
+release/acquire SC reduction, progress, eventual publication or eventual poll
+exit follows from these theorems. A full M4 native/compiler closure remains
+open outside this supported instance.
+
+No new axioms or `sorry` are introduced. The four main theorem axiom audits
+report only Lean's standard `propext`, `Classical.choice` and `Quot.sound`
+(`boolean_safe` uses only `propext` and `Quot.sound`).
+
+## Reproduce
+
+```sh
+export PATH="$HOME/.elan/bin:$PATH"
+lake build FormLang.Backend.X64TsoControl
+python3 scripts/check-proof.py FormLang/Backend/X64TsoControl.lean scripts/X64TsoControl.lean
+```
+
+The targeted build and both proof checks passed. Existing dependency warnings
+are unrelated to this change. No new proof crossed the 500 ms advisory threshold.
