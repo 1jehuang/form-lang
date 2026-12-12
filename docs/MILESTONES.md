@@ -47,14 +47,14 @@ Use case: framekernel (`~/rust-kernel`) proves its safe logic in Verus, but the 
 
 Out of scope here: assembly entry/syscall/context switch (M2.4) and cross-CPU memory ordering (M4 below; keep Loom/Shuttle as implementation cross-checks).
 
-## Verified checkpoints and next gates (2026-12-06)
+## Verified checkpoints and next gates (updated 2026-12-12)
 
 | Track | Established | Next acceptance gate |
 |---|---|---|
-| M1: bootstrap | `scripts/bootstrap.sh` runs the committed RV64 seed without Lean and checks the stage-2 digest. `--check-reference` also regenerates the seed and source and compares all 13,536 output bytes to the Lean reference. The output is a Form ISA image, not a replacement RV64 seed ELF. | The reference check rejects nonstandard transitive axioms in `stage1_spec`, `stage1_fixpoint`, and `pipeline_correct`. Next, extend the front-end composition result to include the seed’s output-length store. Keep seed regeneration distinct from Lean-free image compilation and from certified runtime release. |
-| M2: kernel | `scripts/rv64-qemu.sh` checks UART and measured 463 payload instructions against 463 predicted. `Backend/Rv64Proof.lean` proves simulation for safe runs of the abstract lowered instructions. | Connect the bit encoders to decoding semantics. The QEMU observation does not prove the bytes correct for every input. One-level frozen page tables and the shared trap frame also remain limitations. |
+| M1: bootstrap | The production compiler is generated from explicit Sys frontend/codegen ports and runs a native trailing-input guard. The regenerated RV64 seed and self-hosted Form compiler reproduce the reference word image byte for byte. Empty output is supported and stale cursors rejected. | General malformed-prefix/raw-opcode rejection and native compiler ELF self-reproduction remain open. `pipeline_with_length` covers accepted input through the final output-length store. See `M1-ACCEPTANCE.md`; Lean-free rebuilding is not certified runtime release. |
+| M2: kernel | The x64 two-job fixture uses separate four-level roots, trap/context save/restore, PIT preemption and selected Form dispatch. Exact linked function bytes are checked. Native body and trap-slice proofs and normalized live-cache load/switch proofs have separate gates. The RV64 UART fixture still measures one 463-instruction payload. | Whole boot/interrupt/loader refinement, byte-addressed CPU/cache fidelity, general Sys kernel/driver integration and whole-kernel calibrated costs remain open. `scripts/check-boot-refinement.sh` checks the current scoped contracts, not all twelve M2 requirements. |
 | M3: HAL | `pilot/x86` checks linked copy bytes in a restricted data-memory model. It is a userspace pilot, not a deployed kernel leaf. | Establish the ABI wrapper contract (including preserved registers and stack) before counting a kernel substitution. Keep Rust and its checks until differential and kernel gates pass. |
-| M4: ordering | `Sys/Tso.lean` (normal path): x86-TSO with per-CPU FIFO buffers, forwarding, `mfence`, and locked `xchg`/`cmpxchg`/`xadd` (drained buffer, one atomic step). `step_iff` and `reach_mem_reachList` make litmus checks exhaustive over every interleaving and flush schedule. Proved: SB both-zero observed unfenced and with one fence, forbidden with `mfence`/`Sys.fence`/`xchg`/`cmpxchg` on both CPUs. MP, LB and IRIW forbidden outcomes excluded, all other outcomes witnessed. `lock xadd` loses no update, plain increments do. Mutant control: letting `mfence`/`xchg` retire over a nonempty buffer breaks the forbidden-outcome proofs. | herd `x86tso.cat` comparison (M4.6), the SC reduction (M4.2), fence checker (M4.3), fairness for liveness, and lowering of locked RMW into `Stmt`/the x86 encoder. Litmus results are finite instances, not a general SC reduction. |
+| M4: ordering | FIFO TSO, locked effects, drained-final SC reduction, conservative fence checking, selected herd and production projections are checked. Coherent native-prefix observations, source static-PC loops and a native polling/writer TEST/Jcc simulation now have separate proofs. | Keep Loom/Shuttle. General native CFG lowering, source-to-byte Rust atomics transfer and fair implementation progress are not supplied by the selected projections. See `M4-ACCEPTANCE.md`, `M4-PREFIX.md` and `M4-NATIVE-CONTROL.md`. |
 
 ## M4: x86-TSO memory model and fence proofs (replacing Loom)
 
@@ -210,10 +210,13 @@ word provided the root is not that word. Build with `lake build FormLang.Archite
 
 Scope: action boundaries, not concurrent intermediate states. `weakFair.progress`
 requires an explicit fairness hypothesis. No scheduler fairness is inferred.
-Open: compose concurrent components with interference and stuttering, certify
-initialization and dispatch in the kernel, produce counterexample traces, and
-require certificates through the final binary release path. Unregistered Sys
-programs are not automatically covered.
+Concurrent component/observer composition, stuttering, scoped progress and
+counterexample generation are now implemented. `BootProgress`, `BootExecution`
+and `BootNativeExecution` connect finite retirement histories through selected
+native dispatcher body calls. Open: discharge general native entry and
+interference premises from the entire boot/interrupt execution, and require
+certificate coverage through the final binary release path. Unregistered Sys
+programs are not automatically covered. See `M5-ACCEPTANCE.md`.
 
 ## M6: Verified architecture synthesis and design-space exploration (certified component grammars)
 
@@ -268,3 +271,8 @@ kernel scheduler is not replaced with this specialization.
 
 Run `lake build FormLang.Architecture.Dispatch` then
 `lake env lean --run scripts/Synthesis.lean` for the executable cross-check.
+
+Production synthesis/release remains distinct from this grammar-scoped result.
+No physical CPU or Form ISA release profile is approved in `RUNTIME-RELEASE.md`.
+A development gate cannot approve a reference model, justify all setup/boundary
+costs or certify the exact deployed whole binary merely by passing these tests.
