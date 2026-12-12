@@ -29,15 +29,6 @@ theorem Runs.trans {c d e} (h : Runs c d) (g : Runs d e) : Runs c e := by
   | refl => exact g
   | step hi hl _ ih => exact .step hi hl (ih g)
 
-/-- A pending replay consists solely of register computations and the
-exact writes in the FIFO. No reads are speculated. -/
-inductive Lag : Th → List TOp → M → List (Nat × Nat) → Prop where
-  | same {p r} : Lag ⟨p,r,[]⟩ p r []
-  | pure {o q u v p r b} (h : ∀ m, exec1 o u [] m = some (v, [], m))
-      (tail : Lag ⟨q,v,[]⟩ p r b) : Lag ⟨o::q,u,[]⟩ p r b
-  | store {x y q u p r b} (tail : Lag ⟨q,u,[]⟩ p r b) :
-      Lag ⟨.basic (.st x y)::q,u,[]⟩ p r ((u x,u y)::b)
-
 inductive Replay : Th → M → Th → M → Prop where
   | refl {s m} : Replay s m s m
   | step {s m t n u k} : Local s m t n → Replay t n u k → Replay s m u k
@@ -51,152 +42,253 @@ theorem Replay.lift {s m t n} (h : Replay s m t n) (ts : List Th) (i : Nat)
     refine .step hi a ?_
     simpa using ih (ts.set i _) (by simpa) (by simp)
 
-theorem Lag.finish {s p r} (m : M) (h : Lag s p r []) : Replay s m ⟨p,r,[]⟩ m := by
-  generalize hb : ([] : List (Nat × Nat)) = b at h
-  induction h with
-  | same => exact .refl
-  | pure a _ ih => exact .step (.run (a m)) (ih hb)
-  | store => contradiction
-
-theorem Lag.flush {s p r a v b} (m : M) (h : Lag s p r ((a,v)::b)) :
-    ∃ t, Replay s m t (upd m a v) ∧ Lag t p r b := by
-  generalize hb : (a,v)::b = w at h
-  induction h with
-  | same => contradiction
-  | pure g _ ih =>
-    obtain ⟨t,h1,h2⟩ := ih hb
-    exact ⟨t,.step (.run (g m)) h1,h2⟩
-  | @store x y q u _ _ _ tail =>
-    cases hb
-    exact ⟨_, .step (.run (o := .basic (.st x y)) (r := u) (m := m) rfl) .refl, tail⟩
-
-theorem Lag.append {s p r b q u w} (h : Lag s p r b) (g : Lag ⟨p,r,[]⟩ q u w) :
-    Lag s q u (b ++ w) := by
-  induction h with
-  | same => exact g
-  | pure a _ ih => exact .pure a (ih g)
-  | store _ ih => exact .store (ih g)
-
-/-- Conservative alias-independent scan. `dirty` means a write may still
-be pending. Reject subword operations: `exec1` does not implement them. -/
-def scan (dirty : Bool) : List TOp → Bool
-  | [] => true
-  | .basic (.st ..) :: p => scan true p
-  | .basic (.ld ..) :: p => !dirty && scan false p
-  | .basic (.ldw ..) :: _ | .basic (.stw ..) :: _ => false
-  | .basic .fence :: p | .mfence :: p | .xchg .. :: p | .cmpxchg .. :: p
-  | .xadd .. :: p => scan false p
-  | .basic (.li ..) :: p | .basic (.add ..) :: p | .basic (.sub ..) :: p => scan dirty p
-
-/-- Static scan may overestimate the actual buffer after a spontaneous flush. -/
-def Good (s t : Th) : Prop := Lag s t.prog t.regs t.buf ∧
-  (t.buf = [] → s = t) ∧ ∃ dirty, (dirty = false → t.buf = []) ∧ scan dirty t.prog
-
 theorem Replay.trans {s m t n u k} (a : Replay s m t n) (b : Replay t n u k) : Replay s m u k := by
   induction a with
   | refl => exact b
   | step h _ ih => exact .step h (ih b)
 
-private theorem normalize {s t m n p r b} (a : Replay s m t n) (h : Lag t p r b)
-    (d : Bool) (he : d = false → b = []) (hc : scan d p) :
-    ∃ u, Replay s m u n ∧ Good u ⟨p,r,b⟩ := by
-  by_cases hb : b = []
-  · subst b
-    exact ⟨_,a.trans (h.finish n),.same,fun _ => rfl,d,he,hc⟩
-  · exact ⟨_,a,h,fun e => False.elim (hb e),d,he,hc⟩
+/-- For each buffered store, whatever memory other cores produce before its
+flush, replay the matching prefix atomically up to the *next* pending store.
+This also replays all loads forwarded from this store while its value is fresh. -/
+def Lag (p : List TOp) (r : M) : List (Nat × Nat) → Th → Prop
+  | [], s => s = ⟨p,r,[]⟩
+  | (a,v)::b, s => ∀ m, ∃ t, Replay s m t (upd m a v) ∧ Lag p r b t
 
-private theorem immediate {o p r m r' m'} (h : exec1 o r [] m = some (r',[],m'))
-    (hc : scan false p) : ∃ u, Replay ⟨o::p,r,[]⟩ m u m' ∧ Good u ⟨p,r',[]⟩ :=
-  ⟨_,.step (.run h) .refl,.same,fun _ => rfl,false,fun _ => rfl,hc⟩
+private theorem enqueue {p r b s x y} (h : Lag (.basic (.st x y)::p) r b s) :
+    Lag p r (b ++ [(r x,r y)]) s := by
+  induction b generalizing s with
+  | nil =>
+    simp only [Lag] at h
+    subst s
+    intro m
+    exact ⟨_,.step (.run (o := .basic (.st x y)) (r := r) (m := m) rfl) .refl,rfl⟩
+  | cons w b ih =>
+    intro m
+    obtain ⟨t,g,a⟩ := h m
+    exact ⟨t,g,ih a⟩
 
-private theorem local_sim {s t m t' m'} (a : Good s t) (h : TStep t m t' m') :
-    ∃ u, Replay s m u m' ∧ Good u t' := by
+private theorem follow {p r r' s o b a v}
+    (h : Lag (o::p) r (b ++ [(a,v)]) s)
+    (act : ∀ m, Local ⟨o::p,r,[]⟩ (upd m a v) ⟨p,r',[]⟩ (upd m a v)) :
+    Lag p r' (b ++ [(a,v)]) s := by
+  induction b generalizing s with
+  | nil =>
+    intro m
+    obtain ⟨t,g,a⟩ := h m
+    simp only [Lag] at a
+    subst t
+    exact ⟨_,g.trans (.step (act m) .refl),rfl⟩
+  | cons w b ih =>
+    intro m
+    obtain ⟨t,g,a⟩ := h m
+    exact ⟨t,g,ih a⟩
+
+/-- Dynamic obligation for reduction: a load with outstanding writes must
+read the most recent store's address. A different-address store/load pair
+separated by a drain cannot violate this. -/
+def Safe (t : Th) : Prop := ∀ rd ra p, t.prog = .basic (.ld rd ra)::p →
+  t.buf = [] ∨ ∃ b v, t.buf = b ++ [(t.regs ra,v)]
+
+theorem forwarded (b : List (Nat × Nat)) (m : M) (a v : Nat) :
+    readB (b ++ [(a,v)]) m a = v := by simp [readB]
+
+private theorem local_sim {s t m t' m'} (a : Lag t.prog t.regs t.buf s) (ok : Safe t)
+    (h : TStep t m t' m') : ∃ u, Replay s m u m' ∧ Lag t'.prog t'.regs t'.buf u := by
   cases h with
-  | flush =>
-    obtain ⟨lag,_,d,he,hc⟩ := a
-    obtain ⟨u,hr,hu⟩ := Lag.flush m lag
-    exact normalize hr hu d (fun e => by cases he e) hc
+  | flush => exact a m
   | @exec o p r b _ r' b' _ h =>
-    obtain ⟨lag,_,d,he,hc⟩ := a
-    change Lag s (o::p) r b at lag
-    change d = false → b = [] at he
-    change scan d (o::p) at hc
+    change Lag (o::p) r b s at a
+    change ∃ u, Replay s m u m' ∧ Lag p r' b' u
     cases o with
     | basic i =>
       cases i with
       | st x y =>
         simp only [exec1, Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl,rfl,rfl⟩ := h
-        exact normalize .refl (lag.append (.store .same)) true (by simp) hc
+        exact ⟨_,.refl,enqueue a⟩
       | li | add | sub =>
         simp only [exec1, Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl,rfl,rfl⟩ := h
-        exact normalize .refl (by simpa using lag.append (.pure (fun _ => rfl) .same)) d he hc
-      | ld =>
-        simp only [scan, Bool.and_eq_true, Bool.not_eq_true'] at hc
-        subst_vars
-        have hb := he hc.1
-        subst b
-        have hb' : b' = [] := by simp [exec1] at h; exact h.2.1
-        subst b'
-        obtain ⟨u,hr,hu⟩ := immediate (p := p) h hc.2
-        exact ⟨u,(lag.finish m).trans hr,hu⟩
-      | ldw | stw => simp [scan] at hc
+        have right : b = [] ∨ ∃ l w, b = l ++ [w] := by
+          cases e : b.reverse with
+          | nil => left; simpa using congrArg List.reverse e
+          | cons w l => right; exact ⟨l.reverse,w,by simpa using congrArg List.reverse e⟩
+        rcases right with rfl | ⟨l,w,rfl⟩
+        ·
+          simp only [Lag] at a
+          subst s
+          refine ⟨_,.step ?_ .refl,rfl⟩
+          exact .run (w := []) (m' := m) rfl
+        · exact ⟨_,.refl, follow a (fun n => .run (w := []) (m' := upd n w.1 w.2) rfl)⟩
+      | ld rd ra =>
+        simp only [exec1, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl,rfl,rfl⟩ := h
+        rcases ok rd ra p rfl with hb | ⟨l,v,hb⟩
+        · change b = [] at hb
+          subst b
+          simp only [Lag] at a
+          subst s
+          refine ⟨_,.step ?_ .refl,rfl⟩
+          exact .run (w := []) (m' := m) rfl
+        · change b = l ++ [(r ra,v)] at hb
+          subst b
+          rw [forwarded]
+          refine ⟨_,.refl, follow a (fun n => ?_)⟩
+          apply Local.run (w := []) (m' := upd n (r ra) v)
+          simp [exec1,readB,upd]
+      | ldw | stw => simp [exec1] at h
       | fence =>
         cases b with
         | cons => simp [exec1] at h
         | nil =>
+          simp only [Lag] at a
+          subst s
           have hb' : b' = [] := by simp [exec1] at h; exact h.2.1
           subst b'
-          obtain ⟨u,hr,hu⟩ := immediate (p := p) h hc
-          exact ⟨u,(lag.finish m).trans hr,hu⟩
+          exact ⟨_,.step (.run h) .refl,rfl⟩
     | xchg | xadd | cmpxchg | mfence =>
       cases b with
       | cons => simp [exec1] at h
       | nil =>
+        simp only [Lag] at a
+        subst s
         have hb' : b' = [] := by simp [exec1] at h; exact h.2.1
         subst b'
-        obtain ⟨u,hr,hu⟩ := immediate (p := p) h hc
-        exact ⟨u,(lag.finish m).trans hr,hu⟩
+        exact ⟨_,.step (.run h) .refl,rfl⟩
 
-private def Related (ss ts : List Th) : Prop := ss.length = ts.length ∧
-  ∀ (i : Nat) (hs : i < ss.length) (ht : i < ts.length), Good ss[i] ts[i]
+/-- Use any per-thread invariant that justifies the load condition. -/
+structure Discipline (I : Th → Prop) : Prop where
+  safe : ∀ t, I t → Safe t
+  keep : ∀ {t m t' m'}, I t → TStep t m t' m' → I t'
 
-private theorem simulate {c d : Cfg} (h : Reach c d) (fin : Final d)
-    {ss} (g : Related ss c.ths) : Runs ⟨ss,c.mem⟩ d := by
+private def Good (I : Th → Prop) (s t : Th) := Lag t.prog t.regs t.buf s ∧ I t
+private def Related (I : Th → Prop) (ss ts : List Th) : Prop := ss.length = ts.length ∧
+  ∀ (i : Nat) (hs : i < ss.length) (ht : i < ts.length), Good I ss[i] ts[i]
+
+private theorem simulate {I} (inv : Discipline I) {c d : Cfg} (h : Reach c d) (fin : Final d)
+    {ss} (g : Related I ss c.ths) : Runs ⟨ss,c.mem⟩ d := by
   induction h generalizing ss with
   | refl c =>
     have eq : ss = c.ths := by
       apply List.ext_getElem g.1
       intro i hi hj
-      exact (g.2 i hi hj).2.1 (by
-        have := List.all_eq_true.mp fin _ (List.getElem_mem hj)
-        exact List.isEmpty_iff.mp (Bool.and_eq_true_iff.mp this).2)
+      have a := List.all_eq_true.mp fin _ (List.getElem_mem hj)
+      have e := List.isEmpty_iff.mp (Bool.and_eq_true_iff.mp a).2
+      have l := (g.2 i hi hj).1
+      rw [e,Lag] at l
+      simpa [← e] using l
     rw [eq]
     exact .refl _
   | @step c d e st _ ih =>
     obtain ⟨i,hi,t,m,hlocal,rfl⟩ := st
     have hs : i < ss.length := g.1.symm ▸ hi
-    obtain ⟨u,r,gu⟩ := local_sim (g.2 i hs hi) hlocal
+    obtain ⟨lag,ok⟩ := g.2 i hs hi
+    obtain ⟨u,r,gu⟩ := local_sim lag (inv.safe _ ok) hlocal
     refine (r.lift ss i hs rfl).trans (ih fin ?_)
     constructor
     · simp [g.1]
     · intro j hj hk
       simp only [List.length_set] at hj hk
       by_cases he : i = j
-      · subst j; simpa [hs,hi] using gu
+      · subst j; simpa [hs,hi] using (show Good I u t from ⟨gu,inv.keep ok hlocal⟩)
       · simp [List.getElem_set_ne he, g.2 j hj hk]
 
-/-- Decidable admission for any finite number of threads, arbitrary initial
-registers and shared memory. -/
-def check (c : Cfg) : Bool := c.ths.all fun t => t.buf.isEmpty && scan false t.prog
+theorem reduction_of_invariant {I} (inv : Discipline I) {c d : Cfg}
+    (init : ∀ t ∈ c.ths, t.buf = [] ∧ I t) (h : Reach c d) (fin : Final d) : Runs c d := by
+  refine simulate inv h fin (ss := c.ths) ⟨rfl,?_⟩
+  intro i hi _
+  obtain ⟨e,ok⟩ := init _ (List.getElem_mem hi)
+  exact ⟨by rw [e,Lag]; simp [← e],ok⟩
+
+/-- Abstract last-store address. A clobbered register is not evidence of aliasing. -/
+inductive Mark where
+  | clean
+  | known (reg : Nat)
+  | unknown
+  deriving DecidableEq, Repr
+
+def Mark.clobber (d : Mark) (rd : Nat) : Mark := if d = .known rd then .unknown else d
+
+def Mark.holds (d : Mark) (r : M) (b : List (Nat × Nat)) : Prop := b = [] ∨
+  match d with
+  | .clean => False
+  | .known x => ∃ l v, b = l ++ [(r x,v)]
+  | .unknown => True
+
+private theorem Mark.flush {d : Mark} {r b w} (h : d.holds r (w::b)) : d.holds r b := by
+  cases d with
+  | clean => simp [holds] at h
+  | unknown => simp [holds]
+  | known x =>
+    obtain ⟨l,v,e⟩ := (h.resolve_left (by simp))
+    cases l with
+    | nil => left; exact (List.cons.inj e).2
+    | cons a l => right; exact ⟨l,v,(List.cons.inj e).2⟩
+
+private theorem Mark.write {d : Mark} {r b} (h : d.holds r b) (rd n : Nat) :
+    (d.clobber rd).holds (upd r rd n) b := by
+  cases d with
+  | clean => simpa [clobber,holds] using h
+  | unknown => simp [clobber,holds]
+  | known x =>
+    by_cases e : x = rd
+    · simp [e,clobber,holds]
+    · simpa [clobber,holds,upd,e] using h
+
+def Mark.permits (d : Mark) (ra : Nat) : Bool := decide (d = .clean ∨ d = .known ra)
+
+/-- Fences and locked operations reset the obligation. Unsupported widths fail closed. -/
+def scan (d : Mark) : List TOp → Bool
+  | [] => true
+  | .basic (.st x _) :: p => scan (.known x) p
+  | .basic (.ld rd ra) :: p => d.permits ra && scan (d.clobber rd) p
+  | .basic (.ldw ..) :: _ | .basic (.stw ..) :: _ => false
+  | .basic .fence :: p | .mfence :: p | .xchg .. :: p | .cmpxchg .. :: p
+  | .xadd .. :: p => scan .clean p
+  | .basic (.li rd _) :: p | .basic (.add rd ..) :: p | .basic (.sub rd ..) :: p =>
+    scan (d.clobber rd) p
+
+def Checked (t : Th) : Prop := ∃ d : Mark, d.holds t.regs t.buf ∧ scan d t.prog
+
+theorem checked_discipline : Discipline Checked where
+  safe := by
+    rintro t ⟨d,h,hc⟩ rd ra p hp
+    rw [hp,scan,Bool.and_eq_true,Mark.permits,decide_eq_true_eq] at hc
+    rcases hc.1 with rfl | rfl
+    · exact .inl (by simpa [Mark.holds] using h)
+    · exact h
+  keep := by
+    rintro t m t' m' ⟨d,g,hc⟩ step
+    cases step with
+    | flush => exact ⟨d,Mark.flush g,hc⟩
+    | @exec o p r b _ r' b' _ h =>
+      change scan d (o::p) at hc
+      cases o with
+      | basic i =>
+        cases i with
+        | li rd | add rd | sub rd | ld rd =>
+          simp only [exec1,Option.some.injEq,Prod.mk.injEq] at h
+          obtain ⟨rfl,rfl,rfl⟩ := h
+          refine ⟨d.clobber rd,Mark.write g _ _,?_⟩
+          simp only [scan,Bool.and_eq_true] at hc
+          first | exact hc | exact hc.2
+        | st x y =>
+          simp only [exec1,Option.some.injEq,Prod.mk.injEq] at h
+          obtain ⟨rfl,rfl,rfl⟩ := h
+          exact ⟨.known x,.inr ⟨b,r y,rfl⟩,hc⟩
+        | ldw | stw => simp [scan] at hc
+        | fence =>
+          cases b <;> simp [exec1] at h
+          exact ⟨.clean,.inl h.2.1,hc⟩
+      | xchg | xadd | cmpxchg | mfence =>
+        cases b <;> simp [exec1] at h
+        exact ⟨.clean,.inl h.2.1,hc⟩
+
+def check (c : Cfg) : Bool := c.ths.all fun t => t.buf.isEmpty && scan .clean t.prog
 
 theorem reduction {c d : Cfg} (ok : check c) (h : Reach c d) (fin : Final d) : Runs c d := by
-  refine simulate h fin (ss := c.ths) ⟨rfl,?_⟩
-  intro i hi _
-  have a := List.all_eq_true.mp ok _ (List.getElem_mem hi)
-  generalize c.ths[i] = t at *
-  rcases t with ⟨p,r,b⟩
+  refine reduction_of_invariant checked_discipline ?_ h fin
+  intro t ht
+  have a := List.all_eq_true.mp ok t ht
   simp at a
-  obtain ⟨rfl,hc⟩ := a
-  exact ⟨.same,fun _ => rfl,false,fun _ => rfl,hc⟩
+  exact ⟨a.1,.clean,.inl a.1,a.2⟩
