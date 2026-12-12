@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Internal driver. $1 is the private build directory with both Form objects.
+set -euo pipefail
+src=$(cd "$(dirname "$0")" && pwd)
+cd "$1"
+
+# Compare the whole serial transcript, not a guest-supplied success substring.
+# Job VA, vector, error, CR2 (PF only), user RSP, cursor, remaining, output, flag.
+record() { printf '%016x ' "$@"; printf '\n'; }
+expected() {
+    local sp=0x204ff0
+    record 0x201000 128 0 0 "$sp" 0x201098 40 0x201080 1
+    record 0x202000 128 0 0 "$sp" 0x202090 80 0x202080 1
+    if (( $1 == 0 || $1 == 11 )); then
+        record 0x201000 128 0 0 "$sp" 0x201098 40 0x201080 0
+    else
+        record 0x201000 "$2" "$3" "$4" "${5:-$sp}" 0x201098 40 0x201080 1
+    fi
+    if (( $1 == 11 )); then
+        record 0x202000 "$2" "$3" "$4" "$sp" 0x202090 80 0x202080 1
+    else
+        record 0x202000 128 0 0 "$sp" 0x202090 80 0x202080 0
+    fi
+    if (( $1 == 0 || $1 == 11 )); then
+        record 0x201000 129 0 0 "$sp" 0x2010c0 0 0x201098 1
+    fi
+    if (( $1 != 11 )); then
+        record 0x202000 129 0 0 "$sp" 0x2020e0 0 0x202090 1
+    fi
+    echo 'FORM BOOT DONE'
+}
+run() {
+    local status=0
+    as --64 -I "$src" --defsym CASE="$1" -o boot.o "$src/boot.S"
+    ld -m elf_x86_64 -z max-page-size=4096 -T "$src/kernel.ld" \
+        -o kernel boot.o dispatch.o payload.o
+    objcopy -O elf32-i386 kernel boot.elf
+    timeout 15s qemu-system-x86_64 -accel tcg -m 32M -display none -monitor none \
+        -serial stdio -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=4 \
+        -kernel boot.elf >serial || status=$?
+    if [[ $1 == 10 ]]; then
+        set -- 10 14 5 "0x$(nm kernel | awk '$3 == "dataB" { print $1 }')"
+    fi
+    expected "$@" >golden
+    if [[ $status != 33 ]] || ! cmp -s golden serial; then
+        cat serial >&2
+        echo "FORM BOOT FAIL (case $1, QEMU status $status)" >&2
+        exit 1
+    fi
+}
+run 0
+echo 'form_carve fit OK'
+echo 'form_carve rejection OK'
+echo 'form_carve exact fit OK'
+run 1 14 5 0x100000   # supervisor read
+run 2 14 4 0x202000   # absent peer read
+run 3 14 6 0x202000   # absent peer write
+run 4 14 7 0x200000   # shared code write
+run 5 14 21 0x204ff0  # NX stack fetch
+run 6 13 0 0          # debug-exit I/O
+run 7 6 0 0 0          # invalid opcode with null RSP
+run 8 14 4 0x203ff8   # stack guard
+run 9 128 0 0 0x800000000000  # unsafe continuation
+run 10                # supervisor alias of live B state
+run 11 14 4 0x201000  # reverse direction: B tries A
+echo 'ring3 isolation and fault retirement OK'
+echo 'FORM BOOT PASS'

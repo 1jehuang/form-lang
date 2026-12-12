@@ -1,42 +1,86 @@
-# Freestanding x86-64 carve smoke test
+# Two-job Form x86-64 boot gate
 
-Run `scripts/form-boot-x64.sh path/to/form_carve.o` with Bash, GNU binutils,
-coreutils, grep and `qemu-system-x86_64` (TCG). To generate the object from
-this checkout, run from the project root:
+From the checkout root, with the project toolchain, Bash, GNU binutils and
+coreutils, cmp, awk, grep, sed and `qemu-system-x86_64` (TCG, long mode, NX):
 
 ```sh
+export PATH="$HOME/.elan/bin:$PATH"
+scripts/formboot/test.sh
+```
+
+For integration without mutation tests, use the original one-object entry:
+
+```sh
+export PATH="$HOME/.elan/bin:$PATH"
 lake build FormLang.Sys.KCarve FormLang.Backend.X64
 d=$(mktemp -d)
-cat > "$d/Emit.lean" <<'LEAN'
-import FormLang.Sys.KCarve
-import FormLang.Backend.X64
-open FormLang FormLang.Isa FormLang.Sys
-
-def main (args : List String) : IO Unit := do
-  match Backend.X64.object "form_carve" (compile (gen KCarve.carve)) with
-  | .ok obj => IO.FS.writeBinFile args.head! obj
-  | .error e => throw (IO.userError e)
-LEAN
-lake env lean --run "$d/Emit.lean" "$d/form_carve.o"
+lake env lean --run scripts/formrace/emit.lean "$d/form_carve.o"
 scripts/form-boot-x64.sh "$d/form_carve.o"
 ```
 
-The runner trusts the supplied ELF64 object. It links it at boot-image build
-time, then converts the linked image to an ELF32 container for QEMU's
-Multiboot loader. Assembly enters long mode with a 2 MiB identity map,
-sets up a stack and COM1, supplies fixed inputs, checks results and exits.
-No guest OS, Rust, host execution of the object or fallback allocator is used.
-Only the emitted Sys routine decides fit and writes allocator state.
+The runner now also needs the built Form modules and Lake to emit the
+supervisor dispatcher. It links two native Form objects into one Multiboot
+image per fixture, resolves relocations before ELF32 container conversion,
+and boots without a guest OS. No runtime loader or host execution of either
+object. The supplied ELF64 object and build tools are trusted: use the
+checkout's emitter, not untrusted ELF input.
 
-SysV `rdi, rsi, rdx, rcx, r8` hold five u64s: cursor word index, remaining
-word index, requested bytes, output word index, flag word index. Each index
-is a distinct aligned physical pointer shifted right by three (base zero).
-Cursor and output **values** are byte addresses. The 64-byte arena has a
-representable exclusive end. The test checks all four words after each call:
-24 bytes fit, 41 must fail without changing cursor, remaining or output,
-then 40 consume the rest. It does not test payload access or prove the boot
-code, toolchain, hardware or behavior on arbitrary inputs.
+## ABI v1
 
-Success requires both `FORM BOOT PASS` on serial and QEMU debug-exit status
-33. A mismatch emits `FORM BOOT FAIL` and status 35. A timeout or reset also
-fails the runner.
+* Initial CPL3: RIP `user_entry` in shared RX page `0x200000`, RSP
+  `0x205000` (exclusive top), R12 = private RW/NX data VA, other GPRs
+  zero. CS/SS = `0x23/0x1b`, RFLAGS = 2. Data VA A `0x201000`, B
+  `0x202000`. Each peer VA is absent. The stack at `0x204000` has its
+  own physical frame per job and unmapped neighbors. Separate four-level
+  roots share a supervisor-only RWX identity mapping of the first 2 MiB,
+  including kernel, tables, both jobs' backing frames and kernel stacks.
+* `fixture.inc` adapts the user entry to SysV `form_carve` and issues
+  traps. RDI, RSI, RDX, RCX, R8 = cursor index, remaining index, request
+  bytes, output index, flag index. Indices are aligned virtual addresses
+  divided by eight, gp zero. Data words 0..3 are cursor, remaining, output,
+  flag. Words 4..6 supply the three requests. Arena starts at data + 128.
+  Cursor/output values are byte addresses. A requests 24/41/40 from 64,
+  B requests 16/81/80 from 96. Only Form decides fit and updates the four
+  words. No arena contents are accessed.
+* `int $0x80` yields, `int $0x81` exits. No arguments or return value.
+  Only yield with normal user selectors, RIP within text and RSP within
+  stack bounds (including exclusive top) may resume. GPRs and hardware
+  IRET frame survive yield, data segment selectors reset to null. User
+  faults retire the job without retry, instruction skipping or dereferencing
+  saved user pointers. Kernel exceptions, NMI, double fault and machine
+  check are fatal, not job events. No IST or nested failure recovery.
+* Each 16 KiB supervisor record starts with five u64s: runnable token
+  (record byte address or zero), CR3, peer record address, supervisor
+  data alias, data VA. The rest is a downward kernel stack. TSS.RSP0 is
+  record + 16384. From RSP0 - 176 upwards: R15..R8 descending, RBP, RDI,
+  RSI, RDX, RCX, RBX, RAX, vector, error (synthetic zero if absent), RIP,
+  CS, RFLAGS, RSP, SS. Entry checks saved CS, frame location and CR3.
+* Ring 0 calls SysV `form_dispatch(currentSlot/8, peerSlot/8, token,
+  resultSlot/8)` using three distinct kernel words. Token is current
+  record for valid yield, zero otherwise. Form stores it, chooses the
+  runnable peer first, otherwise the token, and writes the result. Zero
+  means stop. Assembly reloads CR3 and TSS.RSP0 and restores via IRETQ.
+  `Dispatch.lean` proves the compiled Form ISA memory transition and
+  retirement choice. This is not a proof of native bytes, assembly,
+  mappings, linker, processor, QEMU or end-to-end isolation.
+
+## Evidence and limits
+
+`qemu.sh` checks the entire COM1 transcript against independent vectors
+and requires debug-exit status 33. Each trap reports job VA, vector, error,
+CR2 for #PF (else zero), user RSP and four state words as hex. `FORM BOOT
+DONE` means no runnable jobs, not correctness. Only the runner prints
+`FORM BOOT PASS` after all 12 boots. A reset, 15-second timeout, missing,
+extra or out-of-order event fails. Normal order is A B A B A B. Fault
+boots check supervisor and peer protection (including the supervisor alias
+of live B data), text write, NX fetch, I/O, invalid opcode with null stack,
+guard and malformed yield. The survivor must complete. `test.sh` also
+requires cleanly terminating but incorrect images to be rejected: exposed
+peer PTE, shared stack, clobbered saved R12 and no-op allocator.
+
+This is a static, cooperative, single-CPU integer-only experiment. No
+preemption, fairness against a spinner, asynchronous IRQ service, FP/SIMD
+context, process creation, reuse/scrubbing, IPC, general syscall interface,
+resource accounting, side-channel defense or hardware validation. The
+serial oracle intentionally exposes fixture state to the host. Fixed cases
+exercise architectural permissions, not arbitrary hostile workloads.

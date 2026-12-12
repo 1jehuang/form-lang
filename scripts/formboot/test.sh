@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# End-to-end positive gate, then mutations of private copies only.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+src=$PWD/scripts/formboot
+d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/formboot-test.XXXXXXXX")
+trap 'rm -rf -- "$d"' EXIT
+lake build FormLang.Sys.KCarve FormLang.Backend.X64
+lake env lean --run scripts/formrace/emit.lean "$d/payload.o"
+scripts/form-boot-x64.sh "$d/payload.o"
+
+lake env lean --run "$src/Dispatch.lean" "$d/dispatch.o" >"$d/axioms"
+for name in retire dispatch_isa; do
+    grep -Eq "^'$name' depends on axioms: \\[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\\]$" "$d/axioms"
+done
+cp "$src"/{fixture.inc,kernel.ld,qemu.sh} "$d/"
+reject() {
+    local status=0
+    bash "$d/qemu.sh" "$d" >"$d/log" 2>&1 || status=$?
+    # Require a clean QEMU completion rejected by the transcript oracle.
+    if [[ $status != 1 ]] || ! grep -Fxq "FORM BOOT FAIL (case $2, QEMU status 33)" "$d/log"; then
+        cat "$d/log" >&2
+        echo "mutation not detected as expected: $1" >&2
+        exit 1
+    fi
+    echo "rejected: $1"
+}
+sed '/no peer B mapping/s/\.quad 0/.quad dataB + NX + 7/' "$src/boot.S" >"$d/boot.S"
+reject 'peer PTE exposed' 2
+sed 's/stack\\id + NX/stackA + NX/' "$src/boot.S" >"$d/boot.S"
+reject 'shared user stack' 0
+# shellcheck disable=SC2016  # literal assembler immediate
+sed '/^    call trace/a\    movq $0, 24(%rsp)' "$src/boot.S" >"$d/boot.S"
+reject 'lost register' 0
+cp "$src/boot.S" "$d/"
+# A valid linked symbol with no allocator behavior must not pass the smoke.
+printf '.text\n.globl form_carve\nform_carve: ret\n.section .note.GNU-stack,"",@progbits\n' | as --64 -o "$d/payload.o"
+reject 'empty payload' 0
