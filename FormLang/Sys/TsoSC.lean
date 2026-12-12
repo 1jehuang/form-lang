@@ -292,3 +292,32 @@ theorem reduction {c d : Cfg} (ok : check c) (h : Reach c d) (fin : Final d) : R
   have a := List.all_eq_true.mp ok t ht
   simp at a
   exact ⟨a.1,.clean,.inl a.1,a.2⟩
+
+/-- Every SC step is also possible on TSO: schedule the issuing CPU's
+flush immediately after a store, with no intervening instruction. -/
+theorem Runs.reach {c d} (h : Runs c d) : Reach c d := by
+  induction h with
+  | refl => exact .refl _
+  | @step ts m t n d i hi h _ ih =>
+    generalize he : ts[i] = s at h
+    cases h with
+    | @run o p r _ r' w m' e =>
+      refine .step ⟨i,hi,⟨p,r',w⟩,m',he ▸ TStep.exec e,rfl⟩ ?_
+      have short : w = [] ∨ ∃ a v, w = [(a,v)] := by
+        cases o with
+        | basic b => cases b <;> simp [exec1] at e <;> first | exact .inl e.2.1 | exact .inr ⟨_,_,e.2.1.symm⟩
+        | _ => simp [exec1] at e; simp [e.2.1]
+      rcases short with rfl | ⟨a,v,rfl⟩
+      · exact ih
+      · refine .step ⟨i,by simpa,⟨p,r',[]⟩,upd m' a v,?_,rfl⟩ ?_
+        · simp only [List.getElem_set_self]; exact .flush
+        · simpa using ih
+
+theorem final_iff {c d} (ok : check c) (fin : Final d) : Reach c d ↔ Runs c d :=
+  ⟨fun h => reduction ok h fin, Runs.reach⟩
+
+theorem transfer {c : Cfg} {P : Cfg → Prop} (ok : check c)
+    (sc : ∀ d, Runs c d → Final d → P d) : ∀ d, Reach c d → Final d → P d :=
+  fun d h f => sc d (reduction ok h f) f
+
+end FormLang.Sys.Tso.SC
