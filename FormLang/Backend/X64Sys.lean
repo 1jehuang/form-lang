@@ -18,8 +18,12 @@ derives such runs from source runs, so `Stmt` programs and byte programs that
   the stated window preconditions. `frameZero8_lowers`, `bulkCopy8_lowers`: the
   lowerings succeed (checked by evaluation, no `native_decide`).
 
-Retired x86 instruction counts are exact per run (`n` is the sum of `xLen` over
-the executed Isa instructions) but are not given in closed form here.
+Retired x86 instruction counts are closed-form: `x64_run_loop` gives
+`xs p + k * (xs b + 3) + 2` for a straight prelude `p` and a loop with straight
+body `b` run `k` times (`k` fixed by the source cost). `frameZero8_x64` retires
+exactly 5639 x86 instructions (to the final `ret`, excluding it),
+`bulkCopy8_x64` exactly `14 n + 7`. These count instructions in the model, not
+cycles.
 -/
 
 set_option linter.deprecated false
@@ -41,6 +45,9 @@ theorem SRun.trans {C : List Instr} {E : Env} {a b d : Int} {s1 s2 s3 : MSt} {c1
 theorem SRun.cast {C : List Instr} {E : Env} {a b a' b' : Int} {s s' : MSt} {c c' : Cost Res}
     {n : Nat} (h : SRun C E a s b s' c n) (ha : a = a') (hb : b = b') (hc : c = c') :
     SRun C E a' s b' s' c' n := by subst ha hb hc; exact h
+
+theorem SRun.ncast {C : List Instr} {E : Env} {a b : Int} {s s' : MSt} {c : Cost Res}
+    {n n' : Nat} (h : SRun C E a s b s' c n) (hn : n = n') : SRun C E a s b s' c n' := hn ▸ h
 
 theorem SRun.one {C : List Instr} {E : Env} {pc : Int} {s : MSt} {i : Instr}
     (hf : fetch C pc = some i) (hs : Safe E i s) :
@@ -108,6 +115,99 @@ theorem gsrun {E : Env} {s : Stmt} {st st' : MSt} {c : Cost Res} (h : GEval (Saf
     intro C pos _
     exact ⟨0, SRun.refl.cast rfl (by simp [compile]) rfl⟩
 
+/-! ## Exact x86 instruction counts
+
+`xs s` is the number of x86 instructions the lowering emits for `compile s`. A
+straight-line run retires exactly `xs s`; a loop with a straight body that runs
+`k` iterations retires `k * (xs body + 3) + 2` (`test; jz` per check, `jmp` per
+iteration), and `k` is fixed by the source cost. -/
+
+def xs (s : Stmt) : Nat := ((compile s).map xLen).sum
+
+theorem gsrun_straight {E : Env} {s : Stmt} {st st' : MSt} {c : Cost Res}
+    (h : GEval (SafeG E) s st st' c) (hs : Straight s = true) :
+    c = scost s ∧ ∀ {C : List Instr} {pos : Int}, CodeAt C pos (compile s) →
+      SRun C E pos st (pos + (compile s).length) st' c (xs s) := by
+  induction h with
+  | basic hg =>
+    refine ⟨rfl, fun hc => ?_⟩
+    exact (SRun.one hc.one hg).cast rfl (by simp [stepI, compile]) rfl |>.ncast (by simp [xs, compile])
+  | seq _ _ ih1 ih2 =>
+    simp only [Straight, Bool.and_eq_true] at hs
+    obtain ⟨e1, r1⟩ := ih1 hs.1; obtain ⟨e2, r2⟩ := ih2 hs.2
+    refine ⟨by rw [e1, e2]; rfl, fun hc => ?_⟩
+    simp only [compile] at hc
+    exact ((r1 hc.left).trans (r2 hc.right)).cast rfl (by simp [compile]; omega) rfl
+      |>.ncast (by simp [xs, compile])
+  | ifz_z => simp [Straight] at hs
+  | ifz_nz => simp [Straight] at hs
+  | w_z => simp [Straight] at hs
+  | w_nz => simp [Straight] at hs
+  | skip => exact ⟨rfl, fun _ => (SRun.refl.cast rfl (by simp [compile]) rfl).ncast rfl⟩
+
+theorem gsrun_while {E : Env} {r : Nat} {b : Stmt} (hb : Straight b = true) {st st' : MSt}
+    {c : Cost Res} (h : GEval (SafeG E) (.whilenz r b) st st' c) :
+    ∃ k, c = nsm k (brC + scost b + brC) + brC ∧ ∀ {C : List Instr} {pos : Int},
+      CodeAt C pos (compile (.whilenz r b)) →
+      SRun C E pos st (pos + (compile (.whilenz r b)).length) st' c (k * (xs b + 3) + 2) := by
+  generalize hw : Stmt.whilenz r b = w at h
+  induction h with
+  | basic => cases hw
+  | seq => cases hw
+  | ifz_z => cases hw
+  | ifz_nz => cases hw
+  | skip => cases hw
+  | @w_z r' s st hz =>
+    cases hw
+    refine ⟨0, by simp [nsm, Cost.zero_add], fun hc => ?_⟩
+    simp only [compile] at hc ⊢
+    have hb := SRun.one (E := E) (s := st) hc.left.left.one trivial
+    simp only [stepI, hz, if_true] at hb
+    exact (hb.cast rfl (by simp; omega) rfl).ncast (by simp [xLen])
+  | @w_nz r' s st st1 st2 c1 c2 hz hbody _ _ ih2 =>
+    cases hw
+    obtain ⟨e1, rb⟩ := gsrun_straight hbody hb
+    obtain ⟨k, ek, rl⟩ := ih2 rfl
+    refine ⟨k + 1, by rw [ek, e1]; simp [nsm, Cost.add_assoc], fun hc => ?_⟩
+    have hc' := hc
+    simp only [compile] at hc
+    have h1 := SRun.one (E := E) (s := st) hc.left.left.one trivial
+    simp only [stepI, hz, if_false] at h1
+    have hs := rb hc.left.right
+    have hj := SRun.one (E := E) (s := st1) hc.right.one trivial
+    simp only [stepI] at hj
+    have hl := rl hc'
+    refine ((((h1.trans (hs.cast ?_ rfl rfl)).trans (hj.cast ?_ ?_ rfl)).trans hl).cast rfl rfl
+      ?_).ncast ?_
+    · simp
+    · simp; omega
+    · simp only [compile, List.length_append, List.length_singleton]; push_cast; omega
+    · simp only [Cost.add_assoc]
+    · simp only [xLen, Nat.succ_mul]; omega
+
+/-- A straight prelude followed by a loop with a straight body: the source cost
+fixes the iteration count `k`, and the x86 run of `lowerA (compile s)` retires
+exactly `xs p + k * (xs b + 3) + 2` instructions. -/
+theorem x64_run_loop {E : Env} {p b : Stmt} {r : Nat} (hp : Straight p = true)
+    (hb : Straight b = true) {P : List XInstr}
+    (hP : lowerA (compile (.seq p (.whilenz r b))) = .ok P)
+    {st st' : MSt} {c : Cost Res} (h : GEval (SafeG E) (.seq p (.whilenz r b)) st st' c) {t : XSt}
+    (hR : Rel E st t) :
+    ∃ k, c = scost p + (nsm k (brC + scost b + brC) + brC) ∧ ∃ t',
+      XSteps P 0 t (start (compile (.seq p (.whilenz r b))) (compile (.seq p (.whilenz r b))).length)
+        t' (xs p + (k * (xs b + 3) + 2)) ∧ Rel E st' t' ∧
+      fetchX P (start (compile (.seq p (.whilenz r b))) (compile (.seq p (.whilenz r b))).length) =
+        some .ret := by
+  cases h with
+  | seq h1 h2 =>
+    obtain ⟨e1, r1⟩ := gsrun_straight h1 hp
+    obtain ⟨k, ek, r2⟩ := gsrun_while hb h2
+    have hc := codeAt_self (compile (.seq p (.whilenz r b)))
+    simp only [compile] at hc
+    have hs := (r1 hc.left).trans (r2 hc.right)
+    obtain ⟨-, t', x, R, f⟩ := compile_correct hP (hs.cast (by omega) (by simp [compile]) rfl) hR
+    exact ⟨k, by rw [e1, ek], t', x, R, f⟩
+
 /-- **Source program to x86.** A guarded source run of `s`, from an Isa state
 represented by the x86 state `t`, is an x86 run of `lowerA (compile s)` from 0 to
 its final `ret`, ending in a state that represents the source result. -/
@@ -154,7 +254,7 @@ theorem frameZero8_x64 {E : Env} {P : List XInstr} (hP : lowerA (compile frameZe
     {b : BSt} (hb : BRel st b) :
     ∃ st', (∀ a, st'.mem a = if st.regs 0 ≤ a ∧ a < st.regs 0 + 512 then 0 else st.mem a) ∧
       (∃ b', BEval frameZero8 b b' (mk 2566 0 512 1025 0) ∧ BRel st' b') ∧
-      ∃ n t', XSteps P 0 t (start (compile frameZeroW) (compile frameZeroW).length) t' n ∧
+      ∃ t', XSteps P 0 t (start (compile frameZeroW) (compile frameZeroW).length) t' 5639 ∧
         Rel E st' t' ∧
         fetchX P (start (compile frameZeroW) (compile frameZeroW).length) = some .ret := by
   obtain ⟨st', he, hm⟩ := zeroW_spec (fun b s => Fit64 b s ∧ SafeG E b s) 512 st
@@ -181,8 +281,14 @@ theorem frameZero8_x64 {E : Env} {P : List XInstr} (hP : lowerA (compile frameZe
         rw [show st.regs 0 + (s.regs 20 - st.regs 0) = s.regs 20 by omega] at this
         have := win_succ this; omega
       · exact ⟨trivial, trivial⟩)
-  obtain ⟨-, ⟨b', e, r⟩, -, x⟩ := bx64_correct raise_frameZero8 hP he hb hR
-  exact ⟨st', hm, ⟨b', zeroWCost_eq 512 ▸ e, r⟩, x⟩
+  obtain ⟨-, ⟨b', e, r⟩, -, -⟩ := bx64_correct raise_frameZero8 hP he hb hR
+  obtain ⟨k, ek, t', x, R, f⟩ := x64_run_loop (p := zeroWPrelude 512) (b := zeroWBody) rfl rfl hP
+    (he.mono fun _ _ x => x.2) hR
+  have hk : k = 512 := by
+    have := congrArg (fun c => c.get .branch) ek
+    simp [zeroWCost, nsm_get, scost, bcost, brC, mk, zeroWPrelude, zeroWBody] at this; omega
+  subst hk
+  exact ⟨st', hm, ⟨b', zeroWCost_eq 512 ▸ e, r⟩, t', x, R, f⟩
 
 /-- `bulkCopy` with the backend side conditions: every touched word is in the
 window and every word is below `2^64`, so every store is a 64-bit store.
@@ -234,8 +340,8 @@ theorem bulkCopy8_x64 {E : Env} {P : List XInstr}
     ∃ st', (∀ j, st'.mem j = if st.regs 0 ≤ j ∧ j < st.regs 0 + st.regs 2
         then st.mem (st.regs 1 + (j - st.regs 0)) else st.mem j) ∧
       (∃ b', BEval bulkCopy8 b b' (Examples.bulkCost (st.regs 2)) ∧ BRel st' b') ∧
-      ∃ n t', XSteps P 0 t (start (compile (gen Examples.bulkCopy))
-          (compile (gen Examples.bulkCopy)).length) t' n ∧ Rel E st' t' ∧
+      ∃ t', XSteps P 0 t (start (compile (gen Examples.bulkCopy))
+          (compile (gen Examples.bulkCopy)).length) t' (14 * st.regs 2 + 7) ∧ Rel E st' t' ∧
         fetchX P (start (compile (gen Examples.bulkCopy))
           (compile (gen Examples.bulkCopy)).length) = some .ret := by
   have hr : ∀ r, r ≤ 2 → st.regs r < W := fun r hr => by
@@ -245,7 +351,17 @@ theorem bulkCopy8_x64 {E : Env} {P : List XInstr}
   have hm64 : ∀ a, st.mem a < 2 ^ 64 := fun a => by
     rw [← hb.2.2 a]; exact rdLE_lt 8 _ _
   obtain ⟨st', hboth, hm⟩ := bulkCopy_safe E st hdis hw hr hm64
-  obtain ⟨-, ⟨b', e, r⟩, -, x⟩ := bx64_correct raise_bulkCopy8 hP hboth hb hR
-  exact ⟨st', hm, ⟨b', e, r⟩, x⟩
+  obtain ⟨-, ⟨b', e, r⟩, -, -⟩ := bx64_correct raise_bulkCopy8 hP hboth hb hR
+  rw [Examples.bulkCopy_code] at hP hboth ⊢
+  obtain ⟨k, ek, t', x, R, f⟩ := x64_run_loop rfl rfl hP (hboth.mono fun _ _ x => x.2) hR
+  have hk : k = st.regs 2 := by
+    have := congrArg (fun c => c.get .branch) ek
+    simp [Examples.bulkCost, Examples.iterC, nsm_get, scost, bcost, brC, mk, Examples.prelude,
+      Examples.body] at this; omega
+  subst hk
+  have e1 : xs Examples.prelude = 5 := rfl
+  have e2 : xs Examples.body = 11 := rfl
+  rw [e1, e2] at x
+  exact ⟨st', hm, ⟨b', e, r⟩, t', by rw [show 14 * st.regs 2 + 7 = 5 + (st.regs 2 * (11 + 3) + 2) by omega]; exact x, R, f⟩
 
 end FormLang.Backend.X64
