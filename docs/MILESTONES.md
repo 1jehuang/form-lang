@@ -45,7 +45,7 @@ Use case: framekernel (`~/rust-kernel`) proves its safe logic in Verus, but the 
 7. Next leaves, in order: page-table entry write/clear (needs the M2.5 page-table model), user-memory copy with fault recovery (needs a fault/exception outcome in `Failure.lean` and a fixup-table entry in the `.o`), port I/O and MMIO reads/writes (needs M2.1 intrinsics).
 8. Measure: report framekernel's Miri/Kani harness count and agent check-wait time before and after, so the gain is shown with numbers.
 
-Out of scope here: assembly entry/syscall/context switch (M2.4) and cross-CPU memory ordering (no relaxed-memory model yet; framekernel keeps Loom/Shuttle for that).
+Out of scope here: assembly entry/syscall/context switch (M2.4) and cross-CPU memory ordering (M4 below; keep Loom/Shuttle as implementation cross-checks).
 
 ## Verified checkpoints and next gates (2026-12-06)
 
@@ -58,15 +58,67 @@ Out of scope here: assembly entry/syscall/context switch (M2.4) and cross-CPU me
 
 ## M4: x86-TSO memory model and fence proofs (replacing Loom)
 
-Use case: framekernel checks cross-CPU memory ordering with Loom (exhaustive but only tiny tests) and Shuttle (random sampling). Verus proves concurrent algorithms but treats atomics as sequentially consistent, so it cannot show the chosen orderings are strong enough. A proof over the x86 memory model covers every execution with any number of CPUs.
+**Status (2026-12-12): model gate implemented. Production replacement of
+Loom/Shuttle is not established.** Run `scripts/check-m4.sh` from the repo
+with Lean/Lake, rustc (x86-64 Linux target), Python 3, GNU objdump and herd7
+on PATH (`HERD7` or `~/.opam/herd/bin/herd7` also works). This builds the
+production library, audits 131 declarations, checks Rust assembly, compares
+litmus outcomes and checks instruction decoding. The herd driver is a test
+only. All theorem names below are in `FormLang.Sys.Tso` unless qualified.
 
-1. x86-TSO in Lean: per-CPU FIFO store buffers, a shared memory, and buffer flush steps. Locked RMW (`lock cmpxchg`, `xchg`) and `mfence` drain the buffer. Follow the Sewell et al. x86-TSO model and record any gap from the Intel SDM as a ledgered assumption.
-2. Reduction theorem: a program whose every store-then-load to a different address (the only x86 reordering) is separated by a fence or locked op behaves as under sequential consistency. Then SC proofs (Verus, `Concurrency.lean`) carry over to the hardware.
-3. Fence checker: a decidable check over `Sys`/x86 code that finds every store→load pair needing a fence, proved sound against (2). Prove that each fence it requires is necessary with a litmus counterexample (SB/Dekker), as `Snapshot.lean` already does on RISC-V.
-4. Rust atomics mapping: model how rustc/LLVM lower `Relaxed/Acquire/Release/AcqRel/SeqCst` loads, stores, RMWs and fences on x86-64 (all loads are acquire, all stores are release, SeqCst store = `xchg` or `mov`+`mfence`). Record the mapping as a ledgered `Contract`. State per framekernel primitive which orderings are required.
-5. First targets in framekernel: the spinlock (`spinlock_plan`), the frame allocator's per-CPU caches and refill (hog's Loom model), the IPI quota and wake/kick paths (dove/hatchling), and the core-scheduling gate (`coresched`). Each gets a TSO proof. Its Loom test stays only as a cross-check.
-6. Litmus validation: run the herd `x86tso.cat` litmus suite against the Lean model and check the outcomes agree, so the model itself is tested.
-7. Include TLB and page-walk ordering as a follow-on (needed for shootdowns and PT updates), sharing the TLB added in M2.2.
+1. **M4.1, TSO.** `Sys/Tso.lean` implements FIFO buffers, own forwarding,
+   `mfence` and locked RMW. See its assumptions before applying a result:
+   aligned disjoint WB words, no arithmetic overflow, no fairness. The TSO
+   thread language does not model mixed widths, loops or device memory.
+2. **M4.2, SC reduction.** `SC.final_iff` proves equality of drained final
+   states, including registers and memory, for any finite number of checked
+   threads. `SC.transfer` reuses SC postconditions. `SC.reduction_of_invariant`
+   also permits custom proofs that pending loads read the last store address.
+   This is not equivalence of intermediate states, timing, or progress.
+3. **M4.3, fence checker.** `SC.checkSys` rejects unsupported code and tracks
+   clobbers of the last store address register. Rejection is inconclusive.
+   `SC.Site.witness_iff` checks actual necessity relative to an observation
+   by exhaustive enumeration with and without one MFENCE. `dekker_both_needed`
+   and `solo_redundant` distinguish real and spurious hazards. The x64 backend
+   emits `0f ae f0`. `Backend/X64Tso.lean` checks exact bytes of straight-line
+   bodies and proves decoding and SC admission separately. MFENCE does not
+   invalidate a TLB. Do not infer concurrent x64 execution refinement.
+4. **M4.4, Rust projection.** See [atomic contracts](M4-RUST-ATOMICS.md).
+   `SC.rust_drained_iff` covers arbitrary projected blocks whose ordinary
+   stores are all SeqCst, for either lowering. `SC.rustClaim` makes the
+   external compiler assumption explicit. Observed: 52 probes pass, 3
+   assembly mutants rejected. This does not prove rustc or Verus soundness.
+5. **M4.5, framekernel.** Manual correspondences to `rust-kernel` revision
+   `9b2fada` (not a refinement of arbitrary Rust code). Keep the Rust tests.
+   * `Spin.spinlock_plan`: exclusion and single-cell publication, arbitrary
+     finite CPU count. `Gate.no_cross_tenant_smt`: packed-word ownership on
+     one physical core, not the effectiveness of mitigations.
+   * `Alloc.no_double_issue`, `Alloc.no_leak`: locked two-frame bitmap and
+     cached-pick revalidation. The referenced kernel has no per-CPU frame
+     magazines or batch refill. The pick window is a harness, not production.
+   * `Ipi.quota_bound`: successful grants under claim ownership, not debt
+     sends. `enqueue_before_pick` and `pick_before_enqueue` cover bounded
+     idle handoffs with scheduler locking and an assumed interrupt latch.
+6. **M4.6, validation.** `scripts/tso-herd.py` compares sets of projected
+   final states against herd7 `x86tso.cat`. Observed 45 outcomes across 10
+   local tests, two mutants rejected. Not the entire upstream corpus. The
+   tested frontend cannot run the locked XADD and CMPXCHG forms.
+7. **M4.7, translations.** `FormLang.Sys.TsoPaging.shootdown_fresh` covers
+   one writer, arbitrary readers, atomic one-level walks and acknowledged
+   invalidations. Early invalidation or a drain alone can leave stale entries.
+
+**Before retiring the implementation checks:**
+
+- [ ] Bind real control flow, retries, atomics and generated concurrent machine
+  code to these protocol traces. Connect any reused Verus SC postconditions
+  to the same state and observations. No general Verus bridge is claimed.
+- [ ] Extend the allocator proof beyond two recycled frames, cover IPI debt
+  and actual interrupt delivery, and discharge scheduling progress assumptions.
+- [ ] Extend shootdowns to in-flight walks, competing writers, PCIDs and safe
+  reclamation before claiming full page-table lifecycle safety.
+- [ ] Expand differential coverage when the herd frontend supports missing
+  locked operations. Keep unsupported operations explicit rather than replacing
+  them with plain reads or writes.
 
 Native assembly vs. Rust experiment (timings, linked-byte proof, and mutant controls): `pilot/x86/README.md`.
 

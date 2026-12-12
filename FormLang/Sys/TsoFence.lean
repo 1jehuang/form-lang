@@ -30,6 +30,37 @@ def rustClaim (sc : Rust.ScStore) (emit : Rust.Emitter) (ps : List (List Rust.At
     rw [(Rust.contract_iff sc emit).mp (h _ (by simp))]
     exact final_iff ok
 
+/-- Sufficient at the projected machine boundary, not a Rust source-order rule.
+No ordinary store can leave a buffer pending at a later load. -/
+def drainsStore : Rust.Atomic → Prop
+  | .store .seqCst .. => True
+  | .store .. => False
+  | _ => True
+
+theorem rust_drained (sc : Rust.ScStore) (ps : List (List Rust.Atomic))
+    (ok : ∀ p ∈ ps, ∀ op ∈ p, drainsStore op) : check (init (ps.map (Rust.model sc))) := by
+  apply (init_iff _).mpr
+  intro code h
+  obtain ⟨p,hp,rfl⟩ := List.mem_map.mp h
+  have a := ok p hp
+  clear hp h
+  induction p with
+  | nil => rfl
+  | cons x p ih =>
+    have hx := a x (by simp)
+    have tail := ih (fun y hy => a y (by simp [hy]))
+    unfold Rust.model at *
+    rw [List.flatMap_cons]
+    cases x with
+    | store o _ _ _ => cases o <;> cases sc <;> first | exact tail | contradiction
+    | fence o => cases o <;> exact tail
+    | _ => exact tail
+
+theorem rust_drained_iff (sc : Rust.ScStore) (ps : List (List Rust.Atomic))
+    (ok : ∀ p ∈ ps, ∀ op ∈ p, drainsStore op) {d : Cfg} (fin : Final d) :
+    Reach (init (ps.map (Rust.model sc))) d ↔ Runs (init (ps.map (Rust.model sc))) d :=
+  final_iff (rust_drained sc ps ok) fin
+
 /-- One distinguished MFENCE insertion point, with arbitrary initial registers,
 other threads, and memory. Require a terminating baseline to avoid vacuity. -/
 structure Site where

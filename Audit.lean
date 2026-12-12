@@ -744,3 +744,7 @@ open FormLang
 #print axioms FormLang.Backend.X64.TsoCheck.admitted_decode
 #print axioms FormLang.Backend.X64.TsoCheck.admitted_sc
 #print axioms FormLang.Backend.X64.TsoCheck.fence_control
+#print axioms FormLang.Backend.X64.lowerB_fence
+#print axioms FormLang.Backend.X64.mutant_mfence
+#print axioms FormLang.Sys.Tso.SC.rust_drained
+#print axioms FormLang.Sys.Tso.SC.rust_drained_iff
