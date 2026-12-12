@@ -4,6 +4,10 @@
 boundary in `M2-CACHE.md`. It does **not** close the complete miss-to-image-walk
 or TLB-fill isolation proof.
 
+The follow-up `BootCacheWalk.lean`, documented in `M2-CACHE-WALK.md`, now
+discharges those two obligations in the normalized table-word model. The
+literal byte-loader interpretation boundary remains explicit.
+
 ## Concrete gap
 
 `X86.ADonly m n` says each new word is unchanged **or has an A/D bit set**.
