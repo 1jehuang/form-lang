@@ -31,7 +31,7 @@ def cases():
                         for op in (0, 4):  # alloc_frame without and with summary
                             yield [op, n, cursor, w, 0, *bm]
                 for f in sorted({0, 1, 63, 64, 127, 128, max(cursor - 1, 0), cursor, n, n + 64}):
-                    for op in (1, 3):  # guarded deallocation, raw release
+                    for op in (1, 3, 5):  # guarded deallocation, raw release, carve count f
                         yield [op, n, cursor, 0, f, *bm]
     # Every shift count, including the sign bit, in a nonzero word.
     for b in range(64):

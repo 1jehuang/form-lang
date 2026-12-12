@@ -107,6 +107,7 @@ fn main() {
         let bm = pool.bitmap.as_deref_mut().unwrap();
         let result = match op {
             0 | 4 => pool.alloc_frame().map(|p| p.addr),
+            5 => pool.alloc_contiguous(f).map(|p| p.addr),
             1 => pool
                 .try_dealloc_frame_inner(PhysFrame { addr })
                 .then_some(addr),

@@ -34,6 +34,13 @@ def alloc (n fromWord : Nat) (m : Mem) : Option (Nat × Nat × Nat) :=
   | some f => some (f, slot f, clear m f)
   | none => if m 1 < n then some (m 1, 1, m 1 + 1) else none
 
+/-- Direct alloc_contiguous, bypassing the bitmap even when free bits exist. -/
+def carve (n count : Nat) (m : Mem) : Option Nat :=
+  if 0 < count ∧ m 1 + count ≤ n then some (m 1 + count) else none
+
+def grantRange (h : Held) (i lo hi : Nat) : Held :=
+  fun j g => h j g ∨ (j = i ∧ lo ≤ g ∧ g < hi)
+
 def grant (h : Held) (i f : Nat) : Held := fun j g => h j g ∨ (j = i ∧ g = f)
 def revoke (h : Held) (f : Nat) : Held := fun j g => h j g ∧ g ≠ f
 
@@ -120,6 +127,24 @@ theorem Account.issue (p : Account n m h) (i fromWord : Nat)
       have same : bit (upd m 1 (m 1 + 1)) g = bit m g := by simp [bit, upd, Ne.symm (slot_ne g)]
       rw [same, p.exactBits]; simp [upd, grant]; grind
 
+theorem Account.carved (p : Account n m h) (i count : Nat) (ok : carve n count m = some v) :
+    v = m 1 + count ∧ (∀ j g, m 1 ≤ g → ¬h j g) ∧
+    Account n (upd m 1 v) (grantRange h i (m 1) v) := by
+  unfold carve at ok
+  split at ok <;> simp at ok
+  subst v
+  have fresh : ∀ j g, m 1 ≤ g → ¬h j g := fun j g ge hj => Nat.not_lt.mpr ge (p.valid j g hj)
+  refine ⟨rfl,fresh,?_⟩
+  constructor
+  · simp [upd]; omega
+  · intro j g hj; simp [upd]; have := p.valid j g; unfold grantRange at hj; grind
+  · intro j k g hj hk
+    have := p.unique j k g; have := p.valid j g; have := p.valid k g
+    unfold grantRange at hj hk; grind
+  · intro g
+    have same : bit (upd m 1 (m 1 + count)) g = bit m g := by simp [bit, upd, Ne.symm (slot_ne g)]
+    rw [same, p.exactBits]; simp [upd, grantRange]; grind
+
 theorem Account.give (p : Account n m h) (own : h i f) :
     f < m 1 ∧ release n m f ∧ Account n (upd m (slot f) (mark m f)) (revoke h f) := by
   have lt := p.valid i f own
@@ -181,6 +206,10 @@ inductive Event (n : Nat) : State → State → Prop where
   | issue (s : State) (c fromWord f a v : Nat) (lock : s.inside c = true)
       (ok : alloc n fromWord (view s c) = some (f,a,v)) :
       Event n s { write s c a v with held := grant s.held c f }
+  | contiguous (s : State) (c count endPage : Nat) (lock : s.inside c = true)
+      (ok : carve n count (view s c) = some endPage) :
+      Event n s { write s c 1 endPage with
+        held := grantRange s.held c (view s c 1) endPage }
   | give (s : State) (c f : Nat) (lock : s.inside c = true) (own : s.held c f)
       (ok : f < view s c 1 ∧ release n (view s c) f) :
       Event n s { write s c (slot f) (mark (view s c) f) with held := revoke s.held f }
@@ -265,6 +294,14 @@ theorem Safe.step {s t} (inv : Safe n s) (ev : Event n s t) : Safe n t := by
     obtain ⟨nz,_,q⟩ := p.issue j w ok
     simp [write]
     exact .locked l (extend d nz _) (by rw [forward]; exact q)
+  | contiguous c count endPage lock ok =>
+    cases inv <;> simp [out, put] at lock
+    subst c
+    rename_i j b l d p
+    simp [view] at ok
+    simp [write,view]
+    exact .locked l (extend d (by decide : 1 ≠ 0) _) (by
+      rw [forward]; exact (p.carved j count ok).2.2)
   | give c g lock own ok =>
     cases inv <;> simp [out, put] at lock
     subst c
@@ -317,6 +354,17 @@ theorem holder_view (r : Run n s) (l : s.inside i) : Account n (view s i) s.held
   cases r.safe <;> simp [out, put] at l
   subst i; simp [view]; assumption
 
+/-- While scanning, even a drain of an earlier queued update cannot change
+what any load sees. A different CPU has no pending projected writes. -/
+theorem scan_stable (r : Run n s) (l : s.inside i) {c b m'}
+    (fl : TStep ⟨[], regs 0, s.buf c⟩ s.mem ⟨[], regs 0, b⟩ m') :
+    c = i ∧ view s i = readB b m' := by
+  obtain ⟨addr,val,eq,rfl⟩ := flush_ok fl
+  cases r.safe <;> simp [out,put] at l
+  subst i
+  obtain ⟨rfl,rfl⟩ := headEq eq
+  simp [view,drain_view]
+
 theorem no_double_issue (r : Run n s) (l : s.inside i) {w}
     (ok : alloc n w (view s i) = some (f,a,v)) : ∀ j, ¬s.held j f :=
   ((holder_view r l).issue i w ok).2.1
@@ -355,23 +403,28 @@ theorem Event.realized (e : Event n s t) :
   | drain c b m fl => exact ⟨c,fun j ne => by simp [put,ne],[],regs 0,regs 0,by simpa using fl⟩
   | issue c w g addr val _ _ =>
     exact ⟨c,fun j ne => by simp [write,put,ne],_,_,_,.exec (store_exec s c addr val)⟩
+  | contiguous c _ endPage _ _ =>
+    exact ⟨c,fun j ne => by simp [write,put,ne],_,_,_,.exec (store_exec s c 1 endPage)⟩
   | give c g _ _ _ =>
     exact ⟨c,fun j ne => by simp [write,put,ne],_,_,_,
       .exec (store_exec s c (slot g) (mark (view s c) g))⟩
   | drop c _ => exact ⟨c,fun j ne => by simp [write,put,ne],_,_,_,.exec (store_exec s c 0 0)⟩
 
-/-- A carve and return both queued ahead of unlock, then recycled by CPU 1. -/
-theorem recycle_observed : ∃ s, Run 65 s ∧ s.held 1 0 ∧ ¬s.held 0 0 := by
+/-- A 65-page carve and return from the second word both queued ahead of
+unlock, then the returned page recycled by CPU 1. CPU 0 retains page 63. -/
+theorem recycle_observed : ∃ s, Run 65 s ∧ s.held 1 64 ∧ ¬s.held 0 64 ∧ s.held 0 63 := by
   have a := Run.init (n := 65)
   have b := a.step (.acq _ 0 _ rfl)
-  have c := b.step (.issue _ 0 0 0 1 1 rfl rfl)
-  have d := c.step (.give _ 0 0 rfl (.inr ⟨rfl,rfl⟩) ⟨by decide,rfl⟩)
+  have c := b.step (.contiguous _ 0 65 65 rfl rfl)
+  have d := c.step (.give _ 0 64 rfl (.inr ⟨rfl,by decide,by decide⟩) ⟨by decide,rfl⟩)
   have e := d.step (.drop _ 0 rfl)
   have x := e.step (.drain _ 0 _ _ .flush)
   have y := x.step (.drain _ 0 _ _ .flush)
   have z := y.step (.drain _ 0 _ _ .flush)
   have k := z.step (.acq _ 1 _ rfl)
-  have l := k.step (.issue _ 1 0 0 2 0 rfl rfl)
-  exact ⟨_,l,.inr ⟨rfl,rfl⟩,fun h => absurd (unique_owner l h (.inr ⟨rfl,rfl⟩) (j := 1)) (by decide)⟩
+  have l := k.step (.issue _ 1 0 64 3 0 rfl rfl)
+  exact ⟨_,l,.inr ⟨rfl,rfl⟩,
+    fun h => absurd (unique_owner l h (.inr ⟨rfl,rfl⟩) (j := 1)) (by decide),
+    .inl ⟨.inr ⟨rfl,by decide,by decide⟩,by decide⟩⟩
 
 end FormLang.Sys.Tso.Pool

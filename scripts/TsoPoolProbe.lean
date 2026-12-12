@@ -8,6 +8,7 @@ def probe (op n cursor w f : Nat) (bm : Array Nat) : String := Id.run do
   let m : Alloc.Mem := fun a => if a = 1 then cursor else bm[a-2]?.getD 0
   let change := match op with
     | 0 | 4 => alloc n w m
+    | 5 => (carve n f m).map fun v => (cursor,1,v)
     | 2 => (take n w m).map fun g => (g,slot g,clear m g)
     | _ => if (op = 3 ∨ f < cursor) ∧ release n m f then some (f,slot f,mark m f) else none
   let (ret,post) := match change with
