@@ -1,0 +1,106 @@
+# M5 native dispatcher execution to finite boot histories
+
+## Delivered proof
+
+`FormLang/Architecture/BootNativeExecution.lean` closes the **sequential low-VA
+native dispatcher body to finite-history** seam. It imports the selected
+production dispatcher through `BootExecution` and `Backend.X64DispatchLow`.
+It does not assume an `Isa.Step` for any native call.
+
+* `call_agrees` takes any supplied `XSteps Dispatch.body 0 t 11 v n` and
+  `Low.Entry t`. Native determinism identifies that supplied run with the
+  low-address execution witness. Its entire word-indexed physical memory is
+  exactly `(BootExecution.evaluate (Low.view t)).1.mem`, not an independently
+  chosen abstract post-state. The evaluator cost is exactly the selected
+  dispatcher's branch-sensitive `BootDispatch.price`.
+* `count_mapping` proves `n = evaluatorCost.get .instr + 4`. Native body counts
+  are eight instructions on the zero-peer path and nine on the live-peer path.
+  The corresponding abstract instruction components are four and five. These
+  are instruction/resource counts, not hardware cycle bounds.
+* Native `evaluate` executes the actual `exec1` prefix, load/test decision,
+  and branch-specific suffix. `evaluate_sound` proves its `XSteps` run without
+  translation assumptions. `evaluate_agrees` proves that **every** supplied
+  completed body run has that same complete native machine state and count.
+  `Low.Entry` is needed for the boot memory specification, not for the
+  executable interpreter's native-step soundness.
+* Native `setup` puts word-indexed current/peer slots in RDI/RSI, the resume
+  token in RDX, and the result word index in RCX. `setup_abi` covers both caller
+  slots and every keep/retire choice. `setup_memory` preserves all memory.
+* Native `frame` runs the native evaluator and decodes its **actual native
+  returned word** for the next caller. No predetermined alternation is used.
+* The operational `execution` constructor requires only initialized live slots,
+  per-call `Low.Entry`, and an active finite prefix. It computes ABI arguments,
+  native body calls, memory-preserving setup, and returned-token dispatch.
+  `Active` forbids another call after zero but allows the final call to return
+  zero. Retirement choices remain the external `keep` schedule.
+* The general `History` interface also accepts independently supplied native
+  runs and explicit call-boundary protocol facts. `History.execution` constructs
+  `BootProgress.Execution` using the actual `BootExecution.evaluate` output and
+  cost at each native input. `output_memory` transfers all memory observations
+  back to the supplied native outputs. Scratch register views need not agree
+  with source scratch registers, and no full source/native register equality
+  is claimed.
+* `History.returned_token`, `peer_preserved`, `bounded_wait`, `terminal`, and
+  `retired_stays_retired` state their conclusions over the actual native
+  inputs, outputs, and callers. A live job is called now or at the next call
+  when that next call exists. A zero native result is equivalent to both native
+  job slots being zero. A retired job cannot be resurrected by later calls,
+  including calls whose peer was already retired.
+
+## Native environment and remaining boundary
+
+`Low.Entry` explicitly requires R15 = 0, distinct current/peer indices, and
+permitted low-address identity TLB hits for the scaled current, peer, and
+result addresses. Store translations require cached D. This excludes page-table
+A/D writes during the proved body and makes the physical-memory footprint exact.
+The model uses natural-valued data, as does `X64DispatchLow`. It does not add a
+word-truncation theorem. No cache-state or translation-latency cost is equated
+with the instruction counts.
+
+For the general native `History`, native setup, returned-word decoding, and
+per-call translation admissibility are explicit protocol premises. The
+operational native driver discharges setup and decoding itself. It still does
+not derive `Low.Entry` preservation for arbitrary initial states or arbitrary
+firmware worlds. The regression supplies explicit, kernel-checked entries for
+every call of a concrete history.
+
+This is **not** a proof of `boot.S`, wrapper entry/RET, the loaded ELF, interrupt
+or user-context handling, instruction fetching/decoding, CR3 transitions, or
+firmware initialization. There is no infinite-fairness premise or whole-boot
+completion claim. Boot assembly still needs to refine the modeled call-boundary
+protocol and reach this body in the actual image.
+
+## Acceptance regression and trusted assumptions
+
+`scripts/BootNativeExecution.lean` starts with `Low.warm`, whose three native
+loads warm Low's concrete cold identity page tables, then initializes both
+live slots with machine stores. Four calls use the native operational driver.
+The caller list is `[false, true, false, false]`, actual returned tokens are
+`[token true, token false, token false, 0]`, native instruction counts are
+`[9, 9, 8, 8]`, and abstract instruction components are `[5, 5, 4, 4]`.
+
+The regression checks explicit cached-translation certificates for all four
+inputs, both caller slots, a nonzero peer, a retired peer, exact evaluator-memory
+agreement, actual returned-token selection, bounded waiting, retired-peer
+preservation, no resurrection, final retirement of both slots, unrelated memory,
+rejection of a wrong first result, and rejection of a fifth call after zero.
+Finite translation certificates are checked with `decide +kernel`. General
+claims use determinism and induction rather than exhaustive concrete execution.
+
+Run from the repository root with the Lean toolchain on `PATH`:
+
+```sh
+lake build FormLang.Architecture.BootNativeExecution
+python3 scripts/check-proof.py FormLang/Architecture/BootNativeExecution.lean scripts/BootNativeExecution.lean
+```
+
+The script audits the transitive axioms of the bridge, native evaluator,
+history construction, progress/retirement lemmas, concrete initialization,
+translation certificates, and regression history. Only Lean's standard
+`propext`, `Classical.choice`, and `Quot.sound` are allowed. No new axioms or
+`sorry` are introduced. The proof module and regression passed on 2026-12-12.
+The concrete entry certificate took about 240 ms in the profiled check, with no
+new proof exceeding 500 ms. Existing imported warnings are unchanged.
+
+Only this module, its regression script, and this document are changed by the
+native-history lane. Other concurrent workers' files are not edited.
