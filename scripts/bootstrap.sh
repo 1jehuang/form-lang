@@ -1,20 +1,39 @@
 #!/usr/bin/env bash
-# Check the stage-2 development image using only the shipped bootstrap inputs.
-# --check-reference additionally regenerates all inputs with the Lean checker.
+# Lean-free development fixed point. --check-reference also checks Lean evidence.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 reference=false
 if [[ ${1:-} == --check-reference ]]; then reference=true; shift; fi
-if (( $# > 1 )); then echo 'usage: bootstrap.sh [--check-reference] [output-directory]' >&2; exit 2; fi
-if (( $# )); then O=$1; mkdir -p "$O"; else O=$(mktemp -d); trap 'rm -rf "$O"' EXIT; fi
+if (( $# > 1 )) || [[ ${1:-} == -* ]]; then
+  echo 'usage: bootstrap.sh [--check-reference] [output-directory]' >&2; exit 2
+fi
+if (( $# )); then
+  mkdir -p "$1"
+  O=$(mktemp -d "$1/build.XXXXXXXX")
+else
+  O=$(mktemp -d)
+fi
+trap 'rm -rf "$O"' EXIT
 scripts/compile-image.sh bootstrap/stage1.txt "$O/stage2.bin"
-printf '%s  %s\n' "$(cat bootstrap/stage2.sha256)" "$O/stage2.bin" | sha256sum --check
+digest=$(cat bootstrap/stage2.sha256)
+[[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "invalid stage2 digest" >&2; exit 1; }
+(cd "$O" && printf '%s  stage2.bin\n' "$digest" | sha256sum --check)
+python3 scripts/bootstrap-rebuild.py "$O/stage2.bin" bootstrap/stage1.txt "$O/stage1.ser" "$O/stage3.bin"
+cmp "$O/stage2.bin" "$O/stage3.bin"
 if $reference; then
-  # Generate in a fresh directory, never over the committed inputs.
+  python3 scripts/bootstrap-controls.py "$O/stage2.bin"
   ref=$(mktemp -d "$O/reference.XXXXXXXX")
   lake exe bootstrap "$ref"
+  lake build FormLang.Sys.{Call,Data,Arena,Wp,WpCtl,ByteMem,Examples}
   lake env lean scripts/BootstrapAudit.lean
   cmp bootstrap/seed.elf "$ref/seed.elf"
   cmp bootstrap/stage1.txt "$ref/stage1.txt"
+  cmp "$O/stage1.ser" "$ref/stage1.ser"
   cmp "$O/stage2.bin" "$ref/expected.bin"
+  echo 'Reference: seed, text, serialized input, image and proof audit OK'
 fi
+(cd "$O" && sha256sum stage1.ser stage2.bin stage3.bin)
+if (( $# )); then
+  for f in "$O"/*; do mv -T "$f" "$1/${f##*/}"; done
+fi
+echo 'Development bootstrap: stage2 == stage3 (Form ISA, not release certification)'

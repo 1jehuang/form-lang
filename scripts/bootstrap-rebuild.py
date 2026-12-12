@@ -1,0 +1,87 @@
+"""Lean-free development harness for the shipped stage1 subset of Form ISA.
+
+The image is instruction memory, not a program to compare against here.
+See SelfHost.ser, Sys/Encode.lean and Isa.execB/stepI.
+"""
+from collections import defaultdict
+from pathlib import Path
+from struct import iter_unpack, pack
+import sys
+
+IN, OUT = 0x100000, 0x200000
+
+
+def serialize(text):
+    """Adapt the one-node-per-line stage1 printer format to the compiler ABI."""
+    pending = 1
+    words = []
+    for line in text.splitlines():
+        tag, *args = line.split()
+        if not pending or any(not x.isdecimal() for x in args):
+            raise ValueError(f'invalid node: {line}')
+        pending -= 1
+        operands = list(map(int, args))
+        if tag in ('S', 'I', 'W'):
+            if len(args) != int(tag != 'S'):
+                raise ValueError(line)
+            pending += 1 if tag == 'W' else 2
+            words.extend([{'S': 1, 'I': 2, 'W': 3}[tag], *operands])
+        else:
+            op = {'L': 0, 'P': 1, 'M': 2, 'R': 3, 'T': 4}[tag]
+            if len(args) != (3 if op in (1, 2) else 2):
+                raise ValueError(line)
+            words.extend([0, op, *operands])
+            if len(args) == 2:
+                words.append(0)
+    if pending:
+        raise ValueError('incomplete stage1 source')
+    return words
+
+
+def encode(words):
+    return b''.join(pack('<Q', w) for w in words)
+
+
+def execute(image, source, fuel=5_000_000):
+    code = list(iter_unpack('<4Q', image))
+    mem = dict(enumerate(source, IN))
+    r = defaultdict(int)
+    pc = 0
+    for steps in range(fuel):
+        if pc == len(code):
+            # Use the compiler's output cursor, never the expected image size.
+            if not OUT < r[9] <= OUT + 4 * len(source):
+                raise ValueError('invalid output cursor')
+            return encode(mem[i] for i in range(OUT, r[9])), steps
+        if not 0 <= pc < len(code):
+            raise ValueError(f'invalid pc: {pc}')
+        op, a, b, c = code[pc]
+        delta = 1
+        if op == 0:
+            r[a] = b
+        elif op == 1:
+            r[a] = r[b] + r[c]
+        elif op == 2:
+            r[a] = max(0, r[b] - r[c])
+        elif op == 3:
+            r[a] = mem.get(r[b], 0)
+        elif op == 4:
+            mem[r[a]] = r[b]
+        elif op == 6:
+            if r[a] == 0:
+                delta = -c if b else c
+        elif op == 7:
+            delta = -b if a else b
+        else:
+            raise ValueError(f'unsupported opcode {op} at {pc}')
+        pc += delta
+    raise ValueError('Form execution exhausted fuel')
+
+
+if __name__ == '__main__':
+    compiler, text, serialized, output = map(Path, sys.argv[1:])
+    source = serialize(text.read_text('ascii'))
+    serialized.write_bytes(encode(source))
+    result, count = execute(compiler.read_bytes(), source)
+    output.write_bytes(result)
+    print(f'Form: {compiler}({serialized}) -> {output} ({len(result)} bytes, {count} steps)')
