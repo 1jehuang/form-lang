@@ -216,11 +216,40 @@ def encodeAll (P : List XInstr) : Except String ByteArray := do
     out := out ++ (← enc rel i).toArray
   return ⟨out⟩
 
+/-- Byte offset of x86 instruction `k` in `encodeAll P`. -/
+def bytePos (P : List XInstr) (k : Nat) : Nat := ((P.map blen).take k).sum
+
+/-! ## Exception fixup table (G6)
+
+A fixup entry `(f, l, w)` says: a page fault raised by x86 instruction `f` (a user access,
+`w` = it is a write) resumes at instruction `l` with the state at the fault. In the `.o`
+it is a 12-byte `__ex_table` entry in the Linux relative format
+`{ int32 insn; int32 fixup; int32 write; }`: `insn` and `fixup` are filled by two
+`R_X86_64_PC32` relocations against `.text` (target minus the field's own address), so
+the entry survives linking at any address. It maps 1:1 onto the kernel's
+`FaultSite { fault_ip, recovery_ip, write }` (`crates/hal/src/pt_core.rs`). -/
+
+structure Fixup where
+  insn : Nat
+  land : Nat
+  write : Bool
+  deriving DecidableEq, Repr
+
+/-- Entries in bytes: `(insn offset, landing offset, write)`. Rejects out-of-image
+indices and an entry whose landing equals its faulting instruction. -/
+def exBytes (P : List XInstr) (T : List Fixup) : Except String (List (Nat × Nat × Bool)) :=
+  T.mapM fun e =>
+    if e.insn ≥ P.length ∨ e.land ≥ P.length ∨ e.insn = e.land then
+      .error s!"bad fixup entry {e.insn} -> {e.land}"
+    else .ok (bytePos P e.insn, bytePos P e.land, e.write)
+
 /-! ## Relocatable ELF64 object (x86-64, `ET_REL`)
 
-Sections: null, `.text`, `.symtab`, `.strtab`, `.shstrtab`, `.note.GNU-stack`. One
-global `STT_FUNC` symbol at `.text+0`. The code is position independent (relative
-branches only, `movabs` constants), so no relocations are needed. -/
+Sections: null, `.text`, `__ex_table`, `.rela__ex_table`, `.symtab`, `.strtab`,
+`.shstrtab`, `.note.GNU-stack`. Symbols: null, the `.text` section symbol (local, the
+target of the fixup relocations), one global `STT_FUNC` at `.text+0`. The code is
+position independent (relative branches only, `movabs` constants); the only
+relocations are the fixup-table ones. -/
 
 def pad8 (l : List UInt8) : List UInt8 := l ++ List.replicate ((8 - l.length % 8) % 8) 0
 
@@ -228,33 +257,76 @@ def shdr (name type flags addr off size link info align entsize : Nat) : List UI
   le name 4 ++ le type 4 ++ le flags 8 ++ le addr 8 ++ le off 8 ++ le size 8 ++
   le link 4 ++ le info 4 ++ le align 8 ++ le entsize 8
 
-def elfObj (sym : String) (code : ByteArray) : ByteArray :=
+/-- `__ex_table` contents: relative fields are 0, filled by relocation. -/
+def exSec (E : List (Nat × Nat × Bool)) : List UInt8 :=
+  E.flatMap fun (_, _, w) => le 0 4 ++ le 0 4 ++ le (if w then 1 else 0) 4
+
+/-- `Elf64_Rela` entries: `R_X86_64_PC32` (2) against symbol 1 (`.text`), addend = target. -/
+def exRela (E : List (Nat × Nat × Bool)) : List UInt8 :=
+  (E.zipIdx.flatMap fun ((i, l, _), k) =>
+    [(12 * k, i), (12 * k + 4, l)]).flatMap fun (off, tgt) =>
+      le off 8 ++ le (1 * 2 ^ 32 + 2) 8 ++ le tgt 8
+
+def elfObj (sym : String) (code : ByteArray) (E : List (Nat × Nat × Bool) := []) : ByteArray :=
   let text := pad8 code.toList
+  let ex := pad8 (exSec E)
+  let rela := exRela E
   let strtab := [0] ++ sym.toUTF8.toList ++ [0]
-  let shnames := ["", ".text", ".symtab", ".strtab", ".shstrtab", ".note.GNU-stack"]
+  let shnames := ["", ".text", "__ex_table", ".rela__ex_table", ".symtab", ".strtab",
+    ".shstrtab", ".note.GNU-stack"]
   let shstr := shnames.flatMap (fun s => s.toUTF8.toList ++ [(0 : UInt8)])
   let nameOff (k : Nat) : Nat := ((shnames.take k).map (·.utf8ByteSize + 1)).sum
   let symtab := List.replicate 24 (0 : UInt8) ++
+    (le 0 4 ++ [0x03, 0] ++ le 1 2 ++ le 0 8 ++ le 0 8) ++
     (le 1 4 ++ [0x12, 0] ++ le 1 2 ++ le 0 8 ++ le code.size 8)
   let oText := 64
-  let oSym := oText + text.length
+  let oEx := oText + text.length
+  let oRela := oEx + ex.length
+  let oSym := oRela + rela.length
   let oStr := oSym + symtab.length
   let oShs := oStr + strtab.length
-  let body := text ++ symtab ++ strtab ++ shstr
-  let body := pad8 body
+  let body := pad8 (text ++ ex ++ rela ++ symtab ++ strtab ++ shstr)
   let oSh := 64 + body.length
   let hdr := [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0].map (·.toUInt8) ++ le 0 8 ++
     le 1 2 ++ le 0x3E 2 ++ le 1 4 ++ le 0 8 ++ le 0 8 ++ le oSh 8 ++ le 0 4 ++
-    le 64 2 ++ le 0 2 ++ le 0 2 ++ le 64 2 ++ le 6 2 ++ le 4 2
+    le 64 2 ++ le 0 2 ++ le 0 2 ++ le 64 2 ++ le 8 2 ++ le 6 2
   let shs := shdr 0 0 0 0 0 0 0 0 0 0 ++
     shdr (nameOff 1) 1 6 0 oText code.size 0 0 16 0 ++
-    shdr (nameOff 2) 2 0 0 oSym symtab.length 3 1 8 24 ++
-    shdr (nameOff 3) 3 0 0 oStr strtab.length 0 0 1 0 ++
-    shdr (nameOff 4) 3 0 0 oShs shstr.length 0 0 1 0 ++
-    shdr (nameOff 5) 1 0 0 oSh 0 0 0 1 0
+    shdr (nameOff 2) 1 2 0 oEx (12 * E.length) 0 0 4 12 ++
+    shdr (nameOff 3) 4 0x40 0 oRela rela.length 4 2 8 24 ++
+    shdr (nameOff 4) 2 0 0 oSym symtab.length 5 2 8 24 ++
+    shdr (nameOff 5) 3 0 0 oStr strtab.length 0 0 1 0 ++
+    shdr (nameOff 6) 3 0 0 oShs shstr.length 0 0 1 0 ++
+    shdr (nameOff 7) 1 0 0 oSh 0 0 0 1 0
   ⟨(hdr ++ body ++ shs).toArray⟩
 
 def object (sym : String) (C : List Instr) (base : Nat := 0) : Except String ByteArray := do
   return elfObj sym (← encodeAll (← fnCode C base))
+
+/-- Object of a hand-written leaf `P` (already SysV: touches only caller-saved registers,
+never `rsp`) with fixup table `T`. -/
+def objectLeaf (sym : String) (P : List XInstr) (T : List Fixup) : Except String ByteArray := do
+  return elfObj sym (← encodeAll P) (← exBytes P T)
+
+/-! ## `copy_from_user` leaf (G6)
+
+`uint64_t form_copy_from_user(uint64_t *dst, const uint64_t *src_user, uint64_t n)`
+copies `n` quadwords and returns the number **not** copied (0 on success), like
+Linux `raw_copy_from_user` at quadword granularity. Only the user load (index 4) can
+fault; its fixup lands on index 10, which returns the remaining count in `rax`.
+Caller-saved registers only (`rax rdx rsi rdi r8 r9`), so no wrapper is needed.
+
+```
+ 0: mov r8, 8        5: mov [rdi], rax     10: mov rax, rdx   ; fixup landing
+ 1: mov r9, 1        6: lea rsi, [rsi+r8]  11: ret
+ 2: test rdx, rdx    7: lea rdi, [rdi+r8]
+ 3: jz 10            8: sub rdx, r9
+ 4: mov rax, [rsi]   9: jmp 2              ; 4 = user load, may fault
+``` -/
+def ucCode : List XInstr :=
+  [.movI 8 8, .movI 9 1, .test 2, .jz 7, .ld 0 6, .st 7 0, .lea 6 6 8, .lea 7 7 8,
+   .subR 2 9, .jmp (-7), .movR 0 2, .ret]
+
+def ucTable : List Fixup := [⟨4, 10, false⟩]
 
 end FormLang.Backend.X64

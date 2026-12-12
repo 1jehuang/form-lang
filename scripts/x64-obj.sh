@@ -15,3 +15,17 @@ objdump -d "$O/form_frame_zero.o" > "$O/form_frame_zero.dis"
 ! grep -q '(bad)' "$O/form_frame_zero.dis"
 cc -O2 -Wall -o "$O/harness_zero" "$(dirname "$0")/x64/harness_zero.c" "$O/form_frame_zero.o"
 "$O/harness_zero"
+# G6: copy_from_user leaf with an __ex_table fixup entry (two R_X86_64_PC32 relocations).
+U="$O/form_copy_from_user.o"
+readelf -h "$U" | grep -q 'REL (Relocatable file)'
+readelf -r "$U" | grep -c 'R_X86_64_PC32 .* \.text + ' | grep -qx 2
+objdump -d "$U" > "$O/form_copy_from_user.dis"
+! grep -q '(bad)' "$O/form_copy_from_user.dis"
+cc -O2 -Wall -o "$O/harness_uc" "$(dirname "$0")/x64/harness_uc.c" "$U"
+"$O/harness_uc"
+# Mutants must be rejected: no table (unhandled fault, exit 3), landing on ret (wrong count).
+for m in notable land; do
+  cc -O2 -Wall -o "$O/harness_uc_$m" "$(dirname "$0")/x64/harness_uc.c" "$O/form_copy_from_user_mut_$m.o"
+  if "$O/harness_uc_$m" >/dev/null 2>&1; then echo "mutant $m survived"; exit 1; fi
+  echo "mutant $m killed"
+done
