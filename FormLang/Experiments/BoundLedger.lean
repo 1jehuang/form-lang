@@ -1,0 +1,206 @@
+import FormLang.Pareto
+
+/-! A lower bound with named restrictions on **competitors**. The interface,
+    specification and pointwise objective stay fixed throughout a comparison.
+    Names are diagnostic only; the kernel checks predicates, not strings. -/
+namespace FormLang.BoundLedger
+variable {R : Type} {I : Iface R}
+
+abbrev Program (I : Iface R) := Prog I.Op I.St
+abbrev Spec (I : Iface R) := I.St → I.St → Prop
+abbrev Budget (I : Iface R) := I.St → Cost R
+
+structure Rule (I : Iface R) where
+  name : String
+  admits : Program I → Prop
+
+variable {S : Spec I} {rs ts : List (Rule I)} {lb : Budget I} {p : Program I}
+
+def Allowed (rs : List (Rule I)) (q : Program I) := ∀ r ∈ rs, r.admits q
+
+def Bound (S : Spec I) (rs : List (Rule I)) (lb : Budget I) : Prop :=
+  ∀ q, Meets I S q → Allowed rs q → ∀ s, lb s ≤ cost I q s
+
+/-- Removing assumptions needs a derivation, not a relabeling. -/
+theorem Bound.relax (h : Bound S rs lb)
+    (justify : ∀ q, Meets I S q → Allowed ts q → Allowed rs q) : Bound S ts lb :=
+  fun q ok allowed => h q ok (justify q ok allowed)
+
+theorem Bound.drop (r : Rule I) (h : Bound S (r :: rs) lb)
+    (derive : ∀ q, Meets I S q → Allowed rs q → r.admits q) : Bound S rs lb := by
+  apply h.relax
+  intro q ok rest a ha
+  rcases List.mem_cons.mp ha with rfl | mem
+  · exact derive q ok rest
+  · exact rest a mem
+
+theorem Bound.close (h : Bound S [] lb) : LowerBound I S lb :=
+  fun q ok => h q ok (fun _ mem => nomatch mem)
+
+/-- Turn every unproved claim of necessity into an explicit Form assumption. -/
+def obligation (S : Spec I) (r : Rule I) : Assumption :=
+  ⟨r.name, ∀ q, Meets I S q → r.admits q⟩
+
+def Bound.claim (h : Bound S rs lb) : Claim where
+  ledger := rs.map (obligation S)
+  concl := LowerBound I S lb
+  proof holds q ok := h q ok fun r hr =>
+    holds (obligation S r) (List.mem_map_of_mem hr) q ok
+
+/-- Any cheaper correct program must violate at least one listed rule. -/
+theorem Bound.escape (h : Bound S rs lb) (ok : Meets I S p)
+    (s : I.St) (r : R) (cheap : (cost I p s).get r < (lb s).get r) :
+    ∃ rule ∈ rs, ¬ rule.admits p := by
+  apply Classical.byContradiction
+  intro no
+  refine Nat.not_lt_of_ge (h p ok ?_ s r) cheap
+  intro a mem
+  exact Classical.byContradiction (fun bad => no ⟨a, mem, bad⟩)
+
+/-- To show a retained rule indispensable *for this floor*, exhibit a
+    cheaper implementation satisfying every other rule. -/
+def Essential (S : Spec I) (rs : List (Rule I)) (lb : Budget I) (a : Rule I) :=
+  ∃ q, Meets I S q ∧ (∀ b ∈ rs, b ≠ a → b.admits q) ∧
+    ∃ s r, (cost I q s).get r < (lb s).get r
+
+/-- Inclusion-minimal among subsets of the listed predicates, not a
+    minimum cardinality claim over every possible formulation. -/
+theorem minimal (witness : ∀ a ∈ rs, Essential S rs lb a)
+    (sub : ts ⊆ rs) (valid : Bound S ts lb) : rs ⊆ ts := by
+  intro a ha
+  obtain ⟨q, ok, other, s, r, cheap⟩ := witness a ha
+  obtain ⟨b, hb, bad⟩ := valid.escape ok s r cheap
+  by_cases e : b = a
+  · exact e ▸ hb
+  · exact False.elim (bad (other b (sub hb) e))
+
+/-- A bound can also survive relaxing a restriction if every excluded
+    correct program can be simulated at no higher cost. -/
+theorem Bound.simulate (h : Bound S rs lb)
+    (sim : ∀ q, Meets I S q → Allowed ts q →
+      ∃ q', Meets I S q' ∧ Allowed rs q' ∧ ∀ s, cost I q' s ≤ cost I q s) : Bound S ts lb := by
+  intro q ok allowed s
+  obtain ⟨q', good, admissible, le⟩ := sim q ok allowed
+  exact Cost.le_trans (h q' good admissible s) (le s)
+
+/-- The incumbent is a correct program, never a wall-clock sample. -/
+structure Bracket (S : Spec I) (rs : List (Rule I)) where
+  incumbent : Program I
+  correct : Meets I S incumbent
+  admitted : Allowed rs incumbent
+  floor : Budget I
+  valid : Bound S rs floor
+
+namespace Bracket
+
+def gap (c : Bracket S rs) : Budget I := fun s =>
+  ⟨fun r => (cost I c.incumbent s).get r - (c.floor s).get r⟩
+
+theorem sum (c : Bracket S rs) (s : I.St) :
+    c.floor s + c.gap s = cost I c.incumbent s := by
+  apply Cost.ext
+  funext r
+  exact Nat.add_sub_of_le (c.valid _ c.correct c.admitted s r)
+
+theorem zero (c : Bracket S rs) (hz : ∀ s, c.gap s = 0) :
+    OptimalIn I (Allowed rs) S c.incumbent := by
+  refine ⟨c.admitted, c.correct, ?_⟩
+  intro q allowed ok s
+  rw [← c.sum, hz, Cost.add_zero]
+  exact c.valid q ok allowed s
+
+theorem optimal (c : Bracket S []) (hz : ∀ s, c.gap s = 0) : Optimal I S c.incumbent := by
+  apply optimal_of_gap_zero c.valid.close c.correct
+  intro s
+  rw [← c.sum s, hz]
+  exact Cost.le_refl _
+
+/-- Only compare gaps within one scope. No convergence claim for a sequence
+    of unrelated or progressively relaxed bounds. -/
+theorem narrows (old new : Bracket S rs)
+    (better : ∀ s, cost I new.incumbent s ≤ cost I old.incumbent s)
+    (stronger : ∀ s, old.floor s ≤ new.floor s) (s : I.St) : new.gap s ≤ old.gap s := by
+  intro r
+  have := better s r
+  have := stronger s r
+  simp only [gap]
+  omega
+
+end Bracket
+end FormLang.BoundLedger
+
+namespace FormLang.BoundLedger
+variable {R : Type} {I : Iface R} {S : Spec I} {lb : Budget I}
+
+/-- A certified interval exposes the maximum savings per resource. -/
+theorem Bracket.savings {rs : List (Rule I)} (c : Bracket S rs)
+    (q : Program I) (ok : Meets I S q) (admitted : Allowed rs q) (s : I.St) :
+    cost I c.incumbent s ≤ cost I q s + c.gap s := by
+  rw [← c.sum s]
+  exact Cost.add_le_add (c.valid q ok admitted s) (Cost.le_refl _)
+
+/-- Constructive one-pass minimization. A deletion requires a valid bound
+    for the larger competitor set. Keeping a rule requires an actual witness
+    against deleting it. A resolver may return `none` when neither is known. -/
+inductive Decision (S : Spec I) (lb : Budget I) (a : Rule I) (rest : List (Rule I)) where
+  | drop (proof : Bound S rest lb)
+  | keep (proof : Essential S (a :: rest) lb a)
+
+abbrev Resolver (S : Spec I) (lb : Budget I) :=
+  ∀ a rest, Bound S (a :: rest) lb → Option (Decision S lb a rest)
+
+structure Reduced (S : Spec I) (lb : Budget I) (original : List (Rule I)) where
+  rules : List (Rule I)
+  subset : rules ⊆ original
+  valid : Bound S rules lb
+  essential : ∀ a ∈ rules, Essential S rules lb a
+
+theorem Reduced.irredundant {rs : List (Rule I)} (c : Reduced S lb rs)
+    {ts : List (Rule I)} (sub : ts ⊆ c.rules) (bound : Bound S ts lb) : c.rules ⊆ ts :=
+  minimal c.essential sub bound
+
+private theorem reorder {xs ys : List (Rule I)} (perm : ∀ a, a ∈ xs ↔ a ∈ ys)
+    (h : Bound S xs lb) : Bound S ys lb :=
+  h.relax fun _ _ rest a ha => rest a ((perm a).mp ha)
+
+private theorem restrictWitness {a : Rule I} {xs ys : List (Rule I)}
+    (sub : ys ⊆ xs) (h : Essential S xs lb a) : Essential S ys lb a := by
+  obtain ⟨q, ok, other, cheap⟩ := h
+  exact ⟨q, ok, fun b hb ne => other b (sub hb) ne, cheap⟩
+
+/-- `done` contains the indispensable rules discovered so far. Removing
+    more rules cannot invalidate their counterexamples. -/
+private def walk (resolve : Resolver S lb) (done todo : List (Rule I))
+    (h : Bound S (todo ++ done) lb)
+    (seen : ∀ a ∈ done, Essential S (todo ++ done) lb a) :
+    Option (Reduced S lb (todo ++ done)) :=
+  match todo with
+  | [] => some ⟨done, by simp, by simpa using h, by simpa using seen⟩
+  | a :: tail => do
+    let choice ← resolve a (tail ++ done) h
+    match choice with
+    | .drop proof =>
+      have sub : tail ++ done ⊆ (a :: tail) ++ done := fun _ mem => List.mem_cons_of_mem a mem
+      let result ← walk resolve done tail proof (fun b hb => restrictWitness sub (seen b hb))
+      return ⟨result.rules, fun _ hx => sub (result.subset hx), result.valid, result.essential⟩
+    | .keep proof =>
+      have perm : ∀ x, x ∈ (a :: tail) ++ done ↔ x ∈ tail ++ (a :: done) := by
+        intro x
+        simp only [List.mem_append, List.mem_cons]
+        exact ⟨fun h => by rcases h with (ha|ht)|hd; exact .inr (.inl ha); exact .inl ht; exact .inr (.inr hd),
+               fun h => by rcases h with ht|ha|hd; exact .inl (.inr ht); exact .inl (.inl ha); exact .inr hd⟩
+      have sub : tail ++ (a :: done) ⊆ (a :: tail) ++ done := fun x => (perm x).mpr
+      let result ← walk resolve (a :: done) tail (reorder perm h) (by
+        intro b hb
+        apply restrictWitness sub
+        rcases List.mem_cons.mp hb with rfl | mem
+        · exact proof
+        · exact seen b mem)
+      return ⟨result.rules, fun _ hx => sub (result.subset hx), result.valid, result.essential⟩
+
+def minimize {rs : List (Rule I)} (h : Bound S rs lb) (resolve : Resolver S lb) :
+    Option (Reduced S lb rs) := by
+  simpa only [List.append_nil] using
+    walk resolve [] rs (by simpa using h) (fun _ mem => nomatch mem)
+
+end FormLang.BoundLedger
