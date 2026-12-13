@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 import re
-from subprocess import run
+from subprocess import check_output, run
 import sys
 from tempfile import TemporaryDirectory
 
@@ -12,10 +12,18 @@ if len(sys.argv) < 3:
     sys.exit('usage: python3 run.py EMIT_DIRECTORY WORDS [WORDS ...]')
 emitted = Path(sys.argv[1]).resolve()
 native = (emitted / 'native.s').read_text()
-source = (root / 'bench.cpp').read_text()
+revision = 'a46a1e33a5e936feb23770f5fc78df7632940d59'
+
+
+def pinned(path):
+    return check_output(['git', 'show', f'{revision}:experiments/levenshtein/{path}'], cwd=root, text=True)
+
+
+source = pinned('bench.cpp')
 headers, body = source.split('using namespace std;', 1)
 body = body.split('void tests()')[0]
-body = body.replace('#include "symmetry/cyclic.hpp"', (root / 'symmetry/cyclic.hpp').read_text())
+body = body.replace('#include "symmetry/cyclic.hpp"', pinned('symmetry/cyclic.hpp'))
+body = body.replace('#include "intrinsics.hpp"', pinned('intrinsics.hpp'))
 body = re.sub(r'^  (?:Pair|Triple|Quad|Sweep) (?:sys|asm)_.*\n|^  Row .*\n', '', body, flags=re.M)
 body = re.sub('constexpr Kernel sysCode.*?static_assert\\(independent_surfaces\\(\\)\\);', '', body, flags=re.S)
 
@@ -116,5 +124,5 @@ with TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
     includes = '#include <immintrin.h>\n#include <memory>\n#include <string_view>\nusing namespace std;\n'
     (d/'probe.cpp').write_text(headers + includes + ''.join(drivers) + (here/'measure.hpp').read_text())
     run([os.getenv('CXX','g++'), '-std=c++20', '-O3', '-mavx2', '-mpopcnt', '-Wl,-z,noexecstack',
-         '-I', root, d/'probe.cpp', d/'probe.s', '-o', d/'probe'], check=True)
+         d/'probe.cpp', d/'probe.s', '-o', d/'probe'], check=True)
     run(['taskset','-c','0',d/'probe',*sys.argv[2:]], check=True)

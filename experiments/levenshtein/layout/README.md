@@ -15,10 +15,10 @@ d=$JCODE_SCRATCH_DIR/levopt
 python3 experiments/levenshtein/layout/run.py "$d/profile" "$d"/{words,legacy,words,legacy,words,legacy}
 ```
 
-`run.py` specializes temporary copies of `bench.cpp`, the cyclic driver and
-emitted assembly. It targets the native kernel shapes in `e9edbbf`, not the
-Sys or asm! emitters. Recheck the transformations after any driver or ABI
-change. The baseline and both unchanged-lookup variants share the same
+`run.py` uses `git show` to read `bench.cpp` and both local headers at
+`a46a1e3`, so that commit must be available locally. Use `native.s` emitted
+at that revision (SHA-256 `928ff2b89ef204821f05ffd3d6ff8b5e1a1d1842f0434866a0432c9ff7da5256`),
+not the Sys or asm! emitters. The baseline and both unchanged-lookup variants share the same
 assembly addresses. No generated files or runtime switches are installed.
 
 * **offset**: after unary filtering, pack the text once in a flat `uint16_t`
