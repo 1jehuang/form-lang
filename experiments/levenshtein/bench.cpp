@@ -160,6 +160,10 @@ void check(const Results& got, const Results& ref, const string& name) {
     throw runtime_error(name+" mismatch at pair "+to_string(i)+": "+to_string(got.at(i))+" vs "+to_string(ref.at(i)));
   }
 }
+#ifdef MASK_SEARCH
+#include "variants.hpp"
+#endif
+
 void tests() {
   mt19937 rng(135);
   Words w{"", "", "a", "kitten", "sitting", "kitten"};
@@ -178,6 +182,9 @@ void tests() {
   check(scalar<scalar_row>(w),ref,"scalar x86-64");
   for (; !w.empty(); w.pop_back()) {
     ref.resize(base(w.size()));
+#ifdef MASK_SEARCH
+    for (const auto& kernel : variants) check(drive<false>(w,kernel),ref,"mask variant");
+#endif
     check(batched<false>(w),ref,"x86!");
     check(batched<false,true,sysCode>(w),ref,"Sys AVX2");
     check(batched<false,true,asmCode>(w),ref,"asm! AVX2");
@@ -198,7 +205,7 @@ int main(int argc, char** argv) {
   cout << words.size() << " words, " << ref.size() << " pairs, sum "
        << accumulate(ref.begin(),ref.end(),0LL) << endl;
   using Runner = Results (*)(const Words&);
-  auto measure = [&](const string& name, Runner run) {
+  auto measure = [&](const string& name, auto run) {
     auto start = chrono::steady_clock::now();
     auto got = run(words);
     auto stop = chrono::steady_clock::now();
@@ -210,12 +217,23 @@ int main(int argc, char** argv) {
     cout << name << " median " << times[times.size()/2] << " ms, min " << times.front()
          << " ms (n=" << times.size() << ")" << endl;
   };
-  auto bench = [&](const string& name, Runner run, int count) {
+  auto bench = [&](const string& name, auto run, int count) {
     check(run(words), ref, name);
     vector<double> times;
     for (int i = 0; i < count; ++i) times.push_back(measure(name, run));
     report(name, times);
   };
+#ifdef MASK_SEARCH
+  // One process owns the input and reference for the entire tuning session.
+  size_t index;
+  while (cin >> index) {
+    if (index >= size(variants)) return 2;
+    bench("x86! AVX2 Myers", [&](const Words& input) {
+      return drive<false>(input,variants[index]);
+    },51);
+  }
+  return cin.eof() ? 0 : 2;
+#endif
   if (compare) {
     for (int i = 0; i < 3; ++i) {
       bench("fixed",batched<false,false>,51);

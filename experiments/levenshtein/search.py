@@ -7,7 +7,8 @@ from itertools import product
 import numpy as np
 import pyopencl as cl
 from pathlib import Path
-from subprocess import run, check_output
+from subprocess import run, Popen, PIPE
+from time import perf_counter
 import os, random, re, sys, tempfile
 from lev_history import History
 
@@ -69,13 +70,32 @@ def rewrite(text, first, second):
     return text
 
 
+def build_variants(d, paths, text):
+    # Rename both public and private loop symbols. Generate typed C++ tables
+    # so the timed loop uses the same dispatch as the normal benchmark.
+    tables = []
+    with (d/'variants.s').open('w') as asm, (d/'variants.hpp').open('w') as header:
+        for index, (a,b) in enumerate(product(paths, repeat=2)):
+            prefix = f'mask{index}_'
+            body = re.sub(r'\b(lev_|pair_)', prefix + r'\1', rewrite(text, a, b))
+            print(body, file=asm)
+            names = [prefix + kind + suffix for kind in ('lev_', 'pair_')
+                     for suffix in ('first_last', 'first', 'next', 'next_last')]
+            single, paired = ','.join(names[:4]), ','.join(names[4:])
+            print('extern "C" { Sweep ' + single + '; Pair ' + paired + '; }', file=header)
+            tables.append('{{' + single + '},{' + paired + '}}')
+        print('const Kernel variants[] = {' + ',\n'.join(tables) + '};', file=header)
+    run([os.environ.get('CXX', 'g++'), '-std=c++20', '-O3', '-mavx2', '-mpopcnt',
+         '-DMASK_SEARCH', '-I', d, '-Wl,-z,noexecstack', HERE/'bench.cpp',
+         'sys_row.o', 'asm_row.o', HERE/'matrix/scalar.s', 'sys_simd.s', 'asm_simd.s',
+         'native.s', 'variants.s', '-o', 'sweep'], cwd=d, check=True)
+
+
 def search(words, d):
+    start = perf_counter()
     history = History('mask-search', words)
-    cxx = os.environ.get('CXX', 'g++')
     run(['lake', 'build', 'FormLang.Experiments.MyersSimd'], cwd=ROOT, check=True)
     run(['lake', 'env', 'lean', '--run', HERE/'Emit.lean', d], cwd=ROOT, check=True)
-    run([cxx, '-std=c++20', '-O3', '-mavx2', '-mpopcnt', '-c', HERE/'bench.cpp',
-         '-o', d/'bench.o'], check=True)
     text = (d/'native.s').read_text()
     paths = chains(history)
     if len(paths) != 8 or BASE not in paths or CURRENT not in paths:
@@ -86,25 +106,32 @@ def search(words, d):
     order = list(product(range(len(paths)), repeat=2))
     random.Random(123).shuffle(order)
 
-    def measure(pair, phase='sweep'):
-        exe = d / ('bench%d_%d' % pair)
-        if not exe.exists():
-            src = rewrite(text, *(paths[i] for i in pair))
-            (d/'variant.s').write_text(src)
-            run([cxx, '-Wl,-z,noexecstack', 'bench.o', 'sys_row.o', 'asm_row.o',
-                 HERE/'matrix/scalar.s', 'sys_simd.s', 'asm_simd.s', 'variant.s', '-o', exe], cwd=d, check=True)
-        result = check_output([exe, words, '--native-only'], text=True)
-        if not history.native(result.splitlines()[-1], variant=str(pair), phase=phase):
-            raise ValueError('missing candidate timing')
-        ms = float(re.search(r'median (\S+) ms', result)[1])
-        print(pair, ms, 'ms', flush=True)
-        return ms
+    build_variants(d, paths, text)
+    with Popen([d/'sweep', words], stdin=PIPE, stdout=PIPE, text=True) as worker:
+        header = worker.stdout.readline().strip()
+        if not re.fullmatch(r'\d+ words, \d+ pairs, sum \d+', header):
+            raise RuntimeError('missing reference result')
+        print(header)
+        ready = perf_counter()
 
-    best = min(order, key=measure)
-    current = (paths.index(CURRENT),)*2
-    print('Retest: baseline', base, 'current', current, 'selected', best, flush=True)
-    for pair in [base, current, best, best, current, base] * 3:
-        measure(pair, 'retest')
+        def measure(pair, phase='sweep'):
+            print(pair[0]*len(paths)+pair[1], file=worker.stdin, flush=True)
+            result = worker.stdout.readline()
+            if not history.native(result, variant=str(pair), phase=phase):
+                raise ValueError(f'missing timing for {pair}')
+            ms = float(re.search(r'median (\S+) ms', result)[1])
+            print(pair, ms, 'ms', flush=True)
+            return ms
+
+        best = min(order, key=measure)
+        current = (paths.index(CURRENT),)*2
+        print('Retest: baseline', base, 'current', current, 'selected', best, flush=True)
+        for pair in [base, current, best, best, current, base] * 3:
+            measure(pair, 'retest')
+        worker.stdin.close()
+        if worker.wait() != 0:
+            raise RuntimeError('mask search worker failed')
+    print(f'Setup {ready-start:.3f}s, trials {perf_counter()-ready:.3f}s')
 
 
 if __name__ == '__main__':
