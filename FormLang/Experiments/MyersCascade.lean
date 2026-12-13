@@ -16,4 +16,16 @@ theorem xor_mask (P E : BitVec 64) :
     P ^^^ U = P &&& ~~~E := by
   bv_decide
 
+/-- Match the actual doubling instruction and argument order at every
+    lane width used by the benchmark. -/
+def finalMask (n : Nat) (P E : BitVec n) : Prop :=
+  let U := P &&& E
+  let S := P + U
+  let B := U ||| (~~~S &&& P)
+  B + B = (~~~E &&& P) ^^^ S
+
+theorem final16 (P E : BitVec 16) : finalMask 16 P E := by unfold finalMask; bv_decide
+theorem final32 (P E : BitVec 32) : finalMask 32 P E := by unfold finalMask; bv_decide
+theorem final64 (P E : BitVec 64) : finalMask 64 P E := by unfold finalMask; bv_decide
+
 end FormLang.MyersCascade

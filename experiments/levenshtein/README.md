@@ -55,6 +55,12 @@ selects a SIMD profile builder for compact alphabets. See [packing controls](pac
 and [register, carry and scheduling trials](tuning/README.md). The cover is
 used by all three Form surfaces, not the independent language baselines.
 
+### Cascaded carry search
+
+[Final-block carry parity](cascade/README.md) saves one vector operation in
+nonfused final blocks on all three surfaces. The alternative deferred second
+scan did not improve measured cycles. Earlier leaderboard numbers predate this change.
+
 ### Counter-guided register fusion
 
 The shared [fused lowering](../../FormLang/Experiments/MyersFused.lean) keeps

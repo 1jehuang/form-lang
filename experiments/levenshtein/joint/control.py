@@ -2,7 +2,15 @@
 from .compare import variants
 
 
+def pre_parity(text):
+    if 'vpxor ymm5, ymm5, ymm4' in text:
+        from cascade.race import rewrite
+        return rewrite(text, False, False)
+    return text
+
+
 def symmetric(text):
+    text = pre_parity(text)
     text, marker, windows = text.partition('# overlapping windows')
     loops = text.split('.p2align')
     for i in range(1,len(loops)):

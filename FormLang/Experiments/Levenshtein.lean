@@ -75,7 +75,9 @@ macro "x86!" "{" lines:(ident (xOperand),* ";")* "}" : term => do
    First block injects +1 as (not PH,MH) = (0,0). Other blocks consume the preceding block's
    outgoing top bits. Final vertical differences sum to distance - text length.
    YMM6 stores complemented PH, including the cross-block carry. See
-   MyersEncoding.packed and MyersEncoding.transition for the identities. -/
+   MyersEncoding.packed and MyersEncoding.transition for the identities.
+   Final blocks use sum parity for the shifted MH mask (MyersCascade).
+   Earlier blocks also need the unshifted high bit for the next block. -/
 def stepBlock (first last second : Bool) :=
   let loadByte := if second then x86! { movzx eax, "byte ptr [r9]"; inc r9; }
                   else x86! { movzx eax, "byte ptr [rdi]"; inc rdi; }
@@ -91,19 +93,24 @@ def stepBlock (first last second : Bool) :=
     vpand ymm5, ymm2, positive;
     vpor ymm6, positive, ymm2;
     vpaddq ymm4, ymm5, positive;
+  } ++ (if last then x86! {
+    vpandn ymm5, ymm2, positive;
+    vpor ymm6, ymm6, ymm4;
+    vpxor ymm5, ymm5, ymm4;
+    vpandn ymm6, negative, ymm6;
+    vpaddq ymm6, ymm6, ymm6;
+  } else x86! {
     vpor ymm6, ymm6, ymm4;
     vpandn ymm4, ymm4, positive;
     vpandn ymm6, negative, ymm6;
     vpor ymm5, ymm5, ymm4;
-  } ++ (if last then "" else x86! {
     vpsrlq ymm7, ymm6, 63;
     vpsrlq ymm8, ymm5, 63;
     vmovdqu "[rcx]", ymm7;
     vmovdqu "[rcx+32]", ymm8;
-  }) ++ x86! {
     vpaddq ymm6, ymm6, ymm6;
     vpaddq ymm5, ymm5, ymm5;
-  } ++ (if first then "" else x86! {
+  }) ++ (if first then "" else x86! {
     vpor ymm6, ymm6, ymm14; vpor ymm5, ymm5, ymm13;
   }) ++ x86! {
     vpandn negative, ymm6, ymm3;

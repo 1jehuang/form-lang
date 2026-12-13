@@ -12,13 +12,13 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from search import build_variants, ROOT, HERE, History
-from joint.control import symmetric
+from joint.control import pre_parity, symmetric
 
 
 def retest(d, fixtures):
     run(['lake','build','FormLang.Experiments.MyersFused'],cwd=ROOT,check=True)
     run(['lake','env','lean','--run',HERE/'Emit.lean',d],cwd=ROOT,check=True)
-    text = (d/'native.s').read_text()
+    text = pre_parity((d/'native.s').read_text())
     build_variants(d, [symmetric(text),text])
     order = [0,1,1,0]*4
     for words in fixtures:
