@@ -82,7 +82,7 @@ private theorem lowered (bs : List Basic) (ok : ∀ b ∈ bs, Supported (.basic 
       rw [e] at one
       have words := Except.ok.inj one
       refine ⟨xs ++ ys,?_,?_⟩
-      · rw [List.map_cons,lowerFrom,lowerI,e]; simp [bind,Except.bind,rest,pure,Except.pure]
+      · rw [List.map_cons,lowerFrom,lowerI,lowerUsing,e]; simp [bind,Except.bind,rest,pure,Except.pure]
       · rw [List.map_append,words,tail]; simp [nativeWords]
 
 theorem reference (bs : List Basic) (ok : ∀ b ∈ bs, Supported (.basic b)) :

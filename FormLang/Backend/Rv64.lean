@@ -183,16 +183,18 @@ def tgt (C : List Instr) (pc : Nat) (d : Int) : Except String Int :=
   if t < 0 ∨ t > C.length then .error s!"jump target {t} out of image at pc {pc}"
   else .ok ((start C t.toNat : Int) - start C pc)
 
-def lowerI (C : List Instr) (pc : Nat) : Instr → Except String (List RInstr)
+def lowerUsing (resolve : Int → Except String Int) : Instr → Except String (List RInstr)
   | .basic b => lowerB b
   | .bz r d => do
-    let o ← tgt C pc d
+    let o ← resolve d
     if !fits (4 * o) 13 then throw s!"bz offset {4 * o} out of range"
     return [.beq (← reg r) 0 o]
   | .jmp d => do
-    let o ← tgt C pc d
+    let o ← resolve d
     if !fits (4 * o) 21 then throw s!"jmp offset {4 * o} out of range"
     return [.j o]
+
+def lowerI (C : List Instr) (pc : Nat) (i : Instr) := lowerUsing (tgt C pc) i
 
 def lowerFrom (C : List Instr) : Nat → List Instr → Except String (List RInstr)
   | _, [] => .ok [.ecall]
@@ -236,6 +238,71 @@ def lowerProgram (C : List Instr) : Except String (List RInstr) :=
 /-- Machine-code lowering. -/
 def lower (C : List Instr) : Except String (List Nat) := do
   return (← lowerProgram C).map RInstr.encode
+
+/-! ## Two-pass relocation for the boot image emitter
+
+Keep `lower` as the simple reference specification. Prefix widths include
+all variable-length basic instructions and the one-past-end ECALL position.
+Only the ordinary path uses branch relocation: the zero-temp path rejects
+control transfers and has a separate instruction layout. -/
+namespace Reloc
+
+def layout (C : List Instr) : Array Nat :=
+  ((C.map rvLen).scanl (· + ·) 0).toArray
+
+theorem lookup (C : List Instr) (k : Nat) (h : k ≤ C.length) :
+    (layout C)[k]? = some (start C k) := by
+  simp only [layout,List.getElem?_toArray,List.getElem?_scanl,List.length_map,
+    ite_eq_left h,start,List.map_take,List.sum_eq_foldl]
+
+/-- The count is captured once. Do not recompute list lengths or prefixes
+for each branch. A missing address is an error, never a zero displacement. -/
+def resolve (table : Array Nat) (count pc : Nat) (d : Int) : Except String Int :=
+  let t := (pc : Int) + d
+  if t < 0 ∨ t > count then .error s!"jump target {t} out of image at pc {pc}"
+  else match table[t.toNat]?, table[pc]? with
+    | some dst, some src => .ok ((dst : Int) - src)
+    | _, _ => .error "missing RV64 relocation entry"
+
+theorem target (C : List Instr) (pc : Nat) (h : pc ≤ C.length) :
+    resolve (layout C) C.length pc = tgt C pc := by
+  funext d
+  unfold resolve tgt
+  dsimp only
+  split
+  · rfl
+  · rw [lookup C pc h,lookup C _ (by omega)]
+
+def emit (table : Array Nat) (count : Nat) : Nat → List Instr → Except String (List RInstr)
+  | _, [] => .ok [.ecall]
+  | k, i :: rest => do
+    let b ← lowerUsing (resolve table count k) i
+    let r ← emit table count (k+1) rest
+    return b ++ r
+
+theorem emit_eq (C : List Instr) (pc : Nat) (xs : List Instr)
+    (bound : pc + xs.length ≤ C.length) :
+    emit (layout C) C.length pc xs = lowerFrom C pc xs := by
+  induction xs generalizing pc with
+  | nil => rfl
+  | cons i xs ih =>
+    rw [List.length_cons] at bound
+    rw [emit,lowerFrom,lowerI,target C pc (by omega),ih (pc+1) (by omega)]
+
+def program (C : List Instr) : Except String (List RInstr) :=
+  if usesZeroTemp C then lowerZeroFrom false C else emit (layout C) C.length 0 C
+
+theorem program_eq (C : List Instr) : program C = lowerProgram C := by
+  unfold program lowerProgram lowerA
+  rw [emit_eq C 0 C (by omega)]
+
+def words (C : List Instr) : Except String (List Nat) := do
+  return (← program C).map RInstr.encode
+
+theorem words_eq (C : List Instr) : words C = lower C := by
+  unfold words lower; rw [program_eq]
+
+end Reloc
 
 /-! ## Reference interpreter: Isa cost and predicted RV64 dynamic count -/
 
@@ -353,7 +420,7 @@ def words32 (l : List Nat) : List UInt8 := l.flatMap (le · 4)
 
 /-- Flat image loaded at `RAM`. -/
 def image (C : List Instr) : Except String ByteArray := do
-  let payload ← lower C
+  let payload ← Reloc.words C
   -- boot length does not depend on the handler address as long as it is < 2^31.
   let bootLen := (boot (RAM + 0x800)).length
   if bootLen * 4 > 0x800 then throw "boot stub too large"

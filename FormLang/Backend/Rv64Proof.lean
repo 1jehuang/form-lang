@@ -385,7 +385,7 @@ theorem tgt_ok {C : List Instr} {pc : Nat} {d o : Int} (h : tgt C pc d = .ok o) 
 theorem lowerI_bz {C : List Instr} {pc r : Nat} {d : Int} {b : List RInstr}
     (h : lowerI C pc (.bz r d) = .ok b) :
     r ≤ 26 ∧ ∃ o, tgt C pc d = .ok o ∧ b = [.beq (5 + r) 0 o] := by
-  unfold lowerI at h
+  unfold lowerI lowerUsing at h
   cases ht : tgt C pc d with
   | error e => simp [ht, bind, Except.bind] at h
   | ok o =>
@@ -395,7 +395,7 @@ theorem lowerI_bz {C : List Instr} {pc r : Nat} {d : Int} {b : List RInstr}
 
 theorem lowerI_jmp {C : List Instr} {pc : Nat} {d : Int} {b : List RInstr}
     (h : lowerI C pc (.jmp d) = .ok b) : ∃ o, tgt C pc d = .ok o ∧ b = [.j o] := by
-  unfold lowerI at h
+  unfold lowerI lowerUsing at h
   cases ht : tgt C pc d with
   | error e => simp [ht, bind, Except.bind] at h
   | ok o =>
@@ -405,7 +405,7 @@ theorem lowerI_jmp {C : List Instr} {pc : Nat} {d : Int} {b : List RInstr}
 theorem lowerI_len {C : List Instr} {pc : Nat} {i : Instr} {b : List RInstr}
     (h : lowerI C pc i = .ok b) : b.length = rvLen i := by
   cases i with
-  | basic bb => simp only [lowerI] at h; simp [rvLen, h]
+  | basic bb => simp only [lowerI,lowerUsing] at h; simp [rvLen, h]
   | bz r d => obtain ⟨_, o, _, rfl⟩ := lowerI_bz h; rfl
   | jmp d => obtain ⟨o, _, rfl⟩ := lowerI_jmp h; rfl
 
@@ -493,7 +493,7 @@ theorem sim {C : List Instr} {P : List RInstr} {gp N : Nat} (hP : lowerA C = .ok
     | basic bb =>
       simp only [stepI, Prod.mk.injEq] at hst
       obtain ⟨rfl, rfl, rfl⟩ := hst
-      simp only [lowerI] at hb
+      simp only [lowerI,lowerUsing] at hb
       obtain ⟨R1, hseq⟩ := sim_basic hb hR hsafe
       have r1 := run_seq P post b pre t (by simp [hPb]) hseq
       obtain ⟨t', r2, R2, h2⟩ := ih (execL b t) (by omega) (by omega) R1

@@ -19,7 +19,7 @@ def result (s t : RSt) : Prop := t.rd 5 = s.mem GP_VA ∧ t.mem = s.mem
 
 theorem image_eq (a : Fin 27) : lowerA (source a) = .ok (body a ++ [.ecall]) := by
   have ha : a.val ≤ 26 := by omega
-  simp [source, lowerA, lowerFrom, lowerI, lowerB, reg, ha, body] <;> rfl
+  simp [source, lowerA, lowerFrom, lowerI, lowerUsing, lowerB, reg, ha, body] <;> rfl
 
 theorem lowered_run (a : Fin 27) (s : RSt) (h : entry a s) :
     ∃ t, RSteps (body a ++ [.ecall]) 0 s 3 t 3 ∧ result s t := by
@@ -76,7 +76,13 @@ theorem memory_change_cost {C P N a s b u c n} (ok : lowerA C = .ok P)
     · cases i with
       | basic inst =>
         cases inst <;> simp only [stepI, Prod.mk.injEq] at hs <;> obtain ⟨_, rfl, _⟩ := hs <;> try exact False.elim (same rfl)
-        rw [store_cost ok hf]; omega
+        · rw [store_cost ok hf]; omega
+        · -- A successful RV64 lowering cannot contain a subword store.
+          obtain ⟨_,hk,hi⟩ := fetch_some hf
+          obtain ⟨_,_,_,hb,_,_⟩ := (lowerFrom_layout C C 0 P ok).1 pc.toNat hk
+          rw [List.getElem?_eq_getElem hk] at hi
+          rw [Option.some.inj hi] at hb
+          cases hb
       | bz | jmp => simp_all [stepI]
 
 def writeZero (s : MSt) : MSt := {s with mem := upd s.mem 0 (s.regs 0)}
