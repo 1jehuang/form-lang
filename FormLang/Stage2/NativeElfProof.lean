@@ -273,4 +273,142 @@ theorem package_bounds (s : MSt) (alloc : Nat) :
     have : base < payload := by decide
     simp only [upd,ite_eq_right (show a ≠ base-1 by omega),shell_frame _ _ a (by omega)]
   · rfl
+
+/-! ## Serialization of the published words -/
+
+private def readWords (m : Mem) (p n : Nat) := (List.range n).map (fun i => m (p+i))
+private theorem read_split (m : Mem) (p n k : Nat) :
+    readWords m p (n+k) = readWords m p n ++ readWords m (p+n) k := by
+  simp [readWords,List.range_add,List.map_map,Function.comp_def,Nat.add_assoc]
+
+
+private def preamble (n : Nat) :=
+  [0x464c457f,0x10102,0,0,0xf30002,1,Rv64.RAM,0,64,0,0,0,0,0x380040,0x400001,0,
+    1,7,0x1000,0,Rv64.RAM,0,Rv64.RAM,0,n,0,n,0,0x1000,0]
+
+private theorem read_first (m : Mem) (r : Nat) :
+    readWords (hdr r (clear m)) base 30 = preamble (bytes r) := by rfl
+
+private theorem clear_at (m : Mem) (a : Nat) (h : base ≤ a ∧ a < base+5120) : clear m a = 0 := by
+  unfold clear; rw [show payload-base = 5120 by decide +kernel]
+  simp [patch,Nat.mod_one,h.1,h.2]
+
+private theorem read_hdr (m : Mem) (r : Nat) :
+    readWords (upd (shell r m) (base-1) r) base 1024 =
+      preamble (bytes r) ++ List.replicate 994 0 := by
+  have eq : readWords (upd (shell r m) (base-1) r) base 1024 =
+      readWords (hdr r (clear m)) base 1024 := by
+    unfold readWords; apply List.map_congr_left
+    intro i hi
+    replace hi := List.mem_range.mp hi
+    simp only [upd,ite_eq_right (show base+i ≠ base-1 by unfold base; omega)]
+    unfold shell
+    rw [tbl_frame _ (base+i) (.inl (by unfold root seg; omega)),
+      paste_frame (seg+512) _ _ (base+i) (.inl (by unfold seg; omega)),
+      paste_frame seg _ _ (base+i) (.inl (by unfold seg; omega))]
+  rw [eq,show 1024 = 30+994 from rfl,read_split,read_first]
+  apply congrArg (List.append _)
+  have h : readWords (hdr r (clear m)) (base+30) 994 = (List.range 994).map (fun _ => 0) := by
+    unfold readWords; apply List.map_congr_left
+    intro i hi
+    replace hi := List.mem_range.mp hi
+    rw [hdr_frame _ _ _ (.inr (by omega)),clear_at _ _ (by omega)]
+  rw [h,List.map_const',List.length_range]
+
+private theorem le_size (n : Nat) (hn : n < 2^32) :
+    Rv64.le n 8 = Rv64.le n 4 ++ Rv64.le 0 4 := by
+  have hz (k : Nat) (h : 32 ≤ k) : HShiftRight.hShiftRight n k = 0 := by
+    rw [Nat.shiftRight_eq_div_pow]
+    exact Nat.div_eq_of_lt (Nat.lt_of_lt_of_le hn (Nat.pow_le_pow_right (by decide) h))
+  change Rv64.le n 4 ++ (List.map (fun i : Nat => ((HShiftRight.hShiftRight n (8*i)) % 256).toUInt8) [4,5,6,7]) = _
+  simp only [List.map_cons,List.map_nil,hz _ (by decide : 32 ≤ 8*4),hz _ (by decide : 32 ≤ 8*5),
+    hz _ (by decide : 32 ≤ 8*6),hz _ (by decide : 32 ≤ 8*7)]
+  rfl
+
+private theorem bytes_zeros (n : Nat) :
+    Rv64.words32 (List.replicate n 0) = List.replicate (n*4) 0 := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    unfold Rv64.words32 at *
+    rw [List.replicate_succ,List.flatMap_cons,ih,show Rv64.le 0 4 = List.replicate 4 0 by rfl,
+      List.replicate_append_replicate,Nat.succ_mul,Nat.add_comm]
+
+private theorem elf_pre (img : ByteArray) (hn : img.size < 2^32) :
+    (Rv64.elf img).data.toList =
+      Rv64.words32 (preamble img.size ++ List.replicate 994 0) ++ img.data.toList := by
+  unfold Rv64.elf
+  simp only [ByteArray.data_append,Array.toList_append]
+  rw [show ∀ a b, Rv64.words32 (a ++ b) = Rv64.words32 a ++ Rv64.words32 b from
+    fun _ _ => List.flatMap_append,bytes_zeros,le_size _ hn]
+  rfl
+
+private theorem words_length (ws : List Nat) : (Rv64.words32 ws).length = ws.length * 4 := by
+  induction ws with
+  | nil => rfl
+  | cons x xs ih =>
+    unfold Rv64.words32 at *
+    rw [List.flatMap_cons,List.length_append,ih,List.length_cons,Nat.succ_mul,
+      show (Rv64.le x 4).length = 4 from rfl,Nat.add_comm]
+
+private def fixed := tbl (paste (seg+512) Rv64.handler (paste seg boot (fun _ => 0)))
+
+/-- The fixed boot and trap stubs and Sv39 tables followed by the actual payload. -/
+def bootImage (ws : List Nat) : ByteArray :=
+  ⟨(Rv64.words32 (readWords fixed seg 4096 ++ ws)).toArray⟩
+
+private theorem image_size (ws : List Nat) : (bootImage ws).size = (4096 + ws.length)*4 := by
+  change (Rv64.words32 _).toArray.size = _
+  rw [List.size_toArray,words_length,List.length_append]
+  unfold readWords; rw [List.length_map,List.length_range]
+
+private theorem paste_congr (p : Nat) (ws : List Nat) {m f : Mem} (a : Nat) (h : m a = f a) :
+    paste p ws m a = paste p ws f a := by simp only [paste,patch,h]
+
+private theorem tbl_congr {m f : Mem} (a : Nat) (h : m a = f a) : tbl m a = tbl f a := by
+  simp only [tbl,patch,upd,h]
+
+private theorem read_fixed (m : Mem) (r : Nat) :
+    readWords (upd (shell r m) (base-1) r) seg 4096 = readWords fixed seg 4096 := by
+  unfold readWords
+  apply List.map_congr_left
+  intro i hi
+  replace hi := List.mem_range.mp hi
+  simp only [upd,ite_eq_right (show seg+i ≠ base-1 by unfold seg; omega)]
+  apply tbl_congr
+  apply paste_congr
+  apply paste_congr
+  rw [hdr_frame _ _ _ (.inr (by unfold seg; omega)),clear_at _ _ (by unfold seg; omega)]
+
+private theorem read_payload (s : MSt) (r : Nat) (ws : List Nat)
+    (hw : ∀ i (h : i < ws.length), s.mem (payload+i) = ws[i]) :
+    readWords (upd (shell r (upd s.mem (base-1) 0)) (base-1) r) payload ws.length = ws := by
+  apply List.ext_getElem
+  · simp [readWords]
+  intro i _ hi
+  have h : base < payload := by decide
+  simp only [readWords,List.getElem_map,List.getElem_range,upd,
+    ite_eq_right (show payload+i ≠ base-1 by omega),shell_frame _ _ (payload+i) (.inr (by omega)),hw i hi]
+
+/-- The published ELF words serialize exactly as `Rv64.elf` for any accepted payload. -/
+theorem package_elf (s : MSt) (alloc : Nat) (ws : List Nat)
+    (hr : s.regs 2 = payload + ws.length) (hn : 0 < ws.length) (hm : ws.length ≤ maxWords)
+    (hw : ∀ i (h : i < ws.length), s.mem (payload+i) = ws[i]) :
+    let code := compile (Sys.gen package alloc)
+    ∃ t c, Steps code 0 s code.length t c ∧ t.regs 2 = s.regs 2 ∧ t.mem (base-1) = s.regs 2 ∧
+      Rv64.words32 ((List.range (s.regs 2 - base)).map fun i => t.mem (base+i)) =
+        (Rv64.elf (bootImage ws)).data.toList := by
+  obtain ⟨t,c,e,h2,ht⟩ := package_run s alloc
+  have h : payload < s.regs 2 ∧ s.regs 2 ≤ payload + maxWords := by omega
+  simp only [output,ite_eq_left h] at ht
+  refine ⟨t,c,compile_run e,h2,by rw [ht]; simp [upd],?_⟩
+  change Rv64.words32 (readWords t.mem base (s.regs 2-base)) = _
+  have len : s.regs 2-base = 1024+(4096+ws.length) := by rw [hr,show payload = base+5120 from rfl]; omega
+  have count : bytes (s.regs 2) = (bootImage ws).size := by
+    rw [image_size,bytes,hr,show payload = seg+4096 from rfl]; apply congrArg (· * 4); omega
+  have bound : (bootImage ws).size < 2^32 := by rw [image_size]; unfold maxWords at hm; omega
+  rw [ht,len,read_split,read_hdr,show base+1024 = seg from rfl,read_split,read_fixed,
+    show seg+4096 = payload from rfl,read_payload s _ ws hw,count,elf_pre _ bound]
+  unfold bootImage Rv64.words32
+  rw [List.flatMap_append]
 end FormLang.Stage2.NativeElf
