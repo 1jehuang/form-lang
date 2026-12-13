@@ -112,7 +112,7 @@ theorem guest_compile_correct {E : Env} {s : MSt} {x : XSt} (rel : Rel E s x)
   obtain ⟨_,y,steps,rep,stop⟩ := compile_correct guest_lower run rel
   exact ⟨t,c,n,y,run,post,steps,rep,stop⟩
 
-private theorem retired {E : Env} {a b : Int} {s t : MSt} {c n}
+theorem guest_retired {E : Env} {a b : Int} {s t : MSt} {c n}
     (run : SRun guestCode E a s b t c n) : n ≤ 5 * c.get .instr := by
   induction run with
   | refl => simp
@@ -152,11 +152,11 @@ theorem guest_loaded {q : Request} {p : Nat} {s : MSt} {E : Env} {x : XSt}
   refine ⟨t,c,n,y,run,post,steps,rep,stop,rep.reg 4 8 rfl,rep.reg 5 9 rfl,answer,?_,?_⟩
   · intro a ha
     rw [rep.mem a ha, rel.mem a ha, post.memory]
-  · have := retired run
+  · have := guest_retired run
     omega
 
 
-private theorem ret_det {P : List XInstr} {a b : Int} {x y z : XSt} {n m : Nat}
+theorem ret_det {P : List XInstr} {a b : Int} {x y z : XSt} {n m : Nat}
     (stop : fetchX P b = some .ret) (h : XSteps P a x b y n) (g : XSteps P a x b z m) :
     y = z ∧ n = m := by
   induction h generalizing m with
