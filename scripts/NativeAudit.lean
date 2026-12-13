@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Stage2.NativeFixedPoint
+import FormLang.Stage2.NativeReboot
 import FormLang.Stage2.NativeBranchBounds
 import FormLang.Stage2.NativePatchProof
 import FormLang.Stage2.NativeElfProof

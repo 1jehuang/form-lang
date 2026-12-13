@@ -44,6 +44,7 @@ if $reference; then
   mapfile -t evidence < <(sed -n 's/^import \(FormLang\..*\)/\1/p' scripts/NativeAudit.lean)
   lake build "${evidence[@]}"
   lake env lean scripts/NativeAudit.lean
+  lake exe nativeSafeCheck "$O/native2.elf" "$O/native3.elf"
   lake env lean --run scripts/NativeSeed.lean "$ref"
   cmp "$ref/native.txt" bootstrap/native.txt
   cmp "$ref/native.elf" "$O/native3.elf"
