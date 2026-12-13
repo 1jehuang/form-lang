@@ -41,11 +41,18 @@ if $reference; then
   bash scripts/compiler-rejection.sh
   ref=$(mktemp -d "$O/reference.XXXXXXXX")
   lake exe bootstrap "$ref"
-  lake build FormLang.Stage2.NativeBootstrap
+  mapfile -t evidence < <(sed -n 's/^import \(FormLang\..*\)/\1/p' scripts/NativeAudit.lean)
+  lake build "${evidence[@]}"
+  lake env lean scripts/NativeAudit.lean
   lake env lean --run scripts/NativeSeed.lean "$ref"
   cmp "$ref/native.txt" bootstrap/native.txt
   cmp "$ref/native.elf" "$O/native3.elf"
   python3 scripts/native-artifact.py --test
+  python3 scripts/test-compile-image.py
+  lake env lean --run FormLang/Stage2/NativeLiteralCheck.lean
+  lake env lean --run FormLang/Stage2/NativeElfCheck.lean
+  lake env lean --run scripts/NativeProbes.lean "$ref/probes"
+  python3 scripts/test-native-bootstrap.py "$O/native3.elf" "$ref/probes"
   lake build FormLang.Stage2.PrefixCheck FormLang.Stage2.SysRecords FormLang.Sys.{CallBound,Data,Arena,Wp,WpCtl,ByteMem,Examples}
   lake env lean scripts/BootstrapAudit.lean
   lake env lean --run scripts/SysCanonical.lean

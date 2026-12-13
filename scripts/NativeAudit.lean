@@ -1,0 +1,27 @@
+import Lean
+import FormLang.Stage2.NativeAgreement
+import FormLang.Stage2.NativeBranchBounds
+import FormLang.Stage2.NativeLoopExit
+import FormLang.Stage2.NativeLiteralRuntime
+import FormLang.Stage2.ResourcePipeline
+import FormLang.Stage2.SysReloc
+import FormLang.Stage2.Artifact
+import FormLang.Backend.Rv64ExecutionTranslator
+
+/-! Audit every declaration in the imported FormLang modules, including private
+helpers. This checks axiom dependencies, not the scope of a theorem's statement. -/
+open Lean in
+run_meta do
+  let env ← getEnv
+  let mut modules : Nat := 0
+  let mut decls : Nat := 0
+  for name in env.header.moduleNames, data in env.header.moduleData do
+    if `FormLang |>.isPrefixOf name then
+      modules := modules + 1
+      for root in data.constNames do
+        decls := decls + 1
+        for ax in ← collectAxioms root do
+          unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
+            throwError m!"unapproved axiom {ax} in {root} from {name}"
+  unless modules > 0 && decls > 0 do throwError "no compiler dependencies found"
+  logInfo m!"Native bootstrap: audited {decls} declarations across {modules} FormLang modules"
