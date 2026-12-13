@@ -222,4 +222,63 @@ theorem image_words {cs : List Nat} {s : Stmt} (hp : parse cs = some s)
     ∀ w ∈ assemble (compile s), w < 2^64 :=
   compiled_words s (serialized_words hp hw) (Nat.le_trans (parse_bounds hp).2.1 hlen)
 
+private theorem streamed_length (ts : List Tok) (x : X) : x.out.length ≤ (tokRun x ts).out.length := by
+  induction ts generalizing x with
+  | nil => exact Nat.le_refl _
+  | cons t ts ih =>
+    apply Nat.le_trans _ (ih (tokStep x t))
+    cases t with
+    | kw => simp [tokStep]
+    | num => simp only [tokStep]; split <;> simp <;> omega
+
+/-- Before every frontend iteration the serialized cursor remains below the
+output sentinel. Even `numEmit`'s speculative padding store at the exclusive
+end fits. The terminator and any increment of the text pointer fit too. -/
+theorem frontend_cursors {cs : List Nat} {s : Stmt} (hp : parse cs = some s)
+    (hlen : cs.length ≤ maxText) {mt n st} (inv : LoopInv cs mt n st) :
+    st.regs 1 + n < IN ∧ IN ≤ st.regs 2 ∧ st.regs 2 ≤ IN + (ser s).length ∧
+      st.regs 2 < OUT - 1 := by
+  obtain ⟨rest,acc,x,rfl,_,_,limit,_,rep,tail,_⟩ := inv
+  rw [fin_lex_parse hp,fin_lex] at tail
+  have short := streamed_length (lexGo rest acc) x
+  rw [tail] at short
+  have := (layout hp hlen).input
+  rw [rep.q]
+  dsimp only at short
+  omega
+
+private theorem pending (ts : List Stmt) : ts.length ≤ (serL ts).length := by
+  induction ts with
+  | nil => exact Nat.zero_le _
+  | cons t ts ih =>
+    have pos : 0 < (ser t).length := by cases t <;> simp [ser]
+    rw [serL_cons,List.length_append,List.length_cons]; omega
+
+/-- The scan reads no farther than the supplied exclusive end. At any
+nonempty work forest even the transient increments fit machine words. -/
+theorem scan_cursors {m r pe ne k st} (inv : ScanInv m r pe ne k st)
+    (hp : pe ≤ memoryEnd) (hn : ne ≤ memoryEnd) :
+    st.regs 1 + k = pe ∧ st.regs 2 ≤ ne ∧ st.regs 3 ≤ k ∧
+    st.regs 1 + 5 < 2^64 ∧ st.regs 2 + 2 < 2^64 ∧ st.regs 3 + 1 < 2^64 := by
+  obtain ⟨ts,rfl,_,count,ptr,len,_⟩ := inv
+  have := pending ts
+  unfold memoryEnd at hp hn
+  omega
+
+/-- An assembly length is multiplied by four only after validating the
+payload. Both doublings and the scanner's two pointer advances fit. -/
+theorem asm_arithmetic {p : Nat} {D : List Instr}
+    (h : p + (ser (.asm D)).length ≤ memoryEnd) :
+    2*D.length < 2^64 ∧ 4*D.length < 2^64 ∧ p + 4*D.length + 2 ≤ memoryEnd := by
+  simp only [ser,List.length_cons,assemble_length,memoryEnd] at h ⊢
+  omega
+
+theorem copy_cursors {m r src dst xs k st} (inv : CopyInv m r src dst xs k st)
+    (hs : src + xs.length ≤ memoryEnd) (hd : dst + xs.length ≤ memoryEnd)
+    (live : st.regs 3 ≠ 0) :
+    src ≤ st.regs 1 ∧ st.regs 1 < memoryEnd ∧ dst ≤ st.regs 9 ∧ st.regs 9 < memoryEnd ∧
+    st.regs 3 ≤ memoryEnd := by
+  obtain ⟨i,eq,ps,pd,cnt,_⟩ := inv
+  omega
+
 end FormLang.Stage2.Resource
