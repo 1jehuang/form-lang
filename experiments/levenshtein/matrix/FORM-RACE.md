@@ -21,3 +21,15 @@ in each surface's emitted assembly, leaving all other instructions unchanged.
 The six kernels ran in rotating order for 102 calls each after warmup, checking
 every result against scalar DP. The recorded median is the harness's upper
 middle sample. Super refers to the mask rewrite, not a switch from scalar DP.
+
+## Automatic record videos
+
+`all.sh` checks the full leaderboard after each completed session. A new
+lowest main Form AVX2 median across the three surfaces for the same CPU model,
+CPU affinity and input earns a new 16-second, 60 fps combined race in
+`~/Videos/Form-Levenshtein/`. Names include the runtime and session ID.
+The archived standard lanes predate adaptive stream and repeated-byte shortcuts.
+A record is a measured low, not a significance test. Individual sweep trials
+never trigger a video. The comparison uses the history selected by `LEV_HISTORY`,
+so keep using the same history between runs. Rendering needs Pillow, fontconfig,
+FFmpeg with libx264, and ffprobe. Retry safely with `python3 archive_race.py RUN_ID`.

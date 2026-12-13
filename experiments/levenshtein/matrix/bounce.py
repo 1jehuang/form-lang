@@ -51,11 +51,9 @@ def optimized(name):
     return name.startswith("Form ") and name.endswith(" AVX2")
 
 
-def entries(group):
+def entries(group, report=None):
     s = (
-        Path(__file__)
-        .with_name("ALL-RUNS.md")
-        .read_text()
+        (report if report is not None else Path(__file__).with_name("ALL-RUNS.md").read_text())
         .split("## Main leaderboard", 1)[1]
         .split("## ", 1)[0]
     )
@@ -232,8 +230,8 @@ def draw_ball(im, y, t, ms, speed, color):
     im.paste(ball, (x - R, y - R), alpha)
 
 
-def render(output, speed, icons, group):
-    rows = entries(group)
+def render(output, speed, icons, group, report=None):
+    rows = entries(group, report)
     base = backdrop(rows, icons, speed, group)
     cmd = [
         "ffmpeg",

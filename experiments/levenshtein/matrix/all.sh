@@ -16,3 +16,4 @@ echo "History session: $LEV_PARENT_RUN" >&2
 taskset -c "$cpu" ../run.sh "$input" --batches >&2
 taskset -c "$cpu" uv run --script ../search.py "$input" >&2
 python3 leaderboard.py "$LEV_PARENT_RUN"
+python3 archive_race.py "$LEV_PARENT_RUN"
