@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Backend.X64GuardSetup
+import FormLang.Backend.X64GuardFrame
 
 namespace FormLang.Backend.X64.TsoCfg.GuardTrace.Regression
 open Isa Sys.Tso Control.Fence
@@ -236,6 +236,10 @@ theorem setup_handoff :
   change y.r = _ at regs
   refine ⟨run,rfl,?_,mem,?_⟩ <;> rw [regs] <;> decide +kernel
 
+private theorem rebased_images : Homes.Images rebased (fun _ => allocatedBytes) := by
+  intro j hj; have : j = 0 := by simp [rebased,wide] at hj; omega
+  subst j; exact mapped
+
 theorem from_word :
     let p := Base.prepare 4096 ptr rebased bytes
     let x := compileMachine (transform (Homes.allocate p))
@@ -268,21 +272,54 @@ theorem from_word :
     have drain : Local e bytes {e with buf := []} (upd bytes 4152 65535) := .flush
     exact .next (single f) (.next (single l) (.next (single skip)
       (.next (single st) (.next (single drain) (.stop _)))))
-  have imgs : Homes.Images rebased (fun _ => allocatedBytes) := by
-    intro j hj; have : j = 0 := by simp [rebased,wide] at hj; omega
-    subst j; exact mapped
-  obtain ⟨ss,tr,rel,_⟩ := Base.certified prepared imgs (by simp [rebased,wide]) run
+  obtain ⟨ss,tr,rel,_⟩ := Base.certified prepared rebased_images (by simp [rebased,wide]) run
   obtain ⟨t,seen,obs⟩ := rel.right_mem z (by simp)
   obtain ⟨_,len,reg⟩ := Base.observations obs
   have ht : 0 < t.cpus.length := by rw [len]; exact Nat.zero_lt_one
   refine ⟨y,z,jump,store,flush,ss,run,tr,rel,rfl,by decide +kernel,t,seen,_,List.getElem_mem ht,?_⟩
   exact ((reg 0 ht Nat.zero_lt_one).1 16 0 rfl).trans (by decide +kernel)
 
+private theorem covers : ∀ a, Base.Footprint 4096 ptr rebased a → a = 4152 := by
+  rintro a ⟨u,hu,r,hr,rfl⟩
+  obtain rfl := List.mem_singleton.mp hu
+  simp [ptr] at hr; subst r; rfl
+
+/-- A neighboring cell can vary without changing any observation of the
+load/store loop, even at the sample with the buffered store or after flush. -/
+theorem neighbor (secret : Nat) :
+    ∃ xs ys, Prefix.Trace Step (Base.launch 4096 ptr rebased bytes) xs ∧
+      Prefix.Trace Step (Base.launch 4096 ptr rebased (upd bytes 4160 secret)) ys ∧
+      Prefix.Aligned (Base.SameView (· = 4152)) xs ys ∧
+      (∃ z ∈ xs, z.cpus.head?.map Cpu.buf = some [(4152,65535)]) ∧
+      ∀ z ∈ ys, z.mem 4160 = secret := by
+  have empty : ∀ u ∈ rebased.cpus, u.buf = [] := by simp [rebased,wide]
+  obtain ⟨y,z,jump,store,flush,_,path,_,_,buffer,_⟩ := from_word
+  rw [← Base.launch_eq prepared empty] at path
+  have alt := Base.replay prepared setup_matches rebased_images empty path
+    (· = 4152) covers (upd bytes 4160 secret)
+  have eq : (fun a => if a = 4152 then bytes a else upd bytes 4160 secret a) =
+      upd bytes 4160 secret := by funext a; split <;> first | subst a; rfl | rfl
+  rw [eq] at alt
+  refine ⟨_,_,path,alt,?_,⟨store,by simp,buffer⟩,?_⟩
+  · generalize [Base.launch 4096 ptr rebased bytes,y,z,jump,store,flush] = xs
+    induction xs with
+    | nil => exact .nil
+    | cons x xs ih => exact .cons ⟨rfl,fun a ha => (ite_eq_left ha).symm⟩ ih
+  · intro v hv
+    obtain ⟨w,_,rfl⟩ := List.mem_map.mp hv
+    rfl
+
+example : ¬ (∀ a, Base.Footprint 4096 ptr rebased a → a = 4160) := by
+  intro bad
+  have no := bad 4152 ⟨rebased.cpus[0],.head _,1,rfl,rfl⟩
+  contradiction
+
 open Lean in
 run_meta do
   for n in #[``transform_inv, ``observations, ``GuardTrace.compile_trace, ``GuardTrace.load_drained, ``GuardTrace.decoded,
              ``GuardTrace.load_bytes, ``decoded_load, ``replay,
       ``WordInv.run, ``WordInv.safe, ``Homes.checked_trace_words, ``wide_trace,
+      ``Base.footprint, ``Base.replay, ``Base.noninterference, ``neighbor,
       ``Base.setup_decoded, ``Base.handoff, ``Base.launch_trace, ``setup_matches, ``setup_handoff,
       ``Base.certified, ``Base.checked_trace, ``Base.observations, ``Base.address, ``from_word,
       ``Homes.checked_trace, ``Homes.observations, ``mapped, ``allocated_trace] do

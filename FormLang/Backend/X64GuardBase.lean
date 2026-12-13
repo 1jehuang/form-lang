@@ -89,7 +89,7 @@ private theorem local_step {gp ptr u m v n} (ok : u.image.all (allowed ptr) = tr
       rw [TsoRefine.publish]
       exact ⟨_,.flush,rfl⟩
 
-private theorem stable {ptr : Mask} {u v m n} (ok : u.image.all (allowed ptr) = true)
+theorem stable {ptr : Mask} {u v m n} (ok : u.image.all (allowed ptr) = true)
     (step : Control.Local u m v n) (a : Nat) (ha : ptr a = true) : v.regs a = u.regs a := by
   cases step with
   | @effect p pc r b m o r1 b1 n fetch act =>
