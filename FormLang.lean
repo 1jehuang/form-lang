@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServiceIsolation
+import FormLang.Architecture.ServiceHandoff
 import FormLang.Stage2.NativeLoop
 import FormLang.Architecture.BootResumeMemory
 import FormLang.Architecture.BootByteWalk

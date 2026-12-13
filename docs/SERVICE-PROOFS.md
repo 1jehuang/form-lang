@@ -9,12 +9,19 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 69 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 114 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, observes the expected receipts (42, 255), and
 checks adverse mutations. It does not boot a guest or measure performance.
 The concrete file verdict is an observation by the Lean evaluator, not a
 proof by kernel reduction of every byte of a particular external file.
+
+For an offline artifact rehearsal, build `lake build formcheck` and run
+`python3 -B scripts/formservice/offline.py` against the same existing template.
+This checks the staged native verifier, 12 image mutations, deterministic
+in-memory packaging and rejection of a wrong test pin. Unlike the interactive
+review workflow this does not boot QEMU or publish an archive. Local digests
+are not operator approval or proof that a production artifact is trusted.
 
 ## What must pass
 
@@ -38,13 +45,40 @@ not replace loader-envelope verification or authenticate the caller.
 | No resurrection and bounded calls | `BootIRQBudget.Trace.no_retry`, `retirement`, `ServiceCapstone.progress` | Preserved budget ledger, normalized incoming frames, at most two continuing yields, sufficient dispatch fuel. No assumption that wall time is bounded by guest instructions. |
 | Isolation | `ServiceIsolation.same`, `ServiceCapstone.observer` | Same own request implies same returned body result and own instruction count across different peers. The host observer sees only its own successful receipt. No global time or termination equivalence. |
 
+## Linked execution evidence
+
+`ServiceHistory.actual` derives row ownership and silence of continuing calls
+from the IRQ budget history and the loaded job metadata. `BootTraceSample`
+relates the sampled fields to physical operands after the save and CALL.
+`ServiceHistory.accepted_finished` shows that the expected terminal transcript
+requires both retirements. A final timer emits no row, so `timer_refused`
+rejects it, even when an ordinary invalid opcode would have been accepted.
+
+`ServiceHandoff.reports` derives the accepted wire from two completed, ordered
+user paths and an IRQ history. `Published` relates the two physical result
+words to the memory after the exit stores, not to assumed correct answers.
+`reaches_exit` constructs the path up to INT 129 and proves preservation of
+the peer pages. Still required: post-yield entry conditions, uninterrupted
+execution to INT on these paths, interrupt construction and preservation of
+the two words and metadata. This does not prove those conditions always hold.
+
+The audit includes both `BootPeerPause.admitted_pause` and A's linked timer
+chain, normalized stack slot bounds in `BootStackSafety`, and every reached
+quota and reset operand in `Quota.Access` and `Scrub.Low.Access`. These
+are instruction-level properties under their explicit hot translation and
+entry assumptions. They do not certify arbitrary nested interrupts, all
+supervisor instructions, or live instruction fetch on real silicon.
+
 ## What the language proves about cost
 
 `ServiceCapstone.progress` derives initial dispatcher state from the same
 image and gives at most eight dispatcher calls and 47,172 counted x86
 instructions **for the listed segments only**: two guest bodies (≤24,535
 with the sentinel), two warm reset calls to RET (22,566), and dispatcher
-bodies (≤71). It excludes boot, entry/return glue, quota execution, traps,
+bodies (≤71). `ServiceHistory.envelope` adds up to 1,312 instructions for
+eight quota calls (six successful and two stale probes), giving **48,484**
+for the expanded set of slices under the same scheduling constraints and
+quota ABI premises. Neither bound includes boot, entry/return glue, traps,
 serial polling, host work and elapsed time. The runs are separate witnesses,
 not one time-stamped or continuously decoded boot. This is not a CPU SLA.
 

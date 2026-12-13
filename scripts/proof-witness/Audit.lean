@@ -1,12 +1,31 @@
 import Lean
-import FormLang.Architecture.ServiceIsolation
+import FormLang.Architecture.ServiceHandoff
 import FormLang.Architecture.BootInputWitness
 
 open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 
 open Lean in
 run_meta do
-  let roots := #[``ServiceIsolation.same, ``ServiceIsolation.counted,
+  let roots := #[
+    ``ServiceHandoff.reaches_exit, ``ServiceHandoff.sample_exit, ``ServiceHandoff.reports,
+    ``ServiceHistory.accepts, ``ServiceHistory.accepted_finished, ``ServiceHistory.timer_refused,
+    ``ServiceHistory.envelope,
+    ``BootTraceSample.layout, ``BootTraceSample.agreement, ``BootTraceSample.sample_loads,
+    ``BootTraceSample.operand_hits, ``BootTraceSample.exact_words,
+    ``BootStackSafety.layout, ``BootStackSafety.Slot.byte, ``BootStackSafety.disjoint,
+    ``BootStackSafety.linked_hits, ``BootStackSafety.no_user_walk, ``BootStackSafety.linked_entry,
+    ``BootStackSafety.normalized, ``BootStackSafety.handler_reads, ``BootStackSafety.push_pop,
+    ``BootStackSafety.restore_slots,
+    ``BootPeerPause.admitted, ``BootPeerPause.interrupted, ``BootPeerPause.TimerEntry.ready,
+    ``BootPeerPause.pause_trace, ``BootPeerPause.admitted_pause,
+    ``BootReportHistory.stops_eq, ``BootReportHistory.finished_iff,
+    ``BootReportHistory.Samples.reports_eq, ``BootReportHistory.Samples.host_iff,
+    ``BootReportHistory.Samples.transcript_iff, ``BootReportHistory.Samples.rejection_iff,
+    ``BootReportHistory.Samples.reverse_completion, ``BootReportHistory.Samples.timeout,
+    ``Scrub.Low.Access.every_prefix, ``Scrub.Low.Access.every_attempt, ``Scrub.Low.Access.isolated,
+    ``Quota.Access.prefix_safe, ``Quota.Access.every_attempt, ``Quota.Access.execute,
+    ``Quota.Price.bound, ``Quota.Price.sequence, ``Quota.Price.compose, ``Quota.Price.paired,
+    ``ServiceIsolation.same, ``ServiceIsolation.counted,
     ``ServiceIsolation.count_discloses, ``ServiceIsolation.specialized,
     ``ServiceCapstone.proof, ``ServiceCapstone.observer,
     ``ServiceCapstone.progress, ``ServiceCapstone.wrong_ticks,
