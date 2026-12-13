@@ -164,10 +164,19 @@ bridge requires an eight-byte-aligned user RSP. The lower-level interrupt
 classifier still covers arbitrary saved stack values. `BootGate.first`
 composes this with the admitted first job and the dispatcher entry proof.
 
-The environment chooses the correct gate and supplies the user selector,
-paired TSS.RSP0, successful hardware delivery without IST, the supervisor
-translation context and hook contracts. The model does not validate IDT
-entries, faults during hardware pushes or exception stubs with error codes.
+`BootIDT.selected` derives the targets of vectors 32, 128 and 129 from the
+paired IDT setup. Admission fixes the writer and initialization code, IDTR,
+and the zero upper halves that the writer does not overwrite. The model
+projects the four MOVW stores, loop and final gate writes. It checks the IDTR
+limit, kernel selector and supported no-IST gate attributes. Software INT 32
+from ring 3 is rejected. `BootIDT.first` feeds the selected handler PC to
+`deliver` and connects the decoded stub to first dispatch.
+
+This does not simulate every startup instruction. The environment supplies
+successful installation, an unchanged table, valid segment and task state,
+the incoming vector and origin, user selector, paired TSS.RSP0, successful
+hardware delivery, supervisor translation context and hook contracts. Faults
+during hardware pushes and exception stubs with error codes remain outside.
 The regression checks all seven normalized words and rejects an independently
 mutated timer jump even without relying on the enclosing ELF acceptance pin.
 
@@ -190,10 +199,10 @@ claims use determinism and induction rather than exhaustive concrete execution.
 Run from the repository root with the Lean toolchain on `PATH`:
 
 ```sh
-lake build FormLang.Architecture.BootGate
+lake build FormLang.Architecture.BootIDT
 python3 scripts/check-proof.py FormLang/Architecture/BootNative{Execution,Entry,Stop}.lean
 python3 scripts/check-proof.py FormLang/Backend/X64{StackLow,DispatchWrapper}.lean
-python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry,Interrupt,Gate}.lean scripts/BootNativeExecution.lean
+python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry,Interrupt,Gate,IDT}.lean scripts/BootNativeExecution.lean
 lake env lean --run scripts/BootNativeExecution.lean .lake/serverless/paired.elf
 ```
 

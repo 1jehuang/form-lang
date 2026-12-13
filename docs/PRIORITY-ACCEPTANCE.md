@@ -30,6 +30,12 @@ interrupt-region mutations, 8 call-site mutations, 9 function mutations and
 regression passed separately against that fresh ELF. The new handler projects
 classification and assumes hook contracts, not a full x86 trap refinement.
 
+`0661464` passed a separate detached boot refinement run, including ten
+paired ring-3 boots, the IDT-to-dispatch proof audit and 48 independent Lean
+mutation controls (15 IDT-specific). Log: `boot-refinement.UwWXPy7y/idt.log`.
+The projected IDT installation covers timer, yield and exit, not boot-time
+instruction execution, task register installation or delivery faults.
+
 The gate covers the native dispatcher wrapper, linked call-site bytes, eight
 call-site mutations, native polling progress, wrapped synthesis competitors,
 literal byte translations and mixed stores with peer equality, and fresh
