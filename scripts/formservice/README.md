@@ -13,7 +13,7 @@ Use an unprivileged Linux user, a trusted checkout with the matching prebuilt
 `.lake/serverless/paired.elf` and `.lake/build/bin/formcheck`, `/usr/bin/python3`, QEMU TCG, prlimit and recent systemd
 tools (tested with 262). No builds, service manager calls or installation
 are required. The temporary directory path must fit a UNIX socket name.
-`test.py` copies the 13 runtime files listed in `snapshot.py` into a fresh
+`test.py` copies the 14 runtime files listed in `snapshot.py` into a fresh
 read-only tree and checks paths, modes and contents before and after use.
 There is no Lake, source tree, compiler or operator account in the test tree.
 These local digests detect changes, not provenance or a signature.

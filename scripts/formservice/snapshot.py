@@ -11,7 +11,7 @@ FILES = (CHECKER, '.lake/serverless/paired.elf', 'scripts/kpages/check.py',
          'scripts/formservice/storage.py', 'scripts/formservice/form-kernel.socket',
          'scripts/formservice/form-kernel.service',
          *(f'scripts/serverless/{name}.py' for name in
-           ('supervisor', 'ingress', 'endpoint', 'paired', 'guard', 'anchor', 'isolation')))
+           ('supervisor', 'ingress', 'endpoint', 'paired', 'guard', 'anchor', 'isolation', 'inventory')))
 
 
 def verify(root, digests):

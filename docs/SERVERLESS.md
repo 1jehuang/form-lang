@@ -143,9 +143,13 @@ recover access. Recover offline from an authentic matching database.
 * `scripts/serverless/isolation.py` selects one TCG vCPU, no NIC, disk,
   PCI or USB, no firmware DMA, and disables memory merging. It retains
   legacy PIC and PIT with local APIC disabled. The fault and spinner gates
-  use the same profile. QMP tests inspect a paused test instance, not every
-  running VM. Empty virtio transports are not attached devices. This is not
-  a proof of IOMMU behavior or physical hardware isolation.
+  use the same profile. For every paired invocation, the guardian starts QEMU
+  paused, checks that same VM through a private QMP socketpair, then sends
+  `cont` only for the expected accelerator, 32 MiB RAM, one CPU, exact device
+  inventory, no disks or network, and disabled firmware DMA. No monitoring
+  socket is published. Empty virtio transports are not attached devices.
+  This trusts QEMU and its inventory reports. It does not prove IOMMU behavior,
+  bare-metal isolation or runtime resistance to an administrator changing QEMU.
 * [KBuffer](../scripts/kbuffer/README.md) proves per-job bounds and separation
   for a packed 256-byte buffer, including failure refunds. Its native executable
   tests are standalone. There is no user trap to call it in the paired image.

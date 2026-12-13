@@ -55,13 +55,15 @@ def bounded(argv, timeout, directory, *, vm=False, image_fd=-1):
         # guardian on timeout: it owns the deadline and the final waitpid.
         with subprocess.Popen([sys.executable, '-I', Path(__file__).with_name('guard.py'),
                                str(host), str(capture.fileno()), str(timeout), str(image_fd),
-                               str(abort_fd), *command],
+                               str(abort_fd), str(int(vm and image_fd >= 0)), *command],
                               cwd=ROOT, start_new_session=True, pass_fds=shared,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as guard:
             report = guard.stdout.read().strip()
             if guard.wait() or not report:
                 raise RuntimeError('invocation guardian failed')
+        if report == b'refused':
+            raise RuntimeError('prelaunch inventory rejected')
         if report == b'aborted':
             raise InvocationAborted()
         if report == b'timeout':
