@@ -60,10 +60,99 @@ theorem Run.eval {a s t} (h : Run a s t) : ∃ c, Eval a s t c := by
   induction h with
   | basic => exact ⟨_, .basic⟩
   | skip => exact ⟨_, .asm .refl⟩
-  | seq _ _ ia ib => exact ⟨_, .seq ia.choose_spec ib.choose_spec⟩
-  | ifz_z hz _ ih => exact ⟨_, .ifz_z hz ih.choose_spec⟩
-  | ifz_nz hz _ ih => exact ⟨_, .ifz_nz hz ih.choose_spec⟩
+  | seq _ _ ia ib =>
+    obtain ⟨_, ea⟩ := ia
+    obtain ⟨_, eb⟩ := ib
+    exact ⟨_, .seq ea eb⟩
+  | ifz_z hz _ ih => obtain ⟨_, e⟩ := ih; exact ⟨_, .ifz_z hz e⟩
+  | ifz_nz hz _ ih => obtain ⟨_, e⟩ := ih; exact ⟨_, .ifz_nz hz e⟩
   | w_z hz => exact ⟨_, .w_z hz⟩
-  | w_nz hz _ _ ia ib => exact ⟨_, .w_nz hz ia.choose_spec ib.choose_spec⟩
+  | w_nz hz _ _ ia ib =>
+    obtain ⟨_, ea⟩ := ia
+    obtain ⟨_, eb⟩ := ib
+    exact ⟨_, .w_nz hz ea eb⟩
+
+/-- Compose two safe segments, retaining both ISA cost and RV64 length. -/
+theorem append {C N a s b t d u c₁ n₁ c₂ n₂}
+    (h : SRun C N a s b t c₁ n₁) (k : SRun C N b t d u c₂ n₂) :
+    SRun C N a s d u (c₁ + c₂) (n₁ + n₂) := by
+  induction h with
+  | refl => rw [Cost.zero_add, Nat.zero_add]; exact k
+  | step hf hs safe _ ih =>
+    rw [Cost.add_assoc, Nat.add_assoc]
+    exact .step hf hs safe (ih k)
+
+private def Path (C : List Instr) (N : Nat) (p : Int) (s : MSt) (q : Int) (t : MSt) : Prop :=
+  ∃ c n, SRun C N p s q t c n
+
+private theorem Path.trans {C N a s b t d u} (h : Path C N a s b t) (k : Path C N b t d u) :
+    Path C N a s d u := by
+  obtain ⟨_, _, h⟩ := h
+  obtain ⟨_, _, k⟩ := k
+  exact ⟨_, _, append h k⟩
+
+private theorem Path.cast {C N a s b t a' b'} (h : Path C N a s b t)
+    (ha : a = a') (hb : b = b') : Path C N a' s b' t := by
+  subst ha hb
+  exact h
+
+private theorem single {C N p i s} (hc : CodeAt C p [i]) (safe : Safe N i s) :
+    Path C N p s (stepI i p s).1 (stepI i p s).2.1 :=
+  ⟨_, _, .step hc.one rfl safe .refl⟩
+
+private theorem widen {N b s} (room : Resource.memoryEnd ≤ N)
+    (h : Safe Resource.memoryEnd (.basic b) s) : Safe N (.basic b) s := by
+  cases b <;> simp only [Safe] at h ⊢ <;> first | exact h | exact Nat.lt_of_lt_of_le h room
+
+/-- Safe structural execution links into any code image at any offset. The
+branch decisions and back edges follow the compiler's actual layout. -/
+theorem Run.link_of_le {a s t N C p} (h : Run a s t) (room : Resource.memoryEnd ≤ N)
+    (hc : CodeAt C p (compile a)) :
+    ∃ c n, SRun C N p s (p + (compile a).length) t c n := by
+  change Path C N p s (p + (compile a).length) t
+  induction h generalizing p with
+  | basic safe =>
+    exact (single hc (widen room safe)).cast rfl (by simp [stepI, compile])
+  | skip =>
+    simp only [compile, List.length_nil, Int.natCast_zero, Int.add_zero]
+    exact ⟨_, _, .refl⟩
+  | seq _ _ ia ib =>
+    simp only [compile] at hc ⊢
+    exact ((ia hc.left).trans (ib hc.right)).cast rfl (by simp; omega)
+  | @ifz_z r a b s t hz _ ih =>
+    simp only [compile] at hc ⊢
+    have hb := single (N := N) (s := s) hc.left.left.left trivial
+    simp only [stepI, hz, ite_true] at hb
+    refine (hb.trans ((ih hc.right).cast ?_ rfl)).cast rfl ?_ <;> simp <;> omega
+  | @ifz_nz r a b s t hz _ ih =>
+    simp only [compile] at hc ⊢
+    have hb := single (N := N) (s := s) hc.left.left.left trivial
+    simp only [stepI, hz, ite_false] at hb
+    have hj := single (N := N) (s := t) hc.left.right trivial
+    simp only [stepI] at hj
+    have ht := ih hc.left.left.right
+    refine ((hb.trans (ht.cast ?_ rfl)).trans (hj.cast ?_ rfl)).cast rfl ?_ <;> simp <;> omega
+  | @w_z r a s hz =>
+    simp only [compile] at hc ⊢
+    have hb := single (N := N) (s := s) hc.left.left trivial
+    simp only [stepI, hz, ite_true] at hb
+    exact hb.cast rfl (by simp; omega)
+  | @w_nz r a s t u hz _ _ ia il =>
+    have hl := il hc
+    simp only [compile] at hc
+    have hb := single (N := N) (s := s) hc.left.left trivial
+    simp only [stepI, hz, ite_false] at hb
+    have ht := ia hc.left.right
+    have hj := single (N := N) (s := t) hc.right trivial
+    simp only [stepI] at hj
+    refine ((hb.trans (ht.cast ?_ rfl)).trans (hj.cast ?_ ?_)).trans hl <;> simp <;> omega
+
+theorem Run.link {a s t C p} (h : Run a s t) (hc : CodeAt C p (compile a)) :
+    ∃ c n, SRun C Resource.memoryEnd p s (p + (compile a).length) t c n :=
+  h.link_of_le (Nat.le_refl _) hc
+
+theorem Run.whole {a s t N} (h : Run a s t) (room : Resource.memoryEnd ≤ N) :
+    ∃ c n, SRun (compile a) N 0 s (compile a).length t c n := by
+  simpa only [Int.zero_add] using h.link_of_le room (codeAt_self _)
 
 end FormLang.Stage2.SafeLink
