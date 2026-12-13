@@ -44,6 +44,10 @@ def execution : Execution 2 where
 example : (execution.event 1).1 = true :=
   execution.peer_selected 0 (by decide) true (by rfl) (by decide)
 
+example : ∃ i, Live (execution.input 0) i ∧ (execution.event 0).1 ≠ i ∧
+    (execution.event 1).1 = i :=
+  (execution.tight_wait 0 (by decide) (by intro i; cases i <;> rfl)).2
+
 example : ∀ i, (execution.output 1).mem (slot i) = 0 :=
   (execution.terminal 1 (by decide)).mp rfl
 
@@ -53,7 +57,8 @@ example : (execution.output 0).mem result ≠ token false := by decide
 open Lean in
 run_meta do
   for n in #[``Execution.safe_input, ``Execution.safe_output, ``Execution.peer_selected,
-             ``Execution.bounded_wait, ``Execution.terminal, ``execution] do
+             ``Execution.bounded_wait, ``Execution.single_choice_misses,
+             ``Execution.tight_wait, ``Execution.terminal, ``execution] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
