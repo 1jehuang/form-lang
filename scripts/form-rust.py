@@ -49,9 +49,14 @@ def lower(text, name):
         def jump(target):
             return walk(target, state, stack | {pc})
 
+        # The value model copies a borrowed input. Reject reassignment or
+        # borrowing a temporary instead of silently snapshotting an alias.
+        for statement in graph[pc]:
+            require(statement.split(' = ', 1)[0] not in env, 'mutable input')
         lines = graph[pc]
         for line in lines[:-1]:
             if m := re.fullmatch(r'(_\d+) = &(_\d+);', line):
+                require(m[2] in env, 'borrow of temporary')
                 state[m[1]] = ('ref', read(m[2], 'str'))
             elif m := re.fullmatch(r'(_\d+) = const (false|true);', line):
                 state[m[1]] = ('bool', m[2])
