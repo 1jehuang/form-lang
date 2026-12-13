@@ -31,7 +31,10 @@ def main(src):
         run(path, 'baseline', original)
         # Exercise the Lean condition independently. The public envelope pin
         # would otherwise mask every executable and token mutation here.
-        for off in (0x107e, 0x108a, 0x108f, 0x109a, 0x10a9, 0x10af, 0x10b8, 0x10c5,
+        for off in (0x1015, 0x1059, 0x1061, 0x106b, 0x1072, 0x1078, 0x107c,
+                    0x2098, 0x209d, 0x20a0, 0x20a8, 0x20aa, 0x111c, 0x1121,
+                    0x133b, 0x1342, 0x1345, 0x1349, 0x1351, 0x1358,
+                    0x107e, 0x108a, 0x108f, 0x109a, 0x10a9, 0x10af, 0x10b8, 0x10c5,
                     0x112c, 0x113c, 0x20ae, 0x20b1, 0x3208, 0x380b, 0x381f,
                     0x1226, 0x123f, 0x1247, 0x1268, 0x127b, 0x128d, 0x129b, 0x12b4,
                     0x12bf, 0x12cc, 0x12f8, 0x1303,
@@ -44,7 +47,7 @@ def main(src):
                                     input=mutant, cwd=HERE.parents[1], capture_output=True)
             if result.returncode != 1 or b'FAIL: paired dispatcher initialization or executable bytes' not in result.stderr:
                 raise RuntimeError(f'certificate mutation at {off:#x}: {result.stderr!r}')
-        print('15 IDT, 12 interrupt, 8 call-site, 9 executable and 4 slot/peer mutations rejected by Lean')
+        print('20 TSS/resume, 15 IDT, 12 interrupt, 8 call-site, 9 executable and 4 slot/peer mutations rejected by Lean')
         patched = bytearray(original)
         for off in (0x8000, 0x12000):
             patched[off:off+2072] = bytes(range(256))*8 + bytes(24)

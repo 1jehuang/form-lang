@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootIDT
+import FormLang.Architecture.BootTSS
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -140,7 +140,9 @@ run_meta do
       ``BootInterrupt.timer, ``BootInterrupt.guards, ``BootInterrupt.issue_frame,
       ``BootInterrupt.dispatch, ``BootImageEntry.metadata, ``BootInterrupt.first,
       ``BootGate.linked, ``BootGate.normalized, ``BootGate.run_correct, ``BootGate.first,
-      ``BootIDT.selected, ``BootIDT.deny_timer_int, ``BootIDT.delivers, ``BootIDT.first] do
+      ``BootIDT.selected, ``BootIDT.deny_timer_int, ``BootIDT.delivers, ``BootIDT.first,
+      ``BootTSS.installed, ``BootTSS.selected, ``BootTSS.launched, ``BootTSS.write_frame,
+      ``BootTSS.resume_stack, ``BootTSS.first] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -164,7 +166,23 @@ private def delivery (b : ByteArray) (s : XSt) : Bool := Id.run do
   let user : Sys.X86Trap.St := {
     gpr := fun r => r + 123, rsp := 0x204ff0 / 8, rip := 0x200008,
     rflags := 0x602, cs := 0x23, ss := 0x1b, gs := 0, kgs := 0,
-    mem := fun _ => 0, rsp0 := (token false + 16384) / 8, lstar := 0, fmask := 0 }
+    mem := fun _ => 0, rsp0 := 0, lstar := 0, fmask := 0 }
+  let some tr := BootTSS.task b | return false
+  let some launch := BootTSS.launch b | return false
+  if tr != 0x1010c0 || launch.job != token false then return false
+  let mut bytes := BootByteWalk.segment b
+  for i in [false,true,false] do
+    let some r := BootTSS.resumeAt b (token i) | return false
+    let prior := bytes
+    bytes := BootTSS.writeStack bytes tr r
+    let incoming := BootTSS.fromBytes bytes tr user
+    if 8*incoming.rsp0 != token i + 16384 || r.restore != frame i ||
+        r.root != Sys.KBootPages.root (BootTSS.tenant i)*4096 ||
+        bytes (tr+3) != prior (tr+3) || bytes (tr+12) != prior (tr+12) then return false
+  let user := BootTSS.fromBytes bytes tr user
+  if (BootTSS.task (b.set! 0x209d 0x8b)).isSome then return false
+  if (BootTSS.launch (b.set! 0x2098 0x60)).isSome then return false
+  if (BootTSS.launch (b.set! 0x20a0 1)).isSome then return false
   if (BootIDT.invoke b 32 true s false user id).isSome then return false
   if (BootIDT.lookup (b.set! 0x3808 1) 128 true).isSome then return false
   if (BootIDT.lookup (b.set! 0x20af 0) 129 true).isSome then return false
@@ -214,7 +232,7 @@ def main (args : List String) : IO UInt32 := do
   unless BootInterrupt.Regression.delivery b s do
     IO.eprintln "FAIL: decoded user gate delivery or malformed jump control"
     return 1
-  IO.println "PASS: IDT targets, software timer denied, high word and limit controls, three linked stubs, seven saved words, malformed jump rejected"
+  IO.println "PASS: TSS A/B/A stack readback, descriptor controls, IDT targets, software timer denied, high word and limit controls, three linked stubs, seven saved words, malformed jump rejected"
   unless BootInterrupt.Regression.probe s do
     IO.eprintln "FAIL: supervisor interrupt-to-dispatch entry"
     return 1
