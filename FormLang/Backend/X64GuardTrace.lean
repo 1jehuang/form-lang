@@ -101,7 +101,7 @@ theorem compile_trace {s xs} (tr : Prefix.Trace Step (compileMachine (transform 
     ∃ ss, Prefix.Trace Sample s ss ∧ Prefix.Aligned Observes ss xs :=
   compile_trace_words tr (of_boolean inv)
 
-private theorem at_load {s v rd ra} (rel : Match s v) (ld : fetch v = some (.ld rd ra)) :
+theorem at_load {s v rd ra} (rel : Match s v) (ld : fetch v = some (.ld rd ra)) :
     s.image[s.pc]? = some (.effect (.basic (.ld rd ra))) ∧ v.buf = s.buf := by
   cases rel with
   | tested h => rw [fetch_tested h] at ld; cases ld

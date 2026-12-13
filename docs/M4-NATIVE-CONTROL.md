@@ -182,3 +182,18 @@ python3 scripts/check-proof.py FormLang/Backend/X64Tso{Control,Progress}.lean sc
 
 The targeted build and both proof checks passed. Existing dependency warnings
 are unrelated to this change. No new proof crossed the 500 ms advisory threshold.
+
+## Guarded loads under foreign shared writes
+
+`X64GuardEnv` interleaves guarded native traces with foreign steps that may
+store any 64-bit value at any address, including cells the code loads, stores
+or branches on. CPU state is unchanged by such a step. `GuardEnv.env_sim` maps
+each native trace to a source trace in which foreign steps reappear as the
+same memory updates, preserving `Related` at every sample. `load_drained`
+proves an empty local FIFO at every native ordinary load. The underlying
+`place_safe_env` holds because the may-pending analysis never consults memory
+values. The regression writes `W64 - 1` to the loaded cell, executes the guard
+and reaches the load with a drained FIFO. An unguarded store then load reaches
+the load with a pending write. No claim is made about the values loaded, and
+foreign steps must not change CPU state, so this does not model the peer's own
+FIFO or progress.

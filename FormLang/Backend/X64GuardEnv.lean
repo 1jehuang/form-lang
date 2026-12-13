@@ -1,0 +1,82 @@
+import FormLang.Backend.X64GuardTrace
+
+/-! Guarded CFG traces interleaved with foreign writes to arbitrary shared
+cells. A foreign step may store any 64-bit value at any address, including
+cells the native code loads, stores or branches on, but changes no CPU state.
+Each native trace still has a coherent source trace in which foreign steps
+appear as the same memory updates, and every ordinary load still runs with an
+empty local FIFO. Values read are whatever the environment left: nothing is
+claimed about them beyond the 64-bit bound. -/
+namespace FormLang.Backend.X64.TsoCfg.GuardEnv
+open Sys.Tso Control.Fence
+
+/-- Foreign memory update: arbitrary 64-bit memory, unchanged CPUs. -/
+def Foreign (x y : Machine) : Prop := y.cpus = x.cpus ∧ ∀ a, y.mem a < W64
+
+def EnvStep (x y : Machine) : Prop := Step x y ∨ Foreign x y
+
+/-- Source counterpart: a sampled step or the same foreign memory update. -/
+def SourceStep (c d : Control.Machine) : Prop :=
+  SampleStep c d ∨ (d.cpus = c.cpus ∧ ∀ a, d.mem a < W64)
+
+theorem env_sim {x xs} (tr : Prefix.Trace EnvStep x xs) {c}
+    (rel : Related c x) (inv : WordInv c) :
+    ∃ cs, Prefix.Trace SourceStep c cs ∧ Prefix.Aligned Related cs xs := by
+  induction tr generalizing c with
+  | stop => exact ⟨_,.stop _,.cons rel .nil⟩
+  | @next x y ys act _ ih =>
+    rcases act with act | ⟨cpus,words⟩
+    · obtain ⟨d,event,rd⟩ := step_sim rel act (inv.safe _ (.refl _))
+      have id : WordInv d := by
+        rcases event with rfl | st
+        · exact inv
+        · exact inv.run (.step st (.refl _))
+      obtain ⟨cs,ts,aligned⟩ := ih rd id
+      exact ⟨c::cs,.next (.inl event) ts,.cons rel aligned⟩
+    · let d : Control.Machine := ⟨c.cpus,y.mem⟩
+      have rd : Related d y := by
+        refine ⟨rfl,by simp [d,cpus,rel.len],fun i hc hx => ?_⟩
+        have hx' : i < x.cpus.length := cpus ▸ hx
+        simpa [d,cpus] using rel.cpu i hc hx'
+      obtain ⟨cs,ts,aligned⟩ := ih rd ⟨words,inv.2⟩
+      have event : SourceStep c d := .inr ⟨rfl,words⟩
+      exact ⟨c::cs,.next event ts,.cons rel aligned⟩
+
+private theorem env_run {g gs} (run : Prefix.Trace SourceStep g gs) :
+    ∀ d ∈ gs, EnvRun g d := by
+  induction run with
+  | stop => intro d hd; cases List.mem_singleton.mp hd; exact .refl _
+  | next h _ ih =>
+    intro d hd
+    rcases List.mem_cons.mp hd with rfl | hd
+    · exact .refl _
+    · rcases h with (rfl | h) | ⟨eq,_⟩
+      · exact ih d hd
+      · exact .step h (ih d hd)
+      · exact .env eq (ih d hd)
+
+/-- Every native ordinary load in any guarded trace with foreign shared
+writes has a drained local FIFO. -/
+theorem load_drained {s xs}
+    (tr : Prefix.Trace EnvStep (compileMachine (transform s)) xs)
+    (inv : WordInv s) (empty : ∀ u ∈ s.cpus, u.buf = [])
+    {x} (seen : x ∈ xs) {v} (cpu : v ∈ x.cpus) {rd ra} (ld : fetch v = some (.ld rd ra)) :
+    v.buf = [] := by
+  obtain ⟨gs,run,alignment⟩ := env_sim tr (compile_related _) (GuardTrace.transform_words inv)
+  obtain ⟨g,hg,rel⟩ := alignment.right_mem x seen
+  obtain ⟨i,hi,rfl⟩ := List.mem_iff_getElem.mp cpu
+  have hgi : i < g.cpus.length := rel.len.symm ▸ hi
+  obtain ⟨load,buf⟩ := GuardTrace.at_load (rel.cpu i hgi hi) ld
+  have reach := env_run run g hg
+  have member := List.getElem_mem hgi
+  have image : g.cpus[i].image ∈ (transform s).cpus.map Control.Cpu.image := by
+    rw [← reach.images]; exact List.mem_map_of_mem member
+  obtain ⟨u,hu,eq⟩ := List.mem_map.mp image
+  obtain ⟨source,_,rfl⟩ := List.mem_map.mp hu
+  rw [buf]
+  apply place_safe_env reach _ member (p := source.image) eq.symm load
+  intro w hw
+  obtain ⟨t,ht,rfl⟩ := List.mem_map.mp hw
+  exact empty t ht
+
+end FormLang.Backend.X64.TsoCfg.GuardEnv

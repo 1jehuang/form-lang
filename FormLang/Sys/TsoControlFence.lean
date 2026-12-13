@@ -228,4 +228,37 @@ theorem place_safe {x y} (run : Run x y) (empty : ∀ u ∈ x.cpus, u.buf = [])
   have yes := run_holds run (fun u hu _ h => False.elim (h (empty u hu))) v hv flow ne
   simp [unmarked load] at yes
 
+/-- Runs interleaved with environment steps that may rewrite any shared memory
+cell, including cells the placed code reads, but no CPU state. -/
+inductive EnvRun : Machine → Machine → Prop where
+  | refl (x) : EnvRun x x
+  | step {x y z} : Step x y → EnvRun y z → EnvRun x z
+  | env {x y z} : y.cpus = x.cpus → EnvRun y z → EnvRun x z
+
+theorem EnvRun.images {x y} (run : EnvRun x y) :
+    y.cpus.map Cpu.image = x.cpus.map Cpu.image := by
+  induction run with
+  | refl => rfl
+  | step h _ ih => exact ih.trans (run_images (.step h (.refl _)))
+  | env h _ ih => exact ih.trans (by rw [h])
+
+private theorem env_holds {x y d} (run : EnvRun x y) (h : ∀ u ∈ x.cpus, Holds d u) :
+    ∀ v ∈ y.cpus, Holds d v := by
+  induction run with
+  | refl => exact h
+  | step act _ ih => exact ih (run_holds (.step act (.refl _)) h)
+  | env eq _ ih => exact ih (eq ▸ h)
+
+/-- `place_safe` under arbitrary foreign memory writes between steps. The
+analysis never consults memory values, so foreign writes cannot fill a FIFO. -/
+theorem place_safe_env {x y} (run : EnvRun x y) (empty : ∀ u ∈ x.cpus, u.buf = [])
+    {v} (hv : v ∈ y.cpus) {p} (image : v.image = place p) {r a}
+    (load : v.image[v.pc]? = some (.effect (.basic (.ld r a)))) : v.buf = [] := by
+  rw [image] at load
+  apply Decidable.byContradiction
+  intro ne
+  have flow : Flow v.image (lifted p) := image.symm ▸ place_flow p
+  have yes := env_holds run (fun u hu _ h => False.elim (h (empty u hu))) v hv flow ne
+  simp [unmarked load] at yes
+
 end FormLang.Sys.Tso.Control.Fence
