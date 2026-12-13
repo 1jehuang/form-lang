@@ -143,7 +143,8 @@ run_meta do
       ``BootIDT.selected, ``BootIDT.deny_timer_int, ``BootIDT.delivers, ``BootIDT.first,
       ``BootTSS.installed, ``BootTSS.selected, ``BootTSS.launched, ``BootTSS.write_frame,
       ``BootTSS.resume_stack, ``BootTSS.first, ``BootRestore.returns,
-      ``BootRestore.delayed, ``BootRestore.roundtrip] do
+      ``BootRestore.delayed, ``BootRestore.roundtrip, ``BootRestore.dispatch_retains,
+      ``BootRestore.timer_return] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -207,6 +208,22 @@ private def delivery (b : ByteArray) (s : XSt) : Bool := Id.run do
     if (BootRestore.execute b (BootRestore.view broken false scratch)).isSome then return false
     let some y := handler noop noop x | return false
     if y.df || y.r 2 != resume false (g != .exit) then return false
+  -- A live last job takes the zero-peer branch. Exercise actual wrapper
+  -- pushes, body execution, pops and reload before consuming the trap frame.
+  let single := (s.setM (token true) 0).setM (token false+40) 2
+  let some irq := BootIDT.invoke b 32 false single false user id | return false
+  let some args := handler noop noop irq | return false
+  let entered := BootCallSite.issue BootCallSite.service args
+  let body := BootNativeExecution.evaluate (execL (pro 0) entered)
+  let returned := execL epi body.1
+  let resumed := BootCallSite.reload BootCallSite.service returned
+  if body.2 != 8 || resumed.r 0 != token false ||
+      BootCallSite.nextPC BootCallSite.service returned != BootCallSite.service.resumePC then
+    return false
+  let some out := BootRestore.execute b (BootRestore.view resumed false {user with gpr := fun _ => 0})
+    | return false
+  if out.rip != user.rip || out.rsp != user.rsp || out.cs != user.cs || out.ss != user.ss ||
+      out.rflags != user.rflags || !regs.all (fun r => out.gpr r == user.gpr r) then return false
   -- A wrong relative branch may not be treated as a successful handoff.
   let bad := b.set! 0x1228 0x11
   return (BootGate.runGate bad s false .timer user id).isNone
@@ -245,7 +262,7 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "FAIL: decoded user gate delivery or malformed jump control"
     return 1
   IO.println "PASS: TSS A/B/A stack readback, descriptor controls, IDT targets, software timer denied, high word and limit controls, three linked stubs, seven saved words, malformed jump rejected"
-  IO.println "PASS: linked POP/IRETQ, 15 registers and five frame words, noncanonical return rejected"
+  IO.println "PASS: last-job timer through wrapper and linked POP/IRETQ, 15 registers and five frame words, noncanonical return rejected"
   unless BootInterrupt.Regression.probe s do
     IO.eprintln "FAIL: supervisor interrupt-to-dispatch entry"
     return 1

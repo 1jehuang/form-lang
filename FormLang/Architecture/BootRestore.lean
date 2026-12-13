@@ -170,4 +170,110 @@ theorem roundtrip {b : ByteArray} (cert : PairedImage.accept b = true) (u : St)
   rw [BootIDT.delivers cert]
   exact BootGate.run_correct (u := BootTSS.setStack (BootTSS.planned b false) u) cert cs (BootTSS.stack cert (BootTSS.selected cert false) u).1 s g gf
 
+private theorem disjoint (i j : Bool) (k : Nat) (hk : k < 22) :
+    let a := frame j + 8*k
+    (a < BootWrapped.stack i - 48 ∨ BootWrapped.stack i + 8 ≤ a) ∧
+      a ≠ 8*slot i ∧ a ≠ 8*result ∧ a ≠ BootWrapped.stack i := by
+  have bounds : frame j + 168 < BootWrapped.stack i - 48 ∨ BootWrapped.stack i + 8 ≤ frame j := by
+    cases i <;> cases j <;> decide
+  have jobs : frame j + 168 < 8*slot i ∨ 8*slot i < frame j := by
+    cases i <;> cases j <;> decide
+  have dest : 8*result < frame j := by cases j <;> decide
+  dsimp only; omega
+
+private theorem reload_memory {z : XSt} {c : BootCallSite.Site} (hit : Dispatch.Low.Hit z.m c.reload false) :
+    (BootCallSite.reload c z).m.mem = z.m.mem := by
+  let a := (exec1 .ret z).set 0 c.reload
+  have eq : a.m.reg 0 = c.reload := rfl
+  have tr := Dispatch.Low.translate (m := a.m) (a := c.reload) (w := false) hit
+  change (exec1 (.ld 0 0) a).m.mem = z.m.mem
+  simp only [exec1,x86,X86.step,eq,tr]; rfl
+
+/-- Every completed dispatcher execution preserves both context frames,
+including CALL's stack write, wrapper saves, result store and the reload.
+There is no premise that the native body preserves either frame. -/
+theorem dispatch_retains {x z : XSt} {i keep : Bool} {n : Nat}
+    (h : BootCallSite.Ready x i keep)
+    (path : XSteps Dispatch.program 0 (BootCallSite.issue BootCallSite.service x) 24 z n)
+    (j : Bool) : Retained j x (BootCallSite.reload BootCallSite.service z) := by
+  obtain ⟨args,en,sv,_,mem,read⟩ := BootCallSite.prepare h
+  have sp := (BootCallSite.issued h).2.1
+  generalize BootCallSite.issue BootCallSite.service x = s at args en sv mem read sp path
+  obtain ⟨v,run,stop,_,_,_,_,out,hits⟩ := Dispatch.Low.wrapped en _ sv
+  obtain ⟨rfl,_⟩ := ret_det stop path run
+  have cur : s.r 7 = slot i := args.1
+  have dest : s.r 1 = result := args.2.2.2
+  intro k hk
+  obtain ⟨far,job,res,stack⟩ := disjoint i j k (by omega)
+  have outside : Dispatch.Low.Outside s (frame j+8*k) := by unfold Dispatch.Low.Outside; rw [sp]; exact far
+  rw [reload_memory (c := BootCallSite.service) (z := z) (hits _ _ read),out _ outside,
+    Dispatch.Low.writes,cur,dest,mem]
+  simp only [X86.upd,ite_eq_right res,ite_eq_right job,ite_eq_right stack]
+
+private theorem timer_retains {x u : XSt} {i : Bool} (h : Incoming x i)
+    (irq : x.m.mem (x.r RSP) = 32) (live : decision x i = true)
+    {trace service : Hook} (ok : handler trace service x = some u) : Retained i (save x) u := by
+  obtain ⟨cs,rsp,root⟩ := guards ok
+  have saved := save_correct h
+  have eq := (classify_saved saved trace).2.1
+  unfold handler at ok
+  generalize save x = y at ok saved eq rsp root ⊢
+  let a := y.set 3 (y.m.mem current)
+  have job : a.r 3 = token i := saved.active
+  have vec : a.m.mem (a.r RSP+120) = 32 := by
+    rw [show a.r RSP = frame i from saved.sp]; exact (saved.fields 0).trans irq
+  have path : route a = .timer := ite_eq_left vec
+  have sp : a.r RSP = a.r 3 + 0x3f50 := rsp
+  have cr : a.m.cr3 = a.m.mem (a.r 3+8) := root
+  unfold a at sp cr path
+  simp only [cs,sp,cr,path,beq_self_eq_true,ite_true] at ok
+  change some (finish service (classify a)) = some u at ok
+  have choose : keep (a.m.mem (a.r RSP+120)) (a.m.mem (a.r 3+40))
+      (continuation a.m.mem (a.r RSP)) = true := by
+    simp only [path,ite_true] at eq
+    exact eq.trans live
+  have nz : (classify a).r 2 ≠ 0 := by
+    simp only [classify,set_r,ite_true,choose]; rw [job]
+    cases i <;> decide
+  have same := Option.some.inj ok
+  rw [finish,ite_eq_right nz] at same
+  subst u
+  intro k _
+  have ne : frame i+8*k ≠ a.r 3+40 := by
+    have lt : token i+40 < frame i := by cases i <;> decide
+    rw [job]; omega
+  simp only [classify,set_mem,charge,vec,ite_true,XSt.setM,X86.upd,ite_eq_right ne]
+  rfl
+
+/-- When the peer has retired and a timer keeps this job, neither service
+hook runs. The real reload selects this job and no separate assumption of
+frame retention is needed between save and the linked restore slice. -/
+theorem timer_return {b : ByteArray} (cert : PairedImage.accept b = true)
+    {x : XSt} {i : Bool} (h : Incoming x i) (irq : x.m.mem (x.r RSP) = 32)
+    (live : decision x i = true) (alone : x.m.mem (8*slot (!i)) = 0)
+    (alignedSP : x.m.mem (x.r RSP+40) % 8 = 0) (trace service : Hook) (s : St) :
+    ∃ u z v, handler trace service x = some u ∧
+      XSteps Dispatch.program 0 (BootCallSite.issue BootCallSite.service u) 24 z 21 ∧
+      (BootCallSite.reload BootCallSite.service z).r 0 = token i ∧
+      BootCallSite.nextPC BootCallSite.service z = BootCallSite.service.resumePC ∧
+      execute b (view (BootCallSite.reload BootCallSite.service z) i s) = some v ∧
+      (∀ r ∈ regs, v.gpr r = x.r r) ∧ v.rip = x.m.mem (x.r RSP+16) ∧
+      v.cs = 0x23 ∧ v.rflags = x.m.mem (x.r RSP+32) ∧
+      8*v.rsp = x.m.mem (x.r RSP+40) ∧ v.ss = x.m.mem (x.r RSP+48) ∧ cpl v = 3 := by
+  have canon : canonical (x.m.mem (x.r RSP+16)) := by
+    have l := live
+    simp only [BootInterrupt.decision,keep,valid,Bool.and_eq_true,decide_eq_true_eq] at l
+    exact .inl (Nat.lt_trans l.2.2 (by decide))
+  obtain ⟨u,z,ok,path,_,reload,pc⟩ := BootInterrupt.dispatch cert h trace service
+  obtain ⟨w,other,ready,_⟩ := to_call h trace service
+  rw [ok] at other; cases other
+  have pre := timer_retains h irq live ok
+  have post := dispatch_retains ready path i
+  have all : Retained i (save x) (BootCallSite.reload BootCallSite.service z) :=
+    fun k hk => (post k hk).trans (pre k hk)
+  obtain ⟨v,rest⟩ := delayed cert (save_correct h) all s canon h.cs alignedSP
+  have nz : token i ≠ 0 := by cases i <;> decide
+  simp only [alone,live,BootDispatch.pick,resume,ite_true,Dispatch.ticks,ite_eq_right nz] at path reload pc
+  exact ⟨u,z,v,ok,path,reload,pc,rest⟩
+
 end FormLang.Architecture.BootRestore

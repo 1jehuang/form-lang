@@ -203,7 +203,7 @@ def decision (x : XSt) (i : Bool) :=
   keep (x.m.mem (x.r RSP)) (x.m.mem (token i + 40))
     (valid (x.m.mem (x.r RSP+48)) (x.m.mem (x.r RSP+40)) (x.m.mem (x.r RSP+16)))
 
-private theorem classify_saved {x y : XSt} {i : Bool} (h : Saved x y i) (trace : Hook) :
+theorem classify_saved {x y : XSt} {i : Bool} (h : Saved x y i) (trace : Hook) :
     let a := y.set 3 (y.m.mem current)
     let z := if route a = .timer then a else trace.run a
     Boundary z i ∧

@@ -90,7 +90,7 @@ private theorem args_correct {x : XSt} {i keep : Bool} (h : Ready x i keep) :
   rw [ptr] at d
   exact ⟨a,b,c,d⟩
 
-private theorem issued {x : XSt} {i keep : Bool} (h : Ready x i keep) :
+theorem issued {x : XSt} {i keep : Bool} (h : Ready x i keep) :
     let u := issue service x
     abi (Low.view u) i keep ∧ u.r RSP = stack i ∧ u.df = false ∧
     u.m.mem = X86.upd x.m.mem (stack i) service.returnPC ∧ Low.Stable x u := by
