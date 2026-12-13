@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootCacheWalk
+import FormLang.Architecture.BootByteWalk
 
 namespace FormLang.Architecture.BootCacheWalk.Regression
 open X86 Sys.KBootPages BootCacheLive
@@ -26,7 +26,9 @@ example (b : ByteArray) (mem : Nat → Nat) : ¬ Ready b .a (BootCache.stale mem
 
 open Lean in
 run_meta do
-  for n in #[``walkFrom_image, ``LeafImage.walk, ``xmiss_walk,
+  for n in #[``BootByteWalk.segment_realizes, ``BootByteWalk.four_levels,
+             ``BootByteWalk.cache_corresponds, ``BootByteWalk.realized_walk,
+             ``walkFrom_image, ``LeafImage.walk, ``xmiss_walk,
              ``LeafImage.frame_bounds, ``LeafImage.cache_safe, ``xmiss_safe,
              ``xlate_safe, ``xlate_no_cross, ``load_safe, ``Ready.initial,
              ``Ready.load, ``Ready.loads, ``Ready.switch, ``interpreted_tables,
@@ -65,6 +67,19 @@ private def probes (b : ByteArray) (t : Tenant) : Bool := Id.run do
   let mut s := initial b t
   for i in List.range 512 do
     let va := 0x200000 + i*4096
+    -- Cold byte walk against the ELF itself, including the physical PTE
+    -- address and the accessed-bit update on each mapped leaf.
+    let bytes := BootByteWalk.segment b
+    let walk := BootByteWalk.fromCache bytes (initial b t) va
+    if walk.2.1 != 4 then return false
+    match walk.1 with
+    | none => if (expectedPA t i false).isSome then return false
+    | some l =>
+      if !l.u || some l.frame != expectedPA t i false ||
+          l.w != (expectedPA t i true).isSome ||
+          l.addr != (Sys.KBootPages.root t + 3)*4096 + 8*i ||
+          BootByteWalk.word walk.2.2 l.addr != setA (BootByteWalk.word bytes l.addr) then
+        return false
     s := { s with reg := fun r => if r = 1 then va else s.reg r }
     if (xlate s va false).1 != expectedPA t i false then return false
     s := (step (.ld 0 1) s).1
@@ -112,5 +127,5 @@ def main (args : List String) : IO UInt32 := do
       !FormLang.Architecture.BootCacheWalk.Regression.switchProbe b then
     IO.eprintln "FAIL: normalized live walk/fill regression"
     return 1
-  IO.println "PASS: both tenants, all 512 PT slots read/write, TLB/A-D checks, supervisor/prefix faults, same-PCID switches, explicit literal-byte normalization seam"
+  IO.println "PASS: both tenants, all 512 PT slots byte-walk and normalized read/write, TLB/A-D checks, supervisor/prefix faults, same-PCID switches, explicit literal-byte normalization seam"
   return 0

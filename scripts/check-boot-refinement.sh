@@ -6,9 +6,9 @@ if (( $# > 1 )); then echo 'usage: check-boot-refinement.sh [artifact-directory]
 out=${1:-$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/boot-refinement.XXXXXXXX")}
 mkdir -p -- "$out"
 # A fresh paired image is mandatory. Never silently test a stale local ELF.
-lake build FormLang.Architecture.BootCacheLive FormLang.Architecture.BootCacheWalk \
+lake build FormLang.Architecture.BootCacheLive FormLang.Architecture.BootByteWalk \
     FormLang.Architecture.BootCacheData \
-    FormLang.Architecture.BootNativeExecution FormLang.Backend.X64CarveLow \
+    FormLang.Architecture.BootNativeStop FormLang.Backend.X64CarveLow \
     FormLang.Backend.X64Trap
 scripts/serverless.sh
 python3 scripts/kpages/test.py .lake/serverless/paired.elf

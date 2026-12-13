@@ -12,6 +12,7 @@ import FormLang.Sys.Examples
 open Lean FormLang in
 run_meta do
   for n in #[``Stage2.SysCompiler.compiler_gen, ``Stage2.pipeline_code,
+             ``Stage2.pipeline_prefix_agreement, ``Stage2.pipeline_reject_suffix,
              ``Stage2.pipeline_reject_trailing, ``Stage2.SysValidate.guard_spec,
              ``Stage2.SysValidate.checkedFrontend_accept,
              ``Stage2.SysValidate.checkedFrontend_reject_isa,

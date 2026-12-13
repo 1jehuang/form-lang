@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootNativeExecution
+import FormLang.Architecture.BootNativeStop
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -28,25 +28,20 @@ private def Cached (m : X86.MSt) (a : Nat) (write : Bool) : Prop :=
 private theorem cached_hit {m a w} (h : Cached m a w) : Low.Hit m a w :=
   ⟨h.1, _, h.2⟩
 
-/-- Explicit cached translation witnesses, not an assumed Entry oracle. -/
-theorem entries : ∀ n, n < 4 → Low.Entry (input initial keep n) := by
-  intro n hn
-  have cases : n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3 := by omega
-  rcases cases with rfl | rfl | rfl | rfl
-  all_goals
-    refine ⟨?_, ?_, ?_, ?_, ?_⟩
-    · decide +kernel
-    · decide +kernel
-    · apply cached_hit; unfold Cached; decide +kernel
-    · apply cached_hit; unfold Cached; decide +kernel
-    · apply cached_hit; unfold Cached; decide +kernel
+/-- Check translation permissions once, not at every computed input. -/
+theorem ready : Translation initial := by
+  constructor
+  · decide +kernel
+  · intro i w
+    cases i <;> cases w <;> apply cached_hit <;> unfold Cached <;> decide +kernel
+  · apply cached_hit; unfold Cached; decide +kernel
 
-theorem active : Active initial keep 4 := by
-  intro n hn
-  have cases : n = 0 ∨ n = 1 ∨ n = 2 := by omega
-  rcases cases with rfl | rfl | rfl <;> decide +kernel
+def history := drive initial keep 6 initialized ready
 
-def history : History 4 := execution initial keep 4 initialized entries active
+theorem length_eq : count initial keep 6 = 4 := by decide +kernel
+example : count initial keep 0 = 0 := rfl
+example : count initial (fun _ => true) 3 = 3 := by decide +kernel
+example : count initial (fun _ => false) 3 = 2 := by decide +kernel
 
 example : (List.range 4).map history.caller = [false, true, false, false] := by decide +kernel
 example : (List.range 4).map (fun n => (Low.view (history.output n)).mem result) =
@@ -55,31 +50,31 @@ example : (List.range 4).map history.retired = [9, 9, 8, 8] := by decide +kernel
 example : (List.range 4).map (fun n => (history.cost n).get .instr) = [5, 5, 4, 4] := by
   decide +kernel
 example (n : Nat) (hn : n < 4) : history.retired n = (history.cost n).get .instr + 4 :=
-  history.cost_mapping n hn
+  history.cost_mapping n (by rw [length_eq]; exact hn)
 
 example : history.caller 0 = true ∨ history.caller 1 = true :=
-  history.bounded_wait 0 (by decide) true (by unfold Live; decide +kernel)
+  history.bounded_wait 0 (by rw [length_eq]; decide) true (by unfold Live; decide +kernel)
 
 example : (Low.view (history.output 0)).mem result ≠ token false := by decide +kernel
 
 example : ∀ n, n < 4 →
     (Low.view (history.output n)).mem = (BootExecution.evaluate (Low.view (history.input n))).1.mem :=
-  history.output_memory
+  fun n hn => history.output_memory n (by rw [length_eq]; exact hn)
 
 example : (Low.view (history.output 2)).mem (slot true) =
     (Low.view (history.input 2)).mem (slot true) := by
   have caller : history.caller 2 = false := by decide +kernel
-  simpa only [caller, Bool.not_false] using history.peer_preserved 2 (by decide)
+  simpa only [caller, Bool.not_false] using history.peer_preserved 2 (by rw [length_eq]; decide)
 
 example : (Low.view (history.input 3)).mem (slot true) = 0 :=
   history.retired_stays_retired true (n := 2) (m := 3)
-    (by decide) (by decide) (by decide +kernel)
+    (by decide) (by rw [length_eq]; decide) (by decide +kernel)
 
 example : ∀ i, (Low.view (history.output 3)).mem (slot i) = 0 :=
-  (history.terminal 3 (by decide)).mp (by decide +kernel)
+  (history.terminal 3 (by rw [length_eq]; decide)).mp (by decide +kernel)
 
 example : (Low.view (history.output 1)).mem result = token (history.caller 2) :=
-  history.returned_token 1 (by decide)
+  history.returned_token 1 (by rw [length_eq]; decide)
 
 example : ¬ Active initial keep 5 := by
   intro h
@@ -96,8 +91,9 @@ run_meta do
       ``evaluate_agrees, ``execution,
       ``History.execution, ``History.output_memory, ``History.native_count, ``History.cost_mapping,
       ``History.returned_token, ``History.peer_preserved, ``History.bounded_wait,
-      ``History.terminal, ``History.retired_stays_retired, ``initialized, ``entries,
-      ``active, ``history] do
+      ``History.terminal, ``History.retired_stays_retired, ``initialized, ``ready,
+      ``input_entry, ``count_spec, ``History.two_retirements, ``History.zero_requires_two,
+      ``drive, ``stopped, ``length_eq, ``history] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
