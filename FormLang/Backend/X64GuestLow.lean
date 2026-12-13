@@ -281,6 +281,7 @@ structure Post (b : ByteArray) (t : Tenant) (q : Request) (x y : XSt) (n : Nat) 
   hit : Hit t y.m
   stack : y.r RSP = x.r RSP
   baseZero : y.r GP = 0
+  canonical : (y.r 8 = 0 ∧ y.r 9 = 0) ∨ (y.r 8 = 1 ∧ y.r 9 < 256)
   answer : reply y = (engine q.input q.code).elim .invalid Response.result
   predicted : predict b t = some (reply y)
   bound : n ≤ 95 * q.code.length + 60
@@ -300,6 +301,23 @@ private theorem rebase {p x y pc s pc' s' c n}
     | basic b => cases b <;> exact safe
     | _ => exact safe
 
+private theorem byte_result {m a p n g v} (small : a < 256)
+    (e : KGuest.interpret m a p n g = some v) : v < 256 := by
+  induction n generalizing a p g with
+  | zero => simp [KGuest.interpret] at e; exact e ▸ small
+  | succ n ih =>
+    cases g with
+    | zero => simp [KGuest.interpret] at e
+    | succ g =>
+      rw [KGuest.interpret] at e
+      cases op : KGuest.step a (m p) with
+      | none => simp [op] at e
+      | some k =>
+        rw [op] at e
+        apply ih (a := k) (p := p+1) (g := g) _ e
+        unfold KGuest.step at op
+        split at op <;> simp at op <;> omega
+
 theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
     ∃ y n, XSteps guestProgram 0 x stop y n ∧ Post b t q x y n := by
   let p := project b t x
@@ -314,7 +332,7 @@ theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
     intro j hj
     rw [e.payload j hj]
     exact (payload_word b t (fun j => x.m.mem j % W) (Nat.lt_of_lt_of_le hj h.len)).symm
-  obtain ⟨s,c,n,z,run,_,steps,rep,ret,ok,val,answer,_,bound⟩ := guest_loaded (E := env p p) a.load a.span high
+  obtain ⟨s,c,n,z,run,contract,steps,rep,ret,ok,val,answer,_,bound⟩ := guest_loaded (E := env p p) a.load a.span high
   have lowRun : SRun guestCode (env p x) 0 (source b t x) guestCode.length s c n := rebase run
   obtain ⟨y,path,low,keep⟩ := follow a.load rfl .refl lowRun dat (enter h e)
   have same : ∀ r u, homeO r = some u → z.r u = if u = 6 then X86.KBASE / 8 + y.r u else y.r u := by
@@ -324,9 +342,15 @@ theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
     unfold reply
     rw [← show z.r 8 = y.r 8 from same 4 8 rfl, ← show z.r 9 = y.r 9 from same 5 9 rfl,ok,val]
     exact answer
+  have canon : (y.r 8 = 0 ∧ y.r 9 = 0) ∨ (y.r 8 = 1 ∧ y.r 9 < 256) := by
+    rw [← show z.r 8 = y.r 8 from same 4 8 rfl, ← show z.r 9 = y.r 9 from same 5 9 rfl,ok,val,
+      contract.output.status,contract.output.result,a.load.arg]
+    cases eq : KGuest.interpret _ _ _ _ _ with
+    | none => exact .inl ⟨rfl,rfl⟩
+    | some v => exact .inr ⟨rfl,byte_result q.input.toNat_lt eq⟩
   have frame := congrArg X86.MSt.mem keep
   exact ⟨y,n,by simpa [stop,start] using path,ret,frame,keep,
-    (dat.keep keep).hit,low.rsp,low.gpx,result,by rw [prediction h,result],bound,z,steps,same⟩
+    (dat.keep keep).hit,low.rsp,low.gpx,canon,result,by rw [prediction h,result],bound,z,steps,same⟩
 
 theorem every_return {b t q x y n} (h : Input b t q) (e : Entry b t q x)
     (path : XSteps guestProgram 0 x stop y n) : Post b t q x y n := by

@@ -1,6 +1,6 @@
 import FormLang.Architecture.ServiceCapstone
 import FormLang.Backend.X64ServiceWire
-import FormLang.Backend.X64GuestShim
+import FormLang.Backend.X64GuestCall
 import FormLang.Architecture.PairedImage
 open FormLang.Sys.KBootPages
 
@@ -35,7 +35,7 @@ def main (args : List String) : IO UInt32 := do
   if !FormLang.Backend.X64.Placement.layout b .a || !FormLang.Backend.X64.Placement.layout b .b then
     IO.eprintln "FAIL: invalid private job addresses or saved stack"
     return 1
-  if !FormLang.Backend.X64.Guest.Shim.check b then
+  if !FormLang.Backend.X64.Guest.Shim.check b || !FormLang.Backend.X64.Guest.Exit.check b then
     IO.eprintln "FAIL: invalid user shim, output stores or exit interrupt"
     return 1
   if !probes b .a || !probes b .b then

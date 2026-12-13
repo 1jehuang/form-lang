@@ -1,4 +1,5 @@
 import FormLang.Backend.X64GuestLow
+import FormLang.Backend.X64StackLow
 import FormLang.Sys.X86Trap
 
 /-! Long-mode `.user` ingress only. The profile is an additional check, not
@@ -186,6 +187,7 @@ structure Post (b : ByteArray) (t : Tenant) (q : Request) (x y : XSt) : Prop whe
   ret : y.m.mem (slotPA t) = 0x200039
   fit : ∀ r, y.r r < W
   entry : Low.Entry b t q (y.set GP 0)
+  stable : Dispatch.Low.Stable x y
 
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 800000 in
@@ -231,7 +233,7 @@ theorem stage {b t q x} (h : Input b t q) (bytes : check b) (e : Ready b t x)
     · subst r; exact show 0x204ff8 < W by decide
     rw [keep r h7 h6 h2 h1 h4]; exact e.fit r
   refine ⟨rfl,cur,rfl,rfl,⟨small,h.len,h.len⟩,?_,keep,rfl,e.df,rfl,?_,fit,
-    ⟨e.hit,rfl,rfl,cur,rfl,rfl,?_,?_⟩⟩
+    ⟨e.hit,rfl,rfl,cur,rfl,rfl,?_,?_⟩,⟨rfl,rfl,rfl,rfl,rfl,rfl⟩⟩
   · change 8 * y.r 6 = _
     rw [cur]; cases t <;> decide
   · cases t <;> rfl

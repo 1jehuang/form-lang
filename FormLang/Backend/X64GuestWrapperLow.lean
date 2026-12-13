@@ -299,6 +299,7 @@ structure Post (b : ByteArray) (t : Tenant) (q : Request) (x z : XSt) (n : Nat) 
   slot : X86.xlate z.m (z.r RSP) false = (some (stackPA t top),z.m.tlb,0,z.m.mem)
   intact : address t z = address t x
   abi : ∀ rip, Hardware.SysVLeaf.returned (proj x rip) (proj (exec1 .ret z) (address t z)) (address t x)
+  canonical : (z.r 0 = 0 ∧ z.r 2 = 0) ∨ (z.r 0 = 1 ∧ z.r 2 < 256)
   answer : response z = (engine q.input q.code).elim .invalid Response.result
   predicted : predict b t = some (response z)
   bound : n ≤ 95 * q.code.length + 75
@@ -309,7 +310,7 @@ private theorem finish {b t q x u y z n} (e : Entry b t q x) (p : Low.Post b t q
   have ra : address t z = address t x := by
     unfold address; rw [r.outside _ (Or.inr (Nat.le_refl _))]
   have ans : response z = reply y := by unfold response reply; rw [r.ok,r.value]
-  refine ⟨terminal,r.stable,r.rsp,r.regs,r.outside,?_,ra,?_,ans.trans p.answer,
+  refine ⟨terminal,r.stable,r.rsp,r.regs,r.outside,?_,ra,?_,by rw [r.ok,r.value]; exact p.canonical,ans.trans p.answer,
     by rw [ans,p.predicted],by have := p.bound; omega⟩
   · rw [r.rsp,e.rsp]
     exact stack_translate (keep r.stable e.stack) ((frame_bytes _).mpr (by decide)) false
