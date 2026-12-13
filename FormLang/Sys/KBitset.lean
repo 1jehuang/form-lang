@@ -15,7 +15,7 @@ def encode (bits : List Bool) : List UInt8 := bits.map fun b => if b then 1 else
 def request (owner epoch : Nat) (bits : List Bool) : Request :=
   { owner, epoch, input := 0, code := encode bits }
 
-private theorem sum (bits : List Bool) (m : Nat → Nat) (a p : Nat)
+theorem count_span (bits : List Bool) (m : Nat → Nat) (a p : Nat)
     (fits : a + bits.length < 256)
     (data : ∀ i, i < bits.length → m (p+i) = loadCode (encode bits) i) :
     KGuest.interpret m a p bits.length bits.length = some (a + bits.count true) := by
@@ -39,7 +39,7 @@ private theorem sum (bits : List Bool) (m : Nat → Nat) (a p : Nat)
 
 theorem exact_count (bits : List Bool) (fits : bits.length < 256) :
     engine 0 (encode bits) = some (UInt8.ofNat (bits.count true)) := by
-  have h := sum bits (loadCode (encode bits)) 0 0 (by simpa using fits) (by simp)
+  have h := count_span bits (loadCode (encode bits)) 0 0 (by simpa using fits) (by simp)
   rw [engine,show (encode bits).length = bits.length by simp [encode]]
   simpa using congrArg (Option.map UInt8.ofNat) h
 
