@@ -82,21 +82,21 @@ theorem append {C N a s b t d u c₁ n₁ c₂ n₂}
     rw [Cost.add_assoc, Nat.add_assoc]
     exact .step hf hs safe (ih k)
 
-private def Path (C : List Instr) (N : Nat) (p : Int) (s : MSt) (q : Int) (t : MSt) : Prop :=
+def Path (C : List Instr) (N : Nat) (p : Int) (s : MSt) (q : Int) (t : MSt) : Prop :=
   ∃ c n, SRun C N p s q t c n
 
-private theorem Path.trans {C N a s b t d u} (h : Path C N a s b t) (k : Path C N b t d u) :
+theorem Path.trans {C N a s b t d u} (h : Path C N a s b t) (k : Path C N b t d u) :
     Path C N a s d u := by
   obtain ⟨_, _, h⟩ := h
   obtain ⟨_, _, k⟩ := k
   exact ⟨_, _, append h k⟩
 
-private theorem Path.cast {C N a s b t a' b'} (h : Path C N a s b t)
+theorem Path.cast {C N a s b t a' b'} (h : Path C N a s b t)
     (ha : a = a') (hb : b = b') : Path C N a' s b' t := by
   subst ha hb
   exact h
 
-private theorem single {C N p i s} (hc : CodeAt C p [i]) (safe : Safe N i s) :
+theorem single {C N p i s} (hc : CodeAt C p [i]) (safe : Safe N i s) :
     Path C N p s (stepI i p s).1 (stepI i p s).2.1 :=
   ⟨_, _, .step hc.one rfl safe .refl⟩
 
