@@ -88,3 +88,39 @@ Clang ASan + UBSan builds of the C++ driver passed both fixtures and six
 synthetic nine-string inputs covering 512–1001 bytes and variable alphabets.
 These tools do not instrument the emitted assembly itself. The mathematical
 coverage check and differential comparisons are separate checks.
+
+## Analytical optimality, without a schedule search
+
+[MyersOracle.lean](../../../FormLang/Experiments/MyersOracle.lean) asks a
+stronger question than counting lanes: can a correct adaptive strategy infer a
+missing distance? Its only input access is a batch of at most `k` exact pair
+distances per round. Word lengths and indices are known. Computation between
+queries is free. Queries can be arbitrary pairs, not necessarily sharing a text.
+
+* `lower` proves that for any fixed positive lengths and `n ≤ 256`, some
+  input forces all `n(n−1)/2` pairs. Give each word its own repeated byte.
+  Merging two symbols preserves all other distances, even at unequal lengths.
+  A skipped pair would give two indistinguishable transcripts but different
+  correct answers. `optimal` proves that for `n = 2k+1`, the strategy asking
+  for each word's `k` cyclic predecessors attains the lower bound in `n` rounds.
+* `nine` still requires nine rounds of four for nine **distinct nonconstant**
+  equal-length words of any length at least three. For length 750, use
+  `nine 747`. Use 748 common bytes of value 255 followed by `i,i` in word i.
+  All pairs have distance two. Changing the penultimate byte of i to j makes
+  only that pair distance one. The last bytes keep all words distinct. A single
+  edit between equal lengths can only substitute, so the shared prefix cannot
+  create any cheaper answer. The proof works on the Levenshtein recurrence.
+* `cyclic_cover` and `window_cover` prove coverage by the short or wrapping
+  gap between indices. `lane_correspondence` identifies the reversed lanes in
+  `packed9`; three groups of three text windows realize the nine logical rounds.
+
+A logical round is **not** a CPU instruction, a physical triple call or a
+64-bit block. The lower bound concerns worst-case distance queries, not this
+specific file. The hard inputs are deliberately easy for a program reading
+raw bytes: it could strip the common prefix and inspect the last two bytes.
+This is why the result does not certify Myers, the hybrid driver or CPU time.
+
+```sh
+lake build FormLang.Experiments.MyersOracle
+scripts/check-proof.py FormLang/Experiments/MyersOracle.lean
+```
