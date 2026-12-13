@@ -4,7 +4,6 @@ The image is instruction memory, not a program to compare against here.
 See SelfHost.ser, Sys/Encode.lean and Isa.execB/stepI.
 """
 from collections import defaultdict
-from form_prefix import canonical, check_prefix
 from pathlib import Path
 from struct import iter_unpack, pack
 import sys
@@ -14,6 +13,7 @@ TXT, IN, OUT = 0x80000, 0x100000, 0x200000
 
 def serialize(text):
     """Adapt the one-node-per-line stage1 printer format to the compiler ABI."""
+    from form_prefix import canonical
     pending = 1
     words = []
     for line in text.splitlines():
@@ -52,8 +52,6 @@ def encode(words):
 
 def execute(image, source, fuel=5_000_000, *, text=False):
     code = list(iter_unpack('<4Q', image))
-    if text:
-        check_prefix(source)
     mem = dict(enumerate(source, TXT if text else IN))
     r = defaultdict(int)
     pc = 0
@@ -90,9 +88,27 @@ def execute(image, source, fuel=5_000_000, *, text=False):
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == '--text':
+    if sys.argv[1] == '--serialized':
+        compiler, serialized, output = map(Path, sys.argv[2:])
+        words = [v for v, in iter_unpack('<Q', serialized.read_bytes())]
+        result, count = execute(compiler.read_bytes(), words)
+        output.write_bytes(result)
+        print(f'Form replay: {len(result)} bytes, {count} steps')
+        sys.exit(0)
+    if sys.argv[1] in ('--text', '--replay'):
+        # Replay is only for the pinned, Sys-validated bootstrap fixtures.
+        # Arbitrary text sent to the legacy Form VM still needs its adapter.
         compiler, text, output = map(Path, sys.argv[2:])
-        result, count = execute(compiler.read_bytes(), text.read_bytes(), text=True)
+        data = text.read_bytes()
+        if sys.argv[1] == '--text':
+            from form_prefix import check_prefix
+            check_prefix(data)
+        else:
+            from hashlib import sha256
+            pins = Path(__file__).resolve().parents[1]/'bootstrap/replay.sha256'
+            if sha256(data).hexdigest() not in {line.split()[0] for line in pins.read_text().splitlines()}:
+                sys.exit('unrecognized bootstrap fixture')
+        result, count = execute(compiler.read_bytes(), data, text=True)
         output.write_bytes(result)
         print(f'Form frontend: {compiler}({text}) -> {output} ({len(result)} bytes, {count} steps)')
         sys.exit(0)

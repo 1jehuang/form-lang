@@ -47,9 +47,10 @@ def reject(compiler):
             for cmd in (['scripts/compile-image.sh', source, output],
                         [sys.executable, 'scripts/bootstrap-rebuild.py', '--text', compiler, source, output]):
                 output.write_bytes(b'prior')
-                r = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=10,
-                                   env={**os.environ, 'QEMU': '/nonexistent-preflight-control'})
-                if (not r.returncode or b'invalid compiler prefix' not in r.stderr or
+                r = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=10)
+                reason = (b'invalid compiler output cursor' if cmd[0] == 'scripts/compile-image.sh'
+                          else b'invalid compiler prefix')
+                if (not r.returncode or reason not in r.stderr or
                         output.read_bytes() != b'prior'):
                     raise ValueError(f'{cmd}: did not reject {text!r} without publication: {r.stderr}')
     print('PASS: malformed-prefix controls preserved prior output in both adapters')

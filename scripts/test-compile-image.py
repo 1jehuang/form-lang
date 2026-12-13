@@ -8,32 +8,25 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = r'''#!/usr/bin/env python3
-import os, shlex, socket, struct, sys
+import json, os, socket, struct, sys
 from pathlib import Path
 args = sys.argv
 uart = args[args.index('-serial')+1].removeprefix('file:')
-mon = args[args.index('-monitor')+1].removeprefix('unix:').split(',')[0]
+mon = args[args.index('-qmp')+1].removeprefix('unix:').split(',')[0]
 s = socket.socket(socket.AF_UNIX)
 s.bind(mon)
 s.listen()
 Path(uart).write_text('[rv64] instret=1\n')
-while True:
-    c, _ = s.accept()
-    c.sendall(b'(qemu) ')
-    data = c.recv(4096).decode()
-    if not data:
-        c.close()
-        continue
-    command = shlex.split(data)
-    if command[0] == 'quit':
-        c.close()
-        break
-    assert command[0] == 'pmemsave'
-    address, size, path = command[1:]
-    content = struct.pack('<Q', int(os.environ['CURSOR'])) if int(address, 0) == 0x82fffff8 else bytes(int(size))
-    Path(path).write_bytes(content)
-    c.sendall(b'(qemu) ')
-    c.close()
+c, _ = s.accept()
+c.sendall(b'{"QMP":{}}\n')
+for line in c.makefile('rb'):
+    request = json.loads(line)
+    if request['execute'] == 'pmemsave':
+        args = request['arguments']
+        content = (struct.pack('<Q', int(os.environ['CURSOR']))
+                   if args['val'] == 0x82fffff8 else bytes(args['size']))
+        Path(args['filename']).write_bytes(content)
+    c.sendall(json.dumps({'return': {}, 'id': request['id']}).encode()+b'\n')
 '''
 
 

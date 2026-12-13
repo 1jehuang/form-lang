@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/compiler-rejection.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
-seed=${1:-bootstrap/seed.elf}
+seed=${1:-bootstrap/native.elf}
 printf 'A 0\n' > "$d/input"
 scripts/compile-image.sh "$d/input" "$d/out" "$seed"
 test -f "$d/out" && test ! -s "$d/out"

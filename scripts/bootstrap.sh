@@ -14,17 +14,26 @@ else
   O=$(mktemp -d)
 fi
 trap 'rm -rf "$O"' EXIT
-scripts/compile-image.sh bootstrap/pipeline.txt "$O/compiler2.bin"
+sha256sum -c bootstrap/native.sha256
+scripts/native-build.py bootstrap/native.txt "$O/native2.elf"
+cmp bootstrap/native.elf "$O/native2.elf"
+scripts/native-build.py bootstrap/native.txt "$O/native3.elf" "$O/native2.elf"
+cmp "$O/native2.elf" "$O/native3.elf"
+scripts/native-build.py bootstrap/pipeline.txt "$O/pipeline.elf" "$O/native3.elf"
+cmp bootstrap/seed.elf "$O/pipeline.elf"
+echo 'RV64 compiler: seed == native2 == native3'
+scripts/compile-image.sh bootstrap/pipeline.txt "$O/compiler2.bin" "$O/native3.elf"
 digest=$(cat bootstrap/compiler.sha256)
 [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo 'invalid compiler digest' >&2; exit 1; }
 (cd "$O" && printf '%s  compiler2.bin\n' "$digest" | sha256sum --check)
-python3 scripts/bootstrap-rebuild.py --text "$O/compiler2.bin" bootstrap/pipeline.txt "$O/compiler3.bin"
+python3 scripts/bootstrap-rebuild.py --replay "$O/compiler2.bin" bootstrap/pipeline.txt "$O/compiler3.bin"
 cmp "$O/compiler2.bin" "$O/compiler3.bin"
-python3 scripts/bootstrap-rebuild.py --text "$O/compiler3.bin" bootstrap/stage1.txt "$O/stage2.bin"
+python3 scripts/bootstrap-rebuild.py --replay "$O/compiler3.bin" bootstrap/stage1.txt "$O/stage2.bin"
 digest=$(cat bootstrap/stage2.sha256)
 [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "invalid stage2 digest" >&2; exit 1; }
 (cd "$O" && printf '%s  stage2.bin\n' "$digest" | sha256sum --check)
-python3 scripts/bootstrap-rebuild.py "$O/stage2.bin" bootstrap/stage1.txt "$O/stage1.ser" "$O/stage3.bin"
+scripts/native-build.py --kind serialized bootstrap/stage1.txt "$O/stage1.ser" "$O/native3.elf"
+python3 scripts/bootstrap-rebuild.py --serialized "$O/stage2.bin" "$O/stage1.ser" "$O/stage3.bin"
 cmp "$O/stage2.bin" "$O/stage3.bin"
 if $reference; then
   python3 scripts/bootstrap-controls.py "$O/stage2.bin"
@@ -32,6 +41,11 @@ if $reference; then
   bash scripts/compiler-rejection.sh
   ref=$(mktemp -d "$O/reference.XXXXXXXX")
   lake exe bootstrap "$ref"
+  lake build FormLang.Stage2.NativeBootstrap
+  lake env lean --run scripts/NativeSeed.lean "$ref"
+  cmp "$ref/native.txt" bootstrap/native.txt
+  cmp "$ref/native.elf" "$O/native3.elf"
+  python3 scripts/native-artifact.py --test
   lake build FormLang.Stage2.PrefixCheck FormLang.Stage2.SysRecords FormLang.Sys.{CallBound,Data,Arena,Wp,WpCtl,ByteMem,Examples}
   lake env lean scripts/BootstrapAudit.lean
   lake env lean --run scripts/SysCanonical.lean
@@ -44,8 +58,8 @@ if $reference; then
   cmp "$O/stage2.bin" "$ref/expected.bin"
   echo 'Reference: seed, text, serialized input, image and proof audit OK'
 fi
-(cd "$O" && sha256sum compiler2.bin compiler3.bin stage1.ser stage2.bin stage3.bin)
+(cd "$O" && sha256sum native2.elf native3.elf compiler2.bin compiler3.bin stage1.ser stage2.bin stage3.bin)
 if (( $# )); then
   for f in "$O"/*; do mv -T "$f" "$1/${f##*/}"; done
 fi
-echo 'Development bootstrap: stage2 == stage3 (Form ISA, not release certification)'
+echo 'Development bootstrap: RV64 and Form ISA fixed points (not release certification)'

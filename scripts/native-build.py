@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Transport bytes to and from the Sys compiler. No source tokenization or linking."""
+import argparse
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+from rv64_guest import halted
+
+ROOT = Path(__file__).resolve().parents[1]
+TXT, SERIAL, FORM, ELF = 0x80000, 0x100000, 0x200000, 0x500000
+MAX_TEXT = 131072
+
+
+def address(word):
+    return 0x82000000 + word * 8
+
+
+def build(source, output, compiler, kind):
+    with source.open('rb') as stream:
+        data = stream.read(MAX_TEXT + 1)
+    if not 0 < len(data) <= MAX_TEXT or 0 in data:
+        raise ValueError('invalid compiler text span')
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='form.') as work:
+        tmp = Path(work).resolve()
+        snapshot = tmp/'text'
+        framed = bytearray(8 * (len(data) + 1))
+        framed[:-8:8] = data
+        snapshot.write_bytes(framed)
+        loaders = ['-device', f'loader,file={snapshot},addr={address(TXT)},force-raw=on']
+        with halted(compiler, tmp, loaders) as dump:
+            def cursor(base):
+                return struct.unpack('<Q', dump(address(base-1), 8, str(base)))[0]
+            words = cursor(FORM) - FORM
+            if not 0 <= words <= 4*len(data) or words % 4:
+                raise ValueError('invalid compiler output cursor')
+            if kind == 'elf':
+                base = ELF
+                count = cursor(ELF) - ELF
+                if not 0x1400 < count <= 0x1400 + 0xec000//4:
+                    raise ValueError('native compiler rejected program')
+            elif kind == 'serialized':
+                base = SERIAL
+                count = cursor(SERIAL) - SERIAL
+                if not 0 < count <= 5*len(data):
+                    raise ValueError('invalid serialization cursor')
+            else:
+                base, count = FORM, words
+            result = dump(address(base), count*8, 'output') if count else b''
+        if kind == 'elf':
+            # Pure narrowing of guest-generated cells, including the entire ELF shell.
+            result = b''.join(struct.pack('<I', w) for w, in struct.iter_unpack('<Q', result))
+        artifact = tmp/'artifact'
+        artifact.write_bytes(result)
+        subprocess.run([sys.executable, ROOT/'scripts/native-artifact.py', artifact, output,
+                        str(len(result))], check=True)
+        print(f'{source} -> {output} ({len(result)} {kind} bytes)')
+
+
+if __name__ == '__main__':
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('source', type=Path)
+    cli.add_argument('output', type=Path)
+    cli.add_argument('compiler', type=Path, nargs='?', default=ROOT/'bootstrap/native.elf')
+    cli.add_argument('--kind', choices=('form', 'serialized', 'elf'), default='elf')
+    try:
+        build(**vars(cli.parse_args()))
+    except (ValueError, RuntimeError, OSError, struct.error) as error:
+        sys.exit(str(error))

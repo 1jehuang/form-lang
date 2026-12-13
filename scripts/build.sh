@@ -11,5 +11,5 @@ profile=$3
 [[ $profile == form-isa/* ]] || { echo 'release refused: profile not for the Form ISA image format' >&2; exit 2; }
 python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(open(sys.argv[2])) else "release refused: no approved timing policy for " + sys.argv[1])' "$profile" "$root/config/runtime-policies.json"
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
-"$root/scripts/compile-image.sh" "$1" "$stage/program.bin" "${5:-$root/bootstrap/seed.elf}"
+"$root/scripts/compile-image.sh" "$1" "$stage/program.bin" "${5:-$root/bootstrap/native.elf}"
 "$root/scripts/release-runtime.py" "$stage/program.bin" "$2" --profile "$profile" --certificate "$4"
