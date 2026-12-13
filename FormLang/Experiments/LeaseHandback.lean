@@ -1,4 +1,5 @@
 import FormLang.Sys.Core
+import FormLang.Backend.X64
 
 /-! Present-slot handback check. The caller samples one serialized scheduler
 state for the target CPU and supplies faithful, untruncated IDs and epochs.
@@ -9,12 +10,18 @@ open FormLang.Sys FormLang.Isa
 
 /-- Clear a bit on either direction of mismatch. -/
 private def requireEq (bit a b : Exp) : Sys Exp := do
-  let x ← sub bit (← sub a b)
-  sub x (← sub b a)
+  -- The two scratch registers are private to the enclosing leaf.
+  emit (.basic (.sub 17 a.reg b.reg))
+  emit (.basic (.sub bit.reg bit.reg 17))
+  emit (.basic (.sub 17 b.reg a.reg))
+  emit (.basic (.sub bit.reg bit.reg 17))
+  return bit
 
 def ownsCompletion (active reply currentPid replyPid currentTid replyTid : Exp) : Sys Exp := do
   let one ← imm 1
-  let nonzero ← sub one (← sub one reply)
+  let tmp ← sub one reply
+  emit (.basic (.sub one.reg one.reg tmp.reg))
+  let nonzero := one
   let epochOk ← requireEq nonzero active reply
   let pidOk ← requireEq epochOk currentPid replyPid
   requireEq pidOk currentTid replyTid
@@ -27,6 +34,17 @@ def result (s : MSt) : Nat :=
 theorem executes (s : MSt) :
     Steps (compile (gen program)) 0 s (compile (gen program)).length
       (srun (gen program) s) (costOf program) := sys_straight program rfl s
+
+open FormLang.Backend.X64
+
+/-- Check wrapper lowering and byte emission, not native semantic equivalence. -/
+def native : Except String ByteArray := do
+  encodeAll (← fnCode (compile (gen program)) 0)
+
+def emitted : Bool := match native with | .ok b => b.size != 0 | .error _ => false
+
+theorem encodable : emitted = true := by
+  decide +kernel
 
 private theorem arithmetic (s : MSt) : result s =
     1 - (1 - s.regs 1) - (s.regs 0 - s.regs 1) - (s.regs 1 - s.regs 0)
