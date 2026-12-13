@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Stage2.NativeValidatedPrefix
+import FormLang.Stage2.NativeSerializedPrefix
 import FormLang.Stage2.NativeBranchBounds
 import FormLang.Stage2.NativePatchProof
 import FormLang.Stage2.NativeElfProof
