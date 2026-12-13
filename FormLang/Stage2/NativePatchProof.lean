@@ -29,7 +29,8 @@ private def tailStmt (j : Bool) : Nat → Stmt → Stmt
   | k+1, p => tailStmt j k (stepStmt j k p)
 
 private def startStmt (j : Bool) (p : Stmt) : Stmt :=
-  if j then .seq p (.basic (.li 7 0x6f)) else .seq (.seq p (.basic (.li 7 0x63))) (NativeEncoding.fieldStmt 4 15 5)
+  if j then .seq p (.basic (.li 7 0x6f))
+  else .seq (.seq p (.basic (.li 7 0x63))) (NativeEncoding.fieldStmt 4 15 5)
 
 private def negStmt (j : Bool) : Stmt :=
   .ifz 5 .skip (.seq (.basic (.li 9 (2*half j))) (.basic (.sub 16 9 16)))
@@ -59,16 +60,28 @@ private theorem segment (j : Bool) (x k p n : Nat)
       Nat.pow_add 2 p, Nat.add_mul]
     ac_rfl
 
+private theorem scale (x n : Nat) : 4*x / (4*n) = x / n :=
+  Nat.mul_div_mul_left _ _ (by decide)
+
+private theorem small (x n : Nat) : 4*x / 2 % (2*n) = 2 * (x % n) := by
+  rw [show 4*x = 2*(2*x) by omega, Nat.mul_div_cancel_left _ (by decide),Nat.mul_mod_mul_left]
+
 private theorem b_route (x r : Nat) :
     0x63 + (r+5)*32768 + routed false x 11 = bWord (4*x) 0 (5+r) 0 := by
   rw [segment false x 10 31 1 (by decide +kernel),segment false x 9 7 1 (by decide +kernel),
     segment false x 3 25 6 (by decide +kernel),segment false x 0 9 3 (by decide +kernel),routed,bWord]
+  simp only [Nat.reducePow,Nat.div_one,show 4*x/4096 = x/1024 from scale x 1024,
+    show 4*x/32 = x/8 from scale x 8,show 4*x/2048 = x/512 from scale x 512,
+    show 4*x/2%16 = 2*(x%8) from small x 8]
   omega
 
 private theorem j_route (x : Nat) :
     0x6f + routed true x 19 = jWord (4*x) 0 := by
   rw [segment true x 18 31 1 (by decide +kernel),segment true x 10 12 8 (by decide +kernel),
     segment true x 9 20 1 (by decide +kernel),segment true x 0 22 9 (by decide +kernel),routed,jWord]
+  simp only [Nat.reducePow,Nat.div_one,show 4*x/4096 = x/1024 from scale x 1024,
+    show 4*x/1048576 = x/262144 from scale x 262144,show 4*x/2048 = x/512 from scale x 512,
+    show 4*x/2%1024 = 2*(x%512) from small x 512]
   omega
 
 private def Frame (s t : MSt) :=
@@ -180,5 +193,27 @@ theorem patch_reject (j : Bool) (s : MSt) (sign : s.regs 5 = 0 ↔ s.regs 14 ≤
 set_option maxRecDepth 8192 in
 theorem patch_gen (j : Bool) (alloc : Nat) : Sys.gen ((branch% patch) j) alloc = patchStmt j := by
   cases j <;> cbv
+
+/-- The actual Sys patch, including the unrolled scatter, executes to completion.
+The displacement is measured in words and the signed range in bytes. The caller
+supplies a sign consistent with the ordering of the two table entries. -/
+theorem patch_exec (j : Bool) (s : MSt) (sign : s.regs 5 = 0 ↔ s.regs 14 ≤ s.regs 15)
+    (hr : j = false → s.regs 4 ≤ 26) :
+    let code := compile (Sys.gen ((branch% patch) j))
+    let d := (s.regs 15 : Int) - s.regs 14
+    ∃ t c, Steps code 0 s code.length t c ∧
+      if fits (4*d) (if j then 21 else 13) then
+        t.mem = upd s.mem (s.regs 14)
+          (if j then RInstr.j d else RInstr.beq (5+s.regs 4) 0 d).encode ∧
+        ∀ r, r ≠ 7 → r ≠ 8 → r ≠ 9 → r ≠ 16 → t.regs r = s.regs r
+      else t.mem = s.mem ∧ t.regs 12 = 1 ∧ t.regs 10 = 0 := by
+  dsimp only
+  rw [patch_gen]
+  refine ⟨_,_,compile_run (brun_eval _ (patch_branching j) s),?_⟩
+  by_cases h : fits (4 * ((s.regs 15 : Int) - s.regs 14)) (if j then 21 else 13) = true
+  · rw [ite_eq_left h]
+    exact patch_run j s sign hr h
+  · rw [ite_eq_right h]
+    exact patch_reject j s sign (Bool.eq_false_iff.mpr h)
 
 end FormLang.Stage2.NativeBranch
