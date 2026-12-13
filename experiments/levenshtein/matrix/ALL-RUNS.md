@@ -8,9 +8,9 @@ Intel(R) Core(TM) Ultra X9 388H · CPU 3 · 72 words · 2,556 pairs · checksum 
 
 | Rank | Implementation | Median ms |
 |---:|---|---:|
-| 1 | Form Sys AVX2 Myers | 0.6534 |
-| 2 | Form x86! AVX2 Myers | 0.6545 |
-| 3 | Form asm! AVX2 Myers | 0.6552 |
+| 1 | Form Sys AVX2 Myers (Super Optimization) | 0.6534 |
+| 2 | Form x86! AVX2 Myers (Super Optimization) | 0.6545 |
+| 3 | Form asm! AVX2 Myers (Super Optimization) | 0.6552 |
 | 4 | C++ AVX2 Myers | 1.2242 |
 | 5 | LLVM IR | 2.1115 |
 | 6 | Mk SIMD | 13.7517 |
@@ -40,7 +40,7 @@ All three Form AVX2 rows use byte-identical Myers loops and the same batch plann
 
 Form x86!, C++ AVX2 and LLVM IR use Myers. The scalar and Mk SIMD entries use Wagner-Fischer. These are local implementations, not a reproduction of the chart.
 
-## Form x86! · all 64 mask pairs
+## Form x86! · all 64 mask pairs (Super Optimization search)
 
 Row = first mask, column = second mask. Each cell is a 51-call median with planned batches. (0, 0) is the original mask sequence, (0, 4) changes the second mask and (4, 4) changes both. The fastest sweep result is **not** an independent confirmation.
 
@@ -73,27 +73,27 @@ Repeats are measurements of the same kernel, not additional languages. Order is 
 
 | Rank | Implementation / trial | Median ms | Calls | Order |
 |---:|---|---:|---:|---:|
-| 1 | Form x86! planned batches · run 5 | 0.651466 | 51 | 35 |
+| 1 | Form x86! planned batches · run 5 (Super Optimization) | 0.651466 | 51 | 35 |
 | 2 | Form x86! (4, 5) · retest 5 | 0.651684 | 51 | 116 |
 | 3 | Form x86! (4, 5) · sweep | 0.651690 | 51 | 55 |
 | 4 | Form x86! (4, 5) · retest 6 | 0.651960 | 51 | 117 |
-| 5 | Form x86! planned batches · run 2 | 0.652095 | 51 | 28 |
-| 6 | Form x86! planned batches · run 6 | 0.652340 | 51 | 36 |
-| 7 | Form x86! planned batches · run 1 | 0.652914 | 51 | 27 |
+| 5 | Form x86! planned batches · run 2 (Super Optimization) | 0.652095 | 51 | 28 |
+| 6 | Form x86! planned batches · run 6 (Super Optimization) | 0.652340 | 51 | 36 |
+| 7 | Form x86! planned batches · run 1 (Super Optimization) | 0.652914 | 51 | 27 |
 | 8 | Form x86! (4, 5) · retest 3 | 0.653419 | 51 | 110 |
-| 9 | Form Sys AVX2 Myers | 0.653434 | 33 | 23 |
+| 9 | Form Sys AVX2 Myers (Super Optimization) | 0.653434 | 33 | 23 |
 | 10 | Form x86! (4, 5) · retest 2 | 0.653480 | 51 | 105 |
 | 11 | Form x86! (4, 4) · retest 4 | 0.653530 | 51 | 112 |
 | 12 | Form x86! (4, 6) · sweep | 0.653636 | 51 | 46 |
-| 13 | Form x86! planned batches · run 3 | 0.653789 | 51 | 31 |
+| 13 | Form x86! planned batches · run 3 (Super Optimization) | 0.653789 | 51 | 31 |
 | 14 | Form x86! (4, 4) · retest 6 | 0.654204 | 51 | 118 |
-| 15 | Form x86! planned batches · run 4 | 0.654212 | 51 | 32 |
+| 15 | Form x86! planned batches · run 4 (Super Optimization) | 0.654212 | 51 | 32 |
 | 16 | Form x86! (4, 4) · retest 3 | 0.654283 | 51 | 109 |
 | 17 | Form x86! (4, 5) · retest 4 | 0.654476 | 51 | 111 |
-| 18 | Form x86! AVX2 Myers | 0.654513 | 33 | 25 |
+| 18 | Form x86! AVX2 Myers (Super Optimization) | 0.654513 | 33 | 25 |
 | 19 | Form x86! (4, 4) · retest 2 | 0.654801 | 51 | 106 |
 | 20 | Form x86! (4, 4) · retest 5 | 0.655061 | 51 | 115 |
-| 21 | Form asm! AVX2 Myers | 0.655160 | 33 | 24 |
+| 21 | Form asm! AVX2 Myers (Super Optimization) | 0.655160 | 33 | 24 |
 | 22 | Form x86! (5, 5) · sweep | 0.655398 | 51 | 81 |
 | 23 | Form x86! (4, 5) · retest 1 | 0.655530 | 51 | 104 |
 | 24 | Form x86! (5, 4) · sweep | 0.656079 | 51 | 63 |
@@ -164,12 +164,12 @@ Repeats are measurements of the same kernel, not additional languages. Order is 
 | 89 | Form x86! (6, 3) · sweep | 0.807699 | 51 | 82 |
 | 90 | Form x86! (7, 0) · sweep | 0.808599 | 51 | 75 |
 | 91 | Form x86! (7, 1) · sweep | 0.816438 | 51 | 70 |
-| 92 | Form x86! fixed batches · run 6 | 0.874192 | 51 | 37 |
-| 93 | Form x86! fixed batches · run 3 | 0.874356 | 51 | 30 |
-| 94 | Form x86! fixed batches · run 1 | 0.874566 | 51 | 26 |
-| 95 | Form x86! fixed batches · run 4 | 0.876748 | 51 | 33 |
-| 96 | Form x86! fixed batches · run 2 | 0.877296 | 51 | 29 |
-| 97 | Form x86! fixed batches · run 5 | 0.878600 | 51 | 34 |
+| 92 | Form x86! fixed batches · run 6 (Super Optimization) | 0.874192 | 51 | 37 |
+| 93 | Form x86! fixed batches · run 3 (Super Optimization) | 0.874356 | 51 | 30 |
+| 94 | Form x86! fixed batches · run 1 (Super Optimization) | 0.874566 | 51 | 26 |
+| 95 | Form x86! fixed batches · run 4 (Super Optimization) | 0.876748 | 51 | 33 |
+| 96 | Form x86! fixed batches · run 2 (Super Optimization) | 0.877296 | 51 | 29 |
+| 97 | Form x86! fixed batches · run 5 (Super Optimization) | 0.878600 | 51 | 34 |
 | 98 | C++ AVX2 Myers | 1.224180 | 31 | 22 |
 | 99 | LLVM IR | 2.111460 | 3 | 1 |
 | 100 | Mk SIMD | 13.751672 | 3 | 3 |

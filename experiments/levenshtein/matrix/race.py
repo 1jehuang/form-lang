@@ -116,12 +116,17 @@ def static(rows):
         d.rounded_rectangle((30, y - 21, 1050, y + 21), 9, fill=bg)
         d.rounded_rectangle((31, y - 15, 36, y + 15), 2, fill=col)
         text(d, 51, y, f"{i + 1:02}", 21, col, "mono")
+        name, annotation, _ = name.partition(" (Super Optimization)")
         label = name.replace(" AVX2 Myers", "  AVX2")
         if name in ("Form Sys", "Form asm!"):
             label += "  scalar"
         if font(25).getlength(label) > 241:
             raise ValueError(label)
-        text(d, 101, y, label, 25, col if name.startswith("Form") else WHITE)
+        if annotation:
+            text(d, 101, y - 9, label, 20, col)
+            text(d, 101, y + 10, annotation.strip(), 15, WHITE)
+        else:
+            text(d, 101, y, label, 25, col if name.startswith("Form") else WHITE)
         value = f"{ms:.4f}" if ms < 10 else f"{ms:.2f}"
         text(d, 473, y, value, 24, WHITE, "mono", "rm")
         d.line((START, y, FINISH, y), fill="#30455b", width=3)

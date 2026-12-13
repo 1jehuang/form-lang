@@ -10,6 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lev_history import LOG
 
 
+def label(name):
+    if name.startswith("Form ") and (name.endswith(" AVX2 Myers") or " batches ·" in name):
+        return name + " (Super Optimization)"
+    return name
+
+
 def report(rows):
     if len({(r["run"], r["input_sha256"], r["cpu"], r["affinity"]) for r in rows}) != 1:
         raise ValueError("missing session or mixed benchmark conditions")
@@ -69,13 +75,13 @@ def report(rows):
     for rank, (name, ms) in enumerate(
         sorted(main.items(), key=lambda item: item[1]), 1
     ):
-        yield f"| {rank} | {name} | {ms:.4f} |"
+        yield f"| {rank} | {label(name)} | {ms:.4f} |"
     for name, reason in skipped.items():
         yield f"| — | {name} | {reason} |"
     if extended:
         yield "\nAll three Form AVX2 rows use byte-identical Myers loops and the same batch planner. Each median covers 33 interleaved calls. The plain Sys and asm! rows are the original scalar dynamic programs."
     yield "\nForm x86!, C++ AVX2 and LLVM IR use Myers. The scalar and Mk SIMD entries use Wagner-Fischer. These are local implementations, not a reproduction of the chart."
-    yield "## Form x86! · all 64 mask pairs"
+    yield "## Form x86! · all 64 mask pairs (Super Optimization search)"
     yield "Row = first mask, column = second mask. Each cell is a 51-call median with planned batches. (0, 0) is the original mask sequence, (0, 4) changes the second mask and (4, 4) changes both. The fastest sweep result is **not** an independent confirmation."
     yield "| First / second | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |"
     yield "|---:|" + "---:|" * 8
@@ -102,7 +108,7 @@ def report(rows):
     for rank, (order, (ms, name, n)) in enumerate(
         sorted(enumerate(ranking, 1), key=lambda x: x[1][0]), 1
     ):
-        yield f"| {rank} | {name} | {ms:.6f} | {n} | {order} |"
+        yield f"| {rank} | {label(name)} | {ms:.6f} | {n} | {order} |"
     yield f"\nHistory session: `{rows[0]['run']}`. GPU screening time is excluded because it does not compute edit distances."
 
 
