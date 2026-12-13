@@ -60,6 +60,7 @@ class History:
                 fields['shortcut'] += '+subsequence'
         if self.meta['protocol'] == 'native' and name in ('Sys AVX2 Myers', 'asm! AVX2 Myers', 'x86! AVX2 Myers'):
             fields['packing'] = 'overlapping-nine'
+            fields['profile'] = 'adaptive-movemask'
         self.record(name, median_ms=float(median), min_ms=float(minimum), n=int(count),
                     validation='pairwise DP', proof='not end-to-end verified', **fields)
         return True

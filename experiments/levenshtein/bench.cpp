@@ -56,6 +56,7 @@ struct Kernel {
   Quad *quad[6];
   WindowTriple *windows[4]{};
   Sweep *fused[4]{};  // Null in historical single-block search controls.
+  bool vectorProfiles = true;
 };
 constexpr Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
                         {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16},
@@ -362,9 +363,9 @@ void tests() {
   }
   // Exercise all four window stages and unaligned lane loads, including
   // partial last blocks and the automatic dispatch threshold.
-  for (int len : {1,63,64,65,128,129,511,512,513}) {
+  for (int range : {256,33,34}) for (int len : {1,63,64,65,128,129,511,512,513}) {
     Words equal(9,string(len,' '));
-    for (auto& word : equal) for (char& c : word) c = rng();
+    for (auto& word : equal) for (char& c : word) c = char(255-rng()%range);
     equal[7]=equal[2];
     const auto ref = scalar<nullptr>(equal);
     auto carry = make_unique_for_overwrite<Delta[]>(3*len);
@@ -427,10 +428,11 @@ int main(int argc, char** argv) {
   bool lanes = argc == 3 && string(argv[2]) == "--lanes";
   bool streams = argc == 3 && string(argv[2]) == "--streams";
   bool shortcut = argc == 3 && string(argv[2]) == "--hybrid";
+  bool profiles = argc == 3 && string(argv[2]) == "--profiles";
   bool windows = argc == 3 && string(argv[2]) == "--windows";
   bool fusion = argc == 3 && string(argv[2]) == "--fusion";
   bool quads = argc == 3 && string(argv[2]) == "--quads";
-  if (argc != 2 && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
+  if (argc != 2 && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -495,16 +497,19 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  if (windows || fusion) {
+  if (profiles || windows || fusion) {
     Kernel control = nativeCode;
-    if (windows) fill(begin(control.windows),end(control.windows),nullptr);
+    if (profiles) control.vectorProfiles = false;
+    else if (windows) fill(begin(control.windows),end(control.windows),nullptr);
     else fill(begin(control.fused),end(control.fused),nullptr);
     auto original = [&](const Words& input) { return hybrid(input,control); };
+    string before = profiles ? "scatter" : windows ? "triangular" : "unfused";
+    string after = profiles ? "movemask" : windows ? "windows" : "fused";
     for (int i=0; i<4; ++i) {
-      bench(windows ? "triangular" : "unfused",original,51);
-      bench(windows ? "windows" : "fused",optimized<>,51);
-      bench(windows ? "windows" : "fused",optimized<>,51);
-      bench(windows ? "triangular" : "unfused",original,51);
+      bench(before,original,51);
+      bench(after,optimized<>,51);
+      bench(after,optimized<>,51);
+      bench(before,original,51);
     }
     return 0;
   }
