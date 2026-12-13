@@ -122,6 +122,36 @@ interrupts, loader execution, instruction fetch, CR3 transitions and the
 remaining assembly. The fixed ELF envelope and CPU mode are external. This
 is not a guarantee for arbitrary loader layouts or concurrent interrupts.
 
+## From a normalized interrupt to CALL
+
+`BootInterrupt.first` starts with an admitted paired ELF and the supervisor
+preparation above. `install` models hardware/stub delivery of a normalized
+vector, error and five frame words on the first job stack. It sets the known
+user CS and current job, not the peer pointer or CR3 check operand. Those
+follow from `BootImageEntry.metadata`. User GPRs, DF, IP, SP and SS are inputs.
+`save_correct` executes all 15 native pushes and proves the saved values,
+frame location, CLD result, preserved control fields and unchanged live slots.
+`operand_hits` covers the frame, current and metadata operand addresses.
+
+`handler` projects the CS, frame and CR3 guards, the timer budget, user
+continuation validation and SERVICE classifier. `guards` proves that a failed
+guard cannot reach CALL. `timer` requires a positive word-sized budget for
+ordinary decrement, since DECQ on zero wraps. `issue_frame` carries both slots
+through the actual return-word push. `dispatch` connects this projection to the
+admitted dispatcher and its post-return branch for either job.
+
+The 237 bytes from `timer_gate` to the start of the previously checked CALL
+site are pinned in `PairedImage.accept`. `saved_bytes` connects the 23-byte
+save sequence to both encoders. The other instructions in this new region are
+**pinned, not individually decoded and simulated**. Comparisons and the budget
+write use an identity-mapped data projection, not an execution of every x86
+cache effect. Controller delivery, EOI and trap normalization are external.
+Trace and end-service are explicit `Hook` contracts, not verified hook bodies.
+The regression supplies identity hooks and checks all saved GPRs, expiration,
+yield/exit/fault classification, boundary values and rejected CS/RSP/CR3.
+This establishes slot protection within the modeled handler, not across all
+possible intervening activity or an actual interrupt-to-interrupt trace.
+
 ## Acceptance regression and trusted assumptions
 
 `scripts/BootNativeExecution.lean` starts with `Low.warm`, whose three native
@@ -141,10 +171,10 @@ claims use determinism and induction rather than exhaustive concrete execution.
 Run from the repository root with the Lean toolchain on `PATH`:
 
 ```sh
-lake build FormLang.Architecture.BootImageEntry
+lake build FormLang.Architecture.BootInterrupt
 python3 scripts/check-proof.py FormLang/Architecture/BootNative{Execution,Entry,Stop}.lean
 python3 scripts/check-proof.py FormLang/Backend/X64{StackLow,DispatchWrapper}.lean
-python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry}.lean scripts/BootNativeExecution.lean
+python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry,Interrupt}.lean scripts/BootNativeExecution.lean
 lake env lean --run scripts/BootNativeExecution.lean .lake/serverless/paired.elf
 ```
 

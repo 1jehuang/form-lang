@@ -23,6 +23,13 @@ four-call image regression are in `boot-refinement.QRRMEBIz/cold-boot.log`.
 The witness uses a specified cold supervisor environment and five write
 translations. This does not prove firmware or interrupt entry produces it.
 
+The `02e558d` clean library and fresh boot gate additionally rejected 12
+interrupt-region mutations, 8 call-site mutations, 9 function mutations and
+4 token/peer mutations. See `boot-refinement.yjmIGBgk/interrupt.log`. The
+`1874f9f` first-interrupt metadata proof, 492-job build and saved-register
+regression passed separately against that fresh ELF. The new handler projects
+classification and assumes hook contracts, not a full x86 trap refinement.
+
 The gate covers the native dispatcher wrapper, linked call-site bytes, eight
 call-site mutations, native polling progress, wrapped synthesis competitors,
 literal byte translations and mixed stores with peer equality, and fresh
