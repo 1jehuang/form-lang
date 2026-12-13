@@ -38,13 +38,33 @@ proved nonempty. `dominates` proves strict Pareto improvement over reload in
 both cases. Only the selected generator reaches the object emitter. This is a
 comparison of two plans, not a global lower bound or an x86 timing claim.
 
+## Native plan comparison
+
+The proofs in
+`FormLang/Backend/X64DispatchPlans.lean` check both existing generators through
+`fnCode` and `encodeAll`, with base zero and the same SysV wrapper. The
+`Dispatch.Low.native_dominates` theorem supplies executions on the same
+low-VA input and shows both satisfy the return contract and the same ordered
+memory footprint outside the call frame. Only the forwarding object is linked.
+
+| Plan | Encoded function bytes | Zero peer, to RET | Live peer, to RET |
+| --- | ---: | ---: | ---: |
+| Reload | 87 | 23 | 24 |
+| Forward | 73 | 21 | 22 |
+
+Counts include six pushes, GP setup and six pops. They exclude RET and the
+surrounding call site. Preconditions are the cached identity hits, stack and
+frame separation of `WrappedEntry`, plus `SysVLeaf.entry`. Cache timing and
+scratch-register identity are not objectives. This comparison remains limited
+to these two members of the family and does not approve a release profile.
+
 ## Reproduce
 
 Build the new import explicitly before running the unchanged boot gate, which
 only builds its original dependencies:
 
 ```sh
-lake build FormLang.Architecture.BootDispatch
+lake build FormLang.Backend.X64DispatchPlans
 scripts/formboot/test.sh
 ```
 

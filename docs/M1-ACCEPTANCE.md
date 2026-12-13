@@ -35,6 +35,34 @@ output cursor. `test-compile-image.py` exercises those guards independently;
 actual QEMU seed runs for `A 0` and `F` produced zero and four Form words.
 These host checks do not prove total parser agreement for arbitrary bytes.
 
+## Malformed-prefix admission
+
+The prefix `0 5 0 0 0` is not a statement, but the streaming frontend emits
+exactly the same intermediate words as `F`. Before admission was added, the
+shipped seed produced `(5,0,0,0)` for this input under QEMU. The theorem
+`Stage2.PrefixCheck.collision` explains why comparing serialized lengths alone
+cannot fix the problem.
+
+`Stage2.PrefixCheck.scan_eq` proves a pending-statement counter finds exactly
+the reference parser's unconsumed suffix, or fails if no statement parses.
+`PrefixCheck.checked` covers every NUL-free input fitting the text region:
+either this preflight rejects an invalid prefix, or executing the fetched
+Form compiler rejects trailing tokens or publishes the reference output and
+exclusive end. `PrefixCheck.records_iff` proves the per-record field tests equivalent to
+successful decoding and exact re-encoding, including negative-zero and
+padding rejection. Neither a statement tree nor a decoded instruction list
+is needed by the recognizer.
+
+Both `compile-image.sh` and `bootstrap-rebuild.py --text` use the same
+Lean-free Python adapter before token boundaries are lost. It checks the
+first statement only. Valid-first-statement suffix controls still exercise the
+compiler's own guard. The host additionally rejects operands outside RV64
+word range. `scripts/bootstrap.sh --check-reference` compares 16,518 adapter
+cases against Lean and checks prior output survives malformed input in both
+paths. This is differential evidence, **not** a refinement proof for Python.
+The raw seed alone still needs an in-Sys prefix validator, and the bounded
+host and native machine arithmetic remain external obligations.
+
 ## Ten original requirements
 
 **Proved** means a Lean result within the stated model and hypotheses.
@@ -48,7 +76,7 @@ what the evidence does not establish. Names below refer to `FormLang`.
 | 3 | Arenas, linked trees, separation assertions over `MSt.mem` | **Proved:** `Sys.Arena.alloc_arena` splits sufficient space while preserving a frame. `getLeft_spec` reads a child and `setVal_tree` preserves the separated tree assertion on value update. |
 | 4 | Std.Do / `mvcgen` to `Triple` | **Proved:** `Sys.Wp.sys_of_do`, `swap_isa` and `Sys.WpCtl.Triple.of_D` bridge straight code and successful fuel-indexed control flow. `WpCtl.orDefault_D` exercises `mvcgen` on a branch. |
 | 5 | Strings, byte buffers, source in and binary out | **Proved:** `Sys.ByteMem.rdLE_wrLE`, `bulkCopy8_spec` and `Stage2.pipeline_with_length` cover byte operations and the memory contract. Input is NUL-terminated character words at `TXT`, output starts at `OUT`, exclusive end at `OUT-1`. **Observed:** host loading and little-endian file extraction. **Open:** these are not verified `Sys` file operations or a general string implementation. Empty output is supported (below). |
-| 6 | Port lexer, parser and AST to `Sys` and agree with Lean | **Proved:** `Front.fin_lex_parse` and `front_correct` stream `ser s` for `parse cs = some s`, no embedded zero, `TXT + cs.length < IN` and correctly loaded input. `ValidationSys.frontend` implements the Sys port. **Open:** rejection when `parseN` finds no first statement. |
+| 6 | Port lexer, parser and AST to `Sys` and agree with Lean | **Proved:** `Front.fin_lex_parse` and `front_correct` stream `ser s` for `parse cs = some s`, no embedded zero, `TXT + cs.length < IN` and correctly loaded input. `ValidationSys.frontend` implements the Sys port. **Open:** put the preflight in Sys so the binary rejects malformed prefixes without adapter help. |
 | 7 | Port `compile` to `Sys` and agree with stage 0 | **Proved:** `SelfHost.Stage1.stage1_spec` satisfies `CompilerSpec` for every `Stmt` supplied as `ser s` at `IN`, writing `assemble (compile s)`. `Stage2.stage1_with_length` also proves the end in register 9. `SysCodegen.codegen` supplies the Sys port used by the pipeline. |
 | 8 | Stage-0-built stage 1 equals stage 0 on all inputs | **Proved:** `M1Acceptance.stage1Image` executes the emitted Form image on every serialized `Stmt`. `pipelineImage` covers every accepted text under #6. Both prove word equality and exact end, not just a matching prefix. **Observed:** both concrete images match Lean. **Open:** These quantifiers do not cover arbitrary byte streams or certify the finite host runner. |
 | 9 | Stage-1 binary compiles itself with byte identity | **Proved:** `Stage2.stage1_fixpoint`, `two_generations` and `text_fixed_point` give source and Form machine fixed points. The next machine fetches the preceding output with separate fresh data. **Observed:** both complete file pairs matched, including lengths. Only the stage1-only path uses a Python serialization adapter. **Open:** no native compiler replacement or proof of the RV64/QEMU/host execution chain. |

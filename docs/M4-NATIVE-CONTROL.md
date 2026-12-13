@@ -55,6 +55,24 @@ The regression checks a writer retirement and a separate writer flush between
 TEST and JZ. Memory becomes one, but JZ correctly follows the saved zero value
 back to PC 0. It also checks the nonzero exit and independent writer JMP.
 
+## Fair two-CPU progress
+
+`X64TsoProgress` uses exactly one polling reader with an empty FIFO and one
+writer at its store PC. The writer publishes one to the same address every
+time. Its initial FIFO can be empty or contain only those publications.
+`Progress.Tick.native` projects each labelled event to a native `Step`.
+`Fair` explicitly requires at least one writer retirement, an eventual flush
+whenever the FIFO is nonempty and reader retirements on every suffix. It does
+not assume that memory changes, that the branch exits or that the writer
+stops issuing. `Progress.progress` proves permanent publication and exit
+under those conditions. There is no bound on intervening events or time.
+
+`five_polls` needs no fairness given a permanently published suffix and five
+reader retirements in it. The regression's infinite fair schedule publishes
+immediately after a stale load. TEST and JZ still take the old back edge.
+Three more retirements are necessary and sufficient to reach the exit PC.
+This witnesses sharpness of the five-retirement bound, not a hardware latency.
+
 ## Deliberate limitations
 
 This is a supported polling/writer instance, not a compiler correctness theorem
@@ -65,8 +83,8 @@ identified with native GPR indices and native byte-cell addresses. There is no
 and store semantics are the abstract native TSO cell model, not an overlapping
 byte memory model, instruction-fetch model, paging model or decoded executable.
 No claim about alignment, hardware address validity, final linked bytes,
-release/acquire SC reduction, progress, eventual publication or eventual poll
-exit follows from these theorems. A full M4 native/compiler closure remains
+release/acquire SC reduction or progress for arbitrary competitors follows
+from these theorems. A full M4 native/compiler closure remains
 open outside this supported instance.
 
 No new axioms or `sorry` are introduced. The four main theorem axiom audits
@@ -77,8 +95,8 @@ report only Lean's standard `propext`, `Classical.choice` and `Quot.sound`
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
-lake build FormLang.Backend.X64TsoControl
-python3 scripts/check-proof.py FormLang/Backend/X64TsoControl.lean scripts/X64TsoControl.lean
+lake build FormLang.Backend.X64TsoProgress
+python3 scripts/check-proof.py FormLang/Backend/X64Tso{Control,Progress}.lean scripts/X64TsoControl.lean
 ```
 
 The targeted build and both proof checks passed. Existing dependency warnings

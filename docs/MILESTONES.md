@@ -51,10 +51,10 @@ Out of scope here: assembly entry/syscall/context switch (M2.4) and cross-CPU me
 
 | Track | Established | Next acceptance gate |
 |---|---|---|
-| M1: bootstrap | The production compiler is generated from explicit Sys frontend/codegen ports and runs a native trailing-input guard. The regenerated RV64 seed and self-hosted Form compiler reproduce the reference word image byte for byte. Empty output is supported and stale cursors rejected. | General malformed-prefix/raw-opcode rejection and native compiler ELF self-reproduction remain open. `pipeline_with_length` covers accepted input through the final output-length store. See `M1-ACCEPTANCE.md`; Lean-free rebuilding is not certified runtime release. |
+| M1: bootstrap | The production compiler is generated from explicit Sys frontend/codegen ports and runs a native trailing-input guard. The regenerated RV64 seed and self-hosted Form compiler reproduce the reference word image byte for byte. Empty output is supported and stale cursors rejected. | The adapters check malformed prefixes and raw records before compilation. Standalone Sys rejection and native compiler ELF self-reproduction remain open. `pipeline_with_length` covers accepted input through the final output-length store. See `M1-ACCEPTANCE.md`; Lean-free rebuilding is not certified runtime release. |
 | M2: kernel | The x64 two-job fixture uses separate four-level roots, trap/context save/restore, PIT preemption and selected Form dispatch. Exact linked function bytes are checked. Native body and trap-slice proofs and normalized live-cache load/switch proofs have separate gates. The RV64 UART fixture still measures one 463-instruction payload. | Whole boot/interrupt/loader refinement, byte-addressed CPU/cache fidelity, general Sys kernel/driver integration and whole-kernel calibrated costs remain open. `scripts/check-boot-refinement.sh` checks the current scoped contracts, not all twelve M2 requirements. |
 | M3: HAL | `pilot/x86` checks linked copy bytes in a restricted data-memory model. It is a userspace pilot, not a deployed kernel leaf. | Establish the ABI wrapper contract (including preserved registers and stack) before counting a kernel substitution. Keep Rust and its checks until differential and kernel gates pass. |
-| M4: ordering | FIFO TSO, locked effects, drained-final SC reduction, conservative fence checking, selected herd and production projections are checked. Coherent native-prefix observations, source static-PC loops and a native polling/writer TEST/Jcc simulation now have separate proofs. | Keep Loom/Shuttle. General native CFG lowering, source-to-byte Rust atomics transfer and fair implementation progress are not supplied by the selected projections. See `M4-ACCEPTANCE.md`, `M4-PREFIX.md` and `M4-NATIVE-CONTROL.md`. |
+| M4: ordering | FIFO TSO, locked effects, drained-final SC reduction, conservative fence checking, selected herd and production projections are checked. Coherent native-prefix observations, source static-PC loops and a native polling/writer TEST/Jcc simulation now have separate proofs. | Keep Loom/Shuttle. Fair native two-CPU publication and polling exit now have a sharp five-reader-retirement bound after publication. General native CFG lowering, source-to-byte Rust atomics transfer and progress beyond that contract remain open. See `M4-ACCEPTANCE.md`, `M4-PREFIX.md` and `M4-NATIVE-CONTROL.md`. |
 
 ## M4: x86-TSO memory model and fence proofs (replacing Loom)
 
@@ -216,7 +216,9 @@ and `BootNativeExecution` connect finite retirement histories through selected
 native dispatcher body calls. `BootNativeStop` derives entry and stopping from
 initial permissions, live slots, fuel and the keep schedule. `Interleave` proves
 SC two-PC serialization under a local mover condition and cost-bounded race
-search equivalence. Open: discharge general native entry and
+search equivalence. `BootWrapped` transfers wrapped histories under two-slot
+interference. `BootCallSite` links the paired SERVICE call site to this wrapper
+and its result branch. Open: discharge general native entry and
 interference premises from the entire boot/interrupt execution, and require
 certificate coverage through the final binary release path. Unregistered Sys
 programs are not automatically covered. See `M5-ACCEPTANCE.md`.

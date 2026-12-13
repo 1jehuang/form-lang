@@ -77,7 +77,8 @@ and proves neither serial order loses an update. The counterexample refutes
   state need not be physically observable during a shuffle.
 * `BootNativeStop.drive` computes the finite history from initial live slots,
   initial translation permissions, a keep schedule and fuel. It derives entry
-  preservation and truncation after the first terminal return. The sequential
-  dispatcher-body model does not establish loader, wrapper, interrupt or
-  assembly-driver behavior, or interference from other cores.
+  preservation and truncation after the first terminal return. `BootWrapped` now covers
+  the SysV save/restore sequence and `BootCallSite` checks the linked SERVICE
+  call and reload. Deriving their premises from continuous boot, interrupt and
+  cross-core execution remains open. See `M5-NATIVE-EXECUTION.md`.
 * Require certificate coverage in the final release path.

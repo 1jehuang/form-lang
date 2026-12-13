@@ -71,11 +71,42 @@ proves the converse. `stopped` characterizes strictly early exhaustion of work:
 there are two distinct retirement requests with the second strictly before the
 last fuel slot. A run using all fuel may still return zero on its last call.
 
-This is **not** a proof of `boot.S`, wrapper entry/RET, the loaded ELF, interrupt
-or user-context handling, instruction fetching/decoding, CR3 transitions, or
-firmware initialization. There is no infinite-fairness premise or whole-boot
-completion claim. Boot assembly still needs to refine the modeled call-boundary
-protocol and reach this body in the actual image.
+## Wrapped calls and deployed site
+
+`Backend.X64.Dispatch.Low.wrapped` in `X64DispatchWrapper.lean`
+executes the selected native wrapper, including six actual pushes, GP setup,
+the selected body branch, and six pops. It proves the saved return word is
+unchanged and has a permitted translation. `XSteps` ends at RET. The projected
+return uses `exec1 .ret` for RSP and the checked stack word for RIP. The proof
+requires permitted identity hits and exclusion of all dispatcher arguments
+from the save and return frame. It does not require incoming R15 to be zero.
+
+`BootWrapped.Calls.refines` handles every supplied execution to that RET,
+including its exact count: the abstract count plus 17, hence 21 or 22 before
+RET. `Calls.execution` derives the M5 history while allowing unrelated memory
+to change between calls. Only the two live slots need survive that interval.
+The ABI, permissions, first caller, nonzero continuation and returned-token
+selection remain explicit premises of this general interface.
+`BootWrapped.realize` supplies witnesses from the body driver for all keep
+schedules and fuel values, assuming initial slot and stack permissions and
+DF clear. These witnesses can reset non-slot memory between calls. They are
+not a continuous hardware trace. `wrapped_trace` warms both stack pages and
+checks the concrete counts `[22,22,21,21]` with nonzero incoming GP.
+
+`PairedImage.accept` checks the 39 bytes from file offset `0x1310` up to
+`0x1337` separately from the 73-byte dispatcher text. `BootCallSite.linked`
+decodes the fixed SERVICE slice and identifies the relative CALL target
+`0x100640`, return PC `0x100326`, resume `0x100337` and done `0x101044`.
+`BootCallSite.execute` derives shifted ABI arguments, the pushed return PC,
+wrapper execution, translated result reload, TEST and JZ outcome. It assumes
+correct incoming job pointers, resume argument, supervisor stack, DF and
+identity hits. The dispatcher uses the selected `XInstr` image, with byte
+decoding checked independently by `Dispatch.decoded`.
+
+Still open: derive those preconditions and the inter-call rely from actual
+interrupts, loader execution, instruction fetch, CR3 transitions and the
+remaining assembly. The fixed ELF envelope and CPU mode are external. This
+is not a guarantee for arbitrary loader layouts or concurrent interrupts.
 
 ## Acceptance regression and trusted assumptions
 
@@ -96,8 +127,10 @@ claims use determinism and induction rather than exhaustive concrete execution.
 Run from the repository root with the Lean toolchain on `PATH`:
 
 ```sh
-lake build FormLang.Architecture.BootNativeStop
-python3 scripts/check-proof.py FormLang/Architecture/BootNative{Execution,Entry,Stop}.lean scripts/BootNativeExecution.lean
+lake build FormLang.Architecture.BootCallSite
+python3 scripts/check-proof.py FormLang/Architecture/BootNative{Execution,Entry,Stop}.lean
+python3 scripts/check-proof.py FormLang/Backend/X64{StackLow,DispatchWrapper}.lean
+python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite}.lean scripts/BootNativeExecution.lean
 ```
 
 The script audits the transitive axioms of the bridge, native evaluator,
