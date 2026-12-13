@@ -1,5 +1,29 @@
 import FormLang.Architecture.BootExitSetup
 
+/-! The serial report on the vector-129 exit path, executed from its linked
+bytes. `BootExitToReset.reported` erases the computation between CALLs
+(bodies `id`). Here the valid trace row (0x13cc..0x13ed), hex (0x2010) and
+putc (0x2031) are decoded from the image spans pinned by `Receipt.accept`
+(`code_eq`) and run by a small-step semantics `Run` for exactly the forms they
+use, with IN/OUT as port events and LSR values from an arbitrary oracle.
+
+Proved: the run returns by RET to 0x100295 within `rowBound B` instructions
+(`trace`), touches only ports 0x3fd (read) and 0x3f8 (write) (`Uart`), stores
+only the three CALL return words in `[word i 2, frame i)` and preserves RSP,
+RBX, DF and the translation context (`Eff`). `reaches_reset_serial` composes
+this with `BootExitSetup.reaches_reset_warm`: the real post-report state
+reaches form_reset with `Ready` and `Scrub.Low.Call`.
+
+Remaining premises and limits:
+* `Within B lsr`: THRE is observed within `B` LSR reads from every point
+  (device model; nonvacuous by `within_ready`, used in `reaches_reset_ready`).
+* Guard prefix 0x1383..0x13cc of the trace routine is not executed. Its
+  effect is covered for registers only by quantifying RSI (`start`); its
+  flags are dead at 0x13cc. The route to the valid row is the sampled
+  `Receipt.route` fact of `BootExitToReset.complete`.
+* Field loads `mov rax,[rbx+32]/[rsi]/[rsi+8]` read memory untranslated and
+  write only RAX. No fetch translation, no interrupts during the report. -/
+
 namespace FormLang.Architecture.BootSerialReturn
 open Backend.X64 Backend.X64.Dispatch BootPair BootWrapped BootInterrupt BootSerialAccess
 open BootExitToReset
@@ -509,5 +533,218 @@ theorem digit_once {B : Nat} (w : Within B lsr) {x0 : XSt} (l0 : Level x0 i 2) {
       simp [h',h,jump]
   · have x8 : s8.x.r 1 = (s7.x.r 1 + 2^64 - 1) % 2^64 := by simp only [s8,exec,set_r,ite_true]
     rw [x8,rc7,dec]
+
+
+theorem Eff.refl (x : XSt) : Eff i x x := (Keep.refl x).eff
+
+theorem hex_loop {B : Nat} (w : Within B lsr) {x0 : XSt} (l0 : Level x0 i 2) :
+    ∀ c, 1 ≤ c → c ≤ 16 → ∀ s : S, s.pc = 0x101018 → s.x.r 1 = c → Eff i x0 s.x → Uart s →
+      ∃ t n, Run lsr fixed s t n ∧ n ≤ c * digitBound B ∧ t.pc = 0x10102f ∧ Eff i x0 t.x ∧ Uart t
+  | 0, lo, _ => absurd lo (by decide)
+  | c+1, _, hi => by
+    intro s hpc rc e u
+    obtain ⟨t,n,r,b,pc,rt,et,ut⟩ := digit_once w l0 s hpc e rc (by omega) (by omega) u
+    by_cases h : c = 0
+    · subst h
+      exact ⟨t,n,r,by omega,by simpa using pc,et,ut⟩
+    · simp only [show c + 1 ≠ 1 by omega,ite_false] at pc
+      obtain ⟨v,m,r',b',pv,ev,uv⟩ := hex_loop w l0 c (by omega) (by omega) t pc
+        (by rw [rt]; omega) et ut
+      refine ⟨v,n+m,r.trans r',?_,pv,ev,uv⟩
+      rw [Nat.add_mul,Nat.one_mul]; omega
+
+def hexBound (B : Nat) := 2 + 16 * digitBound B + 1 + putcBound B
+
+/-- hex: sixteen digit putc calls, then the space by fallthrough into putc. -/
+theorem hex_body {B : Nat} (w : Within B lsr) : Body lsr 0x101010 2 (hexBound B) false := by
+  intro i s l hpc u
+  obtain ⟨s1,r1,e1,_,p1,u1⟩ := sstep (lsr := lsr) (Eff.refl s.x) hpc
+    (show fixed 0x101010 = some (.movRdiRax,3) by decide) rfl u
+  let s2 := exec lsr (.movEcx 16) 5 s1
+  have r2 : Run lsr fixed s1 s2 1 := .step (by rw [p1]; decide) (.refl _)
+  have e2 : Eff i s.x s2.x := e1.trans (eff_set _ _ (by decide) (by decide))
+  have p2 : s2.pc = 0x101018 := by simp [s2,exec,p1]
+  have c2 : s2.x.r 1 = 16 := by simp [s2,exec]
+  obtain ⟨s3,n3,r3,b3,p3,e3,u3⟩ := hex_loop w l 16 (by decide) (by decide) s2 p2 c2 e2
+    (uart_keep u1 rfl)
+  obtain ⟨s4,r4,e4,_,p4,u4⟩ := sstep (lsr := lsr) e3 p3
+    (show fixed 0x10102f = some (.movAl 32,2) by decide) rfl u3
+  obtain ⟨t,n,r,b,pc,br,_,ut⟩ := putc_body w 2 i s4 (e4.level l) p4 u4
+  refine ⟨t,_,r1.trans (r2.trans (r3.trans (r4.trans r))),?_,?_,e4.ret br,⟨fun h => absurd h (by decide),ut⟩⟩
+  · unfold hexBound; omega
+  · rw [pc,e4.sp]; exact e4.rest _ (.inr (Nat.le_refl _))
+
+/-- The final RET of a body at the same level as its entry. -/
+theorem ret_step {x0 : XSt} {s : S} {P : Nat} (e : Eff i x0 s.x) (hpc : s.pc = P)
+    (hf : fixed P = some (.ret,1)) (u : Uart s) :
+    ∃ t, Run lsr fixed s t 1 ∧ t.pc = x0.m.mem (x0.r RSP) ∧ BRet i x0 t.x ∧ Uart t := by
+  refine ⟨exec lsr .ret 1 s,.step (by rw [hpc]; exact hf) (.refl _),?_,?_,uart_keep u rfl⟩
+  · show s.x.m.mem (s.x.r RSP) = _
+    rw [e.sp]; exact e.rest _ (.inr (Nat.le_refl _))
+  · have x : (exec lsr .ret 1 s).x = s.x.set RSP (s.x.r RSP + 8) := rfl
+    rw [x]
+    exact e.ret ⟨by simp,by simp [RSP],rfl,⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,fun _ _ => rfl⟩
+
+def rowBound (B : Nat) := 3 * (hexBound B + 2) + 1 + putcBound B + 1 + 1
+
+/-- Valid trace row: three hex fields, newline putc, RET. -/
+theorem row_body {B : Nat} (w : Within B lsr) : Body lsr 0x1003cc 1 (rowBound B) false := by
+  intro i s l hpc u
+  obtain ⟨s1,r1,e1,_,p1,u1⟩ := sstep (lsr := lsr) (Eff.refl s.x) hpc
+    (show fixed 0x1003cc = some (.movRaxMem 3 32,4) by decide) rfl u
+  obtain ⟨s2,n2,r2,b2,p2,e2,_,u2⟩ := call_step (lsr := lsr) (k := 1) (by decide) (hex_body w)
+    (e1.level l) p1 (show fixed (0x1003cc+4) = some (.call 0xc3b,5) by decide) (by decide) u1
+  obtain ⟨s3,r3,e3,_,p3,u3⟩ := sstep (lsr := lsr) (Eff.refl s2.x) p2
+    (show fixed (0x1003cc+4+5) = some (.movRaxMem 6 0,3) by decide) rfl u2
+  obtain ⟨s4,n4,r4,b4,p4,e4,_,u4⟩ := call_step (lsr := lsr) (k := 1) (by decide) (hex_body w)
+    (e3.level (e2.level (e1.level l))) p3
+    (show fixed (0x1003cc+4+5+3) = some (.call 0xc33,5) by decide) (by decide) u3
+  obtain ⟨s5,r5,e5,_,p5,u5⟩ := sstep (lsr := lsr) (Eff.refl s4.x) p4
+    (show fixed (0x1003cc+4+5+3+5) = some (.movRaxMem 6 8,4) by decide) rfl u4
+  have l5 : Level s5.x i 1 := e5.level (e4.level (e3.level (e2.level (e1.level l))))
+  obtain ⟨s6,n6,r6,b6,p6,e6,_,u6⟩ := call_step (lsr := lsr) (k := 1) (by decide) (hex_body w)
+    l5 p5 (show fixed (0x1003cc+4+5+3+5+4) = some (.call 0xc2a,5) by decide) (by decide) u5
+  obtain ⟨s7,r7,e7,_,p7,u7⟩ := sstep (lsr := lsr) (Eff.refl s6.x) p6
+    (show fixed (0x1003cc+4+5+3+5+4+5) = some (.movAl 10,2) by decide) rfl u6
+  obtain ⟨s8,n8,r8,b8,p8,e8,_,u8⟩ := call_step (lsr := lsr) (k := 1) (by decide) (putc_body w 2)
+    (e7.level (e6.level l5)) p7
+    (show fixed (0x1003cc+4+5+3+5+4+5+2) = some (.call 0xc44,5) by decide) (by decide) u7
+  have e : Eff i s.x s8.x :=
+    e1.trans (e2.trans (e3.trans (e4.trans (e5.trans (e6.trans (e7.trans e8))))))
+  obtain ⟨t,r9,pc,br,ut⟩ := ret_step (lsr := lsr) e p8
+    (show fixed (0x1003cc+4+5+3+5+4+5+2+5) = some (.ret,1) by decide) u8
+  refine ⟨t,_,r1.trans (r2.trans (r3.trans (r4.trans (r5.trans (r6.trans (r7.trans
+    (r8.trans r9))))))),?_,pc,br,⟨fun h => absurd h (by decide),ut⟩⟩
+  unfold rowBound; omega
+
+
+/-! Composition with the vector-129 exit path. -/
+
+/-- Entry to the valid row after the trace CALL. The guard prefix
+0x1383..0x13cc is not executed here: it may leave any RSI. -/
+def start (x : XSt) (rsi : Nat) : S :=
+  ⟨(BootCallSite.call (caller x) outer.ra).set 6 rsi,0x1003cc,0,[]⟩
+
+theorem start_x (x : XSt) (rsi : Nat) :
+    (start x rsi).x = (BootCallSite.call (caller x) outer.ra).set 6 rsi := rfl
+
+/-- The trace CALL and the real row run return to 0x100295 at the caller's
+level, having changed only the three return words below the save area. -/
+theorem trace {b : ByteArray} (cert : Receipt.accept b) {B : Nat} (w : Within B lsr)
+    {x : XSt} (h : Incoming x i) (rsi : Nat) :
+    ∃ t n, Run lsr (code b) (start x rsi) t n ∧ n ≤ rowBound B ∧ t.pc = outer.ra ∧
+      Eff i (caller x) t.x ∧ Uart t := by
+  rw [code_eq cert]
+  have level : Level (caller x) i 0 := by
+    have saved := save_correct h
+    unfold caller
+    generalize save x = y at saved ⊢
+    exact ⟨saved.sp,saved.stackPage⟩
+  have p := push level (by decide) outer
+  have rg := registers level (by decide) outer.ra
+  have e6 : Eff i (BootCallSite.call (caller x) outer.ra) (start x rsi).x := eff_set _ _ (by decide) (by decide)
+  obtain ⟨t,n,r,b,pc,br,_,ut⟩ := row_body w i (start x rsi) (e6.level p.next) rfl
+    (fun _ h => by simp [start] at h)
+  have br' := e6.ret br
+  refine ⟨t,n,r,b,?_,⟨?_,?_,?_,?_,?_⟩,ut⟩
+  · rw [pc,e6.sp,start_x,set_mem]; exact p.readback
+  · rw [br'.sp]; exact p.pop
+  · rw [br'.job]; exact rg.1 3 (by decide)
+  · rw [br'.df]; exact rg.2
+  · exact p.stable.trans br'.stable
+  · intro a ha
+    have lt : (BootCallSite.call (caller x) outer.ra).r RSP + 8 = (caller x).r RSP := p.pop
+    have lo : word i 2 ≤ (BootCallSite.call (caller x) outer.ra).r RSP := by rw [p.sp]; unfold BootSerialAccess.word; omega
+    rw [br'.rest a (by omega),p.store,← p.sp,X86.upd,ite_eq_right (by omega)]
+
+
+private theorem saved (h : Incoming x i) : Low.Stable x (caller x) ∧
+    ∀ a, Outside i a → (caller x).m.mem a = x.m.mem a := by
+  have sp : (cld x).r RSP = frame i + 120 := h.sp
+  have hits (k) (hk : k < regs.length) : Low.Hit (cld x).m ((cld x).r RSP - 8*(k+1)) true := by
+    rw [sp]; change k < 15 at hk
+    rw [show frame i + 120 - 8*(k+1) = frame i + (120 - 8*(k+1)) by omega]
+    exact (operand_hits h).2.2 true _ (by omega)
+  have bound : 8*regs.length ≤ (cld x).r RSP := by rw [sp]; change 120 ≤ _; omega
+  obtain ⟨_,_,rest,ctx⟩ := Low.pushes regs (cld x) (by decide) bound hits
+  rw [sp,show 8*regs.length = 120 from rfl,Nat.add_sub_cancel] at rest
+  unfold caller save
+  generalize execL (regs.map .push) (cld x) = y at ctx rest ⊢
+  refine ⟨⟨ctx.tlb,ctx.cr3,ctx.cpl,ctx.smap,ctx.ac,ctx.pkru⟩,fun a ha => rest a ?_⟩
+  unfold Outside BootSerialAccess.word BootInterrupt.frame at *; omega
+
+private theorem before (h : Incoming x i) : AtService i x (caller x) := by
+  obtain ⟨st,rest⟩ := saved h
+  have a := save_correct h
+  unfold caller at *
+  generalize save x = y at *
+  exact ⟨a.sp,a.active,a.df,st,rest⟩
+
+/-- The real report returns to the service path with `AtService`. -/
+theorem reported (h : Incoming x i) (e : Eff i (caller x) y) : AtService i x y := by
+  have a := before h
+  refine ⟨e.sp.trans a.sp,e.job.trans a.job,e.df.trans a.df,a.stable.trans e.stable,?_⟩
+  intro p hp
+  apply Eq.trans (e.rest p ?_) (a.rest p hp)
+  rw [a.sp]; unfold Outside at hp; omega
+
+private theorem dispatch (h : Incoming x i) (exit : x.m.mem (x.r RSP) = 129)
+    (r : AtService i x y) : (classify y).r 2 = 0 ∧ AtService i x (classify y) := by
+  have vector : y.m.mem (y.r RSP + 120) = 129 := by
+    rw [r.sp,r.rest _ (.inr (Nat.le_refl _)),← h.sp,exit]
+  unfold classify charge
+  rw [vector]
+  exact ⟨rfl,r.sp,r.job,r.df,
+    ⟨r.stable.tlb,r.stable.cr3,r.stable.cpl,r.stable.smap,r.stable.ac,r.stable.pkru⟩,r.rest⟩
+
+/-- `Call` depends only on the `Ready` fields shared by any two ready states. -/
+theorem ready_transfer {y' : XSt} (r : Ready i x y) (r' : Ready i x y')
+    (c : Scrub.Low.Call (tenant i) y) : Scrub.Low.Call (tenant i) y' := by
+  have st : Low.Stable y y' :=
+    ⟨r'.stable.tlb.trans r.stable.tlb.symm,r'.stable.cr3.trans r.stable.cr3.symm,
+     r'.stable.cpl.trans r.stable.cpl.symm,r'.stable.smap.trans r.stable.smap.symm,
+     r'.stable.ac.trans r.stable.ac.symm,r'.stable.pkru.trans r.stable.pkru.symm⟩
+  exact ⟨by rw [r'.arg,← r.arg]; exact c.arg,r'.count,r'.sp,fun k hk => st.hit (c.data k hk),
+    fun a lo hi w => st.hit (c.slots a lo hi w)⟩
+
+open Guest ServiceHandoff ServiceCertificate ServiceExitGate in
+/-- From the checked image to form_reset with the serial report executed
+from its linked bytes instead of erased. Remaining premises: `Within B lsr`
+(UART ready model) and the guard prefix (any RSI). -/
+theorem reaches_reset_serial {b uart} (ok : ServiceCapstone.check b = some uart)
+    (exit : Exit.check b) (i : Bool) (u : Sys.X86Trap.St) (cs : u.cs = 0x23) (gf : Nat → Nat)
+    {B : Nat} (w : Within B lsr) (rsi : Nat) :
+    ∃ y z n irq t m, Shim.Run (Shim.region b) 0x200002 (BootExitContext.user b i) 0x200050 y 12 ∧
+      XSteps Invoke.program 0 y Low.Wrapper.exitPC z n ∧
+      n + 1 ≤ 95 * (job b (jobId i)).code.length + 76 ∧
+      BootIDT.invoke b 129 true (supervisor (BootExitSetup.warm b i) (Exit.publish (exec1 .ret z))) i
+        (BootTSS.setStack (BootTSS.planned b i) u) gf = some irq ∧
+      Incoming irq i ∧ irq.m.mem (irq.r RSP) = 129 ∧
+      Receipt.route (BootTraceSample.sample irq outer.ra) Receipt.branches = .valid ∧
+      Run lsr (code b) (start irq rsi) t m ∧ m ≤ rowBound B ∧ t.pc = outer.ra ∧ Uart t ∧
+      Eff i (caller irq) t.x ∧
+      Ready i irq (setup (classify t.x)) ∧ Scrub.Low.Call (tenant i) (setup (classify t.x)) := by
+  obtain ⟨y,z,n,irq,stage,path,bound,run,incoming,vec,route,ready,call⟩ :=
+    BootExitSetup.reaches_reset_warm ok exit i u cs gf
+  have receipt := (ServiceCertificate.gate
+    (ServicePolicy.admission_iff.mp (ServiceCapstone.accepted ok).1).1).2
+  obtain ⟨t,m,r,bm,pc,e,ut⟩ := trace (lsr := lsr) receipt w incoming rsi
+  have at' := (dispatch incoming vec (reported incoming e)).2
+  have ready' := (footprint incoming at').2.2.2.2.2
+  exact ⟨y,z,n,irq,t,m,stage,path,bound,run,incoming,vec,route,r,bm,pc,ut,e,ready',
+    ready_transfer ready ready' call⟩
+
+
+open Guest ServiceHandoff ServiceCertificate ServiceExitGate in
+/-- Nonvacuity: with an always-ready UART every premise is discharged by the
+checked image, and the report takes at most 918 instructions. -/
+theorem reaches_reset_ready {b uart} (ok : ServiceCapstone.check b = some uart)
+    (exit : Exit.check b) (i : Bool) (u : Sys.X86Trap.St) (cs : u.cs = 0x23) (gf : Nat → Nat) :
+    ∃ irq t m, Incoming irq i ∧
+      Run (fun _ => 0x20) (code b) (start irq 0) t m ∧ m ≤ 918 ∧ t.pc = outer.ra ∧ Uart t ∧
+      Ready i irq (setup (classify t.x)) ∧ Scrub.Low.Call (tenant i) (setup (classify t.x)) := by
+  obtain ⟨_,_,_,irq,t,m,_,_,_,_,inc,_,_,r,bm,pc,ut,_,rd,c⟩ :=
+    reaches_reset_serial ok exit i u cs gf within_ready 0
+  exact ⟨irq,t,m,inc,r,by simpa [rowBound,hexBound,digitBound,putcBound] using bm,pc,ut,rd,c⟩
 
 end FormLang.Architecture.BootSerialReturn
