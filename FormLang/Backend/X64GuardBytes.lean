@@ -47,7 +47,7 @@ theorem decoded {p bytes} (ok : admit p bytes) :
         fun _ edge => relAt_target edge (atPC k hk).2⟩⟩
   · cases h
 
-private theorem image_at {a xs} (tr : Prefix.Trace Step a xs) {x} (seen : x ∈ xs) :
+theorem image_at {a xs} (tr : Prefix.Trace Step a xs) {x} (seen : x ∈ xs) :
     x.cpus.map Cpu.image = a.cpus.map Cpu.image := by
   induction tr with
   | stop => cases List.mem_singleton.mp seen; rfl

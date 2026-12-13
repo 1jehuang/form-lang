@@ -40,13 +40,13 @@ def va (g a : Nat) := g + 8*a
 def liftQ (g : Nat) (b : Queue) : Queue := b.map fun w => (va g w.1,w.2)
 def view (g : Nat) (m : File) : File := fun a => m (va g a)
 
-private theorem forward (g a : Nat) (b : Queue) (m : File) :
+theorem forward (g a : Nat) (b : Queue) (m : File) :
     readB (liftQ g b) m (va g a) = readB b (view g m) a := by
   unfold readB liftQ
   rw [List.foldl_map]
   simp [va,view,show ∀ i j : Nat, 8*i = 8*j ↔ i = j by intros; omega]
 
-private theorem publish (g a v : Nat) (m : File) :
+theorem publish (g a v : Nat) (m : File) :
     view g (upd m (va g a) v) = upd (view g m) a v := by
   funext i
   simp [view,upd,va,show ∀ i j : Nat, 8*i = 8*j ↔ i = j by intros; omega]

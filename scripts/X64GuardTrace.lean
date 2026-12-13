@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Backend.X64GuardHomes
+import FormLang.Backend.X64GuardBase
 
 namespace FormLang.Backend.X64.TsoCfg.GuardTrace.Regression
 open Isa Sys.Tso Control.Fence
@@ -185,11 +185,83 @@ example : ¬ WordInv (wide 0 W64) := by
   intro h
   exact Nat.lt_irrefl W64 (h.1 0)
 
+-- Word 7 is at byte address 4152, not 7 or 4103. R1 lives in RSI.
+private def ptr : Base.Mask := fun r => r == 1
+private def rebased : Control.Machine := wide 7 65535
+private def bytes := upd zero 4152 65535
+
+private theorem prepared : Base.Ready 4096 ptr rebased bytes := by
+  refine ⟨rfl,?_,?_,⟨?_,?_⟩,?_,?_⟩
+  · funext a
+    change upd zero 7 65535 a = upd zero 4152 65535 (4096+8*a)
+    simp [upd,zero,show 4096+8*a = 4152 ↔ a = 7 by omega]
+  · intro a; simp [bytes,upd,zero,W64]; split <;> decide
+  · intro a; simp [rebased,wide,upd,zero,W64]; split <;> decide
+  · intro u hu; obtain rfl := List.mem_singleton.mp hu
+    refine ⟨?_,?_,by simp⟩
+    · intro o ho; simp [virtualLoop] at ho; rcases ho with rfl | rfl <;> trivial
+    · intro a; simp [upd,zero,W64]; split <;> decide
+  · intro u hu; obtain rfl := List.mem_singleton.mp hu; decide
+  · intro u hu i hi; obtain rfl := List.mem_singleton.mp hu
+    simp [ptr] at hi; subst i; decide
+
+example : Base.allowed ptr (.effect (.basic (.ld 1 1))) = false := rfl
+example : Base.allowed ptr (.effect (.basic (.st 1 1))) = false := rfl
+example : Base.allowed ptr (.branchZero 1 0) = false := rfl
+example : ¬ Base.Ready 4097 ptr rebased bytes := fun h => (by decide : 4097%8 ≠ 0) h.aligned
+example : ¬ Base.Ready 4096 ptr (wide (2^61) 0) zero := by
+  intro h
+  have bad := h.addresses _ (.head _) 1 rfl
+  exact (by decide +kernel : ¬ TsoRefine.va 4096 (2^61) + 7 < W64) bad
+
+theorem from_word :
+    let p := Base.prepare 4096 ptr rebased bytes
+    let x := compileMachine (transform (Homes.allocate p))
+    ∃ y z jump store flush ss, Prefix.Trace Step x [x,y,z,jump,store,flush] ∧
+      Prefix.Trace Sample rebased ss ∧
+      Prefix.Aligned (Base.Observes 4096 ptr) ss [x,y,z,jump,store,flush] ∧
+      store.cpus.head?.map Cpu.buf = some [(4152,65535)] ∧ flush.mem 4152 = 65535 ∧
+      ∃ t ∈ ss, ∃ u ∈ t.cpus, u.regs 16 = 65535 := by
+  intro p x
+  let a := x.cpus[0]
+  let b := {a with pc := a.pc+1}
+  let c := {b with pc := b.pc+1,regs := upd b.regs 0 (readB b.buf bytes (b.regs 6) % W64)}
+  let y : Machine := ⟨[b],bytes⟩
+  let z : Machine := ⟨[c],bytes⟩
+  let d := {c with pc := 3}
+  let e := {d with pc := 4,buf := [(4152,65535)]}
+  let jump : Machine := ⟨[d],bytes⟩
+  let store : Machine := ⟨[e],bytes⟩
+  let flush : Machine := ⟨[{e with buf := []}],upd bytes 4152 65535⟩
+  have run : Prefix.Trace Step x [x,y,z,jump,store,flush] := by
+    have f : Local a bytes b bytes := .issue (.data (i := .mfence) (by decide +kernel) .fence)
+    have l : Local b bytes c bytes := .issue (.data (i := .ld 0 6) (by decide +kernel) .load)
+    have skip : Local c bytes d bytes := .issue (.jump (o := 1) (by decide +kernel) rfl)
+    have st : Local d bytes e bytes := by
+      have eq : e = {d with pc := d.pc+1, buf := d.buf ++ [(d.regs 6,d.regs 0 % W64)]} := by
+        have addr : d.regs 6 = 4152 := by decide +kernel
+        have value : d.regs 0 % W64 = 65535 := by decide +kernel
+        rw [addr,value]; rfl
+      rw [eq]; exact .issue (.data (i := .st 6 0) (by decide +kernel) .store)
+    have drain : Local e bytes {e with buf := []} (upd bytes 4152 65535) := .flush
+    exact .next (single f) (.next (single l) (.next (single skip)
+      (.next (single st) (.next (single drain) (.stop _)))))
+  have imgs : Homes.Images rebased (fun _ => allocatedBytes) := by
+    intro j hj; have : j = 0 := by simp [rebased,wide] at hj; omega
+    subst j; exact mapped
+  obtain ⟨ss,tr,rel,_⟩ := Base.certified prepared imgs (by simp [rebased,wide]) run
+  obtain ⟨t,seen,obs⟩ := rel.right_mem z (by simp)
+  obtain ⟨_,len,reg⟩ := Base.observations obs
+  have ht : 0 < t.cpus.length := by rw [len]; exact Nat.zero_lt_one
+  refine ⟨y,z,jump,store,flush,ss,run,tr,rel,rfl,by decide +kernel,t,seen,_,List.getElem_mem ht,?_⟩
+  exact ((reg 0 ht Nat.zero_lt_one).1 16 0 rfl).trans (by decide +kernel)
+
 open Lean in
 run_meta do
   for n in #[``transform_inv, ``observations, ``GuardTrace.compile_trace, ``GuardTrace.load_drained, ``GuardTrace.decoded,
              ``GuardTrace.load_bytes, ``decoded_load, ``replay,
       ``WordInv.run, ``WordInv.safe, ``Homes.checked_trace_words, ``wide_trace,
+      ``Base.certified, ``Base.checked_trace, ``Base.observations, ``Base.address, ``from_word,
       ``Homes.checked_trace, ``Homes.observations, ``mapped, ``allocated_trace] do
     let axs ← collectAxioms n
     for ax in axs do
