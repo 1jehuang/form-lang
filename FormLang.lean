@@ -159,7 +159,7 @@ import FormLang.Front.Syntax
 import FormLang.Front.Machine
 import FormLang.Stage1.Proof
 import FormLang.Stage2.PrefixCheck
-import FormLang.Stage2.SysCanonical
+import FormLang.Stage2.SysRecords
 import FormLang.Backend.Rv64Proof
 import FormLang.Backend.X64Abi
 import FormLang.Backend.X64Sys

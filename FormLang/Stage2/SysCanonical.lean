@@ -77,6 +77,10 @@ private theorem record_eval (f : Nat → Nat) :
 /-- Sys guard for one raw instruction, including signed displacements and widths. -/
 def check : Sys.Sys Unit := record.emit
 
+theorem check_emits : Emits check (Sys.gen check) := by
+  rw [show Sys.gen check = record.code from emits_gen record.emits 16]
+  exact record.emits
+
 theorem check_spec (st : MSt) :
     Runs (Sys.gen check) st fun out => out.mem = st.mem ∧
       out.regs = upd st.regs 23
