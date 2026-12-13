@@ -1,10 +1,12 @@
+import FormLang.Sys.KBitset
 import Lean
 import FormLang.Backend.X64PairedService
 
 open FormLang.Backend.X64
 open Lean in
 run_meta do
-  let targets := #[``Service.execute, ``Service.every_return, ``Service.Finished.safe,
+  let targets := #[``FormLang.Sys.KBitset.exact_count, ``FormLang.Sys.KBitset.returned,
+                   ``Service.execute, ``Service.every_return, ``Service.Finished.safe,
                    ``Service.finish, ``Service.noninterference, ``Placement.raw_fails,
                    ``Placement.separated, ``PairedService.start_ok, ``PairedService.linked,
                    ``PairedService.predicted_return, ``PairedService.execute, ``PairedService.same_receipt,

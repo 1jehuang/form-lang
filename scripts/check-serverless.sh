@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Development evidence only. No deployment, no network service, no Rust checkout.
 set -euo pipefail
+# Tests provision only throwaway accounts. Never use the operator's anchor root.
+unset FORM_ANCHOR_ROOT
 cd "$(dirname "$0")/.."
 scripts/form-kernel.sh
 lake env lean --run scripts/kwake/Check.lean
@@ -9,7 +11,7 @@ scripts/kscrub.sh
 bash scripts/kadmission/check.sh
 scripts/formboot/test.sh
 scripts/serverless.sh
-lake build FormLang.Backend.X64PairedService >/dev/null
+lake build FormLang.Sys.KBitset >/dev/null
 lake env lean scripts/serverless/Audit.lean
 lake env lean --run scripts/kguest/X64Guest.lean
 scripts/kinvoke/check.sh
