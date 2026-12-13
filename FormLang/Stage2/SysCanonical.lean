@@ -81,20 +81,29 @@ theorem check_emits : Emits check (Sys.gen check) := by
   rw [show Sys.gen check = record.code from emits_gen record.emits 16]
   exact record.emits
 
-theorem check_spec (st : MSt) :
-    Runs (Sys.gen check) st fun out => out.mem = st.mem ∧
-      out.regs = upd st.regs 23
-        (if PrefixCheck.canonical (st.regs 17) (st.regs 18) (st.regs 19) (st.regs 20)
-         then 0 else 1) := by
-  unfold check
-  rw [emits_gen record.emits]
-  apply Runs.lf record.free
+theorem check_free : LoopFree (Sys.gen check) = true := by
+  rw [show Sys.gen check = record.code from emits_gen record.emits 16]
+  exact record.free
+
+theorem check_run (st : MSt) :
+    lrun (Sys.gen check) st = ⟨upd st.regs 23
+      (if PrefixCheck.canonical (st.regs 17) (st.regs 18) (st.regs 19) (st.regs 20)
+       then 0 else 1),st.mem⟩ := by
+  rw [show Sys.gen check = record.code from emits_gen record.emits 16]
   have h := record.run st.regs st.mem (st.regs 23)
   have e : upd st.regs 23 (st.regs 23) = st.regs := by
     funext i
     by_cases hi : i = 23 <;> simp [upd, hi]
   rw [e, record_eval] at h
-  rw [h]
+  exact h
+
+theorem check_spec (st : MSt) :
+    Runs (Sys.gen check) st fun out => out.mem = st.mem ∧
+      out.regs = upd st.regs 23
+        (if PrefixCheck.canonical (st.regs 17) (st.regs 18) (st.regs 19) (st.regs 20)
+         then 0 else 1) := by
+  apply Runs.lf check_free
+  rw [check_run]
   exact ⟨rfl, rfl⟩
 
 /-- Zero status means exactly a decoding with the original four-word encoding. -/
