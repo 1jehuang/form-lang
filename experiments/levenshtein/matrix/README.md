@@ -82,3 +82,18 @@ between runs (Python 8.20 s in a prior run versus 15.00 s here). Rerun idle
 before drawing conclusions about rankings. Versions observed: GCC 16.2.1,
 Rust 1.99.1, Swift 6.4.1, Zig 0.14.1, Go 1.22.2, Node 22.23.5, Deno 2.9.8,
 Bun 1.4.5, PHP 8.3.6, Ruby 3.2.3, Python 3.14.10.
+
+## Form x86! optimization history (CPU 1, separate from the ranking)
+
+Same 72 words, scalar-checked outputs. Six alternating runs per variant,
+51 samples each. Median of run medians, not the fastest individual run:
+
+| AVX2 Myers mask variant | Median ms | Time saved vs original |
+|---|---:|---:|
+| Original `(0,0)` | 1.181 | 0% |
+| Early XOR on second mask `(0,4)` | 1.034 | 12.4% |
+| Early XOR on both masks `(4,4)` | 1.012 | 14.3% |
+
+[Search and reproduction](../README.md#mask-superoptimization-after-the-timings-above).
+Lean proves three gates are necessary and sufficient per isolated mask in the
+specified Boolean model. The timings are observations, not optimality proofs.
