@@ -1,8 +1,30 @@
 # Original five priorities: acceptance record
 
-Updated December 12, 2026. **The original five priorities are not all finished.**
+Updated December 13, 2026. **The original five priorities are not all finished.**
 A development gate and a scoped proof are evidence, not a replacement for the
 original milestone requirements in `MILESTONES.md`.
+
+## Native compiler and guarded CFG checkpoint
+
+`7354f22963666325c11bfcda9124ff7666fac45c` passed a clean, cache-free
+`scripts/check-five-priorities.sh` with identical start and end source
+snapshots. Build and all five gates exited zero. The retained report is
+`five-priorities.hurMwx2W` under the scratch root.
+
+* The minimal kit rebuilt the entire 42,700-byte RV64 compiler twice with no
+  Lean, Lake or host prefix parser. Both generations matched the pinned ELF
+  (SHA-256 `a8c632f7b0836f6eca21422a04bba9933cd98acd2027ab6b1fd52dd4dc8af1b4`).
+  The reference run audited 5,968 declarations in 80 FormLang modules, traced
+  5,229,597 Form instructions, compared five non-self ELFs and checked 16
+  native rejection cases plus the maximum text span. See [M1 proof
+  scope](M1-FIXED-POINT.md) for execution premises, not just byte equality.
+* The RV64 reference emitter now uses the proved two-pass table. M4 checks
+  guarded native trace projection and empty local buffers at load sites.
+  `eef0e95` separately passed the M4 model gate and adds exact emitted-byte
+  admission for the direct-register CFG model. Neither is a general proof
+  of register allocation, hardware memory ordering or physical timing.
+
+Earlier checkpoints below describe the evidence available at their revisions.
 
 ## Registered paired image and resume checkpoint
 
@@ -99,7 +121,7 @@ self-reproduction. The exact compiler SHA-256 is in `bootstrap/compiler.sha256`.
 | M6 | Certified component grammar discovery, safe pruning, workload costs, production dispatcher and allocator object-byte checks, same-state 73 vs 87 byte dispatcher comparison and two-instruction advantage | Independently reviewed and approved real release profile; exact deployed whole bytes with prefix memory safety, setup/boundary costs, faithful reference and competitor scope. No profile is approved merely by this gate |
 | M4 | Minimal scan-passing load-guard insertion for fixed threads, coherent native-prefix observations, immutable static-PC source loops, separately retired native TEST/Jcc, fair two-CPU publication and tight five-reader-retirement bound after publication | General allocated native CFG/byte lowering and optimized Rust atomic mappings, implementation progress beyond the polling contract, full hardware-model correspondence. Retain Loom/Shuttle |
 | M2 | Separate real four-level boot roots and preemption tests; live normalized table/PSC/TLB proofs and literal byte A/D updates, mixed private byte stores and flushing root switches; low-user native allocator paths; encoded trap-envelope and linked byte-slice checks | Literal byte-addressed loader/CPU/cache refinement, compiled boot/trap/context procedures instead of handwritten assembly, full native isolation/cost composition, general scheduler/flush policy and real block/virtio/DMA driver integration |
-| M1 | Actual Sys frontend/codegen in the canonical production compiler; accepted-input output-length proof and fixed point; total prefix preflight plus fetched compiler agreement, differential adapter checks, dispatcher stack transfer, empty output and stale-cursor guards | Standalone Sys parser rejection without host preflight, concrete production call-depth budgets, verified I/O/native execution chain and native compiler ELF reproduction without Lean generation |
+| M1 | Sys source validation and code generation, full native self-build twice without Lean or a host parser, conditional native reproduction theorem and executable reference checks | Discharge general finite-word and access safety, verify host/loader and physical execution assumptions, and finish production high-water and I/O contracts |
 
 The cache proofs explicitly distinguish normalized table-word addresses
 `base + index` from literal byte table cells `base + 8*index`. The user data

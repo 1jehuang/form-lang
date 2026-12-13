@@ -86,6 +86,18 @@ between TEST and JZ. This uses the direct cell/register model. No allocated
 register, address rebasing, decoded-byte SC or general progress claim follows.
 The older two-role proof below has a different scheduling contract.
 
+## Guarded CFG bytes
+
+`X64GuardBytes.lean` checks the full guarded encoding against supplied bytes,
+rejecting unsupported-effect RET sentinels and operands outside the physical
+register subset. `GuardTrace.decoded` covers every instruction boundary and
+relative target. `GuardTrace.load_bytes` proves every represented ordinary
+load has the indexed CPU's decoded MOV and a drained local FIFO under the
+Boolean invariant and initially empty buffers. The regression rejects a
+removed fence, a shifted jump, register 16 and unsupported subtraction.
+Instruction fetch coherence, arbitrary byte entry, loader placement and
+source register allocation are not part of this theorem.
+
 ## Fair two-CPU progress
 
 `X64TsoProgress` uses exactly one polling reader with an empty FIFO and one
