@@ -126,4 +126,19 @@ theorem forward_tile_exact (a b : List UInt8) (h : a.length ≤ b.length)
   rw [← reverse_distance a b]
   apply preserve_skew safe <;> rw [reverse_distance, List.length_reverse, List.length_reverse] <;> omega
 
+/-- Test each lane against both shared margins. A rejected lane must not
+    be published; the driver can always replay the unrestricted grid. -/
+theorem checked_tile (a b : List UInt8) (h : a.length ≤ b.length)
+    (L R : Nat) (room : b.length - a.length ≤ R)
+    (ok : restricted (tile64 L R) a.reverse b.reverse ≤
+      b.length - a.length + 2 * min L (R - (b.length - a.length)) + 1) :
+    restricted (tile64 L R) a.reverse b.reverse = distance a b := by
+  have safe : ∀ i j, i ≤ j + L → j ≤ i + R → tile64 L R i j = true := by
+    intro i j lo hi
+    simp only [tile64, decide_eq_true_eq]
+    omega
+  have bound := Nat.le_trans (lower _ _ _) ok
+  rw [← reverse_distance a b]
+  apply preserve_skew safe <;> rw [List.length_reverse, List.length_reverse] <;> omega
+
 end FormLang.MyersSkew

@@ -257,7 +257,7 @@ def report(fixture, d, log=None, run=None):
         ("outgoing", "External carry slots written"),
     ]:
         yield f"| {name} | {metrics[key]:,} | {measured[key]:,} | {metrics[key] - measured[key]:,} |"
-    yield "\nThe corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.\n"
+    yield "\nThe corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`) and skewed groups (`MyersSkew.forward_tile_exact`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.\n"
     yield "## Full-sweep capacity model (control only)\n"
     yield "| Resource | Counted | Lower bound | Maximum reduction | Share of count |"
     yield "|---|---:|---:|---:|---:|"

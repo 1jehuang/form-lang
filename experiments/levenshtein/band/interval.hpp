@@ -23,14 +23,18 @@ struct Band {
   }
 };
 
-inline Corridor corridor(size_t n, size_t p, size_t streams, Delta* carry, size_t radius) {
-  const size_t lo=p>radius ? p-radius : 0;
-  const size_t hi=min(n,p+64+radius);
-  const size_t previous=min(n,p+radius);
+inline Corridor corridor(size_t n, size_t p, size_t streams, Delta* carry, size_t left, size_t right) {
+  const size_t lo=p>left ? p-left : 0;
+  const size_t hi=min(n,p+64+right);
+  const size_t previous=min(n,p+right);
   // Previous rows extend to the right by +1 insertions. In the asymmetric
   // (!PH,MH) carry ABI that is (0,0). The new left edge is all +1 deletions,
   // precisely the normal sweep initialization. No out-of-band carry is read.
   if (p && hi>previous)
     memset(carry+streams*previous,0,streams*(hi-previous)*sizeof(Delta));
   return {lo,hi,carry+streams*lo};
+}
+
+inline Corridor corridor(size_t n, size_t p, size_t streams, Delta* carry, size_t radius) {
+  return corridor(n,p,streams,carry,radius,radius);
 }

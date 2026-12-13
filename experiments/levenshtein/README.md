@@ -55,6 +55,8 @@ See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
 
 ### Exact diagonal corridor
 
+[Mixed-length batches](skew/README.md) use separate provably safe left and right margins.
+
 The [corridor](band/README.md) escapes the full-sweep assumption. Equal-length
 suffixes use a [checked trial radius](adaptive/README.md) and fall back to the
 fixed safe interval if needed. On the 72-word input this cuts the nine-word

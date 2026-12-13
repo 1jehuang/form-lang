@@ -269,18 +269,25 @@ template<bool cpp, bool plan = true, bool narrow = !cpp, int limit = cpp ? 1 : 4
         Delta d[4];
         bool last = b+1 == blocks;
         const int index = b == 0 ? (last ? 0 : 1) : (last ? 3 : 2);
+        // Only clip complete mixed groups. Each shorter pattern of size m
+        // needs left >= m/2 and right >= len-ceil(m/2) (MyersSkew).
+        const size_t len = w[j].size();
+        Corridor cut{0,len,carry.get()};
+        if (!cpp && kernel.clip && blocks >= 3 && j >= i+width && len >= 2*w[i+width-1].size())
+          cut = corridor(len,b*64,streams,carry.get(),w[i+width-1].size()/2,len-(w[i].size()+1)/2);
+        const auto [lo,hi,incoming] = cut;
         if (quad) {
-          kernel.quad[index](text,end,&profiles[b],carry.get(),d,w[j+1].data(),w[j+2].data(),w[j+3].data());
+          kernel.quad[index](text+lo,text+hi,&profiles[b],incoming,d,w[j+1].data()+lo,w[j+2].data()+lo,w[j+3].data()+lo);
         } else if (triple) {
-          kernel.triple[index](text,end,&profiles[b],carry.get(),d,w[j+1].data(),w[j+2].data());
+          kernel.triple[index](text+lo,text+hi,&profiles[b],incoming,d,w[j+1].data()+lo,w[j+2].data()+lo);
         } else if (paired) {
-          kernel.paired[index](text, end, &profiles[b], carry.get(), d, w[j+1].data());
+          kernel.paired[index](text+lo, text+hi, &profiles[b], incoming, d, w[j+1].data()+lo);
         } else {
           auto sweep = kernel.single[index];
           if constexpr (cpp)
             sweep = b == 0 ? (last ? cpp_sweep<true,true> : cpp_sweep<true,false>)
                            : (last ? cpp_sweep<false,true> : cpp_sweep<false,false>);
-          sweep(text, end, &profiles[b], carry.get(), d);
+          sweep(text+lo, text+hi, &profiles[b], incoming, d);
         }
         for (size_t t = 0; t < streams; ++t)
           for (size_t k = 0; k < 4; ++k)
@@ -378,6 +385,16 @@ void tests() {
       check(got,ref,"window cover");
       check(hybrid(equal,*code),ref,"window dispatch");
     }
+  }
+  // Mixed clipped tiles: partial last lanes, all byte values, several streams.
+  for (int streams=1; streams<=4; ++streams) {
+    Words mixed;
+    for (int n : {193,207,254,255}) mixed.emplace_back(n,0);
+    for (int j=0; j<streams; ++j) mixed.emplace_back(511,0);
+    for (auto& word : mixed) for (char& c : word) c = char(rng());
+    auto ref = scalar<nullptr>(mixed);
+    for (auto code : {&nativeCode,&asmCode,&sysCode})
+      check(hybrid(mixed,*code),ref,"mixed clipped tiles");
   }
   // A single failing lane must replay the whole rotation, then stay safe.
   Band trial(750,true);
