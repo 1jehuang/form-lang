@@ -112,7 +112,8 @@ def search(words, d):
     history = History('mask-search', words)
     run(['lake', 'build', 'FormLang.Experiments.MyersSimd'], cwd=ROOT, check=True)
     run(['lake', 'env', 'lean', '--run', HERE/'Emit.lean', d], cwd=ROOT, check=True)
-    text = (d/'native.s').read_text()
+    from joint.control import symmetric
+    text = symmetric((d/'native.s').read_text())
     paths = chains(history)
     if len(paths) != 8 or BASE not in paths or CURRENT not in paths:
         raise RuntimeError(f"unexpected GPU search result: {paths}")
@@ -133,7 +134,7 @@ def search(words, d):
         def measure(pair, phase='sweep'):
             print(pair[0]*len(paths)+pair[1], file=worker.stdin, flush=True)
             result = worker.stdout.readline()
-            if not history.native(result, variant=str(pair), phase=phase, recurrence="joint"):
+            if not history.native(result, variant=str(pair), phase=phase, recurrence="joint-control"):
                 raise ValueError(f'missing timing for {pair}')
             ms = float(re.search(r'median (\S+) ms', result)[1])
             print(pair, ms, 'ms', flush=True)
@@ -141,7 +142,7 @@ def search(words, d):
 
         best = min(order, key=measure)
         current = (paths.index(CURRENT),)*2
-        print('Retest: baseline', base, 'current', current, 'selected', best, flush=True)
+        print('Retest: baseline', base, 'symmetric control', current, 'selected', best, flush=True)
         for pair in [base, current, best, best, current, base] * 3:
             measure(pair, 'retest')
         worker.stdin.close()

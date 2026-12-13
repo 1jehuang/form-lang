@@ -72,10 +72,10 @@ macro "x86!" "{" lines:(ident (xOperand),* ";")* "}" : term => do
 /- Four independent Myers bit vectors. Each call sweeps one 64-bit pattern
    block over the text. rdi = text, rsi = end, rdx = 256 x 4 equality masks,
    rcx = horizontal carry pairs per text byte, r8 = final Pv/Mv vectors.
-   First block injects (+1,0). Other blocks consume the preceding block's
+   First block injects +1 as (not PH,MH) = (0,0). Other blocks consume the preceding block's
    outgoing top bits. Final vertical differences sum to distance - text length.
-   Use the shared-sum factorization in MyersJoint.horizontal. YMM5 holds
-   Eq & Pv until the final Mh OR. YMM4 is dead after both ANDNOTs. -/
+   YMM6 stores complemented PH, including the cross-block carry. See
+   MyersEncoding.packed and MyersEncoding.transition for the identities. -/
 def stepBlock (first last second : Bool) :=
   let loadByte := if second then x86! { movzx eax, "byte ptr [r9]"; inc r9; }
                   else x86! { movzx eax, "byte ptr [rdi]"; inc rdi; }
@@ -91,10 +91,9 @@ def stepBlock (first last second : Bool) :=
     vpand ymm5, ymm2, positive;
     vpor ymm6, positive, ymm2;
     vpaddq ymm4, ymm5, positive;
-    vpxor ymm6, ymm6, ymm15;
-    vpandn ymm6, ymm4, ymm6;
+    vpor ymm6, ymm6, ymm4;
     vpandn ymm4, ymm4, positive;
-    vpor ymm6, ymm6, negative;
+    vpandn ymm6, negative, ymm6;
     vpor ymm5, ymm5, ymm4;
   } ++ (if last then "" else x86! {
     vpsrlq ymm7, ymm6, 63;
@@ -104,12 +103,12 @@ def stepBlock (first last second : Bool) :=
   }) ++ x86! {
     vpaddq ymm6, ymm6, ymm6;
     vpaddq ymm5, ymm5, ymm5;
-    vpor ymm6, ymm6, ymm14;
-  } ++ (if first then "" else x86! { vpor ymm5, ymm5, ymm13; }) ++ x86! {
-    vpand negative, ymm3, ymm6;
-    vpxor positive, ymm3, ymm15;
-    vpandn positive, ymm6, positive;
-    vpor positive, positive, ymm5;
+  } ++ (if first then "" else x86! {
+    vpor ymm6, ymm6, ymm14; vpor ymm5, ymm5, ymm13;
+  }) ++ x86! {
+    vpandn negative, ymm6, ymm3;
+    vpandn positive, ymm5, ymm3;
+    vpandn positive, positive, ymm6;
   }
   let advance := if first && last then "" else x86! { lea rcx, "[rcx+64]"; }
   loadByte ++ (body.replace "positive" (if second then "ymm9" else "ymm0")

@@ -90,6 +90,9 @@ def report(rows):
         yield "\nZig AVX2 Myers uses a Zig four-lane kernel with the same C++ driver and pairwise checks as LLVM IR. Zig without AVX2 in the label is the separate scalar DP baseline."
     yield "\nForm x86!, C++ AVX2 and LLVM IR use Myers. The scalar and Mk SIMD entries use Wagner-Fischer. These are local implementations, not a reproduction of the chart."
     yield "## Form x86! · all 64 mask pairs (Super Optimization search)"
+    asymmetric = any(r.get("recurrence") == "joint-control" for r in rows)
+    if asymmetric:
+        yield "Main Form rows and batch runs use asymmetric horizontal encoding. This historical mask sweep reconstructs the old symmetric joint recurrence. (4, 4) here is the prior control, not the new default. See discovery/retest.py for matched comparisons."
     if any(r.get("recurrence") == "joint" for r in rows):
         yield "The two horizontal masks now share a sum. (0, 0) uses the original Boolean chains on that new factorization, not the previous full recurrence. See joint/retest.py for the independent old-versus-new comparison."
     yield "Row = first mask, column = second mask. Each cell is a 51-call median with planned batches. (0, 0) is the original mask sequence, (0, 4) changes the second mask and (4, 4) changes both. The fastest sweep result is **not** an independent confirmation."
@@ -102,7 +105,8 @@ def report(rows):
             + " |"
         )
     yield "\n## Retests and batch runs"
-    yield "Each listed number is a separate 51-call median, in execution order within its row. Retests alternate the original, current and sweep winner. If the winner duplicates either, all repeats are retained. Batch runs use both optimized masks."
+    reference = "symmetric control" if asymmetric else "current"
+    yield f"Each listed number is a separate 51-call median, in execution order within its row. Retests alternate the original, {reference} and sweep winner. If the winner duplicates either, all repeats are retained." + ("" if asymmetric else " Batch runs use both optimized masks.")
     yield "| Form x86! | Median of medians | Every run (ms) |"
     yield "|---|---:|---|"
     for name, values in [*retests.items(), *batches.items()]:

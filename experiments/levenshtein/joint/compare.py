@@ -29,6 +29,10 @@ vpor ymm5, ymm5, ymm4'''.splitlines()
 
 
 def rewrite(text, variant):
+    if 'vpandn ymm1, ymm6, ymm3' in text:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from joint.control import symmetric
+        text = symmetric(text)
     count = 0
     for n in [0, 9, 11, 7]:
         for width in 'qdw':
