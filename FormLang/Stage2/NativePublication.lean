@@ -28,6 +28,18 @@ def words (m : Nat → Nat) := (List.range (count m)).map fun i => m (NativeElf.
 /-- Includes the shell, not just the lowered instructions. -/
 abbrev narrowOK (m : Nat → Nat) := ∀ w ∈ words m, w < 2^32
 
+theorem narrowOK_iff (m : Nat → Nat) : narrowOK m ↔
+    ∀ a, NativeElf.base ≤ a → a < m (NativeElf.base-1) → m a < 2^32 := by
+  constructor
+  · intro fits a lo hi
+    apply fits
+    exact List.mem_map.mpr ⟨a - NativeElf.base, List.mem_range.mpr (by unfold count; omega),
+      by rw [Nat.add_sub_of_le lo]⟩
+  · intro fits w hw
+    obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hw
+    rw [List.mem_range, count] at hi
+    exact fits _ (by omega) (by omega)
+
 /-- Neither an invalid cursor nor a failed uint32 pack reaches rename. -/
 def finish (m : Nat → Nat) (size : Nat) (prior stage : Option Bytes) (renameOK : Bool) :=
   if formOK m size ∧ elfOK m then
@@ -97,6 +109,25 @@ theorem finish_image {m : Nat → Nat} {size : Nat} {bs : Bytes}
   split
   · rename_i h; rw [ite_eq_left h.2.2.2]
   · rename_i h; rw [ite_eq_right (fun g => h ⟨form,elf,fits,g⟩)]
+
+/-- A related RV64 memory yields the very same publication decision, not
+just the same low bytes. In particular this transports checked narrowing. -/
+theorem finish_target {gp N s t} (rel : Rel gp N s t) (room : Resource.memoryEnd ≤ N)
+    (bound : s.mem (NativeElf.base-1) ≤ NativeElf.payload + NativeElf.maxWords)
+    (size : Nat) (prior stage : Option Bytes) (r : Bool) :
+    finish (targetMemory gp t) size prior stage r = finish s.mem size prior stage r := by
+  have form : targetMemory gp t LENW = s.mem LENW :=
+    rel.mem _ (Nat.lt_of_lt_of_le (by decide : LENW < Resource.memoryEnd) room)
+  have stop := (output_eq rel room bound).1
+  have same : words (targetMemory gp t) = words s.mem := by
+    unfold words count
+    rw [stop]
+    apply List.map_congr_left
+    intro i hi
+    rw [List.mem_range] at hi
+    have cap : NativeElf.payload + NativeElf.maxWords < Resource.memoryEnd := by decide
+    exact rel.mem _ (by omega)
+  simp only [finish, formOK, elfOK, count, same, form, stop]
 
 /-- Every successful commit from the self-hosted RV64 run is the complete
 bootable image of the executing program. Neither cursor validation nor
