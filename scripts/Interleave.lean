@@ -49,9 +49,32 @@ theorem incompatible : ¬ Movers lhs rhs := by
   obtain ⟨u,l,r⟩ := serialize h run
   exact Bool.false_ne_true ((serial 0 1 u t a b l r).symm.trans hb)
 
+/-- Distinct accumulators with a common read-only delta are safe even if
+both left instructions are interrupted by right instructions. -/
+def twice (r : Nat) : Sys Unit := do
+  setAdd (arg r) (arg r) (arg 2)
+  setAdd (arg r) (arg r) (arg 2)
+
+private theorem fetched {r p i} (h : fetch (compile (gen (twice r))) p = some i) :
+    i = .basic (.add r r 2) := by
+  have mem := fetch_mem h
+  change i ∈ [Instr.basic (.add r r 2), .basic (.add r r 2)] at mem
+  simpa using mem
+
+theorem independent : Movers (compile (gen (twice 0))) (compile (gen (twice 1))) := by
+  intro p q i j s q' u b p' t a fi fj right left
+  obtain rfl := fetched fi
+  obtain rfl := fetched fj
+  cases right
+  cases left
+  refine ⟨_, rfl, ?_⟩
+  simp [stepI, execB, upd, funext_iff]
+  intro k
+  split <;> split <;> first | rfl | omega
+
 open Lean in
 run_meta do
-  for n in #[``serialize, ``observe, ``search_iff, ``schedule, ``shallow, ``incompatible] do
+  for n in #[``serialize, ``observe, ``Interleave.progress, ``independent, ``search_iff, ``schedule, ``shallow, ``incompatible] do
     for ax in ← collectAxioms n do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError m!"unapproved axiom in {n}: {ax}"

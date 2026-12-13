@@ -1,4 +1,4 @@
-import FormLang.Architecture.Concurrent
+import FormLang.Architecture.Progress
 import FormLang.Architecture.Counterexample
 
 /-! SC instruction interleavings with separate PCs and a shared Form ISA state.
@@ -77,6 +77,30 @@ theorem observe (O : Observer P V B) (compat : Compatible P) {s t e f a b label}
   simp only [hidden] at st
   simp only [visible, st] at vis
   exact ⟨hr.2, vis.1, vis.2, u, left, right, st⟩
+
+/-- Progress at physical batch boundaries, not the intermediate states of
+an unfinished call. Completion of each batch and one visible event per batch
+are explicit scheduling requirements. -/
+theorem progress (O : Observer P V B) {pre post : V → Prop}
+    (law : O.LocalProgress pre post) (compat : Compatible P)
+    (x : Trace MSt) (start : Init P (x 0))
+    (batches : ∀ n, ∃ e f a b label,
+      Enabled P (x n) e ∧ (∀ u, Step P (x n) e u a → Enabled P u f) ∧
+      O.label e = none ∧ O.label f = some label ∧ Movers (code P e) (code P f) ∧
+      Finish (code P e) (code P f) ⟨0, 0, x n⟩ (x (n+1)) a b) :
+    leadsTo (O.view ∘ x) pre post := by
+  have step (n : Nat) (safe : Safe P (x n)) : Safe P (x (n+1)) ∧
+      ∃ label b, O.spec.enabled (O.view (x n)) label ∧
+        O.spec.next (O.view (x n)) label (O.view (x (n+1))) b := by
+    obtain ⟨e,f,a,b,label,en,stable,hidden,visible,movers,run⟩ := batches n
+    obtain ⟨next,enabled,post,_⟩ := observe P O compat safe en stable hidden visible movers run
+    exact ⟨next,label,b,enabled,post⟩
+  apply law _ (O.initial _ start)
+  intro n
+  apply (step n ?_).2
+  induction n with
+  | zero => exact (composed P).initial _ start
+  | succ n ih => exact (step n ih).1
 
 variable (L R)
 
