@@ -6,7 +6,7 @@ namespace FormLang.Stage2.NativeLiteral
 open Backend.Rv64
 
 /-- r13 and r14 after `k` iterations of long division. -/
-private def scan (x : Nat) : Nat → Nat × Nat
+def scan (x : Nat) : Nat → Nat × Nat
   | 0 => (0,x)
   | k+1 =>
     let (q,r) := scan x k
@@ -24,17 +24,17 @@ private theorem scan_inv (x : Nat) (hx : x < 2^63) (k : Nat) :
 
 attribute [irreducible] scan
 
-private theorem scan_div (x : Nat) (hx : x < 2^63) :
+theorem scan_div (x : Nat) (hx : x < 2^63) :
     (scan x 51).1 = x/4096 := by
   have h := scan_inv x hx 51
   dsimp only at h
   omega
 
-private def rounded (x : Nat) :=
+def rounded (x : Nat) :=
   let q := (scan x 51).1
   if x - q*4096 < 2048 then q else q+1
 
-private theorem rounded_eq (x : Nat) (hx : x < 2^63) :
+theorem rounded_eq (x : Nat) (hx : x < 2^63) :
     rounded x = (x+2048)/4096 := by
   unfold rounded
   rw [scan_div x hx]
@@ -42,11 +42,11 @@ private theorem rounded_eq (x : Nat) (hx : x < 2^63) :
   split <;> omega
 
 private def view (neg : Bool) (x : Nat) : Int := if neg then -(x:Int)-1 else x
-private def low (neg : Bool) (x : Nat) := if neg then 4095-x%4096 else x%4096
-private def top (neg : Bool) (x : Nat) := if neg then 2^20-rounded x else rounded x
-private def next (neg : Bool) (x : Nat) := if neg then rounded x-1 else rounded x
+def low (neg : Bool) (x : Nat) := if neg then 4095-x%4096 else x%4096
+def top (neg : Bool) (x : Nat) := if neg then 2^20-rounded x else rounded x
+def next (neg : Bool) (x : Nat) := if neg then rounded x-1 else rounded x
 
-private def addLow (d op lo : Nat) :=
+def addLow (d op lo : Nat) :=
   if lo = 0 then [] else [op + d*128 + d*32768 + lo*1048576]
 
 /-- Runtime field arithmetic, with one level per pending digit plus the base. -/
@@ -110,7 +110,7 @@ private theorem encBase (d : Nat) (hd : d < 32) (neg : Bool) (x : Nat)
   simp only [List.map_cons,List.map_nil,apply_ite (List.map RInstr.encode),RInstr.encode,addiw]
   rw [encU _ _ hd,hhi,encLow _ _ hd hb _ (by decide),hlo]
 
-private def bound : Nat → Nat
+def bound : Nat → Nat
   | 0 => 2^31
   | k+1 => bound k * 4096 - 2048
 
