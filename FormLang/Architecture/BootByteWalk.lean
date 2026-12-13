@@ -15,22 +15,33 @@ def readLE (m : Bytes) (a : Nat) : Nat → Nat
 
 def word (m : Bytes) (a : Nat) := readLE m a 8
 
-def access (m : Bytes) (a : Nat) : Bytes :=
-  fun j => if j = a then UInt8.ofNat (setA (m a).toNat) else m j
+def mark (bit : Nat → Nat) (m : Bytes) (a : Nat) : Bytes :=
+  fun j => if j = a then UInt8.ofNat (bit (m a).toNat) else m j
 
-private theorem outside (m : Bytes) (a b n : Nat) (h : a < b ∨ b+n ≤ a) :
-    readLE (access m a) b n = readLE m b n := by
+def access := mark setA
+def dirty := mark setD
+
+private theorem outside (bit : Nat → Nat) (m : Bytes) (a b n : Nat) (h : a < b ∨ b+n ≤ a) :
+    readLE (mark bit m a) b n = readLE m b n := by
   induction n generalizing b with
   | zero => rfl
   | succ n ih =>
     rw [readLE, readLE, ih _ (by omega)]
-    simp [access, show b ≠ a by omega]
+    simp [mark, show b ≠ a by omega]
 
-private theorem here (m : Bytes) (a : Nat) :
+private theorem accessed_here (m : Bytes) (a : Nat) :
     word (access m a) a = setA (word m a) := by
-  unfold word
-  rw [readLE, readLE.eq_2 m a 7, outside _ _ _ _ (by omega)]
-  simp only [access, ite_true, UInt8.toNat_ofNat', setA, aBit, decide_eq_true_eq]
+  unfold word access
+  rw [readLE, readLE.eq_2 m a 7, outside _ _ _ _ _ (by omega)]
+  simp only [mark, ite_true, UInt8.toNat_ofNat', setA, aBit, decide_eq_true_eq]
+  have := (m a).toNat_lt
+  split <;> split <;> omega
+
+private theorem dirty_here (m : Bytes) (a : Nat) :
+    word (dirty m a) a = setD (word m a) := by
+  unfold word dirty
+  rw [readLE, readLE.eq_2 m a 7, outside _ _ _ _ _ (by omega)]
+  simp only [mark, ite_true, UInt8.toNat_ofNat', setD, dBit, decide_eq_true_eq]
   have := (m a).toNat_lt
   split <;> split <;> omega
 
@@ -45,9 +56,10 @@ theorem view (m : Bytes) : Models m (tableWordView (word m)) := by
   simp [tableWordView, Nat.add_div, Nat.add_mod, Nat.mod_eq_of_lt h,
     Nat.div_eq_of_lt h, Nat.not_le.mpr h]
 
-theorem Models.accessed {m : Bytes} {n : Nat → Nat} (h : Models m n)
+private theorem Models.marked (bit : Nat → Nat)
+    (here : ∀ m a, word (mark bit m a) a = bit (word m a)) {m : Bytes} {n : Nat → Nat} (h : Models m n)
     (f i : Nat) (hi : i < 512) :
-    Models (access m (f*4096+8*i)) (upd n (f*4096+i) (setA (n (f*4096+i)))) := by
+    Models (mark bit m (f*4096+8*i)) (upd n (f*4096+i) (bit (n (f*4096+i)))) := by
   intro g j hj
   unfold upd
   split
@@ -56,7 +68,12 @@ theorem Models.accessed {m : Bytes} {n : Nat → Nat} (h : Models m n)
     have ei : j = i := by omega
     subst g j
     rw [h _ _ hi, here]
-  · rw [h _ _ hj, word, word, outside _ _ _ _ (by omega)]
+  · rw [h _ _ hj, word, word, outside _ _ _ _ _ (by omega)]
+
+theorem Models.accessed {m : Bytes} {n : Nat → Nat} (h : Models m n)
+    (f i : Nat) (hi : i < 512) :
+    Models (access m (f*4096+8*i)) (upd n (f*4096+i) (setA (n (f*4096+i)))) :=
+  h.marked setA accessed_here f i hi
 
 /-- The selected PT_LOAD byte map, with KBootPages' zero default outside file. -/
 def segment (b : ByteArray) : Bytes := fun a => (b[8192 + (a - 257*4096)]?).getD 0
@@ -207,5 +224,150 @@ theorem realized_walk {b : ByteArray} {m : Bytes} (bytes : ByteRealizes b (word 
   have img := user_image model live psc va L hit user
   simp only [accept, Bool.and_eq_true] at cert
   exact img.walk cert.1 wr writable
+
+
+private theorem walk_slot (va : Nat) (L : Leaf) : ∀ l f w u x n,
+    (walkL va l (f*4096) w u x n).1 = some L → ∃ f i, i < 512 ∧ L.addr = f*4096+i
+  | 0, f, _, _, _, _, hit => by
+    rw [walkL] at hit
+    split at hit
+    · cases hit; exact ⟨f,idx va 0,Nat.mod_lt _ (by decide),rfl⟩
+    · contradiction
+  | l+1, f, _, _, _, _, hit => by
+    rw [walkL] at hit
+    split at hit
+    · dsimp only at hit
+      split at hit
+      · cases hit; exact ⟨f,idx va (l+1),Nat.mod_lt _ (by decide),rfl⟩
+      · exact walk_slot va L l _ _ _ _ _ hit
+    · contradiction
+
+private theorem leaf_word {s : MSt} {m : Bytes} {va : Nat} {L : Leaf}
+    (psc : PscSound s) (hit : (walkFrom s va).1 = some L)
+    (h : Models m (walkFrom s va).2.2) :
+    word m (byteLeaf L).addr = (walkFrom s va).2.2 L.addr ∧
+    Models (dirty m (byteLeaf L).addr)
+      (upd (walkFrom s va).2.2 L.addr (setD ((walkFrom s va).2.2 L.addr))) := by
+  obtain ⟨f,hf⟩ := start_aligned psc va
+  simp only [walkFrom, hf] at hit
+  obtain ⟨g,i,hi,eq⟩ := walk_slot va L _ f _ _ _ _ hit
+  simp only [byteLeaf,eq,address g i hi]
+  exact ⟨(h g i hi).symm, h.marked setD dirty_here g i hi⟩
+
+abbrev Result (M : Type) := Option Nat × (Nat → Nat → Option Nat) × Nat × M
+
+/-- TLB refill reads D from the walked byte entry. A permission fault retains
+walk A updates but neither fills the TLB nor writes D. -/
+def miss (m : Bytes) (s : MSt) (va : Nat) (wr : Bool) : Result Bytes :=
+  let r := fromCache m s va
+  match r.1 with
+  | none => (none, s.tlb, r.2.1, r.2.2)
+  | some L =>
+    if allowed s wr L.w L.u L.pk then
+      (some (L.frame + va % 4096),
+        fun q v => if q = (if L.g then GTAG else pcid s) ∧ v = vpn va
+          then some (enc L (wr || dBit (word r.2.2 L.addr))) else s.tlb q v,
+        r.2.1, if wr then dirty r.2.2 L.addr else r.2.2)
+    else (none, s.tlb, r.2.1, r.2.2)
+
+structure Agrees (a : Result Bytes) (b : Result (Nat → Nat)) : Prop where
+  pa : a.1 = b.1
+  tlb : a.2.1 = b.2.1
+  reads : a.2.2.1 = b.2.2.1
+  post : Models a.2.2.2 b.2.2.2
+
+theorem miss_agrees {m : Bytes} {s : MSt} (h : Models m s.mem)
+    (psc : PscSound s) (va : Nat) (wr : Bool) : Agrees (miss m s va wr) (xmiss s va wr) := by
+  obtain ⟨leaf,reads,post⟩ := cache_corresponds h psc va
+  simp only [miss, xmiss, leaf, reads]
+  cases hit : (walkFrom s va).1 with
+  | none => exact ⟨rfl,rfl,rfl,post⟩
+  | some L =>
+    obtain ⟨eq,hd⟩ := leaf_word psc hit post
+    simp only [Option.map,eq]
+    by_cases ok : allowed s wr L.w L.u L.pk = true
+    · simp only [byteLeaf,ok,ite_true,enc]
+      refine ⟨rfl,rfl,rfl,?_⟩
+      cases wr
+      · simpa only [Bool.false_eq_true,ite_false] using post
+      · simpa only [byteLeaf,ite_true] using hd
+    · simp only [byteLeaf,ok]
+      exact ⟨rfl,rfl,rfl,post⟩
+
+/-- Direct mapping and usable hits never consult table memory. -/
+def translate (m : Bytes) (s : MSt) (va : Nat) (wr : Bool) : Result Bytes :=
+  if KBASE ≤ va then (some (va-KBASE),s.tlb,0,m) else
+  if hitOk s va wr then
+    let v := (look s.tlb (pcid s) (vpn va)).getD 0
+    ((if allowed s wr (wBit v) (uBit v) (pkOf v) then some (fr v + va % 4096) else none),
+      s.tlb, 0, m)
+  else miss m s va wr
+
+theorem translate_agrees {m : Bytes} {s : MSt} (h : Models m s.mem)
+    (psc : PscSound s) (va : Nat) (wr : Bool) : Agrees (translate m s va wr) (xlate s va wr) := by
+  unfold translate xlate
+  split
+  · exact ⟨rfl,rfl,rfl,h⟩
+  split
+  · exact ⟨rfl,rfl,rfl,h⟩
+  exact miss_agrees h psc va wr
+
+theorem no_cross {m : Bytes} {s : MSt} {b : ByteArray} {t : Tenant} {va p : Nat} {wr : Bool}
+    (h : Models m s.mem) (ready : Ready b t s) (low : va < KBASE)
+    (success : (translate m s va wr).1 = some p) : ¬ privateByte (peer t) p :=
+  xlate_no_cross ready.live ready.psc ready.tlb ready.user low
+    ((translate_agrees h ready.psc va wr).pa.symm.trans success)
+
+
+/-- Translation-only histories. The normalized state is a proof witness for
+PSC fills and permissions. No data write or context switch is implicit. -/
+structure Coupled (b : ByteArray) (t : Tenant) (m : Bytes) (s : MSt) : Prop where
+  model : Models m s.mem
+  ready : Ready b t s
+
+def cold (b : ByteArray) (t : Tenant) : MSt :=
+  { initial b t with mem := tableWordView (word (segment b)) }
+
+theorem coupled_cold {b : ByteArray} (cert : accept b = true) (t : Tenant) :
+    Coupled b t (segment b) (cold b t) := by
+  refine ⟨view (segment b), ?_, ?_, ?_, rfl⟩
+  · apply live_of_job cert
+    · change Tables b (tableWordView (word (segment b)))
+      exact interpreted_table_view (raw := word (segment b)) (segment_realizes b)
+    · rfl
+  · apply pscSound_cold; intro k key; rfl
+  · constructor <;> intro v e he <;> cases he
+
+def advance (s : MSt) (va : Nat) (wr : Bool) : MSt :=
+  { translated s va wr with psc := fillPsc s va }
+
+theorem Coupled.next {m : Bytes} {s : MSt} {b : ByteArray} {t : Tenant}
+    (h : Coupled b t m s) (va : Nat) (wr : Bool) :
+    Coupled b t (translate m s va wr).2.2.2 (advance s va wr) := by
+  have r := h.ready
+  have live := live_translate r.live va wr
+  have tlb := xlate_safe r.live r.psc r.tlb r.user va wr
+  exact ⟨(translate_agrees h.model r.psc va wr).post,
+    ⟨live.certified,live.tables,live.activeRoot⟩, pscSound_translate_fill r.psc va wr,
+    ⟨tlb.globals,tlb.localFrame⟩, r.user⟩
+
+/-- Keep byte effects and normalized PSC state across both faults and successes. -/
+def history : List (Nat × Bool) → Bytes → MSt → Bytes × MSt
+  | [], m, s => (m,s)
+  | (va,wr)::ops, m, s => history ops (translate m s va wr).2.2.2 (advance s va wr)
+
+theorem Coupled.history_safe {m : Bytes} {s : MSt} {b : ByteArray} {t : Tenant}
+    (h : Coupled b t m s) (ops : List (Nat × Bool)) :
+    Coupled b t (history ops m s).1 (history ops m s).2 := by
+  induction ops generalizing m s with
+  | nil => exact h
+  | cons op _ ih => exact ih (h.next op.1 op.2)
+
+theorem image_no_cross {b : ByteArray} (cert : accept b = true) (t : Tenant)
+    (ops : List (Nat × Bool)) {va p : Nat} {wr : Bool} (low : va < KBASE)
+    (success : let z := history ops (segment b) (cold b t)
+               (translate z.1 z.2 va wr).1 = some p) : ¬ privateByte (peer t) p := by
+  have h := (coupled_cold cert t).history_safe ops
+  exact no_cross h.model h.ready low (wr := wr) success
 
 end FormLang.Architecture.BootByteWalk

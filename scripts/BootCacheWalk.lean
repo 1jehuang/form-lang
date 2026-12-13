@@ -28,6 +28,7 @@ open Lean in
 run_meta do
   for n in #[``BootByteWalk.segment_realizes, ``BootByteWalk.four_levels,
              ``BootByteWalk.cache_corresponds, ``BootByteWalk.realized_walk,
+             ``BootByteWalk.translate_agrees, ``BootByteWalk.image_no_cross,
              ``walkFrom_image, ``LeafImage.walk, ``xmiss_walk,
              ``LeafImage.frame_bounds, ``LeafImage.cache_safe, ``xmiss_safe,
              ``xlate_safe, ``xlate_no_cross, ``load_safe, ``Ready.initial,
@@ -63,10 +64,33 @@ private def expectedPA (t : Tenant) (i : Nat) (wr : Bool) : Option Nat :=
   else if i = 4 then some ((Sys.KBootPages.root t+5)*4096)
   else none
 
+-- Carry literal accessed/dirty bytes through a read, a write translation and
+-- a second write. Permission faults must not dirty the read-only text page.
+private def byteProbe (b : ByteArray) (t : Tenant) (i : Nat) : Bool := Id.run do
+  let va := 0x200000 + i*4096
+  let addr := (Sys.KBootPages.root t + 3)*4096 + 8*i
+  let bytes := BootByteWalk.segment b
+  let s := BootByteWalk.cold b t
+  let read := BootByteWalk.translate bytes s va false
+  if read.1 != expectedPA t i false || read.2.2.1 != 4 then return false
+  let r := BootByteWalk.advance s va false
+  let write := BootByteWalk.translate read.2.2.2 r va true
+  if write.1 != expectedPA t i true then return false
+  let before := BootByteWalk.word read.2.2.2 addr
+  let after := BootByteWalk.word write.2.2.2 addr
+  if after != (if write.1.isSome then setD before else before) then return false
+  if write.1.isSome then
+    if !dBit before && write.2.2.1 != 1 then return false
+    let w := BootByteWalk.advance r va true
+    let again := BootByteWalk.translate write.2.2.2 w va true
+    if again.1 != write.1 || again.2.2.1 != 0 then return false
+  return true
+
 private def probes (b : ByteArray) (t : Tenant) : Bool := Id.run do
   let mut s := initial b t
   for i in List.range 512 do
     let va := 0x200000 + i*4096
+    if !byteProbe b t i then return false
     -- Cold byte walk against the ELF itself, including the physical PTE
     -- address and the accessed-bit update on each mapped leaf.
     let bytes := BootByteWalk.segment b
@@ -127,5 +151,5 @@ def main (args : List String) : IO UInt32 := do
       !FormLang.Architecture.BootCacheWalk.Regression.switchProbe b then
     IO.eprintln "FAIL: normalized live walk/fill regression"
     return 1
-  IO.println "PASS: both tenants, all 512 PT slots byte-walk and normalized read/write, TLB/A-D checks, supervisor/prefix faults, same-PCID switches, explicit literal-byte normalization seam"
+  IO.println "PASS: both tenants, all 512 PT slots byte-level A/D translations, repeat writes and normalized read/write, TLB/A-D checks, supervisor/prefix faults, same-PCID switches, explicit literal-byte normalization seam"
   return 0
