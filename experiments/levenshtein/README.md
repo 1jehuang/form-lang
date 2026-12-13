@@ -56,8 +56,19 @@ not language speed. The C++ baseline is local, not the chart's source.
 
 ```sh
 scripts/check-proof.py FormLang/Experiments/MyersOpt.lean
-taskset -c 1 python3 experiments/levenshtein/search.py levenshtein-words.txt
+taskset -c 1 uv run --script experiments/levenshtein/search.py levenshtein-words.txt
 ```
+
+The search requires an OpenCL GPU and its installed driver. `uv` supplies
+PyOpenCL and NumPy. `masks.cl` screens 62,500 three-gate chains in parallel
+(100 first gates × 25 accumulator choices twice). No CPU fallback. On an
+Intel Arc B390, the kernel took 23.3 µs in one run. A separate parity check
+returned the same eight survivors in the same order as the previous Python
+search. Including OpenCL setup, that check took 279 ms versus 4.8 ms for
+Python alone. This small search is startup limited. Only candidate screening
+runs on GPU. CPU execution is necessary to rank actual AVX2 code, and the
+normal benchmark has no GPU dependency. Current timings include batch planning,
+unlike the historical fixed-width mask comparison below.
 
 At two sites `stepBlock` needs `c | ~(a | b)`. Lean excludes every two-gate
 straight-line solution from AND, OR, XOR and ANDNOT with arbitrary operand
