@@ -49,6 +49,7 @@ container = [
     "form-lev-tools:24.04",
 ]
 failed = []
+skipped = {"Blood": "no public compiler found"}
 timings = {}
 
 
@@ -79,6 +80,13 @@ def time_row(name, cmd, csv=False, units_per_ms=1):
         timings[name] = statistics.median(samples)
         print(f"{name}: {statistics.median(samples):.3f} ms {samples}", flush=True)
     except (OSError, sp.SubprocessError, AssertionError, ValueError) as exc:
+        if (
+            name == "ASM AVX-512"
+            and isinstance(exc, sp.CalledProcessError)
+            and exc.returncode == 77
+        ):
+            skipped[name] = "AVX-512F unavailable"
+            return
         print(str(exc)[:200], file=sys.stderr)
         failed.append(name)
 
@@ -147,6 +155,26 @@ if not (SRC / "rust/target/release/run").exists():
         "--bin",
         "run",
     )
+if not selected or selected.intersection({"LLVM IR", "ASM AVX-512"}):
+    run("clang", "-mavx2", "-O3", "-c", HERE / "myers.ll", "-o", "myers.o")
+    run("gcc", "-DTEST_NARROW", "-c", HERE / "wide.S", "-o", "narrow.o")
+    run("gcc", "-O3", "-c", SRC / "c/levenshtein.c", "-o", "ref.o")
+    run(
+        "g++",
+        "-O3",
+        "-std=c++20",
+        "-mavx2",
+        "-mpopcnt",
+        HERE / "vectors.cpp",
+        HERE / "wide.S",
+        "myers.o",
+        "narrow.o",
+        "ref.o",
+        "-o",
+        "vectors",
+    )
+    time_row("LLVM IR", pin + ["./vectors", "llvm"] + words)
+    time_row("ASM AVX-512", pin + ["./vectors", "wide"] + words)
 if not selected or selected.intersection({"Mk scalar", "Mk SIMD"}):
     mk = TOOLS / "mk-0.12.0-x86_64-linux/bin/mk"
     shutil.copy(HERE / "distance.mk", ".")
@@ -209,11 +237,14 @@ if not selected or "Form" in selected:
     native_rows = re.findall(r"^(.+?) median ([0-9.]+) ms", result, re.MULTILINE)
     for label, ms in native_rows:
         timings[label] = float(ms)
-    if len(native_rows) != 6 or (not selected and len(timings) != 22):
+    if len(native_rows) != 6 or (not selected and len(timings) + len(skipped) != 25):
         failed.append("incomplete matrix")
 print("| Implementation | Median ms |\n|---|---:|")
 for name in sorted(timings, key=timings.get):
     print(f"| {name} | {timings[name]:.3f} |")
-failed.extend(selected - timings.keys() - {"Form"})
+for name, reason in skipped.items():
+    if not selected or name in selected:
+        print(f"| {name} | not timed: {reason} |")
+failed.extend(selected - timings.keys() - skipped.keys() - {"Form"})
 if failed:
     sys.exit("failed: " + ", ".join(failed))
