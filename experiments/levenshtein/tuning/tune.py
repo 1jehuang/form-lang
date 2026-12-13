@@ -95,9 +95,24 @@ def generate(text, seq, order, fold, align):
     return text
 
 
+def unroll(text):
+    def expand(match):
+        name,body = match.groups()
+        # rax is overwritten with a byte at every step. XOR is sufficient
+        # for the low bit of (end - start) and avoids clobbering the pointers.
+        return (f'mov rax, rsi\nxor rax, rdi\ntest al, 1\njnz {name}_odd\n'
+                f'{name}_loop:\n{body}{name}_odd:\n{body}cmp rdi, rsi\njne {name}_loop')
+    result, count = re.subn(r'^(\w+)_loop:\n(.*?)cmp rdi, rsi\njne \1_loop',
+                            expand,text,flags=re.M|re.S)
+    if count != 24:
+        raise ValueError('unexpected loop count')
+    return result
+
+
 def trial(d, files, sources, phase, history, order, detailed=False):
-    build_variants(d,sources.values(),counters=True)
     names = list(sources)
+    control = [i for i,name in enumerate(names) if name == 'unfused']
+    build_variants(d,sources.values(),counters=True,unfused=control)
     rows = []
     for file,h in zip(files,history,strict=True):
         with Popen([d/'sweep',file],stdin=PIPE,stdout=PIPE,text=True) as worker:
@@ -131,10 +146,17 @@ def trial(d, files, sources, phase, history, order, detailed=False):
 def main(d, files):
     if len(os.sched_getaffinity(0))!=1:
         sys.exit('Pin to one Panther Lake P-core with taskset -c 1')
-    run(['lake','build','FormLang.Experiments.MyersSimd'],cwd=ROOT,check=True)
+    run(['lake','build','FormLang.Experiments.MyersFused'],cwd=ROOT,check=True)
     run(['lake','env','lean','--run',HERE.parent/'Emit.lean',d],cwd=ROOT,check=True)
-    text = (d/'native.s').read_text()
+    text = (d/'native.s').read_text().split('# fused kernels',1)[0]
     histories = [History('counter-search',f) for f in files]
+    control = trial(d,files,{'unfused':text,'g0':text},'fusion',histories,
+                    ['unfused','g0','g0','unfused']*3, True)
+    for file in files:
+        for key in ('unfused','g0'):
+            sample = [r for r in control if r[:2]==(file,key)]
+            print('fusion summary',file.name,key,median(r[2] for r in sample),
+                  median(r[3]['cycles'] for r in sample),flush=True)
     solutions = screen(histories[0])
     print('GPU verified',len(solutions),'unique sequences',flush=True)
     seed = {f'g{i}':generate(text,s,'0123456',False,False) for i,s in enumerate(solutions)}
@@ -169,6 +191,10 @@ def main(d, files):
             code = generate(text,solutions[int(parent[1:])],order,fold,align)
             if code not in candidates.values():
                 candidates[key] = code
+    # Also test pairs of transitions per branch. Use the length parity to
+    # peel exactly one byte when necessary, with no read past the end.
+    for name in {'g0':None, parent:None}:
+        candidates[name+'-two'] = unroll(candidates[name])
     order = list(candidates)
     rng.shuffle(order)
     second = trial(d,files,candidates,'schedule',histories,order+order[::-1])

@@ -16,7 +16,7 @@ from joint.control import symmetric
 
 
 def retest(d, fixtures):
-    run(['lake','build','FormLang.Experiments.MyersSimd'],cwd=ROOT,check=True)
+    run(['lake','build','FormLang.Experiments.MyersFused'],cwd=ROOT,check=True)
     run(['lake','env','lean','--run',HERE/'Emit.lean',d],cwd=ROOT,check=True)
     text = (d/'native.s').read_text()
     build_variants(d, [symmetric(text),text])

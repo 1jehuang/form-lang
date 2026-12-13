@@ -25,6 +25,9 @@ using Pair = void(const char*, const char*, const Profile*, Delta*, Delta*, cons
 using Triple = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*, const char*);
 using Quad = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*, const char*, const char*);
 extern "C" {
+  Sweep asm_fused2, asm_fused3, asm_fused4, asm_fused5;
+  Sweep sys_fused2, sys_fused3, sys_fused4, sys_fused5;
+  Sweep fused2, fused3, fused4, fused5;
   Pair pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16;
   Triple triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16;
   Quad quad_first_last, quad_first, quad_next, quad_next_last, quad_short32, quad_short16;
@@ -46,24 +49,29 @@ struct Kernel {
   Pair *paired[6];
   Triple *triple[6];
   Quad *quad[6];
+  Sweep *fused[4]{};  // Null in historical single-block search controls.
 };
 constexpr Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
                         {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16},
                         {triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16},
-                        {quad_first_last, quad_first, quad_next, quad_next_last, quad_short32, quad_short16}};
+                        {quad_first_last, quad_first, quad_next, quad_next_last, quad_short32, quad_short16},
+                        {fused2, fused3, fused4, fused5}};
 constexpr Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
                      {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16},
                      {sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16},
-                     {sys_quad_first_last, sys_quad_first, sys_quad_next, sys_quad_next_last, sys_quad_short32, sys_quad_short16}};
+                     {sys_quad_first_last, sys_quad_first, sys_quad_next, sys_quad_next_last, sys_quad_short32, sys_quad_short16},
+                        {sys_fused2, sys_fused3, sys_fused4, sys_fused5}};
 constexpr Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
                      {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16},
                      {asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16},
-                     {asm_quad_first_last, asm_quad_first, asm_quad_next, asm_quad_next_last, asm_quad_short32, asm_quad_short16}};
+                     {asm_quad_first_last, asm_quad_first, asm_quad_next, asm_quad_next_last, asm_quad_short32, asm_quad_short16},
+                        {asm_fused2, asm_fused3, asm_fused4, asm_fused5}};
 
 // Matching text bytes must not hide accidental calls to another surface.
 constexpr bool independent_surfaces() {
   for (size_t i=0; i<size(nativeCode.single); ++i) {
     auto distinct = [](auto a, auto b, auto c) { return a != b && a != c && b != c; };
+    if (i < size(nativeCode.fused) && !distinct(nativeCode.fused[i],sysCode.fused[i],asmCode.fused[i])) return false;
     if (!distinct(nativeCode.single[i],sysCode.single[i],asmCode.single[i]) ||
         !distinct(nativeCode.paired[i],sysCode.paired[i],asmCode.paired[i]) ||
         !distinct(nativeCode.triple[i],sysCode.triple[i],asmCode.triple[i]) ||
@@ -228,7 +236,15 @@ template<bool cpp, bool plan = true, bool narrow = !cpp, int limit = cpp ? 1 : 4
       size_t streams = 1 + int(paired) + int(triple) + int(quad);
       array<int,4> score[4];
       for (auto& v : score) v.fill(w[j].size());
-      for (size_t b = 0; b < blocks; ++b) {
+      // For a single text there is no independent stream to hide latency.
+      // Keep up to five blocks live instead, with the carries in registers.
+      if (!cpp && streams == 1 && blocks >= 2 && blocks <= 5 && kernel.fused[blocks-2]) {
+        Delta d[5];
+        kernel.fused[blocks-2](text,end,profiles.data(),nullptr,d);
+        for (size_t b=0; b<blocks; ++b)
+          for (size_t k=0; k<4; ++k)
+            score[0][k] += popcount(d[b].pos[k]&mask[b][k]) - popcount(d[b].neg[k]&mask[b][k]);
+      } else for (size_t b = 0; b < blocks; ++b) {
         Delta d[4];
         bool last = b+1 == blocks;
         const int index = b == 0 ? (last ? 0 : 1) : (last ? 3 : 2);
@@ -335,6 +351,19 @@ void tests() {
       shortWords.push_back(s);
     }
   }
+  // Four patterns of each block depth followed by distinct text lengths.
+  Words boundaries;
+  for (int depth=2; depth<=6; ++depth) {
+    for (int k=0; k<4; ++k) {
+      string pattern(64*depth-k, 'x');
+      for (auto& c : pattern) c = rng()%8;
+      boundaries.push_back(pattern);
+    }
+  }
+  by_length(boundaries);
+  auto exact = scalar<nullptr>(boundaries);
+  for (auto code : {&nativeCode,&asmCode,&sysCode})
+    check(hybrid(boundaries,*code),exact,"fused block boundaries");
   Words runs{"", "", "z", "zz", "zz", string(64, char(255)), string(65, char(0))};
   Words embed{"ab","ac","ad","ae","af","ag","ah","ai","aj","ak",string(100,'a')+"bcdefghijk"};
   by_length(w);
@@ -366,8 +395,9 @@ int main(int argc, char** argv) {
   bool lanes = argc == 3 && string(argv[2]) == "--lanes";
   bool streams = argc == 3 && string(argv[2]) == "--streams";
   bool shortcut = argc == 3 && string(argv[2]) == "--hybrid";
+  bool fusion = argc == 3 && string(argv[2]) == "--fusion";
   bool quads = argc == 3 && string(argv[2]) == "--quads";
-  if (argc != 2 && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
+  if (argc != 2 && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -429,6 +459,18 @@ int main(int argc, char** argv) {
       bench("subsequence+unary",both,51);
       bench("unary",fast,51);
       bench("Myers",batched<false>,51);
+    }
+    return 0;
+  }
+  if (fusion) {
+    Kernel control = nativeCode;
+    fill(begin(control.fused),end(control.fused),nullptr);
+    auto original = [&](const Words& input) { return hybrid(input,control); };
+    for (int i=0; i<4; ++i) {
+      bench("unfused",original,51);
+      bench("fused",optimized<>,51);
+      bench("fused",optimized<>,51);
+      bench("unfused",original,51);
     }
     return 0;
   }

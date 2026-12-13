@@ -18,5 +18,5 @@ taskset -c "$cpu" uv run --script ../search.py "$input" >&2
 python3 leaderboard.py "$LEV_PARENT_RUN"
 comparison=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
 echo "Paired control: $comparison" >&2
-LEV_PARENT_RUN="$comparison" taskset -c "$cpu" ../run.sh "$input" --quads >&2
+LEV_PARENT_RUN="$comparison" taskset -c "$cpu" ../run.sh "$input" --fusion >&2
 python3 archive_race.py "$LEV_PARENT_RUN" --comparison "$comparison"

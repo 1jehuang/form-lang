@@ -25,7 +25,7 @@ for feature in $features; do
   grep -qx "target_feature=\"$feature\"" <<<"$cfg" || { echo "CPU missing $feature" >&2; exit 77; }
 done
 rustc --edition=2021 --crate-name stacked -O -C target-cpu=native --crate-type=staticlib "$src" -o "$d/libstack.a"
-lake build FormLang.Experiments.MyersSimd >/dev/null
+lake build FormLang.Experiments.MyersFused >/dev/null
 lake env lean --run "$p/Emit.lean" "$d"
 sed '/^int main(/,$d' "$p/bench.cpp" > "$d/form_driver.hpp"
 "${CXX:-g++}" -std=c++20 -O3 -mavx2 -mpopcnt -I"$p" -I"$d" -DRUST_LABEL="\"$label\"" \

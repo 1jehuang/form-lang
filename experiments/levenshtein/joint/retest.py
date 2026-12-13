@@ -16,7 +16,7 @@ from search import build_variants, ROOT, HERE, History
 
 
 def retest(d, fixtures):
-    run(['lake','build','FormLang.Experiments.MyersSimd'],cwd=ROOT,check=True)
+    run(['lake','build','FormLang.Experiments.MyersFused'],cwd=ROOT,check=True)
     run(['lake','env','lean','--run',HERE/'Emit.lean',d],cwd=ROOT,check=True)
     text = (d/'native.s').read_text()
     build_variants(d, (rewrite(text, i) for i in range(4)))

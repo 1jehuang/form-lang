@@ -11,6 +11,7 @@ d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/parallel-lev.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 src=experiments/levenshtein
 patch --batch --fuzz=0 -o "$d/parallel.cpp" "$src/bench.cpp" < "$src/parallel/schedule.patch"
+lake build FormLang.Experiments.MyersFused >/dev/null
 lake env lean --run "$src/Emit.lean" "$d"
 "${CXX:-g++}" -std=c++20 -O3 -mavx2 -mpopcnt -fopenmp -Wall -Wextra -Wl,-z,noexecstack \
   -I"$src" "$d/parallel.cpp" "$src/matrix/scalar.s" \

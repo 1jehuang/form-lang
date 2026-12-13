@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 export PATH="$HOME/.elan/bin:$PATH"
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-lev.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
-lake build FormLang.Experiments.MyersSimd >/dev/null
+lake build FormLang.Experiments.MyersFused >/dev/null
 lake env lean --run experiments/levenshtein/Emit.lean "$d"
 # Compare complete text sections before linking any of the three kernels.
 for name in native sys_simd asm_simd; do

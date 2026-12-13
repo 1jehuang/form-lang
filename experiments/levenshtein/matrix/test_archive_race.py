@@ -42,6 +42,15 @@ class RecordRaceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             paired_gain(main+control, 'a', 'b')
 
+    def test_fusion_requires_four_wins(self):
+        main = self.session('a')
+        control = [dict(main[0], run='b', protocol='--fusion', n=51, validation='pairwise DP',
+                        name=name, median_ms=ms)
+                   for name, ms in [('unfused',1),('fused',.9),('fused',.9),('unfused',1)]*4]
+        self.assertAlmostEqual(paired_gain(main+control,'a','b')[0],10)
+        control[-2]['median_ms'] = 1.2
+        self.assertIsNone(paired_gain(main+control,'a','b'))
+
     def test_retry_does_not_overwrite(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

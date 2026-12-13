@@ -86,12 +86,13 @@ def rewrite(text, first, second):
     return text
 
 
-def build_variants(d, sources, *, counters=False):
+def build_variants(d, sources, *, counters=False, unfused=()):
     # Rename both public and private loop symbols. Generate typed C++ tables
     # so the timed loop uses the same dispatch as the normal benchmark.
     tables = []
     with (d/'variants.s').open('w') as asm, (d/'variants.hpp').open('w') as header:
         for index, source in enumerate(sources):
+            source = source.split('# fused kernels',1)[0]
             prefix = f'mask{index}_'
             body = re.sub(r'\b(lev_|pair_|triple_|quad_)', prefix + r'\1', source)
             print(body, file=asm)
@@ -99,7 +100,8 @@ def build_variants(d, sources, *, counters=False):
                      for suffix in ('first_last', 'first', 'next', 'next_last', 'short32', 'short16')]
             single, paired, triple, quad = [','.join(names[i:i+6]) for i in (0, 6, 12, 18)]
             print('extern "C" { Sweep ' + single + '; Pair ' + paired + '; Triple ' + triple + '; Quad ' + quad + '; }', file=header)
-            tables.append('{{' + single + '},{' + paired + '},{' + triple + '},{' + quad + '}}')
+            fused = ',{fused2,fused3,fused4,fused5}' if counters and index not in unfused else ''
+            tables.append('{{' + single + '},{' + paired + '},{' + triple + '},{' + quad + '}' + fused + '}')
         print('const Kernel variants[] = {' + ',\n'.join(tables) + '};', file=header)
     run([os.environ.get('CXX', 'g++'), '-std=c++20', '-O3', '-mavx2', '-mpopcnt',
          *(['-DCOUNTER_SEARCH'] if counters else []), '-DMASK_SEARCH', '-I', d, '-Wl,-z,noexecstack', HERE/'bench.cpp',
@@ -110,7 +112,7 @@ def build_variants(d, sources, *, counters=False):
 def search(words, d):
     start = perf_counter()
     history = History('mask-search', words)
-    run(['lake', 'build', 'FormLang.Experiments.MyersSimd'], cwd=ROOT, check=True)
+    run(['lake', 'build', 'FormLang.Experiments.MyersFused'], cwd=ROOT, check=True)
     run(['lake', 'env', 'lean', '--run', HERE/'Emit.lean', d], cwd=ROOT, check=True)
     from joint.control import symmetric
     text = symmetric((d/'native.s').read_text())

@@ -42,19 +42,22 @@ def record_run(rows, run):
 
 
 def paired_gain(rows, run, comparison):
-    """Require three winning ABBA blocks, not just a fast individual sample."""
+    """Require all winning ABBA blocks, not just a fast individual sample."""
     current = [r for r in rows if r['run'] == run]
     pairs = [r for r in rows if r['run'] == comparison]
     text = '\n'.join(report(current))
-    expected = ['hybrid triple', 'hybrid quad', 'hybrid quad', 'hybrid triple'] * 3
+    fusion = bool(pairs) and pairs[0]['protocol'] == '--fusion'
+    protocol = '--fusion' if fusion else '--quads'
+    expected = (['unfused', 'fused', 'fused', 'unfused'] * 4 if fusion else
+                ['hybrid triple', 'hybrid quad', 'hybrid quad', 'hybrid triple'] * 3)
     if [r['name'] for r in pairs] != expected or any(
-        r['protocol'] != '--quads' or r.get('n') != 51 or r.get('validation') != 'pairwise DP'
+        r['protocol'] != protocol or r.get('n') != 51 or r.get('validation') != 'pairwise DP'
         or any(r[k] != current[0][k] for k in ('cpu', 'affinity', 'input_sha256'))
         for r in pairs
     ):
-        raise ValueError('expected matching, validated --quads comparison')
+        raise ValueError('expected matching, validated paired comparison')
     times = [r['median_ms'] for r in pairs]
-    for i in range(0, 12, 4):
+    for i in range(0, len(expected), 4):
         a, b, c, d = times[i:i+4]
         if b + c >= a + d:
             return None
@@ -62,7 +65,7 @@ def paired_gain(rows, run, comparison):
                      for name in expected[:2]]
     if after >= before:
         return None
-    return 100 * (1 - after/before), text
+    return 100 * (1 - after/before), text, protocol
 
 
 def archive(run, directory, comparison=None):
@@ -74,9 +77,10 @@ def archive(run, directory, comparison=None):
         best, text = result
         tag = f'{best:.4f}ms'
     elif comparison and (gain := paired_gain(rows, run, comparison)):
-        percent, text = gain
+        percent, text, protocol = gain
         tag = f'paired-{percent:.1f}pct'
-        footer = f'Paired test: 4 vs 3 streams · {percent:.1f}% less time'
+        label = 'block fusion' if protocol == '--fusion' else '4 vs 3 streams'
+        footer = f'Paired test: {label} · {percent:.1f}% less time'
     else:
         print('No new record or confirmed paired improvement.', file=sys.stderr)
         return
@@ -99,6 +103,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run')
     parser.add_argument('--directory', type=Path, default=Path.home()/'Videos'/'Form-Levenshtein')
-    parser.add_argument('--comparison', help='same-core --quads session ID')
+    parser.add_argument('--comparison', help='same-core --quads or --fusion session ID')
     args = parser.parse_args()
     archive(args.run, args.directory, args.comparison)
