@@ -86,7 +86,7 @@ def rewrite(text, first, second):
     return text
 
 
-def build_variants(d, sources):
+def build_variants(d, sources, *, counters=False):
     # Rename both public and private loop symbols. Generate typed C++ tables
     # so the timed loop uses the same dispatch as the normal benchmark.
     tables = []
@@ -102,7 +102,7 @@ def build_variants(d, sources):
             tables.append('{{' + single + '},{' + paired + '},{' + triple + '},{' + quad + '}}')
         print('const Kernel variants[] = {' + ',\n'.join(tables) + '};', file=header)
     run([os.environ.get('CXX', 'g++'), '-std=c++20', '-O3', '-mavx2', '-mpopcnt',
-         '-DMASK_SEARCH', '-I', d, '-Wl,-z,noexecstack', HERE/'bench.cpp',
+         *(['-DCOUNTER_SEARCH'] if counters else []), '-DMASK_SEARCH', '-I', d, '-Wl,-z,noexecstack', HERE/'bench.cpp',
          'sys_row.o', 'asm_row.o', HERE/'matrix/scalar.s', 'sys_simd.s', 'asm_simd.s',
          'native.s', 'variants.s', '-o', 'sweep'], cwd=d, check=True)
 

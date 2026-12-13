@@ -309,6 +309,9 @@ void check(const Results& got, const Results& ref, const string& name) {
     throw runtime_error(name+" mismatch at pair "+to_string(i)+": "+to_string(got.at(i))+" vs "+to_string(ref.at(i)));
   }
 }
+#ifdef COUNTER_SEARCH
+#include "tuning/events.hpp"
+#endif
 #ifdef MASK_SEARCH
 #include "variants.hpp"
 #endif
@@ -398,6 +401,18 @@ int main(int argc, char** argv) {
   size_t index;
   while (cin >> index) {
     if (index >= size(variants)) return 2;
+#ifdef COUNTER_SEARCH
+    unsigned group;
+    if (!(cin >> group)) return 2;
+    if (group < size(pmu::groups)) {
+      pmu::Counters pmc(group);
+      check(hybrid(words,variants[index]),ref,"counter warmup");
+      pmc.start();
+      for (int i=0; i<17; ++i) check(hybrid(words,variants[index]),ref,"counter");
+      pmc.report(17);
+      continue;
+    }
+#endif
     bench("x86! AVX2 Myers", [&](const Words& input) {
       return hybrid(input,variants[index]);
     },51);
