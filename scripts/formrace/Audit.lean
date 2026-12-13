@@ -1,7 +1,7 @@
 import FormLang.Sys.KImage
 import FormLang.Architecture.PairedImage
 import FormLang.Architecture.Counterexample
-import FormLang.Backend.X64DispatchLow
+import FormLang.Backend.X64DispatchPlans
 import FormLang.Sys.KCarveX64
 import FormLang.Sys.KRace
 import FormLang.Sys.KAccess
@@ -107,6 +107,9 @@ import FormLang.Sys.KWake
 #print axioms FormLang.Backend.X64.Dispatch.decoded
 #print axioms FormLang.Backend.X64.Dispatch.exactObject
 #print axioms FormLang.Backend.X64.Dispatch.sysv
+#print axioms FormLang.Backend.X64.Dispatch.Low.competitor
+#print axioms FormLang.Backend.X64.Dispatch.Low.text_size
+#print axioms FormLang.Backend.X64.Dispatch.Low.native_dominates
 #print axioms FormLang.Backend.X64.Dispatch.Low.execute
 #print axioms FormLang.Backend.X64.Dispatch.Low.paired
 #print axioms FormLang.Sys.KCarve.carve_srun

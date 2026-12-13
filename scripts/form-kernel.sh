@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 out=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-kernel.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
 scripts/rv64-qemu.sh "$out/rv64"
-lake build FormLang.Sys.KImage FormLang.Architecture.PairedImage FormLang.Architecture.Counterexample FormLang.Backend.X64DispatchLow FormLang.Sys.KCarveX64 FormLang.Sys.KAccess FormLang.Sys.KTrace FormLang.Sys.KAdmissionX64 FormLang.Sys.KBootPages FormLang.Sys.KWake >/dev/null
+lake build FormLang.Sys.KImage FormLang.Architecture.PairedImage FormLang.Architecture.Counterexample FormLang.Backend.X64DispatchPlans FormLang.Sys.KCarveX64 FormLang.Sys.KAccess FormLang.Sys.KTrace FormLang.Sys.KAdmissionX64 FormLang.Sys.KBootPages FormLang.Sys.KWake >/dev/null
 python3 scripts/formrace/audit.py
 scripts/bootstrap.sh "$out/compiler"
 lake env lean --run scripts/formrace/Handler.lean source "$out/handler.txt"

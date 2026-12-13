@@ -32,21 +32,21 @@ structure Entry (t : XSt) : Prop where
   peer : Hit t.m (8 * t.r 6) false
   result : Hit t.m (8 * t.r 1) true
 
-private def touch (t : XSt) (a : Nat) : XSt :=
+def touch (t : XSt) (a : Nat) : XSt :=
   { t with m := { t.m with psc := X86.fillPsc t.m a, dc := X86.dcAcc t.m a a } }
 
-private def put (t : XSt) (a v : Nat) : XSt :=
+def put (t : XSt) (a v : Nat) : XSt :=
   { t with m := { t.m with mem := X86.upd t.m.mem a v } }
 
-private theorem store (t : XSt) (r a : Nat) (h : Hit t.m a true) :
+theorem store (t : XSt) (r a : Nat) (h : Hit t.m a true) :
     exec1 (.st 14 r) (t.set 14 a) = put (touch (t.set 14 a) a) a ((t.set 14 a).r r) := by
   have tr := translate (m := (t.set 14 a).m) (a := a) (w := true) h
   have eq : (t.set 14 a).m.reg 14 = a := by change (t.set 14 a).r 14 = a; simp
   simp only [exec1, x86, X86.step, eq, tr]
   rfl
 
-private theorem load (t : XSt) (a : Nat) (h : Hit t.m a false) :
-    exec1 (.ld 0 14) (t.set 14 a) = (touch (t.set 14 a) a).set 0 (t.m.mem a) := by
+theorem load (t : XSt) (r a : Nat) (h : Hit t.m a false) :
+    exec1 (.ld r 14) (t.set 14 a) = (touch (t.set 14 a) a).set r (t.m.mem a) := by
   have tr := translate (m := (t.set 14 a).m) (a := a) (w := false) h
   have eq : (t.set 14 a).m.reg 14 = a := by change (t.set 14 a).r 14 = a; simp
   simp only [exec1, x86, X86.step, eq, tr]
@@ -92,7 +92,7 @@ theorem run {t : XSt} (e : Entry t) :
     rw [exec1, show u.r 15 = 0 from e.base, Nat.zero_add]
     refine .step (i := .ld 0 14) (pc' := 4) rfl rfl ?_
     have read : u.m.mem p = t.m.mem p := ite_eq_right (by unfold p c; have := e.sep; omega)
-    rw [show 8 * u.r 6 = p by rfl, load u p e.peer, read]
+    rw [show 8 * u.r 6 = p by rfl, load u 0 p e.peer, read]
     exact .step (i := .test 0) (pc' := 5) rfl rfl .refl
   have flag : b.zf = decide (t.m.mem p = 0) := by
     change decide (l.r 0 = 0) = _

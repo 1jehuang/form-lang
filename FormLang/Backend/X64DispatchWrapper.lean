@@ -20,15 +20,22 @@ private theorem extend {P : List XInstr} (post : List XInstr) {a b : Int}
       rw [ite_eq_left pos,List.getElem?_append_left lt]; exact hf
     · contradiction
 
-private theorem wrap {s t : XSt} {n : Nat}
-    (h : XSteps body 0 (execL (pro 0) s) 11 t n) :
-    XSteps program 0 s 24 (execL epi t) (7+n+6) := by
-  have a : XSteps program 0 s 7 (execL (pro 0) s) 7 :=
-    run_seq program (body ++ epi ++ [.ret]) (pro 0) [] s rfl (by decide)
-  have b : XSteps program 7 (execL (pro 0) s) 18 t n :=
-    (extend (epi ++ [.ret]) h).shift (pro 0)
-  have c : XSteps program 18 t 24 (execL epi t) 6 :=
-    run_seq program [.ret] epi (pro 0 ++ body) t rfl (by decide)
+def wrappedCode (P : List XInstr) := pro 0 ++ P ++ epi ++ [.ret]
+
+def stopPC (P : List XInstr) : Int := (7 + (P.length : Int)) + 6
+
+private theorem wrap {P : List XInstr} {s t : XSt} {n : Nat}
+    (h : XSteps P 0 (execL (pro 0) s) P.length t n) :
+    XSteps (wrappedCode P) 0 s (stopPC P) (execL epi t) (7+n+6) := by
+  have a : XSteps (wrappedCode P) 0 s 7 (execL (pro 0) s) 7 :=
+    run_seq _ (P ++ epi ++ [.ret]) (pro 0) [] s (by simp [wrappedCode]) (by decide)
+  have b : XSteps (wrappedCode P) 7 (execL (pro 0) s) (7+P.length : Int) t n := by
+    simp only [wrappedCode,List.append_assoc]
+    exact (extend (epi ++ [.ret]) h).shift (pro 0)
+  have c : XSteps (wrappedCode P) (7+P.length : Int) t (stopPC P) (execL epi t) 6 := by
+    have r := run_seq (wrappedCode P) [.ret] epi (pro 0 ++ P) t rfl (by decide)
+    simpa [stopPC,show (pro 0).length = 7 by rfl,
+      show epi.length = 6 by rfl] using r
   exact (a.trans b).trans c
 
 private theorem body_sp {a b : Int} {s t : XSt} {n : Nat} (h : XSteps body a s b t n) :
@@ -47,7 +54,7 @@ private theorem body_sp {a b : Int} {s t : XSt} {n : Nat} (h : XSteps body a s b
     rcases mem with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl <;>
       first | rfl | (simp only [exec1,x86,X86.step]; split <;> rfl)
 
-private theorem returned {s v : XSt} {n : Nat} (run : XSteps program 0 s 24 v n)
+private theorem returned {s v : XSt} {n : Nat} {P : List XInstr} {pc : Int} (run : XSteps P 0 s pc v n)
     (restored : ∀ r ∈ saved, v.r r = s.r r) (sp : v.r RSP = s.r RSP)
     (rip ra : UInt64) (he : Hardware.SysVLeaf.entry (proj s rip)) :
     Hardware.SysVLeaf.returned (proj s rip) (proj (exec1 .ret v) ra) ra := by
@@ -134,14 +141,17 @@ private theorem prologue {s : XSt} (e : WrappedEntry s) : Pushed s (execL (pro 0
   · simp [regs,RSP,GP,saved]
   · intro r hr hg; simp [regs,hr,hg]
 
-/-- Execution of the selected branch in the 25-instruction program stops
-at RET, whose stack word is translated and checked separately. The protected
-frame includes the caller's return slot. No incoming GP value is required. -/
-theorem wrapped {s : XSt} (e : WrappedEntry s) (rip : UInt64)
+/-- An alternative native body can reuse the wrapper proof when it has the
+same ordered footprint, stack discipline and cached translation effects. -/
+theorem wrap_plan (P : List XInstr) (cost : Nat → Nat)
+    (cert : ∀ u, Entry u → ∃ v, XSteps P 0 u P.length v (cost (u.m.mem (8*u.r 6))) ∧
+        v.m.mem = writes u ∧ Preserved u v ∧ v.r RSP = u.r RSP)
+    (stop : fetchX (wrappedCode P) (stopPC P) = some .ret)
+    {s : XSt} (e : WrappedEntry s) (rip : UInt64)
     (he : Hardware.SysVLeaf.entry (proj s rip)) :
     let ra := UInt64.ofNat (s.m.mem (s.r RSP))
-    ∃ z, XSteps program 0 s 24 z (7 + ticks (s.m.mem (8*s.r 6)) + 6) ∧
-      fetchX program 24 = some .ret ∧ z.r RSP = s.r RSP ∧
+    ∃ z, XSteps (wrappedCode P) 0 s (stopPC P) z (7 + cost (s.m.mem (8*s.r 6)) + 6) ∧
+      fetchX (wrappedCode P) (stopPC P) = some .ret ∧ z.r RSP = s.r RSP ∧
       X86.xlate z.m (z.r RSP) false = (some (s.r RSP),z.m.tlb,0,z.m.mem) ∧
       z.m.mem (z.r RSP) = s.m.mem (s.r RSP) ∧
       Hardware.SysVLeaf.returned (proj s rip) (proj (exec1 .ret z) ra) ra ∧
@@ -151,8 +161,8 @@ theorem wrapped {s : XSt} (e : WrappedEntry s) (rip : UInt64)
   let u := execL (pro 0) s
   have hu : Pushed s u := prologue e
   obtain ⟨read,frame,out⟩ := hu.result e
-  obtain ⟨v,bodyRun,vm,preserved⟩ := Low.run hu.entry
-  have vsp := (body_sp bodyRun).trans hu.sp
+  obtain ⟨v,bodyRun,vm,preserved,spBody⟩ := cert u hu.entry
+  have vsp := spBody.trans hu.sp
   have hits (a w) (h : Hit s.m a w) : Hit v.m a w := preserved.hit (hu.hit a w h)
   have enough := e.stack
   have popHit (k : Nat) (hk : k < saved.reverse.length) : Hit v.m (v.r RSP + 8*k) false := by
@@ -171,9 +181,27 @@ theorem wrapped {s : XSt} (e : WrappedEntry s) (rip : UInt64)
   rw [read] at bodyRun
   have run := wrap bodyRun
   have zh (a w) (h : Hit s.m a w) : Hit z.m a w := stable.hit (hits a w h)
-  refine ⟨z,run,rfl,zsp,?_,?_,returned run restored zsp rip ra he,?_,zh⟩
+  refine ⟨z,run,stop,zsp,?_,?_,returned run restored zsp rip ra he,?_,zh⟩
   · rw [zsp]; exact translate (zh _ _ e.returnHit)
   · rw [zsp,zm,frame _ (by omega) (by omega),hu.frame _ (by omega)]
   · intro a ha; rw [zm,out a ha]
+
+/-- Execution of the selected branch in the 25-instruction program stops
+at RET, whose stack word is translated and checked separately. The protected
+frame includes the caller's return slot. No incoming GP value is required. -/
+theorem wrapped {s : XSt} (e : WrappedEntry s) (rip : UInt64)
+    (he : Hardware.SysVLeaf.entry (proj s rip)) :
+    let ra := UInt64.ofNat (s.m.mem (s.r RSP))
+    ∃ z, XSteps program 0 s 24 z (7 + ticks (s.m.mem (8*s.r 6)) + 6) ∧
+      fetchX program 24 = some .ret ∧ z.r RSP = s.r RSP ∧
+      X86.xlate z.m (z.r RSP) false = (some (s.r RSP),z.m.tlb,0,z.m.mem) ∧
+      z.m.mem (z.r RSP) = s.m.mem (s.r RSP) ∧
+      Hardware.SysVLeaf.returned (proj s rip) (proj (exec1 .ret z) ra) ra ∧
+      (∀ a, Outside s a → z.m.mem a = writes s a) ∧
+      (∀ a w, Hit s.m a w → Hit z.m a w) := by
+  apply wrap_plan body ticks _ rfl e rip he
+  intro u h
+  obtain ⟨v,r,m,p⟩ := Low.run h
+  exact ⟨v,r,m,p,body_sp r⟩
 
 end FormLang.Backend.X64.Dispatch.Low

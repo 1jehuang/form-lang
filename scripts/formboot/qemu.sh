@@ -11,7 +11,7 @@ cd "$1"
 reference=$PWD/carve.expected
 (
     cd "$cert/../.."
-    lake build FormLang.Sys.KCarveX64 FormLang.Backend.X64Dispatch >/dev/null
+    lake build FormLang.Sys.KCarveX64 FormLang.Backend.X64DispatchPlans >/dev/null
     lake env lean --run scripts/formboot/CarveBytes.lean "$reference"
 )
 

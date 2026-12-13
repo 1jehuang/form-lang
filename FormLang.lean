@@ -14,7 +14,7 @@ import FormLang.Sys.KImage
 import FormLang.Sys.TsoRepair
 import FormLang.Architecture.PairedImage
 import FormLang.Architecture.Counterexample
-import FormLang.Backend.X64DispatchLow
+import FormLang.Backend.X64DispatchPlans
 import FormLang.Sys.KCarveX64
 import FormLang.Architecture.BootProgress
 import FormLang.Architecture.Dispatch
