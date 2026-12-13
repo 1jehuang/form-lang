@@ -47,9 +47,54 @@ example : ∃ y, Step ⟨[⟨raw,0,fun _ => 1,[],false⟩],zero⟩ y ∧
     ∃ u ∈ y.cpus, fetch u = some (.ld 0 1) ∧ u.buf ≠ [] := by
   refine ⟨_,⟨0,by simp,_,_,.issue (.data (i := .st 1 0) rfl .store),rfl⟩,_,.head _,rfl,by simp⟩
 
+/-! Allocated: source r16 lives in RAX and r1 in RSI; the bytes are fixed. -/
+private def pinned : List UInt8 := [
+  0x0f,0xae,0xf0, 0x48,0x8b,0x01, 0xe9,0,0,0,0, 0x48,0x89,0x01,
+  0xe9,0,0,0,0, 0x48,0x85,0xc0, 0x0f,0x84,0xe4,0xff,0xff,0xff]
+private def virtualLoop : List Control.Instr :=
+  [.effect (.basic (.ld 16 1)), .effect (.basic (.st 1 16)), .branchZero 16 0]
+private def allocatedBytes := (pinned.set 5 6).set 13 6
+private def original : Control.Machine := ⟨[⟨virtualLoop,0,zero,[]⟩],zero⟩
+
+private theorem mapped : Homes.emit virtualLoop = some allocatedBytes := by decide +kernel
+
+private theorem images : Homes.Images original (fun _ => allocatedBytes) := by
+  intro j hj; have : j = 0 := by simp [original] at hj; omega
+  subst j; exact mapped
+
+private theorem owords : WordInv original := by
+  refine ⟨fun _ => by simp [original,zero,W64],?_⟩
+  intro t ht
+  obtain rfl := List.mem_singleton.mp ht
+  refine ⟨?_,fun _ => by simp [zero,W64],by simp⟩
+  intro o ho
+  simp [virtualLoop] at ho
+  rcases ho with rfl | rfl <;> trivial
+
+/-- A peer stores a full word into the cell about to be loaded, the guard
+retires and the next native instruction decodes as that load with an empty FIFO. -/
+theorem allocated_peer :
+    let x := compileMachine (transform (Homes.allocate original))
+    let a := x.cpus[0]
+    let y : Machine := ⟨[a],peer⟩
+    let z : Machine := ⟨[{a with pc := a.pc+1}],peer⟩
+    Prefix.Trace EnvStep x [x,y,z] ∧ fetch z.cpus[0] = some (.ld 0 6) ∧
+      z.cpus[0].buf = [] ∧ dec ((allocatedBytes.map UInt8.toNat).drop
+        (bpos z.cpus[0].image z.cpus[0].pc.toNat)) = some (.ld 0 6,blen (.ld 0 6)) := by
+  intro x a y z
+  have tr : Prefix.Trace EnvStep x [x,y,z] := by
+    have f : EnvStep x y := Or.inr ⟨rfl,fun a => by
+      simp only [y,peer,upd,zero]; split <;> simp [W64]⟩
+    have g : EnvStep y z :=
+      Or.inl ⟨0,by simp [y],_,_,.issue (.data (i := .mfence) rfl .fence),rfl⟩
+    exact .next f (.next g (.stop _))
+  have ld : fetch z.cpus[0] = some (.ld 0 6) := rfl
+  exact ⟨tr,ld,homes_load_bytes images owords (by simp [original]) tr (x := z) (by simp)
+    0 (by simp [z]) (by simp [original]) ld⟩
+
 open Lean in
 run_meta do
-  for n in #[``env_sim, ``load_drained, ``place_safe_env, ``drained_after_peer] do
+  for n in #[``env_sim, ``load_drained, ``place_safe_env, ``drained_after_peer, ``load_bytes, ``homes_load_bytes, ``image_at, ``allocated_peer] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

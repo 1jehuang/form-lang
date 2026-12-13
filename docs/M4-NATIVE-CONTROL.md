@@ -194,6 +194,11 @@ proves an empty local FIFO at every native ordinary load. The underlying
 `place_safe_env` holds because the may-pending analysis never consults memory
 values. The regression writes `W64 - 1` to the loaded cell, executes the guard
 and reaches the load with a drained FIFO. An unguarded store then load reaches
-the load with a pending write. No claim is made about the values loaded, and
-foreign steps must not change CPU state, so this does not model the peer's own
+the load with a pending write. `GuardEnv.load_bytes` adds that the
+supplied bytes decode to that load, and `homes_load_bytes` covers
+register-allocated images certified by `Homes.Images`. The allocated regression
+stores a full word into the loaded cell, retires the guard and decodes the MOV
+from RSI into RAX with an empty FIFO. The source-trace projection through the
+allocation and guard layers is not yet extended to foreign steps. No claim is
+made about the values loaded, and foreign steps must not change CPU state, so this does not model the peer's own
 FIFO or progress.

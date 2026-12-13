@@ -1,4 +1,4 @@
-import FormLang.Backend.X64GuardTrace
+import FormLang.Backend.X64GuardHomes
 
 /-! Guarded CFG traces interleaved with foreign writes to arbitrary shared
 cells. A foreign step may store any 64-bit value at any address, including
@@ -78,5 +78,60 @@ theorem load_drained {s xs}
   intro w hw
   obtain ⟨t,ht,rfl⟩ := List.mem_map.mp hw
   exact empty t ht
+
+theorem image_at {a xs} (tr : Prefix.Trace EnvStep a xs) {x} (seen : x ∈ xs) :
+    x.cpus.map Cpu.image = a.cpus.map Cpu.image := by
+  induction tr with
+  | stop => cases List.mem_singleton.mp seen; rfl
+  | next act rest ih =>
+    rcases List.mem_cons.mp seen with rfl | seen
+    · rfl
+    rw [ih seen]
+    rcases act with act | ⟨eq,_⟩
+    · exact GuardTrace.image_at (.next act (.stop _)) (by simp)
+    · rw [eq]
+
+/-- Bytes-checked version: at every native load the supplied bytes decode to
+that load and the local FIFO is drained, despite foreign shared writes. -/
+theorem load_bytes {s xs} (tr : Prefix.Trace EnvStep (compileMachine (transform s)) xs)
+    (inv : WordInv s) (empty : ∀ u ∈ s.cpus, u.buf = [])
+    {x} (seen : x ∈ xs) (j : Nat) (hx : j < x.cpus.length) (hs : j < s.cpus.length)
+    {bytes} (ok : GuardTrace.admit s.cpus[j].image bytes) {rd ra}
+    (ld : fetch x.cpus[j] = some (.ld rd ra)) :
+    x.cpus[j].buf = [] ∧ dec ((bytes.map UInt8.toNat).drop (bpos x.cpus[j].image x.cpus[j].pc.toNat)) =
+      some (.ld rd ra,blen (.ld rd ra)) := by
+  refine ⟨load_drained tr inv empty seen (List.getElem_mem hx) ld,?_⟩
+  have atPC := congrArg (fun codes => codes[j]?) (image_at tr seen)
+  simp [compileMachine,compileCpu,transform,instrument,List.getElem?_eq_getElem hx,
+    List.getElem?_eq_getElem hs] at atPC
+  unfold fetch fetchX at ld
+  split at ld
+  · obtain ⟨hk,eq⟩ := List.getElem?_eq_some_iff.mp ld
+    have info := (GuardTrace.decoded ok).2
+    rw [← atPC] at info
+    have got := (info _ hk).2.1
+    rw [eq] at got
+    exact got
+  · contradiction
+
+/-- Register-allocated, byte-certified images under foreign shared writes. -/
+theorem homes_load_bytes {s xs bytes} (images : Homes.Images s bytes) (inv : WordInv s)
+    (empty : ∀ u ∈ s.cpus, u.buf = [])
+    (tr : Prefix.Trace EnvStep (compileMachine (transform (Homes.allocate s))) xs)
+    {x} (seen : x ∈ xs) (j : Nat) (hx : j < x.cpus.length) (hs : j < s.cpus.length) {rd ra}
+    (ld : fetch x.cpus[j] = some (.ld rd ra)) :
+    x.cpus[j].buf = [] ∧ dec (((bytes j).map UInt8.toNat).drop
+      (bpos x.cpus[j].image x.cpus[j].pc.toNat)) = some (.ld rd ra,blen (.ld rd ra)) := by
+  have clear : ∀ u ∈ (Homes.allocate s).cpus, u.buf = [] := by
+    intro v hv
+    obtain ⟨u,hu,rfl⟩ := List.mem_map.mp hv
+    exact empty u hu
+  have ha : j < (Homes.allocate s).cpus.length := by simpa [Homes.allocate] using hs
+  have ok : GuardTrace.admit (Homes.allocate s).cpus[j].image (bytes j) := by
+    have eq := images j hs
+    rw [Homes.emit,ite_eq_left (images.admitted _ (List.getElem_mem hs))] at eq
+    apply decide_eq_true
+    simpa only [Homes.allocate,List.getElem_map,Homes.allocateCpu] using eq
+  exact load_bytes tr (Homes.allocated_inv inv) clear seen j hx ha ok ld
 
 end FormLang.Backend.X64.TsoCfg.GuardEnv

@@ -151,7 +151,7 @@ private theorem initial {s} (ok : Admitted s) : Related s (allocate s) := by
   simp only [allocate,List.getElem_map]
   exact ⟨rfl,ok _ (List.getElem_mem hs),rfl,register_init _,rfl⟩
 
-private theorem allocated_inv {s} (inv : WordInv s) : WordInv (allocate s) := by
+theorem allocated_inv {s} (inv : WordInv s) : WordInv (allocate s) := by
   refine ⟨inv.1,?_⟩
   intro v hv
   obtain ⟨u,hu,rfl⟩ := List.mem_map.mp hv
