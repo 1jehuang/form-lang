@@ -1,6 +1,7 @@
 import Std.Data.HashMap
 import FormLang.Stage2.NativeEntry
 import FormLang.Design
+import FormLang.Stage2.NativeMapping
 
 /-! Finite certificates for the RV64 backend's dynamic safety premise. -/
 namespace FormLang.Stage2.NativeBootstrap
@@ -122,7 +123,11 @@ private theorem update_eq (s : MSt) (r m : Cells) (i : Instr) (pc : Int) :
   | basic b => cases b <;> simp [update, view, overlay_insert, execB, stepI, upd]
   | _ => rfl
 
-private def fast (code : Array Instr) (N : Nat) (s : MSt) : Nat → Int → Cells → Cells → Bool
+/-- The target's ordinary `Safe` test is a window check. It does not exclude
+MMIO holes in that window. An additional predicate can enforce the concrete
+mapping during the same traversal. -/
+private def fast (guard : Instr → MSt → Bool) (code : Array Instr) (N : Nat) (s : MSt) :
+    Nat → Int → Cells → Cells → Bool
   | 0, pc, _, _ => (if 0 ≤ pc then code[pc.toNat]? else none).isNone
   | fuel + 1, pc, r, m =>
     match (if 0 ≤ pc then code[pc.toNat]? else none) with
@@ -130,20 +135,62 @@ private def fast (code : Array Instr) (N : Nat) (s : MSt) : Nat → Int → Cell
     | some i =>
       let st := view s r m
       let writes := update s r m i
-      @decide _ (safeDec N i st) && fast code N s fuel (stepI i pc st).1 writes.1 writes.2
+      @decide _ (safeDec N i st) && guard i st &&
+        fast guard code N s fuel (stepI i pc st).1 writes.1 writes.2
 
 private theorem fast_eq (C : List Instr) (N : Nat) (s : MSt) (fuel : Nat) (pc : Int) (r m : Cells) :
-    fast C.toArray N s fuel pc r m = checkSafeRun C N fuel pc (view s r m) := by
+    fast (fun _ _ => true) C.toArray N s fuel pc r m = checkSafeRun C N fuel pc (view s r m) := by
   induction fuel generalizing pc r m with
   | zero => simp [fast, checkSafeRun, fetch]
   | succ fuel ih =>
     rw [fast, checkSafeRun]
     simp only [List.getElem?_toArray, fetch]
-    split <;> simp only [ih, update_eq s r m _ pc]
+    split <;> simp only [Bool.and_true, ih, update_eq s r m _ pc]
+
+private theorem guarded_run (guard : Instr → MSt → Bool) (C : List Instr) (N : Nat) (s : MSt)
+    (fuel : Nat) (pc : Int) (r m : Cells)
+    (checked : fast guard C.toArray N s fuel pc r m = true) :
+    checkSafeRun C N fuel pc (view s r m) = true ∧
+    ∀ {q u cost i}, Steps C pc (view s r m) q u cost → fetch C q = some i → guard i u = true := by
+  induction fuel generalizing pc r m with
+  | zero =>
+    simp only [fast,List.getElem?_toArray,Option.isNone_iff_eq_none] at checked
+    change fetch C pc = none at checked
+    refine ⟨by simp [checkSafeRun,checked],?_⟩
+    intro q u cost i run read
+    cases run with
+    | refl => rw [checked] at read; contradiction
+    | step hf _ _ => rw [checked] at hf; contradiction
+  | succ fuel ih =>
+    rw [fast] at checked
+    simp only [List.getElem?_toArray] at checked
+    cases hf : fetch C pc with
+    | none =>
+      refine ⟨by simp [checkSafeRun,hf],?_⟩
+      intro q u cost i run read
+      cases run with
+      | refl => rw [hf] at read; contradiction
+      | step f _ _ => rw [hf] at f; contradiction
+    | some j =>
+      unfold fetch at hf
+      rw [hf] at checked
+      change fetch C pc = some j at hf
+      obtain ⟨⟨safe,localOK⟩,rest⟩ := (Bool.and_eq_true_iff.mp checked).imp_left Bool.and_eq_true_iff.mp
+      have tail := ih _ _ _ rest
+      rw [update_eq s r m _ pc] at tail
+      refine ⟨?_,?_⟩
+      · rw [checkSafeRun,hf]; exact Bool.and_eq_true_iff.mpr ⟨safe,tail.1⟩
+      intro q u cost i run read
+      cases run with
+      | refl => cases Option.some.inj (hf.symm.trans read); exact localOK
+      | step f step path =>
+        cases Option.some.inj (hf.symm.trans f)
+        rw [step] at tail
+        exact tail.2 path read
 
 /-- Efficient evaluation with exactly the same semantics as `checkSafeRun`. -/
 def checkFast (C : List Instr) (N fuel : Nat) (pc : Int) (s : MSt) : Bool :=
-  fast C.toArray N s fuel pc ∅ ∅
+  fast (fun _ _ => true) C.toArray N s fuel pc ∅ ∅
 
 theorem checkFast_eq (C : List Instr) (N fuel : Nat) (pc : Int) (s : MSt) :
     checkFast C N fuel pc s = checkSafeRun C N fuel pc s := by
@@ -180,5 +227,25 @@ theorem checkCold_sound {fuel} (h : checkCold fuel = true) :
     ReachableSafe seedCode Resource.memoryEnd 0 (initialForm selfText) := by
   rw [checkCold, denseEntry_eq, checkFast_eq] at h
   exact checkSafeRun_sound h
+
+def ramGuard : Instr → MSt → Bool
+  | .basic (.ld _ a), s | .basic (.st a _), s =>
+      decide (s.regs a < 0x1000 ∨ 0x1200 ≤ s.regs a)
+  | .basic (.ldw ..), _ | .basic (.stw ..), _ => false
+  | _, _ => true
+
+def checkMapped (fuel : Nat) : Bool :=
+  fast ramGuard seedCode.toArray Resource.memoryEnd (denseEntry selfText) fuel 0 ∅ ∅
+
+theorem mapped_sound {fuel} (h : checkMapped fuel = true) :
+    checkCold fuel = true ∧
+    ∀ {q u c i}, Steps seedCode 0 (initialForm selfText) q u c → fetch seedCode q = some i →
+      ramGuard i u = true := by
+  have result := guarded_run ramGuard seedCode Resource.memoryEnd (denseEntry selfText) fuel 0 ∅ ∅ h
+  have empty (f : Nat → Nat) : overlay f ∅ = f := by funext a; simp [overlay]
+  have e (s : MSt) : view s ∅ ∅ = s := by simp [view,empty]
+  rw [e,denseEntry_eq] at result
+  rw [checkCold,checkFast_eq,denseEntry_eq]
+  exact result
 
 end FormLang.Stage2.NativeBootstrap

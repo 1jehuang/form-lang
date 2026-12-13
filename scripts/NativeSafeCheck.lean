@@ -17,6 +17,6 @@ def main (args : List String) : IO Unit := do
   let expected ← IO.ofExcept (Reloc.words seedCode)
   for file in "bootstrap/native.elf" :: args do checkImage file expected
   let fuel := 5229597
-  unless checkCold fuel do
+  unless checkMapped fuel do
     throw (IO.userError s!"unsafe step or cold self-build exceeded {fuel} Form instructions")
-  IO.println s!"Cold self-build halted safely within {fuel} Form instructions"
+  IO.println s!"Cold self-build: RAM-only accesses and safe arithmetic, halted within {fuel} Form instructions"
