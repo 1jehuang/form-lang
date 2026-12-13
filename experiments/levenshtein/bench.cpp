@@ -1,0 +1,153 @@
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cstdint>
+#include <fstream>
+#include <iostream>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace std;
+using Word = uint64_t;
+using Words = vector<string>;
+using Results = vector<int>;
+using Row = void(Word, Word, Word, Word, Word, Word);
+using Lanes = array<Word, 4>;
+struct Delta { Lanes pos, neg; };
+using Profile = array<Lanes, 256>;
+using Sweep = void(const char*, const char*, const Profile*, Delta*, Delta*);
+extern "C" {
+  Row sys_row, asm_row;
+  Sweep lev_first_last, lev_first, lev_next, lev_next_last;
+}
+
+// Triangular output: distance(i,j) at j*(j-1)/2+i for i < j.
+size_t base(size_t j) { return j * (j - 1) / 2; }
+
+template<Row *row>
+Results scalar(const Words& w) {
+  Results out(base(w.size()));
+  for (size_t i = 0; i < w.size(); ++i) {
+    vector<Word> pat;
+    for (unsigned char c : w[i]) pat.push_back(c);
+    vector<Word> dp(pat.size()+1);
+    for (size_t j = i+1; j < w.size(); ++j) {
+      iota(dp.begin(), dp.end(), Word(0));
+      for (size_t k = 0; k < w[j].size(); ++k) {
+        unsigned char c = w[j][k];
+        if constexpr (row != nullptr) {
+          row(uintptr_t(dp.data())/8, uintptr_t(pat.data())/8, pat.size(), c, k+1, k);
+        } else {
+          Word left = k+1, diag = k;
+          for (size_t p = 1; p <= pat.size(); ++p) {
+            left = min(min(dp[p], left)+1, diag+(pat[p-1]!=c));
+            diag = dp[p];
+            dp[p] = left;
+          }
+        }
+      }
+      out[base(j)+i] = pat.empty() ? w[j].size() : dp.back();
+    }
+  }
+  return out;
+}
+
+Results native(const Words& w) {
+  Results out(base(w.size()));
+  if (w.empty()) return out;
+  vector<Delta> carry(w.back().size());
+  for (size_t i = 0; i+1 < w.size(); i += 4) {
+    size_t width = min(size_t(4), w.size()-i-1);
+    size_t blocks = (w[i+width-1].size()+63)/64;
+    vector<Profile> profiles(blocks);
+    vector<Lanes> mask(blocks);
+    for (size_t lane = 0; lane < width; ++lane) {
+      auto& s = w[i+lane];
+      for (size_t k = 0; k < s.size(); ++k) {
+        Word bit = Word(1) << (k%64);
+        profiles[k/64][(unsigned char)s[k]][lane] |= bit;
+        mask[k/64][lane] |= bit;
+      }
+    }
+    for (size_t j = i+1; j < w.size(); ++j) {
+      auto text = w[j].data();
+      auto end = text + w[j].size();
+      array<int,4> score;
+      score.fill(w[j].size());
+      for (size_t b = 0; b < blocks; ++b) {
+        Delta d;
+        auto sweep = b == 0 ? (blocks == 1 ? lev_first_last : lev_first)
+                            : (b+1 == blocks ? lev_next_last : lev_next);
+        sweep(text, end, &profiles[b], carry.data(), &d);
+        for (size_t k = 0; k < 4; ++k)
+          score[k] += popcount(d.pos[k] & mask[b][k]) - popcount(d.neg[k] & mask[b][k]);
+      }
+      for (size_t k = 0; k < min(width, j-i); ++k) out[base(j)+i+k] = score[k];
+    }
+  }
+  return out;
+}
+
+void by_length(Words& w) {
+  stable_sort(w.begin(), w.end(), [](auto& a, auto& b){ return a.size()<b.size(); });
+}
+void check(const Results& got, const Results& ref, const string& name) {
+  if (got != ref) {
+    size_t i = mismatch(got.begin(), got.end(), ref.begin(), ref.end()).first - got.begin();
+    throw runtime_error(name+" mismatch at pair "+to_string(i)+": "+to_string(got.at(i))+" vs "+to_string(ref.at(i)));
+  }
+}
+void tests() {
+  mt19937 rng(135);
+  Words w{"", "", "a", "kitten", "sitting", "kitten"};
+  for (int n : {1, 5, 31, 63, 64, 65, 90, 127, 128, 129, 191, 192, 193, 255, 256, 750}) {
+    string s(n,'a');
+    w.push_back(s);
+    for (auto& c : s) c = rng()%3;
+    w.push_back(s);
+    for (auto& c : s) c = rng();
+    w.push_back(s);
+  }
+  by_length(w);
+  auto ref = scalar<nullptr>(w);
+  check(scalar<sys_row>(w),ref,"Sys");
+  check(scalar<asm_row>(w),ref,"asm!");
+  for (; !w.empty(); w.pop_back()) {
+    ref.resize(base(w.size()));
+    check(native(w),ref,"x86!");
+  }
+}
+int main(int argc, char** argv) {
+  if (argc != 2) return 2;
+  tests();
+  ifstream in(argv[1]);
+  Words words;
+  for (string s; in >> s;) words.push_back(s);
+  if (words.size() < 2) throw runtime_error("need two or more words");
+  by_length(words);
+  auto ref = scalar<nullptr>(words);
+  cout << words.size() << " words, " << ref.size() << " pairs, sum "
+       << accumulate(ref.begin(),ref.end(),0LL) << endl;
+  auto bench = [&](string name, Results (*run)(const Words&), int count) {
+    check(run(words), ref, name);
+    vector<double> times;
+    for (int i = 0; i < count; ++i) {
+      auto start = chrono::steady_clock::now();
+      auto got = run(words);
+      auto stop = chrono::steady_clock::now();
+      check(got, ref, name);
+      times.push_back(chrono::duration<double,milli>(stop-start).count());
+    }
+    sort(times.begin(),times.end());
+    cout << name << " median " << times[count/2] << " ms, min " << times.front()
+         << " ms (n=" << count << ")" << endl;
+  };
+  bench("C++ scalar",scalar<nullptr>,5);
+  bench("Sys",scalar<sys_row>,5);
+  bench("asm!",scalar<asm_row>,5);
+  bench("x86! AVX2 Myers",native,31);
+}
