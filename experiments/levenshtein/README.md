@@ -46,6 +46,35 @@ lake env lean --run experiments/levenshtein/CheckSimd.lean
 
 See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
 
+### Adaptive lanes and search throughput
+
+The Form planner now considers up to 16 patterns per vector. For groups of
+9–16 the longest must fit 16 bits, and for 5–8 it must fit 32 bits. These
+single-block specializations change the packed adds and the shift that seeds
+one in every lane. Four or fewer patterns retain the original 64-bit code,
+including carry propagation across blocks. The shared driver widens final
+scores to `int`, even for long texts. The C++ intrinsics control keeps its
+four-lane planner. The narrow lowering is tested against scalar DP and by
+comparing all three text sections, not covered by the `UInt64` interpreter.
+
+`taskset -c 1 experiments/levenshtein/run.sh FILE --lanes` alternates the
+64-bit planner and adaptive planner in ABBA order three times. Median of six
+51-call medians per configuration, with the same aligned buffers:
+
+| Words | 64-bit only | Adaptive | Time saved |
+|---:|---:|---:|---:|
+| 72 | 0.5623 ms | 0.4930 ms | 12.3% |
+| 88 | 2.0992 ms | 1.9474 ms | 7.2% |
+
+The mask search now assembles all 64 kernels into one executable. One worker
+computes the scalar reference once, checks every candidate on edge cases,
+then checks every measured output against the reference. It still times 51
+calls per group, with 64 sweep groups and 18 retests. CPU 1 wall time for
+the entire `uv run --script` command on 72 words was 46.526 s before, 8.169 s
+after batching, and 8.506 s with adaptive lanes and expanded tests. These are
+single observations including preparation, not GPU kernel times or a speedup
+of the edit-distance algorithm itself.
+
 ## Historical scalar and native medians in ms
 
 Core Ultra X9 388H, CPU 3, g++ -O3 -mavx2 -mpopcnt, one thread:
