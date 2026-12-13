@@ -16,12 +16,20 @@ mon = args[args.index('-qmp')+1].removeprefix('unix:').split(',')[0]
 s = socket.socket(socket.AF_UNIX)
 s.bind(mon)
 s.listen()
-Path(uart).write_text('[rv64] instret=1\n')
+assert '-S' in args, 'guest must not run before QMP negotiation'
+started = negotiated = False
 c, _ = s.accept()
 c.sendall(b'{"QMP":{}}\n')
 for line in c.makefile('rb'):
     request = json.loads(line)
+    if request['execute'] == 'cont':
+        assert negotiated and not started
+        started = True
+        Path(uart).write_text('[rv64] instret=1\n')
+    if request['execute'] == 'qmp_capabilities':
+        negotiated = True
     if request['execute'] == 'pmemsave':
+        assert started
         args = request['arguments']
         content = (struct.pack('<Q', int(os.environ['CURSOR']))
                    if args['val'] == 0x82fffff8 else bytes(args['size']))

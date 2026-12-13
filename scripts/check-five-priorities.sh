@@ -48,7 +48,7 @@ run_gate m5 bash -c 'lake env lean scripts/Interleave.lean && lake env lean scri
 run_gate m6 bash -c 'lake env lean --run scripts/Synthesis.lean && scripts/formboot/test.sh'
 run_gate m4 bash -c 'scripts/check-m4-production.sh && lake env lean scripts/TsoPrefix.lean && lake env lean scripts/TsoControl.lean && lake env lean scripts/X64TsoControl.lean'
 run_gate m2 bash -c 'scripts/form-kernel.sh && scripts/check-boot-refinement.sh "$1/boot"' _ "$report"
-run_gate m1 bash -c 'scripts/bootstrap.sh --check-reference "$1/bootstrap" && scripts/check-native-compiler.sh "$1/native"' _ "$report"
+run_gate m1 bash -c 'python3 scripts/check-lean-free.py && scripts/bootstrap.sh --check-reference "$1/bootstrap" && scripts/check-native-compiler.sh "$1/native"' _ "$report"
 snapshot > "$report/end.txt"
 if ! cmp -s "$report/start.txt" "$report/end.txt"; then
     printf '\nWARNING: checkout changed during validation. Results do not certify a single revision.\n' >&2

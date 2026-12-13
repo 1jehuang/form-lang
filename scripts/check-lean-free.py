@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Reproduce the native compiler twice using only the development transport kit.
+
+This checks dependencies, not confinement. No Lean sources, build caches,
+or legacy host prefix parser are included.
+"""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ('bootstrap.sh', 'native-build.py', 'native-artifact.py', 'rv64_guest.py',
+           'compile-image.sh', 'bootstrap-rebuild.py')
+INPUTS = ('native.txt', 'native.elf', 'native.sha256', 'seed.elf', 'pipeline.txt',
+          'stage1.txt', 'compiler.sha256', 'stage2.sha256', 'replay.sha256')
+
+
+def main():
+    qemu = (os.getenv('QEMU') or shutil.which('qemu-system-riscv64') or
+            str(Path.home()/'.local/qemu-rv/usr/bin/qemu-system-riscv64'))
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        kit = Path(tmp).resolve()
+        for folder, names in [('bootstrap', INPUTS), ('scripts', SCRIPTS)]:
+            (kit/folder).mkdir()
+            for name in names:
+                shutil.copy2(ROOT/folder/name, kit/folder/name)
+        tools = kit/'bin'
+        tools.mkdir()
+        for name in ['bash', 'cat', 'cmp', 'dirname', 'mkdir', 'mktemp', 'mv', 'rm', 'sha256sum', 'python3']:
+            tool = shutil.which(name)
+            if not tool:
+                sys.exit(f'missing bootstrap tool: {name}')
+            (tools/name).symlink_to(Path(tool).absolute())
+        env = dict(PATH=str(tools), HOME=str(kit), LC_ALL='C', PYTHONNOUSERSITE='1',
+                   QEMU=str(Path(shutil.which(qemu) or qemu).absolute()), JCODE_SCRATCH_DIR=str(kit))
+        subprocess.run(['bash', 'scripts/bootstrap.sh', 'out'], cwd=kit, env=env,
+                       check=True, timeout=480)
+        source = (kit/'bootstrap/native.elf').read_bytes()
+        if not source.startswith(b'\x7fELF'):
+            sys.exit('not an ELF seed')
+        for generation in (2, 3):
+            if (kit/f'out/native{generation}.elf').read_bytes() != source:
+                sys.exit(f'ELF generation {generation} differs from the seed')
+        print(f'PASS: Lean-free kit, seed == native2 == native3, {len(source)} bytes, '
+              f'SHA256 {hashlib.sha256(source).hexdigest()}')
+
+
+if __name__ == '__main__':
+    main()

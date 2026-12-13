@@ -13,7 +13,8 @@ import time
 def halted(image, tmp, loaders):
     qemu = os.environ.get('QEMU') or shutil.which('qemu-system-riscv64') or str(Path.home()/'.local/qemu-rv/usr/bin/qemu-system-riscv64')
     sock, serial = tmp/'q', tmp/'serial'
-    p = subprocess.Popen([qemu, '-M','virt','-m','256M','-bios','none','-display','none',
+    # Negotiate the monitor before any fast guest can reach shutdown.
+    p = subprocess.Popen([qemu, '-S', '-M','virt','-m','256M','-bios','none','-display','none',
         '-serial',f'file:{serial}','-no-shutdown','-qmp',f'unix:{sock},server=on,wait=off',
         '-kernel',str(image),*loaders],
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -51,6 +52,7 @@ def halted(image, tmp, loaders):
                         raise RuntimeError(response['error'])
                     return response['return']
         command('qmp_capabilities')
+        command('cont')
         while not serial.exists() or b'[rv64] instret=' not in serial.read_bytes():
             if time.monotonic() > deadline or p.poll() is not None:
                 raise RuntimeError('RV64 guest did not complete: '+(serial.read_text() if serial.exists() else ''))
