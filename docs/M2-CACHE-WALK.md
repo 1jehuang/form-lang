@@ -68,6 +68,21 @@ The translation-only write theorem does not assert preservation after an
 arbitrary data store. No arbitrary data-store trace or full instruction trace
 is smuggled into the load-trace result.
 
+## Literal byte-walk refinement
+
+`BootByteWalk.walkBytes` reads eight little-endian bytes per entry at
+`base + 8*index` and updates the accessed bit in byte zero. `four_levels` and
+`cache_corresponds` relate leaf addresses, permissions, read counts and updated
+table cells to the normalized model, including faults and huge leaves. Cached
+starts require `PscSound`. `segment_realizes` projects the paired ELF segment.
+`realized_walk` relates a successful permitted user walk to `KBootPages.Walk`
+under acceptance, job CR3 and table correspondence. This is a sequential
+walk, not an implementation of the loader or dirty-bit store path.
+
+`scripts/BootCacheWalk.lean` probes all 512 leaf slots for both tenants on the
+actual image. It checks cold byte-walk reads, physical leaf addresses, user
+permissions and accessed-bit changes alongside the normalized cache tests.
+
 ## Address interpretation is a real remaining boundary
 
 X86's `walkL` and `pre` read `tableBase + index`. The literal image stores its

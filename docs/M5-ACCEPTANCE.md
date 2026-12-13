@@ -1,12 +1,13 @@
-# M5 acceptance: progress at completed calls
+# M5 acceptance: compiled interleavings and call progress
 
-**Partial acceptance.** The checked result concerns infinite sequences of
-completed Form ISA calls, not a whole binary or an instruction scheduler.
+**Partial acceptance.** Progress is checked at completed call or batch boundaries.
+Instruction shuffles below use sequential consistency, not a whole native binary.
 
 ## Reproduce
 
 ```sh
-lake build FormLang.Architecture.Progress
+lake build FormLang.Architecture.Interleave
+lake env lean scripts/Interleave.lean
 python3 scripts/check-proof.py FormLang/Architecture/Progress.lean scripts/ArchitectureProgress.lean
 lake env lean scripts/ArchitectureProgress.lean
 ```
@@ -44,22 +45,39 @@ either counter equals any `v`, it later exceeds `v`. `starvation` runs only
 the first counter forever. All calls are valid and the second stays enabled,
 but its visibility assumption fails and it never exceeds zero.
 
+## Instruction shuffles
+
+`Interleave.Finish` interleaves two independent PCs over one `Isa.MSt`. Each
+edge uses `fetch` and `stepI`. Memory and **all registers**, including scratch,
+are shared. Both calls must reach the ends of their compiled programs.
+`Movers` requires that every right-then-left instruction pair can be swapped
+without changing the final machine state, either PC, or either resource cost.
+`serialize` uses this local condition to construct left-then-right `Steps` runs.
+It covers arbitrary finite terminating shuffles, not just straight-line code.
+
+`observe` requires a compatible system, safety, left enabledness and preservation
+of right enabledness across the left call. For a hidden left event and visible
+right event it proves final safety, the visible transition and an intermediate
+serialization witness with the same view as at entry. `progress` transfers a
+local leads-to law over an infinite sequence of these completed batches.
+It does not infer progress from a scheduler that may never finish a batch.
+
+`search_iff` relates the existing iterative-deepening search to **all** bad
+completed shuffles within the sum of both retired instruction counts. A bad
+predicate tests the final state, not transient states or deadlock. The regression
+checks commuting compiled register accumulators. For two compiled increments
+with different temporaries it finds `L L R L R R`, proves no shorter witness,
+and proves neither serial order loses an update. The counterexample refutes
+`Movers` for those fragments. It does not model native TSO buffering.
+
 ## Remaining gaps
 
-* A `Step` runs one selected program from entry to exit. No other call
-  intervenes between its instructions. To cover preemption or parallel cores,
-  prove serialization or refinement from instruction interleavings, including
-  the relevant memory ordering and synchronization. `Counterexample.LostUpdate`
-  illustrates the distinction with an abstract load/store race. Its bounded
-  atomic control is not evidence of machine atomicity.
-* The finite gap now has `BootProgress.Execution` and the operational
-  `BootExecution` driver, including bounded waiting, actual returned-token
-  selection and halt iff both jobs retired. `BootNativeExecution.History`
-  derives those facts from completed low-VA native dispatcher body runs;
-  native and abstract instruction counts are mapped, not equated.
-  The general native constructor still requires per-call `Low.Entry`, valid
-  initialization and an active finite prefix. It does not derive interrupt,
-  ABI-wrapper, assembly driver or loader behavior from whole-machine execution.
-* Connect initialization, dispatch, interference and scheduling assumptions
-  to the deployed machine execution and enforce certificate coverage in the
-  release path. These proofs do not establish that connection.
+* General serializability under synchronization, interruption and native memory
+  ordering still needs proofs for the deployed code. A serialized intermediate
+  state need not be physically observable during a shuffle.
+* `BootNativeStop.drive` computes the finite history from initial live slots,
+  initial translation permissions, a keep schedule and fuel. It derives entry
+  preservation and truncation after the first terminal return. The sequential
+  dispatcher-body model does not establish loader, wrapper, interrupt or
+  assembly-driver behavior, or interference from other cores.
+* Require certificate coverage in the final release path.

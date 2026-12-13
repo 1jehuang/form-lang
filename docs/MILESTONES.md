@@ -208,12 +208,15 @@ the same instruction cost. `Snapshot.implementation` checks the existing Sys
 snapshot's root write, frame, result register and cost, preserving a reserved
 word provided the root is not that word. Build with `lake build FormLang.Architecture`.
 
-Scope: action boundaries, not concurrent intermediate states. `weakFair.progress`
+Scope: progress at action and completed batch boundaries. `weakFair.progress`
 requires an explicit fairness hypothesis. No scheduler fairness is inferred.
 Concurrent component/observer composition, stuttering, scoped progress and
 counterexample generation are now implemented. `BootProgress`, `BootExecution`
 and `BootNativeExecution` connect finite retirement histories through selected
-native dispatcher body calls. Open: discharge general native entry and
+native dispatcher body calls. `BootNativeStop` derives entry and stopping from
+initial permissions, live slots, fuel and the keep schedule. `Interleave` proves
+SC two-PC serialization under a local mover condition and cost-bounded race
+search equivalence. Open: discharge general native entry and
 interference premises from the entire boot/interrupt execution, and require
 certificate coverage through the final binary release path. Unregistered Sys
 programs are not automatically covered. See `M5-ACCEPTANCE.md`.

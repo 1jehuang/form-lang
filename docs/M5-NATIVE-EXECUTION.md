@@ -59,10 +59,17 @@ with the instruction counts.
 
 For the general native `History`, native setup, returned-word decoding, and
 per-call translation admissibility are explicit protocol premises. The
-operational native driver discharges setup and decoding itself. It still does
-not derive `Low.Entry` preservation for arbitrary initial states or arbitrary
-firmware worlds. The regression supplies explicit, kernel-checked entries for
-every call of a concrete history.
+higher-level `BootNativeStop.drive` constructor instead takes live initial slots,
+initial `Translation`, a `keep` schedule and fuel. `input_entry` proves the
+required hits inductively, since each branch preserves R15, the TLB and all
+permission context used by `Low.Hit`. This is not cache immutability.
+
+`count_spec` computes a prefix through the first zero result, inclusive, capped
+by fuel. `History.two_retirements` proves a second retirement ends the history,
+even after arbitrarily many intervening yields. `History.zero_requires_two`
+proves the converse. `stopped` characterizes strictly early exhaustion of work:
+there are two distinct retirement requests with the second strictly before the
+last fuel slot. A run using all fuel may still return zero on its last call.
 
 This is **not** a proof of `boot.S`, wrapper entry/RET, the loaded ELF, interrupt
 or user-context handling, instruction fetching/decoding, CR3 transitions, or
@@ -74,13 +81,12 @@ protocol and reach this body in the actual image.
 
 `scripts/BootNativeExecution.lean` starts with `Low.warm`, whose three native
 loads warm Low's concrete cold identity page tables, then initializes both
-live slots with machine stores. Four calls use the native operational driver.
+live slots with machine stores. The driver stops after four calls with fuel six.
 The caller list is `[false, true, false, false]`, actual returned tokens are
 `[token true, token false, token false, 0]`, native instruction counts are
 `[9, 9, 8, 8]`, and abstract instruction components are `[5, 5, 4, 4]`.
 
-The regression checks explicit cached-translation certificates for all four
-inputs, both caller slots, a nonzero peer, a retired peer, exact evaluator-memory
+The regression checks initial cached-translation certificates, both caller slots, a nonzero peer, a retired peer, exact evaluator-memory
 agreement, actual returned-token selection, bounded waiting, retired-peer
 preservation, no resurrection, final retirement of both slots, unrelated memory,
 rejection of a wrong first result, and rejection of a fifth call after zero.
@@ -90,8 +96,8 @@ claims use determinism and induction rather than exhaustive concrete execution.
 Run from the repository root with the Lean toolchain on `PATH`:
 
 ```sh
-lake build FormLang.Architecture.BootNativeExecution
-python3 scripts/check-proof.py FormLang/Architecture/BootNativeExecution.lean scripts/BootNativeExecution.lean
+lake build FormLang.Architecture.BootNativeStop
+python3 scripts/check-proof.py FormLang/Architecture/BootNative{Execution,Entry,Stop}.lean scripts/BootNativeExecution.lean
 ```
 
 The script audits the transitive axioms of the bridge, native evaluator,
@@ -99,8 +105,3 @@ history construction, progress/retirement lemmas, concrete initialization,
 translation certificates, and regression history. Only Lean's standard
 `propext`, `Classical.choice`, and `Quot.sound` are allowed. No new axioms or
 `sorry` are introduced. The proof module and regression passed on 2026-12-12.
-The concrete entry certificate took about 240 ms in the profiled check, with no
-new proof exceeding 500 ms. Existing imported warnings are unchanged.
-
-Only this module, its regression script, and this document are changed by the
-native-history lane. Other concurrent workers' files are not edited.
