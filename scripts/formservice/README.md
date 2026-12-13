@@ -16,7 +16,10 @@ are required. The temporary directory path must fit a UNIX socket name.
 `test.py` copies the 14 runtime files listed in `snapshot.py` into a fresh
 read-only tree and checks paths, modes and contents before and after use.
 There is no Lake, source tree, compiler or operator account in the test tree.
-These local digests detect changes, not provenance or a signature.
+The test uses the current unprivileged UID as a stand-in for the artifact
+owner. It rejects tampered code, checker and ELF, writable pin files and
+unexpected Python module shadows. These checks detect changes, not provenance
+or a signature.
 
 The test verifies both units offline with generators disabled. It runs the
 storage preflight and uses `systemd-socket-activate --seqpacket --inetd`
@@ -31,6 +34,22 @@ This exercises the fd handoff, **not** PID 1, service identities, access
 between different UIDs, mount checks, namespace restrictions, unit stop
 ordering, cgroup enforcement or the configured backlog. Validate those and
 size the limits under load on a separately authorized target.
+
+## Startup integrity boundary
+
+The template assumes a separately reviewed, root-owned verifier at
+`/usr/libexec/form-verify-tree.py` (source `verify_tree.py` here), a root-owned
+immutable artifact tree and a separate root-owned read-only approval file
+`/etc/form-kernel/runtime.sha256`. The verifier uses only the system Python
+standard library under `-IB` before running anything from the candidate tree.
+Directories and checker must be mode 0555, other files 0444 with no hard
+links. The expected fingerprint is the lowercase output of `fingerprint`
+over an **independently accepted** reference tree followed by one newline.
+Do not derive it from the machine's candidate at activation. A failed
+`ExecCondition` prevents entry into the candidate. No pin is provisioned
+here. A trusted service manager must independently bind both unit files and
+protect all ancestor directories and mount points against replacement for
+the full lifetime. This is a template, not a release authorization.
 
 ## Operator assumptions
 

@@ -5,13 +5,9 @@ from pathlib import Path
 import stat
 import tempfile
 
+from verify_tree import CHECKER, FILES
+
 ROOT = Path(__file__).resolve().parents[2]
-CHECKER = '.lake/build/bin/formcheck'
-FILES = (CHECKER, '.lake/serverless/paired.elf', 'scripts/kpages/check.py',
-         'scripts/formservice/storage.py', 'scripts/formservice/form-kernel.socket',
-         'scripts/formservice/form-kernel.service',
-         *(f'scripts/serverless/{name}.py' for name in
-           ('supervisor', 'ingress', 'endpoint', 'paired', 'guard', 'anchor', 'isolation', 'inventory')))
 
 
 def verify(root, digests):

@@ -14,6 +14,7 @@ import time
 import unittest
 
 from snapshot import snapshot
+from verify_tree import fingerprint, verify
 
 HERE = Path(__file__).resolve().parent
 
@@ -49,6 +50,9 @@ class Activation(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
+        self.pin = base / 'approved.sha256'
+        self.pin.write_text(fingerprint(self.runtime, os.geteuid()) + '\n')
+        self.pin.chmod(0o444)
         self.address = str(base / 'request.sock')
         self.accounts = base / 'accounts'
         self.anchors = base / 'anchors'
@@ -64,6 +68,41 @@ class Activation(unittest.TestCase):
     def command(self, key):
         return [arg.replace('/opt/form-lang', str(self.runtime)).replace('/var/lib/form-accounts', str(self.accounts))
                 for arg in shlex.split(section('service')[key])]
+
+    def test_runtime_change(self):
+        owner = os.geteuid()
+        verify(self.runtime, self.pin, owner)
+        self.assertEqual(self.command('ExecCondition'), ['/usr/bin/python3','-IB',
+            '/usr/libexec/form-verify-tree.py', str(self.runtime), '/etc/form-kernel/runtime.sha256'])
+        self.pin.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'unsafe'):
+            verify(self.runtime, self.pin, owner)
+        self.pin.chmod(0o444)
+        for name in ['scripts/serverless/paired.py', '.lake/build/bin/formcheck', '.lake/serverless/paired.elf']:
+            path = self.runtime / name
+            original, mode = path.read_bytes(), path.stat().st_mode & 0o777
+            try:
+                path.chmod(0o644)
+                path.write_bytes(bytes([original[0]^1])+original[1:])
+                path.chmod(mode)
+                with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                    verify(self.runtime, self.pin, owner)
+            finally:
+                path.chmod(0o644)
+                path.write_bytes(original)
+                path.chmod(mode)
+        directory = self.runtime / 'scripts/serverless'
+        shadow = directory / 'json.py'
+        try:
+            directory.chmod(0o755)
+            shadow.touch()
+            directory.chmod(0o555)
+            with self.assertRaisesRegex(ValueError, 'shadowing'):
+                verify(self.runtime, self.pin, owner)
+        finally:
+            directory.chmod(0o755)
+            shadow.unlink(missing_ok=True)
+            directory.chmod(0o555)
 
     def test_storage(self):
         for bad in (self.accounts, self.anchors, None):
@@ -84,6 +123,7 @@ class Activation(unittest.TestCase):
         return client
 
     def test_activation(self):
+        verify(self.runtime, self.pin, os.geteuid())
         subprocess.run(self.command('ExecStartPre'), env=self.env, check=True, timeout=5)
         subprocess.run(['/usr/bin/python3', self.runtime / 'scripts/serverless/ingress.py',
                         self.accounts / f'{os.getuid()}.db', '--init-fuel', '16'],
