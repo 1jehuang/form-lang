@@ -3,10 +3,25 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from report import check_frontier, check_alphabet, check_trial, SURFACES, account, gap_row, read_trace, timings, verify
+from report import check_stagger, check_frontier, check_alphabet, check_trial, SURFACES, account, gap_row, read_trace, timings, verify
 
 
 class ResourceTest(unittest.TestCase):
+    def test_staggered_ties(self):
+        before={f"{kind}_{stage}":(0,0) for kind in ('lev','pair','triple','quad')
+                for stage in ('first_last','short32','short16')}
+        before.update({f'stagger_{w}_p{p}':(0,0) for w in (16,32,64) for p in range(1,5)})
+        before['lev_short32']=(4,45)
+        after=dict(before,lev_short32=(0,0))
+        # Lengths 10,10,12,13. The triple phase has no iterations.
+        for phase, steps in enumerate([1,2,0,10],1):
+            after[f'stagger_32_p{phase}']=(1,steps)
+        check_stagger(before,after)
+        self.assertEqual(account(after)['steps'],45)
+        self.assertEqual(account(after)['calls'],1)
+        with self.assertRaises(ValueError):
+            check_stagger(before,dict(after,stagger_32_p3=(1,1)))
+
     def test_frontier(self):
         check_frontier({"windows_next": (6, 90)}, {"windows_next": (6, 80)})
         for wrong in [{}, {"windows_next": (7, 80)}, {"windows_next": (6, 91)}]:

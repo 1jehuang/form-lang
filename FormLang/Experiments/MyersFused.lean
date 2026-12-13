@@ -94,3 +94,50 @@ def append (dir : System.FilePath) : IO Unit := do
       h.putStr (specialize (expandStreams 3 body))
 
 end FormLang.Levenshtein.Windows
+
+namespace FormLang.Levenshtein.Stagger
+
+/-- Four independent one-block sweeps, longest stream first. RCX holds
+    endpoints relative to RDI, ordered shortest through longest. Each phase
+    drops the last live register pair but leaves its final state untouched.
+    One-block steps never touch YMM7/8 (the fourth state) as carry scratch. -/
+def emitLoop (tag : String) (bits : Nat) : String := Id.run do
+  let name := s!"{tag}stagger_{bits}"
+  let mut code := ""
+  let mut finish := ""
+  for n in [4,3,2,1] do
+    let paired := n > 1
+    let body := if tag == "" then sweep paired true true else
+      let program := if tag == "sys_" then Simd.sysLoop else Simd.asmLoop
+      Simd.render (if paired then "pair_first_last" else "lev_first_last") (program paired true true)
+    let source := expandStreams n (if bits == 64 then body else narrow body bits)
+    let [entry, middle, loopTail] := source.splitOn "cmp rdi, rsi" | return panic! "loop shape"
+    let [_, after] := loopTail.splitOn "_done:\n" | return panic! "missing epilogue"
+    let [_, step] := middle.splitOn "_loop:\n" | return panic! "missing loop"
+    if n == 4 then
+      let [_, init] := entry.splitOn ":\n" | return panic! "missing prologue"
+      code := s!".p2align 5\n.globl {name}\n{name}:\n" ++ init
+      finish := after
+    let phase := s!"{name}_p{n}"
+    code := code ++ s!"mov rsi, [rcx+{8*(4-n)}]\ncmp rdi, rsi\nje {phase}_done\n{phase}_loop:\n" ++
+      step ++ s!"cmp rdi, rsi\njne {phase}_loop\n{phase}_done:\n"
+  return code ++ finish
+
+def append (dir : System.FilePath) : IO Unit := do
+  for (file,tag) in [("native.s",""),("sys_simd.s","sys_"),("asm_simd.s","asm_")] do
+    let h ← IO.FS.Handle.mk (dir / file) .append
+    h.putStr "# staggered sweeps\n"
+    for bits in [64,32,16] do h.putStr (emitLoop tag bits)
+
+/-- For arbitrary lengths, each stream consumes exactly its own input.
+    No padding. Empty phases (including ties) leave accumulated state intact. -/
+theorem endpoints (a b c d : Nat) (ab : a ≤ b) (bc : b ≤ c) (cd : c ≤ d) :
+    a + (b-a) = b ∧ a + (b-a) + (c-b) = c ∧ a + (b-a) + (c-b) + (d-c) = d ∧
+    4*a + 3*(b-a) + 2*(c-b) + (d-c) = a+b+c+d := by omega
+
+/-- Repartitioning a stream never changes its terminal state. -/
+theorem resume {α β : Type} (step : α → β → α) (init : α) (a b c d : List β) :
+    (((a.foldl step init |> b.foldl step) |> c.foldl step) |> d.foldl step) =
+      (a ++ b ++ c ++ d).foldl step init := by simp [List.foldl_append]
+
+end FormLang.Levenshtein.Stagger

@@ -26,7 +26,12 @@ using Pair = void(const char*, const char*, const Profile*, Delta*, Delta*, cons
 using Triple = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*, const char*);
 using Quad = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*, const char*, const char*);
 using WindowTriple = void(const char*, const char*, const Word*, Delta*, Delta*, const char*, const char*);
+using Stagger = void(const char*, const char*, const Profile*, const char* const*, Delta*,
+                     const char*, const char*, const char*);
 extern "C" {
+  Stagger stagger_64, stagger_32, stagger_16;
+  Stagger sys_stagger_64, sys_stagger_32, sys_stagger_16;
+  Stagger asm_stagger_64, asm_stagger_32, asm_stagger_16;
   WindowTriple windows_first_last, windows_first, windows_next, windows_next_last;
   WindowTriple sys_windows_first_last, sys_windows_first, sys_windows_next, sys_windows_next_last;
   WindowTriple asm_windows_first_last, asm_windows_first, asm_windows_next, asm_windows_next_last;
@@ -61,30 +66,32 @@ struct Kernel {
   bool clip = false;
   bool alphabet = false;
   bool frontier = false;
+  Stagger* stagger[3]{}; // single-block, 64/32/16 bits per lane
 };
 constexpr Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
                         {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16},
                         {triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16},
                         {quad_first_last, quad_first, quad_next, quad_next_last, quad_short32, quad_short16},
                         {windows_first_last, windows_first, windows_next, windows_next_last},
-                        {fused2, fused3, fused4, fused5},true,true,true,true};
+                        {fused2, fused3, fused4, fused5},true,true,true,true,{stagger_64, stagger_32, stagger_16}};
 constexpr Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
                      {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16},
                      {sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16},
                      {sys_quad_first_last, sys_quad_first, sys_quad_next, sys_quad_next_last, sys_quad_short32, sys_quad_short16},
                         {sys_windows_first_last, sys_windows_first, sys_windows_next, sys_windows_next_last},
-                        {sys_fused2, sys_fused3, sys_fused4, sys_fused5},true,true,true,true};
+                        {sys_fused2, sys_fused3, sys_fused4, sys_fused5},true,true,true,true,{sys_stagger_64, sys_stagger_32, sys_stagger_16}};
 constexpr Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
                      {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16},
                      {asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16},
                      {asm_quad_first_last, asm_quad_first, asm_quad_next, asm_quad_next_last, asm_quad_short32, asm_quad_short16},
                         {asm_windows_first_last, asm_windows_first, asm_windows_next, asm_windows_next_last},
-                        {asm_fused2, asm_fused3, asm_fused4, asm_fused5},true,true,true,true};
+                        {asm_fused2, asm_fused3, asm_fused4, asm_fused5},true,true,true,true,{asm_stagger_64, asm_stagger_32, asm_stagger_16}};
 
 // Matching text bytes must not hide accidental calls to another surface.
 constexpr bool independent_surfaces() {
   for (size_t i=0; i<size(nativeCode.single); ++i) {
     auto distinct = [](auto a, auto b, auto c) { return a != b && a != c && b != c; };
+    if (i < 3 && !distinct(nativeCode.stagger[i],sysCode.stagger[i],asmCode.stagger[i])) return false;
     if (i < size(nativeCode.windows) && !distinct(nativeCode.windows[i],sysCode.windows[i],asmCode.windows[i])) return false;
     if (i < size(nativeCode.fused) && !distinct(nativeCode.fused[i],sysCode.fused[i],asmCode.fused[i])) return false;
     if (!distinct(nativeCode.single[i],sysCode.single[i],asmCode.single[i]) ||
@@ -168,6 +175,21 @@ bool subsequences(const Words& w, size_t i, size_t width, size_t j, Results& out
 
 #include "weighted/certificate.hpp"
 
+// Do not fragment an existing run of equal lengths at the far end.
+bool can_stagger(const Words& w, size_t j, size_t stop) {
+  return j+3 < stop && w[j+3].size() <= 2*w[j].size() &&
+         (j+4 == stop || w[j+4].size() != w[j+3].size());
+}
+
+// Each phase ends at a pointer inside the longest text or one past it.
+void run_stagger(Stagger* fn, const Words& w, size_t j, const Profile* profile, Delta* out) {
+  const char* longest = w[j+3].data();
+  const char* ends[4];
+  for (int t=0; t<4; ++t) ends[t] = longest + w[j+t].size();
+  fn(longest,ends[3],profile,ends,out,w[j+2].data(),w[j+1].data(),w[j].data());
+  reverse(out,out+4);
+}
+
 // Pack independent one-block patterns into a 256-bit profile. The ABI
 // still transfers 32 bytes per mask. Bit-cast rather than alias lane types.
 template<class T, int limit, bool subseq>
@@ -201,14 +223,17 @@ void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, R
     bool triple = limit >= 3 && pair && j+2 < stop && w[j].size() == w[j+2].size();
     bool quad = limit >= 4 && triple && j+3 < stop && w[j].size() == w[j+3].size();
     Delta d[4];
-    if (quad) kernel.quad[index](text,end,&profile,nullptr,d,w[j+1].data(),w[j+2].data(),w[j+3].data());
+    if (limit==4 && kernel.stagger[index-3] && !quad && can_stagger(w,j,stop)) {
+      run_stagger(kernel.stagger[index-3],w,j,&profile,d);
+      pair=triple=quad=true;
+    } else if (quad) kernel.quad[index](text,end,&profile,nullptr,d,w[j+1].data(),w[j+2].data(),w[j+3].data());
     else if (triple) kernel.triple[index](text,end,&profile,nullptr,d,w[j+1].data(),w[j+2].data());
     else if (pair) kernel.paired[index](text,end,&profile,nullptr,d,w[j+1].data());
     else kernel.single[index](text,end,&profile,nullptr,d);
     for (int t = 0; t <= int(pair)+int(triple)+int(quad); ++t) {
       auto pos = bit_cast<Packed>(d[t].pos), neg = bit_cast<Packed>(d[t].neg);
       for (size_t k = 0; k < min(width,j+t-i); ++k)
-        out[base(j+t)+i+k] = int(w[j].size()) + popcount(T(pos[k]&mask[k])) - popcount(T(neg[k]&mask[k]));
+        out[base(j+t)+i+k] = int(w[j+t].size()) + popcount(T(pos[k]&mask[k])) - popcount(T(neg[k]&mask[k]));
     }
     j += 1 + pair + triple + quad;
   }
@@ -263,9 +288,12 @@ template<bool cpp, bool plan = true, bool narrow = !cpp, int limit = cpp ? 1 : 4
       bool paired = !cpp && j+1 < w.size() && w[j].size() == w[j+1].size();
       bool triple = limit >= 3 && paired && j+2 < w.size() && w[j].size() == w[j+2].size();
       bool quad = limit >= 4 && triple && j+3 < w.size() && w[j].size() == w[j+3].size();
+      bool mixed = !cpp && limit==4 && blocks==1 && kernel.stagger[0] && !quad &&
+                   can_stagger(w,j,w.size());
+      if (mixed) paired=triple=quad=true;
       size_t streams = 1 + int(paired) + int(triple) + int(quad);
       array<int,4> score[4];
-      for (auto& v : score) v.fill(w[j].size());
+      for (size_t t=0; t<streams; ++t) score[t].fill(w[j+t].size());
       // For a single text there is no independent stream to hide latency.
       // Keep up to five blocks live instead, with the carries in registers.
       if (!cpp && streams == 1 && blocks >= 2 && blocks <= 5 && kernel.fused[blocks-2]) {
@@ -285,7 +313,8 @@ template<bool cpp, bool plan = true, bool narrow = !cpp, int limit = cpp ? 1 : 4
         if (!cpp && kernel.clip && blocks >= 3 && j >= i+width && len >= 2*w[i+width-1].size())
           cut = corridor(len,b*64,streams,carry.get(),w[i+width-1].size()/2,len-(w[i].size()+1)/2);
         const auto [lo,hi,incoming] = cut;
-        if (quad) {
+        if (mixed) run_stagger(kernel.stagger[0],w,j,profiles.data(),d);
+        else if (quad) {
           kernel.quad[index](text+lo,text+hi,&profiles[b],incoming,d,w[j+1].data()+lo,w[j+2].data()+lo,w[j+3].data()+lo);
         } else if (triple) {
           kernel.triple[index](text+lo,text+hi,&profiles[b],incoming,d,w[j+1].data()+lo,w[j+2].data()+lo);
@@ -371,6 +400,27 @@ void check(const Results& got, const Results& ref, const string& name) {
 
 void tests() {
   mt19937 rng(135);
+  // Every combination of tied endpoints, including zero-length phases.
+  for (int ties=0; ties<8; ++ties) {
+    Words texts(4);
+    Profile eq{};
+    for (auto& row : eq) for (auto& x : row) x = (Word(rng())<<32) | rng();
+    for (int t=0; t<4; ++t) {
+      texts[t].resize(t ? texts[t-1].size()+((ties>>(t-1))&1) : 63);
+      for (auto& c : texts[t]) c = char(rng());
+    }
+    for (auto code : {&nativeCode,&sysCode,&asmCode}) for (int k=0;k<3;k++) {
+      Delta got[4];
+      run_stagger(code->stagger[k],texts,0,&eq,got);
+      for (int t=0;t<4;t++) {
+        Delta expected;
+        auto p=texts[t].data();
+        code->single[k==0 ? 0 : k+3](p,p+texts[t].size(),&eq,nullptr,&expected);
+        if(got[t].pos!=expected.pos || got[t].neg!=expected.neg)
+          throw runtime_error("staggered state mismatch");
+      }
+    }
+  }
   Words w{"", "", "a", "kitten", "sitting", "kitten"};
   for (int n : {1, 5, 31, 63, 64, 65, 90, 127, 128, 129, 191, 192, 193, 255, 256, 750}) {
     string s(n,'a');
@@ -518,6 +568,7 @@ int main(int argc, char** argv) {
   bool lanes = argc == 3 && string(argv[2]) == "--lanes";
   bool streams = argc == 3 && string(argv[2]) == "--streams";
   bool shortcut = argc == 3 && string(argv[2]) == "--hybrid";
+  bool stagger = argc == 3 && string(argv[2]) == "--stagger";
   bool frontier = argc == 3 && string(argv[2]) == "--frontier";
   bool alphabet = argc == 3 && string(argv[2]) == "--alphabet";
   bool band = argc == 3 && string(argv[2]) == "--corridor";
@@ -525,7 +576,7 @@ int main(int argc, char** argv) {
   bool windows = argc == 3 && string(argv[2]) == "--windows";
   bool fusion = argc == 3 && string(argv[2]) == "--fusion";
   bool quads = argc == 3 && string(argv[2]) == "--quads";
-  if (argc != 2 && !frontier && !alphabet && !band && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
+  if (argc != 2 && !stagger && !frontier && !alphabet && !band && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -590,17 +641,18 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  if (frontier || alphabet || band || profiles || windows || fusion) {
+  if (stagger || frontier || alphabet || band || profiles || windows || fusion) {
     Kernel control = nativeCode;
-    if (frontier) control.frontier = false;
+    if (stagger) fill(begin(control.stagger),end(control.stagger),nullptr);
+    else if (frontier) control.frontier = false;
     else if (alphabet) control.alphabet = false;
     else if (band) control.clip = false;
     else if (profiles) control.vectorProfiles = false;
     else if (windows) fill(begin(control.windows),end(control.windows),nullptr);
     else fill(begin(control.fused),end(control.fused),nullptr);
     auto original = [&](const Words& input) { return hybrid(input,control); };
-    string before = frontier ? "fixed-right" : alphabet ? "myers" : band ? "full" : profiles ? "scatter" : windows ? "triangular" : "unfused";
-    string after = frontier ? "frontier" : alphabet ? "alphabet" : band ? "corridor" : profiles ? "movemask" : windows ? "windows" : "fused";
+    string before = stagger ? "equal-only" : frontier ? "fixed-right" : alphabet ? "myers" : band ? "full" : profiles ? "scatter" : windows ? "triangular" : "unfused";
+    string after = stagger ? "stagger" : frontier ? "frontier" : alphabet ? "alphabet" : band ? "corridor" : profiles ? "movemask" : windows ? "windows" : "fused";
     for (int i=0; i<4; ++i) {
       bench(before,original,51);
       bench(after,optimized<>,51);

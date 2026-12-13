@@ -13,8 +13,26 @@ struct Trace<fn> {
   }
 };
 
+// Record one call plus four loop lengths. Phase boundaries refer to the
+// longest text's start; ties execute the guards but not the loop body.
+template<Stagger* fn> struct Phases {
+  static inline size_t calls=0, steps[4]{};
+  static void call(const char* text, const char* end, const Profile* eq,
+                   const char* const* stops, Delta* out, const char* b,
+                   const char* c, const char* d) {
+    ++calls;
+    auto previous=text;
+    for (int i=0;i<4;i++) {
+      steps[i]+=stops[i]-previous;
+      previous=stops[i];
+    }
+    fn(text,end,eq,stops,out,b,c,d);
+  }
+};
+
 template<const Kernel& K, size_t i>
 void instrument(Kernel& k) {
+  if constexpr (i<3) k.stagger[i]=Phases<K.stagger[i]>::call;
   k.single[i]=Trace<K.single[i]>::call;
   k.paired[i]=Trace<K.paired[i]>::call;
   k.triple[i]=Trace<K.triple[i]>::call;
@@ -33,6 +51,11 @@ void dump(const string& name) {
 
 template<const Kernel& K, size_t i>
 void emit() {
+  if constexpr (i<3) {
+    using P=Phases<K.stagger[i]>;
+    for(int t=0;t<4;t++)
+      cout<<"stagger_"<<(64>>i)<<"_p"<<4-t<<' '<<P::calls<<' '<<P::steps[t]<<'\n';
+  }
   const string stage[]={"first_last","first","next","next_last","short32","short16"};
   dump<K.single[i]>("lev_"+stage[i]);
   dump<K.paired[i]>("pair_"+stage[i]);
@@ -46,12 +69,13 @@ void emit() {
 }
 
 template<const Kernel& K>
-void trace(const Words& w,const Results& ref,const string& name, bool full, bool alphabet, bool frontier) {
+void trace(const Words& w,const Results& ref,const string& name, bool full, bool alphabet, bool frontier, bool stagger) {
   Kernel k=K;
   if (full) k.clip=false;
   k.alphabet=alphabet;
   k.frontier=frontier;
   instrument<K,5>(k);
+  if(!stagger) fill(begin(k.stagger),end(k.stagger),nullptr);
   check(hybrid(w,k),ref,name);
   cout << "surface " << name << '\n';
   emit<K,5>();
@@ -59,7 +83,8 @@ void trace(const Words& w,const Results& ref,const string& name, bool full, bool
 
 int main(int argc,char** argv) {
   const bool full = argc==3 && string(argv[2])=="--full";
-  const bool frontier = argc==2;
+  const bool stagger = argc==2;
+  const bool frontier = stagger || (argc==3 && string(argv[2])=="--equal-only");
   const bool alphabet = frontier || (argc==3 && string(argv[2])=="--fixed-right");
   if (!alphabet && !full && !(argc==3 && string(argv[2])=="--corridor")) return 2;
   ifstream in(argv[1]);
@@ -69,7 +94,7 @@ int main(int argc,char** argv) {
   by_length(w);
   auto ref=scalar<nullptr>(w);
   cout << w.size() << ' ' << ref.size() << ' ' << accumulate(ref.begin(),ref.end(),0LL) << '\n';
-  trace<sysCode>(w,ref,"Sys",full,alphabet,frontier);
-  trace<asmCode>(w,ref,"asm!",full,alphabet,frontier);
-  trace<nativeCode>(w,ref,"x86!",full,alphabet,frontier);
+  trace<sysCode>(w,ref,"Sys",full,alphabet,frontier,stagger);
+  trace<asmCode>(w,ref,"asm!",full,alphabet,frontier,stagger);
+  trace<nativeCode>(w,ref,"x86!",full,alphabet,frontier,stagger);
 }

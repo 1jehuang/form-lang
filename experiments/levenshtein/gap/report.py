@@ -31,7 +31,8 @@ def read_trace(text):
             if (
                 current is None
                 or symbol in current
-                or not 0 <= int(calls) <= int(iterations)
+                or min(int(calls), int(iterations)) < 0
+                or (not symbol.startswith("stagger_") and int(calls)>int(iterations))
                 or (int(calls) == 0 and int(iterations) != 0)
             ):
                 raise ValueError(f"invalid trace: {line}")
@@ -44,6 +45,14 @@ def read_trace(text):
 def account(trace, *, clipped=False):
     totals = Counter()
     for name, (calls, iterations) in trace.items():
+        if name.startswith("stagger_"):
+            phase=int(name[-1])
+            totals["steps"]+=phase*iterations
+            totals["stagger_steps"]+=phase*iterations
+            if phase==4:
+                totals["calls"]+=calls
+                totals["stagger_calls"]+=calls
+            continue
         totals["calls"] += calls
         if name.startswith("fused"):
             blocks = int(name[5:])
@@ -85,6 +94,18 @@ def disassembly(obj, trace):
             current.append(m[1].strip())
     total = loads = stores = lookups = 0
     for name, (calls, iters) in trace.items():
+        if name.startswith("stagger_"):
+            root,phase=name.rsplit("_p",1)
+            n=int(phase)
+            entry=sections[root if n==4 else f"{root}_p{n+1}_done"]
+            loop=sections[name+"_loop"]
+            if not entry[-1].endswith(f"<{name}_done>") or not loop[-1].endswith(f"<{name}_loop>"):
+                raise ValueError("unexpected staggered branch")
+            total+=calls*len(entry)+iters*len(loop)
+            lookups+=iters*sum(line.startswith("vmovdq") and "[rdx+" in line for line in loop)
+            if n==1:
+                total+=calls*(sections[name+"_done"].index("ret")+1)
+            continue
         exit_label = name + ("_end" if name.startswith("fused") else "_done")
         entry, loop, end = (
             sections[name],
@@ -249,6 +270,23 @@ def check_frontier(fixed, active):
             raise ValueError("unexpected frontier dispatch")
 
 
+def check_stagger(equal, active):
+    if equal.keys()!=active.keys():
+        raise ValueError("missing stagger kernel")
+    for width, stage in [(64,"first_last"),(32,"short32"),(16,"short16")]:
+        removed=0
+        for kind, streams in STREAMS.items():
+            if kind=="windows": continue
+            name=kind+"_"+stage
+            removed+=streams*(equal[name][1]-active[name][1])
+        phases=[active[f"stagger_{width}_p{n}"] for n in range(1,5)]
+        if len({count for count,_ in phases})!=1 or sum((k+1)*it for k,(_,it) in enumerate(phases))!=removed:
+            raise ValueError("stagger did not conserve per-lane byte work")
+    for name in equal:
+        if not name.startswith("stagger_") and (name.startswith("windows_") or not name.endswith(("_first_last","_short32","_short16"))) and equal[name]!=active[name]:
+            raise ValueError("unrelated dispatch change")
+
+
 def report(fixture, d, log=None, run=None):
     words = sorted(fixture.read_bytes().split(), key=len)
     digest = hashlib.sha256(b"\n".join(words)).hexdigest()
@@ -261,12 +299,14 @@ def report(fixture, d, log=None, run=None):
     metrics = account(trace)
     fresh_header, corridor = read_trace((d / "corridor.txt").read_text())
     fixed_header, fixed = read_trace((d / "fixed.txt").read_text())
+    equal_header, equal = read_trace((d / "equal.txt").read_text())
     active_header, active = read_trace((d / "active.txt").read_text())
-    if not header == fresh_header == fixed_header == active_header:
+    if not header == fresh_header == fixed_header == equal_header == active_header:
         raise ValueError("input mismatch between traces")
     check_trial(trace, corridor, max(lengths, default=0))
     check_alphabet(corridor,fixed,max(lengths,default=0))
-    check_frontier(fixed,active)
+    check_frontier(fixed,equal)
+    check_stagger(equal,active)
     prior = account(fixed,clipped=True)
     clipped = account(corridor,clipped=True)
     measured = account(active, clipped=True)
@@ -293,6 +333,7 @@ def report(fixture, d, log=None, run=None):
         ("outgoing", "External carry slots written"),
     ]:
         yield f"| {name} | {metrics[key]:,} | {clipped[key]:,} | {prior[key]:,} | {measured[key]:,} | {metrics[key] - measured[key]:,} |"
+    yield f"\nStaggered single-block dispatch: {measured['stagger_calls']} calls interleaved {measured['stagger_steps']:,} vector steps across unequal lengths. The equal-only trace confirms identical work per lane width."
     yield f"\nThe alphabet certificate avoided {clipped['steps']-prior['steps']:,} additional Myers steps. Its own C++ SIMD scan costs time but is not a Myers block-step. The full control has neither shortcut."
     yield f"\nThe right frontier reuses already computed lane scores (`MyersFrontier.block_certificate`) and avoids {prior['steps']-measured['steps']:,} more vector steps. The left margin and trial acceptance threshold are unchanged."
     yield "\nThe corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`) and skewed groups (`MyersSkew.forward_tile_exact`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.\n"

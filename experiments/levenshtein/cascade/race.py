@@ -23,7 +23,7 @@ def rewrite(source, split, parity):
     counts = [0, 0]
     for i, chunk in enumerate(chunks[1:], 1):
         name = chunk.splitlines()[0]
-        if name.startswith('fused'):
+        if name.startswith(('fused','stagger_')):
             continue
         kind, suffix = name.split('_', 1)
         streams = dict(lev=1, pair=2, triple=3, quad=4, windows=3)[kind]
