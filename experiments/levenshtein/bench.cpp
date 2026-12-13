@@ -20,7 +20,9 @@ using Lanes = array<Word, 4>;
 struct Delta { Lanes pos, neg; };
 using Profile = array<Lanes, 256>;
 using Sweep = void(const char*, const char*, const Profile*, Delta*, Delta*);
+using Pair = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*);
 extern "C" {
+  Pair pair_first_last, pair_first, pair_next, pair_next_last;
   Row sys_row, asm_row;
   Sweep lev_first_last, lev_first, lev_next, lev_next_last;
 }
@@ -56,10 +58,13 @@ Results scalar(const Words& w) {
   return out;
 }
 
-Results native(const Words& w) {
+#include "intrinsics.hpp"
+
+template<bool cpp>
+Results batched(const Words& w) {
   Results out(base(w.size()));
   if (w.empty()) return out;
-  vector<Delta> carry(w.back().size());
+  vector<Delta> carry((cpp ? 1 : 2)*w.back().size());
   for (size_t i = 0; i+1 < w.size(); i += 4) {
     size_t width = min(size_t(4), w.size()-i-1);
     size_t blocks = (w[i+width-1].size()+63)/64;
@@ -76,17 +81,32 @@ Results native(const Words& w) {
     for (size_t j = i+1; j < w.size(); ++j) {
       auto text = w[j].data();
       auto end = text + w[j].size();
-      array<int,4> score;
-      score.fill(w[j].size());
+      bool paired = !cpp && j+1 < w.size() && w[j].size() == w[j+1].size();
+      size_t streams = paired ? 2 : 1;
+      array<int,4> score[2];
+      for (auto& v : score) v.fill(w[j].size());
       for (size_t b = 0; b < blocks; ++b) {
-        Delta d;
-        auto sweep = b == 0 ? (blocks == 1 ? lev_first_last : lev_first)
-                            : (b+1 == blocks ? lev_next_last : lev_next);
-        sweep(text, end, &profiles[b], carry.data(), &d);
-        for (size_t k = 0; k < 4; ++k)
-          score[k] += popcount(d.pos[k] & mask[b][k]) - popcount(d.neg[k] & mask[b][k]);
+        Delta d[2];
+        bool last = b+1 == blocks;
+        if (paired) {
+          auto sweep = b == 0 ? (last ? pair_first_last : pair_first)
+                              : (last ? pair_next_last : pair_next);
+          sweep(text, end, &profiles[b], carry.data(), d, w[j+1].data());
+        } else {
+          auto sweep = b == 0 ? (last ? lev_first_last : lev_first)
+                              : (last ? lev_next_last : lev_next);
+          if constexpr (cpp)
+            sweep = b == 0 ? (last ? cpp_sweep<true,true> : cpp_sweep<true,false>)
+                           : (last ? cpp_sweep<false,true> : cpp_sweep<false,false>);
+          sweep(text, end, &profiles[b], carry.data(), d);
+        }
+        for (size_t t = 0; t < streams; ++t)
+          for (size_t k = 0; k < 4; ++k)
+            score[t][k] += popcount(d[t].pos[k] & mask[b][k]) - popcount(d[t].neg[k] & mask[b][k]);
       }
-      for (size_t k = 0; k < min(width, j-i); ++k) out[base(j)+i+k] = score[k];
+      for (size_t t = 0; t < streams; ++t)
+        for (size_t k = 0; k < min(width, j+t-i); ++k) out[base(j+t)+k+i] = score[t][k];
+      if (paired) ++j;
     }
   }
   return out;
@@ -118,7 +138,8 @@ void tests() {
   check(scalar<asm_row>(w),ref,"asm!");
   for (; !w.empty(); w.pop_back()) {
     ref.resize(base(w.size()));
-    check(native(w),ref,"x86!");
+    check(batched<false>(w),ref,"x86!");
+    check(batched<true>(w),ref,"intrinsics");
   }
 }
 int main(int argc, char** argv) {
@@ -149,5 +170,6 @@ int main(int argc, char** argv) {
   bench("C++ scalar",scalar<nullptr>,5);
   bench("Sys",scalar<sys_row>,5);
   bench("asm!",scalar<asm_row>,5);
-  bench("x86! AVX2 Myers",native,31);
+  bench("C++ AVX2 Myers",batched<true>,31);
+  bench("x86! AVX2 Myers",batched<false>,31);
 }

@@ -74,33 +74,26 @@ macro "x86!" "{" lines:(ident (xOperand),* ";")* "}" : term => do
    rcx = horizontal carry pairs per text byte, r8 = final Pv/Mv vectors.
    First block injects (+1,0). Other blocks consume the preceding block's
    outgoing top bits. Final vertical differences sum to distance - text length. -/
-def sweep (first last : Bool) :=
-  let name := "lev_" ++ (if first then "first" else "next") ++ (if last then "_last" else "")
-  s!".p2align 5\n.globl {name}\n{name}:\n" ++ x86! {
-    vpcmpeqd ymm15, ymm15, ymm15;
-    vmovdqa ymm0, ymm15;
-    vpxor ymm1, ymm1, ymm1;
-    vpsrlq ymm14, ymm15, 63;
-    cmp rdi, rsi;
-    je finished;
-  } ++ "loopbyte:\n" ++ x86! {
-    movzx eax, "byte ptr [rdi]";
+def stepBlock (first last second : Bool) :=
+  let loadByte := if second then x86! { movzx eax, "byte ptr [r9]"; inc r9; }
+                  else x86! { movzx eax, "byte ptr [rdi]"; inc rdi; }
+  let body := x86! {
     shl eax, 5;
     vmovdqu ymm2, "[rdx+rax]";
-    vpor ymm3, ymm2, ymm1;
+    vpor ymm3, ymm2, negative;
   } ++ (if first then "" else x86! {
     vmovdqu ymm14, "[rcx]";
     vmovdqu ymm13, "[rcx+32]";
     vpor ymm2, ymm2, ymm13;
   }) ++ x86! {
-    vpand ymm4, ymm2, ymm0;
-    vpaddq ymm4, ymm4, ymm0;
-    vpxor ymm4, ymm4, ymm0;
+    vpand ymm4, ymm2, positive;
+    vpaddq ymm4, ymm4, positive;
+    vpxor ymm4, ymm4, positive;
     vpor ymm4, ymm4, ymm2;
-    vpand ymm5, ymm0, ymm4;
-    vpor ymm6, ymm0, ymm4;
+    vpand ymm5, positive, ymm4;
+    vpor ymm6, positive, ymm4;
     vpxor ymm6, ymm6, ymm15;
-    vpor ymm6, ymm6, ymm1;
+    vpor ymm6, ymm6, negative;
   } ++ (if last then "" else x86! {
     vpsrlq ymm7, ymm6, 63;
     vpsrlq ymm8, ymm5, 63;
@@ -111,20 +104,36 @@ def sweep (first last : Bool) :=
     vpaddq ymm5, ymm5, ymm5;
     vpor ymm6, ymm6, ymm14;
   } ++ (if first then "" else x86! { vpor ymm5, ymm5, ymm13; }) ++ x86! {
-    vpand ymm1, ymm3, ymm6;
-    vpor ymm0, ymm3, ymm6;
-    vpxor ymm0, ymm0, ymm15;
-    vpor ymm0, ymm0, ymm5;
-    lea rcx, "[rcx+64]";
-    inc rdi;
-    cmp rdi, rsi;
-    jne loopbyte;
-  } ++ "finished:\n" ++ x86! {
+    vpand negative, ymm3, ymm6;
+    vpor positive, ymm3, ymm6;
+    vpxor positive, positive, ymm15;
+    vpor positive, positive, ymm5;
+  }
+  let advance := if first && last then "" else x86! { lea rcx, "[rcx+64]"; }
+  loadByte ++ (body.replace "positive" (if second then "ymm9" else "ymm0")
+                   |>.replace "negative" (if second then "ymm10" else "ymm1")) ++ advance
+
+/-- Equal-length texts can share a loop with separate dependency chains.
+    r9 supplies text two. Carry pairs are interleaved in byte order. -/
+def sweep (paired first last : Bool) :=
+  let name := (if paired then "pair_" else "lev_") ++
+    (if first then "first" else "next") ++ (if last then "_last" else "")
+  s!".p2align 5\n.globl {name}\n{name}:\n" ++ x86! {
+    vpcmpeqd ymm15, ymm15, ymm15;
+    vmovdqa ymm0, ymm15;
+    vpxor ymm1, ymm1, ymm1;
+    vpsrlq ymm14, ymm15, 63;
+  } ++ (if paired then x86! { vmovdqa ymm9, ymm0; vmovdqa ymm10, ymm1; } else "") ++
+  x86! { cmp rdi, rsi; je finished; } ++ "loopbyte:\n" ++
+  stepBlock first last false ++ (if paired then stepBlock first last true else "") ++
+  x86! { cmp rdi, rsi; jne loopbyte; } ++ "finished:\n" ++ x86! {
     vmovdqu "[r8]", ymm0;
     vmovdqu "[r8+32]", ymm1;
-    vzeroupper;
-    ret;
-  } |>.replace "loopbyte" (name ++ "_loop") |>.replace "finished" (name ++ "_done")
+  } ++ (if paired then x86! {
+    vmovdqu "[r8+64]", ymm9;
+    vmovdqu "[r8+96]", ymm10;
+  } else "") ++ x86! { vzeroupper; ret; }
+  |>.replace "loopbyte" (name ++ "_loop") |>.replace "finished" (name ++ "_done")
 
 open Backend.X64 Isa
 
@@ -134,6 +143,7 @@ def emitFiles (dir : System.FilePath) : IO Unit := do
     | .ok bytes => IO.FS.writeBinFile (dir / (name ++ ".o")) bytes
     | .error msg => throw (IO.userError msg)
   IO.FS.writeFile (dir / "native.s") <| ".intel_syntax noprefix\n.text\n" ++
-    sweep true true ++ sweep true false ++ sweep false false ++ sweep false true
+    String.join ([false, true].map fun p =>
+      sweep p true true ++ sweep p true false ++ sweep p false false ++ sweep p false true)
 
 end FormLang.Levenshtein
