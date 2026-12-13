@@ -64,7 +64,7 @@ def rewrite(text, first, second):
             def emit(seq):
                 return '\n'.join(f'{OPS[op]} {dst}, {regs[x]}, {regs[y]}' for op, x, y in seq)
             original = emit(CURRENT)
-            if text.count(original) != (8 if pos == 'ymm0' else 4):
+            if text.count(original) != (12 if pos == 'ymm0' else 6):
                 raise ValueError('unexpected Myers loop shape')
             text = text.replace(original, emit(path))
     return text
@@ -80,8 +80,8 @@ def build_variants(d, paths, text):
             body = re.sub(r'\b(lev_|pair_)', prefix + r'\1', rewrite(text, a, b))
             print(body, file=asm)
             names = [prefix + kind + suffix for kind in ('lev_', 'pair_')
-                     for suffix in ('first_last', 'first', 'next', 'next_last')]
-            single, paired = ','.join(names[:4]), ','.join(names[4:])
+                     for suffix in ('first_last', 'first', 'next', 'next_last', 'short32', 'short16')]
+            single, paired = ','.join(names[:6]), ','.join(names[6:])
             print('extern "C" { Sweep ' + single + '; Pair ' + paired + '; }', file=header)
             tables.append('{{' + single + '},{' + paired + '}}')
         print('const Kernel variants[] = {' + ',\n'.join(tables) + '};', file=header)

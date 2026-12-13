@@ -137,6 +137,13 @@ def sweep (paired first last : Bool) :=
   } else "") ++ x86! { vzeroupper; ret; }
   |>.replace "loopbyte" (name ++ "_loop") |>.replace "finished" (name ++ "_done")
 
+/-- Single-block specialization only: the initial horizontal +1 and all
+    additions must use the new lane width. No inter-block carries here. -/
+def narrow (code : String) (bits : Nat) :=
+  let suffix := if bits == 16 then "w" else "d"
+  code.replace "first_last" s!"short{bits}" |>.replace "vpaddq" ("vpadd" ++ suffix)
+    |>.replace "vpsrlq ymm14, ymm15, 63" s!"vpsrl{suffix} ymm14, ymm15, {bits-1}"
+
 open Backend.X64 Isa
 
 def emitFiles (dir : System.FilePath) : IO Unit := do
@@ -146,6 +153,7 @@ def emitFiles (dir : System.FilePath) : IO Unit := do
     | .error msg => throw (IO.userError msg)
   IO.FS.writeFile (dir / "native.s") <| ".intel_syntax noprefix\n.text\n" ++
     String.join ([false, true].map fun p =>
-      sweep p true true ++ sweep p true false ++ sweep p false false ++ sweep p false true)
+      sweep p true true ++ sweep p true false ++ sweep p false false ++ sweep p false true ++
+      narrow (sweep p true true) 32 ++ narrow (sweep p true true) 16)
 
 end FormLang.Levenshtein

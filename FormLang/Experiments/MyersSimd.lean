@@ -217,6 +217,9 @@ def emit (dir : System.FilePath) : IO Unit := do
           let name := tag ++ (if paired then "_pair_" else "_lev_") ++
             (if first then "first" else "next") ++ (if last then "_last" else "")
           code := code ++ render name (program paired first last)
+      for bits in [32,16] do
+        let name := tag ++ (if paired then "_pair_" else "_lev_") ++ "first_last"
+        code := code ++ narrow (render name (program paired true true)) bits
     IO.FS.writeFile (dir / (tag ++ "_simd.s")) code
 
 end FormLang.Levenshtein.Simd

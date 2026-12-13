@@ -17,31 +17,31 @@ using Words = vector<string>;
 using Results = vector<int>;
 using Row = void(Word, Word, Word, Word, Word, Word);
 using Lanes = array<Word, 4>;
-struct Delta { Lanes pos, neg; };
-using Profile = array<Lanes, 256>;
+struct alignas(32) Delta { Lanes pos, neg; };
+struct alignas(32) Profile : array<Lanes, 256> {};
 using Sweep = void(const char*, const char*, const Profile*, Delta*, Delta*);
 using Pair = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*);
 extern "C" {
-  Pair pair_first_last, pair_first, pair_next, pair_next_last;
-  Pair sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last;
-  Pair asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last;
-  Sweep sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last;
-  Sweep asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last;
+  Pair pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16;
+  Pair sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, pair_short32, pair_short16;
+  Pair asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, pair_short32, pair_short16;
+  Sweep sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, lev_short32, lev_short16;
+  Sweep asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, lev_short32, lev_short16;
   Row sys_row, asm_row, scalar_row;
-  Sweep lev_first_last, lev_first, lev_next, lev_next_last;
+  Sweep lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16;
 }
 
-// Table index: first, middle, or final block, plus the single-block case.
+// Table index: single block, first, middle, last, single 32-bit, single 16-bit.
 struct Kernel {
-  Sweep *single[4];
-  Pair *paired[4];
+  Sweep *single[6];
+  Pair *paired[6];
 };
-const Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last},
-                        {pair_first_last, pair_first, pair_next, pair_next_last}};
-const Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last},
-                     {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last}};
-const Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last},
-                     {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last}};
+const Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
+                        {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16}};
+const Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, lev_short32, lev_short16},
+                     {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, pair_short32, pair_short16}};
+const Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, lev_short32, lev_short16},
+                     {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, pair_short32, pair_short16}};
 
 // Triangular output: distance(i,j) at j*(j-1)/2+i for i < j.
 size_t base(size_t j) { return j * (j - 1) / 2; }
@@ -78,14 +78,15 @@ Results scalar(const Words& w) {
 
 // For sorted inputs, each batch sweeps every later text once per block of
 // its longest pattern. Minimize byte-steps over all contiguous partitions.
-vector<unsigned char> batch_widths(const Words& w) {
+vector<unsigned char> batch_widths(const Words& w, bool narrow) {
   vector<unsigned char> widths(w.size());
   vector<size_t> cost(w.size());
   size_t bytes = 0;
   for (size_t end = w.size(); end > 1; --end) {
     size_t i = end - 2;
     bytes += w[i+1].size();
-    for (size_t n = 1; n <= min(size_t(4), w.size()-1-i); ++n) {
+    for (size_t n = 1; n <= min(size_t(narrow ? 16 : 4), w.size()-1-i); ++n) {
+      if (n > 4 && w[i+n-1].size() > (n > 8 ? 16 : 32)) break;
       size_t steps = bytes * ((w[i+n-1].size()+63)/64) + cost[i+n];
       if (n == 1 || steps <= cost[i]) {
         cost[i] = steps;
@@ -96,14 +97,53 @@ vector<unsigned char> batch_widths(const Words& w) {
   return widths;
 }
 
-template<bool cpp, bool plan = true>
+// Pack independent one-block patterns into a 256-bit profile. The ABI
+// still transfers 32 bytes per mask. Bit-cast rather than alias lane types.
+template<class T>
+void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, Results& out) {
+  constexpr int index = sizeof(T) == 4 ? 4 : 5;
+  using Packed = array<T,32/sizeof(T)>;
+  constexpr size_t perWord = sizeof(Word)/sizeof(T);
+  Profile profile{};
+  Packed mask{};
+  for (size_t lane = 0; lane < width; ++lane) {
+    const auto& s = w[i+lane];
+    for (size_t k = 0; k < s.size(); ++k) {
+      T bit = T(1) << k;
+      profile[(unsigned char)s[k]][lane/perWord] |= Word(bit) << ((lane % perWord)*8*sizeof(T));
+      mask[lane] |= bit;
+    }
+  }
+  for (size_t j = i+1; j < w.size();) {
+    auto text = w[j].data();
+    auto end = text + w[j].size();
+    bool pair = j+1 < w.size() && w[j].size() == w[j+1].size();
+    Delta d[2];
+    if (pair) kernel.paired[index](text,end,&profile,nullptr,d,w[j+1].data());
+    else kernel.single[index](text,end,&profile,nullptr,d);
+    for (int t = 0; t <= int(pair); ++t) {
+      auto pos = bit_cast<Packed>(d[t].pos), neg = bit_cast<Packed>(d[t].neg);
+      for (size_t k = 0; k < min(width,j+t-i); ++k)
+        out[base(j+t)+i+k] = int(w[j].size()) + popcount(T(pos[k]&mask[k])) - popcount(T(neg[k]&mask[k]));
+    }
+    j += 1 + pair;
+  }
+}
+
+template<bool cpp, bool plan = true, bool narrow = !cpp>
 [[gnu::noinline]] Results drive(const Words& w, const Kernel& kernel) {
   Results out(base(w.size()));
   if (w.empty()) return out;
   vector<Delta> carry((cpp ? 1 : 2)*w.back().size());
-  auto widths = plan ? batch_widths(w) : vector<unsigned char>{};
+  auto widths = plan ? batch_widths(w,narrow) : vector<unsigned char>{};
   for (size_t i = 0; i+1 < w.size();) {
     size_t width = plan ? widths[i] : min(size_t(4), w.size()-i-1);
+    if (width > 4) {
+      if (width > 8) short_batch<uint16_t>(w,i,width,kernel,out);
+      else short_batch<uint32_t>(w,i,width,kernel,out);
+      i += width;
+      continue;
+    }
     size_t blocks = (w[i+width-1].size()+63)/64;
     vector<Profile> profiles(blocks);
     vector<Lanes> mask(blocks);
@@ -175,26 +215,37 @@ void tests() {
     for (auto& c : s) c = rng();
     w.push_back(s);
   }
+  Words shortWords;
+  for (int n=0; n<=33; ++n) {
+    for (int i=0; i<3; ++i) {
+      string s(n, 'x');
+      for (auto& c : s) c = rng()%4;
+      shortWords.push_back(s);
+    }
+  }
   by_length(w);
-  auto ref = scalar<nullptr>(w);
-  check(scalar<sys_row>(w),ref,"Sys");
-  check(scalar<asm_row>(w),ref,"asm!");
-  check(scalar<scalar_row>(w),ref,"scalar x86-64");
-  for (; !w.empty(); w.pop_back()) {
-    ref.resize(base(w.size()));
+  for (auto* cases : {&w, &shortWords}) {
+    auto& inputs = *cases;
+    auto ref = scalar<nullptr>(inputs);
+    check(scalar<sys_row>(inputs),ref,"Sys");
+    check(scalar<asm_row>(inputs),ref,"asm!");
+    check(scalar<scalar_row>(inputs),ref,"scalar x86-64");
+    for (; !inputs.empty(); inputs.pop_back()) {
+      ref.resize(base(inputs.size()));
 #ifdef MASK_SEARCH
-    for (const auto& kernel : variants) check(drive<false>(w,kernel),ref,"mask variant");
+      for (const auto& kernel : variants) check(drive<false>(inputs,kernel),ref,"mask variant");
 #endif
-    check(batched<false>(w),ref,"x86!");
-    check(batched<false,true,sysCode>(w),ref,"Sys AVX2");
-    check(batched<false,true,asmCode>(w),ref,"asm! AVX2");
-    check(batched<true>(w),ref,"intrinsics");
+      check(batched<false>(inputs),ref,"x86!");
+      check(batched<false,true,sysCode>(inputs),ref,"Sys AVX2");
+      check(batched<false,true,asmCode>(inputs),ref,"asm! AVX2");
+      check(batched<true>(inputs),ref,"intrinsics");
+    }
   }
 }
 int main(int argc, char** argv) {
   bool search = argc == 3 && string(argv[2]) == "--native-only";
   bool compare = argc == 3 && string(argv[2]) == "--batches";
-  if (argc != 2 && !search && !compare) return 2;
+  if (argc != 2 && !search && !compare && !(argc == 3 && string(argv[2]) == "--lanes")) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -234,6 +285,16 @@ int main(int argc, char** argv) {
   }
   return cin.eof() ? 0 : 2;
 #endif
+  if (argc == 3 && string(argv[2]) == "--lanes") {
+    auto wide = [](const Words& input) { return drive<false,true,false>(input,nativeCode); };
+    for (int i=0; i<3; ++i) {
+      bench("64-bit",wide,51);
+      bench("adaptive",batched<false>,51);
+      bench("adaptive",batched<false>,51);
+      bench("64-bit",wide,51);
+    }
+    return 0;
+  }
   if (compare) {
     for (int i = 0; i < 3; ++i) {
       bench("fixed",batched<false,false>,51);
