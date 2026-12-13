@@ -25,3 +25,12 @@ python3 scripts/test-runtime-publish.py
 ```
 
 The toy example accounts for arbitrary common timing overhead and certifies both byte size and modeled cycles. Cycle-only, source-only and benchmark evidence cannot publish an artifact. Trust in the policy's fidelity to the intended task, dependencies and toolchain is explicit; a bundle is proof evidence, not a cryptographic publisher signature.
+
+## Scoped production example
+
+[Levenshtein function and fragment contracts](LEVENSHTEIN-RELEASE.md) use
+`Fn.full` at three interfaces and `Runtime.Released` for a register-only
+inline AVX2 vertical update. `python3 scripts/test-levenshtein-release.py`
+checks the exact bytes against the corresponding scoped policies. These are
+not approved publication profiles, whole-executable certificates or cycle
+claims. The production library does not import the experimental benchmark.

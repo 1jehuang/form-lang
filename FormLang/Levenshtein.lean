@@ -15,13 +15,13 @@ theorem distance_optimal (m n : Nat) :
 theorem schedule_optimal : Optimal Schedule.iface Schedule.spec Schedule.body :=
   Schedule.schedule.optimal
 
-theorem vertical_optimal : Optimal Hardware.LogicBlock.iface
-    (Hardware.LogicBlock.emits Vertical.Correct) (Hardware.LogicBlock.emit Vertical.code) :=
-  Vertical.generator.optimal
+theorem vertical_optimal (l : Vertical.Layout) : Optimal Hardware.LogicBlock.iface
+    (Hardware.LogicBlock.emits (Vertical.Correct l)) (Hardware.LogicBlock.emit (Vertical.code l)) :=
+  (Vertical.generator l).optimal
 
 /-- Packaged in Lean only. Publication still requires independent policy approval. -/
-def verticalBlock : Runtime.Program VerticalRelease.policy :=
-  ⟨Vertical.bytes, VerticalRelease.certificate⟩
+def verticalBlock (l : Vertical.Layout) : Runtime.Program (VerticalRelease.contract l) :=
+  ⟨Vertical.bytes l, VerticalRelease.certifyBlock l⟩
 
 -- Fail the normal build if a release root acquires a solver trust axiom,
 -- a placeholder, or a nonstandard postulate. This also checks the Fn values
@@ -32,10 +32,11 @@ run_meta do
     ``Schedule.schedule, ``schedule_optimal, ``Schedule.runNine_spec,
     ``MyersOracle.nine, ``MyersOracle.window_cover, ``MyersUnary.unary,
     ``Hardware.Avx2Logic.roundtrip, ``Hardware.Avx2Logic.roundtrip3,
+    ``Hardware.IntelSDM.PackedLogic.exact_bytes, ``Hardware.IntelSDM.PackedLogic.exact_trace,
     ``Hardware.LogicBlock.roundtrip_block, ``Hardware.LogicBlock.run_assembled,
     ``WindowMemory.read_resolves, ``WindowMemory.reject_full_row,
     ``Vertical.generator, ``vertical_optimal, ``Vertical.executed, ``Vertical.cell_bit,
-    ``VerticalRelease.policy, ``VerticalRelease.certificate, ``verticalBlock,
+    ``VerticalRelease.contract, ``VerticalRelease.certifyBlock, ``verticalBlock,
     ``VerticalRelease.reject_padding, ``VerticalRelease.no_runtime_upgrade]
   for root in roots do
     for ax in ← collectAxioms root do
