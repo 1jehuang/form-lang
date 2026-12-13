@@ -1,4 +1,4 @@
-import FormLang.Backend.X64TsoCfg
+import FormLang.Backend.X64TsoWords
 import FormLang.Sys.TsoControlProjection
 
 /-! Guard insertion followed by static x64 CFG lowering. The observation
@@ -6,20 +6,31 @@ interface is the direct register/byte-cell TSO model, not SC or decoded bytes. -
 namespace FormLang.Backend.X64.TsoCfg.GuardTrace
 open Sys.Tso Control.Fence
 
-theorem transform_inv {s} (inv : Control.Inv s) : Control.Inv (transform s) := by
-  refine ⟨inv.1,?_⟩
-  intro v hv
-  obtain ⟨u,hu,rfl⟩ := List.mem_map.mp hv
-  obtain ⟨code,regs,buf⟩ := inv.2 u hu
-  refine ⟨?_,regs,buf⟩
+private theorem guard_code {u : Control.Cpu} {valid : TOp → Prop} (fence : valid .mfence)
+    (code : ∀ o, Control.Instr.effect o ∈ u.image → valid o) :
+    ∀ o, Control.Instr.effect o ∈ (instrument u).image → valid o := by
   intro o ho
   change Control.Instr.effect o ∈ place u.image at ho
   obtain ⟨k,hk⟩ := List.mem_iff_getElem?.mp ho
   obtain ⟨i,hi,⟨_,eq⟩ | ⟨_,eq⟩⟩ := slots hk
   · split at eq <;> cases eq
-    trivial
+    exact fence
   · cases h : u.image[i] <;> rw [h,relocate] at eq <;> cases eq
     exact code _ (h ▸ List.getElem_mem hi)
+
+theorem transform_inv {s} (inv : Control.Inv s) : Control.Inv (transform s) := by
+  refine ⟨inv.1,?_⟩
+  intro v hv
+  obtain ⟨u,hu,rfl⟩ := List.mem_map.mp hv
+  obtain ⟨code,regs,buf⟩ := inv.2 u hu
+  exact ⟨guard_code (valid := Control.booleanOp) trivial code,regs,buf⟩
+
+theorem transform_words {s} (inv : WordInv s) : WordInv (transform s) := by
+  refine ⟨inv.1,?_⟩
+  intro v hv
+  obtain ⟨u,hu,rfl⟩ := List.mem_map.mp hv
+  obtain ⟨code,regs,buf⟩ := inv.2 u hu
+  exact ⟨guard_code (valid := WordOp) trivial code,regs,buf⟩
 
 /-- Remove TEST stutters for the strict `Fence.trace` interface, retaining
 an inverse that duplicates the *same* source state at each removed sample. -/
@@ -76,14 +87,19 @@ private theorem compose {ss gs xs} (p : Prefix.Aligned Projects ss gs)
 /-- Every native retirement or flush has one ordered source sample. TEST,
 skip jumps and inserted MFENCEs stutter; FIFO publications remain visible.
 No empty-buffer, termination, schedule or loop bound assumption. -/
-theorem compile_trace {s xs} (tr : Prefix.Trace Step (compileMachine (transform s)) xs)
-    (inv : Control.Inv s) :
+theorem compile_trace_words {s xs} (tr : Prefix.Trace Step (compileMachine (transform s)) xs)
+    (inv : WordInv s) :
     ∃ ss, Prefix.Trace Sample s ss ∧ Prefix.Aligned Observes ss xs := by
-  obtain ⟨gs,run,native⟩ := TsoCfg.compile_trace tr (transform_inv inv)
+  obtain ⟨gs,run,native⟩ := TsoCfg.word_trace tr (transform_words inv)
   obtain ⟨ts,path,restore⟩ := compress run
   obtain ⟨us,walk,pairs⟩ := trace (initial s) path
   obtain ⟨ss,source,guarded⟩ := restore s us walk pairs
   exact ⟨ss,source,compose guarded native⟩
+
+theorem compile_trace {s xs} (tr : Prefix.Trace Step (compileMachine (transform s)) xs)
+    (inv : Control.Inv s) :
+    ∃ ss, Prefix.Trace Sample s ss ∧ Prefix.Aligned Observes ss xs :=
+  compile_trace_words tr (of_boolean inv)
 
 private theorem at_load {s v rd ra} (rel : Match s v) (ld : fetch v = some (.ld rd ra)) :
     s.image[s.pc]? = some (.effect (.basic (.ld rd ra))) ∧ v.buf = s.buf := by
@@ -115,11 +131,11 @@ private theorem reachable {g gs} (run : Prefix.Trace SampleStep g gs) :
 /-- Every CPU at every native load in any guarded trace has an empty FIFO.
 The source safety theorem needs empty initial queues, but not a bound on
 loop visits or on the time between issue and publication. -/
-theorem load_drained {s xs} (tr : Prefix.Trace Step (compileMachine (transform s)) xs)
-    (inv : Control.Inv s) (empty : ∀ u ∈ s.cpus, u.buf = [])
+theorem load_drained_words {s xs} (tr : Prefix.Trace Step (compileMachine (transform s)) xs)
+    (inv : WordInv s) (empty : ∀ u ∈ s.cpus, u.buf = [])
     {x} (seen : x ∈ xs) {v} (cpu : v ∈ x.cpus) {rd ra} (ld : fetch v = some (.ld rd ra)) :
     v.buf = [] := by
-  obtain ⟨gs,run,alignment⟩ := TsoCfg.compile_trace tr (transform_inv inv)
+  obtain ⟨gs,run,alignment⟩ := TsoCfg.word_trace tr (transform_words inv)
   obtain ⟨g,hg,rel⟩ := alignment.right_mem x seen
   obtain ⟨i,hi,rfl⟩ := List.mem_iff_getElem.mp cpu
   have hgi : i < g.cpus.length := rel.len.symm ▸ hi
@@ -135,5 +151,11 @@ theorem load_drained {s xs} (tr : Prefix.Trace Step (compileMachine (transform s
   intro w hw
   obtain ⟨t,ht,rfl⟩ := List.mem_map.mp hw
   exact empty t ht
+
+theorem load_drained {s xs} (tr : Prefix.Trace Step (compileMachine (transform s)) xs)
+    (inv : Control.Inv s) (empty : ∀ u ∈ s.cpus, u.buf = [])
+    {x} (seen : x ∈ xs) {v} (cpu : v ∈ x.cpus) {rd ra} (ld : fetch v = some (.ld rd ra)) :
+    v.buf = [] :=
+  load_drained_words tr (of_boolean inv) empty seen cpu ld
 
 end FormLang.Backend.X64.TsoCfg.GuardTrace

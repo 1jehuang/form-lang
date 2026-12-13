@@ -151,7 +151,7 @@ private theorem initial {s} (ok : Admitted s) : Related s (allocate s) := by
   simp only [allocate,List.getElem_map]
   exact ⟨rfl,ok _ (List.getElem_mem hs),rfl,register_init _,rfl⟩
 
-private theorem allocated_inv {s} (inv : Control.Inv s) : Control.Inv (allocate s) := by
+private theorem allocated_inv {s} (inv : WordInv s) : WordInv (allocate s) := by
   refine ⟨inv.1,?_⟩
   intro v hv
   obtain ⟨u,hu,rfl⟩ := List.mem_map.mp hv
@@ -168,7 +168,7 @@ private theorem allocated_inv {s} (inv : Control.Inv s) : Control.Inv (allocate 
     | _ => cases eq
   · intro q
     simp only [allocateCpu,initRegs]
-    split <;> first | exact reg _ | exact Nat.zero_le _
+    split <;> first | exact reg _ | exact (by decide : 0 < W64)
 
 /-- The intermediate state relates physical register names, guard slots and
 native instruction phases to the original unallocated source PC. -/
@@ -192,11 +192,16 @@ private theorem unmap {s a as xs} (rel : Related s a) (tr : Prefix.Trace Sample 
         obtain ⟨ss,path,aligned⟩ := ih next tail
         exact ⟨_,.next (.inr move) path,.cons ⟨_,rel,h⟩ aligned⟩
 
+theorem compile_trace_words {s xs} (tr : Prefix.Trace Step (compileMachine (transform (allocate s))) xs)
+    (ok : Admitted s) (inv : WordInv s) :
+    ∃ ss, Prefix.Trace Sample s ss ∧ Prefix.Aligned Observes ss xs := by
+  obtain ⟨_,path,aligned⟩ := GuardTrace.compile_trace_words tr (allocated_inv inv)
+  exact unmap (initial ok) path aligned
+
 theorem compile_trace {s xs} (tr : Prefix.Trace Step (compileMachine (transform (allocate s))) xs)
     (ok : Admitted s) (inv : Control.Inv s) :
-    ∃ ss, Prefix.Trace Sample s ss ∧ Prefix.Aligned Observes ss xs := by
-  obtain ⟨_,path,aligned⟩ := GuardTrace.compile_trace tr (allocated_inv inv)
-  exact unmap (initial ok) path aligned
+    ∃ ss, Prefix.Trace Sample s ss ∧ Prefix.Aligned Observes ss xs :=
+  compile_trace_words tr ok (of_boolean inv)
 
 theorem observations {s x} (h : Observes s x) :
     s.mem = x.mem ∧ s.cpus.length = x.cpus.length ∧
@@ -223,14 +228,14 @@ theorem Images.admitted {s bytes} (h : Images s bytes) : Admitted s := by
 
 /-- One certificate covers original source behavior and each sampled native
 load. Empty buffers are required only for load safety, not trace simulation. -/
-theorem checked_trace {s xs bytes} (images : Images s bytes) (inv : Control.Inv s)
+theorem checked_trace_words {s xs bytes} (images : Images s bytes) (inv : WordInv s)
     (tr : Prefix.Trace Step (compileMachine (transform (allocate s))) xs) :
     (∃ ss, Prefix.Trace Sample s ss ∧ Prefix.Aligned Observes ss xs) ∧
     ((∀ u ∈ s.cpus, u.buf = []) → ∀ x ∈ xs, ∀ j (hx : j < x.cpus.length)
       (_hs : j < s.cpus.length) rd ra, fetch x.cpus[j] = some (.ld rd ra) →
         x.cpus[j].buf = [] ∧ dec (((bytes j).map UInt8.toNat).drop
           (bpos x.cpus[j].image x.cpus[j].pc.toNat)) = some (.ld rd ra,blen (.ld rd ra))) := by
-  refine ⟨compile_trace tr images.admitted inv,?_⟩
+  refine ⟨compile_trace_words tr images.admitted inv,?_⟩
   intro empty x seen j hx hs rd ra ld
   have clear : ∀ u ∈ (allocate s).cpus, u.buf = [] := by
     intro v hv
@@ -242,6 +247,15 @@ theorem checked_trace {s xs bytes} (images : Images s bytes) (inv : Control.Inv 
     rw [emit,ite_eq_left (images.admitted _ (List.getElem_mem hs))] at eq
     apply decide_eq_true
     simpa only [allocate,List.getElem_map,allocateCpu] using eq
-  exact GuardTrace.load_bytes tr (allocated_inv inv) clear seen j hx ha ok ld
+  exact GuardTrace.load_bytes_words tr (allocated_inv inv) clear seen j hx ha ok ld
+
+theorem checked_trace {s xs bytes} (images : Images s bytes) (inv : Control.Inv s)
+    (tr : Prefix.Trace Step (compileMachine (transform (allocate s))) xs) :
+    (∃ ss, Prefix.Trace Sample s ss ∧ Prefix.Aligned Observes ss xs) ∧
+    ((∀ u ∈ s.cpus, u.buf = []) → ∀ x ∈ xs, ∀ j (hx : j < x.cpus.length)
+      (_hs : j < s.cpus.length) rd ra, fetch x.cpus[j] = some (.ld rd ra) →
+        x.cpus[j].buf = [] ∧ dec (((bytes j).map UInt8.toNat).drop
+          (bpos x.cpus[j].image x.cpus[j].pc.toNat)) = some (.ld rd ra,blen (.ld rd ra))) :=
+  checked_trace_words images (of_boolean inv) tr
 
 end FormLang.Backend.X64.TsoCfg.Homes

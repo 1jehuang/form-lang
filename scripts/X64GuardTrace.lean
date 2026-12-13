@@ -125,10 +125,71 @@ theorem allocated_trace :
   refine ⟨y,z,ss,tr,rfl,run,aligned,u,hu,_,List.getElem_mem h,?_⟩
   exact ((cpus 0 h Nat.zero_lt_one).1 16 0 rfl).trans rfl
 
+private def wide (addr value : Nat) : Control.Machine :=
+  ⟨[⟨virtualLoop,0,upd zero 1 addr,[]⟩],upd zero addr value⟩
+
+/-- Non-Boolean addresses and payloads survive allocation, a real guard
+and a decoded load. The physical home of source r16 is RAX. -/
+theorem wide_trace (addr value : Nat) (ha : addr < W64) (hv : value < W64) :
+    let s := wide addr value
+    let x := compileMachine (transform (Homes.allocate s))
+    ∃ y z ss, Prefix.Trace Step x [x,y,z] ∧
+      Prefix.Trace Sample s ss ∧ Prefix.Aligned Homes.Observes ss [x,y,z] ∧
+      ∃ u ∈ ss, ∃ cpu ∈ u.cpus, cpu.regs 16 = value := by
+  intro s x
+  let m := upd zero addr value
+  let a : Cpu := ⟨lower (place (virtualLoop.map Homes.assign)),0,
+    Homes.initRegs (upd zero 1 addr),[],false⟩
+  have init : x = ⟨[a],m⟩ := rfl
+  let b := {a with pc := a.pc+1}
+  let c := {b with pc := b.pc+1,regs := upd b.regs 0 (readB b.buf m (b.regs 6) % W64)}
+  let y : Machine := ⟨[b],m⟩
+  let z : Machine := ⟨[c],m⟩
+  have tr : Prefix.Trace Step x [x,y,z] := by
+    rw [init]
+    have e0 : fetchX (lower (place (virtualLoop.map Homes.assign))) 0 = some .mfence := by decide +kernel
+    have e1 : fetchX (lower (place (virtualLoop.map Homes.assign))) 1 = some (.ld 0 6) := by decide +kernel
+    have e : Local a m b m := .issue (.data (i := .mfence) e0 .fence)
+    have l : Local b m c m := .issue (.data (i := .ld 0 6) e1 .load)
+    exact .next (single e) (.next (single l) (.stop _))
+  have inv : WordInv s := by
+    refine ⟨?_,?_⟩
+    · intro j; change upd zero addr value j < W64
+      unfold upd; split; exact hv; exact (by decide : 0 < W64)
+    · intro t ht; obtain rfl := List.mem_singleton.mp ht
+      refine ⟨?_,?_,by simp⟩
+      · intro o ho; simp [virtualLoop] at ho
+        rcases ho with rfl | rfl <;> trivial
+      · intro j; change upd zero 1 addr j < W64
+        unfold upd; split; exact ha; exact (by decide : 0 < W64)
+  have imgs : Homes.Images s (fun _ => allocatedBytes) := by
+    intro j hj; have : j = 0 := by simp [s,wide] at hj; omega
+    subst j; exact mapped
+  obtain ⟨⟨ss,run,aligned⟩,_⟩ := Homes.checked_trace_words imgs inv tr
+  obtain ⟨u,hu,rel⟩ := aligned.right_mem z (by simp)
+  obtain ⟨_,len,cpus⟩ := Homes.observations rel
+  have h : 0 < u.cpus.length := by rw [len]; exact Nat.zero_lt_one
+  refine ⟨y,z,ss,tr,run,aligned,u,hu,_,List.getElem_mem h,?_⟩
+  apply ((cpus 0 h Nat.zero_lt_one).1 16 0 rfl).trans
+  have addrEq : b.regs 6 = addr := by
+    change Homes.initRegs (upd zero 1 addr) 6 = addr
+    unfold Homes.initRegs
+    rw [show (List.range 22).find? (fun i => homeO i == some 6) = some 1 by decide]; rfl
+  change readB [] m (b.regs 6) % W64 = value
+  rw [addrEq]
+  change m addr % W64 = value
+  simp [m,upd,Nat.mod_eq_of_lt hv]
+
+example := wide_trace 0x101130 0xffffffffffffffff (by decide) (by decide)
+example : ¬ WordInv (wide 0 W64) := by
+  intro h
+  exact Nat.lt_irrefl W64 (h.1 0)
+
 open Lean in
 run_meta do
   for n in #[``transform_inv, ``observations, ``GuardTrace.compile_trace, ``GuardTrace.load_drained, ``GuardTrace.decoded,
              ``GuardTrace.load_bytes, ``decoded_load, ``replay,
+      ``WordInv.run, ``WordInv.safe, ``Homes.checked_trace_words, ``wide_trace,
       ``Homes.checked_trace, ``Homes.observations, ``mapped, ``allocated_trace] do
     let axs ← collectAxioms n
     for ax in axs do

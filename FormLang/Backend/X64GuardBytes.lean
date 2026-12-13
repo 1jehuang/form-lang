@@ -61,15 +61,15 @@ private theorem image_at {a xs} (tr : Prefix.Trace Step a xs) {x} (seen : x ∈ 
 
 /-- At every represented native load site, even after a back edge, the
 actual bytes decode to this load and no local store is still pending. -/
-theorem load_bytes {s xs} (tr : Prefix.Trace Step (compileMachine (transform s)) xs)
-    (inv : Control.Inv s) (empty : ∀ u ∈ s.cpus, u.buf = [])
+theorem load_bytes_words {s xs} (tr : Prefix.Trace Step (compileMachine (transform s)) xs)
+    (inv : WordInv s) (empty : ∀ u ∈ s.cpus, u.buf = [])
     {x} (seen : x ∈ xs) (j : Nat) (hx : j < x.cpus.length) (hs : j < s.cpus.length)
     {bytes} (ok : admit s.cpus[j].image bytes) {rd ra}
     (ld : fetch x.cpus[j] = some (.ld rd ra)) :
     let u := x.cpus[j]
     u.buf = [] ∧ dec ((bytes.map UInt8.toNat).drop (bpos u.image u.pc.toNat)) =
       some (.ld rd ra,blen (.ld rd ra)) := by
-  refine ⟨load_drained tr inv empty seen (List.getElem_mem hx) ld,?_⟩
+  refine ⟨load_drained_words tr inv empty seen (List.getElem_mem hx) ld,?_⟩
   have atPC := congrArg (fun codes => codes[j]?) (image_at tr seen)
   simp [compileMachine,compileCpu,transform,instrument,List.getElem?_eq_getElem hx,
     List.getElem?_eq_getElem hs] at atPC
@@ -82,5 +82,15 @@ theorem load_bytes {s xs} (tr : Prefix.Trace Step (compileMachine (transform s))
     rw [eq] at got
     exact got
   · contradiction
+
+theorem load_bytes {s xs} (tr : Prefix.Trace Step (compileMachine (transform s)) xs)
+    (inv : Control.Inv s) (empty : ∀ u ∈ s.cpus, u.buf = [])
+    {x} (seen : x ∈ xs) (j : Nat) (hx : j < x.cpus.length) (hs : j < s.cpus.length)
+    {bytes} (ok : admit s.cpus[j].image bytes) {rd ra}
+    (ld : fetch x.cpus[j] = some (.ld rd ra)) :
+    let u := x.cpus[j]
+    u.buf = [] ∧ dec ((bytes.map UInt8.toNat).drop (bpos u.image u.pc.toNat)) =
+      some (.ld rd ra,blen (.ld rd ra)) :=
+  load_bytes_words tr (of_boolean inv) empty seen j hx hs ok ld
 
 end FormLang.Backend.X64.TsoCfg.GuardTrace
