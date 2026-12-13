@@ -21,10 +21,14 @@ struct alignas(32) Delta { Lanes pos, neg; };
 struct alignas(32) Profile : array<Lanes, 256> {};
 using Sweep = void(const char*, const char*, const Profile*, Delta*, Delta*);
 using Pair = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*);
+using Triple = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*, const char*);
 extern "C" {
   Pair pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16;
+  Triple triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16;
   Pair sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16;
+  Triple sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16;
   Pair asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16;
+  Triple asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16;
   Sweep sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16;
   Sweep asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16;
   Row sys_row, asm_row, scalar_row;
@@ -35,13 +39,17 @@ extern "C" {
 struct Kernel {
   Sweep *single[6];
   Pair *paired[6];
+  Triple *triple[6];
 };
 const Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
-                        {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16}};
+                        {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16},
+                        {triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16}};
 const Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
-                     {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16}};
+                     {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16},
+                     {sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16}};
 const Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
-                     {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16}};
+                     {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16},
+                     {asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16}};
 
 // Triangular output: distance(i,j) at j*(j-1)/2+i for i < j.
 size_t base(size_t j) { return j * (j - 1) / 2; }
@@ -99,7 +107,7 @@ vector<unsigned char> batch_widths(const Words& w, bool narrow) {
 
 // Pack independent one-block patterns into a 256-bit profile. The ABI
 // still transfers 32 bytes per mask. Bit-cast rather than alias lane types.
-template<class T>
+template<class T, bool triples>
 void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, Results& out) {
   constexpr int index = sizeof(T) == 4 ? 4 : 5;
   using Packed = array<T,32/sizeof(T)>;
@@ -118,29 +126,31 @@ void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, R
     auto text = w[j].data();
     auto end = text + w[j].size();
     bool pair = j+1 < w.size() && w[j].size() == w[j+1].size();
-    Delta d[2];
-    if (pair) kernel.paired[index](text,end,&profile,nullptr,d,w[j+1].data());
+    bool triple = triples && pair && j+2 < w.size() && w[j].size() == w[j+2].size();
+    Delta d[3];
+    if (triple) kernel.triple[index](text,end,&profile,nullptr,d,w[j+1].data(),w[j+2].data());
+    else if (pair) kernel.paired[index](text,end,&profile,nullptr,d,w[j+1].data());
     else kernel.single[index](text,end,&profile,nullptr,d);
-    for (int t = 0; t <= int(pair); ++t) {
+    for (int t = 0; t <= int(pair)+int(triple); ++t) {
       auto pos = bit_cast<Packed>(d[t].pos), neg = bit_cast<Packed>(d[t].neg);
       for (size_t k = 0; k < min(width,j+t-i); ++k)
         out[base(j+t)+i+k] = int(w[j].size()) + popcount(T(pos[k]&mask[k])) - popcount(T(neg[k]&mask[k]));
     }
-    j += 1 + pair;
+    j += 1 + pair + triple;
   }
 }
 
-template<bool cpp, bool plan = true, bool narrow = !cpp>
+template<bool cpp, bool plan = true, bool narrow = !cpp, bool triples = !cpp>
 [[gnu::noinline]] Results drive(const Words& w, const Kernel& kernel) {
   Results out(base(w.size()));
   if (w.empty()) return out;
-  vector<Delta> carry((cpp ? 1 : 2)*w.back().size());
+  vector<Delta> carry((cpp ? 1 : triples ? 3 : 2)*w.back().size());
   auto widths = plan ? batch_widths(w,narrow) : vector<unsigned char>{};
   for (size_t i = 0; i+1 < w.size();) {
     size_t width = plan ? widths[i] : min(size_t(4), w.size()-i-1);
     if (width > 4) {
-      if (width > 8) short_batch<uint16_t>(w,i,width,kernel,out);
-      else short_batch<uint32_t>(w,i,width,kernel,out);
+      if (width > 8) short_batch<uint16_t,triples>(w,i,width,kernel,out);
+      else short_batch<uint32_t,triples>(w,i,width,kernel,out);
       i += width;
       continue;
     }
@@ -159,14 +169,17 @@ template<bool cpp, bool plan = true, bool narrow = !cpp>
       auto text = w[j].data();
       auto end = text + w[j].size();
       bool paired = !cpp && j+1 < w.size() && w[j].size() == w[j+1].size();
-      size_t streams = paired ? 2 : 1;
-      array<int,4> score[2];
+      bool triple = triples && paired && j+2 < w.size() && w[j].size() == w[j+2].size();
+      size_t streams = 1 + int(paired) + int(triple);
+      array<int,4> score[3];
       for (auto& v : score) v.fill(w[j].size());
       for (size_t b = 0; b < blocks; ++b) {
-        Delta d[2];
+        Delta d[3];
         bool last = b+1 == blocks;
         const int index = b == 0 ? (last ? 0 : 1) : (last ? 3 : 2);
-        if (paired) {
+        if (triple) {
+          kernel.triple[index](text,end,&profiles[b],carry.data(),d,w[j+1].data(),w[j+2].data());
+        } else if (paired) {
           kernel.paired[index](text, end, &profiles[b], carry.data(), d, w[j+1].data());
         } else {
           auto sweep = kernel.single[index];
@@ -181,7 +194,7 @@ template<bool cpp, bool plan = true, bool narrow = !cpp>
       }
       for (size_t t = 0; t < streams; ++t)
         for (size_t k = 0; k < min(width, j+t-i); ++k) out[base(j+t)+k+i] = score[t][k];
-      if (paired) ++j;
+      j += streams-1;
     }
     i += width;
   }
@@ -245,7 +258,9 @@ void tests() {
 int main(int argc, char** argv) {
   bool search = argc == 3 && string(argv[2]) == "--native-only";
   bool compare = argc == 3 && string(argv[2]) == "--batches";
-  if (argc != 2 && !search && !compare && !(argc == 3 && string(argv[2]) == "--lanes")) return 2;
+  bool lanes = argc == 3 && string(argv[2]) == "--lanes";
+  bool streams = argc == 3 && string(argv[2]) == "--streams";
+  if (argc != 2 && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -285,7 +300,17 @@ int main(int argc, char** argv) {
   }
   return cin.eof() ? 0 : 2;
 #endif
-  if (argc == 3 && string(argv[2]) == "--lanes") {
+  if (streams) {
+    auto paired = [](const Words& input) { return drive<false,true,true,false>(input,nativeCode); };
+    for (int i=0; i<3; ++i) {
+      bench("paired",paired,51);
+      bench("triple",batched<false>,51);
+      bench("triple",batched<false>,51);
+      bench("paired",paired,51);
+    }
+    return 0;
+  }
+  if (lanes) {
     auto wide = [](const Words& input) { return drive<false,true,false>(input,nativeCode); };
     for (int i=0; i<3; ++i) {
       bench("64-bit",wide,51);

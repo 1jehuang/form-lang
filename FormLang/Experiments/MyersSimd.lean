@@ -211,15 +211,17 @@ def render (name : String) (p : Loop) :=
 def emit (dir : System.FilePath) : IO Unit := do
   for (tag, program) in [("sys", sysLoop), ("asm", asmLoop)] do
     let mut code := ".intel_syntax noprefix\n.text\n"
-    for paired in [false, true] do
+    for streams in [0,1,2] do
+      let paired := streams != 0
+      let expand := if streams == 2 then triple else id
       for first in [true, false] do
         for last in [first, !first] do
           let name := tag ++ (if paired then "_pair_" else "_lev_") ++
             (if first then "first" else "next") ++ (if last then "_last" else "")
-          code := code ++ render name (program paired first last)
+          code := code ++ expand (render name (program paired first last))
       for bits in [32,16] do
         let name := tag ++ (if paired then "_pair_" else "_lev_") ++ "first_last"
-        code := code ++ narrow (render name (program paired true true)) bits
+        code := code ++ expand (narrow (render name (program paired true true)) bits)
     IO.FS.writeFile (dir / (tag ++ "_simd.s")) code
 
 end FormLang.Levenshtein.Simd

@@ -144,6 +144,23 @@ def narrow (code : String) (bits : Nat) :=
   code.replace "first_last" s!"short{bits}" |>.replace "vpaddq" ("vpadd" ++ suffix)
     |>.replace "vpsrlq ymm14, ymm15, 63" s!"vpsrl{suffix} ymm14, ymm15, {bits-1}"
 
+/-- Specialize a rendered paired loop for three equal-length texts. The third
+    pointer is SysV argument seven. YMM11/12 hold its independent Pv/Mv state.
+    Each byte still advances the shared carry cursor once per stream. -/
+def triple (paired : String) : String := Id.run do
+  let marker := "movzx eax, byte ptr [r9]"
+  let stop := "cmp rdi, rsi"
+  let [before, rest] := paired.splitOn marker | return panic! "expected one second stream"
+  let [second, after] := rest.splitOn stop | return panic! "expected one loop back edge"
+  let third := (marker ++ second).replace "r9" "r10" |>.replace "ymm9" "ymm11"
+    |>.replace "ymm10" "ymm12"
+  let init := x86! { mov r10, "[rsp+8]"; vmovdqa ymm11, ymm0; vmovdqa ymm12, ymm1; }
+  let finish := x86! { vmovdqu "[r8+128]", ymm11; vmovdqu "[r8+160]", ymm12; }
+  let [entry, loop] := before.splitOn stop | return panic! "expected one loop entry"
+  let [stores, exit] := after.splitOn "vzeroupper" | return panic! "expected one epilogue"
+  return (entry ++ init ++ stop ++ loop ++ marker ++ second ++ third ++ stop ++ stores ++
+   finish ++ "vzeroupper" ++ exit).replace "pair_" "triple_"
+
 open Backend.X64 Isa
 
 def emitFiles (dir : System.FilePath) : IO Unit := do
@@ -152,8 +169,10 @@ def emitFiles (dir : System.FilePath) : IO Unit := do
     | .ok bytes => IO.FS.writeBinFile (dir / (name ++ ".o")) bytes
     | .error msg => throw (IO.userError msg)
   IO.FS.writeFile (dir / "native.s") <| ".intel_syntax noprefix\n.text\n" ++
-    String.join ([false, true].map fun p =>
-      sweep p true true ++ sweep p true false ++ sweep p false false ++ sweep p false true ++
-      narrow (sweep p true true) 32 ++ narrow (sweep p true true) 16)
+    String.join ([0, 1, 2].map fun streams =>
+      let p := streams != 0
+      let loops := [sweep p true true, sweep p true false, sweep p false false, sweep p false true,
+                    narrow (sweep p true true) 32, narrow (sweep p true true) 16]
+      String.join (if streams == 2 then loops.map triple else loops))
 
 end FormLang.Levenshtein
