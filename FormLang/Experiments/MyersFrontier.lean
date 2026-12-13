@@ -50,7 +50,7 @@ def CutSafe (k : Mask) (a b : Bytes) (T : Nat) :=
   ∀ (xs ys : Bytes), xs <:+ a → ys <:+ b → k xs.length ys.length = false →
     T ≤ restricted k xs ys + (xs.length - ys.length) + (ys.length - xs.length)
 
-private theorem keep_optimal {k : Mask} {T : Nat} (a b : Bytes)
+theorem keep_optimal {k : Mask} {T : Nat} (a b : Bytes)
     (safe : CutSafe k a b T)
     (h₁ : distance a b + a.length < T + b.length)
     (h₂ : distance a b + b.length < T + a.length) :
