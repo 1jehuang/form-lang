@@ -53,6 +53,11 @@ class History:
         if not match:
             return False
         name, median, minimum, count = match.groups()
+        if ((name.endswith('AVX2 Myers') and not name.startswith('C++')) or
+                name in ('fixed', 'planned', 'unary', 'subsequence+unary')):
+            fields['shortcut'] = 'unary'
+            if name == 'subsequence+unary':
+                fields['shortcut'] += '+subsequence'
         self.record(name, median_ms=float(median), min_ms=float(minimum), n=int(count),
                     validation='pairwise DP', proof='not end-to-end verified', **fields)
         return True

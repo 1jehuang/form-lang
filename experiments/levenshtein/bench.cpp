@@ -2,6 +2,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cstring>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -117,9 +118,25 @@ vector<unsigned char> batch_widths(const Words& w, bool narrow) {
   return widths;
 }
 
+// Skip only a whole vector: partial hits do not remove any SIMD steps.
+bool subsequences(const Words& w, size_t i, size_t width, size_t j, Results& out) {
+  auto end = w[j].data()+w[j].size();
+  for (size_t k = min(width,j-i); k > 0; --k) {
+    auto p = w[j].data();
+    for (unsigned char c : w[i+k-1]) {
+      auto next = static_cast<const char*>(memchr(p,c,end-p));
+      if (!next) return false;
+      p = next + 1;
+    }
+  }
+  for (size_t k=0; k<min(width,j-i); ++k)
+    out[base(j)+i+k] = w[j].size()-w[i+k].size();
+  return true;
+}
+
 // Pack independent one-block patterns into a 256-bit profile. The ABI
 // still transfers 32 bytes per mask. Bit-cast rather than alias lane types.
-template<class T, bool triples>
+template<class T, bool triples, bool subseq>
 void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, Results& out) {
   constexpr int index = sizeof(T) == 4 ? 4 : 5;
   using Packed = array<T,32/sizeof(T)>;
@@ -135,6 +152,10 @@ void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, R
     }
   }
   for (size_t j = i+1; j < w.size();) {
+    if (subseq && w[j].size() >= 24*w[i+width-1].size() && subsequences(w,i,width,j,out)) {
+      ++j;
+      continue;
+    }
     auto text = w[j].data();
     auto end = text + w[j].size();
     bool pair = j+1 < w.size() && w[j].size() == w[j+1].size();
@@ -152,7 +173,7 @@ void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, R
   }
 }
 
-template<bool cpp, bool plan = true, bool narrow = !cpp, bool triples = !cpp>
+template<bool cpp, bool plan = true, bool narrow = !cpp, bool triples = !cpp, bool subseq = false>
 [[gnu::noinline]] Results drive(const Words& w, const Kernel& kernel) {
   Results out(base(w.size()));
   if (w.empty()) return out;
@@ -161,8 +182,8 @@ template<bool cpp, bool plan = true, bool narrow = !cpp, bool triples = !cpp>
   for (size_t i = 0; i+1 < w.size();) {
     size_t width = plan ? widths[i] : min(size_t(4), w.size()-i-1);
     if (width > 4) {
-      if (width > 8) short_batch<uint16_t,triples>(w,i,width,kernel,out);
-      else short_batch<uint32_t,triples>(w,i,width,kernel,out);
+      if (width > 8) short_batch<uint16_t,triples,subseq>(w,i,width,kernel,out);
+      else short_batch<uint32_t,triples,subseq>(w,i,width,kernel,out);
       i += width;
       continue;
     }
@@ -213,8 +234,47 @@ template<bool cpp, bool plan = true, bool narrow = !cpp, bool triples = !cpp>
   return out;
 }
 
+// For a^n versus s, align as many occurrences of a as possible. The rest
+// are mismatches plus the unavoidable length difference (MyersUnary.lean).
+template<bool subseq=false, bool plan=true>
+Results hybrid(const Words& w, const Kernel& kernel) {
+  vector<size_t> unary, other;
+  for (size_t i=0; i<w.size(); ++i) {
+    const auto& s = w[i];
+    (s.empty() || s.find_first_not_of(s.front()) == string::npos ? unary : other).push_back(i);
+  }
+  if (unary.empty()) return drive<false,plan,true,true,subseq>(w,kernel);
+  Results out(base(w.size()));
+  Words rest;
+  rest.reserve(other.size());
+  for (size_t j : other) {
+    rest.push_back(w[j]);
+    array<unsigned,256> counts{};
+    for (unsigned char c : w[j]) ++counts[c];
+    for (size_t i : unary) {
+      size_t n = w[i].size();
+      size_t matches = n ? min<size_t>(n,counts[(unsigned char)w[i].front()]) : 0;
+      out[base(max(i,j))+min(i,j)] = max(n,w[j].size()) - matches;
+    }
+  }
+  for (size_t j : unary) {
+    for (size_t i : unary) {
+      if (i == j) break;
+      bool same = !w[i].empty() && w[i].front() == w[j].front();
+      out[base(j)+i] = w[j].size() - (same ? w[i].size() : 0);
+    }
+  }
+  auto sub = drive<false,plan,true,true,subseq>(rest,kernel);
+  for (size_t j=1; j<other.size(); ++j)
+    for (size_t i=0; i<j; ++i) out[base(other[j])+other[i]] = sub[base(j)+i];
+  return out;
+}
+
 template<bool cpp, bool plan = true, const Kernel& code = nativeCode>
 Results batched(const Words& w) { return drive<cpp,plan>(w,code); }
+
+template<const Kernel& code = nativeCode>
+Results optimized(const Words& w) { return hybrid(w,code); }
 
 void by_length(Words& w) {
   stable_sort(w.begin(), w.end(), [](auto& a, auto& b){ return a.size()<b.size(); });
@@ -248,8 +308,10 @@ void tests() {
       shortWords.push_back(s);
     }
   }
+  Words runs{"", "", "z", "zz", "zz", string(64, char(255)), string(65, char(0))};
+  Words embed{"ab","ac","ad","ae","af","ag","ah","ai","aj","ak",string(100,'a')+"bcdefghijk"};
   by_length(w);
-  for (auto* cases : {&w, &shortWords}) {
+  for (auto* cases : {&w, &shortWords, &runs, &embed}) {
     auto& inputs = *cases;
     auto ref = scalar<nullptr>(inputs);
     check(scalar<sys_row>(inputs),ref,"Sys");
@@ -260,6 +322,10 @@ void tests() {
 #ifdef MASK_SEARCH
       for (const auto& kernel : variants) check(drive<false>(inputs,kernel),ref,"mask variant");
 #endif
+      check(hybrid<true>(inputs,nativeCode),ref,"subsequence");
+      check(optimized<>(inputs),ref,"hybrid");
+      check(optimized<sysCode>(inputs),ref,"hybrid Sys");
+      check(optimized<asmCode>(inputs),ref,"hybrid asm!");
       check(batched<false>(inputs),ref,"x86!");
       check(batched<false,true,sysCode>(inputs),ref,"Sys AVX2");
       check(batched<false,true,asmCode>(inputs),ref,"asm! AVX2");
@@ -272,7 +338,8 @@ int main(int argc, char** argv) {
   bool compare = argc == 3 && string(argv[2]) == "--batches";
   bool lanes = argc == 3 && string(argv[2]) == "--lanes";
   bool streams = argc == 3 && string(argv[2]) == "--streams";
-  if (argc != 2 && !search && !compare && !lanes && !streams) return 2;
+  bool shortcut = argc == 3 && string(argv[2]) == "--hybrid";
+  if (argc != 2 && !shortcut && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -307,11 +374,24 @@ int main(int argc, char** argv) {
   while (cin >> index) {
     if (index >= size(variants)) return 2;
     bench("x86! AVX2 Myers", [&](const Words& input) {
-      return drive<false>(input,variants[index]);
+      return hybrid(input,variants[index]);
     },51);
   }
   return cin.eof() ? 0 : 2;
 #endif
+  if (shortcut) {
+    auto fast = optimized<>;
+    auto both = [](const Words& input) { return hybrid<true>(input,nativeCode); };
+    for (int i=0; i<3; ++i) {
+      bench("Myers",batched<false>,51);
+      bench("unary",fast,51);
+      bench("subsequence+unary",both,51);
+      bench("subsequence+unary",both,51);
+      bench("unary",fast,51);
+      bench("Myers",batched<false>,51);
+    }
+    return 0;
+  }
   if (streams) {
     auto paired = [](const Words& input) { return drive<false,true,true,false>(input,nativeCode); };
     for (int i=0; i<3; ++i) {
@@ -334,15 +414,15 @@ int main(int argc, char** argv) {
   }
   if (compare) {
     for (int i = 0; i < 3; ++i) {
-      bench("fixed",batched<false,false>,51);
-      bench("planned",batched<false>,51);
-      bench("planned",batched<false>,51);
-      bench("fixed",batched<false,false>,51);
+      bench("fixed",[](const Words& w) { return hybrid<false,false>(w,nativeCode); },51);
+      bench("planned",optimized<>,51);
+      bench("planned",optimized<>,51);
+      bench("fixed",[](const Words& w) { return hybrid<false,false>(w,nativeCode); },51);
     }
     return 0;
   }
   if (search) {
-    bench("x86! AVX2 Myers",batched<false>,51);
+    bench("x86! AVX2 Myers",optimized<>,51);
     return 0;
   }
   bench("C++ scalar",scalar<nullptr>,5);
@@ -352,8 +432,7 @@ int main(int argc, char** argv) {
   bench("C++ AVX2 Myers",batched<true>,31);
   // Eleven rotations of each starting position. Same driver and call count.
   const array<string,3> names{"Sys AVX2 Myers", "asm! AVX2 Myers", "x86! AVX2 Myers"};
-  const array<Runner,3> runners{batched<false,true,sysCode>, batched<false,true,asmCode>,
-                                batched<false>};
+  const array<Runner,3> runners{optimized<sysCode>, optimized<asmCode>, optimized<>};
   array<vector<double>,3> samples;
   for (int i=0; i<3; ++i) check(runners[i](words),ref,names[i]);
   for (int round=0; round<33; ++round) {
