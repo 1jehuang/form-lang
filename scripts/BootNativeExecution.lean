@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootGate
+import FormLang.Architecture.BootIDT
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -139,7 +139,8 @@ run_meta do
       ``BootInterrupt.saved_bytes, ``BootInterrupt.save_correct, ``BootInterrupt.operand_hits,
       ``BootInterrupt.timer, ``BootInterrupt.guards, ``BootInterrupt.issue_frame,
       ``BootInterrupt.dispatch, ``BootImageEntry.metadata, ``BootInterrupt.first,
-      ``BootGate.linked, ``BootGate.normalized, ``BootGate.run_correct, ``BootGate.first] do
+      ``BootGate.linked, ``BootGate.normalized, ``BootGate.run_correct, ``BootGate.first,
+      ``BootIDT.selected, ``BootIDT.deny_timer_int, ``BootIDT.delivers, ``BootIDT.first] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -164,8 +165,12 @@ private def delivery (b : ByteArray) (s : XSt) : Bool := Id.run do
     gpr := fun r => r + 123, rsp := 0x204ff0 / 8, rip := 0x200008,
     rflags := 0x602, cs := 0x23, ss := 0x1b, gs := 0, kgs := 0,
     mem := fun _ => 0, rsp0 := (token false + 16384) / 8, lstar := 0, fmask := 0 }
+  if (BootIDT.invoke b 32 true s false user id).isSome then return false
+  if (BootIDT.lookup (b.set! 0x3808 1) 128 true).isSome then return false
+  if (BootIDT.lookup (b.set! 0x20af 0) 129 true).isSome then return false
   for g in [BootGate.Gate.timer,.yield,.exit] do
-    let some x := BootGate.runGate b (s.setM (token false+40) 2) false g user (fun _ => 0x402)
+    let some x := BootIDT.invoke b (BootGate.vector g) (BootIDT.userInt g)
+        (s.setM (token false+40) 2) false user (fun _ => 0x402)
       | return false
     let p := x.r RSP
     if (List.range 7).map (fun j => x.m.mem (p+8*j)) !=
@@ -209,7 +214,7 @@ def main (args : List String) : IO UInt32 := do
   unless BootInterrupt.Regression.delivery b s do
     IO.eprintln "FAIL: decoded user gate delivery or malformed jump control"
     return 1
-  IO.println "PASS: three linked interrupt stubs, seven saved words, malformed jump rejected"
+  IO.println "PASS: IDT targets, software timer denied, high word and limit controls, three linked stubs, seven saved words, malformed jump rejected"
   unless BootInterrupt.Regression.probe s do
     IO.eprintln "FAIL: supervisor interrupt-to-dispatch entry"
     return 1
