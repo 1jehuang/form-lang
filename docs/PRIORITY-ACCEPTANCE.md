@@ -16,7 +16,12 @@ In a detached worktree, set `FRAMEKERNEL` to the absolute path of the
 framekernel checkout. The default `../rust-kernel` is relative to the worktree.
 This checkpoint started with no `.lake` build cache. The subsequent `ae553fd`
 record-validation proof passed the library build, bootstrap axiom audit,
-16,518 differential cases and reference bootstrap separately.
+16,518 differential cases and reference bootstrap separately. The subsequent
+`22a1dd1` image-to-dispatch theorem passed the full library build and a fresh
+`scripts/check-boot-refinement.sh` run in a detached checkout. The audit and
+four-call image regression are in `boot-refinement.QRRMEBIz/cold-boot.log`.
+The witness uses a specified cold supervisor environment and five write
+translations. This does not prove firmware or interrupt entry produces it.
 
 The gate covers the native dispatcher wrapper, linked call-site bytes, eight
 call-site mutations, native polling progress, wrapped synthesis competitors,
