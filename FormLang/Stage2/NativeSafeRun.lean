@@ -1,4 +1,5 @@
-import FormLang.Backend.Rv64Execution
+import FormLang.Stage2.NativeFixedPoint
+import FormLang.Design
 
 /-! Finite certificates for the RV64 backend's dynamic safety premise. -/
 namespace FormLang.Stage2.NativeBootstrap
@@ -59,5 +60,32 @@ theorem checkSafeRun_sound {C N fuel pc s} (h : checkSafeRun C N fuel pc s = tru
     ReachableSafe C N pc s := by
   obtain ⟨_,_,_,_,run,halt⟩ := checkSafeRun_run h
   exact safe_of_halted_run run halt
+
+/-- The retired Form instruction count suffices, including all loop visits. -/
+theorem checkSafeRun_complete {C N a s b t c n} (h : SRun C N a s b t c n)
+    (halt : fetch C b = none) : checkSafeRun C N (c.get .instr) a s = true := by
+  induction h with
+  | refl => simp [checkSafeRun, halt]
+  | @step pc st i pc' st' cost _ _ _ _ hf hs safe _ ih =>
+    have one := stepI_instr i pc st
+    rw [hs] at one
+    change cost.get .instr = 1 at one
+    letI := safeDec N i st
+    rw [Cost.add_get, one, Nat.add_comm, checkSafeRun, hf]
+    simp only [hs, decide_eq_true safe, Bool.true_and]
+    exact ih halt
+
+/-- For self-compilation, termination already follows from `self_compile`.
+The finite check is therefore equivalent to the backend safety premise. -/
+theorem self_safe_iff {s : MSt} {N : Nat}
+    (input : SelfHost.At s.mem Front.TXT (selfText ++ [0])) :
+    ReachableSafe seedCode N 0 s ↔ ∃ fuel, checkSafeRun seedCode N fuel 0 s = true := by
+  constructor
+  · intro safe
+    obtain ⟨_, _, _, _, _, _, run, _, _⟩ := self_compile input
+    obtain ⟨_, trace⟩ := SRun.of_fetched run safe
+    exact ⟨_, checkSafeRun_complete trace (fetch_end seedCode)⟩
+  · rintro ⟨_, h⟩
+    exact checkSafeRun_sound h
 
 end FormLang.Stage2.NativeBootstrap
