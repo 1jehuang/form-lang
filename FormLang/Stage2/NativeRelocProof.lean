@@ -350,6 +350,8 @@ private theorem traverse {P} (patch : PatchSpec P) {C : List Instr} (inc : Incre
     refine ⟨t,_,.w_nz (by omega) run loop,join chunk more,dst.trans q,status,left,last,?_⟩
     rw [List.length_cons,src,p]; omega
 
+-- Compare the two fixed unrolled statement trees once. Here cbv avoids expensive
+-- definitional equality through nested Sys.block states. No inputs are enumerated.
 set_option maxRecDepth 8192 in
 private theorem generated (alloc : Nat) : Sys.gen NativeBranch.codegen alloc =
     .seq init (.whilenz 10 (body patchStmt)) := by
