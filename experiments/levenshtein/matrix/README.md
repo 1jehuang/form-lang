@@ -11,7 +11,7 @@ are timed on CPU. Progress goes to stderr and the report goes to stdout.
 # From experiments/levenshtein/matrix
 ./all.sh "$cache/languages" "$cache/tools" 3 > my-run.md
 # Rebuild the checked-in report without running benchmarks:
-python3 leaderboard.py 6dcf59e623e94aa48dc59ba8114fb3e5
+python3 leaderboard.py 6d12c64e2e804e6a9da9491724e7e1e9
 ```
 
 The [video archive](FORM-RACE.md) automatically saves each new record or validated
@@ -60,8 +60,8 @@ Replace 3 with an allowed CPU. Setup requires Git, Docker, npm, uv, curl, sha256
 `bddicken/languages` revision `48fce55eef1aab3d88cbc969ae0824d6fca31fcc`,
 installs Zig, Mk and Bun in the cache, and builds `form-lev-tools:24.04` for Go,
 Objective-C/GNUstep, PHP and Ruby. No system package install. The host also
-needs Python 3, Node, Deno, Swift, Cargo, GCC/G++, Clang 21, taskset and the Form toolchain.
-Use a clean checkout: the runner builds and reuses the Rust release executable.
+needs Python 3, Node, Deno, Swift, rustc, GCC/G++, Clang 21, taskset and the Form toolchain.
+The `Rust` selector builds the local `Rust AVX2 Myers` entry from source on each run.
 Pass optional row names such as `'LLVM IR' 'ASM AVX-512' Form` to limit timed runs
 (`Form` includes all eight rows from the native harness). Builds still require
 all compilers. The container runs without networking with read-only inputs.
@@ -74,16 +74,24 @@ not input loading, sorting, startup, compilation or checksum. No scaling.
 This is not the original chart or an official ranking. Different algorithms,
 compiler flags, allocation strategies and JIT warmup all affect the results.
 
-* The Form and C++ AVX2 rows, LLVM IR and AVX-512 use bit-parallel Myers.
+* The Form, Rust, Zig and C++ AVX2 rows, LLVM IR and AVX-512 use bit-parallel Myers.
   Other timed entries use Wagner-Fischer DP.
   C++ and scalar x86-64 are local baselines, not recovered chart sources.
   See the parent README for the eight native harness rows. Each is checked
   pairwise and timed 5 times for scalar, 31 for C++ SIMD and 33 interleaved calls per Form SIMD surface after a warmup.
-* Fourteen additional entries use the pinned upstream kernels. C, Rust and
+* Thirteen additional entries use the pinned upstream kernels. C and
   Swift use three launches of their upstream 1 ms warmup / 1 ms measurement
   harness, checked for one measured iteration per launch. Other entries use
   one warmup followed by three samples in-process. Each reported sum is
   checked. Legacy ordered-pair drivers are replaced, not timed as-is.
+* `rust_simd.rs` replaces the scalar Rust row. It is a local single-threaded
+  Rust implementation, not the upstream scalar kernel or an FFI wrapper. One
+  warmup precedes 33 measured calls. The runner checks every returned pair
+  against scalar DP and records the checksum and individual times. Sorting,
+  file parsing and verification are outside timing. Classification of repeated
+  bytes, lane planning, profile construction, scratch and output allocation,
+  SIMD work and scattering results back to original indices are included.
+  Historical rows named `Rust` are still scalar.
 * Objective-C uses the existing copy fallback in place of Apple's direct
   CoreFoundation pointer access. PHP uses CLI OPcache off or tracing JIT.
   Node, Deno, Bun and the Bun executable run the same JS kernel.
@@ -211,3 +219,22 @@ The largest readback dropped from 18,662,400 bytes to 260 bytes, removing
 the host array scan. Both returned only ID 15159132 every time. These
 measurements exclude initialization, compilation, history writes and CPU
 benchmarking. They do not measure the speed of Levenshtein itself.
+
+## Rust SIMD implementation and tests
+
+```sh
+# In experiments/levenshtein/matrix on an AVX2 machine
+./compare.py "$cache/languages" "$cache/tools" 3 Rust Form
+rustc --edition=2021 -O -C target-cpu=native -C debug-assertions=yes --test rust_simd.rs -o "$cache/test-rust"
+"$cache/test-rust"
+```
+
+The Rust kernel uses 16 × 16-bit, 8 × 32-bit, or 4 × 64-bit lanes, passing
+horizontal differences between blocks for longer patterns. It stores the
+complement of the positive vertical mask to shorten the update. It processes
+up to four equal-length texts concurrently on one thread. On this laptop we
+tried stream counts, compiler unroll thresholds, alternate mask expressions,
+stream grouping and carry tiling. The chosen four-stream implementation with
+complemented state is a measured contender, not a proof of global optimality.
+The test covers empty and repeated inputs, raw binary bytes, partial batches,
+stream tails and lengths around packed-lane and block boundaries.
