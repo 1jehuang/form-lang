@@ -180,7 +180,7 @@ private theorem finish {s : Stmt} {x : MSt} (m : Nat → Nat) (h9 : x.regs 9 = s
     lsimp
     omega
 
-private theorem seed_inv {s : Stmt} {x : MSt} (h9 : x.regs 9 = stackBase s)
+theorem seed_inv {s : Stmt} {x : MSt} (h9 : x.regs 9 = stackBase s)
     (e20 : x.regs 20 = copyBase s) (hat : At x.mem (copyBase s) (ser s)) :
     Inv ⟨x.mem,copyBase s,stackBase s,assemble (compile s)⟩ (sz s)
       (lrun (li 4 0 ⨾ addI 10 9 4 ⨾ addI 8 9 4 ⨾ push 0 20 20 ⨾ li 9 OUT ⨾ subI 19 8 10) x) := by
