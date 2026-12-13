@@ -24,8 +24,8 @@ Design: Lean-native. Lean is the compile-time metalanguage, `Sys` emits
   (it is already proven necessary in `Snapshot.lean` on the RISC-V model).
 
 ## Self-hosting path
-- Stage 0: compiler in Lean (now).
-- Stage 1: compiler written in `Sys` (needs trees, arenas, explicit stack),
-  proven equal to stage 0.
-- Stage 2: stage-1 binary compiles itself; byte-identical output check.
-- After: Lean is only the proof checker, not part of the build path.
+
+`Stage2.NativeBootstrap.compiler` is a Sys program. The committed RV64 seed
+compiles its printed source and the resulting ELF repeats the build. Stage zero
+is used for independent reference regeneration only. See the [native fixed
+point](M1-FIXED-POINT.md) for the exact proof and machine assumptions.

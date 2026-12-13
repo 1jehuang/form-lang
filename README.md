@@ -103,30 +103,23 @@ Build: `lake build`. Audit: `lake env lean Audit.lean`.
 
 Check edited proofs with `scripts/check-proof.py FormLang/Sys/Tso.lean` after building imports. The checker times Lean theorem commands synchronously to avoid counting waits for earlier proofs. It warns at 500 ms, highlights proofs above 2 s, and shows 100–499 ms timings with `--profile`. These are advisory wall times, not evidence of exhaustive search. Plain `lake build` stays parallel and does not emit these hints.
 
-## Building without Lean (stage-2 bootstrap)
+## Building without Lean (native self-hosting)
 
-Lean checks proofs; it is not needed to compile form-lang programs.
+The Sys compiler rebuilds its complete RV64 ELF from `bootstrap/native.txt`.
+Normal builds need Python 3, Bash, GNU coreutils, `cmp` and QEMU RV64, not
+Lean or a host language parser.
 
+```bash
+scripts/native-build.py prog.txt prog.elf   # bootable RV64 program
+scripts/compile-image.sh prog.txt prog.bin  # Form ISA image
+scripts/bootstrap.sh out                    # seed == native2 == native3
+python3 scripts/check-lean-free.py           # isolated bootstrap kit
+scripts/bootstrap.sh --check-reference      # also regenerate and audit with Lean
 ```
-scripts/compile-image.sh prog.txt prog.bin   # text -> front -> stage1 on QEMU RV64 -> Isa image
-scripts/bootstrap.sh                 # stage-2 fixed point check
-```
 
-* `bootstrap/seed.elf` is `front ⨾ stage1` (`Stage2.pipeline`), compiled once by
-  stage 0 and lowered to RV64. `compile-image.sh` loads the program text (one char per
-  word) at `Front.TXT`, boots the seed in `qemu-system-riscv64 virt -m 256M`, and
-  dumps the image from `OUT` (length recorded at `OUT-1`). Only QEMU, bash and
-  python3 are used.
-* `Stage2.stage1_fixpoint` (`bootstrap_fixpoint` + `stage1_spec`) proves that
-  stage 1 on its own source writes exactly `assemble (compile stage1)`, and
-  `pipeline_correct` covers text input.
-* `scripts/bootstrap.sh` runs the committed seed on `bootstrap/stage1.txt` and
-  checks the resulting Form ISA image against `bootstrap/stage2.sha256` without
-  invoking Lean. `scripts/bootstrap.sh --check-reference` additionally checks the
-  Lean interpreter run, regenerates the seed and source, and compares the QEMU
-  output byte for byte with `assemble (compile stage1)` (1692 words).
-* Still in Lean: the Isa-to-RV64 lowering (`Backend/Rv64.lean`). Because of the
-  fixed point, the seed only has to be regenerated when stage 1 changes.
+`Stage2.NativeBootstrap.self_reference` proves the self-compiled ELF matches
+stage zero. The target execution theorem has explicit machine-state and safety
+conditions. See [proofs, checks and limits](docs/M1-FIXED-POINT.md).
 
 ## Secure cost-completeness: theorem to claim map
 

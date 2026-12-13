@@ -61,14 +61,16 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## M1: Self-hosting
 
-- [ ] M1.1 Move total prefix and raw-record validation into the production Sys compiler. **Partial:** `d3926a4` verifies one loaded record and `abac2ff` checks bounded spans. Source token tracking, compiler integration and seed regeneration are open.
-- [ ] M1.2 Prove all-input parser, AST and code generation agreement including malformed bytes.
-- [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water.
-- [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation.
-- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. **Partial:** `NativeRuntime.total` proves counted translation or first-record failure with cursor and status publication on the Form ISA. See [native contract](M1-NATIVE.md).
-- [ ] M1.6 Rebuild native compiler ELF byte-identically through two self-hosted generations.
-- [ ] M1.7 Remove Lean generation and host parser dependence from normal builds.
-- [ ] M1.8 Audit all reachable proof roots and reproducible seed provenance.
+[Native fixed point, gates and remaining assumptions](M1-FIXED-POINT.md), `0419e0d`.
+
+- [x] M1.1 Move total prefix and raw-record validation into the production Sys compiler. `Validated.check_spec`.
+- [x] M1.2 Prove all-input parser, AST and Form code generation agreement including malformed bytes. `NativeBootstrap.agreement` on framed input, `load_text` for byte ingress.
+- [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water. `Resource.pipeline_checked` and `handoff` prove bounds. Self-trace checks all dynamic adds and accesses. Discharge `ReachableSafe` in general.
+- [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation. Framing and single-file publication model verified. Actual Python and OS operations tested, not verified.
+- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. `reference_elf` and `self_reference` cover emitted bytes. `reproduce` lifts to RV64 under explicit premises. Loader and concrete machine refinement remain open.
+- [x] M1.6 Rebuild native compiler ELF byte-identically through two self-hosted generations. `scripts/bootstrap.sh` and `two_native_generations`.
+- [x] M1.7 Remove Lean generation and host parser dependence from normal builds. `scripts/check-lean-free.py`.
+- [x] M1.8 Audit all reachable proof roots and reproducible seed provenance. `scripts/NativeAudit.lean` and `scripts/bootstrap.sh --check-reference`.
 
 ## M3: Framekernel integration
 
