@@ -7,6 +7,8 @@ from subprocess import check_output, run
 
 here = Path(__file__).resolve().parents[1]
 d = Path(sys.argv[1]).resolve()
+(d / "symmetry").mkdir(exist_ok=True)
+(d / "symmetry/cyclic.hpp").write_bytes(check_output(["git", "show", "04a5b08:experiments/levenshtein/symmetry/cyclic.hpp"]))
 s = check_output(
     ["git", "show", "04a5b08:experiments/levenshtein/bench.cpp"], text=True
 )
@@ -75,7 +77,9 @@ run(
     check=True,
 )
 for path in sys.argv[2:]:
-    lines = check_output([d / "probe", path, "--fusion"], text=True).splitlines()
+    line(d / "symmetry").mkdir(exist_ok=True)
+(d / "symmetry/cyclic.hpp").write_bytes(check_output(["git", "show", "04a5b08:experiments/levenshtein/symmetry/cyclic.hpp"]))
+s = check_output([d / "probe", path, "--fusion"], text=True).splitlines()
     print(path, lines[0], flush=True)
     for n in range(8):
         values = [float(line.split()[2]) for line in lines if line.startswith(f"p{n} ")]

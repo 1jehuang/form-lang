@@ -48,7 +48,9 @@ void packed9(const Words& w, size_t start, const Kernel& kernel, Results& out, D
       auto sweep = kernel.windows[p ? (last ? 3 : 2) : (last ? 0 : 1)];
       Delta d[3];
       auto text = w[at(4)].data();
-      sweep(text,text+len,profile,carry,d,w[at(5)].data(),w[at(6)].data());
+      const auto [lo,hi,incoming] = corridor(len,p,3,carry,kernel.clip);
+      sweep(text+lo,text+hi,profile,incoming,d,w[at(5)].data()+lo,w[at(6)].data()+lo);
+      // Both ends of the block gain len-hi past hi; their difference is unchanged.
       Word mask = ~Word(0) >> (64-width);
       for (size_t t=0; t<3; ++t)
         for (size_t k=0; k<4; ++k)

@@ -41,7 +41,7 @@ def read_trace(text):
     return tuple(map(int, header.split())), traces["Sys"]
 
 
-def account(trace):
+def account(trace, *, clipped=False):
     totals = Counter()
     for name, (calls, iterations) in trace.items():
         totals["calls"] += calls
@@ -59,6 +59,10 @@ def account(trace):
             totals["incoming"] += work
         if kind == "windows":
             totals["windows"] += work
+    # Clipped tiles may drop old carries on the left and add +1s on the
+    # right. Neither read nor write counts are logical handoffs here.
+    if clipped:
+        return totals
     if totals["incoming"] != totals["outgoing"]:
         raise ValueError("unbalanced carry count")
     totals["handoffs"] = totals["register"] + totals["incoming"]
@@ -204,11 +208,22 @@ def report(fixture, d, log=None, run=None):
         raise ValueError("input mismatch")
     remaining = math.comb(len(lengths), 2)
     metrics = account(trace)
-    inst, lookups, loads, stores = disassembly(d / "native.o", trace)
+    fresh_header, active = read_trace((d / "corridor.txt").read_text())
+    if (
+        header != fresh_header
+        or trace.keys() != active.keys()
+        or any(
+            calls != active[k][0] or steps < active[k][1]
+            for k, (calls, steps) in trace.items()
+        )
+    ):
+        raise ValueError("invalid corridor/control comparison")
+    measured = account(active, clipped=True)
+    inst, lookups, loads, stores = disassembly(d / "native.o", active)
     if (lookups, loads, stores) != (
-        metrics["steps"],
-        2 * metrics["incoming"],
-        2 * metrics["outgoing"],
+        measured["steps"],
+        2 * measured["incoming"],
+        2 * measured["outgoing"],
     ):
         raise ValueError("disassembly does not match block accounting")
     floors = bounds(lengths, d, metrics)
@@ -217,7 +232,18 @@ def report(fixture, d, log=None, run=None):
     yield f"{n} words · {pairs:,} pairs · checksum {checksum:,} · ordered input `{digest[:12]}`\n"
 
     yield f"All three surfaces matched scalar DP and produced identical dispatch traces and {(d / 'native.bin').stat().st_size:,}-byte kernel sections. The driver resolves {pairs - remaining:,} repeated-byte pairs separately. The model covers the remaining **{remaining:,} pairs**.\n"
-    yield "## Full-sweep capacity model\n"
+    yield "## Active algorithm vs full-sweep control\n"
+    yield "| Resource | Full control | Corridor | Saved |"
+    yield "|---|---:|---:|---:|"
+    for key, name in [
+        ("steps", "Vector block-steps"),
+        ("windows", "Of which: nine-word windows"),
+        ("incoming", "External carry slots read"),
+        ("outgoing", "External carry slots written"),
+    ]:
+        yield f"| {name} | {metrics[key]:,} | {measured[key]:,} | {metrics[key] - measured[key]:,} |"
+    yield "\nThe corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersCorridor.tile_exact`). Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.\n"
+    yield "## Full-sweep capacity model (control only)\n"
     yield "| Resource | Counted | Lower bound | Maximum reduction | Share of count |"
     yield "|---|---:|---:|---:|---:|"
     for k, label in [
@@ -245,9 +271,9 @@ def report(fixture, d, log=None, run=None):
         blocks = (length + 63) // 64
         if lengths[-9:] != [length] * 9 or metrics["windows"] != 9 * length * blocks:
             raise ValueError("unexpected window dispatch")
-        yield "## Nine-word subproblem\n"
+        yield "## Nine-word subproblem (full control only)\n"
         yield (
-            f"The last nine words have {length:,} bytes each. Their block-step floor is met. To reduce the count under this model, focus on the **other {remaining - 36:,} pairs**.\n"
+            f"The last nine words have {length:,} bytes each. The full control meets its restricted floor. The corridor relaxes the full-sweep assumption.\n"
             if remaining > 36
             else "These 36 pairs already meet their block-step floor.\n"
         )
@@ -267,14 +293,14 @@ def report(fixture, d, log=None, run=None):
         yield "\nThe first bound is minimax even for distinct nonconstant equal-length words with **only pair-distance queries** (`MyersOracle.nine`). The second assumes full sweeps of 36 pairs in 64-bit lanes. The outside row excludes these pairs from both the count and the demand. Neither proves that a byte-reading CPU program must do this work. These steps are already in the totals above.\n"
     yield "## Local certificate, not an additive CPU bound\n"
     yield "The isolated vertical transfer needs **3 Boolean gates and uses 3** (zero gap). This counts AND, OR, XOR and ANDNOT with the merged match bit supplied, not the whole Myers recurrence. See `MyersEncoding.no_two`, `witnesses` and `verticalPacked`.\n"
-    yield "## Observations without a certified hardware floor\n"
+    yield "## Active algorithm: observations without a certified hardware floor\n"
     yield "| Resource | Observed or reconstructed | Optimality gap |"
     yield "|---|---:|---|"
-    yield f"| Assembly kernel invocations | {metrics['calls']:,} | Unknown |"
+    yield f"| Assembly kernel invocations | {measured['calls']:,} | Unknown |"
     yield f"| Assembly instructions, kernels only | {inst:,} | Unknown |"
     yield f"| Profile bytes loaded | {32 * lookups:,} | Unknown |"
     yield f"| Carry bytes loaded + stored | {32 * (loads + stores):,} | Unknown |"
-    yield f"| Register-only handoffs | {metrics['register']:,} | Unknown |"
+    yield f"| Register-only handoffs | {measured['register']:,} | Unknown |"
     yield "| End-to-end CPU cycles | Not measured here | Unknown |"
     if run:
         hits = timings(log, run, digest)
@@ -284,7 +310,7 @@ def report(fixture, d, log=None, run=None):
         yield f"\nTiming source: `{run}`, core {r['affinity']}, 33 calls per surface, revision `{(r['commit'] or 'unknown')[:9]}`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.\n"
     else:
         yield "| End-to-end time | No session selected | Unknown |\n"
-    yield "Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Instructions exclude C++ planning, profile construction, output and calls into assembly.\n"
+    yield "Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Kernel counts exclude C++ planning, profile construction, boundary initialization, output and calls into assembly.\n"
     yield f"Kernel SHA-256: `{hashlib.sha256((d / 'native.bin').read_bytes()).hexdigest()}`\n"
     yield "Lean: `MyersGap.lowerBound`, `within`, `fullSweepGap` and `tight` prove the capacity model. Dispatch counting and its correspondence to the model are checked experimentally, not proved end to end."
 

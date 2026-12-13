@@ -5,10 +5,11 @@ cd "$(dirname "$0")/../../.."
 export PATH="$HOME/.elan/bin:$PATH"
 src=experiments/levenshtein
 d=$(realpath "${2:?internal helper, use run.sh FILE --gap}")
-lake build FormLang.Experiments.MyersGap FormLang.Experiments.MyersOracle FormLang.Experiments.MyersEncoding >&2
+lake build FormLang.Experiments.MyersCorridor FormLang.Experiments.MyersGap FormLang.Experiments.MyersOracle FormLang.Experiments.MyersEncoding >&2
 sed '/^int main(/,$d' "$src/bench.cpp" > "$d/driver.hpp"
 "${CXX:-g++}" -O3 -std=c++20 -mavx2 -mpopcnt -Wall -Wextra -Wl,-z,noexecstack \
   -I"$d" -I"$src" "$src/gap/trace.cpp" "$src/matrix/scalar.s" \
   "$d"/{asm_row.o,sys_row.o,native.o,sys_simd.o,asm_simd.o} -o "$d/trace"
-"$d/trace" "$input" > "$d/trace.txt"
+"$d/trace" "$input" --full > "$d/trace.txt"
+"$d/trace" "$input" > "$d/corridor.txt"
 python3 "$src/gap/report.py" "$input" "$d"

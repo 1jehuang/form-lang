@@ -22,5 +22,5 @@ printf '\n'
 cat "$gapdir/report.md"
 comparison=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
 echo "Paired control: $comparison" >&2
-LEV_PARENT_RUN="$comparison" taskset -c "$cpu" ../run.sh "$input" --windows >&2
+LEV_PARENT_RUN="$comparison" taskset -c "$cpu" ../run.sh "$input" --corridor >&2
 python3 archive_race.py "$LEV_PARENT_RUN" --comparison "$comparison"

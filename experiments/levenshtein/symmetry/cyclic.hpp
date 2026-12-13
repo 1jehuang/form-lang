@@ -34,12 +34,13 @@ bool cyclic(const Words& w, size_t start, const Kernel& kernel, Results& out, De
       bool last = b+1 == blocks;
       int index = b == 0 ? (last ? 0 : 1) : (last ? 3 : 2);
       auto p = &profiles[b];
-      auto end = text[0]+len;
+      const auto [lo,hi,incoming] = corridor(len,b*64,streams,carry,kernel.clip);
+      auto end = text[0]+hi;
       switch (streams) {
-        case 1: kernel.single[index](text[0],end,p,carry,d); break;
-        case 2: kernel.paired[index](text[0],end,p,carry,d,text[1]); break;
-        case 3: kernel.triple[index](text[0],end,p,carry,d,text[1],text[2]); break;
-        case 4: kernel.quad[index](text[0],end,p,carry,d,text[1],text[2],text[3]); break;
+        case 1: kernel.single[index](text[0]+lo,end,p,incoming,d); break;
+        case 2: kernel.paired[index](text[0]+lo,end,p,incoming,d,text[1]+lo); break;
+        case 3: kernel.triple[index](text[0]+lo,end,p,incoming,d,text[1]+lo,text[2]+lo); break;
+        case 4: kernel.quad[index](text[0]+lo,end,p,incoming,d,text[1]+lo,text[2]+lo,text[3]+lo); break;
       }
       Word mask = ~Word(0) >> (last ? blocks*64-len : 0);
       for (size_t t=0; t<streams; ++t)

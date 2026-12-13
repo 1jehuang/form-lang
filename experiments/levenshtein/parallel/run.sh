@@ -11,6 +11,8 @@ d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/parallel-lev.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 src=experiments/levenshtein
 git show 04a5b08:experiments/levenshtein/bench.cpp > "$d/baseline.cpp"
+mkdir -p "$d/symmetry"
+git show 04a5b08:experiments/levenshtein/symmetry/cyclic.hpp > "$d/symmetry/cyclic.hpp"
 patch --batch --fuzz=0 -o "$d/parallel.cpp" "$d/baseline.cpp" < "$src/parallel/schedule.patch"
 lake build FormLang.Experiments.MyersFused >/dev/null
 lake env lean --run "$src/Emit.lean" "$d"

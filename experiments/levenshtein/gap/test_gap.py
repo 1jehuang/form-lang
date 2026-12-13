@@ -25,6 +25,15 @@ class ResourceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             account({"lev_first": (1, 65)})
 
+    def test_corridor_is_not_a_full_sweep(self):
+        trace = {"windows_first": (3, 1320), "windows_next_last": (3, 1275)}
+        with self.assertRaises(ValueError):
+            account(trace)
+        got = account(trace, clipped=True)
+        self.assertNotIn("joint", got)
+        self.assertNotIn("handoffs", got)
+        self.assertEqual(got["steps"], 3 * (1320 + 1275))
+
     def test_window_bound(self):
         metrics = account(
             {

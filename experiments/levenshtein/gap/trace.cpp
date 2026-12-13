@@ -46,8 +46,9 @@ void emit() {
 }
 
 template<const Kernel& K>
-void trace(const Words& w,const Results& ref,const string& name) {
+void trace(const Words& w,const Results& ref,const string& name, bool full) {
   Kernel k=K;
+  if (full) k.clip=false;
   instrument<K,5>(k);
   check(hybrid(w,k),ref,name);
   cout << "surface " << name << '\n';
@@ -55,7 +56,8 @@ void trace(const Words& w,const Results& ref,const string& name) {
 }
 
 int main(int argc,char** argv) {
-  if (argc!=2) return 2;
+  const bool full = argc==3 && string(argv[2])=="--full";
+  if (argc!=2 && !full) return 2;
   ifstream in(argv[1]);
   Words w;
   for (string s; in >> s;) w.push_back(s);
@@ -63,7 +65,7 @@ int main(int argc,char** argv) {
   by_length(w);
   auto ref=scalar<nullptr>(w);
   cout << w.size() << ' ' << ref.size() << ' ' << accumulate(ref.begin(),ref.end(),0LL) << '\n';
-  trace<sysCode>(w,ref,"Sys");
-  trace<asmCode>(w,ref,"asm!");
-  trace<nativeCode>(w,ref,"x86!");
+  trace<sysCode>(w,ref,"Sys",full);
+  trace<asmCode>(w,ref,"asm!",full);
+  trace<nativeCode>(w,ref,"x86!",full);
 }
