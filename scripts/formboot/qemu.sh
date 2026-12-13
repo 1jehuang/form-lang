@@ -64,10 +64,7 @@ run() {
     objcopy -O elf32-i386 kernel boot.elf
     LC_ALL=C python3 "$cert/check-carve.py" "$reference" kernel boot.elf
     # Drive the PIT from guest execution rather than host scheduling delays.
-    timeout "$limit" qemu-system-x86_64 -accel tcg -icount shift=5,sleep=off \
-        -m 32M -display none -monitor none \
-        -serial stdio -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=4 \
-        -kernel boot.elf >serial || status=$?
+    timeout "$limit" python3 "$cert/../serverless/isolation.py" boot.elf >serial || status=$?
     if [[ $1 == 10 ]]; then
         set -- 10 14 5 "0x$(nm kernel | awk '$3 == "dataB" { print $1 }')"
     fi

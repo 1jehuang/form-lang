@@ -43,14 +43,14 @@ class Isolation(unittest.TestCase):
         self.directory = tmp.name
 
     def test_paired(self):
-        # Substitute only the launch argv until paired imports command itself.
+        # The checked inventory must correspond to the real launcher.
         bounded = paired.bounded
         launches = []
 
         def launch(argv, timeout, directory, *, vm=False, image_fd=-1):
             if vm:
                 self.assertEqual(argv[-2:], ['-kernel', f'/proc/self/fd/{image_fd}'])
-                argv = command(argv[-1])
+                self.assertEqual(argv, command(argv[-1]))
                 launches.append(argv)
             return bounded(argv, timeout, self.directory, vm=vm, image_fd=image_fd)
 
@@ -68,12 +68,12 @@ class Isolation(unittest.TestCase):
         devices = Counter(re.findall(r'^\s*dev: ([^,]+),', tree, re.M))
         self.assertEqual(devices, Counter({
             'virtio-mmio': 8, 'ioapic': 1, 'isabus-bridge': 1, 'isa-debug-exit': 1,
-            'isa-serial': 1, 'kvmvapic': 1, 'fw_cfg_io': 1,
+            'isa-pit': 1, 'isa-i8259': 2, 'isa-serial': 1, 'fw_cfg_io': 1,
         }), 'device tree')
 
     def test_inventory(self):
         argv = command(IMAGE)
-        for flag, value in [('-smp', '1'), ('-nic', 'none'), ('-monitor', 'none'),
+        for flag, value in [('-cpu', 'qemu64,-apic'), ('-smp', '1'), ('-nic', 'none'), ('-monitor', 'none'),
                             ('-serial', 'stdio'), ('-accel', 'tcg')]:
             self.assertEqual(argv.count(flag), 1)
             self.assertEqual(argv[argv.index(flag) + 1], value)

@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 from contextlib import ExitStack
 
+from isolation import command
+
 ROOT = Path(__file__).resolve().parents[2]
 # Scoped to the synchronous invocation, including wrapped boot callbacks.
 lane_lock = ContextVar('lane_lock', default=None)
@@ -78,10 +80,7 @@ def boot(image, first, second):
                             image_fd=fd.fileno())
         if status != 0:
             raise RuntimeError('image rejected')
-        status, output = bounded(['qemu-system-x86_64', '-nodefaults', '-display', 'none',
-                            '-accel', 'tcg', '-m', '32M', '-monitor', 'none', '-serial', 'stdio',
-                            '-nic', 'none', '-no-reboot', '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
-                            '-kernel', elf], 10, None, vm=True, image_fd=fd.fileno())
+        status, output = bounded(command(elf), 10, None, vm=True, image_fd=fd.fileno())
         try:
             lines = output.decode('ascii').splitlines()
         except UnicodeDecodeError as error:
