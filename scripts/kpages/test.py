@@ -31,7 +31,8 @@ def main(src):
         run(path, 'baseline', original)
         # Exercise the Lean condition independently. The public envelope pin
         # would otherwise mask every executable and token mutation here.
-        for off in (0x1640, 0x19050, 0x1cb0, 0x1690, 0x19a0, 0x18000,
+        for off in (0x1311, 0x1318, 0x131c, 0x1320, 0x1322, 0x132a, 0x1330, 0x1333,
+                    0x1640, 0x19050, 0x1cb0, 0x1690, 0x19a0, 0x18000,
                     0x18310, 0x18620, 0x18930, 0xa000, 0x14000, 0xa010, 0x14010):
             mutant = bytearray(original)
             mutant[off] ^= 1
@@ -39,7 +40,7 @@ def main(src):
                                     input=mutant, cwd=HERE.parents[1], capture_output=True)
             if result.returncode != 1 or b'FAIL: paired dispatcher initialization or executable bytes' not in result.stderr:
                 raise RuntimeError(f'certificate mutation at {off:#x}: {result.stderr!r}')
-        print('9 executable and 4 slot/peer mutations rejected by Lean')
+        print('8 call-site, 9 executable and 4 slot/peer mutations rejected by Lean')
         patched = bytearray(original)
         for off in (0x8000, 0x12000):
             patched[off:off+2072] = bytes(range(256))*8 + bytes(24)
