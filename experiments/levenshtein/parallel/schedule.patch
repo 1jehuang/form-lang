@@ -1,0 +1,96 @@
+--- bench.cpp
++++ parallel.cpp
+@@ -1,3 +1,4 @@
++#include <omp.h>
+ #include <algorithm>
+ #include <array>
+ #include <bit>
+@@ -188,15 +189,29 @@
+ [[gnu::noinline]] Results drive(const Words& w, const Kernel& kernel) {
+   Results out(base(w.size()));
+   if (w.empty()) return out;
+-  vector<Delta> carry(limit*w.back().size());
++  struct Job { size_t i, width, first, end, cost; };
++  vector<Job> jobs;
+   auto widths = plan ? batch_widths(w,narrow) : vector<unsigned char>{};
+   for (size_t i = 0; i+1 < w.size();) {
+     size_t width = plan ? widths[i] : min(size_t(4), w.size()-i-1);
++    size_t blocks = (w[i+width-1].size()+63)/64;
++    // Tile heavy batches by text, never across a carry chain.
++    size_t tile = width <= 4 && blocks >= 4 ? 4 : w.size();
++    for (size_t j = i+1; j < w.size(); j += tile) {
++      size_t end = min(w.size(),j+tile);
++      size_t bytes = 0;
++      for (size_t t = j; t < end; ++t) bytes += w[t].size();
++      jobs.push_back({i,width,j,end,bytes*blocks});
++    }
++    i += width;
++  }
++  sort(jobs.begin(),jobs.end(),[](const Job& a, const Job& b){ return a.cost > b.cost; });
++  auto run = [&](const Job& job, vector<Delta>& carry) {
++    const auto [i,width,first,stop,cost] = job;
+     if (width > 4) {
+       if (width > 8) short_batch<uint16_t,limit,subseq>(w,i,width,kernel,out);
+       else short_batch<uint32_t,limit,subseq>(w,i,width,kernel,out);
+-      i += width;
+-      continue;
++      return;
+     }
+     size_t blocks = (w[i+width-1].size()+63)/64;
+     vector<Profile> profiles(blocks);
+@@ -209,12 +224,12 @@
+         mask[k/64][lane] |= bit;
+       }
+     }
+-    for (size_t j = i+1; j < w.size(); ++j) {
++    for (size_t j = first; j < stop; ++j) {
+       auto text = w[j].data();
+       auto end = text + w[j].size();
+-      bool paired = !cpp && j+1 < w.size() && w[j].size() == w[j+1].size();
+-      bool triple = limit >= 3 && paired && j+2 < w.size() && w[j].size() == w[j+2].size();
+-      bool quad = limit >= 4 && triple && j+3 < w.size() && w[j].size() == w[j+3].size();
++      bool paired = !cpp && j+1 < stop && w[j].size() == w[j+1].size();
++      bool triple = limit >= 3 && paired && j+2 < stop && w[j].size() == w[j+2].size();
++      bool quad = limit >= 4 && triple && j+3 < stop && w[j].size() == w[j+3].size();
+       size_t streams = 1 + int(paired) + int(triple) + int(quad);
+       array<int,4> score[4];
+       for (auto& v : score) v.fill(w[j].size());
+@@ -243,7 +258,12 @@
+         for (size_t k = 0; k < min(width, j+t-i); ++k) out[base(j+t)+k+i] = score[t][k];
+       j += streams-1;
+     }
+-    i += width;
++  };
++  #pragma omp parallel
++  {
++    vector<Delta> carry(limit*w.back().size());
++    #pragma omp for schedule(dynamic,1)
++    for (size_t k = 0; k < jobs.size(); ++k) run(jobs[k],carry);
+   }
+   return out;
+ }
+@@ -394,6 +414,24 @@
+   }
+   return cin.eof() ? 0 : 2;
+ #endif
++  if (argc == 2) {
++    const int threads = omp_get_max_threads();
++    for (int round=0; round<3; ++round) {
++      for (int step=1; step<=2*threads; ++step) {
++        int n = min(step,2*threads+1-step);
++        omp_set_num_threads(n);
++        int actual = 0;
++        #pragma omp parallel
++        {
++          #pragma omp single
++          actual = omp_get_num_threads();
++        }
++        if (actual != n) throw runtime_error("unexpected OpenMP team size");
++        bench("parallel hybrid "+to_string(n),optimized<>,51);
++      }
++    }
++    return 0;
++  }
+   if (shortcut) {
+     auto fast = optimized<>;
+     auto both = [](const Words& input) { return hybrid<true>(input,nativeCode); };
