@@ -4,17 +4,23 @@ This is the remaining work against `MILESTONES.md` and `RUNTIME-RELEASE.md`, not
 
 See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, M1 priority order, with M3 integration and release verification alongside them. No change to an independent approval or policy pin is implied.
 
+### How to verify progress
+
+- Build and run `scripts/check-five-priorities.sh` in a clean checkout, with `FRAMEKERNEL` set explicitly. Compare the start/end snapshots. This does not approve a release.
+- For paired admission, run `scripts/check-boot-refinement.sh`. It creates a new ELF, checks the registered global inventory and exercises mutations, cache and native proof roots. See [M5 execution](M5-NATIVE-EXECUTION.md).
+- For separate integration evidence, use [M3 acceptance](M3-ACCEPTANCE.md). For release controls use `python3 scripts/test-runtime-release.py` and `python3 scripts/test-runtime-publish.py` with the pinned toolchain. Independent review is required by [the release contract](RUNTIME-RELEASE.md).
+
 ## M5: Architecture and implementation
 
 - [x] M5.1 Inventory architecture-to-binary coverage and unregistered entry points. [Inventory](ARCHITECTURE-COVERAGE.md), `873996e`.
 - [ ] M5.2 Expose architecture contracts as first-class Form source constructs with checked lowering.
 - [ ] M5.3 Compose whole traces across preemption, shared interference, stuttering and synchronization.
-- [ ] M5.4 Derive resumed guest translations and payload preservation for both tenants.
+- [ ] M5.4 Derive resumed guest translations and payload preservation for both tenants. **Partial:** `4103b16` and `766e845` derive both tenants’ payloads, hits and bounded responses under the normalized switch policy. Continuous deployed switch/refill remains open.
 - [ ] M5.5 Verify trace and end_service hook effects, reset order and quota ownership.
 - [ ] M5.6 Connect actual interrupt, context switch, resume, completion and terminal histories.
 - [ ] M5.7 Prove scheduling progress under explicit hardware fairness and workload bounds.
 - [ ] M5.8 Replay shortest counterexamples for deployed components and regressions.
-- [ ] M5.9 Require complete certificate coverage of reachable code and external assumptions.
+- [ ] M5.9 Require complete certificate coverage of reachable code and external assumptions. **Partial:** `583d9eb` and `0cfc9c9` require all nine paired function contracts and check ELF exports. Assembly, indirect control flow and release-wide enforcement remain open.
 
 ## M6: Production synthesis
 
@@ -30,7 +36,7 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 - [ ] M4.1 Generalize allocated native control flow and branch/flag simulation.
 - [ ] M4.2 Connect register allocation, address rebasing and emitted bytes to TSO effects.
-- [ ] M4.3 Verify automatic fence placement on supported CFG loops and joins. **Partial:** `41bc8f8` proves ordinary-load FIFO safety, not SC equivalence or x64 transfer.
+- [x] M4.3 Verify automatic fence placement on supported CFG loops and joins. **Static Control model:** `41bc8f8` proves ordinary-load FIFO safety. `1d42c69` proves trace refinement. Native transfer and SC equivalence are not claimed, see M4.1–2.
 - [ ] M4.4 Transfer optimized Rust atomic and synchronization mappings to linked machine paths.
 - [ ] M4.5 Extend progress to production locks, queues, wakeups and TLB shootdowns.
 - [ ] M4.6 Cover memory widths, alignment, cacheability and device-ordering boundaries.
@@ -55,7 +61,7 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## M1: Self-hosting
 
-- [ ] M1.1 Move total prefix and raw-record validation into the production Sys compiler. **Partial:** `d3926a4` verifies one loaded record. Traversal and integration are open.
+- [ ] M1.1 Move total prefix and raw-record validation into the production Sys compiler. **Partial:** `d3926a4` verifies one loaded record and `abac2ff` checks bounded spans. Source token tracking, compiler integration and seed regeneration are open.
 - [ ] M1.2 Prove all-input parser, AST and code generation agreement including malformed bytes.
 - [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water.
 - [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation.
@@ -74,8 +80,8 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## Release: Acceptance and release
 
-- [ ] Release.1 Integrate clean build, proof, mutation, boot, concurrency and bootstrap gates.
+- [x] Release.1 Integrate clean build, proof, mutation, boot, concurrency and bootstrap gates. [Clean run](PRIORITY-ACCEPTANCE.md), `abac2ff`. This is a development gate, not authorization to release.
 - [ ] Release.2 Pin environment, toolchains, hardware assumptions and reproducible artifact hashes.
 - [ ] Release.3 Verify authenticated service lifecycle and operational recovery against the release scope.
-- [ ] Release.4 Test fail-closed release publication and archive independently reviewed evidence.
+- [ ] Release.4 Test fail-closed release publication and archive independently reviewed evidence. **Partial:** isolated toy refusal and publication controls passed. Production review is open.
 - [ ] Release.5 Reconcile all acceptance rows, documentation and unresolved limitations.

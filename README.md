@@ -2,6 +2,11 @@
 
 Lean 4 formal core of the proof language described at https://jcode.sh/proof-language.
 
+See the [project completion checklist](docs/COMPLETION.md) for remaining work,
+[architecture coverage](docs/ARCHITECTURE-COVERAGE.md) for the paired kernel's
+proof bindings, and [acceptance record](docs/PRIORITY-ACCEPTANCE.md) for tested
+snapshots and assumptions.
+
 Release builds now require a whole-artifact correctness, composition and Pareto certificate valid in every hardware world and input case allowed by the registered contract (plus minimum modeled cycles for runtime claims); see `docs/RUNTIME-RELEASE.md`. The bootstrap compiler still emits development images without claiming runtime optimality.
 
 Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):

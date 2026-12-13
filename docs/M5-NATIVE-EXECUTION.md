@@ -231,6 +231,30 @@ payload. The zero cost on `Guest.Resume.Trace.pause` counts guest instructions
 only, not elapsed time or supervisor work. The regression checks all 68 sites
 and rejects a noncanonical return PC.
 
+## Resumed memory under a checked switch policy
+
+`BootResumeMemory` starts from `Admitted`: the normalized ready tables and
+PSC/TLB invariants, CPL3, PKRU read access for key zero, and no global entry
+at the data-page VPN. `guest_initial` proves this for the generated guest
+input with the checked normalized table image. `round_spec` switches to the
+other job with a flushing MOV CR3, allows any finite list of actual low-VA
+loads and stores (including faults), switches back, and issues a data-page
+read translation. The proof derives the exact four-level leaf, a usable
+TLB hit, equality of the whole private region and reestablished admission.
+`Rounds.safe` iterates the result. Neither hit nor post-switch memory equality
+is supplied. `resume_chain` applies it to the first-job timer interface. `resumed`
+constructs the memory part of `Guest.Resume.ResumeAt` for either tenant.
+`after_switch_return` supplies a bounded guest receipt for a switch before
+body execution given a valid guest entry, live CPU frame and completed tail.
+
+The policy uses the `X86` table-word projection. The read translation is an
+explicit warmup, not an assertion that the hardware or handwritten assembly
+prefetches that page. Register setup, literal loader state, concurrent DMA and
+the connection from this memory schedule to continuous paired CPU execution
+are still separate obligations. The ELF tests check three peer slices per
+job, all 256 payload words, and two controls: an obstructing global entry and
+read-disabled PKRU. Run `scripts/check-boot-refinement.sh` from the root.
+
 ## Acceptance regression and trusted assumptions
 
 `scripts/BootNativeExecution.lean` starts with `Low.warm`, whose three native

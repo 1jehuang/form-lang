@@ -1,10 +1,11 @@
 # M5.1: Architecture-to-binary coverage
 
-**One of nine generated procedure symbols in the paired SERVICE image is
-bound to `Architecture.Certified`: `form_dispatch`.** The other eight have
-separate proof obligations and byte checks. `_start` is a tenth global text
-symbol, written in assembly. This count is for `scripts/serverless.sh`, not
-the allocator fixture, every Sys definition, or a release approval.
+**All nine generated procedure symbols in the paired SERVICE image now have
+`Architecture.Certified` bindings.** At inventory `873996e` only the dispatcher
+was registered. `583d9eb` added the other eight and made the registry the source
+of generated entries for `PairedImage.accept`. `_start` is a tenth global text
+symbol written in assembly. These counts concern `scripts/serverless.sh`, not
+the allocator fixture, every Sys definition or a release approval.
 
 ## What counts as registered
 
@@ -13,10 +14,24 @@ with `checked : Implements D view program`. In `Architecture/Core.lean`,
 `Implements.total` gives a completed Form ISA run for each safe, enabled
 input. `refines` covers any such completed run and `trace` composes enabled
 calls from initialization. `Synthesis.Family.build` also returns a `Certified`
-program. Registration here means a source binding through one of these
-paths, not membership in an enforced linker registry. It does not imply that
-native fetch, the supplied ABI state, or all reachable callees are verified.
-Conversely, **unregistered does not mean unproved**.
+program. `PairedProcedures.certified` binds each named role to its own generator and
+contract. `complete` and `unique` prove exhaustive roles and distinct offsets.
+`PairedImage.registered` proves successful admission means every role has the
+actual ABI-lowered bytes in the image, an enabled terminating Form ISA run,
+and a postcondition for every completed Form ISA run. The implementation
+requires separated dispatcher slots, a byte input for invoke and valid accounts
+for lifecycle calls. The reset contract specifies its exact write footprint
+and cost. Invocation includes output semantics, memory equality and resource
+bounds. Accounting includes success/rejection, the exact memory transition,
+quota validity and the other-row frame property. It does not claim an exact
+cost for those transitions.
+
+`scripts/kpages/inventory.py` compares global and weak symbols, RX mappings,
+file offsets and sizes with the emitted registry and a fixed assembly/data
+allowlist. It rejects a removed, renamed or extra function. This build check
+uses `readelf`; it is not an in-kernel reachability analysis. The source/bytes
+contract does not imply execution under every machine state, discharge ABI
+preconditions, or prove that deployed control flow reaches only registered code.
 
 | Binding in `FormLang/Architecture*` | Scope and endpoint |
 | --- | --- |
@@ -45,11 +60,11 @@ checked initial layout.
 | Generated entry, emitter under `scripts/` | File offset | Evidence and boundary |
 | --- | --- | --- |
 | `form_dispatch`, `formboot/Dispatch.lean` | `0x1640` | Registered. `BootCallSite.linked` decodes the call site at `0x1310` targeting VA `0x100640`. `execute` requires `Ready`. `BootNativeExecution.call_agrees` identifies output memory under low-address entry assumptions. `BootWrapped.Calls.refines` includes save/restore through the RET boundary. |
-| `form_invoke`, `serverless/emit.lean` | `0x19050` | Unregistered. This is `KGuest.guest` with a custom two-register result tail, not a direct export of `KInvoke`. `guest_isa` requires byte input. `Backend/X64GuestWrapperLow.lean` proves `every_return` under `Input` and `Entry`, not arbitrary guest resumption. |
-| `form_reset`, `serverless/emit.lean` | `0x1cb0` | Unregistered. `KScrub.scrub_isa`, `full_clear` and `Backend/X64ResetLow.lean` (`Scrub.Low.wrapped`) cover the scrub and the supported native call. `BootRestore.reset_retains` preserves suspended frames for that call. This does not establish all caller arguments or order. |
-| `kadmission_{0,1}_0_dispatch`, `kadmission/emit.lean` | `0x1690`, `0x19a0` | Unregistered. `KAdmission.transition_spec`, `machine_safe` and `reject` concern `transition`. `KAdmissionX64.lean` checks `arena_bounds` and `transition_homed`. |
-| `kadmission_{0,1}_0_finish`, same emitter | `0x18000`, `0x18620` | Unregistered. Same transition family, with finish semantics. A checked routine alone does not establish the retiring job's ownership. |
-| `kadmission_{0,1}_0_reserve`, same emitter | `0x18310`, `0x18930` | Unregistered. Same family, also used for stale-epoch replay. The emitter produces both slot bits, but only `kadmission_*_0_*.o` is linked. |
+| `form_invoke`, `serverless/emit.lean` | `0x19050` | Registered. This is `KGuest.guest` with a custom two-register result tail, not a direct export of `KInvoke`. `guest_isa` requires byte input. `Backend/X64GuestWrapperLow.lean` proves `every_return` under `Input` and `Entry`, not arbitrary guest resumption. |
+| `form_reset`, `serverless/emit.lean` | `0x1cb0` | Registered. `KScrub.scrub_isa`, `full_clear` and `Backend/X64ResetLow.lean` (`Scrub.Low.wrapped`) cover the scrub and the supported native call. `BootRestore.reset_retains` preserves suspended frames for that call. This does not establish all caller arguments or order. |
+| `kadmission_{0,1}_0_dispatch`, `kadmission/emit.lean` | `0x1690`, `0x19a0` | Registered. `KAdmission.transition_spec`, `machine_safe` and `reject` concern `transition`. `KAdmissionX64.lean` checks `arena_bounds` and `transition_homed`. |
+| `kadmission_{0,1}_0_finish`, same emitter | `0x18000`, `0x18620` | Registered. Same transition family, with finish semantics. A checked routine alone does not establish the retiring job's ownership. |
+| `kadmission_{0,1}_0_reserve`, same emitter | `0x18310`, `0x18930` | Registered. Same family, also used for stale-epoch replay. The emitter produces both slot bits, but only `kadmission_*_0_*.o` is linked. |
 
 ### Assembly roots and outstanding assumptions
 
@@ -76,7 +91,9 @@ symbols in this layout despite being control-flow targets.
   on supplied frames. It does not generate the complete frame history or
   prove UART readiness, delivery or eventual exit through `finish`.
   `BootPauseChain.Chain.timer` uses a resumed hit and preserved payload for
-  tenant A. Derive those facts for both tenants across real switches.
+  tenant A. `BootResumeMemory.round_spec` derives both facts for either
+  tenant in the checked explicit switch/refill policy. Connecting the policy
+  to the complete interrupt path and hardware timing remains open.
 * **Composition and progress:** `BootRestore.Interval.retained` covers the
   finite interference constructors in `BootInterference.lean`, not arbitrary
   shared writes. `BootNativeStop.lean` drives finite histories from live

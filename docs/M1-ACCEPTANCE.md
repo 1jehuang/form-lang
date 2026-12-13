@@ -63,6 +63,23 @@ paths. This is differential evidence, **not** a refinement proof for Python.
 The raw seed alone still needs an in-Sys prefix validator, and the bounded
 host and native machine arithmetic remain external obligations.
 
+## Sys raw-record traversal
+
+`Stage2.SysRecords.scan` now checks a span of raw words, not just a single
+loaded record. The input is a word cursor in r16 and remaining word count in
+r21. `scan_spec` proves termination, memory equality, exact status, and a
+cursor inside the original span. Success consumes the full span. The loop
+rejects a final one-, two- or three-word fragment before loading another
+record. `compiled` relates status zero to exact decode/re-encode agreement on
+the Form ISA. The reference bootstrap runs 1,500 field controls and 18 span
+controls, including preexisting status and nonzero memory after short inputs.
+
+This is a proved component, not yet the shipped compiler's source validator.
+The production compiler must identify raw spans **before** losing token type,
+check the count against the available input, preserve finite-word bounds,
+and invoke the operation. Do not remove either adapter's preflight or change
+the native seed pins until the complete integration has passed.
+
 ## Ten original requirements
 
 **Proved** means a Lean result within the stated model and hypotheses.

@@ -55,6 +55,21 @@ The regression checks a writer retirement and a separate writer flush between
 TEST and JZ. Memory becomes one, but JZ correctly follows the saved zero value
 back to PC 0. It also checks the nonzero exit and independent writer JMP.
 
+## Fence placement on static source CFGs
+
+`Sys.Tso.Control.Fence.place` analyzes possible pending stores on both arms
+of each branch, including loops. It checks closure and falls back to marking
+all PCs if analysis does not converge. Each source instruction gets a guard
+slot and a relocated payload. Guards are MFENCE at flagged load sites and a
+skip jump elsewhere. `place_safe` proves an empty local FIFO at every ordinary
+load for initially empty queues. `trace` projects the transformed execution
+to a coherent original TSO trace, retaining registers, memory, queues and
+source PCs. Only guard retirements stutter. Flushes remain source events.
+`refinement` also covers arbitrary finite endpoints. Neither proof claims
+that all source outcomes remain possible, that placement is minimal, or that
+the resulting native CFG has a verified byte-level implementation.
+`scripts/check-m4.sh` runs the loop/join controls and transitive axiom audit.
+
 ## Fair two-CPU progress
 
 `X64TsoProgress` uses exactly one polling reader with an empty FIFO and one

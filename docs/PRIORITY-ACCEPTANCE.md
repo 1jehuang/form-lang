@@ -4,6 +4,28 @@ Updated December 12, 2026. **The original five priorities are not all finished.*
 A development gate and a scoped proof are evidence, not a replacement for the
 original milestone requirements in `MILESTONES.md`.
 
+## Registered paired image and resume checkpoint
+
+The [completion checklist](COMPLETION.md) tracks all six milestones, the
+Framekernel handoff and release checks. A clean detached build at
+`abac2ffd963f081c36461e2993974577f12e7132` passed all five development gates
+with identical source snapshots. Report: `five-priorities.FCJZUn5u` under
+the scratch root. The run included:
+
+* [All nine paired function bindings](ARCHITECTURE-COVERAGE.md), three
+  external inventory mutations, 74 image mutations and fresh paired boots.
+* Both jobs' memory and TLB checks for three peer slices and 256 payload
+  words per slice, including global-shadow and PKRU denial controls.
+* Static CFG fence placement and trace projection, with 259 M4 declarations
+  audited. No claim of native CFG/SC equivalence follows.
+* 1,500 Sys raw-record controls, 18 traversal controls and 16,518 host/Lean
+  prefix decisions. The raw guard is not yet integrated in the seed binary.
+
+`766e845` subsequently passed a library rebuild and paired data regression
+with the both-tenant bounded receipt theorem. Isolated publication and
+release-refusal tests passed separately on the toy policy. The registry still
+has no independently approved production policy.
+
 ## Linked context-return checkpoint
 
 A clean detached run of `scripts/check-five-priorities.sh` at
