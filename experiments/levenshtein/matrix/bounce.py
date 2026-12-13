@@ -18,9 +18,9 @@ BG = "#fafafa"
 FIELD = "#ededed"
 # Icon row in the reference, ball color, short fallback monogram.
 STYLE = {
-    "Form Sys AVX2": (None, "#0078df", "F"),
-    "Form x86! AVX2": (None, "#ff1a85", "F"),
-    "Form asm! AVX2": (None, "#803df4", "F"),
+    "Form Sys AVX2": (None, "#0078df", None),
+    "Form x86! AVX2": (None, "#ff1a85", None),
+    "Form asm! AVX2": (None, "#803df4", None),
     "C++ vectors": (6, "#21b9ea", "C++"),
     "LLVM IR": (None, "#2257d3", "IR"),
     "Mk SIMD": (2, "#00b49d", "Mk"),
@@ -32,9 +32,9 @@ STYLE = {
     "Mk scalar": (3, "#5c62e6", "Mk"),
     "C": (6, "#62a0d0", "C"),
     "Go": (10, "#63d3e8", "Go"),
-    "Form x86!": (None, "#e28924", "F"),
-    "Form Sys": (None, "#1c91a8", "F"),
-    "Form asm!": (None, "#a94fc5", "F"),
+    "Form x86!": (None, "#e28924", None),
+    "Form Sys": (None, "#1c91a8", None),
+    "Form asm!": (None, "#a94fc5", None),
     "Zig": (5, "#ffad00", "Z"),
     "Deno": (11, "#060509", "D"),
     "Bun compiled": (13, "#f6d8c4", "B"),
@@ -61,19 +61,20 @@ def entries(group):
     )
     rows = []
     for name, ms in re.findall(r"^\| \d+ \| (.+?) \| ([\d.]+) \|", s, re.MULTILINE):
+        if name.startswith("Form "):
+            continue
         name = (
-            name.split(" (Super Optimization)")[0]
-            .replace(" Myers", "")
+            name.replace(" Myers", "")
             .replace("C++ AVX2", "C++ vectors")
             .replace("scalar x86-64", "ASM x86-64")
         )
         rows.append((name, float(ms)))
-    # Use the actual original mask retests, not a duplicate of the tuned kernel.
-    report = Path(__file__).with_name("ALL-RUNS.md").read_text()
-    original = re.search(r"^\| \(0, 0\) \| ([\d.]+) \|", report, re.MULTILINE)
-    if not original:
-        raise ValueError("missing original mask retests")
-    rows.append(("Form x86!", float(original[1])))
+    # All six Form entries are AVX2 Myers. Do not compare scalar DP to Myers.
+    paired = Path(__file__).with_name("form-avx2.txt").read_text()
+    for surface, tuned, ms in re.findall(
+        r"^(Sys|asm!|x86!)( Super)? median ([\d.]+) ms", paired, re.MULTILINE
+    ):
+        rows.append(("Form " + surface + (" AVX2" if tuned else ""), float(ms)))
     rows.sort(key=lambda row: row[1])
     if len(rows) != 26 or set(STYLE) != {n for n, _ in rows}:
         raise ValueError("unexpected leaderboard")
@@ -111,11 +112,21 @@ def backdrop(rows, icons, speed, group):
         "super": "FORM · SUPER OPTIMIZATION",
         "both": "FORM · STANDARD vs SUPER OPTIMIZATION",
     }[group]
-    label(d, (540, 123), f"{title}   /   1/{speed} SPEED", 24, "#0971b4")
+    label(
+        d,
+        (540, 123),
+        title if speed == 1 else f"{title}   /   1/{speed} SPEED",
+        24,
+        "#0971b4",
+    )
+    logo = Image.open(Path(__file__).with_name("form-solids.png"))
+    logo.thumbnail((40, 40), Image.Resampling.LANCZOS)
     for i, (name, ms) in enumerate(rows):
         icon, color, mark = STYLE[name]
         y = lane(i, rows)
-        if icons and icon is not None:
+        if name.startswith("Form "):
+            im.paste(logo, (69 - logo.width // 2, y - logo.height // 2), logo)
+        elif icons and icon is not None:
             cy = 195 + 57 * icon
             crop = icons.crop((42, cy - 27, 96, cy + 27)).resize(
                 (42, 42), Image.Resampling.LANCZOS
@@ -131,9 +142,7 @@ def backdrop(rows, icons, speed, group):
             d.rounded_rectangle(
                 (52, y - 17, 86, y + 17), 6, fill=color if mark == "IR" else "#17171f"
             )
-            label(d, (69, y), mark, 27 if mark == "F" else 17, "white")
-            if mark == "F":
-                d.rectangle((75, y + 6, 81, y + 12), fill=color)
+            label(d, (69, y), mark, 17, "white")
         is_form = name.startswith("Form ")
         bg = "#112954" if optimized(name) else "#164141" if is_form else "#414043"
         d.rectangle((106, y - 19, 433, y + 18), fill=bg)
@@ -149,9 +158,7 @@ def backdrop(rows, icons, speed, group):
             else f"{ms / 1000:.2f}s"
         )
         display = name.replace(" AVX2", " Super") if optimized(name) else name
-        if name in ("Form Sys", "Form asm!"):
-            display += " scalar"
-        if name == "Form x86!":
+        if is_form and not optimized(name):
             display += " AVX2"
         s = f"{display} ({time})"
         size = min(23, math.floor(306 / (len(s) * 0.601)))
@@ -195,6 +202,8 @@ def draw_ball(im, y, t, ms, speed, color):
         # Integrate the shutter across reflected positions, including turnarounds.
         xs = [position(t + (j / 30 - 0.5) * 0.58 / FPS, ms, speed) for j in range(31)]
         lo, hi = min(xs), max(xs)
+        if travel * 0.58 >= 2 * (RIGHT - LEFT):
+            lo, hi = LEFT, RIGHT
         blur = Image.new("L", (hi - lo + 2 * R, 2 * R))
         d = ImageDraw.Draw(blur)
         d.rounded_rectangle(
@@ -261,7 +270,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("output")
     parser.add_argument("--icons")
-    parser.add_argument("--speed", type=int, choices=[24, 120], default=24)
+    parser.add_argument("--speed", type=int, choices=[1, 24], default=1)
     parser.add_argument("--group", choices=["regular", "super", "both"], default="both")
     args = parser.parse_args()
     render(
