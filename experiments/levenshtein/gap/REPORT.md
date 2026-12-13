@@ -4,7 +4,18 @@
 
 All three surfaces matched scalar DP and produced identical dispatch traces and 10,849-byte kernel sections. The driver resolves 1,521 repeated-byte pairs separately. The model covers the remaining **1,035 pairs**.
 
-## Full-sweep capacity model
+## Active algorithm vs full-sweep control
+
+| Resource | Full control | Corridor | Saved |
+|---|---:|---:|---:|
+| Vector block-steps | 184,613 | 167,252 | 17,361 |
+| Of which: nine-word windows | 81,000 | 63,639 | 17,361 |
+| External carry slots read | 104,250 | 89,688 | 14,562 |
+| External carry slots written | 104,250 | 89,850 | 14,400 |
+
+The corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersCorridor.tile_exact`). Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.
+
+## Full-sweep capacity model (control only)
 
 | Resource | Counted | Lower bound | Maximum reduction | Share of count |
 |---|---:|---:|---:|---:|
@@ -26,9 +37,9 @@ Lean demand: 37,240,384 padded bit-updates and 403,210 lane handoffs. Each row m
 
 Fixed direction means the shorter word is always the pattern. The last column is a difference between bounds, **not** a guaranteed saving. Mixing orientations can increase profile and scheduling costs.
 
-## Nine-word subproblem
+## Nine-word subproblem (full control only)
 
-The last nine words have 750 bytes each. Their block-step floor is met. To reduce the count under this model, focus on the **other 999 pairs**.
+The last nine words have 750 bytes each. The full control meets its restricted floor. The corridor relaxes the full-sweep assumption.
 
 | Resource | Counted | Lower bound | Maximum reduction | Share of count |
 |---|---:|---:|---:|---:|
@@ -42,23 +53,23 @@ The first bound is minimax even for distinct nonconstant equal-length words with
 
 The isolated vertical transfer needs **3 Boolean gates and uses 3** (zero gap). This counts AND, OR, XOR and ANDNOT with the merged match bit supplied, not the whole Myers recurrence. See `MyersEncoding.no_two`, `witnesses` and `verticalPacked`.
 
-## Observations without a certified hardware floor
+## Active algorithm: observations without a certified hardware floor
 
 | Resource | Observed or reconstructed | Optimality gap |
 |---|---:|---|
 | Assembly kernel invocations | 185 | Unknown |
-| Assembly instructions, kernels only | 4,276,343 | Unknown |
-| Profile bytes loaded | 5,907,616 | Unknown |
-| Carry bytes loaded + stored | 13,344,000 | Unknown |
+| Assembly instructions, kernels only | 3,824,822 | Unknown |
+| Profile bytes loaded | 5,352,064 | Unknown |
+| Carry bytes loaded + stored | 11,490,432 | Unknown |
 | Register-only handoffs | 7,801 | Unknown |
 | End-to-end CPU cycles | Not measured here | Unknown |
-| Sys AVX2 median | 366.822 µs | Unknown |
-| asm! AVX2 median | 365.398 µs | Unknown |
-| x86! AVX2 median | 365.209 µs | Unknown |
+| Sys AVX2 median | 280.154 µs | Unknown |
+| asm! AVX2 median | 279.896 µs | Unknown |
+| x86! AVX2 median | 279.078 µs | Unknown |
 
-Timing source: `21f4f957518348d897d096be15d10f7e`, core 3, 33 calls per surface, revision `be4abfa15`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
+Timing source: `7c4d14b5acb74bbca7a06fa66866c460`, core 3, 33 calls per surface, revision `19a962d42`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
 
-Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Instructions exclude C++ planning, profile construction, output and calls into assembly.
+Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Kernel counts exclude C++ planning, profile construction, boundary initialization, output and calls into assembly.
 
 Kernel SHA-256: `a7e0704d56c92de6773ad49691872aabd92309fb1221148e6fb44f542cc10c53`
 

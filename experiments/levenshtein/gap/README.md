@@ -17,6 +17,16 @@ old timing logs alone cannot reconstruct the diagnostic: it requires the
 corresponding assembled code and a dispatch trace. Ordinary timing runs and
 search trials do not collect it. `LEV_HISTORY` can point at a separate log.
 
+## Active algorithm and control
+
+The diagnostic runs the same compiled sweeps twice: with and without
+[diagonal pruning](../band/README.md). The full-grid certificate is applied
+only to the unclipped control. For the active algorithm the report counts
+kernel iterations and actual carry reads and writes independently. New columns
+can be initialized by the driver; abandoned columns need not be read. These
+counts are not the logical handoff lower bound. No CPU or unrestricted gap
+is inferred from either trace.
+
 ## What is certified
 
 `MyersGap.capacity w` is an actual Form interface. One charged step increases

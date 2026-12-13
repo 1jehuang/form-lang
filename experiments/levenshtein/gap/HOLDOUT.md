@@ -4,7 +4,18 @@
 
 All three surfaces matched scalar DP and produced identical dispatch traces and 10,849-byte kernel sections. The driver resolves 1,937 repeated-byte pairs separately. The model covers the remaining **1,891 pairs**.
 
-## Full-sweep capacity model
+## Active algorithm vs full-sweep control
+
+| Resource | Full control | Corridor | Saved |
+|---|---:|---:|---:|
+| Vector block-steps | 934,613 | 789,938 | 144,675 |
+| Of which: nine-word windows | 0 | 0 | 0 |
+| External carry slots read | 708,750 | 587,400 | 121,350 |
+| External carry slots written | 708,750 | 588,750 | 120,000 |
+
+The corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersCorridor.tile_exact`). Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.
+
+## Full-sweep capacity model (control only)
 
 | Resource | Counted | Lower bound | Maximum reduction | Share of count |
 |---|---:|---:|---:|---:|
@@ -30,23 +41,23 @@ Fixed direction means the shorter word is always the pattern. The last column is
 
 The isolated vertical transfer needs **3 Boolean gates and uses 3** (zero gap). This counts AND, OR, XOR and ANDNOT with the merged match bit supplied, not the whole Myers recurrence. See `MyersEncoding.no_two`, `witnesses` and `verticalPacked`.
 
-## Observations without a certified hardware floor
+## Active algorithm: observations without a certified hardware floor
 
 | Resource | Observed or reconstructed | Optimality gap |
 |---|---:|---|
 | Assembly kernel invocations | 501 | Unknown |
-| Assembly instructions, kernels only | 23,479,607 | Unknown |
-| Profile bytes loaded | 29,907,616 | Unknown |
-| Carry bytes loaded + stored | 90,720,000 | Unknown |
+| Assembly instructions, kernels only | 19,716,932 | Unknown |
+| Profile bytes loaded | 25,278,016 | Unknown |
+| Carry bytes loaded + stored | 75,273,600 | Unknown |
 | Register-only handoffs | 7,801 | Unknown |
 | End-to-end CPU cycles | Not measured here | Unknown |
-| Sys AVX2 median | 2156.200 µs | Unknown |
-| asm! AVX2 median | 2145.340 µs | Unknown |
-| x86! AVX2 median | 2152.250 µs | Unknown |
+| Sys AVX2 median | 1310.990 µs | Unknown |
+| asm! AVX2 median | 1315.660 µs | Unknown |
+| x86! AVX2 median | 1311.990 µs | Unknown |
 
-Timing source: `0ad6c92e6039413cb412ea4ed0924019`, core 3, 33 calls per surface, revision `0defeba27`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
+Timing source: `a6b740836ac748fbb5f2286b728e316c`, core 3, 33 calls per surface, revision `a5cff3e44`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
 
-Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Instructions exclude C++ planning, profile construction, output and calls into assembly.
+Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Kernel counts exclude C++ planning, profile construction, boundary initialization, output and calls into assembly.
 
 Kernel SHA-256: `a7e0704d56c92de6773ad49691872aabd92309fb1221148e6fb44f542cc10c53`
 
