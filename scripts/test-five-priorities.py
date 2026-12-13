@@ -20,7 +20,7 @@ class PriorityGateTest(unittest.TestCase):
             bin_dir = root / 'bin'
             bin_dir.mkdir()
             for name in ['lake', 'check-m4-production.sh', 'form-kernel.sh', 'check-boot-refinement.sh',
-                         'bootstrap.sh', 'test.sh']:
+                         'bootstrap.sh', 'check-native-compiler.sh', 'test.sh']:
                 if name == 'lake':
                     path = bin_dir / name
                 elif name == 'test.sh':
@@ -71,6 +71,17 @@ class PriorityGateTest(unittest.TestCase):
         result, summary = self.run_case('check-m4-production.sh', mutate=True)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('checkout changed', result.stderr)
+        self.assertIn('m1\t0\tm1.log', summary)
+
+    def test_native_translation_failure_fails_m1(self):
+        result, summary = self.run_case('check-native-compiler.sh')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('m1\t1\tm1.log', summary)
+
+    def test_boot_refinement_failure_fails_m2_and_continues(self):
+        result, summary = self.run_case('check-boot-refinement.sh')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('m2\t1\tm2.log', summary)
         self.assertIn('m1\t0\tm1.log', summary)
 
 

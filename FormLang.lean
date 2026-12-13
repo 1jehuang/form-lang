@@ -1,3 +1,5 @@
+import FormLang.Stage2.NativeProof
+import FormLang.Architecture.BootCacheData
 import FormLang.Architecture.BootCacheWalk
 import FormLang.Backend.X64Trap
 import FormLang.Architecture.BootNativeExecution

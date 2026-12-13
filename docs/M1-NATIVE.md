@@ -38,7 +38,14 @@ the production RV64 backend, tests empty input and 15 invalid/partial controls,
 and runs runtime-produced native words under QEMU. Its 44-record payload
 prints `NATIVE` via the actual UART and returns to the existing monitor.
 The monitor and ELF shell are still produced by the trusted host backend.
-These execution checks are finite regressions, not universal compiler proofs.
+The initial differential gate runs the translator through the host's sound
+Form interpreter (`Sys.run`). The source-path gate additionally lowers the
+translator itself to RV64, boots it in QEMU with the compiled Form records in
+memory, extracts native output through checked status/end fields, and compares
+all output words. It then runs the extracted payload and checks the UART.
+Native reject paths at the first and a later record preserve the prior artifact.
+The input count, record framing and nonaliasing are checked before execution.
+These are emulator observations, not proofs of QEMU or the loader.
 
 The second gate compiles actual text using the pinned RV64 compiler seed, feeds
 its Form output records to the runtime Sys native translator, checks the native

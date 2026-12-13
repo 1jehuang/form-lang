@@ -1,5 +1,10 @@
 import FormLang
 open FormLang
+#print axioms FormLang.Stage2.NativeEncoding.word_exec
+#print axioms FormLang.Stage2.NativeProof.template_correct
+#print axioms FormLang.Architecture.BootCacheData.Ready.store
+#print axioms FormLang.Architecture.BootCacheData.Ready.mixed
+#print axioms FormLang.Architecture.BootCacheData.mixed_peer
 #print axioms FormLang.Architecture.BootCacheWalk.xmiss_walk
 #print axioms FormLang.Architecture.BootCacheWalk.xlate_no_cross
 #print axioms FormLang.Architecture.BootCacheWalk.Ready.switch

@@ -92,6 +92,21 @@ private def translateFile (source dir : String) : IO Unit := do
   writeNative dir native
   IO.println s!"PASS: runtime translated {ws.length / 4} input records into {native.length} native words"
 
+private def translatorElf (source dir : String) : IO Unit := do
+  let ws ← readWords source
+  require (INPUT + ws.length ≤ OUTPUT) "native compiler input overlaps output"
+  let setupStmt : Stmt := .seq (.basic (.li 1 INPUT))
+    (.seq (.basic (.li 2 OUTPUT)) (.basic (.li 10 (ws.length / 4))))
+  let suffix : Stmt := .seq (.basic (.li 0 (OUTPUT-1)))
+    (.seq (.basic (.st 0 2))
+      (.seq (.basic (.li 0 (OUTPUT-2))) (.basic (.st 0 12))))
+  let entry := .seq setupStmt (.seq (Sys.gen codegen) suffix)
+  let .ok img := image (compile entry) | throw (IO.userError "cannot lower native translator")
+  IO.FS.createDirAll dir
+  IO.FS.writeBinFile s!"{dir}/translator.elf" (elf img)
+  IO.FS.writeFile s!"{dir}/translator.layout"
+    s!"{wordPA INPUT} {wordPA OUTPUT} {wordPA (OUTPUT-1)} {wordPA (OUTPUT-2)} {OUTPUT} {ws.length / 4}\n"
+
 private def selftest (dir : String) : IO Unit := do
   let mut cases := 0
   for d in [0, 1, 13, 26] do
@@ -127,4 +142,5 @@ def main (args : List String) : IO Unit := do
   | ["source", path] => IO.FS.writeFile path (Stage2.toText (.asm demo) ++ "\n")
   | ["translate", source, dir] => translateFile source dir
   | ["check-qemu", dir] => qemuGate dir
-  | _ => throw (IO.userError "usage: test DIR | emit DIR | source PATH | translate FORM.bin DIR | check-qemu DIR")
+  | ["translator-elf", source, dir] => translatorElf source dir
+  | _ => throw (IO.userError "usage: test DIR | emit DIR | source PATH | translate FORM.bin DIR | check-qemu DIR | translator-elf FORM.bin DIR")
