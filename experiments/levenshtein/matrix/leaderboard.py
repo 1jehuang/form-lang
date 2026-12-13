@@ -80,7 +80,9 @@ def report(rows):
         yield f"| — | {name} | {reason} |"
     if extended:
         yield "\nAll three Form AVX2 rows use byte-identical Myers loops and the same batch planner. Each median covers 33 interleaved calls. The plain Sys and asm! rows are the original scalar dynamic programs."
-    if any(r.get("shortcut") == "unary" and r["protocol"] == "native" for r in rows):
+    if any(r.get("alphabet") == "interval-wildcards" for r in rows):
+        yield "\nThe three main Form rows use a timed shared C++ driver with repeated-byte counting, a 16-lane wildcard subsequence certificate, skewed clipping and checked adaptive equal-length corridors. Failed certificates fall back to Myers. Historical mask trials use different controls."
+    elif any(r.get("shortcut") == "unary" and r["protocol"] == "native" for r in rows):
         yield "\nThe three Form AVX2 rows, mask trials and batch controls include a shared C++ repeated-byte shortcut. It resolves 1,521 of 2,556 pairs by counting bytes. The remaining 1,035 pairs use Form Myers. All preprocessing and result assembly are timed."
     if any(r.get("packing") == "overlapping-nine" for r in rows):
         yield "\nThe nine equal-length 750-byte words use overlapping triple windows on the main Form paths. Their 36 pairs take nine vector text sweeps per block instead of twelve. The historical mask controls do not use this specialization."

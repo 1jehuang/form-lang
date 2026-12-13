@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from report import check_trial, SURFACES, account, gap_row, read_trace, timings, verify
+from report import check_alphabet, check_trial, SURFACES, account, gap_row, read_trace, timings, verify
 
 
 class ResourceTest(unittest.TestCase):
@@ -63,6 +63,13 @@ class ResourceTest(unittest.TestCase):
         for bad in [(3, 1600), (5, 1600), (4, 3001)]:
             with self.assertRaises(ValueError):
                 check_trial(full, dict(replay, windows_first=bad), 750)
+
+    def test_alphabet_trace(self):
+        before={"quad_short16": (2,1500), "quad_first": (2,1500)}
+        check_alphabet(before,dict(before,quad_short16=(0,0)),750)
+        for bad in [dict(before,quad_short16=(1,749)),dict(before,quad_first=(0,0)),{}]:
+            with self.assertRaises(ValueError):
+                check_alphabet(before,bad,750)
 
     def test_directions(self):
         # Pattern 65 costs 128 * 128, reversed costs 128 * 65.

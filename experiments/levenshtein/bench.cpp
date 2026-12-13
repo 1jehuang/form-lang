@@ -59,25 +59,26 @@ struct Kernel {
   bool vectorProfiles = true;
   // Historical mask controls use a different encoding for the +1 carry.
   bool clip = false;
+  bool alphabet = false;
 };
 constexpr Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
                         {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16},
                         {triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16},
                         {quad_first_last, quad_first, quad_next, quad_next_last, quad_short32, quad_short16},
                         {windows_first_last, windows_first, windows_next, windows_next_last},
-                        {fused2, fused3, fused4, fused5},true,true};
+                        {fused2, fused3, fused4, fused5},true,true,true};
 constexpr Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
                      {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16},
                      {sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16},
                      {sys_quad_first_last, sys_quad_first, sys_quad_next, sys_quad_next_last, sys_quad_short32, sys_quad_short16},
                         {sys_windows_first_last, sys_windows_first, sys_windows_next, sys_windows_next_last},
-                        {sys_fused2, sys_fused3, sys_fused4, sys_fused5},true,true};
+                        {sys_fused2, sys_fused3, sys_fused4, sys_fused5},true,true,true};
 constexpr Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
                      {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16},
                      {asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16},
                      {asm_quad_first_last, asm_quad_first, asm_quad_next, asm_quad_next_last, asm_quad_short32, asm_quad_short16},
                         {asm_windows_first_last, asm_windows_first, asm_windows_next, asm_windows_next_last},
-                        {asm_fused2, asm_fused3, asm_fused4, asm_fused5},true,true};
+                        {asm_fused2, asm_fused3, asm_fused4, asm_fused5},true,true,true};
 
 // Matching text bytes must not hide accidental calls to another surface.
 constexpr bool independent_surfaces() {
@@ -164,6 +165,8 @@ bool subsequences(const Words& w, size_t i, size_t width, size_t j, Results& out
   return true;
 }
 
+#include "weighted/certificate.hpp"
+
 // Pack independent one-block patterns into a 256-bit profile. The ABI
 // still transfers 32 bytes per mask. Bit-cast rather than alias lane types.
 template<class T, int limit, bool subseq>
@@ -181,16 +184,21 @@ void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, R
       mask[lane] |= bit;
     }
   }
-  for (size_t j = i+1; j < w.size();) {
+  size_t stop = w.size();
+  if constexpr (sizeof(T)==2 && limit==4) {
+    if (kernel.alphabet)
+      stop = certify<T>(w,i,width,profile,mask,out,stop,false);
+  }
+  for (size_t j = i+1; j < stop;) {
     if (subseq && w[j].size() >= 24*w[i+width-1].size() && subsequences(w,i,width,j,out)) {
       ++j;
       continue;
     }
     auto text = w[j].data();
     auto end = text + w[j].size();
-    bool pair = j+1 < w.size() && w[j].size() == w[j+1].size();
-    bool triple = limit >= 3 && pair && j+2 < w.size() && w[j].size() == w[j+2].size();
-    bool quad = limit >= 4 && triple && j+3 < w.size() && w[j].size() == w[j+3].size();
+    bool pair = j+1 < stop && w[j].size() == w[j+1].size();
+    bool triple = limit >= 3 && pair && j+2 < stop && w[j].size() == w[j+2].size();
+    bool quad = limit >= 4 && triple && j+3 < stop && w[j].size() == w[j+3].size();
     Delta d[4];
     if (quad) kernel.quad[index](text,end,&profile,nullptr,d,w[j+1].data(),w[j+2].data(),w[j+3].data());
     else if (triple) kernel.triple[index](text,end,&profile,nullptr,d,w[j+1].data(),w[j+2].data());
@@ -429,6 +437,19 @@ void tests() {
       check(got,expected,"clipped suffix");
     }
   }
+  // Short, full-width patterns against a longer common byte interval.
+  // The letter outside that interval consumes a substitution; an absent
+  // interior letter forces a complete fallback without partial output.
+  for (bool fail : {false,true}) {
+    Words probes(16, string("abababababababa!"));
+    if (fail) probes[7][5]='c';
+    string text;
+    for (int t=0;t<128;t++) text+="abd";
+    for(int t=0;t<9;t++) probes.push_back(text);
+    auto ref = scalar<nullptr>(probes);
+    for (auto code : {&nativeCode,&asmCode,&sysCode})
+      check(hybrid(probes,*code),ref,"alphabet certificate or fallback");
+  }
   Words shortWords;
   for (int n=0; n<=33; ++n) {
     for (int i=0; i<3; ++i) {
@@ -481,12 +502,13 @@ int main(int argc, char** argv) {
   bool lanes = argc == 3 && string(argv[2]) == "--lanes";
   bool streams = argc == 3 && string(argv[2]) == "--streams";
   bool shortcut = argc == 3 && string(argv[2]) == "--hybrid";
+  bool alphabet = argc == 3 && string(argv[2]) == "--alphabet";
   bool band = argc == 3 && string(argv[2]) == "--corridor";
   bool profiles = argc == 3 && string(argv[2]) == "--profiles";
   bool windows = argc == 3 && string(argv[2]) == "--windows";
   bool fusion = argc == 3 && string(argv[2]) == "--fusion";
   bool quads = argc == 3 && string(argv[2]) == "--quads";
-  if (argc != 2 && !band && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
+  if (argc != 2 && !alphabet && !band && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -551,15 +573,16 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  if (band || profiles || windows || fusion) {
+  if (alphabet || band || profiles || windows || fusion) {
     Kernel control = nativeCode;
-    if (band) control.clip = false;
+    if (alphabet) control.alphabet = false;
+    else if (band) control.clip = false;
     else if (profiles) control.vectorProfiles = false;
     else if (windows) fill(begin(control.windows),end(control.windows),nullptr);
     else fill(begin(control.fused),end(control.fused),nullptr);
     auto original = [&](const Words& input) { return hybrid(input,control); };
-    string before = band ? "full" : profiles ? "scatter" : windows ? "triangular" : "unfused";
-    string after = band ? "corridor" : profiles ? "movemask" : windows ? "windows" : "fused";
+    string before = alphabet ? "myers" : band ? "full" : profiles ? "scatter" : windows ? "triangular" : "unfused";
+    string after = alphabet ? "alphabet" : band ? "corridor" : profiles ? "movemask" : windows ? "windows" : "fused";
     for (int i=0; i<4; ++i) {
       bench(before,original,51);
       bench(after,optimized<>,51);

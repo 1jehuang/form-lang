@@ -25,3 +25,6 @@ def main (args : List String) : IO Unit := do
   row "steps" 256 s bits xs
   row "handoffs" 4 h carries xs
   row "joint" 256 (s+h) combined xs
+  -- Milli-points, calibrated on the 750-byte, four-stream probe. These
+  -- weights are empirical; only the arithmetic capacity bound is proved.
+  row "weighted" 256 (3252*s + 1782*h) (fun a b => 3252*bits a b + 1782*64*carries a b) xs

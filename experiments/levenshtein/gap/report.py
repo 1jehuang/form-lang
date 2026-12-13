@@ -66,6 +66,7 @@ def account(trace, *, clipped=False):
     if totals["incoming"] != totals["outgoing"]:
         raise ValueError("unbalanced carry count")
     totals["handoffs"] = totals["register"] + totals["incoming"]
+    totals["weighted"] = 3252*totals["steps"] + 1782*totals["handoffs"]
     totals["joint"] = totals["steps"] + totals["handoffs"]
     return totals
 
@@ -152,11 +153,16 @@ def verify(lengths, limits, metrics):
         u, v = work(b, a)
         fixed["steps"] += x
         fixed["handoffs"] += y
+        fixed["weighted"] += 3252*x + 1782*64*y
+        sums["weighted"] += min(3252*x+1782*64*y,3252*u+1782*64*v)
         fixed["joint"] += x + 64 * y
         sums["steps"] += min(x, u)
         sums["handoffs"] += min(y, v)
         sums["joint"] += min(x + 64 * y, u + 64 * v)
-    for k, w in [("steps", 256), ("handoffs", 4), ("joint", 256)]:
+    resources = [("steps", 256), ("handoffs", 4), ("joint", 256)]
+    if "weighted" in limits:
+        resources.append(("weighted", 256))
+    for k,w in resources:
         low = (sums[k] + w - 1) // w
         if (
             limits[k] != (sums[k], low, metrics[k] - low, (fixed[k] + w - 1) // w)
@@ -219,6 +225,17 @@ def check_trial(trace, active, n):
     raise ValueError("unexpected trial replay")
 
 
+def check_alphabet(before, after, longest):
+    if before.keys()!=after.keys():
+        raise ValueError("missing alphabet kernel")
+    for name,(calls,work) in before.items():
+        fresh,steps=after[name]
+        if (calls,work)==(fresh,steps):
+            continue
+        if not name.endswith("_short16") or fresh>=calls or work-steps!=(calls-fresh)*longest:
+            raise ValueError("unexpected alphabet trace difference")
+
+
 def report(fixture, d, log=None, run=None):
     words = sorted(fixture.read_bytes().split(), key=len)
     digest = hashlib.sha256(b"\n".join(words)).hexdigest()
@@ -229,10 +246,13 @@ def report(fixture, d, log=None, run=None):
         raise ValueError("input mismatch")
     remaining = math.comb(len(lengths), 2)
     metrics = account(trace)
-    fresh_header, active = read_trace((d / "corridor.txt").read_text())
-    if header != fresh_header:
+    fresh_header, corridor = read_trace((d / "corridor.txt").read_text())
+    active_header, active = read_trace((d / "active.txt").read_text())
+    if header != fresh_header or header != active_header:
         raise ValueError("input mismatch between traces")
-    check_trial(trace, active, max(lengths, default=0))
+    check_trial(trace, corridor, max(lengths, default=0))
+    check_alphabet(corridor,active,max(lengths,default=0))
+    clipped = account(corridor,clipped=True)
     measured = account(active, clipped=True)
     inst, lookups, loads, stores = disassembly(d / "native.o", active)
     if (lookups, loads, stores) != (
@@ -246,17 +266,18 @@ def report(fixture, d, log=None, run=None):
     yield "# Levenshtein · resource gaps\n"
     yield f"{n} words · {pairs:,} pairs · checksum {checksum:,} · ordered input `{digest[:12]}`\n"
 
-    yield f"All three surfaces matched scalar DP and produced identical dispatch traces and {(d / 'native.bin').stat().st_size:,}-byte kernel sections. The driver resolves {pairs - remaining:,} repeated-byte pairs separately. The model covers the remaining **{remaining:,} pairs**.\n"
+    yield f"All three surfaces matched scalar DP and produced identical dispatch traces and {(d / 'native.bin').stat().st_size:,}-byte kernel sections. The driver resolves {pairs - remaining:,} repeated-byte pairs separately. The full control models the remaining **{remaining:,} pairs**.\n"
     yield "## Active algorithm vs full-sweep control\n"
-    yield "| Resource | Full control | Corridor | Saved |"
-    yield "|---|---:|---:|---:|"
+    yield "| Resource | Full control | Corridor | + Alphabet | Total saved |"
+    yield "|---|---:|---:|---:|---:|"
     for key, name in [
         ("steps", "Vector block-steps"),
         ("windows", "Of which: nine-word windows"),
         ("incoming", "External carry slots read"),
         ("outgoing", "External carry slots written"),
     ]:
-        yield f"| {name} | {metrics[key]:,} | {measured[key]:,} | {metrics[key] - measured[key]:,} |"
+        yield f"| {name} | {metrics[key]:,} | {clipped[key]:,} | {measured[key]:,} | {metrics[key] - measured[key]:,} |"
+    yield f"\nThe alphabet certificate avoided {clipped['steps']-measured['steps']:,} additional Myers steps. Its own C++ SIMD scan costs time but is not a Myers block-step. The full control has neither shortcut."
     yield "\nThe corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`) and skewed groups (`MyersSkew.forward_tile_exact`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.\n"
     yield "## Full-sweep capacity model (control only)\n"
     yield "| Resource | Counted | Lower bound | Maximum reduction | Share of count |"
@@ -265,9 +286,11 @@ def report(fixture, d, log=None, run=None):
         ("steps", "Vector block-steps"),
         ("handoffs", "Logical vector handoffs"),
         ("joint", "Joint score (one point each)"),
+        ("weighted", "Calibrated score (milli-points)"),
     ]:
         yield gap_row(label, metrics[k], floors[k][1])
     yield "\nThese are **upper bounds on removable work**, not predicted speedups. They assume a complete padded Myers sweep for each remaining pair, no sharing or additional shortcuts, and arbitrary repacking. A step updates 256 bits for one text byte. One handoff transfers up to four lanes across a block boundary, including register transfers.\n"
+    yield "Weights: 3.252 points per block-step and 1.782 per boundary, from a four-stream 750-byte CPU 3 calibration. These are fixed modeling weights, not a cycle bound or a speedup prediction.\n"
     yield f"Lean demand: {floors['steps'][0]:,} padded bit-updates and {floors['handoffs'][0]:,} lane handoffs. Each row minimizes pair orientation independently. The joint row requires one direction per pair, so the individual gaps cannot be added.\n"
     if remaining:
         yield "## Where to look next\n"
@@ -277,6 +300,7 @@ def report(fixture, d, log=None, run=None):
             ("steps", "Vector block-steps"),
             ("handoffs", "Logical handoffs"),
             ("joint", "Joint score"),
+            ("weighted", "Calibrated milli-points"),
         ]:
             _, minimum, _, fixed = floors[k]
             yield f"| {label} | {fixed:,} | {metrics[k] - fixed:,} | {fixed - minimum:,} |"
