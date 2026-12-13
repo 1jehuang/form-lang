@@ -1,5 +1,30 @@
 # Local Levenshtein comparison
 
+## Automatic [run history](../history.jsonl)
+
+From the repo root, label an iteration and view the chronological report:
+
+```sh
+LEV_NOTE='Retest planned batches' taskset -c 1 experiments/levenshtein/run.sh levenshtein-words.txt
+python3 experiments/levenshtein/lev_history.py
+```
+
+`run.sh`, `matrix/compare.py`, `search.py` and `xh.py` append one JSON line
+per completed timing group or GPU launch, including slower results, every
+mask variant and retest. Matrix skips and row failures are also logged.
+Rows from the same invocation share a run ID. No raw input text is stored.
+`LEV_NOTE` defaults to the Git subject. `*` marks a dirty source tree.
+Commit the appended lines alongside each optimization. Set `LEV_HISTORY`
+to a separate file for throwaway tests. Earlier milestones below predate
+automatic logging and are not reconstructed as individual measurements.
+
+Savings are `(baseline − current) / baseline`, compared with the preceding
+and first logged medians matching input digest, CPU model and affinity,
+protocol, implementation, sample count, variant and phase. Negative values
+are regressions. CPU load and clock speed can still vary. GPU screening times
+are separate from CPU results. Proof fields describe scope, not a fresh Lean
+check. The ranking below is a snapshot, not a rolling best-of table.
+
 From the checkout root on Linux x86-64 with AVX2 and POPCNT:
 
 ```sh

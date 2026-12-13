@@ -6,6 +6,7 @@
 from pathlib import Path
 import numpy as np
 import pyopencl as cl
+from lev_history import History
 
 OPS = ('vpand', 'vpor', 'vpxor', 'vpandn', 'vpaddq', 'vpsubq')
 
@@ -21,6 +22,7 @@ def decode(code, count):
 
 
 def search():
+    history = History('xh')
     gpu = next((d for p in cl.get_platforms() for d in p.get_devices(cl.device_type.GPU)), None)
     if gpu is None:
         raise RuntimeError('Xh synthesis requires an OpenCL GPU')
@@ -42,7 +44,11 @@ def search():
         # Commutative operands are ordered by register number in the kernel.
         reference = [('vpand', 0, 1), ('vpaddq', 1, 2), ('vpxor', 1, 3), ('vpor', 0, 4)]
         expected = [reference] if count == 4 else []
-        if [decode(code, count) for code in ids] != expected:
+        matches = [decode(code, count) for code in ids] == expected
+        history.record(f'Xh {count} gates', gpu=gpu.name, candidates=size, survivors=len(ids),
+                       kernel_ms=(ev.profile.end-ev.profile.start)/1e6, reference_match=matches,
+                       proof='MyersXh: isolated four-gate minimum, not GPU code')
+        if not matches:
             raise RuntimeError('GPU survivors differ from the reference search')
 
 

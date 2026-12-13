@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from lev_history import History, LOG
 REV = "48fce55eef1aab3d88cbc969ae0824d6fca31fcc"
 if len(sys.argv) < 4:
     sys.exit("usage: compare.py LANGUAGES_CHECKOUT TOOLS_DIRECTORY CPU [ROW ...]")
@@ -29,6 +31,7 @@ if (
 ):
     sys.exit("unexpected input bytes")
 words = sorted(fixture.decode("ascii").split(), key=len)
+history = History('matrix', SRC / 'levenshtein-words.txt', CPU)
 scratch = tempfile.TemporaryDirectory(dir=os.getenv("JCODE_SCRATCH_DIR"))
 work = Path(scratch.name)
 os.chdir(work)
@@ -78,6 +81,8 @@ def time_row(name, cmd, csv=False, units_per_ms=1):
             raise ValueError(rows)
         samples = [float(r[0]) / units_per_ms for r in rows[-3:]]
         timings[name] = statistics.median(samples)
+        history.record(name, median_ms=timings[name], samples_ms=samples, n=len(samples),
+                       validation='checksum 554324', proof='not end-to-end verified', upstream=REV)
         print(f"{name}: {statistics.median(samples):.3f} ms {samples}", flush=True)
     except (OSError, sp.SubprocessError, AssertionError, ValueError) as exc:
         if (
@@ -88,6 +93,7 @@ def time_row(name, cmd, csv=False, units_per_ms=1):
             skipped[name] = "AVX-512F unavailable"
             return
         print(str(exc)[:200], file=sys.stderr)
+        history.record(name, status='failed', error=type(exc).__name__)
         failed.append(name)
 
 
@@ -230,7 +236,8 @@ time_row(
 time_row("Python", pin + ["python3", "timer.py"] + words)
 time_row("Ruby", container + ["ruby", "/src/timer.rb"] + words)
 if not selected or "Form" in selected:
-    result = sp.check_output(pin + [HERE.parent / "run.sh", work / "words"], text=True)
+    result = sp.check_output(pin + [HERE.parent / "run.sh", work / "words"], text=True,
+                             env=dict(os.environ, LEV_PARENT_RUN=history.run_id, LEV_HISTORY=str(LOG)))
     print(result)
     if "72 words, 2556 pairs, sum 554324" not in result:
         sys.exit("unexpected Form result")
@@ -244,6 +251,7 @@ for name in sorted(timings, key=timings.get):
     print(f"| {name} | {timings[name]:.3f} |")
 for name, reason in skipped.items():
     if not selected or name in selected:
+        history.record(name, status='skipped', reason=reason)
         print(f"| {name} | not timed: {reason} |")
 failed.extend(selected - timings.keys() - skipped.keys() - {"Form"})
 if failed:
