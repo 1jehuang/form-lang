@@ -54,7 +54,7 @@ class Activation(unittest.TestCase):
             path.mkdir(mode=0o700)
         settings = dict(item.split('=', 1) for item in shlex.split(section('service')['Environment']))
         self.assertEqual(settings.pop('FORM_ANCHOR_ROOT'), '/srv/form-anchors')
-        settings.pop('PATH')  # Use the caller's preinstalled repository toolchain.
+        self.assertEqual(settings['PATH'], '/usr/bin')  # No Lake/Lean at request time.
         self.env = dict(os.environ, FORM_ANCHOR_ROOT=str(self.anchors), **settings)
         for key in ('LISTEN_PID', 'LISTEN_FDS', 'LISTEN_FDNAMES', 'PYTHONPATH', 'PYTHONHOME'):
             self.env.pop(key, None)

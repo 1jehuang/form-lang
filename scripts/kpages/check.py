@@ -27,7 +27,7 @@ def main():
         pinned[root + 24584:root + 24592] = bytes(8)
     if hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
-    return subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/kpages/Check.lean'] +
+    return subprocess.run([ROOT / '.lake/build/bin/formcheck'] +
                           (['--predict'] if args.predict else []),
                           cwd=ROOT, input=image).returncode
 

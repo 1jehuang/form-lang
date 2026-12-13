@@ -10,15 +10,14 @@ python3 -B scripts/formservice/test.py
 ```
 
 Use an unprivileged Linux user, a trusted checkout with the matching prebuilt
-`.lake/serverless/paired.elf` and Lean modules, the repository's installed
-Lake/Lean on PATH, `/usr/bin/python3`, QEMU TCG, prlimit and recent systemd
+`.lake/serverless/paired.elf` and `.lake/build/bin/formcheck`, `/usr/bin/python3`, QEMU TCG, prlimit and recent systemd
 tools (tested with 262). No builds, service manager calls or installation
 are required. The checkout path must fit a temporary UNIX socket name.
 
 The test verifies both units offline with generators disabled. It runs the
 storage preflight and uses `systemd-socket-activate --seqpacket --inetd`
 to exec the supervisor on first connection with the listener on stdin.
-It substitutes checkout and throwaway storage paths and the local PATH.
+It substitutes checkout and throwaway storage paths. The runtime PATH contains only `/usr/bin`.
 It checks a real guest result, rejection of a replay, then pauses a live
 checker guardian and sends TERM only to the supervisor. The lock must stay
 held through supervisor exit. After resume the checker and guardian must
@@ -37,8 +36,8 @@ size the limits under load on a separately authorized target.
   to that group. Never pass connected sockets between tenants. The static
   non-login `form-kernel` user and private group must be separate from clients.
 * Provide an immutable trusted `/opt/form-lang` including prebuilt artifacts,
-  and the pinned, offline toolchain at `/opt/form-lean/bin`. No home cache or
-  downloads. Keep procfs, pidfds, memfd sealing and executable JIT memory
+  including the native checker built by `lake build formcheck`. Keep the wrapper,
+  checker and image together. No home cache, toolchain or downloads at runtime. Keep procfs, pidfds, memfd sealing and executable JIT memory
   available for the guardian, checker and QEMU TCG. The sandbox does not
   isolate these trusted components from one another or from the lane stores.
 * Pre-provision `/var/lib/form-accounts` and `/srv/form-anchors` as 0700

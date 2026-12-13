@@ -1,0 +1,43 @@
+"""Compare the staged compiled checker with the independently interpreted source."""
+from pathlib import Path
+import struct
+import subprocess
+import unittest
+
+from paired import ROOT, encode
+
+
+class Verifier(unittest.TestCase):
+    def setUp(self):
+        self.baseline = bytearray((ROOT / '.lake/serverless/paired.elf').read_bytes())
+        self.baseline[0x8000:0x8000+2072] = encode(41, b'\x01', 1)
+        self.baseline[0x12000:0x12000+2072] = encode(0, b'\x02', 1)
+
+    def compare(self, raw, expected=None):
+        # Skip the envelope check to directly test rejection by both versions
+        # of the Lean checker. No modified image is executed.
+        verdicts = []
+        for cmd in [['lake', 'env', 'lean', '--run', 'scripts/kpages/Check.lean'],
+                    [str(ROOT / '.lake/build/bin/formcheck')]]:
+            run = subprocess.run([*cmd, '--predict'], input=raw, cwd=ROOT,
+                                 capture_output=True, timeout=40)
+            self.assertEqual(run.returncode, 1 if expected is None else 0, run.stderr)
+            if expected is not None:
+                self.assertEqual(run.stdout, expected)
+            verdicts.append((run.stdout, run.stderr))
+        self.assertEqual(*verdicts)
+
+    def test_predictions(self):
+        self.compare(self.baseline, b'42\n255\n')
+        for arg, data, gas, want in [(0, b'', 0, b'0'), (255, bytes([1])*256, 256, b'255'),
+                                     (1, b'\x01', 0, b'invalid'), (1, b'\xff', 1, b'invalid')]:
+            with self.subTest(length=len(data), gas=gas):
+                self.baseline[0x8000:0x8000+2072] = encode(arg, data, gas)
+                self.compare(self.baseline, want + b'\n255\n')
+
+    def test_rejection(self):
+        for offset in (0x8000, 0x8008, 0x8010, 0x12008, 0x19050, 0x7008, 0xa008, 0x19034):
+            with self.subTest(offset=hex(offset)):
+                raw = self.baseline.copy()
+                struct.pack_into('<Q', raw, offset, 257)
+                self.compare(raw)
