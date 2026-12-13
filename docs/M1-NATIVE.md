@@ -34,11 +34,21 @@ memory outside that region. At maximum input length the two publication
 words overlap the end of the input, but publication follows the final read.
 The proof uses separate code fetch and data memory as in `StepsF`.
 
+`NativeRuntime.total` in `Stage2/NativeReject.lean` handles arbitrary initial
+word memory when the record count fits the layout (0 through 2048). The
+runtime either succeeds on the whole span or stops at the first invalid
+record. `accepted_iff` identifies the accepted fields with canonical encodings
+of supported basic instructions. On rejection, `translator_rejects` proves
+status one, consumption through the offending record, the exact retained
+output prefix and no appended ECALL. The count is in records: an adapter must
+still reject truncated byte/word input before exposing memory to this ABI.
+These theorems concern the Form-to-RV64 translator, not the text parser.
+
 ## What is observed
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
-lake build FormLang.Stage2.NativeProof
+lake build FormLang.Stage2.NativeReject
 lake env lean --run scripts/NativeCompiler.lean test "$JCODE_SCRATCH_DIR/native-output"
 scripts/check-native-compiler.sh "$JCODE_SCRATCH_DIR/native-source-path"
 ```
@@ -67,8 +77,8 @@ On rejection the prior payload is left unchanged and no new ELF is written.
 
 ## Still required for original M1
 
-The successful stream theorem does not cover arbitrary malformed records
-or establish the native CPU execution of the translator itself.
+The fetched Form theorem does not establish native CPU execution of the
+translator itself or prove that the host suppresses publication on failure.
 Branch relocation, arbitrary 64-bit constants, native ELF construction in Sys,
 self-reproduction of the native compiler ELF, total malformed-byte parsing,
 and the host/loader/hardware proof chain remain open. Do not equate generation

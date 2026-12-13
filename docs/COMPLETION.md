@@ -65,7 +65,7 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 - [ ] M1.2 Prove all-input parser, AST and code generation agreement including malformed bytes.
 - [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water.
 - [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation.
-- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. **Partial:** `NativeRuntime.translator_fetched` proves the successful counted loop and publication on the Form ISA. See [native contract](M1-NATIVE.md).
+- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. **Partial:** `NativeRuntime.total` proves counted translation or first-record failure with cursor and status publication on the Form ISA. See [native contract](M1-NATIVE.md).
 - [ ] M1.6 Rebuild native compiler ELF byte-identically through two self-hosted generations.
 - [ ] M1.7 Remove Lean generation and host parser dependence from normal builds.
 - [ ] M1.8 Audit all reachable proof roots and reproducible seed provenance.

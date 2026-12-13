@@ -101,7 +101,7 @@ theorem reference (bs : List Basic) (ok : ∀ b ∈ bs, Supported (.basic b)) :
   obtain ⟨ys,code,words⟩ := lowered bs ok (bs.map Instr.basic) 0
   simp [lower,lowerProgram,no,lowerA,code,words,bind,Except.bind,pure,Except.pure]
 
-private theorem loaded {bs : List Basic} {m : Nat → Nat} {p : Nat}
+theorem loaded {bs : List Basic} {m : Nat → Nat} {p : Nat}
     (h : At m p (assemble (bs.map Instr.basic))) : Input bs m p := by
   induction bs generalizing p with
   | nil => trivial

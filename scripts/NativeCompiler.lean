@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Stage2.NativeLoop
+import FormLang.Stage2.NativeReject
 import FormLang.Stage2.Bootstrap
 
 /-! Executable gate for dynamic native output. Run after building NativeCompiler:
@@ -15,7 +15,9 @@ run_meta do
              ``NativeEncoding.word_exec, ``NativeFormat.rType_arith,
              ``NativeFormat.iType_arith, ``NativeProof.template_correct,
              ``NativeRuntime.codegen_run, ``NativeRuntime.reference,
-             ``NativeRuntime.fetched, ``NativeRuntime.translator_fetched] do
+             ``NativeRuntime.fetched, ``NativeRuntime.translator_fetched,
+             ``NativeRuntime.accepted_iff, ``NativeRuntime.translator_rejects,
+             ``NativeRuntime.total] do
     let axioms ← collectAxioms n
     for ax in axioms do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
