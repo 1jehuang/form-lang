@@ -69,12 +69,14 @@ def sysStep (first last second : Bool) : Builder Unit := do
     putOp (.readCarry 14 0)
     putOp (.readCarry 13 1)
     assign eq .bor eq 13
-  assign xh .band eq pv
-  assign xh .plus xh pv
-  assign xh .bxor xh pv
-  assign xh .bor xh eq
-  assign mh .band pv xh
-  mask ph pv xh mv
+  assign mh .band eq pv
+  assign ph .bor pv eq
+  assign xh .plus mh pv
+  assign ph .bxor ph 15
+  assign ph .andNot xh ph
+  assign xh .andNot xh pv
+  assign ph .bor ph mv
+  assign mh .bor mh xh
   unless last do
     let pos ← temp
     let neg ← temp
@@ -119,8 +121,8 @@ def asmStep (first last second : Bool) : List Op :=
   asm! simd { .lookup 2 second; .bin .bor 3 2 m; } ++
   (if first then [] else asm! simd { .readCarry 14 0; .readCarry 13 1; .bin .bor 2 2 13; }) ++
   asm! simd {
-    .bin .band 4 2 p; .bin .plus 4 4 p; .bin .bxor 4 4 p; .bin .bor 4 4 2;
-    .bin .band 5 p 4; .bin .bxor 6 p 15; .bin .andNot 6 4 6; .bin .bor 6 6 m;
+    .bin .band 5 2 p; .bin .bor 6 p 2; .bin .plus 4 5 p; .bin .bxor 6 6 15;
+    .bin .andNot 6 4 6; .bin .andNot 4 4 p; .bin .bor 6 6 m; .bin .bor 5 5 4;
   } ++ (if last then [] else asm! simd {
     .shr 7 6 63; .shr 8 5 63; .writeCarry 0 7; .writeCarry 1 8;
   }) ++ asm! simd { .bin .plus 6 6 6; .bin .plus 5 5 5; .bin .bor 6 6 14; } ++

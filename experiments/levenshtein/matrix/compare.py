@@ -88,6 +88,10 @@ def time_row(name, cmd, csv=False, units_per_ms=1, count=3):
         origin = ({"validation": "pairwise DP and checksum 554324", "shortcut": "unary",
                    "compiler": sp.check_output(["rustc", "--version"], text=True).strip()}
                   if name == RUST else {"validation": "checksum 554324", "upstream": REV})
+        if name == "Zig AVX2 Myers":
+            origin = {"validation": "pairwise DP and checksum 554324",
+                      "compiler": sp.check_output([TOOLS / "ziglang/zig", "version"], text=True).strip(),
+                      "driver": "vectors.cpp"}
         history.record(name, median_ms=timings[name], samples_ms=samples, n=len(samples),
                        proof="not end-to-end verified", **origin)
         print(f"{name}: {statistics.median(samples):.3f} ms {samples}", flush=True)

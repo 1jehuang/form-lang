@@ -74,8 +74,8 @@ macro "x86!" "{" lines:(ident (xOperand),* ";")* "}" : term => do
    rcx = horizontal carry pairs per text byte, r8 = final Pv/Mv vectors.
    First block injects (+1,0). Other blocks consume the preceding block's
    outgoing top bits. Final vertical differences sum to distance - text length.
-   Both mask updates negate the earlier operand before the late one arrives
-   (MyersOpt.witnesses, third identity), shortening the dependency chain. -/
+   Use the shared-sum factorization in MyersJoint.horizontal. YMM5 holds
+   Eq & Pv until the final Mh OR. YMM4 is dead after both ANDNOTs. -/
 def stepBlock (first last second : Bool) :=
   let loadByte := if second then x86! { movzx eax, "byte ptr [r9]"; inc r9; }
                   else x86! { movzx eax, "byte ptr [rdi]"; inc rdi; }
@@ -88,14 +88,14 @@ def stepBlock (first last second : Bool) :=
     vmovdqu ymm13, "[rcx+32]";
     vpor ymm2, ymm2, ymm13;
   }) ++ x86! {
-    vpand ymm4, ymm2, positive;
-    vpaddq ymm4, ymm4, positive;
-    vpxor ymm4, ymm4, positive;
-    vpor ymm4, ymm4, ymm2;
-    vpand ymm5, positive, ymm4;
-    vpxor ymm6, positive, ymm15;
+    vpand ymm5, ymm2, positive;
+    vpor ymm6, positive, ymm2;
+    vpaddq ymm4, ymm5, positive;
+    vpxor ymm6, ymm6, ymm15;
     vpandn ymm6, ymm4, ymm6;
+    vpandn ymm4, ymm4, positive;
     vpor ymm6, ymm6, negative;
+    vpor ymm5, ymm5, ymm4;
   } ++ (if last then "" else x86! {
     vpsrlq ymm7, ymm6, 63;
     vpsrlq ymm8, ymm5, 63;

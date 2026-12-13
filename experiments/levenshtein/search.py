@@ -58,26 +58,42 @@ def chains(history=None):
 
 def rewrite(text, first, second):
     for pos, neg in [('ymm0', 'ymm1'), ('ymm9', 'ymm10'), ('ymm11', 'ymm12'), ('ymm7', 'ymm8')]:
-        for path, dst, a, b, c in [(first, 'ymm6', pos, 'ymm4', neg),
+        for path, dst, a, b, c in [(first, 'ymm6', 'ymm2', 'ymm4', neg),
                                     (second, pos, 'ymm3', 'ymm6', 'ymm5')]:
             regs = dict(a=a, b=b, c=c, ones='ymm15', t=dst)
             def emit(seq):
                 return '\n'.join(f'{OPS[op]} {dst}, {regs[x]}, {regs[y]}' for op, x, y in seq)
-            original = emit(CURRENT)
-            if text.count(original) != {'ymm0': 24, 'ymm9': 18, 'ymm11': 12, 'ymm7': 6}[pos]:
-                raise ValueError('unexpected Myers loop shape')
-            text = text.replace(original, emit(path))
+            if dst == 'ymm6':
+                # PH uses a = Pv | Eq, b = sum. Keep a in the now-dead
+                # Eq register so paths starting with b cannot clobber a.
+                # Preserve the exact joint schedule for the control.
+                if path == CURRENT:
+                    continue
+                from joint.compare import variants
+                for width in 'qdw':
+                    original = list(variants(pos, neg, width))[1]
+                    if text.count(original) != {'q':4, 'd':1, 'w':1}[width] * {'ymm0':4, 'ymm9':3, 'ymm11':2, 'ymm7':1}[pos]:
+                        raise ValueError('unexpected joint horizontal update')
+                    ops = original.splitlines()
+                    ops[1] = f'vpor ymm2, {pos}, ymm2'
+                    ops[3:7] = [emit(path), ops[5]]
+                    text = text.replace(original, '\n'.join(ops))
+            else:
+                original = emit(CURRENT)
+                if text.count(original) != {'ymm0': 24, 'ymm9': 18, 'ymm11': 12, 'ymm7': 6}[pos]:
+                    raise ValueError('unexpected Myers loop shape')
+                text = text.replace(original, emit(path))
     return text
 
 
-def build_variants(d, paths, text):
+def build_variants(d, sources):
     # Rename both public and private loop symbols. Generate typed C++ tables
     # so the timed loop uses the same dispatch as the normal benchmark.
     tables = []
     with (d/'variants.s').open('w') as asm, (d/'variants.hpp').open('w') as header:
-        for index, (a,b) in enumerate(product(paths, repeat=2)):
+        for index, source in enumerate(sources):
             prefix = f'mask{index}_'
-            body = re.sub(r'\b(lev_|pair_|triple_|quad_)', prefix + r'\1', rewrite(text, a, b))
+            body = re.sub(r'\b(lev_|pair_|triple_|quad_)', prefix + r'\1', source)
             print(body, file=asm)
             names = [prefix + kind + suffix for kind in ('lev_', 'pair_', 'triple_', 'quad_')
                      for suffix in ('first_last', 'first', 'next', 'next_last', 'short32', 'short16')]
@@ -106,7 +122,7 @@ def search(words, d):
     order = list(product(range(len(paths)), repeat=2))
     random.Random(123).shuffle(order)
 
-    build_variants(d, paths, text)
+    build_variants(d, (rewrite(text, a, b) for a,b in product(paths, repeat=2)))
     with Popen([d/'sweep', words], stdin=PIPE, stdout=PIPE, text=True) as worker:
         header = worker.stdout.readline().strip()
         if not re.fullmatch(r'\d+ words, \d+ pairs, sum \d+', header):
@@ -117,7 +133,7 @@ def search(words, d):
         def measure(pair, phase='sweep'):
             print(pair[0]*len(paths)+pair[1], file=worker.stdin, flush=True)
             result = worker.stdout.readline()
-            if not history.native(result, variant=str(pair), phase=phase):
+            if not history.native(result, variant=str(pair), phase=phase, recurrence="joint"):
                 raise ValueError(f'missing timing for {pair}')
             ms = float(re.search(r'median (\S+) ms', result)[1])
             print(pair, ms, 'ms', flush=True)

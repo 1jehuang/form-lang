@@ -88,6 +88,8 @@ def report(rows):
         yield "\nZig AVX2 Myers uses a Zig four-lane kernel with the same C++ driver and pairwise checks as LLVM IR. Zig without AVX2 in the label is the separate scalar DP baseline."
     yield "\nForm x86!, C++ AVX2 and LLVM IR use Myers. The scalar and Mk SIMD entries use Wagner-Fischer. These are local implementations, not a reproduction of the chart."
     yield "## Form x86! · all 64 mask pairs (Super Optimization search)"
+    if any(r.get("recurrence") == "joint" for r in rows):
+        yield "The two horizontal masks now share a sum. (0, 0) uses the original Boolean chains on that new factorization, not the previous full recurrence. See joint/retest.py for the independent old-versus-new comparison."
     yield "Row = first mask, column = second mask. Each cell is a 51-call median with planned batches. (0, 0) is the original mask sequence, (0, 4) changes the second mask and (4, 4) changes both. The fastest sweep result is **not** an independent confirmation."
     yield "| First / second | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |"
     yield "|---:|" + "---:|" * 8
