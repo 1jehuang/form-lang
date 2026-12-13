@@ -56,7 +56,7 @@ def run(*args):
     sp.run(args, check=True)
 
 
-def time_row(name, cmd, csv=False):
+def time_row(name, cmd, csv=False, units_per_ms=1):
     if selected and name not in selected:
         return
     print(name, flush=True)
@@ -75,7 +75,7 @@ def time_row(name, cmd, csv=False):
                 raise ValueError(rows)
         if not all(int(r[-1]) == 554324 for r in rows):
             raise ValueError(rows)
-        samples = [float(r[0]) for r in rows[-3:]]
+        samples = [float(r[0]) / units_per_ms for r in rows[-3:]]
         timings[name] = statistics.median(samples)
         print(f"{name}: {statistics.median(samples):.3f} ms {samples}", flush=True)
     except (OSError, sp.SubprocessError, AssertionError, ValueError) as exc:
@@ -147,6 +147,12 @@ if not (SRC / "rust/target/release/run").exists():
         "--bin",
         "run",
     )
+if not selected or selected.intersection({"Mk scalar", "Mk SIMD"}):
+    mk = TOOLS / "mk-0.12.0-x86_64-linux/bin/mk"
+    shutil.copy(HERE / "distance.mk", ".")
+    run(mk, "build", "-release", "-cpu", "native", "-o", "mk-run", "distance.mk")
+    for label, mode in [("Mk scalar", "scalar"), ("Mk SIMD", "packed")]:
+        time_row(label, pin + ["./mk-run", mode] + words, units_per_ms=1_000_000)
 for name, exe in [
     ("C", "./c-run"),
     ("Rust", SRC / "rust/target/release/run"),
@@ -203,7 +209,7 @@ if not selected or "Form" in selected:
     native_rows = re.findall(r"^(.+?) median ([0-9.]+) ms", result, re.MULTILINE)
     for label, ms in native_rows:
         timings[label] = float(ms)
-    if len(native_rows) != 6 or (not selected and len(timings) != 20):
+    if len(native_rows) != 6 or (not selected and len(timings) != 22):
         failed.append("incomplete matrix")
 print("| Implementation | Median ms |\n|---|---:|")
 for name in sorted(timings, key=timings.get):
