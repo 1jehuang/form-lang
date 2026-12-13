@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootRestore
+import FormLang.Architecture.BootInterference
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -144,7 +144,8 @@ run_meta do
       ``BootTSS.installed, ``BootTSS.selected, ``BootTSS.launched, ``BootTSS.write_frame,
       ``BootTSS.resume_stack, ``BootTSS.first, ``BootRestore.returns,
       ``BootRestore.delayed, ``BootRestore.roundtrip, ``BootRestore.dispatch_retains,
-      ``BootRestore.timer_return] do
+      ``BootRestore.timer_return, ``BootRestore.reset_retains, ``BootRestore.peer_save_retains,
+      ``BootRestore.Interval.retained, ``BootRestore.interrupted] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
