@@ -66,4 +66,31 @@ theorem handler_dispatch (csr : Nat → Nat) (t : RSt) :
     rfl
   · exact ⟨rfl,rfl,rfl,rfl,rfl⟩
 
+/-- Conservative report control flow, allowing both outcomes at every BNE.
+Only the two decimal loop branches, the terminal JAL x0,0 and straight-line
+opcodes used in the reports are accepted. No nested traps or code mutation. -/
+def successors (pc w : Nat) : List Nat :=
+  if w = 0xfe0416e3 then [pc+1, pc-5]
+  else if w = 0xff069ae3 then [pc+1, pc-3]
+  else if w = 0x6f then [pc]
+  else if w % 128 ∈ [3, 19, 27, 35, 51, 55] || (w % 128 = 0x73 && w / 4096 % 256 = 2) then [pc+1]
+  else []
+
+private def confined (x : Nat × Nat) : Bool :=
+  let (w, pc) := x
+  let edges := successors pc w
+  !edges.isEmpty && edges.all fun q => decide (7 ≤ q ∧ q < 200 ∧ (q < 142 ↔ pc < 142))
+
+private theorem reports_closed : ((faultWords ++ successWords).zipIdx 7).all confined = true := by
+  decide +kernel
+
+/-- Every instruction in either report has a recognized successor set and
+all possible next PCs stay in the same report, even if poweroff is ignored. -/
+theorem report_separation {pc w : Nat} (lo : 7 ≤ pc) (fetch : handler[pc]? = some w) :
+    successors pc w ≠ [] ∧ ∀ q ∈ successors pc w, 7 ≤ q ∧ q < 200 ∧ (q < 142 ↔ pc < 142) := by
+  rw [handler_layout, List.getElem?_append_right (show prefixWords.length ≤ pc from lo)] at fetch
+  have h := List.all_eq_true.mp reports_closed (w,pc)
+    (List.mk_mem_zipIdx_iff_le_and_getElem?_sub.mpr ⟨lo,fetch⟩)
+  simpa [confined,List.all_eq_true] using h
+
 end FormLang.Stage2.NativeMonitor
