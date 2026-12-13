@@ -132,3 +132,39 @@ theorem scan (k : Mask) (top cursor extra : Bytes) (saved count : Nat)
   omega
 
 end FormLang.MyersLeftEdge
+
+namespace FormLang.MyersLeftEdge
+open MyersCorridor MyersFrontier
+
+/-- Sharpness of the scalar certificate (not of the algorithm): before the
+    cut every source has a lower bound strictly above T. If the certificate
+    e is the only information retained, the very next source cannot be
+    ruled out by this inequality. We cap the advance at row p. -/
+theorem maximal (p T e j : Nat) (inRow : j < p) :
+    j < cut p T e ↔ T < e + 2*(p-j) := by
+  unfold cut
+  omega
+
+/-- At any stopping depth, retaining the last scanned lower bound rather
+    than the unknown exact excess at the newly excluded end is sound. -/
+theorem forgo (k : Mask) (top cursor tail : Bytes) (e : Nat)
+    (lb : e + top.length ≤ restricted k top cursor + cursor.length) :
+    e + top.length ≤ restricted k top (tail ++ cursor) + (tail ++ cursor).length :=
+  Nat.le_trans lb (monotone k top cursor tail)
+
+/-- A lower bound at the previous cut is sufficient to restart the next
+    block. No carry before the previous cut has to be read again. -/
+theorem restart (k : Mask) (top text cursor rows : Bytes) (T e : Nat)
+    (pos : cursor <:+ text) (safe : SafePrefix k top text T cursor.length)
+    (known : e + top.length ≤ restricted k top cursor + cursor.length)
+    (off : ∀ i, top.length ≤ i → i < (rows ++ top).length →
+      ∀ j < cursor.length, k i j = false) :
+    SafePrefix k (rows ++ top) text T (cut (rows ++ top).length T e) := by
+  apply advance k _ _ cursor T e pos _ (inherit_floor k top cursor rows e known off)
+  intro ys sub lt
+  have old := safe ys sub lt
+  have h := envelope k top ys rows []
+  simp only [List.nil_append] at h
+  omega
+
+end FormLang.MyersLeftEdge

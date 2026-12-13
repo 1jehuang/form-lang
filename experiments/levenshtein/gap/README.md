@@ -19,11 +19,13 @@ search trials do not collect it. `LEV_HISTORY` can point at a separate log.
 
 ## Active algorithm and control
 
-The diagnostic runs the same compiled sweeps four times: full, with
+The diagnostic runs the same compiled sweeps six times: full, with
 [diagonal pruning](../band/README.md), with the additional
-[alphabet certificate](../weighted/README.md), and with the [score frontier](../frontier/README.md).
-The final step shortens the right boundary without an extra scan or a change
-in the number of retries. The alphabet check may eliminate
+[alphabet certificate](../weighted/README.md), with the [right frontier](../frontier/README.md),
+with staggered streams, then with the [sliding left cut](../left_boundary/README.md).
+Staggering conserves vector work by lane width. The final step also scans raw
+carry slots in C++; that traffic is reported separately from assembly traffic.
+Both frontier controls require equal kernel call counts. The alphabet check may eliminate
 complete suffix groups from 16-bit Myers batches. The replacement SIMD scan
 is timed but not included in the assembly-only instruction totals. The full-grid certificate is applied
 only to the unclipped control. For the active algorithm the report counts

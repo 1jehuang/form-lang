@@ -60,6 +60,13 @@ lake env lean --run experiments/levenshtein/CheckSimd.lean
 
 See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
 
+### Sliding left boundary
+
+[The mirrored cut](left_boundary/README.md) reuses the raw carry bits from
+columns being dropped. The driver can safely advance the left edge up to four
+times per block. `--slide` isolates this change; the gap trace also reports the
+additional scan traffic outside the assembly kernels.
+
 ### Score-driven frontier
 
 On the long equal-length groups, the driver uses completed block scores

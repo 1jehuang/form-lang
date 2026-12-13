@@ -6,18 +6,20 @@ All three surfaces matched scalar DP and produced identical dispatch traces and 
 
 ## Active algorithm vs full-sweep control
 
-| Resource | Full control | Corridor | + Alphabet | + Frontier | Total saved |
-|---|---:|---:|---:|---:|---:|
-| Vector block-steps | 934,613 | 758,837 | 740,087 | 708,212 | 226,401 |
-| Of which: nine-word windows | 0 | 0 | 0 | 0 | 0 |
-| External carry slots read | 708,750 | 558,765 | 558,765 | 526,890 | 181,860 |
-| External carry slots written | 708,750 | 562,947 | 562,947 | 531,072 | 177,678 |
+| Resource | Full control | Corridor | + Alphabet | + Right | + Left | Total saved |
+|---|---:|---:|---:|---:|---:|---:|
+| Vector block-steps | 934,613 | 758,837 | 740,087 | 708,212 | 663,551 | 271,062 |
+| Of which: nine-word windows | 0 | 0 | 0 | 0 | 0 | 0 |
+| External carry slots read | 708,750 | 558,765 | 558,765 | 526,890 | 482,229 | 226,521 |
+| External carry slots written | 708,750 | 562,947 | 562,947 | 531,072 | 502,776 | 205,974 |
 
 Staggered single-block dispatch: 26 calls interleaved 8,900 vector steps across unequal lengths. The equal-only trace confirms identical work per lane width.
 
 The alphabet certificate avoided 18,750 additional Myers steps. Its own C++ SIMD scan costs time but is not a Myers block-step. The full control has neither shortcut.
 
-The right frontier reuses already computed lane scores (`MyersFrontier.block_certificate`) and avoids 31,875 more vector steps. The left margin and trial acceptance threshold are unchanged.
+The right frontier reuses already computed lane scores (`MyersFrontier.block_certificate`) and avoids 31,875 more vector steps.
+
+The left cut (`MyersLeftEdge.trial`) avoids 44,661 more vector steps. The timed C++ scan additionally reads 42,240 carry slots (2,703,360 operand bytes, outside the assembly counts). The retry threshold is unchanged.
 
 The corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`) and skewed groups (`MyersSkew.forward_tile_exact`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.
 
@@ -56,41 +58,19 @@ The isolated vertical transfer needs **3 Boolean gates and uses 3** (zero gap). 
 | Resource | Observed or reconstructed | Optimality gap |
 |---|---:|---|
 | Assembly kernel invocations | 429 | Unknown |
-| Assembly instructions, kernels only | 17,683,355 | Unknown |
-| Profile bytes loaded | 22,662,784 | Unknown |
-| Carry bytes loaded + stored | 67,709,568 | Unknown |
+| Assembly instructions, kernels only | 16,496,829 | Unknown |
+| Profile bytes loaded | 21,233,632 | Unknown |
+| Carry bytes loaded + stored | 63,040,320 | Unknown |
 | Register-only handoffs | 7,801 | Unknown |
 | End-to-end CPU cycles | Not measured here | Unknown |
-| Sys AVX2 median | 1156.440 µs | Unknown |
-| asm! AVX2 median | 1156.930 µs | Unknown |
-| x86! AVX2 median | 1156.760 µs | Unknown |
+| Sys AVX2 median | 1118.190 µs | Unknown |
+| asm! AVX2 median | 1123.360 µs | Unknown |
+| x86! AVX2 median | 1117.700 µs | Unknown |
 
-Timing source: `daaf93bef2b64619874c3be85ea1d718`, core 2, 33 calls per surface, revision `635486501`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
+Timing source: `656c2436d76a45a1a68e33cd591b2ffd`, core 3, 33 calls per surface, revision `b5501cebf`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
 
 Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Kernel counts exclude C++ planning, profile construction, boundary initialization, output and calls into assembly.
 
 Kernel SHA-256: `3f30da8e5fc173a1158c4a89df019af37ca77192f4c62f6fd171b24f3d7796b0`
 
 Lean: `MyersGap.lowerBound`, `within`, `fullSweepGap` and `tight` prove the capacity model. Dispatch counting and its correspondence to the model are checked experimentally, not proved end to end.
-
-## Assumption ledger · proof models, not measured times
-
-**Fresh nine-word table.** The interface emits at most four new pair results per round.
-The proof removes 2 extra restrictions: Use exactly our schedule; Emit at most 36 pair results.
-The certified schedule needs 36 results and 9 rounds. Zero gap on this interface only (`Materialize.exact`).
-
-**Radius model.** Nine arbitrary 750-byte words, one fresh table, four lanes per sweep, 64-row blocks. Each operation selects one radius for all pairs. Guards and setup are free. This is a separate model even when the measured fixture has a different shape.
-
-* Full grid: 81,000 steps. Retained rule: Every sweep radius ≥ 704. The weaker radius ≥ 375 guard is redundant here. Removing the full-grid rule breaks the bound (`weaker_insufficient`).
-* Counterexample: radius 375 is correct for every such input and saves 17,361 steps. Radius 374 saves a further 99 steps (`narrower`). Neither old floor transfers.
-* Same-scope comparison, allowing all radii and adaptive guards (`progress_gap`, `upper_savings`):
-
-| Correct radius | Steps | Sharp uniform floor | Gap to floor |
-|---:|---:|---:|---:|
-| 704 | 81,000 | 6,750 | 74,250 |
-| 375 | 63,639 | 6,750 | 56,889 |
-| 374 | 63,540 | 6,750 | 56,790 |
-
-An all-equal input attains the uniform floor (`adaptive_price`, `uniform_ceiling`). The gap is a ceiling on possible savings, not a prediction. Next: derive input-dependent bounds or change the model.
-
-**Machine optimality: open.** No cost-complete transfer to arbitrary native programs or CPU time is supplied. An empty extra-rule ledger never removes interface assumptions.
