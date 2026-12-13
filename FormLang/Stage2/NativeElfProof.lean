@@ -411,4 +411,275 @@ theorem package_elf (s : MSt) (alloc : Nat) (ws : List Nat)
     show seg+4096 = payload from rfl,read_payload s _ ws hw,count,elf_pre _ bound]
   unfold bootImage Rv64.words32
   rw [List.flatMap_append]
+
+/-! ## Agreement of the fixed segment with the reference flat image -/
+
+private def putRange (a : Array Nat) (p start n : Nat) (f : Mem) :=
+  (List.range' start n).foldl (fun b i => b.set! (p+i) (f i)) a
+
+private theorem putRange_len (a : Array Nat) (p start n : Nat) (f : Mem) :
+    (putRange a p start n f).toList.length = a.toList.length := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    unfold putRange at *
+    rw [List.range'_1_concat,List.foldl_append,List.foldl_cons,List.foldl_nil,
+      Array.toList_set!,List.length_set,ih]
+
+private theorem putRange_get (a : Array Nat) (p start n : Nat) (f : Mem) (i : Nat)
+    (h : i < (putRange a p start n f).toList.length) :
+    (putRange a p start n f).toList[i] =
+      if p+start ≤ i ∧ i < p+start+n then f (i-p) else a.toList[i]'(by rwa [putRange_len] at h) := by
+  induction n with
+  | zero => rw [ite_eq_right (by omega)]; rfl
+  | succ n ih =>
+    have eq : putRange a p start (n+1) f = (putRange a p start n f).set! (p+(start+n)) (f (start+n)) := by
+      simp only [putRange,List.range'_1_concat,List.foldl_append,List.foldl_cons,List.foldl_nil]
+    simp only [eq,Array.toList_set!,List.getElem_set,ih] at *
+    split
+    · subst i; rw [ite_eq_left (by omega),Nat.add_sub_cancel_left]
+    · split <;> split <;> first | rfl | omega
+
+private def skeleton :=
+  (((Array.replicate 1536 0).set! 1 (Rv64.pteTable Rv64.L1)).set! 2
+    (Rv64.pteLeafRWX Rv64.RAM)).set! 512 (Rv64.pteTable Rv64.L0)
+private def dataPTE (i : Nat) :=
+  Rv64.pteLeafRW (if i = uart then Rv64.UART_PA else Rv64.DATA_PA + 4096*i)
+private def megaPTE (i : Nat) := Rv64.pteLeafRW (Rv64.BIG_PA + 0x200000*i)
+
+private theorem tables_eq : Rv64.pageTables =
+    putRange (putRange skeleton 1024 0 512 dataPTE) 512 1 63 megaPTE := by
+  unfold Rv64.pageTables
+  simp only [Std.Legacy.Range.forIn_eq_forIn_range',List.forIn_pure_yield_eq_foldl]
+  rfl
+
+private theorem tables_len : Rv64.pageTables.toList.length = 1536 := by
+  rw [tables_eq,putRange_len,putRange_len]
+  simp only [skeleton,Array.toList_set!,List.length_set,Array.toList_replicate,List.length_replicate]
+
+private def pte (i : Nat) :=
+  if 513 ≤ i ∧ i < 576 then megaPTE (i-512) else
+  if 1024 ≤ i ∧ i < 1536 then dataPTE (i-1024) else
+  if 512 = i then Rv64.pteTable Rv64.L0 else
+  if 2 = i then Rv64.pteLeafRWX Rv64.RAM else
+  if 1 = i then Rv64.pteTable Rv64.L1 else 0
+
+private theorem tables_list : Rv64.pageTables.toList = (List.range 1536).map pte := by
+  apply List.ext_getElem
+  · rw [tables_len,List.length_map,List.length_range]
+  intro i hi _
+  simp only [List.getElem_map,List.getElem_range,tables_eq,putRange_get,skeleton,
+    Array.toList_set!,List.getElem_set,Array.toList_replicate,List.getElem_replicate]
+  rfl
+
+private theorem leaf_add (p i : Nat) :
+    Rv64.pteLeafRW (p + 4096*i) = Rv64.pteLeafRW p + i*1024 := by
+  unfold Rv64.pteLeafRW
+  rw [← Nat.shiftLeft_add_eq_or_of_lt (by decide : 0xc7 < 2^10),
+      ← Nat.shiftLeft_add_eq_or_of_lt (by decide : 0xc7 < 2^10),
+      Nat.shiftLeft_eq,Nat.shiftLeft_eq,Nat.shiftRight_eq_div_pow,Nat.shiftRight_eq_div_pow]
+  omega
+
+private theorem pte_eq (i : Nat) : pte i =
+    (if i = 1032 then Rv64.pteLeafRW Rv64.UART_PA else
+    if 1024 ≤ i ∧ i < 1536 then small+(i-1024)*1024 else
+    if 513 ≤ i ∧ i < 576 then mega+(i-513)*524288 else
+    if 512 = i then Rv64.pteTable Rv64.L0 else
+    if 2 = i then Rv64.pteLeafRWX Rv64.RAM else
+    if 1 = i then Rv64.pteTable Rv64.L1 else 0) := by
+  unfold pte
+  by_cases hm : 513 ≤ i ∧ i < 576
+  · rw [ite_eq_left hm,ite_eq_right (show i ≠ 1032 by omega),
+      ite_eq_right (show ¬(1024 ≤ i ∧ i < 1536) by omega),ite_eq_left hm]
+    unfold megaPTE mega
+    rw [show Rv64.BIG_PA + 0x200000*(i-512) = Rv64.BIG_PA + 0x200000 + 4096*(512*(i-513)) by omega,
+      leaf_add]; omega
+  rw [ite_eq_right hm]
+  by_cases hd : 1024 ≤ i ∧ i < 1536
+  · rw [ite_eq_left hd,ite_eq_left hd]
+    unfold dataPTE small; rw [show uart = 8 by decide +kernel]
+    simp only [show i-1024 = 8 ↔ i = 1032 by omega]; split
+    · rfl
+    · exact leaf_add _ _
+  rw [ite_eq_right hd,ite_eq_right (show i ≠ 1032 by omega),ite_eq_right hd,ite_eq_right hm]
+
+private theorem pte_bound (i : Nat) : pte i < 2^32 := by
+  rw [pte_eq]
+  simp only [show small = 537133255 by decide +kernel,show mega = 545784007 by decide +kernel]
+  repeat' split
+  all_goals first | decide +kernel | omega
+
+private theorem tbl_lo (i : Nat) : tbl (fun _ => 0) (root + i*2) = pte i := by
+  rw [pte_eq]
+  unfold tbl l0 l1
+  rw [show uart = 8 by decide +kernel]
+  generalize root = p
+  simp only [upd,patch]
+  have e1 : p+i*2 = p+1024+1024+2*8 ↔ i = 1032 := by omega
+  have e2 : (p+1024+1024 ≤ p+i*2 ∧ p+i*2 < p+1024+1024+512*2 ∧
+    (p+i*2-(p+1024+1024))%2 = 0) ↔ 1024 ≤ i ∧ i < 1536 := by omega
+  have e3 : (p+1024+2 ≤ p+i*2 ∧ p+i*2 < p+1024+2+63*2 ∧
+    (p+i*2-(p+1024+2))%2 = 0) ↔ 513 ≤ i ∧ i < 576 := by omega
+  simp only [e1,e2,e3,show (p+i*2-(p+1024+1024))/2 = i-1024 by omega,
+    show (p+i*2-(p+1024+2))/2 = i-513 by omega,show p+i*2 = p+1024 ↔ 512 = i by omega,
+    show p+i*2 = p+4 ↔ 2 = i by omega,show p+i*2 = p+2 ↔ 1 = i by omega]
+
+private theorem tbl_hi (i : Nat) : tbl (fun _ => 0) (root+i*2+1) = 0 := by
+  unfold tbl l0 l1
+  rw [show uart = 8 by decide +kernel]
+  generalize root = p
+  simp only [patch,upd]
+  repeat' first | rw [ite_eq_right (by omega)] | rfl
+
+private theorem fixed_table (a : Nat) (h : root ≤ a) : fixed a = tbl (fun _ => 0) a := by
+  apply tbl_congr
+  have hb := boot_fits
+  have hh := handler_fits
+  unfold root at h
+  generalize seg = p at *
+  rw [paste_frame (p+512) Rv64.handler _ a (.inr (by omega)),
+    paste_frame p boot _ a (.inr (by omega))]
+
+private theorem read_pair (i : Nat) :
+    Rv64.words32 (readWords fixed (root+i*2) 2) = Rv64.le (pte i) 8 := by
+  rw [le_size _ (pte_bound i)]
+  change Rv64.words32 [fixed (root+i*2),fixed (root+i*2+1)] = _
+  rw [fixed_table _ (by omega),fixed_table _ (by omega),tbl_lo,tbl_hi]
+  simp only [Rv64.words32,List.flatMap_cons,List.flatMap_nil,List.append_nil]
+
+private theorem read_pairs (n : Nat) : Rv64.words32 (readWords fixed root (n*2)) =
+    ((List.range n).map pte).flatMap (Rv64.le · 8) := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    rw [Nat.succ_mul,read_split,List.range_succ,List.map_append,List.flatMap_append]
+    unfold Rv64.words32 at *
+    rw [List.flatMap_append,ih]
+    simp only [List.map_cons,List.map_nil,List.flatMap_cons,List.flatMap_nil,List.append_nil]
+    rw [← read_pair]; rfl
+
+private theorem read_stub (p : Nat) (ws : List Nat) (h : ws.length ≤ 512)
+    (e : ∀ i, i < 512 → fixed (p+i) = paste p ws (fun _ => 0) (p+i)) :
+    readWords fixed p 512 = ws ++ List.replicate (512-ws.length) 0 := by
+  have eq : readWords fixed p ws.length = ws := by
+    apply List.ext_getElem
+    · simp [readWords]
+    intro i _ hi
+    simp only [readWords,List.getElem_map,List.getElem_range]
+    rw [e i (by omega)]
+    simp only [paste,patch,Nat.mul_one,Nat.add_lt_add_iff_left,
+      Nat.add_sub_cancel_left,Nat.div_one,Nat.mod_one,hi,ite_true,and_true,Nat.le_add_right]
+    rw [getElem!_pos _ _ (by simpa using hi),List.getElem_toArray]
+  have tail : readWords fixed (p+ws.length) (512-ws.length) = List.replicate (512-ws.length) 0 := by
+    apply List.ext_getElem
+    · simp [readWords]
+    intro i hi _
+    simp only [readWords,List.length_map,List.length_range] at hi
+    simp only [readWords,List.getElem_map,List.getElem_range,List.getElem_replicate,Nat.add_assoc]
+    rw [e _ (by omega),paste_frame _ _ _ _ (.inr (by omega))]
+  exact (congrArg (readWords fixed p) (Nat.add_sub_of_le h).symm).trans
+    ((read_split ..).trans (by rw [eq,tail]))
+
+private theorem read_boot : readWords fixed seg 512 = boot ++ List.replicate (512-boot.length) 0 := by
+  apply read_stub _ _ boot_fits
+  intro i h
+  unfold fixed
+  rw [tbl_frame _ _ (.inl (by unfold root; omega)),paste_frame _ _ _ _ (.inl (by omega))]
+
+private theorem read_handler : readWords fixed (seg+512) 512 =
+    Rv64.handler ++ List.replicate (512-Rv64.handler.length) 0 := by
+  apply read_stub _ _ handler_fits
+  intro i h
+  unfold fixed
+  rw [tbl_frame _ _ (.inl (by unfold root; omega))]
+  apply paste_congr
+  have hb := boot_fits
+  generalize seg = p
+  rw [paste_frame _ _ _ _ (.inr (by omega))]
+
+private def padded (ws : List Nat) :=
+  Rv64.words32 ws ++ List.replicate (2048-(Rv64.words32 ws).length) 0
+
+private theorem words_append (xs ys : List Nat) :
+    Rv64.words32 (xs ++ ys) = Rv64.words32 xs ++ Rv64.words32 ys := List.flatMap_append
+
+private theorem words_pad (ws : List Nat) :
+    Rv64.words32 (ws ++ List.replicate (512-ws.length) 0) = padded ws := by
+  rw [words_append,bytes_zeros,padded,words_length,Nat.sub_mul]
+
+private def tableBytes := Rv64.pageTables.toList.flatMap (Rv64.le · 8)
+
+private theorem fixed_bytes : Rv64.words32 (readWords fixed seg 4096) =
+    padded boot ++ padded Rv64.handler ++ tableBytes := by
+  rw [show 4096 = 1024+1536*2 from rfl,read_split,words_append,show seg+1024 = root from rfl,
+    read_pairs,← tables_list,show 1024 = 512+512 from rfl,read_split,read_boot,read_handler,
+    words_append,words_pad,words_pad]
+  rfl
+
+private def copyBytes (a : Array UInt8) (off : Nat) (bs : List UInt8) (j : Nat := 0) :=
+  (bs.zipIdx j).foldl (fun b (x,i) => b.set! (off+i) x) a
+
+private theorem copy_spec (a : Array UInt8) (off : Nat) (bs : List UInt8) (j : Nat)
+    (pre : List UInt8) (n : Nat) (len : pre.length = off+j)
+    (ha : a.toList = pre ++ List.replicate (bs.length+n) 0) :
+    (copyBytes a off bs j).toList = pre ++ bs ++ List.replicate n 0 := by
+  induction bs generalizing a j pre with
+  | nil => simpa [copyBytes] using ha
+  | cons x xs ih =>
+    unfold copyBytes
+    rw [List.zipIdx_cons,List.foldl_cons]
+    have step : (a.set! (off+j) x).toList = (pre ++ [x]) ++ List.replicate (xs.length+n) 0 := by
+      rw [Array.toList_set!,ha,List.set_append_right _ _ (by omega),len,Nat.sub_self,
+        List.length_cons,Nat.succ_add,List.replicate_succ]
+      simp
+    simpa [copyBytes] using ih _ (j+1) (pre ++ [x]) (by simp [len,Nat.add_assoc]) step
+
+private theorem copy_stub (a : Array UInt8) (off : Nat) (ws : List Nat) (pre : List UInt8)
+    (n : Nat) (len : pre.length = off) (hw : ws.length ≤ 512)
+    (ha : a.toList = pre ++ List.replicate (2048+n) 0) :
+    (copyBytes a off (Rv64.words32 ws)).toList = pre ++ padded ws ++ List.replicate n 0 := by
+  have bound : (Rv64.words32 ws).length ≤ 2048 := by rw [words_length]; omega
+  rw [copy_spec _ _ _ 0 pre (2048-(Rv64.words32 ws).length+n) len (by
+    rw [show (Rv64.words32 ws).length + (2048-(Rv64.words32 ws).length+n) = 2048+n by omega,ha])]
+  rw [padded,List.append_assoc,List.append_assoc,List.append_assoc,List.replicate_append_replicate]
+
+private theorem table_len : tableBytes.length = 12288 := by
+  have eq (l : List Nat) : (l.flatMap (Rv64.le · 8)).length = l.length * 8 := by
+    induction l with
+    | nil => rfl
+    | cons x xs ih =>
+      rw [List.flatMap_cons,List.length_append,ih,List.length_cons,Nat.succ_mul,
+        show (Rv64.le x 8).length = 8 from rfl,Nat.add_comm]
+  rw [tableBytes,eq,tables_len]
+
+private theorem padded_len (ws : List Nat) (hw : ws.length ≤ 512) : (padded ws).length = 2048 := by
+  rw [padded,List.length_append,List.length_replicate,words_length]; omega
+
+private def reference := copyBytes (copyBytes (copyBytes (Array.replicate 16384 0) 0
+  (Rv64.words32 boot)) 2048 (Rv64.words32 Rv64.handler)) 4096 tableBytes
+
+private theorem reference_eq : reference.toList = Rv64.words32 (readWords fixed seg 4096) := by
+  have first := copy_stub (Array.replicate 16384 0) 0 boot [] 14336 rfl boot_fits
+    (by rw [Array.toList_replicate,List.nil_append])
+  rw [List.nil_append] at first
+  have second := copy_stub _ 2048 Rv64.handler (padded boot) 12288 (padded_len _ boot_fits) handler_fits first
+  have len : (padded boot ++ padded Rv64.handler).length = 4096 := by
+    rw [List.length_append,padded_len _ boot_fits,padded_len _ handler_fits]
+  rw [fixed_bytes,reference,copy_spec _ _ _ 0 _ 0 len (by rw [table_len]; exact second),
+    List.replicate_zero,List.append_nil]
+
+/-- Relocation success and the packager limit suffice for the reference image to
+succeed, with precisely the bytes used by `package_elf`. -/
+theorem image_eq (C : List Instr) (ws : List Nat) (hw : Rv64.Reloc.words C = .ok ws)
+    (hm : ws.length ≤ maxWords) : Rv64.image C = .ok (bootImage ws) := by
+  have hb : ¬(Rv64.boot (Rv64.RAM+0x800)).length*4 > 0x800 := by
+    change ¬boot.length*4 > 2048; have := boot_fits; omega
+  have hh : ¬Rv64.handler.length*4 > 0x800 := by have := handler_fits; omega
+  have hp : ¬(Rv64.words32 ws).length > 0xec000 := by rw [words_length]; unfold maxWords at hm; omega
+  have e : reference ++ (Rv64.words32 ws).toArray = (bootImage ws).data := by
+    apply Array.toList_inj.mp
+    rw [Array.toList_append,reference_eq,List.toList_toArray,bootImage,words_append]
+  simp only [Rv64.image,hw,bind,Except.bind,hb,hh,hp,↓reduceIte,pure,Except.pure]
+  change Except.ok (ε := String) (ByteArray.mk (reference ++ (Rv64.words32 ws).toArray)) = _
+  rw [e]
 end FormLang.Stage2.NativeElf
