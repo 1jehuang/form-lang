@@ -157,7 +157,7 @@ import FormLang.SelfHost
 import FormLang.Front.Syntax
 import FormLang.Front.Machine
 import FormLang.Stage1.Proof
-import FormLang.Stage2.Bootstrap
+import FormLang.Stage2.PrefixCheck
 import FormLang.Backend.Rv64Proof
 import FormLang.Backend.X64Abi
 import FormLang.Backend.X64Sys

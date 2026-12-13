@@ -1,0 +1,60 @@
+"""Check both text adapters against the Lean prefix oracle and malformed controls."""
+from itertools import product
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from form_prefix import check_prefix
+
+ROOT = Path(__file__).resolve().parents[1]
+BAD = ['0 5 0 0 0', 'L 3', 'S F', 'I F F', 'W 1', 'T L 2 4', 'A 1 99 0 0 0',
+       'A 1 5 0 0 1', 'A 1 7 1 0 0', 'A 1 0 1 0', '   ', 'S F S F']
+
+
+def accepted(text):
+    try:
+        check_prefix(text)
+    except ValueError:
+        return False
+    return True
+
+
+def differential():
+    cases = BAD + ['F F', 'F0', 'S I 1 W 0 F A 0 F', 'S!W1L0/2P3_4/5',
+                   'A 2 7 1 1 0 8 0 1 2', 'L 1 18446744073709551615']
+    for length in range(1, 5):
+        cases.extend(' '.join(ts) for ts in product('SIWALPMRTF0', repeat=length))
+    cases.extend(f'A 1 {op} {a} {b} {c}' for op, a, b, c in
+                 product(range(11), range(3), range(3), range(4)))
+    result = subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/PrefixProbe.lean'],
+                            cwd=ROOT, input='\n'.join(cases)+'\n', text=True,
+                            stdout=subprocess.PIPE, check=True)
+    for text, answer in zip(cases, result.stdout.splitlines(), strict=True):
+        if answer not in ('yes', 'no') or accepted(text.encode()) != (answer == 'yes'):
+            raise ValueError(f'prefix disagreement on {text!r}: {answer!r}')
+    if not accepted(b'W0 ' * 30000 + b'F') or not accepted(b'A ' + b'0' * 5000):
+        raise ValueError('valid deep or zero-padded input rejected')
+    print(f'PASS: {len(cases)} prefix decisions agree with Lean, including raw encoding controls')
+
+
+def reject(compiler):
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        source, output = Path(tmp)/'input', Path(tmp)/'output'
+        for text in BAD + ['L 0 18446744073709551616', 'A 18446744073709551615']:
+            source.write_text(text, encoding='ascii')
+            for cmd in (['scripts/compile-image.sh', source, output],
+                        [sys.executable, 'scripts/bootstrap-rebuild.py', '--text', compiler, source, output]):
+                output.write_bytes(b'prior')
+                r = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=10,
+                                   env={**os.environ, 'QEMU': '/nonexistent-preflight-control'})
+                if (not r.returncode or b'invalid compiler prefix' not in r.stderr or
+                        output.read_bytes() != b'prior'):
+                    raise ValueError(f'{cmd}: did not reject {text!r} without publication: {r.stderr}')
+    print('PASS: malformed-prefix controls preserved prior output in both adapters')
+
+
+if __name__ == '__main__':
+    differential()
+    reject(Path(sys.argv[1]).resolve())

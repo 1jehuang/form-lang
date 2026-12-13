@@ -4,6 +4,7 @@ The image is instruction memory, not a program to compare against here.
 See SelfHost.ser, Sys/Encode.lean and Isa.execB/stepI.
 """
 from collections import defaultdict
+from form_prefix import canonical, check_prefix
 from pathlib import Path
 from struct import iter_unpack, pack
 import sys
@@ -24,6 +25,9 @@ def serialize(text):
         if tag == 'A':
             if not operands or len(operands) != 1 + 4 * operands[0]:
                 raise ValueError(f'invalid assembly node: {line}')
+            for i in range(1, len(operands), 4):
+                if not canonical(*operands[i:i+4]):
+                    raise ValueError('noncanonical assembly record')
             words.extend([4, *operands])
         elif tag in ('S', 'I', 'W'):
             if len(args) != int(tag != 'S'):
@@ -48,8 +52,8 @@ def encode(words):
 
 def execute(image, source, fuel=5_000_000, *, text=False):
     code = list(iter_unpack('<4Q', image))
-    if text and (not source or 0 in source or TXT + len(source) >= IN):
-        raise ValueError('invalid input text span')
+    if text:
+        check_prefix(source)
     mem = dict(enumerate(source, TXT if text else IN))
     r = defaultdict(int)
     pc = 0
