@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 138 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 165 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, observes the expected receipts (42, 255), and
 checks adverse mutations. It does not boot a guest or measure performance.
@@ -80,6 +80,20 @@ The two warm witnesses do not by themselves construct a shared history.
 below the saved frame under stack-preserving intervening operations. It is
 not a proof of nested interrupt handling or UART readiness.
 
+`ServiceContinuity.construct` gives a warm-path witness in this order: A's
+user call and exit, reset A, B's user call and exit starting from the **entire**
+post-reset memory map, then reset B. `after_reset` proves the second entry's
+259 input words and four metadata words remain intact. `peer_preserved` and
+`cleared` protect A's zeros through B's exit and both private regions at the
+end. `result` relates those same two exit samples to the admitted wire.
+Each reset projection installs six A/D-marked table words and assumes cached
+translations, and the post-yield jobs run uninterrupted. No instruction path
+through intervening supervisor glue or firmware has been substituted for
+these explicit boundary constructions. This is not a proof of live scheduling.
+
+The audit also covers `Guest.ShimAccess`, `Dispatch.Access` and
+`BootIRQAccess`: user header loads, CALL, dispatcher setup, wrapper and
+selected timer/control operands, with each theorem's own entry conditions.
 The audit includes both `BootPeerPause.admitted_pause` and A's linked timer
 chain, normalized stack slot bounds in `BootStackSafety`, and every reached
 quota and reset operand in `Quota.Access` and `Scrub.Low.Access`. These

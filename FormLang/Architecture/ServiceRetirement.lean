@@ -61,7 +61,7 @@ theorem ExitAt.ret {i irq} (e : ExitAt b i irq) (ok : ServiceCapstone.check b = 
 CR3 and payload from the checked image, not a supplied output or stack word. -/
 theorem warm {i} (ok : ServiceCapstone.check b = some uart) (code : Exit.check b)
     (u : Sys.X86Trap.St) (cs : u.cs = 0x23) (gf : Nat → Nat) :
-    ∃ irq, ∃ e : ExitAt b i irq, RetAccess.Certified b (jobId i) e.z ∧
+    ∃ irq, ∃ e : ExitAt b i irq, e.x = BootExitContext.user b i ∧ RetAccess.Certified b (jobId i) e.z ∧
       BootInterrupt.Incoming irq i ∧ BootInterrupt.decision irq i = false ∧
       e.n + 1 ≤ 95 * (job b (jobId i)).code.length + 76 ∧
       ∀ ra, BootTraceSample.sample irq ra = Receipt.exitFrame (address i) (answer b (jobId i)) := by
@@ -76,7 +76,7 @@ theorem warm {i} (ok : ServiceCapstone.check b = some uart) (code : Exit.check b
     have pages := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp cert).1).1
     simp only [Sys.KBootPages.accept,Bool.and_eq_true,List.all_eq_true,beq_iff_eq] at pages
     exact (pages.2 (jobId i) (by cases i <;> simp [jobId,Sys.KBootQuota.job])).symm
-  exact ⟨w,e,e.ret ok cr,incoming,off,bound,frame⟩
+  exact ⟨w,e,rfl,e.ret ok cr,incoming,off,bound,frame⟩
 
 variable {length : Nat} {h : History length}
 

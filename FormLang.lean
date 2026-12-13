@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServiceRetirement
+import FormLang.Architecture.ServiceContinuity
 import FormLang.Stage2.NativeReject
 import FormLang.Stage2.NativeConstant
 import FormLang.Stage2.NativeBranchFormat

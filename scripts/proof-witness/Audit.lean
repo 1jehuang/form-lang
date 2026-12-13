@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.ServiceRetirement
+import FormLang.Architecture.ServiceContinuity
 import FormLang.Architecture.BootInputWitness
 
 open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
@@ -7,6 +7,18 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServiceContinuity.construct, ``ServiceContinuity.result, ``ServiceContinuity.cleared,
+    ``ServiceContinuity.after_reset, ``ServiceContinuity.peer_preserved,
+    ``BootSecondEntry.afterA, ``BootSecondEntry.Ready.transport, ``BootSecondEntry.warm,
+    ``Scrub.Low.resetMemory_high, ``Guest.ShimAccess.every_prefix,
+    ``Guest.ShimAccess.header_byte, ``Guest.ShimAccess.push_byte,
+    ``Guest.ShimAccess.every_call, ``Guest.ShimAccess.rejected,
+    ``Dispatch.Access.prefix_safe, ``Dispatch.Access.every_attempt,
+    ``Dispatch.Access.service_attempt, ``Dispatch.Access.Protected.no_user_walk,
+    ``Dispatch.Access.execute, ``BootIRQAccess.Control.bounds,
+    ``BootIRQAccess.Control.no_user_walk, ``BootIRQAccess.handler_access,
+    ``BootIRQAccess.charge_bytes, ``BootIRQAccess.peer_preserved,
+    ``BootIRQAccess.timer_effect, ``BootIRQAccess.dispatch_access, ``BootIRQAccess.timer_dispatch,
     ``ServiceRetirement.ExitAt.effect, ``ServiceRetirement.ExitAt.ret,
     ``ServiceRetirement.warm, ``ServiceRetirement.ordered_iff,
     ``BootExitContext.start, ``BootExitContext.complete, ``BootExitContext.delivered,

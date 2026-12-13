@@ -13,6 +13,17 @@ private def install (t : Tenant) (m : Nat → Nat) :=
 
 def resetMemory (dirty : Nat → Nat) := install .a (install .b dirty)
 
+/-- Normalizing the six accessed/dirty table words does not change any
+physical location at or above the second job's private pages. -/
+theorem resetMemory_high (dirty : Nat → Nat) {a : Nat} (hi : Placement.dataPA .b ≤ a) :
+    resetMemory dirty a = dirty a := by
+  have keep (t : Tenant) (m : Nat → Nat) : install t m a = m a := by
+    have : (root t+2)*4096 < Placement.dataPA .b := by cases t <;> decide
+    unfold install X86.upd
+    rw [ite_eq_right,ite_eq_right,ite_eq_right]
+    all_goals omega
+  rw [resetMemory,keep,keep]
+
 theorem resetMemory_private (dirty : Nat → Nat) (t : Tenant) (a : Nat)
     (h : privateByte t a) : resetMemory dirty (cell a) = dirty (cell a) := by
   have keep (j : Tenant) (m : Nat → Nat) : install j m (cell a) = m (cell a) := by
