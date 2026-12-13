@@ -106,6 +106,7 @@ class Orphans(unittest.TestCase):
         for pid in [guard, leader, *helpers]:
             self.assertFalse(Path(f'/proc/{pid}').exists(), f'survivor or zombie: {pid}')
         guard = None
+        self.assertEqual(list(self.root.rglob('*.elf')), [])
         out = subprocess.check_output([sys.executable, INGRESS, self.account], timeout=45,
                                       input=''.join(json.dumps(r)+'\n' for r in (CALL, NEXT)), text=True)
         self.assertEqual(list(map(json.loads, out.splitlines())),

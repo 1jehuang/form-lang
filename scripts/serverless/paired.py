@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 from contextvars import ContextVar
 from pathlib import Path
 import os
+import fcntl
 import struct
 import sys
 import subprocess
@@ -20,7 +21,7 @@ def encode(arg, program, gas):
     return struct.pack('<259Q', arg, len(program), gas, *program.ljust(256, b'\0'))
 
 
-def bounded(argv, timeout, directory, *, vm=False):
+def bounded(argv, timeout, directory, *, vm=False, image_fd=-1):
     """Keep launcher input private and bound diagnostics and descendants."""
     limits = ['prlimit', '--core=0', '--fsize=65536', '--nofile=128',
               '--cpu=' + str(timeout)]
@@ -32,11 +33,13 @@ def bounded(argv, timeout, directory, *, vm=False):
         stack.callback(os.close, host)
         lock = lane_lock.get()
         shared = (host, capture.fileno()) + (() if lock is None else (lock.fileno(),))
+        if image_fd >= 0:
+            shared += (image_fd,)
         command = [*limits, '--', *argv]
         # A separate session survives host group termination. Never kill the
         # guardian on timeout: it owns the deadline and the final waitpid.
         with subprocess.Popen([sys.executable, '-I', Path(__file__).with_name('guard.py'),
-                               str(host), str(capture.fileno()), str(timeout), *command],
+                               str(host), str(capture.fileno()), str(timeout), str(image_fd), *command],
                               cwd=ROOT, start_new_session=True, pass_fds=shared,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as guard:
@@ -56,8 +59,10 @@ def bounded(argv, timeout, directory, *, vm=False):
 def boot(image, first, second):
     # Patch only the two fixed-size private data slots. They are initialized
     # RAM inside the ELF, never assembler source or executable machine code.
-    with tempfile.TemporaryDirectory() as tmp:
-        d = Path(tmp)
+    # No named ELF survives a host crash. Seal before either consumer gets a
+    # descriptor so the VM cannot observe bytes different from the checker.
+    with os.fdopen(os.memfd_create('form-jobs', os.MFD_ALLOW_SEALING | os.MFD_CLOEXEC), 'wb') as fd:
+        d = None
         # Never parse or execute an unpinned ELF. The checker also locks the
         # loader envelope to the two file offsets below. The private copy is
         # the exact snapshot booted, not a second read of the caller's path.
@@ -65,15 +70,19 @@ def boot(image, first, second):
             blob = bytearray(src.read(105837))
         for off, job in [(0x8000, first), (0x12000, second)]:
             blob[off:off + 259 * 8] = encode(*job)
-        elf = d / 'jobs.elf'
-        elf.write_bytes(blob)
-        status, _ = bounded([sys.executable, 'scripts/kpages/check.py', elf.resolve()], 30, d)
+        fd.write(blob)
+        fd.flush()
+        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW |
+                    fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
+        elf = f'/proc/self/fd/{fd.fileno()}'
+        status, _ = bounded([sys.executable, 'scripts/kpages/check.py', elf], 30, d,
+                            image_fd=fd.fileno())
         if status != 0:
             raise RuntimeError('image rejected')
         status, output = bounded(['qemu-system-x86_64', '-nodefaults', '-display', 'none',
                             '-accel', 'tcg', '-m', '32M', '-monitor', 'none', '-serial', 'stdio',
                             '-nic', 'none', '-no-reboot', '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
-                            '-kernel', elf], 10, d, vm=True)
+                            '-kernel', elf], 10, d, vm=True, image_fd=fd.fileno())
         lines = output.decode('ascii').splitlines()
         if status != 33 or len(lines) != 3 or lines[2] != 'FORM BOOT DONE':
             raise RuntimeError(f'incomplete guest execution: {status} {lines}')

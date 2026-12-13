@@ -31,7 +31,7 @@ def drain(children):
         time.sleep(0.005)
 
 
-def supervise(host, capture, timeout, command):
+def supervise(host, capture, timeout, image_fd, command):
     children = Path(f'/proc/self/task/{os.getpid()}/children')
     children.read_bytes()  # Fail before spawn if procfs lacks child enumeration.
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
@@ -46,7 +46,8 @@ def supervise(host, capture, timeout, command):
         return
     # close_fds keeps the lock, host pidfd and status pipe out of the payload.
     proc = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
-                            stdout=capture, stderr=subprocess.DEVNULL, close_fds=True)
+                            stdout=capture, stderr=subprocess.DEVNULL, close_fds=True,
+                            pass_fds=(() if image_fd < 0 else (image_fd,)))
     try:
         leader = os.pidfd_open(proc.pid)
         try:
@@ -67,4 +68,4 @@ def supervise(host, capture, timeout, command):
 
 
 if __name__ == '__main__':
-    supervise(*map(int, sys.argv[1:4]), sys.argv[4:])
+    supervise(*map(int, sys.argv[1:5]), sys.argv[5:])
