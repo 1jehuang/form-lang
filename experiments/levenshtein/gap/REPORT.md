@@ -1,0 +1,65 @@
+# Levenshtein · resource gaps
+
+72 words · 2,556 pairs · checksum 554,324 · ordered input `9e13d68cf76e`
+
+All three surfaces matched scalar DP and produced identical dispatch traces and 10,849-byte kernel sections. The driver resolves 1,521 repeated-byte pairs separately. The model covers the remaining **1,035 pairs**.
+
+## Full-sweep capacity model
+
+| Resource | Counted | Lower bound | Maximum reduction | Share of count |
+|---|---:|---:|---:|---:|
+| Vector block-steps | 184,613 | 145,471 | 39,142 | 21.20% |
+| Logical vector handoffs | 112,051 | 100,803 | 11,248 | 10.04% |
+| Joint score (one point each) | 296,664 | 256,745 | 39,919 | 13.46% |
+
+These are **upper bounds on removable work**, not predicted speedups. They assume a complete padded Myers sweep for each remaining pair, no sharing or additional shortcuts, and arbitrary repacking. A step updates 256 bits for one text byte. One handoff transfers up to four lanes across a block boundary, including register transfers.
+
+Lean demand: 37,240,384 padded bit-updates and 403,210 lane handoffs. Each row minimizes pair orientation independently. The joint row requires one direction per pair, so the individual gaps cannot be added.
+
+## Where to look next
+
+| Resource | Shorter-pattern floor | Slack with direction fixed | Further relaxation from reversing pairs |
+|---|---:|---:|---:|
+| Vector block-steps | 162,215 | 22,398 | 16,744 |
+| Logical handoffs | 101,251 | 10,800 | 448 |
+| Joint score | 263,466 | 33,198 | 6,721 |
+
+Fixed direction means the shorter word is always the pattern. The last column is a difference between bounds, **not** a guaranteed saving. Mixing orientations can increase profile and scheduling costs.
+
+## Nine-word subproblem
+
+The last nine words have 750 bytes each. Their block-step floor is met. To reduce the count under this model, focus on the **other 999 pairs**.
+
+| Resource | Counted | Lower bound | Maximum reduction | Share of count |
+|---|---:|---:|---:|---:|
+| Logical four-pair rounds | 9 | 9 | 0 | 0.00% |
+| Full-sweep vector block-steps | 81,000 | 81,000 | 0 | 0.00% |
+| Steps outside that suffix | 103,613 | 64,471 | 39,142 | 37.78% |
+
+The first bound is minimax even for distinct nonconstant equal-length words with **only pair-distance queries** (`MyersOracle.nine`). The second assumes full sweeps of 36 pairs in 64-bit lanes. The outside row excludes these pairs from both the count and the demand. Neither proves that a byte-reading CPU program must do this work. These steps are already in the totals above.
+
+## Local certificate, not an additive CPU bound
+
+The isolated vertical transfer needs **3 Boolean gates and uses 3** (zero gap). This counts AND, OR, XOR and ANDNOT with the merged match bit supplied, not the whole Myers recurrence. See `MyersEncoding.no_two`, `witnesses` and `verticalPacked`.
+
+## Observations without a certified hardware floor
+
+| Resource | Observed or reconstructed | Optimality gap |
+|---|---:|---|
+| Assembly kernel invocations | 185 | Unknown |
+| Assembly instructions, kernels only | 4,276,343 | Unknown |
+| Profile bytes loaded | 5,907,616 | Unknown |
+| Carry bytes loaded + stored | 13,344,000 | Unknown |
+| Register-only handoffs | 7,801 | Unknown |
+| End-to-end CPU cycles | Not measured here | Unknown |
+| Sys AVX2 median | 366.822 µs | Unknown |
+| asm! AVX2 median | 365.398 µs | Unknown |
+| x86! AVX2 median | 365.209 µs | Unknown |
+
+Timing source: `21f4f957518348d897d096be15d10f7e`, core 3, 33 calls per surface, revision `be4abfa15`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
+
+Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Instructions exclude C++ planning, profile construction, output and calls into assembly.
+
+Kernel SHA-256: `a7e0704d56c92de6773ad49691872aabd92309fb1221148e6fb44f542cc10c53`
+
+Lean: `MyersGap.lowerBound`, `within`, `fullSweepGap` and `tight` prove the capacity model. Dispatch counting and its correspondence to the model are checked experimentally, not proved end to end.

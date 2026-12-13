@@ -20,6 +20,13 @@ requires Wagner-Fischer and prescribes allocation behavior. The Myers entries
 are not submissions under those rules. We treat the legacy `input.txt` as 88
 words and compute each unordered pair once, not two ordered calls.
 
+## Resource gaps
+
+Run `taskset -c 3 experiments/levenshtein/run.sh FILE --gap` for a Markdown
+[resource report](gap/REPORT.md) with per-kernel dispatch accounting, Lean
+capacity bounds and separate timings. See the [assumptions](gap/README.md)
+before interpreting the gap. It does not bound wall-clock savings.
+
 ## Same Myers kernel through three surfaces
 
 The normal run keeps both scalar rows and benchmarks three separately linked

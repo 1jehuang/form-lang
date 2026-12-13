@@ -6,6 +6,8 @@ After the setup below, run the matrix, batch comparison and mask search
 sequentially on a single CPU. This extended run needs an OpenCL GPU for
 candidate screening and `uv` for the search dependencies. All edit distances
 are timed on CPU. Progress goes to stderr and the report goes to stdout.
+The full run also appends a [resource-gap diagnostic](../gap/README.md) from
+the same native objects. History-only replay below returns the ranking only.
 
 ```sh
 # From experiments/levenshtein/matrix
