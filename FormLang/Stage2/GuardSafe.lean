@@ -23,7 +23,7 @@ theorem guard_safe (p : Stmt) (s : MSt) (input : At s.mem IN (ser p))
       Nat.reduceEqDiff, ↓reduceIte, ptr, saved, Nat.sub_self, Nat.add_zero]
     <;> decide
 
-private def branchPC := serializedPC + (compile SysValidate.guardStmt).length
+def branchPC := serializedPC + (compile SysValidate.guardStmt).length
 
 def stagePC := branchPC + ((compile SysCompiler.failureStmt).length + 2)
 
