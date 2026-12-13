@@ -51,6 +51,18 @@ def translate(packet):
     req = json.loads(packet.decode('ascii'), object_pairs_hook=unique)
     if type(req) is not dict:
         raise ValueError('not an object')
+    if set(req) == {'epoch', 'hamming'}:
+        pair = req['hamming']
+        if (type(pair) is not list or len(pair) != 2
+                or any(type(x) is not str or len(x) > 62 or len(x) % 2
+                       or any(c not in '0123456789abcdefABCDEF' for c in x) for x in pair)
+                or len(pair[0]) != len(pair[1])):
+            raise ValueError('expected two equal-length hex strings of at most 31 bytes')
+        # Emit one instruction per bit, irrespective of its value. The guest
+        # accumulates the distance, never a caller-supplied host count.
+        a, b = map(bytes.fromhex, pair)
+        ops = bytes(((x ^ y) >> bit) & 1 for x, y in zip(a, b, strict=True) for bit in range(8))
+        return {'epoch': req['epoch'], 'input': 0, 'program': ops.hex()}
     if set(req) == {'epoch', 'bitset'}:
         bits = req['bitset']
         if type(bits) is not str or len(bits) >= 256 or set(bits) - {'0', '1'}:
