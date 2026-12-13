@@ -8,9 +8,9 @@ We link at the boundaries of complete passes instead. -/
 namespace FormLang.Stage2.NativeBootstrap
 open Isa SelfHost SelfHost.Stage1 Backend.Rv64
 
-private def save (s : MSt) := execB (.st 1 21) (execB (.li 1 (IN-1)) s)
+def save (s : MSt) := execB (.st 1 21) (execB (.li 1 (IN-1)) s)
 
-private theorem save_input {p s} (ready : Ready p s) :
+theorem save_input {p s} (ready : Ready p s) :
     At (save s).mem OUT (assemble (compile p)) ∧
       (save s).mem (OUT-1) = OUT + 4*(compile p).length := by
   refine ⟨At_upd_out ready.1 (.inl (by decide : IN-1 < OUT)), ?_⟩
@@ -20,9 +20,9 @@ private theorem save_input {p s} (ready : Ready p s) :
   rw [upd,ite_eq_right (by decide : OUT-1 ≠ IN-1)]
   exact h
 
-private def nextBase (a : Sys.Sys Unit) (n : Nat) := (a ⟨n,.skip⟩).2.next
+def nextBase (a : Sys.Sys Unit) (n : Nat) := (a ⟨n,.skip⟩).2.next
 
-private def blockStmt (pass reloc pack : Sys.Sys Unit) :=
+def blockStmt (pass reloc pack : Sys.Sys Unit) :=
   let n := nextBase pass 16
   let m := nextBase reloc n
   Stmt.seq (.basic (.li 1 (IN-1))) <| .seq (.basic (.st 1 21)) <|
@@ -36,7 +36,7 @@ private theorem blocks (pass reloc pack : Sys.Sys Unit) :
         (SysCodegen.thenBlock reloc (Sys.ifZero (Sys.arg 12) pack (Sys.emit .skip))) (Sys.emit .skip)) =
       blockStmt pass reloc pack := rfl
 
-private theorem body_eq : body = blockStmt (NativePass.pass NativeLiteral.emit)
+theorem body_eq : body = blockStmt (NativePass.pass NativeLiteral.emit)
     NativeBranch.codegen NativeElf.package :=
   blocks (NativePass.pass NativeLiteral.emit) NativeBranch.codegen NativeElf.package
 
@@ -94,7 +94,7 @@ private theorem checkRecord {C k i xs} (ok : lowerI C k i = .ok xs) :
 
 /-- Every lowered record occupies at least one word. The trailing ECALL
 makes the inequality strict even for an empty input. -/
-private theorem admission {C k rest xs} (ok : lowerFrom C k rest = .ok xs) :
+theorem admission {C k rest xs} (ok : lowerFrom C k rest = .ok xs) :
     (∀ i ∈ rest, NativePass.Admitted i) ∧ rest.length < xs.length := by
   induction rest generalizing k xs with
   | nil => simp [lowerFrom] at ok; subst xs; simp
@@ -110,7 +110,7 @@ private theorem admission {C k rest xs} (ok : lowerFrom C k rest = .ok xs) :
     rw [List.forall_mem_cons,← ok,List.length_cons,List.length_append]
     exact ⟨⟨head,all⟩,by omega⟩
 
-private theorem ordinary {C : List Instr} (h : ∀ i ∈ C, NativePass.Admitted i) :
+theorem ordinary {C : List Instr} (h : ∀ i ∈ C, NativePass.Admitted i) :
     usesZeroTemp C = false := by
   unfold usesZeroTemp
   apply Bool.eq_false_iff.mpr
