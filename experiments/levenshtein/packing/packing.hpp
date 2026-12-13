@@ -22,6 +22,7 @@ void packed9(const Words& w, size_t start, const Kernel& kernel, Results& out, D
     auto at = [&](size_t k) { return start + (r+k)%9; };
     int score[3][4];
     do {
+      Frontier edge;
       memset(score,0,sizeof score);
       for (size_t p=0; p<len; p+=64) {
         const size_t width = min(size_t(64),len-p);
@@ -51,7 +52,7 @@ void packed9(const Words& w, size_t start, const Kernel& kernel, Results& out, D
         auto sweep = kernel.windows[p ? (last ? 3 : 2) : (last ? 0 : 1)];
         Delta d[3];
         auto text = w[at(4)].data();
-        const auto [lo,hi,incoming] = corridor(len,p,3,carry,band.radius);
+        const auto [lo,hi,incoming] = edge.cut(band,p,3,carry,score,kernel.frontier);
         sweep(text+lo,text+hi,profile,incoming,d,w[at(5)].data()+lo,w[at(6)].data()+lo);
         // Both ends of the block gain len-hi past hi; their difference is unchanged.
         Word mask = ~Word(0) >> (64-width);

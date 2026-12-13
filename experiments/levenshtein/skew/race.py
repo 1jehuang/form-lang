@@ -144,6 +144,11 @@ def race(d, paths):
         stdout=DEVNULL,
     )
     run(["lake", "env", "lean", "--run", HERE / "Emit.lean", d], cwd=ROOT, check=True)
+    # The earlier Kernel lacks the later profile/frontier switches. Keep
+    # its equal-length headers with the matching pinned driver.
+    for path in ["band/interval.hpp", "packing/packing.hpp", "symmetry/cyclic.hpp"]:
+        (d / path).parent.mkdir(exist_ok=True)
+        (d / path).write_bytes(check_output(["git", "show", "07d3e60:experiments/levenshtein/" + path], cwd=ROOT))
     if os.getenv("HOLDOUT"):
         # Disjoint alphabets deliberately defeat the narrow trial.
         reject = d / "disjoint.txt"

@@ -47,7 +47,8 @@ def paired_gain(rows, run, comparison):
     pairs = [r for r in rows if r['run'] == comparison]
     text = '\n'.join(report(current))
     protocol = pairs[0]['protocol'] if pairs else None
-    policies = {'--alphabet': ('myers', 'alphabet', 4),
+    policies = {'--frontier': ('fixed-right', 'frontier', 4),
+                '--alphabet': ('myers', 'alphabet', 4),
                 '--corridor': ('full', 'corridor', 4),
                 '--windows': ('triangular', 'windows', 4),
                 '--fusion': ('unfused', 'fused', 4),
@@ -85,7 +86,7 @@ def archive(run, directory, comparison=None):
     elif comparison and (gain := paired_gain(rows, run, comparison)):
         percent, text, protocol = gain
         tag = f'paired-{percent:.1f}pct'
-        label = {'--alphabet': 'alphabet scan', '--corridor': 'exact corridor', '--windows': 'overlapping windows', '--fusion': 'block fusion',
+        label = {'--frontier': 'score frontier', '--alphabet': 'alphabet scan', '--corridor': 'exact corridor', '--windows': 'overlapping windows', '--fusion': 'block fusion',
                  '--quads': '4 vs 3 streams'}[protocol]
         footer = f'Paired test: {label} · {percent:.1f}% less time'
     else:
@@ -110,6 +111,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run')
     parser.add_argument('--directory', type=Path, default=Path.home()/'Videos'/'Form-Levenshtein')
-    parser.add_argument('--comparison', help='same-core --alphabet, --corridor, --windows, --quads or --fusion session ID')
+    parser.add_argument('--comparison', help='same-core --frontier, --alphabet, --corridor, --windows, --quads or --fusion session ID')
     args = parser.parse_args()
     archive(args.run, args.directory, args.comparison)

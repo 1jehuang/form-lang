@@ -38,3 +38,34 @@ inline Corridor corridor(size_t n, size_t p, size_t streams, Delta* carry, size_
 inline Corridor corridor(size_t n, size_t p, size_t streams, Delta* carry, size_t radius) {
   return corridor(n,p,streams,carry,radius,radius);
 }
+
+// Reset on each rotation and retry. When score is D(p,n)-n, p+score is
+// the excess over the length bound. Every future right exit pays at least
+// that excess plus twice its drift (MyersFrontier.block_certificate).
+struct Frontier {
+  size_t previous = 0;
+
+  Corridor cut(const Band& band, size_t p, size_t streams, Delta* carry,
+               const int score[][4], bool enabled) {
+    const size_t n = band.length, r = band.radius;
+    if (!enabled || r >= n/2) return corridor(n,p,streams,carry,r);
+    const size_t lo = p > r ? p-r : 0;
+    size_t hi = n;
+    if (previous < n) {
+      // A shared edge must preserve every lane. Zero is a conservative
+      // initializer for the signed minimum, not an extra lane to score.
+      int least = 0;
+      for (size_t t=0; t<streams; ++t)
+        for (int delta : score[t]) least = min(least,delta);
+      const size_t excess = size_t(max(0,int(p)+least));
+      const size_t budget = 2*r+1;
+      const size_t right = (budget-min(budget,excess))/2;
+      hi = min(n,max(previous,p+64+right));
+      // The right margin changes: initialize from the ACTUAL old edge.
+      if (p && hi>previous)
+        memset(carry+streams*previous,0,streams*(hi-previous)*sizeof(Delta));
+    }
+    previous = hi;
+    return {lo,hi,carry+streams*lo};
+  }
+};

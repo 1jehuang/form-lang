@@ -62,6 +62,7 @@ class History:
             fields['packing'] = 'overlapping-nine'
             fields['profile'] = 'adaptive-movemask'
             fields['corridor'] = 'adaptive-skew'
+            fields['frontier'] = 'score-excess'
             fields['alphabet'] = 'interval-wildcards'
         self.record(name, median_ms=float(median), min_ms=float(minimum), n=int(count),
                     validation='pairwise DP', proof='not end-to-end verified', **fields)

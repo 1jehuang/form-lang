@@ -236,6 +236,19 @@ def check_alphabet(before, after, longest):
             raise ValueError("unexpected alphabet trace difference")
 
 
+def check_frontier(fixed, active):
+    # The two trials accept exactly when the true distance fits the same
+    # budget. Only the number of columns visited can change, not retries.
+    if fixed.keys() != active.keys():
+        raise ValueError("missing frontier kernel")
+    for name, (calls, steps) in fixed.items():
+        fresh, work = active[name]
+        if calls != fresh or work > steps:
+            raise ValueError("unexpected frontier replay or extra work")
+        if work != steps and not name.startswith(("windows_", "triple_", "quad_")):
+            raise ValueError("unexpected frontier dispatch")
+
+
 def report(fixture, d, log=None, run=None):
     words = sorted(fixture.read_bytes().split(), key=len)
     digest = hashlib.sha256(b"\n".join(words)).hexdigest()
@@ -247,11 +260,14 @@ def report(fixture, d, log=None, run=None):
     remaining = math.comb(len(lengths), 2)
     metrics = account(trace)
     fresh_header, corridor = read_trace((d / "corridor.txt").read_text())
+    fixed_header, fixed = read_trace((d / "fixed.txt").read_text())
     active_header, active = read_trace((d / "active.txt").read_text())
-    if header != fresh_header or header != active_header:
+    if not header == fresh_header == fixed_header == active_header:
         raise ValueError("input mismatch between traces")
     check_trial(trace, corridor, max(lengths, default=0))
-    check_alphabet(corridor,active,max(lengths,default=0))
+    check_alphabet(corridor,fixed,max(lengths,default=0))
+    check_frontier(fixed,active)
+    prior = account(fixed,clipped=True)
     clipped = account(corridor,clipped=True)
     measured = account(active, clipped=True)
     inst, lookups, loads, stores = disassembly(d / "native.o", active)
@@ -268,16 +284,17 @@ def report(fixture, d, log=None, run=None):
 
     yield f"All three surfaces matched scalar DP and produced identical dispatch traces and {(d / 'native.bin').stat().st_size:,}-byte kernel sections. The driver resolves {pairs - remaining:,} repeated-byte pairs separately. The full control models the remaining **{remaining:,} pairs**.\n"
     yield "## Active algorithm vs full-sweep control\n"
-    yield "| Resource | Full control | Corridor | + Alphabet | Total saved |"
-    yield "|---|---:|---:|---:|---:|"
+    yield "| Resource | Full control | Corridor | + Alphabet | + Frontier | Total saved |"
+    yield "|---|---:|---:|---:|---:|---:|"
     for key, name in [
         ("steps", "Vector block-steps"),
         ("windows", "Of which: nine-word windows"),
         ("incoming", "External carry slots read"),
         ("outgoing", "External carry slots written"),
     ]:
-        yield f"| {name} | {metrics[key]:,} | {clipped[key]:,} | {measured[key]:,} | {metrics[key] - measured[key]:,} |"
-    yield f"\nThe alphabet certificate avoided {clipped['steps']-measured['steps']:,} additional Myers steps. Its own C++ SIMD scan costs time but is not a Myers block-step. The full control has neither shortcut."
+        yield f"| {name} | {metrics[key]:,} | {clipped[key]:,} | {prior[key]:,} | {measured[key]:,} | {metrics[key] - measured[key]:,} |"
+    yield f"\nThe alphabet certificate avoided {clipped['steps']-prior['steps']:,} additional Myers steps. Its own C++ SIMD scan costs time but is not a Myers block-step. The full control has neither shortcut."
+    yield f"\nThe right frontier reuses already computed lane scores (`MyersFrontier.block_certificate`) and avoids {prior['steps']-measured['steps']:,} more vector steps. The left margin and trial acceptance threshold are unchanged."
     yield "\nThe corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`) and skewed groups (`MyersSkew.forward_tile_exact`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.\n"
     yield "## Full-sweep capacity model (control only)\n"
     yield "| Resource | Counted | Lower bound | Maximum reduction | Share of count |"

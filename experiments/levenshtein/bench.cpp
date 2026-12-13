@@ -60,25 +60,26 @@ struct Kernel {
   // Historical mask controls use a different encoding for the +1 carry.
   bool clip = false;
   bool alphabet = false;
+  bool frontier = false;
 };
 constexpr Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
                         {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16},
                         {triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16},
                         {quad_first_last, quad_first, quad_next, quad_next_last, quad_short32, quad_short16},
                         {windows_first_last, windows_first, windows_next, windows_next_last},
-                        {fused2, fused3, fused4, fused5},true,true,true};
+                        {fused2, fused3, fused4, fused5},true,true,true,true};
 constexpr Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
                      {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16},
                      {sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16},
                      {sys_quad_first_last, sys_quad_first, sys_quad_next, sys_quad_next_last, sys_quad_short32, sys_quad_short16},
                         {sys_windows_first_last, sys_windows_first, sys_windows_next, sys_windows_next_last},
-                        {sys_fused2, sys_fused3, sys_fused4, sys_fused5},true,true,true};
+                        {sys_fused2, sys_fused3, sys_fused4, sys_fused5},true,true,true,true};
 constexpr Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
                      {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16},
                      {asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16},
                      {asm_quad_first_last, asm_quad_first, asm_quad_next, asm_quad_next_last, asm_quad_short32, asm_quad_short16},
                         {asm_windows_first_last, asm_windows_first, asm_windows_next, asm_windows_next_last},
-                        {asm_fused2, asm_fused3, asm_fused4, asm_fused5},true,true,true};
+                        {asm_fused2, asm_fused3, asm_fused4, asm_fused5},true,true,true,true};
 
 // Matching text bytes must not hide accidental calls to another surface.
 constexpr bool independent_surfaces() {
@@ -412,6 +413,21 @@ void tests() {
   ++scores[2][3];
   if (!trial.retry(scores,3) || trial.radius != 375 || trial.retry(scores,3))
     throw runtime_error("one retry per suffix");
+  // A shared bound must follow the least advanced lane. Test an odd
+  // excess, exact rounding, partial prefix initialization and replay reset.
+  {
+    Frontier edge;
+    Band b(750,true);
+    vector<Delta> slots(750*3);
+    memset(slots.data(),0xa5,slots.size()*sizeof(Delta));
+    int deltas[3][4]{};
+    auto first=edge.cut(b,0,3,slots.data(),deltas,true);
+    deltas[2][3]=-61; // E=3, floor((691-3)/2)=344
+    auto second=edge.cut(b,64,3,slots.data(),deltas,true);
+    if(first.hi!=409 || second.hi!=472 || slots[409*3-1].pos[0]==0 ||
+       slots[409*3].pos[0]!=0 || slots[472*3-1].neg[3]!=0 || slots[472*3].pos[0]==0)
+      throw runtime_error("frontier boundary initialization");
+  }
   // Alternating equal runs, rotations and disjoint alphabets exercise
   // paths near both cut edges. Include nonzero suffix offsets and tails.
   for (int count : {9,25,33}) {
@@ -502,13 +518,14 @@ int main(int argc, char** argv) {
   bool lanes = argc == 3 && string(argv[2]) == "--lanes";
   bool streams = argc == 3 && string(argv[2]) == "--streams";
   bool shortcut = argc == 3 && string(argv[2]) == "--hybrid";
+  bool frontier = argc == 3 && string(argv[2]) == "--frontier";
   bool alphabet = argc == 3 && string(argv[2]) == "--alphabet";
   bool band = argc == 3 && string(argv[2]) == "--corridor";
   bool profiles = argc == 3 && string(argv[2]) == "--profiles";
   bool windows = argc == 3 && string(argv[2]) == "--windows";
   bool fusion = argc == 3 && string(argv[2]) == "--fusion";
   bool quads = argc == 3 && string(argv[2]) == "--quads";
-  if (argc != 2 && !alphabet && !band && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
+  if (argc != 2 && !frontier && !alphabet && !band && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -573,16 +590,17 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  if (alphabet || band || profiles || windows || fusion) {
+  if (frontier || alphabet || band || profiles || windows || fusion) {
     Kernel control = nativeCode;
-    if (alphabet) control.alphabet = false;
+    if (frontier) control.frontier = false;
+    else if (alphabet) control.alphabet = false;
     else if (band) control.clip = false;
     else if (profiles) control.vectorProfiles = false;
     else if (windows) fill(begin(control.windows),end(control.windows),nullptr);
     else fill(begin(control.fused),end(control.fused),nullptr);
     auto original = [&](const Words& input) { return hybrid(input,control); };
-    string before = alphabet ? "myers" : band ? "full" : profiles ? "scatter" : windows ? "triangular" : "unfused";
-    string after = alphabet ? "alphabet" : band ? "corridor" : profiles ? "movemask" : windows ? "windows" : "fused";
+    string before = frontier ? "fixed-right" : alphabet ? "myers" : band ? "full" : profiles ? "scatter" : windows ? "triangular" : "unfused";
+    string after = frontier ? "frontier" : alphabet ? "alphabet" : band ? "corridor" : profiles ? "movemask" : windows ? "windows" : "fused";
     for (int i=0; i<4; ++i) {
       bench(before,original,51);
       bench(after,optimized<>,51);

@@ -100,7 +100,7 @@ theorem right_cut {k : Mask} {T e : Nat} (a b rows cols : Bytes)
     (floor : e + (cols ++ b).length ≤ restricted k a (cols ++ b) + a.length)
     (outside : (rows ++ a).length < b.length)
     (margin : (T-e)/2 + (rows ++ a).length < b.length) :
-    T ≤ restricted k (rows ++ a) b + (b.length - (rows ++ a).length) := by
+    T < restricted k (rows ++ a) b + (b.length - (rows ++ a).length) := by
   have := envelope k a b rows cols
   omega
 
@@ -115,7 +115,7 @@ def Covered (k : Mask) (a b : Bytes) (radius : Nat) : Prop :=
       (2*radius+1-e)/2 + xs.length < ys.length
 
 theorem safe_cut {k : Mask} {a b : Bytes} {radius : Nat}
-    (h : Covered k a b radius) : CutSafe k a b (2*radius+1) := by
+    (h : Covered k a b radius) : CutSafe k a b (2*radius+2) := by
   intro xs ys hx hy missing
   rcases h xs ys hx hy missing with left | ⟨top,rows,e,rfl,lb,margin⟩
   · have u := lower k xs ys
@@ -126,13 +126,19 @@ theorem safe_cut {k : Mask} {a b : Bytes} {radius : Nat}
     have := right_cut (T:=2*radius+1) top ys rows cols lb (by omega) margin
     omega
 
-theorem accepted {k : Mask} {a b : Bytes} {radius : Nat}
+/-- Every true score at or below the threshold survives, including ties.
+    Thus tightening cannot force an additional retry. -/
+theorem fits {k : Mask} {a b : Bytes} {radius : Nat}
     (h : Covered k a b radius) (len : a.length = b.length)
-    (score : restricted k a b ≤ 2*radius+1) : restricted k a b = distance a b := by
-  have lo := lower k a b
-  by_cases eq : restricted k a b = distance a b
-  · exact eq
-  exact keep_optimal a b (safe_cut h) (by omega) (by omega)
+    (score : distance a b ≤ 2*radius+1) : restricted k a b = distance a b :=
+  keep_optimal a b (safe_cut h) (by omega) (by omega)
+
+theorem same_retry {k : Mask} {a b : Bytes} {radius : Nat}
+    (h : Covered k a b radius) (len : a.length = b.length) :
+    restricted k a b ≤ 2*radius+1 ↔ distance a b ≤ 2*radius+1 := by
+  refine ⟨Nat.le_trans (lower _ _ _), fun score => ?_⟩
+  rw [fits h len score]
+  exact score
 
 theorem driver {k : Mask} {a b : Bytes} {radius : Nat}
     (h : Covered k a.reverse b.reverse radius) (len : a.length = b.length) :
@@ -143,7 +149,7 @@ theorem driver {k : Mask} {a b : Bytes} {radius : Nat}
   intro trial
   split
   · rename_i ok
-    exact (accepted h (by simpa using len) ok).trans (MyersHamming.reverse_distance a b len)
+    exact (fits h (by simpa using len) (Nat.le_trans (lower _ _ _) ok)).trans (MyersHamming.reverse_distance a b len)
   · exact driver_grid a b len
 
 /-- The real block shape. Values beyond the grid are marked present only to

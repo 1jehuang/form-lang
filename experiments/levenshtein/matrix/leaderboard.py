@@ -90,6 +90,8 @@ def report(rows):
         yield "\nThe shared C++ driver builds six overlapping pattern lanes with AVX2 compares and movemasks when the observed byte range is narrow. Alphabet detection and profile construction are timed."
     if any(r.get("corridor") == "half-length" for r in rows):
         yield "\nThe main Form paths now clip equal-length suffixes to an exact block corridor. Sweeps no longer visit every text byte. Full-sweep lower bounds apply only to the unclipped control."
+    if any(r.get("frontier") == "score-excess" for r in rows):
+        yield "\nThe Form equal-length suffix kernel tightens its right edge after each block using the minimum accumulated excess across all lanes. The original half-width fallback remains available."
     if "Rust (edlib)" in main:
         yield "\nRust (edlib) uses unmodified rust-edlib 0.7.1 with a maximum-length hint, not a cutoff. This is the fastest independent Rust candidate tested, not the Form-derived Rust port. All 33 measured result lists were checked pairwise against scalar DP."
     if "Rust AVX2 Myers" in main:

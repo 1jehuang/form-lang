@@ -3,10 +3,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from report import check_alphabet, check_trial, SURFACES, account, gap_row, read_trace, timings, verify
+from report import check_frontier, check_alphabet, check_trial, SURFACES, account, gap_row, read_trace, timings, verify
 
 
 class ResourceTest(unittest.TestCase):
+    def test_frontier(self):
+        check_frontier({"windows_next": (6, 90)}, {"windows_next": (6, 80)})
+        for wrong in [{}, {"windows_next": (7, 80)}, {"windows_next": (6, 91)}]:
+            with self.assertRaises(ValueError):
+                check_frontier({"windows_next": (6, 90)}, wrong)
+        with self.assertRaises(ValueError):
+            check_frontier({"lev_first": (1, 90)}, {"lev_first": (1, 80)})
+
     def test_block_accounting(self):
         # Two external boundaries per text, three internal in each fused call.
         totals = account(
