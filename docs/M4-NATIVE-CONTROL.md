@@ -245,3 +245,11 @@ store-then-load pair, and that the unfenced lowering has none.
 `Fenced.load_bytes` adds byte admission (`Fenced.admit`): at every native load
 in such a trace the admitted bytes decode to that MOV at its certified offset.
 Index register 4 is refused by the encoder check rather than re-encoded.
+
+`X64TsoCfgGpAlloc` puts fixed-home allocation (`homeO`) in front. Homes never
+name `T` or `GP`, so allocated programs are admissible. `Alloc.compile_trace`
+maps every native trace of `compileMachine g (transform (allocate s)) m` with
+foreign writes to one trace of the original source `s`. `Alloc.observations`
+relates memory through `view g`, FIFOs through `liftQ g`, and each homed source
+register to its physical register. `Safe` is still stated for the allocated,
+fenced program. Spills and ADD in the homed checker are not covered.
