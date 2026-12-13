@@ -9,6 +9,11 @@ if [[ ! -f $cert/CarveBytes.lean ]]; then
 fi
 cd "$1"
 reference=$PWD/carve.expected
+case ${3:-tcg} in
+    tcg) runner=("$cert/../serverless/isolation.py") ;;
+    kvm) runner=("$cert/../serverless/kvm_accept.py" --fixture) ;;
+    *) echo 'unknown acceptance accelerator' >&2; exit 2 ;;
+esac
 (
     cd "$cert/../.."
     lake build FormLang.Sys.KCarveX64 FormLang.Backend.X64DispatchPlans >/dev/null
@@ -63,8 +68,8 @@ run() {
         -o kernel boot.o dispatch.o payload.o
     objcopy -O elf32-i386 kernel boot.elf
     LC_ALL=C python3 "$cert/check-carve.py" "$reference" kernel boot.elf
-    # Drive the PIT from guest execution rather than host scheduling delays.
-    timeout "$limit" python3 "$cert/../serverless/isolation.py" boot.elf >serial || status=$?
+    # KVM is a separate hardware acceptance test, never a fallback.
+    timeout "$limit" python3 "${runner[@]}" boot.elf >serial || status=$?
     if [[ $1 == 10 ]]; then
         set -- 10 14 5 "0x$(nm kernel | awk '$3 == "dataB" { print $1 }')"
     fi

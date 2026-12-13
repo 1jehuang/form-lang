@@ -187,6 +187,18 @@ standalone page checker does not require request data to be a valid job.
   replayable peer-swap test. This measures serial fresh checker + QEMU boots,
   not concurrent throughput, long-lived guest reuse or a timing guarantee.
 
+## Hardware-assisted acceptance (separate from production approval)
+
+On a trusted local machine with access to `/dev/kvm`, run `scripts/check-kvm.sh`.
+It rebuilds the paired image and checker, requires QMP to report KVM enabled,
+checks the microvm inventory including the extra `kvmclock` device, then
+uses KVM with no TCG fallback. The 20 paired boots use the same sealed
+image, predictor, host limits and response oracle as the software tests.
+The separate allocator fixture covers 12 ring-3 scenarios and the spinning
+job's three delivered IRQs. PIT and PIC remain emulated in userspace.
+This is single-vCPU virtualization, not bare-metal or deployment evidence.
+The normal service remains on its restricted TCG profile without `/dev/kvm`.
+
 ## Remaining release blockers
 
 - [ ] Connect the modeled guest/ABI and reset proofs to actual loader state,

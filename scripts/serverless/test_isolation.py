@@ -58,7 +58,7 @@ class Isolation(unittest.TestCase):
             paired.checks(IMAGE)
         self.assertEqual(len(launches), 10)
 
-    def check_inventory(self, argv):
+    def check_inventory(self, argv, *, kvm=False):
         cpus, blocks, network, tree = inventory(argv, self.directory)
         self.assertEqual(len(cpus), 1, 'CPU count')
         self.assertEqual(blocks, [], 'block device')
@@ -66,10 +66,13 @@ class Isolation(unittest.TestCase):
         self.assertEqual(re.findall(r'dma_enabled = (\w+)', tree), ['false'], 'firmware DMA')
         # Exact counts also reject devices nested under any virtio transport.
         devices = Counter(re.findall(r'^\s*dev: ([^,]+),', tree, re.M))
-        self.assertEqual(devices, Counter({
+        expected = Counter({
             'virtio-mmio': 8, 'ioapic': 1, 'isabus-bridge': 1, 'isa-debug-exit': 1,
             'isa-pit': 1, 'isa-i8259': 2, 'isa-serial': 1, 'fw_cfg_io': 1,
-        }), 'device tree')
+        })
+        if kvm:
+            expected['kvmclock'] = 1
+        self.assertEqual(devices, expected, 'device tree')
 
     def test_inventory(self):
         argv = command(IMAGE)
