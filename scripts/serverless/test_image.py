@@ -9,6 +9,11 @@ from unittest.mock import patch
 import paired
 
 
+VALID = (b'0000000000201000 0000000000000001 000000000000002a \n'
+         b'0000000000202000 0000000000000001 00000000000000ff \n'
+         b'FORM BOOT DONE\n')
+
+
 class Image(unittest.TestCase):
     def test_sealed_snapshot(self):
         snapshots = []
@@ -22,7 +27,7 @@ class Image(unittest.TestCase):
             self.assertEqual(denied.exception.errno, errno.EPERM)
             snapshots.append((os.fstat(image_fd).st_ino, Path(argv[-1]).read_bytes()))
             if vm:
-                return 33, b'201000 1 2a\n202000 1 ff\nFORM BOOT DONE\n'
+                return 33, VALID
             return 0, b'42\n255\n'
         with patch.object(paired, 'bounded', inspect):
             result = paired.boot(paired.ROOT / '.lake/serverless/paired.elf',
@@ -33,12 +38,28 @@ class Image(unittest.TestCase):
 
 
     def test_wrong_but_well_formed_receipt(self):
-        for bad in [b'201000 1 2b', b'201000 0 00', b'201000 1 ff']:
-            with self.subTest(bad=bad), patch.object(paired, 'bounded', side_effect=[
-                (0, b'42\n255\n'), (33, bad + b'\n202000 1 ff\nFORM BOOT DONE\n')]):
-                with self.assertRaisesRegex(RuntimeError, 'receipt disagrees'):
-                    paired.boot(paired.ROOT / '.lake/serverless/paired.elf',
-                                (41, b'\x01', 1), (0, b'\x02', 1))
+        for bad in [VALID.replace(b'2a ', b'2b '), VALID.replace(b'2a ', b'ff '),
+                    VALID.replace(b'1 000000000000002a', b'0 0000000000000000')]:
+            with self.assertRaisesRegex(RuntimeError, 'receipt disagrees'):
+                paired.receipts(33, bad, b'42\n255\n')
+
+    def test_wire_format(self):
+        for i in range(len(VALID)):
+            with self.subTest(offset=i), self.assertRaises(RuntimeError):
+                paired.receipts(33, VALID[:i]+bytes([VALID[i]^1])+VALID[i+1:], b'42\n255\n')
+        for bad in (VALID.upper(), VALID.replace(b' ', b'\t'), VALID.replace(b'\n', b'\r'),
+                    VALID[:-1], VALID + b'\n', VALID.replace(b'000000000020', b'0x0000000020')):
+            with self.assertRaises(RuntimeError):
+                paired.receipts(33, bad, b'42\n255\n')
+        with self.assertRaises(RuntimeError):
+            paired.receipts(0, VALID, b'42\n255\n')
+
+    def test_all_byte_values_and_invalid(self):
+        for value in range(256):
+            slot = b'0000000000201000 0000000000000000 0000000000000000 \n'
+            other = b'0000000000202000 0000000000000001 %016x \n' % value
+            self.assertEqual(paired.receipts(33, slot+other+b'FORM BOOT DONE\n',
+                                            b'invalid\n%d\n' % value), [None, value])
 
 
 if __name__ == '__main__':

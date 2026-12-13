@@ -99,25 +99,39 @@ def boot(image, first, second):
         if status != 0:
             raise RuntimeError('image rejected')
         status, output = bounded(command(elf), 10, None, vm=True, image_fd=fd.fileno())
+        return receipts(status, output, expected)
+
+
+def receipts(status, output, expected):
+    """Accept exactly two canonical supervisor frames and the completion marker.
+
+    The VM, not the predictor, supplies each return value. Do not allow Python
+    numeric syntax, whitespace folding or alternative line separators on wire.
+    """
+    if status != 33 or len(output) != 2 * 52 + len(b'FORM BOOT DONE\n'):
+        raise RuntimeError('incomplete guest execution')
+    results = []
+    canonical = bytearray()
+    for index in range(2):
+        offset = 52 * index
+        # All but the final two value digits and final status digit are fixed.
+        flag = output[offset + 32] - ord('0')
         try:
-            lines = output.decode('ascii').splitlines()
-        except UnicodeDecodeError as error:
-            raise RuntimeError('invalid guest transcript') from error
-        if status != 33 or len(lines) != 3 or lines[2] != 'FORM BOOT DONE':
-            raise RuntimeError('incomplete guest execution')
-        results = []
-        for i, line in enumerate(lines[:2]):
-            try:
-                slot, ok, value = [int(word, 16) for word in line.split()]
-            except ValueError as error:
-                raise RuntimeError('malformed guest response') from error
-            if slot != 0x201000 + 4096*i or ok not in (0, 1) or not 0 <= value <= 255 or (not ok and value):
-                raise RuntimeError('bad response')
-            results.append(value if ok else None)
-        observed = ''.join('invalid\n' if v is None else f'{v}\n' for v in results).encode()
-        if observed != expected:
-            raise RuntimeError('guest receipt disagrees with the admitted image')
-        return results
+            value = int(output[offset + 48:offset + 50], 16)
+        except ValueError as error:
+            raise RuntimeError('malformed guest response') from error
+        if flag not in (0, 1) or not 0 <= value <= 255 or (not flag and value):
+            raise RuntimeError('bad response')
+        slot = 0x201000 + 4096 * index
+        canonical.extend(f'{slot:016x} {flag:016x} {value:016x} \n'.encode('ascii'))
+        results.append(value if flag else None)
+    canonical.extend(b'FORM BOOT DONE\n')
+    if canonical != output:
+        raise RuntimeError('noncanonical guest response')
+    observed = ''.join('invalid\n' if v is None else f'{v}\n' for v in results).encode()
+    if observed != expected:
+        raise RuntimeError('guest receipt disagrees with the admitted image')
+    return results
 
 
 def checks(image):
