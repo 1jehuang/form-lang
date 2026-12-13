@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 W, H, FPS = 1080, 1350, 60
 LEFT, RIGHT, R = 465, 1017, 28
-TOP, GAP = 182, 44
+TOP = 182
 BG = "#fafafa"
 FIELD = "#ededed"
 # Icon row in the reference, ball color, short fallback monogram.
@@ -32,6 +32,7 @@ STYLE = {
     "Mk scalar": (3, "#5c62e6", "Mk"),
     "C": (6, "#62a0d0", "C"),
     "Go": (10, "#63d3e8", "Go"),
+    "Form x86!": (None, "#e28924", "F"),
     "Form Sys": (None, "#1c91a8", "F"),
     "Form asm!": (None, "#a94fc5", "F"),
     "Zig": (5, "#ffad00", "Z"),
@@ -46,7 +47,11 @@ STYLE = {
 }
 
 
-def entries():
+def optimized(name):
+    return name.startswith("Form ") and name.endswith(" AVX2")
+
+
+def entries(group):
     s = (
         Path(__file__)
         .with_name("ALL-RUNS.md")
@@ -63,9 +68,26 @@ def entries():
             .replace("scalar x86-64", "ASM x86-64")
         )
         rows.append((name, float(ms)))
-    if len(rows) != 25 or set(STYLE) != {n for n, _ in rows}:
+    # Use the actual original mask retests, not a duplicate of the tuned kernel.
+    report = Path(__file__).with_name("ALL-RUNS.md").read_text()
+    original = re.search(r"^\| \(0, 0\) \| ([\d.]+) \|", report, re.MULTILINE)
+    if not original:
+        raise ValueError("missing original mask retests")
+    rows.append(("Form x86!", float(original[1])))
+    rows.sort(key=lambda row: row[1])
+    if len(rows) != 26 or set(STYLE) != {n for n, _ in rows}:
         raise ValueError("unexpected leaderboard")
-    return rows
+    return [
+        (n, ms)
+        for n, ms in rows
+        if not n.startswith("Form ")
+        or group == "both"
+        or optimized(n) == (group == "super")
+    ]
+
+
+def lane(i, rows):
+    return TOP + round(i * 1056 / (len(rows) - 1))
 
 
 @cache
@@ -79,15 +101,20 @@ def label(d, xy, s, size, color, bold=True, anchor="mm"):
     d.text(xy, s, font=mono(size, bold), fill=color, anchor=anchor)
 
 
-def backdrop(rows, icons, speed):
+def backdrop(rows, icons, speed, group):
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
     d.rectangle((34, 151, 1046, 1270), fill=FIELD)
     label(d, (540, 75), "Levenshtein Distance", 51, "#1a191d")
-    label(d, (540, 123), f"1/{speed} SPEED", 25, "#0971b4")
+    title = {
+        "regular": "FORM · STANDARD",
+        "super": "FORM · SUPER OPTIMIZATION",
+        "both": "FORM · STANDARD vs SUPER OPTIMIZATION",
+    }[group]
+    label(d, (540, 123), f"{title}   /   1/{speed} SPEED", 24, "#0971b4")
     for i, (name, ms) in enumerate(rows):
         icon, color, mark = STYLE[name]
-        y = TOP + i * GAP
+        y = lane(i, rows)
         if icons and icon is not None:
             cy = 195 + 57 * icon
             crop = icons.crop((42, cy - 27, 96, cy + 27)).resize(
@@ -107,9 +134,10 @@ def backdrop(rows, icons, speed):
             label(d, (69, y), mark, 27 if mark == "F" else 17, "white")
             if mark == "F":
                 d.rectangle((75, y + 6, 81, y + 12), fill=color)
-        bg = ["#0a2b49", "#3b1226", "#261c40"][i] if i < 3 else "#414043"
+        is_form = name.startswith("Form ")
+        bg = "#112954" if optimized(name) else "#164141" if is_form else "#414043"
         d.rectangle((106, y - 19, 433, y + 18), fill=bg)
-        if i < 3:
+        if is_form:
             d.rectangle((106, y - 19, 110, y + 18), fill=color)
         time = (
             f"{ms:.4f}ms"
@@ -120,9 +148,14 @@ def backdrop(rows, icons, speed):
             if ms < 1000
             else f"{ms / 1000:.2f}s"
         )
-        s = f"{name} ({time})"
+        display = name.replace(" AVX2", " Super") if optimized(name) else name
+        if name in ("Form Sys", "Form asm!"):
+            display += " scalar"
+        if name == "Form x86!":
+            display += " AVX2"
+        s = f"{display} ({time})"
         size = min(23, math.floor(306 / (len(s) * 0.601)))
-        label(d, (119, y), s, size, "#ffffff", i < 3, "lm")
+        label(d, (119, y), s, size, "#ffffff", is_form, "lm")
     label(
         d,
         (540, 1311),
@@ -180,9 +213,9 @@ def draw_ball(im, y, t, ms, speed, color):
     im.paste(ball, (x - R, y - R), alpha)
 
 
-def render(output, speed, icons):
-    rows = entries()
-    base = backdrop(rows, icons, speed)
+def render(output, speed, icons, group):
+    rows = entries(group)
+    base = backdrop(rows, icons, speed, group)
     cmd = [
         "ffmpeg",
         "-v",
@@ -217,7 +250,7 @@ def render(output, speed, icons):
         for n in range(16 * FPS):
             frame = base.copy()
             for i, (name, ms) in enumerate(rows):
-                draw_ball(frame, TOP + i * GAP, n / FPS, ms, speed, STYLE[name][1])
+                draw_ball(frame, lane(i, rows), n / FPS, ms, speed, STYLE[name][1])
             proc.stdin.write(frame.tobytes())
         proc.stdin.close()
         if proc.wait():
@@ -229,5 +262,11 @@ if __name__ == "__main__":
     parser.add_argument("output")
     parser.add_argument("--icons")
     parser.add_argument("--speed", type=int, choices=[24, 120], default=24)
+    parser.add_argument("--group", choices=["regular", "super", "both"], default="both")
     args = parser.parse_args()
-    render(args.output, args.speed, Image.open(args.icons) if args.icons else None)
+    render(
+        args.output,
+        args.speed,
+        Image.open(args.icons) if args.icons else None,
+        args.group,
+    )
