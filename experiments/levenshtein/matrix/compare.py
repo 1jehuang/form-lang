@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Prepare pinned implementation sources and run all available rows on one core."""
+
+import hashlib
+import os
+import re
+import shutil
+import statistics
+import subprocess as sp
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REV = "48fce55eef1aab3d88cbc969ae0824d6fca31fcc"
+if len(sys.argv) < 4:
+    sys.exit("usage: compare.py LANGUAGES_CHECKOUT TOOLS_DIRECTORY CPU [ROW ...]")
+ROOT = Path(sys.argv[1]).resolve()
+TOOLS = Path(sys.argv[2]).resolve()
+CPU = sys.argv[3]
+selected = set(sys.argv[4:])
+if sp.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip() != REV:
+    sys.exit("wrong languages revision")
+SRC = ROOT / "levenshtein"
+fixture = (SRC / "levenshtein-words.txt").read_bytes()
+if (
+    hashlib.sha256(fixture).hexdigest()
+    != "d56994d755a1c7f7e89a6a35994c58b448ea664e822fb8c81b30d7a7a34967cb"
+):
+    sys.exit("unexpected input bytes")
+words = sorted(fixture.decode("ascii").split(), key=len)
+scratch = tempfile.TemporaryDirectory(dir=os.getenv("JCODE_SCRATCH_DIR"))
+work = Path(scratch.name)
+os.chdir(work)
+Path("words").write_text("\n".join(words) + "\n")
+pin = ["taskset", "-c", CPU]
+container = [
+    "docker",
+    "run",
+    "--pull=never",
+    "--rm",
+    "--network=none",
+    "--cpuset-cpus",
+    CPU,
+    "--user",
+    f"{os.getuid()}:{os.getgid()}",
+    "-v",
+    f"{work}:/src:ro",
+    "form-lev-tools:24.04",
+]
+failed = []
+timings = {}
+
+
+def run(*args):
+    sp.run(args, check=True)
+
+
+def time_row(name, cmd, csv=False):
+    if selected and name not in selected:
+        return
+    print(name, flush=True)
+    try:
+
+        def output():
+            return sp.check_output(cmd, text=True, timeout=180).strip()
+
+        if csv:
+            rows = [output().split(",") for _ in range(3)]
+            if not all(len(r) == 6 and int(r[-2]) == 1 for r in rows):
+                raise ValueError(rows)
+        else:
+            rows = [line.split() for line in output().splitlines()]
+            if len(rows) != 4 or not all(len(r) == 2 for r in rows):
+                raise ValueError(rows)
+        if not all(int(r[-1]) == 554324 for r in rows):
+            raise ValueError(rows)
+        samples = [float(r[0]) for r in rows[-3:]]
+        timings[name] = statistics.median(samples)
+        print(f"{name}: {statistics.median(samples):.3f} ms {samples}", flush=True)
+    except (OSError, sp.SubprocessError, AssertionError, ValueError) as exc:
+        print(str(exc)[:200], file=sys.stderr)
+        failed.append(name)
+
+
+def adapt(lang, path, marker):
+    body, sep, _ = (SRC / path).read_text().partition(marker)
+    if not sep:
+        raise ValueError(path)
+    return body + "\n" + (HERE / f"timer.{lang}").read_text()
+
+
+shutil.copy(HERE / "timer.py", ".")
+shutil.copy(SRC / "py/levenshtein.py", ".")
+shutil.copy(HERE / "timer.rb", ".")
+shutil.copy(SRC / "ruby/levenshtein.rb", ".")
+Path("timer.js").write_text(adapt("js", "js/code.js", "function main("))
+Path("timer.php").write_text(adapt("php", "php/code.php", "function main("))
+Path("timer.go").write_text(
+    adapt("go", "go/code.go", "func main(").replace('"os"', '"os"\n    "time"')
+)
+# Use the existing buffer fallback on GNUstep, which lacks CoreFoundation.
+objc = adapt("m", "objc/levenshtein.m", "NSInteger* distances(")
+Path("timer.m").write_text(re.sub(r"CFStringGetCharactersPtr\(.*?;", "NULL;", objc))
+shutil.copy(HERE / "timer.zig", ".")
+shutil.copy(SRC / "zig/levenshtein.zig", ".")
+bun = TOOLS / "node_modules/@oven/bun-linux-x64/bin/bun"
+run(bun, "build", "--compile", "timer.js", "--outfile", "bun-run")
+run(
+    TOOLS / "ziglang/zig",
+    "build-exe",
+    "timer.zig",
+    "-O",
+    "ReleaseFast",
+    "-lc",
+    "-femit-bin=zig-run",
+)
+run(
+    "gcc",
+    "-O3",
+    "-I",
+    ROOT / "lib/c",
+    SRC / "c/levenshtein.c",
+    SRC / "c/run.c",
+    ROOT / "lib/c/benchmark.c",
+    "-lm",
+    "-o",
+    "c-run",
+)
+run(
+    "swiftc",
+    "-O",
+    "-parse-as-library",
+    SRC / "swift/levenshtein.swift",
+    SRC / "swift/run.swift",
+    ROOT / "lib/swift/benchmark.swift",
+    "-o",
+    "swift-run",
+)
+if not (SRC / "rust/target/release/run").exists():
+    run(
+        "cargo",
+        "build",
+        "--release",
+        "--manifest-path",
+        SRC / "rust/Cargo.toml",
+        "--bin",
+        "run",
+    )
+for name, exe in [
+    ("C", "./c-run"),
+    ("Rust", SRC / "rust/target/release/run"),
+    ("Swift", "./swift-run"),
+]:
+    time_row(name, pin + [exe, "1", "1", "words"], csv=True)
+time_row("Zig", pin + ["./zig-run"] + words)
+for name, cmd in [
+    ("Node", ["node", "timer.js"]),
+    ("Deno", ["deno", "run", "timer.js"]),
+    ("Bun", [bun, "timer.js"]),
+    ("Bun compiled", ["./bun-run"]),
+]:
+    time_row(name, pin + cmd + words)
+time_row("Go", container + ["go", "run", "/src/timer.go"] + words)
+time_row(
+    "ObjC",
+    container
+    + [
+        "bash",
+        "-ec",
+        'gcc -I/usr/include/GNUstep -fconstant-string-class=NSConstantString -fobjc-exceptions -std=gnu11 -O3 /src/timer.m -o objc -lgnustep-base -lobjc; ./objc "$@"',
+        "objc",
+    ]
+    + words,
+)
+time_row(
+    "PHP", container + ["php", "-d", "opcache.enable_cli=0", "/src/timer.php"] + words
+)
+time_row(
+    "PHP JIT",
+    container
+    + [
+        "php",
+        "-d",
+        "opcache.enable_cli=1",
+        "-d",
+        "opcache.jit_buffer_size=64M",
+        "-d",
+        "opcache.jit=tracing",
+        "-d",
+        "opcache.file_update_protection=0",
+        "/src/timer.php",
+    ]
+    + words,
+)
+time_row("Python", pin + ["python3", "timer.py"] + words)
+time_row("Ruby", container + ["ruby", "/src/timer.rb"] + words)
+if not selected or "Form" in selected:
+    result = sp.check_output(pin + [HERE.parent / "run.sh", work / "words"], text=True)
+    print(result)
+    if "72 words, 2556 pairs, sum 554324" not in result:
+        sys.exit("unexpected Form result")
+    native_rows = re.findall(r"^(.+?) median ([0-9.]+) ms", result, re.MULTILINE)
+    for label, ms in native_rows:
+        timings[label] = float(ms)
+    if len(native_rows) != 6 or (not selected and len(timings) != 20):
+        failed.append("incomplete matrix")
+print("| Implementation | Median ms |\n|---|---:|")
+for name in sorted(timings, key=timings.get):
+    print(f"| {name} | {timings[name]:.3f} |")
+failed.extend(selected - timings.keys() - {"Form"})
+if failed:
+    sys.exit("failed: " + ", ".join(failed))

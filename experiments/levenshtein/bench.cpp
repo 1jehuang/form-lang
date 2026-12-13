@@ -23,7 +23,7 @@ using Sweep = void(const char*, const char*, const Profile*, Delta*, Delta*);
 using Pair = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*);
 extern "C" {
   Pair pair_first_last, pair_first, pair_next, pair_next_last;
-  Row sys_row, asm_row;
+  Row sys_row, asm_row, scalar_row;
   Sweep lev_first_last, lev_first, lev_next, lev_next_last;
 }
 
@@ -136,6 +136,7 @@ void tests() {
   auto ref = scalar<nullptr>(w);
   check(scalar<sys_row>(w),ref,"Sys");
   check(scalar<asm_row>(w),ref,"asm!");
+  check(scalar<scalar_row>(w),ref,"scalar x86-64");
   for (; !w.empty(); w.pop_back()) {
     ref.resize(base(w.size()));
     check(batched<false>(w),ref,"x86!");
@@ -168,6 +169,7 @@ int main(int argc, char** argv) {
          << " ms (n=" << count << ")" << endl;
   };
   bench("C++ scalar",scalar<nullptr>,5);
+  bench("scalar x86-64",scalar<scalar_row>,5);
   bench("Sys",scalar<sys_row>,5);
   bench("asm!",scalar<asm_row>,5);
   bench("C++ AVX2 Myers",batched<true>,31);
