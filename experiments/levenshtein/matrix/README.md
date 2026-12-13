@@ -13,9 +13,9 @@ Replace 3 with an allowed CPU. Setup requires Git, Docker, npm, uv, curl, sha256
 `bddicken/languages` revision `48fce55eef1aab3d88cbc969ae0824d6fca31fcc`,
 installs Zig, Mk and Bun in the cache, and builds `form-lev-tools:24.04` for Go,
 Objective-C/GNUstep, PHP and Ruby. No system package install. The host also
-needs Python 3, Node, Deno, Swift, Cargo, GCC/G++, taskset and the Form toolchain.
+needs Python 3, Node, Deno, Swift, Cargo, GCC/G++, Clang 21, taskset and the Form toolchain.
 Use a clean checkout: the runner builds and reuses the Rust release executable.
-Pass optional row names such as `Node 'PHP JIT' Form` to limit timed runs
+Pass optional row names such as `'LLVM IR' 'ASM AVX-512' Form` to limit timed runs
 (`Form` includes all six rows from the native harness). Builds still require
 all compilers. The container runs without networking with read-only inputs.
 
@@ -27,7 +27,8 @@ not input loading, sorting, startup, compilation or checksum. No scaling.
 This is not the original chart or an official ranking. Different algorithms,
 compiler flags, allocation strategies and JIT warmup all affect the results.
 
-* The two AVX2 rows use bit-parallel Myers. The others use Wagner-Fischer DP.
+* The Form and C++ AVX2 rows, LLVM IR and AVX-512 use bit-parallel Myers.
+  Other timed entries use Wagner-Fischer DP.
   C++ and scalar x86-64 are local baselines, not recovered chart sources.
   See the parent README for the six native harness rows. Each is checked
   pairwise and timed 5 times (31 for AVX2) after a warmup.
@@ -45,41 +46,51 @@ compiler flags, allocation strategies and JIT warmup all affect the results.
   each lane at the actual pattern length. Both include scratch initialization
   and use one warmup and three measured samples. `objdump` confirmed YMM
   `vpminuw` instructions in the release binary.
-* Not measured: no Blood compiler release or matching benchmark source was
-  found at `anomalyco/blood`. AVX-512 is unsupported on this CPU. No estimates
-  or emulated timings are substituted.
+* `myers.ll` and `wide.S` are local four- and eight-lane kernels respectively,
+  not the original Gist. `vectors.cpp` builds the profiles, computes block
+  carries and checks every pair against the upstream C reference. One warmup,
+  then three samples. Unlike Form's optimized path, these use fixed batch
+  sizes and one text stream. AVX-512F is checked before calling the wide
+  kernel. On this laptop it assembled but did not execute. The four-lane
+  AVX2 test instance of the same assembly macro passed differential tests.
+* No Blood compiler release or matching benchmark source was found at
+  `anomalyco/blood`. Its row is shown as unavailable, never estimated.
+  The second screenshot reports Blood 304.9 ms and AVX-512 ~8.23 ms
+  (scaled to C). Neither number is a measurement on this machine.
 
 ## Observed medians, Core Ultra X9 388H, CPU 3
 
 | Implementation | Median ms |
 |---|---:|
-| Form x86! AVX2 Myers | 1.051 |
-| C++ AVX2 Myers | 1.661 |
-| Mk SIMD | 13.756 |
-| Objective-C | 43.265 |
-| Rust | 76.220 |
-| Mk scalar | 81.923 |
-| C++ scalar | 88.626 |
-| scalar x86-64 | 92.856 |
-| Swift | 92.914 |
-| C | 105.438 |
-| Go | 125.470 |
-| Zig | 149.360 |
-| Form Sys | 151.142 |
-| Form asm! | 151.240 |
-| Deno | 202.502 |
-| Node | 311.940 |
-| Bun compiled | 349.357 |
-| Bun | 354.627 |
-| PHP JIT | 2604.138 |
-| PHP | 5164.722 |
-| Ruby | 5999.247 |
-| Python | 15004.601 |
+| Form x86! AVX2 Myers | 0.659 |
+| C++ AVX2 Myers | 1.076 |
+| LLVM IR | 1.305 |
+| Mk SIMD | 9.106 |
+| Objective-C | 28.878 |
+| Rust | 47.050 |
+| Mk scalar | 55.050 |
+| Swift | 60.240 |
+| C | 65.223 |
+| scalar x86-64 | 68.108 |
+| C++ scalar | 69.519 |
+| Go | 90.905 |
+| Zig | 105.047 |
+| Form Sys | 111.554 |
+| Form asm! | 113.501 |
+| Bun compiled | 144.926 |
+| Bun | 145.766 |
+| Deno | 152.360 |
+| Node | 221.248 |
+| PHP JIT | 1021.695 |
+| PHP | 2442.512 |
+| Ruby | 4170.421 |
+| Python | 5614.987 |
+| Blood | compiler unavailable |
+| ASM AVX-512 | CPU unsupported |
 
-Original 20 rows from one sequential run, plus a separate two-row Mk run
-on the same CPU. This was not an isolated machine. Some rows varied substantially
-between runs (Python 8.20 s in a prior run versus 15.00 s here). Rerun idle
-before drawing conclusions about rankings. Versions observed: GCC 16.2.1,
+One sequential run on a shared machine. Times varied substantially with
+system load, so rerun idle before drawing conclusions about rankings.
+Versions observed: GCC 16.2.1,
 Rust 1.99.1, Swift 6.4.1, Zig 0.14.1, Go 1.22.2, Node 22.23.5, Deno 2.9.8,
 Bun 1.4.5, PHP 8.3.6, Ruby 3.2.3, Python 3.14.10.
 
