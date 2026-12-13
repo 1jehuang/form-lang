@@ -160,7 +160,7 @@ of `C` whose accesses avoid the call frame is matched by a run of the whole func
 which the callee-saved registers `rbx rbp r12 r13 r14 r15` and `rsp` hold their entry
 values, the return address is intact, `DF` is unchanged, and Isa memory holds the
 Isa result. -/
-theorem wrapper_correct {C : List Instr} {base : Nat} {Fc : List XInstr}
+theorem wrapper_result {C : List Instr} {base : Nat} {Fc : List XInstr}
     (hF : fnCode C base = .ok Fc) {t0 : XSt} (hsp : X86.KBASE + 48 ≤ t0.r RSP)
     {s s' : MSt} {c : Cost Res} {n : Nat} (h : SRun C (wEnv base t0) 0 s C.length s' c n)
     (hreg : ∀ r q, homeO r = some q → t0.r q = s.regs r)
@@ -172,6 +172,7 @@ theorem wrapper_correct {C : List Instr} {base : Nat} {Fc : List XInstr}
       fetchX Fc (7 + start C C.length + 6) = some .ret ∧
       (∀ q ∈ saved, t1.r q = t0.r q) ∧ t1.r RSP = t0.r RSP ∧
       t1.m.mem (t0.r RSP - X86.KBASE) = t0.m.mem (t0.r RSP - X86.KBASE) ∧ t1.df = t0.df ∧
+      t1.r 0 = s'.regs 16 ∧
       (∀ a, Win (wEnv base t0) a → t1.m.mem (base + 8 * a - X86.KBASE) = s'.mem a) := by
   obtain ⟨hbase, P, hP, rfl⟩ := fnCode_ok hF
   generalize hsp' : t0.r RSP = sp at hsp
@@ -219,7 +220,7 @@ theorem wrapper_correct {C : List Instr} {base : Nat} {Fc : List XInstr}
   have hfr : ∀ p, frame sp p → t1.m.mem p = (execL (saved.map .push) t0).m.mem p := by
     intro p hp; have := R1.frame p (by simp only [wEnv]; rw [hsp']; exact hp)
     rw [this]; show (execL (pro base) t0).m.mem p = _; rw [htp]; rfl
-  refine ⟨h.toSteps, execL epi t1, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨h.toSteps, execL epi t1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · have := r0.trans (r1'.trans r2)
     rw [hepi] at this
     simpa [Int.add_assoc, Nat.add_assoc] using this
@@ -228,42 +229,47 @@ theorem wrapper_correct {C : List Instr} {base : Nat} {Fc : List XInstr}
       (pro base ++ pre ++ epi).length by simp [hpl, hpre, hepi]; omega]
     simp
   · intro q hq
-    simp only [saved, List.mem_cons, List.mem_nil_iff, or_false] at hq
-    have ep : epi = [15, 14, 13, 12, 5, 3].map .pop := rfl
-    rw [ep]
-    rcases hq with rfl | rfl | rfl | rfl | rfl | rfl
-    · have hp2 := p2 5 (by decide)
-      simp only [List.getElem_cons_succ, List.getElem_cons_zero] at hp2
-      rw [hp2, r1rsp, hfr _ (by simp [frame]; omega)]
-      have := u2 0 (by decide); rw [show t0.r 3 = t0.r saved[0] from rfl, ← this]; exact congrArg _ (by omega)
-    · have hp2 := p2 4 (by decide)
-      simp only [List.getElem_cons_succ, List.getElem_cons_zero] at hp2
-      rw [hp2, r1rsp, hfr _ (by simp [frame]; omega)]
-      have := u2 1 (by decide); rw [show t0.r 5 = t0.r saved[1] from rfl, ← this]; exact congrArg _ (by omega)
-    · have hp2 := p2 3 (by decide)
-      simp only [List.getElem_cons_succ, List.getElem_cons_zero] at hp2
-      rw [hp2, r1rsp, hfr _ (by simp [frame]; omega)]
-      have := u2 2 (by decide); rw [show t0.r 12 = t0.r saved[2] from rfl, ← this]; exact congrArg _ (by omega)
-    · have hp2 := p2 2 (by decide)
-      simp only [List.getElem_cons_succ, List.getElem_cons_zero] at hp2
-      rw [hp2, r1rsp, hfr _ (by simp [frame]; omega)]
-      have := u2 3 (by decide); rw [show t0.r 13 = t0.r saved[3] from rfl, ← this]; exact congrArg _ (by omega)
-    · have hp2 := p2 1 (by decide)
-      simp only [List.getElem_cons_succ, List.getElem_cons_zero] at hp2
-      rw [hp2, r1rsp, hfr _ (by simp [frame]; omega)]
-      have := u2 4 (by decide); rw [show t0.r 14 = t0.r saved[4] from rfl, ← this]; exact congrArg _ (by omega)
-    · have hp2 := p2 0 (by decide)
-      simp only [List.getElem_cons_succ, List.getElem_cons_zero] at hp2
-      rw [hp2, r1rsp, hfr _ (by simp [frame]; omega)]
-      have := u2 5 (by decide); rw [show t0.r 15 = t0.r saved[5] from rfl, ← this]; exact congrArg _ (by omega)
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hq
+    have small : i < 6 := hi
+    have j : 5 - i < saved.reverse.length := by change 5 - i < 6; omega
+    have rev : saved.reverse[5 - i]'j = saved[i]'hi := by
+      rw [List.getElem_reverse]
+      exact getElem_congr rfl (by change 6 - 1 - (5 - i) = i; omega) _
+    have read : (execL epi t1).r (saved.reverse[5 - i]'j) =
+        t1.m.mem (t1.r RSP + 8 * (5 - i) - X86.KBASE) := p2 (5 - i) j
+    rw [rev, r1rsp, hfr _ (by unfold frame; omega)] at read
+    refine read.trans ?_
+    exact (congrArg (execL (saved.map .push) t0).m.mem (by omega :
+      sp - 48 + 8 * (5 - i) - X86.KBASE = sp - 8 * (i + 1) - X86.KBASE)).trans (u2 i hi)
   · show (execL ([15, 14, 13, 12, 5, 3].map .pop) t1).r RSP = _
     rw [p1, r1rsp]; simp; omega
   · show (execL ([15, 14, 13, 12, 5, 3].map .pop) t1).m.mem _ = _
     rw [p4, hfr _ (by simp [frame]; omega), u3 _ (by omega)]
   · rw [execL_df, r1.df, htp]; simp [execL_df]
+  · show (execL ([15, 14, 13, 12, 5, 3].map .pop) t1).r 0 = _
+    rw [p3 0 (by decide) (by decide)]
+    exact R1.reg 16 0 rfl
   · intro a ha
     show (execL ([15, 14, 13, 12, 5, 3].map .pop) t1).m.mem _ = _
     rw [p4]; exact R1.mem a ha
+
+/-- Compatibility projection for callers that only observe memory. -/
+theorem wrapper_correct {C : List Instr} {base : Nat} {Fc : List XInstr}
+    (hF : fnCode C base = .ok Fc) {t0 : XSt} (hsp : X86.KBASE + 48 ≤ t0.r RSP)
+    {s s' : MSt} {c : Cost Res} {n : Nat} (h : SRun C (wEnv base t0) 0 s C.length s' c n)
+    (hreg : ∀ r q, homeO r = some q → t0.r q = s.regs r)
+    (hword : ∀ r q, homeO r = some q → s.regs r < W)
+    (hmem : ∀ a, Win (wEnv base t0) a → t0.m.mem (base + 8 * a - X86.KBASE) = s.mem a)
+    (hmword : ∀ a, Win (wEnv base t0) a → s.mem a < W) :
+    Steps C 0 s C.length s' c ∧
+    ∃ t1, XSteps Fc 0 t0 (7 + start C C.length + 6) t1 (7 + n + 6) ∧
+      fetchX Fc (7 + start C C.length + 6) = some .ret ∧
+      (∀ q ∈ saved, t1.r q = t0.r q) ∧ t1.r RSP = t0.r RSP ∧
+      t1.m.mem (t0.r RSP - X86.KBASE) = t0.m.mem (t0.r RSP - X86.KBASE) ∧ t1.df = t0.df ∧
+      (∀ a, Win (wEnv base t0) a → t1.m.mem (base + 8 * a - X86.KBASE) = s'.mem a) := by
+  obtain ⟨steps, t, run, ret, savedRegs, sp, ra, df, _, mem⟩ :=
+    wrapper_result hF hsp h hreg hword hmem hmword
+  exact ⟨steps, t, run, ret, savedRegs, sp, ra, df, mem⟩
 
 /-! ## Projection onto the SysV leaf boundary -/
 
