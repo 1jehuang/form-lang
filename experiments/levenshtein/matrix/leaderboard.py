@@ -1,0 +1,116 @@
+"""Render all CPU timings from one complete matrix, batches and mask session."""
+
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+from statistics import median
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lev_history import LOG
+
+
+def report(rows):
+    if len({(r["run"], r["input_sha256"], r["cpu"], r["affinity"]) for r in rows}) != 1:
+        raise ValueError("missing session or mixed benchmark conditions")
+    main, sweep, retests, batches, skipped = (
+        {},
+        {},
+        defaultdict(list),
+        defaultdict(list),
+        {},
+    )
+    ranking = []
+    for r in rows:
+        name = r["name"]
+        if r.get("status") == "skipped":
+            skipped[name] = r["reason"]
+            continue
+        if "kernel_ms" in r:
+            continue  # GPU search is not an edit-distance timing.
+        ms = r["median_ms"]
+        if r["protocol"] == "mask-search":
+            pair = r["variant"]
+            if r["phase"] == "sweep":
+                if pair in sweep:
+                    raise ValueError("duplicate mask pair")
+                sweep[pair] = ms
+                trial = "sweep"
+            else:
+                retests[pair].append(ms)
+                trial = f"retest {len(retests[pair])}"
+            name = f"Form x86! {pair} · {trial}"
+        elif r["protocol"] == "--batches":
+            batches[name].append(ms)
+            name = f"Form x86! {name} batches · run {len(batches[name])}"
+        else:
+            if name in ("Sys", "asm!", "x86! AVX2 Myers"):
+                name = "Form " + name
+            main[name] = ms
+        ranking.append((ms, name, r["n"]))
+    if (
+        set(sweep) != {str((i, j)) for i in range(8) for j in range(8)}
+        or sum(map(len, retests.values())) != 18
+        or {k: len(v) for k, v in batches.items()} != {"fixed": 6, "planned": 6}
+        or len(main) + len(skipped) != 25
+        or len(ranking) != len(main) + 94
+    ):
+        raise ValueError("incomplete leaderboard")
+    yield "# Levenshtein · all runs"
+    yield f"{rows[0]['cpu']} · CPU {rows[0]['affinity']} · 72 words · 2,556 pairs · checksum 554,324"
+    yield f"{len(main)} main entries + 64 mask trials + 18 retests + 12 batch runs = **{len(ranking)} timed groups**. Times in ms. Lower is better."
+    yield "## Main leaderboard"
+    yield "| Rank | Implementation | Median ms |"
+    yield "|---:|---|---:|"
+    for rank, (name, ms) in enumerate(
+        sorted(main.items(), key=lambda item: item[1]), 1
+    ):
+        yield f"| {rank} | {name} | {ms:.4f} |"
+    for name, reason in skipped.items():
+        yield f"| — | {name} | {reason} |"
+    yield "\nForm x86!, C++ AVX2 and LLVM IR use Myers. The scalar and Mk SIMD entries use Wagner-Fischer. These are local implementations, not a reproduction of the chart."
+    yield "## Form x86! · all 64 mask pairs"
+    yield "Row = first mask, column = second mask. Each cell is a 51-call median with planned batches. (0, 0) is the original mask sequence, (0, 4) changes the second mask and (4, 4) changes both. The fastest sweep result is **not** an independent confirmation."
+    yield "| First / second | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |"
+    yield "|---:|" + "---:|" * 8
+    for i in range(8):
+        yield (
+            f"| {i} | "
+            + " | ".join(f"{sweep[str((i, j))]:.4f}" for j in range(8))
+            + " |"
+        )
+    yield "\n## Retests and batch runs"
+    yield "Each listed number is a separate 51-call median, in execution order within its row. Retests alternate the original, current and sweep winner. If the winner duplicates either, all repeats are retained. Batch runs use both optimized masks."
+    yield "| Form x86! | Median of medians | Every run (ms) |"
+    yield "|---|---:|---|"
+    for name, values in [*retests.items(), *batches.items()]:
+        yield (
+            f"| {name} | {median(values):.4f} | "
+            + ", ".join(f"{v:.4f}" for v in values)
+            + " |"
+        )
+    yield "\n## Combined ranking · every timed group"
+    yield "Repeats are measurements of the same kernel, not additional languages. Order is the timing group’s position in this session. CPU frequency and load can change between groups."
+    yield "| Rank | Implementation / trial | Median ms | Calls | Order |"
+    yield "|---:|---|---:|---:|---:|"
+    for rank, (order, (ms, name, n)) in enumerate(
+        sorted(enumerate(ranking, 1), key=lambda x: x[1][0]), 1
+    ):
+        yield f"| {rank} | {name} | {ms:.6f} | {n} | {order} |"
+    yield f"\nHistory session: `{rows[0]['run']}`. GPU screening time is excluded because it does not compute edit distances."
+
+
+if __name__ == "__main__":
+    with LOG.open() as f:
+        session = [row for row in map(json.loads, f) if row["run"] == sys.argv[1]]
+    previous = ""
+    for line in report(session):
+        if (
+            line
+            and not line.startswith("\n")
+            and previous
+            and not (line.startswith("|") and previous.startswith("|"))
+        ):
+            print()
+        print(line)
+        previous = line

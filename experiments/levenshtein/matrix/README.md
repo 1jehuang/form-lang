@@ -1,5 +1,23 @@
 # Local Levenshtein comparison
 
+## [Full leaderboard, including all Form trials](ALL-RUNS.md)
+
+After the setup below, run the matrix, batch comparison and mask search
+sequentially on a single CPU. This extended run needs an OpenCL GPU for
+candidate screening and `uv` for the search dependencies. All edit distances
+are timed on CPU. Progress goes to stderr and the report goes to stdout.
+
+```sh
+# From experiments/levenshtein/matrix
+./all.sh "$cache/languages" "$cache/tools" 3 > my-run.md
+# Rebuild the checked-in report without running benchmarks:
+python3 leaderboard.py f5119d5df1534182a3dd60c06c12945c
+```
+
+The report keeps every timing group, even when the same kernel is retested.
+It rejects incomplete sessions and mixed CPUs or inputs. The older snapshot
+below is a different session and is not pooled into the new ranking.
+
 ## Automatic [run history](../history.jsonl)
 
 From the repo root, label an iteration and view the chronological report:
