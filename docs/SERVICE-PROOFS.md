@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 114 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 115 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, observes the expected receipts (42, 255), and
 checks adverse mutations. It does not boot a guest or measure performance.
@@ -60,7 +60,12 @@ words to the memory after the exit stores, not to assumed correct answers.
 `reaches_exit` constructs the path up to INT 129 and proves preservation of
 the peer pages. Still required: post-yield entry conditions, uninterrupted
 execution to INT on these paths, interrupt construction and preservation of
-the two words and metadata. This does not prove those conditions always hold.
+the two words and metadata. `ServiceExitGate.delivered` discharges the saved
+vector and both word equalities through the linked TSS and INT 129 gate for
+either tenant when the incoming supervisor projection shares all physical
+memory with the state after the two exit stores. The switch must supply the
+validated supervisor translation context, metadata and user CS. No theorem
+here establishes these premises through every possible boot interruption.
 
 The audit includes both `BootPeerPause.admitted_pause` and A's linked timer
 chain, normalized stack slot bounds in `BootStackSafety`, and every reached

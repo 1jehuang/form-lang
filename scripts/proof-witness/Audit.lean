@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.ServiceHandoff
+import FormLang.Architecture.ServiceExitGate
 import FormLang.Architecture.BootInputWitness
 
 open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
@@ -7,7 +7,7 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
-    ``ServiceHandoff.reaches_exit, ``ServiceHandoff.sample_exit, ``ServiceHandoff.reports,
+    ``ServiceExitGate.delivered, ``ServiceHandoff.reaches_exit, ``ServiceHandoff.sample_exit, ``ServiceHandoff.reports,
     ``ServiceHistory.accepts, ``ServiceHistory.accepted_finished, ``ServiceHistory.timer_refused,
     ``ServiceHistory.envelope,
     ``BootTraceSample.layout, ``BootTraceSample.agreement, ``BootTraceSample.sample_loads,

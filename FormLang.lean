@@ -1,5 +1,5 @@
-import FormLang.Architecture.ServiceHandoff
-import FormLang.Stage2.NativeLoop
+import FormLang.Architecture.ServiceExitGate
+import FormLang.Stage2.NativeReject
 import FormLang.Architecture.BootResumeMemory
 import FormLang.Architecture.BootByteWalk
 import FormLang.Architecture.Interleave
