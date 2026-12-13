@@ -8,7 +8,9 @@ trap 'rm -rf -- "$d"' EXIT
 # serverless.sh usable from a clean checkout without a new build prerequisite.
 mkdir -p "$d/scripts/serverless"
 lake env lean -o "$d/scripts/serverless/emit.olean" scripts/serverless/emit.lean
-LEAN_PATH="$PWD/$d${LEAN_PATH:+:$LEAN_PATH}" KINVOKE_BYTES="$d/expected" lake env lean scripts/kinvoke/Bytes.lean
+# Lake now builds scripts.kpages.Check. Put this ephemeral scripts/ tree
+# first *after* Lake sets LEAN_PATH or the production emitter is shadowed.
+KINVOKE_BYTES="$d/expected" lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"; exec lean scripts/kinvoke/Bytes.lean' _ "$PWD/$d"
 lake env lean --run scripts/serverless/emit.lean "$d"
 objcopy -O binary -j .text "$d/invoke.o" "$d/emitted"
 cmp "$d/expected" "$d/emitted"

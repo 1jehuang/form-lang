@@ -47,6 +47,14 @@ That avoids leaving a guest ELF behind on host death, not all host-memory,
 swap or core-dump exposure.
 The ctypes adapter `local.py` is a native differential harness, not isolation.
 
+The serverless build produces `.lake/build/bin/formcheck` from the same Lean
+source exercised by the interpreter. The runtime uses this compiled checker
+and does not invoke Lake. Rebuild whenever the checked source or image changes.
+Run `python3 -B scripts/formservice/test.py` after building to verify the
+[service templates](../scripts/formservice/README.md) offline and launch the
+supervisor from an isolated read-only staging tree. This does not install the
+units or verify enforcement of their cgroup or mount policies by PID 1.
+
 ## Local endpoint, workload and durable state
 
 `scripts/serverless/endpoint.py PRIVATE_ACCOUNTS` handles **one** already
@@ -74,6 +82,16 @@ deadline failure stops the pool. `--requests N` drains after N accepts.
 Neither UID fairness under connection floods nor an aggregate limit across
 independent supervisors is guaranteed. The operator must set a service-wide
 resource limit and keep the guardian lifecycle independent on shutdown.
+
+`{"epoch":0,"hamming":["ab55","a0ff"]}` returns `{"status":"result","value":7}`.
+This job counts differing bit positions between two equal-length binary
+fingerprints. Both strings must be strict hex with no separators, from 0 to
+31 bytes each. The host expands XOR bits least-significant first. The guest
+accumulates the result, spending eight units per byte even for equal inputs.
+[KDistance](../scripts/kdistance/README.md) proves the bound, exact count,
+abstract charge and isolated low-body result under its entry conditions.
+Tests cover all byte pairs in the host encoder and use the real authenticated
+socket for maximum size, replay, malformed requests and fuel exhaustion.
 
 The packet `{"epoch":0,"bitset":"101001"}` returns `{"status":"result","value":3}`.
 Each of 0 to 255 supplied bits costs one fuel unit and becomes one NOP or

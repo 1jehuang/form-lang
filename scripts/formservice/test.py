@@ -13,8 +13,9 @@ import tempfile
 import time
 import unittest
 
+from snapshot import snapshot
+
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
 
 
 def section(suffix):
@@ -44,7 +45,8 @@ class Activation(unittest.TestCase):
                 self.assertEqual(settings[key], value, key)
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=HERE)
+        self.runtime = self.enterContext(snapshot())
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
         self.address = str(base / 'request.sock')
@@ -60,7 +62,7 @@ class Activation(unittest.TestCase):
             self.env.pop(key, None)
 
     def command(self, key):
-        return [arg.replace('/opt/form-lang', str(ROOT)).replace('/var/lib/form-accounts', str(self.accounts))
+        return [arg.replace('/opt/form-lang', str(self.runtime)).replace('/var/lib/form-accounts', str(self.accounts))
                 for arg in shlex.split(section('service')[key])]
 
     def test_storage(self):
@@ -83,13 +85,13 @@ class Activation(unittest.TestCase):
 
     def test_activation(self):
         subprocess.run(self.command('ExecStartPre'), env=self.env, check=True, timeout=5)
-        subprocess.run(['/usr/bin/python3', ROOT / 'scripts/serverless/ingress.py',
+        subprocess.run(['/usr/bin/python3', self.runtime / 'scripts/serverless/ingress.py',
                         self.accounts / f'{os.getuid()}.db', '--init-fuel', '16'],
                        env=self.env, check=True, timeout=5)
         cmd = ['systemd-socket-activate', '--seqpacket', '--inetd', '-l', self.address,
                '-E', 'FORM_ANCHOR_ROOT', '-E', 'PYTHONDONTWRITEBYTECODE', '-E', 'PYTHONNOUSERSITE',
                '-E', 'PATH', *self.command('ExecStart')]
-        with subprocess.Popen(cmd, cwd=ROOT, env=self.env) as pool:
+        with subprocess.Popen(cmd, cwd=self.runtime, env=self.env) as pool:
             try:
                 deadline = time.monotonic() + 5
                 while not Path(self.address).is_socket():

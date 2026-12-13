@@ -12,7 +12,11 @@ python3 -B scripts/formservice/test.py
 Use an unprivileged Linux user, a trusted checkout with the matching prebuilt
 `.lake/serverless/paired.elf` and `.lake/build/bin/formcheck`, `/usr/bin/python3`, QEMU TCG, prlimit and recent systemd
 tools (tested with 262). No builds, service manager calls or installation
-are required. The checkout path must fit a temporary UNIX socket name.
+are required. The temporary directory path must fit a UNIX socket name.
+`test.py` copies the 13 runtime files listed in `snapshot.py` into a fresh
+read-only tree and checks paths, modes and contents before and after use.
+There is no Lake, source tree, compiler or operator account in the test tree.
+These local digests detect changes, not provenance or a signature.
 
 The test verifies both units offline with generators disabled. It runs the
 storage preflight and uses `systemd-socket-activate --seqpacket --inetd`
@@ -35,7 +39,7 @@ size the limits under load on a separately authorized target.
   Only trusted local clients with stable, distinct, non-recycled UIDs belong
   to that group. Never pass connected sockets between tenants. The static
   non-login `form-kernel` user and private group must be separate from clients.
-* Provide an immutable trusted `/opt/form-lang` including prebuilt artifacts,
+* Provide an immutable trusted `/opt/form-lang` with prebuilt artifacts,
   including the native checker built by `lake build formcheck`. Keep the wrapper,
   checker and image together. No home cache, toolchain or downloads at runtime. Keep procfs, pidfds, memfd sealing and executable JIT memory
   available for the guardian, checker and QEMU TCG. The sandbox does not

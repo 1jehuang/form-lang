@@ -3,7 +3,7 @@
 From the form-lang root (use `bash scripts/serverless.sh` only if the ELF is absent):
 
 ```sh
-lake build FormLang.Architecture.PairedImage
+lake build formcheck
 python3 scripts/kpages/check.py .lake/serverless/paired.elf
 python3 scripts/kpages/test.py .lake/serverless/paired.elf
 printf 'import FormLang.Sys.KBootPages\n#print axioms FormLang.Sys.KBootPages.linked_no_cross\n' | lake env lean --stdin
@@ -11,8 +11,11 @@ printf 'import FormLang.Sys.KBootPages\n#print axioms FormLang.Sys.KBootPages.li
 
 Replace the positional path with the exact ELF to check, including after input
 patching. Use only the same immutable snapshot after success. The host gate runs on the patched private copy before every paired QEMU boot. Nonzero
-exit means do not use the image. Build the Lean module from trusted sources
-before checking. `Check.lean` alone skips the ELF envelope check.
+exit means do not use the image. Build the native Lean executable from trusted sources
+before checking. `check.py` invokes `.lake/build/bin/formcheck`, never Lake or
+an interpreter at request time. Neither the executable alone nor `Check.lean`
+checks the external ELF envelope. The development suite compares both forms
+on patched jobs and rejected inputs.
 
 ## What is proved
 
