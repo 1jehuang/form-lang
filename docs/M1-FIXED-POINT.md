@@ -1,4 +1,10 @@
-# Native self-hosting: acceptance at `6354865`
+# Native self-hosting: acceptance at `9024131`
+
+**Kernel result:** `NativeBootstrap.self_hosted first second` proves two
+complete generations from ELF bytes in the modeled RV64 machine. Its only
+arguments are the two initial retired-instruction counter values. It assumes
+neither a trace nor a Boolean safety test. The theorem is not a claim that
+QEMU, physical hardware or the operating system implements the model.
 
 The executable input is `bootstrap/native.elf`. The compiler source is
 `bootstrap/native.txt`, the checked-in textual form of the Sys program
@@ -27,7 +33,7 @@ pinned bootstrap fixtures. Its independent `--text` parser is a test control.
 
 ## Observed results
 Both the isolated kit and the full reference gate passed from a fresh
-`git archive 6354865` with no workspace build cache or uncommitted files.
+`git archive 9024131` with no workspace build cache or uncommitted files.
 
 * The 30,566-byte compiler source compiles to 3,390 Form instructions and
   5,555 RV64 words including ECALL. The complete file is 42,700 bytes.
@@ -41,8 +47,8 @@ Both the isolated kit and the full reference gate passed from a fresh
   five non-self ELF images, checked 644 literal cases, a maximal text span,
   16 native rejection controls and 16,518 legacy prefix decisions. The handler
   gate checked 1,984 bytes and nine negative controls.
-* `scripts/NativeAudit.lean` checked the transitive axioms of 6,932 declarations
-  in 113 imported FormLang modules, including private helpers. The allowlist
+* `scripts/NativeAudit.lean` checked the transitive axioms of 7,601 declarations
+  in 130 imported FormLang modules, including private helpers. The allowlist
   is `propext`, `Classical.choice`, `Quot.sound`. Counts are snapshot-specific.
 
 ## What the proofs cover
@@ -109,9 +115,8 @@ induction over remaining text and worklist weight, not a fixed trace length.
 * `NativeBootstrap.entry_safe` covers every admitted source through the
   handoff. `machine_compiled` proves that the decoded self-build writes exactly
   `assemble seedCode` at `OUT`, publishes its end at `LENW`, and clears the
-  stale ELF cursor. The remaining arithmetic and memory-window obligation is
-  precisely the suffix from `entryPC`. This does not discharge safety for the
-  subsequent native layout, relocation or packaging passes.
+  stale ELF cursor. The suffix beginning at `entryPC` is handled by
+  the native backend safety proof below.
 * On self-input, the replay reached Form PC 1307 (RV64 instruction index 2081)
   after 4,579,550 Form instructions. All 13,560 output words matched the Form
   compiler image. This count is measured, not required by the theorem.
@@ -121,11 +126,28 @@ induction over remaining text and worklist weight, not a fixed trace length.
   the file model. No full-trace certificate is required. Backend-only rejection
   of a well-formed but unrepresentable program is a different case.
 
-`machine_twice` covers two complete
-runs through monitor dispatch under one additional premise: `checkMapped fuel = true`.
+## Full native execution
+
+`NativeBootstrap.self_safe` discharges `ReachableSafe` by composition, not by
+running a 5.2-million-step computation in the kernel. `safety_certificate`
+proves there exists sufficient fuel for the arithmetic and window checker.
+`self_hosted` uses that structural safety proof directly. `machine_twice`
+remains a separate, conditional way to derive the same conclusion.
 The second boot consumes the first run's extracted bytes with fresh registers
 and a separately chosen counter. No predecoded instruction list is an input.
 
+* `NativeLiteral.emit_safe` bounds the signed decomposition and three saved
+  digits. `NativeRuntime.dispatch_safe` covers basic instructions.
+  `NativePass.pass_safe` tracks the table and at most eight output cells per
+  record. `SafeLink.Replace.far` transfers the loop to its actual jumps.
+* `NativeReloc.codegen_safe` covers branch patches and `NativeElf.package_safe`
+  covers the entire accepted ELF writer. `NativeBootstrap.compile_file`
+  generalizes decoded payload execution to arbitrary admitted files with
+  successful ordinary lowering and fitting payloads, not just self-input.
+* `relocation_exit` covers failed relocation after admissible first-pass
+  records, even after earlier patches. A nonzero status leaves the publication
+  cursor zero. `guarded_oversize` rejects excessive record spans. These results
+  are not a completeness proof for every unsupported backend instruction.
 * `NativeLoader.load_compilerImage` checks the single-segment ELF layout and
   actual length. `read_words` reconstructs little-endian words, rejecting partial
   cells. `NativeDecode.lowerA_decode` and `decoded_steps` cover every emitted
@@ -143,26 +165,32 @@ and a separately chosen counter. No predecoded instruction list is an input.
   This is not a model of live TLBs or implicit page-table walks.
 * `NativeMonitor.handler_dispatch` executes seven monitor words, selecting the
   success path for supervisor ECALL and the fault path for other causes.
-  `report_separation` checks control-flow confinement for the remaining 193
-  words, not the decimal formatter or device behavior.
+  `report_separation` checks report confinement. `NativeReport.success`
+  proves the decimal UART store trace and poweroff request (`0x5555`) on
+  the success path. Device acceptance of these requests is not modeled.
 * `body_transport`, `NativeElf.cells_fit` and `cold_commit` establish both
   cursor checks, lossless narrowing of **all** ELF cells and exact publication.
   `NativePublication.finish_exact` and `preserve` model a successful readback
-  and atomic rename, or the original file on failure.
+  and atomic rename, or the original file on failure. `NativePhysical` proves
+  aligned little-endian load/store correspondence under the static mapping.
+  `machine_file` connects a corresponding stopped snapshot to the descriptor
+  protocol, including readback checks and failure preservation.
 * `mapped_sound` and `checkCold_sound` prove the stronger executable checker implies `ReachableSafe`.
   The reference gate compiles and runs `lake exe nativeSafeCheck` on self-input
   with fuel 5,229,597. It also loads the seed and both rebuilt files, checks
   all 5,555 words per file, and rejects damaged headers, truncation and an
   invalid instruction. It detects mutations to the boot stub, trap vector code
   and page tables. These diagnostics do not add a Lean axiom. The large
-  Boolean result itself is **tested, not kernel-proved**. Neither this run nor
+  Boolean result at that exact fuel is **tested, not kernel-proved**.
+  In particular, MMIO exclusion is separate from `self_safe`, which proves
+  arithmetic safety and the GP-relative window bound. Neither this run nor
   the independent Python trace is a universal safety proof for arbitrary input.
 
 The machine model assumes uninterrupted boot from the initialized RAM image,
 writable boot CSRs with the specified reset state, the emitted PMP/Sv39 settings
 and supervisor ECALL delivery to the machine trap handler. The virtual-memory
 execution model is not a proof of real CPU, cache, interrupt, firmware or QEMU
-behavior. Monitor I/O after dispatch and exact host RAM extraction are trusted.
+behavior. Device responses and exact host RAM extraction are trusted.
 The [host publication contract](M1-IO.md) describes directory pinning, exclusive
 staging, verified descriptor readback, atomic local rename and nine additional
 fault and namespace tests. Python and OS implementation correctness remain

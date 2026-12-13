@@ -117,9 +117,9 @@ python3 scripts/check-lean-free.py           # isolated bootstrap kit
 scripts/bootstrap.sh --check-reference      # also regenerate and audit with Lean
 ```
 
-`Stage2.NativeBootstrap.self_reference` proves the self-compiled ELF matches
-stage zero. The target execution theorem has explicit machine-state and safety
-conditions. See [proofs, checks and limits](docs/M1-FIXED-POINT.md).
+`Stage2.NativeBootstrap.self_hosted` proves two complete generations from
+the stage-zero ELF in the RV64 model without a runtime safety hypothesis.
+The OS and physical machine remain outside this result. See [proofs, checks and limits](docs/M1-FIXED-POINT.md).
 
 ## Secure cost-completeness: theorem to claim map
 

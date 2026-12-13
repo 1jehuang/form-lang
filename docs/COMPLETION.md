@@ -75,13 +75,13 @@ references point to existing acceptance tasks, not a separate release path.
 
 ## M1: Self-hosting
 
-[Native fixed point, gates and remaining assumptions](M1-FIXED-POINT.md), `6354865`.
+[Native fixed point, gates and remaining assumptions](M1-FIXED-POINT.md), `9024131`.
 
 - [x] M1.1 Move total prefix and raw-record validation into the production Sys compiler. `Validated.check_spec`.
 - [x] M1.2 Prove all-input parser, AST and Form code generation agreement including malformed bytes. `NativeBootstrap.agreement` on framed input, `load_text` for byte ingress.
-- [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water. `Resource.pipeline_checked` and `handoff` prove bounds. `machine_compiled` proves decoded execution through stage-one Form publication and native handoff. `machine_reject` handles malformed sources. Native translation safety after the handoff remains open.
-- [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation. `cold_commit` proves both cursor guards, all cell bounds and modeled single-file publication. [Descriptor-based publication](M1-IO.md) is tested, not a proof of Python or the OS.
-- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. `reference_elf` and `self_reference` cover emitted bytes. `machine_twice` links boot, decoded payload and trap dispatch under `checkMapped`. Live hardware, trap delivery and monitor I/O remain outside the proof.
+- [x] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water for self-compilation. `self_safe` covers the entire compiler. `compile_file` covers ordinary, fitting programs. UART exclusion is still separately tested.
+- [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation. `machine_file` and `NativeFileProtocol.run_refines` cover a corresponding snapshot and descriptor model. [Actual Python and OS operations](M1-IO.md) remain trusted.
+- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. `self_hosted` proves both complete generations through monitor report and shutdown request without a trace premise. Physical hardware, trap delivery and device responses remain outside the model.
 - [x] M1.6 Rebuild native compiler ELF byte-identically through two self-hosted generations. `scripts/bootstrap.sh` and `two_native_generations`.
 - [x] M1.7 Remove Lean generation and host parser dependence from normal builds. `scripts/check-lean-free.py`.
 - [x] M1.8 Audit all reachable proof roots and reproducible seed provenance. `scripts/NativeAudit.lean` and `scripts/bootstrap.sh --check-reference`.

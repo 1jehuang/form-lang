@@ -10,7 +10,11 @@ This is a byte contract, not preservation of permissions or other metadata.
 **Proved in Lean:** `FormLang.Stage2.Artifact.preserve` and `.publication`
 characterize failure and success of [`Artifact.publish`](../FormLang/Stage2/Artifact.lean).
 [`NativePublication.finish_exact`](../FormLang/Stage2/NativePublication.lean)
-adds both cursor checks and lossless narrowing for ELF. **Reviewed and tested,
+adds both cursor checks and lossless narrowing for ELF.
+`NativeFileProtocol.run_refines` proves that the modeled byte extraction,
+descriptor checks and rename decision implement that contract. `machine_file`
+connects this to a stopped physical snapshot corresponding to the modeled
+compiler state. **Reviewed and tested,
 not mechanized:** the correspondence below from Python and OS operations to
 those arguments. This does not verify the interpreter, kernel, guest monitor
 or transfer from guest RAM.
