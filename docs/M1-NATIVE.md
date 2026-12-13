@@ -24,6 +24,16 @@ Input cursor is r1, output cursor r2, record count r10, status r12. A nonzero
 status leaves a partial prefix which MUST NOT be executed or published.
 The caller must supply readable complete records and nonoverlapping storage.
 
+`NativeRuntime.translator_fetched` in `Stage2/NativeLoop.lean` covers the
+whole supported stream, including empty input. It uses the same entry as the
+ELF emitter. Starting with the runtime count at 8191 and records at 8192,
+the fetched Form program writes exactly `Backend.Rv64.lower` at 16384,
+including ECALL. It publishes the exclusive end at 16383 and success at
+16382, writes at most four words per record plus one, and preserves all
+memory outside that region. At maximum input length the two publication
+words overlap the end of the input, but publication follows the final read.
+The proof uses separate code fetch and data memory as in `StepsF`.
+
 ## What is observed
 
 ```sh
@@ -57,8 +67,8 @@ On rejection the prior payload is left unchanged and no new ELF is written.
 
 ## Still required for original M1
 
-The template theorem is not yet an invariant for the complete runtime
-read/dispatch/counted loop. The runtime proof lane is closing that separately.
+The successful stream theorem does not cover arbitrary malformed records
+or establish the native CPU execution of the translator itself.
 Branch relocation, arbitrary 64-bit constants, native ELF construction in Sys,
 self-reproduction of the native compiler ELF, total malformed-byte parsing,
 and the host/loader/hardware proof chain remain open. Do not equate generation

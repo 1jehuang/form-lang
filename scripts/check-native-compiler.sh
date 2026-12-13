@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 if (( $# > 1 )); then echo 'usage: check-native-compiler.sh [output-directory]' >&2; exit 2; fi
 out=${1:-$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/native-compiler.XXXXXXXX")}
 mkdir -p -- "$out"
-lake build FormLang.Stage2.NativeProof FormLang.Stage2.Bootstrap
+lake build FormLang.Stage2.NativeLoop FormLang.Stage2.Bootstrap
 lake env lean --run scripts/NativeCompiler.lean test "$out/differential"
 lake env lean --run scripts/NativeCompiler.lean source "$out/source.txt"
 scripts/compile-image.sh "$out/source.txt" "$out/source.form"

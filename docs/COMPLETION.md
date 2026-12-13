@@ -34,7 +34,7 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## M4: Hardware concurrency
 
-- [ ] M4.1 Generalize allocated native control flow and branch/flag simulation.
+- [ ] M4.1 Generalize allocated native control flow and branch/flag simulation. **Partial:** `9d93626` verifies finite Boolean-initialized traces with direct register and cell indices, not allocation or rebasing.
 - [ ] M4.2 Connect register allocation, address rebasing and emitted bytes to TSO effects.
 - [x] M4.3 Verify automatic fence placement on supported CFG loops and joins. **Static Control model:** `41bc8f8` proves ordinary-load FIFO safety. `1d42c69` proves trace refinement. Native transfer and SC equivalence are not claimed, see M4.1–2.
 - [ ] M4.4 Transfer optimized Rust atomic and synchronization mappings to linked machine paths.
@@ -65,7 +65,7 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 - [ ] M1.2 Prove all-input parser, AST and code generation agreement including malformed bytes.
 - [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water.
 - [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation.
-- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain.
+- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. **Partial:** `NativeRuntime.translator_fetched` proves the successful counted loop and publication on the Form ISA. See [native contract](M1-NATIVE.md).
 - [ ] M1.6 Rebuild native compiler ELF byte-identically through two self-hosted generations.
 - [ ] M1.7 Remove Lean generation and host parser dependence from normal builds.
 - [ ] M1.8 Audit all reachable proof roots and reproducible seed provenance.

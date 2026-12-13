@@ -6,6 +6,7 @@ work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/m4.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 lake build FormLang FormLang.Sys.TsoRepair
 lake env lean scripts/TsoControlFence.lean
+lake env lean scripts/X64TsoCfg.lean
 lake env lean Audit.lean > "$work/audit" || { cat "$work/audit"; exit 1; }
 lake env lean --run scripts/M4Repair.lean "$work" >> "$work/audit" || { cat "$work/audit"; exit 1; }
 python3 - "$work/audit" <<'PY'

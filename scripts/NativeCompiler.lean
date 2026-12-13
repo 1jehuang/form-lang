@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Stage2.NativeProof
+import FormLang.Stage2.NativeLoop
 import FormLang.Stage2.Bootstrap
 
 /-! Executable gate for dynamic native output. Run after building NativeCompiler:
@@ -13,15 +13,17 @@ open Lean in
 run_meta do
   for n in #[``NativeEncoding.pack_exec, ``NativeEncoding.word_run,
              ``NativeEncoding.word_exec, ``NativeFormat.rType_arith,
-             ``NativeFormat.iType_arith, ``NativeProof.template_correct] do
+             ``NativeFormat.iType_arith, ``NativeProof.template_correct,
+             ``NativeRuntime.codegen_run, ``NativeRuntime.reference,
+             ``NativeRuntime.fetched, ``NativeRuntime.translator_fetched] do
     let axioms ← collectAxioms n
     for ax in axioms do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError m!"unapproved native encoder axiom in {n}: {ax}"
     logInfo m!"Native encoder audit: {n}: {axioms}"
 
-def INPUT : Nat := 8192
-def OUTPUT : Nat := 16384
+def INPUT : Nat := NativeRuntime.inputBase
+def OUTPUT : Nat := NativeRuntime.outputBase
 
 private def require (ok : Bool) (msg : String) : IO Unit :=
   unless ok do throw (IO.userError msg)
@@ -95,13 +97,7 @@ private def translateFile (source dir : String) : IO Unit := do
 private def translatorElf (source dir : String) : IO Unit := do
   let ws ← readWords source
   require (INPUT + ws.length ≤ OUTPUT) "native compiler input overlaps output"
-  let setupStmt : Stmt := .seq (.basic (.li 1 INPUT))
-    (.seq (.basic (.li 2 OUTPUT))
-      (.seq (.basic (.li 0 (INPUT-1))) (.basic (.ld 10 0))))
-  let suffix : Stmt := .seq (.basic (.li 0 (OUTPUT-1)))
-    (.seq (.basic (.st 0 2))
-      (.seq (.basic (.li 0 (OUTPUT-2))) (.basic (.st 0 12))))
-  let entry := .seq setupStmt (.seq (Sys.gen codegen) suffix)
+  let entry := NativeRuntime.translator
   let .ok img := image (compile entry) | throw (IO.userError "cannot lower native translator")
   IO.FS.createDirAll dir
   IO.FS.writeBinFile s!"{dir}/translator.elf" (elf img)
