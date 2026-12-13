@@ -1,3 +1,4 @@
+import FormLang.Stage2.SafeLink
 import FormLang.Stage2.NativeBranch
 import FormLang.Stage2.NativeBranchBounds
 import FormLang.Stage2.NativeRuntime
@@ -215,5 +216,91 @@ theorem patch_exec (j : Bool) (s : MSt) (sign : s.regs 5 = 0 ↔ s.regs 14 ≤ s
     exact patch_run j s sign hr h
   · rw [ite_eq_right h]
     exact patch_reject j s sign (Bool.eq_false_iff.mpr h)
+
+open SelfHost.Stage1 SafeLink NativeEncoding
+
+private theorem double_safe (n : Nat) (s : MSt) (h : s.regs 8 * 2^n < W) :
+    OK (doubleStmt n) s ∧ lrun (doubleStmt n) s = srun (doubleStmt n) s := by
+  induction n with
+  | zero => simp [doubleStmt,Stmt.skip,OK,lrun,srun]
+  | succ n ih =>
+    rw [Nat.pow_succ,← Nat.mul_assoc] at h
+    obtain ⟨ok,eq⟩ := ih (by omega)
+    simp [doubleStmt,OK,lrun,srun,Safe,eq,ok,double_run,upd]
+    omega
+
+private theorem start_safe (j : Bool) (s : MSt) (hr : j = false → s.regs 4 ≤ 26) :
+    let p := startStmt j (negStmt j)
+    OK p s ∧ (lrun p s).regs 7 ≤ 2^31 ∧ (lrun p s).regs 14 = s.regs 14 := by
+  have neg : OK (negStmt j) s ∧ (lrun (negStmt j) s).regs 4 = s.regs 4 ∧
+      (lrun (negStmt j) s).regs 14 = s.regs 14 := by
+    by_cases h : s.regs 5 = 0 <;> simp [negStmt,OK,Safe,lrun,Stmt.skip,execB,upd,h]
+  cases j with
+  | true => simp [startStmt,OK,lrun,execB,upd,Safe,neg.1,neg.2.2]
+  | false =>
+    have r := hr rfl
+    let t := execB (.add 8 4 8) (execB (.li 8 5) (execB (.li 7 99) (lrun (negStmt false) s)))
+    obtain ⟨ok,eq⟩ := double_safe 15 t (by simp [t,execB,upd,neg.2.1]; omega)
+    unfold t at ok eq
+    simp only [startStmt,Bool.false_eq_true,↓reduceIte,fieldStmt,OK,lrun,neg.1,ok,eq,double_run]
+    simp [execB,Safe,upd,neg.2.1,neg.2.2]
+    omega
+
+private theorem scatter_room (a b n : Nat) (hw : b ≤ 2^31)
+    (room : a + (n+1) * 2^31 < W) :
+    (a + b < W ∧ a + b + n * 2^31 < W) ∧ a + n * 2^31 < W := by
+  omega
+
+-- Reserve one maximal bit weight per remaining scatter step. This works even
+-- without a displacement invariant, regardless of which additions are taken.
+private theorem scatter_safe (j : Bool) (n : Nat) (p : Stmt) (s : MSt)
+    (hn : n ≤ width j) (ok : OK p s) (room : (lrun p s).regs 7 + n * 2^31 < W) :
+    OK (tailStmt j n p) s ∧ (lrun (tailStmt j n p) s).regs 14 = (lrun p s).regs 14 := by
+  induction n generalizing p with
+  | zero => exact ⟨ok,rfl⟩
+  | succ n ih =>
+    have hw : weight j n ≤ 2^31 := by
+      apply Nat.pow_le_pow_right (by decide : 0 < 2)
+      have bound : ∀ i : Fin (width j), (branch% position) j i.val ≤ 31 := by
+        cases j <;> decide +kernel
+      exact bound ⟨n,hn⟩
+    obtain ⟨yes,no⟩ := scatter_room _ _ _ hw room
+    have step : OK (stepStmt j n p) s ∧ (lrun (stepStmt j n p) s).regs 7 + n * 2^31 < W ∧
+        (lrun (stepStmt j n p) s).regs 14 = (lrun p s).regs 14 := by
+      by_cases h : 2^n - (lrun p s).regs 16 = 0 <;>
+        simp [stepStmt,OK,lrun,Safe,Stmt.skip,execB,upd,h,ok] <;> assumption
+    obtain ⟨safe,addr⟩ := ih _ (by omega) step.1 step.2.1
+    exact ⟨safe,addr.trans step.2.2⟩
+
+private theorem accept_safe (j : Bool) (s : MSt) (hr : j = false → s.regs 4 ≤ 26)
+    (addr : s.regs 14 < Resource.memoryEnd) : OK (acceptStmt j) s := by
+  obtain ⟨ok,small,frame⟩ := start_safe j s hr
+  have w : width j ≤ 19 := by cases j <;> decide
+  obtain ⟨safe,eq⟩ := scatter_safe j (width j) _ s (Nat.le_refl _) ok (by omega)
+  rw [acceptStmt,OK,OK,Safe,eq,frame]
+  exact ⟨safe,addr⟩
+
+/-- The actual patch checks, scatter and store are safe on both the accepted
+and rejected paths. No assumptions about the sign or target are needed. -/
+theorem patch_ok (j : Bool) (s : MSt) (hr : j = false → s.regs 4 ≤ 26)
+    (addr : s.regs 14 < Resource.memoryEnd) : SafeLink.OK (patchStmt j) s := by
+  have check : OK (checkStmt j) s ∧ (lrun (checkStmt j) s).regs 4 = s.regs 4 ∧
+      (lrun (checkStmt j) s).regs 14 = s.regs 14 := by
+    by_cases h : s.regs 5 = 0 <;> simp [checkStmt,OK,Safe,lrun,execB,upd,h]
+  rw [patchStmt,OK,OK]
+  refine ⟨check.1,?_⟩
+  split
+  · exact accept_safe j _ (by rwa [check.2.1]) (by rwa [check.2.2])
+  · simp [rejectStmt,OK,Safe]
+
+theorem patch_safe (j : Bool) (s : MSt) (hr : j = false → s.regs 4 ≤ 26)
+    (addr : s.regs 14 < Resource.memoryEnd) :
+    SafeLink.Run (patchStmt j) s (brun (patchStmt j) s) := by
+  have lf : LoopFree (patchStmt j) = true := by cases j <;> decide +kernel
+  have eq : ∀ p t, brun p t = lrun p t := by
+    intro p
+    induction p <;> intro t <;> simp_all only [brun,lrun]
+  rw [eq]
+  exact Run.lf lf (patch_ok j s hr addr)
 
 end FormLang.Stage2.NativeBranch
