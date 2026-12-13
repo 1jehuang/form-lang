@@ -1,6 +1,6 @@
 import Lean
 import FormLang.Stage2.NativeFileHandoff
-import FormLang.Stage2.NativeFailureSafe
+import FormLang.Stage2.NativeRelocationExit
 import FormLang.Stage2.NativeBranchBounds
 import FormLang.Stage2.NativePatchProof
 import FormLang.Stage2.NativeElfProof
@@ -28,3 +28,11 @@ run_meta do
             throwError m!"unapproved axiom {ax} in {root} from {name}"
   unless modules > 0 && decls > 0 do throwError "no compiler dependencies found"
   logInfo m!"Native bootstrap: audited {decls} declarations across {modules} FormLang modules"
+
+-- Fail if a future statement change reintroduces a checked-trace premise.
+open FormLang.Stage2.NativeBootstrap in
+example (first second : Nat) : TwoGenerations first second := self_hosted first second
+
+#print axioms FormLang.Stage2.NativeBootstrap.self_hosted
+#print axioms FormLang.Stage2.NativeBootstrap.compile_file
+#print axioms FormLang.Stage2.NativeBootstrap.machine_file
