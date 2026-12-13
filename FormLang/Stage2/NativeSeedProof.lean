@@ -120,6 +120,7 @@ private theorem seed_check : seedCode.length = 3390 ∧ usesZeroTemp seedCode = 
   decide +kernel
 
 theorem seed_length : seedCode.length = 3390 := seed_check.1
+theorem seed_ordinary : usesZeroTemp seedCode = false := seed_check.2.1
 
 theorem seed_words : ∃ ws, Reloc.words seedCode = .ok ws ∧ ws.length = 5555 :=
   checked_words (n := 5554) (by decide) seed_check.2.1 seed_check.2.2.1

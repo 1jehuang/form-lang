@@ -47,6 +47,9 @@ if $reference; then
   lake env lean --run scripts/NativeSeed.lean "$ref"
   cmp "$ref/native.txt" bootstrap/native.txt
   cmp "$ref/native.elf" "$O/native3.elf"
+  scripts/compile-image.sh bootstrap/native.txt "$O/native.bin" "$O/native3.elf"
+  python3 scripts/bootstrap-rebuild.py --self-trace "$O/native.bin" bootstrap/native.txt "$O/trace.elf"
+  cmp "$O/trace.elf" "$O/native3.elf"
   python3 scripts/native-artifact.py --test
   python3 scripts/test-compile-image.py
   lake env lean --run FormLang/Stage2/NativeLiteralCheck.lean

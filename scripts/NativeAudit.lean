@@ -1,8 +1,10 @@
 import Lean
-import FormLang.Stage2.NativeAgreement
+import FormLang.Stage2.NativeFixedPoint
 import FormLang.Stage2.NativeBranchBounds
+import FormLang.Stage2.NativePatchProof
+import FormLang.Stage2.NativeElfProof
 import FormLang.Stage2.NativeLoopExit
-import FormLang.Stage2.NativeLiteralRuntime
+import FormLang.Stage2.NativeLiteralRun
 import FormLang.Stage2.ResourcePipeline
 import FormLang.Stage2.SysReloc
 import FormLang.Stage2.Artifact

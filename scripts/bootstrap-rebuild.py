@@ -50,7 +50,7 @@ def encode(words):
     return b''.join(pack('<Q', w) for w in words)
 
 
-def execute(image, source, fuel=5_000_000, *, text=False):
+def execute(image, source, fuel=5_000_000, *, text=False, trace_elf=False):
     code = list(iter_unpack('<4Q', image))
     mem = dict(enumerate(source, TXT if text else IN))
     r = defaultdict(int)
@@ -61,15 +61,31 @@ def execute(image, source, fuel=5_000_000, *, text=False):
             end = mem.get(OUT-1, 0) if text else r[9]
             if not OUT <= end <= OUT + 4 * len(source) or (end-OUT) % 4:
                 raise ValueError('invalid output cursor')
-            return encode(mem[i] for i in range(OUT, end)), steps
+            form = encode(mem[i] for i in range(OUT, end))
+            if trace_elf:
+                if form != image:
+                    raise ValueError('compiler failed to reproduce its own Form instructions')
+                base = 0x500000
+                stop = mem[base-1]
+                if not base + 0x1400 < stop <= base + 0x1400 + 0xec000//4:
+                    raise ValueError('invalid self-compiled native cursor')
+                print(f'Self-trace: highest data word {max(mem):#x}, {steps} Form instructions')
+                return b''.join(pack('<I', mem[i]) for i in range(base, stop)), steps
+            return form, steps
         if not 0 <= pc < len(code):
             raise ValueError(f'invalid pc: {pc}')
         op, a, b, c = code[pc]
+        if trace_elf and op in (3, 4):
+            addr = r[b if op == 3 else a]
+            if addr >= 2**24 or 0x1000 <= addr < 0x1200:
+                raise ValueError(f'unmapped address or UART access at {pc}: {addr}')
         delta = 1
         if op == 0:
             r[a] = b
         elif op == 1:
             r[a] = r[b] + r[c]
+            if trace_elf and r[a] >= 2**64:
+                raise ValueError(f'RV64 addition overflow at {pc}')
         elif op == 2:
             r[a] = max(0, r[b] - r[c])
         elif op == 3:
@@ -88,6 +104,13 @@ def execute(image, source, fuel=5_000_000, *, text=False):
 
 
 if __name__ == '__main__':
+    if sys.argv[1] == '--self-trace':
+        # Empirical check of every dynamic Safe premise on the pinned input.
+        compiler, text, output = map(Path, sys.argv[2:])
+        result, _ = execute(compiler.read_bytes(), text.read_bytes(), 50_000_000,
+                            text=True, trace_elf=True)
+        output.write_bytes(result)
+        sys.exit(0)
     if sys.argv[1] == '--serialized':
         compiler, serialized, output = map(Path, sys.argv[2:])
         words = [v for v, in iter_unpack('<Q', serialized.read_bytes())]
