@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Backend.X64GuardTrace
+import FormLang.Backend.X64GuardBytes
 
 namespace FormLang.Backend.X64.TsoCfg.GuardTrace.Regression
 open Isa Sys.Tso Control.Fence
@@ -52,9 +52,38 @@ theorem execution : Prefix.Trace Step (compileMachine (transform source)) sample
 theorem replay : ∃ ss, Prefix.Trace Sample source ss ∧ Prefix.Aligned Observes ss samples :=
   GuardTrace.compile_trace execution inv
 
+private def pinned : List UInt8 := [
+  0x0f,0xae,0xf0, 0x48,0x8b,0x01, 0xe9,0,0,0,0, 0x48,0x89,0x01,
+  0xe9,0,0,0,0, 0x48,0x85,0xc0, 0x0f,0x84,0xe4,0xff,0xff,0xff]
+
+theorem admitted : GuardTrace.admit loop pinned = true := by decide +kernel
+example : GuardTrace.admit loop (pinned.drop 3) = false := by decide +kernel
+example : GuardTrace.admit loop (pinned.set 24 0xe5) = false := by decide +kernel
+example : GuardTrace.emit [.effect (.basic (.ld 16 1))] = none := by decide +kernel
+example : GuardTrace.emit [.effect (.basic (.sub 1 2 3))] = none := by decide +kernel
+
+-- Include a real nonempty source run starting at the first guard with
+-- empty queues. The reached MOV is decoded at byte offset three.
+private def clean : Control.Machine := ⟨[⟨loop,0,zero,[]⟩],zero⟩
+private def atLoad : Machine := ⟨[⟨image,1,zero,[],false⟩],zero⟩
+
+theorem decoded_load : (atLoad.cpus[0]).buf = [] ∧
+    dec ((pinned.map UInt8.toNat).drop 3) = some (.ld 0 1,3) := by
+  have ok : Control.Inv clean := by
+    refine ⟨inv.1,?_⟩
+    intro t ht
+    obtain rfl := List.mem_singleton.mp ht
+    exact ⟨(inv.2 _ (.head _)).1,fun _ => Nat.zero_le _,by simp [Control.QueueBounded]⟩
+  have run : Prefix.Trace Step (compileMachine (transform clean))
+      [compileMachine (transform clean),atLoad] :=
+    .next (single (.issue (.data (i := .mfence) rfl .fence))) (.stop _)
+  exact load_bytes run ok (by simp [clean]) (x := atLoad) (by simp) 0
+    (by decide) (by decide) (bytes := pinned) admitted (rd := 0) (ra := 1) rfl
+
 open Lean in
 run_meta do
-  for n in #[``transform_inv, ``observations, ``GuardTrace.compile_trace, ``GuardTrace.load_drained, ``replay] do
+  for n in #[``transform_inv, ``observations, ``GuardTrace.compile_trace, ``GuardTrace.load_drained, ``GuardTrace.decoded,
+             ``GuardTrace.load_bytes, ``decoded_load, ``replay] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
