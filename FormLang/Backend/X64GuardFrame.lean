@@ -214,4 +214,79 @@ theorem noninterference {gp ptr s m xs code bs} (h : Ready gp ptr s m)
   | nil => exact .nil
   | cons x xs ih => exact .cons ⟨rfl,fun a ha => (ite_eq_left ha).symm⟩ ih
 
+/-- Environment steps can arbitrarily overwrite memory outside P, but
+cannot touch CPU-local state (including queues) or change protected cells. -/
+def Interleaved (P : Nat → Prop) (x y : Machine) := Step x y ∨ SameView P x y
+
+def Stutter (x y : Machine) := x = y ∨ Step x y
+
+private inductive Arrived (start : Machine) : Machine → Prop where
+  | initial : Arrived start start
+  | next {x y} : Arrived start x → Step x y → Arrived start y
+
+private theorem Arrived.samples {x y} (a : Arrived x y) :
+    ∀ {ys}, Prefix.Trace Step y ys → ∃ xs, Prefix.Trace Step x xs ∧ ∀ z ∈ ys, z ∈ xs := by
+  induction a with
+  | initial => exact fun tr => ⟨_,tr,fun _ h => h⟩
+  | next _ step ih =>
+    intro ys tr
+    obtain ⟨xs,run,mem⟩ := ih (.next step tr)
+    exact ⟨xs,run,fun z hz => mem z (.tail _ hz)⟩
+
+private theorem same_replace {P : Nat → Prop} [DecidablePred P] {x y}
+    (same : SameView P x y) (m : Nat → Nat) : replace P m x = replace P m y := by
+  unfold replace
+  rw [same.1]
+  congr 1
+  funext a
+  split
+  · exact same.2 a ‹_›
+  · rfl
+
+private theorem erase_external {P : Nat → Prop} [DecidablePred P] {start x xs}
+    (bound : ∀ y, Arrived start y → Accesses P y ∧ Queued P y)
+    (m : Nat → Nat) (entered : Arrived start (replace P m x))
+    (run : Prefix.Trace (Interleaved P) x xs) :
+    Prefix.Trace Stutter (replace P m x) (xs.map (replace P m)) ∧
+    ∀ y ∈ xs, Accesses P y ∧ Queued P y := by
+  induction run with
+  | @stop x => exact ⟨.stop _,fun y hy => by cases List.mem_singleton.mp hy; exact bound (replace P m x) entered⟩
+  | @next x y ys step _ ih =>
+    have current : Accesses P x ∧ Queued P x := bound (replace P m x) entered
+    have move : Stutter (replace P m x) (replace P m y) := by
+      rcases step with issue | env
+      · exact .inr (replay_step issue current.1 current.2 m)
+      · exact .inl (same_replace env m)
+    have reached : Arrived start (replace P m y) := by
+      rcases move with eq | event
+      · exact eq ▸ entered
+      · exact .next entered event
+    obtain ⟨tail,safe⟩ := ih reached
+    refine ⟨.next move tail,?_⟩
+    intro z hz
+    rcases List.mem_cons.mp hz with rfl | later
+    · exact current
+    · exact safe z later
+
+/-- Arbitrarily many foreign writes may intervene between any two native
+retirements, including TEST and JZ or a store and its flush. Resetting only
+the unprotected memory to its initial values recovers one coherent native
+trace with possible stutters. All local accesses and FIFO entries remain
+confined in the original interleaved trace, not just in its projection. -/
+theorem interference {gp ptr s m xs code bs} (h : Ready gp ptr s m)
+    (ok : emitSetup gp ptr = some bs) (images : Homes.Images s code)
+    (empty : ∀ u ∈ s.cpus, u.buf = []) (P : Nat → Prop) [DecidablePred P]
+    (covers : ∀ a, Footprint gp ptr s a → P a)
+    (run : Prefix.Trace (Interleaved P) (launch gp ptr s m) xs) :
+    Prefix.Trace Stutter (launch gp ptr s m) (xs.map (replace P m)) ∧
+    ∀ y ∈ xs, Accesses P y ∧ Queued P y := by
+  have start : replace P m (launch gp ptr s m) = launch gp ptr s m := by simp [replace,launch]
+  have bound (y) (a : Arrived (launch gp ptr s m) y) : Accesses P y ∧ Queued P y := by
+    obtain ⟨_,path,seen⟩ := a.samples (.stop _)
+    obtain ⟨use,q,_⟩ := footprint h ok images empty path y (seen y (.head _))
+    exact ⟨fun u hu i r f op => covers _ (use u hu i r f op),
+      fun u hu w hw => covers _ (q u hu w hw)⟩
+  have result := erase_external bound m (by rw [start]; exact .initial) run
+  rwa [start] at result
+
 end FormLang.Backend.X64.TsoCfg.Base

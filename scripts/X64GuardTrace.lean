@@ -314,12 +314,66 @@ example : ¬ (∀ a, Base.Footprint 4096 ptr rebased a → a = 4160) := by
   have no := bad 4152 ⟨rebased.cpus[0],.head _,1,rfl,rfl⟩
   contradiction
 
+private theorem uncons {x y : Machine} {ys : List Machine}
+    (tr : Prefix.Trace Step x (x::y::ys)) : Step x y ∧ Prefix.Trace Step y (y::ys) := by
+  cases tr with
+  | next act tail =>
+    cases tail with
+    | stop => exact ⟨act,.stop _⟩
+    | next step rest => exact ⟨act,.next step rest⟩
+
+private theorem insertBeforeFlush {x y z jump store flush : Machine}
+    (path : Prefix.Trace Step x [x,y,z,jump,store,flush])
+    (P : Nat → Prop) [DecidablePred P] (m : Nat → Nat)
+    (alt : Prefix.Trace Step (Base.replace P m x)
+      ([x,y,z,jump,store,flush].map (Base.replace P m))) :
+    Prefix.Trace (Base.Interleaved P) x
+      [x,y,z,jump,store,Base.replace P m store,Base.replace P m flush] := by
+  obtain ⟨a,tail⟩ := uncons path
+  obtain ⟨b,tail⟩ := uncons tail
+  obtain ⟨c,tail⟩ := uncons tail
+  obtain ⟨d,_⟩ := uncons tail
+  obtain ⟨_,other⟩ := uncons alt
+  obtain ⟨_,other⟩ := uncons other
+  obtain ⟨_,other⟩ := uncons other
+  obtain ⟨_,other⟩ := uncons other
+  obtain ⟨drain,_⟩ := uncons other
+  have foreign : Base.Interleaved P store (Base.replace P m store) :=
+    .inr ⟨rfl,fun _ ha => (ite_eq_left ha).symm⟩
+  exact .next (.inl a) (.next (.inl b) (.next (.inl c) (.next (.inl d)
+    (.next foreign (.next (.inl drain) (.stop _))))))
+
+/-- Change the neighboring cell while the store is buffered. The same
+flush still occurs, and the projected trace preserves the original memory
+outside the footprint at every sample. -/
+theorem mid_flush (secret : Nat) :
+    ∃ xs, Prefix.Trace (Base.Interleaved (· = 4152)) (Base.launch 4096 ptr rebased bytes) xs ∧
+      Prefix.Trace Base.Stutter (Base.launch 4096 ptr rebased bytes)
+        (xs.map (Base.replace (· = 4152) bytes)) ∧
+      ∃ v ∈ xs, v.mem 4160 = secret ∧ v.cpus.head?.map Cpu.buf = some [(4152,65535)] := by
+  have empty : ∀ u ∈ rebased.cpus, u.buf = [] := by simp [rebased,wide]
+  obtain ⟨y,z,jump,store,flush,_,path,_,_,buffer,_⟩ := from_word
+  rw [← Base.launch_eq prepared empty] at path
+  have alt := Base.replay prepared setup_matches rebased_images empty path
+    (· = 4152) covers (upd bytes 4160 secret)
+  have changed := insertBeforeFlush path (· = 4152) (upd bytes 4160 secret) alt
+  obtain ⟨clean,_⟩ := Base.interference prepared setup_matches rebased_images empty
+    (· = 4152) covers changed
+  refine ⟨_,changed,clean,Base.replace (· = 4152) (upd bytes 4160 secret) store,?_,rfl,buffer⟩
+  simp
+
+example : ¬ Base.SameView (· = 4152) (Base.launch 4096 ptr rebased bytes)
+    (Base.launch 4096 ptr rebased (upd bytes 4152 0)) := by
+  intro changed
+  have falseEq : (65535 : Nat) = 0 := changed.2 4152 rfl
+  contradiction
+
 open Lean in
 run_meta do
   for n in #[``transform_inv, ``observations, ``GuardTrace.compile_trace, ``GuardTrace.load_drained, ``GuardTrace.decoded,
              ``GuardTrace.load_bytes, ``decoded_load, ``replay,
       ``WordInv.run, ``WordInv.safe, ``Homes.checked_trace_words, ``wide_trace,
-      ``Base.footprint, ``Base.replay, ``Base.noninterference, ``neighbor,
+      ``Base.footprint, ``Base.replay, ``Base.noninterference, ``neighbor, ``Base.interference, ``mid_flush,
       ``Base.setup_decoded, ``Base.handoff, ``Base.launch_trace, ``setup_matches, ``setup_handoff,
       ``Base.certified, ``Base.checked_trace, ``Base.observations, ``Base.address, ``from_word,
       ``Homes.checked_trace, ``Homes.observations, ``mapped, ``allocated_trace] do
