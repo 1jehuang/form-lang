@@ -78,20 +78,32 @@ def main():
         parts.update({name: function(text, name) for name in names})
     for name, part in parts.items():
         source = source.replace('// @@' + name, part)
+    controls = [('kick_cpu, me:', '|_| {}, me:', 'resched ICR'),
+                ('0x4000 | vector', '0x4000 | (vector ^ 1)', 'resched ICR'),
+                ('crate::lapic::eoi();', '', 'missing EOI'),
+                ('return Some(k.0);', 'return Some(k.0 + 1);', 'BSP repick')]
+    flags = []
+    # Both known interfaces compile the real, unedited pick body. Any other
+    # shape fails the ordered check or the compiler, rather than being skipped.
+    if 'crate::stats::billing_slot()' in parts['pick']:
+        ordered(parts['pick'], 'let billing = crate::stats::billing_slot();',
+                's.unlocked(|| {', 's.bsp_idle = None;', 'crate::stats::idle(billing,')
+        flags = ['--cfg', 'captured_billing']
+        controls.append(('crate::stats::idle(billing,',
+                         'crate::stats::idle(crate::stats::billing_slot(),', 'lost idle billing slot'))
+    else:
+        ordered(parts['pick'], 's.bsp_idle = None;', 'crate::stats::idle(hal::rng::rdtsc()')
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp) / 'delivery'
-        for original, mutant, expected in [('', '', ''), ('kick_cpu, me:', '|_| {}, me:', 'resched ICR'),
-                                           ('0x4000 | vector', '0x4000 | (vector ^ 1)', 'resched ICR'),
-                                           ('crate::lapic::eoi();', '', 'missing EOI'),
-                                           ('return Some(k.0);', 'return Some(k.0 + 1);', 'BSP repick')]:
+        for original, mutant, expected in [('', '', ''), *controls]:
             if original and source.count(original) != 1:
                 raise ValueError('mutant site drift: ' + original)
-            subprocess.run(['rustc', '--edition=2024', '-', '-o', binary],
+            subprocess.run(['rustc', '--edition=2024', *flags, '-', '-o', binary],
                            input=source.replace(original, mutant), text=True, check=True)
             result = subprocess.run([binary], text=True, capture_output=True, timeout=10)
             if (result.returncode != 0) != bool(expected) or expected not in result.stderr:
                 raise ValueError(f'unexpected outcome for {original!r}: {result.stderr}')
-    print('BSP wake/ICR/ISR/repick: 4 hosted rounds passed, 4 Rust mutants and STI gap rejected')
+    print(f'BSP wake/ICR/ISR/repick: 4 hosted rounds passed, {len(controls)} Rust mutants and STI gap rejected')
 
 
 if __name__ == '__main__':

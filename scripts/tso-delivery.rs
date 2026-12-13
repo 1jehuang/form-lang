@@ -80,7 +80,24 @@ mod paging {
     pub fn active_pml4() -> u64 { unreachable!() }
     pub fn switch_pml4(_: u64) { unreachable!() }
 }
-mod stats { pub fn idle(_: u64) {} }
+// The host switches the current billing slot while SCHED is unlocked.
+// Check the picker's capture, not the kernel's timing/accounting arithmetic.
+mod stats {
+    use super::*;
+    pub struct BillingSlot(usize);
+    static SLOTS: [BillingSlot; 2] = [BillingSlot(0), BillingSlot(1)];
+    static CURRENT: AtomicUsize = AtomicUsize::new(0);
+    pub static CHARGES: AtomicUsize = AtomicUsize::new(0);
+    pub fn billing_slot() -> &'static BillingSlot { &SLOTS[CURRENT.load(SeqCst)] }
+    pub fn change() { CURRENT.fetch_xor(1, SeqCst); }
+    #[cfg(captured_billing)]
+    pub fn idle(slot: &BillingSlot, _: u64) {
+        assert_ne!(slot.0, CURRENT.load(SeqCst), "lost idle billing slot");
+        CHARGES.fetch_add(1, SeqCst);
+    }
+    #[cfg(not(captured_billing))]
+    pub fn idle(_: u64) { CHARGES.fetch_add(1, SeqCst); }
+}
 mod rng { pub fn rdtsc() -> u64 { 0 } }
 mod trap {
     use super::*;
@@ -91,6 +108,7 @@ mod trap {
         percpu::ME.store(1, SeqCst);
         let mut ap = LOCK.get().unwrap().try_lock().expect("SCHED still held");
         assert_eq!(ap.bsp_idle, Some(None));
+        stats::change();
         assert_eq!(ap.rq.wake(KEY), 1);
         let x2 = lapic::X2.load(SeqCst);
         let id = tlb::APIC_ID[0].load(SeqCst);
@@ -127,6 +145,7 @@ fn main() {
         s.rq.block(root, &[KEY], None);
         assert_eq!(pick(&mut s), Some(root.0), "BSP repick");
         assert_eq!(IDLE_WAKES.load(SeqCst), round as u64 + 1);
+        assert_eq!(stats::CHARGES.load(SeqCst), round+1, "missing idle charge");
         assert_eq!(lapic::ACK.load(SeqCst), round+1, "missing EOI");
         assert!(percpu::NEED_RESCHED[0].swap(false, SeqCst));
     }
