@@ -339,4 +339,80 @@ theorem operand_hits {x : XSt} {i : Bool} (h : Incoming x i) :
     · have eq : (frame i + 168) / 4096 = stack i / 4096 := by cases i <;> decide
       unfold X86.vpn frame at *; omega
 
+/-- External user interrupt delivery, after the stub has normalized vector
+and error words. The hardware-provided CS is the paired ring-3 selector.
+No restriction on saved user SS, SP, IP or original GPRs. -/
+structure Trap where
+  vector : Nat
+  error : Nat
+  ip : Nat
+  flags : Nat
+  sp : Nat
+  ss : Nat
+  regs : Nat → Nat
+  df : Bool
+
+def install (s : XSt) (i : Bool) (t : Trap) : XSt :=
+  let p := frame i + 120
+  let m := fun a => if a = current then token i else
+    if a = p then t.vector else if a = p+8 then t.error else
+    if a = p+16 then t.ip else if a = p+24 then 0x23 else
+    if a = p+32 then t.flags else if a = p+40 then t.sp else
+    if a = p+48 then t.ss else s.m.mem a
+  {s with df := t.df, m := {s.m with mem := m, reg := X86.upd t.regs RSP p}}
+
+private theorem installed {s : XSt} (ctx : Context s false)
+    (root : s.m.mem (token false+8) = s.m.cr3)
+    (peer : s.m.mem (token false+16) = token true) (t : Trap) :
+    Incoming (install s false t) false ∧
+    (∀ j, (install s false t).m.mem (8*slot j) = s.m.mem (8*slot j)) ∧
+    decision (install s false t) false =
+      keep t.vector (s.m.mem (token false+40)) (valid t.ss t.sp t.ip) := by
+  have off : frame false = 0x10cf50 := by decide
+  refine ⟨⟨⟨ctx.stackPage,ctx.jobs,ctx.resultPage⟩,rfl,?_,rfl,?_,?_⟩,?_,?_⟩
+  · simp [install,XSt.r,X86.upd,current,off,token]
+  · have unchanged : (install s false t).m.mem (token false+8) = s.m.mem (token false+8) := by
+      simp [install,current,off,token]
+    exact unchanged.trans root
+  · have unchanged : (install s false t).m.mem (token false+16) = s.m.mem (token false+16) := by
+      simp [install,current,off,token]
+    exact unchanged.trans peer
+  · intro j; cases j <;> simp [install,current,off,token,slot]
+  · simp [decision,install,XSt.r,X86.upd,current,off,token]
+
+private theorem first_from {s : XSt} (init : Concurrent.Init system (Low.view s))
+    (tr : BootNativeExecution.Translation s) (pages : ∀ i w, Low.Hit s.m (stack i) w)
+    (root : s.m.mem (token false+8) = s.m.cr3)
+    (peer : s.m.mem (token false+16) = token true) (read : Low.Hit s.m (8*result) false)
+    (t : Trap)
+    (trace service : Hook) :
+    let x := install s false t
+    let k := keep t.vector (s.m.mem (token false+40)) (valid t.ss t.sp t.ip)
+    ∃ u, handler trace service x = some u ∧
+      let a := BootCallSite.issue BootCallSite.service u
+      abi (Low.view a) false k ∧ Low.WrappedEntry a ∧
+      Hardware.SysVLeaf.entry (proj a (UInt64.ofNat BootCallSite.service.callee)) ∧
+      ∀ j, (Low.view a).mem (slot j) = token j := by
+  have ctx : Context s false := ⟨pages false,tr.slots,fun w => by cases w; exact read; exact tr.dest⟩
+  obtain ⟨h,slots,eq⟩ := installed ctx root peer t
+  obtain ⟨u,ok,args,en,sv,mem⟩ := issue_frame h trace service
+  rw [eq] at args
+  exact ⟨u,ok,args,en,sv,fun j => (mem j).trans ((slots j).trans (init j))⟩
+
+/-- For the first job the checking obligations come from the accepted ELF
+and chosen initial translation policy, not a supplied `Incoming` witness. -/
+theorem first {b : ByteArray} (cert : PairedImage.accept b = true) (t : Trap)
+    (trace service : Hook) :
+    let s := BootImageEntry.prepare b
+    let x := install s false t
+    let k := keep t.vector (s.m.mem (token false+40)) (valid t.ss t.sp t.ip)
+    ∃ u, handler trace service x = some u ∧
+      let a := BootCallSite.issue BootCallSite.service u
+      abi (Low.view a) false k ∧ Low.WrappedEntry a ∧
+      Hardware.SysVLeaf.entry (proj a (UInt64.ofNat BootCallSite.service.callee)) ∧
+      ∀ j, (Low.view a).mem (slot j) = token j := by
+  obtain ⟨init,tr,pages⟩ := BootImageEntry.admitted cert
+  obtain ⟨root,peer,read⟩ := BootImageEntry.metadata cert
+  exact first_from init tr pages root peer read t trace service
+
 end FormLang.Architecture.BootInterrupt

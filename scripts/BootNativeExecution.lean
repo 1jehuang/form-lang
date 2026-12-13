@@ -138,7 +138,7 @@ run_meta do
       ``BootImageEntry.admitted, ``BootImageEntry.histories,
       ``BootInterrupt.saved_bytes, ``BootInterrupt.save_correct, ``BootInterrupt.operand_hits,
       ``BootInterrupt.timer, ``BootInterrupt.guards, ``BootInterrupt.issue_frame,
-      ``BootInterrupt.dispatch] do
+      ``BootInterrupt.dispatch, ``BootImageEntry.metadata, ``BootInterrupt.first] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -154,13 +154,9 @@ open Backend.X64 Backend.X64.Dispatch BootPair BootWrapped
 private def noop : Hook := ⟨id,fun _ => rfl,fun _ => rfl,fun _ => rfl,
   fun _ => ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,fun _ _ => rfl,fun _ => rfl,fun _ _ _ => rfl⟩
 
-private def fixture (s : XSt) (vector quota ip sp : Nat) := Id.run do
-  let p := frame false + 120
-  let mut x := {s with df := true}
-  x := (x.set RSP p).setM current (token false)
-  x := (x.setM p vector).setM (token false + 40) quota
-  x := (x.setM (p+24) 0x23).setM (p+48) 0x1b
-  return (x.setM (p+16) ip).setM (p+40) sp
+private def fixture (s : XSt) (vector quota ip sp : Nat) :=
+  install (s.setM (token false + 40) quota) false
+    ⟨vector,0,ip,0x202,sp,0x1b,fun r => r+123,true⟩
 
 private def probe (s : XSt) : Bool := Id.run do
   for (v,q,ip,sp,want) in [(32,2,0x200000,0x205000,true),(32,1,0x200000,0x204000,false),
@@ -172,6 +168,8 @@ private def probe (s : XSt) : Bool := Id.run do
     if z.df || z.r RSP != stack false + 8 || z.r 7 != token false || z.r 6 != token true ||
         z.r 2 != resume false want || z.m.mem (token false+40) != (if v == 32 then q-1 else q) then
       return false
+    for r in List.range regs.length do
+      if z.m.mem (x.r RSP - 8*(r+1)) != x.r regs[r]! then return false
     let issued := BootCallSite.issue BootCallSite.service z
     for j in [false,true] do
       if issued.m.mem (8*slot j) != token j then return false

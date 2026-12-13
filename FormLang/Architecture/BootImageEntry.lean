@@ -128,29 +128,30 @@ def prepare (b : ByteArray) : XSt :=
 private theorem warmed (as : List Nat) (tlb : Cache) (valid : Valid tlb as)
     {m : Nat → Nat} {warm : Bool} (h : Tables m warm) :
     ∃ n, as.foldl (fun s a => BootCacheLive.translated s a true) (state m tlb) =
-      state n (as.foldl fill tlb) ∧ ∀ i, n (8*slot i) = m (8*slot i) := by
+      state n (as.foldl fill tlb) ∧ ∀ a, rootA+8192 < a → n a = m a := by
   induction as generalizing tlb m warm with
-  | nil => exact ⟨m,rfl,fun _ => rfl⟩
+  | nil => exact ⟨m,rfl,fun _ _ => rfl⟩
   | cons a as ih =>
     obtain ⟨lo,empty,tail⟩ := valid
     obtain ⟨n,eq,slots⟩ := ih _ tail (marked_ready m)
     have step : BootCacheLive.translated (state m tlb) a true = state (marked m) (fill tlb a) := by
       unfold BootCacheLive.translated
       rw [request h tlb a lo empty]; rfl
-    refine ⟨n,?_,fun i => (slots i).trans ?_⟩
+    refine ⟨n,?_,fun a ha => (slots a ha).trans ?_⟩
     · rw [List.foldl_cons,step]; exact eq
-    · cases i <;> rfl
+    · simp only [marked,X86.upd,ite_eq_right (show a ≠ rootA+8192 by omega),
+        ite_eq_right (show a ≠ rootA+4096 by omega),ite_eq_right (show a ≠ rootA by omega)]
 
 private theorem filled (b : ByteArray) (cert : PairedImage.accept b = true) :
     ∃ n, (prepare b).m = state n (addresses.foldl fill blank) ∧
-      ∀ i, n (8*slot i) = token i := by
+      (∀ i, n (8*slot i) = token i) ∧ ∀ a, rootA+8192 < a → n a = (cold b).mem a := by
   obtain ⟨tables,cr⟩ := loaded cert
   obtain ⟨m,eq,slots⟩ := warmed addresses blank fresh tables
   have init := (PairedImage.initialization cert (fun _ => 0)).1
   have coldEq : cold b = state (cold b).mem blank := by
     change jobCR3 b .a = rootA at cr
     simp only [cold,state,cr]; rfl
-  refine ⟨m,?_,fun i => (slots i).trans (init i)⟩
+  refine ⟨m,?_,fun i => (slots _ (by cases i <;> decide)).trans (init i),slots⟩
   exact (congrArg (fun s => addresses.foldl (fun t a => BootCacheLive.translated t a true) s) coldEq).trans eq
 
 private def Cached (tlb : Cache) (a : Nat) :=
@@ -181,8 +182,20 @@ private theorem from_cache {x : XSt} {m : Nat → Nat}
 theorem admitted {b : ByteArray} (cert : PairedImage.accept b = true) :
     Concurrent.Init system (Low.view (prepare b)) ∧ Translation (prepare b) ∧
     ∀ i w, Low.Hit (prepare b).m (stack i) w := by
-  obtain ⟨m,eq,slots⟩ := filled b cert
+  obtain ⟨m,eq,slots,_⟩ := filled b cert
   exact from_cache (x := prepare b) (m := m) eq slots
+
+/-- The warmup does not synthesize the peer pointer or CR3 comparison
+operand. Both come directly from the admitted first job record. -/
+theorem metadata {b : ByteArray} (cert : PairedImage.accept b = true) :
+    (prepare b).m.mem (token false+8) = (prepare b).m.cr3 ∧
+    (prepare b).m.mem (token false+16) = token true ∧
+    Low.Hit (prepare b).m (8*result) false := by
+  obtain ⟨m,eq,_,unchanged⟩ := filled b cert
+  rw [eq]
+  refine ⟨?_,?_,hit (by unfold Cached; decide +kernel) m false⟩
+  · exact (unchanged _ (by decide)).trans (loaded cert).2
+  · exact (unchanged _ (by decide)).trans ((PairedImage.initialization cert (fun _ => 0)).2 false)
 
 /-- Image-to-history existence for this explicit supervisor cache policy.
 The same admitted bytes supply the return site and native dispatcher. The
