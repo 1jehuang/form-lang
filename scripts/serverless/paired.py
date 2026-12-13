@@ -15,6 +15,12 @@ from isolation import command
 ROOT = Path(__file__).resolve().parents[2]
 # Scoped to the synchronous invocation, including wrapped boot callbacks.
 lane_lock = ContextVar('lane_lock', default=None)
+# Only the already authenticated connection may abort its own current job.
+abort_socket = ContextVar('abort_socket', default=None)
+
+
+class InvocationAborted(RuntimeError):
+    pass
 
 
 def encode(arg, program, gas):
@@ -37,17 +43,27 @@ def bounded(argv, timeout, directory, *, vm=False, image_fd=-1):
         shared = (host, capture.fileno()) + (() if lock is None else (lock.fileno(),))
         if image_fd >= 0:
             shared += (image_fd,)
+        peer = abort_socket.get()
+        abort_fd = -1
+        if peer is not None:
+            # The activation socket is often stdin; the guardian closes stdin.
+            abort_fd = os.dup(peer.fileno())
+            stack.callback(os.close, abort_fd)
+            shared += (abort_fd,)
         command = [*limits, '--', *argv]
         # A separate session survives host group termination. Never kill the
         # guardian on timeout: it owns the deadline and the final waitpid.
         with subprocess.Popen([sys.executable, '-I', Path(__file__).with_name('guard.py'),
-                               str(host), str(capture.fileno()), str(timeout), str(image_fd), *command],
+                               str(host), str(capture.fileno()), str(timeout), str(image_fd),
+                               str(abort_fd), *command],
                               cwd=ROOT, start_new_session=True, pass_fds=shared,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as guard:
             report = guard.stdout.read().strip()
             if guard.wait() or not report:
                 raise RuntimeError('invocation guardian failed')
+        if report == b'aborted':
+            raise InvocationAborted()
         if report == b'timeout':
             raise subprocess.TimeoutExpired(command, timeout)
         status = int(report)

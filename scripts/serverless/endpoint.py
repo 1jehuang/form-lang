@@ -16,6 +16,7 @@ import struct
 import subprocess
 
 from ingress import invoke, unique
+from paired import InvocationAborted, abort_socket
 
 MAX_RECORD = 1024
 REJECT = {'status': 'rejected'}
@@ -74,10 +75,17 @@ def handle(root, peer):
         except (ValueError, RecursionError):
             reply = REJECT
         else:
+            token = abort_socket.set(peer)
             try:
                 reply = invoke(path, request)
+            except InvocationAborted:
+                # Second packet or write-side close abandons this reservation.
+                # The guardian has reaped the child tree before reporting it.
+                reply = {'status': 'cancelled'}
             except (OSError, RuntimeError, subprocess.SubprocessError, sqlite3.Error):
                 reply = ERROR
+            finally:
+                abort_socket.reset(token)
     encoded = json.dumps(reply, separators=(',', ':')).encode('ascii')
     if peer.send(encoded) != len(encoded):
         raise RuntimeError('incomplete reply')

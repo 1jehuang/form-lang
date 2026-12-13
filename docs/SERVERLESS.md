@@ -58,7 +58,11 @@ stable, non-recycled UID per tenant. Do not delegate sockets: identity is the
 connecting process's credential, not the current sender's. Each request is
 one ASCII JSON packet of at most 1024 bytes. The response is one JSON packet.
 Descriptor passing, duplicate fields, oversized packets and unknown accounts
-are rejected. The original stdin adapter is for trusted operators only.
+are rejected. A second packet (conventionally `cancel`) or a write-side close
+while the checker or VM is running abandons that connection's request. Keep
+the socket open for the reply. Cancellation can race completion. On `cancelled`
+the guardian has drained the process tree, and the reservation stays spent.
+This is separate from revoking an unused epoch with the first packet. The original stdin adapter is for trusted operators only.
 
 `scripts/serverless/supervisor.py PRIVATE_ACCOUNTS --workers 2` instead
 accepts a pre-bound listening `AF_UNIX/SOCK_SEQPACKET` socket on stdin. The
@@ -171,8 +175,10 @@ standalone page checker does not require request data to be a valid job.
   supervisor handoffs, preemption, retirement and physical address placement.
   Include the actual accepted image and actual host-visible failure paths.
 - [ ] Define the production workload ABI and implement useful sandboxed jobs,
-  authenticated ingress, per-tenant concurrency and wall-time limits, bounded
-  response queues, crash recovery, rate limits and cancellation in flight.
+  including data transport beyond the small packet ABI. Integrate the local
+  ingress with a reviewed service manager, global resource limits and durable
+  non-rollback storage. Validate end-to-end cancellation, saturation and
+  recovery under the target infrastructure.
 - [ ] Prove or explicitly disable additional resources: multicore scheduling,
   DMA, devices, storage, network, FP/SIMD and shared caches. Address timing and
   speculative channels with a reviewed threat model and accountable assumptions.

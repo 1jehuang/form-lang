@@ -31,7 +31,7 @@ def drain(children):
         time.sleep(0.005)
 
 
-def supervise(host, capture, timeout, image_fd, command):
+def supervise(host, capture, timeout, image_fd, abort_fd, command):
     children = Path(f'/proc/self/task/{os.getpid()}/children')
     children.read_bytes()  # Fail before spawn if procfs lacks child enumeration.
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
@@ -42,7 +42,13 @@ def supervise(host, capture, timeout, image_fd, command):
     watch = select.poll()
     watch.register(host, select.POLLIN)
     # The host opened its own pidfd *before* spawn. No getppid/arming race.
-    if watch.poll(0):
+    if abort_fd >= 0:
+        watch.register(abort_fd, select.POLLIN)
+    initial = dict(watch.poll(0))
+    if host in initial:
+        return
+    if abort_fd in initial:
+        print('aborted')
         return
     # close_fds keeps the lock, host pidfd and status pipe out of the payload.
     proc = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
@@ -64,8 +70,11 @@ def supervise(host, capture, timeout, image_fd, command):
         proc.wait()
         drain(children)
     if host not in events:
-        print(proc.returncode if leader in events else 'timeout')
+        if abort_fd in events:
+            print('aborted')
+        else:
+            print(proc.returncode if leader in events else 'timeout')
 
 
 if __name__ == '__main__':
-    supervise(*map(int, sys.argv[1:5]), sys.argv[5:])
+    supervise(*map(int, sys.argv[1:6]), sys.argv[6:])
