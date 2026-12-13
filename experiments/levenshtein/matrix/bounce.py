@@ -62,6 +62,12 @@ def entries(group):
     rows = []
     for name, ms in re.findall(r"^\| \d+ \| (.+?) \| ([\d.]+) \|", s, re.MULTILINE):
         if name.startswith("Form "):
+            # Current tuned entries come from the main run, never the archived controls.
+            match = re.fullmatch(
+                r"(Form (?:Sys|asm!|x86!) AVX2) Myers(?: \(Super Optimization\))?", name
+            )
+            if match:
+                rows.append((match[1], float(ms)))
             continue
         name = (
             name.replace(" Myers", "")
@@ -71,10 +77,10 @@ def entries(group):
         rows.append((name, float(ms)))
     # All six Form entries are AVX2 Myers. Do not compare scalar DP to Myers.
     paired = Path(__file__).with_name("form-avx2.txt").read_text()
-    for surface, tuned, ms in re.findall(
-        r"^(Sys|asm!|x86!)( Super)? median ([\d.]+) ms", paired, re.MULTILINE
+    for surface, ms in re.findall(
+        r"^(Sys|asm!|x86!) median ([\d.]+) ms", paired, re.MULTILINE
     ):
-        rows.append(("Form " + surface + (" AVX2" if tuned else ""), float(ms)))
+        rows.append(("Form " + surface, float(ms)))
     rows.sort(key=lambda row: row[1])
     if len(rows) != 26 or set(STYLE) != {n for n, _ in rows}:
         raise ValueError("unexpected leaderboard")
@@ -166,7 +172,11 @@ def backdrop(rows, icons, speed, group):
     label(
         d,
         (540, 1311),
-        "Local medians · 72 words · Intel Core Ultra X9 388H",
+        {
+            "both": "72 words · Standard: 2 streams · Super: 3 streams",
+            "regular": "72 words · Standard AVX2 · 2 streams",
+            "super": "72 words · Super-optimized AVX2 · 3 streams",
+        }[group],
         22,
         "#5f5e64",
         False,
