@@ -12,7 +12,7 @@ namespace FormLang.Architecture.ServiceHandoff
 open Backend.X64 Guest BootReportHistory BootNativeExecution ServiceCertificate ServicePolicy
 open Sys.KBootPages (Tenant)
 
-private theorem deterministic {code pc x q y z n} (r : Shim.Run code pc x q y n)
+theorem deterministic {code pc x q y z n} (r : Shim.Run code pc x q y n)
     (s : Shim.Run code pc x q z n) : y = z := by
   induction r generalizing z with
   | done => cases s; rfl
@@ -88,7 +88,7 @@ theorem sample_exit {b uart i x} (ok : ServiceCapstone.check b = some uart)
   rw [zero]
   exact canonical_frame canon correct _
 
-private theorem exit_observation (slot : Receipt.Word) (a : Option UInt8) :
+theorem exit_observation (slot : Receipt.Word) (a : Option UInt8) :
     ¬BootFaultPolicy.silent (Receipt.exitFrame slot a) ∧
     ¬BootFaultPolicy.malformed (Receipt.exitFrame slot a) ∧
     (BootFaultPolicy.report (Receipt.exitFrame slot a)).2 = a := by

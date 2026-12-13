@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 115 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 138 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, observes the expected receipts (42, 255), and
 checks adverse mutations. It does not boot a guest or measure performance.
@@ -66,6 +66,19 @@ either tenant when the incoming supervisor projection shares all physical
 memory with the state after the two exit stores. The switch must supply the
 validated supervisor translation context, metadata and user CS. No theorem
 here establishes these premises through every possible boot interruption.
+
+`ServiceRetirement.warm` constructs a post-yield entry and an exit for
+either job from the admitted image, an exit-byte check and the supplied
+trap inputs. It ties the return to the actual stack bytes and executable
+continuation rather than using an independent RET witness. `ordered_iff`
+uses two such exit paths at distinct indices of the **same** normalized
+IRQ history. Both jobs retire and the stream equals the expected transcript
+if and only if A retired first. A timer retiring a job and a reversed pair
+are availability failures, not evidence of isolation of completion time.
+The two warm witnesses do not by themselves construct a shared history.
+`BootSerialAccess.nested` covers 24 bytes of nested diagnostic CALL slots
+below the saved frame under stack-preserving intervening operations. It is
+not a proof of nested interrupt handling or UART readiness.
 
 The audit includes both `BootPeerPause.admitted_pause` and A's linked timer
 chain, normalized stack slot bounds in `BootStackSafety`, and every reached

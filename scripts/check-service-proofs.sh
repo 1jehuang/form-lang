@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 if (( $# > 1 )); then echo 'usage: scripts/check-service-proofs.sh [paired.elf]' >&2; exit 2; fi
 log=$(mktemp "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-proof.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT
-lake build FormLang.Architecture.ServiceExitGate FormLang.Architecture.BootInputWitness >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
+lake build FormLang.Architecture.ServiceRetirement FormLang.Architecture.BootInputWitness >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
 lake env lean scripts/proof-witness/Audit.lean
 if (( $# )); then
     FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Check.lean

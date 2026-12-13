@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.ServiceExitGate
+import FormLang.Architecture.ServiceRetirement
 import FormLang.Architecture.BootInputWitness
 
 open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
@@ -7,6 +7,16 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServiceRetirement.ExitAt.effect, ``ServiceRetirement.ExitAt.ret,
+    ``ServiceRetirement.warm, ``ServiceRetirement.ordered_iff,
+    ``BootExitContext.start, ``BootExitContext.complete, ``BootExitContext.delivered,
+    ``BootSerialAccess.linked, ``BootSerialAccess.bounds, ``BootSerialAccess.disjoint,
+    ``BootSerialAccess.byte_hit, ``BootSerialAccess.push, ``BootSerialAccess.Push.protect,
+    ``BootSerialAccess.Push.older, ``BootSerialAccess.trace_push,
+    ``BootSerialAccess.direct, ``BootSerialAccess.nested,
+    ``Guest.RetAccess.every_return, ``Guest.RetAccess.Return.bytes,
+    ``Guest.RetAccess.text_walk, ``Guest.RetAccess.certify,
+    ``Guest.RetAccess.paired, ``Guest.RetAccess.Continuation.elf,
     ``ServiceExitGate.delivered, ``ServiceHandoff.reaches_exit, ``ServiceHandoff.sample_exit, ``ServiceHandoff.reports,
     ``ServiceHistory.accepts, ``ServiceHistory.accepted_finished, ``ServiceHistory.timer_refused,
     ``ServiceHistory.envelope,
