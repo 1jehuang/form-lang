@@ -1,11 +1,19 @@
-import FormLang.Sys.KBitset
+import FormLang.Backend.X64Bitset
+import FormLang.Sys.KBuffer
+import FormLang.Sys.KReservation
 import Lean
 import FormLang.Backend.X64PairedService
 
 open FormLang.Backend.X64
 open Lean in
 run_meta do
-  let targets := #[``FormLang.Sys.KBitset.exact_count, ``FormLang.Sys.KBitset.returned,
+  let targets := #[``FormLang.Sys.KReservation.safety, ``FormLang.Sys.KReservation.authorized,
+                   ``FormLang.Sys.KReservation.restored_stale, ``Guest.Low.paired,
+                   ``Guest.Low.every_return, ``Guest.Low.count_isolated, ``Guest.Low.count,
+                   ``FormLang.Sys.KBuffer.prefix_safe, ``FormLang.Sys.KBuffer.contract,
+                   ``FormLang.Sys.KBuffer.separation, ``FormLang.Sys.KBuffer.refund_disable,
+                   ``FormLang.Sys.KBuffer.read_byte, ``FormLang.Sys.KBuffer.write_byte,
+                   ``FormLang.Sys.KBitset.exact_count, ``FormLang.Sys.KBitset.returned,
                    ``Service.execute, ``Service.every_return, ``Service.Finished.safe,
                    ``Service.finish, ``Service.noninterference, ``Placement.raw_fails,
                    ``Placement.separated, ``PairedService.start_ok, ``PairedService.linked,

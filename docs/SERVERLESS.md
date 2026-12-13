@@ -47,6 +47,44 @@ That avoids leaving a guest ELF behind on host death, not all host-memory,
 swap or core-dump exposure.
 The ctypes adapter `local.py` is a native differential harness, not isolation.
 
+## Local endpoint, workload and durable state
+
+`scripts/serverless/endpoint.py PRIVATE_ACCOUNTS` handles **one** already
+connected Linux `AF_UNIX/SOCK_SEQPACKET` socket on stdin. It never binds a
+listener. A trusted supervisor must accept connections, enforce a worker cap,
+keep its own UID distinct from clients, and supply only protected directories.
+`SO_PEERCRED` selects `<uid>.db`, never a user-controlled path. Reserve one
+stable, non-recycled UID per tenant. Do not delegate sockets: identity is the
+connecting process's credential, not the current sender's. Each request is
+one ASCII JSON packet of at most 1024 bytes. The response is one JSON packet.
+Descriptor passing, duplicate fields, oversized packets and unknown accounts
+are rejected. The original stdin adapter is for trusted operators only.
+
+The packet `{"epoch":0,"bitset":"101001"}` returns `{"status":"result","value":3}`.
+Each of 0 to 255 supplied bits costs one fuel unit and becomes one NOP or
+increment. The guest, not the host, computes the count. `KBitset.exact_count`
+proves the encoding avoids wraparound. `X64.Guest.Low.count_isolated` proves
+equal modeled responses for identical bit vectors despite differences in the
+surrounding memories, epochs and tenant IDs, under the entry assumptions below.
+Test against the actual endpoint and kernel with:
+
+```sh
+unset FORM_ANCHOR_ROOT  # throwaway test state only
+python3 -m unittest discover -s scripts/serverless -p test_endpoint.py -v
+```
+
+Provision with `ingress.py PRIVATE_ACCOUNTS/<uid>.db --init-fuel N`. The
+operator must set `FORM_ANCHOR_ROOT` to the same **independently protected,
+non-rollback** absolute directory at provisioning and use. The colocated
+`.form-anchors` default is for tests. Old unanchored databases are not
+silently enrolled. An anchor binds the path, account ID, epoch, fuel and
+rate state. It advances through a pending pair before SQLite commits, then
+settles before authorization. `KReservation.safety` proves strictly increasing
+authorizations and no fuel regain for the abstract protocol. The storage
+assumptions in `scripts/serverless/anchor.py` are not proved. Restoring both
+stores can still replay a request. Do not copy or reset anchor files to
+recover access. Recover offline from an authentic matching database.
+
 ## Evidence and trusted boundary
 
 * `KTrace.noninterference` and `KTrace.total` cover arbitrary finite histories
@@ -69,6 +107,15 @@ The ctypes adapter `local.py` is a native differential harness, not isolation.
   [Trap tests](../scripts/formboot/README.md) exercise sibling faults, return
   paths and a spinning job. Three delivered timer IRQs are not a wall-clock
   deadline. Neither test nor hash pinning proves x86 instruction refinement.
+* `scripts/serverless/isolation.py` selects one TCG vCPU, no NIC, disk,
+  PCI or USB, no firmware DMA, and disables memory merging. It retains
+  legacy PIC and PIT with local APIC disabled. The fault and spinner gates
+  use the same profile. QMP tests inspect a paused test instance, not every
+  running VM. Empty virtio transports are not attached devices. This is not
+  a proof of IOMMU behavior or physical hardware isolation.
+* [KBuffer](../scripts/kbuffer/README.md) proves per-job bounds and separation
+  for a packed 256-byte buffer, including failure refunds. Its native executable
+  tests are standalone. There is no user trap to call it in the paired image.
 * `KWake.no_lost_wakeup` is a serialized Sys channel contract. It does not
   establish concurrent IPC correctness with interrupts enabled. The RV64
   exercises and x86-64 jobs are distinct workloads.
@@ -93,6 +140,10 @@ standalone page checker does not require request data to be a valid job.
   `predicted_return` connect the submitted input to the modeled wrapper for
   the ingress profile (gas equals length). Tests with shorter or longer gas
   exercise the interpreter but are not covered by that last theorem.
+* `X64.Guest.Low.paired` relates the actual low user-address **body** to
+  the shifted model for a permitted TLB hit. `every_return` proves the receipt
+  and physical memory frame on return. This does not establish the live hit,
+  instruction fetch, low-address wrapper, or preemption and resumption.
 * `Service.noninterference` compares **untimed successful execution traces**
   with identical per-tenant input and initial account. It assumes supervisor
   staging and a valid private 1024-word reset entry. `Placement.raw_fails`
