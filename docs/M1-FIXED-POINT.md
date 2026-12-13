@@ -1,4 +1,4 @@
-# Native self-hosting: acceptance at `b640469`
+# Native self-hosting: acceptance at `33b51de`
 
 The executable input is `bootstrap/native.elf`. The compiler source is
 `bootstrap/native.txt`, the checked-in textual form of the Sys program
@@ -27,7 +27,7 @@ pinned bootstrap fixtures. Its independent `--text` parser is a test control.
 
 ## Observed results
 Both the isolated kit and the full reference gate passed from a fresh
-`git archive b640469` with no workspace build cache or uncommitted files.
+`git archive 33b51de` with no workspace build cache or uncommitted files.
 
 * The 30,566-byte compiler source compiles to 3,390 Form instructions and
   5,555 RV64 words including ECALL. The complete file is 42,700 bytes.
@@ -41,8 +41,8 @@ Both the isolated kit and the full reference gate passed from a fresh
   five non-self ELF images, checked 644 literal cases, a maximal text span,
   16 native rejection controls and 16,518 legacy prefix decisions. The handler
   gate checked 1,984 bytes and nine negative controls.
-* `scripts/NativeAudit.lean` checked the transitive axioms of 6,609 declarations
-  in 96 imported FormLang modules, including private helpers. The allowlist
+* `scripts/NativeAudit.lean` checked the transitive axioms of 6,746 declarations
+  in 101 imported FormLang modules, including private helpers. The allowlist
   is `propext`, `Classical.choice`, `Quot.sound`. Counts are snapshot-specific.
 
 ## What the proofs cover
@@ -77,8 +77,27 @@ contract. Native payloads are limited to `0xEC000` bytes including ECALL.
 
 ## Reloading the compiler from its own bytes
 
-`NativeBootstrap.machine_prefix` proves cold boot and the RV64 expansion of
-512 Form steps **without a safety premise**. `machine_twice` covers two complete
+`NativeBootstrap.machine_validated` proves cold boot and the **entire validation
+of the printed compiler source** without a safety premise. The earlier 512-step
+`machine_prefix` remains a separate finite control. The stronger result uses
+induction over the remaining text, not kernel evaluation of a longer trace.
+
+* `Validated.safe_check` proves arithmetic and memory-window safety for every
+  framed input, including every digit of an overflowing numeral up to rejection.
+  `SafeLink.Run.link` transfers the executed path into the actual compiled
+  instruction list. `validator_safe` isolates the remaining `ReachableSafe`
+  obligation precisely at the first instruction after validation.
+* For self-input the validator exits at Form PC 473 with status zero and the
+  original data memory. Instrumenting the Form replay at `validatedPC` observed
+  1,608,088 instructions before this boundary. The count is a measurement,
+  not a hypothesis or conclusion of the theorem.
+* `machine_reject` covers every span-admitted byte list that fails parsing or
+  word bounds. It proves decoded execution from boot through ECALL and monitor
+  dispatch with both cursors zero and preservation of the previous artifact in
+  the file model. No full-trace certificate is required. Backend-only rejection
+  of a well-formed but unrepresentable program is a different case.
+
+`machine_twice` covers two complete
 runs through monitor dispatch under one additional premise: `checkMapped fuel = true`.
 The second boot consumes the first run's extracted bytes with fresh registers
 and a separately chosen counter. No predecoded instruction list is an input.
