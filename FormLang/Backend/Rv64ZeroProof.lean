@@ -11,6 +11,7 @@ private theorem keep27 {b : Basic} {L : List RInstr} (h : lowerB b = .ok L) (s :
   | sub d a z => have := (lowerB_sub h).1; simp [execB, upd, show 27 ≠ d by omega]
   | ld d a => have := (lowerB_ld h).1; simp [execB, upd, show 27 ≠ d by omega]
   | st | fence => rfl
+  | ldw | stw => cases h
 
 private theorem init27 {gp N s t} (h : Rel gp N s t) : Rel gp N (execB (.li 27 0) s) t := by
   refine ⟨h.gpx, ?_, ?_, h.mem, h.mword, h.room⟩
