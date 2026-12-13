@@ -23,10 +23,10 @@ using Sweep = void(const char*, const char*, const Profile*, Delta*, Delta*);
 using Pair = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*);
 extern "C" {
   Pair pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16;
-  Pair sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, pair_short32, pair_short16;
-  Pair asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, pair_short32, pair_short16;
-  Sweep sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, lev_short32, lev_short16;
-  Sweep asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, lev_short32, lev_short16;
+  Pair sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16;
+  Pair asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16;
+  Sweep sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16;
+  Sweep asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16;
   Row sys_row, asm_row, scalar_row;
   Sweep lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16;
 }
@@ -38,10 +38,10 @@ struct Kernel {
 };
 const Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
                         {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16}};
-const Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, lev_short32, lev_short16},
-                     {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, pair_short32, pair_short16}};
-const Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, lev_short32, lev_short16},
-                     {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, pair_short32, pair_short16}};
+const Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
+                     {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16}};
+const Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
+                     {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16}};
 
 // Triangular output: distance(i,j) at j*(j-1)/2+i for i < j.
 size_t base(size_t j) { return j * (j - 1) / 2; }
