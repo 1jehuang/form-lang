@@ -47,14 +47,21 @@ def pass (literal : Sys.Sys Unit) : Sys.Sys Unit :=
      ifz 12 (store 26 2 >>> emitChunks [(0x73, [])] >>>
        imm 11 table >>> sub 10 26 11) (Sys.emit .skip)) reject
 
-/-- On any rejection the native cursor stays zero, independently of stale RAM.
-The serialized end saved by the frontend is available for the stage1 replay. -/
-def compiler (validate literal relocate package : Sys.Sys Unit) : Sys.Sys Unit :=
-  validate >>> ifz 23 SysCompiler.compiler SysCompiler.failure >>>
+def translate (literal relocate package : Sys.Sys Unit) :=
+  (imm 1 (IN-1) >>> store 1 21 >>> pass literal >>>
+      ifz 12 (relocate >>> ifz 12 package (Sys.emit .skip)) (Sys.emit .skip))
+
+/-- Invalidate any stale ELF cursor and only enter native translation on success. -/
+def guard (body : Sys.Sys Unit) :=
   imm 1 (elf-1) >>> imm 2 0 >>> store 1 2 >>>
   imm 1 (OUT-1) >>> setLoad (Sys.arg 3) (Sys.arg 1) >>>
   imm 8 1 >>> sub 8 8 3 >>> ifz 8
-    (imm 1 (IN-1) >>> store 1 21 >>> pass literal >>>
-      ifz 12 (relocate >>> ifz 12 package (Sys.emit .skip)) (Sys.emit .skip)) (Sys.emit .skip)
+    body (Sys.emit .skip)
+
+/-- On any rejection the native cursor stays zero, independently of stale RAM.
+The serialized end saved by the frontend is available for the stage1 replay. -/
+def compiler (validate literal relocate package : Sys.Sys Unit) : Sys.Sys Unit :=
+  validate >>> Sys.ifZero (Sys.arg 23) SysCompiler.compiler SysCompiler.failure >>>
+  guard (translate literal relocate package)
 
 end FormLang.Stage2.NativePass

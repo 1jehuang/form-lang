@@ -23,7 +23,7 @@ def compiler : Sys.Sys Unit :=
   thenBlock SysValidate.checkedFrontend
     (Sys.ifZero (Sys.arg 23) (thenBlock SysCodegen.codegen recordEnd) failure)
 
-private theorem code_if {a b : Sys.Sys Unit} {sa sb : Stmt} (r : Nat)
+theorem code_if {a b : Sys.Sys Unit} {sa sb : Stmt} (r : Nat)
     (ha : Code a sa) (hb : Code b sb) : Code (Sys.ifZero (Sys.arg r) a b) (.ifz r sa sb) := by
   unfold Code at ha hb ⊢
   intro n
