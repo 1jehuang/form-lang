@@ -204,3 +204,11 @@ step is the same memory update. `allocated_source` checks that the peer's word
 is visible in the sampled source memory. No claim is
 made about the values loaded, and foreign steps must not change CPU state, so this does not model the peer's own
 FIFO or progress.
+
+`X64GuardBaseEnv` lifts this through GP-relative pointer homes.
+`Base.Env.checked_trace` takes a `Ready` fixed-pointer image and any native
+trace interleaved with foreign writes to arbitrary physical memory. It yields
+one source trace in which each foreign step is the GP view of the new memory,
+and every native load decodes with a drained FIFO. The regression stores 42 at
+physical 4152 (source word 7, addressed through RSI). The guard then retires,
+the load is drained, and the source trace observes word 7 equal to 42.

@@ -111,7 +111,7 @@ structure Link (gp : Nat) (ptr : Mask) (s p : Control.Machine) : Prop where
   valid : ∀ u ∈ s.cpus, u.image.all (allowed ptr) = true
   fit : ∀ u ∈ s.cpus, ∀ i, ptr i = true → va gp (u.regs i) + 7 < W64
 
-private theorem project_step {gp ptr s p q} (rel : Link gp ptr s p) (act : Control.Step p q) :
+theorem project_step {gp ptr s p q} (rel : Link gp ptr s p) (act : Control.Step p q) :
     ∃ t, Control.Step s t ∧ Link gp ptr t q := by
   obtain ⟨i,hi,v,n,step,rfl⟩ := act
   have hs : i < s.cpus.length := by simpa [rel.cpus] using hi
@@ -131,7 +131,7 @@ private theorem project_step {gp ptr s p q} (rel : Link gp ptr s p) (act : Contr
     · exact rel.fit _ old a ha
     · rw [stable valid run a ha]; exact rel.fit _ (List.getElem_mem hs) a ha
 
-private theorem prepared_words {gp ptr s m} (h : Ready gp ptr s m) :
+theorem prepared_words {gp ptr s m} (h : Ready gp ptr s m) :
     WordInv (prepare gp ptr s m) := by
   refine ⟨h.words,?_⟩
   intro u hu
