@@ -3,19 +3,21 @@
 One protected account file per lane. No caller-selected identity, shared
 socket, host code compilation, or automatic recovery of missing state.
 Reservations are durable before execution: a crash may lose a response but
-cannot authorize replay from the same account. Trusted storage must exclude
-rollback and concurrent replacement of the database.
+cannot authorize replay from the same account. Independently protect the
+non-rollback FORM_ANCHOR_ROOT (see anchor.py). Never restore it with SQLite.
 """
 import argparse
 import fcntl
 import json
-import time
-from pathlib import Path
+import secrets
 import sqlite3
 import subprocess
 import sys
+import time
 from contextlib import closing
+from pathlib import Path
 
+from anchor import Anchor, check_private, sync_dir
 from paired import boot, lane_lock, ROOT
 
 IMAGE = ROOT / '.lake/serverless/paired.elf'
@@ -29,10 +31,29 @@ BURST = 8
 def init(path, fuel):
     if type(fuel) is not int or not 0 <= fuel <= MAX:
         raise ValueError('fuel must be a u64')
+    if path.exists():
+        raise FileExistsError(path)
+    anchor = Anchor(path, create=True)
     path.touch(mode=0o600, exist_ok=False)
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute('CREATE TABLE lane(id INTEGER PRIMARY KEY CHECK(id=1), epoch TEXT NOT NULL, fuel TEXT NOT NULL)')
-        db.execute('INSERT INTO lane VALUES(1,?,?)', ('0', str(fuel)))
+    with anchor.lock.open('rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute('PRAGMA synchronous=EXTRA')
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('CREATE TABLE lane(id INTEGER PRIMARY KEY CHECK(id=1), '
+                       'account TEXT NOT NULL, epoch TEXT NOT NULL, fuel TEXT NOT NULL)')
+            db.execute('INSERT INTO lane VALUES(1,?,?,?)', (secrets.token_hex(32), '0', str(fuel)))
+            db.execute('CREATE TABLE rate(id INTEGER PRIMARY KEY CHECK(id=1), '
+                       'updated INTEGER NOT NULL, credit INTEGER NOT NULL)')
+            current = anchor.digest(_state(db))
+        sync_dir(path.parent)
+        anchor.publish(current, current)
+
+
+def _state(db):
+    lane, = db.execute('SELECT account, epoch, fuel FROM lane WHERE id=1')
+    rate = db.execute('SELECT updated, credit FROM rate WHERE id=1').fetchone()
+    return (*lane, rate)
 
 
 def invoke(path, request, execute=boot):
@@ -56,46 +77,62 @@ def invoke(path, request, execute=boot):
         program = bytes.fromhex(code)
     # Dedicated advisory lock spans both reservation and execution. Never
     # hold a SQLite transaction while booting a VM. Fail closed on contention.
-    with path.with_suffix(path.suffix + '.busy').open('a') as lock:
+    try:
+        anchor = Anchor(path)
+        lock = anchor.lock.open('rb')
+    except (OSError, ValueError):
+        return {'status': 'rejected'}
+    with lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            if not _reserve(path, anchor, epoch, len(program)):
+                return {'status': 'rejected'}
+        except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError):
             return {'status': 'rejected'}
+        if cancel:
+            return {'status': 'cancelled'}
         # Guardians inherit this same open file description. Close our copy
         # rather than LOCK_UN, which would also release their lock.
         token = lane_lock.set(lock)
         try:
-            return _reserved(path, epoch, cancel, program, request.get('input'), execute)
+            answer, probe = execute(IMAGE, (arg, program, len(program)), (0, b'\x02', 1))
         finally:
             lane_lock.reset(token)
+        if probe != 255:
+            raise RuntimeError('peer sentinel failed')
+        return {'status': 'invalid'} if answer is None else {'status': 'result', 'value': answer}
 
 
-def _reserved(path, epoch, cancel, program, arg, execute):
+def _reserve(path, anchor, epoch, cost):
+    check_private(path)
     uri = path.resolve().as_uri() + '?mode=rw'
     with closing(sqlite3.connect(uri, uri=True)) as db, db:
-        db.execute('PRAGMA synchronous=FULL')
+        db.execute('PRAGMA synchronous=EXTRA')
         db.execute('BEGIN IMMEDIATE')
-        current, fuel = map(int, db.execute('SELECT epoch, fuel FROM lane WHERE id=1').fetchone())
-        if epoch != current or len(program) > fuel:
-            return {'status': 'rejected'}
-        db.execute('CREATE TABLE IF NOT EXISTS rate(id INTEGER PRIMARY KEY CHECK(id=1), '
-                   'updated INTEGER NOT NULL, credit INTEGER NOT NULL)')
+        state = _state(db)
+        current = anchor.digest(state)
+        anchor.recover(current)
+        account, ticket, balance, bucket = state
+        fuel = int(balance)
+        if ticket != str(epoch) or cost > fuel:
+            return False
         now = time.time_ns()
-        updated, credit = db.execute('SELECT updated, credit FROM rate WHERE id=1').fetchone() or (now, BURST*PERIOD)
+        updated, credit = bucket or (now, BURST*PERIOD)
         # A backward clock step must not grant extra tokens.
         credit = min(BURST*PERIOD, credit + max(0, now - updated))
         if credit < PERIOD:
-            return {'status': 'rejected'}
-        db.execute('INSERT OR REPLACE INTO rate VALUES(1,?,?)', (max(now, updated), credit-PERIOD))
-        db.execute('UPDATE lane SET epoch=?,fuel=? WHERE id=1',
-                   (str(epoch + 1), str(fuel - len(program))))
-    if cancel:
-        return {'status': 'cancelled'}
-    # Guest B is a fixed sentinel. Never return peer results to the caller.
-    answer, probe = execute(IMAGE, (arg, program, len(program)), (0, b'\x02', 1))
-    if probe != 255:
-        raise RuntimeError('peer sentinel failed')
-    return {'status': 'invalid'} if answer is None else {'status': 'result', 'value': answer}
+            return False
+        rate = (max(now, updated), credit-PERIOD)
+        ticket, balance = str(epoch + 1), str(fuel - cost)
+        db.execute('INSERT OR REPLACE INTO rate VALUES(1,?,?)', rate)
+        db.execute('UPDATE lane SET epoch=?,fuel=? WHERE id=1', (ticket, balance))
+        successor = anchor.digest((account, ticket, balance, rate))
+        if anchor.digest(_state(db)) != successor:
+            raise ValueError('inconsistent reservation')
+        anchor.publish(current, successor)
+    # SQLite COMMIT succeeded. No guest or cancellation reply before fsync.
+    anchor.publish(successor, successor)
+    return True
 
 
 def unique(pairs):
