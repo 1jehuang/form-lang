@@ -1,4 +1,5 @@
 import FormLang.Sys.KMap
+import FormLang.Sys.ByteMem
 
 /-! Serialized supervisor calls. The trusted entry point selects a process,
 not a user-supplied root. r0..3 = claimed PID, virtual index, physical frame,
@@ -319,5 +320,59 @@ theorem otherProcess {j : Proc} (r : Result i put s t) (ne : j ≠ i) {v} (hv : 
   rcases r with ⟨a,_,eq⟩ | ⟨_,_,eq⟩
   · rw [eq,pte a.1 j hv,ite_eq_right (fun e => ne (slotEq hv a.1.2.1 e).1)]
   · rw [eq]
+
+open ByteMem
+
+/-- A rejected request cannot even read metadata until the caller and both
+indices are checked. Stores require the complete protocol precondition. -/
+def Guard (i : Proc) (put : Bool) (s : MSt) : Basic → MSt → Prop
+  | .ld _ a, u => Bounds i s ∧ (u.regs a = slot i (s.regs 1) ∨
+      u.regs a = owner (s.regs 2) ∨ u.regs a = epoch (s.regs 2))
+  | .st a _, u => Allowed i put s ∧ (u.regs a = slot i (s.regs 1) ∨
+      u.regs a = owner (s.regs 2) ∨ (put = false ∧ u.regs a = epoch (s.regs 2)))
+  | .ldw .., _ | .stw .., _ => False
+  | _, _ => True
+
+private theorem guardedMap (a : Allowed i put s) :
+    ∃ t c, GEval (Guard i put s) (KMap.code put) (ready i put s) t c ∧
+      KMap.Result put (ready i put s) t := by
+  let u := ready i put s
+  have pre := gstraight (g := Guard i put s) (KMap.check put) u (by
+    cases put <;> simp [KMap.check,GOk,Guard])
+  suffices ∃ t c, GEval (Guard i put s) (KMap.code put) u t c by
+    obtain ⟨t,c,g⟩ := this
+    obtain ⟨_,e,r⟩ := KMap.run put u
+    obtain ⟨rfl,_⟩ := Eval.det g.eval e
+    exact ⟨_,_,g,r⟩
+  by_cases z : (srun (KMap.check put) u).regs 16 = 0
+  · exact ⟨_,_,.seq pre (.ifz_z z .skip)⟩
+  · refine ⟨_,_,.seq pre (.ifz_nz z (gstraight _ _ ?_))⟩
+    cases put <;> simp [KMap.writePte,GOk,Guard,a,srun,execB,upd,KMap.check,u,ready,
+      check,setup,block,slot]
+
+theorem guarded {c} (run : Steps (code i put) 0 s (code i put).length t c) :
+    GEval (Guard i put s) (program i put) s t c := by
+  suffices ∃ v d, GEval (Guard i put s) (program i put) s v d by
+    obtain ⟨_,_,g⟩ := this
+    obtain ⟨rfl,rfl⟩ := Steps.det (by simp [fetch]) run (compile_run g.eval)
+    exact g
+  have pre := gstraight (g := Guard i put s) (setup i) s (by simp [setup,block,GOk,Guard])
+  by_cases b : Bounds i s
+  · have z := (first i s).mpr b
+    have chk := gstraight (g := Guard i put s) (check put) (srun (setup i) s) (by
+      simp [check,setup,block,GOk,Guard,b,srun,execB,upd,slot,owner,epoch])
+    by_cases m : Match i put s
+    · have a : Allowed i put s := ⟨b,m⟩
+      obtain ⟨v,_,g,r⟩ := guardedMap a
+      refine ⟨_,_,.seq pre (.ifz_nz z (.seq chk (.ifz_nz ((second i put s).mpr m)
+        (.seq g (gstraight _ _ ?_)))))⟩
+      have x : v.regs 20 = owner (s.regs 2) := r.1 20 (by decide)
+      have y : v.regs 21 = epoch (s.regs 2) := r.1 21 (by decide)
+      have w : v.regs 0 + v.regs 1 = slot i (s.regs 1) := by
+        rw [r.1 0 (by decide), r.1 1 (by decide)]; rfl
+      cases put <;> simp [finish,block,GOk,Guard,a,srun,execB,upd,x,y,w]
+    · exact ⟨_,_,.seq pre (.ifz_nz z (.seq chk (.ifz_z
+        (Classical.byContradiction (mt (second i put s).mp m)) .skip)))⟩
+  · exact ⟨_,_,.seq pre (.ifz_z (Classical.byContradiction (mt (first i s).mp b)) .skip)⟩
 
 end FormLang.Sys.KOwnedMap
