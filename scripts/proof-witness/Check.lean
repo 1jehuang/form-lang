@@ -40,6 +40,10 @@ private def reject (b : ByteArray) (off : Nat) (name : String)
   for off in [0xa028, 0x14028, 0x12018, 0x8010, 0x8019] do
     if (ServiceCapstone.check (b.set! off (b[off]! ^^^ 1))).isSome then
       throw (IO.userError s!"capstone accepted mutated profile at {off}")
+  -- A 257th word and upper bits must fail before code reconstruction.
+  for off in [0x8009, 0x8011, 0x12009, 0x12011] do
+    if (ServiceCapstone.check (b.set! off 1)).isSome then
+      throw (IO.userError s!"out-of-bounds word at {off}")
   IO.println s!"PASS: {b.size} bytes, A=(41,[1]), B=(0,[2]), both gas=1"
   reject b 0x19050 "linked invoke" PairedImage.accept
   reject b 0x1383 "receipt" Receipt.accept

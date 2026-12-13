@@ -87,15 +87,14 @@ theorem every_return {b q x y k a} (h : Input b .a q) (e : Entry b .a q x)
   intro j hj
   rw [← same.words j hj,post.mem,e.payload j hj,h.payload j hj]
 
-/-- Two admitted images need only agree on the request. Even their initial
-scratch registers, peer state, interrupt sites and pause counts can differ.
-The count compares guest instructions, not elapsed time or handler work. -/
-theorem isolation {b b' q x x' y y' k k' a a'} (h : Input b .a q) (h' : Input b' .a q)
-    (e : Entry b .a q x) (e' : Entry b' .a q x')
-    (tr : Chain b q.code.length 0 x stop y k a)
-    (tr' : Chain b' q.code.length 0 x' stop y' k' a') :
+/-- The same live-in relation works for either tenant. The two peer
+histories need not match, and their scratch values can be unrelated. -/
+theorem same_body {b b' t q x x' y y' k k'} (h : Input b t q) (h' : Input b' t q)
+    (e : Entry b t q x) (e' : Entry b' t q x')
+    (tr : Guest.Resume.Trace t q.code.length 0 x stop y k)
+    (tr' : Guest.Resume.Trace t q.code.length 0 x' stop y' k') :
     reply y = reply y' ∧ k = k' := by
-  have initial : Guest.Resume.ResumeAt .a q.code.length 0 x x' := by
+  have initial : Guest.Resume.ResumeAt t q.code.length 0 x x' := by
     refine ⟨⟨?_,by intro h; contradiction,by intro h; contradiction⟩,e'.hit,?_⟩
     · intro r hr
       change r ∈ [1,2,6,7,15] at hr
@@ -108,10 +107,20 @@ theorem isolation {b b' q x x' y y' k k' a a'} (h : Input b .a q) (h' : Input b'
       · exact e.zero.trans e'.zero.symm
     · intro j hj
       rw [e.payload j hj,e'.payload j hj,h.payload j hj,h'.payload j hj]
-  obtain ⟨⟨_,path,post,_⟩,ans,_⟩ := Guest.Resume.every_return h e (tr.refines h.image)
+  obtain ⟨⟨_,path,post,_⟩,ans,_⟩ := Guest.Resume.every_return h e tr
   obtain ⟨⟨_,path',_⟩,ans',_⟩ := Guest.Resume.every_return h e
-    (.pause initial (tr'.refines h'.image))
+    (.pause initial tr')
   exact ⟨ans.trans ans'.symm,(ret_det post.atRet path path').2⟩
+
+/-- Two admitted images need only agree on the request. Even their initial
+scratch registers, peer state, interrupt sites and pause counts can differ.
+The count compares guest instructions, not elapsed time or handler work. -/
+theorem isolation {b b' q x x' y y' k k' a a'} (h : Input b .a q) (h' : Input b' .a q)
+    (e : Entry b .a q x) (e' : Entry b' .a q x')
+    (tr : Chain b q.code.length 0 x stop y k a)
+    (tr' : Chain b' q.code.length 0 x' stop y' k' a') :
+    reply y = reply y' ∧ k = k' := by
+  exact same_body h h' e e' (tr.refines h.image) (tr'.refines h'.image)
 
 /-- Non-vacuity at any represented instruction boundary: a burst of any
 finite size can actually take the timer gate and restore, with empty

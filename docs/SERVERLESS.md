@@ -7,6 +7,12 @@ applications. A job starts with a byte accumulator. Each byte is a no-op
 values are invalid. The maximum length and guest gas are both 256. This is a
 real request, dispatch and retirement path with a deliberately small language.
 
+## Prove before booting
+
+Run `scripts/check-service-proofs.sh` for the proof-only gate. See
+[the contract, cost results and remaining assumptions](SERVICE-PROOFS.md).
+The commands below include runtime checks, not prerequisites for the proofs.
+
 ## Run locally
 
 On a trusted Linux x86-64 host with the repository Lean toolchain, GNU
@@ -167,9 +173,9 @@ recover access. Recover offline from an authentic matching database.
 recovery. The same sealed descriptor is passed to the checker and QEMU. The
 checker validates the image envelope, CR3s, job layout, nine function bodies
 and initial dispatch records. The [linked reporting slice](../scripts/kreceipt/README.md)
-checks 519 additional bytes across 12 spans. The service uses `--wire` to
+checks 519 additional bytes across 12 spans. Reserved service calls use `--service-wire` to
 predict the exact 119-byte UART transcript from the two bounded jobs. The
-`--predict` diagnostic emits only the decoded values. `paired.py` requires
+`--predict` diagnostic emits only the decoded values. Standalone `--wire` allows diagnostic gas profiles. `paired.py` requires
 exit status 33, canonical fixed-width fields, exact slot order, the completion
 banner, and byte-for-byte agreement with the independent Lean prediction. A checker rejection,
 malformed transcript, wrong result or timeout fails the invocation. The

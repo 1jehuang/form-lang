@@ -1,12 +1,14 @@
 import Lean
-import FormLang.Architecture.ServiceCapstone
+import FormLang.Architecture.ServiceIsolation
 import FormLang.Architecture.BootInputWitness
 
 open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 
 open Lean in
 run_meta do
-  let roots := #[``ServiceCapstone.proof, ``ServiceCapstone.observer,
+  let roots := #[``ServiceIsolation.same, ``ServiceIsolation.counted,
+    ``ServiceIsolation.count_discloses, ``ServiceIsolation.specialized,
+    ``ServiceCapstone.proof, ``ServiceCapstone.observer,
     ``ServiceCapstone.progress, ``ServiceCapstone.wrong_ticks,
     ``ServiceBounds.peer_rounds, ``ServiceBounds.load, ``ServiceBounds.dispatch_budget,
     ``ServiceBounds.conservation, ``ServiceBounds.paired_budget,
