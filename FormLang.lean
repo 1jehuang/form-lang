@@ -1,7 +1,6 @@
 import FormLang.Architecture.ServiceContinuity
 import FormLang.Stage2.NativeReject
-import FormLang.Stage2.NativeConstant
-import FormLang.Stage2.NativeBranchFormat
+import FormLang.Stage2.SysReloc
 import FormLang.Architecture.BootResumeMemory
 import FormLang.Architecture.BootByteWalk
 import FormLang.Architecture.Interleave

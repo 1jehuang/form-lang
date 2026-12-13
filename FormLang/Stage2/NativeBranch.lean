@@ -54,17 +54,24 @@ private def patch (jump : Bool) : Sys.Sys Unit := do
 /-- Validate the magnitude *before* adding it to any pointer. Thus even an
 all-ones input cannot wrap an address or index outside the relocation table.
 r13 = pc, r10 = count - pc, r3 = 0 for B, 1 for J. -/
-private def resolve : Sys.Sys Unit := do
+def targetIndex : Sys.Sys Unit := do
   branch 5 (do
     sub 8 6 10
     branch 8 (add 15 13 6) reject) (do
     sub 8 6 13
     branch 8 (branch 6 reject (sub 15 13 6)) reject)
+
+/-- Load the patch location and the checked destination from the same table. -/
+def readPair : Sys.Sys Unit := do
+  add 14 11 13
+  load 14 14
+  add 15 11 15
+  load 15 15
+
+private def resolve : Sys.Sys Unit := do
+  targetIndex
   branch 12 (do
-    add 14 11 13
-    load 14 14
-    add 15 11 15
-    load 15 15
+    readPair
     branch 3 (patch false) (patch true)) (pure ())
 
 /-- Normalize B and J to sign r5, magnitude r6. Negative zero is not canonical. -/
