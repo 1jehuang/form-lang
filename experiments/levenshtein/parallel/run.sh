@@ -10,7 +10,8 @@ export OMP_NUM_THREADS="${OMP_NUM_THREADS:-6}"
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/parallel-lev.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 src=experiments/levenshtein
-patch --batch --fuzz=0 -o "$d/parallel.cpp" "$src/bench.cpp" < "$src/parallel/schedule.patch"
+git show 04a5b08:experiments/levenshtein/bench.cpp > "$d/baseline.cpp"
+patch --batch --fuzz=0 -o "$d/parallel.cpp" "$d/baseline.cpp" < "$src/parallel/schedule.patch"
 lake build FormLang.Experiments.MyersFused >/dev/null
 lake env lean --run "$src/Emit.lean" "$d"
 "${CXX:-g++}" -std=c++20 -O3 -mavx2 -mpopcnt -fopenmp -Wall -Wextra -Wl,-z,noexecstack \

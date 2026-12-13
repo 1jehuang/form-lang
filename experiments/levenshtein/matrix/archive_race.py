@@ -46,10 +46,14 @@ def paired_gain(rows, run, comparison):
     current = [r for r in rows if r['run'] == run]
     pairs = [r for r in rows if r['run'] == comparison]
     text = '\n'.join(report(current))
-    fusion = bool(pairs) and pairs[0]['protocol'] == '--fusion'
-    protocol = '--fusion' if fusion else '--quads'
-    expected = (['unfused', 'fused', 'fused', 'unfused'] * 4 if fusion else
-                ['hybrid triple', 'hybrid quad', 'hybrid quad', 'hybrid triple'] * 3)
+    protocol = pairs[0]['protocol'] if pairs else None
+    policies = {'--windows': ('triangular', 'windows', 4),
+                '--fusion': ('unfused', 'fused', 4),
+                '--quads': ('hybrid triple', 'hybrid quad', 3)}
+    if protocol not in policies:
+        raise ValueError('unknown paired comparison')
+    before, after, repeats = policies[protocol]
+    expected = [before, after, after, before] * repeats
     if [r['name'] for r in pairs] != expected or any(
         r['protocol'] != protocol or r.get('n') != 51 or r.get('validation') != 'pairwise DP'
         or any(r[k] != current[0][k] for k in ('cpu', 'affinity', 'input_sha256'))
@@ -79,7 +83,8 @@ def archive(run, directory, comparison=None):
     elif comparison and (gain := paired_gain(rows, run, comparison)):
         percent, text, protocol = gain
         tag = f'paired-{percent:.1f}pct'
-        label = 'block fusion' if protocol == '--fusion' else '4 vs 3 streams'
+        label = {'--windows': 'overlapping windows', '--fusion': 'block fusion',
+                 '--quads': '4 vs 3 streams'}[protocol]
         footer = f'Paired test: {label} · {percent:.1f}% less time'
     else:
         print('No new record or confirmed paired improvement.', file=sys.stderr)

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <numeric>
+#include <memory>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -24,7 +25,11 @@ using Sweep = void(const char*, const char*, const Profile*, Delta*, Delta*);
 using Pair = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*);
 using Triple = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*, const char*);
 using Quad = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*, const char*, const char*);
+using WindowTriple = void(const char*, const char*, const Word*, Delta*, Delta*, const char*, const char*);
 extern "C" {
+  WindowTriple windows_first_last, windows_first, windows_next, windows_next_last;
+  WindowTriple sys_windows_first_last, sys_windows_first, sys_windows_next, sys_windows_next_last;
+  WindowTriple asm_windows_first_last, asm_windows_first, asm_windows_next, asm_windows_next_last;
   Sweep asm_fused2, asm_fused3, asm_fused4, asm_fused5;
   Sweep sys_fused2, sys_fused3, sys_fused4, sys_fused5;
   Sweep fused2, fused3, fused4, fused5;
@@ -49,28 +54,33 @@ struct Kernel {
   Pair *paired[6];
   Triple *triple[6];
   Quad *quad[6];
+  WindowTriple *windows[4]{};
   Sweep *fused[4]{};  // Null in historical single-block search controls.
 };
 constexpr Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
                         {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16},
                         {triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16},
                         {quad_first_last, quad_first, quad_next, quad_next_last, quad_short32, quad_short16},
+                        {windows_first_last, windows_first, windows_next, windows_next_last},
                         {fused2, fused3, fused4, fused5}};
 constexpr Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
                      {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16},
                      {sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16},
                      {sys_quad_first_last, sys_quad_first, sys_quad_next, sys_quad_next_last, sys_quad_short32, sys_quad_short16},
+                        {sys_windows_first_last, sys_windows_first, sys_windows_next, sys_windows_next_last},
                         {sys_fused2, sys_fused3, sys_fused4, sys_fused5}};
 constexpr Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
                      {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16},
                      {asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16},
                      {asm_quad_first_last, asm_quad_first, asm_quad_next, asm_quad_next_last, asm_quad_short32, asm_quad_short16},
+                        {asm_windows_first_last, asm_windows_first, asm_windows_next, asm_windows_next_last},
                         {asm_fused2, asm_fused3, asm_fused4, asm_fused5}};
 
 // Matching text bytes must not hide accidental calls to another surface.
 constexpr bool independent_surfaces() {
   for (size_t i=0; i<size(nativeCode.single); ++i) {
     auto distinct = [](auto a, auto b, auto c) { return a != b && a != c && b != c; };
+    if (i < size(nativeCode.windows) && !distinct(nativeCode.windows[i],sysCode.windows[i],asmCode.windows[i])) return false;
     if (i < size(nativeCode.fused) && !distinct(nativeCode.fused[i],sysCode.fused[i],asmCode.fused[i])) return false;
     if (!distinct(nativeCode.single[i],sysCode.single[i],asmCode.single[i]) ||
         !distinct(nativeCode.paired[i],sysCode.paired[i],asmCode.paired[i]) ||
@@ -193,21 +203,28 @@ void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, R
 }
 
 #include "symmetry/cyclic.hpp"
+#include "packing/packing.hpp"
 
 template<bool cpp, bool plan = true, bool narrow = !cpp, int limit = cpp ? 1 : 4,
          bool subseq = false, Ring ring = Ring::off>
 [[gnu::noinline]] Results drive(const Words& w, const Kernel& kernel) {
   Results out(base(w.size()));
   if (w.empty()) return out;
-  vector<Delta> carry(limit*w.back().size());
+  // First blocks overwrite every active carry before a later block reads it.
+  // Single-block and fused sweeps do not read this workspace.
+  auto carry = make_unique_for_overwrite<Delta[]>(limit*w.back().size());
   auto widths = plan ? batch_widths(w,narrow) : vector<unsigned char>{};
   for (size_t i = 0; i+1 < w.size();) {
     if constexpr (ring != Ring::off && limit == 4 && !cpp && plan) {
-      // Use complete suffixes only. Shorter runs lose more stream-level
-      // parallelism than they save in redundant lanes.
+      // Sorted lengths imply the entire suffix matches if its endpoints do.
       const size_t left = w.size()-i;
+      if (ring == Ring::automatic && left == 9 && w[i].size() >= 512 &&
+          w[i].size() == w.back().size() && kernel.windows[0]) {
+        packed9(w,i,kernel,out,carry.get());
+        break;
+      }
       if ((ring == Ring::force || ((left == 25 || left == 33) && w[i].size() >= 512)) &&
-          cyclic(w,i,kernel,out,carry.data())) break;
+          cyclic(w,i,kernel,out,carry.get())) break;
     }
     size_t width = plan ? widths[i] : min(size_t(4), w.size()-i-1);
     if (width > 4) {
@@ -249,17 +266,17 @@ template<bool cpp, bool plan = true, bool narrow = !cpp, int limit = cpp ? 1 : 4
         bool last = b+1 == blocks;
         const int index = b == 0 ? (last ? 0 : 1) : (last ? 3 : 2);
         if (quad) {
-          kernel.quad[index](text,end,&profiles[b],carry.data(),d,w[j+1].data(),w[j+2].data(),w[j+3].data());
+          kernel.quad[index](text,end,&profiles[b],carry.get(),d,w[j+1].data(),w[j+2].data(),w[j+3].data());
         } else if (triple) {
-          kernel.triple[index](text,end,&profiles[b],carry.data(),d,w[j+1].data(),w[j+2].data());
+          kernel.triple[index](text,end,&profiles[b],carry.get(),d,w[j+1].data(),w[j+2].data());
         } else if (paired) {
-          kernel.paired[index](text, end, &profiles[b], carry.data(), d, w[j+1].data());
+          kernel.paired[index](text, end, &profiles[b], carry.get(), d, w[j+1].data());
         } else {
           auto sweep = kernel.single[index];
           if constexpr (cpp)
             sweep = b == 0 ? (last ? cpp_sweep<true,true> : cpp_sweep<true,false>)
                            : (last ? cpp_sweep<false,true> : cpp_sweep<false,false>);
-          sweep(text, end, &profiles[b], carry.data(), d);
+          sweep(text, end, &profiles[b], carry.get(), d);
         }
         for (size_t t = 0; t < streams; ++t)
           for (size_t k = 0; k < 4; ++k)
@@ -343,6 +360,21 @@ void tests() {
     for (auto& c : s) c = rng();
     w.push_back(s);
   }
+  // Exercise all four window stages and unaligned lane loads, including
+  // partial last blocks and the automatic dispatch threshold.
+  for (int len : {1,63,64,65,128,129,511,512,513}) {
+    Words equal(9,string(len,' '));
+    for (auto& word : equal) for (char& c : word) c = rng();
+    equal[7]=equal[2];
+    const auto ref = scalar<nullptr>(equal);
+    auto carry = make_unique_for_overwrite<Delta[]>(3*len);
+    for (auto code : {&nativeCode,&asmCode,&sysCode}) {
+      Results got(ref.size(),-1);
+      packed9(equal,0,*code,got,carry.get());
+      check(got,ref,"window cover");
+      check(hybrid(equal,*code),ref,"window dispatch");
+    }
+  }
   Words shortWords;
   for (int n=0; n<=33; ++n) {
     for (int i=0; i<3; ++i) {
@@ -395,9 +427,10 @@ int main(int argc, char** argv) {
   bool lanes = argc == 3 && string(argv[2]) == "--lanes";
   bool streams = argc == 3 && string(argv[2]) == "--streams";
   bool shortcut = argc == 3 && string(argv[2]) == "--hybrid";
+  bool windows = argc == 3 && string(argv[2]) == "--windows";
   bool fusion = argc == 3 && string(argv[2]) == "--fusion";
   bool quads = argc == 3 && string(argv[2]) == "--quads";
-  if (argc != 2 && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
+  if (argc != 2 && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -462,15 +495,16 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  if (fusion) {
+  if (windows || fusion) {
     Kernel control = nativeCode;
-    fill(begin(control.fused),end(control.fused),nullptr);
+    if (windows) fill(begin(control.windows),end(control.windows),nullptr);
+    else fill(begin(control.fused),end(control.fused),nullptr);
     auto original = [&](const Words& input) { return hybrid(input,control); };
     for (int i=0; i<4; ++i) {
-      bench("unfused",original,51);
-      bench("fused",optimized<>,51);
-      bench("fused",optimized<>,51);
-      bench("unfused",original,51);
+      bench(windows ? "triangular" : "unfused",original,51);
+      bench(windows ? "windows" : "fused",optimized<>,51);
+      bench(windows ? "windows" : "fused",optimized<>,51);
+      bench(windows ? "triangular" : "unfused",original,51);
     }
     return 0;
   }

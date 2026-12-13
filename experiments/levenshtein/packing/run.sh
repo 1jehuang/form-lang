@@ -8,6 +8,7 @@ src=$(dirname "$(realpath "$0")")
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/packing.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 rev=04a5b08a9f15a51e8b425cb05b25aedbab263a7f
+git -C "$src" show e0bacff:experiments/levenshtein/packing/packing.hpp > "$d/packing.hpp"
 for f in bench.cpp symmetry/cyclic.hpp intrinsics.hpp matrix/scalar.s; do
   git -C "$src" show "$rev:experiments/levenshtein/$f" > "$d/${f##*/}"
 done
@@ -34,6 +35,7 @@ cyclic = (dst/'cyclic.hpp').read_text()
 
 # Clone the emitted triples. Only change profile stride and stream offsets.
 asm = native.read_text()
+(dst/'native.s').write_text(asm.split('# overlapping windows')[0])
 windows = ['.intel_syntax noprefix', '.text']
 for suffix in ('first_last', 'first', 'next', 'next_last'):
     name = 'triple_' + suffix
@@ -48,5 +50,5 @@ for suffix in ('first_last', 'first', 'next', 'next_last'):
 PY
 "${CXX:-g++}" -std=c++20 -O3 -mavx2 -mpopcnt -Wall -Wextra -Wl,-z,noexecstack \
   -I"$src" "$d/bench.cpp" "$d/scalar.s" \
-  "$a"/{asm_row.o,sys_row.o,native.s,sys_simd.s,asm_simd.s} "$d/windows.s" -o "$d/bench"
+  "$a"/{asm_row.o,sys_row.o,sys_simd.s,asm_simd.s} "$d/native.s" "$d/windows.s" -o "$d/bench"
 "$d/bench" "$@"

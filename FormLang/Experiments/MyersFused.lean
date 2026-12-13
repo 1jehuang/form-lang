@@ -55,3 +55,42 @@ theorem alternative (a b x : BitVec 256) (h : b &&& a = b) :
     ((~~~x &&& a) ||| b) = (~~~(~~~b &&& x) &&& a) := by bv_decide
 
 end FormLang.Levenshtein.Fused
+
+namespace FormLang.Levenshtein.Windows
+
+/-- Text t consumes pattern lanes t through t+3 in a six-lane cache line.
+    Its four predecessors around the nine-word circle are the patterns. -/
+def edges : List (Nat × Nat) :=
+  [0,3,6].flatMap fun r => (List.range 3).flatMap fun t =>
+    (List.range 4).map fun k =>
+      let i := (r+t+k)%9
+      let j := (r+t+4)%9
+      (min i j, max i j)
+
+/-- All unordered pairs exactly once. This finite certificate is for the
+    schedule, not for C++ buffer handling or native instruction semantics. -/
+theorem coverage : edges.length = 36 ∧ edges.Nodup ∧
+    edges.all (fun (i,j) => i < j && j < 9) = true := by decide
+
+theorem withinLine (t : Fin 3) (k : Fin 4) : 8*(t.val + k.val)+8 ≤ 64 := by omega
+
+/-- Change only the profile stride and the three unaligned load windows.
+    Keep the carry layout, text pointers, and vector recurrence unchanged. -/
+def specialize (code : String) : String := Id.run do
+  let code := (code.replace "triple_" "windows_").replace "shl eax, 5" "shl eax, 6"
+  let [a,b,c,d] := code.splitOn "[rdx+rax]" | return panic! "expected three profile lookups"
+  return a ++ "[rdx+rax]" ++ b ++ "[rdx+rax+8]" ++ c ++ "[rdx+rax+16]" ++ d
+
+def append (dir : System.FilePath) : IO Unit := do
+  for (file, tag) in [("native.s",""),("sys_simd.s","sys_"),("asm_simd.s","asm_")] do
+    let h ← IO.FS.Handle.mk (dir / file) .append
+    h.putStr "# overlapping windows\n"
+    for (first,last) in [(true,true),(true,false),(false,false),(false,true)] do
+      let name := tag ++ "pair_" ++ (if first then "first" else "next") ++
+        (if last then "_last" else "")
+      let body := if tag == "" then sweep true first last else
+        let program := if tag == "sys_" then Simd.sysLoop else Simd.asmLoop
+        Simd.render name (program true first last)
+      h.putStr (specialize (expandStreams 3 body))
+
+end FormLang.Levenshtein.Windows

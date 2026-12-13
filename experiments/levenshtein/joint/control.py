@@ -3,6 +3,7 @@ from .compare import variants
 
 
 def symmetric(text):
+    text, marker, windows = text.partition('# overlapping windows')
     loops = text.split('.p2align')
     for i in range(1,len(loops)):
         body = loops[i]
@@ -35,4 +36,4 @@ vpandn {p}, {p}, ymm6'''
     result = '.p2align'.join(loops)
     if result.count('vpandn ymm6, ymm4, ymm6') != 60 or result.count('vpor ymm6, ymm6, ymm14') != 60:
         raise ValueError('unexpected emitter layout')
-    return result
+    return result + marker + windows

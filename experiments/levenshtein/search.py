@@ -100,7 +100,7 @@ def build_variants(d, sources, *, counters=False, unfused=()):
                      for suffix in ('first_last', 'first', 'next', 'next_last', 'short32', 'short16')]
             single, paired, triple, quad = [','.join(names[i:i+6]) for i in (0, 6, 12, 18)]
             print('extern "C" { Sweep ' + single + '; Pair ' + paired + '; Triple ' + triple + '; Quad ' + quad + '; }', file=header)
-            fused = ',{fused2,fused3,fused4,fused5}' if counters and index not in unfused else ''
+            fused = ',{},{fused2,fused3,fused4,fused5}' if counters and index not in unfused else ''
             tables.append('{{' + single + '},{' + paired + '},{' + triple + '},{' + quad + '}' + fused + '}')
         print('const Kernel variants[] = {' + ',\n'.join(tables) + '};', file=header)
     run([os.environ.get('CXX', 'g++'), '-std=c++20', '-O3', '-mavx2', '-mpopcnt',

@@ -5,3 +5,4 @@ def main (args : List String) : IO Unit := do
   FormLang.Levenshtein.emitFiles dir
   FormLang.Levenshtein.Simd.emit dir
   FormLang.Levenshtein.Fused.append dir
+  FormLang.Levenshtein.Windows.append dir

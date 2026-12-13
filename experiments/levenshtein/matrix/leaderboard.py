@@ -82,6 +82,8 @@ def report(rows):
         yield "\nAll three Form AVX2 rows use byte-identical Myers loops and the same batch planner. Each median covers 33 interleaved calls. The plain Sys and asm! rows are the original scalar dynamic programs."
     if any(r.get("shortcut") == "unary" and r["protocol"] == "native" for r in rows):
         yield "\nThe three Form AVX2 rows, mask trials and batch controls include a shared C++ repeated-byte shortcut. It resolves 1,521 of 2,556 pairs by counting bytes. The remaining 1,035 pairs use Form Myers. All preprocessing and result assembly are timed."
+    if any(r.get("packing") == "overlapping-nine" for r in rows):
+        yield "\nThe nine equal-length 750-byte words use overlapping triple windows on the main Form paths. Their 36 pairs take nine vector text sweeps per block instead of twelve. The historical mask controls do not use this specialization."
     if "Rust (edlib)" in main:
         yield "\nRust (edlib) uses unmodified rust-edlib 0.7.1 with a maximum-length hint, not a cutoff. This is the fastest independent Rust candidate tested, not the Form-derived Rust port. All 33 measured result lists were checked pairwise against scalar DP."
     if "Rust AVX2 Myers" in main:
