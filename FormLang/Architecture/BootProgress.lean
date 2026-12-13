@@ -65,6 +65,21 @@ theorem bounded_wait (n : Nat) (hn : n+1 < length) (i : Bool)
   · exact .inl h
   · exact .inr (run.peer_selected n hn i live h)
 
+/-- Any single choice leaves a live tenant waiting when both are live,
+independently of the scheduler's policy. -/
+theorem single_choice_misses {s : MSt} (both : ∀ i, Live s i) (chosen : Bool) :
+    ∃ i, Live s i ∧ chosen ≠ i := by
+  exact ⟨!chosen, both _, by cases chosen <;> decide⟩
+
+/-- With both tenants live and a next dispatch in the history, every tenant
+is selected within one dispatch and some live tenant waits exactly one. -/
+theorem tight_wait (n : Nat) (hn : n+1 < length) (both : ∀ i, Live (run.input n) i) :
+    (∀ i, (run.event n).1 = i ∨ (run.event (n+1)).1 = i) ∧
+    (∃ i, Live (run.input n) i ∧ (run.event n).1 ≠ i ∧ (run.event (n+1)).1 = i) := by
+  have bound := fun i => run.bounded_wait n hn i (both i)
+  obtain ⟨i, live, missed⟩ := single_choice_misses both (run.event n).1
+  exact ⟨bound, i, live, missed, (bound i).resolve_left missed⟩
+
 /-- Stopping with a zero result is valid exactly when both jobs have retired.
 A live halted job cannot be silently omitted from the proof obligation. -/
 theorem terminal (n : Nat) (hn : n < length) :
