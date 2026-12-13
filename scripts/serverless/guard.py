@@ -20,7 +20,7 @@ from inventory import Refused, admit
 
 
 def drain(children):
-    # The checker runs Lake and Lean. Even a helper that changed sessions or
+    # The checker launches formcheck. Even a helper that changed sessions or
     # forked during killpg becomes our child as its ancestors die. Only signal
     # direct children, whose PIDs cannot be recycled until we wait for them.
     while True:

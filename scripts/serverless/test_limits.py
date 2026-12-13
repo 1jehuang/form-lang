@@ -51,6 +51,13 @@ class Limits(unittest.TestCase):
             self.assertEqual(future.result(), 'result')
         self.assertEqual(self.submit(1), 'result')
 
+    def test_private_capture(self):
+        code = ('import os; assert os.fstat(1).st_nlink == 0; '
+                'print(os.readlink("/proc/self/fd/1"))')
+        status, target = bounded([sys.executable, '-c', code], 3, self.account.parent)
+        self.assertEqual(status, 0)
+        self.assertIn(b'memfd:form-receipts', target)
+
     def test_guest_limits(self):
         def run(code, timeout=3):
             return bounded([sys.executable, '-c', code], timeout, self.account.parent, vm=True)

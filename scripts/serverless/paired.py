@@ -7,7 +7,6 @@ import fcntl
 import struct
 import sys
 import subprocess
-import tempfile
 from contextlib import ExitStack
 
 from isolation import command
@@ -36,7 +35,10 @@ def bounded(argv, timeout, directory, *, vm=False, image_fd=-1):
     if vm:
         limits.append('--as=2147483648')
     with ExitStack() as stack:
-        capture = stack.enter_context(tempfile.TemporaryFile(dir=directory))
+        # VM and checker output may contain private receipts. Keep the data in
+        # an anonymous memory file too, not a host filesystem temporary file.
+        capture = stack.enter_context(os.fdopen(os.memfd_create(
+            'form-receipts', os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING), 'w+b'))
         host = os.pidfd_open(os.getpid())
         stack.callback(os.close, host)
         lock = lane_lock.get()
@@ -69,6 +71,8 @@ def bounded(argv, timeout, directory, *, vm=False, image_fd=-1):
         if report == b'timeout':
             raise subprocess.TimeoutExpired(command, timeout)
         status = int(report)
+        fcntl.fcntl(capture, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW |
+                    fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
         capture.seek(0)
         out = capture.read(4097)
         if len(out) > 4096:

@@ -84,3 +84,20 @@ the full lifetime. This is a template, not a release authorization.
   One start per loaded unit limits socket-triggered retries after failure.
   Review failures and confirm an empty cgroup before resetting the start
   limit. Manager garbage collection or reboot can clear that limit too.
+
+## Offline review artifact
+
+Build and validate first with `scripts/check-serverless.sh`. From the same
+trusted checkout, `python3 -B scripts/formservice/review.py /path/to/new-review.tar`
+requires a new filename in an existing private directory. It runs the paired
+checks from a fresh 14-file snapshot, then emits a deterministic tar with
+fixed ownership, timestamps and modes. It never installs, signs, uploads,
+replaces an existing output or generates an approval file. The operator pin
+and external verifier are deliberately excluded, as are account state, keys,
+anchors and host provisioning. The hash output identifies what was exercised,
+not what is safe to approve. The tar is reproducible for identical input files;
+that does not establish a reproducible compiler build.
+
+`python3 -B scripts/formservice/test_review.py` checks every entry and mode,
+rebuilds the archive independently, and rejects overwrite and failed boot.
+The review directory must be trusted and cannot reside inside the staged tree.
