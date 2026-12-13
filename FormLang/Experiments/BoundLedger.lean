@@ -204,3 +204,38 @@ def minimize {rs : List (Rule I)} (h : Bound S rs lb) (resolve : Resolver S lb) 
     walk resolve [] rs (by simpa using h) (fun _ mem => nomatch mem)
 
 end FormLang.BoundLedger
+
+namespace FormLang.BoundLedger
+variable {R : Type} {I L : Iface R} {S : Spec I} {rs : List (Rule I)}
+
+/-- Explicit lower-layer claim. Even an empty competitor ledger leaves the
+    completeness obligation. A `Claim` with no assumptions is obtained only
+    by supplying all proofs, including this bridge. -/
+def Bracket.transferClaim (c : Bracket S rs) (A : Impl I L)
+    (hz : ∀ s, c.gap s = 0) : Claim where
+  ledger := ⟨"Cost-complete implementation", A.Complete⟩ :: c.valid.claim.ledger
+  concl := Optimal L (A.pull S) (A.compile c.incumbent)
+  proof holds := by
+    apply A.optimal_transfer (holds _ (List.mem_cons_self ..))
+    have bound : LowerBound I S c.floor :=
+      c.valid.claim.proof fun a ha => holds a (List.mem_cons_of_mem _ ha)
+    apply optimal_of_gap_zero bound c.correct
+    intro s
+    rw [← c.sum s, hz]
+    exact Cost.le_refl _
+
+/-- Conditional convergence only: a strictly shrinking natural-number gap
+    reaches zero after at most its initial value many successful steps.
+    This does not produce a step or assume that search always finds one. -/
+theorem convergence (seq : Nat → Bracket S rs) (s : I.St) (r : R)
+    (step : ∀ n, ((seq (n+1)).gap s).get r ≤ ((seq n).gap s).get r - 1) :
+    ∀ n, ((seq 0).gap s).get r ≤ n → ((seq n).gap s).get r = 0 := by
+  have le (n : Nat) : ((seq n).gap s).get r ≤ ((seq 0).gap s).get r - n := by
+    induction n with
+    | zero => simp
+    | succ n ih => exact Nat.le_trans (step n) (by omega)
+  intro n hn
+  have := le n
+  omega
+
+end FormLang.BoundLedger
