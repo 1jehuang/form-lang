@@ -11,6 +11,7 @@ lake build FormLang.Architecture.BootCacheLive FormLang.Architecture.BootByteWal
     FormLang.Architecture.BootGuestReturn FormLang.Backend.X64CarveLow \
     FormLang.Backend.X64Trap
 scripts/serverless.sh
+python3 scripts/kpages/inventory.py .lake/serverless/paired.elf
 python3 scripts/kpages/test.py .lake/serverless/paired.elf
 lake env lean --run scripts/BootCacheLive.lean .lake/serverless/paired.elf
 lake env lean --run scripts/BootCacheWalk.lean .lake/serverless/paired.elf
