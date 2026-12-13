@@ -12,6 +12,7 @@ def checked : Control.Instr → Bool
   | .effect (.basic (.li d _)) | .branchZero d _ => (homeO d).isSome
   | .effect (.basic (.ld d a)) | .effect (.basic (.st d a)) =>
     (homeO d).isSome && (homeO a).isSome
+  | .effect (.basic (.add d a b)) => (homeO d).isSome && (homeO a).isSome && (homeO b).isSome
   | .effect (.basic .fence) | .effect .mfence | .jump _ => true
   | _ => false
 
@@ -19,6 +20,7 @@ def assign : Control.Instr → Control.Instr
   | .effect (.basic (.li d v)) => .effect (.basic (.li (phys d) v))
   | .effect (.basic (.ld d a)) => .effect (.basic (.ld (phys d) (phys a)))
   | .effect (.basic (.st a v)) => .effect (.basic (.st (phys a) (phys v)))
+  | .effect (.basic (.add d a b)) => .effect (.basic (.add (phys d) (phys a) (phys b)))
   | .branchZero r t => .branchZero (phys r) t
   | i => i
 
@@ -57,6 +59,9 @@ private theorem effect {o op r v b m v' b' n} (ok : checked (.effect o))
   | basic ins =>
     cases ins <;> simp [checked] at ok <;> cases eq
     · cases act; exact ⟨_,rfl,update h ok _⟩
+    · cases act
+      simp only [Sys.Tso.exec1,same h ok.1.2,same h ok.2]
+      exact ⟨_,rfl,update h ok.1.1 _⟩
     · cases act
       simp only [Sys.Tso.exec1,same h ok.2]
       exact ⟨_,rfl,update h ok.1 _⟩

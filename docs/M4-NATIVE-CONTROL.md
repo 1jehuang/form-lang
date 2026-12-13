@@ -252,4 +252,4 @@ maps every native trace of `compileMachine g (transform (allocate s)) m` with
 foreign writes to one trace of the original source `s`. `Alloc.observations`
 relates memory through `view g`, FIFOs through `liftQ g`, and each homed source
 register to its physical register. `Safe` is still stated for the allocated,
-fenced program. Spills and ADD in the homed checker are not covered.
+fenced program. The homed checker admits ADD (`lea d,[a+b]`). Spills are not covered.
