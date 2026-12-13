@@ -58,8 +58,24 @@ def view (t : XSt) : MSt :=
 def writes (t : XSt) := X86.upd (X86.upd t.m.mem (8*t.r 7) (t.r 2)) (8*t.r 1)
   (pick (t.r 2) (t.m.mem (8*t.r 6)))
 
-private theorem run {t : XSt} (e : Entry t) :
-    ∃ v, XSteps body 0 t 11 v (ticks (t.m.mem (8*t.r 6))) ∧ v.m.mem = writes t := by
+/-- The body preserves the addressing base and all fields used by `Hit`.
+Memory, data cache and paging-structure cache need not be unchanged. -/
+structure Preserved (t v : XSt) : Prop where
+  base : v.r 15 = t.r 15
+  tlb : v.m.tlb = t.m.tlb
+  cr3 : v.m.cr3 = t.m.cr3
+  cpl : v.m.cpl = t.m.cpl
+  smap : v.m.smap = t.m.smap
+  ac : v.m.ac = t.m.ac
+  pkru : v.m.pkru = t.m.pkru
+
+theorem Preserved.hit {t v : XSt} (p : Preserved t v) {a w} (h : Hit t.m a w) :
+    Hit v.m a w := by
+  simpa only [Hit, X86.pcid, X86.allowed, p.tlb, p.cr3, p.cpl, p.smap, p.ac, p.pkru] using h
+
+theorem run {t : XSt} (e : Entry t) :
+    ∃ v, XSteps body 0 t 11 v (ticks (t.m.mem (8*t.r 6))) ∧
+      v.m.mem = writes t ∧ Preserved t v := by
   let c := 8*t.r 7
   let p := 8*t.r 6
   let d := 8*t.r 1
@@ -91,19 +107,25 @@ private theorem run {t : XSt} (e : Entry t) :
     have tail : XSteps body 5 b 11 _ 3 := XSteps.step (i := .jz 4) rfl j
       (.step (i := .leaS 14 15 1) (pc' := 10) rfl rfl
         (.step (i := .st 14 2) rfl rfl .refl))
-    refine ⟨_, first.trans tail, ?_⟩
+    refine ⟨_, first.trans tail, ?_, ?_⟩
     change (exec1 (.st 14 2) (exec1 (.leaS 14 15 1) b)).m.mem = _
     rw [last, writes, pick, ite_eq_left h]
     rfl
+    change Preserved t (exec1 (.st 14 2) (exec1 (.leaS 14 15 1) b))
+    rw [last]
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · have j : next (.jz 4) 5 b = some 6 := by simp [next, flag, p, h]
     have tail : XSteps body 5 b 11 _ 4 := XSteps.step (i := .jz 4) rfl j
       (.step (i := .leaS 14 15 1) (pc' := 7) rfl rfl
         (.step (i := .st 14 0) (pc' := 8) rfl rfl
           (.step (i := .jmp 3) rfl rfl .refl)))
-    refine ⟨_, first.trans tail, ?_⟩
+    refine ⟨_, first.trans tail, ?_, ?_⟩
     change (exec1 (.st 14 0) (exec1 (.leaS 14 15 1) b)).m.mem = _
     rw [last, writes, pick, ite_eq_right h]
     rfl
+    change Preserved t (exec1 (.st 14 0) (exec1 (.leaS 14 15 1) b))
+    rw [last]
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Exact ordered physical updates and their word-indexed boot specification.
 The zero path takes eight steps, the nonzero path nine, ending past the body. -/
@@ -111,7 +133,7 @@ theorem execute {t : XSt} (e : Entry t) :
     ∃ v, XSteps body 0 t 11 v (ticks (t.m.mem (8*t.r 6))) ∧
       v.m.mem = writes t ∧ footprint (view t) (view v) ∧
       ∀ a, a ≠ 8*t.r 7 → a ≠ 8*t.r 1 → v.m.mem a = t.m.mem a := by
-  obtain ⟨v, steps, mem⟩ := run e
+  obtain ⟨v, steps, mem, _⟩ := run e
   refine ⟨v, steps, mem, ?_, ?_⟩
   · funext j
     change v.m.mem (8*j) = upd (upd (view t).mem (t.r 7) (t.r 2)) (t.r 1)
