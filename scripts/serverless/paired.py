@@ -62,7 +62,6 @@ def boot(image, first, second):
     # No named ELF survives a host crash. Seal before either consumer gets a
     # descriptor so the VM cannot observe bytes different from the checker.
     with os.fdopen(os.memfd_create('form-jobs', os.MFD_ALLOW_SEALING | os.MFD_CLOEXEC), 'wb') as fd:
-        d = None
         # Never parse or execute an unpinned ELF. The checker also locks the
         # loader envelope to the two file offsets below. The private copy is
         # the exact snapshot booted, not a second read of the caller's path.
@@ -75,23 +74,32 @@ def boot(image, first, second):
         fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW |
                     fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
         elf = f'/proc/self/fd/{fd.fileno()}'
-        status, _ = bounded([sys.executable, 'scripts/kpages/check.py', elf], 30, d,
+        status, expected = bounded([sys.executable, 'scripts/kpages/check.py', '--predict', elf], 30, None,
                             image_fd=fd.fileno())
         if status != 0:
             raise RuntimeError('image rejected')
         status, output = bounded(['qemu-system-x86_64', '-nodefaults', '-display', 'none',
                             '-accel', 'tcg', '-m', '32M', '-monitor', 'none', '-serial', 'stdio',
                             '-nic', 'none', '-no-reboot', '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
-                            '-kernel', elf], 10, d, vm=True, image_fd=fd.fileno())
-        lines = output.decode('ascii').splitlines()
+                            '-kernel', elf], 10, None, vm=True, image_fd=fd.fileno())
+        try:
+            lines = output.decode('ascii').splitlines()
+        except UnicodeDecodeError as error:
+            raise RuntimeError('invalid guest transcript') from error
         if status != 33 or len(lines) != 3 or lines[2] != 'FORM BOOT DONE':
-            raise RuntimeError(f'incomplete guest execution: {status} {lines}')
+            raise RuntimeError('incomplete guest execution')
         results = []
         for i, line in enumerate(lines[:2]):
-            slot, ok, value = [int(word, 16) for word in line.split()]
+            try:
+                slot, ok, value = [int(word, 16) for word in line.split()]
+            except ValueError as error:
+                raise RuntimeError('malformed guest response') from error
             if slot != 0x201000 + 4096*i or ok not in (0, 1) or not 0 <= value <= 255 or (not ok and value):
                 raise RuntimeError('bad response')
             results.append(value if ok else None)
+        observed = ''.join('invalid\n' if v is None else f'{v}\n' for v in results).encode()
+        if observed != expected:
+            raise RuntimeError('guest receipt disagrees with the admitted image')
         return results
 
 

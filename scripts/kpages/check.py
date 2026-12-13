@@ -14,6 +14,7 @@ ENVELOPES = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
+    parser.add_argument('--predict', action='store_true', help='validate job bounds and emit private expected receipts')
     args = parser.parse_args()
     with args.image.open('rb') as f:
         image = f.read(max(ENVELOPES) + 1)
@@ -26,7 +27,8 @@ def main():
         pinned[root + 24584:root + 24592] = bytes(8)
     if hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
-    return subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/kpages/Check.lean'],
+    return subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/kpages/Check.lean'] +
+                          (['--predict'] if args.predict else []),
                           cwd=ROOT, input=image).returncode
 
 

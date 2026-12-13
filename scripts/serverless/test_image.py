@@ -23,13 +23,22 @@ class Image(unittest.TestCase):
             snapshots.append((os.fstat(image_fd).st_ino, Path(argv[-1]).read_bytes()))
             if vm:
                 return 33, b'201000 1 2a\n202000 1 ff\nFORM BOOT DONE\n'
-            return 0, b''
+            return 0, b'42\n255\n'
         with patch.object(paired, 'bounded', inspect):
             result = paired.boot(paired.ROOT / '.lake/serverless/paired.elf',
                                  (41, b'\x01', 1), (0, b'\x02', 1))
         self.assertEqual(result, [42, 255])
         self.assertEqual(len(snapshots), 2)
         self.assertEqual(*snapshots)
+
+
+    def test_wrong_but_well_formed_receipt(self):
+        for bad in [b'201000 1 2b', b'201000 0 00', b'201000 1 ff']:
+            with self.subTest(bad=bad), patch.object(paired, 'bounded', side_effect=[
+                (0, b'42\n255\n'), (33, bad + b'\n202000 1 ff\nFORM BOOT DONE\n')]):
+                with self.assertRaisesRegex(RuntimeError, 'receipt disagrees'):
+                    paired.boot(paired.ROOT / '.lake/serverless/paired.elf',
+                                (41, b'\x01', 1), (0, b'\x02', 1))
 
 
 if __name__ == '__main__':

@@ -1,3 +1,4 @@
+import FormLang.Backend.X64PairedService
 import FormLang.Architecture.PairedImage
 open FormLang.Sys.KBootPages
 
@@ -16,7 +17,7 @@ private def probes (b : ByteArray) (t : Tenant) : Bool :=
   decide (walk .write 0x204fff (data + 8191))
 
 -- Internal endpoint. check.py authenticates the envelope and sends that same snapshot.
-def main : IO UInt32 := do
+def main (args : List String) : IO UInt32 := do
   let stdin ← IO.getStdin
   let mut b := ByteArray.empty
   repeat
@@ -29,8 +30,18 @@ def main : IO UInt32 := do
   if !FormLang.Architecture.PairedImage.accept b then
     IO.eprintln "FAIL: paired dispatcher initialization or executable bytes"
     return 1
+  if !FormLang.Backend.X64.Placement.layout b .a || !FormLang.Backend.X64.Placement.layout b .b then
+    IO.eprintln "FAIL: invalid private job addresses or saved stack"
+    return 1
   if !probes b .a || !probes b .b then
     IO.eprintln "FAIL: walk probes"
     return 1
+  if args == ["--predict"] then
+    for t in [Tenant.a, Tenant.b] do
+      match FormLang.Backend.X64.PairedService.predict b t with
+      | some (.result byte) => IO.println s!"{byte.toNat}"
+      | some .invalid => IO.println "invalid"
+      | _ => return 1
+    return 0
   IO.println "PASS: both job CR3s and 4096 paging entries, tokens and nine linked functions"
   return 0

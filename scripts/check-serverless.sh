@@ -9,7 +9,13 @@ scripts/kscrub.sh
 bash scripts/kadmission/check.sh
 scripts/formboot/test.sh
 scripts/serverless.sh
+lake build FormLang.Backend.X64PairedService >/dev/null
+lake env lean scripts/serverless/Audit.lean
+lake env lean --run scripts/kguest/X64Guest.lean
+scripts/kinvoke/check.sh
+scripts/kreset/check.sh
+python3 scripts/kreset/linked.py
 python3 scripts/kpages/test.py .lake/serverless/paired.elf
-python3 scripts/serverless/test_ingress.py
-python3 scripts/serverless/test_limits.py
+python3 -m unittest discover -s scripts/serverless -v
+python3 scripts/serverless/soak.py --boots 20 --seed 17
 printf 'Form serverless development checks passed. Production release remains blocked.\n'
