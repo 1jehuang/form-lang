@@ -73,7 +73,9 @@ macro "x86!" "{" lines:(ident (xOperand),* ";")* "}" : term => do
    block over the text. rdi = text, rsi = end, rdx = 256 x 4 equality masks,
    rcx = horizontal carry pairs per text byte, r8 = final Pv/Mv vectors.
    First block injects (+1,0). Other blocks consume the preceding block's
-   outgoing top bits. Final vertical differences sum to distance - text length. -/
+   outgoing top bits. Final vertical differences sum to distance - text length.
+   Both mask updates negate the earlier operand before the late one arrives
+   (MyersOpt.witnesses, third identity), shortening the dependency chain. -/
 def stepBlock (first last second : Bool) :=
   let loadByte := if second then x86! { movzx eax, "byte ptr [r9]"; inc r9; }
                   else x86! { movzx eax, "byte ptr [rdi]"; inc rdi; }
@@ -91,8 +93,8 @@ def stepBlock (first last second : Bool) :=
     vpxor ymm4, ymm4, positive;
     vpor ymm4, ymm4, ymm2;
     vpand ymm5, positive, ymm4;
-    vpor ymm6, positive, ymm4;
-    vpxor ymm6, ymm6, ymm15;
+    vpxor ymm6, positive, ymm15;
+    vpandn ymm6, ymm4, ymm6;
     vpor ymm6, ymm6, negative;
   } ++ (if last then "" else x86! {
     vpsrlq ymm7, ymm6, 63;
@@ -105,8 +107,8 @@ def stepBlock (first last second : Bool) :=
     vpor ymm6, ymm6, ymm14;
   } ++ (if first then "" else x86! { vpor ymm5, ymm5, ymm13; }) ++ x86! {
     vpand negative, ymm3, ymm6;
-    vpor positive, ymm3, ymm6;
-    vpxor positive, positive, ymm15;
+    vpxor positive, ymm3, ymm15;
+    vpandn positive, ymm6, positive;
     vpor positive, positive, ymm5;
   }
   let advance := if first && last then "" else x86! { lea rcx, "[rcx+64]"; }

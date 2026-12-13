@@ -51,3 +51,29 @@ four patterns per vector, carrying horizontal differences across 64-bit blocks.
 The native version additionally interleaves two equal-length texts when possible
 so the processor can overlap independent chains. This compares implementations,
 not language speed. The C++ baseline is local, not the chart's source.
+
+## Mask superoptimization (after the timings above)
+
+```sh
+scripts/check-proof.py FormLang/Experiments/MyersOpt.lean
+taskset -c 1 python3 experiments/levenshtein/search.py levenshtein-words.txt
+```
+
+At two sites `stepBlock` needs `c | ~(a | b)`. Lean excludes every two-gate
+straight-line solution from AND, OR, XOR and ANDNOT with arbitrary operand
+reuse, inputs a/b/c and free zero/ones. It checks eight three-gate witnesses
+on 256-bit vectors. This is a tight bound **per isolated expression** with
+independent operands, not for shared intermediates, other opcodes, the whole
+algorithm, machine code or execution time.
+
+The search enumerates nonredundant three-step accumulator chains modulo
+commutative operand order and tests all 8 × 8 combinations against scalar DP.
+The old `(0,0)` waited for b before OR and NOT. `(4,4)` computes NOT a
+independently, then ANDNOT b with that result, then OR c. Both take three
+instructions, but the new chain has only two operations dependent on b.
+
+The preliminary sweep on a busy CPU 3 selected `(0,4)`. Retesting on CPU 1
+with the pinned 72-word input, in order baseline/current/selected then reverse,
+three times, gave median-of-six medians (51 calls each) of 1.181/1.012/1.034 ms.
+We use `(4,4)`. Expect timing noise, especially between the two contenders.
+The normal run on CPU 1 measured 1.037 ms vs 1.648 ms for local C++ AVX2.

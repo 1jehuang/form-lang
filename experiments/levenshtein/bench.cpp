@@ -144,7 +144,8 @@ void tests() {
   }
 }
 int main(int argc, char** argv) {
-  if (argc != 2) return 2;
+  bool search = argc == 3 && string(argv[2]) == "--native-only";
+  if (argc != 2 && !search) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -168,6 +169,10 @@ int main(int argc, char** argv) {
     cout << name << " median " << times[count/2] << " ms, min " << times.front()
          << " ms (n=" << count << ")" << endl;
   };
+  if (search) {
+    bench("x86! AVX2 Myers",batched<false>,51);
+    return 0;
+  }
   bench("C++ scalar",scalar<nullptr>,5);
   bench("scalar x86-64",scalar<scalar_row>,5);
   bench("Sys",scalar<sys_row>,5);
