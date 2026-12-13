@@ -1,4 +1,4 @@
-# Native self-hosting: acceptance at `6ef82af`
+# Native self-hosting: acceptance at `6354865`
 
 The executable input is `bootstrap/native.elf`. The compiler source is
 `bootstrap/native.txt`, the checked-in textual form of the Sys program
@@ -27,7 +27,7 @@ pinned bootstrap fixtures. Its independent `--text` parser is a test control.
 
 ## Observed results
 Both the isolated kit and the full reference gate passed from a fresh
-`git archive 6ef82af` with no workspace build cache or uncommitted files.
+`git archive 6354865` with no workspace build cache or uncommitted files.
 
 * The 30,566-byte compiler source compiles to 3,390 Form instructions and
   5,555 RV64 words including ECALL. The complete file is 42,700 bytes.
@@ -41,8 +41,8 @@ Both the isolated kit and the full reference gate passed from a fresh
   five non-self ELF images, checked 644 literal cases, a maximal text span,
   16 native rejection controls and 16,518 legacy prefix decisions. The handler
   gate checked 1,984 bytes and nine negative controls.
-* `scripts/NativeAudit.lean` checked the transitive axioms of 6,784 declarations
-  in 104 imported FormLang modules, including private helpers. The allowlist
+* `scripts/NativeAudit.lean` checked the transitive axioms of 6,932 declarations
+  in 113 imported FormLang modules, including private helpers. The allowlist
   is `propext`, `Classical.choice`, `Quot.sound`. Counts are snapshot-specific.
 
 ## What the proofs cover
@@ -77,10 +77,11 @@ contract. Native payloads are limited to `0xEC000` bytes including ECALL.
 
 ## Reloading the compiler from its own bytes
 
-`NativeBootstrap.machine_serialized` proves cold boot, validation and **complete
-serialization of the printed compiler source** without a safety premise. The earlier 512-step
+`NativeBootstrap.machine_compiled` proves cold boot through **complete Form
+code generation and handoff to native translation** on the printed compiler
+source without a trace or safety premise. The earlier 512-step
 `machine_prefix` remains a separate finite control. The stronger result uses
-induction over the remaining text, not kernel evaluation of a longer trace.
+induction over remaining text and worklist weight, not a fixed trace length.
 
 * `Validated.safe_check` proves arithmetic and memory-window safety for every
   framed input, including every digit of an overflowing numeral up to rejection.
@@ -99,6 +100,21 @@ induction over the remaining text, not kernel evaluation of a longer trace.
   On self-input the replay reached Form PC 820 after 3,116,665 steps with
   17,810 serialized words. These numbers are observations. The proof ends at
   the semantic boundary before the serialized-span guard, regardless of fuel.
+* `StageSafe.guard_safe` checks the serialized span. `StageSafe.work_safe`
+  proves that every live stack pop, subtree dispatch, and jump emission is
+  safe. Each iteration consumes work and can push at most three three-word
+  items. `StageSafe.stack_slack` proves the nine-word reserve from the existing input
+  limit, with no added restriction on tree shape. `StageSafe.compiled_safe`
+  links the result and the final length store to the actual compiler.
+* `NativeBootstrap.entry_safe` covers every admitted source through the
+  handoff. `machine_compiled` proves that the decoded self-build writes exactly
+  `assemble seedCode` at `OUT`, publishes its end at `LENW`, and clears the
+  stale ELF cursor. The remaining arithmetic and memory-window obligation is
+  precisely the suffix from `entryPC`. This does not discharge safety for the
+  subsequent native layout, relocation or packaging passes.
+* On self-input, the replay reached Form PC 1307 (RV64 instruction index 2081)
+  after 4,579,550 Form instructions. All 13,560 output words matched the Form
+  compiler image. This count is measured, not required by the theorem.
 * `machine_reject` covers every span-admitted byte list that fails parsing or
   word bounds. It proves decoded execution from boot through ECALL and monitor
   dispatch with both cursors zero and preservation of the previous artifact in
