@@ -96,7 +96,8 @@ private def translatorElf (source dir : String) : IO Unit := do
   let ws ← readWords source
   require (INPUT + ws.length ≤ OUTPUT) "native compiler input overlaps output"
   let setupStmt : Stmt := .seq (.basic (.li 1 INPUT))
-    (.seq (.basic (.li 2 OUTPUT)) (.basic (.li 10 (ws.length / 4))))
+    (.seq (.basic (.li 2 OUTPUT))
+      (.seq (.basic (.li 0 (INPUT-1))) (.basic (.ld 10 0))))
   let suffix : Stmt := .seq (.basic (.li 0 (OUTPUT-1)))
     (.seq (.basic (.st 0 2))
       (.seq (.basic (.li 0 (OUTPUT-2))) (.basic (.st 0 12))))
@@ -105,7 +106,7 @@ private def translatorElf (source dir : String) : IO Unit := do
   IO.FS.createDirAll dir
   IO.FS.writeBinFile s!"{dir}/translator.elf" (elf img)
   IO.FS.writeFile s!"{dir}/translator.layout"
-    s!"{wordPA INPUT} {wordPA OUTPUT} {wordPA (OUTPUT-1)} {wordPA (OUTPUT-2)} {OUTPUT} {ws.length / 4}\n"
+    s!"{wordPA INPUT} {wordPA OUTPUT} {wordPA (OUTPUT-1)} {wordPA (OUTPUT-2)} {OUTPUT} {wordPA (INPUT-1)}\n"
 
 private def selftest (dir : String) : IO Unit := do
   let mut cases := 0

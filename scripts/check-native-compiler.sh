@@ -51,6 +51,28 @@ for name, data in cases.items():
     if sentinel.read_bytes() != b'preserve prior artifact' or (output/'payload.elf').exists():
         raise SystemExit(f'{name}: published invalid output')
     print('PASS native publication guard:',name)
+# One unchanged translator must take its count at runtime, including zero
+# and the last complete record before the output region.
+translator = p/'encoder/translator.elf'
+original = translator.read_bytes()
+for count in (0, 1, 7, 2048):
+    f = p/f'count-{count}.form'
+    target = p/f'count-{count}.rv32'
+    f.write_bytes(struct.pack('<4Q', 5, 0, 0, 0) * count)
+    subprocess.run([sys.executable, 'scripts/run-native-translator.py',
+                    translator, f, target], check=True)
+    if target.read_bytes() != struct.pack('<I', 0x12000073)*count + struct.pack('<I', 0x73):
+        raise SystemExit(f'wrong runtime-count output for {count} records')
+    if translator.read_bytes() != original:
+        raise SystemExit('translator ELF changed between source sizes')
+for name in ('partial-byte', 'partial-record', 'overlap'):
+    target = p/f'count-{name}.rv32'
+    target.write_bytes(b'prior')
+    r = subprocess.run([sys.executable, 'scripts/run-native-translator.py', translator,
+                        p/(name+'.form'),target], capture_output=True)
+    if not r.returncode or b'framing or count invalid' not in r.stderr or target.read_bytes() != b'prior':
+        raise SystemExit(f'bad runtime count was not rejected: {name}')
+print('PASS single native translator ELF: 0, 1, 7, 2048 records and framing controls')
 # Actual native code rejects both initial and later unsupported opcodes.
 for index in (0, 1):
     mutant = bytearray(source)

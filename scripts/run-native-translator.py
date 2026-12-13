@@ -18,17 +18,30 @@ def run(image, source, output, rejected=False):
     source = Path(source).resolve()
     image = Path(image).resolve()
     output = Path(output).resolve()
-    records = len(source.read_bytes()) // 32
-    src, dst, end_addr, status_addr, base, expected_records = map(int, image.with_name('translator.layout').read_text().split())
-    if source.stat().st_size % 32 or records != expected_records or not 0 <= records <= 2048:
-        raise ValueError('native translator input record count mismatch')
+    # Count and deliver the same bounded snapshot, even if the source changes.
+    with source.open('rb') as handle:
+        data = handle.read(2048 * 32 + 1)
+    records, partial = divmod(len(data), 32)
+    src, dst, end_addr, status_addr, base, count_addr = map(int, image.with_name('translator.layout').read_text().split())
+    if (count_addr != src - 8 or dst - src != 2048 * 32 or
+            end_addr != dst - 8 or status_addr != dst - 16):
+        raise ValueError('invalid runtime-count translator layout')
+    if partial or records > 2048:
+        raise ValueError('native translator input record framing or count invalid')
     qemu = os.environ.get('QEMU') or shutil.which('qemu-system-riscv64') or str(Path.home()/'.local/qemu-rv/usr/bin/qemu-system-riscv64')
     with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR'), prefix='rvnative.') as tmp:
         tmp = Path(tmp)
         sock, serial = tmp/'q', tmp/'serial'
+        header = tmp/'count'
+        header.write_bytes(struct.pack('<Q', records))
+        loaders = ['-device',f'loader,file={header},addr={count_addr},force-raw=on']
+        if records:
+            snapshot = tmp/'input'
+            snapshot.write_bytes(data)
+            loaders += ['-device',f'loader,file={snapshot},addr={src},force-raw=on']
         p = subprocess.Popen([qemu, '-M','virt','-m','256M','-bios','none','-display','none',
             '-serial',f'file:{serial}','-no-shutdown','-qmp',f'unix:{sock},server=on,wait=off',
-            '-kernel',str(image),'-device',f'loader,file={source},addr={src},force-raw=on'],
+            '-kernel',str(image),*loaders],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         connection = socket.socket(socket.AF_UNIX)
         connection.settimeout(20)
@@ -87,7 +100,7 @@ def run(image, source, output, rejected=False):
             if status:
                 raise RuntimeError(f'native translator rejected source (status={status})')
             end = struct.unpack('<Q',dump(end_addr,8,'end'))[0]
-            if not base <= end <= base + 4*records+1:
+            if not base < end <= base + 4*records+1:
                 raise RuntimeError('invalid native output end')
             words = [x[0] for x in struct.iter_unpack('<Q',dump(dst,8*(end-base),'words'))]
             if not words or words[-1] != 0x73 or any(x >= 2**32 for x in words):
