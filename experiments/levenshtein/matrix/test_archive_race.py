@@ -60,6 +60,15 @@ class RecordRaceTest(unittest.TestCase):
         control[-2]['median_ms'] = 1.2
         self.assertIsNone(paired_gain(main+control,'a','b'))
 
+    def test_slide_requires_four_wins(self):
+        main = self.session('a')
+        control = [dict(main[0], run='b', protocol='--slide', n=51, validation='pairwise DP',
+                        name=name, median_ms=ms)
+                   for name, ms in [('right-only',1),('slide',.9),('slide',.9),('right-only',1)]*4]
+        self.assertAlmostEqual(paired_gain(main+control,'a','b')[0],10)
+        control[-2]['median_ms'] = 1.2
+        self.assertIsNone(paired_gain(main+control,'a','b'))
+
     def test_fusion_requires_four_wins(self):
         main = self.session('a')
         control = [dict(main[0], run='b', protocol='--fusion', n=51, validation='pairwise DP',

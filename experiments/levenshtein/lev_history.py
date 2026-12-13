@@ -64,6 +64,7 @@ class History:
             fields['corridor'] = 'adaptive-skew'
             fields['frontier'] = 'score-excess'
             fields['stagger'] = 'four-to-one'
+            fields['left'] = 'four-step'
             fields['alphabet'] = 'interval-wildcards'
         self.record(name, median_ms=float(median), min_ms=float(minimum), n=int(count),
                     validation='pairwise DP', proof='not end-to-end verified', **fields)

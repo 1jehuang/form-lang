@@ -32,13 +32,16 @@ bool cyclic(const Words& w, size_t start, const Kernel& kernel, Results& out, De
     int score[4][4];
     do {
       Frontier edge;
+      Slide<3> left;
       memset(score,0,sizeof score);
       for (size_t b=0; b<blocks; ++b) {
         Delta d[4];
         bool last = b+1 == blocks;
         int index = b == 0 ? (last ? 0 : 1) : (last ? 3 : 2);
         auto p = &profiles[b];
-        const auto [lo,hi,incoming] = edge.cut(band,b*64,streams,carry,score,kernel.frontier);
+        auto cut = edge.cut(band,b*64,streams,carry,score,kernel.frontier);
+        if (kernel.slide && streams==3) cut = left.trim(cut,band,b*64,carry);
+        const auto [lo,hi,incoming] = cut;
         auto end = text[0]+hi;
         switch (streams) {
           case 1: kernel.single[index](text[0]+lo,end,p,incoming,d); break;

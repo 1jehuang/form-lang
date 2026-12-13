@@ -300,13 +300,19 @@ def report(fixture, d, log=None, run=None):
     fresh_header, corridor = read_trace((d / "corridor.txt").read_text())
     fixed_header, fixed = read_trace((d / "fixed.txt").read_text())
     equal_header, equal = read_trace((d / "equal.txt").read_text())
+    right_header, right = read_trace((d / "right-only.txt").read_text())
     active_header, active = read_trace((d / "active.txt").read_text())
-    if not header == fresh_header == fixed_header == equal_header == active_header:
+    if not header == fresh_header == fixed_header == equal_header == right_header == active_header:
         raise ValueError("input mismatch between traces")
     check_trial(trace, corridor, max(lengths, default=0))
     check_alphabet(corridor,fixed,max(lengths,default=0))
     check_frontier(fixed,equal)
-    check_stagger(equal,active)
+    check_stagger(equal,right)
+    check_frontier(right,active)
+    scans = [int(v) for v in (d / "slide-slots.txt").read_text().splitlines()]
+    if len(scans) != 3 or len(set(scans)) != 1 or scans[0] < 0:
+        raise ValueError("inconsistent left-scan traffic")
+    right_only = account(right, clipped=True)
     prior = account(fixed,clipped=True)
     clipped = account(corridor,clipped=True)
     measured = account(active, clipped=True)
@@ -324,18 +330,19 @@ def report(fixture, d, log=None, run=None):
 
     yield f"All three surfaces matched scalar DP and produced identical dispatch traces and {(d / 'native.bin').stat().st_size:,}-byte kernel sections. The driver resolves {pairs - remaining:,} repeated-byte pairs separately. The full control models the remaining **{remaining:,} pairs**.\n"
     yield "## Active algorithm vs full-sweep control\n"
-    yield "| Resource | Full control | Corridor | + Alphabet | + Frontier | Total saved |"
-    yield "|---|---:|---:|---:|---:|---:|"
+    yield "| Resource | Full control | Corridor | + Alphabet | + Right | + Left | Total saved |"
+    yield "|---|---:|---:|---:|---:|---:|---:|"
     for key, name in [
         ("steps", "Vector block-steps"),
         ("windows", "Of which: nine-word windows"),
         ("incoming", "External carry slots read"),
         ("outgoing", "External carry slots written"),
     ]:
-        yield f"| {name} | {metrics[key]:,} | {clipped[key]:,} | {prior[key]:,} | {measured[key]:,} | {metrics[key] - measured[key]:,} |"
+        yield f"| {name} | {metrics[key]:,} | {clipped[key]:,} | {prior[key]:,} | {right_only[key]:,} | {measured[key]:,} | {metrics[key] - measured[key]:,} |"
     yield f"\nStaggered single-block dispatch: {measured['stagger_calls']} calls interleaved {measured['stagger_steps']:,} vector steps across unequal lengths. The equal-only trace confirms identical work per lane width."
     yield f"\nThe alphabet certificate avoided {clipped['steps']-prior['steps']:,} additional Myers steps. Its own C++ SIMD scan costs time but is not a Myers block-step. The full control has neither shortcut."
-    yield f"\nThe right frontier reuses already computed lane scores (`MyersFrontier.block_certificate`) and avoids {prior['steps']-measured['steps']:,} more vector steps. The left margin and trial acceptance threshold are unchanged."
+    yield f"\nThe right frontier reuses already computed lane scores (`MyersFrontier.block_certificate`) and avoids {prior['steps']-right_only['steps']:,} more vector steps."
+    yield f"\nThe left cut (`MyersLeftEdge.trial`) avoids {right_only['steps']-measured['steps']:,} more vector steps. The timed C++ scan additionally reads {scans[0]:,} carry slots ({64*scans[0]:,} operand bytes, outside the assembly counts). The retry threshold is unchanged."
     yield "\nThe corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`) and skewed groups (`MyersSkew.forward_tile_exact`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.\n"
     yield "## Full-sweep capacity model (control only)\n"
     yield "| Resource | Counted | Lower bound | Maximum reduction | Share of count |"

@@ -67,25 +67,26 @@ struct Kernel {
   bool alphabet = false;
   bool frontier = false;
   Stagger* stagger[3]{}; // single-block, 64/32/16 bits per lane
+  bool slide = false;
 };
 constexpr Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
                         {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16},
                         {triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16},
                         {quad_first_last, quad_first, quad_next, quad_next_last, quad_short32, quad_short16},
                         {windows_first_last, windows_first, windows_next, windows_next_last},
-                        {fused2, fused3, fused4, fused5},true,true,true,true,{stagger_64, stagger_32, stagger_16}};
+                        {fused2, fused3, fused4, fused5},true,true,true,true,{stagger_64, stagger_32, stagger_16},true};
 constexpr Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
                      {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16},
                      {sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16},
                      {sys_quad_first_last, sys_quad_first, sys_quad_next, sys_quad_next_last, sys_quad_short32, sys_quad_short16},
                         {sys_windows_first_last, sys_windows_first, sys_windows_next, sys_windows_next_last},
-                        {sys_fused2, sys_fused3, sys_fused4, sys_fused5},true,true,true,true,{sys_stagger_64, sys_stagger_32, sys_stagger_16}};
+                        {sys_fused2, sys_fused3, sys_fused4, sys_fused5},true,true,true,true,{sys_stagger_64, sys_stagger_32, sys_stagger_16},true};
 constexpr Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
                      {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16},
                      {asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16},
                      {asm_quad_first_last, asm_quad_first, asm_quad_next, asm_quad_next_last, asm_quad_short32, asm_quad_short16},
                         {asm_windows_first_last, asm_windows_first, asm_windows_next, asm_windows_next_last},
-                        {asm_fused2, asm_fused3, asm_fused4, asm_fused5},true,true,true,true,{asm_stagger_64, asm_stagger_32, asm_stagger_16}};
+                        {asm_fused2, asm_fused3, asm_fused4, asm_fused5},true,true,true,true,{asm_stagger_64, asm_stagger_32, asm_stagger_16},true};
 
 // Matching text bytes must not hide accidental calls to another surface.
 constexpr bool independent_surfaces() {
@@ -240,6 +241,7 @@ void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, R
 }
 
 #include "band/interval.hpp"
+#include "left_boundary/slide.hpp"
 #include "symmetry/cyclic.hpp"
 #include "packing/packing.hpp"
 
@@ -478,6 +480,21 @@ void tests() {
        slots[409*3].pos[0]!=0 || slots[472*3-1].neg[3]!=0 || slots[472*3].pos[0]==0)
       throw runtime_error("frontier boundary initialization");
   }
+  // At p=384 the fixed margin discards 39 columns. One weak lane
+  // (H=-1 throughout) must veto the entire batch's additional cut.
+  {
+    vector<Delta> slots(750*3);
+    for (auto& x : slots) x.pos.fill(Word(1)<<63); // H=0
+    for (int j=0; j<750; ++j) slots[3*j+2].neg[3]=Word(1)<<63;
+    Slide<3> left;
+    auto cut=left.trim({39,720,slots.data()+3*39},Band(750,true),384,slots.data());
+    if (cut.lo!=39 || cut.incoming!=slots.data()+3*39) throw runtime_error("weak lane");
+    for (auto& x : slots) x.neg.fill(0);
+    Slide<3> fresh;
+    cut=fresh.trim(cut,Band(750,true),384,slots.data());
+    // 39 -> 58 -> 68 -> 73 -> 75; bits at columns 73 and 74 are forgone.
+    if (cut.lo!=75 || cut.incoming!=slots.data()+3*75) throw runtime_error("left slide");
+  }
   // Alternating equal runs, rotations and disjoint alphabets exercise
   // paths near both cut edges. Include nonzero suffix offsets and tails.
   for (int count : {9,25,33}) {
@@ -568,6 +585,7 @@ int main(int argc, char** argv) {
   bool lanes = argc == 3 && string(argv[2]) == "--lanes";
   bool streams = argc == 3 && string(argv[2]) == "--streams";
   bool shortcut = argc == 3 && string(argv[2]) == "--hybrid";
+  bool slide = argc == 3 && string(argv[2]) == "--slide";
   bool stagger = argc == 3 && string(argv[2]) == "--stagger";
   bool frontier = argc == 3 && string(argv[2]) == "--frontier";
   bool alphabet = argc == 3 && string(argv[2]) == "--alphabet";
@@ -576,7 +594,7 @@ int main(int argc, char** argv) {
   bool windows = argc == 3 && string(argv[2]) == "--windows";
   bool fusion = argc == 3 && string(argv[2]) == "--fusion";
   bool quads = argc == 3 && string(argv[2]) == "--quads";
-  if (argc != 2 && !stagger && !frontier && !alphabet && !band && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
+  if (argc != 2 && !slide && !stagger && !frontier && !alphabet && !band && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -641,9 +659,10 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  if (stagger || frontier || alphabet || band || profiles || windows || fusion) {
+  if (slide || stagger || frontier || alphabet || band || profiles || windows || fusion) {
     Kernel control = nativeCode;
-    if (stagger) fill(begin(control.stagger),end(control.stagger),nullptr);
+    if (slide) control.slide = false;
+    else if (stagger) fill(begin(control.stagger),end(control.stagger),nullptr);
     else if (frontier) control.frontier = false;
     else if (alphabet) control.alphabet = false;
     else if (band) control.clip = false;
@@ -651,8 +670,8 @@ int main(int argc, char** argv) {
     else if (windows) fill(begin(control.windows),end(control.windows),nullptr);
     else fill(begin(control.fused),end(control.fused),nullptr);
     auto original = [&](const Words& input) { return hybrid(input,control); };
-    string before = stagger ? "equal-only" : frontier ? "fixed-right" : alphabet ? "myers" : band ? "full" : profiles ? "scatter" : windows ? "triangular" : "unfused";
-    string after = stagger ? "stagger" : frontier ? "frontier" : alphabet ? "alphabet" : band ? "corridor" : profiles ? "movemask" : windows ? "windows" : "fused";
+    string before = slide ? "right-only" : stagger ? "equal-only" : frontier ? "fixed-right" : alphabet ? "myers" : band ? "full" : profiles ? "scatter" : windows ? "triangular" : "unfused";
+    string after = slide ? "slide" : stagger ? "stagger" : frontier ? "frontier" : alphabet ? "alphabet" : band ? "corridor" : profiles ? "movemask" : windows ? "windows" : "fused";
     for (int i=0; i<4; ++i) {
       bench(before,original,51);
       bench(after,optimized<>,51);

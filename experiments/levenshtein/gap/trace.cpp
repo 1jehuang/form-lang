@@ -1,5 +1,8 @@
 // Standalone, untimed build. Use the real driver with instrumented entry
 // points, not a second implementation of the batch planner.
+#include <cstddef>
+#define LEV_TRACE_SLIDE
+static std::size_t slideSlots;
 #include "driver.hpp"
 
 template<auto fn> struct Trace;
@@ -69,21 +72,25 @@ void emit() {
 }
 
 template<const Kernel& K>
-void trace(const Words& w,const Results& ref,const string& name, bool full, bool alphabet, bool frontier, bool stagger) {
+void trace(const Words& w,const Results& ref,const string& name, bool full, bool alphabet, bool frontier, bool stagger, bool slide) {
   Kernel k=K;
   if (full) k.clip=false;
   k.alphabet=alphabet;
   k.frontier=frontier;
+  k.slide=slide;
+  slideSlots=0;
   instrument<K,5>(k);
   if(!stagger) fill(begin(k.stagger),end(k.stagger),nullptr);
   check(hybrid(w,k),ref,name);
   cout << "surface " << name << '\n';
   emit<K,5>();
+  if (slide) cerr << slideSlots << '\n';
 }
 
 int main(int argc,char** argv) {
   const bool full = argc==3 && string(argv[2])=="--full";
-  const bool stagger = argc==2;
+  const bool slide = argc==2;
+  const bool stagger = slide || (argc==3 && string(argv[2])=="--right-only");
   const bool frontier = stagger || (argc==3 && string(argv[2])=="--equal-only");
   const bool alphabet = frontier || (argc==3 && string(argv[2])=="--fixed-right");
   if (!alphabet && !full && !(argc==3 && string(argv[2])=="--corridor")) return 2;
@@ -94,7 +101,7 @@ int main(int argc,char** argv) {
   by_length(w);
   auto ref=scalar<nullptr>(w);
   cout << w.size() << ' ' << ref.size() << ' ' << accumulate(ref.begin(),ref.end(),0LL) << '\n';
-  trace<sysCode>(w,ref,"Sys",full,alphabet,frontier,stagger);
-  trace<asmCode>(w,ref,"asm!",full,alphabet,frontier,stagger);
-  trace<nativeCode>(w,ref,"x86!",full,alphabet,frontier,stagger);
+  trace<sysCode>(w,ref,"Sys",full,alphabet,frontier,stagger,slide);
+  trace<asmCode>(w,ref,"asm!",full,alphabet,frontier,stagger,slide);
+  trace<nativeCode>(w,ref,"x86!",full,alphabet,frontier,stagger,slide);
 }
