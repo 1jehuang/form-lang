@@ -32,7 +32,7 @@ if $reference; then
   bash scripts/compiler-rejection.sh
   ref=$(mktemp -d "$O/reference.XXXXXXXX")
   lake exe bootstrap "$ref"
-  lake build FormLang.Sys.{Call,Data,Arena,Wp,WpCtl,ByteMem,Examples}
+  lake build FormLang.Sys.{CallBound,Data,Arena,Wp,WpCtl,ByteMem,Examples}
   lake env lean scripts/BootstrapAudit.lean
   cmp bootstrap/seed.elf "$ref/seed.elf"
   cmp bootstrap/stage1.txt "$ref/stage1.txt"

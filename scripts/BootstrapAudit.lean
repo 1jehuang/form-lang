@@ -1,6 +1,6 @@
 import Lean
 import FormLang.Stage2.Bootstrap
-import FormLang.Sys.Call
+import FormLang.Sys.CallBound
 import FormLang.Sys.Data
 import FormLang.Sys.Arena
 import FormLang.Sys.WpCtl
@@ -17,6 +17,7 @@ run_meta do
              ``Stage2.SysValidate.checkedFrontend_accept,
              ``Stage2.SysValidate.checkedFrontend_reject_isa,
              ``Stage2.ValidationSys.frontend_correct, ``Stage2.SysCodegen.codegen_spec,
+             ``Sys.Call.BSteps.bounded, ``Sys.Call.tri_peak,
              ``Sys.Call.bsteps_isa, ``Sys.Call.tri_isa, ``Sys.Call.triCost_eq,
              ``Sys.Data.Triple.matchT, ``Sys.Data.mkRect_spec,
              ``Sys.Arena.alloc_arena, ``Sys.Arena.getLeft_spec, ``Sys.Arena.setVal_tree,

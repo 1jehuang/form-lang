@@ -5,6 +5,17 @@ Test the public theorem against the original image, without the Checked API. -/
 namespace FormLang.Sys.Call.Audit
 open FormLang.Isa FormLang.Sys
 
+/-- Specialize the generic dispatcher certificate to the stack interval. -/
+theorem dispatch_fits {I : MSt → Prop} {bs : List Stmt} {s t : MSt} {c : Cost Res}
+    (lo words : Nat) (run : BSteps 3 4 bs s t c) (halt : t.regs 3 = 0)
+    (start : I s) (safe : ∀ v, I v → InStack lo (lo+words) v)
+    (blocks : BlocksBounded I (InStack lo (lo+words)) 3 4 bs) :
+    ∀ pc u d, Steps (compile (dispatch 3 4 bs)) 0 s pc u d →
+      InStack lo (lo+words) u ∧ d ≤ c + brC :=
+  run.bounded (by decide) (fun _ _ h => h) safe blocks start halt
+
+#print axioms dispatch_fits
+
 /-- Even one word less fails, including at n = 0. -/
 theorem fits_iff (s : MSt) (words : Nat) :
     (∀ pc u c, Steps (compile (gen triProg)) 0 s pc u c →

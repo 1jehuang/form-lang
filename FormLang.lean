@@ -104,7 +104,7 @@ import FormLang.Sys.Opt
 import FormLang.Sys.Alloc
 import FormLang.Sys.Mmio
 import FormLang.Sys.Lower
-import FormLang.Sys.Call
+import FormLang.Sys.CallBound
 import FormLang.Sys.Data
 import FormLang.Sys.Kernel
 import FormLang.Sys.KRace

@@ -62,23 +62,23 @@ theorem one {i : Instr} (hc : CodeAt C p [i]) (a : P s) (b : P (stepI i p s).2.1
 end Checked
 
 /-- Local compiler rules for the fragment used by the dispatcher. -/
-private def Runs (P : MSt → Prop) (x : Stmt) (s t : MSt) (c : Cost Res) :=
+def Runs (P : MSt → Prop) (x : Stmt) (s t : MSt) (c : Cost Res) :=
   ∀ {C p}, CodeAt C p (compile x) → Checked P C p s (p + (compile x).length) t c
 
 namespace Runs
 variable {P : MSt → Prop} {s t u : MSt} {x y : Stmt} {c d : Cost Res} {r : Nat}
 
-private theorem basic {b : Basic} (a : P s) (e : P (execB b s)) :
+theorem basic {b : Basic} (a : P s) (e : P (execB b s)) :
     Runs P (.basic b) s (execB b s) (bcost b) := by
   intro C p hc
   exact (Checked.one hc a e).cast rfl (by simp [stepI, compile])
 
-private theorem seq (h : Runs P x s t c) (g : Runs P y t u d) : Runs P (.seq x y) s u (c+d) := by
+theorem seq (h : Runs P x s t c) (g : Runs P y t u d) : Runs P (.seq x y) s u (c+d) := by
   intro C p hc
   simp only [compile] at hc ⊢
   exact ((h hc.left).trans (g hc.right)).cast rfl (by simp; omega)
 
-private theorem zero (a : P s) (hz : s.regs r = 0) (h : Runs P x s t c) :
+theorem zero (a : P s) (hz : s.regs r = 0) (h : Runs P x s t c) :
     Runs P (.ifz r x y) s t (brC + c) := by
   intro C p hc
   simp only [compile] at hc ⊢
@@ -86,7 +86,7 @@ private theorem zero (a : P s) (hz : s.regs r = 0) (h : Runs P x s t c) :
   simp only [stepI, hz, ite_true] at hb
   exact (hb.trans ((h hc.right).cast (by simp; omega) rfl)).cast rfl (by simp; omega)
 
-private theorem nz (a : P s) (b : P t) (hz : s.regs r ≠ 0) (h : Runs P y s t c) :
+theorem nz (a : P s) (b : P t) (hz : s.regs r ≠ 0) (h : Runs P y s t c) :
     Runs P (.ifz r x y) s t (brC + c + brC) := by
   intro C p hc
   simp only [compile] at hc ⊢
@@ -110,6 +110,69 @@ private theorem iter {C p} (hc : CodeAt C p (compile (.whilenz r x)))
   · simp; omega
   · simp only [List.length_append, List.length_singleton]; push_cast; omega
 end Runs
+
+/-- A block certificate covers the compiled body at any placement, not just
+its final stack pointer. `I` can remember frame contents at dispatch boundaries
+while `P` must hold even during a partially completed push or pop. -/
+def BlocksBounded (I P : MSt → Prop) (tag tmp : Nat) (bs : List Stmt) :=
+  ∀ s k b u c, I s → s.regs tag = k+1 → bs[k]? = some b → Eval b (clr tmp s) u c →
+    I u ∧ Runs P b (clr tmp s) u c
+
+private theorem disp_checked {P : MSt → Prop} {tag tmp : Nat} (ne : tag ≠ tmp)
+    (scratch : ∀ s v, P s → P {s with regs := upd s.regs tmp v}) :
+    ∀ (bs : List Stmt) (k j : Nat) (s u : MSt) (b : Stmt) (c : Cost Res),
+    P s → P u → s.regs tag = k+j → bs[j]? = some b → Runs P b (clr tmp s) u c →
+    Runs P (disp tag tmp k bs) s u (dcost j c)
+  | [], _, _, _, _, _, _, _, _, _, h, _ => by simp at h
+  | head :: bs, k, j, s, u, b, c, ps, pu, hp, hb, run => by
+    let m := execB (.sub tmp tag tmp) (execB (.li tmp k) s)
+    have regs : m.regs = upd s.regs tmp j := by
+      funext x; simp [m, execB, upd, ne, hp]; split <;> simp_all
+    have pm : P m := scratch _ _ (scratch _ _ ps)
+    have pre : Runs P (.seq (.basic (.li tmp k)) (.basic (.sub tmp tag tmp))) s m lisub :=
+      Runs.seq (Runs.basic (b := .li tmp k) ps (scratch _ _ ps))
+        (Runs.basic (b := .sub tmp tag tmp) (scratch _ _ ps) pm)
+    cases j with
+    | zero =>
+      simp at hb; subst hb
+      have eq : m = clr tmp s := by simp only [clr]; rw [← regs]; rfl
+      exact Runs.seq pre (Runs.zero pm (by rw [regs]; simp [upd]) (eq ▸ run))
+    | succ j =>
+      simp at hb
+      have eq : clr tmp m = clr tmp s := by
+        simp only [clr]; rw [regs]; congr 1; funext x; simp [upd]; split <;> rfl
+      have ih : Runs P (disp tag tmp (k+1) bs) m u (dcost j c) := disp_checked ne scratch bs (k+1) j m u b c pm pu
+        (by rw [regs]; simp [upd,ne,hp]; omega) hb (eq ▸ run)
+      exact Runs.seq pre (Runs.nz pm pu (by rw [regs]; simp [upd]) ih)
+
+/-- Any terminating block derivation whose blocks respect a local bound
+inherits it at every ISA prefix, including branch, test and back-edge PCs. -/
+theorem BSteps.bounded {I P : MSt → Prop} {tag tmp : Nat} {bs : List Stmt}
+    {s t : MSt} {c : Cost Res} (h : BSteps tag tmp bs s t c)
+    (ne : tag ≠ tmp) (scratch : ∀ s v, P s → P {s with regs := upd s.regs tmp v})
+    (weaken : ∀ s, I s → P s) (blocks : BlocksBounded I P tag tmp bs)
+    (start : I s) (halt : t.regs tag = 0) :
+    ∀ pc u d, Steps (compile (dispatch tag tmp bs)) 0 s pc u d → P u ∧ d ≤ c + brC := by
+  suffices certified : Runs P (dispatch tag tmp bs) s t (c + brC) by
+    intro pc u d prefixRun
+    have all := certified (codeAt_self _)
+    rw [Int.zero_add] at all
+    exact all.prefixes (fetch_end _) prefixRun
+  induction h with
+  | refl =>
+    intro C p hc
+    simp only [dispatch, compile] at hc ⊢
+    have hb := Checked.one hc.left.left (weaken _ start) (weaken _ start)
+    simp only [stepI, halt, ite_true] at hb
+    rw [Cost.zero_add]
+    exact hb.cast rfl (by simp; omega)
+  | @step s v t k b a d hp hb he _ ih =>
+    obtain ⟨pv,body⟩ := blocks _ _ _ _ _ start hp hb he
+    have one : Runs P (disp tag tmp 1 bs) s v (dcost k a) :=
+      disp_checked ne scratch bs 1 k s v b a (weaken _ start) (weaken _ pv) (by omega) hb body
+    intro C p hc
+    rw [Cost.add_assoc _ d brC]
+    exact (Runs.iter hc (weaken _ start) (weaken _ pv) (by omega) one).trans (ih pv halt hc)
 
 /-- The next free stack word may equal the exclusive upper limit. -/
 def InStack (lo hi : Nat) (s : MSt) := lo ≤ s.regs 2 ∧ s.regs 2 ≤ hi
