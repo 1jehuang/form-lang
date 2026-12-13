@@ -6,14 +6,16 @@ All three surfaces matched scalar DP and produced identical dispatch traces and 
 
 ## Active algorithm vs full-sweep control
 
-| Resource | Full control | Corridor | + Alphabet | Total saved |
-|---|---:|---:|---:|---:|
-| Vector block-steps | 184,613 | 162,501 | 155,751 | 28,862 |
-| Of which: nine-word windows | 81,000 | 60,480 | 60,480 | 20,520 |
-| External carry slots read | 104,250 | 85,279 | 85,279 | 18,971 |
-| External carry slots written | 104,250 | 86,385 | 86,385 | 17,865 |
+| Resource | Full control | Corridor | + Alphabet | + Frontier | Total saved |
+|---|---:|---:|---:|---:|---:|
+| Vector block-steps | 184,613 | 162,501 | 155,751 | 151,941 | 32,672 |
+| Of which: nine-word windows | 81,000 | 60,480 | 60,480 | 56,670 | 24,330 |
+| External carry slots read | 104,250 | 85,279 | 85,279 | 81,469 | 22,781 |
+| External carry slots written | 104,250 | 86,385 | 86,385 | 82,575 | 21,675 |
 
 The alphabet certificate avoided 6,750 additional Myers steps. Its own C++ SIMD scan costs time but is not a Myers block-step. The full control has neither shortcut.
+
+The right frontier reuses already computed lane scores (`MyersFrontier.block_certificate`) and avoids 3,810 more vector steps. The left margin and trial acceptance threshold are unchanged.
 
 The corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`) and skewed groups (`MyersSkew.forward_tile_exact`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.
 
@@ -64,16 +66,16 @@ The isolated vertical transfer needs **3 Boolean gates and uses 3** (zero gap). 
 | Resource | Observed or reconstructed | Optimality gap |
 |---|---:|---|
 | Assembly kernel invocations | 182 | Unknown |
-| Assembly instructions, kernels only | 3,587,013 | Unknown |
-| Profile bytes loaded | 4,984,032 | Unknown |
-| Carry bytes loaded + stored | 10,986,496 | Unknown |
+| Assembly instructions, kernels only | 3,481,603 | Unknown |
+| Profile bytes loaded | 4,862,112 | Unknown |
+| Carry bytes loaded + stored | 10,498,816 | Unknown |
 | Register-only handoffs | 7,801 | Unknown |
 | End-to-end CPU cycles | Not measured here | Unknown |
-| Sys AVX2 median | 263.844 µs | Unknown |
-| asm! AVX2 median | 265.383 µs | Unknown |
-| x86! AVX2 median | 264.811 µs | Unknown |
+| Sys AVX2 median | 307.240 µs | Unknown |
+| asm! AVX2 median | 307.686 µs | Unknown |
+| x86! AVX2 median | 307.592 µs | Unknown |
 
-Timing source: `b9ee9b42aa7244058d82087dd656c1eb`, core 3, 33 calls per surface, revision `1c2e9e761`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
+Timing source: `b897ed234ea64390a02cafef0e671197`, core 3, 33 calls per surface, revision `de7d64703`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
 
 Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Kernel counts exclude C++ planning, profile construction, boundary initialization, output and calls into assembly.
 

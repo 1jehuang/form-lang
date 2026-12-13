@@ -53,6 +53,12 @@ lake env lean --run experiments/levenshtein/CheckSimd.lean
 
 See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
 
+### Score-driven frontier
+
+On the long equal-length groups, the driver uses completed block scores
+as a lower bound for subsequent off-diagonal exits. See the [proof and
+measurements](frontier/README.md). Use `--frontier` for a matched control.
+
 ### Exact diagonal corridor
 
 [Mixed-length batches](skew/README.md) use separate provably safe left and right margins.

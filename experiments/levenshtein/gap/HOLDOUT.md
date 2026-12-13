@@ -2,18 +2,20 @@
 
 88 words · 3,828 pairs · checksum 1,454,164 · ordered input `5f2b0ceda07c`
 
-All three surfaces matched scalar DP and produced identical dispatch traces and 10,885-byte kernel sections. The driver resolves 1,937 repeated-byte pairs separately. The model covers the remaining **1,891 pairs**.
+All three surfaces matched scalar DP and produced identical dispatch traces and 10,885-byte kernel sections. The driver resolves 1,937 repeated-byte pairs separately. The full control models the remaining **1,891 pairs**.
 
 ## Active algorithm vs full-sweep control
 
-| Resource | Full control | Corridor | + Alphabet | Total saved |
-|---|---:|---:|---:|
-| Vector block-steps | 934,613 | 758,837 | 740,087 | 194,526 |
-| Of which: nine-word windows | 0 | 0 | 0 | 0 |
-| External carry slots read | 708,750 | 558,765 | 558,765 | 149,985 |
-| External carry slots written | 708,750 | 562,947 | 562,947 | 145,803 |
+| Resource | Full control | Corridor | + Alphabet | + Frontier | Total saved |
+|---|---:|---:|---:|---:|---:|
+| Vector block-steps | 934,613 | 758,837 | 740,087 | 708,212 | 226,401 |
+| Of which: nine-word windows | 0 | 0 | 0 | 0 | 0 |
+| External carry slots read | 708,750 | 558,765 | 558,765 | 526,890 | 181,860 |
+| External carry slots written | 708,750 | 562,947 | 562,947 | 531,072 | 177,678 |
 
 The alphabet certificate avoided 18,750 additional Myers steps. Its own C++ SIMD scan costs time but is not a Myers block-step. The full control has neither shortcut.
+
+The right frontier reuses already computed lane scores (`MyersFrontier.block_certificate`) and avoids 31,875 more vector steps. The left margin and trial acceptance threshold are unchanged.
 
 The corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`) and skewed groups (`MyersSkew.forward_tile_exact`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.
 
@@ -39,6 +41,7 @@ Lean demand: 214,563,904 padded bit-updates and 2,758,618 lane handoffs. Each ro
 | Vector block-steps | 881,465 | 53,148 | 43,324 |
 | Logical handoffs | 690,751 | 25,800 | 1,096 |
 | Joint score | 1,572,216 | 78,948 | 16,855 |
+| Calibrated milli-points | 4,097,439,781 | 218,815,577 | 70,619,107 |
 
 Fixed direction means the shorter word is always the pattern. The last column is a difference between bounds, **not** a guaranteed saving. Mixing orientations can increase profile and scheduling costs.
 
@@ -51,16 +54,16 @@ The isolated vertical transfer needs **3 Boolean gates and uses 3** (zero gap). 
 | Resource | Observed or reconstructed | Optimality gap |
 |---|---:|---|
 | Assembly kernel invocations | 494 | Unknown |
-| Assembly instructions, kernels only | 18,577,069 | Unknown |
-| Profile bytes loaded | 23,682,784 | Unknown |
-| Carry bytes loaded + stored | 71,789,568 | Unknown |
+| Assembly instructions, kernels only | 17,695,194 | Unknown |
+| Profile bytes loaded | 22,662,784 | Unknown |
+| Carry bytes loaded + stored | 67,709,568 | Unknown |
 | Register-only handoffs | 7,801 | Unknown |
 | End-to-end CPU cycles | Not measured here | Unknown |
-| Sys AVX2 median | 1717.400 µs | Unknown |
-| asm! AVX2 median | 1718.510 µs | Unknown |
-| x86! AVX2 median | 1721.470 µs | Unknown |
+| Sys AVX2 median | 1295.240 µs | Unknown |
+| asm! AVX2 median | 1296.390 µs | Unknown |
+| x86! AVX2 median | 1295.070 µs | Unknown |
 
-Timing source: `303870b195674faca81b96a4ff14dafc`, core 3, 33 calls per surface, revision `50761c79d`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
+Timing source: `73cb70b3edde463a8a78435154f5d851`, core 3, 33 calls per surface, revision `fa789fdad`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
 
 Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Kernel counts exclude C++ planning, profile construction, boundary initialization, output and calls into assembly.
 

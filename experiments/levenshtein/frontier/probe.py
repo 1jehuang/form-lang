@@ -12,9 +12,18 @@ BASE = HERE.parent
 ROOT = BASE.parents[1]
 
 
+LEFT = "--left" in sys.argv
+
+
 def src(file):
     return check_output(
-        ["git", "show", "12cf30d:experiments/levenshtein/" + file], text=True, cwd=ROOT
+        [
+            "git",
+            "show",
+            ("de7d647" if LEFT else "12cf30d") + ":experiments/levenshtein/" + file,
+        ],
+        text=True,
+        cwd=ROOT,
     )
 
 
@@ -22,6 +31,32 @@ def once(s, a, b):
     if s.count(a) != 1:
         raise ValueError(a)
     return s.replace(a, b)
+
+
+def generate_left(d):
+    code = once(
+        src("bench.cpp"),
+        "  bool frontier = false;",
+        "  bool frontier = false; int policy=0;",
+    )
+    code = once(
+        code,
+        '#include "band/interval.hpp"',
+        src("band/interval.hpp") + "\n" + (HERE / "left.hpp").read_text(),
+    )
+    for name, offset, streams in [
+        ("packing/packing.hpp", "p", "3"),
+        ("symmetry/cyclic.hpp", "b*64", "streams"),
+    ]:
+        body = once(
+            src(name), "      Frontier edge;", "      Frontier edge; Left left;"
+        )
+        call = f"edge.cut(band,{offset},{streams},carry,score,kernel.frontier)"
+        body = once(
+            body, call, f"left.trim({call},band,{offset},{streams},carry,kernel.policy)"
+        )
+        code = once(code, f'#include "{name}"', body)
+    (d / "probe.cpp").write_text(code)
 
 
 def generate(d):
@@ -60,7 +95,7 @@ def generate(d):
 
 
 def race(d, paths):
-    generate(d)
+    generate_left(d) if LEFT else generate(d)
     run(
         ["lake", "build", "FormLang.Experiments.MyersFused"],
         cwd=ROOT,
@@ -68,7 +103,7 @@ def race(d, paths):
         stdout=DEVNULL,
     )
     run(["lake", "env", "lean", "--run", BASE / "Emit.lean", d], cwd=ROOT, check=True)
-    modes = [0, 1, 2, 3, 4, 18, 26, 34, 42]
+    modes = [0, 1, 2, 4, 8, 16] if LEFT else [0, 1, 2, 3, 4, 18, 26, 34, 42]
     (d / "variants.hpp").write_text(
         "const Kernel variants[] = {"
         + ",".join(f"[]{{auto k=nativeCode;k.policy={m};return k;}}()" for m in modes)
@@ -124,4 +159,4 @@ def race(d, paths):
 if __name__ == "__main__":
     os.environ["PATH"] = str(Path.home() / ".elan/bin") + ":" + os.environ["PATH"]
     with TemporaryDirectory(dir=os.environ.get("JCODE_SCRATCH_DIR")) as tmp:
-        race(Path(tmp), sys.argv[1:])
+        race(Path(tmp), [x for x in sys.argv[1:] if x != "--left"])
