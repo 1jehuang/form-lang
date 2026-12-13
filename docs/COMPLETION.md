@@ -61,11 +61,11 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## M1: Self-hosting
 
-[Native fixed point, gates and remaining assumptions](M1-FIXED-POINT.md), `33b51de`.
+[Native fixed point, gates and remaining assumptions](M1-FIXED-POINT.md), `6ef82af`.
 
 - [x] M1.1 Move total prefix and raw-record validation into the production Sys compiler. `Validated.check_spec`.
 - [x] M1.2 Prove all-input parser, AST and Form code generation agreement including malformed bytes. `NativeBootstrap.agreement` on framed input, `load_text` for byte ingress.
-- [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water. `Resource.pipeline_checked` and `handoff` prove bounds. `machine_validated` covers the complete validator and `machine_reject` proves the malformed-input path without a trace premise. Safety after validation for accepted sources remains open.
+- [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water. `Resource.pipeline_checked` and `handoff` prove bounds. `machine_serialized` covers validation and serialization, and `machine_reject` proves malformed-input rejection without a trace premise. Safety after serialization remains open.
 - [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation. `cold_commit` proves both cursor guards, all cell bounds and modeled single-file publication. [Descriptor-based publication](M1-IO.md) is tested, not a proof of Python or the OS.
 - [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. `reference_elf` and `self_reference` cover emitted bytes. `machine_twice` links boot, decoded payload and trap dispatch under `checkMapped`. Live hardware, trap delivery and monitor I/O remain outside the proof.
 - [x] M1.6 Rebuild native compiler ELF byte-identically through two self-hosted generations. `scripts/bootstrap.sh` and `two_native_generations`.

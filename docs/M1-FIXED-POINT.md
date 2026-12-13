@@ -1,4 +1,4 @@
-# Native self-hosting: acceptance at `33b51de`
+# Native self-hosting: acceptance at `6ef82af`
 
 The executable input is `bootstrap/native.elf`. The compiler source is
 `bootstrap/native.txt`, the checked-in textual form of the Sys program
@@ -27,7 +27,7 @@ pinned bootstrap fixtures. Its independent `--text` parser is a test control.
 
 ## Observed results
 Both the isolated kit and the full reference gate passed from a fresh
-`git archive 33b51de` with no workspace build cache or uncommitted files.
+`git archive 6ef82af` with no workspace build cache or uncommitted files.
 
 * The 30,566-byte compiler source compiles to 3,390 Form instructions and
   5,555 RV64 words including ECALL. The complete file is 42,700 bytes.
@@ -41,8 +41,8 @@ Both the isolated kit and the full reference gate passed from a fresh
   five non-self ELF images, checked 644 literal cases, a maximal text span,
   16 native rejection controls and 16,518 legacy prefix decisions. The handler
   gate checked 1,984 bytes and nine negative controls.
-* `scripts/NativeAudit.lean` checked the transitive axioms of 6,746 declarations
-  in 101 imported FormLang modules, including private helpers. The allowlist
+* `scripts/NativeAudit.lean` checked the transitive axioms of 6,784 declarations
+  in 104 imported FormLang modules, including private helpers. The allowlist
   is `propext`, `Classical.choice`, `Quot.sound`. Counts are snapshot-specific.
 
 ## What the proofs cover
@@ -77,8 +77,8 @@ contract. Native payloads are limited to `0xEC000` bytes including ECALL.
 
 ## Reloading the compiler from its own bytes
 
-`NativeBootstrap.machine_validated` proves cold boot and the **entire validation
-of the printed compiler source** without a safety premise. The earlier 512-step
+`NativeBootstrap.machine_serialized` proves cold boot, validation and **complete
+serialization of the printed compiler source** without a safety premise. The earlier 512-step
 `machine_prefix` remains a separate finite control. The stronger result uses
 induction over the remaining text, not kernel evaluation of a longer trace.
 
@@ -91,6 +91,14 @@ induction over the remaining text, not kernel evaluation of a longer trace.
   original data memory. Instrumenting the Form replay at `validatedPC` observed
   1,608,088 instructions before this boundary. The count is a measurement,
   not a hypothesis or conclusion of the theorem.
+* `FrontSafe.front_safe` carries the remaining numeral bounds and write cursor
+  through the streaming loop, including padding writes and the final flush.
+  `serialized_safe` links the validator's successful branch to that loop for
+  any admitted source. `machine_serialized` proves that decoded RV64 execution
+  leaves exactly `ser program` in memory and the correct exclusive end in x7.
+  On self-input the replay reached Form PC 820 after 3,116,665 steps with
+  17,810 serialized words. These numbers are observations. The proof ends at
+  the semantic boundary before the serialized-span guard, regardless of fuel.
 * `machine_reject` covers every span-admitted byte list that fails parsing or
   word bounds. It proves decoded execution from boot through ECALL and monitor
   dispatch with both cursors zero and preservation of the previous artifact in
