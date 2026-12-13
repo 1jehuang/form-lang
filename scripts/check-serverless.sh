@@ -19,6 +19,9 @@ scripts/kprocess/check.sh
 bash scripts/kproc/check.sh
 python3 scripts/kjournal/check.py
 scripts/kserial/test.sh
+scripts/krx/test.sh
+scripts/kowned/run.sh
+scripts/kpartition/check.sh
 lake env lean --run scripts/kreceipt/Test.lean .lake/serverless/paired.elf
 bash scripts/kbootquota/check.sh .lake/serverless/paired.elf
 scripts/kclone/run.sh
@@ -32,4 +35,5 @@ python3 scripts/kreset/linked.py
 python3 scripts/kpages/test.py .lake/serverless/paired.elf
 python3 -m unittest discover -s scripts/serverless -v
 python3 scripts/serverless/soak.py --boots 20 --seed 17
+python3 -B scripts/formservice/test_review.py
 printf 'Form serverless development checks passed. Production release remains blocked.\n'
