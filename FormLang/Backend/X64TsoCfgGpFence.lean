@@ -1,5 +1,6 @@
 import FormLang.Backend.X64TsoCfgGp
 import FormLang.Sys.TsoControlProjection
+import FormLang.Backend.X64GuardBytes
 
 /-! Automatic fence placement followed by the dynamic GP-relative CFG
 lowering. Native traces may interleave foreign 64-bit writes to any physical
@@ -101,5 +102,75 @@ theorem load_drained {g s m xs} (ok : Admitted s) (mem : s.mem = view g m)
     obtain ⟨t,ht,rfl⟩ := List.mem_map.mp hw
     exact empty t ht
   rw [buf,src]; rfl
+
+private instance (i : XInstr) : Decidable (XOk i) := by
+  cases i <;> simp only [XOk] <;> infer_instance
+
+/-- Byte admission for the fenced GP-relative image: every instruction,
+including each `lea T,[GP+8*a]`, has valid register fields and no RET sentinel. -/
+def emit (p : List Control.Instr) : Option (List UInt8) := do
+  let code := lower (place p)
+  guard (code.all (fun i => decide (XOk i) && i != .ret))
+  (encFrom code 0 code).toOption
+
+def admit (p : List Control.Instr) (bytes : List UInt8) := decide (emit p = some bytes)
+
+theorem decoded {p bytes} (ok : admit p bytes) :
+    let code := lower (place p)
+    ∀ k (hk : k < code.length),
+      dec ((bytes.map UInt8.toNat).drop (bpos code k)) =
+        some (withRel (relAt code k code[k]) code[k],blen code[k]) := by
+  intro code
+  have h := of_decide_eq_true ok
+  unfold emit at h
+  change (do guard (code.all (fun i => decide (XOk i) && i != .ret));
+              (encFrom code 0 code).toOption) = some bytes at h
+  simp [_root_.guard] at h
+  split at h
+  · rename_i fields
+    cases eq : encFrom code 0 code with
+    | error => simp [eq,Except.toOption] at h
+    | ok bs =>
+      simp [eq,Except.toOption] at h
+      subst bs
+      obtain ⟨_,atPC⟩ := encodeAll_dec eq (fun i hi => (fields i hi).1)
+      exact fun k hk => (atPC k hk).1
+  · cases h
+
+theorem image_at {a xs} (tr : Prefix.Trace EnvStep a xs) {x} (seen : x ∈ xs) :
+    x.cpus.map Cpu.image = a.cpus.map Cpu.image := by
+  induction tr with
+  | stop => cases List.mem_singleton.mp seen; rfl
+  | next act rest ih =>
+    rcases List.mem_cons.mp seen with rfl | seen
+    · rfl
+    rw [ih seen]
+    rcases act with act | ⟨eq,_⟩
+    · exact GuardTrace.image_at (.next act (.stop _)) (by simp)
+    · rw [eq]
+
+/-- Bytes-checked: at every native load the admitted bytes decode to that
+MOV and the local FIFO is drained, under foreign writes to any cell. -/
+theorem load_bytes {g s m xs} (ok : Admitted s) (mem : s.mem = view g m)
+    (safe : Safe g (transform s)) (empty : ∀ u ∈ s.cpus, u.buf = [])
+    (tr : Prefix.Trace EnvStep (compileMachine g (transform s) m) xs)
+    {x} (seen : x ∈ xs) (j : Nat) (hx : j < x.cpus.length) (hs : j < s.cpus.length)
+    {bytes} (adm : admit s.cpus[j].image bytes) {d a}
+    (ld : fetch x.cpus[j] = some (.ld d a)) :
+    x.cpus[j].buf = [] ∧ dec ((bytes.map UInt8.toNat).drop (bpos x.cpus[j].image x.cpus[j].pc.toNat)) =
+      some (.ld d a,blen (.ld d a)) := by
+  refine ⟨load_drained ok mem safe empty tr seen (List.getElem_mem hx) ld,?_⟩
+  have atPC := congrArg (fun codes => codes[j]?) (image_at tr seen)
+  simp [compileMachine,compileCpu,transform,instrument,List.getElem?_eq_getElem hx,
+    List.getElem?_eq_getElem hs] at atPC
+  unfold fetch fetchX at ld
+  split at ld
+  · obtain ⟨hk,eq⟩ := List.getElem?_eq_some_iff.mp ld
+    have info := decoded adm
+    rw [← atPC] at info
+    have got := info _ hk
+    rw [eq] at got
+    exact got
+  · contradiction
 
 end FormLang.Backend.X64.TsoCfg.Gp.Fenced

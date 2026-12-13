@@ -242,3 +242,6 @@ runs with an empty local FIFO. It assumes the source is clean, starts with
 empty FIFOs, and satisfies `Safe` for the transformed program. The regression
 checks that placement keeps programs clean, that it emits an MFENCE before a
 store-then-load pair, and that the unfenced lowering has none.
+`Fenced.load_bytes` adds byte admission (`Fenced.admit`): at every native load
+in such a trace the admitted bytes decode to that MOV at its certified offset.
+Index register 4 is refused by the encoder check rather than re-encoded.

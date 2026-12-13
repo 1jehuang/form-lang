@@ -18,9 +18,14 @@ example : (lower (place prog)).contains .mfence = true := by decide +kernel
 /-- Control: without placement no MFENCE is emitted. -/
 example : (lower prog).contains .mfence = false := by decide +kernel
 
+/-- The whole fenced GP-relative image encodes; LEA with SIB index r2 included. -/
+example : (Fenced.emit prog).isSome = true := by decide +kernel
+/-- Control: an index register of 4 (RSP) is refused, not silently re-encoded. -/
+example : (Fenced.emit [.effect (.basic (.ld 3 4))]).isSome = false := by decide +kernel
+
 open Lean in
 run_meta do
-  for n in #[``Fenced.place_clean, ``Fenced.at_load, ``Fenced.load_drained] do
+  for n in #[``Fenced.place_clean, ``Fenced.at_load, ``Fenced.load_drained, ``Fenced.load_bytes] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
