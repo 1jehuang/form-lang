@@ -1,0 +1,47 @@
+import FormLang.Architecture.BootInputWitness
+
+/-!
+Static observation only. From the repository root with the paired template:
+  lake build FormLang.Architecture.BootInputWitness
+  scripts/check-proof.py scripts/proof-witness/Check.lean
+The Lean evaluator reads the ELF once as data. No file is patched on disk.
+-/
+open FormLang.Architecture FormLang.Architecture.BootInputWitness
+open FormLang.Backend.X64 FormLang.Sys.KBootPages
+
+#print axioms validate_iff
+#print axioms reject_gas
+
+-- The same 259 little-endian words as scripts/serverless/paired.py:encode
+-- for a one-byte program with gas 1. All high bytes and padding are zero.
+private def stage (b : ByteArray) (t : Tenant) (arg op : UInt8) : ByteArray :=
+  let off := Placement.fileBase t
+  let record : ByteArray := ⟨Array.replicate (259 * 8) 0⟩
+  let record := (((record.set! 0 arg).set! 8 1).set! 16 1).set! 24 op
+  b.extract 0 off ++ record ++ b.extract (off + record.size) b.size
+
+private def reject (b : ByteArray) (off : Nat) (name : String)
+    (gate : ByteArray → Bool) : IO Unit := do
+  let changed := b.set! off (b[off]! ^^^ 1)
+  if gate changed || validate changed then
+    throw <| IO.userError s!"unexpected acceptance: {name} at {off}"
+
+#eval show IO Unit from do
+  let template ← IO.FS.readBinFile ".lake/serverless/paired.elf"
+  let b := stage (stage template .a 41 1) .b 0 2
+  unless b.size == template.size && validate b do
+    throw <| IO.userError "staged image failed admission"
+  IO.println s!"PASS: {b.size} bytes, A=(41,[1]), B=(0,[2]), both gas=1"
+  reject b 0x19050 "linked invoke" PairedImage.accept
+  reject b 0x1383 "receipt" Receipt.accept
+  reject b 0x19034 "shared shim" Guest.Shim.check
+  for t in [Tenant.a, .b] do
+    let off := Placement.fileBase t
+    reject b (off + 8192 + 2029 * 8) "saved R12" (fun x => Placement.layout x t)
+    reject b (off + 16) "gas" ServiceCertificate.accept
+    reject b (off + 25) "non-byte payload" ServiceCertificate.accept
+    -- A different well-formed job is service-valid, but not this witness.
+    let changed := b.set! off (b[off]! ^^^ 1)
+    unless ServiceCertificate.accept changed && !validate changed do
+      throw <| IO.userError s!"request pin failed at {off}"
+  IO.println "PASS: linked code, receipt, shim, both layouts, gas, payloads and request pins"
