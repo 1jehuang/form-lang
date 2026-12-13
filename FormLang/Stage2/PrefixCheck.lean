@@ -1,4 +1,5 @@
 import FormLang.Stage2.Bootstrap
+import FormLang.Stage2.Canonical
 
 /-! Stackless text admission before the production streaming compiler erases
 token boundaries. The check stops at the first complete statement. Trailing
@@ -18,9 +19,7 @@ def scan : Nat → List Tok → Option (List Tok)
       have short : rest.length ≤ ts.length := by
         obtain ⟨eq,_⟩ := nums_spec _ _ _ _ h
         rw [eq]; simp
-      match decodeAll ws with
-      | some code => if assemble code = ws then scan n rest else none
-      | none => none
+      if records ws then scan n rest else none
     | none => none
   | n+1, .kw .L :: .num _ :: .num _ :: ts
   | n+1, .kw .R :: .num _ :: .num _ :: ts
@@ -78,16 +77,20 @@ private theorem asm_case (n k : Nat) (ts : List Tok) :
   | some v =>
     obtain ⟨ws,rest⟩ := v
     obtain ⟨eq,_⟩ := nums_spec _ _ _ _ hn
+    have reduce (j : Nat) : scan (j+1) (.kw .A :: .num k :: ts) =
+        if records ws then scan j rest else none := by
+      clear eq
+      rw [scan]; split <;> simp_all
     dsimp only
     cases hd : decodeAll ws with
-    | none => simp [Correct,scan]; intro j; split <;> simp_all
+    | none => simp [Correct,reduce,records_iff,hd]
     | some code =>
       by_cases h : assemble code = ws
       · simp only [h,ite_true]
         apply leaf
         · rw [eq]; simp; omega
-        · clear eq; intro j; rw [scan]; split <;> simp_all
-      · simp [Correct,scan,h]; intro j; split <;> simp_all
+        · intro j; rw [reduce,ite_eq_left (records_iff ws |>.mpr ⟨code,hd,h⟩)]
+      · simp [Correct,reduce,records_iff,hd,h]
 
 private theorem correct (n : Nat) : ∀ ts : List Tok, ts.length ≤ n → Correct ts (parseN n ts) := by
   induction n with
