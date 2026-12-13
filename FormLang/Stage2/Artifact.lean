@@ -1,4 +1,5 @@
 import FormLang.Stage2.PrefixCheck
+import FormLang.Stage2.Resource
 import FormLang.Backend.Rv64
 
 /-! Byte strings and single-file publication for the bootstrap adapter.
@@ -35,7 +36,7 @@ theorem cells_framed (data : Bytes) :
 
 /-- Adapter span check, before checking the statement prefix. -/
 def input (data : Bytes) : Option Bytes :=
-  if 0 < data.length ∧ data.length ≤ 131072 ∧ 0 ∉ data then some (framed data) else none
+  if 0 < data.length ∧ data.length ≤ Resource.maxText ∧ 0 ∉ data then some (framed data) else none
 
 private theorem loaded (m : Nat → Nat) (ws : List Nat) :
     At (loadImg m TXT ws) TXT ws := by
@@ -68,7 +69,7 @@ theorem text_checked {data file : Bytes} (ok : input data = some file) (st : MSt
       have : b = 0 := UInt8.toNat_inj.mp hz
       exact h.2.2 (this ▸ hb)
     · exact loaded _ _
-    · simp only [TXT, IN, codes, List.length_map]; omega
+    · simp only [TXT, IN, codes, List.length_map]; unfold Resource.maxText at h; omega
   · contradiction
 
 /-- Read exactly the words selected by the validated output cursor. -/
@@ -148,5 +149,55 @@ theorem finish_exact {m : Nat → Nat} {p : Stmt} {size : Nat}
   dsimp only
   rw [ite_eq_left span, cursor, Nat.add_sub_cancel_left, dump_exact imageOK]
   cases stage <;> cases r <;> simp only [publish, byte_length] <;> simp <;> split <;> simp_all
+
+/-- File-level reference behavior, including errors before the first write. -/
+def reference (data : Bytes) (prior stage : Option Bytes) (r : Bool) : Bool × Option Bytes :=
+  if input data = none then (false, prior) else
+  match parse (codes data) with
+  | none => (false, prior)
+  | some p =>
+    let bytes := (assemble (compile p)).flatMap (le · 8)
+    if stage = some bytes ∧ r then
+      (true, some bytes) else (false, prior)
+
+/-- All source files under the `PrefixCheck` + Form ISA model, not the
+separate native guest or finite-word implementation. Either a preflight rejects,
+or the fetched Form compiler runs and the cursor-driven publisher implements
+the file reference, for every stage result and rename outcome. -/
+theorem file_contract (data : Bytes) (st : MSt) (prior stage : Option Bytes) (r : Bool) :
+    match (input data).bind cells, PrefixCheck.scan 1 (lex (codes data)) with
+    | some ws, some _ =>
+      let start := {st with mem := loadImg st.mem TXT ws}
+      ∃ out cost, StepsF (fetchW (loadImg start.mem OUT (assemble (compile pipeline))) OUT
+        (compile pipeline).length) 0 start (compile pipeline).length out cost ∧
+        finish out.mem data.length prior stage r = reference data prior stage r
+    | _, _ => reference data prior stage r = (false, prior) := by
+  cases hi : input data with
+  | none => simp [reference, hi]
+  | some file =>
+    obtain ⟨ws, hc, _, run⟩ := text_checked hi st
+    simp only [Option.bind_some, hc, reference, hi, reduceCtorEq, ↓reduceIte]
+    dsimp only at run
+    cases hs : PrefixCheck.scan 1 (lex (codes data)) <;> rw [hs] at run
+    · simp [show parse (codes data) = none from run]
+    obtain ⟨out, cost, steps, result⟩ := run
+    refine ⟨out, cost, steps, ?_⟩
+    cases hp : parse (codes data) <;> rw [hp] at result
+    · exact rejected result _ _ _ _
+    rename_i p
+    obtain ⟨imageOK, cursor⟩ := result
+    have bound : (compile p).length ≤ data.length := by
+      simpa [codes] using (Resource.parse_bounds hp).2.1
+    exact finish_exact imageOK cursor bound prior stage r
+
+/-- Narrowing the native guest's entire ELF, after the count is validated.
+No high bits are silently truncated. `none` represents a failed uint32 pack. -/
+def packElf (ws : List Nat) : Option Bytes :=
+  if ws.all (· < 2^32) then some (words32 ws) else none
+
+theorem packElf_exact (ws : List Nat) (bytes : Bytes) :
+    packElf ws = some bytes ↔ (∀ w ∈ ws, w < 2^32) ∧ bytes = words32 ws := by
+  simp [packElf, List.all_eq_true]
+  exact fun _ => eq_comm
 
 end FormLang.Stage2.Artifact
