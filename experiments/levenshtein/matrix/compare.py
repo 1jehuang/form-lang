@@ -21,7 +21,7 @@ ROOT = Path(sys.argv[1]).resolve()
 TOOLS = Path(sys.argv[2]).resolve()
 CPU = sys.argv[3]
 selected = set(sys.argv[4:])
-RUST = "Rust AVX2 Myers"
+RUST = "Rust (edlib)"
 if "Rust" in selected:
     selected.remove("Rust")
     selected.add(RUST)
@@ -85,7 +85,7 @@ def time_row(name, cmd, csv=False, units_per_ms=1, count=3):
             raise ValueError(rows)
         samples = [float(r[0]) / units_per_ms for r in rows[-count:]]
         timings[name] = statistics.median(samples)
-        origin = ({"validation": "pairwise DP and checksum 554324", "shortcut": "unary",
+        origin = ({"validation": "pairwise DP and checksum 554324", "crate": "rust-edlib 0.7.1", "api": "distance_with_hint(max_len)",
                    "compiler": sp.check_output(["rustc", "--version"], text=True).strip()}
                   if name == RUST else {"validation": "checksum 554324", "upstream": REV})
         if name == "Zig AVX2 Myers":
@@ -242,9 +242,14 @@ time_row("Ruby", container + ["ruby", "/src/timer.rb"] + words)
 # Keep the fastest contenders close in time. The executable measures only
 # distance computation, not file parsing, validation, or process startup.
 if not selected or RUST in selected:
-    run("rustc", "--edition=2021", "-O", "-C", "target-cpu=native",
-        HERE / "rust_simd.rs", "-o", "rust-simd")
-    time_row(RUST, pin + ["./rust-simd", "words"], count=33)
+    # Keep compilation outside timing; use only the independent public scorer.
+    target = work / "public-target"
+    sp.run(
+        [os.environ.get("CARGO", "cargo"), "build", "--release", "--locked",
+         "--manifest-path", HERE / "rust-public/Cargo.toml", "--target-dir", target],
+        env=dict(os.environ, RUSTFLAGS="-C target-cpu=native"), check=True,
+    )
+    time_row(RUST, pin + [target / "release/rust-public-lev", "words", "rust-edlib-hint"], count=33)
 if not selected or "Form" in selected:
     result = sp.check_output(pin + [HERE.parent / "run.sh", work / "words"], text=True,
                              env=dict(os.environ, LEV_PARENT_RUN=history.run_id, LEV_HISTORY=str(LOG)))
