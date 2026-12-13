@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Backend.X64GuardBase
+import FormLang.Backend.X64GuardSetup
 
 namespace FormLang.Backend.X64.TsoCfg.GuardTrace.Regression
 open Isa Sys.Tso Control.Fence
@@ -214,6 +214,28 @@ example : ¬ Base.Ready 4096 ptr (wide (2^61) 0) zero := by
   have bad := h.addresses _ (.head _) 1 rfl
   exact (by decide +kernel : ¬ TsoRefine.va 4096 (2^61) + 7 < W64) bad
 
+private def setupBytes : List UInt8 := [
+  0x49,0xbf,0,0x10,0,0,0,0,0,0, 0x49,0x8d,0x34,0xf7,
+  0x49,0xbf,0,0,0,0,0,0,0,0]
+
+theorem setup_matches : Base.emitSetup 4096 ptr = some setupBytes := by decide +kernel
+example : Base.emitSetup 4097 ptr = none := by decide +kernel
+example : Base.emitSetup (2^64) ptr = none := by decide +kernel
+example : Base.emitSetup 4096 ptr ≠ some (setupBytes.set 13 0x77) := by decide +kernel
+example : Base.pointers (fun _ => true) = [0,1,2,3,5,6,7,8,9,10,11,12] := by decide +kernel
+
+/-- Actual initial machine: address register r1 is word seven before setup. -/
+theorem setup_handoff :
+    let u := rebased.cpus[0]
+    let x := flags (Homes.initRegs u.regs) false
+    let y := execL (Base.setup 4096 ptr) x
+    XSteps (Base.setup 4096 ptr ++ image) 0 x 3 y 3 ∧ x.r 6 = 7 ∧ y.r 6 = 4152 ∧
+      y.m.mem = x.m.mem ∧ y.r GP = 0 := by
+  intro u x y
+  obtain ⟨run,regs,mem,_⟩ := Base.handoff prepared setup_matches u (.head _) x rfl image
+  change y.r = _ at regs
+  refine ⟨run,rfl,?_,mem,?_⟩ <;> rw [regs] <;> decide +kernel
+
 theorem from_word :
     let p := Base.prepare 4096 ptr rebased bytes
     let x := compileMachine (transform (Homes.allocate p))
@@ -261,6 +283,7 @@ run_meta do
   for n in #[``transform_inv, ``observations, ``GuardTrace.compile_trace, ``GuardTrace.load_drained, ``GuardTrace.decoded,
              ``GuardTrace.load_bytes, ``decoded_load, ``replay,
       ``WordInv.run, ``WordInv.safe, ``Homes.checked_trace_words, ``wide_trace,
+      ``Base.setup_decoded, ``Base.handoff, ``Base.launch_trace, ``setup_matches, ``setup_handoff,
       ``Base.certified, ``Base.checked_trace, ``Base.observations, ``Base.address, ``from_word,
       ``Homes.checked_trace, ``Homes.observations, ``mapped, ``allocated_trace] do
     let axs ← collectAxioms n
