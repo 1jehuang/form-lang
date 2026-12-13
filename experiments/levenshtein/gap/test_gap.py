@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from report import SURFACES, account, gap_row, read_trace, timings, verify
+from report import check_trial, SURFACES, account, gap_row, read_trace, timings, verify
 
 
 class ResourceTest(unittest.TestCase):
@@ -53,6 +53,16 @@ class ResourceTest(unittest.TestCase):
             },
             metrics,
         )
+
+    def test_trial_accounting(self):
+        full = {"windows_first": (3, 2250), "windows_next": (30, 22500),
+                "windows_next_last": (3, 2250)}
+        replay = {"windows_first": (4, 1600), "windows_next": (40, 23000),
+                  "windows_next_last": (4, 1600)}
+        check_trial(full, replay, 750)
+        for bad in [(3, 1600), (5, 1600), (4, 3001)]:
+            with self.assertRaises(ValueError):
+                check_trial(full, dict(replay, windows_first=bad), 750)
 
     def test_directions(self):
         # Pattern 65 costs 128 * 128, reversed costs 128 * 65.

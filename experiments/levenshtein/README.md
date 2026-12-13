@@ -56,8 +56,9 @@ See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
 ### Exact diagonal corridor
 
 The [corridor](band/README.md) escapes the full-sweep assumption. Equal-length
-suffixes use only a safe interval of text at each block. On the 72-word input
-this cuts the nine-word work from 81,000 to 63,639 vector steps. The old
+suffixes use a [checked trial radius](adaptive/README.md) and fall back to the
+fixed safe interval if needed. On the 72-word input this cuts the nine-word
+work from 81,000 to 60,480 vector steps. The old
 full-sweep lower bound is not a bound on this algorithm. Use `--corridor` for
 the paired comparison and `--gap` for the two separately traced paths.
 
@@ -155,8 +156,8 @@ the mathematical results.
 
 ### Four simultaneous text streams
 
-The fourth text uses YMM7/8 for its live state. Its carry outputs and those
-of the other three streams reuse YMM2/4 after their last reads in each step.
+The fourth text uses YMM7/8 for its live state. All four streams store raw
+YMM6/5 masks and extract their high bits after loading the next block.
 All surfaces share this final lowering and fall back to three, two or one
 stream when fewer equal-length texts remain. `--quads` compares the three-
 and four-stream limits with the same hybrid shortcut and planner, in three

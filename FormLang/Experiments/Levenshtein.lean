@@ -71,7 +71,7 @@ macro "x86!" "{" lines:(ident (xOperand),* ";")* "}" : term => do
 
 /- Four independent Myers bit vectors. Each call sweeps one 64-bit pattern
    block over the text. rdi = text, rsi = end, rdx = 256 x 4 equality masks,
-   rcx = horizontal carry pairs per text byte, r8 = final Pv/Mv vectors.
+   rcx = raw horizontal masks per text byte (bit 63 live), r8 = final Pv/Mv vectors.
    First block injects +1 as (not PH,MH) = (0,0). Other blocks consume the preceding block's
    outgoing top bits. Final vertical differences sum to distance - text length.
    YMM6 stores complemented PH, including the cross-block carry. See
@@ -88,6 +88,8 @@ def stepBlock (first last second : Bool) :=
   } ++ (if first then "" else x86! {
     vmovdqu ymm14, "[rcx]";
     vmovdqu ymm13, "[rcx+32]";
+    vpsrlq ymm14, ymm14, 63;
+    vpsrlq ymm13, ymm13, 63;
     vpor ymm2, ymm2, ymm13;
   }) ++ x86! {
     vpand ymm5, ymm2, positive;
@@ -104,10 +106,8 @@ def stepBlock (first last second : Bool) :=
     vpandn ymm4, ymm4, positive;
     vpandn ymm6, negative, ymm6;
     vpor ymm5, ymm5, ymm4;
-    vpsrlq ymm7, ymm6, 63;
-    vpsrlq ymm8, ymm5, 63;
-    vmovdqu "[rcx]", ymm7;
-    vmovdqu "[rcx+32]", ymm8;
+    vmovdqu "[rcx]", ymm6;
+    vmovdqu "[rcx+32]", ymm5;
     vpaddq ymm6, ymm6, ymm6;
     vpaddq ymm5, ymm5, ymm5;
   }) ++ (if first then "" else x86! {
@@ -155,10 +155,7 @@ def narrow (code : String) (bits : Nat) :=
     Each byte still advances the shared carry cursor once per stream. -/
 def expandStreams (streams : Nat) (paired : String) : String := Id.run do
   if streams < 3 then return paired
-  -- Once Xh and Eq are consumed, reuse their dead registers for outgoing
-  -- carries. This frees YMM7/8 for the fourth stream across loop iterations.
   let quad := streams == 4
-  let paired := if quad then paired.replace "ymm7" "ymm2" |>.replace "ymm8" "ymm4" else paired
   let marker := "movzx eax, byte ptr [r9]"
   let stop := "cmp rdi, rsi"
   let [before, rest] := paired.splitOn marker | return panic! "expected one second stream"

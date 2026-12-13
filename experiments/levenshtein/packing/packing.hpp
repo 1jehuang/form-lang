@@ -17,45 +17,49 @@ void packed9(const Words& w, size_t start, const Kernel& kernel, Results& out, D
     }
   }
   alignas(64) Word profile[256*8];
+  Band band(len,kernel.clip);
   for (size_t r=0; r<9; r+=3) {
     auto at = [&](size_t k) { return start + (r+k)%9; };
-    int score[3][4]{};
-    for (size_t p=0; p<len; p+=64) {
-      const size_t width = min(size_t(64),len-p);
-      if (high-low <= 32) {
-        // Right-align a partial final block inside the last 64 valid bytes.
-        // Only lanes 0..5 can be read by any of the three windows.
-        for (size_t k=0; k<6; ++k) {
-          const char* src = w[at(k)].data()+p+width-64;
-          auto a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src));
-          auto b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src+32));
-          for (int c=low; c<=high; ++c) {
-            auto key = _mm256_set1_epi8(static_cast<char>(c));
-            uint32_t lo = _mm256_movemask_epi8(_mm256_cmpeq_epi8(a,key));
-            uint32_t hi = _mm256_movemask_epi8(_mm256_cmpeq_epi8(b,key));
-            profile[8*c+k] = (Word(lo) | (Word(hi)<<32)) >> (64-width);
+    int score[3][4];
+    do {
+      memset(score,0,sizeof score);
+      for (size_t p=0; p<len; p+=64) {
+        const size_t width = min(size_t(64),len-p);
+        if (high-low <= 32) {
+          // Right-align a partial final block inside the last 64 valid bytes.
+          // Only lanes 0..5 can be read by any of the three windows.
+          for (size_t k=0; k<6; ++k) {
+            const char* src = w[at(k)].data()+p+width-64;
+            auto a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src));
+            auto b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src+32));
+            for (int c=low; c<=high; ++c) {
+              auto key = _mm256_set1_epi8(static_cast<char>(c));
+              uint32_t lo = _mm256_movemask_epi8(_mm256_cmpeq_epi8(a,key));
+              uint32_t hi = _mm256_movemask_epi8(_mm256_cmpeq_epi8(b,key));
+              profile[8*c+k] = (Word(lo) | (Word(hi)<<32)) >> (64-width);
+            }
+          }
+        } else {
+          memset(profile+8*low,0,64*(high-low+1));
+          for (size_t k=0; k<6; ++k) {
+            const char* src = w[at(k)].data()+p;
+            for (size_t b=0; b<width; ++b)
+              profile[8*(unsigned char)src[b]+k] |= Word(1)<<b;
           }
         }
-      } else {
-        memset(profile+8*low,0,64*(high-low+1));
-        for (size_t k=0; k<6; ++k) {
-          const char* src = w[at(k)].data()+p;
-          for (size_t b=0; b<width; ++b)
-            profile[8*(unsigned char)src[b]+k] |= Word(1)<<b;
-        }
+        const bool last = p+width == len;
+        auto sweep = kernel.windows[p ? (last ? 3 : 2) : (last ? 0 : 1)];
+        Delta d[3];
+        auto text = w[at(4)].data();
+        const auto [lo,hi,incoming] = corridor(len,p,3,carry,band.radius);
+        sweep(text+lo,text+hi,profile,incoming,d,w[at(5)].data()+lo,w[at(6)].data()+lo);
+        // Both ends of the block gain len-hi past hi; their difference is unchanged.
+        Word mask = ~Word(0) >> (64-width);
+        for (size_t t=0; t<3; ++t)
+          for (size_t k=0; k<4; ++k)
+            score[t][k] += popcount(d[t].pos[k]&mask)-popcount(d[t].neg[k]&mask);
       }
-      const bool last = p+width == len;
-      auto sweep = kernel.windows[p ? (last ? 3 : 2) : (last ? 0 : 1)];
-      Delta d[3];
-      auto text = w[at(4)].data();
-      const auto [lo,hi,incoming] = corridor(len,p,3,carry,kernel.clip);
-      sweep(text+lo,text+hi,profile,incoming,d,w[at(5)].data()+lo,w[at(6)].data()+lo);
-      // Both ends of the block gain len-hi past hi; their difference is unchanged.
-      Word mask = ~Word(0) >> (64-width);
-      for (size_t t=0; t<3; ++t)
-        for (size_t k=0; k<4; ++k)
-          score[t][k] += popcount(d[t].pos[k]&mask)-popcount(d[t].neg[k]&mask);
-    }
+    } while (band.retry(score,3));
     for (size_t t=0; t<3; ++t) {
       size_t j = at(4+t);
       for (size_t k=0; k<4; ++k) {

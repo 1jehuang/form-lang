@@ -379,10 +379,18 @@ void tests() {
       check(hybrid(equal,*code),ref,"window dispatch");
     }
   }
+  // A single failing lane must replay the whole rotation, then stay safe.
+  Band trial(750,true);
+  int scores[3][4];
+  for (auto& stream : scores) fill(begin(stream),end(stream),int(2*trial.radius+1)-750);
+  if (trial.retry(scores,3)) throw runtime_error("inclusive trial threshold");
+  ++scores[2][3];
+  if (!trial.retry(scores,3) || trial.radius != 375 || trial.retry(scores,3))
+    throw runtime_error("one retry per suffix");
   // Alternating equal runs, rotations and disjoint alphabets exercise
   // paths near both cut edges. Include nonzero suffix offsets and tails.
   for (int count : {9,25,33}) {
-    int n = count == 9 ? 515 : 131;
+    int n = count == 9 ? 515 : count == 25 ? 513 : 131;
     Words shifted{"prefix"};
     string source(n,0);
     for (char& c : source) c = char(rng()%5);

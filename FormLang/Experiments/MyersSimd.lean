@@ -68,6 +68,8 @@ def sysStep (first last second : Bool) : Builder Unit := do
   unless first do
     putOp (.readCarry 14 0)
     putOp (.readCarry 13 1)
+    putOp (.shr 14 14 63)
+    putOp (.shr 13 13 63)
     assign eq .bor eq 13
   assign mh .band eq pv
   assign ph .bor pv eq
@@ -83,12 +85,9 @@ def sysStep (first last second : Bool) : Builder Unit := do
     assign xh .andNot xh pv
     assign ph .andNot mv ph
     assign mh .bor mh xh
-    let pos ← temp
-    let neg ← temp
-    putOp (.shr pos ph 63)
-    putOp (.shr neg mh 63)
-    putOp (.writeCarry 0 pos)
-    putOp (.writeCarry 1 neg)
+    -- Only the high bit of each raw scratch lane survives the next read.
+    putOp (.writeCarry 0 ph)
+    putOp (.writeCarry 1 mh)
     assign ph .plus ph ph
     assign mh .plus mh mh
   unless first do
@@ -126,7 +125,9 @@ def asmStep (first last second : Bool) : List Op :=
   let p : Reg := if second then 9 else 0
   let m : Reg := if second then 10 else 1
   asm! simd { .lookup 2 second; .bin .bor 3 2 m; } ++
-  (if first then [] else asm! simd { .readCarry 14 0; .readCarry 13 1; .bin .bor 2 2 13; }) ++
+  (if first then [] else asm! simd {
+    .readCarry 14 0; .readCarry 13 1; .shr 14 14 63; .shr 13 13 63; .bin .bor 2 2 13;
+  }) ++
   asm! simd {
     .bin .band 5 2 p; .bin .bor 6 p 2; .bin .plus 4 5 p;
   } ++ (if last then asm! simd {
@@ -134,7 +135,7 @@ def asmStep (first last second : Bool) : List Op :=
     .bin .andNot 6 m 6; .bin .plus 6 6 6;
   } else asm! simd {
     .bin .bor 6 6 4; .bin .andNot 4 4 p; .bin .andNot 6 m 6; .bin .bor 5 5 4;
-    .shr 7 6 63; .shr 8 5 63; .writeCarry 0 7; .writeCarry 1 8;
+    .writeCarry 0 6; .writeCarry 1 5;
     .bin .plus 6 6 6; .bin .plus 5 5 5;
   }) ++
   (if first then [] else asm! simd { .bin .bor 6 6 14; .bin .bor 5 5 13; }) ++

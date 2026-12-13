@@ -6,9 +6,24 @@ struct Corridor {
   Delta* incoming;
 };
 
-inline Corridor corridor(size_t n, size_t p, size_t streams, Delta* carry, bool clip) {
-  if (!clip) return {0,n,carry};
-  const size_t radius=n/2;
+// The trial is a performance heuristic only. A failed batch restarts at
+// n/2 and disables speculation for all remaining batches of this suffix.
+struct Band {
+  size_t length, radius;
+  Band(size_t n, bool clip) : length(n), radius(!clip ? n : n < 512 ? n/2 : n*46/100) {}
+
+  bool retry(const int score[][4], size_t streams) {
+    if (radius >= length/2) return false;
+    int largest = -int(length);
+    for (size_t t=0; t<streams; ++t)
+      for (int delta : score[t]) largest = max(largest, delta);
+    if (int(length)+largest <= int(2*radius+1)) return false;
+    radius = length/2;
+    return true;
+  }
+};
+
+inline Corridor corridor(size_t n, size_t p, size_t streams, Delta* carry, size_t radius) {
   const size_t lo=p>radius ? p-radius : 0;
   const size_t hi=min(n,p+64+radius);
   const size_t previous=min(n,p+radius);

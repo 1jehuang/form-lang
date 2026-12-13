@@ -2,8 +2,12 @@
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from adaptive.normalized import normalized
+
 root = Path(sys.argv[1])
-source = (root / 'native.s').read_text()
+source = normalized((root / 'native.s').read_text())
+(root / 'normalized.s').write_text(source)
 asm = ['.intel_syntax noprefix', '.text']
 header = ['static vector<pair<string, Kernel>> variants() {',
           '  vector<pair<string, Kernel>> runs{{"native", nativeCode}};']

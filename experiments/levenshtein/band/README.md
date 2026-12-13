@@ -1,5 +1,7 @@
 # Escaping the full-sweep floor
 
+**This is the fixed-radius control.** See the [checked adaptive trial](../adaptive/README.md) for the current default.
+
 **Question.** The window packing already filled all four lanes for every
 one of the 36 pairs among the nine long words. Must each lane see every
 text byte at every pattern block? No. This is an application of diagonal

@@ -11,5 +11,5 @@ python3 "$src/carry/generate.py" "$d"
 sed '/^int main(/,$d' "$src/bench.cpp" > "$d/driver.hpp"
 "${CXX:-g++}" -O3 -std=c++20 -mavx2 -mpopcnt -Wall -Wextra -Wl,-z,noexecstack \
   -I"$d" -I"$src" "$src/carry/time.cpp" "$src/matrix/scalar.s" \
-  "$d"/{asm_row.o,sys_row.o,native.s,sys_simd.s,asm_simd.s,variants.s} -o "$d/time"
+  "$d"/{asm_row.o,sys_row.o,normalized.s,sys_simd.s,asm_simd.s,variants.s} -o "$d/time"
 "$d/time" "${inputs[@]}"

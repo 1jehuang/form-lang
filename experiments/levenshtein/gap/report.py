@@ -198,6 +198,27 @@ def gap_row(label, actual, minimum):
     return f"| {label} | {actual:,} | {minimum:,} | {gap:,} | {pct} |"
 
 
+def check_trial(trace, active, n):
+    """Only one complete long-suffix rotation may be retried."""
+    if trace.keys() != active.keys():
+        raise ValueError("missing kernel")
+    extra = {}
+    for name, (calls, steps) in trace.items():
+        fresh, work = active[name]
+        delta = fresh - calls
+        if not 0 <= delta <= calls or work > steps + delta*n:
+            raise ValueError("invalid corridor/control comparison")
+        if delta:
+            extra[name] = delta
+    if not extra:
+        return
+    if n >= 512:
+        for kind in ("windows", "triple", "quad"):
+            if extra == {kind+"_first": 1, kind+"_next": (n+63)//64-2, kind+"_next_last": 1}:
+                return
+    raise ValueError("unexpected trial replay")
+
+
 def report(fixture, d, log=None, run=None):
     words = sorted(fixture.read_bytes().split(), key=len)
     digest = hashlib.sha256(b"\n".join(words)).hexdigest()
@@ -209,15 +230,9 @@ def report(fixture, d, log=None, run=None):
     remaining = math.comb(len(lengths), 2)
     metrics = account(trace)
     fresh_header, active = read_trace((d / "corridor.txt").read_text())
-    if (
-        header != fresh_header
-        or trace.keys() != active.keys()
-        or any(
-            calls != active[k][0] or steps < active[k][1]
-            for k, (calls, steps) in trace.items()
-        )
-    ):
-        raise ValueError("invalid corridor/control comparison")
+    if header != fresh_header:
+        raise ValueError("input mismatch between traces")
+    check_trial(trace, active, max(lengths, default=0))
     measured = account(active, clipped=True)
     inst, lookups, loads, stores = disassembly(d / "native.o", active)
     if (lookups, loads, stores) != (
@@ -242,7 +257,7 @@ def report(fixture, d, log=None, run=None):
         ("outgoing", "External carry slots written"),
     ]:
         yield f"| {name} | {metrics[key]:,} | {measured[key]:,} | {metrics[key] - measured[key]:,} |"
-    yield "\nThe corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersCorridor.tile_exact`). Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.\n"
+    yield "\nThe corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.\n"
     yield "## Full-sweep capacity model (control only)\n"
     yield "| Resource | Counted | Lower bound | Maximum reduction | Share of count |"
     yield "|---|---:|---:|---:|---:|"

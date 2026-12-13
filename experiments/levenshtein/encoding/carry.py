@@ -13,6 +13,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from search import build_variants, HERE, ROOT
+from adaptive.normalized import normalized
 
 
 def rewrite(source, mode):
@@ -52,7 +53,7 @@ def rewrite(source, mode):
 
 def race(d, paths, modes):
     run(['lake', 'env', 'lean', '--run', HERE/'Emit.lean', d], cwd=ROOT, check=True)
-    source = (d/'native.s').read_text()
+    source = normalized((d/'native.s').read_text())
     # Keep fused dispatch on both sides. Group 99 requests timing, not PMU.
     build_variants(d, [source if m == 'baseline' else rewrite(source, m) for m in modes], counters=True)
     ids = list(range(len(modes)))

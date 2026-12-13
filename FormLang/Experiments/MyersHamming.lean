@@ -54,4 +54,24 @@ theorem driver_grid_exact (a b : List UInt8) (h : a.length = b.length)
       a.reverse b.reverse = distance a b :=
   forward_tile_exact a b h r budget _ _ (by intro i; omega)
 
+/-- A restricted answer certifies itself when the path is inexpensive
+    enough. Otherwise retry the fixed safe radius. No distribution assumption. -/
+theorem checked_trial (a b : List UInt8) (h : a.length = b.length) (r : Nat) :
+    let mask := tile r (fun i => i/64*64) (fun _ => 64)
+    let trial := restricted mask a.reverse b.reverse
+    (if trial ≤ 2*r+1 then trial else
+      restricted (tile (a.length/2) (fun i => i/64*64) (fun _ => 64))
+        a.reverse b.reverse) = distance a b := by
+  intro mask trial
+  split
+  · rename_i ok
+    have safe : Contains mask r := by
+      intro i j left right
+      simp only [mask, tile, decide_eq_true_eq]
+      omega
+    have bound := Nat.le_trans (lower mask a.reverse b.reverse) ok
+    have len : a.reverse.length = b.reverse.length := by simpa using h
+    exact (preserve safe a.reverse b.reverse (by omega) (by omega)).trans (reverse_distance a b h)
+  · exact driver_grid a b h
+
 end FormLang.MyersHamming
