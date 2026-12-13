@@ -28,7 +28,7 @@ class Image(unittest.TestCase):
             snapshots.append((os.fstat(image_fd).st_ino, Path(argv[-1]).read_bytes()))
             if vm:
                 return 33, VALID
-            return 0, b'42\n255\n'
+            return 0, VALID
         with patch.object(paired, 'bounded', inspect):
             result = paired.boot(paired.ROOT / '.lake/serverless/paired.elf',
                                  (41, b'\x01', 1), (0, b'\x02', 1))
@@ -41,25 +41,25 @@ class Image(unittest.TestCase):
         for bad in [VALID.replace(b'2a ', b'2b '), VALID.replace(b'2a ', b'ff '),
                     VALID.replace(b'1 000000000000002a', b'0 0000000000000000')]:
             with self.assertRaisesRegex(RuntimeError, 'receipt disagrees'):
-                paired.receipts(33, bad, b'42\n255\n')
+                paired.receipts(33, bad, VALID)
 
     def test_wire_format(self):
         for i in range(len(VALID)):
             with self.subTest(offset=i), self.assertRaises(RuntimeError):
-                paired.receipts(33, VALID[:i]+bytes([VALID[i]^1])+VALID[i+1:], b'42\n255\n')
+                paired.receipts(33, VALID[:i]+bytes([VALID[i]^1])+VALID[i+1:], VALID)
         for bad in (VALID.upper(), VALID.replace(b' ', b'\t'), VALID.replace(b'\n', b'\r'),
                     VALID[:-1], VALID + b'\n', VALID.replace(b'000000000020', b'0x0000000020')):
             with self.assertRaises(RuntimeError):
-                paired.receipts(33, bad, b'42\n255\n')
+                paired.receipts(33, bad, VALID)
         with self.assertRaises(RuntimeError):
-            paired.receipts(0, VALID, b'42\n255\n')
+            paired.receipts(0, VALID, VALID)
 
     def test_all_byte_values_and_invalid(self):
         for value in range(256):
             slot = b'0000000000201000 0000000000000000 0000000000000000 \n'
             other = b'0000000000202000 0000000000000001 %016x \n' % value
             self.assertEqual(paired.receipts(33, slot+other+b'FORM BOOT DONE\n',
-                                            b'invalid\n%d\n' % value), [None, value])
+                                            slot+other+b'FORM BOOT DONE\n'), [None, value])
 
 
 if __name__ == '__main__':

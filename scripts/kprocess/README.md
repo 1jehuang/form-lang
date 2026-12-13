@@ -7,13 +7,16 @@ attached. The service ELF and its admission policy are unchanged.
 
 The fixture has one trusted parent and a preallocated, initially disabled
 child. At the first yield, the supervisor rejects an oversized clone, copies
-the parent's 512-word **data page** into the child's disjoint page, then
-publishes the child's runnable token. The child has its own entry, stack and
+the parent's 512-word **data page** into the child's disjoint page and an
+eight-word supervisor context through `KProcess.finish`, then publishes the
+child's runnable token. A failed stage consumes a generation but cannot run. The child has its own entry, stack and
 page tables. It changes its copy. The supervisor rejects a forged storage
 owner, short credit and truncated frame before allowing one eight-byte
 return packet. The parent checks the received value, original word and guard.
-Both tasks check distinct volatile records before retiring. The external
-oracle requires `F P A B` on separate lines, normal completion and QEMU's
+Both tasks check distinct volatile records. The parent attempts a nonblocking
+wait while the child is live and yields. The child exits with status 42.
+The parent reaps that value exactly once, reuses the slot and checks stale
+PID rejection. The external oracle requires `F P W B A` on separate lines, normal completion and QEMU's
 expected exit status. Failure to schedule either task is a failure.
 
 This is **not** POSIX fork, a persistent filesystem, a NIC or a general

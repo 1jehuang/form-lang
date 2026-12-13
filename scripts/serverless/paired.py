@@ -94,7 +94,7 @@ def boot(image, first, second):
         fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW |
                     fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
         elf = f'/proc/self/fd/{fd.fileno()}'
-        status, expected = bounded([sys.executable, 'scripts/kpages/check.py', '--predict', elf], 30, None,
+        status, expected = bounded([sys.executable, 'scripts/kpages/check.py', '--wire', elf], 30, None,
                             image_fd=fd.fileno())
         if status != 0:
             raise RuntimeError('image rejected')
@@ -128,8 +128,7 @@ def receipts(status, output, expected):
     canonical.extend(b'FORM BOOT DONE\n')
     if canonical != output:
         raise RuntimeError('noncanonical guest response')
-    observed = ''.join('invalid\n' if v is None else f'{v}\n' for v in results).encode()
-    if observed != expected:
+    if output != expected:
         raise RuntimeError('guest receipt disagrees with the admitted image')
     return results
 

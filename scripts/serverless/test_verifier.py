@@ -13,13 +13,13 @@ class Verifier(unittest.TestCase):
         self.baseline[0x8000:0x8000+2072] = encode(41, b'\x01', 1)
         self.baseline[0x12000:0x12000+2072] = encode(0, b'\x02', 1)
 
-    def compare(self, raw, expected=None):
+    def compare(self, raw, expected=None, mode='--predict'):
         # Skip the envelope check to directly test rejection by both versions
         # of the Lean checker. No modified image is executed.
         verdicts = []
         for cmd in [['lake', 'env', 'lean', '--run', 'scripts/kpages/Check.lean'],
                     [str(ROOT / '.lake/build/bin/formcheck')]]:
-            run = subprocess.run([*cmd, '--predict'], input=raw, cwd=ROOT,
+            run = subprocess.run([*cmd, mode], input=raw, cwd=ROOT,
                                  capture_output=True, timeout=40)
             self.assertEqual(run.returncode, 1 if expected is None else 0, run.stderr)
             if expected is not None:
@@ -34,6 +34,16 @@ class Verifier(unittest.TestCase):
             with self.subTest(length=len(data), gas=gas):
                 self.baseline[0x8000:0x8000+2072] = encode(arg, data, gas)
                 self.compare(self.baseline, want + b'\n255\n')
+
+    def test_exact_wire(self):
+        expected = (b'0000000000201000 0000000000000001 000000000000002a \n'
+                    b'0000000000202000 0000000000000001 00000000000000ff \n'
+                    b'FORM BOOT DONE\n')
+        self.compare(self.baseline, expected, '--wire')
+        for off in [0x1383, 0x2010, 0x2031, 0x2044, 0x1d94]:
+            data = self.baseline.copy()
+            data[off] ^= 1
+            self.compare(data, mode='--wire')
 
     def test_rejection(self):
         for offset in (0x8000, 0x8008, 0x8010, 0x12008, 0x19050, 0x7008, 0xa008, 0x19034):

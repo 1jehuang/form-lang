@@ -1,3 +1,4 @@
+import FormLang.Backend.X64ServiceWire
 import FormLang.Backend.X64GuestShim
 import FormLang.Architecture.PairedImage
 open FormLang.Sys.KBootPages
@@ -39,6 +40,13 @@ def main (args : List String) : IO UInt32 := do
   if !probes b .a || !probes b .b then
     IO.eprintln "FAIL: walk probes"
     return 1
+  if !FormLang.Backend.X64.Receipt.accept b then
+    IO.eprintln "FAIL: invalid paired reporting slice"
+    return 1
+  if args == ["--wire"] then
+    let some bytes := FormLang.Backend.X64.ServiceWire.oracle b | return 1
+    (← IO.getStdout).write ⟨bytes.toArray⟩
+    return 0
   if args == ["--predict"] then
     for t in [Tenant.a, Tenant.b] do
       match FormLang.Backend.X64.PairedService.predict b t with

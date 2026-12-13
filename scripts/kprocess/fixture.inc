@@ -16,6 +16,7 @@ user_entry:
     jne bad
     cmpq $73, 272(%r12)
     jne bad
+    int $0x80                     # wait until the child has exited
     int $0x81
 child:
     cmpq $41, 256(%r12)
@@ -56,6 +57,15 @@ bad:
     mov $0x108000/8, %r8d
     call clone_arena
 .endm
+# Slot 1 metadata lives in private supervisor RAM. r0 carries generation.
+.set PROC, 0x1b0000
+.macro proc op, generation, argument, want
+    mov $\generation, %edi
+    mov $\argument, %esi
+    call proc_\op
+    cmp $\want, %rax
+    jne failed
+.endm
 trace:
     mov 8+120(%rsp), %rax
     sub $8, %rsp
@@ -65,6 +75,15 @@ trace:
     jne failed
     cmp $jobA, %rbx
     jne child_exit
+    proc reap, 1, 0, 0             # obsolete generation
+    proc reap, 2, 0, 1
+    cmpq $42, PROC+61*8
+    jne failed
+    proc reap, 2, 0, 0             # cannot reap twice
+    proc stage, 2, 0, 3
+    proc finish, 2, 136, 0         # old handle cannot publish reused slot
+    proc finish, 3, 135, 0         # abandon the incomplete stage
+    proc ready, 0, 0, 0
     store 0, parent, 0, 0
     cmp $41, %rdx
     jne failed
@@ -74,13 +93,36 @@ child_exit:
     store 1, child, 0, 0
     cmp $42, %rdx
     jne failed
+    mov %rdx, %rsi
+    mov $2, %edi
+    call proc_exit
+    cmp $1, %rax
+    jne failed
+    proc ready, 0, 0, 0
     mov $'B', %al
     jmp report
 transfer:
     cmp $jobA, %rbx
     jne reply
     cmpq $0, jobB
-    jne failed
+    je spawn
+    proc reap, 2, 0, 0             # wait is nonblocking while live
+    proc ready, 0, 0, 1
+    mov $'W', %al
+    jmp report
+spawn:
+    # The process table and parent context are separate from the user page.
+    mov $PROC, %edi
+    mov $168, %ecx
+    xor %eax, %eax
+    rep stosq
+    mov dataA+256, %rax
+    mov %rax, PROC+128*8
+    proc stage, 0, 0, 1
+    proc ready, 0, 0, 0
+    proc finish, 1, 135, 0         # invalid parent span: discard, no publication
+    proc ready, 0, 0, 0
+    proc stage, 1, 0, 2
     store 0, parent, 1, 41
     # An oversized clone must not even write the first child word.
     clone 513
@@ -93,6 +135,10 @@ transfer:
     jne failed
     cmpq $41, dataB+256
     jne failed
+    proc finish, 2, 136, 1
+    cmpq $41, PROC+144*8           # cloned supervisor context
+    jne failed
+    proc ready, 0, 0, 1
     movq $jobB, jobB             # publish only after successful clone
     mov $'F', %al
     jmp report
@@ -119,8 +165,24 @@ reply:
     jne failed
     mov $'P', %al
 report:
-    call putc
-    mov $10, %al
-    call putc
+    # Only emit process events through the bounded Form COM1 driver. A
+    # timeout must not fall back to an unbounded UART loop or claim success.
+    movzbl %al, %edi
+    mov $65536, %esi
+    call form_com1
+    cmp $1, %rax
+    jne timeout
+    mov $10, %edi
+    mov $65536, %esi
+    call form_com1
+    cmp $1, %rax
+    jne timeout
     add $8, %rsp
     ret
+timeout:
+    mov $0x11, %eax
+    mov $0xf4, %edx
+    out %eax, %dx
+    hlt
+form_com1:
+    .incbin "tx.bin"

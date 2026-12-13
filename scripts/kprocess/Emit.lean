@@ -1,4 +1,4 @@
-import FormLang.Sys.KClone
+import FormLang.Sys.KProcess
 import FormLang.Sys.KStore
 import FormLang.Sys.KPacket
 import FormLang.Backend.X64
@@ -20,3 +20,6 @@ def main (args : List String) : IO Unit := do
   emitOne dir "store_parent" (KStore.code ⟨0,64,true⟩) 0x180000
   emitOne dir "store_child" (KStore.code ⟨1,64,true⟩) 0x180000
   emitOne dir "send_child" (KPacket.code channel)
+  for (name, op) in [("stage", KProcess.Op.stage), ("finish", .finish), ("exit", .exit), ("reap", .reap)] do
+    emitOne dir ("proc_" ++ name) (KProcess.code 1 op) 0x1b0000
+  emitOne dir "proc_ready" (compile (gen (KProcess.eligible 1))) 0x1b0000

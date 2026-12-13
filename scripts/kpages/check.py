@@ -14,7 +14,9 @@ ENVELOPES = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
-    parser.add_argument('--predict', action='store_true', help='validate job bounds and emit private expected receipts')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--wire', action='store_true', help='predict exact private UART transcript')
+    mode.add_argument('--predict', action='store_true', help='validate job bounds and emit private expected receipts')
     args = parser.parse_args()
     with args.image.open('rb') as f:
         image = f.read(max(ENVELOPES) + 1)
@@ -28,7 +30,7 @@ def main():
     if hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
     return subprocess.run([ROOT / '.lake/build/bin/formcheck'] +
-                          (['--predict'] if args.predict else []),
+                          (['--wire'] if args.wire else ['--predict'] if args.predict else []),
                           cwd=ROOT, input=image).returncode
 
 
