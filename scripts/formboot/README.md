@@ -12,7 +12,7 @@ For integration without mutation tests, use the original one-object entry:
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
-lake build FormLang.Sys.KCarve FormLang.Backend.X64
+lake build FormLang.Sys.KCarveX64
 d=$(mktemp -d)
 lake env lean --run scripts/formrace/emit.lean "$d/form_carve.o"
 scripts/form-boot-x64.sh "$d/form_carve.o"
@@ -24,6 +24,14 @@ image per fixture, resolves relocations before ELF32 container conversion,
 and boots without a guest OS. No runtime loader or host execution of either
 object. The supplied ELF64 object and build tools are trusted: use the
 checkout's emitter, not untrusted ELF input.
+
+`Architecture.BootCarve` chooses when `form_carve` reads the region cursor.
+Both candidates satisfy the original success, failure and register preservation
+contracts for separated argument slots. They tie on fitting requests. Guarding
+the load reduces a miss from seven Form ISA instructions and two loads to six
+instructions and one load, with all other counts equal. This is a comparison
+of two placements, not an x86 timing claim. The gate audits the selection and
+compiled contract, then checks the linked winner against the original bytes.
 
 ## ABI v1
 

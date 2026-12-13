@@ -1,10 +1,11 @@
-import FormLang.Sys.KCarve
+import FormLang.Architecture.BootCarve
 import FormLang.Backend.X64Invoke
 
 namespace FormLang.Sys.KCarve
 open Isa Backend.X64
 
-def carveCode := compile (gen carve)
+def carveCode := compile (gen Architecture.BootCarve.allocator)
+theorem selected_code : carveCode = compile (gen carve) := rfl
 def program := (fnCode carveCode 0).toOption.getD []
 
 theorem lower_ok : fnCode carveCode 0 = .ok program := rfl

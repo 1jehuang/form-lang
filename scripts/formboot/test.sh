@@ -5,8 +5,11 @@ cd "$(dirname "$0")/../.."
 src=$PWD/scripts/formboot
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/formboot-test.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
-lake build FormLang.Sys.KCarve FormLang.Backend.X64
-lake env lean --run scripts/formrace/emit.lean "$d/payload.o"
+lake build FormLang.Sys.KCarveX64
+lake env lean --run scripts/formrace/emit.lean "$d/payload.o" >"$d/carve-axioms"
+for name in Architecture.BootCarve.{unique,comparison,allocator_exact} Sys.KCarve.selected_code; do
+    grep -Eq "^'FormLang\.${name//./\\.}' (does not depend on any axioms|depends on axioms: \\[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\\])$" "$d/carve-axioms"
+done
 scripts/form-boot-x64.sh "$d/payload.o"
 
 lake env lean --run "$src/Dispatch.lean" "$d/dispatch.o" >"$d/axioms"
