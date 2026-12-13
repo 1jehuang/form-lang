@@ -1,0 +1,302 @@
+"""Untimed dispatch accounting, proof-backed capacity bounds and separate timing evidence."""
+
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+from collections import Counter
+from itertools import combinations
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+STREAMS = {"lev": 1, "pair": 2, "triple": 3, "quad": 4, "windows": 3}
+SURFACES = ("Sys", "asm!", "x86!")
+
+
+def read_trace(text):
+    header, *lines = text.splitlines()
+    traces = {}
+    current = None
+    for line in lines:
+        if line.startswith("surface "):
+            name = line.split()[1]
+            if name in traces:
+                raise ValueError("duplicate surface")
+            current = traces[name] = {}
+        else:
+            symbol, calls, iterations = line.split()
+            if (
+                current is None
+                or symbol in current
+                or not 0 <= int(calls) <= int(iterations)
+                or (int(calls) == 0 and int(iterations) != 0)
+            ):
+                raise ValueError(f"invalid trace: {line}")
+            current[symbol] = (int(calls), int(iterations))
+    if set(traces) != set(SURFACES) or any(x != traces["Sys"] for x in traces.values()):
+        raise ValueError("surface dispatch traces disagree")
+    return tuple(map(int, header.split())), traces["Sys"]
+
+
+def account(trace):
+    totals = Counter()
+    for name, (calls, iterations) in trace.items():
+        totals["calls"] += calls
+        if name.startswith("fused"):
+            blocks = int(name[5:])
+            totals["steps"] += blocks * iterations
+            totals["register"] += (blocks - 1) * iterations
+            continue
+        kind, stage = name.split("_", 1)
+        work = STREAMS[kind] * iterations
+        totals["steps"] += work
+        if stage in ("first", "next"):
+            totals["outgoing"] += work
+        if stage in ("next", "next_last"):
+            totals["incoming"] += work
+        if kind == "windows":
+            totals["windows"] += work
+    if totals["incoming"] != totals["outgoing"]:
+        raise ValueError("unbalanced carry count")
+    totals["handoffs"] = totals["register"] + totals["incoming"]
+    totals["joint"] = totals["steps"] + totals["handoffs"]
+    return totals
+
+
+def disassembly(obj, trace):
+    # Every timed text is nonempty. Entry and epilogue execute once per call,
+    # loop once per input byte. Count internal alignment nops, not inter-function gaps.
+    text = subprocess.check_output(
+        ["objdump", "-d", "-M", "intel", "--no-show-raw-insn", obj], text=True
+    )
+    sections = {}
+    for line in text.splitlines():
+        if m := re.fullmatch(r"[0-9a-f]+ <(\w+)>:", line):
+            current = sections[m[1]] = []
+        elif m := re.match(r"\s*[0-9a-f]+:\s+(.+)", line):
+            current.append(m[1].strip())
+    total = loads = stores = lookups = 0
+    for name, (calls, iters) in trace.items():
+        exit_label = name + ("_end" if name.startswith("fused") else "_done")
+        entry, loop, end = (
+            sections[name],
+            sections[name + "_loop"],
+            sections[exit_label],
+        )
+        end = end[: end.index("ret") + 1]
+        branches = [
+            line
+            for line in entry + loop + end
+            if line.startswith(("j", "call", "loop"))
+        ]
+        if (
+            len(branches) != 2
+            or not branches[0].startswith("je ")
+            or not branches[0].endswith(f"<{exit_label}>")
+            or not branches[1].startswith("jne ")
+            or not branches[1].endswith(f"<{name}_loop>")
+        ):
+            raise ValueError(f"unrecognized loop: {name}")
+        total += calls * (len(entry) + len(end)) + iters * len(loop)
+        for line in loop:
+            if line.startswith("vmovdq") and "[rdx+" in line:
+                lookups += iters
+            if line.startswith("vmovdq") and "[rcx" in line:
+                if line.split()[1] == "YMMWORD":
+                    stores += iters
+                else:
+                    loads += iters
+    return total, lookups, loads, stores
+
+
+def bounds(lengths, d, metrics):
+    file = d / "lengths"
+    file.write_text("".join(f"{n}\n" for n in lengths))
+    raw = subprocess.check_output(
+        [
+            "lake",
+            "env",
+            "lean",
+            "--run",
+            HERE / "Bounds.lean",
+            file,
+            str(metrics["steps"]),
+            str(metrics["handoffs"]),
+        ],
+        text=True,
+    )
+    values = {}
+    for line in raw.splitlines():
+        key, *counts = line.split()
+        values[key] = tuple(map(int, counts))
+    return values
+
+
+def verify(lengths, limits, metrics):
+    # Independent check on the Lean evaluator's inputs, rounding and directions.
+    def work(a, b):
+        bits = max(16, 1 << (a - 1).bit_length()) if a <= 32 else 64 * ((a + 63) // 64)
+        return bits * b, ((a - 1) // 64) * b
+
+    sums = Counter()
+    fixed = Counter()
+    for a, b in combinations(lengths, 2):
+        x, y = work(a, b)
+        u, v = work(b, a)
+        fixed["steps"] += x
+        fixed["handoffs"] += y
+        fixed["joint"] += x + 64 * y
+        sums["steps"] += min(x, u)
+        sums["handoffs"] += min(y, v)
+        sums["joint"] += min(x + 64 * y, u + 64 * v)
+    for k, w in [("steps", 256), ("handoffs", 4), ("joint", 256)]:
+        low = (sums[k] + w - 1) // w
+        if (
+            limits[k] != (sums[k], low, metrics[k] - low, (fixed[k] + w - 1) // w)
+            or metrics[k] < limits[k][3]
+        ):
+            raise ValueError(f"inconsistent {k} floor, trace or demand")
+
+
+def timings(log, run, digest):
+    hits = {}
+    with log.open() as f:
+        for row in map(json.loads, f):
+            if row["run"] != run or row["protocol"] != "native":
+                continue
+            surface = row["name"].split()[0]
+            if row["name"] != surface + " AVX2 Myers" or surface not in SURFACES:
+                continue
+            if (
+                row["input_sha256"] != digest
+                or row["validation"] != "pairwise DP"
+                or row["n"] != 33
+                or surface in hits
+            ):
+                raise ValueError("mismatched timing evidence")
+            hits[surface] = row
+    if (
+        set(hits) != set(SURFACES)
+        or len({(r["affinity"], r["cpu"], r["commit"]) for r in hits.values()}) != 1
+    ):
+        raise ValueError("missing or mixed timing evidence")
+    return hits
+
+
+def gap_row(label, actual, minimum):
+    if actual < minimum:
+        raise ValueError("below floor")
+    gap = actual - minimum
+    pct = f"{100 * gap / actual:.2f}%" if actual else "n/a"
+    return f"| {label} | {actual:,} | {minimum:,} | {gap:,} | {pct} |"
+
+
+def report(fixture, d, log=None, run=None):
+    words = sorted(fixture.read_bytes().split(), key=len)
+    digest = hashlib.sha256(b"\n".join(words)).hexdigest()
+    lengths = [len(w) for w in words if len(set(w)) > 1]
+    header, trace = read_trace((d / "trace.txt").read_text())
+    n, pairs, checksum = header
+    if n != len(words) or pairs != math.comb(n, 2):
+        raise ValueError("input mismatch")
+    remaining = math.comb(len(lengths), 2)
+    metrics = account(trace)
+    inst, lookups, loads, stores = disassembly(d / "native.o", trace)
+    if (lookups, loads, stores) != (
+        metrics["steps"],
+        2 * metrics["incoming"],
+        2 * metrics["outgoing"],
+    ):
+        raise ValueError("disassembly does not match block accounting")
+    floors = bounds(lengths, d, metrics)
+    verify(lengths, floors, metrics)
+    yield "# Levenshtein · resource gaps\n"
+    yield f"{n} words · {pairs:,} pairs · checksum {checksum:,} · ordered input `{digest[:12]}`\n"
+
+    yield f"All three surfaces matched scalar DP and produced identical dispatch traces and {(d / 'native.bin').stat().st_size:,}-byte kernel sections. The driver resolves {pairs - remaining:,} repeated-byte pairs separately. The model covers the remaining **{remaining:,} pairs**.\n"
+    yield "## Full-sweep capacity model\n"
+    yield "| Resource | Counted | Lower bound | Maximum reduction | Share of count |"
+    yield "|---|---:|---:|---:|---:|"
+    for k, label in [
+        ("steps", "Vector block-steps"),
+        ("handoffs", "Logical vector handoffs"),
+        ("joint", "Joint score (one point each)"),
+    ]:
+        yield gap_row(label, metrics[k], floors[k][1])
+    yield "\nThese are **upper bounds on removable work**, not predicted speedups. They assume a complete padded Myers sweep for each remaining pair, no sharing or additional shortcuts, and arbitrary repacking. A step updates 256 bits for one text byte. One handoff transfers up to four lanes across a block boundary, including register transfers.\n"
+    yield f"Lean demand: {floors['steps'][0]:,} padded bit-updates and {floors['handoffs'][0]:,} lane handoffs. Each row minimizes pair orientation independently. The joint row requires one direction per pair, so the individual gaps cannot be added.\n"
+    if remaining:
+        yield "## Where to look next\n"
+        yield "| Resource | Shorter-pattern floor | Slack with direction fixed | Further relaxation from reversing pairs |"
+        yield "|---|---:|---:|---:|"
+        for k, label in [
+            ("steps", "Vector block-steps"),
+            ("handoffs", "Logical handoffs"),
+            ("joint", "Joint score"),
+        ]:
+            _, minimum, _, fixed = floors[k]
+            yield f"| {label} | {fixed:,} | {metrics[k] - fixed:,} | {fixed - minimum:,} |"
+        yield "\nFixed direction means the shorter word is always the pattern. The last column is a difference between bounds, **not** a guaranteed saving. Mixing orientations can increase profile and scheduling costs.\n"
+    if metrics["windows"]:
+        length = lengths[-1]
+        blocks = (length + 63) // 64
+        if lengths[-9:] != [length] * 9 or metrics["windows"] != 9 * length * blocks:
+            raise ValueError("unexpected window dispatch")
+        yield "## Nine-word subproblem\n"
+        yield (
+            f"The last nine words have {length:,} bytes each. Their block-step floor is met. To reduce the count under this model, focus on the **other {remaining - 36:,} pairs**.\n"
+            if remaining > 36
+            else "These 36 pairs already meet their block-step floor.\n"
+        )
+        yield "| Resource | Counted | Lower bound | Maximum reduction | Share of count |"
+        yield "|---|---:|---:|---:|---:|"
+        yield gap_row(
+            "Logical four-pair rounds", metrics["windows"] // (length * blocks), 9
+        )
+        yield gap_row(
+            "Full-sweep vector block-steps", metrics["windows"], 9 * length * blocks
+        )
+        yield gap_row(
+            "Steps outside that suffix",
+            metrics["steps"] - metrics["windows"],
+            floors["steps"][1] - metrics["windows"],
+        )
+        yield "\nThe first bound is minimax even for distinct nonconstant equal-length words with **only pair-distance queries** (`MyersOracle.nine`). The second assumes full sweeps of 36 pairs in 64-bit lanes. The outside row excludes these pairs from both the count and the demand. Neither proves that a byte-reading CPU program must do this work. These steps are already in the totals above.\n"
+    yield "## Local certificate, not an additive CPU bound\n"
+    yield "The isolated vertical transfer needs **3 Boolean gates and uses 3** (zero gap). This counts AND, OR, XOR and ANDNOT with the merged match bit supplied, not the whole Myers recurrence. See `MyersEncoding.no_two`, `witnesses` and `verticalPacked`.\n"
+    yield "## Observations without a certified hardware floor\n"
+    yield "| Resource | Observed or reconstructed | Optimality gap |"
+    yield "|---|---:|---|"
+    yield f"| Assembly kernel invocations | {metrics['calls']:,} | Unknown |"
+    yield f"| Assembly instructions, kernels only | {inst:,} | Unknown |"
+    yield f"| Profile bytes loaded | {32 * lookups:,} | Unknown |"
+    yield f"| Carry bytes loaded + stored | {32 * (loads + stores):,} | Unknown |"
+    yield f"| Register-only handoffs | {metrics['register']:,} | Unknown |"
+    yield "| End-to-end CPU cycles | Not measured here | Unknown |"
+    if run:
+        hits = timings(log, run, digest)
+        for key, r in hits.items():
+            yield f"| {key} AVX2 median | {1000 * r['median_ms']:.3f} µs | Unknown |"
+        r = hits["Sys"]
+        yield f"\nTiming source: `{run}`, core {r['affinity']}, 33 calls per surface, revision `{(r['commit'] or 'unknown')[:9]}`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.\n"
+    else:
+        yield "| End-to-end time | No session selected | Unknown |\n"
+    yield "Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Instructions exclude C++ planning, profile construction, output and calls into assembly.\n"
+    yield f"Kernel SHA-256: `{hashlib.sha256((d / 'native.bin').read_bytes()).hexdigest()}`\n"
+    yield "Lean: `MyersGap.lowerBound`, `within`, `fullSweepGap` and `tight` prove the capacity model. Dispatch counting and its correspondence to the model are checked experimentally, not proved end to end."
+
+
+if __name__ == "__main__":
+    print(
+        "\n".join(
+            report(
+                Path(sys.argv[1]),
+                Path(sys.argv[2]),
+                Path(os.environ.get("LEV_HISTORY", HERE.parent / "history.jsonl")),
+                os.environ.get("LEV_PARENT_RUN"),
+            )
+        )
+    )

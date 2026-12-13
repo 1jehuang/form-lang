@@ -1,5 +1,4 @@
 import FormLang.Gap
-import FormLang.Experiments.MyersOracle
 
 /-! Resource gaps for full, independent, lane-padded Myers sweeps.
 This is a relaxation, not a cost-complete refinement of an x86 processor.
@@ -55,16 +54,6 @@ theorem lowerBound (units : Nat) {w : Nat} (hw : 0 < w) :
   apply (ceiling hw).mpr
   have hq : s + units ≤ post (capacity w) q s := h s
   exact Nat.le_of_add_le_add_left (Nat.le_trans hq (progress w q s))
-
-/-- A bound on how many charged operations any correct competitor can save.
-    The caller must establish workload demand, not merely a measured time. -/
-theorem gap (units : Nat) {w : Nat} (hw : 0 < w) (count : Nat)
-    (feasible : units ≤ count * w) (q : Prog Nat Nat)
-    (hq : Meets (capacity w) (demand units) q) (s : Nat) :
-    count ≤ (cost (capacity w) q s).get () + (count - floorCost units w) := by
-  have lb : floorCost units w ≤ (cost (capacity w) q s).get () := lowerBound units hw q hq s ()
-  have := (ceiling hw).mpr feasible
-  omega
 
 private theorem full (w n s : Nat) :
     post (capacity w) (.rep n (.op w)) s = s + n*w ∧
@@ -153,5 +142,25 @@ theorem fullSweepGap (f : Nat → Nat → Nat) (xs : List Pair) {w : Nat} (hw : 
 
 /-- Single pair accounting units of each model. -/
 def combined (a b : Nat) := bits a b + 64 * carries a b
+
+/-- Checked data for the report. The proof is conditional on the caller's
+    measured count and workload; no claim about instruction or cycle costs. -/
+structure Certificate (units width count : Nat) where
+  minimum : Nat
+  slack : Nat
+  lower : LowerBound (capacity width) (demand units) (charge minimum)
+  upper : WithinGap (capacity width) (.rep count (.op width))
+    (charge minimum) (charge slack)
+  exactSum : minimum + slack = count
+  attainable : Optimal (capacity width) (demand units) (.rep minimum (.op width))
+
+def certify (units width count : Nat) : Option (Certificate units width count) :=
+  if hw : 0 < width then
+    if h : units ≤ count * width then
+      some ⟨floorCost units width, count - floorCost units width,
+        lowerBound units hw, within units hw count h,
+        Nat.add_sub_of_le ((ceiling hw).mpr h), tight units hw⟩
+    else none
+  else none
 
 end FormLang.MyersGap
