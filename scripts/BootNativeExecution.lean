@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootTSS
+import FormLang.Architecture.BootRestore
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -142,7 +142,8 @@ run_meta do
       ``BootGate.linked, ``BootGate.normalized, ``BootGate.run_correct, ``BootGate.first,
       ``BootIDT.selected, ``BootIDT.deny_timer_int, ``BootIDT.delivers, ``BootIDT.first,
       ``BootTSS.installed, ``BootTSS.selected, ``BootTSS.launched, ``BootTSS.write_frame,
-      ``BootTSS.resume_stack, ``BootTSS.first] do
+      ``BootTSS.resume_stack, ``BootTSS.first, ``BootRestore.returns,
+      ``BootRestore.delayed, ``BootRestore.roundtrip] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -193,6 +194,17 @@ private def delivery (b : ByteArray) (s : XSt) : Bool := Id.run do
     let p := x.r RSP
     if (List.range 7).map (fun j => x.m.mem (p+8*j)) !=
         [BootGate.vector g,0,user.rip,user.cs,user.rflags,0x204ff0,user.ss] then return false
+    -- Unrelated writes and skipped vector/error slots must not affect return.
+    let saved := save x
+    let changed := ((saved.setM p 0xdead).setM (p+8) 0xbeef).setM current (token true)
+    let scratch := {user with gpr := fun _ => 0, rsp := 0, rip := 0, rflags := 0, ss := 0}
+    let some out := BootRestore.execute b (BootRestore.view changed false scratch) | return false
+    if out.rip != user.rip || out.cs != user.cs || out.rflags != user.rflags ||
+        out.rsp != user.rsp || out.ss != user.ss || !regs.all (fun r => out.gpr r == user.gpr r) then
+      return false
+    -- A noncanonical return PC must not succeed in the restricted IRET model.
+    let broken := changed.setM (p+16) (2^47)
+    if (BootRestore.execute b (BootRestore.view broken false scratch)).isSome then return false
     let some y := handler noop noop x | return false
     if y.df || y.r 2 != resume false (g != .exit) then return false
   -- A wrong relative branch may not be treated as a successful handoff.
@@ -233,6 +245,7 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "FAIL: decoded user gate delivery or malformed jump control"
     return 1
   IO.println "PASS: TSS A/B/A stack readback, descriptor controls, IDT targets, software timer denied, high word and limit controls, three linked stubs, seven saved words, malformed jump rejected"
+  IO.println "PASS: linked POP/IRETQ, 15 registers and five frame words, noncanonical return rejected"
   unless BootInterrupt.Regression.probe s do
     IO.eprintln "FAIL: supervisor interrupt-to-dispatch entry"
     return 1

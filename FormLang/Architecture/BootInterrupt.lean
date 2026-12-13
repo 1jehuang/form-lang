@@ -361,7 +361,7 @@ def install (s : XSt) (i : Bool) (t : Trap) : XSt :=
     if a = p+48 then t.ss else s.m.mem a
   {s with df := t.df, m := {s.m with mem := m, reg := X86.upd t.regs RSP p}}
 
-private theorem installed {s : XSt} (ctx : Context s false)
+theorem installed {s : XSt} (ctx : Context s false)
     (root : s.m.mem (token false+8) = s.m.cr3)
     (peer : s.m.mem (token false+16) = token true) (t : Trap) :
     Incoming (install s false t) false ∧

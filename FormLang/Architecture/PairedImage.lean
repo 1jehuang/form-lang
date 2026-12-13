@@ -97,6 +97,12 @@ def resumeSetup : ByteArray := ⟨#[
   0x24,0x25,0xc4,0x10,0x10,0x00,0x48,0x81,0xec,0xb0,0x00,0x00,
   0x00]⟩
 
+/-- Segment reset, saved GPR restore, skip vector/error and IRETQ. -/
+def restoreBytes : ByteArray := ⟨#[
+  0x31,0xc0,0x8e,0xd8,0x8e,0xc0,0x8e,0xe0,0x8e,0xe8,
+  0x41,0x5f,0x41,0x5e,0x41,0x5d,0x41,0x5c,0x41,0x5b,0x41,0x5a,0x41,0x59,0x41,0x58,
+  0x5d,0x5f,0x5e,0x5a,0x59,0x5b,0x58,0x48,0x83,0xc4,0x10,0x48,0xcf]⟩
+
 def blocks : List Block := [
   (0x1640, .ok ⟨Dispatch.expected.toArray⟩),
   (0x19050, .ok ⟨Invoke.expected.toArray⟩),
@@ -119,7 +125,8 @@ def blocks : List Block := [
   (0x1058, .ok taskSetup),
   (0x2098, .ok taskDesc),
   (0x111b, .ok firstJob),
-  (0x1337, .ok resumeSetup)]
+  (0x1337, .ok resumeSetup),
+  (0x135c, .ok restoreBytes)]
 
 def matchesBlock (b : ByteArray) (entry : Block) : Bool :=
   match entry.2 with
@@ -183,6 +190,12 @@ theorem task_sites {b : ByteArray} (h : accept b = true) :
     apply slice h
     · unfold blocks; repeat first | exact .head _ | apply List.Mem.tail
     · decide +kernel
+
+theorem restore_site {b : ByteArray} (h : accept b = true) :
+    b.extract 0x135c 0x1383 = restoreBytes := by
+  apply slice h
+  · unfold blocks; repeat first | exact .head _ | apply List.Mem.tail
+  · decide +kernel
 
 theorem initialization {b : ByteArray} (h : accept b = true) (regs : Nat → Nat) :
     Concurrent.Init BootPair.system ⟨regs, BootPair.initialWord b⟩ ∧
