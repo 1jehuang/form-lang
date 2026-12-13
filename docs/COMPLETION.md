@@ -34,8 +34,8 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## M4: Hardware concurrency
 
-- [ ] M4.1 Generalize allocated native control flow and branch/flag simulation. **Partial:** `9d93626` verifies finite Boolean-initialized traces with direct register and cell indices, not allocation or rebasing.
-- [ ] M4.2 Connect register allocation, address rebasing and emitted bytes to TSO effects. **Partial:** `eef0e95` links direct-cell loads to admitted bytes and proves drained queues. General allocation and effective-address lowering remain open.
+- [ ] M4.1 Generalize allocated native control flow and branch/flag simulation. **Partial:** `edd8ced` and `bfde4a5` cover fixed homes and guarded word traces. Arbitrary allocated CFGs, spills and dynamic pointers are not covered.
+- [ ] M4.2 Connect register allocation, address rebasing and emitted bytes to TSO effects. **Partial:** `772272a` verifies GP-relative setup, `b2f4e1d` confines accesses and FIFO publication and `4696dda` handles intervening outside writes. See [model scope](M4-NATIVE-CONTROL.md). General effective-address lowering remains open.
 - [x] M4.3 Verify automatic fence placement on supported CFG loops and joins. **Static Control model:** `41bc8f8` proves ordinary-load FIFO safety. `1d42c69` proves trace refinement. `d174674` and `7354f22` transfer trace and load safety to the direct-cell native model. Allocation, rebasing and SC equivalence remain separate.
 - [ ] M4.4 Transfer optimized Rust atomic and synchronization mappings to linked machine paths.
 - [ ] M4.5 Extend progress to production locks, queues, wakeups and TLB shootdowns.

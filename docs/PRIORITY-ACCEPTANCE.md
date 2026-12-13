@@ -4,6 +4,18 @@ Updated December 13, 2026. **The original five priorities are not all finished.*
 A development gate and a scoped proof are evidence, not a replacement for the
 original milestone requirements in `MILESTONES.md`.
 
+## Allocated native trace checkpoint
+
+`b2f4e1d285a22429b4d08d0e055d47dfec5437c5` passed a clean 678-job build
+and all five development gates with identical source snapshots. Report:
+`five-priorities.Yr0fwhm6`. This includes checked fixed register homes,
+GP-relative setup, native FIFO confinement and trace replay under changes to
+initial memory outside the pointer region. The native bootstrap audit covered
+6,932 declarations in 113 modules. The 42,700-byte compiler matched both
+rebuilt ELF files. `4696dda` subsequently passed the focused M4 gate and
+added [interleaved outside writes](M4-NATIVE-CONTROL.md). Full hardware
+correspondence and physical isolation are not consequences of this model.
+
 ## Native compiler and guarded CFG checkpoint
 
 `7354f22963666325c11bfcda9124ff7666fac45c` passed a clean, cache-free

@@ -1,4 +1,4 @@
-# M4 native static control: proved polling/writer scope
+# M4 native static control and guarded CFGs
 
 ## Contract
 
@@ -98,6 +98,28 @@ removed fence, a shifted jump, register 16 and unsupported subtraction.
 Instruction fetch coherence, arbitrary byte entry, loader placement and
 source register allocation are not part of this theorem.
 
+## Allocated, GP-relative fixed pointers and interference
+
+`X64GuardHomes` checks the backend's fixed register homes, including branch
+operands. `X64TsoWords` allows 64-bit data. `X64GuardBase` restricts address
+registers to stable pointer inputs and keeps them separate from data operands.
+`X64GuardSetup` executes the checked register setup before concurrent scheduling:
+`GP + 8*word` addresses must be aligned and the complete eight-byte cell must
+fit. No dynamic address arithmetic, spills or memory translation is inferred.
+
+`Base.footprint` proves that every native memory operand and every queued write
+belongs to the set of initial pointer addresses. Every sample preserves all
+other memory. `Base.noninterference` constructs a matching trace if initial
+memory changes outside that set, preserving the entire CPU state, including
+PCs, flags, registers and queues. `Base.interference` also allows outside
+memory to change **between** native steps. A foreign step must leave every
+CPU and every protected cell unchanged. Projecting outside memory back to its
+initial values yields a coherent native trace up to stuttering. This does not
+model a foreign CPU that can write a shared cell, timing or cache leakage.
+These theorems require checked images, accepted setup, `Base.Ready` and empty
+initial FIFOs. The regression changes address 4160 while a write to 4152 is
+pending, then executes the flush. A change at 4152 fails the foreign-step rule.
+
 ## Fair two-CPU progress
 
 `X64TsoProgress` uses exactly one polling reader with an empty FIFO and one
@@ -116,7 +138,7 @@ immediately after a stale load. TEST and JZ still take the old back edge.
 Three more retirements are necessary and sufficient to reach the exit PC.
 This witnesses sharpness of the five-retirement bound, not a hardware latency.
 
-## Deliberate limitations
+## Limitations of the two-role progress proof
 
 This is a supported polling/writer instance, not a compiler correctness theorem
 for arbitrary CFGs or arbitrary competitors. Competitors must match one of the
@@ -138,7 +160,8 @@ report only Lean's standard `propext`, `Classical.choice` and `Quot.sound`
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
-lake build FormLang.Backend.X64TsoProgress
+lake build FormLang.Backend.X64TsoProgress FormLang.Backend.X64GuardFrame
+python3 scripts/check-proof.py FormLang/Backend/X64Guard{Homes,Base,Setup,Frame}.lean scripts/X64GuardTrace.lean
 python3 scripts/check-proof.py FormLang/Backend/X64Tso{Control,Progress}.lean scripts/X64TsoControl.lean
 ```
 
