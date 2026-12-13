@@ -39,12 +39,21 @@ Timing differences between the three are not evidence of surface overhead.
 This is not an end-to-end proof of the algorithm or of the assembly backend.
 
 ```sh
-lake build FormLang.Experiments.MyersSimd
+lake build FormLang.Experiments.MyersFused
 scripts/check-proof.py FormLang/Experiments/MyersSimd.lean
 lake env lean --run experiments/levenshtein/CheckSimd.lean
 ```
 
 See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
+
+### Counter-guided register fusion
+
+The shared [fused lowering](../../FormLang/Experiments/MyersFused.lean) keeps
+2–5 consecutive pattern blocks of one text in registers, with a direct
+carry handoff. See [measured counter and scheduling trials](tuning/README.md),
+[the fusion controls](fusion/README.md) and [byte lanes and layout](layout/README.md).
+The 32-lane byte kernel helped synthetic short words but neither target fixture
+had enough short words to use it. We kept the existing profile layout.
 
 ### GPU-discovered asymmetric state encoding
 

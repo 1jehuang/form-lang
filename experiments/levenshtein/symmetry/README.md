@@ -11,7 +11,7 @@ four patterns survive each rotation. We clear the outgoing lane by walking its
 old bytes before filling its replacement. This builds `n+3` pattern lanes
 rather than `4n`, but also costs `n-1` lane clears.
 
-Run from the repository root after building `FormLang.Experiments.MyersSimd`:
+Run from the repository root after building `FormLang.Experiments.MyersFused`:
 
 ```sh
 d=$(mktemp -d "$JCODE_SCRATCH_DIR/emit.XXXXXXXX")

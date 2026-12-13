@@ -35,7 +35,7 @@ From the repo root using the [parent fixtures](../README.md) and CPU 4:
 
 ```sh
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-$HOME}/joint.XXXXXXXX")
-lake build FormLang.Experiments.MyersSimd
+lake build FormLang.Experiments.MyersFused
 lake env lean --run experiments/levenshtein/Emit.lean "$d"
 g++ -std=c++20 -O3 -mavx2 -mpopcnt -c experiments/levenshtein/bench.cpp -o "$d/bench.o"
 python3 experiments/levenshtein/joint/compare.py "$d" levenshtein-words.txt input.txt

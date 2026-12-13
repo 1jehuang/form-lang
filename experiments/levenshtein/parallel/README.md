@@ -6,7 +6,7 @@ Follow the [parent instructions](../README.md) for the two pinned files.
 Use Linux, GCC with OpenMP, GNU patch and the parent prerequisites:
 
 ```sh
-lake build FormLang.Experiments.MyersSimd
+lake build FormLang.Experiments.MyersFused
 OMP_NUM_THREADS=6 taskset -c 6-11 experiments/levenshtein/parallel/run.sh \
   levenshtein-words.txt input.txt
 ```

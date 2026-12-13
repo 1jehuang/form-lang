@@ -11,11 +11,11 @@ are timed on CPU. Progress goes to stderr and the report goes to stdout.
 # From experiments/levenshtein/matrix
 ./all.sh "$cache/languages" "$cache/tools" 3 > my-run.md
 # Rebuild the checked-in report without running benchmarks:
-python3 leaderboard.py a6bea7834fa148b29ff01f8047ee8bf1
+python3 leaderboard.py aa11ff67e3e7474bbe34b20aae724a3c
 ```
 
 The [video archive](FORM-RACE.md) automatically saves each new record or validated
-four-stream improvement. The paired control is a separate session so its
+register fusion improvement. The paired control is a separate session so its
 timings never enter the main ranking.
 
 The report keeps every timing group, even when the same kernel is retested.
