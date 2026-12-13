@@ -1,6 +1,6 @@
-# Three Form Levenshtein kernels
+# Form Levenshtein: scalar and SIMD surfaces
 
-From the checkout root on x86-64 Linux with AVX2, POPCNT, Lean/Lake and GCC:
+From the checkout root on x86-64 Linux with AVX2, POPCNT, Lean/Lake, GCC and binutils:
 
 ```sh
 rev=48fce55eef1aab3d88cbc969ae0824d6fca31fcc
@@ -20,7 +20,33 @@ requires Wagner-Fischer and prescribes allocation behavior. The Myers entries
 are not submissions under those rules. We treat the legacy `input.txt` as 88
 words and compute each unordered pair once, not two ordered calls.
 
-## Observed medians in ms
+## Same Myers kernel through three surfaces
+
+The normal run keeps both scalar rows and benchmarks three separately linked
+Myers implementations. `Sys AVX2 Myers` stages typed operations using `Sys.fresh`
+and a vector instruction buffer. `asm! simd` specifies vector registers explicitly.
+Both use the experimental four-lane `UInt64` ISA in
+`FormLang/Experiments/MyersSimd.lean`, including wrapping addition, bitwise ops,
+logical shifts, table lookups and carry I/O. It has its own interpreter and
+AVX2 lowering. This does not change the semantics or instruction set of the
+production scalar ISA. `x86!` still emits Intel syntax independently.
+
+`same_vector_code` proves the two portable loops identical for every combination
+of paired, first and last. `run.sh` checks both assembled `.text` sections against
+`x86!` with `objcopy` and `cmp` before linking. The shared C++ driver rotates
+which kernel runs first across 33 rounds and checks every pair after every call.
+Timing differences between the three are not evidence of surface overhead.
+This is not an end-to-end proof of the algorithm or of the assembly backend.
+
+```sh
+lake build FormLang.Experiments.MyersSimd
+scripts/check-proof.py FormLang/Experiments/MyersSimd.lean
+lake env lean --run experiments/levenshtein/CheckSimd.lean
+```
+
+See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
+
+## Historical scalar and native medians in ms
 
 Core Ultra X9 388H, CPU 3, g++ -O3 -mavx2 -mpopcnt, one thread:
 

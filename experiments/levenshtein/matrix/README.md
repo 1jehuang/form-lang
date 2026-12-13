@@ -11,7 +11,7 @@ are timed on CPU. Progress goes to stderr and the report goes to stdout.
 # From experiments/levenshtein/matrix
 ./all.sh "$cache/languages" "$cache/tools" 3 > my-run.md
 # Rebuild the checked-in report without running benchmarks:
-python3 leaderboard.py f5119d5df1534182a3dd60c06c12945c
+python3 leaderboard.py 200521dc72134f8eb509501a919921b2
 ```
 
 The report keeps every timing group, even when the same kernel is retested.
@@ -59,7 +59,7 @@ Objective-C/GNUstep, PHP and Ruby. No system package install. The host also
 needs Python 3, Node, Deno, Swift, Cargo, GCC/G++, Clang 21, taskset and the Form toolchain.
 Use a clean checkout: the runner builds and reuses the Rust release executable.
 Pass optional row names such as `'LLVM IR' 'ASM AVX-512' Form` to limit timed runs
-(`Form` includes all six rows from the native harness). Builds still require
+(`Form` includes all eight rows from the native harness). Builds still require
 all compilers. The container runs without networking with read-only inputs.
 
 ## What this compares
@@ -73,8 +73,8 @@ compiler flags, allocation strategies and JIT warmup all affect the results.
 * The Form and C++ AVX2 rows, LLVM IR and AVX-512 use bit-parallel Myers.
   Other timed entries use Wagner-Fischer DP.
   C++ and scalar x86-64 are local baselines, not recovered chart sources.
-  See the parent README for the six native harness rows. Each is checked
-  pairwise and timed 5 times (31 for AVX2) after a warmup.
+  See the parent README for the eight native harness rows. Each is checked
+  pairwise and timed 5 times for scalar, 31 for C++ SIMD and 33 interleaved calls per Form SIMD surface after a warmup.
 * Fourteen additional entries use the pinned upstream kernels. C, Rust and
   Swift use three launches of their upstream 1 ms warmup / 1 ms measurement
   harness, checked for one measured iteration per launch. Other entries use
@@ -101,7 +101,7 @@ compiler flags, allocation strategies and JIT warmup all affect the results.
   The second screenshot reports Blood 304.9 ms and AVX-512 ~8.23 ms
   (scaled to C). Neither number is a measurement on this machine.
 
-## Observed medians, Core Ultra X9 388H, CPU 3
+## Historical medians before Sys and asm! SIMD, Core Ultra X9 388H, CPU 3
 
 | Implementation | Median ms |
 |---|---:|
