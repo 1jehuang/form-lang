@@ -61,13 +61,13 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## M1: Self-hosting
 
-[Native fixed point, gates and remaining assumptions](M1-FIXED-POINT.md), `0419e0d`.
+[Native fixed point, gates and remaining assumptions](M1-FIXED-POINT.md), `5f907fb`.
 
 - [x] M1.1 Move total prefix and raw-record validation into the production Sys compiler. `Validated.check_spec`.
 - [x] M1.2 Prove all-input parser, AST and Form code generation agreement including malformed bytes. `NativeBootstrap.agreement` on framed input, `load_text` for byte ingress.
-- [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water. `Resource.pipeline_checked` and `handoff` prove bounds. Self-trace checks all dynamic adds and accesses. Discharge `ReachableSafe` in general.
-- [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation. Framing and single-file publication model verified. Actual Python and OS operations tested, not verified.
-- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. `reference_elf` and `self_reference` cover emitted bytes. `reproduce` lifts to RV64 under explicit premises. Loader and concrete machine refinement remain open.
+- [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water. `Resource.pipeline_checked` and `handoff` prove bounds. `checkCold_sound` proves checker soundness. The compiled self-test passes, but the full run is not kernel-proved and general `ReachableSafe` remains open.
+- [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation. `cold_commit` proves both cursor guards, all cell bounds and modeled single-file publication. Actual Python and OS operations tested, not verified.
+- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. `reference_elf` and `self_reference` cover emitted bytes. `boot_twice` links ELF loading, decoding and RV64 payload execution under `checkCold`. Privileged boot and physical machine refinement remain open.
 - [x] M1.6 Rebuild native compiler ELF byte-identically through two self-hosted generations. `scripts/bootstrap.sh` and `two_native_generations`.
 - [x] M1.7 Remove Lean generation and host parser dependence from normal builds. `scripts/check-lean-free.py`.
 - [x] M1.8 Audit all reachable proof roots and reproducible seed provenance. `scripts/NativeAudit.lean` and `scripts/bootstrap.sh --check-reference`.

@@ -1,4 +1,4 @@
-# Native self-hosting: acceptance at `0419e0d`
+# Native self-hosting: acceptance at `5f907fb`
 
 The executable input is `bootstrap/native.elf`. The compiler source is
 `bootstrap/native.txt`, the checked-in textual form of the Sys program
@@ -27,7 +27,7 @@ pinned bootstrap fixtures. Its independent `--text` parser is a test control.
 
 ## Observed results
 Both the isolated kit and the full reference gate passed from a fresh
-`git archive 0419e0d` with no workspace build cache or uncommitted files.
+`git archive 5f907fb` with no workspace build cache or uncommitted files.
 
 * The 30,566-byte compiler source compiles to 3,390 Form instructions and
   5,555 RV64 words including ECALL. The complete file is 42,700 bytes.
@@ -41,8 +41,8 @@ Both the isolated kit and the full reference gate passed from a fresh
   five non-self ELF images, checked 644 literal cases, a maximal text span,
   16 native rejection controls and 16,518 legacy prefix decisions. The handler
   gate checked 1,984 bytes and nine negative controls.
-* `scripts/NativeAudit.lean` checked the transitive axioms of 5,968 declarations
-  in 80 imported FormLang modules, including private helpers. The allowlist
+* `scripts/NativeAudit.lean` checked the transitive axioms of 6,413 declarations
+  in 90 imported FormLang modules, including private helpers. The allowlist
   is `propext`, `Classical.choice`, `Quot.sound`. Counts are snapshot-specific.
 
 ## What the proofs cover
@@ -75,12 +75,35 @@ add, truncated subtract, fence, and in-range branches/jumps. Sub-word operations
 and the reference backend's virtual zero register are not part of this guest
 contract. Native payloads are limited to `0xEC000` bytes including ECALL.
 
-The RV64 proof starts with `Rel` for the GP-relative word map, at least
-`Resource.memoryEnd` mapped words and `ReachableSafe` for all dynamic adds,
-loads and stores. `RSteps` executes instruction values up to the monitor ECALL.
-It does not decode a file, model QEMU or prove physical loader, MMU or monitor
-correctness. The two-run theorem relates independent machine initializations.
-Actually booting the first output as the next executable is tested by QEMU.
-`Artifact` models framing, narrowing and publication. Python, the OS, private
-staging directory and atomic local rename are trusted. There is no claim of
-power-loss durability, whole-directory transactions or runtime release approval.
+## Reloading the compiler from its own bytes
+
+`NativeBootstrap.boot_twice` takes one explicit premise: `checkCold fuel = true`.
+It produces two RV64 payload executions. The second input is the first run's
+extracted ELF file, not a predecoded instruction list supplied by the caller.
+
+* `NativeLoader.load_compilerImage` checks the single-segment ELF layout and
+  actual length. `read_words` reconstructs little-endian words, rejecting partial
+  cells. `NativeDecode.lowerA_decode` and `decoded_steps` cover every emitted
+  instruction, including the signed LUI alias that has two source spellings.
+* `self_initial_rel` establishes the concrete zeroed Form register file, GP,
+  text memory and window size at payload entry. `NativeMapping.translate_word`
+  proves the static Sv39 table walk matches `wordPA` for ordinary data words.
+  The UART page is handled separately, not modeled as ordinary physical RAM.
+* `body_transport`, `NativeElf.cells_fit` and `cold_commit` establish both
+  cursor checks, lossless narrowing of **all** ELF cells and exact publication.
+  `NativePublication.finish_exact` and `preserve` model a successful readback
+  and atomic rename, or the original file on failure.
+* `checkCold_sound` proves the executable safety check implies `ReachableSafe`.
+  The reference gate compiles and runs `lake exe nativeSafeCheck` on self-input
+  with fuel 5,229,597. It also loads the seed and both rebuilt files, checks
+  all 5,555 words per file, and rejects damaged headers, truncation and an
+  invalid instruction. These diagnostics do not add a Lean axiom. The large
+  Boolean result itself is **tested, not kernel-proved**. Neither this run nor
+  the independent Python trace is a universal safety proof for arbitrary input.
+
+The modeled loader validates the ELF envelope, then skips the boot segment to
+start at the payload. It does not emulate privileged boot instructions, live
+TLB behavior, physical devices, QEMU or monitor execution after ECALL. Booting
+both generations is tested on QEMU. Python, exact RAM extraction, the OS,
+private staging directory and atomic local rename remain trusted. There is no
+claim of power-loss durability, directory transactions or release approval.
