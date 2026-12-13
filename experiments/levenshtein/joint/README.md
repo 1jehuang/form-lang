@@ -45,6 +45,8 @@ python3 experiments/levenshtein/joint/compare.py "$d" levenshtein-words.txt inpu
 including narrow lanes and multiple streams. It checks the emitted layout
 and leaves the other surfaces alone. Variant 0 is the old X-based kernel.
 Variants 1, 2, 3 order the same eight joint gates as specified in the script.
+The emitter default may already be variant 1. The script accepts any of
+the four layouts and reconstructs all four, including the variant 0 control.
 The driver checks results against scalar DP for each timed call. This does
 not imply that every assembly path ran on these inputs.
 
