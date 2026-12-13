@@ -143,8 +143,7 @@ theorem exists_runs {b} (h : accept b) (ramA ramB : Nat → Nat) (pauses : Nat) 
 
 def answer (b : Image) (t : Tenant) := engine (job b t).input (job b t).code
 
-/-- No completion assumed for either arbitrary timer prefix. The separate
-reference `Low.Post` counts only user instructions, not timer time. -/
+/-- Both segments have returned. Count only user instructions, not timer work. -/
 theorem price {b} (h : accept b) (r : Runs b) :
     r.k + r.n ≤ 95 * ((job b .a).code.length + (job b .b).code.length) + 120 ∧
     r.k + r.n ≤ 48760 := by

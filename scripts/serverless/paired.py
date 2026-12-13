@@ -98,7 +98,10 @@ def boot(image, first, second):
         fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW |
                     fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
         elf = f'/proc/self/fd/{fd.fileno()}'
-        status, expected = bounded([sys.executable, 'scripts/kpages/check.py', '--wire', elf], 30, None,
+        # Authenticated ingress holds this context throughout the reservation.
+        # Do not infer the policy from the candidate's own header fields.
+        mode = '--service-wire' if lane_lock.get() is not None else '--wire'
+        status, expected = bounded([sys.executable, 'scripts/kpages/check.py', mode, elf], 30, None,
                             image_fd=fd.fileno())
         if status != 0:
             raise RuntimeError('image rejected')

@@ -1,4 +1,5 @@
 import FormLang.Architecture.BootInputWitness
+import FormLang.Architecture.ServiceCapstone
 
 /-!
 Static observation only. From the repository root with the paired template:
@@ -27,10 +28,18 @@ private def reject (b : ByteArray) (off : Nat) (name : String)
     throw <| IO.userError s!"unexpected acceptance: {name} at {off}"
 
 #eval show IO Unit from do
-  let template ← IO.FS.readBinFile ".lake/serverless/paired.elf"
+  let path := (← IO.getEnv "FORM_PROOF_IMAGE").getD ".lake/serverless/paired.elf"
+  let template ← IO.FS.readBinFile path
+  unless template.size == 105836 do throw (IO.userError "unexpected paired template size")
   let b := stage (stage template .a 41 1) .b 0 2
   unless b.size == template.size && validate b do
     throw <| IO.userError "staged image failed admission"
+  let some bytes := ServiceCapstone.check b | throw (IO.userError "service capstone refused witness")
+  unless Receipt.readPair bytes == some (some 42, some 255) do
+    throw (IO.userError "wrong wire")
+  for off in [0xa028, 0x14028, 0x12018, 0x8010, 0x8019] do
+    if (ServiceCapstone.check (b.set! off (b[off]! ^^^ 1))).isSome then
+      throw (IO.userError s!"capstone accepted mutated profile at {off}")
   IO.println s!"PASS: {b.size} bytes, A=(41,[1]), B=(0,[2]), both gas=1"
   reject b 0x19050 "linked invoke" PairedImage.accept
   reject b 0x1383 "receipt" Receipt.accept

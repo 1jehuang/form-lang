@@ -40,10 +40,22 @@ class Verifier(unittest.TestCase):
                     b'0000000000202000 0000000000000001 00000000000000ff \n'
                     b'FORM BOOT DONE\n')
         self.compare(self.baseline, expected, '--wire')
+        self.compare(self.baseline, expected, '--service-wire')
         for off in [0x1383, 0x2010, 0x2031, 0x2044, 0x1d94]:
             data = self.baseline.copy()
             data[off] ^= 1
             self.compare(data, mode='--wire')
+
+    def test_service_profile(self):
+        # Input and timer mutations must be
+        # rejected independently of the outer digest and diagnostic mode.
+        for offset, word in [(0x8010, 0), (0x8010, 2), (0x8018, 0x101),
+                             (0x12000, 1), (0x12018, 1), (0x12010, 0),
+                             (0xa028, 2), (0x14028, 4)]:
+            with self.subTest(offset=hex(offset), value=word):
+                raw = self.baseline.copy()
+                struct.pack_into('<Q', raw, offset, word)
+                self.compare(raw, mode='--service-wire')
 
     def test_rejection(self):
         for offset in (0x8000, 0x8008, 0x8010, 0x12008, 0x19050, 0x7008, 0xa008, 0x19034):

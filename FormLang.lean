@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceCapstone
 import FormLang.Stage2.NativeProof
 import FormLang.Architecture.BootResumeMemory
 import FormLang.Architecture.BootByteWalk

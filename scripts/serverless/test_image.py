@@ -43,6 +43,18 @@ class Image(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'receipt disagrees'):
                 paired.receipts(33, bad, VALID)
 
+    def test_reserved_calls_use_strict_profile(self):
+        token = paired.lane_lock.set(object())
+        try:
+            with patch.object(paired, 'bounded', return_value=(1, b'')) as invoke:
+                with self.assertRaisesRegex(RuntimeError, 'image rejected'):
+                    paired.boot(paired.ROOT / '.lake/serverless/paired.elf',
+                                (41, b'\x01', 0), (0, b'\x01', 1))
+                invoke.assert_called_once()
+                self.assertIn('--service-wire', invoke.call_args.args[0])
+        finally:
+            paired.lane_lock.reset(token)
+
     def test_wire_format(self):
         for i in range(len(VALID)):
             with self.subTest(offset=i), self.assertRaises(RuntimeError):
