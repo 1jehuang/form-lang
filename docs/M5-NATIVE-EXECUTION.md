@@ -195,6 +195,42 @@ during hardware pushes and exception stubs with error codes remain outside.
 The regression checks all seven normalized words and rejects an independently
 mutated timer jump even without relying on the enclosing ELF acceptance pin.
 
+## Linked return and suspended frames
+
+`BootRestore.execute` checks the SERVICE return slice at file offsets
+`[0x135c,0x1383)`. It checks the segment-reset prefix, decodes the fifteen
+POPs, skips the two vector/error slots and decodes IRETQ. The proof uses the
+slot-addressed `X86Trap` semantics. Successful segment loads are external.
+This model checks supervisor CPL and canonical RIP, not every possible IRET
+fault or descriptor check. Returning RSP through the slot projection needs an
+eight-byte-aligned user value.
+
+`delayed` only requires retention of the twenty consumed words, not the
+current registers, vector, error or unrelated memory. `roundtrip` connects
+admitted first-job gate delivery to that result. `dispatch_retains` discharges
+both tenants' frame conditions through the return-address push, wrapped native
+dispatch and result reload. When a timer leaves the only live job runnable,
+`timer_return` proves selection of that same job, 21 instructions to RET and
+restoration without an assumed intervening frame equality. This composes
+execution slices. It does not execute every instruction between the result
+branch and the return slice.
+
+`BootInterference.lean` proves `Interval.retained` for any finite sequence of
+completed dispatcher calls, completed low-address resets, other-job saves,
+register-only changes and disjoint word writes. This covers **only** the
+listed operations. It does not prove that all future interrupts or memory
+writes fall in the interval relation, or that the job will be scheduled again.
+
+`BootGuestReturn.pause_trace` derives a guest pause from the timer and
+return proofs. For each of the 68 linked body instructions it identifies the
+instruction at the returned byte RIP and supplies the live registers and
+carry/zero flags. The standalone sentinel RET is excluded because the linked
+body continues into the result wrapper there. Caller obligations include the
+pre-interrupt guest projection, a correct resumed translation and unchanged
+payload. The zero cost on `Guest.Resume.Trace.pause` counts guest instructions
+only, not elapsed time or supervisor work. The regression checks all 68 sites
+and rejects a noncanonical return PC.
+
 ## Acceptance regression and trusted assumptions
 
 `scripts/BootNativeExecution.lean` starts with `Low.warm`, whose three native
@@ -214,10 +250,11 @@ claims use determinism and induction rather than exhaustive concrete execution.
 Run from the repository root with the Lean toolchain on `PATH`:
 
 ```sh
-lake build FormLang.Architecture.BootTSS
+lake build FormLang.Architecture.BootGuestReturn
 python3 scripts/check-proof.py FormLang/Architecture/BootNative{Execution,Entry,Stop}.lean
 python3 scripts/check-proof.py FormLang/Backend/X64{StackLow,DispatchWrapper}.lean
-python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry,Interrupt,Gate,IDT,TSS}.lean scripts/BootNativeExecution.lean
+python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry,Interrupt,Gate,IDT,TSS}.lean
+python3 scripts/check-proof.py FormLang/Architecture/Boot{Restore,Interference,GuestReturn}.lean scripts/BootNativeExecution.lean
 lake env lean --run scripts/BootNativeExecution.lean .lake/serverless/paired.elf
 ```
 

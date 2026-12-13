@@ -79,6 +79,9 @@ and proves neither serial order loses an update. The counterexample refutes
   initial translation permissions, a keep schedule and fuel. It derives entry
   preservation and truncation after the first terminal return. `BootWrapped` now covers
   the SysV save/restore sequence and `BootCallSite` checks the linked SERVICE
-  call and reload. Deriving their premises from continuous boot, interrupt and
+  call and reload. `BootRestore` checks linked return, `Interval.retained`
+  covers supported finite interference, and `BootGuestReturn` transfers live
+  registers and flags through a timer pause. Deriving all their premises from
+  continuous boot, interrupt and
   cross-core execution remains open. See `M5-NATIVE-EXECUTION.md`.
 * Require certificate coverage in the final release path.

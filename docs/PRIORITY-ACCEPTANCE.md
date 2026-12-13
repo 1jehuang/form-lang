@@ -4,7 +4,24 @@ Updated December 12, 2026. **The original five priorities are not all finished.*
 A development gate and a scoped proof are evidence, not a replacement for the
 original milestone requirements in `MILESTONES.md`.
 
-## Reproduced checkpoint
+## Linked context-return checkpoint
+
+A clean detached run of `scripts/check-five-priorities.sh` at
+`6455282fdfd89d93328e86f55c1c0738879fc78f` passed build, M5, M6, M4, M2 and
+M1 with identical source snapshots. Report: `five-priorities.IjJsz4EI` under
+the scratch root. This includes the last-live-job timer proof through the
+wrapped dispatcher and decoded POP/IRETQ, plus six new restore controls for
+74 independent image mutations. It does not include the later finite
+interference and guest-PC proofs.
+
+At `8f13408`, an independent clean build completed all 518 jobs. The fresh
+paired boot regression passed all 74 mutations and tested the flags and
+returned instruction at all 68 guest body PCs. This run includes `e826c1c`'s
+finite interference proof. See `boot-refinement.IddEwg5V/guestreturn.log` and
+`M5-NATIVE-EXECUTION.md` for the model boundary. Resumed payload and page
+translation, segment-load success, and eventual rescheduling are not derived.
+
+## Earlier reproduced checkpoint
 
 Commit `2fda96d6aa69c515abfab2b37a75b909b2f129c0` passed the expanded
 `scripts/check-five-priorities.sh` in a detached worktree with unchanged start
