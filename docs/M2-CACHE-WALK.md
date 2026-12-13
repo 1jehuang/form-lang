@@ -76,12 +76,29 @@ is smuggled into the load-trace result.
 table cells to the normalized model, including faults and huge leaves. Cached
 starts require `PscSound`. `segment_realizes` projects the paired ELF segment.
 `realized_walk` relates a successful permitted user walk to `KBootPages.Walk`
-under acceptance, job CR3 and table correspondence. This is a sequential
-walk, not an implementation of the loader or dirty-bit store path.
+under acceptance, job CR3 and table correspondence.
+
+`translate_agrees` extends the relation to all translation results: exact
+physical address or fault, TLB contents, walk read counts and table bytes
+including D on successful write misses. `image_no_cross` permits arbitrary
+prior translation requests and requires a low VA for the final probe.
+
+`BootByteData.lean` then runs one-byte loads and stores, not just translations.
+`executeByte` reads the data from byte memory, retains A/D changes on faults
+and projects the updated bytes for subsequent PSC metadata. `image_peer`
+proves that every byte of the other tenant's two private frames is unchanged
+across any list of low-address requests. `Coupled.slice_safe` reestablishes
+this for each incoming job after a checked flushing MOV CR3. `scheduled` carries
+the invariant through arbitrary schedules. A tenant can change its own data
+on its turn. The claim does not freeze either tenant over a whole schedule.
+Requests are explicit, not decoded CPU instructions, and PSC fills still use
+the normalized table view. There is no loader or speculative execution proof.
 
 `scripts/BootCacheWalk.lean` probes all 512 leaf slots for both tenants on the
 actual image. It checks cold byte-walk reads, physical leaf addresses, user
-permissions and accessed-bit changes alongside the normalized cache tests.
+permissions, dirty re-walks and repeated writes alongside the normalized tests.
+`scripts/BootCacheData.lean` also checks unaligned and final-page-byte stores,
+exact readback after switches, a faulting text write and all 8192 peer bytes.
 
 ## Address interpretation is a real remaining boundary
 
@@ -115,12 +132,13 @@ retained counterexample to an unqualified literal-memory refinement claim.
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
-lake build FormLang.Architecture.BootCacheLive FormLang.Architecture.BootCacheWalk
-python3 scripts/check-proof.py FormLang/Architecture/BootCacheWalk.lean scripts/BootCacheWalk.lean
+lake build FormLang.Architecture.BootByteData
+python3 scripts/check-proof.py FormLang/Architecture/BootByte{Walk,Data}.lean scripts/BootCache{Walk,Data}.lean
+lake env lean --run scripts/BootCacheData.lean .lake/serverless/paired.elf
 lake env lean --run scripts/BootCacheWalk.lean .lake/serverless/paired.elf
 ```
 
-The audit checks all 18 public proof dependencies against only `propext`,
+The audit checks the listed public proof dependencies against only `propext`,
 `Classical.choice` and `Quot.sound`. There is no new axiom or `sorry`. The proofs
 use general index/prefix/walk induction. Concrete tenant layout calculations
 split only the two tenants and three upper levels, not 512 table indices.
@@ -139,7 +157,7 @@ the proof of the universal contracts above.
 
 ## Still not claimed
 
-A literal byte-loader/CPU-memory refinement, arbitrary store preservation,
+A literal byte-loader/CPU-memory refinement, multi-byte atomic stores,
 fetch isolation, arbitrary or no-flush root-switch protocols, finite cache
 capacity/speculation, execution under another architecture/world model, or
 end-to-end boot/kernel isolation. High-address direct-map bypass behavior is

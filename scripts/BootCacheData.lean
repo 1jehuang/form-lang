@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootCacheData
+import FormLang.Architecture.BootByteData
 
 namespace FormLang.Architecture.BootCacheData.Regression
 open X86 Sys.KBootPages BootCacheLive BootCacheWalk
@@ -19,7 +19,9 @@ run_meta do
              ``pscSound_tables, ``Ready.store, ``private_store_peer,
              ``Ready.dataOp, ``Ready.mixed, ``walkFrom_private, ``xmiss_private,
              ``xlate_private, ``load_peer, ``store_peer, ``mixed_peer,
-             ``high_store_bypass] do
+             ``high_store_bypass, ``BootByteWalk.Coupled.translation_frame,
+             ``BootByteWalk.Coupled.execute, ``BootByteWalk.image_peer,
+             ``BootByteWalk.Coupled.slice_safe, ``BootByteWalk.scheduled] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -90,6 +92,32 @@ private def probes (b : ByteArray) (t : Tenant) : Bool := Id.run do
   if s.mem peerPA != 12345 then return false
   return true
 
+-- Same virtual stack page, separate physical bytes, including the last byte.
+-- The failed text write exercises the fault case between successful writes.
+private def bytesProbe (b : ByteArray) : Bool := Id.run do
+  let m := BootByteWalk.segment b
+  let mut z := (m,BootByteWalk.cold b .a)
+  for t in [Tenant.a,.b] do
+    let value : UInt8 := match t with | .a => 0xa5 | .b => 0x5a
+    let before := z.1
+    z := BootByteWalk.slice b t [⟨⟨0x20401f,by decide⟩,some value⟩,
+      ⟨⟨0x200001,by decide⟩,some 0xff⟩,⟨⟨0x204fff,by decide⟩,some value⟩] z
+    if z.1 0x200001 != before 0x200001 then return false
+    for i in List.range 8192 do
+      let pa := (Sys.KBootPages.root (peer t)+4)*4096+i
+      if z.1 pa != before pa then return false
+  for t in [Tenant.a,.b] do
+    let value : UInt8 := match t with | .a => 0xa5 | .b => 0x5a
+    let s := BootByteWalk.selectRoot b t z.2
+    let r := BootByteWalk.executeByte ⟨⟨0x20401f,by decide⟩,none⟩ z.1 s
+    if r.value != some value then return false
+    let last := BootByteWalk.executeByte ⟨⟨0x204fff,by decide⟩,none⟩ r.bytes r.state
+    if last.value != some value then return false
+    let fault := BootByteWalk.executeByte ⟨⟨0x200001,by decide⟩,some 0xff⟩ last.bytes last.state
+    if fault.value.isSome then return false
+    z := (fault.bytes,fault.state)
+  return true
+
 private def switchProbe (b : ByteArray) : Bool := Id.run do
   let mut s := initial b .a
   for t in [Tenant.a, .b, .a, .b] do
@@ -113,6 +141,10 @@ def main (args : List String) : IO UInt32 := do
   if !FormLang.Sys.KBootPages.accept b then
     IO.eprintln "FAIL: image tables or job CR3 rejected"
     return 1
+  if !FormLang.Architecture.BootCacheData.Regression.bytesProbe b then
+    IO.eprintln "FAIL: literal byte stores, faults or root switches"
+    return 1
+  IO.println "PASS: literal byte isolation across same-PCID switches and read-only faults"
   if !FormLang.Architecture.BootCacheData.Regression.probes b .a ||
       !FormLang.Architecture.BootCacheData.Regression.probes b .b ||
       !FormLang.Architecture.BootCacheData.Regression.switchProbe b then
