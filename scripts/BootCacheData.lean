@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootByteData
+import FormLang.Architecture.BootResumeMemory
 
 namespace FormLang.Architecture.BootCacheData.Regression
 open X86 Sys.KBootPages BootCacheLive BootCacheWalk
@@ -21,7 +21,10 @@ run_meta do
              ``xlate_private, ``load_peer, ``store_peer, ``mixed_peer,
              ``high_store_bypass, ``BootByteWalk.Coupled.translation_frame,
              ``BootByteWalk.Coupled.execute, ``BootByteWalk.image_peer,
-             ``BootByteWalk.Coupled.slice_safe, ``BootByteWalk.scheduled] do
+             ``BootByteWalk.Coupled.slice_safe, ``BootByteWalk.scheduled,
+             ``BootResumeMemory.data_walk, ``BootResumeMemory.guest_initial,
+             ``BootResumeMemory.round_spec, ``BootResumeMemory.Rounds.safe,
+             ``BootResumeMemory.resume_chain] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -134,6 +137,32 @@ private def switchProbe (b : ByteArray) : Bool := Id.run do
     if !tablesMatch b s || !cacheSafe t s || !pscSafe s then return false
   return true
 
+open Backend.X64.Placement in
+private def resumeProbe (b : ByteArray) (t : Tenant) : Bool := Id.run do
+  let src := (Backend.X64.Guest.Low.input b t (imageMem b)).m
+  let mut s := src
+  for round in List.range 3 do
+    let payload := 0xabc000 + round
+    -- A peer store, a denied cross-tenant store and a conflicting stack VA.
+    s := {s with reg := fun r => match r with
+      | 0 => dataVA (peer t)+24 | 1 => payload | 2 => dataVA t+24
+      | 3 => 0x204008 | _ => 0}
+    let ops := [DataOp.store 0 1,.store 2 1,.store 3 1,.load 5 0]
+    s := BootResumeMemory.round b t ops s
+    if s.mem (dataPA (peer t)+24) != payload || s.reg 5 != payload then return false
+    for j in List.range 256 do
+      let d := 24+8*j
+      let r := xlate s (dataVA t+d) false
+      if r.1 != some (dataPA t+d) || r.2.2.1 != 0 ||
+          s.mem (dataPA t+d) != src.mem (dataPA t+d) then return false
+  -- Neither supervisor-only globals nor access-disabled PKRU are silently
+  -- assumed away. Both controls must prevent a successful read translation.
+  let shadow := {src with tlb := fun q _ => if q = GTAG then some 0 else none}
+  for bad in [shadow, {src with pkru := 1}] do
+    let r := BootResumeMemory.round b t [] bad
+    if (xlate r (dataVA t) false).1.isSome then return false
+  return true
+
 end FormLang.Architecture.BootCacheData.Regression
 
 def main (args : List String) : IO UInt32 := do
@@ -141,6 +170,11 @@ def main (args : List String) : IO UInt32 := do
   if !FormLang.Sys.KBootPages.accept b then
     IO.eprintln "FAIL: image tables or job CR3 rejected"
     return 1
+  for t in [FormLang.Sys.KBootPages.Tenant.a,.b] do
+    unless FormLang.Architecture.BootCacheData.Regression.resumeProbe b t do
+      IO.eprintln "FAIL: resumed payload, TLB hit or global/PKRU controls"
+      return 1
+  IO.println "PASS: both resumed payloads, three peer slices, 256 words, global and PKRU controls"
   if !FormLang.Architecture.BootCacheData.Regression.bytesProbe b then
     IO.eprintln "FAIL: literal byte stores, faults or root switches"
     return 1
