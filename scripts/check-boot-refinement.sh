@@ -8,7 +8,7 @@ mkdir -p -- "$out"
 # A fresh paired image is mandatory. Never silently test a stale local ELF.
 lake build FormLang.Architecture.BootCacheLive FormLang.Architecture.BootByteWalk \
     FormLang.Architecture.BootByteData \
-    FormLang.Architecture.BootWrappedEntry FormLang.Backend.X64CarveLow \
+    FormLang.Architecture.BootCallSite FormLang.Backend.X64CarveLow \
     FormLang.Backend.X64Trap
 scripts/serverless.sh
 python3 scripts/kpages/test.py .lake/serverless/paired.elf

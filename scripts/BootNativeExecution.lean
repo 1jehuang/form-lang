@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootWrappedEntry
+import FormLang.Architecture.BootCallSite
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -133,7 +133,8 @@ run_meta do
       ``input_entry, ``count_spec, ``History.two_retirements, ``History.zero_requires_two,
       ``drive, ``stopped, ``length_eq, ``history, ``Low.wrapped, ``BootWrapped.realize,
       ``BootWrapped.Calls.refines, ``BootWrapped.Calls.terminal, ``BootWrapped.Calls.bounded_wait,
-      ``BootWrapped.Calls.retired_stays_retired, ``wrapped_trace] do
+      ``BootWrapped.Calls.retired_stays_retired, ``wrapped_trace,
+      ``BootCallSite.linked, ``BootCallSite.prepare, ``BootCallSite.execute] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

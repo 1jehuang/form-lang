@@ -22,7 +22,7 @@ theorem Stable.trans {t u v : XSt} (p : Stable t u) (q : Stable u v) : Stable t 
   ⟨q.tlb.trans p.tlb, q.cr3.trans p.cr3, q.cpl.trans p.cpl,
    q.smap.trans p.smap, q.ac.trans p.ac, q.pkru.trans p.pkru⟩
 
-private theorem pushSlot {r : Nat} {t : XSt} (hr : r ≠ RSP) (h : Hit t.m (t.r RSP - 8) true) :
+theorem pushSlot {r : Nat} {t : XSt} (hr : r ≠ RSP) (h : Hit t.m (t.r RSP - 8) true) :
     let u := exec1 (.push r) t
     u.r RSP = t.r RSP - 8 ∧ (∀ q, q ≠ RSP → u.r q = t.r q) ∧
     u.m.mem = X86.upd t.m.mem (t.r RSP - 8) (t.r r) ∧ Stable t u := by
