@@ -1,12 +1,24 @@
 # M1 acceptance audit, 2026-12-12
 
-**Development gate passed. Original M1 remains open.** The shipped RV64 seed
-ran once under QEMU. The resulting Form compiler recompiled its own raw text
-byte for byte under the Python Form ISA interpreter. It did not emit a new
-native ELF. The original contract is [MILESTONES.md, M1](MILESTONES.md#m1-self-hosting),
-not just the [development check](M1.md).
+**The native compiler now reproduces itself.** The ordinary bootstrap at
+`3a32789` uses two native RV64 generations, comparing both outputs with the
+pinned seed. `python3 scripts/check-lean-free.py` runs this in an isolated kit
+without Lean, Lake or the host parser. See [current commands](M1.md). This
+is a concrete QEMU result, not a proof of the host or physical loader.
 
-## Production Sys port follow-up
+`NativeBootstrap.compiler` calls `Validated.check` before serialization.
+`NativeBootstrap.agreement` covers NUL-free input fitting the text region:
+reference acceptance plus 64-bit numeral bounds reaches the compiler body
+with the reference Form image. Rejection clears both output cursors. Native
+lowering has additional representability and capacity conditions.
+
+The following sections preserve the earlier **Form-only** checkpoint and its
+historical adapter requirements. They are not the current bootstrap procedure.
+
+See [native fixed point](M1-FIXED-POINT.md) for the newer proof chain and
+remaining assumptions. All historical numbers below predate the native seed.
+
+## Earlier Form pipeline and controls
 
 `Stage2.pipeline` is now generated from `Stage2.SysCompiler.compiler`, a Sys
 composition of the explicit `ValidationSys.frontend` and `SysCodegen.codegen`

@@ -70,6 +70,22 @@ that all source outcomes remain possible, that placement is minimal, or that
 the resulting native CFG has a verified byte-level implementation.
 `scripts/check-m4.sh` runs the loop/join controls and transitive axiom audit.
 
+## Composed guarded native CFGs
+
+`TsoCfg.GuardTrace.compile_trace` projects every finite native trace of a
+transformed Boolean-initialized control machine to one coherent original
+trace. TEST, inserted guards and skip jumps are stutters. FIFO flushes remain
+visible. `observations` preserves shared memory, CPU count, registers and
+buffers at each sample. `load_drained` additionally requires empty initial
+queues and proves an empty local FIFO at **every native ordinary load**,
+including after branch joins and loop back edges. The proof rules out a
+spurious load in the pending-JZ phase via the actual fetch semantics.
+
+The regression in `scripts/X64GuardTrace.lean` checks a back edge and a flush
+between TEST and JZ. This uses the direct cell/register model. No allocated
+register, address rebasing, decoded-byte SC or general progress claim follows.
+The older two-role proof below has a different scheduling contract.
+
 ## Fair two-CPU progress
 
 `X64TsoProgress` uses exactly one polling reader with an empty FIFO and one

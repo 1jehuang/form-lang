@@ -5,7 +5,32 @@ The `FormLang.Stage2.NativeEncoding`, `NativeFormat`, `NativeCompiler` and
 instruction records. This is not a precomputed compiler image or a host
 assembler substituted for the translator.
 
-## What is proved
+## Production self-hosting path
+
+`Stage2.NativeBootstrap.compiler` combines streaming Sys validation, the
+first pass, full-width literals, a second branch-patching pass and ELF
+packaging. The normal build is `scripts/bootstrap.sh`. See [M1](M1.md) for
+the two native generations. The older straight-line translator below is a
+separate diagnostic used by `scripts/check-native-compiler.sh`, not a limit
+on the source compiler's control flow.
+
+`Backend.Rv64.Reloc.words_eq` proves that using a precomputed array of
+instruction positions produces the same words **or error** as the reference
+lowerer. `image` uses this two-pass implementation, including an ECALL slot
+at the end and a separate zero-temporary path. `NativeConstant.liS_length`
+proves the 1–8 instruction expansion bound for valid 64-bit literals. In the
+runtime second pass `SysReloc.resolved` proves that the actual index and
+load blocks use the right signed displacement under the first-pass table
+invariant. `SysReloc.rejected` covers invalid magnitudes and negative zero
+when the sign has already passed validation. `scripts/Rv64Reloc.lean` runs
+the emitted branch pass on mixed-width instructions and tests rejection.
+
+`NativeBootstrap.reference_elf` connects valid, word-fitting source with
+successful ordinary lowering and a fitting payload to reference ELF bytes.
+`self_reference` specializes the fetched execution to the compiler's own
+text. For the RV64 execution premises see [M1 fixed point](M1-FIXED-POINT.md).
+
+## Straight-line diagnostic: what is proved
 
 * `NativeEncoding.word_run` proves arithmetic field packing for arbitrary
   runtime operands whose registers do not alias the accumulator/scratch.
@@ -44,7 +69,7 @@ output prefix and no appended ECALL. The count is in records: an adapter must
 still reject truncated byte/word input before exposing memory to this ABI.
 These theorems concern the Form-to-RV64 translator, not the text parser.
 
-## What is observed
+## Straight-line diagnostic: what is observed
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
@@ -79,7 +104,7 @@ On rejection the prior payload is left unchanged and no new ELF is written.
 
 The fetched Form theorem does not establish native CPU execution of the
 translator itself or prove that the host suppresses publication on failure.
-Branch relocation, arbitrary 64-bit constants, native ELF construction in Sys,
-self-reproduction of the native compiler ELF, total malformed-byte parsing,
-and the host/loader/hardware proof chain remain open. Do not equate generation
-of a working native payload with completion of original self-hosting.
+The production compiler's reference and Sys implementations support branches,
+full-width literals and ELF generation. Runtime tests and component proofs do
+not by themselves discharge all physical memory, host I/O, loader and execution
+premises. See the individual theorem statements for accepted inputs and bounds.
