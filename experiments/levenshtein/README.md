@@ -88,3 +88,32 @@ with the pinned 72-word input, in order baseline/current/selected then reverse,
 three times, gave median-of-six medians (51 calls each) of 1.181/1.012/1.034 ms.
 We use `(4,4)`. Expect timing noise, especially between the two contenders.
 The normal run on CPU 1 measured 1.037 ms vs 1.648 ms for local C++ AVX2.
+
+## Native Form Xe3 mask experiment
+
+Run `uv run --script experiments/levenshtein/xe_masks.py` from the repository
+root on the Arc B390 (tested with intel-compute-runtime 26.40.40196.8-1 and
+intel-graphics-compiler 1:2.42.6-1). This is a separate comparison, not a
+replacement for the faster OpenCL screening in `search.py`.
+
+`FormLang/Experiments/XeMasks.lean` generates Intel SIMD16 assembly for ID
+decoding, truth-table selection, three Boolean operations and canonicalization.
+`xe!` names native arithmetic instructions and physical registers. Intel's
+`ocloc` still provides entry, global IDs, the byte store and exit from
+`xe_shell.cl`. Its placeholder calculation is removed before assembly. The
+runner checks the disassembled shell and metadata hashes first: a different
+compiler layout requires ABI review. PyOpenCL loads the resulting device
+binary, with no embedded intermediate representation. Xh remains OpenCL C.
+
+After ten warmups, each of 100 alternating trials per version checks all
+62,500 bytes against the expected eight hits, with a fresh sentinel fill.
+Kernel-only event medians on this device (µs), excluding setup and readback:
+
+| Trial | OpenCL C | Form Xe3 |
+|---|---:|---:|
+| Conditional lookup, 102 body instructions | 5.364 | 5.937 |
+| Packed lookup, 84 body instructions | 5.104 | 5.416 |
+
+The timings are short and clock-sensitive. The packed pass reduced instruction
+count but did not beat its paired OpenCL control. Output parity is tested,
+not a proof of Xe3 instruction semantics or a Levenshtein benchmark timing.

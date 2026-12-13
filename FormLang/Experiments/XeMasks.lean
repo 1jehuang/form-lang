@@ -1,7 +1,7 @@
 import Std
 
 /-! Xe3 native SIMD16 mask synthesis. Intel's shell owns the payload and
-store. r6 is the global candidate ID. Scratch r16..r39. f0.0 is the result.
+store. r6 is the global candidate ID. Scratch r16..r40. f0.0 is the result.
 Conservative scoreboard distances, no memory operations in the generated body. -/
 namespace FormLang.XeMasks
 
@@ -55,9 +55,11 @@ def digit (a q rem : Reg) : List Instr := xe! {
   add rem a (neg rem);
 }
 
+/-- Inputs 0..3 are bytes of r40, input 4 is zero. All gates act bitwise,
+    so only the final acceptance test needs to discard the high bits. -/
 def lookup (idx out : Reg) : List Instr :=
-  [Instr.set out 0] ++ [(0,170),(1,204),(2,240),(3,255)].flatMap fun (i,v) =>
-    [cmp "ne" idx (imm i), sel out out (imm v)]
+  [alu "shl" out idx (imm 3), alu "shr" out 40 (reg out),
+   cmp "ne" idx (imm 4), sel out out (imm 0)]
 
 def gate (op a b out : Reg) : List Instr :=
   [alu "and" out a (reg b), alu "or" 35 a (reg b), alu "xor" 36 a (reg b),
@@ -69,9 +71,9 @@ def gate (op a b out : Reg) : List Instr :=
 def body : List Instr :=
   digit 6 16 17 ++ digit 16 18 19 ++ digit 18 20 21 ++ digit 20 22 23 ++
   [alu "and" 24 22 (imm 3), alu "shr" 25 22 (imm 2)] ++ digit 25 26 27 ++
-  lookup 26 28 ++ lookup 27 29 ++ lookup 23 30 ++ lookup 19 31 ++
+  [Instr.set 40 0xfff0ccaa] ++ lookup 26 28 ++ lookup 27 29 ++ lookup 23 30 ++ lookup 19 31 ++
   gate 24 28 29 32 ++ gate 21 32 30 33 ++ gate 17 33 31 34 ++
   [cmp "le" 26 (reg 27), sel 39 34 (imm 0), cmp "eq" 24 (imm 3),
-   sel 39 34 (reg 39), cmp "eq" 39 (imm 241)]
+   sel 39 34 (reg 39), alu "and" 39 39 (imm 255), cmp "eq" 39 (imm 241)]
 
 end FormLang.XeMasks
