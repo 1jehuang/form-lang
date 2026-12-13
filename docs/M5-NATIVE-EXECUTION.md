@@ -142,15 +142,34 @@ admitted dispatcher and its post-return branch for either job.
 
 The 237 bytes from `timer_gate` to the start of the previously checked CALL
 site are pinned in `PairedImage.accept`. `saved_bytes` connects the 23-byte
-save sequence to both encoders. The other instructions in this new region are
+save sequence to both encoders. The gate stubs are covered below. Other instructions in this new region are
 **pinned, not individually decoded and simulated**. Comparisons and the budget
 write use an identity-mapped data projection, not an execution of every x86
-cache effect. Controller delivery, EOI and trap normalization are external.
+cache effect. Controller delivery and EOI remain external.
 Trace and end-service are explicit `Hook` contracts, not verified hook bodies.
 The regression supplies identity hooks and checks all saved GPRs, expiration,
 yield/exit/fault classification, boundary values and rejected CS/RSP/CR3.
 This establishes slot protection within the modeled handler, not across all
 possible intervening activity or an actual interrupt-to-interrupt trace.
+
+## Gate delivery and normalization
+
+`BootGate.run_correct` connects `Sys.X86Trap.deliver` to the normalized
+interrupt input for either paired job. It decodes the immediate pushes and
+forward jumps from the admitted timer, yield and exit stubs. Exit falls
+through to CLD. `normalized` proves full projected state equality, including
+unaltered words outside the frame. The slot-addressed model stores user RSP
+in eight-byte units. Its projection scales that value back to bytes, so this
+bridge requires an eight-byte-aligned user RSP. The lower-level interrupt
+classifier still covers arbitrary saved stack values. `BootGate.first`
+composes this with the admitted first job and the dispatcher entry proof.
+
+The environment chooses the correct gate and supplies the user selector,
+paired TSS.RSP0, successful hardware delivery without IST, the supervisor
+translation context and hook contracts. The model does not validate IDT
+entries, faults during hardware pushes or exception stubs with error codes.
+The regression checks all seven normalized words and rejects an independently
+mutated timer jump even without relying on the enclosing ELF acceptance pin.
 
 ## Acceptance regression and trusted assumptions
 
@@ -171,10 +190,10 @@ claims use determinism and induction rather than exhaustive concrete execution.
 Run from the repository root with the Lean toolchain on `PATH`:
 
 ```sh
-lake build FormLang.Architecture.BootInterrupt
+lake build FormLang.Architecture.BootGate
 python3 scripts/check-proof.py FormLang/Architecture/BootNative{Execution,Entry,Stop}.lean
 python3 scripts/check-proof.py FormLang/Backend/X64{StackLow,DispatchWrapper}.lean
-python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry,Interrupt}.lean scripts/BootNativeExecution.lean
+python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry,Interrupt,Gate}.lean scripts/BootNativeExecution.lean
 lake env lean --run scripts/BootNativeExecution.lean .lake/serverless/paired.elf
 ```
 

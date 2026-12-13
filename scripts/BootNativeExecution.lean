@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootInterrupt
+import FormLang.Architecture.BootGate
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -138,7 +138,8 @@ run_meta do
       ``BootImageEntry.admitted, ``BootImageEntry.histories,
       ``BootInterrupt.saved_bytes, ``BootInterrupt.save_correct, ``BootInterrupt.operand_hits,
       ``BootInterrupt.timer, ``BootInterrupt.guards, ``BootInterrupt.issue_frame,
-      ``BootInterrupt.dispatch, ``BootImageEntry.metadata, ``BootInterrupt.first] do
+      ``BootInterrupt.dispatch, ``BootImageEntry.metadata, ``BootInterrupt.first,
+      ``BootGate.linked, ``BootGate.normalized, ``BootGate.run_correct, ``BootGate.first] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -157,6 +158,23 @@ private def noop : Hook := ⟨id,fun _ => rfl,fun _ => rfl,fun _ => rfl,
 private def fixture (s : XSt) (vector quota ip sp : Nat) :=
   install (s.setM (token false + 40) quota) false
     ⟨vector,0,ip,0x202,sp,0x1b,fun r => r+123,true⟩
+
+private def delivery (b : ByteArray) (s : XSt) : Bool := Id.run do
+  let user : Sys.X86Trap.St := {
+    gpr := fun r => r + 123, rsp := 0x204ff0 / 8, rip := 0x200008,
+    rflags := 0x602, cs := 0x23, ss := 0x1b, gs := 0, kgs := 0,
+    mem := fun _ => 0, rsp0 := (token false + 16384) / 8, lstar := 0, fmask := 0 }
+  for g in [BootGate.Gate.timer,.yield,.exit] do
+    let some x := BootGate.runGate b (s.setM (token false+40) 2) false g user (fun _ => 0x402)
+      | return false
+    let p := x.r RSP
+    if (List.range 7).map (fun j => x.m.mem (p+8*j)) !=
+        [BootGate.vector g,0,user.rip,user.cs,user.rflags,0x204ff0,user.ss] then return false
+    let some y := handler noop noop x | return false
+    if y.df || y.r 2 != resume false (g != .exit) then return false
+  -- A wrong relative branch may not be treated as a successful handoff.
+  let bad := b.set! 0x1228 0x11
+  return (BootGate.runGate bad s false .timer user id).isNone
 
 private def probe (s : XSt) : Bool := Id.run do
   for (v,q,ip,sp,want) in [(32,2,0x200000,0x205000,true),(32,1,0x200000,0x204000,false),
@@ -188,6 +206,10 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "FAIL: dispatch image admission"
     return 1
   let s := BootImageEntry.prepare b
+  unless BootInterrupt.Regression.delivery b s do
+    IO.eprintln "FAIL: decoded user gate delivery or malformed jump control"
+    return 1
+  IO.println "PASS: three linked interrupt stubs, seven saved words, malformed jump rejected"
   unless BootInterrupt.Regression.probe s do
     IO.eprintln "FAIL: supervisor interrupt-to-dispatch entry"
     return 1
