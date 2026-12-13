@@ -11,7 +11,7 @@
 using namespace std;
 using Sweep = void(const char*, size_t, const void*, void*, void*);
 extern "C" {
-  Sweep llvm_sweep, wide, narrow;
+  Sweep llvm_sweep, wide, narrow, zig_sweep;
   int levenshtein_distance(const char*, const char*);
 }
 
@@ -61,7 +61,7 @@ int main(int argc,char** argv) {
   if (argc<4) return 2;
   const string mode = argv[1];
   if (mode=="wide" && !__builtin_cpu_supports("avx512f")) return 77;
-  if (mode!="wide" && mode!="llvm") return 2;
+  if (mode!="wide" && mode!="llvm" && mode!="zig") return 2;
   vector<string> words(argv+2,argv+argc);
   stable_sort(words.begin(),words.end(),[](auto& a,auto& b){return a.size()<b.size();});
   vector<int> reference;
@@ -69,9 +69,10 @@ int main(int argc,char** argv) {
     for (size_t i=0; i<j; ++i)
       reference.push_back(levenshtein_distance(words[i].c_str(),words[j].c_str()));
   if (distances<4>(words,narrow)!=reference) return 3;
+  Sweep* four = mode=="zig" ? zig_sweep : llvm_sweep;
   for (int trial=0; trial<4; ++trial) {
     const auto start = chrono::steady_clock::now();
-    auto out = mode=="wide" ? distances<8>(words,wide) : distances<4>(words,llvm_sweep);
+    auto out = mode=="wide" ? distances<8>(words,wide) : distances<4>(words,four);
     const auto elapsed = chrono::steady_clock::now()-start;
     if (out!=reference) return 4;
     cout << chrono::duration<double,milli>(elapsed).count() << ' '

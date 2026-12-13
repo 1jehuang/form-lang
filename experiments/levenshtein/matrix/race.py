@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 W, H, FPS = 1080, 1620, 30
-START, FINISH, TOP, GAP = 516, 1016, 300, 46
+START, FINISH, TOP, GAP = 516, 1016, 300, 44
 INK, WHITE, MUTED, LIME = "#09121f", "#f4f9ff", "#9bb1c7", "#c6ff56"
 COLORS = [
     "#c6ff56",
@@ -38,6 +38,7 @@ COLORS = [
     "#8fa3ee",
     "#ff5976",
     "#ffd95a",
+    "#ffac45",
 ]
 
 
@@ -50,8 +51,8 @@ def load_rows():
             r"^\| \d+ \| (.+?) \| ([\d.]+) \|", main, re.MULTILINE
         )
     ]
-    if len(rows) != 25 or rows != sorted(rows, key=lambda row: row[1]):
-        raise ValueError("Expected 25 measured, sorted entries")
+    if len(rows) not in (25, 26) or rows != sorted(rows, key=lambda row: row[1]):
+        raise ValueError("Expected 25 or 26 measured, sorted entries")
     return rows
 
 
@@ -212,7 +213,7 @@ def render(path):
             d = ImageDraw.Draw(im)
             done = sum(elapsed >= ms for _, ms in rows)
             text(d, 1037, 124, f"{elapsed:.3f} ms", 44, LIME, "mono", "rm")
-            text(d, 1037, 192, f"{done:02} / 25 FINISHED", 23, WHITE, "mono", "rm")
+            text(d, 1037, 192, f"{done:02} / {len(rows)} FINISHED", 23, WHITE, "mono", "rm")
             for i, (_, ms) in enumerate(rows):
                 y = TOP + i * GAP
                 x = round(START + (FINISH - START) * min(1, elapsed / ms))
@@ -227,12 +228,12 @@ def render(path):
                     d.line((START, y, x, y), fill=color, width=5)
                     im.paste(balls[i], (x - 18, y - 18), balls[i])
             if done == 0:
-                note = "25 implementations  /  One shared race clock"
+                note = f"{len(rows)} implementations  /  One shared race clock"
             elif done < 3:
                 note = "Photo finish  /  Form AVX2"
             elif done < 5:
-                note = "Top three: byte-identical Form AVX2 loops"
-            elif done < 25:
+                note = "Form AVX2 uses three byte-identical loops"
+            elif done < len(rows):
                 note = f"Just finished   /   {rows[done - 1][0]}   ·   #{done}"
             else:
                 note = "Form AVX2   /   Three surfaces, identical machine code"
