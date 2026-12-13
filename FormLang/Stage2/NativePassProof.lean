@@ -296,7 +296,8 @@ private def tramp (b : Stmt) : Stmt :=
 
 open SysCodegen
 
-set_option maxRecDepth 3500 in
+/-- Keep dispatch and the trampoline abstract when checking the generated
+    syntax. Only their interfaces, not the literal expansion, need reduction. -/
 private theorem generated_aux (lit : Sys.Sys Unit) :
     Sys.gen (pass lit) = wrap (tramp (blockBody (Sys.gen lit))) := by
   have dispatch_gen := emits_gen dispatch_code
@@ -311,11 +312,16 @@ private theorem generated_aux (lit : Sys.Sys Unit) :
   rw [← eq]
   unfold pass
   generalize dispatchRecord lit = d
-  let k := (d ⟨16,.skip⟩).2.next
-  unfold wrap wrapAt finish finishAt
-  rw [← emits_gen read_code 16, ← emitChunks_gen _ k]
-  generalize emitChunks [(0x73,[])] = ep
-  rfl
+  generalize h : loop 10 _ = lp
+  have loop_gen (b : Sys.Sys Unit) : Sys.gen (loop 10 b) = tramp (Sys.gen b) := rfl
+  refine Eq.trans (b := wrap (Sys.gen lp)) ?_ ?_
+  · let k := (lp ⟨16,.skip⟩).2.next
+    unfold wrap wrapAt finish finishAt
+    rw [← emitChunks_gen _ k]
+    generalize emitChunks [(0x73,[])] = ep
+    rfl
+  · rw [← h,loop_gen,← emits_gen read_code 16]
+    rfl
 
 private theorem generated : Sys.gen (pass NativeLiteral.emit) = wrap (tramp body) :=
   generated_aux _
