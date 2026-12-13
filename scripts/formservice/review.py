@@ -16,6 +16,7 @@ def archive(root, stream):
     # Fixed order, permissions, timestamps and owner. No caches, account state,
     # anchors, external verifier, credentials, approval file or signing keys.
     digest = fingerprint(root, os.geteuid())
+    copied = sha256(b'form-kernel-staging-v1\0')
     with tarfile.open(fileobj=stream, mode='w', format=tarfile.USTAR_FORMAT) as tar:
         for name in sorted(DIRS):
             item = tarfile.TarInfo('runtime' if name == '.' else 'runtime/' + name)
@@ -24,11 +25,12 @@ def archive(root, stream):
             tar.addfile(item)
         for name in sorted(FILES):
             data = (root / name).read_bytes()
+            copied.update(name.encode('ascii') + b'\0' + sha256(data).digest())
             item = tarfile.TarInfo('runtime/' + name)
             item.mode = 0o555 if name == CHECKER else 0o444
             item.size = len(data)
             tar.addfile(item, BytesIO(data))
-    if fingerprint(root, os.geteuid()) != digest:
+    if copied.hexdigest() != digest or fingerprint(root, os.geteuid()) != digest:
         raise RuntimeError('review tree changed')
     return digest
 

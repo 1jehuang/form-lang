@@ -34,6 +34,16 @@ class Review(unittest.TestCase):
                         self.assertEqual(item.mode, 0o555 if name == CHECKER else 0o444)
                         self.assertEqual(tar.extractfile(item).read(), (root / name).read_bytes())
 
+    def test_transient_read_does_not_escape(self):
+        # Simulate a different file while copying, restored before final tree check.
+        with snapshot() as root:
+            original = Path.read_bytes
+            def switched(path):
+                data = original(path)
+                return data + b'changed' if path.name == 'formcheck' else data
+            with patch.object(Path, 'read_bytes', switched), self.assertRaisesRegex(RuntimeError, 'changed'):
+                archive(root, BytesIO())
+
     def test_failed_check_never_publishes(self):
         with tempfile.TemporaryDirectory() as d, patch('review.exercise', side_effect=RuntimeError):
             with self.assertRaises(RuntimeError):
