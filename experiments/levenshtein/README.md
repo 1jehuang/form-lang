@@ -94,7 +94,7 @@ The normal run on CPU 1 measured 1.037 ms vs 1.648 ms for local C++ AVX2.
 Run `uv run --script experiments/levenshtein/xe_masks.py` from the repository
 root on the Arc B390 (tested with intel-compute-runtime 26.40.40196.8-1 and
 intel-graphics-compiler 1:2.42.6-1). This is a separate comparison, not a
-replacement for the faster OpenCL screening in `search.py`.
+replacement for the portable OpenCL screening in `search.py`.
 
 `FormLang/Experiments/XeMasks.lean` generates Intel SIMD16 assembly for ID
 decoding, truth-table selection, three Boolean operations and canonicalization.
@@ -117,3 +117,34 @@ Kernel-only event medians on this device (µs), excluding setup and readback:
 The timings are short and clock-sensitive. The packed pass reduced instruction
 count but did not beat its paired OpenCL control. Output parity is tested,
 not a proof of Xe3 instruction semantics or a Levenshtein benchmark timing.
+
+### Superoptimizing the Xe3 evaluator
+
+Append `--tune` to the command above for the 96-way search. Each label encodes
+`predicated-fused-reverse-schedule-stride`. Try predicated Boolean arithmetic
+versus selects, a fused multiply-add versus separate remainder operations,
+forward versus backward gate choices, three lookup orders (serial, grouped
+shifts, reversed), and four register strides modulo 32 (1, 3, 5, 15). All
+variants omit the unreachable fifth operation of the first gate. They do not
+change the shell, work size or the 62,500 candidate encodings.
+
+The runner shuffles the order, reverses it on alternate trials, and checks
+every output byte on every launch. After ten warmups, it ranks 30 event
+samples per kernel and retests the top four against both controls with 200
+fresh samples each. The selected `true-true-false-1-5` tied two others in
+the first retest. Rankings among close variants changed on another sweep.
+
+Without `--tune`, five separate blocks compare the selected kernel to both
+controls (ten warmups and 100 measurements per kernel per block). Median of
+block medians in the independent run at `4cefbab`:
+
+| Mask evaluator | Body instructions | Kernel µs |
+|---|---:|---:|
+| Form Xe3 tuned | 65 | 4.375 |
+| OpenCL C | not counted | 4.895 |
+| Form Xe3 packed | 84 | 5.208 |
+
+The tuned kernel took 10.6% less time than OpenCL and 16.0% less than packed
+Form in that run. These are GPU event times, not end-to-end search savings.
+The native shell build alone costs more than a single screening launch, so
+`search.py` retains its portable path. See [the log](history.jsonl) for samples.
