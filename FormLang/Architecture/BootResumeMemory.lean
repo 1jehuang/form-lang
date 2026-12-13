@@ -267,4 +267,25 @@ theorem Rounds.safe {b t s m} (rs : Rounds b t s m) (h : Admitted b t s) :
     obtain ⟨post,hit,eq⟩ := round_spec ready ops low
     exact ⟨post,hit,fun p hp => (eq p hp).trans (frame p hp)⟩
 
+/-- The CPU return component supplies just the live registers and flags.
+For either tenant, derive the memory part of the guest's actual pause rule
+from any positive finite number of flushing peer slices. -/
+theorem resumed {b t p n} {x y : XSt} (h : Admitted b t x.m)
+    (rs : Rounds b t x.m y.m) (bound : n ≤ 256) (cpu : Guest.Resume.Frame p x y) :
+    Guest.Resume.ResumeAt t n p x y := by
+  obtain ⟨_,hit,frame⟩ := rs.safe h
+  refine ⟨cpu,hit,?_⟩
+  intro j hj
+  exact (frame _ (by unfold privateByte dataPA; omega)).symm
+
+/-- For either job, bridge actual post-switch execution through to a
+receipt, with no post-switch data-hit or input-equality premise. -/
+theorem after_switch_return {b t q x y z k}
+    (image : PairedService.Input b t q) (entry : Guest.Low.Entry b t q x)
+    (h : Admitted b t x.m) (rs : Rounds b t x.m y.m) (cpu : Guest.Resume.Frame 0 x y)
+    (tail : Guest.Resume.Trace t q.code.length 0 y Guest.Low.stop z k) :
+    PairedService.predict b t = some (Guest.Low.reply z) ∧ k ≤ 95*q.code.length + 60 := by
+  have pause := resumed h rs image.len cpu
+  exact (Guest.Resume.every_return image entry (.pause pause tail)).2.2
+
 end FormLang.Architecture.BootResumeMemory

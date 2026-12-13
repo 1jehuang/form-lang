@@ -24,7 +24,8 @@ run_meta do
              ``BootByteWalk.Coupled.slice_safe, ``BootByteWalk.scheduled,
              ``BootResumeMemory.data_walk, ``BootResumeMemory.guest_initial,
              ``BootResumeMemory.round_spec, ``BootResumeMemory.Rounds.safe,
-             ``BootResumeMemory.resume_chain] do
+             ``BootResumeMemory.resume_chain, ``BootResumeMemory.resumed,
+             ``BootResumeMemory.after_switch_return] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
