@@ -60,6 +60,17 @@ one ASCII JSON packet of at most 1024 bytes. The response is one JSON packet.
 Descriptor passing, duplicate fields, oversized packets and unknown accounts
 are rejected. The original stdin adapter is for trusted operators only.
 
+`scripts/serverless/supervisor.py PRIVATE_ACCOUNTS --workers 2` instead
+accepts a pre-bound listening `AF_UNIX/SOCK_SEQPACKET` socket on stdin. The
+trusted service manager owns its directory, access permissions and finite
+backlog. Give this process exclusive ownership of the listener. It accepts
+only when a worker slot is free (1–8 workers, default 1), enforces a 50 s
+worker deadline, and has no additional queue. A nonzero worker exit or
+deadline failure stops the pool. `--requests N` drains after N accepts.
+Neither UID fairness under connection floods nor an aggregate limit across
+independent supervisors is guaranteed. The operator must set a service-wide
+resource limit and keep the guardian lifecycle independent on shutdown.
+
 The packet `{"epoch":0,"bitset":"101001"}` returns `{"status":"result","value":3}`.
 Each of 0 to 255 supplied bits costs one fuel unit and becomes one NOP or
 increment. The guest, not the host, computes the count. `KBitset.exact_count`

@@ -88,4 +88,8 @@ if __name__ == '__main__':
     parser.add_argument('accounts', type=Path)
     args = parser.parse_args()
     with socket.socket(fileno=0) as connection:
-        handle(args.accounts, connection)
+        try:
+            handle(args.accounts, connection)
+        except (TimeoutError, BrokenPipeError, ConnectionResetError):
+            # A closed or idle client must not take down the entire pool.
+            pass
