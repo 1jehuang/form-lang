@@ -2,18 +2,20 @@
 
 72 words · 2,556 pairs · checksum 554,324 · ordered input `9e13d68cf76e`
 
-All three surfaces matched scalar DP and produced identical dispatch traces and 10,849-byte kernel sections. The driver resolves 1,521 repeated-byte pairs separately. The model covers the remaining **1,035 pairs**.
+All three surfaces matched scalar DP and produced identical dispatch traces and 10,885-byte kernel sections. The driver resolves 1,521 repeated-byte pairs separately. The full control models the remaining **1,035 pairs**.
 
 ## Active algorithm vs full-sweep control
 
-| Resource | Full control | Corridor | Saved |
-|---|---:|---:|---:|
-| Vector block-steps | 184,613 | 167,252 | 17,361 |
-| Of which: nine-word windows | 81,000 | 63,639 | 17,361 |
-| External carry slots read | 104,250 | 89,688 | 14,562 |
-| External carry slots written | 104,250 | 89,850 | 14,400 |
+| Resource | Full control | Corridor | + Alphabet | Total saved |
+|---|---:|---:|---:|---:|
+| Vector block-steps | 184,613 | 162,501 | 155,751 | 28,862 |
+| Of which: nine-word windows | 81,000 | 60,480 | 60,480 | 20,520 |
+| External carry slots read | 104,250 | 85,279 | 85,279 | 18,971 |
+| External carry slots written | 104,250 | 86,385 | 86,385 | 17,865 |
 
-The corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersCorridor.tile_exact`). Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.
+The alphabet certificate avoided 6,750 additional Myers steps. Its own C++ SIMD scan costs time but is not a Myers block-step. The full control has neither shortcut.
+
+The corridor skips diagonal edges provably unnecessary for equal-length pairs (`MyersHamming.checked_trial`) and skewed groups (`MyersSkew.forward_tile_exact`); rejected trials count as work. Full-sweep floors below apply **only to the separately traced control**, not to the corridor. The active algorithm's unrestricted optimality gap is unknown.
 
 ## Full-sweep capacity model (control only)
 
@@ -22,8 +24,11 @@ The corridor skips diagonal edges provably unnecessary for equal-length pairs (`
 | Vector block-steps | 184,613 | 145,471 | 39,142 | 21.20% |
 | Logical vector handoffs | 112,051 | 100,803 | 11,248 | 10.04% |
 | Joint score (one point each) | 296,664 | 256,745 | 39,919 | 13.46% |
+| Calibrated score (milli-points) | 800,036,358 | 680,157,858 | 119,878,500 | 14.98% |
 
 These are **upper bounds on removable work**, not predicted speedups. They assume a complete padded Myers sweep for each remaining pair, no sharing or additional shortcuts, and arbitrary repacking. A step updates 256 bits for one text byte. One handoff transfers up to four lanes across a block boundary, including register transfers.
+
+Weights: 3.252 points per block-step and 1.782 per boundary, from a four-stream 750-byte CPU 3 calibration. These are fixed modeling weights, not a cycle bound or a speedup prediction.
 
 Lean demand: 37,240,384 padded bit-updates and 403,210 lane handoffs. Each row minimizes pair orientation independently. The joint row requires one direction per pair, so the individual gaps cannot be added.
 
@@ -34,6 +39,7 @@ Lean demand: 37,240,384 padded bit-updates and 403,210 lane handoffs. Each row m
 | Vector block-steps | 162,215 | 22,398 | 16,744 |
 | Logical handoffs | 101,251 | 10,800 | 448 |
 | Joint score | 263,466 | 33,198 | 6,721 |
+| Calibrated milli-points | 707,949,781 | 92,086,577 | 27,791,923 |
 
 Fixed direction means the shorter word is always the pattern. The last column is a difference between bounds, **not** a guaranteed saving. Mixing orientations can increase profile and scheduling costs.
 
@@ -57,20 +63,20 @@ The isolated vertical transfer needs **3 Boolean gates and uses 3** (zero gap). 
 
 | Resource | Observed or reconstructed | Optimality gap |
 |---|---:|---|
-| Assembly kernel invocations | 185 | Unknown |
-| Assembly instructions, kernels only | 3,824,822 | Unknown |
-| Profile bytes loaded | 5,352,064 | Unknown |
-| Carry bytes loaded + stored | 11,490,432 | Unknown |
+| Assembly kernel invocations | 182 | Unknown |
+| Assembly instructions, kernels only | 3,587,013 | Unknown |
+| Profile bytes loaded | 4,984,032 | Unknown |
+| Carry bytes loaded + stored | 10,986,496 | Unknown |
 | Register-only handoffs | 7,801 | Unknown |
 | End-to-end CPU cycles | Not measured here | Unknown |
-| Sys AVX2 median | 280.154 µs | Unknown |
-| asm! AVX2 median | 279.896 µs | Unknown |
-| x86! AVX2 median | 279.078 µs | Unknown |
+| Sys AVX2 median | 263.844 µs | Unknown |
+| asm! AVX2 median | 265.383 µs | Unknown |
+| x86! AVX2 median | 264.811 µs | Unknown |
 
-Timing source: `7c4d14b5acb74bbca7a06fa66866c460`, core 3, 33 calls per surface, revision `19a962d42`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
+Timing source: `b9ee9b42aa7244058d82087dd656c1eb`, core 3, 33 calls per surface, revision `1c2e9e761`. The uninstrumented benchmark runs first. The trace uses the same assembled objects.
 
 Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Kernel counts exclude C++ planning, profile construction, boundary initialization, output and calls into assembly.
 
-Kernel SHA-256: `a7e0704d56c92de6773ad49691872aabd92309fb1221148e6fb44f542cc10c53`
+Kernel SHA-256: `8ed5ab04cdedb4d0df89e9c2c252515d6f4987f00f8fb4d61c6305b815747d18`
 
 Lean: `MyersGap.lowerBound`, `within`, `fullSweepGap` and `tight` prove the capacity model. Dispatch counting and its correspondence to the model are checked experimentally, not proved end to end.

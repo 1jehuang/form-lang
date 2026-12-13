@@ -64,6 +64,13 @@ work from 81,000 to 60,480 vector steps. The old
 full-sweep lower bound is not a bound on this algorithm. Use `--corridor` for
 the paired comparison and `--gap` for the two separately traced paths.
 
+### Alphabet-based exact shortcut
+
+[The new certificate](weighted/README.md) replaces some short-pattern sweeps
+with a greedy SIMD scan. It treats out-of-alphabet bytes as paid substitutions
+and accepts only complete alignments that attain a proven lower bound. See
+`--alphabet` for the matched control. This skips 6,750 Myers steps on 72 words.
+
 ### Overlapping profile windows
 
 For a long nine-word suffix, three parallel texts each read a different

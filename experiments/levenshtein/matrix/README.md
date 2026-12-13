@@ -13,11 +13,11 @@ the same native objects. History-only replay below returns the ranking only.
 # From experiments/levenshtein/matrix
 ./all.sh "$cache/languages" "$cache/tools" 3 > my-run.md
 # Rebuild the checked-in report without running benchmarks:
-python3 leaderboard.py 7c4d14b5acb74bbca7a06fa66866c460
+python3 leaderboard.py b9ee9b42aa7244058d82087dd656c1eb
 ```
 
 The [video archive](FORM-RACE.md) automatically saves each new record or validated
-exact corridor improvement. The paired control is a separate session so its
+alphabet scan improvement. The paired control is a separate session so its
 timings never enter the main ranking.
 
 The report keeps every timing group, even when the same kernel is retested.

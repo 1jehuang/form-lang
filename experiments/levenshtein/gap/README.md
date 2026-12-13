@@ -19,8 +19,11 @@ search trials do not collect it. `LEV_HISTORY` can point at a separate log.
 
 ## Active algorithm and control
 
-The diagnostic runs the same compiled sweeps twice: with and without
-[diagonal pruning](../band/README.md). The full-grid certificate is applied
+The diagnostic runs the same compiled sweeps three times: full, with
+[diagonal pruning](../band/README.md), and with the additional
+[alphabet certificate](../weighted/README.md). The last path may eliminate
+complete suffix groups from 16-bit Myers batches. The replacement SIMD scan
+is timed but not included in the assembly-only instruction totals. The full-grid certificate is applied
 only to the unclipped control. For the active algorithm the report counts
 kernel iterations and actual carry reads and writes independently. New columns
 can be initialized by the driver; abandoned columns need not be read. These
@@ -52,6 +55,10 @@ length `b`, charge:
   signs together. Register fusion avoids memory transfers, not logical edges.
 * `B + 64*H` with capacity 256 for the illustrative equal-weight sum of the
   two operation counts. This is not a processor timing model.
+
+* `3252*B + 1782*64*H` with capacity 256 for a weighted score in milli-points.
+  These coefficients come from a four-stream calibration. This is still a
+  full-sweep model, not a lower bound on cycles for hardware or the active code.
 
 For each resource separately, sum the cheaper orientation of every pair
 and round up **once**. This optimistically allows perfect pooling of unused
