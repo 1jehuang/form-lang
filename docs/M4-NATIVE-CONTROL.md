@@ -156,12 +156,27 @@ No new axioms or `sorry` are introduced. The four main theorem axiom audits
 report only Lean's standard `propext`, `Classical.choice` and `Quot.sound`
 (`boolean_safe` uses only `propext` and `Quot.sound`).
 
+## Arbitrary shared updates
+
+`X64GuardShared` drops the fixed-pointer assumption on the environment. When
+every memory operand names a pinned register and no retirable instruction
+writes one (`Pinned`, decided by `pinned`), `confined` shows every buffered
+and issued address stays inside the initial pointer homes along any trace
+whose foreign steps change arbitrary memory, including cells the native code
+shares. `launch_confined` specialises this to a ready guarded launch and
+`native_frame` keeps the register and buffer frame. The regression
+`shared_cell` replays a foreign write landing between our store and its
+flush, and a mutant overwriting the pointer home is rejected by `pinned` and
+shown to queue an unpinned address. No value-level simulation is claimed for
+shared cells.
+
 ## Reproduce
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
 lake build FormLang.Backend.X64TsoProgress FormLang.Backend.X64GuardFrame
 python3 scripts/check-proof.py FormLang/Backend/X64Guard{Homes,Base,Setup,Frame}.lean scripts/X64GuardTrace.lean
+python3 scripts/check-proof.py FormLang/Backend/X64GuardShared.lean scripts/X64GuardShared.lean
 python3 scripts/check-proof.py FormLang/Backend/X64Tso{Control,Progress}.lean scripts/X64TsoControl.lean
 ```
 
