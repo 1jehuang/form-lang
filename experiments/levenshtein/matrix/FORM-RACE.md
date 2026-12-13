@@ -11,8 +11,9 @@ at real time, so read the labels rather than inferring rank from ball position.
 
 The three Super entries and 20 competitors are read from `ALL-RUNS.md`.
 The standard lanes use only the three original-mask entries in `form-avx2.txt`.
-The updated Super kernel interleaves up to three streams versus two in the
-archived controls. This comparison reflects both changes, not mask tuning alone.
+The updated Super kernel interleaves up to four streams versus two in the
+archived controls. The Super driver also counts repeated bytes. This comparison
+reflects the whole implementation, not mask tuning alone.
 
 For the earlier two-stream control experiment, Form was
 retested on CPU 3 using revision 0a1cfa5, the same 72 words and planned AVX2
@@ -33,3 +34,12 @@ A record is a measured low, not a significance test. Individual sweep trials
 never trigger a video. The comparison uses the history selected by `LEV_HISTORY`,
 so keep using the same history between runs. Rendering needs Pillow, fontconfig,
 FFmpeg with libx264, and ffprobe. Retry safely with `python3 archive_race.py RUN_ID`.
+
+When an absolute record is not reached, `all.sh` also supplies a separate
+`--quads` control session on the same CPU, core and input. A `paired-…pct`
+movie requires a lower median of six medians and a win in all three ABBA
+blocks. Its footer gives the percentage saved in the controlled test. The
+race lanes still use the full leaderboard, not the control timings. Retry
+with `python3 archive_race.py RUN_ID --comparison CONTROL_ID`. The archive
+never replaces an earlier movie. Use `python3 test_archive_race.py` to test
+the record, pairing and retry rules.

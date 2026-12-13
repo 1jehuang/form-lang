@@ -106,7 +106,7 @@ def label(d, xy, s, size, color, bold=True, anchor="mm"):
     d.text(xy, s, font=mono(size, bold), fill=color, anchor=anchor)
 
 
-def backdrop(rows, icons, speed, group):
+def backdrop(rows, icons, speed, group, footer=None):
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
     d.rectangle((34, 151, 1046, 1270), fill=FIELD)
@@ -170,10 +170,10 @@ def backdrop(rows, icons, speed, group):
     label(
         d,
         (540, 1311),
-        {
-            "both": "72 words · Standard: 2 streams · Super: 3 streams",
+        footer or {
+            "both": "72 words · Standard: archived AVX2 · Super: current run",
             "regular": "72 words · Standard AVX2 · 2 streams",
-            "super": "72 words · Super-optimized AVX2 · 3 streams",
+            "super": "72 words · Super-optimized AVX2 · 2,556 pairs",
         }[group],
         22,
         "#5f5e64",
@@ -230,9 +230,9 @@ def draw_ball(im, y, t, ms, speed, color):
     im.paste(ball, (x - R, y - R), alpha)
 
 
-def render(output, speed, icons, group, report=None):
+def render(output, speed, icons, group, report=None, footer=None):
     rows = entries(group, report)
-    base = backdrop(rows, icons, speed, group)
+    base = backdrop(rows, icons, speed, group, footer)
     cmd = [
         "ffmpeg",
         "-v",

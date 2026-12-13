@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 from collections import defaultdict
+from statistics import median
 
 from leaderboard import LOG, report
 
@@ -40,20 +41,52 @@ def record_run(rows, run):
     return best, text
 
 
-def archive(run, directory):
+def paired_gain(rows, run, comparison):
+    """Require three winning ABBA blocks, not just a fast individual sample."""
+    current = [r for r in rows if r['run'] == run]
+    pairs = [r for r in rows if r['run'] == comparison]
+    text = '\n'.join(report(current))
+    expected = ['hybrid triple', 'hybrid quad', 'hybrid quad', 'hybrid triple'] * 3
+    if [r['name'] for r in pairs] != expected or any(
+        r['protocol'] != '--quads' or r.get('n') != 51 or r.get('validation') != 'pairwise DP'
+        or any(r[k] != current[0][k] for k in ('cpu', 'affinity', 'input_sha256'))
+        for r in pairs
+    ):
+        raise ValueError('expected matching, validated --quads comparison')
+    times = [r['median_ms'] for r in pairs]
+    for i in range(0, 12, 4):
+        a, b, c, d = times[i:i+4]
+        if b + c >= a + d:
+            return None
+    before, after = [median(r['median_ms'] for r in pairs if r['name'] == name)
+                     for name in expected[:2]]
+    if after >= before:
+        return None
+    return 100 * (1 - after/before), text
+
+
+def archive(run, directory, comparison=None):
     with LOG.open() as f:
-        result = record_run(map(json.loads, f), run)
-    if result is None:
-        print('No new Form record on this core.', file=sys.stderr)
+        rows = list(map(json.loads, f))
+    result = record_run(rows, run)
+    footer = None
+    if result is not None:
+        best, text = result
+        tag = f'{best:.4f}ms'
+    elif comparison and (gain := paired_gain(rows, run, comparison)):
+        percent, text = gain
+        tag = f'paired-{percent:.1f}pct'
+        footer = f'Paired test: 4 vs 3 streams · {percent:.1f}% less time'
+    else:
+        print('No new record or confirmed paired improvement.', file=sys.stderr)
         return
-    best, text = result
     directory.mkdir(parents=True, exist_ok=True)
-    dest = directory / f'Form-Levenshtein-{best:.4f}ms-{run[:12]}.mp4'
+    dest = directory / f'Form-Levenshtein-{tag}-{run[:12]}.mp4'
     if not dest.exists():
         from bounce import render
         with tempfile.TemporaryDirectory(dir=directory) as tmp:
             movie = Path(tmp) / 'race.mp4'
-            render(movie, 1, None, 'both', text)
+            render(movie, 1, None, 'both', text, footer)
             probe = subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
                 '-show_entries', 'stream=nb_frames', '-of', 'csv=p=0', movie], text=True)
             if probe.strip() != '960':
@@ -66,5 +99,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run')
     parser.add_argument('--directory', type=Path, default=Path.home()/'Videos'/'Form-Levenshtein')
+    parser.add_argument('--comparison', help='same-core --quads session ID')
     args = parser.parse_args()
-    archive(args.run, args.directory)
+    archive(args.run, args.directory, args.comparison)

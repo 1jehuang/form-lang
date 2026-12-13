@@ -83,6 +83,25 @@ and `--streams` controls still isolate their original Myers-only comparisons.
 Run `scripts/check-proof.py FormLang/Experiments/MyersUnary.lean` to check
 the mathematical results.
 
+### Four simultaneous text streams
+
+The fourth text uses YMM7/8 for its live state. Its carry outputs and those
+of the other three streams reuse YMM2/4 after their last reads in each step.
+All surfaces share this final lowering and fall back to three, two or one
+stream when fewer equal-length texts remain. `--quads` compares the three-
+and four-stream limits with the same hybrid shortcut and planner, in three
+ABBA blocks of 51-call medians. CPU 1 median of the six medians per side:
+
+| Words | Three streams | Four streams | Time saved |
+|---|---:|---:|---:|
+| 72 | 0.4631 ms | 0.4377 ms | 5.5% |
+| 88 | 1.9071 ms | 1.7627 ms | 7.6% |
+
+The CPU 3 paired test saved 3.4%, but the full CPU 3 matrix did not beat
+the prior 0.4347 ms record. Compare within a session. Packing the carries
+into one vector did not consistently improve both inputs, so the full
+two-vector representation remains in use.
+
 ### Three simultaneous text streams
 
 For three consecutive texts of equal length, the Form driver interleaves
