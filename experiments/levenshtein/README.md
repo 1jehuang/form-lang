@@ -57,7 +57,8 @@ See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
   its first mask now takes `Pv | Eq`, the sum, and `Mv` as inputs.
 * **Symmetry.** [Cyclic profile reuse](symmetry/README.md) saved about 5% on
   88 words but cost about 21% on 72. The smaller group loses four-stream
-  parallelism. Not enabled in the main benchmark.
+  parallelism. The driver now selects the ring only for long suffixes of
+  25 or 33 equal-length words. See the [exact bounds](symmetry/README.md#optimality-certificates).
 * **Alternative representation.** [Memoized tiles](representation/README.md)
   were exact, but more than 80% of the 8×8 lookups missed. These are work
   counts rather than an elapsed-time comparison.

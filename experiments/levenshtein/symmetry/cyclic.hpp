@@ -2,12 +2,11 @@
 // One profile per rotation: offsets 0,s,2s,3s against 3s+1,...,4s.
 // The text-minus-pattern offsets partition [1,4s], so exactly one of the
 // two directions of each unordered pair is visited, even across the wrap.
-size_t suffix = 0;
+enum class Ring { off, automatic, force };
 
 bool cyclic(const Words& w, size_t start, const Kernel& kernel, Results& out, Delta* carry) {
   const size_t n = w.size()-start, streams = (n-1)/8;
   if (n < 9 || n > 33 || n%8 != 1 || w[start].size() != w.back().size()) return false;
-  suffix = n;
   const size_t len = w.back().size(), blocks = (len+63)/64;
   vector<Profile> profiles(blocks);
   // Advance by s (coprime with 8s+1). Keep three lanes, replacing

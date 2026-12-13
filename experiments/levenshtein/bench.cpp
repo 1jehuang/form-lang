@@ -184,13 +184,23 @@ void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, R
   }
 }
 
-template<bool cpp, bool plan = true, bool narrow = !cpp, int limit = cpp ? 1 : 4, bool subseq = false>
+#include "symmetry/cyclic.hpp"
+
+template<bool cpp, bool plan = true, bool narrow = !cpp, int limit = cpp ? 1 : 4,
+         bool subseq = false, Ring ring = Ring::off>
 [[gnu::noinline]] Results drive(const Words& w, const Kernel& kernel) {
   Results out(base(w.size()));
   if (w.empty()) return out;
   vector<Delta> carry(limit*w.back().size());
   auto widths = plan ? batch_widths(w,narrow) : vector<unsigned char>{};
   for (size_t i = 0; i+1 < w.size();) {
+    if constexpr (ring != Ring::off && limit == 4 && !cpp && plan) {
+      // Use complete suffixes only. Shorter runs lose more stream-level
+      // parallelism than they save in redundant lanes.
+      const size_t left = w.size()-i;
+      if ((ring == Ring::force || ((left == 25 || left == 33) && w[i].size() >= 512)) &&
+          cyclic(w,i,kernel,out,carry.data())) break;
+    }
     size_t width = plan ? widths[i] : min(size_t(4), w.size()-i-1);
     if (width > 4) {
       if (width > 8) short_batch<uint16_t,limit,subseq>(w,i,width,kernel,out);
@@ -250,14 +260,14 @@ template<bool cpp, bool plan = true, bool narrow = !cpp, int limit = cpp ? 1 : 4
 
 // For a^n versus s, align as many occurrences of a as possible. The rest
 // are mismatches plus the unavoidable length difference (MyersUnary.lean).
-template<bool subseq=false, bool plan=true, int limit=4>
+template<bool subseq=false, bool plan=true, int limit=4, Ring ring=Ring::automatic>
 Results hybrid(const Words& w, const Kernel& kernel) {
   vector<size_t> unary, other;
   for (size_t i=0; i<w.size(); ++i) {
     const auto& s = w[i];
     (s.empty() || s.find_first_not_of(s.front()) == string::npos ? unary : other).push_back(i);
   }
-  if (unary.empty()) return drive<false,plan,true,limit,subseq>(w,kernel);
+  if (unary.empty()) return drive<false,plan,true,limit,subseq,ring>(w,kernel);
   Results out(base(w.size()));
   Words rest;
   rest.reserve(other.size());
@@ -278,7 +288,7 @@ Results hybrid(const Words& w, const Kernel& kernel) {
       out[base(j)+i] = w[j].size() - (same ? w[i].size() : 0);
     }
   }
-  auto sub = drive<false,plan,true,limit,subseq>(rest,kernel);
+  auto sub = drive<false,plan,true,limit,subseq,ring>(rest,kernel);
   for (size_t j=1; j<other.size(); ++j)
     for (size_t i=0; i<j; ++i) out[base(other[j])+other[i]] = sub[base(j)+i];
   return out;
