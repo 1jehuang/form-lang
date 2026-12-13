@@ -23,13 +23,17 @@ struct alignas(32) Profile : array<Lanes, 256> {};
 using Sweep = void(const char*, const char*, const Profile*, Delta*, Delta*);
 using Pair = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*);
 using Triple = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*, const char*);
+using Quad = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*, const char*, const char*);
 extern "C" {
   Pair pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16;
   Triple triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16;
+  Quad quad_first_last, quad_first, quad_next, quad_next_last, quad_short32, quad_short16;
   Pair sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16;
   Triple sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16;
+  Quad sys_quad_first_last, sys_quad_first, sys_quad_next, sys_quad_next_last, sys_quad_short32, sys_quad_short16;
   Pair asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16;
   Triple asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16;
+  Quad asm_quad_first_last, asm_quad_first, asm_quad_next, asm_quad_next_last, asm_quad_short32, asm_quad_short16;
   Sweep sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16;
   Sweep asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16;
   Row sys_row, asm_row, scalar_row;
@@ -41,16 +45,20 @@ struct Kernel {
   Sweep *single[6];
   Pair *paired[6];
   Triple *triple[6];
+  Quad *quad[6];
 };
 constexpr Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
                         {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16},
-                        {triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16}};
+                        {triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16},
+                        {quad_first_last, quad_first, quad_next, quad_next_last, quad_short32, quad_short16}};
 constexpr Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
                      {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16},
-                     {sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16}};
+                     {sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16},
+                     {sys_quad_first_last, sys_quad_first, sys_quad_next, sys_quad_next_last, sys_quad_short32, sys_quad_short16}};
 constexpr Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
                      {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16},
-                     {asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16}};
+                     {asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16},
+                     {asm_quad_first_last, asm_quad_first, asm_quad_next, asm_quad_next_last, asm_quad_short32, asm_quad_short16}};
 
 // Matching text bytes must not hide accidental calls to another surface.
 constexpr bool independent_surfaces() {
@@ -58,7 +66,8 @@ constexpr bool independent_surfaces() {
     auto distinct = [](auto a, auto b, auto c) { return a != b && a != c && b != c; };
     if (!distinct(nativeCode.single[i],sysCode.single[i],asmCode.single[i]) ||
         !distinct(nativeCode.paired[i],sysCode.paired[i],asmCode.paired[i]) ||
-        !distinct(nativeCode.triple[i],sysCode.triple[i],asmCode.triple[i])) return false;
+        !distinct(nativeCode.triple[i],sysCode.triple[i],asmCode.triple[i]) ||
+        !distinct(nativeCode.quad[i],sysCode.quad[i],asmCode.quad[i])) return false;
   }
   return true;
 }
@@ -136,7 +145,7 @@ bool subsequences(const Words& w, size_t i, size_t width, size_t j, Results& out
 
 // Pack independent one-block patterns into a 256-bit profile. The ABI
 // still transfers 32 bytes per mask. Bit-cast rather than alias lane types.
-template<class T, bool triples, bool subseq>
+template<class T, int limit, bool subseq>
 void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, Results& out) {
   constexpr int index = sizeof(T) == 4 ? 4 : 5;
   using Packed = array<T,32/sizeof(T)>;
@@ -159,31 +168,33 @@ void short_batch(const Words& w, size_t i, size_t width, const Kernel& kernel, R
     auto text = w[j].data();
     auto end = text + w[j].size();
     bool pair = j+1 < w.size() && w[j].size() == w[j+1].size();
-    bool triple = triples && pair && j+2 < w.size() && w[j].size() == w[j+2].size();
-    Delta d[3];
-    if (triple) kernel.triple[index](text,end,&profile,nullptr,d,w[j+1].data(),w[j+2].data());
+    bool triple = limit >= 3 && pair && j+2 < w.size() && w[j].size() == w[j+2].size();
+    bool quad = limit >= 4 && triple && j+3 < w.size() && w[j].size() == w[j+3].size();
+    Delta d[4];
+    if (quad) kernel.quad[index](text,end,&profile,nullptr,d,w[j+1].data(),w[j+2].data(),w[j+3].data());
+    else if (triple) kernel.triple[index](text,end,&profile,nullptr,d,w[j+1].data(),w[j+2].data());
     else if (pair) kernel.paired[index](text,end,&profile,nullptr,d,w[j+1].data());
     else kernel.single[index](text,end,&profile,nullptr,d);
-    for (int t = 0; t <= int(pair)+int(triple); ++t) {
+    for (int t = 0; t <= int(pair)+int(triple)+int(quad); ++t) {
       auto pos = bit_cast<Packed>(d[t].pos), neg = bit_cast<Packed>(d[t].neg);
       for (size_t k = 0; k < min(width,j+t-i); ++k)
         out[base(j+t)+i+k] = int(w[j].size()) + popcount(T(pos[k]&mask[k])) - popcount(T(neg[k]&mask[k]));
     }
-    j += 1 + pair + triple;
+    j += 1 + pair + triple + quad;
   }
 }
 
-template<bool cpp, bool plan = true, bool narrow = !cpp, bool triples = !cpp, bool subseq = false>
+template<bool cpp, bool plan = true, bool narrow = !cpp, int limit = cpp ? 1 : 4, bool subseq = false>
 [[gnu::noinline]] Results drive(const Words& w, const Kernel& kernel) {
   Results out(base(w.size()));
   if (w.empty()) return out;
-  vector<Delta> carry((cpp ? 1 : triples ? 3 : 2)*w.back().size());
+  vector<Delta> carry(limit*w.back().size());
   auto widths = plan ? batch_widths(w,narrow) : vector<unsigned char>{};
   for (size_t i = 0; i+1 < w.size();) {
     size_t width = plan ? widths[i] : min(size_t(4), w.size()-i-1);
     if (width > 4) {
-      if (width > 8) short_batch<uint16_t,triples,subseq>(w,i,width,kernel,out);
-      else short_batch<uint32_t,triples,subseq>(w,i,width,kernel,out);
+      if (width > 8) short_batch<uint16_t,limit,subseq>(w,i,width,kernel,out);
+      else short_batch<uint32_t,limit,subseq>(w,i,width,kernel,out);
       i += width;
       continue;
     }
@@ -202,15 +213,18 @@ template<bool cpp, bool plan = true, bool narrow = !cpp, bool triples = !cpp, bo
       auto text = w[j].data();
       auto end = text + w[j].size();
       bool paired = !cpp && j+1 < w.size() && w[j].size() == w[j+1].size();
-      bool triple = triples && paired && j+2 < w.size() && w[j].size() == w[j+2].size();
-      size_t streams = 1 + int(paired) + int(triple);
-      array<int,4> score[3];
+      bool triple = limit >= 3 && paired && j+2 < w.size() && w[j].size() == w[j+2].size();
+      bool quad = limit >= 4 && triple && j+3 < w.size() && w[j].size() == w[j+3].size();
+      size_t streams = 1 + int(paired) + int(triple) + int(quad);
+      array<int,4> score[4];
       for (auto& v : score) v.fill(w[j].size());
       for (size_t b = 0; b < blocks; ++b) {
-        Delta d[3];
+        Delta d[4];
         bool last = b+1 == blocks;
         const int index = b == 0 ? (last ? 0 : 1) : (last ? 3 : 2);
-        if (triple) {
+        if (quad) {
+          kernel.quad[index](text,end,&profiles[b],carry.data(),d,w[j+1].data(),w[j+2].data(),w[j+3].data());
+        } else if (triple) {
           kernel.triple[index](text,end,&profiles[b],carry.data(),d,w[j+1].data(),w[j+2].data());
         } else if (paired) {
           kernel.paired[index](text, end, &profiles[b], carry.data(), d, w[j+1].data());
@@ -236,14 +250,14 @@ template<bool cpp, bool plan = true, bool narrow = !cpp, bool triples = !cpp, bo
 
 // For a^n versus s, align as many occurrences of a as possible. The rest
 // are mismatches plus the unavoidable length difference (MyersUnary.lean).
-template<bool subseq=false, bool plan=true>
+template<bool subseq=false, bool plan=true, int limit=4>
 Results hybrid(const Words& w, const Kernel& kernel) {
   vector<size_t> unary, other;
   for (size_t i=0; i<w.size(); ++i) {
     const auto& s = w[i];
     (s.empty() || s.find_first_not_of(s.front()) == string::npos ? unary : other).push_back(i);
   }
-  if (unary.empty()) return drive<false,plan,true,true,subseq>(w,kernel);
+  if (unary.empty()) return drive<false,plan,true,limit,subseq>(w,kernel);
   Results out(base(w.size()));
   Words rest;
   rest.reserve(other.size());
@@ -264,7 +278,7 @@ Results hybrid(const Words& w, const Kernel& kernel) {
       out[base(j)+i] = w[j].size() - (same ? w[i].size() : 0);
     }
   }
-  auto sub = drive<false,plan,true,true,subseq>(rest,kernel);
+  auto sub = drive<false,plan,true,limit,subseq>(rest,kernel);
   for (size_t j=1; j<other.size(); ++j)
     for (size_t i=0; i<j; ++i) out[base(other[j])+other[i]] = sub[base(j)+i];
   return out;
@@ -339,7 +353,8 @@ int main(int argc, char** argv) {
   bool lanes = argc == 3 && string(argv[2]) == "--lanes";
   bool streams = argc == 3 && string(argv[2]) == "--streams";
   bool shortcut = argc == 3 && string(argv[2]) == "--hybrid";
-  if (argc != 2 && !shortcut && !search && !compare && !lanes && !streams) return 2;
+  bool quads = argc == 3 && string(argv[2]) == "--quads";
+  if (argc != 2 && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -392,12 +407,22 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
+  if (quads) {
+    auto three = [](const Words& input) { return hybrid<false,true,3>(input,nativeCode); };
+    for (int i=0; i<3; ++i) {
+      bench("hybrid triple",three,51);
+      bench("hybrid quad",optimized<>,51);
+      bench("hybrid quad",optimized<>,51);
+      bench("hybrid triple",three,51);
+    }
+    return 0;
+  }
   if (streams) {
-    auto paired = [](const Words& input) { return drive<false,true,true,false>(input,nativeCode); };
+    auto paired = [](const Words& input) { return drive<false,true,true,2>(input,nativeCode); };
     for (int i=0; i<3; ++i) {
       bench("paired",paired,51);
-      bench("triple",batched<false>,51);
-      bench("triple",batched<false>,51);
+      bench("triple",[](const Words& input) { return drive<false,true,true,3>(input,nativeCode); },51);
+      bench("triple",[](const Words& input) { return drive<false,true,true,3>(input,nativeCode); },51);
       bench("paired",paired,51);
     }
     return 0;

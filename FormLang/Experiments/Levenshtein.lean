@@ -144,10 +144,15 @@ def narrow (code : String) (bits : Nat) :=
   code.replace "first_last" s!"short{bits}" |>.replace "vpaddq" ("vpadd" ++ suffix)
     |>.replace "vpsrlq ymm14, ymm15, 63" s!"vpsrl{suffix} ymm14, ymm15, {bits-1}"
 
-/-- Specialize a rendered paired loop for three equal-length texts. The third
+/-- Specialize a rendered paired loop for three or four equal-length texts. The third
     pointer is SysV argument seven. YMM11/12 hold its independent Pv/Mv state.
     Each byte still advances the shared carry cursor once per stream. -/
-def triple (paired : String) : String := Id.run do
+def expandStreams (streams : Nat) (paired : String) : String := Id.run do
+  if streams < 3 then return paired
+  -- Once Xh and Eq are consumed, reuse their dead registers for outgoing
+  -- carries. This frees YMM7/8 for the fourth stream across loop iterations.
+  let quad := streams == 4
+  let paired := if quad then paired.replace "ymm7" "ymm2" |>.replace "ymm8" "ymm4" else paired
   let marker := "movzx eax, byte ptr [r9]"
   let stop := "cmp rdi, rsi"
   let [before, rest] := paired.splitOn marker | return panic! "expected one second stream"
@@ -156,10 +161,19 @@ def triple (paired : String) : String := Id.run do
     |>.replace "ymm10" "ymm12"
   let init := x86! { mov r10, "[rsp+8]"; vmovdqa ymm11, ymm0; vmovdqa ymm12, ymm1; }
   let finish := x86! { vmovdqu "[r8+128]", ymm11; vmovdqu "[r8+160]", ymm12; }
+  let fourth := if quad then
+      (marker ++ second).replace "r9" "r11" |>.replace "ymm9" "ymm7" |>.replace "ymm10" "ymm8"
+    else ""
+  let init := if quad then init ++ x86! {
+      mov r11, "[rsp+16]"; vmovdqa ymm7, ymm0; vmovdqa ymm8, ymm1;
+    } else init
+  let finish := if quad then finish ++ x86! {
+      vmovdqu "[r8+192]", ymm7; vmovdqu "[r8+224]", ymm8;
+    } else finish
   let [entry, loop] := before.splitOn stop | return panic! "expected one loop entry"
   let [stores, exit] := after.splitOn "vzeroupper" | return panic! "expected one epilogue"
-  return (entry ++ init ++ stop ++ loop ++ marker ++ second ++ third ++ stop ++ stores ++
-   finish ++ "vzeroupper" ++ exit).replace "pair_" "triple_"
+  return (entry ++ init ++ stop ++ loop ++ marker ++ second ++ third ++ fourth ++ stop ++ stores ++
+   finish ++ "vzeroupper" ++ exit).replace "pair_" (if quad then "quad_" else "triple_")
 
 open Backend.X64 Isa
 
@@ -169,10 +183,10 @@ def emitFiles (dir : System.FilePath) : IO Unit := do
     | .ok bytes => IO.FS.writeBinFile (dir / (name ++ ".o")) bytes
     | .error msg => throw (IO.userError msg)
   IO.FS.writeFile (dir / "native.s") <| ".intel_syntax noprefix\n.text\n" ++
-    String.join ([0, 1, 2].map fun streams =>
-      let p := streams != 0
+    String.join ([1, 2, 3, 4].map fun streams =>
+      let p := streams > 1
       let loops := [sweep p true true, sweep p true false, sweep p false false, sweep p false true,
                     narrow (sweep p true true) 32, narrow (sweep p true true) 16]
-      String.join (if streams == 2 then loops.map triple else loops))
+      String.join (loops.map (expandStreams streams)))
 
 end FormLang.Levenshtein

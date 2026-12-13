@@ -57,14 +57,14 @@ def chains(history=None):
 
 
 def rewrite(text, first, second):
-    for pos, neg in [('ymm0', 'ymm1'), ('ymm9', 'ymm10'), ('ymm11', 'ymm12')]:
+    for pos, neg in [('ymm0', 'ymm1'), ('ymm9', 'ymm10'), ('ymm11', 'ymm12'), ('ymm7', 'ymm8')]:
         for path, dst, a, b, c in [(first, 'ymm6', pos, 'ymm4', neg),
                                     (second, pos, 'ymm3', 'ymm6', 'ymm5')]:
             regs = dict(a=a, b=b, c=c, ones='ymm15', t=dst)
             def emit(seq):
                 return '\n'.join(f'{OPS[op]} {dst}, {regs[x]}, {regs[y]}' for op, x, y in seq)
             original = emit(CURRENT)
-            if text.count(original) != {'ymm0': 18, 'ymm9': 12, 'ymm11': 6}[pos]:
+            if text.count(original) != {'ymm0': 24, 'ymm9': 18, 'ymm11': 12, 'ymm7': 6}[pos]:
                 raise ValueError('unexpected Myers loop shape')
             text = text.replace(original, emit(path))
     return text
@@ -77,13 +77,13 @@ def build_variants(d, paths, text):
     with (d/'variants.s').open('w') as asm, (d/'variants.hpp').open('w') as header:
         for index, (a,b) in enumerate(product(paths, repeat=2)):
             prefix = f'mask{index}_'
-            body = re.sub(r'\b(lev_|pair_|triple_)', prefix + r'\1', rewrite(text, a, b))
+            body = re.sub(r'\b(lev_|pair_|triple_|quad_)', prefix + r'\1', rewrite(text, a, b))
             print(body, file=asm)
-            names = [prefix + kind + suffix for kind in ('lev_', 'pair_', 'triple_')
+            names = [prefix + kind + suffix for kind in ('lev_', 'pair_', 'triple_', 'quad_')
                      for suffix in ('first_last', 'first', 'next', 'next_last', 'short32', 'short16')]
-            single, paired, triple = [','.join(names[i:i+6]) for i in (0, 6, 12)]
-            print('extern "C" { Sweep ' + single + '; Pair ' + paired + '; Triple ' + triple + '; }', file=header)
-            tables.append('{{' + single + '},{' + paired + '},{' + triple + '}}')
+            single, paired, triple, quad = [','.join(names[i:i+6]) for i in (0, 6, 12, 18)]
+            print('extern "C" { Sweep ' + single + '; Pair ' + paired + '; Triple ' + triple + '; Quad ' + quad + '; }', file=header)
+            tables.append('{{' + single + '},{' + paired + '},{' + triple + '},{' + quad + '}}')
         print('const Kernel variants[] = {' + ',\n'.join(tables) + '};', file=header)
     run([os.environ.get('CXX', 'g++'), '-std=c++20', '-O3', '-mavx2', '-mpopcnt',
          '-DMASK_SEARCH', '-I', d, '-Wl,-z,noexecstack', HERE/'bench.cpp',

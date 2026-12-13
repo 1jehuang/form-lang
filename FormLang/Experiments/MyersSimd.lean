@@ -211,9 +211,9 @@ def render (name : String) (p : Loop) :=
 def emit (dir : System.FilePath) : IO Unit := do
   for (tag, program) in [("sys", sysLoop), ("asm", asmLoop)] do
     let mut code := ".intel_syntax noprefix\n.text\n"
-    for streams in [0,1,2] do
-      let paired := streams != 0
-      let expand := if streams == 2 then triple else id
+    for streams in [1,2,3,4] do
+      let paired := streams > 1
+      let expand := expandStreams streams
       for first in [true, false] do
         for last in [first, !first] do
           let name := tag ++ (if paired then "_pair_" else "_lev_") ++
