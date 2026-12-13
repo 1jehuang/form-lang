@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootImageEntry
+import FormLang.Architecture.BootInterrupt
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -135,7 +135,10 @@ run_meta do
       ``BootWrapped.Calls.refines, ``BootWrapped.Calls.terminal, ``BootWrapped.Calls.bounded_wait,
       ``BootWrapped.Calls.retired_stays_retired, ``wrapped_trace,
       ``BootCallSite.linked, ``BootCallSite.prepare, ``BootCallSite.execute,
-      ``BootImageEntry.admitted, ``BootImageEntry.histories] do
+      ``BootImageEntry.admitted, ``BootImageEntry.histories,
+      ``BootInterrupt.saved_bytes, ``BootInterrupt.save_correct, ``BootInterrupt.operand_hits,
+      ``BootInterrupt.timer, ``BootInterrupt.guards, ``BootInterrupt.issue_frame,
+      ``BootInterrupt.dispatch] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -143,6 +146,41 @@ run_meta do
     logInfo m!"M5 native execution: {n}: {axs}"
 
 end FormLang.Architecture.BootNativeExecution.Regression
+
+namespace FormLang.Architecture.BootInterrupt.Regression
+open Backend.X64 Backend.X64.Dispatch BootPair BootWrapped
+
+-- Hook implementations are deliberately not simulated by this fixture.
+private def noop : Hook := ⟨id,fun _ => rfl,fun _ => rfl,fun _ => rfl,
+  fun _ => ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,fun _ _ => rfl,fun _ => rfl,fun _ _ _ => rfl⟩
+
+private def fixture (s : XSt) (vector quota ip sp : Nat) := Id.run do
+  let p := frame false + 120
+  let mut x := {s with df := true}
+  x := (x.set RSP p).setM current (token false)
+  x := (x.setM p vector).setM (token false + 40) quota
+  x := (x.setM (p+24) 0x23).setM (p+48) 0x1b
+  return (x.setM (p+16) ip).setM (p+40) sp
+
+private def probe (s : XSt) : Bool := Id.run do
+  for (v,q,ip,sp,want) in [(32,2,0x200000,0x205000,true),(32,1,0x200000,0x204000,false),
+      (128,1,0x200fff,0x204000,true),(129,1,0x200000,0x205000,false),
+      (128,1,0x201000,0x205000,false),(128,1,0x200000,0x203fff,false),
+      (128,1,0x200000,0x205001,false),(14,2,0x200000,0x204fff,false)] do
+    let x := fixture s v q ip sp
+    let some z := handler noop noop x | return false
+    if z.df || z.r RSP != stack false + 8 || z.r 7 != token false || z.r 6 != token true ||
+        z.r 2 != resume false want || z.m.mem (token false+40) != (if v == 32 then q-1 else q) then
+      return false
+    let issued := BootCallSite.issue BootCallSite.service z
+    for j in [false,true] do
+      if issued.m.mem (8*slot j) != token j then return false
+  let x := fixture s 32 2 0x200000 0x205000
+  for bad in [x.setM (x.r RSP+24) 8,x.setM current (token true),x.setM (token false+8) 0] do
+    if (handler noop noop bad).isSome then return false
+  return true
+
+end FormLang.Architecture.BootInterrupt.Regression
 
 open FormLang.Architecture in
 open FormLang.Backend.X64.Dispatch in
@@ -152,6 +190,10 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "FAIL: dispatch image admission"
     return 1
   let s := BootImageEntry.prepare b
+  unless BootInterrupt.Regression.probe s do
+    IO.eprintln "FAIL: supervisor interrupt-to-dispatch entry"
+    return 1
+  IO.println "PASS: interrupt save, vector/continuation decisions, timer budget, CS/RSP/CR3 controls"
   let keep := BootNativeExecution.Regression.keep
   let calls := BootNativeExecution.count s keep 6
   let result := fun n => (Low.view (BootNativeExecution.output s keep n)).mem BootPair.result
