@@ -11,7 +11,7 @@ are timed on CPU. Progress goes to stderr and the report goes to stdout.
 # From experiments/levenshtein/matrix
 ./all.sh "$cache/languages" "$cache/tools" 3 > my-run.md
 # Rebuild the checked-in report without running benchmarks:
-python3 leaderboard.py 0eb7c7c3580d47bc86cf2608e319a736
+python3 leaderboard.py f737868c5bc3437b88fbf019b91ad0df
 ```
 
 The [video archive](FORM-RACE.md) automatically saves each new record or validated
@@ -60,8 +60,9 @@ Replace 3 with an allowed CPU. Setup requires Git, Docker, npm, uv, curl, sha256
 `bddicken/languages` revision `48fce55eef1aab3d88cbc969ae0824d6fca31fcc`,
 installs Zig, Mk and Bun in the cache, and builds `form-lev-tools:24.04` for Go,
 Objective-C/GNUstep, PHP and Ruby. No system package install. The host also
-needs Python 3, Node, Deno, Swift, rustc, GCC/G++, Clang 21, taskset and the Form toolchain.
-The `Rust` selector builds the local `Rust AVX2 Myers` entry from source on each run.
+needs Python 3, Node, Deno, Swift, Cargo/rustc, GCC/G++, Clang 21, taskset and the Form toolchain.
+The `Rust` selector builds the independent `Rust (edlib)` row from the locked
+`rust-public/` manifest. Set `CARGO` to the Cargo executable if necessary.
 Pass optional row names such as `'LLVM IR' 'ASM AVX-512' Form` to limit timed runs
 (`Form` includes all eight rows from the native harness). Builds still require
 all compilers. The container runs without networking with read-only inputs.
@@ -74,7 +75,7 @@ not input loading, sorting, startup, compilation or checksum. No scaling.
 This is not the original chart or an official ranking. Different algorithms,
 compiler flags, allocation strategies and JIT warmup all affect the results.
 
-* The Form, Rust, Zig and C++ AVX2 rows, LLVM IR and AVX-512 use bit-parallel Myers.
+* The Form, Zig and C++ AVX2 rows, Rust (edlib), LLVM IR and AVX-512 use bit-parallel Myers.
   Other timed entries use Wagner-Fischer DP.
   C++ and scalar x86-64 are local baselines, not recovered chart sources.
   See the parent README for the eight native harness rows. Each is checked
@@ -84,14 +85,13 @@ compiler flags, allocation strategies and JIT warmup all affect the results.
   harness, checked for one measured iteration per launch. Other entries use
   one warmup followed by three samples in-process. Each reported sum is
   checked. Legacy ordered-pair drivers are replaced, not timed as-is.
-* `rust_simd.rs` replaces the scalar Rust row. It is a local single-threaded
-  Rust implementation, not the upstream scalar kernel or an FFI wrapper. One
-  warmup precedes 33 measured calls. The runner checks every returned pair
-  against scalar DP and records the checksum and individual times. Sorting,
-  file parsing and verification are outside timing. Classification of repeated
-  bytes, lane planning, profile construction, scratch and output allocation,
-  SIMD work and scattering results back to original indices are included.
-  Historical rows named `Rust` are still scalar.
+* `Rust (edlib)` uses [rust-edlib 0.7.1](https://crates.io/crates/rust-edlib/0.7.1)
+  without changes. `distance_with_hint` gets the longer input length, a general
+  upper bound, **not** the answer or a cutoff. This is portable bit-parallel
+  code, not the local AVX2 port. No Form shortcuts, batching or assembly are
+  shared. All 2,556 calls and result materialization are timed. Each of 33
+  samples after a warmup is checked pairwise against scalar DP. Historical
+  `Rust` and `Rust AVX2 Myers` entries remain scalar and Form-derived respectively.
 * Objective-C uses the existing copy fallback in place of Apple's direct
   CoreFoundation pointer access. PHP uses CLI OPcache off or tracing JIT.
   Node, Deno, Bun and the Bun executable run the same JS kernel.
@@ -226,11 +226,30 @@ the host array scan. Both returned only ID 15159132 every time. These
 measurements exclude initialization, compilation, history writes and CPU
 benchmarking. They do not measure the speed of Levenshtein itself.
 
-## Rust SIMD implementation and tests
+## Independent Rust selection
+
+The `rust-public` driver rotates unmodified public APIs. Run `all` for all
+nine, or a comma-separated list for a smaller comparison. These are timings
+for this fixture and machine, not claims about Rust generally. Six crates
+were screened. In three finalist runs, the medians of the 33-call medians
+were **2.065 ms** (rust-edlib with hint), 2.869 (strsimd), 3.035 (rust-edlib
+without hint), 3.464 (RapidFuzz), 3.532 (RapidFuzz batch), 3.690 (dist-whitelist).
+Both triple_accel APIs and editdistancek were slower in screening. Results
+in the full matrix come from a fresh run, not the fastest screening sample.
+
+```sh
+# From experiments/levenshtein/matrix
+RUSTFLAGS='-C target-cpu=native' cargo build --locked --release \
+  --manifest-path rust-public/Cargo.toml --target-dir "$cache/public-target"
+taskset -c 3 "$cache/public-target/release/rust-public-lev" \
+  "$cache/languages/levenshtein/levenshtein-words.txt" all
+./compare.py "$cache/languages" "$cache/tools" 3 Rust Form
+```
+
+## Form-derived Rust control (not in the leaderboard)
 
 ```sh
 # In experiments/levenshtein/matrix on an AVX2 machine
-./compare.py "$cache/languages" "$cache/tools" 3 Rust Form
 rustc --edition=2021 -O -C target-cpu=native -C debug-assertions=yes --test rust_simd.rs -o "$cache/test-rust"
 "$cache/test-rust"
 ```
