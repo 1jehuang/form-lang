@@ -46,6 +46,15 @@ lake env lean --run experiments/levenshtein/CheckSimd.lean
 
 See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
 
+### Overlapping profile windows
+
+For a long nine-word suffix, three parallel texts each read a different
+four-lane window into the same six pattern lanes. This covers every pair
+once in nine vector sweeps per block instead of twelve. The shared driver
+selects a SIMD profile builder for compact alphabets. See [packing controls](packing/README.md)
+and [register, carry and scheduling trials](tuning/README.md). The cover is
+used by all three Form surfaces, not the independent language baselines.
+
 ### Counter-guided register fusion
 
 The shared [fused lowering](../../FormLang/Experiments/MyersFused.lean) keeps

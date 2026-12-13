@@ -108,6 +108,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run')
     parser.add_argument('--directory', type=Path, default=Path.home()/'Videos'/'Form-Levenshtein')
-    parser.add_argument('--comparison', help='same-core --quads or --fusion session ID')
+    parser.add_argument('--comparison', help='same-core --windows, --quads or --fusion session ID')
     args = parser.parse_args()
     archive(args.run, args.directory, args.comparison)

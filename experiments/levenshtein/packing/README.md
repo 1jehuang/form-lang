@@ -36,3 +36,55 @@ scalar DP. Direct tests also cover random byte strings at lengths 1, 63,
 Absolute times varied. Within runs the 72-word input took about 9.6% less
 time and the isolated nine took 19.2% less. The 88-word control keeps its
 25-word cyclic suffix unchanged.
+
+## Integrated paths
+
+The normal driver now selects the three-window cover when the final nine
+patterns at a batch boundary have a common length of at least 512 bytes.
+The algorithm depends on lengths, not particular strings. Other suffixes
+retain the triangular or 25/33-word cyclic schedules. `Windows.coverage` in
+`FormLang/Experiments/MyersFused.lean` checks all 36 distinct, valid unordered
+pairs. `Windows.withinLine` proves the 8-byte lane accesses stay within the
+64-byte profile row. The specializer derives each surface's own emitted
+triple. `run.sh` checks their complete text sections, not just the main loop.
+These checks do not prove native machine semantics or elapsed time.
+
+For a byte range spanning at most 33 values, the C++ driver compares two
+32-byte vectors to each candidate byte, combining their movemasks into one
+64-bit equality profile per lane. A partial block reads the last 64 in-bounds
+bytes and shifts off the prefix. All six live lanes are written, including
+for absent keys. The bounds scan includes every text in the suffix. Wider
+ranges use scalar bit insertion, clearing only rows that can be read. The
+72-word fixture uses the vector path; lengths under 64 always use scalar.
+
+Run `taskset -c 3 experiments/levenshtein/run.sh FILE --windows` to compare the
+final path with the triangular baseline or `--profiles` to isolate profile
+construction. Every timed call is checked against scalar DP. Startup tests
+exercise every surface on nine arbitrary binary strings including duplicates,
+lengths 1, 63, 64, 65, 128, 129, 511, 512 and 513, and alphabet widths 33,
+34 and 256. CPU 3 development comparisons (median of eight 51-call medians):
+
+| Comparison | Control ms | Candidate ms | Saved |
+|---|---:|---:|---:|
+| 72 triangular vs overlapping, before vector profiles | 0.30158 | 0.27094 | 10.2% |
+| 72 scalar vs vector profile builder, both overlapping | 0.32582 | 0.31768 | 2.5% |
+| 88 triangular vs overlapping, unchanged 25-word path | 1.37149 | 1.37277 | none |
+
+Compare within rows; different CPU frequencies make the absolute numbers
+across rows incomparable. The original `packing/run.sh` uses the archived
+prototype header and pinned driver, not the integrated profile code.
+
+### Final integrated result
+
+Session `4aa13f00fd3b4f93b7af017b80e58ec2` on CPU 3 measured 0.2649 ms
+for x86!, 0.2651 ms for Sys and 0.2652 ms for asm!. The generated 10,925-byte
+text sections were identical. In separate session `63ea9ddbd08249d4a4ee9be6b05f254f`,
+`--windows` measured **0.33755 → 0.29637 ms** (12.2% less time). All four
+ABBA blocks favored the new path. This comparison includes both the window
+cover and the profile builder. Do not add the percentages from the separate
+development runs or infer a speedup from absolute leaderboard times.
+
+Clang ASan + UBSan builds of the C++ driver passed both fixtures and six
+synthetic nine-string inputs covering 512–1001 bytes and variable alphabets.
+These tools do not instrument the emitted assembly itself. The mathematical
+coverage check and differential comparisons are separate checks.

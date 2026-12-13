@@ -64,3 +64,54 @@ recorded a best Form median of 0.3307 ms. Its separate 72-word control
 `d8ea28086a074506846afff8e7b4db0b` measured 0.35640 ms without fusion and
 0.34226 ms with fusion (3.97% less time, median of eight 51-call medians).
 Use that comparison, not the change in leaderboard records, for attribution.
+
+## Register allocation and tail scheduling follow-up
+
+On a single Panther Lake P-core with perf access, pass a fresh scratch
+subdirectory and both fixture paths. Run from `experiments/levenshtein`:
+
+```sh
+d=$(mktemp -d "$JCODE_SCRATCH_DIR/regtest.XXXXXXXX")
+taskset -c 3 uv run --script tuning/registers.py "$d" "$words" "$legacy"
+taskset -c 3 python3 tuning/tails.py "$d" "$words" "$legacy" "$words"
+```
+
+`registers.py` tested 36 combinations of physical vector register renaming
+and local topological ordering. Only unmasked, full-register AVX2 operations
+without memory operands are reordered. Loads, stores, scalar ops and control
+flow are barriers. The normal schedule and fused single-stream functions
+remain available throughout. The search predates overlapping windows and
+continues to exclude them from both sides. Two screening passes select the
+challenger by sum of relative cycles, then five ABBA blocks retest it.
+
+| Input | Original cycles | r9s0 cycles | Original ms | r9s0 ms |
+|---|---:|---:|---:|---:|
+| 72 | 1,127,950 | 1,126,585 | 0.36437 | 0.36350 |
+| 88 | 4,786,015 | 4,809,555 | 1.55099 | 1.55728 |
+
+No consistent gain. No register permutation was adopted. See also the
+[carry packing](../carry/README.md) and [deferred extraction](../encoding/README.md)
+experiments. The former lost despite reducing bytes. Deferring shifts had
+little effect on 72 words, so the shared carry ABI is unchanged.
+
+`tails.py` pins the pre-window driver and tests 8 policies in seeded shuffled
+order, eight 31-call groups each. Policy 0 is greedy. 1 avoids a final single
+by using triples for nine/six remaining equal texts, 2 splits five into
+3+2, and 3 splits six into 3+3. Adding 4 omits clearing the carry array.
+On CPU 3, medians of 72/88/72 groups in milliseconds:
+
+| Policy | 72 | 88 | 72 repeat |
+|---|---:|---:|---:|
+| 0 | 0.29572 | 1.28137 | 0.30044 |
+| 1 | 0.29675 | 1.28369 | 0.30532 |
+| 2 | 0.29900 | 1.28609 | 0.30741 |
+| 3 | 0.29647 | 1.28129 | 0.30490 |
+| 4 | 0.29350 | 1.28088 | 0.29819 |
+| 5 | 0.29413 | 1.29732 | 0.30250 |
+| 6 | 0.29600 | 1.28230 | 0.30437 |
+| 7 | 0.29345 | 1.27908 | 0.29783 |
+
+Keep greedy grouping outside the specialized covers. Policy 4 avoids an
+unnecessary clear: each first block overwrites all live carries before any
+later block consumes them. Single-block and fused paths never read scratch.
+The tiny differences between 4 and 7 do not justify the additional branch.
