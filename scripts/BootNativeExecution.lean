@@ -125,7 +125,8 @@ theorem wrapped_trace : ∃ h : BootWrapped.Calls (count stacked keep 6),
 
 open Lean in
 run_meta do
-  for n in #[``call_agrees, ``count_mapping, ``setup_abi, ``setup_memory, ``evaluate_sound,
+  for n in #[``PairedProcedures.unique, ``PairedProcedures.complete, ``PairedImage.registered,
+      ``call_agrees, ``count_mapping, ``setup_abi, ``setup_memory, ``evaluate_sound,
       ``evaluate_agrees, ``execution,
       ``History.execution, ``History.output_memory, ``History.native_count, ``History.cost_mapping,
       ``History.returned_token, ``History.peer_preserved, ``History.bounded_wait,

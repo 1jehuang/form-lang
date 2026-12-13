@@ -1,8 +1,5 @@
 import FormLang.Architecture.BootPair
-import FormLang.Backend.X64Dispatch
-import FormLang.Backend.X64Invoke
-import FormLang.Backend.X64Scrub
-import FormLang.Sys.KAdmissionX64
+import FormLang.Architecture.PairedProcedures
 
 /-! The external envelope pin fixes the loader map, section extents, ABI shim
 and offsets. This check additionally compares all nine linked Form functions
@@ -103,16 +100,12 @@ def restoreBytes : ByteArray := ⟨#[
   0x41,0x5f,0x41,0x5e,0x41,0x5d,0x41,0x5c,0x41,0x5b,0x41,0x5a,0x41,0x59,0x41,0x58,
   0x5d,0x5f,0x5e,0x5a,0x59,0x5b,0x58,0x48,0x83,0xc4,0x10,0x48,0xcf]⟩
 
-def blocks : List Block := [
-  (0x1640, .ok ⟨Dispatch.expected.toArray⟩),
-  (0x19050, .ok ⟨Invoke.expected.toArray⟩),
-  (0x1cb0, encodeAll Scrub.reset),
-  (0x1690, KAdmission.admissionBytes ⟨0, by decide⟩ false .dispatch),
-  (0x19a0, KAdmission.admissionBytes ⟨1, by decide⟩ false .dispatch),
-  (0x18000, KAdmission.admissionBytes ⟨0, by decide⟩ false .finish),
-  (0x18310, KAdmission.admissionBytes ⟨0, by decide⟩ false .reserve),
-  (0x18620, KAdmission.admissionBytes ⟨1, by decide⟩ false .finish),
-  (0x18930, KAdmission.admissionBytes ⟨1, by decide⟩ false .reserve),
+/-- The generated slice inventory comes from the exhaustive certified role
+list. Keep assembly and fixed layout data explicit, not synthetic Sys roles. -/
+def generated : List Block := PairedProcedures.roles.map fun r =>
+  (PairedProcedures.offset r,PairedProcedures.expected r)
+
+def fixed : List Block := [
   (0x1310, .ok callBytes),
   (0x1223, .ok interruptBytes),
   (0x107d, .ok idtSetup),
@@ -127,6 +120,8 @@ def blocks : List Block := [
   (0x111b, .ok firstJob),
   (0x1337, .ok resumeSetup),
   (0x135c, .ok restoreBytes)]
+
+def blocks : List Block := generated ++ fixed
 
 def matchesBlock (b : ByteArray) (entry : Block) : Bool :=
   match entry.2 with
@@ -146,11 +141,26 @@ theorem linked {b : ByteArray} (h : accept b = true) (off : Nat) (src : Except S
     refine ⟨bytes, rfl, ?_⟩
     simpa [matchesBlock] using step
 
+/-- Every generated role in an accepted image has both a checked source
+contract and exactly its ABI-lowered bytes. This does not equate native
+execution with ISA execution or claim coverage of the assembly slices. -/
+theorem registered {b : ByteArray} (h : accept b = true) (r : PairedProcedures.Role) :
+    (∃ text, PairedProcedures.emit r = .ok text ∧ text.size ≠ 0 ∧
+      b.extract (PairedProcedures.offset r) (PairedProcedures.offset r + text.size) = text) ∧
+    ∀ s, PairedProcedures.requires r s →
+      (∃ u c, Isa.Steps (PairedProcedures.code r) 0 s (PairedProcedures.code r).length u c) ∧
+      ∀ u c, Isa.Steps (PairedProcedures.code r) 0 s (PairedProcedures.code r).length u c →
+        PairedProcedures.ensures r s u c ∧ PairedProcedures.safe r u := by
+  refine ⟨?_,PairedProcedures.contract r⟩
+  rw [PairedProcedures.exact_bytes]
+  apply linked h
+  exact List.mem_append_left _ (List.mem_map.mpr ⟨r,PairedProcedures.complete r,rfl⟩)
+
 theorem dispatch_site {b : ByteArray} (h : accept b = true) :
     b.extract 0x1310 0x1337 = callBytes ∧
     b.extract 0x1640 (0x1640 + Dispatch.expected.length) = ⟨Dispatch.expected.toArray⟩ := by
   obtain ⟨_,eq,_,site⟩ := linked h 0x1310 (.ok callBytes) (by
-    unfold blocks; repeat first | exact .head _ | apply List.Mem.tail)
+    apply List.mem_append_right; unfold fixed; repeat first | exact .head _ | apply List.Mem.tail)
   cases eq
   obtain ⟨_,eq,_,fn⟩ := linked h 0x1640 (.ok ⟨Dispatch.expected.toArray⟩) (.head _)
   cases eq
@@ -159,7 +169,7 @@ theorem dispatch_site {b : ByteArray} (h : accept b = true) :
 theorem interrupt_site {b : ByteArray} (h : accept b = true) :
     b.extract 0x1223 0x1310 = interruptBytes := by
   obtain ⟨_,eq,_,site⟩ := linked h 0x1223 (.ok interruptBytes) (by
-    unfold blocks; repeat first | exact .head _ | apply List.Mem.tail)
+    apply List.mem_append_right; unfold fixed; repeat first | exact .head _ | apply List.Mem.tail)
   cases eq
   rw [show 0x1223 + interruptBytes.size = 0x1310 by decide +kernel] at site
   exact site
@@ -176,7 +186,7 @@ theorem idt_sites {b : ByteArray} (h : accept b = true) :
   refine ⟨?_,?_,?_,?_,?_,?_⟩
   all_goals
     apply slice h
-    · unfold blocks; repeat first | exact .head _ | apply List.Mem.tail
+    · apply List.mem_append_right; unfold fixed; repeat first | exact .head _ | apply List.Mem.tail
     · decide +kernel
 
 theorem task_sites {b : ByteArray} (h : accept b = true) :
@@ -188,13 +198,13 @@ theorem task_sites {b : ByteArray} (h : accept b = true) :
   refine ⟨?_,?_,?_,?_,?_⟩
   all_goals
     apply slice h
-    · unfold blocks; repeat first | exact .head _ | apply List.Mem.tail
+    · apply List.mem_append_right; unfold fixed; repeat first | exact .head _ | apply List.Mem.tail
     · decide +kernel
 
 theorem restore_site {b : ByteArray} (h : accept b = true) :
     b.extract 0x135c 0x1383 = restoreBytes := by
   apply slice h
-  · unfold blocks; repeat first | exact .head _ | apply List.Mem.tail
+  · apply List.mem_append_right; unfold fixed; repeat first | exact .head _ | apply List.Mem.tail
   · decide +kernel
 
 theorem initialization {b : ByteArray} (h : accept b = true) (regs : Nat → Nat) :
