@@ -29,7 +29,7 @@ def emit (p : List Control.Instr) : Option (List UInt8) :=
 
 def RelatedRegs (r v : Nat → Nat) : Prop := ∀ a q, homeO a = some q → r a = v q
 
-private theorem same {r v} (h : RelatedRegs r v) {a} (ok : (homeO a).isSome) :
+theorem same {r v} (h : RelatedRegs r v) {a} (ok : (homeO a).isSome) :
     r a = v (phys a) := by
   cases ha : homeO a with
   | none => simp [ha] at ok

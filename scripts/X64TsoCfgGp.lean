@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Backend.X64TsoCfgGp
+import FormLang.Backend.X64TsoCfgGpAlloc
 
 /-! Dynamic GP-relative addresses: the load address is computed at runtime by
 `add`, and a peer overwrites the target word between LEA and MOV. -/
@@ -136,9 +136,17 @@ example : TsoCfg.lower prog ≠ lower prog := by decide +kernel
 example : va 4096 6 = 4144 := rfl
 example : clean (.branchZero T 0) = false := rfl
 
+/-- The source-level `Safe` proof above drives the whole allocated, fenced,
+GP-relative pipeline: no numeric obligation is stated on compiled code. -/
+theorem allocated_trace {m xs} (mem : src.mem = view 4096 m)
+    (tr : Prefix.Trace EnvStep
+      (compileMachine 4096 (Control.Fence.transform (Homes.allocate src)) m) xs) :
+    ∃ ss, Prefix.Trace SourceStep src ss ∧ Prefix.Aligned (Alloc.Observes 4096) ss xs :=
+  Alloc.compile_trace_src (by intro u hu; simp [src] at hu; subst hu; rfl) mem safe tr
+
 open Lean in
 run_meta do
-  for n in #[``compile_trace, ``env_sim, ``local_sim, ``safe_of_inv, ``safe, ``dynamic] do
+  for n in #[``compile_trace, ``env_sim, ``local_sim, ``safe_of_inv, ``safe, ``dynamic, ``allocated_trace, ``Alloc.safe_lift] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

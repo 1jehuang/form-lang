@@ -253,3 +253,10 @@ foreign writes to one trace of the original source `s`. `Alloc.observations`
 relates memory through `view g`, FIFOs through `liftQ g`, and each homed source
 register to its physical register. `Safe` is still stated for the allocated,
 fenced program. The homed checker admits ADD (`lea d,[a+b]`). Spills are not covered.
+
+`Alloc.safe_lift` derives `Safe` for the allocated, fenced program from `Safe`
+on the original source. Fence slots are trivially fit, and each relocated
+payload reads the same values through `homeO`. `Alloc.compile_trace_src` states
+the end-to-end theorem with only source-level obligations. The `X64TsoCfgGp`
+regression instantiates it, so its invariant-proved source `Safe` covers the
+allocated native image under foreign writes.
