@@ -1,4 +1,5 @@
-import FormLang.Backend.X64TsoControl
+import Lean
+import FormLang.Backend.X64TsoProgress
 
 namespace FormLang.Backend.X64.TsoControl.Regression
 open Isa Sys.Tso
@@ -85,6 +86,74 @@ example : ∃ cs, Prefix.Trace SampleStep source cs ∧
        ⟨[tested,writer],zero⟩, ⟨[tested,stored],zero⟩,
        ⟨[tested,flushed],published⟩, ⟨[back,flushed],published⟩] :=
   trace_sim competitor_between_test_and_branch initial_related (boolean_safe initial_inv)
+
+namespace Witness
+open Progress
+
+-- Publish immediately after LD read zero. Exactly five additional poll
+-- retirements are required: stale TEST/JZ, then successful LD/TEST/JZ.
+private def one : Cpu := ⟨.poll,1,upd back.regs 0 1,[],true⟩
+private def checkOne : Cpu := {one with pc := 2, zf := false}
+private def exited : Cpu := {checkOne with pc := 3}
+private def schedule : Nat → Event
+  | 1 => .write
+  | 2 => .flush
+  | _ => .poll
+
+private def sample : Nat → Pair
+  | 0 => ⟨poll,writer,zero⟩
+  | 1 => ⟨loaded,writer,zero⟩
+  | 2 => ⟨loaded,stored,zero⟩
+  | 3 => ⟨loaded,flushed,published⟩
+  | 4 => ⟨tested,flushed,published⟩
+  | 5 => ⟨back,flushed,published⟩
+  | 6 => ⟨one,flushed,published⟩
+  | 7 => ⟨checkOne,flushed,published⟩
+  | _ => ⟨exited,flushed,published⟩
+
+private theorem steps : ∀ n, Tick (schedule n) (sample n) (sample (n+1))
+  | 0 => .poll (.load rfl)
+  | 1 => .write (.store rfl)
+  | 2 => .flush
+  | 3 => .poll (.test rfl)
+  | 4 => .poll (.branch (o := -2) rfl rfl)
+  | 5 => .poll (.load rfl)
+  | 6 => .poll (.test rfl)
+  | 7 => .poll (.branch (o := -2) rfl rfl)
+  | _+8 => .poll (.jump (o := 0) rfl rfl)
+
+private theorem fair : Fair sample schedule := by
+  refine ⟨steps,⟨1,rfl⟩,?_,fun n => ⟨n+3,by omega,rfl⟩⟩
+  intro n pending
+  have clear : ∀ k, (sample (k+3)).writer.buf = [] := fun
+    | 0 | 1 | 2 | 3 | 4 | _+5 => rfl
+  by_cases le : n ≤ 2
+  · exact ⟨2,le,rfl⟩
+  · exact False.elim (pending (by simpa [Nat.sub_add_cancel (show 3 ≤ n by omega)] using clear (n-3)))
+
+private theorem permanent : ∀ j ≥ 3, (sample j).mem 0 = 1 := by
+  have after : ∀ k, (sample (k+3)).mem 0 = 1 := fun
+    | 0 | 1 | 2 | 3 | 4 | _+5 => rfl
+  intro j hj
+  simpa [Nat.sub_add_cancel hj] using after (j-3)
+
+theorem sharp : Fair sample schedule ∧ polls schedule 3 4 = 4 ∧
+    (sample 7).reader.pc ≠ 3 ∧ (sample 8).reader.pc = 3 ∧ (∀ j ≥ 3, (sample j).mem 0 = 1) ∧
+    ∃ n, ∀ j ≥ n, (sample j).mem 0 = 1 ∧ (sample j).reader.pc = 3 ∧
+      (sample j).reader.regs 0 ≠ 0 :=
+  ⟨fair,rfl,by decide,rfl,permanent,Progress.progress fair (.load rfl)
+    (.store rfl rfl (by simp)) rfl⟩
+
+end Witness
+
+open Lean in
+run_meta do
+  for n in #[``Progress.Tick.native, ``Progress.progress, ``Progress.five_polls, ``Witness.sharp] do
+    let axs ← collectAxioms n
+    for ax in axs do
+      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError m!"unapproved axiom in {n}: {ax}"
+    logInfo m!"M4: {n}: {axs}"
 
 #print axioms local_sim
 #print axioms step_sim

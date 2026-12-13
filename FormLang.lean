@@ -5,7 +5,7 @@ import FormLang.Architecture.Interleave
 import FormLang.Backend.X64Trap
 import FormLang.Architecture.BootCallSite
 import FormLang.Backend.X64CarveLow
-import FormLang.Backend.X64TsoControl
+import FormLang.Backend.X64TsoProgress
 import FormLang.Architecture.BootExecution
 import FormLang.Architecture.BootCacheLive
 import FormLang.Sys.TsoPrefix
