@@ -6,7 +6,7 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## M5: Architecture and implementation
 
-- [ ] M5.1 Inventory architecture-to-binary coverage and unregistered entry points.
+- [x] M5.1 Inventory architecture-to-binary coverage and unregistered entry points. [Inventory](ARCHITECTURE-COVERAGE.md), `873996e`.
 - [ ] M5.2 Expose architecture contracts as first-class Form source constructs with checked lowering.
 - [ ] M5.3 Compose whole traces across preemption, shared interference, stuttering and synchronization.
 - [ ] M5.4 Derive resumed guest translations and payload preservation for both tenants.
@@ -30,7 +30,7 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 - [ ] M4.1 Generalize allocated native control flow and branch/flag simulation.
 - [ ] M4.2 Connect register allocation, address rebasing and emitted bytes to TSO effects.
-- [ ] M4.3 Verify automatic fence placement on supported CFG loops and joins.
+- [ ] M4.3 Verify automatic fence placement on supported CFG loops and joins. **Partial:** `41bc8f8` proves ordinary-load FIFO safety, not SC equivalence or x64 transfer.
 - [ ] M4.4 Transfer optimized Rust atomic and synchronization mappings to linked machine paths.
 - [ ] M4.5 Extend progress to production locks, queues, wakeups and TLB shootdowns.
 - [ ] M4.6 Cover memory widths, alignment, cacheability and device-ordering boundaries.
@@ -55,7 +55,7 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## M1: Self-hosting
 
-- [ ] M1.1 Move total prefix and raw-record validation into the production Sys compiler.
+- [ ] M1.1 Move total prefix and raw-record validation into the production Sys compiler. **Partial:** `d3926a4` verifies one loaded record. Traversal and integration are open.
 - [ ] M1.2 Prove all-input parser, AST and code generation agreement including malformed bytes.
 - [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water.
 - [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation.
@@ -66,7 +66,7 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## M3: Framekernel integration
 
-- [ ] M3.1 Reconcile framekernel co-development and HAL substitution coverage.
+- [x] M3.1 Reconcile framekernel co-development and HAL substitution coverage. [HAL audit](M3-ACCEPTANCE.md), `a7c6840`.
 - [ ] M3.2 Prove SysV, UEFI, object, linker and generated Rust/Verus contract correspondence.
 - [ ] M3.3 Verify deployed frame copy/zero, PTE, faulting user copy and device leaves.
 - [ ] M3.4 Run native differential, boot, SMP, snapshot and hardware calibration checks.

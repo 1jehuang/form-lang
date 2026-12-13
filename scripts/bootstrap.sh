@@ -32,8 +32,9 @@ if $reference; then
   bash scripts/compiler-rejection.sh
   ref=$(mktemp -d "$O/reference.XXXXXXXX")
   lake exe bootstrap "$ref"
-  lake build FormLang.Stage2.PrefixCheck FormLang.Sys.{CallBound,Data,Arena,Wp,WpCtl,ByteMem,Examples}
+  lake build FormLang.Stage2.PrefixCheck FormLang.Stage2.SysCanonical FormLang.Sys.{CallBound,Data,Arena,Wp,WpCtl,ByteMem,Examples}
   lake env lean scripts/BootstrapAudit.lean
+  lake env lean --run scripts/SysCanonical.lean
   python3 scripts/test-form-prefix.py "$O/compiler3.bin"
   cmp bootstrap/seed.elf "$ref/seed.elf"
   cmp bootstrap/stage1.txt "$ref/stage1.txt"

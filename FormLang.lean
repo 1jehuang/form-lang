@@ -9,7 +9,7 @@ import FormLang.Backend.X64TsoProgress
 import FormLang.Architecture.BootExecution
 import FormLang.Architecture.BootCacheLive
 import FormLang.Sys.TsoPrefix
-import FormLang.Sys.TsoControl
+import FormLang.Sys.TsoControlFence
 import FormLang.Sys.KImage
 import FormLang.Sys.TsoRepair
 import FormLang.Architecture.PairedImage
@@ -158,6 +158,7 @@ import FormLang.Front.Syntax
 import FormLang.Front.Machine
 import FormLang.Stage1.Proof
 import FormLang.Stage2.PrefixCheck
+import FormLang.Stage2.SysCanonical
 import FormLang.Backend.Rv64Proof
 import FormLang.Backend.X64Abi
 import FormLang.Backend.X64Sys
