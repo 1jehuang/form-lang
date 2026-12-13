@@ -46,6 +46,43 @@ lake env lean --run experiments/levenshtein/CheckSimd.lean
 
 See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
 
+### Hybrid: count repeated bytes before batching
+
+For `n` copies of byte `a` and any byte string `s`, the exact distance is
+`max(n, len(s)) - min(n, count(a, s))`. For example, `aaaa` against `aba`
+costs two edits: substitute once and delete once. The byte-count formula
+and symmetry are proved by induction from the unit-cost edit recurrence in
+[MyersUnary.lean](../../FormLang/Experiments/MyersUnary.lean). The proof
+does not cover the C++ implementation, dispatch or machine instructions.
+
+The shared C++ driver extracts repeated-byte words, builds a histogram once
+per remaining word, and handles pairs of repeated-byte words directly. It
+packs the other words into Form SIMD batches and scatters their results back
+into the original triangle. Detection, counting, copying and output assembly
+are timed. This avoids 1,521 of 2,556 pair computations on the 72-word input
+and 1,937 of 3,828 on the 88-word input. The skipped pairs are relatively
+cheap, so the runtime savings are smaller than the fraction of pairs removed.
+The C++ and LLVM comparison rows do not use this shortcut.
+
+`taskset -c 1 experiments/levenshtein/run.sh FILE --hybrid` runs the three
+methods in forward and reverse order three times. Median of six 51-call
+medians in the final CPU 1 comparison, in milliseconds:
+
+| Words | Myers | Count + Myers | Count + subsequence + Myers | Count savings vs Myers |
+|---|---:|---:|---:|---:|
+| 72 | 0.4747 | 0.4103 | 0.4106 | 13.6% |
+| 88 | 2.1187 | 1.9774 | 2.0380 | 6.7% |
+
+The third method probes narrow batches when the text is at least 24 times
+the longest pattern length. Only if **all** required patterns are subsequences
+can the whole vector be skipped and each answer replaced by the length
+difference (also proved in `MyersUnary.lean`). This did not reliably improve
+on counting alone, so only `--hybrid` uses that probe. The separate `--lanes`
+and `--streams` controls still isolate their original Myers-only comparisons.
+
+Run `scripts/check-proof.py FormLang/Experiments/MyersUnary.lean` to check
+the mathematical results.
+
 ### Three simultaneous text streams
 
 For three consecutive texts of equal length, the Form driver interleaves
