@@ -26,8 +26,16 @@ theorem correct : Correct code := by
   constructor
   · intro i
     simp [code, effect, eval, put]
-    have h := valid i
-    bv_decide
+    have bits (j : Nat) (hj : j < 64) :=
+      MyersEncoding.reverse_bit (s 6 i)[j] (s 5 i)[j] (s 3 i)[j]
+        (by simpa only [BitVec.getElem_and] using congrArg (fun x : Word => x[j]) (valid i))
+    constructor
+    · apply BitVec.eq_of_getElem_eq
+      intro j hj
+      simpa [MyersEncoding.backward] using congrArg Prod.fst (bits j hj)
+    · apply BitVec.eq_of_getElem_eq
+      intro j hj
+      simpa [MyersEncoding.backward] using congrArg Prod.snd (bits j hj)
   · intro r h0 h1
     simp [code, effect, put, h0, h1]
 
@@ -39,36 +47,35 @@ private def witness : Vectors := fun r _ =>
 
 private theorem validWitness : Valid witness := fun _ => by change (3 : Word) &&& 15 = 3; decide
 
-private abbrev col (s : Vectors) (r : Reg) := (s r 0).truncate 6
-private def index (r : Reg) : BitVec 4 :=
-  if r = 6 then 5 else if r = 5 then 0 else if r = 3 then 6 else 9
-private def opcode : Gate → BitVec 2
-  | .band => 0 | .bor => 1 | .bxor => 2 | .andNot => 3
+private abbrev col (s : Vectors) (r : Reg) := s r 0
 
-private theorem sourceCol (r : Reg) (tmp : MyersEncoding.T) :
-    col witness r = MyersEncoding.input (index r) tmp := by
-  simp only [col, witness, index]
+/-- Even gifting the first required output (32), no single binary gate
+    produces the second (7). These are the four input columns of the witness
+    plus 32. The 100 cases are reduced by Lean's kernel, not an external SAT
+    or native evaluation axiom. -/
+private def source (i : Fin 5) : Word :=
+  if i = 0 then 15 else if i = 1 then 3 else if i = 2 then 42 else if i = 3 then 0 else 32
+
+private theorem impossible : ∀ g : Gate, ∀ i j : Fin 5, eval g (source i) (source j) ≠ 7 := by
+  intro g; cases g <;> decide +kernel
+
+private theorem present (r : Reg) : ∃ i, col witness r = source i := by
+  unfold col witness
   split
-  · rfl
+  · exact ⟨0,rfl⟩
   split
-  · rfl
-  split <;> rfl
+  · exact ⟨1,rfl⟩
+  split
+  · exact ⟨2,rfl⟩
+  · exact ⟨3,rfl⟩
 
-private theorem opCol (s : Vectors) (o : Op) :
-    col (effect s o) o.dst = MyersEncoding.gate (opcode o.gate) (col s o.a) (col s o.b) := by
-  simp only [col, effect_lane]
-  cases o.gate <;> simp [eval, opcode, MyersEncoding.gate] <;> bv_decide
-
-private def nextIndex (d r : Reg) : BitVec 4 := if r = d then 8 else index r
-
-private theorem after (o : Op) (r : Reg) :
-    col (effect witness o) r = MyersEncoding.input (nextIndex o.dst r) (col (effect witness o) o.dst) := by
-  by_cases h : r = o.dst
-  · subst r; simp [nextIndex, MyersEncoding.input]
-  · unfold col
-    rw [effect_frame _ _ _ h]
-    simp only [nextIndex, h, ↓reduceIte]
-    exact sourceCol _ _
+private theorem cannot (s : Vectors) (hs : ∀ r, ∃ i, col s r = source i) (o : Op) :
+    col (effect s o) o.dst ≠ 7 := by
+  obtain ⟨i,ha⟩ := hs o.a
+  obtain ⟨j,hb⟩ := hs o.b
+  unfold col at *
+  rw [effect_lane, ha, hb]
+  exact impossible _ i j
 
 private theorem outputs {ops : List Op} (h : Correct ops) :
     col (ops.foldl effect witness) 1 = 32 ∧ col (ops.foldl effect witness) 0 = 7 := by
@@ -77,7 +84,7 @@ private theorem outputs {ops : List Op} (h : Correct ops) :
   rw [a,b]
   decide
 
-private theorem needWrite (r : Reg) (goal : MyersEncoding.T) (nz : col witness r ≠ goal)
+private theorem needWrite (r : Reg) (goal : Word) (nz : col witness r ≠ goal)
     (p q : Op) (h : col (effect (effect witness p) q) r = goal) :
     col (effect witness p) p.dst = goal ∨ col (effect (effect witness p) q) q.dst = goal := by
   by_cases hq : r = q.dst
@@ -93,16 +100,14 @@ private theorem notTwo (p q : Op) (h : Correct [p,q]) : False := by
   obtain ⟨m,v⟩ := outputs h
   have a := needWrite 1 32 (by decide) p q m
   have b := needWrite 0 7 (by decide) p q v
-  have impossible := MyersEncoding.no_two (opcode p.gate) (opcode q.gate)
-    (index p.a) (index p.b) (nextIndex p.dst q.a) (nextIndex p.dst q.b)
-  dsimp only at impossible
-  rw [← sourceCol, ← sourceCol, ← opCol, ← after, ← after, ← opCol] at impossible
-  apply impossible
-  rcases a with h1|h1 <;> rcases b with h2|h2
-  · rw [h1] at h2; contradiction
-  · rw [h1,h2]; unfold MyersEncoding.target; decide
-  · rw [h1,h2]; unfold MyersEncoding.target; decide
-  · rw [h1] at h2; contradiction
+  have first := cannot witness present p
+  have last : col (effect (effect witness p) q) q.dst = 7 := b.resolve_left first
+  have produced : col (effect witness p) p.dst = 32 := a.resolve_right (by rw [last]; decide)
+  apply cannot (effect witness p) _ q last
+  intro r
+  by_cases eq : r = p.dst
+  · subst r; exact ⟨4,produced⟩
+  · unfold col; rw [effect_frame _ _ _ eq]; exact present r
 
 theorem minimum (ops : List Op) (h : Correct ops) : 3 ≤ ops.length := by
   match ops with
@@ -155,5 +160,23 @@ theorem longer : Correct (⟨.bor, 3, 3, 3⟩ :: code) := by
     · simp [effect, put, e]
   rw [List.foldl_cons, id]
   exact correct s hs
+
+/-- Bridge each packed output bit to the mathematical edit cell. The caller
+    must establish the input encoding and merged match bit. -/
+theorem cell_bit (s t : Vectors) (result : Result s t) (lane : Fin 4)
+    (i : Nat) (hi : i < 64) (v h : Int) (e : Bool)
+    (hv : -1 ≤ v ∧ v ≤ 1) (hh : -1 ≤ h ∧ h ≤ 1)
+    (a : (s 6 lane)[i] = (MyersEncoding.horizontal h).1)
+    (b : (s 5 lane)[i] = (MyersEncoding.horizontal h).2)
+    (x : (s 3 lane)[i] = (e || (MyersEncoding.vertical v).1)) :
+    ((t 1 lane)[i], (t 0 lane)[i]) = MyersEncoding.vertical (MyersEncoding.cell v h e - h) := by
+  obtain ⟨m,p⟩ := result.1 lane
+  have hbit : ((MyersEncoding.horizontal h).2 && (MyersEncoding.horizontal h).1) =
+      (MyersEncoding.horizontal h).2 := by
+    simp [MyersEncoding.horizontal]
+    omega
+  have transfer := (MyersEncoding.transition v h e hv hh).2.1
+  rw [transfer, MyersEncoding.reverse_bit _ _ _ hbit, m, p]
+  simp only [BitVec.getElem_and, BitVec.getElem_or, BitVec.getElem_not, a,b,x]
 
 end FormLang.Levenshtein.Vertical

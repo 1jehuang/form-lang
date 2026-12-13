@@ -1,4 +1,4 @@
-import FormLang.Surface
+import FormLang.Levenshtein.Distance
 import FormLang.Levenshtein.Oracle
 
 /-!
@@ -29,7 +29,11 @@ structure Round where
 def counts (q r : Nat) : Cost Resource :=
   ⟨fun | .queries => q | .rounds => r⟩
 
-def row (x : Input) (e : Edge) := (e, score x e)
+/-- The algorithm executes the certified rolling-row code, not the recursive spec. -/
+def row (x : Input) (e : Edge) := (e, runDistance (x e.1) (x e.2))
+
+theorem row_eq (x : Input) (e : Edge) : row x e = (e, score x e) := by
+  simp only [row, score, runDistance_eq]
 
 abbrev iface : Iface Resource where
   St := State
@@ -97,10 +101,11 @@ theorem issue_correct (bs : List Round)
   constructor
   · rintro ⟨f, hf, eq⟩
     obtain ⟨b, _, hb⟩ := List.mem_flatMap.mp hf
+    rw [row_eq] at eq
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
     exact ⟨b.legal f hb, rfl⟩
   · rintro ⟨he, rfl⟩
-    exact ⟨e, covers e he, rfl⟩
+    exact ⟨e, covers e he, row_eq _ _⟩
 
 theorem body_correct : Meets iface spec body := by
   apply issue_correct
@@ -199,5 +204,23 @@ def schedule : Fn iface .full where
   cost_exact := body_cost
   lb_valid := lower_bound
   certificate := fun _ _ => rfl
+
+/-- Executable public entry point with no implicit padding of missing words. -/
+def runNine (words : Fin 9 → List UInt8) : List (Edge × Nat) :=
+  let x := fun i => if h : i < 9 then words ⟨i,h⟩ else []
+  (post iface schedule.body ⟨x,[]⟩).output
+
+theorem runNine_spec (words : Fin 9 → List UInt8) :
+    (runNine words).length = 36 ∧ ∀ i j : Fin 9, i < j → ∀ d,
+      ((i.val,j.val),d) ∈ runNine words ↔ d = MyersUnary.distance (words i) (words j) := by
+  let x := fun i => if h : i < 9 then words ⟨i,h⟩ else []
+  obtain ⟨fresh, hout, len, graph⟩ := materializes ⟨x,[]⟩
+  have hrun : runNine words = fresh := hout
+  rw [hrun]
+  refine ⟨len, ?_⟩
+  intro i j lt d
+  rw [graph]
+  have hv : valid 9 (i.val, j.val) := ⟨lt, j.isLt⟩
+  simp [hv, score, x, i.isLt, j.isLt]
 
 end FormLang.Levenshtein.Schedule

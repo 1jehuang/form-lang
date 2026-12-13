@@ -48,6 +48,7 @@ import FormLang.Erasure
 import FormLang.Separation
 import FormLang.Chain
 import FormLang.Surface
+import FormLang.Levenshtein
 import FormLang.Isa
 import FormLang.Compiler
 import FormLang.Design
