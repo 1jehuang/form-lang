@@ -212,3 +212,25 @@ one source trace in which each foreign step is the GP view of the new memory,
 and every native load decodes with a drained FIFO. The regression stores 42 at
 physical 4152 (source word 7, addressed through RSI). The guard then retires,
 the load is drained, and the source trace observes word 7 equal to 42.
+
+## Dynamic GP-relative effective addresses
+
+`X64TsoCfgGp` is a second static CFG compiler that uses the production
+address lowering. Each source load or store becomes `lea T,[GP+8*a]` followed
+by the MOV, so the address register may hold any runtime value, including one
+produced by `add` or loaded from memory. `T` and `GP` are reserved, and
+`clean` rejects any source operand naming them. LEA/MOV and TEST/JZ retire
+separately, and `local_sim` matches a FIFO flush in any phase, including
+between LEA and MOV. `Gp.compile_trace` maps every native trace, interleaved
+with foreign 64-bit writes to any physical cell, to one source trace. Memory
+is related through `view g`, FIFOs through `liftQ g`, and registers outside
+`T`/`GP` exactly. Address fit (`GP + 8*a + 7 < 2^64`) and value bounds are the
+explicit `Safe` obligation over all source traces. `safe_of_inv` discharges it
+from an inductive invariant.
+
+The regression computes address 6 with `add`, retires the LEA to byte 4144,
+lets a peer store 99 there and then retires the load. Both the native RAX-home
+and the source register observe 99. `Safe` is proved by an invariant over all
+source interleavings with arbitrary bounded foreign writes. This compiler is
+not yet composed with fence placement, `homeO` allocation or byte encoding,
+and it does not model spills.
