@@ -52,6 +52,7 @@ if $reference; then
   python3 scripts/bootstrap-rebuild.py --self-trace "$O/native.bin" bootstrap/native.txt "$O/trace.elf"
   cmp "$O/trace.elf" "$O/native3.elf"
   python3 scripts/native-artifact.py --test
+  python3 scripts/test-native-io.py
   python3 scripts/test-compile-image.py
   lake env lean --run FormLang/Stage2/NativeLiteralCheck.lean
   lake env lean --run FormLang/Stage2/NativeElfCheck.lean
