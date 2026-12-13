@@ -51,10 +51,10 @@ private theorem linked_generation {P : List RInstr} (size : P.length * 4 ≤ 0xe
   · rw [changed]; exact commit
 
 /-- The same ELF is reproduced for any initial retired-instruction counter. -/
-theorem machine_fixed_point {fuel} (h : checkMapped fuel = true) :
+theorem machine_of_safe (safe : ReachableSafe seedCode Resource.memoryEnd 0 (initialForm selfText)) :
     ∃ img, image seedCode = .ok img ∧ ∀ counter,
       MachineGeneration (elf img).data.toList counter := by
-  obtain ⟨img,eq,g⟩ := reboot (mapped_sound h).1
+  obtain ⟨img,eq,g⟩ := reboot_of_safe safe
   obtain ⟨P,_,len,words⟩ := seed_lowered
   have he := NativeElf.image_eq _ _ words (by rw [List.length_map,len]; decide)
   have same := Except.ok.inj (eq.symm.trans he)
@@ -62,6 +62,11 @@ theorem machine_fixed_point {fuel} (h : checkMapped fuel = true) :
   refine ⟨_,he,?_⟩
   intro counter
   exact linked_generation (P := P) (by rw [len]; decide) g counter
+
+theorem machine_fixed_point {fuel} (h : checkMapped fuel = true) :
+    ∃ img, image seedCode = .ok img ∧ ∀ counter,
+      MachineGeneration (elf img).data.toList counter :=
+  machine_of_safe (checkCold_sound (mapped_sound h).1)
 
 /-- An unconditional, kernel-checked prefix: load the reference ELF, boot
 its own stub, decode its payload and execute the expansion of 512 Form steps.
@@ -87,18 +92,24 @@ theorem machine_prefix (counter : Nat) :
   rw [ready.entry]; exact decoded_steps exec
 
 /-- Stage an exact readback, then reboot from that output, not the input file. -/
-theorem machine_twice {fuel} (h : checkMapped fuel = true) (first second : Nat) :
+def TwoGenerations (first second : Nat) : Prop :=
     ∃ img u, image seedCode = .ok img ∧ MachineRun (elf img).data.toList first u ∧
       output (targetMemory GP_VA u) = (elf img).data.toList ∧
       (∀ prior, NativePublication.finish (targetMemory GP_VA u) selfText.length prior
         (some (output (targetMemory GP_VA u))) true = (true,some (output (targetMemory GP_VA u)))) ∧
-      MachineGeneration (output (targetMemory GP_VA u)) second := by
-  obtain ⟨img,eq,gen⟩ := machine_fixed_point h
+      MachineGeneration (output (targetMemory GP_VA u)) second
+
+theorem twice_of_safe (safe : ReachableSafe seedCode Resource.memoryEnd 0 (initialForm selfText))
+    (first second : Nat) : TwoGenerations first second := by
+  obtain ⟨img,eq,gen⟩ := machine_of_safe safe
   obtain ⟨u,exec⟩ := gen first
   have firstRun := exec
   obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,out,commit⟩ := exec
   refine ⟨img,u,eq,firstRun,out,?_,by rw [out]; exact gen second⟩
   intro prior
   rw [out,commit prior _ true,ite_eq_left ⟨rfl,rfl⟩]
+
+theorem machine_twice {fuel} (h : checkMapped fuel = true) (first second : Nat) :
+    TwoGenerations first second := twice_of_safe (checkCold_sound (mapped_sound h).1) first second
 
 end FormLang.Stage2.NativeBootstrap

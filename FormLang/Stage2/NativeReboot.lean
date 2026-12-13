@@ -54,15 +54,19 @@ def Generation (file : Artifact.Bytes) : Prop :=
     RSteps P 0 (initialTarget selfText) 5554 v n ∧ fetchR P 5554 = some .ecall ∧
     output (targetMemory GP_VA v) = file ∧ Commit (targetMemory GP_VA v) selfText.length file
 
-theorem reboot {fuel : Nat} (checked : checkCold fuel = true) :
+theorem reboot_of_safe (safe : ReachableSafe seedCode Resource.memoryEnd 0 (initialForm selfText)) :
     ∃ img, image seedCode = .ok img ∧ Generation (elf img).data.toList := by
-  obtain ⟨P,n,v,ok,len,run,halt,out,commit⟩ := cold_commit (checkCold_sound checked)
+  obtain ⟨P,n,v,ok,len,run,halt,out,commit⟩ := cold_commit safe
   have hw : Reloc.words seedCode = .ok (P.map RInstr.encode) := by
     obtain ⟨Q,h,_,words⟩ := seed_lowered
     rw [ok] at h; cases h; exact words
   have eq := NativeElf.image_eq _ _ hw (by rw [List.length_map,len]; decide)
   exact ⟨_,eq,P.map canonical,v,n,decode_image ok (by rw [len]; decide),
     decoded_steps run,fetch_map halt,out,commit⟩
+
+theorem reboot {fuel : Nat} (checked : checkCold fuel = true) :
+    ∃ img, image seedCode = .ok img ∧ Generation (elf img).data.toList :=
+  reboot_of_safe (checkCold_sound checked)
 
 /-- The second loader sees the first execution's extracted bytes. -/
 theorem boot_twice {fuel : Nat} (checked : checkCold fuel = true) :
