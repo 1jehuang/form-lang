@@ -234,3 +234,11 @@ and the source register observe 99. `Safe` is proved by an invariant over all
 source interleavings with arbitrary bounded foreign writes. This compiler is
 not yet composed with fence placement, `homeO` allocation or byte encoding,
 and it does not model spills.
+
+`X64TsoCfgGpFence` composes automatic fence placement with this lowering.
+`Fenced.load_drained` shows that in every native trace of
+`compileMachine g (transform s) m` with foreign writes, every `mov d,[T]` load
+runs with an empty local FIFO. It assumes the source is clean, starts with
+empty FIFOs, and satisfies `Safe` for the transformed program. The regression
+checks that placement keeps programs clean, that it emits an MFENCE before a
+store-then-load pair, and that the unfenced lowering has none.

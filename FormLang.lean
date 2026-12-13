@@ -13,6 +13,7 @@ import FormLang.Backend.X64GuardShared
 import FormLang.Backend.X64GuardEnv
 import FormLang.Backend.X64GuardBaseEnv
 import FormLang.Backend.X64TsoCfgGp
+import FormLang.Backend.X64TsoCfgGpFence
 import FormLang.Architecture.BootExecution
 import FormLang.Architecture.BootCacheLive
 import FormLang.Sys.TsoPrefix
