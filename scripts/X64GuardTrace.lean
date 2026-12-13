@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Backend.X64GuardBytes
+import FormLang.Backend.X64GuardHomes
 
 namespace FormLang.Backend.X64.TsoCfg.GuardTrace.Regression
 open Isa Sys.Tso Control.Fence
@@ -80,10 +80,56 @@ theorem decoded_load : (atLoad.cpus[0]).buf = [] ∧
   exact load_bytes run ok (by simp [clean]) (x := atLoad) (by simp) 0
     (by decide) (by decide) (bytes := pinned) admitted (rd := 0) (ra := 1) rfl
 
+-- Virtual r16 and r1 are RAX and RSI, including the TEST and store.
+private def virtualLoop : List Control.Instr :=
+  [.effect (.basic (.ld 16 1)), .effect (.basic (.st 1 16)), .branchZero 16 0]
+private def allocatedBytes := (pinned.set 5 6).set 13 6
+
+theorem mapped : Homes.emit virtualLoop = some allocatedBytes := by decide +kernel
+example : Homes.emit virtualLoop ≠ some pinned := by decide +kernel
+example : Homes.emit [.branchZero 6 0] = none := by decide +kernel
+example : Homes.emit [.effect (.basic (.st 0 22))] = none := by decide +kernel
+example : Homes.emit [.effect (.basic (.ld 16 16))] ≠ none := by decide +kernel
+
+private def original : Control.Machine := ⟨[⟨virtualLoop,0,zero,[]⟩],one⟩
+
+theorem allocated_trace :
+    let x := compileMachine (transform (Homes.allocate original))
+    ∃ y z ss, Prefix.Trace Step x [x,y,z] ∧ z.mem 0 = 1 ∧
+      Prefix.Trace Sample original ss ∧ Prefix.Aligned Homes.Observes ss [x,y,z] ∧
+      ∃ u ∈ ss, ∃ cpu ∈ u.cpus, cpu.regs 16 = 1 := by
+  intro x
+  let a := x.cpus[0]
+  let b := {a with pc := a.pc+1}
+  let c := {b with pc := b.pc+1,regs := upd b.regs 0 (readB b.buf one (b.regs 6) % W64)}
+  let y : Machine := ⟨[b],one⟩
+  let z : Machine := ⟨[c],one⟩
+  have tr : Prefix.Trace Step x [x,y,z] := by
+    have e : Local a one b one := .issue (.data (i := .mfence) rfl .fence)
+    have l : Local b one c one := .issue (.data (i := .ld 0 6) rfl .load)
+    exact .next (single e) (.next (single l) (.stop _))
+  have init : Control.Inv original := by
+    refine ⟨?_,?_⟩
+    · intro i; change one i ≤ 1; simp [one,upd,zero]; split <;> decide
+    · intro t ht; obtain rfl := List.mem_singleton.mp ht
+      refine ⟨?_,fun _ => Nat.zero_le _,by simp [Control.QueueBounded]⟩
+      intro o ho; simp [virtualLoop] at ho
+      rcases ho with rfl | rfl <;> trivial
+  have images : Homes.Images original (fun _ => allocatedBytes) := by
+    intro j hj; have : j = 0 := by simp [original] at hj; omega
+    subst j; exact mapped
+  obtain ⟨⟨ss,run,aligned⟩,_⟩ := Homes.checked_trace images init tr
+  obtain ⟨u,hu,rel⟩ := aligned.right_mem z (by simp)
+  obtain ⟨_,len,cpus⟩ := Homes.observations rel
+  have h : 0 < u.cpus.length := by rw [len]; exact Nat.zero_lt_one
+  refine ⟨y,z,ss,tr,rfl,run,aligned,u,hu,_,List.getElem_mem h,?_⟩
+  exact ((cpus 0 h Nat.zero_lt_one).1 16 0 rfl).trans rfl
+
 open Lean in
 run_meta do
   for n in #[``transform_inv, ``observations, ``GuardTrace.compile_trace, ``GuardTrace.load_drained, ``GuardTrace.decoded,
-             ``GuardTrace.load_bytes, ``decoded_load, ``replay] do
+             ``GuardTrace.load_bytes, ``decoded_load, ``replay,
+      ``Homes.checked_trace, ``Homes.observations, ``mapped, ``allocated_trace] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
