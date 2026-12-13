@@ -97,3 +97,20 @@ Same 72 words, scalar-checked outputs. Six alternating runs per variant,
 [Search and reproduction](../README.md#mask-superoptimization-after-the-timings-above).
 Lean proves three gates are necessary and sufficient per isolated mask in the
 specified Boolean model. The timings are observations, not optimality proofs.
+
+### Batch planning, CPU 1
+
+A subsequent paired run with both early XORs, same alternating protocol:
+
+| Input | Fixed groups of four | Planned groups | Time saved |
+|---|---:|---:|---:|
+| 72 words | 1.076 ms | 0.894 ms | 16.9% |
+| 88 words | 3.998 ms | 3.597 ms | 10.0% |
+
+Run `taskset -c 1 experiments/levenshtein/run.sh FILE --batches` from the
+checkout root. The shared C++ driver now chooses groups of 1–4 patterns for
+both vector kernels, minimizing the number of vector byte updates over
+contiguous partitions of the sorted patterns. This avoids padding a short
+pattern batch up to the block count of a much longer neighbor. Planning is
+timed. This comparison measures Form's native loop with two drivers, not a
+change in instruction selection. The historical matrix predates planning.

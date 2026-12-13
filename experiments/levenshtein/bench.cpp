@@ -60,13 +60,34 @@ Results scalar(const Words& w) {
 
 #include "intrinsics.hpp"
 
-template<bool cpp>
+// For sorted inputs, each batch sweeps every later text once per block of
+// its longest pattern. Minimize byte-steps over all contiguous partitions.
+vector<unsigned char> batch_widths(const Words& w) {
+  vector<unsigned char> widths(w.size());
+  vector<size_t> cost(w.size());
+  size_t bytes = 0;
+  for (size_t end = w.size(); end > 1; --end) {
+    size_t i = end - 2;
+    bytes += w[i+1].size();
+    for (size_t n = 1; n <= min(size_t(4), w.size()-1-i); ++n) {
+      size_t steps = bytes * ((w[i+n-1].size()+63)/64) + cost[i+n];
+      if (n == 1 || steps <= cost[i]) {
+        cost[i] = steps;
+        widths[i] = n;
+      }
+    }
+  }
+  return widths;
+}
+
+template<bool cpp, bool plan = true>
 Results batched(const Words& w) {
   Results out(base(w.size()));
   if (w.empty()) return out;
   vector<Delta> carry((cpp ? 1 : 2)*w.back().size());
-  for (size_t i = 0; i+1 < w.size(); i += 4) {
-    size_t width = min(size_t(4), w.size()-i-1);
+  auto widths = plan ? batch_widths(w) : vector<unsigned char>{};
+  for (size_t i = 0; i+1 < w.size();) {
+    size_t width = plan ? widths[i] : min(size_t(4), w.size()-i-1);
     size_t blocks = (w[i+width-1].size()+63)/64;
     vector<Profile> profiles(blocks);
     vector<Lanes> mask(blocks);
@@ -108,6 +129,7 @@ Results batched(const Words& w) {
         for (size_t k = 0; k < min(width, j+t-i); ++k) out[base(j+t)+k+i] = score[t][k];
       if (paired) ++j;
     }
+    i += width;
   }
   return out;
 }
@@ -145,7 +167,8 @@ void tests() {
 }
 int main(int argc, char** argv) {
   bool search = argc == 3 && string(argv[2]) == "--native-only";
-  if (argc != 2 && !search) return 2;
+  bool compare = argc == 3 && string(argv[2]) == "--batches";
+  if (argc != 2 && !search && !compare) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -169,6 +192,15 @@ int main(int argc, char** argv) {
     cout << name << " median " << times[count/2] << " ms, min " << times.front()
          << " ms (n=" << count << ")" << endl;
   };
+  if (compare) {
+    for (int i = 0; i < 3; ++i) {
+      bench("fixed",batched<false,false>,51);
+      bench("planned",batched<false>,51);
+      bench("planned",batched<false>,51);
+      bench("fixed",batched<false,false>,51);
+    }
+    return 0;
+  }
   if (search) {
     bench("x86! AVX2 Myers",batched<false>,51);
     return 0;
