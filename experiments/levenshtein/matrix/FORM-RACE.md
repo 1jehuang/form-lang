@@ -9,7 +9,7 @@ at real time, so read the labels rather than inferring rank from ball position.
 `data-ink-subject="solids"` fallback, `public/posters/solids.png` in
 `jcode-website` (3834e4d). The optional `--icons` frame supplies non-Form icons.
 
-The three Super entries and 20 competitors are read from `ALL-RUNS.md`.
+The three Super entries and the non-Form competitors are read from `ALL-RUNS.md`.
 The standard lanes use only the three original-mask entries in `form-avx2.txt`.
 The updated Super kernel interleaves up to four streams versus two in the
 archived controls. The Super driver also counts repeated bytes. This comparison

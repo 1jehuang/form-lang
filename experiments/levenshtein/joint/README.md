@@ -62,3 +62,22 @@ three forward/reverse sweeps in milliseconds:
 Variant 1 had the lowest median on both. Treat ranking as tentative: for
 example, legacy variant 1 individual medians ranged from 4.159 to 5.582 ms,
 overlapping variant 0 (4.344 to 5.560 ms).
+
+## In-process recheck on CPU 3
+
+`taskset -c 3 uv run --script experiments/levenshtein/joint/retest.py levenshtein-words.txt input.txt`
+links all four schedules into one worker and runs four forward/reverse
+rounds. Each timing group has a warmup and 51 measured calls, with pairwise
+DP checks. Median of eight medians in ms, before adopting variant 1:
+
+| Words | Previous | Joint 1 | Joint 2 | Joint 3 |
+|---|---:|---:|---:|---:|
+| 72 | 0.4409 | 0.4207 | 0.4228 | 0.4217 |
+| 88 | 2.1057 | 2.0927 | 2.0972 | 2.0819 |
+
+Variant 1 reduced the 72-word median by 4.6%. The 88-word difference
+was small relative to run-to-run variation. The six-group CPU 1 check
+measured 0.6179 vs 0.6068 and 2.5353 vs 2.5414 respectively. No claim of
+a reliable gain on 88 words. The integrated emitter uses variant 1 on all
+three Form surfaces. Run `scripts/check-proof.py FormLang/Experiments/MyersJoint.lean`
+for the identity supporting the rewrite.

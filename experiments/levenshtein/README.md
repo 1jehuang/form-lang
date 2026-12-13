@@ -46,6 +46,29 @@ lake env lean --run experiments/levenshtein/CheckSimd.lean
 
 See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
 
+### Optimization sweep: what helped
+
+* **Joint update (adopted).** [The two horizontal masks](joint/README.md)
+  reuse `Eq & Pv` and the lane sum instead of materializing `Xh`. This keeps
+  eight operations but shortens both dependency chains. [Lean checks the
+  Boolean identity](../../FormLang/Experiments/MyersJoint.lean) for arbitrary
+  256-bit vectors, not assembly execution or cycle counts. The old mask
+  sweep below predates this change. The default remains pair `(4,4)`, but
+  its first mask now takes `Pv | Eq`, the sum, and `Mv` as inputs.
+* **Symmetry.** [Cyclic profile reuse](symmetry/README.md) saved about 5% on
+  88 words but cost about 21% on 72. The smaller group loses four-stream
+  parallelism. Not enabled in the main benchmark.
+* **Alternative representation.** [Memoized tiles](representation/README.md)
+  were exact, but more than 80% of the 8×8 lookups missed. These are work
+  counts rather than an elapsed-time comparison.
+* **Cross-pair reuse.** `python3 experiments/levenshtein/reuse.py levenshtein-words.txt input.txt`
+  counts text transitions after the repeated-byte shortcut. Even choosing
+  between forward and reversed tries per batch, with all unmatchable bytes
+  collapsed, saves just 468/211,613 (0.22%) and 705/1,015,613 (0.07%)
+  transitions before charging for indexing or restoring states.
+* **[Multicore](parallel/README.md)** uses its own warmed OpenMP scheduler and
+  separate controls. Its timings never enter the single-thread rankings.
+
 ### Hybrid: count repeated bytes before batching
 
 For `n` copies of byte `a` and any byte string `s`, the exact distance is

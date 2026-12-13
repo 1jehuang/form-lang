@@ -11,7 +11,7 @@ are timed on CPU. Progress goes to stderr and the report goes to stdout.
 # From experiments/levenshtein/matrix
 ./all.sh "$cache/languages" "$cache/tools" 3 > my-run.md
 # Rebuild the checked-in report without running benchmarks:
-python3 leaderboard.py 6d12c64e2e804e6a9da9491724e7e1e9
+python3 leaderboard.py 0eb7c7c3580d47bc86cf2608e319a736
 ```
 
 The [video archive](FORM-RACE.md) automatically saves each new record or validated
@@ -101,6 +101,12 @@ compiler flags, allocation strategies and JIT warmup all affect the results.
   each lane at the actual pattern length. Both include scratch initialization
   and use one warmup and three measured samples. `objdump` confirmed YMM
   `vpminuw` instructions in the release binary.
+* `Zig AVX2 Myers` is the local `zig_simd.zig` kernel (Zig 0.14.1,
+  `-O ReleaseFast -mcpu=x86_64_v3`). It uses the same `vectors.cpp`
+  single-stream driver, three timed calls after a warmup, and pairwise DP
+  verification as LLVM IR. It does not use the Form hybrid shortcuts. `Zig`
+  remains the scalar upstream kernel. Select both with `./compare.py
+  "$cache/languages" "$cache/tools" 3 Zig 'Zig AVX2 Myers'`.
 * `myers.ll` and `wide.S` are local four- and eight-lane kernels respectively,
   not the original Gist. `vectors.cpp` builds the profiles, computes block
   carries and checks every pair against the upstream C reference. One warmup,
