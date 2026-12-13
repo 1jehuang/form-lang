@@ -13,11 +13,11 @@ the same native objects. History-only replay below returns the ranking only.
 # From experiments/levenshtein/matrix
 ./all.sh "$cache/languages" "$cache/tools" 3 > my-run.md
 # Rebuild the checked-in report without running benchmarks:
-python3 leaderboard.py b897ed234ea64390a02cafef0e671197
+python3 leaderboard.py 82623e85f424469f8c385af3e8e1d796
 ```
 
 The [video archive](FORM-RACE.md) automatically saves each new record or validated
-score frontier improvement. The paired control is a separate session so its
+mixed-stream scheduling improvement. The paired control is a separate session so its
 timings never enter the main ranking.
 
 The report keeps every timing group, even when the same kernel is retested.

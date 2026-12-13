@@ -27,6 +27,13 @@ Run `taskset -c 3 experiments/levenshtein/run.sh FILE --gap` for a Markdown
 capacity bounds and separate timings. See the [assumptions](gap/README.md)
 before interpreting the gap. It does not bound wall-clock savings.
 
+## Interleaving unequal lengths
+
+[Staggered sweeps](stagger/README.md) run the common prefixes of four texts
+together, then stop each stream at its own length. Use `--stagger` for a
+matched comparison. [Substitution-budget probes](budget/README.md) were
+slower and are kept outside the main driver.
+
 ## Same Myers kernel through three surfaces
 
 The normal run keeps both scalar rows and benchmarks three separately linked
