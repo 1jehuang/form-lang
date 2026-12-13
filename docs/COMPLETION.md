@@ -12,6 +12,20 @@ See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, 
 
 ## M5: Architecture and implementation
 
+### First priority: review the paired kernel architecture
+
+Before tuning another implementation, check whether the architecture itself can
+avoid the work. Use the following proof order for each proposed change. The
+references point to existing acceptance tasks, not a separate release path.
+
+- [ ] **Safety (M5.3–5.6):** Specify observable service behavior independently of slot addresses and `BootDispatch.pick`. Prove isolation, quota ownership and no resurrection across every reachable prefix, including preemption, faults and reset.
+- [ ] **Progress (M5.7):** State interrupt delivery and workload assumptions. Prove a live tenant reaches service, not just that it wins a dispatch if another dispatch occurs. Keep dispatch counts separate from elapsed time.
+- [ ] **Lower bounds (M2.12, M6.3):** Fix a workload, environment and competitor class. Start with worst-case wait for two live tenants and one selection per dispatch. Then bound compulsory communication, memory traffic and context switches per completed request. For each bound, exhibit an attaining design or record the gap.
+- [ ] **Architecture selection (M6.1, M6.5–6):** Compare scheduling and state-sharing policies under the same safety and progress obligations. Prove the Pareto frontier for the declared class, including boundary costs. Choosing `forward` over `reload` compares two implementations of one policy, not two policies.
+- [ ] **Refinement (M5.9, M6.4):** Show that the admitted image implements the chosen policy and preserves its claimed bounds, accounting for assembly, interrupts and external assumptions. Replay counterexamples against the deployed path (M5.8).
+
+### Implementation and evidence
+
 - [x] M5.1 Inventory architecture-to-binary coverage and unregistered entry points. [Inventory](ARCHITECTURE-COVERAGE.md), `873996e`.
 - [ ] M5.2 Expose architecture contracts as first-class Form source constructs with checked lowering.
 - [ ] M5.3 Compose whole traces across preemption, shared interference, stuttering and synchronization.
