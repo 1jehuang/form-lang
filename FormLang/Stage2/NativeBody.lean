@@ -141,24 +141,56 @@ private theorem publish {xs : List RInstr} {s : MSt} (alloc : Nat)
     (by rw [List.length_map]; unfold NativeElf.maxWords; omega) input
   exact ⟨t,c,run,by rw [endp,cursor,List.length_map],by rw [endp]; exact bytes⟩
 
+/-- Retain the actual package execution and its input for publication checks. -/
+def PackageRun (xs : List RInstr) (t : MSt) :=
+  ∃ s : MSt, ∃ alloc c, s.regs 2 = NativeElf.payload + (xs.map RInstr.encode).length ∧
+    0 < (xs.map RInstr.encode).length ∧ (xs.map RInstr.encode).length ≤ NativeElf.maxWords ∧
+    At s.mem NativeElf.payload (xs.map RInstr.encode) ∧
+    let code := compile (Sys.gen NativeElf.package alloc)
+    Steps code 0 s code.length t c
+
 /-- On successful ordinary lowering, the byte bound alone suffices for the
 record table, relocation pass, and ELF writer, even with dirty initial RAM. -/
-theorem body_run {p : Stmt} {xs : List RInstr} (ok : lowerA (compile p) = .ok xs)
+theorem body_transport {p : Stmt} {xs : List RInstr} (ok : lowerA (compile p) = .ok xs)
     (size : xs.length * 4 ≤ 0xec000) (s : MSt) (ready : Ready p s) :
-    ∃ t c, Steps (compile body) 0 s (compile body).length t c ∧ Published xs t := by
+    ∃ t c, Steps (compile body) 0 s (compile body).length t c ∧ Published xs t ∧
+      t.mem LENW = OUT + 4*(compile p).length ∧ PackageRun xs t := by
   obtain ⟨valid,lt⟩ := admission (C := compile p) (k := 0) (rest := compile p) ok
   have fits : (compile p).length ≤ NativePass.maxRecords := by unfold NativePass.maxRecords; omega
   have normal := ordinary valid
   have words : Reloc.words (compile p) = .ok (xs.map RInstr.encode) := by
     rw [Reloc.words_eq,lower,lowerProgram,ite_eq_right (by simp [normal]),ok]; rfl
   obtain ⟨input,len⟩ := save_input ready
-  obtain ⟨a,_,first,prepared,_⟩ := NativePass.pass_correct _ valid fits (save s) input len
+  obtain ⟨a,_,first,prepared,mem⟩ := NativePass.pass_correct _ valid fits (save s) input len
   let pass := NativePass.pass NativeLiteral.emit
   let n := nextBase pass 16
-  obtain ⟨b,_,second,image,cursor,flag,_⟩ := NativeReloc.codegen_run n prepared fits normal words
+  obtain ⟨b,_,second,image,cursor,flag,_,_,_,frame⟩ := NativeReloc.codegen_run n prepared fits normal words
   obtain ⟨t,_,last,out⟩ := publish (nextBase NativeBranch.codegen n) size (by omega) image cursor
   obtain ⟨c,run⟩ := link pass NativeBranch.codegen NativeElf.package first prepared.status second flag last
   rw [body_eq]
+  refine ⟨t,c,run,out,?_,?_⟩
+  · have cur : b.mem LENW = OUT + 4*(compile p).length := by
+      rw [frame _ (.inl (by decide)),mem,NativePass.image_frame _ _ _ _ _
+        (.inl (by decide)) (.inl (by decide))]
+      exact len
+    obtain ⟨u,_,pkg,_,keep⟩ := NativeElf.package_bounds b (nextBase NativeBranch.codegen n)
+    have same := (Steps.det (fetch_end _) pkg last).1
+    subst u
+    rw [payload_layout.2.1,List.length_map] at cursor
+    have valid : NativeElf.payload < b.regs 2 ∧ b.regs 2 ≤ NativeElf.payload + NativeElf.maxWords := by
+      unfold NativeElf.maxWords; omega
+    rw [ite_eq_left valid] at keep
+    rw [keep.2 LENW (.inl (by decide)),cur]
+  · rw [payload_layout.2.1] at cursor image
+    exact ⟨b,_,_,cursor,by rw [List.length_map]; omega,
+      by rw [List.length_map]; unfold NativeElf.maxWords; omega,image,last⟩
+
+/-- On successful ordinary lowering, the byte bound alone suffices for the
+record table, relocation pass, and ELF writer, even with dirty initial RAM. -/
+theorem body_run {p : Stmt} {xs : List RInstr} (ok : lowerA (compile p) = .ok xs)
+    (size : xs.length * 4 ≤ 0xec000) (s : MSt) (ready : Ready p s) :
+    ∃ t c, Steps (compile body) 0 s (compile body).length t c ∧ Published xs t := by
+  obtain ⟨t,c,run,out,_⟩ := body_transport ok size s ready
   exact ⟨t,c,run,out⟩
 
 end FormLang.Stage2.NativeBootstrap
