@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootInterference
+import FormLang.Architecture.BootGuestReturn
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -145,7 +145,8 @@ run_meta do
       ``BootTSS.resume_stack, ``BootTSS.first, ``BootRestore.returns,
       ``BootRestore.delayed, ``BootRestore.roundtrip, ``BootRestore.dispatch_retains,
       ``BootRestore.timer_return, ``BootRestore.reset_retains, ``BootRestore.peer_save_retains,
-      ``BootRestore.Interval.retained, ``BootRestore.interrupted] do
+      ``BootRestore.Interval.retained, ``BootRestore.interrupted,
+      ``BootGuestReturn.instruction, ``BootGuestReturn.pause_trace] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -225,6 +226,22 @@ private def delivery (b : ByteArray) (s : XSt) : Bool := Id.run do
     | return false
   if out.rip != user.rip || out.rsp != user.rsp || out.cs != user.cs || out.ss != user.ss ||
       out.rflags != user.rflags || !regs.all (fun r => out.gpr r == user.gpr r) then return false
+  -- Compare the resumed byte PC and flag bits at every instruction in the
+  -- guest body. Use different pre- and post-entry flags and clear all GPRs.
+  let text := (b.extract 0x19050 (0x19050+370)).data.toList.map UInt8.toNat
+  for p in List.range guestProgram.dropLast.length do
+    let ip := BootGuestReturn.address p
+    let flags := 0x202 + p%2 + 64*(p/2%2)
+    let atPC := {user with rip := ip, rflags := flags}
+    let some x := BootIDT.invoke b 32 false s false atPC (fun _ => 0) | return false
+    let scratch := {user with gpr := fun _ => 0, rip := 0, rflags := 0}
+    let some back := BootRestore.execute b (BootRestore.view (save x) false scratch) | return false
+    let resumed := BootGuestReturn.resume back s.m
+    if back.rip != ip || resumed.cf != decide (flags % 2 = 1) ||
+        resumed.zf != decide (flags / 64 % 2 = 1) then return false
+    let some ins := guestProgram[p]? | return false
+    if Backend.X64.dec (text.drop (back.rip - 0x200050)) !=
+        some (withRel (relAt Invoke.program (7+p) ins) ins, blen ins) then return false
   -- A wrong relative branch may not be treated as a successful handoff.
   let bad := b.set! 0x1228 0x11
   return (BootGate.runGate bad s false .timer user id).isNone
@@ -263,7 +280,7 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "FAIL: decoded user gate delivery or malformed jump control"
     return 1
   IO.println "PASS: TSS A/B/A stack readback, descriptor controls, IDT targets, software timer denied, high word and limit controls, three linked stubs, seven saved words, malformed jump rejected"
-  IO.println "PASS: last-job timer through wrapper and linked POP/IRETQ, 15 registers and five frame words, noncanonical return rejected"
+  IO.println "PASS: 68 guest PCs and flags, last-job timer through wrapper and linked POP/IRETQ, 15 registers and five frame words, noncanonical return rejected"
   unless BootInterrupt.Regression.probe s do
     IO.eprintln "FAIL: supervisor interrupt-to-dispatch entry"
     return 1
