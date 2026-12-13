@@ -234,20 +234,20 @@ private theorem reads (s : Stmt) (h : check s) (rest : List Tok) (n : Nat)
       simp only [stream, List.length_cons] at fuel
       simp [stream, parseN, ia h.2 rest n (by omega)]
 
+private theorem lex_text (s : Stmt) (h : check s) :
+    lex (codes (toText s ++ "\n")) = stream s := by
+  simpa only [List.append_nil, show lex [] = [] by rfl] using (emits s h).tokens []
+
 private theorem roundtrip (s : Stmt) (h : check s) : parseString (toText s ++ "\n") = some s := by
-  have ts : lex (codes (toText s ++ "\n")) = stream s := by
-    simpa only [List.append_nil, show lex [] = [] by rfl] using (emits s h).tokens []
   have hp := reads s h [] _ (Nat.le_refl _)
   rw [List.append_nil] at hp
   change parse (codes _) = _
   unfold parse
-  rw [ts, hp]
+  rw [lex_text s h, hp]
 
 private theorem words_fit (s : Stmt) (h : check s) : Validated.WordsFit (codes (toText s ++ "\n")) := by
-  have ts : lex (codes (toText s ++ "\n")) = stream s := by
-    simpa only [List.append_nil, show lex [] = [] by rfl] using (emits s h).tokens []
   intro n hn
-  rw [ts] at hn
+  rw [lex_text s h] at hn
   exact of_decide_eq_true (List.all_eq_true.mp (emits s h).words _ hn)
 
 /- Only this fixed input needs computation. In particular the kernel does not
