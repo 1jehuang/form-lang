@@ -183,7 +183,7 @@ private theorem payload_edges (p : List Instr) (i) (h : i < p.length) (j) :
       simp [e,relocate,edges,hd,next] at flow ⊢
     rintro (rfl | rfl) <;> simp [flow]
 
-private theorem slots {p : List Instr} {k a} (h : (place p)[k]? = some a) :
+theorem slots {p : List Instr} {k a} (h : (place p)[k]? = some a) :
     ∃ i, ∃ hi : i < p.length,
       (k = 2*i ∧ a = (if site p i then .effect .mfence else .jump (2*i+1))) ∨
       (k = 2*i+1 ∧ a = relocate p[i]) := by

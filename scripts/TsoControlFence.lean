@@ -1,4 +1,4 @@
-import FormLang.Sys.TsoControlFence
+import FormLang.Sys.TsoControlProjection
 
 namespace FormLang.Sys.Tso.Control.Fence.Test
 
@@ -46,6 +46,23 @@ example (m : Nat → Nat) : Local (cpu 0 []) m (cpu 1 []) m := by
   have h := guard loop 0 (by decide)
   rw [show site loop 0 = true by decide] at h
   exact .effect h rfl
+
+-- The guarded loop's PC 5 is the original back-edge PC 2. A scheduled
+-- flush at the guard is not erased, but the empty-buffer MFENCE is.
+private def before (m : Nat → Nat) : Machine := ⟨[cpu 5 [(0,0)]],m⟩
+private def after (m : Nat → Nat) : Machine := ⟨[cpu 1 []],Isa.upd m 0 0⟩
+
+example (m : Nat → Nat) : Run (before m) (after m) := by
+  have b : Local (cpu 5 [(0,0)]) m (cpu 0 [(0,0)]) m :=
+    .branch (payload loop 2 (by decide))
+  have f : Local (cpu 0 [(0,0)]) m (cpu 0 []) (Isa.upd m 0 0) := .flush
+  have a : Local (cpu 0 []) (Isa.upd m 0 0) (cpu 1 []) (Isa.upd m 0 0) := by
+    have g := guard loop 0 (by decide)
+    rw [show site loop 0 = true by decide] at g
+    exact .effect g rfl
+  exact .step (y := ⟨[cpu 0 [(0,0)]],m⟩) ⟨0,by change 0 < 1; decide,_,_,b,rfl⟩
+    (.step (y := ⟨[cpu 0 []],Isa.upd m 0 0⟩) ⟨0,by change 0 < 1; decide,_,_,f,rfl⟩
+      (.step ⟨0,by change 0 < 1; decide,_,_,a,rfl⟩ (.refl _)))
 
 #print axioms pending_guard
 #print axioms place_safe

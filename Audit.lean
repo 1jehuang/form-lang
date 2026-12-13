@@ -648,6 +648,8 @@ open FormLang
 -- M4: TSO, reduction, fence witnesses, atomic projection and kernel protocols.
 #print axioms FormLang.Sys.Tso.Control.Fence.pending_guard
 #print axioms FormLang.Sys.Tso.Control.Fence.place_safe
+#print axioms FormLang.Sys.Tso.Control.Fence.trace
+#print axioms FormLang.Sys.Tso.Control.Fence.refinement
 #print axioms FormLang.Sys.Tso.tstep_iff
 #print axioms FormLang.Sys.Tso.step_iff
 #print axioms FormLang.Sys.Tso.exec1_buf

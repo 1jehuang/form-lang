@@ -9,7 +9,7 @@ import FormLang.Backend.X64TsoProgress
 import FormLang.Architecture.BootExecution
 import FormLang.Architecture.BootCacheLive
 import FormLang.Sys.TsoPrefix
-import FormLang.Sys.TsoControlFence
+import FormLang.Sys.TsoControlProjection
 import FormLang.Sys.KImage
 import FormLang.Sys.TsoRepair
 import FormLang.Architecture.PairedImage
