@@ -54,6 +54,9 @@ Run `python3 -B scripts/formservice/test.py` after building to verify the
 [service templates](../scripts/formservice/README.md) offline and launch the
 supervisor from an isolated read-only staging tree. This does not install the
 units or verify enforcement of their cgroup or mount policies by PID 1.
+The review template also requires an independently protected, operator-approved
+fingerprint before loading runtime code. The tests use a temporary reference,
+not a signed release or operator authorization.
 
 ## Local endpoint, workload and durable state
 
@@ -162,9 +165,12 @@ recover access. Recover offline from an authentic matching database.
 `check-serverless.sh` builds the paired image and checks it before testing
 recovery. The same sealed descriptor is passed to the checker and QEMU. The
 checker validates the image envelope, CR3s, job layout, nine function bodies
-and initial dispatch records. In prediction mode it reads the bounded job
-words and emits expected receipts on a private pipe. `paired.py` releases
-results only when both actual serial responses agree. A checker rejection,
+and initial dispatch records. The [linked reporting slice](../scripts/kreceipt/README.md)
+checks 519 additional bytes across 12 spans. The service uses `--wire` to
+predict the exact 119-byte UART transcript from the two bounded jobs. The
+`--predict` diagnostic emits only the decoded values. `paired.py` requires
+exit status 33, canonical fixed-width fields, exact slot order, the completion
+banner, and byte-for-byte agreement with the independent Lean prediction. A checker rejection,
 malformed transcript, wrong result or timeout fails the invocation. The
 standalone page checker does not require request data to be a valid job.
 
@@ -181,6 +187,13 @@ standalone page checker does not require request data to be a valid job.
   the shifted model for a permitted TLB hit. `every_return` proves the receipt
   and physical memory frame on return. This does not establish the live hit,
   instruction fetch, low-address wrapper, or preemption and resumption.
+* `ServiceWire.resumed` connects the two low-address body results after
+  finite interruptions to `Receipt.linkedPair` and the strict reader. It
+  requires valid body entries, gas equal to length, live-state restoration,
+  and the checked reporting path. It does not prove the handler implements
+  those premises. `Receipt.checked_wire` assumes the serial device eventually
+  becomes ready per byte. An abort and an invalid program both emit zero
+  status and zero value. No timing or progress claim follows.
 * `Service.noninterference` compares **untimed successful execution traces**
   with identical per-tenant input and initial account. It assumes supervisor
   staging and a valid private 1024-word reset entry. `Placement.raw_fails`
@@ -195,10 +208,19 @@ standalone page checker does not require request data to be a valid job.
 
 The [related-job test](../scripts/kprocess/README.md) boots the same monitor
 with a separate fixed parent/child fixture. It exercises private page clone,
-child publication, owner-checked volatile storage, and directed eight-byte
-packet transfer. No network or disk is attached. This fixture does not add a
+generation-checked child publication, nonblocking wait, one-time reap, stale
+PID rejection, owner-checked volatile storage and directed eight-byte packet
+transfer. Process events use the bounded [Form UART driver](../scripts/kserial/README.md).
+The pinned service image still uses the assembly UART loop. No network or disk is attached. This fixture does not add a
 fork or storage syscall to the public service. `scripts/check-kvm.sh` also
 runs it with hardware virtualization.
+
+The [redo journal](../scripts/kjournal/README.md) checks a single authorized
+store through ordered persistence phases and recovery using emitted objects
+and temporary files. It assumes atomic commit markers and explicit persistence
+barriers. It is not a guest disk driver or a substitute for the independent
+account anchor. Local socket concurrency tests use distinct account roots
+under the test UID, not identities from different real customers.
 
 The [boot quota check](../scripts/kbootquota/README.md) exercises both
 retirement orders against dirty memory and compares the linked service
