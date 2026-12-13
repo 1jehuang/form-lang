@@ -198,7 +198,9 @@ the load with a pending write. `GuardEnv.load_bytes` adds that the
 supplied bytes decode to that load, and `homes_load_bytes` covers
 register-allocated images certified by `Homes.Images`. The allocated regression
 stores a full word into the loaded cell, retires the guard and decodes the MOV
-from RSI into RAX with an empty FIFO. The source-trace projection through the
-allocation and guard layers is not yet extended to foreign steps. No claim is
+from RSI into RAX with an empty FIFO. `GuardEnv.homes_trace` carries the whole trace back through guard erasure
+and `homeO` allocation to one original source trace in which each foreign
+step is the same memory update. `allocated_source` checks that the peer's word
+is visible in the sampled source memory. No claim is
 made about the values loaded, and foreign steps must not change CPU state, so this does not model the peer's own
 FIFO or progress.

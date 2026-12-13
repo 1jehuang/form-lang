@@ -92,9 +92,22 @@ theorem allocated_peer :
   exact ⟨tr,ld,homes_load_bytes images owords (by simp [original]) tr (x := z) (by simp)
     0 (by simp [z]) (by simp [original]) ld⟩
 
+/-- The same peer write reappears in the original source trace, and the
+sampled source memory at the last state holds the peer's word. -/
+theorem allocated_source :
+    let x := compileMachine (transform (Homes.allocate original))
+    let a := x.cpus[0]
+    let z : Machine := ⟨[{a with pc := a.pc+1}],peer⟩
+    ∃ ss, Prefix.Trace SourceStep original ss ∧ ∃ u ∈ ss, u.mem 0 = W64 - 1 := by
+  intro x a z
+  obtain ⟨tr,_⟩ := allocated_peer
+  obtain ⟨ss,run,aligned⟩ := homes_trace images.admitted owords tr
+  obtain ⟨u,hu,rel⟩ := aligned.right_mem z (by simp only [List.mem_cons]; exact .inr (.inr (.inl rfl)))
+  exact ⟨ss,run,u,hu,by rw [(Homes.observations rel).1]; rfl⟩
+
 open Lean in
 run_meta do
-  for n in #[``env_sim, ``load_drained, ``place_safe_env, ``drained_after_peer, ``load_bytes, ``homes_load_bytes, ``image_at, ``allocated_peer] do
+  for n in #[``env_sim, ``load_drained, ``place_safe_env, ``drained_after_peer, ``load_bytes, ``homes_load_bytes, ``image_at, ``allocated_peer, ``homes_trace, ``allocated_source] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

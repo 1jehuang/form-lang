@@ -134,4 +134,67 @@ theorem homes_load_bytes {s xs bytes} (images : Homes.Images s bytes) (inv : Wor
     simpa only [Homes.allocate,List.getElem_map,Homes.allocateCpu] using eq
   exact load_bytes tr (Homes.allocated_inv inv) clear seen j hx ha ok ld
 
+/-- Guard erasure: a foreign update keeps `Projects` by taking the same memory. -/
+private theorem unguard {s g gs xs} (p : Projects s g) (tr : Prefix.Trace SourceStep g gs)
+    (paired : Prefix.Aligned Related gs xs) :
+    ∃ ss, Prefix.Trace SourceStep s ss ∧ Prefix.Aligned GuardTrace.Observes ss xs := by
+  induction tr generalizing s xs with
+  | stop =>
+    cases paired with
+    | cons h tail => cases tail; exact ⟨_,.stop _,.cons ⟨_,p,h⟩ .nil⟩
+  | @next a b bs event _ ih =>
+    cases paired with
+    | cons h tail =>
+      rcases event with (rfl | act) | ⟨cpus,words⟩
+      · obtain ⟨ss,path,aligned⟩ := ih p tail
+        exact ⟨_,.next (.inl (.inl rfl)) path,.cons ⟨_,p,h⟩ aligned⟩
+      · obtain ⟨u,move,next⟩ := project_step p act
+        obtain ⟨ss,path,aligned⟩ := ih next tail
+        exact ⟨_,.next (.inl move) path,.cons ⟨_,p,h⟩ aligned⟩
+      · let u : Control.Machine := ⟨s.cpus,b.mem⟩
+        have next : Projects u b := by
+          refine ⟨rfl,by simp [u,cpus,p.length],fun i hs hb => ?_⟩
+          have ha : i < a.cpus.length := cpus ▸ hb
+          simpa [u,cpus] using p.cpu i hs ha
+        obtain ⟨ss,path,aligned⟩ := ih next tail
+        have move : SourceStep s u := .inr ⟨rfl,words⟩
+        exact ⟨_,.next move path,.cons ⟨_,p,h⟩ aligned⟩
+
+/-- Register allocation erasure, again matching foreign steps exactly. -/
+private theorem unmap {s a as xs} (rel : Homes.Related s a) (tr : Prefix.Trace SourceStep a as)
+    (paired : Prefix.Aligned GuardTrace.Observes as xs) :
+    ∃ ss, Prefix.Trace SourceStep s ss ∧ Prefix.Aligned Homes.Observes ss xs := by
+  induction tr generalizing s xs with
+  | stop =>
+    cases paired with
+    | cons h tail => cases tail; exact ⟨_,.stop _,.cons ⟨_,rel,h⟩ .nil⟩
+  | @next a b bs event _ ih =>
+    cases paired with
+    | cons h tail =>
+      rcases event with (rfl | act) | ⟨cpus,words⟩
+      · obtain ⟨ss,path,aligned⟩ := ih rel tail
+        exact ⟨_,.next (.inl (.inl rfl)) path,.cons ⟨_,rel,h⟩ aligned⟩
+      · obtain ⟨u,move,next⟩ := Homes.step rel act
+        obtain ⟨ss,path,aligned⟩ := ih next tail
+        exact ⟨_,.next (.inl (.inr move)) path,.cons ⟨_,rel,h⟩ aligned⟩
+      · let u : Control.Machine := ⟨s.cpus,b.mem⟩
+        have next : Homes.Related u b := by
+          refine ⟨rfl,by simp [u,cpus,rel.length],fun i hs hb => ?_⟩
+          have ha : i < a.cpus.length := cpus ▸ hb
+          simpa [u,cpus] using rel.cpu i hs ha
+        obtain ⟨ss,path,aligned⟩ := ih next tail
+        have move : SourceStep s u := .inr ⟨rfl,words⟩
+        exact ⟨_,.next move path,.cons ⟨_,rel,h⟩ aligned⟩
+
+/-- Every native trace of the allocated, guarded image interleaved with
+arbitrary foreign shared writes has one original source trace, with the same
+foreign updates, preserving memory, registers through `homeO` and FIFOs. -/
+theorem homes_trace {s xs} (ok : Homes.Admitted s) (inv : WordInv s)
+    (tr : Prefix.Trace EnvStep (compileMachine (transform (Homes.allocate s))) xs) :
+    ∃ ss, Prefix.Trace SourceStep s ss ∧ Prefix.Aligned Homes.Observes ss xs := by
+  obtain ⟨gs,run,aligned⟩ := env_sim tr (compile_related _)
+    (GuardTrace.transform_words (Homes.allocated_inv inv))
+  obtain ⟨as,path,guarded⟩ := unguard (initial _) run aligned
+  exact unmap (Homes.initial ok) path guarded
+
 end FormLang.Backend.X64.TsoCfg.GuardEnv

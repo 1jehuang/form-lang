@@ -113,7 +113,7 @@ structure Related (s a : Control.Machine) : Prop where
   length : s.cpus.length = a.cpus.length
   cpu : ∀ i (hs : i < s.cpus.length) (ha : i < a.cpus.length), CpuRel s.cpus[i] a.cpus[i]
 
-private theorem step {s a b} (rel : Related s a) (act : Control.Step a b) :
+theorem step {s a b} (rel : Related s a) (act : Control.Step a b) :
     ∃ t, Control.Step s t ∧ Related t b := by
   obtain ⟨i,hi,v,n,act,rfl⟩ := act
   have hs : i < s.cpus.length := rel.length.symm ▸ hi
@@ -145,7 +145,7 @@ def allocate (s : Control.Machine) : Control.Machine := {s with cpus := s.cpus.m
 
 def Admitted (s : Control.Machine) : Prop := ∀ u ∈ s.cpus, u.image.all checked = true
 
-private theorem initial {s} (ok : Admitted s) : Related s (allocate s) := by
+theorem initial {s} (ok : Admitted s) : Related s (allocate s) := by
   refine ⟨rfl,by simp [allocate],?_⟩
   intro i hs ha
   simp only [allocate,List.getElem_map]
