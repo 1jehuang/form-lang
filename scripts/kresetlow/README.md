@@ -30,3 +30,13 @@ run from `X64Scrub.safe_run`. Its logical GP is not the physical execution's
 R15, which the emitted prologue sets to zero. `tables_preserved` covers both
 four-frame table regions. Instruction fetch, RET transfer, asynchronous
 interleavings, and the separate accounting-row reset are outside the claim.
+
+`X64RetirePair.completed` covers every run reaching the terminal RET with
+the given entry conditions. `both_cleared` gives 22,566 instructions before
+the two returns, excluding the intervening supervisor. It proves both private
+regions are zero after the second retirement, assuming the switch and peer
+do not repopulate already retired bytes. `quota_handoff` relates this low
+x86 reset to the word memory used by the serialized `KBootQuota` finish and
+stale-reserve steps outside the six ABI scratch cells. It does not derive
+hardware execution of the finish routine. The fixture simulates both orders,
+checking full 64-bit words across both data and stack pages at each boundary.

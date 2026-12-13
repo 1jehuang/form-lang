@@ -31,6 +31,7 @@ lake env lean scripts/serverless/Audit.lean
 lake env lean --run scripts/kguest/X64Guest.lean
 scripts/kinvoke/check.sh
 scripts/kreset/check.sh
+scripts/kresetlow/check.sh
 python3 scripts/kreset/linked.py
 python3 scripts/kpages/test.py .lake/serverless/paired.elf
 python3 -m unittest discover -s scripts/serverless -v

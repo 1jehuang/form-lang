@@ -42,7 +42,8 @@ A Linux guardian holds the lane lock until the checker or VM and adopted
 children exit. Tests kill the ingress process during both stages. They do
 not cover simultaneous loss of the guardian, storage rollback or power loss.
 The supervisor must not kill the guardian along with the ingress process.
-The patched ELF lives in a sealed anonymous file, not a named temporary file.
+The patched ELF and per-stage receipt captures live in sealed anonymous memory files.
+Inputs are sealed before use and output capture after child cleanup.
 That avoids leaving a guest ELF behind on host death, not all host-memory,
 swap or core-dump exposure.
 The ctypes adapter `local.py` is a native differential harness, not isolation.
@@ -238,6 +239,20 @@ The separate allocator fixture covers 12 ring-3 scenarios and the spinning
 job's three delivered IRQs. PIT and PIC remain emulated in userspace.
 This is single-vCPU virtualization, not bare-metal or deployment evidence.
 The normal service remains on its restricted TCG profile without `/dev/kvm`.
+
+## Additional hardware and staging evidence
+
+* [Supervisor reset](../scripts/kresetlow/README.md) proves paired private-page
+  erasure through the final POP for low supervisor addresses, conditional on
+  the stated translation and handoff contracts. Both orders are simulated.
+* [Owned map](../scripts/kowned/README.md) exercises serialized logical frame
+  issue and revoke. [Partition separation](../scripts/kpartition/README.md)
+  models interleaved whole calls and granted DMA windows, not an IOMMU.
+* [Bounded RX](../scripts/krx/README.md) runs under TCG on anonymous pipes.
+  It is not an enabled device interface in the paired service.
+* `python3 -B scripts/formservice/test_review.py` checks reproducible packaging,
+  staged operation and refusal to overwrite an existing review. The
+  [offline archive](../scripts/formservice/README.md) is intentionally unsigned.
 
 ## Remaining release blockers
 
