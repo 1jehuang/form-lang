@@ -244,7 +244,7 @@ if not selected or "Form" in selected:
     native_rows = re.findall(r"^(.+?) median ([0-9.]+) ms", result, re.MULTILINE)
     for label, ms in native_rows:
         timings[label] = float(ms)
-    if len(native_rows) != 6 or (not selected and len(timings) + len(skipped) != 25):
+    if len(native_rows) != 8 or (not selected and len(timings) + len(skipped) != 27):
         failed.append("incomplete matrix")
 print("| Implementation | Median ms |\n|---|---:|")
 for name in sorted(timings, key=timings.get):

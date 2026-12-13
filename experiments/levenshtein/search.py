@@ -72,7 +72,7 @@ def rewrite(text, first, second):
 def search(words, d):
     history = History('mask-search', words)
     cxx = os.environ.get('CXX', 'g++')
-    run(['lake', 'build', 'FormLang.Experiments.Levenshtein'], cwd=ROOT, check=True)
+    run(['lake', 'build', 'FormLang.Experiments.MyersSimd'], cwd=ROOT, check=True)
     run(['lake', 'env', 'lean', '--run', HERE/'Emit.lean', d], cwd=ROOT, check=True)
     run([cxx, '-std=c++20', '-O3', '-mavx2', '-mpopcnt', '-c', HERE/'bench.cpp',
          '-o', d/'bench.o'], check=True)
@@ -92,7 +92,7 @@ def search(words, d):
             src = rewrite(text, *(paths[i] for i in pair))
             (d/'variant.s').write_text(src)
             run([cxx, '-Wl,-z,noexecstack', 'bench.o', 'sys_row.o', 'asm_row.o',
-                 HERE/'matrix/scalar.s', 'variant.s', '-o', exe], cwd=d, check=True)
+                 HERE/'matrix/scalar.s', 'sys_simd.s', 'asm_simd.s', 'variant.s', '-o', exe], cwd=d, check=True)
         result = check_output([exe, words, '--native-only'], text=True)
         if not history.native(result.splitlines()[-1], variant=str(pair), phase=phase):
             raise ValueError('missing candidate timing')

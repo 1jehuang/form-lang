@@ -44,15 +44,19 @@ def report(rows):
             batches[name].append(ms)
             name = f"Form x86! {name} batches · run {len(batches[name])}"
         else:
-            if name in ("Sys", "asm!", "x86! AVX2 Myers"):
+            if name.startswith(("Sys", "asm!", "x86!")):
                 name = "Form " + name
             main[name] = ms
         ranking.append((ms, name, r["n"]))
+    # Older saved sessions precede vector support in Sys and asm!.
+    simd = {"Form Sys AVX2 Myers", "Form asm! AVX2 Myers"}
+    extended = bool(simd.intersection(main))
     if (
-        set(sweep) != {str((i, j)) for i in range(8) for j in range(8)}
+        (extended and not simd.issubset(main))
+        or set(sweep) != {str((i, j)) for i in range(8) for j in range(8)}
         or sum(map(len, retests.values())) != 18
         or {k: len(v) for k, v in batches.items()} != {"fixed": 6, "planned": 6}
-        or len(main) + len(skipped) != 25
+        or len(main) + len(skipped) != (27 if extended else 25)
         or len(ranking) != len(main) + 94
     ):
         raise ValueError("incomplete leaderboard")
@@ -68,6 +72,8 @@ def report(rows):
         yield f"| {rank} | {name} | {ms:.4f} |"
     for name, reason in skipped.items():
         yield f"| — | {name} | {reason} |"
+    if extended:
+        yield "\nAll three Form AVX2 rows use byte-identical Myers loops and the same batch planner. Each median covers 33 interleaved calls. The plain Sys and asm! rows are the original scalar dynamic programs."
     yield "\nForm x86!, C++ AVX2 and LLVM IR use Myers. The scalar and Mk SIMD entries use Wagner-Fischer. These are local implementations, not a reproduction of the chart."
     yield "## Form x86! · all 64 mask pairs"
     yield "Row = first mask, column = second mask. Each cell is a 51-call median with planned batches. (0, 0) is the original mask sequence, (0, 4) changes the second mask and (4, 4) changes both. The fastest sweep result is **not** an independent confirmation."

@@ -23,9 +23,25 @@ using Sweep = void(const char*, const char*, const Profile*, Delta*, Delta*);
 using Pair = void(const char*, const char*, const Profile*, Delta*, Delta*, const char*);
 extern "C" {
   Pair pair_first_last, pair_first, pair_next, pair_next_last;
+  Pair sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last;
+  Pair asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last;
+  Sweep sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last;
+  Sweep asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last;
   Row sys_row, asm_row, scalar_row;
   Sweep lev_first_last, lev_first, lev_next, lev_next_last;
 }
+
+// Table index: first, middle, or final block, plus the single-block case.
+struct Kernel {
+  Sweep *single[4];
+  Pair *paired[4];
+};
+const Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last},
+                        {pair_first_last, pair_first, pair_next, pair_next_last}};
+const Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last},
+                     {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last}};
+const Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last},
+                     {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last}};
 
 // Triangular output: distance(i,j) at j*(j-1)/2+i for i < j.
 size_t base(size_t j) { return j * (j - 1) / 2; }
@@ -81,7 +97,7 @@ vector<unsigned char> batch_widths(const Words& w) {
 }
 
 template<bool cpp, bool plan = true>
-Results batched(const Words& w) {
+[[gnu::noinline]] Results drive(const Words& w, const Kernel& kernel) {
   Results out(base(w.size()));
   if (w.empty()) return out;
   vector<Delta> carry((cpp ? 1 : 2)*w.back().size());
@@ -109,13 +125,11 @@ Results batched(const Words& w) {
       for (size_t b = 0; b < blocks; ++b) {
         Delta d[2];
         bool last = b+1 == blocks;
+        const int index = b == 0 ? (last ? 0 : 1) : (last ? 3 : 2);
         if (paired) {
-          auto sweep = b == 0 ? (last ? pair_first_last : pair_first)
-                              : (last ? pair_next_last : pair_next);
-          sweep(text, end, &profiles[b], carry.data(), d, w[j+1].data());
+          kernel.paired[index](text, end, &profiles[b], carry.data(), d, w[j+1].data());
         } else {
-          auto sweep = b == 0 ? (last ? lev_first_last : lev_first)
-                              : (last ? lev_next_last : lev_next);
+          auto sweep = kernel.single[index];
           if constexpr (cpp)
             sweep = b == 0 ? (last ? cpp_sweep<true,true> : cpp_sweep<true,false>)
                            : (last ? cpp_sweep<false,true> : cpp_sweep<false,false>);
@@ -133,6 +147,9 @@ Results batched(const Words& w) {
   }
   return out;
 }
+
+template<bool cpp, bool plan = true, const Kernel& code = nativeCode>
+Results batched(const Words& w) { return drive<cpp,plan>(w,code); }
 
 void by_length(Words& w) {
   stable_sort(w.begin(), w.end(), [](auto& a, auto& b){ return a.size()<b.size(); });
@@ -162,6 +179,8 @@ void tests() {
   for (; !w.empty(); w.pop_back()) {
     ref.resize(base(w.size()));
     check(batched<false>(w),ref,"x86!");
+    check(batched<false,true,sysCode>(w),ref,"Sys AVX2");
+    check(batched<false,true,asmCode>(w),ref,"asm! AVX2");
     check(batched<true>(w),ref,"intrinsics");
   }
 }
@@ -178,19 +197,24 @@ int main(int argc, char** argv) {
   auto ref = scalar<nullptr>(words);
   cout << words.size() << " words, " << ref.size() << " pairs, sum "
        << accumulate(ref.begin(),ref.end(),0LL) << endl;
-  auto bench = [&](string name, Results (*run)(const Words&), int count) {
+  using Runner = Results (*)(const Words&);
+  auto measure = [&](const string& name, Runner run) {
+    auto start = chrono::steady_clock::now();
+    auto got = run(words);
+    auto stop = chrono::steady_clock::now();
+    check(got, ref, name);
+    return chrono::duration<double,milli>(stop-start).count();
+  };
+  auto report = [](const string& name, vector<double>& times) {
+    sort(times.begin(),times.end());
+    cout << name << " median " << times[times.size()/2] << " ms, min " << times.front()
+         << " ms (n=" << times.size() << ")" << endl;
+  };
+  auto bench = [&](const string& name, Runner run, int count) {
     check(run(words), ref, name);
     vector<double> times;
-    for (int i = 0; i < count; ++i) {
-      auto start = chrono::steady_clock::now();
-      auto got = run(words);
-      auto stop = chrono::steady_clock::now();
-      check(got, ref, name);
-      times.push_back(chrono::duration<double,milli>(stop-start).count());
-    }
-    sort(times.begin(),times.end());
-    cout << name << " median " << times[count/2] << " ms, min " << times.front()
-         << " ms (n=" << count << ")" << endl;
+    for (int i = 0; i < count; ++i) times.push_back(measure(name, run));
+    report(name, times);
   };
   if (compare) {
     for (int i = 0; i < 3; ++i) {
@@ -210,5 +234,17 @@ int main(int argc, char** argv) {
   bench("Sys",scalar<sys_row>,5);
   bench("asm!",scalar<asm_row>,5);
   bench("C++ AVX2 Myers",batched<true>,31);
-  bench("x86! AVX2 Myers",batched<false>,31);
+  // Eleven rotations of each starting position. Same driver and call count.
+  const array<string,3> names{"Sys AVX2 Myers", "asm! AVX2 Myers", "x86! AVX2 Myers"};
+  const array<Runner,3> runners{batched<false,true,sysCode>, batched<false,true,asmCode>,
+                                batched<false>};
+  array<vector<double>,3> samples;
+  for (int i=0; i<3; ++i) check(runners[i](words),ref,names[i]);
+  for (int round=0; round<33; ++round) {
+    for (int j=0; j<3; ++j) {
+      int i = (round+j)%3;
+      samples[i].push_back(measure(names[i], runners[i]));
+    }
+  }
+  for (int i=0; i<3; ++i) report(names[i], samples[i]);
 }
