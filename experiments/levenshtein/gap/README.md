@@ -30,6 +30,57 @@ can be initialized by the driver; abandoned columns need not be read. These
 counts are not the logical handoff lower bound. No CPU or unrestricted gap
 is inferred from either trace.
 
+## Competitor assumptions and convergence
+
+The normal `--gap` run ends with an [assumption ledger](ASSUMPTIONS.md).
+It is a theorem-based case study, not an estimate of the current executable's
+remaining speedup. Regenerate the section alone from the checkout root:
+
+```sh
+lake build FormLang.Experiments.MyersLedger
+lake env lean --run experiments/levenshtein/gap/Assumptions.lean
+scripts/check-proof.py FormLang/Experiments/BoundLedger.lean FormLang/Experiments/MyersLedger.lean
+```
+
+[BoundLedger](../../../FormLang/Experiments/BoundLedger.lean) adds experimental
+proof rules over `Meets`, `LowerBound`, `OptimalIn`, `Claim` and `Impl.Complete`:
+
+* Each rule is a predicate on programs, not a name-based permission. A valid
+  lower bound and a cheaper correct program imply at least one rule fails.
+* `minimize` needs help from a proof-producing resolver. Drop a rule only with
+  a proof of the bound for the expanded class. Keep one only if a cheaper
+  correct counterexample satisfies the other rules. An unresolved decision
+  returns `none`, never a minimality claim. `Reduced.irredundant` excludes
+  all proper subsets of the resulting set, not alternate predicates or a
+  smaller set obtained by a different deletion order.
+* `Bracket` fixes the interface, specification and restrictions. A correct
+  incumbent and a valid floor give an upper bound on possible savings. A
+  zero gap gives `OptimalIn`. Removing all rules gives `Optimal` **at this
+  interface**. `transferClaim` still records the lower-layer completeness
+  obligation. Worst-case bounds are not substitutes for pointwise floors.
+* `narrows` requires nonincreasing upper and nondecreasing lower bounds in
+  one scope. `convergence` is conditional on strictly reducing a positive
+  integer gap at a fixed state and resource. It does not guarantee discovery
+  of an improvement or global termination.
+
+[MyersLedger](../../../FormLang/Experiments/MyersLedger.lean) has two distinct
+examples. The existing `Schedule` interface needs no extra restrictions on
+competitors, but still requires fresh outputs and charges one round per four
+results. The separate radius model charges a fresh complete nine-word table
+at nine times the sum of twelve tile widths. Each tile covers columns from
+`max(0,64*b-r)` to `min(750,64*b+64+r)` (exclusive). The full-grid restriction
+is equivalent to radius at least 704. A smaller correct radius disproves its
+necessity. At radius 374, any distance below 750 is at most 749, within the
+proved budget `2*r+1`. If the distance is exactly 750, the kept main diagonal
+already attains that score. No enumeration of byte strings is involved.
+
+The model permits free guards and includes duplicate words. It needs at least
+one table-producing operation, and an adaptive program can select radius zero
+on all-equal inputs. Hence 6,750 is the best **constant** lower bound valid on
+every input in that model. It is not the optimum on the measured words or a
+lower bound on arbitrary CPU implementations. The theorem report does not
+alter the timed kernels or the competitor set of historical certificates.
+
 ## What is certified
 
 `MyersGap.capacity w` is an actual Form interface. One charged step increases
