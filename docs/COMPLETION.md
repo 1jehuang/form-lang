@@ -1,0 +1,81 @@
+# Form completion checklist
+
+This is the remaining work against `MILESTONES.md` and `RUNTIME-RELEASE.md`, not a list of features missing entirely. A partial proof, test fixture or development gate does not close a row. Check a row only when it is on the normal path, the stated contract covers its intended scope and a reproducible evidence reference is recorded. IDs here match the live work queue, not subsection numbers in older docs.
+
+See `PRIORITY-ACCEPTANCE.md` for the verified baseline. Work in M5, M6, M4, M2, M1 priority order, with M3 integration and release verification alongside them. No change to an independent approval or policy pin is implied.
+
+## M1: Architecture and implementation
+
+- [ ] M1.1 Move total prefix and raw-record validation into the production Sys compiler.
+- [ ] M1.2 Prove all-input parser, AST and code generation agreement including malformed bytes.
+- [ ] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water.
+- [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation.
+- [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain.
+- [ ] M1.6 Rebuild native compiler ELF byte-identically through two self-hosted generations.
+- [ ] M1.7 Remove Lean generation and host parser dependence from normal builds.
+- [ ] M1.8 Audit all reachable proof roots and reproducible seed provenance.
+
+## M2: Production synthesis
+
+- [ ] M2.1 Verify ELF loading, relocation, instruction fetch and decoding against deployed bytes.
+- [ ] M2.2 Refine CPU, byte memory, paging and cache transitions including faults and invalidation.
+- [ ] M2.3 Compile boot, trap, context switch and privilege procedures from Sys.
+- [ ] M2.4 Connect device MMIO, CSR and port operations to checked lowering.
+- [ ] M2.5 Verify allocator, process and tenant tables and resource ownership in the running kernel.
+- [ ] M2.6 Implement general scheduling, PCID and cross-tenant flush policy.
+- [ ] M2.7 Compose snapshots, freeze/thaw/fork and reclamation with isolation and costs.
+- [ ] M2.8 Integrate timer and console drivers with boot, interrupt and failure semantics.
+- [ ] M2.9 Implement block/virtio storage and DMA containment with device models.
+- [ ] M2.10 Verify syscall and tenant interfaces, quotas, cancellation, reset and recovery.
+- [ ] M2.11 Carry two-tier isolation and noninterference through the complete binary.
+- [ ] M2.12 Prove exact resource costs and lower bounds with a complete assumption ledger.
+- [ ] M2.13 Calibrate and validate costs in VM and supported hardware environments.
+- [ ] M2.14 Cross-check and transition the Rust reference without retiring checks prematurely.
+
+## M3: Hardware concurrency
+
+- [ ] M3.1 Reconcile framekernel co-development and HAL substitution coverage.
+- [ ] M3.2 Prove SysV, UEFI, object, linker and generated Rust/Verus contract correspondence.
+- [ ] M3.3 Verify deployed frame copy/zero, PTE, faulting user copy and device leaves.
+- [ ] M3.4 Run native differential, boot, SMP, snapshot and hardware calibration checks.
+- [ ] M3.5 Measure remaining Miri/Kani reliance and check-time changes before migration.
+
+## M4: Bootable kernel
+
+- [ ] M4.1 Generalize allocated native control flow and branch/flag simulation.
+- [ ] M4.2 Connect register allocation, address rebasing and emitted bytes to TSO effects.
+- [ ] M4.3 Verify automatic fence placement on supported CFG loops and joins.
+- [ ] M4.4 Transfer optimized Rust atomic and synchronization mappings to linked machine paths.
+- [ ] M4.5 Extend progress to production locks, queues, wakeups and TLB shootdowns.
+- [ ] M4.6 Cover memory widths, alignment, cacheability and device-ordering boundaries.
+- [ ] M4.7 Resolve or bound the herd CAS discrepancy and retain Loom/Shuttle differential checks.
+
+## M5: Self-hosting
+
+- [ ] M5.1 Inventory architecture-to-binary coverage and unregistered entry points.
+- [ ] M5.2 Expose architecture contracts as first-class Form source constructs with checked lowering.
+- [ ] M5.3 Compose whole traces across preemption, shared interference, stuttering and synchronization.
+- [ ] M5.4 Derive resumed guest translations and payload preservation for both tenants.
+- [ ] M5.5 Verify trace and end_service hook effects, reset order and quota ownership.
+- [ ] M5.6 Connect actual interrupt, context switch, resume, completion and terminal histories.
+- [ ] M5.7 Prove scheduling progress under explicit hardware fairness and workload bounds.
+- [ ] M5.8 Replay shortest counterexamples for deployed components and regressions.
+- [ ] M5.9 Require complete certificate coverage of reachable code and external assumptions.
+
+## M6: Framekernel integration
+
+- [ ] M6.1 Apply synthesis beyond dispatcher and allocator to scheduler, isolation and service paths.
+- [ ] M6.2 Prove workload correctness with interference and device costs.
+- [ ] M6.3 Account for setup, wrappers, allocations, copies and all boundary effects.
+- [ ] M6.4 Prove memory safety at every prefix including failed attempts and competitors.
+- [ ] M6.5 Establish reference fidelity and complete competitor scope for each production profile.
+- [ ] M6.6 Prove whole-artifact Pareto, safety-zero-cost and requested runtime bounds.
+- [ ] M6.7 Obtain independent production profile review and approval before publishing.
+
+## Release: Acceptance and release
+
+- [ ] Release.1 Integrate clean build, proof, mutation, boot, concurrency and bootstrap gates.
+- [ ] Release.2 Pin environment, toolchains, hardware assumptions and reproducible artifact hashes.
+- [ ] Release.3 Verify authenticated service lifecycle and operational recovery against the release scope.
+- [ ] Release.4 Test fail-closed release publication and archive independently reviewed evidence.
+- [ ] Release.5 Reconcile all acceptance rows, documentation and unresolved limitations.
