@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootNativeStop
+import FormLang.Architecture.BootWrappedEntry
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -85,6 +85,44 @@ example : (Low.view (history.output 2)).mem 42 = (Low.view initial).mem 42 := by
 example {t v : XSt} {n : Nat} (entry : Low.Entry t) (run : XSteps body 0 t 11 v n) :
     n = ticks ((Low.view t).mem ((Low.view t).regs 1)) := (call_agrees entry run).2.1
 
+/-- Warm both job stack pages by real low-address loads before entering the
+call-boundary protocol. Deliberately start with a nonzero GP in each wrapper. -/
+def warmStack (s : XSt) (i : Bool) := exec1 (.ld 0 13) (s.set 13 (BootWrapped.stack i))
+def stacked := warmStack (warmStack initial false) true
+
+theorem stacked_init : Init system (Low.view stacked) := by
+  intro i
+  change (Low.view stacked).mem (slot i) = token i
+  cases i <;> decide +kernel
+
+theorem stacked_ready : Translation stacked := by
+  constructor
+  · decide +kernel
+  · intro i w
+    cases i <;> cases w <;> apply cached_hit <;> unfold Cached <;> decide +kernel
+  · apply cached_hit; unfold Cached; decide +kernel
+
+theorem pages : ∀ i w, Low.Hit stacked.m (BootWrapped.stack i) w := by
+  intro i w
+  cases i <;> cases w <;> apply cached_hit <;> unfold Cached <;> decide +kernel
+
+theorem wrapped_trace : ∃ h : BootWrapped.Calls (count stacked keep 6),
+    (List.range 4).map h.caller = [false,true,false,false] ∧
+    (List.range 4).map h.retired = [22,22,21,21] ∧
+    ∀ i, (Low.view (h.after 3)).mem (slot i) = 0 := by
+  obtain ⟨h,callers,_,post⟩ := BootWrapped.realize stacked_init stacked_ready
+    (by decide +kernel) pages keep 6 (fun n => n+1) (fun _ => 0x100000)
+  have len : count stacked keep 6 = 4 := by decide +kernel
+  refine ⟨h,?_,?_,?_⟩
+  · rw [callers]; decide +kernel
+  · have ticks (n : Nat) (hn : n < 4) := (post n (by omega)).1
+    rw [show List.range 4 = [0,1,2,3] by decide]
+    simp only [List.map_cons, List.map_nil, ticks 0 (by decide), ticks 1 (by decide),
+      ticks 2 (by decide), ticks 3 (by decide)]
+    decide +kernel
+  · apply (h.terminal 3 (by omega)).mp
+    rw [(post 3 (by omega)).2]; decide +kernel
+
 open Lean in
 run_meta do
   for n in #[``call_agrees, ``count_mapping, ``setup_abi, ``setup_memory, ``evaluate_sound,
@@ -93,7 +131,9 @@ run_meta do
       ``History.returned_token, ``History.peer_preserved, ``History.bounded_wait,
       ``History.terminal, ``History.retired_stays_retired, ``initialized, ``ready,
       ``input_entry, ``count_spec, ``History.two_retirements, ``History.zero_requires_two,
-      ``drive, ``stopped, ``length_eq, ``history] do
+      ``drive, ``stopped, ``length_eq, ``history, ``Low.wrapped, ``BootWrapped.realize,
+      ``BootWrapped.Calls.refines, ``BootWrapped.Calls.terminal, ``BootWrapped.Calls.bounded_wait,
+      ``BootWrapped.Calls.retired_stays_retired, ``wrapped_trace] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

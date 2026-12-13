@@ -3,7 +3,7 @@ import FormLang.Architecture.BootByteData
 import FormLang.Architecture.BootByteWalk
 import FormLang.Architecture.Interleave
 import FormLang.Backend.X64Trap
-import FormLang.Architecture.BootNativeStop
+import FormLang.Architecture.BootWrappedEntry
 import FormLang.Backend.X64CarveLow
 import FormLang.Backend.X64TsoControl
 import FormLang.Architecture.BootExecution
