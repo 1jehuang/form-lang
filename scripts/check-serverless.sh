@@ -16,6 +16,7 @@ lake build FormLang.Backend.X64DistanceResume >/dev/null
 lake env lean scripts/kdistance/Check.lean
 python3 scripts/kbuffer/check.py
 scripts/kprocess/check.sh
+bash scripts/kbootquota/check.sh .lake/serverless/paired.elf
 scripts/kclone/run.sh
 python3 scripts/kstore/check.py
 python3 scripts/kpacket/check.py

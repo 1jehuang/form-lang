@@ -7,6 +7,7 @@ from collections import Counter
 import json
 import re
 import select
+import socket
 import time
 
 
@@ -31,6 +32,13 @@ def check(cpus, disks, network, tree, kvm):
     devices = Counter(re.findall(r'^\s*dev: ([^,\n]+),', tree, re.M))
     if devices != expected or tree.count('dev: ') != sum(expected.values()):
         raise Refused('device tree')
+
+
+def fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise Refused('ambiguous monitor record')
+    return result
 
 
 def admit(sock, watch, deadline, kvm):
@@ -61,11 +69,11 @@ def admit(sock, watch, deadline, kvm):
                     raise Refused('incomplete QMP reply')
                 pending.extend(chunk)
             line, _, pending = pending.partition(b'\n')
-            reply = json.loads(line)
+            reply = json.loads(line, object_pairs_hook=fields)
             if index == -1:
-                if 'QMP' not in reply:
+                if set(reply) != {'QMP'} or not isinstance(reply['QMP'], dict):
                     raise Refused('missing greeting')
-            elif reply.get('id') != index or 'return' not in reply or 'error' in reply:
+            elif set(reply) != {'id', 'return'} or type(reply['id']) is not int or reply['id'] != index:
                 raise Refused('unexpected QMP response')
             else:
                 answers.append(reply['return'])
@@ -77,10 +85,14 @@ def admit(sock, watch, deadline, kvm):
         if memory.get('base-memory') != 32 * 1024**2 or memory.get('plugged-memory', 0) != 0:
             raise Refused('memory size')
         check(cpus, blocks, network, tree, kvm)
+        if pending:
+            raise Refused('unexpected trailing QMP data')
         events = dict(watch.poll(0))
         if events or time.monotonic() >= deadline:
             return events
+        # No hotplug or second command can be issued after the release.
         sock.sendall(b'{"execute":"cont"}\n')
+        sock.shutdown(socket.SHUT_WR)
         return None
     finally:
         watch.unregister(fd)

@@ -191,6 +191,20 @@ standalone page checker does not require request data to be a valid job.
   replayable peer-swap test. This measures serial fresh checker + QEMU boots,
   not concurrent throughput, long-lived guest reuse or a timing guarantee.
 
+## Process and quota checks
+
+The [related-job test](../scripts/kprocess/README.md) boots the same monitor
+with a separate fixed parent/child fixture. It exercises private page clone,
+child publication, owner-checked volatile storage, and directed eight-byte
+packet transfer. No network or disk is attached. This fixture does not add a
+fork or storage syscall to the public service. `scripts/check-kvm.sh` also
+runs it with hardware virtualization.
+
+The [boot quota check](../scripts/kbootquota/README.md) exercises both
+retirement orders against dirty memory and compares the linked service
+assembly to the reviewed serialized quota lifecycle. The physical handler,
+user transitions and timing are not derived from that lifecycle proof.
+
 ## Hardware-assisted acceptance (separate from production approval)
 
 On a trusted local machine with access to `/dev/kvm`, run `scripts/check-kvm.sh`.

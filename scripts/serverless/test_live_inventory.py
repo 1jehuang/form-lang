@@ -45,6 +45,31 @@ class LiveInventory(unittest.TestCase):
                     self.assertEqual(json.loads(peer.recv(4096))['execute'], 'qmp_capabilities')
                     self.assertEqual(peer.recv(1), b'')
 
+    def test_duplicate_fields_and_early_resume(self):
+        tree = 'dma_enabled = false\n' + ''.join('dev: ' + name + ',\n' for name in
+            ['virtio-mmio']*8 + ['ioapic', 'isabus-bridge', 'isa-debug-exit', 'isa-pit',
+                                 'isa-i8259', 'isa-i8259', 'isa-serial', 'fw_cfg_io'])
+        answers = [{}, {'running': False, 'status': 'prelaunch'}, {'enabled': False},
+                   [{'cpu-index': 0}], [], '', tree, {'base-memory': 32 * 1024**2}]
+        body = b''.join(json.dumps({'id': i, 'return': val}).encode()+b'\n'
+                        for i, val in enumerate(answers))
+        for extra in [b'', b'{"event":"RESUME"}\n', b'incomplete']:
+            left, right = socket.socketpair()
+            with left, right:
+                right.settimeout(2)
+                right.sendall(b'{"QMP":{}}\n'+body+extra)
+                if extra:
+                    with self.assertRaises(inventory.Refused):
+                        inventory.admit(left, select.poll(), time.monotonic()+1, False)
+                    left.close()
+                else:
+                    self.assertIsNone(inventory.admit(left, select.poll(), time.monotonic()+1, False))
+                with right.makefile('rb') as replies:
+                    sent = [json.loads(line)['execute'] for line in replies]
+                self.assertEqual(sent.count('cont'), 0 if extra else 1)
+        with self.assertRaises(inventory.Refused):
+            json.loads('{"return":{"running":true,"running":false}}', object_pairs_hook=inventory.fields)
+
     def test_abort_during_greeting(self):
         host, peer = socket.socketpair()
         abort, client = socket.socketpair()

@@ -13,7 +13,7 @@ run_meta do
     ``KStore.write_isolation, ``KStore.read_isolation,
     ``KPacket.contract, ``KPacket.no_partial, ``KPacket.delivered,
     ``KPacket.frame, ``KPacket.confinement, ``KPacket.read_isolation,
-    ``KBootQuota.paired, ``KBootQuota.retire, ``KBootQuota.stale]
+    ``KBootQuota.paired, ``KBootQuota.ingress, ``KBootQuota.endService, ``KBootQuota.retire, ``KBootQuota.stale]
   for n in targets do
     for ax in ← collectAxioms n do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
