@@ -103,6 +103,20 @@ correct incoming job pointers, resume argument, supervisor stack, DF and
 identity hits. The dispatcher uses the selected `XInstr` image, with byte
 decoding checked independently by `Dispatch.decoded`.
 
+`BootImageEntry.histories` constructs a wrapped history for any admitted
+paired image, schedule, fuel and incoming GP sequence. The witness takes the
+first job's checked CR3, cold caches, supervisor mode and the second PT_LOAD
+word projection. Five distinct write translations populate stack, slot and
+result entries. Each has a three-read supervisor huge-page walk at index zero
+on every level. These offsets are identical under normalized and literal
+addressing. The proof checks A/D updates and retains both image-supplied live
+tokens. Each call has the operational body's input memory and actual result,
+plus the linked dispatcher RIP, caller GP and exact wrapper cost.
+
+This is a witness for a specific initialization policy. It does not establish
+that the deployed assembly performs those five write translations, nor does
+it substitute write translation requests for actual stores or interrupts.
+
 Still open: derive those preconditions and the inter-call rely from actual
 interrupts, loader execution, instruction fetch, CR3 transitions and the
 remaining assembly. The fixed ELF envelope and CPU mode are external. This
@@ -127,10 +141,11 @@ claims use determinism and induction rather than exhaustive concrete execution.
 Run from the repository root with the Lean toolchain on `PATH`:
 
 ```sh
-lake build FormLang.Architecture.BootCallSite
+lake build FormLang.Architecture.BootImageEntry
 python3 scripts/check-proof.py FormLang/Architecture/BootNative{Execution,Entry,Stop}.lean
 python3 scripts/check-proof.py FormLang/Backend/X64{StackLow,DispatchWrapper}.lean
-python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite}.lean scripts/BootNativeExecution.lean
+python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry}.lean scripts/BootNativeExecution.lean
+lake env lean --run scripts/BootNativeExecution.lean .lake/serverless/paired.elf
 ```
 
 The script audits the transitive axioms of the bridge, native evaluator,

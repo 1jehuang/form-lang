@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.BootCallSite
+import FormLang.Architecture.BootImageEntry
 
 namespace FormLang.Architecture.BootNativeExecution.Regression
 open Isa Sys Concurrent BootPair BootDispatch
@@ -110,7 +110,7 @@ theorem wrapped_trace : ∃ h : BootWrapped.Calls (count stacked keep 6),
     (List.range 4).map h.caller = [false,true,false,false] ∧
     (List.range 4).map h.retired = [22,22,21,21] ∧
     ∀ i, (Low.view (h.after 3)).mem (slot i) = 0 := by
-  obtain ⟨h,callers,_,post⟩ := BootWrapped.realize stacked_init stacked_ready
+  obtain ⟨h,callers,_,_,post⟩ := BootWrapped.realize stacked_init stacked_ready
     (by decide +kernel) pages keep 6 (fun n => n+1) (fun _ => 0x100000)
   have len : count stacked keep 6 = 4 := by decide +kernel
   refine ⟨h,?_,?_,?_⟩
@@ -134,7 +134,8 @@ run_meta do
       ``drive, ``stopped, ``length_eq, ``history, ``Low.wrapped, ``BootWrapped.realize,
       ``BootWrapped.Calls.refines, ``BootWrapped.Calls.terminal, ``BootWrapped.Calls.bounded_wait,
       ``BootWrapped.Calls.retired_stays_retired, ``wrapped_trace,
-      ``BootCallSite.linked, ``BootCallSite.prepare, ``BootCallSite.execute] do
+      ``BootCallSite.linked, ``BootCallSite.prepare, ``BootCallSite.execute,
+      ``BootImageEntry.admitted, ``BootImageEntry.histories] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -142,3 +143,21 @@ run_meta do
     logInfo m!"M5 native execution: {n}: {axs}"
 
 end FormLang.Architecture.BootNativeExecution.Regression
+
+open FormLang.Architecture in
+open FormLang.Backend.X64.Dispatch in
+def main (args : List String) : IO UInt32 := do
+  let b ← IO.FS.readBinFile (args.headD ".lake/serverless/paired.elf")
+  unless PairedImage.accept b do
+    IO.eprintln "FAIL: dispatch image admission"
+    return 1
+  let s := BootImageEntry.prepare b
+  let keep := BootNativeExecution.Regression.keep
+  let calls := BootNativeExecution.count s keep 6
+  let result := fun n => (Low.view (BootNativeExecution.output s keep n)).mem BootPair.result
+  if calls != 4 || (List.range calls).map result !=
+      [BootPair.token true, BootPair.token false, BootPair.token false, 0] then
+    IO.eprintln "FAIL: image-derived supervisor dispatch history"
+    return 1
+  IO.println "PASS: admitted ELF, five supervisor translations, four calls and exact terminal return"
+  return 0

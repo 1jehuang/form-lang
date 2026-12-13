@@ -111,6 +111,8 @@ theorem realize {initial : XSt} (start : Init system (Low.view initial)) (ready 
     (keep : Nat → Bool) (fuel : Nat) (gp : Nat → Nat) (rip : Nat → UInt64) :
     let h := drive initial keep fuel start ready
     ∃ w : Calls (count initial keep fuel), w.caller = h.caller ∧ w.keep = keep ∧
+      (∀ n, (w.before n).m.mem = (h.input n).m.mem ∧ (w.before n).r GP = gp n ∧
+        w.rip n = rip n) ∧
       ∀ n, n < count initial keep fuel → w.retired n = 7 + h.retired n + 6 ∧
         (Low.view (w.after n)).mem result = (Low.view (h.output n)).mem result := by
   intro h
@@ -142,6 +144,6 @@ theorem realize {initial : XSt} (start : Init system (Low.view initial)) (ready 
     dispatch := fun n hn => (h.dispatch n hn).trans
       (congrArg BootExecution.decode (spec n (by omega)).2.2.symm),
     active := fun n hn eq => h.active n hn ((spec n (by omega)).2.2.symm.trans eq) }
-  exact ⟨calls,rfl,rfl,fun n hn => ⟨rfl,(spec n hn).2.2⟩⟩
+  exact ⟨calls,rfl,rfl,fun _ => ⟨rfl,rfl,rfl⟩,fun n hn => ⟨rfl,(spec n hn).2.2⟩⟩
 
 end FormLang.Architecture.BootWrapped
