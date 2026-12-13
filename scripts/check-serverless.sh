@@ -15,6 +15,10 @@ lake build FormLang.Backend.X64Bitset FormLang.Sys.KReservation FormLang.Sys.KBu
 lake build FormLang.Backend.X64DistanceResume >/dev/null
 lake env lean scripts/kdistance/Check.lean
 python3 scripts/kbuffer/check.py
+scripts/kprocess/check.sh
+scripts/kclone/run.sh
+python3 scripts/kstore/check.py
+python3 scripts/kpacket/check.py
 lake env lean scripts/serverless/Audit.lean
 lake env lean --run scripts/kguest/X64Guest.lean
 scripts/kinvoke/check.sh

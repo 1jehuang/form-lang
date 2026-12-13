@@ -105,6 +105,10 @@ long_mode:
 .ifdef SERVICE
     call start_service
 .endif
+.ifdef CLONE_FIXTURE
+    # Never schedule a child before its arena has been populated.
+    movq $0, jobB
+.endif
     mov $jobA, %eax
     jmp resume
 

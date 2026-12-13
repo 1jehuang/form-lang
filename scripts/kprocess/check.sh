@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Boot the actual generated objects using the existing two-job monitor.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=$PWD
+d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-process.XXXXXXXX")
+trap 'rm -rf -- "$d"' EXIT
+lake build FormLang.Sys.KBootQuota FormLang.Sys.KClone FormLang.Sys.KPacket FormLang.Sys.KStore FormLang.Backend.X64 FormLang.Backend.X64DispatchPlans >/dev/null
+lake env lean scripts/kprocess/Audit.lean
+lake env lean --run scripts/kprocess/Emit.lean "$d"
+lake env lean --run scripts/formboot/Dispatch.lean "$d/dispatch.o" >/dev/null
+cp scripts/kprocess/fixture.inc "$d/"
+cd "$d"
+as --64 --defsym CLONE_FIXTURE=1 -I "$root/scripts/formboot" -o boot.o "$root/scripts/formboot/boot.S"
+# Keep the standard page layout and user entry bounds, but link these Form
+# routines in supervisor text. Do not touch the pinned paired service ELF.
+sed -e 's/\*reset.o(.text)/& *ops.o(.text)/' -e '/ASSERT(DEFINED(form_invoke)/c\    ASSERT(user_entry == 2M, "user entry")\n    ASSERT(dataA == 0x107000 \&\& dataB == 0x111000, "grant aliases")\n    ASSERT(ADDR(.admission) + SIZEOF(.admission) <= 0x180000, "storage overlaps")' "$root/scripts/formboot/kernel.ld" > kernel.ld
+ld -r -o ops.o clone_arena.o store_parent.o store_child.o send_child.o
+ld -m elf_x86_64 -z max-page-size=4096 -T kernel.ld -o kernel boot.o dispatch.o ops.o
+objcopy -O elf32-i386 kernel boot.elf
+printf 'F\nP\nA\nB\nFORM BOOT DONE\n' >expected
+runner=("$root/scripts/serverless/isolation.py")
+case ${1:-tcg} in
+    tcg) ;;
+    kvm) runner=("$root/scripts/serverless/kvm_accept.py" --fixture) ;;
+    *) exit 2 ;;
+esac
+status=0
+timeout 15 python3 "${runner[@]}" boot.elf >serial || status=$?
+if [[ $status != 33 ]] || ! cmp expected serial; then cat serial; echo "unexpected exit $status" >&2; exit 1; fi
+echo "PASS (${1:-tcg}): private clone, child mutation, granted datagram and isolated store"
