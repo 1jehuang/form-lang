@@ -46,6 +46,31 @@ lake env lean --run experiments/levenshtein/CheckSimd.lean
 
 See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
 
+### Three simultaneous text streams
+
+For three consecutive texts of equal length, the Form driver interleaves
+three independent Myers states per pattern vector. The third state occupies
+YMM11/12. Carry slots alternate in text order, including on the last block.
+Two or one text left in a length group use the prior paired or single loops.
+All three surfaces share this final assembly expansion. The portable interpreter
+and `same_vector_code` do not model the expansion. Differential tests and
+byte comparisons check it, not an end-to-end proof.
+
+`taskset -c 1 experiments/levenshtein/run.sh FILE --streams` compares up to
+two versus up to three streams in ABBA order, three repetitions. Median of
+six 51-call medians on CPU 1 (ms):
+
+| Words | Two streams | Three streams | Time saved |
+|---|---:|---:|---:|
+| 72 | 0.6159 | 0.5361 | 13.0% |
+| 88 | 2.5444 | 2.1932 | 13.8% |
+
+A separate 72-word retest measured 0.6824 vs 0.5939 ms. Compare within a
+run, not across CPU frequencies. The first adaptive-lane report used x86!
+short functions for all surfaces despite byte-identical assembly. Starting
+with `0a1cfa5` each surface calls its own short functions. A compile-time
+check now rejects shared function pointers in corresponding dispatch slots.
+
 ### Adaptive lanes and search throughput
 
 The Form planner now considers up to 16 patterns per vector. For groups of

@@ -41,15 +41,27 @@ struct Kernel {
   Pair *paired[6];
   Triple *triple[6];
 };
-const Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
+constexpr Kernel nativeCode{{lev_first_last, lev_first, lev_next, lev_next_last, lev_short32, lev_short16},
                         {pair_first_last, pair_first, pair_next, pair_next_last, pair_short32, pair_short16},
                         {triple_first_last, triple_first, triple_next, triple_next_last, triple_short32, triple_short16}};
-const Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
+constexpr Kernel sysCode{{sys_lev_first_last, sys_lev_first, sys_lev_next, sys_lev_next_last, sys_lev_short32, sys_lev_short16},
                      {sys_pair_first_last, sys_pair_first, sys_pair_next, sys_pair_next_last, sys_pair_short32, sys_pair_short16},
                      {sys_triple_first_last, sys_triple_first, sys_triple_next, sys_triple_next_last, sys_triple_short32, sys_triple_short16}};
-const Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
+constexpr Kernel asmCode{{asm_lev_first_last, asm_lev_first, asm_lev_next, asm_lev_next_last, asm_lev_short32, asm_lev_short16},
                      {asm_pair_first_last, asm_pair_first, asm_pair_next, asm_pair_next_last, asm_pair_short32, asm_pair_short16},
                      {asm_triple_first_last, asm_triple_first, asm_triple_next, asm_triple_next_last, asm_triple_short32, asm_triple_short16}};
+
+// Matching text bytes must not hide accidental calls to another surface.
+constexpr bool independent_surfaces() {
+  for (size_t i=0; i<size(nativeCode.single); ++i) {
+    auto distinct = [](auto a, auto b, auto c) { return a != b && a != c && b != c; };
+    if (!distinct(nativeCode.single[i],sysCode.single[i],asmCode.single[i]) ||
+        !distinct(nativeCode.paired[i],sysCode.paired[i],asmCode.paired[i]) ||
+        !distinct(nativeCode.triple[i],sysCode.triple[i],asmCode.triple[i])) return false;
+  }
+  return true;
+}
+static_assert(independent_surfaces());
 
 // Triangular output: distance(i,j) at j*(j-1)/2+i for i < j.
 size_t base(size_t j) { return j * (j - 1) / 2; }

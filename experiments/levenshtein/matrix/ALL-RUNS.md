@@ -8,31 +8,31 @@ Intel(R) Core(TM) Ultra X9 388H · CPU 3 · 72 words · 2,556 pairs · checksum 
 
 | Rank | Implementation | Median ms |
 |---:|---|---:|
-| 1 | Form Sys AVX2 Myers (Super Optimization) | 0.6534 |
-| 2 | Form x86! AVX2 Myers (Super Optimization) | 0.6545 |
-| 3 | Form asm! AVX2 Myers (Super Optimization) | 0.6552 |
-| 4 | C++ AVX2 Myers | 1.2242 |
-| 5 | LLVM IR | 2.1115 |
-| 6 | Mk SIMD | 13.7517 |
-| 7 | ObjC | 33.2713 |
-| 8 | Rust | 62.3760 |
-| 9 | scalar x86-64 | 76.7958 |
-| 10 | C++ scalar | 79.4733 |
-| 11 | Swift | 81.0068 |
-| 12 | Mk scalar | 83.2424 |
-| 13 | C | 87.7185 |
-| 14 | Go | 108.8645 |
-| 15 | Form Sys | 126.5730 |
-| 16 | Form asm! | 126.6970 |
-| 17 | Zig | 135.5473 |
-| 18 | Deno | 165.5456 |
-| 19 | Bun compiled | 173.9943 |
-| 20 | Bun | 177.5122 |
-| 21 | Node | 265.1963 |
-| 22 | PHP JIT | 1271.8772 |
-| 23 | PHP | 2918.0574 |
-| 24 | Ruby | 5267.3348 |
-| 25 | Python | 6079.7401 |
+| 1 | Form Sys AVX2 Myers (Super Optimization) | 0.5043 |
+| 2 | Form asm! AVX2 Myers (Super Optimization) | 0.5051 |
+| 3 | Form x86! AVX2 Myers (Super Optimization) | 0.5060 |
+| 4 | C++ AVX2 Myers | 1.1295 |
+| 5 | LLVM IR | 1.4989 |
+| 6 | Mk SIMD | 10.6373 |
+| 7 | ObjC | 32.1801 |
+| 8 | Mk scalar | 60.2484 |
+| 9 | Rust | 60.5521 |
+| 10 | C | 78.4228 |
+| 11 | C++ scalar | 79.7747 |
+| 12 | scalar x86-64 | 79.8211 |
+| 13 | Swift | 82.0700 |
+| 14 | Go | 100.6897 |
+| 15 | Zig | 125.1130 |
+| 16 | Form asm! | 126.8780 |
+| 17 | Form Sys | 133.8400 |
+| 18 | Bun compiled | 146.3495 |
+| 19 | Bun | 162.9095 |
+| 20 | Deno | 179.0924 |
+| 21 | Node | 255.8723 |
+| 22 | PHP JIT | 1104.9430 |
+| 23 | PHP | 2500.7785 |
+| 24 | Ruby | 4700.8208 |
+| 25 | Python | 7014.9539 |
 | — | Blood | no public compiler found |
 | — | ASM AVX-512 | AVX-512F unavailable |
 
@@ -46,14 +46,14 @@ Row = first mask, column = second mask. Each cell is a 51-call median with plann
 
 | First / second | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0 | 0.7389 | 0.7350 | 0.7377 | 0.7368 | 0.7715 | 0.6950 | 0.7370 | 0.7362 |
-| 1 | 0.7407 | 0.7366 | 0.7397 | 0.7033 | 0.7004 | 0.6956 | 0.6904 | 0.7354 |
-| 2 | 0.7326 | 0.7366 | 0.7356 | 0.7364 | 0.7738 | 0.6950 | 0.7358 | 0.7338 |
-| 3 | 0.7392 | 0.7344 | 0.7352 | 0.7375 | 0.7720 | 0.6957 | 0.7402 | 0.7661 |
-| 4 | 0.6918 | 0.6915 | 0.6936 | 0.6928 | 0.6562 | 0.6517 | 0.6536 | 0.6924 |
-| 5 | 0.7659 | 0.6922 | 0.6957 | 0.7625 | 0.6561 | 0.6554 | 0.6907 | 0.6978 |
-| 6 | 0.7306 | 0.7332 | 0.7353 | 0.8077 | 0.6657 | 0.6977 | 0.7477 | 0.7333 |
-| 7 | 0.8086 | 0.8164 | 0.7369 | 0.7118 | 0.7042 | 0.6958 | 0.7389 | 0.7328 |
+| 0 | 0.5729 | 0.5751 | 0.5710 | 0.5724 | 0.5439 | 0.5102 | 0.5727 | 0.5758 |
+| 1 | 0.5732 | 0.6098 | 0.5721 | 0.5749 | 0.5441 | 0.5417 | 0.5729 | 0.5723 |
+| 2 | 0.5729 | 0.5689 | 0.5736 | 0.5712 | 0.5415 | 0.5427 | 0.5722 | 0.5734 |
+| 3 | 0.5724 | 0.6119 | 0.5371 | 0.5726 | 0.5807 | 0.5434 | 0.5739 | 0.6109 |
+| 4 | 0.5376 | 0.5736 | 0.5391 | 0.5406 | 0.5363 | 0.5048 | 0.5393 | 0.5639 |
+| 5 | 0.5394 | 0.5396 | 0.5462 | 0.5746 | 0.5387 | 0.5046 | 0.5374 | 0.5386 |
+| 6 | 0.5716 | 0.5380 | 0.5732 | 0.5720 | 0.5671 | 0.5440 | 0.6112 | 0.5741 |
+| 7 | 0.5732 | 0.6112 | 0.5801 | 0.5734 | 0.5405 | 0.5425 | 0.5387 | 0.5605 |
 
 ## Retests and batch runs
 
@@ -61,11 +61,11 @@ Each listed number is a separate 51-call median, in execution order within its r
 
 | Form x86! | Median of medians | Every run (ms) |
 |---|---:|---|
-| (0, 0) | 0.7360 | 0.7374, 0.7362, 0.7348, 0.7357, 0.7396, 0.7357 |
-| (4, 4) | 0.6545 | 0.6563, 0.6548, 0.6543, 0.6535, 0.6551, 0.6542 |
-| (4, 5) | 0.6534 | 0.6555, 0.6535, 0.6534, 0.6545, 0.6517, 0.6520 |
-| fixed | 0.8757 | 0.8746, 0.8773, 0.8744, 0.8767, 0.8786, 0.8742 |
-| planned | 0.6526 | 0.6529, 0.6521, 0.6538, 0.6542, 0.6515, 0.6523 |
+| (0, 0) | 0.5736 | 0.5739, 0.5744, 0.5737, 0.5728, 0.5730, 0.5735 |
+| (4, 4) | 0.5050 | 0.5046, 0.5050, 0.5054, 0.5049, 0.5045, 0.5054 |
+| (5, 5) | 0.5052 | 0.5046, 0.5047, 0.5049, 0.5070, 0.5087, 0.5055 |
+| fixed | 0.6655 | 0.6511, 0.6791, 0.6472, 0.6959, 0.6961, 0.6519 |
+| planned | 0.5207 | 0.5339, 0.5078, 0.5347, 0.5335, 0.5041, 0.5042 |
 
 ## Combined ranking · every timed group
 
@@ -73,124 +73,124 @@ Repeats are measurements of the same kernel, not additional languages. Order is 
 
 | Rank | Implementation / trial | Median ms | Calls | Order |
 |---:|---|---:|---:|---:|
-| 1 | Form x86! planned batches · run 5 (Super Optimization) | 0.651466 | 51 | 35 |
-| 2 | Form x86! (4, 5) · retest 5 | 0.651684 | 51 | 116 |
-| 3 | Form x86! (4, 5) · sweep | 0.651690 | 51 | 55 |
-| 4 | Form x86! (4, 5) · retest 6 | 0.651960 | 51 | 117 |
-| 5 | Form x86! planned batches · run 2 (Super Optimization) | 0.652095 | 51 | 28 |
-| 6 | Form x86! planned batches · run 6 (Super Optimization) | 0.652340 | 51 | 36 |
-| 7 | Form x86! planned batches · run 1 (Super Optimization) | 0.652914 | 51 | 27 |
-| 8 | Form x86! (4, 5) · retest 3 | 0.653419 | 51 | 110 |
-| 9 | Form Sys AVX2 Myers (Super Optimization) | 0.653434 | 33 | 23 |
-| 10 | Form x86! (4, 5) · retest 2 | 0.653480 | 51 | 105 |
-| 11 | Form x86! (4, 4) · retest 4 | 0.653530 | 51 | 112 |
-| 12 | Form x86! (4, 6) · sweep | 0.653636 | 51 | 46 |
-| 13 | Form x86! planned batches · run 3 (Super Optimization) | 0.653789 | 51 | 31 |
-| 14 | Form x86! (4, 4) · retest 6 | 0.654204 | 51 | 118 |
-| 15 | Form x86! planned batches · run 4 (Super Optimization) | 0.654212 | 51 | 32 |
-| 16 | Form x86! (4, 4) · retest 3 | 0.654283 | 51 | 109 |
-| 17 | Form x86! (4, 5) · retest 4 | 0.654476 | 51 | 111 |
-| 18 | Form x86! AVX2 Myers (Super Optimization) | 0.654513 | 33 | 25 |
-| 19 | Form x86! (4, 4) · retest 2 | 0.654801 | 51 | 106 |
-| 20 | Form x86! (4, 4) · retest 5 | 0.655061 | 51 | 115 |
-| 21 | Form asm! AVX2 Myers (Super Optimization) | 0.655160 | 33 | 24 |
-| 22 | Form x86! (5, 5) · sweep | 0.655398 | 51 | 81 |
-| 23 | Form x86! (4, 5) · retest 1 | 0.655530 | 51 | 104 |
-| 24 | Form x86! (5, 4) · sweep | 0.656079 | 51 | 63 |
-| 25 | Form x86! (4, 4) · sweep | 0.656248 | 51 | 66 |
-| 26 | Form x86! (4, 4) · retest 1 | 0.656338 | 51 | 103 |
-| 27 | Form x86! (6, 4) · sweep | 0.665717 | 51 | 48 |
-| 28 | Form x86! (1, 6) · sweep | 0.690388 | 51 | 44 |
-| 29 | Form x86! (5, 6) · sweep | 0.690724 | 51 | 58 |
-| 30 | Form x86! (4, 1) · sweep | 0.691505 | 51 | 65 |
-| 31 | Form x86! (4, 0) · sweep | 0.691779 | 51 | 41 |
-| 32 | Form x86! (5, 1) · sweep | 0.692249 | 51 | 54 |
-| 33 | Form x86! (4, 7) · sweep | 0.692448 | 51 | 42 |
-| 34 | Form x86! (4, 3) · sweep | 0.692806 | 51 | 89 |
-| 35 | Form x86! (4, 2) · sweep | 0.693560 | 51 | 90 |
-| 36 | Form x86! (0, 5) · sweep | 0.695036 | 51 | 99 |
-| 37 | Form x86! (2, 5) · sweep | 0.695048 | 51 | 88 |
-| 38 | Form x86! (1, 5) · sweep | 0.695606 | 51 | 61 |
-| 39 | Form x86! (5, 2) · sweep | 0.695670 | 51 | 59 |
-| 40 | Form x86! (3, 5) · sweep | 0.695704 | 51 | 57 |
-| 41 | Form x86! (7, 5) · sweep | 0.695846 | 51 | 76 |
-| 42 | Form x86! (6, 5) · sweep | 0.697708 | 51 | 94 |
-| 43 | Form x86! (5, 7) · sweep | 0.697772 | 51 | 79 |
-| 44 | Form x86! (1, 4) · sweep | 0.700362 | 51 | 47 |
-| 45 | Form x86! (1, 3) · sweep | 0.703263 | 51 | 43 |
-| 46 | Form x86! (7, 4) · sweep | 0.704219 | 51 | 83 |
-| 47 | Form x86! (7, 3) · sweep | 0.711752 | 51 | 45 |
-| 48 | Form x86! (6, 0) · sweep | 0.730618 | 51 | 52 |
-| 49 | Form x86! (2, 0) · sweep | 0.732600 | 51 | 49 |
-| 50 | Form x86! (7, 7) · sweep | 0.732808 | 51 | 95 |
-| 51 | Form x86! (6, 1) · sweep | 0.733200 | 51 | 98 |
-| 52 | Form x86! (6, 7) · sweep | 0.733276 | 51 | 93 |
-| 53 | Form x86! (2, 7) · sweep | 0.733821 | 51 | 51 |
-| 54 | Form x86! (3, 1) · sweep | 0.734389 | 51 | 64 |
-| 55 | Form x86! (0, 0) · retest 3 | 0.734835 | 51 | 108 |
-| 56 | Form x86! (0, 1) · sweep | 0.735023 | 51 | 56 |
-| 57 | Form x86! (3, 2) · sweep | 0.735179 | 51 | 97 |
-| 58 | Form x86! (6, 2) · sweep | 0.735281 | 51 | 87 |
-| 59 | Form x86! (1, 7) · sweep | 0.735397 | 51 | 80 |
-| 60 | Form x86! (2, 2) · sweep | 0.735566 | 51 | 60 |
-| 61 | Form x86! (0, 0) · retest 6 | 0.735715 | 51 | 119 |
-| 62 | Form x86! (0, 0) · retest 4 | 0.735738 | 51 | 113 |
-| 63 | Form x86! (2, 6) · sweep | 0.735789 | 51 | 39 |
-| 64 | Form x86! (0, 0) · retest 2 | 0.736179 | 51 | 107 |
-| 65 | Form x86! (0, 7) · sweep | 0.736220 | 51 | 38 |
-| 66 | Form x86! (2, 3) · sweep | 0.736407 | 51 | 53 |
-| 67 | Form x86! (2, 1) · sweep | 0.736594 | 51 | 100 |
-| 68 | Form x86! (1, 1) · sweep | 0.736634 | 51 | 62 |
-| 69 | Form x86! (0, 3) · sweep | 0.736784 | 51 | 86 |
-| 70 | Form x86! (7, 2) · sweep | 0.736930 | 51 | 50 |
-| 71 | Form x86! (0, 6) · sweep | 0.736952 | 51 | 101 |
-| 72 | Form x86! (0, 0) · retest 1 | 0.737419 | 51 | 102 |
-| 73 | Form x86! (3, 3) · sweep | 0.737547 | 51 | 77 |
-| 74 | Form x86! (0, 2) · sweep | 0.737674 | 51 | 92 |
-| 75 | Form x86! (0, 0) · sweep | 0.738879 | 51 | 78 |
-| 76 | Form x86! (7, 6) · sweep | 0.738906 | 51 | 96 |
-| 77 | Form x86! (3, 0) · sweep | 0.739179 | 51 | 91 |
-| 78 | Form x86! (0, 0) · retest 5 | 0.739620 | 51 | 114 |
-| 79 | Form x86! (1, 2) · sweep | 0.739708 | 51 | 85 |
-| 80 | Form x86! (3, 6) · sweep | 0.740199 | 51 | 40 |
-| 81 | Form x86! (1, 0) · sweep | 0.740701 | 51 | 84 |
-| 82 | Form x86! (6, 6) · sweep | 0.747696 | 51 | 69 |
-| 83 | Form x86! (5, 3) · sweep | 0.762494 | 51 | 67 |
-| 84 | Form x86! (5, 0) · sweep | 0.765923 | 51 | 73 |
-| 85 | Form x86! (3, 7) · sweep | 0.766137 | 51 | 68 |
-| 86 | Form x86! (0, 4) · sweep | 0.771504 | 51 | 74 |
-| 87 | Form x86! (3, 4) · sweep | 0.772016 | 51 | 71 |
-| 88 | Form x86! (2, 4) · sweep | 0.773776 | 51 | 72 |
-| 89 | Form x86! (6, 3) · sweep | 0.807699 | 51 | 82 |
-| 90 | Form x86! (7, 0) · sweep | 0.808599 | 51 | 75 |
-| 91 | Form x86! (7, 1) · sweep | 0.816438 | 51 | 70 |
-| 92 | Form x86! fixed batches · run 6 (Super Optimization) | 0.874192 | 51 | 37 |
-| 93 | Form x86! fixed batches · run 3 (Super Optimization) | 0.874356 | 51 | 30 |
-| 94 | Form x86! fixed batches · run 1 (Super Optimization) | 0.874566 | 51 | 26 |
-| 95 | Form x86! fixed batches · run 4 (Super Optimization) | 0.876748 | 51 | 33 |
-| 96 | Form x86! fixed batches · run 2 (Super Optimization) | 0.877296 | 51 | 29 |
-| 97 | Form x86! fixed batches · run 5 (Super Optimization) | 0.878600 | 51 | 34 |
-| 98 | C++ AVX2 Myers | 1.224180 | 31 | 22 |
-| 99 | LLVM IR | 2.111460 | 3 | 1 |
-| 100 | Mk SIMD | 13.751672 | 3 | 3 |
-| 101 | ObjC | 33.271303 | 3 | 13 |
-| 102 | Rust | 62.375993 | 3 | 5 |
-| 103 | scalar x86-64 | 76.795800 | 5 | 19 |
-| 104 | C++ scalar | 79.473300 | 5 | 18 |
-| 105 | Swift | 81.006775 | 3 | 6 |
-| 106 | Mk scalar | 83.242374 | 3 | 2 |
-| 107 | C | 87.718469 | 3 | 4 |
-| 108 | Go | 108.864506 | 3 | 12 |
-| 109 | Form Sys | 126.573000 | 5 | 20 |
-| 110 | Form asm! | 126.697000 | 5 | 21 |
-| 111 | Zig | 135.547328 | 3 | 7 |
-| 112 | Deno | 165.545557 | 3 | 9 |
-| 113 | Bun compiled | 173.994347 | 3 | 11 |
-| 114 | Bun | 177.512198 | 3 | 10 |
-| 115 | Node | 265.196260 | 3 | 8 |
-| 116 | PHP JIT | 1271.877214 | 3 | 15 |
-| 117 | PHP | 2918.057364 | 3 | 14 |
-| 118 | Ruby | 5267.334756 | 3 | 17 |
-| 119 | Python | 6079.740126 | 3 | 16 |
+| 1 | Form x86! planned batches · run 5 (Super Optimization) | 0.504131 | 51 | 35 |
+| 2 | Form x86! planned batches · run 6 (Super Optimization) | 0.504242 | 51 | 36 |
+| 3 | Form Sys AVX2 Myers (Super Optimization) | 0.504261 | 33 | 23 |
+| 4 | Form x86! (4, 4) · retest 5 | 0.504523 | 51 | 115 |
+| 5 | Form x86! (4, 4) · retest 1 | 0.504583 | 51 | 103 |
+| 6 | Form x86! (5, 5) · sweep | 0.504623 | 51 | 81 |
+| 7 | Form x86! (5, 5) · retest 1 | 0.504630 | 51 | 104 |
+| 8 | Form x86! (5, 5) · retest 2 | 0.504709 | 51 | 105 |
+| 9 | Form x86! (4, 5) · sweep | 0.504818 | 51 | 55 |
+| 10 | Form x86! (5, 5) · retest 3 | 0.504877 | 51 | 110 |
+| 11 | Form x86! (4, 4) · retest 4 | 0.504915 | 51 | 112 |
+| 12 | Form x86! (4, 4) · retest 2 | 0.505025 | 51 | 106 |
+| 13 | Form asm! AVX2 Myers (Super Optimization) | 0.505073 | 33 | 24 |
+| 14 | Form x86! (4, 4) · retest 6 | 0.505354 | 51 | 118 |
+| 15 | Form x86! (4, 4) · retest 3 | 0.505436 | 51 | 109 |
+| 16 | Form x86! (5, 5) · retest 6 | 0.505494 | 51 | 117 |
+| 17 | Form x86! AVX2 Myers (Super Optimization) | 0.506000 | 33 | 25 |
+| 18 | Form x86! (5, 5) · retest 4 | 0.506961 | 51 | 111 |
+| 19 | Form x86! planned batches · run 2 (Super Optimization) | 0.507821 | 51 | 28 |
+| 20 | Form x86! (5, 5) · retest 5 | 0.508671 | 51 | 116 |
+| 21 | Form x86! (0, 5) · sweep | 0.510157 | 51 | 99 |
+| 22 | Form x86! planned batches · run 4 (Super Optimization) | 0.533530 | 51 | 32 |
+| 23 | Form x86! planned batches · run 1 (Super Optimization) | 0.533883 | 51 | 27 |
+| 24 | Form x86! planned batches · run 3 (Super Optimization) | 0.534661 | 51 | 31 |
+| 25 | Form x86! (4, 4) · sweep | 0.536269 | 51 | 66 |
+| 26 | Form x86! (3, 2) · sweep | 0.537146 | 51 | 97 |
+| 27 | Form x86! (5, 6) · sweep | 0.537368 | 51 | 58 |
+| 28 | Form x86! (4, 0) · sweep | 0.537551 | 51 | 41 |
+| 29 | Form x86! (6, 1) · sweep | 0.537977 | 51 | 98 |
+| 30 | Form x86! (5, 7) · sweep | 0.538633 | 51 | 79 |
+| 31 | Form x86! (5, 4) · sweep | 0.538687 | 51 | 63 |
+| 32 | Form x86! (7, 6) · sweep | 0.538703 | 51 | 96 |
+| 33 | Form x86! (4, 2) · sweep | 0.539095 | 51 | 90 |
+| 34 | Form x86! (4, 6) · sweep | 0.539261 | 51 | 46 |
+| 35 | Form x86! (5, 0) · sweep | 0.539405 | 51 | 73 |
+| 36 | Form x86! (5, 1) · sweep | 0.539638 | 51 | 54 |
+| 37 | Form x86! (7, 4) · sweep | 0.540475 | 51 | 83 |
+| 38 | Form x86! (4, 3) · sweep | 0.540590 | 51 | 89 |
+| 39 | Form x86! (2, 4) · sweep | 0.541462 | 51 | 72 |
+| 40 | Form x86! (1, 5) · sweep | 0.541677 | 51 | 61 |
+| 41 | Form x86! (7, 5) · sweep | 0.542476 | 51 | 76 |
+| 42 | Form x86! (2, 5) · sweep | 0.542714 | 51 | 88 |
+| 43 | Form x86! (3, 5) · sweep | 0.543396 | 51 | 57 |
+| 44 | Form x86! (0, 4) · sweep | 0.543940 | 51 | 74 |
+| 45 | Form x86! (6, 5) · sweep | 0.544023 | 51 | 94 |
+| 46 | Form x86! (1, 4) · sweep | 0.544103 | 51 | 47 |
+| 47 | Form x86! (5, 2) · sweep | 0.546173 | 51 | 59 |
+| 48 | Form x86! (7, 7) · sweep | 0.560491 | 51 | 95 |
+| 49 | Form x86! (4, 7) · sweep | 0.563864 | 51 | 42 |
+| 50 | Form x86! (6, 4) · sweep | 0.567079 | 51 | 48 |
+| 51 | Form x86! (2, 1) · sweep | 0.568919 | 51 | 100 |
+| 52 | Form x86! (0, 2) · sweep | 0.570979 | 51 | 92 |
+| 53 | Form x86! (2, 3) · sweep | 0.571248 | 51 | 53 |
+| 54 | Form x86! (6, 0) · sweep | 0.571590 | 51 | 52 |
+| 55 | Form x86! (6, 3) · sweep | 0.571971 | 51 | 82 |
+| 56 | Form x86! (1, 2) · sweep | 0.572140 | 51 | 85 |
+| 57 | Form x86! (2, 6) · sweep | 0.572219 | 51 | 39 |
+| 58 | Form x86! (1, 7) · sweep | 0.572280 | 51 | 80 |
+| 59 | Form x86! (0, 3) · sweep | 0.572385 | 51 | 86 |
+| 60 | Form x86! (3, 0) · sweep | 0.572438 | 51 | 91 |
+| 61 | Form x86! (3, 3) · sweep | 0.572641 | 51 | 77 |
+| 62 | Form x86! (0, 6) · sweep | 0.572733 | 51 | 101 |
+| 63 | Form x86! (0, 0) · retest 4 | 0.572785 | 51 | 113 |
+| 64 | Form x86! (0, 0) · sweep | 0.572855 | 51 | 78 |
+| 65 | Form x86! (2, 0) · sweep | 0.572880 | 51 | 49 |
+| 66 | Form x86! (1, 6) · sweep | 0.572896 | 51 | 44 |
+| 67 | Form x86! (0, 0) · retest 5 | 0.573045 | 51 | 114 |
+| 68 | Form x86! (6, 2) · sweep | 0.573170 | 51 | 87 |
+| 69 | Form x86! (7, 0) · sweep | 0.573178 | 51 | 75 |
+| 70 | Form x86! (1, 0) · sweep | 0.573220 | 51 | 84 |
+| 71 | Form x86! (7, 3) · sweep | 0.573361 | 51 | 45 |
+| 72 | Form x86! (2, 7) · sweep | 0.573410 | 51 | 51 |
+| 73 | Form x86! (0, 0) · retest 6 | 0.573524 | 51 | 119 |
+| 74 | Form x86! (2, 2) · sweep | 0.573605 | 51 | 60 |
+| 75 | Form x86! (4, 1) · sweep | 0.573646 | 51 | 65 |
+| 76 | Form x86! (0, 0) · retest 3 | 0.573664 | 51 | 108 |
+| 77 | Form x86! (3, 6) · sweep | 0.573864 | 51 | 40 |
+| 78 | Form x86! (0, 0) · retest 1 | 0.573929 | 51 | 102 |
+| 79 | Form x86! (6, 7) · sweep | 0.574053 | 51 | 93 |
+| 80 | Form x86! (0, 0) · retest 2 | 0.574371 | 51 | 107 |
+| 81 | Form x86! (5, 3) · sweep | 0.574567 | 51 | 67 |
+| 82 | Form x86! (1, 3) · sweep | 0.574915 | 51 | 43 |
+| 83 | Form x86! (0, 1) · sweep | 0.575055 | 51 | 56 |
+| 84 | Form x86! (0, 7) · sweep | 0.575756 | 51 | 38 |
+| 85 | Form x86! (7, 2) · sweep | 0.580083 | 51 | 50 |
+| 86 | Form x86! (3, 4) · sweep | 0.580672 | 51 | 71 |
+| 87 | Form x86! (1, 1) · sweep | 0.609797 | 51 | 62 |
+| 88 | Form x86! (3, 7) · sweep | 0.610855 | 51 | 68 |
+| 89 | Form x86! (6, 6) · sweep | 0.611205 | 51 | 69 |
+| 90 | Form x86! (7, 1) · sweep | 0.611212 | 51 | 70 |
+| 91 | Form x86! (3, 1) · sweep | 0.611915 | 51 | 64 |
+| 92 | Form x86! fixed batches · run 3 (Super Optimization) | 0.647160 | 51 | 30 |
+| 93 | Form x86! fixed batches · run 1 (Super Optimization) | 0.651051 | 51 | 26 |
+| 94 | Form x86! fixed batches · run 6 (Super Optimization) | 0.651923 | 51 | 37 |
+| 95 | Form x86! fixed batches · run 2 (Super Optimization) | 0.679130 | 51 | 29 |
+| 96 | Form x86! fixed batches · run 4 (Super Optimization) | 0.695864 | 51 | 33 |
+| 97 | Form x86! fixed batches · run 5 (Super Optimization) | 0.696121 | 51 | 34 |
+| 98 | C++ AVX2 Myers | 1.129540 | 31 | 22 |
+| 99 | LLVM IR | 1.498850 | 3 | 1 |
+| 100 | Mk SIMD | 10.637338 | 3 | 3 |
+| 101 | ObjC | 32.180116 | 3 | 13 |
+| 102 | Mk scalar | 60.248430 | 3 | 2 |
+| 103 | Rust | 60.552118 | 3 | 5 |
+| 104 | C | 78.422816 | 3 | 4 |
+| 105 | C++ scalar | 79.774700 | 5 | 18 |
+| 106 | scalar x86-64 | 79.821100 | 5 | 19 |
+| 107 | Swift | 82.069980 | 3 | 6 |
+| 108 | Go | 100.689661 | 3 | 12 |
+| 109 | Zig | 125.112982 | 3 | 7 |
+| 110 | Form asm! | 126.878000 | 5 | 21 |
+| 111 | Form Sys | 133.840000 | 5 | 20 |
+| 112 | Bun compiled | 146.349506 | 3 | 11 |
+| 113 | Bun | 162.909487 | 3 | 10 |
+| 114 | Deno | 179.092361 | 3 | 9 |
+| 115 | Node | 255.872312 | 3 | 8 |
+| 116 | PHP JIT | 1104.942955 | 3 | 15 |
+| 117 | PHP | 2500.778550 | 3 | 14 |
+| 118 | Ruby | 4700.820812 | 3 | 17 |
+| 119 | Python | 7014.953865 | 3 | 16 |
 
-History session: `ce3c84c166574e71a1753613ce8268fc`. GPU screening time is excluded because it does not compute edit distances.
+History session: `a672726baafb4ffba35c46b326aa35fc`. GPU screening time is excluded because it does not compute edit distances.
