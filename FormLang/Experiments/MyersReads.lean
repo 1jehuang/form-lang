@@ -1,4 +1,4 @@
-import FormLang.Experiments.MyersUnary
+import FormLang.Experiments.MyersState
 
 namespace FormLang.MyersReads
 
@@ -35,18 +35,8 @@ private theorem agree (t : Tree n) (x y : Input n)
     simp only [Tree.run, List.mem_cons] at h ⊢
     rw [← h a (Or.inl rfl), ih (x a) (fun b hb => h b (Or.inr hb))]
 
-private theorem zero_iff (xs ys : List UInt8) : distance xs ys = 0 ↔ xs = ys := by
-  induction xs generalizing ys with
-  | nil => simp [distance]
-  | cons x xs ih =>
-    cases ys with
-    | nil => simp [distance]
-    | cons y ys =>
-      rw [distance, List.cons.injEq, ← ih]
-      by_cases h : x = y <;> simp [h] <;> omega
-
 private theorem target_zero (x : Input n) : target x = 0 ↔ ∀ i, x (false, i) = x (true, i) := by
-  rw [target, zero_iff]
+  rw [target, MyersState.distance_eq_zero_iff]
   constructor
   · intro h i
     have e := congrArg (fun l : List UInt8 => l[i.val]?) h
