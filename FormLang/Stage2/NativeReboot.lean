@@ -35,6 +35,9 @@ private theorem fetch_map {P pc i} (h : fetchR P pc = some i) :
   · rename_i hp; simp [hp,h]
   · contradiction
 
+theorem fetch_map_ecall {P pc} (h : fetchR P pc = some .ecall) :
+    fetchR (P.map canonical) pc = some .ecall := fetch_map h
+
 theorem decoded_steps {P a s b t n} (run : RSteps P a s b t n) :
     RSteps (P.map canonical) a s b t n := by
   induction run with
