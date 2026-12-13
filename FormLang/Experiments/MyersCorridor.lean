@@ -159,4 +159,71 @@ theorem recover (top bottom topEnd bottomEnd tail : Int)
     (a : topEnd = top + tail) (b : bottomEnd = bottom + tail) :
     bottomEnd - topEnd = bottom - top := by omega
 
+private theorem empty_right (xs : List UInt8) : distance xs [] = xs.length := by rw [symmetric, distance]
+
+/-- Axial or diagonal edits may also be placed after an optimal script.
+    A common bound covers appending to one or both inputs. -/
+private theorem append_bound (a b u v : List UInt8) :
+    distance (a ++ u) (b ++ v) ≤ distance a b + distance u v := by
+  induction a generalizing b with
+  | nil =>
+    simp only [List.nil_append, distance.eq_1]
+    induction b with
+    | nil => simp
+    | cons y ys ih =>
+      cases u with
+      | nil => simp [distance]; omega
+      | cons x xs =>
+        rw [List.cons_append, distance]
+        exact Nat.le_trans (Nat.min_le_right _ _) (Nat.le_trans (Nat.min_le_left _ _) (by simp only [List.length_cons]; omega))
+  | cons x xs outer =>
+    induction b with
+    | nil =>
+      have prev := outer []
+      simp only [List.nil_append] at prev
+      cases v with
+      | nil => simp only [List.append_nil, List.length_append, List.length_cons, empty_right]; omega
+      | cons y ys =>
+        rw [List.cons_append, List.nil_append, distance.eq_3]
+        apply Nat.le_trans (Nat.min_le_left _ _)
+        cases xs <;> simp only [distance.eq_1,distance.eq_2,List.length_cons,List.length_nil] at prev ⊢ <;> omega
+    | cons y ys inner =>
+      have del := outer (y::ys)
+      have diag := outer ys
+      rw [List.cons_append] at del
+      rw [List.cons_append] at inner
+      rw [List.cons_append, List.cons_append, distance, distance.eq_3 x xs y ys]
+      omega
+
+private theorem rev_le (a b : List UInt8) :
+    distance a.reverse b.reverse ≤ distance a b := by
+  induction a generalizing b with
+  | nil => simp [distance]
+  | cons x xs outer =>
+    induction b with
+    | nil => simp only [List.reverse_nil, empty_right, List.length_reverse]; exact Nat.le_refl _
+    | cons y ys inner =>
+      have del := append_bound xs.reverse (y::ys).reverse [x] []
+      have ins := append_bound (x::xs).reverse ys.reverse [] [y]
+      have diag := append_bound xs.reverse ys.reverse [x] [y]
+      have a := outer (y::ys)
+      have b := outer ys
+      have cost : distance [x] [y] ≤ (if x = y then 0 else 1) := by
+        rw [distance]; simp [distance]; exact Nat.min_le_right _ _
+      simp only [List.reverse_cons, List.append_nil, distance.eq_1, distance.eq_2,
+        List.length_nil, List.length_cons] at del ins diag a inner ⊢
+      rw [distance.eq_3 x xs y ys]
+      omega
+
+/-- Forward prefix indexing: i is the number of already consumed bytes.
+    Reverse both lists so that stripping the head removes the last byte. -/
+theorem driver_grid (a b : List UInt8) (h : a.length = b.length) :
+    restricted (tile (a.length/2) (fun i => i/64*64) (fun _ => 64))
+      a.reverse b.reverse = distance a b := by
+  have rev : distance a.reverse b.reverse = distance a b :=
+    Nat.le_antisymm (rev_le a b) (by simpa using rev_le a.reverse b.reverse)
+  have eq := tile_exact a.reverse b.reverse (by simpa using h)
+    (fun i => i/64*64) (fun _ => 64) (by intro i; omega)
+  simpa only [List.length_reverse, rev] using eq
+
 end FormLang.MyersCorridor
