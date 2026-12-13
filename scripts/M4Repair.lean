@@ -51,11 +51,13 @@ example : build (imm (2^64)) = none := rfl
 #print axioms FormLang.Sys.Tso.SC.Repair.insert_domain
 #print axioms FormLang.Sys.Tso.SC.Repair.checkSys_sc
 #print axioms FormLang.Sys.Tso.SC.Repair.insert_spec
+#print axioms FormLang.Sys.Tso.SC.Repair.insert_minimal
 #print axioms FormLang.Sys.Tso.SC.Repair.projection
 #print axioms FormLang.Sys.Tso.SC.Repair.repair_spec
 #print axioms FormLang.Sys.Tso.SC.Repair.repair_run
 #print axioms FormLang.Sys.Tso.SC.Repair.body_eq
 #print axioms FormLang.Sys.Tso.SC.Repair.build_spec
+#print axioms FormLang.Sys.Tso.SC.Repair.build_minimal
 #print axioms FormLang.Sys.Tso.SC.Repair.build_sc
 
 def main (args : List String) : IO Unit := do

@@ -70,6 +70,50 @@ theorem insert_spec {p q d} (h : insert d p = some q) :
       all_goals obtain ⟨rfl,rfl⟩ := ha; exact ⟨.keep rel,ok⟩
     | _ => simp [insert] at h
 
+/-- Starting the competitor clean can save at most one fence: after our first
+forced fence the marks agree again, unless a store already reset both. -/
+private theorem insert_bound {p r d q} (alt : Inserts p r) (h : insert d p = some q) :
+    (scan d (r.map TOp.basic) → q.length ≤ r.length) ∧
+    (scan .clean (r.map TOp.basic) → q.length ≤ r.length + 1) := by
+  induction alt generalizing d q with
+  | nil => simp [insert] at h; subst q; simp
+  | @keep p r b _ ih =>
+    obtain ⟨⟨next,need⟩,ha,h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨tail,ht,result⟩ := Option.bind_eq_some_iff.mp h
+    specialize ih ht
+    cases b <;> simp [advance] at ha
+    case ld rd ra =>
+      split at ha <;> obtain ⟨rfl,rfl⟩ := Option.some.inj ha |> Prod.mk.inj
+      · cases result
+        simp [scan, *]
+        exact ⟨ih.1,fun _ => ih.2⟩
+      · cases result
+        simp [scan, *]
+        exact fun _ => ih.1
+    all_goals
+      obtain ⟨rfl,rfl⟩ := ha
+      cases result
+      simp [scan]
+      first | exact ⟨ih.1,ih.2⟩ | exact ⟨ih.1,fun ok => Nat.le_succ_of_le (ih.1 ok)⟩
+  | @guardLoad p r rd ra _ ih =>
+    rw [insert,advance] at h
+    split at h
+    all_goals
+      obtain ⟨_,eq,h'⟩ := Option.bind_eq_some_iff.mp h
+      cases eq
+      obtain ⟨tail,ht,result⟩ := Option.bind_eq_some_iff.mp h'
+      specialize ih ht
+      cases result
+      simp [scan,Mark.permits,Mark.clobber]
+      first | exact ⟨ih.2,fun ok => Nat.le_succ_of_le (ih.2 ok)⟩
+            | exact ⟨ih.1,fun ok => Nat.le_succ_of_le (ih.1 ok)⟩
+
+/-- Minimum number of added fences among scan-passing load guards. Both
+outputs retain the same original operations, so length compares fence cost. -/
+theorem insert_minimal {p r d q} (h : insert d p = some q) (alt : Inserts p r)
+    (ok : scan d (r.map TOp.basic)) : q.length ≤ r.length :=
+  (insert_bound alt h).1 ok
+
 def stmt : List Basic → Stmt
   | [] => .asm []
   | b :: bs => .seq (.basic b) (stmt bs)
@@ -163,6 +207,15 @@ theorem build_spec {m : Sys α} {q bytes} (h : build m = some (q,bytes)) :
   refine ⟨ha,hb,Bool.and_eq_true_iff.mpr ⟨?_,decide_eq_true (by rwa [← body_eq])⟩⟩
   obtain ⟨_,_,hi⟩ := Option.bind_eq_some_iff.mp ha
   exact (insert_spec hi).2
+
+/-- A successful build adds no more fences than any checked load-guard
+placement for the same whole thread, even if that alternative cannot encode. -/
+theorem build_minimal {m : Sys α} {q bytes p r} (h : build m = some (q,bytes))
+    (src : thread m = some p) (alt : Inserts p r) (ok : scan .clean (r.map TOp.basic)) :
+    q.length - p.length ≤ r.length - p.length := by
+  have hi := (build_spec h).1
+  simp [repair,src] at hi
+  exact Nat.sub_le_sub_right (insert_minimal hi alt ok) _
 
 theorem build_sc {c d : Cfg} (src : Th → Sys Unit) (image : Th → List UInt8)
     (h : ∀ t ∈ c.ths, t.buf = [] ∧ ∃ q, build (src t) = some (q,image t) ∧ t.prog = q.map TOp.basic)
