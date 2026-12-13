@@ -172,9 +172,24 @@ limit, kernel selector and supported no-IST gate attributes. Software INT 32
 from ring 3 is rejected. `BootIDT.first` feeds the selected handler PC to
 `deliver` and connects the decoded stub to first dispatch.
 
+## Task register and stack selection
+
+`BootTSS.installed` projects the pinned LGDT operand, GDTR, selector, available
+64-bit TSS descriptor, three base-field patches and successful LTR. The
+hidden task base is `0x1010c0`. `BootTSS.selected` reads the selected job's
+CR3 and derives its stack top and restore address from the paired resume
+instructions. `resume_stack` proves that writing the eight little-endian bytes
+at the unaligned `TR.base+4` gives the correct RSP0 for either job, regardless
+of prior TSS contents. `write_frame` protects every byte outside that range.
+`BootTSS.first` follows the first-job jump and feeds the actual readback to
+`BootIDT.invoke`, without an input hypothesis on the user state's RSP0.
+The regression starts with an invalid zero RSP0, selects jobs A/B/A, checks
+neighboring bytes and rejects a busy, short or wrongly based task descriptor.
+
 This does not simulate every startup instruction. The environment supplies
-successful installation, an unchanged table, valid segment and task state,
-the incoming vector and origin, user selector, paired TSS.RSP0, successful
+successful installation and access, unchanged descriptor and stack metadata
+between resume and delivery, valid segment state, the incoming vector and
+origin, user selector, successful
 hardware delivery, supervisor translation context and hook contracts. Faults
 during hardware pushes and exception stubs with error codes remain outside.
 The regression checks all seven normalized words and rejects an independently
@@ -199,10 +214,10 @@ claims use determinism and induction rather than exhaustive concrete execution.
 Run from the repository root with the Lean toolchain on `PATH`:
 
 ```sh
-lake build FormLang.Architecture.BootIDT
+lake build FormLang.Architecture.BootTSS
 python3 scripts/check-proof.py FormLang/Architecture/BootNative{Execution,Entry,Stop}.lean
 python3 scripts/check-proof.py FormLang/Backend/X64{StackLow,DispatchWrapper}.lean
-python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry,Interrupt,Gate,IDT}.lean scripts/BootNativeExecution.lean
+python3 scripts/check-proof.py FormLang/Architecture/Boot{Wrapped,WrappedEntry,CallSite,ImageEntry,Interrupt,Gate,IDT,TSS}.lean scripts/BootNativeExecution.lean
 lake env lean --run scripts/BootNativeExecution.lean .lake/serverless/paired.elf
 ```
 

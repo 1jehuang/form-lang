@@ -36,6 +36,13 @@ mutation controls (15 IDT-specific). Log: `boot-refinement.UwWXPy7y/idt.log`.
 The projected IDT installation covers timer, yield and exit, not boot-time
 instruction execution, task register installation or delivery faults.
 
+`0458943` passed the 498-job library build and a detached fresh boot gate.
+The accepted task descriptor and resume prefix now supply both jobs' RSP0
+values, including byte-store readback through first IDT delivery. The gate
+passed 10 ring-3 boots and rejected 68 mutations, including 20 new TSS/resume
+controls. Log: `boot-refinement.oVIof3Wj/tss.log`. This models successful
+installation, not full privileged instruction execution or delivery faults.
+
 The gate covers the native dispatcher wrapper, linked call-site bytes, eight
 call-site mutations, native polling progress, wrapped synthesis competitors,
 literal byte translations and mixed stores with peer equality, and fresh
