@@ -125,3 +125,31 @@ contiguous partitions of the sorted patterns. This avoids padding a short
 pattern batch up to the block count of a much longer neighbor. Planning is
 timed. This comparison measures Form's native loop with two drivers, not a
 change in instruction selection. The historical matrix predates planning.
+
+### GPU search results (not CPU benchmark times)
+
+The Intel Arc B390 screens candidate instruction sequences offline. The
+leaderboard still times the actual CPU implementations, without GPU assistance.
+OpenCL event times below exclude setup, transfer and host work.
+
+| Expression | Candidate encodings dispatched | Survivors | GPU kernel time | Proved minimum |
+|---|---:|---:|---:|---:|
+| Boolean mask | 62,500 | 8 | 23.3 µs | 3 gates |
+| Myers Xh | 18,788,136 | 1 | 5.763 ms total | 4 gates |
+
+For Xh, `(((e & p) + p) ^ p) | e`, the four launches cover 1–4 operations
+with reuse of earlier results, two inputs, no constants, and AND, OR, XOR,
+ANDNOT, wrapping ADD and SUB. The GPU prunes duplicate operand orders and dead
+instructions, then rejects candidates that fail any low-nibble input pair.
+Only the existing AND/ADD/XOR/OR sequence survived, so no new speedup is
+claimed. [Lean](../../../FormLang/Experiments/MyersXh.lean) independently
+proves that this sequence works for every 64-bit lane and that no three-op
+program in this model can even match it on `e=305, p=83`. Neither minimum
+implies optimal whole-loop latency or rules out sharing between expressions.
+
+From the repo root, with an OpenCL GPU and driver:
+
+```sh
+uv run --script experiments/levenshtein/xh.py
+scripts/check-proof.py FormLang/Experiments/MyersXh.lean
+```
