@@ -62,7 +62,7 @@ def report(rows):
         or set(sweep) != {str((i, j)) for i in range(8) for j in range(8)}
         or sum(map(len, retests.values())) != 18
         or {k: len(v) for k, v in batches.items()} != {"fixed": 6, "planned": 6}
-        or len(main) + len(skipped) != (27 if extended else 25)
+        or len(main) + len(skipped) != (27 if extended else 25) + int("Zig AVX2 Myers" in main)
         or len(ranking) != len(main) + 94
     ):
         raise ValueError("incomplete leaderboard")
@@ -80,8 +80,12 @@ def report(rows):
         yield f"| — | {name} | {reason} |"
     if extended:
         yield "\nAll three Form AVX2 rows use byte-identical Myers loops and the same batch planner. Each median covers 33 interleaved calls. The plain Sys and asm! rows are the original scalar dynamic programs."
-    if any(r.get("shortcut") == "unary" for r in rows):
+    if any(r.get("shortcut") == "unary" and r["protocol"] == "native" for r in rows):
         yield "\nThe three Form AVX2 rows, mask trials and batch controls include a shared C++ repeated-byte shortcut. It resolves 1,521 of 2,556 pairs by counting bytes. The remaining 1,035 pairs use Form Myers. All preprocessing and result assembly are timed."
+    if "Rust AVX2 Myers" in main:
+        yield "\nRust AVX2 Myers is a standalone Rust implementation. It times the repeated-byte shortcut, adaptive lane planning, profiles, SIMD sweeps and result assembly. Each of 33 measured outputs is checked pairwise against scalar DP."
+    if "Zig AVX2 Myers" in main:
+        yield "\nZig AVX2 Myers uses a Zig four-lane kernel with the same C++ driver and pairwise checks as LLVM IR. Zig without AVX2 in the label is the separate scalar DP baseline."
     yield "\nForm x86!, C++ AVX2 and LLVM IR use Myers. The scalar and Mk SIMD entries use Wagner-Fischer. These are local implementations, not a reproduction of the chart."
     yield "## Form x86! · all 64 mask pairs (Super Optimization search)"
     yield "Row = first mask, column = second mask. Each cell is a 51-call median with planned batches. (0, 0) is the original mask sequence, (0, 4) changes the second mask and (4, 4) changes both. The fastest sweep result is **not** an independent confirmation."

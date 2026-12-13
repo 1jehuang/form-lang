@@ -21,6 +21,10 @@ ROOT = Path(sys.argv[1]).resolve()
 TOOLS = Path(sys.argv[2]).resolve()
 CPU = sys.argv[3]
 selected = set(sys.argv[4:])
+RUST = "Rust AVX2 Myers"
+if "Rust" in selected:
+    selected.remove("Rust")
+    selected.add(RUST)
 if sp.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip() != REV:
     sys.exit("wrong languages revision")
 SRC = ROOT / "levenshtein"
@@ -60,7 +64,7 @@ def run(*args):
     sp.run(args, check=True)
 
 
-def time_row(name, cmd, csv=False, units_per_ms=1):
+def time_row(name, cmd, csv=False, units_per_ms=1, count=3):
     if selected and name not in selected:
         return
     print(name, flush=True)
@@ -75,14 +79,17 @@ def time_row(name, cmd, csv=False, units_per_ms=1):
                 raise ValueError(rows)
         else:
             rows = [line.split() for line in output().splitlines()]
-            if len(rows) != 4 or not all(len(r) == 2 for r in rows):
+            if len(rows) != count + 1 or not all(len(r) == 2 for r in rows):
                 raise ValueError(rows)
         if not all(int(r[-1]) == 554324 for r in rows):
             raise ValueError(rows)
-        samples = [float(r[0]) / units_per_ms for r in rows[-3:]]
+        samples = [float(r[0]) / units_per_ms for r in rows[-count:]]
         timings[name] = statistics.median(samples)
+        origin = ({"validation": "pairwise DP and checksum 554324", "shortcut": "unary",
+                   "compiler": sp.check_output(["rustc", "--version"], text=True).strip()}
+                  if name == RUST else {"validation": "checksum 554324", "upstream": REV})
         history.record(name, median_ms=timings[name], samples_ms=samples, n=len(samples),
-                       validation='checksum 554324', proof='not end-to-end verified', upstream=REV)
+                       proof="not end-to-end verified", **origin)
         print(f"{name}: {statistics.median(samples):.3f} ms {samples}", flush=True)
     except (OSError, sp.SubprocessError, AssertionError, ValueError) as exc:
         if (
@@ -151,17 +158,9 @@ run(
     "-o",
     "swift-run",
 )
-if not (SRC / "rust/target/release/run").exists():
-    run(
-        "cargo",
-        "build",
-        "--release",
-        "--manifest-path",
-        SRC / "rust/Cargo.toml",
-        "--bin",
-        "run",
-    )
-if not selected or selected.intersection({"LLVM IR", "ASM AVX-512"}):
+if not selected or selected.intersection({"LLVM IR", "ASM AVX-512", "Zig AVX2 Myers"}):
+    run(TOOLS / "ziglang/zig", "build-obj", "-O", "ReleaseFast", "-mcpu=x86_64_v3",
+        "-femit-bin=zig_simd.o", HERE / "zig_simd.zig")
     run("clang", "-mavx2", "-O3", "-c", HERE / "myers.ll", "-o", "myers.o")
     run("gcc", "-DTEST_NARROW", "-c", HERE / "wide.S", "-o", "narrow.o")
     run("gcc", "-O3", "-c", SRC / "c/levenshtein.c", "-o", "ref.o")
@@ -173,12 +172,14 @@ if not selected or selected.intersection({"LLVM IR", "ASM AVX-512"}):
         "-mpopcnt",
         HERE / "vectors.cpp",
         HERE / "wide.S",
+        "zig_simd.o",
         "myers.o",
         "narrow.o",
         "ref.o",
         "-o",
         "vectors",
     )
+    time_row("Zig AVX2 Myers", pin + ["./vectors", "zig"] + words)
     time_row("LLVM IR", pin + ["./vectors", "llvm"] + words)
     time_row("ASM AVX-512", pin + ["./vectors", "wide"] + words)
 if not selected or selected.intersection({"Mk scalar", "Mk SIMD"}):
@@ -189,7 +190,6 @@ if not selected or selected.intersection({"Mk scalar", "Mk SIMD"}):
         time_row(label, pin + ["./mk-run", mode] + words, units_per_ms=1_000_000)
 for name, exe in [
     ("C", "./c-run"),
-    ("Rust", SRC / "rust/target/release/run"),
     ("Swift", "./swift-run"),
 ]:
     time_row(name, pin + [exe, "1", "1", "words"], csv=True)
@@ -235,6 +235,12 @@ time_row(
 )
 time_row("Python", pin + ["python3", "timer.py"] + words)
 time_row("Ruby", container + ["ruby", "/src/timer.rb"] + words)
+# Keep the fastest contenders close in time. The executable measures only
+# distance computation, not file parsing, validation, or process startup.
+if not selected or RUST in selected:
+    run("rustc", "--edition=2021", "-O", "-C", "target-cpu=native",
+        HERE / "rust_simd.rs", "-o", "rust-simd")
+    time_row(RUST, pin + ["./rust-simd", "words"], count=33)
 if not selected or "Form" in selected:
     result = sp.check_output(pin + [HERE.parent / "run.sh", work / "words"], text=True,
                              env=dict(os.environ, LEV_PARENT_RUN=history.run_id, LEV_HISTORY=str(LOG)))
@@ -244,7 +250,7 @@ if not selected or "Form" in selected:
     native_rows = re.findall(r"^(.+?) median ([0-9.]+) ms", result, re.MULTILINE)
     for label, ms in native_rows:
         timings[label] = float(ms)
-    if len(native_rows) != 8 or (not selected and len(timings) + len(skipped) != 27):
+    if len(native_rows) != 8 or (not selected and len(timings) + len(skipped) != 28):
         failed.append("incomplete matrix")
 print("| Implementation | Median ms |\n|---|---:|")
 for name in sorted(timings, key=timings.get):

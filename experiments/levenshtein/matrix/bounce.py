@@ -26,6 +26,7 @@ STYLE = {
     "Mk SIMD": (2, "#00b49d", "Mk"),
     "ObjC": (8, "#fc803c", "O"),
     "Rust": (7, "#351307", "R"),
+    "Rust AVX2": (7, "#351307", "R"),
     "ASM x86-64": (1, "#8144ea", "64"),
     "C++ scalar": (6, "#0962a3", "C++"),
     "Swift": (9, "#ea861d", "S"),
@@ -35,6 +36,7 @@ STYLE = {
     "Form x86!": (None, "#e28924", None),
     "Form Sys": (None, "#1c91a8", None),
     "Form asm!": (None, "#a94fc5", None),
+    "Zig AVX2": (5, "#f58c23", "Z"),
     "Zig": (5, "#ffad00", "Z"),
     "Deno": (11, "#060509", "D"),
     "Bun compiled": (13, "#f6d8c4", "B"),
@@ -80,7 +82,9 @@ def entries(group, report=None):
     ):
         rows.append(("Form " + surface, float(ms)))
     rows.sort(key=lambda row: row[1])
-    if len(rows) != 26 or set(STYLE) != {n for n, _ in rows}:
+    # Historical reports use scalar Rust. Exactly one Rust lane in either version.
+    names = {"Rust" if n == "Rust AVX2" else n for n, _ in rows}
+    if len(rows) != len(names) or set(STYLE) - {"Rust AVX2", "Zig AVX2"} != names - {"Zig AVX2"}:
         raise ValueError("unexpected leaderboard")
     return [
         (n, ms)
