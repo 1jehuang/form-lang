@@ -1,11 +1,11 @@
 import FormLang.Stage2.NativeBootBytes
 import FormLang.Stage2.NativeBootStub
-import FormLang.Stage2.NativeMonitor
+import FormLang.Stage2.NativeReport
 import FormLang.Stage2.NativeAccess
 import FormLang.Stage2.NativeSafetyKernel
 
-/-! Cold start of the generated RV64 compiler, through the first seven
-instructions of its monitor. The trap transition models a supervisor ECALL
+/-! Cold start of the generated RV64 compiler, through its monitor
+report and poweroff request. The trap transition models a supervisor ECALL
 with no intervening interrupts. Monitor UART writes are not Form RAM accesses. -/
 namespace FormLang.Stage2.NativeBootstrap
 open Backend.Rv64 NativeBootStub
@@ -30,6 +30,8 @@ def MachineRun (file : Artifact.Bytes) (counter : Nat) (u : RSt) : Prop :=
     RSteps P 0 t.cpu 5554 v n ∧ fetchR P 5554 = some .ecall ∧
     NativeMonitor.Steps trapCode (trapCSR t n) 0 v 142 u 7 ∧
     u.mem = v.mem ∧ u.rd 11 = UART_PA ∧
+    (∃ last, NativeReport.Run 142 u 199 last
+      (NativeReport.output (wr ((trapCSR t n CSR_MINSTRET : Int) - t.csr CSR_MSCRATCH)))) ∧
     output (targetMemory GP_VA u) = file ∧
     Commit (targetMemory GP_VA u) selfText.length file
 
@@ -40,13 +42,16 @@ private theorem linked_generation {P : List RInstr} (size : P.length * 4 ≤ 0xe
     MachineGeneration (compilerImage P).data.toList counter := by
   obtain ⟨code,v,n,dec,exec,halt,bytes,commit⟩ := g
   obtain ⟨t,start,ready⟩ := boot_correct (cold selfText) counter
-  obtain ⟨u,dispatch,_,uart,_,_,mem⟩ := NativeMonitor.handler_dispatch (trapCSR t n) v
+  obtain ⟨u,dispatch,delta,uart,_,_,mem⟩ := NativeMonitor.handler_dispatch (trapCSR t n) v
   have changed : targetMemory GP_VA u = targetMemory GP_VA v := by
     funext a; unfold targetMemory; rw [mem]
   refine ⟨u,_,_,code,t,n,v,reload_boot P size,reload_handler P size,reload_tables P size,
-    dec,start,ready,?_,halt,?_,mem,uart,?_,?_⟩
+    dec,start,ready,?_,halt,?_,mem,uart,?_,?_,?_⟩
   · rw [ready.entry]; exact exec
   · exact dispatch
+  · obtain ⟨last,report⟩ := NativeReport.success u uart (by rw [delta]; unfold wr; omega)
+    rw [delta] at report
+    exact ⟨last,report⟩
   · rw [changed]; exact bytes
   · rw [changed]; exact commit
 
@@ -104,7 +109,7 @@ theorem twice_of_safe (safe : ReachableSafe seedCode Resource.memoryEnd 0 (initi
   obtain ⟨img,eq,gen⟩ := machine_of_safe safe
   obtain ⟨u,exec⟩ := gen first
   have firstRun := exec
-  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,out,commit⟩ := exec
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,out,commit⟩ := exec
   refine ⟨img,u,eq,firstRun,out,?_,by rw [out]; exact gen second⟩
   intro prior
   rw [out,commit prior _ true,ite_eq_left ⟨rfl,rfl⟩]

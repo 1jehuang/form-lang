@@ -1,6 +1,6 @@
 import Lean
-import FormLang.Stage2.NativeSelfHosting
-import FormLang.Stage2.NativePhysical
+import FormLang.Stage2.NativeFileHandoff
+import FormLang.Stage2.NativeFailureSafe
 import FormLang.Stage2.NativeBranchBounds
 import FormLang.Stage2.NativePatchProof
 import FormLang.Stage2.NativeElfProof
