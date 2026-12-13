@@ -11,7 +11,7 @@ are timed on CPU. Progress goes to stderr and the report goes to stdout.
 # From experiments/levenshtein/matrix
 ./all.sh "$cache/languages" "$cache/tools" 3 > my-run.md
 # Rebuild the checked-in report without running benchmarks:
-python3 leaderboard.py f737868c5bc3437b88fbf019b91ad0df
+python3 leaderboard.py a6bea7834fa148b29ff01f8047ee8bf1
 ```
 
 The [video archive](FORM-RACE.md) automatically saves each new record or validated
@@ -62,7 +62,7 @@ installs Zig, Mk and Bun in the cache, and builds `form-lev-tools:24.04` for Go,
 Objective-C/GNUstep, PHP and Ruby. No system package install. The host also
 needs Python 3, Node, Deno, Swift, Cargo/rustc, GCC/G++, Clang 21, taskset and the Form toolchain.
 The `Rust` selector builds the independent `Rust (edlib)` row from the locked
-`rust-public/` manifest. Set `CARGO` to the Cargo executable if necessary.
+`rust-public/` manifest. Set `CARGO` to the Cargo executable if necessary. To reuse an existing build of the same scorer, set `LEV_RUST_BINARY` to its absolute path. The latest run used this path and logged the SHA-256 digest.
 Pass optional row names such as `'LLVM IR' 'ASM AVX-512' Form` to limit timed runs
 (`Form` includes all eight rows from the native harness). Builds still require
 all compilers. The container runs without networking with read-only inputs.

@@ -17,6 +17,9 @@ from lev_history import History, LOG
 REV = "48fce55eef1aab3d88cbc969ae0824d6fca31fcc"
 if len(sys.argv) < 4:
     sys.exit("usage: compare.py LANGUAGES_CHECKOUT TOOLS_DIRECTORY CPU [ROW ...]")
+RUST_BINARY = os.environ.get("LEV_RUST_BINARY")
+if RUST_BINARY:
+    RUST_BINARY = Path(RUST_BINARY).resolve(strict=True)
 ROOT = Path(sys.argv[1]).resolve()
 TOOLS = Path(sys.argv[2]).resolve()
 CPU = sys.argv[3]
@@ -88,6 +91,9 @@ def time_row(name, cmd, csv=False, units_per_ms=1, count=3):
         origin = ({"validation": "pairwise DP and checksum 554324", "crate": "rust-edlib 0.7.1", "api": "distance_with_hint(max_len)",
                    "compiler": sp.check_output(["rustc", "--version"], text=True).strip()}
                   if name == RUST else {"validation": "checksum 554324", "upstream": REV})
+        if name == RUST and RUST_BINARY:
+            origin.pop("compiler", None)
+            origin["prebuilt_sha256"] = hashlib.sha256(RUST_BINARY.read_bytes()).hexdigest()
         if name == "Zig AVX2 Myers":
             origin = {"validation": "pairwise DP and checksum 554324",
                       "compiler": sp.check_output([TOOLS / "ziglang/zig", "version"], text=True).strip(),
@@ -243,13 +249,17 @@ time_row("Ruby", container + ["ruby", "/src/timer.rb"] + words)
 # distance computation, not file parsing, validation, or process startup.
 if not selected or RUST in selected:
     # Keep compilation outside timing; use only the independent public scorer.
-    target = work / "public-target"
-    sp.run(
-        [os.environ.get("CARGO", "cargo"), "build", "--release", "--locked",
-         "--manifest-path", HERE / "rust-public/Cargo.toml", "--target-dir", target],
-        env=dict(os.environ, RUSTFLAGS="-C target-cpu=native"), check=True,
-    )
-    time_row(RUST, pin + [target / "release/rust-public-lev", "words", "rust-edlib-hint"], count=33)
+    if RUST_BINARY:
+        executable = RUST_BINARY
+    else:
+        target = work / "public-target"
+        sp.run(
+            [os.environ.get("CARGO", "cargo"), "build", "--release", "--locked",
+             "--manifest-path", HERE / "rust-public/Cargo.toml", "--target-dir", target],
+            env=dict(os.environ, RUSTFLAGS="-C target-cpu=native"), check=True,
+        )
+        executable = target / "release/rust-public-lev"
+    time_row(RUST, pin + [executable, "words", "rust-edlib-hint"], count=33)
 if not selected or "Form" in selected:
     result = sp.check_output(pin + [HERE.parent / "run.sh", work / "words"], text=True,
                              env=dict(os.environ, LEV_PARENT_RUN=history.run_id, LEV_HISTORY=str(LOG)))

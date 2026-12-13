@@ -46,14 +46,21 @@ lake env lean --run experiments/levenshtein/CheckSimd.lean
 
 See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
 
+### GPU-discovered asymmetric state encoding
+
+The [representation search](discovery/README.md) found that the two edge
+orientations can use different two-bit codes. This is now the default for
+Form. It reduced matched CPU 1 times by 9.6% and 8.5%. The joint update below
+is the previous control, not the current horizontal encoding.
+
 ### Optimization sweep: what helped
 
-* **Joint update (adopted).** [The two horizontal masks](joint/README.md)
+* **Joint update (previous default).** [The two horizontal masks](joint/README.md)
   reuse `Eq & Pv` and the lane sum instead of materializing `Xh`. This keeps
   eight operations but shortens both dependency chains. [Lean checks the
   Boolean identity](../../FormLang/Experiments/MyersJoint.lean) for arbitrary
   256-bit vectors, not assembly execution or cycle counts. The old mask
-  sweep below predates this change. The default remains pair `(4,4)`, but
+  sweep below predates this change. The symmetric control uses pair `(4,4)`, but
   its first mask now takes `Pv | Eq`, the sum, and `Mv` as inputs.
 * **Symmetry.** [Cyclic profile reuse](symmetry/README.md) saved about 5% on
   88 words but cost about 21% on 72. The smaller group loses four-stream

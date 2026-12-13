@@ -7,6 +7,7 @@ from itertools import permutations, product, combinations
 from pathlib import Path
 from statistics import median
 from time import perf_counter
+import argparse
 import sys
 import numpy as np
 import pyopencl as cl
@@ -85,7 +86,17 @@ def verify_costs(tables):
     return [costs.get((tuple(sorted(t[:2])),tuple(sorted(t[2:]))),7) for t in tables]
 
 
-def main():
+def formula(solution):
+    ops,outputs = solution
+    r = ['a','b','x','1']
+    for op,i,j in ops:
+        u,v = r[i],r[j]
+        r.append(f'({u}{OPS[op]}{v})' if op < 3 else
+                 f'(~{u}&{v})' if op == 3 else f'({u}&~{v})')
+    return tuple(r[i] for i in outputs)
+
+
+def main(benchmark):
     states = specification()
     tables = [encode(a,[0,0,1,1,2,2])+encode(b,states) for a,b in product(CODES,repeat=2)]
     # Wire renaming preserves cost. Search one representative per unordered
@@ -99,18 +110,19 @@ def main():
     ctx = cl.Context([gpu])
     q = cl.CommandQueue(ctx,properties=cl.command_queue_properties.PROFILING_ENABLE)
     source = (HERE/'transfer.cl').read_text()
-    kernels = [cl.Program(ctx,source).build(options=f'-DCOMPACT={i}').synth for i in (0,1)]
+    modes = [0,1,2] if benchmark else [2]
+    kernels = {i:cl.Program(ctx,source).build(options=f'-DCOMPACT={i}').synth for i in ({0,1} if benchmark else {1})}
     print(gpu.name,flush=True)
     full = np.array(tables,np.uint8)
     tasks = [full,full,unique]
-    inputs = [cl.Buffer(ctx,cl.mem_flags.READ_ONLY|cl.mem_flags.COPY_HOST_PTR,hostbuf=t) for t in tasks]
+    inputs = {i:cl.Buffer(ctx,cl.mem_flags.READ_ONLY|cl.mem_flags.COPY_HOST_PTR,hostbuf=tasks[i]) for i in modes}
     keys = np.empty(len(full),np.uint32)
     out = cl.Buffer(ctx,cl.mem_flags.READ_WRITE,keys.nbytes)
     results = [None]*3
     times = [[],[],[]]
     sizes = [64*100*144,30*50*75,30*50*75]
-    for trial in range(8):
-        for i in (range(3) if trial%2==0 else reversed(range(3))):
+    for trial in range(8 if benchmark else 1):
+        for i in (modes if trial%2==0 else reversed(modes)):
             start = perf_counter()
             ids = keys[:len(tasks[i])]
             cl.enqueue_fill_buffer(q,out,np.uint32(0xffffffff),0,ids.nbytes)
@@ -120,20 +132,31 @@ def main():
             if results[i] is not None and not np.array_equal(results[i],ids):
                 raise ValueError('nondeterministic witness')
             results[i] = ids.copy()
-            if trial>=2:
+            if not benchmark or trial>=2:
                 times[i].append(((ev.profile.end-ev.profile.start)/1e6,elapsed))
-    expected = verify_costs(tables)
-    solutions = []
+    expected = verify_costs(tables) if benchmark else (results[2]>>29)[inverse]
     h = History('encoding-search')
-    for i,name in enumerate(['dense','compact','compact-symmetry']):
+    for i in modes:
+        name = ['dense','compact','compact-symmetry'][i]
         costs = results[i]>>29
         if not np.array_equal(costs[inverse] if i==2 else costs,expected):
             raise ValueError('GPU and independent BFS costs disagree')
-        solutions.append([decode(int(k),i!=0,t.tolist()) for k,t in zip(results[i],tasks[i])])
+        for k,t in zip(results[i],tasks[i]):
+            decode(int(k),i!=0,t.tolist())
         ms,host = map(median,zip(*times[i]))
         print(name,ms,'ms kernel',host,'ms dispatch')
         h.record(name,gpu=gpu.name,kernel_ms=ms,dispatch_ms=host,candidates=sizes[i]*len(tasks[i]),
-                 n=len(times[i]),samples_ms=[k for k,_ in times[i]],validation='truth tables + independent BFS')
+                 n=len(times[i]),samples_ms=[k for k,_ in times[i]],validation='truth tables + independent BFS' if benchmark else 'truth tables')
+    # Undo source/output column permutations before printing each formula.
+    def solution(index):
+        t = tables[index]
+        ops,outputs = decode(int(results[2][inverse[index]]),True,canonical[index])
+        def wire(x):
+            return 1-x if x<2 and t[0]>t[1] else x
+        ops = [(op,wire(i),wire(j)) for op,i,j in ops]
+        if t[2]>t[3]:
+            outputs = outputs[::-1]
+        return formula((ops,outputs))
     costs = np.array(expected).reshape(24,24)
     print('cost counts (7 means >4)',np.unique(costs,return_counts=True))
     print('minimum same encoding',2*min(costs.diagonal()))
@@ -141,8 +164,10 @@ def main():
     for i,a in enumerate(CODES):
         for j,b in enumerate(CODES):
             if costs[i,j]+costs[j,i] == best and i<j:
-                print(a,b,solutions[1][24*i+j],solutions[1][24*j+i])
+                print(a,b,solution(24*i+j),solution(24*j+i))
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--benchmark',action='store_true',help='time all modes and independently verify costs')
+    main(parser.parse_args().benchmark)

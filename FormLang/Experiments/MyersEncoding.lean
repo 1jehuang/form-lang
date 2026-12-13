@@ -65,4 +65,62 @@ theorem no_two (op q : BitVec 2) (i j k l : BitVec 4) :
   unfold gate input target
   bv_decide
 
+/-- For each input column, its target is the same encoding applied to
+    the new state. Index 0 denotes the singleton -1, 1 denotes 0, 2 denotes
+    +1, and 3..5 their complements. -/
+def sameTarget (i : BitVec 4) : T :=
+  if i == 0 then 32 else if i == 1 then 24 else if i == 2 then 7 else
+  if i == 3 then 31 else if i == 4 then 39 else 56
+
+def source (i : BitVec 3) (a b u v : T) :=
+  if i == 0 then a else if i == 1 then b else if i == 2 then 42 else
+  if i == 3 then 63 else if i == 4 then u else if i == 5 then v else 0
+
+/-- Reusing the same encoding costs at least four gates per transfer. -/
+theorem no_symmetric_three (x y : BitVec 4) (hx : x < 6) (hy : y < 6)
+    (diff : x ≠ y) (independent : input x 0 ≠ ~~~(input y 0))
+    (p q r : BitVec 2) (i j k l m n : BitVec 3) :
+    let f := fun i => source i (input x 0) (input y 0)
+    let u := gate p (f i 0 0) (f j 0 0)
+    let v := gate q (f k u 0) (f l u 0)
+    let w := gate r (f m u v) (f n u v)
+    let found := fun a => a = u ∨ a = v ∨ a = w
+    ¬ (found (sameTarget x) ∧ found (sameTarget y)) := by
+  unfold gate source input sameTarget at *
+  bv_decide
+
+/-- Truth-table witnesses: one-hot code in both directions, then the two
+    directions of the asymmetric cycle. The merged bit is 0b101010. -/
+theorem witnesses :
+    let m : T := 3
+    let p : T := 48
+    let x : T := 42
+    let a : T := 15
+    let b : T := 3
+    (gate 0 p x = 32 ∧ gate 1 m (gate 3 p (gate 2 x 63)) = 7) ∧
+    (gate 3 m (gate 1 p x) = 56 ∧ gate 0 p x = 32) ∧
+    (gate 3 a x = 32 ∧ gate 3 (gate 3 b x) a = 7) := by decide
+
+/-- Horizontal zero or negative is represented by the first bit. The
+    second bit implies the first; this invariant makes the final ANDNOT legal. -/
+theorem verticalPacked (a b x : BitVec 256) (valid : b &&& a = b) :
+    (~~~a &&& x, ~~~(~~~b &&& x) &&& a) =
+    (x &&& ~~~a, ~~~(x ||| ~~~a) ||| b) := by
+  apply Prod.ext <;> simp only <;> bv_decide
+
+/-- Starting with disjoint Pv and Mv, the horizontal output encodes a
+    valid delta, and the vertical update restores disjoint vertical masks. -/
+theorem invariant (p m e s a b x : BitVec 256) (disjoint : p &&& m = 0)
+    (valid : b &&& a = b) :
+    let lo := ~~~m &&& (p ||| e ||| s)
+    let hi := (e &&& p) ||| (~~~s &&& p)
+    hi &&& lo = hi ∧ ((~~~a &&& x) &&& (~~~(~~~b &&& x) &&& a)) = 0 := by
+  bv_decide
+
+theorem inject32 (p c : BitVec 32) (hc : c = 0 ∨ c = 1) :
+    ((~~~p + ~~~p) ||| (c ^^^ 1)) = ~~~((p+p) ||| c) := by bv_decide
+
+theorem inject16 (p c : BitVec 16) (hc : c = 0 ∨ c = 1) :
+    ((~~~p + ~~~p) ||| (c ^^^ 1)) = ~~~((p+p) ||| c) := by bv_decide
+
 end FormLang.MyersEncoding
