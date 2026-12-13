@@ -100,3 +100,48 @@ theorem emitChunk_safe (c : Chunk) (s : MSt) (hv : Valid c.2)
     (h : c.1 + value s c.2 < 2^64) (room : s.regs 2 < Resource.memoryEnd) :
     Run (emitChunkStmt c) s (srun (emitChunkStmt c) s) :=
   straight_safe _ _ (emitChunk_straight _) (emitChunk_ok c s hv h room)
+
+theorem emitChunks_ok (cs : List Chunk) (s : MSt) (hs : SafeChunks cs)
+    (bound : ∀ w ∈ encoded s cs, w < 2^64) (room : s.regs 2 + cs.length ≤ Resource.memoryEnd) :
+    OK (emitChunksStmt cs) s := by
+  induction cs generalizing s with
+  | nil => exact True.intro
+  | cons c cs ih =>
+    have ht := ((safe_cons c cs).mp hs).2
+    have hv : Valid c.2 := fun f hf =>
+      let hr := hs c (by simp) f hf
+      ⟨hr.2.1, hr.2.2.1⟩
+    rw [encoded, List.forall_mem_cons] at bound
+    rw [List.length_cons] at room
+    rw [emitChunksStmt]
+    refine straight_seq _ _ _ (emitChunk_straight c)
+      (emitChunk_ok c s hv bound.1 (by omega)) (ih _ ht ?_ ?_)
+    · rw [encoded_frame _ ht]
+      exact bound.2
+    · rw [emitChunk_cursor]
+      omega
+
+/-- Safety of the actual dispatch path. Only the space occupied by this opcode's
+    expansion is required, with no precondition on scratch registers. -/
+theorem dispatch_safe (b : Basic) (hb : Supported (.basic b)) (s : MSt)
+    (hr : Ready (.basic b) s) (room : s.regs 2 + (chunks (.basic b)).length ≤ Resource.memoryEnd) :
+    Run dispatchStmt s (brun dispatchStmt s) := by
+  apply run_ok _ _ dispatch_branching
+  cases b <;> simp only [Supported] at hb
+  all_goals try contradiction
+  all_goals
+    simp only [Ready, encode, List.getElem!_cons_zero, List.getElem!_cons_succ] at hr
+    rcases hr with ⟨h3,h4,h5,h6⟩
+    simp only [dispatchStmt, boundedStmt, canonicalStmt, threeStmt, twoStmt,
+      OK, Safe, lrun, execB, upd, h3, h4, h5, h6, ↓reduceIte, Nat.sub_self,
+      Nat.reduceSub, Nat.reduceAdd, Nat.reduceEqDiff, true_and]
+    try simp (disch := omega) only [ite_eq_right]
+    apply emitChunks_ok
+    · simp only [liChunks, addChunks, subChunks, ldChunks, stChunks, fenceChunks,
+        safe_cons, safe_nil, safe_fields_cons, safe_fields_nil]
+      decide
+    · simp [liChunks, addChunks, subChunks, ldChunks, stChunks, fenceChunks, encoded, value,
+        h4, h5, h6] <;> omega
+    · exact room
+
+end FormLang.Stage2.NativeRuntime
