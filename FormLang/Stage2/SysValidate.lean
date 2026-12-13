@@ -130,21 +130,60 @@ theorem checkedFrontend_accept (cs : List Nat) (s : Stmt) (hp : parse cs = some 
   rw [guard_gen] at hg
   exact hg.mono fun out hout => ⟨hout.1, by rw [hout.2]; exact h.1⟩
 
-/-- The counterexample `F F` is now actually rejected by native Sys execution:
-the frontend and guard terminate with nonzero status, for every correctly
-loaded initial machine state. No reference parser runs at runtime. -/
-theorem checkedFrontend_reject_malformed (st : MSt)
-    (hin : At st.mem TXT (Validation.malformed ++ [0])) :
+/-- A token always emits at least one word, even with pending operands. -/
+private theorem token_extends (x : X) (t : Tok) :
+    ∃ ws, (tokStep x t).out = x.out ++ ws ∧ ws ≠ [] := by
+  cases t with
+  | kw k => exact ⟨k.tmpl, rfl, by cases k <;> decide⟩
+  | num v =>
+    simp only [tokStep]
+    split
+    · exact ⟨[v] ++ List.replicate x.Z 0, List.append_assoc _ _ _, by simp⟩
+    · exact ⟨[v], rfl, by simp⟩
+
+private theorem tokens_extend (x : X) (ts : List Tok) :
+    ∃ ws, (tokRun x ts).out = x.out ++ ws ∧ ts.length ≤ ws.length := by
+  induction ts generalizing x with
+  | nil => exact ⟨[], by simp [tokRun]⟩
+  | cons t ts ih =>
+    obtain ⟨head, he, hn⟩ := token_extends x t
+    obtain ⟨tail, ht, hl⟩ := ih (tokStep x t)
+    refine ⟨head ++ tail, ht.trans (by rw [he, List.append_assoc]), ?_⟩
+    have : head.length ≠ 0 := by simpa using hn
+    rw [List.length_append, List.length_cons]
+    omega
+
+/-- For any complete first statement, leftover tokens give a nonzero guard
+status. No syntax or operand constraints are needed on the trailing tokens. -/
+theorem checkedFrontend_reject_suffix {cs : List Nat} {s : Stmt} {rest : List Tok}
+    (hp : parseN (lex cs).length (lex cs) = some (s, rest)) (hne : rest ≠ [])
+    (hz : ∀ c ∈ cs, c ≠ 0) (st : MSt) (hin : At st.mem TXT (cs ++ [0]))
+    (hlen : TXT + cs.length < IN) :
     Runs (Sys.gen checkedFrontend) st fun out => out.regs 23 ≠ 0 := by
   rw [checkedFrontend_gen]
   apply Runs.seq
-  have hf := Validation.front_total_with_end Validation.malformed (by decide) st hin (by decide)
-  rw [Validation.malformed_stream] at hf
+  have hf := Validation.front_total_with_end cs hz st hin hlen
+  obtain ⟨ws, he, hl⟩ := tokens_extend ⟨0, 0, ser s⟩ rest
+  have hw : ws ≠ [] := by
+    rintro rfl
+    simp at hl
+    exact hne hl
+  have stream : (fin cs (none, ⟨0, 0, []⟩)).out = ser s ++ ws := by
+    rw [fin_lex, ← lex, tokRun_parse _ _ _ _ [] hp, List.nil_append]
+    exact he
+  rw [stream] at hf
   refine hf.mono fun mid h => ?_
-  have hg := guard_reject_suffix (.basic .fence) (ser (.basic .fence)) (by decide) mid h.1
+  have hg := guard_reject_suffix s ws hw mid h.1
     (by simpa only [List.length_append, Nat.add_assoc] using h.2)
   rw [guard_gen] at hg
   exact hg.mono fun _ hout => hout.1
+
+/-- Concrete regression: `F F` sets nonzero status in every loaded state. -/
+theorem checkedFrontend_reject_malformed (st : MSt)
+    (hin : At st.mem TXT (Validation.malformed ++ [0])) :
+    Runs (Sys.gen checkedFrontend) st fun out => out.regs 23 ≠ 0 :=
+  checkedFrontend_reject_suffix (s := .basic .fence) (rest := [.kw .F])
+    rfl (by decide) (by decide) st hin (by decide)
 
 /-- The compiled Form ISA image, not just the source evaluator, rejects the
 same malformed text by returning nonzero status. This does not assert an RV64

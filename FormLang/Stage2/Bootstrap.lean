@@ -125,17 +125,52 @@ theorem pipeline_with_length (cs : List Nat) (s : Stmt) (hp : parse cs = some s)
     simpa [recordLen, lrun, execB, upd_apply, hne] using ha i hi
   · simp [recordLen, lrun, execB, upd_apply, hr]
 
-/-- Rejected trailing statements cannot leave a stale successful end pointer.
-This is a concrete native-runtime guard, not a host reference-parser check. -/
-theorem pipeline_reject_trailing (st : MSt)
-    (hin : At st.mem TXT (Validation.malformed ++ [0])) :
+/-- Any first statement followed by extra tokens clears the end pointer.
+This covers arbitrary malformed tails, not just a second valid statement. -/
+theorem pipeline_reject_suffix {cs : List Nat} {s : Stmt} {rest : List Tok}
+    (hp : parseN (lex cs).length (lex cs) = some (s, rest)) (hne : rest ≠ [])
+    (hz : ∀ c ∈ cs, c ≠ 0) (st : MSt) (hin : At st.mem TXT (cs ++ [0]))
+    (hlen : TXT + cs.length < IN) :
     Runs pipeline st fun out => out.mem LENW = 0 := by
   rw [pipeline_code]
-  obtain ⟨mid, _, ev, status⟩ := SysValidate.checkedFrontend_reject_malformed st hin
+  obtain ⟨mid, _, ev, status⟩ := SysValidate.checkedFrontend_reject_suffix hp hne hz st hin hlen
   rw [SysValidate.checkedFrontend_gen] at ev
   obtain ⟨_, failure⟩ := lrun_runs SysCompiler.failureStmt rfl mid
   exact ⟨_, _, .seq ev (.ifz_nz status failure), by
     simp [SysCompiler.failureStmt, lrun, execB, upd_apply, LENW]⟩
+
+/-- Concrete regression for `F F`. -/
+theorem pipeline_reject_trailing (st : MSt)
+    (hin : At st.mem TXT (Validation.malformed ++ [0])) :
+    Runs pipeline st fun out => out.mem LENW = 0 :=
+  pipeline_reject_suffix (s := .basic .fence) (rest := [.kw .F])
+    rfl (by decide) (by decide) st hin (by decide)
+
+/-- Whenever the prefix parser finds a statement, the fetched Form image
+agrees with the all-input parser, including the failure sentinel. This does
+not cover malformed prefixes where `parseN` itself fails. -/
+theorem pipeline_prefix_agreement {cs : List Nat} {s : Stmt} {rest : List Tok}
+    (hp : parseN (lex cs).length (lex cs) = some (s, rest))
+    (hz : ∀ c ∈ cs, c ≠ 0) (st : MSt) (hin : At st.mem TXT (cs ++ [0]))
+    (hlen : TXT + cs.length < IN) :
+    ∃ out cost,
+      StepsF (fetchW (loadImg st.mem OUT (assemble (compile pipeline))) OUT (compile pipeline).length)
+        0 st (compile pipeline).length out cost ∧
+      match parse cs with
+      | none => out.mem LENW = 0
+      | some p => At out.mem OUT (assemble (compile p)) ∧
+          out.mem LENW = OUT + (assemble (compile p)).length := by
+  cases rest with
+  | nil =>
+    have hs : parse cs = some s := by simp [parse, hp]
+    rw [hs]
+    obtain ⟨out, _, ev, post⟩ := pipeline_with_length cs s hs hz st hin hlen
+    exact ⟨out, _, source_to_binary ev OUT, post⟩
+  | cons t ts =>
+    have hs : parse cs = none := by simp [parse, hp]
+    rw [hs]
+    obtain ⟨out, _, ev, post⟩ := pipeline_reject_suffix hp (by simp) hz st hin hlen
+    exact ⟨out, _, source_to_binary ev OUT, post⟩
 
 theorem load_at {m : Nat → Nat} {base : Nat} {xs : List Nat} (h : At m base xs) :
     loadImg m base xs = m := by
