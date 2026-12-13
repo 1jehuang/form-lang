@@ -29,3 +29,11 @@ The general Sys proofs concern the individual primitives; assembly integration
 is tested, not proved. The linker asserts all physical aliases needed by the
 compiled grants. The separate `KBootQuota` check concerns the normal paired
 service, not this related-job fixture.
+
+The same fixture now runs `KOwnedMap` operations from the generated supervisor
+objects. This ledger is separate from the static hardware page tables. Parent
+and child share a tenant partition, not mappings. Reject duplicate issuance,
+a PID mismatch and a frame in the other partition. Revoke before child exit,
+then verify stale mapping tickets cannot unmap a newly issued frame and the
+parent mapping survives. The map and process epochs are distinct. This does
+not implement hardware page-table changes, shootdown or DMA revocation.

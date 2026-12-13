@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-process.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
-lake build FormLang.Backend.X64ServiceWire FormLang.Sys.KSerial FormLang.Sys.KJournal FormLang.Sys.KProcess FormLang.Sys.KBootQuota FormLang.Sys.KClone FormLang.Sys.KPacket FormLang.Sys.KStore FormLang.Backend.X64 FormLang.Backend.X64DispatchPlans >/dev/null
+lake build FormLang.Sys.KOwnedMap FormLang.Sys.KPartition FormLang.Backend.X64ServiceWire FormLang.Sys.KSerial FormLang.Sys.KJournal FormLang.Sys.KProcess FormLang.Sys.KBootQuota FormLang.Sys.KClone FormLang.Sys.KPacket FormLang.Sys.KStore FormLang.Backend.X64 FormLang.Backend.X64DispatchPlans >/dev/null
 lake env lean scripts/kprocess/Audit.lean
 lake env lean --run scripts/kprocess/Emit.lean "$d"
 lake env lean --run scripts/formboot/Dispatch.lean "$d/dispatch.o" >/dev/null
@@ -16,7 +16,7 @@ as --64 --defsym CLONE_FIXTURE=1 -I "$root/scripts/formboot" -o boot.o "$root/sc
 # Keep the standard page layout and user entry bounds, but link these Form
 # routines in supervisor text. Do not touch the pinned paired service ELF.
 sed -e '/ASSERT(DEFINED(form_invoke)/c\    ASSERT(user_entry == 2M, "user entry")\n    ASSERT(dataA == 0x107000 \&\& dataB == 0x111000, "grant aliases")\n    ASSERT(ADDR(.admission) + SIZEOF(.admission) <= 0x180000, "storage overlaps")' "$root/scripts/formboot/kernel.ld" > kernel.ld
-ld -r -o kadmission_process.o clone_arena.o store_parent.o store_child.o send_child.o proc_*.o
+ld -r -o kadmission_process.o clone_arena.o store_parent.o store_child.o send_child.o proc_*.o frame_*.o
 ld -m elf_x86_64 -z max-page-size=4096 -T kernel.ld -o kernel boot.o dispatch.o kadmission_process.o
 objcopy -O elf32-i386 kernel boot.elf
 printf 'F\nP\nW\nB\nA\nFORM BOOT DONE\n' >expected

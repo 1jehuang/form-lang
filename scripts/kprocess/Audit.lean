@@ -1,4 +1,6 @@
 import Lean
+import FormLang.Sys.KOwnedMap
+import FormLang.Sys.KPartition
 import FormLang.Backend.X64ServiceWire
 import FormLang.Sys.KSerial
 import FormLang.Sys.KJournal
@@ -10,7 +12,10 @@ import FormLang.Sys.KBootQuota
 open FormLang.Sys FormLang.Backend.X64
 open Lean in
 run_meta do
-  let targets := #[``Receipt.decoded, ``Receipt.linked, ``Receipt.checked_pair,
+  let targets := #[``KOwnedMap.contract, ``KOwnedMap.Prefix.ownership,
+    ``KOwnedMap.doubleIssue, ``KOwnedMap.revoke, ``KOwnedMap.stale,
+    ``KOwnedMap.otherProcess, ``KPartition.guarded, ``KPartition.wrong_tenant,
+    ``KPartition.parallel, ``KPartition.separation, ``Receipt.decoded, ``Receipt.linked, ``Receipt.checked_pair,
     ``Receipt.checked_wire, ``Receipt.checked_interrupt, ``ServiceWire.resumed,
     ``ServiceWire.wire, ``KSerial.checked, ``KSerial.transmit, ``KSerial.ports,
     ``KSerial.Target.decoded, ``KSerial.Target.emitted,

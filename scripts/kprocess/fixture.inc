@@ -59,6 +59,17 @@ bad:
 .endm
 # Slot 1 metadata lives in private supervisor RAM. r0 carries generation.
 .set PROC, 0x1b0000
+# Separate protected logical mapping ledger. Hardware roots stay static.
+.set LEDGER, 0x1c0000
+.macro frame op, pid, word, generation, expected
+    mov $\pid, %edi
+    xor %esi, %esi
+    mov $\word, %edx
+    mov $\generation, %ecx
+    call frame_\op
+    cmp $\expected, %rax
+    jne failed
+.endm
 .macro proc op, generation, argument, want
     mov $\generation, %edi
     mov $\argument, %esi
@@ -80,6 +91,14 @@ trace:
     cmpq $42, PROC+61*8
     jne failed
     proc reap, 2, 0, 0             # cannot reap twice
+    frame child, 1, 65, 0, 0       # retired mapping epoch
+    frame child, 1, 65, 1, 1
+    frame drop, 1, 65, 0, 0        # stale revoke leaves new grant live
+    cmpq $65, LEDGER+12*8
+    jne failed
+    frame drop, 1, 65, 1, 1
+    cmpq $64, LEDGER+8*8           # parent unchanged by child reuse
+    jne failed
     proc stage, 2, 0, 3
     proc finish, 2, 136, 0         # old handle cannot publish reused slot
     proc finish, 3, 135, 0         # abandon the incomplete stage
@@ -90,6 +109,9 @@ trace:
     mov $'A', %al
     jmp report
 child_exit:
+    frame drop, 1, 65, 0, 1
+    cmpq $0, LEDGER+12*8
+    jne failed
     store 1, child, 0, 0
     cmp $42, %rdx
     jne failed
@@ -116,6 +138,13 @@ spawn:
     mov $168, %ecx
     xor %eax, %eax
     rep stosq
+    mov $LEDGER, %edi
+    mov $80, %ecx
+    rep stosq
+    frame parent, 0, 64, 0, 1
+    frame child, 1, 64, 0, 0       # cannot double-issue the parent's word
+    frame child, 1, 72, 0, 0       # out of the tenant's partition
+    frame child, 0, 65, 0, 0       # forged PID
     mov dataA+256, %rax
     mov %rax, PROC+128*8
     proc stage, 0, 0, 1
@@ -135,6 +164,7 @@ spawn:
     jne failed
     cmpq $41, dataB+256
     jne failed
+    frame child, 1, 65, 0, 1
     proc finish, 2, 136, 1
     cmpq $41, PROC+144*8           # cloned supervisor context
     jne failed
