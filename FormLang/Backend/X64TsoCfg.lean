@@ -140,13 +140,13 @@ def Fits (t : Control.Cpu) (m : Nat → Nat) : Prop :=
   ∀ o, t.image[t.pc]? = some (.effect o) →
     Supported o ∧ EffectFits o t.regs t.buf m
 
-private theorem fetch_start (p pc r b z) :
+theorem fetch_start (p pc r b z) :
     fetch ⟨lower p,offset p pc,r,b,z⟩ =
       (p[pc]?).map (fun i => firstCode p pc i) := by
   simp only [fetch,fetchX,Int.natCast_nonneg,ite_true,Int.toNat_natCast,lower]
   simpa using lookup_from p p 0 pc
 
-private theorem fetch_tested {p pc a target r b z}
+theorem fetch_tested {p pc a target r b z}
     (h : p[pc]? = some (.branchZero a target)) :
     fetch ⟨lower p,(offset p pc : Int)+1,r,b,z⟩ =
       some (.jz ((offset p target : Int) - (offset p pc + 1))) := by

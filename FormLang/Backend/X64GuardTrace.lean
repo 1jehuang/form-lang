@@ -85,4 +85,55 @@ theorem compile_trace {s xs} (tr : Prefix.Trace Step (compileMachine (transform 
   obtain ⟨ss,source,guarded⟩ := restore s us walk pairs
   exact ⟨ss,source,compose guarded native⟩
 
+private theorem at_load {s v rd ra} (rel : Match s v) (ld : fetch v = some (.ld rd ra)) :
+    s.image[s.pc]? = some (.effect (.basic (.ld rd ra))) ∧ v.buf = s.buf := by
+  cases rel with
+  | tested h => rw [fetch_tested h] at ld; cases ld
+  | start =>
+    rw [fetch_start] at ld
+    obtain ⟨i,hi,eq⟩ := Option.map_eq_some_iff.mp ld
+    refine ⟨?_,rfl⟩
+    cases i with
+    | effect op =>
+      cases op with
+      | basic b => cases b <;> cases eq; exact hi
+      | _ => cases eq
+    | _ => cases eq
+
+private theorem reachable {g gs} (run : Prefix.Trace SampleStep g gs) :
+    ∀ d ∈ gs, Control.Run g d := by
+  induction run with
+  | stop => intro d hd; cases List.mem_singleton.mp hd; exact .refl _
+  | next h _ ih =>
+    intro d hd
+    rcases List.mem_cons.mp hd with rfl | hd
+    · exact .refl _
+    · rcases h with rfl | h
+      · exact ih d hd
+      · exact .step h (ih d hd)
+
+/-- Every CPU at every native load in any guarded trace has an empty FIFO.
+The source safety theorem needs empty initial queues, but not a bound on
+loop visits or on the time between issue and publication. -/
+theorem load_drained {s xs} (tr : Prefix.Trace Step (compileMachine (transform s)) xs)
+    (inv : Control.Inv s) (empty : ∀ u ∈ s.cpus, u.buf = [])
+    {x} (seen : x ∈ xs) {v} (cpu : v ∈ x.cpus) {rd ra} (ld : fetch v = some (.ld rd ra)) :
+    v.buf = [] := by
+  obtain ⟨gs,run,alignment⟩ := TsoCfg.compile_trace tr (transform_inv inv)
+  obtain ⟨g,hg,rel⟩ := alignment.right_mem x seen
+  obtain ⟨i,hi,rfl⟩ := List.mem_iff_getElem.mp cpu
+  have hgi : i < g.cpus.length := rel.len.symm ▸ hi
+  obtain ⟨load,buf⟩ := at_load (rel.cpu i hgi hi) ld
+  have reach := reachable run g hg
+  have member := List.getElem_mem hgi
+  have image : g.cpus[i].image ∈ (transform s).cpus.map Control.Cpu.image := by
+    rw [← Control.run_images reach]; exact List.mem_map_of_mem member
+  obtain ⟨u,hu,eq⟩ := List.mem_map.mp image
+  obtain ⟨source,_,rfl⟩ := List.mem_map.mp hu
+  rw [buf]
+  apply place_safe reach _ member (p := source.image) eq.symm load
+  intro w hw
+  obtain ⟨t,ht,rfl⟩ := List.mem_map.mp hw
+  exact empty t ht
+
 end FormLang.Backend.X64.TsoCfg.GuardTrace

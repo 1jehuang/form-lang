@@ -54,7 +54,7 @@ theorem replay : ∃ ss, Prefix.Trace Sample source ss ∧ Prefix.Aligned Observ
 
 open Lean in
 run_meta do
-  for n in #[``transform_inv, ``observations, ``GuardTrace.compile_trace, ``replay] do
+  for n in #[``transform_inv, ``observations, ``GuardTrace.compile_trace, ``GuardTrace.load_drained, ``replay] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
