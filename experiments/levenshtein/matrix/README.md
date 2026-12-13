@@ -178,3 +178,14 @@ From the repo root, with an OpenCL GPU and driver:
 uv run --script experiments/levenshtein/xh.py
 scripts/check-proof.py FormLang/Experiments/MyersXh.lean
 ```
+
+### Xh search engine: compact survivor IDs
+
+On the Arc B390, ten alternating warm trials per version after two warmups
+per version, all four sizes combined, compared with the dense output in
+`251ccbe`. Median host dispatch through decoded ID lists fell from 42.62 ms
+to 3.74 ms (11.4×). Median summed kernel times were 2.78 and 2.77 ms.
+The largest readback dropped from 18,662,400 bytes to 260 bytes, removing
+the host array scan. Both returned only ID 15159132 every time. These
+measurements exclude initialization, compilation, history writes and CPU
+benchmarking. They do not measure the speed of Levenshtein itself.

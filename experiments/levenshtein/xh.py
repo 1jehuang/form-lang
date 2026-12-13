@@ -4,6 +4,7 @@
 # ///
 """GPU synthesis of the Myers Xh recurrence. Hits require 64-bit verification."""
 from pathlib import Path
+from time import perf_counter
 import numpy as np
 import pyopencl as cl
 from lev_history import History
@@ -21,6 +22,20 @@ def decode(code, count):
     return seq
 
 
+def dispatch(queue, screen, size, count):
+    # This search expects at most one hit. Keep room for unexpected hits
+    # without copying and scanning one byte per candidate on the host.
+    hits = np.zeros(65, dtype=np.uint32)
+    buf = cl.Buffer(queue.context, cl.mem_flags.READ_WRITE | cl.mem_flags.COPY_HOST_PTR,
+                    hostbuf=hits)
+    ev = screen(queue, (size,), None, buf, np.uint32(count), np.uint32(len(hits)-1))
+    cl.enqueue_copy(queue, hits, buf).wait()
+    total = int(hits[0])
+    if total >= len(hits):
+        raise RuntimeError(f'GPU returned {total} hits, exceeding output capacity')
+    return sorted(hits[1:total+1].tolist()), (ev.profile.end-ev.profile.start)/1e6
+
+
 def search():
     history = History('xh')
     gpu = next((d for p in cl.get_platforms() for d in p.get_devices(cl.device_type.GPU)), None)
@@ -33,12 +48,10 @@ def search():
     size = 1
     for count in range(1, 5):
         size *= 6 * (count+1)**2
-        flags = np.empty(size, dtype=np.uint8)
-        buf = cl.Buffer(ctx, cl.mem_flags.WRITE_ONLY, size)
-        ev = screen(queue, (size,), None, buf, np.uint32(count))
-        cl.enqueue_copy(queue, flags, buf).wait()
-        ids = np.flatnonzero(flags).tolist()
-        print(count, size, len(ids), (ev.profile.end-ev.profile.start)/1e6, 'ms kernel')
+        start = perf_counter()
+        ids, kernel_ms = dispatch(queue, screen, size, count)
+        dispatch_ms = (perf_counter()-start)*1000
+        print(count, size, len(ids), kernel_ms, 'ms kernel', dispatch_ms, 'ms dispatch to IDs')
         for code in ids:
             print(code, decode(code, count))
         # Commutative operands are ordered by register number in the kernel.
@@ -46,7 +59,7 @@ def search():
         expected = [reference] if count == 4 else []
         matches = [decode(code, count) for code in ids] == expected
         history.record(f'Xh {count} gates', gpu=gpu.name, candidates=size, survivors=len(ids),
-                       kernel_ms=(ev.profile.end-ev.profile.start)/1e6, reference_match=matches,
+                       kernel_ms=kernel_ms, dispatch_ms=dispatch_ms, reference_match=matches,
                        proof='MyersXh: isolated four-gate minimum, not GPU code')
         if not matches:
             raise RuntimeError('GPU survivors differ from the reference search')

@@ -11,11 +11,10 @@ inline ulong eval_op(uint op, ulong a, ulong b) {
     }
 }
 
-__kernel void screen_xh(__global uchar *hits, uint count) {
+__kernel void screen_xh(__global uint *hits, uint count, uint capacity) {
     uint id = get_global_id(0), code = id;
     uint x[4], y[4], op[4];
     uint used = 0;
-    hits[id] = 0;
     for (uint i = 0; i < count; ++i) {
         uint n = i + 2;
         op[i] = code % 6; code /= 6;
@@ -37,5 +36,7 @@ __kernel void screen_xh(__global uchar *hits, uint count) {
         ulong target = (((e & p) + p) ^ p) | e;
         if ((r[count+1] ^ target) & 15) return;
     }
-    hits[id] = 1;
+    // Slot zero counts every match, even if the host must reject overflow.
+    uint slot = atomic_inc(hits);
+    if (slot < capacity) hits[slot + 1] = id;
 }
