@@ -1,14 +1,17 @@
 """Boot two bounded bytecode invocations, never arbitrary native payloads."""
 from argparse import ArgumentParser
+from contextvars import ContextVar
 from pathlib import Path
 import os
-import signal
 import struct
 import sys
 import subprocess
 import tempfile
+from contextlib import ExitStack
 
 ROOT = Path(__file__).resolve().parents[2]
+# Scoped to the synchronous invocation, including wrapped boot callbacks.
+lane_lock = ContextVar('lane_lock', default=None)
 
 
 def encode(arg, program, gas):
@@ -23,18 +26,26 @@ def bounded(argv, timeout, directory, *, vm=False):
               '--cpu=' + str(timeout)]
     if vm:
         limits.append('--as=2147483648')
-    with tempfile.TemporaryFile(dir=directory) as capture:
-        proc = subprocess.Popen([*limits, '--', *argv], cwd=ROOT, start_new_session=True,
-                                stdin=subprocess.DEVNULL, stdout=capture, stderr=subprocess.DEVNULL)
-        try:
-            status = proc.wait(timeout=timeout)
-        except BaseException:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
-            raise
+    with ExitStack() as stack:
+        capture = stack.enter_context(tempfile.TemporaryFile(dir=directory))
+        host = os.pidfd_open(os.getpid())
+        stack.callback(os.close, host)
+        lock = lane_lock.get()
+        shared = (host, capture.fileno()) + (() if lock is None else (lock.fileno(),))
+        command = [*limits, '--', *argv]
+        # A separate session survives host group termination. Never kill the
+        # guardian on timeout: it owns the deadline and the final waitpid.
+        with subprocess.Popen([sys.executable, '-I', Path(__file__).with_name('guard.py'),
+                               str(host), str(capture.fileno()), str(timeout), *command],
+                              cwd=ROOT, start_new_session=True, pass_fds=shared,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as guard:
+            report = guard.stdout.read().strip()
+            if guard.wait() or not report:
+                raise RuntimeError('invocation guardian failed')
+        if report == b'timeout':
+            raise subprocess.TimeoutExpired(command, timeout)
+        status = int(report)
         capture.seek(0)
         out = capture.read(4097)
         if len(out) > 4096:

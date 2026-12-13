@@ -16,7 +16,7 @@ import subprocess
 import sys
 from contextlib import closing
 
-from paired import boot, ROOT
+from paired import boot, lane_lock, ROOT
 
 IMAGE = ROOT / '.lake/serverless/paired.elf'
 MAX = (1 << 64) - 1
@@ -61,7 +61,13 @@ def invoke(path, request, execute=boot):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {'status': 'rejected'}
-        return _reserved(path, epoch, cancel, program, request.get('input'), execute)
+        # Guardians inherit this same open file description. Close our copy
+        # rather than LOCK_UN, which would also release their lock.
+        token = lane_lock.set(lock)
+        try:
+            return _reserved(path, epoch, cancel, program, request.get('input'), execute)
+        finally:
+            lane_lock.reset(token)
 
 
 def _reserved(path, epoch, cancel, program, arg, execute):
