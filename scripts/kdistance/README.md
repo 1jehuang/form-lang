@@ -3,7 +3,7 @@
 From the repository root:
 
 ```sh
-lake build FormLang.Sys.KDistance
+lake build FormLang.Backend.X64DistanceResume
 lake env lean scripts/kdistance/Check.lean
 ```
 
@@ -25,3 +25,12 @@ Reject empty versus `00` in either order and two 32-byte zero strings.
 `charged` concerns successful abstract dispatch. `returned` and `isolated`
 assume accepted images, valid low-body entries and returning paths as in
 `X64Bitset`. They cover neither host translation nor timing or live VM state.
+
+`Guest.DistanceResume.result` proves that after arbitrary compliant pauses,
+registers 8 and 9 contain 1 and the exact natural distance. `isolated`
+compares these registers across distinct tenant IDs, images, accounts and
+pause histories for the same job. `remaining` gives a completion witness
+within the body budget after any finite prefix. The pause contract requires
+restored live registers, flags, input words and the permitted translation.
+The proof does not establish that the physical interrupt handler meets that
+contract or that a scheduler will actually resume a job.

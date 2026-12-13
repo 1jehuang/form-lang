@@ -1,12 +1,13 @@
-import FormLang.Sys.KDistance
+import FormLang.Backend.X64DistanceResume
 import Lean
 
-open FormLang.Sys KDistance
+open FormLang.Sys KDistance FormLang.Backend.X64.Guest
 
 open Lean in
 run_meta do
   let targets := #[``mismatches, ``cost, ``no_wrap, ``exact_distance,
-                   ``charged, ``returned, ``isolated]
+                   ``charged, ``returned, ``isolated, ``DistanceResume.result,
+                   ``DistanceResume.isolated, ``DistanceResume.remaining]
   for target in targets do
     for ax in ← collectAxioms target do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

@@ -12,7 +12,7 @@ bash scripts/kadmission/check.sh
 scripts/formboot/test.sh
 scripts/serverless.sh
 lake build FormLang.Backend.X64Bitset FormLang.Sys.KReservation FormLang.Sys.KBuffer >/dev/null
-lake build FormLang.Sys.KDistance >/dev/null
+lake build FormLang.Backend.X64DistanceResume >/dev/null
 lake env lean scripts/kdistance/Check.lean
 python3 scripts/kbuffer/check.py
 lake env lean scripts/serverless/Audit.lean
