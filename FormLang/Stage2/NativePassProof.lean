@@ -55,7 +55,7 @@ private theorem keep26 (a : Stmt) (h : holds26 a = true) (s : MSt) :
 
 private theorem checked26 : holds26 dispatchStmt = true := by decide +kernel
 
-private def select (lit : Stmt) : Stmt :=
+def select (lit : Stmt) : Stmt :=
   .ifz 3 (boundedStmt 4 26 (canonicalStmt 6 lit))
     (.seq (.basic (.li 9 6)) (.seq (.basic (.sub 8 9 3)) (.ifz 8
       (boundedStmt 3 7 (.seq (.basic (.li 9 1)) (.basic (.add 2 2 9)))) dispatchStmt)))
@@ -128,17 +128,17 @@ private theorem select_run (spec : LiteralSpec) (i : Instr) (ok : Admitted i)
     | _ => apply basic_run <;> first | exact ok | exact hr | simp [hr.1, encode]
   | bz | jmp => apply reserve_run <;> first | rfl | simp [hr.1, encode]
 
-private def blockBody (lit : Stmt) : Stmt :=
+def blockBody (lit : Stmt) : Stmt :=
   .seq (.basic (.st 26 2)) <| .seq (.basic (.li 9 1)) <| .seq (.basic (.add 26 26 9)) <|
   .seq readStmt <| .seq (select lit) <|
   .seq (.basic (.li 9 4)) (.basic (.sub 10 10 9))
 
-private def body := blockBody (Sys.gen NativeLiteral.emit)
+def body := blockBody (Sys.gen NativeLiteral.emit)
 
-private def put (m : Nat → Nat) (x p : Nat) (i : Instr) :=
+def put (m : Nat → Nat) (x p : Nat) (i : Instr) :=
   writeWords (upd m x p) p (emitted i)
 
-private theorem body_run_pass (spec : LiteralSpec) (i : Instr) (ok : Admitted i) (s : MSt)
+theorem body_run_pass (spec : LiteralSpec) (i : Instr) (ok : Admitted i) (s : MSt)
     (h : HasRecord i (upd s.mem (s.regs 26) (s.regs 2)) (s.regs 1)) :
     Runs body s fun t =>
       t.mem = put s.mem (s.regs 26) (s.regs 2) i ∧ t.regs 1 = s.regs 1 + 4 ∧
@@ -151,7 +151,7 @@ private theorem body_run_pass (spec : LiteralSpec) (i : Instr) (ok : Admitted i)
     (.seq run (.seq .basic .basic))))),m,q,p,x,?_,f⟩
   exact congrArg (· - 4) n
 
-private def finishAt (table : Nat) : Stmt :=
+def finishAt (table : Nat) : Stmt :=
   .ifz 12 (.seq (.basic (.st 26 2)) (.seq (emitChunksStmt [(0x73, [])])
     (.seq (.basic (.li 11 table)) (.basic (.sub 10 26 11))))) .skip
 
@@ -160,7 +160,7 @@ def image : List Instr → (Nat → Nat) → Nat → Nat → (Nat → Nat)
   | [], m, x, p => upd (upd m x p) p 0x73
   | i :: is, m, x, p => image is (put m x p i) (x+1) (p+rvLen i)
 
-private theorem has_record {i : Instr} {m : Nat → Nat} {p : Nat}
+theorem has_record {i : Instr} {m : Nat → Nat} {p : Nat}
     (h : At m p (encode i)) : HasRecord i m p := by
   obtain ⟨a,b,c,d,e⟩ := encode_eq i
   rw [e] at h
@@ -180,7 +180,7 @@ private theorem more {b e : Stmt} {s v t : MSt} {c d : Cost Res}
   cases rest with
   | seq run last => exact ⟨_,.seq (.w_nz nz one run) last⟩
 
-private def finish := finishAt table
+def finish := finishAt table
 private def EndState := EndAt table
 
 private theorem terminal (table : Nat) (s : MSt) (flag : s.regs 12 = 0) :
@@ -281,16 +281,16 @@ private theorem image_layout (C : List Instr) (m : Nat → Nat) (x p : Nat)
       · rw [step,List.getElem_cons_succ]; exact words k (Nat.lt_of_succ_lt_succ hk)
     · rw [List.length_cons,step]; exact halt
 
-private def wrapAt (OUT payload table maxRecords : Nat) (lp : Stmt) : Stmt :=
+def wrapAt (OUT payload table maxRecords : Nat) (lp : Stmt) : Stmt :=
   .seq (.basic (.li 1 OUT)) <| .seq (.basic (.li 2 payload)) <|
   .seq (.basic (.li 26 table)) <| .seq (.basic (.li 12 0)) <|
   .seq (.basic (.li 9 (OUT-1))) <| .seq (.basic (.ld 10 9)) <|
   .seq (.basic (.sub 10 10 1)) <| .seq (.basic (.li 9 (4 * maxRecords))) <|
   .seq (.basic (.sub 8 10 9)) (.ifz 8 (.seq lp finish) rejectStmt)
 
-private def wrap := wrapAt OUT payload table maxRecords
+def wrap := wrapAt OUT payload table maxRecords
 
-private def tramp (b : Stmt) : Stmt :=
+def tramp (b : Stmt) : Stmt :=
   let n : Int := (compile b).length
   .seq (.asm [.bz 10 2, .jmp 2, .jmp (n+2)]) (.seq b (.asm [.jmp (-(n+3))]))
 
@@ -323,7 +323,7 @@ private theorem generated_aux (lit : Sys.Sys Unit) :
   · rw [← h,loop_gen,← emits_gen read_code 16]
     rfl
 
-private theorem generated : Sys.gen (pass NativeLiteral.emit) = wrap (tramp body) :=
+theorem generated : Sys.gen (pass NativeLiteral.emit) = wrap (tramp body) :=
   generated_aux _
 
 private theorem linked (b : Stmt) :
