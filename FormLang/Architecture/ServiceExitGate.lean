@@ -16,7 +16,7 @@ structure ContextAt (b : Image) (i : Bool) (s : XSt) : Prop extends Context s i 
   other : s.m.mem (token i + 16) = token (!i)
   metadata : BootTraceSample.Metadata s i b
 
-private theorem installed_exit {b i s} (c : ContextAt b i s) (t : Trap) :
+theorem installed_exit {b i s} (c : ContextAt b i s) (t : Trap) :
     Incoming (install s i t) i ∧ BootTraceSample.Metadata (install s i t) i b ∧
     (install s i t).m.mem ((install s i t).r RSP) = t.vector ∧
     ∀ j < 2, (install s i t).m.mem (BootTraceSample.physical i + 8*j) =

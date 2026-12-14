@@ -181,7 +181,7 @@ private theorem disjoint (i j : Bool) (k : Nat) (hk : k < 22) :
   have dest : 8*result < frame j := by cases j <;> decide
   dsimp only; omega
 
-private theorem reload_memory {z : XSt} {c : BootCallSite.Site} (hit : Dispatch.Low.Hit z.m c.reload false) :
+theorem reload_memory {z : XSt} {c : BootCallSite.Site} (hit : Dispatch.Low.Hit z.m c.reload false) :
     (BootCallSite.reload c z).m.mem = z.m.mem := by
   let a := (exec1 .ret z).set 0 c.reload
   have eq : a.m.reg 0 = c.reload := rfl

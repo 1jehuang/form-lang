@@ -156,10 +156,11 @@ private theorem delivery {b u} (cert : PairedImage.accept b) (h : Initial false 
 
 /-- Yield does not call the end-service hook. Only the trace hook needs a
 frame rule, and only on the saved peer words. -/
-private theorem yield_retains {x y : XSt} (entry : Incoming x false)
-    (irq : x.m.mem (x.r RSP) = 128) (live : decision x false = true)
-    {trace retire : Hook} (safe : ∀ a, Retained true a (trace.run a))
-    (ok : handler trace retire x = some y) : Retained true (save x) y := by
+theorem yield_memory {i} {x y : XSt} (entry : Incoming x i)
+    (irq : x.m.mem (x.r RSP) = 128) (live : decision x i = true)
+    {trace retire : Hook} (ok : handler trace retire x = some y) :
+    let a := (save x).set 3 ((save x).m.mem current)
+    y = classify (trace.run a) ∧ y.m.mem = (trace.run a).m.mem := by
   obtain ⟨cs,rsp,cr⟩ := guards ok
   have saved := save_correct entry
   have eq := (classify_saved saved trace).2.1
@@ -167,7 +168,7 @@ private theorem yield_retains {x y : XSt} (entry : Incoming x false)
   generalize save x = s at ok saved eq rsp cr ⊢
   let a := s.set 3 (s.m.mem current)
   have vector : a.m.mem (a.r RSP+120) = 128 := by
-    rw [show a.r RSP = frame false from saved.sp]; exact (saved.fields 0).trans irq
+    rw [show a.r RSP = frame i from saved.sp]; exact (saved.fields 0).trans irq
   have path : route a ≠ .timer := by rw [route,vector]; decide
   have sp : a.r RSP = a.r 3 + 0x3f50 := rsp
   have root : a.m.cr3 = a.m.mem (a.r 3+8) := cr
@@ -179,17 +180,17 @@ private theorem yield_retains {x y : XSt} (entry : Incoming x false)
       (continuation (trace.run a).m.mem ((trace.run a).r RSP)) = true := by
     simp only [ite_eq_right path] at eq
     exact eq.trans live
-  have job : (trace.run a).r 3 = token false := (trace.job a).trans saved.active
+  have job : (trace.run a).r 3 = token i := (trace.job a).trans saved.active
   have nz : (classify (trace.run a)).r 2 ≠ 0 := by
-    simp only [classify,set_r,ite_true,choose]; rw [job]; decide
+    simp only [classify,set_r,ite_true,choose]; rw [job]; cases i <;> decide
   have same := Option.some.inj ok
   rw [finish,ite_eq_right nz] at same
   subst y
   have vec : (trace.run a).m.mem ((trace.run a).r RSP+120) = 128 := by
     rw [trace.sp,trace.fields _ _ (by decide),vector]
-  intro k hk
+  refine ⟨rfl,?_⟩
   simp only [classify,set_mem,charge,vec,ite_eq_right (show 128 ≠ 32 by decide)]
-  exact safe a k hk
+  rfl
 
 private theorem compose {i x y z} (a : Retained i x y) (b : Retained i y z) : Retained i x z :=
   fun k hk => (b k hk).trans (a k hk)
@@ -221,7 +222,12 @@ theorem first {b uart} (ok : ServiceCapstone.check b = some uart)
   obtain ⟨w,hw,ready,_⟩ := to_call inc trace retire
   rw [handled] at hw; cases hw
   have savePeer := BootRestore.peer_save_retains inc
-  have retained := yield_retains inc vec live safe handled
+  have retained : Retained true (save x) y := by
+    intro k hk
+    have safeA := safe ((save x).set 3 ((save x).m.mem current)) k hk
+    rw [set_mem] at safeA
+    rw [(yield_memory inc vec live handled).2]
+    exact safeA
   have post := BootRestore.dispatch_retains ready path true
   have loadedB : Retained true (BootExitContext.user b true) (reload service z) :=
     compose (compose (compose mem savePeer) retained) post

@@ -142,7 +142,7 @@ private theorem record {b i x y z n} (valid : ServiceCertificate.accept b)
   exact ((Exit.output (x := exec1 .ret z') wr ptr).2.2 _ (by omega) (by omega)).trans
     ((r.outside _ outside).trans (by rw [p.store,X86.upd,ite_eq_right ne]))
 
-private theorem from_record {b i} (valid : ServiceCertificate.accept b) (v : XSt)
+theorem from_record {b i} (valid : ServiceCertificate.accept b) (v : XSt)
     (same : ∀ d, v.m.mem (token i+d) = byteImageMem b (token i+d)) :
     ContextAt b i (supervisor (kernel b i) v) := by
   obtain ⟨cert,receipt⟩ := gate valid
