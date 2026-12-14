@@ -108,4 +108,19 @@ theorem restore {b : ByteArray} (ok : check b) (site : ServicePilotRestore.check
     exact ⟨h.1,h.2.1,h.2.2,u,run,init,init.ip.trans eq.symm⟩
   · exact False.elim ((by decide : (0x100629 : Nat) ≠ 0x100432) pass)
 
+/-- Passing guards with RSI an arena word pointer yields restore plus an
+exact sequential copy, unchanged arena suffix and untouched controller. -/
+theorem staged_restore {b : ByteArray} (ok : check b) (site : ServicePilotRestore.check b)
+    (x : XSt) (scratch : St) (pass : guardPC (code b) (x.r 7) (x.r 2) (x.r 1) = 0x100432)
+    (origin : x.r 2 = 0 ∨ ∃ base, DeviceAt base ∧ x.r 6 = arena base) :
+    (∃ u, BootRestore.execute b (BootRestore.view (build x (request x)) false scratch) = some u ∧
+      Initial (request x) u) ∧
+    (∀ a, 0x107000 ≤ a → a < 0x109000 →
+      (build x (request x)).m.mem a = forward x.m.mem (x.r 6) (x.r 2) a ∧
+      (0x107000 + 8*x.r 2 ≤ a → (build x (request x)).m.mem a = x.m.mem a)) ∧
+    (∀ a, 0x117000 ≤ a → (build x (request x)).m.mem a = x.m.mem a) := by
+  obtain ⟨_,small,_,u,run,init,_⟩ := restore ok site x scratch pass
+  exact ⟨⟨u,run,init⟩, fun a lo hi => staged x (request x) small origin a lo hi,
+    fun a lo => controller x (request x) small a lo⟩
+
 end FormLang.Architecture.ServicePilotEnter
