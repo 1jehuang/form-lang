@@ -431,6 +431,57 @@ theorem handler_hitB {s : X86.MSt} (w : WalkableB s) :
   · simp
   · rw [wb, ub, pk]; exact allowed_sup w.cpl false
 
+
+/-! ## Tenant B call-site pages -/
+
+def addrsB : List Nat := [stack true, 8*slot false, 8*slot true, 8*result, 0x117000]
+
+def leafB' (va : Nat) : X86.Leaf := ⟨va / 4096 * 4096, true, false, false, 0x10f000, false, 0⟩
+
+theorem walk_imgB' (va : Nat) (h : va ∈ addrsB) :
+    okL va 3 rootB img = true ∧ (X86.walkL va 3 rootB true true false img).1 = some (leafB' va) := by
+  suffices okL va 3 rootB img = true ∧
+      ((X86.walkL va 3 rootB true true false img).1.map (same · (leafB' va))).getD false = true by
+    refine ⟨this.1, ?_⟩
+    have h2 := this.2
+    revert h2; cases (X86.walkL va 3 rootB true true false img).1 <;> simp
+    exact same_eq
+  simp only [addrsB, List.mem_cons, List.not_mem_nil, or_false] at h
+  have e : img = fun a => Sys.KBootPages.le pilot (8192 + (a - 257*4096)) 8 := rfl
+  rw [e]; unfold rootB
+  rcases h with rfl | rfl | rfl | rfl | rfl <;> simp only [pilotView.le] <;> decide +kernel
+
+private theorem leaf_bitsB {va : Nat} (hva : va ∈ addrsB) (d : Bool) :
+    va < X86.KBASE ∧ X86.wBit (X86.enc (leafB' va) d) = true ∧
+    X86.uBit (X86.enc (leafB' va) d) = false ∧ X86.pkOf (X86.enc (leafB' va) d) = 0 ∧
+    X86.dBit (X86.enc (leafB' va) d) = d ∧ X86.fr (X86.enc (leafB' va) d) + va % 4096 = va := by
+  simp only [addrsB, List.mem_cons, List.not_mem_nil, or_false] at hva
+  rcases hva with rfl | rfl | rfl | rfl | rfl <;> cases d <;> decide
+
+theorem fill_walkableB {s : X86.MSt} (w : WalkableB s) (va : Nat) (wr : Bool) :
+    WalkableB (fill s va wr) := ⟨w.mem, w.cr3, w.cpl, w.psc⟩
+
+/-- Any read or write miss on B's stack, either slot, `next` or the handler
+word under B's loaded root yields a supervisor `Hit` (no user bit). -/
+theorem fill_hitB {s : X86.MSt} (w : WalkableB s) {va : Nat} (hva : va ∈ addrsB) {wr w' : Bool}
+    (hw : w' = true → wr = true) : Hit (fill s va wr) va w' := by
+  obtain ⟨ok, walk0⟩ := walk_imgB' va hva
+  have root : X86.root s = rootB := by rw [X86.root, w.cr3]; exact rootB_eq
+  have walk : (X86.walkFrom s va).1 = some (leafB' va) := by
+    simp only [X86.walkFrom, X86.start, w.psc, root]
+    rw [walkL_congr va 3 rootB true true false s.mem img w.mem ok]
+    exact walk0
+  generalize hd : (wr || X86.dBit ((X86.walkFrom s va).2.2 (leafB' va).addr)) = d
+  obtain ⟨lo, wb, ub, pk, db, fr⟩ := leaf_bitsB hva d
+  refine ⟨lo, X86.enc (leafB' va) d, ?_, ?_, ?_, fr⟩
+  · simp only [fill, X86.xmiss, walk, X86.pcid]
+    rw [show (leafB' va).w = true from rfl, show (leafB' va).u = false from rfl,
+      show (leafB' va).pk = 0 from rfl, allowed_sup w.cpl]
+    simp only [show (leafB' va).g = false from rfl, Bool.false_eq_true, ite_false, X86.look,
+      and_self, ite_true, hd]
+  · rw [db, ← hd]; cases w' <;> simp_all
+  · rw [wb, ub, pk]; exact allowed_sup w.cpl w'
+
 /-- Misses on the stack page (write), A's slot (write), B's slot (read) and
 `next` (write), in that order. -/
 def filled (s : X86.MSt) : X86.MSt :=
