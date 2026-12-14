@@ -1,4 +1,4 @@
-import Std
+import FormLang.Experiments.Utf8Lookup
 
 /-! Minimum width of simdutf's three-nibble AND classifier. Each output bit
 is an arbitrary Cartesian product. Only nonzero and the distinguished
@@ -19,14 +19,13 @@ structure Tables (n : Nat) where
 def Tables.hit {n} (t : Tables n) (p : Point) (b : Fin n) : Prop :=
   t.hi p.hi b = true ∧ t.lo p.lo b = true ∧ t.cur p.cur b = true
 
-private def bits (a : Array Nat) (x : Nibble) (b : Fin 8) : Bool :=
-  (a[x.val]!).testBit b.val
+open FormLang.Utf8.Lookup
 
--- simdutf.cpp arm64 check_special_cases, masks in nibble order.
-def reference : Tables 8 where
-  hi := bits #[2,2,2,2,2,2,2,2,128,128,128,128,33,1,21,73]
-  lo := bits #[231,163,131,131,139,203,203,203,203,203,203,203,203,219,203,203]
-  cur := bits #[1,1,1,1,1,1,1,1,230,174,186,186,1,1,1,1]
+-- These are exactly the constants used to emit the AVX2 tables.
+private def bits (t : BitVec 128) (x : Nibble) (b : Fin 8) : Bool :=
+  (fetch t (BitVec.ofNat 4 x.val)).getLsbD b.val
+
+def reference : Tables 8 := ⟨bits prevHi, bits prevLo, bits currHi⟩
 
 def flagged (p : Point) : Prop := ∃ b, reference.hit p b
 
@@ -37,8 +36,8 @@ def Correct {n} (t : Tables n) (d : Fin n) : Prop :=
 theorem attainable : Correct reference 7 := ⟨fun _ => Iff.rfl, fun _ => Iff.rfl⟩
 
 private def point (i : Fin 8) : Point :=
-  (#[⟨13,2,0⟩, ⟨0,2,8⟩, ⟨14,0,9⟩, ⟨15,4,9⟩,
-     ⟨14,13,10⟩, ⟨12,1,8⟩, ⟨15,0,8⟩, ⟨8,2,8⟩] : Array Point)[i.val]'(by exact i.isLt)
+  (#[⟨13,2,0⟩, ⟨0,2,8⟩, ⟨14,0,9⟩, ⟨14,13,10⟩,
+     ⟨12,1,8⟩, ⟨15,4,9⟩, ⟨15,0,8⟩, ⟨8,2,8⟩] : Array Point)[i.val]'(by exact i.isLt)
 
 private instance (p : Point) (b : Fin 8) : Decidable (reference.hit p b) := by
   unfold Tables.hit; infer_instance
