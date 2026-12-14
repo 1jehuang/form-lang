@@ -41,4 +41,56 @@ theorem look_other (s : MSt) (va : Nat) (wr : Bool) {q v : Nat} (ne : v ≠ vpn 
     look (xlate s va wr).2.1 q v = look s.tlb q v := by
   simp only [look, xlate_other s va wr ne]
 
+
+/-- Unprivileged data instructions. The model executes `invlpg`, `invpcid`,
+`movCr3` and `wrmsr` at any CPL, so they are excluded here explicitly. -/
+def Data : Insn → Prop
+  | .mov _ _ | .add _ _ _ | .ld _ _ | .st _ _ => True
+  | _ => False
+
+theorem step_cr3 {i : Insn} (d : Data i) (s : MSt) : (step i s).1.cr3 = s.cr3 := by
+  cases i <;> simp only [Data] at d <;> simp only [step]
+  all_goals first | rfl | (split <;> rfl)
+
+/-- Virtual address translated by a data step, if any. -/
+def addr : Insn → MSt → Option Nat
+  | .ld _ ra, s | .st ra _, s => some (s.reg ra)
+  | _, _ => none
+
+/-- A data step keeps the TLB entry at page `v` unless it accesses page `v`. -/
+theorem step_keep {i : Insn} (d : Data i) (s : MSt) {q v : Nat}
+    (ne : ∀ a, addr i s = some a → v ≠ vpn a) :
+    (step i s).1.tlb q v = s.tlb q v := by
+  cases i with
+  | mov => rfl
+  | add => rfl
+  | ld rd ra =>
+    have h := xlate_other s (s.reg ra) false (q := q) (ne _ rfl)
+    simp only [step]
+    revert h; generalize xlate s (s.reg ra) false = r; rcases r with ⟨_ | _, t, w, m⟩ <;> exact id
+  | st ra rs =>
+    have h := xlate_other s (s.reg ra) true (q := q) (ne _ rfl)
+    simp only [step]
+    revert h; generalize xlate s (s.reg ra) true = r; rcases r with ⟨_ | _, t, w, m⟩ <;> exact id
+  | _ => exact absurd d id
+
+/-- Run a list of instructions. -/
+def run : List Insn → MSt → MSt
+  | [], s => s
+  | i :: is, s => run is (step i s).1
+
+/-- Every TLB entry at page `v` survives a data-only run that never translates
+an address on page `v`; CR3 (hence PCID) is unchanged. -/
+theorem run_keep : ∀ (is : List Insn) (s : MSt) {v : Nat},
+    (∀ i ∈ is, Data i) →
+    (∀ k (h : k < is.length), ∀ a, addr is[k] (run (is.take k) s) = some a → v ≠ vpn a) →
+    (∀ q, (run is s).tlb q v = s.tlb q v) ∧ (run is s).cr3 = s.cr3
+  | [], _, _, _, _ => ⟨fun _ => rfl, rfl⟩
+  | i :: is, s, v, d, ne => by
+    have d0 : Data i := d i (List.mem_cons_self ..)
+    have ih := run_keep is (step i s).1 (v := v) (fun j hj => d j (List.mem_cons_of_mem _ hj))
+      (fun k hk a ha => ne (k+1) (by simp; omega) a (by simpa [run] using ha))
+    refine ⟨fun q => (ih.1 q).trans (step_keep d0 s fun a ha => ne 0 (by simp) a (by simpa [run] using ha)),
+      ih.2.trans (step_cr3 d0 s)⟩
+
 end FormLang.Architecture.ServicePilotTlbKeep
