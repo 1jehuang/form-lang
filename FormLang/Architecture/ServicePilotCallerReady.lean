@@ -376,6 +376,61 @@ the read `Hit` premise of `ServicePilotEarlyPath.Pre`. -/
 theorem handler_hit {s : X86.MSt} (w : Walkable s) : Hit (fill s 0x117000 false) 0x117000 false :=
   fill_hit w (by simp [addrs]) (fun h => by cases h)
 
+/-! ## Tenant B handler page -/
+
+def rootB : Nat := 0x10d000
+
+/-- B's supervisor leaf over 0x117000 (table entry in B's directory). -/
+def leafB : X86.Leaf := ⟨0x117000, true, false, false, 0x10f000, false, 0⟩
+
+theorem rootB_eq : Sys.KBootPages.jobCR3 pilot .b / 4096 * 4096 = rootB := by
+  have h := ServicePilotWitnessElf.pilot_pages
+  simp only [Sys.KBootPages.accept, Bool.and_eq_true, List.all_cons, List.all_nil,
+    beq_iff_eq] at h
+  rw [h.2.2.1]; unfold rootB; decide
+
+theorem walk_imgB : okL 0x117000 3 rootB img = true ∧
+    (X86.walkL 0x117000 3 rootB true true false img).1 = some leafB := by
+  suffices okL 0x117000 3 rootB img = true ∧
+      ((X86.walkL 0x117000 3 rootB true true false img).1.map (same · leafB)).getD false = true by
+    refine ⟨this.1, ?_⟩
+    have h2 := this.2
+    revert h2; cases (X86.walkL 0x117000 3 rootB true true false img).1 <;> simp
+    exact same_eq
+  have e : img = fun a => Sys.KBootPages.le pilot (8192 + (a - 257*4096)) 8 := rfl
+  rw [e]; unfold rootB
+  simp only [pilotView.le]; decide +kernel
+
+/-- `Walkable` with tenant B's root. -/
+structure WalkableB (s : X86.MSt) : Prop where
+  mem : ∀ a, inD a = true → s.mem a = img a
+  cr3 : s.cr3 = Sys.KBootPages.jobCR3 pilot .b
+  cpl : s.cpl ≠ 3
+  psc : ∀ k key, s.psc (X86.pcid s) k key = none
+
+theorem handler_hitB {s : X86.MSt} (w : WalkableB s) :
+    Hit (fill s 0x117000 false) 0x117000 false := by
+  obtain ⟨ok, walk⟩ := walk_imgB
+  have root : X86.root s = rootB := by rw [X86.root, w.cr3]; exact rootB_eq
+  have wf : (X86.walkFrom s 0x117000).1 = some leafB := by
+    simp only [X86.walkFrom, X86.start, w.psc, root]
+    rw [walkL_congr _ 3 rootB true true false s.mem img w.mem ok]
+    exact walk
+  generalize hd : (false || X86.dBit ((X86.walkFrom s 0x117000).2.2 leafB.addr)) = d
+  have lo : (0x117000 : Nat) < X86.KBASE := by decide
+  have wb : X86.wBit (X86.enc leafB d) = true := by cases d <;> decide
+  have ub : X86.uBit (X86.enc leafB d) = false := by cases d <;> decide
+  have pk : X86.pkOf (X86.enc leafB d) = 0 := by cases d <;> decide
+  have fr : X86.fr (X86.enc leafB d) + 0x117000 % 4096 = 0x117000 := by cases d <;> decide
+  refine ⟨lo, X86.enc leafB d, ?_, ?_, ?_, fr⟩
+  · simp only [fill, X86.xmiss, wf, X86.pcid]
+    rw [show leafB.w = true from rfl, show leafB.u = false from rfl,
+      show leafB.pk = 0 from rfl, allowed_sup w.cpl]
+    simp only [show leafB.g = false from rfl, Bool.false_eq_true, ite_false, X86.look,
+      and_self, ite_true, hd]
+  · simp
+  · rw [wb, ub, pk]; exact allowed_sup w.cpl false
+
 /-- Misses on the stack page (write), A's slot (write), B's slot (read) and
 `next` (write), in that order. -/
 def filled (s : X86.MSt) : X86.MSt :=
