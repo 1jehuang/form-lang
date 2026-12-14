@@ -120,7 +120,7 @@ theorem construct (ok : ServiceCapstone.check b = some uart) (code : Exit.check 
   change second.n + 1 ≤ 95 * (job b .b).code.length + 76 at boundB
   omega
 
-private theorem rows (a d : Option UInt8) :
+theorem rows (a d : Option UInt8) :
     let fs := [Receipt.exitFrame 0x201000 a, Receipt.exitFrame 0x202000 d]
     (∀ f ∈ fs, ¬BootFaultPolicy.malformed f) ∧
     BootFaultPolicy.reports fs = BootFaultPolicy.ordered a d := by
