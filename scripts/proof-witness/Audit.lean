@@ -38,6 +38,7 @@ import FormLang.Architecture.ServicePilotXlateChain
 import FormLang.Architecture.ServicePilotTenantB
 import FormLang.Architecture.ServicePilotStubScan
 import FormLang.Architecture.ServicePilotTenantBPublish
+import FormLang.Architecture.ServicePilotTimerDeliver
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -133,6 +134,7 @@ run_meta do
     ``ServicePilotTenantB.pathT_a, ``ServicePilotTenantB.path_rawB, ``ServicePilotTenantB.path_readyB, ``ServicePilotTenantB.buildB_frame, ``ServicePilotTenantB.buildB_slots, ``ServicePilotTenantB.both_tables, ``ServicePilotTenantB.both_record, ``ServicePilotTenantB.both_slots_a, ``ServicePilotTenantB.both_slots_b, ``ServicePilotTenantB.slotB_lo, ``ServicePilotTenantB.restoreXB_eq, ``ServicePilotTenantB.restoreLB_eq, ``ServicePilotTenantB.poppedB, ``ServicePilotTenantB.ready_b, ``ServicePilotTenantB.ready_a, ``ServicePilotTenantB.ready_load_word_b, ``ServicePilotTenantB.ready_load_byte_b,
     ``ServicePilotStubScan.check_of_idt, ``ServicePilotStubScan.listing, ``ServicePilotStubScan.run_gate, ``ServicePilotStubScan.run_gate_check, ``ServicePilotStubScan.slots_agree, ``ServicePilotStubScan.delivered, ``ServicePilotStubScan.miss_saved,
     ``ServicePilotTenantBPublish.pathT_token, ``ServicePilotTenantBPublish.execute_iret, ``ServicePilotTenantBPublish.view_slot, ``ServicePilotTenantBPublish.selected, ``ServicePilotTenantBPublish.select_b, ``ServicePilotTenantBPublish.entry_record, ``ServicePilotTenantBPublish.entry_tables, ``ServicePilotTenantBPublish.entry_frame, ``ServicePilotTenantBPublish.agree_record, ``ServicePilotTenantBPublish.agree_tables, ``ServicePilotTenantBPublish.ready_entry,
+    ``ServicePilotTimerDeliver.pic_base, ``ServicePilotTimerDeliver.pic_mask, ``ServicePilotTimerDeliver.pick_irq0, ``ServicePilotTimerDeliver.masked, ``ServicePilotTimerDeliver.ack_irq0, ``ServicePilotTimerDeliver.accept_irq0, ``ServicePilotTimerDeliver.timer,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
