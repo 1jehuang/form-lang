@@ -104,7 +104,7 @@ theorem guards_pass {i : Bool} {x f z : XSt} {n fuel}
 
 /-- Recover the exact intermediate row from the native pair, whose interface
 quantifies existentially over the first call's logical post-state. -/
-private theorem finish_post {b r m i n x f u} (gate : PairedImage.accept b)
+theorem finish_post {b r m i n x f u} (gate : PairedImage.accept b)
     (entry : Quota.Low.Entry x m i) (call : Call r i .finish m n 1)
     (effect : Quota.Low.Effect b i .finish x f u 1) : Quota.Low.Post x f i n 1 := by
   obtain ⟨body,k,dec,run,stop,_⟩ := effect
