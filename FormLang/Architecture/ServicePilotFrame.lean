@@ -28,6 +28,47 @@ def entry (q : Request) :=
 private def put (m : Nat → Nat) (base n : Nat) (src : Nat → Nat) (a : Nat) :=
   if base ≤ a ∧ (a-base) % 8 = 0 ∧ (a-base)/8 < n then src ((a-base)/8) else m a
 
+/-- Physical device address supplied by the checked layout. C passes the
+word pointer of the arena following the retained image and alignment gap. -/
+structure DeviceAt (base : Nat) : Prop where
+  lower : 0x11b020 ≤ base
+  upper : base + 2656 ≤ 0x11c600
+  aligned : base % 8 = 0
+
+def arena (base : Nat) := (base + 608) / 8
+
+theorem DeviceAt.bounds {base : Nat} (h : DeviceAt base) (j : Nat) (hj : j < 256) :
+    8 * arena base + 8*j = base + 608 + 8*j ∧
+    0x11b020 ≤ 8 * arena base + 8*j ∧ 8 * arena base + 8*j + 8 ≤ base + 2656 ∧
+    8 * arena base + 8*j + 8 ≤ 0x11c600 ∧ 0x107000 + 8*j + 8 ≤ 0x107800 := by
+  obtain ⟨_,_,_⟩ := h
+  unfold arena; omega
+
+/-- One word per iteration, reading the memory left by prior iterations.
+As in build, this assumes successful identity-mapped word operations. -/
+def forward (m : Nat → Nat) (src : Nat) : Nat → Nat → Nat
+  | 0 => m
+  | n+1 => let prior := forward m src n
+           X86.upd prior (0x107000 + 8*n) (prior (8*src + 8*n))
+
+private theorem forward_eq (m : Nat → Nat) (src n : Nat) (small : n ≤ 256)
+    (apart : ∀ j, j < n → 0x107800 ≤ 8*src + 8*j) :
+    forward m src n = put m 0x107000 n (fun j => m (8*src + 8*j)) := by
+  induction n with
+  | zero => funext a; simp [forward,put]
+  | succ n ih =>
+    have before := ih (by omega) (fun j hj => apart j (by omega))
+    have source := apart n (by omega)
+    have read : forward m src n (8*src + 8*n) = m (8*src + 8*n) := by
+      rw [before]; exact ite_eq_right (by omega)
+    funext a
+    rw [forward]; simp only [read,X86.upd,before,put]
+    by_cases atEnd : a = 0x107000 + 8*n
+    · subst a; simp
+    · rw [ite_eq_right atEnd]
+      congr 1
+      apply propext; omega
+
 private def start := BootPair.token false + 16384 - 22*8
 
 def build (x : XSt) (q : Request) : XSt :=
@@ -43,6 +84,37 @@ def build (x : XSt) (q : Request) : XSt :=
   let m := X86.upd m (start+160) 0x205000
   let m := X86.upd m (start+168) 0x1b
   {x with m := {x.m with mem := m}}
+
+/-- Every aligned arena word, including the untouched suffix and user
+stack, agrees with a sequential copy even after all saved-frame stores. -/
+theorem staged (x : XSt) (q : Request) (small : q.count ≤ 256)
+    (origin : q.count = 0 ∨ ∃ base, DeviceAt base ∧ q.source = arena base)
+    (a : Nat) (lo : 0x107000 ≤ a) (hi : a < 0x109000) :
+    (build x q).m.mem a = forward x.m.mem q.source q.count a ∧
+    (0x107000 + 8*q.count ≤ a → (build x q).m.mem a = x.m.mem a) := by
+  have apart : ∀ j, j < q.count → 0x107800 ≤ 8*q.source + 8*j := by
+    intro j hj
+    rcases origin with z | ⟨base,h,e⟩
+    · omega
+    · rw [e]; have := (h.bounds j (by omega)).2.1; omega
+  have sep : 0x109000 ≤ start := by decide
+  have ne (n : Nat) : a ≠ start+n := by omega
+  have untouched (m : Nat → Nat) : put m start 22 (fun _ => 0) a = m a :=
+    ite_eq_right (by omega)
+  rw [forward_eq _ _ _ small apart]
+  simp only [build,X86.upd,ne,ite_false,untouched,show Placement.dataPA .a = 0x107000 by decide]
+  refine ⟨by first | trivial | rfl,fun h => ?_⟩
+  exact ite_eq_right (by omega)
+
+theorem controller (x : XSt) (q : Request) (small : q.count ≤ 256)
+    (a : Nat) (lo : 0x117000 ≤ a) : (build x q).m.mem a = x.m.mem a := by
+  have sp : start = 0x10cf50 := rfl
+  have dst : Placement.dataPA .a = 0x107000 := by decide
+  have ne (n : Nat) (hn : n ≤ 168) : a ≠ start+n := by omega
+  simp only [build,X86.upd,ne 168 (by decide),ne 160 (by decide),ne 152 (by decide),
+    ne 144 (by decide),ne 136 (by decide),ne 96 (by decide),ne 88 (by decide),
+    ne 80 (by decide),ne 72 (by decide),ite_false,put]
+  split <;> first | omega | split <;> first | omega | rfl
 
 def word (q : Request) (k : Nat) :=
   if k = 21 then 0x1b else if k = 20 then 0x205000 else if k = 19 then 0x202 else
