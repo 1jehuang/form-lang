@@ -26,6 +26,15 @@ def edges():
         for b in (b'', a, a[:i] + a[i+1:], a[i:] + a[:i], rng.randbytes(65)):
             yield a, b
             yield b, a
+    # Exercise both sides of the bounded wavefront cutoff after trimming.
+    for edits in range(2, 13):
+        for n in (80, 128, 257, 1024):
+            a = rng.randbytes(n)
+            b = bytearray(a)
+            for j in range(edits):
+                b[j * (n-1) // (edits-1)] ^= 1
+            yield a, bytes(b)
+            yield a, b"!" + bytes(b) + b"?"
     for _ in range(256):
         yield rng.randbytes(rng.randrange(300)), rng.randbytes(rng.randrange(300))
 

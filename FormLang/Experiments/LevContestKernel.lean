@@ -4,7 +4,7 @@ namespace FormLang.LevContest
 
 /-- Specialize away all carry traffic for one-block requests. Between blocks,
    each text position stores the two one-bit horizontal differences as bytes.
-   r8/r9 = Pv/Mv, r10 = Xv, r11 = Xh, rax/rdx = Ph/Mh. -/
+   r8/r9 = Pv/Mv, r10 = Xv, r11 = sum, rax/rdx = !Ph/Mh. -/
 def column (first last : Bool) : String :=
   x86! {
     movzx eax, "byte ptr [r14+rsi]";
@@ -14,20 +14,19 @@ def column (first last : Bool) : String :=
     movzx ecx, "byte ptr [carry+rsi*2+1]";
     «or» rax, rcx;
   }) ++ x86! {
-    mov r11, rax; «and» r11, r8; «add» r11, r8; «xor» r11, r8; «or» r11, rax;
-    mov rdx, r11; «and» rdx, r8;
-    mov rax, r11; «or» rax, r8; «not» rax; «or» rax, r9;
+    mov rdx, rax; «and» rdx, r8; lea r11, "[rdx+r8]";
+    «or» rax, r8; «or» rax, r11; andn rax, r9, rax;
+    andn r8, r11, r8; «or» rdx, r8;
   } ++ (if first then "" else x86! { movzx edi, "byte ptr [carry+rsi*2]"; }) ++
   (if last then "" else x86! {
     mov r8, rax; shr r8, 63; mov "[carry+rsi*2]", r8b;
     mov r9, rdx; shr r9, 63; mov "[carry+rsi*2+1]", r9b;
   }) ++ (if first then x86! {
-    lea rax, "[rax+rax+1]"; «add» rdx, rdx;
+    «add» rax, rax; «add» rdx, rdx;
   } else x86! {
     lea rax, "[rdi+rax*2]"; lea rdx, "[rcx+rdx*2]";
   }) ++ x86! {
-    mov r9, rax; «and» r9, r10;
-    «or» rax, r10; «not» rax; mov r8, rax; «or» r8, rdx;
+    andn r9, rax, r10; andn r8, rdx, r10; andn r8, r8, rax;
     inc rsi;
   }
 
