@@ -73,10 +73,10 @@ remaining speedup. Regenerate the section alone from the checkout root:
 ```sh
 lake build FormLang.Experiments.MyersLedger
 lake env lean --run experiments/levenshtein/gap/Assumptions.lean
-scripts/check-proof.py FormLang/Experiments/BoundLedger.lean FormLang/Experiments/MyersLedger.lean
+scripts/check-proof.py FormLang/BoundLedger.lean FormLang/Experiments/MyersLedger.lean
 ```
 
-[BoundLedger](../../../FormLang/Experiments/BoundLedger.lean) adds experimental
+[BoundLedger](../../../FormLang/BoundLedger.lean) supplies [auditable](../../../docs/ASSUMPTION-AUDITS.md)
 proof rules over `Meets`, `LowerBound`, `OptimalIn`, `Claim` and `Impl.Complete`:
 
 * Each rule is a predicate on programs, not a name-based permission. A valid

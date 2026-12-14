@@ -2,7 +2,13 @@
 ## Assumption ledger · proof models, not measured times
 
 **Fresh nine-word table.** The interface emits at most four new pair results per round.
-The proof removes 2 extra restrictions: Use exactly our schedule; Emit at most 36 pair results.
+The proof removes 2 extra restrictions.
+
+| Competitor restriction | Status |
+|---|---|
+| Use exactly our schedule | unnecessary |
+| Emit at most 36 pair results | unnecessary |
+
 The certified schedule needs 36 results and 9 rounds. Zero gap on this interface only (`Materialize.exact`).
 
 **Radius model.** Nine arbitrary 750-byte words, one fresh table, four lanes per sweep, 64-row blocks. Each operation selects one radius for all pairs. Guards and setup are free. This is a separate model even when the measured fixture has a different shape.

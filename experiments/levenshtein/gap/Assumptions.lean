@@ -31,7 +31,17 @@ def main : IO Unit := do
   let some retained := keepAudit | throw (IO.userError "radius audit incomplete")
   IO.println "\n## Assumption ledger · proof models, not measured times\n"
   IO.println "**Fresh nine-word table.** The interface emits at most four new pair results per round."
-  IO.println s!"The proof removes {Materialize.guesses.length - schedule.rules.length} extra restrictions: {String.intercalate "; " (Materialize.guesses.map Rule.name)}."
+  IO.println s!"The proof removes {Materialize.guesses.length - schedule.rules.length} extra restrictions.\n"
+  IO.println "| Competitor restriction | Status |"
+  IO.println "|---|---|"
+  for (label, status) in Levenshtein.Schedule.schedule.toFnEvidence.audit Materialize.guesses do
+    let text := match status with
+      | .unresolved => "unresolved"
+      | .necessary => "necessary"
+      | .unnecessary => "unnecessary"
+      | .environmental source => s!"environmental ({source})"
+    IO.println s!"| {label} | {text} |"
+  IO.println ""
   IO.println "The certified schedule needs 36 results and 9 rounds. Zero gap on this interface only (`Materialize.exact`).\n"
   IO.println "**Radius model.** Nine arbitrary 750-byte words, one fresh table, four lanes per sweep, 64-row blocks. Each operation selects one radius for all pairs. Guards and setup are free. This is a separate model even when the measured fixture has a different shape.\n"
   IO.println s!"* Full grid: {fmt (work 704)} steps. Retained rule: {String.intercalate ", " (retained.rules.map Rule.name)}. The weaker radius ≥ 375 guard is redundant here. Removing the full-grid rule breaks the bound (`weaker_insufficient`)."
