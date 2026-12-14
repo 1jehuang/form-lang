@@ -221,4 +221,157 @@ theorem initial_restaged_ready {b : ByteArray} (cert : accept b = true) (t : Ten
     Projects v (peer t) (restaged (BootCacheLive.initial b t) (peer t) v) :=
   ⟨restaged_ready (Ready.initial cert t) _ _, restaged_projects _ _ _⟩
 
+/-! ### Stores -/
+
+private theorem walkL_addr {b : ByteArray} (cert : check b = true) (t : Tenant)
+    (va : Nat) : ∀ l w u x (m : Nat → Nat) (L : Leaf), l ≤ 3 → Tables b m →
+    (walkL va l (tbase t l) w u x m).1 = some L → Win L.addr
+  | 0, w, u, x, m, L, _, _, hw => by
+    rw [walkL] at hw; split at hw
+    · simp only [Option.some.injEq] at hw
+      rw [← hw]; exact ⟨t, 0, _, by decide, Nat.mod_lt _ (by decide), rfl⟩
+    · cases hw
+  | l+1, w, u, x, m, L, hl, tables, hw => by
+    rw [walkL] at hw; split at hw
+    · next pres =>
+      dsimp only at hw; split at hw
+      · simp only [Option.some.injEq] at hw
+        rw [← hw]; exact ⟨t, l+1, _, hl, Nat.mod_lt _ (by decide), rfl⟩
+      · next deep =>
+        have nb := next_table' cert tables t (l+1) (idx va (l+1)) (by omega) hl
+          (Nat.mod_lt _ (by decide)) pres (fun ⟨h1, h2⟩ => deep ⟨h1, h2⟩)
+        rw [nb, Nat.add_sub_cancel] at hw
+        exact walkL_addr cert t va l _ _ _ _ L (by omega)
+          (tables_preserved tables (sameMem_upd _ _ _ (same_setA _))) hw
+    · cases hw
+
+/-- Every leaf reached by a walk (from the root or a cached prefix) sits in a
+table window. -/
+theorem walkFrom_addr {b : ByteArray} {t : Tenant} {s : MSt}
+    (live : Live b t s) (psc : PscSound s) (va : Nat) (L : Leaf)
+    (hw : (walkFrom s va).1 = some L) : Win L.addr := by
+  have cert := live.certified
+  simp only [accept, Bool.and_eq_true] at cert
+  have rt : X86.root s = tbase t 3 := by rw [live.activeRoot]; simp [tbase]
+  have cached (k : Nat) (hk : k ≤ 2) (p : Nat × Bool × Bool × Bool)
+      (h : s.psc (pcid s) k (pkey va k) = some p)
+      (hw : (walkL va k p.1 p.2.1 p.2.2.1 p.2.2.2 s.mem).1 = some L) : Win L.addr := by
+    have pr := psc va k p hk h
+    rw [rt] at pr
+    rw [pre_base' cert.1 live.tables t va k 3 _ _ _ p (by decide) (by omega) pr] at hw
+    exact walkL_addr cert.1 t va k _ _ _ _ L (by omega) live.tables hw
+  cases h0 : s.psc (pcid s) 0 (pkey va 0) with
+  | some p => simp only [walkFrom, start, h0] at hw; exact cached 0 (by decide) p h0 hw
+  | none =>
+    cases h1 : s.psc (pcid s) 1 (pkey va 1) with
+    | some p => simp only [walkFrom, start, h0, h1] at hw; exact cached 1 (by decide) p h1 hw
+    | none =>
+      cases h2 : s.psc (pcid s) 2 (pkey va 2) with
+      | some p =>
+        simp only [walkFrom, start, h0, h1, h2] at hw; exact cached 2 (by decide) p h2 hw
+      | none =>
+        simp only [walkFrom, start, h0, h1, h2, rt] at hw
+        exact walkL_addr cert.1 t va 3 _ _ _ _ L (by decide) live.tables hw
+
+/-- A successful CPL3 write translation below `KBASE` (TLB hit or walk) lands
+on a private byte of the current tenant: never the read-only shared page. -/
+theorem store_lands {b : ByteArray} {t : Tenant} {s : MSt} (h : Ready b t s)
+    {va p : Nat} (low : va < KBASE) (success : (xlate s va true).1 = some p) :
+    privateByte t p := by
+  have cert := h.live.certified
+  simp only [accept, Bool.and_eq_true] at cert
+  simp only [xlate, ite_eq_right (Nat.not_le.mpr low)] at success
+  cases useHit : hitOk s va true with
+  | false =>
+    simp only [useHit, Bool.false_eq_true, ite_false] at success
+    have w := xmiss_walk h.live h.psc h.user va true p success
+    rcases confinement cert.1 t _ va p w with c | c
+    · exact absurd rfl c.2.2
+    · exact c.1
+  | true =>
+    cases hit : look s.tlb (pcid s) (vpn va) with
+    | none => simp [hitOk, hit] at useHit
+    | some e =>
+      simp [useHit, hit] at success
+      rw [← success.2]
+      have ok := success.1
+      have u : uBit e = true := by
+        cases hu : uBit e <;> simp [allowed, h.user, hu] at ok ⊢
+      have wb : wBit e = true := by
+        cases hw : wBit e <;> simp [allowed, hw] at ok ⊢
+      unfold look at hit
+      cases ht : s.tlb (pcid s) (vpn va) with
+      | none =>
+        rw [ht] at hit
+        have g := h.tlb.globals _ _ hit
+        simp [u] at g
+      | some x =>
+        simp [ht] at hit
+        subst x
+        have f := h.tlb.localFrame _ _ ht u
+        rw [wb] at f
+        have off := Nat.mod_lt va (by decide : 0 < 4096)
+        cases t <;> simp [privateByte, Sys.KBootPages.root] at f ⊢ <;> omega
+
+/-- Memory effect of a CPL3 store below `KBASE`: every address off the table
+windows that is not a private byte of the current tenant is unchanged, whether
+the store succeeds or faults (A/D bit writes stay in table windows). -/
+theorem store_frame {b : ByteArray} {t : Tenant} {s : MSt} (h : Ready b t s)
+    (ra rs : Nat) (low : s.reg ra < KBASE) (a : Nat) (off : Off a)
+    (mine : ¬ privateByte t a) : (step (.st ra rs) s).1.mem a = s.mem a := by
+  have hx : (xlate s (s.reg ra) true).2.2.2 a = s.mem a := by
+    unfold xlate
+    simp only [Nat.not_le.mpr low, ite_false]
+    split
+    · rfl
+    · have hw := walkFrom_frame h.live h.psc (s.reg ra) a off
+      unfold xmiss
+      cases hL : (walkFrom s (s.reg ra)).1 with
+      | none => simpa [hL] using hw
+      | some L =>
+        have win := walkFrom_addr h.live h.psc (s.reg ra) L hL
+        have ne : a ≠ L.addr := fun e => win_not_off (e ▸ win) off
+        simp only [hL]
+        split <;> simp [upd, ne, hw]
+  have land : ∀ pa, (xlate s (s.reg ra) true).1 = some pa → a ≠ pa :=
+    fun pa e ea => mine (ea ▸ store_lands h low e)
+  simp only [step]
+  revert hx land
+  generalize xlate s (s.reg ra) true = r
+  rcases r with ⟨_ | pa, tlb, cost, mem⟩
+  · intro hx _; exact hx
+  · intro hx land
+    simp only [upd, land pa rfl, ite_false]; exact hx
+
+/-- Store confinement across the switch: after the flushing switch to the
+incoming tenant and any CPL3 loads, a CPL3 store below `KBASE` that succeeds
+writes a private byte of the incoming tenant (never the outgoing tenant, never
+the shared page), and leaves every address off the table windows that is not
+an incoming-tenant private byte unchanged, in particular every private byte of
+the outgoing tenant. -/
+theorem switched_store {b : ByteArray} {t : Tenant} {s : MSt} (h : Ready b t s)
+    (rs : Nat) (selected : s.reg rs = jobCR3 b (peer t)) (ops : List (Nat × Nat))
+    (ra rv : Nat) (low : (afterSwitch s rs ops).reg ra < KBASE) :
+    (∀ pa, (xlate (afterSwitch s rs ops) ((afterSwitch s rs ops).reg ra) true).1 = some pa →
+      privateByte (peer t) pa ∧ ¬ privateByte t pa ∧ ¬ Shared pa) ∧
+    (∀ a, Off a → ¬ privateByte (peer t) a →
+      (step (.st ra rv) (afterSwitch s rs ops)).1.mem a = s.mem a) := by
+  have r := switch_ready h rs selected ops
+  refine ⟨fun pa e => ?_, fun a off mine => ?_⟩
+  · have pr := store_lands r low e
+    refine ⟨pr, ?_, ?_⟩
+    · intro q; cases t <;> simp [privateByte, peer, Sys.KBootPages.root] at pr q <;> omega
+    · intro q; unfold Shared at q
+      cases t <;> simp [privateByte, peer, Sys.KBootPages.root] at pr <;> omega
+  · rw [store_frame r ra rv low a off mine, switch_frame h rs selected ops a off]
+
+/-- Outgoing-tenant private bytes survive a switched store unchanged. -/
+theorem switched_store_keeps_outgoing {b : ByteArray} {t : Tenant} {s : MSt}
+    (h : Ready b t s) (rs : Nat) (selected : s.reg rs = jobCR3 b (peer t))
+    (ops : List (Nat × Nat)) (ra rv : Nat) (low : (afterSwitch s rs ops).reg ra < KBASE)
+    (a : Nat) (old : privateByte t a) :
+    (step (.st ra rv) (afterSwitch s rs ops)).1.mem a = s.mem a :=
+  (switched_store h rs selected ops ra rv low).2 a (off_private old) (by
+    intro q; cases t <;> simp [privateByte, peer, Sys.KBootPages.root] at old q <;> omega)
+
 end FormLang.Architecture.ServicePilotTlbProject
