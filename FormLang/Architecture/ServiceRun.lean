@@ -12,9 +12,19 @@ open ServiceCertificate ServiceHandoff ServiceRetirement ServiceExitGate Service
 open Sys.KBootPages (privateByte)
 open BootCallSite (reload service nextPC)
 
+/-- The interrupt saves the actual register file and slot-addressed stack.
+Only CF, ZF and DF are represented in XSt. Unmodeled flags use a fixed
+representative, with IF set. The gate transform remains a parameter. -/
+def snapshot (z : XSt) : Sys.X86Trap.St :=
+  let v := Exit.publish (exec1 .ret z)
+  { gpr := v.r, rsp := v.r RSP / 8, rip := 0x200044, cs := 0x23, ss := 0x1b,
+    rflags := 0x202 + v.cf.toNat + 64*v.zf.toNat + 1024*v.df.toNat,
+    mem := fun i => v.m.mem (8*i), rsp0 := 0, gs := 0, kgs := 0, lstar := 0, fmask := 0 }
+
 structure Lane (b : Image) (i : Bool) (B : Nat) (lsr : Nat → Nat) where
   irq : XSt
   guest : ExitAt b i irq
+  captured : guest.user = snapshot guest.z
   incoming : Incoming irq i
   vector : irq.m.mem (irq.r RSP) = 129
   metadata : BootTraceSample.Metadata irq i b
@@ -40,14 +50,14 @@ theorem lane (ok : ServiceCapstone.check b = some uart) (exit : Exit.check b)
     (shim : Shim.Run (Shim.region b) 0x200002 x 0x200050 y 12)
     (path : XSteps Invoke.program 0 y Low.Wrapper.exitPC z n)
     (ctx : ContextAt b i (supervisor (BootExitContext.kernel b i) (Exit.publish (exec1 .ret z))))
-    (u : Sys.X86Trap.St) (cs : u.cs = 0x23) (gf : Nat → Nat) (w : Within B lsr) :
-    ∃ l : Lane b i B lsr, l.guest.x = x ∧ l.guest.n = n := by
-  obtain ⟨irq,e,t,m,initial,_,cost,_,inc,vec,md,route,serial,bound,pc,ports,_,rd,call⟩ :=
-    ServiceSerial.complete ok exit init shim path ctx u cs gf w
+    (gf : Nat → Nat) (w : Within B lsr) :
+    ∃ l : Lane b i B lsr, l.guest.x = x ∧ l.guest.n = n ∧ l.guest.gf = gf := by
+  obtain ⟨irq,e,t,m,initial,last,cost,_,user,flags,inc,vec,md,route,serial,bound,pc,ports,_,rd,call⟩ :=
+    ServiceSerial.complete ok exit init shim path ctx (snapshot z) rfl gf w
   obtain ⟨v,run,_,eff⟩ := Scrub.Low.wrapped call
   have cert := (gate (ServicePolicy.admission_iff.mp (ServiceCapstone.accepted ok).1).1).1
   obtain ⟨d,k,br⟩ := ServiceDispatch.execute cert (ServiceDispatch.ready inc rd eff)
-  exact ⟨⟨irq,e,inc,vec,md,route,t,m,serial,bound,pc,ports,rd,v,run,eff,d,k,br⟩,initial,cost⟩
+  exact ⟨⟨irq,e,user.trans (congrArg snapshot last.symm),inc,vec,md,route,t,m,serial,bound,pc,ports,rd,v,run,eff,d,k,br⟩,initial,cost,flags⟩
 
 def Lane.out (l : Lane b i B lsr) := reload service l.z
 
@@ -111,15 +121,16 @@ structure Pair (b : Image) (B : Nat) (lsr : Nat → Nat) where
 
 /-- No keep sequence, IRQ history, selected token, receipt or final state is supplied. -/
 theorem construct (ok : ServiceCapstone.check b = some uart) (exit : Exit.check b)
-    (u v : Sys.X86Trap.St) (cu : u.cs = 0x23) (cv : v.cs = 0x23) (gf : Nat → Nat)
+    (gf : Nat → Nat)
     (w : Within B lsr) : ∃ p : Pair b B lsr,
+    p.a.guest.gf = gf ∧ p.d.guest.gf = gf ∧
     p.a.guest.n + p.d.guest.n + 2 ≤ 95*((job b .a).code.length + (job b .b).code.length) + 152 := by
   obtain ⟨_,_,_,shim,path,cost,ctx⟩ := BootExitContext.complete ok exit false
-  obtain ⟨a,init,ca⟩ := lane ok exit (BootExitContext.start b false) shim path ctx u cu gf w
+  obtain ⟨a,init,ca,fa⟩ := lane ok exit (BootExitContext.start b false) shim path ctx gf w
   have next := (successor ok a init).2.2
   obtain ⟨_,_,_,shim',path',cost',ctx'⟩ := BootSecondEntry.complete ok exit next
-  obtain ⟨d,ram,cd⟩ := lane ok exit (BootSecondEntry.start next) shim' path' ctx' v cv gf w
-  refine ⟨⟨a,d,init,ram⟩,?_⟩
+  obtain ⟨d,ram,cd,fd⟩ := lane ok exit (BootSecondEntry.start next) shim' path' ctx' gf w
+  refine ⟨⟨a,d,init,ram⟩,fa,fd,?_⟩
   rw [← ca] at cost
   rw [← cd] at cost'
   change a.guest.n + 1 ≤ 95*(job b .a).code.length + 76 at cost
@@ -167,5 +178,42 @@ theorem transcript (ok : ServiceCapstone.check b = some uart) (exit : Exit.check
   refine ⟨?_,(ServiceCapstone.proof ok).2.2.1⟩
   rw [(p.a.guest.effect ok exit).2 outer.ra,(p.d.guest.effect ok exit).2 outer.ra,eq]
   exact (BootFaultPolicy.checked_transcript_iff (gate valid).2 _ _ _).mpr (ServiceContinuity.rows _ _)
+
+/-- Walk every byte of the RX ELF user segment with the CR3 at this guest's
+RET. Fetch coherence with the image is still a machine-model assumption. -/
+structure Fetch (b : Image) (i : Bool) (e : XSt) (u : Sys.X86Trap.St) : Prop where
+  ret : RetAccess.Certified b (jobId i) e
+  segment : ∀ v, 0x200000 ≤ v → v < 0x200000 + 0x1c2 → ∀ k p,
+    Sys.KBootPages.Walk b (e.m.cr3 / 4096) k v p ↔ k ≠ .write ∧ p = v
+  ip : u.rip = 0x200039 + Exit.tail.length
+  sp : 8*u.rsp = (exec1 .ret e).r RSP
+  regs : u.gpr = (Exit.publish (exec1 .ret e)).r
+
+theorem Lane.fetch (l : Lane b i B lsr) (ok : ServiceCapstone.check b = some uart)
+    (root : l.guest.x.m.cr3 = (BootExitContext.user b i).m.cr3) :
+    Fetch b i l.guest.z l.guest.user := by
+  have cert := (gate (ServicePolicy.admission_iff.mp (ServiceCapstone.accepted ok).1).1).1
+  have pages := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp cert).1).1
+  have cr : l.guest.x.m.cr3 = Sys.KBootPages.jobCR3 b (jobId i) := by
+    simp only [Sys.KBootPages.accept,Bool.and_eq_true,List.all_eq_true,beq_iff_eq] at pages
+    exact root.trans (pages.2 (jobId i) (by cases i <;> simp [jobId,Sys.KBootQuota.job])).symm
+  have r := l.guest.ret ok cr
+  rw [l.captured]
+  refine ⟨r,?_,rfl,?_,rfl⟩
+  · intro v lo hi k p
+    rw [r.cr3]
+    exact RetAccess.text_walk pages _ _ lo (by omega) p
+  · change 8*((exec1 .ret l.guest.z).r RSP / 8) = _
+    rw [r.popped]
+
+private theorem with_mem (x : XSt) (m : Nat → Nat) :
+    ({x with m := {x.m with mem := m}} : XSt).m.cr3 = x.m.cr3 := rfl
+
+private theorem second_cr3 (b : Image) (m : Nat → Nat) :
+    (BootSecondEntry.user b m).m.cr3 = (BootExitContext.user b true).m.cr3 := with_mem (BootExitContext.user b true) m
+
+theorem Pair.fetch (p : Pair b B lsr) (ok : ServiceCapstone.check b = some uart) :
+    Fetch b false p.a.guest.z p.a.guest.user ∧ Fetch b true p.d.guest.z p.d.guest.user :=
+  ⟨p.a.fetch ok (by rw [p.initial]),p.d.fetch ok (by rw [p.inherited]; exact second_cr3 _ _)⟩
 
 end FormLang.Architecture.ServiceRun

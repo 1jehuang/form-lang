@@ -70,6 +70,7 @@ theorem complete {b uart i x y z n B lsr} (ok : ServiceCapstone.check b = some u
     (u : Sys.X86Trap.St) (cs : u.cs = 0x23) (gf : Nat → Nat) (w : Within B lsr) :
     ∃ irq, ∃ e : ExitAt b i irq, ∃ t m,
       e.x = x ∧ e.z = z ∧ e.n = n ∧ e.kernel = BootExitSetup.warm b i ∧
+      e.user = u ∧ e.gf = gf ∧
       Incoming irq i ∧ irq.m.mem (irq.r RSP) = 129 ∧
       BootTraceSample.Metadata irq i b ∧
       Receipt.route (BootTraceSample.sample irq outer.ra) Receipt.branches = .valid ∧
@@ -99,7 +100,7 @@ theorem complete {b uart i x y z n B lsr} (ok : ServiceCapstone.check b = some u
   obtain ⟨t,m,serial,bound,pc,eff,uartOnly⟩ := BootSerialReturn.trace receipt w incoming
     (irq.m.mem (token i + 24))
   have ready := after_report incoming facts.1 eff
-  exact ⟨irq,e,t,m,rfl,rfl,rfl,rfl,incoming,facts.1,facts.2,valid,serial,bound,pc,uartOnly,eff,
+  exact ⟨irq,e,t,m,rfl,rfl,rfl,rfl,rfl,rfl,incoming,facts.1,facts.2,valid,serial,bound,pc,uartOnly,eff,
     ready,ready.call incoming receipt facts.2 data'⟩
 
 end FormLang.Architecture.ServiceSerial
