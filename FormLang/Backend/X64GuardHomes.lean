@@ -12,6 +12,7 @@ def checked : Control.Instr → Bool
   | .effect (.basic (.li d _)) | .branchZero d _ => (homeO d).isSome
   | .effect (.basic (.ld d a)) | .effect (.basic (.st d a)) =>
     (homeO d).isSome && (homeO a).isSome
+  | .effect (.basic (.add d a b)) => (homeO d).isSome && (homeO a).isSome && (homeO b).isSome
   | .effect (.basic .fence) | .effect .mfence | .jump _ => true
   | _ => false
 
@@ -19,6 +20,7 @@ def assign : Control.Instr → Control.Instr
   | .effect (.basic (.li d v)) => .effect (.basic (.li (phys d) v))
   | .effect (.basic (.ld d a)) => .effect (.basic (.ld (phys d) (phys a)))
   | .effect (.basic (.st a v)) => .effect (.basic (.st (phys a) (phys v)))
+  | .effect (.basic (.add d a b)) => .effect (.basic (.add (phys d) (phys a) (phys b)))
   | .branchZero r t => .branchZero (phys r) t
   | i => i
 
@@ -27,7 +29,7 @@ def emit (p : List Control.Instr) : Option (List UInt8) :=
 
 def RelatedRegs (r v : Nat → Nat) : Prop := ∀ a q, homeO a = some q → r a = v q
 
-private theorem same {r v} (h : RelatedRegs r v) {a} (ok : (homeO a).isSome) :
+theorem same {r v} (h : RelatedRegs r v) {a} (ok : (homeO a).isSome) :
     r a = v (phys a) := by
   cases ha : homeO a with
   | none => simp [ha] at ok
@@ -57,6 +59,9 @@ private theorem effect {o op r v b m v' b' n} (ok : checked (.effect o))
   | basic ins =>
     cases ins <;> simp [checked] at ok <;> cases eq
     · cases act; exact ⟨_,rfl,update h ok _⟩
+    · cases act
+      simp only [Sys.Tso.exec1,same h ok.1.2,same h ok.2]
+      exact ⟨_,rfl,update h ok.1.1 _⟩
     · cases act
       simp only [Sys.Tso.exec1,same h ok.2]
       exact ⟨_,rfl,update h ok.1 _⟩
@@ -113,7 +118,7 @@ structure Related (s a : Control.Machine) : Prop where
   length : s.cpus.length = a.cpus.length
   cpu : ∀ i (hs : i < s.cpus.length) (ha : i < a.cpus.length), CpuRel s.cpus[i] a.cpus[i]
 
-private theorem step {s a b} (rel : Related s a) (act : Control.Step a b) :
+theorem step {s a b} (rel : Related s a) (act : Control.Step a b) :
     ∃ t, Control.Step s t ∧ Related t b := by
   obtain ⟨i,hi,v,n,act,rfl⟩ := act
   have hs : i < s.cpus.length := rel.length.symm ▸ hi
@@ -145,13 +150,13 @@ def allocate (s : Control.Machine) : Control.Machine := {s with cpus := s.cpus.m
 
 def Admitted (s : Control.Machine) : Prop := ∀ u ∈ s.cpus, u.image.all checked = true
 
-private theorem initial {s} (ok : Admitted s) : Related s (allocate s) := by
+theorem initial {s} (ok : Admitted s) : Related s (allocate s) := by
   refine ⟨rfl,by simp [allocate],?_⟩
   intro i hs ha
   simp only [allocate,List.getElem_map]
   exact ⟨rfl,ok _ (List.getElem_mem hs),rfl,register_init _,rfl⟩
 
-private theorem allocated_inv {s} (inv : WordInv s) : WordInv (allocate s) := by
+theorem allocated_inv {s} (inv : WordInv s) : WordInv (allocate s) := by
   refine ⟨inv.1,?_⟩
   intro v hv
   obtain ⟨u,hu,rfl⟩ := List.mem_map.mp hv

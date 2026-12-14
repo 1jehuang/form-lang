@@ -9,6 +9,12 @@ import FormLang.Architecture.BootGuestReturn
 import FormLang.Backend.X64CarveLow
 import FormLang.Backend.X64TsoProgress
 import FormLang.Backend.X64GuardFrame
+import FormLang.Backend.X64GuardShared
+import FormLang.Backend.X64GuardEnv
+import FormLang.Backend.X64GuardBaseEnv
+import FormLang.Backend.X64TsoCfgGp
+import FormLang.Backend.X64TsoCfgGpFence
+import FormLang.Backend.X64TsoCfgGpAlloc
 import FormLang.Architecture.BootExecution
 import FormLang.Architecture.BootCacheLive
 import FormLang.Sys.TsoPrefix

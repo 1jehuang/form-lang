@@ -156,14 +156,107 @@ No new axioms or `sorry` are introduced. The four main theorem axiom audits
 report only Lean's standard `propext`, `Classical.choice` and `Quot.sound`
 (`boolean_safe` uses only `propext` and `Quot.sound`).
 
+## Arbitrary shared updates
+
+`X64GuardShared` drops the fixed-pointer assumption on the environment. When
+every memory operand names a pinned register and no retirable instruction
+writes one (`Pinned`, decided by `pinned`), `confined` shows every buffered
+and issued address stays inside the initial pointer homes along any trace
+whose foreign steps change arbitrary memory, including cells the native code
+shares. `launch_confined` specialises this to a ready guarded launch and
+`native_frame` keeps the register and buffer frame. The regression
+`shared_cell` replays a foreign write landing between our store and its
+flush, and a mutant overwriting the pointer home is rejected by `pinned` and
+shown to queue an unpinned address. No value-level simulation is claimed for
+shared cells.
+
 ## Reproduce
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
 lake build FormLang.Backend.X64TsoProgress FormLang.Backend.X64GuardFrame
 python3 scripts/check-proof.py FormLang/Backend/X64Guard{Homes,Base,Setup,Frame}.lean scripts/X64GuardTrace.lean
+python3 scripts/check-proof.py FormLang/Backend/X64GuardShared.lean scripts/X64GuardShared.lean
 python3 scripts/check-proof.py FormLang/Backend/X64Tso{Control,Progress}.lean scripts/X64TsoControl.lean
 ```
 
 The targeted build and both proof checks passed. Existing dependency warnings
 are unrelated to this change. No new proof crossed the 500 ms advisory threshold.
+
+## Guarded loads under foreign shared writes
+
+`X64GuardEnv` interleaves guarded native traces with foreign steps that may
+store any 64-bit value at any address, including cells the code loads, stores
+or branches on. CPU state is unchanged by such a step. `GuardEnv.env_sim` maps
+each native trace to a source trace in which foreign steps reappear as the
+same memory updates, preserving `Related` at every sample. `load_drained`
+proves an empty local FIFO at every native ordinary load. The underlying
+`place_safe_env` holds because the may-pending analysis never consults memory
+values. The regression writes `W64 - 1` to the loaded cell, executes the guard
+and reaches the load with a drained FIFO. An unguarded store then load reaches
+the load with a pending write. `GuardEnv.load_bytes` adds that the
+supplied bytes decode to that load, and `homes_load_bytes` covers
+register-allocated images certified by `Homes.Images`. The allocated regression
+stores a full word into the loaded cell, retires the guard and decodes the MOV
+from RSI into RAX with an empty FIFO. `GuardEnv.homes_trace` carries the whole trace back through guard erasure
+and `homeO` allocation to one original source trace in which each foreign
+step is the same memory update. `allocated_source` checks that the peer's word
+is visible in the sampled source memory. No claim is
+made about the values loaded, and foreign steps must not change CPU state, so this does not model the peer's own
+FIFO or progress.
+
+`X64GuardBaseEnv` lifts this through GP-relative pointer homes.
+`Base.Env.checked_trace` takes a `Ready` fixed-pointer image and any native
+trace interleaved with foreign writes to arbitrary physical memory. It yields
+one source trace in which each foreign step is the GP view of the new memory,
+and every native load decodes with a drained FIFO. The regression stores 42 at
+physical 4152 (source word 7, addressed through RSI). The guard then retires,
+the load is drained, and the source trace observes word 7 equal to 42.
+
+## Dynamic GP-relative effective addresses
+
+`X64TsoCfgGp` is a second static CFG compiler that uses the production
+address lowering. Each source load or store becomes `lea T,[GP+8*a]` followed
+by the MOV, so the address register may hold any runtime value, including one
+produced by `add` or loaded from memory. `T` and `GP` are reserved, and
+`clean` rejects any source operand naming them. LEA/MOV and TEST/JZ retire
+separately, and `local_sim` matches a FIFO flush in any phase, including
+between LEA and MOV. `Gp.compile_trace` maps every native trace, interleaved
+with foreign 64-bit writes to any physical cell, to one source trace. Memory
+is related through `view g`, FIFOs through `liftQ g`, and registers outside
+`T`/`GP` exactly. Address fit (`GP + 8*a + 7 < 2^64`) and value bounds are the
+explicit `Safe` obligation over all source traces. `safe_of_inv` discharges it
+from an inductive invariant.
+
+The regression computes address 6 with `add`, retires the LEA to byte 4144,
+lets a peer store 99 there and then retires the load. Both the native RAX-home
+and the source register observe 99. `Safe` is proved by an invariant over all
+source interleavings with arbitrary bounded foreign writes. This compiler is
+not yet composed with fence placement, `homeO` allocation or byte encoding,
+and it does not model spills.
+
+`X64TsoCfgGpFence` composes automatic fence placement with this lowering.
+`Fenced.load_drained` shows that in every native trace of
+`compileMachine g (transform s) m` with foreign writes, every `mov d,[T]` load
+runs with an empty local FIFO. It assumes the source is clean, starts with
+empty FIFOs, and satisfies `Safe` for the transformed program. The regression
+checks that placement keeps programs clean, that it emits an MFENCE before a
+store-then-load pair, and that the unfenced lowering has none.
+`Fenced.load_bytes` adds byte admission (`Fenced.admit`): at every native load
+in such a trace the admitted bytes decode to that MOV at its certified offset.
+Index register 4 is refused by the encoder check rather than re-encoded.
+
+`X64TsoCfgGpAlloc` puts fixed-home allocation (`homeO`) in front. Homes never
+name `T` or `GP`, so allocated programs are admissible. `Alloc.compile_trace`
+maps every native trace of `compileMachine g (transform (allocate s)) m` with
+foreign writes to one trace of the original source `s`. `Alloc.observations`
+relates memory through `view g`, FIFOs through `liftQ g`, and each homed source
+register to its physical register. `Safe` is still stated for the allocated,
+fenced program. The homed checker admits ADD (`lea d,[a+b]`). Spills are not covered.
+
+`Alloc.safe_lift` derives `Safe` for the allocated, fenced program from `Safe`
+on the original source. Fence slots are trivially fit, and each relocated
+payload reads the same values through `homeO`. `Alloc.compile_trace_src` states
+the end-to-end theorem with only source-level obligations. The `X64TsoCfgGp`
+regression instantiates it, so its invariant-proved source `Safe` covers the
+allocated native image under foreign writes.
