@@ -37,9 +37,7 @@ start_service:
     call serial_cases
     cmp $1, %eax
     jne failed
-    mov pilot_calls, %rax
-    call hex
-    jmp done
+    jmp pilot_success
 
 probe:
     xor %edi, %edi

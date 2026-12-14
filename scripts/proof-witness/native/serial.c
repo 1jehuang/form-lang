@@ -25,7 +25,7 @@ static int transfer(uint8_t *b, int send) {
 
 static int send_byte(uint8_t b) { return transfer(&b,1); }
 
-int serial_cases(void) {
+static int run_window(void) {
     d.global = d.credit[0] = 6;
     d.owner[0].fuel = 512;
     for (const char *p = "MAIL\n"; *p; ++p) if (!send_byte((uint8_t)*p)) return 0;
@@ -43,4 +43,15 @@ int serial_cases(void) {
         if (!transfer(&ack,0) || !release(&d,0,ack)) return 0;
     }
     return 1;
+}
+
+/* No resumption or refund on protocol failure. Erase the partial receive
+ * buffer and volatile account/slot storage on both normal and error returns.
+ * This does not erase the supervisor stack or cover asynchronous failures. */
+int serial_cases(void) {
+    int completed = run_window();
+    volatile unsigned char *storage = (volatile unsigned char *)&d;
+    for (size_t i = 0; i < sizeof packet; ++i) ((volatile uint8_t *)packet)[i] = 0;
+    for (size_t i = 0; i < sizeof d; ++i) storage[i] = 0;
+    return completed;
 }

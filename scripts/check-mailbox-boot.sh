@@ -11,7 +11,7 @@ lake build FormLang.Backend.X64 FormLang.Sys.KGuest FormLang.Sys.KScrub FormLang
 lake env lean --run scripts/serverless/emit.lean "$d"
 lake env lean --run scripts/formboot/Dispatch.lean "$d/dispatch.o" >"$d/dispatch.log"
 cd "$d"
-cp "$src/fixture.inc" .
+cp "$src/fixture.inc" "$src/console.inc" .
 cp invoke.o payload.o
 as --64 --defsym SERVICE=1 -I "$root/scripts/formboot" -o entry.o "$root/scripts/formboot/boot.S"
 for obj in mailbox boot_cases serial; do
