@@ -35,6 +35,7 @@ import FormLang.Architecture.ServicePilotGdtAll
 import FormLang.Architecture.ServicePilotIretReady
 import FormLang.Architecture.ServicePilotEntryBWitness
 import FormLang.Architecture.ServicePilotIretTrace
+import FormLang.Architecture.ServicePilotTrapLink
 import FormLang.Architecture.ServicePilotTlb
 import FormLang.Architecture.ServicePilotTlbReuse
 import FormLang.Architecture.ServicePilotTlbProject
