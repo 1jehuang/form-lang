@@ -141,7 +141,7 @@ theorem Low.bitset_price {b tenant owner epoch bits x y n}
   have a := start_ok h x 0
   have high : Rel E (source b tenant x) (Low.shifted b tenant x) := by
     refine ⟨by simp [Low.shifted,E,wEnv],by simp [Low.shifted,E,p,RSP,GP],?_,
-      a.words,a.mem,a.fits,fun _ _ => rfl⟩
+      a.words,a.mem,a.fits,fun _ _ => rfl,a.supervisor⟩
     intro r u hu
     simp [Low.shifted,(homeO_ne hu).2.2.2.2,a.regs r u hu]
   exact Guest.bitset_price a.load fits (by simpa [Win,E,p,request,encode] using a.span) high steps
@@ -180,7 +180,7 @@ private theorem setup (m : Nat → Nat) (n base : Nat) (fit : n < W) (hb : base 
   let x : XSt := {m := {
     reg := regs, mem := fun a => m ((a + X86.KBASE - base)/8), cr3 := 0
     tlb := fun _ _ => none, btb := fun _ => none, specCtrl := 0}}
-  refine ⟨s,x,⟨rfl,rfl,?_,?_,?_,fun i _ => ok i,fun _ h => False.elim h⟩,rfl,rfl,rfl,rfl,rfl⟩
+  refine ⟨s,x,⟨rfl,rfl,?_,?_,?_,fun i _ => ok i,fun _ h => False.elim h,by simp [x]⟩,rfl,rfl,rfl,rfl,rfl⟩
   · intro r q eq; simp [s,x,XSt.r,eq]
   · intro r q eq
     simp only [s,eq,Option.getD_some,regs]

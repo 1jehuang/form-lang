@@ -141,6 +141,7 @@ theorem XSteps.shift {P : List XInstr} (Q : List XInstr) {a b : Int} {t t' : XSt
 @[simp] theorem set_r (t : XSt) (q v p : Nat) : (t.set q v).r p = if p = q then v else t.r p := by
   simp [XSt.set, XSt.r, X86.upd]
 @[simp] theorem set_mem (t : XSt) (q v : Nat) : (t.set q v).m.mem = t.m.mem := rfl
+@[simp] theorem set_cpl (t : XSt) (q v : Nat) : (t.set q v).m.cpl = t.m.cpl := rfl
 @[simp] theorem set_cf (t : XSt) (q v : Nat) : (t.set q v).cf = t.cf := rfl
 @[simp] theorem set_zf (t : XSt) (q v : Nat) : (t.set q v).zf = t.zf := rfl
 @[simp] theorem set_df (t : XSt) (q v : Nat) : (t.set q v).df = t.df := rfl
@@ -149,10 +150,10 @@ theorem x86_mov (rd n : Nat) (t : XSt) : x86 (.mov rd n) t = t.set rd n := rfl
 theorem x86_add (rd a b : Nat) (t : XSt) : x86 (.add rd a b) t = t.set rd (t.r a + t.r b) := rfl
 
 /-- `X86.step` load in the direct map: a register write, nothing else. -/
-theorem x86_ld {rd ra : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) :
+theorem x86_ld {rd ra : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) (hc : t.m.cpl ≠ 3) :
     x86 (.ld rd ra) t = t.set rd (t.m.mem (t.r ra - X86.KBASE)) := by
   simp only [XSt.r] at h
-  simp [x86, XSt.set, X86.step, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h]
+  simp [x86, XSt.set, X86.step, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h, hc]
 
 def XSt.setM (t : XSt) (p v : Nat) : XSt := { t with m := { t.m with mem := X86.upd t.m.mem p v } }
 
@@ -160,26 +161,27 @@ def XSt.setM (t : XSt) (p v : Nat) : XSt := { t with m := { t.m with mem := X86.
 @[simp] theorem setM_mem (t : XSt) (p v : Nat) : (t.setM p v).m.mem = X86.upd t.m.mem p v := rfl
 @[simp] theorem setM_cf (t : XSt) (p v : Nat) : (t.setM p v).cf = t.cf := rfl
 @[simp] theorem setM_df (t : XSt) (p v : Nat) : (t.setM p v).df = t.df := rfl
+@[simp] theorem setM_cpl (t : XSt) (p v : Nat) : (t.setM p v).m.cpl = t.m.cpl := rfl
 
 /-- `X86.step` store in the direct map: one memory word, nothing else. -/
-theorem x86_st {ra rs : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) :
+theorem x86_st {ra rs : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) (hc : t.m.cpl ≠ 3) :
     x86 (.st ra rs) t = t.setM (t.r ra - X86.KBASE) (t.r rs) := by
   simp only [XSt.r] at h
-  simp [x86, XSt.setM, X86.step, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h]
+  simp [x86, XSt.setM, X86.step, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h, hc]
 
 /-- Sub-word load in the direct map: a register write, nothing else. -/
-theorem subLd_dm {k rd ra : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) :
+theorem subLd_dm {k rd ra : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) (hc : t.m.cpl ≠ 3) :
     subLd k rd ra t = t.set rd (getB (t.m.mem (cell (t.r ra - X86.KBASE)))
       ((t.r ra - X86.KBASE) % 8) k) := by
   simp only [XSt.r] at h
-  simp [subLd, XSt.set, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h]
+  simp [subLd, XSt.set, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h, hc]
 
 /-- Sub-word store in the direct map: one memory cell, nothing else. -/
-theorem subSt_dm {k ra rs : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) :
+theorem subSt_dm {k ra rs : Nat} {t : XSt} (h : X86.KBASE ≤ t.r ra) (hc : t.m.cpl ≠ 3) :
     subSt k ra rs t = t.setM (cell (t.r ra - X86.KBASE))
       (putB (t.m.mem (cell (t.r ra - X86.KBASE))) ((t.r ra - X86.KBASE) % 8) k (t.r rs)) := by
   simp only [XSt.r] at h
-  simp [subSt, XSt.setM, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h]
+  simp [subSt, XSt.setM, X86.xlate, X86.fillPsc, X86.dcAcc, XSt.r, h, hc]
 
 /-! ## Register homes -/
 
@@ -239,6 +241,19 @@ def isSeq : XInstr → Bool
 
 def execL (L : List XInstr) (t : XSt) : XSt := L.foldl (fun t i => exec1 i t) t
 
+theorem step_cpl (i : X86.Insn) (m : X86.MSt) : (X86.step i m).1.cpl = m.cpl := by
+  cases i <;> simp only [X86.step] <;> (try split) <;> (try split) <;> rfl
+
+/-- No lowered instruction changes the privilege level. -/
+@[simp] theorem exec1_cpl (i : XInstr) (t : XSt) : (exec1 i t).m.cpl = t.m.cpl := by
+  cases i <;> simp only [exec1, x86, subLd, subSt, XSt.set, step_cpl] <;> (try split) <;>
+    simp [step_cpl, XSt.set]
+
+@[simp] theorem execL_cpl (L : List XInstr) (t : XSt) : (execL L t).m.cpl = t.m.cpl := by
+  induction L generalizing t with
+  | nil => rfl
+  | cons i L ih => simp only [execL, List.foldl_cons] at ih ⊢; rw [ih, exec1_cpl]
+
 theorem next_seq {i : XInstr} (h : isSeq i = true) (pc : Int) (t : XSt) :
     next i pc t = some (pc + 1) := by
   cases i <;> simp_all [isSeq, next]
@@ -279,6 +294,9 @@ to its width, and the base is quadword aligned (so it stays inside the word). -/
 def SubWin (E : Env) (k : SW) (x : Nat) : Prop :=
   Win E (x / 8) ∧ x % k.bytes = 0 ∧ E.gp % 8 = 0
 
+/-- Isa state `s` is represented by x86 state `t`. `sup`: the compiled code runs in
+supervisor mode (CPL ≠ 3), since its window is reached through the supervisor-only
+direct map (`X86.xlate` faults at CPL 3). -/
 structure Rel (E : Env) (s : MSt) (t : XSt) : Prop where
   gpx : t.r GP = E.gp
   rsp : t.r RSP = E.sp
@@ -287,6 +305,7 @@ structure Rel (E : Env) (s : MSt) (t : XSt) : Prop where
   mem : ∀ a, Win E a → t.m.mem (E.gp + 8 * a - X86.KBASE) = s.mem a
   mword : ∀ a, Win E a → s.mem a < W
   frame : ∀ p, E.F p → t.m.mem p = E.m0 p
+  sup : t.m.cpl ≠ 3
 
 /-- Run-time side conditions of one Isa step. -/
 def Safe (E : Env) : Instr → MSt → Prop
@@ -300,7 +319,7 @@ def Safe (E : Env) : Instr → MSt → Prop
 theorem Rel.set {E s t} (h : Rel E s t) {rd q v : Nat} (hq : homeO rd = some q) (hv : v < W) :
     Rel E { s with regs := upd s.regs rd v } (t.set q v) := by
   obtain ⟨_, h4, h13, h14, h15⟩ := homeO_ne hq
-  refine ⟨?_, ?_, ?_, ?_, h.mem, h.mword, h.frame⟩
+  refine ⟨?_, ?_, ?_, ?_, h.mem, h.mword, h.frame, h.sup⟩
   · have : GP ≠ q := fun e => h15 e.symm
     simp [this, h.gpx]
   · have : RSP ≠ q := fun e => h4 e.symm
@@ -316,8 +335,8 @@ theorem Rel.set {E s t} (h : Rel E s t) {rd q v : Nat} (hq : homeO rd = some q) 
     · exact h.word r q' hr'
 
 theorem Rel.congr {E s t t'} (h : Rel E s t) (hx : ∀ q, q ≠ U → q ≠ T → t'.r q = t.r q)
-    (hm : t'.m.mem = t.m.mem) : Rel E s t' := by
-  refine ⟨?_, ?_, ?_, h.word, ?_, h.mword, ?_⟩
+    (hm : t'.m.mem = t.m.mem) (hc : t'.m.cpl = t.m.cpl := by first | rfl | simp [XSt.set, XSt.setM]) : Rel E s t' := by
+  refine ⟨?_, ?_, ?_, h.word, ?_, h.mword, ?_, hc ▸ h.sup⟩
   · rw [hx _ (by decide) (by decide), h.gpx]
   · rw [hx _ (by decide) (by decide), h.rsp]
   · intro r q hr; obtain ⟨_, _, h13, h14, _⟩ := homeO_ne hr; rw [hx q h13 h14, h.reg r q hr]
@@ -418,7 +437,7 @@ theorem sim_basic {E : Env} {b : Basic} {L : List XInstr} {s : MSt} {t : XSt}
       simp [exec1, hR.gpx, hR.reg ra qa ha]
     have hk : X86.KBASE ≤ (exec1 (.leaS T GP qa) t).r T := by rw [hT]; exact hs.1
     simp only [execL, List.foldl_cons, List.foldl_nil]
-    rw [show exec1 (.ld qd T) _ = _ from x86_ld hk, hT]
+    rw [show exec1 (.ld qd T) _ = _ from x86_ld hk hR.sup, hT]
     simp only [execB]
     refine (hR.set hd (hR.mword _ hs)).congr ?_ (by simp [exec1])
     intro q q13 q14
@@ -436,13 +455,13 @@ theorem sim_basic {E : Env} {b : Basic} {L : List XInstr} {s : MSt} {t : XSt}
       simp [exec1, hR.gpx, hR.reg ra qa ha]
     have hk : X86.KBASE ≤ (exec1 (.leaS T GP qa) t).r T := by rw [hT]; exact hs.1
     simp only [execL, List.foldl_cons, List.foldl_nil]
-    rw [show exec1 (.st T qs) _ = _ from x86_st hk, hT]
+    rw [show exec1 (.st T qs) _ = _ from x86_st hk hR.sup, hT]
     have hrs : (exec1 (.leaS T GP qa) t).r qs = s.regs rs := by
       simp [exec1, T] at *; simp [s14, hR.reg rs qs hs']
     rw [hrs]
     simp only [execB]
     have room := hs.2.1
-    refine ⟨?_, ?_, ?_, hR.word, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, hR.word, ?_, ?_, ?_, hR.sup⟩
     · simp [exec1, T, GP]; exact hR.gpx
     · simp [exec1, T, RSP]; exact hR.rsp
     · intro r q hr; obtain ⟨_, _, _, q14, _⟩ := homeO_ne hr
@@ -477,7 +496,7 @@ theorem sim_basic {E : Env} {b : Basic} {L : List XInstr} {s : MSt} {t : XSt}
       unfold cell; have := kbase_mod; omega
     have ho : (E.gp + s.regs ra - X86.KBASE) % 8 = s.regs ra % 8 := by have := kbase_mod; omega
     simp only [execL, List.foldl_cons, List.foldl_nil]
-    rw [show exec1 (.ldz k.bytes qd T) _ = _ from subLd_dm hk, hT, hc, ho]
+    rw [show exec1 (.ldz k.bytes qd T) _ = _ from subLd_dm hk hR.sup, hT, hc, ho]
     simp only [execB]
     refine (hR.set hd (getB_lt k _ _)).congr ?_ (by simp [exec1, x86_add])
     intro q q13 q14
@@ -500,13 +519,13 @@ theorem sim_basic {E : Env} {b : Basic} {L : List XInstr} {s : MSt} {t : XSt}
       unfold cell; have := kbase_mod; omega
     have ho : (E.gp + s.regs ra - X86.KBASE) % 8 = s.regs ra % 8 := by have := kbase_mod; omega
     simp only [execL, List.foldl_cons, List.foldl_nil]
-    rw [show exec1 (.stn k.bytes T qs) _ = _ from subSt_dm hk, hT, hc, ho]
+    rw [show exec1 (.stn k.bytes T qs) _ = _ from subSt_dm hk hR.sup, hT, hc, ho]
     have hrs : (exec1 (.lea T GP qa) t).r qs = s.regs rs := by
       simp [exec1, x86_add, T] at *; simp [s14, hR.reg rs qs hs']
     have hmem : (exec1 (.lea T GP qa) t).m.mem = t.m.mem := rfl
     rw [hrs, hmem, hR.mem _ hw]
     simp only [execB]
-    refine ⟨?_, ?_, ?_, hR.word, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, hR.word, ?_, ?_, ?_, hR.sup⟩
     · simp [exec1, x86_add, T, GP]; exact hR.gpx
     · simp [exec1, x86_add, T, RSP]; exact hR.rsp
     · intro r q hr; obtain ⟨_, _, _, q14, _⟩ := homeO_ne hr

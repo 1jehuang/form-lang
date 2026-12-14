@@ -13,9 +13,11 @@ invalidating the page:
     invlpg [r3]
 
 `pteSet a va e` is that sequence on `X86.Machine`; `pteClear a va` stores 0.
+Results about the store take `s.cpl ≠ 3` (kernel code in supervisor mode): the direct
+map is supervisor-only, so at CPL 3 the store faults.
 
 * `pteSet_post`, `pteSet_cost`: exact final state and exact cost from every
-  state (one page-table write when `PT ≤ a`, one flush, five instructions).
+  supervisor-mode state (one page-table write when `PT ≤ a`, one flush, five instructions).
 * `pteSet_tlb`: exactly the current-PCID and global TLB entries of `vpn va`
   are removed; every other entry is kept.
 * `pteClear_faults`: if the post-state walk for `va` reaches the cleared slot
@@ -48,35 +50,36 @@ def pteSetNoFlush (a e : Nat) : Prog Insn MSt :=
 def regsAfter (s : MSt) (a va e : Nat) : Nat → Nat :=
   upd (upd (upd s.reg 1 (KBASE + a)) 2 e) 3 va
 
-/-- **Exact final state.** -/
-theorem pteSet_post (a va e : Nat) (s : MSt) :
+/-- **Exact final state.** Premise `s.cpl ≠ 3`: supervisor-only direct map. -/
+theorem pteSet_post (a va e : Nat) (s : MSt) (hc : s.cpl ≠ 3) :
     post Machine (pteSet a va e) s =
       { s with reg := regsAfter s a va e, mem := upd s.mem a e,
                tlb := invPage (invPage s.tlb (pcid s) (vpn va)) GTAG (vpn va),
                psc := pscInv s.psc (pcid s) } := by
   have hk : KBASE ≤ KBASE + a := Nat.le_add_right _ _
-  simp [post, pteSet, exec, seqC, step, upd, xlate, hk, fillPsc, dcAcc, regsAfter, pcid]
+  simp [post, pteSet, exec, seqC, step, upd, xlate, hk, hc, fillPsc, dcAcc, regsAfter, pcid]
 
-/-- **Exact cost** from every state. -/
-theorem pteSet_cost (a va e : Nat) (s : MSt) :
+/-- **Exact cost** from every supervisor-mode state (`s.cpl ≠ 3`; at CPL 3 the
+direct-map store faults). -/
+theorem pteSet_cost (a va e : Nat) (s : MSt) (hc : s.cpl ≠ 3) :
     cost Machine (pteSet a va e) s = cv 5 1 0 (if PT ≤ a then 1 else 0) 1 0 0 0 := by
   apply Cost.ext; funext r
   have hk : KBASE ≤ KBASE + a := Nat.le_add_right _ _
-  cases r <;> simp [cost, pteSet, exec, seqC, step, cv, cd, dcMiss, upd, xlate, hk] <;> split <;> rfl
+  cases r <;> simp [cost, pteSet, exec, seqC, step, cv, cd, dcMiss, upd, xlate, hk, hc] <;> split <;> rfl
 
 /-- **TLB effect.** Exactly the entries for `vpn va` under the current PCID and
 `GTAG` are dropped. -/
-theorem pteSet_tlb (a va e : Nat) (s : MSt) (q v : Nat) :
+theorem pteSet_tlb (a va e : Nat) (s : MSt) (hc : s.cpl ≠ 3) (q v : Nat) :
     (post Machine (pteSet a va e) s).tlb q v =
       if (q = pcid s ∨ q = GTAG) ∧ v = vpn va then none else s.tlb q v := by
-  rw [pteSet_post]; simp only [invPage]
+  rw [pteSet_post _ _ _ _ hc]; simp only [invPage]
   by_cases hv : v = vpn va <;> by_cases h1 : q = GTAG <;> by_cases h2 : q = pcid s <;> simp_all
 
 /-- No translation of `va` is cached for the current address space afterwards. -/
-theorem pteSet_look (a va e : Nat) (s : MSt) :
+theorem pteSet_look (a va e : Nat) (s : MSt) (hc : s.cpl ≠ 3) :
     look (post Machine (pteSet a va e) s).tlb (pcid (post Machine (pteSet a va e) s)) (vpn va) = none := by
-  have hp : pcid (post Machine (pteSet a va e) s) = pcid s := by rw [pteSet_post]; rfl
-  simp [look, hp, pteSet_tlb]
+  have hp : pcid (post Machine (pteSet a va e) s) = pcid s := by rw [pteSet_post _ _ _ _ hc]; rfl
+  simp [look, hp, pteSet_tlb _ _ _ _ hc]
 
 /-! ## The walk along a known path -/
 
@@ -138,36 +141,36 @@ theorem walkL_pre (va : Nat) : ∀ l b w u x mem b0 w0 u0 x0,
 
 /-! ## Clear faults, set maps -/
 
-theorem post_pcid (a va e : Nat) (s : MSt) : pcid (post Machine (pteSet a va e) s) = pcid s := by
-  rw [pteSet_post]; rfl
+theorem post_pcid (a va e : Nat) (s : MSt) (hc : s.cpl ≠ 3) : pcid (post Machine (pteSet a va e) s) = pcid s := by
+  rw [pteSet_post _ _ _ _ hc]; rfl
 
-theorem post_root (a va e : Nat) (s : MSt) : root (post Machine (pteSet a va e) s) = root s := by
-  rw [pteSet_post]; rfl
+theorem post_root (a va e : Nat) (s : MSt) (hc : s.cpl ≠ 3) : root (post Machine (pteSet a va e) s) = root s := by
+  rw [pteSet_post _ _ _ _ hc]; rfl
 
 /-- After the sequence a translation of `va < KBASE` is a full walk from the
 root of the post-state memory. -/
-theorem post_xlate (a va e : Nat) (s : MSt) (hk : va < KBASE) (wr : Bool) :
+theorem post_xlate (a va e : Nat) (s : MSt) (hc : s.cpl ≠ 3) (hk : va < KBASE) (wr : Bool) :
     let s' := post Machine (pteSet a va e) s
     xlate s' va wr = xmiss s' va wr ∧
       walkFrom s' va = walk (upd s.mem a e) (root s) va := by
   intro s'
-  have hl := pteSet_look a va e s
+  have hl := pteSet_look a va e s hc
   refine ⟨?_, ?_⟩
   · simp only [xlate, Nat.not_le.mpr hk, ite_false, hitOk]
     simp only [s'] at hl ⊢; rw [hl]; rfl
   · have hs : start s' va = (3, root s, true, true, false) := by
-      simp only [s', start]; rw [pteSet_post]; simp [pscInv, root, pcid]
-    simp only [walkFrom, hs, walk]; simp only [s']; rw [pteSet_post]
+      simp only [s', start]; rw [pteSet_post _ _ _ _ hc]; simp [pscInv, root, pcid]
+    simp only [walkFrom, hs, walk]; simp only [s']; rw [pteSet_post _ _ _ _ hc]
 
 /-- **Clear faults.** If, in the post-state memory, the walk for `va` reaches
 the level-0 table whose slot for `va` is `a`, then after `pteClear a va` every
 read and every write of `va` faults. -/
-theorem pteClear_faults (a va : Nat) (s : MSt) (hk : va < KBASE) (wr : Bool)
+theorem pteClear_faults (a va : Nat) (s : MSt) (hc : s.cpl ≠ 3) (hk : va < KBASE) (wr : Bool)
     {b0 : Nat} {w0 u0 x0 : Bool}
     (hp : pre (upd s.mem a 0) va 0 3 (root s) true true false = some (b0, w0, u0, x0))
     (ha : a = b0 + idx va 0) :
     (xlate (post Machine (pteClear a va) s) va wr).1 = none := by
-  obtain ⟨h1, h2⟩ := post_xlate a va 0 s hk wr
+  obtain ⟨h1, h2⟩ := post_xlate a va 0 s hc hk wr
   simp only [pteClear] at *
   rw [h1]; unfold xmiss; rw [h2]
   have hw := walkL_pre va 3 _ _ _ _ _ _ _ _ _ hp
@@ -177,13 +180,13 @@ theorem pteClear_faults (a va : Nat) (s : MSt) (hk : va < KBASE) (wr : Bool)
 /-- **Set maps.** If the walk reaches slot `a`, the new entry `e` is present
 and permits the access, then after `pteSet a va e` the access translates to
 `e`'s frame. -/
-theorem pteSet_maps (a va e : Nat) (s : MSt) (hk : va < KBASE) (wr : Bool)
+theorem pteSet_maps (a va e : Nat) (s : MSt) (hc : s.cpl ≠ 3) (hk : va < KBASE) (wr : Bool)
     {b0 : Nat} {w0 u0 x0 : Bool}
     (hp : pre (upd s.mem a e) va 0 3 (root s) true true false = some (b0, w0, u0, x0))
     (ha : a = b0 + idx va 0) (he : present e = true)
     (hal : allowed (post Machine (pteSet a va e) s) wr (w0 && wBit e) (u0 && uBit e) (pkOf e) = true) :
     (xlate (post Machine (pteSet a va e) s) va wr).1 = some (nextBase e + va % 4096) := by
-  obtain ⟨h1, h2⟩ := post_xlate a va e s hk wr
+  obtain ⟨h1, h2⟩ := post_xlate a va e s hc hk wr
   rw [h1]; unfold xmiss; rw [h2]
   have hw := walkL_pre va 3 _ _ _ _ _ _ _ _ _ hp
   simp only [walk] at hw ⊢
@@ -193,18 +196,19 @@ theorem pteSet_maps (a va e : Nat) (s : MSt) (hk : va < KBASE) (wr : Bool)
 
 /-! ## Without `invlpg`: stale translations -/
 
-theorem noflush_post (a e : Nat) (s : MSt) :
+/-- Premise `s.cpl ≠ 3`: supervisor-only direct map. -/
+theorem noflush_post (a e : Nat) (s : MSt) (hc : s.cpl ≠ 3) :
     post Machine (pteSetNoFlush a e) s =
       { s with reg := upd (upd s.reg 1 (KBASE + a)) 2 e, mem := upd s.mem a e } := by
   have hk : KBASE ≤ KBASE + a := Nat.le_add_right _ _
-  simp [post, pteSetNoFlush, exec, seqC, step, upd, xlate, hk, fillPsc, dcAcc]
+  simp [post, pteSetNoFlush, exec, seqC, step, upd, xlate, hk, hc, fillPsc, dcAcc]
 
 /-- **Stale.** Without the invalidation, a usable TLB hit for `va` before the
 store gives the same translation afterwards, whatever entry was written
 (including 0). -/
-theorem noflush_stale (a e va : Nat) (s : MSt) (wr : Bool) (hh : hitOk s va wr = true) :
+theorem noflush_stale (a e va : Nat) (s : MSt) (hc : s.cpl ≠ 3) (wr : Bool) (hh : hitOk s va wr = true) :
     (xlate (post Machine (pteSetNoFlush a e) s) va wr).1 = (xlate s va wr).1 := by
-  rw [noflush_post]
+  rw [noflush_post _ _ _ hc]
   unfold xlate
   split
   · rfl
@@ -222,7 +226,7 @@ def sStale : MSt :=
 
 theorem stale_witness :
     (xlate (post Machine (pteSetNoFlush 0x9000 0) sStale) (5 * 4096) false).1 = some 0x7000 := by
-  rw [noflush_stale _ _ _ _ _ (by decide)]; decide
+  rw [noflush_stale _ _ _ _ (by decide) _ (by decide)]; decide
 
 /-- Non-vacuity: a concrete 4-level table (root `0x1000`, PT at `0x4000`)
 where page 5's slot is `0x4005`. The `pteClear_faults` hypotheses hold, so
@@ -240,10 +244,10 @@ theorem tbl_pre :
 
 theorem cleared_faults (wr : Bool) :
     (xlate (post Machine (pteClear 0x4005 (5 * 4096)) sTbl) (5 * 4096) wr).1 = none :=
-  pteClear_faults _ _ _ (by decide) wr tbl_pre (by decide)
+  pteClear_faults _ _ _ (by decide) (by decide) wr tbl_pre (by decide)
 
 theorem stale_tbl :
     (xlate (post Machine (pteSetNoFlush 0x4005 0) sTbl) (5 * 4096) false).1 = some 0x7000 := by
-  rw [noflush_stale _ _ _ _ _ (by decide)]; decide
+  rw [noflush_stale _ _ _ _ (by decide) _ (by decide)]; decide
 
 end FormLang.Sys.X86Pte

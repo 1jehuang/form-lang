@@ -39,6 +39,7 @@ private theorem entry : Entry dirty (2^44) 1024 := by
       change X86.KBASE ≤ 0 + 8*(2^44+i) ∧ 0 + 8*(2^44+i) < W ∧
         ¬ frame (X86.KBASE + 16392) (0 + 8*(2^44+i) - X86.KBASE)
       simp [frame,X86.KBASE]; omega
+  · decide
 
 example : ∃ v, XSteps reset 0 dirty 28 v 11283 ∧ v.m.mem 0 = 0 ∧
     v.m.mem 8184 = 0 ∧ v.m.mem 8192 = 37 := by

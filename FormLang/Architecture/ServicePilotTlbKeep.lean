@@ -124,9 +124,8 @@ theorem urun_keep : ∀ (is : List Insn) (s : MSt) {v : Nat}, Avoids v is s →
 
 /-- A CPL-3 access below `KBASE` to a page whose cached entry (if any) and walked
 leaf (if any) both have U clear faults, whether it hits or misses. Supervisor
-fills on that page therefore never authorize user access. NOTE: the model
-translates `KBASE ≤ va` through the direct map at every CPL, so user code must
-additionally be kept below `KBASE`; that is not a hardware property. -/
+fills on that page therefore never authorize user access. The direct map
+(`KBASE ≤ va`) is supervisor-only in the model, so CPL-3 accesses there fault too. -/
 theorem user_sup_any (s : MSt) (va : Nat) (wr : Bool) (hk : va < KBASE) (hu : s.cpl = 3)
     (hc : ∀ f, look s.tlb (pcid s) (vpn va) = some f → uBit f = false)
     (hw : ∀ L c m, walkFrom s va = (some L, c, m) → L.u = false) :

@@ -30,8 +30,10 @@ theorem translate {t m} (hit : Hit t m) {j : Nat} (hj : j < 256) :
 def fixed (x : XSt) : X86.MSt :=
   { x.m with reg := fun _ => 0, psc := fun _ _ _ => none, dc := fun _ => none }
 
+/-- The shifted direct-map proof device. It runs in supervisor mode (`cpl := 0`)
+because the direct map is supervisor-only; the executing machine stays at CPL 3. -/
 private def rise (mem : Nat → Nat) (x : XSt) : XSt :=
-  { x with m := { x.m with mem, reg := fun q => if q = 6 then X86.KBASE / 8 + x.r q else x.r q } }
+  { x with m := { x.m with mem, cpl := 0, reg := fun q => if q = 6 then X86.KBASE / 8 + x.r q else x.r q } }
 
 private theorem rise_set (mem : Nat → Nat) (x : XSt) (q v : Nat) :
     rise mem (x.set q v) = (rise mem x).set q (if q = 6 then X86.KBASE / 8 + v else v) := by
@@ -251,7 +253,7 @@ private theorem enter {b t q x} (h : Input b t q) (e : Entry b t q x) :
     Rel (env p x) (source b t x) (rise p.m.mem x) := by
   intro p
   have a := start_ok h x 0
-  refine ⟨e.zero,rfl,?_,a.words,a.mem,a.fits,fun _ _ => rfl⟩
+  refine ⟨e.zero,rfl,?_,a.words,a.mem,a.fits,fun _ _ => rfl,by simp [rise]⟩
   intro r u hu
   rw [← a.regs r u hu, rise_r]
   have ne := (homeO_ne hu).2.1
@@ -324,7 +326,7 @@ theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
   have a := start_ok h x 0
   have high : Rel (env p p) (source b t x) (shifted b t x) := by
     refine ⟨by simp [shifted,env,wEnv],by simp [shifted,env,p,RSP,GP],?_,a.words,a.mem,a.fits,
-      fun _ _ => rfl⟩
+      fun _ _ => rfl,a.supervisor⟩
     intro r u hu
     simp [shifted,(homeO_ne hu).2.2.2.2,a.regs r u hu]
   have dat : Data t q.code.length p.m.mem x := by

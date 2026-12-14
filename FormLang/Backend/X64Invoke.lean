@@ -44,9 +44,11 @@ theorem decodes {C : List Instr} {body : List XInstr} {B : List UInt8}
   exact ⟨len, fun k hk => ⟨(instr k hk).1, fun _ h => relAt_target h (instr k hk).2⟩⟩
 
 /-- Conditional on a safe body run in the backend direct-map model. The
-stack hypothesis is a model placement, not the numerical user-mode RSP. -/
+stack hypothesis is a model placement, not the numerical user-mode RSP. Premise
+`hcpl : t0.m.cpl ≠ 3`: the direct map is supervisor-only. -/
 theorem wrapper {C : List Instr} {P : List XInstr}
     (hP : lowerA C (suffix ++ [XInstr.ret]) = .ok P) {t0 : XSt} (hsp : X86.KBASE + 48 ≤ t0.r RSP)
+    (hcpl : t0.m.cpl ≠ 3)
     {s s' : MSt} {c : Cost Res} {n : Nat} (h : SRun C (wEnv 0 t0) 0 s C.length s' c n)
     (hreg : ∀ r q, homeO r = some q → t0.r q = s.regs r)
     (hword : ∀ r q, homeO r = some q → s.regs r < W)
@@ -62,7 +64,7 @@ theorem wrapper {C : List Instr} {P : List XInstr}
   generalize hsp' : t0.r RSP = sp at hsp
   -- prologue
   have hsv : ∀ r ∈ saved, r ≠ RSP := by decide
-  obtain ⟨u1, u2, u3⟩ := pushes saved t0 hsv (by simp [saved]; omega)
+  obtain ⟨u1, u2, u3⟩ := pushes saved t0 hsv (by simp [saved]; omega) hcpl
   have hl6 : saved.length = 6 := rfl
   simp only [hl6, hsp'] at u1 u2 u3
   have hsp4 : t0.r 4 = sp := hsp'
@@ -70,7 +72,7 @@ theorem wrapper {C : List Instr} {P : List XInstr}
     simp only [pro, execL_append]; rfl
   have hR0 : Rel (wEnv 0 t0) s (execL (pro 0) t0) := by
     rw [htp]
-    refine ⟨?_, ?_, ?_, hword, ?_, hmword, fun _ _ => by simp only [wEnv]; rw [htp]⟩
+    refine ⟨?_, ?_, ?_, hword, ?_, hmword, fun _ _ => by simp only [wEnv]; rw [htp], ?_⟩
     · simp [wEnv]
     · simp [wEnv, GP, RSP, u1, hsp4]
     · intro r q hr
@@ -81,6 +83,7 @@ theorem wrapper {C : List Instr} {P : List XInstr}
       simp only [wEnv, frame, hsp'] at k1 k2 k3 ⊢
       simp only [set_mem]
       rw [u3 _ (by omega), hmem a ⟨k1, k2, by simp [wEnv, frame, hsp']; omega⟩]
+    · simpa [XSt.set] using hcpl
   have hpl : (pro 0).length = 7 := rfl
   have r0 : XSteps (pro 0 ++ P) 0 t0 7 (execL (pro 0) t0) 7 := by
     have := run_seq (pro 0 ++ P) P (pro 0) [] t0 (by simp)
@@ -102,7 +105,7 @@ theorem wrapper {C : List Instr} {P : List XInstr}
   let u := execL results t1
   have usp : u.r RSP = sp - 48 := r1rsp
   obtain ⟨p1, p2, p3, p4⟩ := pops saved.reverse u (by decide) (by decide)
-    (by rw [usp]; omega)
+    (by rw [usp]; omega) (by simpa [u] using R1.sup)
   change (execL epi u).m.mem = t1.m.mem at p4
   have hfr : ∀ p, frame sp p → t1.m.mem p = (execL (saved.map .push) t0).m.mem p := by
     intro p hp; have := R1.frame p (by simp only [wEnv]; rw [hsp']; exact hp)
@@ -161,9 +164,10 @@ theorem arguments {t : XSt} {s : MSt} (rip : UInt64)
   simp [proj, gnum, hreg 0 7 rfl, hreg 1 6 rfl, hreg 2 2 rfl, hreg 3 1 rfl]
 
 /-- SysV integer projection after RET, for the actual guest. As in X64Abi,
-entry assumes a readable return slot and a valid return address. -/
+entry assumes a readable return slot and a valid return address, in supervisor mode
+(`hcpl`; the direct map is supervisor-only). -/
 theorem sysv
-    {t0 : XSt} (hsp : X86.KBASE + 48 ≤ t0.r RSP)
+    {t0 : XSt} (hsp : X86.KBASE + 48 ≤ t0.r RSP) (hcpl : t0.m.cpl ≠ 3)
     {s s' : MSt} {c : Cost Res} {n : Nat} (h : SRun code (wEnv 0 t0) 0 s code.length s' c n)
     (hreg : ∀ r q, homeO r = some q → t0.r q = s.regs r)
     (hword : ∀ r q, homeO r = some q → s.regs r < W)
@@ -179,7 +183,7 @@ theorem sysv
       (proj (exec1 .ret t1) ra).reg .rdx = UInt64.ofNat (s'.regs 5) ∧
       (∀ a, Win (wEnv 0 t0) a → (exec1 .ret t1).m.mem (0 + 8 * a - X86.KBASE) = s'.mem a) := by
   intro ra
-  obtain ⟨-, t1, r, hf, hx, hy, hsv, hrsp, hra, hdf, hm⟩ := wrapper lower_ok hsp h hreg hword hmem hmword
+  obtain ⟨-, t1, r, hf, hx, hy, hsv, hrsp, hra, hdf, hm⟩ := wrapper lower_ok hsp hcpl h hreg hword hmem hmword
   refine ⟨t1, r, hf, by rw [hrsp, hra], ⟨?_, ?_, rfl, ?_⟩, ?_, ?_, ?_⟩
   · intro g hg
     simp only [Hardware.SysVLeaf.saved, List.mem_cons, List.mem_nil_iff, or_false] at hg

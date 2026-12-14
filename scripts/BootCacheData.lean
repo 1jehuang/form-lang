@@ -19,7 +19,7 @@ run_meta do
              ``pscSound_tables, ``Ready.store, ``private_store_peer,
              ``Ready.dataOp, ``Ready.mixed, ``walkFrom_private, ``xmiss_private,
              ``xlate_private, ``load_peer, ``store_peer, ``mixed_peer,
-             ``high_store_bypass, ``BootByteWalk.Coupled.translation_frame,
+             ``high_store_bypass, ``high_store_user_faults, ``BootByteWalk.Coupled.translation_frame,
              ``BootByteWalk.Coupled.execute, ``BootByteWalk.image_peer,
              ``BootByteWalk.Coupled.slice_safe, ``BootByteWalk.scheduled,
              ``BootResumeMemory.data_walk, ``BootResumeMemory.guest_initial,

@@ -135,7 +135,7 @@ theorem stale_store_loses_ad :
     X86.aBit (s.mem a) = true ∧ X86.dBit (s.mem a) = true ∧
     X86.aBit (after.mem a) = false ∧ X86.dBit (after.mem a) = false := by
   dsimp only
-  rw [X86Pte.pteSet_post]
+  rw [X86Pte.pteSet_post _ _ _ _ (by decide)]
   decide
 
 end FormLang.Experiments.PteCas

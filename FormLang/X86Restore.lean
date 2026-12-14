@@ -16,6 +16,8 @@ for a in L: mov r2, KBASE + a; mov r3, sn.mem a; st [r2], r3   -- direct-map cop
   registers): `u`'s memory from the snapshot, `u`'s TLB/PSC slices empty, every other
   field (other tenants' slices, data cache, CR3, ...) untouched. `L` must list exactly
   `u`'s addresses (`hL`).
+  The kernel runs it in supervisor mode (`cur.cpl ≠ 3`): the direct map is
+  supervisor-only.
 * `rseq_cost`: its cost depends only on `L` (public layout), not on `cur` or `sn`.
 * `rmixF_inv`, `rmixF_other`, `rmixF_own`: the isolation invariant holds afterwards; other
   tenants' views are unchanged (as for `rmix`); `u`'s view afterwards depends only on the
@@ -64,27 +66,28 @@ def rmixF (u : Tn) (cur sn : MSt) : MSt :=
 def c1cost (a : Nat) : Cost Res :=
   cv 1 0 0 0 0 0 0 0 + (cv 1 0 0 0 0 0 0 0 + (cv 1 1 0 (if PT ≤ a then 1 else 0) 0 0 0 0 + cd 0 + 0))
 
-theorem cp1_run (a v : Nat) (s : MSt) :
+/-- Premise `s.cpl ≠ 3`: the direct-map store is supervisor-only. -/
+theorem cp1_run (a v : Nat) (s : MSt) (hc : s.cpl ≠ 3) :
     runI (cp1 a v) s = ({ s with reg := upd (upd s.reg 2 (KBASE + a)) 3 v, mem := upd s.mem a v },
       c1cost a) := by
   have hk : KBASE ≤ KBASE + a := Nat.le_add_right _ _
   have hs : KBASE + a - KBASE = a := by omega
-  simp only [cp1, runI, step, xlate, upd, hk, if_true, hs, fillPsc, dcAcc, dcMiss, c1cost]
+  simp only [cp1, runI, step, xlate, upd, hk, if_true, hs, hc, if_false, fillPsc, dcAcc, dcMiss, c1cost]
   simp
 
 def lcost : List Nat → Cost Res
   | [] => 0
   | a :: L => c1cost a + lcost L
 
-theorem cpAll_run (sn : MSt) : ∀ (L : List Nat) (s : MSt), ∃ r,
+theorem cpAll_run (sn : MSt) : ∀ (L : List Nat) (s : MSt), s.cpl ≠ 3 → ∃ r,
     runI (cpAll sn L) s = ({ s with reg := r, mem := fun x => if x ∈ L then sn.mem x else s.mem x },
       lcost L)
-  | [], s => ⟨s.reg, by simp [cpAll, runI, lcost]⟩
-  | a :: L, s => by
+  | [], s, _ => ⟨s.reg, by simp [cpAll, runI, lcost]⟩
+  | a :: L, s, hc => by
     obtain ⟨r, hr⟩ := cpAll_run sn L
-      { s with reg := upd (upd s.reg 2 (KBASE + a)) 3 (sn.mem a), mem := upd s.mem a (sn.mem a) }
+      { s with reg := upd (upd s.reg 2 (KBASE + a)) 3 (sn.mem a), mem := upd s.mem a (sn.mem a) } hc
     refine ⟨r, ?_⟩
-    rw [cpAll, runI_append, cp1_run, hr]
+    rw [cpAll, runI_append, cp1_run _ _ _ hc, hr]
     simp only [lcost, Prod.mk.injEq, and_true]
     congr 1
     funext x
@@ -100,12 +103,12 @@ variable (L : List Nat)
 def rcost (L : List Nat) : Cost Res := cv 1 0 0 0 0 0 0 0 + (cv 1 0 0 0 1 0 0 0 + lcost L)
 
 /-- **The restore sequence implements `rmixF`** (scratch registers aside), at cost
-`rcost L`. -/
-theorem rseq_spec (u : Tn) (cur sn : MSt) (hL : ∀ a, a ∈ L ↔ C.own a = u) :
+`rcost L`. Premise `cur.cpl ≠ 3`: kernel code, supervisor-only direct map. -/
+theorem rseq_spec (u : Tn) (cur sn : MSt) (hc : cur.cpl ≠ 3) (hL : ∀ a, a ∈ L ↔ C.own a = u) :
     ∃ r, runI (rseq C u sn L) cur = ({ rmixF C u cur sn with reg := r }, rcost L) := by
   have hp : P C u % 4096 = P C u := Nat.mod_eq_of_lt (P_lt C u)
   obtain ⟨r, hr⟩ := cpAll_run sn L
-    { cur with reg := upd cur.reg 0 (P C u), tlb := invPcid cur.tlb (P C u), psc := pscInv cur.psc (P C u) }
+    { cur with reg := upd cur.reg 0 (P C u), tlb := invPcid cur.tlb (P C u), psc := pscInv cur.psc (P C u) } hc
   refine ⟨r, ?_⟩
   rw [rseq, runI_append]
   simp only [runI, step, upd, if_true, hp, Nat.one_ne_zero, Nat.le_refl, if_false]
@@ -121,11 +124,13 @@ theorem rseq_spec (u : Tn) (cur sn : MSt) (hL : ∀ a, a ∈ L ↔ C.own a = u) 
       simp [h, this]
   · exact Cost.ext (funext fun _ => by simp [Cost.add_get]; omega)
 
-/-- **Timing of the restore is public**: the same for every current state and snapshot. -/
-theorem rseq_cost (u : Tn) (cur sn cur' sn' : MSt) (hL : ∀ a, a ∈ L ↔ C.own a = u) :
+/-- **Timing of the restore is public**: the same for every supervisor-mode current
+state (`cpl ≠ 3`, as the direct map is supervisor-only) and snapshot. -/
+theorem rseq_cost (u : Tn) (cur sn cur' sn' : MSt) (hc : cur.cpl ≠ 3) (hc' : cur'.cpl ≠ 3)
+    (hL : ∀ a, a ∈ L ↔ C.own a = u) :
     (runI (rseq C u sn L) cur).2 = (runI (rseq C u sn' L) cur').2 := by
-  obtain ⟨_, h1⟩ := rseq_spec C L u cur sn hL
-  obtain ⟨_, h2⟩ := rseq_spec C L u cur' sn' hL
+  obtain ⟨_, h1⟩ := rseq_spec C L u cur sn hc hL
+  obtain ⟨_, h2⟩ := rseq_spec C L u cur' sn' hc' hL
   rw [h1, h2]
 
 theorem rmixF_inv (u : Tn) {cur sn : MSt} (h1 : Inv C cur) (h2 : Inv C sn) :

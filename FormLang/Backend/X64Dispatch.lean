@@ -68,6 +68,8 @@ structure Entry (t : XSt) : Prop where
   current : Win (wEnv 0 t) (t.r 7)
   peer : Win (wEnv 0 t) (t.r 6)
   result : Win (wEnv 0 t) (t.r 1)
+  /-- Supervisor mode: the arena and stack are in the supervisor-only direct map. -/
+  supervisor : t.m.cpl ≠ 3
 
 def word (t : XSt) (j : Nat) := t.m.mem (8*j - X86.KBASE)
 
@@ -86,7 +88,7 @@ theorem sysv {t : XSt} (e : Entry t) (rip : UInt64) (he : Hardware.SysVLeaf.entr
   have reg : ∀ r q, homeO r = some q → t.r q = s.regs r := by
     intro r q h; simp [s,h]
   obtain ⟨u,r,m⟩ := safe_run (s := s) (E := wEnv 0 t) ⟨e.sep,e.current,e.peer,e.result⟩
-  obtain ⟨v,x,f,hra,ret,mem⟩ := wrapper_sysv native_lowers e.stack r reg
+  obtain ⟨v,x,f,hra,ret,mem⟩ := wrapper_sysv native_lowers e.stack e.supervisor r reg
     (fun i q h => by rw [← reg i q h]; exact e.words i q h)
     (fun j _ => by simp [s,word]) e.memory rip he
   refine ⟨v,x,f,hra,ret,?_⟩

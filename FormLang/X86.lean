@@ -232,7 +232,8 @@ def fetchAllowed (s : MSt) (u nx : Bool) : Bool :=
   let user := decide (s.cpl = 3)
   !(s.nxe && nx) && (!user || u) && !(s.smep && !user && u)
 
-/-- Translate for a read (`wr = false`) or write. Kernel direct map; else a TLB hit with
+/-- Translate for a read (`wr = false`) or write. Kernel direct map (supervisor-only:
+at CPL 3 it faults, as the direct-map PTEs have U clear); else a TLB hit with
 sufficient permissions (a write to an entry whose cached D is clear re-walks to set D);
 else walk (setting A bits), check permissions, set D on writes, fill (global leaves under
 `GTAG`). Returns the physical address or a fault, the new TLB, the walk loads and the
@@ -258,7 +259,8 @@ def hitOk (s : MSt) (va : Nat) (wr : Bool) : Bool :=
 
 def xlate (s : MSt) (va : Nat) (wr : Bool) :
     Option Nat × (Nat → Nat → Option Nat) × Nat × (Nat → Nat) :=
-  if KBASE ≤ va then (some (va - KBASE), s.tlb, 0, s.mem) else
+  if KBASE ≤ va then
+    (if s.cpl = 3 then none else some (va - KBASE), s.tlb, 0, s.mem) else
   if hitOk s va wr then
     let v := (look s.tlb (pcid s) (vpn va)).getD 0
     ((if allowed s wr (wBit v) (uBit v) (pkOf v) then some (fr v + va % 4096) else none),
@@ -729,7 +731,9 @@ Shipped code:
     mov  r3, p<<12
     invlpg [r3]
 
-Spec: the entry is read-only and no TLB entry (current PCID or global) maps page `p`. -/
+Spec: when run in supervisor mode (`cpl ≠ 3`), the entry is read-only and no TLB entry
+(current PCID or global) maps page `p`. The premise is needed: the direct map is
+supervisor-only, so at CPL 3 the store faults. -/
 
 namespace Snapshot
 
@@ -739,20 +743,38 @@ def code (p : Nat) : Prog Insn MSt :=
   .seq (.op (.mov 1 (KBASE + (PT + p)))) (.seq (.op (.mov 2 RO))
     (.seq (.op (.st 1 2)) (.seq (.op (.mov 3 (p * 4096))) (.op (.invlpg 3)))))
 
-def spec (p : Nat) : MSt → MSt → Prop := fun _ s' => s'.mem (PT + p) = RO ∧ look s'.tlb (pcid s') p = none
+def spec (p : Nat) : MSt → MSt → Prop := fun s s' => s.cpl ≠ 3 → s'.mem (PT + p) = RO ∧ look s'.tlb (pcid s') p = none
 
 theorem meets (p : Nat) : Meets Machine (spec p) (code p) := by
-  intro s
+  intro s hc
   have hk : KBASE ≤ KBASE + (PT + p) := Nat.le_add_right _ _
-  simp [spec, post, code, exec, seqC, step, upd, xlate, hk, invPage, vpn, pcid, look]
+  simp [spec, hc, post, code, exec, seqC, step, upd, xlate, hk, invPage, vpn, pcid, look]
 
-theorem cost_exact (p : Nat) (s : MSt) : cost Machine (code p) s = cv 5 1 0 1 1 0 0 0 := by
+/-- Cost of `code p`: at CPL 3 the direct-map store faults (no line, no page-table write). -/
+def costOf (s : MSt) : Cost Res :=
+  if s.cpl = 3 then cv 5 0 0 0 1 0 0 0 else cv 5 1 0 1 1 0 0 0
+
+theorem cost_exact (p : Nat) (s : MSt) : cost Machine (code p) s = costOf s := by
   apply Cost.ext; funext r
   have hk : KBASE ≤ KBASE + (PT + p) := Nat.le_add_right _ _
   have : PT ≤ PT + p := Nat.le_add_right _ _
-  cases r <;> simp [cost, code, exec, seqC, step, cv, cd, dcMiss, upd, xlate, hk, this]
+  unfold costOf
+  by_cases hc : s.cpl = 3 <;>
+  cases r <;> simp [cost, code, exec, seqC, step, cv, cd, dcMiss, upd, xlate, hk, this, hc]
 
-def Needed (p : Nat) (s : MSt) : Prop := s.mem (PT + p) ≠ RO ∧ look s.tlb (pcid s) p ≠ none
+/-- `code p` at CPL 3 faults and leaves memory and CPL unchanged. -/
+theorem user_post (p : Nat) (s : MSt) (hc : s.cpl = 3) :
+    (post Machine (code p) s).mem = s.mem ∧ (post Machine (code p) s).cpl = s.cpl := by
+  have hk : KBASE ≤ KBASE + (PT + p) := Nat.le_add_right _ _
+  simp [post, code, exec, seqC, step, upd, xlate, hk, hc]
+
+theorem cpl_post (p : Nat) (s : MSt) : (post Machine (code p) s).cpl = s.cpl := by
+  have hk : KBASE ≤ KBASE + (PT + p) := Nat.le_add_right _ _
+  by_cases hc : s.cpl = 3 <;> simp [post, code, exec, seqC, step, upd, xlate, hk, hc]
+
+/-- The lower bound applies to supervisor-mode starts (`cpl ≠ 3`), where `spec` binds. -/
+def Needed (p : Nat) (s : MSt) : Prop :=
+  s.mem (PT + p) ≠ RO ∧ look s.tlb (pcid s) p ≠ none ∧ s.cpl ≠ 3
 
 theorem needs_flush (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p) Q) (s : MSt)
     (hs : Needed p s) : 1 ≤ (cost Machine Q s).get .flush := by
@@ -762,10 +784,10 @@ theorem needs_flush (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p) Q
     (fun _ => ⟨rfl, fun _ _ h => h⟩)
     (fun _ _ _ h1 h2 => ⟨h2.1.trans h1.1, fun q v h => h2.2 q v (h1.2 q v h)⟩)
     (fun o s h => noflush_tlb o s h) Q s h0
-  obtain ⟨_, hn⟩ := hQ s
+  obtain ⟨_, hn⟩ := hQ s hs.2.2
   have hpc : pcid (post Machine Q s) = pcid s := by simp only [pcid]; rw [show (post Machine Q s).cr3 = s.cr3 from hp.1]
   rw [hpc] at hn
-  apply hs.2
+  apply hs.2.1
   simp only [look] at hn ⊢
   split at hn
   · simp at hn
@@ -793,7 +815,7 @@ theorem needs_ptWrite (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p)
         · exact Or.inr (h ▸ h')
       · exact Or.inr h)
     (fun o s h => noptw_pt o s h) Q s h0
-  have hro := (hQ s).1
+  have hro := (hQ s hs.2.2).1
   rcases hpt _ (Nat.le_add_right PT p) with h | h
   · exact hs.1 (h.symm.trans hro)
   · have h' : AD RO := (show (exec step Q s).1.mem (PT + p) = RO from hro) ▸ h
@@ -817,7 +839,7 @@ theorem needs_insn (p : Nat) (Q : Prog Insn MSt) (hQ : Meets Machine (spec p) Q)
   omega
 
 def lb (p : Nat) (s : MSt) : Cost Res :=
-  if s.mem (PT + p) ≠ RO ∧ look s.tlb (pcid s) p ≠ none then cv 2 1 0 1 1 0 0 0 else 0
+  if s.mem (PT + p) ≠ RO ∧ look s.tlb (pcid s) p ≠ none ∧ s.cpl ≠ 3 then cv 2 1 0 1 1 0 0 0 else 0
 
 theorem lowerBound (p : Nat) : LowerBound Machine (spec p) (lb p) := by
   intro Q hQ s r
@@ -837,28 +859,39 @@ theorem lowerBound (p : Nat) : LowerBound Machine (spec p) (lb p) := by
 (address and value setup, and the INVLPG operand). -/
 theorem optimal_resources (p : Nat) (s : MSt) (hs : Needed p s) (r : Res) (hr : r ≠ .insn) :
     (cost Machine (code p) s).get r = (lb p s).get r := by
-  have hs' : s.mem (PT + p) ≠ RO ∧ look s.tlb (pcid s) p ≠ none := hs
-  rw [cost_exact]; unfold lb; rw [if_pos hs']; cases r <;> simp_all [cv]
+  have hs' : s.mem (PT + p) ≠ RO ∧ look s.tlb (pcid s) p ≠ none ∧ s.cpl ≠ 3 := hs
+  rw [cost_exact]; unfold lb costOf; rw [if_pos hs', if_neg hs'.2.2]; cases r <;> simp_all [cv]
 
 /-! ## The VM layer callers see -/
 
 inductive VMOp | snapshot
 
+/-- VM state: the entry value and whether the caller runs at CPL 3 (where the
+supervisor-only direct-map store faults and the entry is unchanged). -/
 def VM (_p : Nat) : Iface Res where
   Op := VMOp
-  St := Nat
-  step | .snapshot, _ => (RO, cv 5 1 0 1 1 0 0 0)
+  St := Nat × Bool
+  step _ mu :=
+    if mu.2 then (mu, cv 5 0 0 0 1 0 0 0) else ((RO, mu.2), cv 5 1 0 1 1 0 0 0)
 
 def vmImpl (p : Nat) : Impl (VM p) Machine where
-  abs t := t.mem (PT + p)
+  abs t := (t.mem (PT + p), decide (t.cpl = 3))
   code | .snapshot => code p
   exact o t := by
     cases o
-    exact ⟨(meets p t).1, cost_exact p t⟩
+    refine ⟨?_, ?_⟩
+    · show ((post Machine (code p) t).mem (PT + p), decide ((post Machine (code p) t).cpl = 3)) = _
+      rw [cpl_post]
+      by_cases hc : t.cpl = 3
+      · simp [VM, hc, (user_post p t hc).1]
+      · simp [VM, hc, (meets p t hc).1]
+    · show cost Machine (code p) t = _
+      rw [cost_exact]; unfold costOf; by_cases hc : t.cpl = 3 <;> simp [VM, hc]
 
 /-- Any caller program, compiled to x86, costs exactly its VM-level cost. -/
-theorem caller_cost (p : Nat) (P : Prog VMOp Nat) (t : MSt) :
-    cost Machine ((vmImpl p).compile P) t = cost (VM p) P (t.mem (PT + p)) :=
+theorem caller_cost (p : Nat) (P : Prog VMOp (Nat × Bool)) (t : MSt) :
+    cost Machine ((vmImpl p).compile P) t =
+      cost (VM p) P (t.mem (PT + p), decide (t.cpl = 3)) :=
   (vmImpl p).cost_compile P t
 
 end Snapshot

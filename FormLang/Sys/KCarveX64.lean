@@ -64,9 +64,10 @@ theorem arguments {x : XSt} {s : MSt} (rip : UInt64)
   simp [proj, gnum, regs 0 7 rfl, regs 1 6 rfl, regs 2 2 rfl, regs 3 1 rfl, regs 4 8 rfl]
 
 /-- Base zero as in formrace/emit. The address window and stack are model
-placements, not the low virtual addresses in the QEMU fixture. -/
+placements, not the low virtual addresses in the QEMU fixture. Premise `cpl`: supervisor
+mode, as the direct map is supervisor-only. -/
 theorem carve_sysv {s : MSt} {x : XSt} (d : Separate s) (b : Fits64 s)
-    (w : Accessible (wEnv 0 x) s) (sp : X86.KBASE + 48 ≤ x.r RSP)
+    (w : Accessible (wEnv 0 x) s) (sp : X86.KBASE + 48 ≤ x.r RSP) (cpl : x.m.cpl ≠ 3)
     (regs : ∀ r q, homeO r = some q → x.r q = s.regs r)
     (words : ∀ r q, homeO r = some q → s.regs r < W)
     (mem : ∀ a, Win (wEnv 0 x) a → x.m.mem (8 * a - X86.KBASE) = s.mem a)
@@ -79,7 +80,7 @@ theorem carve_sysv {s : MSt} {x : XSt} (d : Separate s) (b : Fits64 s)
       Hardware.SysVLeaf.returned (proj x rip) (proj (exec1 .ret y) ra) ra ∧
       ∀ a, Win (wEnv 0 x) a → (exec1 .ret y).m.mem (8 * a - X86.KBASE) = t.mem a := by
   obtain ⟨t, run, post⟩ := carve_srun d w b
-  obtain ⟨y, steps, ret, slot, returned, out⟩ := wrapper_sysv lower_ok sp run regs words
+  obtain ⟨y, steps, ret, slot, returned, out⟩ := wrapper_sysv lower_ok sp cpl run regs words
     (by simpa using mem) mw rip entry
   exact ⟨t, y, run.toSteps, post, steps, ret, slot, returned, by simpa using out⟩
 

@@ -294,9 +294,10 @@ theorem miss_agrees {m : Bytes} {s : MSt} (h : Models m s.mem)
     · simp only [byteLeaf,ok]
       exact ⟨rfl,rfl,rfl,post⟩
 
-/-- Direct mapping and usable hits never consult table memory. -/
+/-- Direct mapping (supervisor-only: faults at CPL 3) and usable hits never consult
+table memory. -/
 def translate (m : Bytes) (s : MSt) (va : Nat) (wr : Bool) : Result Bytes :=
-  if KBASE ≤ va then (some (va-KBASE),s.tlb,0,m) else
+  if KBASE ≤ va then (if s.cpl = 3 then none else some (va-KBASE),s.tlb,0,m) else
   if hitOk s va wr then
     let v := (look s.tlb (pcid s) (vpn va)).getD 0
     ((if allowed s wr (wBit v) (uBit v) (pkOf v) then some (fr v + va % 4096) else none),

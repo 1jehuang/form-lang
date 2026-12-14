@@ -22,6 +22,8 @@ structure Entry (q : Request) (p : Nat) (s : MSt) (x : XSt) (ip : UInt64) : Prop
   mem : ∀ a, Win (wEnv 0 x) a → x.m.mem (0 + 8*a - X86.KBASE) = s.mem a
   fits : ∀ a, Win (wEnv 0 x) a → s.mem a < W
   abi : Hardware.SysVLeaf.entry (proj x ip)
+  /-- Supervisor mode: the arena and stack are in the supervisor-only direct map. -/
+  supervisor : x.m.cpl ≠ 3
 
 def stop : Int := 7 + start Invoke.code Invoke.code.length + 8
 
@@ -52,7 +54,7 @@ theorem execute {q p s x ip} (h : Entry q p s x ip) :
   obtain ⟨u,_,d,_,pair⟩ := terminates h.load
   obtain ⟨answer,hm,limit,_⟩ := contract h.load pair
   obtain ⟨rfl,rfl⟩ := Steps.det (fetch_end _) r.toSteps pair.eval
-  obtain ⟨y,path,hf,slot,abi,ok,val,frame⟩ := Invoke.sysv h.stack r h.regs h.words h.mem h.fits ip h.abi
+  obtain ⟨y,path,hf,slot,abi,ok,val,frame⟩ := Invoke.sysv h.stack h.supervisor r h.regs h.words h.mem h.fits ip h.abi
   refine ⟨Invoke.decoded,y,_,path,hf,slot,abi,?_,?_,?_⟩
   · dsimp only [reply, ra]
     simp only [ok,val,value8]

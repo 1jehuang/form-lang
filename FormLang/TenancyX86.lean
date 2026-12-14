@@ -41,44 +41,49 @@ def kp : KParams Res Machine where
 variable {Tn : Type} [DecidableEq Tn]
 
 /-- **Side-door snapshot is O(1)**: exactly the world switch plus 5 instructions,
-1 line, 0 loads, 1 page-table write, 1 flush, for a workspace of any size. -/
-theorem sidedoor_snapshot_o1 (u : Tn) (p : Nat) (q : Part MSt) :
+1 line, 0 loads, 1 page-table write, 1 flush, for a workspace of any size.
+Premise `q.vm.cpl ≠ 3`: the direct-map store is supervisor-only (at CPL 3 it faults,
+see `Snapshot.costOf`). -/
+theorem sidedoor_snapshot_o1 (u : Tn) (p : Nat) (q : Part MSt) (hc : q.vm.cpl ≠ 3) :
     (kp.kstep (.side u (Snapshot.code p)) q).2.2 = kp.π + cv 5 1 0 1 1 0 0 0 := by
   show kp.π + cost Machine (Snapshot.code p) q.vm = _
-  rw [Snapshot.cost_exact]
+  rw [Snapshot.cost_exact]; simp [Snapshot.costOf, hc]
 
-theorem deferred_cost (p : Nat) (s : MSt) : cost Machine (deferred p) s = cv 3 1 0 1 0 0 0 0 := by
+/-- Premise `s.cpl ≠ 3`: the direct-map store is supervisor-only. -/
+theorem deferred_cost (p : Nat) (s : MSt) (hc : s.cpl ≠ 3) : cost Machine (deferred p) s = cv 3 1 0 1 0 0 0 0 := by
   simp only [cost, deferred, exec, seqC, step]
   refine Cost.ext (funext fun r => ?_)
-  cases r <;> simp [cv, cd, dcMiss, upd, PT, xlate, KBASE]
+  cases r <;> simp [cv, cd, dcMiss, upd, PT, xlate, KBASE, hc]
 
 /-- **Deferred flush is scoped to the caller.** The deferred snapshot marks the
 entry read-only and skips the caller's own `INVLPG` (saving two instructions and
 one flush against the immediate snapshot), but the kernel's world-switch flush,
-which protects other tenants, is still paid. -/
-theorem sidedoor_flush_scoped (u : Tn) (p : Nat) (q : Part MSt) :
+which protects other tenants, is still paid. Premise `q.vm.cpl ≠ 3`: the direct-map
+store is supervisor-only. -/
+theorem sidedoor_flush_scoped (u : Tn) (p : Nat) (q : Part MSt) (hc : q.vm.cpl ≠ 3) :
     (kp.kstep (.side u (deferred p)) q).2.2 = kp.π + cv 3 1 0 1 0 0 0 0 ∧
     1 ≤ ((kp.kstep (.side u (deferred p)) q).2.2).get .flush ∧
     (kp.kstep (.side u (deferred p)) q).1.vm.mem (PT + p) = Snapshot.RO := by
   refine ⟨?_, ?_, ?_⟩
-  · show kp.π + cost Machine (deferred p) q.vm = _; rw [deferred_cost]
+  · show kp.π + cost Machine (deferred p) q.vm = _; rw [deferred_cost p _ hc]
   · show 1 ≤ (kp.π + cost Machine (deferred p) q.vm).get .flush
     simp [kp, cv]
   · show (post Machine (deferred p) q.vm).mem (PT + p) = _
-    simp [post, deferred, exec, seqC, step, upd, xlate]
+    simp [post, deferred, exec, seqC, step, upd, xlate, hc]
 
 /-- **Linux `mprotect` is zero-cost**: exactly its HAL code (the proven-optimal
-snapshot sequence) plus `π`. -/
-theorem mprotect_zero_cost (u : Tn) (p : Nat) (q : Part MSt) :
+snapshot sequence) plus `π`. Premise `q.vm.cpl ≠ 3`: the HAL code runs in supervisor
+mode (the direct map is supervisor-only). -/
+theorem mprotect_zero_cost (u : Tn) (p : Nat) (q : Part MSt) (hc : q.vm.cpl ≠ 3) :
     (kp.kstep (.lin u (.mprotect p)) q).2.2 = kp.π + cv 5 1 0 1 1 0 0 0 :=
-  sidedoor_snapshot_o1 u p q
+  sidedoor_snapshot_o1 u p q hc
 
 /-- **Through the tower to the machine.** Any program over the snapshot VM layer,
 compiled to x86 and run through the side door, costs exactly its VM-level cost
 plus `π`. -/
-theorem caller_cost_e2e (u : Tn) (p : Nat) (P : Prog Snapshot.VMOp Nat) (q : Part MSt) :
+theorem caller_cost_e2e (u : Tn) (p : Nat) (P : Prog Snapshot.VMOp (Nat × Bool)) (q : Part MSt) :
     (kp.kstep (.side u ((Snapshot.vmImpl p).compile P)) q).2.2 =
-      kp.π + cost (Snapshot.VM p) P (q.vm.mem (PT + p)) := by
+      kp.π + cost (Snapshot.VM p) P (q.vm.mem (PT + p), decide (q.vm.cpl = 3)) := by
   show kp.π + cost Machine _ q.vm = _
   rw [Snapshot.caller_cost]
 
@@ -95,9 +100,10 @@ theorem deferred_invisible (u : Tn) (t : List (kp.Op Tn)) (hu : kp.Unaware u t) 
 included; every timing-noninterfering design on x86 is provided at price `π`;
 unaware tenants see Linux traces; the snapshot costs exactly `π` plus the
 proven-optimal sequence; the deferred snapshot saves the caller's flush but never
-the world-switch flush. -/
+the world-switch flush. Premise `q.vm.cpl ≠ 3` (supervisor partition state): the
+direct map is supervisor-only. -/
 theorem end_to_end (G : Grounded Machine Tn) (s0 : MSt)
-    (hG : NI .included (G.toDesign kp.out) s0) (u : Tn) (p : Nat) (q : Part MSt) :
+    (hG : NI .included (G.toDesign kp.out) s0) (u : Tn) (p : Nat) (q : Part MSt) (hc : q.vm.cpl ≠ 3) :
     NI .included (kp.Kernel Tn) (kp.init s0) ∧
     Provides (kp.Kernel Tn) (G.toDesign kp.out) (kp.init s0) s0 kp.π ∧
     (∀ t, kp.Unaware u t → view u ((kp.Kernel Tn).run t (kp.init s0)) =
@@ -107,7 +113,7 @@ theorem end_to_end (G : Grounded Machine Tn) (s0 : MSt)
     (kp.kstep (.side u (deferred p)) q).2.2 = kp.π + cv 3 1 0 1 0 0 0 0 ∧
     1 ≤ ((kp.kstep (.side u (deferred p)) q).2.2).get .flush :=
   let h := kp.secure_cost_complete .included G s0 hG
-  ⟨h.1, h.2, fun t hu => deferred_invisible u t hu s0, sidedoor_snapshot_o1 u p q,
-    (sidedoor_flush_scoped u p q).1, (sidedoor_flush_scoped u p q).2.1⟩
+  ⟨h.1, h.2, fun t hu => deferred_invisible u t hu s0, sidedoor_snapshot_o1 u p q hc,
+    (sidedoor_flush_scoped u p q hc).1, (sidedoor_flush_scoped u p q hc).2.1⟩
 
 end FormLang.Tenancy.X86

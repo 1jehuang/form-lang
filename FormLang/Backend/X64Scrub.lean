@@ -119,9 +119,10 @@ def Erased (gp p k : Nat) (t v : XSt) : Prop :=
   ∀ q, (∀ i, i < k → q ≠ addr gp p i) → v.m.mem q = t.m.mem q
 
 /-- k counts retired stores, including the one preceding the pointer increment.
-At PCs 12 and 13 the decremented counter is still in the temporary. -/
+At PCs 12 and 13 the decremented counter is still in the temporary. The machine stays
+in supervisor mode (`cpl ≠ 3`), as the arena is in the supervisor-only direct map. -/
 def Prefix (gp p n k : Nat) (pc : Int) (v : XSt) : Prop :=
-  k ≤ n ∧ v.r 15 = gp ∧ v.r 7 = p ∧ v.r 6 = n ∧
+  v.m.cpl ≠ 3 ∧ k ≤ n ∧ v.r 15 = gp ∧ v.r 7 = p ∧ v.r 6 = n ∧
   (pc < 4 → k = 0) ∧ (pc ≥ 1 → v.r 0 = 1) ∧ (pc ≥ 2 → v.r 10 = 0) ∧
   (pc ≥ 3 → v.r 11 + k = n + (if 8 ≤ pc ∧ pc ≤ 13 then 1 else 0)) ∧
   (pc ≥ 4 → v.r 3 + (if pc = 8 then 1 else 0) = p+k) ∧
@@ -173,8 +174,8 @@ private theorem check {E p n} (a : Arena E p n) : Checks (Check E.gp p n) 0 imag
   · simp [XSt.r] at *; omega
   · cases hz : v.zf <;> simp [hz] at h ⊢ <;> omega
   · have lo := (a.win k (by omega)).1
-    rw [x86_st (by omega)]
-    simp only [setM_r]; omega
+    rw [x86_st (by omega) h.1]
+    simp only [setM_r, setM_cpl]; simp only [h.1, not_false_eq_true, true_and]; omega
   · simp [XSt.r, XSt.set, X86.upd] at *; omega
   · simp [XSt.r, XSt.set, X86.upd, wr] at *; omega
   · have hc : v.cf = false := by simp_all
@@ -210,7 +211,7 @@ private theorem advance {E p n k pc i v t} (a : Arena E p n)
     have lo := (a.win k (by omega)).1
     have ra : v.r 14 = E.gp + 8*(p+k) := by omega
     have z : v.r 10 = 0 := by omega
-    simp only [ite_true,exec1,x86_st (show X86.KBASE ≤ v.r 14 by omega)]
+    simp only [ite_true,exec1,x86_st (show X86.KBASE ≤ v.r 14 by omega) h.1]
     unfold Erased
     simp only [setM_mem,ra,z,X86.upd]
     constructor
@@ -229,12 +230,12 @@ private theorem advance {E p n k pc i v t} (a : Arena E p n)
 
 /-- All x86 prefixes, including stops inside a lowered ISA instruction. -/
 theorem x86_prefix {E p n} {t v : XSt} {pc r} (a : Arena E p n) (gp : t.r 15 = E.gp)
-    (base : t.r 7 = p) (len : t.r 6 = n) (run : XSteps image 0 t pc v r) :
+    (base : t.r 7 = p) (len : t.r 6 = n) (sup : t.m.cpl ≠ 3) (run : XSteps image 0 t pc v r) :
     ∃ k, Prefix E.gp p n k pc v ∧ Erased E.gp p k t v ∧ ticks k pc = r := by
   suffices ∀ {j w d u l}, XSteps image j w d u l → ∀ k, Prefix E.gp p n k j w →
       Erased E.gp p k t w → ∃ b, Prefix E.gp p n b d u ∧ Erased E.gp p b t u ∧
         ticks b d = ticks k j + l by
-    simpa [ticks] using this run 0 (by simp [Prefix,gp,base,len]) (by simp [Erased])
+    simpa [ticks] using this run 0 (by simp [Prefix,gp,base,len,sup]) (by simp [Erased])
   intro j w d u l path
   induction path with
   | refl => exact fun k h m => ⟨k,h,m,by simp⟩
@@ -247,14 +248,14 @@ theorem x86_prefix {E p n} {t v : XSt} {pc r} (a : Arena E p n) (gp : t.r 15 = E
 /-- A fetched data access can only write zero to the next in-window word.
 RET is the terminal instruction, not a step of the core. -/
 theorem access {E p n} {t v : XSt} {pc r i} (a : Arena E p n) (gp : t.r 15 = E.gp)
-    (base : t.r 7 = p) (len : t.r 6 = n) (run : XSteps image 0 t pc v r)
+    (base : t.r 7 = p) (len : t.r 6 = n) (sup : t.m.cpl ≠ 3) (run : XSteps image 0 t pc v r)
     (f : fetchX image pc = some i) :
     match i with
     | .st ra rs => ∃ k, k < n ∧ r = 11*k+7 ∧ Erased E.gp p k t v ∧
         v.r ra = E.gp + 8*(p+k) ∧ Win E (p+k) ∧ v.r rs = 0
     | .ld .. | .ldz .. | .stn .. | .push .. | .pop .. => False
     | _ => True := by
-  obtain ⟨k,h,m,c⟩ := x86_prefix a gp base len run
+  obtain ⟨k,h,m,c⟩ := x86_prefix a gp base len sup run
   have g := checked effects f
   split at g <;> rename_i hp
   · subst pc i
@@ -264,9 +265,9 @@ theorem access {E p n} {t v : XSt} {pc r i} (a : Arena E p n) (gp : t.r 15 = E.g
   · cases i <;> first | trivial | exact False.elim g.1
 
 theorem at_ret {E p n} {t v : XSt} {r} (a : Arena E p n) (gp : t.r 15 = E.gp)
-    (base : t.r 7 = p) (len : t.r 6 = n) (run : XSteps image 0 t 15 v r) :
+    (base : t.r 7 = p) (len : t.r 6 = n) (sup : t.m.cpl ≠ 3) (run : XSteps image 0 t 15 v r) :
     r = 11*n+6 ∧ Erased E.gp p n t v := by
-  obtain ⟨k,h,m,c⟩ := x86_prefix a gp base len run
+  obtain ⟨k,h,m,c⟩ := x86_prefix a gp base len sup run
   simp [Prefix] at h
   simp [ticks] at c
   exact ⟨by omega, (show k = n by omega) ▸ m⟩
@@ -280,6 +281,8 @@ structure Entry (t : XSt) (p n : Nat) : Prop where
   words : ∀ r q, homeO r = some q → t.r q < W
   memory : ∀ j, Win (wEnv 0 t) j → t.m.mem (8*j - X86.KBASE) < W
   arena : Arena (wEnv 0 t) p n
+  /-- Supervisor mode: the arena and stack are in the supervisor-only direct map. -/
+  supervisor : t.m.cpl ≠ 3
 
 /-- Full SysV wrapper up to RET. The frame contains six save slots and the
 return address, so the data-memory equation here is for Win, not all RAM. -/
@@ -297,7 +300,7 @@ theorem wrapped {t p n} (e : Entry t p n) :
   have reg : ∀ r q, homeO r = some q → t.r q = s.regs r := by
     intro r q h; simp [s,h]
   obtain ⟨u,r,m,_⟩ := safe_run (E := wEnv 0 t) s (by rw [b,l]; exact e.arena)
-  obtain ⟨_,v,x,f,sv,sp,ra,df,mem⟩ := wrapper_correct native_lowers e.stack r reg
+  obtain ⟨_,v,x,f,sv,sp,ra,df,mem⟩ := wrapper_correct native_lowers e.stack e.supervisor r reg
     (fun i q h => by rw [← reg i q h]; exact e.words i q h)
     (fun j _ => by simp [s]) e.memory
   rw [l, show 7 + (11*n+6) + 6 = 11*n+19 by omega] at x

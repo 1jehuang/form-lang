@@ -38,12 +38,17 @@ open FormLang FormLang.Tenancy FormLang.X86 FormLang.X86.Ni FormLang.X86.Link
 
 variable {Tn : Type} [DecidableEq Tn] (C : Cfg Tn) (Ls : Tn → List Nat)
 
-/-- The hardware kernel with the concrete restore sequence. -/
+/-- Kernel entry: the restore runs in supervisor mode (CPL 0). Tenant code runs at
+CPL 3 (`enter`), and the restore's direct-map stores are supervisor-only, so the
+kernel must switch privilege before running `rseq`. -/
+def kern (s : MSt) : MSt := { s with cpl := 0 }
+
+/-- The hardware kernel with the concrete restore sequence, run after kernel entry. -/
 def hstepF : (kp C).Op Tn → HS Tn → HS Tn × Nat × Cost Res
   | .restore u k, h => match h.snaps u k with
     | some sn =>
-      (HS.mk (runI (rseq C u sn (Ls u)) h.m).1 (tupd h.reg u sn.reg)
-          (tupd h.seed u (h.seed u + 1)) h.snaps, 1, swc + (runI (rseq C u sn (Ls u)) h.m).2)
+      (HS.mk (runI (rseq C u sn (Ls u)) (kern h.m)).1 (tupd h.reg u sn.reg)
+          (tupd h.seed u (h.seed u + 1)) h.snaps, 1, swc + (runI (rseq C u sn (Ls u)) (kern h.m)).2)
     | none => (h, 0, swc + 0)
   | o, h => hstep C o h
 
@@ -58,7 +63,7 @@ include hLs
 /-- **Exact price of the real restore**: public, from the layout only. -/
 theorem restore_price (u : Tn) (k : Nat) (h : HS Tn) (sn : MSt) (hs : h.snaps u k = some sn) :
     (hstepF C Ls (.restore u k) h).2 = (1, swc + rcost (Ls u)) := by
-  obtain ⟨r, e⟩ := rseq_spec C (Ls u) u h.m sn (hLs u)
+  obtain ⟨r, e⟩ := rseq_spec C (Ls u) u (kern h.m) sn (by simp [kern]) (hLs u)
   simp only [hstepF, hs, e]
 
 omit hLs in
@@ -135,8 +140,8 @@ theorem stepF_own (o : (kp C).Op Tn) (u : Tn) (sm ac : Bool) (hu : (kp C).owner 
       | none => rw [e1, e2] at hs; exact False.elim hs
       | some sn2 =>
         rw [e1, e2] at hs
-        obtain ⟨r1, f1⟩ := rseq_spec C (Ls v) v h1.m sn1 (hLs v)
-        obtain ⟨r2, f2⟩ := rseq_spec C (Ls v) v h2.m sn2 (hLs v)
+        obtain ⟨r1, f1⟩ := rseq_spec C (Ls v) v (kern h1.m) sn1 (by simp [kern]) (hLs v)
+        obtain ⟨r2, f2⟩ := rseq_spec C (Ls v) v (kern h2.m) sn2 (by simp [kern]) (hLs v)
         simp only [f1, f2]
         exact ⟨trivial, ⟨rmixF_inv C v i1 (n1 v k sn1 e1), m1, a1, n1⟩,
           ⟨rmixF_inv C v i2 (n2 v k sn2 e2), m2, a2, n2⟩, rmixF_own C v hL hs.1.1,
@@ -174,10 +179,10 @@ theorem stepF_other (o : (kp C).Op Tn) (u : Tn) (sm ac : Bool) (hu : (kp C).owne
     cases hh : h.snaps v k with
     | none => exact ⟨⟨hI, hsm, hac, hsn⟩, Lo.refl C u _, rfl, rfl⟩
     | some sn =>
-      obtain ⟨r, f⟩ := rseq_spec C (Ls v) v h.m sn (hLs v)
+      obtain ⟨r, f⟩ := rseq_spec C (Ls v) v (kern h.m) sn (by simp [kern]) (hLs v)
       simp only [f]
       refine ⟨⟨rmixF_inv C v hI (hsn v k sn hh), hsm, hac, hsn⟩,
-        rmixF_other C u v (Ne.symm hv) h.m sn, ?_, trivial⟩
+        rmixF_other C u v (Ne.symm hv) (kern h.m) sn, ?_, trivial⟩
       simp only [tupd, hv, if_false]
 
 theorem B2.other_l {u : Tn} {sm ac : Bool} {o : (kp C).Op Tn} (hu : (kp C).owner o ≠ u)

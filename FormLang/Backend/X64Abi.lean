@@ -28,16 +28,18 @@ set_option linter.deprecated false
 namespace FormLang.Backend.X64
 open Isa
 
-theorem push_eq {r : Nat} {t : XSt} (hr : r ≠ RSP) (h : X86.KBASE + 8 ≤ t.r RSP) :
+/-- Premise `t.m.cpl ≠ 3`: the stack is reached through the supervisor-only direct map. -/
+theorem push_eq {r : Nat} {t : XSt} (hr : r ≠ RSP) (h : X86.KBASE + 8 ≤ t.r RSP) (hc : t.m.cpl ≠ 3) :
     exec1 (.push r) t = (t.set RSP (t.r RSP - 8)).setM (t.r RSP - 8 - X86.KBASE) (t.r r) := by
   simp only [exec1]
-  rw [x86_st (by simp; omega)]
+  rw [x86_st (by simp; omega) (by simpa [XSt.set] using hc)]
   simp [hr]
 
-theorem pop_eq {r : Nat} {t : XSt} (hr : r ≠ RSP) (h : X86.KBASE ≤ t.r RSP) :
+/-- Premise `t.m.cpl ≠ 3`: the stack is reached through the supervisor-only direct map. -/
+theorem pop_eq {r : Nat} {t : XSt} (hr : r ≠ RSP) (h : X86.KBASE ≤ t.r RSP) (hc : t.m.cpl ≠ 3) :
     exec1 (.pop r) t = (t.set r (t.m.mem (t.r RSP - X86.KBASE))).set RSP (t.r RSP + 8) := by
   simp only [exec1]
-  rw [x86_ld h]
+  rw [x86_ld h hc]
 
 @[simp] theorem exec1_df (i : XInstr) (t : XSt) : (exec1 i t).df = t.df := by
   cases i <;> simp [exec1, x86, subLd, subSt] <;> split <;> simp
@@ -53,29 +55,36 @@ theorem XSteps.df {P : List XInstr} {a b : Int} {t t' : XSt} {n : Nat} (h : XSte
   | refl => rfl
   | step _ _ _ ih => rw [ih]; simp
 
-/-- Pushing a register list: `rsp` drops by `8 * |L|`, the `k`-th pushed register is at
+theorem XSteps.cpl {P : List XInstr} {a b : Int} {t t' : XSt} {n : Nat} (h : XSteps P a t b t' n) :
+    t'.m.cpl = t.m.cpl := by
+  induction h with
+  | refl => rfl
+  | step _ _ _ ih => rw [ih]; simp
+
+/-- Pushing a register list (in supervisor mode, `t.m.cpl ≠ 3`: the stack is in the
+supervisor-only direct map): `rsp` drops by `8 * |L|`, the `k`-th pushed register is at
 `rsp - 8 (k+1)`, other registers and memory outside the pushed area are unchanged. -/
 theorem pushes : ∀ (L : List Nat) (t : XSt), (∀ r ∈ L, r ≠ RSP) →
-    X86.KBASE + 8 * L.length ≤ t.r RSP →
+    X86.KBASE + 8 * L.length ≤ t.r RSP → t.m.cpl ≠ 3 →
     let t' := execL (L.map .push) t
     (∀ q, t'.r q = if q = RSP then t.r RSP - 8 * L.length else t.r q) ∧
     (∀ k (hk : k < L.length), t'.m.mem (t.r RSP - 8 * (k + 1) - X86.KBASE) = t.r L[k]) ∧
     (∀ p, p < t.r RSP - 8 * L.length - X86.KBASE ∨ t.r RSP - X86.KBASE ≤ p →
       t'.m.mem p = t.m.mem p)
-  | [], t, _, _ => by simp [execL]
-  | r :: L, t, hL, hs => by
+  | [], t, _, _, _ => by simp [execL]
+  | r :: L, t, hL, hs, hc => by
     intro t'
     have hr : r ≠ RSP := hL r (by simp)
     simp only [List.length_cons] at hs
     have e : execL ((r :: L).map .push) t = execL (L.map .push) (exec1 (.push r) t) := rfl
-    have hp := push_eq (t := t) hr (by omega)
+    have hp := push_eq (t := t) hr (by omega) hc
     have r4 : (exec1 (.push r) t).r RSP = t.r RSP - 8 := by rw [hp]; simp
     have rq : ∀ q, q ≠ RSP → (exec1 (.push r) t).r q = t.r q := by
       intro q hq; rw [hp]; simp [hq]
     have hm : (exec1 (.push r) t).m.mem = X86.upd t.m.mem (t.r RSP - 8 - X86.KBASE) (t.r r) := by
       rw [hp]; simp
     obtain ⟨i1, i2, i3⟩ := pushes L (exec1 (.push r) t) (fun q hq => hL q (by simp [hq]))
-      (by rw [r4]; omega)
+      (by rw [r4]; omega) (by simpa using hc)
     simp only [t', e]
     refine ⟨?_, ?_, ?_⟩
     · intro q; rw [i1, r4]; split
@@ -94,19 +103,19 @@ theorem pushes : ∀ (L : List Nat) (t : XSt), (∀ r ∈ L, r ≠ RSP) →
       simp only [List.length_cons] at hp'
       rw [i3 _ (by rw [r4]; omega), hm, X86.upd, if_neg (by omega)]
 
-/-- Popping a duplicate-free register list. -/
+/-- Popping a duplicate-free register list (in supervisor mode, `t.m.cpl ≠ 3`). -/
 theorem pops : ∀ (L : List Nat) (t : XSt), (∀ r ∈ L, r ≠ RSP) → L.Nodup →
-    X86.KBASE ≤ t.r RSP →
+    X86.KBASE ≤ t.r RSP → t.m.cpl ≠ 3 →
     let t' := execL (L.map .pop) t
     t'.r RSP = t.r RSP + 8 * L.length ∧
     (∀ k (hk : k < L.length), t'.r L[k] = t.m.mem (t.r RSP + 8 * k - X86.KBASE)) ∧
     (∀ q, q ≠ RSP → q ∉ L → t'.r q = t.r q) ∧ t'.m.mem = t.m.mem
-  | [], t, _, _, _ => by simp [execL]
-  | r :: L, t, hL, hnd, hs => by
+  | [], t, _, _, _, _ => by simp [execL]
+  | r :: L, t, hL, hnd, hs, hc => by
     intro t'
     have hr : r ≠ RSP := hL r (by simp)
     have e : execL ((r :: L).map .pop) t = execL (L.map .pop) (exec1 (.pop r) t) := rfl
-    have hp := pop_eq (t := t) hr hs
+    have hp := pop_eq (t := t) hr hs hc
     have r4 : (exec1 (.pop r) t).r RSP = t.r RSP + 8 := by rw [hp]; simp
     have rr : (exec1 (.pop r) t).r r = t.m.mem (t.r RSP - X86.KBASE) := by rw [hp]; simp [hr]
     have rq : ∀ q, q ≠ RSP → q ≠ r → (exec1 (.pop r) t).r q = t.r q := by
@@ -114,7 +123,7 @@ theorem pops : ∀ (L : List Nat) (t : XSt), (∀ r ∈ L, r ≠ RSP) → L.Nodu
     have hm : (exec1 (.pop r) t).m.mem = t.m.mem := by rw [hp]; simp
     have hnd' := List.nodup_cons.mp hnd
     obtain ⟨i1, i2, i3, i4⟩ := pops L (exec1 (.pop r) t) (fun q hq => hL q (by simp [hq]))
-      hnd'.2 (by rw [r4]; omega)
+      hnd'.2 (by rw [r4]; omega) (by simpa using hc)
     simp only [t', e]
     refine ⟨by rw [i1, r4, List.length_cons]; omega, ?_, ?_, by rw [i4, hm]⟩
     · intro k hk
@@ -159,9 +168,11 @@ of `C` whose accesses avoid the call frame is matched by a run of the whole func
 `pro ++ body ++ epi` to its `ret`, retiring exactly `7 + n + 6` instructions, after
 which the callee-saved registers `rbx rbp r12 r13 r14 r15` and `rsp` hold their entry
 values, the return address is intact, `DF` is unchanged, and Isa memory holds the
-Isa result. -/
+Isa result. Premise `hcpl : t0.m.cpl ≠ 3`: the function runs in supervisor mode, since
+its stack and window are in the supervisor-only direct map. -/
 theorem wrapper_result {C : List Instr} {base : Nat} {Fc : List XInstr}
     (hF : fnCode C base = .ok Fc) {t0 : XSt} (hsp : X86.KBASE + 48 ≤ t0.r RSP)
+    (hcpl : t0.m.cpl ≠ 3)
     {s s' : MSt} {c : Cost Res} {n : Nat} (h : SRun C (wEnv base t0) 0 s C.length s' c n)
     (hreg : ∀ r q, homeO r = some q → t0.r q = s.regs r)
     (hword : ∀ r q, homeO r = some q → s.regs r < W)
@@ -178,7 +189,7 @@ theorem wrapper_result {C : List Instr} {base : Nat} {Fc : List XInstr}
   generalize hsp' : t0.r RSP = sp at hsp
   -- prologue
   have hsv : ∀ r ∈ saved, r ≠ RSP := by decide
-  obtain ⟨u1, u2, u3⟩ := pushes saved t0 hsv (by simp [saved]; omega)
+  obtain ⟨u1, u2, u3⟩ := pushes saved t0 hsv (by simp [saved]; omega) hcpl
   have hl6 : saved.length = 6 := rfl
   simp only [hl6, hsp'] at u1 u2 u3
   have hsp4 : t0.r 4 = sp := hsp'
@@ -186,7 +197,7 @@ theorem wrapper_result {C : List Instr} {base : Nat} {Fc : List XInstr}
     simp only [pro, execL_append]; rfl
   have hR0 : Rel (wEnv base t0) s (execL (pro base) t0) := by
     rw [htp]
-    refine ⟨?_, ?_, ?_, hword, ?_, hmword, fun _ _ => by simp only [wEnv]; rw [htp]⟩
+    refine ⟨?_, ?_, ?_, hword, ?_, hmword, fun _ _ => by simp only [wEnv]; rw [htp], ?_⟩
     · simp [wEnv]
     · simp [wEnv, GP, RSP, u1, hsp4]
     · intro r q hr
@@ -197,6 +208,7 @@ theorem wrapper_result {C : List Instr} {base : Nat} {Fc : List XInstr}
       simp only [wEnv, frame, hsp'] at k1 k2 k3 ⊢
       simp only [set_mem]
       rw [u3 _ (by omega), hmem a ⟨k1, k2, by simp [wEnv, frame, hsp']; omega⟩]
+    · simpa [XSt.set] using hcpl
   have hpl : (pro base).length = 7 := rfl
   have r0 : XSteps (pro base ++ P) 0 t0 7 (execL (pro base) t0) 7 := by
     have := run_seq (pro base ++ P) P (pro base) [] t0 (by simp)
@@ -216,7 +228,7 @@ theorem wrapper_result {C : List Instr} {base : Nat} {Fc : List XInstr}
   have hepi : epi.length = 6 := rfl
   have r1rsp : t1.r RSP = sp - 48 := by rw [R1.rsp]; simp only [wEnv]; rw [hsp']
   obtain ⟨p1, p2, p3, p4⟩ := pops [15, 14, 13, 12, 5, 3] t1 (by decide) (by decide)
-    (by rw [r1rsp]; omega)
+    (by rw [r1rsp]; omega) (R1.sup)
   have hfr : ∀ p, frame sp p → t1.m.mem p = (execL (saved.map .push) t0).m.mem p := by
     intro p hp; have := R1.frame p (by simp only [wEnv]; rw [hsp']; exact hp)
     rw [this]; show (execL (pro base) t0).m.mem p = _; rw [htp]; rfl
@@ -256,6 +268,7 @@ theorem wrapper_result {C : List Instr} {base : Nat} {Fc : List XInstr}
 /-- Compatibility projection for callers that only observe memory. -/
 theorem wrapper_correct {C : List Instr} {base : Nat} {Fc : List XInstr}
     (hF : fnCode C base = .ok Fc) {t0 : XSt} (hsp : X86.KBASE + 48 ≤ t0.r RSP)
+    (hcpl : t0.m.cpl ≠ 3)
     {s s' : MSt} {c : Cost Res} {n : Nat} (h : SRun C (wEnv base t0) 0 s C.length s' c n)
     (hreg : ∀ r q, homeO r = some q → t0.r q = s.regs r)
     (hword : ∀ r q, homeO r = some q → s.regs r < W)
@@ -268,7 +281,7 @@ theorem wrapper_correct {C : List Instr} {base : Nat} {Fc : List XInstr}
       t1.m.mem (t0.r RSP - X86.KBASE) = t0.m.mem (t0.r RSP - X86.KBASE) ∧ t1.df = t0.df ∧
       (∀ a, Win (wEnv base t0) a → t1.m.mem (base + 8 * a - X86.KBASE) = s'.mem a) := by
   obtain ⟨steps, t, run, ret, savedRegs, sp, ra, df, _, mem⟩ :=
-    wrapper_result hF hsp h hreg hword hmem hmword
+    wrapper_result hF hsp hcpl h hreg hword hmem hmword
   exact ⟨steps, t, run, ret, savedRegs, sp, ra, df, mem⟩
 
 /-! ## Projection onto the SysV leaf boundary -/
@@ -283,12 +296,14 @@ def gnum : Gpr → Nat
 def proj (t : XSt) (rip : UInt64) : Hardware.SysVLeaf.State :=
   ⟨fun g => UInt64.ofNat (t.r (gnum g)), rip, t.df⟩
 
-/-- **G2 at the SysV boundary.** Under `wrapper_correct`'s hypotheses and the SysV
+/-- **G2 at the SysV boundary.** Under `wrapper_correct`'s hypotheses (including
+supervisor mode, `t0.m.cpl ≠ 3`) and the SysV
 entry condition, executing the final `ret` (which pops the intact return address)
 yields `SysVLeaf.returned`: callee-saved registers equal, `rsp` back to entry `+ 8`,
 `rip` = return address, `DF` clear. -/
 theorem wrapper_sysv {C : List Instr} {base : Nat} {Fc : List XInstr}
     (hF : fnCode C base = .ok Fc) {t0 : XSt} (hsp : X86.KBASE + 48 ≤ t0.r RSP)
+    (hcpl : t0.m.cpl ≠ 3)
     {s s' : MSt} {c : Cost Res} {n : Nat} (h : SRun C (wEnv base t0) 0 s C.length s' c n)
     (hreg : ∀ r q, homeO r = some q → t0.r q = s.regs r)
     (hword : ∀ r q, homeO r = some q → s.regs r < W)
@@ -302,7 +317,7 @@ theorem wrapper_sysv {C : List Instr} {base : Nat} {Fc : List XInstr}
       Hardware.SysVLeaf.returned (proj t0 rip0) (proj (exec1 .ret t1) ra) ra ∧
       (∀ a, Win (wEnv base t0) a → (exec1 .ret t1).m.mem (base + 8 * a - X86.KBASE) = s'.mem a) := by
   intro ra
-  obtain ⟨-, t1, r, hf, hsv, hrsp, hra, hdf, hm⟩ := wrapper_correct hF hsp h hreg hword hmem hmword
+  obtain ⟨-, t1, r, hf, hsv, hrsp, hra, hdf, hm⟩ := wrapper_correct hF hsp hcpl h hreg hword hmem hmword
   refine ⟨t1, r, hf, by rw [hrsp, hra], ⟨?_, ?_, rfl, ?_⟩, ?_⟩
   · intro g hg
     simp only [Hardware.SysVLeaf.saved, List.mem_cons, List.mem_nil_iff, or_false] at hg

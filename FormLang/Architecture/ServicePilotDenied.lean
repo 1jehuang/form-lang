@@ -158,7 +158,7 @@ theorem xlate_denied {b : ByteArray} {t : Tenant} {s : MSt}
     (xlate s va wr).2.1 = s.tlb ∧ ∀ a, (xlate s va wr).2.2.2 a = s.mem a ∨ TableByte t a := by
   have ww := walkFrom_writes live psc va
   by_cases hk : KBASE ≤ va
-  · simp [xlate, hk] at deny
+  · simp [xlate, hk]
   by_cases hh : hitOk s va wr = true
   · simp [xlate, hk, hh]
   rw [show xlate s va wr = xmiss s va wr by simp [xlate, hk, hh]] at deny ⊢

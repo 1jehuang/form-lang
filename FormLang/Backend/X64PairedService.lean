@@ -24,9 +24,12 @@ structure Input (b : ByteArray) (t : Tenant) (q : Request) : Prop where
   payload : ∀ j, j < q.code.length → entry b (root t + 4) (3+j) = loadCode q.code j
 
 /-- Only the four argument registers and the ABI stack pointer are fixed.
-Other registers and memory can be different for each job and request. -/
+Other registers and memory can be different for each job and request. The projection
+onto the backend direct-map model runs in supervisor mode (`cpl := 0`), since its direct
+map is supervisor-only. -/
 private def projectAt (stackTop : Nat) (b : ByteArray) (t : Tenant) (x : XSt) : XSt :=
   { x with df := false, m := { x.m with
+      cpl := 0
       mem := view b t (fun j => x.m.mem j % W)
       reg := fun r =>
         if r = 7 then entry b (root t + 4) 0 else
@@ -79,13 +82,13 @@ private theorem homes (y : XSt) (r u : Nat) (hu : homeO r = some u) :
 
 private theorem enter {b t q} (h : Input b t q) (y : XSt) (ip : UInt64) (rest : Nat → Nat)
     (hm : y.m.mem = view b t rest) (hw : ∀ j, rest j < W)
-    (hs : y.r RSP = sp) (df : y.df = false) (fit : ∀ u, y.r u < W)
+    (hs : y.r RSP = sp) (df : y.df = false) (fit : ∀ u, y.r u < W) (sup : y.m.cpl ≠ 3)
     (l : Loaded q (base t) ⟨fun i => y.r ((homeO i).getD 0),isaMem b t rest⟩) :
     Service.Entry q (base t) ⟨fun i => y.r ((homeO i).getD 0),isaMem b t rest⟩ y ip := by
   have mem := memory hm hw
   have valid := stack_ok hs df ip
   exact ⟨l, span hs t h.len, valid.1, homes y,
-    fun r _ _ => fit ((homeO r).getD 0), mem.1, mem.2, valid.2⟩
+    fun r _ _ => fit ((homeO r).getD 0), mem.1, mem.2, valid.2, sup⟩
 
 private theorem contents (b : ByteArray) (t : Tenant) (x : XSt) :
     (project b t x).m.mem = view b t (fun j => x.m.mem j % W) := by
@@ -101,7 +104,7 @@ theorem start_ok {b t q} (h : Input b t q) (x : XSt) (ip : UInt64) :
     Service.Entry q (base t) (source b t x) (project b t x) ip := by
   unfold source
   exact enter h (project b t x) ip (fun j => x.m.mem j % W) (contents b t x)
-    (fun _ => Nat.mod_lt _ (by decide)) (pointer b t x sp) (direction b t x) (word_fit h x) (loaded h x)
+    (fun _ => Nat.mod_lt _ (by decide)) (pointer b t x sp) (direction b t x) (word_fit h x) (by simp [projectAt]) (loaded h x)
 
 set_option maxRecDepth 4096 in
 private theorem invoke_length : Invoke.expected.length = 370 := by decide

@@ -373,10 +373,17 @@ theorem mixed_peer {b : ByteArray} {t : Tenant} {s : MSt} (h : Ready b t s)
     | load rd ra => exact load_peer h rd ra q other
     | store ra rs => exact store_peer h ra rs q low.1 other
 
-/-- The model does not itself privilege-check its high-address direct map. -/
-theorem high_store_bypass (s : MSt) (rs p : Nat) :
+/-- The high-address direct map is supervisor-only: at CPL ≠ 3 a store through it
+writes physical `p`. -/
+theorem high_store_bypass (s : MSt) (rs p : Nat) (hc : s.cpl ≠ 3) :
     let r := { s with reg := upd s.reg 0 (KBASE+p) }
     (step (.st 0 rs) r).1.mem p = r.reg rs := by
-  simp [step, xlate, upd]
+  simp [step, xlate, upd, hc]
+
+/-- At CPL 3 a store through the direct map faults and leaves memory unchanged. -/
+theorem high_store_user_faults (s : MSt) (rs p : Nat) (hc : s.cpl = 3) :
+    let r := { s with reg := upd s.reg 0 (KBASE+p) }
+    (step (.st 0 rs) r).1.mem = s.mem := by
+  simp [step, xlate, upd, hc]
 
 end FormLang.Architecture.BootCacheData

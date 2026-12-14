@@ -53,11 +53,12 @@ This result uses the named normalized `imageMem` projection and the existing
 memory. See `M2-CACHE-WALK.md` for the separate table-only interpretation
 relation and its retained literal-memory counterexample.
 
-The low-VA condition is essential, not an artifact of the proof.
-`high_store_bypass` proves that the current X86 direct-map branch writes
-physical address `p` for virtual address `KBASE+p`, without a CPL permission
-check. The executable regression actually overwrites a peer-private byte via
-that branch. No unqualified whole-address-space store-isolation claim is made.
+The low-VA condition remains part of the statement. The X86 direct-map branch
+is supervisor-only: `high_store_user_faults` proves a CPL-3 store to `KBASE+p`
+faults and leaves memory unchanged, while `high_store_bypass` proves that at
+CPL ≠ 3 it writes physical address `p` with no further permission check. A
+supervisor-mode store through the direct map can therefore overwrite a
+peer-private byte. No unqualified whole-address-space store-isolation claim is made.
 
 ## Validation performed
 

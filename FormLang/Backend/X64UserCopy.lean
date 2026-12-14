@@ -103,11 +103,12 @@ def dw (D : Nat) (t : XSt) (i : Nat) : Nat := t.m.mem (D + 8 * i)
 
 open FormLang.Fixup.UserCopy in
 /-- Loop invariant at `pc 2`, `i` quadwords done: the run reaches `ret` (pc 11) with
-`rax` = quadwords not copied and the destination as in `Failure`'s `spec`. -/
+`rax` = quadwords not copied and the destination as in `Failure`'s `spec`. Requires
+supervisor mode (`t.m.cpl ≠ 3`): the destination is in the supervisor-only direct map. -/
 theorem uc_loop (user : Nat → Option Nat) (s d n : Nat) (hd : X86.KBASE ≤ d)
     (hdw : d + 8 * n < W) (hs : s + 8 * n ≤ X86.KBASE) :
     ∀ k (t : XSt) i, n - i = k → i ≤ n → t.r 6 = s + 8 * i → t.r 7 = d + 8 * i →
-      t.r 2 = n - i → t.r 8 = 8 → t.r 9 = 1 →
+      t.r 2 = n - i → t.r 8 = 8 → t.r 9 = 1 → t.m.cpl ≠ 3 →
       ∃ t' c, FSteps ucCode ucTable user 2 t 11 t' c ∧
         t'.r 0 = n - (spec (uw user s) 0 0 n (dw (d - X86.KBASE) t) i).2 ∧
         (∀ a, dw (d - X86.KBASE) t' a = (spec (uw user s) 0 0 n (dw (d - X86.KBASE) t) i).1 a) ∧
@@ -116,7 +117,7 @@ theorem uc_loop (user : Nat → Option Nat) (s d n : Nat) (hd : X86.KBASE ≤ d)
   intro k
   induction k with
   | zero =>
-    intro t i hk hi h6 h7 h2 h8 h9
+    intro t i hk hi h6 h7 h2 h8 h9 _
     have e : i = n := by omega
     subst e
     have hz : (exec1 (.test 2) t).zf = true := by simp [exec1, h2]
@@ -132,7 +133,7 @@ theorem uc_loop (user : Nat → Option Nat) (s d n : Nat) (hd : X86.KBASE ≤ d)
     · intro q h0 _ _ _; simp [exec1, h0]
     · simp [exec1]
   | succ k ih =>
-    intro t i hk hi h6 h7 h2 h8 h9
+    intro t i hk hi h6 h7 h2 h8 h9 hcpl
     have hlt : i < n := by omega
     have hz : (exec1 (.test 2) t).zf = false := by simp [exec1, h2]; omega
     have hk6 : (exec1 (.jz 7) (exec1 (.test 2) t)).r 6 < X86.KBASE := by simp [exec1, h6]; omega
@@ -161,7 +162,7 @@ theorem uc_loop (user : Nat → Option Nat) (s d n : Nat) (hd : X86.KBASE ≤ d)
       have hT2d : T2.df = t.df := by subst hT2; simp [exec1]
       have hD : d + 8 * i - X86.KBASE = d - X86.KBASE + 8 * i := by omega
       have e3 : exec1 (.st 7 0) T2 = T2.setM (d - X86.KBASE + 8 * i) v := by
-        simp only [exec1]; rw [x86_st (by rw [hT2r]; simp [h7]; omega), hT2r 7, hT2r 0]; simp [h7, hD]
+        simp only [exec1]; rw [x86_st (by rw [hT2r]; simp [h7]; omega) (by subst hT2; simpa [exec1] using hcpl), hT2r 7, hT2r 0]; simp [h7, hD]
       obtain ⟨t6, ht6⟩ : ∃ t6, t6 = exec1 (.subR 2 9) (exec1 (.lea 7 7 8) (exec1 (.lea 6 6 8)
           (T2.setM (d - X86.KBASE + 8 * i) v))) := ⟨_, rfl⟩
       have r6 : ∀ q, t6.r q = if q = 2 then n - (i + 1) else if q = 7 then d + 8 * (i + 1)
@@ -182,6 +183,7 @@ theorem uc_loop (user : Nat → Option Nat) (s d n : Nat) (hd : X86.KBASE ≤ d)
       obtain ⟨t', c, hr, h0, hw, hm, hq, hdf⟩ := ih t6 (i + 1) (by omega) (by omega)
         (by rw [r6]; simp) (by rw [r6]; simp)
         (by rw [r6]; simp) (by rw [r6]; simp [h8]) (by rw [r6]; simp [h9])
+        (by subst ht6 hT2; simpa [exec1, x86_add] using hcpl)
       have hdw6 : dw (d - X86.KBASE) t6 = fun x => if x = 0 + i then v else dw (d - X86.KBASE) t x := by
         funext x; simp only [dw, m6, X86.upd]
         by_cases hx : x = i
@@ -216,10 +218,10 @@ open FormLang.Fixup FormLang.Fixup.UserCopy in
 `access_ok`), `rdx = n`, `ucCode` reaches its `ret` and agrees with the abstract
 `copy_from_user` of `Failure.lean` run on the quadword user view: `rax` is `rem`, the
 destination quadwords are `dst`; no other physical word, no callee-saved register, `rsp`
-or `DF` changes. -/
+or `DF` changes. Premise `hc : t.m.cpl ≠ 3`: kernel code, supervisor-only direct map. -/
 theorem uc_x64 (user : Nat → Option Nat) (t : XSt) (s d n : Nat) (hd : X86.KBASE ≤ d)
     (hdw : d + 8 * n < W) (hs : s + 8 * n ≤ X86.KBASE)
-    (h6 : t.r 6 = s) (h7 : t.r 7 = d) (h2 : t.r 2 = n) :
+    (h6 : t.r 6 = s) (h7 : t.r 7 = d) (h2 : t.r 2 = n) (hc : t.m.cpl ≠ 3) :
     ∃ t' c s', FSteps ucCode ucTable user 0 t 11 t' c ∧
       run sem (prog 0 0 n) table (4 * n + 3) 0 ⟨uw user s, dw (d - X86.KBASE) t, 0, 0, 0⟩ = .ok s' ∧
       t'.r 0 = s'.rem ∧ (∀ a, dw (d - X86.KBASE) t' a = s'.dst a) ∧
@@ -228,7 +230,7 @@ theorem uc_x64 (user : Nat → Option Nat) (t : XSt) (s d n : Nat) (hd : X86.KBA
   let t0 := (t.set 8 8).set 9 1
   obtain ⟨t', c, hr, h0, hw, hm, hq, hdf⟩ := uc_loop user s d n hd hdw hs (n - 0) t0 0 rfl
     (by omega) (by simp [t0, h6]) (by simp [t0, h7]) (by simp [t0, h2]) (by simp [t0])
-    (by simp [t0])
+    (by simp [t0]) (by simpa [t0, XSt.set] using hc)
   obtain ⟨s', hrun, _, hd', hrem⟩ := uc_run 0 0 n (n - 0) ⟨uw user s, dw (d - X86.KBASE) t, 0, 0, 0⟩
     rfl (by simp) (4 * n + 3) (by omega)
   have ht0 : dw (d - X86.KBASE) t0 = dw (d - X86.KBASE) t := rfl
@@ -250,16 +252,17 @@ theorem uc_x64 (user : Nat → Option Nat) (t : XSt) (s d n : Nat) (hd : X86.KBA
 open FormLang.Fixup.UserCopy in
 /-- **Machine `copy_from_user` contract** (via `uc_contract`): `rax = n - j`; the first `j`
 user quadwords were readable and copied; if `j < n` the one at `s + 8 j` faulted (and was
-recovered through the table entry, never an unhandled fault); nothing else changed. -/
+recovered through the table entry, never an unhandled fault); nothing else changed.
+Premise `hcpl : t.m.cpl ≠ 3`: kernel code, supervisor-only direct map. -/
 theorem uc_x64_contract (user : Nat → Option Nat) (t : XSt) (s d n : Nat) (hd : X86.KBASE ≤ d)
     (hdw : d + 8 * n < W) (hs : s + 8 * n ≤ X86.KBASE)
-    (h6 : t.r 6 = s) (h7 : t.r 7 = d) (h2 : t.r 2 = n) :
+    (h6 : t.r 6 = s) (h7 : t.r 7 = d) (h2 : t.r 2 = n) (hcpl : t.m.cpl ≠ 3) :
     ∃ t' c j, FSteps ucCode ucTable user 0 t 11 t' c ∧ t'.r 0 = n - j ∧ j ≤ n ∧
       (∀ m < j, user (s + 8 * m) = some (t'.m.mem (d - X86.KBASE + 8 * m))) ∧
       (j < n → user (s + 8 * j) = none) ∧
       (∀ p, (∀ m < j, p ≠ d - X86.KBASE + 8 * m) → t'.m.mem p = t.m.mem p) ∧
       (∀ q ∈ [3, RSP, 5, 12, 13, 14, 15], t'.r q = t.r q) ∧ t'.df = t.df := by
-  obtain ⟨t', c, s', hr, hrun, h0, hw, hm, hq, hdf⟩ := uc_x64 user t s d n hd hdw hs h6 h7 h2
+  obtain ⟨t', c, s', hr, hrun, h0, hw, hm, hq, hdf⟩ := uc_x64 user t s d n hd hdw hs h6 h7 h2 hcpl
   obtain ⟨s'', j, hrun', hrem, hj, hc, hf, hu⟩ :=
     uc_contract 0 0 n ⟨uw user s, dw (d - X86.KBASE) t, 0, 0, 0⟩ rfl
   rw [hrun] at hrun'; cases hrun'
