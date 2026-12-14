@@ -25,7 +25,7 @@ PAGES['idt'] = PAGE
 REQUIRED = {
     '.controller': 'offer release service boot_cases serial_cases'.split(),
     '.rodata': ['vectors'],
-    '.text': ('gate timer_gate yield_gate exit_gate interrupt _start resume enter_guest form_dispatch form_reset '
+    '.text': ('gate timer_gate yield_gate exit_gate interrupt trace _start resume enter_guest form_dispatch form_reset '
               'start_service end_service pilot_success pilot_putc pilot_exit failed').split(),
     '.user': 'user_entry fault_probe timer_probe form_invoke'.split(),
     '.data': [*PAGES, 'idtr', 'current', 'next', 'tss'],
@@ -147,6 +147,8 @@ def inventory(data, bits):
     for name, value in {'form_dispatch': 0x100670, 'form_reset': 0x1006c0, 'form_invoke': 0x200030,
                         'vectors': 0x100740, 'gate': 0x100125, 'idtr': 0x1010ae, 'idt': 0x102000,
                         'timer_gate': 0x100223, 'yield_gate': 0x100229, 'exit_gate': 0x100232,
+                        'trace': 0x100506, 'end_service': 0x10051d, 'failed': 0x100629,
+                        'expected_vector': 0x117000,
                         'interrupt': 0x100239, 'resume': 0x100337, 'current': 0x101128, 'next': 0x101130,
                         'tss': 0x1010c0, 'dataA': 0x107000, 'jobA': 0x109000,
                         'dataB': 0x111000, 'jobB': 0x113000}.items():

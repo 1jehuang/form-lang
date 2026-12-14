@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
 import FormLang.Architecture.ServicePilotCode
@@ -7,6 +8,12 @@ open FormLang.Architecture.ServicePilotRestore
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected pilot ELF path")
   let b ← IO.FS.readBinFile path
+  unless ServicePilotHandler.check b do throw (IO.userError "unexpected handler or trace")
+  for (start,stop) in [(0x1239,0x1307),(0x1506,0x151d)] do
+    for i in [start:stop] do
+      if ServicePilotHandler.check (b.set! i (b[i]! ^^^ 1)) then
+        throw (IO.userError s!"accepted mutated handler or trace at {i}")
+  IO.println "PASS: interrupt handler and trace, 229 mutation controls"
   unless ServicePilotIDT.check b do throw (IO.userError "unexpected interrupt setup or stubs")
   for (start,stop) in [(0x107d,0x10c9),(0x1125,0x113e),(0x20ae,0x20b8),(0x3208,0x3210),
       (0x3808,0x3810),(0x3818,0x3820),(0x1223,0x123a)] do

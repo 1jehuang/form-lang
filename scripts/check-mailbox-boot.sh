@@ -8,6 +8,7 @@ src=$root/scripts/proof-witness/native
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/mail-boot.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 lake build FormLang.Backend.X64 FormLang.Sys.KGuest FormLang.Sys.KScrub FormLang.Architecture.BootDispatch \
+    FormLang.Architecture.ServicePilotHandler \
     FormLang.Architecture.ServicePilotIDT \
     FormLang.Architecture.ServicePilotPorts \
     FormLang.Architecture.ServicePilotCode >"$d/build.log" 2>&1 || { tail -25 "$d/build.log"; exit 1; }

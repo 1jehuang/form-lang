@@ -7,6 +7,7 @@ import FormLang.Sys.KServiceSession
 import FormLang.Sys.KServiceAdmission
 import FormLang.Sys.KServicePrefix
 import FormLang.Sys.KServiceMailbox
+import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
 import FormLang.Architecture.ServicePilotCode
@@ -33,6 +34,8 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServicePilotHandler.pushes, ``ServicePilotHandler.incoming, ``ServicePilotHandler.delivered,
+    ``ServicePilotHandler.tick, ``ServicePilotHandler.mismatch, ``ServicePilotHandler.normal_exit,
     ``ServicePilotIDT.selected, ``ServicePilotIDT.deny_timer_int,
     ``ServicePilotIDT.normalized, ``ServicePilotIDT.handoff,
     ``ServicePilotPorts.exact_bytes, ``ServicePilotPorts.trace,
