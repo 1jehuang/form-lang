@@ -19,6 +19,7 @@ import FormLang.Architecture.ServicePilotTlb
 import FormLang.Architecture.ServicePilotTlbReuse
 import FormLang.Architecture.ServicePilotTlbProject
 import FormLang.Architecture.ServicePilotTableBridge
+import FormLang.Architecture.ServicePilotTableRun
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -72,6 +73,9 @@ run_meta do
     ``ServicePilotTableBridge.reuse_byteTables, ``ServicePilotTableBridge.byteTables_image,
     ``ServicePilotTableBridge.load_word, ``ServicePilotTableBridge.load_byte,
     ``ServicePilotTableBridge.switched_store,
+    ``ServicePilotTableRun.pair_tables, ``ServicePilotTableRun.loaded_tables,
+    ``ServicePilotTableRun.chain_tables, ``ServicePilotTableRun.load_word,
+    ``ServicePilotTableRun.load_byte,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
