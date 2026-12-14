@@ -38,6 +38,7 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServicePilotWipe.encoded, ``ServicePilotWipe.registers,
     ``ServicePilotWipe.linked, ``ServicePilotWipe.exact, ``ServicePilotWipe.verified, ``ServicePilotWipe.refuse,
     ``ServicePilotTerminal.destination, ``ServicePilotTerminal.early_timer, ``ServicePilotTerminal.terminal,
     ``ServicePilotReturn.linked, ``ServicePilotReturn.mismatch, ``ServicePilotReturn.returns,

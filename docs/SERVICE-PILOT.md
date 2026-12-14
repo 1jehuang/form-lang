@@ -82,8 +82,15 @@ with debug-exit status 37, distinct from ordinary failure (35) and success
 The model decodes the range operands, proves the byte effect and rejects
 any nonzero byte in either scan. It assumes successful uninterrupted
 forward string operations on ordinary identity-mapped RAM. Faults during
-erasure, resets, CPU and device residues and physical persistence remain
+erasure, resets, other CPU and device residues and physical persistence remain
 outside this guarantee. The wipe is terminal, not a per-request stack scrub.
+
+At `wipe_exit`, including the readback-error path, a 49-byte sequence
+sets RSP to 0x11b020, copies the incoming RBX status into RAX and zeroes
+the other 14 general registers. `ServicePilotWipe.encoded` checks the
+backend encoding and `registers` proves these values just before OUT.
+This assumes RBX holds a public status. It does not erase vector registers,
+control state or caches, or cover an interruption before the sequence ends.
 
 ## Which evidence applies to the actual pilot?
 
@@ -97,9 +104,9 @@ The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
 setup, 39-byte register restore, 66 task installation bytes, 77 device
 initialization bytes, both CR3 words, all 4,096 paging entries,
 user entry and the dispatcher, reset and guest procedure bytes. It checks
-1,052 single-byte rejection cases, including 158 for the IDT and stubs,
+1,099 single-byte rejection cases, including 158 for the IDT and stubs,
 229 for the handler and trace, 94 for terminal guards, 141 for reset and
-85 for return and 109 for terminal wipe. Counts include
+85 for return and 156 for terminal wipe. Counts include
 overlapping checks. Another 24 changes to initial descriptor low halves must
 be accepted because installation overwrites them. This is a file observation
 in a trusted scratch directory, not a proof that a loader will consume those exact bytes on another system.

@@ -13,11 +13,11 @@ def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected pilot ELF path")
   let b ← IO.FS.readBinFile path
   unless ServicePilotWipe.check b do throw (IO.userError "unexpected terminal wipe")
-  for (start,stop) in [(0x1629,0x1630),(0x1664,0x1669),(0x18000,0x18061)] do
+  for (start,stop) in [(0x1629,0x1630),(0x1664,0x1669),(0x18000,0x18090)] do
     for i in [start:stop] do
       if ServicePilotWipe.check (b.set! i (b[i]! ^^^ 1)) then
         throw (IO.userError s!"accepted mutated terminal wipe at {i}")
-  IO.println "PASS: terminal wipe, readback and exit, 109 mutation controls"
+  IO.println "PASS: terminal wipe, readback and exit, 156 mutation controls"
   unless ServicePilotTerminal.check b do throw (IO.userError "unexpected end_service guards")
   for i in [0x151d:0x157b] do
     if ServicePilotTerminal.check (b.set! i (b[i]! ^^^ 1)) then

@@ -80,7 +80,12 @@ pilot_wipe:
 wipe_failed:
     mov $0x12, %ebx
 wipe_exit:
-    mov %ebx, %eax
+    # Only status and a fixed supervisor stack pointer survive in GPRs.
+    mov %rbx, %rax
+    movabs $pilot_top, %rsp
+    .irp r,ecx,edx,ebx,ebp,esi,edi,r8d,r9d,r10d,r11d,r12d,r13d,r14d,r15d
+    xor %\r, %\r
+    .endr
     out %eax, $0xf4
     cli
 1:  hlt
