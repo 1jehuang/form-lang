@@ -57,4 +57,22 @@ theorem pre_after_denied {b : ByteArray} {t : Sys.KBootPages.Tenant} {s : XSt}
     exact h)
   exact ⟨p, ServicePilotEarlyPath.path_entry p inc.peer⟩
 
+open X86.Ni Sys.KBootPages BootCacheLive Backend.X64.Dispatch BootPair in
+open FormLang.Architecture.ServicePilotDenied in
+/-- `pre_after_denied` with the handler-page hit discharged: the pre-access
+state's TLB is the fill of a read miss on 0x117000 from a `Walkable` state
+under tenant A's root (`ServicePilotCallerReady.handler_hit`). -/
+theorem pre_after_denied_walked {b : ByteArray} {t : Sys.KBootPages.Tenant} {s : XSt}
+    {m0 : X86.MSt} (w0 : ServicePilotCallerReady.Walkable m0)
+    (hs : s.m = ServicePilotCallerReady.fill m0 0x117000 false)
+    (live : Live b t s.m) (psc : PscSound s.m) {op : Insn} {ra : Nat} {wr : Bool}
+    (acc : target op = some (ra, wr)) (deny : (xlate s.m (s.m.reg ra) wr).1 = none)
+    (ctx : Context s false) (root : s.m.mem (token false+8) = s.m.cr3)
+    (peer : s.m.mem (token false+16) = token true) (tr : Trap) :
+    Pre (install (access s op) false tr) ∧
+      ServicePilotCallerReady.Entry
+        (ServicePilotEarlyPath.runOps ServicePilotEarlyPath.path (install (access s op) false tr)) :=
+  pre_after_denied live psc acc deny ctx root peer tr
+    (hs ▸ ServicePilotCallerReady.handler_hit w0)
+
 end FormLang.Architecture.ServicePilotEntryLink
