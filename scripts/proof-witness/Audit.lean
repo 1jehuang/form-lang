@@ -1,6 +1,9 @@
 import Lean
 import FormLang.Backend.X64StagedRun
-import FormLang.Architecture.ServiceInterrupts
+import FormLang.Architecture.ServiceLoader
+import FormLang.Architecture.ServiceReuse
+import FormLang.Architecture.ServicePreempt
+import FormLang.Sys.KServiceSession
 import FormLang.Architecture.BootInputWitness
 
 open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
@@ -8,6 +11,21 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServiceLoader.byte, ``ServiceLoader.cold, ``ServiceLoader.tables,
+    ``ServiceLoader.retained, ``ServiceLoader.restore, ``ServiceLoader.code,
+    ``ServiceLoader.staged_restore, ``ServiceReuse.cleared_word, ``ServiceReuse.within_data,
+    ``ServiceReuse.slots, ``ServiceReuse.frame, ``ServiceReuse.byte_frame,
+    ``ServiceReuse.word, ``ServiceReuse.byte, ``ServiceReuse.no_stale,
+    ``ServiceReuse.layout, ``ServiceReuse.payload, ``ServiceReuse.start,
+    ``ServicePreempt.accounts, ``ServicePreempt.Timers.prefix_safe, ``ServicePreempt.Timers.progress,
+    ``ServicePreempt.Timers.bounded, ``ServicePreempt.Stop.retire, ``KServiceSession.Frame.bounds,
+    ``KServiceSession.Step.total, ``KServiceSession.Step.refines, ``KServiceSession.Step.malformed_unchanged,
+    ``KServiceSession.Step.valid, ``KServiceSession.Step.rejected_unchanged, ``KServiceSession.Run.total,
+    ``KServiceSession.Run.final_bank, ``KServiceSession.Run.encoded, ``KServiceSession.noninterference,
+    ``KServiceLedger.bank_append, ``KServiceLedger.final_account, ``KServiceLedger.frame,
+    ``KServiceLedger.prefix_conservation, ``KServiceLedger.rejected_unchanged, ``KServiceLedger.stale_after,
+    ``KServiceLedger.no_replay, ``KServiceLedger.empty_free, ``KService.Wire.decode_encode,
+    ``KService.Wire.decode_iff, ``KService.Wire.packet_bound, ``KService.Wire.no_trailing,
     ``ServiceInterrupts.routing, ``ServiceInterrupts.classified, ``ServiceInterrupts.tick, ``ServiceInterrupts.tick_returns,
     ``ServiceInterrupts.fault, ``ServiceInterrupts.fault_returns, ``ServiceInterrupts.malformed,
     ``ServiceInterrupts.reaches_reset, ``ServiceInterrupts.retire,

@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 206 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 251 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
@@ -59,6 +59,27 @@ guards have distinct rejection proofs. `X64StagedRun.supervisor` checks
 linked blocks and static fetch walks on both roots, not cache coherence or
 continuous instruction delivery. The ledger and register/cache projections
 remain separate from a whole-machine execution.
+
+## Steps toward a standalone service
+
+The gate also audits four interfaces. They are not yet one persistent x86 loop:
+
+* `ServiceLoader.staged_restore` copies the checked ELF segments over arbitrary
+  RAM and derives either initial restore and the first INT 128 fetch. This
+  models the loader's effect, not firmware or mode-switch execution.
+* `ServicePreempt.Timers.bounded` reaches a nonresumable decision within twice
+  the initial budget in a sufficiently long normalized timer history. The
+  model requires budget and quota preservation, not a wall-clock deadline.
+* `ServiceReuse.no_stale` proves identical private bytes across different
+  completed histories after bounded restaging. It does not execute an allocator.
+* `KServiceSession` connects canonical wire decoding (at most 268 bytes for
+  accepted packets), compiled Form calls and the account ledger. Malformed
+  packets leave the bank unchanged. The caller still supplies authenticated
+  ownership, private staging, retained state and owner-only response routing.
+  Empty calls consume an epoch but no byte fuel. This is not a rate limiter.
+
+See the [standalone boundary](STANDALONE-BOUNDARY.md) for the actual boot-only
+image, offline regression and remaining host responsibilities.
 
 ## What must pass
 
