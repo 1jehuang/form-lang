@@ -41,4 +41,14 @@ theorem rawAfter_other {b : ByteArray} (cert : PairedImage.accept b = true)
   obtain ⟨-,-,-,-,-,st,-,-,-,-,-,tss,-⟩ := sites cert ok
   simp only [rawAfter, st, tss, upd, h1, h2, ite_false]
 
+/-- No user walk of either tenant root reaches any byte of the token word, so
+guest execution under the checked tables cannot store to `0x101128`. -/
+theorem no_user_walk_token {b : ByteArray} (h : Sys.KBootPages.check b)
+    (t : Sys.KBootPages.Tenant) (k : Sys.KBootPages.Access) (v d : Nat) (hd : d < 8) :
+    ¬ Sys.KBootPages.Walk b (Sys.KBootPages.root t) k v (0x101128 + d) := by
+  intro w
+  rcases Sys.KBootPages.confinement h t k v _ w with c | p
+  · omega
+  · cases t <;> simp [Sys.KBootPages.privateByte, Sys.KBootPages.root] at p <;> omega
+
 end FormLang.Architecture.ServicePilotTokenStore
