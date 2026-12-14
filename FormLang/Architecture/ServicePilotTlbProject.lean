@@ -1,0 +1,224 @@
+import FormLang.Architecture.ServicePilotTlbReuse
+
+/-! Discharging the projection premise of `ServicePilotTlbReuse`.
+
+`ServicePilotTlbReuse.reused_load_word/byte` assume `Projects v (peer t) s`:
+the pre-switch translation-model memory holds `v a` at every private address
+of the incoming tenant. Here the premise is discharged by construction.
+
+Which state. The pilot memory produced by `ServiceReuse.reuse` is an `XSt`
+whose `.m : MSt` uses the byte-addressed layout (a page-table entry `i` of
+table page `P` lives at the 8-aligned key `P*4096 + 8*i`). `Ready` (via
+`BootCacheLive.Tables`) uses the *normalized* word view (entry `i` at key
+`P*4096 + i`). The two layouts disagree on every table page, so
+`Ready b t (reuse ..).m` is not derivable and is not claimed. What is
+constructed instead is `restaged s u v`: an arbitrary `Ready` state `s` of the
+outgoing tenant (its TLB, PSC and A bits are whatever the previous tenant left)
+with the incoming tenant's private frames overwritten by `v`, which is how the
+restaging of `ServiceReuse.stage` acts on those frames. We prove
+* `restaged_ready`: `Ready` is preserved (private frames are disjoint from
+  every table window, and the PSC prefixes only read table windows);
+* `restaged_projects`: `Projects v u (restaged s u v)`, unconditionally;
+* `load_word` / `load_byte`: `reused_load_word/byte` without the projection
+  premise, with `v` the reused word or byte of `ServiceReuse.reuse`.
+
+Remaining premise (not discharged): that the hardware state of the real
+pilot, after the restage, is `restaged s (peer t) v` for some `Ready b t s`,
+i.e. a refinement between the byte-addressed `XSt` layout and the normalized
+word view of `BootCacheWalk`. No such layout bridge exists in the tree.
+
+Stores (`store_lands`, `store_frame`, `switched_store`): after the flushing
+switch and any CPL3 loads, a successful CPL3 store below `KBASE` writes a
+private byte of the incoming tenant, never the shared page, never the outgoing
+tenant; and every address off the table windows other than that target is
+unchanged (the D-bit write lands in a table window). "Controller" memory is
+covered to the extent that it is outside the table windows and the incoming
+tenant frames; table words themselves may change only in their A/D bits
+(`Ready` is not claimed to be preserved by stores). -/
+namespace FormLang.Architecture.ServicePilotTlbProject
+open X86 X86.Ni Sys.KBootPages BootCacheLive BootCacheWalk ServicePilotTlb ServicePilotTlbReuse
+
+/-! ### Table-window structure (local copies of private helpers) -/
+
+private theorem next_table' {b : ByteArray} (cert : check b = true) {m : Nat → Nat}
+    (tables : Tables b m) (t : Tenant) (l i : Nat) (hl : 0 < l) (hle : l ≤ 3)
+    (hi : i < 512) (pres : present (m (tbase t l + i)) = true)
+    (deep : ¬ ((l = 1 ∨ l = 2) ∧ psBit (m (tbase t l + i)) = true)) :
+    nextBase (m (tbase t l + i)) = tbase t (l-1) := by
+  have h := tables t (3-l) (by omega) i hi
+  rw [checked cert t (3-l) (by omega) i hi] at h
+  change Same (m (tbase t l + i)) (expected t (3-l) i) at h
+  rw [same_present h] at pres
+  rw [same_ps h] at deep
+  rw [same_nb h]
+  clear h tables cert
+  have casesL : l = 1 ∨ l = 2 ∨ l = 3 := by omega
+  rcases casesL with rfl | rfl | rfl <;> cases t <;>
+    simp only [Nat.reduceSub, tbase, Sys.KBootPages.root, Nat.reduceAdd] at pres deep ⊢ <;>
+    by_cases h0 : i = 0 <;> by_cases h1 : i = 1 <;> by_cases h2 : i = 2 <;>
+    by_cases h3 : i = 3 <;> by_cases h4 : i = 4 <;> subst_vars <;>
+    simp_all (config := {decide := true}) [Sys.KBootPages.expected,
+      present]
+
+private theorem pre_base' {b : ByteArray} (cert : check b = true) {m : Nat → Nat}
+    (tables : Tables b m) (t : Tenant) (va k : Nat) : ∀ l w u x p,
+    l ≤ 3 → k ≤ l → pre m va k l (tbase t l) w u x = some p → p.1 = tbase t k
+  | 0, w, u, x, p, _, hk, hit => by
+    have : k = 0 := by omega
+    subst k
+    simp only [pre, ite_true, Option.some.injEq] at hit
+    rw [← hit]
+  | l+1, w, u, x, p, hl, hk, hit => by
+    rw [pre] at hit
+    split at hit
+    · next eq =>
+      simp only [Option.some.injEq] at hit
+      subst eq; rw [← hit]
+    · dsimp only at hit
+      split at hit
+      · next c =>
+        simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff,
+          decide_eq_false_iff_not] at c
+        have nb := next_table' cert tables t (l+1) (idx va (l+1)) (by omega) hl
+          (Nat.mod_lt _ (by decide)) c.1 (by
+            intro ⟨h1, h2⟩; rcases c.2 with c | c
+            · exact c h1
+            · rw [h2] at c; cases c)
+        rw [nb, Nat.add_sub_cancel] at hit
+        exact pre_base' cert tables t va k l _ _ _ p (by omega) (by omega) hit
+      · cases hit
+
+/-- Address inside some table window. -/
+def Win (a : Nat) : Prop := ∃ u l i, l ≤ 3 ∧ i < 512 ∧ a = tbase u l + i
+
+theorem win_not_off {a : Nat} (w : Win a) : ¬ Off a := by
+  obtain ⟨u, l, i, hl, hi, rfl⟩ := w
+  intro off
+  rcases off u l hl with h | h <;> omega
+
+theorem win_not_private {a : Nat} (w : Win a) (u : Tenant) : ¬ privateByte u a :=
+  fun p => win_not_off w (off_private p)
+
+/-- PSC prefixes only read table windows. -/
+private theorem pre_agree {b : ByteArray} (cert : check b = true) {m n : Nat → Nat}
+    (tables : Tables b m) (agree : ∀ a, Win a → n a = m a) (t : Tenant) (va k : Nat) :
+    ∀ l w u x, l ≤ 3 →
+      pre n va k l (tbase t l) w u x = pre m va k l (tbase t l) w u x
+  | 0, w, u, x, _ => by simp [pre]
+  | l+1, w, u, x, hl => by
+    have e : n (tbase t (l+1) + idx va (l+1)) = m (tbase t (l+1) + idx va (l+1)) :=
+      agree _ ⟨t, l+1, _, hl, Nat.mod_lt _ (by decide), rfl⟩
+    rw [pre, pre]
+    split
+    · rfl
+    · dsimp only
+      rw [e]
+      split
+      · next c =>
+        simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff,
+          decide_eq_false_iff_not] at c
+        have nb := next_table' cert tables t (l+1) (idx va (l+1)) (by omega) hl
+          (Nat.mod_lt _ (by decide)) c.1 (by
+            intro ⟨h1, h2⟩; rcases c.2 with c | c
+            · exact c h1
+            · rw [h2] at c; cases c)
+        rw [nb, Nat.add_sub_cancel]
+        exact pre_agree cert tables agree t va k l _ _ _ (by omega)
+      · rfl
+
+/-! ### The restaged state and the discharged projection -/
+
+/-- Outgoing state `s` with the private frames of tenant `u` overwritten by `v`. -/
+instance (u : Tenant) (a : Nat) : Decidable (privateByte u a) := by
+  unfold privateByte; infer_instance
+
+def restaged (s : MSt) (u : Tenant) (v : Nat → Nat) : MSt :=
+  { s with mem := fun a => if privateByte u a then v a else s.mem a }
+
+theorem restaged_projects (s : MSt) (u : Tenant) (v : Nat → Nat) :
+    Projects v u (restaged s u v) := by
+  intro a h
+  simp [restaged, h]
+
+theorem restaged_win (s : MSt) (u : Tenant) (v : Nat → Nat) {a : Nat} (w : Win a) :
+    (restaged s u v).mem a = s.mem a := by
+  simp [restaged, win_not_private w u]
+
+theorem restaged_off_peer (s : MSt) (u : Tenant) (v : Nat → Nat) {a : Nat}
+    (h : ¬ privateByte u a) : (restaged s u v).mem a = s.mem a := by
+  simp [restaged, h]
+
+theorem tables_win {b : ByteArray} {m n : Nat → Nat} (tables : Tables b m)
+    (agree : ∀ a, Win a → n a = m a) : Tables b n := by
+  intro t l hl i hi
+  have w : Win ((Sys.KBootPages.root t + l) * 4096 + i) :=
+    ⟨t, 3 - l, i, by omega, hi, by simp only [tbase]; congr 2; omega⟩
+  rw [agree _ w]
+  exact tables t l hl i hi
+
+/-- Restaging the incoming tenant's frames preserves the outgoing `Ready`
+invariant, including whatever TLB and PSC contents the previous tenant left. -/
+theorem restaged_ready {b : ByteArray} {t : Tenant} {s : MSt} (h : Ready b t s)
+    (u : Tenant) (v : Nat → Nat) : Ready b t (restaged s u v) := by
+  have cert := h.live.certified
+  simp only [accept, Bool.and_eq_true] at cert
+  have agree : ∀ a, Win a → (restaged s u v).mem a = s.mem a :=
+    fun _ w => restaged_win s u v w
+  refine ⟨⟨h.live.certified, tables_win h.live.tables agree, h.live.activeRoot⟩, ?_,
+    ⟨h.tlb.globals, h.tlb.localFrame⟩, h.user⟩
+  intro va k p hk hp
+  have rt : X86.root (restaged s u v) = tbase t 3 := by
+    show X86.root s = _
+    rw [h.live.activeRoot]; simp [tbase]
+  rw [rt, pre_agree cert.1 h.live.tables agree t va k 3 _ _ _ (by decide)]
+  have := h.psc va k p hk hp
+  rwa [show X86.root s = tbase t 3 by rw [h.live.activeRoot]; simp [tbase]] at this
+
+open Backend.X64 BootPair ServiceRun ServiceCertificate ServiceHandoff ServiceReuse in
+/-- `reused_load_word` with the projection premise discharged: on the
+restaged state, the next successful user load after the switch reads the
+shared page or `expected i q pa`. -/
+theorem load_word {img : Image} {uart : Receipt.Bytes} {B : Nat}
+    {lsr : Nat → Nat} (ok : ServiceCapstone.check img = some uart)
+    (exit : Guest.Exit.check img) (p : Pair img B lsr)
+    {q : Sys.KService.Request} (small : q.code.length ≤ 256) (i : Bool)
+    {b : ByteArray} {t : Tenant} {s0 : MSt} (h0 : Ready b t s0)
+    (rs : Nat) (ops : List (Nat × Nat)) (rd ra : Nat) {pa : Nat} :
+    let s := restaged s0 (peer t) (fun a => (reuse p.d.out i q).m.mem (cell a))
+    s.reg rs = jobCR3 b (peer t) →
+    (afterSwitch s rs ops).reg ra < KBASE →
+    (xlate (afterSwitch s rs ops) ((afterSwitch s rs ops).reg ra) false).1 = some pa →
+    ¬ privateByte t pa ∧
+    (Shared pa ∨ (privateByte (peer t) pa ∧
+      (step (.ld rd ra) (afterSwitch s rs ops)).1.reg rd = ServiceReuse.expected i q pa)) :=
+  fun selected low success =>
+    reused_load_word ok exit p small i (restaged_ready h0 _ _)
+      (restaged_projects _ _ _) rs selected ops rd ra low success
+
+open Backend.X64 BootPair ServiceRun ServiceCertificate ServiceHandoff ServiceReuse in
+/-- `reused_load_byte` with the projection premise discharged. -/
+theorem load_byte {img : Image} {uart : Receipt.Bytes} {B : Nat}
+    {lsr : Nat → Nat} {p : Pair img B lsr} (post : Outcome p uart)
+    {q : Sys.KService.Request} (small : q.code.length ≤ 256) (i : Bool)
+    {b : ByteArray} {t : Tenant} {s0 : MSt} (h0 : Ready b t s0)
+    (rs : Nat) (ops : List (Nat × Nat)) (rd ra : Nat) {pa : Nat} :
+    let s := restaged s0 (peer t) (Scrub.Low.byte (reuse p.d.out i q))
+    s.reg rs = jobCR3 b (peer t) →
+    (afterSwitch s rs ops).reg ra < KBASE →
+    (xlate (afterSwitch s rs ops) ((afterSwitch s rs ops).reg ra) false).1 = some pa →
+    ¬ privateByte t pa ∧
+    (Shared pa ∨ (privateByte (peer t) pa ∧
+      (step (.ld rd ra) (afterSwitch s rs ops)).1.reg rd =
+        Isa.getB (ServiceReuse.expected i q pa) (pa%8) 1)) :=
+  fun selected low success =>
+    reused_load_byte post small i (restaged_ready h0 _ _)
+      (restaged_projects _ _ _) rs selected ops rd ra low success
+
+/-- The canonical concrete witness: the cold boot state of the outgoing
+tenant, restaged. Its `Ready` invariant needs only the image certificate. -/
+theorem initial_restaged_ready {b : ByteArray} (cert : accept b = true) (t : Tenant)
+    (v : Nat → Nat) : Ready b t (restaged (BootCacheLive.initial b t) (peer t) v) ∧
+    Projects v (peer t) (restaged (BootCacheLive.initial b t) (peer t) v) :=
+  ⟨restaged_ready (Ready.initial cert t) _ _, restaged_projects _ _ _⟩
+
+end FormLang.Architecture.ServicePilotTlbProject
