@@ -1,0 +1,124 @@
+#include "simdutf.h"
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
+#include <vector>
+
+extern "C" bool form_utf8(const char *, size_t);
+using Byte = unsigned char;
+
+// The assembly already checked second-byte bounds for leads in the last block.
+extern "C" bool utf8_tail(const Byte *p, size_t n, unsigned pending) {
+    while (pending) {
+        if (!n || (*p & 192) != 128) return false;
+        ++p; --n; pending >>= 1;
+    }
+    while (n) {
+        unsigned a = *p++; --n;
+        if (a < 128) continue;
+        if (a < 194 || a > 244) return false;
+        unsigned k = 1 + (a >= 224) + (a >= 240);
+        if (n < k || (a == 224 && *p < 160) || (a == 237 && *p >= 160) ||
+            (a == 240 && *p < 144) || (a == 244 && *p >= 144)) return false;
+        n -= k;
+        while (k--) if ((*p++ & 192) != 128) return false;
+    }
+    return true;
+}
+
+// Independent decoder for differential checks, never timed.
+bool reference(const std::string &s) {
+    unsigned left = 0, cp = 0, minimum = 0;
+    for (Byte b : s) {
+        if (left) {
+            if ((b >> 6) != 2) return false;
+            cp = (cp << 6) | (b & 63);
+            if (!--left && (cp < minimum || cp > 0x10ffff || (cp >> 11) == 27)) return false;
+        } else if (b < 128) continue;
+        else if (b < 192 || b >= 248) return false;
+        else if (b < 224) { left = 1; minimum = 128; cp = b & 31; }
+        else if (b < 240) { left = 2; minimum = 2048; cp = b & 15; }
+        else { left = 3; minimum = 65536; cp = b & 7; }
+    }
+    return left == 0;
+}
+
+bool baseline(const char *p, size_t n) { return simdutf::validate_utf8(p, n); }
+size_t cases = 0;
+bool check(const std::string &s) {
+    ++cases;
+    bool ok = reference(s);
+    if (form_utf8(s.data(), s.size()) != ok || baseline(s.data(), s.size()) != ok) {
+        fprintf(stderr, "Mismatch case %zu, length %zu\n", cases, s.size());
+        exit(1);
+    }
+    return ok;
+}
+
+std::string corpus(const std::string &unit, size_t n) {
+    std::string s;
+    while (s.size() + unit.size() <= n) s += unit;
+    s.resize(n, ' ');
+    return s;
+}
+
+void test() {
+    for (unsigned pos : {0, 29, 30, 31, 32, 63, 127, 128}) {
+        std::string s(pos + 64, 'x');
+        s[pos+2] = s[pos+3] = char(128);
+        for (unsigned i = 0; i < 65536; ++i) {
+            s[pos] = char(i >> 8); s[pos+1] = char(i);
+            check(s);
+        }
+    }
+    std::mt19937 rng(42);
+    for (int i = 0; i < 50000; ++i) {
+        auto s = corpus("α漢🙂a\xed\x9f\xbf\xf4\x8f\xbf\xbf", 320);
+        s.resize(rng() % 321);
+        check(s);
+        if (!s.empty()) { s[rng() % s.size()] = char(rng()); check(s); }
+    }
+}
+
+using Fn = bool (*)(const char *, size_t);
+__attribute__((noinline)) double time_batch(Fn fn, const std::string &s, bool ok) {
+    using Clock = std::chrono::steady_clock;
+    auto start = Clock::now();
+    unsigned valid = 0;
+    for (int i = 0; i < 64; ++i) valid += fn(s.data(), s.size());
+    double ns = std::chrono::duration<double, std::nano>(Clock::now() - start).count();
+    if (valid != 64 * ok) std::abort();
+    return 64 * s.size() / ns;
+}
+
+void bench(const char *name, const std::string &s) {
+    bool ok = check(s);
+    std::vector<double> speeds[2];
+    Fn fn[] = {form_utf8, baseline};
+    for (int i = 0; i < 16; ++i) for (int j : {0,1}) {
+        int k = j ^ (i & 1);
+        speeds[k].push_back(time_batch(fn[k], s, ok));
+    }
+    for (auto &v : speeds) std::sort(v.begin(), v.end());
+    auto median = [&](int k) { return (speeds[k][7]+speeds[k][8])/2; };
+    printf("%-14s %8.2f %8.2f %7.2fx\n", name, median(0), median(1), median(0)/median(1));
+}
+
+int main() {
+    test();
+    printf("%zu checks passed. simdutf backend: %s\n", cases,
+           std::string(simdutf::get_active_implementation()->name()).c_str());
+    constexpr size_t n = 1 << 20;
+    puts("GB/s               Form  simdutf    ratio");
+    bench("ASCII", corpus("The quick brown fox. ", n));
+    bench("Latin", corpus("Café déjà vu. ", n));
+    bench("CJK", corpus("你好世界こんにちは", n));
+    bench("Emoji", corpus("🦊🌍🚲🙂", n));
+    auto mixed = corpus("Hello κόσμε 世界 🙂 नमस्ते! ", n);
+    bench("Mixed", mixed);
+    mixed.back() = char(255);
+    bench("Invalid-last", mixed);
+}
