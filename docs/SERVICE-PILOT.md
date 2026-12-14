@@ -74,12 +74,11 @@ The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
 setup, 39-byte register restore, 66 task installation bytes, 77 device
 initialization bytes, both CR3 words, all 4,096 paging entries,
 user entry and the dispatcher, reset and guest procedure bytes. It checks
-764 single-byte rejection cases, including 158 for the IDT and stubs,
-229 for the handler and trace, and 141 for the reset path. Counts include
+849 single-byte rejection cases, including 158 for the IDT and stubs,
+229 for the handler and trace, 141 for reset and 85 for return. Counts include
 overlapping checks. Another 24 changes to initial descriptor low halves must
 be accepted because installation overwrites them. This is a file observation
-in a trusted scratch directory, not a
-proof that a loader will consume those exact bytes on another system.
+in a trusted scratch directory, not a proof that a loader will consume those exact bytes on another system.
 
 * `ServicePilotFrame` models successful, disjoint bulk copies and explicit
   frame stores. `ServicePilotRestore.returns` gives the register and IRET
@@ -110,6 +109,13 @@ proof that a loader will consume those exact bytes on another system.
   arena bytes, preserves the captured result pair and caller continuation,
   and leaves the reset return address pointing to 0x1005a4. This does not
   establish the preceding checks, the RET, or subsequent frame cleanup.
+* `ServicePilotReturn.returns` extends that reset through the arena scan,
+  176-byte saved-frame erase, job-token clear and return to the suspended
+  caller. It proves the six native POPs restore their respective stack
+  slots and the result pair reaches RAX and RDX. The model projects the
+  RETs, SCASQ and STOSQ, assuming forward direction, valid return targets,
+  permitted accesses and no interference. A nonzero arena word prevents
+  modeled return. No failed-path erasure or stack-residue claim follows.
 * `ServicePilotPorts.trace` decodes the straight-line initialization slice
   for any incoming AL, AH and DX. The 17 writes program COM1, then the PIT,
   then the PICs. The proof assumes successful sequential execution and does

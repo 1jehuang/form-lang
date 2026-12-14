@@ -12,6 +12,7 @@ lake build FormLang.Architecture.ServiceLoader \
     FormLang.Sys.KServiceAdmission FormLang.Sys.KServicePrefix \
     FormLang.Sys.KServiceMailbox \
     FormLang.Architecture.ServicePilotReset \
+    FormLang.Architecture.ServicePilotReturn \
     FormLang.Architecture.ServicePilotHandler \
     FormLang.Architecture.ServicePilotIDT \
     FormLang.Architecture.ServicePilotPorts \

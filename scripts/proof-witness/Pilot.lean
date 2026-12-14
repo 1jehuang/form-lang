@@ -1,4 +1,5 @@
 import FormLang.Architecture.ServicePilotReset
+import FormLang.Architecture.ServicePilotReturn
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
@@ -9,6 +10,11 @@ open FormLang.Architecture.ServicePilotRestore
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected pilot ELF path")
   let b ← IO.FS.readBinFile path
+  unless ServicePilotReturn.check b do throw (IO.userError "unexpected post-reset path")
+  for i in [0x15a4:0x15f9] do
+    if ServicePilotReturn.check (b.set! i (b[i]! ^^^ 1)) then
+      throw (IO.userError s!"accepted mutated cleanup or return at {i}")
+  IO.println "PASS: arena scan, frame erase and caller return, 85 mutation controls"
   unless ServicePilotReset.check b do throw (IO.userError "unexpected reset setup or routine")
   for (start,stop) in [(0x157b,0x15a4),(0x16c0,0x1724)] do
     for i in [start:stop] do

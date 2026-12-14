@@ -8,6 +8,7 @@ import FormLang.Sys.KServiceAdmission
 import FormLang.Sys.KServicePrefix
 import FormLang.Sys.KServiceMailbox
 import FormLang.Architecture.ServicePilotReset
+import FormLang.Architecture.ServicePilotReturn
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
@@ -35,6 +36,7 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServicePilotReturn.linked, ``ServicePilotReturn.mismatch, ``ServicePilotReturn.returns,
     ``ServicePilotReset.linked, ``ServicePilotReset.enter_stack, ``ServicePilotReset.execute,
     ``ServicePilotHandler.pushes, ``ServicePilotHandler.incoming, ``ServicePilotHandler.delivered,
     ``ServicePilotHandler.tick, ``ServicePilotHandler.mismatch, ``ServicePilotHandler.normal_exit,

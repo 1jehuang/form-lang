@@ -44,15 +44,16 @@ structure Ready (x : XSt) : Prop where
 theorem enter_stack {x : XSt} (h : Ready x) :
     StackCall (suspended x-16) .a (enter x) ∧
     (enter x).m.mem = X86.upd x.m.mem (suspended x-16) 0x1005a4 ∧
-    (enter x).r 12 = x.m.mem (0x10cf50+112) ∧ (enter x).r 13 = x.m.mem (0x10cf50+88) := by
+    (enter x).r 12 = x.m.mem (0x10cf50+112) ∧ (enter x).r 13 = x.m.mem (0x10cf50+88) ∧
+    Dispatch.Low.Stable x (enter x) ∧ (enter x).df = x.df := by
   have sp : (args x).r RSP - 8 = suspended x-16 := by
     change suspended x-8-8 = _; omega
   have hit : Hit (args x).m ((args x).r RSP-8) true := by
     rw [sp]; exact h.slots _ (by omega) (by omega) _
-  obtain ⟨ptr,regs,_,mem,stable⟩ := BootCallSite.call_step (args x) 0x1005a4 hit
+  obtain ⟨ptr,regs,df,mem,stable⟩ := BootCallSite.call_step (args x) 0x1005a4 hit
   rw [sp] at ptr mem
   unfold enter
-  refine ⟨⟨(regs 7 (by decide)).trans rfl,(regs 6 (by decide)).trans rfl,ptr,?_,?_⟩,mem,?_,?_⟩
+  refine ⟨⟨(regs 7 (by decide)).trans rfl,(regs 6 (by decide)).trans rfl,ptr,?_,?_⟩,mem,?_,?_,⟨stable.tlb,stable.cr3,stable.cpl,stable.smap,stable.ac,stable.pkru⟩,df⟩
   · intro i hi
     apply stable.hit
     rw [show 8*(first .a+i) = 0x107000+8*i by rw [Nat.mul_add]; rfl]
@@ -72,15 +73,16 @@ theorem execute {b : ByteArray} (ok : check b) {x : XSt} (h : Ready x) :
       y.r RSP = suspended x-16 ∧ y.m.mem (y.r RSP) = 0x1005a4 ∧
       y.r 12 = x.m.mem (0x10cf50+112) ∧ y.r 13 = x.m.mem (0x10cf50+88) ∧
       (∀ a, 0x107000 ≤ a → a < 0x109000 → byte y a = 0) ∧
-      (∀ a, suspended x ≤ a → y.m.mem a = x.m.mem a) := by
-  obtain ⟨c,mem,r12,r13⟩ := enter_stack h
+      (∀ a, suspended x ≤ a → y.m.mem a = x.m.mem a) ∧
+      StackResult (suspended x-16) .a (enter x) y := by
+  obtain ⟨c,mem,r12,r13,_,_⟩ := enter_stack h
   have room := h.room
   have sep : 8*(first .a+1024) ≤ suspended x-16-48 := by
     change 0x109000 ≤ _; omega
   have big : 48 ≤ suspended x-16 := by clear c mem r12 r13 sep; omega
   obtain ⟨y,run,ret,r⟩ := wrapped_at c big sep
   refine ⟨(linked ok).2,y,run,ret,r.sp,?_,(r.savedRegs 12 (by decide)).trans r12,
-    (r.savedRegs 13 (by decide)).trans r13,?_,?_⟩
+    (r.savedRegs 13 (by decide)).trans r13,?_,?_,r⟩
   · rw [r.sp,r.frame _ (.inr (Nat.le_refl _)) (by intro i hi; omega),mem]
     simp [X86.upd]
   · intro a lo hi
