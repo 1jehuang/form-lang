@@ -27,6 +27,8 @@ import FormLang.Architecture.ServicePilotIretLink
 import FormLang.Architecture.ServicePilotPitDeadline
 import FormLang.Architecture.ServicePilotRecordLink
 import FormLang.Sys.KServiceMailboxCancel
+import FormLang.Architecture.ServicePilotReadyClose
+import FormLang.Architecture.ServicePilotAtomicCommit
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
