@@ -41,6 +41,59 @@ theorem accepts {b uart} (gateOK : ServiceCapstone.check b = some uart) (s : Sam
   rw [eq, peer_reply valid probe]
   exact s.transcript_iff (gate valid).2 _ _
 
+/-- A successful byte requires the exact saved word, not just its low byte. -/
+def byteExit (f : Receipt.Frame) (v : UInt8) : Prop :=
+  f.vector = 129 ∧ f.ok.toNat = 1 ∧ f.value.toNat = v.toNat
+
+private theorem byteExit_iff (s : Samples h) (j : Nat) (v : UInt8) :
+    s.terminal j ∧ s.value j = some v ↔ byteExit (s.frame j) v := by
+  unfold Samples.value BootFaultPolicy.report
+  simp only
+  constructor
+  · rintro ⟨t,e⟩
+    split at e
+    · rename_i c
+      have valid : Receipt.canonical (s.frame j).ok.toNat (s.frame j).value.toNat :=
+        Classical.byContradiction fun bad => t.2 ⟨c.1,bad⟩
+      have small : (s.frame j).value.toNat < 256 := by
+        unfold Receipt.canonical at valid
+        have := c.2
+        omega
+      refine ⟨c.1,c.2,?_⟩
+      rw [← Option.some.inj e, UInt8.toNat_ofNat', Nat.mod_eq_of_lt small]
+    · contradiction
+  · rintro ⟨vec,ok,val⟩
+    refine ⟨⟨?_,fun bad => bad.2 (.inr ⟨ok,by rw [val]; exact v.toBitVec.isLt⟩)⟩,?_⟩
+    · simp [BootFaultPolicy.silent,vec]
+    · simp [vec,ok,val]
+
+/-- For a byte-valued request, characterize the checked output directly on
+retiring frames. Neither a fault nor a noncanonical wide value can stand in
+for either byte. Invalid requests intentionally retain the abort semantics. -/
+theorem accepts_byte_iff {b uart v} (ok : ServiceCapstone.check b = some uart)
+    (result : answer b .a = some v) (s : Samples h) :
+    (Receipt.program b).map (fun p => BootFaultPolicy.run p s.frames) = some (uart,.halt 16) ↔
+      ∃ n m, stops h = [n,m] ∧ h.caller n = false ∧
+        byteExit (s.frame n) v ∧ byteExit (s.frame m) 255 := by
+  rw [accepts ok s,result]
+  simp only [Samples.Success, ← byteExit_iff]
+  constructor <;> rintro ⟨n,m,e,c,a,d⟩
+  · exact ⟨n,m,e,c,⟨a,d.2.1⟩,d.1,d.2.2⟩
+  · exact ⟨n,m,e,c,a.1,d.1,a.2,d.2⟩
+
+/-- Extra silent samples anywhere in the reporting stream cannot change the
+criterion. This does not assume that additional interrupts preserve scheduling. -/
+theorem accepts_byte_insert_iff {b uart v} (ok : ServiceCapstone.check b = some uart)
+    (result : answer b .a = some v) (s : Samples h) (pre extra post : List Receipt.Frame)
+    (cut : pre ++ post = s.frames) (quiet : ∀ f ∈ extra, BootFaultPolicy.silent f) :
+    (Receipt.program b).map (fun p => BootFaultPolicy.run p (pre ++ extra ++ post)) =
+      some (uart,.halt 16) ↔
+      ∃ n m, stops h = [n,m] ∧ h.caller n = false ∧
+        byteExit (s.frame n) v ∧ byteExit (s.frame m) 255 := by
+  have cert := (gate (admission_iff.mp (ServiceCapstone.accepted ok).1).1).2
+  rw [← accepts_byte_iff ok result s, Receipt.decoded cert, Option.map_some,
+    Option.map_some, BootFaultPolicy.silent_insert pre extra post quiet, cut]
+
 theorem accepted_finished {b uart} (gateOK : ServiceCapstone.check b = some uart) (s : Samples h)
     (out : (Receipt.program b).map (fun p => BootFaultPolicy.run p s.frames) = some (uart,.halt 16)) :
     h.Finished ∧ ∀ j, j < len → h.keep j = false → (s.frame j).vector ≠ 32 := by
