@@ -3,6 +3,7 @@ import FormLang.Architecture.ServicePilotReturn
 import FormLang.Architecture.ServicePilotTerminal
 import FormLang.Architecture.ServicePilotWipe
 import FormLang.Architecture.ServicePilotConsole
+import FormLang.Architecture.ServicePilotStart
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotMode
@@ -21,6 +22,13 @@ def main (args : List String) : IO Unit := do
       if boot (b.set! i (b[i]! ^^^ 1)) then
         throw (IO.userError s!"accepted mutated startup byte at {i}")
   IO.println "PASS: entry, mode switch and segments, 126 mutation controls"
+  unless ServicePilotStart.check b do throw (IO.userError "unexpected supervisor routing")
+  for (start,stop) in [(0x13a7,0x13d6),(0x13da,0x13f3),(0x13f7,0x140f),(0x15f9,0x1601),
+      (0x19009,0x19029)] do
+    for i in [start:stop] do
+      if ServicePilotStart.check (b.set! i (b[i]! ^^^ 1)) then
+        throw (IO.userError s!"accepted mutated supervisor routing byte at {i}")
+  IO.println "PASS: probe and controller routing, 136 mutation controls"
   unless ServicePilotConsole.check b do throw (IO.userError "unexpected diagnostic template")
   for (start,stop) in [(0x1601,0x1629),(0x1633,0x1664),(0x17c0,0x17e1)] do
     for i in [start:stop] do

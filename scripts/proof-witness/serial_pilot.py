@@ -106,7 +106,8 @@ def boot(elf, scenario):
         try:
             # All requests and acks together fit in a single pipe buffer.
             os.set_blocking(guest.stdin.fileno(), False)
-            exchange(guest, deadline, scenario)
+            if scenario != 'before greeting':
+                exchange(guest, deadline, scenario)
             if scenario == 'wipe fault':
                 receipt, status = b'', 37
             elif scenario in ('success timeout', 'failure timeout'):
@@ -139,11 +140,22 @@ if __name__ == '__main__':
     print('PASS: queued seventh request produced no additional reply or guest call.')
     print('PASS: six maximum frames, fuel exhaustion and two cancellations, six ring-3 calls.')
 
-    # Two separate negative fixtures, never change the normal pilot. Skip
-    # one STOSQ range while retaining both scans. The initialized job words
-    # make either omission observable before the failure receipt.
+    # Build negative fixtures separately, never change the normal pilot.
     original = Path(sys.argv[1]).read_bytes()
     with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        # Require an impossible return value or call count at each guard.
+        # The first two must stop before MAIL, the third after all replies.
+        for offset, expected in ((0x13dc, 1), (0x13eb, 4), (0x13f9, 1)):
+            image = bytearray(original)
+            if image[offset] != expected:
+                raise SystemExit('unexpected controller guard operand')
+            image[offset] = expected + 1
+            fixture = Path(tmp) / f'guard-{offset:x}.elf'
+            fixture.write_bytes(image)
+            boot(fixture, 'after replies' if offset == 0x13f9 else 'before greeting')
+        print('PASS: two guard failures before MAIL and one after all replies.')
+        # Skip one STOSQ range while retaining both scans. Initialized job
+        # words make either omission observable before the failure receipt.
         for offset, count in ((0x1800a, 3072), (0x18017, 5824)):
             image = bytearray(original)
             if image[offset-1:offset+4] != struct.pack('<BI', 0xb9, count):

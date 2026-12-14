@@ -160,7 +160,7 @@ The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
 setup, 39-byte register restore, 66 task installation bytes, 77 device
 initialization bytes, both CR3 words, all 4,096 paging entries,
 user entry and the dispatcher, reset and guest procedure bytes. It checks
-1,388 single-byte rejection cases, including 126 for startup, 158 for the IDT and stubs,
+1,524 single-byte rejection cases, including 126 for startup, 136 for routing, 158 for the IDT and stubs,
 229 for the handler and trace, 94 for terminal guards, 41 for initial reset, 141 for retirement reset,
 85 for return, 156 for terminal wipe and 122 for diagnostics. Counts include
 overlapping checks. Another 24 changes to initial descriptor low halves must
@@ -211,6 +211,13 @@ in a trusted scratch directory, not a proof that a loader will consume those exa
   above the stack, and leaves the return word pointing to 0x1003a7.
   The layout checker separately resolves the two later controller CALLs
   against `boot_cases` and `serial_cases`, not their C semantics.
+* `ServicePilotStart` checks the probe templates and vector assignments.
+  The projected serial CALL requires `boot_cases` to return 1 and the
+  observed guest count to equal 4. Exit status 16 additionally requires
+  `serial_cases` to return 1, completed diagnostics and a passing final
+  scan. Three negative boots change one comparison each. Two fail before
+  the greeting and the third after all six replies. These checks assume
+  intact returns and do not establish the correctness of the returned values.
 * `ServicePilotReset.execute` starts after the terminal checks. Given a valid
   suspended supervisor stack, successful argument loads and the specified
   translation hits, it models the stack switch and CALL. The generated

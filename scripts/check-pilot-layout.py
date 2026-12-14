@@ -148,6 +148,7 @@ def inventory(data, bits):
                         'vectors': 0x100740, 'gate': 0x100125, 'idtr': 0x1010ae, 'idt': 0x102000,
                         'timer_gate': 0x100223, 'yield_gate': 0x100229, 'exit_gate': 0x100232,
                         'pilot_wipe': 0x11d000, 'wipe_failed': 0x11d054, 'wipe_exit': 0x11d059,
+                        'fault_probe': 0x200009, 'timer_probe': 0x200019,
                         'start_service': 0x100383, 'enter_guest': 0x10040f, 'pilot_success': 0x1005f9,
                         'pilot_exit': 0x100664, 'trace': 0x100506, 'end_service': 0x10051d, 'failed': 0x100629,
                         'expected_vector': 0x117000, 'pilot_sp': 0x117010, 'pilot_top': 0x11b020,

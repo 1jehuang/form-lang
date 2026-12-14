@@ -12,6 +12,7 @@ import FormLang.Architecture.ServicePilotReturn
 import FormLang.Architecture.ServicePilotTerminal
 import FormLang.Architecture.ServicePilotWipe
 import FormLang.Architecture.ServicePilotConsole
+import FormLang.Architecture.ServicePilotStart
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -45,6 +46,7 @@ run_meta do
     ``ServicePilotSerial.error_first, ``ServicePilotSerial.timeout, ``ServicePilotSerial.budget,
     ``ServicePilotSerial.batch_bound, ``ServicePilotSerial.round_bound,
     ``ServicePilotSerial.window_bound, ``ServicePilotSerial.run_bound, ``ServicePilotSerial.combined,
+    ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
     ``ServicePilotWipe.encoded, ``ServicePilotWipe.registers,
