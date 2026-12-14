@@ -43,10 +43,12 @@ private theorem switch {k v w : XSt} {i} (ctx : Context (supervisor k v) i) :
 
 open Low.Wrapper Placement in
 /-- Frame rule for the job record, beyond the peer-page guarantee of `Call.complete`. -/
-theorem above_stack {b i x y z n} (valid : ServiceCertificate.accept b)
+theorem outside_writes {b i x y z n} (valid : ServiceCertificate.accept b)
     (bytes : Shim.check b) (s : Call.Start b (jobId i) x)
     (stage : Shim.Run (Shim.region b) 0x200002 x 0x200050 y 12)
-    (path : XSteps Invoke.program 0 y exitPC z n) (addr : Nat) (high : token i ≤ addr) :
+    (path : XSteps Invoke.program 0 y exitPC z n) (addr : Nat) (away : Outside (jobId i) addr)
+    (slot : addr ≠ Shim.slotPA (jobId i)) (data : addr ≠ dataPA (jobId i))
+    (next : addr ≠ dataPA (jobId i)+8) :
     (Exit.publish (exec1 .ret z)).m.mem addr = x.m.mem addr := by
   have h := inputs valid (jobId i)
   obtain ⟨y',run,p⟩ := Shim.stage h bytes s.ready s.ptr s.rsp
@@ -65,12 +67,19 @@ theorem above_stack {b i x y z n} (valid : ServiceCertificate.accept b)
   have ptr : (exec1 .ret z').r 12 = dataVA (jobId i) :=
     (r.restored 12 (by decide)).trans ((p.saved 12 (by decide) (by decide) (by decide)
       (by decide) (by decide)).trans s.ptr)
+  exact ((Exit.output (x := exec1 .ret z') wr ptr).2.2 _ data next).trans
+    ((r.outside _ away).trans (by rw [p.store,X86.upd,ite_eq_right slot]))
+
+open Low.Wrapper Placement in
+theorem above_stack {b i x y z n} (valid : ServiceCertificate.accept b)
+    (bytes : Shim.check b) (s : Call.Start b (jobId i) x)
+    (stage : Shim.Run (Shim.region b) 0x200002 x 0x200050 y 12)
+    (path : XSteps Invoke.program 0 y exitPC z n) (addr : Nat) (high : token i ≤ addr) :
+    (Exit.publish (exec1 .ret z)).m.mem addr = x.m.mem addr := by
   have sep : dataPA (jobId i)+8 < token i ∧ Shim.slotPA (jobId i) < token i ∧
       stackPA (jobId i) top < token i := by cases i <;> decide
-  have outside : Outside (jobId i) addr := Or.inr (by omega)
-  have ne : addr ≠ Shim.slotPA (jobId i) := by omega
-  exact ((Exit.output (x := exec1 .ret z') wr ptr).2.2 _ (by omega) (by omega)).trans
-    ((r.outside _ outside).trans (by rw [p.store,X86.upd,ite_eq_right ne]))
+  exact outside_writes valid bytes s stage path addr (.inr (by omega))
+    (by omega) (by omega) (by omega)
 
 /-- Transport the supervisor facts, not the memory, from the image witness. -/
 theorem complete (ok : ServiceCapstone.check b = some uart) (code : Exit.check b) (h : Ready b m) :

@@ -22,7 +22,7 @@ private theorem apart {a} (h : Protected a) :
   · have : 8 ≤ d := by simp at hd; omega
     omega
 
-private theorem reload_mem {z : XSt} {site : Site} (hit : Low.Hit z.m site.reload false) :
+theorem reload_mem {z : XSt} {site : Site} (hit : Low.Hit z.m site.reload false) :
     (reload site z).m.mem = z.m.mem := by
   let a := (exec1 .ret z).set 0 site.reload
   have eq : a.m.reg 0 = site.reload := rfl
