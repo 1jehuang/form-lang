@@ -79,6 +79,21 @@ cancellation consumes the last slot. The receipt reports six guest calls
 including the four embedded calls. These cancellations are requests in
 their own right, not interruption of a running guest.
 
+## Volatile cutoff
+
+`KServiceWindow.Window.exhausted` proves that after the final matching
+acknowledgement consumes the window, any finite sequence of mailbox events
+on either channel leaves the retained words unchanged and produces no
+commits or serial replies. Offers may still fill pending slots in the model.
+The debit occurs at commit, not acknowledgement. A separate boot queues a
+seventh frame with the last acknowledgement and checks the original call
+count, receipt and EOF. This observes the host pipe, not UART delivery.
+
+The cutoff is not durable. `fresh_ticket` proves that any fresh six-credit
+window accepts 5 as its first echo, independent of packet and account
+contents. The peer must discard buffered traffic across resets. The pilot
+cannot distinguish a replayed first echo from a current one after restart.
+
 ## Status-read budget
 
 `ServicePilotSerial` models the C control flow from the first greeting

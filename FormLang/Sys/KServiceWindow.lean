@@ -1,4 +1,5 @@
 import FormLang.Sys.KServiceStream
+import FormLang.Sys.KServiceMailboxBounds
 import FormLang.Sys.KServiceAckWire
 
 /-! Buffered stop-and-wait windows on one trusted channel. Each round starts
@@ -123,5 +124,92 @@ theorem pilot (w : Words) (ps : List Packet) (six : ps.length = 6)
   obtain ⟨rs,u,win,hist,g,a,_⟩ := complete w ps (by omega) (by omega) (by omega)
   have h := cost ps
   exact ⟨rs,u,win,hist.final_bank,by omega,by omega,by omega⟩
+
+/-- Once global credit is exhausted, neither channel can commit, even if
+its own local credit remains positive. Existing ready replies are separate. -/
+theorem stopped (d : Device) (zero : d.words.slots.toNat = 0) : service d = d := by
+  have off : ∀ i, ¬ KServiceArbiter.Eligible (unpack d.words).state (mail (inbox d)) i :=
+    fun _ h => h.2.1 zero
+  have idle := (KServiceArbiter.idle _ _ (unpack d.words).turn).mpr ⟨off _,off _⟩
+  have none : advance d.words (inbox d) = none := by
+    apply (KServiceABI.idle _ _).mpr
+    simp [KServiceArbiter.tick,idle]
+  simp [service,none]
+
+private theorem quiet (d : Device) (zero : d.words.slots.toNat = 0)
+    (silent : ∀ i, KServiceMailbox.read d i = none) (es : List Event) :
+    (es.foldl act d).words = d.words ∧ ∀ i, KServiceMailbox.read (es.foldl act d) i = none := by
+  induction es generalizing d with
+  | nil => exact ⟨rfl,silent⟩
+  | cons e es ih =>
+    have step : (act d e).words = d.words ∧ ∀ i, KServiceMailbox.read (act d e) i = none := by
+      cases e with
+      | poll => simpa only [act,stopped d zero] using And.intro (Eq.refl d.words) silent
+      | release j n => simp [act,ack,silent]
+      | offer j x =>
+        cases h : slot d j with
+        | pending | ready => simp [act,submit,h,silent]
+        | empty =>
+          simp only [act,submit,h,Option.getD_some]
+          refine ⟨by cases j <;> rfl,fun i => ?_⟩
+          by_cases same : j = i
+          · subst i; simp [KServiceMailbox.read]
+          · specialize silent i
+            unfold KServiceMailbox.read at silent ⊢
+            rw [KServiceMailbox.peer _ _ _ _ (Ne.symm same)]
+            cases s : slot d i <;> simp [s] at silent ⊢
+    obtain ⟨eq,none⟩ := ih (act d e) (by rw [step.1]; exact zero) step.2
+    exact ⟨eq.trans step.1,none⟩
+
+/-- Offers can still fill pending slots. No arbitrary suffix of polls,
+offers or releases can change words or produce any more replies. -/
+theorem cutoff (w : Words) (zero : w.slots.toNat = 0) (es : List Event) :
+    let d : Device := ⟨w,.empty,.empty⟩
+    let t := es.foldl act d
+    committed d es = [] ∧ t.words = w ∧ service t = t ∧
+      ∀ i, serial t i = none ∧ ∀ b, echo t i b = none := by
+  intro d t
+  have count := (committed_counts d es).1
+  change t.words.slots.toNat + (committedFrames d es).length = w.slots.toNat at count
+  have empty : (committedFrames d es).length = 0 := by omega
+  simp only [committedFrames,List.length_map,List.length_eq_zero_iff] at empty
+  obtain ⟨eq,silent⟩ := quiet d zero (by intro i; cases i <;> rfl) es
+  refine ⟨empty,eq,stopped t (by omega),fun i => ?_⟩
+  specialize silent i
+  change KServiceMailbox.read t i = none at silent
+  simp [serial,echo,ack,silent]
+
+theorem Window.exhausted {w ps rs u} (win : Window w ps rs u)
+    (room : w.slots.toNat = ps.length) (credit : ps.length ≤ w.aSlots.toNat)
+    (small : w.aSlots.toNat ≤ 256) (es : List Event) :
+    let d : Device := ⟨u,.empty,.empty⟩
+    committed d es = [] ∧ (es.foldl act d).words = u ∧
+      ∀ i, serial (es.foldl act d) i = none := by
+  obtain ⟨_,_,other,_,g,_⟩ := complete w ps (Nat.le_of_eq room.symm) credit small
+  obtain ⟨rfl,rfl⟩ := win.unique other
+  obtain ⟨empty,eq,_,silent⟩ := cutoff u (by omega) es
+  exact ⟨empty,eq,fun i => (silent i).1⟩
+
+/-- Restart limitation: reinitializing the credits makes the first ticket
+reusable, even if both the account contents and packet change. -/
+theorem fresh_ticket (w : Words) (p : Packet) (room : w.slots.toNat = 6)
+    (credit : w.aSlots.toNat = 6) :
+    ∃ r t, serial (ready w p) false = some (reply r 5) ∧
+      echo (ready w p) false 5 = some ⟨t,.empty,.empty⟩ := by
+  obtain ⟨_,_,r,t,commit,readback,_,_,_,cost,_,release,_,_⟩ :=
+    KServiceStream.delivery w p.val [] p.property (by omega) (by omega)
+  change ready w p = _ at commit
+  change KServiceMailbox.read (ready w p) false = _ at readback
+  have fit : (ticket (ready w p) false).toNat ≤ 255 := by
+    rw [commit]; change t.aSlots.toNat ≤ 255; omega
+  obtain ⟨out,wide⟩ := exact_reply fit readback
+  have five : t.aSlots.toUInt8 = 5 := by
+    apply UInt8.toNat_inj.mp
+    rw [UInt64.toNat_toUInt8,Nat.mod_eq_of_lt (by omega)]
+    change _ = 5
+    omega
+  refine ⟨r,t,?_,?_⟩
+  · rw [← five]; exact out
+  · unfold echo; rw [← five,wide]; exact release
 
 end FormLang.Sys.KServiceWindow

@@ -87,7 +87,13 @@ def exchange(guest, deadline, scenario):
             return
         # On the negative boot, replay the first ack on the second reply.
         replay = scenario == 'stale ack' and index == 1
-        if guest.stdin.write(bytes((5 if replay else ticket,))) != 1:
+        ack = bytes((5 if replay else ticket,))
+        if scenario == 'trailing' and ticket == 0:
+            # Queue another complete frame with the final echo. No seventh
+            # reply may precede the exact receipt or follow it before EOF.
+            extra = packet(4, 17, b'\x01')
+            ack += struct.pack('<H', len(extra)) + extra
+        if guest.stdin.write(ack) != len(ack):
             raise OSError('short serial ack write')
         if replay:
             break
@@ -107,7 +113,7 @@ def boot(elf, scenario):
                 receipt, status = b'', 35
             elif scenario == 'maximum':
                 receipt, status = b'0000000000000006 FORM BOOT DONE\n', 33
-            elif scenario != 'normal':
+            elif scenario not in ('normal', 'trailing'):
                 receipt, status = b'FORM BOOT FAIL\n', 35
             else:
                 receipt, status = b'0000000000000007 FORM BOOT DONE\n', 33
@@ -124,12 +130,13 @@ def boot(elf, scenario):
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         raise SystemExit('usage: serial_pilot.py pilot.elf')
-    for label in ('normal', 'maximum', 'stale ack', 'oversize', 'partial', 'missing ack'):
+    for label in ('normal', 'maximum', 'trailing', 'stale ack', 'oversize', 'partial', 'missing ack'):
         try:
             boot(sys.argv[1], label)
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             raise SystemExit(f'{label} boot: {exc}') from exc
     print('PASS: six UART exchanges, seven ring-3 calls. Four protocol failure boots halted.')
+    print('PASS: queued seventh request produced no additional reply or guest call.')
     print('PASS: six maximum frames, fuel exhaustion and two cancellations, six ring-3 calls.')
 
     # Two separate negative fixtures, never change the normal pilot. Skip

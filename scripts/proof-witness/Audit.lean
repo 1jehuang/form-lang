@@ -68,6 +68,8 @@ run_meta do
     ``KServiceAckWire.read_frame, ``KServiceAckWire.echo_exact,
     ``KServiceAckWire.stale_echo,
     ``KServiceStream.delivery,
+    ``KServiceWindow.stopped, ``KServiceWindow.cutoff,
+    ``KServiceWindow.Window.exhausted, ``KServiceWindow.fresh_ticket,
     ``KServiceWindow.binding, ``KServiceWindow.complete, ``KServiceWindow.Window.unique,
     ``KServiceWindow.Window.refines, ``KServiceWindow.Window.cut,
     ``KServiceWindow.cost, ``KServiceWindow.tight, ``KServiceWindow.pilot,
