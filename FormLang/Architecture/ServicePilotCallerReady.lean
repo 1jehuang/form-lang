@@ -505,6 +505,37 @@ theorem filled_hits {s : X86.MSt} (w : Walkable s) : Hits (filled s) := by
   · exact fill_keep (fill_hit w2 a3 (wr := false) (fun h => by cases h)) (by decide)
   · exact fill_hit w3 a4 (wr := true) (fun _ => rfl)
 
+
+/-- Tenant B's analogue of `Hits`: own stack page, own slot written, A's slot read,
+`next` read/written. -/
+structure HitsB (m : X86.MSt) : Prop where
+  page : ∀ w, Hit m (stack true) w
+  cur : Hit m (8*slot true) true
+  other : Hit m (8*slot false) false
+  dest : ∀ w, Hit m (8*result) w
+
+/-- Misses on B's stack page (write), B's slot (write), A's slot (read) and
+`next` (write), in that order. -/
+def filledB (s : X86.MSt) : X86.MSt :=
+  fill (fill (fill (fill s (stack true) true) (8*slot true) true) (8*slot false) false)
+    (8*result) true
+
+theorem filledB_hits {s : X86.MSt} (w : WalkableB s) : HitsB (filledB s) := by
+  have w1 := fill_walkableB w (stack true) true
+  have w2 := fill_walkableB w1 (8*slot true) true
+  have w3 := fill_walkableB w2 (8*slot false) false
+  have a1 : stack true ∈ addrsB := by simp [addrsB]
+  have a2 : 8*slot true ∈ addrsB := by simp [addrsB]
+  have a3 : 8*slot false ∈ addrsB := by simp [addrsB]
+  have a4 : 8*result ∈ addrsB := by simp [addrsB]
+  refine ⟨fun w' => ?_, ?_, ?_, fun w' => ?_⟩
+  · exact fill_keep (fill_keep (fill_keep (fill_hitB w a1 (wr := true) (fun _ => rfl))
+      (by decide)) (by decide)) (by decide)
+  · exact fill_keep (fill_keep (fill_hitB w1 a2 (wr := true) (fun _ => rfl))
+      (by decide)) (by decide)
+  · exact fill_keep (fill_hitB w2 a3 (wr := false) (fun h => by cases h)) (by decide)
+  · exact fill_hitB w3 a4 (wr := true) (fun _ => rfl)
+
 /-! ## Composition with `ServicePilotSiteRun.run` -/
 
 /-- Loaded-memory entry: the `peer` word comes from the image. -/
