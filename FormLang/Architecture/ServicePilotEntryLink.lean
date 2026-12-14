@@ -25,7 +25,7 @@ theorem pre_of_incoming {x : XSt} (inc : Incoming x false)
 open X86.Ni Sys.KBootPages BootCacheLive Backend.X64.Dispatch BootPair in
 open FormLang.Architecture.ServicePilotDenied in
 /-- A denied CPL3 access in tenant A, followed by trap installation, reaches the
-early handler entry `Pre` with `current = token false`, given the handler page
+early handler entry `Pre` and, after the decoded early path, `CallerReady.Entry` with `current = token false`, given the handler page
 hit before the access. -/
 theorem pre_after_denied {b : ByteArray} {t : Sys.KBootPages.Tenant} {s : XSt}
     (live : Live b t s.m) (psc : PscSound s.m) {op : Insn} {ra : Nat} {wr : Bool}
@@ -33,7 +33,9 @@ theorem pre_after_denied {b : ByteArray} {t : Sys.KBootPages.Tenant} {s : XSt}
     (ctx : Context s false) (root : s.m.mem (token false+8) = s.m.cr3)
     (peer : s.m.mem (token false+16) = token true) (tr : Trap)
     (vec : Backend.X64.Dispatch.Low.Hit s.m 0x117000 false) :
-    Pre (install (access s op) false tr) := by
+    Pre (install (access s op) false tr) ∧
+      ServicePilotCallerReady.Entry
+        (ServicePilotEarlyPath.runOps ServicePilotEarlyPath.path (install (access s op) false tr)) := by
   obtain ⟨_, tl, c3, cp, sm, ac, pk, -, w⟩ := denied_step live psc acc deny
   have st : Backend.X64.Dispatch.Low.Stable s (access s op) := ⟨tl, c3, cp, sm, ac, pk⟩
   have ctx1 : Context (access s op) false :=
@@ -50,8 +52,9 @@ theorem pre_after_denied {b : ByteArray} {t : Sys.KBootPages.Tenant} {s : XSt}
   have peer1 : (access s op).m.mem (token false+16) = token true := by
     rw [keep _ n16]; exact peer
   obtain ⟨inc, -, -⟩ := installed ctx1 root1 peer1 tr
-  exact pre_of_incoming inc (by
+  have p := pre_of_incoming inc (by
     have h : Backend.X64.Dispatch.Low.Hit (access s op).m 0x117000 false := st.hit vec
     exact h)
+  exact ⟨p, ServicePilotEarlyPath.path_entry p inc.peer⟩
 
 end FormLang.Architecture.ServicePilotEntryLink
