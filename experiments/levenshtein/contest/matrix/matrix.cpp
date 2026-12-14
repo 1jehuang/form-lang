@@ -3,7 +3,9 @@
 #include "../../bench.cpp"
 #undef main
 
-int main() {
+int main(int argc, char** argv) {
+  const bool warm = argc == 2 && string_view(argv[1]) == "--warm";
+  if (argc != 1 && !warm) return 1;
   static_assert(endian::native == endian::little);
   constexpr size_t n = 72;
   puts("READY");
@@ -27,6 +29,19 @@ int main() {
   sorted.reserve(n);
   for (auto i : order) sorted.push_back(std::move(words[i]));
   auto distances = optimized<>(sorted);
+  if (warm) {
+    // Replicate the old inner timer, outside the competition path.
+    array<long long,33> samples;
+    for (auto& sample : samples) {
+      auto before = chrono::steady_clock::now();
+      auto next = optimized<>(sorted);
+      auto after = chrono::steady_clock::now();
+      if (next != distances) return 1;
+      sample = chrono::duration_cast<chrono::nanoseconds>(after-before).count();
+    }
+    sort(samples.begin(), samples.end());
+    fprintf(stderr, "%lld\n", samples[samples.size()/2]);
+  }
   array<uint32_t,n*(n-1)/2> out;
   for (size_t j = 1; j < n; ++j)
     for (size_t i = 0; i < j; ++i) {
@@ -35,5 +50,5 @@ int main() {
     }
   auto ns = chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now()-start);
   if (fwrite(out.data(), 4, out.size(), stdout) != out.size() || fflush(stdout)) return 1;
-  fprintf(stderr, "%lld\n", (long long)ns.count());
+  if (!warm) fprintf(stderr, "%lld\n", (long long)ns.count());
 }

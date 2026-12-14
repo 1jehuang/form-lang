@@ -18,3 +18,14 @@ checks are outside that interval. Internal time (stderr, ns) includes sorting,
 optimized<>(sorted), and remapping, but excludes protocol I/O. The reported
 speedup divides the two full-time medians. These are local observations, not
 hardware guarantees or contest scores.
+
+For comparison with the old video only, pipe the same practice bytes through
+`taskset -c 3 "$d/matrix" --warm > answers.bin`. This emits the same answers
+with READY, and prints the median of 33 calls to `optimized<>(sorted)` on
+stderr in nanoseconds. This excludes input, sorting, result remapping and I/O.
+Never report that number as the full competition time.
+
+On the Core Ultra X9 388H, public practice samples 0–4 gave warmed medians of
+0.1898–0.1903 ms (median of five processes per sample). The original 72 words
+measured 0.1838 ms in that run. Sample 0 measured 0.407 ms end to end in a
+separate 21-process run. These are public practice observations, not scores.

@@ -1,6 +1,7 @@
 # Form x86! entry for lev-v1
 
-This is the independent-pair challenge, not the 72-word matrix. From the
+This retired independent-pair challenge uses the archived `v1/` practice kit.
+For the active 72-word workload use [matrix](matrix/README.md). From the
 repository root, with the public `cases.py` and `reference.cpp` in one directory:
 
 ```sh
@@ -12,10 +13,6 @@ taskset -c 3 python3 experiments/levenshtein/contest/bench.py .lake/contest/solu
 The build emits `solution.lean` (single Form source), `solution.s` and a static
 `solution` ELF. Build requirements: the FormLang checkout with Lake and GNU
 assembler/linker. Runtime: Linux x86-64 with BMI1 and POPCNT. No Rust or libc.
-The ELF is leaderboard-only. For a source entry use the site's linked upload
-command with `language=Form`, `Content-Type: text/plain` and
-`--data-binary @.lake/contest/solution.lean`. Scored source is public. Keep the
-fresh authorization header out of files, commits, and chat.
 
 After equal-end trimming, the generated code tries an eight-edit wavefront
 when lengths and remaining work justify it, then falls back to exact Myers.

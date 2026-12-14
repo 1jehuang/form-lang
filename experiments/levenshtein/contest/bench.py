@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from time import perf_counter_ns
 
-PUBLIC = Path.home() / 'jcode-website/public/benchmarks/levenshtein'
+PUBLIC = Path.home() / 'jcode-website/public/benchmarks/levenshtein/v1'
 
 
 def edges():
