@@ -13,6 +13,58 @@ def poll (lsr : Nat → Nat) (n : Nat) : Nat → Option Nat
   | 0 => none
   | fuel+1 => if lsr n % 256 &&& 32 = 0 then poll lsr (n+1) fuel else some (n+1)
 
+section
+variable {lsr : Nat → Nat} {n B j : Nat}
+
+private theorem missed_succ :
+    (∀ k < B+1, ¬ thre (lsr (n+k))) ↔
+      ¬ thre (lsr n) ∧ ∀ k < B, ¬ thre (lsr (n+1+k)) := by
+  constructor
+  · intro h
+    refine ⟨h 0 (by omega), fun k hk => ?_⟩
+    rw [show n+1+k = n+k.succ by omega]
+    exact h _ (by omega)
+  · rintro ⟨head,tail⟩ (_ | k) hk
+    · exact head
+    · rw [show n+k.succ = n+1+k by omega]
+      exact tail k (by omega)
+
+theorem poll_none_iff : poll lsr n B = none ↔ ∀ k < B, ¬ thre (lsr (n+k)) := by
+  induction B generalizing n with
+  | zero => simp [poll]
+  | succ B ih =>
+    rw [poll, missed_succ]
+    split <;> simp_all [thre]
+
+/-- The returned cursor is one past the first ready sample in the budget. -/
+theorem poll_some_iff : poll lsr n B = some j ↔
+    ∃ k < B, j = n+k+1 ∧ thre (lsr (n+k)) ∧ ∀ i < k, ¬ thre (lsr (n+i)) := by
+  induction B generalizing n with
+  | zero => simp [poll]
+  | succ B ih =>
+    rw [poll]; split
+    · rename_i busy
+      have miss : ¬ thre (lsr n) := fun h => h busy
+      rw [ih]
+      constructor
+      · rintro ⟨k,hk,eq,hit,prev⟩
+        refine ⟨k+1, by omega, by omega, ?_, missed_succ.mpr ⟨miss,prev⟩⟩
+        rwa [show n+(k+1) = n+1+k by omega]
+      · rintro ⟨_ | k,hk,eq,hit,prev⟩
+        · exact (miss hit).elim
+        · refine ⟨k, by omega, by omega, ?_, (missed_succ.mp prev).2⟩
+          rwa [show n+1+k = n+k.succ by omega]
+    · rename_i hit
+      constructor
+      · intro eq
+        exact ⟨0, by omega, (Option.some.inj eq).symm, hit, by simp⟩
+      · rintro ⟨k,_,eq,_,prev⟩
+        cases k with
+        | zero => exact congrArg some eq.symm
+        | succ k => exact (prev 0 (by omega) hit).elim
+
+end
+
 theorem ready {lsr : Nat → Nat} {n k B : Nat} (small : k < B) (hit : thre (lsr (n+k))) :
     ∃ j, poll lsr n B = some j ∧ n < j ∧ j ≤ n+B := by
   induction B generalizing k n with
@@ -72,6 +124,69 @@ def observe {b} (p : Pair b B lsr) : Option (Receipt.Bytes × Nat × Nat) := do
   let (suffix,j) ← send lsr B (p.a.t.reads + p.d.t.reads) code.done
   let result ← status b
   return (writes p.a.t.log ++ writes p.d.t.log ++ suffix, result, j)
+
+/-- Each transmitted byte consumes exactly one successful poll. No readiness
+assumption is needed: a failed poll anywhere suppresses the complete result. -/
+private theorem send_exact (bs : Receipt.Bytes) (nz : 0 ∉ bs) (n : Nat) :
+    send lsr B n (bs ++ [0]) =
+      ((List.range bs.length).foldlM (fun j _ => poll lsr j B) n).map (fun j => (bs,j)) := by
+  induction bs generalizing n with
+  | nil => simp [send]
+  | cons b bs ih =>
+    simp only [List.mem_cons,not_or] at nz
+    rw [List.cons_append, send, List.length_cons, List.range_succ_eq_map, List.foldlM_cons]
+    simp only [Ne.symm nz.1, ↓reduceIte, List.foldlM_map, ih nz.2]
+    cases poll lsr n B with
+    | none => rfl
+    | some j =>
+      simp only [Option.bind_some, Option.bind_eq_bind]
+      cases (List.range bs.length).foldlM (fun k _ => poll lsr k B) j <;> rfl
+
+/-- Given completed rows, DONE either times out or returns precisely the
+checked wire and debug status. This does not exclude partial device writes. -/
+theorem observe_exact {b uart} (ok : ServiceCapstone.check b = some uart)
+    (exit : Guest.Exit.check b) (p : Pair b B lsr) :
+    observe p = ((List.range 15).foldlM (fun j _ => poll lsr j B)
+      (p.a.t.reads + p.d.t.reads)).map (fun j => (uart,33,j)) := by
+  have cert := (gate (ServicePolicy.admission_iff.mp (ServiceCapstone.accepted ok).1).1).2
+  have term := (terminal ok p).2.1
+  change BootCallSite.nextPC BootCallSite.service p.d.z = 0x101044 at term
+  have done : Receipt.expected.done = Receipt.banner true ++ [0] := rfl
+  have len : (Receipt.banner true).length = 15 := rfl
+  simp only [observe,guard,term,↓reduceIte,Receipt.decoded cert,Option.bind_eq_bind,Option.bind_some,done,
+    send_exact _ (by decide : 0 ∉ Receipt.banner true),len,status_eq cert]
+  cases (List.range 15).foldlM (fun j _ => poll lsr j B) (p.a.t.reads + p.d.t.reads) <;>
+    simp [ServicePortLog.paired ok exit p,-List.append_assoc]
+
+private theorem timeout_iff (xs : List Nat) (n : Nat) :
+    xs.foldlM (fun j _ => poll lsr j B) n = none ↔
+      ∃ pre x post j, xs = pre ++ x :: post ∧
+        pre.foldlM (fun k _ => poll lsr k B) n = some j ∧
+        ∀ k < B, ¬ thre (lsr (j+k)) := by
+  constructor
+  · induction xs generalizing n with
+    | nil => simp
+    | cons x xs ih =>
+      rw [List.foldlM_cons]
+      cases e : poll lsr n B with
+      | none => exact fun _ => ⟨[],x,xs,n,rfl,rfl,poll_none_iff.mp e⟩
+      | some m =>
+        intro h
+        obtain ⟨pre,y,post,j,rfl,run,busy⟩ := (ih m) h
+        exact ⟨x::pre,y,post,j,rfl,by rw [List.foldlM_cons,e]; exact run,busy⟩
+  · rintro ⟨pre,x,post,j,rfl,run,busy⟩
+    rw [List.foldlM_append,run,Option.bind_eq_bind,Option.bind_some,List.foldlM_cons,
+      poll_none_iff.mpr busy]
+    rfl
+
+/-- A missing observation after completed rows is exactly a full busy window
+at a reachable DONE byte. A busy window elsewhere is irrelevant. -/
+theorem observe_none_iff {b uart} (ok : ServiceCapstone.check b = some uart)
+    (exit : Guest.Exit.check b) (p : Pair b B lsr) :
+    observe p = none ↔ ∃ pre x post j, List.range 15 = pre ++ x :: post ∧
+      pre.foldlM (fun k _ => poll lsr k B) (p.a.t.reads + p.d.t.reads) = some j ∧
+      ∀ k < B, ¬ thre (lsr (j+k)) := by
+  rw [observe_exact ok exit,Option.map_eq_none_iff,timeout_iff]
 
 theorem result {b uart} (ok : ServiceCapstone.check b = some uart) (exit : Guest.Exit.check b)
     (w : Within B lsr) (p : Pair b B lsr) :
