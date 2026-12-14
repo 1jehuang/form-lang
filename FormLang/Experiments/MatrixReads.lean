@@ -16,7 +16,7 @@ def word (x : Input n) (i : Fin m) := List.ofFn fun k => x ⟨i, k⟩
 
 def target (x : Input n) : Matrix m := fun i j => distance (word x i) (word x j)
 
-def Paired (n : Fin m → Nat) := ∀ i, 0 < n i → ∃ j, j ≠ i ∧ n j = n i
+def Paired (n : Fin m → Nat) := ∀ i, 0 < n i → ∃ j, j ≠ i ∧ n i ≤ n j
 
 def bytes (n : Fin m → Nat) := ((List.finRange m).map n).sum
 
@@ -42,7 +42,7 @@ private theorem agree (t : Tree n) (x y : Input n)
     simp only [Tree.run, List.mem_cons] at h ⊢
     rw [← h a (Or.inl rfl), ih (x a) (fun b hb => h b (Or.inr hb))]
 
-/-- Flipping a skipped byte breaks equality with its unchanged partner. -/
+/-- Flipping a skipped byte increases distance to a no-shorter all-zero word. -/
 theorem reads_every (hn : Paired n) (t : Tree n) (ht : Correct t)
     (a : Address n) : a ∈ (t.run (fun _ => 0)).2 := by
   obtain ⟨i, k⟩ := a
@@ -54,13 +54,20 @@ theorem reads_every (hn : Paired n) (t : Tree n) (ht : Correct t)
   have same := agree t x y fun p hp => by
     have h : p ≠ ⟨i, k⟩ := by rintro rfl; contradiction
     simp [x, y, h]
-  have zero : target x i j = 0 := by
-    rw [target, MyersState.distance_eq_zero_iff]
-    exact congrArg (fun l => List.ofFn fun _ : Fin l => (0 : UInt8)) len.symm
-  rw [← ht, same, ht, target, MyersState.distance_eq_zero_iff] at zero
-  have e := congrArg (fun l : List UInt8 => l[k.val]?) zero
-  have hk : k.val < n j := len.symm ▸ k.isLt
-  simp [word, k.isLt, hk, y, ne] at e
+  have zx (u : Fin m) : word x u = List.replicate (n u) 0 := by
+    apply List.ext_getElem <;> simp [word, x]
+  have zy : word y j = List.replicate (n j) 0 := by
+    apply List.ext_getElem <;> simp [word, y, ne]
+  have eq : target x j i = target y j i := by rw [← ht, same, ht]
+  rw [target, target, zx, zy, unary, unary, zx, List.length_replicate,
+    List.count_replicate_self] at eq
+  have size : (word y i).length = n i := by simp [word]
+  have bound := List.count_le_length (a := (0 : UInt8)) (l := word y i)
+  have all : (word y i).count 0 = (word y i).length := by omega
+  have one : (1 : UInt8) ∈ word y i := by
+    apply List.mem_ofFn.mpr
+    exact ⟨k, by simp [y]⟩
+  exact absurd (List.count_eq_length.mp all 1 one) (by decide)
 
 private def addresses (n : Fin m → Nat) : List (Address n) :=
   (List.finRange m).flatMap fun i => (List.finRange (n i)).map (Sigma.mk i)
@@ -116,5 +123,27 @@ theorem tight (n : Fin m → Nat) :
       exact False.elim (h (List.mem_flatMap.mpr ⟨s, List.mem_finRange _,
         List.mem_map.mpr ⟨i, List.mem_finRange _, rfl⟩⟩))
     exact ⟨t, fun x => by rw [run], fun x => by rw [run]; exact size n⟩
+
+/-- Sorted lengths from run 14e9ec22f10c. Contents are not fixed. -/
+def shape72 (i : Fin 72) : Nat :=
+  ([3, 9, 10, 10, 10, 11, 13, 13, 14, 14, 15, 16, 17, 19, 21, 21, 22, 24,
+    25, 26, 26, 29, 29, 29, 29, 29, 30, 32, 32, 33, 33, 34, 35, 37, 37, 38,
+    38, 39, 39, 40, 42, 44, 45, 46, 46, 48, 52, 52, 52, 52, 53, 56, 57, 57,
+    58, 62, 71, 73, 97, 146, 234, 255, 258, 750, 750, 750, 750, 750, 750, 750,
+    750, 750] : List Nat).get i
+
+theorem tight72 :
+    (∀ t : Tree shape72, Correct t → 9687 ≤ (t.run (fun _ => 0)).2.length) ∧
+    (∃ t : Tree shape72, Correct t ∧ ∀ x, (t.run x).2.length = 9687) := by
+  have paired : Paired shape72 := by
+    have bounded : ∀ i, shape72 i ≤ 750 := by decide
+    intro i _
+    by_cases h : i = 71
+    · subst i
+      exact ⟨70, by decide, by decide⟩
+    · exact ⟨71, Ne.symm h, bounded i⟩
+  have total : bytes shape72 = 9687 := by decide
+  rw [← total]
+  exact ⟨(tight shape72).1 paired, (tight shape72).2⟩
 
 end FormLang.MatrixReads

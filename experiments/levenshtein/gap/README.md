@@ -1,5 +1,7 @@
 # Levenshtein resource gaps
 
+[Problem-level bounds and charts](MATRIX.md) · exact input queries and scalar circuit interval
+
 [72-word report](REPORT.md) · [88-word control](HOLDOUT.md) · [Lean model](../../../FormLang/Experiments/MyersGap.lean)
 
 Run from the checkout root with the [benchmark inputs](../README.md). This
