@@ -52,7 +52,7 @@ def call (a : XSt) (ra : Nat) := (exec1 (.push 0) (a.set 0 ra)).set 0 (a.r 0)
 
 def issue (c : Site) (x : XSt) := call (arguments c x) c.returnPC
 
-private theorem call_step (x : XSt) (ra : Nat) (hit : Low.Hit x.m (x.r RSP - 8) true) :
+theorem call_step (x : XSt) (ra : Nat) (hit : Low.Hit x.m (x.r RSP - 8) true) :
     let y := call x ra
     y.r RSP = x.r RSP - 8 ∧ (∀ r, r ≠ RSP → y.r r = x.r r) ∧ y.df = x.df ∧
     y.m.mem = X86.upd x.m.mem (x.r RSP - 8) ra ∧ Low.Stable x y := by

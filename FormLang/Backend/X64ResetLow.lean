@@ -79,6 +79,21 @@ def stack (j : Tenant) := (root j + 6)*4096 + 16384 - 176 - 24
 
 def outside (j : Tenant) (a : Nat) := a < stack j - 48 ∨ stack j ≤ a
 
+structure StackCall (top : Nat) (j : Tenant) (x : XSt) : Prop where
+  arg : x.r 7 = first j
+  count : x.r 6 = 1024
+  sp : x.r RSP = top
+  data : ∀ i, i < 1024 → Hit x.m (8*(first j+i)) true
+  slots : ∀ a, top - 48 ≤ a → a < top → ∀ w, Hit x.m a w
+
+structure StackResult (top : Nat) (j : Tenant) (x y : XSt) : Prop where
+  stable : Stable x y
+  savedRegs : ∀ q ∈ saved, y.r q = x.r q
+  sp : y.r RSP = top
+  df : y.df = x.df
+  clear : ∀ i, i < 1024 → y.m.mem (8*(first j+i)) = 0
+  frame : ∀ a, (a < top - 48 ∨ top ≤ a) → (∀ i, i < 1024 → a ≠ 8*(first j+i)) → y.m.mem a = x.m.mem a
+
 structure Call (j : Tenant) (x : XSt) : Prop where
   arg : x.r 7 = first j
   count : x.r 6 = 1024
@@ -103,9 +118,9 @@ private theorem setup (u : XSt) : Ready (execL initRegs u) (u.r 7) (u.r 6) ∧
 
 /-- No path or successful-step hypothesis. All pushes, stores and pops go
 through X86.step with low addresses. RET is terminal in the backend. -/
-theorem wrapped {j x} (h : Call j x) :
-    ∃ y, XSteps reset 0 x 28 y 11283 ∧ fetchX reset 28 = some .ret ∧ Result j x y := by
-  have big : 48 ≤ stack j := by cases j <;> decide
+theorem wrapped_at {top j x} (h : StackCall top j x) (big : 48 ≤ top)
+    (away : 8*(first j+1024) ≤ top-48) :
+    ∃ y, XSteps reset 0 x 28 y 11283 ∧ fetchX reset 28 = some .ret ∧ StackResult top j x y := by
   let u := execL (saved.map .push) x
   obtain ⟨regs,slots,other,st⟩ := Dispatch.Low.pushes saved x (by decide)
     (by rw [h.sp]; exact big) (by
@@ -124,10 +139,10 @@ theorem wrapped {j x} (h : Call j x) :
   have ts : Stable x t := st.trans st'
   obtain ⟨v,b,s,sp,z,f⟩ := loop r (by decide) (fun i hi => ts.hit (h.data i hi))
   have vs := ts.trans s
-  have vsP : v.r RSP = stack j - 48 := by rw [sp,sp',regs,ite_eq_left rfl,h.sp]
-  have slot : ∀ k (hk : k < 6), v.m.mem (stack j - 8*(k+1)) = x.r saved[k] := by
+  have vsP : v.r RSP = top - 48 := by rw [sp,sp',regs,ite_eq_left rfl,h.sp]
+  have slot : ∀ k (hk : k < 6), v.m.mem (top - 8*(k+1)) = x.r saved[k] := by
     intro k hk
-    rw [f _ (by intro i hi; cases j <;> simp [first,stack,root] <;> omega),mem]
+    rw [f _ (by intro i hi; omega),mem]
     have e := slots k hk
     rw [h.sp] at e; exact e
   let y := execL epi v
@@ -142,7 +157,7 @@ theorem wrapped {j x} (h : Call j x) :
     have rev : ∀ k (hk : k < 6), y.r saved[k] = x.r saved[k] := by
       intro k hk
       have e := pr (5-k) (by simp; omega)
-      rw [vsP,show stack j - 48 + 8*(5-k) = stack j - 8*(k+1) by omega,slot k hk] at e
+      rw [vsP,show top - 48 + 8*(5-k) = top - 8*(k+1) by omega,slot k hk] at e
       have ix : [15,14,13,12,5,3][5-k]'(by simp; omega) = saved[k] := by
         have : k=0 ∨ k=1 ∨ k=2 ∨ k=3 ∨ k=4 ∨ k=5 := by omega
         rcases this with rfl|rfl|rfl|rfl|rfl|rfl <;> rfl
@@ -154,6 +169,12 @@ theorem wrapped {j x} (h : Call j x) :
   · intro a ho ha
     rw [pm,f _ ha,mem]; apply other
     rw [h.sp]; exact ho
+
+theorem wrapped {j x} (h : Call j x) :
+    ∃ y, XSteps reset 0 x 28 y 11283 ∧ fetchX reset 28 = some .ret ∧ Result j x y := by
+    have c : StackCall (stack j) j x := ⟨h.arg,h.count,h.sp,h.data,h.slots⟩
+    obtain ⟨y,run,ret,r⟩ := wrapped_at c (by cases j <;> decide) (by cases j <;> decide)
+    exact ⟨y,run,ret,r.stable,r.savedRegs,r.sp,r.df,r.clear,r.frame⟩
 
 /-- The backend's little-endian byte at a physical address, including
 unaligned offsets, not a separate memory lookup at an unaligned key. -/
