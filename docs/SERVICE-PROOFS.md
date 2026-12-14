@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 264 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 271 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
@@ -95,6 +95,11 @@ The gate also audits four interfaces. They are not yet one persistent x86 loop:
   including invalid code followed by reuse. This is not linked device I/O,
   a physical layout proof, or a guest boot. The caller still owns routing,
   trusted channel selection, exclusive state access and response delivery.
+* `KServiceArbiter.tick` chooses between **separate** input mailboxes before
+  calling `poll`. With two global slots left, a continuously pending eligible
+  packet is selected within two ticks even if the peer immediately refills.
+  This adds one retained priority bit. It cannot unblock a shared FIFO or
+  guarantee an interrupt, a device transfer, or a deadline in real time.
 
 See the [standalone boundary](STANDALONE-BOUNDARY.md) for the actual boot-only
 image, offline regression and remaining host responsibilities.

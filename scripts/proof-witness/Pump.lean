@@ -1,4 +1,4 @@
-import FormLang.Sys.KServicePump
+import FormLang.Sys.KServiceArbiter
 
 open FormLang.Sys KService KServiceSession KServicePump
 
@@ -16,3 +16,11 @@ private def sample := drive initial [first, frame ⟨1,0,0,[2],false⟩, first,
 #guard (poll initial ⟨2,first.packet⟩).isNone
 #guard (poll {initial with slots := 0} first).isNone
 #guard (poll {initial with a := ⟨2^64-1,1⟩} (frame ⟨0,2^64-1,0,[1],false⟩)).map Prod.fst == some .rejected
+
+open KServiceArbiter
+private def busy : Mail := fun i => if i then some first.packet else some []
+private def start := tick ⟨initial,false⟩ busy
+#guard start.map (fun p => (p.1,p.2.1)) == some (false,.rejected)
+#guard (start.bind fun p => tick p.2.2 busy).map (fun p => (p.1,p.2.1)) == some (true,.result 42)
+#guard (tick ⟨{initial with aSlots := 0},false⟩ busy).map Prod.fst == some true
+#guard (tick ⟨{initial with slots := 0},true⟩ busy).isNone
