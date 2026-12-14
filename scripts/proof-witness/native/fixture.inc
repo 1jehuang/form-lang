@@ -20,6 +20,9 @@ start_service:
     jne failed
     cmpq $4, pilot_calls
     jne failed
+    call serial_cases
+    cmp $1, %eax
+    jne failed
     mov pilot_calls, %rax
     call hex
     jmp done

@@ -56,6 +56,10 @@ def expect(stream, expected, deadline):
 
 def exchange(guest, deadline, scenario):
     expect(guest.stdout, b'MAIL\n', deadline)
+    if scenario == 'partial':
+        if guest.stdin.write(b'\x0c\x00\x00') != 3:
+            raise OSError('short partial-frame write')
+        return
     if scenario == 'oversize':
         if guest.stdin.write(struct.pack('<H', 269)) != 2:
             raise OSError('short serial length write')
@@ -66,6 +70,8 @@ def exchange(guest, deadline, scenario):
             raise OSError('short serial request write')
         ticket = len(CASES) - index - 1
         expect(guest.stdout, bytes((tag, value, ticket)), deadline)
+        if scenario == 'missing ack':
+            return
         # On the negative boot, replay the first ack on the second reply.
         replay = scenario == 'stale ack' and index == 1
         if guest.stdin.write(bytes((5 if replay else ticket,))) != 1:
@@ -99,9 +105,9 @@ def boot(elf, scenario):
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         raise SystemExit('usage: serial_pilot.py pilot.elf')
-    for label in ('normal', 'stale ack', 'oversize'):
+    for label in ('normal', 'stale ack', 'oversize', 'partial', 'missing ack'):
         try:
             boot(sys.argv[1], label)
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             raise SystemExit(f'{label} boot: {exc}') from exc
-    print('PASS: six UART exchanges, seven ring-3 calls. Stale ack and oversize boots halted.')
+    print('PASS: six UART exchanges, seven ring-3 calls. Four protocol failure boots halted.')
