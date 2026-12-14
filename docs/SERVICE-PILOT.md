@@ -2,7 +2,7 @@
 
 This fixture is separate from `paired.elf`. It tests whether one protected
 controller can accept fresh work and reuse a private user arena without a
-new loader invocation. It is **not** a release image. Neither the 378-root
+new loader invocation. It is **not** a release image. Neither the development
 [proof gate](SERVICE-PROOFS.md) nor the original paired image pin certifies
 this fixture. No shipped command uses the pilot.
 
@@ -89,7 +89,18 @@ At `wipe_exit`, including the readback-error path, a 49-byte sequence
 sets RSP to 0x11b020, copies the incoming RBX status into RAX and zeroes
 the other 14 general registers. `ServicePilotWipe.encoded` checks the
 backend encoding and `registers` proves these values just before OUT.
-This assumes RBX holds a public status. It does not erase vector registers,
+`ServicePilotConsole` projects the checked diagnostic templates onto a
+sequence of transmitter-ready bits. For arbitrary bits, the success path
+uses at most 32 million line-status reads and the failure path at most
+15 million. Each byte gets one million attempts. With intact returns,
+forward string reads and completing I/O, the projected status in RAX is
+16, 17 or 18. Only the success path with completed writes and a passing
+final scan gives 16. This does not prove receipt by a peer or put a time
+limit on a single IN or OUT. Two additional boots mask off the ready bit
+on the success and failure paths. Both stop without a terminal receipt
+with QEMU status 35. The model does not prove continuous x86 execution.
+
+Register cleanup does not erase vector registers,
 control state or caches, or cover an interruption before the sequence ends.
 
 ## Which evidence applies to the actual pilot?
@@ -104,9 +115,9 @@ The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
 setup, 39-byte register restore, 66 task installation bytes, 77 device
 initialization bytes, both CR3 words, all 4,096 paging entries,
 user entry and the dispatcher, reset and guest procedure bytes. It checks
-1,099 single-byte rejection cases, including 158 for the IDT and stubs,
+1,221 single-byte rejection cases, including 158 for the IDT and stubs,
 229 for the handler and trace, 94 for terminal guards, 141 for reset and
-85 for return and 156 for terminal wipe. Counts include
+85 for return, 156 for terminal wipe and 122 for diagnostics. Counts include
 overlapping checks. Another 24 changes to initial descriptor low halves must
 be accepted because installation overwrites them. This is a file observation
 in a trusted scratch directory, not a proof that a loader will consume those exact bytes on another system.

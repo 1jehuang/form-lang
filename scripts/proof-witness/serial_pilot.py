@@ -61,7 +61,7 @@ def exchange(guest, deadline, scenario):
         if guest.stdin.write(b'\x0c\x00\x00') != 3:
             raise OSError('short partial-frame write')
         return
-    if scenario in ('oversize', 'wipe fault'):
+    if scenario in ('oversize', 'wipe fault', 'failure timeout'):
         if guest.stdin.write(struct.pack('<H', 269)) != 2:
             raise OSError('short serial length write')
         return
@@ -91,6 +91,8 @@ def boot(elf, scenario):
             exchange(guest, deadline, scenario)
             if scenario == 'wipe fault':
                 receipt, status = b'', 37
+            elif scenario in ('success timeout', 'failure timeout'):
+                receipt, status = b'', 35
             elif scenario != 'normal':
                 receipt, status = b'FORM BOOT FAIL\n', 35
             else:
@@ -128,4 +130,15 @@ if __name__ == '__main__':
             fixture = Path(tmp) / f'skip-{offset:x}.elf'
             fixture.write_bytes(image)
             boot(fixture, 'wipe fault')
+        # Keep IN and the full retry count, but mask the transmitter-ready
+        # bit out of TEST. Neither diagnostic may print or exit successfully.
+        image = bytearray(original)
+        if image[0x164b:0x164e] != bytes((0xec, 0xa8, 0x20)):
+            raise SystemExit('unexpected console line-status test')
+        image[0x164d] = 0
+        fixture = Path(tmp) / 'never-ready.elf'
+        fixture.write_bytes(image)
+        for label in ('success timeout', 'failure timeout'):
+            boot(fixture, label)
+    print('PASS: both stalled terminal diagnostics exited silently with status 35.')
     print('PASS: both omitted erase ranges stopped before receipt with readback status 37.')

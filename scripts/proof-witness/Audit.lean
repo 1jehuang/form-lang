@@ -11,6 +11,7 @@ import FormLang.Architecture.ServicePilotReset
 import FormLang.Architecture.ServicePilotReturn
 import FormLang.Architecture.ServicePilotTerminal
 import FormLang.Architecture.ServicePilotWipe
+import FormLang.Architecture.ServicePilotConsole
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
@@ -38,6 +39,8 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
+    ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
     ``ServicePilotWipe.encoded, ``ServicePilotWipe.registers,
     ``ServicePilotWipe.linked, ``ServicePilotWipe.exact, ``ServicePilotWipe.verified, ``ServicePilotWipe.refuse,
     ``ServicePilotTerminal.destination, ``ServicePilotTerminal.early_timer, ``ServicePilotTerminal.terminal,

@@ -2,6 +2,7 @@ import FormLang.Architecture.ServicePilotReset
 import FormLang.Architecture.ServicePilotReturn
 import FormLang.Architecture.ServicePilotTerminal
 import FormLang.Architecture.ServicePilotWipe
+import FormLang.Architecture.ServicePilotConsole
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
@@ -12,6 +13,12 @@ open FormLang.Architecture.ServicePilotRestore
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected pilot ELF path")
   let b ← IO.FS.readBinFile path
+  unless ServicePilotConsole.check b do throw (IO.userError "unexpected diagnostic template")
+  for (start,stop) in [(0x1601,0x1629),(0x1633,0x1664),(0x17c0,0x17e1)] do
+    for i in [start:stop] do
+      if ServicePilotConsole.check (b.set! i (b[i]! ^^^ 1)) then
+        throw (IO.userError s!"accepted mutated diagnostic at {i}")
+  IO.println "PASS: terminal diagnostics, 122 mutation controls"
   unless ServicePilotWipe.check b do throw (IO.userError "unexpected terminal wipe")
   for (start,stop) in [(0x1629,0x1630),(0x1664,0x1669),(0x18000,0x18090)] do
     for i in [start:stop] do
