@@ -3,32 +3,65 @@
 Run `CPU=3 experiments/utf8/run.sh` on x86-64 Linux with AVX2, Lake,
 GCC (C++20), curl and taskset. Pick an allowed logical CPU. First run downloads
 SHA-256 pinned simdutf v9.5.1 amalgamated sources into `.lake/utf8`.
+`experiments/utf8/run.sh --search` measures 16 combinations of ASCII group
+count (2,4,6,8) and vector unrolling (1,2,4,8), then runs the selected default.
+Each candidate is checked before timing. This is CPU schedule search, not GPU
+synthesis. The default uses six 128-byte ASCII groups and four 32-byte steps.
 
-Both functions return a boolean for the same byte slice. The experimental
-Form generator emits a 128-byte ASCII scan and 32-byte AVX2 validator.
-Lead-byte masks shifted by 1, 2 and 3 specify required continuation positions.
-The high bits seed the next block. E0, ED, F0 and F4 need additional second-byte
-checks. C++ handles the final 0–31 bytes. This is a hand-written kernel,
-not a synthesized or formally verified implementation.
+Both functions return a boolean for the same byte slice. The Form emitter
+aligns the ASCII scan after testing the first vector. It uses the three-nibble
+lookup method from simdutf's `check_special_cases`, with reordered error bits.
+Instead of building previous-byte vectors with cross-lane shuffles, four
+overlapping loads provide the current byte and three predecessors. The code
+uses two unsigned saturating subtractions for continuation obligations and
+reduces errors with bitwise operations. First and last windows use zeroed
+System V red-zone storage. The trailing zero detects unfinished sequences.
 
-Before timing, compare both against an independent scalar decoder on all
-65,536 byte pairs at eight offsets with fixed surrounding bytes, plus seeded
-truncations and mutations. Each timed fixture is also checked. Report median
-decimal GB/s over 16 batches of 64 calls in alternating order on repeated
-1 MiB synthetic buffers. Invalid-last changes the final byte to FF. These are
-warm-buffer measurements, not streaming throughput or a cycle guarantee.
-Ratios above 1 favor Form. This is a different workload from edit distance.
+## Observed performance
 
-## Sample run: Core Ultra X9 388H, CPU 3
+Core Ultra X9 388H, logical CPU 3, GCC 16, simdutf haswell. Five fresh processes
+after tuning, same synthetic fixtures used for tuning. Each row gives medians
+of the five per-process GB/s and range of paired throughput ratios. See
+[results.txt](results.txt) for all observations.
 
-```text
-Build completed successfully (17 jobs).
-624113 checks passed. simdutf backend: haswell
-GB/s               Form  simdutf    ratio
-ASCII            102.55   143.24    0.72x
-Latin             18.02    21.22    0.85x
-CJK               17.91    21.57    0.83x
-Emoji              5.29    27.15    0.19x
-Mixed              8.44    26.97    0.31x
-Invalid-last       8.42    27.11    0.31x
-```
+| 1 MiB fixture | Form | simdutf | Form / simdutf |
+|---|---:|---:|---:|
+| ASCII | 171.32 | 141.44 | 1.20–1.22x |
+| Latin | 34.99 | 22.47 | 1.26–1.68x |
+| CJK | 34.67 | 27.71 | 1.24–1.66x |
+| Emoji | 32.42 | 22.00 | 1.23–1.54x |
+| Mixed | 32.36 | 22.38 | 1.17–1.49x |
+| Invalid-last | 32.40 | 23.42 | 1.17–1.52x |
+
+Each process checks both validators against an independent decoder on all
+65,536 byte pairs at eight offsets with fixed surrounding bytes, seeded
+truncations and mutations, and protected-page boundaries at lengths 0–2112.
+Timed fixtures are checked too. Each time is the median throughput of 16
+batches of 64 calls in alternating order. Invalid-last replaces the last byte
+of Mixed with FF. These are warm-buffer decimal GB/s, not DRAM bandwidth,
+short-message results, early-error measurements, or general speed guarantees.
+
+## What Lean checks
+
+Run `lake build FormLang.Experiments.Utf8Lane FormLang.Experiments.Utf8Reads`.
+Theorems live under `FormLang/Experiments/Utf8*.lean`.
+
+* `Lookup.valid_iff`: for arbitrary byte lists, the lane error fold with a
+  zero sentinel accepts exactly the RFC 3629 byte grammar. Uses the same
+  packed lookup constants as the emitter, with the saturating sign mask.
+* `Utf8Min.minimum` and `attainable`: eight bits are necessary and sufficient
+  for three AND-combined nibble tables preserving nonzero and the dedicated
+  two-continuations bit. Eight mutually incompatible witnesses force this.
+* `Utf8Min.lookup_minimum`: all three nibble sources must be read by a fixed
+  schedule with no other input access, even for the nonzero decision.
+* `Lookup.no_three` and `four`: the exact accumulator update from three table
+  outputs, a carry mask and prior error byte takes four binary Boolean gates
+  among AND/OR/XOR/ANDNOT with free zero/ones and arbitrary reuse. The finite
+  certificate checks all three-gate wirings against seven separating inputs.
+* `Reads.covers`, `lower`, `tight`: every valid n-byte input requires inspecting
+  n distinct bytes in the adaptive byte-query model. A separate witness reads
+  each once. Overlapping native loads do not minimize total bytes transferred.
+
+These optima are not additive. The assembler, ABI, memory accesses, vector
+loop and correspondence of machine code to the mathematical fold are tested,
+not proved. No minimum whole-program instruction or cycle count is claimed.

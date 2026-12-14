@@ -15,8 +15,22 @@ done
 c94903634705d731750963e163ff9a5306693c06a0db34c3d9a713167f399dbf  simdutf.h
 HASH
 )
-lake build FormLang.Experiments.Levenshtein
-lake env lean --run FormLang/Experiments/Utf8.lean > "$out/kernel.s"
+lake build FormLang.Experiments.Levenshtein FormLang.Experiments.Utf8Lookup
 flags=(-O3 -std=c++20 -march=native -I"$out")
-g++ "${flags[@]}" experiments/utf8/bench.cpp "$out/kernel.s" "$out/simdutf.cpp" -o "$out/bench"
-taskset -c "${CPU:-3}" "$out/bench"
+g++ "${flags[@]}" -c experiments/utf8/bench.cpp -o "$out/bench.o"
+g++ "${flags[@]}" -c "$out/simdutf.cpp" -o "$out/simdutf.o"
+measure() {
+  lake env lean --run FormLang/Experiments/Utf8.lean "$@" > "$out/kernel.s"
+  g++ "$out/bench.o" "$out/kernel.s" "$out/simdutf.o" -o "$out/bench"
+  taskset -c "${CPU:-3}" "$out/bench"
+}
+if [[ ${1:-} == --search ]]; then
+  for g in 2 4 6 8; do
+    for u in 1 2 4 8; do
+      echo "ASCII groups=$g Unicode unroll=$u"
+      measure "$g" "$u"
+    done
+  done
+fi
+# Restore and report the default schedule even after the search.
+measure

@@ -6,28 +6,11 @@
 #include <random>
 #include <string>
 #include <vector>
+#include <sys/mman.h>
+#include <unistd.h>
 
 extern "C" bool form_utf8(const char *, size_t);
 using Byte = unsigned char;
-
-// The assembly already checked second-byte bounds for leads in the last block.
-extern "C" bool utf8_tail(const Byte *p, size_t n, unsigned pending) {
-    while (pending) {
-        if (!n || (*p & 192) != 128) return false;
-        ++p; --n; pending >>= 1;
-    }
-    while (n) {
-        unsigned a = *p++; --n;
-        if (a < 128) continue;
-        if (a < 194 || a > 244) return false;
-        unsigned k = 1 + (a >= 224) + (a >= 240);
-        if (n < k || (a == 224 && *p < 160) || (a == 237 && *p >= 160) ||
-            (a == 240 && *p < 144) || (a == 244 && *p >= 144)) return false;
-        n -= k;
-        while (k--) if ((*p++ & 192) != 128) return false;
-    }
-    return true;
-}
 
 // Independent decoder for differential checks, never timed.
 bool reference(const std::string &s) {
@@ -65,7 +48,36 @@ std::string corpus(const std::string &unit, size_t n) {
     return s;
 }
 
+// Put either end directly against an inaccessible page. Exercise ASCII
+// prefix transitions, all vector offsets, and unfinished final sequences.
+void boundaries() {
+    const size_t page = sysconf(_SC_PAGESIZE);
+    auto *base = static_cast<char *>(mmap(nullptr, 3*page, PROT_NONE,
+                                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    if (base == MAP_FAILED || mprotect(base+page, page, PROT_READ|PROT_WRITE)) std::abort();
+    for (size_t n = 0; n <= 2112; ++n) {
+        std::string s(n, 'A');
+        auto probe = [&]() {
+            bool expected = reference(s);
+            for (char *start : {base+page, base+2*page-n}) {
+                std::copy(s.begin(), s.end(), start);
+                ++cases;
+                if (form_utf8(start, n) != expected || baseline(start, n) != expected)
+                    std::abort();
+            }
+        };
+        probe();
+        if (n >= 4) {
+            s.replace(n-4, 4, "🙂"); probe();
+            s.back() = char(0xff); probe();
+            s.replace(n-4, 4, "a\xf0\x90\x80"); probe();
+        }
+    }
+    munmap(base, 3*page);
+}
+
 void test() {
+    boundaries();
     for (unsigned pos : {0, 29, 30, 31, 32, 63, 127, 128}) {
         std::string s(pos + 64, 'x');
         s[pos+2] = s[pos+3] = char(128);
