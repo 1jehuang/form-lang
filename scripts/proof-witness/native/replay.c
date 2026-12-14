@@ -27,7 +27,10 @@ static void words(struct device *d, int init) {
     }
     CHECK(d->turn <= 1);
 }
-int main(void) {
+int main(int argc, char **argv) {
+    CHECK(argc == 2);
+    FILE *images = fopen(argv[1], "rb");
+    CHECK(images);
     struct device d = {0};
     char op[16];
     size_t histories = 0, replies[4] = {0};
@@ -66,6 +69,9 @@ int main(void) {
         }
         CHECK(scanf("%15s",op)==1 && !strcmp(op,"state"));
         words(&d,0);
+        uint8_t expected[RETAINED_BYTES];
+        CHECK(fread(expected,1,sizeof expected,images)==sizeof expected);
+        CHECK(!memcmp(expected,&d,sizeof expected));
         for (size_t i=0; i<2; ++i) {
             const struct slot *s=&d.slot[i];
             match(s->tag);
@@ -84,6 +90,8 @@ int main(void) {
         }
         for (size_t k=0; k<256; ++k) CHECK(!d.arena[k]);
     }
+    CHECK(fgetc(images)==EOF && feof(images) && !ferror(images));
+    CHECK(fclose(images)==0);
     CHECK(feof(stdin) && events>=1000 && histories>=3);
     for (unsigned j=0; j<4; ++j) CHECK(replies[j]);
     printf("PASS: %zu histories, %zu events, %zu rejected, %zu cancelled, %zu invalid, %zu results\n",

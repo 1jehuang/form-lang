@@ -1,4 +1,4 @@
-import FormLang.Sys.KServiceMailbox
+import FormLang.Sys.KServiceDeviceImage
 
 /-! Deterministic differential-test stream. Each `init` starts a fresh device
 with empty slots. Each event is immediately followed by its post-state. -/
@@ -39,7 +39,7 @@ private def sample (i : Bool) (epoch : UInt64) (n : Nat) : Input :=
   | 10 => packet (Wire.encode {q with code := []})
   | _ => packet (Wire.encode q ++ [0])
 
-private def history (w : Words) (rounds : Nat) : IO Unit := do
+private def history (images : Option IO.FS.Handle) (w : Words) (rounds : Nat) : IO Unit := do
   IO.println s!"init {showWords w}"
   let mut d : Device := ⟨w, .empty, .empty⟩
   for n in [:rounds] do
@@ -56,10 +56,16 @@ private def history (w : Words) (rounds : Nat) : IO Unit := do
     for e in events do
       IO.println (showEvent e)
       d := act d e
+      if let some out := images then
+        out.write (KServiceDeviceImage.encode d).toByteArray
       IO.println s!"state {showWords d.words} {showSlot d.a} {showSlot d.b}"
 
-def main : IO Unit := do
+def main (args : List String) : IO Unit := do
+  let images ← match args with
+    | [] => pure none
+    | [path] => some <$> IO.FS.Handle.mk path .write
+    | _ => throw (IO.userError "expected at most one image output path")
   -- Long reuse history, then per-channel exhaustion and global exhaustion.
-  history ⟨192,96,96,0,4096,0,4096,false⟩ 97
-  history ⟨24,3,18,2^64-2,256,0,1,true⟩ 19
-  history ⟨5,8,8,0,255,2^64-1,256,false⟩ 5
+  history images ⟨192,96,96,0,4096,0,4096,false⟩ 97
+  history images ⟨24,3,18,2^64-2,256,0,1,true⟩ 19
+  history images ⟨5,8,8,0,255,2^64-1,256,false⟩ 5
