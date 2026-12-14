@@ -180,8 +180,11 @@ in a trusted scratch directory, not a proof that a loader will consume those exa
   words and matching count and gas. It checks the frame operands, job
   token, three-tick budget and resume displacement. The selected target
   is canonical for every vector. With the modeled frame construction,
-  restore reaches that target. This does not prove the caller's source
-  pointer is valid or execute the saves, copies and stores instruction by
+  restore reaches that target. The source is always a controller arena:
+  `faults.c` observes `base == d.arena/8` with the generated objects, and
+  the layout gate places both 2,656-byte devices, each with its 2,048-byte
+  arena, inside supervisor BSS. Neither is a C semantics proof. The model
+  does not execute the saves, copies and stores instruction by
   instruction.
 * `ServicePilotFrame` models successful, disjoint bulk copies and explicit
   frame stores. `ServicePilotRestore.returns` gives the register and IRET
