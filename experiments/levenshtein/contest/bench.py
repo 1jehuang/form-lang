@@ -97,7 +97,7 @@ def main():
             except (ValueError, OSError) as exc:
                 raise SystemExit(f'{category}: {exc}') from exc
             refs, sols = zip(*times)
-            score = median(r / s for r, s in times)
+            score = median(refs) / median(sols)
             scores.append(score)
             print(f'{category:11} {median(refs)/1e6:9.3f} ms  {median(sols)/1e6:9.3f} ms  {score:10.3f}x')
         print(f'Practice geomean: {geometric_mean(scores):.3f}x')
