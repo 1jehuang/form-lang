@@ -10,6 +10,7 @@ trap 'rm -rf -- "$d"' EXIT
 lake build FormLang.Backend.X64 FormLang.Sys.KGuest FormLang.Sys.KScrub FormLang.Architecture.BootDispatch \
     FormLang.Architecture.ServicePilotReset \
     FormLang.Architecture.ServicePilotReturn \
+    FormLang.Architecture.ServicePilotTerminal \
     FormLang.Architecture.ServicePilotHandler \
     FormLang.Architecture.ServicePilotIDT \
     FormLang.Architecture.ServicePilotPorts \

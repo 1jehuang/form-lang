@@ -1,5 +1,6 @@
 import FormLang.Architecture.ServicePilotReset
 import FormLang.Architecture.ServicePilotReturn
+import FormLang.Architecture.ServicePilotTerminal
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
@@ -10,6 +11,11 @@ open FormLang.Architecture.ServicePilotRestore
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected pilot ELF path")
   let b ← IO.FS.readBinFile path
+  unless ServicePilotTerminal.check b do throw (IO.userError "unexpected end_service guards")
+  for i in [0x151d:0x157b] do
+    if ServicePilotTerminal.check (b.set! i (b[i]! ^^^ 1)) then
+      throw (IO.userError s!"accepted mutated terminal guard at {i}")
+  IO.println "PASS: terminal guards, 94 mutation controls"
   unless ServicePilotReturn.check b do throw (IO.userError "unexpected post-reset path")
   for i in [0x15a4:0x15f9] do
     if ServicePilotReturn.check (b.set! i (b[i]! ^^^ 1)) then

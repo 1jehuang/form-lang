@@ -74,8 +74,9 @@ The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
 setup, 39-byte register restore, 66 task installation bytes, 77 device
 initialization bytes, both CR3 words, all 4,096 paging entries,
 user entry and the dispatcher, reset and guest procedure bytes. It checks
-849 single-byte rejection cases, including 158 for the IDT and stubs,
-229 for the handler and trace, 141 for reset and 85 for return. Counts include
+943 single-byte rejection cases, including 158 for the IDT and stubs,
+229 for the handler and trace, 94 for terminal guards, 141 for reset and
+85 for return. Counts include
 overlapping checks. Another 24 changes to initial descriptor low halves must
 be accepted because installation overwrites them. This is a file observation
 in a trusted scratch directory, not a proof that a loader will consume those exact bytes on another system.
@@ -102,6 +103,13 @@ in a trusted scratch directory, not a proof that a loader will consume those exa
   The projection does not execute all instructions, model PIC response,
   or assume `end_service` returns to the dispatcher. The pilot switches
   stacks there, unlike the paired returning hook.
+* `ServicePilotTerminal.destination` checks the seven branches at
+  `end_service` against the linked template. The saved vector must match
+  the supervisor expectation and RBX must identify job A. Non-129 vectors
+  additionally require the two probe markers. A timer probe with remaining
+  ticks branches to failure. `terminal` connects passing checks to reset
+  and return under the stack and translation assumptions below. A failed
+  guard goes to 0x100629 without this cleanup guarantee.
 * `ServicePilotReset.execute` starts after the terminal checks. Given a valid
   suspended supervisor stack, successful argument loads and the specified
   translation hits, it models the stack switch and CALL. The generated

@@ -11,6 +11,7 @@ import FormLang.Sys.KServiceABI
 import FormLang.Sys.KServiceMailbox
 import FormLang.Architecture.ServicePilotReset
 import FormLang.Architecture.ServicePilotReturn
+import FormLang.Architecture.ServicePilotTerminal
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
