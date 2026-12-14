@@ -24,7 +24,7 @@ This counts byte queries, not loads, cache traffic, or the native kernel's reads
 bounds. Recheck with `scripts/check-proof.py FormLang/Experiments/MatrixReads.lean`
 after building its import. The mapping from file to lengths is checked separately below.
 
-## 2. Computation (analytical bounds, not Lean checked)
+## 2. Computation (scalar circuit bounds)
 
 Model: straight-line scalar circuits with 16-bit unsigned values, zero-extended
 input bytes, free constants and wire reuse. Each inequality test (0/1), addition
@@ -32,42 +32,61 @@ or minimum takes two inputs and returns one value at unit cost. No tables,
 branches or SIMD. Return one wire per distance. This is not an x86 model.
 
 ```text
-Gates (log scale)   10³    10⁴    10⁵    10⁶    10⁷    10⁸    10⁹
-                       └──────┴──────┴──────┴──────┴──────┴──────┘
-                              ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━●
-                            9,686                       265,431,090
+Upper bounds (same gate model throughout)
+Original   ████████████████████████████████████  265,431,090
+Factored   ██████████████████████████████        221,192,575
+Banded     ██████████████████████████            190,331,515
+Lower: 9,686 → 12,171   Retained cells: 38,066,303
+Upper reduction: 28.29%   Upper/lower: 15,638.12
 ```
 
-* Upper: unroll the standard pairwise recurrence. Per interior cell use one
-  mismatch test, three additions and two minima. Boundary values are constants.
-  No candidate exceeds 751. There are 44,238,515 interior cells across pairs.
-* Lower: fix one longest word as anchor. The distance from each other word to
-  the anchor depends on every byte of that other word by the zero-input argument.
-  For another longest word the same output also depends on every anchor byte.
-  To connect the other words to that same component of the undirected circuit,
-  it suffices that each such distance depends on some anchor byte. It does: change the
-  entire anchor from zeros to ones while keeping the other word zero. Its distance
-  increases from b−a to b since a > 0. At least one single-byte change along
-  this sequence affects that output. Adding a two-input gate joins at most two
-  components, so connecting 9,687 input nodes requires at least 9,686 gates.
+### Constructive upper bound
 
-The interval is wide. Neither endpoint is the filmed implementation's cost.
-A useful next upper bound would count a bit-parallel construction in the same
-model, explicitly pricing any new operations on both sides.
+The original 44,238,515 cells each used six gates. Share the axial increment:
+`min(1 + min(up,left), diagonal + (x != y))`. This uses five gates. For lengths
+`a ≤ b`, let `k = ceil(a/2)`. At positive remaining lengths `i,j`, compute a
+cell only when `i-j ≤ floor(a/2)` and `j-i ≤ b-k`. Otherwise wire in the
+constant `i+j`, an actual delete-then-insert path. Boundaries are constants too.
+No runtime guards are needed. Each excluded corner has `k(k-1)/2` cells.
 
-## Reproduce the shape and baseline arithmetic
+Why safe? A path of cost at most `b` exists. Moving outside either margin
+would require more than `b` edits just to reach that displacement and then
+finish. [MatrixBand.exact](../../../FormLang/Experiments/MatrixBand.lean)
+proves exactness by following an optimal predecessor. Values never exceed
+`i+j ≤ 1500`. [MatrixCell](../../../FormLang/Experiments/MatrixCell.lean)
+checks the rewrite and UInt16 arithmetic. The circuit unrolling and total gate
+counts are analytical, checked numerically by the script, not a Lean compiler proof.
+
+### Lower bound for any circuit in this model (analytical)
+
+A wire's support consists of the input bytes that can individually change its
+value. Each pair output has exactly the bytes of its two words as support.
+Indeed, hold one word all zeros and the other all ones. Changing any selected
+one to zero reduces distance by one by `MyersUnary.unary`, in either length
+order. Swap roles to cover both words. All lengths are positive, so the 2,556
+supports are distinct and none is a free input or constant.
+
+Start with one component per byte. Process gates in order, joining components
+**only as needed to put the new wire's support in one component**. A gate's
+support is contained in the union of its operands' supports. Thus each gate
+makes at most one merge, even if it cancels some dependencies. All bytes end
+connected by the pair outputs, requiring 9,686 merges.
+
+Mark the first gate producing each requested output. At most 71 marked gates
+can merge components: draw their merging pairs as edges on 72 word vertices.
+A cycle is impossible because its last edge would already have both complete
+words connected by the earlier path. Therefore at least 2,556 − 71 marked
+gates are additional to the merges. This gives **12,171 gates** even with
+unlimited reuse, including reuse of outputs as intermediates.
+
+The gap remains large. These numbers do not bound the timing of the AVX2 run.
+
+### Reproduce
 
 From the checkout root with the [pinned input](../README.md):
 
 ```sh
-python3 - <<'PY'
-import ast, hashlib, itertools, pathlib
-words = sorted(pathlib.Path('levenshtein-words.txt').read_bytes().split(), key=len)
-assert hashlib.sha256(b'\n'.join(words)).hexdigest() == '9e13d68cf76eb975837518925e04914b71585beb6674081de9b72881c5dfde41'
-lens = list(map(len, words))
-src = pathlib.Path('FormLang/Experiments/MatrixReads.lean').read_text()
-assert lens == ast.literal_eval(src.split('def shape72')[1].split(':=')[1].split(' : List Nat')[0].strip()[1:])
-assert len(lens) == 72 and sum(lens) == 9687 and lens.count(750) == 9
-assert 6 * sum(a*b for a,b in itertools.combinations(lens, 2)) == 265431090
-PY
+lake build FormLang.Experiments.MyersSkew
+scripts/check-proof.py FormLang/Experiments/Matrix{Cell,Band}.lean
+python3 experiments/levenshtein/gap/matrix_bounds.py levenshtein-words.txt
 ```
