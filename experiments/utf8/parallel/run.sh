@@ -18,7 +18,7 @@ HASH
 )
 lake build FormLang.Experiments.Levenshtein FormLang.Experiments.Utf8Lookup FormLang.Experiments.Utf8Spec
 scripts/check-proof.py FormLang/Experiments/Utf8Split.lean
-lake env lean --run FormLang/Experiments/Utf8.lean > "$out/kernel.s"
+experiments/utf8/emit.sh > "$out/kernel.s"
 flags=(-O3 -std=c++20 -march=native -iquote .lake/utf8)
 g++ "${flags[@]}" -c .lake/utf8/simdutf.cpp -o "$out/simdutf.o"
 g++ "${flags[@]}" -fopenmp experiments/utf8/parallel/bench.cpp "$out/kernel.s" "$out/simdutf.o" -o "$out/bench"

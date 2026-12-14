@@ -68,6 +68,16 @@ void boundaries() {
             }
         };
         probe();
+        if (n <= 64) {
+            for (size_t i=0; i<n; ++i) {
+                s[i] = char(0xff); probe(); s[i] = 'A';
+                for (const std::string &unit : {std::string("é"), std::string("界"), std::string("🙂")}) {
+                    if (i + unit.size() > n) continue;
+                    s.replace(i, unit.size(), unit); probe();
+                    s.replace(i, unit.size(), unit.size(), 'A');
+                }
+            }
+        }
         if (n >= 4) {
             s.replace(n-4, 4, "🙂"); probe();
             s.back() = char(0xff); probe();
@@ -153,4 +163,5 @@ int main() {
     bench("Sparse", corpus("é" + std::string(4094, 'x'), n));
     mixed.back() = char(255);
     bench("Invalid-last", mixed);
+    return 0;
 }

@@ -27,3 +27,5 @@ and repeated valid buffers. Each reported throughput is the median of ten
 not once per worker. The ratio compares equal team sizes, not scaling relative
 to one worker. Mixed core types, cache residency, frequency and contention all
 matter. These observations are not hardware guarantees.
+
+[Observed results](results.txt): 32 MiB mixed reached 72.28 GB/s with eight workers vs 46.45 for parallel simdutf. Eight workers lost to simdutf on 1 MiB ASCII and mixed. Thread overhead makes this unsuitable as a universal default.

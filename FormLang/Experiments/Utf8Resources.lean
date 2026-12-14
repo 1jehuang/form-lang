@@ -105,7 +105,7 @@ structure Block where
 def shifts (t : Shape) :=
   (if Source.hi ∈ sources t then 1 else 0) + (if Source.cur ∈ sources t then 1 else 0)
 
--- Two subtracts, OR, AND on the carry side. XOR then accumulator OR.
+-- Saturating subtract, rounded average, OR, AND on the carry side. XOR then accumulator OR.
 def cost (b : Block) := b.loads.length + shifts b.tree + 2 * (sources b.tree).length +
   gates b.tree + 4 + 2
 
@@ -155,17 +155,48 @@ theorem accumulated (b : Block) (n : Nat) :
   | zero => simp only [chain]; omega
   | succ n ih => constructor <;> rw [chain] <;> omega
 
-/-- One repeated block shape, unroll u, four scalar controls per iteration.
+/-- One repeated block shape, unroll u, six controls including the error check per iteration.
     Capacity ceilings are explicit aggregate assumptions over the entire run. -/
 theorem throughput (b : Block) (iters u ticks loadCap shuffleCap instCap : Nat)
     (loads : iters * u * b.loads.length ≤ ticks * loadCap)
     (shuffles : iters * u * (sources b.tree).length ≤ ticks * shuffleCap)
-    (issue : iters * (u * cost b + 4) ≤ ticks * instCap) :
+    (issue : iters * (u * cost b + 6) ≤ ticks * instCap) :
     iters * u * 4 ≤ ticks * loadCap ∧ iters * u * 3 ≤ ticks * shuffleCap ∧
-    iters * (u * 20 + 4) ≤ ticks * instCap := by
+    iters * (u * 20 + 6) ≤ ticks * instCap := by
   obtain ⟨l,s,c,_⟩ := floors b
   exact ⟨Nat.le_trans (Nat.mul_le_mul_left _ l) loads,
     Nat.le_trans (Nat.mul_le_mul_left _ s) shuffles,
     Nat.le_trans (Nat.mul_le_mul_left _ (Nat.add_le_add_right (Nat.mul_le_mul_left _ c) _)) issue⟩
+
+-- GFNI lets a leaf extract a high nibble in one affine instruction. Each
+-- leaf still pays one extraction and one shuffle; the two shifts disappear.
+def affineCost (b : Block) := b.loads.length + 2 * (sources b.tree).length + gates b.tree + 6
+
+def affineDepth : Shape → Nat
+  | .leaf _ => 3
+  | .fork a b => max (affineDepth a) (affineDepth b) + 1
+
+def affineSpan (b : Block) := max (affineDepth b.tree) 4 + 2
+
+private theorem compareDepth (t : Shape) : depth t ≤ affineDepth t + 1 := by
+  induction t with
+  | leaf i => cases i <;> decide
+  | fork a b ha hb => rw [depth, affineDepth]; omega
+
+theorem affineFloors (b : Block) : 18 ≤ affineCost b ∧ 7 ≤ affineSpan b := by
+  obtain ⟨ld,n,_,_⟩ := floors b
+  have := counts b.tree
+  have := deep b.tree b.enough
+  have := compareDepth b.tree
+  unfold affineCost affineSpan
+  omega
+
+theorem affineAttained : affineCost step = 18 ∧ affineSpan step = 7 := by decide
+
+theorem affineThroughput (b : Block) (iters u ticks instCap : Nat)
+    (issue : iters * (u * affineCost b + 6) ≤ ticks * instCap) :
+    iters * (u * 18 + 6) ≤ ticks * instCap :=
+  Nat.le_trans (Nat.mul_le_mul_left _ (Nat.add_le_add_right
+    (Nat.mul_le_mul_left _ (affineFloors b).1) _)) issue
 
 end FormLang.Utf8.Resources

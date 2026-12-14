@@ -20,8 +20,8 @@ repeated sources and duplicate loads. It relaxes correctness to a necessary
 condition: the observed nibble sources alone suffice to decide `flagged`.
 Each leaf uses the direct current or previous 32-byte window, a shared shift
 for each distinct high source, then its own mask and shuffle. Each fork costs
-one instruction, no shared subtrees. The other two direct windows feed two
-saturating subtracts, OR and sign mask. XOR merges classifier and carry,
+one instruction, no shared subtrees. The other two direct windows feed a
+saturating subtract and a rounded average, OR and sign mask. XOR merges classifier and carry,
 then OR updates the accumulator. These fixed stages are assumptions, not
 independent optima added together.
 
@@ -36,14 +36,22 @@ at least six and step depth **eight**. The manual shape of `Utf8.step` in
 `accumulated` gives a tight **N + 7** levels for N positive blocks with all
 addresses ready and only the final OR serialized. It is not eight per block.
 
+**GFNI variant (`affineFloors`, `affineAttained`).** In the alternate tree
+model each high extraction is one affine instruction instead of shift and mask.
+All three leaves now require three levels. Two forks plus XOR and OR give
+seven levels. The direct step meets the floor of 18 instructions, four loads
+and three table shuffles. This is zero gap in this model only. The general
+read floor still leaves a gap of three loads per step on average.
+
 **Conditional throughput (`throughput`).** Repeat one shape u times per
-`blocks:` iteration with exactly add, sub, cmp, jae for control. For I complete
+`blocks:` iteration with exactly vptest, jnz, add, sub, cmp, jae for control. For I complete
 iterations in T ticks, assume aggregate capacity at most T times L loads,
 S shuffles and W instructions respectively. For positive capacities and u,
 
-    T ≥ max(4 I u / L, 3 I u / S, I (20 u + 4) / W).
+    T ≥ max(4 I u / L, 3 I u / S, I (20 u + 6) / W).
 
-At u = 4 this is 16 loads, 12 shuffles and 84 instructions per 128 bytes.
+At u = 4 this is 16 loads, 12 shuffles and 86 instructions per 128 bytes.
+`affineThroughput` substitutes 18 for 20, giving 78 instructions.
 These are architectural operation counts, not micro-ops. No capacity or
 latency assumption is asserted for any CPU. The bound excludes setup,
 sparse/ASCII paths and tails. Alternative window reconstruction, fused

@@ -13,9 +13,12 @@ aligns the ASCII scan after testing the first vector. It uses the three-nibble
 lookup method from simdutf's `check_special_cases`, with reordered error bits.
 Instead of building previous-byte vectors with cross-lane shuffles, four
 overlapping loads provide the current byte and three predecessors. The code
-uses two unsigned saturating subtractions for continuation obligations and
-reduces errors with bitwise operations. First and last windows use zeroed
-System V red-zone storage. The trailing zero detects unfinished sequences.
+uses a saturating subtraction and a rounded average for continuation obligations and
+reduces errors with bitwise operations. The first window uses register shifts, and
+partial tails can use zero-padded System V red-zone storage. Short inputs
+use bounded loads. Dense iterations check for errors before continuing.
+On the measured host both Form variants use GFNI for high nibbles. The
+emitter falls back to shifts and masks on plain AVX2. The trailing zero detects unfinished sequences.
 
 ## Observed performance
 
@@ -32,22 +35,22 @@ It is an observed comparison, **not** the unknown CPU optimality gap.
 
 | 1 MiB fixture | Tuned | simdutf | Base | Base time saved |
 |---|---:|---:|---:|---:|
-| ASCII | 174.46 | 137.45 | 140.79 | 19.3% |
-| Latin | 33.64 | 26.85 | 32.31 | 4.0% |
-| CJK | 33.63 | 26.95 | 32.34 | 3.8% |
-| Emoji | 33.63 | 27.00 | 32.48 | 3.4% |
-| Mixed | 33.78 | 26.97 | 32.40 | 4.1% |
-| Sparse | 145.72 | 133.45 | 145.59 | 0.1% |
-| Invalid-last | 33.83 | 26.94 | 32.37 | 4.3% |
+| ASCII | 124.48 | 97.62 | 101.15 | 18.7% |
+| Latin | 25.78 | 19.63 | 23.80 | 7.7% |
+| CJK | 25.65 | 20.02 | 23.83 | 7.1% |
+| Emoji | 26.51 | 20.25 | 24.39 | 8.0% |
+| Mixed | 25.88 | 19.85 | 23.84 | 7.9% |
+| Sparse | 109.95 | 100.99 | 110.07 | -0.1% |
+| Invalid-last | 26.61 | 20.51 | 24.35 | 8.5% |
 
 See [results.txt](results.txt). Each process checks all three against a scalar
 decoder on byte pairs at eight offsets, mutations, sparse boundaries and guard
-pages (714,721 checks before timing). Each median uses 18 batches of 64 calls,
+pages (730,601 checks before timing). Each median uses 18 batches of 64 calls,
 rotating through all six orders. Sparse has one é per 4096 bytes. Invalid-last
 replaces the final byte of Mixed with FF. Warm synthetic fixtures also used in
 tuning do not predict streaming, short-message or early-error performance.
 
-The previous kernel stayed in dense mode after a non-ASCII prefix. A screening
+An earlier prototype stayed in dense mode after a non-ASCII prefix. A screening
 run saw 34.89 GB/s on Sparse versus 135.73 for simdutf. After checking the
 first block we can resume ASCII scanning when the previous four bytes and
 next 28 are ASCII and the error accumulator is zero. Failed sparse groups run
@@ -57,7 +60,7 @@ not part of the Lean proof.
 
 ## What Lean checks
 
-Run `lake build FormLang.Experiments.Utf8Lane FormLang.Experiments.Utf8Reads`.
+Run `lake build FormLang.Experiments.Utf8{Affine,Resources,Split,State}`.
 Theorems live under `FormLang/Experiments/Utf8*.lean`.
 
 * `Lookup.valid_iff`: for arbitrary byte lists, the lane error fold with a
@@ -75,6 +78,12 @@ Theorems live under `FormLang/Experiments/Utf8*.lean`.
 * `Reads.covers`, `lower`, `tight`: every valid n-byte input requires inspecting
   n distinct bytes in the adaptive byte-query model. A separate witness reads
   each once. Overlapping native loads do not minimize total bytes transferred.
+
+* `Utf8Affine` checks high-nibble extraction and the rounded-average carry
+  against the mathematical lane. [Resource bounds](resources.md) give the
+  assumptions for the 18-instruction step.
+* `Utf8State` establishes exactly nine deterministic streaming states including
+  rejection. `Split.shards_iff` proves the [parallel](parallel/) split rule.
 
 These optima are not additive. The assembler, ABI, memory accesses, vector
 loop and correspondence of machine code to the mathematical fold are tested,
@@ -96,3 +105,5 @@ choices, not an exhaustive search over algorithms or machine code.
 `python3 experiments/utf8/video.py ~/Videos/Form-UTF8-Balls.mp4` requires
 Pillow, fontconfig, Liberation Mono and ffmpeg. The race reads all lanes from `results.txt`.
 Ball periods are 1 MiB divided by median throughput, slowed by 18,000.
+
+See [whole-loop tuning](tuning/) for GPU search, paired short-input results and replay.
