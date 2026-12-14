@@ -1,0 +1,107 @@
+"""Offline TCG pilot: exercise one trusted UART channel after the embedded cases."""
+
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'serverless'))
+import isolation
+
+
+REJECTED, CANCELLED, INVALID, RESULT = range(4)  # native/mailbox.h
+BOOT_SECONDS = 15
+
+
+def packet(epoch, value, code, cancel=False):
+    # KService.Wire.encode: owner comes from the channel, not the serial data.
+    return struct.pack('<QBBH', epoch, cancel, value, len(code)) + code
+
+
+# Fresh account: epoch 0, fuel 512. Only the three invocations spend fuel.
+INC = packet(0, 41, b'\x01')
+CASES = (
+    (INC, RESULT, 42),
+    (INC, REJECTED, 0),
+    (packet(1, 41, b'\x01')[:-1], REJECTED, 0),  # truncate only the inner frame
+    (packet(1, 0, b'\xff'), INVALID, 0),
+    (packet(2, 0, b'\x02'), RESULT, 255),
+    (packet(3, 0, b'', cancel=True), CANCELLED, 0),
+)
+
+
+def remaining(deadline):
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError('pilot boot deadline exceeded')
+    return seconds
+
+
+def expect(stream, expected, deadline):
+    # Empty expectation checks EOF, including any bytes after the receipt.
+    got = b''
+    while True:
+        if not select.select([stream], [], [], remaining(deadline))[0]:
+            raise TimeoutError(f'waiting for {expected!r}, received {got!r}')
+        chunk = os.read(stream.fileno(), len(expected) - len(got) or 1)
+        got += chunk
+        if got == expected:
+            return
+        if not chunk or not expected.startswith(got):
+            raise ValueError(f'expected {expected!r}, received {got!r}')
+
+
+def exchange(guest, deadline, scenario):
+    expect(guest.stdout, b'MAIL\n', deadline)
+    if scenario == 'oversize':
+        if guest.stdin.write(struct.pack('<H', 269)) != 2:
+            raise OSError('short serial length write')
+        return
+    for index, (payload, tag, value) in enumerate(CASES):
+        frame = struct.pack('<H', len(payload)) + payload
+        if guest.stdin.write(frame) != len(frame):
+            raise OSError('short serial request write')
+        ticket = len(CASES) - index - 1
+        expect(guest.stdout, bytes((tag, value, ticket)), deadline)
+        # On the negative boot, replay the first ack on the second reply.
+        replay = scenario == 'stale ack' and index == 1
+        if guest.stdin.write(bytes((5 if replay else ticket,))) != 1:
+            raise OSError('short serial ack write')
+        if replay:
+            break
+
+
+def boot(elf, scenario):
+    deadline = time.monotonic() + BOOT_SECONDS
+    with subprocess.Popen(isolation.command(elf), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, bufsize=0) as guest:
+        try:
+            # All requests and acks together fit in a single pipe buffer.
+            os.set_blocking(guest.stdin.fileno(), False)
+            exchange(guest, deadline, scenario)
+            if scenario != 'normal':
+                receipt, status = b'FORM BOOT FAIL\n', 35
+            else:
+                receipt, status = b'0000000000000007 FORM BOOT DONE\n', 33
+            expect(guest.stdout, receipt, deadline)
+            expect(guest.stdout, b'', deadline)
+            actual = guest.wait(timeout=remaining(deadline))
+            if actual != status:
+                raise ValueError(f'expected QEMU status {status}, received {actual}')
+        finally:
+            if guest.poll() is None:
+                guest.kill()  # Popen context reaps on every exit path.
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 2:
+        raise SystemExit('usage: serial_pilot.py pilot.elf')
+    for label in ('normal', 'stale ack', 'oversize'):
+        try:
+            boot(sys.argv[1], label)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            raise SystemExit(f'{label} boot: {exc}') from exc
+    print('PASS: six UART exchanges, seven ring-3 calls. Stale ack and oversize boots halted.')
