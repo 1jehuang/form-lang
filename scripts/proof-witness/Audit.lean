@@ -23,6 +23,8 @@ import FormLang.Architecture.ServicePilotTableRun
 import FormLang.Architecture.ServicePilotReadyDerive
 import FormLang.Architecture.ServicePilotIretLink
 import FormLang.Architecture.ServicePilotPitDeadline
+import FormLang.Architecture.ServicePilotRecordLink
+import FormLang.Sys.KServiceMailboxCancel
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -86,6 +88,10 @@ run_meta do
     ``ServicePilotIretLink.record_root,
     ``ServicePilotPitDeadline.pit_divisor, ``ServicePilotPitDeadline.programmed,
     ``ServicePilotPitDeadline.pic_irq0, ``ServicePilotPitDeadline.deadline,
+    ``ServicePilotRecordLink.run_record, ``ServicePilotRecordLink.loaded_pilot_path,
+    ``ServicePilotRecordLink.loaded_path_ready, ``ServicePilotRecordLink.only_a,
+    ``Sys.KServiceMailboxCancel.abort_retry, ``Sys.KServiceMailboxCancel.ack_only_complete,
+    ``Sys.KServiceMailboxCancel.charged_once, ``Sys.KServiceMailboxCancel.partial_no_ack,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
