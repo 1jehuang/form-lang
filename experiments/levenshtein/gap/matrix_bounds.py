@@ -33,7 +33,8 @@ def report(path):
     full = sum(a * b for a, b in pairs)
     band = sum(band_cells(a, b) for a, b in pairs)
     merges = sum(lengths) - 1
-    lower = merges + len(pairs) - (len(lengths) - 1)
+    assert min(lengths) >= 3
+    lower = merges + len(pairs)
     print('Scalar circuit gates (upper bars relative to baseline)')
     for name, count in [('Original', 6 * full), ('Factored', 5 * full), ('Banded', 5 * band)]:
         print(f'{name:10} {"█" * round(36 * count / (6 * full)):36} {count:12,}')

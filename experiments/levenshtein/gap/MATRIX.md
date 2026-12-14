@@ -36,8 +36,8 @@ Upper bounds (same gate model throughout)
 Original   ████████████████████████████████████  265,431,090
 Factored   ██████████████████████████████        221,192,575
 Banded     ██████████████████████████            190,331,515
-Lower: 9,686 → 12,171   Retained cells: 38,066,303
-Upper reduction: 28.29%   Upper/lower: 15,638.12
+Lower: 9,686 → 12,171 → 12,242   Retained cells: 38,066,303
+Upper reduction: 28.29%   Upper/lower: 15,547.42
 ```
 
 ### Constructive upper bound
@@ -79,6 +79,37 @@ words connected by the earlier path. Therefore at least 2,556 − 71 marked
 gates are additional to the merges. This gives **12,171 gates** even with
 unlimited reuse, including reuse of outputs as intermediates.
 
+### Why no output gate can merge components
+
+For lengths `3 ≤ n ≤ m`, build a graph on the two words' byte positions.
+An edge means we can fix every other byte so that varying these two bytes
+between 0 and 1 gives the distance table `[[m−1,m],[m,m−1]]`.
+
+* Connect positions `i,j` (zero based) whenever `0 ≤ j−i ≤ m−n`.
+  Fill the remaining shorter word with 2 and the longer with 3. The only
+  possible match is the selected pair, alignable without deleting a shorter
+  byte. These intervals overlap and cover the longer word when `m > n`.
+* For `m = n` also connect `i,i+1` for every `i < n−1`. Add one fixed match
+  using symbol 4 at `k,k+1` for a different `k < n−1`, possible since `n ≥ 3`.
+  The diagonal has no matches. With a shift by one we collect both matches
+  exactly when the selected bytes agree. An alignment deleting `d` shorter
+  bytes and taking `h` matches costs `m+d−h`, so no other alignment beats this.
+  These adjacent edges connect all the diagonal pairs.
+
+Thus any split of a pair's support separates some checkerboard edge. If the
+last gate joined two separate components, each operand could depend on at most
+one of those two bytes. But inequality cannot return `m`, minimum cannot put
+both high values off diagonal with both low values on diagonal, and addition
+would require the two diagonal sums to agree modulo 65,536 (they differ by 2).
+All 2,556 outputs are therefore additional to the 9,686 merges: **12,242**.
+
+[MatrixCircuit](../../../FormLang/Experiments/MatrixCircuit.lean) checks the
+conditional counting theorem `lower`, the three gate cases and the implication
+from crossing witnesses to `Unsplit`. [MatrixSensitivity](../../../FormLang/Experiments/MatrixSensitivity.lean)
+checks byte sensitivity and distinct pair functions. The graph construction,
+its distance argument and the full numerical instantiation remain analytical.
+The regression checks small instances, not the general proof.
+
 The gap remains large. These numbers do not bound the timing of the AVX2 run.
 
 ### Reproduce
@@ -87,6 +118,8 @@ From the checkout root with the [pinned input](../README.md):
 
 ```sh
 lake build FormLang.Experiments.MyersSkew
-scripts/check-proof.py FormLang/Experiments/Matrix{Cell,Band}.lean
+lake build FormLang.Experiments.MatrixReads
+scripts/check-proof.py FormLang/Experiments/Matrix{Cell,Band,Sensitivity,Circuit}.lean
+python3 -m unittest discover -s experiments/levenshtein/gap -p test_matrix_bounds.py
 python3 experiments/levenshtein/gap/matrix_bounds.py levenshtein-words.txt
 ```
