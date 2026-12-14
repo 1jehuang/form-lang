@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 extern "C" bool form_utf8(const char *, size_t);
+extern "C" bool standard_utf8(const char *, size_t);
 using Byte = unsigned char;
 
 // Independent decoder for differential checks, never timed.
@@ -34,7 +35,7 @@ size_t cases = 0;
 bool check(const std::string &s) {
     ++cases;
     bool ok = reference(s);
-    if (form_utf8(s.data(), s.size()) != ok || baseline(s.data(), s.size()) != ok) {
+    if (form_utf8(s.data(), s.size()) != ok || standard_utf8(s.data(), s.size()) != ok || baseline(s.data(), s.size()) != ok) {
         fprintf(stderr, "Mismatch case %zu, length %zu\n", cases, s.size());
         exit(1);
     }
@@ -62,7 +63,7 @@ void boundaries() {
             for (char *start : {base+page, base+2*page-n}) {
                 std::copy(s.begin(), s.end(), start);
                 ++cases;
-                if (form_utf8(start, n) != expected || baseline(start, n) != expected)
+                if (form_utf8(start, n) != expected || standard_utf8(start, n) != expected || baseline(start, n) != expected)
                     std::abort();
             }
         };
@@ -83,6 +84,22 @@ void test() {
         s[pos+2] = s[pos+3] = char(128);
         for (unsigned i = 0; i < 65536; ++i) {
             s[pos] = char(i >> 8); s[pos+1] = char(i);
+            check(s);
+        }
+    }
+    // Sparse-to-dense transitions, especially leads across 192-byte seams.
+    for (unsigned prefix = 0; prefix < 32; ++prefix) {
+        for (unsigned seam = 0; seam < 384; ++seam) {
+            std::string s(1152, 'x');
+            s.replace(prefix, 2, "é");
+            s.replace(256+seam, 4, "🙂");
+            check(s);
+            for (unsigned j = 0; j < 4; ++j) {
+                char &b = s[256+seam+j];
+                char saved = b;
+                b = 'x'; check(s); b = saved;
+            }
+            s.replace(256+seam, 512, corpus("α漢🙂", 512));
             check(s);
         }
     }
@@ -108,15 +125,17 @@ __attribute__((noinline)) double time_batch(Fn fn, const std::string &s, bool ok
 
 void bench(const char *name, const std::string &s) {
     bool ok = check(s);
-    std::vector<double> speeds[2];
-    Fn fn[] = {form_utf8, baseline};
-    for (int i = 0; i < 16; ++i) for (int j : {0,1}) {
-        int k = j ^ (i & 1);
+    std::vector<double> speeds[3];
+    Fn fn[] = {form_utf8, baseline, standard_utf8};
+    // Each competitor occupies each position equally, in both directions.
+    for (int i = 0; i < 18; ++i) for (int j : {0,1,2}) {
+        int k = (i + ((i & 1) ? 2-j : j)) % 3;
         speeds[k].push_back(time_batch(fn[k], s, ok));
     }
     for (auto &v : speeds) std::sort(v.begin(), v.end());
-    auto median = [&](int k) { return (speeds[k][7]+speeds[k][8])/2; };
-    printf("%-14s %8.2f %8.2f %7.2fx\n", name, median(0), median(1), median(0)/median(1));
+    auto median = [&](int k) { return (speeds[k][8]+speeds[k][9])/2; };
+    printf("%-14s %8.2f %8.2f %8.2f %7.2fx\n", name, median(0), median(1), median(2),
+           median(0)/median(1));
 }
 
 int main() {
@@ -124,13 +143,14 @@ int main() {
     printf("%zu checks passed. simdutf backend: %s\n", cases,
            std::string(simdutf::get_active_implementation()->name()).c_str());
     constexpr size_t n = 1 << 20;
-    puts("GB/s               Form  simdutf    ratio");
+    puts("GB/s               Tuned  simdutf Standard  T/simd");
     bench("ASCII", corpus("The quick brown fox. ", n));
     bench("Latin", corpus("Café déjà vu. ", n));
     bench("CJK", corpus("你好世界こんにちは", n));
     bench("Emoji", corpus("🦊🌍🚲🙂", n));
     auto mixed = corpus("Hello κόσμε 世界 🙂 नमस्ते! ", n);
     bench("Mixed", mixed);
+    bench("Sparse", corpus("é" + std::string(4094, 'x'), n));
     mixed.back() = char(255);
     bench("Invalid-last", mixed);
 }

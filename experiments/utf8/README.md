@@ -8,7 +8,7 @@ count (2,3,4,6,8) and vector unrolling (1,2,4,8), then runs the selected default
 Each candidate is checked before timing. This is CPU schedule search, not GPU
 synthesis. The default uses three 128-byte ASCII groups and four 32-byte steps.
 
-Both functions return a boolean for the same byte slice. The Form emitter
+All three functions return a boolean for the same byte slice. The Form emitter
 aligns the ASCII scan after testing the first vector. It uses the three-nibble
 lookup method from simdutf's `check_special_cases`, with reordered error bits.
 Instead of building previous-byte vectors with cross-lane shuffles, four
@@ -20,26 +20,40 @@ System V red-zone storage. The trailing zero detects unfinished sequences.
 ## Observed performance
 
 Core Ultra X9 388H, logical CPU 3, GCC 16, simdutf haswell. Five fresh processes
-after tuning, same synthetic fixtures used for tuning. Each row gives medians
-of the five per-process GB/s and range of paired throughput ratios. See
-[results.txt](results.txt) for all observations.
+after tuning. The same process times all three on identical buffers. Base is
+the **same generator** with one 128-byte ASCII group and one dense block per
+iteration. Tuned uses three groups and four blocks. Both use the shared
+192-byte sparse path. The old prototype (dd0da76, timings in standard.txt)
+iterated scalar checks for E0/ED/F0/F4 and is no longer a race competitor.
 
-| 1 MiB fixture | Form | simdutf | Form / simdutf |
-|---|---:|---:|---:|
-| ASCII | 171.74 | 136.03 | 1.26–1.27x |
-| Latin | 33.64 | 26.93 | 1.24–1.26x |
-| CJK | 33.55 | 26.87 | 1.23–1.25x |
-| Emoji | 33.83 | 26.93 | 1.25–1.27x |
-| Mixed | 33.56 | 26.88 | 1.24–1.26x |
-| Invalid-last | 33.59 | 26.85 | 1.25–1.25x |
+Medians of five process medians in decimal GB/s. The last column is the
+fraction of Base latency saved by Tuned, `1 - Base/Tuned` at fixed size.
+It is an observed comparison, **not** the unknown CPU optimality gap.
 
-Each process checks both validators against an independent decoder on all
-65,536 byte pairs at eight offsets with fixed surrounding bytes, seeded
-truncations and mutations, and protected-page boundaries at lengths 0–2112.
-Timed fixtures are checked too. Each time is the median throughput of 16
-batches of 64 calls in alternating order. Invalid-last replaces the last byte
-of Mixed with FF. These are warm-buffer decimal GB/s, not DRAM bandwidth,
-short-message results, early-error measurements, or general speed guarantees.
+| 1 MiB fixture | Tuned | simdutf | Base | Base time saved |
+|---|---:|---:|---:|---:|
+| ASCII | 174.46 | 137.45 | 140.79 | 19.3% |
+| Latin | 33.64 | 26.85 | 32.31 | 4.0% |
+| CJK | 33.63 | 26.95 | 32.34 | 3.8% |
+| Emoji | 33.63 | 27.00 | 32.48 | 3.4% |
+| Mixed | 33.78 | 26.97 | 32.40 | 4.1% |
+| Sparse | 145.72 | 133.45 | 145.59 | 0.1% |
+| Invalid-last | 33.83 | 26.94 | 32.37 | 4.3% |
+
+See [results.txt](results.txt). Each process checks all three against a scalar
+decoder on byte pairs at eight offsets, mutations, sparse boundaries and guard
+pages (714,721 checks before timing). Each median uses 18 batches of 64 calls,
+rotating through all six orders. Sparse has one é per 4096 bytes. Invalid-last
+replaces the final byte of Mixed with FF. Warm synthetic fixtures also used in
+tuning do not predict streaming, short-message or early-error performance.
+
+The previous kernel stayed in dense mode after a non-ASCII prefix. A screening
+run saw 34.89 GB/s on Sparse versus 135.73 for simdutf. After checking the
+first block we can resume ASCII scanning when the previous four bytes and
+next 28 are ASCII and the error accumulator is zero. Failed sparse groups run
+all six vector steps. If the final four bytes may carry obligations, process
+the next group without skipping it. The new sparse control flow is tested,
+not part of the Lean proof.
 
 ## What Lean checks
 
@@ -80,8 +94,5 @@ realignment if the required overlap exceeds 28 bytes. These are empirical
 choices, not an exhaustive search over algorithms or machine code.
 
 `python3 experiments/utf8/video.py ~/Videos/Form-UTF8-Balls.mp4` requires
-Pillow, fontconfig, Liberation Mono and ffmpeg. The race uses `results.txt`
-for both Form Super and simdutf. `standard.txt` is the original Form AVX2
-kernel and scalar tail from dd0da76 rerun separately with the same current
-harness immediately after each Super process. Ball periods are derived from
-1 MiB divided by median throughput, slowed by 18,000 for every lane.
+Pillow, fontconfig, Liberation Mono and ffmpeg. The race reads all lanes from `results.txt`.
+Ball periods are 1 MiB divided by median throughput, slowed by 18,000.

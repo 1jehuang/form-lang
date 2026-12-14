@@ -29,7 +29,26 @@ def asciiLoop (groups : Nat) : String := Id.run do
   for i in [:groups] do
     s := s ++ s!"vpor ymm{i}, ymm{i}, ymm{i+groups}\n"
   for i in [1:groups] do s := s ++ s!"vpor ymm0, ymm0, ymm{i}\n"
-  return s ++ s!"vpmovmskb eax, ymm0\ntest eax,eax\njnz setup\nadd rdi,{128*groups}\nsub rsi,{128*groups}\ncmp rsi,{128*groups}\njae ascii\n"
+  return s ++ s!"vpmovmskb eax, ymm0\ntest eax,eax\njnz peel\nadd rdi,{128*groups}\nsub rsi,{128*groups}\ncmp rsi,{128*groups}\njae ascii\n"
+
+-- After a non-ASCII island, skip whole ASCII spans only when four prior
+-- bytes are ASCII and no errors have accumulated. Never skip a pending lead.
+def sparseLoop : String := x86! {
+    cmp rsi, 192; jb dense;
+    vmovdqu ymm0, "[rdi-4]"; vpmovmskb eax, ymm0; test eax, eax; jnz dense;
+    vptest ymm15, ymm15; jnz invalid;
+  } ++ "sparse:\n" ++ x86! {
+    vmovdqu ymm0, "[rdi]"; vpor ymm0, ymm0, "[rdi+32]";
+    vmovdqu ymm1, "[rdi+64]"; vpor ymm1, ymm1, "[rdi+96]";
+    vmovdqu ymm2, "[rdi+128]"; vpor ymm2, ymm2, "[rdi+160]";
+    vpor ymm0, ymm0, ymm1; vpor ymm0, ymm0, ymm2;
+    vpmovmskb eax, ymm0; test eax, eax; jnz island;
+    «add» rdi, 192; «sub» rsi, 192; cmp rsi, 192; jae sparse; «jmp» dense;
+  } ++ "island:\n" ++ String.join ((List.range 6).map fun i => step (32*i)) ++ x86! {
+    «add» rdi, 192; «sub» rsi, 192; cmp rsi, 192; jb dense;
+    test "dword ptr [rdi-4]", 2155905152; jnz island;
+    vptest ymm15, ymm15; jnz invalid; «jmp» sparse;
+  } ++ "dense:\n"
 
 -- SysV red zone: [rsp-80,rsp-17] for padded first/last blocks. The
 -- zero after the input catches unfinished sequences, even at length % 32 = 0.
@@ -39,7 +58,11 @@ def kernel (groups unroll : Nat) : String :=
     vmovdqu ymm0, "[rdi]"; vpmovmskb eax, ymm0; test eax, eax; jnz setup;
     mov eax, edi; «and» eax, 31; «add» rdi, 32; «sub» rdi, rax;
     «sub» rsi, 32; «add» rsi, rax;
-  } ++ asciiLoop groups ++
+  } ++ asciiLoop groups ++ "jmp setup\npeel:\n" ++ x86! {
+    cmp rsi, 32; jb setup;
+    vmovdqu ymm0, "[rdi]"; vpmovmskb eax, ymm0; test eax, eax; jnz setup;
+    «add» rdi, 32; «sub» rsi, 32; «jmp» peel;
+  } ++
   "setup:\n" ++ x86! {
     test rsi, rsi; jz success;
     vmovdqa ymm9, "[rip+hi]"; vmovdqa ymm10, "[rip+lo]"; vmovdqa ymm11, "[rip+cur]";
@@ -57,7 +80,7 @@ def kernel (groups unroll : Nat) : String :=
     -- at least four bytes of history for the final partial-block load.
     mov eax, edi; «and» eax, 31; cmp eax, 28; ja aligned;
     «sub» rdi, rax; «add» rsi, rax;
-  } ++ "aligned:\n" ++
+  } ++ "aligned:\n" ++ sparseLoop ++
   s!"cmp rsi,{32*unroll}\njb remain\n.p2align 5\nblocks:\n" ++
   String.join ((List.range unroll).map fun i => step (32*i)) ++
   s!"add rdi,{32*unroll}\nsub rsi,{32*unroll}\ncmp rsi,{32*unroll}\njae blocks\nremain:\n" ++
