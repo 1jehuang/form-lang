@@ -1,0 +1,114 @@
+# Offline pilot for formboot/boot.S. Reuse ONE private ring-3 arena for
+# both trusted channels. No user code runs between a reply and the next call.
+# The existing service template and its proof pins are deliberately unchanged.
+.section .user,"ax"
+user_entry:
+    call form_invoke
+    int $0x81
+    ud2
+
+.text
+start_service:
+    mov $pilot_top, %esp
+    movq $0, jobB
+    mov $dataA, %edi
+    shr $3, %rdi
+    mov $1024, %esi
+    call form_reset
+    call boot_cases
+    cmp $1, %eax
+    jne failed
+    cmpq $4, pilot_calls
+    jne failed
+    mov pilot_calls, %rax
+    call hex
+    jmp done
+
+# SysV replacement for the caller side of form_invoke, linked only into
+# this witness. Keep the private continuation off the job's interrupt stack.
+.globl enter_guest
+enter_guest:
+    cmp $255, %rdi
+    ja failed
+    cmp $256, %rdx
+    ja failed
+    cmp %rcx, %rdx
+    jne failed
+    push %rbp
+    push %rbx
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    mov %rsp, pilot_sp
+    mov %rdi, %r8
+    mov %rdx, %r9
+    shl $3, %rsi
+    mov $dataA, %edi
+    mov %rdx, %rcx
+    rep movsq
+    # Rebuild the entire saved register and IRET frame for this request.
+    mov $jobA+TOP-FRAME, %edi
+    mov $22, %ecx
+    xor %eax, %eax
+    rep stosq
+    mov $jobA+TOP-FRAME, %edi
+    mov %r8, 72(%rdi)           # saved RDI
+    movq $(A/8), 80(%rdi)       # saved RSI, word address
+    mov %r9, 88(%rdi)           # saved RDX
+    mov %r9, 96(%rdi)          # saved RCX
+    movq $user_entry, 136(%rdi)
+    movq $0x23, 144(%rdi)
+    movq $0x202, 152(%rdi)
+    movq $UTOP, 160(%rdi)
+    movq $0x1b, 168(%rdi)
+    movq $TICKS, jobA+40
+    movq $jobA, jobA
+    mov $jobA, %eax
+    jmp resume
+
+trace:
+    cmpq $129, 8+120(%rsp)
+    jne failed
+    ret
+
+# This fixture admits only normal exits. Timeout, faults and unexpected
+# control flow stop the test. Never resume the ring-3 continuation.
+end_service:
+    cmpq $129, 8+120(%rsp)
+    jne failed
+    cmp $jobA, %rbx
+    jne failed
+    mov 8+112(%rsp), %r12
+    mov 8+88(%rsp), %r13
+    mov pilot_sp, %rsp
+    sub $8, %rsp
+    mov $dataA, %edi
+    shr $3, %rdi
+    mov $1024, %esi
+    call form_reset
+    add $8, %rsp
+    mov $dataA, %edi
+    mov $1024, %ecx
+    xor %eax, %eax
+    repe scasq
+    jne failed
+    movq $0, jobA
+    incq pilot_calls
+    mov %r12, %rax
+    mov %r13, %rdx
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %r12
+    pop %rbx
+    pop %rbp
+    ret
+
+.bss
+.balign 16
+pilot_sp: .skip 8
+pilot_calls: .skip 8
+.skip 16384
+pilot_top:
+.data
