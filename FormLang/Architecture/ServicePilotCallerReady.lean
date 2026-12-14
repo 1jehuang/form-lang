@@ -554,4 +554,20 @@ theorem run_drop_walked {y : XSt} {ram : BootByteWalk.Bytes} (rbx : y.r 3 = toke
   run_drop (y := {y with m := filled y.m}) rbx sp df mem
     (filled_hits (walkable_loaded mem cr3 cpl psc)) x ram' q small res
 
+
+/-- `run_keep` with the TLB obtained by the four hardware walks on the loaded
+A root instead of assumed hits. -/
+theorem run_keep_walked {y z : XSt} {ram : BootByteWalk.Bytes} (rbx : y.r 3 = token false)
+    (sp : y.r RSP = y.r 3 + 0x3f50) (df : y.df = false) (mem : y.m.mem = word (load pilot ram))
+    (cr3 : y.m.cr3 = Sys.KBootPages.jobCR3 pilot .a) (cpl : y.m.cpl ≠ 3)
+    (psc : ∀ k key, y.m.psc (X86.pcid y.m) k key = none)
+    (flags : FlagsOnly (runPre setup {y with m := filled y.m}) z)
+    (x : XSt) (ram' : BootByteWalk.Bytes) (q : ServicePilotFrame.Request) (small : q.count ≤ 256)
+    (res : ServicePilotSlot17.Resume q) :
+    (runPre yieldTail z).zf = false ∧
+    BootCallSite.decode (pilot.extract 0x1310 0x1337) = some ServicePilotPublishB.pilotSite :=
+  let r := run_keep (y := {y with m := filled y.m}) rbx sp df mem
+    (filled_hits (walkable_loaded mem cr3 cpl psc)) flags x ram' q small res
+  ⟨r.1, r.2.1⟩
+
 end FormLang.Architecture.ServicePilotCallerReady
