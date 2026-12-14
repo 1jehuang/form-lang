@@ -142,7 +142,7 @@ structure AtService (i : Bool) (x y : XSt) : Prop where
   stable : Low.Stable x y
   rest : ∀ a, Outside i a → y.m.mem a = x.m.mem a
 
-private theorem before (h : Incoming x i) : AtService i x (caller x) := by
+theorem before (h : Incoming x i) : AtService i x (caller x) := by
   obtain ⟨st,rest⟩ := saved h
   have a := save_correct h
   unfold caller at *
