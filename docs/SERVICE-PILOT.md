@@ -30,6 +30,16 @@ must fail. Canonical encoding is not an integrity check against rollback.
 Separate stub controls inject malformed guest returns and incomplete reset.
 These are observations, not a proof of the C compiler or reset implementation.
 
+The host also runs the same `serial_window.inc` transfer loop with scripted
+port reads and writes. For a six-frame maximum-length transcript it injects
+each of four line-error bits alongside ready at each of 1,649 transfers
+(6,596 cutoffs). It checks the exact prefix, committed account and ready
+slot at reply and acknowledgement, and zero packet and device storage after
+return. Six wrong tickets, eight never-ready positions and readiness on
+the millionth read exercise release and polling boundaries. The boot port
+wrappers use compiler memory barriers. Neither the host test nor the barriers
+establish physical device ordering or recovery from interrupted stores.
+
 The boot test builds one temporary ELF. It reuses `formboot/boot.S`, its page
 maps, dispatcher, generated `form_invoke` and `form_reset`. The test-only
 fixture intercepts the service hooks. The supervisor stages code and a fresh
@@ -61,6 +71,13 @@ transcript, EOF and exit status. Four other boots require failure on stale
 acknowledgement, oversized outer length, partial frame and missing release.
 The host does not patch the ELF between requests. The guest stops at window
 exhaustion. It does not renew credit or run indefinitely.
+
+A second successful boot sends six 268-byte packets. Two 256-increment
+programs consume all 512 fuel. The third request is rejected, cancellation
+advances the epoch, the next request uses an old epoch, and a final
+cancellation consumes the last slot. The receipt reports six guest calls
+including the four embedded calls. These cancellations are requests in
+their own right, not interruption of a running guest.
 
 ## Terminal erasure
 

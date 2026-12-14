@@ -19,6 +19,8 @@ cc "${flags[@]}" -Wl,-z,noexecstack "$src/replay.c" "$d/pilot.o" -o "$d/replay"
 timeout 20s "$d/replay" "$d/images" <"$d/vectors"
 cc "${flags[@]}" "$src/faults.c" "$d/mailbox.o" -o "$d/faults"
 timeout 10s "$d/faults"
+cc "${flags[@]}" -Wl,-z,noexecstack "$src/serial_faults.c" "$d/pilot.o" -o "$d/serial_faults"
+timeout 20s "$d/serial_faults"
 # Keep the checker honest: perturb the first expected slot count.
 sed '0,/^state /s/^state [0-9]* /state 18446744073709551615 /' "$d/vectors" >"$d/bad"
 if timeout 20s "$d/replay" "$d/images" <"$d/bad" >"$d/log" 2>&1; then exit 1; fi

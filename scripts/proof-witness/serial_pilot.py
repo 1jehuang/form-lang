@@ -33,6 +33,17 @@ CASES = (
     (packet(3, 0, b'', cancel=True), CANCELLED, 0),
 )
 
+# Two full programs exhaust fuel. Cancellation still advances the epoch.
+FULL = b'\x01' * 256
+MAX_CASES = (
+    (packet(0, 41, FULL), RESULT, 41),
+    (packet(1, 41, FULL), RESULT, 41),
+    (packet(2, 41, FULL), REJECTED, 0),
+    (packet(2, 41, FULL, cancel=True), CANCELLED, 0),
+    (packet(2, 41, FULL), REJECTED, 0),
+    (packet(3, 41, FULL, cancel=True), CANCELLED, 0),
+)
+
 
 def remaining(deadline):
     seconds = deadline - time.monotonic()
@@ -65,11 +76,12 @@ def exchange(guest, deadline, scenario):
         if guest.stdin.write(struct.pack('<H', 269)) != 2:
             raise OSError('short serial length write')
         return
-    for index, (payload, tag, value) in enumerate(CASES):
+    cases = MAX_CASES if scenario == 'maximum' else CASES
+    for index, (payload, tag, value) in enumerate(cases):
         frame = struct.pack('<H', len(payload)) + payload
         if guest.stdin.write(frame) != len(frame):
             raise OSError('short serial request write')
-        ticket = len(CASES) - index - 1
+        ticket = len(cases) - index - 1
         expect(guest.stdout, bytes((tag, value, ticket)), deadline)
         if scenario == 'missing ack':
             return
@@ -93,6 +105,8 @@ def boot(elf, scenario):
                 receipt, status = b'', 37
             elif scenario in ('success timeout', 'failure timeout'):
                 receipt, status = b'', 35
+            elif scenario == 'maximum':
+                receipt, status = b'0000000000000006 FORM BOOT DONE\n', 33
             elif scenario != 'normal':
                 receipt, status = b'FORM BOOT FAIL\n', 35
             else:
@@ -110,12 +124,13 @@ def boot(elf, scenario):
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         raise SystemExit('usage: serial_pilot.py pilot.elf')
-    for label in ('normal', 'stale ack', 'oversize', 'partial', 'missing ack'):
+    for label in ('normal', 'maximum', 'stale ack', 'oversize', 'partial', 'missing ack'):
         try:
             boot(sys.argv[1], label)
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             raise SystemExit(f'{label} boot: {exc}') from exc
     print('PASS: six UART exchanges, seven ring-3 calls. Four protocol failure boots halted.')
+    print('PASS: six maximum frames, fuel exhaustion and two cancellations, six ring-3 calls.')
 
     # Two separate negative fixtures, never change the normal pilot. Skip
     # one STOSQ range while retaining both scans. The initialized job words
