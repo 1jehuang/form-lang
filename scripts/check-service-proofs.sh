@@ -19,6 +19,7 @@ lake build FormLang.Architecture.ServiceLoader \
     FormLang.Architecture.ServicePilotSerial \
     FormLang.Architecture.ServicePilotHandler \
     FormLang.Architecture.ServicePilotIDT \
+    FormLang.Architecture.ServicePilotMode \
     FormLang.Architecture.ServicePilotPorts \
     FormLang.Architecture.ServicePilotCode \
     FormLang.Sys.KServiceWordImage \

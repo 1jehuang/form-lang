@@ -15,6 +15,7 @@ import FormLang.Architecture.ServicePilotConsole
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
+import FormLang.Architecture.ServicePilotMode
 import FormLang.Architecture.ServicePilotPorts
 import FormLang.Architecture.ServicePilotCode
 import FormLang.Sys.KServiceWordImage
@@ -56,6 +57,7 @@ run_meta do
     ``ServicePilotIDT.selected, ``ServicePilotIDT.deny_timer_int,
     ``ServicePilotIDT.normalized, ``ServicePilotIDT.handoff,
     ``ServicePilotPorts.exact_bytes, ``ServicePilotPorts.trace,
+    ``ServicePilotMode.entry, ``ServicePilotMode.controls, ``ServicePilotMode.flags, ``ServicePilotMode.landing,
     ``ServicePilotRestore.installed, ``ServicePilotRestore.handoff,
     ``ServicePilotCode.linked, ``ServicePilotCode.user,
     ``KServiceWordImage.encode_length, ``KServiceWordImage.roundtrip,

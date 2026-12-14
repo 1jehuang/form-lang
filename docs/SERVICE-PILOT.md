@@ -160,13 +160,20 @@ The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
 setup, 39-byte register restore, 66 task installation bytes, 77 device
 initialization bytes, both CR3 words, all 4,096 paging entries,
 user entry and the dispatcher, reset and guest procedure bytes. It checks
-1,221 single-byte rejection cases, including 158 for the IDT and stubs,
+1,347 single-byte rejection cases, including 126 for startup, 158 for the IDT and stubs,
 229 for the handler and trace, 94 for terminal guards, 141 for reset and
 85 for return, 156 for terminal wipe and 122 for diagnostics. Counts include
 overlapping checks. Another 24 changes to initial descriptor low halves must
 be accepted because installation overwrites them. This is a file observation
 in a trusted scratch directory, not a proof that a loader will consume those exact bytes on another system.
 
+* `ServicePilotMode` checks the ELF32 entry, Multiboot checksum, startup
+  instructions and GDT selectors. The requested CR3 matches job A, CR4
+  is 0x20, and the OR masks request PG, WP, TS, LME and NXE without
+  changing other input bits. The far jump targets 0x100049 and the stack
+  immediate matches the saved frame. This assumes flat protected-mode
+  entry and successful operations. It does not establish CPU acceptance,
+  descriptor cache effects, or translation behavior across the switch.
 * `ServicePilotFrame` models successful, disjoint bulk copies and explicit
   frame stores. `ServicePilotRestore.returns` gives the register and IRET
   state for matching restore bytes. `ServicePilotRestore.handoff` adds the

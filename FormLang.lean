@@ -17,6 +17,7 @@ import FormLang.Architecture.ServicePilotConsole
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
+import FormLang.Architecture.ServicePilotMode
 import FormLang.Architecture.ServicePilotPorts
 import FormLang.Architecture.ServicePilotCode
 import FormLang.Sys.KServiceWordImage

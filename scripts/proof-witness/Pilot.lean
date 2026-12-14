@@ -5,6 +5,7 @@ import FormLang.Architecture.ServicePilotWipe
 import FormLang.Architecture.ServicePilotConsole
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
+import FormLang.Architecture.ServicePilotMode
 import FormLang.Architecture.ServicePilotPorts
 import FormLang.Architecture.ServicePilotCode
 open FormLang.Architecture
@@ -13,6 +14,13 @@ open FormLang.Architecture.ServicePilotRestore
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected pilot ELF path")
   let b ← IO.FS.readBinFile path
+  let boot := fun image => ServicePilotMode.entryCheck image && ServicePilotMode.check image
+  unless boot b do throw (IO.userError "unexpected protected-mode entry")
+  for (start,stop) in [(24,28),(0x1000,0x100c),(0x1010,0x1058),(0x2078,0x2098),(0x20a8,0x20ae)] do
+    for i in [start:stop] do
+      if boot (b.set! i (b[i]! ^^^ 1)) then
+        throw (IO.userError s!"accepted mutated startup byte at {i}")
+  IO.println "PASS: entry, mode switch and segments, 126 mutation controls"
   unless ServicePilotConsole.check b do throw (IO.userError "unexpected diagnostic template")
   for (start,stop) in [(0x1601,0x1629),(0x1633,0x1664),(0x17c0,0x17e1)] do
     for i in [start:stop] do
