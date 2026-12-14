@@ -11,6 +11,15 @@ lake build FormLang.Architecture.ServiceLoader \
     FormLang.Sys.KServiceSession \
     FormLang.Sys.KServiceAdmission FormLang.Sys.KServicePrefix \
     FormLang.Sys.KServiceMailbox \
+    FormLang.Architecture.ServiceTimerChain \
+    FormLang.Sys.KServiceFraming \
+    FormLang.Sys.KServiceMailboxProgress \
+    FormLang.Sys.KServiceMailboxPrivacy \
+    FormLang.Sys.KServiceMailboxBounds \
+    FormLang.Sys.KServiceSlotLayout \
+    FormLang.Sys.KServiceSlotPublish \
+    FormLang.Architecture.ServiceReuseChain \
+    FormLang.Architecture.ServiceLoaderTrace \
     FormLang.Architecture.BootInputWitness >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
 lake env lean scripts/proof-witness/Audit.lean
 lake env lean scripts/proof-witness/Pump.lean

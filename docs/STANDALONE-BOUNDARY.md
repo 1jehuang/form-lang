@@ -7,6 +7,9 @@ Today the host supplies a new patched image for each admitted pair and owns
 identity, durable state, launch and response acceptance. Neither the native
 `form.so` differential harness nor the host `formcheck` is the guest.
 
+A separate [mailbox pilot](SERVICE-PILOT.md) tests post-boot serial requests
+and arena reuse under TCG. It does not change or qualify this paired image.
+
 ## Offline regression
 
 From the repository root on Linux with the pinned Lean toolchain, GNU

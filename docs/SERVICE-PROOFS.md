@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 289 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 335 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
@@ -62,7 +62,7 @@ remain separate from a whole-machine execution.
 
 ## Steps toward a standalone service
 
-The gate also audits four interfaces. They are not yet one persistent x86 loop:
+The gate also audits the following interfaces. They are not yet one persistent x86 loop:
 
 * `ServiceLoader.staged_restore` copies the checked ELF segments over arbitrary
   RAM and derives either initial restore and the first INT 128 fetch. This
@@ -114,6 +114,31 @@ The gate also audits four interfaces. They are not yet one persistent x86 loop:
   Only the channel owner may release its slot. The proof assumes serialized
   events and atomic publication of the selected slot and controller words.
   It does not cover torn writes, resets, host crashes or physical erasure.
+
+* `ServiceLoaderTrace.staged_execute` threads actual segment-loaded RAM
+  through both modeled yields and terminal lanes. It does not execute firmware,
+  setup, cache changes, instruction fetches or console hardware continuously.
+* `ServiceTimerChain` links timer frames, handler and wrapper dispatch to
+  normalized histories. With three credits each, the conditional retirement
+  bounds are five and six calls. Interrupt delivery and protected intermission
+  and hook frames are premises, not consequences.
+* `ServiceReuseChain.loaded` threads retired RAM through finite warm pairs.
+  All 1,024 private words per lane are covered. Checked, padded inputs and
+  trusted record refresh are required. Supervisor scratch is not scrubbed by
+  this theorem.
+* `KServiceMailboxProgress`, `KServiceMailboxPrivacy` and
+  `KServiceMailboxBounds` cover interleaved offers, polls and releases.
+  An eligible pending input commits within two supplied polls with two global
+  credits. A committed frame costs a global and an owner slot even on rejection.
+  Committed bytes are bounded by 268 times the global debit, not total I/O.
+  Privacy compares identical ordered owner commits, not identical offers.
+* `KServiceSlotLayout` and `KServiceSlotPublish` fix 271 bytes per slot,
+  with a stable ready image and zero padding. Matching release clears the
+  logical image. `KServiceFraming` bounds the outer stream frame to 270 bytes
+  including its little-endian length. Oversize is terminal after the header.
+
+For the separate executable checks see the [mailbox pilot](SERVICE-PILOT.md).
+The proof gate does not cover the pilot's C, assembly or linked bytes.
 
 See the [standalone boundary](STANDALONE-BOUNDARY.md) for the actual boot-only
 image, offline regression and remaining host responsibilities.

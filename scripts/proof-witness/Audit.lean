@@ -7,6 +7,15 @@ import FormLang.Sys.KServiceSession
 import FormLang.Sys.KServiceAdmission
 import FormLang.Sys.KServicePrefix
 import FormLang.Sys.KServiceMailbox
+import FormLang.Architecture.ServiceTimerChain
+import FormLang.Sys.KServiceFraming
+import FormLang.Sys.KServiceMailboxProgress
+import FormLang.Sys.KServiceMailboxPrivacy
+import FormLang.Sys.KServiceMailboxBounds
+import FormLang.Sys.KServiceSlotLayout
+import FormLang.Sys.KServiceSlotPublish
+import FormLang.Architecture.ServiceReuseChain
+import FormLang.Architecture.ServiceLoaderTrace
 import FormLang.Architecture.BootInputWitness
 
 open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
@@ -14,6 +23,31 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServiceTimerChain.wrapper, ``ServiceTimerChain.Chain.link,
+    ``ServiceTimerChain.Chain.dispatch, ``ServiceTimerChain.Chain.timers,
+    ``ServiceTimerChain.Chain.fits, ``ServiceTimerChain.startFits,
+    ``ServiceTimerChain.Chain.spent, ``ServiceTimerChain.Chain.capacity,
+    ``ServiceTimerChain.Chain.progress, ``ServiceTimerChain.Chain.bounded,
+    ``ServiceTimerChain.Chain.exact_length, ``ServiceTimerChain.Loaded.credit,
+    ``ServiceTimerChain.Chain.retireAt,
+    ``KServiceFraming.roundtrip, ``KServiceFraming.consumed,
+    ``KServiceFraming.oversized, ``KServiceFraming.terminal,
+    ``KServiceFraming.incomplete,
+    ``KServiceMailbox.pending_preserved, ``KServiceMailbox.commits_within_two,
+    ``KServiceMailbox.committed_history, ``KServiceMailbox.committed_noninterference,
+    ``KServiceMailbox.history_intake, ``KServiceMailbox.committed_counts,
+    ``KServiceMailbox.history_bytes, ``KServiceMailbox.committed_bytes,
+    ``KServiceSlotLayout.bounded, ``KServiceSlotLayout.encode_length,
+    ``KServiceSlotLayout.zero_slack, ``KServiceSlotLayout.put_zero_slack,
+    ``KServiceSlotLayout.roundtrip, ``KServiceSlotLayout.canonical,
+    ``KServiceSlotLayout.injective,
+    ``KServiceSlotPublish.read_image, ``KServiceSlotPublish.stable,
+    ``KServiceSlotPublish.published_until, ``KServiceSlotPublish.release,
+    ``ServiceReuseChain.frame, ``ServiceReuseChain.published,
+    ``ServiceReuseChain.private_words, ``ServiceReuseChain.ready,
+    ``ServiceReuseChain.second, ``ServiceReuseChain.extend,
+    ``ServiceReuseChain.loaded,
+    ``ServiceLoaderTrace.staged_execute, ``ServiceLoaderTrace.staged_ready,
     ``KServiceMailbox.written, ``KServiceMailbox.peer, ``KServiceMailbox.source,
     ``KServiceMailbox.debit, ``KServiceMailbox.published, ``KServiceMailbox.retry,
     ``KServiceMailbox.held, ``KServiceMailbox.monotone, ``KServiceMailbox.stale,

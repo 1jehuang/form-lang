@@ -1,0 +1,72 @@
+# Volatile mailbox pilot: evidence and limits
+
+This fixture is separate from `paired.elf`. It tests whether one protected
+controller can accept fresh work and reuse a private user arena without a
+new loader invocation. It is **not** a release image. Neither the 335-root
+[proof gate](SERVICE-PROOFS.md) nor the original paired image pin certifies
+this fixture. No shipped command uses the pilot.
+
+## Reproduce
+
+Use the pinned Lean toolchain, Linux x86-64, GNU binutils, a compatible C11
+compiler and Python 3. The boot test additionally needs the repository's
+QEMU microvm/TCG profile. Both commands build in temporary directories.
+
+```sh
+export PATH="$HOME/.elan/bin:$PATH"
+scripts/check-mailbox-native.sh
+scripts/check-mailbox-boot.sh
+```
+
+The native test executes freshly generated guest and reset objects **on the
+host**. It rejects unresolved symbols in the freestanding combined object.
+The hosted replay driver compares 1,452 events across three histories against
+Lean `KServiceMailbox.act`, checking words, tags, ready payloads, retained
+slots, zero padding and the private arena. A modified oracle must fail.
+Separate stub controls inject malformed guest returns and incomplete reset.
+These are observations, not a proof of the C compiler or reset implementation.
+
+The boot test builds one temporary ELF. It reuses `formboot/boot.S`, its page
+maps, dispatcher, generated `form_invoke` and `form_reset`. The test-only
+fixture intercepts the service hooks. The supervisor stages code and a fresh
+saved frame, then `iretq` runs the generated interpreter at ring 3. One private
+data page and stack are shared **over time**, not concurrently. On expected
+retirement the supervisor resets and checks all 1,024 words and clears the
+saved frame. Unexpected exits stop the test rather than admit another job.
+
+Each boot first requires two probes to dirty the data and stack pages: a
+user invalid-opcode fault and a spinner retired with zero timer credit. They
+are selected by the fixture, not user bytes. Nine embedded requests then
+exercise two logical channels and four interpreter calls. A malformed bytecode
+result is different from a CPU exception. The probes do not provide a general
+fault-recovery API.
+
+## Post-boot protocol
+
+After `MAIL` and LF, COM1 serves **one trusted peer** on a fresh account with
+six slots, epoch zero and 512 fuel. No channel identifier comes from a packet.
+The peer writes a little-endian u16 length and that many `KService.Wire` bytes
+(maximum 268). It reads status, value and remaining credit as three bytes,
+then echoes the credit byte before sending more. This one-byte ticket is
+safe only for this six-slot, non-replenishing test window. It is not a secret.
+
+The normal boot checks increment, replay, an inner truncation, invalid opcode,
+decrement and cancellation. The three new interpreter calls bring the total
+to seven, excluding probes. The host checks every reply and the exact final
+transcript, EOF and exit status. Four other boots require failure on stale
+acknowledgement, oversized outer length, partial frame and missing release.
+The host does not patch the ELF between requests. The guest stops at window
+exhaustion. It does not renew credit or run indefinitely.
+
+## Trust boundary
+
+The pilot trusts a serialized supervisor, its C and assembly, a working boot
+loader, memory mappings, a single peer and the emulator. The supervisor's
+mailbox and registers are not a proven physical implementation of Lean values.
+The test has no authentication, durable commit, crash recovery, reset replay
+protection, proof of all memory accesses, or timing isolation. The transfer
+loop limits status reads per byte, not elapsed time. The final diagnostic
+console still depends on UART readiness. Host deadlines are not kernel proofs.
+See [observers](SERVICE-OBSERVERS.md), [physical blockers](SERVICE-PLATFORM.md)
+and [the paired image boundary](STANDALONE-BOUNDARY.md) before comparing
+this evidence to a release requirement.
