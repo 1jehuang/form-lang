@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 411 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 419 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
@@ -136,6 +136,15 @@ The gate also audits the following interfaces. They are not yet one persistent x
   with a stable ready image and zero padding. Matching release clears the
   logical image. `KServiceFraming` bounds the outer stream frame to 270 bytes
   including its little-endian length. Oversize is terminal after the header.
+
+* `KServiceWindow` composes buffered packets for a single trusted peer.
+  With sufficient credits and at most 256 initial owner slots, a completed
+  window exists and its replies and final words are unique. Every such
+  window refines `KServiceSession.Run` and splits at each acknowledged
+  boundary without reinitializing the bank. The six-slot pilot consumes
+  both credits and transfers at most 1,649 bytes including the greeting,
+  excluding diagnostics. Equality requires six 268-byte packets. This
+  counts data bytes, not status polls, retries or elapsed time.
 
 For the separate executable checks see the [mailbox pilot](SERVICE-PILOT.md).
 The proof gate includes theorems about the pilot's saved frame, restore

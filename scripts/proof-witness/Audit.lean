@@ -19,6 +19,7 @@ import FormLang.Architecture.ServicePilotCode
 import FormLang.Sys.KServiceWordImage
 import FormLang.Sys.KServiceDeviceImage
 import FormLang.Sys.KServiceAckWire
+import FormLang.Sys.KServiceWindow
 import FormLang.Sys.KServiceStream
 import FormLang.Sys.KServicePacketAccess
 import FormLang.Architecture.ServicePilotFrame
@@ -63,6 +64,9 @@ run_meta do
     ``KServiceAckWire.read_frame, ``KServiceAckWire.echo_exact,
     ``KServiceAckWire.stale_echo,
     ``KServiceStream.delivery,
+    ``KServiceWindow.binding, ``KServiceWindow.complete, ``KServiceWindow.Window.unique,
+    ``KServiceWindow.Window.refines, ``KServiceWindow.Window.cut,
+    ``KServiceWindow.cost, ``KServiceWindow.tight, ``KServiceWindow.pilot,
     ``KServicePacketAccess.Path.parsed_length, ``KServicePacketAccess.Path.header_bounds,
     ``KServicePacketAccess.Path.copy_exact, ``KServicePacketAccess.Path.writes_exact,
     ``KServicePacketAccess.Path.writes_bound, ``KServicePacketAccess.Path.reads_bound,

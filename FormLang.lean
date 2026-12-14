@@ -21,6 +21,7 @@ import FormLang.Architecture.ServicePilotCode
 import FormLang.Sys.KServiceWordImage
 import FormLang.Sys.KServiceDeviceImage
 import FormLang.Sys.KServiceAckWire
+import FormLang.Sys.KServiceWindow
 import FormLang.Sys.KServiceStream
 import FormLang.Sys.KServicePacketAccess
 import FormLang.Architecture.ServicePilotFrame

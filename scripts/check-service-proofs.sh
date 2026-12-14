@@ -23,6 +23,7 @@ lake build FormLang.Architecture.ServiceLoader \
     FormLang.Sys.KServiceWordImage \
     FormLang.Sys.KServiceDeviceImage \
     FormLang.Sys.KServiceAckWire \
+    FormLang.Sys.KServiceWindow \
     FormLang.Sys.KServiceStream \
     FormLang.Sys.KServicePacketAccess \
     FormLang.Architecture.ServicePilotFrame \
