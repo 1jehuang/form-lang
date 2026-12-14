@@ -1,4 +1,4 @@
-import FormLang.Experiments.BoundLedger
+import FormLang.BoundLedger
 import FormLang.Experiments.MyersHamming
 import FormLang.Levenshtein.Schedule
 
@@ -292,6 +292,40 @@ theorem weaker_insufficient : ¬ Bound (I := iface) spec [rule 375] (floorAt 704
   have le := h _ (safe 375 (by decide)) (trial 375 375 (safe 375 (by decide)) (by decide)).admitted
     ⟨fun _ => w, fun _ _ => 0, 0⟩ ()
   exact Nat.not_lt_of_ge le (show work 375 < work 704 by decide)
+
+private theorem both : Bound (I := iface) spec [rule 375, rule 704] (floorAt 704) :=
+  (radius_bound 704).relax fun _ _ allowed a ha => allowed a (List.mem_cons_of_mem _ ha)
+
+example : both.audit = [((rule 375).name, .unresolved), ((rule 704).name, .unresolved)] := by
+  rfl
+
+/-- Classify by the remaining predicate, never by its display name. Predicate
+    equality is classical here, so this is a proof regression, not a search procedure. -/
+private noncomputable def reviewFull : Reviewer (I := iface) spec (floorAt 704) := by
+  classical
+  intro a rest _
+  exact if h : rest = [rule 704] then .unnecessary (h.symm ▸ radius_bound 704)
+    else if h : rest = [rule 375] then .necessary (by
+      subst rest
+      let w : Word := ⟨List.replicate 750 0, List.length_replicate⟩
+      refine ⟨.op 375, safe 375 (by decide), ?_, ⟨fun _ => w, fun _ _ => 0, 0⟩, (), ?_⟩
+      · exact (trial 375 375 (safe 375 (by decide)) (by decide)).admitted
+      · change work 375 < work 704
+        decide)
+    else .unresolved
+
+example : both.audit reviewFull =
+    [((rule 375).name, .unnecessary), ((rule 704).name, .necessary)] := by
+  have diff : [rule 375] ≠ [rule 704] := by
+    intro eq
+    exact absurd (congrArg Rule.name (List.cons.inj eq).1) (by decide)
+  have swapped : Bound (I := iface) spec [rule 704, rule 375] (floorAt 704) :=
+    (radius_bound 704).relax fun _ _ allowed a ha => by
+      rw [List.mem_singleton.mp ha]
+      exact allowed _ (List.mem_cons_self ..)
+  change [((rule 375).name, (reviewFull _ _ both).status),
+          ((rule 704).name, (reviewFull _ _ swapped).status)] = _
+  simp [reviewFull, diff, Review.status]
 
 def keepAudit := minimize (radius_bound 704) lastRule
 
