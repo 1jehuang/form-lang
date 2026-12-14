@@ -12,6 +12,7 @@ import FormLang.Sys.KServiceMailbox
 import FormLang.Architecture.ServicePilotReset
 import FormLang.Architecture.ServicePilotReturn
 import FormLang.Architecture.ServicePilotTerminal
+import FormLang.Architecture.ServicePilotWipe
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts

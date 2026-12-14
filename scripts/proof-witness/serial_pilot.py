@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import time
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'serverless'))
 import isolation
@@ -60,7 +61,7 @@ def exchange(guest, deadline, scenario):
         if guest.stdin.write(b'\x0c\x00\x00') != 3:
             raise OSError('short partial-frame write')
         return
-    if scenario == 'oversize':
+    if scenario in ('oversize', 'wipe fault'):
         if guest.stdin.write(struct.pack('<H', 269)) != 2:
             raise OSError('short serial length write')
         return
@@ -88,7 +89,9 @@ def boot(elf, scenario):
             # All requests and acks together fit in a single pipe buffer.
             os.set_blocking(guest.stdin.fileno(), False)
             exchange(guest, deadline, scenario)
-            if scenario != 'normal':
+            if scenario == 'wipe fault':
+                receipt, status = b'', 37
+            elif scenario != 'normal':
                 receipt, status = b'FORM BOOT FAIL\n', 35
             else:
                 receipt, status = b'0000000000000007 FORM BOOT DONE\n', 33
@@ -111,3 +114,18 @@ if __name__ == '__main__':
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             raise SystemExit(f'{label} boot: {exc}') from exc
     print('PASS: six UART exchanges, seven ring-3 calls. Four protocol failure boots halted.')
+
+    # Two separate negative fixtures, never change the normal pilot. Skip
+    # one STOSQ range while retaining both scans. The initialized job words
+    # make either omission observable before the failure receipt.
+    original = Path(sys.argv[1]).read_bytes()
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        for offset, count in ((0x1800a, 3072), (0x18017, 5824)):
+            image = bytearray(original)
+            if image[offset-1:offset+4] != struct.pack('<BI', 0xb9, count):
+                raise SystemExit('unexpected terminal erase count')
+            struct.pack_into('<I', image, offset, 0)
+            fixture = Path(tmp) / f'skip-{offset:x}.elf'
+            fixture.write_bytes(image)
+            boot(fixture, 'wipe fault')
+    print('PASS: both omitted erase ranges stopped before receipt with readback status 37.')

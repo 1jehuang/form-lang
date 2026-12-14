@@ -19,8 +19,9 @@ pilot_success:
 
 done:
 failed:
-    mov $fail_msg, %esi
-    mov $0x11, %ebx
+    xor %ebx, %ebx
+    jmp pilot_wipe
+    .fill 3,1,0x90
 pilot_finish:
     lodsb
     test %al, %al
@@ -45,6 +46,40 @@ pilot_putc:
     ret
 
 pilot_exit:
+    jmp pilot_wipe
+    .fill 3,1,0x90
+
+# Terminal only. Never touch a possibly damaged incoming stack. Keep the
+# two sets of paging structures intact. Wipe before the failure receipt,
+# then again at exit to include the diagnostic's own CALL return slots.
+.section .cleanup,"ax"
+pilot_wipe:
+    cli
+    cld
+    xor %eax, %eax
+    mov $dataA, %edi
+    mov $(6*4096/8), %ecx
+    rep stosq
+    mov $dataB, %edi
+    mov $(0xb600/8), %ecx
+    rep stosq
+    mov $dataA, %edi
+    mov $(6*4096/8), %ecx
+    repe scasq
+    jne wipe_failed
+    mov $dataB, %edi
+    mov $(0xb600/8), %ecx
+    repe scasq
+    jne wipe_failed
+    test %ebx, %ebx
+    jnz wipe_exit
+    mov $pilot_top, %esp
+    mov $fail_msg, %esi
+    mov $0x11, %ebx
+    jmp pilot_finish
+wipe_failed:
+    mov $0x12, %ebx
+wipe_exit:
     mov %ebx, %eax
     out %eax, $0xf4
     cli

@@ -10,6 +10,7 @@ import FormLang.Sys.KServiceMailbox
 import FormLang.Architecture.ServicePilotReset
 import FormLang.Architecture.ServicePilotReturn
 import FormLang.Architecture.ServicePilotTerminal
+import FormLang.Architecture.ServicePilotWipe
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
@@ -37,6 +38,7 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServicePilotWipe.linked, ``ServicePilotWipe.exact, ``ServicePilotWipe.verified, ``ServicePilotWipe.refuse,
     ``ServicePilotTerminal.destination, ``ServicePilotTerminal.early_timer, ``ServicePilotTerminal.terminal,
     ``ServicePilotReturn.linked, ``ServicePilotReturn.mismatch, ``ServicePilotReturn.returns,
     ``ServicePilotReset.linked, ``ServicePilotReset.enter_stack, ``ServicePilotReset.execute,

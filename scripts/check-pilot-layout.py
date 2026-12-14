@@ -23,7 +23,7 @@ PAGES = {stem + job: (4 if stem == 'job' else 1) * PAGE
          for job in 'AB' for stem in ('root', 'l3', 'l2', 'l1', 'data', 'stack', 'job')}
 PAGES['idt'] = PAGE
 REQUIRED = {
-    '.controller': 'offer release service boot_cases serial_cases'.split(),
+    '.controller': 'pilot_wipe wipe_failed wipe_exit offer release service boot_cases serial_cases'.split(),
     '.rodata': ['vectors'],
     '.text': ('gate timer_gate yield_gate exit_gate interrupt trace _start resume enter_guest form_dispatch form_reset '
               'start_service end_service pilot_success pilot_putc pilot_exit failed').split(),
@@ -147,7 +147,8 @@ def inventory(data, bits):
     for name, value in {'form_dispatch': 0x100670, 'form_reset': 0x1006c0, 'form_invoke': 0x200030,
                         'vectors': 0x100740, 'gate': 0x100125, 'idtr': 0x1010ae, 'idt': 0x102000,
                         'timer_gate': 0x100223, 'yield_gate': 0x100229, 'exit_gate': 0x100232,
-                        'trace': 0x100506, 'end_service': 0x10051d, 'failed': 0x100629,
+                        'pilot_wipe': 0x11d000, 'wipe_failed': 0x11d054, 'wipe_exit': 0x11d059,
+                        'pilot_exit': 0x100664, 'trace': 0x100506, 'end_service': 0x10051d, 'failed': 0x100629,
                         'expected_vector': 0x117000, 'pilot_sp': 0x117010, 'pilot_top': 0x11b020,
                         'interrupt': 0x100239, 'resume': 0x100337, 'current': 0x101128, 'next': 0x101130,
                         'tss': 0x1010c0, 'dataA': 0x107000, 'jobA': 0x109000,
@@ -167,7 +168,8 @@ def inventory(data, bits):
         require(address['stack' + job] == address['data' + job] + PAGE, 'noncontiguous private arena')
     require(loads[1][:2] == (0x101000, 0x2000) and len(loads[1][4]) == 0x16000,
             'unexpected KBootPages file-to-RAM mapping')
-    require(placement['.bss'][0] == 0x117000 and placement['.controller'][1] <= USER,
+    require(placement['.bss'] == (0x117000, 0x11c600) and loads[2][1] == 0x18000
+            and placement['.controller'][1] <= USER,
             'pilot outside protected range')
     # fixture.inc's 16 KiB stack ends just before the C objects. Both C
     # translation units have a local device named d, not one shared device.

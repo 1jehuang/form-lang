@@ -62,6 +62,29 @@ acknowledgement, oversized outer length, partial frame and missing release.
 The host does not patch the ELF between requests. The guest stops at window
 exhaustion. It does not renew credit or run indefinitely.
 
+## Terminal erasure
+
+The pilot now clears both arenas and job records, the supervisor stack and
+all BSS (including both devices and the packet buffer) on the `failed` and
+`pilot_exit` paths. It uses no incoming stack. The two ranges are
+[0x107000, 0x10d000) and [0x111000, 0x11c600), totaling 71,168 bytes.
+The paging structures between them are untouched. On failure the wipe and
+readback precede the failure receipt. A fresh diagnostic stack is used and
+wiped again at exit. Normal completion wipes after the receipt, before exit.
+A receipt by itself does not establish successful erasure.
+
+Two more TCG boots use separate temporary copies of the pilot, each with
+one store count set to zero. Both must stop before the failure receipt
+with debug-exit status 37, distinct from ordinary failure (35) and success
+(33). These are negative fixtures, not admitted images.
+
+`ServicePilotWipe` checks both entry jumps and the linked wipe template.
+The model decodes the range operands, proves the byte effect and rejects
+any nonzero byte in either scan. It assumes successful uninterrupted
+forward string operations on ordinary identity-mapped RAM. Faults during
+erasure, resets, CPU and device residues and physical persistence remain
+outside this guarantee. The wipe is terminal, not a per-request stack scrub.
+
 ## Which evidence applies to the actual pilot?
 
 Before QEMU starts, `check-pilot-layout.py` compares ELF64 and ELF32 load
@@ -74,9 +97,9 @@ The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
 setup, 39-byte register restore, 66 task installation bytes, 77 device
 initialization bytes, both CR3 words, all 4,096 paging entries,
 user entry and the dispatcher, reset and guest procedure bytes. It checks
-943 single-byte rejection cases, including 158 for the IDT and stubs,
+1,052 single-byte rejection cases, including 158 for the IDT and stubs,
 229 for the handler and trace, 94 for terminal guards, 141 for reset and
-85 for return. Counts include
+85 for return and 109 for terminal wipe. Counts include
 overlapping checks. Another 24 changes to initial descriptor low halves must
 be accepted because installation overwrites them. This is a file observation
 in a trusted scratch directory, not a proof that a loader will consume those exact bytes on another system.
@@ -109,7 +132,7 @@ in a trusted scratch directory, not a proof that a loader will consume those exa
   additionally require the two probe markers. A timer probe with remaining
   ticks branches to failure. `terminal` connects passing checks to reset
   and return under the stack and translation assumptions below. A failed
-  guard goes to 0x100629 without this cleanup guarantee.
+  guard goes to 0x100629 for terminal erasure instead of returning.
 * `ServicePilotReset.execute` starts after the terminal checks. Given a valid
   suspended supervisor stack, successful argument loads and the specified
   translation hits, it models the stack switch and CALL. The generated
