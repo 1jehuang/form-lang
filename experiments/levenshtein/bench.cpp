@@ -580,6 +580,7 @@ void tests() {
   }
 }
 int main(int argc, char** argv) {
+  bool exhibition = argc == 3 && string(argv[2]) == "--exhibition";
   bool search = argc == 3 && string(argv[2]) == "--native-only";
   bool compare = argc == 3 && string(argv[2]) == "--batches";
   bool lanes = argc == 3 && string(argv[2]) == "--lanes";
@@ -594,7 +595,7 @@ int main(int argc, char** argv) {
   bool windows = argc == 3 && string(argv[2]) == "--windows";
   bool fusion = argc == 3 && string(argv[2]) == "--fusion";
   bool quads = argc == 3 && string(argv[2]) == "--quads";
-  if (argc != 2 && !slide && !stagger && !frontier && !alphabet && !band && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
+  if (argc != 2 && !exhibition && !slide && !stagger && !frontier && !alphabet && !band && !profiles && !windows && !fusion && !quads && !shortcut && !search && !compare && !lanes && !streams) return 2;
   tests();
   ifstream in(argv[1]);
   Words words;
@@ -723,17 +724,20 @@ int main(int argc, char** argv) {
     bench("x86! AVX2 Myers",optimized<>,51);
     return 0;
   }
-  bench("C++ scalar",scalar<nullptr>,5);
-  bench("scalar x86-64",scalar<scalar_row>,5);
-  bench("Sys",scalar<sys_row>,5);
-  bench("asm!",scalar<asm_row>,5);
-  bench("C++ AVX2 Myers",batched<true>,31);
-  // Eleven rotations of each starting position. Same driver and call count.
+  // The public matrix measures three samples per entry. Keep longer research presets separate.
+  const int scalarCount = exhibition ? 3 : 5;
+  bench("C++ scalar",scalar<nullptr>,scalarCount);
+  bench("scalar x86-64",scalar<scalar_row>,scalarCount);
+  bench("Sys",scalar<sys_row>,scalarCount);
+  bench("asm!",scalar<asm_row>,scalarCount);
+  bench("C++ AVX2 Myers",batched<true>,exhibition ? 3 : 31);
+  // Each variant starts once per rotation.
+  const int rounds = exhibition ? 3 : 33;
   const array<string,3> names{"Sys AVX2 Myers", "asm! AVX2 Myers", "x86! AVX2 Myers"};
   const array<Runner,3> runners{optimized<sysCode>, optimized<asmCode>, optimized<>};
   array<vector<double>,3> samples;
   for (int i=0; i<3; ++i) check(runners[i](words),ref,names[i]);
-  for (int round=0; round<33; ++round) {
+  for (int round=0; round<rounds; ++round) {
     for (int j=0; j<3; ++j) {
       int i = (round+j)%3;
       samples[i].push_back(measure(names[i], runners[i]));
