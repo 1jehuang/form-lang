@@ -4,6 +4,7 @@ import FormLang.Architecture.ServicePilotTerminal
 import FormLang.Architecture.ServicePilotWipe
 import FormLang.Architecture.ServicePilotConsole
 import FormLang.Architecture.ServicePilotStart
+import FormLang.Architecture.ServicePilotEnter
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotMode
@@ -22,6 +23,11 @@ def main (args : List String) : IO Unit := do
       if boot (b.set! i (b[i]! ^^^ 1)) then
         throw (IO.userError s!"accepted mutated startup byte at {i}")
   IO.println "PASS: entry, mode switch and segments, 126 mutation controls"
+  unless ServicePilotEnter.check b do throw (IO.userError "unexpected guest staging")
+  for i in [0x140f:0x1506] do
+    if ServicePilotEnter.check (b.set! i (b[i]! ^^^ 1)) then
+      throw (IO.userError s!"accepted mutated staging byte at {i}")
+  IO.println "PASS: guest staging through resume jump, 247 mutation controls"
   unless ServicePilotStart.check b do throw (IO.userError "unexpected supervisor routing")
   for (start,stop) in [(0x13a7,0x13d6),(0x13da,0x13f3),(0x13f7,0x140f),(0x15f9,0x1601),
       (0x19009,0x19029)] do

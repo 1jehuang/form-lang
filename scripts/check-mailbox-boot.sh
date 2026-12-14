@@ -14,6 +14,7 @@ lake build FormLang.Backend.X64 FormLang.Sys.KGuest FormLang.Sys.KScrub FormLang
     FormLang.Architecture.ServicePilotWipe \
     FormLang.Architecture.ServicePilotConsole \
     FormLang.Architecture.ServicePilotStart \
+    FormLang.Architecture.ServicePilotEnter \
     FormLang.Architecture.ServicePilotHandler \
     FormLang.Architecture.ServicePilotIDT \
     FormLang.Architecture.ServicePilotMode \
