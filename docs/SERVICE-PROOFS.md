@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 271 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 278 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
@@ -100,6 +100,13 @@ The gate also audits four interfaces. They are not yet one persistent x86 loop:
   packet is selected within two ticks even if the peer immediately refills.
   This adds one retained priority bit. It cannot unblock a shared FIFO or
   guarantee an interrupt, a device transfer, or a deadline in real time.
+* `KServiceABI.advance` carries seven unsigned 64-bit values and the priority
+  bit across deliveries. A producer reports overflow instead of truncating to
+  268 bytes. Overflow spends a slot but leaves the account bank unchanged.
+  Reply bytes are (tag, value): 0 rejected, 1 cancelled, 2 invalid, 3 result.
+  Only results may carry a nonzero value. The channel is separate. The proof
+  covers logical words and completed deliveries, not a C struct, atomic
+  device transactions or resistance to rollback of the retained state.
 
 See the [standalone boundary](STANDALONE-BOUNDARY.md) for the actual boot-only
 image, offline regression and remaining host responsibilities.
