@@ -15,7 +15,7 @@ def silent : Hook :=
 def peer (b : ByteArray) (z : XSt) :=
   ServiceExitGate.supervisor (BootExitContext.kernel b true) (reload service z)
 
-theorem invoke {b i u} (cert : PairedImage.accept b) (h : Initial i u)
+private theorem invoke {b i u} (cert : PairedImage.accept b) (h : Initial i u)
     (s : XSt) (gf : Nat → Nat) :
     BootIDT.invoke b 128 true s i (BootTSS.setStack (BootTSS.planned b i) (afterInt u)) gf =
       some (install s i (BootGate.trap .yield (afterInt u) gf)) :=
@@ -24,7 +24,7 @@ theorem invoke {b i u} (cert : PairedImage.accept b) (h : Initial i u)
       cert h.cs (BootTSS.stack cert (BootTSS.selected cert i) (afterInt u)).1 s .yield gf)
 
 /-- A live dispatch republishes its own token. Its other RAM effects are limited
- to the result and wrapper stack, including CALL, RET and reload. -/
+to the result and wrapper stack, including CALL, RET and reload. -/
 theorem published {i y z} (ready : Ready y i true)
     (path : XSteps Dispatch.program 0 (issue service y) 24 z 22) :
     (reload service z).m.mem (8*slot i) = token i ∧
@@ -47,7 +47,7 @@ theorem published {i y z} (ready : Ready y i true)
     simp only [X86.upd,ite_eq_right res,ite_eq_right job,
       ite_eq_right (show p ≠ BootWrapped.stack i by omega)]
 
-theorem untouched (s : XSt) (i : Bool) (t : Trap) (p : Nat)
+private theorem untouched (s : XSt) (i : Bool) (t : Trap) (p : Nat)
     (ne : p ≠ current) (outside : p < frame i ∨ frame i+168 < p) :
     (install s i t).m.mem p = s.m.mem p := by
   have sep (n) (hn : n ≤ 48) : p ≠ frame i + 120 + n := by omega
@@ -72,7 +72,7 @@ private theorem suffix {b u gf x} (cert : PairedImage.accept b) (h : Initial fal
   rw [field,eq]
   rw [untouched _ _ _ _ (by omega) (by omega)]; rfl
 
-theorem preserved {i x y z retire} (inc : Incoming x i)
+private theorem preserved {i x y z retire} (inc : Incoming x i)
     (irq : x.m.mem (x.r RSP) = 128) (live : decision x i = true)
     (handled : handler silent retire x = some y)
     (path : XSteps Dispatch.program 0 (issue service y) 24 z 22) :
