@@ -43,6 +43,12 @@ def main (args : List String) : IO Unit := do
     if ServicePilotReturn.check (b.set! i (b[i]! ^^^ 1)) then
       throw (IO.userError s!"accepted mutated cleanup or return at {i}")
   IO.println "PASS: arena scan, frame erase and caller return, 85 mutation controls"
+  unless ServicePilotReset.initialCheck b do throw (IO.userError "unexpected initial reset setup")
+  for (start,stop) in [(0x1116,0x111b),(0x1383,0x13a7)] do
+    for i in [start:stop] do
+      if ServicePilotReset.initialCheck (b.set! i (b[i]! ^^^ 1)) then
+        throw (IO.userError s!"accepted mutated initial reset at {i}")
+  IO.println "PASS: startup service and initial reset CALL, 41 mutation controls"
   unless ServicePilotReset.check b do throw (IO.userError "unexpected reset setup or routine")
   for (start,stop) in [(0x157b,0x15a4),(0x16c0,0x1724)] do
     for i in [start:stop] do

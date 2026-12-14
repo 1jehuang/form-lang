@@ -51,6 +51,7 @@ run_meta do
     ``ServicePilotWipe.linked, ``ServicePilotWipe.exact, ``ServicePilotWipe.verified, ``ServicePilotWipe.refuse,
     ``ServicePilotTerminal.destination, ``ServicePilotTerminal.early_timer, ``ServicePilotTerminal.terminal,
     ``ServicePilotReturn.linked, ``ServicePilotReturn.mismatch, ``ServicePilotReturn.returns,
+    ``ServicePilotReset.initial_sites, ``ServicePilotReset.initial_reset,
     ``ServicePilotReset.linked, ``ServicePilotReset.enter_stack, ``ServicePilotReset.execute,
     ``ServicePilotHandler.pushes, ``ServicePilotHandler.incoming, ``ServicePilotHandler.delivered,
     ``ServicePilotHandler.tick, ``ServicePilotHandler.mismatch, ``ServicePilotHandler.normal_exit,
