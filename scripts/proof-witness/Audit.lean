@@ -34,6 +34,7 @@ import FormLang.Architecture.ServicePilotEnterDepth
 import FormLang.Architecture.ServicePilotPopXlate
 import FormLang.Architecture.ServicePilotXlateBridge
 import FormLang.Architecture.ServicePilotStoreTargets
+import FormLang.Architecture.ServicePilotXlateChain
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -125,6 +126,7 @@ run_meta do
     ``ServicePilotStoreTargets.endService_targets, ``ServicePilotStoreTargets.endService_operands, ``ServicePilotStoreTargets.endService_reset,
     ``ServicePilotStoreTargets.ctrl_pinned, ``ServicePilotStoreTargets.ctrl_image, ``ServicePilotStoreTargets.mailbox_device, ``ServicePilotStoreTargets.ctrl_mailbox,
     ``ServicePilotStoreTargets.ctrl_staging, ``ServicePilotStoreTargets.controller_reset, ``ServicePilotStoreTargets.locals_apart,
+    ``ServicePilotXlateChain.slot_eq, ``ServicePilotXlateChain.walkL_tables, ``ServicePilotXlateChain.slot_page, ``ServicePilotXlateChain.first, ``ServicePilotXlateChain.hit, ``ServicePilotXlateChain.seq_succ, ``ServicePilotXlateChain.xlate_seq, ``ServicePilotXlateChain.tables_seq, ``ServicePilotXlateChain.cr3_seq, ``ServicePilotXlateChain.seqTr_slot, ``ServicePilotXlateChain.restoreS_eq_X, ``ServicePilotXlateChain.ready,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
