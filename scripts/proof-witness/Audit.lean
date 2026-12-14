@@ -18,6 +18,7 @@ import FormLang.Architecture.ServicePilotDenied
 import FormLang.Architecture.ServicePilotTlb
 import FormLang.Architecture.ServicePilotTlbReuse
 import FormLang.Architecture.ServicePilotTlbProject
+import FormLang.Architecture.ServicePilotTableBridge
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -66,6 +67,11 @@ run_meta do
     ``ServicePilotTlbProject.initial_restaged_ready,
     ``ServicePilotTlbProject.store_lands, ``ServicePilotTlbProject.store_frame,
     ``ServicePilotTlbProject.switched_store, ``ServicePilotTlbProject.switched_store_keeps_outgoing,
+    ``ServicePilotTableBridge.bridge_table, ``ServicePilotTableBridge.bridge_private,
+    ``ServicePilotTableBridge.norm_ready, ``ServicePilotTableBridge.bridge_witness,
+    ``ServicePilotTableBridge.reuse_byteTables, ``ServicePilotTableBridge.byteTables_image,
+    ``ServicePilotTableBridge.load_word, ``ServicePilotTableBridge.load_byte,
+    ``ServicePilotTableBridge.switched_store,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
