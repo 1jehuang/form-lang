@@ -15,7 +15,7 @@ def silent : Hook :=
 def peer (b : ByteArray) (z : XSt) :=
   ServiceExitGate.supervisor (BootExitContext.kernel b true) (reload service z)
 
-private theorem invoke {b i u} (cert : PairedImage.accept b) (h : Initial i u)
+theorem invoke {b i u} (cert : PairedImage.accept b) (h : Initial i u)
     (s : XSt) (gf : Nat → Nat) :
     BootIDT.invoke b 128 true s i (BootTSS.setStack (BootTSS.planned b i) (afterInt u)) gf =
       some (install s i (BootGate.trap .yield (afterInt u) gf)) :=
@@ -23,33 +23,31 @@ private theorem invoke {b i u} (cert : PairedImage.accept b) (h : Initial i u)
     (BootGate.run_correct (u := BootTSS.setStack (BootTSS.planned b i) (afterInt u))
       cert h.cs (BootTSS.stack cert (BootTSS.selected cert i) (afterInt u)).1 s .yield gf)
 
-/-- The native dispatcher rewrites A's own slot with its live token. The
-entire suffix containing B's job record survives (including RET and reload). -/
-private theorem published {y z} (ready : Ready y false true)
+/-- A live dispatch republishes its own token. Its other RAM effects are limited
+ to the result and wrapper stack, including CALL, RET and reload. -/
+theorem published {i y z} (ready : Ready y i true)
     (path : XSteps Dispatch.program 0 (issue service y) 24 z 22) :
-    (reload service z).m.mem (8*slot false) = token false ∧
-    ∀ d, (reload service z).m.mem (token true+d) = y.m.mem (token true+d) := by
+    (reload service z).m.mem (8*slot i) = token i ∧
+    ∀ p, (p < BootWrapped.stack i - 48 ∨ BootWrapped.stack i + 8 ≤ p) →
+      p ≠ 8*slot i → p ≠ 8*result → (reload service z).m.mem p = y.m.mem p := by
   obtain ⟨args,en,sv,_,mem,read⟩ := BootCallSite.prepare ready
   have sp := (issued ready).2.1
   generalize issue service y = s at args en sv mem read sp path
   obtain ⟨v,run,stop,_,_,_,_,out,hits⟩ := Dispatch.Low.wrapped en _ sv
   obtain ⟨rfl,_⟩ := ret_det stop path run
-  have cur : s.r 7 = slot false := args.1
-  have val : s.r 2 = token false := args.2.2.1
+  have cur : s.r 7 = slot i := args.1
+  have val : s.r 2 = token i := args.2.2.1
   have dest : s.r 1 = result := args.2.2.2
   rw [BootRestore.reload_memory (c := service) (z := z) (hits _ _ read)]
   constructor
-  · rw [out _ (by unfold Dispatch.Low.Outside; rw [sp]; decide),Dispatch.Low.writes,cur,dest,val]
-    simp only [X86.upd,ite_eq_right (show 8*slot false ≠ 8*result by decide),ite_true]
-  · intro d
-    have bounds : BootWrapped.stack false + 8 ≤ token true ∧ 8*slot false < token true ∧
-        8*result < token true := by decide
-    rw [out _ (by unfold Dispatch.Low.Outside; rw [sp]; omega),Dispatch.Low.writes,cur,dest,mem]
-    simp only [X86.upd,ite_eq_right (show token true+d ≠ 8*result by omega),
-      ite_eq_right (show token true+d ≠ 8*slot false by omega),
-      ite_eq_right (show token true+d ≠ BootWrapped.stack false by omega)]
+  · rw [out _ (by unfold Dispatch.Low.Outside; rw [sp]; cases i <;> decide),Dispatch.Low.writes,cur,dest,val]
+    simp only [X86.upd,ite_eq_right (show 8*slot i ≠ 8*result by cases i <;> decide),ite_true]
+  · intro p away job res
+    rw [out _ (by unfold Dispatch.Low.Outside; rw [sp]; exact away),Dispatch.Low.writes,cur,dest,mem]
+    simp only [X86.upd,ite_eq_right res,ite_eq_right job,
+      ite_eq_right (show p ≠ BootWrapped.stack i by omega)]
 
-private theorem untouched (s : XSt) (i : Bool) (t : Trap) (p : Nat)
+theorem untouched (s : XSt) (i : Bool) (t : Trap) (p : Nat)
     (ne : p ≠ current) (outside : p < frame i ∨ frame i+168 < p) :
     (install s i t).m.mem p = s.m.mem p := by
   have sep (n) (hn : n ≤ 48) : p ≠ frame i + 120 + n := by omega
@@ -74,7 +72,7 @@ private theorem suffix {b u gf x} (cert : PairedImage.accept b) (h : Initial fal
   rw [field,eq]
   rw [untouched _ _ _ _ (by omega) (by omega)]; rfl
 
-private theorem preserved {i x y z retire} (inc : Incoming x i)
+theorem preserved {i x y z retire} (inc : Incoming x i)
     (irq : x.m.mem (x.r RSP) = 128) (live : decision x i = true)
     (handled : handler silent retire x = some y)
     (path : XSteps Dispatch.program 0 (issue service y) 24 z 22) :
@@ -168,8 +166,11 @@ theorem roundtrip {b uart} (ok : ServiceCapstone.check b = some uart)
     runB,initB,fetchB⟩ := ServiceStart.first ok frames scratch gf silent retire (fun _ _ _ => rfl)
   obtain ⟨irq,high⟩ := suffix cert initA invokeA inc
   obtain ⟨bypass,mem,ready,first⟩ := preserved inc irq live handled path
-  obtain ⟨slotA,record⟩ := published ready path
-  rw [mem] at record
+  obtain ⟨slotA,rest⟩ := published ready path
+  have record (d : Nat) : (reload service z).m.mem (token true+d) = (save x).m.mem (token true+d) := by
+    have bounds : BootWrapped.stack false + 8 ≤ token true ∧ 8*slot false < token true ∧
+        8*result < token true := by decide
+    rw [rest _ (by omega) (by omega) (by omega),mem]
   have ctx : ServiceExitGate.ContextAt b true (peer b z) :=
     BootExitContext.from_record (v := reload service z) valid (fun d => (record d).trans (high d))
   obtain ⟨x',invokeB,inc',live',irq',slot',middle⟩ := second cert initB ctx slotA gf
