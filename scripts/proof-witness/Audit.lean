@@ -7,6 +7,14 @@ import FormLang.Sys.KServiceSession
 import FormLang.Sys.KServiceAdmission
 import FormLang.Sys.KServicePrefix
 import FormLang.Sys.KServiceMailbox
+import FormLang.Architecture.ServicePilotCode
+import FormLang.Sys.KServiceWordImage
+import FormLang.Sys.KServiceDeviceImage
+import FormLang.Sys.KServiceAckWire
+import FormLang.Sys.KServiceStream
+import FormLang.Sys.KServicePacketAccess
+import FormLang.Architecture.ServicePilotFrame
+import FormLang.Architecture.ServicePilotRestore
 import FormLang.Architecture.ServiceTimerChain
 import FormLang.Sys.KServiceFraming
 import FormLang.Sys.KServiceMailboxProgress
@@ -23,6 +31,30 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServicePilotCode.linked, ``ServicePilotCode.user,
+    ``KServiceWordImage.encode_length, ``KServiceWordImage.roundtrip,
+    ``KServiceWordImage.canonical, ``KServiceWordImage.injective,
+    ``KServiceDeviceImage.encode_length, ``KServiceDeviceImage.roundtrip,
+    ``KServiceDeviceImage.canonical, ``KServiceDeviceImage.history,
+    ``KServiceDeviceImage.fail_stop,
+    ``KServiceAckWire.credit_invariant, ``KServiceAckWire.exact_reply,
+    ``KServiceAckWire.reject_overflow, ``KServiceAckWire.serial_iff,
+    ``KServiceAckWire.read_frame, ``KServiceAckWire.echo_exact,
+    ``KServiceAckWire.stale_echo,
+    ``KServiceStream.delivery,
+    ``KServicePacketAccess.Path.parsed_length, ``KServicePacketAccess.Path.header_bounds,
+    ``KServicePacketAccess.Path.copy_exact, ``KServicePacketAccess.Path.writes_exact,
+    ``KServicePacketAccess.Path.writes_bound, ``KServicePacketAccess.Path.reads_bound,
+    ``KServicePacketAccess.Path.reads_exact, ``KServicePacketAccess.Path.zero_copy,
+    ``KServicePacketAccess.Path.no_stage, ``KServicePacketAccess.Path.invalid_outer,
+    ``KServicePacketAccess.Path.mismatch, ``KServicePacketAccess.Path.invalid_flag,
+    ``KServicePacketAccess.Path.parsed_no_stage, ``KServicePacketAccess.Path.scans_bound,
+    ``KServicePacketAccess.Path.clean_scan, ``KServicePacketAccess.decoded_length,
+    ``KServicePacketAccess.decoded_path,
+    ``ServicePilotFrame.slots, ``ServicePilotFrame.restore,
+    ``ServicePilotFrame.Initial.project, ``ServicePilotFrame.Initial.trap,
+    ``ServicePilotRestore.sites, ``ServicePilotRestore.returns,
+    ``ServicePilotRestore.protected_region,
     ``ServiceTimerChain.wrapper, ``ServiceTimerChain.Chain.link,
     ``ServiceTimerChain.Chain.dispatch, ``ServiceTimerChain.Chain.timers,
     ``ServiceTimerChain.Chain.fits, ``ServiceTimerChain.startFits,

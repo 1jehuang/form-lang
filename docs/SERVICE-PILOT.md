@@ -2,7 +2,7 @@
 
 This fixture is separate from `paired.elf`. It tests whether one protected
 controller can accept fresh work and reuse a private user arena without a
-new loader invocation. It is **not** a release image. Neither the 335-root
+new loader invocation. It is **not** a release image. Neither the 378-root
 [proof gate](SERVICE-PROOFS.md) nor the original paired image pin certifies
 this fixture. No shipped command uses the pilot.
 
@@ -22,7 +22,11 @@ The native test executes freshly generated guest and reset objects **on the
 host**. It rejects unresolved symbols in the freestanding combined object.
 The hosted replay driver compares 1,452 events across three histories against
 Lean `KServiceMailbox.act`, checking words, tags, ready payloads, retained
-slots, zero padding and the private arena. A modified oracle must fail.
+slots, zero padding and the private arena. It compares every byte of the
+606-byte retained prefix (64 control bytes and two 271-byte slots) with
+`KServiceDeviceImage.encode`. Two alignment bytes and the 256-word execution
+arena are excluded from the encoding. Corrupted credit and slack controls
+must fail. Canonical encoding is not an integrity check against rollback.
 Separate stub controls inject malformed guest returns and incomplete reset.
 These are observations, not a proof of the C compiler or reset implementation.
 
@@ -58,6 +62,35 @@ acknowledgement, oversized outer length, partial frame and missing release.
 The host does not patch the ELF between requests. The guest stops at window
 exhaustion. It does not renew credit or run indefinitely.
 
+## Which evidence applies to the actual pilot?
+
+Before QEMU starts, `check-pilot-layout.py` compares ELF64 and ELF32 load
+contents and zero-fill, segment placement, entry, symbol addresses, and
+storage extents. The controller has its own supervisor segment so that
+the paired proof addresses do not drift as C code grows. The slot-A data,
+stack and job begin at 0x107000, 0x108000 and 0x109000 respectively.
+
+The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
+setup, 39-byte register restore, both CR3 words, all 4,096 paging entries,
+user entry and the dispatcher, reset and guest procedure bytes. It checks
+93 single-byte mutations in memory. The boot test fails on any unexpected
+acceptance. This is a file observation in a trusted scratch directory, not a
+proof that a loader will consume those exact bytes on another system.
+
+* `ServicePilotFrame` models successful, disjoint bulk copies and explicit
+  frame stores. `ServicePilotRestore.returns` gives the register and IRET
+  state for matching restore bytes. The setup bytes are pinned, not executed
+  by that theorem.
+* `ServicePilotRestore.protected_region` excludes successful modeled user
+  walks into [0x117000, 0x200000), containing the controller and mailbox
+  storage. This is not proof of dynamic translation or fault handling.
+* `ServicePilotCode.linked` ties the three procedures to the registered
+  encoders at pilot offsets. The surrounding call paths are not verified.
+* `KServicePacketAccess` proves index bounds in a Lean model of dispatch.
+  `KServiceStream` and `KServiceAckWire` cover a buffered exchange and echo
+  under serialized ownership. These are not proofs of actual C accesses,
+  UART delivery, or processor store ordering.
+
 ## Trust boundary
 
 The pilot trusts a serialized supervisor, its C and assembly, a working boot
@@ -65,8 +98,10 @@ loader, memory mappings, a single peer and the emulator. The supervisor's
 mailbox and registers are not a proven physical implementation of Lean values.
 The test has no authentication, durable commit, crash recovery, reset replay
 protection, proof of all memory accesses, or timing isolation. The transfer
-loop limits status reads per byte, not elapsed time. The final diagnostic
-console still depends on UART readiness. Host deadlines are not kernel proofs.
+loop and final diagnostic each limit status reads per byte, not elapsed time.
+The serial wrapper clears its private buffer and device record on ordinary
+and protocol-error returns. This does not cover traps that bypass the wrapper,
+supervisor stack contents, or hardware reset. Host deadlines are not kernel proofs.
 See [observers](SERVICE-OBSERVERS.md), [physical blockers](SERVICE-PLATFORM.md)
 and [the paired image boundary](STANDALONE-BOUNDARY.md) before comparing
 this evidence to a release requirement.

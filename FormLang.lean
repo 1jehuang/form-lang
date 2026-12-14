@@ -9,6 +9,14 @@ import FormLang.Sys.KServicePump
 import FormLang.Sys.KServiceArbiter
 import FormLang.Sys.KServiceABI
 import FormLang.Sys.KServiceMailbox
+import FormLang.Architecture.ServicePilotCode
+import FormLang.Sys.KServiceWordImage
+import FormLang.Sys.KServiceDeviceImage
+import FormLang.Sys.KServiceAckWire
+import FormLang.Sys.KServiceStream
+import FormLang.Sys.KServicePacketAccess
+import FormLang.Architecture.ServicePilotFrame
+import FormLang.Architecture.ServicePilotRestore
 import FormLang.Architecture.ServiceTimerChain
 import FormLang.Sys.KServiceFraming
 import FormLang.Sys.KServiceMailboxProgress

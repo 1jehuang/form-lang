@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 335 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 378 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
@@ -138,7 +138,10 @@ The gate also audits the following interfaces. They are not yet one persistent x
   including its little-endian length. Oversize is terminal after the header.
 
 For the separate executable checks see the [mailbox pilot](SERVICE-PILOT.md).
-The proof gate does not cover the pilot's C, assembly or linked bytes.
+The proof gate includes theorems about the pilot's saved frame, restore
+slice, procedure bytes and successful user page walks. Only the separate
+boot test checks those predicates on a freshly linked pilot. This does not
+verify the C compiler, the complete assembly, or continuous guest execution.
 
 See the [standalone boundary](STANDALONE-BOUNDARY.md) for the actual boot-only
 image, offline regression and remaining host responsibilities.

@@ -53,3 +53,7 @@ pilot_exit:
 .section .rodata
 done_msg: .asciz " FORM BOOT DONE\n"
 fail_msg: .asciz "FORM BOOT FAIL\n"
+
+# Reserve the original paired console's space before GDT/TSS placement.
+.data
+.skip 112

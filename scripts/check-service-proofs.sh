@@ -11,6 +11,14 @@ lake build FormLang.Architecture.ServiceLoader \
     FormLang.Sys.KServiceSession \
     FormLang.Sys.KServiceAdmission FormLang.Sys.KServicePrefix \
     FormLang.Sys.KServiceMailbox \
+    FormLang.Architecture.ServicePilotCode \
+    FormLang.Sys.KServiceWordImage \
+    FormLang.Sys.KServiceDeviceImage \
+    FormLang.Sys.KServiceAckWire \
+    FormLang.Sys.KServiceStream \
+    FormLang.Sys.KServicePacketAccess \
+    FormLang.Architecture.ServicePilotFrame \
+    FormLang.Architecture.ServicePilotRestore \
     FormLang.Architecture.ServiceTimerChain \
     FormLang.Sys.KServiceFraming \
     FormLang.Sys.KServiceMailboxProgress \

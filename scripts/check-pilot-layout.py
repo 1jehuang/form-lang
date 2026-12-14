@@ -16,16 +16,18 @@ MULTIBOOT = struct.pack('<III', MAGIC, 0, (-MAGIC) & 0xffffffff)
 LAYOUT = (
     (('.multiboot', 1, 2), ('.text', 1, 6), ('.rodata', 1, 2)),
     (('.data', 1, 3), ('.bss', 8, 3)),
+    (('.controller', 1, 6),),
     (('.user', 1, 6),),
 )
 PAGES = {stem + job: (4 if stem == 'job' else 1) * PAGE
          for job in 'AB' for stem in ('root', 'l3', 'l2', 'l1', 'data', 'stack', 'job')}
 PAGES['idt'] = PAGE
 REQUIRED = {
-    '.text': ('_start enter_guest form_dispatch form_reset offer release service boot_cases serial_cases '
+    '.controller': 'offer release service boot_cases serial_cases'.split(),
+    '.text': ('_start resume enter_guest form_dispatch form_reset '
               'start_service end_service pilot_success pilot_putc pilot_exit failed').split(),
     '.user': 'user_entry fault_probe timer_probe form_invoke'.split(),
-    '.data': PAGES,
+    '.data': [*PAGES, 'current', 'next', 'tss'],
     '.bss': ('expected_vector', 'pilot_sp', 'pilot_calls', 'pilot_top', 'packet'),
 }
 
@@ -67,8 +69,9 @@ def inventory(data, bits):
                 and 0 < filesz <= memsz and va + memsz <= USER + PAGE, 'bad PT_LOAD bounds')
         require(not loads or loads[-1][0] + loads[-1][2] <= va, 'overlapping PT_LOAD')
         loads.append((va, off, memsz, perm, block(off, filesz)))
-    require([load[3] for load in loads] == [5, 6, 5] and loads[0][0] == BASE
-            and loads[2][0] == USER, 'expected supervisor RX/RW then user RX')
+    require([load[3] for load in loads] == [5, 6, 5, 5] and loads[0][0] == BASE
+            and loads[0][1] == PAGE and loads[3][0] == USER,
+            'expected supervisor RX/RW/RX then user RX')
 
     sections = list(records('<II4QIIQQ' if wide else '<10I', sh, sn, ss))
 
@@ -138,7 +141,15 @@ def inventory(data, bits):
     address = {name: fields[0] for name, fields in symbols.items()}
     require(entry == address['_start'] == placement['.text'][0] and address['user_entry'] == USER,
             'bad entry point')
-    for sec in ('.text', '.user'):
+    # ServicePilotFrame / BootPair placement and PairedImage.resumeSetup.
+    require(loads[3][1] == 0x19000, 'unexpected user code file mapping')
+    for name, value in {'form_dispatch': 0x100670, 'form_reset': 0x1006c0, 'form_invoke': 0x200030,
+                        'resume': 0x100337, 'current': 0x101128, 'next': 0x101130,
+                        'tss': 0x1010c0, 'dataA': 0x107000, 'jobA': 0x109000,
+                        'dataB': 0x111000, 'jobB': 0x113000}.items():
+        require(address[name] == value, f'paired placement mismatch for {name}')
+    require(placement['.text'][1] >= 0x100383, 'restore is outside supervisor text')
+    for sec in ('.text', '.controller', '.user'):
         end = placement[sec][0]
         for name in sorted(REQUIRED[sec], key=address.get):
             require(address[name] >= end, f'overlapping code symbol {name}')
@@ -149,13 +160,18 @@ def inventory(data, bits):
         end = address[name] + PAGES[name]
     for job in 'AB':
         require(address['stack' + job] == address['data' + job] + PAGE, 'noncontiguous private arena')
+    require(loads[1][:2] == (0x101000, 0x2000) and len(loads[1][4]) == 0x16000,
+            'unexpected KBootPages file-to-RAM mapping')
+    require(placement['.bss'][0] == 0x117000 and placement['.controller'][1] <= USER,
+            'pilot outside protected range')
     # fixture.inc's 16 KiB stack ends just before the C objects. Both C
     # translation units have a local device named d, not one shared device.
     require(address['expected_vector'] + 8 <= address['pilot_sp']
             and address['pilot_sp'] + 8 == address['pilot_calls']
             and address['pilot_calls'] + 8 + 16384 == address['pilot_top']
             and address['pilot_top'] % 16 == 0, 'bad pilot stack layout')
-    require(len(devices) == 2 and symbols['packet'][1] == 268, 'missing device or packet storage')
+    require(len(devices) == 2 and all(size == 608 + 256 * 8 and addr % 8 == 0
+            for addr, size in devices) and symbols['packet'][1] == 268, 'bad device or packet storage')
     end = address['pilot_top']
     for addr, size in sorted(devices + [symbols['packet'][:2]]):
         require(end <= addr and size and addr + size <= placement['.bss'][1], 'bad C storage layout')
