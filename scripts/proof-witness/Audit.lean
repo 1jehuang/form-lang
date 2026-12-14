@@ -4,6 +4,8 @@ import FormLang.Architecture.ServiceLoader
 import FormLang.Architecture.ServiceReuse
 import FormLang.Architecture.ServicePreempt
 import FormLang.Sys.KServiceSession
+import FormLang.Sys.KServiceAdmission
+import FormLang.Sys.KServicePrefix
 import FormLang.Architecture.BootInputWitness
 
 open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
@@ -22,6 +24,9 @@ run_meta do
     ``KServiceSession.Step.total, ``KServiceSession.Step.refines, ``KServiceSession.Step.malformed_unchanged,
     ``KServiceSession.Step.valid, ``KServiceSession.Step.rejected_unchanged, ``KServiceSession.Run.total,
     ``KServiceSession.Run.final_bank, ``KServiceSession.Run.encoded, ``KServiceSession.noninterference,
+    ``KServiceSession.Run.split_append, ``KServiceSession.Run.stale_after, ``KServiceSession.Run.no_replay,
+    ``KServiceAdmission.accounting, ``KServiceAdmission.stopped, ``KServiceAdmission.append,
+    ``KServiceAdmission.owners, ``KServiceAdmission.receipts,
     ``KServiceLedger.bank_append, ``KServiceLedger.final_account, ``KServiceLedger.frame,
     ``KServiceLedger.prefix_conservation, ``KServiceLedger.rejected_unchanged, ``KServiceLedger.stale_after,
     ``KServiceLedger.no_replay, ``KServiceLedger.empty_free, ``KService.Wire.decode_encode,

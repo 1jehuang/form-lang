@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 251 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 259 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
@@ -77,6 +77,14 @@ The gate also audits four interfaces. They are not yet one persistent x86 loop:
   packets leave the bank unchanged. The caller still supplies authenticated
   ownership, private staging, retained state and owner-only response routing.
   Empty calls consume an epoch but no byte fuel. This is not a rate limiter.
+* `KServicePrefix` splits a session at any frame boundary and proves replay
+  rejection across intervening traffic, including malformed frames, as long
+  as the bank is retained. It does not protect against snapshot rollback.
+* `KServiceAdmission` bounds a window of attempts independently of byte fuel.
+  Each admitted frame costs one global and one owner slot before decoding,
+  including malformed frames. Chunking preserves the result. The first
+  exhausted owner blocks the suffix, so fairness, physical buffer limits,
+  credit renewal and integration into the boot image remain open.
 
 See the [standalone boundary](STANDALONE-BOUNDARY.md) for the actual boot-only
 image, offline regression and remaining host responsibilities.

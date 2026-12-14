@@ -9,6 +9,7 @@ lake build FormLang.Architecture.ServiceLoader \
     FormLang.Architecture.ServiceReuse \
     FormLang.Architecture.ServicePreempt \
     FormLang.Sys.KServiceSession \
+    FormLang.Sys.KServiceAdmission FormLang.Sys.KServicePrefix \
     FormLang.Architecture.BootInputWitness >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
 lake env lean scripts/proof-witness/Audit.lean
 if (( $# )); then
