@@ -5,6 +5,35 @@ Allow sharing across pairs and any algorithm. The video run `14e9ec22f10c`
 used these lengths. The measurements in [REPORT.md](REPORT.md) describe one
 input, not the worst case. Neither chart assumes Myers.
 
+## 0. Specification only (Lean checked)
+
+Keep only the known lengths, arbitrary byte contents and the exact sum of
+unordered distances. Any answer from which this sum can be recovered also
+qualifies. No evaluation model, storage limits, instruction vocabulary,
+branching restrictions, or requirement to materialize individual scores.
+
+```text
+Worst-case minimum number of fixed byte positions determining the answer
+Lower   ████████████████████████████  9,687
+Upper   ████████████████████████████  9,687
+Unrestricted operations                no fixed unit
+```
+
+[MatrixReads.certificate72](../../../FormLang/Experiments/MatrixReads.lean)
+quantifies over any answer function and decoder. On zero input every pair is
+at its length-difference minimum. Changing any one byte to 1 increases at
+least one distance and cannot decrease another, so even the sum changes.
+Fixing every position trivially suffices. This counts original coordinates,
+not bits of compressed information, reads, or time. The checksum-only
+contract is a deliberate relaxation, not a claim about benchmark admission.
+
+[MatrixEscape.escape72](../../../FormLang/Experiments/MatrixEscape.lean)
+refutes carrying the scalar floor to arbitrary operations: if one primitive
+can consume two whole words and return their distance, 2,556 primitives
+suffice even for the full matrix. Fan-out, routing and zero are free here.
+This changes several assumptions together, not a proof that any one is
+individually essential. It hides work inside primitives, not a CPU speedup.
+
 ## 1. Adaptive input queries (Lean checked)
 
 ```text
@@ -119,7 +148,7 @@ From the checkout root with the [pinned input](../README.md):
 ```sh
 lake build FormLang.Experiments.MyersSkew
 lake build FormLang.Experiments.MatrixReads
-scripts/check-proof.py FormLang/Experiments/Matrix{Cell,Band,Sensitivity,Circuit}.lean
+scripts/check-proof.py FormLang/Experiments/Matrix{Reads,Escape,Cell,Band,Sensitivity,Circuit}.lean
 python3 -m unittest discover -s experiments/levenshtein/gap -p test_matrix_bounds.py
 python3 experiments/levenshtein/gap/matrix_bounds.py levenshtein-words.txt
 ```
