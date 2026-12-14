@@ -101,8 +101,8 @@ theorem caller_ready {b m} (ok : PairedImage.accept b) : Ready (caller b m) fals
   · exact hit_frame read
   · exact hit_frame tr.dest
 
-theorem live_after_irq {b uart a} (ok : ServiceCapstone.check b = some uart)
-    (e : ExitAt b false a) (init : e.x = BootExitContext.user b false) :
+theorem still_live {b uart a} (ok : ServiceCapstone.check b = some uart)
+    (e : ExitAt b false a) (init : e.x.m.mem (8*slot true) = token true) :
     a.m.mem (8 * slot true) = token true := by
   obtain ⟨valid,shim,_⟩ := ServicePolicy.admission_iff.mp (ServiceCapstone.accepted ok).1
   have cert := (gate valid).1
@@ -113,11 +113,17 @@ theorem live_after_irq {b uart a} (ok : ServiceCapstone.check b = some uart)
     (BootTSS.stack cert (BootTSS.selected cert false) e.user).1] at hit
   have eq := Option.some.inj (e.entered.symm.trans hit)
   have kept := BootSecondEntry.above_stack valid shim e.start e.shim e.path (8*slot true) (by decide)
-  rw [init] at kept
-  have raw : s.m.mem (8*slot true) = token true :=
-    kept.trans ((PairedImage.initialization cert (fun _ => 0)).1 true)
+  have raw : s.m.mem (8*slot true) = token true := kept.trans init
   rw [eq]
   exact Eq.trans (b := s.m.mem (8*slot true)) (by rfl) raw
+
+theorem live_after_irq {b uart a} (ok : ServiceCapstone.check b = some uart)
+    (e : ExitAt b false a) (init : e.x = BootExitContext.user b false) :
+    a.m.mem (8 * slot true) = token true := by
+  apply still_live ok e
+  rw [init]
+  have cert := (gate (ServicePolicy.admission_iff.mp (ServiceCapstone.accepted ok).1).1).1
+  exact (PairedImage.initialization cert (fun _ => 0)).1 true
 
 theorem live_after_reset {b a y} (live : (XSt.m a).mem (8*slot true) = token true)
     (effect : Scrub.Low.Result .a (ServiceContinuity.resetAt b false a) y) :

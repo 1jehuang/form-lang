@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceEntry
 import FormLang.Architecture.ServiceDispatch
 import FormLang.Architecture.ServiceSerial
 import FormLang.Architecture.ServiceLifecycle
@@ -72,15 +73,15 @@ theorem Lane.bytes (l : Lane b i B lsr) (t a) (ha : privateByte t a) :
   rw [l.branch.payload t _ hc]
 
 theorem successor (ok : ServiceCapstone.check b = some uart) (l : Lane b false B lsr)
-    (init : l.guest.x = BootExitContext.user b false) :
+    (init : ServiceEntry.Ready b l.guest.x.m.mem) :
     nextPC service l.z = service.resumePC ∧ l.out.r 0 = token true ∧
     BootSecondEntry.Ready b l.out.m.mem := by
   have live : l.y.m.mem (8*slot true) = token true :=
-    (l.record true 0 (by decide)).trans (BootScheduleFrame.live_after_irq ok l.guest init)
+    (l.record true 0 (by decide)).trans (BootScheduleFrame.still_live ok l.guest init.live)
   have sel : l.y.m.mem (8*slot (!false)) = token true := live
   have pc := l.branch.pc
   rw [sel,ite_eq_right (by decide)] at pc
-  refine ⟨pc,l.branch.selected.trans sel,(BootSecondEntry.afterA ok l.guest init).transport ?_ ?_⟩
+  refine ⟨pc,l.branch.selected.trans sel,(BootSecondEntry.afterA_ready ok l.guest ⟨init.data true,init.record true⟩).transport ?_ ?_⟩
   · intro j hj
     let p := Placement.dataPA .b + 8*j
     have hp : privateByte .b p := by simp [p,Placement.dataPA,privateByte,Sys.KBootPages.root]; omega
@@ -116,8 +117,41 @@ theorem Lane.scan (l : Lane b i B lsr) (ok : ServiceCapstone.check b = some uart
 structure Pair (b : Image) (B : Nat) (lsr : Nat → Nat) where
   a : Lane b false B lsr
   d : Lane b true B lsr
-  initial : a.guest.x = BootExitContext.user b false
+  initial : ServiceEntry.Ready b a.guest.x.m.mem
+  root : a.guest.x.m.cr3 = (BootExitContext.user b false).m.cr3
   inherited : d.guest.x = BootSecondEntry.user b a.out.m.mem
+
+def firstUser (b : Image) (m : Nat → Nat) : XSt :=
+  let x := BootExitContext.user b false
+  {x with m := {x.m with mem := m}}
+
+private theorem with_mem (x : XSt) (m : Nat → Nat) :
+    ({x with m := {x.m with mem := m}} : XSt).m.cr3 = x.m.cr3 := rfl
+
+private theorem root_first (b : Image) (m : Nat → Nat) :
+    (firstUser b m).m.cr3 = (BootExitContext.user b false).m.cr3 := with_mem _ _
+
+/-- No keep sequence, IRQ history, selected token, receipt or final state is supplied. -/
+theorem inheritRAM {m : Nat → Nat} (ready : ServiceEntry.Ready b m) (ok : ServiceCapstone.check b = some uart) (exit : Exit.check b)
+    (gf : Nat → Nat)
+    (w : Within B lsr) : ∃ p : Pair b B lsr,
+    p.a.guest.x = firstUser b m ∧ p.a.guest.gf = gf ∧ p.d.guest.gf = gf ∧
+    p.a.guest.n + p.d.guest.n + 2 ≤ 95*((job b .a).code.length + (job b .b).code.length) + 152 := by
+  have start : Call.Start b (jobId false) (firstUser b m) :=
+    BootSecondEntry.rebase (BootExitContext.start b false) (ready.data false)
+  obtain ⟨_,_,_,shim,path,cost,ctx⟩ := BootSecondEntry.from_start ok exit start (ready.record false)
+  obtain ⟨a,init,ca,fa⟩ := lane ok exit start shim path ctx gf w
+  have loaded : ServiceEntry.Ready b a.guest.x.m.mem := by rw [init]; exact ready
+  have next := (successor ok a loaded).2.2
+  obtain ⟨_,_,_,shim',path',cost',ctx'⟩ := BootSecondEntry.complete ok exit next
+  obtain ⟨d,ram,cd,fd⟩ := lane ok exit (BootSecondEntry.start next) shim' path' ctx' gf w
+  refine ⟨⟨a,d,loaded,by rw [init]; exact root_first b m,ram⟩,init,fa,fd,?_⟩
+  rw [← ca] at cost
+  rw [← cd] at cost'
+  change a.guest.n + 1 ≤ 95*(job b .a).code.length + 76 at cost
+  change d.guest.n + 1 ≤ 95*(job b .b).code.length + 76 at cost'
+  change a.guest.n + d.guest.n + 2 ≤ _
+  omega
 
 /-- No keep sequence, IRQ history, selected token, receipt or final state is supplied. -/
 theorem construct (ok : ServiceCapstone.check b = some uart) (exit : Exit.check b)
@@ -125,18 +159,11 @@ theorem construct (ok : ServiceCapstone.check b = some uart) (exit : Exit.check 
     (w : Within B lsr) : ∃ p : Pair b B lsr,
     p.a.guest.gf = gf ∧ p.d.guest.gf = gf ∧
     p.a.guest.n + p.d.guest.n + 2 ≤ 95*((job b .a).code.length + (job b .b).code.length) + 152 := by
-  obtain ⟨_,_,_,shim,path,cost,ctx⟩ := BootExitContext.complete ok exit false
-  obtain ⟨a,init,ca,fa⟩ := lane ok exit (BootExitContext.start b false) shim path ctx gf w
-  have next := (successor ok a init).2.2
-  obtain ⟨_,_,_,shim',path',cost',ctx'⟩ := BootSecondEntry.complete ok exit next
-  obtain ⟨d,ram,cd,fd⟩ := lane ok exit (BootSecondEntry.start next) shim' path' ctx' gf w
-  refine ⟨⟨a,d,init,ram⟩,fa,fd,?_⟩
-  rw [← ca] at cost
-  rw [← cd] at cost'
-  change a.guest.n + 1 ≤ 95*(job b .a).code.length + 76 at cost
-  change d.guest.n + 1 ≤ 95*(job b .b).code.length + 76 at cost'
-  change a.guest.n + d.guest.n + 2 ≤ _
-  omega
+  have cert := (gate (ServicePolicy.admission_iff.mp (ServiceCapstone.accepted ok).1).1).1
+  have ready : ServiceEntry.Ready b (BootCacheWalk.byteImageMem b) :=
+    ⟨fun _ _ _ => rfl, fun _ _ _ => rfl, (PairedImage.initialization cert (fun _ => 0)).1 true⟩
+  obtain ⟨p,_,rest⟩ := inheritRAM ready ok exit gf w
+  exact ⟨p,rest⟩
 
 theorem terminal (ok : ServiceCapstone.check b = some uart) (p : Pair b B lsr) :
     p.d.out.r 0 = 0 ∧ nextPC service p.d.z = service.donePC ∧
@@ -206,14 +233,11 @@ theorem Lane.fetch (l : Lane b i B lsr) (ok : ServiceCapstone.check b = some uar
   · change 8*((exec1 .ret l.guest.z).r RSP / 8) = _
     rw [r.popped]
 
-private theorem with_mem (x : XSt) (m : Nat → Nat) :
-    ({x with m := {x.m with mem := m}} : XSt).m.cr3 = x.m.cr3 := rfl
-
 private theorem second_cr3 (b : Image) (m : Nat → Nat) :
     (BootSecondEntry.user b m).m.cr3 = (BootExitContext.user b true).m.cr3 := with_mem (BootExitContext.user b true) m
 
 theorem Pair.fetch (p : Pair b B lsr) (ok : ServiceCapstone.check b = some uart) :
     Fetch b false p.a.guest.z p.a.guest.user ∧ Fetch b true p.d.guest.z p.d.guest.user :=
-  ⟨p.a.fetch ok (by rw [p.initial]),p.d.fetch ok (by rw [p.inherited]; exact second_cr3 _ _)⟩
+  ⟨p.a.fetch ok p.root,p.d.fetch ok (by rw [p.inherited]; exact second_cr3 _ _)⟩
 
 end FormLang.Architecture.ServiceRun
