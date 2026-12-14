@@ -39,6 +39,8 @@ import FormLang.Architecture.ServicePilotTenantB
 import FormLang.Architecture.ServicePilotStubScan
 import FormLang.Architecture.ServicePilotTenantBPublish
 import FormLang.Architecture.ServicePilotTimerDeliver
+import FormLang.Architecture.ServicePilotPublishB
+import FormLang.Architecture.ServicePilotAcceptStep
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -135,6 +137,8 @@ run_meta do
     ``ServicePilotStubScan.check_of_idt, ``ServicePilotStubScan.listing, ``ServicePilotStubScan.run_gate, ``ServicePilotStubScan.run_gate_check, ``ServicePilotStubScan.slots_agree, ``ServicePilotStubScan.delivered, ``ServicePilotStubScan.miss_saved,
     ``ServicePilotTenantBPublish.pathT_token, ``ServicePilotTenantBPublish.execute_iret, ``ServicePilotTenantBPublish.view_slot, ``ServicePilotTenantBPublish.selected, ``ServicePilotTenantBPublish.select_b, ``ServicePilotTenantBPublish.entry_record, ``ServicePilotTenantBPublish.entry_tables, ``ServicePilotTenantBPublish.entry_frame, ``ServicePilotTenantBPublish.agree_record, ``ServicePilotTenantBPublish.agree_tables, ``ServicePilotTenantBPublish.ready_entry,
     ``ServicePilotTimerDeliver.pic_base, ``ServicePilotTimerDeliver.pic_mask, ``ServicePilotTimerDeliver.pick_irq0, ``ServicePilotTimerDeliver.masked, ``ServicePilotTimerDeliver.ack_irq0, ``ServicePilotTimerDeliver.accept_irq0, ``ServicePilotTimerDeliver.timer,
+    ``ServicePilotAcceptStep.take_eq_ack, ``ServicePilotAcceptStep.step_eq_accept, ``ServicePilotAcceptStep.masked_none, ``ServicePilotAcceptStep.shadow_none, ``ServicePilotAcceptStep.step_masked, ``ServicePilotAcceptStep.popf_if, ``ServicePilotAcceptStep.popf_iopl, ``ServicePilotAcceptStep.exec_inv, ``ServicePilotAcceptStep.guest_if_stable, ``ServicePilotAcceptStep.sti_cli_fault, ``ServicePilotAcceptStep.inv_0x202, ``ServicePilotAcceptStep.guest_then_accept,
+    ``ServicePilotPublishB.decoded, ``ServicePilotPublishB.publish_bytes, ``ServicePilotPublishB.resume_offset, ``ServicePilotPublishB.same_publish, ``ServicePilotPublishB.reload_eq, ``ServicePilotPublishB.paired_excludes, ``ServicePilotPublishB.publish, ``ServicePilotPublishB.publish_path, ``ServicePilotPublishB.publish_pathB, ``ServicePilotPublishB.run_publish, ``ServicePilotPublishB.ready_published,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
