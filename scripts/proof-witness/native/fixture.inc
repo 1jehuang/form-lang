@@ -6,6 +6,14 @@ user_entry:
     call form_invoke
     int $0x81
     ud2
+fault_probe:
+    movq $1, A
+    pushq $1
+    ud2
+timer_probe:
+    movq $1, A
+    pushq $1
+1:  jmp 1b
 
 .text
 start_service:
@@ -15,6 +23,12 @@ start_service:
     shr $3, %rdi
     mov $1024, %esi
     call form_reset
+    # These probe entries are chosen by supervisor code, never packet bytes.
+    movq $6, expected_vector
+    call probe
+    movq $32, expected_vector
+    call probe
+    movq $129, expected_vector
     call boot_cases
     cmp $1, %eax
     jne failed
@@ -26,6 +40,13 @@ start_service:
     mov pilot_calls, %rax
     call hex
     jmp done
+
+probe:
+    xor %edi, %edi
+    xor %esi, %esi
+    xor %edx, %edx
+    xor %ecx, %ecx
+    jmp enter_guest
 
 # SysV replacement for the caller side of form_invoke, linked only into
 # this witness. Keep the private continuation off the job's interrupt stack.
@@ -59,8 +80,15 @@ enter_guest:
     mov %r8, 72(%rdi)           # saved RDI
     movq $(A/8), 80(%rdi)       # saved RSI, word address
     mov %r9, 88(%rdi)           # saved RDX
-    mov %r9, 96(%rdi)          # saved RCX
+    mov %r9, 96(%rdi)           # saved RCX
     movq $user_entry, 136(%rdi)
+    cmpq $6, expected_vector
+    jne 1f
+    movq $fault_probe, 136(%rdi)
+1:  cmpq $32, expected_vector
+    jne 2f
+    movq $timer_probe, 136(%rdi)
+2:
     movq $0x23, 144(%rdi)
     movq $0x202, 152(%rdi)
     movq $UTOP, 160(%rdi)
@@ -71,17 +99,30 @@ enter_guest:
     jmp resume
 
 trace:
-    cmpq $129, 8+120(%rsp)
+    mov expected_vector, %rax
+    cmp %rax, 8+120(%rsp)
     jne failed
     ret
 
-# This fixture admits only normal exits. Timeout, faults and unexpected
-# control flow stop the test. Never resume the ring-3 continuation.
+# Probes retire only on their exact vector. Real requests require normal
+# exits. Unexpected control flow stops the test without another admission.
 end_service:
-    cmpq $129, 8+120(%rsp)
+    mov expected_vector, %rax
+    cmp %rax, 8+120(%rsp)
     jne failed
     cmp $jobA, %rbx
     jne failed
+    cmp $129, %rax
+    je 1f
+    cmpq $1, dataA
+    jne failed
+    cmpq $1, stackA+4096-8
+    jne failed
+    cmp $32, %rax
+    jne 1f
+    cmpq $0, jobA+40
+    jne failed
+1:
     mov 8+112(%rsp), %r12
     mov 8+88(%rsp), %r13
     mov pilot_sp, %rsp
@@ -96,9 +137,14 @@ end_service:
     xor %eax, %eax
     repe scasq
     jne failed
+    mov $jobA+TOP-FRAME, %edi
+    mov $22, %ecx
+    rep stosq
     movq $0, jobA
+    cmpq $129, expected_vector
+    jne 1f
     incq pilot_calls
-    mov %r12, %rax
+1:  mov %r12, %rax
     mov %r13, %rdx
     pop %r15
     pop %r14
@@ -109,6 +155,8 @@ end_service:
     ret
 
 .bss
+.balign 16
+expected_vector: .skip 8
 .balign 16
 pilot_sp: .skip 8
 pilot_calls: .skip 8
