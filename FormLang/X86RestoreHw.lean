@@ -1,4 +1,5 @@
 import FormLang.X86Restore
+import FormLang.Sys.X86Trap
 
 /-!
 # The kernel with the real restore sequence, and its exact costs
@@ -29,7 +30,9 @@ The kernel spec `kp.Kernel` charges `cSnap` for restore and restores the TLB sli
 * `x86F_ni`: from any start state satisfying `Inv`, `u`'s observations of a well-formed
   trace equal those of the trace purged of everyone else's operations.
 
-Assumed, not proved: `Ls u` lists exactly `u`'s addresses (`hLs`).
+Assumed, not proved: `Ls u` lists exactly `u`'s addresses (`hLs`). The CPL switch
+`kern` is tied to the modeled entry (`kern_eq_irq`, `kern_eq_syscall`); that `MSt` and the
+trap model `Sys.X86Trap.St` describe the same CPU is not proved here.
 -/
 
 namespace FormLang.X86.RestoreHw
@@ -42,6 +45,37 @@ variable {Tn : Type} [DecidableEq Tn] (C : Cfg Tn) (Ls : Tn → List Nat)
 CPL 3 (`enter`), and the restore's direct-map stores are supervisor-only, so the
 kernel must switch privilege before running `rseq`. -/
 def kern (s : MSt) : MSt := { s with cpl := 0 }
+
+/-! ### `kern` is the CPL produced by the modeled hardware entry
+
+The kernel is entered either by interrupt/exception delivery through an IDT gate
+(`Sys.X86Trap.deliver`, which loads the gate's target selector `KCS`, RPL 0) or by
+`SYSCALL` (`Sys.X86Trap.syscallEv`, which loads `KCS` from `IA32_STAR`). In both
+cases the resulting CPL is 0, so `kern` is exactly "set CPL to what entry produces". -/
+
+/-- Interrupt/exception delivery lands at CPL 0, from any interrupted state. -/
+theorem entry_cpl_irq (handler : Nat) (gf : Nat → Nat) (t : Sys.X86Trap.St) :
+    Sys.X86Trap.cpl (Sys.X86Trap.deliver handler gf t) = 0 := by
+  simp [Sys.X86Trap.cpl, Sys.X86Trap.deliver, Sys.X86Trap.KCS]
+
+/-- `SYSCALL` lands at CPL 0, from any calling state. -/
+theorem entry_cpl_syscall (t : Sys.X86Trap.St) :
+    Sys.X86Trap.cpl (Sys.X86Trap.syscallEv t) = 0 := by
+  simp [Sys.X86Trap.cpl, Sys.X86Trap.syscallEv, Sys.X86Trap.KCS]
+
+/-- `kern` sets the CPL that interrupt delivery produces. -/
+theorem kern_eq_irq (handler : Nat) (gf : Nat → Nat) (t : Sys.X86Trap.St) (s : MSt) :
+    kern s = { s with cpl := Sys.X86Trap.cpl (Sys.X86Trap.deliver handler gf t) } := by
+  rw [entry_cpl_irq]; rfl
+
+/-- `kern` sets the CPL that `SYSCALL` produces. -/
+theorem kern_eq_syscall (t : Sys.X86Trap.St) (s : MSt) :
+    kern s = { s with cpl := Sys.X86Trap.cpl (Sys.X86Trap.syscallEv t) } := by
+  rw [entry_cpl_syscall]; rfl
+
+/-- Once entry has happened (CPL 0), `kern` is the identity. -/
+theorem kern_of_cpl0 (s : MSt) (h : s.cpl = 0) : kern s = s := by
+  cases s; simp_all [kern]
 
 /-- The hardware kernel with the concrete restore sequence, run after kernel entry. -/
 def hstepF : (kp C).Op Tn → HS Tn → HS Tn × Nat × Cost Res
