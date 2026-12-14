@@ -37,4 +37,36 @@ theorem returns {b : ByteArray} (h : check b) (x : XSt) (q : Request)
       Initial q u := by
   exact restore staged_paired (sites h).2 x q scratch ip
 
+open BootTSS BootPair
+
+/-- Both the instructions and the initial descriptor are checked. Assume the
+same successful descriptor and memory operations as BootTSS, not that the
+pilot qualifies for the paired gate. -/
+def taskCheck (b : ByteArray) :=
+  b.extract 0x1012 0x1019 == PairedImage.lgdt &&
+  b.extract 0x1058 0x107d == PairedImage.taskSetup &&
+  b.extract 0x2098 0x20ae == PairedImage.taskDesc
+
+theorem installed {b : ByteArray} (h : taskCheck b) : task b = some 0x1010c0 := by
+  simp only [taskCheck,Bool.and_eq_true,beq_iff_eq] at h
+  rw [task,h.1.1,h.1.2,h.2]
+  decide +kernel
+
+/-- Slot A is the only pilot guest. At a subsequent delivery the hidden TR
+and TSS bytes must still be available, with no intervening TSS writes. -/
+theorem handoff {b : ByteArray} (h : accept b) (ht : taskCheck b)
+    (x : XSt) (q : Request) (scratch : St) (ip : canonical (entry q)) (mem : Nat → UInt8) :
+    ∃ r u, resumeAt b (token false) = some r ∧ r.root = 0x103000 ∧
+      r.restore = BootInterrupt.frame false ∧
+      BootRestore.execute b (BootRestore.view (build x q) false scratch) = some u ∧
+      Initial q u ∧ 8*(fromBytes (writeStack mem 0x1010c0 r) 0x1010c0 u).rsp0 = 0x10d000 := by
+  obtain ⟨code,pages⟩ := Bool.and_eq_true_iff.mp h
+  obtain ⟨u,run,initial⟩ := returns code x q scratch ip
+  refine ⟨planned b false,u,selected_of_sites (installed ht) (sites code).1 false,?_,rfl,run,initial,?_⟩
+  · simp only [Sys.KBootPages.accept,Bool.and_eq_true,List.all_eq_true,beq_iff_eq] at pages
+    exact pages.2 .a (by simp)
+  · rw [planned_readback]
+    change 8 * ((token false + 16384) / 8) = 0x10d000
+    decide
+
 end FormLang.Architecture.ServicePilotRestore

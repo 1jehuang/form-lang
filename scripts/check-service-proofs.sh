@@ -11,6 +11,7 @@ lake build FormLang.Architecture.ServiceLoader \
     FormLang.Sys.KServiceSession \
     FormLang.Sys.KServiceAdmission FormLang.Sys.KServicePrefix \
     FormLang.Sys.KServiceMailbox \
+    FormLang.Architecture.ServicePilotPorts \
     FormLang.Architecture.ServicePilotCode \
     FormLang.Sys.KServiceWordImage \
     FormLang.Sys.KServiceDeviceImage \

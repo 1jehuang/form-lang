@@ -71,16 +71,24 @@ the paired proof addresses do not drift as C code grows. The slot-A data,
 stack and job begin at 0x107000, 0x108000 and 0x109000 respectively.
 
 The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
-setup, 39-byte register restore, both CR3 words, all 4,096 paging entries,
+setup, 39-byte register restore, 66 task installation bytes, 77 device
+initialization bytes, both CR3 words, all 4,096 paging entries,
 user entry and the dispatcher, reset and guest procedure bytes. It checks
-93 single-byte mutations in memory. The boot test fails on any unexpected
+236 single-byte mutations in memory. The boot test fails on any unexpected
 acceptance. This is a file observation in a trusted scratch directory, not a
 proof that a loader will consume those exact bytes on another system.
 
 * `ServicePilotFrame` models successful, disjoint bulk copies and explicit
   frame stores. `ServicePilotRestore.returns` gives the register and IRET
-  state for matching restore bytes. The setup bytes are pinned, not executed
-  by that theorem.
+  state for matching restore bytes. `ServicePilotRestore.handoff` adds the
+  `BootTSS` projection of descriptor installation and resume. Slot A selects
+  CR3 0x103000 and the saved frame. Reading the unaligned TSS stack field
+  after the modeled store yields RSP0 0x10d000. This assumes successful
+  operations and no intervening writes, not actual interrupt delivery.
+* `ServicePilotPorts.trace` decodes the straight-line initialization slice
+  for any incoming AL, AH and DX. The 17 writes program COM1, then the PIT,
+  then the PICs. The proof assumes successful sequential execution and does
+  not establish that devices accept writes or deliver ticks on time.
 * `ServicePilotRestore.protected_region` excludes successful modeled user
   walks into [0x117000, 0x200000), containing the controller and mailbox
   storage. This is not proof of dynamic translation or fault handling.

@@ -9,6 +9,7 @@ import FormLang.Sys.KServicePump
 import FormLang.Sys.KServiceArbiter
 import FormLang.Sys.KServiceABI
 import FormLang.Sys.KServiceMailbox
+import FormLang.Architecture.ServicePilotPorts
 import FormLang.Architecture.ServicePilotCode
 import FormLang.Sys.KServiceWordImage
 import FormLang.Sys.KServiceDeviceImage

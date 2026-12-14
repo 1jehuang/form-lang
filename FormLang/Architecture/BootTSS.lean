@@ -58,15 +58,19 @@ def tenant (i : Bool) := if i then Tenant.b else Tenant.a
 def planned (b : ByteArray) (i : Bool) : Resume :=
   ⟨token i,jobCR3 b (tenant i),token i+16384,frame i⟩
 
-theorem selected {b : ByteArray} (cert : PairedImage.accept b = true) (i : Bool) :
+theorem selected_of_sites {b : ByteArray} (tr : task b = some 0x1010c0)
+    (code : b.extract 0x1337 0x135c = PairedImage.resumeSetup) (i : Bool) :
     resumeAt b (token i) = some (planned b i) := by
-  have code := (PairedImage.task_sites cert).2.2.2.2
   unfold resumeAt
-  rw [installed cert,code]
+  rw [tr,code]
   have read : BootCacheWalk.byteImageMem b (token i + le PairedImage.resumeSetup 11 1) =
       jobCR3 b (tenant i) := by cases i <;> rfl
   simp only [read]
   cases i <;> rfl
+
+theorem selected {b : ByteArray} (cert : PairedImage.accept b = true) (i : Bool) :
+    resumeAt b (token i) = some (planned b i) :=
+  selected_of_sites (installed cert) (PairedImage.task_sites cert).2.2.2.2 i
 
 /-- Repeated resumption overwrites RSP0, independently of the previous job. -/
 def setStack (r : Resume) (u : Sys.X86Trap.St) : Sys.X86Trap.St :=
@@ -124,6 +128,13 @@ private theorem readback (bytes : Nat → UInt8) (tr : Nat) (r : Resume) :
 def fromBytes (bytes : Nat → UInt8) (tr : Nat) (u : Sys.X86Trap.St) : Sys.X86Trap.St :=
   {u with rsp0 := BootByteWalk.word bytes (tr+4) / 8}
 
+theorem planned_readback (b : ByteArray) (i : Bool) (bytes : Nat → UInt8) (u : Sys.X86Trap.St) :
+    fromBytes (writeStack bytes 0x1010c0 (planned b i)) 0x1010c0 u = setStack (planned b i) u := by
+  have fits : (planned b i).rsp0 < 2^64 := by
+    change token i+16384 < 2^64
+    cases i <;> decide
+  rw [fromBytes,readback,Nat.mod_eq_of_lt fits]; rfl
+
 theorem resume_stack {b : ByteArray} (cert : PairedImage.accept b = true) (i : Bool)
     (bytes : Nat → UInt8) (u : Sys.X86Trap.St) {r : Resume}
     (run : resumeAt b (token i) = some r) :
@@ -131,11 +142,9 @@ theorem resume_stack {b : ByteArray} (cert : PairedImage.accept b = true) (i : B
     8*(setStack r u).rsp0 = token i+16384 ∧ r.restore = frame i ∧
     r.root = Sys.KBootPages.root (tenant i) * 4096 ∧ r.job = token i := by
   refine ⟨?_,stack cert run u⟩
-  have fits : r.rsp0 < 2^64 := by
-    rw [selected cert] at run; cases run
-    change token i+16384 < 2^64
-    cases i <;> decide
-  rw [fromBytes,readback,Nat.mod_eq_of_lt fits]; rfl
+  rw [selected cert] at run
+  cases run
+  exact planned_readback b i bytes u
 
 /-- Neither a chosen IDT target nor the supervisor stack pointer is an input.
 The saved user CS, delivery environment and hook assumptions are explicit. -/
