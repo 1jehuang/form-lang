@@ -69,13 +69,13 @@ theorem status_eq {b} (cert : Receipt.accept b) : status b = some 33 := by
 def observe {b} (p : Pair b B lsr) : Option (Receipt.Bytes × Nat × Nat) := do
   guard (BootCallSite.nextPC BootCallSite.service p.d.z = 0x101044)
   let code ← Receipt.program b
-  let (suffix,j) ← send lsr B p.d.t.reads code.done
+  let (suffix,j) ← send lsr B (p.a.t.reads + p.d.t.reads) code.done
   let result ← status b
   return (writes p.a.t.log ++ writes p.d.t.log ++ suffix, result, j)
 
 theorem result {b uart} (ok : ServiceCapstone.check b = some uart) (exit : Guest.Exit.check b)
     (w : Within B lsr) (p : Pair b B lsr) :
-    ∃ j, observe p = some (uart,33,j) ∧ j ≤ p.d.t.reads + 15*B ∧
+    ∃ j, observe p = some (uart,33,j) ∧ j ≤ p.a.t.reads + p.d.t.reads + 15*B ∧
       Receipt.readPair uart = some (answer b .a,some 255) ∧
       released b 33 uart = some (answer b .a,some 255) := by
   obtain ⟨wire,probe,_⟩ := ServiceCapstone.accepted ok
@@ -83,8 +83,8 @@ theorem result {b uart} (ok : ServiceCapstone.check b = some uart) (exit : Guest
   have cert := (gate valid).2
   have term := (terminal ok p).2.1
   change BootCallSite.nextPC BootCallSite.service p.d.z = 0x101044 at term
-  obtain ⟨j,out,bound⟩ := sent w p.d.t.reads (Receipt.banner true) (by decide)
-  have sentDone : send lsr B p.d.t.reads Receipt.expected.done = some (Receipt.banner true,j) := out
+  obtain ⟨j,out,bound⟩ := sent w (p.a.t.reads + p.d.t.reads) (Receipt.banner true) (by decide)
+  have sentDone : send lsr B (p.a.t.reads + p.d.t.reads) Receipt.expected.done = some (Receipt.banner true,j) := out
   refine ⟨j,?_,bound,?_,(outcome ok exit p).release⟩
   · simp [observe,guard,term,Receipt.decoded cert,sentDone,status_eq cert,-List.append_assoc,
       ServicePortLog.paired ok exit p]

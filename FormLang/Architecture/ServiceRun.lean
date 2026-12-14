@@ -116,7 +116,7 @@ theorem Lane.scan (l : Lane b i B lsr) (ok : ServiceCapstone.check b = some uart
 
 structure Pair (b : Image) (B : Nat) (lsr : Nat → Nat) where
   a : Lane b false B lsr
-  d : Lane b true B lsr
+  d : Lane b true B (fun n => lsr (a.t.reads + n))
   initial : ServiceEntry.Ready b a.guest.x.m.mem
   root : a.guest.x.m.cr3 = (BootExitContext.user b false).m.cr3
   inherited : d.guest.x = BootSecondEntry.user b a.out.m.mem
@@ -144,7 +144,10 @@ theorem inheritRAM {m : Nat → Nat} (ready : ServiceEntry.Ready b m) (ok : Serv
   have loaded : ServiceEntry.Ready b a.guest.x.m.mem := by rw [init]; exact ready
   have next := (successor ok a loaded).2.2
   obtain ⟨_,_,_,shim',path',cost',ctx'⟩ := BootSecondEntry.complete ok exit next
-  obtain ⟨d,ram,cd,fd⟩ := lane ok exit (BootSecondEntry.start next) shim' path' ctx' gf w
+  have shifted : Within B (fun n => lsr (a.t.reads + n)) := by
+    intro n
+    simpa only [Nat.add_assoc] using w (a.t.reads + n)
+  obtain ⟨d,ram,cd,fd⟩ := lane ok exit (BootSecondEntry.start next) shim' path' ctx' gf shifted
   refine ⟨⟨a,d,loaded,by rw [init]; exact root_first b m,ram⟩,init,fa,fd,?_⟩
   rw [← ca] at cost
   rw [← cd] at cost'
