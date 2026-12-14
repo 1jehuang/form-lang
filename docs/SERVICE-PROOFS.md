@@ -9,10 +9,12 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 165 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 206 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
-one-byte requests in memory, observes the expected receipts (42, 255), and
-checks adverse mutations. It does not boot a guest or measure performance.
+one-byte requests in memory, compares both files byte for byte with the
+embedded template and staged terms, observes the expected receipts (42, 255),
+and checks mutations including both initial frames and the exit immediate.
+It does not boot a guest or measure performance.
 The concrete file verdict is an observation by the Lean evaluator, not a
 proof by kernel reduction of every byte of a particular external file.
 
@@ -22,6 +24,41 @@ This checks the staged native verifier, 12 image mutations, deterministic
 in-memory packaging and rejection of a wrong test pin. Unlike the interactive
 review workflow this does not boot QEMU or publish an archive. Local digests
 are not operator approval or proof that a production artifact is trusted.
+
+## Loaded paired execution
+
+`X64StagedRun.loaded` instantiates `ServiceLoaded.execute` for the embedded
+request. Lean checks admission, setup, both frames and the exit bytes. The
+execution starts at the loaded frame projection, not at firmware reset.
+It requires no supplied success verdict, dispatch choices or receipt.
+
+1. A and B each execute INT 128 and a 22-step dispatch. A resumes at
+   `0x200002` on the second reload's RAM. B's saved frame survives A's
+   call, INT 129, serial row, reset and terminal dispatch. B resumes on that
+   dispatch's RAM, not on a fresh copy of the image.
+2. Both trace guards feed the serial rows. `ServiceAccounts.checked` links
+   the quota ledger to those same reset results via staged ABI entries.
+   Terminal dispatches take 22 and 21 steps. Both slots are dead and both
+   private regions are zero at the end.
+3. One UART status stream spans both rows and DONE. `Within B lsr` requires
+   a ready sample within B reads from every index. `ServiceFinish.observe`
+   combines the actual transmitted row bytes with a polled console model
+   for the linked DONE string and the modeled exit device. It yields the
+   exact 119 bytes and status 33. The parser and release gate agree on 42/255.
+
+`loaded_ready` bounds the listed slices at **24,855 steps** for the always-ready
+device: both yield dispatches, shims, guest paths including RET, serial rows,
+reset wrappers and terminal dispatches. This excludes trap/restore glue,
+quota execution, DONE and host work. It is not a hardware time bound.
+
+The successful path excludes asynchronous interruptions. `ServiceInterrupts`
+separately proves timer and ordinary fault cases from normalized non-nested
+entry, with identity translations, a returning trace effect where needed,
+and live, bounded quota state for retirement. Malformed reports and failed
+guards have distinct rejection proofs. `X64StagedRun.supervisor` checks
+linked blocks and static fetch walks on both roots, not cache coherence or
+continuous instruction delivery. The ledger and register/cache projections
+remain separate from a whole-machine execution.
 
 ## What must pass
 

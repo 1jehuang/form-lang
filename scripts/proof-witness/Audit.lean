@@ -1,5 +1,6 @@
 import Lean
-import FormLang.Architecture.ServiceContinuity
+import FormLang.Backend.X64StagedRun
+import FormLang.Architecture.ServiceInterrupts
 import FormLang.Architecture.BootInputWitness
 
 open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
@@ -7,6 +8,21 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServiceInterrupts.routing, ``ServiceInterrupts.classified, ``ServiceInterrupts.tick, ``ServiceInterrupts.tick_returns,
+    ``ServiceInterrupts.fault, ``ServiceInterrupts.fault_returns, ``ServiceInterrupts.malformed,
+    ``ServiceInterrupts.reaches_reset, ``ServiceInterrupts.retire,
+    ``ServiceInterrupts.rejected, ``ServiceInterrupts.failed,
+    ``Backend.X64ShippedImage.shipped_setup, ``Backend.X64ShippedAccept.shipped_pages,
+    ``Backend.X64ShippedAccept.staged_pages, ``Backend.X64ShippedPaired.shipped_paired,
+    ``Backend.X64ShippedPaired.staged_paired, ``Backend.X64StagedRun.admission,
+    ``Backend.X64StagedRun.frames, ``Backend.X64StagedRun.reset_link,
+    ``Backend.X64StagedRun.supervisor, ``Backend.X64StagedRun.loaded, ``Backend.X64StagedRun.loaded_ready,
+    ``ServiceSupervisor.certified, ``ServiceSupervisor.Block.warm,
+    ``ServiceStart.first, ``ServiceResume.roundtrip, ``ServiceYieldRAM.preserved,
+    ``ServicePeerRestore.retained, ``ServicePeerRestore.resume, ``ServiceLoaded.execute,
+    ``ServiceRun.inheritRAM, ``ServiceRun.bounded, ``ServiceRun.outcome, ``ServiceGuards.linked,
+    ``ServiceAccounts.checked, ``ServiceLifecycle.dirty, ``ServiceLifecycle.failed,
+    ``ServiceLifecycle.unknown, ``ServiceLifecycle.run, ``ServicePortLog.paired, ``ServiceFinish.result,
     ``ServiceContinuity.construct, ``ServiceContinuity.result, ``ServiceContinuity.cleared,
     ``ServiceContinuity.after_reset, ``ServiceContinuity.peer_preserved,
     ``BootSecondEntry.afterA, ``BootSecondEntry.Ready.transport, ``BootSecondEntry.warm,
