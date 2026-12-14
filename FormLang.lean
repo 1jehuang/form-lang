@@ -37,6 +37,7 @@ import FormLang.Architecture.ServicePilotPopXlate
 import FormLang.Architecture.ServicePilotXlateBridge
 import FormLang.Architecture.ServicePilotStoreTargets
 import FormLang.Architecture.ServicePilotXlateChain
+import FormLang.Architecture.ServicePilotTenantB
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
