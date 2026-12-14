@@ -32,6 +32,8 @@ import FormLang.Architecture.ServicePilotGprRestore
 import FormLang.Architecture.ServicePilotRetCheck
 import FormLang.Architecture.ServicePilotEnterDepth
 import FormLang.Architecture.ServicePilotPopXlate
+import FormLang.Architecture.ServicePilotXlateBridge
+import FormLang.Architecture.ServicePilotStoreTargets
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -117,6 +119,12 @@ run_meta do
     ``ServicePilotEnterDepth.resetLens_verified,
     ``ServicePilotPopXlate.ident, ``ServicePilotPopXlate.slot_ident,
     ``ServicePilotPopXlate.restoreX_eq, ``ServicePilotPopXlate.ready,
+    ``ServicePilotXlateBridge.walk_lo, ``ServicePilotXlateBridge.xlate_lo, ``ServicePilotXlateBridge.xlate_slot, ``ServicePilotXlateBridge.pops_live,
+    ``ServicePilotXlateBridge.restoreL_eq, ``ServicePilotXlateBridge.restoreL_eq_X, ``ServicePilotXlateBridge.ready,
+    ``ServicePilotStoreTargets.reset_any, ``ServicePilotStoreTargets.enter_operands, ``ServicePilotStoreTargets.enter_targets,
+    ``ServicePilotStoreTargets.endService_targets, ``ServicePilotStoreTargets.endService_operands, ``ServicePilotStoreTargets.endService_reset,
+    ``ServicePilotStoreTargets.ctrl_pinned, ``ServicePilotStoreTargets.ctrl_image, ``ServicePilotStoreTargets.mailbox_device, ``ServicePilotStoreTargets.ctrl_mailbox,
+    ``ServicePilotStoreTargets.ctrl_staging, ``ServicePilotStoreTargets.controller_reset, ``ServicePilotStoreTargets.locals_apart,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,

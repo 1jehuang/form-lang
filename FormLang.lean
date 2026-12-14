@@ -34,6 +34,8 @@ import FormLang.Architecture.ServicePilotGprRestore
 import FormLang.Architecture.ServicePilotRetCheck
 import FormLang.Architecture.ServicePilotEnterDepth
 import FormLang.Architecture.ServicePilotPopXlate
+import FormLang.Architecture.ServicePilotXlateBridge
+import FormLang.Architecture.ServicePilotStoreTargets
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
