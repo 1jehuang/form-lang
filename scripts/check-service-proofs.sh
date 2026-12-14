@@ -16,6 +16,7 @@ lake build FormLang.Architecture.ServiceLoader \
     FormLang.Architecture.ServicePilotTerminal \
     FormLang.Architecture.ServicePilotWipe \
     FormLang.Architecture.ServicePilotConsole \
+    FormLang.Architecture.ServicePilotSerial \
     FormLang.Architecture.ServicePilotHandler \
     FormLang.Architecture.ServicePilotIDT \
     FormLang.Architecture.ServicePilotPorts \

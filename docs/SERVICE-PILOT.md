@@ -79,6 +79,19 @@ cancellation consumes the last slot. The receipt reports six guest calls
 including the four embedded calls. These cancellations are requests in
 their own right, not interruption of a running guest.
 
+## Status-read budget
+
+`ServicePilotSerial` models the C control flow from the first greeting
+byte. Line status, lengths, commit outcomes and acknowledgement matches
+are unconstrained. An error overrides readiness. A silent port consumes
+exactly the per-byte allowance. For six slots the window uses at most
+1,649,000,000 status reads, including transfers cut short by errors,
+oversized headers or missing acknowledgements. Adding the terminal
+console gives at most 1,681,000,000 reads after a successful window or
+1,664,000,000 after a failed one. These are upper bounds, not measured
+latencies. They assume each I/O and service invocation returns. The
+model does not verify the C translation or count unrelated boot I/O.
+
 ## Terminal erasure
 
 The pilot now clears both arenas and job records, the supervisor stack and
