@@ -93,4 +93,33 @@ theorem run_keep : ∀ (is : List Insn) (s : MSt) {v : Nat},
     refine ⟨fun q => (ih.1 q).trans (step_keep d0 s fun a ha => ne 0 (by simp) a (by simpa [run] using ha)),
       ih.2.trans (step_cr3 d0 s)⟩
 
+instance : DecidablePred Data := fun i => by cases i <;> simp only [Data] <;> infer_instance
+
+/-- CPL-3 execution as the hardware specifies it: a privileged instruction
+(`movCr3`, `invlpg`, `invpcid`, `wrmsr`; `lfence` is excluded conservatively)
+raises #GP and transfers to the supervisor before any effect, so the user run
+stops there. Returns the state at the stop. -/
+def urun : List Insn → MSt → MSt
+  | [], s => s
+  | i :: is, s => if Data i then urun is (step i s).1 else s
+
+/-- Page `v` is never translated by the executed prefix of a user run. -/
+def Avoids (v : Nat) : List Insn → MSt → Prop
+  | [], _ => True
+  | i :: is, s => Data i → (∀ a, addr i s = some a → v ≠ vpn a) ∧ Avoids v is (step i s).1
+
+/-- Any user program, including privileged instructions, keeps TLB entries
+on pages it never translates and leaves CR3 unchanged up to its #GP stop. -/
+theorem urun_keep : ∀ (is : List Insn) (s : MSt) {v : Nat}, Avoids v is s →
+    (∀ q, (urun is s).tlb q v = s.tlb q v) ∧ (urun is s).cr3 = s.cr3
+  | [], _, _, _ => ⟨fun _ => rfl, rfl⟩
+  | i :: is, s, v, h => by
+    unfold urun
+    by_cases d : Data i
+    · simp only [d, ite_true]
+      have ⟨ne, h'⟩ := h d
+      have ih := urun_keep is (step i s).1 h'
+      exact ⟨fun q => (ih.1 q).trans (step_keep d s ne), ih.2.trans (step_cr3 d s)⟩
+    · rw [if_neg d]; exact ⟨fun _ => rfl, rfl⟩
+
 end FormLang.Architecture.ServicePilotTlbKeep
