@@ -1,5 +1,4 @@
-import FormLang.Pareto
-import FormLang.Ledger
+import FormLang.BoundLedger
 
 /-!
 # The surface contract: `fn ... ensures ... cost ...`, effects, budgets, packages
@@ -29,6 +28,14 @@ structure FnEvidence (I : Iface R) where
 
 namespace FnEvidence
 variable {I : Iface R}
+
+/-- `lb_valid` already quantifies over every correct program on I. Consequently
+any additional competitor restrictions proposed here are redundant. This does
+not discharge assumptions built into I, the spec, or a lower-layer bridge. -/
+def audit (f : FnEvidence I) (rules : List (BoundLedger.Rule I)) :=
+  let valid (rs : List (BoundLedger.Rule I)) : BoundLedger.Bound f.spec rs f.lowerBound :=
+    fun q ok _ => f.lb_valid q ok
+  (valid rules).audit (fun _ rest _ => .unnecessary (valid rest))
 
 /-- The reported gap is always valid against every correct program. -/
 theorem gap_known (f : FnEvidence I) (gap : I.St → Cost R) (hg : WithinGap I f.body f.lowerBound gap) :

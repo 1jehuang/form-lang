@@ -239,3 +239,97 @@ theorem convergence (seq : Nat → Bracket S rs) (s : I.St) (r : R)
   omega
 
 end FormLang.BoundLedger
+
+namespace FormLang.BoundLedger
+variable {R : Type} {I : Iface R} {S : Spec I} {lb : Budget I} {rs : List (Rule I)}
+
+/-- Display data only. A status is never accepted as evidence. -/
+inductive Status where
+  | unresolved
+  | necessary
+  | unnecessary
+  | environmental (source : String)
+  deriving Repr, DecidableEq, BEq
+
+/-- Evidence for one occurrence, holding every other rule fixed, including
+any duplicates. The source label is for readers, not a trusted oracle. -/
+inductive Review (S : Spec I) (lb : Budget I) (a : Rule I) (rest : List (Rule I)) where
+  | unresolved
+  | necessary (proof : ∃ q, Meets I S q ∧ Allowed rest q ∧
+      ∃ s r, (cost I q s).get r < (lb s).get r)
+  | unnecessary (proof : Bound S rest lb)
+  | environmental (source : String) (nonempty : source ≠ "")
+      (proof : ∀ q, Meets I S q → a.admits q)
+
+abbrev Reviewer (S : Spec I) (lb : Budget I) :=
+  ∀ a rest, Bound S (a :: rest) lb → Review S lb a rest
+
+def Review.status {a : Rule I} {rest : List (Rule I)} : Review S lb a rest → Status
+  | .unresolved => .unresolved
+  | .necessary _ => .necessary
+  | .unnecessary _ => .unnecessary
+  | .environmental source _ _ => .environmental source
+
+private def inspectRules (review : Reviewer S lb) (before todo : List (Rule I))
+    (valid : Bound S (todo ++ before) lb) : List (String × Status) :=
+  match todo with
+  | [] => []
+  | a :: tail =>
+    let row := review a (tail ++ before) valid
+    (a.name, row.status) :: inspectRules review (a :: before) tail
+      (reorder (by intro x; simp only [List.mem_append,List.mem_cons]; grind) valid)
+
+/-- One diagnostic per declared occurrence. No rule is silently discharged.
+Independent deletions need not be jointly sound: use `Reviewer.reduce` for that. -/
+def Bound.audit (h : Bound S rs lb) (resolve : Reviewer S lb := fun _ _ _ => .unresolved) :
+    List (String × Status) :=
+  inspectRules resolve [] rs (by simpa using h)
+
+private theorem inspect_names (review : Reviewer S lb) (before todo : List (Rule I))
+    (valid : Bound S (todo ++ before) lb) :
+    (inspectRules review before todo valid).map Prod.fst = todo.map Rule.name := by
+  induction todo generalizing before with
+  | nil => rfl
+  | cons a tail ih => simp only [inspectRules,List.map_cons,ih]
+
+theorem Bound.audit_names (h : Bound S rs lb) (review : Reviewer S lb) :
+    (h.audit review).map Prod.fst = rs.map Rule.name := inspect_names review [] rs _
+
+/-- Recheck the reviewer against each *current* remainder. An unresolved rule
+blocks certification, not the diagnostic report. -/
+def Reviewer.reduce (review : Reviewer S lb) (h : Bound S rs lb) : Option (Reduced S lb rs) :=
+  minimize h fun a rest valid =>
+    match review a rest valid with
+    | .unresolved => none
+    | .unnecessary proof => some (.drop proof)
+    | .environmental _ _ proof => some (.drop (valid.drop a fun q ok _ => proof q ok))
+    | .necessary proof => some (.keep (by
+        obtain ⟨q,ok,allowed,cheap⟩ := proof
+        exact ⟨q,ok,fun b hb ne => allowed b ((List.mem_cons.mp hb).resolve_left ne),cheap⟩))
+
+end FormLang.BoundLedger
+
+namespace FormLang.Claim
+
+/-- A claim can include environmental and bridge assumptions, not just rules
+on programs. Review by position so repeated names never authorize a proof. -/
+inductive Review (c : Claim) (i : Fin c.ledger.length) where
+  | unresolved
+  | necessary (others : Ledger.Holds (c.ledger.eraseIdx i.val)) (counterexample : ¬ c.concl)
+  | unnecessary (proof : Ledger.Holds (c.ledger.eraseIdx i.val) → c.concl)
+  | environmental (source : String) (nonempty : source ≠ "") (proof : (c.ledger.get i).stmt)
+
+def Review.status {c : Claim} {i : Fin c.ledger.length} : Review c i → BoundLedger.Status
+  | .unresolved => .unresolved
+  | .necessary _ _ => .necessary
+  | .unnecessary _ => .unnecessary
+  | .environmental source _ _ => .environmental source
+
+/-- Untested assumptions, including foreign contracts, stay visible. -/
+def audit (c : Claim) (review : ∀ i, Review c i := fun _ => .unresolved) :=
+  (List.finRange c.ledger.length).map fun i => ((c.ledger.get i).name, (review i).status)
+
+theorem audit_count (c : Claim) (review : ∀ i, Review c i) :
+    (c.audit review).length = c.ledger.length := by simp [audit]
+
+end FormLang.Claim
