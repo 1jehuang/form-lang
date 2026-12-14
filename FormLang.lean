@@ -170,6 +170,7 @@ import FormLang.X86Stlb
 import FormLang.X86CoreSched
 import FormLang.X86Plru
 import FormLang.X86RestoreHw
+import FormLang.Architecture.X86TrapRefine
 import FormLang.X86StlbLink
 import FormLang.X86XFlush
 import FormLang.Sys.Exec
