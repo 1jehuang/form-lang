@@ -17,6 +17,7 @@ import FormLang.Architecture.ServicePilotEnter
 import FormLang.Architecture.ServicePilotDenied
 import FormLang.Architecture.ServicePilotTlb
 import FormLang.Architecture.ServicePilotTlbReuse
+import FormLang.Architecture.ServicePilotTlbProject
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -60,6 +61,9 @@ run_meta do
     ``ServicePilotTlb.cached_entries, ``ServicePilotTlb.scrubbed_before_remap,
     ``ServicePilotTlbReuse.reused_load_word, ``ServicePilotTlbReuse.reused_load_byte,
     ``ServicePilotTlbReuse.next_load, ``ServicePilotTlbReuse.lands, ``ServicePilotTlbReuse.switch_frame,
+    ``ServicePilotTlbProject.restaged_ready, ``ServicePilotTlbProject.restaged_projects,
+    ``ServicePilotTlbProject.load_word, ``ServicePilotTlbProject.load_byte,
+    ``ServicePilotTlbProject.initial_restaged_ready,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
