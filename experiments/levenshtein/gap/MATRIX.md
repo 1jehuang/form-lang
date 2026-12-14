@@ -53,6 +53,33 @@ This counts byte queries, not loads, cache traffic, or the native kernel's reads
 bounds. Recheck with `scripts/check-proof.py FormLang/Experiments/MatrixReads.lean`
 after building its import. The mapping from file to lengths is checked separately below.
 
+### Assumption audit: how many observations?
+
+Count groups of original byte positions, not loads or cycles. Let `p` be the
+initial footprint budget, `w` the maximum footprint per paid observation and
+`k` the worst-case observation budget. Internal work is unpriced. Accounting
+means that fixing the covered source coordinates on a run fixes its answer.
+Preprocessing must be included: a summary of the whole input is not charged
+just its encoded size. Overlaps, unequal widths and adaptive traces are allowed.
+
+[MatrixTraffic.feasible](../../../FormLang/Experiments/MatrixTraffic.lean)
+proves an exact answer admits such an accounting **iff** `p + k*w ≥ 9687`.
+Necessity uses the zero request. Sufficiency takes the first `p` positions
+and [groups the rest](../../../FormLang/Experiments/MatrixWidth.lean). This is
+a coverage construction, not a CPU implementation.
+
+| Initial budget | Width cap | Minimum worst-case groups | Effect on 303 floor |
+|---:|---:|---:|---|
+| 0 | 32 | 303 | baseline |
+| 22 | 32 | 303 | starting empty is unnecessary |
+| 23 | 32 | 302 | explicit counterexample |
+| 0 | 33 | 294 | explicit counterexample |
+
+The exact condition for the floor is `p + 302*w < 9687`, not a particular
+pair of restrictions. Without accounting, even an empty log passes the size
+tests (`unaccounted`). A hardware application must separately justify its
+coverage and budgets. No CPU width or throughput is assumed here.
+
 ## 2. Computation (scalar circuit bounds)
 
 Model: straight-line scalar circuits with 16-bit unsigned values, zero-extended
@@ -147,8 +174,8 @@ From the checkout root with the [pinned input](../README.md):
 
 ```sh
 lake build FormLang.Experiments.MyersSkew
-lake build FormLang.Experiments.MatrixReads
-scripts/check-proof.py FormLang/Experiments/Matrix{Reads,Escape,Cell,Band,Sensitivity,Circuit}.lean
+lake build FormLang.Experiments.MatrixReads FormLang.Experiments.MatrixWidth
+scripts/check-proof.py FormLang/Experiments/Matrix{Reads,Escape,Cell,Band,Sensitivity,Circuit,Width,Traffic}.lean
 python3 -m unittest discover -s experiments/levenshtein/gap -p test_matrix_bounds.py
 python3 experiments/levenshtein/gap/matrix_bounds.py levenshtein-words.txt
 ```
