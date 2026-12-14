@@ -7,6 +7,7 @@ import FormLang.Sys.KServiceSession
 import FormLang.Sys.KServiceAdmission
 import FormLang.Sys.KServicePrefix
 import FormLang.Sys.KServiceMailbox
+import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
 import FormLang.Architecture.ServicePilotCode
 import FormLang.Sys.KServiceWordImage
@@ -32,6 +33,8 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServicePilotIDT.selected, ``ServicePilotIDT.deny_timer_int,
+    ``ServicePilotIDT.normalized, ``ServicePilotIDT.handoff,
     ``ServicePilotPorts.exact_bytes, ``ServicePilotPorts.trace,
     ``ServicePilotRestore.installed, ``ServicePilotRestore.handoff,
     ``ServicePilotCode.linked, ``ServicePilotCode.user,

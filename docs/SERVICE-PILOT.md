@@ -74,8 +74,9 @@ The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
 setup, 39-byte register restore, 66 task installation bytes, 77 device
 initialization bytes, both CR3 words, all 4,096 paging entries,
 user entry and the dispatcher, reset and guest procedure bytes. It checks
-236 single-byte mutations in memory. The boot test fails on any unexpected
-acceptance. This is a file observation in a trusted scratch directory, not a
+394 single-byte changes that must be rejected, including 158 in the IDT
+setup, preserved descriptor halves and gate stubs. Another 24 changes to
+initial low halves must be accepted because installation overwrites them. This is a file observation in a trusted scratch directory, not a
 proof that a loader will consume those exact bytes on another system.
 
 * `ServicePilotFrame` models successful, disjoint bulk copies and explicit
@@ -85,6 +86,12 @@ proof that a loader will consume those exact bytes on another system.
   CR3 0x103000 and the saved frame. Reading the unaligned TSS stack field
   after the modeled store yields RSP0 0x10d000. This assumes successful
   operations and no intervening writes, not actual interrupt delivery.
+* `ServicePilotIDT.handoff` connects the TSS readback to interrupt entry.
+  With successful installation and delivery, the timer, yield and exit
+  stubs produce the expected register and memory projection at 0x100239.
+  A ring-3 software INT cannot select the timer gate. The proof allows
+  arbitrary intervening user register changes with unchanged CS. It does
+  not execute that interval, the exception stubs or the shared handler.
 * `ServicePilotPorts.trace` decodes the straight-line initialization slice
   for any incoming AL, AH and DX. The 17 writes program COM1, then the PIT,
   then the PICs. The proof assumes successful sequential execution and does

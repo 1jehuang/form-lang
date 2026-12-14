@@ -59,7 +59,7 @@ private def initial (b : ByteArray) : Table := fun p =>
   let high := b.extract (p-0x100000+0x1008) (p-0x100000+0x1010)
   ⟨0,0,0,0,le high 0 8⟩
 
-private def built (b setup : ByteArray) : Table :=
+def built (b setup : ByteArray) : Table :=
   let src := fun j => le b (le setup 6 4 - 0x100000 + 0x1000 + 4*j) 4
   let m := exceptions src (le setup 17 4) (le setup 1 4) (initial b) (le setup 11 4)
   installLast setup m
@@ -71,10 +71,18 @@ def lookup (b : ByteArray) (v : Nat) (software : Bool) : Option Nat := do
   guard (setup == PairedImage.idtSetup && b.extract 0x1125 0x113e == PairedImage.gateWriter)
   select (b.extract 0x20ae 0x20b8) (built b setup) v software
 
-private theorem desc {b : ByteArray} (cert : PairedImage.accept b = true) (g : Gate) :
-    built b PairedImage.idtSetup (0x102000+16*vector g) =
+/-- Relocating the exception source does not change the three gates beyond
+it. The caller separately checks the instruction template and gate writer. -/
+theorem desc_of_sites {b : ByteArray} (setup : ByteArray)
+    (start : le setup 1 4 = 0x102000) (count : le setup 11 4 = 32)
+    (timer : le setup 29 4 = 0x100223) (flags : le setup 17 4 = 0x8e00)
+    (user : le setup 39 4 = 0x102800) (yieldPC : le setup 44 4 = 0x100229)
+    (userFlags : le setup 49 4 = 0xee00) (exitPC : le setup 59 4 = 0x100232)
+    (t : b.extract 0x3208 0x3210 = PairedImage.zeroHigh)
+    (y : b.extract 0x3808 0x3810 = PairedImage.zeroHigh)
+    (e : b.extract 0x3818 0x3820 = PairedImage.zeroHigh) (g : Gate) :
+    built b setup (0x102000+16*vector g) =
       ⟨(base+offset g)%65536,8,if userInt g then 0xee00 else 0x8e00,16,0⟩ := by
-  obtain ⟨_,_,_,t,y,e⟩ := PairedImage.idt_sites cert
   let p := 0x102000+16*vector g
   have zero : (initial b p).high = 0 := by
     have eq : b.extract (p-0x100000+0x1008) (p-0x100000+0x1010) = PairedImage.zeroHigh := by
@@ -83,27 +91,30 @@ private theorem desc {b : ByteArray} (cert : PairedImage.accept b = true) (g : G
       · exact y
       · exact e
     unfold initial; rw [eq]; rfl
-  have lo : le PairedImage.idtSetup 1 4 + 16 * le PairedImage.idtSetup 11 4 ≤ p := by
-    unfold p; cases g <;> decide +kernel
+  have lo : le setup 1 4 + 16 * le setup 11 4 ≤ p := by
+    rw [start,count]; unfold p; cases g <;> decide
   unfold built installLast
-  generalize (fun j => le b (le PairedImage.idtSetup 6 4 - 0x100000 + 0x1000 + 4*j) 4) = src
-  have keep := outside src (le PairedImage.idtSetup 17 4) _ (initial b) _ p lo
+  generalize (fun j => le b (le setup 6 4 - 0x100000 + 0x1000 + 4*j) 4) = src
+  have keep := outside src (le setup 17 4) _ (initial b) _ p lo
   simp only [write]
   unfold p at keep zero
   rw [keep,zero]
   have clear : initial b (0x102000+16*vector g) = ⟨0,0,0,0,0⟩ := by
     change Descriptor.mk 0 0 0 0 (initial b (0x102000+16*vector g)).high = _
     rw [zero]
-  rw [clear]
+  rw [clear,start,count,timer,flags,user,yieldPC,userFlags,exitPC]
   cases g <;> decide +kernel
 
 theorem selected {b : ByteArray} (cert : PairedImage.accept b = true) (g : Gate) (sw : Bool) :
     lookup b (vector g) sw = if sw && !userInt g then none else some (base+offset g) := by
-  obtain ⟨s,w,idtr,_,_,_⟩ := PairedImage.idt_sites cert
+  obtain ⟨s,w,idtr,t,y,e⟩ := PairedImage.idt_sites cert
   simp only [lookup,s,w,beq_self_eq_true,Bool.and_self,idtr]
   change select PairedImage.idtr (built b PairedImage.idtSetup) (vector g) sw = _
   unfold select
-  rw [show le PairedImage.idtr 2 8 = 0x102000 by decide +kernel,desc cert]
+  have desc := desc_of_sites PairedImage.idtSetup (by decide +kernel) (by decide +kernel)
+    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    (by decide +kernel) (by decide +kernel) t y e g
+  rw [show le PairedImage.idtr 2 8 = 0x102000 by decide +kernel,desc]
   cases sw <;> cases g <;> decide +kernel
 
 /-- Feed the installed target to delivery, not the expected address of a

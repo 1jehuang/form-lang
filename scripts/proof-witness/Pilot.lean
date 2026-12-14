@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotPorts
 import FormLang.Architecture.ServicePilotCode
 open FormLang.Architecture
@@ -6,6 +7,19 @@ open FormLang.Architecture.ServicePilotRestore
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected pilot ELF path")
   let b ← IO.FS.readBinFile path
+  unless ServicePilotIDT.check b do throw (IO.userError "unexpected interrupt setup or stubs")
+  for (start,stop) in [(0x107d,0x10c9),(0x1125,0x113e),(0x20ae,0x20b8),(0x3208,0x3210),
+      (0x3808,0x3810),(0x3818,0x3820),(0x1223,0x123a)] do
+    for i in [start:stop] do
+      if ServicePilotIDT.check (b.set! i (b[i]! ^^^ 1)) then
+        throw (IO.userError s!"accepted mutated IDT or stub byte at {i}")
+  -- The gate writer replaces each low half before delivery. Its initial
+  -- bytes must not be a hidden precondition for selecting these gates.
+  for start in [0x3200,0x3800,0x3810] do
+    for i in [start:start+8] do
+      unless ServicePilotIDT.check (b.set! i (b[i]! ^^^ 1)) do
+        throw (IO.userError s!"required overwritten IDT byte at {i}")
+  IO.println "PASS: IDT and three stubs, 158 changes refused, 24 overwritten bytes tolerated"
   unless taskCheck b do throw (IO.userError "unexpected task register setup")
   for (start,stop) in [(0x1012,0x1019),(0x1058,0x107d),(0x2098,0x20ae)] do
     for i in [start:stop] do
