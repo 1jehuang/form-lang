@@ -36,6 +36,7 @@ import FormLang.Architecture.ServicePilotXlateBridge
 import FormLang.Architecture.ServicePilotStoreTargets
 import FormLang.Architecture.ServicePilotXlateChain
 import FormLang.Architecture.ServicePilotTenantB
+import FormLang.Architecture.ServicePilotStubScan
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -129,6 +130,7 @@ run_meta do
     ``ServicePilotStoreTargets.ctrl_staging, ``ServicePilotStoreTargets.controller_reset, ``ServicePilotStoreTargets.locals_apart,
     ``ServicePilotXlateChain.slot_eq, ``ServicePilotXlateChain.walkL_tables, ``ServicePilotXlateChain.slot_page, ``ServicePilotXlateChain.first, ``ServicePilotXlateChain.hit, ``ServicePilotXlateChain.seq_succ, ``ServicePilotXlateChain.xlate_seq, ``ServicePilotXlateChain.tables_seq, ``ServicePilotXlateChain.cr3_seq, ``ServicePilotXlateChain.seqTr_slot, ``ServicePilotXlateChain.restoreS_eq_X, ``ServicePilotXlateChain.ready,
     ``ServicePilotTenantB.pathT_a, ``ServicePilotTenantB.path_rawB, ``ServicePilotTenantB.path_readyB, ``ServicePilotTenantB.buildB_frame, ``ServicePilotTenantB.buildB_slots, ``ServicePilotTenantB.both_tables, ``ServicePilotTenantB.both_record, ``ServicePilotTenantB.both_slots_a, ``ServicePilotTenantB.both_slots_b, ``ServicePilotTenantB.slotB_lo, ``ServicePilotTenantB.restoreXB_eq, ``ServicePilotTenantB.restoreLB_eq, ``ServicePilotTenantB.poppedB, ``ServicePilotTenantB.ready_b, ``ServicePilotTenantB.ready_a, ``ServicePilotTenantB.ready_load_word_b, ``ServicePilotTenantB.ready_load_byte_b,
+    ``ServicePilotStubScan.check_of_idt, ``ServicePilotStubScan.listing, ``ServicePilotStubScan.run_gate, ``ServicePilotStubScan.run_gate_check, ``ServicePilotStubScan.slots_agree, ``ServicePilotStubScan.delivered, ``ServicePilotStubScan.miss_saved,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
