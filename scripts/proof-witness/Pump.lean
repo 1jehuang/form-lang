@@ -1,4 +1,4 @@
-import FormLang.Sys.KServiceABI
+import FormLang.Sys.KServiceMailbox
 
 open FormLang.Sys KService KServiceSession KServicePump
 
@@ -34,3 +34,18 @@ private def over := KServiceABI.advance words boxes
   some (true,(3,42),⟨0,0,0,0,3,1,0,false⟩)
 #guard (KServiceABI.decode (2,42)).isNone
 #guard (KServiceABI.decode (4,0)).isNone
+
+open KServiceMailbox
+private def device : Device := ⟨⟨3,2,1,0,3,0,1,false⟩,.empty,.empty⟩
+private def req := KServiceABI.Input.packet first.packet (by decide)
+private def stalled := [Event.offer false req,.poll,.offer false .overflow,
+  .release false 0,.offer true req,.poll,.poll].foldl act device
+#guard read stalled false == some (1,(3,42))
+#guard read stalled true == some (0,(3,42))
+#guard stalled.words.slots == 1
+private def renewed := [Event.release false 1,.offer false req,.poll,
+  .release false 1].foldl act stalled
+#guard read renewed false == some (0,(0,0))
+#guard read renewed true == read stalled true
+#guard renewed.words.slots == 0
+#guard (ack renewed false 0).isSome

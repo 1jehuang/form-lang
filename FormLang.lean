@@ -8,6 +8,7 @@ import FormLang.Sys.KServicePrefix
 import FormLang.Sys.KServicePump
 import FormLang.Sys.KServiceArbiter
 import FormLang.Sys.KServiceABI
+import FormLang.Sys.KServiceMailbox
 import FormLang.Stage2.NativeReject
 import FormLang.Stage2.SysReloc
 import FormLang.Architecture.BootResumeMemory

@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 278 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 289 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
@@ -107,6 +107,13 @@ The gate also audits four interfaces. They are not yet one persistent x86 loop:
   Only results may carry a nonzero value. The channel is separate. The proof
   covers logical words and completed deliveries, not a C struct, atomic
   device transactions or resistance to rollback of the retained state.
+* `KServiceMailbox` gives each trusted channel an empty, pending or ready
+  slot. A ready reply stays readable until a matching release. Its ticket is
+  the remaining channel credit count, so a delayed release cannot erase a
+  newer reply within one uptime without replenishment. It is not a secret.
+  Only the channel owner may release its slot. The proof assumes serialized
+  events and atomic publication of the selected slot and controller words.
+  It does not cover torn writes, resets, host crashes or physical erasure.
 
 See the [standalone boundary](STANDALONE-BOUNDARY.md) for the actual boot-only
 image, offline regression and remaining host responsibilities.

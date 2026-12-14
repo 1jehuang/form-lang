@@ -6,7 +6,7 @@ import FormLang.Architecture.ServicePreempt
 import FormLang.Sys.KServiceSession
 import FormLang.Sys.KServiceAdmission
 import FormLang.Sys.KServicePrefix
-import FormLang.Sys.KServiceABI
+import FormLang.Sys.KServiceMailbox
 import FormLang.Architecture.BootInputWitness
 
 open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
@@ -14,6 +14,10 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``KServiceMailbox.written, ``KServiceMailbox.peer, ``KServiceMailbox.source,
+    ``KServiceMailbox.debit, ``KServiceMailbox.published, ``KServiceMailbox.retry,
+    ``KServiceMailbox.held, ``KServiceMailbox.monotone, ``KServiceMailbox.stale,
+    ``KServiceMailbox.history, ``KServiceMailbox.retained,
     ``ServiceLoader.byte, ``ServiceLoader.cold, ``ServiceLoader.tables,
     ``ServiceLoader.retained, ``ServiceLoader.restore, ``ServiceLoader.code,
     ``ServiceLoader.staged_restore, ``ServiceReuse.cleared_word, ``ServiceReuse.within_data,
