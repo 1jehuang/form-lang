@@ -122,4 +122,28 @@ theorem urun_keep : ∀ (is : List Insn) (s : MSt) {v : Nat}, Avoids v is s →
       exact ⟨fun q => (ih.1 q).trans (step_keep d s ne), ih.2.trans (step_cr3 d s)⟩
     · rw [if_neg d]; exact ⟨fun _ => rfl, rfl⟩
 
+/-- A CPL-3 access below `KBASE` to a page whose cached entry (if any) and walked
+leaf (if any) both have U clear faults, whether it hits or misses. Supervisor
+fills on that page therefore never authorize user access. NOTE: the model
+translates `KBASE ≤ va` through the direct map at every CPL, so user code must
+additionally be kept below `KBASE`; that is not a hardware property. -/
+theorem user_sup_any (s : MSt) (va : Nat) (wr : Bool) (hk : va < KBASE) (hu : s.cpl = 3)
+    (hc : ∀ f, look s.tlb (pcid s) (vpn va) = some f → uBit f = false)
+    (hw : ∀ L c m, walkFrom s va = (some L, c, m) → L.u = false) :
+    (xlate s va wr).1 = none := by
+  unfold xlate
+  simp only [Nat.not_le.mpr hk, if_false]
+  split
+  · rename_i ho
+    unfold hitOk at ho
+    revert ho hc
+    cases h : look s.tlb (pcid s) (vpn va) with
+    | none => simp
+    | some f => intro hc _; simp [allowed, hc f rfl, hu]
+  · unfold xmiss
+    revert hw
+    rcases walkFrom s va with ⟨_ | L, c, m⟩
+    · simp
+    · intro hw; simp [allowed, hw L c m rfl, hu]
+
 end FormLang.Architecture.ServicePilotTlbKeep
