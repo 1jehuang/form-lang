@@ -30,6 +30,8 @@ import FormLang.Architecture.ServicePilotAtomicCommit
 import FormLang.Architecture.ServicePilotCommitBytes
 import FormLang.Architecture.ServicePilotGprRestore
 import FormLang.Architecture.ServicePilotRetCheck
+import FormLang.Architecture.ServicePilotEnterDepth
+import FormLang.Architecture.ServicePilotPopXlate
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -109,6 +111,12 @@ run_meta do
     ``ServicePilotGprRestore.ready_load_word, ``ServicePilotGprRestore.ready_load_byte,
     ``ServicePilotRetCheck.controller_stack, ``ServicePilotRetCheck.endService_stack,
     ``ServicePilotRetCheck.undecodedSite, ``ServicePilotRetCheck.ret_zero,
+    ``ServicePilotEnterDepth.enter_stack, ``ServicePilotEnterDepth.reset_stack,
+    ``ServicePilotEnterDepth.enter_store, ``ServicePilotEnterDepth.unique_writer,
+    ``ServicePilotEnterDepth.linked, ``ServicePilotEnterDepth.saved_depth_discharged,
+    ``ServicePilotEnterDepth.resetLens_verified,
+    ``ServicePilotPopXlate.ident, ``ServicePilotPopXlate.slot_ident,
+    ``ServicePilotPopXlate.restoreX_eq, ``ServicePilotPopXlate.ready,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
