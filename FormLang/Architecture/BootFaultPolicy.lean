@@ -76,6 +76,19 @@ theorem silent_skip {f : Frame} (h : silent f) (fs : List Frame) :
     run expected (f :: fs) = run expected fs := by
   rw [projected, projected, project, ite_eq_left h]
 
+/-- Silent frames preserve both bytes and termination, even after an early halt. -/
+theorem silent_insert (pre middle post : List Frame) (h : ∀ f ∈ middle, silent f) :
+    run expected (pre ++ middle ++ post) = run expected (pre ++ post) := by
+  induction pre with
+  | nil =>
+    simp only [List.nil_append]
+    induction middle with
+    | nil => rfl
+    | cons f fs ih =>
+      simp only [List.forall_mem_cons] at h
+      rw [List.cons_append, silent_skip h.1, ih h.2]
+  | cons f fs ih => simp only [List.cons_append, run, ih]
+
 theorem fault_abort {f : Frame} (s : ¬silent f) (e : f.vector ≠ 129) (fs : List Frame) :
     run expected (f :: fs) =
       (line f.slot.toNat 0 0 ++ (run expected fs).1, (run expected fs).2) := by
