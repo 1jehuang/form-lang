@@ -14,6 +14,7 @@ import FormLang.Architecture.ServicePilotWipe
 import FormLang.Architecture.ServicePilotConsole
 import FormLang.Architecture.ServicePilotStart
 import FormLang.Architecture.ServicePilotEnter
+import FormLang.Architecture.ServicePilotDenied
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -48,7 +49,11 @@ run_meta do
     ``ServicePilotSerial.batch_bound, ``ServicePilotSerial.round_bound,
     ``ServicePilotSerial.window_bound, ``ServicePilotSerial.run_bound, ``ServicePilotSerial.combined,
     ``ServicePilotEnter.guards, ``ServicePilotEnter.selected, ``ServicePilotEnter.operands,
-    ``ServicePilotEnter.iret, ``ServicePilotEnter.publish, ``ServicePilotEnter.restore,
+    ``ServicePilotEnter.iret, ``ServicePilotEnter.publish, ``ServicePilotEnter.restore, ``ServicePilotEnter.staged_restore,
+    ``ServicePilotFrame.staged, ``ServicePilotFrame.controller,
+    ``ServicePilotDenied.denied_step, ``ServicePilotDenied.delivered_writes,
+    ``ServicePilotDenied.prior_unchanged, ``ServicePilotDenied.prefix_unchanged,
+    ``ServicePilotDenied.fault_rows,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,

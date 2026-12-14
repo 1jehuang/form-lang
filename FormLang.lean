@@ -16,6 +16,7 @@ import FormLang.Architecture.ServicePilotWipe
 import FormLang.Architecture.ServicePilotConsole
 import FormLang.Architecture.ServicePilotStart
 import FormLang.Architecture.ServicePilotEnter
+import FormLang.Architecture.ServicePilotDenied
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
