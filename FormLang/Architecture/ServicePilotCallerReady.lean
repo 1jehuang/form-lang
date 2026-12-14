@@ -287,7 +287,7 @@ def same (L L' : X86.Leaf) : Bool :=
 theorem same_eq {L L' : X86.Leaf} (h : same L L' = true) : L = L' := by
   cases L; cases L'; simp_all [same]
 
-theorem walk_img (va : Nat) (h : va ∈ [stack false, 8*slot false, 8*slot true, 8*result]) :
+theorem walk_img (va : Nat) (h : va ∈ [stack false, 8*slot false, 8*slot true, 8*result, 0x117000]) :
     okL va 3 rootA img = true ∧ (X86.walkL va 3 rootA true true false img).1 = some (leaf va) := by
   suffices okL va 3 rootA img = true ∧
       ((X86.walkL va 3 rootA true true false img).1.map (same · (leaf va))).getD false = true by
@@ -298,9 +298,9 @@ theorem walk_img (va : Nat) (h : va ∈ [stack false, 8*slot false, 8*slot true,
   simp only [List.mem_cons, List.not_mem_nil, or_false] at h
   have e : img = fun a => Sys.KBootPages.le pilot (8192 + (a - 257*4096)) 8 := rfl
   rw [e]; unfold rootA
-  rcases h with rfl | rfl | rfl | rfl <;> simp only [pilotView.le] <;> decide +kernel
+  rcases h with rfl | rfl | rfl | rfl | rfl <;> simp only [pilotView.le] <;> decide +kernel
 
-def addrs : List Nat := [stack false, 8*slot false, 8*slot true, 8*result]
+def addrs : List Nat := [stack false, 8*slot false, 8*slot true, 8*result, 0x117000]
 
 /-- A CPL 0 state under A's root, agreeing with the image on the data range,
 with no paging-structure-cache entries for its PCID (e.g. after the flushing
@@ -335,7 +335,7 @@ private theorem leaf_bits {va : Nat} (hva : va ∈ addrs) (d : Bool) :
     X86.uBit (X86.enc (leaf va) d) = false ∧ X86.pkOf (X86.enc (leaf va) d) = 0 ∧
     X86.dBit (X86.enc (leaf va) d) = d ∧ X86.fr (X86.enc (leaf va) d) + va % 4096 = va := by
   simp only [addrs, List.mem_cons, List.not_mem_nil, or_false] at hva
-  rcases hva with rfl | rfl | rfl | rfl <;> cases d <;> decide
+  rcases hva with rfl | rfl | rfl | rfl | rfl <;> cases d <;> decide
 
 private theorem allowed_sup {s : X86.MSt} (cpl : s.cpl ≠ 3) (wr : Bool) :
     X86.allowed s wr true false 0 = true := by
@@ -370,6 +370,11 @@ theorem fill_keep {s : X86.MSt} {a va : Nat} {w wr : Bool} (h : Hit s a w)
       · simp only [X86.look, ne, and_false, ite_false]
       · rfl
   exact this.trans look
+
+/-- A read miss on the handler comparison word 0x117000 under A's root gives
+the read `Hit` premise of `ServicePilotEarlyPath.Pre`. -/
+theorem handler_hit {s : X86.MSt} (w : Walkable s) : Hit (fill s 0x117000 false) 0x117000 false :=
+  fill_hit w (by simp [addrs]) (fun h => by cases h)
 
 /-- Misses on the stack page (write), A's slot (write), B's slot (read) and
 `next` (write), in that order. -/
