@@ -1,5 +1,44 @@
 import FormLang.Architecture.ServicePilotSiteRun
 
+/-! Discharging `BootCallSite.Ready (loadedSt pilot x0 ram) false keep`, the
+caller premise of `ServicePilotSiteRun.run`, from the pilot instructions that
+precede 0x100310 and from hardware walks of the loaded A paging root.
+
+* `setup_bytes`/`setup_bytes'`/`yield_bytes`: the pilot bytes at 0x100307,
+  0x100295 and 0x1002fa decode (`decodePre`) to `mov rdi,rbx; mov rsi,[rbx+0x10];
+  xor edx,edx` and `mov rdx,rbx; test rdx,rdx; jne 0x100310`.
+* `setup_run`/`yield_run`: under the projected semantics (`exec1` MOV/XOR/TEST,
+  the displaced load as `exec1 .ld` through `T`) they give RDI = token false,
+  RSI = `[token false + 0x10]` = token true in the loaded image
+  (`peer_loaded`), RDX = 0 (A path, `keep = false`) or RBX = token false
+  (yield path, `keep = true`, JNE taken), RSP = stack false + 8 from the RSP
+  check at 0x10026c, DF unchanged.
+* `walk_img`/`walkFrom_eq`: on any CPL 0 state under `jobCR3 pilot .a` with no
+  PSC entries for its PCID and memory equal to the image on 0x101000..0x117000,
+  the walks of the stack slot, A slot, B slot and `next` all reach the
+  supervisor, writable, non-global 2 MiB leaf at 0x105000 mapping them to
+  themselves. `fill_hit`/`fill_keep`/`filled_hits`: a miss fill (`X86.xmiss`)
+  on each yields every `Hit` that `Ready` needs.
+* `run_drop`, `run_keep`, `run_drop_walked`: composition with
+  `ServicePilotSiteRun.run`.
+
+Remaining premises, exactly:
+1. Registers at the setup entry: RBX = token false (loaded at 0x10025d from
+   0x101128, which is 0 in the cold image, so it is a runtime store),
+   RSP = RBX + 0x3f50 (the check at 0x10026c passed and the calls at
+   0x100290/0x100302 return balanced), DF = 0 (CLD at 0x100239).
+2. Memory at the setup entry is the freshly loaded image (no earlier writes:
+   the timer path DECQ at 0x1002b1, the calls at 0x100290/0x100302 and the
+   A/D bits set by the walks are not modeled).
+3. `run_keep`: `FlagsOnly`, i.e. the compare chain 0x10029e..0x1002f8 only
+   changes flags (true for the vector-0x80 path, not the timer DECQ).
+4. TLB: either `Hits y.m` (`run_drop`, `run_keep`) or (`run_drop_walked`)
+   CR3 = jobCR3 pilot .a, CPL ≠ 3, no PSC entries for the PCID, and the TLB
+   being the result of the four fills `filled` (no eviction between them and
+   the site; fills discard the A/D-bit memory writes).
+5. As in `ServicePilotSiteRun.run`: `q.count ≤ 256`, `Resume q`, projected
+   MOV/SHR/CALL/RET semantics; fetch, interrupts, i-cache outside the model. -/
+
 namespace FormLang.Architecture.ServicePilotCallerReady
 open Backend.X64 Backend.X64.Dispatch.Low
 open BootPair (token result slot resume)
@@ -260,5 +299,199 @@ theorem walk_img (va : Nat) (h : va ∈ [stack false, 8*slot false, 8*slot true,
   have e : img = fun a => Sys.KBootPages.le pilot (8192 + (a - 257*4096)) 8 := rfl
   rw [e]; unfold rootA
   rcases h with rfl | rfl | rfl | rfl <;> simp only [pilotView.le] <;> decide +kernel
+
+def addrs : List Nat := [stack false, 8*slot false, 8*slot true, 8*result]
+
+/-- A CPL 0 state under A's root, agreeing with the image on the data range,
+with no paging-structure-cache entries for its PCID (e.g. after the flushing
+MOV CR3 that installed it). -/
+structure Walkable (s : X86.MSt) : Prop where
+  mem : ∀ a, inD a = true → s.mem a = img a
+  cr3 : s.cr3 = Sys.KBootPages.jobCR3 pilot .a
+  cpl : s.cpl ≠ 3
+  psc : ∀ k key, s.psc (X86.pcid s) k key = none
+
+theorem walkable_loaded {s : X86.MSt} {ram : BootByteWalk.Bytes}
+    (mem : s.mem = word (load pilot ram)) (cr3 : s.cr3 = Sys.KBootPages.jobCR3 pilot .a)
+    (cpl : s.cpl ≠ 3) (psc : ∀ k key, s.psc (X86.pcid s) k key = none) : Walkable s :=
+  ⟨fun a h => by rw [mem]; exact loaded_agree ram a h, cr3, cpl, psc⟩
+
+theorem walkFrom_eq {s : X86.MSt} (w : Walkable s) {va : Nat} (hva : va ∈ addrs) :
+    (X86.walkFrom s va).1 = some (leaf va) := by
+  obtain ⟨ok, walk⟩ := walk_img va hva
+  have root : X86.root s = rootA := by rw [X86.root, w.cr3]; exact rootA_eq.1
+  simp only [X86.walkFrom, X86.start, w.psc, root]
+  rw [walkL_congr va 3 rootA true true false s.mem img w.mem ok]
+  exact walk
+
+/-- Translate `va` by a miss, keeping only the TLB fill. -/
+def fill (s : X86.MSt) (va : Nat) (wr : Bool) : X86.MSt := { s with tlb := (X86.xmiss s va wr).2.1 }
+
+theorem fill_walkable {s : X86.MSt} (w : Walkable s) (va : Nat) (wr : Bool) :
+    Walkable (fill s va wr) := ⟨w.mem, w.cr3, w.cpl, w.psc⟩
+
+private theorem leaf_bits {va : Nat} (hva : va ∈ addrs) (d : Bool) :
+    va < X86.KBASE ∧ X86.wBit (X86.enc (leaf va) d) = true ∧
+    X86.uBit (X86.enc (leaf va) d) = false ∧ X86.pkOf (X86.enc (leaf va) d) = 0 ∧
+    X86.dBit (X86.enc (leaf va) d) = d ∧ X86.fr (X86.enc (leaf va) d) + va % 4096 = va := by
+  simp only [addrs, List.mem_cons, List.not_mem_nil, or_false] at hva
+  rcases hva with rfl | rfl | rfl | rfl <;> cases d <;> decide
+
+private theorem allowed_sup {s : X86.MSt} (cpl : s.cpl ≠ 3) (wr : Bool) :
+    X86.allowed s wr true false 0 = true := by
+  simp [X86.allowed, cpl]
+
+theorem fill_hit {s : X86.MSt} (w : Walkable s) {va : Nat} (hva : va ∈ addrs) {wr w' : Bool}
+    (hw : w' = true → wr = true) : Hit (fill s va wr) va w' := by
+  have walk := walkFrom_eq w hva
+  generalize hd : (wr || X86.dBit ((X86.walkFrom s va).2.2 (leaf va).addr)) = d
+  obtain ⟨lo, wb, ub, pk, db, fr⟩ := leaf_bits hva d
+  refine ⟨lo, X86.enc (leaf va) d, ?_, ?_, ?_, fr⟩
+  · simp only [fill, X86.xmiss, walk, X86.pcid]
+    rw [show (leaf va).w = true from rfl, show (leaf va).u = false from rfl,
+      show (leaf va).pk = 0 from rfl, allowed_sup w.cpl]
+    simp only [show (leaf va).g = false from rfl, Bool.false_eq_true, ite_false, X86.look, and_self,
+      ite_true, hd]
+  · rw [db, ← hd]; cases w' <;> simp_all
+  · rw [wb, ub, pk]; exact allowed_sup w.cpl w'
+
+theorem fill_keep {s : X86.MSt} {a va : Nat} {w wr : Bool} (h : Hit s a w)
+    (ne : X86.vpn a ≠ X86.vpn va) : Hit (fill s va wr) a w := by
+  obtain ⟨lo, f, look, rest⟩ := h
+  refine ⟨lo, f, ?_, rest⟩
+  have : X86.look (X86.xmiss s va wr).2.1 (X86.pcid s) (X86.vpn a) =
+      X86.look s.tlb (X86.pcid s) (X86.vpn a) := by
+    unfold X86.xmiss
+    generalize X86.walkFrom s va = r
+    rcases r with ⟨_ | L, n, m⟩
+    · rfl
+    · dsimp only
+      split
+      · simp only [X86.look, ne, and_false, ite_false]
+      · rfl
+  exact this.trans look
+
+/-- Misses on the stack page (write), A's slot (write), B's slot (read) and
+`next` (write), in that order. -/
+def filled (s : X86.MSt) : X86.MSt :=
+  fill (fill (fill (fill s (stack false) true) (8*slot false) true) (8*slot true) false)
+    (8*result) true
+
+/-- All `BootCallSite.Ready` translations hold after the four walks. -/
+theorem filled_hits {s : X86.MSt} (w : Walkable s) : Hits (filled s) := by
+  have w1 := fill_walkable w (stack false) true
+  have w2 := fill_walkable w1 (8*slot false) true
+  have w3 := fill_walkable w2 (8*slot true) false
+  have a1 : stack false ∈ addrs := by simp [addrs]
+  have a2 : 8*slot false ∈ addrs := by simp [addrs]
+  have a3 : 8*slot true ∈ addrs := by simp [addrs]
+  have a4 : 8*result ∈ addrs := by simp [addrs]
+  refine ⟨fun w' => ?_, ?_, ?_, fun w' => ?_⟩
+  · exact fill_keep (fill_keep (fill_keep (fill_hit w a1 (wr := true) (fun _ => rfl))
+      (by decide)) (by decide)) (by decide)
+  · exact fill_keep (fill_keep (fill_hit w1 a2 (wr := true) (fun _ => rfl))
+      (by decide)) (by decide)
+  · exact fill_keep (fill_hit w2 a3 (wr := false) (fun h => by cases h)) (by decide)
+  · exact fill_hit w3 a4 (wr := true) (fun _ => rfl)
+
+/-! ## Composition with `ServicePilotSiteRun.run` -/
+
+/-- Loaded-memory entry: the `peer` word comes from the image. -/
+theorem entry_loaded {y : XSt} {ram : BootByteWalk.Bytes} (rbx : y.r 3 = token false)
+    (sp : y.r RSP = y.r 3 + 0x3f50) (df : y.df = false) (mem : y.m.mem = word (load pilot ram))
+    (hits : Hits y.m) : Entry y :=
+  ⟨rbx, sp, df, by rw [mem, rbx]; exact peer_loaded ram, hits⟩
+
+theorem setup_mem {y : XSt} (e : Entry y) : (runPre setup y).m.mem = y.m.mem :=
+  (setup_run e).2.2.2.2.2.2.1
+
+/-- A path (`keep = false`): setup at 0x100307, then the site, dispatcher,
+publish and B restore. -/
+theorem run_drop {y : XSt} {ram : BootByteWalk.Bytes} (rbx : y.r 3 = token false)
+    (sp : y.r RSP = y.r 3 + 0x3f50) (df : y.df = false) (mem : y.m.mem = word (load pilot ram))
+    (hits : Hits y.m)
+    (x : XSt) (ram' : BootByteWalk.Bytes) (q : ServicePilotFrame.Request) (small : q.count ≤ 256)
+    (res : ServicePilotSlot17.Resume q) :
+    let x0 := runPre setup y
+    let s := BootCallSite.issue ServicePilotPublishB.pilotSite (loadedSt pilot x0 ram)
+    let raw := (ServicePilotTenantB.buildB (loadedSt pilot x ram') q).m.mem
+    let k := ServicePilotReadyDerive.supervisor pilot raw .b
+    let w := fun i => raw (BootInterrupt.frame true + 8*i)
+    BootCallSite.decode (pilot.extract 0x1310 0x1337) = some ServicePilotPublishB.pilotSite ∧
+    pilot.extract 0x1670 0x16b9 = ⟨Dispatch.expected.toArray⟩ ∧
+    s.r 1 = result ∧ WrappedEntry s ∧
+    ∃ z, XSteps Dispatch.program 0 s 24 z (7 + Dispatch.ticks (s.m.mem (8*s.r 6)) + 6) ∧
+      (exec1 .ret z).m.mem (8*result) = token true ∧
+      (BootCallSite.reload ServicePilotPublishB.pilotSite (exec1 .ret z)).r 0 = token true ∧
+      BootCallSite.nextPC ServicePilotPublishB.pilotSite (exec1 .ret z) = 0x100337 ∧
+      ∃ st u, ServicePilotTenantB.pathT pilot
+          ((BootCallSite.reload ServicePilotPublishB.pilotSite (exec1 .ret z)).r 0) raw k =
+          some (st, u) ∧
+        BootCacheWalk.Ready pilot .b st ∧ st.cr3 = Sys.KBootPages.jobCR3 pilot .b ∧ st.cpl = 3 ∧
+        u = ⟨w 17, w 18, w 19, w 20, w 21⟩ ∧ u.1 = 0x200002 ∧ u.2 % 4 = 3 := by
+  intro x0
+  have e := entry_loaded rbx sp df mem hits
+  have h : BootCallSite.Ready (loadedSt pilot x0 ram) false false := by
+    rw [as_loaded ((setup_mem e).trans mem)]; exact ready_drop e
+  exact ServicePilotSiteRun.run h x ram' q small res
+
+/-- Yield path (`keep = true`): setup at 0x100295, flag-only compares, then
+0x1002fa..0x100300 with the JNE taken to the site. -/
+theorem run_keep {y z : XSt} {ram : BootByteWalk.Bytes} (rbx : y.r 3 = token false)
+    (sp : y.r RSP = y.r 3 + 0x3f50) (df : y.df = false) (mem : y.m.mem = word (load pilot ram))
+    (hits : Hits y.m) (flags : FlagsOnly (runPre setup y) z)
+    (x : XSt) (ram' : BootByteWalk.Bytes) (q : ServicePilotFrame.Request) (small : q.count ≤ 256)
+    (res : ServicePilotSlot17.Resume q) :
+    let x0 := runPre yieldTail z
+    x0.zf = false ∧ (let s := BootCallSite.issue ServicePilotPublishB.pilotSite (loadedSt pilot x0 ram)
+    let raw := (ServicePilotTenantB.buildB (loadedSt pilot x ram') q).m.mem
+    let k := ServicePilotReadyDerive.supervisor pilot raw .b
+    let w := fun i => raw (BootInterrupt.frame true + 8*i)
+    BootCallSite.decode (pilot.extract 0x1310 0x1337) = some ServicePilotPublishB.pilotSite ∧
+    pilot.extract 0x1670 0x16b9 = ⟨Dispatch.expected.toArray⟩ ∧
+    s.r 1 = result ∧ WrappedEntry s ∧
+    ∃ z, XSteps Dispatch.program 0 s 24 z (7 + Dispatch.ticks (s.m.mem (8*s.r 6)) + 6) ∧
+      (exec1 .ret z).m.mem (8*result) = token true ∧
+      (BootCallSite.reload ServicePilotPublishB.pilotSite (exec1 .ret z)).r 0 = token true ∧
+      BootCallSite.nextPC ServicePilotPublishB.pilotSite (exec1 .ret z) = 0x100337 ∧
+      ∃ st u, ServicePilotTenantB.pathT pilot
+          ((BootCallSite.reload ServicePilotPublishB.pilotSite (exec1 .ret z)).r 0) raw k =
+          some (st, u) ∧
+        BootCacheWalk.Ready pilot .b st ∧ st.cr3 = Sys.KBootPages.jobCR3 pilot .b ∧ st.cpl = 3 ∧
+        u = ⟨w 17, w 18, w 19, w 20, w 21⟩ ∧ u.1 = 0x200002 ∧ u.2 % 4 = 3) := by
+  intro x0
+  have e := entry_loaded rbx sp df mem hits
+  obtain ⟨r, zf, m⟩ := yield_run e flags
+  have h : BootCallSite.Ready (loadedSt pilot x0 ram) false true := by
+    rw [as_loaded (m.trans mem)]; exact r
+  exact ⟨zf, ServicePilotSiteRun.run h x ram' q small res⟩
+
+/-- `run_drop` with the TLB obtained by the four hardware walks on the loaded
+A root instead of assumed hits. -/
+theorem run_drop_walked {y : XSt} {ram : BootByteWalk.Bytes} (rbx : y.r 3 = token false)
+    (sp : y.r RSP = y.r 3 + 0x3f50) (df : y.df = false) (mem : y.m.mem = word (load pilot ram))
+    (cr3 : y.m.cr3 = Sys.KBootPages.jobCR3 pilot .a) (cpl : y.m.cpl ≠ 3)
+    (psc : ∀ k key, y.m.psc (X86.pcid y.m) k key = none)
+    (x : XSt) (ram' : BootByteWalk.Bytes) (q : ServicePilotFrame.Request) (small : q.count ≤ 256)
+    (res : ServicePilotSlot17.Resume q) :
+    let x0 := runPre setup {y with m := filled y.m}
+    let s := BootCallSite.issue ServicePilotPublishB.pilotSite (loadedSt pilot x0 ram)
+    let raw := (ServicePilotTenantB.buildB (loadedSt pilot x ram') q).m.mem
+    let k := ServicePilotReadyDerive.supervisor pilot raw .b
+    let w := fun i => raw (BootInterrupt.frame true + 8*i)
+    BootCallSite.decode (pilot.extract 0x1310 0x1337) = some ServicePilotPublishB.pilotSite ∧
+    pilot.extract 0x1670 0x16b9 = ⟨Dispatch.expected.toArray⟩ ∧
+    s.r 1 = result ∧ WrappedEntry s ∧
+    ∃ z, XSteps Dispatch.program 0 s 24 z (7 + Dispatch.ticks (s.m.mem (8*s.r 6)) + 6) ∧
+      (exec1 .ret z).m.mem (8*result) = token true ∧
+      (BootCallSite.reload ServicePilotPublishB.pilotSite (exec1 .ret z)).r 0 = token true ∧
+      BootCallSite.nextPC ServicePilotPublishB.pilotSite (exec1 .ret z) = 0x100337 ∧
+      ∃ st u, ServicePilotTenantB.pathT pilot
+          ((BootCallSite.reload ServicePilotPublishB.pilotSite (exec1 .ret z)).r 0) raw k =
+          some (st, u) ∧
+        BootCacheWalk.Ready pilot .b st ∧ st.cr3 = Sys.KBootPages.jobCR3 pilot .b ∧ st.cpl = 3 ∧
+        u = ⟨w 17, w 18, w 19, w 20, w 21⟩ ∧ u.1 = 0x200002 ∧ u.2 % 4 = 3 :=
+  run_drop (y := {y with m := filled y.m}) rbx sp df mem
+    (filled_hits (walkable_loaded mem cr3 cpl psc)) x ram' q small res
 
 end FormLang.Architecture.ServicePilotCallerReady
