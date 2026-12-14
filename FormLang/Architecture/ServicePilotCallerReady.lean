@@ -564,10 +564,24 @@ theorem run_keep_walked {y z : XSt} {ram : BootByteWalk.Bytes} (rbx : y.r 3 = to
     (flags : FlagsOnly (runPre setup {y with m := filled y.m}) z)
     (x : XSt) (ram' : BootByteWalk.Bytes) (q : ServicePilotFrame.Request) (small : q.count ≤ 256)
     (res : ServicePilotSlot17.Resume q) :
-    (runPre yieldTail z).zf = false ∧
-    BootCallSite.decode (pilot.extract 0x1310 0x1337) = some ServicePilotPublishB.pilotSite :=
-  let r := run_keep (y := {y with m := filled y.m}) rbx sp df mem
+    let x0 := runPre yieldTail z
+    x0.zf = false ∧ (let s := BootCallSite.issue ServicePilotPublishB.pilotSite (loadedSt pilot x0 ram)
+    let raw := (ServicePilotTenantB.buildB (loadedSt pilot x ram') q).m.mem
+    let k := ServicePilotReadyDerive.supervisor pilot raw .b
+    let w := fun i => raw (BootInterrupt.frame true + 8*i)
+    BootCallSite.decode (pilot.extract 0x1310 0x1337) = some ServicePilotPublishB.pilotSite ∧
+    pilot.extract 0x1670 0x16b9 = ⟨Dispatch.expected.toArray⟩ ∧
+    s.r 1 = result ∧ WrappedEntry s ∧
+    ∃ z, XSteps Dispatch.program 0 s 24 z (7 + Dispatch.ticks (s.m.mem (8*s.r 6)) + 6) ∧
+      (exec1 .ret z).m.mem (8*result) = token true ∧
+      (BootCallSite.reload ServicePilotPublishB.pilotSite (exec1 .ret z)).r 0 = token true ∧
+      BootCallSite.nextPC ServicePilotPublishB.pilotSite (exec1 .ret z) = 0x100337 ∧
+      ∃ st u, ServicePilotTenantB.pathT pilot
+          ((BootCallSite.reload ServicePilotPublishB.pilotSite (exec1 .ret z)).r 0) raw k =
+          some (st, u) ∧
+        BootCacheWalk.Ready pilot .b st ∧ st.cr3 = Sys.KBootPages.jobCR3 pilot .b ∧ st.cpl = 3 ∧
+        u = ⟨w 17, w 18, w 19, w 20, w 21⟩ ∧ u.1 = 0x200002 ∧ u.2 % 4 = 3) :=
+  run_keep (y := {y with m := filled y.m}) rbx sp df mem
     (filled_hits (walkable_loaded mem cr3 cpl psc)) flags x ram' q small res
-  ⟨r.1, r.2.1⟩
 
 end FormLang.Architecture.ServicePilotCallerReady
