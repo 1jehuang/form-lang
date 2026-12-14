@@ -13,8 +13,10 @@ that `ServicePilotOnly.check` reads, zero elsewhere:
 the pilot) and the two job CR3 words (`0xa008`, `0x14008`).
 `witness_check : ServicePilotOnly.check witness = true` is kernel-checked
 (`decide +kernel` over `X64ShippedAccept.View`), so the pilot-only premises are
-satisfiable. That `witness` agrees with the real `pilot.elf` on these ranges
-is a generator fact (data copied from the ELF), not a kernel theorem.
+satisfiable. `ServicePilotWitnessElf.witness_agrees` proves `witness` agrees on these ranges
+with the embedded full `pilot.elf`, and `ServicePilotWitnessElf.pilot_check`
+checks the real image directly. Equality of the embedded bytes with a fresh
+build rests on the recorded SHA-256.
 
 (2) Tenant B from `ServicePilotOnly.check` with no `ServiceCapstone` and no
 `PairedImage.accept`:
