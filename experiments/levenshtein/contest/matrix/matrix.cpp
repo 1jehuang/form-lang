@@ -1,3 +1,5 @@
+#include <cstring>
+#include <unistd.h>
 #include <cstdio>
 #define main old_benchmark_main
 #include "../../bench.cpp"
@@ -8,18 +10,27 @@ int main(int argc, char** argv) {
   if (argc != 1 && !warm) return 1;
   static_assert(endian::native == endian::little);
   constexpr size_t n = 72;
-  puts("READY");
-  fflush(stdout);
+  array<char, 9979> input;
+  if (write(STDOUT_FILENO, "READY\n", 6) != 6) return 1;
+  if (read(STDIN_FILENO, input.data(), input.size()) != ssize_t(input.size())) return 1;
+  auto start = chrono::steady_clock::now();
+  size_t pos = 0;
+  auto take32 = [&](uint32_t& value) {
+    if (input.size() - pos < sizeof(value)) return false;
+    memcpy(&value, input.data() + pos, sizeof(value));
+    pos += sizeof(value);
+    return true;
+  };
   uint32_t count;
-  if (!fread(&count, 4, 1, stdin) || count != n) return 1;
+  if (!take32(count) || count != n) return 1;
   Words words(n);
   for (auto& word : words) {
     uint32_t len;
-    if (!fread(&len, 4, 1, stdin) || !len || len > 750) return 1;
-    word.resize(len);
-    if (fread(word.data(), 1, len, stdin) != len) return 1;
+    if (!take32(len) || !len || len > 750 || len > input.size() - pos) return 1;
+    word.assign(input.data() + pos, len);
+    pos += len;
   }
-  auto start = chrono::steady_clock::now();
+  if (pos != input.size()) return 1;
   array<size_t,n> order;
   iota(order.begin(), order.end(), 0);
   stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
@@ -49,6 +60,7 @@ int main(int argc, char** argv) {
       out[base(b)+a] = distances[base(j)+i];
     }
   auto ns = chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now()-start);
-  if (fwrite(out.data(), 4, out.size(), stdout) != out.size() || fflush(stdout)) return 1;
+  static_assert(sizeof(out) == 10224);
+  if (write(STDOUT_FILENO, out.data(), sizeof(out)) != ssize_t(sizeof(out))) return 1;
   if (!warm) fprintf(stderr, "%lld\n", (long long)ns.count());
 }

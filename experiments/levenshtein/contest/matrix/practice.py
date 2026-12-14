@@ -3,6 +3,7 @@ import argparse
 import hashlib
 from pathlib import Path
 from statistics import median
+import socket
 import subprocess as sp
 import sys
 import tempfile
@@ -10,12 +11,15 @@ from time import perf_counter_ns
 
 
 def measure(exe, data):
-    with sp.Popen([exe], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE) as p:
+    # A small pipe may deliver only 8192 bytes to the single v3 read.
+    sender, receiver = socket.socketpair()
+    with sender, receiver, sp.Popen([exe], stdin=receiver, stdout=sp.PIPE, stderr=sp.PIPE) as p:
+        receiver.close()
         if p.stdout.readline(7) != b'READY\n':
             raise ValueError(f'{exe}: missing READY')
         start = perf_counter_ns()
-        p.stdin.write(data)
-        p.stdin.close()
+        sender.sendall(data)
+        sender.shutdown(socket.SHUT_WR)
         result = p.stdout.read(2556 * 4)
         elapsed = perf_counter_ns() - start
         if len(result) != 2556 * 4 or p.stdout.read(1) or p.wait():
@@ -30,6 +34,8 @@ def main():
     parser.add_argument('--runs', type=int, default=5)
     args = parser.parse_args()
     data = sp.check_output([sys.executable, args.public / 'cases.py', 'matrix'])
+    if len(data) != 9979:
+        raise ValueError('expected 9979 practice bytes')
     print('practice sha256', hashlib.sha256(data).hexdigest())
     samples = []
     with tempfile.TemporaryDirectory() as tmp:
