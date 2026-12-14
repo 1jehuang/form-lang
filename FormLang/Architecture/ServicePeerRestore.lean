@@ -57,7 +57,7 @@ theorem retained (ok : ServiceCapstone.check b = some uart) (a : Lane b false B 
     (by intro j hj; unfold p; omega)
   exact (dispatch k hk).trans (reset.trans (serial.trans (interrupt ok a k hk)))
 
-private theorem inherit_ram {x : XSt} {v : St} (same : Shim.resume x v = x) (m : Nat → Nat) :
+theorem inherit_ram {x : XSt} {v : St} (same : Shim.resume x v = x) (m : Nat → Nat) :
     Shim.resume {x with m := {x.m with mem := m}} v = {x with m := {x.m with mem := m}} :=
   congrArg (fun y : XSt => {y with m := {y.m with mem := m}}) same
 
