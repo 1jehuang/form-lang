@@ -28,6 +28,7 @@ import FormLang.Sys.KServiceMailboxCancel
 import FormLang.Architecture.ServicePilotReadyClose
 import FormLang.Architecture.ServicePilotAtomicCommit
 import FormLang.Architecture.ServicePilotCommitBytes
+import FormLang.Architecture.ServicePilotGprRestore
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -103,6 +104,8 @@ run_meta do
     ``ServicePilotCommitBytes.endService_sweep, ``ServicePilotCommitBytes.controller_sweep,
     ``ServicePilotCommitBytes.call_sites, ``ServicePilotCommitBytes.commit_clean,
     ``ServicePilotCommitBytes.commit_atomic,
+    ``ServicePilotGprRestore.ready, ``ServicePilotGprRestore.refines,
+    ``ServicePilotGprRestore.ready_load_word, ``ServicePilotGprRestore.ready_load_byte,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
