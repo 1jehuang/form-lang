@@ -22,6 +22,7 @@ import FormLang.Architecture.ServicePilotTableBridge
 import FormLang.Architecture.ServicePilotTableRun
 import FormLang.Architecture.ServicePilotReadyDerive
 import FormLang.Architecture.ServicePilotIretLink
+import FormLang.Architecture.ServicePilotPitDeadline
 import FormLang.Architecture.ServicePilotSerial
 import FormLang.Architecture.ServicePilotHandler
 import FormLang.Architecture.ServicePilotIDT
@@ -83,6 +84,8 @@ run_meta do
     ``ServicePilotIretLink.path_raw, ``ServicePilotIretLink.path_entered,
     ``ServicePilotIretLink.path_ready, ``ServicePilotIretLink.pilot_path,
     ``ServicePilotIretLink.record_root,
+    ``ServicePilotPitDeadline.pit_divisor, ``ServicePilotPitDeadline.programmed,
+    ``ServicePilotPitDeadline.pic_irq0, ``ServicePilotPitDeadline.deadline,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
