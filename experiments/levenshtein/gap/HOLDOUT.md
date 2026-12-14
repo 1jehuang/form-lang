@@ -73,4 +73,19 @@ Counts use an untimed run of the actual driver and kernel disassembly, not hardw
 
 Kernel SHA-256: `3f30da8e5fc173a1158c4a89df019af37ca77192f4c62f6fd171b24f3d7796b0`
 
+## Conditional cycle floors for the fixed kernel trace
+
+Illustrative caps only, not verified CPU limits. Assume each counted unit consumes a slot in the measured window.
+
+| Resource | Demand | Assumed cap/cycle | Minimum cycles |
+|---|---:|---:|---:|
+| Architectural instructions | 16,496,829 | 8 | 2,062,104 |
+| Packed Boolean instructions | 8,106,052 | 4 | 2,026,513 |
+| Profile + carry load bytes | 52,096,288 | 96 | 542,670 |
+| Carry store bytes | 32,177,664 | 64 | 502,776 |
+| Combined operand bytes | 84,273,952 | 128 | 658,391 |
+
+**Joint floor: 2,062,104 cycles** (maximum, not sum). Exact only for independent slot budgets (`TraceCapacity.exact_bound`).
+Boolean counts cover VPAND, VPANDN, VPOR and VPXOR. Operand bytes are not DRAM traffic. This does not bound alternative algorithms or establish a wall-time gap.
+
 Lean: `MyersGap.lowerBound`, `within`, `fullSweepGap` and `tight` prove the capacity model. Dispatch counting and its correspondence to the model are checked experimentally, not proved end to end.

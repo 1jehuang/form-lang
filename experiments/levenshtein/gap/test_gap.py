@@ -1,12 +1,27 @@
 import json
 import tempfile
 import unittest
+from collections import Counter
+from unittest.mock import patch
+from report import capacity_report
 from pathlib import Path
 
 from report import check_stagger, check_frontier, check_alphabet, check_trial, SURFACES, account, gap_row, read_trace, timings, verify
 
 
 class ResourceTest(unittest.TestCase):
+    @patch('report.subprocess.check_output')
+    def test_capacity_cuts(self, run):
+        ops = Counter(vpand=1, vpandn=1, vpor=1, vpxor=2, jne=3)
+        run.return_value = '1 2 2 2 3 3\n'
+        rows = list(capacity_report(ops, 192, 128))
+        self.assertEqual(run.call_args.args[0][-5:],
+                         ['8:8', '5:4', '192:96', '128:64', '320:128'])
+        self.assertIn('Joint floor: 3 cycles', '\n'.join(rows))
+        run.return_value = '1 2 2 2 3 10\n'
+        with self.assertRaises(ValueError):
+            list(capacity_report(ops, 192, 128))
+
     def test_staggered_ties(self):
         before={f"{kind}_{stage}":(0,0) for kind in ('lev','pair','triple','quad')
                 for stage in ('first_last','short32','short16')}

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../../.."
 export PATH="$HOME/.elan/bin:$PATH"
 src=experiments/levenshtein
 d=$(realpath "${2:?internal helper, use run.sh FILE --gap}")
-lake build FormLang.Experiments.MyersLeftEdge FormLang.Experiments.MyersFrontier FormLang.Experiments.MyersLedger FormLang.Experiments.MyersAlphabet FormLang.Experiments.MyersSkew FormLang.Experiments.MyersHamming FormLang.Experiments.MyersGap FormLang.Experiments.MyersOracle FormLang.Experiments.MyersEncoding >&2
+lake build FormLang.Hardware.TraceCapacity FormLang.Experiments.MyersLeftEdge FormLang.Experiments.MyersFrontier FormLang.Experiments.MyersLedger FormLang.Experiments.MyersAlphabet FormLang.Experiments.MyersSkew FormLang.Experiments.MyersHamming FormLang.Experiments.MyersGap FormLang.Experiments.MyersOracle FormLang.Experiments.MyersEncoding >&2
 sed '/^int main(/,$d' "$src/bench.cpp" > "$d/driver.hpp"
 "${CXX:-g++}" -O3 -std=c++20 -mavx2 -mpopcnt -Wall -Wextra -Wl,-z,noexecstack \
   -I"$d" -I"$src" "$src/gap/trace.cpp" "$src/matrix/scalar.s" \

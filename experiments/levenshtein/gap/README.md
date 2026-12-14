@@ -36,6 +36,34 @@ can be initialized by the driver; abandoned columns need not be read. These
 counts are not the logical handoff lower bound. No CPU or unrestricted gap
 is inferred from either trace.
 
+## Conditional cycle floors
+
+`--gap` also applies [TraceCapacity](../../../FormLang/Hardware/TraceCapacity.lean)
+to the **active** kernel instruction stream, not the full-sweep control.
+For each resource, a candidate execution must cover the demand with a list
+of per-cycle credits, each at most the proposed cap. `exact_bound` proves
+the least common cycle budget is the maximum of the rounded-up ratios.
+`strengthen` allows adding more cuts without weakening the result. The
+converse fills each resource independently. It does not construct a legal
+x86 schedule. Branches, dependencies, port conflicts and stalls beyond the
+listed caps are free.
+
+The default widths are **scenario inputs**, not Intel specifications.
+To explore alternatives, pass any number of demand:positive-width pairs:
+
+```sh
+lake build FormLang.Hardware.TraceCapacity
+lake env lean --run experiments/levenshtein/gap/Capacity.lean 3328040:8 14632288:128
+```
+
+Output is one cycle floor per cut, then their maximum. To use `world_floor`
+for real hardware, justify the dynamic counts and the caps in those exact
+units over the same window. In particular, architectural instructions
+are not retirement slots or micro-ops (fusion matters), and logical operands
+need not cross a memory interface. Work already issued before the window or
+buffered past its end must be accounted for. No clock rate, silicon refinement,
+or optimality of the selected instruction stream follows from the trace.
+
 ## Competitor assumptions and convergence
 
 The normal `--gap` run ends with an [assumption ledger](ASSUMPTIONS.md).

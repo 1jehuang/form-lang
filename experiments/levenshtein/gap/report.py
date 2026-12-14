@@ -92,7 +92,13 @@ def disassembly(obj, trace):
             current = sections[m[1]] = []
         elif m := re.match(r"\s*[0-9a-f]+:\s+(.+)", line):
             current.append(m[1].strip())
-    total = loads = stores = lookups = 0
+    opcodes = Counter()
+
+    def count(lines, repetitions):
+        for line in lines:
+            opcodes[line.split()[0]] += repetitions
+
+    loads = stores = lookups = 0
     for name, (calls, iters) in trace.items():
         if name.startswith("stagger_"):
             root,phase=name.rsplit("_p",1)
@@ -101,10 +107,12 @@ def disassembly(obj, trace):
             loop=sections[name+"_loop"]
             if not entry[-1].endswith(f"<{name}_done>") or not loop[-1].endswith(f"<{name}_loop>"):
                 raise ValueError("unexpected staggered branch")
-            total+=calls*len(entry)+iters*len(loop)
+            count(entry, calls)
+            count(loop, iters)
             lookups+=iters*sum(line.startswith("vmovdq") and "[rdx+" in line for line in loop)
             if n==1:
-                total+=calls*(sections[name+"_done"].index("ret")+1)
+                end = sections[name+"_done"]
+                count(end[:end.index("ret") + 1], calls)
             continue
         exit_label = name + ("_end" if name.startswith("fused") else "_done")
         entry, loop, end = (
@@ -126,7 +134,8 @@ def disassembly(obj, trace):
             or not branches[1].endswith(f"<{name}_loop>")
         ):
             raise ValueError(f"unrecognized loop: {name}")
-        total += calls * (len(entry) + len(end)) + iters * len(loop)
+        count(entry + end, calls)
+        count(loop, iters)
         for line in loop:
             if line.startswith("vmovdq") and "[rdx+" in line:
                 lookups += iters
@@ -135,7 +144,33 @@ def disassembly(obj, trace):
                     stores += iters
                 else:
                     loads += iters
-    return total, lookups, loads, stores
+    return opcodes, lookups, loads, stores
+
+
+def capacity_report(opcodes, read_bytes, write_bytes):
+    logic = sum(opcodes[k] for k in ("vpand", "vpandn", "vpor", "vpxor"))
+    cuts = [
+        ("Architectural instructions", sum(opcodes.values()), 8),
+        ("Packed Boolean instructions", logic, 4),
+        ("Profile + carry load bytes", read_bytes, 96),
+        ("Carry store bytes", write_bytes, 64),
+        ("Combined operand bytes", read_bytes + write_bytes, 128),
+    ]
+    raw = subprocess.check_output(
+        ["lake", "env", "lean", "--run", HERE / "Capacity.lean",
+         *(f"{d}:{w}" for _, d, w in cuts)], text=True)
+    floors = list(map(int, raw.split()))
+    expected = [(d + w - 1) // w for _, d, w in cuts]
+    if floors != expected + [max(expected)]:
+        raise ValueError("inconsistent Lean capacity result")
+    yield "## Conditional cycle floors for the fixed kernel trace\n"
+    yield "Illustrative caps only, not verified CPU limits. Assume each counted unit consumes a slot in the measured window.\n"
+    yield "| Resource | Demand | Assumed cap/cycle | Minimum cycles |"
+    yield "|---|---:|---:|---:|"
+    for (label, demand, width), floor in zip(cuts, floors[:-1], strict=True):
+        yield f"| {label} | {demand:,} | {width} | {floor:,} |"
+    yield f"\n**Joint floor: {floors[-1]:,} cycles** (maximum, not sum). Exact only for independent slot budgets (`TraceCapacity.exact_bound`)."
+    yield "Boolean counts cover VPAND, VPANDN, VPOR and VPXOR. Operand bytes are not DRAM traffic. This does not bound alternative algorithms or establish a wall-time gap.\n"
 
 
 def bounds(lengths, d, metrics):
@@ -316,7 +351,8 @@ def report(fixture, d, log=None, run=None):
     prior = account(fixed,clipped=True)
     clipped = account(corridor,clipped=True)
     measured = account(active, clipped=True)
-    inst, lookups, loads, stores = disassembly(d / "native.o", active)
+    opcodes, lookups, loads, stores = disassembly(d / "native.o", active)
+    inst = sum(opcodes.values())
     if (lookups, loads, stores) != (
         measured["steps"],
         2 * measured["incoming"],
@@ -416,6 +452,7 @@ def report(fixture, d, log=None, run=None):
         yield "| End-to-end time | No session selected | Unknown |\n"
     yield "Counts use an untimed run of the actual driver and kernel disassembly, not hardware counters. Bytes count operand widths, not cache misses or DRAM traffic. Kernel counts exclude C++ planning, profile construction, boundary initialization, output and calls into assembly.\n"
     yield f"Kernel SHA-256: `{hashlib.sha256((d / 'native.bin').read_bytes()).hexdigest()}`\n"
+    yield from capacity_report(opcodes, 32 * (lookups + loads), 32 * stores)
     yield "Lean: `MyersGap.lowerBound`, `within`, `fullSweepGap` and `tight` prove the capacity model. Dispatch counting and its correspondence to the model are checked experimentally, not proved end to end."
 
 
