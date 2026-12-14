@@ -64,6 +64,8 @@ run_meta do
     ``ServicePilotTlbProject.restaged_ready, ``ServicePilotTlbProject.restaged_projects,
     ``ServicePilotTlbProject.load_word, ``ServicePilotTlbProject.load_byte,
     ``ServicePilotTlbProject.initial_restaged_ready,
+    ``ServicePilotTlbProject.store_lands, ``ServicePilotTlbProject.store_frame,
+    ``ServicePilotTlbProject.switched_store, ``ServicePilotTlbProject.switched_store_keeps_outgoing,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
