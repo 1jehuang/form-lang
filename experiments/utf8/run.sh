@@ -25,7 +25,7 @@ measure() {
   taskset -c "${CPU:-3}" "$out/bench"
 }
 if [[ ${1:-} == --search ]]; then
-  for g in 2 4 6 8; do
+  for g in 2 3 4 6 8; do
     for u in 1 2 4 8; do
       echo "ASCII groups=$g Unicode unroll=$u"
       measure "$g" "$u"

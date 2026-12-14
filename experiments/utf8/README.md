@@ -3,10 +3,10 @@
 Run `CPU=3 experiments/utf8/run.sh` on x86-64 Linux with AVX2, Lake,
 GCC (C++20), curl and taskset. Pick an allowed logical CPU. First run downloads
 SHA-256 pinned simdutf v9.5.1 amalgamated sources into `.lake/utf8`.
-`experiments/utf8/run.sh --search` measures 16 combinations of ASCII group
-count (2,4,6,8) and vector unrolling (1,2,4,8), then runs the selected default.
+`experiments/utf8/run.sh --search` measures 20 combinations of ASCII group
+count (2,3,4,6,8) and vector unrolling (1,2,4,8), then runs the selected default.
 Each candidate is checked before timing. This is CPU schedule search, not GPU
-synthesis. The default uses six 128-byte ASCII groups and four 32-byte steps.
+synthesis. The default uses three 128-byte ASCII groups and four 32-byte steps.
 
 Both functions return a boolean for the same byte slice. The Form emitter
 aligns the ASCII scan after testing the first vector. It uses the three-nibble
@@ -26,12 +26,12 @@ of the five per-process GB/s and range of paired throughput ratios. See
 
 | 1 MiB fixture | Form | simdutf | Form / simdutf |
 |---|---:|---:|---:|
-| ASCII | 171.32 | 141.44 | 1.20–1.22x |
-| Latin | 34.99 | 22.47 | 1.26–1.68x |
-| CJK | 34.67 | 27.71 | 1.24–1.66x |
-| Emoji | 32.42 | 22.00 | 1.23–1.54x |
-| Mixed | 32.36 | 22.38 | 1.17–1.49x |
-| Invalid-last | 32.40 | 23.42 | 1.17–1.52x |
+| ASCII | 171.74 | 136.03 | 1.26–1.27x |
+| Latin | 33.64 | 26.93 | 1.24–1.26x |
+| CJK | 33.55 | 26.87 | 1.23–1.25x |
+| Emoji | 33.83 | 26.93 | 1.25–1.27x |
+| Mixed | 33.56 | 26.88 | 1.24–1.26x |
+| Invalid-last | 33.59 | 26.85 | 1.25–1.25x |
 
 Each process checks both validators against an independent decoder on all
 65,536 byte pairs at eight offsets with fixed surrounding bytes, seeded
@@ -65,3 +65,23 @@ Theorems live under `FormLang/Experiments/Utf8*.lean`.
 These optima are not additive. The assembler, ABI, memory accesses, vector
 loop and correspondence of machine code to the mathematical fold are tested,
 not proved. No minimum whole-program instruction or cycle count is claimed.
+
+## Second tuning pass and ball race
+
+A further local screen covered 50 Unicode schedules (unaligned or four
+alignment targets, unroll 2–6, overlapping loads vs cross-lane reconstruction)
+and 66 ASCII combinations of batch size, accumulator count and reduction order.
+The 384-byte ASCII batches led the screen. Two ABBA blocks confirmed that
+realigning the Unicode loop improved mixed throughput relative to the paired
+simdutf control (about 1.15x to 1.25x). The first vector is checked before
+re-entering at an already checked suffix. Rechecking the same local windows
+cannot clear errors. Keep four bytes of readable history for the tail, skipping
+realignment if the required overlap exceeds 28 bytes. These are empirical
+choices, not an exhaustive search over algorithms or machine code.
+
+`python3 experiments/utf8/video.py ~/Videos/Form-UTF8-Balls.mp4` requires
+Pillow, fontconfig, Liberation Mono and ffmpeg. The race uses `results.txt`
+for both Form Super and simdutf. `standard.txt` is the original Form AVX2
+kernel and scalar tail from dd0da76 rerun separately with the same current
+harness immediately after each Super process. Ball periods are derived from
+1 MiB divided by median throughput, slowed by 18,000 for every lane.

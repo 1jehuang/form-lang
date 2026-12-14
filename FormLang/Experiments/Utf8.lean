@@ -51,7 +51,13 @@ def kernel (groups unroll : Nat) : String :=
     cmp rsi, 32; jb shortinput;
     vmovdqu ymm0, "[rdi]"; vmovdqu "[rsp-48]", ymm0;
     lea r8, "[rdi+32]"; lea rdi, "[rsp-48]";
-  } ++ step 0 ++ x86! { mov rdi, r8; «sub» rsi, 32; } ++
+  } ++ step 0 ++ x86! {
+    mov rdi, r8; «sub» rsi, 32;
+    -- Recheck a suffix of the first block to align the hot loop. Leave
+    -- at least four bytes of history for the final partial-block load.
+    mov eax, edi; «and» eax, 31; cmp eax, 28; ja aligned;
+    «sub» rdi, rax; «add» rsi, rax;
+  } ++ "aligned:\n" ++
   s!"cmp rsi,{32*unroll}\njb remain\n.p2align 5\nblocks:\n" ++
   String.join ((List.range unroll).map fun i => step (32*i)) ++
   s!"add rdi,{32*unroll}\nsub rsi,{32*unroll}\ncmp rsi,{32*unroll}\njae blocks\nremain:\n" ++
@@ -71,7 +77,7 @@ def kernel (groups unroll : Nat) : String :=
 end FormLang.Utf8
 
 def main (args : List String) : IO Unit := do
-  let g := (args[0]?.bind String.toNat?).getD 6
+  let g := (args[0]?.bind String.toNat?).getD 3
   let u := (args[1]?.bind String.toNat?).getD 4
   if g < 1 || g > 8 || u < 1 || u > 16 then throw (IO.userError "invalid unrolling")
   IO.print (FormLang.Utf8.kernel g u)
