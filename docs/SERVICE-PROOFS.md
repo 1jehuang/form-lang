@@ -9,7 +9,7 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 259 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of 264 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
@@ -85,6 +85,16 @@ The gate also audits four interfaces. They are not yet one persistent x86 loop:
   including malformed frames. Chunking preserves the result. The first
   exhausted owner blocks the suffix, so fairness, physical buffer limits,
   credit renewal and integration into the boot image remain open.
+* `KServicePump.poll` takes one frame on channel 0 or 1. `none` means leave
+  it pending, not rejection. On `some (reply, state)` retain the state before
+  delivering the reply on the original channel. Only seven counters persist:
+  global slots, two owner slot counts, two epochs and two fuel balances.
+  Starting in range, each stays representable in 64 bits. `drive` matches
+  the admission prefix, remaining credits and compiled-call relation.
+  `scripts/proof-witness/Pump.lean` exercises both channels in one Lean run,
+  including invalid code followed by reuse. This is not linked device I/O,
+  a physical layout proof, or a guest boot. The caller still owns routing,
+  trusted channel selection, exclusive state access and response delivery.
 
 See the [standalone boundary](STANDALONE-BOUNDARY.md) for the actual boot-only
 image, offline regression and remaining host responsibilities.

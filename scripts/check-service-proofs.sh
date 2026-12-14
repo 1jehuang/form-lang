@@ -10,8 +10,10 @@ lake build FormLang.Architecture.ServiceLoader \
     FormLang.Architecture.ServicePreempt \
     FormLang.Sys.KServiceSession \
     FormLang.Sys.KServiceAdmission FormLang.Sys.KServicePrefix \
+    FormLang.Sys.KServicePump \
     FormLang.Architecture.BootInputWitness >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
 lake env lean scripts/proof-witness/Audit.lean
+lake env lean scripts/proof-witness/Pump.lean
 if (( $# )); then
     FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Check.lean
 else
