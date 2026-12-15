@@ -2,6 +2,8 @@ import FormLang.Architecture.BootInputWitness
 import FormLang.Architecture.ServicePlatformLanding
 import FormLang.Architecture.ServicePlatformInitGuard
 import FormLang.Architecture.ServicePlatformWrapDecode
+import FormLang.Architecture.ServicePlatformFirstResume
+import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
 import FormLang.Backend.X64StagedRun
@@ -11,7 +13,8 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.BootInputWitness FormLang.Backend.X64StagedRun
   lake build FormLang.Architecture.ServicePlatformLanding FormLang.Architecture.BootPortSetup
   lake build FormLang.Architecture.ServicePlatformInitGuard FormLang.Architecture.ServicePlatformStep
-  scripts/check-proof.py scripts/proof-witness/Check.lean
+  lake build FormLang.Architecture.ServicePlatformFirstResume FormLang.Architecture.ServicePlatformStepMarks
+  scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
 open FormLang.Architecture FormLang.Architecture.BootInputWitness
@@ -152,6 +155,40 @@ private def startupInput :
 #print axioms startupInput
 #print axioms ServicePlatformStep.step
 
+#print axioms ServicePlatformFirstResume.run
+#print axioms ServicePlatformStepMarks.marks
+
+-- Warm both low chains over the observed return, not a fresh loader image.
+open ServicePlatformFirstWrites in
+open BootByteWalk (word) in
+private def checkFirstResume (y : XSt) : IO Unit := do
+  let m := ServicePlatformStepMarks.marks [.a,.b] (ServicePlatformInitBytes.byte y)
+  let frame := BootInterrupt.frame false
+  let dirty := put (put m BootInterrupt.current 1) 0x1010c4 2
+  let skipped := put (put dirty (frame + 15*8) 123) (frame + 16*8) 456
+  for t in [Tenant.a, .b] do
+    let run := fun ram => ServicePlatformFirstResume.run t y ram FormLang.Sys.X86Trap.u0
+    for ram in [m, skipped] do
+      let some out := run ram | throw (IO.userError s!"first return refused under root {root t}")
+      let u := out.user
+      unless word out.ram BootInterrupt.current == 0x109000 && out.cpu.m.cr3 == 0x103000 &&
+          word out.ram 0x1010c4 == 0x10d000 && u.rsp0 == 0x10d000 / 8 &&
+          u.cs == 0x23 && u.rip == 0x200000 && u.rsp == 0x205000 / 8 &&
+          FormLang.Sys.X86Trap.cpl u == 3 do
+        throw (IO.userError s!"wrong first return under root {root t}")
+      let some (.int 128, 2) := Guest.Shim.fetch (ServiceLoader.block out.ram 0x200000 80) u.rip
+        | throw (IO.userError "missing first user INT 128")
+    for a in [0x10011b, 0x100337, 0x100346, 0x10035c] do
+      if (run (fun j => if j == a then m j ^^^ 1 else m j)).isSome then
+        throw (IO.userError s!"accepted altered first-return code at {a}")
+    -- Job CR3, user code descriptor, GDTR, saved CS and nonpresent low root.
+    for a in [0x109008, 0x101090, 0x1010a8, frame + 18*8, root t * 4096] do
+      if (run (put m a 0)).isSome then
+        throw (IO.userError s!"accepted invalid first-return data at {a}")
+  IO.println "PASS: projected first return from both warm roots, INT 128, overwrite/skip and refusal controls"
+
+#print axioms checkFirstResume
+
 open ServicePlatformStep in
 private def checkStartup (initial : XSt) (badGas : Bool) : IO Unit := do
   let mut pc := 0x10040d
@@ -169,6 +206,7 @@ private def checkStartup (initial : XSt) (badGas : Bool) : IO Unit := do
       unless !badGas && n+1 == 782 && caller == 44 && rets == 5 && (step q y).isNone &&
           y.r RSP == 0x10cf50 && y.m.mem 0x101000 == 2 && y.m.mem 0x101008 == 2 do
         throw (IO.userError s!"unexpected startup return after {n+1} steps")
+      checkFirstResume y
       return
     pc := q
     x := y
