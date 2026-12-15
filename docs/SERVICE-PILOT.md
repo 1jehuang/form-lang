@@ -40,7 +40,14 @@ the millionth read exercise release and polling boundaries. The boot port
 wrappers use compiler memory barriers. Neither the host test nor the barriers
 establish physical device ordering or recovery from interrupted stores.
 
-The boot test builds one temporary ELF. It reuses `formboot/boot.S`, its page
+The boot test builds one temporary ELF. Before the regression boots, it
+checks the QEMU command and probes a **separate paused instance** for the
+expected TCG profile, one CPU, 32 MiB, no block or network device, and the
+expected device inventory. Each actual launch checks its full argument list
+again. This trusts the emulator and local paths. The probe is not a same-VM
+attestation or evidence about physical devices.
+
+The pilot reuses `formboot/boot.S`, its page
 maps, dispatcher, generated `form_invoke` and `form_reset`. The test-only
 fixture intercepts the service hooks. The supervisor stages code and a fresh
 saved frame, then `iretq` runs the generated interpreter at ring 3. One private
@@ -67,8 +74,9 @@ safe only for this six-slot, non-replenishing test window. It is not a secret.
 The normal boot checks increment, replay, an inner truncation, invalid opcode,
 decrement and cancellation. The three new interpreter calls bring the total
 to seven, excluding probes. The host checks every reply and the exact final
-transcript, EOF and exit status. Four other boots require failure on stale
-acknowledgement, oversized outer length, partial frame and missing release.
+transcript, EOF and exit status. Six boots require failure on a stale second
+acknowledgement, oversized outer length, partial frame, missing first echo,
+missing final echo or wrong final echo after six maximum-length frames.
 The host does not patch the ELF between requests. The guest stops at window
 exhaustion. It does not renew credit or run indefinitely.
 
@@ -79,6 +87,14 @@ cancellation consumes the last slot. The receipt reports six guest calls
 including the four embedded calls. These cancellations are requests in
 their own right, not interruption of a running guest.
 
+The ten-call case uses the same two full programs, then four empty ones.
+Empty programs cost a slot but no byte fuel. The receipt begins with
+`000000000000000a`. Together with the queued seventh frame below, these
+make four completed windows. The boot driver compares all ten pairs of
+input and output captures with Lean and checks 385 single-byte output
+changes, truncation, extra bytes and unread suffixes. Seven additional
+boots exercise guard, wipe and diagnostic fixtures, for 17 boots in all.
+
 ## Volatile cutoff
 
 `KServiceWindow.Window.exhausted` proves that after the final matching
@@ -88,6 +104,26 @@ commits or serial replies. Offers may still fill pending slots in the model.
 The debit occurs at commit, not acknowledgement. A separate boot queues a
 seventh frame with the last acknowledgement and checks the original call
 count, receipt and EOF. This observes the host pipe, not UART delivery.
+
+`ServicePilotStoppedSession.refused_iff` relates failure of the buffered
+six-frame parser to a realizable stopped history. It assumes the greeting
+and all bytes up to the cutoff transfer, including any outstanding reply.
+A short request or missing echo needs one failed receive. An oversized
+header or wrong echo consumes no more bytes after the decisive byte.
+`ServicePilotMailStop.realizes` distinguishes a frame that never reached
+the mailbox from a paid request whose reply remains ready before cleanup.
+For example, the missing first echo and stale second echo both end after
+five guest calls, but leave five and four slots respectively.
+
+For **any** six bounded packets, `ServicePilotAckBoundary.realize` compares
+a full exchange with one missing only the last echo. The admitted calls,
+raw guest returns and guest step counts agree under the same placement
+schedule. The latter has a ready reply at zero credit instead of an empty
+slot, and terminates with status 17 rather than 16. These witnesses use
+different line-status streams. `ServicePilotStoppedCapture.iff_halt` checks
+the exact failure transcript and unread suffix for a completed diagnostic.
+The failure message contains no counter, so the count here is a model
+prediction, not a value read back from the guest.
 
 The cutoff is not durable. `fresh_ticket` proves that any fresh six-credit
 window accepts 5 as its first echo, independent of packet and account
@@ -106,6 +142,9 @@ console gives at most 1,681,000,000 reads after a successful window or
 1,664,000,000 after a failed one. These are upper bounds, not measured
 latencies. They assume each I/O and service invocation returns. The
 model does not verify the C translation or count unrelated boot I/O.
+`ServicePilotStoppedSession.Halt.bounded` includes any unanswered receive
+and the failure diagnostic in the same read budget. It allows a diagnostic
+timeout. It does not infer a paid reply from a partial transmission.
 
 ## Terminal erasure
 
