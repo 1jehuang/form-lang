@@ -151,6 +151,21 @@ def main(tmp):
     assert run(f'L 0 {full}\n' + image, kind='form') == struct.pack('<4Q', 0, 0, full, 0)
     print('PASS: reflected ISA words, stale/absent images, imported scope and erasure')
 
+    folds = (ROOT/'FormLang/ByteFold.form').read_text()
+    byte_fold = folds[folds.index('def ByteFold'):folds.index('def foldBytes')]
+    tiny = 'L 0 7\n'
+    for atom in ('@source', '@payload'):
+        quote = byte_fold + f'def quoted : ByteFold := {atom}\n'
+        check(tiny + quote)
+        check(quote, 'invalid term syntax')
+        check('A 0\n' + quote, 'invalid term syntax')
+        check(tiny + quote.replace(atom, atom + 'X'), 'invalid term syntax')
+        (tmp/'Remote.form').write_text(quote)
+        check('import Remote\n' + tiny, 'only explicit term')
+        for kind in ('form', 'elf', 'serialized'):
+            assert run(tiny + quote, kind=kind) == run(tiny, kind=kind)
+    print('PASS: root-only source and payload quotes and erasure')
+
     ledger = (ROOT/'FormLang/Ledger.form').read_text()
     check(ledger)
     check((ROOT/'FormLang/BoundLedger.form').read_text())
