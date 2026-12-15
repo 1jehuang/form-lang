@@ -1,0 +1,50 @@
+import RewriteSound
+import KernelInterface
+
+# Computational callbacks for local, with_result_type and intern respectively.
+def rwLocal : KLift := fun (t : KT) (i : Count) => rwMove i zeroN t
+def rwSubst : KSub := fun (b : KT) (x : KT) => rwRun x zeroN b
+def rwApply : KSub := fun (f : KT) (x : KT) (r : KT) =>
+  forall (P : KSub),
+    (forall (a : KT) (b : KT), rwNoLam a -> P a b (kApp a b)) ->
+    (forall (A : KT) (t : KT) (v : KT) (u : KT), rwRun v zeroN t u -> P (kLam A t) v u) -> P f x r
+
+theorem rw_local : KLiftRefines rwLift rwLocal
+  by term fun (a : KT) (i : Count) (r : KT) (h : rwLocal a i r) =>
+    both_left (rwLift a i r) (rwNF r) (rw_move_sound i zeroN a r h)
+theorem rw_subst : KSubRefines rwResult rwSubst
+  by term fun (b : KT) (x : KT) (r : KT) => rw_sound x zeroN b r
+theorem rw_apply : KApplyRefines rwResult rwApply
+  by term fun (f : KT) (x : KT) (r : KT) (h : rwApply f x r) =>
+    h (fun (a : KT) (b : KT) (v : KT) => KRed rwResult (kApp a b) v)
+      (fun (a : KT) (b : KT) (g : rwNoLam a) => k_red_refl rwResult (kApp a b))
+      (fun (A : KT) (t : KT) (v : KT) (u : KT) (s : rwRun v zeroN t u) =>
+        k_red_beta rwResult A t v u (rw_sound v zeroN t u s))
+theorem rw_correct : KCorrect rwLift rwResult rwLocal rwSubst rwApply
+  by term k_correct rwLift rwResult rwLocal rwSubst rwApply rw_local rw_subst rw_apply
+
+# Every beta edge in the instantiated typing calculus expands into ordinary
+# compatible raw reduction. In particular callbacks cannot add conversions.
+theorem rw_expand : forall (a : KT) (b : KT), KRed rwResult a b -> KRed rwSub a b
+  by term fun (a : KT) (b : KT) (h : KRed rwResult a b)
+    (P : KPairs) (r : forall (i : KT), P i i)
+    (s : forall (i : KT) (j : KT) (k : KT), P i j -> P j k -> P i k) (B : KBeta rwSub P)
+    (p : KCompatible kPi P) (l : KCompatible kLam P) (f : KCompatible kApp P) =>
+    h P r s (fun (A : KT) (t : KT) (x : KT) (u : KT) (d : rwResult t x u) =>
+      d (P (kApp (kLam A t) x) u) (fun (v : KT) (m : rwSub t x v) (y : KRed rwSub v u) (n : rwNF u) =>
+        s (kApp (kLam A t) x) v u (B A t x v m) (y P r s B p l f))) p l f
+
+theorem rw_conversion : forall (a : KT) (b : KT), KConv rwResult a b -> KConv rwSub a b
+  by term fun (a : KT) (b : KT) (h : KConv rwResult a b)
+    (P : KPairs) (r : forall (i : KT) (j : KT), KRed rwSub i j -> P i j) =>
+    h P (fun (i : KT) (j : KT) (m : KRed rwResult i j) => r i j (rw_expand i j m))
+
+theorem rw_typed_application : forall (C : KC) (A : KT) (D : KT) (f : KT) (x : KT) (T : KT) (r : KT),
+    KTy rwLift rwResult C f (kPi A D) -> KTy rwLift rwResult C x A ->
+    rwSubst D x T -> rwApply f x r -> KTy rwLift rwResult C r T
+  by term fun (C : KC) (A : KT) (D : KT) (f : KT) (x : KT) (T : KT) (r : KT)
+    (F : KTy rwLift rwResult C f (kPi A D)) (X : KTy rwLift rwResult C x A)
+    (S : rwSubst D x T) (H : rwApply f x r) =>
+    k_ty_reduce rwLift rwResult C (kApp f x) T r
+      (k_ty_app rwLift rwResult C A D f x T F X (rw_subst D x T S)) (rw_apply f x r H)
+
