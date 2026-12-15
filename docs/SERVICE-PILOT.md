@@ -281,10 +281,19 @@ in a trusted scratch directory, not a proof that a loader will consume those exa
   agree on the interrupted PC, byte RSP, selectors and projected flags.
   The 15 saved registers are restored, the job root is unchanged and the
   IRET checks give CPL 3, IF 1, IOPL 0. These are two views of one return,
-  not two IRETs. The reference history identifies the interruption point,
-  not a suffix run after return. Gate delivery, stable tables and successful
-  supervisor accesses remain assumptions. There is no physical PIC EOI,
-  deadline, second tick or guarantee the interrupted call finishes here.
+  not two IRETs.
+* `ServicePilotTickCold.after_tick` joins those views on a single user state.
+  Both tenants' private memory cells survive the interrupt. Supervisor
+  fills may change page-table A/D bits. The dispatcher preserves the
+  translation context, and the linked CR3 load leaves an empty TLB,
+  including the global tag. The 16 GPRs and CF/ZF/DF agree with the live
+  prefix. Translated instruction bytes still match the loaded image. The
+  pending instruction decodes identically, attempts the same operand, and
+  every attempted access translates all eight aligned bytes into A, not B.
+  These are queries on the cold state, not a replay of the warm suffix.
+  Gate delivery, stable tables and successful supervisor accesses remain
+  assumptions. There is no physical PIC EOI, deadline, second tick or
+  guarantee the interrupted call finishes here.
 * `ServicePilotTerminal.destination` checks the seven branches at
   `end_service` against the linked template. The saved vector must match
   the supervisor expectation and RBX must identify job A. Non-129 vectors

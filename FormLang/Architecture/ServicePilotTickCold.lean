@@ -1,0 +1,138 @@
+import FormLang.Architecture.ServicePilotTickReturn
+import FormLang.Architecture.ServicePilotTickContext
+import FormLang.Architecture.ServicePilotTickFlush
+import FormLang.Architecture.ServicePilotTickAccess
+
+/-! The first projected timer return. Combine the linked CR3 and memory path
+with the register restore, then recheck the pending instruction on that same
+user state. Translation queries are separate observations of this state,
+not a claim that the old warm trace can simply be replayed. -/
+namespace FormLang.Architecture.ServicePilotTickCold
+open Backend.X64 Sys.KBootPages
+open Sys.KService (Request)
+open Sys.X86Trap (St)
+open BootByteWalk (Bytes)
+open ServicePilotWitnessElf (pilot)
+open ServicePilotLoadedRun (load)
+open ServicePilotLoadedText (decodeAt)
+open ServicePilotLiveDecode (bytes Text)
+open ServicePilotInvokeSafety (SafeCall entryState attempt Private)
+open ServicePilotTickReturn (Returned)
+open ServicePilotTickReturn renaming post → reloadState
+open ServicePilotPrefixTimer (supervisor view)
+open ServicePilotTickUser (user)
+open ServicePilotDenied (TableByte frame_val)
+
+variable {y h d : XSt} {pc : Nat} {v : St} {gf : Nat → Nat} {irr : Nat → Bool}
+
+/-- The first range includes A's tables and private pages. The second starts
+at B's tables, past A's job slot, hardware frame and dispatcher stack. -/
+private def Protected (a : Nat) : Prop :=
+  (0x103000 ≤ a ∧ a < 0x109000) ∨ 0x10d000 ≤ a
+
+private theorem footprint (r : Returned y pc v gf irr h d) (a : Nat) (p : Protected a) :
+    (reloadState d).m.mem a = (supervisor y).m.mem a := by
+  unfold Protected at p
+  have outside : ServicePilotTickDispatch.Outside a := by
+    rw [ServicePilotTickDispatch.Outside,
+      show BootWrapped.stack false = 0x10cf48 by decide,
+      show 8*BootPair.result = 0x101130 by decide,
+      show 8*BootPair.slot false = 0x109000 by decide]
+    omega
+  rw [reloadState, r.dispatch.outside a outside,
+    r.charged.outside a (by rw [frame_val]; omega)
+      (by rw [show BootPair.token false = 0x109000 by decide]; omega)]
+  exact ServicePilotDenied.install_mem (supervisor y) (BootGate.trap .timer v gf) a
+    (by unfold BootInterrupt.current; omega) (by rw [frame_val]; omega)
+
+private theorem tables (r : Returned y pc v gf irr h d) (ready : BootCacheWalk.Ready pilot .a y.m) :
+    BootCacheLive.Tables pilot (reloadState d).m.mem := by
+  apply ServicePilotFetchResidue.tables_agree (ServicePilotExitBridge.primed_warm ready).1.live.tables
+  intro t a table
+  apply footprint r
+  unfold Protected
+  cases t <;> simp only [TableByte, root] at table <;> omega
+
+private theorem unchanged (r : Returned y pc v gf irr h d)
+    (ready : BootCacheWalk.Ready pilot .a y.m) (a : Nat)
+    (loc : privateByte .a a ∨ privateByte .b a ∨ 0x200000 ≤ a) :
+    (reloadState d).m.mem a = y.m.mem a := by
+  simp only [privateByte, root] at loc
+  rw [footprint r a (by unfold Protected; omega)]
+  exact ServicePilotDeliveredAD.primeAD_off ready false (by
+    intro t; cases t <;> simp only [TableByte, root] <;> omega)
+
+variable {ram : Bytes} {s : ServicePilotHistory.Setup} {prev next z out : XSt}
+    {q : Request} {b m k : Nat} {u : St}
+
+private theorem reenter (call : SafeCall ram s prev q next b u z out m)
+    (seg : ServicePilotLiveDecode.Trace 0x200030
+      (ServicePilotCallWarm.post (entryState s prev q u)) pc y k)
+    (r : Returned y pc (view (load pilot ram) u y pc) s.gf irr h d)
+    {t : X86.MSt} (ld : ServicePilotTickPath.Loaded y pc (reloadState d) t) :
+    BootCacheWalk.Ready pilot .a t ∧ t.tlb = (fun _ _ => none) ∧ t.pkru = 0 := by
+  have ready := (call.every seg).timer.ready
+  obtain ⟨-, key, inactive⟩ := ServicePilotTickContext.context call seg
+  apply ServicePilotTickFlush.flush ld ready.live.certified (tables r ready)
+  · rw [reloadState, r.dispatch.stable.tlb, r.charged.tlb]
+    exact inactive
+  · rw [reloadState, r.dispatch.stable.pkru, r.charged.pkru]
+    exact key
+
+/-- The rebuilt user state is cold, not identical to the interrupted one.
+In particular the live charged budget is two, and the TLB is empty. -/
+structure Cold (ram : Bytes) (y : XSt) (pc : Nat) (x : XSt) : Prop where
+  agrees : ServicePilotTickUser.Agrees y x
+  ready : BootCacheWalk.Ready pilot .a x.m
+  empty : x.m.tlb = fun _ _ => none
+  key : x.m.pkru = 0
+  budget : x.m.mem (BootPair.token false + 40) = 2
+  idle : x.m.mem 0x113000 = 0
+  privateEq : ∀ t a, privateByte t a → x.m.mem a = y.m.mem a
+  fetch : ServicePilotOneLoad.Fetch (load pilot ram) x
+  decode : decodeAt (bytes x) pc = decodeAt (bytes y) pc
+  pending : ∃ i len, decodeAt (bytes x) pc = some (i,len) ∧
+    0 < len ∧ pc + len ≤ 0x2001a2 ∧ attempt x i = attempt y i ∧
+    ∀ {wr a width}, attempt x i = some (wr,a,width) → Private x wr a width
+
+/-- Choose the same linked path, return frame and incoming state as
+the first-tick proof. There is no premise about a successful next fetch,
+data translation, or which instruction was interrupted. -/
+theorem after_tick (call : SafeCall ram s prev q next b u z out m)
+    (seg : ServicePilotLiveDecode.Trace 0x200030
+      (ServicePilotCallWarm.post (entryState s prev q u)) pc y k)
+    (r : Returned y pc (view (load pilot ram) u y pc) s.gf irr h d) (scratch : St) :
+    ∃ t v, ServicePilotTickPath.Loaded y pc (reloadState d) t ∧
+      ServicePilotTickRestore.Restored y pc (reloadState d) scratch v ∧
+      ServicePilotTickIret.Allowed v ∧ Cold ram y pc (user t v) := by
+  obtain ⟨t, ld⟩ := r.loaded
+  obtain ⟨v, rr, allowed⟩ := r.restored scratch
+  obtain ⟨ready, empty, key⟩ := reenter call seg r ld
+  let x := user t v
+  have ctx : BootCacheWalk.Ready pilot .a x.m := ServicePilotTickUser.ready ready v
+  have reg := ServicePilotTickUser.restored t rr
+  have same : x.m.mem = (reloadState d).m.mem := ld.memory
+  have atPC := call.decoded.run.every_prefix seg
+  have bound := call.every seg
+  have keep := unchanged r bound.timer.ready
+  have text : Text (load pilot ram) x := by
+    intro a lo hi
+    rw [same, keep a (.inr (.inr lo))]
+    exact atPC.text a lo hi
+  have eq := (text.decode_eq bound.timer.code.1).trans atPC.agree.symm
+  obtain ⟨i, len, dec, -, pos, last, -⟩ := atPC.next
+  refine ⟨t, v, ld, rr, allowed, reg, ctx, empty, key, ?_, ?_, ?_,
+    ServicePilotOneLoad.fetch text (ServicePilotTextFetch.of_empty ctx empty), eq,
+    i, len, eq.trans dec, pos, last, ?_⟩
+  · rw [show (user t v).m.mem = _ from same]; exact r.budget
+  · rw [show (user t v).m.mem = _ from same]; exact r.idle
+  · intro tenant a loc
+    rw [show (user t v).m.mem = _ from same]
+    cases tenant
+    · exact keep a (.inl loc)
+    · exact keep a (.inr (.inl loc))
+  · exact ServicePilotTickAccess.transfer (bound.operand dec) reg ctx empty key
+
+#print axioms after_tick
+
+end FormLang.Architecture.ServicePilotTickCold
