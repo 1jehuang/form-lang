@@ -17,7 +17,7 @@ import FormLang.Architecture.ServicePlatformExitRun
 import FormLang.Architecture.ServicePlatformRouteStep
 import FormLang.Architecture.ServicePlatformExitFuel
 import FormLang.Architecture.ServicePlatformExitReplay
-import FormLang.Architecture.ServicePlatformSettleRun
+import FormLang.Architecture.ServicePlatformSettleDispatchRun
 import FormLang.Architecture.ServicePlatformDoneCuts
 import FormLang.Architecture.ServicePlatformDoneStop
 import FormLang.Architecture.ServicePlatformDoneLive
@@ -42,7 +42,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformInvokeFuel FormLang.Architecture.ServicePlatformRouteStep
   lake build FormLang.Architecture.ServicePlatformExitRun FormLang.Architecture.ServicePortLog
   lake build FormLang.Architecture.ServicePlatformExitFuel FormLang.Architecture.ServicePlatformExitReplay
-  lake build FormLang.Architecture.ServicePlatformSettleRun
+  lake build FormLang.Architecture.ServicePlatformSettleDispatchRun
   lake build FormLang.Architecture.ServicePlatformDoneStop FormLang.Architecture.ServicePlatformDoneLive
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
@@ -215,9 +215,13 @@ private def shareRange (m : BootByteWalk.Bytes) (a n : Nat) : {b // b = m} :=
 -- the original memory for every other address (including unaligned reads).
 private def shareWords (m : Nat → Nat) (a n : Nat) : {b // b = m} :=
   let ws := Array.ofFn (fun i : Fin n => m (a + 8*i.val))
-  ⟨fun j => let k := (j-a)/8
+  let endAddr := a + 8*n
+  ⟨fun j => if j < a || endAddr ≤ j then m j else
+            let k := (j-a)/8
             if h : k < n ∧ a + 8*k = j then ws[k]'(by simpa [ws] using h.1) else m j, by
     funext j
+    split
+    · rfl
     dsimp only
     split
     · next h => simp only [ws, Array.getElem_ofFn, h.2]
@@ -229,10 +233,11 @@ private def shareState (x : XSt) (ranges : List (Nat × Nat)) : {y // y = x} := 
     ⟨c.val, c.property.trans b.property⟩) ⟨x.m.mem, rfl⟩
   exact ⟨{x with m := {x.m with mem := m.val}}, by rw [m.property]⟩
 
--- Cache the caller and both live quota bodies before repeated byte projections.
+-- Cache handler windows, dispatch text, reset sentinels and both live quota
+-- bodies before repeated byte projections.
 private def shareDispatch (x : XSt) (settle : Bool) : {y // y = x} :=
-  let code := if settle then [(0x100520,38),(0x117000,394)] else []
-  shareState x (code ++ [(0x100220,79), (0x100d90,5), (0x101000,26), (0x102800,4), (0x103000,1),
+  let code := if settle then [(0x100520,47),(0x117000,394)] else []
+  shareState x (code ++ [(0x10cf00,1), (0x116f00,1), (0x100220,79), (0x100508,3), (0x100d90,5), (0x101000,26), (0x102800,4), (0x103000,1),
     (0x104000,1), (0x105000,2), (0x106000,5), (0x107000,4), (0x108fc0,8),
     (0x109000,6), (0x10cf10,30), (0x10d000,1), (0x10e000,1), (0x10f000,2),
     (0x110000,5), (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,6), (0x116f50,22), (0x200000,58),
@@ -241,9 +246,9 @@ private def shareDispatch (x : XSt) (settle : Bool) : {y // y = x} :=
 -- Share the reset snapshot before checking it. Subsequent byte walks
 -- revisit every wiped word, including after B returns from its wrapper.
 private def shareResetB (x : XSt) (settle : Bool) : {y // y = x} :=
-  let code := if settle then [(0x100520,38),(0x117620,198)] else []
-  shareState x (code ++ [(0x100220,30), (0x100d90,5), (0x101030,8), (0x100330,11), (0x101000,2), (0x101070,8), (0x1010c0,2),
-    (0x103000,1), (0x104000,1), (0x105000,1), (0x109000,1),
+  let code := if settle then [(0x100520,47),(0x117620,198)] else []
+  shareState x (code ++ [(0x10cf00,1), (0x116f00,1), (0x100220,62), (0x100508,3), (0x100d90,5), (0x101000,14), (0x101070,8), (0x1010c0,2),
+    (0x103000,1), (0x104000,1), (0x105000,1), (0x109000,1), (0x109028,1), (0x113028,1),
     (0x10d000,1), (0x10e000,1), (0x10f000,2), (0x110000,5),
     (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,2),
     (0x116f50,22), (0x200000,58), (0x4001e0,1), (0x600200,14), (0x107000,1024)])
@@ -419,6 +424,49 @@ private def resetSnapshot (i : Bool) (u : XSt) :
 
 #print axioms resetSnapshot
 
+-- Continue the live ledger, not the independent reset projection used below.
+private def checkRetire (job : Bool) (lsr : Nat → Nat) (m : BootByteWalk.Bytes)
+    (stop : BootSerialReturn.S) : IO Unit := do
+  let m := (shareRange m 0x100310 41).val
+  let run := ServicePlatformSettleDispatchRun.run lsr m
+  let own := if job then 0x113000 else 0x109000
+  let peer := if job then 0x109000 else 0x113000
+  let pick := if job then 0 else peer
+  let sp := if job then 0x116f50 else 0x10cf50
+  let pc := if job then 0x101044 else 0x100337
+  let k := 7 + Dispatch.ticks (stop.x.m.mem peer) + 6
+  let fuel := 5 + k + 1 + 3
+  let some issued := run 5 stop | throw (IO.userError "dispatch CALL refused")
+  unless issued.pc == 0x100640 && issued.x.r RSP == sp-8 && issued.x.m.mem (sp-8) == 0x100326 &&
+      stop.x.m.mem peer == pick && k == (if job then 21 else 22) do
+    throw (IO.userError "wrong dispatch entry or fuel")
+  let some ret := run k issued | throw (IO.userError "dispatch body refused")
+  let some back := run 1 ret | throw (IO.userError "dispatch RET refused")
+  let some branch := run 2 back | throw (IO.userError "dispatch reload/test refused")
+  let some out := run 1 branch | throw (IO.userError "dispatch branch refused")
+  let w := out.x
+  unless back.pc == 0x100326 && back.x.r RSP == sp && branch.pc == 0x100331 &&
+      out.pc == pc && (run 1 out).isNone && out.log == stop.log && out.reads == stop.reads &&
+      w.m.cr3 == (if job then 0x10d000 else 0x103000) && w.r RSP == sp &&
+      w.m.mem (sp-8) == 0x100326 && w.m.mem own == 0 && w.m.mem peer == pick &&
+      w.m.mem BootInterrupt.current == own && w.m.mem 0x101130 == pick && w.r 0 == pick && w.zf == job do
+    throw (IO.userError "wrong live retirement or dispatch endpoint")
+  for j in [false,true] do
+    for i in [:7] do
+      let a := 8 * (FormLang.Sys.KBootQuota.addr j + i)
+      unless w.m.mem a == stop.x.m.mem a do throw (IO.userError "dispatch changed ledger")
+  for a in [0x100310,0x100321,0x100326] do
+    let bad := fun b => if b == a then 0 else m b
+    if (ServicePlatformSettleDispatchRun.run lsr bad fuel stop).isSome then
+      throw (IO.userError s!"accepted broken dispatch instruction {a}")
+  let some ready := run 4 stop | throw (IO.userError "dispatch setup refused")
+  if ready.pc != 0x100321 || (run (fuel-4) {ready with pc := 0x100326}).isSome ||
+      (run 1 {issued with x := ServicePlatformStep.put issued.x issued.pc 0}).isSome then
+    throw (IO.userError "accepted skipped CALL or broken dispatch target")
+  IO.println s!"PASS: live retirement job {job.toNat}, {fuel} steps, ledger, selection, controls"
+
+#print axioms checkRetire
+
 open ServicePlatformSettleABI in
 private def checkSettle (job : Bool) (lsr : Nat → Nat) (m : BootByteWalk.Bytes)
     (t : BootSerialReturn.S) (entry : XSt) : IO (Option XSt) := do
@@ -429,7 +477,7 @@ private def checkSettle (job : Bool) (lsr : Nat → Nat) (m : BootByteWalk.Bytes
   unless pc == 0x100521 && y.r RSP == slot job do throw (IO.userError "wrong reset return")
   let base := BootTraceSample.physical job
   let x := (shareState (ServicePlatformInitABI.back y) [(base,1024),(0x600200,14),
-    (0x101000,2),(slot job - 48,9),(finishTarget job,196)]).val
+    (0x101000,2),(slot job - 48,9),(finishTarget job,196),(0x100640,11)]).val
   let start := ServicePlatformSettleStep.atPC t x pc
   let m := (shareRange m 0x100521 284).val
   let run := ServicePlatformSettleRun.run lsr m
@@ -475,6 +523,7 @@ private def checkSettle (job : Bool) (lsr : Nat → Nat) (m : BootByteWalk.Bytes
       (run 1 {call with x := ServicePlatformStep.put call.x call.pc 0}).isSome then
     throw (IO.userError "accepted damaged scan or live finish opcode")
   IO.println s!"PASS: settlement job {job.toNat}, {1258+job.toNat} steps, scan, finish, stale reserve, RET, controls"
+  checkRetire job lsr m stop
   return projected
 
 #print axioms checkSettle
