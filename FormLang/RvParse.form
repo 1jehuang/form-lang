@@ -1,0 +1,57 @@
+import RvInstr
+
+# Option as a postcondition transformer: a failed check is VoidP, success
+# applies the caller's P to the decoded instruction. No encoder is in scope.
+def rvIf : Count -> Prop -> Prop -> Prop := fun (b : Count) (z : Prop) (o : Prop) =>
+  b (Type -> Prop) (fun (x : Type -> Prop) (A : Type) => o) (fun (A : Type) => z) Prop
+def rvZero : Count -> Prop -> Prop := fun (b : Count) (p : Prop) => rvIf b p VoidP
+def rvOne : Count -> Prop -> Prop := fun (b : Count) (p : Prop) => rvIf b VoidP p
+def rvZero5 : RvReg -> Prop -> Prop := fun (x : RvReg) (p : Prop) =>
+  rvZero (rvR4 x) (rvZero (rvR3 x) (rvZero (rvR2 x) (rvZero (rvR1 x) (rvZero (rvR0 x) p))))
+def rvZero3 : RvF3 -> Prop -> Prop := fun (f : RvF3) (p : Prop) =>
+  rvZero (rvT2 f) (rvZero (rvT1 f) (rvZero (rvT0 f) p))
+def rvDoubleword : RvF3 -> Prop -> Prop := fun (f : RvF3) (p : Prop) =>
+  rvZero (rvT2 f) (rvOne (rvT1 f) (rvOne (rvT0 f) p))
+def RvPost : Type4 := RvInstr -> Prop
+def RvRead : Type4 := Count -> RvReg -> Count -> RvReg -> RvReg -> RvF3 -> RvReg -> RvPost -> Prop
+# funct3 000 or 001. For SLLI, bits 31:26 must be zero, but 25 is shamt[5].
+def rvReadI : RvRead := fun (s : Count) (g : RvReg) (t : Count) (b : RvReg) (a : RvReg)
+  (f : RvF3) (d : RvReg) (P : RvPost) =>
+  rvZero (rvT2 f) (rvZero (rvT1 f) (rvIf (rvT0 f)
+    (P (rvAddi d a s g t b)) (rvZero s (rvZero5 g (P (rvSlli d a t b))))))
+# funct7 is 0000000 or 0100000, the latter only for funct3 = 000.
+def rvReadR : RvRead := fun (s : Count) (g : RvReg) (t : Count) (b : RvReg) (a : RvReg)
+  (f : RvF3) (d : RvReg) (P : RvPost) =>
+  rvZero s (rvZero (rvR3 g) (rvZero (rvR2 g) (rvZero (rvR1 g) (rvZero (rvR0 g) (rvZero t
+    (rvIf (rvT0 f)
+      (rvZero (rvT2 f) (rvZero (rvT1 f) (rvIf (rvR4 g) (P (rvAdd d a b)) (P (rvSub d a b)))))
+      (rvZero (rvR4 g) (rvOne (rvT1 f) (rvIf (rvT2 f) (P (rvSltu d a b)) (P (rvAnd d a b)))))))))))
+# 0x73 admits precisely ECALL and SFENCE.VMA x0,x0.
+def rvReadSystem : RvRead := fun (s : Count) (g : RvReg) (t : Count) (b : RvReg) (a : RvReg)
+  (f : RvF3) (d : RvReg) (P : RvPost) =>
+  rvZero5 d (rvZero3 f (rvZero5 a (rvZero5 b (rvZero s
+    (rvIf t (rvZero5 g (P rvEcall))
+      (rvZero (rvR4 g) (rvZero (rvR3 g) (rvOne (rvR2 g) (rvZero (rvR1 g) (rvZero (rvR0 g) (P rvSfence)))))))))))
+
+# Opcode [6 | 5:1 | 0] = [o | m | p], common suffix 11. The two subtrees
+# cover 03,13,1b,23,33,37 and 63,6f,73. Reserved encodings do not alias.
+def rvReadLow : RvReg -> RvRead := fun (m : RvReg) (s : Count) (g : RvReg) (t : Count) (b : RvReg)
+  (a : RvReg) (f : RvF3) (d : RvReg) (P : RvPost) =>
+  rvIf (rvR4 m)
+    (rvZero (rvR1 m) (rvIf (rvR3 m)
+      (rvZero (rvR2 m) (rvDoubleword f (rvZero s (rvZero5 g (rvZero t (rvZero5 b (P (rvLd d a))))))))
+      (rvIf (rvR2 m) (rvReadI s g t b a f d P) (rvZero3 f (P (rvAddiw d a s g t b))))))
+    (rvZero (rvR2 m) (rvIf (rvR3 m)
+      (rvZero (rvR1 m) (rvDoubleword f (rvZero s (rvZero5 g (rvZero t (rvZero5 d (P (rvSd b a))))))))
+      (rvIf (rvR1 m) (rvReadR s g t b a f d P) (P (rvLui d s g t b a f)))))
+def rvReadHigh : RvReg -> RvRead := fun (m : RvReg) (s : Count) (g : RvReg) (t : Count) (b : RvReg)
+  (a : RvReg) (f : RvF3) (d : RvReg) (P : RvPost) =>
+  rvOne (rvR4 m) (rvIf (rvR3 m)
+    (rvIf (rvR2 m)
+      (rvZero (rvR1 m) (rvZero3 f (rvZero (rvR1 d) (P (rvBeq a b s (rvR0 d) g t (rvUpper3 d))))))
+      (rvOne (rvR1 m) (rvZero5 d (rvZero (rvR1 b) (P (rvJ s a f (rvR0 b) g t (rvUpper3 b)))))))
+    (rvZero (rvR2 m) (rvZero (rvR1 m) (rvReadSystem s g t b a f d P))))
+def rvDecode : RvWord -> RvPost -> Prop := fun (w : RvWord) (P : RvPost) =>
+  rvExtract (Type1 -> Prop) w (fun (s : Count) (g : RvReg) (t : Count) (b : RvReg) (a : RvReg)
+    (f : RvF3) (d : RvReg) (o : Count) (m : RvReg) (p : Count) (A : Type1) =>
+      rvOne p (rvOne (rvR0 m) (rvIf o (rvReadLow m s g t b a f d P) (rvReadHigh m s g t b a f d P)))) Type
