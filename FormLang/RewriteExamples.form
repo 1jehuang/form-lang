@@ -1,0 +1,83 @@
+import Rewrite
+
+def rwType : KT := kSort k1
+def rwId : KT := kLam rwType (kVar k1)
+theorem rw_one : IsCount k1 by term is_succ k0 is_zero
+theorem rw_id_nf : rwNF rwId
+  by term rwNF_lam rwType (kVar k1) (rwNF_sort k1) (rwNF_var k1 rw_one)
+theorem rw_type_skip : forall (x : KT), rwRun x k0 rwType rwType
+  by term fun (x : KT) => rwRun_skip x k0 k0 rwType (rwBound_sort k1) (nat_le_refl k0) (rwNF_sort k1)
+
+# Substituting free #1 into lambda. #2 must produce lambda. #2, not
+# lambda. #1. The latter would have turned an open term into identity.
+def rwOpen : KT := kLam rwType (kVar k2)
+theorem rw_no_capture : rwRun (kVar k1) k0 rwOpen rwOpen
+  by term rwRun_lam (kVar k1) k0 rwType (kVar k2) rwType (kVar k2)
+    (rw_type_skip (kVar k1))
+    (rwRun_insert (kVar k1) k0 (kVar k2)
+      (rwMove_var k1 k0 k1 rw_one rw_one (nat_le_refl k1)))
+
+def rwLast : KT -> Count := fun (t : KT) =>
+  t Count (fun (i : Count) => k0) (fun (i : Count) => i)
+    (fun (a : Count) (b : Count) => b) (fun (a : Count) (b : Count) => b) (fun (a : Count) (b : Count) => b)
+theorem rw_capture_distinct : (forall (P : KT -> Prop), P rwOpen -> P rwId) -> VoidP
+  by term fun (e : forall (P : KT -> Prop), P rwOpen -> P rwId) =>
+    nat_lt_irrefl k1 rw_one (e (fun (t : KT) => LeN k2 (rwLast t)) (nat_le_refl k2))
+
+# Reusing a result ignoring cut can change the answer. Same node, same
+# substitution, but cut one skips the entire lambda, cut zero inserts Type.
+def rwConst : KT := kLam rwType rwType
+theorem rw_at_one : rwRun rwType k1 rwOpen rwOpen
+  by term rwRun_skip rwType k1 k1 rwOpen
+    (rwBound_lam k1 k0 k2 rwType (kVar k2) (rwBound_sort k1) (rwBound_var k2)
+      (nat_le_step k0 k0 (nat_le_refl k0)) (nat_le_refl k2))
+    (nat_le_refl k1) (rwNF_lam rwType (kVar k2) (rwNF_sort k1) (rwNF_var k2 (is_succ k1 rw_one)))
+theorem rw_at_zero : rwRun rwType k0 rwOpen rwConst
+  by term rwRun_lam rwType k0 rwType (kVar k2) rwType rwType (rw_type_skip rwType)
+    (rwRun_insert rwType k0 rwType (rwMove_skip k1 k0 k0 rwType
+      (rwBound_sort k1) (nat_le_refl k0) (rwNF_sort k1)))
+theorem rw_cut_distinct : (forall (P : KT -> Prop), P rwOpen -> P rwConst) -> VoidP
+  by term fun (e : forall (P : KT -> Prop), P rwOpen -> P rwConst) =>
+    nat_not_succ_le_zero k1 (e (fun (t : KT) => LeN k2 (rwLast t)) (nat_le_refl k2))
+
+# First a lift occupies the slot. Then a completed substitution overwrites
+# it. Consume the hit under a fresh Pi frame. The stale cutoff must miss.
+def rwRaised : KT := kLam rwType (kVar k3)
+theorem rw_raise : rwMove k1 k0 rwOpen rwRaised
+  by term rwMove_lam k1 k0 rwType (kVar k2) rwType (kVar k3)
+    (rwMove_skip k1 k0 k0 rwType (rwBound_sort k1) (nat_le_refl k0) (rwNF_sort k1))
+    (rwMove_var k1 k1 k2 (is_succ k1 rw_one) rw_one (nat_le_refl k2))
+def rwOld : RWTable := rwPut rwCold k0 rwOpen k0 (kSort k0) k0 k1 rwRaised
+def rwNew : RWTable := rwPut rwOld k0 rwOpen k1 rwType k0 k1 rwConst
+theorem rw_stored : rwTrace rwNew
+  by term rwTrace_run rwOld k0 rwOpen rwType k0 k1 rwConst
+    (rwTrace_move rwCold k0 rwOpen k0 k1 rwRaised rwTrace_cold rw_raise) rw_at_zero
+theorem rw_reuse : rwRun rwType k0 (kPi rwOpen rwOpen) (kPi rwConst rwOpen)
+  by term rwRun_pi rwType k0 rwOpen rwOpen rwConst rwOpen
+    (rw_hit_run rwNew k0 rwOpen rwType k0 k1 rwConst rw_stored
+      (rw_put_here rwOld k0 rwOpen k1 rwType k0 k1 rwConst)) rw_at_one
+theorem rw_reject_hit : rwNew k0 rwOpen k1 rwType k1 k1 rwConst -> VoidP
+  by term rw_wrong_cut rwOld k0 rwOpen k1 rwType k0 k1 rwConst rwOpen k1 rwType k1 k1 rwConst
+    (fun (e : EqN k1 k0) => e NonzeroN (fun (v : VoidP) => v))
+
+# In (#1 #2)[id], insertion creates a beta redex, #2 drops to #1,
+# and the body runs again with #1 as the new substitution.
+theorem rw_created_beta : rwResult (kApp (kVar k1) (kVar k2)) rwId (kVar k1)
+  by term rw_subst (kApp (kVar k1) (kVar k2)) rwId (kVar k1)
+    (rwRun_beta rwId k0 (kVar k1) (kVar k2) rwType (kVar k1) (kVar k1) (kVar k1)
+      (rwRun_direct rwId rw_id_nf) (rwRun_drop rwId k0 k1 rw_one (nat_le_refl k1))
+      (rwRun_direct (kVar k1) (rwNF_var k1 rw_one)))
+
+# Actual typing client. Apply the closed identity over Sort 1 to Sort 0.
+theorem rw_id_typed : KTy rwLift rwResult kEmpty rwId (kPi rwType rwType)
+  by term k_ty_lam rwLift rwResult kEmpty rwType (kVar k1) rwType k2
+    (k_ty_sort rwLift rwResult kEmpty k1 rw_one)
+    (k_ty_local rwLift rwResult (kBind kEmpty rwType) k1 rwType rwType
+      (fun (P : KC) (first : P k1 rwType) (tail : forall (j : Count) (D : KT), kEmpty j D -> P (succN j) D) => first)
+      (rw_local rwType k1 rwType (rwMove_skip k1 k0 k0 rwType (rwBound_sort k1) (nat_le_refl k0) (rwNF_sort k1))))
+theorem rw_id_client : KTy rwLift rwResult kEmpty (kSort k0) rwType
+  by term rw_typed_application kEmpty rwType rwType rwId (kSort k0) rwType (kSort k0)
+    rw_id_typed (k_ty_sort rwLift rwResult kEmpty k0 is_zero) (rw_type_skip (kSort k0))
+    (fun (P : KSub) (plain : forall (a : KT) (b : KT), rwNoLam a -> P a b (kApp a b))
+      (beta : forall (A : KT) (t : KT) (v : KT) (u : KT), rwRun v zeroN t u -> P (kLam A t) v u) =>
+      beta rwType (kVar k1) (kSort k0) (kSort k0) (rwRun_direct (kSort k0) (rwNF_sort k0)))
