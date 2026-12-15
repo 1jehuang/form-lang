@@ -3,6 +3,8 @@ import FormLang.Architecture.ServicePlatformLanding
 import FormLang.Architecture.ServicePlatformInitGuard
 import FormLang.Architecture.ServicePlatformWrapDecode
 import FormLang.Architecture.ServicePlatformFirstResume
+import FormLang.Architecture.ServicePlatformUserSeed
+import FormLang.Architecture.ServicePlatformUserFetch
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
@@ -14,6 +16,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformLanding FormLang.Architecture.BootPortSetup
   lake build FormLang.Architecture.ServicePlatformInitGuard FormLang.Architecture.ServicePlatformStep
   lake build FormLang.Architecture.ServicePlatformFirstResume FormLang.Architecture.ServicePlatformStepMarks
+  lake build FormLang.Architecture.ServicePlatformUserSeed FormLang.Architecture.ServicePlatformUserFetch
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -158,11 +161,21 @@ private def startupInput :
 #print axioms ServicePlatformFirstResume.run
 #print axioms ServicePlatformStepMarks.marks
 
+open FormLang.Backend.X64ShippedAccept in
+private def originalRAM : {m // ServiceLoader.load staged (fun _ => 0) = m} := by
+  rw [funext (ServiceLoader.byte staged_receipt (fun _ => 0))]
+  exact ⟨_, rfl⟩
+
+#print axioms originalRAM
+#print axioms ServicePlatformUserSeed.seed_eq
+#print axioms ServicePlatformUserFetch.first
+
 -- Warm both low chains over the observed return, not a fresh loader image.
 open ServicePlatformFirstWrites in
 open BootByteWalk (word) in
 private def checkFirstResume (y : XSt) : IO Unit := do
-  let m := ServicePlatformStepMarks.marks [.a,.b] (ServicePlatformInitBytes.byte y)
+  let m := ServicePlatformUserSeed.backing originalRAM.val
+    (ServicePlatformStepMarks.marks [.a,.b] (ServicePlatformInitBytes.byte y))
   let frame := BootInterrupt.frame false
   let dirty := put (put m BootInterrupt.current 1) 0x1010c4 2
   let skipped := put (put dirty (frame + 15*8) 123) (frame + 16*8) 456
@@ -179,6 +192,26 @@ private def checkFirstResume (y : XSt) : IO Unit := do
         throw (IO.userError s!"wrong first return under root {root t}")
       let some (.int 128, 2) := Guest.Shim.fetch (ServiceLoader.block out.ram 0x200000 80) u.rip
         | throw (IO.userError "missing first user INT 128")
+      let some (.int 128, 2, post) := ServicePlatformUserFetch.fetch out
+        | throw (IO.userError s!"user fetch failed under starting root {root t}")
+      -- Both starting roots switch to A before IRET.
+      for a in [0x103000, 0x104000, 0x105008, 0x106000] do
+        unless post a == (out.ram a ||| 0x20) do
+          throw (IO.userError s!"incorrect user fetch accessed bit at {a}")
+      if (ServicePlatformUserFetch.fetch { out with user := { u with cs := 0x20 } }).isSome then
+        throw (IO.userError "user fetch accepted CPL 0")
+    -- Supervisor restore must still succeed without executable user text.
+    let pte := word m 0x106000
+    for (label, ram) in [("absent PDE", put m 0x105008 0),
+        ("supervisor PTE", put m 0x106000 (pte &&& 0xfffffffffffffffb)),
+        ("NX PTE", put m 0x106000 (pte ||| 2^63))] do
+      let some out := run ram | throw (IO.userError s!"restore refused {label}")
+      if (ServicePlatformUserFetch.fetch out).isSome then
+        throw (IO.userError s!"user fetch accepted {label}")
+    let some changed := run (fun j => if j == 0x200001 then 0x81 else m j)
+      | throw (IO.userError "restore refused altered INT vector")
+    let some (.int 129, 2, _) := ServicePlatformUserFetch.fetch changed
+      | throw (IO.userError "user fetch missed altered INT vector")
     for a in [0x10011b, 0x100337, 0x100346, 0x10035c] do
       if (run (fun j => if j == a then m j ^^^ 1 else m j)).isSome then
         throw (IO.userError s!"accepted altered first-return code at {a}")
@@ -186,7 +219,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
     for a in [0x109008, 0x101090, 0x1010a8, frame + 18*8, root t * 4096] do
       if (run (put m a 0)).isSome then
         throw (IO.userError s!"accepted invalid first-return data at {a}")
-  IO.println "PASS: projected first return from both warm roots, INT 128, overwrite/skip and refusal controls"
+  IO.println "PASS: both warm roots, first return, overwrite/skip, user INT 128, A bits, permission and vector controls"
 
 #print axioms checkFirstResume
 
