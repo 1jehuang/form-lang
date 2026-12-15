@@ -1,10 +1,10 @@
-# Levenshtein: production function and fragment contracts
+# Levenshtein: function, inline and callable contracts
 
-`import FormLang` now exposes `FormLang.Levenshtein`. The library imports no
-experiment modules. `lake build` checks the following `Fn … .full` declarations
-and audits their transitive axioms against `propext`, `Classical.choice` and
-`Quot.sound`. No benchmark output, GPU search, `native_decide` certificate or
-new postulate is needed to build them.
+`import FormLang` exposes `FormLang.Levenshtein` without importing experiments.
+`lake build` checks the `Fn … .full` declarations and `Runtime.Program`
+artifacts below. It audits their transitive axioms against `propext`,
+`Classical.choice` and `Quot.sound`. No benchmark output, GPU search,
+`native_decide` certificate or new postulate is needed to build them.
 
 | Public declaration | Behavior | Exact cost and matching lower bound | Competitors |
 |---|---|---|---|
@@ -21,6 +21,8 @@ open FormLang.Levenshtein
 #check schedule_optimal
 #check vertical_optimal
 #check verticalBlock
+#check verticalCall
+#check VerticalCall.certificate
 ```
 
 `runDistance_eq` and `Schedule.runNine_spec` state the functional theorems.
@@ -31,7 +33,7 @@ pointwise materialization theorem. No sum of these three model costs is
 an end-to-end optimum. Importing a program through `Fn` requires supplying
 lower-bound and correctness evidence; it cannot create that evidence.
 
-## Exact bytes, not a cycle claim
+## Inline AVX2 block
 
 `Hardware.Avx2Logic` decodes VEX2 and VEX3 register-only VPAND, VPANDN,
 VPOR and VPXOR in 256-bit mode. `Hardware.LogicBlock.parse` consumes the
@@ -67,11 +69,86 @@ kernel-reduced. Every admitted instruction consumes at least four bytes.
 Three VPANDNs attain both bounds. Extra harmless instructions are legal
 competitors but fail optimality (`VerticalRelease.reject_padding`).
 
+## Callable AVX2 leaf
+
+`FormLang.Levenshtein.verticalCall` packages a separate **5-instruction,
+17-byte function**. `VerticalCall.certificate` proves `Runtime.Released`
+for the exact bytes from entry through `RET`. It does not cover the caller's
+`CALL`, the surrounding ELF, the distance loop or elapsed time.
+
+On x86-64 Linux with AVX2 enabled, the pinned Lean toolchain, GCC, GNU
+binutils and Python 3, build into a **new** directory:
+
+```sh
+d=$(mktemp -d)
+python3 scripts/build-vertical.py "$d/build"
+"$d/build/distance" kitten sitting  # 3
+objdump -Mintel --disassemble=form_vertical "$d/build/distance"
+```
+
+The builder emits `vertical.bin` from Lean, runs `check-runtime-release.py`
+on it, then compares the `form_vertical` symbol in both `vertical.o` and
+`distance` to the checked bytes. The [C example](../examples/levenshtein/distance.c)
+uses one 64-bit lane for Myers distance on two command-line byte strings.
+The shorter string must fit in 64 bytes. To use all four lanes, include
+[`vertical.h`](../examples/levenshtein/vertical.h), compile with `-mavx2`
+and link `vertical.o`.
+
+```text
+c5 fd df da   vpandn  ymm3, ymm0, ymm2
+c5 f5 df ca   vpandn  ymm1, ymm1, ymm2
+c5 f5 df c0   vpandn  ymm0, ymm1, ymm0
+c5 fe 7f 1f   vmovdqu [rdi], ymm3
+c3            ret
+```
+
+**Call contract.** YMM0, YMM1 and YMM2 hold `A = ~PH`, `B = MH` and
+`X = Eq | Mv`, with `B & A = B`. The function writes `X & ~A` to the 32
+bytes at RDI (any alignment) and returns `~(X | ~A) | B` in YMM0. Other
+vector registers may be clobbered. `VerticalCall.masks_valid` and
+`masks_preserved` show how the caller's shifted masks meet the precondition
+from disjoint `Pv` and `Mv` and why the returned masks are again disjoint.
+`cell_bit` connects each output bit to the edit recurrence given the input
+encoding premises. These lemmas are not a proof of the C implementation.
+
+**Memory and return.** `Hardware.Avx2Leaf.Frame` requires a live writable
+output and a separate initialized 8-byte return slot at RSP. Their mappings
+must resolve to distinct ordinary RAM bytes, not necessarily contiguous in
+physical memory. On entry `RSP mod 16 = 8` and DF is clear. `attempts_exact`
+accounts for the store and the implicit stack read, including the attempt
+before the store succeeds. `invoke_ok` proves the output by reading back RAM,
+preserves all other RAM and non-RSP GPRs, advances RSP by eight and returns
+to the original address with DF clear. All admitted competitors are safe
+under the same frame assumptions, so safety adds no cost.
+
+**What is minimal?** The decoder accepts register-only VEX2/VEX3 logic as
+above, exactly one canonical VEX2 `VMOVDQU [RDI],ymmN` anywhere between
+instructions (including first or last before `RET`), and a final `C3`.
+`Vertical.callable_minimum` allows destructive updates even to the stored
+register after the store. It still takes three logic instructions to produce
+the two observations. `VerticalCall.lower` adds four bytes for the store and
+one for `RET`. Longer encodings count at their actual size. `reject_larger`
+rules out releasing any longer alternative, even if functionally correct.
+This is not a minimum over arbitrary x86 code. `no_runtime_upgrade` shows
+why unrestricted timings cannot justify a cycle minimum.
+
+**Review boundary.** `VerticalCall.view_exact` relates the model for every
+byte string to a per-bit reference that samples the store source before
+the suffix. Both share instruction framing, the decoder and prices. Review
+the [proposed profile](../config/review/vertical-avx2-v1.json) against Intel
+SDM 325383-086US, vol. 2 (packed logic, MOVDQU and RET) and SysV AMD64 psABI
+1.0 §§3.2.1–3.2.3. It assumes immutable executable code, enabled vector
+state, fixed low user mappings, a valid continuation, normal completion,
+no shadow stack and no interference. Fetch and continuation execution are
+external. The model does not establish these conditions on a host.
+
 ## Checks and publication boundary
 
 ```sh
 lake build
 python3 scripts/test-levenshtein-release.py
+python3 scripts/test-vertical-native.py
+python3 scripts/test-vertical-release.py
 python3 scripts/test-runtime-release.py
 python3 scripts/test-runtime-publish.py
 ```
@@ -88,10 +165,30 @@ that its calling context established each precondition. Fused kernels have a
 different register schedule and are not counted. This integration test
 imports the experimental emitters **only in the test**, never from the library.
 
-The `Runtime.Released` theorem is for this scoped logic-block policy only.
-It does not register or publish a new policy. The independent authority must
-review the reference and choose a profile before `release-runtime.py` can
-publish. Neither the registry nor the axiom allowlist was changed.
+`test-vertical-native.py` executes 133,312 calls across all 32 output
+alignments, checks surrounding guard bytes and compares 280 CLI results
+against scalar DP. These are hardware observations, not additional axioms.
+
+`test-vertical-release.py` uses a disposable clone at committed `HEAD` and
+requires no AVX2 execution. It matches GNU assembler output, checks refusal
+without registration, then exercises the ordinary publisher with the proposed
+entry **only in that clone**. It checks the ZIP manifest and bytes, replays
+`Witness.lean` and verifies that seven mutations and the inline certificate
+cannot replace the bundle. The fixture is discarded.
+
+Neither proof authorizes publication. The key
+`x86-64-sysv/levenshtein-vertical/avx2-v1` is proposed for independent
+review, not enabled in `config/runtime-policies.json`. Only the authority
+can approve a profile under the [release rules](RUNTIME-RELEASE.md). With
+the development build above, the normal command below must refuse to create
+the ZIP until that approval is in place. Its input is the raw function, not
+the object file or the CLI.
+
+```sh
+python3 scripts/release-runtime.py "$d/build/vertical.bin" "$d/vertical.zip" \
+  --profile x86-64-sysv/levenshtein-vertical/avx2-v1 \
+  --certificate FormLang.Levenshtein.VerticalCall.certificate
+```
 
 ## Still required for the benchmark executable
 
