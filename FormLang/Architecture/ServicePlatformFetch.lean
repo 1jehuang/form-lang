@@ -27,22 +27,15 @@ theorem coverage {initial ram : Bytes} (h : Handoff initial ram) : Coverage ram 
     intro i l hl
     rw [low_tables h i l hl]
     exact X86.Ni.Same.refl _
-  obtain ⟨tab,keep⟩ := ServicePlatformAccess.history ok low
   unfold ServiceSupervisor.InCode at ha
   have lo : v < 0x103000 := by unfold v; omega
   have hw : Window a (a+1) := by unfold Window; omega
   have pa : physical a = v := by unfold physical v; rw [ite_eq_left (by omega)]
-  have eq := (ServicePlatformAccess.text (es.foldl advance ram) t v lo).trans (keep v lo)
-  refine ⟨_,_,ServiceSupervisor.walk_same t v (by omega) (tab t),?_,?_,?_,?_⟩
-  · change v/4096*4096 + v%4096 = v
-    omega
-  · change ServiceSupervisor.postRam _ t (v/4096*4096 + v%4096) = _
-    rw [show v/4096*4096 + v%4096 = v by omega, eq, ← pa]
-    exact loaded h a hw
+  obtain ⟨leaf,post,walk,identity,eq,perm⟩ := ServicePlatformAccess.fetch ok low t v (.inl lo)
+  refine ⟨leaf,post,walk,identity,eq.trans ?_,?_,perm⟩
+  · rw [← pa]; exact loaded h a hw
   · intro pad
-    rw [read _ _ a hw,pa,eq]
-  · intro s
-    simp [X86.fetchAllowed]
+    rw [read _ _ a hw,pa,← eq,identity]
 
 #print axioms coverage
 end FormLang.Architecture.ServicePlatformFetch
