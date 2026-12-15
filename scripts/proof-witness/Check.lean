@@ -14,7 +14,7 @@ import FormLang.Architecture.ServicePlatformShimStep
 import FormLang.Architecture.ServicePlatformInvokeExit
 import FormLang.Architecture.ServicePlatformExitRun
 import FormLang.Architecture.ServicePlatformExitFuel
-import FormLang.Architecture.ServicePlatformExitReport
+import FormLang.Architecture.ServicePlatformExitReplay
 import FormLang.Architecture.ServicePortLog
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
@@ -32,7 +32,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformPeerResume FormLang.Architecture.ServicePlatformRejoinFetch
   lake build FormLang.Architecture.ServicePlatformShimStep FormLang.Architecture.ServicePlatformInvokeExit
   lake build FormLang.Architecture.ServicePlatformExitRun FormLang.Architecture.ServicePortLog
-  lake build FormLang.Architecture.ServicePlatformExitFuel FormLang.Architecture.ServicePlatformExitReport
+  lake build FormLang.Architecture.ServicePlatformExitFuel FormLang.Architecture.ServicePlatformExitReplay
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -202,6 +202,26 @@ private def shareRange (m : BootByteWalk.Bytes) (a n : Nat) : {b // b = m} :=
 section ExitRow
 open BootSerialReturn BootSerialAccess
 
+-- Modeled warm word execution only, not physical hardware or the quota hook.
+private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes) : IO Unit := do
+  let some w := ServicePlatformExitReplay.run t | throw (IO.userError "A reset or dispatch refused")
+  unless w.m.cr3 == 0x103000 && w.r RSP == 0x10cf50 && w.m.mem 0x10cf48 == 0x100326 &&
+      w.m.mem 0x109000 == 0 && w.m.mem 0x113000 == 0x113000 &&
+      w.m.mem BootInterrupt.current == 0x109000 && w.m.mem 0x101130 == 0x113000 &&
+      w.r 0 == 0x113000 && !w.zf do
+    throw (IO.userError "wrong A retirement, CR3, return or B selection")
+  for i in [:1024] do
+    unless w.m.mem (0x107000 + 8*i) == 0 do throw (IO.userError s!"uncleared A word {i}")
+  for (base,n) in [(0x111000,1), (0x111ff8,2), (0x112ff8,1),
+      (BootInterrupt.frame true,22), (0x109028,1), (0x10cf10,1)] do
+    for i in [:n] do
+      let a := base + 8*i
+      unless w.m.mem a == BootByteWalk.word m a do throw (IO.userError s!"A reset changed {a}")
+  IO.println "PASS: modeled warm reset and dispatch, A wiped and dead, B selected, peer frame and sentinels intact"
+
+#print axioms ServicePlatformExitReplay.replay
+#print axioms checkExitReplay
+
 -- Sample the guard decision. Only the valid row and its callees are stepped.
 private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes) (controls : Bool) : IO Unit := do
   let x := ServicePlatformExitWarm.irq k
@@ -216,6 +236,7 @@ private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes) (controls : Bool) : 
         ServicePortLog.writes t.log == Receipt.line 0x201000 1 42 do
       throw (IO.userError s!"wrong A row at {n} steps")
     if controls then
+      if period == 1 then checkExitReplay t m
       for fuel in [n-1,n+1] do
         if (ServicePlatformExitFuel.attempt lsr m fuel s).isSome then throw (IO.userError s!"A row accepted {fuel}")
   if controls then
