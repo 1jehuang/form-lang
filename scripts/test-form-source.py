@@ -38,6 +38,23 @@ def main(tmp):
     run(sample.replace('7 by', '18446744073709551616 by'), 'unsigned 64-bit')
     run(sample.replace('preserved', 'double'), 'duplicate theorem')
     run(sample + 'F', 'expected Sys program')
+    run((ROOT/'examples/ledger.form').read_text())
+    run(sample + 'theorem identity : (A -> B) -> A -> B by logic intro; exact 1')
+    for claim in (
+        'A -> B by logic intro; exact 1',
+        'A -> A by logic intro',
+        'A -> A by logic intro; exact 0',
+        'A -> A by logic intro; exact 99999',
+        'A -> A by logic intro; exact 1; exact 1',
+        '(A -> A) & A by logic split; intro; exact 1; exact 1',
+        '(A -> B) -> A -> C by logic intro; intro; apply 1; exact 2',
+        '(A -> B) -> B by logic intro; cases 1; exact 3',
+        'A & B by logic intro; exact 1',
+        'A -> A by logic split; exact 1',
+    ):
+        run('F\ntheorem invalid : ' + claim, 'invalid failed')
+    run('F\ntheorem bad : (A -> A by logic intro; exact 1', 'closing parenthesis')
+    print('PASS: native deduction, scoped contexts and negative controls')
     print('PASS: .form proof checking, erasure, RV64 wraparound and rejection controls')
 
 

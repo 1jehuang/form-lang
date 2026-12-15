@@ -57,15 +57,16 @@ def compile_bytes(data, compiler, kind, *, need_image=False):
 
 
 def verify(image, claims, compiler):
-    kernel, declarations = form_source.parse((ROOT/'bootstrap/affine.form').read_bytes())
-    if declarations:
-        raise ValueError('unexpected checker declarations')
-    executable, _ = compile_bytes(kernel, compiler, 'elf')
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='proof.') as work:
         root = Path(work).resolve()
-        checker = root/'checker.elf'
-        checker.write_bytes(executable)
-        for i, (name, frame) in enumerate(form_source.frames(image, claims)):
+        for i, (rule, name, frame) in enumerate(form_source.frames(image, claims)):
+            checker = root/f'{rule}.elf'
+            if not checker.exists():
+                kernel, declarations = form_source.parse((ROOT/f'bootstrap/{rule}.form').read_bytes())
+                if declarations:
+                    raise ValueError('unexpected checker declarations')
+                executable, _ = compile_bytes(kernel, compiler, 'elf')
+                checker.write_bytes(executable)
             tmp = root/str(i)
             tmp.mkdir()
             # Include a zero verdict in the read-back so a missing store fails closed.
@@ -77,7 +78,7 @@ def verify(image, claims, compiler):
             with halted(checker, tmp, loaders, expected_input=(base, data)) as dump:
                 if dump(base, 8, 'verdict') != struct.pack('<Q', 1):
                     raise ValueError(f'theorem {name} failed')
-            print(f'checked {name} by affine')
+            print(f'checked {name} by {rule}')
 
 
 def build(source, output, compiler, kind, reference=None):

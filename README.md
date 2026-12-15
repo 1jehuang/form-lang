@@ -116,6 +116,9 @@ theorem commuted : out2 = in1 + in0 by affine
 
 `P` writes a sum, `L` loads a constant, and `S` sequences two statements.
 After the Sys program, write one theorem per line. `#` starts a comment.
+
+### Register equalities (`by affine`)
+
 `in0` through `in26` denote arbitrary initial register values. `outN` denotes
 the final value. The right side is a sum of inputs and unsigned 64-bit literals.
 All declared theorems must pass before publication. Plain Sys programs have
@@ -129,7 +132,31 @@ Thus agreement at all 28 points implies agreement on every input. Other
 instructions are rejected for this proof rule, not approximated.
 
 This checks the Form instruction image from the same compiler run as the
-output, not the ELF independently. It trusts the native compiler and lowering,
+output, not the ELF independently.
+
+### Logical deductions (`by logic`)
+
+```text
+theorem swap : A & B -> B & A by logic intro; cases 1; split; exact 3; exact 2
+```
+
+`bootstrap/logic.form` checks proofs over abstract propositions. `&` binds
+more tightly than `->`, both associate right, and parentheses override this.
+Use `intro` to assume the premise of an implication. Hypotheses are numbered
+from 1 in introduction order. `cases N` appends the two parts of hypothesis N
+to the context. `split` proves a conjunction left first, with separate scopes.
+`exact N` closes a matching goal. `apply N` uses an implication whose conclusion
+matches the goal and leaves its premise to prove. All goals must be closed
+with no extra steps. Each proof is limited to 8192 steps and formula parsing
+to 128 nested levels.
+
+`examples/ledger.form` proves the propositional parts of claim weakening and
+combination, not the list semantics of Lean's `Ledger`. A proposition name is
+an abstract variable, never an assertion about the accompanying executable.
+
+### Trust boundary
+
+The build trusts the native compiler and lowering,
 the Form checker, QEMU and Python source framing, instruction admission and
 transport. It does not replace the existing Lean proofs or certify the checker.
 
