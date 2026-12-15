@@ -1,0 +1,93 @@
+import ElfRadix
+import ElfAt
+import RvFlat
+
+# Emit in rvCat order. Both directions refer to the independently indexed
+# rvCells graph. In particular no ungenerated filler is allowed anywhere.
+def elfInsn : (Count -> Count) -> RvInstr -> Count := fun (d : Count -> Count) (i : RvInstr) => elfRaw d (rvEncode i)
+def ElfCovers : (Count -> Count) -> RvChunk -> HBytes -> Prop :=
+  fun (d : Count -> Count) (c : RvChunk) (ws : HBytes) =>
+    forall (p : Count) (i : RvInstr), rvCells c p i -> ElfAt ws p (elfInsn d i)
+def ElfOrigin : (Count -> Count) -> RvChunk -> HBytes -> Prop :=
+  fun (d : Count -> Count) (c : RvChunk) (ws : HBytes) =>
+    forall (P : ElfIndex), (forall (p : Count) (i : RvInstr), rvCells c p i -> P p (elfInsn d i)) ->
+      forall (p : Count) (x : Count), ElfAt ws p x -> P p x
+def ElfEmitChunk : Count -> (Count -> Count) -> RvChunk -> Prop :=
+  fun (r : Count) (d : Count -> Count) (c : RvChunk) => forall (Z : Prop),
+    (forall (ws : HBytes), ElfWords r ws -> EqN (hLen ws) (rvLength c) ->
+      ElfCovers d c ws -> ElfOrigin d c ws -> Z) -> Z
+
+theorem elf_empty_chunk : forall (r : Count) (d : Count -> Count), ElfEmitChunk r d rvEmpty
+  by term fun (r : Count) (d : Count -> Count) (Z : Prop)
+    (k : forall (ws : HBytes), ElfWords r ws -> EqN (hLen ws) zeroN ->
+      ElfCovers d rvEmpty ws -> ElfOrigin d rvEmpty ws -> Z) => k hNil (hEmpty (HByte (hW32 r))) (nat_refl zeroN)
+      (fun (p : Count) (i : RvInstr) (f : VoidP) => f)
+      (fun (P : ElfIndex) (l : forall (p : Count) (i : RvInstr), VoidP -> P p (elfInsn d i))
+        (p : Count) (x : Count) (f : VoidP) => f (P p x))
+theorem elf_one_chunk : forall (r : Count) (d : Count -> Count), EqN r h256 -> RvDouble d ->
+    forall (i : RvInstr), RvEncodable i -> ElfEmitChunk r d (rvOneI i)
+  by term fun (r : Count) (d : Count -> Count) (e : EqN r h256) (hd : RvDouble d)
+    (i : RvInstr) (ok : RvEncodable i) (Z : Prop)
+    (k : forall (ws : HBytes), ElfWords r ws -> EqN (hLen ws) h1 ->
+      ElfCovers d (rvOneI i) ws -> ElfOrigin d (rvOneI i) ws -> Z) =>
+    k (hCons (elfInsn d i) hNil)
+      (hPush (HByte (hW32 r)) (elfInsn d i) hNil (elf_rv_fits r d (rvEncode i) e hd (rv_encode_bound i ok))
+        (hEmpty (HByte (hW32 r)))) (nat_refl h1)
+      (fun (p : Count) (j : RvInstr) (cell : rvCells (rvOneI i) p j) =>
+        cell (fun (q : Count) (op : RvInstr) => ElfAt (hCons (elfInsn d i) hNil) q (elfInsn d op))
+          (elf_here (elfInsn d i) hNil))
+      (fun (P : ElfIndex) (l : forall (p : Count) (j : RvInstr), rvCells (rvOneI i) p j -> P p (elfInsn d j))
+        (p : Count) (x : Count) (h : ElfAt (hCons (elfInsn d i) hNil) p x) =>
+        h P (l zeroN i (fun (Q : RvCode) (a : Q zeroN i) => a))
+          (fun (q : Count) (v : Count) (f : VoidP) => f (P (succN q) v)))
+
+theorem elf_cover_cat : forall (r : Count) (d : Count -> Count) (a : RvChunk) (b : RvChunk) (u : HBytes) (v : HBytes),
+    ElfWords r u -> ElfWords r v -> EqN (hLen u) (rvLength a) -> ElfCovers d a u -> ElfCovers d b v ->
+    ElfCovers d (rvCat a b) (hCat u v)
+  by term fun (r : Count) (d : Count -> Count) (a : RvChunk) (b : RvChunk) (u : HBytes) (v : HBytes)
+    (hu : ElfWords r u) (hv : ElfWords r v) (len : EqN (hLen u) (rvLength a))
+    (l : ElfCovers d a u) (k : ElfCovers d b v) (p : Count) (i : RvInstr) (h : rvCells (rvCat a b) p i) =>
+    h (fun (q : Count) (j : RvInstr) => ElfAt (hCat u v) q (elfInsn d j))
+      (fun (q : Count) (j : RvInstr) (left : rvCells a q j) =>
+        elf_at_left (HByte (hW32 r)) u v hu q (elfInsn d j) (l q j left))
+      (fun (q : Count) (j : RvInstr) (right : rvCells b q j) =>
+        len (fun (n : Count) => ElfAt (hCat u v) (addN n q) (elfInsn d j))
+          (elf_at_right (HByte (hW32 r)) u v hu q (elfInsn d j)
+            (elf_at_count (HByte (hW32 r)) v hv q (elfInsn d j) (k q j right)) (k q j right)))
+theorem elf_origin_cat : forall (r : Count) (d : Count -> Count) (a : RvChunk) (b : RvChunk) (u : HBytes) (v : HBytes),
+    ElfWords r u -> ElfWords r v -> EqN (hLen u) (rvLength a) -> ElfOrigin d a u -> ElfOrigin d b v ->
+    ElfOrigin d (rvCat a b) (hCat u v)
+  by term fun (r : Count) (d : Count -> Count) (a : RvChunk) (b : RvChunk) (u : HBytes) (v : HBytes)
+    (hu : ElfWords r u) (hv : ElfWords r v) (len : EqN (hLen u) (rvLength a))
+    (l : ElfOrigin d a u) (k : ElfOrigin d b v) (P : ElfIndex)
+    (map : forall (p : Count) (i : RvInstr), rvCells (rvCat a b) p i -> P p (elfInsn d i)) =>
+    elf_at_cut (HByte (hW32 r)) u v hu hv P
+      (l P (fun (p : Count) (i : RvInstr) (cell : rvCells a p i) => map p i
+        (fun (Q : RvCode) (left : forall (q : Count) (j : RvInstr), rvCells a q j -> Q q j)
+          (right : forall (q : Count) (j : RvInstr), rvCells b q j -> Q (addN (rvLength a) q) j) => left p i cell)))
+      (k (fun (q : Count) (x : Count) => P (addN (hLen u) q) x)
+        (fun (p : Count) (i : RvInstr) (cell : rvCells b p i) =>
+          nat_symm (hLen u) (rvLength a) len (fun (n : Count) => P (addN n p) (elfInsn d i))
+            (map (addN (rvLength a) p) i
+              (fun (Q : RvCode) (left : forall (q : Count) (j : RvInstr), rvCells a q j -> Q q j)
+                (right : forall (q : Count) (j : RvInstr), rvCells b q j -> Q (addN (rvLength a) q) j) => right p i cell))))
+theorem elf_cat_chunk : forall (r : Count) (d : Count -> Count) (a : RvChunk) (b : RvChunk),
+    ElfEmitChunk r d a -> ElfEmitChunk r d b -> ElfEmitChunk r d (rvCat a b)
+  by term fun (r : Count) (d : Count -> Count) (a : RvChunk) (b : RvChunk)
+    (l : ElfEmitChunk r d a) (h : ElfEmitChunk r d b) (Z : Prop)
+    (k : forall (ws : HBytes), ElfWords r ws -> EqN (hLen ws) (rvLength (rvCat a b)) ->
+      ElfCovers d (rvCat a b) ws -> ElfOrigin d (rvCat a b) ws -> Z) =>
+    l Z (fun (u : HBytes) (hu : ElfWords r u) (la : EqN (hLen u) (rvLength a))
+      (ca : ElfCovers d a u) (oa : ElfOrigin d a u) =>
+      h Z (fun (v : HBytes) (hv : ElfWords r v) (lb : EqN (hLen v) (rvLength b))
+        (cb : ElfCovers d b v) (ob : ElfOrigin d b v) =>
+        k (hCat u v) (elf_list_cat (HByte (hW32 r)) u v hu hv)
+          (la (fun (n : Count) => EqN (hLen (hCat u v)) (addN n (rvLength b)))
+            (lb (fun (m : Count) => EqN (hLen (hCat u v)) (addN (hLen u) m))
+              (hLenCat (HByte (hW32 r)) u v hu (hIsLen (HByte (hW32 r)) v hv))))
+          (elf_cover_cat r d a b u v hu hv la ca cb) (elf_origin_cat r d a b u v hu hv la oa ob)))
+
+theorem elf_chunk : forall (r : Count) (d : Count -> Count) (c : RvChunk),
+    EqN r h256 -> RvDouble d -> RvFlat c -> ElfEmitChunk r d c
+  by term fun (r : Count) (d : Count -> Count) (c : RvChunk) (e : EqN r h256) (hd : RvDouble d) (h : RvFlat c) =>
+    h (ElfEmitChunk r d) (elf_empty_chunk r d) (elf_one_chunk r d e hd) (elf_cat_chunk r d)
