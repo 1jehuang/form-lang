@@ -1,5 +1,5 @@
 import FormLang.Architecture.BootInputWitness
-import FormLang.Architecture.ServicePlatformLanding
+import FormLang.Architecture.ServicePlatformInstallBoot
 import FormLang.Architecture.ServicePlatformInitGuard
 import FormLang.Architecture.ServicePlatformWrapDecode
 import FormLang.Architecture.ServicePlatformFirstResume
@@ -34,7 +34,7 @@ import FormLang.Backend.X64StagedRun
 /-!
 Static checks and projected execution only. From the repository root with the paired template:
   lake build FormLang.Architecture.BootInputWitness FormLang.Backend.X64StagedRun
-  lake build FormLang.Architecture.ServicePlatformLanding FormLang.Architecture.BootPortSetup
+  lake build FormLang.Architecture.ServicePlatformInstallBoot FormLang.Architecture.BootPortSetup
   lake build FormLang.Architecture.ServicePlatformInitGuard FormLang.Architecture.ServicePlatformStep
   lake build FormLang.Architecture.ServicePlatformFirstResume FormLang.Architecture.ServicePlatformStepMarks
   lake build FormLang.Architecture.ServicePlatformUserSeed FormLang.Architecture.ServicePlatformUserFetch
@@ -197,6 +197,40 @@ private def originalRAM : {m // ServiceLoader.load staged (fun _ => 0) = m} := b
   exact ⟨_, rfl⟩
 
 #print axioms originalRAM
+#print axioms ServicePlatformInstallBoot.ready
+#print axioms ServicePlatformNormalize.complete
+
+open BootByteWalk (Bytes readLE word) in
+private def launchMatches (ram : Bytes) (l : ServicePlatformInstallBoot.Launch) : Bool :=
+  l.pc == 0x10040d && l.cpu.r RSP == 0x10cf48 && l.cpu.m.mem 0x10cf48 == 0x10011b &&
+  word l.ram 0x10cf48 == 0x10011b && l.tr == 0x1010c0 && l.ram 0x10109d == 0x8b &&
+  l.idtr == PairedImage.idtr.data.toList && l.log.length == 17 &&
+  l.log == BootPortSetup.uart ++ BootPortSetup.pit ++ BootPortSetup.pic &&
+  (List.range 33 ++ [128,129]).all fun v =>
+    let a := 0x102000 + 16*v
+    let target := if v < 32 then readLE ram (0x100d14 + 4*v) 4 else
+      if v == 32 then 0x100223 else if v == 128 then 0x100229 else 0x100232
+    readLE l.ram a 2 + 65536 * readLE l.ram (a+6) 2 == target &&
+    readLE l.ram (a+2) 2 == 8 && readLE l.ram (a+4) 2 == (if v < 128 then 0x8e00 else 0xee00) &&
+    word l.ram (a+8) == 0
+
+private def checkInstall : IO Unit := do
+  let ram := originalRAM.val
+  let s := ServiceModeSwitch.exampleInput
+  let some t := ServiceModeSwitch.run (ServiceLoader.block ram s.ip 57) s
+    | throw (IO.userError "mode switch refused")
+  let setup := fun m => ServicePlatformInstallBoot.setup m t.ip
+  let some l := setup ram | throw (IO.userError "live setup refused")
+  unless t.ip == 0x100049 && launchMatches ram l do throw (IO.userError "wrong live launch")
+  -- Landing, LTR, gate writer, UART immediate, CALL displacement, exception target.
+  -- Valid alternatives may execute, but must differ from the unmodified launch.
+  for a in [0x100049,0x10007a,0x100125,0x1000ce,0x100117,0x100d14] do
+    let changed := fun j => if j == a then ram j ^^^ 1 else ram j
+    if (setup changed).any (launchMatches ram) then
+      throw (IO.userError s!"unchanged launch after mutation at {a}")
+  IO.println "PASS: live mode switch, TR busy, IDTR, 35 gates, 17 OUTs, CALL and six mutations"
+
+#print axioms checkInstall
 #print axioms ServicePlatformUserSeed.seed_eq
 #print axioms ServicePlatformUserFetch.first
 
@@ -907,8 +941,8 @@ private def checkExitDelivery (u : FormLang.Sys.X86Trap.St) (s : XSt) (next : Na
   for bad in [{ s with m := { s.m with cr3 := 0x10d000 } },
       { s with m := { s.m with cpl := 0 } }, s.set RSP 0x204ff8] do
     if (deliver u bad next out id).isSome then throw (IO.userError "A exit accepted wrong root/CPL/SP")
-  let changes : List (Nat × UInt8) := [(0x1010c4,1), (0x102810,1), (0x102815,0x60),
-    (0x100235,1), (0x100239,1)]
+  let changes : List (Nat × UInt8) := [(0x1010c4,1), (0x102810,1), (0x102815,0x60)]
+    ++ (List.range 8).map (fun i => (0x100232+i, 1))
   for (a,mask) in changes ++ [(0x10023a,1)] do
     let m := fun j => if j == a then out j ^^^ mask else out j
     unless (deliver u s next m id).isSome == (a == 0x10023a) do
@@ -1495,6 +1529,7 @@ private def checkStartup (initial : XSt) (badGas : Bool) : IO Unit := do
       (ServicePlatformLanding.decodeCall (b.extract 0x1116 0x111a) 0x100116).isSome then
     throw (IO.userError "decoded truncated boot instruction")
   IO.println s!"PASS: landing, 17 port outputs, CALL, {tested} mutations, adjacency and truncation"
+  checkInstall
   checkLaunch b
   let x := startupInput.val
   checkStartup x false
