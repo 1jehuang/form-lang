@@ -225,6 +225,24 @@ verify the C compiler, the complete assembly, or continuous guest execution.
   IRQ0, stable tables and modeled gate delivery without competing events,
   `ServicePilotPrefixTimer.first_tick` selects dispatch with EOI intent and
   two ticks left. It does not prove interrupt arrival, EOI, dispatch or resume.
+* **Charged history.** Unlike the uninterrupted window above,
+  `ServicePilotProbeBoot.execute` threads the loaded reset and both probes
+  (vectors 6 and 32) into ordinary calls with per-call timer plans.
+  `ServicePilotTickSelect.body_at_call` selects an occurrence in that body.
+  With bounded readiness, `ServicePilotProbeSession.twenty_two` attains
+  the 22 continuing dispatch limit (two probes plus two per call) with
+  status 16 and a ten-call receipt. The 221,265 plus spinner jumps bound
+  counts guest work, resets, marker stores and continuing dispatch slices,
+  not handler overhead, controller work, I/O, terminal cleanup or time.
+* **Alternative fault.** `ServicePilotFaultWindow.at_call` covers every
+  charged cut of the selected call. `ServicePilotFaultWindow.guard_fetch`
+  substitutes a denied guard fetch for the pending instruction, not a fault
+  in the normal trace. Assume hardware delivers vector 14 with the supplied
+  error word and the terminal assumptions below hold. No reply or reset
+  follows for that call. For two refusals sharing the user text page, UART
+  status stream and starting read index, `ServicePilotFaultIsolation.agree`
+  gives equal tenant-reachable bytes, register words, read counts and emitted
+  diagnostics, both at status 17. See the [pilot walkthrough](SERVICE-PILOT.md).
 * **Terminal.** `ServicePilotFinalScan.terminal` models wiping and scanning
   two ranges, then executes the register tail. It assumes intact control flow,
   successful forward string operations on identity-mapped RAM and completing
