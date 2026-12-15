@@ -1,0 +1,106 @@
+import OnlineOptModel
+
+# P and T are the encoded policy and trace carriers. The two predicates
+# pick out the members (e.g. IsDay) rather than assuming all functions of
+# a numeral type are constructor-generated. opt is the offline benchmark.
+def OnlineUpper : forall (P : Type3) (T : Type3),
+    (T -> Prop) -> (P -> T -> Count) -> (T -> Count) -> P -> Count -> Count -> Prop :=
+  fun (P : Type3) (T : Type3) (trace : T -> Prop) (pay : P -> T -> Count) (opt : T -> Count)
+    (p : P) (a : Count) (b : Count) => forall (t : T), trace t -> LeN (pay p t) (addN (mulN a (opt t)) b)
+def CompetitiveOn : forall (P : Type3) (T : Type3), (P -> Prop) ->
+    (T -> Prop) -> (P -> T -> Count) -> (T -> Count) -> P -> Count -> Count -> Prop :=
+  fun (P : Type3) (T : Type3) (policy : P -> Prop) (trace : T -> Prop) (pay : P -> T -> Count) (opt : T -> Count)
+    (p : P) (a : Count) (b : Count) => Both (policy p) (OnlineUpper P T trace pay opt p a b)
+def AdversaryBound : forall (P : Type3) (T : Type3),
+    (P -> Prop) -> (T -> Prop) -> (P -> T -> Count) -> (T -> Count) -> Count -> Count -> Prop :=
+  fun (P : Type3) (T : Type3) (policy : P -> Prop) (trace : T -> Prop) (pay : P -> T -> Count)
+    (opt : T -> Count) (a : Count) (b : Count) => forall (q : P), policy q -> forall (Z : Prop),
+    (forall (t : T), trace t -> LeN (mulN a (opt t)) (addN (pay q t) b) -> Z) -> Z
+def BestOnline : forall (P : Type3) (T : Type3), (P -> Prop) -> (T -> Prop) ->
+    (P -> T -> Count) -> (T -> Count) -> P -> Count -> Count -> Count -> Prop :=
+  fun (P : Type3) (T : Type3) (policy : P -> Prop) (trace : T -> Prop) (pay : P -> T -> Count)
+    (opt : T -> Count) (p : P) (a : Count) (b : Count) (slack : Count) =>
+    Both (CompetitiveOn P T policy trace pay opt p a b) (AdversaryBound P T policy trace pay opt a slack)
+theorem no_better : forall (P : Type3) (T : Type3) (policy : P -> Prop) (trace : T -> Prop)
+    (pay : P -> T -> Count) (opt : T -> Count) (a : Count) (slack : Count) (g : Count) (d : Count),
+    AdversaryBound P T policy trace pay opt a slack -> forall (q : P),
+    CompetitiveOn P T policy trace pay opt q g d -> forall (Z : Prop),
+    (forall (t : T), trace t -> LeN (mulN a (opt t)) (addN (addN (mulN g (opt t)) d) slack) -> Z) -> Z
+  by term fun (P : Type3) (T : Type3) (policy : P -> Prop) (trace : T -> Prop) (pay : P -> T -> Count)
+    (opt : T -> Count) (a : Count) (slack : Count) (g : Count) (d : Count)
+    (adv : AdversaryBound P T policy trace pay opt a slack) (q : P)
+    (h : CompetitiveOn P T policy trace pay opt q g d) (Z : Prop)
+    (k : forall (t : T), trace t -> LeN (mulN a (opt t)) (addN (addN (mulN g (opt t)) d) slack) -> Z) =>
+    h Z (fun (ok : policy q) (upper : OnlineUpper P T trace pay opt q g d) =>
+      adv q ok Z (fun (t : T) (ht : trace t) (le : LeN (mulN a (opt t)) (addN (pay q t) slack)) =>
+        k t ht (nat_le_trans (mulN a (opt t)) (addN (pay q t) slack) (addN (addN (mulN g (opt t)) d) slack)
+          le (nat_add_le_add_right (pay q t) (addN (mulN g (opt t)) d) slack (upper t ht)))))
+
+# Ski rental. On n < k days pay n. Otherwise buy on day k, after
+# pred(k) rentals. The offline optimum is min(n,B). Zero is included, as
+# in the Nat formulas, so the proof also covers k = 0 and B = 0.
+def skiCost : Day -> Day -> Day -> Count := fun (B : Day) (k : Day) (n : Day) =>
+  above n (days k) (days n) (addN (predN (days k)) (days B))
+def skiOpt : Day -> Day -> Count := fun (B : Day) (n : Day) => above n (days B) (days n) (days B)
+theorem ski_pred_count : forall (k : Count), IsCount k -> IsCount (predN k)
+  by term count_ind (fun (k : Count) => IsCount (predN k)) is_zero
+    (fun (k : Count) (hk : IsCount k) (ih : IsCount (predN k)) =>
+      nat_symm (predN (succN k)) k (nat_pred_succ k hk) IsCount hk)
+theorem ski_upper : forall (b : Count) (n : Count) (f : SelectN), IsCount b -> IsCount n -> CutAt n b f ->
+    LeN (f n (addN (predN b) b)) (addN (mulN twoN (f n b)) zeroN)
+  by term fun (b : Count) (n : Count) (f : SelectN) (hb : IsCount b) (hn : IsCount n) (h : CutAt n b f) =>
+    h (LeN (f n (addN (predN b) b)) (mulN twoN (f n b)))
+      (fun (lt : LtN n b) (y : YesN f) => y n b hn hb (fun (x : Count) => LeN (f n (addN (predN b) b)) (mulN twoN x))
+        (y n (addN (predN b) b) hn (is_add (predN b) b (ski_pred_count b hb) hb)
+          (fun (x : Count) => LeN x (mulN twoN n)) (nat_le_add_left n n hn hn)))
+      (fun (le : LeN b n) (z : NoN f) => z n b hn hb (fun (x : Count) => LeN (f n (addN (predN b) b)) (mulN twoN x))
+        (z n (addN (predN b) b) hn (is_add (predN b) b (ski_pred_count b hb) hb)
+          (fun (x : Count) => LeN x (mulN twoN b)) (nat_add_le_add_right (predN b) b b (nat_pred_le b hb))))
+theorem breakeven_competitive : forall (B : Day), IsDay B ->
+    CompetitiveOn Day Day IsDay IsDay (skiCost B) (skiOpt B) B twoN zeroN
+  by term fun (B : Day) (hb : IsDay B) =>
+    both_intro (IsDay B) (OnlineUpper Day Day IsDay (skiCost B) (skiOpt B) B twoN zeroN) hb
+      (fun (n : Day) (hn : IsDay n) => ski_upper (days B) (days n) (above n (days B))
+        (day_count B hb) (day_count n hn) (day_cut n hn (days B) (day_count B hb)))
+
+# The adversary stops at k. Bound 2*min(k,B) by k+B, then pay for the
+# missing rental with the single unit of slack. The latter is an inequality
+# rather than an equality when k = 0.
+theorem ski_min_twice : forall (k : Count) (b : Count) (f : SelectN), IsCount k -> IsCount b ->
+    CutAt k b f -> LeN (mulN twoN (f k b)) (addN k b)
+  by term fun (k : Count) (b : Count) (f : SelectN) (hk : IsCount k) (hb : IsCount b) (h : CutAt k b f) =>
+    h (LeN (mulN twoN (f k b)) (addN k b))
+      (fun (lt : LtN k b) (yes : YesN f) => yes k b hk hb (fun (x : Count) => LeN (mulN twoN x) (addN k b))
+        (nat_add_le_add_left k b k hk (nat_le_trans k (succN k) b (nat_le_step k k (nat_le_refl k)) lt)))
+      (fun (le : LeN b k) (no : NoN f) => no k b hk hb (fun (x : Count) => LeN (mulN twoN x) (addN k b))
+        (nat_add_le_add_right b k b le))
+theorem ski_rental_slack : forall (k : Count) (b : Count), IsCount k -> IsCount b ->
+    LeN (addN k b) (addN (addN (predN k) b) oneN)
+  by term fun (k : Count) (b : Count) (hk : IsCount k) (hb : IsCount b) =>
+    nat_add_comm oneN (addN (predN k) b) is_one (is_add (predN k) b (ski_pred_count k hk) hb)
+      (LeN (addN k b)) (nat_add_le_add_right k (succN (predN k)) b
+        (count_ind (fun (n : Count) => LeN n (succN (predN n))) (nat_le_step zeroN zeroN (nat_le_refl zeroN))
+          (fun (n : Count) (hn : IsCount n) (ih : LeN n (succN (predN n))) =>
+            nat_succ_le_succ n (predN (succN n))
+              (nat_symm (predN (succN n)) n (nat_pred_succ n hn) (LeN n) (nat_le_refl n))) k hk))
+theorem ski_buy_day : forall (k : Count) (b : Count) (f : SelectN), IsCount k -> IsCount b ->
+    CutAt k k f -> EqN (addN (predN k) b) (f k (addN (predN k) b))
+  by term fun (k : Count) (b : Count) (f : SelectN) (hk : IsCount k) (hb : IsCount b) (h : CutAt k k f) =>
+    h (EqN (addN (predN k) b) (f k (addN (predN k) b)))
+      (fun (lt : LtN k k) (yes : YesN f) => nat_lt_irrefl k hk lt (EqN (addN (predN k) b) (f k (addN (predN k) b))))
+      (fun (le : LeN k k) (no : NoN f) => no k (addN (predN k) b) hk (is_add (predN k) b (ski_pred_count k hk) hb))
+theorem adversary : forall (B : Day), IsDay B -> AdversaryBound Day Day IsDay IsDay (skiCost B) (skiOpt B) twoN oneN
+  by term fun (B : Day) (hb : IsDay B) (k : Day) (hk : IsDay k) (Z : Prop)
+    (witness : forall (t : Day), IsDay t -> LeN (mulN twoN (skiOpt B t)) (addN (skiCost B k t) oneN) -> Z) =>
+    witness k hk (ski_buy_day (days k) (days B) (above k (days k)) (day_count k hk) (day_count B hb)
+      (day_cut k hk (days k) (day_count k hk)) (fun (x : Count) => LeN (mulN twoN (skiOpt B k)) (addN x oneN))
+      (nat_le_trans (mulN twoN (skiOpt B k)) (addN (days k) (days B)) (addN (addN (predN (days k)) (days B)) oneN)
+        (ski_min_twice (days k) (days B) (above k (days B)) (day_count k hk) (day_count B hb)
+          (day_cut k hk (days B) (day_count B hb)))
+        (ski_rental_slack (days k) (days B) (day_count k hk) (day_count B hb))))
+theorem breakeven_best : forall (B : Day), IsDay B ->
+    BestOnline Day Day IsDay IsDay (skiCost B) (skiOpt B) B twoN zeroN oneN
+  by term fun (B : Day) (hb : IsDay B) =>
+    both_intro (CompetitiveOn Day Day IsDay IsDay (skiCost B) (skiOpt B) B twoN zeroN)
+      (AdversaryBound Day Day IsDay IsDay (skiCost B) (skiOpt B) twoN oneN)
+      (breakeven_competitive B hb) (adversary B hb)

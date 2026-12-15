@@ -1,0 +1,55 @@
+import TailDist
+import Claims
+
+# Literal membership of the weighted pair, not a global pointwise premise.
+# Even recorded entries of weight zero may occur, as in List.mem.
+def DistMem : forall (T : Type), Count -> T -> Dist T -> Prop :=
+  fun (T : Type) (w : Count) (x : T) (d : Dist T) => d (Count -> Prop) (fun (i : Count) => VoidP)
+    (fun (v : Count) (y : T) (tail : Count -> Prop) (i : Count) =>
+      LedgerOr (Both (EqN w v) (Eq T x y)) (tail i)) zeroN
+theorem dist_mem_head : forall (T : Type) (w : Count) (x : T) (d : Dist T), DistMem T w x (distCons T w x d)
+  by term fun (T : Type) (w : Count) (x : T) (d : Dist T) (Z : Prop)
+    (here : Both (EqN w w) (Eq T x x) -> Z) (later : DistMem T w x d -> Z) =>
+    here (both_intro (EqN w w) (Eq T x x) (nat_refl w) (refl T x))
+theorem dist_mem_tail : forall (T : Type) (w : Count) (x : T) (d : Dist T) (v : Count) (y : T),
+    DistMem T v y d -> DistMem T v y (distCons T w x d)
+  by term fun (T : Type) (w : Count) (x : T) (d : Dist T) (v : Count) (y : T) (h : DistMem T v y d)
+    (Z : Prop) (here : Both (EqN v w) (Eq T y x) -> Z) (later : DistMem T v y d -> Z) => later h
+
+def expCost : forall (P : Type) (T : Type), (P -> T -> Count) -> Dist T -> P -> Count :=
+  fun (P : Type) (T : Type) (pay : P -> T -> Count) (d : Dist T) (p : P) =>
+    d Count zeroN (fun (w : Count) (t : T) => addN (mulN w (pay p t)))
+def SupportLE : forall (P : Type) (T : Type), (P -> T -> Count) -> Dist T -> P -> P -> Prop :=
+  fun (P : Type) (T : Type) (pay : P -> T -> Count) (d : Dist T) (p : P) (q : P) =>
+    forall (w : Count) (t : T), DistMem T w t d -> LeN (pay p t) (pay q t)
+def OptimalUnder : forall (P : Type) (T : Type), (P -> T -> Count) -> Dist T -> P -> Prop :=
+  fun (P : Type) (T : Type) (pay : P -> T -> Count) (d : Dist T) (p : P) =>
+    forall (q : P), LeN (expCost P T pay d p) (expCost P T pay d q)
+theorem expCost_mono : forall (P : Type) (T : Type) (pay : P -> T -> Count) (d : Dist T) (p : P) (q : P),
+    IsDist T d -> (forall (t : T), IsCount (pay p t)) -> SupportLE P T pay d p q ->
+    LeN (expCost P T pay d p) (expCost P T pay d q)
+  by term fun (P : Type) (T : Type) (pay : P -> T -> Count) (d : Dist T) (p : P) (q : P)
+    (hd : IsDist T d) (valid : forall (t : T), IsCount (pay p t)) =>
+    hd (fun (u : Dist T) => SupportLE P T pay u p q -> LeN (expCost P T pay u p) (expCost P T pay u q))
+      (fun (h : SupportLE P T pay (distNil T) p q) => nat_le_refl zeroN)
+      (fun (w : Count) (x : T) (u : Dist T) (hw : IsCount w)
+        (ih : SupportLE P T pay u p q -> LeN (expCost P T pay u p) (expCost P T pay u q))
+        (h : SupportLE P T pay (distCons T w x u) p q) =>
+        nat_add_le_add (mulN w (pay p x)) (expCost P T pay u p) (mulN w (pay q x)) (expCost P T pay u q)
+          (is_mul w (pay p x) hw (valid x))
+          (nat_mul_le_mul_left (pay p x) (pay q x) w hw (valid x) (h w x (dist_mem_head T w x u)))
+          (ih (fun (v : Count) (y : T) (m : DistMem T v y u) => h v y (dist_mem_tail T w x u v y m))))
+theorem optimalUnder_of_pointwise : forall (P : Type) (T : Type) (pay : P -> T -> Count) (d : Dist T) (p : P),
+    IsDist T d -> (forall (t : T), IsCount (pay p t)) ->
+    (forall (q : P), SupportLE P T pay d p q) -> OptimalUnder P T pay d p
+  by term fun (P : Type) (T : Type) (pay : P -> T -> Count) (d : Dist T) (p : P) (hd : IsDist T d)
+    (valid : forall (t : T), IsCount (pay p t)) (h : forall (q : P), SupportLE P T pay d p q) (q : P) =>
+    expCost_mono P T pay d p q hd valid (h q)
+
+# Name and faithfulness use the same opaque assumption identities as
+# Claims.form. The ledger entry does not assert deployment faithfulness.
+theorem modelClaim : forall (A : Type) (stmt : A -> Prop) (name : A) (P : Type) (T : Type)
+    (pay : P -> T -> Count) (d : Dist T) (p : P), OptimalUnder P T pay d p ->
+    Claim A stmt (ledgerCons A name (ledgerNil A)) (OptimalUnder P T pay d p)
+  by term fun (A : Type) (stmt : A -> Prop) (name : A) (P : Type) (T : Type) (pay : P -> T -> Count)
+    (d : Dist T) (p : P) (h : OptimalUnder P T pay d p) (ledger : LedgerHolds A stmt (ledgerCons A name (ledgerNil A))) => h
