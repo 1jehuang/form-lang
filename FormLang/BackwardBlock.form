@@ -1,0 +1,116 @@
+import BackwardPeel
+import IsaDense
+
+# The graph counterpart of 0 <= k <= length. A relative displacement d->e
+# at local address k must have a natural base a with a+d=k and a+e in
+# bounds, including the exact end. Merely checking edges of the isolated
+# block would miss backwards jumps before its start: such edges don't exist.
+def InBlock : Code -> Count -> Prop := fun (b : Code) (k : Count) =>
+  Both (IsCount k) (LeN k (span b))
+def FitsBlock : Code -> Count -> Effect -> Prop := fun (b : Code) (k : Count) (v : Effect) =>
+  forall (Z : Prop), (forall (a : Count), IsCount a -> IsCount (startI v) ->
+    EqN (addN a (startI v)) k -> InBlock b (addN a (endI v)) -> Z) -> Z
+def BlockWF : Code -> Prop := fun (b : Code) => forall (k : Count) (i : Instr), Cell b k i ->
+  forall (s : MSt) (d : Count), Decided (guardI i s) d -> FitsBlock b k (stepI i s d)
+
+# A prefix satisfying R followed by a machine suffix starting at q, with
+# the exact intermediate state and additive charge. No segment can consume
+# a negative number of steps: m <= n, including the empty prefix case.
+def Segment : Type2 := MSt -> MSt -> Vec -> Prop
+def Pieces : Fetch -> Count -> Segment -> Count -> MSt -> Count -> MSt -> (Vec -> Prop) -> Prop :=
+  fun (F : Fetch) (n : Count) (R : Segment) (q : Count) (s : MSt) (e : Count) (t : MSt) (P : Vec -> Prop) =>
+    forall (u : MSt) (x : Vec) (m : Count) (y : Vec),
+      R s u x -> LeN m n -> StepsN F m q u e t y -> P (addV x y)
+def Split : Fetch -> Count -> Segment -> Count -> MSt -> Count -> MSt -> Vec -> Prop :=
+  fun (F : Fetch) (n : Count) (R : Segment) (q : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec) =>
+    forall (P : Vec -> Prop), Pieces F n R q s e t P -> P c
+def BlockRun : Code -> Count -> Segment := fun (b : Code) (k : Count) (s : MSt) (t : MSt) (c : Vec) =>
+  Steps (fetch b) k s (pc (span b)) t c
+
+# Realize the *same* instruction as an edge of the unshifted image.
+theorem local_edge : forall (b : Code), Image b -> forall (k : Count) (i : Instr), Cell b k i ->
+    forall (s : MSt) (d : Count) (a : Count), Decided (guardI i s) d -> IsCount a ->
+    IsCount (startI (stepI i s d)) -> EqN (addN a (startI (stepI i s d))) k ->
+    Edge (fetch b) k s (addN a (endI (stepI i s d))) (nextI (stepI i s d)) (costI (stepI i s d))
+  by term fun (b : Code) (ib : Image b) (k : Count) (i : Instr) (f : Cell b k i) (s : MSt) (d : Count)
+    (a : Count) (hd : Decided (guardI i s) d) (ha : IsCount a) (hs : IsCount (startI (stepI i s d)))
+    (eq : EqN (addN a (startI (stepI i s d))) k) =>
+    eq (fun (j : Count) => Edge (fetch b) j s (addN a (endI (stepI i s d))) (nextI (stepI i s d)) (costI (stepI i s d)))
+      (fun (R : Path) (g : DoI (fetch b) R) => g a s i d ha hd hs
+        (nat_symm (addN a (startI (stepI i s d))) k eq (fun (j : Count) => fetch b j i) (cell_fetch b ib k i f)))
+
+# For each internal step, dense local fetch supplies the opcode. Unique
+# outer fetch fixes its identity. BlockWF yields the local displacement
+# base, and the shifted base p+a identifies the actual outer suffix.
+theorem block_peel : forall (F : Fetch), Unique F -> forall (b : Code), Image b -> BlockWF b ->
+    forall (p : Count) (e : Count), IsCount p -> CodeAt (Zone F e) p b ->
+    forall (n : Count) (k : Count) (s : MSt) (t : MSt) (c : Vec), Within (span b) k ->
+    StepsN F n (addN p k) s e t c -> forall (Z : Prop),
+    (forall (q : Count) (u : MSt) (x : Vec), InBlock b q -> Edge (fetch b) k s q u x ->
+      Remains F n e t c (addN p q) u x -> Z) -> Z
+  by term fun (F : Fetch) (uf : Unique F) (b : Code) (ib : Image b) (wf : BlockWF b) (p : Count) (e : Count)
+    (hp : IsCount p) (at : CodeAt (Zone F e) p b) (n : Count) (k : Count) (s : MSt) (t : MSt) (c : Vec)
+    (hk : Within (span b) k) (h : StepsN F n (addN p k) s e t c) (Z : Prop)
+    (j : forall (q : Count) (u : MSt) (x : Vec), InBlock b q -> Edge (fetch b) k s q u x ->
+      Remains F n e t c (addN p q) u x -> Z) =>
+    cell_total b ib k hk Z (fun (i : Instr) (f : Cell b k i) =>
+      stepsN_decides F uf n (addN p k) s e t c i (at k i f) h Z
+        (fun (d : Count) (hd : Decided (guardI i s) d) => wf k i f s d hd Z
+          (fun (a : Count) (ha : IsCount a) (hs : IsCount (startI (stepI i s d)))
+            (eq : EqN (addN a (startI (stepI i s d))) k) (end : InBlock b (addN a (endI (stepI i s d)))) =>
+            j (addN a (endI (stepI i s d))) (nextI (stepI i s d)) (costI (stepI i s d)) end
+              (local_edge b ib k i f s d a hd ha hs eq)
+              (stepsN_peel F uf n (addN p k) s e t c i (at k i f) h (addN p a) d (is_add p a hp ha) hd
+                (nat_congr (addN p) (addN a (startI (stepI i s d))) k eq)))))
+
+def BlockExit : Fetch -> Code -> Count -> Count -> MSt -> Count -> Prop :=
+  fun (F : Fetch) (b : Code) (p : Count) (e : Count) (t : MSt) (n : Count) =>
+    forall (k : Count) (s : MSt) (c : Vec), InBlock b k -> StepsN F n (addN p k) s e t c ->
+      Split F n (BlockRun b k) (addN p (span b)) s e t c
+
+# At the exact end the local part is empty. The complete outer run is
+# preserved as suffix even if it subsequently re-enters the block.
+theorem block_end : forall (F : Fetch) (b : Code), Image b -> forall (p : Count) (e : Count) (t : MSt)
+    (n : Count) (k : Count) (s : MSt) (c : Vec), EqN k (span b) -> StepsN F n (addN p k) s e t c ->
+    Split F n (BlockRun b k) (addN p (span b)) s e t c
+  by term fun (F : Fetch) (b : Code) (ib : Image b) (p : Count) (e : Count) (t : MSt) (n : Count) (k : Count)
+    (s : MSt) (c : Vec) (eq : EqN k (span b)) (h : StepsN F n (addN p k) s e t c)
+    (P : Vec -> Prop) (j : Pieces F n (BlockRun b k) (addN p (span b)) s e t P) =>
+    steps_charge F (addN p k) s e t c (stepsN_to_steps F n (addN p k) s e t c h) P
+      (j s nilV n c (nat_symm k (span b) eq (fun (l : Count) => BlockRun b l s s nilV)
+        (nat_add_zero (span b) (image_span b ib) (fun (l : Count) => BlockRun b l s s nilV)
+          (steps_refl (fetch b) (pc (span b)) s))) (nat_le_refl n)
+        (eq (fun (l : Count) => StepsN F n (addN p l) s e t c) h))
+
+theorem drop_lt : forall (m : Count) (n : Count), LtN m n -> LeN m n
+  by term fun (m : Count) (n : Count) => nat_le_trans m (succN m) n (nat_le_step m m (nat_le_refl m))
+theorem block_exit_step : forall (F : Fetch), Unique F -> forall (b : Code), Image b -> BlockWF b ->
+    forall (p : Count) (e : Count) (t : MSt), IsCount p -> CodeAt (Zone F e) p b ->
+    forall (n : Count), EarlierN (BlockExit F b p e t) n -> BlockExit F b p e t n
+  by term fun (F : Fetch) (uf : Unique F) (b : Code) (ib : Image b) (wf : BlockWF b)
+    (p : Count) (e : Count) (t : MSt) (hp : IsCount p) (at : CodeAt (Zone F e) p b)
+    (n : Count) (ih : EarlierN (BlockExit F b p e t) n) (k : Count) (s : MSt) (c : Vec)
+    (hk : InBlock b k) (h : StepsN F n (addN p k) s e t c) =>
+    nat_le_cases k (span b) (both_right (IsCount k) (LeN k (span b)) hk)
+      (Split F n (BlockRun b k) (addN p (span b)) s e t c)
+      (fun (eq : EqN k (span b)) => block_end F b ib p e t n k s c eq h)
+      (fun (lt : LtN k (span b)) (P : Vec -> Prop) (j : Pieces F n (BlockRun b k) (addN p (span b)) s e t P) =>
+        block_peel F uf b ib wf p e hp at n k s t c
+          (both_intro (IsCount k) (LtN k (span b)) (both_left (IsCount k) (LeN k (span b)) hk) lt) h (P c)
+          (fun (q : Count) (u : MSt) (x : Vec) (hq : InBlock b q) (g : Edge (fetch b) k s q u x)
+            (rem : Remains F n e t c (addN p q) u x) => rem P
+              (fun (m : Count) (y : Vec) (l : LtN m n) (tail : StepsN F m (addN p q) u e t y) =>
+                ih m (stepsN_count F m (addN p q) u e t y tail) l q u y hq tail (fun (v : Vec) => P (addV x v))
+                  (fun (r : MSt) (v : Vec) (a : Count) (w : Vec) (prefix : BlockRun b q u r v)
+                    (bound : LeN a m) (rest : StepsN F a (addN p (span b)) r e t w) =>
+                    j r (addV x v) a w (steps_step (fetch b) k s q u x (pc (span b)) r v g prefix)
+                      (nat_le_trans a m n bound (drop_lt m n l)) rest))))
+
+theorem block_exit : forall (F : Fetch), Unique F -> forall (b : Code), Image b -> BlockWF b ->
+    forall (p : Count) (e : Count) (t : MSt), IsCount p -> CodeAt (Zone F e) p b ->
+    forall (n : Count), BlockExit F b p e t n
+  by term fun (F : Fetch) (uf : Unique F) (b : Code) (ib : Image b) (wf : BlockWF b)
+    (p : Count) (e : Count) (t : MSt) (hp : IsCount p) (at : CodeAt (Zone F e) p b)
+    (n : Count) (k : Count) (s : MSt) (c : Vec) (hk : InBlock b k) (h : StepsN F n (addN p k) s e t c) =>
+    count_strong (BlockExit F b p e t) (block_exit_step F uf b ib wf p e t hp at) n
+      (stepsN_count F n (addN p k) s e t c h) k s c hk h
