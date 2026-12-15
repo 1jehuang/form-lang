@@ -177,6 +177,14 @@ or one continuous instruction trace through reset, firmware and interrupts.
    reservation bytes on this memory. These choices are not physical CR3
    switches. Data operands still use the word machine, not this byte view.
 
+   [UserWalk.project](../FormLang/Architecture/ServicePlatformUserWalk.lean)
+   runs this same interpreter on the incoming handoff bytes with only the
+   CALL return address written at `0x10cf48`. No tables are rebuilt at return.
+   At every prefix both tenants' [4,096 entries](../FormLang/Architecture/ServicePlatformUserTables.lean)
+   in total still match the checked layout modulo accessed and dirty bits.
+   The projected word machine uses indexed table cells for data accesses.
+   The separate fetch memory keeps its tables at physical byte offsets.
+
    [ServicePlatformFirst.first](../FormLang/Architecture/ServicePlatformFirst.lean)
    continues on the returned machine and its walked byte memory. Given the
    handoff and the same started pair, `exact_length` rejects both shorter and
@@ -190,10 +198,15 @@ or one continuous instruction trace through reset, firmware and interrupts.
    checks the five IRET fields against the live GDTR and descriptor bytes.
 
    [Returned and Joined](../FormLang/Architecture/ServicePlatformFirstEntry.lean)
-   give CPL 3, RIP `0x200000` and byte RSP `0x205000`. The first projected
-   INT 128 uses that user state and the TSS stack readback, and reaches the
-   existing dispatch and guest pair for every choice of snapshot padding.
-   The shim is read at its physical address, not through a user translation.
+   give CPL 3, RIP `0x200000` and byte RSP `0x205000`. The [user fetch](../FormLang/Architecture/ServicePlatformUserFetch.lean)
+   translates RIP and RIP + 1 using the restored CR3. Both walks check user
+   execute permission. Each reads from its post-walk memory and passes that
+   memory on. The two bytes decode as INT 128, length 2. `instruction_iff`
+   proves that this succeeds exactly at the same schedule length. No cache
+   or asynchronous CPU behavior is modeled by these fresh four-level walks.
+
+   The projected INT 128 uses that user state and the TSS stack readback, and
+   reaches the same dispatch and guest pair for every snapshot padding.
    `BootGate.prior` takes its memory from the launch supervisor word map, not
    the final byte map. This assumes an installed TR, successful segment loads,
    legal flat data accesses and no interference, not continuous trap execution.
@@ -269,18 +282,21 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 11:14 UTC development check passed 908 SERVICE proof
+The December 15, 2026 11:28 UTC development check passed 928 SERVICE proof
 roots and audited 9,474 pilot declarations across 246 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
 in **782 steps** with both reservations set to 2. Gas 257 took the refusal
 branch and changing the live entry opcode blocked the first step. The
-[first-return witness](../scripts/proof-witness/Check.lean) marked both low
-chains on the returned state and ran the continuation from either warm root.
-It observed INT 128 and both saved reservation bytes, rejected 18 mutations
-and accepted changes in overwritten or skipped slots. This witness did not
-replay every byte walk of the 782 steps. The full build passed. The separate
+[first-return witness](../scripts/proof-witness/Check.lean) used the proved
+byte-table representation with marks on both low chains at the returned state.
+It did not replay every walk of the 782 steps. From either warm root it
+observed both saved bytes, rejected 18 restore mutations in total and accepted
+changes to overwritten or skipped slots. The translated fetch saw INT 128 and
+four accessed bits. It failed at CPL 0, with a missing PDE, and with a
+supervisor-only or non-executable PTE. Changing the second instruction byte
+to 0x81 yielded INT 129. The full build passed. The separate
 TCG pilot matched four complete and six refused UART captures. This check did
 not repeat the paired KVM run or qualify the platform.
 

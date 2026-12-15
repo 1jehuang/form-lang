@@ -117,11 +117,17 @@ against the live GDTR bytes and GDT entries and reads RSP0 back from the
 TSS at `0x1010c4` (`0x10d000`), assuming an installed TR and legal data accesses.
 
 [`ServicePlatformFirstEntry.Returned`](../FormLang/Architecture/ServicePlatformFirstEntry.lean)
-observes INT 128 in the physical shim, not through a translated user fetch.
+identifies INT 128 in the physical shim. [UserWalk.project](../FormLang/Architecture/ServicePlatformUserWalk.lean)
+starts the same interpreter on handoff bytes plus the CALL store. Every prefix
+preserves both byte-indexed table blocks modulo accessed and dirty bits.
+[UserFetch.first](../FormLang/Architecture/ServicePlatformUserFetch.lean)
+reads the two bytes by consecutive CPL 3 walks under the actual restored CR3.
+`ServicePlatformFirst.instruction_iff` makes the same exact-length requirement
+apply to this translated decode. These are fresh walks, not cache lookups.
 `Joined` uses the restored user state, but `BootGate.prior` replaces its memory
 with the launch supervisor's aligned word map, not the updated byte RAM.
 `ServicePlatformFirst.witness` retains the always-ready bound below without
-charging for the additional switch and restore.
+charging for the additional switch, restore or user fetch.
 
 In [`ServicePlatformRun`](../FormLang/Architecture/ServicePlatformRun.lean),
 `Started.cost` bounds `p.counted + 44 + k` at **25,684 steps** for an
