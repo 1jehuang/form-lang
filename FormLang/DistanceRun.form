@@ -1,0 +1,104 @@
+import DistanceGap
+
+# A finite observed run is generated only by these four rules. The
+# permission proposition is used solely to distinguish the Next-only
+# witness from the unrestricted protocol, never to determine a charge.
+def DTrace : Type -> Type4 := fun (A : Type) => DList A -> Count -> DRow -> Count -> Count -> Prop
+def DRead : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop), DTrace A -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop) (P : DTrace A) =>
+    forall (r : DRow),
+      P src zeroN r (dHead r) zeroN
+def DIdle : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop), DTrace A -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop) (P : DTrace A) =>
+    forall (r : DRow) (n : Count) (c : Count) (h : P src zeroN r n c),
+      P src zeroN r n c
+def DNext : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop), DTrace A -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop) (P : DTrace A) =>
+    forall (x : A) (s : DList A) (k : Count) (r : DRow) (t : DRow) (n : Count) (c : Count)
+      (w : DAdvance A e x ys r t) (h : P (dCons A x s) k t n c),
+      P s (succN k) r n (addN (dLen A ys) c)
+def DRestart : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop), DTrace A -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop) (P : DTrace A) =>
+    forall (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count) (u : permit)
+      (g : DGap A src s k) (h : P (dNil A) (dLen A src) (dBase A ys) n c),
+      P s k r n c
+def DRun : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop), DTrace A :=
+  fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop)
+    (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count) => forall (P : DTrace A),
+    DRead A e src ys permit P -> DIdle A e src ys permit P ->
+    DNext A e src ys permit P -> DRestart A e src ys permit P -> P s k r n c
+theorem d_run_read : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop),
+    DRead A e src ys permit (DRun A e src ys permit)
+  by term fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop)
+    (r : DRow)
+    (Q : DTrace A) (a : DRead A e src ys permit Q)
+      (b : DIdle A e src ys permit Q)
+      (d : DNext A e src ys permit Q)
+      (f : DRestart A e src ys permit Q) => a r
+theorem d_run_idle : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop),
+    DIdle A e src ys permit (DRun A e src ys permit)
+  by term fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop)
+    (r : DRow) (n : Count) (c : Count) (h : DRun A e src ys permit src zeroN r n c)
+    (Q : DTrace A) (a : DRead A e src ys permit Q)
+      (b : DIdle A e src ys permit Q)
+      (d : DNext A e src ys permit Q)
+      (f : DRestart A e src ys permit Q) => b r n c (h Q a b d f)
+theorem d_run_next : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop),
+    DNext A e src ys permit (DRun A e src ys permit)
+  by term fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop)
+    (x : A) (s : DList A) (k : Count) (r : DRow) (t : DRow) (n : Count) (c : Count)
+      (w : DAdvance A e x ys r t) (h : DRun A e src ys permit (dCons A x s) k t n c)
+    (Q : DTrace A) (a : DRead A e src ys permit Q)
+      (b : DIdle A e src ys permit Q)
+      (d : DNext A e src ys permit Q)
+      (f : DRestart A e src ys permit Q) => d x s k r t n c w (h Q a b d f)
+theorem d_run_restart : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop),
+    DRestart A e src ys permit (DRun A e src ys permit)
+  by term fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop)
+    (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count) (u : permit)
+      (g : DGap A src s k) (h : DRun A e src ys permit (dNil A) (dLen A src) (dBase A ys) n c)
+    (Q : DTrace A) (a : DRead A e src ys permit Q)
+      (b : DIdle A e src ys permit Q)
+      (d : DNext A e src ys permit Q)
+      (f : DRestart A e src ys permit Q) => f s k r n c u g (h Q a b d f)
+
+# Even a competitor which does not care about correctness must pay for
+# every remaining row before observing the port. No lookup of a score.
+def DPaid : forall (A : Type), DList A -> DTrace A :=
+  fun (A : Type) (ys : DList A) (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count) =>
+    DGenerated A s -> LeN (mulN k (dLen A ys)) c
+theorem d_lower : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop)
+    (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count),
+    DGenerated A ys -> DRun A e src ys permit s k r n c -> DGenerated A s -> LeN (mulN k (dLen A ys)) c
+  by term fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop)
+    (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count) (hy : DGenerated A ys)
+    (h : DRun A e src ys permit s k r n c) => h (DPaid A ys)
+      (fun (t : DRow) (a : DGenerated A src) => nat_le_refl zeroN)
+      (fun (t : DRow) (v : Count) (m : Count) (ih : DPaid A ys src zeroN t v m) => ih)
+      (fun (x : A) (l : DList A) (i : Count) (p : DRow) (t : DRow) (v : Count) (m : Count)
+        (w : DAdvance A e x ys p t) (ih : DPaid A ys (dCons A x l) i t v m) (a : DGenerated A l) =>
+        nat_add_le_add_left (mulN i (dLen A ys)) m (dLen A ys) (d_length A ys hy) (ih (d_cons A x l a)))
+      (fun (l : DList A) (i : Count) (p : DRow) (v : Count) (m : Count) (u : permit) (g : DGap A src l i)
+        (ih : DPaid A ys (dNil A) (dLen A src) (dBase A ys) v m) (a : DGenerated A l) =>
+        nat_le_trans (mulN i (dLen A ys)) (mulN (dLen A src) (dLen A ys)) m
+          (nat_mul_le_mul_right i (dLen A src) (dLen A ys) (d_length A ys hy) (d_gap_le A src l i g a)) (ih (d_nil A)))
+
+def DObserved : forall (A : Type), (A -> A -> SelectN) -> DList A -> DList A -> DTrace A :=
+  fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A)
+    (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count) =>
+      DValid A e s ys r -> DEdit A e src ys n
+theorem d_observed : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop)
+    (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count),
+    DEq A e -> DGenerated A ys -> DRun A e src ys permit s k r n c -> DValid A e s ys r -> DEdit A e src ys n
+  by term fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (permit : Prop)
+    (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count) (he : DEq A e) (hy : DGenerated A ys)
+    (h : DRun A e src ys permit s k r n c) => h (DObserved A e src ys)
+      (fun (t : DRow) (a : DValid A e src ys t) => d_head_edit A e src ys t (d_top A e src ys t a))
+      (fun (t : DRow) (v : Count) (m : Count) (ih : DObserved A e src ys src zeroN t v m) => ih)
+      (fun (x : A) (l : DList A) (i : Count) (p : DRow) (t : DRow) (v : Count) (m : Count)
+        (w : DAdvance A e x ys p t) (ih : DObserved A e src ys (dCons A x l) i t v m) (a : DValid A e l ys p) =>
+        ih (d_advance A e x l ys p he a t w))
+      (fun (l : DList A) (i : Count) (p : DRow) (v : Count) (m : Count) (u : permit) (g : DGap A src l i)
+        (ih : DObserved A e src ys (dNil A) (dLen A src) (dBase A ys) v m) (a : DValid A e l ys p) =>
+        d_initial A e ys hy (DEdit A e src ys v)
+          (fun (j : DSpine (dBase A ys)) (b : EqN (dLen A ys) (dHead (dBase A ys))) => ih))
