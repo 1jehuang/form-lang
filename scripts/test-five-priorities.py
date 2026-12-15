@@ -32,6 +32,14 @@ class PriorityGateTest(unittest.TestCase):
                                 '[[ ${MUTATE:-} != yes ]] || echo changed > changed.txt\n'
                                 '[[ ${FAIL_GATE:-} != "$(basename "$0")" ]]\n')
                 path.chmod(0o755)
+            for name in ['test-cold-sources.py', 'test-cold-virt.py', 'check-lean-free.py']:
+                path = repo / 'scripts' / name
+                path.write_text('import os, sys\n'
+                                'from pathlib import Path\n'
+                                'name = Path(__file__).name\n'
+                                'print(name, *sys.argv[1:])\n'
+                                'sys.exit(int(name == os.getenv("FAIL_GATE")))\n')
+
             def git(*args):
                 return subprocess.run(['git', '-C', str(repo), *args],
                                       check=True, capture_output=True)
@@ -46,6 +54,7 @@ class PriorityGateTest(unittest.TestCase):
             reports = list((root / 'reports').glob('five-priorities.*'))
             self.assertEqual(len(reports), 1)
             summary = (reports[0] / 'results.tsv').read_text()
+            self.m1_log = (reports[0] / 'm1.log').read_text()
             return result, summary
 
     def test_all_gates_run(self):
@@ -54,6 +63,17 @@ class PriorityGateTest(unittest.TestCase):
         self.assertEqual(len(summary.splitlines()), 7)
         self.assertIn('m1\t0\tm1.log', summary)
         self.assertIn('not completion', result.stdout)
+        self.assertEqual(self.m1_log.splitlines()[:3], [
+            'test-cold-sources.py', 'test-cold-virt.py --controls', 'check-lean-free.py'])
+
+    def test_cold_failures_stop_m1_before_reference(self):
+        for name in ['test-cold-sources.py', 'test-cold-virt.py', 'check-lean-free.py']:
+            with self.subTest(name=name):
+                result, summary = self.run_case(name)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('m1\t1\tm1.log', summary)
+                self.assertTrue(self.m1_log.splitlines()[-1].startswith(name))
+                self.assertNotIn('bootstrap.sh', self.m1_log)
 
     def test_failure_is_retained_and_later_gates_run(self):
         result, summary = self.run_case('check-m4-production.sh')

@@ -58,6 +58,6 @@ def check_monitors(tmp):
 
 if __name__ == '__main__':
     check_seed()
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as directory:
         linux, bare = check_monitors(Path(directory))
     print(f'PASS: 1831 scalar rows, relocation-free Linux ({linux} bytes), RV64 ({bare} bytes)')
