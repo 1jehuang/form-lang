@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Sys or .form with the native compiler and check declared Form theorems."""
+"""Compatibility launcher. Only explicit RV64 seeds use the QEMU reference adapter."""
 import argparse
 import os
 from pathlib import Path
@@ -308,10 +308,19 @@ if __name__ == '__main__':
     cli.add_argument('source', type=Path)
     cli.add_argument('output', type=Path, nargs='?')
     cli.add_argument('--check', action='store_true', help='check .form theorems without publishing code')
-    cli.add_argument('compiler', type=Path, nargs='?', default=ROOT/'bootstrap/native.elf')
+    cli.add_argument('compiler', type=Path, nargs='?', help='explicit RV64 seed for differential checks')
+    cli.add_argument('--rv64-seed', type=Path, help='explicit RV64 seed for proof-only reference checks')
     cli.add_argument('--reference', type=Path, help='require byte equality before publication')
     cli.add_argument('--kind', choices=('form', 'serialized', 'elf'), default='elf')
     try:
-        build(**vars(cli.parse_args()))
+        args = cli.parse_args()
+        explicit = vars(args).pop('rv64_seed')
+        if explicit is not None:
+            if args.compiler is not None:
+                cli.error('specify the RV64 seed only once')
+            args.compiler = explicit
+        if args.compiler is None:
+            os.execv(ROOT/'form', ['form', *sys.argv[1:]])
+        build(**vars(args))
     except (ValueError, RuntimeError, OSError, struct.error) as error:
         sys.exit(str(error))

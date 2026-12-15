@@ -1,5 +1,9 @@
 # Native self-hosting: acceptance at `9024131`
 
+This is the historical RV64/QEMU acceptance record. The current development
+command is `./form --bootstrap NEW_DIRECTORY`. See [Form host](FORM-HOST.md)
+for the script-free path and the separate independent reference gate.
+
 **Kernel result:** `NativeBootstrap.self_hosted first second` proves two
 complete generations from ELF bytes in the modeled RV64 machine. Its only
 arguments are the two initial retired-instruction counter values. It assumes

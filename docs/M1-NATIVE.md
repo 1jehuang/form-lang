@@ -9,7 +9,7 @@ assembler substituted for the translator.
 
 `Stage2.NativeBootstrap.compiler` combines streaming Sys validation, the
 first pass, full-width literals, a second branch-patching pass and ELF
-packaging. The normal build is `scripts/bootstrap.sh`. See [M1](M1.md) for
+packaging. The normal build is `./form --bootstrap NEW_DIRECTORY`. See [M1](M1.md) for
 the two native generations. The older straight-line translator below is a
 separate diagnostic used by `scripts/check-native-compiler.sh`, not a limit
 on the source compiler's control flow.

@@ -2,7 +2,6 @@
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +17,7 @@ def main(tmp):
     def run(text, error=None, kind='elf'):
         source.write_text(text)
         output.write_bytes(b'prior')
-        result = subprocess.run([sys.executable, ROOT/'scripts/native-build.py', source,
+        result = subprocess.run([ROOT/'form', source,
                                  output, '--kind', kind], capture_output=True, text=True, timeout=45)
         if error:
             assert result.returncode == 1 and error in result.stderr, result
@@ -49,7 +48,7 @@ def main(tmp):
 
     def check(text, error=None, *, imported=0):
         source.write_text(text)
-        result = subprocess.run([sys.executable, ROOT/'scripts/native-build.py', '--check', source],
+        result = subprocess.run([ROOT/'form', '--check', source],
                                 capture_output=True, text=True, timeout=45)
         if error:
             assert result.returncode == 1 and error in result.stderr, result

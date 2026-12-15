@@ -1,0 +1,126 @@
+# The Linux Form host
+
+Start at a trusted checkout root on Linux x86-64. `form` is a static ELF
+built from `bootstrap/*.form` and `bootstrap/host.txt`. It takes no data
+from a compiler cache and needs no interpreter, shell, QEMU, C toolchain,
+Python, Lean or `PATH` command for these operations:
+
+```sh
+./form --help
+./form examples/double.form double.elf
+./form --kind form examples/double.form double.bin
+./form --kind serialized bootstrap/stage1.form stage1.ser
+./form --check FormLang/SelfHostExact.form
+./form --audit
+./form --rebuild form.next --reference form
+./form --bootstrap fresh-directory
+```
+
+The host runs on Linux, not RV64. Its **outputs** are a bootable RV64 ELF,
+a sequence of four-word Form instructions or serialized prefix words, not
+Linux user programs. Words on disk are little-endian. Compiling never runs
+the user's program. `--reference FILE` requires equality of length and every
+byte before replacing an output. Only the dedicated bootstrap command runs
+a newly generated host, and only after comparing the entire executable to
+the running image and checking `bootstrap/form.sha256`.
+
+## What is in the seed
+
+`linux.form` generates the executable header, entry stub, checked RAM
+accesses, direct Linux system-call/packing ports and a table of internal
+modules. The module list is embedded from rows 407 through 463 of `host.txt`.
+The corresponding module IDs are 7 through 63. Compiler, assembler, resolver,
+parsers and checkers (7 through 19) see their own resettable 128 MiB guest
+arena, not the host command port. The trusted driver and helpers start at
+20. They can access both arenas and Linux. This is a trust split for a fixed
+set of reviewed components, not a sandbox for arbitrary toolchain sources.
+
+`driver.form` and `compile.form` implement the CLI. `imports.form` requests
+missing sibling modules in batches and constructs an ordered, cycle-checked
+closure. `module.form` separates the program and mandatory proof jobs.
+`proofs.form` validates frame counts and limits and clears the guest between
+parser and checker. Explicit declarations share one ordered environment.
+Logic and affine jobs have separate checks. Proof syntax is erased before
+code generation. The trusted kernel checks explicit terms, not precomputed
+normalization or equality judgments. Its resource limits include:
+
+* 128 KiB per source, 64 nested modules, 128 KiB total for emission and the
+  sealed release proof. For `--check` and `--audit`, up to 512 KiB total per
+  closure and 524288 term actions. No individual program limit is enlarged.
+* 1 MiB expanded job stream, 16384 explicit declarations, bounded term depth,
+  heap and reduction fuel. Failure to fit is a rejection, not an unproved
+  assumption. A separate direct RV64 parser invocation uses the original
+  128 KiB frames unless a larger checking frame is explicitly supplied.
+* `--audit` sorts and checks each top-level `FormLang/*.form` independently,
+  including new files and the imported definitions of each root. Required
+  integration roots are in `host.txt` from row 200. Missing required roots,
+  non-identifier stems, symlinked roots or directory, unreadable entries,
+  more than 4096 roots and incomplete checks fail. It is not a recursive
+  filesystem search, a freeze of the whole checkout, a statement-equivalence
+  proof or a replacement for the transitive Lean axiom audits. Use a stable
+  checkout. `--check` prints the declarations for an individual closure.
+
+## Reproduction versus provenance
+
+`--rebuild` compiles each listed module into Form instructions and passes
+those and the next resource table to the embedded Linux backend. It does not
+install anything unless the specified output is the installation path. For
+changes to backend, assembler or module list, rebuild into a separate path,
+run that image to rebuild again, then require two identical generations.
+The first transition can still contain the previous table's module set or
+code emitted by the previous backend. Verify a changed seed independently
+before trusting it. A digest in the same checkout is not authentication.
+
+`--bootstrap` needs procfs (`/proc/self/exe`), fork/exec/wait, and an
+executable local filesystem for a new directory with a trusted existing
+parent. It rejects a changed host, stale pin, bad input or failed target
+gate. `targets.form` checks the SHA-256 manifests and inputs, then uses
+`rv64.form` to execute the pinned RV64 compiler payload and subsequent
+outputs, the pipeline and both generated register-assembler payloads.
+`replay.form` executes the generated Form ISA images. The child `form2`
+executes with an empty environment and reproduces `form3` using the same
+sources. The following complete byte strings are compared, not just program
+segments or digests:
+
+| Inputs or output files | Required equality |
+|---|---|
+| `form2`, `form3` | running Linux executable |
+| `native2.elf`, `native3.elf` | `bootstrap/native.elf` |
+| `pipeline.elf` | `bootstrap/seed.elf` |
+| `compiler2.bin`, `compiler3.bin` | each other, with pinned first digest |
+| `stage1.ser` | compiler-produced input used to replay `stage2.bin` |
+| `stage2.bin`, `stage3.bin` | each other, with pinned first digest |
+
+The independent reference gate also compares all eight target outputs,
+including `stage1.ser`. `scripts/check-linux-seed.py` rebuilds the Linux ELF
+without running that ELF: the RV64 compiler, assembler, module readers and
+Linux backend execute in QEMU. It checks all bytes and the digest file.
+`scripts/bootstrap.sh --check-reference` additionally regenerates Lean
+artifacts, runs the original QEMU gates and proof audits, and checks the
+registered policy's Lean witness. These independent checks require their own
+trusted tools. `python3 scripts/check-lean-free.py` is an **external test**:
+it copies a minimal kit without scripts, Lean sources or caches, and runs
+the actual Form commands with empty `PATH`. It is not a build dependency.
+
+## What a pass means
+
+* **Checked mathematics:** See [compiler](FORM-COMPILER.md),
+  [math](FORM-MATH.md) and [release](FORM-RELEASE.md) for native proof
+  statements and hypotheses. The Lean [RV64 theorem](M1-FIXED-POINT.md)
+  concerns the modeled cold machine, not this Linux code generator.
+* **Observed:** equality of artifacts in a particular run. The bounded RV64
+  interpreter starts at the modeled **post-boot** state. It is not an
+  emulation of boot CSRs, hardware or firmware. Identical rebuilds alone
+  cannot rule out a common bug, a compromised seed or a wrong model.
+* **Trusted:** the checkout and seed, Form kernel and lowering, Linux backend,
+  OS and hardware. `files.form` requires complete regular-file snapshots,
+  checks sizes and descriptor identity, stages to an exclusive sibling,
+  verifies readback, and commits with a single same-directory rename. See
+  [file boundary](M1-IO.md). Assume stable private paths and entries and
+  unambiguous local rename. This is not a power-loss guarantee or an atomic
+  transaction over an entire bootstrap directory. A failed multi-file build
+  may leave a partial directory. Discard it and retry with a fresh name.
+
+`--check-release ... --profile ... [--evidence ZIP]` checks the sealed
+Form proof without Lean. The optional deterministic evidence ZIP is **not**
+a certified publication. See [the publication contract](RUNTIME-RELEASE.md).

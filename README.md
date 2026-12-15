@@ -1,6 +1,19 @@
 # form-lang
 
-Lean 4 formal core of the proof language described at https://jcode.sh/proof-language.
+Form is a proof language with a self-hosted development compiler and a Lean 4
+reference formalization. Run these commands from a trusted checkout on Linux
+x86-64. They need no scripts, language runtime, Lean, QEMU or tools on `PATH`.
+
+```sh
+./form examples/double.form double.elf            # RV64 development image
+./form --kind form examples/double.form double.bin # Form ISA words
+./form --check FormLang/SelfHostExact.form        # one proof closure
+./form --audit                                   # all top-level Form roots
+./form --bootstrap out                           # out must not exist
+```
+
+See [the native toolchain](docs/FORM-HOST.md) for seed provenance, limits,
+and the difference between a checked proof and an observed fixed point.
 
 See the [project completion checklist](docs/COMPLETION.md) for remaining work,
 [architecture coverage](docs/ARCHITECTURE-COVERAGE.md) for the paired kernel's
@@ -9,7 +22,8 @@ snapshots and assumptions.
 
 Release builds now require a whole-artifact correctness, composition and Pareto certificate valid in every hardware world and input case allowed by the registered contract (plus minimum modeled cycles for runtime claims); see `docs/RUNTIME-RELEASE.md`. The bootstrap compiler still emits development images without claiming runtime optimality.
 
-Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
+Lean reference results (no `sorry`, no custom axioms; see `Audit.lean`).
+This is **not** an inventory of statements already ported to Form:
 
 | File | Result |
 |---|---|
@@ -101,13 +115,13 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 
 Not in scope of a Lean formalization (tooling or hardware work): the Rust-like surface syntax and compiler, a full x86/RISC-V ISA model (the small ISA here is the stand-in; its faithfulness is a ledger entry), independent certificate re-checkers, and hardware calibration in CI.
 
-Build: `lake build`. Audit: `lake env lean Audit.lean`.
+For the Lean reference library: `lake build` and `lake env lean Audit.lean`.
 
 Check edited proofs with `scripts/check-proof.py FormLang/Sys/Tso.lean` after building imports. The checker times Lean theorem commands synchronously to avoid counting waits for earlier proofs. It warns at 500 ms, highlights proofs above 2 s, and shows 100–499 ms timings with `--profile`. These are advisory wall times, not evidence of exhaustive search. Plain `lake build` stays parallel and does not emit these hints.
 
 ## Programs and proofs in `.form`
 
-Run `scripts/native-build.py examples/double.form double.elf` to check two
+Run `./form examples/double.form double.elf` to check two
 theorems and compile the program without Lean. For example:
 
 ```text
@@ -140,7 +154,7 @@ def Id : forall (A : Type), A -> A := fun (A : Type) (x : A) => x
 theorem keep : forall (P : Prop), P -> P by term fun (P : Prop) (h : P) => h
 ```
 
-Run `scripts/native-build.py --check FormLang/Equality.form` for a complete
+Run `./form --check FormLang/Equality.form` for a complete
 definition of equality with reflexivity, symmetry, transitivity, congruence
 and a dependent function example. A `def` is a transparent, nonrecursive
 definition. A `theorem` needs a proposition as its target. Both can refer to
@@ -161,9 +175,10 @@ For module reuse, put `import Equality` at the beginning of a sibling
 `.form` file. Imports are checked together in dependency order. Each file is
 read once, cycles are rejected and imported files must contain only explicit
 definitions, term proofs and their imports. All declarations share the same
-namespace. The import closure must fit the 128 KiB source limit.
+namespace. Individual sources and emission closures are limited to 128 KiB.
+`--check` and `--audit` allow 512 KiB per closure, not per file.
 
-`scripts/native-build.py --check FormLang/Core.form` checks the equality
+`./form --check FormLang/Core.form` checks the equality
 library and state-threaded cost semantics, including the exact sequencing
 law. `bootstrap/parse.form` resolves term names and binders into a postfix
 stream for `bootstrap/term.form`. The Python term parser is a test oracle
@@ -201,7 +216,7 @@ to the context. `split` proves a conjunction left first, with separate scopes.
 matches the goal and leaves its premise to prove. `mp N M` derives and appends
 the conclusion of implication N from a matching hypothesis M. Start a proof
 with `use NAME;` to introduce an earlier logical theorem as a hypothesis.
-Imports are ordered, with no forward references or cycles. The host prefixes
+Imports are ordered, with no forward references or cycles. `bootstrap/module.form` prefixes
 the earlier statement as an implication premise and inserts `intro`. Both
 the imported proof and its consumer must pass the checker. All goals must be closed
 with no extra steps. Each proof is limited to 8192 steps and formula parsing
@@ -217,7 +232,7 @@ theorem map : (forall i. P[i] -> Q[i]) -> (forall i. P[i]) -> forall j. Q[j] by 
 `at N x` specializes universal hypothesis N at that in-scope index and
 appends the result. A `split` shares the parent indices but not indices
 introduced in a sibling proof. In particular, an empty index type is valid.
-The adapter interns unary predicate applications and constructs substitution
+`bootstrap/logic_source.form` interns unary predicate applications and constructs substitution
 tables. The Form checker verifies the quantifier rules and scope. Only one
 index binder can be active in a formula. `Holds[...]` is reserved for ledgers.
 `FormLang/BoundLedger.form` uses these rules with competitor programs as the
@@ -231,10 +246,10 @@ ledgers X and Y holds. `Holds[]` is true. Start a logical proof with
 `induction X; split;` to prove the empty case and then the step from an
 arbitrary tail to that tail with one fresh proposition prepended. X must
 occur first and only once in every ledger expression mentioning X. Use
-imports in a separate theorem. The Python adapter is trusted to construct
-both obligations and keep the fresh head separate from user identifiers.
+imports in a separate theorem. `bootstrap/logic_source.form` constructs
+both obligations and keeps the fresh head separate from user identifiers.
 The Form checker verifies both deductions. Proof-only modules need no placeholder program.
-Run `scripts/native-build.py --check FormLang/Ledger.form` to check the module
+Run `./form --check FormLang/Ledger.form` to check the module
 without emitting an executable. The module proves
 both directions of the append law and uses it to weaken a claim. This is
 a conjunction model, not a translation of Lean's list membership proof.
@@ -242,24 +257,25 @@ Abstract propositions do not assert properties of the executable.
 
 ### Trust boundary
 
-The build trusts the native compiler and lowering, the Form checkers, QEMU,
-and Python source framing, instruction admission and transport. The checker
+The build trusts the seed, Form compiler, Linux backend and runtime, Form
+parsers and checkers, kernel, hardware and filesystem. The checker
 for explicit terms receives syntax, not inferred types or reduction answers.
 The Lean development remains a separate reference. These checks do not
 certify the proof kernel or the entire Lean library.
 
-## Building without Lean (native self-hosting)
+## Rebuilding and cross-checking the toolchain
 
-The Sys compiler rebuilds its complete RV64 ELF from `bootstrap/native.form`.
-Normal builds need Python 3, Bash, GNU coreutils, `cmp` and QEMU RV64, not
-Lean. Python handles theorem syntax, not Sys statement parsing.
+`--rebuild` produces a candidate host without executing it. `--bootstrap`
+first requires the running seed to reproduce itself, then checks the next
+generation, RV64 payloads, register assembler and both Form ISA fixed points.
 
 ```bash
-scripts/native-build.py prog.form prog.elf   # bootable RV64 program
-scripts/compile-image.sh prog.form prog.bin  # Form ISA image
-scripts/bootstrap.sh out                    # seed == native2 == native3
-python3 scripts/check-lean-free.py           # isolated bootstrap kit
-scripts/bootstrap.sh --check-reference      # also regenerate and audit with Lean
+./form --rebuild form.next --reference form
+./form --bootstrap fresh-output
+./form --kind serialized bootstrap/stage1.form stage1.ser
+python3 scripts/check-lean-free.py      # optional external dependency test
+python3 scripts/check-linux-seed.py     # independent RV64/QEMU seed reconstruction
+scripts/bootstrap.sh --check-reference  # full reference controls, including Lean
 ```
 
 `Stage2.NativeBootstrap.self_hosted` proves two complete generations from

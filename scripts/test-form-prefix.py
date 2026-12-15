@@ -45,6 +45,7 @@ def reject(compiler):
         for text in BAD + ['L 0 18446744073709551616', 'A 18446744073709551615']:
             source.write_text(text, encoding='ascii')
             for cmd in (['scripts/compile-image.sh', source, output],
+                        ['scripts/compile-image.sh', source, output, ROOT/'bootstrap/native.elf'],
                         [sys.executable, 'scripts/bootstrap-rebuild.py', '--text', compiler, source, output]):
                 output.write_bytes(b'prior')
                 r = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=10)
@@ -53,7 +54,7 @@ def reject(compiler):
                 if (not r.returncode or reason not in r.stderr or
                         output.read_bytes() != b'prior'):
                     raise ValueError(f'{cmd}: did not reject {text!r} without publication: {r.stderr}')
-    print('PASS: malformed-prefix controls preserved prior output in both adapters')
+    print('PASS: malformed-prefix controls preserved prior output in Form, QEMU and reference adapters')
 
 
 if __name__ == '__main__':

@@ -61,7 +61,8 @@ class NativeAdapterTest(unittest.TestCase):
             source.write_bytes(text)
             env = {**os.environ, 'QEMU': str(fake), 'CURSOR': str(end),
                    'STATE': state, 'REPORT': report, 'SOURCE': str(source), 'FLIP': str(flip)}
-            run = subprocess.run(['bash', str(ROOT / 'scripts/compile-image.sh'), str(source), str(out)],
+            run = subprocess.run(['bash', str(ROOT / 'scripts/compile-image.sh'), str(source), str(out),
+                                  str(ROOT/'bootstrap/native.elf')],
                                  env=env, text=True, capture_output=True, timeout=15)
             return run, out.read_bytes() if out.exists() else None
 

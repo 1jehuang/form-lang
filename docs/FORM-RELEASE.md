@@ -8,7 +8,7 @@ policy for the Form compiler, the RV64 test machine, or a physical CPU.
 Nothing here adds a release authority or changes [certified publication](RUNTIME-RELEASE.md).
 
 ```sh
-python3 scripts/native-build.py --check FormLang/ReleaseDemo.form
+./form --check FormLang/ReleaseWitness.form
 python3 scripts/test-release-form.py
 ```
 

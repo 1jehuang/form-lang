@@ -1,4 +1,8 @@
-#!/usr/bin/env bash
-# Form ISA output of the same native compiler used for ELF self-reproduction.
-set -euo pipefail
-exec python3 "$(dirname "$0")/native-build.py" --kind form "$@"
+#!/bin/sh
+# Compatibility only. Passing an explicit RV64 seed selects the QEMU oracle.
+set -eu
+here=$(dirname "$0")
+if [ "$#" = 3 ]; then
+    exec python3 "$here/native-build.py" --kind form "$@"
+fi
+exec "$here/../form" --kind form "$@"

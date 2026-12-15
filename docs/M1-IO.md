@@ -1,5 +1,9 @@
 # M1: one host artifact
 
+The development command now uses `bootstrap/files.form` directly. See
+[Form host](FORM-HOST.md) for its bounds and Linux assumptions. This page
+records the independent QEMU adapter and the modeled publication contract.
+
 **Contract.** On a normal return from `scripts/native_artifact.py`'s `publish_bytes`,
 the chosen directory entry names a regular file containing exactly the source
 bytes. On a synchronous publication failure the entry is unchanged, including
