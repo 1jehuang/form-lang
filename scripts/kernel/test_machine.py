@@ -136,6 +136,22 @@ class Guest(unittest.TestCase):
             self.assertNotEqual(out.returncode, 0)
             self.assertEqual(out.stdout, (b'FORM16\nREADY'+header[:8])[:n])
 
+    def test_joint_peak(self):
+        # ServiceResident.joint_peak, with the live nonce. Last byte invalid,
+        # but all 256 bytes must be charged to each of the 16 accounts.
+        ledger = {i: (0, 256) for i in range(16)}
+        packets = {i: call(0, b'\x02'*255 + b'\xff', 255) for i in ledger}
+        with machine.guest(()) as uart, machine.predictor() as model:
+            log = Capture(uart)
+            vm = machine.Machine(log, model, ledger)
+            start = len(log.sent), len(log.received)
+            replies = vm.batch(packets)
+            self.assertEqual(list(replies), list(range(16)))
+            self.assertEqual(replies, {i: (2, 0, 1, 0) for i in ledger})
+            self.assertEqual((len(log.sent)-start[0], len(log.received)-start[1]), (4594, 572))
+            vm.finish()
+        self.assertEqual((len(log.sent), len(log.received)), (4862, 604))
+
     def test_live_capture(self):
         ledger = {i: (0, 65536) for i in range(16)}
         ledger[1] = (machine.MAX - 1, machine.MAX)
