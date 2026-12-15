@@ -46,7 +46,7 @@ theorem correspondence (ok : ServiceCapstone.check b = some uart) (exit : Guest.
   rw [(done_exact ok exit p runs).1,stream,ServicePlatformQueue.append,rows_cursor ok w p]
   simp only [Option.bind_some,(exact_cursor runs).1]
 
-private theorem bounds {bs : Receipt.Bytes} {n j : Nat} (read : cursor lsr B n bs = some j) :
+theorem bounds {bs : Receipt.Bytes} {n j : Nat} (read : cursor lsr B n bs = some j) :
     n + bs.length ≤ j ∧ j ≤ n + bs.length*B := by
   induction bs generalizing n with
   | nil => simp [cursor] at read; simp [read]
@@ -173,6 +173,7 @@ theorem all_runs (w : Within B lsr) :
   obtain ⟨base,io⟩ := every h ready w (wire_cursor c) entries flags
   exact ⟨ServicePlatformRun.started r.launch base,io⟩
 
+#print axioms bounds
 #print axioms execute
 #print axioms every
 #print axioms all_runs
