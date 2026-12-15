@@ -1,0 +1,95 @@
+import IsaBasic
+
+# Field order is opcode,a,b,c. The decoder receives only words, never the
+# original operation, its cost, its semantic transformer or an execution.
+def opcode : Record -> Count :=
+  fun (w : Record) => w (fun (o : Count) (a : Count) (b : Count) (c : Count) => o)
+def argA : Record -> Count :=
+  fun (w : Record) => w (fun (o : Count) (a : Count) (b : Count) (c : Count) => a)
+def argB : Record -> Count :=
+  fun (w : Record) => w (fun (o : Count) (a : Count) (b : Count) (c : Count) => b)
+def argC : Record -> Count :=
+  fun (w : Record) => w (fun (o : Count) (a : Count) (b : Count) (c : Count) => c)
+
+# An eleven-way selector. Starting at zero, each iteration advances one
+# constructor and the last case is absorbing. Opcode >= 10 therefore fails.
+def Tags : Type1 := forall (X : Type), X -> X -> X -> X -> X -> X -> X -> X -> X -> X -> X -> X
+def tag0 : Tags := fun (X : Type) (a : X) (b : X) (c : X) (d : X) (e : X) (f : X)
+  (g : X) (h : X) (i : X) (j : X) (z : X) => a
+def tagNext : Tags -> Tags := fun (k : Tags) (X : Type) (a : X) (b : X) (c : X) (d : X)
+  (e : X) (f : X) (g : X) (h : X) (i : X) (j : X) (z : X) => k X b c d e f g h i j z z
+def zeroTag : Count -> Prop -> Prop -> Prop := fun (n : Count) (y : Prop) (z : Prop) =>
+  n (Type -> Prop) (fun (p : Type -> Prop) (A : Type) => z) (fun (A : Type) => y) Prop
+# decInt: sign zero is nonnegative. Negative zero decodes to zero, and
+# strictly negative magnitudes use their predecessor in the back constructor.
+def signedI : Count -> Count -> (Count -> Instr) -> (Count -> Instr) -> (Instr -> Prop) -> Prop :=
+  fun (s : Count) (m : Count) (pos : Count -> Instr) (neg : Count -> Instr) (P : Instr -> Prop) =>
+    zeroTag s (P (pos m)) (zeroTag m (P (pos zeroN)) (P (neg (predN m))))
+def widthI : Count -> Prop -> Prop := fun (c : Count) (p : Prop) =>
+  c Tags tagNext tag0 Prop p p p VoidP VoidP VoidP VoidP VoidP VoidP VoidP VoidP
+# Continuation semantics of Option Instr: success satisfies P decoded,
+# failure satisfies no postcondition. Ignored padding is ignored on decode.
+def decode1 : Count -> Count -> Count -> Count -> (Instr -> Prop) -> Prop :=
+  fun (op : Count) (a : Count) (b : Count) (c : Count) (P : Instr -> Prop) =>
+    op Tags tagNext tag0 Prop
+      (P (ibasic (li a b))) (P (ibasic (addI a b c))) (P (ibasic (subI a b c)))
+      (P (ibasic (ld a b))) (P (ibasic (st a b))) (P (ibasic fence))
+      (signedI b c (bz a) (bzBack a) P) (signedI a b jmp back P)
+      (widthI c (P (ibasic (ldw c a b)))) (widthI c (P (ibasic (stw c a b)))) VoidP
+def decodeRecord : Record -> (Instr -> Prop) -> Prop := fun (w : Record) =>
+  decode1 (opcode w) (argA w) (argB w) (argC w)
+
+# Generated basic instructions and signed transfers. This is independent
+# of the decoder: the clauses list only concrete ISA constructors.
+def SW : Count -> Prop := fun (k : Count) => forall (P : Count -> Prop), P zeroN -> P w1 -> P w2 -> P k
+def BinB : (Basic -> Prop) -> (Count -> Count -> Basic) -> Prop :=
+  fun (P : Basic -> Prop) (f : Count -> Count -> Basic) => forall (a : Count) (b : Count), P (f a b)
+def TriB : (Basic -> Prop) -> (Count -> Count -> Count -> Basic) -> Prop :=
+  fun (P : Basic -> Prop) (f : Count -> Count -> Count -> Basic) =>
+    forall (a : Count) (b : Count) (c : Count), P (f a b c)
+def SubwordB : (Basic -> Prop) -> (Count -> Count -> Count -> Basic) -> Prop :=
+  fun (P : Basic -> Prop) (f : Count -> Count -> Count -> Basic) =>
+    forall (k : Count), SW k -> BinB P (f k)
+def WireBasic : Basic -> Prop := fun (b : Basic) => forall (P : Basic -> Prop),
+  BinB P li -> TriB P addI -> TriB P subI -> BinB P ld -> BinB P st -> P fence ->
+  SubwordB P ldw -> SubwordB P stw -> P b
+def WireInstr : Instr -> Prop := fun (i : Instr) => forall (P : Instr -> Prop),
+  (forall (b : Basic), WireBasic b -> P (ibasic b)) ->
+  (forall (r : Count) (m : Count), P (bz r m)) ->
+  (forall (r : Count) (n : Count), IsCount n -> P (bzBack r n)) ->
+  (forall (m : Count), P (jmp m)) -> (forall (n : Count), IsCount n -> P (back n)) -> P i
+
+# Full equality of observation propositions, not merely the existence of
+# some decoded result. In particular no other instruction can be returned.
+def Recovered : Instr -> Prop := fun (i : Instr) =>
+  forall (P : Instr -> Prop), Eq Prop (decodeRecord (encode i) P) (P i)
+theorem decode_basic : forall (b : Basic), WireBasic b -> Recovered (ibasic b)
+  by term fun (b : Basic) (h : WireBasic b) => h (fun (x : Basic) => Recovered (ibasic x))
+    (fun (a : Count) (b : Count) (P : Instr -> Prop) => refl Prop (P (ibasic (li a b))))
+    (fun (a : Count) (b : Count) (c : Count) (P : Instr -> Prop) => refl Prop (P (ibasic (addI a b c))))
+    (fun (a : Count) (b : Count) (c : Count) (P : Instr -> Prop) => refl Prop (P (ibasic (subI a b c))))
+    (fun (a : Count) (b : Count) (P : Instr -> Prop) => refl Prop (P (ibasic (ld a b))))
+    (fun (a : Count) (b : Count) (P : Instr -> Prop) => refl Prop (P (ibasic (st a b))))
+    (fun (P : Instr -> Prop) => refl Prop (P (ibasic fence)))
+    (fun (k : Count) (hk : SW k) (a : Count) (b : Count) =>
+      hk (fun (w : Count) => Recovered (ibasic (ldw w a b)))
+        (fun (P : Instr -> Prop) => refl Prop (P (ibasic (ldw zeroN a b))))
+        (fun (P : Instr -> Prop) => refl Prop (P (ibasic (ldw w1 a b))))
+        (fun (P : Instr -> Prop) => refl Prop (P (ibasic (ldw w2 a b)))))
+    (fun (k : Count) (hk : SW k) (a : Count) (b : Count) =>
+      hk (fun (w : Count) => Recovered (ibasic (stw w a b)))
+        (fun (P : Instr -> Prop) => refl Prop (P (ibasic (stw zeroN a b))))
+        (fun (P : Instr -> Prop) => refl Prop (P (ibasic (stw w1 a b))))
+        (fun (P : Instr -> Prop) => refl Prop (P (ibasic (stw w2 a b)))))
+theorem nat_congr_prop : forall (P : Count -> Prop) (a : Count) (b : Count),
+    EqN a b -> Eq Prop (P a) (P b)
+  by term fun (P : Count -> Prop) (a : Count) (b : Count) (h : EqN a b) =>
+    h (fun (x : Count) => Eq Prop (P a) (P x)) (refl Prop (P a))
+theorem decode1_encode : forall (i : Instr), WireInstr i -> Recovered i
+  by term fun (i : Instr) (h : WireInstr i) => h Recovered decode_basic
+    (fun (r : Count) (m : Count) (P : Instr -> Prop) => refl Prop (P (bz r m)))
+    (fun (r : Count) (n : Count) (hn : IsCount n) (P : Instr -> Prop) =>
+      nat_congr_prop (fun (m : Count) => P (bzBack r m)) (predN (succN n)) n (nat_pred_succ n hn))
+    (fun (m : Count) (P : Instr -> Prop) => refl Prop (P (jmp m)))
+    (fun (n : Count) (hn : IsCount n) (P : Instr -> Prop) =>
+      nat_congr_prop (fun (m : Count) => P (back m)) (predN (succN n)) n (nat_pred_succ n hn))

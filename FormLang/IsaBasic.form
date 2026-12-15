@@ -1,0 +1,77 @@
+import Isa
+
+# Ordinary natural arithmetic, as graphs. No operation or decoder is an
+# external parameter. A Word is a predicate on the single result. bindW
+# composes reads with calculations, and updW uses the old bank off target.
+def bindW : Word -> (Count -> Word) -> Word := fun (v : Word) (f : Count -> Word) (x : Count) =>
+  forall (Z : Prop), (forall (n : Count), v n -> f n x -> Z) -> Z
+def updW : Regs -> Word -> Word -> Regs :=
+  fun (m : Regs) (a : Word) (v : Word) (k : Count) (x : Count) =>
+    forall (Z : Prop), (a k -> v x -> Z) -> ((a k -> VoidP) -> m k x -> Z) -> Z
+def setReg : MSt -> Count -> Word -> MSt := fun (s : MSt) (rd : Count) (v : Word) =>
+  mstate (updW (regs s) (EqN rd) v) (mem s)
+def setMem : MSt -> Word -> Word -> MSt := fun (s : MSt) (a : Word) (v : Word) =>
+  mstate (regs s) (updW (mem s) a v)
+def timesI : Count -> Count -> Count :=
+  fun (a : Count) (b : Count) (X : Type1) (f : X -> X) (z : X) => a X (b X f) z
+# Saturating subtraction: below zero return zero, otherwise solve b+d=a.
+def subW : Count -> Count -> Word := fun (a : Count) (b : Count) (x : Count) =>
+  forall (P : Word), (LeN a b -> P zeroN) ->
+    (forall (d : Count), IsCount d -> EqN (addN b d) a -> P d) -> P x
+# Euclidean division n=q*b+r with r<b, used only at positive divisors.
+def DivRem : Count -> Count -> Count -> Count -> Prop :=
+  fun (n : Count) (b : Count) (q : Count) (r : Count) =>
+    Both (IsCount q) (Both (IsCount r) (Both (LtN r b) (EqN (addN (timesI q b) r) n)))
+def divW : Count -> Count -> Word := fun (n : Count) (b : Count) (q : Count) =>
+  forall (Z : Prop), (forall (r : Count), DivRem n b q r -> Z) -> Z
+def modW : Count -> Count -> Word := fun (n : Count) (b : Count) (r : Count) =>
+  forall (Z : Prop), (forall (q : Count), DivRem n b q r -> Z) -> Z
+# Prop-indexed powers avoid constructing the unary numeral 256^4.
+def PowTwo : Count -> Word := fun (k : Count) (x : Count) =>
+  forall (P : Count -> Word), P zeroN w1 ->
+    (forall (n : Count) (a : Count), P n a -> P (succN n) (addN a a)) -> P k x
+def bytePower : Count -> Word := fun (k : Count) => PowTwo (timesI k w8)
+
+# Isa.getB and Isa.putB. The width and offset are measured in bytes.
+def getB : Count -> Count -> Count -> Word := fun (w : Count) (o : Count) (k : Count) =>
+  bindW (bytePower o) (fun (scale : Count) => bindW (bytePower k) (fun (size : Count) =>
+    bindW (divW w scale) (fun (top : Count) => modW top size)))
+def putB : Count -> Count -> Count -> Count -> Word :=
+  fun (w : Count) (o : Count) (k : Count) (v : Count) =>
+    bindW (bytePower o) (fun (scale : Count) => bindW (bytePower k) (fun (size : Count) =>
+      bindW (getB w o k) (fun (old : Count) => bindW (subW w (timesI old scale)) (fun (rest : Count) =>
+        bindW (modW v size) (fun (lo : Count) => EqN (addN rest (timesI lo scale)))))))
+# encSW tags 0,1,2 correspond to 1,2,4 bytes. The decoder rejects other tags.
+def bytesSW : Count -> Count := fun (k : Count) => onZero k w1 (onZero (predN k) w2 w4)
+def atByte : MSt -> Count -> (Count -> Count -> Word) -> Word :=
+  fun (s : MSt) (ra : Count) (f : Count -> Count -> Word) =>
+    bindW (regs s ra) (fun (x : Count) =>
+      bindW (divW x w8) (fun (a : Count) => bindW (mem s a) (fun (w : Count) =>
+        bindW (modW x w8) (fun (o : Count) => f w o))))
+
+# The bcost cases and the four-word records of Sys/Encode.lean. State
+# transformers read both operands from s, even when destinations alias.
+def aluC : Vec := cv w1 zeroN zeroN zeroN zeroN
+def readC : Vec := cv w1 w1 zeroN zeroN zeroN
+def writeC : Vec := cv w1 zeroN w1 zeroN zeroN
+def fenceC : Vec := cv w1 zeroN zeroN zeroN w1
+def li : Count -> Count -> Basic := fun (rd : Count) (n : Count) =>
+  mkBasic (fun (s : MSt) => setReg s rd (EqN n)) aluC (record zeroN rd n zeroN)
+def addI : Count -> Count -> Count -> Basic := fun (rd : Count) (a : Count) (b : Count) =>
+  mkBasic (fun (s : MSt) => setReg s rd (bindW (regs s a) (fun (x : Count) =>
+    bindW (regs s b) (fun (y : Count) => EqN (addN x y))))) aluC (record w1 rd a b)
+def subI : Count -> Count -> Count -> Basic := fun (rd : Count) (a : Count) (b : Count) =>
+  mkBasic (fun (s : MSt) => setReg s rd (bindW (regs s a) (fun (x : Count) =>
+    bindW (regs s b) (subW x)))) aluC (record w2 rd a b)
+def ld : Count -> Count -> Basic := fun (rd : Count) (ra : Count) =>
+  mkBasic (fun (s : MSt) => setReg s rd (bindW (regs s ra) (mem s))) readC (record w3 rd ra zeroN)
+def st : Count -> Count -> Basic := fun (ra : Count) (rs : Count) =>
+  mkBasic (fun (s : MSt) => setMem s (regs s ra) (regs s rs)) writeC (record w4 ra rs zeroN)
+def fence : Basic := mkBasic (fun (s : MSt) => s) fenceC (record w5 zeroN zeroN zeroN)
+def ldw : Count -> Count -> Count -> Basic := fun (k : Count) (rd : Count) (ra : Count) =>
+  mkBasic (fun (s : MSt) => setReg s rd (atByte s ra (fun (w : Count) (o : Count) =>
+    getB w o (bytesSW k)))) readC (record w8 rd ra k)
+def stw : Count -> Count -> Count -> Basic := fun (k : Count) (ra : Count) (rs : Count) =>
+  mkBasic (fun (s : MSt) => setMem s (bindW (regs s ra) (fun (x : Count) => divW x w8))
+    (atByte s ra (fun (w : Count) (o : Count) => bindW (regs s rs) (putB w o (bytesSW k)))))
+    writeC (record w9 ra rs k)

@@ -1,0 +1,67 @@
+import CompilerCode
+import IsaDecode
+
+# A Stmt may contain arbitrary Basic transformers in the semantic theorem.
+# For binary execution, restrict independent syntax to actual constructors.
+def HasWire : Code -> Prop := fun (c : Code) =>
+  forall (p : Count) (i : Instr), Cell c p i -> WireInstr i
+def Packed : Code -> Prop := fun (c : Code) => Both (Image c) (HasWire c)
+def WireStmt : Stmt -> Prop := fun (s : Stmt) => forall (P : Stmt -> Prop),
+  (forall (b : Basic), WireBasic b -> P (basic b)) -> StmtSeq P -> StmtIf P -> StmtLoop P ->
+  (forall (d : Code), Packed d -> P (asm d)) -> P s
+
+theorem wire_basic : forall (b : Basic), WireBasic b -> WireInstr (ibasic b)
+  by term fun (b : Basic) (hb : WireBasic b) (P : Instr -> Prop)
+    (f : forall (k : Basic), WireBasic k -> P (ibasic k)) (z : forall (r : Count) (m : Count), P (bz r m))
+    (n : forall (r : Count) (k : Count), IsCount k -> P (bzBack r k))
+    (j : forall (m : Count), P (jmp m)) (l : forall (k : Count), IsCount k -> P (back k)) => f b hb
+theorem wire_bz : forall (r : Count) (m : Count), WireInstr (bz r m)
+  by term fun (r : Count) (m : Count) (P : Instr -> Prop)
+    (f : forall (k : Basic), WireBasic k -> P (ibasic k)) (z : forall (s : Count) (x : Count), P (bz s x))
+    (n : forall (s : Count) (k : Count), IsCount k -> P (bzBack s k))
+    (j : forall (x : Count), P (jmp x)) (l : forall (k : Count), IsCount k -> P (back k)) => z r m
+theorem wire_bz_back : forall (r : Count) (m : Count), IsCount m -> WireInstr (bzBack r m)
+  by term fun (r : Count) (m : Count) (hm : IsCount m) (P : Instr -> Prop)
+    (f : forall (k : Basic), WireBasic k -> P (ibasic k)) (z : forall (s : Count) (x : Count), P (bz s x))
+    (n : forall (s : Count) (k : Count), IsCount k -> P (bzBack s k))
+    (j : forall (x : Count), P (jmp x)) (l : forall (k : Count), IsCount k -> P (back k)) => n r m hm
+theorem wire_jmp : forall (m : Count), WireInstr (jmp m)
+  by term fun (m : Count) (P : Instr -> Prop)
+    (f : forall (k : Basic), WireBasic k -> P (ibasic k)) (z : forall (r : Count) (x : Count), P (bz r x))
+    (n : forall (r : Count) (k : Count), IsCount k -> P (bzBack r k))
+    (j : forall (x : Count), P (jmp x)) (l : forall (k : Count), IsCount k -> P (back k)) => j m
+theorem wire_back : forall (m : Count), IsCount m -> WireInstr (back m)
+  by term fun (m : Count) (hm : IsCount m) (P : Instr -> Prop)
+    (f : forall (k : Basic), WireBasic k -> P (ibasic k)) (z : forall (r : Count) (x : Count), P (bz r x))
+    (n : forall (r : Count) (k : Count), IsCount k -> P (bzBack r k))
+    (j : forall (x : Count), P (jmp x)) (l : forall (k : Count), IsCount k -> P (back k)) => l m hm
+
+theorem packed_one : forall (i : Instr), WireInstr i -> Packed (oneI i)
+  by term fun (i : Instr) (w : WireInstr i) =>
+    both_intro (Image (oneI i)) (HasWire (oneI i)) (image_one i)
+      (fun (p : Count) (j : Instr) (f : Cell (oneI i) p j) =>
+        f (fun (q : Count) (k : Instr) => WireInstr k) w)
+theorem packed_join : forall (a : Code) (b : Code), Packed a -> Packed b -> Packed (joinI a b)
+  by term fun (a : Code) (b : Code) (ha : Packed a) (hb : Packed b)
+    (Z : Prop) (k : Image (joinI a b) -> HasWire (joinI a b) -> Z) =>
+    ha Z (fun (ia : Image a) (wa : HasWire a) => hb Z (fun (ib : Image b) (wb : HasWire b) =>
+      k (image_join a b ia ib)
+        (fun (p : Count) (i : Instr) (f : Cell (joinI a b) p i) =>
+          f (fun (q : Count) (j : Instr) => WireInstr j) wa wb)))
+theorem packed_arm : forall (r : Count) (a : Code) (i : Instr), Packed a -> WireInstr i -> Packed (arm r a i)
+  by term fun (r : Count) (a : Code) (i : Instr) (ha : Packed a) (hi : WireInstr i) =>
+    packed_join (lead r a) (oneI i)
+      (packed_join (oneI (bz r (past a))) a (packed_one (bz r (past a)) (wire_bz r (past a))) ha)
+      (packed_one i hi)
+theorem packed_loop : forall (r : Count) (a : Code), Packed a -> Packed (loopCode r a)
+  by term fun (r : Count) (a : Code) (ha : Packed a) => packed_arm r a (back (span a)) ha
+    (wire_back (span a) (image_span a (both_left (Image a) (HasWire a) ha)))
+theorem compile_wire : forall (a : Stmt), WireStmt a -> Packed (compileStmt a)
+  by term fun (a : Stmt) (h : WireStmt a) => h (fun (p : Stmt) => Packed (compileStmt p))
+    (fun (b : Basic) (hb : WireBasic b) => packed_one (ibasic b) (wire_basic b hb))
+    (fun (s : Stmt) (t : Stmt) => packed_join (compileStmt s) (compileStmt t))
+    (fun (r : Count) (s : Stmt) (t : Stmt) (hs : Packed (compileStmt s)) (ht : Packed (compileStmt t)) =>
+      packed_join (arm r (compileStmt t) (jmp (over (compileStmt s)))) (compileStmt s)
+        (packed_arm r (compileStmt t) (jmp (over (compileStmt s))) ht (wire_jmp (over (compileStmt s)))) hs)
+    (fun (r : Count) (s : Stmt) => packed_loop r (compileStmt s))
+    (fun (d : Code) (hd : Packed d) => hd)
