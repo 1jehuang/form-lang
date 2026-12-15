@@ -76,7 +76,8 @@ private theorem table_walk {m : Nat → Nat} {warm : Bool} (h : Tables m warm) {
 
 abbrev Cache := Nat → Nat → Option Nat
 
-private def state (m : Nat → Nat) (tlb : Cache) : X86.MSt where
+/-- Machine fields common to all prepared supervisor projections. -/
+def projection (m : Nat → Nat) (tlb : Cache) : X86.MSt where
   mem := m
   cr3 := rootA
   tlb := tlb
@@ -91,18 +92,18 @@ private def fill (tlb : Cache) (a : Nat) : Cache := fun q v =>
 Only the first translates a clean page. -/
 private theorem request {m : Nat → Nat} {warm : Bool} (h : Tables m warm) (tlb : Cache)
     (a : Nat) (lo : a < 2^21) (empty : look tlb 0 (vpn a) = none) :
-    xlate (state m tlb) a true = (some a,fill tlb a,3,marked m) := by
-  have root : X86.root (state m tlb) = rootA := by change rootA / 4096 * 4096 = rootA; decide
-  have pc : pcid (state m tlb) = 0 := by change rootA % 4096 = 0; decide
-  have walk : walkFrom (state m tlb) a = walk m rootA a := by
-    change walk m (X86.root (state m tlb)) a = _
+    xlate (projection m tlb) a true = (some a,fill tlb a,3,marked m) := by
+  have root : X86.root (projection m tlb) = rootA := by change rootA / 4096 * 4096 = rootA; decide
+  have pc : pcid (projection m tlb) = 0 := by change rootA % 4096 = 0; decide
+  have walk : walkFrom (projection m tlb) a = walk m rootA a := by
+    change walk m (X86.root (projection m tlb)) a = _
     rw [root]
   have token : (leaf a).frame + a % 4096 = a := by unfold leaf; dsimp; omega
-  have off : hitOk (state m tlb) a true = false := by
-    simp only [hitOk,pc,show (state m tlb).tlb = tlb by rfl,empty]
+  have off : hitOk (projection m tlb) a true = false := by
+    simp only [hitOk,pc,show (projection m tlb).tlb = tlb by rfl,empty]
   simp only [xlate,ite_eq_right (show ¬ KBASE ≤ a by unfold KBASE; omega),off,
     Bool.false_eq_true,ite_false,xmiss,walk,table_walk h lo,token,
-    show allowed (state m tlb) true (leaf a).w (leaf a).u (leaf a).pk = true by rfl,
+    show allowed (projection m tlb) true (leaf a).w (leaf a).u (leaf a).pk = true by rfl,
     ite_true,Bool.true_or,pc]
   have overwrite (f : Nat → Nat) (p x y : Nat) : X86.upd (X86.upd f p x) p y = X86.upd f p y := by
     funext j; by_cases eq : j = p <;> simp [X86.upd,eq]
@@ -127,14 +128,14 @@ def prepare (b : ByteArray) : XSt :=
 
 private theorem warmed (as : List Nat) (tlb : Cache) (valid : Valid tlb as)
     {m : Nat → Nat} {warm : Bool} (h : Tables m warm) :
-    ∃ n, as.foldl (fun s a => BootCacheLive.translated s a true) (state m tlb) =
-      state n (as.foldl fill tlb) ∧ ∀ a, rootA+8192 < a → n a = m a := by
+    ∃ n, as.foldl (fun s a => BootCacheLive.translated s a true) (projection m tlb) =
+      projection n (as.foldl fill tlb) ∧ ∀ a, rootA+8192 < a → n a = m a := by
   induction as generalizing tlb m warm with
   | nil => exact ⟨m,rfl,fun _ _ => rfl⟩
   | cons a as ih =>
     obtain ⟨lo,empty,tail⟩ := valid
     obtain ⟨n,eq,slots⟩ := ih _ tail (marked_ready m)
-    have step : BootCacheLive.translated (state m tlb) a true = state (marked m) (fill tlb a) := by
+    have step : BootCacheLive.translated (projection m tlb) a true = projection (marked m) (fill tlb a) := by
       unfold BootCacheLive.translated
       rw [request h tlb a lo empty]; rfl
     refine ⟨n,?_,fun a ha => (slots a ha).trans ?_⟩
@@ -143,16 +144,23 @@ private theorem warmed (as : List Nat) (tlb : Cache) (valid : Valid tlb as)
         ite_eq_right (show a ≠ rootA+4096 by omega),ite_eq_right (show a ≠ rootA by omega)]
 
 private theorem filled (b : ByteArray) (cert : PairedImage.accept b = true) :
-    ∃ n, (prepare b).m = state n (addresses.foldl fill blank) ∧
+    ∃ n, (prepare b).m = projection n (addresses.foldl fill blank) ∧
       (∀ i, n (8*slot i) = token i) ∧ ∀ a, rootA+8192 < a → n a = (cold b).mem a := by
   obtain ⟨tables,cr⟩ := loaded cert
   obtain ⟨m,eq,slots⟩ := warmed addresses blank fresh tables
   have init := (PairedImage.initialization cert (fun _ => 0)).1
-  have coldEq : cold b = state (cold b).mem blank := by
+  have coldEq : cold b = projection (cold b).mem blank := by
     change jobCR3 b .a = rootA at cr
-    simp only [cold,state,cr]; rfl
+    simp only [cold,projection,cr]; rfl
   refine ⟨m,?_,fun i => (slots _ (by cases i <;> decide)).trans (init i),slots⟩
   exact (congrArg (fun s => addresses.foldl (fun t a => BootCacheLive.translated t a true) s) coldEq).trans eq
+
+/-- The five dispatcher translations do not prime either quota page. -/
+theorem projected {b : ByteArray} (cert : PairedImage.accept b = true) :
+    ∃ m tlb, (prepare b).m = projection m tlb ∧
+      X86.look tlb 0 0x400 = none ∧ X86.look tlb 0 0x600 = none := by
+  obtain ⟨m,eq,_⟩ := filled b cert
+  exact ⟨m,_,eq,by decide,by decide⟩
 
 private def Cached (tlb : Cache) (a : Nat) :=
   look tlb 0 (vpn a) = some (enc (leaf a) true) ∧ a < KBASE ∧
@@ -160,16 +168,16 @@ private def Cached (tlb : Cache) (a : Nat) :=
   dBit (enc (leaf a) true) = true ∧ fr (enc (leaf a) true) + a % 4096 = a
 
 private theorem hit {tlb a} (cached : Cached tlb a) (m : Nat → Nat) (w : Bool) :
-    Low.Hit (state m tlb) a w := by
+    Low.Hit (projection m tlb) a w := by
   obtain ⟨lookup,lo,write,user,dirty,frame⟩ := cached
-  have pc : pcid (state m tlb) = 0 := by change rootA % 4096 = 0; decide
+  have pc : pcid (projection m tlb) = 0 := by change rootA % 4096 = 0; decide
   refine ⟨lo,enc (leaf a) true,?_,?_,?_,frame⟩
   · rw [pc]; exact lookup
   · simp [dirty]
   · rw [write,user]; cases w <;> rfl
 
 private theorem from_cache {x : XSt} {m : Nat → Nat}
-    (eq : x.m = state m (addresses.foldl fill blank))
+    (eq : x.m = projection m (addresses.foldl fill blank))
     (slots : ∀ i, m (8*slot i) = token i) :
     Concurrent.Init system (Low.view x) ∧ Translation x ∧ ∀ i w, Low.Hit x.m (stack i) w := by
   refine ⟨?_,⟨?_,?_,?_⟩,?_⟩
