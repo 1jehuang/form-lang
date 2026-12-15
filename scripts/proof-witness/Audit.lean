@@ -20,6 +20,8 @@ import FormLang.Architecture.ServicePlatformSwitchLive
 import FormLang.Architecture.ServicePlatformBoot
 import FormLang.Architecture.ServicePlatformBootReady
 import FormLang.Architecture.ServicePlatformBootStable
+import FormLang.Architecture.ServicePlatformTemplateRun
+import FormLang.Architecture.ServicePlatformReplay
 import FormLang.Architecture.ServicePlatformRouteReject
 import FormLang.Architecture.ServicePlatformTerminalDma
 import FormLang.Architecture.ServicePlatformSerialNoStale
@@ -281,6 +283,22 @@ run_meta do
     ``ServicePlatformPeer.first, ``ServicePlatformPeer.exact_length,
     ``ServicePlatformPeerDma.first, ``ServicePlatformPeerDma.exact_length,
     ``ServicePlatformPeerDma.witness,
+    ``ServicePlatformBootCommit.cuts, ``ServicePlatformReplay.raw_eq,
+    ``ServicePlatformReplay.exact, ``ServicePlatformReplayCache.bytes,
+    ``ServicePlatformReplayCache.words, ``ServicePlatformReplayJob.finish_eq,
+    ``ServicePlatformReplayJob.again_eq, ``ServicePlatformReplayLaunch.exact,
+    ``ServicePlatformReplayMarks.exact, ``ServicePlatformReplayPaid.exact,
+    ``ServicePlatformReplaySwitch.first_eq, ``ServicePlatformReplaySwitch.next_eq,
+    ``ServicePlatformReplayTerminal.initial_eq, ``ServicePlatformReplayTerminal.paid_eq,
+    ``ServicePlatformReplayTerminal.exact, ``ServicePlatformReplayWindows.dispatch_eq,
+    ``ServicePlatformReplayWindows.reset_eq, ``ServicePlatformReplayWindows.memory_eq,
+    ``ServicePlatformTemplate.prepared, ``ServicePlatformTemplate.validate,
+    ``ServicePlatformTemplate.admission, ``ServicePlatformTemplateChunks.spans,
+    ``ServicePlatformTemplateChunks.source, ``ServicePlatformTemplateChunks.target,
+    ``ServicePlatformTemplateRun.image, ``ServicePlatformTemplateRun.reject,
+    ``ServicePlatformTemplateRun.accepted, ``ServicePlatformTemplateRun.sound,
+    ``ServicePlatformTemplateRun.execute, ``ServicePlatformTemplateRun.ready,
+    ``ServicePlatformTemplateSlot.bytes, ``ServicePlatformTemplateSlot.write,
     ``ServicePlatformBoot.complete, ``ServicePlatformBoot.execute,
     ``ServicePlatformBootImage.loaded, ``ServicePlatformBootImage.accepted,
     ``ServicePlatformBootImage.rejected, ``ServicePlatformBootPlan.enough,

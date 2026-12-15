@@ -1,4 +1,6 @@
 import FormLang.Architecture.BootInputWitness
+import FormLang.Architecture.ServicePlatformTemplate
+import FormLang.Architecture.ServicePlatformReplayWindows
 import FormLang.Architecture.ServicePlatformInstallBoot
 import FormLang.Architecture.ServicePlatformInitGuard
 import FormLang.Architecture.ServicePlatformWrapDecode
@@ -45,6 +47,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformInvokeFuel FormLang.Architecture.ServicePlatformRouteStep
   lake build FormLang.Architecture.ServicePlatformExitRun FormLang.Architecture.ServicePortLog
   lake build FormLang.Architecture.ServicePlatformExitFuel FormLang.Architecture.ServicePlatformExitReplay
+  lake build FormLang.Architecture.ServicePlatformTemplate FormLang.Architecture.ServicePlatformReplayWindows
   lake build FormLang.Architecture.ServicePlatformSettleDispatchRun
   lake build FormLang.Architecture.ServicePlatformDoneStop FormLang.Architecture.ServicePlatformDoneLive
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
@@ -62,14 +65,6 @@ open FormLang.Backend.X64 FormLang.Sys.KBootPages
 #print axioms ServicePlatformWrapDecode.decode
 #print axioms BootPortSetup.exact_bytes
 #print axioms BootPortSetup.trace
-
--- The same 259 little-endian words as scripts/serverless/paired.py:encode
--- for a one-byte program with gas 1. All high bytes and padding are zero.
-private def stage (b : ByteArray) (t : Tenant) (arg op : UInt8) : ByteArray :=
-  let off := Placement.fileBase t
-  let record : ByteArray := ⟨Array.replicate (259 * 8) 0⟩
-  let record := (((record.set! 0 arg).set! 8 1).set! 16 1).set! 24 op
-  b.extract 0 off ++ record ++ b.extract (off + record.size) b.size
 
 private def reject (b : ByteArray) (off : Nat) (name : String)
     (gate : ByteArray → Bool) : IO Unit := do
@@ -238,57 +233,8 @@ private def checkInstall : IO Unit := do
 
 private def peerLow := [0x10d000, 0x10e000, 0x10f000]
 
--- Share only byte reads, never translations or the effects of subsequent writes.
-private def shareRange (m : BootByteWalk.Bytes) (a n : Nat) : {b // b = m} :=
-  let bs := Array.ofFn (fun i : Fin n => m (a + i.val))
-  ⟨fun j => if h : a ≤ j ∧ j - a < n then bs[j-a]'(by simp [bs]; omega) else m j, by
-    funext j
-    split
-    · simp [bs, Nat.add_sub_of_le (by omega : a ≤ j)]
-    · rfl⟩
-
--- The byte view of a dispatch reconstructs the same aligned word for each
--- of its eight bytes. Share those words before the next byte walk, retaining
--- the original memory for every other address (including unaligned reads).
-private def shareWords (m : Nat → Nat) (a n : Nat) : {b // b = m} :=
-  let ws := Array.ofFn (fun i : Fin n => m (a + 8*i.val))
-  let endAddr := a + 8*n
-  ⟨fun j => if j < a || endAddr ≤ j then m j else
-            let k := (j-a)/8
-            if h : k < n ∧ a + 8*k = j then ws[k]'(by simpa [ws] using h.1) else m j, by
-    funext j
-    split
-    · rfl
-    dsimp only
-    split
-    · next h => simp only [ws, Array.getElem_ofFn, h.2]
-    · rfl⟩
-
-private def shareState (x : XSt) (ranges : List (Nat × Nat)) : {y // y = x} := by
-  let m := ranges.foldl (fun (b : {f // f = x.m.mem}) (a,n) =>
-    let c := shareWords b.val a n
-    ⟨c.val, c.property.trans b.property⟩) ⟨x.m.mem, rfl⟩
-  exact ⟨{x with m := {x.m with mem := m.val}}, by rw [m.property]⟩
-
--- Cache handler windows, dispatch text, reset sentinels and both live quota
--- bodies before repeated byte projections.
-private def shareDispatch (x : XSt) (settle : Bool) : {y // y = x} :=
-  let code := if settle then [(0x100520,47),(0x117000,394)] else []
-  shareState x (code ++ [(0x10cf00,1), (0x116f00,1), (0x100220,79), (0x100508,3), (0x100d90,5), (0x101000,26), (0x102800,4), (0x103000,1),
-    (0x104000,1), (0x105000,2), (0x106000,5), (0x107000,4), (0x108fc0,8),
-    (0x109000,6), (0x10cf10,30), (0x10d000,1), (0x10e000,1), (0x10f000,2),
-    (0x110000,5), (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,6), (0x116f50,22), (0x200000,58),
-    (0x4001e0,1), (0x600200,14)])
-
--- Share the reset snapshot before checking it. Subsequent byte walks
--- revisit every wiped word, including after B returns from its wrapper.
-private def shareResetB (x : XSt) (settle : Bool) : {y // y = x} :=
-  let code := if settle then [(0x100520,47),(0x117620,198)] else []
-  shareState x (code ++ [(0x10cf00,1), (0x116f00,1), (0x100220,62), (0x100508,3), (0x100d90,5), (0x101000,14), (0x101070,8), (0x1010c0,2),
-    (0x103000,1), (0x104000,1), (0x105000,1), (0x109000,1), (0x109028,1), (0x113028,1),
-    (0x10d000,1), (0x10e000,1), (0x10f000,2), (0x110000,5),
-    (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,2),
-    (0x116f50,22), (0x200000,58), (0x4001e0,1), (0x600200,14), (0x107000,1024)])
+open ServicePlatformReplayCache (shareRange shareState)
+open ServicePlatformReplayWindows (shareDispatch shareResetB sharedBacking)
 
 #print axioms shareResetB
 #print axioms shareDispatch
@@ -1402,15 +1348,6 @@ private def checkIntRun (out : ServicePlatformFirstResume.Output) (controls : Bo
 
 #print axioms checkIntRun
 
--- Build the handoff snapshot once, rather than once per byte of both gates.
-open BootByteWalk (Bytes) in
-private def sharedBacking (ram live : Bytes) :
-    {m // ServicePlatformUserSeed.backing ram live = m} := by
-  let table := BootIDT.built (ServicePlatformSnapshot.image ram ram) PairedImage.idtSetup
-  unfold ServicePlatformUserSeed.backing ServicePlatformIntDescriptor.overlay
-  rw [show BootIDT.built (ServicePlatformSnapshot.image ram ram) PairedImage.idtSetup = table from rfl]
-  exact ⟨_, rfl⟩
-
 #print axioms sharedBacking
 
 -- Warm both low chains over the observed return, not a fresh loader image.
@@ -1507,7 +1444,7 @@ private def checkStartup (initial : XSt) (badGas : Bool) : IO Unit := do
   let path := (← IO.getEnv "FORM_PROOF_IMAGE").getD ".lake/serverless/paired.elf"
   let template ← IO.FS.readBinFile path
   unless template.size == 105836 do throw (IO.userError "unexpected paired template size")
-  let b := stage (stage template .a 41 1) .b 0 2
+  let b := ServicePlatformTemplate.prepare template
   unless template == FormLang.Backend.X64ShippedImage.shipped do
     throw (IO.userError "template differs from the kernel-checked embedded ELF")
   unless b == FormLang.Backend.X64ShippedAccept.staged do

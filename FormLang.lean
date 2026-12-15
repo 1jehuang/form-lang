@@ -113,6 +113,8 @@ import FormLang.Architecture.ServicePlatformSwitchLive
 import FormLang.Architecture.ServicePlatformBoot
 import FormLang.Architecture.ServicePlatformBootReady
 import FormLang.Architecture.ServicePlatformBootStable
+import FormLang.Architecture.ServicePlatformTemplateRun
+import FormLang.Architecture.ServicePlatformReplay
 import FormLang.Architecture.ServicePlatformRouteReject
 import FormLang.Architecture.ServicePlatformTerminalDma
 import FormLang.Architecture.ServicePlatformSerialNoStale

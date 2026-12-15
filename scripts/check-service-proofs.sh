@@ -9,7 +9,7 @@ trap 'rm -f -- "$log"' EXIT
 # Build the actual witness imports. A second hand-maintained list silently
 # relied on .oleans from unrelated builds once the audit grew.
 mapfile -t proof_modules < <(awk '$1 == "import" && $2 ~ /^FormLang\./ {print $2}' \
-    scripts/proof-witness/{Audit,PilotAudit,Pump,Check}.lean scripts/kernel/Audit.lean | LC_ALL=C sort -u)
+    scripts/proof-witness/{Audit,PilotAudit,Pump,Check,Run}.lean scripts/kernel/Audit.lean | LC_ALL=C sort -u)
 (( ${#proof_modules[@]} )) || { echo 'no witness imports found' >&2; exit 1; }
 lake build "${proof_modules[@]}" >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
 lake env lean scripts/proof-witness/Audit.lean
@@ -18,6 +18,7 @@ lake env lean scripts/kernel/Audit.lean
 lake env lean scripts/proof-witness/Pump.lean
 if (( $# )); then
     FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Check.lean
+    FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Run.lean
     python3 scripts/kpages/inventory.py "$1"
 else
     echo 'Symbolic and embedded image proofs passed. No file-specific witness requested.'
