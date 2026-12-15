@@ -3,25 +3,37 @@ import FormLang.Architecture.ServicePlatformExitSerial
 namespace FormLang.Architecture.ServicePlatformExitFuel
 open BootSerialReturn BootSerialAccess
 
-/-- Accept exactly the fuel that ends at the outer return address. -/
-def attempt (lsr : Nat → Nat) (m : BootByteWalk.Bytes) (n : Nat) (s : S) : Option S :=
+-- Keep specialization from moving window construction into the recursive step.
+@[nospecialize] private def rowAttempt (lsr : Nat → Nat) (c : Nat → Option (BootSerialReturn.Op × Nat))
+    (n : Nat) (s : S) : Option S :=
   match n with
   | 0 => if s.pc = outer.ra then some s else none
-  | k+1 => match ServicePlatformExitSerial.code m s.pc with
+  | j+1 => match c s.pc with
     | none => none
-    | some (op,len) => attempt lsr m k (BootSerialReturn.exec lsr op len s)
+    | some (op,len) => rowAttempt lsr c j (BootSerialReturn.exec lsr op len s)
+
+/-- Accept exactly the fuel that ends at the outer return address. -/
+def attempt (lsr : Nat → Nat) (m : BootByteWalk.Bytes) (n : Nat) (s : S) : Option S :=
+  -- Expand ServicePlatformExitSerial.code m here because Lean eta-expands
+  -- the imported definition to two arguments, rebuilding all blocks per PC.
+  let c := BootSerialReturn.window
+    (BootSerialReturn.nats (ServiceLoader.block m 0x100383 138))
+    (BootSerialReturn.nats (ServiceLoader.block m 0x101010 33))
+    (BootSerialReturn.nats (ServiceLoader.block m 0x101031 19))
+  rowAttempt lsr c n s
 
 theorem exact_run {lsr m n s t} : attempt lsr m n s = some t ↔
     BootSerialReturn.Run lsr (ServicePlatformExitSerial.code m) s t n ∧ t.pc = outer.ra := by
+  change rowAttempt lsr (ServicePlatformExitSerial.code m) n s = some t ↔ _
   constructor
   · induction n generalizing s with
     | zero =>
-      rw [attempt]
+      rw [rowAttempt]
       split
       · next pc => intro h; cases h; exact ⟨.refl _, pc⟩
       · simp
     | succ n ih =>
-      rw [attempt]
+      rw [rowAttempt]
       split
       · simp
       · next op len dec =>
@@ -30,8 +42,8 @@ theorem exact_run {lsr m n s t} : attempt lsr m n s = some t ↔
           exact ⟨.step dec run, pc⟩
   · rintro ⟨run, pc⟩
     induction run with
-    | refl => rw [attempt, ite_eq_left pc]
-    | step dec _ ih => rw [attempt, dec]; exact ih pc
+    | refl => rw [rowAttempt, ite_eq_left pc]
+    | step dec _ ih => rw [rowAttempt, dec]; exact ih pc
 
 private theorem terminal (m : BootByteWalk.Bytes) :
     ServicePlatformExitSerial.code m outer.ra = none := rfl
