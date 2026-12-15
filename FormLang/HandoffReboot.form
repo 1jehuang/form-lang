@@ -1,0 +1,57 @@
+import HandoffReference
+import ElfGuard
+
+# Generation is an external property of a modeled emission. Only the
+# success arm needs it, and reload is available independently of it.
+def HandoffOutcome : Prop -> HBytes -> (HBytes -> Prop) -> HFile -> Bool -> HFile -> Prop :=
+  fun (G : Prop) (ref : HBytes) (Load : HBytes -> Prop) (prior : HFile) (ok : Bool) (out : HFile) =>
+    ok Prop (Both G (out (fun (bs : HBytes) => Both (Load bs)
+      (forall (emitted : HBytes) (Gen : HBytes -> Prop), HEq emitted ref -> Gen emitted -> Both (HEq bs emitted) (Gen bs))) VoidP))
+      (Both (G -> VoidP) (HFileEq prior out))
+
+theorem handoff_outcome : forall (G : Prop) (ref : HBytes) (Load : HBytes -> Prop)
+    (prior : HFile) (ok : Bool) (out : HFile), Handoff G ref Load prior ok out -> HandoffOutcome G ref Load prior ok out
+  by term fun (G : Prop) (ref : HBytes) (Load : HBytes -> Prop) (prior : HFile) (ok : Bool) (out : HFile)
+    (h : Handoff G ref Load prior ok out) => h (HandoffOutcome G ref Load prior)
+      (fun (bs : HBytes) (g : G) (eq : HEq bs ref) (load : Load bs) =>
+        (fun (T : HBytes -> Prop) (t : T bs) => both_intro G (Both (Load bs) (T bs)) g
+          (both_intro (Load bs) (T bs) load t))
+        (fun (b : HBytes) => forall (emitted : HBytes) (Gen : HBytes -> Prop),
+          HEq emitted ref -> Gen emitted -> Both (HEq b emitted) (Gen b))
+        (fun (emitted : HBytes) (Gen : HBytes -> Prop) (e : HEq emitted ref) (next : Gen emitted) =>
+          both_intro (HEq bs emitted) (Gen bs) (hTrans bs ref emitted eq (hSym emitted ref e))
+            (hSym bs ref eq Gen (e Gen next))))
+      (fun (no : G -> VoidP) => both_intro (G -> VoidP) (HFileEq prior prior) no (hFileRefl prior))
+
+def HandoffRun : HBytes -> (HBytes -> Prop) -> Prop := fun (ref : HBytes) (Load : HBytes -> Prop) =>
+  forall (present : Prop) (candidate : HBytes) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes)
+    (rename : Prop), HRecorded m -> forall (prior : HFile) (ok : Bool) (out : HFile),
+    HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp ok out ->
+    HandoffOutcome (HPinned present candidate ref m w cap tmp rename) ref (HandoffMatch candidate tmp Load) prior ok out
+
+theorem handoff_run : forall (ref : HBytes) (Load : HBytes -> Prop), HandoffPublish ref Load -> HandoffRun ref Load
+  by term fun (ref : HBytes) (Load : HBytes -> Prop) (pub : HandoffPublish ref Load)
+    (present : Prop) (candidate : HBytes) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes)
+    (rename : Prop) (hm : HRecorded m) (prior : HFile) (ok : Bool) (out : HFile)
+    (a : HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp ok out) =>
+    handoff_outcome (HPinned present candidate ref m w cap tmp rename) ref (HandoffMatch candidate tmp Load) prior ok out
+      (hTo (HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp ok out)
+        (Handoff (HPinned present candidate ref m w cap tmp rename) ref (HandoffMatch candidate tmp Load) prior ok out)
+        (pub present candidate m w cap tmp rename hm prior ok out) a)
+
+def HandoffReboot : Prop := forall (r : Count) (d : Count -> Count) (src : Code) (c : RvChunk),
+    EqN r h256 -> RvLowerA d src c -> ElfSuccess r (rvLength c) -> forall (Z : Prop),
+    (forall (boot : HBytes) (ref : HBytes), ElfReference r boot -> HandoffElf r d boot c ref ->
+      HandoffRun ref (HandoffElf r d boot c) -> Z) -> Z
+theorem handoff_reboot : HandoffReboot
+  by term fun (r : Count) (d : Count -> Count) (src : Code) (c : RvChunk) (e : EqN r h256)
+    (lower : RvLowerA d src c) (guard : ElfSuccess r (rvLength c)) (Z : Prop)
+    (k : forall (boot : HBytes) (ref : HBytes), ElfReference r boot -> HandoffElf r d boot c ref ->
+      HandoffRun ref (HandoffElf r d boot c) -> Z) =>
+    elf_share r e HandoffReference handoff_reference r d src c e lower
+      (both_right (LtN zeroN (rvLength c)) (LeN (rvLength c) (elfMax r))
+        (hTo (ElfSuccess r (rvLength c)) (ElfAllowed (elfMax r) (rvLength c))
+          (elf_guard_exact r (rvLength c) (hRadix r e) (rv_flat_length c (rv_lower_flat d src c lower))) guard)) Z
+      (fun (boot : HBytes) (ref : HBytes) (shape : ElfReference r boot) (load : HandoffElf r d boot c ref)
+        (pub : HandoffPublish ref (HandoffElf r d boot c)) =>
+        k boot ref shape load (handoff_run ref (HandoffElf r d boot c) pub))
