@@ -1,0 +1,62 @@
+import Nat
+
+# F i counts retained slots strictly before i. Extend by skips past the end.
+def HeapRank : (Count -> Prop) -> (Count -> Count) -> Prop :=
+  fun (L : Count -> Prop) (F : Count -> Count) => forall (i : Count), IsCount i ->
+    forall (Z : Prop), ((L i -> VoidP) -> EqN (F (succN i)) (F i) -> Z) ->
+      (L i -> EqN (F (succN i)) (succN (F i)) -> Z) -> Z
+
+theorem heap_bound : forall (L : Count -> Prop) (F : Count -> Count), HeapRank L F -> EqN (F zeroN) zeroN ->
+    forall (i : Count), IsCount i -> Both (IsCount (F i)) (LeN (F i) i)
+  by term fun (L : Count -> Prop) (F : Count -> Count) (stepR : HeapRank L F) (z : EqN (F zeroN) zeroN) =>
+    count_ind (fun (i : Count) => Both (IsCount (F i)) (LeN (F i) i))
+      (nat_symm (F zeroN) zeroN z (fun (x : Count) => Both (IsCount x) (LeN x zeroN))
+        (both_intro (IsCount zeroN) (LeN zeroN zeroN) is_zero is_zero))
+      (fun (i : Count) (hi : IsCount i) (ih : Both (IsCount (F i)) (LeN (F i) i)) =>
+        ih (Both (IsCount (F (succN i))) (LeN (F (succN i)) (succN i)))
+          (fun (hf : IsCount (F i)) (le : LeN (F i) i) =>
+            stepR i hi (Both (IsCount (F (succN i))) (LeN (F (succN i)) (succN i)))
+              (fun (no : L i -> VoidP) (e : EqN (F (succN i)) (F i)) =>
+                nat_symm (F (succN i)) (F i) e (fun (x : Count) => Both (IsCount x) (LeN x (succN i)))
+                  (both_intro (IsCount (F i)) (LeN (F i) (succN i)) hf (nat_le_step (F i) i le)))
+              (fun (yes : L i) (e : EqN (F (succN i)) (succN (F i))) =>
+                nat_symm (F (succN i)) (succN (F i)) e (fun (x : Count) => Both (IsCount x) (LeN x (succN i)))
+                  (both_intro (IsCount (succN (F i))) (LeN (succN (F i)) (succN i))
+                    (is_succ (F i) hf) (nat_succ_le_succ (F i) i le)))))
+
+theorem heap_strict : forall (L : Count -> Prop) (F : Count -> Count), HeapRank L F ->
+    forall (i : Count) (j : Count), IsCount i -> L i -> LtN i j -> LtN (F i) (F j)
+  by term fun (L : Count -> Prop) (F : Count -> Count) (stepR : HeapRank L F)
+    (i : Count) (j : Count) (hi : IsCount i) (live : L i) (lt : LtN i j) =>
+    both_right (IsCount j) (LtN (F i) (F j))
+      (lt (fun (k : Count) => Both (IsCount k) (LtN (F i) (F k)))
+        (both_intro (IsCount (succN i)) (LtN (F i) (F (succN i))) (is_succ i hi)
+          (stepR i hi (LtN (F i) (F (succN i)))
+            (fun (no : L i -> VoidP) (e : EqN (F (succN i)) (F i)) => no live (LtN (F i) (F (succN i))))
+            (fun (yes : L i) (e : EqN (F (succN i)) (succN (F i))) =>
+              nat_symm (F (succN i)) (succN (F i)) e (LtN (F i)) (nat_le_refl (succN (F i))))))
+        (fun (k : Count) (ih : Both (IsCount k) (LtN (F i) (F k))) =>
+          ih (Both (IsCount (succN k)) (LtN (F i) (F (succN k))))
+            (fun (hk : IsCount k) (l : LtN (F i) (F k)) =>
+              both_intro (IsCount (succN k)) (LtN (F i) (F (succN k))) (is_succ k hk)
+                (stepR k hk (LtN (F i) (F (succN k)))
+                  (fun (no : L k -> VoidP) (e : EqN (F (succN k)) (F k)) =>
+                    nat_symm (F (succN k)) (F k) e (LtN (F i)) l)
+                  (fun (yes : L k) (e : EqN (F (succN k)) (succN (F k))) =>
+                    nat_symm (F (succN k)) (succN (F k)) e (LtN (F i)) (nat_le_step (succN (F i)) (F k) l))))))
+
+theorem heap_order_eq : forall (L : Count -> Prop) (F : Count -> Count), HeapRank L F -> EqN (F zeroN) zeroN ->
+    forall (i : Count) (j : Count), IsCount i -> L i -> EqN (F i) (F j) -> LeN i j -> EqN i j
+  by term fun (L : Count -> Prop) (F : Count -> Count) (s : HeapRank L F) (z : EqN (F zeroN) zeroN)
+    (i : Count) (j : Count) (hi : IsCount i) (li : L i) (e : EqN (F i) (F j)) (le : LeN i j) =>
+    nat_le_cases i j le (EqN i j) (fun (h : EqN i j) => h)
+      (fun (lt : LtN i j) => nat_lt_irrefl (F i)
+        (both_left (IsCount (F i)) (LeN (F i) i) (heap_bound L F s z i hi))
+        (nat_symm (F i) (F j) e (LtN (F i)) (heap_strict L F s i j hi li lt)) (EqN i j))
+
+theorem heap_injective : forall (L : Count -> Prop) (F : Count -> Count), HeapRank L F -> EqN (F zeroN) zeroN ->
+    forall (i : Count) (j : Count), IsCount i -> IsCount j -> L i -> L j -> EqN (F i) (F j) -> EqN i j
+  by term fun (L : Count -> Prop) (F : Count -> Count) (s : HeapRank L F) (z : EqN (F zeroN) zeroN)
+    (i : Count) (j : Count) (hi : IsCount i) (hj : IsCount j) (li : L i) (lj : L j) (e : EqN (F i) (F j)) =>
+    nat_le_total i hi j hj (EqN i j) (heap_order_eq L F s z i j hi li e)
+      (fun (le : LeN j i) => nat_symm j i (heap_order_eq L F s z j i hj lj (nat_symm (F i) (F j) e) le))

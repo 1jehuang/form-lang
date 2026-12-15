@@ -1,0 +1,39 @@
+import Nat
+
+# M k i means slot i is marked after processing the suffix starting at k.
+def HeapLive : (Count -> Count -> Prop) -> Count -> Prop :=
+  fun (M : Count -> Count -> Prop) (i : Count) => M (succN i) i
+def HeapKeep : (Count -> Count -> Prop) -> Prop := fun (M : Count -> Count -> Prop) =>
+  forall (k : Count) (i : Count), M (succN k) i -> M k i
+theorem heap_back : forall (M : Count -> Count -> Prop), HeapKeep M ->
+    forall (i : Count) (k : Count), LtN i k -> M k i -> HeapLive M i
+  by term fun (M : Count -> Count -> Prop) (keep : HeapKeep M) (i : Count) (k : Count) (lt : LtN i k) =>
+    lt (fun (n : Count) => M n i -> HeapLive M i)
+      (fun (h : M (succN i) i) => h)
+      (fun (n : Count) (ih : M n i -> HeapLive M i) (h : M (succN n) i) => ih (keep n i h))
+
+# E parent child. Require only the single iteration's write, not closure.
+def HeapWrite : (Count -> Count -> Prop) -> (Count -> Count -> Prop) -> Prop :=
+  fun (M : Count -> Count -> Prop) (E : Count -> Count -> Prop) =>
+    forall (p : Count) (i : Count), HeapLive M p -> E p i -> M p i
+theorem heap_child : forall (M : Count -> Count -> Prop) (E : Count -> Count -> Prop),
+    HeapKeep M -> HeapWrite M E -> forall (p : Count) (i : Count),
+    HeapLive M p -> E p i -> LtN i p -> HeapLive M i
+  by term fun (M : Count -> Count -> Prop) (E : Count -> Count -> Prop)
+    (keep : HeapKeep M) (write : HeapWrite M E) (p : Count) (i : Count)
+    (h : HeapLive M p) (e : E p i) (lt : LtN i p) => heap_back M keep i p lt (write p i h e)
+
+def HeapPath : (Count -> Count -> Prop) -> Count -> Count -> Prop :=
+  fun (E : Count -> Count -> Prop) (r : Count) (i : Count) =>
+    forall (P : Count -> Prop), P r -> (forall (p : Count) (j : Count), P p -> E p j -> LtN j p -> P j) -> P i
+theorem heap_mark : forall (M : Count -> Count -> Prop) (E : Count -> Count -> Prop),
+    HeapKeep M -> HeapWrite M E -> forall (n : Count) (r : Count) (i : Count),
+    IsCount i -> LtN r n -> M n r -> HeapPath E r i -> Both (HeapLive M i) (M zeroN i)
+  by term fun (M : Count -> Count -> Prop) (E : Count -> Count -> Prop)
+    (keep : HeapKeep M) (write : HeapWrite M E) (n : Count) (r : Count) (i : Count)
+    (hi : IsCount i) (lt : LtN r n) (seed : M n r) (path : HeapPath E r i) =>
+    both_intro (HeapLive M i) (M zeroN i)
+      (path (HeapLive M) (heap_back M keep r n lt seed) (heap_child M E keep write))
+      (hi (fun (k : Count) => M k i -> M zeroN i) (fun (h : M zeroN i) => h)
+        (fun (k : Count) (ih : M k i -> M zeroN i) (h : M (succN k) i) => ih (keep k i h))
+        (keep i i (path (HeapLive M) (heap_back M keep r n lt seed) (heap_child M E keep write))))
