@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServiceResidentBootBank
+import FormLang.Architecture.ServiceResidentPrologue
 import FormLang.Architecture.ServiceResidentIntake
 import FormLang.Architecture.ServiceResidentRingEnter
 
@@ -31,19 +31,30 @@ theorem Live.transport {ram nonce n s fs x y} (l : Live ram nonce n s fs x)
       (by unfold Scheduler.Private; omega)).trans (l.text a lo hi)
 
 def start (ram : BootByteWalk.Bytes) (x : XSt) (h : Header) :=
-  Scheduler.install (BootBank.start ram x h)
+  Scheduler.install (Prologue.save (BootBank.start ram x h))
+
+private theorem from_entry {h : Header} {ram x y} (e : BootBank.Entry ram x h y) :
+    Live ram h.nonce 0 (bank h.accounts) [] (Scheduler.install (Prologue.save y)) ∧
+    Scheduler.Table (Scheduler.install (Prologue.save y)) (Sys.Kernel.rec 15) 0 ∧
+    ServicePilotRecurring.counter (Scheduler.install (Prologue.save y)) = 0 := by
+  have keep := Prologue.frame e.sp
+  have empty : Intake.Pending y [] := ⟨by simp, by simp, fun i hi _ => e.slots i hi⟩
+  have l : Live ram h.nonce 0 (bank h.accounts) [] (Prologue.save y) :=
+    ⟨e.sp,e.ready.transport (y := Prologue.save y) rfl (fun a ha => keep a (by omega)),
+      e.held.transport (fun a lo _ => keep a (by omega)),
+      empty.transport (fun a lo _ => keep a (by omega)),
+      (keep _ (by decide)).trans e.sequence,(keep _ (by decide)).trans e.nonce,
+      fun a lo hi => (keep a (by omega)).trans (e.text a lo hi)⟩
+  exact ⟨l.transport ⟨congrFun (Scheduler.install_regs _) RSP,
+    fun a ha _ => Scheduler.install_frame _ a ha⟩, Scheduler.installed _,
+    (Scheduler.install_frame (Prologue.save y) 0x117018 (by unfold Scheduler.GP; decide)).trans
+      ((keep 0x117018 (by decide)).trans e.count)⟩
 
 theorem boot {h : Header} (valid : h.Valid) (ram : BootByteWalk.Bytes) (x : XSt) :
     Live ram h.nonce 0 (bank h.accounts) [] (start ram x h) ∧
     Scheduler.Table (start ram x h) (Sys.Kernel.rec 15) 0 ∧
-    ServicePilotRecurring.counter (start ram x h) = 0 := by
-  have e := BootBank.boot valid ram x
-  have l : Live ram h.nonce 0 (bank h.accounts) [] (BootBank.start ram x h) :=
-    ⟨e.sp, e.ready, e.held, ⟨by simp, by simp, fun i hi _ => e.slots i hi⟩,
-      e.sequence, e.nonce, e.text⟩
-  exact ⟨l.transport ⟨congrFun (Scheduler.install_regs _) RSP,
-    fun a ha _ => Scheduler.install_frame _ a ha⟩, Scheduler.installed _,
-    (Scheduler.install_frame _ 0x117018 (by unfold Scheduler.GP; decide)).trans e.count⟩
+    ServicePilotRecurring.counter (start ram x h) = 0 :=
+  from_entry (BootBank.boot valid ram x)
 
 def intake (x : XSt) (b : Batch) := Scheduler.activate (Intake.receive x b) b.mask
 
