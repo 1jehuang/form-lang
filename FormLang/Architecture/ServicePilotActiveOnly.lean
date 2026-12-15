@@ -1,5 +1,6 @@
 import FormLang.Architecture.ServicePilotNormal
 import FormLang.Architecture.ServicePilotResetRetention
+import FormLang.Architecture.ServicePilotRecurring
 
 /-! Translation tags in the normal, sequential service projection. The user
 entry starts cold. There is no flush assumption at INT, end_service, or the
@@ -16,7 +17,7 @@ open ServicePilotGuestDecode (leave)
 open ServicePilotExitBridge (entry endService atEnd Retired)
 open ServicePilotRetirement (callee Checks)
 open ServicePilotNormal (Execution guest)
-open ServicePilotReset (suspended)
+open ServicePilotRecurring (retained)
 open BootInterrupt (cld save regs current Saved)
 open Dispatch.Low (Stable Hit)
 
@@ -175,17 +176,9 @@ theorem callee_tlb (e : Execution b q x scratch mem gf u z out n)
     (stable r.ready e.exit.retired).tlb
   rw [kept,prime_tlb supTag]
 
-private theorem same_ptr (keep : ∀ a, 0x109000 ≤ a → x.m.mem a = y.m.mem a) :
-    suspended x = suspended y := keep 0x117010 (by decide)
-
-private theorem retained (ok : Checks b) (e : Execution b q x scratch mem gf u z out n) :
-    ServicePilotResetRetention.Retained b (callee b mem u z gf) out := by
-  have t := e.exit.terminal
-  have c := e.start.context
-  have ptr := t.suspended.trans (same_ptr e.run.preserved)
-  exact ServicePilotResetRetention.retained ok t.live t.psc t.cpl t.sp
-    (by rw [ptr]; exact c.room) (by rw [ptr]; exact c.limit) (by rw [ptr]; exact c.align)
-    e.exit.returned
+theorem pcid_zero (ok : Checks b) (e : Execution b q x scratch mem gf u z out n) :
+    pcid out.m = 0 := by
+  rw [pcid,(retained ok e).cr3]; exact callee_pcid e
 
 /-- Only PCID zero can have a surviving translation. This includes absence
 at the global tag, which is outside the hardware PCID range. -/
@@ -193,9 +186,107 @@ theorem tlb (ok : Checks b) (e : Execution b q x scratch mem gf u z out n)
     (p : Nat) (ne : p ≠ 0) (v : Nat) : out.m.tlb p v = none :=
   ((retained ok e).inactive p (by rw [callee_pcid e]; exact ne) v).trans (callee_tlb e p ne v)
 
+theorem callee_pkru (e : Execution b q x scratch mem gf u z out n) :
+    (callee b mem u z gf).m.pkru = 0 :=
+  (stable e.run.ready e.exit.retired).pkru.trans
+    (e.run.returned.stable.pkru.trans (e.run.warm.pkru.trans e.start.entry.hk))
+
+theorem pkru (ok : Checks b) (e : Execution b q x scratch mem gf u z out n) :
+    out.m.pkru = 0 := (retained ok e).pkru.trans (callee_pkru e)
+
+/-! TLB stability alone is insufficient for the PSC: even a native stack
+hit can fill the latter. Every instruction in this backend preserves CR3
+and can fill the PSC only at the active PCID. -/
+
+private def EmptyPSC (p : Nat) (x : XSt) : Prop :=
+  p ≠ pcid x.m ∧ ∀ k key, x.m.psc p k key = none
+
+private theorem EmptyPSC.fill (h : EmptyPSC p x) (va k key : Nat) :
+    fillPsc x.m va p k key = none := by
+  unfold fillPsc
+  split
+  · exact h.2 k key
+  · simp only [h.1,false_and,ite_false,h.2]
+
+private theorem EmptyPSC.step (h : EmptyPSC p x) (i : XInstr) : EmptyPSC p (exec1 i x) := by
+  cases i <;> try exact h
+  case cmovb => simp only [exec1]; split <;> exact h
+  all_goals
+    simp only [exec1,x86,X86.step,subLd,subSt]
+    split <;> exact ⟨h.1,h.fill _⟩
+
+private theorem EmptyPSC.seq (h : EmptyPSC p x) (is : List XInstr) : EmptyPSC p (execL is x) := by
+  induction is generalizing x with
+  | nil => exact h
+  | cons i is ih => exact ih (h.step i)
+
+private theorem EmptyPSC.run (h : EmptyPSC p x) {prog : List XInstr} {i j : Int}
+    (path : XSteps prog i x j y n) : EmptyPSC p y := by
+  induction path with
+  | refl => exact h
+  | step _ _ _ ih => exact ih (h.step _)
+
+private theorem EmptyPSC.call (h : EmptyPSC p x) (ra : Nat) :
+    EmptyPSC p (BootCallSite.call x ra) :=
+  (show EmptyPSC p (x.set 0 ra) from h).step (.push 0)
+
+private theorem EmptyPSC.afterCall (h : EmptyPSC p x) :
+    EmptyPSC p (ServicePilotCallWarm.post x) :=
+  (show EmptyPSC p ((prime x).set 0 0x200005) from h).step (.push 0)
+
+private theorem EmptyPSC.endService (h : EmptyPSC p x) : EmptyPSC p (endService x) :=
+  (show EmptyPSC p (x.set 3 (x.m.mem current)) from h).call 0x100307
+
+private theorem callee_empty (e : Execution b q x scratch mem gf u z out n)
+    (p : Nat) (ne : p ≠ 0) : EmptyPSC p (callee b mem u z gf) := by
+  have cold : EmptyPSC p (guest b x u) :=
+    ⟨by rw [guest_pcid e]; exact ne, fun k key => by rw [e.start.entry.hp]⟩
+  have user := cold.afterCall.run e.run.path
+  have irq : EmptyPSC p (cld (entry (leave z) (ServicePilotRetirement.saved b mem u z) gf)) := user
+  exact (irq.seq (regs.map .push)).endService
+
+theorem callee_psc (e : Execution b q x scratch mem gf u z out n)
+    (p : Nat) (ne : p ≠ 0) (k key : Nat) : (callee b mem u z gf).m.psc p k key = none :=
+  (callee_empty e p ne).2 k key
+
+private theorem EmptyPSC.fills (h : EmptyPSC p x) (pages : List Nat) :
+    EmptyPSC p (ServicePilotResetHits.fills x pages) := by
+  induction pages generalizing x with
+  | nil => exact h
+  | cons a pages ih => exact ih (x := {x with m := fillAD x.m (a*4096) true}) h
+
+private theorem EmptyPSC.enter (h : EmptyPSC p x) : EmptyPSC p (ServicePilotReset.enter x) :=
+  (show EmptyPSC p (ServicePilotReset.args x) from h).call 0x1005a4
+
+private theorem EmptyPSC.leave (h : EmptyPSC p x) : EmptyPSC p (ServicePilotReturn.leave x).2 := h
+
+private theorem EmptyPSC.finish (h : EmptyPSC p x) {target : Nat}
+    (done : ServicePilotReturn.finish b x = some (target,y)) : EmptyPSC p y := by
+  unfold ServicePilotReturn.finish at done
+  split at done
+  · rw [← (Prod.mk.inj (Option.some.inj done)).2]
+    have prep : EmptyPSC p (ServicePilotReturn.prepared x) := h
+    exact (prep.seq (ServicePilotReturn.order.map .pop)).leave
+  · cases done
+
+/-- The reset path, including its final POPs, sees the retained PSC. There
+is no premise about the cache at the reset RET or the caller's return. -/
+theorem psc (e : Execution b q x scratch mem gf u z out n)
+    (p : Nat) (ne : p ≠ 0) (k key : Nat) : out.m.psc p k key = none := by
+  have a := callee_empty e p ne
+  have r := a.fills (ServicePilotResetHits.pages (callee b mem u z gf))
+  obtain ⟨w,path,done⟩ := e.target
+  exact ((r.enter.run path).finish done).2 k key
+
 #print axioms no_global
+#print axioms xmiss_inactive
 #print axioms callee_pcid
+#print axioms pcid_zero
 #print axioms callee_tlb
 #print axioms tlb
+#print axioms callee_pkru
+#print axioms pkru
+#print axioms callee_psc
+#print axioms psc
 
 end FormLang.Architecture.ServicePilotActiveOnly
