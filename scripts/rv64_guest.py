@@ -21,6 +21,7 @@ def halted(image, tmp, loaders, *, expected_input=None):
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     connection = socket.socket(socket.AF_UNIX)
     connection.settimeout(20)
+    stream = None
     try:
         deadline = time.monotonic()+60
         while not sock.exists():
@@ -86,6 +87,8 @@ def halted(image, tmp, loaders, *, expected_input=None):
             raise RuntimeError('invalid RV64 completion report')
         yield dump
     finally:
+        if stream is not None:
+            stream.close()
         connection.close()
         p.terminate()
         try:
@@ -93,3 +96,5 @@ def halted(image, tmp, loaders, *, expected_input=None):
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
+        finally:
+            p.stderr.close()
