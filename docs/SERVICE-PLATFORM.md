@@ -274,6 +274,13 @@ or one continuous instruction trace through reset, firmware and interrupts.
    delivery of both gates, stable IDTR and TR, no IST, successful segment
    loads, legal flat data accesses and no interference through delivery.
 
+   [ServicePlatformBack.first](../FormLang/Architecture/ServicePlatformBack.lean)
+   continues this same B event through the indexed handler and CALL. The
+   22-step warm dispatcher, RET, reload and TEST select A (`0x109000`) at
+   `0x100337`. The result retains both paid admissions, the aligned ledger
+   and all 22 saved words from A. It matches the B dispatch in the same
+   paired continuation, without claiming a continuous hardware trace.
+
    [ServicePlatformDma.paired](../FormLang/Architecture/ServicePlatformDma.lean)
    permits sequential checked batches before every startup instruction
    and one final batch before the first job gate. At the common label,
@@ -284,10 +291,11 @@ or one continuous instruction trace through reset, firmware and interrupts.
    [ServicePlatformPeerDma.first](../FormLang/Architecture/ServicePlatformPeerDma.lean)
    proves the same split on B's return and again after both instruction
    bytes. [SecondDma.first](../FormLang/Architecture/ServicePlatformSecondDma.lean)
-   consumes this fetch once and preserves the split at B's common entry:
-   the reservation matches quiet execution, while exterior bytes and replies
-   match the device requests run alone. The witness keeps `0xa5` at
-   `0x800000` through a denied write, a denied read and B's gate. Both quiet
+   consumes this fetch once and preserves the split at B's common entry.
+   [BackDma.first](../FormLang/Architecture/ServicePlatformBackDma.lean)
+   proves that after B selects A the reservation still matches the quiet
+   run, while exterior bytes and replies match the device requests run alone. The witness keeps `0xa5` at
+   `0x800000` through a denied write, a denied read and both yields. Both quiet
    and device schedules require exactly `k + 49` startup entries. The proof
    requires complete mediation without bypass and no later interference.
    It does not verify a physical IOMMU.
@@ -364,7 +372,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 13:08 UTC development check passed 1,112 SERVICE proof
+The December 15, 2026 13:30 UTC development check passed 1,145 SERVICE proof
 roots and audited 9,474 pilot declarations across 246 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
@@ -397,7 +405,8 @@ supervisor-only user text. B's INT reached the common label with the expected
 seven words, registers, decision, ledger and A frame. The witness rejected
 A's root and changes to B's TSS, gate, supervisor walk, stub opcode and jump.
 It also checked complete overwrite of a poisoned 56-byte B frame with both
-adjacent bytes preserved. The full build passed. The separate TCG pilot
+adjacent bytes preserved. The two B events both reached selection of A
+with the expected saved frame, spills, ledger and A frame. The separate TCG pilot
 matched four complete and six refused UART captures, including 385 output
 mutation controls. This check did not repeat the paired KVM run or qualify
 the platform.

@@ -5,6 +5,7 @@ import FormLang.Architecture.ServicePlatformFirst
 import FormLang.Architecture.ServicePlatformIntDma
 import FormLang.Architecture.ServicePlatformYieldDma
 import FormLang.Architecture.ServicePlatformSecondDma
+import FormLang.Architecture.ServicePlatformBackDma
 import FormLang.Architecture.ServiceTickWitness
 import FormLang.Backend.X64StagedRun
 import FormLang.Architecture.ServiceLoader
@@ -263,6 +264,23 @@ run_meta do
     ``ServicePlatformPeer.first, ``ServicePlatformPeer.exact_length,
     ``ServicePlatformPeerDma.first, ``ServicePlatformPeerDma.exact_length,
     ``ServicePlatformPeerDma.witness,
+    ``ServicePlatformBack.state, ``ServicePlatformBack.select, ``ServicePlatformBack.first,
+    ``ServicePlatformBack.exact_length, ``ServicePlatformBackAgreement.agree,
+    ``ServicePlatformBackData.data, ``ServicePlatformBackDma.first,
+    ``ServicePlatformBackDma.exact_length, ``ServicePlatformBackDma.witness,
+    ``ServicePlatformBackMerge.saved, ``ServicePlatformBackMerge.merge,
+    ``ServicePlatformPeerIncoming.root_at, ``ServicePlatformYieldCall.enter_at,
+    ``ServicePlatformYieldDispatch.dispatch_at,
+    ``ServicePlatformYieldDispatch.Dispatched.fields_at,
+    ``ServicePlatformYieldDispatch.Dispatched.outside, ``ServicePlatformYieldImage.stack_cases_at,
+    ``ServicePlatformYieldImage.merge_at, ``ServicePlatformYieldMatch.frame_at,
+    ``ServicePlatformYieldNative.execute_at, ``ServicePlatformYieldPaid.exterior_at,
+    ``ServicePlatformYieldPaid.paid_at, ``ServicePlatformYieldSpill.spills_at,
+    ``ServicePlatformYieldState.Live.stack_at, ``ServicePlatformYieldStep.result_at,
+    ``ServicePlatformYieldStore.issued_at, ``ServicePlatformYieldStore.off_at,
+    ``ServicePlatformYieldTrace.off_at, ``ServicePlatformYieldTrace.stable_at,
+    ``ServicePlatformYieldTrace.outside_at, ``ServicePlatformYieldTrace.registers_at,
+    ``ServicePlatformYieldTrace.stage_at, ``ServicePlatformYieldWidths.fits_at,
     ``ServicePlatformIntDelivery.prior_at, ``ServicePlatformIntDelivery.deliver_at,
     ``ServicePlatformIntDelivery.execute_at, ``ServicePlatformIntDelivery.normalized_at,
     ``ServicePlatformIntDelivery.invoke_at, ``ServicePlatformIntFrame.hardware_off_at,
