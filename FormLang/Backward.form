@@ -1,0 +1,78 @@
+import BackwardControl
+import CompilerLoadExact
+
+# Removing an empty suffix needs the unit law for an actual cost, not an
+# eta axiom for arbitrary functions. Use the already reconstructed prefix.
+theorem eval_charge : forall (a : Stmt) (s : MSt) (u : MSt) (x : Vec), Eval a s u x -> Eval a s u (charge x)
+  by term fun (a : Stmt) (s : MSt) (u : MSt) (x : Vec) (ev : Eval a s u x) =>
+    steps_charge (fetch (compileStmt a)) zeroN s (afterStmt zeroN a) u x (compile_run a s u x ev)
+      (fun (v : Vec) => Eval a s u v -> Eval a s u (charge x))
+      (fun (h : Eval a s u (charge x)) => h) ev
+
+# The outside endpoint is now the end of this very statement. Its halt
+# excludes any nonempty suffix, so the prefix has the observed state and cost.
+theorem complete_at_end : forall (a : Stmt), AsmWF a -> forall (F : Fetch), Unique F ->
+    forall (p : Count), IsCount p -> CodeAt F p (compileStmt a) -> Halt F (afterStmt p a) ->
+    forall (s : MSt) (t : MSt) (c : Vec), Steps F (pc p) s (afterStmt p a) t c -> Eval a s t c
+  by term fun (a : Stmt) (wf : AsmWF a) (F : Fetch) (uf : Unique F) (p : Count) (hp : IsCount p)
+    (at : CodeAt F p (compileStmt a)) (stop : Halt F (afterStmt p a)) (s : MSt) (t : MSt) (c : Vec)
+    (h : Steps F (pc p) s (afterStmt p a) t c) =>
+    stepsN_of_steps F (pc p) s (afterStmt p a) t c h (Eval a s t c)
+      (fun (n : Count) (run : StepsN F n (pc p) s (afterStmt p a) t c) =>
+        decompose a wf F uf p (afterStmt p a) hp (zone_halt F p (compileStmt a) (afterStmt p a) at stop)
+          t n s c run (Eval a s t)
+          (fun (u : MSt) (x : Vec) (m : Count) (y : Vec) (ev : Eval a s u x) (le : LeN m n)
+            (rest : StepsN F m (afterStmt p a) u (afterStmt p a) t y) =>
+            steps_halted F (afterStmt p a) u (afterStmt p a) t y
+              (stepsN_to_steps F m (afterStmt p a) u (afterStmt p a) t y rest) stop
+              (fun (v : MSt) (z : Vec) => Eval a s v (addV x z)) (eval_charge a s u x ev)))
+
+theorem compile_complete : forall (a : Stmt), AsmWF a -> forall (s : MSt) (t : MSt) (c : Vec),
+    MRun (compileStmt a) s t c -> Eval a s t c
+  by term fun (a : Stmt) (wf : AsmWF a) =>
+    (fun (im : Image (compileStmt a)) => complete_at_end a wf (fetch (compileStmt a))
+      (fetch_unique (compileStmt a) im) zeroN is_zero (codeAt_self (compileStmt a)) (fetch_end (compileStmt a) im))
+      (compile_image a (wf_stmt a wf))
+theorem compile_iff : forall (a : Stmt), AsmWF a -> forall (s : MSt) (t : MSt) (c : Vec),
+    Both (Eval a s t c -> MRun (compileStmt a) s t c) (MRun (compileStmt a) s t c -> Eval a s t c)
+  by term fun (a : Stmt) (wf : AsmWF a) (s : MSt) (t : MSt) (c : Vec) =>
+    both_intro (Eval a s t c -> MRun (compileStmt a) s t c) (MRun (compileStmt a) s t c -> Eval a s t c)
+      (compile_run a s t c) (compile_complete a wf s t c)
+
+# No finite completed run. This does not distinguish stuck from infinite.
+def NoRun : Segment -> MSt -> Prop := fun (R : Segment) (s : MSt) => forall (t : MSt) (c : Vec), R s t c -> VoidP
+theorem diverge_preserved : forall (a : Stmt), AsmWF a -> forall (s : MSt),
+    NoRun (Eval a) s -> NoRun (MRun (compileStmt a)) s
+  by term fun (a : Stmt) (wf : AsmWF a) (s : MSt) (d : NoRun (Eval a) s)
+    (t : MSt) (c : Vec) (h : MRun (compileStmt a) s t c) => d t c (compile_complete a wf s t c h)
+
+# Here the fixed instruction memory is read four words at a time. Readback
+# yields the machine path, not a requirement to provide a source derivation.
+def MatchesOutput : Stmt -> Regs -> Count -> Prop := fun (a : Stmt) (m : Regs) (b : Count) =>
+  forall (s : MSt) (t : MSt) (c : Vec), Both (Eval a s t c -> BinaryRun m b (compileStmt a) s t c)
+    (BinaryRun m b (compileStmt a) s t c -> Eval a s t c)
+theorem binary_complete : forall (a : Stmt), AsmWF a -> WireStmt a -> forall (m : Regs) (b : Count),
+    At m b (assemble (compileStmt a)) -> forall (s : MSt) (t : MSt) (c : Vec),
+      BinaryRun m b (compileStmt a) s t c -> Eval a s t c
+  by term fun (a : Stmt) (wf : AsmWF a) (wa : WireStmt a) (m : Regs) (b : Count)
+    (out : At m b (assemble (compileStmt a))) (s : MSt) (t : MSt) (c : Vec)
+    (h : BinaryRun m b (compileStmt a) s t c) =>
+    compile_complete a wf s t c (binary_to_machine (compileStmt a) m b (compile_wire a wa) out s t c h)
+theorem binary_iff : forall (a : Stmt), AsmWF a -> WireStmt a -> forall (m : Regs) (b : Count),
+    At m b (assemble (compileStmt a)) -> MatchesOutput a m b
+  by term fun (a : Stmt) (wf : AsmWF a) (wa : WireStmt a) (m : Regs) (b : Count)
+    (out : At m b (assemble (compileStmt a))) (s : MSt) (t : MSt) (c : Vec) =>
+    both_intro (Eval a s t c -> BinaryRun m b (compileStmt a) s t c)
+      (BinaryRun m b (compileStmt a) s t c -> Eval a s t c)
+      (source_to_output a wa m b out s t c) (binary_complete a wf wa m b out s t c)
+theorem loaded_iff : forall (a : Stmt), AsmWF a -> WireStmt a -> forall (m : Regs) (b : Count),
+    IsCount b -> MatchesOutput a (loadImg m b (assemble (compileStmt a))) b
+  by term fun (a : Stmt) (wf : AsmWF a) (wa : WireStmt a) (m : Regs) (b : Count) (hb : IsCount b) =>
+    binary_iff a wf wa (loadImg m b (assemble (compileStmt a))) b
+      (load_at m b (compileStmt a) hb (compile_image a (wf_stmt a wf)))
+theorem binary_diverge : forall (a : Stmt), AsmWF a -> WireStmt a -> forall (m : Regs) (b : Count),
+    At m b (assemble (compileStmt a)) -> forall (s : MSt),
+    NoRun (Eval a) s -> NoRun (BinaryRun m b (compileStmt a)) s
+  by term fun (a : Stmt) (wf : AsmWF a) (wa : WireStmt a) (m : Regs) (b : Count)
+    (out : At m b (assemble (compileStmt a))) (s : MSt) (d : NoRun (Eval a) s)
+    (t : MSt) (c : Vec) (h : BinaryRun m b (compileStmt a) s t c) => d t c (binary_complete a wf wa m b out s t c h)
