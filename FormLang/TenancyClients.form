@@ -1,0 +1,124 @@
+import TenancyGet
+import TenancyLru
+import TenancyShared
+import TenancySpec
+
+# Saturate a nonzero ProvidesBy bound coordinate by coordinate. The
+# implementation pays two per event, reference one and allowance one.
+def tnFee : Cost Prop := fun (r : Prop) => tnOne
+def tnPaid : Count -> Count -> Cost Prop := fun (e : Count) (s : Count) (r : Prop) => tnTwo
+def tnEcho : Count -> Count -> Count := fun (e : Count) (s : Count) => e
+
+theorem echo_provides : ProvidesBy Prop Count Count tnId Count getTag zeroN tnEcho alwaysMiss
+    Count tnId tnId Count getTag zeroN tnEcho tnPaid tnFee
+  by term both_intro (forall (a : Count), TnSame Count (tnId (tnId a)) (tnId a))
+    (Matches Prop Count Count tnId Count getTag zeroN tnEcho alwaysMiss
+      Count tnId tnId Count getTag zeroN tnEcho tnPaid tnFee)
+    (fun (a : Count) => nat_refl a)
+    (fun (t : History Count) (ht : FiniteH Count t) (e : Count) =>
+      both_intro (EqN e e) (LeCost Prop (tnPaid e zeroN) (addCost Prop (alwaysMiss e zeroN) tnFee))
+        (nat_refl e) (fun (r : Prop) => nat_le_refl tnTwo))
+
+theorem echo_transfer : DataNI Count Count tnId Count getTag zeroN tnEcho
+  by term ni_transfer Prop Count Count tnId Count getTag zeroN tnEcho alwaysMiss
+    Count tnId tnId Count getTag zeroN tnEcho tnPaid tnFee
+    (fun (u : Count) (t : History Count) (p : History Count) (g : TnCut Count Count tnId u t p)
+      (e : Count) (he : TnSame Count (tnId e) u) => nat_refl e) echo_provides
+
+# Tag convention for the path theorem: zero is empty, A and B are one and two.
+def resetGet : Count -> Count -> Count := fun (e : Count) (old : Count) => succN e
+
+theorem two_not_one : EqN tnTwo tnOne -> VoidP
+  by term fun (h : EqN tnTwo tnOne) => one_not_zero (nat_succ_inj tnOne zeroN (is_succ zeroN is_zero) is_zero h)
+theorem two_not_zero : EqN tnTwo zeroN -> VoidP
+  by term fun (h : EqN tnTwo zeroN) => nat_not_succ_le_zero tnOne (h (LeN tnTwo) (nat_le_refl tnTwo))
+
+theorem reset_minimum : LeN tnOne (alwaysMiss zeroN (resetGet zeroN zeroN) VoidP)
+  by term isolation_price_minimal Prop Count Count tnId Count resetGet zeroN alwaysMiss
+    zeroN tnOne one_not_zero
+    (fun (u : Count) (t : History Count) (p : History Count) (g : TnCut Count Count tnId u t p)
+      (e : Count) (he : TnSame Count (tnId e) u) (r : Prop) => nat_refl tnOne)
+    VoidP tnId tnOne (fun (h : EqN zeroN tnOne) => one_not_zero (nat_symm zeroN tnOne h))
+    (fun (s : Count) => tag_fill s zeroN zeroN tnOne (tag_flush s s zeroN (tag_idle s)))
+    (fun (s : Count) => nat_refl tnOne) (fun (s : Count) => two_not_one)
+
+# No execution from empty can install a nonempty tag without a miss.
+theorem zero_miss_fill_rejected : TagPath zeroN tnOne zeroN -> VoidP
+  by term fun (p : TagPath zeroN tnOne zeroN) => nat_not_succ_le_zero zeroN
+    (needs_miss zeroN tnOne zeroN tnOne (fun (h : EqN zeroN tnOne) => one_not_zero (nat_symm zeroN tnOne h))
+      p (fun (h : EqN zeroN tnOne) => one_not_zero (nat_symm zeroN tnOne h)) (nat_refl tnOne))
+
+# Width two. A first touch followed by two distinct foreign loads.
+def firstTouch : History Count := snocH Count (startH Count) zeroN
+def twoTouches : History Count := snocH Count firstTouch tnOne
+def threeTouches : History Count := snocH Count twoTouches tnTwo
+
+theorem two_foreign : Burst Count Count tnId zeroN threeTouches tnTwo
+  by term burst_extend Count Count tnId zeroN twoTouches tnOne tnTwo two_not_zero
+    (both_intro (Both (forall (Z : Prop), Z -> Z) (EqN zeroN tnTwo -> VoidP)) (EqN tnOne tnTwo -> VoidP)
+      (both_intro (forall (Z : Prop), Z -> Z) (EqN zeroN tnTwo -> VoidP)
+        (fun (Z : Prop) (z : Z) => z) (fun (h : EqN zeroN tnTwo) => two_not_zero (nat_symm zeroN tnTwo h)))
+      (fun (h : EqN tnOne tnTwo) => two_not_one (nat_symm tnOne tnTwo h)))
+    (burst_extend Count Count tnId zeroN firstTouch zeroN tnOne one_not_zero
+      (both_intro (forall (Z : Prop), Z -> Z) (EqN zeroN tnOne -> VoidP)
+        (fun (Z : Prop) (z : Z) => z) (fun (h : EqN zeroN tnOne) => one_not_zero (nat_symm zeroN tnOne h)))
+      (burst_start Count Count tnId zeroN))
+
+theorem three_purged : TnCut Count Count tnId zeroN threeTouches firstTouch
+  by term burst_cut Count Count tnId zeroN threeTouches tnTwo two_foreign
+
+# A route silently ignoring the other summand reduces both traces to empty.
+def ignoreRoute : Count -> Route Count := fun (e : Count) => silent Count
+theorem ignore_aligned : forall (e : Count), Aligned Count Count tnId Count tnId ignoreRoute e
+  by term fun (e : Count) (P : Route Count -> Prop) (z : P (silent Count))
+    (k : forall (d : Count), TnSame Count (tnId d) (tnId e) -> P (send Count d)) => z
+
+theorem ignore_projection : TnCut Count Count tnId zeroN (routed Count Count ignoreRoute threeTouches)
+    (routed Count Count ignoreRoute firstTouch)
+  by term route_purge Count Count tnId Count tnId ignoreRoute zeroN threeTouches firstTouch three_purged
+    (both_intro (Along Count (Aligned Count Count tnId Count tnId ignoreRoute) twoTouches)
+      (Aligned Count Count tnId Count tnId ignoreRoute tnTwo)
+      (both_intro (Along Count (Aligned Count Count tnId Count tnId ignoreRoute) firstTouch)
+        (Aligned Count Count tnId Count tnId ignoreRoute tnOne)
+        (both_intro (forall (Z : Prop), Z -> Z) (Aligned Count Count tnId Count tnId ignoreRoute zeroN)
+          (fun (Z : Prop) (z : Z) => z) (ignore_aligned zeroN)) (ignore_aligned tnOne)) (ignore_aligned tnTwo))
+
+# Concrete shared vector basis checks. Inspect instructions and cache misses
+# independently instead of folding them into a scalar objective.
+def tnUnit : Cost Prop := fun (r : Prop) => tnOne
+theorem cold_instruction_price : EqN (switchAccess Prop tnUnit (zeroCost Prop) (zeroCost Prop) (zeroCost Prop) VoidP)
+    (succN tnTwo)
+  by term nat_refl (succN tnTwo)
+theorem cold_cache_price : EqN (switchAccess Prop (zeroCost Prop) tnUnit (zeroCost Prop) (zeroCost Prop) VoidP) tnOne
+  by term nat_refl tnOne
+
+theorem one_stall_not_cheaper : LtN tnTwo (succN tnOne) -> VoidP
+  by term fun (h : LtN tnTwo (succN tnOne)) => nat_lt_irrefl tnOne (is_succ zeroN is_zero)
+    (both_left (LtN tnTwo (succN tnOne) -> LtN tnOne tnOne) (LtN tnOne tnOne -> LtN tnTwo (succN tnOne))
+      (mask_cheaper tnOne (is_succ zeroN is_zero)) h)
+
+# Toy load price by independent basis coordinates. A flush clears the
+# tag before the load, so the miss coordinate is exactly one on all tags.
+def flushLoad : forall (R : Type), Cost R -> Cost R -> Cost R -> Cost R :=
+  fun (R : Type) (ins : Cost R) (miss : Cost R) (flush : Cost R) =>
+    addCost R (addCost R ins flush) (addCost R ins miss)
+
+theorem secureK_price : Both (EqN (flushLoad Prop tnUnit (zeroCost Prop) (zeroCost Prop) VoidP) tnTwo)
+    (Both (EqN (flushLoad Prop (zeroCost Prop) tnUnit (zeroCost Prop) VoidP) tnOne)
+      (EqN (flushLoad Prop (zeroCost Prop) (zeroCost Prop) tnUnit VoidP) tnOne))
+  by term both_intro (EqN tnTwo tnTwo) (Both (EqN tnOne tnOne) (EqN tnOne tnOne)) (nat_refl tnTwo)
+    (both_intro (EqN tnOne tnOne) (EqN tnOne tnOne) (nat_refl tnOne) (nat_refl tnOne))
+
+# A nonempty public replay: a foreign action is kept. Making this a
+# private-only cut would contradict the public classification at that step.
+def allPublic : Count -> Prop := fun (e : Count) => EqN e e
+theorem retain_foreign : PublicCut Count Count tnId allPublic zeroN twoTouches twoTouches
+  by term fun (F : History Count -> History Count -> Prop) (z : F (startH Count) (startH Count))
+    (k : forall (t : History Count) (p : History Count) (a : Count), TnKept Count Count tnId allPublic zeroN a ->
+      F t p -> F (snocH Count t a) (snocH Count p a))
+    (f : forall (t : History Count) (p : History Count) (a : Count), (TnKept Count Count tnId allPublic zeroN a -> VoidP) ->
+      F t p -> F (snocH Count t a) p) =>
+    k firstTouch firstTouch tnOne
+      (fun (Z : Prop) (mine : EqN tnOne zeroN -> Z) (pub : allPublic tnOne -> Z) => pub (nat_refl tnOne))
+      (k (startH Count) (startH Count) zeroN
+        (fun (Z : Prop) (mine : EqN zeroN zeroN -> Z) (pub : allPublic zeroN -> Z) => mine (nat_refl zeroN)) z)
