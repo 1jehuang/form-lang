@@ -12,7 +12,7 @@ open Sys.KBootPages (le)
 
 /-- Absolute MOV prefixes, destinations and immediates at the three PCs,
 then both near CALLs and their common four XORs and short JMP. -/
-theorem linked :
+abbrev Sites : Prop :=
     let p := pilot.extract 0x13a7 0x13d6
     let f := pilot.extract 0x13f7 0x140f
     [0x1003a7,0x1003b8,0x1003c9].map (fun pc =>
@@ -22,7 +22,10 @@ theorem linked :
        (0x2504c748,0x117000,129,0xe8)] ∧
     0x1003b8 + le p 13 4 = 0x100405 ∧ 0x1003c9 + le p 30 4 = 0x100405 ∧
     le f (0x100405-0x1003f7) 8 = 0xc931d231f631ff31 ∧
-    le f 22 1 = 0xeb ∧ 0x10040f + le f 23 1 = 0x10040f := by
+    le f 22 1 = 0xeb ∧ 0x10040f + le f 23 1 = 0x10040f
+
+theorem linked : Sites := by
+  unfold Sites
   have ok := ServicePilotFinalScan.checks.1
   simp only [ServicePilotStart.check, Bool.and_eq_true, beq_iff_eq] at ok
   simp only [ok.1.1.1.1, ok.1.1.2]
