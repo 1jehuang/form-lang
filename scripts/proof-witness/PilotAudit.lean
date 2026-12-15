@@ -8,7 +8,7 @@ import FormLang.Architecture.ServicePilotPrefixTimer
 import FormLang.Architecture.ServicePilotRawDenied
 import FormLang.Architecture.ServicePilotTlbFill
 import FormLang.Architecture.ServicePilotTokenStore
-import FormLang.Architecture.ServicePilotSession
+import FormLang.Architecture.ServicePilotCapture
 
 /-! Development pilot only. Audit the entire imported pilot graph rather
 than a selection of end theorems. In particular, this includes private
