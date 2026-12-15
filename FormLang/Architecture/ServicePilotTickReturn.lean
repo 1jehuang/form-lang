@@ -44,23 +44,29 @@ structure Returned (y : XSt) (pc : Nat) (v : St) (gf : Nat → Nat) (irr : Nat �
 variable {mem ram : Bytes} {u : St} {y : XSt} {pc k : Nat}
 
 /-- No caller-supplied frame, root value, dispatch path or IRET premises. -/
-theorem run_more {credit : Nat} (p : Prefix mem u y pc k credit) (idle : y.m.mem 0x113000 = 0)
+theorem resume {credit : Nat} (p : ServicePilotPrefixTimer.IRQReady mem u y pc credit) (idle : y.m.mem 0x113000 = 0)
     (more : 1 < credit) (bound : credit < W64)
     (gf : Nat → Nat) (irr : Nat → Bool) (raised : irr 0 = true) :
     ∃ h z, Returned y pc (view mem u y pc) gf irr h z (credit-1) := by
   have d := p.deliver gf irr raised
-  obtain ⟨h,ch⟩ := ServicePilotTickCharge.run_more p d idle more bound
+  obtain ⟨h,ch⟩ := ServicePilotTickCharge.resume p d idle more bound
   obtain ⟨z,dis⟩ := ServicePilotTickDispatch.run ch.ready ch.alone
   have frame : BootRestore.Retained false (save (entry y (view mem u y pc) gf)) (post z) :=
     fun i hi => (dis.retained i hi).trans (ch.retained i hi)
   have record : (post z).m.mem (token false + 8) = Sys.KBootPages.jobCR3 pilot .a :=
     dis.record.trans (ch.record.trans p.job)
   refine ⟨h,z,d,ch,dis,frame,dis.budget.trans ch.budget,dis.peer.trans ch.alone,record,
-    ?_, ServicePilotTickPath.path p d frame dis.selected record, ?_⟩
+    ?_, ServicePilotTickPath.load p d frame dis.selected record, ?_⟩
   · rw [post, dis.selected]; exact p.selected
   · intro scratch
-    obtain ⟨out,r⟩ := ServicePilotTickRestore.run p d frame scratch
-    exact ⟨out,r,ServicePilotTickIret.allowed p r⟩
+    obtain ⟨out,r⟩ := ServicePilotTickRestore.restore p d frame scratch
+    exact ⟨out,r,ServicePilotTickIret.check p r⟩
+
+theorem run_more {credit : Nat} (p : Prefix mem u y pc k credit) (idle : y.m.mem 0x113000 = 0)
+    (more : 1 < credit) (bound : credit < W64)
+    (gf : Nat → Nat) (irr : Nat → Bool) (raised : irr 0 = true) :
+    ∃ h z, Returned y pc (view mem u y pc) gf irr h z (credit-1) :=
+  resume p.irq idle more bound gf irr raised
 
 theorem run (p : Prefix mem u y pc k) (idle : y.m.mem 0x113000 = 0)
     (gf : Nat → Nat) (irr : Nat → Bool) (raised : irr 0 = true) :
@@ -92,6 +98,7 @@ theorem at_call (boot : ServicePilotBootWindow.Prefix ram x f es w mid last k l)
     ((ServicePilotPeerIdle.history left).trans (ServicePilotPeerIdle.initial boot))
   exact run (call.every seg).timer idle _ irr raised
 
+#print axioms resume
 #print axioms run_more
 #print axioms run
 #print axioms at_call

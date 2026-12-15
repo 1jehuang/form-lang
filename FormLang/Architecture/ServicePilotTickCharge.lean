@@ -103,7 +103,7 @@ private theorem continuing {x : XSt} {left : Nat} (inc : Incoming x false)
   · simp only [classify, charge, vec, ite_true]
     exact stable.pkru
 
-theorem run_more {mem u y pc k gf irr credit} (p : Prefix mem u y pc k credit)
+theorem resume {mem u y pc gf irr credit} (p : ServicePilotPrefixTimer.IRQReady mem u y pc credit)
     (d : Delivered y (view mem u y pc) gf irr) (zero : y.m.mem 0x113000 = 0)
     (more : 1 < credit) (bound : credit < W64) :
     ∃ w, Charged (entry y (view mem u y pc) gf) w (credit - 1) := by
@@ -126,11 +126,18 @@ theorem run_more {mem u y pc k gf irr credit} (p : Prefix mem u y pc k credit)
       BootGate.trap, BootGate.vector, p.valid]
   · rw [budget, (BootInterrupt.timer pos bound true).1]
 
+theorem run_more {mem u y pc k gf irr credit} (p : Prefix mem u y pc k credit)
+    (d : Delivered y (view mem u y pc) gf irr) (zero : y.m.mem 0x113000 = 0)
+    (more : 1 < credit) (bound : credit < W64) :
+    ∃ w, Charged (entry y (view mem u y pc) gf) w (credit - 1) :=
+  resume p.irq d zero more bound
+
 theorem run {mem u y pc k gf irr} (p : Prefix mem u y pc k)
     (d : Delivered y (view mem u y pc) gf irr) (zero : y.m.mem 0x113000 = 0) :
     ∃ w, Charged (entry y (view mem u y pc) gf) w := by
   exact run_more p d zero (by decide) (by decide)
 
+#print axioms resume
 #print axioms run_more
 #print axioms run
 end FormLang.Architecture.ServicePilotTickCharge

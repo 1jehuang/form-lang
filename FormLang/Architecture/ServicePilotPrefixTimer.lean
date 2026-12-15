@@ -268,8 +268,33 @@ variable {credit : Nat}
 theorem Prefix.inv (p : Prefix mem u y pc k credit) : Inv (view mem u y pc) :=
   ⟨p.restored.1, p.retained.1.trans p.restored.2.1, p.retained.2.trans p.restored.2.2⟩
 
+/-- Exactly the live state needed for a continuing unshadowed IRQ0. Unlike
+an Invoke prefix this carries no step count or expected software vector.
+The timer branch does not compare that vector. The caller establishes the
+actual interrupted instruction and the saved control state separately. -/
+structure IRQReady (mem : Bytes) (u : St) (y : XSt) (pc credit : Nat) : Prop where
+  ready : Ready pilot .a y.m
+  code : 0x200000 ≤ pc ∧ pc < 0x2001a2
+  stack : 0x204000 ≤ y.r RSP ∧ y.r RSP ≤ 0x205000
+  aligned : 8 * (view mem u y pc).rsp = y.r RSP
+  selected : BootTSS.resumeAt pilot (token false) = some (BootTSS.planned pilot false)
+  top : 8 * (view mem u y pc).rsp0 = 0x10d000
+  cs : (view mem u y pc).cs = 0x23
+  ss : (view mem u y pc).ss = 0x1b
+  inv : Inv (view mem u y pc)
+  root : y.m.mem (token false + 8) = y.m.cr3
+  peer : y.m.mem (token false + 16) = token true
+  budget : y.m.mem (token false + 40) = credit
+  job : y.m.cr3 = Sys.KBootPages.jobCR3 pilot .a
+
+theorem Prefix.irq (p : Prefix mem u y pc k credit) : IRQReady mem u y pc credit := by
+  have pc := p.code
+  have sp := p.stack
+  exact ⟨p.ready, by omega, by omega, p.aligned, p.selected, p.top, p.cs, p.ss,
+    p.inv, p.root, p.peer, p.budget, p.job⟩
+
 /-- The handler's comparisons pass. This is not a proof of resumption. -/
-theorem Prefix.valid (p : Prefix mem u y pc k credit) :
+theorem IRQReady.valid (p : IRQReady mem u y pc credit) :
     valid (view mem u y pc).ss (8 * (view mem u y pc).rsp) (view mem u y pc).rip = true := by
   rw [p.ss, p.aligned]
   change BootInterrupt.valid 0x1b (y.r RSP) pc = true
@@ -277,6 +302,11 @@ theorem Prefix.valid (p : Prefix mem u y pc k credit) :
   have := p.code
   simp [BootInterrupt.valid]
   omega
+
+/-- The handler's comparisons pass. This is not a proof of resumption. -/
+theorem Prefix.valid (p : Prefix mem u y pc k credit) :
+    valid (view mem u y pc).ss (8 * (view mem u y pc).rsp) (view mem u y pc).rip = true :=
+  p.irq.valid
 
 /-- Privilege projection and A/D-preserving supervisor fills, as for INT 129. -/
 abbrev supervisor (y : XSt) := sup (primeAD false y)
@@ -295,12 +325,12 @@ structure Delivered (y : XSt) (v : St) (gf : Nat → Nat) (irr : Nat → Bool) :
   incoming : BootInterrupt.Incoming (entry y v gf) false
   saved : Saved (entry y v gf) (save (entry y v gf)) false
   handle : ServicePilotHandler.handle pilot (entry y v gf) =
-    some (ServicePilotHandler.branch 32 129 (y.m.mem (token false + 40)) true)
+    some (ServicePilotHandler.branch 32 (y.m.mem 0x117000) (y.m.mem (token false + 40)) true)
 
 /-- `ofPic` supplies the no-shadow condition. No independent gate, TSS,
 IF, cache-hit, or saved-frame hypothesis at the boundary. The branch reads
 the unmodified prefix budget. -/
-theorem Prefix.deliver (p : Prefix mem u y pc k credit) (gf : Nat → Nat)
+theorem IRQReady.deliver (p : IRQReady mem u y pc credit) (gf : Nat → Nat)
     (irr : Nat → Bool) (raised : irr 0 = true) : Delivered y (view mem u y pc) gf irr := by
   let v := view mem u y pc
   have ack := ServicePilotTimerDeliver.ack_irq0 irr raised v p.inv.1 p.inv.2.1
@@ -318,17 +348,21 @@ theorem Prefix.deliver (p : Prefix mem u y pc k credit) (gf : Nat → Nat)
     ServicePilotIDT.selected pilot_checks.idt .timer false, accepted,
     (ServicePilotAcceptStep.step_eq_accept pilot irr (supervisor y) v gf).trans accepted,
     (BootInterrupt.installed ctx root peer (BootGate.trap .timer v gf)).1, saved, ?_⟩
-  have expected : (supervisor y).m.mem 0x117000 = 129 :=
-    (primeAD_off p.ready false trace_off).trans p.expected
+  have expected : (supervisor y).m.mem 0x117000 = y.m.mem 0x117000 :=
+    primeAD_off p.ready false trace_off
   have budget : (supervisor y).m.mem (token false + 40) = y.m.mem (token false + 40) :=
     primeAD_off p.ready false budget_off
   rw [expected, budget, p.valid] at handle
   exact handle
 
+theorem Prefix.deliver (p : Prefix mem u y pc k credit) (gf : Nat → Nat)
+    (irr : Nat → Bool) (raised : irr 0 = true) : Delivered y (view mem u y pc) gf irr :=
+  p.irq.deliver gf irr raised
+
 /-- The saved hardware and stub words and fifteen register pushes refer to
 the same live prefix. In particular the byte RSP is not rounded down. -/
-theorem Delivered.frame {irr : Nat → Bool} (d : Delivered y (view mem u y pc) gf irr)
-    (p : Prefix mem u y pc k credit) :
+theorem Delivered.frame_ready {irr : Nat → Bool} (d : Delivered y (view mem u y pc) gf irr)
+    (p : IRQReady mem u y pc credit) :
     let m := (save (entry y (view mem u y pc) gf)).m.mem
     m 0x10cfc8 = 32 ∧ m 0x10cfd0 = 0 ∧ m 0x10cfd8 = pc ∧ m 0x10cfe0 = 0x23 ∧
     m 0x10cfe8 = flags y ∧ m 0x10cff0 = y.r RSP ∧ m 0x10cff8 = 0x1b ∧
@@ -353,6 +387,15 @@ theorem Delivered.frame {irr : Nat → Bool} (d : Delivered y (view mem u y pc) 
     (by decide : ∀ r ∈ BootInterrupt.regs, r ≠ RSP) _ (List.getElem_mem hi)
   exact (saved.pushed i hi).trans (ite_eq_right ne)
 
+theorem Delivered.frame {irr : Nat → Bool} (d : Delivered y (view mem u y pc) gf irr)
+    (p : Prefix mem u y pc k credit) :
+    let m := (save (entry y (view mem u y pc) gf)).m.mem
+    m 0x10cfc8 = 32 ∧ m 0x10cfd0 = 0 ∧ m 0x10cfd8 = pc ∧ m 0x10cfe0 = 0x23 ∧
+    m 0x10cfe8 = flags y ∧ m 0x10cff0 = y.r RSP ∧ m 0x10cff8 = 0x1b ∧
+    ∀ i (hi : i < BootInterrupt.regs.length),
+      m (0x10cfc8 - 8*(i+1)) = y.r BootInterrupt.regs[i] :=
+  d.frame_ready p.irq
+
 /-- Choose any live Invoke prefix of this call and raise unshadowed IRQ0
 there. Only the uninterrupted reference run has an `out` state. -/
 theorem timer (e : Execution pilot q x scratch (load pilot ram) gf u z out n)
@@ -376,6 +419,7 @@ theorem first_tick (e : Execution pilot q x scratch (load pilot ram) gf u z out 
   rfl
 
 #print axioms every_prefix
+#print axioms IRQReady.deliver
 #print axioms Prefix.deliver
 #print axioms Delivered.frame
 #print axioms timer

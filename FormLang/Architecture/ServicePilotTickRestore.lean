@@ -29,7 +29,7 @@ variable {mem : BootByteWalk.Bytes} {u : St} {y post : XSt} {pc k : Nat}
 
 /-- Given retention of the consumed words, arbitrary scratch registers suffice.
 Only the reference image uses paired admission. -/
-theorem run {credit : Nat} (p : Prefix mem u y pc k credit) (d : Delivered y (view mem u y pc) gf irr)
+theorem restore {credit : Nat} (p : ServicePilotPrefixTimer.IRQReady mem u y pc credit) (d : Delivered y (view mem u y pc) gf irr)
     (r : BootRestore.Retained false (save (entry y (view mem u y pc) gf)) post)
     (scratch : St) : ∃ v, Restored y pc post scratch v := by
   let x := entry y (view mem u y pc) gf
@@ -48,5 +48,11 @@ theorem run {credit : Nat} (p : Prefix mem u y pc k credit) (d : Delivered y (vi
   have ne : j ≠ RSP := (by decide : ∀ a ∈ regs, a ≠ RSP) j hj
   exact (g j hj).trans (ite_eq_right ne)
 
+theorem run {credit : Nat} (p : Prefix mem u y pc k credit) (d : Delivered y (view mem u y pc) gf irr)
+    (r : BootRestore.Retained false (save (entry y (view mem u y pc) gf)) post)
+    (scratch : St) : ∃ v, Restored y pc post scratch v :=
+  restore p.irq d r scratch
+
+#print axioms restore
 #print axioms run
 end FormLang.Architecture.ServicePilotTickRestore

@@ -24,11 +24,11 @@ private theorem root_eq {b : ByteArray} (ok : ServicePilotOnly.check b = true) (
 variable {mem : BootByteWalk.Bytes} {u : Sys.X86Trap.St} {y post : XSt} {pc k : Nat}
   {gf : Nat → Nat} {irr : Nat → Bool}
 
-theorem path {credit : Nat} (p : Prefix mem u y pc k credit) (d : Delivered y (view mem u y pc) gf irr)
+theorem load {credit : Nat} (p : ServicePilotPrefixTimer.IRQReady mem u y pc credit) (d : Delivered y (view mem u y pc) gf irr)
     (r : BootRestore.Retained false (save (entry y (view mem u y pc) gf)) post)
     (sel : post.r 0 = token false) (record : post.m.mem (token false + 8) = jobCR3 pilot .a) :
     ∃ t, Loaded y pc post t := by
-  have saved := d.frame p
+  have saved := d.frame_ready p
   generalize save (entry y (view mem u y pc) gf) = z at saved r
   let w := fun i => z.m.mem (0x10cf50 + 8*i)
   obtain ⟨-, -, ip, cs, fl, sp, ss, -⟩ := saved
@@ -47,5 +47,12 @@ theorem path {credit : Nat} (p : Prefix mem u y pc k credit) (d : Delivered y (v
     exact run
   · exact root_eq pilot_checks.image post.m
 
+theorem path {credit : Nat} (p : Prefix mem u y pc k credit) (d : Delivered y (view mem u y pc) gf irr)
+    (r : BootRestore.Retained false (save (entry y (view mem u y pc) gf)) post)
+    (sel : post.r 0 = token false) (record : post.m.mem (token false + 8) = jobCR3 pilot .a) :
+    ∃ t, Loaded y pc post t :=
+  load p.irq d r sel record
+
+#print axioms load
 #print axioms path
 end FormLang.Architecture.ServicePilotTickPath
