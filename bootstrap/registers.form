@@ -1,0 +1,485 @@
+# Assemble normalized named Form source to one ASCII Sys A block. The input
+# at word 524288 is zero terminated. Publish the length only after resolving
+# all jumps and writing the complete block at 1048576.
+registers p cursor heap gap ch link name start val twice quad count pc tmp target mode cmp sp left op item dst field
+
+[524287] = 0
+p = 524288
+span:
+if [p] == 0 goto keywords
+if p >= 655360 goto halt
+if [p] > 127 goto halt
+p = p + 1
+goto span
+
+# Intern "registers if goto" with the very same lexer as source names. The
+# first three tokens then identify keywords without reserving label names.
+keywords:
+[5000] = 114
+[5001] = 101
+[5002] = 103
+[5003] = 105
+[5004] = 115
+[5005] = 116
+[5006] = 101
+[5007] = 114
+[5008] = 115
+[5009] = 32
+[5010] = 105
+[5011] = 102
+[5012] = 32
+[5013] = 103
+[5014] = 111
+[5015] = 116
+[5016] = 111
+[5017] = 0
+[5050] = 0
+heap = 2000000
+p = 5000
+cursor = 1500000
+gap = 0
+
+# Tokens are triples (tag, preceding whitespace, literal value if tag 1).
+# Punctuation uses ASCII tags. A name's tag is its terminal trie node.
+# At most one token and one node per byte, even for malformed input.
+scan:
+link = 5050
+classify:
+ch = [p]
+if ch > 122 goto delimiter
+if ch >= 97 goto letter
+if ch == 95 goto letter
+if ch > 90 goto delimiter
+if ch >= 65 goto letter
+if ch > 57 goto delimiter
+if ch < 48 goto delimiter
+if link == 5050 goto numeral
+
+# Each node holds (byte, sibling, first child, register + 1, label PC).
+# Search only the siblings at the current prefix, never a hash alone.
+letter:
+name = [link]
+sibling:
+if name == 0 goto allocate
+if [name] == ch goto matched
+link = name + 1
+name = [link]
+goto sibling
+allocate:
+name = heap
+heap = heap + 5
+[link] = name
+[name] = ch
+[name + 1] = 0
+[name + 2] = 0
+[name + 3] = 0
+[name + 4] = 0
+matched:
+link = name + 2
+p = p + 1
+goto classify
+
+delimiter:
+if link == 5050 goto punctuation
+[cursor] = name
+goto token
+punctuation:
+if ch == 0 goto end_text
+if ch == 10 goto line_feed
+if ch > 32 goto symbol
+if ch == 32 goto whitespace
+if ch < 9 goto halt
+if ch > 13 goto halt
+whitespace:
+gap = 1
+p = p + 1
+goto scan
+line_feed:
+if gap != 0 goto halt
+symbol:
+[cursor] = ch
+p = p + 1
+goto token
+
+# Decimal words have at most twenty digits, including leading zeros. Test
+# the last possible digit before multiplying so wrap cannot mask overflow.
+numeral:
+start = p
+val = 0
+digit:
+if p >= start + 20 goto halt
+if val < 1844674407370955161 goto accumulate
+if val > 1844674407370955161 goto halt
+if ch > 53 goto halt
+accumulate:
+twice = val + val
+quad = twice + twice
+ch = ch - 48
+val = quad + quad + twice + ch
+p = p + 1
+ch = [p]
+if ch < 48 goto literal
+if ch <= 57 goto digit
+literal:
+[cursor] = 1
+[cursor + 2] = val
+token:
+[cursor + 1] = gap
+cursor = cursor + 3
+gap = 0
+goto scan
+
+end_text:
+if p != 5017 goto parse
+p = 524288
+goto scan
+parse:
+if gap != 0 goto halt
+[cursor] = 10
+[cursor + 1] = 0
+[cursor + 3] = 0
+p = 1500009
+if [p] != [1500000] goto halt
+if [p + 1] != 0 goto halt
+p = p + 3
+count = 0
+register_list:
+name = [p]
+if name == 10 goto program
+if name < 2000000 goto halt
+if name == [1500000] goto halt
+if name == [1500003] goto halt
+if name == [1500006] goto halt
+if [name + 3] != 0 goto halt
+if count >= 26 goto halt
+count = count + 1
+[name + 3] = count
+p = p + 3
+goto register_list
+
+# Code starts at 10000, four words per instruction. Even the shortest
+# row takes eight bytes, so 16384 instructions cannot fit. Check at each
+# statement and atom, leaving space for a bounded tail of loads and jumps.
+program:
+if count == 0 goto halt
+pc = 10000
+next_line:
+if [p] != 10 goto halt
+p = p + 3
+if pc >= 75536 goto halt
+name = [p]
+if name == 0 goto finish
+if [p + 1] != 0 goto halt
+tmp = count
+if name == 91 goto store_address
+if name < 2000000 goto halt
+if [p + 3] == 58 goto label
+if name == [1500006] goto jump
+if name == [1500003] goto condition
+if [name + 3] == 0 goto halt
+target = [name + 3] - 1
+mode = 0
+p = p + 3
+goto assignment
+label:
+if [p + 4] != 0 goto halt
+if [name + 4] != 0 goto halt
+[name + 4] = pc
+p = p + 6
+goto next_line
+store_address:
+mode = 1
+p = p + 3
+goto expression
+condition:
+mode = 3
+p = p + 3
+if [p + 1] == 0 goto halt
+goto expression
+assignment:
+if [p] != 61 goto halt
+p = p + 3
+
+# Left-associative expressions. Each '[' saves the pending left operand
+# and operation. mode selects the caller, independent of load depth:
+# register RHS, store address, store RHS, comparison LHS or comparison RHS.
+expression:
+sp = 5200
+begin_expr:
+left = 0
+op = 0
+atom:
+if pc >= 75536 goto halt
+item = [p]
+p = p + 3
+if item == 91 goto open
+if item == 1 goto constant
+if item < 2000000 goto halt
+if [item + 3] == 0 goto halt
+item = [item + 3] - 1
+goto combine
+open:
+if sp >= 5232 goto halt
+[sp] = left
+[sp + 1] = op
+sp = sp + 2
+goto begin_expr
+constant:
+if tmp >= 27 goto halt
+item = tmp
+tmp = tmp + 1
+[pc] = 0
+[pc + 1] = item
+[pc + 2] = [p - 1]
+[pc + 3] = 0
+pc = pc + 4
+
+# Prefer the left temporary, then the right, only allocating if neither
+# operand is private. All temporaries above the result are now dead.
+combine:
+if op == 0 goto first
+dst = left
+if dst >= count goto binary
+dst = item
+if dst >= count goto binary
+if tmp >= 27 goto halt
+dst = tmp
+binary:
+tmp = dst + 1
+[pc] = op
+[pc + 1] = dst
+[pc + 2] = left
+[pc + 3] = item
+pc = pc + 4
+item = dst
+first:
+left = item
+op = 1
+if [p] == 43 goto operator
+op = 2
+if [p] == 45 goto operator
+if sp == 5200 goto result
+if [p] != 93 goto halt
+p = p + 3
+item = left
+if item >= count goto load
+if tmp >= 27 goto halt
+item = tmp
+tmp = tmp + 1
+load:
+[pc] = 3
+[pc + 1] = item
+[pc + 2] = left
+[pc + 3] = 0
+pc = pc + 4
+sp = sp - 2
+left = [sp]
+op = [sp + 1]
+goto combine
+operator:
+p = p + 3
+goto atom
+
+result:
+if mode == 1 goto address
+if mode == 2 goto store
+if mode == 3 goto comparison
+if mode == 4 goto test
+# A final private result can be redirected into the destination. A plain
+# register copy instead adds a fresh zero, unless it is a self-copy.
+if left >= count goto redirect
+if left == target goto next_line
+[pc] = 0
+[pc + 1] = tmp
+[pc + 2] = 0
+[pc + 3] = 0
+[pc + 4] = 1
+[pc + 5] = target
+[pc + 6] = left
+[pc + 7] = tmp
+pc = pc + 8
+goto next_line
+redirect:
+[pc - 3] = target
+goto next_line
+address:
+if [p] != 93 goto halt
+p = p + 3
+target = left
+mode = 2
+goto assignment
+store:
+[pc] = 4
+[pc + 1] = target
+[pc + 2] = left
+[pc + 3] = 0
+pc = pc + 4
+goto next_line
+
+# Comparison codes are the first ASCII byte plus 100 for an adjacent '='.
+comparison:
+target = left
+cmp = [p]
+p = p + 3
+if cmp == 33 goto equals
+if cmp == 61 goto equals
+if cmp == 60 goto order
+if cmp != 62 goto halt
+order:
+if [p] != 61 goto right
+equals:
+if [p] != 61 goto halt
+if [p + 1] != 0 goto halt
+cmp = cmp + 100
+p = p + 3
+right:
+mode = 4
+goto expression
+
+# Saturating a-b is zero iff a <= b. Swap for < and >=. Equality needs
+# both directions. The short conditional always skips a single direct jump.
+test:
+if [p] != [1500006] goto halt
+if [p + 1] == 0 goto halt
+if tmp >= 27 goto halt
+if cmp == 60 goto swap
+if cmp != 162 goto subtract
+swap:
+item = target
+target = left
+left = item
+subtract:
+[pc] = 2
+[pc + 1] = tmp
+[pc + 2] = target
+[pc + 3] = left
+pc = pc + 4
+if cmp == 133 goto equality
+if cmp != 161 goto branch
+equality:
+if tmp >= 26 goto halt
+[pc] = 2
+[pc + 1] = tmp + 1
+[pc + 2] = left
+[pc + 3] = target
+[pc + 4] = 1
+[pc + 5] = tmp
+[pc + 6] = tmp
+[pc + 7] = tmp + 1
+pc = pc + 8
+branch:
+[pc] = 6
+[pc + 1] = tmp
+[pc + 2] = 0
+[pc + 3] = 2
+pc = pc + 4
+if cmp < 160 goto jump
+[pc] = 7
+[pc + 1] = 0
+[pc + 2] = 2
+[pc + 3] = 0
+pc = pc + 4
+jump:
+p = p + 3
+name = [p]
+if name < 2000000 goto halt
+if [p + 1] == 0 goto halt
+[pc] = 7
+[pc + 1] = name
+[pc + 2] = 0
+[pc + 3] = 0
+pc = pc + 4
+p = p + 3
+goto next_line
+
+# Number each row, including the end position for a final label. This
+# converts word pointers to instruction offsets without division.
+finish:
+if pc == 10000 goto halt
+p = 10000
+count = 0
+index:
+[p + 100000] = count
+if p == pc goto powers
+p = p + 4
+count = count + 1
+goto index
+
+# Powers of ten through 10^19 for unsigned decimal output.
+powers:
+link = 5100
+val = 1
+power:
+[link] = val
+if link == 5119 goto header
+twice = val + val
+quad = twice + twice
+val = quad + quad + twice
+link = link + 1
+goto power
+header:
+cursor = 1048576
+[cursor] = 65
+cursor = cursor + 1
+val = count
+p = 10000
+field = p - 1
+goto space
+
+# A symbolic jump carries a trie pointer in place of the direction bit.
+# Resolve it here, when all labels (including forward ones) are known.
+row:
+if p == pc goto publish
+if [p] != 7 goto opcode
+name = [p + 1]
+if name == 0 goto opcode
+target = [name + 4]
+if target == 0 goto halt
+if target < p goto backward
+[p + 1] = 0
+[p + 2] = [target + 100000] - [p + 100000]
+goto opcode
+backward:
+[p + 1] = 1
+[p + 2] = [p + 100000] - [target + 100000]
+opcode:
+field = p
+val = [field]
+ch = 10
+goto separate
+space:
+ch = 32
+separate:
+if cursor >= 1179648 goto halt
+[cursor] = ch
+cursor = cursor + 1
+link = 5100
+highest:
+if link == 5119 goto decimal
+if [link + 1] > val goto decimal
+link = link + 1
+goto highest
+decimal:
+ch = 48
+quotient:
+if val < [link] goto write
+val = val - [link]
+ch = ch + 1
+goto quotient
+write:
+if cursor >= 1179648 goto halt
+[cursor] = ch
+cursor = cursor + 1
+link = link - 1
+if link >= 5100 goto decimal
+field = field + 1
+if field == p goto row
+if field == p + 4 goto advance
+val = [field]
+goto space
+advance:
+p = field
+goto row
+publish:
+[524287] = cursor - 1048576
+halt:
