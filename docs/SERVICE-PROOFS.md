@@ -86,13 +86,34 @@ quota execution, DONE and host work. It is not a hardware time bound.
 
 For the staged post-DMA handoff, `ServicePlatformLaunch.uniform` returns the
 same supervisor state and step count for every snapshot padding and scratch
-ledger. Its 14-word reset and four reserve/dispatch bodies add at most 829
-steps. `ServicePlatformRun.Started.cost` therefore bounds the expanded slices
-at **25,684 steps** for an always-ready device. The startup wrapper, five
-callee RETs and retirement quota bodies are still outside the count.
-[`Started.instructions`](../FormLang/Architecture/ServicePlatformRun.lean)
-checks the live instruction bytes at every modeled prefix of those five
-bodies, including the pending RETs, without counting the RETs as executed.
+ledger. Its 14-word reset and four reserve/dispatch bodies take `k ≤ 829`
+steps. [`Started.instructions`](../FormLang/Architecture/ServicePlatformRun.lean)
+checks live instruction bytes through each pending RET. From the warmed
+projected entry, [`ServicePlatformStepLaunch.run`](../FormLang/Architecture/ServicePlatformStepLaunch.lean)
+connects those bodies with 44 caller instructions and five callee RETs:
+`0x10040d` to `0x10011b` in `k + 49 ≤ 878` steps.
+
+The [image witness](../scripts/proof-witness/Check.lean) observes **782 projected
+steps**, including those 44 caller instructions and five RETs, with both slots
+ending at 2. It also checks that gas 257 reaches the rejection path and a
+malformed startup opcode cannot step.
+
+[`ServicePlatformStepWalk.follow`](../FormLang/Architecture/ServicePlatformStepWalk.lean)
+threads agreeing auxiliary memory through any choice of one supervisor root
+per instruction. Each step performs 15 ordered byte walks for the instruction
+window, then applies projected data changes. With an intact endpoint, the
+final memory has exactly the low-chain marks from the prior and chosen roots.
+`ServicePlatformStepWalk.excess` rejects extra root choices past `0x10011b`.
+Data accesses use absolute word addresses. This is not physical execution or
+a model of cache behavior, trap delivery or firmware.
+
+In [`ServicePlatformRun`](../FormLang/Architecture/ServicePlatformRun.lean),
+`Started.cost` bounds `p.counted + 44 + k` at **25,684 steps** for an
+always-ready device. That 44 counts yield dispatches, not startup.
+`Started.connected` adds the 49 startup instructions, giving a bound of
+`23897 + 2 * BootSerialReturn.rowBound B`, or **25,733 steps** for `B = 1`.
+Retirement quota bodies remain outside both counts.
+
 `ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
 yields. `ServiceAccounts.close` starts retirement from guest A's entry ledger,
 not a fresh initialization. Table indexing, translation-only cache preparation
