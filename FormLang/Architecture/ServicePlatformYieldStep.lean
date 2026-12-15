@@ -10,14 +10,16 @@ private def walk : Nat → Int → XSt → Option (Int × XSt)
     let p ← next i pc s
     walk n p (exec1 i s)
 
-/-- Execute the peer-selected dispatch from the pre-CALL state through TEST. -/
-def run (x : XSt) : Option XSt := do
-  let (p, z) ← walk 22 0 (issue service x)
+/-- Execute the dispatch from the pre-CALL state through TEST. -/
+def runTo (n pc : Nat) (x : XSt) : Option XSt := do
+  let (p, z) ← walk n 0 (issue service x)
   guard (p = 24)
   let .ret ← fetchX Dispatch.program p | none
   guard (z.m.mem (z.r RSP) = 0x100326)
-  guard (nextPC service z = 0x100337)
+  guard (nextPC service z = pc)
   return reload service z
+
+def run (x : XSt) : Option XSt := runTo 22 0x100337 x
 
 private theorem walk_steps {p q x z n} (h : XSteps Dispatch.program p x q z n) :
     walk n p x = some (q, z) := by
@@ -25,11 +27,16 @@ private theorem walk_steps {p q x z n} (h : XSteps Dispatch.program p x q z n) :
   | refl => rfl
   | step hf hn _ ih => simp only [walk, hf, hn, ih, bind, Option.bind]
 
+theorem replayTo {x z : XSt} {n pc : Nat} (h : XSteps Dispatch.program 0 (issue service x) 24 z n)
+    (ra : z.m.mem (z.r RSP) = 0x100326) (hp : nextPC service z = pc) :
+    runTo n pc x = some (reload service z) := by
+  simp [runTo, walk_steps h, ra, hp, guard]
+  rfl
+
 theorem replay {x z : XSt} (h : XSteps Dispatch.program 0 (issue service x) 24 z 22)
     (ra : z.m.mem (z.r RSP) = 0x100326) (pc : nextPC service z = 0x100337) :
     run x = some (reload service z) := by
-  simp [run, walk_steps h, ra, pc, guard]
-  rfl
+  exact replayTo h ra pc
 
 private theorem readback {z : XSt} {c : Site} (hit : Dispatch.Low.Hit z.m c.reload false) :
     (reload c z).m.mem c.reload = (reload c z).r 0 := by
