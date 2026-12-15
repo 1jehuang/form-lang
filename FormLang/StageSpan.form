@@ -1,0 +1,99 @@
+import SelfHostData
+
+# Cursor arithmetic is eta-long (pc p is p+0). Thus advancing by two
+# successive spans associates by conversion, even at a symbolic base.
+def ahead : Count -> Words -> Count := fun (p : Count) (w : Words) => addN p (wordLen w)
+def noneW : Words := words zeroN (fun (k : Count) (x : Count) => VoidP)
+theorem at_empty : forall (m : Regs) (p : Count), At m p noneW
+  by term fun (m : Regs) (p : Count) (k : Count) (x : Count) (v : VoidP) => v (Reads m (addN p k) x)
+theorem at_word : forall (m : Regs) (p : Count) (x : Count), Reads m (pc p) x -> At m p (word x)
+  by term fun (m : Regs) (p : Count) (x : Count) (h : Reads m (pc p) x)
+    (k : Count) (v : Count) (e : WordAt (word x) k v) => e (fun (i : Count) => Reads m (addN p i)) h
+theorem read_word : forall (m : Regs) (p : Count) (x : Count), At m p (word x) -> Reads m (pc p) x
+  by term fun (m : Regs) (p : Count) (x : Count) (h : At m p (word x)) =>
+    h zeroN x (fun (R : Regs) (v : R zeroN x) => v)
+theorem at_cat : forall (m : Regs) (p : Count) (a : Words) (b : Words),
+    At m p a -> At m (ahead p a) b -> At m p (catW a b)
+  by term fun (m : Regs) (p : Count) (a : Words) (b : Words) (ha : At m p a) (hb : At m (ahead p a) b)
+    (k : Count) (x : Count) (e : WordAt (catW a b) k x) => e (fun (i : Count) => Reads m (addN p i)) ha hb
+theorem at_left : forall (m : Regs) (p : Count) (a : Words) (b : Words), At m p (catW a b) -> At m p a
+  by term fun (m : Regs) (p : Count) (a : Words) (b : Words) (h : At m p (catW a b))
+    (k : Count) (x : Count) (e : WordAt a k x) => h k x (fun (P : Regs)
+      (l : forall (i : Count) (v : Count), WordAt a i v -> P i v)
+      (r : forall (i : Count) (v : Count), WordAt b i v -> P (addN (wordLen a) i) v) => l k x e)
+theorem at_right : forall (m : Regs) (p : Count) (a : Words) (b : Words), At m p (catW a b) -> At m (ahead p a) b
+  by term fun (m : Regs) (p : Count) (a : Words) (b : Words) (h : At m p (catW a b))
+    (k : Count) (x : Count) (e : WordAt b k x) => h (addN (wordLen a) k) x (fun (P : Regs)
+      (l : forall (i : Count) (v : Count), WordAt a i v -> P i v)
+      (r : forall (i : Count) (v : Count), WordAt b i v -> P (addN (wordLen a) i) v) => r k x e)
+theorem uncons : forall (m : Regs) (p : Count) (x : Count) (b : Words), At m p (catW (word x) b) ->
+    forall (Z : Prop), (Reads m (pc p) x -> At m (addN p w1) b -> Z) -> Z
+  by term fun (m : Regs) (p : Count) (x : Count) (b : Words) (h : At m p (catW (word x) b))
+    (Z : Prop) (k : Reads m (pc p) x -> At m (addN p w1) b -> Z) =>
+    k (read_word m p x (at_left m p (word x) b h)) (at_right m p (word x) b h)
+
+# A change of grouping must preserve both length and *all* reads, both
+# ways. Neither direction is an implication about only executed words.
+def ViewW : Words -> Words -> Prop := fun (a : Words) (b : Words) =>
+  forall (m : Regs) (p : Count), At m p a -> At m p b
+def SameW : Words -> Words -> Prop := fun (a : Words) (b : Words) => forall (Z : Prop),
+  (EqN (wordLen a) (wordLen b) -> ViewW a b -> ViewW b a -> Z) -> Z
+
+def quad : Count -> Count -> Count -> Count -> Words := fun (o : Count) (a : Count) (b : Count) (c : Count) =>
+  catW (word o) (catW (word a) (catW (word b) (word c)))
+def fields : Record -> Words := fun (r : Record) => quad (opcode r) (argA r) (argB r) (argC r)
+theorem at_record : forall (r : Record), ViewW (fields r) (recordW r)
+  by term fun (r : Record) (m : Regs) (p : Count) (h : At m p (fields r)) (j : Count) (x : Count)
+    (f : Field r j x) => uncons m p (opcode r) (catW (word (argA r)) (catW (word (argB r)) (word (argC r)))) h
+      (Reads m (addN p j) x) (fun (o : Reads m (pc p) (opcode r))
+        (abc : At m (addN p w1) (catW (word (argA r)) (catW (word (argB r)) (word (argC r))))) =>
+      uncons m (addN p w1) (argA r) (catW (word (argB r)) (word (argC r))) abc (Reads m (addN p j) x)
+        (fun (a : Reads m (addN p w1) (argA r)) (bc : At m (addN p w2) (catW (word (argB r)) (word (argC r)))) =>
+      uncons m (addN p w2) (argB r) (word (argC r)) bc (Reads m (addN p j) x)
+        (fun (b : Reads m (addN p w2) (argB r)) (c : At m (addN p w3) (word (argC r))) =>
+          f (fun (k : Count) => Reads m (addN p k)) o a b (read_word m (addN p w3) (argC r) c))))
+theorem at_fields : forall (r : Record), ViewW (recordW r) (fields r)
+  by term fun (r : Record) (m : Regs) (p : Count) (h : At m p (recordW r)) =>
+    at_cat m p (word (opcode r)) (catW (word (argA r)) (catW (word (argB r)) (word (argC r))))
+      (at_word m p (opcode r) (h zeroN (opcode r) (fun (P : Regs) (o : P zeroN (opcode r))
+        (a : P w1 (argA r)) (b : P w2 (argB r)) (c : P w3 (argC r)) => o)))
+    (at_cat m (addN p w1) (word (argA r)) (catW (word (argB r)) (word (argC r)))
+      (at_word m (addN p w1) (argA r) (h w1 (argA r) (fun (P : Regs) (o : P zeroN (opcode r))
+        (a : P w1 (argA r)) (b : P w2 (argB r)) (c : P w3 (argC r)) => a)))
+    (at_cat m (addN p w2) (word (argB r)) (word (argC r))
+      (at_word m (addN p w2) (argB r) (h w2 (argB r) (fun (P : Regs) (o : P zeroN (opcode r))
+        (a : P w1 (argA r)) (b : P w2 (argB r)) (c : P w3 (argC r)) => b)))
+      (at_word m (addN p w3) (argC r) (h w3 (argC r) (fun (P : Regs) (o : P zeroN (opcode r))
+        (a : P w1 (argA r)) (b : P w2 (argB r)) (c : P w3 (argC r)) => c)))))
+
+# Read assembly by choosing an instruction, then a field. Offsets
+# distribute over concatenation by beta reduction of timesI and addN.
+def PlacedI : Regs -> Count -> Code -> Prop := fun (m : Regs) (p : Count) (d : Code) =>
+  forall (i : Count) (u : Instr), Cell d i u -> At m (addN p (timesI i w4)) (recordW (encode u))
+theorem at_image : forall (m : Regs) (p : Count) (d : Code), PlacedI m p d -> At m p (assemble d)
+  by term fun (m : Regs) (p : Count) (d : Code) (h : PlacedI m p d)
+    (k : Count) (v : Count) (f : WordAt (assemble d) k v) =>
+    f (fun (j : Count) => Reads m (addN p j))
+      (fun (i : Count) (u : Instr) (j : Count) (x : Count) (c : Cell d i u) => h i u c j x)
+theorem image_at : forall (m : Regs) (p : Count) (d : Code), At m p (assemble d) -> PlacedI m p d
+  by term fun (m : Regs) (p : Count) (d : Code) (h : At m p (assemble d)) (i : Count) (u : Instr)
+    (c : Cell d i u) (j : Count) (x : Count) (s : Field (encode u) j x) => h (addN (timesI i w4) j) x
+      (fun (P : Regs) (k : forall (a : Count) (b : Instr) (l : Count) (v : Count),
+        Cell d a b -> Field (encode b) l v -> P (addN (timesI a w4) l) v) => k i u j x c s)
+theorem at_single : forall (u : Instr), ViewW (recordW (encode u)) (assemble (oneI u))
+  by term fun (u : Instr) (m : Regs) (p : Count) (h : At m p (recordW (encode u))) =>
+    at_image m p (oneI u) (fun (i : Count) (v : Instr) (c : Cell (oneI u) i v) =>
+      c (fun (j : Count) (w : Instr) => At m (addN p (timesI j w4)) (recordW (encode w))) h)
+theorem at_join : forall (a : Code) (b : Code), ViewW (catW (assemble a) (assemble b)) (assemble (joinI a b))
+  by term fun (a : Code) (b : Code) (m : Regs) (p : Count) (h : At m p (catW (assemble a) (assemble b))) =>
+    at_image m p (joinI a b) (fun (i : Count) (v : Instr) (c : Cell (joinI a b) i v) =>
+      c (fun (j : Count) (w : Instr) => At m (addN p (timesI j w4)) (recordW (encode w)))
+        (image_at m p a (at_left m p (assemble a) (assemble b) h))
+        (image_at m (addN p (imageLen a)) b (at_right m p (assemble a) (assemble b) h)))
+theorem split_image : forall (a : Code) (b : Code), ViewW (assemble (joinI a b)) (catW (assemble a) (assemble b))
+  by term fun (a : Code) (b : Code) (m : Regs) (p : Count) (h : At m p (assemble (joinI a b))) =>
+    (fun (k : PlacedI m p (joinI a b)) =>
+      at_cat m p (assemble a) (assemble b)
+        (at_image m p a (codeAt_left (fun (j : Count) (w : Instr) => At m (addN p (timesI j w4)) (recordW (encode w))) zeroN a b k))
+        (at_image m (addN p (imageLen a)) b (codeAt_right (fun (j : Count) (w : Instr) => At m (addN p (timesI j w4)) (recordW (encode w))) zeroN a b k)))
+      (image_at m p (joinI a b) h)

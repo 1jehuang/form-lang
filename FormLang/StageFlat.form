@@ -1,0 +1,68 @@
+import StageSpan
+
+# Flat is a traversal proof, not a well-formedness guess about the function
+# Words. It eliminates into any compositional single-word algorithm which
+# respects regrouping of equal-length, mutually readable spans.
+def FJoin : (Words -> Prop) -> Prop := fun (P : Words -> Prop) =>
+  forall (a : Words) (b : Words), P a -> P b -> P (catW a b)
+def FView : (Words -> Prop) -> Prop := fun (P : Words -> Prop) =>
+  forall (a : Words) (b : Words), SameW a b -> P a -> P b
+def Flat : Words -> Prop := fun (w : Words) => forall (P : Words -> Prop),
+  P noneW -> (forall (x : Count), P (word x)) -> FJoin P -> FView P -> P w
+theorem flat_empty : Flat noneW
+  by term fun (P : Words -> Prop) (z : P noneW) (s : forall (x : Count), P (word x)) (j : FJoin P) (v : FView P) => z
+theorem flat_word : forall (x : Count), Flat (word x)
+  by term fun (x : Count) (P : Words -> Prop) (z : P noneW) (s : forall (k : Count), P (word k))
+    (j : FJoin P) (v : FView P) => s x
+theorem flat_cat : FJoin Flat
+  by term fun (a : Words) (b : Words) (ha : Flat a) (hb : Flat b) (P : Words -> Prop) (z : P noneW)
+    (s : forall (k : Count), P (word k)) (j : FJoin P) (v : FView P) => j a b (ha P z s j v) (hb P z s j v)
+theorem flat_cons : forall (x : Count) (b : Words), Flat b -> Flat (catW (word x) b)
+  by term fun (x : Count) (b : Words) => flat_cat (word x) b (flat_word x)
+theorem flat_view : FView Flat
+  by term fun (a : Words) (b : Words) (e : SameW a b) (h : Flat a) (P : Words -> Prop) (z : P noneW)
+    (s : forall (k : Count), P (word k)) (j : FJoin P) (v : FView P) => v a b e (h P z s j v)
+theorem flat_length : forall (w : Words), Flat w -> IsCount (wordLen w)
+  by term fun (w : Words) (h : Flat w) => h (fun (a : Words) => IsCount (wordLen a)) is_zero
+    (fun (x : Count) => is_succ zeroN is_zero) (fun (a : Words) (b : Words) => is_add (wordLen a) (wordLen b))
+    (fun (a : Words) (b : Words) (e : SameW a b) (ha : IsCount (wordLen a)) => e (IsCount (wordLen b))
+      (fun (l : EqN (wordLen a) (wordLen b)) (f : ViewW a b) (g : ViewW b a) => l IsCount ha))
+theorem flat_record : forall (r : Record), Flat (recordW r)
+  by term fun (r : Record) => flat_view (fields r) (recordW r)
+    (fun (Z : Prop) (k : EqN w4 w4 -> ViewW (fields r) (recordW r) -> ViewW (recordW r) (fields r) -> Z) =>
+      k (nat_refl w4) (at_record r) (at_fields r))
+    (flat_cons (opcode r) (catW (word (argA r)) (catW (word (argB r)) (word (argC r))))
+      (flat_cons (argA r) (catW (word (argB r)) (word (argC r)))
+        (flat_cons (argB r) (word (argC r)) (flat_word (argC r)))))
+theorem flat_image : forall (d : Code), Image d -> Flat (assemble d)
+  by term fun (d : Code) (h : Image d) => h (fun (c : Code) => Flat (assemble c))
+    (flat_view noneW (assemble emptyI) (fun (Z : Prop)
+      (k : EqN zeroN zeroN -> ViewW noneW (assemble emptyI) -> ViewW (assemble emptyI) noneW -> Z) =>
+      k (nat_refl zeroN)
+        (fun (m : Regs) (p : Count) (u : At m p noneW) => at_image m p emptyI
+          (fun (i : Count) (v : Instr) (e : Cell emptyI i v) => e (At m (addN p (timesI i w4)) (recordW (encode v)))))
+        (fun (m : Regs) (p : Count) (u : At m p (assemble emptyI)) => at_empty m p)) flat_empty)
+    (fun (u : Instr) => flat_view (recordW (encode u)) (assemble (oneI u))
+      (fun (Z : Prop) (k : EqN w4 w4 -> ViewW (recordW (encode u)) (assemble (oneI u)) ->
+        ViewW (assemble (oneI u)) (recordW (encode u)) -> Z) =>
+        k (nat_refl w4) (at_single u) (fun (m : Regs) (p : Count) (v : At m p (assemble (oneI u))) =>
+          image_at m p (oneI u) v zeroN u (fun (F : Fetch) (c : F zeroN u) => c))) (flat_record (encode u)))
+    (fun (a : Code) (b : Code) (ha : Flat (assemble a)) (hb : Flat (assemble b)) =>
+      flat_view (catW (assemble a) (assemble b)) (assemble (joinI a b))
+        (fun (Z : Prop) (k : EqN (imageLen (joinI a b)) (imageLen (joinI a b)) ->
+          ViewW (catW (assemble a) (assemble b)) (assemble (joinI a b)) ->
+          ViewW (assemble (joinI a b)) (catW (assemble a) (assemble b)) -> Z) =>
+          k (nat_refl (imageLen (joinI a b))) (at_join a b) (split_image a b))
+        (flat_cat (assemble a) (assemble b) ha hb))
+theorem flat_ser : forall (s : Stmt), IsStmt s -> Flat (ser s)
+  by term fun (s : Stmt) (h : IsStmt s) => h (fun (a : Stmt) => Flat (ser a))
+    (fun (b : Basic) => flat_cons zeroN (recordW (encodeB b)) (flat_record (encodeB b)))
+    (fun (a : Stmt) (b : Stmt) (ha : Flat (ser a)) (hb : Flat (ser b)) =>
+      flat_cons w1 (catW (ser a) (ser b)) (flat_cat (ser a) (ser b) ha hb))
+    (fun (r : Count) (a : Stmt) (b : Stmt) (ha : Flat (ser a)) (hb : Flat (ser b)) =>
+      flat_cons w2 (catW (word r) (catW (ser a) (ser b)))
+        (flat_cons r (catW (ser a) (ser b)) (flat_cat (ser a) (ser b) ha hb)))
+    (fun (r : Count) (a : Stmt) (ha : Flat (ser a)) =>
+      flat_cons w3 (catW (word r) (ser a)) (flat_cons r (ser a) ha))
+    (fun (d : Code) (hd : Image d) => flat_cons w4 (catW (word (span d)) (assemble d))
+      (flat_cons (span d) (assemble d) (flat_image d hd)))
