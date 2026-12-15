@@ -1,5 +1,5 @@
 import FormLang.Sys.KBootQuota
-import FormLang.Backend.X64Sys
+import FormLang.Backend.X64Branch
 import FormLang.Backend.X64StackLow
 import FormLang.Backend.X64Enc
 
@@ -439,11 +439,15 @@ private theorem account_post {x s t i m n bit op r}
       diff 2 (by decide) (by decide),diff 3 (by decide) (by decide),Nat.add_assoc]
   · rw [f]; rfl
 
+private theorem simple_source (i op) : Branch.simple (source i op) = true := by
+  cases i <;> cases op <;> rfl
+
 private theorem body_run {x m i r op n bit body}
     (e : Entry x m i) (call : KBootQuota.Call r i op m n bit)
     (lower : lowerA (code i op) (epi ++ [.ret]) = .ok body) :
     let t := execL headCode x
-    ∃ v k, XSteps body 0 t (start (code i op) (code i op).length) v k ∧
+    ∃ v, XSteps body 0 t (start (code i op) (code i op).length) v
+      (Branch.bill (source i op) (input x m i)).2 ∧
       v.r RSP = t.r RSP ∧ Stable t v ∧ (∀ r q, homeO r = some q → v.r q < W) ∧
       v.r 0 = bit ∧ View v n ∧ Fits n ∧
       ∀ p, Unchanged i p → v.m.mem p = t.m.mem p := by
@@ -456,12 +460,13 @@ private theorem body_run {x m i r op n bit body}
   obtain ⟨bitEq,mem⟩ := call.exact (fun r => x.r ((homeO r).getD 0)) ge.eval
   obtain ⟨u',_,eval,result⟩ := transition_spec (idOf i) false op (input x m i)
   obtain rfl := (Eval.det ge.eval eval).1
-  obtain ⟨k,run⟩ := gsrun ge (codeAt_self _)
-  have path : SRun (code i op) env 0 (input x m i) (code i op).length u c k :=
+  have run := (Branch.exact ge (simple_source i op)).2 (codeAt_self _)
+  have path : SRun (code i op) env 0 (input x m i) (code i op).length u c
+      (Branch.bill (source i op) (input x m i)).2 :=
     run.cast rfl (by rw [Int.zero_add]; rfl) rfl
   obtain ⟨v,steps,h,_⟩ := simulate lower path t (by decide) (by simp) init
   rw [Int.toNat_natCast] at steps
-  refine ⟨v,k,steps,h.rsp,h.stable,
+  refine ⟨v,steps,h.rsp,h.stable,
     fun r q g => (h.reg _ _ g).symm ▸ h.word r q g, account_post h mem.symm bitEq result ?_⟩
   intro j hj
   have lower : 0x400000 ≤ 8*j := by unfold Account base at hj; omega
@@ -525,6 +530,21 @@ private theorem wrap {x i op body v k}
   have r := run_seq _ [.ret] epi (headCode ++ pre) v cut (by decide)
   simpa [stop,len,show headCode.length = 7 by rfl,show epi.length = 6 by rfl] using r
 
+/-- Preserve the branch-dependent instruction index of the checked simulation.
+The seven head operations and six pops are included, but the RET is not. -/
+theorem billed {x m i r op n bit body} (e : Entry x m i)
+    (call : KBootQuota.Call r i op m n bit)
+    (lower : lowerA (code i op) (epi ++ [.ret]) = .ok body) :
+    ∃ v, XSteps (text body) 0 x (stop i op) v
+      (7 + (Branch.bill (source i op)
+        (args (fun j => x.r ((homeO j).getD 0)) (arena m) 0 (m (KBootQuota.saved i)))).2 + 6) ∧
+      fetchX (text body) (stop i op) = some .ret ∧ Post x v i n bit := by
+  obtain ⟨v,path,sp,stable,bound,decision,view,fits,frame⟩ := body_run e call lower
+  obtain ⟨run,last⟩ := wrap lower path
+  exact ⟨_,run,last,epilogue e sp stable bound decision view fits frame⟩
+
+#print axioms billed
+
 /-- The checked image executes from its first push to RET, excluding RET.
 No hypothesis about a successful decision, branch path or execution. -/
 theorem execute {b x m i r op n bit} (gate : Architecture.PairedImage.accept b)
@@ -532,9 +552,8 @@ theorem execute {b x m i r op n bit} (gate : Architecture.PairedImage.accept b)
     ∃ body v k, Decoded b i op body ∧ XSteps (text body) 0 x (stop i op) v k ∧
       fetchX (text body) (stop i op) = some .ret ∧ Post x v i n bit := by
   obtain ⟨body,d⟩ := decode gate i op
-  obtain ⟨v,k,path,sp,stable,bound,decision,view,fits,frame⟩ := body_run e call d.1
-  obtain ⟨run,last⟩ := wrap d.1 path
-  exact ⟨body,_,_,d,run,last,epilogue e sp stable bound decision view fits frame⟩
+  obtain ⟨v,path,last,post⟩ := billed e call d.1
+  exact ⟨body,v,_,d,path,last,post⟩
 
 /-- The next decision boundary reloads only EDI, RSI and EDX. It reads
 RSI from the physical saved reservation, not the logical post-state. This
