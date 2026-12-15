@@ -212,17 +212,29 @@ private def shareWords (m : Nat → Nat) (a n : Nat) : {b // b = m} :=
     · next h => simp only [ws, Array.getElem_ofFn, h.2]
     · rfl⟩
 
-private def shareDispatch (x : XSt) : {y // y = x} := by
-  let ranges := [(0x100228,78), (0x101000,26), (0x102800,4), (0x103000,1),
-    (0x104000,1), (0x105000,2), (0x106000,5), (0x107000,4), (0x108fc0,8),
-    (0x109000,6), (0x10cf10,30), (0x10d000,1), (0x10e000,1), (0x10f000,2),
-    (0x110000,1), (0x113000,6), (0x116f50,22), (0x200000,58),
-    (0x4001e0,1), (0x600200,14)]
+private def shareState (x : XSt) (ranges : List (Nat × Nat)) : {y // y = x} := by
   let m := ranges.foldl (fun (b : {f // f = x.m.mem}) (a,n) =>
     let c := shareWords b.val a n
     ⟨c.val, c.property.trans b.property⟩) ⟨x.m.mem, rfl⟩
   exact ⟨{x with m := {x.m with mem := m.val}}, by rw [m.property]⟩
 
+private def shareDispatch (x : XSt) : {y // y = x} :=
+  shareState x [(0x100228,78), (0x101000,26), (0x102800,4), (0x103000,1),
+    (0x104000,1), (0x105000,2), (0x106000,5), (0x107000,4), (0x108fc0,8),
+    (0x109000,6), (0x10cf10,30), (0x10d000,1), (0x10e000,1), (0x10f000,2),
+    (0x110000,5), (0x111000,3), (0x111ff8,2), (0x112ff8,1), (0x113000,6), (0x116f50,22), (0x200000,58),
+    (0x4001e0,1), (0x600200,14)]
+
+-- Share the reset snapshot before checking it. Both subsequent byte walks
+-- revisit every wiped word, but B only needs the beginning of the text page.
+private def shareResetB (x : XSt) : {y // y = x} :=
+  shareState x [(0x100330,11), (0x101000,2), (0x101070,8), (0x1010c0,2),
+    (0x103000,1), (0x104000,1), (0x105000,1), (0x109000,1),
+    (0x10d000,1), (0x10e000,1), (0x10f000,2), (0x110000,5),
+    (0x111000,3), (0x111ff8,2), (0x112ff8,1), (0x113000,2),
+    (0x116f50,22), (0x200000,10), (0x4001e0,1), (0x600200,14), (0x107000,1024)]
+
+#print axioms shareResetB
 #print axioms shareDispatch
 
 section ExitRow
@@ -276,7 +288,6 @@ open ServicePlatformPeerResume in
 open BootByteWalk (word) in
 open ServicePlatformFirstWrites (put) in
 private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) : IO Unit := do
-  let w := (shareDispatch w).val
   let some out := runAt true w scratch | throw (IO.userError "delayed B refused")
   let u := out.user
   unless out.cpu.r 0 == 0x113000 && word out.ram BootInterrupt.current == 0x113000 &&
@@ -320,6 +331,7 @@ private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) : IO Unit
 private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
     (scratch : FormLang.Sys.X86Trap.St) (warm : Bool) : IO Unit := do
   let some w := ServicePlatformExitReplay.run t | throw (IO.userError "A reset or dispatch refused")
+  let w := (shareResetB w).val
   -- Reset's fifth push saves R14 inside mutable stack scratch, not in the frame.
   let entry := ServicePlatformExitReport.entry t
   let some (pc, pre) := Carve.Low.run 4 Scrub.reset 0 entry | throw (IO.userError "reset saves refused")
