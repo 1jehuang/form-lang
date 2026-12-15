@@ -1,0 +1,127 @@
+import SysWords
+import SysCompiler
+
+# Project ranges out of the serialization tree, ignoring only tags.
+theorem sys_words_split : forall (a : Words) (b : Words), SysWords (catW a b) -> Both (SysWords a) (SysWords b)
+  by term sys_seen_split sysRange zeroN
+theorem sys_words_tail : forall (x : Count) (b : Words), SysWords (catW (word x) b) -> SysWords b
+  by term fun (x : Count) (b : Words) (h : SysWords (catW (word x) b)) =>
+    both_right (SysWords (word x)) (SysWords b) (sys_words_split (word x) b h)
+theorem sys_words_arg : forall (tag : Count) (x : Count) (b : Words),
+    SysWords (catW (word tag) (catW (word x) b)) -> Both (SysWord x) (SysWords b)
+  by term fun (tag : Count) (x : Count) (b : Words) (h : SysWords (catW (word tag) (catW (word x) b)))
+    (Z : Prop) (k : SysWord x -> SysWords b -> Z) =>
+    sys_words_split (word x) b (sys_words_tail tag (catW (word x) b) h) Z
+      (fun (w : SysWords (word x)) => k (w zeroN x (fun (P : Regs) (v : P zeroN x) => v)))
+theorem sys_fields : forall (o : Count) (a : Count) (b : Count) (c : Count),
+    SysWord o -> SysWord a -> SysWord b -> SysWord c -> SysWords (recordW (record o a b c))
+  by term fun (o : Count) (a : Count) (b : Count) (c : Count) (ho : SysWord o) (ha : SysWord a) (hb : SysWord b)
+    (hc : SysWord c) (j : Count) (x : Count) (h : Field (record o a b c) j x) => h sysRange ho ha hb hc
+
+def SysImageWords : Code -> Prop := SysObservedCode sysRange zeroN
+theorem sys_single_words : forall (i : Instr), SysWords (recordW (encode i)) -> SysImageWords (oneI i)
+  by term fun (i : Instr) (h : SysWords (recordW (encode i))) (k : Count) (x : Instr) (c : Cell (oneI i) k x) =>
+    c (fun (p : Count) (v : Instr) => SysWords (recordW (encode v))) h
+theorem sys_join_words : forall (a : Code) (b : Code), SysImageWords a -> SysImageWords b -> SysImageWords (joinI a b)
+  by term fun (a : Code) (b : Code) (ha : SysImageWords a) (hb : SysImageWords b)
+    (k : Count) (x : Instr) (c : Cell (joinI a b) k x) =>
+    c (fun (p : Count) (v : Instr) => SysWords (recordW (encode v))) ha hb
+theorem sys_arm_words : forall (r : Count) (b : Code) (j : Instr), SysWord r -> SysWord (past b) ->
+    SysImageWords b -> SysWords (recordW (encode j)) -> SysImageWords (arm r b j)
+  by term fun (r : Count) (b : Code) (j : Instr) (hr : SysWord r) (hp : SysWord (past b))
+    (hb : SysImageWords b) (hj : SysWords (recordW (encode j))) =>
+    sys_join_words (lead r b) (oneI j)
+      (sys_join_words (oneI (bz r (past b))) b (sys_single_words (bz r (past b))
+        (sys_fields w6 r zeroN (past b) sys_word_6 hr sys_word_zero hp)) hb)
+      (sys_single_words j hj)
+
+# over d is the backward-jump magnitude. past d counts that jump
+# as well as the branch and the body. Both are relative to the opcode.
+theorem sys_over_word : forall (d : Code), IsCount (span d) -> SysWord (past d) -> SysWord (over d)
+  by term fun (d : Code) (h : IsCount (span d)) => sys_word_le (over d) (past d)
+    (nat_succ_le_succ (span d) (addN (span d) w1) (nat_le_add_right (span d) w1 h sys_nat1))
+theorem sys_if_words : forall (r : Count) (a : Code) (b : Code), IsCount (span a) -> IsCount (span b) ->
+    SysWord (span (ifCode r a b)) -> Both (SysWord (past b)) (SysWord (over a))
+  by term fun (r : Count) (a : Code) (b : Code) (ha : IsCount (span a)) (hb : IsCount (span b))
+    (h : SysWord (span (ifCode r a b))) =>
+    both_intro (SysWord (past b)) (SysWord (over a))
+      (sys_word_le (past b) (span (ifCode r a b))
+        (nat_le_add_right (past b) (span a) (is_succ (addN (span b) w1) (is_add (span b) w1 hb sys_nat1)) ha) h)
+      (sys_word_le (over a) (span (ifCode r a b))
+        (nat_succ_le_succ (span a) (addN (addN (span b) w1) (span a))
+          (nat_le_add_left (addN (span b) w1) (span a) (is_add (span b) w1 hb sys_nat1) ha)) h)
+
+def SysCompiled : Stmt -> Prop := fun (a : Stmt) =>
+  SysWords (ser a) -> SysWord (sysInst a) -> SysImageWords (compileStmt a)
+def SysWithSpan : Stmt -> Prop := fun (a : Stmt) => Both (IsCount (sysInst a)) (SysCompiled a)
+theorem sys_seq_words : StmtSeq SysWithSpan
+  by term fun (a : Stmt) (b : Stmt) (l : SysWithSpan a) (r : SysWithSpan b)
+    (Z : Prop) (k : IsCount (sysInst (sequence a b)) -> SysCompiled (sequence a b) -> Z) =>
+    l Z (fun (ha : IsCount (sysInst a)) (x : SysCompiled a) => r Z (fun (hb : IsCount (sysInst b)) (y : SysCompiled b) =>
+      k (is_add (sysInst a) (sysInst b) ha hb)
+        (fun (h : SysWords (ser (sequence a b))) (w : SysWord (sysInst (sequence a b))) =>
+          sys_words_split (ser a) (ser b) (sys_words_tail w1 (catW (ser a) (ser b)) h)
+            (SysImageWords (compileStmt (sequence a b))) (fun (u : SysWords (ser a)) (v : SysWords (ser b)) =>
+              sys_join_words (compileStmt a) (compileStmt b)
+                (x u (sys_word_le (sysInst a) (sysInst (sequence a b)) (nat_le_add_right (sysInst a) (sysInst b) ha hb) w))
+                (y v (sys_word_le (sysInst b) (sysInst (sequence a b)) (nat_le_add_left (sysInst a) (sysInst b) ha hb) w))))))
+theorem sys_loop_words : StmtLoop SysWithSpan
+  by term fun (r : Count) (a : Stmt) (ih : SysWithSpan a) (Z : Prop)
+    (k : IsCount (sysInst (whilenz r a)) -> SysCompiled (whilenz r a) -> Z) =>
+    ih Z (fun (ha : IsCount (sysInst a)) (x : SysCompiled a) =>
+      k (is_succ (addN (sysInst a) w1) (is_add (sysInst a) w1 ha sys_nat1))
+        (fun (h : SysWords (ser (whilenz r a))) (w : SysWord (sysInst (whilenz r a))) =>
+          sys_words_arg w3 r (ser a) h (SysImageWords (compileStmt (whilenz r a)))
+            (fun (hr : SysWord r) (u : SysWords (ser a)) =>
+              (fun (v : SysWord (over (compileStmt a))) =>
+                sys_arm_words r (compileStmt a) (back (sysInst a)) hr w (x u (sys_word_pred (sysInst a) v))
+                  (sys_fields w7 w1 (over (compileStmt a)) zeroN sys_word_7 sys_word_1 v sys_word_zero))
+                (sys_over_word (compileStmt a) ha w))))
+theorem sys_ifz_words : StmtIf SysWithSpan
+  by term fun (r : Count) (a : Stmt) (b : Stmt) (l : SysWithSpan a) (j : SysWithSpan b)
+    (Z : Prop) (k : IsCount (sysInst (ifz r a b)) -> SysCompiled (ifz r a b) -> Z) =>
+    l Z (fun (ha : IsCount (sysInst a)) (x : SysCompiled a) => j Z (fun (hb : IsCount (sysInst b)) (y : SysCompiled b) =>
+      k (is_add (past (compileStmt b)) (sysInst a)
+          (is_succ (addN (sysInst b) w1) (is_add (sysInst b) w1 hb sys_nat1)) ha)
+        (fun (h : SysWords (ser (ifz r a b))) (w : SysWord (sysInst (ifz r a b))) =>
+          sys_words_arg w2 r (catW (ser a) (ser b)) h (SysImageWords (compileStmt (ifz r a b)))
+            (fun (hr : SysWord r) (both : SysWords (catW (ser a) (ser b))) =>
+              sys_words_split (ser a) (ser b) both (SysImageWords (compileStmt (ifz r a b)))
+                (fun (u : SysWords (ser a)) (v : SysWords (ser b)) =>
+                  sys_if_words r (compileStmt a) (compileStmt b) ha hb w (SysImageWords (compileStmt (ifz r a b)))
+                    (fun (pb : SysWord (past (compileStmt b))) (oa : SysWord (over (compileStmt a))) =>
+                      sys_join_words (arm r (compileStmt b) (jmp (over (compileStmt a)))) (compileStmt a)
+                        (sys_arm_words r (compileStmt b) (jmp (over (compileStmt a))) hr pb
+                          (y v (sys_word_pred (sysInst b) (sys_over_word (compileStmt b) hb pb)))
+                          (sys_fields w7 zeroN (over (compileStmt a)) zeroN sys_word_7 sys_word_zero oa sys_word_zero))
+                        (x u (sys_word_pred (sysInst a) oa))))))))
+
+theorem sys_compiled_words : forall (a : Stmt), IsStmt a -> SysCompiled a
+  by term fun (a : Stmt) (h : IsStmt a) => both_right (IsCount (sysInst a)) (SysCompiled a)
+    (h SysWithSpan
+      (fun (b : Basic) => both_intro (IsCount w1) (SysCompiled (basic b)) sys_nat1
+        (fun (v : SysWords (ser (basic b))) (l : SysWord w1) =>
+          sys_single_words (ibasic b) (sys_words_tail zeroN (recordW (encodeB b)) v)))
+      sys_seq_words sys_ifz_words sys_loop_words
+      (fun (d : Code) (hd : Image d) => both_intro (IsCount (span d)) (SysCompiled (asm d)) (image_span d hd)
+        (fun (v : SysWords (ser (asm d))) (l : SysWord (span d)) => sys_image_seen sysRange zeroN d
+          (sys_words_tail (span d) (assemble d) (sys_words_tail w4 (catW (word (span d)) (assemble d)) v)))))
+
+# No extra assumption on raw data, dead arms or branch offsets. The
+# bound is on source length, not on the instruction or serialization size.
+theorem sys_image_words : forall (s : SysSource) (a : Stmt), SysCodes s -> SysParseText s a ->
+    SysInRange s -> SysShort s -> forall (k : Count) (v : Count), WordAt (assemble (compileStmt a)) k v -> SysWord v
+  by term fun (s : SysSource) (a : Stmt) (hs : SysCodes s) (p : SysParseText s a) (fit : SysInRange s)
+    (short : SysShort s) => sys_seen_image sysRange zeroN (compileStmt a)
+      (sys_compiled_words a (sys_parse_source s a hs p (IsStmt a)
+        (fun (t : SysTokens) (lex : SysLex (sysText s) sysNone t) (h : SysParse t a sysNil) =>
+          wire_stmt_is a (sys_parse_wire t a sysNil h)))
+        (sys_serialized_words s a hs p fit) (sys_span_word s a hs p short))
+theorem sys_checked_image : forall (q : Count) (s : SysSource), SysThreshold q -> SysCodes s ->
+    SysChecked q s -> SysShort s -> forall (Z : Prop), (forall (a : Stmt), SysParseText s a ->
+      SysBounds a (sysSize s) -> SysWords (ser a) -> SysWords (assemble (compileStmt a)) -> Z) -> Z
+  by term fun (q : Count) (s : SysSource) (hq : SysThreshold q) (hs : SysCodes s) (ok : SysChecked q s)
+    (short : SysShort s) (Z : Prop) (k : forall (a : Stmt), SysParseText s a -> SysBounds a (sysSize s) ->
+      SysWords (ser a) -> SysWords (assemble (compileStmt a)) -> Z) =>
+    sys_checked_parse q s hq hs ok Z (fun (a : Stmt) (p : SysParseText s a) (fit : SysInRange s) =>
+      k a p (sys_text_bounds s a hs p) (sys_serialized_words s a hs p fit) (sys_image_words s a hs p fit short))
