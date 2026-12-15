@@ -39,7 +39,14 @@ def parse(data):
             if sum(map(len, dependencies)) + len(statement) > 131072:
                 raise ValueError('excessive logical imports')
             prefix = b''.join(b'(' + dep + b') -> ' for dep in dependencies)
-            claims[name] = logical_frame(prefix + statement, b'intro;'*len(dependencies) + proof)
+            induction = re.fullmatch(rb'induction\s+([A-Za-z_]\w*)\s*;\s*(.+)', proof)
+            variable = None
+            if induction:
+                if dependencies:
+                    raise ValueError('induction must precede imports in a separate theorem')
+                variable, proof = induction.groups()
+            claims[name] = logical_frame(prefix + statement, b'intro;'*len(dependencies) + proof,
+                                         variable)
             proved[name] = statement
             continue
         match = re.fullmatch(rb'theorem\s+(\w+)\s*:\s*out([0-9]+)\s*=\s*(.+?)\s+by\s+affine', line)
@@ -81,7 +88,7 @@ def frames(image, claims):
         yield 'affine', name.decode(), header + image + b''.join(struct.pack('<2Q', *t) for t in terms)
 
 
-def logical_frame(statement, proof):
+def logical_frame(statement, proof, variable=None):
     """Intern syntax only. The guest derives all goals and checks all scopes."""
     ops = {b'intro': 0, b'split': 1, b'exact': 2, b'apply': 3, b'cases': 4, b'mp': 5}
     steps = []
@@ -96,8 +103,8 @@ def logical_frame(statement, proof):
             raise ValueError('invalid tactic arguments')
         steps.append((op, *map(int, args), *([0]*(2-arity))))
 
-    tokens = iter(re.findall(rb'->|[A-Za-z_]\w*|\S', statement))
-    look = next(tokens, None)
+    lexemes = re.findall(rb'->|[A-Za-z_]\w*|\S', statement)
+    tokens = look = None
     nodes, addresses = [], {}
     base = 524288 + 2 + 3*len(steps)
 
@@ -106,6 +113,44 @@ def logical_frame(statement, proof):
             addresses[key] = base + 3*len(nodes)
             nodes.append(record)
         return addresses[key]
+
+    def connective(tag, left, right):
+        node = (tag, left, right)
+        return intern(node, node)
+
+    # Holds[X,Y] is conjunction over the concatenation of two ledgers.
+    # Nil is true (an identity implication). The head and unit atoms are
+    # private keys, distinct from both source identifiers and ledger terms.
+    def holds():
+        nonlocal look, found
+        look = next(tokens, None)
+        names = []
+        if look != b']':
+            while True:
+                if not look or not re.fullmatch(rb'[A-Za-z_]\w*', look):
+                    raise ValueError('expected ledger name')
+                names.append(look)
+                look = next(tokens, None)
+                if look != b',':
+                    break
+                look = next(tokens, None)
+        if look != b']':
+            raise ValueError('expected closing ledger bracket')
+        look = next(tokens, None)
+        if mode and variable in names:
+            found = True
+            if names[0] != variable or names.count(variable) != 1:
+                raise ValueError('induct on the first ledger only, without repetitions')
+            if mode == 'nil':
+                names.pop(0)
+        if names:
+            result = intern(tuple(names), (0, 0, 0))
+        else:
+            unit = intern(None, (0, 0, 0))
+            result = connective(1, unit, unit)
+        if mode == 'cons' and names and names[0] == variable:
+            result = connective(2, intern(False, (0, 0, 0)), result)
+        return result
 
     def formula(depth=0, precedence=0):
         nonlocal look
@@ -117,6 +162,8 @@ def logical_frame(statement, proof):
             if look != b')':
                 raise ValueError('expected closing parenthesis')
             look = next(tokens, None)
+        elif token == b'Holds' and look == b'[':
+            left = holds()
         elif token and re.fullmatch(rb'[A-Za-z_]\w*', token):
             left = intern(token, (0, 0, 0))
         else:
@@ -127,13 +174,28 @@ def logical_frame(statement, proof):
                 break
             look = next(tokens, None)
             right = formula(depth+1, tag)
-            node = (tag, left, right)
-            left = intern(node, node)
+            left = connective(tag, left, right)
         return left
 
-    root = formula()
-    if look is not None:
-        raise ValueError('trailing formula tokens')
+    def read(case):
+        nonlocal tokens, look, mode
+        mode = case
+        tokens = iter(lexemes)
+        look = next(tokens, None)
+        result = formula()
+        if look is not None:
+            raise ValueError('trailing formula tokens')
+        return result
+
+    mode, found = None, False
+    root = read(None)
+    if variable:
+        # Structural induction: establish P([]) and P(t) -> P(h :: t).
+        # Both obligations share a native proof stack, not assumptions.
+        empty, successor = read('nil'), read('cons')
+        if not found:
+            raise ValueError('induction variable absent from ledger predicates')
+        root = connective(2, empty, connective(1, root, successor))
     return (struct.pack('<2Q', len(steps), root)
             + b''.join(struct.pack('<3Q', *s) for s in steps)
             + b''.join(struct.pack('<3Q', *n) for n in nodes))

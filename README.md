@@ -155,9 +155,19 @@ the imported proof and its consumer must pass the checker. All goals must be clo
 with no extra steps. Each proof is limited to 8192 steps and formula parsing
 to 128 nested levels.
 
-`examples/ledger.form` proves the propositional parts of claim weakening and
-combination, not the list semantics of Lean's `Ledger`. A proposition name is
-an abstract variable, never an assertion about the accompanying executable.
+### Finite ledger induction
+
+`Holds[X,Y]` means that every proposition in the concatenation of finite
+ledgers X and Y holds. `Holds[]` is true. Start a logical proof with
+`induction X; split;` to prove the empty case and then the step from an
+arbitrary tail to that tail with one fresh proposition prepended. X must
+occur first and only once in every ledger expression mentioning X. Use
+imports in a separate theorem. The Python adapter is trusted to construct
+both obligations and keep the fresh head separate from user identifiers.
+The Form checker verifies both deductions. `examples/ledger.form` proves
+both directions of the append law and uses it to weaken a claim. This is
+a conjunction model, not a translation of Lean's list membership proof.
+Abstract propositions do not assert properties of the executable.
 
 ### Trust boundary
 

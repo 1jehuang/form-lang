@@ -39,12 +39,20 @@ def main(tmp):
     run(sample.replace('preserved', 'double'), 'duplicate theorem')
     run(sample + 'F', 'expected Sys program')
     run((ROOT/'examples/ledger.form').read_text())
+    run('F\ntheorem hidden : Holds[X] by logic induction Y; split', 'absent')
+    run('F\ntheorem twice : Holds[X,X] by logic induction X; split', 'repetitions')
+    run('F\ntheorem middle : Holds[Y,X] by logic induction X; split', 'first ledger')
+    run('F\ntheorem syntax : Holds[X,] by logic intro', 'expected ledger name')
     run('F\ntheorem cycle : A by logic use cycle; exact 1', 'earlier logical theorem')
     run('F\ntheorem bad : A by logic exact 1\ntheorem next : A by logic use bad; exact 1',
         'bad failed')
     run(sample + 'theorem wrong : A by logic use double; exact 1', 'earlier logical theorem')
     run(sample + 'theorem identity : (A -> B) -> A -> B by logic intro; exact 1')
     for claim in (
+        'Holds[X] by logic induction X; split; intro; exact 1; intro; exact 1',
+        'Holds[X] by logic induction X; split; intro; exact 1',
+        'Head -> Holds[X] by logic induction X; split; intro; intro; exact 2; intro; intro; split; exact 2; apply 1; exact 2',
+        'Holds[X] -> Holds[Y] by logic intro; exact 1',
         'A -> B by logic intro; exact 1',
         'A -> A by logic intro',
         'A -> A by logic intro; exact 0',
