@@ -9,7 +9,7 @@ mkdir -p .lake/serverless
 d=$(mktemp -d "$root/.lake/serverless/resident.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 mapfile -t modules < <(awk '$1 == "import" && $2 ~ /^FormLang\./ {print $2}' \
-    scripts/kernel/{Audit,Check,Oracle,Ready}.lean scripts/formboot/Dispatch.lean scripts/serverless/emit.lean | sort -u)
+    scripts/kernel/{Audit,Charges,Check,Invoice,Oracle,Ready}.lean scripts/formboot/Dispatch.lean scripts/serverless/emit.lean | sort -u)
 # The reference publisher seals the exact project lakefile. Extend it only
 # for this development target, retaining the normal build directory.
 cat lakefile.toml - >"$d/resident.toml" <<'TOML'

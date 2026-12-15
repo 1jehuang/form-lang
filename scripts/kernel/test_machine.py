@@ -210,6 +210,9 @@ class Guest(unittest.TestCase):
                     pairs.extend([(intake, records[:2*n]), (intake[:-1], records[:n])])
 
         self.assertEqual(len(pairs), len(cases) + 2)
+        self.check_charges(pairs, mutate=True)
+
+    def check_charges(self, pairs, *, mutate=False):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             cmd = ['lake', 'env', 'lean', '--run', 'scripts/kernel/Charges.lean']
             for i, (rx, expected) in enumerate(pairs):
@@ -220,9 +223,11 @@ class Guest(unittest.TestCase):
             proc = subprocess.run(cmd, cwd=machine.ROOT, capture_output=True, timeout=45)
             self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
 
+            if not mutate:
+                return
             altered = bytearray(pairs[-1][1])
             altered[-1] ^= 1
-            b.write_bytes(altered)
+            cmd[-1].write_bytes(altered)
             proc = subprocess.run(cmd, cwd=machine.ROOT, capture_output=True, timeout=45)
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn(b'projected record mismatch', proc.stderr + proc.stdout)
@@ -304,10 +309,14 @@ class Guest(unittest.TestCase):
             vm = machine.Machine(log, model, ledger)
             cursor, count, rounds = 15, 0, 0
             tags = set()
+            records = bytearray()
 
             def exercise(packets):
                 nonlocal cursor, count, rounds
+                before = len(log.received)
                 replies = vm.batch(packets)
+                # One record per decision, then the 12-byte NEXT marker.
+                records.extend(log.received[before:before + machine.RECORD.size * len(replies)])
                 order = sorted(packets, key=lambda i: (i-cursor-1) % 16)
                 self.assertEqual(list(replies), order)
                 for i, reply in replies.items():
@@ -337,6 +346,7 @@ class Guest(unittest.TestCase):
                 exercise(packets)
             vm.finish()
         self.assertEqual(tags, {0, 1, 2, 3})
+        self.check_charges([(log.sent, records)])
         self.assertEqual(len(log.received), 32 + 35*count + 12*rounds)
         self.assertEqual(log.received[-12:], b'DONE' + struct.pack('<Q', count))
         with tempfile.TemporaryDirectory() as tmp:
@@ -364,7 +374,7 @@ class Guest(unittest.TestCase):
             altered[20+18] ^= 1
             compare(log.sent, altered, b'mismatch at byte 38')
         print(f'{rounds} live rounds, {count} checked replies, {len(log.sent)} RX and '
-              f'{len(log.received)} TX bytes, full Oracle replay and 5 controls', flush=True)
+              f'{len(log.received)} TX bytes, RX ledger, full Oracle replay and 5 controls', flush=True)
 
 
 if __name__ == '__main__':

@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.ServiceResidentRaw
+import FormLang.Architecture.ServiceResidentCharge
 import FormLang.Architecture.ServiceResidentDma
 import FormLang.Architecture.ServiceResidentExamples
 import FormLang.Architecture.ServiceResidentInvoice
