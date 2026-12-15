@@ -351,7 +351,7 @@ private def checkDone (a b : BootSerialReturn.S) (w : XSt) (lsr : Nat → Nat)
 
 -- Materialize each proved-equal view once, not on every byte fetch.
 private def handlerBytes (m : BootByteWalk.Bytes) : IO BootByteWalk.Bytes := do
-  let ranges := [(0x100223,237), (0x100383,138), (0x101010,52)]
+  let ranges := [(0x100223,237), (0x100383,138), (0x10050b,22), (0x101010,52)]
   ranges.foldlM (fun ram (a,n) => pure (shareRange ram a n).val) m
 
 private def checkHandlerFrame (x : XSt) (s : BootSerialReturn.S) : IO Unit := do
@@ -366,6 +366,34 @@ private def checkHandlerFrame (x : XSt) (s : BootSerialReturn.S) : IO Unit := do
 #print axioms ServicePlatformFrontStep.entered
 #print axioms ServicePlatformRouteStep.handler
 #print axioms checkHandlerFrame
+
+open ServicePlatformResetStep in
+private def checkResetCall (job controls : Bool) (m : BootByteWalk.Bytes)
+    (t : BootSerialReturn.S) : IO XSt := do
+  let some u := enter m t | throw (IO.userError "reset CALL refused")
+  let sp := u.r RSP
+  let base := BootTraceSample.physical job
+  unless sp + 24 == t.x.r RSP && u.m.mem sp == 0x100521 && u.m.mem (sp+16) == 0x100307 &&
+      u.r 6 == 1024 && u.r 7 == base / 8 && u.r 2 == 0 do
+    throw (IO.userError "wrong reset stack, count, pointer or charge")
+  if controls then
+    let vector := ServicePlatformStep.put t.x (t.x.r RSP + 120) 128
+    if (enter m {t with x := vector}).isSome || (enter m {t with pc := t.pc+1}).isSome then
+      throw (IO.userError "reset accepted yield vector or wrong row return PC")
+    -- XOR clears incoming RDX. Inject charge immediately before TEST instead.
+    let some s := run m 7 t | throw (IO.userError "classification refused")
+    let charged := {s with x := s.x.set 2 1}
+    let some alt := run m 2 charged | throw (IO.userError "charge branch refused")
+    unless s.pc == 0x1002fd && alt.pc == 0x100310 && (run m 8 charged).isNone do
+      throw (IO.userError "nonzero charge did not leave reset path")
+    for a in [0x100302,0x10050b,0x10050f,0x100513,0x100517,0x10051c,0x10051d] do
+      let bad := fun j => if j == a then m j ^^^ 1 else m j
+      if (enter bad t).isSome then throw (IO.userError s!"reset accepted corrupt byte at {a}")
+  return u
+
+#print axioms ServicePlatformResetStep.entered
+#print axioms ServicePlatformExitReplay.linked_eq
+#print axioms checkResetCall
 
 -- Continue the same polling stream from the live interrupt. As for A,
 -- reset and dispatch are word projections, not a replay of quota hooks.
@@ -392,7 +420,8 @@ private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
     if (ServicePlatformExitFuel.attempt poll m fuel s).isSome then throw (IO.userError s!"B row accepted {fuel}")
   if controls && (ServicePlatformExitFuel.attempt (fun _ => 0) m n s).isSome then
     throw (IO.userError "busy B row returned")
-  let some w := ServicePlatformExitReplay.runAt true t | throw (IO.userError "B reset or dispatch refused")
+  let _ ← checkResetCall true controls m t
+  let some w := ServicePlatformExitReplay.linked true m t | throw (IO.userError "B reset or dispatch refused")
   unless w.m.cr3 == 0x10d000 && w.r RSP == 0x116f50 && w.m.mem 0x116f48 == 0x100326 &&
       w.m.mem 0x109000 == 0 && w.m.mem 0x113000 == 0 && w.m.mem BootInterrupt.current == 0x113000 &&
       w.m.mem 0x101130 == 0 && w.r 0 == 0 && w.zf && BootCallSite.service.donePC == 0x101044 do
@@ -569,10 +598,10 @@ private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls
 -- Modeled word execution only, not physical hardware or the quota hook.
 private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
     (scratch : FormLang.Sys.X86Trap.St) (warm : Bool) (period : Nat) : IO Unit := do
-  let some w := ServicePlatformExitReplay.run t | throw (IO.userError "A reset or dispatch refused")
+  let entry ← checkResetCall false warm m t
+  let some w := ServicePlatformExitReplay.linked false m t | throw (IO.userError "A reset or dispatch refused")
   let w := (shareResetB w).val
   -- Reset's fifth push saves R14 inside mutable stack scratch, not in the frame.
-  let entry := ServicePlatformExitReport.entry t
   let some (pc, pre) := Carve.Low.run 4 Scrub.reset 0 entry | throw (IO.userError "reset saves refused")
   let some (_, saved) := Carve.Low.run 1 Scrub.reset pc pre | throw (IO.userError "reset R14 save refused")
   let old := BootByteWalk.word m 0x10cf10
