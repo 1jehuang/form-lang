@@ -1,0 +1,63 @@
+import StageSetup
+import SelfHostSpec
+
+# Start at the exact machine state supplied by the caller. No initialized
+# register, singleton memory bank, source termination, or output separation
+# hypothesis is needed. IsStmt suffices even before wire admissibility.
+
+def Rule_move_eval : Prop := forall (a : Stmt) (src : Count) (dst : Count) (s : MSt) (Q : PostS),
+    IsStmt a -> IsCount src -> IsCount dst -> At (mem s) src (ser a) ->
+    Rg s w1 (ahead src (ser a)) -> Rg s w2 (pc (sizeI a)) ->
+    (forall (t : MSt), At (mem t) dst (assemble (compileStmt a)) -> Q t) -> Runs (moveCode src dst) s Q
+theorem cut_move_eval : CutS -> Rule_move_eval
+  by term fun (u : CutS) => u Rule_move_eval move_eval
+
+def Rule_scan_run : Prop := forall (a : Stmt), IsStmt a -> forall (m : Regs) (p : Count), At m p (ser a) ->
+    ScanRun m p (ahead p (ser a)) (pc (sizeI a))
+theorem cut_scan_run : CutS -> Rule_scan_run
+  by term fun (u : CutS) => u Rule_scan_run scan_run
+
+theorem stage1_eval : forall (src : Count) (dst : Count) (a : Stmt) (s : MSt) (Q : PostS),
+    IsCount src -> IsCount dst -> IsStmt a -> InputAt src a s ->
+    (forall (t : MSt), OutputAt dst a t -> Q t) -> Runs (stage1 src dst) s Q
+  by term fun (src : Count) (dst : Count) (a : Stmt) (s : MSt) (Q : PostS)
+    (hs : IsCount src) (hd : IsCount dst) (ha : IsStmt a) (hin : InputAt src a s)
+    (k : forall (t : MSt), OutputAt dst a t -> Q t) =>
+    cut_seq_li (count_cut src hs) s w1 src (sequence scan (moveCode src dst)) Q
+      (fun (u : MSt) (rp : Rg u w1 src) (f : Spare w1 s u) (g : RM s u) =>
+        run_seq scan (moveCode src dst) u Q
+          (cut_scan_eval (count_cut src hs) (mem s) src (ahead src (ser a)) (pc (sizeI a)) u (NextS (moveCode src dst) Q)
+            (cut_scan_run (count_cut src hs) a ha (mem s) src hin) g (eta_rg u w1 src hs rp)
+            (fun (v : MSt) (j : ScanFrame u v) (l : RM u v) (end : Rg v w1 (ahead src (ser a))) (n : Rg v w2 (pc (sizeI a))) =>
+              cut_move_eval (count_cut src hs) a src dst v Q ha hs hd
+                (carry_at (mem s) (mem v) src (ser a) (rm_comp s u v g l) hin) end n k)))
+
+# Build retains the original Eval witness, including its actual cost vector.
+theorem stage1_build : forall (src : Count) (dst : Count), IsCount src -> IsCount dst ->
+    forall (a : Stmt), IsStmt a -> forall (s : MSt), InputAt src a s -> Build dst (stage1 src dst) a s
+  by term fun (src : Count) (dst : Count) (hs : IsCount src) (hd : IsCount dst)
+    (a : Stmt) (ha : IsStmt a) (s : MSt) (hin : InputAt src a s) =>
+    stage1_eval src dst a s (OutputAt dst a) hs hd ha hin (fun (t : MSt) (out : OutputAt dst a t) => out)
+
+theorem stage1_spec : forall (src : Count) (dst : Count), IsCount src -> IsCount dst ->
+    CompilerSpec src dst (stage1 src dst)
+  by term fun (src : Count) (dst : Count) (hs : IsCount src) (hd : IsCount dst)
+    (a : Stmt) (ha : WireStmt a) => stage1_build src dst hs hd a (wire_stmt_is a ha)
+
+# The relational ABI names the standard addresses without reducing
+# Church numerals 0x100000 and 0x200000 to millions of successors.
+theorem stage_power : forall (k : Count) (x : Count), PowTwo k x -> IsCount x
+  by term fun (k : Count) (x : Count) (h : PowTwo k x) =>
+    h (fun (i : Count) (a : Count) => IsCount a) sn1 (fun (i : Count) (a : Count) (ha : IsCount a) =>
+      is_add a a ha ha)
+theorem abi_src : forall (src : Count) (dst : Count), HostABI src dst -> IsCount src
+  by term fun (src : Count) (dst : Count) (h : HostABI src dst) =>
+    stage_power (timesI w5 w4) src
+      (both_left (PowTwo (timesI w5 w4) src) (PowTwo (succN (timesI w5 w4)) dst) h)
+theorem abi_dst : forall (src : Count) (dst : Count), HostABI src dst -> IsCount dst
+  by term fun (src : Count) (dst : Count) (h : HostABI src dst) =>
+    stage_power (succN (timesI w5 w4)) dst
+      (both_right (PowTwo (timesI w5 w4) src) (PowTwo (succN (timesI w5 w4)) dst) h)
+theorem stage1_abi_spec : forall (src : Count) (dst : Count), HostABI src dst -> CompilerSpec src dst (stage1 src dst)
+  by term fun (src : Count) (dst : Count) (h : HostABI src dst) =>
+    stage1_spec src dst (abi_src src dst h) (abi_dst src dst h)
