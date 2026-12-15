@@ -1,5 +1,7 @@
 import FormLang.Architecture.ServicePlatformSerial
-import FormLang.Architecture.ServicePlatformSettleStart
+import FormLang.Architecture.ServicePlatformSettleDecision
+import FormLang.Architecture.ServicePlatformSettleBytes
+import FormLang.Architecture.ServicePlatformSettlePeer
 
 /-! The two computed guards and their actual rows in a finite execution.
     Keep the prior reporting subtotal comparable by adding the guards separately. -/
@@ -29,9 +31,11 @@ theorem handlers (h : ServicePlatform.Handoff initial ram)
       ServicePlatformFinalRun.run ram scratch gf lsr s last t f n g l = some r ∧
       ServicePlatformSettleStart.Trace lsr m a r.first n false y ∧
       ServicePlatformSettleStart.Trace (fun q => lsr (r.first.reads + q)) p d r.second l true z ∧
+      ServicePlatformSettleDecision.Text ram (ServicePlatformInitABI.back y) ∧
+      ServicePlatformSettleDecision.Text ram (ServicePlatformInitABI.back z) ∧
       (∀ rs, ServicePlatformFinalAccounts.Closed r.first y (ServicePlatformExitReport.entry r.second) z rs) ∧
       ServicePlatformDoneStep.Path lsr (ServicePlatformDoneLive.start r) u i := by
-  obtain ⟨good,same,p,y,j,r,_,d,_,_,rfl,rfl,rfl,rfl,rfl⟩ :=
+  obtain ⟨good,same,p,y,j,r,start,d,_,_,rfl,rfl,rfl,rfl,rfl⟩ :=
     ServicePlatformSerialSafety.recover h ServiceModeSwitch.witness ServiceResume.silent ok
   have endRun := d.prior.exact 60 p.a.m 62 p.d.m
   rw [ite_eq_left (And.intro rfl ⟨rfl,rfl,rfl⟩)] at endRun
@@ -39,7 +43,7 @@ theorem handlers (h : ServicePlatform.Handoff initial ram)
   obtain ⟨e,c⟩ := ServicePlatformSerialTransfer.cut endRun d.out.trace agree
   have bound : r.first.reads + r.second.reads ≤ u.reads :=
     (ServicePlatformSerialSuffix.bounds c).1
-  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,ca,pa,ga,a,cb,pb,gb,b,_⟩ := d.prior.chain
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,entry,ca,pa,ga,a,cb,pb,gb,b,_⟩ := d.prior.chain
   have cert := Backend.X64StagedPolicy.staged_certificate
     Backend.X64ShippedPaired.staged_paired Backend.X64ShippedAccept.staged_receipt
   have wa := Guest.Low.Wrapper.survivor (ServiceCertificate.inputs cert .a)
@@ -58,7 +62,12 @@ theorem handlers (h : ServicePlatform.Handoff initial ram)
   have right := ServicePlatformSettleStart.trace rb (ServicePlatformFinalTail.input gb b) gb.text gb.sample
       (ServicePlatformSettleWarm.warm true _) (ServicePlatformSettleEvent.words gb.normal wb)
       fb b.retired.paid
-  exact ⟨r,_,_,_,_,_,_,e,left,right,fun regs => b.close a regs,c⟩
+  have first := ServicePlatformSettleBytes.kept h start ca pa entry.restore
+    (ts := ServicePlatformDma.roots s) (fun _ hj => ServicePlatformDma.inside _ _ _ hj) ga
+  have second := ServicePlatformSettlePeer.kept ga a pb gb
+  exact ⟨r,_,_,_,_,_,_,e,left,right,ServicePlatformSettleCode.text h left first,
+    ServicePlatformSettleCode.text h right (fun j lo hi => (second j lo hi).trans (first j lo hi)),
+    fun regs => b.close a regs,c⟩
 
 theorem paths (h : ServicePlatform.Handoff initial ram)
     (ok : run ram scratch gf lsr s last t f n g l i = some (u,rs)) :
@@ -67,7 +76,7 @@ theorem paths (h : ServicePlatform.Handoff initial ram)
       Routed lsr m a r.first n false ∧
       Routed (fun q => lsr (r.first.reads + q)) p d r.second l true ∧
       ServicePlatformDoneStep.Path lsr (ServicePlatformDoneLive.start r) u i := by
-  obtain ⟨r,_,_,_,_,_,_,e,a,b,_,c⟩ := handlers h ok
+  obtain ⟨r,_,_,_,_,_,_,e,a,b,_,_,_,c⟩ := handlers h ok
   exact ⟨r,_,_,_,_,e,a.route,b.route,c⟩
 
 def subtotal (k n l i : Nat) := ServicePlatformFinal.total k n l + i + 2*11
