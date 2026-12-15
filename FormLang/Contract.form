@@ -1,0 +1,85 @@
+import Claims
+import Refine
+
+# A foreign layer has an opaque identity, an abstraction and a code map.
+# Its statement is exactness for each operation, NOT a postulate that the
+# map is correct. A client may obtain it from a named entry, from several
+# premises, or from a proof with an empty ledger.
+def Contract : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type),
+    C -> (C -> C -> C) -> (T -> S) -> (O -> Prog L T) -> (O -> Step S C) -> (L -> Step T C) -> Prop :=
+  fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) =>
+    Exact O S L T C abs code upper (exec L T C zero add lower)
+
+# The foreign name must entail this particular contract. Having any old
+# member of the ledger, or knowing a name without its statement, won't do.
+theorem contract_assumption : forall (A : Type) (stmt : A -> Prop) (name : A) (P : Prop),
+    (stmt name -> P) -> Claim A stmt (ledgerCons A name (ledgerNil A)) P
+  by term fun (A : Type) (stmt : A -> Prop) (name : A) (P : Prop) (entails : stmt name -> P)
+    (holds : LedgerHolds A stmt (ledgerCons A name (ledgerNil A))) =>
+    entails (holds name (ledger_mem_head A name (ledgerNil A)))
+
+# Contract.toImpl / compile_sim: preserve the very same assumptions when
+# lifting operation-wise exactness to the actual compiler, not an arbitrary
+# program transformer. Compiles requires the structural fold law.
+theorem contract_compile : forall (A : Type) (stmt : A -> Prop) (xs : Ledger A)
+    (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (abs : T -> S) (code : O -> Prog L T) (upper : O -> Step S C) (lower : L -> Step T C),
+    Claim A stmt xs (Contract O S L T C zero add abs code upper lower) ->
+    Claim A stmt xs (Compiles O S L T C abs (compile O S L T abs code)
+      (exec O S C zero add upper) (exec L T C zero add lower))
+  by term fun (A : Type) (stmt : A -> Prop) (xs : Ledger A)
+    (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (abs : T -> S) (code : O -> Prog L T) (upper : O -> Step S C) (lower : L -> Step T C)
+    (h : Claim A stmt xs (Contract O S L T C zero add abs code upper lower))
+    (holds : LedgerHolds A stmt xs) =>
+    compile_sim O S L T C zero add abs code upper lower (h holds)
+
+# The emitter is independent of the exactness proof, so the conclusion
+# needs no second copy of that proof. It covers every concrete input t.
+theorem contract_cost : forall (A : Type) (stmt : A -> Prop) (xs : Ledger A)
+    (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (abs : T -> S) (code : O -> Prog L T) (upper : O -> Step S C) (lower : L -> Step T C),
+    Claim A stmt xs (Contract O S L T C zero add abs code upper lower) ->
+    forall (p : Prog O S), Built O S p -> Claim A stmt xs (forall (t : T),
+      Eq C (cost T C (exec L T C zero add lower (compile O S L T abs code p)) t)
+           (cost S C (exec O S C zero add upper p) (abs t)))
+  by term fun (A : Type) (stmt : A -> Prop) (xs : Ledger A)
+    (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (abs : T -> S) (code : O -> Prog L T) (upper : O -> Step S C) (lower : L -> Step T C)
+    (h : Claim A stmt xs (Contract O S L T C zero add abs code upper lower))
+    (p : Prog O S) (built : Built O S p) (holds : LedgerHolds A stmt xs) =>
+    cost_compile O S L T C abs (compile O S L T abs code)
+      (exec O S C zero add upper) (exec L T C zero add lower)
+      (contract_compile A stmt xs O S L T C zero add abs code upper lower h holds) p built
+
+# Compose two foreign implementations using the *compiled* intermediate
+# operation code. Both ledgers remain in the conclusion. Only the left list
+# needs induction evidence for splitting membership of the concatenation.
+theorem contract_compose : forall (A : Type) (stmt : A -> Prop) (xs : Ledger A) (ys : Ledger A)
+    (O : Type) (S : Type) (L : Type) (T : Type) (M : Type) (U : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (beta : U -> T)
+    (code : O -> Prog L T) (emit : L -> Prog M U)
+    (upper : O -> Step S C) (middle : L -> Step T C) (lower : M -> Step U C),
+    IsLedger A xs -> (forall (o : O), FoldRel L T (code o)) ->
+    Claim A stmt xs (Contract O S L T C zero add abs code upper middle) ->
+    Claim A stmt ys (Contract L T M U C zero add beta emit middle lower) ->
+    Claim A stmt (ledgerAppend A xs ys) (Contract O S M U C zero add
+      (fun (u : U) => abs (beta u)) (fun (o : O) => compile L T M U beta emit (code o)) upper lower)
+  by term fun (A : Type) (stmt : A -> Prop) (xs : Ledger A) (ys : Ledger A)
+    (O : Type) (S : Type) (L : Type) (T : Type) (M : Type) (U : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (beta : U -> T)
+    (code : O -> Prog L T) (emit : L -> Prog M U)
+    (upper : O -> Step S C) (middle : L -> Step T C) (lower : M -> Step U C)
+    (gen : IsLedger A xs) (ok : forall (o : O), FoldRel L T (code o))
+    (first : Claim A stmt xs (Contract O S L T C zero add abs code upper middle))
+    (second : Claim A stmt ys (Contract L T M U C zero add beta emit middle lower))
+    (holds : LedgerHolds A stmt (ledgerAppend A xs ys)) =>
+    ledger_holds_append_split A stmt xs ys gen holds
+      (Contract O S M U C zero add (fun (u : U) => abs (beta u))
+        (fun (o : O) => compile L T M U beta emit (code o)) upper lower)
+      (fun (hx : LedgerHolds A stmt xs) (hy : LedgerHolds A stmt ys) =>
+        impl_comp O S L T M U C abs beta code (compile L T M U beta emit) upper
+          (exec L T C zero add middle) (exec M U C zero add lower) ok (first hx)
+          (contract_compile A stmt ys L T M U C zero add beta emit middle lower second hy))
