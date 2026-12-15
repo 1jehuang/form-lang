@@ -344,8 +344,8 @@ or one continuous instruction trace through reset, firmware and interrupts.
    `(1,1)` to `(1,255)`. [Final.execute](../FormLang/Architecture/ServicePlatformFinal.lean)
    connects B's modeled INT 129 and receipt, reset and 21-step dispatch.
    The two private arenas are clear and both job slots inactive. This is
-   not a full CPU scrub. The quota ABI proofs use the same two reset endpoints
-   but do not establish execution of the quota hooks by the loaded image.
+   not a full CPU scrub. In this earlier trace the quota ABI proofs use the
+   same two reset endpoints without executing the quota hooks.
 
    [Terminal.execute](../FormLang/Architecture/ServicePlatformTerminal.lean)
    follows the DONE loop to the debug OUT. HLT is a separate fallthrough.
@@ -358,6 +358,20 @@ or one continuous instruction trace through reset, firmware and interrupts.
    call setups, giving `k + 24568 + 3*j`. Neither subtotal bounds continuous
    execution or elapsed time. Delivery, other supervisor transitions and quota hooks remain
    outside this subtotal. The paired reference trace has a different scope.
+
+   The [paid trace](../FormLang/Architecture/ServicePlatformPaidTerminal.lean)
+   instead runs the linked quota hooks after each reset, checks all 1,024
+   cleared words, and uses each actual dispatch result for the next stage.
+   Under the same handoff, [PaidSerial.execute](../FormLang/Architecture/ServicePlatformPaidSerial.lean)
+   fixes one launch with `k ≤ 829`. Acceptance by a finite poll limit requires
+   and suffices that the DMA schedule has length `k + 49` and the stream
+   contains at least 119 ready samples within that limit. No later progress
+   is required. [PaidSafety.safe](../FormLang/Architecture/ServicePlatformPaidSafety.lean)
+   proves the replies, release of 42 and 255, both closed quota rows and the
+   exact subtotal `26858 + 3*j` for the two normalized exit handlers and DONE
+   through OUT. This subtotal alone is at least 27,215. It excludes boot,
+   delivery, yields, switching, guests and HLT. This is still a warm word
+   model with linked handler snapshots, not a continuous physical execution.
 
    [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
    reindexes the supervisor tables in `[0x103000,0x106000)` because the
@@ -378,7 +392,8 @@ or one continuous instruction trace through reset, firmware and interrupts.
    preserves the selector, reservation words and ledger through both yields.
    [ServiceAccounts.close](../FormLang/Architecture/ServiceAccounts.lean)
    uses that ledger at guest A's entry for both retirements and rejects stale
-   replay for both jobs. Retirement still uses projected quota ABI entries.
+   replay for both jobs. This separate loader trace still
+   uses projected quota ABI entries.
 
    `staged_result` bounds `p.counted + 44` including both yield dispatches by
    `23019 + 2*rowBound B` (24,855 steps for `B = 1`). `Started.cost` adds
@@ -442,7 +457,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 18:06 UTC development check passed 1,800 SERVICE proof
+The December 15, 2026 18:59 UTC development check passed 1,975 SERVICE proof
 roots, 9,476 pilot declarations across 246 modules and 6,604 resident
 declarations across 123 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
@@ -491,7 +506,10 @@ bytes. The staged checks included the interrupt prologue and nested reset
 setup. CS, stack, root, timer, vector, opcode, status and value mutations
 exercised rejection paths.
 The final OUT was observed after 218 or 263 DONE steps with 119 or 238
-cumulative reads. The production Lean build completed 1,856 jobs.
+cumulative reads. On the cold, always-ready pair, the two paid handlers
+and DONE took 13,498 + 13,499 + 218 = 27,215 modeled instructions. Both
+rows read back as `[257,0,1,0,0,0,0]`. The production Lean build completed
+2,004 jobs.
 The separate TCG pilot
 matched four complete and six refused UART captures, including 385 output
 mutation controls. This check did not repeat the paired KVM run or qualify

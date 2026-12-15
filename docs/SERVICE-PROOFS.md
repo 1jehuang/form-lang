@@ -586,11 +586,35 @@ are zero, both slots inactive and user tables intact. Both quota rows satisfy
 preserves these memory and quota properties at every successful DONE prefix
 even with a different polling oracle. It does not require that oracle to progress.
 
+[PaidSerial.execute](../FormLang/Architecture/ServicePlatformPaidSerial.lean)
+removes the progress premise for bounded acceptance. One launch under
+`Handoff` fixes `k ≤ 829` for all schedules and status streams. Acceptance
+by the poll limit is equivalent to schedule length `k + 49` and at least
+119 ready samples before that limit. For any successful run,
+[PaidSafety.safe](../FormLang/Architecture/ServicePlatformPaidSafety.lean)
+gives `n + l + i = 26858 + 3 * reads ≥ 27215`, counting only the two
+normalized exit handlers and DONE through OUT. [PaidPrice.native](../FormLang/Architecture/ServicePlatformPaidPrice.lean)
+counts 140 finish and 61 stale-reserve steps before their RETs. With both
+RETs settlement costs 1,258 / 1,259 steps, dispatch 31 / 30, and each
+handler 12,627 plus its own receipt row. This excludes boot, delivery,
+yields, switching, guest execution and HLT.
+
+[PaidLog.total](../FormLang/Architecture/ServicePlatformPaidLog.lean)
+counts the polls, 119 wire writes and one debug OUT.
+[PaidReply.native](../FormLang/Architecture/ServicePlatformPaidReply.lean)
+binds the released answers to the original requests. Strict DONE prefixes
+cannot release them, and [PaidCuts.every](../FormLang/Architecture/ServicePlatformPaidCuts.lean)
+covers stalled prefixes even without eventual readiness.
+[PaidDma.witness](../FormLang/Architecture/ServicePlatformPaidDma.lean)
+constructs its handoff, changes exterior byte `0x800000` from zero to
+`0xa5` and retains both `Held` and `NoReplay` results through OUT.
+
 **Observed fixture.** In the [staged witness](../scripts/proof-witness/Check.lean),
 only the cold, always-ready pair takes this path. From `0x100521`, `checkSettle`
 observed 1258 / 1259 steps (A / B), then `checkRetire` observed 31 / 30 more
 through dispatch. The fixture checks both quota rows after each dispatch and
-passes the resulting CPUs to B and DONE. These are modeled steps, not a
+passes the resulting CPUs to B and DONE. The witness matched the minimum
+13,498 + 13,499 + 218 = 27,215. These are modeled steps, not a
 continuous physical execution or a timing guarantee.
 
 ### Separate loader and interrupt projections
