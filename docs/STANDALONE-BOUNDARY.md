@@ -8,7 +8,10 @@ identity, durable state, launch and response acceptance. Neither the native
 `form.so` differential harness nor the host `formcheck` is the guest.
 
 A separate [mailbox pilot](SERVICE-PILOT.md) tests post-boot serial requests
-and arena reuse under TCG. It does not change or qualify this paired image.
+and arena reuse under TCG. The [resident kernel](RESIDENT.md) now handles
+new batches after boot on a fixed ELF, including stale requests, probe faults,
+slot reuse and clean shutdown. Both are distinct from the paired image.
+The resident still depends on host authentication and durable reservations.
 
 ## Offline regression
 
@@ -94,7 +97,7 @@ looking only at sections flagged executable misses the terminal path.
    peer must return 255. A missing receipt is not a refund. A host accepting
    multiple calls is not evidence for multiple requests per guest lifetime.
 
-## Minimum change for a persistent standalone service (open)
+## Minimum change for a persistent standalone paired service (open)
 
 * Specify a loader/platform contract and a real bounded receive/transmit
   interface, including authentication, ownership, framing, backpressure,
@@ -111,8 +114,9 @@ looking only at sections flagged executable misses the terminal path.
   reboot. Reserve fatal-stop handling for actual fatal errors.
 * Recheck linked bytes and prove invariants across arbitrary iterations,
   including interrupts, stale inputs, isolation and bounded resource use.
-  A future integration test should submit distinct requests, a stale replay
-  and a fault followed by slot reuse in **one** boot with no host repatching.
+  The resident regression exercises distinct requests, a stale replay and
+  startup fault recovery in **one** boot with no host repatching. This does
+  not establish the same guarantee for the paired service.
 
 This regression is observation, not a proof of execution or absence of all
 external assumptions. For example, `KBootPages.linked_no_cross` constrains

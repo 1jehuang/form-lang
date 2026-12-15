@@ -1,0 +1,214 @@
+# Resident Form kernel
+
+**Development and public test inputs only.** One fixed x86-64 guest takes
+new requests after boot, maintains up to 16 logical accounts, and returns to
+intake after each batch. The host does not patch the guest or reboot it for
+each request. There is one CPU and one reused CPL3 worker arena, not 16
+simultaneous address spaces. The workload is the bounded byte accumulator,
+not arbitrary native code, a POSIX host or a general-purpose OS.
+
+This is the resident service path. The [paired image](SERVERLESS.md) still
+serves two preloaded jobs. Its [standalone boundary](STANDALONE-BOUNDARY.md)
+and its release restrictions have not changed. A freestanding resident guest
+does **not** make client identity, durable state or launch independent of the
+supervisor.
+
+## Reproduce
+
+Run in the checkout as an unprivileged user on a trusted Linux x86-64 host.
+Use the repository Lean toolchain, GNU binutils and the matching C toolchain,
+Python 3 with SQLite, procfs, pidfds, sealable memory files, `prlimit` and QEMU
+system x86-64. The optical tests additionally require GRUB for BIOS and EFI,
+xorriso, mtools, SeaBIOS and OVMF. See [media](../scripts/kernel/MEDIA.md)
+and [runtime dependencies](../scripts/kernel/PACKAGE.md). Run the shared
+builds in order, not concurrently.
+
+```sh
+export PATH="$HOME/.elan/bin:$PATH"
+scripts/kernel/build.sh                # enough for the CLI example below
+scripts/check-resident.sh              # rebuild + guest, accounts, sockets, package and media
+scripts/check-serverless.sh            # wider regression, includes check-resident.sh
+scripts/check-kvm.sh                   # separate strict KVM gate, no fallback
+python3 -B scripts/kernel/measure.py   # separate TCG calibration with plugin headers
+```
+
+The last two commands require their own prerequisites. Neither is needed
+for the ordinary CLI example. For proofs without booting, run
+`scripts/check-service-proofs.sh`. The resident audit rejects missing sources
+in its declared module families, stale modules and axioms other than
+`propext`, `Classical.choice` and `Quot.sound`, including in private helpers.
+
+The build links the generated selector, invocation, dispatch and reset with
+the boot/trap assembly and freestanding controller. It checks every byte of
+the resulting 105,928-byte `.lake/serverless/resident.elf` against the Lean
+witness, SHA-256 `17ce873b23954fc84ccaee22c720238dc7941182c6dbccd36665accbd8a8b657`.
+It also builds the independent streaming Lean checker at
+`.lake/build/bin/residentCheck`. An image mismatch is a failed build. Do not
+regenerate a witness to silence a failure. The optical test packages the
+same ELF into `.lake/serverless/resident.iso`. No step installs a service,
+changes firmware or authorizes a release.
+
+## Try two disposable accounts
+
+This runs three submissions in one guest, then starts a new guest against
+one account to demonstrate recovery. It creates a private scratch directory
+and prints its path. Both databases and anchors here are disposable and
+share a filesystem. **This example cannot prevent rollback of both stores.**
+
+```bash
+(
+set -euo pipefail
+umask 077
+private=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/resident.XXXXXXXX")
+export FORM_ANCHOR_ROOT="$private/anchors"
+mkdir -m 700 "$FORM_ANCHOR_ROOT" "$private/accounts"
+for slot in 0 1; do
+  python3 -B scripts/serverless/ingress.py "$private/accounts/$slot.db" --init-fuel 32
+done
+python3 -B scripts/kernel/service.py "$private/accounts/0.db" "$private/accounts/1.db" <<'JSON'
+[{"epoch":0,"input":41,"program":"01"},{"epoch":0,"input":0,"program":"02"}]
+[{"epoch":0,"input":41,"program":"01"},{"epoch":1,"cancel":true}]
+[{"epoch":1,"input":7,"program":"ff0102"},null]
+JSON
+python3 -B scripts/kernel/service.py "$private/accounts/0.db" <<'JSON'
+[{"epoch":1,"input":7,"program":"ff0102"}]
+[{"epoch":2,"input":255,"program":"01"}]
+JSON
+printf 'Demo state only: %s\n' "$private"
+)
+```
+
+Expected statuses in slot order:
+
+| Boot and line | Slot 0 | Slot 1 |
+| --- | --- | --- |
+| First, 1 | result 42 | result 255 |
+| First, 2 | rejected (spent epoch) | cancelled |
+| First, 3 | invalid (all three bytes charged) | no submission |
+| Restart, 1 | rejected (spent epoch) | not opened |
+| Restart, 2 | result 0 | not opened |
+
+The final epoch/fuel pairs are `3/27` and `2/31`. Use only fresh scratch
+accounts in this example. Never reinitialize real state to resolve a mismatch.
+
+## Interfaces and failed submissions
+
+- **Trusted driver:** `service.py DB [DB ...]` takes one newline-terminated
+  JSON array per line (16,384 bytes including newline), one item per path in
+  command-line order. A missing submission is `null`. The supervisor, never
+  the client, chooses the paths. EOF requests a drain. A new process opens
+  fresh guest memory from the durable balances, not from a VM checkpoint.
+- **Client ingress:** `serve.py PRIVATE_ROOT UID [UID ...]` expects a trusted
+  supervisor to pass a prebound Linux `AF_UNIX/SOCK_SEQPACKET` listener on fd 0
+  with a bounded backlog and access controls. It does not bind a public port.
+  The connection credential selects a pre-provisioned `PRIVATE_ROOT/UID.db`.
+  Require distinct stable UIDs, no delegation of connected sockets, protected
+  service paths and one writer. The peer sends one ASCII JSON record of at
+  most 1,024 bytes and keeps its write side open for one best-effort reply.
+- **Commands:** `{"epoch":0,"input":41,"program":"01"}` takes an unsigned byte
+  and 0 to 256 hex-encoded bytes: `00` no-op, `01` increment, `02` decrement,
+  wrapping modulo 256. Other opcodes stop with `invalid`, not a refund.
+  `{"epoch":1,"cancel":true}` spends that unused epoch without spending fuel,
+  not an interrupt of a running job. Epochs start at 0, must match exactly,
+  and cannot advance past 2^64 − 1. The socket additionally accepts `bitset`
+  (0 to 255 bits) and `hamming` (two equal-length hex strings up to 31 bytes
+  each). Those translate to guest programs with one instruction per bit.
+- **Backpressure:** up to 32 accepted clients, at most floor(32 / account
+  count) per UID and one ready record per slot per turn. The 2 s selection
+  deadline is checked between batches. A second record or EOF observed before
+  submission rejects the request. Later abandonment can suppress the reply,
+  never cancel a shared batch. SIGTERM, SIGINT or 50 minutes stops admission,
+  finishes the active batch and drops queued clients. The separate guardian
+  lease is one hour. Host transaction timeouts are not guest timing proofs.
+
+### Charge before service
+
+Keep `FORM_ANCHOR_ROOT` on independently protected, durable, nonrollback
+storage outside account restores. Keep path names, lock files and the service
+identity stable. Permissions alone do not provide this property. Each granted
+request consumes one epoch and one rate token, even if cancelled or empty.
+Fuel is the full byte length. A malformed envelope, old epoch, insufficient
+balance or failed rate check is not a paid job.
+
+The service locks its lanes for the VM lifetime. For each admitted owner it
+publishes an old/new anchor, commits SQLite, then settles and syncs the new
+anchor. It sends **no** batch to the guest before all accepted reservations
+have settled. A batch is not atomic across owners. A crash can leave some
+accounts charged and nobody answered. Recovery accepts only a database state
+matching an authorized endpoint, including lane identity, balance and rate
+state. A mismatch needs offline restoration of the matching database. An
+uncertain protocol or storage result poisons the session. Losing a reply does
+not mean retrying its epoch is safe or that it can be executed twice.
+
+The real implementation assumes local locking, durable atomic publication,
+correct digest comparisons and faithful host time samples. The rate bound is
+8 + floor(d / 1,000,000,000) grants per settled owner slice when all later
+charged samples stay within d nanoseconds above the first charged sample.
+Backward steps do not mint credit. Endpoint samples alone are insufficient.
+Rolling back both stores defeats the guarantee. See
+[anchor.py](../scripts/serverless/anchor.py) and
+[KResidentRate](../FormLang/Sys/KResidentRate.lean).
+
+## What the proof covers
+
+Start with [ServiceResidentProgress](../FormLang/Architecture/ServiceResidentProgress.lean)
+(namespace `FormLang.Architecture.ServiceResident`),
+[Online](../FormLang/Architecture/ServiceResidentOnline.lean),
+[Execution](../FormLang/Architecture/ServiceResident.lean) and the
+[axiom gate](../scripts/kernel/Audit.lean). These are proofs for a fixed image
+and specified interfaces, not statistical properties of the tests.
+
+| Scope | Result and premises |
+| --- | --- |
+| Boot and reuse | `Startup.boot` threads one load through the initial reset, disabled peer, invalid-instruction and timer probes into service. `serve` realizes any valid header and finite list of bounded offers with sequence room. `Online.respond` extends the current state without a future transcript or a stop. |
+| Fair service | Each valid batch has up to 16 unique owner slots. Each gets a physical publication cut in its own batch, including refusals. The cyclic cursor survives turns. `Execution.at_submission` distinguishes repetitions of an identical packet. No external backlog, duration or unbounded arrival guarantee. |
+| Replies and charges | The input-only offers, whole-stream oracle and incremental predictor agree. The slot, nonce, sequence, result and post-account match before a 17-byte ACK. The host checks every 35-byte record and the NEXT/DONE count. A normal stop also requires EOF and the clean guest exit. Nonce generation and transport fidelity are external. |
+| Isolation and failure | `Execution.at_paid` covers the selected job, live guest instruction and attempted operand boundaries, zero, one or two modeled timer interruptions and return. A third delivered tick can instead retire it before publication with its debit intact **until** the terminal wipe. This is not a refund or a continuation after fatal failure. |
+| Memory | Checked pages confine permitted user walks. The separate DMA result assumes complete sequential effective requests, no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
+| Shutdown | Under the stated serial supply, `Execution.shutdown` links the last sampled status to the last byte, saved frame, return and clean wipe. The terminal plan has 10,243 qword stores and 10,240 readback probes. Three scalar clears are not read back. The erasure lower bounds assume bounded contiguous transfers, all-dirty memory or fresh residue detection, not physical remanence. |
+
+### Costs and calibration
+
+A full turn needs at most 17 selector invocations including the miss, 32 flag
+probes and 886 native selector instructions before RET. Per paid program the
+other counted slices are staging, guest invocation including CALL/RET/INT and
+staging reset with readback. Their exact sum is 4,163 to 16,960. Skips cost
+zero **in these service slices**. `Execution.price_exact` and `turn_price`
+charge each actual program, not its worst-case replacement.
+
+`joint_peak` exhibits a single batch attaining all 16 paid maxima and the
+selector bound together: input 255, 255 decrement bytes and an invalid final
+byte in every slot. That is **272,246 selected instructions**, 4,594 bytes
+received by the guest and 572 sent in the batch, or 5,466 bytes for the
+session including startup and stop. With R batches the wire bound is
+300 + 5,166R. For clean status within B observations per bounded transfer
+(B ≤ 1,000,000) and D for the first mask byte, the poll bound is
+(299 + 5,165R)B + (R + 1)D. Idle wait is otherwise unbounded.
+
+The [TCG calibration](../scripts/kernel/MEASURE.md) compares these slices on
+the running guest. It excludes the separate 11,283-step retirement reset,
+interrupt handling, other controller work, cache setup, waiting, host work
+and boot. It is **not** a whole-kernel instruction count, a cycle guarantee
+or an optimum over architectures. Optimality results for dispatch, independent
+flag queries and fresh single-byte port observations restrict competitors to
+their stated information and access models.
+
+### Test evidence and remaining boundary
+
+The normal checks exercise native selection for 1,048,602 ring inputs,
+99 rounds and 800 predicted replies in one boot, the joint peak, refusal
+cases, account and queue limits, partial commits and process death before
+the first ACK. The [offline export](../scripts/kernel/PACKAGE.md) runs the
+same service from a read-only tree. Virtual BIOS and UEFI boots test load
+compatibility, not the admitted microvm profile. KVM runs a separate gate.
+
+The Lean proof uses fixed-form controller effects and cuts, projected intake,
+cache preparation, device operations and interrupt contracts. It does **not**
+prove every C/assembly instruction from firmware to the last OUT, hardware
+interrupt delivery, timing noninterference, storage hardware, or the Python,
+SQLite, Linux and QEMU implementations. Authentication and settlement remain
+host responsibilities. A sealed ELF and successful VM runs do not remove
+these assumptions. The [kernel milestones](COMPLETION.md), [platform
+requirements](SERVICE-PLATFORM.md) and [release contract](RUNTIME-RELEASE.md)
+remain open wherever they require those stronger guarantees, full Sys
+lowering, general tenant workloads or independent approval.

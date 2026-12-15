@@ -7,6 +7,11 @@ applications. A job starts with a byte accumulator. Each byte is a no-op
 values are invalid. The maximum length and guest gas are both 256. This is a
 real request, dispatch and retirement path with a deliberately small language.
 
+For new batches without a reboot, use the [resident kernel](RESIDENT.md).
+It reuses one CPL3 arena across up to 16 logical accounts, with a generated
+scheduler, an online Lean reply checker and durable host reservations.
+The paired artifact and its admission contract below remain distinct.
+
 ## Prove before booting
 
 Run `scripts/check-service-proofs.sh` for the proof-only gate. See
