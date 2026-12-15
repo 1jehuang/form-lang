@@ -216,4 +216,26 @@ theorem lowering_mapped {C xs s t u c n target}
   mapped_decoded (endPC := start C C.length) (target := target) ok rel
     (safe_of_halted_run path (fetch_end C)) guard
 
+private theorem reflect_mapped {P pc s m endPC t b n}
+    (path : RamRun P pc s m endPC t b n) (mapped : MappedRun P pc s endPC t n)
+    (init : Corresponds m s) : RSteps P pc s endPC t n ∧ Corresponds b t := by
+  induction path with
+  | refl => exact ⟨.refl,init⟩
+  | step hf hn op _ ih =>
+    obtain ⟨_,expected,rel⟩ := realize_op (mapped .refl (Nat.zero_lt_succ _) hf) init
+    obtain ⟨rfl,rfl⟩ := op.unique expected
+    obtain ⟨tail,final⟩ := ih (fun p lt read =>
+      mapped (.step hf hn p) (Nat.succ_lt_succ lt) read) rel
+    exact ⟨.step hf hn tail,final⟩
+
+/-- Every finite physical execution reflects to the same decoded RV64
+prefix and maintains byte/word agreement. The Form program need not halt. -/
+theorem ram_reflect {C xs s t pc v n m m'}
+    (ok : lowerA C = .ok xs) (rel : Rel GP_VA Resource.memoryEnd s t)
+    (safe : ReachableSafe C Resource.memoryEnd 0 s)
+    (guard : ∀ {pc v k i}, Steps C 0 s pc v k → fetch C pc = some i → ramGuard i v = true)
+    (init : Corresponds m t) (path : RamRun (xs.map canonical) 0 t m pc v m' n) :
+    RSteps (xs.map canonical) 0 t pc v n ∧ Corresponds m' v :=
+  reflect_mapped path (mapped_decoded (endPC := pc) (target := v) ok rel safe guard) init
+
 end FormLang.Stage2.NativePhysical
