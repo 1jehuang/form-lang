@@ -90,6 +90,17 @@ private theorem total (qs : List Request) (small : ∀ q ∈ qs, q.code.length �
     simp only [ServiceResidentCalls.bytes,List.map_cons,List.sum_cons,List.length_cons] at tail ⊢
     omega
 
+/-- The local bound refers only to the new batch, regardless of previous
+work in this resident. -/
+theorem turn_price {s b r} (a : Controller.TurnRun ram f h s x b r y k) :
+    k = (((play s b).entries.filterMap work).map price).sum ∧ k ≤ 16960*b.packets.length := by
+  obtain ⟨eq,small⟩ := sweep_price a.path.steps
+  have upper := (total _ small).2.2
+  have slots := (Traffic.batch_exact a.valid).entries
+  have paid : ((play s b).entries.filterMap work).length ≤ (play s b).entries.length :=
+    List.length_filterMap_le _ _
+  exact ⟨eq, by rw [eq]; omega⟩
+
 /-- The cost is determined by the paid offers, including on the resumed
 paths. Skips contribute no guest cost. A zero-byte invocation is not a skip. -/
 theorem Execution.price_exact (run : Execution ram x f input output h bs es u rs y k) :

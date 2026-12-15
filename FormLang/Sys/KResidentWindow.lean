@@ -3,7 +3,7 @@ import FormLang.Sys.KResidentProof
 namespace FormLang.Sys.KResident
 open KServiceSession
 
-private theorem History.position {n s es m u e} (tr : History n s es m u) (he : e ∈ es) :
+theorem History.position {n s es m u e} (tr : History n s es m u) (he : e ∈ es) :
     n < e.number ∧ e.number ≤ m := by
   have mem : e.number ∈ es.map Entry.number := List.mem_map_of_mem he
   rw [tr.numbers.2, List.mem_range'] at mem

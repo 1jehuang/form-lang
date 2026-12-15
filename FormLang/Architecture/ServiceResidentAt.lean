@@ -30,7 +30,7 @@ structure Publication (ram : BootByteWalk.Bytes) (f : Inputs) (nonce : Nat)
   record : Publish.record (publish v e.frame.owner) e.frame.owner e.response = e.bytes nonce
   ticket : Publish.ack (publish v e.frame.owner) e.frame.owner = e.ack nonce
 
-private theorem current {b : Batch} {r : Round} (run : TurnRun ram f h s x b r y k)
+theorem publication {b : Batch} {r : Round} (run : TurnRun ram f h s x b r y k)
     (small : counter x ≤ s.count) (he : e ∈ (play s b).entries) :
     ∃ v, Publication ram f h.nonce x (play s b).entries
       (Traffic.intake b ++ Controller.receipts h.nonce (play s b).after.count (play s b).entries)
@@ -70,7 +70,7 @@ private theorem locate (run : Loop ram f h s x bs rs es y ops a k)
   | @turn s x y z b bs es r rs ops a j k turn tail ih =>
     cases List.mem_append.mp he with
     | inl front =>
-      obtain ⟨v,atTurn⟩ := current turn small front
+      obtain ⟨v,atTurn⟩ := publication turn small front
       have p := around (h := h) (pre := []) (post := es) (early := []) (late := ops)
         (total := j+k) atTurn (Measured.nil (x := x) rfl) (by omega)
       exact ⟨v,by simpa only [List.nil_append] using p⟩
