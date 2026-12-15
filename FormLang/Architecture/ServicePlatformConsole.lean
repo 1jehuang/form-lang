@@ -105,6 +105,18 @@ theorem console (p : ServiceRun.Pair staged B lsr) (w : Within B lsr) : ∃ j, C
     obtain ⟨c,e⟩ := all runs
     exact ⟨c,e,(release_iff p runs 33 _ _).mpr ⟨by rw [c]; rfl,rfl,rfl,rfl⟩⟩
 
+private theorem wire_cursor {p : ServiceRun.Pair staged B lsr} {j : Nat} (c : Console p j) :
+    cursor lsr B 0 wire = some j := by
+  rw [← show stream p = wire from paired admission staged_exit p]
+  exact (exact_cursor c.possible).1
+
+/-- The cursor of a completed console depends only on the readiness bits,
+not on the pair, the rest of each status word or the successful poll bound. -/
+theorem cursor_unique {C : Nat} {other : Nat → Nat} {j k : Nat}
+    {p : ServiceRun.Pair staged B lsr} {q : ServiceRun.Pair staged C other}
+    (a : Console p j) (d : Console q k) (same : ∀ i, thre (lsr i) ↔ thre (other i)) : j = k :=
+  same_ready same (wire_cursor a) (wire_cursor d)
+
 /-- One post-DMA handoff, one pair of restored guests, and one shared
 serial queue contract. Neither actual hardware nor firmware is postulated
 correct by this theorem. The counter is not a physical deadline. -/
@@ -116,5 +128,31 @@ theorem execute {initial ram : BootByteWalk.Bytes} (h : ServicePlatform.Handoff 
   obtain ⟨p,res⟩ := ServicePlatformRun.execute h ready scratch gf retire w
   obtain ⟨j,io⟩ := console p w
   exact ⟨p,j,res,io⟩
+
+/-- Choose one read count before choosing any machine inputs. For each
+admissible handoff there is a linked pair, and every such completed voluntary
+pair satisfies both contracts at that count. This does not turn the separate
+timer projection or arbitrary interrupted prefixes into `ServiceRun.Pair`. -/
+theorem all_runs (w : Within B lsr) :
+    ∃ j, cursor lsr B 0 wire = some j ∧
+      ∀ {initial ram : BootByteWalk.Bytes} {s : ServiceModeSwitch.Input},
+        ServicePlatform.Handoff initial ram → ServiceModeSwitch.Ready s →
+        ∀ (scratch : Sys.X86Trap.St) (gf : Nat → Nat) (retire : BootInterrupt.Hook),
+          (∃ p : ServiceRun.Pair staged B lsr, ServiceLoaderTrace.Entries p ram scratch gf retire ∧
+            p.a.guest.gf = gf ∧ p.d.guest.gf = gf) ∧
+          ∀ p : ServiceRun.Pair staged B lsr, ServiceLoaderTrace.Entries p ram scratch gf retire →
+            (p.a.guest.gf = gf ∧ p.d.guest.gf = gf) →
+            ServicePlatformRun.Result ram s scratch gf retire p ∧ Console p j := by
+  obtain ⟨p,_⟩ := ServiceRun.construct admission staged_exit id w
+  obtain ⟨j,c⟩ := console p w
+  refine ⟨j,wire_cursor c,?_⟩
+  intro initial ram s h ready scratch gf retire
+  obtain ⟨q,r⟩ := ServicePlatformRun.execute h ready scratch gf retire w
+  refine ⟨⟨q,r.trace.entries,r.trace.flags⟩,?_⟩
+  intro t entries flags
+  obtain ⟨k,d⟩ := console t w
+  have eq := cursor_unique c d (fun _ => Iff.rfl)
+  subst k
+  exact ⟨ServicePlatformRun.every h ready w entries flags,d⟩
 
 end FormLang.Architecture.ServicePlatformConsole

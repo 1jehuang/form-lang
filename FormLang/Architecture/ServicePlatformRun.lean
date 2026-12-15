@@ -127,6 +127,21 @@ structure Result (ram : Bytes) (s : ServiceModeSwitch.Input) (scratch : Sys.X86T
   left : Native .a (payload ram .a) 42
   right : Native .b (payload ram .b) 255
 
+/-- For every completed voluntary pair linked to the handoff and using the
+same flag transform as the entry gates. No choice of guest cost or output
+is supplied. `execute` below separately shows that such a pair exists. -/
+theorem every (h : Handoff initial ram) {s : ServiceModeSwitch.Input}
+    (ready : ServiceModeSwitch.Ready s) {scratch : Sys.X86Trap.St} {gf : Nat → Nat}
+    {retire : BootInterrupt.Hook} {p : ServiceRun.Pair staged B lsr}
+    (uart : BootSerialReturn.Within B lsr)
+    (entries : ServiceLoaderTrace.Entries p ram scratch gf retire)
+    (flags : p.a.guest.gf = gf ∧ p.d.guest.gf = gf) : Result ram s scratch gf retire p := by
+  refine ⟨enter h ready,?_,ServicePlatformCode.linked h,three h,ServicePlatform.tables h,
+    ServiceLoaderTrace.staged_result uart entries flags,
+    native h .a staged_answers.1,native h .b staged_answers.2⟩
+  change word (ServiceLoader.load staged ram) = word ram
+  rw [reload h]
+
 /-- Arbitrary incoming memory, checked DMA schedules, allowed entry state,
 scratch state, gate flag transform, retirement hook and bounded UART stalls.
 No assumed guest result, successful dispatch, terminal frame, or receipt. -/
@@ -135,10 +150,7 @@ theorem execute (h : Handoff initial ram) {s : ServiceModeSwitch.Input}
     (retire : BootInterrupt.Hook) (uart : BootSerialReturn.Within B lsr) :
     ∃ p : ServiceRun.Pair staged B lsr, Result ram s scratch gf retire p := by
   obtain ⟨p,trace⟩ := ServiceLoaderTrace.staged_execute ram scratch gf retire uart
-  refine ⟨p,enter h ready,?_,ServicePlatformCode.linked h,three h,ServicePlatform.tables h,
-    trace,native h .a staged_answers.1,native h .b staged_answers.2⟩
-  change word (ServiceLoader.load staged ram) = word ram
-  rw [reload h]
+  exact ⟨p,every h ready uart trace.entries trace.flags⟩
 
 /-- Nonvacuity with a legal projected entry, no DMA, an always-ready UART
 and the silent hook. The bound is only for the counted instruction slices. -/

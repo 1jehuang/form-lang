@@ -52,6 +52,31 @@ theorem exact_cursor {lsr B n q bs last out} (runs : Attempts lsr B n q bs last 
       simp only [Option.bind_eq_bind, Option.bind_some, List.foldlM_map]
       exact ih (n := j)
 
+/-- Changing the timeout bound or unrelated status bits cannot change the
+read count when both attempts complete. No liveness premise is needed. -/
+theorem same_ready {lsr other : Nat → Nat} {B C n j k : Nat} {bs : Receipt.Bytes}
+    (same : ∀ i, BootSerialReturn.thre (lsr i) ↔ BootSerialReturn.thre (other i))
+    (a : cursor lsr B n bs = some j) (b : cursor other C n bs = some k) : j = k := by
+  unfold cursor at a b
+  induction bs generalizing n with
+  | nil => exact Option.some.inj (a.symm.trans b)
+  | cons v bs ih =>
+    rw [List.foldlM_cons] at a b
+    cases ha : ServiceFinish.poll lsr n B <;> rw [ha] at a
+    · contradiction
+    rename_i x
+    cases hb : ServiceFinish.poll other n C <;> rw [hb] at b
+    · contradiction
+    rename_i y
+    have eq : x = y := by
+      obtain ⟨s,_,rfl,hs,before⟩ := ServiceFinish.poll_some_iff.mp ha
+      obtain ⟨t,_,rfl,ht,prior⟩ := ServiceFinish.poll_some_iff.mp hb
+      have st := Nat.le_of_not_gt (fun lt => before t lt ((same _).mpr ht))
+      have ts := Nat.le_of_not_gt (fun lt => prior s lt ((same _).mp hs))
+      rw [Nat.le_antisymm st ts]
+    subst y
+    exact ih a b
+
 theorem complete {lsr B n bs j out} (runs : Attempts lsr B n [] bs (some j) out) :
     out.map UInt8.ofNat = bs := by
   have sent : out = bs.map UInt8.toNat := (exact_cursor runs).2
