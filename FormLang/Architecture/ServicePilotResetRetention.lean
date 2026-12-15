@@ -8,8 +8,9 @@ open Backend.X64 Backend.X64.Scrub BootCacheLive
 open Dispatch.Low (Hit Stable)
 open BootPair (token)
 open ServicePilotReset (suspended Ready enter)
-open ServicePilotResetHits (fills prime)
+open ServicePilotResetHits (fills pages prime)
 open ServicePilotReturn (order prepared leave cleanup finish)
+open X86 (pcid GTAG vpn uBit)
 
 structure Retained (b : ByteArray) (x out : XSt) : Prop where
   tables : Tables b out.m.mem
@@ -22,14 +23,64 @@ structure Retained (b : ByteArray) (x out : XSt) : Prop where
   cpl : out.m.cpl = x.m.cpl
   pkru : out.m.pkru = x.m.pkru
   tlb : out.m.tlb = (prime x).m.tlb
+  changes : ∀ q v, out.m.tlb q v = x.m.tlb q v ∨
+    q = pcid x.m ∧ ∃ e, out.m.tlb q v = some e ∧ uBit e = false
 
 variable {b : ByteArray} {x y out : XSt}
+
+theorem Retained.inactive (r : Retained b x out) (q : Nat) (ne : q ≠ pcid x.m) (v : Nat) :
+    out.m.tlb q v = x.m.tlb q v :=
+  (r.changes q v).resolve_right (fun h => ne h.1)
+
+theorem Retained.globals (r : Retained b x out) (v : Nat) :
+    out.m.tlb GTAG v = x.m.tlb GTAG v :=
+  r.inactive GTAG (Ne.symm (Nat.ne_of_lt (Nat.mod_lt x.m.cr3 (by decide : 0 < 4096)))) v
+
+theorem Retained.safe (r : Retained b x out) (h : BootCache.Safe .a x.m) :
+    BootCache.Safe .a out.m := by
+  constructor
+  · intro v e hit
+    rw [r.globals] at hit
+    exact h.globals _ _ hit
+  · intro v e hit user
+    rw [show pcid out.m = pcid x.m by rw [pcid,pcid,r.cr3]] at hit
+    rcases r.changes (pcid x.m) v with eq | ⟨_,f,hf,sup⟩
+    · rw [eq] at hit; exact h.localFrame _ _ hit user
+    · rw [Option.some.inj (hit.symm.trans hf),sup] at user; contradiction
+
+open ServicePilotFetchResidue (fillAD fillAD_live)
+
+/-- The low leaf is non-global even with a warm PSC. Thus each miss replaces
+at most one active-PCID slot, and never installs a user-accessible entry. -/
+private theorem fills_local (live : Live b .a x.m) (psc : PscSound x.m) (cpl : x.m.cpl = 0)
+    (ps : List Nat) (low : ∀ p ∈ ps, p*4096 < 2^21) (q v : Nat) :
+    (fills x ps).m.tlb q v = x.m.tlb q v ∨
+      q = pcid x.m ∧ ∃ e, (fills x ps).m.tlb q v = some e ∧ uBit e = false := by
+  induction ps generalizing x with
+  | nil => exact .inl rfl
+  | cons p ps ih =>
+    let z := {x with m := fillAD x.m (p*4096) true}
+    rcases ih (x := z) (fillAD_live live _ _) (ServicePilotDeliveredAD.fillAD_psc psc _ _)
+      cpl (fun a ha => low a (List.mem_cons_of_mem _ ha)) with eq | changed
+    · have lo := low p (List.mem_cons_self ..)
+      let cold := {x.m with psc := fun _ _ _ => none}
+      have lc : Live b .a cold := ⟨live.certified,live.tables,live.activeRoot⟩
+      obtain ⟨a,walk⟩ := ServicePilotSupContext.low_walk lc (fun _ _ => rfl) lo
+      have leaf : (X86.walkFrom x.m (p*4096)).1 = some (ServicePilotSupContext.lowLeaf (p*4096) a) := by
+        rw [ServicePilotResetHits.walkFrom_leaf psc]; exact walk
+      have tlb : z.m.tlb = _ := ServicePilotSupContext.fill_tlb leaf (by omega)
+      change (fills z ps).m.tlb q v = _ ∨ q = _ ∧ ∃ e, (fills z ps).m.tlb q v = some e ∧ _
+      simp only [eq,tlb]
+      split
+      · next hit => exact .inr ⟨hit.1,_,rfl,(ServicePilotSupContext.enc_low _ a lo).2.1⟩
+      · exact .inl rfl
+    · exact .inr changed
 
 private theorem fills_control (x : XSt) (ps : List Nat) :
     (fills x ps).m.cr3 = x.m.cr3 ∧ (fills x ps).m.pkru = x.m.pkru := by
   induction ps generalizing x with
   | nil => exact ⟨rfl,rfl⟩
-  | cons p ps ih => exact ih {x with m := ServicePilotFetchResidue.fillAD x.m (p*4096) true}
+  | cons p ps ih => exact ih {x with m := fillAD x.m (p*4096) true}
 
 /-- Everything below the suspended saves except the two arena pages, including
 both page-table regions. This is before cleanup of the token and frame. -/
@@ -81,14 +132,14 @@ theorem retained {b : ByteArray} {x : XSt} {q : Sys.KService.Request} {src z out
   obtain ⟨w,run,_,done⟩ := r.reset
   obtain ⟨ptr,st,frame⟩ := reset_frame ok.reset h run
   obtain ⟨mem,s⟩ := finished h hits ptr st done
-  obtain ⟨cr3,pkru⟩ := fills_control x (ServicePilotResetHits.pages x)
+  obtain ⟨cr3,pkru⟩ := fills_control x (pages x)
   have field (a : Nat) (lo : 0x109000 < a) (hi : a < 0x10cf50) : out.m.mem a = x.m.mem a := by
     rw [mem,cleanup,ite_eq_right (by omega),ite_eq_right (by omega),
       frame a (by omega) (by omega),p.data a (by omega) (by omega)]
   have header (a : Nat) (lo : 0x117000 ≤ a) (hi : a < 0x117020) : w.m.mem a = x.m.mem a :=
     (frame a hi (by omega)).trans (p.stack a lo)
   refine ⟨?_,field _ (by decide) (by decide),field _ (by decide) (by decide),?_,?_,
-    s.cr3.trans cr3,s.cpl.trans p.cpl,s.pkru.trans pkru,s.tlb⟩
+    s.cr3.trans cr3,s.cpl.trans p.cpl,s.pkru.trans pkru,s.tlb,?_⟩
   · apply ServicePilotFetchResidue.tables_agree p.live.tables
     intro t a ha
     have sep : a < 0x107000 ∨ 0x10d000 ≤ a ∧ a < 0x111000 := by
@@ -96,7 +147,13 @@ theorem retained {b : ByteArray} {x : XSt} {q : Sys.KService.Request} {src z out
     rw [mem,cleanup,ite_eq_right (by omega),ite_eq_right (by omega),frame a (by omega) (by omega)]
   · simp [mem,cleanup,header 0x117000 (by decide) (by decide)]
   · simp [mem,cleanup,header 0x117000 (by decide) (by decide),header 0x117018 (by decide) (by decide)]
+  · rw [s.tlb]
+    apply fills_local live psc cpl (pages x)
+    intro a ha
+    simp only [pages,List.mem_eraseDups,List.mem_cons,List.not_mem_nil,or_false,vpn] at ha
+    omega
 
 #print axioms retained
+#print axioms Retained.safe
 
 end FormLang.Architecture.ServicePilotResetRetention
