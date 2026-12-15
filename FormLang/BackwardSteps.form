@@ -1,0 +1,97 @@
+import IsaDet
+
+# Count edges independently of the resource vector. In particular the
+# induction below cannot be fooled by a Basic with zero declared cost.
+def NPath : Type2 := Count -> Path
+def StepN : Fetch -> NPath -> Prop := fun (F : Fetch) (R : NPath) =>
+  forall (n : Count) (p : Count) (s : MSt) (q : Count) (u : MSt) (x : Vec)
+    (e : Count) (t : MSt) (y : Vec), Edge F p s q u x -> R n q u e t y -> R (succN n) p s e t (addV x y)
+def StepsN : Fetch -> NPath :=
+  fun (F : Fetch) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec) =>
+    forall (R : NPath), ReflI (R zeroN) -> StepN F R -> R n p s e t c
+theorem stepsN_refl : forall (F : Fetch), ReflI (StepsN F zeroN)
+  by term fun (F : Fetch) (p : Count) (s : MSt) (R : NPath) (z : ReflI (R zeroN)) (j : StepN F R) => z p s
+theorem stepsN_step : forall (F : Fetch), StepN F (StepsN F)
+  by term fun (F : Fetch) (n : Count) (p : Count) (s : MSt) (q : Count) (u : MSt) (x : Vec)
+    (e : Count) (t : MSt) (y : Vec) (a : Edge F p s q u x) (h : StepsN F n q u e t y)
+    (R : NPath) (z : ReflI (R zeroN)) (j : StepN F R) => j n p s q u x e t y a (h R z j)
+theorem stepsN_count : forall (F : Fetch) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec),
+    StepsN F n p s e t c -> IsCount n
+  by term fun (F : Fetch) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec)
+    (h : StepsN F n p s e t c) =>
+    h (fun (m : Count) (a : Count) (r : MSt) (b : Count) (u : MSt) (x : Vec) => IsCount m)
+      (fun (a : Count) (r : MSt) => is_zero)
+      (fun (m : Count) (a : Count) (r : MSt) (b : Count) (u : MSt) (x : Vec)
+        (d : Count) (v : MSt) (y : Vec) (g : Edge F a r b u x) => is_succ m)
+theorem stepsN_to_steps : forall (F : Fetch) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec),
+    StepsN F n p s e t c -> Steps F p s e t c
+  by term fun (F : Fetch) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec)
+    (h : StepsN F n p s e t c) => h (fun (m : Count) => Steps F) (steps_refl F) (fun (m : Count) => steps_step F)
+def Counted : Fetch -> Path := fun (F : Fetch) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec) =>
+  forall (Z : Prop), (forall (n : Count), StepsN F n p s e t c -> Z) -> Z
+theorem stepsN_of_steps : forall (F : Fetch) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec),
+    Steps F p s e t c -> Counted F p s e t c
+  by term fun (F : Fetch) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec) (h : Steps F p s e t c) =>
+    h (Counted F)
+      (fun (a : Count) (r : MSt) (Z : Prop) (k : forall (n : Count), StepsN F n a r a r nilV -> Z) =>
+        k zeroN (stepsN_refl F a r))
+      (fun (a : Count) (r : MSt) (b : Count) (u : MSt) (x : Vec) (d : Count) (v : MSt) (y : Vec)
+        (g : Edge F a r b u x) (ih : Counted F b u d v y)
+        (Z : Prop) (k : forall (n : Count), StepsN F n a r d v (addV x y) -> Z) =>
+        ih Z (fun (n : Count) (tail : StepsN F n b u d v y) =>
+          k (succN n) (stepsN_step F n a r b u x d v y g tail)))
+
+# Peeling preserves the actual tail and its charge. The predicate on the
+# total charge is needed to eliminate it without extensionality for Vec.
+def UnconsN : Fetch -> NPath :=
+  fun (F : Fetch) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec) =>
+    (EqN p e -> VoidP) -> forall (P : Vec -> Prop),
+    (forall (m : Count) (q : Count) (u : MSt) (x : Vec) (y : Vec), LtN m n ->
+      Edge F p s q u x -> StepsN F m q u e t y -> P (addV x y)) -> P c
+def InvertN : Fetch -> NPath :=
+  fun (F : Fetch) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec) =>
+    Both (StepsN F n p s e t c) (UnconsN F n p s e t c)
+theorem stepsN_inv : forall (F : Fetch) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec),
+    StepsN F n p s e t c -> UnconsN F n p s e t c
+  by term fun (F : Fetch) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec)
+    (h : StepsN F n p s e t c) =>
+    both_right (StepsN F n p s e t c) (UnconsN F n p s e t c)
+      (h (InvertN F)
+        (fun (a : Count) (r : MSt) => both_intro (StepsN F zeroN a r a r nilV) (UnconsN F zeroN a r a r nilV)
+          (stepsN_refl F a r) (fun (bad : EqN a a -> VoidP) (P : Vec -> Prop)
+            (k : forall (m : Count) (q : Count) (u : MSt) (x : Vec) (y : Vec), LtN m zeroN ->
+              Edge F a r q u x -> StepsN F m q u a r y -> P (addV x y)) => bad (nat_refl a) (P nilV)))
+        (fun (m : Count) (a : Count) (r : MSt) (b : Count) (u : MSt) (x : Vec) (d : Count) (v : MSt) (y : Vec)
+          (g : Edge F a r b u x) (ih : InvertN F m b u d v y) =>
+          ih (InvertN F (succN m) a r d v (addV x y))
+            (fun (tail : StepsN F m b u d v y) (inv : UnconsN F m b u d v y) =>
+              both_intro (StepsN F (succN m) a r d v (addV x y)) (UnconsN F (succN m) a r d v (addV x y))
+                (stepsN_step F m a r b u x d v y g tail)
+                (fun (bad : EqN a d -> VoidP) (P : Vec -> Prop)
+                  (k : forall (l : Count) (q : Count) (w : MSt) (z : Vec) (o : Vec), LtN l (succN m) ->
+                    Edge F a r q w z -> StepsN F l q w d v o -> P (addV z o)) =>
+                  k m b u x y (nat_le_refl (succN m)) g tail))))
+
+# Eta-expanding a cost leaves it unchanged if it actually arose from Steps.
+# Both 0+x and x+0 reduce to charge x, even for noncanonical functions x.
+theorem steps_charge : forall (F : Fetch) (p : Count) (s : MSt) (e : Count) (t : MSt) (x : Vec),
+    Steps F p s e t x -> forall (P : Vec -> Prop), P (charge x) -> P x
+  by term fun (F : Fetch) (p : Count) (s : MSt) (e : Count) (t : MSt) (x : Vec) (h : Steps F p s e t x) =>
+    h (fun (a : Count) (r : MSt) (b : Count) (u : MSt) (v : Vec) => forall (P : Vec -> Prop), P (charge v) -> P v)
+      (fun (a : Count) (r : MSt) (P : Vec -> Prop) (z : P nilV) => z)
+      (fun (a : Count) (r : MSt) (b : Count) (u : MSt) (v : Vec) (d : Count) (w : MSt) (y : Vec)
+        (g : Edge F a r b u v) (ih : forall (Q : Vec -> Prop), Q (charge y) -> Q y)
+        (P : Vec -> Prop) (z : P (addV v y)) => z)
+
+# Strong induction on generated step counts. Body execution may consume
+# any number of instructions, including zero.
+def EarlierN : (Count -> Prop) -> Count -> Prop := fun (P : Count -> Prop) (n : Count) =>
+  forall (m : Count), IsCount m -> LtN m n -> P m
+theorem count_strong : forall (P : Count -> Prop),
+    (forall (n : Count), EarlierN P n -> P n) -> forall (n : Count), IsCount n -> P n
+  by term fun (P : Count -> Prop) (f : forall (n : Count), EarlierN P n -> P n) (n : Count) (hn : IsCount n) =>
+    f n (count_ind (EarlierN P)
+      (fun (m : Count) (hm : IsCount m) (l : LtN m zeroN) => nat_not_succ_le_zero m l (P m))
+      (fun (k : Count) (hk : IsCount k) (ih : EarlierN P k) (m : Count) (hm : IsCount m) (l : LtN m (succN k)) =>
+        nat_le_cases m k (nat_le_of_succ_le_succ m k hm hk l) (P m)
+          (fun (e : EqN m k) => nat_symm m k e P (f k ih)) (ih m hm)) n hn)

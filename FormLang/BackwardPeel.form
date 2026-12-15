@@ -1,0 +1,78 @@
+import BackwardSteps
+
+# CodeAt (Zone F e) p d says that d is present and e is outside its cells.
+# Unlike Halt F e, this permits the run to end inside some OTHER block.
+def Zone : Fetch -> Count -> Fetch := fun (F : Fetch) (e : Count) (p : Count) (i : Instr) =>
+  Both (F p i) (EqN p e -> VoidP)
+theorem zone_halt : forall (F : Fetch) (p : Count) (d : Code) (e : Count),
+    CodeAt F p d -> Halt F e -> CodeAt (Zone F e) p d
+  by term fun (F : Fetch) (p : Count) (d : Code) (e : Count) (h : CodeAt F p d) (halt : Halt F e)
+    (k : Count) (i : Instr) (f : Cell d k i) =>
+    both_intro (F (addN p k) i) (EqN (addN p k) e -> VoidP) (h k i f)
+      (fun (eq : EqN (addN p k) e) => halt i (eq (fun (z : Count) => F z i) (h k i f)))
+
+# No decidability axiom for the state graph. A nonempty machine run
+# itself supplies a decision, transferred to the unique fetched opcode.
+def HasDecision : Prop -> Prop := fun (G : Prop) =>
+  forall (Z : Prop), (forall (d : Count), Decided G d -> Z) -> Z
+theorem edge_decides : forall (F : Fetch), Unique F -> forall (p : Count) (s : MSt)
+    (q : Count) (u : MSt) (x : Vec), Edge F p s q u x ->
+    forall (i : Instr), F p i -> HasDecision (guardI i s)
+  by term fun (F : Fetch) (uf : Unique F) (p : Count) (s : MSt) (q : Count) (u : MSt) (x : Vec)
+    (a : Edge F p s q u x) =>
+    a (fun (l : Count) (r : MSt) (b : Count) (w : MSt) (v : Vec) =>
+      forall (i : Instr), F l i -> HasDecision (guardI i r))
+      (fun (b : Count) (r : MSt) (i : Instr) (d : Count) (hb : IsCount b) (hg : Decided (guardI i r) d)
+        (hd : IsCount (startI (stepI i r d))) (f : F (addN b (startI (stepI i r d))) i)
+        (j : Instr) (g : F (addN b (startI (stepI i r d))) j) =>
+        uf (addN b (startI (stepI i r d))) i f (addN b (startI (stepI i r d))) j g
+          (nat_refl (addN b (startI (stepI i r d)))) (fun (k : Instr) => HasDecision (guardI k r))
+          (fun (Z : Prop) (k : forall (l : Count), Decided (guardI i r) l -> Z) => k d hg))
+theorem stepsN_decides : forall (F : Fetch), Unique F -> forall (n : Count) (p : Count) (s : MSt)
+    (e : Count) (t : MSt) (c : Vec) (i : Instr), Zone F e p i -> StepsN F n p s e t c ->
+    HasDecision (guardI i s)
+  by term fun (F : Fetch) (uf : Unique F) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec)
+    (i : Instr) (z : Zone F e p i) (h : StepsN F n p s e t c) =>
+    z (HasDecision (guardI i s)) (fun (f : F p i) (ne : EqN p e -> VoidP) =>
+      stepsN_inv F n p s e t c h ne (fun (v : Vec) => HasDecision (guardI i s))
+        (fun (m : Count) (q : Count) (u : MSt) (x : Vec) (y : Vec) (l : LtN m n)
+          (a : Edge F p s q u x) (tail : StepsN F m q u e t y) => edge_decides F uf p s q u x a i f))
+
+# FromI identifies the exact destination by cancellation of the displacement,
+# including a negative displacement. The witness is a strictly shorter tail.
+def Remains : Fetch -> Count -> Count -> MSt -> Vec -> OutI :=
+  fun (F : Fetch) (n : Count) (e : Count) (t : MSt) (c : Vec) (q : Count) (u : MSt) (x : Vec) =>
+    forall (P : Vec -> Prop),
+      (forall (m : Count) (y : Vec), LtN m n -> StepsN F m q u e t y -> P (addV x y)) -> P c
+theorem stepsN_peel : forall (F : Fetch), Unique F -> forall (n : Count) (p : Count) (s : MSt)
+    (e : Count) (t : MSt) (c : Vec) (i : Instr), Zone F e p i -> StepsN F n p s e t c ->
+    forall (a : Count) (d : Count), IsCount a -> Decided (guardI i s) d ->
+      Must (Remains F n e t c) a p (stepI i s d)
+  by term fun (F : Fetch) (uf : Unique F) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec)
+    (i : Instr) (z : Zone F e p i) (h : StepsN F n p s e t c) (a : Count) (d : Count) (ha : IsCount a) =>
+    z (FromI F (Remains F n e t c) p s) (fun (f : F p i) (ne : EqN p e -> VoidP) =>
+      stepsN_inv F n p s e t c h ne (fun (v : Vec) => FromI F (Remains F n e t v) p s)
+        (fun (m : Count) (q : Count) (u : MSt) (x : Vec) (y : Vec) (l : LtN m n)
+          (g : Edge F p s q u x) (tail : StepsN F m q u e t y) =>
+          edge_from F uf (Remains F n e t (addV x y)) p s q u x g
+            (fun (P : Vec -> Prop) (k : forall (b : Count) (w : Vec),
+              LtN b n -> StepsN F b q u e t w -> P (addV x w)) => k m y l tail)))
+      a i d ha (both_left (F p i) (EqN p e -> VoidP) z)
+
+# Invert the test without computing a register read or inspecting the
+# statement in either arm. The same rule serves branches and loops.
+theorem peel_bz : forall (F : Fetch), Unique F -> forall (n : Count) (p : Count) (s : MSt)
+    (e : Count) (t : MSt) (c : Vec) (r : Count) (k : Count), IsCount p ->
+    Zone F e (pc p) (bz r k) -> StepsN F n (pc p) s e t c -> forall (Z : Prop),
+    (ZeroReg r s -> Remains F n e t c (addN p k) s brC -> Z) ->
+    (NZReg r s -> Remains F n e t c (addN p w1) s brC -> Z) -> Z
+  by term fun (F : Fetch) (uf : Unique F) (n : Count) (p : Count) (s : MSt) (e : Count) (t : MSt) (c : Vec)
+    (r : Count) (k : Count) (hp : IsCount p) (z : Zone F e (pc p) (bz r k)) (h : StepsN F n (pc p) s e t c)
+    (Z : Prop) (yes : ZeroReg r s -> Remains F n e t c (addN p k) s brC -> Z)
+    (no : NZReg r s -> Remains F n e t c (addN p w1) s brC -> Z) =>
+    stepsN_decides F uf n (pc p) s e t c (bz r k) z h Z (fun (d : Count) (hd : Decided (ZeroReg r s) d) =>
+      hd (fun (l : Count) => Z)
+        (fun (g : ZeroReg r s) => yes g (stepsN_peel F uf n (pc p) s e t c (bz r k) z h p zeroN hp
+          (yesI (ZeroReg r s) g) (nat_refl (pc p))))
+        (fun (g : NZReg r s) => no g (stepsN_peel F uf n (pc p) s e t c (bz r k) z h p w1 hp
+          (noI (ZeroReg r s) g) (nat_refl (pc p)))))
