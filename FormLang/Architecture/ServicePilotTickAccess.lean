@@ -31,31 +31,59 @@ private theorem gap {v p : Nat} (lo : 0x202000 ≤ v) (hi : v < 0x203000)
     show index v 30 = 0 by unfold index; omega, show index v 21 = 1 by unfold index; omega,
     show index v 12 = 2 by unfold index; omega, root, a, b, c, d, pfn, permit] at w
 
-private theorem stack {x y : XSt} {wr v} (h : BootCacheWalk.Ready pilot .a x.m)
-    (empty : x.m.tlb = fun _ _ => none) (key : x.m.pkru = 0)
-    (s : ServicePilotInvokeStack.Slot y wr v) : Private x wr v 8 := by
-  refine ⟨rfl, s.aligned.1, _, s.aligned.2, ?_⟩
+/-- Each queried byte maps to the same physical byte as in the original
+run. Only the actual word-start translation contributes the next TLB. -/
+structure Target (y x : XSt) (wr : Bool) (v width : Nat) : Prop where
+  safe : Private x wr v width
+  low : v < X86.KBASE
+  paired : ∀ i < 8, (X86.xlate x.m (v+i) wr).1 = (X86.xlate y.m (v+i) wr).1
+  cache : ServicePilotTickPages.Valid (X86.xlate x.m v wr).2.1
+
+variable {y x : XSt} {wr : Bool} {v width : Nat}
+
+theorem Target.both (t : Target y x wr v width) :
+    ∃ p, privateByte .a p ∧ (X86.xlate y.m v wr).1 = some p ∧ (X86.xlate x.m v wr).1 = some p := by
+  obtain ⟨p, -, tr⟩ := t.safe.translated
+  obtain ⟨own, -, hit⟩ := tr 0 (by decide)
+  exact ⟨p, own, (t.paired 0 (by decide)).symm.trans hit, hit⟩
+
+private theorem target (s : Private y wr v width) (lo : v < X86.KBASE)
+    (matchBytes : ∀ i < 8, (X86.xlate x.m (v+i) wr).1 = (X86.xlate y.m (v+i) wr).1 ∧
+      ServicePilotTickPages.Valid (X86.xlate x.m (v+i) wr).2.1) : Target y x wr v width := by
+  refine ⟨⟨s.quad, s.aligned, ?_⟩, lo, fun i hi => (matchBytes i hi).1,
+    (matchBytes 0 (by decide)).2⟩
+  obtain ⟨p, aligned, tr⟩ := s.translated
+  refine ⟨p, aligned, ?_⟩
   intro i hi
-  have b := s.bytes i hi
-  have bounds := s.virtual
-  refine ⟨b.own, b.isolated, ?_⟩
-  rw [ServicePilotTickPages.stack h empty key (by omega) (by omega)]
+  rw [(matchBytes i hi).1]
+  exact tr i hi
+
+open ServicePilotTickPages (Valid stack_cached data_cached)
+
+private theorem stack (s : Private y wr v 8) (h : BootCacheWalk.Ready pilot .a x.m)
+    (ok : Valid x.m.tlb) (key : x.m.pkru = 0)
+    (slot : ServicePilotInvokeStack.Slot y wr v) : Target y x wr v 8 := by
+  have bounds := slot.virtual
+  apply target s (by unfold X86.KBASE; omega)
+  intro i hi
+  obtain ⟨hit, cache⟩ := stack_cached h ok key (v := v+i) (by omega) (by omega) wr
+  refine ⟨?_, cache⟩
+  rw [hit, (slot.bytes i hi).live]
   simp only [Guest.Low.Wrapper.stackPA, Guest.Low.Wrapper.pageVA, root]
   exact congrArg some (by omega)
 
-theorem transfer {q g y pc len op x} (c : Checked q g y pc len op)
+theorem cached {q g pc len op} (c : Checked q g y pc len op)
     (a : ServicePilotTickUser.Agrees y x) (h : BootCacheWalk.Ready pilot .a x.m)
-    (empty : x.m.tlb = fun _ _ => none) (key : x.m.pkru = 0) :
-    attempt x op = attempt y op ∧ ∀ {wr v width}, attempt x op = some (wr,v,width) →
-      Private x wr v width := by
-  have eq := pending c a
-  refine ⟨eq, ?_⟩
+    (ok : Valid x.m.tlb) (key : x.m.pkru = 0) :
+    attempt x op = attempt y op ∧ ∀ {wr v width}, attempt y op = some (wr,v,width) →
+      Target y x wr v width := by
+  refine ⟨pending c a, ?_⟩
   intro wr v width hit
-  rw [eq] at hit
+  have s := c.safe hit
   cases op <;> try contradiction
-  case push => cases hit; exact stack h empty key c.access
-  case pop => cases hit; exact stack h empty key c.access
-  case ret => cases hit; exact stack h empty key c.access
+  case push => cases hit; exact stack s h ok key c.access
+  case pop => cases hit; exact stack s h ok key c.access
+  case ret => cases hit; exact stack s h ok key c.access
   case ld =>
     cases hit
     obtain ⟨j, r⟩ := c
@@ -68,12 +96,21 @@ theorem transfer {q g y pc len op x} (c : Checked q g y pc len op)
       apply Nat.lt_of_not_ge
       intro bad
       exact gap (by omega) (by omega) walk
-    refine ⟨rfl, r.aligned.1, _, r.aligned.2, ?_⟩
+    apply target s (by rw [r.address]; unfold X86.KBASE; omega)
     intro i hi
-    have b := r.bytes i hi
-    refine ⟨b.own.1, b.own.2, ?_⟩
-    rw [r.address, ServicePilotTickPages.data h empty key (by omega) (by omega)]
-    exact congrArg some (by omega)
+    rw [show (X86.xlate y.m _ false).1 = _ from congrArg Prod.fst (r.bytes i hi).live,
+      r.address]
+    obtain ⟨tr, cache⟩ := data_cached h ok key (v := 0x201000+8*j+i) (by omega) (by omega) false
+    exact ⟨tr.trans (congrArg some (by omega)), cache⟩
 
+theorem transfer {q g y pc len op x} (c : Checked q g y pc len op)
+    (a : ServicePilotTickUser.Agrees y x) (h : BootCacheWalk.Ready pilot .a x.m)
+    (empty : x.m.tlb = fun _ _ => none) (key : x.m.pkru = 0) :
+    attempt x op = attempt y op ∧ ∀ {wr v width}, attempt x op = some (wr,v,width) →
+      Private x wr v width := by
+  obtain ⟨eq, tr⟩ := cached c a h (by rw [empty]; exact ServicePilotTickPages.cold) key
+  exact ⟨eq, fun hit => (tr (eq.symm.trans hit)).safe⟩
+
+#print axioms cached
 #print axioms transfer
 end FormLang.Architecture.ServicePilotTickAccess
