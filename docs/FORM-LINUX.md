@@ -89,9 +89,11 @@ because the checked host limit is below `2^32`. Full Linux compiler runs
 may intentionally wrap ADD or access the port. Such runs are not silently
 identified with natural `MRun`.
 
-Open links include proving execution of the `bootstrap/linux.form` loops
-produces these fields for each accepted record, recovering the fields from
-packed words in Form, proving all installed modules regular, and connecting
+The [packed module result](FORM-EMIT-LINUX.md) now constructs the fields
+and their little-endian sums from the admitted rows, and applies this
+trace theorem. Open links include proving that the `bootstrap/linux.form`
+loops produce those fields for each accepted record, proving a unique
+inverse decoder, proving all installed modules regular, and connecting
 the fused prefix semantics to a full x86 machine with native stack, flags,
 address arithmetic and memory protection. The entry table, argv/resources,
 module invocation, RET, reset, dispatch handlers and Linux syscall effects

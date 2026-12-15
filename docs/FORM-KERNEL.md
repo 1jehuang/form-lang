@@ -97,15 +97,18 @@ beta. The concrete rewrite graphs include their own side conditions, such
 as normality or a valid free-index bound at a skipped subtree. The action
 proof does not independently derive those conditions from machine memory.
 
-**Open implementation bridge.** To transfer the theorem to a successful
-Sys run, show the initial represented state, exact prefix reads through
-`end`, one `KStep` per completed action and the final `KFinish` guards.
-In particular the decoded words must be the corresponding natural counts,
-stack and table fields must denote the stated segments and one-based
-lookups, and tag reads and pointer comparisons must faithfully represent
-constructors and exact equality. The concrete rewrite and intern returns
-must trace the stated computational graphs, including the bounds, normality,
-continuation and memo conditions. Collection must preserve that decoding.
+**Numeric refinement.** [RamKernel](FORM-RAM-KERNEL.md) derives the
+initial representation, exact action stream, steps and final typing from
+numerical RAM actions. [RamKernelLinked](FORM-RAM-LINK.md) specializes
+those results to [numeric rewrite blocks](FORM-RAM-REWRITE.md) without
+assuming callback correctness. The [interning](FORM-RAM-INTERN.md) and
+[collector](FORM-RAM-COLLECT.md) proofs explain the representation and
+relocation contracts, including the separate `ram_link_sweep` result.
+
+**Open implementation bridge.** Transfer from an actual successful Sys run
+still needs a trace satisfying those layout, execution and memory contracts,
+including nonwrapping addresses, stable observations of the touched heap
+and preservation of the relocated records through reindexing.
 The proof does not equate the symbolic stack with RAM by fiat, prove the
 Sys instruction trace, or cover the parser, scheduler, compiler, host or
 binary. It abstracts away PC and operand watermarks, heap limits, fuel and

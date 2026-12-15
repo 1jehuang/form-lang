@@ -13,9 +13,11 @@ x86-64. They need no scripts, language runtime, Lean, QEMU or tools on `PATH`.
 ./form --check FormLang/SysRetire.form            # accepted Sys to scalar observations
 ./form --check FormLang/BootBuild.form            # self-built Stage1 compiles Sys text
 ./form --check FormLang/ElfExec.form              # scalar execution after ELF reload
+./form --check FormLang/RamKernelLinked.form      # typed rows from checker traces
 ./form --audit                                   # all top-level Form roots
 ./form --bootstrap out                           # out must not exist
 ./form --cold-input inputs.bin                    # source-only RAM archive
+./form --bare-request examples/mixed.form job.bin # application and required imports
 ./form --snapshot kit.sha256                      # review this file before packaging
 ./form --package kit.sha256 form-linux-x86_64.tar.gz
 ```
@@ -25,9 +27,12 @@ byte comparisons and what still requires trust. The [host guide](docs/FORM-HOST.
 lists seed provenance, file guarantees and resource limits.
 
 No previous Form executable is required for a [cold build](docs/FORM-COLD.md).
-A [bare RV64 alternative](docs/FORM-BARE.md) reconstructs both compilers
-in memory without an operating system. Both require trusted monitor bytes
-and readable Form sources. Matching outputs alone do not establish trust.
+The [bare RV64 monitor](docs/FORM-BARE.md) reconstructs both compilers
+in memory and can check imported proofs and compile applications without a
+guest operating system. Load the compiler texts and one application request
+separately. Preparing a request does not check its proofs. Both cold starts
+require trusted monitor bytes and readable Form sources, including the raw
+register assembler. Matching outputs alone do not establish trust.
 
 The last two commands build a [development kit](docs/FORM-KIT.md) from the
 current files, including uncommitted top-level Form proofs. Choose fresh
@@ -329,22 +334,30 @@ Abstract propositions do not assert properties of the executable.
 
 ### Trust boundary
 
-The build trusts the seed, Form compiler, Linux backend and runtime, Form
-parsers and checkers, kernel, hardware and filesystem. The checker
-for explicit terms receives syntax, not inferred types or reduction answers.
-The Lean development remains a separate reference. These checks do not
-certify the proof kernel or the entire Lean library.
+The [kernel proofs](docs/FORM-RAM-LINK.md) derive typing for the rows of
+a successful numerical checker trace. They do not derive that trace from
+an executable success bit. The checker for explicit terms receives syntax,
+not inferred types or reduction answers. Trust the starting sources and
+monitor or seed, parser and implementation links, runtime, hardware, and
+on Linux the OS and filesystem. The Lean development is an independent
+reference. Passing this library does not establish consistency of the
+calculus or equivalence of the two kernels.
 
 ## Rebuilding and cross-checking the toolchain
 
 `--rebuild` produces a candidate host without executing it. `--bootstrap`
 first requires the running seed to reproduce itself, then checks the next
 generation, RV64 payloads, register assembler and both Form ISA fixed points.
+It derives the raw assembler and both historical RV64 images from source.
+The installed host needs none of those three witnesses as inputs and rejects
+stale or unreadable ones.
 
 ```bash
 ./form --rebuild form.next --reference form
 ./form --bootstrap fresh-output
 ./form --kind serialized bootstrap/stage1.form stage1.ser
+python3 scripts/test-cold-sources.py   # reconstruct assembler text and monitor bytes
+python3 scripts/test-cold-virt.py --controls  # bare builds, applications and refusals
 python3 scripts/check-lean-free.py      # optional external dependency test
 python3 scripts/check-linux-seed.py     # independent RV64/QEMU seed reconstruction
 scripts/bootstrap.sh --check-reference  # full reference controls, including Lean

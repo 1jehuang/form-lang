@@ -17,6 +17,7 @@ Python, Lean or `PATH` command for these operations:
 ./form --rebuild form.next --reference form
 ./form --bootstrap fresh-directory
 ./form --cold-input bare-inputs.bin
+./form --bare-request --kind check FormLang/Refine.form check-request.bin
 ./form --snapshot kit.sha256
 ./form --package kit.sha256 new-kit.tar.gz
 ```
@@ -123,8 +124,11 @@ parent. It rejects a changed host, stale pin, bad input or failed target
 gate. `targets.form` checks pinned SHA-256 manifests and inputs and calls
 the embedded Form compiler on `native.form` and `pipeline.form`. It checks
 the **whole generated ELFs** against the binary digests before using them.
-If present, each historical ELF must also match entirely. Only ENOENT on
-the first lookup permits omission. A symlink or read error is not omission.
+Before the first ELF, the embedded assembler generates the raw Sys block
+from `registers.form` and checks its length, framing and pinned digest.
+If present, the historical raw assembler and each historical ELF must also
+match entirely. Only ENOENT on the first lookup permits omission. A symlink
+or read error is not omission.
 No file-supplied ELF is executed. `rv64.form` runs the generated compiler
 payload, subsequent generations and both register-assembler payloads.
 `replay.form` executes the generated Form ISA images. The child `form2`
@@ -135,6 +139,7 @@ segments or digests:
 | Inputs or output files | Required equality |
 |---|---|
 | `form2`, `form3` | running Linux executable |
+| internal register assembler Sys | named source, both later assemblies and optional `bootstrap/registers-seed.form` |
 | `native2.elf`, `native3.elf` | compiler from `native.form` and optional `bootstrap/native.elf` |
 | `pipeline.elf` | pipeline from `pipeline.form` and optional `bootstrap/seed.elf` |
 | `compiler2.bin`, `compiler3.bin` | each other, with pinned first digest |
@@ -161,6 +166,13 @@ the actual Form commands with empty `PATH`. It is not a build dependency.
   table must equal the one embedded in the exporting host. Independent
   packing needs no running Form executable. Neither monitor authenticates
   the source tree.
+* `--bare-request [--kind elf|form|serialized|check] SOURCE.form NEW_REQUEST`
+  snapshots the resolved application and its required imports, not its
+  proof judgments or outputs. It uses the same sibling resolver as a normal
+  build. It requires a regular, non-symlink root, at most 4,096 ASCII
+  files, no imported `Root`, and at most 2 MiB of framed text. Only the
+  bare target checks and compiles that request. For Linux builds use the
+  normal compiler directly. See [transport and limits](FORM-BARE.md).
 * [Packaging](FORM-PACKAGE.md) uses the same audit inventory as `--audit`.
   IDs 40 through 43 implement deterministic tar/gzip encoding, manifest and
   cold-input generation, exact readback, and the extracted child runner.
@@ -177,11 +189,12 @@ the actual Form commands with empty `PATH`. It is not a build dependency.
   emulation of boot CSRs, hardware or firmware. Identical rebuilds alone
   cannot rule out a common bug, a compromised seed or a wrong model.
 * **Trusted:** the checkout and starting interpreter or seed, the remaining
-  [kernel](FORM-KERNEL.md), lowering and [Linux](FORM-LINUX.md) implementation links,
+  [checker](FORM-RAM-KERNEL.md), lowering and [Linux](FORM-EMIT-LINUX.md) implementation links,
   OS and hardware. `files.form` requires complete regular-file snapshots,
   checks sizes and descriptor identity, stages to an exclusive sibling,
   verifies readback, and commits with a single same-directory rename. See
-  [file boundary](M1-IO.md). Assume stable private paths and entries and
+  [the Form protocol proof](FORM-FILES.md) and [file boundary](M1-IO.md).
+  Assume stable private paths and entries and
   unambiguous local rename. This is not a power-loss guarantee or an atomic
   transaction over an entire bootstrap directory. A failed multi-file build
   may leave a partial directory. Discard it and retry with a fresh name.
