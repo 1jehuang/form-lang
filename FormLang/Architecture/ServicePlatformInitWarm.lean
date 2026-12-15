@@ -151,6 +151,30 @@ private theorem entries {initial ram : Bytes} (h : ServicePlatform.Handoff initi
 private def Prepared (x : XSt) : Prop :=
   Ready x (warm x) ∧ ∀ a, a % 4096 = 0 → (warm x).m.mem a = x.m.mem a
 
+private theorem pageBase (s : X86.MSt) (a : Nat) (ha : a % 4096 = 0) :
+    (cells s).mem a = s.mem a := by
+  simp only [cells,BootCacheWalk.tableWordView,show a / 4096 * 4096 + 8 * (a % 4096) = a by omega,
+    ite_self]
+
+private theorem warmed (y : XSt) (pc : pcid y.m = 0) (cpl : y.m.cpl = 0)
+    (hit : ∀ w, Dispatch.Low.Hit y.m 0x10cf48 w)
+    (rsp : y.r RSP = 0x10cf48) (zero : ∀ q, q ≠ RSP → y.r q = 0)
+    (cur : look y.m.tlb 0 0x400 = none) (acct : look y.m.tlb 0 0x600 = none)
+    (pre : ∀ a, a = 0x600200 ∨ a = 0x4001e0 → start (cells y.m) a = (1,0x105000,true,true,false))
+    (ent : (cells y.m).mem 0x105002 = 2^63 + 0x400083 ∧
+      (cells y.m).mem 0x105003 = 2^63 + 0x600083) : Prepared y := by
+  obtain ⟨fillEq,frame⟩ := both (cells y.m) pc cpl cur acct pre ent.1 ent.2
+  obtain ⟨hot,stk⟩ := result y pc cpl fillEq hit
+  refine ⟨⟨hot,stk,?_,rsp,?_⟩,?_⟩
+  · intro a ha
+    exact (frame a (.inl ha)).trans (ite_eq_right (by omega))
+  · intro _ q _
+    change y.r q < W
+    by_cases eq : q = RSP
+    · rw [eq,rsp]; decide
+    · rw [zero q eq]; decide
+  · exact fun a ha => (frame a (.inr ha)).trans (pageBase y.m a ha)
+
 private theorem prepareReady (x : XSt) (sp : x.r RSP - 8 = 0x10cf48)
     (hit : ∀ w, Dispatch.Low.Hit x.m 0x10cf48 w)
     (cr : x.m.cr3 = 0x103000) (cold : ∀ q k j, x.m.psc q k j = none)
@@ -167,23 +191,8 @@ private theorem prepareReady (x : XSt) (sp : x.r RSP - 8 = 0x10cf48)
   have cpl := stable.cpl.trans mode
   rw [← stable.tlb] at cur acct
   have pre := prefixReady x (hit true) sp cr cold pc r u
-  obtain ⟨fillEq,frame⟩ := both (cells y.m) pc cpl cur acct pre ent.1 ent.2
-  obtain ⟨hot,stk⟩ := result y pc cpl fillEq (fun w => stable.hit (hit w))
-  have rsp : y.r RSP = 0x10cf48 := step.1.trans sp
-  refine ⟨⟨hot,stk,?_,rsp,?_⟩,?_⟩
-  · intro a ha
-    exact (frame a (.inl ha)).trans (ite_eq_right (by omega))
-  · intro _ q _
-    change y.r q < W
-    by_cases eq : q = RSP
-    · rw [eq,rsp]; decide
-    have reg : y.r q = 0 := (step.2.1 q eq).trans (zero q eq)
-    rw [reg]; decide
-  · intro a ha
-    apply (frame a (.inr ha)).trans
-    simp only [cells,BootCacheWalk.tableWordView,show a / 4096 * 4096 + 8 * (a % 4096) = a by omega,
-      ite_self]
-    rfl
+  exact warmed y pc cpl (fun w => stable.hit (hit w)) (step.1.trans sp)
+    (fun q eq => (step.2.1 q eq).trans (zero q eq)) cur acct pre ent
 
 private theorem transfer (x y : XSt) (mem : Nat → Nat) (w : Bool)
     (hit : Dispatch.Low.Hit x.m (BootWrapped.stack false) w) :
@@ -211,11 +220,9 @@ theorem ready {initial ram : Bytes} (h : ServicePlatform.Handoff initial ram) :
 
 /-- Index zero has the same address in the byte and table views. -/
 theorem first {initial ram : Bytes} (h : ServicePlatform.Handoff initial ram)
-    (t : Sys.KBootPages.Tenant) (l : Nat) (hl : l < 3) :
-    (warm (after ram)).m.mem (Sys.KBootPages.root t * 4096 + 4096*l) =
-      word ram (Sys.KBootPages.root t * 4096 + 4096*l) := by
-  clear hl -- Alignment alone suffices for the private frame.
-  rw [(prepared h).2 _ (by omega), (issued h).mem]
+    (a : Nat) (aligned : a % 4096 = 0) :
+    (warm (after ram)).m.mem a = word ram a := by
+  rw [(prepared h).2 a aligned, (issued h).mem]
   have stk : BootWrapped.stack false = 0x10cf48 := rfl
   exact ite_eq_right (by omega)
 
