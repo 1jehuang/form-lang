@@ -169,9 +169,11 @@ class Guest(unittest.TestCase):
         second = struct.pack('<H', 7) + framed(0, 20) + framed(1, 30) + framed(0, 40)
         cases = [('session', 8), ('number', 16), ('lane', 17)]
         cases.extend(('idle', k) for k in (0, 7, 8, 15, 16))
+        pairs = []
         for case, k in cases:
             with self.subTest(case=case, k=k):
-                with self.assertRaises(machine.GuestExit) as error, machine.guest(()) as uart:
+                with self.assertRaises(machine.GuestExit) as error, machine.guest(()) as sock:
+                    uart = Capture(sock)
                     end = time.monotonic() + machine.TIMEOUT
                     self.assertEqual(machine._receive(uart, 7, end), b'FORM16\n')
                     machine._send(uart, header, end)
@@ -179,14 +181,18 @@ class Guest(unittest.TestCase):
                     machine._send(uart, first, end)
                     raw = machine._receive(uart, machine.RECORD.size, end)
                     self.assertEqual(machine.RECORD.unpack(raw), (93, 1, 1, 3, 11, 1, 9))
+                    records = raw
                     machine._send(uart, raw[:17], end)
                     self.assertEqual(machine._receive(uart, 12, end), b'NEXT' + struct.pack('<Q', 1))
                     machine._send(uart, second, end)
+                    intake = uart.sent.copy()
                     raw = machine._receive(uart, machine.RECORD.size, end)
+                    records += raw
                     self.assertEqual(machine.RECORD.unpack(raw), (93, 2, 2, 3, 41, 1, 9))
                     machine._send(uart, raw[:17], end)
                     raw = machine._receive(uart, machine.RECORD.size, end)
                     self.assertEqual(machine.RECORD.unpack(raw), (93, 3, 0, 3, 21, 1, 9))
+                    records += raw
                     if case == 'idle':
                         # Leave the UART open and silent after the correct prefix.
                         if k:
@@ -195,6 +201,31 @@ class Guest(unittest.TestCase):
                         machine._send(uart, raw[:k-1] + bytes([raw[k-1] ^ 1]), end)
                     machine._end(uart, end)  # EOF before owner 1, NEXT or DONE.
                 self.assertEqual(error.exception.status, b'35\n')
+
+                pairs.append((uart.sent, records))
+                if len(pairs) == 1:
+                    # RX cuts before any second response. A complete intake
+                    # projects owner 2 even without evidence of delivery.
+                    n = machine.RECORD.size
+                    pairs.extend([(intake, records[:2*n]), (intake[:-1], records[:n])])
+
+        self.assertEqual(len(pairs), len(cases) + 2)
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            cmd = ['lake', 'env', 'lean', '--run', 'scripts/kernel/Charges.lean']
+            for i, (rx, expected) in enumerate(pairs):
+                a, b = Path(tmp) / f'rx-{i}', Path(tmp) / f'records-{i}'
+                a.write_bytes(rx)
+                b.write_bytes(expected)
+                cmd.extend([a, b])
+            proc = subprocess.run(cmd, cwd=machine.ROOT, capture_output=True, timeout=45)
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+
+            altered = bytearray(pairs[-1][1])
+            altered[-1] ^= 1
+            b.write_bytes(altered)
+            proc = subprocess.run(cmd, cwd=machine.ROOT, capture_output=True, timeout=45)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn(b'projected record mismatch', proc.stderr + proc.stdout)
 
     def test_bad_outer_after_next(self):
         header = struct.pack('<QH', 93, 7) + struct.pack('<QQ', 0, 10) * 3
