@@ -77,6 +77,17 @@ private def close (a : Account) (f : Frame) (r : Response) (sent : Bool) : Actio
 def finish (b : Bank) (sent : Entry → Bool) (e : Entry) : Event :=
   (e.frame.owner, close (b e.frame.owner) e.frame e.response (sent e))
 
+theorem admitted_events {b : Bank} {e : Entry} {j : Job} (sent : Entry → Bool)
+    (ready : job (b e.frame.owner) e.frame = some j) :
+    reserve b e.frame = [(e.frame.owner, .prepare j), (e.frame.owner, .commit),
+      (e.frame.owner, .grant j)] ∧ finish b sent e = (e.frame.owner, .finish j e.response (sent e)) :=
+  ⟨by rw [reserve, ready], by rw [finish, close, ready]⟩
+
+theorem refused_events {b : Bank} {e : Entry} (sent : Entry → Bool)
+    (no : Refuse (b e.frame.owner) e.frame) :
+    reserve b e.frame = [] ∧ finish b sent e = (e.frame.owner, .reject e.frame) :=
+  ⟨by rw [reserve, job_none.mpr no], by rw [finish, close, job_none.mpr no]⟩
+
 /-- A lost completion affects delivery only. `Action.reject` is local and
 always visible in the recovery model. -/
 def visible (sent : Entry → Bool) (e : Entry) : Option (Nat × Response) :=
@@ -311,6 +322,6 @@ theorem Paid.accepted {b fs es t sent} (p : Paid b fs es t sent)
     have account := posts e he
     rw [live _ (input he), staged, hj] at account
     exact ⟨j, (job_some hj).1, (job_some hj).2, congrArg KReservation.State.db account,
-      by rw [reserve, hj], by rw [finish, close, hj]⟩
+      admitted_events sent hj⟩
 
 end FormLang.Sys.KResident.Reservation
