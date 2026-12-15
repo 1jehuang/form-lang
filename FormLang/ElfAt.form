@@ -1,0 +1,111 @@
+import ElfPack
+
+# A zero-based fetch computed from the file alone. Empty has no fetch,
+# even at zero. Cons exposes the current cell or a successor in the tail.
+def ElfIndex : Type2 := Count -> Count -> Prop
+def ElfAt : HBytes -> ElfIndex := fun (xs : HBytes) => xs ElfIndex
+  (fun (x : Count) (tail : ElfIndex) (p : Count) (w : Count) => forall (P : ElfIndex),
+    P zeroN x -> (forall (q : Count) (v : Count), tail q v -> P (succN q) v) -> P p w)
+  (fun (p : Count) (w : Count) => VoidP)
+theorem elf_here : forall (x : Count) (t : HBytes), ElfAt (hCons x t) zeroN x
+  by term fun (x : Count) (t : HBytes) (P : ElfIndex) (h : P zeroN x)
+    (s : forall (q : Count) (v : Count), ElfAt t q v -> P (succN q) v) => h
+theorem elf_there : forall (x : Count) (t : HBytes) (p : Count) (w : Count),
+    ElfAt t p w -> ElfAt (hCons x t) (succN p) w
+  by term fun (x : Count) (t : HBytes) (p : Count) (w : Count) (a : ElfAt t p w) (P : ElfIndex) (h : P zeroN x)
+    (s : forall (q : Count) (v : Count), ElfAt t q v -> P (succN q) v) => s p w a
+
+theorem elf_at_bound : forall (F : Count -> Prop) (xs : HBytes), HList F xs ->
+    forall (p : Count) (w : Count), ElfAt xs p w -> HByte (hLen xs) p
+  by term fun (F : Count -> Prop) => hInd F
+    (fun (t : HBytes) => forall (p : Count) (w : Count), ElfAt t p w -> HByte (hLen t) p)
+    (fun (p : Count) (w : Count) (a : VoidP) => a (HByte zeroN p))
+    (fun (x : Count) (t : HBytes) (hx : F x) (ht : HList F t)
+      (ih : forall (p : Count) (w : Count), ElfAt t p w -> HByte (hLen t) p)
+      (p : Count) (w : Count) (a : ElfAt (hCons x t) p w) =>
+      a (fun (q : Count) (y : Count) => HByte (succN (hLen t)) q)
+        (both_intro (IsCount zeroN) (LtN zeroN (succN (hLen t))) is_zero
+          (nat_succ_le_succ zeroN (hLen t) (hIsLen F t ht)))
+        (fun (q : Count) (y : Count) (h : ElfAt t q y) => ih q y h (HByte (succN (hLen t)) (succN q))
+          (fun (hq : IsCount q) (l : LtN q (hLen t)) => both_intro (IsCount (succN q)) (LtN (succN q) (succN (hLen t)))
+            (is_succ q hq) (nat_succ_le_succ (succN q) (hLen t) l))))
+theorem elf_at_count : forall (F : Count -> Prop) (xs : HBytes), HList F xs ->
+    forall (p : Count) (w : Count), ElfAt xs p w -> IsCount p
+  by term fun (F : Count -> Prop) (xs : HBytes) (h : HList F xs) (p : Count) (w : Count) (a : ElfAt xs p w) =>
+    both_left (IsCount p) (LtN p (hLen xs)) (elf_at_bound F xs h p w a)
+theorem elf_at_end : forall (F : Count -> Prop) (xs : HBytes), HList F xs ->
+    forall (p : Count) (w : Count), LeN (hLen xs) p -> ElfAt xs p w -> VoidP
+  by term fun (F : Count -> Prop) (xs : HBytes) (h : HList F xs) (p : Count) (w : Count)
+    (l : LeN (hLen xs) p) (a : ElfAt xs p w) => nat_not_lt_of_ge (hLen xs) p (hIsLen F xs h) l
+      (both_right (IsCount p) (LtN p (hLen xs)) (elf_at_bound F xs h p w a))
+
+theorem elf_at_tail : forall (F : Count -> Prop) (x : Count) (t : HBytes), HList F t ->
+    forall (p : Count) (w : Count), IsCount p -> ElfAt (hCons x t) (succN p) w -> ElfAt t p w
+  by term fun (F : Count -> Prop) (x : Count) (t : HBytes) (ht : HList F t)
+    (p : Count) (w : Count) (hp : IsCount p) (a : ElfAt (hCons x t) (succN p) w) =>
+    nat_pred_succ p hp (fun (i : Count) => ElfAt t i w)
+      (a (fun (i : Count) (v : Count) => NonzeroN i -> ElfAt t (predN i) v)
+        (fun (f : VoidP) => f (ElfAt t (predN zeroN) x))
+        (fun (i : Count) (v : Count) (b : ElfAt t i v) (nz : NonzeroN (succN i)) =>
+          nat_symm (predN (succN i)) i (nat_pred_succ i (elf_at_count F t ht i v b))
+            (fun (q : Count) => ElfAt t q v) b) hTrue)
+
+# Forward and inverse placement of a suffix. These rules apply both to
+# word indices after reload and to byte offsets in the serialized file.
+theorem elf_at_right : forall (F : Count -> Prop) (a : HBytes) (b : HBytes), HList F a ->
+    forall (p : Count) (x : Count), IsCount p -> ElfAt b p x -> ElfAt (hCat a b) (addN (hLen a) p) x
+  by term fun (F : Count -> Prop) (a : HBytes) (b : HBytes) (ha : HList F a)
+    (p : Count) (x : Count) (hp : IsCount p) (h : ElfAt b p x) =>
+    ha (fun (u : HBytes) => ElfAt (hCat u b) (addN (hLen u) p) x)
+      (nat_symm (addN zeroN p) p (nat_zero_add p hp) (fun (q : Count) => ElfAt b q x) h)
+      (fun (y : Count) (t : HBytes) (hy : F y) => elf_there y (hCat t b) (addN (hLen t) p) x)
+theorem elf_at_suffix : forall (F : Count -> Prop) (a : HBytes) (b : HBytes), HList F a -> HList F b ->
+    forall (p : Count) (x : Count), IsCount p -> ElfAt (hCat a b) (addN (hLen a) p) x -> ElfAt b p x
+  by term fun (F : Count -> Prop) (a : HBytes) (b : HBytes) (ha : HList F a) (hb : HList F b)
+    (p : Count) (x : Count) (hp : IsCount p) =>
+    hInd F (fun (u : HBytes) => ElfAt (hCat u b) (addN (hLen u) p) x -> ElfAt b p x)
+      (nat_zero_add p hp (fun (q : Count) => ElfAt b q x))
+      (fun (y : Count) (t : HBytes) (hy : F y) (ht : HList F t)
+        (ih : ElfAt (hCat t b) (addN (hLen t) p) x -> ElfAt b p x)
+        (h : ElfAt (hCat (hCons y t) b) (addN (hLen (hCons y t)) p) x) => ih
+          (elf_at_tail F y (hCat t b) (elf_list_cat F t b ht hb) (addN (hLen t) p) x
+            (is_add (hLen t) p (hIsLen F t ht) hp) h)) a ha
+
+def ElfPlaced : Count -> HBytes -> HBytes -> Prop := fun (n : Count) (part : HBytes) (file : HBytes) =>
+  forall (p : Count) (x : Count), IsCount p -> HIff (ElfAt file (addN n p) x) (ElfAt part p x)
+theorem elf_placed : forall (F : Count -> Prop) (a : HBytes) (b : HBytes) (n : Count),
+    HList F a -> HList F b -> EqN (hLen a) n -> ElfPlaced n b (hCat a b)
+  by term fun (F : Count -> Prop) (a : HBytes) (b : HBytes) (n : Count) (ha : HList F a) (hb : HList F b)
+    (e : EqN (hLen a) n) => e (fun (k : Count) => ElfPlaced k b (hCat a b))
+      (fun (p : Count) (x : Count) (hp : IsCount p) => hIff (ElfAt (hCat a b) (addN (hLen a) p) x) (ElfAt b p x)
+        (elf_at_suffix F a b ha hb p x hp) (elf_at_right F a b ha p x hp))
+
+# Concatenating an encoded RV chunk is different from suffix lookup: a
+# branch may target either side of a join. Account for both directions.
+theorem elf_at_left : forall (F : Count -> Prop) (a : HBytes) (b : HBytes), HList F a ->
+    forall (p : Count) (x : Count), ElfAt a p x -> ElfAt (hCat a b) p x
+  by term fun (F : Count -> Prop) (a : HBytes) (b : HBytes) (ha : HList F a) =>
+    ha (fun (t : HBytes) => forall (p : Count) (x : Count), ElfAt t p x -> ElfAt (hCat t b) p x)
+      (fun (p : Count) (x : Count) (f : VoidP) => f (ElfAt b p x))
+      (fun (y : Count) (t : HBytes) (hy : F y)
+        (ih : forall (q : Count) (v : Count), ElfAt t q v -> ElfAt (hCat t b) q v)
+        (p : Count) (x : Count) (h : ElfAt (hCons y t) p x) =>
+        h (ElfAt (hCat (hCons y t) b)) (elf_here y (hCat t b))
+          (fun (q : Count) (v : Count) (g : ElfAt t q v) => elf_there y (hCat t b) q v (ih q v g)))
+def ElfCut : HBytes -> HBytes -> Prop := fun (a : HBytes) (b : HBytes) => forall (P : ElfIndex),
+    (forall (q : Count) (y : Count), ElfAt a q y -> P q y) ->
+    (forall (q : Count) (y : Count), ElfAt b q y -> P (addN (hLen a) q) y) ->
+    forall (p : Count) (x : Count), ElfAt (hCat a b) p x -> P p x
+theorem elf_at_cut : forall (F : Count -> Prop) (a : HBytes) (b : HBytes), HList F a -> HList F b -> ElfCut a b
+  by term fun (F : Count -> Prop) (a : HBytes) (b : HBytes) (ha : HList F a) (hb : HList F b) =>
+    ha (fun (t : HBytes) => ElfCut t b)
+      (fun (P : ElfIndex) (l : forall (q : Count) (y : Count), ElfAt hNil q y -> P q y)
+        (r : forall (q : Count) (y : Count), ElfAt b q y -> P (addN zeroN q) y)
+        (p : Count) (x : Count) (h : ElfAt b p x) =>
+        nat_zero_add p (elf_at_count F b hb p x h) (fun (q : Count) => P q x) (r p x h))
+      (fun (y : Count) (t : HBytes) (hy : F y) (ih : ElfCut t b) (P : ElfIndex)
+        (l : forall (q : Count) (v : Count), ElfAt (hCons y t) q v -> P q v)
+        (r : forall (q : Count) (v : Count), ElfAt b q v -> P (addN (hLen (hCons y t)) q) v)
+        (p : Count) (x : Count) (h : ElfAt (hCat (hCons y t) b) p x) => h P (l zeroN y (elf_here y t))
+          (ih (fun (q : Count) (v : Count) => P (succN q) v)
+            (fun (q : Count) (v : Count) (u : ElfAt t q v) => l (succN q) v (elf_there y t q v u)) r))
