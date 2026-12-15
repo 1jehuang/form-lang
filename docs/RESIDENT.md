@@ -172,6 +172,39 @@ and specified interfaces, not statistical properties of the tests.
 | Memory | Checked pages confine permitted user walks. The separate DMA result assumes complete sequential effective requests, no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
 | Shutdown | Under the stated serial supply, `Execution.shutdown` links the last sampled status to the last byte, saved frame, return and clean wipe. The terminal plan has 10,243 qword stores and 10,240 readback probes. Three scalar clears are not read back. The erasure lower bounds assume bounded contiguous transfers, all-dirty memory or fresh residue detection, not physical remanence. |
 
+### First failed port or indefinite wait
+
+[`ResidentPoll.execute`](../FormLang/Architecture/ServiceResidentPoll.lean)
+chooses one boot state **before** the valid header, finite offers, controller
+inputs and line-status stream. The [cursor](../FormLang/Architecture/ServiceResidentPollCursor.lean)
+threads the same online state and sample index through READY and each whole
+NEXT. No successful supply is required. Successful RX transfers carry the
+scheduled bytes. The [three outcomes](../FormLang/Architecture/ServiceResidentPollPath.lean)
+are exact for that interface:
+
+- Completion gives the whole ordered schedule, final DONE poll, return,
+  service execution and clean wipe.
+- Refusal fixes the completed prefix and includes the failing poll, **not**
+  a transfer of the failing byte. Changing later samples or extending the
+  schedule cannot change that cut. [Before READY](../FormLang/Architecture/ServiceResidentAbortHeader.lean),
+  the proof uses the actual projected stack stage, including returns before
+  any register spill and paths with only RBP saved. [During a batch](../FormLang/Architecture/ServiceResidentAbortTurn.lean),
+  it distinguishes partial intake, an interrupted reply or ACK, and failed
+  NEXT. A partial NEXT does not establish a new online boundary. A stop
+  can also fail on its mask or DONE. In each case the projected caller is
+  restored and the wipe reports failure, never clean success.
+- Indefinite waiting means a clean online boundary with a permanently
+  quiet first mask byte, including the stop mask. It is not termination.
+
+[Constructive controls](../FormLang/Architecture/ServiceResidentPollControls.lean)
+reach every operation after a first-ready prefix. An error wins even when
+ready. Silence at any non-idle byte fails on sample 1,000,000. Across a
+finite walk, even a refusal, [the split meter](../FormLang/Architecture/ServiceResidentAbortWork.lean)
+charges at most `(299 + 5165 × batches) × 1000000` non-idle samples.
+First-mask samples are charged separately, not bounded by that expression.
+These are completed port accesses, not instruction counts or elapsed time.
+The result is not a refinement of arbitrary bytes or every C instruction.
+
 ### A failed ACK after a published reply
 
 [`Online.refused_ack`](../FormLang/Architecture/ServiceResidentAbort.lean)
@@ -242,8 +275,11 @@ The normal checks exercise native selection for 1,048,602 ring inputs,
 cases, account and queue limits, partial commits and process death before
 the first ACK. A [second-batch test](../scripts/kernel/test_machine.py)
 completes owner 1, receives NEXT, then acknowledges owner 2 and corrupts
-the session, sequence or owner field for owner 0 in separate runs. All
-three TCG runs ended with EOF and status 35 before another reply or marker.
+the session, sequence or owner field for owner 0 in separate runs. Five
+more runs stop sending after 0, 7, 8, 15 or 16 correct ACK bytes. Another
+11 runs leave the input open and silent during header, mask, length or
+payload intake. All 19 TCG cases ended with EOF and status 35 before
+another reply or marker.
 The [offline export](../scripts/kernel/PACKAGE.md) runs the
 same service from a read-only tree. Virtual BIOS and UEFI boots test load
 compatibility, not the admitted microvm profile. KVM runs a separate gate.
