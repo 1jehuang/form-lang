@@ -443,6 +443,66 @@ fall through to `0x10106b`. Given a path to that exclusive endpoint,
 accepts exactly its fuel, neither a shorter prefix nor extra steps. It
 does not predict a physical halt, device exit or host response.
 
+### Executed receipt: stop at OUT, not HLT
+
+[Terminal.execute](../FormLang/Architecture/ServicePlatformTerminal.lean)
+joins final dispatch to DONE for the staged `Handoff`, mode `Ready` and
+`Within B lsr`. It fixes the pair, launch and counts before the schedule,
+last batch and root. [TerminalRun.run](../FormLang/Architecture/ServicePlatformTerminalRun.lean)
+returns the state just after OUT at `0x10106a` and the DMA replies.
+`exact_length` requires exactly `k + 49` batches in the schedule and all
+five exact fuels. One extra step for HLT fails this runner.
+
+[TerminalReply.exact](../FormLang/Architecture/ServicePlatformTerminalReply.lean)
+requires both the exact 119 UART bytes and a **last** event `0xf4 ← 16`
+to release 42 and 255. Even the complete banner before OUT is insufficient.
+`Finished.cuts` splits the execution at every earlier DONE step: release
+fails and `Kept` still holds (wiped private bytes, inactive slots, intact
+user tables and device-only agreement outside reserved memory).
+[SerialCuts.every](../FormLang/Architecture/ServicePlatformSerialCuts.lean)
+also covers stalls after a successful final dispatch, without assuming
+eventual completion. Every reachable DONE prefix retains `Kept` and writes
+a prefix of the wire. Release fails away from the OUT and HLT endpoints.
+
+### How many UART samples suffice?
+
+[ServicePlatformSerial.execute](../FormLang/Architecture/ServicePlatformSerial.lean)
+chooses one launch with `k ≤ 829` from `Handoff`. For every scratch state,
+`gf`, status stream, schedule, last batch, root and read limit:
+
+```
+AcceptedBy ram scratch gf lsr s last t limit ↔
+  s.length = k + 49 ∧ 119 ≤ hits lsr limit
+```
+
+`AcceptedBy` asks whether **some** fuels make the projected runner succeed
+within the limit. [SerialCount](../FormLang/Architecture/ServicePlatformSerialCount.lean)
+counts THRE-ready samples at indices strictly below the limit. The consumed
+count `j` ends at the 119th hit. Stalls may be arbitrarily long and no
+later readiness is required. [SerialLate](../FormLang/Architecture/ServicePlatformSerialLate.lean)
+shows the boundary: after `D` misses, 119 consecutive hits suffice at
+`D + 119` reads, but 118 followed by silence never suffice. For a matching
+schedule, `Serial.planned` equates the offline [plan](../FormLang/Architecture/ServicePlatformSerialPlan.lean)
+with a successful run at the returned counts within the limit. This is
+not an assembly timeout. A stalled device can leave the machine polling.
+
+For specified fuels, `Serial.exact` requires the schedule length above
+and `(60, n, 62, l, i)` with [SerialBudget.Costs](../FormLang/Architecture/ServicePlatformSerialBudget.lean).
+If `a`, `b`, `d` are reads consumed by A, B and DONE respectively, then
+`j = a + b + d`, `n = 715 + 3a`, `l = 716 + 3b` and `i = 173 + 3d`.
+The projected subtotal through OUT is `k + 24460 + 3j`, at most
+`25289 + 357B` under `Within B lsr`. It still excludes interrupt delivery,
+guard sampling, switch glue and quota hooks. The route is sampled, not
+executed. This is neither a cycle guarantee nor a hardware release test.
+
+[SerialSafety.safe](../FormLang/Architecture/ServicePlatformSerialSafety.lean)
+ties success to the receipt, `Kept`, device-only replies and exactly `j`
+polls in `j + 120` events. With other inputs fixed, agreement on samples
+`0 ≤ q < j` [replays the same success](../FormLang/Architecture/ServicePlatformSerialTransfer.lean).
+[SerialNoStale.future](../FormLang/Architecture/ServicePlatformSerialNoStale.lean)
+rules out any other successful fuels, state or replies on that extension.
+No agreement at index `j` or beyond is needed.
+
 The [model witness](../scripts/proof-witness/Check.lean) samples the valid
 route rather than stepping the guard. The continuation uses the first
 A-root case and identity `gf` for B delivery. Cold means cleared low-walk
