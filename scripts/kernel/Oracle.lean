@@ -4,7 +4,7 @@ import FormLang.Sys.KResident
    Both paths are inputs. Never overwrite the transcript under test. -/
 private def checkPair (input output : String) : IO Unit := do
   let raw ← IO.FS.readBinFile input
-  let some bs := FormLang.Sys.KResident.oracle raw.toList
+  let some bs := FormLang.Sys.KResident.oracle raw.data.toList
     | throw <| IO.userError s!"{input}: invalid resident transcript or acknowledgement"
   let expected := bs.toByteArray
   let actual ← IO.FS.readBinFile output
