@@ -37,21 +37,13 @@ end FormLang.Stage2.NativeFileProtocol
 namespace FormLang.Stage2.NativeBootstrap
 open Backend.Rv64 NativeFileProtocol
 
-/-- Probe the universally quantified file contract with a successful descriptor
-observation. No actual I/O success is required to recover the extracted bytes. -/
+/-- The abstract commit contract determines the actual extraction before
+consulting any descriptor or performing a rename. -/
 theorem machine_extract {file counter u} (exec : MachineRun file counter u)
     {m} (ram : NativePhysical.Corresponds m u) :
     extract (ramCells m) selfText.length = some file := by
-  let obs : Stage := ⟨none, (1,1), file.length, file, file.length, some (1,1), none⟩
-  have valid : stage (some obs) file.length = some file := by simp [stage, obs]
-  have h := machine_file exec ram none true (some obs) true
-  rw [ite_eq_left ⟨rfl,valid,rfl⟩, NativeFileProtocol.run] at h
-  cases e : extract (ramCells m) selfText.length with
-  | none => rw [e] at h; cases h
-  | some data =>
-    simp only [e, ite_true, publish_refines, Artifact.publication] at h
-    obtain ⟨bs,eq,_,_,_,out⟩ := h
-    exact eq.trans out.symm
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,commit⟩ := exec
+  exact (commit.ram ram).extract
 
 /-- Any successful checked publication boots the next modeled generation,
 even without correspondence between the guest dump and modeled memory. -/
