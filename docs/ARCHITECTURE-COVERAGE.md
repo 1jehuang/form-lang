@@ -38,6 +38,12 @@ the role binding. `linked` ties each paired action to its emitted image slice.
   spec under the capstone's fuel, tick and yield premises. `reporting` covers
   finite frame lists. `observed` relates A's computed response to the paired
   release given completed console rows, exit bytes and UART readiness.
+* For the staged pair, `ServicePlatformCode.linked` extends the nine file
+  bindings to loaded physical bytes after confined DMA. The
+  [platform contract](SERVICE-PLATFORM.md) ties those bytes to the two jobs,
+  projected entry and the complete modeled COM1 queue. It also states the
+  additional delivery and accounting premises for retirement within a bounded
+  number of interrupt observations.
 
 These are separate projections. The proofs do not construct the IRQ history
 or console rows from the five calls, prove `_start` executes them, or turn

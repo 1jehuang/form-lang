@@ -8,8 +8,10 @@ scripts/check-service-proofs.sh
 scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
-The first command builds the proof dependencies and audits the transitive
-axioms of the named roots in `scripts/proof-witness/Audit.lean`. It also runs
+Both commands check the offline [platform snapshot and regression controls](SERVICE-PLATFORM.md).
+They do not probe a live host. The first command builds the proof dependencies
+and audits the transitive axioms of the named roots in
+`scripts/proof-witness/Audit.lean`. It also runs
 `scripts/proof-witness/PilotAudit.lean` over **every declaration** in the
 `FormLang/Architecture/ServicePilot*.lean` modules, including private helpers.
 An unimported pilot source fails the gate. The two reports count different
@@ -38,6 +40,17 @@ This checks the staged native verifier, 12 image mutations, deterministic
 in-memory packaging and rejection of a wrong test pin. Unlike the interactive
 review workflow this does not boot QEMU or publish an archive. Local digests
 are not operator approval or proof that a production artifact is trusted.
+
+## Physical byte and device projections
+
+`ServicePlatformConsole.execute` combines the staged post-DMA handoff,
+projected mode switch, all nine loaded procedure bindings, native job results,
+loaded paired execution and modeled 119-byte transmit queue. The gate also
+audits the read-only DMA disclosure and unfair IRQ starvation counterexamples,
+the separate six-tick witness and refusal of timeout prefixes. See the
+[x86 reference contract](SERVICE-PLATFORM.md) for premises and the separate
+`--exercise` command, which runs both real VM launches and the native timing
+comparison. None of these admits the host or guest for physical deployment.
 
 ## Loaded paired execution
 
@@ -362,5 +375,5 @@ branch prediction, scheduling, power, or speculative observations.
 - [ ] Prove code generation, invocation preconditions and whole-artifact
   resource accounting before promoting a specialized candidate; re-pin only
   after review. Apply the broader [completion checklist](COMPLETION.md).
-- [ ] Only then benchmark and qualify hardware, update/rollback, availability
+- [ ] Only then qualify whole-service performance, hardware, update/rollback, availability
   and deployment against [the release criteria](RUNTIME-RELEASE.md).
