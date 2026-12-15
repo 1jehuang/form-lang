@@ -1,0 +1,52 @@
+import ElfPack
+import ElfBounds
+
+# Exactly n zero cells, by a counted fill. The byte projection inserts
+# four literal zero octets at each step. Use a graph, not an unrolled
+# 3976-octet constant at every occurrence of the padding in a proof.
+def elfZero4 : HBytes := hFour zeroN zeroN zeroN zeroN
+def ElfFill : Count -> HBytes -> HBytes -> Prop := fun (n : Count) (w : HBytes) (b : HBytes) =>
+  forall (P : Count -> HBytes -> HBytes -> Prop), P zeroN hNil hNil ->
+    (forall (k : Count) (v : HBytes) (t : HBytes), P k v t ->
+      P (succN k) (hCons zeroN v) (hCat elfZero4 t)) -> P n w b
+theorem elf_fill : forall (n : Count), IsCount n -> forall (Z : Prop),
+    (forall (w : HBytes) (b : HBytes), ElfFill n w b -> Z) -> Z
+  by term fun (n : Count) (hn : IsCount n) =>
+    hn (fun (k : Count) => forall (Z : Prop), (forall (w : HBytes) (b : HBytes), ElfFill k w b -> Z) -> Z)
+      (fun (Z : Prop) (k : forall (w : HBytes) (b : HBytes), ElfFill zeroN w b -> Z) =>
+        k hNil hNil (fun (P : Count -> HBytes -> HBytes -> Prop) (z : P zeroN hNil hNil)
+          (s : forall (j : Count) (v : HBytes) (t : HBytes), P j v t ->
+            P (succN j) (hCons zeroN v) (hCat elfZero4 t)) => z))
+      (fun (m : Count) (ih : forall (Z : Prop), (forall (w : HBytes) (b : HBytes), ElfFill m w b -> Z) -> Z)
+        (Z : Prop) (k : forall (w : HBytes) (b : HBytes), ElfFill (succN m) w b -> Z) =>
+        ih Z (fun (w : HBytes) (b : HBytes) (h : ElfFill m w b) =>
+          k (hCons zeroN w) (hCat elfZero4 b)
+            (fun (P : Count -> HBytes -> HBytes -> Prop) (z : P zeroN hNil hNil)
+              (s : forall (j : Count) (v : HBytes) (t : HBytes), P j v t ->
+                P (succN j) (hCons zeroN v) (hCat elfZero4 t)) => s m w b (h P z s))))
+theorem elf_fill_count : forall (n : Count) (w : HBytes) (b : HBytes), ElfFill n w b -> EqN (hLen w) n
+  by term fun (n : Count) (w : HBytes) (b : HBytes) (h : ElfFill n w b) =>
+    h (fun (m : Count) (v : HBytes) (t : HBytes) => EqN (hLen v) m) (nat_refl zeroN)
+      (fun (m : Count) (v : HBytes) (t : HBytes) => nat_congr succN (hLen v) m)
+theorem elf_fill_pack : forall (r : Count) (n : Count) (w : HBytes) (b : HBytes),
+    LtN zeroN r -> ElfFill n w b -> HPack32 r w b
+  by term fun (r : Count) (n : Count) (w : HBytes) (b : HBytes) (p : LtN zeroN r) (h : ElfFill n w b) =>
+    h (fun (m : Count) (v : HBytes) (t : HBytes) => HPack32 r v t) (elf_pack_nil r)
+      (fun (m : Count) (v : HBytes) (t : HBytes) =>
+        hPackStep r elfZero4 zeroN v t (elf_quad r zeroN zeroN zeroN zeroN
+          (elf_zero r p) (elf_zero r p) (elf_zero r p) (elf_zero r p)))
+
+# 30 header cells and 994 zero cells. Keep 3 of 4 blocks symbolic.
+def elf30 : Count := addN h16 (addN h8 (addN h4 h2))
+def elf226 : Count := addN (hMul h8 h16) (addN (hMul h4 h16) (addN (hMul h2 h16) h2))
+def elfPad : Count -> Count := fun (r : Count) => addN elf226 (hMul (succN h2) r)
+theorem elf_step226 : forall (a : Count), IsCount a -> IsCount (addN elf226 a)
+  by term fun (a : Count) (ha : IsCount a) =>
+    hStep128 (addN (hMul h4 h16) (addN (hMul h2 h16) (addN h2 a)))
+      (hStep64 (addN (hMul h2 h16) (addN h2 a)) (hStep32 (addN h2 a) (hStep2 a ha)))
+theorem elf_pad : forall (r : Count), IsCount r -> IsCount (elfPad r)
+  by term fun (r : Count) (hr : IsCount r) =>
+    elf_step226 (hMul (succN h2) r) (hIsMul (succN h2) r (is_succ h2 hIs2) hr)
+theorem elf_pad_total : forall (r : Count), EqN r h256 -> EqN (addN elf30 (elfPad r)) (elfPage r)
+  by term fun (r : Count) (e : EqN r h256) =>
+    nat_symm r h256 e (fun (a : Count) => EqN (addN elf30 (elfPad a)) (elfPage a)) (nat_refl (elfPage h256))

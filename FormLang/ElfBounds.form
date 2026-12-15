@@ -1,0 +1,112 @@
+import NativeArtifact
+
+# Addresses here are word indices (the same cells as hElfBase and hShell).
+# In radix 256 the header page occupies 1024 cells. Stubs and tables
+# occupy 4096 more. The payload may use 59 * 4096 cells = 0xec000 bytes.
+def elfPage : Count -> Count := fun (r : Count) => hMul r h4
+def elfBoot : Count -> Count := fun (r : Count) => hMul r h16
+def elfMax : Count -> Count := fun (r : Count) => hMul h59 (elfBoot r)
+def elfSize : Count -> Count -> Count := fun (r : Count) (n : Count) => hMul (addN (elfBoot r) n) h4
+def elfCount : Count -> Count -> Count := fun (r : Count) (n : Count) => addN (hShell r) n
+def elfStop : Count -> Count -> Count := fun (r : Count) (n : Count) => addN (elfCount r n) (hElfBase r)
+
+theorem elf_mul_dist : forall (a : Count) (b : Count) (c : Count), IsCount a -> IsCount b -> IsCount c ->
+    EqN (hMul a (addN b c)) (addN (hMul a b) (hMul a c))
+  by term fun (a : Count) (b : Count) (c : Count) (ha : IsCount a) (hb : IsCount b) (hc : IsCount c) =>
+    count_ind (fun (x : Count) => EqN (hMul x (addN b c)) (addN (hMul x b) (hMul x c))) (nat_refl zeroN)
+      (fun (x : Count) (hx : IsCount x) (e : EqN (hMul x (addN b c)) (addN (hMul x b) (hMul x c))) =>
+        nat_trans (hMul (succN x) (addN b c)) (addN (addN b c) (addN (hMul x b) (hMul x c)))
+          (addN (hMul (succN x) b) (hMul (succN x) c))
+          (nat_congr (addN (addN b c)) (hMul x (addN b c)) (addN (hMul x b) (hMul x c)) e)
+          (nat_add_shuffle b c (hMul x b) (hMul x c) hc (hIsMul x b hx hb))) a ha
+
+theorem elf_shell : forall (r : Count), IsCount r -> EqN (addN (elfPage r) (elfBoot r)) (hShell r)
+  by term fun (r : Count) (hr : IsCount r) =>
+    nat_symm (hShell r) (addN (elfPage r) (elfBoot r)) (elf_mul_dist r h4 h16 hr hIs4 hIs16)
+
+theorem elf_mul_mono : forall (a : Count) (b : Count) (c : Count), IsCount a -> IsCount b -> LeN b c ->
+    LeN (hMul a b) (hMul a c)
+  by term fun (a : Count) (b : Count) (c : Count) (ha : IsCount a) (hb : IsCount b) (l : LeN b c) =>
+    ha (fun (x : Count) => LeN (hMul x b) (hMul x c)) (nat_le_refl zeroN)
+      (fun (x : Count) => nat_add_le_add b (hMul x b) c (hMul x c) hb l)
+
+# Base-r digits and a shift never depend on computing enormous closed
+# Church numerals. A zero low digit makes the shift multiplication by r.
+theorem elf_zero : forall (r : Count), LtN zeroN r -> HByte r zeroN
+  by term fun (r : Count) => both_intro (IsCount zeroN) (LtN zeroN r) is_zero
+theorem elf_shift : forall (r : Count) (cap : Count) (n : Count),
+    IsCount r -> LtN zeroN r -> HByte cap n -> HByte (hMul cap r) (hMul n r)
+  by term fun (r : Count) (cap : Count) (n : Count) (hr : IsCount r) (p : LtN zeroN r) (h : HByte cap n) =>
+    nat_zero_add (hMul n r) (hIsMul n r (both_left (IsCount n) (LtN n cap) h) hr) (HByte (hMul cap r))
+      (hJoinBound r cap zeroN n hr (elf_zero r p) h)
+
+def elf60 : Count := succN h59
+def elf64 : Count := hMul h16 h4
+theorem elf_60 : IsCount elf60 by term hStep32 (addN h16 (addN h8 h4))
+  (hStep16 (addN h8 h4) (hStep8 h4 hIs4))
+theorem elf_64 : IsCount elf64 by term hStep64 zeroN is_zero
+theorem elf_more : forall (n : Count) (d : Count), IsCount d -> LeN (addN zeroN n) (addN d n)
+  by term fun (n : Count) (d : Count) (hd : IsCount d) =>
+    hd (fun (m : Count) => LeN (addN zeroN n) (addN m n)) (nat_le_refl (addN zeroN n))
+      (fun (m : Count) => nat_le_step (addN zeroN n) (addN m n))
+theorem elf_64_le : forall (r : Count), EqN r h256 -> LeN elf64 r
+  by term fun (r : Count) (e : EqN r h256) => nat_symm r h256 e (LeN elf64)
+    (elf_more elf64 (hMul (succN h2) elf64) (hStep128 elf64 elf_64))
+theorem elf_60_byte : forall (r : Count), EqN r h256 -> HByte r elf60
+  by term fun (r : Count) (e : EqN r h256) => both_intro (IsCount elf60) (LtN elf60 r) elf_60
+    (nat_le_trans (succN elf60) elf64 r
+      (elf_more (succN elf60) (succN h2) (is_succ h2 hIs2)) (elf_64_le r e))
+theorem elf_positive : forall (r : Count), EqN r h256 -> LtN zeroN r
+  by term fun (r : Count) (e : EqN r h256) => nat_lt_of_le_of_lt zeroN elf60 r elf_60
+    (both_right (IsCount elf60) (LtN elf60 r) (elf_60_byte r e))
+
+# At capacity the segment is 60 * r * 64 bytes. Replace the outside
+# factor first, then compare 64 with r. The resulting r^3 still fits.
+theorem elf_unit : forall (r : Count), EqN r h256 -> HByte r h1
+  by term fun (r : Count) (e : EqN r h256) => both_intro (IsCount h1) (LtN h1 r) (is_succ zeroN is_zero)
+    (nat_le_trans h2 elf64 r (elf_more h2 (addN h2 elf60) (hStep2 elf60 elf_60)) (elf_64_le r e))
+theorem elf_cube : forall (r : Count), EqN r h256 -> HByte (hW32 r) (hW3 r)
+  by term fun (r : Count) (e : EqN r h256) =>
+    (fun (hr : IsCount r) (p : LtN zeroN r) =>
+      elf_shift r (hW3 r) (hW2 r) hr p
+        (elf_shift r (hW2 r) (hMul h1 r) hr p (elf_shift r r h1 hr p (elf_unit r e))))
+      (hRadix r e) (elf_positive r e)
+theorem elf_mul_assoc : forall (a : Count) (b : Count) (c : Count), IsCount a ->
+    EqN (hMul a (hMul b c)) (hMul (hMul a b) c)
+  by term fun (a : Count) (b : Count) (c : Count) (ha : IsCount a) =>
+    ha (fun (x : Count) => EqN (hMul x (hMul b c)) (hMul (hMul x b) c)) (nat_refl zeroN)
+      (fun (x : Count) => nat_congr (addN (hMul b c)) (hMul x (hMul b c)) (hMul (hMul x b) c))
+theorem elf_capacity : forall (r : Count), EqN r h256 -> LtN (elfSize r (elfMax r)) (hW32 r)
+  by term fun (r : Count) (e : EqN r h256) =>
+    (fun (hr : IsCount r) (l : LeN elf64 r) =>
+      nat_lt_of_le_of_lt (elfSize r (elfMax r)) (hW3 r) (hW32 r)
+        (nat_le_trans (elfSize r (elfMax r)) (hMul (hW2 r) elf64) (hW3 r)
+          (elf_mul_assoc r r elf64 hr (LeN (elfSize r (elfMax r)))
+            (hMulMono (hMul r elf64) elf60 r (hIsMul r elf64 hr elf_64) elf_60
+              (nat_le_trans elf60 elf64 r (elf_more elf60 h4 hIs4) l)))
+          (elf_mul_mono (hW2 r) elf64 r (hIsMul r r hr hr) elf_64 l))
+        (both_right (IsCount (hW3 r)) (LtN (hW3 r) (hW32 r)) (elf_cube r e)))
+      (hRadix r e) (elf_64_le r e)
+theorem elf_size_fits : forall (r : Count) (n : Count), EqN r h256 -> IsCount n -> LeN n (elfMax r) ->
+    HByte (hW32 r) (elfSize r n)
+  by term fun (r : Count) (n : Count) (e : EqN r h256) (hn : IsCount n) (l : LeN n (elfMax r)) =>
+    (fun (b : IsCount (elfBoot r)) (s : IsCount (addN (elfBoot r) n)) =>
+      both_intro (IsCount (elfSize r n)) (LtN (elfSize r n) (hW32 r)) (hIsMul (addN (elfBoot r) n) h4 s hIs4)
+        (nat_lt_of_le_of_lt (elfSize r n) (elfSize r (elfMax r)) (hW32 r)
+          (hMulMono h4 (addN (elfBoot r) n) (addN (elfBoot r) (elfMax r)) hIs4 s
+            (nat_add_le_add_left n (elfMax r) (elfBoot r) b l)) (elf_capacity r e)))
+      (hIsMul r h16 (hRadix r e) hIs16) (is_add (elfBoot r) n (hIsMul r h16 (hRadix r e) hIs16) hn)
+
+# This is the single-file handoff's exact cursor guard, including its
+# strict lower and inclusive upper bound. The shell is not charged twice.
+theorem elf_cursor : forall (r : Count) (n : Count), IsCount r -> LtN zeroN n -> LeN n (elfMax r) ->
+    HElfOK r (elfStop r n) (elfCount r n)
+  by term fun (r : Count) (n : Count) (hr : IsCount r) (pos : LtN zeroN n) (l : LeN n (elfMax r))
+    (Z : Prop) (k : EqN (elfStop r n) (addN (elfCount r n) (hElfBase r)) ->
+      LtN (hShell r) (elfCount r n) -> LeN (elfCount r n) (hWordLimit r) -> Z) =>
+    (fun (s : IsCount (hShell r)) => k (nat_refl (elfStop r n))
+      (nat_add_zero (hShell r) s (fun (a : Count) => LtN a (elfCount r n))
+        (nat_add_succ (hShell r) zeroN s (fun (a : Count) => LeN a (elfCount r n))
+          (nat_add_le_add_left h1 n (hShell r) s pos)))
+      (nat_add_le_add_left n (elfMax r) (hShell r) s l))
+    (hIsMul r (addN h16 h4) hr (hStep16 h4 hIs4))
