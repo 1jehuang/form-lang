@@ -599,6 +599,21 @@ RETs settlement costs 1,258 / 1,259 steps, dispatch 31 / 30, and each
 handler 12,627 plus its own receipt row. This excludes boot, delivery,
 yields, switching, guest execution and HLT.
 
+**Two voluntary yields.** [ServicePlatformVoluntary.execute and `accepted`](../FormLang/Architecture/ServicePlatformVoluntary.lean)
+start from complete live, warmed inputs at each voluntary interrupt, without
+mid-path cache replacements. Exactly 80 instructions reach `0x100337`,
+where the existing block model takes over for peer restore.
+[VoluntaryTimeline.cut](../FormLang/Architecture/ServicePlatformVoluntaryTimeline.lean)
+splits the run at any prefix: no UART reads accrue and only the full run
+reaches that PC. [VoluntaryDma.passes and `exact_length`](../FormLang/Architecture/ServicePlatformVoluntaryDma.lean)
+chain both restores and, under `Handoff` and `Started`, characterize DMA
+success by schedule length `k + 49` and fuels `(80, 80, 60)`.
+[PaidRun.run](../FormLang/Architecture/ServicePlatformPaidRun.lean) fixes both
+yield fuels at 80 before the paid exits.
+[VoluntaryCharge.price](../FormLang/Architecture/ServicePlatformVoluntaryCharge.lean)
+adds exactly 160 to the handler + DONE subtotal: `27018 + 3 * reads ≥ 27375`.
+Boot, delivery, switching (including restore), guest execution and HLT remain excluded.
+
 [PaidLog.total](../FormLang/Architecture/ServicePlatformPaidLog.lean)
 counts the polls, 119 wire writes and one debug OUT.
 [PaidReply.native](../FormLang/Architecture/ServicePlatformPaidReply.lean)
@@ -614,7 +629,9 @@ only the cold, always-ready pair takes this path. From `0x100521`, `checkSettle`
 observed 1258 / 1259 steps (A / B), then `checkRetire` observed 31 / 30 more
 through dispatch. The fixture checks both quota rows after each dispatch and
 passes the resulting CPUs to B and DONE. The witness matched the minimum
-13,498 + 13,499 + 218 = 27,215. These are modeled steps, not a
+13,498 + 13,499 + 218 = 27,215 before adding yields. The paired witness
+(`d0f05b1`) checks both 80-step paths and uses their outputs for restore.
+These are modeled steps, not a
 continuous physical execution or a timing guarantee.
 
 ### Separate loader and interrupt projections
