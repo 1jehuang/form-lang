@@ -162,11 +162,16 @@ private theorem Affine.ext {f g : Bank → Word} (hf : Affine f) (hg : Affine g)
   rw [← full]
   exact agree 27 (by decide)
 
+/-- Direct loop contract for implementations visiting point 27 through 0. -/
+theorem check_points_iff (code : List Op) (out : Reg) (terms : List Term) :
+    check code out terms = true ↔ ∀ k < 28, run code (point k) out = rhs terms (point k) := by
+  rw [check, loop_iff, and_iff_left rfl]
+
 /-- The 28 comparisons are necessary and sufficient for equality on all
 27-register banks. This also covers the empty program and empty sum. -/
 theorem check_iff (code : List Op) (out : Reg) (terms : List Term) :
     check code out terms = true ↔ ∀ x, run code x out = rhs terms x := by
-  rw [check, loop_iff, and_iff_left rfl]
+  rw [check_points_iff]
   exact ⟨(run_affine code id Affine.input out).ext (sum_affine terms _ (Affine.const 0)),
     fun h k _ => h (point k)⟩
 
