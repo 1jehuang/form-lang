@@ -1,0 +1,119 @@
+import BoundaryPrice
+
+# A glue block may change concrete state but leaves its abstraction alone.
+# This is exactly the simulation of an abstract identity charged g.
+def Glue : forall (S : Type) (T : Type) (C : Type), (T -> S) -> Step T C -> C -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (entry : Step T C) (g : C) =>
+    Sim S T C abs entry (skipC S C g)
+theorem skip_glue : forall (S : Type) (T : Type) (C : Type) (zero : C) (abs : T -> S),
+    Glue S T C abs (skipC T C zero) zero
+  by term sim_skip
+def withGlue : forall (O : Type) (L : Type) (T : Type),
+    (O -> Prog L T) -> Prog L T -> Prog L T -> O -> Prog L T :=
+  fun (O : Type) (L : Type) (T : Type) (code : O -> Prog L T) (entry : Prog L T) (exit : Prog L T) (o : O) =>
+    seq L T entry (seq L T (code o) exit)
+def crossing : forall (O : Type) (S : Type) (C : Type),
+    (C -> C -> C) -> (O -> Step S C) -> C -> C -> O -> Step S C :=
+  fun (O : Type) (S : Type) (C : Type) (add : C -> C -> C) (upper : O -> Step S C) (i : C) (j : C) =>
+    priced O S C add upper (fun (o : O) => add i j)
+
+# Compose the three simulations in execution order, then commute just the
+# entry charge past the body's charge. In particular the body runs at the
+# actual post-state of the entry block, not at the original input.
+theorem withGlue_exact : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) (entry : Prog L T) (exit : Prog L T) (i : C) (j : C),
+    SwapAdd C add -> Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    Glue S T C abs (exec L T C zero add lower entry) i -> Glue S T C abs (exec L T C zero add lower exit) j ->
+    Exact O S L T C abs (withGlue O L T code entry exit) (crossing O S C add upper i j) (exec L T C zero add lower)
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (abs : T -> S) (code : O -> Prog L T) (upper : O -> Step S C) (lower : L -> Step T C)
+    (entry : Prog L T) (exit : Prog L T) (i : C) (j : C) (swap : SwapAdd C add)
+    (ex : Exact O S L T C abs code upper (exec L T C zero add lower))
+    (hin : Glue S T C abs (exec L T C zero add lower entry) i) (hout : Glue S T C abs (exec L T C zero add lower exit) j)
+    (o : O) (t : T) (P : S -> C -> Prop)
+    (h : P (abs (post T C (exec L T C zero add lower (withGlue O L T code entry exit o)) t))
+      (cost T C (exec L T C zero add lower (withGlue O L T code entry exit o)) t)) =>
+    swap i (cost S C (upper o) (abs t)) j (P (post S C (upper o) (abs t)))
+      (sim_seq S T C add abs (exec L T C zero add lower entry) (exec L T C zero add lower (seq L T (code o) exit))
+        (skipC S C i) (seqC S C add (upper o) (skipC S C j)) hin
+        (sim_seq S T C add abs (exec L T C zero add lower (code o)) (exec L T C zero add lower exit)
+          (upper o) (skipC S C j) (ex o) hout) t P h)
+theorem crossing_exact : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) (entry : Prog L T) (exit : Prog L T) (i : C) (j : C),
+    SwapAdd C add -> Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    Glue S T C abs (exec L T C zero add lower entry) i -> Glue S T C abs (exec L T C zero add lower exit) j ->
+    Compiles O S L T C abs (compile O S L T abs (withGlue O L T code entry exit))
+      (exec O S C zero add (crossing O S C add upper i j)) (exec L T C zero add lower)
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (abs : T -> S) (code : O -> Prog L T) (upper : O -> Step S C) (lower : L -> Step T C)
+    (entry : Prog L T) (exit : Prog L T) (i : C) (j : C) (swap : SwapAdd C add)
+    (ex : Exact O S L T C abs code upper (exec L T C zero add lower))
+    (hin : Glue S T C abs (exec L T C zero add lower entry) i) (hout : Glue S T C abs (exec L T C zero add lower exit) j) =>
+    compile_sim O S L T C zero add abs (withGlue O L T code entry exit) (crossing O S C add upper i j) lower
+      (withGlue_exact O S L T C zero add abs code upper lower entry exit i j swap ex hin hout)
+
+theorem fused_exact : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C), ZeroRight C zero add -> SwapAdd C add ->
+    Exact O S L T C abs code upper (exec L T C zero add lower) -> forall (p : Prog O S), FoldRel O S p ->
+    SameCost S T C abs (exec L T C zero add lower (compile O S L T abs (withGlue O L T code (skip L T) (skip L T)) p))
+      (exec O S C zero add upper p)
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (abs : T -> S) (code : O -> Prog L T) (upper : O -> Step S C) (lower : L -> Step T C)
+    (rz : ZeroRight C zero add) (swap : SwapAdd C add) (ex : Exact O S L T C abs code upper (exec L T C zero add lower))
+    (p : Prog O S) (hp : FoldRel O S p) (t : T) =>
+    cost_priced_of_zero O S C zero add upper (fun (o : O) => add zero zero) rz (fun (o : O) => rz zero) p hp (abs t)
+      (Eq C (cost T C (exec L T C zero add lower (compile O S L T abs (withGlue O L T code (skip L T) (skip L T)) p)) t))
+      (sim_cost S T C abs (exec L T C zero add lower (compile O S L T abs (withGlue O L T code (skip L T) (skip L T)) p))
+        (exec O S C zero add (crossing O S C add upper zero zero) p)
+        (crossing_exact O S L T C zero add abs code upper lower (skip L T) (skip L T) zero zero swap ex
+          (skip_glue S T C zero abs) (skip_glue S T C zero abs) p hp) t)
+
+# Sim is equality on two observations. Transport a predicate in the
+# reverse direction as well, by negating its position in an implication.
+theorem sim_back : forall (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C),
+    Sim S T C abs g f -> forall (t : T) (P : S -> C -> Prop), P (post S C f (abs t)) (cost S C f (abs t)) ->
+    P (abs (post T C g t)) (cost T C g t)
+  by term fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C)
+    (h : Sim S T C abs g f) (t : T) (P : S -> C -> Prop) =>
+    h t (fun (s : S) (c : C) => P s c -> P (abs (post T C g t)) (cost T C g t))
+      (fun (x : P (abs (post T C g t)) (cost T C g t)) => x)
+def FusedLE : forall (S : Type) (T : Type) (C : Type), (C -> C -> Prop) -> (T -> S) -> Step T C -> Step T C -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S) (f : Step T C) (g : Step T C) =>
+    forall (t : T), Both (Eq S (abs (post T C f t)) (abs (post T C g t))) (le (cost T C f t) (cost T C g t))
+theorem compare_boundaries : forall (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (f : Step T C) (g : Step T C) (p : Step S C) (q : Step S C), Sim S T C abs f p -> Sim S T C abs g q ->
+    ImprovesStep S C le p q -> FusedLE S T C le abs f g
+  by term fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (f : Step T C) (g : Step T C) (p : Step S C) (q : Step S C)
+    (a : Sim S T C abs f p) (b : Sim S T C abs g q) (h : ImprovesStep S C le p q) (t : T) =>
+    sim_back S T C abs f p a t (fun (s : S) (c : C) => Both (Eq S s (abs (post T C g t))) (le c (cost T C g t)))
+      (sim_back S T C abs g q b t (fun (s : S) (c : C) =>
+        Both (Eq S (post S C p (abs t)) s) (le (cost S C p (abs t)) c)) (h (abs t)))
+theorem fused_le_called : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (R : Type)
+    (view : C -> Cost R) (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) (entry : Prog L T) (exit : Prog L T) (i : C) (j : C),
+    Counts R C view -> ReadsAdd R C view add -> SwapAdd C add ->
+    Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    Glue S T C abs (exec L T C zero add lower entry) i -> Glue S T C abs (exec L T C zero add lower exit) j ->
+    forall (p : Prog O S), FoldRel O S p -> FusedLE S T C (ObsLE R C view) abs
+      (exec L T C zero add lower (compile O S L T abs code p))
+      (exec L T C zero add lower (compile O S L T abs (withGlue O L T code entry exit) p))
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T) (upper : O -> Step S C) (lower : L -> Step T C)
+    (entry : Prog L T) (exit : Prog L T) (i : C) (j : C) (valid : Counts R C view) (sum : ReadsAdd R C view add)
+    (swap : SwapAdd C add) (ex : Exact O S L T C abs code upper (exec L T C zero add lower))
+    (hin : Glue S T C abs (exec L T C zero add lower entry) i) (hout : Glue S T C abs (exec L T C zero add lower exit) j)
+    (p : Prog O S) (hp : FoldRel O S p) =>
+    compare_boundaries S T C (ObsLE R C view) abs
+      (exec L T C zero add lower (compile O S L T abs code p))
+      (exec L T C zero add lower (compile O S L T abs (withGlue O L T code entry exit) p))
+      (exec O S C zero add upper p) (exec O S C zero add (crossing O S C add upper i j) p)
+      (compile_sim O S L T C zero add abs code upper lower ex p hp)
+      (crossing_exact O S L T C zero add abs code upper lower entry exit i j swap ex hin hout p hp)
+      (exec_mono O S C (ObsLE R C view) zero add upper (crossing O S C add upper i j) (obs_refl R C view)
+        (obs_mono R C view add valid sum)
+        (priced_improves O S C add (ObsLE R C view) upper (fun (o : O) => add i j)
+          (obs_price_plus C R view add valid sum)) p hp)

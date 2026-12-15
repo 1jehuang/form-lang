@@ -1,0 +1,71 @@
+import Optimal
+import Cost
+
+# The caller pays price o once per invocation. Keep the price in the
+# original machine charge carrier so that exact compilation compares it
+# before any choice of resource observation.
+def priced : forall (O : Type) (S : Type) (C : Type),
+    (C -> C -> C) -> (O -> Step S C) -> (O -> C) -> O -> Step S C :=
+  fun (O : Type) (S : Type) (C : Type) (add : C -> C -> C) (ops : O -> Step S C) (price : O -> C) (o : O) =>
+    step S C (post S C (ops o)) (fun (s : S) => add (cost S C (ops o) s) (price o))
+def ZeroRight : forall (C : Type), C -> (C -> C -> C) -> Prop :=
+  fun (C : Type) (zero : C) (add : C -> C -> C) => forall (x : C), Eq C (add x zero) x
+def SwapAdd : forall (C : Type), (C -> C -> C) -> Prop := fun (C : Type) (add : C -> C -> C) =>
+  forall (x : C) (y : C) (z : C), Eq C (add x (add y z)) (add y (add x z))
+theorem swap_of_ac : forall (C : Type) (add : C -> C -> C),
+    (forall (x : C) (y : C), Eq C (add x y) (add y x)) ->
+    (forall (x : C) (y : C) (z : C), Eq C (add (add x y) z) (add x (add y z))) -> SwapAdd C add
+  by term fun (C : Type) (add : C -> C -> C) (comm : forall (x : C) (y : C), Eq C (add x y) (add y x))
+    (assoc : forall (x : C) (y : C) (z : C), Eq C (add (add x y) z) (add x (add y z))) (x : C) (y : C) (z : C) =>
+    assoc x y z (fun (a : C) => Eq C a (add y (add x z)))
+      (symm C (add x y) (add y x) (comm x y) (fun (a : C) => Eq C (add a z) (add y (add x z))) (assoc y x z))
+
+# The ordinary vector observation laws prove prices are nonnegative.
+# No injectivity of view or linear order on resource vectors is required.
+def PricePlus : forall (C : Type), (C -> C -> C) -> (C -> C -> Prop) -> Prop :=
+  fun (C : Type) (add : C -> C -> C) (le : C -> C -> Prop) => forall (x : C) (y : C), le x (add x y)
+theorem obs_price_plus : forall (C : Type) (R : Type) (view : C -> Cost R) (add : C -> C -> C),
+    Counts R C view -> ReadsAdd R C view add -> PricePlus C add (ObsLE R C view)
+  by term fun (C : Type) (R : Type) (view : C -> Cost R) (add : C -> C -> C)
+    (valid : Counts R C view) (sum : ReadsAdd R C view add) (x : C) (y : C) (r : R) =>
+    nat_symm (view (add x y) r) (addN (view x r) (view y r)) (sum x y r) (LeN (view x r))
+      (nat_le_add_right (view x r) (view y r) (valid x r) (valid y r))
+theorem priced_improves : forall (O : Type) (S : Type) (C : Type) (add : C -> C -> C) (le : C -> C -> Prop)
+    (ops : O -> Step S C) (price : O -> C), PricePlus C add le -> Improves O S C le ops (priced O S C add ops price)
+  by term fun (O : Type) (S : Type) (C : Type) (add : C -> C -> C) (le : C -> C -> Prop)
+    (ops : O -> Step S C) (price : O -> C) (plus : PricePlus C add le) (o : O) (s : S) =>
+    both_intro (Eq S (post S C (ops o) s) (post S C (ops o) s))
+      (le (cost S C (ops o) s) (add (cost S C (ops o) s) (price o)))
+      (refl S (post S C (ops o) s)) (plus (cost S C (ops o) s) (price o))
+
+# Zero price preserves both observations. It does not assert equality of
+# opaque continuation functions. Use exec_mono with equality itself.
+theorem priced_zero_step : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (price : O -> C), ZeroRight C zero add -> (forall (o : O), Eq C (price o) zero) ->
+    Improves O S C (Eq C) (priced O S C add ops price) ops
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (ops : O -> Step S C)
+    (price : O -> C) (rz : ZeroRight C zero add) (h : forall (o : O), Eq C (price o) zero) (o : O) (s : S) =>
+    both_intro (Eq S (post S C (ops o) s) (post S C (ops o) s))
+      (Eq C (add (cost S C (ops o) s) (price o)) (cost S C (ops o) s)) (refl S (post S C (ops o) s))
+      (symm C (price o) zero (h o) (fun (x : C) => Eq C (add (cost S C (ops o) s) x) (cost S C (ops o) s))
+        (rz (cost S C (ops o) s)))
+theorem add_eq_mono : forall (C : Type) (add : C -> C -> C), MonoAdd C (Eq C) add
+  by term fun (C : Type) (add : C -> C -> C) (x : C) (y : C) (u : C) (v : C) (l : Eq C x u) (r : Eq C y v) =>
+    l (fun (a : C) => Eq C (add x y) (add a v)) (congr C C (add x) y v r)
+theorem cost_priced_of_zero : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (price : O -> C), ZeroRight C zero add -> (forall (o : O), Eq C (price o) zero) ->
+    forall (p : Prog O S), FoldRel O S p -> forall (s : S),
+    Eq C (cost S C (exec O S C zero add (priced O S C add ops price) p) s) (cost S C (exec O S C zero add ops p) s)
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (ops : O -> Step S C)
+    (price : O -> C) (rz : ZeroRight C zero add) (h : forall (o : O), Eq C (price o) zero)
+    (p : Prog O S) (hp : FoldRel O S p) (s : S) =>
+    both_right (Eq S (post S C (exec O S C zero add (priced O S C add ops price) p) s) (post S C (exec O S C zero add ops p) s))
+      (Eq C (cost S C (exec O S C zero add (priced O S C add ops price) p) s) (cost S C (exec O S C zero add ops p) s))
+      (exec_mono O S C (Eq C) zero add (priced O S C add ops price) ops (refl C) (add_eq_mono C add)
+        (priced_zero_step O S C zero add ops price rz h) p hp s)
+theorem cost_priced_zero : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C), ZeroRight C zero add -> forall (p : Prog O S), FoldRel O S p -> forall (s : S),
+    Eq C (cost S C (exec O S C zero add (priced O S C add ops (fun (o : O) => zero)) p) s)
+      (cost S C (exec O S C zero add ops p) s)
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (ops : O -> Step S C)
+    (rz : ZeroRight C zero add) => cost_priced_of_zero O S C zero add ops (fun (o : O) => zero) rz (fun (o : O) => refl C zero)
