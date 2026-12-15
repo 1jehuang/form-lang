@@ -10,7 +10,7 @@ def Protected (a : Nat) :=
 theorem off {m n} (h : ServicePlatformInvokeStep.Keeps m n) (a : Nat) (ok : Protected a) :
     n a = m a ∧ ServicePlatformInvokePost.post n a = m a := by
   unfold Protected at ok
-  have eq := h a (by omega)
+  have eq := h.first a (by omega)
   exact ⟨eq, (ServicePlatformInvokePost.off n a (by omega) (by omega)).trans eq⟩
 
 theorem retain {m n : Bytes} {x v : XSt} (sep : ∀ a, Protected a → n a = m a)

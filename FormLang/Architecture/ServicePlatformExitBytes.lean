@@ -25,7 +25,7 @@ private theorem walk (a : Nat) (lo : a < 0x103000) (n : Bytes) (u : Tenant) :
 
 private theorem low (r : Pending p x v z y m) (a : Nat) (lo : a < 0x103000) :
     afterStores m a = ServicePlatformPeerEffect.finalRamAt false (byte v) a := by
-  rw [ServicePlatformInvokePost.off _ a (by omega) (by omega), r.trace.keeps a (by omega),
+  rw [ServicePlatformInvokePost.off _ a (by omega) (by omega), r.trace.keeps.first a (by omega),
     memory, ServicePlatformShimFrame.off _ a (by omega) (by omega),
     ServicePlatformRejoinPaid.post, ServicePlatformRejoinFetch.post]
   iterate 4 rw [walk a lo]

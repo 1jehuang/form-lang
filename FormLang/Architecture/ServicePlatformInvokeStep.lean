@@ -16,18 +16,23 @@ open ServicePlatformInvokeText (Text)
 open ServicePlatformInvokeMarks (Marked)
 open ServicePlatformUserTables (Tables)
 
-structure Live (x : XSt) (m : Bytes) : Prop where
+structure Live (x : XSt) (m : Bytes) (t : Tenant := .a) : Prop where
   tables : Tables m
-  marks : Marked m
+  marks : Marked m t
   text : Text m
-  root : x.m.cr3 = root .a * 4096
+  root : x.m.cr3 = root t * 4096
   cpl : x.m.cpl = 3
   pk : x.m.pkru = 0
-  hit : Guest.Low.Wrapper.StackHit .a x.m
+  hit : Guest.Low.Wrapper.StackHit t x.m
   words : ∀ a, a%8 = 0 → word m a = x.m.mem a
 
 /-- Only the six save slots can change before the return. -/
-def Keeps (m b : Bytes) : Prop := ∀ a, a < 0x108fc8 ∨ 0x108ff8 ≤ a → b a = m a
+def Keeps (m b : Bytes) (t : Tenant := .a) : Prop :=
+  ∀ a, a < Guest.Shim.slotPA t - 48 ∨ Guest.Shim.slotPA t ≤ a → b a = m a
+
+/-- Literal bounds for callers inspecting A's control and peer words. -/
+theorem Keeps.first {m b} (h : Keeps m b) :
+    ∀ a, a < 0x108fc8 ∨ 0x108ff8 ≤ a → b a = m a := h
 
 /-- CPL, root and every byte are read from this prefix. The padding at
 the end of the linked segment is not required to have any fixed value. -/
@@ -79,12 +84,12 @@ def leave (pc : Nat) (x : XSt) (m : Bytes) : Option Result := do
 
 variable {p : Int} {x y : XSt} {m b : Bytes} {i : XInstr}
 
-theorem Live.fetch (h : Live x m) (f : fetchX Invoke.program p = some i) :
+theorem Live.fetch {t : Tenant} (h : Live x m t) (f : fetchX Invoke.program p = some i) :
     ServicePlatformInvokeStep.fetch (Guest.Fetch.rip p) x m =
       some (withRel (relAt Invoke.program p.toNat i) i,blen i,m) := by
-  have c := Guest.Fetch.instruction staged_paired .a f
+  have c := Guest.Fetch.instruction staged_paired t f
   have bounds := c.bounds
-  have window := ServicePlatformShimFetch.window_text .a h.tables h.marks.text 15 (Guest.Fetch.rip p)
+  have window := ServicePlatformShimFetch.window_text t h.tables h.marks.text 15 (Guest.Fetch.rip p)
     (by omega) (by omega)
   have decEq := ServicePlatformInvokeDecode.decode h.text f
   simp only [ServicePlatformInvokeStep.fetch,ServicePlatformInvokeFast.window_eq,h.cpl,guard,↓reduceIte,pure,Option.bind_eq_bind,
@@ -100,9 +105,10 @@ theorem set_eq (x : XSt) (r : Nat) {v : Nat} (eq : v = x.r r) : x.set r v = x :=
   simp only [XSt.set,XSt.r,same]
 
 /-- Effect of a nonterminal decoded instruction, including the byte frame. -/
-def Effect (i : XInstr) (x : XSt) (m : Bytes) : Prop :=
-  ∃ b, act x m i = some (exec1 i x,b) ∧ Live (exec1 i x) b ∧ Keeps m b
+def Effect (i : XInstr) (x : XSt) (m : Bytes) (t : Tenant := .a) : Prop :=
+  ∃ b, act x m i = some (exec1 i x,b) ∧ Live (exec1 i x) b t ∧ Keeps m b t
 
+#print axioms Keeps.first
 #print axioms Live.fetch
 #print axioms set_eq
 end FormLang.Architecture.ServicePlatformInvokeStep

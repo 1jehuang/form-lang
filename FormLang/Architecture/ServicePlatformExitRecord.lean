@@ -37,7 +37,7 @@ theorem record (h : ServicePlatform.Handoff initial ram)
       omega
     have back := c.resumed.selected
     have s := back.delivered.resumed.selected
-    rw [ServicePlatformInvokePost.off _ a (by omega) (by omega), r.trace.keeps a (by omega),
+    rw [ServicePlatformInvokePost.off _ a (by omega) (by omega), r.trace.keeps.first a (by omega),
       memory, ServicePlatformShimFrame.off _ a (by omega) (by omega),
       ServicePlatformRejoinPaid.post, ServicePlatformRejoinFetch.post]
     iterate 4 rw [walk]

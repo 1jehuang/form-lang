@@ -8,7 +8,7 @@ def plain : XInstr → Bool
   | .push .. | .pop .. | .ret | .st .. | .stn .. | .ldz .. | .ld .. => false
   | _ => true
 
-theorem quiet {i x m} (h : Live x m) (ok : plain i) : Effect i x m := by
+theorem quiet {i x m t} (h : Live x m t) (ok : plain i) : Effect i x m t := by
   refine ⟨m, ?_, ?_, fun _ _ => rfl⟩
   · cases i <;> first | rfl | contradiction
   · cases i <;> simp only [plain, Bool.false_eq_true, exec1, x86_add, x86_mov] at ok ⊢

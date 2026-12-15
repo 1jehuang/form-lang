@@ -28,7 +28,7 @@ theorem kept {ram x scratch gf retire B lsr o e w q d v out z y m a t n yr zr}
     omega
   rw [ServicePlatformExitFrame.off g done j (by omega) (by omega) (by omega),
     ServicePlatformExitSample.off g.live g.normal j (by omega),
-    ServicePlatformInvokePost.off _ j (by omega) (by omega), r.trace.keeps j (by omega),
+    ServicePlatformInvokePost.off _ j (by omega) (by omega), r.trace.keeps.first j (by omega),
     ServicePlatformShim.memory, ServicePlatformShimFrame.off _ j (by omega) (by omega),
     ServicePlatformRejoinPaid.post, ServicePlatformRejoinFetch.post]
   iterate 4 rw [walk]

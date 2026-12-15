@@ -21,7 +21,7 @@ theorem status {m n : Bytes} (pages : ServicePlatformShimPages.Pages m)
     refine Eq.trans (ServicePlatformYieldState.agree ?_) (pages .a j (by omega))
     intro a _ hi
     rw [show Placement.dataPA .a = 0x107000 from rfl] at hi
-    exact h a (by omega)
+    exact h.first a (by omega)
   have input : word n 0x107000 = 41 := by
     refine (stagedWord 0 (by decide)).trans ?_
     simp only [entry, stagedView.le]
@@ -40,7 +40,7 @@ theorem status {m n : Bytes} (pages : ServicePlatformShimPages.Pages m)
 theorem off {m n : Bytes} (h : ServicePlatformInvokeStep.Keeps m n) (a : Nat)
     (ok : ServicePlatformInvokeKeep.Protected a) : ServicePlatformInvokePost.put n 0 1 a = m a := by
   unfold ServicePlatformInvokeKeep.Protected at ok
-  exact (firstOff n a (by omega) (by omega)).trans (h a (by omega))
+  exact (firstOff n a (by omega) (by omega)).trans (h.first a (by omega))
 
 #print axioms status
 #print axioms off

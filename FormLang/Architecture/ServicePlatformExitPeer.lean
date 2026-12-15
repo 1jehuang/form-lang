@@ -22,7 +22,7 @@ theorem slot {ram x scratch gf retire B lsr o e w q d v out z y m} {p : ServiceR
     cases u <;> simp only [root] <;> omega
   rw [ServicePlatformIntFrame.exit_off_at false _ (u := ServicePlatformExitRun.user out.user
         (publish y) 0x200044) c.resumed.returned.top a (Or.inr (by change 0x10d000 ≤ a; omega)),
-    ServicePlatformInvokePost.off _ a (by omega) (by omega), r.trace.keeps a (by omega),
+    ServicePlatformInvokePost.off _ a (by omega) (by omega), r.trace.keeps.first a (by omega),
     ServicePlatformShim.memory, ServicePlatformShimFrame.off _ a (by omega) (by omega),
     ServicePlatformRejoinPaid.post, ServicePlatformRejoinFetch.post]
   iterate 4 rw [walk]
