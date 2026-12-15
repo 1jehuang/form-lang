@@ -1,0 +1,50 @@
+import TermHeap
+
+# Flat word addresses. A is the base-address stream, not the slot number.
+def RcRam : Type2 := Count -> Count
+def RcRun : Type2 := Count -> RcRam
+def rc2 : RcRam := fun (i : Count) => succN (succN i)
+def rc3 : RcRam := fun (i : Count) => succN (rc2 i)
+def rc5 : RcRam := fun (i : Count) => rc2 (rc3 i)
+def RcSix : RcRam -> Prop := fun (A : RcRam) => forall (i : Count), IsCount i -> EqN (A (succN i)) (succN (rc5 (A i)))
+def RcOrder : RcRam -> Prop := fun (A : RcRam) => forall (i : Count) (j : Count), IsCount i -> LtN i j -> LtN (A i) (A j)
+theorem rc_order : forall (A : RcRam), RcSix A -> RcOrder A
+  by term fun (A : RcRam) (s : RcSix A) (i : Count) (j : Count) (hi : IsCount i) (lt : LtN i j) =>
+    both_right (IsCount j) (LtN (A i) (A j))
+    (lt (fun (k : Count) => Both (IsCount k) (LtN (A i) (A k)))
+      (both_intro (IsCount (succN i)) (LtN (A i) (A (succN i))) (is_succ i hi)
+        (nat_symm (A (succN i)) (succN (rc5 (A i))) (s i hi) (LtN (A i))
+          (nat_le_step (succN (A i)) (rc5 (A i)) (nat_le_step (succN (A i)) (succN (rc3 (A i)))
+            (nat_le_step (succN (A i)) (rc3 (A i)) (nat_le_step (succN (A i)) (rc2 (A i))
+              (nat_le_step (succN (A i)) (succN (A i)) (nat_le_refl (succN (A i))))))))))
+      (fun (k : Count) (ih : Both (IsCount k) (LtN (A i) (A k))) =>
+        ih (Both (IsCount (succN k)) (LtN (A i) (A (succN k))))
+          (fun (hk : IsCount k) (l : LtN (A i) (A k)) =>
+            both_intro (IsCount (succN k)) (LtN (A i) (A (succN k))) (is_succ k hk)
+              (nat_symm (A (succN k)) (succN (rc5 (A k))) (s k hk) (LtN (A i))
+                (nat_le_step (succN (A i)) (rc5 (A k)) (nat_le_step (succN (A i)) (succN (rc3 (A k)))
+                  (nat_le_step (succN (A i)) (rc3 (A k)) (nat_le_step (succN (A i)) (rc2 (A k))
+                    (nat_le_step (succN (A i)) (succN (A k)) (nat_le_step (succN (A i)) (A k) l))))))))))
+
+# Prefix and suffix induction expose only in-range transitions.
+theorem rc_before : forall (P : Count -> Prop) (i : Count), IsCount i -> P zeroN ->
+    (forall (k : Count), IsCount k -> LtN k i -> P k -> P (succN k)) -> P i
+  by term fun (P : Count -> Prop) (i : Count) (hi : IsCount i) (z : P zeroN)
+    (s : forall (k : Count), IsCount k -> LtN k i -> P k -> P (succN k)) =>
+    count_ind (fun (k : Count) => LeN k i -> P k) (fun (l : LeN zeroN i) => z)
+      (fun (k : Count) (hk : IsCount k) (ih : LeN k i -> P k) (l : LtN k i) =>
+        s k hk l (ih (nat_le_trans k (succN k) i (nat_le_step k k (nat_le_refl k)) l))) i hi (nat_le_refl i)
+
+theorem rc_after : forall (P : Count -> Prop) (i : Count) (n : Count), IsCount i -> LtN i n -> P (succN i) ->
+    (forall (k : Count), IsCount k -> LtN i k -> LtN k n -> P k -> P (succN k)) -> P n
+  by term fun (P : Count -> Prop) (i : Count) (n : Count) (hi : IsCount i) (lt : LtN i n) (z : P (succN i))
+    (s : forall (k : Count), IsCount k -> LtN i k -> LtN k n -> P k -> P (succN k)) =>
+    lt (fun (k : Count) => forall (Z : Prop), (IsCount k -> LtN i k -> (LeN k n -> P k) -> Z) -> Z)
+      (fun (Z : Prop) (f : IsCount (succN i) -> LtN i (succN i) -> (LeN (succN i) n -> P (succN i)) -> Z) =>
+        f (is_succ i hi) (nat_le_refl (succN i)) (fun (u : LeN (succN i) n) => z))
+      (fun (k : Count) (ih : forall (Y : Prop), (IsCount k -> LtN i k -> (LeN k n -> P k) -> Y) -> Y)
+        (Z : Prop) (f : IsCount (succN k) -> LtN i (succN k) -> (LeN (succN k) n -> P (succN k)) -> Z) =>
+        ih Z (fun (hk : IsCount k) (l : LtN i k) (p : LeN k n -> P k) =>
+          f (is_succ k hk) (nat_le_step (succN i) k l) (fun (u : LtN k n) => s k hk l u
+            (p (nat_le_trans k (succN k) n (nat_le_step k k (nat_le_refl k)) u)))))
+      (P n) (fun (h : IsCount n) (l : LtN i n) (p : LeN n n -> P n) => p (nat_le_refl n))
