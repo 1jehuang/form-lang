@@ -1,0 +1,361 @@
+# Hosted build of one immutable module closure. See driver.form for device IDs.
+# Request 70 path, 71 kind (1 ELF, 2 ISA, 3 serialized, 4 check).
+# Result 72 buffer, 73 length in bytes, 74 width, 75 diagnostic (0 success).
+# Also return 76 ISA word count and 77 Sys length for the bootstrap checks.
+registers path name p q ch stem ext free left n w base serial start last limit code kind image dst i
+
+[72] = 2800000
+[73] = 0
+[74] = 8
+[75] = 21
+[76] = 0
+[77] = 0
+[12010] = 0
+[12011] = 0
+path = [70]
+kind = [71]
+# Kernel RAM is a distinct 128 MiB window. Device 1 clears only this arena.
+base = 16777216 + 524288
+serial = 16777216 + 1048576
+image = 16777216 + 2097152
+name = path
+p = path
+scan:
+if p >= path + 4096 goto halt
+ch = [p]
+if ch == 0 goto suffix
+p = p + 1
+if ch != 47 goto scan
+name = p
+goto scan
+suffix:
+ext = 0
+if p <= name + 5 goto read_source
+q = [1013]
+i = 0
+suffix_test:
+if [p - 5 + i] != [q + i] goto read_source
+i = i + 1
+if i < 5 goto suffix_test
+ext = p - 5
+read_source:
+[75] = 97
+if kind != 4 goto read_root
+if ext == 0 goto halt
+read_root:
+[50000] = 1
+[50001] = path
+[50002] = 3500000
+[50003] = 131072
+[50004] = 1
+[9999] = 20
+[75] = 64
+if [50005] != 1 goto halt
+[75] = 21
+n = [50006]
+if n == 0 goto halt
+p = 3500000
+check_root:
+if [p] == 0 goto halt
+p = p + 1
+if p < 3500000 + n goto check_root
+[12004] = 0
+if ext == 0 goto raw
+
+# Build imports.form's snapshot in [400000,793216). Never reopen an
+# accepted input: it stays in the snapshot until DFS is complete.
+free = 400000
+p = name
+stem_copy:
+[free] = [p]
+free = free + 1
+p = p + 1
+if p < ext goto stem_copy
+[free] = 0
+free = free + 1
+p = 3500000
+body_copy:
+[free] = [p]
+p = p + 1
+free = free + 1
+if p < 3500000 + n goto body_copy
+[free] = 0
+free = free + 1
+left = 131072 - n
+resolve:
+[75] = 26
+if free >= 793216 goto halt
+[9999] = 1
+p = 400000
+snapshot:
+[base + p - 400000] = [p]
+p = p + 1
+if p < free goto snapshot
+[9999] = 9
+code = [base - 2]
+w = [base - 1]
+if code == 0 goto resolved
+if code == 1 goto requests
+if code > 4 goto halt
+[75] = 21 + code
+goto halt
+requests:
+if w == 0 goto halt
+if w > 262146 goto halt
+start = serial
+last = serial + w
+# Only sibling identifiers, no separators, dots, embedded NULs or aliases.
+request:
+[75] = 26
+q = 200000
+p = path
+directory:
+if p == name goto copy_name
+[q] = [p]
+p = p + 1
+q = q + 1
+goto directory
+copy_name:
+stem = start
+letter:
+if start >= last goto halt
+ch = [start]
+if ch == 0 goto extension
+if start >= stem + 250 goto halt
+if ch == 95 goto valid
+if ch > 122 goto halt
+if ch >= 97 goto valid
+if ch > 90 goto halt
+if ch >= 65 goto valid
+if start == stem goto halt
+if ch > 57 goto halt
+if ch < 48 goto halt
+valid:
+if free >= 793214 goto halt
+[q] = ch
+[free] = ch
+free = free + 1
+start = start + 1
+q = q + 1
+goto letter
+extension:
+if start == stem goto halt
+[free] = 0
+free = free + 1
+start = start + 1
+p = [1013]
+append_ext:
+[q] = [p]
+q = q + 1
+p = p + 1
+if [p - 1] != 0 goto append_ext
+[75] = 22
+if left == 0 goto halt
+if free >= 793215 goto halt
+limit = 793214 - free
+if left >= limit goto read_next
+limit = left
+read_next:
+[50000] = 2
+[50001] = 200000
+[50002] = free
+[50003] = limit
+[50004] = 1
+[9999] = 20
+[75] = 27
+if [50005] != 1 goto halt
+[75] = 22
+n = [50006]
+if n == 0 goto halt
+left = left - n
+p = free
+free = free + n
+check_import:
+if [p] == 0 goto halt
+p = p + 1
+if p < free goto check_import
+[free] = 0
+free = free + 1
+if start < last goto request
+goto resolve
+
+# Move the complete resolved span through host RAM across a clean reset.
+resolved:
+if w < 2 goto halt
+if w > 131074 goto halt
+if [serial + w - 1] != 0 goto halt
+p = 0
+save:
+[800000 + p] = [serial + p]
+p = p + 1
+if p < w goto save
+[9999] = 1
+p = 0
+restore:
+[base + p] = [800000 + p]
+p = p + 1
+if p < w goto restore
+[9999] = 16
+[75] = 32
+code = [base - 2]
+if code == 0 goto jobs
+if code > 4 goto halt
+[75] = 27 + code
+goto halt
+jobs:
+w = [base - 1]
+if w < 2 goto halt
+if w > 1048576 goto halt
+[12004] = [base - 3]
+if [12004] > 131072 goto halt
+if [serial] < 1 goto halt
+if [serial] > 2 goto halt
+p = 1
+find_end:
+if p >= w goto halt
+if p > 131073 goto halt
+if [serial + p] == 0 goto split
+if [serial + p] > 255 goto halt
+[3500000 + p - 1] = [serial + p]
+p = p + 1
+goto find_end
+split:
+n = p - 1
+p = p + 1
+[12000] = 1000000
+q = 1000000
+save_job:
+if p == w goto assembled
+if [serial + p] > 127 goto halt
+[q] = [serial + p]
+p = p + 1
+q = q + 1
+goto save_job
+assembled:
+[12001] = q
+if kind != 4 goto program
+[75] = 33
+if [12004] == 0 goto halt
+if n == 0 goto verify
+program:
+[75] = 34
+if n == 0 goto halt
+if [serial] == 1 goto raw
+[9999] = 1
+p = 0
+assemble_input:
+[base + p] = [3500000 + p]
+p = p + 1
+if p < n goto assemble_input
+[9999] = 8
+[75] = 35
+n = [base - 1]
+if n == 0 goto halt
+if n > 131072 goto halt
+[75] = 99
+if [base - 3] != 0 goto halt
+p = 0
+assemble_output:
+if [serial + p] > 255 goto halt
+if [serial + p] == 0 goto halt
+[3500000 + p] = [serial + p]
+p = p + 1
+if p < n goto assemble_output
+
+# Run the compiler on Sys only, never directly on proof-bearing text.
+raw:
+[77] = n
+[9999] = 1
+p = 0
+compiler_input:
+[base + p] = [3500000 + p]
+p = p + 1
+if p < n goto compiler_input
+[9999] = 7
+[75] = 36
+w = [image - 1]
+if w < 2097152 goto halt
+w = w - 2097152
+if w > n + n + n + n goto halt
+[76] = w
+p = 0
+isa_copy:
+if p == w goto choose
+if p > w goto halt
+[2100000 + p] = [image + p]
+[2100001 + p] = [image + p + 1]
+[2100002 + p] = [image + p + 2]
+[2100003 + p] = [image + p + 3]
+p = p + 4
+goto isa_copy
+choose:
+if kind == 2 goto isa
+if kind == 3 goto serialized
+[75] = 37
+start = 16777216 + 5242880
+w = [start - 1]
+if w <= 5248000 goto halt
+if w > 5489664 goto halt
+w = w - 5242880
+[74] = 4
+goto candidate
+serialized:
+[75] = 38
+start = serial
+w = [start - 1]
+if w <= 1048576 goto halt
+w = w - 1048576
+if w > n + n + n + n + n goto halt
+candidate:
+p = 0
+copy:
+if [74] != 4 goto put
+if [start + p] > 4294967295 goto halt
+put:
+[2800000 + p] = [start + p]
+p = p + 1
+if p < w goto copy
+goto length
+isa:
+[72] = 2100000
+length:
+n = w + w
+n = n + n
+if [74] == 4 goto size
+n = n + n
+size:
+[73] = n
+if ext == 0 goto success
+verify:
+[12002] = 2100000
+[12003] = [76]
+[9999] = 21
+if [12005] == 1 goto success
+[75] = 39
+if [12006] == 1 goto halt
+[75] = 58
+if [12006] == 3 goto halt
+if [12006] == 4 goto failed
+if [12006] != 2 goto halt
+code = [12008]
+if [12007] == 3 goto term
+if [12007] == 4 goto logic
+if code > 5 goto halt
+[75] = 52 + code
+goto halt
+term:
+if code > 4 goto halt
+[75] = 39 + code
+goto halt
+logic:
+if code > 9 goto halt
+[75] = 43 + code
+goto halt
+failed:
+[75] = 61
+if [12007] != 3 goto halt
+[75] = 60
+goto halt
+success:
+[75] = 0
+halt:
