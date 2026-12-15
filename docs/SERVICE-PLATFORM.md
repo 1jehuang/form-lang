@@ -324,8 +324,9 @@ or one continuous instruction trace through reset, firmware and interrupts.
 
    [ExitOutcome.first](../FormLang/Architecture/ServicePlatformExitOutcome.lean)
    connects INT 129 to A's row, 1,024-word wipe and B selection. It assumes
-   successful modeled gate delivery and samples the valid-row branch. The
-   row decoder consumes the original UART stream. The 11,283 reset steps
+   successful modeled gate delivery. [Route.route](../FormLang/Architecture/ServicePlatformRoute.lean)
+   executes 11 instructions from the projected handler CALL and passes the
+   computed CPU state to the row decoder on the original UART stream. The 11,283 reset steps
    and RET are separate from the 22-step dispatcher and projected retirement
    ledger calls. A's scratch range is mutable. Its fifth reset push saves
    R14 at `0x10cf10`. The interrupt frame is not an immutable A frame.
@@ -338,9 +339,22 @@ or one continuous instruction trace through reset, firmware and interrupts.
    the 11 instructions after the initial operand. No preserved A request
    is required. At this CALL the device replies and all exterior bytes
    agree with the device run alone. [ContinueReturn.finish](../FormLang/Architecture/ServicePlatformContinueReturn.lean)
-   proves a 62-step warm wrapper path to RET and projected publication of
-   `(1,255)`. This is not continuous execution of B's exit interrupt or
-   shutdown. The paired reference trace below has a different scope.
+   proves the 62-step warm wrapper path. [Result.execute](../FormLang/Architecture/ServicePlatformResult.lean)
+   extends this with the linked instructions, RET and publication through
+   `(1,1)` to `(1,255)`. [Final.execute](../FormLang/Architecture/ServicePlatformFinal.lean)
+   connects B's modeled INT 129 and receipt, reset and 21-step dispatch.
+   The two private arenas are clear and both job slots inactive. This is
+   not a full CPU scrub. The quota ABI proofs use the same two reset endpoints
+   but do not establish execution of the quota hooks by the loaded image.
+
+   [Terminal.execute](../FormLang/Architecture/ServicePlatformTerminal.lean)
+   follows the DONE loop to the debug OUT. HLT is a separate fallthrough.
+   Its counted subtotal is `k + 24460 + 3*j`. Including the two decoded
+   guards, [RouteCharge.price](../FormLang/Architecture/ServicePlatformRouteCharge.lean)
+   gives `k + 24482 + 3*j` for `j` actual status reads. At 119 reads this is
+   at most 25,668, not an instruction or time bound for continuous execution.
+   Delivery, supervisor transitions and the separate quota hooks remain
+   outside this subtotal. The paired reference trace has a different scope.
 
    [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
    reindexes the supervisor tables in `[0x103000,0x106000)` because the
@@ -393,6 +407,11 @@ or one continuous instruction trace through reset, firmware and interrupts.
    prefix of this stream is refused at **every** status. A successful release
    requires the exact transcript and status 33. The bounded monitor does not
    implement a timeout in the assembly loop. Queueing is not wire delivery.
+   [Serial.execute](../FormLang/Architecture/ServicePlatformSerial.lean)
+   proves the finite criterion for the projected runner. The DMA schedule
+   must have length `k+49` and at least 119 status samples in the available
+   prefix must have THRE set. No readiness after the last read is required.
+   Without enough ready samples the live loop can still poll forever.
 6. Separately, [ServiceIrq](../FormLang/Hardware/ServiceIrq.lean) requires a
    pending timer in each `P` observations, enabled while pending, no lost latch
    and no `D+1` consecutive eligible bypasses. Without fairness, starvation
@@ -420,7 +439,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 16:11 UTC development check passed 1,479 SERVICE proof
+The December 15, 2026 17:26 UTC development check passed 1,706 SERVICE proof
 roots, 9,476 pilot declarations across 246 modules and 6,604 resident
 declarations across 123 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
@@ -463,7 +482,12 @@ The staged replay also checked both translated shim calls, A's guest RET
 and stores, and the A exit route with 52 and 104 UART reads. It checked
 all 1,024 cleared words and the delayed B restore on both warm schedules
 and the unmarked B fixture with 52 reads. It observed the R14 scratch
-spill and preserved exterior sentinels. The separate TCG pilot
+spill and preserved exterior sentinels. B then published (1,255) and its
+row took 872 or 1,028 steps. Both receipt guards used the decoded handler
+bytes. Vector, opcode, status and value mutations exercised rejection paths.
+The final OUT was observed after 218 or 263 DONE steps with 119 or 238
+cumulative reads. The production Lean build completed 1,776 jobs.
+The separate TCG pilot
 matched four complete and six refused UART captures, including 385 output
 mutation controls. This check did not repeat the paired KVM run or qualify
 the platform.
