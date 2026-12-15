@@ -1,0 +1,104 @@
+import SysReadText
+import SysProgress
+
+# Successful parseN calls indexed by the remaining recursion fuel.
+# There is no rule at zero. S and I pass the *same* predecessor to
+# both children, and reuse the first child's returned suffix exactly.
+def SysFueled : Type4 := Count -> SysParser
+def SysBaseN : SysFueled -> Prop := fun (P : SysFueled) => forall (n : Count), SysBasic (P (succN n))
+def SysSeqN : SysFueled -> Prop := fun (P : SysFueled) =>
+  forall (n : Count) (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens),
+    P n t a u -> P n u b r -> P (succN n) (sysKw keyS t) (sequence a b) r
+def SysIfN : SysFueled -> Prop := fun (P : SysFueled) =>
+  forall (n : Count) (x : Count) (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens),
+    P n t a u -> P n u b r -> P (succN n) (sysKw keyI (sysNum x t)) (ifz x a b) r
+def SysWhileN : SysFueled -> Prop := fun (P : SysFueled) =>
+  forall (n : Count) (x : Count) (t : SysTokens) (a : Stmt) (r : SysTokens),
+    P n t a r -> P (succN n) (sysKw keyW (sysNum x t)) (whilenz x a) r
+def SysAsmN : SysFueled -> Prop := fun (P : SysFueled) => forall (n : Count), SysAsm (P (succN n))
+def SysParseN : SysFueled := fun (n : Count) (t : SysTokens) (a : Stmt) (r : SysTokens) =>
+  forall (P : SysFueled), SysBaseN P -> SysSeqN P -> SysIfN P -> SysWhileN P -> SysAsmN P -> P n t a r
+
+theorem sys_n_base : SysBaseN SysParseN
+  by term fun (n : Count) (t : SysTokens) (b : Basic) (r : SysTokens) (h : SysLeaf t b r)
+    (P : SysFueled) (f : SysBaseN P) (j : SysSeqN P) (i : SysIfN P) (w : SysWhileN P) (d : SysAsmN P) => f n t b r h
+theorem sys_n_seq : SysSeqN SysParseN
+  by term fun (n : Count) (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens)
+    (h : SysParseN n t a u) (g : SysParseN n u b r)
+    (P : SysFueled) (f : SysBaseN P) (j : SysSeqN P) (i : SysIfN P) (w : SysWhileN P) (d : SysAsmN P) =>
+    j n t a u b r (h P f j i w d) (g P f j i w d)
+theorem sys_n_if : SysIfN SysParseN
+  by term fun (n : Count) (x : Count) (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens)
+    (h : SysParseN n t a u) (g : SysParseN n u b r)
+    (P : SysFueled) (f : SysBaseN P) (j : SysSeqN P) (i : SysIfN P) (w : SysWhileN P) (d : SysAsmN P) =>
+    i n x t a u b r (h P f j i w d) (g P f j i w d)
+theorem sys_n_while : SysWhileN SysParseN
+  by term fun (n : Count) (x : Count) (t : SysTokens) (a : Stmt) (r : SysTokens) (h : SysParseN n t a r)
+    (P : SysFueled) (f : SysBaseN P) (j : SysSeqN P) (i : SysIfN P) (w : SysWhileN P) (d : SysAsmN P) =>
+    w n x t a r (h P f j i w d)
+theorem sys_n_asm : SysAsmN SysParseN
+  by term fun (n : Count) (k : Count) (t : SysTokens) (b : Code) (r : SysTokens) (h : SysRaw k t b r)
+    (P : SysFueled) (f : SysBaseN P) (j : SysSeqN P) (i : SysIfN P) (w : SysWhileN P) (d : SysAsmN P) => d n k t b r h
+
+theorem sys_zero_fuel : forall (t : SysTokens) (a : Stmt) (r : SysTokens), SysParseN zeroN t a r -> VoidP
+  by term fun (t : SysTokens) (a : Stmt) (r : SysTokens) (h : SysParseN zeroN t a r) =>
+    h (fun (n : Count) (u : SysTokens) (x : Stmt) (v : SysTokens) => NonzeroN n)
+      (fun (n : Count) (u : SysTokens) (b : Basic) (v : SysTokens) (p : SysLeaf u b v) => sys_pass)
+      (fun (n : Count) (u : SysTokens) (x : Stmt) (v : SysTokens) (y : Stmt) (z : SysTokens)
+        (l : NonzeroN n) (g : NonzeroN n) => sys_pass)
+      (fun (n : Count) (d : Count) (u : SysTokens) (x : Stmt) (v : SysTokens) (y : Stmt) (z : SysTokens)
+        (l : NonzeroN n) (g : NonzeroN n) => sys_pass)
+      (fun (n : Count) (d : Count) (u : SysTokens) (x : Stmt) (z : SysTokens) (l : NonzeroN n) => sys_pass)
+      (fun (n : Count) (k : Count) (u : SysTokens) (b : Code) (v : SysTokens) (p : SysRaw k u b v) => sys_pass)
+theorem sys_erase_fuel : forall (n : Count) (t : SysTokens) (a : Stmt) (r : SysTokens),
+    SysParseN n t a r -> SysParse t a r
+  by term fun (n : Count) (t : SysTokens) (a : Stmt) (r : SysTokens) (h : SysParseN n t a r) =>
+    h (fun (k : Count) => SysParse) (fun (k : Count) => sys_basic) (fun (k : Count) => sys_seq)
+      (fun (k : Count) => sys_if) (fun (k : Count) => sys_while) (fun (k : Count) => sys_asm)
+theorem sys_more_fuel : forall (n : Count) (t : SysTokens) (a : Stmt) (r : SysTokens),
+    SysParseN n t a r -> SysParseN (succN n) t a r
+  by term fun (n : Count) (t : SysTokens) (a : Stmt) (r : SysTokens) (h : SysParseN n t a r)
+    (P : SysFueled) (f : SysBaseN P) (j : SysSeqN P) (i : SysIfN P) (w : SysWhileN P) (d : SysAsmN P) =>
+    h (fun (k : Count) => P (succN k)) (fun (k : Count) => f (succN k)) (fun (k : Count) => j (succN k))
+      (fun (k : Count) => i (succN k)) (fun (k : Count) => w (succN k)) (fun (k : Count) => d (succN k))
+theorem sys_promote : forall (t : SysTokens) (a : Stmt) (r : SysTokens) (n : Count) (m : Count),
+    LeN n m -> SysParseN n t a r -> SysParseN m t a r
+  by term fun (t : SysTokens) (a : Stmt) (r : SysTokens) (n : Count) (m : Count) (l : LeN n m)
+    (h : SysParseN n t a r) => l (fun (k : Count) => SysParseN k t a r) h (fun (k : Count) => sys_more_fuel k t a r)
+
+# The first call consumes at least one token, so the second always
+# has *at least* its own suffix length in available fuel.
+def SysByLength : SysParser := fun (t : SysTokens) (a : Stmt) (r : SysTokens) => SysParseN (sysLen t) t a r
+theorem sys_second : forall (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens),
+    SysByLength t a u -> SysByLength u b r -> SysParseN (sysLen t) u b r
+  by term fun (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens) (h : SysByLength t a u) =>
+    sys_promote u b r (sysLen u) (sysLen t) (sys_relax (sysLen u) (sysLen t)
+      (sys_progress t a u (sys_erase_fuel (sysLen t) t a u h)))
+theorem sys_supply_fuel : forall (t : SysTokens) (a : Stmt) (r : SysTokens), SysParse t a r -> SysByLength t a r
+  by term fun (t : SysTokens) (a : Stmt) (r : SysTokens) (h : SysParse t a r) => h SysByLength
+    (fun (u : SysTokens) (b : Basic) (v : SysTokens) (l : SysLeaf u b v) =>
+      sys_promote u (basic b) v (succN (sysLen v)) (sysLen u) (sys_leaf_progress u b v l) (sys_n_base (sysLen v) u b v l))
+    (fun (u : SysTokens) (x : Stmt) (v : SysTokens) (y : Stmt) (z : SysTokens)
+      (l : SysByLength u x v) (g : SysByLength v y z) =>
+      sys_n_seq (sysLen u) u x v y z l (sys_second u x v y z l g))
+    (fun (d : Count) (u : SysTokens) (x : Stmt) (v : SysTokens) (y : Stmt) (z : SysTokens)
+      (l : SysByLength u x v) (g : SysByLength v y z) =>
+      sys_more_fuel (succN (sysLen u)) (sysKw keyI (sysNum d u)) (ifz d x y) z
+        (sys_n_if (sysLen u) d u x v y z l (sys_second u x v y z l g)))
+    (fun (d : Count) (u : SysTokens) (x : Stmt) (z : SysTokens) (l : SysByLength u x z) =>
+      sys_more_fuel (succN (sysLen u)) (sysKw keyW (sysNum d u)) (whilenz d x) z (sys_n_while (sysLen u) d u x z l))
+    (fun (k : Count) (u : SysTokens) (d : Code) (v : SysTokens) => sys_n_asm (succN (sysLen u)) k u d v)
+
+def SysParseNText : SysSource -> Stmt -> Prop := fun (s : SysSource) (a : Stmt) =>
+  sysLex s (fun (t : SysTokens) => SysParseN (sysLen t) t a sysNil)
+theorem sys_length_fuel_iff : forall (s : SysSource) (a : Stmt), SysCodes s ->
+    Both (SysParseText s a -> SysParseNText s a) (SysParseNText s a -> SysParseText s a)
+  by term fun (s : SysSource) (a : Stmt) (hs : SysCodes s) (Z : Prop)
+    (k : (SysParseText s a -> SysParseNText s a) -> (SysParseNText s a -> SysParseText s a) -> Z) =>
+    sys_lex_source s hs Z (fun (t : SysTokens) (lex : SysLex (sysText s) sysNone t) =>
+      (fun (e : Eq Prop (SysParseNText s a) (SysByLength t a sysNil)) =>
+        k (fun (p : SysParseText s a) => symm Prop (SysParseNText s a) (SysByLength t a sysNil) e
+            (fun (X : Prop) => X) (sys_supply_fuel t a sysNil (sys_parse_elim s t a lex p)))
+          (fun (p : SysParseNText s a) => sys_parse_intro s t a lex
+            (sys_erase_fuel (sysLen t) t a sysNil (e (fun (X : Prop) => X) p))))
+        (sys_lex_exact (sysText s) sysNone t lex (fun (u : SysTokens) => SysByLength u a sysNil)))
