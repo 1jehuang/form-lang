@@ -1,0 +1,220 @@
+import Properties
+import Nat
+
+# Count is too large to be a direct result of Prog's fold. Interpret a
+# program at each budget b instead. The charge is a proposition: this run
+# stays under b. The zero-iteration case, like skip, charges the current
+# usage. PeakAt below proves these upper sets have actual natural minima.
+def Meter : Type -> Type2 := fun (S : Type) => Count -> Step S Prop
+def mark : forall (S : Type), (S -> S) -> (S -> Count) -> Meter S :=
+  fun (S : Type) (next : S -> S) (size : S -> Count) (b : Count) =>
+    step S Prop next (fun (s : S) => LeN (size s) b)
+def markSkip : forall (S : Type), (S -> Count) -> Meter S :=
+  fun (S : Type) => mark S (fun (s : S) => s)
+def iterPeak : forall (S : Type), Step S Prop -> Count -> Step S Prop -> Step S Prop :=
+  fun (S : Type) (idle : Step S Prop) (n : Count) (f : Step S Prop) =>
+    n (Step S Prop) (seqC S Prop Both f) idle
+def peak : forall (O : Type) (S : Type) (C : Type), (O -> Step S C) ->
+    (S -> Count) -> (O -> S -> Count) -> Prog O S -> Meter S :=
+  fun (O : Type) (S : Type) (C : Type) (ops : O -> Step S C) (usage : S -> Count)
+    (size : O -> S -> Count) (p : Prog O S) (b : Count) =>
+    p (Step S Prop) (fun (o : O) => mark S (post S C (ops o)) (size o) b)
+      (markSkip S usage b) (seqC S Prop Both) (iteC S Prop) (iterPeak S (markSkip S usage b))
+def Under : forall (S : Type), Meter S -> S -> Count -> Prop :=
+  fun (S : Type) (m : Meter S) (s : S) (b : Count) => cost S Prop (m b) s
+def PeakAt : forall (S : Type), Meter S -> S -> Count -> Prop :=
+  fun (S : Type) (m : Meter S) (s : S) (n : Count) => forall (b : Count),
+    Both (Under S m s b -> LeN n b) (LeN n b -> Under S m s b)
+theorem peak_le : forall (S : Type) (m : Meter S) (s : S) (n : Count), PeakAt S m s n ->
+    forall (b : Count), Under S m s b -> LeN n b
+  by term fun (S : Type) (m : Meter S) (s : S) (n : Count) (h : PeakAt S m s n) (b : Count) =>
+    both_left (Under S m s b -> LeN n b) (LeN n b -> Under S m s b) (h b)
+theorem peak_under : forall (S : Type) (m : Meter S) (s : S) (n : Count), PeakAt S m s n ->
+    forall (b : Count), LeN n b -> Under S m s b
+  by term fun (S : Type) (m : Meter S) (s : S) (n : Count) (h : PeakAt S m s n) (b : Count) =>
+    both_right (Under S m s b -> LeN n b) (LeN n b -> Under S m s b) (h b)
+theorem peak_unique : forall (S : Type) (m : Meter S) (s : S) (x : Count) (y : Count),
+    IsCount x -> PeakAt S m s x -> PeakAt S m s y -> EqN x y
+  by term fun (S : Type) (m : Meter S) (s : S) (x : Count) (y : Count)
+    (hx : IsCount x) (a : PeakAt S m s x) (b : PeakAt S m s y) =>
+    nat_le_antisymm x y hx (peak_le S m s x a y (peak_under S m s y b y (nat_le_refl y)))
+      (peak_le S m s y b x (peak_under S m s x a x (nat_le_refl x)))
+
+# A maximum is a common upper bound below every common upper bound.
+def LeastUpper : Count -> Count -> Count -> Prop := fun (x : Count) (y : Count) (n : Count) =>
+  forall (b : Count), LeN x b -> LeN y b -> LeN n b
+theorem peak_max : forall (x : Count) (y : Count), IsCount x -> IsCount y -> forall (Z : Prop),
+    (forall (n : Count), IsCount n -> LeN x n -> LeN y n -> LeastUpper x y n -> Z) -> Z
+  by term fun (x : Count) (y : Count) (hx : IsCount x) (hy : IsCount y) (Z : Prop)
+    (k : forall (n : Count), IsCount n -> LeN x n -> LeN y n -> LeastUpper x y n -> Z) =>
+    nat_le_total x hx y hy Z
+      (fun (e : LeN x y) => k y hy e (nat_le_refl y) (fun (b : Count) (a : LeN x b) (d : LeN y b) => d))
+      (fun (e : LeN y x) => k x hx (nat_le_refl x) e (fun (b : Count) (a : LeN x b) (d : LeN y b) => a))
+
+def Tracks : forall (S : Type), Meter S -> S -> S -> Prop :=
+  fun (S : Type) (m : Meter S) (s : S) (t : S) => forall (b : Count), Eq S (post S Prop (m b) s) t
+def markSeq : forall (S : Type), Meter S -> Meter S -> Meter S :=
+  fun (S : Type) (m : Meter S) (r : Meter S) (b : Count) => seqC S Prop Both (m b) (r b)
+
+# The second budget is tested at the real post-state of the first run.
+# These two directions characterize max via all its upper bounds.
+theorem peak_seq_le : forall (S : Type) (m : Meter S) (r : Meter S) (s : S) (t : S),
+    Tracks S m s t -> forall (b : Count), Under S m s b -> Under S r t b -> Under S (markSeq S m r) s b
+  by term fun (S : Type) (m : Meter S) (r : Meter S) (s : S) (t : S) (e : Tracks S m s t)
+    (b : Count) (a : Under S m s b) (d : Under S r t b) =>
+    both_intro (Under S m s b) (Under S r (post S Prop (m b) s) b) a
+      (symm S (post S Prop (m b) s) t (e b) (fun (u : S) => Under S r u b) d)
+theorem peak_seq_parts : forall (S : Type) (m : Meter S) (r : Meter S) (s : S) (t : S),
+    Tracks S m s t -> forall (b : Count), Under S (markSeq S m r) s b -> Both (Under S m s b) (Under S r t b)
+  by term fun (S : Type) (m : Meter S) (r : Meter S) (s : S) (t : S) (e : Tracks S m s t)
+    (b : Count) (h : Under S (markSeq S m r) s b) =>
+    e b (fun (u : S) => Both (Under S m s b) (Under S r u b)) h
+
+theorem peak_seq : forall (S : Type) (m : Meter S) (r : Meter S) (s : S) (t : S)
+    (x : Count) (y : Count) (n : Count), Tracks S m s t -> PeakAt S m s x -> PeakAt S r t y ->
+    LeN x n -> LeN y n -> LeastUpper x y n -> PeakAt S (markSeq S m r) s n
+  by term fun (S : Type) (m : Meter S) (r : Meter S) (s : S) (t : S) (x : Count) (y : Count) (n : Count)
+    (e : Tracks S m s t) (a : PeakAt S m s x) (d : PeakAt S r t y)
+    (l : LeN x n) (u : LeN y n) (least : LeastUpper x y n) (b : Count) =>
+    both_intro (Under S (markSeq S m r) s b -> LeN n b) (LeN n b -> Under S (markSeq S m r) s b)
+      (fun (h : Under S (markSeq S m r) s b) =>
+        peak_seq_parts S m r s t e b h (LeN n b) (fun (f : Under S m s b) (g : Under S r t b) =>
+          least b (peak_le S m s x a b f) (peak_le S r t y d b g)))
+      (fun (h : LeN n b) => peak_seq_le S m r s t e b
+        (peak_under S m s x a b (nat_le_trans x n b l h)) (peak_under S r t y d b (nat_le_trans y n b u h)))
+
+# Per-operation model. No relation to the additive charge carrier C is
+# needed. Natural-valued measurements use explicit constructor evidence.
+def CoversUse : forall (S : Type), (S -> Count) -> (S -> S) -> (S -> Count) -> Prop :=
+  fun (S : Type) (usage : S -> Count) (next : S -> S) (size : S -> Count) => forall (s : S),
+    Both (LeN (usage s) (size s)) (LeN (usage (next s)) (size s))
+def PeakWitness : forall (S : Type), (S -> Count) -> Meter S -> S -> S -> Prop -> Prop :=
+  fun (S : Type) (usage : S -> Count) (m : Meter S) (s : S) (t : S) (Z : Prop) =>
+    forall (n : Count), IsCount n -> PeakAt S m s n -> Tracks S m s t ->
+      LeN (usage s) n -> LeN (usage t) n -> Z
+def Measured : forall (S : Type), (S -> Count) -> (S -> S) -> Meter S -> Prop :=
+  fun (S : Type) (usage : S -> Count) (next : S -> S) (m : Meter S) =>
+    forall (s : S) (Z : Prop), PeakWitness S usage m s (next s) Z -> Z
+
+theorem measured_op : forall (S : Type) (usage : S -> Count) (next : S -> S) (size : S -> Count),
+    (forall (s : S), IsCount (size s)) -> CoversUse S usage next size ->
+    Measured S usage next (mark S next size)
+  by term fun (S : Type) (usage : S -> Count) (next : S -> S) (size : S -> Count)
+    (valid : forall (s : S), IsCount (size s)) (covers : CoversUse S usage next size)
+    (s : S) (Z : Prop) (k : PeakWitness S usage (mark S next size) s (next s) Z) =>
+    covers s Z (k (size s) (valid s)
+      (fun (b : Count) => both_intro (LeN (size s) b -> LeN (size s) b) (LeN (size s) b -> LeN (size s) b)
+        (fun (a : LeN (size s) b) => a) (fun (a : LeN (size s) b) => a))
+      (fun (b : Count) => refl S (next s)))
+theorem measured_skip : forall (S : Type) (usage : S -> Count), (forall (s : S), IsCount (usage s)) ->
+    Measured S usage (fun (s : S) => s) (markSkip S usage)
+  by term fun (S : Type) (usage : S -> Count) (valid : forall (s : S), IsCount (usage s)) =>
+    measured_op S usage (fun (s : S) => s) usage valid (fun (s : S) =>
+      both_intro (LeN (usage s) (usage s)) (LeN (usage s) (usage s))
+        (nat_le_refl (usage s)) (nat_le_refl (usage s)))
+
+theorem measured_seq : forall (S : Type) (usage : S -> Count) (f : S -> S) (g : S -> S)
+    (m : Meter S) (r : Meter S), Measured S usage f m -> Measured S usage g r ->
+    Measured S usage (fun (s : S) => g (f s)) (markSeq S m r)
+  by term fun (S : Type) (usage : S -> Count) (f : S -> S) (g : S -> S) (m : Meter S) (r : Meter S)
+    (a : Measured S usage f m) (d : Measured S usage g r) (s : S) (Z : Prop)
+    (k : PeakWitness S usage (markSeq S m r) s (g (f s)) Z) =>
+    a s Z (fun (x : Count) (hx : IsCount x) (px : PeakAt S m s x) (e : Tracks S m s (f s))
+      (start : LeN (usage s) x) (mid : LeN (usage (f s)) x) =>
+      d (f s) Z (fun (y : Count) (hy : IsCount y) (py : PeakAt S r (f s) y) (v : Tracks S r (f s) (g (f s)))
+        (begin : LeN (usage (f s)) y) (endUse : LeN (usage (g (f s))) y) =>
+        peak_max x y hx hy Z (fun (n : Count) (hn : IsCount n) (l : LeN x n) (u : LeN y n)
+          (least : LeastUpper x y n) =>
+          k n hn (peak_seq S m r s (f s) x y n e px py l u least)
+            (fun (b : Count) => symm S (post S Prop (m b) s) (f s) (e b)
+              (fun (t : S) => Eq S (post S Prop (r b) t) (g (f s))) (v b))
+            (nat_le_trans (usage s) x n start l) (nat_le_trans (usage (g (f s))) y n endUse u))))
+
+def markIte : forall (S : Type), (S -> Bool) -> Meter S -> Meter S -> Meter S :=
+  fun (S : Type) (c : S -> Bool) (m : Meter S) (r : Meter S) (b : Count) => iteC S Prop c (m b) (r b)
+theorem measured_ite : forall (S : Type) (usage : S -> Count) (f : S -> S) (g : S -> S)
+    (m : Meter S) (r : Meter S) (c : S -> Bool), (forall (s : S), IsBool (c s)) ->
+    Measured S usage f m -> Measured S usage g r ->
+    Measured S usage (fun (s : S) => c s S (f s) (g s)) (markIte S c m r)
+  by term fun (S : Type) (usage : S -> Count) (f : S -> S) (g : S -> S)
+    (m : Meter S) (r : Meter S) (c : S -> Bool) (hc : forall (s : S), IsBool (c s))
+    (a : Measured S usage f m) (d : Measured S usage g r) (s : S) (Z : Prop) =>
+    hc s (fun (v : Bool) => PeakWitness S usage (markIte S (fun (t : S) => v) m r) s
+        (v S (f s) (g s)) Z -> Z) (a s Z) (d s Z)
+
+def markRep : forall (S : Type), (S -> Count) -> Count -> Meter S -> Meter S :=
+  fun (S : Type) (usage : S -> Count) (n : Count) (m : Meter S) (b : Count) =>
+    iterPeak S (markSkip S usage b) n (m b)
+theorem measured_iter : forall (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (usage : S -> Count)
+    (f : Step S C) (m : Meter S), (forall (s : S), IsCount (usage s)) ->
+    Measured S usage (post S C f) m -> forall (n : Count), IsCount n ->
+    Measured S usage (post S C (iterC S C zero add n f)) (markRep S usage n m)
+  by term fun (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (usage : S -> Count)
+    (f : Step S C) (m : Meter S) (valid : forall (s : S), IsCount (usage s))
+    (a : Measured S usage (post S C f) m) (n : Count) (hn : IsCount n) =>
+    hn (fun (i : Count) => Measured S usage (post S C (iterC S C zero add i f)) (markRep S usage i m))
+      (measured_skip S usage valid)
+      (fun (i : Count) => measured_seq S usage (post S C f) (post S C (iterC S C zero add i f))
+        m (markRep S usage i m) a)
+
+# The induction simultaneously gives existence, agreement of all budget
+# runs with Core.exec, and coverage at the start and end of the program.
+theorem peak_covers : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (usage : S -> Count) (size : O -> S -> Count),
+    (forall (s : S), IsCount (usage s)) -> (forall (o : O) (s : S), IsCount (size o s)) ->
+    (forall (o : O), CoversUse S usage (post S C (ops o)) (size o)) ->
+    forall (p : Prog O S), Built O S p ->
+    Measured S usage (post S C (exec O S C zero add ops p)) (peak O S C ops usage size p)
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (usage : S -> Count) (size : O -> S -> Count)
+    (valid : forall (s : S), IsCount (usage s)) (sizes : forall (o : O) (s : S), IsCount (size o s))
+    (covers : forall (o : O), CoversUse S usage (post S C (ops o)) (size o))
+    (p : Prog O S) (hp : Built O S p) =>
+    hp (fun (q : Prog O S) => Measured S usage (post S C (exec O S C zero add ops q)) (peak O S C ops usage size q))
+      (fun (o : O) => measured_op S usage (post S C (ops o)) (size o) (sizes o) (covers o))
+      (measured_skip S usage valid)
+      (fun (q : Prog O S) (r : Prog O S) => measured_seq S usage
+        (post S C (exec O S C zero add ops q)) (post S C (exec O S C zero add ops r))
+        (peak O S C ops usage size q) (peak O S C ops usage size r))
+      (fun (c : S -> Bool) (q : Prog O S) (r : Prog O S) => measured_ite S usage
+        (post S C (exec O S C zero add ops q)) (post S C (exec O S C zero add ops r))
+        (peak O S C ops usage size q) (peak O S C ops usage size r) c)
+      (fun (q : Prog O S) => measured_iter S C zero add usage (exec O S C zero add ops q)
+        (peak O S C ops usage size q) valid)
+
+theorem peak_tracks : forall (S : Type) (usage : S -> Count) (f : S -> S) (m : Meter S),
+    Measured S usage f m -> forall (s : S), Tracks S m s (f s)
+  by term fun (S : Type) (usage : S -> Count) (f : S -> S) (m : Meter S)
+    (a : Measured S usage f m) (s : S) =>
+    a s (Tracks S m s (f s)) (fun (n : Count) (hn : IsCount n) (exact : PeakAt S m s n)
+      (tr : Tracks S m s (f s)) (l : LeN (usage s) n) (u : LeN (usage (f s)) n) => tr)
+
+theorem budget_covers : forall (S : Type) (usage : S -> Count) (f : S -> S) (m : Meter S),
+    Measured S usage f m -> forall (s : S) (b : Count), Under S m s b ->
+    Both (LeN (usage s) b) (LeN (usage (f s)) b)
+  by term fun (S : Type) (usage : S -> Count) (f : S -> S) (m : Meter S)
+    (a : Measured S usage f m) (s : S) (b : Count) (h : Under S m s b) =>
+    a s (Both (LeN (usage s) b) (LeN (usage (f s)) b))
+      (fun (n : Count) (hn : IsCount n) (exact : PeakAt S m s n)
+        (tr : Tracks S m s (f s)) (l : LeN (usage s) n) (u : LeN (usage (f s)) n) =>
+        both_intro (LeN (usage s) b) (LeN (usage (f s)) b)
+          (nat_le_trans (usage s) n b l (peak_le S m s n exact b h))
+          (nat_le_trans (usage (f s)) n b u (peak_le S m s n exact b h)))
+
+# Retention is independent of the internal peaks and the charge monoid.
+def LeakFree : forall (S : Type) (C : Type), (S -> Count) -> ExecRule S C :=
+  fun (S : Type) (C : Type) (usage : S -> Count) (s : S) (t : S) (c : C) (r : Result S C) =>
+    EqN (usage t) (usage s)
+theorem no_leak : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (usage : S -> Count),
+    (forall (o : O) (s : S), EqN (usage (post S C (ops o) s)) (usage s)) ->
+    forall (p : Prog O S), FoldRel O S p -> forall (s : S),
+    EqN (usage (post S C (exec O S C zero add ops p) s)) (usage s)
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (usage : S -> Count)
+    (h : forall (o : O) (s : S), EqN (usage (post S C (ops o) s)) (usage s)) =>
+    exec_rule O S C zero add ops (LeakFree S C usage) h (fun (s : S) => nat_refl (usage s))
+      (fun (f : Step S C) (g : Step S C) (a : Satisfies S C (LeakFree S C usage) f)
+        (d : Satisfies S C (LeakFree S C usage) g) (s : S) =>
+        nat_trans (usage (post S C g (post S C f s))) (usage (post S C f s)) (usage s)
+          (d (post S C f s)) (a s))
