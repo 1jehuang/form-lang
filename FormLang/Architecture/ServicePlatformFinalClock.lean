@@ -365,6 +365,21 @@ theorem compareB (p : ServiceRun.Pair staged B lsr) (w : Within B lsr)
     (pc : t.pc = BootSerialAccess.outer.ra) : n = p.d.m :=
   matchLane p.d a r pc (ServicePlatformExitCursor.compareB p w a r pc).2.2.2
 
+theorem price (p : ServiceRun.Pair staged B lsr) :
+    p.a.m = 715 + 3*p.a.t.reads ∧ p.d.m = 716 + 3*p.d.t.reads := by
+  have cert := (ServiceCertificate.gate (ServicePolicy.admission_iff.mp
+    (ServiceCapstone.accepted admission).1).1).2
+  constructor
+  · rw [serialCost cert p.a.incoming p.a.metadata p.a.serial p.a.pc,
+      (p.a.guest.effect admission staged_exit).2 outer.ra,
+      show ServiceHandoff.jobId false = .a from rfl, staged_answers.1]
+    exact congrArg (· + 3*p.a.t.reads) (by decide)
+  · rw [serialCost cert p.d.incoming p.d.metadata p.d.serial p.d.pc,
+      (p.d.guest.effect admission staged_exit).2 outer.ra,
+      show ServiceHandoff.jobId true = .b from rfl, staged_answers.2]
+    exact congrArg (· + 3*p.d.t.reads) (by decide)
+
+#print axioms price
 #print axioms FormLang.Architecture.ServicePlatformFinalClock.compare
 #print axioms compareB
 end FormLang.Architecture.ServicePlatformFinalClock
