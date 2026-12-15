@@ -1,0 +1,112 @@
+import Contract
+import Order
+
+# Surface.lean: the ledger, abstraction and operation code are indices of
+# the package evidence. IsLedger witnesses list structure, not LedgerHolds.
+# Contract is per-operation Exact against exec, not a caller-level promise.
+def Pkg : forall (A : Type), Ledger A -> forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type),
+    C -> (C -> C -> C) -> (T -> S) -> (O -> Prog L T) -> (O -> Step S C) -> (L -> Step T C) -> Prop :=
+  fun (A : Type) (xs : Ledger A) (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) =>
+    Both (IsLedger A xs) (Contract O S L T C zero add abs code upper lower)
+
+theorem pkg_intro : forall (A : Type) (xs : Ledger A) (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C),
+    IsLedger A xs -> Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    Pkg A xs O S L T C zero add abs code upper lower
+  by term fun (A : Type) (xs : Ledger A) (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) =>
+    both_intro (IsLedger A xs) (Contract O S L T C zero add abs code upper lower)
+
+theorem pkg_compile : forall (A : Type) (xs : Ledger A) (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C),
+    Pkg A xs O S L T C zero add abs code upper lower ->
+    Compiles O S L T C abs (compile O S L T abs code) (exec O S C zero add upper) (exec L T C zero add lower)
+  by term fun (A : Type) (xs : Ledger A) (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C)
+    (v : Pkg A xs O S L T C zero add abs code upper lower) =>
+    compile_sim O S L T C zero add abs code upper lower
+      (both_right (IsLedger A xs) (Contract O S L T C zero add abs code upper lower) v)
+
+# The two concrete post-states may differ. The post-state comparison uses
+# each version's abstraction, but the costs agree in C itself.
+def SameObservation : forall (S : Type) (T : Type) (C : Type),
+    (T -> S) -> (T -> S) -> Step T C -> Step T C -> T -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (a : T -> S) (b : T -> S) (g : Step T C) (h : Step T C) (t : T) =>
+    Both (Eq S (a (post T C g t)) (b (post T C h t))) (Eq C (cost T C g t) (cost T C h t))
+
+# Transport either observation through the shared model at equal inputs.
+theorem eq_via_model : forall (S : Type) (X : Type) (f : S -> X) (s : S) (u : S) (x : X) (y : X),
+    Eq S s u -> Eq X x (f s) -> Eq X y (f u) -> Eq X x y
+  by term fun (S : Type) (X : Type) (f : S -> X) (s : S) (u : S) (x : X) (y : X)
+    (e : Eq S s u) (left : Eq X x (f s)) (right : Eq X y (f u)) =>
+    trans X x (f u) y (e (fun (z : S) => Eq X x (f z)) left) (symm X y (f u) right)
+
+theorem sim_agree : forall (S : Type) (T : Type) (C : Type) (a : T -> S) (b : T -> S)
+    (g : Step T C) (h : Step T C) (f : Step S C), Sim S T C a g f -> Sim S T C b h f ->
+    forall (t : T), Eq S (a t) (b t) -> SameObservation S T C a b g h t
+  by term fun (S : Type) (T : Type) (C : Type) (a : T -> S) (b : T -> S)
+    (g : Step T C) (h : Step T C) (f : Step S C) (hg : Sim S T C a g f) (hh : Sim S T C b h f)
+    (t : T) (e : Eq S (a t) (b t)) =>
+    both_intro (Eq S (a (post T C g t)) (b (post T C h t))) (Eq C (cost T C g t) (cost T C h t))
+      (eq_via_model S S (post S C f) (a t) (b t) (a (post T C g t)) (b (post T C h t)) e
+        (sim_post S T C a g f hg t) (sim_post S T C b h f hh t))
+      (eq_via_model S C (cost S C f) (a t) (b t) (cost T C g t) (cost T C h t) e
+        (sim_cost S T C a g f hg t) (sim_cost S T C b h f hh t))
+
+def VersionCompatible : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type),
+    (T -> S) -> (T -> S) -> (O -> Prog L T) -> (O -> Prog L T) -> (Prog L T -> Step T C) -> Prop :=
+  fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (a : T -> S) (b : T -> S)
+    (code1 : O -> Prog L T) (code2 : O -> Prog L T) (runL : Prog L T -> Step T C) =>
+    forall (p : Prog O S), FoldRel O S p -> forall (t : T),
+      SameObservation S T C a b (runL (compile O S L T a code1 p)) (runL (compile O S L T b code2 p)) t
+
+# The model and lower interface are shared. Neither code equality nor
+# function extensionality is needed. fold_rel covers every Built caller.
+theorem version_compatible : forall (A : Type) (xs : Ledger A) (ys : Ledger A)
+    (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (a : T -> S) (b : T -> S) (code1 : O -> Prog L T) (code2 : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C),
+    Pkg A xs O S L T C zero add a code1 upper lower ->
+    Pkg A ys O S L T C zero add b code2 upper lower -> (forall (t : T), Eq S (a t) (b t)) ->
+    VersionCompatible O S L T C a b code1 code2 (exec L T C zero add lower)
+  by term fun (A : Type) (xs : Ledger A) (ys : Ledger A)
+    (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (a : T -> S) (b : T -> S) (code1 : O -> Prog L T) (code2 : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C)
+    (v1 : Pkg A xs O S L T C zero add a code1 upper lower)
+    (v2 : Pkg A ys O S L T C zero add b code2 upper lower) (same : forall (t : T), Eq S (a t) (b t))
+    (p : Prog O S) (hp : FoldRel O S p) (t : T) =>
+    sim_agree S T C a b (exec L T C zero add lower (compile O S L T a code1 p))
+      (exec L T C zero add lower (compile O S L T b code2 p)) (exec O S C zero add upper p)
+      (pkg_compile A xs O S L T C zero add a code1 upper lower v1 p hp)
+      (pkg_compile A ys O S L T C zero add b code2 upper lower v2 p hp) t (same t)
+
+# If package evidence is itself conditional, keep both ledgers in order.
+# Splitting append needs the left list's structure before either claim runs.
+theorem version_compatible_claim : forall (A : Type) (stmt : A -> Prop) (xs : Ledger A) (ys : Ledger A)
+    (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (a : T -> S) (b : T -> S) (code1 : O -> Prog L T) (code2 : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C), IsLedger A xs ->
+    Claim A stmt xs (Pkg A xs O S L T C zero add a code1 upper lower) ->
+    Claim A stmt ys (Pkg A ys O S L T C zero add b code2 upper lower) ->
+    (forall (t : T), Eq S (a t) (b t)) -> Claim A stmt (ledgerAppend A xs ys)
+      (VersionCompatible O S L T C a b code1 code2 (exec L T C zero add lower))
+  by term fun (A : Type) (stmt : A -> Prop) (xs : Ledger A) (ys : Ledger A)
+    (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (a : T -> S) (b : T -> S) (code1 : O -> Prog L T) (code2 : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) (gen : IsLedger A xs)
+    (first : Claim A stmt xs (Pkg A xs O S L T C zero add a code1 upper lower))
+    (second : Claim A stmt ys (Pkg A ys O S L T C zero add b code2 upper lower))
+    (same : forall (t : T), Eq S (a t) (b t)) (holds : LedgerHolds A stmt (ledgerAppend A xs ys)) =>
+    claim_combine A stmt xs ys (Pkg A xs O S L T C zero add a code1 upper lower)
+      (Pkg A ys O S L T C zero add b code2 upper lower) gen first second holds
+      (VersionCompatible O S L T C a b code1 code2 (exec L T C zero add lower))
+      (fun (v1 : Pkg A xs O S L T C zero add a code1 upper lower)
+        (v2 : Pkg A ys O S L T C zero add b code2 upper lower) =>
+        version_compatible A xs ys O S L T C zero add a b code1 code2 upper lower v1 v2 same)
