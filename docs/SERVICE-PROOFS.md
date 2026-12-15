@@ -2,6 +2,28 @@
 
 ## Original paired template to exact host release
 
+Start with [ServicePlatformOnline.execute](../FormLang/Architecture/ServicePlatformOnline.lean).
+`meter w fuel` takes **one instruction budget** and produces the terminal CPU,
+ordered DMA replies and unused fuel, or refuses. It checks the original file
+before staging and runs the two handlers to their actual dispatch PCs. The
+second handler continues at the first handler's read offset. The DONE loop
+stops at the first matching debug OUT, before any HLT. The evaluator does not
+pre-scan UART status or receive exit lengths from the caller.
+
+The proof charges the [fixed segments](../FormLang/Architecture/ServicePlatformOnlineRows.lean)
+on entry. If the 119th ready sample ends a prefix of length `j`, the exact
+charge is **28,529 + 3 × j**. `cutoff` proves smaller budgets refuse and larger
+ones change only the remainder. On the always-ready example, `ready` proves
+this for every budget with cutoff **28,886**. In particular, insufficient fuel
+is a refusal by the model, not a claim that hardware stops or cleans up.
+
+The [first-hit proof](../FormLang/Architecture/ServicePlatformOnlinePrior.lean)
+uses reachable states. A [checked counterexample](../FormLang/Architecture/ServicePlatformOnlineDone.lean)
+shows why the final PC alone would not suffice for an arbitrary image: a
+jump to itself at `0x10106a` can give another successful cut.
+
+`Online.exact` relates the metered result to the poll-limited specification
+with `limit = (fuel - 28529) / 3` using natural-number arithmetic.
 [ServicePlatformTemplateRun.execute](../FormLang/Architecture/ServicePlatformTemplateRun.lean)
 proves that `run w limit` returns a certified terminal state `u` and DMA replies
 `rs` **if and only if** the original file equals `shipped`,
@@ -84,12 +106,13 @@ single-bit change at each of the 254 wrapper bytes. It then checks the paired
 symbol inventory and its negative controls using `readelf` and `objcopy`.
 
 The gate also [runs the complete projection](../scripts/proof-witness/Run.lean)
-on that original file. [Replay.exact](../FormLang/Architecture/ServicePlatformReplay.lean)
-proves the evaluator returns exactly the same state and DMA replies or the same
-refusal as `ServicePlatformTemplateRun.run` **for every world and poll limit**.
-It shares byte windows and uses the startup projection theorem, not expected
-receipts or precomputed intermediate states. The test checks the 28,886-step
-charge, 119 polls, wire, debug OUT and host release. It also checks refusal
+on that original file. It runs `meter` at 28,886 steps and refuses at 28,885.
+Only after observing OUT does the witness compare the count with the separate
+poll planner. `ServicePlatformOnline.run_eq` proves that, for every world and
+poll limit, the [bounded stream](../FormLang/Architecture/ServicePlatformOnlineStream.lean)
+version returns the same state and DMA replies or the same refusal as
+`ServicePlatformTemplateRun.run`. The test checks 119 polls, the wire, debug
+OUT and host release. It also checks refusal
 for a modified request byte that staging would erase, a short schedule, wrong
 CPL, one sample too few, a stuck UART, wrong status, and short or extended output.
 

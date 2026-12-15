@@ -70,12 +70,13 @@ that particular UART, legacy timer routing or a debug exit device.
 
 ## Proved, conditional on the models
 
-Start at [ServicePlatformTemplateRun.execute](../FormLang/Architecture/ServicePlatformTemplateRun.lean).
+Start at [ServicePlatformOnline.execute](../FormLang/Architecture/ServicePlatformOnline.lean).
 The inputs are a candidate unpatched file, the initial state and device choices,
-and a finite poll limit. No handoff equality, successful launch, intermediate
-CPU state, wire or guest result is assumed. The runner accepts **exactly** the
-embedded template with admitted protected-mode entry, a 782-entry startup
-schedule, and at least 119 ready samples within the limit. It checks the full
+and a single instruction budget. No handoff equality, successful launch,
+intermediate CPU state, poll plan, wire or guest result is assumed. The runner
+accepts **exactly** the embedded template with admitted protected-mode entry,
+a 782-entry startup schedule and at least 119 ready samples within
+`(fuel - 28529) / 3` polls, using natural-number arithmetic. It checks the full
 file before filling the two fixed request slots, including bytes it overwrites.
 The resulting host check accepts only the actual 119-byte UART output and
 status 33, returning 42 and 255. This is one executable chain of the modeled
@@ -87,7 +88,10 @@ startup CALL, 782 for startup, 114 for four switches, and 162 and 164 for
 the two user paths including voluntary handlers and interrupt stubs. Adding
 the two paid exit handlers and DONE gives **28,529 + 3 × j** through the
 debug OUT, where `j` is the first prefix length reaching 119 ready hits.
-The minimum is **28,886**. No progress after the last hit is required. The
+The minimum is **28,886**. The evaluator stops on the first matching OUT.
+Less fuel refuses and adding fuel changes only the unused count. The proof
+relates this evaluator to the [poll-limited specification](../FormLang/Architecture/ServicePlatformTemplateRun.lean).
+No progress after the last hit is required. The
 charge excludes file loading, DMA, privilege transitions, projection changes
 and a possible following HLT. It is not a cycle or deadline bound.
 
@@ -489,7 +493,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 20:50 UTC development check passed 2,186 SERVICE proof
+The December 15, 2026 21:07 UTC development check passed 2,210 SERVICE proof
 roots, 9,476 pilot declarations across 246 modules and 6,604 resident
 declarations across 123 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
@@ -544,12 +548,13 @@ The final OUT was observed after 218 or 263 DONE steps with 119 or 238
 cumulative reads. On the cold, always-ready pair, the two paid handlers
 and DONE took 13,498 + 13,499 + 218 = 27,215 modeled instructions. Both
 rows read back as `[257,0,1,0,0,0,0]`. The production Lean build completed
-2,218 jobs.
+2,238 jobs.
 
-The [one-pass witness](../scripts/proof-witness/Run.lean) read the original
+The [metered witness](../scripts/proof-witness/Run.lean) read the original
 105,836-byte file, ran both jobs with no DMA traffic and a ready UART, and
 observed 28,886 charged steps, 119 polls, 119 output bytes, status 33 and
-replies 42 and 255. It rejected a modified byte in the overwritten A input,
+replies 42 and 255. At 28,885 steps the same file was refused. Other refusals
+included a modified byte in the overwritten A input,
 781 startup entries, nonzero CPL, one poll too few and a stalled device. The
 host check also refused a changed status and truncated or extended output.
 

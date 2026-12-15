@@ -22,6 +22,7 @@ import FormLang.Architecture.ServicePlatformBootReady
 import FormLang.Architecture.ServicePlatformBootStable
 import FormLang.Architecture.ServicePlatformTemplateRun
 import FormLang.Architecture.ServicePlatformReplay
+import FormLang.Architecture.ServicePlatformOnline
 import FormLang.Architecture.ServicePlatformRouteReject
 import FormLang.Architecture.ServicePlatformTerminalDma
 import FormLang.Architecture.ServicePlatformSerialNoStale
@@ -283,6 +284,17 @@ run_meta do
     ``ServicePlatformPeer.first, ``ServicePlatformPeer.exact_length,
     ``ServicePlatformPeerDma.first, ``ServicePlatformPeerDma.exact_length,
     ``ServicePlatformPeerDma.witness,
+    ``ServicePlatformOnline.exact, ``ServicePlatformOnline.sound, ``ServicePlatformOnline.cutoff,
+    ``ServicePlatformOnline.execute, ``ServicePlatformOnline.run_eq, ``ServicePlatformOnline.ready,
+    ``ServicePlatformOnlineBudget.exact, ``ServicePlatformOnlineDispatch.exact,
+    ``ServicePlatformOnlineDone.sound, ``ServicePlatformOnlineDone.hit,
+    ``ServicePlatformOnlineDone.first, ``ServicePlatformOnlineDone.repeated,
+    ``ServicePlatformOnlineLimit.fits, ``ServicePlatformOnlineLimit.metered,
+    ``ServicePlatformOnlineLimit.cutoff, ``ServicePlatformOnlinePrior.prior,
+    ``ServicePlatformOnlineRaw.concluded, ``ServicePlatformOnlineRaw.exact,
+    ``ServicePlatformOnlineRows.exact, ``ServicePlatformOnlineStop.sound,
+    ``ServicePlatformOnlineStop.hit, ``ServicePlatformOnlineStream.same,
+    ``ServicePlatformOnlineStream.exact, ``ServicePlatformReplayPaid.until_eq,
     ``ServicePlatformBootCommit.cuts, ``ServicePlatformReplay.raw_eq,
     ``ServicePlatformReplay.exact, ``ServicePlatformReplayCache.bytes,
     ``ServicePlatformReplayCache.words, ``ServicePlatformReplayJob.finish_eq,

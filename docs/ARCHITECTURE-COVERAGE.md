@@ -38,11 +38,13 @@ the role binding. `linked` ties each paired action to its emitted image slice.
   spec under the capstone's fuel, tick and yield premises. `reporting` covers
   finite frame lists. `observed` relates A's computed response to the paired
   release given completed console rows, exit bytes and UART readiness.
-* For the fixed paired template, [ServicePlatformTemplateRun.execute](../FormLang/Architecture/ServicePlatformTemplateRun.lean)
+* For the fixed paired template, [ServicePlatformOnline.execute](../FormLang/Architecture/ServicePlatformOnline.lean)
   connects the original bytes, two request writes, loaded mode entry, startup,
   four user returns, both software yields and both paid exits to debug OUT.
   It derives both UART rows and DONE on one status stream, without supplying
-  a frame, intermediate state or reply. See the [platform contract](SERVICE-PLATFORM.md)
+  a frame, intermediate state, reply or poll plan. The first matching OUT costs
+  exactly 28,529 plus three instructions per UART poll in this projection.
+  See the [platform contract](SERVICE-PLATFORM.md)
   for exact entry conditions, permitted DMA, charge and projection boundaries.
 
 The generic five-call contract does not construct an asynchronous IRQ history.
