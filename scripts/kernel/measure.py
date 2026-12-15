@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 import machine
+import service
 from test_machine import Capture
 
 
@@ -54,6 +55,14 @@ def workload():
     yield 'wrap', {0: packet(1, cancel=True), 5: b'', 14: packet(1, b'\x02\x01')}, {0: 1, 5: 0, 14: 3}
 
 
+def structured_workload():
+    # Use exactly the service frontend. No guest answer is an input.
+    jobs = {1: {'epoch': 0, 'bitset': '101' * 85},
+            12: {'epoch': 0, 'hamming': ['ab55' * 15 + 'ff', 'a0ff' * 15 + '00']}}
+    packets = {i: service._packet(job) for i, job in jobs.items()}
+    yield 'structured', packets, {1: 3, 12: 3}
+
+
 def peak_workload():
     code = b'\x02' * 255 + b'\xff'
     packets = {i: packet(0, code, 255) for i in range(16)}
@@ -71,6 +80,8 @@ def exercise(uart, batches, fuel):
             replies = vm.batch(packets)
             counts = len(wire.sent) - tx, len(wire.received) - rx
             check(name, counts, (2 + sum(19 + len(p) for p in packets.values()), 12 + 35*len(packets)))
+            if name == 'structured':
+                check('count and distance', replies, {1: (3, 170, 1, 0), 12: (3, 113, 1, 7)})
             if name == 'peak':
                 check('peak batch bytes', counts, (4594, 572))
                 check('invalid, charged 256', replies, {i: (2, 0, 1, 0) for i in range(16)})
@@ -131,6 +142,9 @@ def main():
         mixed, frames = measure(work, workload(), 1024)
         check('mixed slices', mixed, (1904, 20751, 78394, 139040, 57))
         check('mixed session bytes', frames, (5014, 803))
+        structured, frames = measure(work, structured_workload(), 255)
+        check('structured slices', structured, (530, 2541, 8252, 15418, 6))
+        check('structured session bytes', frames, (835, 114))
         check_peak(*measure(work, peak_workload(), 256))
 
 

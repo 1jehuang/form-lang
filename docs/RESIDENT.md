@@ -50,7 +50,7 @@ changes firmware or authorizes a release.
 
 ## Try two disposable accounts
 
-This runs three submissions in one guest, then starts a new guest against
+This runs four batches in one guest, then starts a new guest against
 one account to demonstrate recovery. It creates a private scratch directory
 and prints its path. Both databases and anchors here are disposable and
 share a filesystem. **This example cannot prevent rollback of both stores.**
@@ -69,10 +69,11 @@ python3 -B scripts/kernel/service.py "$private/accounts/0.db" "$private/accounts
 [{"epoch":0,"input":41,"program":"01"},{"epoch":0,"input":0,"program":"02"}]
 [{"epoch":0,"input":41,"program":"01"},{"epoch":1,"cancel":true}]
 [{"epoch":1,"input":7,"program":"ff0102"},null]
+[{"epoch":2,"bitset":"101001"},{"epoch":2,"hamming":["ab55","a0ff"]}]
 JSON
 python3 -B scripts/kernel/service.py "$private/accounts/0.db" <<'JSON'
 [{"epoch":1,"input":7,"program":"ff0102"}]
-[{"epoch":2,"input":255,"program":"01"}]
+[{"epoch":3,"input":255,"program":"01"}]
 JSON
 printf 'Demo state only: %s\n' "$private"
 )
@@ -85,10 +86,11 @@ Expected statuses in slot order:
 | First, 1 | result 42 | result 255 |
 | First, 2 | rejected (spent epoch) | cancelled |
 | First, 3 | invalid (all three bytes charged) | no submission |
+| First, 4 | result 3 (six bits) | result 7 (16 bits) |
 | Restart, 1 | rejected (spent epoch) | not opened |
 | Restart, 2 | result 0 | not opened |
 
-The final epoch/fuel pairs are `3/27` and `2/31`. Use only fresh scratch
+The final epoch/fuel pairs are `4/21` and `3/15`. Use only fresh scratch
 accounts in this example. Never reinitialize real state to resolve a mismatch.
 
 ## Interfaces and failed submissions
@@ -110,9 +112,10 @@ accounts in this example. Never reinitialize real state to resolve a mismatch.
   wrapping modulo 256. Other opcodes stop with `invalid`, not a refund.
   `{"epoch":1,"cancel":true}` spends that unused epoch without spending fuel,
   not an interrupt of a running job. Epochs start at 0, must match exactly,
-  and cannot advance past 2^64 − 1. The socket additionally accepts `bitset`
+  and cannot advance past 2^64 − 1. Both interfaces accept `bitset`
   (0 to 255 bits) and `hamming` (two equal-length hex strings up to 31 bytes
-  each). Those translate to guest programs with one instruction per bit.
+  each). The shared translator emits one guest opcode per bit, never a host
+  count. Each bit costs one unit of fuel, even for identical strings.
 - **Backpressure:** up to 32 accepted clients, at most floor(32 / account
   count) per UID and one ready record per slot per turn. The 2 s selection
   deadline is checked between batches. A second record or EOF observed before
@@ -163,6 +166,7 @@ and specified interfaces, not statistical properties of the tests.
 | Boot and reuse | `Startup.boot` threads one load through the initial reset, disabled peer, invalid-instruction and timer probes into service. `serve` realizes any valid header and finite list of bounded offers with sequence room. `Online.respond` extends the current state without a future transcript or a stop. |
 | Fair service | Each valid batch has up to 16 unique owner slots. Each gets a physical publication cut in its own batch, including refusals. The cyclic cursor survives turns. `Execution.at_submission` distinguishes repetitions of an identical packet. No external backlog, duration or unbounded arrival guarantee. |
 | Replies and charges | The input-only offers, whole-stream oracle and incremental predictor agree. The slot, nonce, sequence, result and post-account match before a 17-byte ACK. The host checks every 35-byte record and the NEXT/DONE count. A normal stop also requires EOF and the clean guest exit. Nonce generation and transport fidelity are external. |
+| Structured jobs | [`Online.workloads`](../FormLang/Architecture/ServiceResidentWorkload.lean) starts with the canonical packet on a valid turn. With the right epoch and enough fuel the live guest returns the set-bit count or number of differing bit positions without wrapping. A refusal preserves that account and invokes no guest. This does not prove the host JSON parser or UID mapping. |
 | Before ACK and at NEXT | [`Publication.sanitized`](../FormLang/Architecture/ServiceResidentAt.lean) clears the selected packet, guest arena and staging buffer while retaining unserved packets. [`Online.vacant`](../FormLang/Architecture/ServiceResidentBoundary.lean) gives clean staging, a fresh arena and all 16 rows empty before the next batch. This concerns modeled RAM, not the entire stack, registers or physical remnants. |
 | Isolation and failure | `Execution.at_paid` covers the selected job, live guest instruction and attempted operand boundaries, zero, one or two modeled timer interruptions and return. A third delivered tick can instead retire it before publication with its debit intact **until** the terminal wipe. This is not a refund or a continuation after fatal failure. |
 | Memory | Checked pages confine permitted user walks. The separate DMA result assumes complete sequential effective requests, no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
@@ -183,7 +187,10 @@ before the ACK, even if the ACK never arrives. `Online.separate` says that
 holding one owner’s starting balance and submissions fixed holds its paid
 jobs, service costs, responses and final account fixed across runs. This
 excludes shared scheduling work, response times and physical side channels.
-Fuel is charged in bytes, not instructions.
+Fuel is charged in bytes, not instructions. For a count or distance over
+`n` bits with answer `v`, the pre-RET invocation uses exactly
+[`22 + 21n + 17v`](../FormLang/Architecture/ServiceResidentBitPrice.lean)
+modeled instructions. The count depends on the answer.
 
 `joint_peak` exhibits a single batch attaining all 16 paid maxima and the
 selector bound together: input 255, 255 decrement bytes and an invalid final

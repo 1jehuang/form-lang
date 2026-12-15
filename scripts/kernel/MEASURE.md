@@ -18,7 +18,7 @@ vCPU, 30 CPU seconds and a 45-second timeout with a two-second kill grace.
 
 ## Observed with QEMU 11.1.4
 
-Each run boots twice with separate predictors and plugin counters. After
+Each run boots three times with separate predictors and plugin counters. After
 each clean guest exit, `Capture` writes the two public socket byte streams
 (including ACKs) to temporary files removed after comparison. To price an
 existing public fixture separately, run:
@@ -78,6 +78,17 @@ invalid 41 then stop. For a program of length n ≤ 256 the exact maximum
 before RET is [22 + min(45n, 11516)](../../FormLang/Architecture/ServiceResidentMeterMax.lean).
 These counts are modeled instructions, not fuel debits or cycle costs.
 
+### Bit count and Hamming distance (one batch, separate boot)
+
+The [service frontend](service.py) builds actual packets with 255 fuel per
+account. Slot 1 counts the ones in 85 copies of `101`. Slot 12 compares
+15 copies of `ab55` followed by `ff` to 15 copies of `a0ff` followed by
+`00`. The answers are 170 and 113, with balances of 0 and 7. The two jobs
+cover 503 bits and the [price theorem](../../FormLang/Architecture/ServiceResidentBitPrice.lean)
+gives 2 × 22 + 503 × 21 + 283 × 17 = 15418 pre-RET Invoke instructions.
+The reference vector is `530 2541 8252 15418 6`, with 835 bytes to the guest
+and 114 returned over the session. The host does not supply either answer.
+
 ### Joint peak (one batch, separate boot)
 
 All 16 accounts start at epoch 0 with 256 fuel. The `0xffff` batch sends
@@ -96,13 +107,13 @@ invalid, canonical zero value, epoch 1, no remaining fuel (charge 256).
 
 This is the concrete fixture for `ServiceResident.joint_peak`, not a proof
 that the emulator implements the model. The batch alone used 4594 sent
-and 572 received bytes. Including
-boot and stop gives 4862 sent and 604 received, **5466 session bytes**.
+and 572 received bytes. Including boot and stop gives 4862 sent and 604
+received, **5466 session bytes**.
 In a separate negative check under Python `-O`, adding one to each of the
 five observed slice counts or either session byte count, one at a time,
 failed all seven comparisons as expected.
 
-### Limits for both sessions
+### Limits for all sessions
 
 These are TCG instruction execution callbacks, not retirement measurements.
 The comparison assumes this witness's virtual layout and successful paths.
