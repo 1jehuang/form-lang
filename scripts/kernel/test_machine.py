@@ -196,6 +196,33 @@ class Guest(unittest.TestCase):
                     machine._end(uart, end)  # EOF before owner 1, NEXT or DONE.
                 self.assertEqual(error.exception.status, b'35\n')
 
+    def test_bad_outer_after_next(self):
+        header = struct.pack('<QH', 93, 7) + struct.pack('<QQ', 0, 10) * 3
+        packet = call(0, b'\x01', 10)
+        first = struct.pack('<HH', 1, len(packet)) + packet
+        # Lane 0 uses its new epoch. Reject lane 1 before publishing either reply.
+        packet = call(1, b'\x02', 20)
+        staged = struct.pack('<HH', 3, len(packet)) + packet
+        disabled = struct.pack('<H', 0x8001)
+        cases = [('size 269', staged + struct.pack('<H', 269)),
+                 ('size 65535', staged + struct.pack('<H', 65535)),
+                 ('disabled', disabled), ('high byte timeout', disabled[:1])]
+        for case, second in cases:
+            with self.subTest(case=case):
+                with self.assertRaises(machine.GuestExit) as error, machine.guest(()) as uart:
+                    end = time.monotonic() + machine.TIMEOUT
+                    self.assertEqual(machine._receive(uart, 7, end), b'FORM16\n')
+                    machine._send(uart, header, end)
+                    self.assertEqual(machine._receive(uart, 13, end), b'READY' + header[:8])
+                    machine._send(uart, first, end)
+                    raw = machine._receive(uart, machine.RECORD.size, end)
+                    self.assertEqual(machine.RECORD.unpack(raw), (93, 1, 0, 3, 11, 1, 9))
+                    machine._send(uart, raw[:17], end)
+                    self.assertEqual(machine._receive(uart, 12, end), b'NEXT' + struct.pack('<Q', 1))
+                    machine._send(uart, second, end)
+                    machine._end(uart, end)  # Leave input open. No reply or marker before EOF.
+                self.assertEqual(error.exception.status, b'35\n')
+
     def test_predictor_refuses_partial_body(self):
         header = struct.pack('<QHQQ', 1, 1, 0, 1)
 
