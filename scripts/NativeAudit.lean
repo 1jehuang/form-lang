@@ -1,6 +1,7 @@
 import Lean
 import FormLang.Stage2.NativeCheckedHandoff
 import FormLang.Stage2.NativeInputHandoff
+import FormLang.Stage2.NativeTranslation
 import FormLang.Simd
 import FormLang.Stage2.NativeRelocationExit
 import FormLang.Stage2.NativeBranchBounds
@@ -37,6 +38,7 @@ example (first second : Nat) : TwoGenerations first second := self_hosted first 
 
 #print axioms FormLang.Stage2.NativeBootstrap.self_hosted
 #print axioms FormLang.Stage2.NativeBootstrap.compile_file
+#print axioms FormLang.Stage2.NativeBootstrap.compile_faithful
 #print axioms FormLang.Stage2.NativeBootstrap.machine_file
 #print axioms FormLang.Stage2.NativeFileProtocol.checked_exact
 #print axioms FormLang.Stage2.NativeBootstrap.checked_reboot
