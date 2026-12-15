@@ -30,7 +30,7 @@ references point to existing acceptance tasks, not a separate release path.
 - [ ] M5.2 Expose architecture contracts as first-class Form source constructs with checked lowering.
 - [ ] M5.3 Compose whole traces across preemption, shared interference, stuttering and synchronization.
 - [ ] M5.4 Derive resumed guest translations and payload preservation for both tenants. **Partial:** `4103b16` and `766e845` derive both tenants’ payloads, hits and bounded responses under the normalized switch policy. Continuous deployed switch/refill remains open.
-- [ ] M5.5 Verify trace and end_service hook effects, reset order and quota ownership.
+- [ ] M5.5 Verify trace and end_service hook effects, reset order and quota ownership. **Fixed paired case:** the [terminal observer](SERVICE-OBSERVERS.md#what-the-paired-terminal-log-reveals) (`cc7e43a`) gives the exact read/write order, both accounts and private-byte erasure at successful OUT. This does not cover every interrupted or refused attempt.
 - [ ] M5.6 Connect actual interrupt, context switch, resume, completion and terminal histories. **Fixed paired case:** [Online.execute](SERVICE-PROOFS.md#original-paired-template-to-exact-host-release) (`45f8ef6`) connects the original ELF, four switches, synchronous interrupts, both paid exits and first debug OUT under one budget. Continuous physical fetch, faults and asynchronous delivery remain open.
 - [ ] M5.7 Prove scheduling progress under explicit hardware fairness and workload bounds.
 - [ ] M5.8 Replay shortest counterexamples for deployed components and regressions.

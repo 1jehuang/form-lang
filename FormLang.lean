@@ -116,6 +116,9 @@ import FormLang.Architecture.ServicePlatformBootStable
 import FormLang.Architecture.ServicePlatformTemplateRun
 import FormLang.Architecture.ServicePlatformReplay
 import FormLang.Architecture.ServicePlatformOnline
+import FormLang.Architecture.ServicePlatformPortObserver
+import FormLang.Architecture.ServicePlatformPortAccounts
+import FormLang.Architecture.ServicePlatformPortExterior
 import FormLang.Architecture.ServicePlatformRouteReject
 import FormLang.Architecture.ServicePlatformTerminalDma
 import FormLang.Architecture.ServicePlatformSerialNoStale

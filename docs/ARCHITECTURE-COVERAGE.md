@@ -44,8 +44,10 @@ the role binding. `linked` ties each paired action to its emitted image slice.
   It derives both UART rows and DONE on one status stream, without supplying
   a frame, intermediate state, reply or poll plan. The first matching OUT costs
   exactly 28,529 plus three instructions per UART poll in this projection.
-  See the [platform contract](SERVICE-PLATFORM.md)
-  for exact entry conditions, permitted DMA, charge and projection boundaries.
+  The [terminal observer](SERVICE-OBSERVERS.md#what-the-paired-terminal-log-reveals)
+  also identifies exactly which readiness bits the order of reads and writes
+  reveals. See the [platform contract](SERVICE-PLATFORM.md) for entry conditions,
+  permitted DMA, charge and projection boundaries.
 
 The generic five-call contract does not construct an asynchronous IRQ history.
 The concrete paired execution uses synchronous software interrupts and does

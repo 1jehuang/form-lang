@@ -23,6 +23,9 @@ import FormLang.Architecture.ServicePlatformBootStable
 import FormLang.Architecture.ServicePlatformTemplateRun
 import FormLang.Architecture.ServicePlatformReplay
 import FormLang.Architecture.ServicePlatformOnline
+import FormLang.Architecture.ServicePlatformPortObserver
+import FormLang.Architecture.ServicePlatformPortAccounts
+import FormLang.Architecture.ServicePlatformPortExterior
 import FormLang.Architecture.ServicePlatformRouteReject
 import FormLang.Architecture.ServicePlatformTerminalDma
 import FormLang.Architecture.ServicePlatformSerialNoStale
@@ -284,6 +287,17 @@ run_meta do
     ``ServicePlatformPeer.first, ``ServicePlatformPeer.exact_length,
     ``ServicePlatformPeerDma.first, ``ServicePlatformPeerDma.exact_length,
     ``ServicePlatformPeerDma.witness,
+    ``ServicePlatformDoneCall.send_ordered, ``ServicePlatformDoneLoop.banner_ordered,
+    ``ServicePlatformDonePutc.putc_ordered, ``ServicePlatformPortAccounts.same,
+    ``ServicePlatformPortAccounts.wiped, ``ServicePlatformPortBanner.ordered,
+    ``ServicePlatformPortOrder.recover, ``ServicePlatformPortExterior.same,
+    ``ServicePlatformPortHistory.history, ``ServicePlatformPortJoin.append,
+    ``ServicePlatformPortJoin.transfer, ``ServicePlatformPortMatch.valid,
+    ``ServicePlatformPortMatch.move, ``ServicePlatformPortObserver.trace,
+    ``ServicePlatformPortObserver.exact, ``ServicePlatformPortObserver.independent,
+    ``ServicePlatformPortOrder.advance, ``ServicePlatformPortRouted.first,
+    ``ServicePlatformPortRouted.second, ``ServicePlatformPortTrace.order,
+    ``ServicePlatformPortTrace.same, ``ServicePlatformPortUnique.unique,
     ``ServicePlatformOnline.exact, ``ServicePlatformOnline.sound, ``ServicePlatformOnline.cutoff,
     ``ServicePlatformOnline.execute, ``ServicePlatformOnline.run_eq, ``ServicePlatformOnline.ready,
     ``ServicePlatformOnlineBudget.exact, ``ServicePlatformOnlineDispatch.exact,
@@ -850,7 +864,7 @@ run_meta do
     ``ServicePlatformRun.every, ``ServicePlatformRun.execute, ``ServicePlatformRun.witness,
     ``ServicePlatformUart.putc_exact, ``ServicePlatformUart.attempts_exist,
     ``ServicePlatformUart.attempts_exact, ``ServicePlatformUart.done_exact,
-    ``ServicePortLog.read_cursor, ``ServicePlatformQueue.append, ``ServicePlatformQueue.shift,
+    ``ServicePortLog.ordered, ``ServicePortLog.read_cursor, ``ServicePlatformQueue.append, ``ServicePlatformQueue.shift,
     ``ServicePlatformQueue.exact_cursor, ``ServicePlatformQueue.same_ready,
     ``ServicePlatformQueue.complete, ``ServicePlatformQueue.prefix_refused,
     ``ServicePlatformConsole.lane_cursor, ``ServicePlatformConsole.rows_cursor,

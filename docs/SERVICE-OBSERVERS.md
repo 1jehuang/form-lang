@@ -1,6 +1,6 @@
 # SERVICE observer policy
 
-**Development only.** The supported claim is equality of an owner's decoded
+**Development only.** The mailbox claim is equality of an owner's decoded
 responses and final account **given the same initial account and the same
 ordered owner commits**. It is not privacy of which requests commit, when
 responses appear, or whether the service returns. Do not advertise timing-safe
@@ -38,6 +38,47 @@ Two separate paired-image results do not extend this to a running mailbox:
   compares **A's** receipt given equal A input and code, successful checks and
   successful pair releases on both sides. Neither the raw pair nor the joint
   success condition is an owner-only observation.
+
+## What the paired terminal log reveals
+
+The [metered paired run](SERVICE-PROOFS.md#original-paired-template-to-exact-host-release)
+has a different observer. It sees **both** receipts, not an owner's mailbox.
+[PortObserver.observe](../FormLang/Architecture/ServicePlatformPortObserver.lean)
+returns the executed receipt and DONE event log through the debug OUT, total
+polls, exit status, the host release decision and unused instruction fuel.
+It returns `none` on refusal. It does not expose DMA replies, the CPU, bootstrap
+port setup or intermediate effects of an unsuccessful attempt.
+
+* **Successful run.** Fix its fuel and let `j` be its read count. `exact` proves
+  another world yields the identical observation **if and only if** it passes
+  all three [static checks](../FormLang/Architecture/ServicePlatformPortMatch.lean)
+  (original file, ready mode and a schedule of length 782) and its UART
+  transmitter-ready bit agrees at indices 0 through `j-1`. It need not be
+  assumed to succeed. Initial RAM, scratch and register inputs, permitted DMA
+  batches, tenant choice, the other status bits and the entire unused suffix
+  need not match.
+* **Including refusal.** `independent` requires only equal joint truth of the three
+  checks and agreement on bit 5 over the budget prefix of length
+  `(fuel - 28529) / 3`, with subtraction truncated at zero. Both observations are then
+  equal, even if neither UART ever becomes ready. This is not silence,
+  rollback or a cleanup guarantee for a failed attempt.
+* **Why the converse holds.** Each [ordered group](../FormLang/Architecture/ServicePlatformPortOrder.lean)
+  consists of all status reads through the first ready one, then one byte
+  write. The [two rows and banner](../FormLang/Architecture/ServicePlatformPortHistory.lean)
+  share one read cursor. The observer can [recover](../FormLang/Architecture/ServicePlatformPortBits.lean)
+  the ready indices by counting reads up to each UART write. `trace` proves
+  equal successful logs characterize exactly the consumed readiness prefix.
+  Equal byte strings or even equal poll totals do not provide this information.
+
+For any two successful runs, even at different budgets, [PortAccounts](../FormLang/Architecture/ServicePlatformPortAccounts.lean)
+compares each saved quota and seven ledger words, proves no replay in the
+modeled ledger and shows both private arenas read as zero at OUT.
+[PortExterior.same](../FormLang/Architecture/ServicePlatformPortExterior.lean)
+requires equal flattened requests and equal initial bytes outside the reserved
+region for equal DMA replies and final exterior memory. Port equality alone
+does not give these equalities. This fixed-pair result neither authenticates
+a sender nor proves timing privacy, physical erasure or tenant separation in
+the resident service.
 
 ## Why equal offers are insufficient
 

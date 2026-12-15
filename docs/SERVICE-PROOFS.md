@@ -42,6 +42,13 @@ status `2 * u.x.r 0 + 1` (33) and that exact UART byte list, and the pair must
 be `(some 42, some 255)`. This is a modeled host decision, not security release
 approval or evidence of physical execution.
 
+[PortObserver.exact](../FormLang/Architecture/ServicePlatformPortObserver.lean)
+compares independently chosen inputs at the same fuel. Given one success,
+the other world returns the same complete port history, status, release,
+read count and remainder exactly when its static checks pass and UART bit 5
+agrees on the reads actually consumed. The [observer policy](SERVICE-OBSERVERS.md#what-the-paired-terminal-log-reveals)
+separates this from DMA, account, mutual refusal and timing claims.
+
 * [ServicePlatformBootRun.accepted](../FormLang/Architecture/ServicePlatformBootRun.lean)
   uses the staged file in place of the original. `World` supplies arbitrary
   initial RAM and scratch/register inputs, sequential DMA batches and tenant

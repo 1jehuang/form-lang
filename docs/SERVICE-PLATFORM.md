@@ -493,7 +493,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 21:07 UTC development check passed 2,210 SERVICE proof
+The December 15, 2026 21:25 UTC development check passed 2,233 SERVICE proof
 roots, 9,476 pilot declarations across 246 modules and 6,604 resident
 declarations across 123 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
@@ -548,12 +548,15 @@ The final OUT was observed after 218 or 263 DONE steps with 119 or 238
 cumulative reads. On the cold, always-ready pair, the two paid handlers
 and DONE took 13,498 + 13,499 + 218 = 27,215 modeled instructions. Both
 rows read back as `[257,0,1,0,0,0,0]`. The production Lean build completed
-2,238 jobs.
+2,262 jobs.
 
 The [metered witness](../scripts/proof-witness/Run.lean) read the original
 105,836-byte file, ran both jobs with no DMA traffic and a ready UART, and
 observed 28,886 charged steps, 119 polls, 119 output bytes, status 33 and
-replies 42 and 255. At 28,885 steps the same file was refused. Other refusals
+replies 42 and 255. All 119 status reads alternated with UART writes before
+the debug OUT. The [event-order check](SERVICE-OBSERVERS.md#what-the-paired-terminal-log-reveals)
+rejected a swapped first pair with identical transmitted bytes and log length.
+At 28,885 steps the same file was refused. Other refusals
 included a modified byte in the overwritten A input,
 781 startup entries, nonzero CPL, one poll too few and a stalled device. The
 host check also refused a changed status and truncated or extended output.
