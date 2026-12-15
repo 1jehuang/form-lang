@@ -113,7 +113,8 @@ class Assembler:
                 # The final expression instruction produces a private temporary.
                 op, _, a, b = self.code[-1]
                 self.code[-1] = (op, dst, a, b)
-            elif src != dst:
+            else:
+                # Copies use the same two records even when both names alias.
                 self.emit(1, dst, src, self.emit(0, self.tmp(), 0))
         else:
             raise ValueError('unknown destination register')

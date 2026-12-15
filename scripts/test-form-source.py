@@ -103,6 +103,16 @@ def main(tmp):
     named = 'registers x y result\nresult = x + y\n'
     combined = named + 'theorem add : out2 = in0 + in1 by affine\n' + equality
     assert run(combined) == run('P 2 0 1')
+    # A self-copy preserves the declared register, not its scratch slot.
+    # The exact same macro applies when a later assignment overwrites it.
+    alias = ('registers x y\nx = x\n'
+             'theorem kept : out0 = in0 by affine\n'
+             'theorem cleared : out2 = 0 by affine\n')
+    run(alias.replace('out2 = 0', 'out2 = in2'), 'cleared failed')
+    for kind in ('elf', 'form', 'serialized'):
+        assert run(alias, kind=kind) == run('A 2 0 2 0 0 1 0 0 2', kind=kind)
+        assert run('registers x y\nx=x\nx=3+4\n', kind=kind) == run(
+            'A 5 0 2 0 0 1 0 0 2 0 2 3 0 0 3 4 0 1 0 2 3', kind=kind)
     for kind in ('elf', 'form', 'serialized'):
         run(combined + '\ndef bad : Type := Type', 'declaration bad failed', kind)
     for invalid in ('registers x x\nx = 1', 'registers x\ngoto absent',

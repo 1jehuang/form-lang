@@ -220,12 +220,15 @@ assignment:
 if [p] != 61 goto halt
 p = p + 3
 
-# Left-associative expressions. Each '[' saves the pending left operand
-# and operation. mode selects the caller, independent of load depth:
+# Left-associative expressions. Each '[' saves the pending left operand,
+# operation and result slot. mode selects the caller, independent of depth:
 # register RHS, store address, store RHS, comparison LHS or comparison RHS.
 expression:
 sp = 5200
 begin_expr:
+# The expression's slot is fixed on entry. Each statement starts at the
+# first register after the declared names. No liveness analysis or spills.
+dst = tmp
 left = 0
 op = 0
 atom:
@@ -239,39 +242,33 @@ if [item + 3] == 0 goto halt
 item = [item + 3] - 1
 goto combine
 open:
-if sp >= 5232 goto halt
+if sp >= 5248 goto halt
 [sp] = left
 [sp + 1] = op
-sp = sp + 2
+[sp + 2] = dst
+sp = sp + 3
 goto begin_expr
 constant:
 if tmp >= 27 goto halt
 item = tmp
 tmp = tmp + 1
 [pc] = 0
-[pc + 1] = item
 [pc + 2] = [p - 1]
 [pc + 3] = 0
-pc = pc + 4
+goto write_value
 
-# Prefer the left temporary, then the right, only allocating if neither
-# operand is private. All temporaries above the result are now dead.
+# Each operator emits one record. The left fold always uses this frame's
+# result slot, with the next slot available for the next operand.
 combine:
 if op == 0 goto first
-dst = left
-if dst >= count goto binary
-dst = item
-if dst >= count goto binary
-if tmp >= 27 goto halt
-dst = tmp
-binary:
+if dst >= 27 goto halt
 tmp = dst + 1
 [pc] = op
-[pc + 1] = dst
 [pc + 2] = left
 [pc + 3] = item
-pc = pc + 4
 item = dst
+op = 0
+goto write_value
 first:
 left = item
 op = 1
@@ -281,20 +278,30 @@ if [p] == 45 goto operator
 if sp == 5200 goto result
 if [p] != 93 goto halt
 p = p + 3
-item = left
-if item >= count goto load
-if tmp >= 27 goto halt
-item = tmp
-tmp = tmp + 1
-load:
+if dst >= 27 goto halt
+item = dst
+tmp = dst + 1
 [pc] = 3
-[pc + 1] = item
 [pc + 2] = left
 [pc + 3] = 0
-pc = pc + 4
-sp = sp - 2
+sp = sp - 3
 left = [sp]
 op = [sp + 1]
+dst = [sp + 2]
+
+# Bind the destination before emitting the record. Only the outermost
+# assignment's last operation writes the named target.
+write_value:
+if mode != 0 goto write_slot
+if sp != 5200 goto write_slot
+if op != 0 goto write_slot
+if [p] != 10 goto write_slot
+[pc + 1] = target
+pc = pc + 4
+goto next_line
+write_slot:
+[pc + 1] = item
+pc = pc + 4
 goto combine
 operator:
 p = p + 3
@@ -305,10 +312,8 @@ if mode == 1 goto address
 if mode == 2 goto store
 if mode == 3 goto comparison
 if mode == 4 goto test
-# A final private result can be redirected into the destination. A plain
-# register copy instead adds a fresh zero, unless it is a self-copy.
-if left >= count goto redirect
-if left == target goto next_line
+# A bare register assignment always emits load-zero and add, even x = x.
+if tmp >= 27 goto halt
 [pc] = 0
 [pc + 1] = tmp
 [pc + 2] = 0
@@ -318,9 +323,6 @@ if left == target goto next_line
 [pc + 6] = left
 [pc + 7] = tmp
 pc = pc + 8
-goto next_line
-redirect:
-[pc - 3] = target
 goto next_line
 address:
 if [p] != 93 goto halt

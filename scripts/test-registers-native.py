@@ -89,6 +89,9 @@ def main(tmp):
     header = b'registers x y\n'
     full = b'registers ' + b' '.join(b'r%d' % i for i in range(26)) + b'\n'
     nested = b'[' * 16 + b'x' + b']' * 16
+    if exact(header + b'x=x') != b'A 2\n0 2 0 0\n1 0 0 2':
+        raise AssertionError('self-copy must write zero to r2 then add it to r0')
+    exact(header + b'x=x+[x+[y-1]]+y\n[x+1]=[y+2]+x\ny=3+4\ny=3+4')
     exact(header + b'x=x\ny=x\nx = [x + [y-1]] - 2 + y\n[x+[4]] = [x] + [y+7]')
     exact(header + b'x=' + nested + b'\n[' + nested + b']=1')
     exact(header + b'x=00000000000000000000\ny=18446744073709551615\nx=10000000000000000000')
@@ -104,7 +107,7 @@ def main(tmp):
         b'registers x if\nx=1', b'registers goto x\nx=1', b'registers x registers\nx=1',
         full[:-1] + b' r26\nr0=1', full + b'r0=1+2', full + b'[r0+1]=2',
         full + b'if r0==r1 goto e\ne:', full + b'if r0<1 goto e\ne:',
-        b'registers x', header + b'x=x', header + b'L:', header + b'goto absent',
+        b'registers x', header + b'L:', header + b'goto absent',
         header + b'x=[' + nested + b']', header + b'x=18446744073709551616',
         header + b'y=99999999999999999999', header + b'x=000000000000000000000',
         b'  # no program\r\n\t', header + b'  x=1 junk # comment\r\n',
