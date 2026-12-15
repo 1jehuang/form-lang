@@ -34,11 +34,16 @@ private theorem invoke (h : State o e) :
     ServicePlatformYieldRun.call o e (stack e 0x100295) =
       some ⟨args o e,stack e 0x100326⟩ := by
   have job := (outside e 0x100295 BootInterrupt.current (by decide)).trans h.input.current
+  rw [show BootPair.token false = 0x109000 by decide] at job
   have peer := (outside e 0x100295 (0x109000+16) (by decide)).trans h.other
-  have vec := (outside e 0x100295 0x10cfc8 (by decide)).trans h.input.vec
-  have ss := (outside e 0x100295 0x10cff8 (by decide)).trans h.input.ss
-  have rsp := (outside e 0x100295 0x10cff0 (by decide)).trans h.input.rsp
-  have ip := (outside e 0x100295 0x10cfd8 (by decide)).trans h.input.ip
+  have vec := h.input.vec
+  rw [show BootInterrupt.frame false + 120 = 0x10cfc8 by decide, ← outside e 0x100295 0x10cfc8 (by decide)] at vec
+  have ss := h.input.ss
+  rw [show BootInterrupt.frame false + 168 = 0x10cff8 by decide, ← outside e 0x100295 0x10cff8 (by decide)] at ss
+  have rsp := h.input.rsp
+  rw [show BootInterrupt.frame false + 160 = 0x10cff0 by decide, ← outside e 0x100295 0x10cff0 (by decide)] at rsp
+  have ip := h.input.ip
+  rw [show BootInterrupt.frame false + 136 = 0x10cfd8 by decide, ← outside e 0x100295 0x10cfd8 (by decide)] at ip
   have test : BootInterrupt.valid 0x1b 0x205000 0x200002 = true := by decide
   have prior := stable h.live 0x100295
   have before := prior.ready.pull 0x100310 39 _ (by decide) prior.text.call

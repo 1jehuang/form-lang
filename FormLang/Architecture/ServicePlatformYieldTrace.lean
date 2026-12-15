@@ -45,7 +45,9 @@ private theorem returned (h : State o e) :
   have l := stable h.live 0x100295
   have cmp := l.ready.pull 0x100383 14 traceHead (by decide) l.text.trace
   have ret := l.ready.pull 0x10040c 1 ⟨#[0xc3]⟩ (by decide) l.text.ret
-  have vec := (outside e 0x100295 (0x10cf48+128) (by decide)).trans h.input.vec
+  have v := h.input.vec
+  rw [show BootInterrupt.frame false + 120 = 0x10cf48+128 by decide] at v
+  have vec := (outside e 0x100295 (0x10cf48+128) (by decide)).trans v
   have ra : word (stack e 0x100295) 0x10cf48 = 0x100295 := readback _ _ _
   have defn : put (save e.ram e.trap.gpr) 0x10cf48 0x100295 = stack e 0x100295 := rfl
   simp only [ServicePlatformYieldRun.trace, ServicePlatformYieldRead.exact_read,
@@ -60,10 +62,17 @@ theorem stage (h : State o e) : ServicePlatformYieldRun.stage o e = some (stack 
   have body := h.live.ready.pull 0x100223 237 _ (by decide) h.live.text.interrupt
   have job := (kept e BootInterrupt.current (by decide)).trans h.input.current
   have root := (kept e (0x109000+8) (by decide)).trans h.root
-  have int := (kept e 0x10cfc8 (by decide)).trans h.input.vec
   have v := h.input
+  have vec := v.vec
+  have cs := v.cs
+  rw [show BootInterrupt.frame false + 120 = 0x10cfc8 by decide] at vec
+  rw [show BootInterrupt.frame false + 144 = 0x10cfe0 by decide] at cs
+  have int := (kept e 0x10cfc8 (by decide)).trans vec
+  have rootA : o.cpu.m.cr3 = 0x103000 := v.root
+  have sp : 8 * e.trap.rsp = 0x10cfc8 := v.sp
+  rw [show BootPair.token false = 0x109000 by decide] at job
   simp only [ServicePlatformYieldRun.stage, ServicePlatformYieldRead.exact_read,
-    v.pc, v.cpl, v.root, v.sp, body, v.cs,
+    v.pc, v.cpl, rootA, sp, body, cs,
     job, root, int, beq_self_eq_true, Option.bind_eq_bind, Option.bind_some, guard, ↓reduceIte,
     pure, Bool.and_true, show (128 != 32) = true by decide,
     show 0x109000 + 0x3f50 = 0x10cf50 by decide]
