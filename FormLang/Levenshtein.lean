@@ -1,11 +1,12 @@
 import FormLang.Levenshtein.Schedule
+import FormLang.Levenshtein.VerticalCall
 import FormLang.Levenshtein.VerticalRelease
 import FormLang.Levenshtein.WindowMemory
 import Lean.Meta.Basic
 import Lean.Util.CollectAxioms
 
-/-! Public distance and schedule functions, and the separately scoped AVX2
-register-block generator. The certified resources of these interfaces cannot
+/-! Public distance and schedule functions, the AVX2 register-block generator
+and the separate SysV leaf. The certified resources of these interfaces cannot
 be added together or treated as CPU cycles. No experiment imports here. -/
 namespace FormLang.Levenshtein
 
@@ -23,6 +24,10 @@ theorem vertical_optimal (l : Vertical.Layout) : Optimal Hardware.LogicBlock.ifa
 def verticalBlock (l : Vertical.Layout) : Runtime.Program (VerticalRelease.contract l) :=
   ⟨Vertical.bytes l, VerticalRelease.certifyBlock l⟩
 
+/-- Complete callable leaf, including VMOVDQU and RET. Not a certificate for its caller. -/
+def verticalCall : Runtime.Program VerticalCall.policy :=
+  ⟨VerticalCall.bytes, VerticalCall.certificate⟩
+
 -- Fail the normal build if a release root acquires a solver trust axiom,
 -- a placeholder, or a nonstandard postulate. This also checks the Fn values
 -- themselves, not only their type-level cost statements.
@@ -37,7 +42,13 @@ run_meta do
     ``WindowMemory.read_resolves, ``WindowMemory.reject_full_row,
     ``Vertical.generator, ``vertical_optimal, ``Vertical.executed, ``Vertical.cell_bit,
     ``VerticalRelease.contract, ``VerticalRelease.certifyBlock, ``verticalBlock,
-    ``VerticalRelease.reject_padding, ``VerticalRelease.no_runtime_upgrade]
+    ``VerticalRelease.reject_padding, ``VerticalRelease.no_runtime_upgrade,
+    ``Hardware.Avx2Leaf.roundtrip, ``Hardware.Avx2Leaf.attempts_exact,
+    ``Hardware.Avx2Leaf.invoke_ok, ``Hardware.YmmMemory.readback,
+    ``Vertical.callable_minimum, ``VerticalCall.policy, ``VerticalCall.certificate,
+    ``VerticalCall.literal, ``VerticalCall.costs, ``VerticalCall.cell_bit,
+    ``VerticalCall.masks_valid, ``VerticalCall.masks_preserved, ``VerticalCall.reject_larger,
+    ``VerticalCall.no_runtime_upgrade, ``verticalCall]
   for root in roots do
     for ax in ← collectAxioms root do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
