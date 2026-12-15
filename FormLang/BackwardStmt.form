@@ -1,0 +1,106 @@
+import BackwardBlock
+import Compiler
+
+# Generated statement evidence, strengthened ONLY at inline assembly.
+# Every arm, even if dead, must be syntax. No evaluation premise, test
+# oracle, global progress or termination of an instruction stream is needed.
+def AsmCase : (Stmt -> Prop) -> Prop := fun (P : Stmt -> Prop) =>
+  forall (b : Code), Image b -> BlockWF b -> P (asm b)
+def AsmWF : Stmt -> Prop := fun (a : Stmt) => forall (P : Stmt -> Prop),
+  (forall (b : Basic), P (basic b)) -> StmtSeq P -> StmtIf P -> StmtLoop P -> AsmCase P -> P a
+theorem wf_basic : forall (b : Basic), AsmWF (basic b)
+  by term fun (b : Basic) (P : Stmt -> Prop) (f : forall (x : Basic), P (basic x))
+    (j : StmtSeq P) (i : StmtIf P) (w : StmtLoop P) (m : AsmCase P) => f b
+theorem wf_seq : StmtSeq AsmWF
+  by term fun (a : Stmt) (b : Stmt) (ha : AsmWF a) (hb : AsmWF b)
+    (P : Stmt -> Prop) (f : forall (x : Basic), P (basic x)) (j : StmtSeq P)
+    (i : StmtIf P) (w : StmtLoop P) (m : AsmCase P) => j a b (ha P f j i w m) (hb P f j i w m)
+theorem wf_ifz : StmtIf AsmWF
+  by term fun (r : Count) (a : Stmt) (b : Stmt) (ha : AsmWF a) (hb : AsmWF b)
+    (P : Stmt -> Prop) (f : forall (x : Basic), P (basic x)) (j : StmtSeq P)
+    (i : StmtIf P) (w : StmtLoop P) (m : AsmCase P) => i r a b (ha P f j i w m) (hb P f j i w m)
+theorem wf_whilenz : StmtLoop AsmWF
+  by term fun (r : Count) (a : Stmt) (ha : AsmWF a) (P : Stmt -> Prop)
+    (f : forall (x : Basic), P (basic x)) (j : StmtSeq P) (i : StmtIf P) (w : StmtLoop P)
+    (m : AsmCase P) => w r a (ha P f j i w m)
+theorem wf_asm : AsmCase AsmWF
+  by term fun (b : Code) (ib : Image b) (hb : BlockWF b) (P : Stmt -> Prop)
+    (f : forall (x : Basic), P (basic x)) (j : StmtSeq P) (i : StmtIf P) (w : StmtLoop P)
+    (m : AsmCase P) => m b ib hb
+theorem wf_stmt : forall (a : Stmt), AsmWF a -> IsStmt a
+  by term fun (a : Stmt) (h : AsmWF a) => h IsStmt is_basic is_sequence is_ifz is_whilenz
+    (fun (b : Code) (ib : Image b) (hb : BlockWF b) => is_asm b ib)
+
+# Keep the syntax of both children at every node. Among other things this
+# supplies the IsStmt premise for the unexecuted arm of the source rules.
+def WithSyntax : (Stmt -> Prop) -> Stmt -> Prop := fun (P : Stmt -> Prop) (a : Stmt) => Both (IsStmt a) (P a)
+theorem wf_ind : forall (P : Stmt -> Prop), (forall (b : Basic), P (basic b)) ->
+    (forall (a : Stmt) (b : Stmt), IsStmt a -> IsStmt b -> P a -> P b -> P (sequence a b)) ->
+    (forall (r : Count) (a : Stmt) (b : Stmt), IsStmt a -> IsStmt b -> P a -> P b -> P (ifz r a b)) ->
+    (forall (r : Count) (a : Stmt), IsStmt a -> P a -> P (whilenz r a)) -> AsmCase P ->
+    forall (a : Stmt), AsmWF a -> P a
+  by term fun (P : Stmt -> Prop) (f : forall (b : Basic), P (basic b))
+    (j : forall (a : Stmt) (b : Stmt), IsStmt a -> IsStmt b -> P a -> P b -> P (sequence a b))
+    (i : forall (r : Count) (a : Stmt) (b : Stmt), IsStmt a -> IsStmt b -> P a -> P b -> P (ifz r a b))
+    (w : forall (r : Count) (a : Stmt), IsStmt a -> P a -> P (whilenz r a))
+    (m : AsmCase P) (a : Stmt) (h : AsmWF a) => both_right (IsStmt a) (P a)
+      (h (WithSyntax P)
+        (fun (b : Basic) => both_intro (IsStmt (basic b)) (P (basic b)) (is_basic b) (f b))
+        (fun (x : Stmt) (y : Stmt) (hx : WithSyntax P x) (hy : WithSyntax P y)
+          (Z : Prop) (k : IsStmt (sequence x y) -> P (sequence x y) -> Z) =>
+          hx Z (fun (sx : IsStmt x) (px : P x) => hy Z (fun (sy : IsStmt y) (py : P y) =>
+            k (is_sequence x y sx sy) (j x y sx sy px py))))
+        (fun (r : Count) (x : Stmt) (y : Stmt) (hx : WithSyntax P x) (hy : WithSyntax P y)
+          (Z : Prop) (k : IsStmt (ifz r x y) -> P (ifz r x y) -> Z) =>
+          hx Z (fun (sx : IsStmt x) (px : P x) => hy Z (fun (sy : IsStmt y) (py : P y) =>
+            k (is_ifz r x y sx sy) (i r x y sx sy px py))))
+        (fun (r : Count) (x : Stmt) (hx : WithSyntax P x)
+          (Z : Prop) (k : IsStmt (whilenz r x) -> P (whilenz r x) -> Z) =>
+          hx Z (fun (sx : IsStmt x) (px : P x) => k (is_whilenz r x sx) (w r x sx px)))
+        (fun (b : Code) (ib : Image b) (hb : BlockWF b) =>
+          both_intro (IsStmt (asm b)) (P (asm b)) (is_asm b ib) (m b ib hb)))
+
+# Decomposition is relative to an arbitrary enclosing fetch graph, position
+# and endpoint. The suffix can be nonempty, including another loop visit.
+def afterStmt : Count -> Stmt -> Count := fun (p : Count) (a : Stmt) => addN p (span (compileStmt a))
+theorem after_count : forall (p : Count) (a : Stmt), IsCount p -> IsStmt a -> IsCount (afterStmt p a)
+  by term fun (p : Count) (a : Stmt) (hp : IsCount p) (ha : IsStmt a) =>
+    is_add p (span (compileStmt a)) hp (image_span (compileStmt a) (compile_image a ha))
+def DecompAt : Fetch -> Count -> Stmt -> Count -> MSt -> Count -> Prop :=
+  fun (F : Fetch) (p : Count) (a : Stmt) (e : Count) (t : MSt) (n : Count) =>
+    forall (s : MSt) (c : Vec), StepsN F n (pc p) s e t c ->
+      Split F n (Eval a) (afterStmt p a) s e t c
+def Decomposes : Stmt -> Prop := fun (a : Stmt) => forall (F : Fetch), Unique F ->
+  forall (p : Count) (e : Count), IsCount p -> CodeAt (Zone F e) p (compileStmt a) ->
+  forall (t : MSt) (n : Count), DecompAt F p a e t n
+
+theorem decompose_basic : forall (b : Basic), Decomposes (basic b)
+  by term fun (b : Basic) (F : Fetch) (uf : Unique F) (p : Count) (e : Count) (hp : IsCount p)
+    (at : CodeAt (Zone F e) p (oneI (ibasic b))) (t : MSt) (n : Count) (s : MSt) (c : Vec)
+    (h : StepsN F n (pc p) s e t c) (P : Vec -> Prop) (j : Pieces F n (Eval (basic b)) (addN p w1) s e t P) =>
+    stepsN_peel F uf n (pc p) s e t c (ibasic b) (codeAt_one (Zone F e) p (ibasic b) at) h p zeroN hp
+      always_yes (nat_refl (pc p)) P (fun (m : Count) (y : Vec) (l : LtN m n) =>
+        j (execB b s) (bcost b) m y (eval_basic b s) (drop_lt m n l))
+theorem decompose_asm : AsmCase Decomposes
+  by term fun (b : Code) (ib : Image b) (wf : BlockWF b) (F : Fetch) (uf : Unique F) (p : Count)
+    (e : Count) (hp : IsCount p) (at : CodeAt (Zone F e) p b) (t : MSt) (n : Count) (s : MSt) (c : Vec)
+    (h : StepsN F n (pc p) s e t c) (P : Vec -> Prop) (j : Pieces F n (Eval (asm b)) (addN p (span b)) s e t P) =>
+    block_exit F uf b ib wf p e t hp at n zeroN s c
+      (both_intro (IsCount zeroN) (LeN zeroN (span b)) is_zero (nat_zero_le (span b) (image_span b ib))) h P
+      (fun (u : MSt) (x : Vec) (m : Count) (y : Vec) (run : MRun b s u x) =>
+        j u x m y (eval_asm b s u x ib run))
+theorem decompose_seq : forall (a : Stmt) (b : Stmt), IsStmt a -> IsStmt b ->
+    Decomposes a -> Decomposes b -> Decomposes (sequence a b)
+  by term fun (a : Stmt) (b : Stmt) (sa : IsStmt a) (sb : IsStmt b) (ha : Decomposes a) (hb : Decomposes b)
+    (F : Fetch) (uf : Unique F) (p : Count) (e : Count) (hp : IsCount p)
+    (at : CodeAt (Zone F e) p (compileStmt (sequence a b))) (t : MSt) (n : Count) (s : MSt) (c : Vec)
+    (h : StepsN F n (pc p) s e t c) (P : Vec -> Prop)
+    (j : Pieces F n (Eval (sequence a b)) (afterStmt p (sequence a b)) s e t P) =>
+    ha F uf p e hp (codeAt_left (Zone F e) p (compileStmt a) (compileStmt b) at) t n s c h P
+      (fun (u : MSt) (x : Vec) (m : Count) (y : Vec) (ev : Eval a s u x) (l : LeN m n)
+        (rest : StepsN F m (afterStmt p a) u e t y) =>
+        hb F uf (afterStmt p a) e (after_count p a hp sa)
+          (codeAt_right (Zone F e) p (compileStmt a) (compileStmt b) at) t m u y rest
+          (fun (z : Vec) => P (addV x z))
+          (fun (v : MSt) (w : Vec) (k : Count) (z : Vec) (evb : Eval b u v w) (g : LeN k m) =>
+            j v (addV x w) k z (eval_seq a b s u v x w ev evb) (nat_le_trans k m n g l)))
