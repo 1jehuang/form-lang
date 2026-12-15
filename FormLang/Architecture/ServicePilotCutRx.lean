@@ -4,7 +4,7 @@ import FormLang.Architecture.ServicePilotCutBytes
 namespace FormLang.Architecture.ServicePilotCutRx
 open Sys.KService (Response)
 open Sys.KServiceABI (Words)
-open Sys.KServiceWindow (Window Packet)
+open Sys.KServiceWindow (Window Packet reply)
 open Sys.KServiceFraming (frame receive incomplete size roundtrip)
 open ServicePilotWireWindow (traffic framed peer)
 open ServicePilotWirePoll (ops bytes hello ByteOp)
@@ -65,6 +65,34 @@ theorem missing (win : Window w qs rs t) (bound : qs.length < n) (p : Packet)
   · simp [rxBytes,bytes,Function.comp_def]
   · simpa [Reason.atEnd,framed] using roundtrip p.val [] p.property
 
+/-- Exact position of the first untransferred byte: greeting, frame, or reply/echo. -/
+def Location (w : Words) (ps : List Packet) (moved : List ByteOp) (bad : ByteOp) (c : Cut) : Prop :=
+  (∃ i, moved = (bytes hello).take i ∧ i < 5 ∧ bad.1 = true ∧ c = ⟨[],.short⟩) ∨
+  ∃ qs p bs us t r v here, ps = qs ++ p :: bs ∧ Window w qs us t ∧ Window t [p] [(0,r)] v ∧
+    moved = bytes hello ++ (ops (traffic w.aSlots.toNat qs us) ++ here) ∧
+    ((∃ i, i < (framed p).length ∧ here = (bytes (.rx (framed p))).take i ∧
+        bad.1 = false ∧ c = ⟨qs,.short⟩) ∨
+     (∃ i, i ≤ 3 ∧ here = bytes (.rx (framed p)) ++
+        (bytes (.tx (reply r v.aSlots.toUInt8))).take i ∧ bad.1 = decide (i < 3) ∧
+        c = ⟨qs,.missing p⟩))
+
+private theorem greetOrLog {moved tail log : List ByteOp} {bad : ByteOp}
+    (eq : bytes hello ++ log = moved ++ bad :: tail) :
+    (∃ xs, moved = bytes hello ++ xs ∧ log = xs ++ bad :: tail) ∨
+    (moved = (bytes hello).take moved.length ∧ moved.length < 5 ∧ bad.1 = true) := by
+  rcases List.append_eq_append_iff.mp eq with h | ⟨ys,h,e⟩
+  · exact .inl h
+  cases ys with
+  | nil => exact .inl ⟨[],by simp [h],e.symm⟩
+  | cons y ys =>
+    obtain ⟨rfl,_⟩ := List.cons.inj e
+    have mem : bad ∈ bytes hello := by rw [h]; simp
+    rw [hello,bytes,List.mem_map] at mem
+    obtain ⟨b,_,rfl⟩ := mem
+    have len : (bytes hello).length = 5 := rfl
+    rw [h,List.length_append,List.length_cons] at len
+    exact .inr ⟨by rw [h,List.take_left],by omega,rfl⟩
+
 /-- A greeting can be interrupted even for an empty window. A refusal,
 by contrast, needs at least one requested exchange. -/
 theorem recover {moved tail : List ByteOp} {bad : ByteOp} (win : Window w ps rs u)
@@ -72,18 +100,20 @@ theorem recover {moved tail : List ByteOp} {bad : ByteOp} (win : Window w ps rs 
     (small : w.aSlots.toNat ≤ 256) (pos : 0 < ps.length)
     (eq : ops (hello :: traffic w.aSlots.toNat ps rs) = moved ++ bad :: tail) :
     ∃ c, Refused ps.length w (rxBytes moved) c ∧ c.paid <+: ps ∧
-      (c.reason = .short ∨ ∃ p, c.reason = .missing p) := by
+      (c.reason = .short ∨ ∃ p, c.reason = .missing p) ∧ Location w ps moved bad c := by
   change bytes hello ++ ops (traffic w.aSlots.toNat ps rs) = _ at eq
-  rcases List.append_eq_append_iff.mp eq with ⟨xs,rfl,e⟩ | ⟨ys,h,_⟩
+  rcases greetOrLog eq with ⟨xs,rfl,e⟩ | ⟨h,lt,d⟩
   · rw [skip]
-    obtain ⟨qs,p,bs,us,t,r,v,vs,here,rfl,_,pre,_,rfl,cut⟩ :=
+    obtain ⟨qs,p,bs,us,t,r,v,vs,here,rfl,_,pre,one,rfl,cut⟩ :=
       ServicePilotCutFrame.split win room credit small e
     have bound : qs.length < (qs ++ p :: bs).length := by simp
-    rcases cut with ⟨i,lt,rfl,_⟩ | ⟨i,_,rfl,_⟩
-    · exact ⟨_,short pre bound lt,⟨p :: bs,by simp [Cut.paid,Reason.extra]⟩,.inl rfl⟩
-    · exact ⟨_,missing pre bound p _ i,⟨bs,by simp [Cut.paid,Reason.extra]⟩,.inr ⟨p,rfl⟩⟩
+    rcases cut with ⟨i,lt,rfl,d⟩ | ⟨i,le,rfl,d⟩
+    · exact ⟨_,short pre bound lt,⟨p :: bs,by simp [Cut.paid,Reason.extra]⟩,.inl rfl,
+        .inr ⟨qs,p,bs,us,t,r,v,_,rfl,pre,one,rfl,.inl ⟨i,lt,rfl,d,rfl⟩⟩⟩
+    · exact ⟨_,missing pre bound p _ i,⟨bs,by simp [Cut.paid,Reason.extra]⟩,.inr ⟨p,rfl⟩,
+        .inr ⟨qs,p,bs,us,t,r,v,_,rfl,pre,one,rfl,.inr ⟨i,le,rfl,d,rfl⟩⟩⟩
   · have g := greeting w pos moved.length
-    rw [h,List.take_left] at g
-    exact ⟨_,g,⟨ps,rfl⟩,.inl rfl⟩
+    rw [← h] at g
+    exact ⟨_,g,⟨ps,rfl⟩,.inl rfl,.inl ⟨_,h,lt,d,rfl⟩⟩
 
 end FormLang.Architecture.ServicePilotCutRx
