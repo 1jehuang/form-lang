@@ -210,21 +210,6 @@ def OptimalExec : forall (O : Type) (S : Type) (C : Type),
   fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (le : C -> C -> Prop) (ops : O -> Step S C) => Optimal (Prog O S) S C le (exec O S C zero add ops)
 
-theorem optimal_impl : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
-    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (code : O -> Prog L T)
-    (upper : O -> Step S C) (lower : L -> Step T C), TransLE C le ->
-    Exact O S L T C abs code upper (exec L T C zero add lower) ->
-    CompleteExec O S L T C zero add le abs upper lower -> forall (spec : Spec S) (p : Prog O S),
-    FoldRel O S p -> OptimalExec O S C zero add le upper spec p ->
-    OptimalExec L T C zero add le lower (pull S T abs spec) (compile O S L T abs code p)
-  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
-    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (code : O -> Prog L T)
-    (upper : O -> Step S C) (lower : L -> Step T C) (tr : TransLE C le)
-    (ex : Exact O S L T C abs code upper (exec L T C zero add lower)) =>
-    optimal_compile O S L T C le abs (compile O S L T abs code)
-      (exec O S C zero add upper) (exec L T C zero add lower) tr
-      (compile_sim O S L T C zero add abs code upper lower ex)
-
 # Compose the operation implementations first, then compile the subject
 # once. Exactness of the compiled program is derived, not a premise.
 theorem optimal_on_machine : forall (O : Type) (S : Type) (L : Type) (T : Type) (M : Type) (U : Type)
@@ -244,11 +229,14 @@ theorem optimal_on_machine : forall (O : Type) (S : Type) (L : Type) (T : Type) 
     (built : forall (o : O), FoldRel L T (code o)) (a : Exact O S L T C abs code upper (exec L T C zero add mid))
     (b : Exact L T M U C beta next mid (exec M U C zero add low))
     (ca : CompleteExec O S L T C zero add le abs upper mid) (cb : CompleteExec L T M U C zero add le beta mid low) =>
-    optimal_impl O S M U C zero add le (fun (u : U) => abs (beta u))
-      (fun (o : O) => compile L T M U beta next (code o)) upper low tr
-      (impl_comp O S L T M U C abs beta code (compile L T M U beta next) upper
-        (exec L T C zero add mid) (exec M U C zero add low) built a
-        (compile_sim L T M U C zero add beta next mid low b))
+    optimal_compile O S M U C le (fun (u : U) => abs (beta u))
+      (compile O S M U (fun (u : U) => abs (beta u)) (fun (o : O) => compile L T M U beta next (code o)))
+      (exec O S C zero add upper) (exec M U C zero add low) tr
+      (compile_sim O S M U C zero add (fun (u : U) => abs (beta u))
+        (fun (o : O) => compile L T M U beta next (code o)) upper low
+        (impl_comp O S L T M U C abs beta code (compile L T M U beta next) upper
+          (exec L T C zero add mid) (exec M U C zero add low) built a
+          (compile_sim L T M U C zero add beta next mid low b)))
       (complete_comp (Prog O S) S (Prog L T) T (Prog M U) U C le abs beta
         (exec O S C zero add upper) (exec L T C zero add mid) (exec M U C zero add low) tr ca cb)
 
@@ -320,6 +308,14 @@ theorem exec_mono : forall (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop
       (ImprovesStep S C le) h (skipC_mono S C le zero r) (seqC_mono S C le add mono)
       (iteC_mono S C le) (iterC_mono S C le zero add r mono)
 
+theorem bound_step : forall (S : Type) (C : Type) (le : C -> C -> Prop), TransLE C le ->
+    forall (f : Step S C) (g : Step S C), ImprovesStep S C le f g -> forall (b : S -> C),
+    (forall (s : S), le (cost S C g s) (b s)) -> forall (s : S), le (cost S C f s) (b s)
+  by term fun (S : Type) (C : Type) (le : C -> C -> Prop) (tr : TransLE C le) (f : Step S C) (g : Step S C)
+    (h : ImprovesStep S C le f g) (b : S -> C) (hb : forall (s : S), le (cost S C g s) (b s)) (s : S) =>
+    h s (le (cost S C f s) (b s)) (fun (e : Eq S (post S C f s) (post S C g s))
+      (l : le (cost S C f s) (cost S C g s)) => tr (cost S C f s) (cost S C g s) (b s) l (hb s))
+
 theorem bound_preserved : forall (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop)
     (zero : C) (add : C -> C -> C) (fast : O -> Step S C) (old : O -> Step S C),
     ReflLE C le -> TransLE C le -> MonoAdd C le add -> Improves O S C le fast old ->
@@ -329,9 +325,6 @@ theorem bound_preserved : forall (O : Type) (S : Type) (C : Type) (le : C -> C -
   by term fun (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop)
     (zero : C) (add : C -> C -> C) (fast : O -> Step S C) (old : O -> Step S C)
     (r : ReflLE C le) (tr : TransLE C le) (mono : MonoAdd C le add) (h : Improves O S C le fast old)
-    (p : Prog O S) (hp : FoldRel O S p) (b : S -> C)
-    (hb : forall (s : S), le (cost S C (exec O S C zero add old p) s) (b s)) (s : S) =>
-    tr (cost S C (exec O S C zero add fast p) s) (cost S C (exec O S C zero add old p) s) (b s)
-      (both_right (Eq S (post S C (exec O S C zero add fast p) s) (post S C (exec O S C zero add old p) s))
-        (le (cost S C (exec O S C zero add fast p) s) (cost S C (exec O S C zero add old p) s))
-        (exec_mono O S C le zero add fast old r mono h p hp s)) (hb s)
+    (p : Prog O S) (hp : FoldRel O S p) =>
+    bound_step S C le tr (exec O S C zero add fast p) (exec O S C zero add old p)
+      (exec_mono O S C le zero add fast old r mono h p hp)
