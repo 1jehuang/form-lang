@@ -88,7 +88,7 @@ private theorem loop_price {s ops a} (run : Loop ram f h s x bs rs es y ops a k)
     rw [List.filterMap_append,List.map_append,List.sum_append,c,d]
     exact ⟨rfl,fun r h => (List.mem_append.mp h).elim (p r) (q r)⟩
 
-private theorem total (qs : List Request) (small : ∀ q ∈ qs, q.code.length ≤ 256) :
+theorem subtotal_bounds (qs : List Request) (small : ∀ q ∈ qs, q.code.length ≤ 256) :
     let k := (qs.map price).sum
     4163*qs.length ≤ k ∧ k ≤ 4164*qs.length + 50*ServiceResidentCalls.bytes qs ∧
     k ≤ 16960*qs.length := by
@@ -106,7 +106,7 @@ work in this resident. -/
 theorem turn_price {s b r} (a : Controller.TurnRun ram f h s x b r y k) :
     k = (((play s b).entries.filterMap work).map price).sum ∧ k ≤ 16960*b.packets.length := by
   obtain ⟨eq,small⟩ := sweep_price a.path.steps
-  have upper := (total _ small).2.2
+  have upper := (subtotal_bounds _ small).2.2
   have slots := (Traffic.batch_exact a.valid).entries
   have paid : ((play s b).entries.filterMap work).length ≤ (play s b).entries.length :=
     List.length_filterMap_le _ _
@@ -119,9 +119,10 @@ theorem Execution.price_exact (run : Execution ram x f input output h bs es u rs
     4163*counter y ≤ k ∧ k ≤ 4164*counter y + 50*(es.map Entry.charge).sum ∧
     k ≤ 16960*counter y := by
   obtain ⟨eq,small⟩ := loop_price run.run.steps
-  have bound := total _ small
+  have bound := subtotal_bounds _ small
   rw [eq,run.invoked,← ServiceResidentCalls.charged es]
   exact ⟨rfl,bound⟩
 
+#print axioms subtotal_bounds
 #print axioms Execution.price_exact
 end FormLang.Architecture.ServiceResident

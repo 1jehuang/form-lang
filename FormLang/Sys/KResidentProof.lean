@@ -82,7 +82,7 @@ theorem Session.owner_view {a b h rs es u c d k ss fs v i}
     observation i es (bank u.accounts) = observation i fs (bank v.accounts) :=
   left.noninterference right initial (by rw [left.submitted.2, right.submitted.2, visible])
 
-private theorem Batch.Valid.channel {h s b} (ok : Batch.Valid h s b) {e}
+theorem Batch.Valid.channel {h s b} (ok : Batch.Valid h s b) {e}
     (mem : e ∈ (play s b).entries) :
     e.frame.owner < 16 ∧ h.enabled.testBit e.frame.owner ∧ e.frame.packet.length ≤ 268 := by
   have src := ok.permutation.mem_iff.mp (List.mem_map_of_mem mem)
