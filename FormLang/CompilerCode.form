@@ -1,0 +1,97 @@
+import CompilerStmt
+
+# Layout in Compiler.lean. Distances count instructions from the jump
+# itself. past b = 1 + |b| + 1, over a = 1 + |a|. back n encodes -(n+1).
+def over : Code -> Count := fun (a : Code) => succN (span a)
+def past : Code -> Count := fun (b : Code) => succN (addN (span b) w1)
+def lead : Count -> Code -> Code := fun (r : Count) (b : Code) => joinI (oneI (bz r (past b))) b
+def arm : Count -> Code -> Instr -> Code :=
+  fun (r : Count) (b : Code) (j : Instr) => joinI (lead r b) (oneI j)
+def ifCode : Count -> Code -> Code -> Code :=
+  fun (r : Count) (a : Code) (b : Code) => joinI (arm r b (jmp (over a))) a
+def loopCode : Count -> Code -> Code := fun (r : Count) (a : Code) => arm r a (back (span a))
+def compileStmt : Stmt -> Code := fun (a : Stmt) =>
+  a Code (fun (b : Basic) => oneI (ibasic b)) joinI ifCode loopCode (fun (d : Code) => d)
+
+theorem image_arm : forall (r : Count) (b : Code) (j : Instr), Image b -> Image (arm r b j)
+  by term fun (r : Count) (b : Code) (j : Instr) (hb : Image b) =>
+    image_join (lead r b) (oneI j)
+      (image_join (oneI (bz r (past b))) b (image_one (bz r (past b))) hb) (image_one j)
+theorem image_if : forall (r : Count) (a : Code) (b : Code), Image a -> Image b -> Image (ifCode r a b)
+  by term fun (r : Count) (a : Code) (b : Code) (ha : Image a) (hb : Image b) =>
+    image_join (arm r b (jmp (over a))) a (image_arm r b (jmp (over a)) hb) ha
+theorem compile_image : forall (s : Stmt), IsStmt s -> Image (compileStmt s)
+  by term fun (s : Stmt) (h : IsStmt s) => h (fun (t : Stmt) => Image (compileStmt t))
+    (fun (b : Basic) => image_one (ibasic b))
+    (fun (a : Stmt) (b : Stmt) => image_join (compileStmt a) (compileStmt b))
+    (fun (r : Count) (a : Stmt) (b : Stmt) => image_if r (compileStmt a) (compileStmt b))
+    (fun (r : Count) (a : Stmt) => image_arm r (compileStmt a) (back (span (compileStmt a))))
+    (fun (d : Code) (hd : Image d) => hd)
+
+# Local linking. The second run starts exactly at the end of the first.
+theorem locate_seq : forall (a : Code) (b : Code) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec),
+    Image a -> Located a s u x -> Located b u t y -> Located (joinI a b) s t (addV x y)
+  by term fun (a : Code) (b : Code) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec)
+    (ia : Image a) (ha : Located a s u x) (hb : Located b u t y)
+    (F : Fetch) (p : Count) (hp : IsCount p) (h : CodeAt F p (joinI a b)) =>
+    steps_trans F (pc p) s (addN p (span a)) u x (ha F p hp (codeAt_left F p a b h))
+      (addN p (span (joinI a b))) t y
+      (hb F (addN p (span a)) (is_add p (span a) hp (image_span a ia)) (codeAt_right F p a b h))
+
+# A taken test jumps over body and final jump, executing neither.
+theorem locate_z : forall (r : Count) (b : Code) (j : Instr) (s : MSt),
+    ZeroReg r s -> Located (arm r b j) s s brC
+  by term fun (r : Count) (b : Code) (j : Instr) (s : MSt) (hz : ZeroReg r s)
+    (F : Fetch) (p : Count) (hp : IsCount p) (h : CodeAt F p (arm r b j)) =>
+    steps_bz_z F p s r (past b) hp hz
+      (codeAt_one F p (bz r (past b)) (codeAt_left F p (oneI (bz r (past b))) b
+        (codeAt_left F p (lead r b) (oneI j) h)))
+
+# A fall-through test really runs b, and places the next fetch at j.
+theorem locate_nz : forall (r : Count) (b : Code) (s : MSt) (t : MSt) (x : Vec),
+    NZReg r s -> Located b s t x -> Located (lead r b) s t (addV brC x)
+  by term fun (r : Count) (b : Code) (s : MSt) (t : MSt) (x : Vec)
+    (hn : NZReg r s) (hb : Located b s t x) =>
+    locate_seq (oneI (bz r (past b))) b s s t brC x (image_one (bz r (past b)))
+      (fun (F : Fetch) (p : Count) (hp : IsCount p) (h : CodeAt F p (oneI (bz r (past b)))) =>
+        steps_bz_nz F p s r (past b) hp hn (codeAt_one F p (bz r (past b)) h)) hb
+
+# Nonzero conditional: jump over the entire then arm, including when
+# its length is zero. No run or termination evidence for a is consumed.
+theorem locate_if_nz : forall (r : Count) (a : Code) (b : Code) (s : MSt) (t : MSt) (x : Vec),
+    Image b -> NZReg r s -> Located b s t x -> Located (ifCode r a b) s t (addV (addV brC x) brC)
+  by term fun (r : Count) (a : Code) (b : Code) (s : MSt) (t : MSt) (x : Vec)
+    (ib : Image b) (hn : NZReg r s) (hb : Located b s t x)
+    (F : Fetch) (p : Count) (hp : IsCount p) (h : CodeAt F p (ifCode r a b)) =>
+    (fun (k : CodeAt F p (arm r b (jmp (over a)))) =>
+      steps_trans F (pc p) s (addN p (over b)) t (addV brC x)
+        (locate_nz r b s t x hn hb F p hp (codeAt_left F p (lead r b) (oneI (jmp (over a))) k))
+        (addN p (span (ifCode r a b))) t brC
+        (steps_single F (addN p (over b)) t (jmp (over a))
+          (is_add p (over b) hp (is_succ (span b) (image_span b ib))) is_zero
+          (codeAt_one F (addN p (over b)) (jmp (over a))
+            (codeAt_right F p (lead r b) (oneI (jmp (over a))) k))))
+      (codeAt_left F p (arm r b (jmp (over a))) a h)
+
+# One nonzero iteration, *including* its backwards jump to the test at p.
+# No PC subtraction or clipping, and the body post-state is retained.
+theorem loop_back : forall (r : Count) (a : Code) (s : MSt) (u : MSt) (x : Vec),
+    Image a -> NZReg r s -> Located a s u x -> forall (F : Fetch) (p : Count),
+    IsCount p -> CodeAt F p (loopCode r a) -> Steps F (pc p) s (pc p) u (addV (addV brC x) brC)
+  by term fun (r : Count) (a : Code) (s : MSt) (u : MSt) (x : Vec)
+    (ia : Image a) (hn : NZReg r s) (ha : Located a s u x)
+    (F : Fetch) (p : Count) (hp : IsCount p) (h : CodeAt F p (loopCode r a)) =>
+    steps_trans F (pc p) s (addN p (over a)) u (addV brC x)
+      (locate_nz r a s u x hn ha F p hp (codeAt_left F p (lead r a) (oneI (back (span a))) h))
+      (pc p) u brC (steps_single F p u (back (span a)) hp (is_succ (span a) (image_span a ia))
+        (codeAt_one F (addN p (over a)) (back (span a))
+          (codeAt_right F p (lead r a) (oneI (back (span a))) h)))
+
+theorem locate_w_nz : forall (r : Count) (a : Code) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec),
+    Image a -> NZReg r s -> Located a s u x -> Located (loopCode r a) u t y ->
+    Located (loopCode r a) s t (addV (addV (addV brC x) brC) y)
+  by term fun (r : Count) (a : Code) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec)
+    (ia : Image a) (hn : NZReg r s) (ha : Located a s u x) (hl : Located (loopCode r a) u t y)
+    (F : Fetch) (p : Count) (hp : IsCount p) (h : CodeAt F p (loopCode r a)) =>
+    steps_trans F (pc p) s (pc p) u (addV (addV brC x) brC) (loop_back r a s u x ia hn ha F p hp h)
+      (addN p (past a)) t y (hl F p hp h)

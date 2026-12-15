@@ -1,0 +1,79 @@
+import CompilerCode
+
+# Strengthen the induction predicate with the generated image. This supplies
+# the length evidence for linking and for the negative loop displacement.
+def Compiled : Judgment := fun (a : Stmt) (s : MSt) (t : MSt) (x : Vec) =>
+  Both (Image (compileStmt a)) (Located (compileStmt a) s t x)
+theorem compile_basic : EvBasic Compiled
+  by term fun (b : Basic) (s : MSt) (Z : Prop)
+    (k : Image (oneI (ibasic b)) -> Located (oneI (ibasic b)) s (execB b s) (bcost b) -> Z) =>
+    k (image_one (ibasic b))
+      (fun (F : Fetch) (p : Count) (hp : IsCount p) (h : CodeAt F p (oneI (ibasic b))) =>
+        steps_single F p s (ibasic b) hp is_zero (codeAt_one F p (ibasic b) h))
+theorem compile_seq : EvSeq Compiled
+  by term fun (a : Stmt) (b : Stmt) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec)
+    (ha : Compiled a s u x) (hb : Compiled b u t y) (Z : Prop)
+    (k : Image (compileStmt (sequence a b)) -> Located (compileStmt (sequence a b)) s t (addV x y) -> Z) =>
+    ha Z (fun (ia : Image (compileStmt a)) (la : Located (compileStmt a) s u x) =>
+      hb Z (fun (ib : Image (compileStmt b)) (lb : Located (compileStmt b) u t y) =>
+        k (image_join (compileStmt a) (compileStmt b) ia ib)
+          (locate_seq (compileStmt a) (compileStmt b) s u t x y ia la lb)))
+theorem compile_ifz_z : EvIfZ Compiled
+  by term fun (r : Count) (a : Stmt) (b : Stmt) (s : MSt) (t : MSt) (x : Vec)
+    (sb : IsStmt b) (hz : ZeroReg r s) (ha : Compiled a s t x) (Z : Prop)
+    (k : Image (compileStmt (ifz r a b)) -> Located (compileStmt (ifz r a b)) s t (addV brC x) -> Z) =>
+    ha Z (fun (ia : Image (compileStmt a)) (la : Located (compileStmt a) s t x) =>
+      k (image_if r (compileStmt a) (compileStmt b) ia (compile_image b sb))
+        (locate_seq (arm r (compileStmt b) (jmp (over (compileStmt a)))) (compileStmt a) s s t brC x
+          (image_arm r (compileStmt b) (jmp (over (compileStmt a))) (compile_image b sb))
+          (locate_z r (compileStmt b) (jmp (over (compileStmt a))) s hz) la))
+theorem compile_ifz_nz : EvIfNZ Compiled
+  by term fun (r : Count) (a : Stmt) (b : Stmt) (s : MSt) (t : MSt) (x : Vec)
+    (sa : IsStmt a) (hn : NZReg r s) (hb : Compiled b s t x) (Z : Prop)
+    (k : Image (compileStmt (ifz r a b)) ->
+      Located (compileStmt (ifz r a b)) s t (addV (addV brC x) brC) -> Z) =>
+    hb Z (fun (ib : Image (compileStmt b)) (lb : Located (compileStmt b) s t x) =>
+      k (image_if r (compileStmt a) (compileStmt b) (compile_image a sa) ib)
+        (locate_if_nz r (compileStmt a) (compileStmt b) s t x ib hn lb))
+theorem compile_w_z : EvWZ Compiled
+  by term fun (r : Count) (a : Stmt) (s : MSt) (sa : IsStmt a) (hz : ZeroReg r s) (Z : Prop)
+    (k : Image (compileStmt (whilenz r a)) -> Located (compileStmt (whilenz r a)) s s brC -> Z) =>
+    k (compile_image (whilenz r a) (is_whilenz r a sa))
+      (locate_z r (compileStmt a) (back (span (compileStmt a))) s hz)
+theorem compile_w_nz : EvWNZ Compiled
+  by term fun (r : Count) (a : Stmt) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec)
+    (hn : NZReg r s) (ha : Compiled a s u x) (hl : Compiled (whilenz r a) u t y) (Z : Prop)
+    (k : Image (compileStmt (whilenz r a)) ->
+      Located (compileStmt (whilenz r a)) s t (addV (addV (addV brC x) brC) y) -> Z) =>
+    ha Z (fun (ia : Image (compileStmt a)) (la : Located (compileStmt a) s u x) =>
+      hl Z (fun (il : Image (compileStmt (whilenz r a))) (ll : Located (compileStmt (whilenz r a)) u t y) =>
+        k il (locate_w_nz r (compileStmt a) s u t x y ia hn la ll)))
+theorem compile_asm : EvAsm Compiled
+  by term fun (d : Code) (s : MSt) (t : MSt) (x : Vec) (hd : Image d) (h : MRun d s t x)
+    (Z : Prop) (k : Image d -> Located d s t x -> Z) => k hd (locate_asm d s t x h)
+
+# Every terminating evaluation is a run at any placement, including inside
+# a larger image. No determinism, compiler oracle or per-statement simulation
+# hypotheses. State t and the *same vector x* index the target trace.
+theorem compile_correct : forall (a : Stmt) (s : MSt) (t : MSt) (x : Vec), Eval a s t x ->
+    forall (F : Fetch) (p : Count), IsCount p -> CodeAt F p (compileStmt a) ->
+      Steps F (pc p) s (addN p (span (compileStmt a))) t x
+  by term fun (a : Stmt) (s : MSt) (t : MSt) (x : Vec) (h : Eval a s t x) =>
+    h Compiled compile_basic compile_seq compile_ifz_z compile_ifz_nz compile_w_z compile_w_nz compile_asm
+      (Located (compileStmt a) s t x) (fun (i : Image (compileStmt a)) (l : Located (compileStmt a) s t x) => l)
+theorem compile_run : forall (a : Stmt) (s : MSt) (t : MSt) (x : Vec), Eval a s t x ->
+    MRun (compileStmt a) s t x
+  by term fun (a : Stmt) (s : MSt) (t : MSt) (x : Vec) (h : Eval a s t x) =>
+    locate_self (compileStmt a) s t x (compile_correct a s t x h)
+theorem link : forall (a : Stmt) (b : Stmt) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec),
+    Eval a s u x -> Eval b u t y -> MRun (joinI (compileStmt a) (compileStmt b)) s t (addV x y)
+  by term fun (a : Stmt) (b : Stmt) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec)
+    (ha : Eval a s u x) (hb : Eval b u t y) =>
+    compile_run (sequence a b) s t (addV x y) (eval_seq a b s u t x y ha hb)
+
+# Cost-completeness, not a restriction to structured machine competitors.
+theorem language_complete : forall (d : Code), Image d -> forall (s : MSt) (t : MSt) (x : Vec),
+    Both (Eval (asm d) s t x -> MRun d s t x) (MRun d s t x -> Eval (asm d) s t x)
+  by term fun (d : Code) (hd : Image d) (s : MSt) (t : MSt) (x : Vec) (Z : Prop)
+    (k : (Eval (asm d) s t x -> MRun d s t x) -> (MRun d s t x -> Eval (asm d) s t x) -> Z) =>
+    k (compile_run (asm d) s t x) (eval_asm d s t x hd)

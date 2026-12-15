@@ -1,0 +1,127 @@
+import IsaSteps
+
+# The five Stmt constructors in Compiler.lean. The same syntax folds into
+# flat code and, independently, into the prefix wire representation in
+# SelfHost. This language is not Core.Prog: it has unbounded while and asm.
+def Stmt : Type4 := forall (X : Type3), (Basic -> X) -> (X -> X -> X) ->
+  (Count -> X -> X -> X) -> (Count -> X -> X) -> (Code -> X) -> X
+def basic : Basic -> Stmt := fun (b : Basic) (X : Type3) (f : Basic -> X) (j : X -> X -> X)
+  (i : Count -> X -> X -> X) (w : Count -> X -> X) (a : Code -> X) => f b
+def sequence : Stmt -> Stmt -> Stmt :=
+  fun (s : Stmt) (t : Stmt) (X : Type3) (f : Basic -> X) (j : X -> X -> X)
+    (i : Count -> X -> X -> X) (w : Count -> X -> X) (a : Code -> X) =>
+    j (s X f j i w a) (t X f j i w a)
+def ifz : Count -> Stmt -> Stmt -> Stmt :=
+  fun (r : Count) (s : Stmt) (t : Stmt) (X : Type3) (f : Basic -> X) (j : X -> X -> X)
+    (i : Count -> X -> X -> X) (w : Count -> X -> X) (a : Code -> X) =>
+    i r (s X f j i w a) (t X f j i w a)
+def whilenz : Count -> Stmt -> Stmt :=
+  fun (r : Count) (s : Stmt) (X : Type3) (f : Basic -> X) (j : X -> X -> X)
+    (i : Count -> X -> X -> X) (w : Count -> X -> X) (a : Code -> X) => w r (s X f j i w a)
+def asm : Code -> Stmt := fun (d : Code) (X : Type3) (f : Basic -> X) (j : X -> X -> X)
+  (i : Count -> X -> X -> X) (w : Count -> X -> X) (a : Code -> X) => a d
+
+# Syntactic evidence, including for the unexecuted arm of a branch. There
+# is no execution hypothesis about that arm, nor a requirement it terminates.
+def StmtSeq : (Stmt -> Prop) -> Prop := fun (P : Stmt -> Prop) =>
+  forall (a : Stmt) (b : Stmt), P a -> P b -> P (sequence a b)
+def StmtIf : (Stmt -> Prop) -> Prop := fun (P : Stmt -> Prop) =>
+  forall (r : Count) (a : Stmt) (b : Stmt), P a -> P b -> P (ifz r a b)
+def StmtLoop : (Stmt -> Prop) -> Prop := fun (P : Stmt -> Prop) =>
+  forall (r : Count) (a : Stmt), P a -> P (whilenz r a)
+def IsStmt : Stmt -> Prop := fun (s : Stmt) => forall (P : Stmt -> Prop),
+  (forall (b : Basic), P (basic b)) -> StmtSeq P -> StmtIf P -> StmtLoop P ->
+  (forall (d : Code), Image d -> P (asm d)) -> P s
+theorem is_basic : forall (b : Basic), IsStmt (basic b)
+  by term fun (b : Basic) (P : Stmt -> Prop) (f : forall (k : Basic), P (basic k))
+    (j : StmtSeq P) (i : StmtIf P) (w : StmtLoop P) (a : forall (d : Code), Image d -> P (asm d)) => f b
+theorem is_sequence : StmtSeq IsStmt
+  by term fun (x : Stmt) (y : Stmt) (hx : IsStmt x) (hy : IsStmt y)
+    (P : Stmt -> Prop) (f : forall (b : Basic), P (basic b))
+    (j : StmtSeq P) (i : StmtIf P) (w : StmtLoop P) (a : forall (d : Code), Image d -> P (asm d)) =>
+    j x y (hx P f j i w a) (hy P f j i w a)
+theorem is_ifz : StmtIf IsStmt
+  by term fun (r : Count) (x : Stmt) (y : Stmt) (hx : IsStmt x) (hy : IsStmt y)
+    (P : Stmt -> Prop) (f : forall (b : Basic), P (basic b))
+    (j : StmtSeq P) (i : StmtIf P) (w : StmtLoop P) (a : forall (d : Code), Image d -> P (asm d)) =>
+    i r x y (hx P f j i w a) (hy P f j i w a)
+theorem is_whilenz : StmtLoop IsStmt
+  by term fun (r : Count) (x : Stmt) (hx : IsStmt x) (P : Stmt -> Prop) (f : forall (b : Basic), P (basic b))
+    (j : StmtSeq P) (i : StmtIf P) (w : StmtLoop P) (a : forall (d : Code), Image d -> P (asm d)) =>
+    w r x (hx P f j i w a)
+theorem is_asm : forall (d : Code), Image d -> IsStmt (asm d)
+  by term fun (d : Code) (hd : Image d) (P : Stmt -> Prop) (f : forall (b : Basic), P (basic b))
+    (j : StmtSeq P) (i : StmtIf P) (w : StmtLoop P) (a : forall (c : Code), Image c -> P (asm c)) => a d hd
+
+# Big-step source semantics. The while rule recurs on an actual derivation
+# from the body's post-state. Branch, jump and back edge each charge brC.
+def Judgment : Type4 := Stmt -> MSt -> MSt -> Vec -> Prop
+def EvBasic : Judgment -> Prop := fun (P : Judgment) =>
+  forall (b : Basic) (s : MSt), P (basic b) s (execB b s) (bcost b)
+def EvSeq : Judgment -> Prop := fun (P : Judgment) =>
+  forall (a : Stmt) (b : Stmt) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec),
+    P a s u x -> P b u t y -> P (sequence a b) s t (addV x y)
+def EvIfZ : Judgment -> Prop := fun (P : Judgment) =>
+  forall (r : Count) (a : Stmt) (b : Stmt) (s : MSt) (t : MSt) (x : Vec),
+    IsStmt b -> ZeroReg r s -> P a s t x -> P (ifz r a b) s t (addV brC x)
+def EvIfNZ : Judgment -> Prop := fun (P : Judgment) =>
+  forall (r : Count) (a : Stmt) (b : Stmt) (s : MSt) (t : MSt) (x : Vec),
+    IsStmt a -> NZReg r s -> P b s t x -> P (ifz r a b) s t (addV (addV brC x) brC)
+def EvWZ : Judgment -> Prop := fun (P : Judgment) =>
+  forall (r : Count) (a : Stmt) (s : MSt), IsStmt a -> ZeroReg r s -> P (whilenz r a) s s brC
+def EvWNZ : Judgment -> Prop := fun (P : Judgment) =>
+  forall (r : Count) (a : Stmt) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec),
+    NZReg r s -> P a s u x -> P (whilenz r a) u t y ->
+      P (whilenz r a) s t (addV (addV (addV brC x) brC) y)
+def EvAsm : Judgment -> Prop := fun (P : Judgment) =>
+  forall (d : Code) (s : MSt) (t : MSt) (x : Vec), Image d -> MRun d s t x -> P (asm d) s t x
+def Eval : Judgment := fun (a : Stmt) (s : MSt) (t : MSt) (x : Vec) =>
+  forall (P : Judgment), EvBasic P -> EvSeq P -> EvIfZ P -> EvIfNZ P ->
+    EvWZ P -> EvWNZ P -> EvAsm P -> P a s t x
+
+theorem eval_basic : EvBasic Eval
+  by term fun (b : Basic) (s : MSt) (P : Judgment) (f : EvBasic P) (j : EvSeq P) (i : EvIfZ P)
+    (e : EvIfNZ P) (z : EvWZ P) (w : EvWNZ P) (m : EvAsm P) => f b s
+theorem eval_seq : EvSeq Eval
+  by term fun (a : Stmt) (b : Stmt) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec)
+    (ha : Eval a s u x) (hb : Eval b u t y) (P : Judgment) (f : EvBasic P) (j : EvSeq P)
+    (i : EvIfZ P) (e : EvIfNZ P) (z : EvWZ P) (w : EvWNZ P) (m : EvAsm P) =>
+    j a b s u t x y (ha P f j i e z w m) (hb P f j i e z w m)
+theorem eval_ifz_z : EvIfZ Eval
+  by term fun (r : Count) (a : Stmt) (b : Stmt) (s : MSt) (t : MSt) (x : Vec)
+    (hb : IsStmt b) (hz : ZeroReg r s) (ha : Eval a s t x) (P : Judgment) (f : EvBasic P) (j : EvSeq P)
+    (i : EvIfZ P) (e : EvIfNZ P) (z : EvWZ P) (w : EvWNZ P) (m : EvAsm P) =>
+    i r a b s t x hb hz (ha P f j i e z w m)
+theorem eval_ifz_nz : EvIfNZ Eval
+  by term fun (r : Count) (a : Stmt) (b : Stmt) (s : MSt) (t : MSt) (x : Vec)
+    (ha : IsStmt a) (hn : NZReg r s) (hb : Eval b s t x) (P : Judgment) (f : EvBasic P) (j : EvSeq P)
+    (i : EvIfZ P) (e : EvIfNZ P) (z : EvWZ P) (w : EvWNZ P) (m : EvAsm P) =>
+    e r a b s t x ha hn (hb P f j i e z w m)
+theorem eval_w_z : EvWZ Eval
+  by term fun (r : Count) (a : Stmt) (s : MSt) (ha : IsStmt a) (hz : ZeroReg r s)
+    (P : Judgment) (f : EvBasic P) (j : EvSeq P) (i : EvIfZ P)
+    (e : EvIfNZ P) (z : EvWZ P) (w : EvWNZ P) (m : EvAsm P) => z r a s ha hz
+theorem eval_w_nz : EvWNZ Eval
+  by term fun (r : Count) (a : Stmt) (s : MSt) (u : MSt) (t : MSt) (x : Vec) (y : Vec)
+    (hn : NZReg r s) (ha : Eval a s u x) (hl : Eval (whilenz r a) u t y)
+    (P : Judgment) (f : EvBasic P) (j : EvSeq P) (i : EvIfZ P)
+    (e : EvIfNZ P) (z : EvWZ P) (w : EvWNZ P) (m : EvAsm P) =>
+    w r a s u t x y hn (ha P f j i e z w m) (hl P f j i e z w m)
+theorem eval_asm : EvAsm Eval
+  by term fun (d : Code) (s : MSt) (t : MSt) (x : Vec) (hd : Image d) (h : MRun d s t x)
+    (P : Judgment) (f : EvBasic P) (j : EvSeq P) (i : EvIfZ P)
+    (e : EvIfNZ P) (z : EvWZ P) (w : EvWNZ P) (m : EvAsm P) => m d s t x hd h
+
+theorem eval_stmt : forall (a : Stmt) (s : MSt) (t : MSt) (x : Vec), Eval a s t x -> IsStmt a
+  by term fun (a : Stmt) (s : MSt) (t : MSt) (x : Vec) (h : Eval a s t x) =>
+    h (fun (p : Stmt) (l : MSt) (r : MSt) (c : Vec) => IsStmt p)
+      (fun (b : Basic) (l : MSt) => is_basic b)
+      (fun (p : Stmt) (q : Stmt) (l : MSt) (u : MSt) (v : MSt) (c : Vec) (d : Vec) => is_sequence p q)
+      (fun (r : Count) (p : Stmt) (q : Stmt) (l : MSt) (u : MSt) (c : Vec)
+        (hq : IsStmt q) (z : ZeroReg r l) (hp : IsStmt p) => is_ifz r p q hp hq)
+      (fun (r : Count) (p : Stmt) (q : Stmt) (l : MSt) (u : MSt) (c : Vec)
+        (hp : IsStmt p) (n : NZReg r l) => is_ifz r p q hp)
+      (fun (r : Count) (p : Stmt) (l : MSt) (hp : IsStmt p) (z : ZeroReg r l) => is_whilenz r p hp)
+      (fun (r : Count) (p : Stmt) (l : MSt) (u : MSt) (v : MSt) (c : Vec) (d : Vec)
+        (n : NZReg r l) (hp : IsStmt p) (hl : IsStmt (whilenz r p)) => hl)
+      (fun (d : Code) (l : MSt) (u : MSt) (c : Vec) (hd : Image d) (h : MRun d l u c) => is_asm d hd)
