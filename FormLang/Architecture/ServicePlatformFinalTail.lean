@@ -4,8 +4,8 @@ import FormLang.Architecture.ServicePlatformFinalFrame
 import FormLang.Architecture.ServicePlatformFinalAccounts
 
 /-! B's row consumes the continuation of the same LSR stream. Its reset
-starts at that row's return. Hardware interrupt timing, the handler route
-sample and the separate quota calls are not decoded instructions here. -/
+starts at that row's return. The receipt guard executes before formatting. Hardware interrupt
+timing and the separate quota calls are outside this instruction trace. -/
 namespace FormLang.Architecture.ServicePlatformFinalTail
 open Backend.X64 Backend.X64ShippedAccept BootByteWalk
 open BootSerialReturn (S Within)
@@ -30,6 +30,7 @@ structure Done (p : ServiceRun.Pair staged B lsr) (zr : XSt) (a : Event) (s : XS
   matchesRow : writes t.log = writes p.d.t.log
   matchesReads : t.reads = p.d.t.reads
   retired : Retired zr a e.ram t y z
+  routed : ServicePlatformRoute.Routed (fun j => lsr (p.a.t.reads+j)) e.ram (handler s e) t n true
 
 theorem finish (d : Gate ram zr a u s m gf e)
     (p : ServiceRun.Pair staged B lsr) (w : Within B lsr) :
@@ -44,14 +45,15 @@ theorem finish (d : Gate ram zr a u s m gf e)
   have cost := ServicePlatformConsole.bounds cursor
   rw [line, Receipt.width, Nat.zero_add, Nat.zero_add] at cost
   obtain ⟨y,z,ret⟩ := ServicePlatformFinalReset.retire d.safe d.mem d.sample r
-  exact ⟨t,n,y,z,r,line,cursor,cost,bytes,reads,ret⟩
+  exact ⟨t,n,y,z,r,line,cursor,cost,bytes,reads,ret,
+    ServicePlatformRoute.route d.sample d.text d.serial r⟩
 
 theorem Done.exact (o : Done p zr a s e t n y z) {reads : Nat} (offset : reads = p.a.t.reads) (j : Nat) :
     ServicePlatformExitTail.runAt true (fun i => lsr (reads+i)) s e j =
       if j = n then some (t,output z) else none := by
   rw [offset]
   have r := o.retired
-  exact ServicePlatformExitTail.exact_at true (s := s) (a := e) o.report
+  exact ServicePlatformExitTail.exact_at true (s := s) (a := e) o.report o.routed
     (ServicePlatformExitReplay.replay_at true o.report.ready r.path r.ret r.effect r.route
       r.branch r.ra r.next) j
 

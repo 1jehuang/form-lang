@@ -2,35 +2,26 @@ import FormLang.Architecture.ServicePlatformExitGate
 import FormLang.Architecture.ServicePlatformExitCursor
 import FormLang.Architecture.ServicePlatformExitFuel
 import FormLang.Architecture.ServicePlatformExitReplay
+import FormLang.Architecture.ServicePlatformRoute
 
 /-! Execute the decoded UART row and the reset/dispatch word projection
-from a supplied live interrupt. Sampling the route and projecting the
-quota hooks are not instruction execution. No second service run is used. -/
+from a supplied live interrupt. Decode the receipt guard and use the state
+it returns. The quota hooks remain projections. No second service run is used. -/
 namespace FormLang.Architecture.ServicePlatformExitTail
 open Backend.X64 Backend.X64ShippedAccept BootByteWalk
 open BootSerialReturn (S Within)
 open ServicePortLog (writes)
 open ServicePlatformExitGate (Delivered handler)
-open ServicePlatformExitReport (Report sourceAt)
+open ServicePlatformExitReport (Report)
 open ServicePlatformExitReset (Retired output)
 open ServicePlatformExitFuel (attempt)
 open ServicePlatformIntRun (Event)
 
-private def checked (i : Bool) (x : XSt) (lsr : Nat → Nat) (m : Bytes) (n : Nat) : Option S := do
-  let .valid := Receipt.route (BootTraceSample.sample x BootSerialAccess.outer.ra) Receipt.branches
-    | none
-  attempt lsr m n (sourceAt i x)
-
-def rowAt (i : Bool) (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) :=
-  checked i (ServicePlatformExitWarm.irqAt i (a.kernel s)) lsr a.ram n
+def rowAt (i : Bool) (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) : Option S := do
+  let src ← ServicePlatformRouteStep.enter a.ram (ServicePlatformExitWarm.irqAt i (a.kernel s))
+  attempt lsr a.ram n src
 
 def row (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) := rowAt false lsr s a n
-
-private theorem accepted (i : Bool) {x lsr m n}
-    (ok : Receipt.route (BootTraceSample.sample x BootSerialAccess.outer.ra) Receipt.branches = .valid) :
-    checked i x lsr m n = attempt lsr m n (sourceAt i x) := by
-  unfold checked
-  rw [ok]
 
 def runAt (i : Bool) (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) : Option (S × XSt) := do
   let t ← rowAt i lsr s a n
@@ -51,6 +42,7 @@ structure Done (p : ServiceRun.Pair staged B lsr) (x v s : XSt) (a : Event)
   matchesRow : writes t.log = writes p.a.t.log
   matchesReads : t.reads = p.a.t.reads
   retired : Retired x v a.ram t y z
+  routed : ServicePlatformRoute.Routed lsr a.ram (handler s a) t n false
 
 theorem finish (d : Delivered ram x v u s m gf a)
     (p : ServiceRun.Pair staged B lsr) (w : Within B lsr) :
@@ -62,22 +54,25 @@ theorem finish (d : Delivered ram x v u s m gf a)
   have cost := ServicePlatformConsole.bounds cursor
   rw [line, Receipt.width, Nat.zero_add, Nat.zero_add] at cost
   obtain ⟨y,z,ret⟩ := ServicePlatformExitReset.retire d.fits d.safe d.slot d.mem d.sample r
-  exact ⟨t,n,y,z,r,line,cursor,cost,bytes,reads,ret⟩
+  exact ⟨t,n,y,z,r,line,cursor,cost,bytes,reads,ret,
+    ServicePlatformRoute.route d.sample d.text d.serial r⟩
 
 theorem exact_at (i : Bool)
     (r : Report lsr B a.ram (ServicePlatformExitWarm.irqAt i (a.kernel s)) t n i)
+    (g : ServicePlatformRoute.Routed lsr a.ram (ServicePlatformExitWarm.irqAt i (a.kernel s)) t n i)
     (replay : ServicePlatformExitReplay.runAt i t = some y) (j : Nat) :
     runAt i lsr s a j = if j = n then some (t,y) else none := by
-  have actual := ServicePlatformExitFuel.exact_run.mpr ⟨r.run,r.pc⟩
-  have step : rowAt i lsr s a j = attempt lsr a.ram j (sourceAt i (ServicePlatformExitWarm.irqAt i (a.kernel s))) :=
-    accepted i r.route
+  have actual := ServicePlatformExitFuel.exact_run.mpr ⟨g.run,r.pc⟩
+  have step : rowAt i lsr s a j = attempt lsr a.ram j
+      (ServicePlatformRoute.row i (ServicePlatformExitWarm.irqAt i (a.kernel s))) := by
+    rw [rowAt,g.entered]; rfl
   rw [runAt,step]
   split
   · next eq =>
     simp only [eq,actual,Option.bind_eq_bind,Option.bind_some,
       replay,pure]
   · next ne =>
-    cases h : attempt lsr a.ram j (sourceAt i (ServicePlatformExitWarm.irqAt i (a.kernel s))) with
+    cases h : attempt lsr a.ram j (ServicePlatformRoute.row i (ServicePlatformExitWarm.irqAt i (a.kernel s))) with
     | none => rfl
     | some => exact False.elim (ne (ServicePlatformExitFuel.unique h actual).2)
 
@@ -85,7 +80,7 @@ theorem exact_at (i : Bool)
 executable row. Extra fuel is rejected even after a successful return. -/
 theorem Done.exact (d : Done p x v s a t n y z) (j : Nat) :
     run lsr s a j = if j = n then some (t,output z) else none := by
-  exact exact_at false (s := s) (a := a) d.report
+  exact exact_at false (s := s) (a := a) d.report d.routed
     (ServicePlatformExitReplay.replay d.retired d.report.ready) j
 
 #print axioms exact_at
