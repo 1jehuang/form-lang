@@ -198,6 +198,28 @@ It links B's selection, published slot, 22 frame words and aligned quota
 ledger to the same pair's second dispatch. B selects A (`0x109000`).
 [ServicePlatformBackMerge.merge](../FormLang/Architecture/ServicePlatformBackMerge.lean)
 carries a DMA merge on B's delivered RAM to the projected output bytes.
+Given `Called` and intact wrapper text in post-CALL RAM,
+[ServicePlatformInvokeTrace.trace](../FormLang/Architecture/ServicePlatformInvokeTrace.lean)
+replays A from `0x200050`. `cut` covers every prefix of length 0 through 60,
+including the next fetch and a suffix to the same RET state. The warm `XSt`
+shadow tracks registers and cache annotations. Fresh user walks on live byte
+RAM supply instructions and operands without intervening external writes.
+[ServicePlatformInvokeStep.Live.fetch](../FormLang/Architecture/ServicePlatformInvokeStep.lean)
+uses [ServicePlatformInvokeFast.window_eq](../FormLang/Architecture/ServicePlatformInvokeFast.lean),
+which equates the two fetch windows for every root, PC, RAM and length.
+
+At every cut, `Keeps` preserves bytes outside `[0x108fc8, 0x108ff8)`.
+At RET, `Trace.slots` identifies all six saved words with A's original registers.
+[ServicePlatformInvokeLeave.ret](../FormLang/Architecture/ServicePlatformInvokeLeave.lean)
+reads the translated return slot and resumes at `0x200039`.
+[ServicePlatformInvokeExit.ordered](../FormLang/Architecture/ServicePlatformInvokeExit.lean)
+proves the status store, result store and fetch of `INT 129` at `0x200042`,
+stopping before delivery. For staged pages and `Keeps`,
+[ServicePlatformInvokeStatus.status](../FormLang/Architecture/ServicePlatformInvokeStatus.lean)
+gives `(41, 1) → (1, 1) → (1, 42)`. `ServicePlatformInvokeExit.agree`
+proves final agreement with projected publication at every aligned word
+except the data PTE at `0x106008`, where RAM records the dirty bit.
+
 The [staged witness](../scripts/proof-witness/Check.lean) checks live byte
 reads through B's yield CALL, then warm dispatch, both frames and the paid
 ledger. It rejects a wrong root, altered code or vector and inactive A.
@@ -234,11 +256,39 @@ preserve both 22-word frames, aligned quota words and both `Held` proofs
 through projected publication. This is not physical wrapper execution or hardware
 interrupt delivery and does not cover `INT 129`.
 
+Given `Called` and intact wrapper text in post-CALL RAM,
+[ServicePlatformInvokeTrace.trace](../FormLang/Architecture/ServicePlatformInvokeTrace.lean)
+replays A from `0x200050`. `cut` covers every prefix of length 0 through 60,
+including the next fetch and a suffix to the same RET state. The warm `XSt`
+shadow tracks registers and cache annotations. Fresh user walks on live byte
+RAM supply instructions and operands without intervening external writes.
+[ServicePlatformInvokeStep.Live.fetch](../FormLang/Architecture/ServicePlatformInvokeStep.lean)
+uses [ServicePlatformInvokeFast.window_eq](../FormLang/Architecture/ServicePlatformInvokeFast.lean),
+which equates the two fetch windows for every root, PC, RAM and length.
+
+At every cut, `Keeps` preserves bytes outside `[0x108fc8, 0x108ff8)`.
+At RET, `Trace.slots` identifies all six saved words with A's original registers.
+[ServicePlatformInvokeLeave.ret](../FormLang/Architecture/ServicePlatformInvokeLeave.lean)
+reads the translated return slot and resumes at `0x200039`.
+[ServicePlatformInvokeExit.ordered](../FormLang/Architecture/ServicePlatformInvokeExit.lean)
+proves the status store, result store and fetch of `INT 129` at `0x200042`,
+stopping before delivery. For staged pages and `Keeps`,
+[ServicePlatformInvokeStatus.status](../FormLang/Architecture/ServicePlatformInvokeStatus.lean)
+gives `(41, 1) → (1, 1) → (1, 42)`. `ServicePlatformInvokeExit.agree`
+proves final agreement with projected publication at every aligned word
+except the data PTE at `0x106008`, where RAM records the dirty bit.
+
 The [staged witness](../scripts/proof-witness/Check.lean) (`checkRejoin`,
 `702d903` extended by `c4999b5`) checks A's 15 saved registers, user return
 and translated shim through CALL on warm and cold peer paths. Warm-only controls observe
 a changed load operand and reject wrong roots, invalid return fields,
 corrupt opcodes, denied text, data or stack access and gas `257`.
+`checkInvoke` (`510d9c4`) checks both paths through the six saves and restores,
+RET target and stack pointer, result registers, final words, dirty bit,
+next PC `0x200044` and selected protected words. Warm controls observe a
+changed RET target and the status-only intermediate store. They reject wrong
+CPL, a corrupt wrapper opcode, a supervisor return slot, read-only output
+and a wrong exit vector.
 
 [ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
 extends the result to checked, sequential device batches through startup.
@@ -262,7 +312,11 @@ In [`ServicePlatformRun`](../FormLang/Architecture/ServicePlatformRun.lean),
 always-ready device. That 44 counts yield dispatches, not startup.
 `Started.connected` adds the 49 startup instructions, giving a bound of
 `23897 + 2 * BootSerialReturn.rowBound B`, or **25,733 steps** for `B = 1`.
-Retirement quota bodies remain outside both counts.
+[ServicePlatformShimOutcome.bound](../FormLang/Architecture/ServicePlatformShimOutcome.lean)
+tightens that same startup-inclusive count to
+`23679 + 2 * BootSerialReturn.rowBound B`, or **25,515 steps** for `B = 1`.
+None of these counts includes retirement quota bodies or charges separately
+for live replay, RET or output stores.
 
 `ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
 yields. `ServiceAccounts.close` starts retirement from guest A's entry ledger,
