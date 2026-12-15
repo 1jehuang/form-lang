@@ -30,23 +30,21 @@ private theorem above (m : Bytes) (a p n : Nat) (lt : p < a) :
     simp [access,mark,show a ≠ p by omega]
 
 private def base (t : Tenant) := root t * 4096
-private def post (b : ByteArray) (t : Tenant) :=
-  access (access (access (image b) (base t)) (base t + 4096)) (base t + 8192)
+def postRam (m : Bytes) (t : Tenant) : Bytes :=
+  access (access (access m (base t)) (base t + 4096)) (base t + 8192)
 
-theorem walk {b : ByteArray} (ok : accept b) (t : Tenant) (v : Nat) (lo : v < 2^21) :
-    walkBytes v 3 (jobCR3 b t) true true false (image b) =
-      (some ⟨v/4096*4096,true,false,false,base t+8192,false,0⟩,3,post b t) := by
-  simp only [accept,Bool.and_eq_true,List.all_eq_true,beq_iff_eq] at ok
-  rw [ok.2 t (by cases t <;> simp)]
-  have tab (l : Nat) (hl : l < 3) :
-      word (image b) (base t + 4096*l) = expected t l 0 := by
-    rw [word,read,← checked ok.1 t l (by omega) 0 (by decide)]
-    · unfold entry; apply congrArg (fun x => Sys.KBootPages.le b x 8); unfold base; cases t <;> simp only [root] <;> omega
-    · unfold base; cases t <;> simp only [root] <;> omega
-  have a : word (image b) (base t) = expected t 0 0 := by simpa only [Nat.mul_zero,Nat.add_zero] using tab 0 (by decide)
-  have c : word (access (image b) (base t)) (base t+4096) = expected t 1 0 := by
+private def post (b : ByteArray) (t : Tenant) := postRam (image b) t
+
+/-- Only the three initial table words constrain RAM for a low address. -/
+theorem walk_ram {m : Bytes} (t : Tenant) (v : Nat) (lo : v < 2^21)
+    (tab : ∀ l : Nat, l < 3 → word m (root t * 4096 + 4096*l) = expected t l 0) :
+    walkBytes v 3 (root t * 4096) true true false m =
+      (some ⟨v/4096*4096,true,false,false,root t * 4096+8192,false,0⟩,3,postRam m t) := by
+  have a : word m (base t) = expected t 0 0 := by
+    simpa only [base,Nat.mul_zero,Nat.add_zero] using tab 0 (by decide)
+  have c : word (access m (base t)) (base t+4096) = expected t 1 0 := by
     rw [word,above _ _ _ _ (by omega)]; exact tab 1 (by decide)
-  have d : word (access (access (image b) (base t)) (base t+4096)) (base t+8192) = 131 := by
+  have d : word (access (access m (base t)) (base t+4096)) (base t+8192) = 131 := by
     rw [word,above _ _ _ _ (by omega),above _ _ _ _ (by omega)]; exact tab 2 (by decide)
   have i3 : X86.idx v 3 = 0 := by unfold X86.idx; omega
   have i2 : X86.idx v 2 = 0 := by unfold X86.idx; omega
@@ -58,6 +56,18 @@ theorem walk {b : ByteArray} (ok : accept b) (t : Tenant) (v : Nat) (lo : v < 2^
     show 131 % 2^52 / 2^(12+9*(0+1)) = 0 by decide,
     Nat.mod_eq_of_lt lo,Nat.zero_mul,Nat.zero_add]
   cases t <;> rfl
+
+theorem walk {b : ByteArray} (ok : accept b) (t : Tenant) (v : Nat) (lo : v < 2^21) :
+    walkBytes v 3 (jobCR3 b t) true true false (image b) =
+      (some ⟨v/4096*4096,true,false,false,base t+8192,false,0⟩,3,post b t) := by
+  simp only [accept,Bool.and_eq_true,List.all_eq_true,beq_iff_eq] at ok
+  rw [ok.2 t (by cases t <;> simp)]
+  have tab (l : Nat) (hl : l < 3) :
+      word (image b) (base t + 4096*l) = expected t l 0 := by
+    rw [word,read,← checked ok.1 t l (by omega) 0 (by decide)]
+    · unfold entry; apply congrArg (fun x => Sys.KBootPages.le b x 8); unfold base; cases t <;> simp only [root] <;> omega
+    · unfold base; cases t <;> simp only [root] <;> omega
+  exact walk_ram t v lo tab
 
 /-- Both roots, including the one used by `BootExitSetup.warm`. The fetched
 byte is read from physical memory *after* the three access-bit updates. -/
@@ -90,7 +100,7 @@ theorem block {b : ByteArray} (ok : accept b) {a : Nat} {text : ByteArray}
   · change v/4096*4096 + v%4096 = v; omega
   · change post b t (v/4096*4096 + v%4096) = text[j]
     rw [show v/4096*4096 + v%4096 = v by omega]
-    simp only [post,access,mark,ite_eq_right (show v ≠ base t+8192 by omega),
+    simp only [post,postRam,access,mark,ite_eq_right (show v ≠ base t+8192 by omega),
       ite_eq_right (show v ≠ base t+4096 by omega),ite_eq_right (show v ≠ base t by omega),
       image,show v - 0xff000 = a+j by unfold v; omega]
     have h : j < (b.extract a (a + text.size)).size := by rw [linked]; exact hj
