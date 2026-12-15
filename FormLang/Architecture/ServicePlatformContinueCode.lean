@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServicePlatformExitFrame
+import FormLang.Architecture.ServicePlatformSelected
 
 namespace FormLang.Architecture.ServicePlatformContinueCode
 open Backend.X64 Backend.X64ShippedAccept BootByteWalk ServicePlatformSnapshot
@@ -9,14 +9,14 @@ open ServicePlatformInitBytes (byte)
 
 variable {initial ram x v u s m gf a t n y z B lsr} {p : ServiceRun.Pair staged B lsr}
 
-private theorem kept (d : Delivered ram x v u s m gf a) (o : Done p x v s a t n y z)
+private theorem kept (d : Delivered ram x v u s m gf a) (o : ServicePlatformSelected.Selected v a z)
     (j : Nat) (key : ServicePlatformExitBytes.Key j) (low : j < 0x101130) :
     byte (output z) j = ram j := by
-  exact (ServicePlatformExitFrame.off d o j (by omega) (by omega) (.inl low)).trans
+  exact (o.off j (by omega) (by omega) (.inl low) (by omega) (by omega)).trans
     ((d.kept j key).trans (ServicePlatformIntDescriptor.off ram ram j (by omega)))
 
-theorem code (h : ServicePlatform.Handoff initial ram)
-    (d : Delivered ram x v u s m gf a) (o : Done p x v s a t n y z) :
+theorem code_at (h : ServicePlatform.Handoff initial ram)
+    (d : Delivered ram x v u s m gf a) (o : ServicePlatformSelected.Selected v a z) :
     ServicePlatformFirstCode.Text (byte (output z)) := by
   have window (q k : Nat) (lo : 0x1000 ≤ q) (hi : q+k ≤ 0x1db4) :
       ServiceLoader.block (byte (output z)) (0xff000+q) k =
@@ -37,13 +37,24 @@ theorem code (h : ServicePlatform.Handoff initial ram)
   · exact (window 0x135c 39 (by decide) (by decide)).trans
       (congrArg (fun b : ByteArray => b.data.toList) (PairedImage.restore_site cert))
 
-theorem gdt (d : Delivered ram x v u s m gf a) (o : Done p x v s a t n y z) :
+theorem code (h : ServicePlatform.Handoff initial ram)
+    (d : Delivered ram x v u s m gf a) (o : Done p x v s a t n y z) :
+    ServicePlatformFirstCode.Text (byte (output z)) :=
+  code_at h d (ServicePlatformSelected.project d o)
+
+theorem gdt_at (d : Delivered ram x v u s m gf a) (o : ServicePlatformSelected.Selected v a z) :
     ∀ addr, 0x101070 ≤ addr → addr+8 ≤ 0x1010b0 → word (byte (output z)) addr = word ram addr := by
   intro addr lo hi
   apply ServicePlatformYieldState.agree
   intro j low high
   exact kept d o j (.inr (.inl ⟨by omega, by omega⟩)) (by omega)
 
+theorem gdt (d : Delivered ram x v u s m gf a) (o : Done p x v s a t n y z) :
+    ∀ addr, 0x101070 ≤ addr → addr+8 ≤ 0x1010b0 → word (byte (output z)) addr = word ram addr :=
+  gdt_at d (ServicePlatformSelected.project d o)
+
+#print axioms code_at
 #print axioms code
+#print axioms gdt_at
 #print axioms gdt
 end FormLang.Architecture.ServicePlatformContinueCode
