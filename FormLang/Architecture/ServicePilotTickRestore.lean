@@ -29,7 +29,7 @@ variable {mem : BootByteWalk.Bytes} {u : St} {y post : XSt} {pc k : Nat}
 
 /-- Given retention of the consumed words, arbitrary scratch registers suffice.
 Only the reference image uses paired admission. -/
-theorem run (p : Prefix mem u y pc k) (d : Delivered y (view mem u y pc) gf irr)
+theorem run {credit : Nat} (p : Prefix mem u y pc k credit) (d : Delivered y (view mem u y pc) gf irr)
     (r : BootRestore.Retained false (save (entry y (view mem u y pc) gf)) post)
     (scratch : St) : ∃ v, Restored y pc post scratch v := by
   let x := entry y (view mem u y pc) gf

@@ -24,7 +24,7 @@ private theorem root_eq {b : ByteArray} (ok : ServicePilotOnly.check b = true) (
 variable {mem : BootByteWalk.Bytes} {u : Sys.X86Trap.St} {y post : XSt} {pc k : Nat}
   {gf : Nat → Nat} {irr : Nat → Bool}
 
-theorem path (p : Prefix mem u y pc k) (d : Delivered y (view mem u y pc) gf irr)
+theorem path {credit : Nat} (p : Prefix mem u y pc k credit) (d : Delivered y (view mem u y pc) gf irr)
     (r : BootRestore.Retained false (save (entry y (view mem u y pc) gf)) post)
     (sel : post.r 0 = token false) (record : post.m.mem (token false + 8) = jobCR3 pilot .a) :
     ∃ t, Loaded y pc post t := by

@@ -5,7 +5,7 @@ import FormLang.Architecture.ServicePilotTickDispatch
 import FormLang.Architecture.ServicePilotTickPath
 import FormLang.Architecture.ServicePilotTickIret
 
-/-! A first unshadowed IRQ0 instead of the next live Invoke instruction.
+/-! A continuing unshadowed IRQ0 instead of the next live Invoke instruction.
 The reference history selects the call, not its outcome after interruption.
 The linked resume path and register restore read the same reloaded machine.
 These are complementary projections, not two successive IRETs. The model
@@ -28,12 +28,12 @@ open ServicePilotPrefixTimer (Prefix Delivered view entry)
 abbrev post (z : XSt) := BootCallSite.reload pilotSite z
 
 structure Returned (y : XSt) (pc : Nat) (v : St) (gf : Nat → Nat) (irr : Nat → Bool)
-    (h z : XSt) : Prop where
+    (h z : XSt) (left : Nat := 2) : Prop where
   delivered : Delivered y v gf irr
-  charged : ServicePilotTickCharge.Charged (entry y v gf) h
+  charged : ServicePilotTickCharge.Charged (entry y v gf) h left
   dispatch : ServicePilotTickDispatch.Result h z
   retained : BootRestore.Retained false (save (entry y v gf)) (post z)
-  budget : (post z).m.mem (token false + 40) = 2
+  budget : (post z).m.mem (token false + 40) = left
   idle : (post z).m.mem 0x113000 = 0
   record : (post z).m.mem (token false + 8) = Sys.KBootPages.jobCR3 pilot .a
   selected : BootTSS.resumeAt pilot ((post z).r 0) = some (BootTSS.planned pilot false)
@@ -44,11 +44,12 @@ structure Returned (y : XSt) (pc : Nat) (v : St) (gf : Nat → Nat) (irr : Nat �
 variable {mem ram : Bytes} {u : St} {y : XSt} {pc k : Nat}
 
 /-- No caller-supplied frame, root value, dispatch path or IRET premises. -/
-theorem run (p : Prefix mem u y pc k) (idle : y.m.mem 0x113000 = 0)
+theorem run_more {credit : Nat} (p : Prefix mem u y pc k credit) (idle : y.m.mem 0x113000 = 0)
+    (more : 1 < credit) (bound : credit < W64)
     (gf : Nat → Nat) (irr : Nat → Bool) (raised : irr 0 = true) :
-    ∃ h z, Returned y pc (view mem u y pc) gf irr h z := by
+    ∃ h z, Returned y pc (view mem u y pc) gf irr h z (credit-1) := by
   have d := p.deliver gf irr raised
-  obtain ⟨h,ch⟩ := ServicePilotTickCharge.run p d idle
+  obtain ⟨h,ch⟩ := ServicePilotTickCharge.run_more p d idle more bound
   obtain ⟨z,dis⟩ := ServicePilotTickDispatch.run ch.ready ch.alone
   have frame : BootRestore.Retained false (save (entry y (view mem u y pc) gf)) (post z) :=
     fun i hi => (dis.retained i hi).trans (ch.retained i hi)
@@ -60,6 +61,11 @@ theorem run (p : Prefix mem u y pc k) (idle : y.m.mem 0x113000 = 0)
   · intro scratch
     obtain ⟨out,r⟩ := ServicePilotTickRestore.run p d frame scratch
     exact ⟨out,r,ServicePilotTickIret.allowed p r⟩
+
+theorem run (p : Prefix mem u y pc k) (idle : y.m.mem 0x113000 = 0)
+    (gf : Nat → Nat) (irr : Nat → Bool) (raised : irr 0 = true) :
+    ∃ h z, Returned y pc (view mem u y pc) gf irr h z :=
+  run_more p idle (by decide) (by decide) gf irr raised
 
 variable {x w mid last : XSt} {f : Schedule} {es : List Sys.KServiceMailbox.Event}
   {l : Nat} {as bs : List Request} {q : Request}
@@ -86,6 +92,7 @@ theorem at_call (boot : ServicePilotBootWindow.Prefix ram x f es w mid last k l)
     ((ServicePilotPeerIdle.history left).trans (ServicePilotPeerIdle.initial boot))
   exact run (call.every seg).timer idle _ irr raised
 
+#print axioms run_more
 #print axioms run
 #print axioms at_call
 end FormLang.Architecture.ServicePilotTickReturn

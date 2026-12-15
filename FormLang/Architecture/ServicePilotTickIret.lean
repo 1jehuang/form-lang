@@ -19,8 +19,8 @@ private theorem segments (y : XSt) : segOk gdt gdtLimit 0 0x23 0x1b (flags y) = 
   rw [bits.1, bits.2]
   exact segOk_pilot
 
-theorem allowed {mem : BootByteWalk.Bytes} {u scratch v : St} {y post : XSt} {pc k : Nat}
-    (p : ServicePilotPrefixTimer.Prefix mem u y pc k)
+theorem allowed {mem : BootByteWalk.Bytes} {u scratch v : St} {y post : XSt} {pc k credit : Nat}
+    (p : ServicePilotPrefixTimer.Prefix mem u y pc k credit)
     (r : ServicePilotTickRestore.Restored y pc post scratch v) : Allowed v := by
   constructor
   · refine ⟨r.cpl, ?_⟩
