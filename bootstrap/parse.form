@@ -1,13 +1,13 @@
 # Parse explicit Form terms into the ordered actions consumed by term.form.
 # Input at 524288: one byte per word, newline between declarations, zero end.
-# For @image the NUL is followed by the compiled ISA word count and the
-# exact words. A root with no program has count zero. Snapshot the suffix
+# After NUL: counted Form ISA words, counted normalized source bytes, then
+# counted 32-bit ELF payload words. Length zero means absent. Snapshot
 # above the trie (last possible cell 5897155) before writing actions.
 # Output at 1048576: (count, action/argument pairs). The result word at
 # 524287 is zero on failure and otherwise the complete output length in words.
 # The hosted aggregate frame sets [524284] = 524288. Lex completely before
 # writing actions. Allow one token triple and one trie node per input byte.
-registers pc tok ch val key heap slot start spaced tmp tag globals decl name stack scope out peak app n budget
+registers pc tok ch val key heap slot start spaced tmp tag globals decl name stack scope out peak app n budget width base
 
 # Intern identifiers in a trie. Each node stores first child, next sibling,
 # character, and global ID (zero until the declaration is complete).
@@ -16,6 +16,8 @@ tok = 2200000
 heap = 3800004
 [3800000] = 0
 [4999] = 0
+[4998] = 0
+[4997] = 0
 spaced = 0
 globals = 0
 [524286] = 1
@@ -147,15 +149,40 @@ type_kw:
 tag = 2
 val = 1
 goto emit_token
-# Exact spelling with an identifier boundary. Not a shadowable name.
+# @image, @source and @payload. Exact spelling with an identifier
+# boundary. The operand identifies which immutable snapshot to fold.
 image_token:
 if pc + 6 > 524288 + budget goto invalid
+if [pc + 1] == 115 goto source_token
+if [pc + 1] == 112 goto payload_token
 if [pc + 1] != 105 goto invalid
 if [pc + 2] != 109 goto invalid
 if [pc + 3] != 97 goto invalid
 if [pc + 4] != 103 goto invalid
 if [pc + 5] != 101 goto invalid
 pc = pc + 6
+goto quote_end
+source_token:
+if pc + 7 > 524288 + budget goto invalid
+if [pc + 2] != 111 goto invalid
+if [pc + 3] != 117 goto invalid
+if [pc + 4] != 114 goto invalid
+if [pc + 5] != 99 goto invalid
+if [pc + 6] != 101 goto invalid
+val = 1
+pc = pc + 7
+goto quote_end
+payload_token:
+if pc + 8 > 524288 + budget goto invalid
+if [pc + 2] != 97 goto invalid
+if [pc + 3] != 121 goto invalid
+if [pc + 4] != 108 goto invalid
+if [pc + 5] != 111 goto invalid
+if [pc + 6] != 97 goto invalid
+if [pc + 7] != 100 goto invalid
+val = 2
+pc = pc + 8
+quote_end:
 ch = [pc]
 if ch == 95 goto invalid
 if ch < 48 goto emit_image
@@ -166,6 +193,7 @@ if ch < 97 goto emit_image
 if ch <= 122 goto invalid
 emit_image:
 [4999] = 1
+[4999 - val] = 1
 tag = 12
 goto emit_token
 space:
@@ -205,6 +233,53 @@ if tmp + 4 > [4999] goto invalid
 [6000003 + tmp] = [pc + 5 + tmp]
 tmp = tmp + 4
 if tmp < [4999] goto copy_image
+if [4998] != 0 goto source_span
+if [4997] == 0 goto begin_parse
+source_span:
+pc = pc + 2 + tmp
+[4998] = [pc]
+if [4998] == 0 goto invalid
+if [4998] > 131072 goto invalid
+tmp = 0
+copy_source:
+ch = [pc + 1 + tmp]
+if ch == 0 goto invalid
+if ch > 255 goto invalid
+[6600000 + tmp] = ch
+tmp = tmp + 1
+if tmp < [4998] goto copy_source
+if [4997] == 0 goto begin_parse
+
+# Unpack each checked cell high bit first into four descending byte slots.
+# Never mask an oversized cell or discard the final ECALL or zero octets.
+pc = pc + 1 + tmp
+if [pc] == 0 goto invalid
+if [pc] > 241664 goto invalid
+start = pc + [pc]
+base = 6800000
+unpack:
+pc = pc + 1
+val = [pc]
+if val > 4294967295 goto invalid
+slot = base + 4
+octet:
+slot = slot - 1
+ch = 0
+key = 8
+read_bit:
+ch = ch + ch
+if val < 2147483648 goto next_bit
+val = val - 2147483648
+ch = ch + 1
+next_bit:
+val = val + val
+key = key - 1
+if key != 0 goto read_bit
+[slot] = ch
+if slot != base goto octet
+base = base + 4
+if pc < start goto unpack
+[4997] = base - 6800000
 
 begin_parse:
 # Stack frames are (continuation, previous peak, binder name or application
@@ -403,14 +478,22 @@ finish:
 [524286] = 0
 [524287] = out - 1048576
 goto halt
-# @image is a closed right fold of complete instruction rows in order.
-# Emit seven ordinary lambda binders. The de Bruijn indices below count
-# anonymous arrow binders too. Reserve 35 prefix actions, nil and seven
-# closes. Each row costs ten more (row, four zeros, five applications),
-# plus two per significant word bit. The whole expansion is one surface
-# atom. Generated terms are subject to the normal kernel stack and fuel.
+# Closed right fold, one row per ISA quad or per byte. The seven binders
+# (W I even odd zero row nil), nil and seven closes cost 31 + 3*width
+# actions. Each row costs 2 + 2*width, plus two per significant field bit.
+# The whole expansion is one surface atom, with normal kernel limits.
 reflect:
-n = n + 43
+val = [tok + 1]
+width = 4
+base = 6000000
+if val == 0 goto bind_fold
+width = 1
+base = 6600000
+if val == 1 goto bind_fold
+base = 6800000
+bind_fold:
+[4996] = [4999 - val]
+n = n + 31 + width + width + width
 if n > budget goto invalid
 # W : Type2
 [out] = 0
@@ -449,57 +532,50 @@ if n > budget goto invalid
 [out + 29] = 4
 [out + 30] = 3
 [out + 31] = 0
-# row : W -> W -> W -> W -> I -> I
-[out + 32] = 1
-[out + 33] = 5
-[out + 34] = 3
-[out + 35] = 0
-[out + 36] = 1
-[out + 37] = 6
-[out + 38] = 3
-[out + 39] = 0
-[out + 40] = 1
-[out + 41] = 7
-[out + 42] = 3
-[out + 43] = 0
-[out + 44] = 1
-[out + 45] = 8
-[out + 46] = 3
-[out + 47] = 0
-[out + 48] = 1
-[out + 49] = 8
-[out + 50] = 3
-[out + 51] = 0
-[out + 52] = 1
-[out + 53] = 9
-[out + 54] = 4
-[out + 55] = 0
-[out + 56] = 4
-[out + 57] = 0
-[out + 58] = 4
-[out + 59] = 0
-[out + 60] = 4
-[out + 61] = 0
-[out + 62] = 4
-[out + 63] = 0
-[out + 64] = 3
-[out + 65] = 0
+out = out + 32
+# row : W -> ... -> W -> I -> I. Each anonymous binder shifts W and I.
+slot = 0
+row_domain:
+[out] = 1
+[out + 1] = 5 + slot
+[out + 2] = 3
+[out + 3] = 0
+out = out + 4
+slot = slot + 1
+if slot < width goto row_domain
+[out] = 1
+[out + 1] = 4 + width
+[out + 2] = 3
+[out + 3] = 0
+[out + 4] = 1
+[out + 5] = 5 + width
+out = out + 6
+row_arrow:
+[out] = 4
+[out + 1] = 0
+out = out + 2
+if slot == 0 goto bind_row
+slot = slot - 1
+goto row_arrow
+bind_row:
+[out] = 3
+[out + 1] = 0
 # nil : I
-[out + 66] = 1
-[out + 67] = 5
-[out + 68] = 3
-[out + 69] = 0
-out = out + 70
+[out + 2] = 1
+[out + 3] = 5
+[out + 4] = 3
+[out + 5] = 0
+out = out + 6
 pc = 0
 image_row:
-n = n + 10
+n = n + 2 + width + width
 if n > budget goto invalid
 [out] = 1
 [out + 1] = 2
 out = out + 2
-slot = 4
+slot = width
 image_field:
-val = [6000000 + pc]
+val = [base + pc]
 pc = pc + 1
 ch = 0
 if val == 0 goto emit_zero
@@ -545,7 +621,7 @@ ch = ch - 1
 if ch != 0 goto apply_bit
 slot = slot - 1
 if slot != 0 goto image_field
-if pc < [4999] goto image_row
+if pc < [4996] goto image_row
 [out] = 1
 [out + 1] = 1
 out = out + 2
@@ -553,7 +629,7 @@ apply_row:
 [out] = 6
 [out + 1] = 0
 out = out + 2
-pc = pc - 4
+pc = pc - width
 if pc != 0 goto apply_row
 ch = 7
 wrap_image:

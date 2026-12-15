@@ -14,6 +14,8 @@ registers path name p q ch stem ext free left n w base serial start last limit c
 [77] = 0
 [12010] = 0
 [12011] = 0
+[12013] = 0
+[12014] = 0
 path = [70]
 kind = [71]
 # Kernel RAM is a distinct 128 MiB window. Device 1 clears only this arena.
@@ -247,11 +249,15 @@ if p >= w goto halt
 if p > 131073 goto halt
 if [serial + p] == 0 goto split
 if [serial + p] > 255 goto halt
+# The resolved span was consumed. Reuse its first 128 KiB for the
+# normalized root program, disjoint from jobs, Sys and all three outputs.
+[800000 + p - 1] = [serial + p]
 [3500000 + p - 1] = [serial + p]
 p = p + 1
 goto find_end
 split:
 n = p - 1
+[12013] = n
 p = p + 1
 [12000] = 1000000
 q = 1000000
@@ -331,16 +337,34 @@ if p > w goto halt
 p = p + 4
 goto isa_copy
 choose:
-if kind == 2 goto isa
-if kind == 3 goto serialized
+# Keep ONE checked ELF candidate at 3700000..3946783, below the proof
+# frame. Non-ELF output need not have a valid lowering unless a proof
+# actually quotes it. An absent or malformed candidate gets no payload.
+if kind == 1 goto elf
+if kind == 4 goto elf
+if [12004] == 0 goto other
+elf:
 [75] = 37
 start = 16777216 + 5242880
 w = [start - 1]
-if w <= 5248000 goto halt
-if w > 5489664 goto halt
+if w <= 5248000 goto other
+if w > 5489664 goto other
 w = w - 5242880
+p = 0
+copy_elf:
+if [start + p] > 4294967295 goto other
+[3700000 + p] = [start + p]
+p = p + 1
+if p < w goto copy_elf
+[12014] = w - 5120
+if kind == 2 goto isa
+if kind == 3 goto serialized
+[72] = 3700000
 [74] = 4
-goto candidate
+goto length
+other:
+if kind == 2 goto isa
+if kind != 3 goto halt
 serialized:
 [75] = 38
 start = serial
@@ -348,18 +372,15 @@ w = [start - 1]
 if w <= 1048576 goto halt
 w = w - 1048576
 if w > n + n + n + n + n goto halt
-candidate:
 p = 0
 copy:
-if [74] != 4 goto put
-if [start + p] > 4294967295 goto halt
-put:
 [2800000 + p] = [start + p]
 p = p + 1
 if p < w goto copy
 goto length
 isa:
 [72] = 2100000
+w = [76]
 length:
 n = w + w
 n = n + n

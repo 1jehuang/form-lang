@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TXT, SERIAL, FORM, ELF = 0x80000, 0x100000, 0x200000, 0x500000
 MAX_TEXT = 131072
 MAX_CLOSURE = 524288
+PAYLOAD_START, MAX_PAYLOAD = 0x5000, 0xec000
 
 
 def address(word):
@@ -33,6 +34,11 @@ def narrow(frame):
 
 
 def compile_bytes(data, compiler, kind, *, need_image=False):
+    return compile_snapshot(data, compiler, kind, need_image=need_image)[:2]
+
+
+def compile_snapshot(data, compiler, kind, *, need_image=False):
+    """Return the chosen artifact, ISA and little-endian payload from one halt."""
     if not 0 < len(data) <= MAX_TEXT or 0 in data:
         raise ValueError('invalid compiler text span')
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='form.') as work:
@@ -50,23 +56,25 @@ def compile_bytes(data, compiler, kind, *, need_image=False):
             image = b''
             if words and (need_image or kind == 'form'):
                 image = dump(address(FORM), words*8, 'image')
-            if kind == 'elf':
-                base = ELF
+            elf = b''
+            if kind == 'elf' or need_image:
                 count = cursor(ELF) - ELF
-                if not 0x1400 < count <= 0x1400 + 0xec000//4:
+                if PAYLOAD_START < count*4 <= PAYLOAD_START + MAX_PAYLOAD:
+                    cells = dump(address(ELF), count*8, 'elf')
+                    # Like the Linux host, reject non-u32 cells, never truncate.
+                    try:
+                        elf = b''.join(struct.pack('<I', w) for w, in struct.iter_unpack('<Q', cells))
+                    except struct.error:
+                        pass  # No usable lowering. A payload quote will fail.
+                if kind == 'elf' and not elf:
                     raise ValueError('native compiler rejected program')
-            elif kind == 'serialized':
-                base = SERIAL
+            result = elf if kind == 'elf' else image
+            if kind == 'serialized':
                 count = cursor(SERIAL) - SERIAL
                 if not 0 < count <= 5*len(data):
                     raise ValueError('invalid serialization cursor')
-            else:
-                return image, image
-            result = dump(address(base), count*8, 'output') if count else b''
-        if kind == 'elf':
-            # Pure narrowing of guest-generated cells, including the entire ELF shell.
-            result = b''.join(struct.pack('<I', w) for w, in struct.iter_unpack('<Q', result))
-        return result, image
+                result = dump(address(SERIAL), count*8, 'output')
+        return result, image, elf[PAYLOAD_START:]
 
 
 def stage(executable, payload, output, limit, *, large=False, start=TXT):
@@ -194,6 +202,10 @@ def decode_jobs(count, frame):
 
 
 def module(source, data, compiler, root):
+    return module_snapshot(source, data, compiler, root)[:2]
+
+
+def module_snapshot(source, data, compiler, root):
     resolved = resolve(source, data, compiler, root)
     reader = kernel('module', compiler, root)
     count, code, frame = stage(reader, resolved, SERIAL, 1048576, large=True, start=7500000)
@@ -203,20 +215,26 @@ def module(source, data, compiler, root):
                   3: 'duplicate theorem name', 4: 'use requires an earlier logical theorem'}
         raise ValueError(errors.get(code, 'invalid or excessive module source or proof expansion'))
     kind, program, jobs = decode_jobs(count, frame)
+    normalized = program
     if kind == 2:
         program = assemble(program, kernel('registers-seed', compiler, root))
-    return program, jobs
+    return program, jobs, normalized
 
 
-def parse_terms(text, compiler, root, names, image=b'', *, large=False):
+def parse_terms(text, compiler, root, names, image=b'', *, large=False, program=b'', payload=b''):
     budget = MAX_CLOSURE if large else MAX_TEXT
     if not 0 < len(text) <= budget or 0 in text:
         raise ValueError('invalid proof source length')
     if len(image) % 32 or len(image) > 32*MAX_TEXT:
         raise ValueError('invalid term image span')
+    if len(program) > MAX_TEXT or 0 in program or len(payload) % 4 or len(payload) > MAX_PAYLOAD:
+        raise ValueError('invalid term byte span')
     parser = kernel('parse', compiler, root)
-    payload = widen(text) + struct.pack('<Q', len(image)//8) + image
-    index, code, frame = stage(parser, payload, SERIAL, 2*budget+1, large=large)
+    cells = b''.join(struct.pack('<Q', w) for w, in struct.iter_unpack('<I', payload))
+    request = (widen(text) + struct.pack('<Q', len(image)//8) + image
+               + struct.pack('<Q', len(program)) + widen(program)[:-8]
+               + struct.pack('<Q', len(payload)//4) + cells)
+    index, code, frame = stage(parser, request, SERIAL, 2*budget+1, large=large)
     if not frame:
         reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep'}
         where = names[index-1] if 1 <= index <= len(names) else 'module'
@@ -266,10 +284,10 @@ def parse_logic(text, compiler, root):
     return frame
 
 
-def verify(image, jobs, compiler, root):
+def verify(image, jobs, compiler, root, *, program=b'', payload=b''):
     for rule, names, text in jobs:
         if rule == 'term':
-            frame = parse_terms(text, compiler, root, names, image, large=True)
+            frame = parse_terms(text, compiler, root, names, image, large=True, program=program, payload=payload)
         elif rule == 'affine':
             frame = parse_affine(text, image, compiler, root)
         elif rule == 'logic':
@@ -302,16 +320,17 @@ def build(source, output, compiler, kind, reference=None, check=False):
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='build.') as work:
         root = Path(work).resolve()
         jobs = []
+        program = b''
         if source.suffix == '.form':
-            data, jobs = module(source, data, compiler, root)
+            data, jobs, program = module_snapshot(source, data, compiler, root)
         if check and not jobs:
             raise ValueError('no theorems to check')
         if not data and not check:
             raise ValueError('missing Form program (use --check for proof modules)')
-        result, image = b'', b''
+        result, image, payload = b'', b'', b''
         if data:
-            result, image = compile_bytes(data, compiler, kind, need_image=bool(jobs))
-        verify(image, jobs, compiler, root)
+            result, image, payload = compile_snapshot(data, compiler, kind, need_image=bool(jobs))
+        verify(image, jobs, compiler, root, program=program, payload=payload)
     if check:
         return
     publish_bytes(result, output, reference.read_bytes() if reference is not None else None)

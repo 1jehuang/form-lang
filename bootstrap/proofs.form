@@ -5,6 +5,8 @@
 # checker error (4). 12007..12011: kind, parser code, 1-based declaration
 # within the job, failing name start and length (zero if unavailable).
 # 12012: hosted term aggregate budget. Standalone frames default to 128 KiB.
+# 12013: normalized program bytes at 800000. 12014: RV64 words beginning
+# at byte 0x5000 of the candidate, i.e. host cell 3705120. Zero if absent.
 registers job end image size checked base kind names text stop count p ch dst parser src words n goal index start budget
 
 [12005] = 0
@@ -24,6 +26,8 @@ if end - job > 1048576 goto halt
 if image > 16777216 goto halt
 if size > 524288 goto halt
 if image + size > 16777216 goto halt
+if [12013] > 131072 goto halt
+if [12014] > 241664 goto halt
 base = 16777216 + 524288
 checked = 0
 budget = 131072
@@ -124,16 +128,34 @@ if stop == text goto halt
 job = stop + 1
 if kind != 3 goto invoke
 if job != end goto halt
-# Term input: text NUL, word count, then the same instruction snapshot
-# as the affine checker. Even with 512 KiB of terms this ends before the
-# lexer arena. The parser snapshots the suffix before producing actions.
+# Term input: text NUL, then three counted spans. At maximum length
+# 524288 + 524288 + 4 + 524288 + 131072 + 241664 < lexer base 2200000.
+# The parser snapshots any referenced spans before producing actions.
 [dst + 1] = size
 p = 0
 term_image:
-if p == size goto invoke
+if p == size goto source_header
 [dst + 2 + p] = [image + p]
 p = p + 1
 goto term_image
+source_header:
+dst = dst + 2 + size
+[dst] = [12013]
+p = 0
+term_source:
+if p == [12013] goto payload_header
+[dst + 1 + p] = [800000 + p]
+p = p + 1
+goto term_source
+payload_header:
+dst = dst + 1 + p
+[dst] = [12014]
+p = 0
+term_payload:
+if p == [12014] goto invoke
+[dst + 1 + p] = [3705120 + p]
+p = p + 1
+goto term_payload
 invoke:
 # Kinds 3,4,5 select parser/checker pairs 10/11, 12/13 and 14/15.
 parser = 4 + kind + kind
