@@ -134,7 +134,9 @@ reaches `0x100239` at CPL 0. Only the seven frame words can change. Both
 admissions remain paid. `Agrees` links registers, DF, current job, the
 frame and the positive decision to the same `Joined` witness.
 
-From `ServicePlatformYieldState.State` at that label,
+[ServicePlatformYield.first](../FormLang/Architecture/ServicePlatformYield.lean)
+continues the same delivered event and preserves both paid admissions.
+From `ServicePlatformYieldState.State` at the common label,
 [ServicePlatformYieldCall.enter](../FormLang/Architecture/ServicePlatformYieldCall.lean)
 saves registers and takes the trace shortcut: vector 128 returns immediately.
 The current job and peer come from live pre-CALL RAM. The dispatch CALL
@@ -155,8 +157,12 @@ and the same merge relation on input RAM.
 [ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
 extends the result to checked, sequential device batches through startup.
 At the label the reservation is byte-identical to quiet execution, with
-the exact device-only replies and exterior bytes. It assumes no bypass
-and no further interference after the last batch before the first job gate.
+the exact device-only replies and exterior bytes.
+[ServicePlatformYieldDma.first](../FormLang/Architecture/ServicePlatformYieldDma.lean)
+preserves this split through selection of B. Its `compare` proof derives
+the matching saved registers from the two restores and deliveries rather
+than assuming them. Both results require no bypass and no further
+interference after the last batch before the first job gate.
 The bound below excludes DMA and the first handoff, including the extra
 switch, restore, fetch and interrupt.
 
