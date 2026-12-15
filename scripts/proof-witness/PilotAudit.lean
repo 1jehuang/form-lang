@@ -11,9 +11,9 @@ import FormLang.Architecture.ServicePilotAckBoundary
 import FormLang.Architecture.ServicePilotStoppedCases
 import FormLang.Architecture.ServicePilotStoppedCapture
 import FormLang.Architecture.ServicePilotCutRegression
-import FormLang.Architecture.ServicePilotTickAbort
-import FormLang.Architecture.ServicePilotTickReady
-import FormLang.Architecture.ServicePilotTickUnique
+import FormLang.Architecture.ServicePilotTickExamples
+import FormLang.Architecture.ServicePilotTickFailure
+import FormLang.Architecture.ServicePilotTickSelect
 
 /-! Development pilot only. Audit the entire imported pilot graph rather
 than a selection of end theorems. In particular, this includes private
