@@ -1,0 +1,224 @@
+import NativeFileProtocol
+
+# Precommit pin. The two files must first agree in size, then the complete
+# scan must reach joint EOF. present includes candidate availability and a
+# successful reference read. No provenance, shape or bounds on candidate
+# are needed. An unavailable candidate is not a successful empty file.
+def HPin : Prop -> HBytes -> HBytes -> Prop := fun (present : Prop) (candidate : HBytes) (ref : HBytes) =>
+  forall (Z : Prop), (present -> EqN (hLen candidate) (hLen ref) -> HScan candidate ref -> Z) -> Z
+def HChecked : Prop -> HBytes -> HBytes -> HMeta -> Count -> Count -> HBytes -> Prop -> Prop :=
+  fun (present : Prop) (candidate : HBytes) (ref : HBytes) =>
+    HPlan (HPin present candidate ref) candidate (hLen candidate)
+def HPinned : Prop -> HBytes -> HBytes -> HMeta -> Count -> Count -> HBytes -> Prop -> Prop :=
+  fun (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) =>
+    forall (Z : Prop), (present -> HEq candidate ref -> HStage m w cap tmp (hLen ref) -> HEq tmp ref -> rename -> Z) -> Z
+
+theorem hPinFull : forall (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes),
+    HArtifact r ref -> present -> HEq candidate ref -> HPin present candidate ref
+  by term fun (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes)
+    (hr : HArtifact r ref) (s : present) (e : HEq candidate ref) (Z : Prop)
+    (k : present -> EqN (hLen candidate) (hLen ref) -> HScan candidate ref -> Z) =>
+    k s (hLenEq candidate ref e) (hSym candidate ref e (fun (v : HBytes) => HScan v ref) (hScanSelf (HByte r) ref hr))
+theorem hCheckedSound : forall (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop), HArtifact r ref -> HRecorded m ->
+    HChecked present candidate ref m w cap tmp rename -> HPinned present candidate ref m w cap tmp rename
+  by term fun (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) (hr : HArtifact r ref) (hm : HRecorded m)
+    (p : HChecked present candidate ref m w cap tmp rename) (Z : Prop)
+    (k : present -> HEq candidate ref -> HStage m w cap tmp (hLen ref) -> HEq tmp ref -> rename -> Z) =>
+    p Z (fun (read : HBytes) (pin : HPin present candidate ref) (probe : HProbe candidate (hLen candidate) read)
+      (c : HChecks m w cap tmp read) (j : rename) =>
+      pin Z (fun (s : present) (l : EqN (hLen candidate) (hLen ref)) (scan : HScan candidate ref) =>
+        hPlanSound (HPin present candidate ref) candidate (hLen candidate) m w cap tmp rename hm
+          (nat_symm (hLen candidate) (hLen ref) l IsCount (hIsLen (HByte r) ref hr)) p Z
+          (fun (a : HPin present candidate ref) (n : EqN (hLen candidate) (hLen candidate))
+            (v : HStage m w cap tmp (hLen candidate)) (e : HEq tmp candidate) (ok : rename) =>
+            k s (hScanSound candidate ref scan) (l (HStage m w cap tmp) v)
+              (hTrans tmp candidate ref e (hScanSound candidate ref scan)) ok)))
+theorem hCheckedFull : forall (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop), HArtifact r ref -> HRecorded m ->
+    HPinned present candidate ref m w cap tmp rename -> HChecked present candidate ref m w cap tmp rename
+  by term fun (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) (hr : HArtifact r ref) (hm : HRecorded m)
+    (p : HPinned present candidate ref m w cap tmp rename) (Z : Prop)
+    (k : forall (read : HBytes), HPin present candidate ref -> HProbe candidate (hLen candidate) read ->
+      HChecks m w cap tmp read -> rename -> Z) =>
+    p Z (fun (s : present) (e : HEq candidate ref) (v : HStage m w cap tmp (hLen ref)) (d : HEq tmp ref) =>
+      k candidate (hPinFull r present candidate ref hr s e) (hProbeFull candidate (hLen candidate) (nat_refl (hLen candidate)))
+        (hSym candidate ref e (HChecks m w cap tmp) (hChecksFull r m w cap tmp ref hm hr v d)))
+theorem hPinnedBytes : forall (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop),
+    HPinned present candidate ref m w cap tmp rename -> HEq tmp ref
+  by term fun (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) (p : HPinned present candidate ref m w cap tmp rename) =>
+    p (HEq tmp ref) (fun (s : present) (e : HEq candidate ref) (v : HStage m w cap tmp (hLen ref))
+      (d : HEq tmp ref) (j : rename) => d)
+
+# Exact for every destination, status and observed output. The actual
+# rename installs tmp, the specification installs the trusted reference.
+theorem hCheckedExact : forall (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop), HArtifact r ref -> HRecorded m ->
+    forall (prior : HFile) (ok : Bool) (out : HFile),
+    HIff (HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp ok out)
+      (HEffect (HPinned present candidate ref m w cap tmp rename) prior ref ok out)
+  by term fun (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) (hr : HArtifact r ref) (hm : HRecorded m) =>
+    hEffectExact (HChecked present candidate ref m w cap tmp rename) (HPinned present candidate ref m w cap tmp rename) tmp ref
+      (hCheckedSound r present candidate ref m w cap tmp rename hr hm)
+      (hCheckedFull r present candidate ref m w cap tmp rename hr hm)
+      (fun (p : HChecked present candidate ref m w cap tmp rename) => hPinnedBytes present candidate ref m w cap tmp rename
+        (hCheckedSound r present candidate ref m w cap tmp rename hr hm p))
+
+# In particular an unavailable or different candidate fails, regardless of
+# the directory observations. It cannot succeed just because tmp is good.
+theorem hRejectCandidate : forall (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) (prior : HFile),
+    (present -> HEq candidate ref -> VoidP) ->
+    HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp falseB prior
+  by term fun (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) (prior : HFile) (bad : present -> HEq candidate ref -> VoidP) =>
+    hAbort (HChecked present candidate ref m w cap tmp rename) prior tmp
+      (fun (p : HChecked present candidate ref m w cap tmp rename) =>
+        p VoidP (fun (read : HBytes) (pin : HPin present candidate ref) (probe : HProbe candidate (hLen candidate) read)
+          (c : HChecks m w cap tmp read) (j : rename) =>
+          pin VoidP (fun (s : present) (n : EqN (hLen candidate) (hLen ref)) (scan : HScan candidate ref) =>
+            bad s (hScanSound candidate ref scan))))
+theorem hCheckedFailure : forall (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop), HArtifact r ref -> HRecorded m ->
+    forall (prior : HFile) (out : HFile),
+    HIff (HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp falseB out)
+      (Both (HPinned present candidate ref m w cap tmp rename -> VoidP) (HFileEq prior out))
+  by term fun (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) (hr : HArtifact r ref) (hm : HRecorded m)
+    (prior : HFile) (out : HFile) =>
+    hIff (HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp falseB out)
+      (Both (HPinned present candidate ref m w cap tmp rename -> VoidP) (HFileEq prior out))
+      (fun (a : HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp falseB out) =>
+        a (fun (b : Bool) (f : HFile) => b Prop HTrue (Both (HPinned present candidate ref m w cap tmp rename -> VoidP) (HFileEq prior f)))
+          (fun (g : HChecked present candidate ref m w cap tmp rename) => hTrue)
+          (fun (n : HChecked present candidate ref m w cap tmp rename -> VoidP) =>
+            both_intro (HPinned present candidate ref m w cap tmp rename -> VoidP) (HFileEq prior prior)
+              (fun (p : HPinned present candidate ref m w cap tmp rename) =>
+                n (hCheckedFull r present candidate ref m w cap tmp rename hr hm p)) (hFileRefl prior)))
+      (fun (h : Both (HPinned present candidate ref m w cap tmp rename -> VoidP) (HFileEq prior out)) =>
+        h (HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp falseB out)
+          (fun (no : HPinned present candidate ref m w cap tmp rename -> VoidP) (e : HFileEq prior out) =>
+            e (HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp falseB)
+              (hAbort (HChecked present candidate ref m w cap tmp rename) prior tmp
+                (fun (g : HChecked present candidate ref m w cap tmp rename) =>
+                  no (hCheckedSound r present candidate ref m w cap tmp rename hr hm g)))))
+
+theorem hCheckedFile : forall (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop), HArtifact r ref -> HRecorded m ->
+    forall (prior : HFile) (out : HFile),
+    HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp trueB out -> HFileEq (hPresent ref) out
+  by term fun (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) (hr : HArtifact r ref) (hm : HRecorded m)
+    (prior : HFile) (out : HFile) (a : HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp trueB out) =>
+    a (fun (b : Bool) (f : HFile) => b Prop (HFileEq (hPresent ref) f) HTrue)
+      (fun (g : HChecked present candidate ref m w cap tmp rename) =>
+        hPinnedBytes present candidate ref m w cap tmp rename
+          (hCheckedSound r present candidate ref m w cap tmp rename hr hm g)
+          (fun (t : HBytes) => HFileEq (hPresent t) (hPresent tmp)) (hFileRefl (hPresent tmp)))
+      (fun (n : HChecked present candidate ref m w cap tmp rename -> VoidP) => hTrue)
+
+# Any subsequent predicate, e.g. a decoded machine generation at an
+# arbitrary counter, holds of the committed file iff it holds of the pin.
+# Failure cannot satisfy the premise. The following theorem does NOT
+# assume a successful parse, physical boot or generation for the output.
+theorem hCheckedTransfer : forall (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop), HArtifact r ref -> HRecorded m ->
+    forall (prior : HFile) (out : HFile), HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp trueB out ->
+    forall (Next : HBytes -> Prop), HIff (Next ref) (out Next VoidP)
+  by term fun (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) (hr : HArtifact r ref) (hm : HRecorded m)
+    (prior : HFile) (out : HFile) (a : HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp trueB out)
+    (Next : HBytes -> Prop) =>
+    hCheckedFile r present candidate ref m w cap tmp rename hr hm prior out a
+      (fun (f : HFile) => HIff (Next ref) (f Next VoidP))
+      (hIff (Next ref) (Next ref) (fun (p : Next ref) => p) (fun (p : Next ref) => p))
+
+# Interface to an external first-generation theorem: its modeled emitted
+# bytes equal the pin and support Next. No correspondence of the supplied
+# candidate to the first machine's RAM or transport is required.
+theorem hCheckedReboot : forall (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop), HArtifact r ref -> HRecorded m ->
+    forall (prior : HFile) (out : HFile), HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp trueB out ->
+    forall (emitted : HBytes) (Next : HBytes -> Prop), HEq emitted ref -> Next emitted ->
+    out (fun (bs : HBytes) => Both (HEq bs emitted) (Next bs)) VoidP
+  by term fun (r : Count) (present : Prop) (candidate : HBytes) (ref : HBytes) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) (hr : HArtifact r ref) (hm : HRecorded m)
+    (prior : HFile) (out : HFile) (a : HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp trueB out)
+    (emitted : HBytes) (Next : HBytes -> Prop) (e : HEq emitted ref) (next : Next emitted) =>
+    hCheckedFile r present candidate ref m w cap tmp rename hr hm prior out a
+      (fun (f : HFile) => f (fun (bs : HBytes) => Both (HEq bs emitted) (Next bs)) VoidP)
+      (e (fun (bs : HBytes) => Both (HEq bs emitted) (Next bs))
+        (both_intro (HEq emitted emitted) (Next emitted) (hRefl emitted) next))
+
+# A hypothetical descriptor observation for probing an unpinned machine
+# contract. This is proof data, not an assertion that I/O actually succeeds.
+def hIdeal : Count -> HMeta := fun (mode : Count) =>
+  hLog HTrue mode mode h1 h1 (hFound h1 h1) (hFound h1 h1) hMissing hMissing
+theorem hMissingObserved : HInspected hMissing
+  by term fun (P : HSlot -> Prop) (n : P hMissing)
+    (s : forall (d : Count) (i : Count), IsCount d -> IsCount i -> P (hFound d i)) => n
+theorem hIdealRecorded : forall (mode : Count), HRecorded (hIdeal mode)
+  by term fun (mode : Count) (P : HMeta -> Prop)
+    (k : forall (io : Prop) (want : Count) (actual : Count) (d : Count) (i : Count)
+      (fd : HSlot) (sibling : HSlot) (old : HSlot) (now : HSlot), IsCount d -> IsCount i ->
+      HInspected fd -> HInspected sibling -> HInspected old -> HInspected now ->
+      P (hLog io want actual d i fd sibling old now)) =>
+    k HTrue mode mode h1 h1 (hFound h1 h1) (hFound h1 h1) hMissing hMissing
+      (is_succ zeroN is_zero) (is_succ zeroN is_zero)
+      (hInspected h1 h1 (is_succ zeroN is_zero) (is_succ zeroN is_zero))
+      (hInspected h1 h1 (is_succ zeroN is_zero) (is_succ zeroN is_zero)) hMissingObserved hMissingObserved
+theorem hIdealStage : forall (mode : Count) (file : HBytes),
+    HStage (hIdeal mode) (hLen file) (hLen file) file (hLen file)
+  by term fun (mode : Count) (file : HBytes) (Z : Prop)
+    (k : hIdeal mode HSlotEq -> EqN (hLen file) (hLen file) -> EqN (hLen file) (hLen file) ->
+      LeN (hLen file) (hLen file) -> Z) =>
+    k (fun (X : Prop) (j : HTrue -> EqN mode mode -> HSlotEq (hFound h1 h1) (hFound h1 h1) ->
+      HSlotEq (hFound h1 h1) (hFound h1 h1) -> HSlotEq hMissing hMissing -> X) =>
+        j hTrue (nat_refl mode) (fun (P : HSlot -> Prop) (p : P (hFound h1 h1)) => p)
+          (fun (P : HSlot -> Prop) (p : P (hFound h1 h1)) => p) (fun (P : HSlot -> Prop) (p : P hMissing) => p))
+      (nat_refl (hLen file)) (nat_refl (hLen file)) (nat_le_refl (hLen file))
+
+def HProbeRun : Count -> Prop -> HBytes -> HBytes -> Prop :=
+  fun (mode : Count) (S : Prop) (data : HBytes) (file : HBytes) =>
+    HRun S HTrue data (hIdeal mode) (hLen file) (hLen file) file HTrue
+def HIdealCommit : Count -> Prop -> HBytes -> HBytes -> Prop :=
+  fun (mode : Count) (S : Prop) (data : HBytes) (file : HBytes) =>
+    HEffect (HProbeRun mode S data file) hAbsent file trueB (hPresent file)
+theorem hProbeRecover : forall (r : Count) (mode : Count) (S : Prop) (data : HBytes) (file : HBytes),
+    (S -> HArtifact r data) -> HProbeRun mode S data file -> Both S (HEq data file)
+  by term fun (r : Count) (mode : Count) (S : Prop) (data : HBytes) (file : HBytes) (good : S -> HArtifact r data)
+    (p : HProbeRun mode S data file) =>
+    hPlanSound (Both S HTrue) data (hLen data) (hIdeal mode) (hLen file) (hLen file) file HTrue (hIdealRecorded mode)
+      (p (IsCount (hLen data)) (fun (read : HBytes) (s : Both S HTrue) (a : HProbe data (hLen data) read)
+        (c : HChecks (hIdeal mode) (hLen file) (hLen file) file read) (j : HTrue) =>
+        hIsLen (HByte r) data (good (both_left S HTrue s)))) p (Both S (HEq data file))
+      (fun (s : Both S HTrue) (l : EqN (hLen data) (hLen data))
+        (v : HStage (hIdeal mode) (hLen file) (hLen file) file (hLen data)) (e : HEq file data) (j : HTrue) =>
+        both_intro S (HEq data file) (both_left S HTrue s) (hSym file data e))
+theorem hProbeCommit : forall (r : Count) (mode : Count) (S : Prop) (file : HBytes),
+    HArtifact r file -> S -> HIdealCommit mode S file file
+  by term fun (r : Count) (mode : Count) (S : Prop) (file : HBytes) (hf : HArtifact r file) (s : S) =>
+    hCommit (HProbeRun mode S file file) hAbsent file
+      (fun (Z : Prop) (k : forall (read : HBytes), Both S HTrue -> HProbe file (hLen file) read ->
+        HChecks (hIdeal mode) (hLen file) (hLen file) file read -> HTrue -> Z) =>
+        k file (both_intro S HTrue s hTrue) (hProbeFull file (hLen file) (nat_refl (hLen file)))
+          (hChecksFull r (hIdeal mode) (hLen file) (hLen file) file file (hIdealRecorded mode) hf
+            (hIdealStage mode file) (hRefl file)) hTrue)
+
+# A universal successful-observation contract can now be probed at hIdeal.
+# The reverse direction constructs that observation for every artifact.
+theorem hMachineExtract : forall (r : Count) (mode : Count) (S : Prop) (data : HBytes) (file : HBytes),
+    (S -> HArtifact r data) -> HIff (HIdealCommit mode S data file) (Both S (HEq data file))
+  by term fun (r : Count) (mode : Count) (S : Prop) (data : HBytes) (file : HBytes) (good : S -> HArtifact r data) =>
+    hIff (HIdealCommit mode S data file) (Both S (HEq data file))
+      (fun (h : HIdealCommit mode S data file) =>
+        h (fun (b : Bool) (f : HFile) => b Prop (Both S (HEq data file)) HTrue)
+          (hProbeRecover r mode S data file good) (fun (n : HProbeRun mode S data file -> VoidP) => hTrue))
+      (fun (h : Both S (HEq data file)) => h (HIdealCommit mode S data file) (fun (s : S) (e : HEq data file) =>
+        e (HIdealCommit mode S data) (hProbeCommit r mode S data (good s) s)))
