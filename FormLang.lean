@@ -98,7 +98,7 @@ import FormLang.Architecture.ServicePlatformFirst
 import FormLang.Architecture.ServicePlatformIntDma
 import FormLang.Architecture.ServicePlatformYieldDma
 import FormLang.Architecture.ServicePlatformSecondDma
-import FormLang.Architecture.ServicePlatformBackDma
+import FormLang.Architecture.ServicePlatformRejoinDma
 import FormLang.Architecture.ServiceTickWitness
 import FormLang.Stage2.NativeReject
 import FormLang.Stage2.SysReloc

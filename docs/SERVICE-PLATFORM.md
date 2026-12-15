@@ -281,6 +281,14 @@ or one continuous instruction trace through reset, firmware and interrupts.
    and all 22 saved words from A. It matches the B dispatch in the same
    paired continuation, without claiming a continuous hardware trace.
 
+   [ServicePlatformRejoin.first](../FormLang/Architecture/ServicePlatformRejoin.lean)
+   uses this same selection to republish A, switch to root `0x103000` and set
+   RSP0 to `0x10d000`. The saved frame returns to `0x200002`, not the initial
+   INT. Four CPL3 walks decode the load into register 7. Both paid admissions,
+   the ledger and both 22-word frames survive. The warm guest projection
+   agrees with the paired continuation after replacing its memory, not
+   necessarily with the old physical memory or caches.
+
    [ServicePlatformDma.paired](../FormLang/Architecture/ServicePlatformDma.lean)
    permits sequential checked batches before every startup instruction
    and one final batch before the first job gate. At the common label,
@@ -294,8 +302,11 @@ or one continuous instruction trace through reset, firmware and interrupts.
    consumes this fetch once and preserves the split at B's common entry.
    [BackDma.first](../FormLang/Architecture/ServicePlatformBackDma.lean)
    proves that after B selects A the reservation still matches the quiet
-   run, while exterior bytes and replies match the device requests run alone. The witness keeps `0xa5` at
-   `0x800000` through a denied write, a denied read and both yields. Both quiet
+   run, while exterior bytes and replies match the device requests run alone.
+   [RejoinDma.first](../FormLang/Architecture/ServicePlatformRejoinDma.lean)
+   extends both comparisons through A's return and the four-byte fetch.
+   The witness keeps `0xa5` at `0x800000` through a denied write, a denied read,
+   both yields and the rejoin. Both quiet
    and device schedules require exactly `k + 49` startup entries. The proof
    requires complete mediation without bypass and no later interference.
    It does not verify a physical IOMMU.
@@ -328,7 +339,7 @@ or one continuous instruction trace through reset, firmware and interrupts.
    44 startup instructions and five callee RETs as well gives `k+49 ≤ 878`
    for startup and `23897 + 2*rowBound B` (**25,733** for `B = 1`) overall.
    This second 44 is distinct from the two 22-step yield dispatches, which
-   are already counted. The bound excludes both switches, restores and user
+   are already counted. The bound excludes the switches, restores and user
    fetches, interrupt and handler wrappers, device batches, retirement quota
    bodies, other trap/restore code, DONE, firmware and host work. It counts
    instructions, not individual walks or cycles.
@@ -372,7 +383,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 13:30 UTC development check passed 1,145 SERVICE proof
+The December 15, 2026 13:44 UTC development check passed 1,174 SERVICE proof
 roots and audited 9,474 pilot declarations across 246 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
@@ -406,7 +417,11 @@ seven words, registers, decision, ledger and A frame. The witness rejected
 A's root and changes to B's TSS, gate, supervisor walk, stub opcode and jump.
 It also checked complete overwrite of a poisoned 56-byte B frame with both
 adjacent bytes preserved. The two B events both reached selection of A
-with the expected saved frame, spills, ledger and A frame. The separate TCG pilot
+with the expected saved frame, spills, ledger and A frame. A returned with
+all 15 saved GPRs and the delayed PC. The witness rejected wrong roots and
+job selection, invalid return fields, supervisor-only text and a corrupted
+load opcode. Changing the skipped words did not change RIP or RSP.
+The separate TCG pilot
 matched four complete and six refused UART captures, including 385 output
 mutation controls. This check did not repeat the paired KVM run or qualify
 the platform.

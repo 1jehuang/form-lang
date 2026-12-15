@@ -5,7 +5,7 @@ import FormLang.Architecture.ServicePlatformFirst
 import FormLang.Architecture.ServicePlatformIntDma
 import FormLang.Architecture.ServicePlatformYieldDma
 import FormLang.Architecture.ServicePlatformSecondDma
-import FormLang.Architecture.ServicePlatformBackDma
+import FormLang.Architecture.ServicePlatformRejoinDma
 import FormLang.Architecture.ServiceTickWitness
 import FormLang.Backend.X64StagedRun
 import FormLang.Architecture.ServiceLoader
@@ -264,6 +264,21 @@ run_meta do
     ``ServicePlatformPeer.first, ``ServicePlatformPeer.exact_length,
     ``ServicePlatformPeerDma.first, ``ServicePlatformPeerDma.exact_length,
     ``ServicePlatformPeerDma.witness,
+    ``ServicePlatformFirstGDT.returned, ``ServicePlatformPeerEffect.canonical_at,
+    ``ServicePlatformPeerEffect.readback_at, ``ServicePlatformPeerEffect.frame_at,
+    ``ServicePlatformPeerEntry.restored_at, ``ServicePlatformPeerEntry.result_at,
+    ``ServicePlatformPeerEntry.allowed_view, ``ServicePlatformPeerMerge.resume_at,
+    ``ServicePlatformPeerMerge.rejoin, ``ServicePlatformPeerSetup.Setup.rootA,
+    ``ServicePlatformPeerSetup.setup_at, ``ServicePlatformPeerSwitch.root_at,
+    ``ServicePlatformPeerSwitch.top_at, ``ServicePlatformPeerSwitch.switched_at,
+    ``ServicePlatformRejoin.resume, ``ServicePlatformRejoin.first,
+    ``ServicePlatformRejoin.exact_length, ``ServicePlatformRejoinData.data,
+    ``ServicePlatformRejoinDma.first, ``ServicePlatformRejoinDma.exact_length,
+    ``ServicePlatformRejoinDma.witness, ``ServicePlatformRejoinEntry.enter,
+    ``ServicePlatformRejoinFetch.instruction, ``ServicePlatformRejoinFrame.resumed,
+    ``ServicePlatformRejoinGuest.project, ``ServicePlatformRejoinGuest.rebase,
+    ``ServicePlatformRejoinPaid.paid, ``ServicePlatformRejoinPaid.saved,
+    ``ServicePlatformRejoinPaid.outside,
     ``ServicePlatformBack.state, ``ServicePlatformBack.select, ``ServicePlatformBack.first,
     ``ServicePlatformBack.exact_length, ``ServicePlatformBackAgreement.agree,
     ``ServicePlatformBackData.data, ``ServicePlatformBackDma.first,
