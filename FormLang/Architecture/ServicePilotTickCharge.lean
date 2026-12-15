@@ -15,8 +15,24 @@ structure Charged (irq w : XSt) : Prop where
   handler : ∀ trace service : Hook, BootInterrupt.handler trace service irq = some w
   ready : BootCallSite.Ready w false true
   budget : w.m.mem (token false + 40) = 2
+  record : w.m.mem (token false + 8) = irq.m.cr3
   alone : w.m.mem 0x113000 = 0
   retained : BootRestore.Retained false (save irq) w
+
+private theorem save_root {x : XSt} (inc : Incoming x false) : (save x).m.cr3 = x.m.cr3 := by
+  have sp : (cld x).r RSP = frame false + 120 := inc.sp
+  have bound : 8 * regs.length ≤ (cld x).r RSP := by rw [sp]; decide
+  refine (Dispatch.Low.pushes regs (cld x) (by decide) bound ?_).2.2.2.cr3
+  intro k hk
+  rw [sp]
+  change k < 15 at hk
+  apply same_page (inc.stackPage true)
+  · have low : frame false + 120 < X86.KBASE := by decide
+    omega
+  · unfold X86.vpn
+    have base : frame false / 4096 = BootWrapped.stack false / 4096 := by decide
+    have top : (frame false + 120) / 4096 = BootWrapped.stack false / 4096 := by decide
+    omega
 
 private theorem continuing {x : XSt} (inc : Incoming x false)
     (projected : ServicePilotHandler.handle pilot x = some ⟨.dispatch, true, 2⟩)
@@ -53,10 +69,13 @@ private theorem continuing {x : XSt} (inc : Incoming x false)
     rw [finish, ite_eq_right nz]
   have same := Option.some.inj ((runAll silent silent).symm.trans call)
   rw [← same] at ready alone
-  refine ⟨_, projected, runAll, ready, ?_, alone, ?_⟩
+  refine ⟨_, projected, runAll, ready, ?_, ?_, alone, ?_⟩
   · simp only [classify, set_mem, charge, vec, ite_true, XSt.setM, X86.upd, job]
     change BootInterrupt.dec (y.m.mem (token false + 40)) = 2
     rw [saved.budget, three]; rfl
+  · have ne : token false + 8 ≠ token false + 40 := by decide
+    simp only [classify, set_mem, charge, vec, ite_true, XSt.setM, X86.upd, job, ite_eq_right ne]
+    exact saved.cr3.trans (hy ▸ save_root inc : y.m.cr3 = x.m.cr3)
   · rw [hy]
     intro k _
     have ne : frame false + 8*k ≠ a.r 3+40 := by
