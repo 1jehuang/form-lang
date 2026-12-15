@@ -19,23 +19,23 @@ open ServicePlatformExitRun
 open ServicePlatformIntDescriptor (overlay)
 open ServicePlatformExitBytes (Key)
 
-structure Live (ram : Bytes) (u : St) (s : XSt) (m : Bytes) : Prop where
+structure Live (ram : Bytes) (u : St) (s : XSt) (m : Bytes) (i : Bool := false) : Prop where
   cs : u.cs = 0x23
   ss : u.ss = 0x1b
-  top : 8*u.rsp0 = 0x10d000
+  top : 8*u.rsp0 = BootPair.token i + 16384
   stack : s.r RSP = 0x205000
-  root : s.m.cr3 = 0x103000
+  root : s.m.cr3 = Sys.KBootPages.root (ServiceHandoff.jobId i) * 4096
   cpl : s.m.cpl = 3
-  current : word m 0x101128 = 0x109000
-  tss : word m 0x1010c4 = 0x10d000
-  record : word m 0x109008 = 0x103000
-  peer : word m 0x109010 = 0x113000
-  metadata : (word m 0x109018, BitVec.ofNat 64 (word m 0x109020)) =
-    Receipt.job staged (BootTraceSample.offset false)
-  ok : word m 0x107000 = 1
-  value : word m 0x107008 = 42
+  current : word m 0x101128 = BootPair.token i
+  tss : word m 0x1010c4 = BootPair.token i + 16384
+  record : word m (BootPair.token i + 8) = Sys.KBootPages.root (ServiceHandoff.jobId i) * 4096
+  peer : word m (BootPair.token i + 16) = BootPair.token (!i)
+  metadata : (word m (BootPair.token i + 24), BitVec.ofNat 64 (word m (BootPair.token i + 32))) =
+    Receipt.job staged (BootTraceSample.offset i)
+  ok : word m (BootTraceSample.physical i) = 1
+  value : word m (BootTraceSample.physical i + 8) = ServicePlatformShimReturn.answer (ServiceHandoff.jobId i)
   tables : ServicePlatformUserTables.Tables m
-  marked : ServiceSupervisor.postRam m .a = m
+  marked : ServiceSupervisor.postRam m (ServiceHandoff.jobId i) = m
   kept : ∀ a, Key a → m a = overlay ram ram a
   idtr : ServicePlatformIntRead.idtr m = PairedImage.idtr
   descriptor : ServicePlatformIntDescriptor.read m 0x102810 = ⟨0x232,8,0xee00,16,0⟩
@@ -47,7 +47,7 @@ variable {initial ram b m : Bytes} {x w v z y : XSt} {mode : ServiceModeSwitch.I
   {o q out : ServicePlatformFirstResume.Output} {e d : ServicePlatformIntRun.Event}
   {ts : List Tenant} {t : Tenant}
 
-theorem Live.code {u s} (l : Live ram u s m) (a : Nat) (lo : 0x100232 ≤ a) (hi : a < 0x10023a) :
+theorem Live.code {u s i} (l : Live ram u s m i) (a : Nat) (lo : 0x100232 ≤ a) (hi : a < 0x10023a) :
     m a = ram a :=
   (l.kept a (.inl (by omega))).trans (ServicePlatformIntDescriptor.off _ _ _ (by omega))
 
