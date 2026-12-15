@@ -224,7 +224,7 @@ private def shareDispatch (x : XSt) : {y // y = x} :=
   shareState x [(0x100228,78), (0x101000,26), (0x102800,4), (0x103000,1),
     (0x104000,1), (0x105000,2), (0x106000,5), (0x107000,4), (0x108fc0,8),
     (0x109000,6), (0x10cf10,30), (0x10d000,1), (0x10e000,1), (0x10f000,2),
-    (0x110000,5), (0x111000,3), (0x111ff8,2), (0x112ff8,1), (0x113000,6), (0x116f50,22), (0x200000,58),
+    (0x110000,5), (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,6), (0x116f50,22), (0x200000,58),
     (0x4001e0,1), (0x600200,14)]
 
 -- Share the reset snapshot before checking it. Subsequent byte walks
@@ -233,7 +233,7 @@ private def shareResetB (x : XSt) : {y // y = x} :=
   shareState x [(0x100330,11), (0x101000,2), (0x101070,8), (0x1010c0,2),
     (0x103000,1), (0x104000,1), (0x105000,1), (0x109000,1),
     (0x10d000,1), (0x10e000,1), (0x10f000,2), (0x110000,5),
-    (0x111000,3), (0x111ff8,2), (0x112ff8,1), (0x113000,2),
+    (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,2),
     (0x116f50,22), (0x200000,58), (0x4001e0,1), (0x600200,14), (0x107000,1024)]
 
 #print axioms shareResetB
@@ -242,10 +242,52 @@ private def shareResetB (x : XSt) : {y // y = x} :=
 section ExitRow
 open BootSerialReturn BootSerialAccess
 
+private def checkExitFrame (e : ServicePlatformIntRun.Event) (s : XSt) (sp : Nat) : IO Unit := do
+  let k := e.kernel s
+  unless e.trap.cs == 8 && e.trap.ss == 0x10 && 8*e.trap.rsp0 == sp+56 &&
+      BootByteWalk.word e.ram 0x1010c4 == sp+56 do throw (IO.userError "wrong exit selectors or TSS")
+  unless e.trap.rip == 0x100239 && FormLang.Sys.X86Trap.cpl e.trap == 0 &&
+      8*e.trap.rsp == sp && k.r RSP == sp && !BootInterrupt.decision k false do
+    throw (IO.userError "wrong exit common entry or decision")
+  let flags := 0x202 + s.cf.toNat + 64*s.zf.toNat + 1024*s.df.toNat
+  for w in [129, 0, 0x200044, 0x23, flags, 0x205000, 0x1b], i in [:7] do
+    unless k.m.mem (sp+8*i) == w && (BootGate.project s e.trap).m.mem (sp+8*i) == w do
+      throw (IO.userError s!"wrong exit frame word {i}")
+  unless BootInterrupt.regs.length == 15 do throw (IO.userError "wrong exit GPR count")
+  for r in BootInterrupt.regs do
+    unless e.trap.gpr r == s.r r && k.r r == s.r r do throw (IO.userError s!"exit changed GPR {r}")
+
+open BootByteWalk (Bytes word) in
+private def checkExitB (b : ServicePlatformFirstResume.Output) (guest cpu : XSt) (ip : Nat)
+    (m : Bytes) (controls : Bool) : IO Unit := do
+  let ranges := [(0x1010ae,10), (0x1010c4,8), (0x102810,16), (0x100232,8), (0x10f000,8)]
+  let m ← ranges.foldlM (fun ram (a,n) => pure (shareRange ram a n).val) m
+  let some e := ServicePlatformExitRun.deliverAt true b.user cpu ip m id
+    | throw (IO.userError "B exit delivery refused")
+  checkExitFrame e cpu 0x116fc8
+  for r in saved do
+    unless e.trap.gpr r == guest.r r do throw (IO.userError s!"B exit lost restored register {r}")
+  unless word e.ram BootInterrupt.current == 0x113000 && word e.ram 0x113000 == 0x113000 &&
+      word e.ram 0x111000 == 1 && word e.ram 0x111008 == 255 && word e.ram 0x109000 == 0 do
+    throw (IO.userError "B exit lost answer or token state")
+  for i in [:1024] do
+    unless word e.ram (0x107000 + 8*i) == 0 do throw (IO.userError s!"B exit revived A word {i}")
+  IO.println "PASS: B INT 129 common entry, TSS, selectors, frame, GPRs, answer and A scrub"
+  if !controls then return
+  let deliver := ServicePlatformExitRun.deliverAt true b.user cpu
+  if (deliver (ip+2) m id).isSome then throw (IO.userError "B exit advanced twice")
+  for a in [0x1010c4, 0x102815, 0x100232, 0x10f000] do
+    let bad := fun j => if j == a then m j ^^^ 1 else m j
+    if (deliver ip bad id).isSome then throw (IO.userError s!"B exit accepted mutation at {a}")
+  IO.println "PASS: B exit PC, TSS, descriptor, opcode and low mapping controls"
+
+#print axioms ServicePlatformExitRun.deliverAt
+#print axioms checkExitB
+
 open ServicePlatformInvokeFuel (attempt) in
 open ServicePlatformInvokeExit (finish store) in
 open BootByteWalk (Bytes word) in
-private def checkInvokeB (guest : XSt) (ram : Bytes) (controls : Bool) : IO Unit := do
+private def checkInvokeB (resume : ServicePlatformFirstResume.Output) (guest : XSt) (ram : Bytes) (controls : Bool) : IO Unit := do
   let ranges := [(0x200000,464), (0x111000,24), (0x112fc0,64),
     (0x10d000,8), (0x10e000,8), (0x10f008,8), (0x110000,40)]
   let ram ← ranges.foldlM (fun m (a,n) => pure (shareRange m a n).val) ram
@@ -260,13 +302,14 @@ private def checkInvokeB (guest : XSt) (ram : Bytes) (controls : Bool) : IO Unit
       word first 0x111008 == word b 0x111008 && word first 0x111008 != 255 &&
       word first 0x110010 == (word ram 0x110010 ||| 0x40) do
     throw (IO.userError "wrong B intermediate status or dirty bit")
-  let some (next,_,out) := finish pc z b | throw (IO.userError "B exit refused")
+  let some (next,cpu,out) := finish pc z b | throw (IO.userError "B exit refused")
   unless next == 0x200044 && word out 0x111000 == 1 && word out 0x111008 == 255 &&
       word out 0x110010 == word first 0x110010 do throw (IO.userError "wrong B exit or result")
   for i in [:1024] do
     unless word out (0x107000 + 8*i) == 0 do throw (IO.userError s!"B wrapper revived A word {i}")
   unless word out 0x109000 == 0 && word out 0x101000 == 2 && word out 0x101008 == 2 do
     throw (IO.userError "B wrapper lost retirement or paid ledger")
+  checkExitB resume guest cpu next out controls
   IO.println "PASS: B wrapper saves, RET, ordered 1/255 stores, INT 129 decode, scrub and ledger"
   if !controls then return
   for k in [61,63] do
@@ -305,7 +348,7 @@ private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : B
     unless word ram (0x107000 + 8*i) == 0 do throw (IO.userError s!"B shim revived A word {i}")
   unless word ram 0x109000 == 0 && word ram 0x101000 == 2 && word ram 0x101008 == 2 do
     throw (IO.userError "B shim lost retirement or paid ledger")
-  checkInvokeB guest ram controls
+  checkInvokeB out guest ram controls
   if (finishJob .b out (.load 7 0) 5 post).isSome then
     throw (IO.userError "B accepted wrong LOAD length")
   let some (_,first,_) := beginJob .b out (.load 7 0) 4 (put post 0x111000 42)
@@ -449,18 +492,8 @@ private def checkExitDelivery (u : FormLang.Sys.X86Trap.St) (s : XSt) (next : Na
   let ranges := [(0x1010ae,10), (0x1010c4,8), (0x102810,16), (0x100232,8), (0x105000,8)]
   let out ← ranges.foldlM (fun m (a,n) => pure (shareRange m a n).val) out
   let some e := deliver u s next out id | throw (IO.userError "A exit delivery refused")
+  checkExitFrame e s 0x10cfc8
   let k := e.kernel s
-  let sp := 0x10cfc8
-  unless e.trap.rip == 0x100239 && FormLang.Sys.X86Trap.cpl e.trap == 0 &&
-      8*e.trap.rsp == sp && k.r RSP == sp && !BootInterrupt.decision k false do
-    throw (IO.userError "wrong A exit common entry or decision")
-  let flags := 0x202 + s.cf.toNat + 64*s.zf.toNat + 1024*s.df.toNat
-  for w in [129, 0, 0x200044, 0x23, flags, 0x205000, 0x1b], i in [:7] do
-    unless k.m.mem (sp+8*i) == w && (BootGate.project s e.trap).m.mem (sp+8*i) == w do
-      throw (IO.userError s!"wrong A exit frame word {i}")
-  unless BootInterrupt.regs.length == 15 do throw (IO.userError "wrong A exit GPR count")
-  for r in BootInterrupt.regs do
-    unless k.r r == s.r r do throw (IO.userError s!"A exit changed GPR {r}")
   unless word e.ram BootInterrupt.current == 0x109000 && word e.ram 0x109000 == 0x109000 &&
       word e.ram 0x107000 == 1 && word e.ram 0x107008 == 42 do
     throw (IO.userError "A exit lost active token or result")
