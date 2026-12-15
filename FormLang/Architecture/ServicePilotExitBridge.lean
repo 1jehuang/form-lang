@@ -1,6 +1,5 @@
-import FormLang.Architecture.ServicePilotDeliveredAD
+import FormLang.Architecture.ServicePilotResetHits
 import FormLang.Architecture.ServicePilotHandler
-import FormLang.Architecture.ServicePilotTerminal
 import FormLang.Architecture.BootSerialAccess
 import FormLang.Architecture.BootCacheData
 
@@ -17,7 +16,7 @@ namespace FormLang.Architecture.ServicePilotExitBridge
 open Backend.X64 BootPair BootInterrupt BootGate
 open Sys.X86Trap (St)
 open ServicePilotContextB (sup)
-open ServicePilotFetchResidue (primeAD primeAD_context)
+open ServicePilotFetchResidue (primeAD fillAD fillAD_live fillAD_keep)
 open ServicePilotDeliveredAD (OffTables primeAD_off primeAD_root primeAD_peer deliverA_of)
 open BootCacheLive (Live PscSound pscSound_fill)
 open ServicePilotDenied (TableByte frame_val)
@@ -70,6 +69,39 @@ structure Supervisor (b : ByteArray) (x : XSt) : Prop where
   live : Live b .a x.m
   psc : PscSound x.m
   cpl : x.m.cpl = 0
+
+private theorem Supervisor.fill (h : Supervisor b x) {a : Nat} (low : a < 2^21) :
+    Supervisor b {x with m := fillAD x.m a true} ∧
+    ∀ w, Dispatch.Low.Hit (fillAD x.m a true) a w :=
+  ⟨⟨fillAD_live h.live _ _, ServicePilotDeliveredAD.fillAD_psc h.psc _ _, h.cpl⟩,
+    ServicePilotResetHits.fill_hit h.live h.psc h.cpl low⟩
+
+/-- The four supervisor fills follow the actual PSC prefixes. `fill_hit`
+uses `walkFrom_leaf` to identify their leaves, without replacing any memory
+or cache by the result of a cold walk. The four pages are distinct. -/
+theorem primed_warm (h : BootCacheWalk.Ready b .a x.m) :
+    Supervisor b (sup (primeAD false x)) ∧ Context (sup (primeAD false x)) false := by
+  have start : Supervisor b (sup x) :=
+    ⟨⟨h.live.certified, h.live.tables, h.live.activeRoot⟩, h.psc, rfl⟩
+  obtain ⟨stack, a, d, dest⟩ := ServicePilotSupContext.lows false
+  obtain ⟨s1, stackHit⟩ := start.fill stack
+  obtain ⟨s2, hitA⟩ := s1.fill a
+  obtain ⟨s3, hitB⟩ := s2.fill d
+  obtain ⟨s4, resultHit⟩ := s3.fill dest
+  refine ⟨s4, ?_, ?_, resultHit⟩
+  · intro w
+    rw [ServicePilotFetchResidue.sup_primeAD]
+    unfold ServicePilotFetchResidue.ctxFillAD
+    iterate 3 apply fillAD_keep _ (by decide)
+    exact stackHit w
+  · intro j w
+    rw [ServicePilotFetchResidue.sup_primeAD]
+    unfold ServicePilotFetchResidue.ctxFillAD
+    cases j
+    · iterate 2 apply fillAD_keep _ (by decide)
+      exact hitA w
+    · apply fillAD_keep _ (by decide)
+      exact hitB w
 
 private theorem Supervisor.change (h : Supervisor b x)
     (ag : ∀ t a, TableByte t a → y.m.mem a = x.m.mem a)
@@ -151,23 +183,20 @@ structure Retired (b : ByteArray) (x : XSt) (u : St) (gf : Nat → Nat) : Prop w
   checked : ServicePilotHandler.check b
   supervisor : Supervisor b (save (entry x u gf))
 
-/-- No continuation, user GPR or budget restriction is needed. The expected
-vector and the uncharged budget come from the original, unprimed memory. -/
-theorem retire (ok : ServicePilotHandler.check b) (idt : ServicePilotIDT.check b)
-    (h : BootCacheWalk.Ready b .a x.m) (cold : ∀ k key, x.m.psc (X86.pcid x.m) k key = none)
+/-- No cold PSC, continuation, user GPR or budget restriction is needed. The
+expected vector and uncharged budget come from the original user memory. -/
+theorem retire_warm (ok : ServicePilotHandler.check b) (idt : ServicePilotIDT.check b)
+    (h : BootCacheWalk.Ready b .a x.m)
     (root : x.m.mem (token false+8) = x.m.cr3) (peer : x.m.mem (token false+16) = token true)
     (expected : x.m.mem 0x117000 = 129) (cs : u.cs = 0x23) (top : 8*u.rsp0 = 0x10d000)
     (gf : Nat → Nat) : Retired b x u gf := by
-  have ctx := primeAD_context h cold false
+  obtain ⟨supervisor, ctx⟩ := primed_warm h
   have r := primeAD_root h false root
   have p := primeAD_peer h false peer
   have norm := ServicePilotIDT.normalized idt .exit (sup (primeAD false x)) u cs top gf
   obtain ⟨irq, invoke, saved, run⟩ := ServicePilotHandler.delivered ok idt ctx r p .exit u cs top gf
   have eq := Option.some.inj (invoke.symm.trans norm)
   subst irq
-  have ready := ServicePilotFetchResidue.primeAD_ready h cold false
-  have supervisor : Supervisor b (sup (primeAD false x)) :=
-    ⟨⟨ready.live.certified, ready.live.tables, ready.live.activeRoot⟩, ready.psc, rfl⟩
   refine ⟨norm, saved, ?_, saved_frame cs saved, saved_gprs saved, ?_, expected, ok,
     supervisor.saved ctx (trap .exit u gf)⟩
   · have trace : (sup (primeAD false x)).m.mem 0x117000 = 129 :=
@@ -186,6 +215,14 @@ theorem retire (ok : ServicePilotHandler.check b) (idt : ServicePilotIDT.check b
       · omega
     unfold entry
     exact (keep a outside').trans (primeAD_off h false off)
+
+/-- Cold-PSC specialization of `retire_warm`. -/
+theorem retire (ok : ServicePilotHandler.check b) (idt : ServicePilotIDT.check b)
+    (h : BootCacheWalk.Ready b .a x.m) (cold : ∀ k key, x.m.psc (X86.pcid x.m) k key = none)
+    (root : x.m.mem (token false+8) = x.m.cr3) (peer : x.m.mem (token false+16) = token true)
+    (expected : x.m.mem 0x117000 = 129) (cs : u.cs = 0x23) (top : 8*u.rsp0 = 0x10d000)
+    (gf : Nat → Nat) : Retired b x u gf :=
+  retire_warm ok idt { h with psc := BootCacheLive.pscSound_cold cold } root peer expected cs top gf
 
 /-- No other result of the actual software invocation can dispatch B. -/
 theorem Retired.no_dispatch (r : Retired b x u gf) {result : ServicePilotHandler.Result}
