@@ -1,5 +1,34 @@
 import FormLang.Architecture.ServicePlatformConsole
 
+namespace FormLang.Architecture.ServicePlatformSerialPacket
+open BootSerialReturn
+
+/-- A successful cursor depends only on readiness in the consumed interval `[n,j)`. -/
+theorem move {lsr other B n j bs}
+    (left : ServicePlatformQueue.cursor lsr B n bs = some j)
+    (agree : ∀ i, n ≤ i → i < j → (thre (lsr i) ↔ thre (other i))) :
+    ServicePlatformQueue.cursor other B n bs = some j := by
+  induction bs generalizing n with
+  | nil => exact left
+  | cons b bs ih =>
+    rw [ServicePlatformQueue.cursor,List.foldlM_cons] at left ⊢
+    cases h : ServiceFinish.poll lsr n B <;> rw [h] at left
+    · contradiction
+    case some m =>
+      have tail : ServicePlatformQueue.cursor lsr B m bs = some j := left
+      have le := (ServicePlatformConsole.bounds tail).1
+      obtain ⟨k,small,eq,hit,prior⟩ := ServiceFinish.poll_some_iff.mp h
+      have step : ServiceFinish.poll other n B = some m := by
+        refine ServiceFinish.poll_some_iff.mpr ⟨k,small,eq,?_,?_⟩
+        · exact (agree _ (by omega) (by omega)).mp hit
+        · intro i lt
+          exact fun ready => prior i lt ((agree _ (by omega) (by omega)).mpr ready)
+      rw [step]
+      exact ih tail fun i lo hi => agree i (by omega) hi
+
+#print axioms move
+end FormLang.Architecture.ServicePlatformSerialPacket
+
 namespace FormLang.Architecture.ServicePlatformSerialExtend
 open BootSerialReturn Backend.X64StagedRun
 
@@ -8,23 +37,7 @@ theorem cursor {lsr good : Nat → Nat} {B n j : Nat} {bs : Backend.X64.Receipt.
     (c : ServicePlatformQueue.cursor lsr B n bs = some j)
     (same : ∀ i, i < j → good i = lsr i) :
     ServicePlatformQueue.cursor good B n bs = some j := by
-  induction bs generalizing n with
-  | nil => exact c
-  | cons b bs ih =>
-    rw [ServicePlatformQueue.cursor,List.foldlM_cons] at c ⊢
-    cases h : ServiceFinish.poll lsr n B <;> rw [h] at c
-    · contradiction
-    case some m =>
-      have tail : ServicePlatformQueue.cursor lsr B m bs = some j := c
-      have le := (ServicePlatformConsole.bounds tail).1
-      obtain ⟨k,small,eq,hit,prior⟩ := ServiceFinish.poll_some_iff.mp h
-      have step : ServiceFinish.poll good n B = some m := by
-        refine ServiceFinish.poll_some_iff.mpr ⟨k,small,eq,?_,?_⟩
-        · rw [same _ (by omega)]; exact hit
-        · intro i lt
-          rw [same _ (by omega)]; exact prior i lt
-      rw [step]
-      exact ih tail
+  exact ServicePlatformSerialPacket.move c fun i _ hi => by rw [same i hi]
 
 /-- Each index in the consumed interval belongs to a successful poll. -/
 private theorem covered {lsr B n j bs} (c : ServicePlatformQueue.cursor lsr B n bs = some j)
@@ -70,4 +83,7 @@ theorem bound (lsr : Nat → Nat) (j : Nat) :
   unfold thre
   decide
 
+#print axioms cursor
+#print axioms extend
+#print axioms bound
 end FormLang.Architecture.ServicePlatformSerialExtend
