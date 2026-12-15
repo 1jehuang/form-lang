@@ -40,15 +40,21 @@ private theorem readback {z : XSt} {c : Site} (hit : Dispatch.Low.Hit z.m c.relo
   change z.m.mem c.reload = (exec1 (.ld 0 0) a).r 0
   simp only [exec1,x86,X86.step,eq,tr]; rfl
 
-theorem result {x z : XSt} (r : BootCallSite.Ready x false true)
+theorem result_at (i : Bool) {x z : XSt} (r : BootCallSite.Ready x i true)
     (h : XSteps Dispatch.program 0 (issue service x) 24 z 22)
-    (read : (reload service z).r 0 = 0x113000) :
-    (reload service z).m.mem 0x101130 = 0x113000 := by
+    (read : (reload service z).r 0 = BootPair.token (!i)) :
+    (reload service z).m.mem 0x101130 = BootPair.token (!i) := by
   obtain ⟨_,en,sv,_,_,dest⟩ := BootCallSite.prepare r
   generalize issue service x = s at en sv dest h
   obtain ⟨v,path,stop,_,_,_,_,_,hits⟩ := Dispatch.Low.wrapped en _ sv
   obtain ⟨rfl,_⟩ := ret_det stop h path
   have hit : Dispatch.Low.Hit z.m service.reload false := hits _ _ dest
   exact (readback (z := z) (c := service) hit).trans read
+
+theorem result {x z : XSt} (r : BootCallSite.Ready x false true)
+    (h : XSteps Dispatch.program 0 (issue service x) 24 z 22)
+    (read : (reload service z).r 0 = 0x113000) :
+    (reload service z).m.mem 0x101130 = 0x113000 := by
+  exact result_at false r h read
 
 end FormLang.Architecture.ServicePlatformYieldStep
