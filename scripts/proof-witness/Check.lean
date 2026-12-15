@@ -8,6 +8,8 @@ import FormLang.Architecture.ServicePlatformUserFetch
 import FormLang.Architecture.ServicePlatformIntRun
 import FormLang.Architecture.ServicePlatformYieldRun
 import FormLang.Architecture.ServicePlatformYieldStep
+import FormLang.Architecture.ServicePlatformVoluntaryInput
+import FormLang.Architecture.ServicePlatformVoluntaryRun
 import FormLang.Architecture.ServicePlatformPeerResume
 import FormLang.Architecture.ServicePlatformRejoinFetch
 import FormLang.Architecture.ServicePlatformShimStep
@@ -37,6 +39,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformFirstResume FormLang.Architecture.ServicePlatformStepMarks
   lake build FormLang.Architecture.ServicePlatformUserSeed FormLang.Architecture.ServicePlatformUserFetch
   lake build FormLang.Architecture.ServicePlatformYieldRun FormLang.Architecture.ServicePlatformYieldStep
+  lake build FormLang.Architecture.ServicePlatformVoluntaryInput FormLang.Architecture.ServicePlatformVoluntaryRun
   lake build FormLang.Architecture.ServicePlatformPeerResume FormLang.Architecture.ServicePlatformRejoinFetch
   lake build FormLang.Architecture.ServicePlatformShimStep FormLang.Architecture.ServicePlatformInvokeExit
   lake build FormLang.Architecture.ServicePlatformInvokeFuel FormLang.Architecture.ServicePlatformRouteStep
@@ -1043,6 +1046,41 @@ private def checkRejoin (back : XSt) (scratch : FormLang.Sys.X86Trap.St)
 #print axioms checkRejoin
 #print axioms ServicePlatformRejoinFetch.instruction
 
+-- The projected dispatch is an oracle only. Restore from the executed CPU.
+private def checkVoluntary (i : Bool) (o : ServicePlatformFirstResume.Output)
+    (e : ServicePlatformIntRun.Event) (expected : XSt) : IO XSt := do
+  -- Repeated decode walks use shareRange’s proved-equal byte view, not a new image.
+  let e := { e with ram := (shareRange e.ram 0x100223 0x1ea).val }
+  let start := ServicePlatformFrontStep.start (ServicePlatformVoluntaryInput.cpu i o e)
+  let run := ServicePlatformVoluntaryRun.run (fun _ => 0x20)
+  let some s := run e.ram 80 start | throw (IO.userError "voluntary handler refused")
+  unless s.pc == 0x100337 && s.log.isEmpty && s.reads == 0 &&
+      s.x.m.cr3 == expected.m.cr3 && s.x.m.cr3 == o.cpu.m.cr3 &&
+      s.x.r 0 == expected.r 0 && s.x.r RSP == expected.r RSP && s.x.zf == expected.zf do
+    throw (IO.userError s!"wrong voluntary endpoint for {i} at {s.pc}")
+  let frame := BootInterrupt.frame i
+  for a in [0x101130, BootInterrupt.current, 0x109000, 0x113000] ++
+      (List.range 29).map (fun j => frame - 56 + 8*j) do
+    for j in [:8] do
+      unless ServicePlatformInitBytes.byte s.x (a+j) == ServicePlatformInitBytes.byte expected (a+j) do
+        throw (IO.userError s!"voluntary byte mismatch at {a+j}")
+  let some prev := run e.ram 79 start | throw (IO.userError "voluntary prefix refused")
+  if prev.pc == 0x100337 || (run e.ram 1 s).isSome then
+    throw (IO.userError "wrong voluntary fuel boundary")
+  let badSS := { e with ram := ServicePlatformFirstWrites.put e.ram (frame + 168) 0 }
+  -- Invalid SS can take another path, but must not reach the live restore cut.
+  let badStart := ServicePlatformFrontStep.start (ServicePlatformVoluntaryInput.cpu i o badSS)
+  if (run badSS.ram 80 badStart).any (fun t => t.pc == 0x100337) then
+    throw (IO.userError "voluntary handler accepted invalid SS")
+  -- Corrupt the saved-SS validation opcode and voluntary trace RET independently.
+  for a in [0x1002b7, 0x10040c] do
+    let bad := fun j => if j == a then e.ram j ^^^ 1 else e.ram j
+    if (run bad 80 start).isSome then
+      throw (IO.userError s!"voluntary handler accepted mutation at {a}")
+  return s.x
+
+#print axioms checkVoluntary
+
 open ServicePlatformFirstWrites (put) in
 open BootByteWalk (word) in
 private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold : Bool) : IO Unit := do
@@ -1095,6 +1133,7 @@ private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold 
     | throw (IO.userError "B yield CALL refused")
   let some back := ServicePlatformYieldStep.run issued.args
     | throw (IO.userError "B live dispatch refused")
+  let back ← checkVoluntary true out e back
   let back := (shareDispatch back cold).val
   let x := issued.args
   unless x.r 7 == 0x113000 && x.r 2 == 0x113000 && x.r 6 == 0x109000 &&
@@ -1197,6 +1236,7 @@ private def checkYield (input : ServicePlatformFirstResume.Output)
     let some w := ServicePlatformYieldStep.run x
       | throw (IO.userError "yield peer dispatch refused")
     if controls then
+      let w ← checkVoluntary false input event w
       let w := (shareDispatch w (idx == 1)).val
       let some peer := ServicePlatformPeerResume.run w input.user
         | throw (IO.userError s!"B resume refused for event {idx}")
@@ -1358,6 +1398,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
         throw (IO.userError s!"accepted invalid first-return data at {a}")
   IO.println "PASS: both warm roots, first return, overwrite/skip, user INT 128, A bits, permission and vector controls"
   IO.println "PASS: yield CALL, saved frame, peer dispatch through reload/TEST and rejection controls"
+  IO.println "PASS: both 80-step voluntary handlers, silent peer restores, fuel, SS, validation and RET controls"
   IO.println "PASS: B yield saves, paid ledger, intact A frame and warm dispatch selecting A"
   IO.println "PASS: A rejoin, 15 saved GPRs, 12 translated shim instructions, CALL store and controls"
   IO.println "PASS: warm and unmarked B restore, 15 GPRs, translated INT 128, saved A frame and peer controls"
