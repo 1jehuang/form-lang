@@ -1,0 +1,337 @@
+import Refine
+import Order
+
+# A and B are program carriers, e.g. Prog O S and Prog L T. Run specializes
+# to Core.exec. No admissibility predicate filters competitors. FoldRel is
+# needed only to use Refine.Compiles on the subject, never on the rival q.
+def Run : Type2 -> Type -> Type -> Type2 :=
+  fun (A : Type2) (S : Type) (C : Type) => A -> Step S C
+def Spec : Type -> Type := fun (S : Type) => S -> S -> Prop
+def Meets : forall (S : Type) (C : Type), Spec S -> Step S C -> Prop :=
+  fun (S : Type) (C : Type) (spec : Spec S) (f : Step S C) => forall (s : S), spec s (post S C f s)
+def LowerBound : forall (A : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> Run A S C -> Spec S -> (S -> C) -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C)
+    (spec : Spec S) (lb : S -> C) =>
+    forall (q : A), Meets S C spec (run q) -> forall (s : S), le (lb s) (cost S C (run q) s)
+def Optimal : forall (A : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> Run A S C -> Spec S -> A -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C)
+    (spec : Spec S) (p : A) =>
+    Both (Meets S C spec (run p)) (LowerBound A S C le run spec (cost S C (run p)))
+theorem optimal_meets : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (run : Run A S C) (spec : Spec S) (p : A),
+    Optimal A S C le run spec p -> Meets S C spec (run p)
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C)
+    (spec : Spec S) (p : A) =>
+    both_left (Meets S C spec (run p)) (LowerBound A S C le run spec (cost S C (run p)))
+theorem lowerBound_of_optimal : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (run : Run A S C) (spec : Spec S) (p : A), Optimal A S C le run spec p ->
+    LowerBound A S C le run spec (cost S C (run p))
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C)
+    (spec : Spec S) (p : A) =>
+    both_right (Meets S C spec (run p)) (LowerBound A S C le run spec (cost S C (run p)))
+
+def pull : forall (S : Type) (T : Type), (T -> S) -> Spec S -> Spec T :=
+  fun (S : Type) (T : Type) (abs : T -> S) (spec : Spec S) (t : T) (u : T) => spec (abs t) (abs u)
+def Onto : forall (S : Type) (T : Type), (T -> S) -> Prop :=
+  fun (S : Type) (T : Type) (abs : T -> S) =>
+    forall (s : S) (Z : Prop), (forall (t : T), Eq S (abs t) s -> Z) -> Z
+def SamePost : forall (S : Type) (T : Type) (C : Type), (T -> S) -> Step T C -> Step S C -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C) =>
+    forall (t : T), Eq S (abs (post T C g t)) (post S C f (abs t))
+def NoMore : forall (S : Type) (T : Type) (C : Type),
+    (C -> C -> Prop) -> (T -> S) -> Step T C -> Step S C -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S) (g : Step T C) (f : Step S C) =>
+    forall (t : T), le (cost S C f (abs t)) (cost T C g t)
+
+# Church existential: the upper program p is chosen once for q, before
+# quantifying over starting states. In particular, p cannot inspect t.
+def Covers : forall (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type),
+    (C -> C -> Prop) -> (T -> S) -> Run A S C -> Run B T C -> Prop :=
+  fun (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type) (le : C -> C -> Prop)
+    (abs : T -> S) (run : Run A S C) (low : Run B T C) => forall (q : B) (Z : Prop),
+    (forall (p : A), SamePost S T C abs (low q) (run p) ->
+      NoMore S T C le abs (low q) (run p) -> Z) -> Z
+def Complete : forall (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type),
+    (C -> C -> Prop) -> (T -> S) -> Run A S C -> Run B T C -> Prop :=
+  fun (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type) (le : C -> C -> Prop)
+    (abs : T -> S) (run : Run A S C) (low : Run B T C) =>
+    Both (Onto S T abs) (Covers A S B T C le abs run low)
+
+theorem not_complete_of_distinguishable : forall (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type)
+    (le : C -> C -> Prop) (abs : T -> S) (run : Run A S C) (low : Run B T C)
+    (q : B) (u : T) (v : T), Eq S (abs u) (abs v) ->
+    (Eq S (abs (post T C (low q) u)) (abs (post T C (low q) v)) -> VoidP) ->
+    Complete A S B T C le abs run low -> VoidP
+  by term fun (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type) (le : C -> C -> Prop)
+    (abs : T -> S) (run : Run A S C) (low : Run B T C) (q : B) (u : T) (v : T)
+    (same : Eq S (abs u) (abs v)) (diff : Eq S (abs (post T C (low q) u)) (abs (post T C (low q) v)) -> VoidP)
+    (hc : Complete A S B T C le abs run low) =>
+    hc VoidP (fun (onto : Onto S T abs) (covers : Covers A S B T C le abs run low) =>
+      covers q VoidP (fun (p : A) (e : SamePost S T C abs (low q) (run p))
+        (h : NoMore S T C le abs (low q) (run p)) =>
+        diff (symm S (abs (post T C (low q) v)) (post S C (run p) (abs v)) (e v)
+          (Eq S (abs (post T C (low q) u)))
+          (same (fun (s : S) => Eq S (abs (post T C (low q) u)) (post S C (run p) s)) (e u)))))
+
+theorem meets_transfer : forall (S : Type) (T : Type) (C : Type) (abs : T -> S)
+    (g : Step T C) (f : Step S C) (spec : Spec S), SamePost S T C abs g f ->
+    Meets S C spec f -> Meets T C (pull S T abs spec) g
+  by term fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C)
+    (spec : Spec S) (h : SamePost S T C abs g f) (m : Meets S C spec f) (t : T) =>
+    symm S (abs (post T C g t)) (post S C f (abs t)) (h t)
+      (spec (abs t)) (m (abs t))
+
+# Lift a correct lower rival through completeness. Onto is used for each
+# abstract start state, not to choose a different program at each state.
+theorem covered_meets : forall (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type)
+    (le : C -> C -> Prop) (abs : T -> S) (run : Run A S C) (low : Run B T C),
+    Complete A S B T C le abs run low -> forall (spec : Spec S) (q : B),
+    Meets T C (pull S T abs spec) (low q) -> forall (Z : Prop),
+    (forall (p : A), Meets S C spec (run p) -> NoMore S T C le abs (low q) (run p) -> Z) -> Z
+  by term fun (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type) (le : C -> C -> Prop)
+    (abs : T -> S) (run : Run A S C) (low : Run B T C) (hc : Complete A S B T C le abs run low)
+    (spec : Spec S) (q : B) (mq : Meets T C (pull S T abs spec) (low q)) (Z : Prop)
+    (k : forall (p : A), Meets S C spec (run p) -> NoMore S T C le abs (low q) (run p) -> Z) =>
+    hc Z (fun (onto : Onto S T abs) (covers : Covers A S B T C le abs run low) =>
+      covers q Z (fun (p : A) (e : SamePost S T C abs (low q) (run p)) =>
+        k p (fun (s : S) => onto s (spec s (post S C (run p) s)) (fun (t : T) (eq : Eq S (abs t) s) =>
+          eq (fun (x : S) => spec x (post S C (run p) x)) (e t (spec (abs t)) (mq t))))))
+
+# The two projections of Refine.Sim suffice for the subject program. The
+# lower-bound direction uses only completeness and order transitivity.
+def SameCost : forall (S : Type) (T : Type) (C : Type), (T -> S) -> Step T C -> Step S C -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C) =>
+    forall (t : T), Eq C (cost T C g t) (cost S C f (abs t))
+theorem lowerBound_transfer : forall (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type)
+    (le : C -> C -> Prop) (abs : T -> S) (run : Run A S C) (low : Run B T C),
+    TransLE C le -> Complete A S B T C le abs run low -> forall (spec : Spec S) (lb : S -> C),
+    LowerBound A S C le run spec lb -> LowerBound B T C le low (pull S T abs spec) (fun (t : T) => lb (abs t))
+  by term fun (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type) (le : C -> C -> Prop)
+    (abs : T -> S) (run : Run A S C) (low : Run B T C) (tr : TransLE C le)
+    (hc : Complete A S B T C le abs run low) (spec : Spec S) (lb : S -> C)
+    (h : LowerBound A S C le run spec lb) (q : B) (mq : Meets T C (pull S T abs spec) (low q)) (t : T) =>
+    covered_meets A S B T C le abs run low hc spec q mq (le (lb (abs t)) (cost T C (low q) t))
+      (fun (p : A) (mp : Meets S C spec (run p)) (b : NoMore S T C le abs (low q) (run p)) =>
+        tr (lb (abs t)) (cost S C (run p) (abs t)) (cost T C (low q) t) (h p mp (abs t)) (b t))
+theorem optimal_transfer : forall (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type)
+    (le : C -> C -> Prop) (abs : T -> S) (run : Run A S C) (low : Run B T C),
+    TransLE C le -> Complete A S B T C le abs run low -> forall (spec : Spec S) (p : A) (q : B),
+    SamePost S T C abs (low q) (run p) -> SameCost S T C abs (low q) (run p) ->
+    Optimal A S C le run spec p -> Optimal B T C le low (pull S T abs spec) q
+  by term fun (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type) (le : C -> C -> Prop)
+    (abs : T -> S) (run : Run A S C) (low : Run B T C) (tr : TransLE C le)
+    (hc : Complete A S B T C le abs run low) (spec : Spec S) (p : A) (q : B)
+    (hp : SamePost S T C abs (low q) (run p)) (he : SameCost S T C abs (low q) (run p))
+    (h : Optimal A S C le run spec p) =>
+    both_intro (Meets T C (pull S T abs spec) (low q))
+      (LowerBound B T C le low (pull S T abs spec) (cost T C (low q)))
+      (meets_transfer S T C abs (low q) (run p) spec hp (optimal_meets A S C le run spec p h))
+      (fun (r : B) (mr : Meets T C (pull S T abs spec) (low r)) (t : T) =>
+        symm C (cost T C (low q) t) (cost S C (run p) (abs t)) (he t)
+          (fun (x : C) => le x (cost T C (low r) t))
+          (lowerBound_transfer A S B T C le abs run low tr hc spec (cost S C (run p))
+            (lowerBound_of_optimal A S C le run spec p h) r mr t))
+
+# Specialize the semantic transfer to Refine.compile_sim's conclusion.
+# Only the compiled subject needs a fold certificate. Completeness still
+# quantifies over every lower program, not only compiler outputs.
+theorem optimal_compile : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (le : C -> C -> Prop) (abs : T -> S) (emit : Prog O S -> Prog L T)
+    (run : Run (Prog O S) S C) (low : Run (Prog L T) T C), TransLE C le ->
+    Compiles O S L T C abs emit run low -> Complete (Prog O S) S (Prog L T) T C le abs run low ->
+    forall (spec : Spec S) (p : Prog O S), FoldRel O S p -> Optimal (Prog O S) S C le run spec p ->
+    Optimal (Prog L T) T C le low (pull S T abs spec) (emit p)
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (le : C -> C -> Prop)
+    (abs : T -> S) (emit : Prog O S -> Prog L T) (run : Run (Prog O S) S C) (low : Run (Prog L T) T C)
+    (tr : TransLE C le) (he : Compiles O S L T C abs emit run low)
+    (hc : Complete (Prog O S) S (Prog L T) T C le abs run low)
+    (spec : Spec S) (p : Prog O S) (hp : FoldRel O S p) =>
+    optimal_transfer (Prog O S) S (Prog L T) T C le abs run low tr hc spec p (emit p)
+      (sim_post S T C abs (low (emit p)) (run p) (he p hp))
+      (sim_cost S T C abs (low (emit p)) (run p) (he p hp))
+
+theorem onto_comp : forall (S : Type) (T : Type) (U : Type) (abs : T -> S) (beta : U -> T),
+    Onto S T abs -> Onto T U beta -> Onto S U (fun (u : U) => abs (beta u))
+  by term fun (S : Type) (T : Type) (U : Type) (abs : T -> S) (beta : U -> T)
+    (a : Onto S T abs) (b : Onto T U beta) (s : S) (Z : Prop)
+    (k : forall (u : U), Eq S (abs (beta u)) s -> Z) =>
+    a s Z (fun (t : T) (e : Eq S (abs t) s) => b t Z (fun (u : U) (d : Eq T (beta u) t) =>
+      k u (trans S (abs (beta u)) (abs t) s (congr T S abs (beta u) t d) e)))
+
+# Pick the two witnesses *before* introducing the starting state u. Neither
+# the upper nor the intermediate program depends on the hidden state.
+theorem covers_comp : forall (A : Type2) (S : Type) (B : Type2) (T : Type) (D : Type2) (U : Type)
+    (C : Type) (le : C -> C -> Prop) (abs : T -> S) (beta : U -> T)
+    (run : Run A S C) (mid : Run B T C) (low : Run D U C), TransLE C le ->
+    Covers A S B T C le abs run mid -> Covers B T D U C le beta mid low ->
+    Covers A S D U C le (fun (u : U) => abs (beta u)) run low
+  by term fun (A : Type2) (S : Type) (B : Type2) (T : Type) (D : Type2) (U : Type)
+    (C : Type) (le : C -> C -> Prop) (abs : T -> S) (beta : U -> T)
+    (run : Run A S C) (mid : Run B T C) (low : Run D U C) (tr : TransLE C le)
+    (a : Covers A S B T C le abs run mid) (b : Covers B T D U C le beta mid low) (r : D) (Z : Prop)
+    (k : forall (p : A), SamePost S U C (fun (u : U) => abs (beta u)) (low r) (run p) ->
+      NoMore S U C le (fun (u : U) => abs (beta u)) (low r) (run p) -> Z) =>
+    b r Z (fun (q : B) (eb : SamePost T U C beta (low r) (mid q))
+      (cb : NoMore T U C le beta (low r) (mid q)) =>
+      a q Z (fun (p : A) (ea : SamePost S T C abs (mid q) (run p))
+        (ca : NoMore S T C le abs (mid q) (run p)) =>
+        k p (fun (u : U) => trans S (abs (beta (post U C (low r) u))) (abs (post T C (mid q) (beta u)))
+          (post S C (run p) (abs (beta u)))
+          (congr T S abs (beta (post U C (low r) u)) (post T C (mid q) (beta u)) (eb u)) (ea (beta u)))
+          (fun (u : U) => tr (cost S C (run p) (abs (beta u))) (cost T C (mid q) (beta u))
+            (cost U C (low r) u) (ca (beta u)) (cb u))))
+
+theorem complete_comp : forall (A : Type2) (S : Type) (B : Type2) (T : Type) (D : Type2) (U : Type)
+    (C : Type) (le : C -> C -> Prop) (abs : T -> S) (beta : U -> T)
+    (run : Run A S C) (mid : Run B T C) (low : Run D U C), TransLE C le ->
+    Complete A S B T C le abs run mid -> Complete B T D U C le beta mid low ->
+    Complete A S D U C le (fun (u : U) => abs (beta u)) run low
+  by term fun (A : Type2) (S : Type) (B : Type2) (T : Type) (D : Type2) (U : Type)
+    (C : Type) (le : C -> C -> Prop) (abs : T -> S) (beta : U -> T)
+    (run : Run A S C) (mid : Run B T C) (low : Run D U C) (tr : TransLE C le)
+    (a : Complete A S B T C le abs run mid) (b : Complete B T D U C le beta mid low)
+    (Z : Prop) (k : Onto S U (fun (u : U) => abs (beta u)) ->
+      Covers A S D U C le (fun (u : U) => abs (beta u)) run low -> Z) =>
+    a Z (fun (oa : Onto S T abs) (ca : Covers A S B T C le abs run mid) =>
+      b Z (fun (ob : Onto T U beta) (cb : Covers B T D U C le beta mid low) =>
+        k (onto_comp S T U abs beta oa ob) (covers_comp A S B T D U C le abs beta run mid low tr ca cb)))
+
+# The concrete layer versions fix Run to Core.exec, keeping both operation
+# interpretations explicit. These definitions are also the Stack indices.
+def CompleteExec : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type),
+    C -> (C -> C -> C) -> (C -> C -> Prop) -> (T -> S) -> (O -> Step S C) -> (L -> Step T C) -> Prop :=
+  fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (abs : T -> S) (upper : O -> Step S C) (lower : L -> Step T C) =>
+    Complete (Prog O S) S (Prog L T) T C le abs (exec O S C zero add upper) (exec L T C zero add lower)
+def OptimalExec : forall (O : Type) (S : Type) (C : Type),
+    C -> (C -> C -> C) -> (C -> C -> Prop) -> (O -> Step S C) -> Spec S -> Prog O S -> Prop :=
+  fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (ops : O -> Step S C) => Optimal (Prog O S) S C le (exec O S C zero add ops)
+
+theorem optimal_impl : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C), TransLE C le ->
+    Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    CompleteExec O S L T C zero add le abs upper lower -> forall (spec : Spec S) (p : Prog O S),
+    FoldRel O S p -> OptimalExec O S C zero add le upper spec p ->
+    OptimalExec L T C zero add le lower (pull S T abs spec) (compile O S L T abs code p)
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) (tr : TransLE C le)
+    (ex : Exact O S L T C abs code upper (exec L T C zero add lower)) =>
+    optimal_compile O S L T C le abs (compile O S L T abs code)
+      (exec O S C zero add upper) (exec L T C zero add lower) tr
+      (compile_sim O S L T C zero add abs code upper lower ex)
+
+# Compose the operation implementations first, then compile the subject
+# once. Exactness of the compiled program is derived, not a premise.
+theorem optimal_on_machine : forall (O : Type) (S : Type) (L : Type) (T : Type) (M : Type) (U : Type)
+    (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
+    (abs : T -> S) (beta : U -> T) (code : O -> Prog L T) (next : L -> Prog M U)
+    (upper : O -> Step S C) (mid : L -> Step T C) (low : M -> Step U C), TransLE C le ->
+    (forall (o : O), FoldRel L T (code o)) -> Exact O S L T C abs code upper (exec L T C zero add mid) ->
+    Exact L T M U C beta next mid (exec M U C zero add low) ->
+    CompleteExec O S L T C zero add le abs upper mid -> CompleteExec L T M U C zero add le beta mid low ->
+    forall (spec : Spec S) (p : Prog O S), FoldRel O S p -> OptimalExec O S C zero add le upper spec p ->
+    OptimalExec M U C zero add le low (pull S U (fun (u : U) => abs (beta u)) spec)
+      (compile O S M U (fun (u : U) => abs (beta u)) (fun (o : O) => compile L T M U beta next (code o)) p)
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (M : Type) (U : Type)
+    (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
+    (abs : T -> S) (beta : U -> T) (code : O -> Prog L T) (next : L -> Prog M U)
+    (upper : O -> Step S C) (mid : L -> Step T C) (low : M -> Step U C) (tr : TransLE C le)
+    (built : forall (o : O), FoldRel L T (code o)) (a : Exact O S L T C abs code upper (exec L T C zero add mid))
+    (b : Exact L T M U C beta next mid (exec M U C zero add low))
+    (ca : CompleteExec O S L T C zero add le abs upper mid) (cb : CompleteExec L T M U C zero add le beta mid low) =>
+    optimal_impl O S M U C zero add le (fun (u : U) => abs (beta u))
+      (fun (o : O) => compile L T M U beta next (code o)) upper low tr
+      (impl_comp O S L T M U C abs beta code (compile L T M U beta next) upper
+        (exec L T C zero add mid) (exec M U C zero add low) built a
+        (compile_sim L T M U C zero add beta next mid low b))
+      (complete_comp (Prog O S) S (Prog L T) T (Prog M U) U C le abs beta
+        (exec O S C zero add upper) (exec L T C zero add mid) (exec M U C zero add low) tr ca cb)
+
+# Monotone improvement. The first transformer is the replacement. Equality
+# of post-states is essential: the price of the suffix can depend on state.
+def ImprovesAt : forall (S : Type) (C : Type), (C -> C -> Prop) -> Step S C -> Step S C -> S -> Prop :=
+  fun (S : Type) (C : Type) (le : C -> C -> Prop) (f : Step S C) (g : Step S C) (s : S) =>
+    Both (Eq S (post S C f s) (post S C g s)) (le (cost S C f s) (cost S C g s))
+def ImprovesStep : forall (S : Type) (C : Type), (C -> C -> Prop) -> Step S C -> Step S C -> Prop :=
+  fun (S : Type) (C : Type) (le : C -> C -> Prop) (f : Step S C) (g : Step S C) =>
+    forall (s : S), ImprovesAt S C le f g s
+def Improves : forall (O : Type) (S : Type) (C : Type),
+    (C -> C -> Prop) -> (O -> Step S C) -> (O -> Step S C) -> Prop :=
+  fun (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop) (fast : O -> Step S C) (old : O -> Step S C) =>
+    forall (o : O), ImprovesStep S C le (fast o) (old o)
+
+theorem skipC_mono : forall (S : Type) (C : Type) (le : C -> C -> Prop) (zero : C),
+    ReflLE C le -> ImprovesStep S C le (skipC S C zero) (skipC S C zero)
+  by term fun (S : Type) (C : Type) (le : C -> C -> Prop) (zero : C) (r : ReflLE C le) (s : S) =>
+    both_intro (Eq S s s) (le zero zero) (refl S s) (r zero)
+
+theorem seqC_mono : forall (S : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C),
+    MonoAdd C le add -> forall (f : Step S C) (g : Step S C) (p : Step S C) (q : Step S C),
+    ImprovesStep S C le f p -> ImprovesStep S C le g q ->
+    ImprovesStep S C le (seqC S C add f g) (seqC S C add p q)
+  by term fun (S : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C) (mono : MonoAdd C le add)
+    (f : Step S C) (g : Step S C) (p : Step S C) (q : Step S C)
+    (a : ImprovesStep S C le f p) (b : ImprovesStep S C le g q) (s : S) (Z : Prop)
+    (k : Eq S (post S C g (post S C f s)) (post S C q (post S C p s)) ->
+      le (add (cost S C f s) (cost S C g (post S C f s)))
+        (add (cost S C p s) (cost S C q (post S C p s))) -> Z) =>
+    a s Z (fun (e : Eq S (post S C f s) (post S C p s)) (h : le (cost S C f s) (cost S C p s)) =>
+      b (post S C f s) Z (fun (d : Eq S (post S C g (post S C f s)) (post S C q (post S C f s)))
+        (j : le (cost S C g (post S C f s)) (cost S C q (post S C f s))) =>
+        k (e (fun (x : S) => Eq S (post S C g (post S C f s)) (post S C q x)) d)
+          (mono (cost S C f s) (cost S C g (post S C f s)) (cost S C p s) (cost S C q (post S C p s)) h
+            (e (fun (x : S) => le (cost S C g (post S C f s)) (cost S C q x)) j))))
+
+theorem iteC_mono : forall (S : Type) (C : Type) (le : C -> C -> Prop) (test : S -> Bool)
+    (f : Step S C) (g : Step S C) (p : Step S C) (q : Step S C), (forall (s : S), IsBool (test s)) ->
+    ImprovesStep S C le f p -> ImprovesStep S C le g q ->
+    ImprovesStep S C le (iteC S C test f g) (iteC S C test p q)
+  by term fun (S : Type) (C : Type) (le : C -> C -> Prop) (test : S -> Bool)
+    (f : Step S C) (g : Step S C) (p : Step S C) (q : Step S C) (ht : forall (s : S), IsBool (test s))
+    (a : ImprovesStep S C le f p) (b : ImprovesStep S C le g q) (s : S) =>
+    ht s (fun (v : Bool) => ImprovesAt S C le (iteC S C (fun (x : S) => v) f g)
+      (iteC S C (fun (x : S) => v) p q) s) (a s) (b s)
+
+theorem iterC_mono : forall (S : Type) (C : Type) (le : C -> C -> Prop) (zero : C) (add : C -> C -> C),
+    ReflLE C le -> MonoAdd C le add -> forall (f : Step S C) (p : Step S C), ImprovesStep S C le f p ->
+    forall (n : Count), IsCount n -> ImprovesStep S C le (iterC S C zero add n f) (iterC S C zero add n p)
+  by term fun (S : Type) (C : Type) (le : C -> C -> Prop) (zero : C) (add : C -> C -> C)
+    (r : ReflLE C le) (mono : MonoAdd C le add) (f : Step S C) (p : Step S C)
+    (h : ImprovesStep S C le f p) (n : Count) (hn : IsCount n) =>
+    hn (fun (m : Count) => ImprovesStep S C le (iterC S C zero add m f) (iterC S C zero add m p))
+      (skipC_mono S C le zero r)
+      (fun (m : Count) => seqC_mono S C le add mono f (iterC S C zero add m f) p (iterC S C zero add m p) h)
+
+theorem exec_mono : forall (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (fast : O -> Step S C) (old : O -> Step S C),
+    ReflLE C le -> MonoAdd C le add -> Improves O S C le fast old -> forall (p : Prog O S), FoldRel O S p ->
+    ImprovesStep S C le (exec O S C zero add fast p) (exec O S C zero add old p)
+  by term fun (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (fast : O -> Step S C) (old : O -> Step S C)
+    (r : ReflLE C le) (mono : MonoAdd C le add) (h : Improves O S C le fast old)
+    (p : Prog O S) (hp : FoldRel O S p) =>
+    hp (Step S C) (Step S C) fast old (skipC S C zero) (skipC S C zero)
+      (seqC S C add) (seqC S C add) (iteC S C) (iteC S C) (iterC S C zero add) (iterC S C zero add)
+      (ImprovesStep S C le) h (skipC_mono S C le zero r) (seqC_mono S C le add mono)
+      (iteC_mono S C le) (iterC_mono S C le zero add r mono)
+
+theorem bound_preserved : forall (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (fast : O -> Step S C) (old : O -> Step S C),
+    ReflLE C le -> TransLE C le -> MonoAdd C le add -> Improves O S C le fast old ->
+    forall (p : Prog O S), FoldRel O S p -> forall (b : S -> C),
+    (forall (s : S), le (cost S C (exec O S C zero add old p) s) (b s)) ->
+    forall (s : S), le (cost S C (exec O S C zero add fast p) s) (b s)
+  by term fun (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (fast : O -> Step S C) (old : O -> Step S C)
+    (r : ReflLE C le) (tr : TransLE C le) (mono : MonoAdd C le add) (h : Improves O S C le fast old)
+    (p : Prog O S) (hp : FoldRel O S p) (b : S -> C)
+    (hb : forall (s : S), le (cost S C (exec O S C zero add old p) s) (b s)) (s : S) =>
+    tr (cost S C (exec O S C zero add fast p) s) (cost S C (exec O S C zero add old p) s) (b s)
+      (both_right (Eq S (post S C (exec O S C zero add fast p) s) (post S C (exec O S C zero add old p) s))
+        (le (cost S C (exec O S C zero add fast p) s) (cost S C (exec O S C zero add old p) s))
+        (exec_mono O S C le zero add fast old r mono h p hp s)) (hb s)
