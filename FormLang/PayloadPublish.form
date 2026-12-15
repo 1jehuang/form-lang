@@ -1,0 +1,74 @@
+import NativeFileProtocol
+
+# Concatenation at an empty header still eta-expands a Church list.
+theorem hPayloadUnit : forall (r : Count) (s : HBytes), HArtifact r s -> HEq (hCat hNil s) s
+  by term fun (r : Count) (s : HBytes) (hs : HArtifact r s) =>
+    hs (fun (t : HBytes) => HEq (hCat hNil t) t) (hRefl hNil)
+      (fun (x : Count) (t : HBytes) (hx : HByte r x) (ih : HEq (hCat hNil t) t) => hRefl (hCons x t))
+theorem hPayloadCat : forall (r : Count) (a : HBytes) (s : HBytes),
+    HArtifact r a -> HArtifact r s -> HArtifact r (hCat a s)
+  by term fun (r : Count) (a : HBytes) (s : HBytes) (ha : HArtifact r a) (hs : HArtifact r s) =>
+    ha (fun (p : HBytes) => HArtifact r (hCat p s))
+      (hSym (hCat hNil s) s (hPayloadUnit r s hs) (HArtifact r) hs)
+      (fun (x : Count) (p : HBytes) => hPush (HByte r) x (hCat p s))
+
+# The reader knows the offset, not the header's contents. Strip one byte
+# from each file per step. Only jointly empty prefixes reach the base case.
+def HPayloadCut : HBytes -> HBytes -> HBytes -> HBytes -> Prop :=
+  fun (s : HBytes) (t : HBytes) (a : HBytes) (b : HBytes) =>
+    EqN (hLen a) (hLen b) -> HEq (hCat a s) (hCat b t) -> HEq s t
+theorem hPayloadCancel : forall (r : Count) (s : HBytes) (t : HBytes), HArtifact r s -> HArtifact r t ->
+    forall (a : HBytes), HArtifact r a -> forall (b : HBytes), HArtifact r b -> HPayloadCut s t a b
+  by term fun (r : Count) (s : HBytes) (t : HBytes) (hs : HArtifact r s) (ht : HArtifact r t) =>
+    hInd (HByte r) (fun (a : HBytes) => forall (b : HBytes), HArtifact r b -> HPayloadCut s t a b)
+      (fun (b : HBytes) (hb : HArtifact r b) => hb (HPayloadCut s t hNil)
+        (fun (n : EqN zeroN zeroN) (e : HEq (hCat hNil s) (hCat hNil t)) =>
+          hPayloadUnit r t ht (HEq s) (hPayloadUnit r s hs (fun (u : HBytes) => HEq u (hCat hNil t)) e))
+        (fun (y : Count) (q : HBytes) (hy : HByte r y) (ih : HPayloadCut s t hNil q)
+          (n : EqN zeroN (succN (hLen q))) => nat_symm zeroN (succN (hLen q)) n NonzeroN hTrue
+            (HEq (hCat hNil s) (hCat (hCons y q) t) -> HEq s t)))
+      (fun (x : Count) (p : HBytes) (hx : HByte r x) (hp : HArtifact r p)
+        (ih : forall (b : HBytes), HArtifact r b -> HPayloadCut s t p b) =>
+        hInd (HByte r) (HPayloadCut s t (hCons x p))
+          (fun (n : EqN (succN (hLen p)) zeroN) => n NonzeroN hTrue
+            (HEq (hCat (hCons x p) s) (hCat hNil t) -> HEq s t))
+          (fun (y : Count) (q : HBytes) (hy : HByte r y) (hq : HArtifact r q)
+            (j : HPayloadCut s t (hCons x p) q) (n : EqN (succN (hLen p)) (succN (hLen q)))
+            (e : HEq (hCat (hCons x p) s) (hCat (hCons y q) t)) =>
+            ih q hq (nat_succ_inj (hLen p) (hLen q) (hIsLen (HByte r) p hp) (hIsLen (HByte r) q hq) n)
+              (hTailInj (HByte r) x y (hCat p s) (hCat q t)
+                (hPayloadCat r p s hp hs) (hPayloadCat r q t hq ht) e)))
+
+# Read from byte offset n through EOF in the actual destination. There is
+# no absent-file case, and no free predicate interpreting the split.
+def HReadPayload : Count -> Count -> HFile -> HBytes -> Prop :=
+  fun (r : Count) (n : Count) (out : HFile) (t : HBytes) =>
+    forall (Z : Prop), (forall (b : HBytes), HArtifact r b -> HArtifact r t ->
+      EqN n (hLen b) -> HFileEq out (hPresent (hCat b t)) -> Z) -> Z
+theorem hReadPayloadEq : forall (r : Count) (a : HBytes) (s : HBytes), HArtifact r a -> HArtifact r s ->
+    forall (t : HBytes), HReadPayload r (hLen a) (hPresent (hCat a s)) t -> HEq s t
+  by term fun (r : Count) (a : HBytes) (s : HBytes) (ha : HArtifact r a) (hs : HArtifact r s)
+    (t : HBytes) (read : HReadPayload r (hLen a) (hPresent (hCat a s)) t) =>
+    read (HEq s t) (fun (b : HBytes) (hb : HArtifact r b) (ht : HArtifact r t) (n : EqN (hLen a) (hLen b))
+      (e : HFileEq (hPresent (hCat a s)) (hPresent (hCat b t))) =>
+      hPayloadCancel r s t hs ht a ha b hb n (hFileInj (hCat a s) (hCat b t) e))
+
+# Supply a read witness as well as uniqueness, so an impossible read cannot
+# discharge a payload obligation vacuously.
+def HPublishedPayload : Count -> HBytes -> HBytes -> (HBytes -> Prop) -> HFile -> Prop :=
+  fun (r : Count) (a : HBytes) (s : HBytes) (P : HBytes -> Prop) (out : HFile) =>
+    forall (Z : Prop), (HFileEq (hPresent (hCat a s)) out -> HReadPayload r (hLen a) out s ->
+      (forall (t : HBytes), HReadPayload r (hLen a) out t -> Both (HEq s t) (P t)) -> Z) -> Z
+theorem hPayloadSelf : forall (r : Count) (a : HBytes) (s : HBytes) (P : HBytes -> Prop),
+    HArtifact r a -> HArtifact r s -> P s -> HPublishedPayload r a s P (hPresent (hCat a s))
+  by term fun (r : Count) (a : HBytes) (s : HBytes) (P : HBytes -> Prop)
+    (ha : HArtifact r a) (hs : HArtifact r s) (fact : P s) (Z : Prop)
+    (k : HFileEq (hPresent (hCat a s)) (hPresent (hCat a s)) -> HReadPayload r (hLen a) (hPresent (hCat a s)) s ->
+      (forall (t : HBytes), HReadPayload r (hLen a) (hPresent (hCat a s)) t -> Both (HEq s t) (P t)) -> Z) =>
+    k (hFileRefl (hPresent (hCat a s)))
+      (fun (Y : Prop) (use : forall (b : HBytes), HArtifact r b -> HArtifact r s ->
+        EqN (hLen a) (hLen b) -> HFileEq (hPresent (hCat a s)) (hPresent (hCat b s)) -> Y) =>
+        use a ha hs (nat_refl (hLen a)) (hFileRefl (hPresent (hCat a s))))
+      (fun (t : HBytes) (read : HReadPayload r (hLen a) (hPresent (hCat a s)) t) =>
+        hReadPayloadEq r a s ha hs t read (fun (u : HBytes) => Both (HEq s u) (P u))
+          (both_intro (HEq s s) (P s) (hRefl s) fact))
