@@ -132,7 +132,7 @@ private theorem end_stable {irq : XSt} (h : Saved irq y false) : Stable y (endSe
 
 /-- All fifteen register pushes hit the primed stack page. The subsequent
 CALL hits that same page just below the frame. -/
-private theorem stable (h : BootCacheWalk.Ready b .a x.m) (r : Retired b x u gf) :
+theorem stable (h : BootCacheWalk.Ready b .a x.m) (r : Retired b x u gf) :
     Stable (sup (primeAD false x)) (atEnd x u gf) := by
   let a := cld (entry x u gf)
   have sp : a.r RSP = 0x10cfc8 := rfl
@@ -205,7 +205,7 @@ theorem pkru (ok : Checks b) (e : Execution b q x scratch mem gf u z out n) :
 hit can fill the latter. Every instruction in this backend preserves CR3
 and can fill the PSC only at the active PCID. -/
 
-private def EmptyPSC (p : Nat) (x : XSt) : Prop :=
+def EmptyPSC (p : Nat) (x : XSt) : Prop :=
   p ≠ pcid x.m ∧ ∀ k key, x.m.psc p k key = none
 
 private theorem EmptyPSC.fill (h : EmptyPSC p x) (va k key : Nat) :
@@ -215,46 +215,48 @@ private theorem EmptyPSC.fill (h : EmptyPSC p x) (va k key : Nat) :
   · exact h.2 k key
   · simp only [h.1,false_and,ite_false,h.2]
 
-private theorem EmptyPSC.step (h : EmptyPSC p x) (i : XInstr) : EmptyPSC p (exec1 i x) := by
+theorem EmptyPSC.step (h : EmptyPSC p x) (i : XInstr) : EmptyPSC p (exec1 i x) := by
   cases i <;> try exact h
   case cmovb => simp only [exec1]; split <;> exact h
   all_goals
     simp only [exec1,x86,X86.step,subLd,subSt]
     split <;> exact ⟨h.1,h.fill _⟩
 
-private theorem EmptyPSC.seq (h : EmptyPSC p x) (is : List XInstr) : EmptyPSC p (execL is x) := by
+theorem EmptyPSC.seq (h : EmptyPSC p x) (is : List XInstr) : EmptyPSC p (execL is x) := by
   induction is generalizing x with
   | nil => exact h
   | cons i is ih => exact ih (h.step i)
 
-private theorem EmptyPSC.run (h : EmptyPSC p x) {prog : List XInstr} {i j : Int}
+theorem EmptyPSC.run (h : EmptyPSC p x) {prog : List XInstr} {i j : Int}
     (path : XSteps prog i x j y n) : EmptyPSC p y := by
   induction path with
   | refl => exact h
   | step _ _ _ ih => exact ih (h.step _)
 
-private theorem EmptyPSC.call (h : EmptyPSC p x) (ra : Nat) :
+theorem EmptyPSC.call (h : EmptyPSC p x) (ra : Nat) :
     EmptyPSC p (BootCallSite.call x ra) :=
   (show EmptyPSC p (x.set 0 ra) from h).step (.push 0)
 
-private theorem EmptyPSC.afterCall (h : EmptyPSC p x) :
+theorem EmptyPSC.afterCall (h : EmptyPSC p x) :
     EmptyPSC p (ServicePilotCallWarm.post x) :=
   (show EmptyPSC p ((prime x).set 0 0x200005) from h).step (.push 0)
 
 private theorem EmptyPSC.endService (h : EmptyPSC p x) : EmptyPSC p (endService x) :=
   (show EmptyPSC p (x.set 3 (x.m.mem current)) from h).call 0x100307
 
-private theorem callee_empty (e : Execution b q x scratch mem gf u z out n)
-    (p : Nat) (ne : p ≠ 0) : EmptyPSC p (callee b mem u z gf) := by
+private theorem trace_empty (e : Execution b q x scratch mem gf u z out n)
+    (p : Nat) (ne : p ≠ 0) : EmptyPSC p z := by
   have cold : EmptyPSC p (guest b x u) :=
     ⟨by rw [guest_pcid e]; exact ne, fun k key => by rw [e.start.entry.hp]⟩
-  have user := cold.afterCall.run e.run.path
+  exact cold.afterCall.run e.run.path
+
+private theorem callee_empty (user : EmptyPSC p z) : EmptyPSC p (callee b mem u z gf) := by
   have irq : EmptyPSC p (cld (entry (leave z) (ServicePilotRetirement.saved b mem u z) gf)) := user
   exact (irq.seq (regs.map .push)).endService
 
 theorem callee_psc (e : Execution b q x scratch mem gf u z out n)
     (p : Nat) (ne : p ≠ 0) (k key : Nat) : (callee b mem u z gf).m.psc p k key = none :=
-  (callee_empty e p ne).2 k key
+  (show EmptyPSC p (callee b mem u z gf) from callee_empty (trace_empty e p ne)).2 k key
 
 private theorem EmptyPSC.fills (h : EmptyPSC p x) (pages : List Nat) :
     EmptyPSC p (ServicePilotResetHits.fills x pages) := by
@@ -276,15 +278,26 @@ private theorem EmptyPSC.finish (h : EmptyPSC p x) {target : Nat}
     exact (prep.seq (ServicePilotReturn.order.map .pop)).leave
   · cases done
 
+/-- An inactive empty PSC survives interrupt entry, reset and caller restoration. -/
+theorem psc_at {b mem v z gf out} {p targetPC : Nat} (h : EmptyPSC p z)
+    (target : ∃ w, XSteps Scrub.reset 0 (ServicePilotReset.enter
+      (ServicePilotResetHits.prime (callee b mem v z gf))) 28 w 11283 ∧
+      ServicePilotReturn.finish b w = some (targetPC,out)) : EmptyPSC p out := by
+  have a : EmptyPSC p (callee b mem v z gf) := callee_empty h
+  have r := a.fills (ServicePilotResetHits.pages (callee b mem v z gf))
+  obtain ⟨w,path,done⟩ := target
+  exact (r.enter.run path).finish done
+
 /-- The reset path, including its final POPs, sees the retained PSC. There
 is no premise about the cache at the reset RET or the caller's return. -/
 theorem psc (e : Execution b q x scratch mem gf u z out n)
     (p : Nat) (ne : p ≠ 0) (k key : Nat) : out.m.psc p k key = none := by
-  have a := callee_empty e p ne
-  have r := a.fills (ServicePilotResetHits.pages (callee b mem u z gf))
-  obtain ⟨w,path,done⟩ := e.target
-  exact ((r.enter.run path).finish done).2 k key
+  exact (psc_at (trace_empty e p ne) e.target).2 k key
 
+#print axioms stable
+#print axioms EmptyPSC.afterCall
+#print axioms EmptyPSC.run
+#print axioms psc_at
 #print axioms no_global
 #print axioms xmiss_inactive
 #print axioms guest_pcid
