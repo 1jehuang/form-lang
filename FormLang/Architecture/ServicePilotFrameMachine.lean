@@ -81,6 +81,24 @@ private theorem reg_mem (r : Nat) (lo : r < 16) (ne : r ≠ RSP) : r ∈ regs :=
 
 variable {b : ByteArray} {x : XSt} {q : Request} {u : Sys.X86Trap.St}
 
+/-- The live record is exact. The tables retain hardware A/D bits instead
+of having to be identical to the file every time the supervisor returns. -/
+structure Source (b : ByteArray) (x : XSt) : Prop where
+  entries : ServicePilotTableBridge.ByteTables b x.m.mem
+  root : x.m.mem (token false + 8) = Sys.KBootPages.jobCR3 b .a
+
+theorem Source.loaded (l : ServicePilotOnly.Loaded b x) : Source b x :=
+  ⟨ServicePilotOnly.byteTables l, l.2.trans (ServicePilotIretLink.record_root b)⟩
+
+theorem Source.transport {y : XSt} (l : Source b x)
+    (keep : ∀ a, ServicePilotTableRun.Cell a → y.m.mem a = x.m.mem a)
+    (root : y.m.mem (token false+8) = x.m.mem (token false+8)) : Source b y :=
+  ⟨ServicePilotTableRun.transport l.entries keep, root.trans l.root⟩
+
+theorem Source.frame_record (l : Source b x) (q : Request) (small : q.count ≤ 256) :
+    (build x q).m.mem (token false+8) = Sys.KBootPages.jobCR3 b .a :=
+  (ServicePilotRecordLink.build_record x q small false).trans l.root
+
 private theorem registers (b : ByteArray) (x : XSt) (h : Initial q u) :
     let raw := (build x q).m.mem
     (user b x q u).m.reg =
@@ -103,7 +121,7 @@ private theorem registers (b : ByteArray) (x : XSt) (h : Initial q u) :
 
 /-- The decoded MOV CR3 and IRET, plus the POPs, reach precisely the guest
 machine once RSP is taken from the IRET result rather than the POP register file. -/
-theorem path (ok : ServicePilotOnly.check b) (l : ServicePilotOnly.Loaded b x)
+theorem path_live (ok : ServicePilotOnly.check b) (l : Source b x)
     (small : q.count ≤ 256) (h : Initial q u) :
     let raw := (build x q).m.mem
     ∃ s, restorePath b raw (supervisor raw) = some (s, ⟨u.rip, u.cs, u.rflags, 8*u.rsp, u.ss⟩) ∧
@@ -111,20 +129,28 @@ theorem path (ok : ServicePilotOnly.check b) (l : ServicePilotOnly.Loaded b x)
       (user b x q u).m = {s with reg := upd s.reg RSP (8*u.rsp)} := by
   intro raw
   let k := supervisor raw
-  have record := ServicePilotOnly.frame_record l q small
+  have record := l.frame_record q small
   have slot := fun i (_ : 17 ≤ i) (hi : i < 22) => slots x q i hi
   have cs : word q 18 % 4 = 3 := by simp [word]
   have run : supervisorPath b raw k = some (entered b raw, ⟨u.rip, u.cs, u.rflags, 8*u.rsp, u.ss⟩) := by
     rw [h.ip, h.cs, h.flags, h.stack, h.ss]
     exact ServicePilotOnly.path_raw ok raw k (word q) record slot cs
   obtain ⟨s, v, eq, rd, cr, _⟩ := ServicePilotOnly.path_ready ok raw k (word q) record slot cs
-    (tables (ServicePilotOnly.frame_tables l q small)) (fun _ _ hit => nomatch hit)
+    (tables (ServicePilotRecordLink.build_tables x q small l.entries)) (fun _ _ hit => nomatch hit)
   rw [run] at eq
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eq.symm)
   let f := popAt raw (frame false) regs.reverse 0 (entered b raw).reg
   refine ⟨{entered b raw with reg := f}, ?_, ready_withReg rd f, cr, ?_⟩
   · rw [restorePath, run]; rfl
   · exact congrArg (fun g => {entered b raw with reg := g}) (registers b x h)
+
+theorem path (ok : ServicePilotOnly.check b) (l : ServicePilotOnly.Loaded b x)
+    (small : q.count ≤ 256) (h : Initial q u) :
+    let raw := (build x q).m.mem
+    ∃ s, restorePath b raw (supervisor raw) = some (s, ⟨u.rip, u.cs, u.rflags, 8*u.rsp, u.ss⟩) ∧
+      Ready b .a s ∧ s.cr3 = Sys.KBootPages.jobCR3 b .a ∧
+      (user b x q u).m = {s with reg := upd s.reg RSP (8*u.rsp)} :=
+  path_live ok (.loaded l) small h
 
 private theorem fits (b : ByteArray) (x : XSt) (small : q.count ≤ 256) (tag : q.tag ≤ 255)
     (h : Initial q u) (r : Nat) : (user b x q u).r r < W := by
@@ -137,9 +163,9 @@ private theorem fits (b : ByteArray) (x : XSt) (small : q.count ≤ 256) (tag : 
   · simp [user, XSt.r, lo]
 
 /-- The prepared pre-CALL machine needs no separate readiness or cache premise. -/
-theorem prepare (ok : ServicePilotOnly.check b) (l : ServicePilotOnly.Loaded b x)
+theorem prepare_live (ok : ServicePilotOnly.check b) (l : Source b x)
     (small : q.count ≤ 256) (tag : q.tag ≤ 255) (h : Initial q u) : Prepared b x q u := by
-  obtain ⟨s, _, rd, cr, eq⟩ := path ok l small h
+  obtain ⟨s, _, rd, cr, eq⟩ := path_live ok l small h
   obtain ⟨ht, hp⟩ := cold b (build x q).m.mem
   obtain ⟨arg, addr, len, gas, sp, df, data⟩ := h.project x small
   have ptr : (Guest.Shim.resume (build x q) u).r 6 = Placement.dataVA .a / 8 := by
@@ -151,7 +177,7 @@ theorem prepare (ok : ServicePilotOnly.check b) (l : ServicePilotOnly.Loaded b x
   · intro j hj
     rw [off (0x107000 + 8*j) (by unfold Masked; omega)]
     exact data j (by rw [len]; exact hj)
-  · rw [off (token false + 8) (by decide), ServicePilotOnly.frame_record l q small, eq]
+  · rw [off (token false + 8) (by decide), l.frame_record q small, eq]
     exact cr.symm
   · rw [off (token false + 16) (by decide)]
     exact ServicePilotRecordLink.build_frame x q small (token false + 16) (by decide)
@@ -159,6 +185,12 @@ theorem prepare (ok : ServicePilotOnly.check b) (l : ServicePilotOnly.Loaded b x
     rw [off a (by unfold Masked; omega)]
     exact ServicePilotFrame.controller x q small a lo
 
+theorem prepare (ok : ServicePilotOnly.check b) (l : ServicePilotOnly.Loaded b x)
+    (small : q.count ≤ 256) (tag : q.tag ≤ 255) (h : Initial q u) : Prepared b x q u :=
+  prepare_live ok (.loaded l) small tag h
+
+#print axioms path_live
+#print axioms prepare_live
 #print axioms path
 #print axioms prepare
 

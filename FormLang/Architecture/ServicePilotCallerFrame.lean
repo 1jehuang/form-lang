@@ -59,6 +59,8 @@ structure Saved (x : XSt) : Prop where
   args : ∀ r, r ≠ RSP → (before x).r r = x.r r
   above : ∀ a, x.r RSP ≤ a → (before x).m.mem a = x.m.mem a
   controller : ∀ a, 0x11b020 ≤ a → (before x).m.mem a = x.m.mem a
+  below : ∀ a, a ≤ 0x117000 → a ≠ 0x109028 → a ≠ 0x109000 → (before x).m.mem a = x.m.mem a
+  counter : (before x).m.mem 0x117018 = x.m.mem 0x117018
   vector : (before x).m.mem 0x117000 = x.m.mem 0x117000
   peer : (before x).m.mem (BootPair.token false + 16) = x.m.mem (BootPair.token false + 16)
   loaded : ∀ {b}, ServicePilotOnly.Loaded b x → ServicePilotOnly.Loaded b (before x)
@@ -132,6 +134,7 @@ theorem saves {b : ByteArray} {x : XSt} (ok : ServicePilotEnter.check b) (s : St
     (above a (by omega)).trans (keep a (.inr hi))
   refine ⟨pos.trans sp, by rw [pos, sp]; exact room, by rw [pos, sp]; omega,
     by rw [pos, sp]; omega, ?_, ?_, ?_, top, fun a lo => top a (by omega),
+    below, (same _ (by decide) (by decide) (by decide)).trans (keep _ (.inl (by omega))),
     below _ (by decide) (by decide) (by decide), below _ (by decide) (by decide) (by decide),
     fun l => loaded_of below l, by rw [writes]; rfl, by rw [writes]; rfl⟩
   · intro k hk

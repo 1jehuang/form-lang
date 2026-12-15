@@ -22,13 +22,13 @@ open ServicePilotFrame (DeviceAt arena build Initial)
 open ServicePilotEnter (request code guardPC)
 open ServicePilotCallerFrame (Stack Saved before prologue publish)
 open ServicePilotReset (suspended)
-open ServicePilotFrameMachine (user Prepared)
+open ServicePilotFrameMachine (user Prepared Source)
 open ServicePilotRetirement (Checks Completed callee)
 open Guest.Low.Wrapper (response)
 open ServicePilotWitnessElf (pilot)
 
 structure Input (b : ByteArray) (q : Request) (x : XSt) : Prop where
-  loaded : ServicePilotOnly.Loaded b x
+  loaded : Source b x
   peer : x.m.mem (token false + 16) = token true
   vector : x.m.mem 0x117000 = 129
   stack : Stack x
@@ -99,6 +99,12 @@ private theorem context (h : Input b q x) (s : Saved x) (p : Prepared b (before 
     (p.controller _ (by decide)).trans (s.vector.trans h.vector),
     by rw [ptr]; exact s.room, by rw [ptr]; exact s.limit, by rw [ptr]; exact s.align⟩
 
+theorem Input.saved_source (h : Input b q x) (s : Saved x) : Source b (before x) := by
+  refine h.loaded.transport ?_ (s.below _ (by decide) (by decide) (by decide))
+  intro a cell
+  have := ServicePilotTableRun.cell_range cell
+  exact s.below a (by omega) (by omega) (by omega)
+
 theorem start (ok : Checks b) (h : Input b q x) (scratch : St) :
     ∃ u, Started b q x scratch u := by
   have en := ServicePilotOnly.enter ok.image
@@ -107,7 +113,7 @@ theorem start (ok : Checks b) (h : Input b q x) (scratch : St) :
     ⟨beq_iff_eq.mpr (ServicePilotOnly.resume ok.image), beq_iff_eq.mpr (ServicePilotOnly.restore ok.image)⟩
   obtain ⟨u,restore,initial⟩ := ServicePilotRestore.returns site (before x) (request x) scratch
     (ServicePilotEnter.selected en x).2
-  have p := ServicePilotFrameMachine.prepare ok.image (s.loaded h.loaded) h.small' h.tag initial
+  have p := ServicePilotFrameMachine.prepare_live ok.image (h.saved_source s) h.small' h.tag initial
   exact ⟨u,h.pass ok,s,ServicePilotCallerFrame.commute en x _ h.small' h.source,
     fun a lo hi => (ServicePilotFrame.staged _ _ h.small' h.source a lo hi).1,ok.resume,
     restore,initial,initial.ip.trans h.ip,p,ingress h s p,context h s p⟩
@@ -194,7 +200,7 @@ private theorem ofCaller {dt sp ret : Nat}
     (lo : 0x117020+112 ≤ sp) (hi : sp+8 ≤ 0x11b020) (align : sp % 16 = 8) :
     Input pilot q x := by
   have stack : Stack x := ⟨by rw [a.sp]; omega, by rw [a.sp]; exact hi, by rw [a.sp]; exact align⟩
-  exact ⟨a.loaded,a.peer,a.vector,stack,small,a.arg,a.len,a.gas,.inr ⟨dt,dev,a.ptr⟩,a.payload⟩
+  exact ⟨.loaded a.loaded,a.peer,a.vector,stack,small,a.arg,a.len,a.gas,.inr ⟨dt,dev,a.ptr⟩,a.payload⟩
 
 /-- Concrete non-vacuity for all bounded inputs. The only source of tables,
 peer links and executable bytes is the actual loaded pilot. The caller and
