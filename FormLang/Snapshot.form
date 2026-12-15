@@ -1,0 +1,73 @@
+import MemoryIsaLaws
+
+# A cache hit must name the very value stored at the entry.
+def SnapCoherent : Count -> Count -> MiState -> Prop := fun (pt : Count) (p : Count) (s : MiState) =>
+  forall (Z : Prop), (miT s p zeroN -> Z) ->
+    (forall (v : Count), miM s (addN pt p) v -> miT s p (succN v) -> Z) -> Z
+def SnapSpec : Count -> Count -> MiState -> Prop := fun (pt : Count) (p : Count) (s : MiState) =>
+  Both (miM s (addN pt p) w1) (SnapCoherent pt p s)
+def SnapMeets : Count -> Count -> MiProg -> Prop := fun (pt : Count) (p : Count) (q : MiProg) =>
+  forall (s : MiState), MiValid s -> q s (fun (t : MiState) (c : Vec) => SnapSpec pt p t)
+def SnapNeeded : Count -> Count -> MiState -> Prop := fun (pt : Count) (p : Count) (s : MiState) =>
+  forall (Z : Prop), (forall (v : Count), ResultW (miM s (addN pt p)) v -> (EqN v w1 -> VoidP) ->
+    ResultW (miT s p) (succN v) -> Z) -> Z
+
+def snapSetup : Count -> Count -> MiProg := fun (pt : Count) (p : Count) =>
+  miSeq (miLi w1 (addN pt p)) (miLi w2 w1)
+def snapReady : Count -> Count -> MiState -> MiState := fun (pt : Count) (p : Count) (s : MiState) =>
+  miSet (miSet s w1 (EqN (addN pt p))) w2 (EqN w1)
+def snapMark : Count -> Count -> MiProg := fun (pt : Count) (p : Count) =>
+  miSeq (snapSetup pt p) (miStore pt w1 w2)
+def snapMarked : Count -> Count -> MiState -> MiState := fun (pt : Count) (p : Count) (s : MiState) =>
+  miPut w1 w2 (snapReady pt p s)
+def snapshot : Count -> Count -> MiProg := fun (pt : Count) (p : Count) => miSeq (snapMark pt p) miFence
+def snapPost : Count -> Count -> MiState -> MiState := fun (pt : Count) (p : Count) (s : MiState) =>
+  miState (miX (snapMarked pt p s)) (miM (snapMarked pt p s)) miEmpty
+def snapW : Vec := cv w1 w1 zeroN w1 zeroN
+def snapCost : Vec := addV (addV (addV aluC aluC) snapW) fenceC
+theorem snap_built : forall (pt : Count) (p : Count), IsCount pt -> IsCount p -> MiBuilt pt (snapshot pt p)
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) (P : MiProg -> Prop)
+    (ops : MiOps pt P) (z : P miSkip) (seqP : forall (a : MiProg) (b : MiProg), P a -> P b -> P (miSeq a b))
+    (br : forall (g : MiState -> Prop) (a : MiProg) (b : MiProg), MiGuard g -> P a -> P b -> P (miIf g a b))
+    (repP : forall (n : Day) (a : MiProg), IsDay n -> P a -> P (miRep n a)) => ops (P (snapshot pt p))
+    (fun (imm : forall (r : Count) (v : Count), IsCount r -> IsCount v -> P (miLi r v))
+      (inc : forall (r : Count) (a : Count) (v : Count), IsCount r -> IsCount a -> IsCount v -> P (miAdd r a v))
+      (get : forall (r : Count) (a : Count), IsCount r -> IsCount a -> P (miLoad r a))
+      (put : forall (a : Count) (b : Count), IsCount a -> IsCount b -> P (miStore pt a b)) (flush : P miFence) =>
+      seqP (snapMark pt p) miFence (seqP (snapSetup pt p) (miStore pt w1 w2)
+        (seqP (miLi w1 (addN pt p)) (miLi w2 w1) (imm w1 (addN pt p) is_one (is_add pt p hp hi))
+          (imm w2 w1 is_two is_one)) (put w1 w2 is_one is_two)) flush)
+theorem snap_addr : forall (pt : Count) (p : Count) (s : MiState), miX (snapReady pt p s) w1 (addN pt p)
+  by term fun (pt : Count) (p : Count) (s : MiState) => mi_get (miX (snapReady pt p s) w1) (addN pt p)
+    (mi_miss (miX (miSet s w1 (EqN (addN pt p)))) (EqN w2) (EqN w1) w1 (addN pt p)
+      (fun (e : EqN w2 w1) => mi_one_ne (nat_succ_inj w1 zeroN is_one is_zero e))
+      (mi_hit (miX s) (EqN w1) (EqN (addN pt p)) w1 (addN pt p) (nat_refl w1) (result_single (addN pt p))))
+theorem snap_written : forall (pt : Count) (p : Count) (s : MiState), ResultW (miM (snapMarked pt p s) (addN pt p)) w1
+  by term fun (pt : Count) (p : Count) (s : MiState) =>
+    mi_hit (miM s) (miX (snapReady pt p s) w1) (miX (snapReady pt p s) w2) (addN pt p) w1 (snap_addr pt p s)
+      (mi_hit (miX (miSet s w1 (EqN (addN pt p)))) (EqN w2) (EqN w1) w2 w1 (nat_refl w2) (result_single w1))
+theorem snap_mark : forall (pt : Count) (p : Count) (s : MiState), IsCount pt -> IsCount p ->
+    MiExact (snapMark pt p) s (snapMarked pt p s) (addV (addV aluC aluC) snapW)
+  by term fun (pt : Count) (p : Count) (s : MiState) (hp : IsCount pt) (hi : IsCount p) =>
+    mi_seq (snapSetup pt p) (miStore pt w1 w2) s (snapReady pt p s) (snapMarked pt p s) (addV aluC aluC) snapW
+      (mi_ret (snapReady pt p s) (addV aluC aluC))
+      (mi_yes (fun (t : MiState) => MiHigh pt (miX t w1)) (miStoreC w1 w2 w1) (miStoreC w1 w2 zeroN)
+        (snapReady pt p s) (snapMarked pt p s) snapW
+        (fun (Z : Prop) (k : forall (i : Count), LeN pt i -> miX (snapReady pt p s) w1 i -> Z) =>
+          k (addN pt p) (nat_le_add_right pt p hp hi) (snap_addr pt p s)) (mi_ret (snapMarked pt p s) snapW))
+theorem snap_exact : forall (pt : Count) (p : Count) (s : MiState), IsCount pt -> IsCount p ->
+    MiExact (snapshot pt p) s (snapPost pt p s) snapCost
+  by term fun (pt : Count) (p : Count) (s : MiState) (hp : IsCount pt) (hi : IsCount p) =>
+    mi_seq (snapMark pt p) miFence s (snapMarked pt p s) (snapPost pt p s) (addV (addV aluC aluC) snapW) fenceC
+      (snap_mark pt p s hp hi) (mi_ret (snapPost pt p s) fenceC)
+theorem snap_meets : forall (pt : Count) (p : Count), IsCount pt -> IsCount p -> SnapMeets pt p (snapshot pt p)
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) (s : MiState) (hs : MiValid s) =>
+    mi_in (snapshot pt p) s (snapPost pt p s) snapCost (snap_exact pt p s hp hi)
+      (fun (t : MiState) (c : Vec) => SnapSpec pt p t)
+      (both_intro (miM (snapPost pt p s) (addN pt p) w1) (SnapCoherent pt p (snapPost pt p s))
+        (mi_get (miM (snapMarked pt p s) (addN pt p)) w1 (snap_written pt p s))
+        (fun (Z : Prop) (n : miEmpty p zeroN -> Z)
+          (y : forall (v : Count), miM (snapPost pt p s) (addN pt p) v -> miEmpty p (succN v) -> Z) => n (nat_refl zeroN)))
+theorem snap_cost : forall (r : Resource), MiRes r -> EqN (snapCost r) (cv w4 w1 zeroN w1 w1 r)
+  by term fun (r : Resource) (h : MiRes r) => h (fun (i : Resource) => EqN (snapCost i) (cv w4 w1 zeroN w1 w1 i))
+    (nat_refl w4) (nat_refl w1) (nat_refl zeroN) (nat_refl w1) (nat_refl w1)
