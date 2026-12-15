@@ -1,0 +1,73 @@
+import SysImage
+
+# External framing is separate from Front.lexGo. NUL marks the end of
+# the memory input and does not belong to the payload. The cap counts
+# payload bytes, excluding the terminator.
+def sysByteCap : Count := powI w8
+def SysByteOK : Count -> Prop := fun (c : Count) => Both (LtN zeroN c) (LtN c sysByteCap)
+def SysBytes : SysSource -> Prop := fun (s : SysSource) => s (SysText -> Prop)
+  (fun (t : SysText) => SysPass)
+  (fun (c : Count) (f : SysText -> Prop) (t : SysText) => Both (SysByteOK c) (f t)) sysEof
+def SysAdmit : Count -> SysSource -> Prop := fun (q : Count) (s : SysSource) =>
+  Both (SysBytes s) (Both (SysShort s) (SysChecked q s))
+
+theorem sys_dec_le : forall (a : Count) (b : Count), IsCount a -> IsCount b -> SysDec (LeN a b)
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) (Z : Prop)
+    (yes : LeN a b -> Z) (no : (LeN a b -> VoidP) -> Z) => sys_order a b ha hb Z yes
+      (fun (l : LtN b a) => no (fun (h : LeN a b) => nat_not_lt_of_ge a b ha h l))
+theorem sys_byte_cap : IsCount sysByteCap by term pow_count w8 sys_nat8
+theorem sys_dec_bytes : forall (s : SysSource), SysCodes s -> SysDec (SysBytes s)
+  by term fun (s : SysSource) (hs : SysCodes s) => hs (fun (u : SysSource) => SysDec (SysBytes u))
+    (sys_yes SysPass SysPass sys_pass)
+    (fun (c : Count) (t : SysSource) (hc : IsCount c) => sys_dec_both (SysByteOK c) (SysBytes t)
+      (sys_dec_both (LtN zeroN c) (LtN c sysByteCap)
+        (sys_dec_le w1 c sys_nat1 hc) (sys_dec_le (succN c) sysByteCap (is_succ c hc) sys_byte_cap)))
+theorem sys_size_le : forall (s : SysSource) (n : Count), PowTwo sys17 n -> SysShort s -> LeN (sysSize s) n
+  by term fun (s : SysSource) (n : Count) (hn : PowTwo sys17 n) (h : SysShort s) =>
+    h (LeN (sysSize s) n) (fun (m : Count) (hm : PowTwo sys17 m) =>
+      sys_pow_unique sys17 m n sys_nat17 hm hn (LeN (sysSize s)))
+theorem sys_max_exists : IsCount sys17 -> forall (Z : Prop), (forall (n : Count), PowTwo sys17 n -> Z) -> Z
+  by term fun (h : IsCount sys17) (Z : Prop) (c : forall (n : Count), PowTwo sys17 n -> Z) =>
+    h (fun (k : Count) => forall (X : Prop), (forall (n : Count), PowTwo k n -> X) -> X)
+      (fun (X : Prop) (f : forall (n : Count), PowTwo zeroN n -> X) =>
+        f w1 (fun (P : Count -> Word) (z : P zeroN w1)
+          (step : forall (m : Count) (x : Count), P m x -> P (succN m) (addN x x)) => z))
+      (fun (k : Count) (ih : forall (X : Prop), (forall (n : Count), PowTwo k n -> X) -> X)
+        (X : Prop) (f : forall (n : Count), PowTwo (succN k) n -> X) =>
+        ih X (fun (n : Count) (p : PowTwo k n) => f (addN n n) (sys_pow_step k n p))) Z c
+theorem sys_dec_short : forall (s : SysSource) (n : Count), SysCodes s -> PowTwo sys17 n -> SysDec (SysShort s)
+  by term fun (s : SysSource) (n : Count) (hs : SysCodes s) (hn : PowTwo sys17 n) (Z : Prop)
+    (yes : SysShort s -> Z) (no : (SysShort s -> VoidP) -> Z) =>
+    sys_growth sys17 n hn Z (fun (u : PowTwo sys17 n) (k : IsCount sys17) (h : IsCount n)
+      (pos : LtN zeroN n) (g : SysGrowth sys17 n) => sys_dec_le (sysSize s) n (sys_size s hs) h Z
+        (fun (l : LeN (sysSize s) n) => yes (fun (X : Prop)
+          (f : forall (m : Count), PowTwo sys17 m -> LeN (sysSize s) m -> X) => f n hn l))
+        (fun (bad : LeN (sysSize s) n -> VoidP) => no (fun (w : SysShort s) => bad (sys_size_le s n hn w))))
+theorem sys_dec_admit : forall (q : Count) (n : Count) (s : SysSource),
+    SysThreshold q -> PowTwo sys17 n -> SysCodes s -> SysDec (SysAdmit q s)
+  by term fun (q : Count) (n : Count) (s : SysSource) (hq : SysThreshold q) (hn : PowTwo sys17 n) (hs : SysCodes s) =>
+    sys_dec_both (SysBytes s) (Both (SysShort s) (SysChecked q s)) (sys_dec_bytes s hs)
+      (sys_dec_both (SysShort s) (SysChecked q s) (sys_dec_short s n hs hn) (sys_dec_source q s hq hs))
+
+theorem sys_nul_reject : forall (q : Count) (s : SysSource), SysAdmit q (sysByte zeroN s) -> VoidP
+  by term fun (q : Count) (s : SysSource) (h : SysAdmit q (sysByte zeroN s)) =>
+    nat_not_succ_le_zero zeroN (both_left (LtN zeroN zeroN) (LtN zeroN sysByteCap)
+      (both_left (SysByteOK zeroN) (SysBytes s) (both_left (SysBytes (sysByte zeroN s))
+        (Both (SysShort (sysByte zeroN s)) (SysChecked q (sysByte zeroN s))) h)))
+theorem sys_long_reject : forall (q : Count) (s : SysSource) (n : Count), PowTwo sys17 n ->
+    LtN n (sysSize s) -> SysAdmit q s -> VoidP
+  by term fun (q : Count) (s : SysSource) (n : Count) (hn : PowTwo sys17 n) (l : LtN n (sysSize s))
+    (h : SysAdmit q s) => sys_growth sys17 n hn VoidP (fun (u : PowTwo sys17 n) (k : IsCount sys17)
+      (v : IsCount n) (pos : LtN zeroN n) (g : SysGrowth sys17 n) =>
+      nat_lt_irrefl n v (nat_le_trans (succN n) (sysSize s) n l (sys_size_le s n hn
+        (both_left (SysShort s) (SysChecked q s) (both_right (SysBytes s) (Both (SysShort s) (SysChecked q s)) h)))))
+
+# Byte and size checks are additional to the unbounded syntax theorem.
+# The image result now requires only the combined admission witness.
+theorem sys_admitted_image : forall (q : Count) (s : SysSource), SysThreshold q -> SysCodes s -> SysAdmit q s ->
+    forall (Z : Prop), (forall (a : Stmt), SysParseText s a -> SysBounds a (sysSize s) ->
+      SysWords (ser a) -> SysWords (assemble (compileStmt a)) -> Z) -> Z
+  by term fun (q : Count) (s : SysSource) (hq : SysThreshold q) (hs : SysCodes s) (ok : SysAdmit q s) =>
+    sys_checked_image q s hq hs
+      (both_right (SysShort s) (SysChecked q s) (both_right (SysBytes s) (Both (SysShort s) (SysChecked q s)) ok))
+      (both_left (SysShort s) (SysChecked q s) (both_right (SysBytes s) (Both (SysShort s) (SysChecked q s)) ok))
