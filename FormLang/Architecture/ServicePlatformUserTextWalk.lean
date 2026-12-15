@@ -9,7 +9,11 @@ def postAt (m : Bytes) (t : Tenant) (i : Nat) : Bytes :=
   access (access (access (access m b) (b+4096)) (b+8192+8)) (b+12288+8*i)
 
 /-- Accessed-bit writes for the shared text page. -/
-def post (m : Bytes) (t : Tenant) : Bytes := postAt m t 0
+def post (m : Bytes) (t : Tenant) : Bytes :=
+  let b := root t * 4096
+  access (access (access (access m b) (b+4096)) (b+8192+8)) (b+12288)
+
+theorem text_index (m : Bytes) (t : Tenant) : postAt m t 0 = post m t := rfl
 
 private theorem above (m : Bytes) (a p n : Nat) (lt : p < a) :
     readLE (access m p) a n = readLE m a n := by
@@ -83,7 +87,7 @@ theorem private_walk {m : Bytes} (t : Tenant) (i v : Nat)
 
 theorem text (m : Bytes) (t : Tenant) (a : Nat) (lo : 0x200000 ≤ a) : post m t a = m a := by
   have bound : root t * 4096 + 12288 < 0x200000 := by cases t <;> decide
-  simp only [post,postAt,Nat.mul_zero,Nat.add_zero,access,mark,ite_eq_right (show a ≠ root t * 4096 + 12288 by omega),
+  simp only [post,access,mark,ite_eq_right (show a ≠ root t * 4096 + 12288 by omega),
     ite_eq_right (show a ≠ root t * 4096 + 8192 + 8 by omega),
     ite_eq_right (show a ≠ root t * 4096 + 4096 by omega),ite_eq_right (show a ≠ root t * 4096 by omega)]
 

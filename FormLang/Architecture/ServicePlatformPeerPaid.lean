@@ -10,7 +10,7 @@ open ServicePlatformInitBytes (byte)
 def post (m : Bytes) := ServicePlatformUserTextWalk.post
   (ServicePlatformUserTextWalk.post (ServicePlatformPeerEffect.finalRam m) .b) .b
 
-private theorem frame (m : Bytes) (a : Nat)
+theorem frame (m : Bytes) (a : Nat)
     (away : a < 0x1010c4 ∨ (0x107000 ≤ a ∧ a < 0x10d000) ∨ 0x111000 ≤ a) :
     post m a = m a := by
   have walk (n : Bytes) : ServicePlatformUserTextWalk.post n .b a = n a := by

@@ -14,7 +14,7 @@ open ServicePlatform BootByteWalk Hardware Sys.KBootPages
 variable {initial ram : Bytes}
 
 /-- Allowed words in the second PT_LOAD: all 512 slots of each of its 22 pages. -/
-private theorem physical (h : Handoff initial ram) (f j : Nat)
+theorem physical (h : Handoff initial ram) (f j : Nat)
     (lo : 257 ≤ f) (hi : f < 279) (slot : j < 512) :
     word ram (f*4096 + 8*j) = entry staged f j := by
   have eq := ServiceLoader.cold staged_receipt ram (f*4096 + 8*j) (by omega) (by omega)
