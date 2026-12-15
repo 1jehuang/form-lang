@@ -2,14 +2,15 @@ import FormLang.Architecture.BootInputWitness
 import FormLang.Architecture.ServicePlatformLanding
 import FormLang.Architecture.ServicePlatformInitGuard
 import FormLang.Architecture.ServicePlatformWrapDecode
+import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
 import FormLang.Backend.X64StagedRun
 
 /-!
-Static observation only. From the repository root with the paired template:
+Static checks and projected execution only. From the repository root with the paired template:
   lake build FormLang.Architecture.BootInputWitness FormLang.Backend.X64StagedRun
   lake build FormLang.Architecture.ServicePlatformLanding FormLang.Architecture.BootPortSetup
-  lake build FormLang.Architecture.ServicePlatformInitGuard FormLang.Architecture.ServicePlatformWrapDecode
+  lake build FormLang.Architecture.ServicePlatformInitGuard FormLang.Architecture.ServicePlatformStep
   scripts/check-proof.py scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -138,6 +139,41 @@ private def checkLaunch (b : ByteArray) : IO Unit := do
     throw (IO.userError "accepted start_service without RET")
   IO.println s!"PASS: start_service, {calls.length} CALLs, {tested} mutations, adjacency and truncation"
 
+-- Both the supplied RAM and ServiceLoader.state load the ELF. Rewrite both
+-- to their proved byte maps rather than replaying every write on every read.
+open FormLang.Backend.X64ShippedAccept in
+private def startupInput :
+    {x // ServicePlatformInitInput.input (ServiceLoader.load staged (fun _ => 0)) = x} := by
+  unfold ServicePlatformInitInput.input ServicePlatformCall.after ServicePlatformCall.before ServiceLoader.state
+  rw [funext (ServiceLoader.byte staged_receipt (ServiceLoader.load staged (fun _ => 0))),
+      funext (ServiceLoader.byte staged_receipt (fun _ => 0))]
+  exact ⟨_, rfl⟩
+
+#print axioms startupInput
+#print axioms ServicePlatformStep.step
+
+open ServicePlatformStep in
+private def checkStartup (initial : XSt) (badGas : Bool) : IO Unit := do
+  let mut pc := 0x10040d
+  let mut x := initial
+  let mut caller := 0
+  let mut rets := 0
+  for n in [:878] do
+    match fetch pc x with
+    | some (.inl _, _) => caller := caller + 1
+    | some (.inr .ret, _) => rets := rets + 1
+    | _ => pure ()
+    let some (q,y) := step pc x | throw (IO.userError s!"startup stuck at {pc} after {n} steps")
+    if q == 0x101050 && badGas && n+1 == 183 then return
+    if q == 0x10011b then
+      unless !badGas && n+1 == 782 && caller == 44 && rets == 5 && (step q y).isNone &&
+          y.r RSP == 0x10cf50 && y.m.mem 0x101000 == 2 && y.m.mem 0x101008 == 2 do
+        throw (IO.userError s!"unexpected startup return after {n+1} steps")
+      return
+    pc := q
+    x := y
+  throw (IO.userError "startup exceeded 878 steps")
+
 #eval show IO Unit from do
   let path := (← IO.getEnv "FORM_PROOF_IMAGE").getD ".lake/serverless/paired.elf"
   let template ← IO.FS.readBinFile path
@@ -165,6 +201,14 @@ private def checkLaunch (b : ByteArray) : IO Unit := do
     throw (IO.userError "decoded truncated boot instruction")
   IO.println s!"PASS: landing, 17 port outputs, CALL, {tested} mutations, adjacency and truncation"
   checkLaunch b
+  let x := startupInput.val
+  checkStartup x false
+  checkStartup (ServicePlatformStep.put x 0x107010 257) true
+  -- Flip the first opcode byte at offset 5 in its aligned live word.
+  let malformed := ServicePlatformStep.put x 0x100408 (x.m.mem 0x100408 ^^^ 2^40)
+  if (ServicePlatformStep.step 0x10040d malformed).isSome then
+    throw (IO.userError "accepted malformed startup opcode")
+  IO.println "PASS: projected startup returned in 782 steps (44 caller, 5 lowered RETs), gas and opcode controls"
   unless b.size == template.size && validate b do
     throw <| IO.userError "staged image failed admission"
   let some bytes := ServiceCapstone.check b | throw (IO.userError "service capstone refused witness")
