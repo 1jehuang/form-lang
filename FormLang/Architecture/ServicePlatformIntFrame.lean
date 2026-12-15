@@ -25,6 +25,10 @@ def stub (m : Bytes) (top vec : Nat) : Bytes :=
 def saved (m : Bytes) (u : St) : Bytes :=
   stub (hardware m (ServiceStart.afterInt u)) (8*u.rsp0) 128
 
+/-- Exit receives the state after INT retirement, with RIP already advanced. -/
+def exited (m : Bytes) (u : St) : Bytes :=
+  stub (hardware m u) (8*u.rsp0) 129
+
 variable {m : Bytes} {u : St}
 
 private theorem frameTop (i : Bool) : BootInterrupt.frame i + 176 = BootPair.token i + 16384 := by
@@ -42,18 +46,34 @@ theorem hardware_tables_at (i : Bool) (h : Tables m) (top : 8*u.rsp0 = BootPair.
   iterate 5 refine Tables.write ?_ _ _ (by cases i <;> decide)
   exact h
 
-theorem off_at (i : Bool) (m : Bytes) (top : 8*u.rsp0 = BootPair.token i + 16384) (a : Nat)
-    (outside : a < BootInterrupt.frame i + 120 ∨ BootPair.token i + 16384 ≤ a) : saved m u a = m a := by
+private theorem stubOff (v : Nat) (i : Bool) (m : Bytes) (top : 8*u.rsp0 = BootPair.token i + 16384) (a : Nat)
+    (outside : a < BootInterrupt.frame i + 120 ∨ BootPair.token i + 16384 ≤ a) : stub (hardware m u) (8*u.rsp0) v a = m a := by
   have := frameTop i
-  rw [saved, stub, top, ServicePlatformFirstWrites.off _ _ _ _ (by omega),
+  rw [stub, top, ServicePlatformFirstWrites.off _ _ _ _ (by omega),
     ServicePlatformFirstWrites.off _ _ _ _ (by omega)]
-  exact hardware_off_at i m (u := ServiceStart.afterInt u) top a (by omega)
+  exact hardware_off_at i m (u := u) top a (by omega)
 
-theorem tables_at (i : Bool) (h : Tables m) (top : 8*u.rsp0 = BootPair.token i + 16384) :
-    Tables (saved m u) := by
-  rw [saved, stub, top]
+private theorem stubTables (v : Nat) (i : Bool) (h : Tables m) (top : 8*u.rsp0 = BootPair.token i + 16384) :
+    Tables (stub (hardware m u) (8*u.rsp0) v) := by
+  rw [stub, top]
   iterate 2 refine Tables.write ?_ _ _ (by cases i <;> decide)
   exact hardware_tables_at i h top
+
+theorem off_at (i : Bool) (m : Bytes) (top : 8*u.rsp0 = BootPair.token i + 16384) (a : Nat)
+    (outside : a < BootInterrupt.frame i + 120 ∨ BootPair.token i + 16384 ≤ a) : saved m u a = m a :=
+  stubOff 128 (u := ServiceStart.afterInt u) i m top a outside
+
+theorem tables_at (i : Bool) (h : Tables m) (top : 8*u.rsp0 = BootPair.token i + 16384) :
+    Tables (saved m u) :=
+  stubTables 128 (u := ServiceStart.afterInt u) i h top
+
+theorem exit_off_at (i : Bool) (m : Bytes) {u : St} (top : 8*u.rsp0 = BootPair.token i + 16384) (a : Nat)
+    (outside : a < BootInterrupt.frame i + 120 ∨ BootPair.token i + 16384 ≤ a) : exited m u a = m a :=
+  stubOff 129 (u := u) i m top a outside
+
+theorem exit_tables_at (i : Bool) {m : Bytes} {u : St} (h : Tables m) (top : 8*u.rsp0 = BootPair.token i + 16384) :
+    Tables (exited m u) :=
+  stubTables 129 (u := u) i h top
 
 private theorem readPut {a : Nat} (align : a%8 = 0) (m : Bytes) (p v : Nat)
     (aligned : p%8 = 0) : word (put m p v) a = if a = p then v % 2^64 else word m a := by
@@ -67,29 +87,38 @@ private theorem readPut {a : Nat} (align : a%8 = 0) (m : Bytes) (p v : Nat)
           ServicePlatformFirstWrites.off _ _ _ _ (by omega), ih _ (by omega)]
     exact away a 8 (by omega)
 
-private theorem hardwareWords (i : Bool) (init : ServiceStart.Initial i u) (top : 8*u.rsp0 = BootPair.token i + 16384)
-    (m : Bytes) (a : Nat) (align : a%8 = 0) :
-    word (hardware m (ServiceStart.afterInt u)) a =
-      if a = BootPair.token i + 16384 - 40 then u.rip+2 else
-      if a = BootPair.token i + 16384 - 32 then 0x23 else
-      if a = BootPair.token i + 16384 - 24 then u.rflags else
-      if a = BootPair.token i + 16384 - 16 then 8*u.rsp else
-      if a = BootPair.token i + 16384 - 8 then u.ss else word m a := by
-  simp only [hardware, ServiceStart.afterInt, top, init.pc, init.cs, init.flags, init.sp, init.ss]
-  iterate 5 rw [readPut align _ _ _ (by cases i <;> decide)]
-
-theorem words_at (i : Bool) (init : ServiceStart.Initial i u) (top : 8*u.rsp0 = BootPair.token i + 16384)
+private theorem gateWords (g : BootGate.Gate) (i : Bool) {u : St} {m : Bytes} (cs : u.cs = 0x23)
+    (pc : u.rip < 2^64) (flags : u.rflags < 2^64) (sp : 8*u.rsp < 2^64) (ss : u.ss < 2^64)
+    (top : 8*u.rsp0 = BootPair.token i + 16384)
     (cur : word m 0x101128 = BootPair.token i) (s : XSt) (gf : Nat → Nat) (a : Nat) (align : a%8 = 0) :
-    word (saved m u) a = (BootInterrupt.install (replace s m) i
-      (BootGate.trap .yield (ServiceStart.afterInt u) gf)).m.mem a := by
-  rw [saved, stub, top, readPut align _ _ _ (by cases i <;> decide),
-    readPut align _ _ _ (by cases i <;> decide), hardwareWords i init top m a align]
+    word (stub (hardware m u) (8*u.rsp0) (BootGate.vector g)) a = (BootInterrupt.install (replace s m) i
+      (BootGate.trap g u gf)).m.mem a := by
+  rw [stub, top, readPut align _ _ _ (by cases i <;> decide),
+    readPut align _ _ _ (by cases i <;> decide), hardware, top]
+  iterate 5 rw [readPut align _ _ _ (by cases i <;> decide)]
+  simp only [cs, Nat.mod_eq_of_lt pc, Nat.mod_eq_of_lt flags, Nat.mod_eq_of_lt sp,
+    Nat.mod_eq_of_lt ss, Nat.mod_eq_of_lt (show BootGate.vector g < 2^64 by cases g <;> decide)]
   by_cases eq : a = 0x101128
   · subst a
     cases i <;> simp +decide only [BootInterrupt.install, BootInterrupt.current, ite_false,
       ite_true, cur]
   simp only [BootInterrupt.install, show BootInterrupt.current = 0x101128 by rfl, ite_eq_right eq]
   cases i <;> rfl
+
+theorem words_at (i : Bool) (init : ServiceStart.Initial i u) (top : 8*u.rsp0 = BootPair.token i + 16384)
+    (cur : word m 0x101128 = BootPair.token i) (s : XSt) (gf : Nat → Nat) (a : Nat) (align : a%8 = 0) :
+    word (saved m u) a = (BootInterrupt.install (replace s m) i
+      (BootGate.trap .yield (ServiceStart.afterInt u) gf)).m.mem a := by
+  apply gateWords .yield i (u := ServiceStart.afterInt u) init.cs _ _ _ _ top cur s gf a align
+  all_goals simp only [ServiceStart.afterInt, init.pc, init.flags, init.sp, init.ss] <;> decide
+
+theorem exit_words (i : Bool) {u : St} {m : Bytes} (cs : u.cs = 0x23)
+    (pc : u.rip < 2^64) (flags : u.rflags < 2^64) (sp : 8*u.rsp < 2^64) (ss : u.ss < 2^64)
+    (top : 8*u.rsp0 = BootPair.token i + 16384)
+    (cur : word m 0x101128 = BootPair.token i) (s : XSt) (gf : Nat → Nat) (a : Nat) (align : a%8 = 0) :
+    word (exited m u) a = (BootInterrupt.install (replace s m) i
+      (BootGate.trap .exit u gf)).m.mem a :=
+  gateWords .exit i cs pc flags sp ss top cur s gf a align
 
 theorem hardware_off (m : Bytes) (top : 8*u.rsp0 = 0x10d000) (a : Nat)
     (outside : a < 0x10cfd8 ∨ 0x10d000 ≤ a) : hardware m u a = m a :=
