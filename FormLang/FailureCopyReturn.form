@@ -1,0 +1,125 @@
+import FailureCopy
+
+# Partial subtraction on the in-bounds domain. Cancel one successor on
+# each side until the copied count is zero. No sum equation in the rules.
+def MinusUC : Count -> Count -> Count -> Prop := fun (n : Count) (j : Count) (r : Count) =>
+  forall (P : Count -> Count -> Count -> Prop), (forall (a : Count), P a zeroN a) ->
+    (forall (a : Count) (b : Count) (c : Count), P a b c -> P (succN a) (succN b) c) -> P n j r
+
+theorem uc_minus : forall (r : Count), IsCount r -> forall (j : Count), IsCount j -> MinusUC (addN r j) j r
+  by term fun (r : Count) (hr : IsCount r) => count_ind (fun (j : Count) => MinusUC (addN r j) j r)
+    (nat_symm (addN r zeroN) r (nat_add_zero r hr) (fun (n : Count) => MinusUC n zeroN r)
+      (fun (P : Count -> Count -> Count -> Prop) (base : forall (a : Count), P a zeroN a)
+        (step : forall (a : Count) (b : Count) (c : Count), P a b c -> P (succN a) (succN b) c) => base r))
+    (fun (i : Count) (hi : IsCount i) (ih : MinusUC (addN r i) i r)
+      (P : Count -> Count -> Count -> Prop) (base : forall (a : Count), P a zeroN a)
+      (step : forall (a : Count) (b : Count) (c : Count), P a b c -> P (succN a) (succN b) c) =>
+      nat_symm (addN r (succN i)) (succN (addN r i)) (nat_add_succ r i hr)
+        (fun (a : Count) => P a (succN i) r) (step (addN r i) i r (ih P base step)))
+
+# Branch to return at equality, otherwise take the load fault and table
+# edge. No store on either edge. PrefixUC supplies the loop-head state.
+def ExitUC : MaskUC -> Count -> Count -> Count -> Prop :=
+  fun (bad : MaskUC) (s : Count) (n : Count) (j : Count) => forall (Z : Prop),
+    (EqN j n -> Z) -> (LtN j n -> ucFault s bad loadPC j (addN s j) -> ucTable loadPC returnPC -> Z) -> Z
+def ReturnUC : LoopUC -> MaskUC -> Count -> Count -> Count -> MemUC -> Count -> Prop :=
+  fun (pref : LoopUC) (bad : MaskUC) (s : Count) (n : Count) (j : Count) (t : MemUC) (r : Count) =>
+    forall (Z : Prop), (pref j t -> ExitUC bad s n j -> MinusUC n j r -> Z) -> Z
+
+theorem uc_success : forall (pref : LoopUC) (bad : MaskUC) (s : Count) (n : Count) (t : MemUC),
+    IsCount n -> pref n t -> ReturnUC pref bad s n n t zeroN
+  by term fun (pref : LoopUC) (bad : MaskUC) (s : Count) (n : Count) (t : MemUC)
+    (hn : IsCount n) (run : pref n t) (Z : Prop) (k : pref n t -> ExitUC bad s n n -> MinusUC n n zeroN -> Z) =>
+    k run (fun (A : Prop) (done : EqN n n -> A)
+      (fix : LtN n n -> ucFault s bad loadPC n (addN s n) -> ucTable loadPC returnPC -> A) => done (nat_refl n))
+      (nat_zero_add n hn (fun (a : Count) => MinusUC a n zeroN) (uc_minus zeroN is_zero n hn))
+
+theorem uc_fixup : forall (pref : LoopUC) (bad : MaskUC) (s : Count) (n : Count) (j : Count) (t : MemUC) (r : Count),
+    IsCount j -> pref j t -> LtN j n -> bad (addN s j) -> IsCount r -> EqN (addN r j) n -> ReturnUC pref bad s n j t r
+  by term fun (pref : LoopUC) (bad : MaskUC) (s : Count) (n : Count) (j : Count) (t : MemUC) (r : Count)
+    (hj : IsCount j) (run : pref j t) (lt : LtN j n) (fault : bad (addN s j)) (hr : IsCount r) (sum : EqN (addN r j) n)
+    (Z : Prop) (k : pref j t -> ExitUC bad s n j -> MinusUC n j r -> Z) => k run
+      (fun (A : Prop) (done : EqN j n -> A)
+        (fix : LtN j n -> ucFault s bad loadPC j (addN s j) -> ucTable loadPC returnPC -> A) => fix lt
+          (both_intro (EqN loadPC loadPC) (Both (EqN (addN s j) (addN s j)) (bad (addN s j)))
+            (nat_refl loadPC) (both_intro (EqN (addN s j) (addN s j)) (bad (addN s j)) (nat_refl (addN s j)) fault))
+          (both_intro (EqN loadPC loadPC) (EqN returnPC returnPC) (nat_refl loadPC) (nat_refl returnPC)))
+      (sum (fun (a : Count) => MinusUC a j r) (uc_minus r hr j hj))
+
+# The same witness t is returned, read back and framed.
+def ResultUC : WordsUC -> MaskUC -> Count -> Count -> WordsUC -> Count -> Count -> MemUC -> Count -> Prop :=
+  fun (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC) (n : Count) (j : Count) (t : MemUC) (r : Count) =>
+    forall (Z : Prop), (ReturnUC (PrefixUC u bad s d b) bad s n j t r ->
+      CopiedUC u bad s d j t -> FrameUC d b j t -> Z) -> Z
+
+theorem uc_result : forall (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC)
+    (n : Count) (j : Count) (t : MemUC) (r : Count), IsCount d -> ReturnUC (PrefixUC u bad s d b) bad s n j t r ->
+    ResultUC u bad s d b n j t r
+  by term fun (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC)
+    (n : Count) (j : Count) (t : MemUC) (r : Count) (hd : IsCount d)
+    (ret : ReturnUC (PrefixUC u bad s d b) bad s n j t r) (Z : Prop)
+    (k : ReturnUC (PrefixUC u bad s d b) bad s n j t r -> CopiedUC u bad s d j t -> FrameUC d b j t -> Z) =>
+    ret Z (fun (run : PrefixUC u bad s d b j t) (exit : ExitUC bad s n j) (sub : MinusUC n j r) =>
+      k ret (uc_copied u bad s d b j t hd run) (uc_frame u bad s d b j t run))
+
+def FullUC : WordsUC -> MaskUC -> Count -> Count -> WordsUC -> Count -> Prop -> Prop :=
+  fun (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC) (n : Count) (Z : Prop) =>
+    forall (t : MemUC), ResultUC u bad s d b n n t zeroN -> Z
+def PartialUC : WordsUC -> MaskUC -> Count -> Count -> WordsUC -> Count -> Prop -> Prop :=
+  fun (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC) (n : Count) (Z : Prop) =>
+    forall (j : Count) (t : MemUC) (r : Count), IsCount j -> LtN j n -> bad (addN s j) ->
+      IsCount r -> EqN (addN (succN r) j) n -> ResultUC u bad s d b n j t (succN r) -> Z
+
+theorem uc_contract : forall (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC) (n : Count),
+    IsCount d -> IsCount n -> ProbeUC bad s -> forall (Z : Prop),
+    FullUC u bad s d b n Z -> PartialUC u bad s d b n Z -> Z
+  by term fun (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC) (n : Count)
+    (hd : IsCount d) (hn : IsCount n) (probe : ProbeUC bad s) (Z : Prop)
+    (full : FullUC u bad s d b n Z) (partial : PartialUC u bad s d b n Z) => uc_progress u bad s d b probe n hn Z
+      (fun (t : MemUC) (run : PrefixUC u bad s d b n t) => full t (uc_result u bad s d b n n t zeroN hd
+        (uc_success (PrefixUC u bad s d b) bad s n t hn run)))
+      (fun (j : Count) (t : MemUC) (r : Count) (hj : IsCount j) (run : PrefixUC u bad s d b j t)
+        (lt : LtN j n) (fault : bad (addN s j)) (hr : IsCount r) (sum : EqN (addN (succN r) j) n) =>
+        partial j t r hj lt fault hr sum (uc_result u bad s d b n j t (succN r) hd
+          (uc_fixup (PrefixUC u bad s d b) bad s n j t (succN r) hj run lt fault (is_succ r hr) sum)))
+
+# For a mapped interval no decision procedure outside the interval is needed.
+def MappedUC : MaskUC -> Count -> Count -> Prop := fun (bad : MaskUC) (s : Count) (n : Count) =>
+  forall (i : Count), IsCount i -> LtN i n -> bad (addN s i) -> VoidP
+def ReachUC : LoopUC -> MaskUC -> Count -> Count -> Prop :=
+  fun (pref : LoopUC) (bad : MaskUC) (s : Count) (n : Count) => MappedUC bad s n ->
+    forall (Z : Prop), (forall (t : MemUC), pref n t -> Z) -> Z
+
+theorem uc_reach : forall (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC),
+    forall (n : Count), IsCount n -> ReachUC (PrefixUC u bad s d b) bad s n
+  by term fun (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC) =>
+    count_ind (ReachUC (PrefixUC u bad s d b) bad s)
+      (fun (hm : MappedUC bad s zeroN) (Z : Prop) (k : forall (t : MemUC), PrefixUC u bad s d b zeroN t -> Z) =>
+        k (startUC b) (fun (P : LoopUC) (z : P zeroN (startUC b)) (step : StepUC u bad s d P) => z))
+      (fun (n : Count) (hn : IsCount n) (ih : ReachUC (PrefixUC u bad s d b) bad s n)
+        (hm : MappedUC bad s (succN n)) (Z : Prop) (k : forall (t : MemUC), PrefixUC u bad s d b (succN n) t -> Z) =>
+        ih (fun (i : Count) (hi : IsCount i) (lt : LtN i n) => hm i hi (nat_le_step (succN i) n lt)) Z
+          (fun (t : MemUC) (run : PrefixUC u bad s d b n t) => k (putUC t (addN d n) (u (addN s n)))
+            (fun (P : LoopUC) (z : P zeroN (startUC b)) (step : StepUC u bad s d P) =>
+              step n t hn (run P z step) (hm n hn (nat_le_refl (succN n))))))
+
+theorem uc_total : forall (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC) (n : Count),
+    IsCount d -> IsCount n -> MappedUC bad s n -> forall (Z : Prop), FullUC u bad s d b n Z -> Z
+  by term fun (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC) (n : Count)
+    (hd : IsCount d) (hn : IsCount n) (mapped : MappedUC bad s n) (Z : Prop) (full : FullUC u bad s d b n Z) =>
+    uc_reach u bad s d b n hn mapped Z (fun (t : MemUC) (run : PrefixUC u bad s d b n t) =>
+      full t (uc_result u bad s d b n n t zeroN hd (uc_success (PrefixUC u bad s d b) bad s n t hn run)))
+
+# First fault at j with r further words requested after that load.
+theorem uc_first_fault : forall (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC)
+    (j : Count) (r : Count), IsCount d -> IsCount j -> IsCount r -> MappedUC bad s j -> bad (addN s j) ->
+    forall (Z : Prop), (forall (t : MemUC), ResultUC u bad s d b (addN (succN r) j) j t (succN r) -> Z) -> Z
+  by term fun (u : WordsUC) (bad : MaskUC) (s : Count) (d : Count) (b : WordsUC)
+    (j : Count) (r : Count) (hd : IsCount d) (hj : IsCount j) (hr : IsCount r)
+    (mapped : MappedUC bad s j) (fault : bad (addN s j)) (Z : Prop)
+    (k : forall (t : MemUC), ResultUC u bad s d b (addN (succN r) j) j t (succN r) -> Z) =>
+    uc_reach u bad s d b j hj mapped Z (fun (t : MemUC) (run : PrefixUC u bad s d b j t) =>
+      k t (uc_result u bad s d b (addN (succN r) j) j t (succN r) hd
+        (uc_fixup (PrefixUC u bad s d b) bad s (addN (succN r) j) j t (succN r) hj run
+          (nat_succ_le_succ j (addN r j) (nat_le_add_left r j hr hj)) fault
+          (is_succ r hr) (nat_refl (addN (succN r) j)))))
