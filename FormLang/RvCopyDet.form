@@ -1,0 +1,59 @@
+import RvCopyPayload
+
+# The whole successor, not just its observable register values, is fixed.
+# Orient both equalities from the specified state to the actual one.
+def RvCopyDet : RvEdge RvRegs := fun (p : Count) (s : RvRegs) (q : Count) (t : RvRegs) =>
+  Both (EqN p q) (RvEq2 RvRegs s t)
+theorem rv_copy_det_refl : forall (p : Count) (s : RvRegs), RvCopyDet p s p s
+  by term fun (p : Count) (s : RvRegs) => both_intro (EqN p p) (RvEq2 RvRegs s s)
+    (nat_refl p) (rv_refl2 RvRegs s)
+
+# Eliminate the instruction to recover the writeback selected by the
+# action. Only the two supported cases need a successor specification.
+def RvCopyEffect : RvAction RvRegs :=
+  fun (p : Count) (r : RvRegs) (q : Count) (t : RvRegs) (i : RvInstr) => i (Type2 -> Prop)
+    (fun (d : RvReg) (a : RvReg) (s : Count) (g : RvReg) (j : Count) (b : RvReg) (A : Type2) =>
+      RvCopyDet (succN p) (rvCopySum r d a zeroN) q t)
+    (fun (d : RvReg) (a : RvReg) (s : Count) (g : RvReg) (j : Count) (b : RvReg) (A : Type2) => VoidP)
+    (fun (d : RvReg) (s : Count) (g : RvReg) (j : Count) (b : RvReg) (a : RvReg) (f : RvF3) (A : Type2) => VoidP)
+    (fun (d : RvReg) (a : RvReg) (j : Count) (b : RvReg) (A : Type2) => VoidP)
+    (fun (d : RvReg) (a : RvReg) (b : RvReg) (A : Type2) =>
+      RvCopyDet (succN p) (rvCopySum r d a (rvReadReg r b)) q t)
+    (fun (d : RvReg) (a : RvReg) (b : RvReg) (A : Type2) => VoidP)
+    (fun (d : RvReg) (a : RvReg) (b : RvReg) (A : Type2) => VoidP)
+    (fun (d : RvReg) (a : RvReg) (b : RvReg) (A : Type2) => VoidP)
+    (fun (d : RvReg) (a : RvReg) (A : Type2) => VoidP)
+    (fun (b : RvReg) (a : RvReg) (A : Type2) => VoidP)
+    (fun (A : Type2) => VoidP)
+    (fun (a : RvReg) (b : RvReg) (s : Count) (j : Count) (g : RvReg) (h : Count) (l : RvF3) (A : Type2) => VoidP)
+    (fun (s : Count) (a : RvReg) (f : RvF3) (j : Count) (g : RvReg) (h : Count) (l : RvF3) (A : Type2) => VoidP)
+    (fun (A : Type2) => VoidP) Count
+theorem rv_copy_effect : forall (p : Count) (r : RvRegs) (q : Count) (t : RvRegs) (i : RvInstr),
+    rvCopyAct p r q t i -> RvCopyEffect p r q t i
+  by term fun (p : Count) (r : RvRegs) (q : Count) (t : RvRegs) (i : RvInstr) (h : rvCopyAct p r q t i) =>
+    h RvCopyEffect
+      (fun (u : Count) (x : RvRegs) (d : RvReg) (a : RvReg) =>
+        rv_copy_det_refl (succN u) (rvCopySum x (rvFive d) (rvFive a) zeroN))
+      (fun (u : Count) (x : RvRegs) (d : RvReg) (a : RvReg) (b : RvReg)
+        (z : EqN (rvReadReg x (rvFive b)) zeroN) =>
+        rv_copy_det_refl (succN u) (rvCopySum x (rvFive d) (rvFive a) (rvReadReg x (rvFive b))))
+
+# The arbitrary fetched word of a successful step must equal the concrete
+# word read at the same payload offset. Transport the decode, not the edge.
+def rvCopyEdge : HBytes -> RvEdge RvRegs := fun (bs : HBytes) => rvStepW RvRegs rvCopyAct (rvPayload bs)
+theorem rv_copy_invert : forall (bs : HBytes) (p : Count) (r : RvRegs) (q : Count) (t : RvRegs) (w : RvWord),
+    rvPayload bs p w -> rvCopyEdge bs p r q t -> rvDecode w (rvCopyAct p r q t)
+  by term fun (bs : HBytes) (p : Count) (r : RvRegs) (q : Count) (t : RvRegs) (w : RvWord)
+    (read : rvPayload bs p w) (step : rvCopyEdge bs p r q t) =>
+    step (rvDecode w (rvCopyAct p r q t)) (fun (v : RvWord) (get : rvPayload bs p v)
+      (act : rvDecode v (rvCopyAct p r q t)) => rv_payload_unique bs p v w get read
+        (fun (x : RvWord) => rvDecode x (rvCopyAct p r q t)) act)
+theorem rv_copy_li_det : forall (r : RvRegs) (q : Count) (t : RvRegs),
+    rvCopyEdge rvCopyBytes zeroN r q t -> RvCopyDet rvI (rvCopyMid r) q t
+  by term fun (r : RvRegs) (q : Count) (t : RvRegs) (h : rvCopyEdge rvCopyBytes zeroN r q t) =>
+    rv_copy_effect zeroN r q t rvCopyZero (rv_copy_invert rvCopyBytes zeroN r q t rvCopyZeroWord rv_copy_li_read h)
+theorem rv_copy_add_det : forall (r : RvRegs) (q : Count) (t : RvRegs),
+    rvCopyEdge rvCopyBytes rvI (rvCopyMid r) q t -> RvCopyDet rv2 (rvCopyOut r) q t
+  by term fun (r : RvRegs) (q : Count) (t : RvRegs) (h : rvCopyEdge rvCopyBytes rvI (rvCopyMid r) q t) =>
+    rv_copy_effect rvI (rvCopyMid r) q t rvCopyAdd
+      (rv_copy_invert rvCopyBytes rvI (rvCopyMid r) q t rvCopyAddWord rv_copy_add_read h)
