@@ -28,7 +28,9 @@ the guest's final view memory `V = (runG G (postIret k)).mem`:
 
 Gaps: unaligned table-page bytes take the pre-run raw value (the view model
 has no word for them); the guest trace is still the `callTrace` abstraction of
-the CALL; the trap delivery itself is modeled only by its `current` write. -/
+the CALL; the trap delivery itself is modeled only by its `current` write.
+The dispatch proof explicitly executes `yieldTail` without checking the actual
+branch. In particular it is not evidence for a B dispatch on INT 129. -/
 namespace FormLang.Architecture.ServicePilotTrapLink
 open Backend.X64 Backend.X64.Dispatch.Low X86
 open X86.Ni (Same)

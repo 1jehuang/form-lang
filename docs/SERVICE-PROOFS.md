@@ -9,7 +9,8 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of 446 named roots. Only `propext`, `Quot.sound` and `Classical.choice`
+axioms of the named roots in `scripts/proof-witness/Audit.lean`. The command reports
+the checked count. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
@@ -152,6 +153,28 @@ slice, TSS handoff, IDT selection, trap frames, handler decisions, terminal guar
 successful user page walks. Only the separate
 boot test checks those predicates on a freshly linked pilot. This does not
 verify the C compiler, the complete assembly, or continuous guest execution.
+
+**Scope of the pilot checks:**
+
+* `ServicePilotLoopTargets` executes two decoded regions of the embedded
+  pilot. The 392-step interrupt-table setup starts at VA 0x100053. It includes
+  the TSS patch and bounds all 35 gate calls, including their return slot.
+  The controller head starts at 0x11d000 and bounds both forward REP store
+  loops. Both preserve the two user descriptors and GDTR word. These are
+  projected instruction steps, not cycle counts, successful interrupt delivery,
+  or a proof that the firmware reaches these entry points.
+* `ServicePilotTrapLink.call_readback` checks the modeled store at user
+  0x204ff8, its cold translation to 0x108ff8, the cached load and return word
+  0x200005. This four-operation projection omits the intervening guest body.
+  The table view carries A/D changes back to aligned raw table words only.
+* The audit includes counterexamples, not just positive results. Exact table
+  preservation is false (`adKeep_false`). Raw byte addresses cannot be
+  treated as table-cell indices (`src_not_ready`). Do not use the obsolete
+  `entryB_load_src` or a nonempty `entryB_load_masked` as execution evidence.
+  The corrected `entryB_load_run` computes the guest memory but explicitly
+  runs `yieldTail`. It does not establish that the handler selects that branch.
+  The mailbox fixture uses A for both channels. Its ordinary guest returns via
+  INT 129, which retires the call or fails the trace check, not INT 128 (yield).
 
 See the [standalone boundary](STANDALONE-BOUNDARY.md) for the actual boot-only
 image, offline regression and remaining host responsibilities.

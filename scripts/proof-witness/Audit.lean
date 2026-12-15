@@ -37,6 +37,10 @@ import FormLang.Architecture.ServicePilotStoreTargets
 import FormLang.Architecture.ServicePilotXlateChain
 import FormLang.Architecture.ServicePilotTenantB
 import FormLang.Architecture.ServicePilotStubScan
+import FormLang.Architecture.ServicePilotLoopTargets
+import FormLang.Architecture.ServicePilotTrapLink
+import FormLang.Architecture.ServicePilotAdKeep
+import FormLang.Architecture.ServicePilotDeliveredAD
 import FormLang.Architecture.ServicePilotTenantBPublish
 import FormLang.Architecture.ServicePilotTimerDeliver
 import FormLang.Architecture.ServicePilotPublishB
@@ -139,6 +143,19 @@ run_meta do
     ``ServicePilotTimerDeliver.pic_base, ``ServicePilotTimerDeliver.pic_mask, ``ServicePilotTimerDeliver.pick_irq0, ``ServicePilotTimerDeliver.masked, ``ServicePilotTimerDeliver.ack_irq0, ``ServicePilotTimerDeliver.accept_irq0, ``ServicePilotTimerDeliver.timer,
     ``ServicePilotAcceptStep.take_eq_ack, ``ServicePilotAcceptStep.step_eq_accept, ``ServicePilotAcceptStep.masked_none, ``ServicePilotAcceptStep.shadow_none, ``ServicePilotAcceptStep.step_masked, ``ServicePilotAcceptStep.popf_if, ``ServicePilotAcceptStep.popf_iopl, ``ServicePilotAcceptStep.exec_inv, ``ServicePilotAcceptStep.guest_if_stable, ``ServicePilotAcceptStep.sti_cli_fault, ``ServicePilotAcceptStep.inv_0x202, ``ServicePilotAcceptStep.guest_then_accept,
     ``ServicePilotPublishB.decoded, ``ServicePilotPublishB.publish_bytes, ``ServicePilotPublishB.resume_offset, ``ServicePilotPublishB.same_publish, ``ServicePilotPublishB.reload_eq, ``ServicePilotPublishB.paired_excludes, ``ServicePilotPublishB.publish, ``ServicePilotPublishB.publish_path, ``ServicePilotPublishB.publish_pathB, ``ServicePilotPublishB.run_publish, ``ServicePilotPublishB.ready_published,
+    ``ServicePilotLoopTargets.table_ok, ``ServicePilotLoopTargets.start_idt,
+    ``ServicePilotLoopTargets.start_idt_gdt, ``ServicePilotLoopTargets.ctrl_head,
+    ``ServicePilotLoopTargets.ctrl_head_gdt, ``ServicePilotGdtAll.all_scan,
+    ``ServicePilotGdtAll.lgdt_only, ``ServicePilotGdtAll.ref_only,
+    ``ServicePilotAdKeep.adKeep_false, ``ServicePilotEntryBWitness.src_not_ready,
+    ``ServicePilotIretReady.ready_postIret_mem, ``ServicePilotKeptMasked.guest_run_masked,
+    ``ServicePilotTrapLink.view_unview, ``ServicePilotTrapLink.derived_adR,
+    ``ServicePilotTrapLink.entryB_load_run, ``ServicePilotTrapLink.walk_stack,
+    ``ServicePilotTrapLink.call_store_xlate, ``ServicePilotTrapLink.call_load_xlate,
+    ``ServicePilotTrapLink.call_readback, ``ServicePilotDeliveredAD.primeAD_off,
+    ``ServicePilotDeliveredAD.delivered_primeADA, ``ServicePilotDeliveredAD.delivered_primeADB,
+    ``ServicePilotDeliveredAD.delivered_fetchA, ``ServicePilotDeliveredAD.delivered_fetchB,
+    ``ServicePilotDeliveredAD.witAD_deliveredA, ``ServicePilotDeliveredAD.witAD_deliveredB,
     ``ServicePilotStart.linked, ``ServicePilotStart.routing, ``ServicePilotStart.success,
     ``ServicePilotConsole.bounded, ``ServicePilotConsole.stalled,
     ``ServicePilotConsole.publicStatus, ``ServicePilotConsole.success_iff,
