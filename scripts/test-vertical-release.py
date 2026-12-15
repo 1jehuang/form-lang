@@ -2,6 +2,7 @@
 """Rehearse publication at committed HEAD. Never register or publish in the real tree."""
 
 import hashlib
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,37 @@ ROOT = Path(__file__).resolve().parents[1]
 PROFILE = "x86-64-sysv/levenshtein-vertical/avx2-v1"
 MODULE = "FormLang.Levenshtein.VerticalCall"
 TOY = "demo-copy/toy-v6/exact-scope"
+
+
+class VerticalBounds(unittest.TestCase):
+    def test_two_gates(self):
+        # A different ordering from the Lean witness. Each bit is one legal
+        # (A, B, X) row, so a winning register instruction must work on all six.
+        rows = [(a, b, x) for a, b, x in product(range(2), repeat=3) if b <= a]
+
+        def column(f):
+            return sum(int(f(*row)) << i for i, row in enumerate(rows))
+
+        initial = tuple(sum(row[j] << i for i, row in enumerate(rows)) for j in range(3)) + (0,) * 13
+        m = column(lambda a, b, x: x and not a)
+        p = column(lambda a, b, x: b or (a and not x))
+
+        def possible(regs):
+            values = set()
+            for a, b in product(set(regs), repeat=2):
+                values.update((a & b, (~a) & b, a | b, a ^ b))
+            return values
+
+        # Storing M at *any* prefix suffices even if its register is reused.
+        states = {(initial, m in initial)}
+        for depth, expected in enumerate((1, 225, 30103)):
+            self.assertEqual(len(states), expected)
+            self.assertFalse(any(stored and regs[0] == p for regs, stored in states))
+            if depth == 2:
+                break
+            states = {(regs[:d] + (z,) + regs[d+1:], stored or z == m)
+                      for regs, stored in states for z in possible(regs) for d in range(16)}
+        self.assertTrue(any(stored and p in possible(regs) for regs, stored in states))
 
 
 class VerticalRelease(unittest.TestCase):
@@ -93,6 +125,8 @@ class VerticalRelease(unittest.TestCase):
         self.assertTrue(entry["assumptions"] and entry["scope"])
         raw, bundle = work / "vertical.bin", work / "fixture.zip"
         sp.run(["lake", "build", "FormLang.Levenshtein"], cwd=repo, check=True)
+        sp.run([sys.executable, "scripts/check-proof.py", "scripts/levenshtein/VerticalReview.lean"],
+               cwd=repo, check=True)
         sp.run(["lake", "env", "lean", "--run", "scripts/EmitVertical.lean", raw], cwd=repo, check=True)
         good = raw.read_bytes()
         # Independent encoding check. No generated artifact is executed here.
