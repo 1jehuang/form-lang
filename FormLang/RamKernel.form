@@ -1,0 +1,130 @@
+import RamKernelFinish
+
+# The production layout. Name powers by equations on variables so that
+# checking a theorem never materializes 1600000 nested successors.
+def rkTimes5 : RKm := fun (a : Count) => addN (rkPairs k0 a) (rkTriples k0 a)
+def rkTimes10 : RKm := fun (a : Count) => rkPairs k0 (rkTimes5 a)
+def rkTimes8 : RKm := fun (a : Count) => rkPairs k0 (rkPairs k0 (rkPairs k0 a))
+def rkTimes16 : RKm := fun (a : Count) => rkPairs k0 (rkTimes8 a)
+def rkTimes32 : RKm := fun (a : Count) => rkPairs k0 (rkTimes16 a)
+# g=9998, c=50000, b=100000, base=1600000, start=524288,
+# high=524282, dest=524286. Mode word is high+2, i.e. 524284.
+def RKLayout : Count -> Count -> Count -> RKm -> Count -> Count -> Count -> Count -> Count -> Prop := fun (g : Count) (c : Count) (b : Count) (I : RKm) (start : Count) (end : Count) (high : Count) (base : Count) (dest : Count) =>
+  forall (Z : Prop), (forall (thousand : Count) (unit : Count),
+    IsCount c ->
+    IsCount b ->
+    EqN thousand (addN k512 (addN k256 (addN k128 (addN k64 (addN k32 k8))))) ->
+    EqN unit k16384 ->
+    EqN (rk2 g) (rkTimes10 thousand) ->
+    EqN c (rkTimes5 (rk2 g)) ->
+    EqN b (addN c c) ->
+    EqN base (rkTimes16 b) ->
+    EqN start (rkTimes32 unit) ->
+    EqN (rk4 high) dest ->
+    EqN (rk2 dest) start ->
+    IsCount (I start) ->
+    LeN (I start) start ->
+    ((EqN (I (rk2 high)) start -> VoidP) -> LeN (I start) (rkTimes8 unit)) ->
+    EqN end (rkPairs (succN start) (I start)) -> Z) -> Z
+
+# Readback at every physical slot includes both actual decoded terms,
+# their closed typing derivations, the kind and the universe. No row
+# membership premise. Also keep the exact KFinish witness in RKDone.
+def RKTyped : Count -> RKm -> RKm -> Count -> Prop := fun (g : Count) (H : RKm) (M : RKm) (n : Count) =>
+  forall (i : Count), IsCount i -> LtN k0 i -> LeN i n -> forall (Z : Prop),
+    (forall (o : Count) (t : KT) (T : KT) (u : Count), RIRep H (M (rkPairs g i)) t -> RIRep H (M (succN (rkPairs g i))) T ->
+      KKind o u -> KernelType kEmpty T (kSort u) -> KernelType kEmpty t T -> Z) -> Z
+theorem rk_typed : forall (w : KWire) (n : Count) (H : RKm) (M : RKm) (g : Count), RKDone w n H M g -> RKTyped g H M n
+  by term fun (w : KWire) (n : Count) (H : RKm) (M : RKm) (g : Count) (done : RKDone w n H M g) =>
+    done (RKTyped g H M n)
+      (fun (G : KG) (accept : KernelAccept w n G) (rows : RKRows (RIRep H) M g n G)
+        (all : KAll rwLift rwResult n G) (slots : KWitnessed rwLift rwResult n G)
+        (i : Count) (hi : IsCount i) (pos : LtN k0 i) (le : LeN i n) (Z : Prop)
+        (k : forall (o : Count) (t : KT) (T : KT) (u : Count), RIRep H (M (rkPairs g i)) t -> RIRep H (M (succN (rkPairs g i))) T ->
+          KKind o u -> KernelType kEmpty T (kSort u) -> KernelType kEmpty t T -> Z) =>
+          rows i hi pos le Z (fun (o : Count) (t : KT) (T : KT) (u : Count) (row : G i o t T u)
+            (dt : RIRep H (M (rkPairs g i)) t) (dT : RIRep H (M (succN (rkPairs g i))) T) =>
+              all i o t T u row Z (k o t T u dt dT)))
+
+theorem ram_kernel : forall (g : Count) (c : Count) (b : Count) (L : RKCall) (I : RKm) (start : Count) (end : Count) (high : Count) (base : Count) (dest : Count) (k : Count) (out : RKm) (w : KWire) (pc : Count) (H : RKm) (J : RRMemo) (M : RKm) (X : RKm) (S : RKm) (n : Count) (y : Count) (f : Count) (p : Count), RKCalls L -> RKLayout g c b I start end high base dest ->
+    RKFinish g c b L I start end high base dest k out w pc H J M X S n y f p -> Both (RKDone w n H M g) (RKTyped g H M (out dest))
+  by term fun (g : Count) (c : Count) (b : Count) (L : RKCall) (I : RKm) (start : Count) (end : Count) (high : Count) (base : Count) (dest : Count) (k : Count) (out : RKm) (w : KWire) (pc : Count) (H : RKm) (J : RRMemo) (M : RKm) (X : RKm) (S : RKm) (n : Count) (y : Count) (f : Count) (p : Count) (calls : RKCalls L) (layout : RKLayout g c b I start end high base dest) (finish : RKFinish g c b L I start end high base dest k out w pc H J M X S n y f p) =>
+    layout (Both (RKDone w n H M g) (RKTyped g H M (out dest)))
+      (fun (thousand : Count) (unit : Count) (hc : IsCount c)
+        (hb : IsCount b)
+        (dec : EqN thousand (addN k512 (addN k256 (addN k128 (addN k64 (addN k32 k8))))))
+        (page : EqN unit k16384)
+        (gbase : EqN (rk2 g) (rkTimes10 thousand))
+        (cbase : EqN c (rkTimes5 (rk2 g)))
+        (bbase : EqN b (addN c c))
+        (kbase : EqN base (rkTimes16 b))
+        (frame : EqN start (rkTimes32 unit))
+        (spcap : EqN (rk4 high) dest)
+        (output : EqN (rk2 dest) start)
+        (hn : IsCount (I start))
+        (large : LeN (I start) start)
+        (small : ((EqN (I (rk2 high)) start -> VoidP) -> LeN (I start) (rkTimes8 unit)))
+        (endpc : EqN end (rkPairs (succN start) (I start))) =>
+          both_intro (RKDone w n H M g) (RKTyped g H M (out dest))
+            (rk_finish g c b L I start end high base dest k out w pc H J M X S n y f p hc hb calls finish)
+            (finish (RKTyped g H M (out dest))
+              (fun (run : RKRun g c b L I start end high base w pc H J M X S n y f p)
+                (reset : EqN k base)
+                (stop : EqN pc end)
+                (nz : (EqN n k0 -> VoidP))
+                (root : EqN y c)
+                (empty : EqN p b)
+                (count : EqN (out dest) n)
+                (yes : EqN (out (succN dest)) k1) =>
+                  nat_symm (out dest) n count (RKTyped g H M)
+                    (rk_typed w n H M g (rk_finish g c b L I start end high base dest k out w pc H J M X S n y f p hc hb calls finish)))))
+
+# An independent sequential readback relation, without any type tests or
+# kernel states. End is indexed by twice the header count plus one.
+def RKStream : RKm -> Count -> Count -> KWire -> Prop := fun (I : RKm) (start : Count) (pc : Count) (w : KWire) =>
+  forall (P : Count -> KWire -> Prop), P (succN start) kStart ->
+    (forall (a : Count) (v : KWire), P a v -> P (rk2 a) (kRead v (I a) (I (succN a)))) -> P pc w
+theorem rk_stream : forall (g : Count) (c : Count) (b : Count) (L : RKCall) (I : RKm) (start : Count) (end : Count) (high : Count) (base : Count) (w : KWire) (pc : Count) (H : RKm) (J : RRMemo) (M : RKm) (X : RKm) (S : RKm) (n : Count) (y : Count) (f : Count) (p : Count), RKRun g c b L I start end high base w pc H J M X S n y f p -> RKStream I start pc w
+  by term fun (g : Count) (c : Count) (b : Count) (L : RKCall) (I : RKm) (start : Count) (end : Count) (high : Count) (base : Count) (w : KWire) (pc : Count) (H : RKm) (J : RRMemo) (M : RKm) (X : RKm) (S : RKm) (n : Count) (y : Count) (f : Count) (p : Count) (run : RKRun g c b L I start end high base w pc H J M X S n y f p) =>
+    run (fun (w : KWire) (pc : Count) (H : RKm) (J : RRMemo) (M : RKm) (X : RKm) (S : RKm) (n : Count) (y : Count) (f : Count) (p : Count) => RKStream I start pc w)
+      (fun (H : RKm) (M : RKm) (X : RKm) (S : RKm) (P : Count -> KWire -> Prop) (z : P (succN start) kStart)
+        (next : forall (a : Count) (v : KWire), P a v -> P (rk2 a) (kRead v (I a) (I (succN a)))) => z)
+      (fun (w : KWire) (pc : Count) (k : Count) (j : Count) (a : Count) (H : RKm) (J : RRMemo) (M : RKm) (X : RKm) (S : RKm) (n : Count) (y : Count) (f : Count) (p : Count) (E : RKm) (K : RRMemo) (N : RKm) (Y : RKm) (B : RKm) (m : Count) (z : Count) (l : Count) (q : Count)
+        (ih : RKStream I start pc w) (kback : EqN k base)
+        (more : (EqN pc end -> VoidP))
+        (room : LeN p high)
+        (route : RKRoute (I pc) (I (succN pc)) j a)
+        (dispatch : RKDispatch g c b L j a H J M X S n y f p E K N Y B m z l q)
+        (P : Count -> KWire -> Prop) (zero : P (succN start) kStart)
+        (next : forall (a : Count) (v : KWire), P a v -> P (rk2 a) (kRead v (I a) (I (succN a)))) =>
+          next pc w (ih P zero next))
+theorem ram_kernel_wire : forall (g : Count) (c : Count) (b : Count) (L : RKCall) (I : RKm) (start : Count) (end : Count) (high : Count) (base : Count) (dest : Count) (k : Count) (out : RKm) (w : KWire) (pc : Count) (H : RKm) (J : RRMemo) (M : RKm) (X : RKm) (S : RKm) (n : Count) (y : Count) (f : Count) (p : Count), RKLayout g c b I start end high base dest ->
+    RKFinish g c b L I start end high base dest k out w pc H J M X S n y f p -> RKStream I start (rkPairs (succN start) (I start)) w
+  by term fun (g : Count) (c : Count) (b : Count) (L : RKCall) (I : RKm) (start : Count) (end : Count) (high : Count) (base : Count) (dest : Count) (k : Count) (out : RKm) (w : KWire) (pc : Count) (H : RKm) (J : RRMemo) (M : RKm) (X : RKm) (S : RKm) (n : Count) (y : Count) (f : Count) (p : Count) (layout : RKLayout g c b I start end high base dest) (finish : RKFinish g c b L I start end high base dest k out w pc H J M X S n y f p) =>
+    layout (RKStream I start (rkPairs (succN start) (I start)) w)
+      (fun (thousand : Count) (unit : Count) (hc : IsCount c)
+        (hb : IsCount b)
+        (dec : EqN thousand (addN k512 (addN k256 (addN k128 (addN k64 (addN k32 k8))))))
+        (page : EqN unit k16384)
+        (gbase : EqN (rk2 g) (rkTimes10 thousand))
+        (cbase : EqN c (rkTimes5 (rk2 g)))
+        (bbase : EqN b (addN c c))
+        (kbase : EqN base (rkTimes16 b))
+        (frame : EqN start (rkTimes32 unit))
+        (spcap : EqN (rk4 high) dest)
+        (output : EqN (rk2 dest) start)
+        (hn : IsCount (I start))
+        (large : LeN (I start) start)
+        (small : ((EqN (I (rk2 high)) start -> VoidP) -> LeN (I start) (rkTimes8 unit)))
+        (endpc : EqN end (rkPairs (succN start) (I start))) =>
+          finish (RKStream I start (rkPairs (succN start) (I start)) w)
+            (fun (run : RKRun g c b L I start end high base w pc H J M X S n y f p)
+              (reset : EqN k base)
+              (stop : EqN pc end)
+              (nz : (EqN n k0 -> VoidP))
+              (root : EqN y c)
+              (empty : EqN p b)
+              (count : EqN (out dest) n)
+              (yes : EqN (out (succN dest)) k1) =>
+                nat_trans pc end (rkPairs (succN start) (I start)) stop endpc
+                  (fun (j : Count) => RKStream I start j w) (rk_stream g c b L I start end high base w pc H J M X S n y f p run)))
