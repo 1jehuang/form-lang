@@ -1,0 +1,105 @@
+import TradeoffPareto
+
+# Restricting the generator to VoidP removes the second constructor. The
+# implementation still compiles exactly: its only opcode becomes incF.
+# Completeness would in particular require covering machine incL.
+theorem hidden_exact : forall (p : TProg), TGenerated VoidP p -> forall (s : Count)
+    (k : Count -> Count -> Count -> Count), EqN (machineRun (storeCompile p) s k) (storeRun p s k)
+  by term fun (p : TProg) (hp : TGenerated VoidP p) => store_exact p
+theorem lean_once : TMeets oneN (machineRun tFirst)
+  by term inc_meets twoN oneN (daySucc dayZero) (day_succ dayZero day_zero)
+theorem mem_no_more : forall (p : TStep) (q : TStep) (s : Count), TNoMore p q s -> LeN (tMem p s) (tMem q s)
+  by term fun (p : TStep) (q : TStep) (s : Count) =>
+    both_right (LeN (tTime p s) (tTime q s)) (LeN (tMem p s) (tMem q s))
+theorem hidden_not_complete : TComplete VoidP -> VoidP
+  by term fun (full : TComplete VoidP) =>
+    full tFirst (generated_first Exposed) VoidP (fun (p : TProg) (hp : TGenerated VoidP p)
+      (postEq : TSamePost (storeRun p) (machineRun tFirst)) (cheap : TCovers (storeRun p) (machineRun tFirst)) =>
+      nat_lt_irrefl oneN is_one
+        (delta_value chooseRight twoN (storeRun p) oneN is_one (hidden_mem p hp)
+          (trade_meets (storeRun p) (machineRun tFirst) oneN postEq lean_once) zeroN is_zero
+          (fun (m : Count) => LeN m oneN)
+          (mem_no_more (storeRun p) (machineRun tFirst) zeroN (cheap zeroN is_zero))))
+
+# A correct hidden rival always has exactly (n, 2n), even if its control
+# flow depends on the starting state. This gives full layer optimality.
+def TBound : Prop -> (TProg -> TStep) -> Count -> TStep -> Prop :=
+  fun (e : Prop) (run : TProg -> TStep) (n : Count) (target : TStep) =>
+    forall (q : TProg), TGenerated e q -> TMeets n (run q) -> forall (s : Count), IsCount s -> TNoMore target (run q) s
+def TOptimal : Prop -> (TProg -> TStep) -> Count -> TProg -> Prop :=
+  fun (e : Prop) (run : TProg -> TStep) (n : Count) (p : TProg) => forall (Z : Prop),
+    (TGenerated e p -> TMeets n (run p) -> TBound e run n (run p) -> Z) -> Z
+theorem hidden_cost : forall (p : TProg) (n : Count), TGenerated VoidP p -> IsCount n -> TMeets n (storeRun p) ->
+    TCost (storeRun p) (mulN n oneN) (mulN n twoN)
+  by term fun (p : TProg) (n : Count) (hp : TGenerated VoidP p) (hn : IsCount n) (m : TMeets n (storeRun p))
+    (s : Count) (hs : IsCount s) => both_intro (EqN (tTime (storeRun p) s) (mulN n oneN))
+      (EqN (tMem (storeRun p) s) (mulN n twoN))
+      (delta_value chooseLeft oneN (storeRun p) n hn (hidden_time p hp) m s hs)
+      (delta_value chooseRight twoN (storeRun p) n hn (hidden_mem p hp) m s hs)
+theorem common_charge_le : forall (a : Count) (b : Count) (x : Count), EqN a x -> EqN b x -> LeN a b
+  by term fun (a : Count) (b : Count) (x : Count) (left : EqN a x) (right : EqN b x) =>
+    nat_symm b x right (LeN a) (left (LeN a) (nat_le_refl a))
+theorem same_total_no_more : forall (p : TStep) (q : TStep) (x : Count) (y : Count),
+    TCost p x y -> TCost q x y -> forall (s : Count), IsCount s -> TNoMore p q s
+  by term fun (p : TStep) (q : TStep) (x : Count) (y : Count) (a : TCost p x y) (b : TCost q x y)
+    (s : Count) (hs : IsCount s) =>
+    a s hs (TNoMore p q s) (fun (pt : EqN (tTime p s) x) (pm : EqN (tMem p s) y) =>
+      b s hs (TNoMore p q s) (fun (qt : EqN (tTime q s) x) (qm : EqN (tMem q s) y) =>
+        both_intro (LeN (tTime p s) (tTime q s)) (LeN (tMem p s) (tMem q s))
+          (common_charge_le (tTime p s) (tTime q s) x pt qt) (common_charge_le (tMem p s) (tMem q s) y pm qm)))
+theorem hidden_optimal_at_layer : forall (d : Day), IsDay d -> TOptimal VoidP storeRun (days d) (fastH d)
+  by term fun (d : Day) (hd : IsDay d) (Z : Prop) (k : TGenerated VoidP (fastH d) ->
+      TMeets (days d) (storeRun (fastH d)) -> TBound VoidP storeRun (days d) (storeRun (fastH d)) -> Z) =>
+    k (fastN_generated VoidP d hd) (fastN_meets d hd)
+      (fun (q : TProg) (hq : TGenerated VoidP q) (m : TMeets (days d) (storeRun q)) =>
+        same_total_no_more (storeRun (fastH d)) (storeRun q) (mulN (days d) oneN) (mulN (days d) twoN)
+          (fastN_cost d hd) (hidden_cost q (days d) hq (day_count d hd) m))
+
+# Compute the price at every starting state, including the zero-length
+# tie. The machine rival below is precisely rep n incL, not an oracle.
+def machineLean : Day -> TProg := fun (d : Day) => tRep d tFirst
+theorem trade_mul_two : forall (n : Count), IsCount n -> EqN (mulN n twoN) (addN n n)
+  by term count_ind (fun (n : Count) => EqN (mulN n twoN) (addN n n)) (nat_refl zeroN)
+    (fun (n : Count) (hn : IsCount n) (ih : EqN (mulN n twoN) (addN n n)) =>
+      nat_symm (addN n (succN n)) (succN (addN n n)) (nat_add_succ n n hn)
+        (fun (v : Count) => EqN (mulN (succN n) twoN) (succN v))
+        (nat_congr (fun (v : Count) => succN (succN v)) (mulN n twoN) (addN n n) ih))
+theorem trade_mem : forall (p : TStep) (x : Count) (y : Count), TCost p x y ->
+    forall (s : Count), IsCount s -> EqN (tMem p s) y
+  by term fun (p : TStep) (x : Count) (y : Count) (h : TCost p x y) (s : Count) (hs : IsCount s) =>
+    both_right (EqN (tTime p s) x) (EqN (tMem p s) y) (h s hs)
+theorem lean_memory : forall (d : Day), IsDay d -> forall (s : Count), IsCount s ->
+    EqN (tMem (machineRun (machineLean d)) s) (days d)
+  by term fun (d : Day) (hd : IsDay d) (s : Count) (hs : IsCount s) =>
+    nat_mul_one (days d) (day_count d hd) (EqN (tMem (machineRun (machineLean d)) s))
+      (trade_mem (machineRun (machineLean d)) (mulN (days d) twoN) (mulN (days d) oneN) (leanN_cost d hd) s hs)
+theorem fast_memory : forall (d : Day), IsDay d -> forall (s : Count), IsCount s ->
+    EqN (tMem (machineRun (storeCompile (fastH d))) s) (addN (days d) (days d))
+  by term fun (d : Day) (hd : IsDay d) (s : Count) (hs : IsCount s) =>
+    trade_mul_two (days d) (day_count d hd) (EqN (tMem (machineRun (storeCompile (fastH d))) s))
+      (trade_mem (storeRun (fastH d)) (mulN (days d) oneN) (mulN (days d) twoN) (fastN_cost d hd) s hs)
+theorem price_of_hiding : forall (d : Day), IsDay d -> forall (s : Count), IsCount s ->
+    EqN (tMem (machineRun (storeCompile (fastH d))) s) (addN (tMem (machineRun (machineLean d)) s) (days d))
+  by term fun (d : Day) (hd : IsDay d) (s : Count) (hs : IsCount s) =>
+    nat_symm (tMem (machineRun (machineLean d)) s) (days d) (lean_memory d hd s hs)
+      (fun (x : Count) => EqN (tMem (machineRun (storeCompile (fastH d))) s) (addN x (days d))) (fast_memory d hd s hs)
+
+theorem trade_positive : forall (n : Count), IsCount n -> LtN zeroN n -> LeN (addN n n) n -> VoidP
+  by term fun (n : Count) (hn : IsCount n) (pos : LtN zeroN n) (le : LeN (addN n n) n) =>
+    nat_lt_irrefl n hn (nat_zero_add n hn (fun (m : Count) => LtN m n)
+      (nat_le_trans (addN oneN n) (addN n n) n (nat_add_le_add_right oneN n n pos) le))
+theorem hidden_no_machine_bound : forall (d : Day), IsDay d -> LtN zeroN (days d) ->
+    TBound Exposed machineRun (days d) (machineRun (storeCompile (fastH d))) -> VoidP
+  by term fun (d : Day) (hd : IsDay d) (pos : LtN zeroN (days d))
+    (bound : TBound Exposed machineRun (days d) (machineRun (storeCompile (fastH d)))) =>
+    trade_positive (days d) (day_count d hd) pos
+      (lean_memory d hd zeroN is_zero (LeN (addN (days d) (days d)))
+        (fast_memory d hd zeroN is_zero (fun (x : Count) => LeN x (tMem (machineRun (machineLean d)) zeroN))
+          (mem_no_more (machineRun (storeCompile (fastH d))) (machineRun (machineLean d)) zeroN
+            (bound (machineLean d) (fastN_generated Exposed d hd) (leanN_meets d hd) zeroN is_zero))))
+theorem hidden_not_optimal_on_machine : forall (d : Day), IsDay d -> LtN zeroN (days d) ->
+    TOptimal Exposed machineRun (days d) (storeCompile (fastH d)) -> VoidP
+  by term fun (d : Day) (hd : IsDay d) (pos : LtN zeroN (days d))
+    (opt : TOptimal Exposed machineRun (days d) (storeCompile (fastH d))) =>
+    opt VoidP (fun (gen : TGenerated Exposed (storeCompile (fastH d)))
+      (m : TMeets (days d) (machineRun (storeCompile (fastH d)))) => hidden_no_machine_bound d hd pos)
