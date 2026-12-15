@@ -1,6 +1,6 @@
 import Lean
 import FormLang.Architecture.ServiceKernelBoundary
-import FormLang.Architecture.ServicePlatformUart
+import FormLang.Architecture.ServicePlatformConsole
 import FormLang.Architecture.ServiceTickWitness
 import FormLang.Backend.X64StagedRun
 import FormLang.Architecture.ServiceLoader
@@ -102,6 +102,11 @@ run_meta do
     ``ServicePlatformRun.execute, ``ServicePlatformRun.witness,
     ``ServicePlatformUart.putc_exact, ``ServicePlatformUart.attempts_exist,
     ``ServicePlatformUart.attempts_exact, ``ServicePlatformUart.done_exact,
+    ``ServicePortLog.read_cursor, ``ServicePlatformQueue.append, ``ServicePlatformQueue.shift,
+    ``ServicePlatformQueue.exact_cursor, ``ServicePlatformQueue.complete, ``ServicePlatformQueue.prefix_refused,
+    ``ServicePlatformConsole.lane_cursor, ``ServicePlatformConsole.rows_cursor,
+    ``ServicePlatformConsole.correspondence, ``ServicePlatformConsole.release_iff,
+    ``ServicePlatformConsole.console, ``ServicePlatformConsole.execute,
     ``ServicePilotSerial.error_first, ``ServicePilotSerial.timeout, ``ServicePilotSerial.budget,
     ``ServicePilotSerial.batch_bound, ``ServicePilotSerial.round_bound,
     ``ServicePilotSerial.window_bound, ``ServicePilotSerial.run_bound, ``ServicePilotSerial.combined,
