@@ -68,6 +68,23 @@ def check(kit):
     if not os.path.samestat(prior, image.stat()) or image.read_bytes() != expected:
         raise AssertionError('stale execution proof replaced output')
     copy.write_text(original)
+    # The checked ADD is a real Sys build. Its terminal ECALL occupies a
+    # second slot but does not contribute a second retirement.
+    args = ('FormLang/ReflectedSys.form', 'out/add.elf')
+    result = run(*args, host='./out/form3')
+    image = kit/'out/add.elf'
+    blob = image.read_bytes()
+    if ('checked add_retire by term\n' not in result or
+            blob[0x5000:] != bytes.fromhex('33 83 52 00 73 00 00 00')):
+        raise AssertionError('missing ADD proof or wrong scalar payload')
+    prior = image.stat()
+    report = kit/'FormLang/RvTwice.form'
+    original = report.read_text()
+    report.write_text(original.replace('ElfRetired r d w t w1 u w1', 'ElfRetired r d w t w1 u rv2', 1))
+    run(*args, host='./out/form3', fail_at='twice_retire')
+    if not os.path.samestat(prior, image.stat()) or image.read_bytes() != blob:
+        raise AssertionError('false ADD retirement count replaced output')
+    report.write_text(original)
     run('--check', 'FormLang/SelfHostExact.form')
     run('--check', 'FormLang/SysValidation.form')
     # Audit covers the normal order. The reverse order used to exhaust
