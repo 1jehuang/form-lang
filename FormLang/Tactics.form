@@ -1,0 +1,66 @@
+import Lemmas
+
+# A potential is charged against a single additive observation. No
+# subtraction, and no positivity or state independence of individual
+# charges, is needed. The suffix starts at the actual intermediate state.
+def Potential : forall (S : Type) (C : Type), (S -> Count) -> (C -> Count) -> ExecRule S C :=
+  fun (S : Type) (C : Type) (phi : S -> Count) (read : C -> Count)
+    (s : S) (t : S) (c : C) (result : Result S C) => LeN (phi t) (addN (phi s) (read c))
+theorem potential_seq : forall (S : Type) (C : Type) (phi : S -> Count) (read : C -> Count)
+    (add : C -> C -> C), ReadsSum C add read -> SeqRule S C add (Potential S C phi read)
+  by term fun (S : Type) (C : Type) (phi : S -> Count) (read : C -> Count) (add : C -> C -> C)
+    (sum : ReadsSum C add read) (f : Step S C) (g : Step S C)
+    (hf : Satisfies S C (Potential S C phi read) f) (hg : Satisfies S C (Potential S C phi read) g) (s : S) =>
+    nat_symm (read (cost S C (seqC S C add f g) s))
+        (addN (read (cost S C f s)) (read (cost S C g (post S C f s))))
+        (sum (cost S C f s) (cost S C g (post S C f s)))
+      (fun (n : Count) => LeN (phi (post S C g (post S C f s))) (addN (phi s) n))
+      (nat_le_trans (phi (post S C g (post S C f s)))
+        (addN (phi (post S C f s)) (read (cost S C g (post S C f s))))
+        (addN (addN (phi s) (read (cost S C f s))) (read (cost S C g (post S C f s))))
+        (hg (post S C f s)) (nat_add_le_add_right (phi (post S C f s))
+          (addN (phi s) (read (cost S C f s))) (read (cost S C g (post S C f s))) (hf s)))
+
+theorem potential_charges : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (phi : S -> Count) (read : C -> Count),
+    (forall (s : S), IsCount (phi s)) -> IsCount (read zero) -> ReadsSum C add read ->
+    (forall (o : O) (s : S), LeN (phi (post S C (ops o) s)) (addN (phi s) (read (cost S C (ops o) s)))) ->
+    forall (p : Prog O S), FoldRel O S p -> forall (s : S),
+    LeN (phi (post S C (exec O S C zero add ops p) s)) (addN (phi s) (read (cost S C (exec O S C zero add ops p) s)))
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (phi : S -> Count) (read : C -> Count)
+    (valid : forall (s : S), IsCount (phi s)) (hz : IsCount (read zero)) (sum : ReadsSum C add read)
+    (hop : forall (o : O) (s : S), LeN (phi (post S C (ops o) s)) (addN (phi s) (read (cost S C (ops o) s)))) =>
+    exec_rule O S C zero add ops (Potential S C phi read) hop
+      (fun (s : S) => nat_le_add_right (phi s) (read zero) (valid s) hz) (potential_seq S C phi read add sum)
+
+theorem potential_bound : forall (O : Type) (S : Type) (C : Type) (R : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (phi : S -> Count) (view : C -> Cost R) (r : R),
+    (forall (s : S), IsCount (phi s)) -> Counts R C view -> ReadsAdd R C view add ->
+    (forall (o : O) (s : S), LeN (phi (post S C (ops o) s)) (addN (phi s) (view (cost S C (ops o) s) r))) ->
+    forall (p : Prog O S), FoldRel O S p -> forall (s : S),
+    LeN (phi (post S C (exec O S C zero add ops p) s)) (addN (phi s) (view (cost S C (exec O S C zero add ops p) s) r))
+  by term fun (O : Type) (S : Type) (C : Type) (R : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (phi : S -> Count) (view : C -> Cost R) (r : R)
+    (valid : forall (s : S), IsCount (phi s)) (counts : Counts R C view) (plus : ReadsAdd R C view add) =>
+    potential_charges O S C zero add ops phi (fun (c : C) => view c r)
+      valid (counts zero r) (fun (x : C) (y : C) => plus x y r)
+
+# If the task fixes the increase rather than the final potential, the
+# same initial potential can be cancelled from the resulting inequality.
+theorem nat_le_cancel_left : forall (a : Count) (b : Count), IsCount a -> IsCount b ->
+    forall (d : Count), IsCount d -> LeN (addN d a) (addN d b) -> LeN a b
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) =>
+    count_ind (fun (d : Count) => LeN (addN d a) (addN d b) -> LeN a b)
+      (fun (l : LeN (addN zeroN a) (addN zeroN b)) => nat_zero_add b hb (LeN a)
+        (nat_zero_add a ha (fun (x : Count) => LeN x (addN zeroN b)) l))
+      (fun (d : Count) (hd : IsCount d) (ih : LeN (addN d a) (addN d b) -> LeN a b)
+        (l : LeN (addN (succN d) a) (addN (succN d) b)) =>
+        ih (nat_le_of_succ_le_succ (addN d a) (addN d b) (is_add d a hd ha) (is_add d b hd hb) l))
+theorem potential_lower : forall (start : Count) (endValue : Count) (rise : Count) (charge : Count),
+    IsCount start -> IsCount rise -> IsCount charge -> EqN endValue (addN start rise) ->
+    LeN endValue (addN start charge) -> LeN rise charge
+  by term fun (start : Count) (endValue : Count) (rise : Count) (charge : Count)
+    (hs : IsCount start) (hr : IsCount rise) (hc : IsCount charge) (e : EqN endValue (addN start rise))
+    (l : LeN endValue (addN start charge)) =>
+    nat_le_cancel_left rise charge hr hc start hs (e (fun (n : Count) => LeN n (addN start charge)) l)
