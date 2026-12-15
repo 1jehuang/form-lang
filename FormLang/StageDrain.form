@@ -1,0 +1,82 @@
+import StageFlat
+
+# A write commits a contiguous prefix. Quantification over later memories
+# lets the next task extend that prefix, without any list associativity or
+# function extensionality assumption.
+def Below : Regs -> Count -> Regs -> Prop := fun (m : Regs) (p : Count) (t : Regs) =>
+  forall (a : Count) (x : Count), LtN a p -> Reads m a x -> Reads t a x
+def Above : Regs -> Count -> Regs -> Prop := fun (m : Regs) (p : Count) (t : Regs) =>
+  forall (a : Count) (x : Count), LeN p a -> Reads m a x -> Reads t a x
+theorem below_refl : forall (m : Regs) (p : Count), Below m p m
+  by term fun (m : Regs) (p : Count) (a : Count) (x : Count) (l : LtN a p) (h : Reads m a x) => h
+theorem above_refl : forall (m : Regs) (p : Count), Above m p m
+  by term fun (m : Regs) (p : Count) (a : Count) (x : Count) (l : LeN p a) (h : Reads m a x) => h
+def CommitW : Regs -> Count -> Words -> Regs -> Prop :=
+  fun (m : Regs) (p : Count) (w : Words) (t : Regs) => forall (u : Regs), Below t (ahead p w) u ->
+    forall (Z : Prop), (Below m (pc p) u -> At u p w -> Z) -> Z
+theorem commit_cat : forall (m : Regs) (p : Count) (a : Words) (t : Regs) (b : Words) (v : Regs),
+    CommitW m p a t -> CommitW t (ahead p a) b v -> CommitW m p (catW a b) v
+  by term fun (m : Regs) (p : Count) (a : Words) (t : Regs) (b : Words) (v : Regs)
+    (ha : CommitW m p a t) (hb : CommitW t (ahead p a) b v) (u : Regs)
+    (f : Below v (ahead p (catW a b)) u) (Z : Prop) (k : Below m (pc p) u -> At u p (catW a b) -> Z) =>
+    hb u f Z (fun (g : Below t (ahead p a) u) (y : At u (ahead p a) b) =>
+      ha u g Z (fun (h : Below m (pc p) u) (x : At u p a) => k h (at_cat u p a b x y)))
+theorem commit_at : forall (m : Regs) (p : Count) (a : Words) (t : Regs), CommitW m p a t -> At t p a
+  by term fun (m : Regs) (p : Count) (a : Words) (t : Regs) (h : CommitW m p a t) =>
+    h t (below_refl t (ahead p a)) (At t p a) (fun (g : Below m (pc p) t) (x : At t p a) => x)
+
+# The stack consists of consecutive triples, pushed at the right-hand end.
+# No task stores a syntax tree, instruction, unencoded integer or proof.
+def triple : Count -> Count -> Count -> Words := fun (k : Count) (a : Count) (b : Count) =>
+  catW (word k) (catW (word a) (word b))
+def frameW : Words -> Count -> Count -> Count -> Words := fun (w : Words) (k : Count) (a : Count) (b : Count) =>
+  catW w (triple k a b)
+def pending : Words -> Count -> Words := fun (w : Words) (a : Count) => frameW w zeroN (pc a) (pc a)
+def jumping : Words -> Count -> Count -> Words := fun (w : Words) (a : Count) (b : Count) => frameW w w1 a b
+theorem flat_triple : forall (k : Count) (a : Count) (b : Count), Flat (triple k a b)
+  by term fun (k : Count) (a : Count) (b : Count) =>
+    flat_cons k (catW (word a) (word b)) (flat_cons a (word b) (flat_word b))
+theorem flat_frame : forall (w : Words) (k : Count) (a : Count) (b : Count), Flat w -> Flat (frameW w k a b)
+  by term fun (w : Words) (k : Count) (a : Count) (b : Count) (h : Flat w) =>
+    flat_cat w (triple k a b) h (flat_triple k a b)
+theorem flat_pending : forall (w : Words) (a : Count), Flat w -> Flat (pending w a)
+  by term fun (w : Words) (a : Count) => flat_frame w zeroN (pc a) (pc a)
+
+# WP indexes the remaining actual stack, next output address and old
+# memory below that address. Drains is a segment of a finite execution:
+# from stack u to v, writing exactly x. P is arbitrary, not an assumed
+# execution relation. b is the first protected scratch address.
+def WP : Type3 := Words -> Count -> Regs -> Prop
+def Resume : WP -> Words -> Count -> Regs -> Words -> Prop :=
+  fun (P : WP) (v : Words) (p : Count) (r : Regs) (x : Words) =>
+    forall (t : Regs), CommitW r p x t -> P v (ahead p x) t
+def Drains : Count -> WP -> Words -> Words -> Words -> Prop :=
+  fun (b : Count) (P : WP) (u : Words) (v : Words) (x : Words) =>
+    forall (p : Count) (r : Regs), IsCount p -> LeN (ahead p x) b -> Resume P v p r x -> P u (pc p) r
+theorem drain_single : forall (b : Count) (P : WP) (u : Words) (v : Words) (i : Instr),
+    Drains b P u v (recordW (encode i)) -> Drains b P u v (assemble (oneI i))
+  by term fun (b : Count) (P : WP) (u : Words) (v : Words) (i : Instr)
+    (h : Drains b P u v (recordW (encode i))) (p : Count) (r : Regs) (hp : IsCount p)
+    (l : LeN (addN p w4) b) (k : Resume P v p r (assemble (oneI i))) =>
+    h p r hp l (fun (t : Regs) (e : CommitW r p (recordW (encode i)) t) =>
+      k t (fun (m : Regs) (f : Below t (addN p w4) m) (Z : Prop)
+        (g : Below r (pc p) m -> At m p (assemble (oneI i)) -> Z) =>
+        e m f Z (fun (a : Below r (pc p) m) (s : At m p (recordW (encode i))) => g a (at_single i m p s))))
+theorem drain_join : forall (b : Count) (P : WP) (u : Words) (v : Words) (w : Words) (d : Code) (e : Code),
+    Image d -> Image e -> Drains b P u v (assemble d) -> Drains b P v w (assemble e) ->
+    Drains b P u w (assemble (joinI d e))
+  by term fun (b : Count) (P : WP) (u : Words) (v : Words) (w : Words) (d : Code) (e : Code)
+    (hd : Image d) (he : Image e) (x : Drains b P u v (assemble d)) (y : Drains b P v w (assemble e))
+    (p : Count) (r : Regs) (hp : IsCount p) (l : LeN (addN p (imageLen (joinI d e))) b)
+    (k : Resume P w p r (assemble (joinI d e))) =>
+    (fun (hq : IsCount (addN p (imageLen d))) =>
+      x p r hp (nat_le_trans (addN p (imageLen d)) (addN p (imageLen (joinI d e))) b
+        (nat_le_add_right (addN p (imageLen d)) (imageLen e) hq (flat_length (assemble e) (flat_image e he))) l)
+        (fun (t : Regs) (a : CommitW r p (assemble d) t) => y (addN p (imageLen d)) t hq l
+          (fun (s : Regs) (c : CommitW t (addN p (imageLen d)) (assemble e) s) =>
+            k s (fun (m : Regs) (f : Below s (addN p (imageLen (joinI d e))) m) (Z : Prop)
+              (g : Below r (pc p) m -> At m p (assemble (joinI d e)) -> Z) =>
+              commit_cat r p (assemble d) t (assemble e) s a c m f Z
+                (fun (i : Below r (pc p) m) (j : At m p (catW (assemble d) (assemble e))) =>
+                  g i (at_join d e m p j))))))
+      (is_add p (imageLen d) hp (flat_length (assemble d) (flat_image d hd)))

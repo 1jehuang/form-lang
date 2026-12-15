@@ -1,0 +1,113 @@
+import StageSpan
+import CompilerCode
+
+# Build a structural induction that also remembers formation evidence
+# for both subtrees (no property of an arbitrary fold is assumed).
+def SeqHyp : (Stmt -> Prop) -> Prop := fun (P : Stmt -> Prop) =>
+  forall (a : Stmt) (b : Stmt), IsStmt a -> IsStmt b -> P a -> P b -> P (sequence a b)
+def IfHyp : (Stmt -> Prop) -> Prop := fun (P : Stmt -> Prop) =>
+  forall (r : Count) (a : Stmt) (b : Stmt), IsStmt a -> IsStmt b -> P a -> P b -> P (ifz r a b)
+def LoopHyp : (Stmt -> Prop) -> Prop := fun (P : Stmt -> Prop) =>
+  forall (r : Count) (a : Stmt), IsStmt a -> P a -> P (whilenz r a)
+theorem stmt_ind : forall (P : Stmt -> Prop), (forall (b : Basic), P (basic b)) ->
+    SeqHyp P -> IfHyp P -> LoopHyp P -> (forall (d : Code), Image d -> P (asm d)) ->
+    forall (a : Stmt), IsStmt a -> P a
+  by term fun (P : Stmt -> Prop) (f : forall (b : Basic), P (basic b))
+    (j : SeqHyp P) (i : IfHyp P) (w : LoopHyp P) (e : forall (d : Code), Image d -> P (asm d))
+    (s : Stmt) (h : IsStmt s) => both_right (IsStmt s) (P s)
+      (h (fun (a : Stmt) => Both (IsStmt a) (P a))
+        (fun (b : Basic) => both_intro (IsStmt (basic b)) (P (basic b)) (is_basic b) (f b))
+        (fun (a : Stmt) (b : Stmt) (u : Both (IsStmt a) (P a)) (v : Both (IsStmt b) (P b))
+          (Z : Prop) (k : IsStmt (sequence a b) -> P (sequence a b) -> Z) =>
+          u Z (fun (ha : IsStmt a) (x : P a) => v Z (fun (hb : IsStmt b) (y : P b) =>
+            k (is_sequence a b ha hb) (j a b ha hb x y))))
+        (fun (r : Count) (a : Stmt) (b : Stmt) (u : Both (IsStmt a) (P a)) (v : Both (IsStmt b) (P b))
+          (Z : Prop) (k : IsStmt (ifz r a b) -> P (ifz r a b) -> Z) =>
+          u Z (fun (ha : IsStmt a) (x : P a) => v Z (fun (hb : IsStmt b) (y : P b) =>
+            k (is_ifz r a b ha hb) (i r a b ha hb x y))))
+        (fun (r : Count) (a : Stmt) (u : Both (IsStmt a) (P a))
+          (Z : Prop) (k : IsStmt (whilenz r a) -> P (whilenz r a) -> Z) =>
+          u Z (fun (ha : IsStmt a) (x : P a) => k (is_whilenz r a ha) (w r a ha x)))
+        (fun (d : Code) (hd : Image d) => both_intro (IsStmt (asm d)) (P (asm d)) (is_asm d hd) (e d hd)))
+
+def sizeI : Stmt -> Count := fun (a : Stmt) => span (compileStmt a)
+theorem is_sizeI : forall (a : Stmt), IsStmt a -> IsCount (sizeI a)
+  by term fun (a : Stmt) (ha : IsStmt a) => image_span (compileStmt a) (compile_image a ha)
+
+# Stackless scanner. Each rule looks at an actual tag, not a Stmt. The
+# last rule also reads the header count. Indices P are pointer, pending
+# subtrees and instruction count. A successor pending count is required
+# for *every* step. Only pending zero is an accepting configuration.
+def ScanPred : Type2 := Count -> Count -> Count -> Prop
+def ScanBasic : Regs -> ScanPred -> Prop := fun (m : Regs) (P : ScanPred) =>
+  forall (p : Count) (c : Count) (n : Count), IsCount c -> Reads m (pc p) zeroN ->
+    P (addN p w5) c (addN n w1) -> P (pc p) (succN c) (pc n)
+def ScanSeq : Regs -> ScanPred -> Prop := fun (m : Regs) (P : ScanPred) =>
+  forall (p : Count) (c : Count) (n : Count), IsCount c -> Reads m (pc p) w1 ->
+    P (addN p w1) (succN (succN c)) (pc n) -> P (pc p) (succN c) (pc n)
+def ScanIf : Regs -> ScanPred -> Prop := fun (m : Regs) (P : ScanPred) =>
+  forall (p : Count) (c : Count) (n : Count), IsCount c -> Reads m (pc p) w2 ->
+    P (addN p w2) (succN (succN c)) (addN n w2) -> P (pc p) (succN c) (pc n)
+def ScanWhile : Regs -> ScanPred -> Prop := fun (m : Regs) (P : ScanPred) =>
+  forall (p : Count) (c : Count) (n : Count), IsCount c -> Reads m (pc p) w3 ->
+    P (addN p w2) (succN c) (addN n w2) -> P (pc p) (succN c) (pc n)
+def ScanAsm : Regs -> ScanPred -> Prop := fun (m : Regs) (P : ScanPred) =>
+  forall (p : Count) (c : Count) (n : Count) (d : Count), IsCount c -> IsCount d ->
+    Reads m (pc p) w4 -> Reads m (addN p w1) d ->
+    P (addN (addN p w2) (timesI d w4)) c (addN n d) -> P (pc p) (succN c) (pc n)
+def ScanRun : Regs -> Count -> Count -> Count -> Prop :=
+  fun (m : Regs) (p : Count) (end : Count) (size : Count) => forall (P : ScanPred),
+    ScanBasic m P -> ScanSeq m P -> ScanIf m P -> ScanWhile m P -> ScanAsm m P ->
+    P end zeroN size -> P (pc p) w1 zeroN
+
+# The continuation invariant quantifies over the entire pending suffix:
+# its counter c and the already accumulated n are both arbitrary.
+def Cross : Regs -> ScanPred -> Stmt -> Prop := fun (m : Regs) (P : ScanPred) (a : Stmt) =>
+  forall (p : Count) (c : Count) (n : Count), IsCount c -> At m p (ser a) ->
+    P (ahead p (ser a)) c (addN n (sizeI a)) -> P (pc p) (succN c) (pc n)
+theorem cross_pair : forall (m : Regs) (P : ScanPred) (a : Stmt) (b : Stmt), Cross m P a -> Cross m P b ->
+    forall (p : Count) (c : Count) (n : Count), IsCount c -> At m p (catW (ser a) (ser b)) ->
+      P (ahead (ahead p (ser a)) (ser b)) c (addN n (addN (sizeI a) (sizeI b))) ->
+      P (pc p) (succN (succN c)) (pc n)
+  by term fun (m : Regs) (P : ScanPred) (a : Stmt) (b : Stmt) (u : Cross m P a) (v : Cross m P b)
+    (p : Count) (c : Count) (n : Count) (hc : IsCount c) (h : At m p (catW (ser a) (ser b)))
+    (k : P (ahead (ahead p (ser a)) (ser b)) c (addN n (addN (sizeI a) (sizeI b)))) =>
+    u p (succN c) n (is_succ c hc) (at_left m p (ser a) (ser b) h)
+      (v (ahead p (ser a)) c (addN n (sizeI a)) hc (at_right m p (ser a) (ser b) h) k)
+theorem scan_run : forall (a : Stmt), IsStmt a -> forall (m : Regs) (p : Count), At m p (ser a) ->
+    ScanRun m p (ahead p (ser a)) (pc (sizeI a))
+  by term fun (s : Stmt) (hs : IsStmt s) (m : Regs) (base : Count) (hin : At m base (ser s))
+    (P : ScanPred) (f : ScanBasic m P) (j : ScanSeq m P) (i : ScanIf m P) (w : ScanWhile m P) (e : ScanAsm m P) =>
+    stmt_ind (Cross m P)
+      (fun (b : Basic) (p : Count) (c : Count) (n : Count) (hc : IsCount c) (h : At m p (ser (basic b))) =>
+        f p c n hc (read_word m p zeroN (at_left m p (word zeroN) (recordW (encodeB b)) h)))
+      (fun (a : Stmt) (b : Stmt) (ha : IsStmt a) (hb : IsStmt b) (u : Cross m P a) (v : Cross m P b)
+        (p : Count) (c : Count) (n : Count) (hc : IsCount c) (h : At m p (ser (sequence a b)))
+        (k : P (ahead p (ser (sequence a b))) c (addN n (sizeI (sequence a b)))) =>
+        uncons m p w1 (catW (ser a) (ser b)) h (P (pc p) (succN c) (pc n))
+          (fun (t : Reads m (pc p) w1) (z : At m (addN p w1) (catW (ser a) (ser b))) =>
+            j p c n hc t (cross_pair m P a b u v (addN p w1) c n hc z k)))
+      (fun (r : Count) (a : Stmt) (b : Stmt) (ha : IsStmt a) (hb : IsStmt b) (u : Cross m P a) (v : Cross m P b)
+        (p : Count) (c : Count) (n : Count) (hc : IsCount c) (h : At m p (ser (ifz r a b)))
+        (k : P (ahead p (ser (ifz r a b))) c (addN n (sizeI (ifz r a b)))) =>
+        uncons m p w2 (catW (word r) (catW (ser a) (ser b))) h (P (pc p) (succN c) (pc n))
+          (fun (t : Reads m (pc p) w2) (z : At m (addN p w1) (catW (word r) (catW (ser a) (ser b)))) =>
+            i p c n hc t (cross_pair m P a b u v (addN p w2) c (addN n w2) hc
+              (at_right m (addN p w1) (word r) (catW (ser a) (ser b)) z)
+              (nat_add_comm (sizeI b) (succN (sizeI a)) (is_sizeI b hb) (is_succ (sizeI a) (is_sizeI a ha))
+                (fun (x : Count) => P (ahead p (ser (ifz r a b))) c (addN n (succN x))) k))))
+      (fun (r : Count) (a : Stmt) (ha : IsStmt a) (u : Cross m P a)
+        (p : Count) (c : Count) (n : Count) (hc : IsCount c) (h : At m p (ser (whilenz r a)))
+        (k : P (ahead p (ser (whilenz r a))) c (addN n (sizeI (whilenz r a)))) =>
+        uncons m p w3 (catW (word r) (ser a)) h (P (pc p) (succN c) (pc n))
+          (fun (t : Reads m (pc p) w3) (z : At m (addN p w1) (catW (word r) (ser a))) =>
+            w p c n hc t (u (addN p w2) c (addN n w2) hc (at_right m (addN p w1) (word r) (ser a) z)
+              (nat_add_comm (sizeI a) w1 (is_sizeI a ha) (is_succ zeroN is_zero)
+                (fun (x : Count) => P (ahead p (ser (whilenz r a))) c (addN n (succN x))) k))))
+      (fun (d : Code) (hd : Image d) (p : Count) (c : Count) (n : Count) (hc : IsCount c)
+        (h : At m p (ser (asm d))) (k : P (ahead p (ser (asm d))) c (addN n (span d))) =>
+        uncons m p w4 (catW (word (span d)) (assemble d)) h (P (pc p) (succN c) (pc n))
+          (fun (t : Reads m (pc p) w4) (z : At m (addN p w1) (catW (word (span d)) (assemble d))) =>
+            e p c n (span d) hc (image_span d hd) t
+              (read_word m (addN p w1) (span d) (at_left m (addN p w1) (word (span d)) (assemble d) z)) k))
+      s hs base zeroN zeroN is_zero hin

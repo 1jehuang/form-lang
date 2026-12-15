@@ -1,0 +1,149 @@
+import StageDrain
+import StageScan
+
+# Main-loop transitions. The only source of a pending address after the
+# root is addition to A or a terminating scan; the only source of branch
+# lengths is the scanner. A sliced copy has an explicit input and count.
+def WorkBasic : Regs -> Count -> WP -> Prop := fun (m : Regs) (b : Count) (P : WP) =>
+  forall (w : Words) (a : Count) (r : Record), Flat w -> Reads m (pc a) zeroN ->
+    At m (addN a w1) (recordW r) -> Drains b P (pending w a) w (recordW r)
+def WorkSeq : Regs -> WP -> Prop := fun (m : Regs) (P : WP) =>
+  forall (w : Words) (a : Count) (t : Count) (n : Count), Flat w -> Reads m (pc a) w1 ->
+    ScanRun m (addN a w1) t n -> forall (p : Count) (r : Regs),
+    P (pending (pending w t) (addN a w1)) (pc p) r -> P (pending w a) (pc p) r
+def ifStack : Words -> Count -> Count -> Count -> Words :=
+  fun (w : Words) (a : Count) (t : Count) (ns : Count) =>
+    pending (jumping (pending w (addN a w2)) zeroN (succN ns)) t
+def loopStack : Words -> Count -> Count -> Words := fun (w : Words) (a : Count) (ns : Count) =>
+  pending (jumping w w1 (succN ns)) (addN a w2)
+def branchW : Count -> Count -> Words := fun (r : Count) (n : Count) =>
+  recordW (record w6 r zeroN (succN (addN n w1)))
+def WorkIf : Regs -> Count -> WP -> Prop := fun (m : Regs) (b : Count) (P : WP) =>
+  forall (w : Words) (a : Count) (r : Count) (t : Count) (u : Count) (ns : Count) (nt : Count),
+    Flat w -> Reads m (pc a) w2 -> Reads m (addN a w1) r -> IsCount ns -> IsCount nt ->
+    ScanRun m (addN a w2) t ns -> ScanRun m t u nt ->
+    Drains b P (pending w a) (ifStack w a t ns) (branchW r nt)
+def WorkWhile : Regs -> Count -> WP -> Prop := fun (m : Regs) (b : Count) (P : WP) =>
+  forall (w : Words) (a : Count) (r : Count) (t : Count) (ns : Count), Flat w -> Reads m (pc a) w3 ->
+    Reads m (addN a w1) r -> IsCount ns -> ScanRun m (addN a w2) t ns ->
+    Drains b P (pending w a) (loopStack w a ns) (branchW r ns)
+def WorkAsm : Regs -> Count -> WP -> Prop := fun (m : Regs) (b : Count) (P : WP) =>
+  forall (w : Words) (a : Count) (n : Count) (x : Words), Flat w -> Reads m (pc a) w4 ->
+    Reads m (addN a w1) n -> IsCount n -> Flat x -> EqN (wordLen x) (timesI n w4) ->
+    At m (addN a w2) x -> Drains b P (pending w a) w x
+def WorkJump : Count -> WP -> Prop := fun (b : Count) (P : WP) =>
+  forall (w : Words) (a : Count) (d : Count), Flat w ->
+    Drains b P (jumping w a d) w (recordW (record w7 a d zeroN))
+
+# An arbitrary already-live stack w and arbitrary output prefix are
+# returned intact after draining a subtree. Structural induction eliminates
+# the need to compute a separate work measure. Every pushed jump still
+# consumes its own transition, even when either arm is empty.
+def Solves : Regs -> Count -> WP -> Stmt -> Prop :=
+  fun (m : Regs) (b : Count) (P : WP) (s : Stmt) => forall (w : Words) (a : Count),
+    Flat w -> At m a (ser s) -> Drains b P (pending w a) w (assemble (compileStmt s))
+theorem drain_arm : forall (b : Count) (P : WP) (u : Words) (v : Words) (w : Words)
+    (r : Count) (d : Code) (j : Instr), Image d ->
+    Drains b P u v (branchW r (span d)) -> Drains b P v w (assemble d) ->
+    forall (z : Words), Drains b P w z (recordW (encode j)) -> Drains b P u z (assemble (arm r d j))
+  by term fun (b : Count) (P : WP) (u : Words) (v : Words) (w : Words)
+    (r : Count) (d : Code) (j : Instr) (hd : Image d)
+    (x : Drains b P u v (branchW r (span d))) (y : Drains b P v w (assemble d))
+    (z : Words) (h : Drains b P w z (recordW (encode j))) =>
+    drain_join b P u w z (lead r d) (oneI j)
+      (image_join (oneI (bz r (past d))) d (image_one (bz r (past d))) hd) (image_one j)
+      (drain_join b P u v w (oneI (bz r (past d))) d (image_one (bz r (past d))) hd
+        (drain_single b P u v (bz r (past d)) x) y)
+      (drain_single b P w z j h)
+theorem is_pc : forall (n : Count), IsCount n -> IsCount (pc n)
+  by term fun (n : Count) (h : IsCount n) => is_add n zeroN h is_zero
+
+theorem solve_seq : forall (m : Regs) (b : Count) (P : WP), WorkSeq m P -> SeqHyp (Solves m b P)
+  by term fun (m : Regs) (b : Count) (P : WP) (step : WorkSeq m P)
+    (s : Stmt) (t : Stmt) (hs : IsStmt s) (ht : IsStmt t) (x : Solves m b P s) (y : Solves m b P t)
+    (w : Words) (a : Count) (hw : Flat w) (h : At m a (ser (sequence s t))) =>
+    uncons m a w1 (catW (ser s) (ser t)) h
+      (Drains b P (pending w a) w (assemble (compileStmt (sequence s t))))
+      (fun (tag : Reads m (pc a) w1) (z : At m (addN a w1) (catW (ser s) (ser t))) =>
+        (fun (u : Count) (l : At m (addN a w1) (ser s)) (v : At m u (ser t))
+          (scan : ScanRun m (addN a w1) u (pc (sizeI s)))
+          (p : Count) (r : Regs) (hp : IsCount p) (k : LeN (addN p (imageLen (compileStmt (sequence s t)))) b)
+          (end : Resume P w p r (assemble (compileStmt (sequence s t)))) =>
+          step w a u (pc (sizeI s)) hw tag scan p r
+            (drain_join b P (pending (pending w u) (addN a w1)) (pending w u) w (compileStmt s) (compileStmt t)
+              (compile_image s hs) (compile_image t ht) (x (pending w u) (addN a w1) (flat_pending w u hw) l)
+              (y w u hw v) p r hp k end))
+          (ahead (addN a w1) (ser s)) (at_left m (addN a w1) (ser s) (ser t) z)
+          (at_right m (addN a w1) (ser s) (ser t) z)
+          (scan_run s hs m (addN a w1) (at_left m (addN a w1) (ser s) (ser t) z)))
+
+theorem solve_if : forall (m : Regs) (b : Count) (P : WP), WorkIf m b P -> WorkJump b P -> IfHyp (Solves m b P)
+  by term fun (m : Regs) (b : Count) (P : WP) (step : WorkIf m b P) (jmpStep : WorkJump b P)
+    (r : Count) (s : Stmt) (t : Stmt) (hs : IsStmt s) (ht : IsStmt t) (x : Solves m b P s) (y : Solves m b P t)
+    (w : Words) (a : Count) (hw : Flat w) (h : At m a (ser (ifz r s t))) =>
+    uncons m a w2 (catW (word r) (catW (ser s) (ser t))) h
+      (Drains b P (pending w a) w (assemble (compileStmt (ifz r s t))))
+      (fun (tag : Reads m (pc a) w2) (z : At m (addN a w1) (catW (word r) (catW (ser s) (ser t)))) =>
+        uncons m (addN a w1) r (catW (ser s) (ser t)) z
+          (Drains b P (pending w a) w (assemble (compileStmt (ifz r s t))))
+          (fun (reg : Reads m (addN a w1) r) (c : At m (addN a w2) (catW (ser s) (ser t))) =>
+            (fun (u : Count) (l : At m (addN a w2) (ser s)) (v : At m u (ser t))
+              (scan : ScanRun m (addN a w2) u (pc (sizeI s))) (fw : Flat (pending w (addN a w2))) =>
+              drain_join b P (pending w a) (pending w (addN a w2)) w
+                (arm r (compileStmt t) (jmp (over (compileStmt s)))) (compileStmt s)
+                (image_arm r (compileStmt t) (jmp (over (compileStmt s))) (compile_image t ht)) (compile_image s hs)
+                (drain_arm b P (pending w a) (ifStack w a u (sizeI s))
+                  (jumping (pending w (addN a w2)) zeroN (succN (sizeI s)))
+                  r (compileStmt t) (jmp (over (compileStmt s))) (compile_image t ht)
+                  (step w a r u (ahead u (ser t)) (pc (sizeI s)) (pc (sizeI t)) hw tag reg
+                    (is_pc (sizeI s) (is_sizeI s hs)) (is_pc (sizeI t) (is_sizeI t ht))
+                    scan (scan_run t ht m u v))
+                  (y (jumping (pending w (addN a w2)) zeroN (succN (sizeI s))) u
+                    (flat_frame (pending w (addN a w2)) w1 zeroN (succN (sizeI s)) fw) v)
+                  (pending w (addN a w2)) (jmpStep (pending w (addN a w2)) zeroN (succN (sizeI s)) fw))
+                (x w (addN a w2) hw l))
+              (ahead (addN a w2) (ser s)) (at_left m (addN a w2) (ser s) (ser t) c)
+              (at_right m (addN a w2) (ser s) (ser t) c)
+              (scan_run s hs m (addN a w2) (at_left m (addN a w2) (ser s) (ser t) c))
+              (flat_pending w (addN a w2) hw)))
+
+theorem solve_loop : forall (m : Regs) (b : Count) (P : WP), WorkWhile m b P -> WorkJump b P -> LoopHyp (Solves m b P)
+  by term fun (m : Regs) (b : Count) (P : WP) (step : WorkWhile m b P) (jmpStep : WorkJump b P)
+    (r : Count) (s : Stmt) (hs : IsStmt s) (x : Solves m b P s)
+    (w : Words) (a : Count) (hw : Flat w) (h : At m a (ser (whilenz r s))) =>
+    uncons m a w3 (catW (word r) (ser s)) h (Drains b P (pending w a) w (assemble (compileStmt (whilenz r s))))
+      (fun (tag : Reads m (pc a) w3) (z : At m (addN a w1) (catW (word r) (ser s))) =>
+        uncons m (addN a w1) r (ser s) z (Drains b P (pending w a) w (assemble (compileStmt (whilenz r s))))
+          (fun (reg : Reads m (addN a w1) r) (l : At m (addN a w2) (ser s)) =>
+            drain_arm b P (pending w a) (loopStack w a (sizeI s)) (jumping w w1 (succN (sizeI s)))
+              r (compileStmt s) (back (sizeI s)) (compile_image s hs)
+              (step w a r (ahead (addN a w2) (ser s)) (pc (sizeI s)) hw tag reg
+                (is_pc (sizeI s) (is_sizeI s hs)) (scan_run s hs m (addN a w2) l))
+              (x (jumping w w1 (succN (sizeI s))) (addN a w2) (flat_frame w w1 w1 (succN (sizeI s)) hw) l)
+              w (jmpStep w w1 (succN (sizeI s)) hw)))
+
+# A closed finite trace from the singleton stack to the empty stack.
+# Instantiation at a weakest precondition supplies an actual terminating
+# source run without any totality assumption about the input program.
+def WorkRun : Regs -> Count -> Words -> Words -> Words -> Prop :=
+  fun (m : Regs) (b : Count) (u : Words) (v : Words) (x : Words) => forall (P : WP),
+    WorkBasic m b P -> WorkSeq m P -> WorkIf m b P -> WorkWhile m b P -> WorkAsm m b P ->
+    WorkJump b P -> Drains b P u v x
+theorem work_run : forall (s : Stmt), IsStmt s -> forall (m : Regs) (b : Count) (a : Count) (w : Words),
+    Flat w -> At m a (ser s) -> WorkRun m b (pending w a) w (assemble (compileStmt s))
+  by term fun (s : Stmt) (hs : IsStmt s) (m : Regs) (b : Count) (base : Count) (rest : Words)
+    (fr : Flat rest) (hin : At m base (ser s)) (P : WP) (f : WorkBasic m b P) (j : WorkSeq m P)
+    (i : WorkIf m b P) (l : WorkWhile m b P) (e : WorkAsm m b P) (g : WorkJump b P) =>
+    stmt_ind (Solves m b P)
+      (fun (u : Basic) (w : Words) (a : Count) (hw : Flat w) (h : At m a (ser (basic u))) =>
+        uncons m a zeroN (recordW (encodeB u)) h (Drains b P (pending w a) w (assemble (compileStmt (basic u))))
+          (fun (tag : Reads m (pc a) zeroN) (v : At m (addN a w1) (recordW (encodeB u))) =>
+            drain_single b P (pending w a) w (ibasic u) (f w a (encodeB u) hw tag v)))
+      (solve_seq m b P j) (solve_if m b P i g) (solve_loop m b P l g)
+      (fun (d : Code) (hd : Image d) (w : Words) (a : Count) (hw : Flat w) (h : At m a (ser (asm d))) =>
+        uncons m a w4 (catW (word (span d)) (assemble d)) h (Drains b P (pending w a) w (assemble d))
+          (fun (tag : Reads m (pc a) w4) (v : At m (addN a w1) (catW (word (span d)) (assemble d))) =>
+            uncons m (addN a w1) (span d) (assemble d) v (Drains b P (pending w a) w (assemble d))
+              (fun (n : Reads m (addN a w1) (span d)) => e w a (span d) (assemble d) hw tag n
+                (image_span d hd) (flat_image d hd) (nat_refl (imageLen d)))))
+      s hs rest base fr hin
