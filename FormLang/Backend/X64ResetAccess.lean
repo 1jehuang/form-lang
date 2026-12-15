@@ -6,16 +6,38 @@ instruction fetch, caller execution, interrupt, or speculative isolation. -/
 namespace FormLang.Backend.X64.Scrub.Low.Access
 open Isa Sys KBootPages Architecture Dispatch.Low
 
+private structure Shape where
+  top : Nat
+  base : Nat
+  count : Nat
+  region : Nat → Prop
+  big : 48 ≤ top
+  align : top % 8 = 0
+  small : count ≤ 1024
+  slots : ∀ a, top - 48 ≤ a → a < top → region a
+  words : ∀ k, k < count → ∀ d, d < 8 → region (8*(base+k)+d)
+
+private def tenant (j : Tenant) : Shape where
+  top := stack j
+  base := first j
+  count := 1024
+  region := used j
+  big := by cases j <;> decide
+  align := by cases j <;> decide
+  small := by decide
+  slots := fun _ lo hi => Or.inr ⟨lo,hi⟩
+  words := by intros; left; unfold privateByte first; omega
+
 -- On PCs 16 through 20 the pointer has advanced but the count has not.
-private def Inv (j : Tenant) (p : Int) (x : XSt) : Prop :=
-  x.r RSP = (if p < 6 then stack j - 8*p.toNat else stack j - 48 + 8*(p-22).toNat) ∧
-  (p ≤ 10 → x.r 7 = first j ∧ x.r 6 = 1024) ∧
+private def Inv (j : Shape) (p : Int) (x : XSt) : Prop :=
+  x.r RSP = (if p < 6 then j.top - 8*p.toNat else j.top - 48 + 8*(p-22).toNat) ∧
+  (p ≤ 10 → x.r 7 = j.base ∧ x.r 6 = j.count) ∧
   (7 ≤ p ∧ p ≤ 21 → x.r 15 = 0) ∧
   (8 ≤ p ∧ p ≤ 21 → x.r 0 = 1) ∧
   (9 ≤ p ∧ p ≤ 21 → x.r 10 = 0) ∧
-  (p = 10 → x.r 11 = 1024) ∧
-  (11 ≤ p ∧ p ≤ 21 → first j ≤ x.r 3 ∧
-    x.r 3 + x.r 11 = first j + 1024 + (if 16 ≤ p ∧ p ≤ 20 then 1 else 0)) ∧
+  (p = 10 → x.r 11 = j.count) ∧
+  (11 ≤ p ∧ p ≤ 21 → j.base ≤ x.r 3 ∧
+    x.r 3 + x.r 11 = j.base + j.count + (if 16 ≤ p ∧ p ≤ 20 then 1 else 0)) ∧
   (p = 12 → x.zf = decide (x.r 11 = 0)) ∧
   (13 ≤ p ∧ p ≤ 20 → x.r 11 ≠ 0) ∧
   (p = 14 → x.r 14 = 8*x.r 3) ∧
@@ -65,6 +87,7 @@ private theorem checked : Check 0 reset := by
     exact ⟨a,b,c,d,e,fun eq => hz (f.trans (decide_eq_true eq))⟩
   · obtain ⟨a,b,c,d,e,f,g⟩ := h
     refine ⟨a,b,c,d,e,f,decide_eq_false (by omega),?_⟩
+    have := j.small
     rw [c,g]; exact dec f (by omega)
   · simp_all
 
@@ -115,34 +138,40 @@ def Target (j : Tenant) (x : XSt) (i : XInstr) (a : Nat) : Prop :=
   | .st _ s => x.r s = 0 ∧ ∃ k < 1024, a = 8*(first j+k)
   | _ => False
 
+private def Destination (j : Shape) (x : XSt) (i : XInstr) (a : Nat) : Prop :=
+  match i with
+  | .push _ | .pop _ => j.top - 48 ≤ a ∧ a + 8 ≤ j.top
+  | .st _ s => x.r s = 0 ∧ ∃ k < j.count, a = 8*(j.base+k)
+  | _ => False
+
 private theorem bounds {j p x i a w} (h : Inv j p x) (ok : allowed p i)
-    (e : attempt x i = some (a,w)) : a % 8 = 0 ∧ Target j x i a := by
-  have big : 48 ≤ stack j := by cases j <;> decide
-  have align : stack j % 8 = 0 := by cases j <;> decide
+    (e : attempt x i = some (a,w)) : a % 8 = 0 ∧ Destination j x i a := by
+  have big := j.big
+  have align := j.align
   cases i <;> simp [attempt] at e
   case st r s =>
     simp [allowed] at ok
     obtain ⟨⟨rfl,rfl⟩,rfl⟩ := ok
     simp [Inv] at h
-    exact ⟨by omega,by omega,x.r 3 - first j,by omega,by omega⟩
+    exact ⟨by omega,by omega,x.r 3 - j.base,by omega,by omega⟩
   all_goals
     simp [allowed] at ok
     have sp := h.1
-    simp [Target,Slot]
+    simp [Destination]
     split at sp <;> omega
 
-private theorem covers {j x i a} (h : Target j x i a) {d : Nat} (hd : d < 8) :
-    used j (a+d) := by
-  cases i <;> simp [Target,Slot] at h
+private theorem covers {j x i a} (h : Destination j x i a) {d : Nat} (hd : d < 8) :
+    j.region (a+d) := by
+  cases i <;> simp [Destination] at h
   case st =>
     obtain ⟨_,k,hk,rfl⟩ := h
-    left; unfold privateByte first; omega
-  all_goals right; omega
+    exact j.words k hk d hd
+  all_goals apply j.slots <;> omega
 
-private def Warm (j : Tenant) (x : XSt) := ∀ a, used j a → ∀ w, Hit x.m a w
-private def Frame (j : Tenant) (x y : XSt) := ∀ a, ¬used j a → y.m.mem a = x.m.mem a
+private def Warm (j : Shape) (x : XSt) := ∀ a, j.region a → ∀ w, Hit x.m a w
+private def Frame (j : Shape) (x y : XSt) := ∀ a, ¬j.region a → y.m.mem a = x.m.mem a
 
-private theorem update {j} {x y : XSt} {a v : Nat} (ha : used j a)
+private theorem update {j : Shape} {x y : XSt} {a v : Nat} (ha : j.region a)
     (eq : y.m.mem = X86.upd x.m.mem a v) : Frame j x y := by
   intro b hb
   have ne : b ≠ a := fun h => hb (h.symm ▸ ha)
@@ -154,7 +183,7 @@ private theorem advance {j p x i q} (h : Inv j p x) (warm : Warm j x)
     Inv j q (exec1 i x) ∧ Stable x (exec1 i x) ∧ Frame j x (exec1 i x) := by
   obtain ⟨loc,ok⟩ := site f
   have step := fun v => loc j x v q h n
-  have use : ∀ a w, attempt x i = some (a,w) → used j a := fun a w e =>
+  have use : ∀ a w, attempt x i = some (a,w) → j.region a := fun a w e =>
     covers (bounds h ok e).2 (d := 0) (by decide)
   cases i <;> simp [allowed] at ok
   case push r =>
@@ -188,6 +217,41 @@ private theorem follow {j p x q y k} (h : Inv j p x) (warm : Warm j x)
     obtain ⟨r,t,u⟩ := ih h' (fun a ha w => s.hit (warm a ha w))
     exact ⟨r,s.trans t,fun a ha => (u a ha).trans (m a ha)⟩
 
+/-- Startup reset spills and the fourteen words cleared before launch. -/
+def Startup (a : Nat) :=
+  (0x10cf08 ≤ a ∧ a < 0x10cf38) ∨ (0x600200 ≤ a ∧ a < 0x600270)
+
+private def launch : Shape where
+  top := 0x10cf38
+  base := 0xc0040
+  count := 14
+  region := Startup
+  big := by decide
+  align := by decide
+  small := by decide
+  slots := fun _ lo hi => Or.inl ⟨lo,hi⟩
+  words := by intros; right; omega
+
+theorem startup {x : XSt} {p y k} (sp : x.r RSP = 0x10cf38) (arg : x.r 7 = 0xc0040)
+    (len : x.r 6 = 14) (hot : ∀ a, Startup a → ∀ w, Dispatch.Low.Hit x.m a w)
+    (run : XSteps reset 0 x p y k) :
+    Dispatch.Low.Stable x y ∧ (∀ a, ¬Startup a → y.m.mem a = x.m.mem a) ∧
+    ∀ i, fetchX reset p = some i → allowed p i ∧ ∀ a w, attempt y i = some (a,w) →
+      a % 8 = 0 ∧ ∀ d < 8, Startup (a+d) ∧
+        X86.xlate y.m (a+d) w = (some (a+d),y.m.tlb,0,y.m.mem) := by
+  have init : Inv launch 0 x := by simp [Inv,launch,sp,arg,len]
+  obtain ⟨h,s,m⟩ := follow init hot run
+  refine ⟨s,m,?_⟩
+  intro i f
+  have ok := (site f).2
+  refine ⟨ok,?_⟩
+  intro a w e
+  obtain ⟨aligned,t⟩ := bounds h ok e
+  refine ⟨aligned,?_⟩
+  intro d hd
+  have u := covers t hd
+  exact ⟨u,translate (s.hit (hot _ u w))⟩
+
 /-- Excludes the peer's entire ten-frame allocation (including its stack),
 both paging regions and the return address. -/
 theorem isolated {j a} (h : used j a) :
@@ -196,11 +260,11 @@ theorem isolated {j a} (h : used j a) :
   cases j <;> simp [used,privateByte,stack,peer,root] at * <;> omega
 
 private theorem reach {b j x p y k} (ok : PairedImage.accept b) (e : Prepared b j x)
-    (run : XSteps reset 0 x p y k) : Inv j p y ∧ Active j y ∧ Frame j x y := by
+    (run : XSteps reset 0 x p y k) : Inv (tenant j) p y ∧ Active j y ∧ Frame (tenant j) x y := by
   have active : Active j x := ⟨(linked ok j x).2.mp e.path,e.cpl,e.warm⟩
   have arg : x.r 7 = first j := by
     rw [e.ptr,(Placement.saved e.layout).1]; cases j <;> rfl
-  have init : Inv j 0 x := by simp [Inv,e.sp,arg,e.len]
+  have init : Inv (tenant j) 0 x := by simp [Inv,tenant,e.sp,arg,e.len]
   obtain ⟨h,s,m⟩ := follow init (fun _ ha => active.hit ha) run
   have keep : ∀ a, a < (root j+4)*4096 → y.m.mem a = x.m.mem a := by
     intro a ha; exact m a (fun u => Nat.not_le.mpr ha (isolated u).2.1)
@@ -235,9 +299,10 @@ theorem every_attempt {b j x p y k i a w} (ok : PairedImage.accept b) (e : Prepa
   obtain ⟨inv,h,_⟩ := reach ok e run
   have siteOK := (site f).2
   obtain ⟨align,t⟩ := bounds inv siteOK event
-  refine ⟨siteOK,align,t,?_⟩
+  refine ⟨siteOK,align,?_,?_⟩
+  · cases i <;> exact t
   intro d hd
-  have u := covers t hd
+  have u : used j (a+d) := covers t hd
   have hit := h.hit u w
   have lo := (isolated u).2.2
   have small : stack j < 2^21 := by cases j <;> decide
