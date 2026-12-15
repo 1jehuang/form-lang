@@ -9,8 +9,13 @@ theorem stop (lsr : Nat → Nat) (m : BootByteWalk.Bytes) (s : BootSerialReturn.
   simp only [step, ServicePlatformHandlerStep.decode, eq]
   rfl
 
-private theorem maximal {lsr m n s t j w} (p : run lsr m n s = some t)
-    (pc : t.pc = 0x100521) (q : run lsr m j s = some w) : j ≤ n := by
+section
+variable (step : BootSerialReturn.S → Option BootSerialReturn.S) (pc : Nat)
+    (stop : ∀ s, s.pc = pc → step s = none)
+include stop
+
+private theorem maximal {n s t j w} (p : ServicePlatformHandlerRun.run step n s = some t)
+    (done : t.pc = pc) (q : ServicePlatformHandlerRun.run step j s = some w) : j ≤ n := by
   apply Nat.le_of_not_gt
   intro lt
   obtain ⟨v, pre, post⟩ := ServicePlatformHandlerRun.split q n (Nat.le_of_lt lt)
@@ -19,17 +24,24 @@ private theorem maximal {lsr m n s t j w} (p : run lsr m n s = some t)
   cases e : j - n with
   | zero => omega
   | succ k =>
-    rw [e, ServicePlatformHandlerRun.run, stop lsr m t pc] at post
+    rw [e, ServicePlatformHandlerRun.run, stop t done] at post
     contradiction
 
-theorem exact {lsr m n s t} (p : run lsr m n s = some t) (pc : t.pc = 0x100521)
-    (j : Nat) : (∃ w, run lsr m j s = some w ∧ w.pc = 0x100521) ↔ j = n := by
+theorem exactAt {n s t} (p : ServicePlatformHandlerRun.run step n s = some t)
+    (done : t.pc = pc) (j : Nat) :
+    (∃ w, ServicePlatformHandlerRun.run step j s = some w ∧ w.pc = pc) ↔ j = n := by
   constructor
   · rintro ⟨w, q, hw⟩
-    exact Nat.le_antisymm (maximal p pc q) (maximal q hw p)
+    exact Nat.le_antisymm (maximal step pc stop p done q) (maximal step pc stop q hw p)
   · rintro rfl
-    exact ⟨t, p, pc⟩
+    exact ⟨t, p, done⟩
+end
+
+theorem exact {lsr m n s t} (p : run lsr m n s = some t) (pc : t.pc = 0x100521)
+    (j : Nat) : (∃ w, run lsr m j s = some w ∧ w.pc = 0x100521) ↔ j = n :=
+  exactAt (step lsr m) 0x100521 (stop lsr m) p pc j
 
 #print axioms stop
+#print axioms exactAt
 #print axioms exact
 end FormLang.Architecture.ServicePlatformHandlerStop
