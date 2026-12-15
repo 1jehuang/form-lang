@@ -1,0 +1,135 @@
+import FormLang.Stage2.HostElf
+import FormLang.Stage2.NativeApplication
+import FormLang.Stage2.NativeRejectSafe
+
+/-! Composition for ordinary scalar Sys text. The input and output byte
+streams, ELF, descriptor observations and destination are linked to the
+same compilation. The application starts in *fresh* data memory. The host
+model is at the syscall and buffer boundaries, not x86-64 execution of the
+Linux driver. Safety for the compiler's memory window is proved here, not
+required of the caller. Physical realization additionally excludes UART. -/
+namespace FormLang.Stage2.NativeBootstrap
+open Isa Backend.Rv64 NativePhysical
+open HostFile (Directory Request)
+
+/-- No stage action is needed to decide whether the result is a correct
+application image. The client-facing postcondition uses the actual directory
+lookup, not an assumed readback or the pre-publication byte string. -/
+def Delivered (p : Stmt) (dir : Directory) (req : Request) (cells : Nat → Nat) (size : Nat) : Prop :=
+  let result := HostFile.install dir req cells size
+  (result.1 = false → result.2 req.name = dir req.name) ∧
+  (result.1 = true ↔ HostFile.Accepted dir req (output cells)) ∧
+  (result.1 = true → ∃ bytes, result.2 req.name = some bytes ∧
+    bytes = output cells ∧ req.check bytes ∧ Application p bytes)
+
+theorem deliver {p m size file} (commit : Commit m size file) (app : Application p file)
+    (dir : Directory) (req : Request) : Delivered p dir req m size := by
+  obtain ⟨ok, entry⟩ := HostFile.install_commit commit dir req
+  have same := commit.valid.2.2.2
+  unfold Delivered
+  dsimp only
+  refine ⟨fun fail => ?_, same.symm ▸ ok, fun success => ?_⟩
+  · rw [entry, fail]; rfl
+  · exact ⟨file, entry.trans (ite_eq_left success), same.symm, (ok.mp success).1, app⟩
+
+/-- General lifting of a decoded **compiler** halt to cold execution and to
+all data bytes, retaining the very same terminal state and count. -/
+structure CompilerRun (img : ByteArray) (data : Artifact.Bytes) (v : RSt) (n : Nat) : Prop where
+  seed : image seedCode = .ok img
+  boot : ∀ counter, ApplicationBoot (elf img).data.toList (Artifact.codes data) counter 5554 n v
+  ram : AvoidsUART seedCode (initialForm (Artifact.codes data)) →
+    ∀ m, Corresponds m (initialTarget (Artifact.codes data)) →
+    ∃ b, RamHalt (elf img).data.toList (initialTarget (Artifact.codes data)) m 5554 v b n ∧
+      Corresponds b v
+
+private theorem byte_bound {data : Artifact.Bytes} : ∀ x ∈ Artifact.codes data, x < 2^32 := by
+  intro x hx
+  obtain ⟨b, _, rfl⟩ := List.mem_map.mp hx
+  exact Nat.lt_trans b.toNat_lt (by decide : 256 < 2^32)
+
+private theorem compiler_run {data img v n} (seed : image seedCode = .ok img)
+    (safe : ReachableSafe seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)))
+    (halt : PayloadHalt (elf img).data.toList (initialTarget (Artifact.codes data)) 5554 v n) :
+    CompilerRun img data v n := by
+  obtain ⟨xs, ok, len, words⟩ := seed_lowered
+  have size : xs.length * 4 ≤ 0xec000 := by rw [len]; decide
+  have imageEq := NativeElf.image_eq _ _ words (by rw [List.length_map,len]; decide)
+  have same : img = NativeElf.bootImage (xs.map RInstr.encode) := Except.ok.inj (seed.symm.trans imageEq)
+  rw [same] at halt ⊢
+  obtain ⟨P, dec, run, stop⟩ := halt
+  change decodePayload (compilerImage xs).data.toList = _ at dec
+  rw [decode_image ok size] at dec; cases dec
+  refine ⟨imageEq, application_boot size run stop (decode_image ok size), ?_⟩
+  intro guard m init
+  have rel := initial_rel (Artifact.codes data) (fun x hx => Nat.lt_trans (byte_bound x hx) (by decide))
+  obtain ⟨b, path, final⟩ := realize run (mapped_decoded ok rel safe guard) init
+  exact ⟨b, ⟨_, decode_image ok size, path, stop⟩, final⟩
+
+/-- The two uses of ELF decoding concern different programs: the compiler
+runs on source bytes; its output is the application the consumer runs. -/
+theorem compile_delivered {data frame p xs} (span : Artifact.input data = some frame)
+    (hp : Front.parse (Artifact.codes data) = some p) (fit : Validated.WordsFit (Artifact.codes data))
+    (ok : lowerA (compile p) = .ok xs) (size : xs.length * 4 ≤ 0xec000) :
+    ∃ img v n, CompilerRun img data v n ∧
+      Commit (targetMemory GP_VA v) data.length (compilerImage xs).data.toList ∧
+      ∀ dir req, Delivered p dir req (targetMemory GP_VA v) data.length := by
+  have loaded : Loaded (Artifact.codes data) (initialForm (Artifact.codes data)) :=
+    (load_text span ⟨fun _ => 0, fun _ => 0⟩).2
+  obtain ⟨img, P, n, v, seed, decode, run, stop, _, commit⟩ := compile_file span hp fit ok size
+  have safe : ReachableSafe seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)) :=
+    admitted_safe NativeLiteral.emit_safe loaded byte_bound hp fit ok size
+  exact ⟨img, v, n, compiler_run seed safe ⟨P, decode, run, stop⟩, commit,
+    deliver commit (application_correct ok size)⟩
+
+/-- Start at a successful regular-file read. The compiler starts on exactly
+the observed bytes in an otherwise cleared mapped data window. No assumption
+is made on the final snapshot. Both the reference extractor and the host
+select the very same application. -/
+theorem read_build_run {o cs p xs} (source : HostFile.source o = some cs)
+    (hp : Front.parse cs = some p) (fit : Validated.WordsFit cs)
+    (ok : lowerA (compile p) = .ok xs) (size : xs.length * 4 ≤ 0xec000)
+    (guard : AvoidsUART seedCode (initialForm cs)) :
+    ∃ img v n b, CompilerRun img o.contents v n ∧
+      RamHalt (elf img).data.toList (initialTarget cs) (snapshot (Artifact.framed o.contents)) 5554 v b n ∧
+      NativeFileProtocol.extract (ramCells b) o.contents.length = some (compilerImage xs).data.toList ∧
+      HostFile.candidate (ramCells b) o.contents.length = some (compilerImage xs).data.toList ∧
+      ∀ dir req, Delivered p dir req (ramCells b) o.contents.length := by
+  obtain ⟨rfl, span⟩ := HostFile.source_exact source
+  obtain ⟨img, v, n, exec, commit, _⟩ := compile_delivered span hp fit ok size
+  have init := injected_entry (framed_injected o.contents) (fun x hx =>
+    Nat.lt_trans (byte_bound x hx) (by decide))
+  obtain ⟨b, ram, rel⟩ := exec.ram guard _ init
+  have posted := commit.ram rel
+  exact ⟨img, v, n, b, exec, ram, posted.extract, HostFile.candidate_exact.mpr posted.valid,
+    deliver posted (application_correct ok size)⟩
+
+/-- An ECALL from a rejected compilation is not a successful build. Neither
+an accepting proof callback nor arbitrary prior output can bypass the zero
+cursors. The branch returns before creating even a temporary sibling. -/
+theorem reject_delivered {data frame} (span : Artifact.input data = some frame)
+    (bad : ¬Admitted (Artifact.codes data)) :
+    ∃ img v n, CompilerRun img data v n ∧ targetMemory GP_VA v LENW = 0 ∧
+      targetMemory GP_VA v (NativeElf.base - 1) = 0 ∧
+      ∀ dir req, HostFile.install dir req (targetMemory GP_VA v) data.length = (false, dir) := by
+  obtain ⟨P, n, v, ok, run, stop, cleared, failed⟩ := cold_reject span bad
+  obtain ⟨xs, ox, len, words⟩ := seed_lowered
+  rw [ox] at ok
+  cases ok
+  have seed := NativeElf.image_eq _ _ words (by rw [List.length_map,len]; decide)
+  have loaded : Loaded (Artifact.codes data) (initialForm (Artifact.codes data)) :=
+    (load_text span ⟨fun _ => 0, fun _ => 0⟩).2
+  have safe : ReachableSafe seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)) :=
+    reject_safe loaded byte_bound bad (Nat.le_refl _)
+  have obs : PayloadHalt (compilerImage P).data.toList (initialTarget (Artifact.codes data)) 5554 v n :=
+    ⟨_, decode_image ox (by rw [len]; decide), decoded_steps run, fetch_map_ecall stop⟩
+  refine ⟨_, v, n, compiler_run seed safe obs, cleared, failed, ?_⟩
+  have none : HostFile.candidate (targetMemory GP_VA v) data.length = none := by
+    apply Option.eq_none_iff_forall_ne_some.mpr
+    intro file found
+    have lower := (HostFile.candidate_exact.mp found).1.1
+    rw [cleared] at lower
+    exact (by decide : ¬SelfHost.OUT ≤ 0) lower
+  intro dir req
+  rw [HostFile.install, none]
+
+end FormLang.Stage2.NativeBootstrap
