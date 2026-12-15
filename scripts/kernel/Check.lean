@@ -4,11 +4,113 @@ import FormLang.Architecture.ServiceResidentWipeCode
 import FormLang.Architecture.ServiceResidentAdmissionCode
 import FormLang.Architecture.ServiceResidentPrologue
 import FormLang.Architecture.ServiceResidentResetCode
+import FormLang.Architecture.ServiceResidentScrubCached
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
 private def require (name : String) (ok : Bool) : IO Unit :=
   unless ok do throw (IO.userError s!"resident ELF: {name} failed")
+
+open ServiceResidentWipe ServiceResidentWipe.Scrub
+
+-- Cache actual PT_LOAD bytes, including the decoder's lookahead.
+@[macro_inline] private def cacheWindow (m : BootByteWalk.Bytes) (p n : Nat) : BootByteWalk.Bytes :=
+  let xs := Array.ofFn (fun i : Fin n => m (p+i.val))
+  fun a => if h : p ≤ a ∧ a < p+n then xs[a-p]'(by simp [xs]; omega) else m a
+
+private theorem cacheWindow_eq (m : BootByteWalk.Bytes) (p n : Nat) : cacheWindow m p n = m := by
+  funext a
+  unfold cacheWindow
+  split
+  · simp [show p + (a-p) = a by omega]
+  · rfl
+
+@[macro_inline] private def share (m : BootByteWalk.Bytes) (ws : List Nat) : Reader :=
+  let read := cached m ws
+  fun _ => read
+
+private theorem share_eq (m : BootByteWalk.Bytes) (ws : List Nat) : share m ws = frozen m ws := rfl
+
+-- REP updates RCX and RDI but repeatedly reads RAX through the update chain.
+private def blocks (code : Source) (rd : Reader) (rest : Nat) : Nat → S → Option S
+  | 0, s => run code rd rest s
+  | k+1, s => do
+    let t ← run code rd 64 s
+    blocks code rd rest k {t with r := put t.r 0 (t.r 0)}
+
+private def chunks (code : Source) (rd : Reader) (n : Nat) := blocks code rd (n%64) (n/64)
+
+private theorem chunks_eq (code : Source) (rd : Reader) (n : Nat) :
+    chunks code rd n = run code rd n := by
+  have keep (r : Regs) : put r 0 (r 0) = r := by
+    funext q
+    by_cases h : q = 0 <;> simp [put,h]
+  have eq (k : Nat) (s : S) : blocks code rd (n%64) k s = run code rd (64*k+n%64) s := by
+    induction k generalizing s with
+    | zero => simp [blocks]
+    | succ k ih =>
+      rw [show 64*(k+1)+n%64 = 64+(64*k+n%64) by omega, run_add, blocks]
+      simp only [keep, ih]
+      rfl
+  funext s
+  unfold chunks
+  rw [eq, show 64*(n/64)+n%64 = n by omega]
+
+private def checkOut (code : Source) (rd : Reader) (s : S) (status : Nat) : IO Unit := do
+  require "before OUT" (s.pc == 0x11e0ae && s.out.isNone)
+  let some t := run code rd 1 s | throw (IO.userError "missing OUT")
+  require "terminal OUT" (t.pc == 0x11e0b0 && t.out == some (0xf4, status) &&
+    t.zf && !t.df && !t.ie && t.stores == s.stores && t.probes == s.probes)
+  for q in [0:16] do
+    require s!"terminal register {q}" (t.r q == if q == 0 then status else if q == 4 then 0x11b020 else 0)
+  require "stop after OUT" (run code rd 1 t).isNone
+
+private def checkFaults (code : Source) (rd : Reader) (mid : S) : IO Unit := do
+  -- Each earlier span adds two MOVs and a JNE to the probe count.
+  let probes := (three []).reverse
+  for (i, span) in [(0,0), (5120,2), (10239,2)] do
+    let some atProbe := chunks code rd (i + 3*span + 2) mid
+      | throw (IO.userError s!"missing probe {i}")
+    let addr := probes[i]!
+    require s!"probe {i}" (atProbe.r 7 == addr && atProbe.probes.length == i)
+    let fault := fun (v : Option Nat) => fun ws a => if a == addr then v else rd ws a
+    require s!"missing read {i}" (run code (fault none) 1 atProbe).isNone
+    -- SCAS, taken JNE, failure MOV, and 16 instructions before OUT.
+    let bad := fault (some 1)
+    let some failed := run code bad 19 atProbe | throw (IO.userError s!"mismatch {i}")
+    require s!"short scan {i}" (failed.probes == addr :: atProbe.probes && failed.stores == mid.stores)
+    checkOut code bad failed 0x12
+
+/-- Execute the linked terminal projection, not the hardware or controller. -/
+private def checkScrub (b : ByteArray) : IO Unit := do
+  let dirty : BootByteWalk.Bytes := fun a => (1 + a % 255).toUInt8
+  let loaded := ServicePilotLoadedRun.load b dirty
+  let loaded := cacheWindow loaded 0x1003da 26
+  let loaded := cacheWindow loaded 0x100629 32
+  let loaded := cacheWindow loaded 0x11e000 191
+  let code : Source := fun _ => loaded
+  for (pc, eax, fuel, status) in [(0x1003da,1,10257,0x10), (0x1003da,2,10256,0x11),
+      (0x100629,1,10254,0x11)] do
+    let poison : Regs := fun q => 0xdeadbeef00000000 + (if q == 0 then eax else q)
+    let init := start pc poison (eax != 1) true true
+    let some mid := chunks code (live dirty) fuel init | throw (IO.userError s!"store path {fuel}")
+    require s!"stores {fuel}" (mid.pc == 0x11e04f && mid.stores.length == 10243 &&
+      mid.stores == three scalar && mid.probes.isEmpty && mid.out.isNone)
+    let rd := share dirty mid.stores
+    let some ready := chunks code rd 10266 mid | throw (IO.userError s!"scan path {fuel}")
+    require s!"scan {fuel}" (ready.stores == mid.stores && ready.probes.length == 10240 &&
+      ready.probes == three [])
+    checkOut code rd ready status
+    if status == 0x10 then
+      checkFaults code rd mid
+      -- Replace the linked OUT opcode with HLT, bypassing the file identity check.
+      let mutated := ServicePilotLoadedRun.load (b.set! 0x180ae 0xf4) dirty
+      require "mutated OUT" (run (fun _ => mutated) rd 1 ready).isNone
+
+#print axioms cacheWindow_eq
+#print axioms chunks_eq
+#print axioms share_eq
+#print axioms checkScrub
 
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "usage: Check.lean resident.elf")
@@ -49,4 +151,5 @@ def main (args : List String) : IO Unit := do
     for (a,z) in ranges do
       for i in [a:z] do
         require s!"{name} mutation at offset {i}" (!test (b.set! i (b[i]! ^^^ 1)))
+  checkScrub b
   IO.println s!"PASS: all {b.size} resident bytes match Lean, checked roots, guest, scheduler, idle and terminal controls"
