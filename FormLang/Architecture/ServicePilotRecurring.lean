@@ -94,19 +94,19 @@ private theorem erased (r : ServicePilotNormal.Result q x out) (old : Nat → Na
   · exact (ServicePilotRestoreRaw.private_byte out old a (.inr (.inl ⟨lo,hi⟩))).trans (r.frame a lo hi)
 
 /-- Keep the callee memory separate from later reset writes. -/
-private theorem control (e : Execution pilot q x scratch mem gf u z out n) (a : Nat)
+private theorem control {v : St}
+    (p : ServicePilotRetirement.Endpoint pilot q (guest pilot x u) z)
+    (h : ServicePilotRetirement.Completed pilot q (guest pilot x u) z v mem gf out) (a : Nat)
     (ok : a = token false + 8 ∨ a = token false + 16 ∨ 0x117000 ≤ a) :
-    (callee pilot mem u z gf).m.mem a = (guest pilot x u).m.mem a := by
+    (callee pilot mem v z gf).m.mem a = (guest pilot x u).m.mem a := by
   have tk : token false = 0x109000 := rfl
   have off' : ServicePilotDeliveredAD.OffTables a := by
     intro t; cases t <;> simp only [ServicePilotDenied.TableByte, Sys.KBootPages.root] <;> omega
-  exact (e.exit.terminal.memory a off' (by unfold BootInterrupt.current; omega) (by omega)).trans
-    (e.run.preserved a (by omega))
-
-private theorem callCounter (e : Execution pilot q x scratch mem gf u z out n) :
-    counter (callee pilot mem u z gf) = counter x :=
-  (control e 0x117018 (by right; right; decide)).trans
-    ((e.start.prepared.controller 0x117018 (by decide)).trans e.start.saved.counter)
+  refine (h.terminal.memory a off' (by unfold BootInterrupt.current; omega) (by omega)).trans ?_
+  rcases ok with rfl | rfl | hi
+  · exact p.root
+  · exact p.peer
+  · exact p.controller a hi
 
 private theorem resumeBounds (c : ServicePilotRetirement.Context x) (h : suspended y = suspended x) :
     0x117020+64 ≤ suspended y ∧ suspended y+56 ≤ 0x11b020 ∧ suspended y%16 = 8 := by
@@ -126,21 +126,23 @@ private theorem atEnd_retained {b : ByteArray} {src : XSt}
   exact ServicePilotResetRetention.retained ok t.live t.psc t.cpl t.sp
     bounds.1 bounds.2.1 bounds.2.2 r
 
-private theorem suspended_eq (keep : ∀ a, 0x109000 ≤ a → y.m.mem a = x.m.mem a) :
-    suspended y = suspended x := keep 0x117010 (by decide)
-
-private theorem callee_retained {b : ByteArray}
+theorem retained_at {b q x z v mem gf out}
     (ok : ServicePilotRetirement.Checks b)
     (c : ServicePilotRetirement.Context x)
-    (ptr : suspended (ServicePilotGuestDecode.leave z) = suspended x)
-    (h : ServicePilotRetirement.Completed b q x z u mem gf out) :
-    ServicePilotResetRetention.Retained b (callee b mem u z gf) out :=
-  atEnd_retained ok c h.terminal ptr h.returned
+    (p : ServicePilotRetirement.Endpoint b q x z)
+    (h : ServicePilotRetirement.Completed b q x z v mem gf out) :
+    ServicePilotResetRetention.Retained b (callee b mem v z gf) out :=
+  atEnd_retained ok c h.terminal (p.controller 0x117010 (by decide)) h.returned
+
+private theorem endpoint {b : ByteArray} (r : ServicePilotGuestDecode.Run b q x z n) :
+    ServicePilotRetirement.Endpoint b q x z :=
+  ⟨r.int, r.ready, r.stack, r.cr3, r.preserved _ (by decide), r.preserved _ (by decide),
+    fun a ha => r.preserved a (by omega), r.answer, r.canonical⟩
 
 theorem retained {b : ByteArray} (ok : ServicePilotRetirement.Checks b)
     (e : Execution b q x scratch mem gf u z out n) :
     ServicePilotResetRetention.Retained b (callee b mem u z gf) out := by
-  exact callee_retained ok e.start.context (suspended_eq e.run.preserved) e.exit
+  exact retained_at ok e.start.context (endpoint e.run) e.exit
 
 private theorem increment (h : ServicePilotResetRetention.Retained pilot y out)
     (vec : y.m.mem 0x117000 = 129) (eq : counter y = counter x) :
@@ -149,19 +151,32 @@ private theorem increment (h : ServicePilotResetRetention.Retained pilot y out)
   rw [ite_eq_left vec] at inc
   exact (off _ _ (by decide)).trans (inc.trans (congrArg (fun v => (v+1)%W64) eq))
 
-theorem reuse (e : Execution pilot q x scratch mem gf u z out n) :
+/-- The terminal trap state need not be the one used to start the guest. -/
+theorem reuse_at {q x scratch u z v mem gf out}
+    (a : ServicePilotNormal.Started pilot q x scratch u)
+    (p : ServicePilotRetirement.Endpoint pilot q (guest pilot x u) z)
+    (h : ServicePilotRetirement.Completed pilot q (guest pilot x u) z v mem gf out)
+    (r : ServicePilotNormal.Result q x out) :
     Live (raw out x.m.mem) ∧ Cleared (raw out x.m.mem) ∧
     counter (raw out x.m.mem) = (counter x + 1) % W64 := by
-  have h := retained pilot_checks e
-  have c := e.start.context
-  have vec : (callee pilot mem u z gf).m.mem 0x117000 = 129 :=
-    (control e _ (.inr (.inr (by decide)))).trans c.vector
-  refine ⟨⟨⟨ServicePilotRestoreRaw.byteTables h.tables _,?_⟩,?_,?_⟩,erased e.result _,?_⟩
-  · exact (off _ _ (by decide)).trans (h.root.trans ((control e _ (.inl rfl)).trans (c.root.trans e.start.job)))
-  · exact (off _ _ (by decide)).trans (h.peer.trans ((control e _ (.inr (.inl rfl))).trans c.peer))
-  · exact (off _ _ (by decide)).trans (h.vector.trans vec)
-  · exact increment h vec (callCounter e)
+  have c := a.context
+  have keep := retained_at pilot_checks c p h
+  have vec : (callee pilot mem v z gf).m.mem 0x117000 = 129 :=
+    (control p h _ (.inr (.inr (by decide)))).trans c.vector
+  refine ⟨⟨⟨ServicePilotRestoreRaw.byteTables keep.tables _,?_⟩,?_,?_⟩,erased r _,?_⟩
+  · exact (off _ _ (by decide)).trans (keep.root.trans ((control p h _ (.inl rfl)).trans (c.root.trans a.job)))
+  · exact (off _ _ (by decide)).trans (keep.peer.trans ((control p h _ (.inr (.inl rfl))).trans c.peer))
+  · exact (off _ _ (by decide)).trans (keep.vector.trans vec)
+  · exact increment keep vec ((control p h 0x117018 (.inr (.inr (by decide)))).trans
+      ((a.prepared.controller 0x117018 (by decide)).trans a.saved.counter))
 
+theorem reuse (e : Execution pilot q x scratch mem gf u z out n) :
+    Live (raw out x.m.mem) ∧ Cleared (raw out x.m.mem) ∧
+    counter (raw out x.m.mem) = (counter x + 1) % W64 :=
+  reuse_at e.start (endpoint e.run) e.exit e.result
+
+#print axioms retained_at
+#print axioms reuse_at
 #print axioms boot
 #print axioms stage
 #print axioms retained
