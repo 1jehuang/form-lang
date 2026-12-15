@@ -1,0 +1,91 @@
+import RvTwice
+import SysReadText
+import SysScan
+import ByteFold
+import RvReadLE
+import ImageWords
+
+P 1 0 0
+
+# One explicit ADD with a repeated source. No substitution of a shift.
+# Fold the modeled characters down to the root's byte observation.
+def sysInput : SysSource -> HBytes := fun (s : SysSource) => s (SysText -> HBytes)
+  (fun (t : SysText) => hNil) (fun (c : Count) (f : SysText -> HBytes) (t : SysText) => hCons c (f t)) sysEof
+def spCode : Count := elfHex h2 zeroN
+def digitZero : Count := elfHex ex3 zeroN
+def lastZero : SysSource := sysByte spCode (sysByte digitZero sysStop)
+def twoZeros : SysSource := sysByte spCode (sysByte digitZero lastZero)
+def addArgs : SysSource := sysByte spCode (sysByte (elfHex ex3 h1) twoZeros)
+def addSource : SysSource := sysByte (elfHex ex5 zeroN) addArgs
+
+def addText : HBytes := foldBytes @source
+theorem add_source : HEq (sysInput addSource) addText by term hRefl (sysInput addSource)
+theorem add_parse : SysParseText addSource (basic twiceOp)
+  by term sys_basic (sysKw keyP (sysNum w1 (sysNum zeroN (sysNum zeroN sysNil))))
+    twiceOp sysNil (sys_leaf_P w1 zeroN zeroN sysNil)
+
+theorem add_char : forall (h : Count) (l : Count), IsCount h -> IsCount l -> IsCount (elfHex h l)
+  by term fun (h : Count) (l : Count) (hh : IsCount h) (hl : IsCount l) =>
+    is_add l (hMul h h16) hl (hIsMul h h16 hh hIs16)
+theorem add_space_zero : forall (s : SysSource), SysCodes s -> SysCodes (sysByte spCode (sysByte digitZero s))
+  by term fun (s : SysSource) (hs : SysCodes s) => sys_byte spCode (sysByte digitZero s)
+    (add_char h2 zeroN hIs2 is_zero) (sys_byte digitZero s (add_char ex3 zeroN ex3_ok is_zero) hs)
+theorem add_codes : SysCodes addSource
+  by term sys_byte (elfHex ex5 zeroN) addArgs (add_char ex5 zeroN ex5_ok is_zero)
+    (sys_byte spCode (sysByte (elfHex ex3 h1) twoZeros) (add_char h2 zeroN hIs2 is_zero)
+      (sys_byte (elfHex ex3 h1) twoZeros (add_char ex3 h1 ex3_ok ex1_ok)
+        (add_space_zero lastZero (add_space_zero sysStop sys_stop))))
+
+theorem add_digit : forall (q : Count) (d : Count), IsCount q -> LeN d w5 -> SysGuard q zeroN d
+  by term fun (q : Count) (d : Count) (hq : IsCount q) (hd : LeN d w5) (Z : Prop)
+    (lo : LeN d w5 -> LeN zeroN q -> Z) (hi : LeN w6 d -> LtN zeroN q -> Z) => lo hd (nat_zero_le q hq)
+theorem add_checked : forall (q : Count), IsCount q -> SysChecked q addSource
+  by term fun (q : Count) (hq : IsCount q) =>
+    both_intro (SysGuard q zeroN w1) (Both (SysGuard q zeroN zeroN) (Both (SysGuard q zeroN zeroN) (EqN zeroN zeroN)))
+      (add_digit q w1 hq (nat_le_add_right w1 w4 sys_nat1 sys_nat4))
+      (both_intro (SysGuard q zeroN zeroN) (Both (SysGuard q zeroN zeroN) (EqN zeroN zeroN))
+        (add_digit q zeroN hq (nat_zero_le w5 sys_nat5))
+        (both_intro (SysGuard q zeroN zeroN) (EqN zeroN zeroN)
+          (add_digit q zeroN hq (nat_zero_le w5 sys_nat5)) (nat_refl zeroN)))
+
+# Exact ordered record list, including every operand and padding field.
+def addImage : Words := imageWords @image
+def AddImage : Prop := forall (P : Words -> Prop), P (fields (encodeB twiceOp)) -> P addImage
+theorem add_image : AddImage
+  by term fun (P : Words -> Prop) (h : P (fields (encodeB twiceOp))) => h
+
+# Prove the full length before checking the two little-endian words.
+def addPayload : HBytes := foldBytes @payload
+def addBytes : HBytes := hCat (hFour (elfHex ex3 ex3) (elfHex h8 ex3) (elfHex ex5 h2) zeroN)
+  (hFour ex73 zeroN zeroN zeroN)
+theorem add_bytes : HEq addBytes addPayload by term hRefl addBytes
+theorem add_length : EqN (hLen addPayload) h8 by term nat_refl h8
+def AddFirst : Prop := RvEqW (rvReadLE addPayload) (rvEncode twiceAdd)
+theorem add_first : AddFirst
+  by term fun (P : RvWord -> Prop) (h : P (rvReadLE addPayload)) => h
+def addTail : HBytes := hTail (hTail (hTail (hTail addPayload)))
+def AddStop : Prop := RvEqW (rvReadLE addTail) (rvEncode rvEcall)
+theorem add_stop : AddStop
+  by term fun (P : RvWord -> Prop) (h : P (rvReadLE addTail)) => h
+
+# One certificate for the three live observations. The scalar report
+# constructs the placement and the exact one-retirement run, rather than
+# taking a lowering, a trace, an instruction count or a file on trust.
+def AddChecked : Count -> Count -> (Count -> Count) -> Count -> MSt -> MSt -> Prop :=
+  fun (r : Count) (q : Count) (d : Count -> Count) (gp : Count) (s : MSt) (t : MSt) => forall (Z : Prop),
+    (HEq (sysInput addSource) addText -> SysCodes addSource -> SysChecked q addSource ->
+      SysParseText addSource (basic twiceOp) -> AddImage -> HEq addBytes addPayload -> EqN (hLen addPayload) h8 ->
+      AddFirst -> AddStop -> TwiceReport r d (sysLimit q) gp s t -> Z) -> Z
+
+theorem add_retire : forall (r : Count) (q : Count) (d : Count -> Count) (gp : Count) (s : MSt) (t : MSt),
+    EqN r h256 -> SysThreshold q -> RvDouble d -> IsCount gp -> RvAddOk (sysLimit q) s zeroN zeroN -> RvSync gp s t ->
+    AddChecked r q d gp s t
+  by term fun (r : Count) (q : Count) (d : Count -> Count) (gp : Count) (s : MSt) (t : MSt)
+    (e : EqN r h256) (hq : SysThreshold q) (hd : RvDouble d) (hg : IsCount gp)
+    (ok : RvAddOk (sysLimit q) s zeroN zeroN) (sync : RvSync gp s t) (Z : Prop)
+    (k : HEq (sysInput addSource) addText -> SysCodes addSource -> SysChecked q addSource ->
+      SysParseText addSource (basic twiceOp) -> AddImage -> HEq addBytes addPayload -> EqN (hLen addPayload) h8 ->
+      AddFirst -> AddStop -> TwiceReport r d (sysLimit q) gp s t -> Z) =>
+    k add_source add_codes (add_checked q (sys_threshold_count q hq)) add_parse add_image add_bytes add_length
+      add_first add_stop (elf_share r e TwiceRule twice_retire r d (sysLimit q) gp s t e hd
+        (sys_limit_nat q (sys_threshold_count q hq)) hg ok sync)

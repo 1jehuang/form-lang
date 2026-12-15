@@ -1,0 +1,97 @@
+import ElfRetire
+import RvStmt
+import RvSingle
+
+# One source cell, with the same index in the target. The ADD is not a
+# disguised shift, and Form register zero is x5 rather than hardware zero.
+def twiceOp : Basic := addI w1 zeroN zeroN
+def twiceDst : RvReg := rvReg rvO rvO rvI rvI rvO
+def twiceAdd : RvInstr := rvAdd twiceDst rvX5 rvX5
+def twiceBody : RvChunk := rvOneI twiceAdd
+def twiceStart : Count -> Count := fun (p : Count) => p
+
+theorem twice_five : RvFive twiceDst by term rv_five rvO rvO rvI rvI rvO rv_o rv_o rv_i rv_i rv_o
+
+theorem twice_home : forall (d : Count -> Count), RvDouble d ->
+    RvHome d w1 twiceDst
+  by term fun (d : Count -> Count) (hd : RvDouble d) (Z : Prop)
+    (k : IsCount w1 -> LtN w1 (addN rv25 rv2) -> RvFive twiceDst ->
+      EqN (rvUnsigned d (rvBits5 twiceDst)) (rvIndex w1) -> Z) =>
+    k ex1_ok (nat_le_add_left rv25 rv2 (is_add rv20 rv5 (is_add rv10 rv10 rv_count10 rv_count10) rv_count5) hIs2)
+      twice_five (nat_symm (rvName twiceDst) (rvUnsigned d (rvBits5 twiceDst))
+        (rv_value_exact d hd rv5 (rvBits5 twiceDst) twice_five))
+
+theorem twice_lower : forall (d : Count -> Count), RvDouble d ->
+    RvLowerB d twiceOp twiceBody
+  by term fun (d : Count -> Count) (hd : RvDouble d) (P : Basic -> RvChunk -> Prop)
+    (lit : forall (r : Count) (n : Count) (x : RvReg) (a : RvChunk),
+      RvHome d r x -> RvLoad d n x a -> P (li r n) a)
+    (plus : forall (r : Count) (a : Count) (b : Count) (x : RvReg) (y : RvReg) (z : RvReg),
+      RvHome d r x -> RvHome d a y -> RvHome d b z -> P (addI r a b) (rvOneI (rvAdd x y z)))
+    (minus : forall (r : Count) (a : Count) (b : Count) (x : RvReg) (y : RvReg) (z : RvReg),
+      RvHome d r x -> RvHome d a y -> RvHome d b z -> P (subI r a b) (rvSubChunk x y z))
+    (load : forall (r : Count) (a : Count) (x : RvReg) (y : RvReg),
+      RvHome d r x -> RvHome d a y -> P (ld r a) (rvLdChunk x y))
+    (store : forall (a : Count) (b : Count) (y : RvReg) (z : RvReg),
+      RvHome d a y -> RvHome d b z -> P (st a b) (rvStChunk y z))
+    (flush : P fence (rvOneI rvSfence)) =>
+    plus w1 zeroN zeroN twiceDst rvX5 rvX5 (twice_home d hd) (rv_home_zero d hd) (rv_home_zero d hd)
+
+theorem twice_place : forall (d : Count -> Count), RvDouble d ->
+    RvPlace d w1 twiceStart zeroN (oneI (ibasic twiceOp)) twiceBody
+  by term fun (d : Count -> Count) (hd : RvDouble d) => rv_place_one d w1 twiceStart zeroN (ibasic twiceOp) twiceBody
+    (rv_lower_ibasic d w1 twiceStart zeroN twiceOp twiceBody (twice_lower d hd)) (nat_refl w1)
+
+# Two cells including ECALL. Keep the radix symbolic to avoid expanding
+# the full ELF capacity into a unary numeral.
+def TwiceRoom : Prop := forall (b : Count) (k : Count), IsCount b -> LeN h2 b -> LeN h1 k -> LeN h2 (hMul k b)
+theorem twice_room : TwiceRoom
+  by term fun (b : Count) (k : Count) (hb : IsCount b) (lo : LeN h2 b) (hi : LeN h1 k) =>
+    nat_le_trans h2 b (hMul k b) lo
+      (nat_zero_add b hb (fun (a : Count) => LeN a (hMul k b)) (hMulMono b h1 k hb ex1_ok hi))
+
+theorem twice_capacity : forall (r : Count), EqN r h256 -> LeN (rvLength (rvText twiceBody)) (elfMax r)
+  by term fun (r : Count) (e : EqN r h256) =>
+    elf_share r e TwiceRoom twice_room (elfBoot r) h59 (hIsMul r h16 (hRadix r e) hIs16)
+      (elf_share r e TwiceRoom twice_room h16 r hIs16
+        (elf_more h2 (addN h8 ex6) (hStep8 ex6 ex6_ok)) (elf_positive r e))
+      (elf_more h1 (addN (hMul ex3 h16) (addN h8 h2))
+        (hStep32 (addN h16 (addN h8 h2)) (hStep16 (addN h8 h2) (hStep8 h2 hIs2))))
+
+# Both ADD operands read slot zero. The local input and sum bounds are
+# required, not derived from the fact that the two occurrences alias.
+theorem twice_admit : forall (d : Count -> Count) (w : Count) (gp : Count) (s : MSt),
+    RvDouble d -> IsCount w -> IsCount gp -> RvAddOk w s zeroN zeroN ->
+    RvAdmission d w gp (oneI (ibasic twiceOp)) s twiceStart twiceBody
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (s : MSt)
+    (hd : RvDouble d) (hw : IsCount w) (hg : IsCount gp) (ok : RvAddOk w s zeroN zeroN) (Z : Prop)
+    (k : RvDouble d -> IsCount w -> IsCount gp -> EqN (twiceStart zeroN) zeroN ->
+      RvPlace d w1 twiceStart zeroN (oneI (ibasic twiceOp)) twiceBody -> EqN (twiceStart w1) (rvLength twiceBody) ->
+      RvSafeAt d w gp (oneI (ibasic twiceOp)) s twiceStart (rvCells (rvText twiceBody)) -> Z) =>
+    k hd hw hg (nat_refl zeroN) (twice_place d hd) (nat_refl w1)
+      (rv_safe_single d w gp twiceOp s twiceStart (rvCells (rvText twiceBody)) (fun (c : RvChunk) => ok))
+
+# The initial state and modulus are explicit. The evaluator, placement,
+# all reachable safety obligations, payload capacity and tally are derived.
+def TwiceReport : Count -> (Count -> Count) -> Count -> Count -> MSt -> MSt -> Prop :=
+  fun (r : Count) (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt) => forall (Z : Prop),
+    (forall (u : MSt), RvSync gp (execB twiceOp s) u ->
+      ElfExecRef r d (rvText twiceBody) (ElfRetired r d w t w1 u w1) -> Z) -> Z
+
+def TwiceRule : Prop := forall (r : Count) (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt),
+    EqN r h256 -> RvDouble d -> IsCount w -> IsCount gp -> RvAddOk w s zeroN zeroN -> RvSync gp s t ->
+    TwiceReport r d w gp s t
+
+theorem twice_retire : TwiceRule
+  by term fun (r : Count) (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt)
+    (e : EqN r h256) (hd : RvDouble d) (hw : IsCount w) (hg : IsCount gp) (ok : RvAddOk w s zeroN zeroN)
+    (sync : RvSync gp s t) (Z : Prop) (k : forall (u : MSt), RvSync gp (execB twiceOp s) u ->
+      ElfExecRef r d (rvText twiceBody) (ElfRetired r d w t w1 u w1) -> Z) =>
+    elf_share r e (forall (a : Count) (b : Count) (p : Stmt), EqN a h256 -> ElfRetire a b p) elf_retire
+      r w (basic twiceOp) e d gp s twiceStart twiceBody t (execB twiceOp s) (bcost twiceOp) (eval_basic twiceOp s)
+      (twice_admit d w gp s hd hw hg ok) sync (twice_capacity r e) Z
+      (fun (n : Count) (u : MSt) (hn : IsCount n)
+        (meter : RvTally (RvCellF twiceOp) twiceStart zeroN s w1 (execB twiceOp s) (bcost twiceOp) n)
+        (done : RvSync gp (execB twiceOp s) u) (file : ElfExecRef r d (rvText twiceBody) (ElfRetired r d w t w1 u n)) =>
+        k u done (rv_single_tally twiceOp s (execB twiceOp s) (bcost twiceOp) n meter
+          (fun (m : Count) => ElfExecRef r d (rvText twiceBody) (ElfRetired r d w t w1 u m)) file))
