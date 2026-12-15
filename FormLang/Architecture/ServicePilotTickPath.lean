@@ -14,6 +14,7 @@ structure Loaded (y : XSt) (pc : Nat) (post : XSt) (t : MSt) : Prop where
   cr3 : t.cr3 = jobCR3 pilot .a
   cpl : t.cpl = 3
   memory : t.mem = post.m.mem
+  entered : t = ServicePilotReadyDerive.entered (ServicePilotIretLink.loaded pilot post.m) 1
 
 private theorem root_eq {b : ByteArray} (ok : ServicePilotOnly.check b = true) (m : MSt) :
     (ServicePilotReadyDerive.entered (ServicePilotIretLink.loaded b m) 1).cr3 = jobCR3 b .a := by
@@ -41,7 +42,7 @@ theorem path (p : Prefix mem u y pc k) (d : Delivered y (view mem u y pc) gf irr
       exact h) (by rw [cs])
   rw [ip, cs, fl, sp, ss] at run
   refine ⟨ServicePilotReadyDerive.entered (ServicePilotIretLink.loaded pilot post.m) 1,
-    ?_, ?_, rfl, rfl⟩
+    ?_, ?_, rfl, rfl, rfl⟩
   · rw [sel, ← (ServicePilotOnly.sites pilot_checks.image).2.1, pathT_a]
     exact run
   · exact root_eq pilot_checks.image post.m

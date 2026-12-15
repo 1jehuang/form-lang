@@ -99,13 +99,18 @@ private theorem exec_keeps {x : XSt} {tag v : Nat} (i : XInstr) (h : x.m.tlb tag
     simp only [exec1, x86, XSt.set, X86.step, subLd, subSt]
     split <;> rename_i eq <;> exact keep eq h
 
-private theorem cold_before {P p y r z n} (path : XSteps P p y r z n) (cold : Cold z.m) :
-    Cold y.m := by
+theorem tlb_none_before {P p y r z n tag v} (path : XSteps P p y r z n)
+    (cold : z.m.tlb tag v = none) : y.m.tlb tag v = none := by
   induction path with
   | refl => exact cold
   | @step _ _ i _ _ _ _ _ _ _ ih =>
-    intro tag
-    exact Decidable.byContradiction fun h => exec_keeps i h (ih cold tag)
+    exact Decidable.byContradiction fun h => exec_keeps i h (ih cold)
+
+private theorem cold_before {P p y r z n} (path : XSteps P p y r z n) (cold : Cold z.m) :
+    Cold y.m := fun tag => tlb_none_before path (cold tag)
+
+theorem of_empty {y : XSt} (ready : Ready b t y.m) (empty : y.m.tlb = fun _ _ => none) :
+    Text y := of_cold ready (fun tag => by rw [empty])
 
 /-- Any other path from the same start can only be a prefix: the terminal
 RET has no ordinary successor. -/
