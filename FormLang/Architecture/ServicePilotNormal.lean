@@ -145,11 +145,12 @@ structure Execution (b : ByteArray) (q : Request) (x : XSt) (scratch : St)
   result : Result q x out
   cost : n + 3 ≤ 95*q.code.length + 78 ∧ n + 3 ≤ 24398
 
-/-- A completed guest returns to the word saved by this caller. -/
-theorem Started.finish {scratch mem gf} (s : Started b q x scratch u)
-    (c : Completed b q (guest b x u) z u mem gf out) :
+/-- The exit snapshot can follow a later IRET. It is the original caller
+frame, not the last restore's scratch state, that determines the ABI. -/
+theorem Started.finish {scratch mem gf v} (s : Started b q x scratch u)
+    (c : Completed b q (guest b x u) z v mem gf out) :
     (∃ w, XSteps Scrub.reset 0
-      (ServicePilotReset.enter (ServicePilotResetHits.prime (callee b mem u z gf))) 28 w 11283 ∧
+      (ServicePilotReset.enter (ServicePilotResetHits.prime (callee b mem v z gf))) 28 w 11283 ∧
       ServicePilotReturn.finish b w = some (x.m.mem (x.r RSP),out)) ∧ Result q x out := by
   have t := c.returned
   have ptr : suspended (guest b x u) = suspended (before x) := ptr_eq s.prepared.controller
