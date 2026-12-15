@@ -126,19 +126,34 @@ theorem Session.success (h : Session ram x f s bs ps d w mid y k l o) (fair : Wi
       h.diagnostic,h.receipt⟩
   exact done.success h.machine.guard fair
 
+private theorem parsed_peer (six : ps.length = 6) :
+    ∃ d : Dialog, ServicePilotBootWindow.Exchange ps d.words ∧
+      ∀ suffix : Bytes, parsed ps (peer 6 ps ++ suffix) {d with unread := suffix} := by
+  obtain ⟨u,protocol⟩ := ServicePilotBootWindow.exchange six
+  refine ⟨⟨u,[],traffic 6 ps (committedReceipts port (offered ps))⟩,protocol,fun suffix =>
+    ⟨six,?_,rfl,rfl⟩⟩
+  have h := ServicePilotWireWindow.complete protocol.window (by rw [six]; exact Nat.le_refl _)
+    (by rw [six]; exact Nat.le_refl _) (by decide) suffix
+  rw [six] at h; exact h
+
+theorem parsed.suffix (a : parsed ps bs d) (suffix : Bytes) :
+    parsed ps (peer 6 ps ++ suffix) {d with unread := suffix} := by
+  obtain ⟨base,_,parse⟩ := parsed_peer a.1
+  have old := a.2.1
+  rw [a.2.2.1] at old
+  have same := Option.some.inj (old.symm.trans (parse d.unread).2.1)
+  rw [same]
+  exact parse suffix
+
 theorem peer_window {s : Status} {ps : List Packet} (fair : Within s 1000000)
     (six : ps.length = 6) (suffix : Bytes) :
     ∃ d, parsed ps (peer 6 ps ++ suffix) d ∧ ServicePilotBootWindow.Exchange ps d.words ∧
       (exchange s d).success ∧ d.unread = suffix := by
-  obtain ⟨u,protocol⟩ := ServicePilotBootWindow.exchange six
-  let d : Dialog := ⟨u,suffix,traffic 6 ps (committedReceipts port (offered ps))⟩
-  have parse : loop 6 serial (peer 6 ps ++ suffix) = some d := by
-    have h := ServicePilotWireWindow.complete protocol.window (by rw [six]; exact Nat.le_refl _)
-      (by rw [six]; exact Nat.le_refl _) (by decide) suffix
-    rw [six] at h; exact h
+  obtain ⟨base,protocol,parse⟩ := parsed_peer six
+  let d := {base with unread := suffix}
   obtain ⟨_,a,_⟩ := ServicePilotWirePoll.complete fair 0 (plan d)
   have ok : (exchange s d).success := by rw [exchange,a]
-  exact ⟨d,⟨six,parse,rfl,rfl⟩,protocol,ok,rfl⟩
+  exact ⟨d,parse suffix,protocol,ok,rfl⟩
 
 /-- For every background memory, supervisor parameters, six bounded packets
 and trailing bytes, under timely, error-free service on this one stream. -/
@@ -185,6 +200,11 @@ private theorem separated {qs : List Packet} {n : Nat} {a b : Bytes}
       obtain ⟨rfl,rfl⟩ := ih (Nat.succ.inj len) next
       exact ⟨rfl,rfl⟩
 
+theorem parsed.unique {qs : List Packet} {d' : Dialog}
+    (a : parsed ps bs d) (b : parsed qs bs d') : ps = qs ∧ d = d' :=
+  ⟨(separated (a.1.trans b.1.symm) (a.2.2.1.symm.trans b.2.2.1)).1,
+    Option.some.inj (a.2.1.symm.trans b.2.1)⟩
+
 /-- Even if the terminal code used different scratch, the machine at each
 cut, elapsed poll count, exit status, final bytes and 16 GPRs agree. -/
 theorem Session.unique {qs : List Packet} {d' : Dialog} {w' mid' y' : XSt} {k' l' : Nat} {p : Output}
@@ -193,9 +213,7 @@ theorem Session.unique {qs : List Packet} {d' : Dialog} {w' mid' y' : XSt} {k' l
     ps = qs ∧ d = d' ∧ w = w' ∧ mid = mid' ∧ y = y' ∧ k = k' ∧ l = l' ∧
     (o.reads,o.status) = (p.reads,p.status) ∧ ServicePilotLiveDecode.bytes o.out =
       ServicePilotLiveDecode.bytes p.out ∧ ∀ q, q < 16 → o.out.r q = p.out.r q := by
-  have same := Option.some.inj (a.wire.2.1.symm.trans b.wire.2.1)
-  subst d'
-  obtain ⟨rfl,_⟩ := separated (a.wire.1.trans b.wire.1.symm) (a.wire.2.2.1.symm.trans b.wire.2.2.1)
+  obtain ⟨rfl,rfl⟩ := a.wire.unique b.wire
   obtain ⟨_,rfl,rfl,rfl,rfl,rfl⟩ := a.machine.unique b.machine
   obtain ⟨obs,regs⟩ := a.terminal.agree b.terminal
   exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,obs,a.terminal.wiped.trans b.terminal.wiped.symm,regs⟩
@@ -216,6 +234,8 @@ theorem example_run (suffix : Bytes) :
     exampleSchedule (ServicePilotWirePoll.immediate 999999) (show regular.length = 6 by rfl) suffix
   exact ⟨d,w,mid,y,k,l,o,h,tail,ok,(regular_result h).1⟩
 
+#print axioms parsed.unique
+#print axioms parsed.suffix
 #print axioms Session.unique
 #print axioms example_run
 #print axioms complete
