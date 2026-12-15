@@ -84,24 +84,29 @@ def exchange(send, receive, scenario):
     if scenario in ('oversize', 'wipe fault', 'failure timeout'):
         send(struct.pack('<H', 269))
         return
-    cases = {'maximum': MAX_CASES, 'all-six': ALL_SIX}.get(scenario, CASES)
+    cases = {
+        'maximum': MAX_CASES,
+        'wrong last ack': MAX_CASES,
+        'all-six': ALL_SIX,
+    }.get(scenario, CASES)
     for index, (payload, tag, value) in enumerate(cases):
         frame = struct.pack('<H', len(payload)) + payload
         send(frame)
         ticket = len(cases) - index - 1
         receive(bytes((tag, value, ticket)))
-        if scenario == 'missing ack':
+        if scenario == 'missing ack' or (scenario == 'missing last ack' and ticket == 0):
             return
-        # On the negative boot, replay the first ack on the second reply.
-        replay = scenario == 'stale ack' and index == 1
-        ack = bytes((5 if replay else ticket,))
+        if ((scenario == 'stale ack' and index == 1) or
+                (scenario == 'wrong last ack' and ticket == 0)):
+            # Replay the previous ticket: 5 on reply two, 1 on reply six.
+            send(bytes((ticket + 1,)))
+            return
+        ack = bytes((ticket,))
         if scenario == 'trailing' and ticket == 0:
             # Queue another complete frame with the final echo. No seventh
             # reply may precede the exact receipt or follow it before EOF.
             ack += TRAILING
         send(ack)
-        if replay:
-            break
 
 
 def boot(elf, scenario):
@@ -152,7 +157,8 @@ def compare(elf):
     # actually written/read to Lean, without any reply or call-count hints.
     root = Path(__file__).resolve().parents[2]
     with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
-        for label in ('normal', 'maximum', 'all-six', 'trailing', 'stale ack', 'oversize', 'partial', 'missing ack'):
+        for label in ('normal', 'maximum', 'all-six', 'trailing', 'stale ack',
+                      'oversize', 'partial', 'missing ack', 'missing last ack', 'wrong last ack'):
             try:
                 sent, seen = boot(elf, label)
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
@@ -172,7 +178,7 @@ if __name__ == '__main__':
     tcg_inventory.check_inventory(isolation.command(sys.argv[1]), sys.argv[1])
     print('PASS: paused pilot TCG profile, 1 CPU, 32 MiB and expected devices.')
     compare(sys.argv[1])
-    print('PASS: six UART exchanges, seven ring-3 calls. Four protocol failure boots halted.')
+    print('PASS: six UART exchanges, seven ring-3 calls. Six protocol failure boots halted.')
     print('PASS: queued seventh request produced no additional reply or guest call.')
     print('PASS: six maximum frames, fuel exhaustion and two cancellations, six ring-3 calls.')
     print('PASS: two full programs then four empty ones at zero fuel, ten ring-3 calls.')
