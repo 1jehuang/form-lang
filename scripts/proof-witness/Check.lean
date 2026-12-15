@@ -6,6 +6,8 @@ import FormLang.Architecture.ServicePlatformFirstResume
 import FormLang.Architecture.ServicePlatformUserSeed
 import FormLang.Architecture.ServicePlatformUserFetch
 import FormLang.Architecture.ServicePlatformIntRun
+import FormLang.Architecture.ServicePlatformYieldRun
+import FormLang.Architecture.ServicePlatformYieldStep
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
@@ -18,7 +20,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformInitGuard FormLang.Architecture.ServicePlatformStep
   lake build FormLang.Architecture.ServicePlatformFirstResume FormLang.Architecture.ServicePlatformStepMarks
   lake build FormLang.Architecture.ServicePlatformUserSeed FormLang.Architecture.ServicePlatformUserFetch
-  lake build FormLang.Architecture.ServicePlatformIntRun
+  lake build FormLang.Architecture.ServicePlatformYieldRun FormLang.Architecture.ServicePlatformYieldStep
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -172,14 +174,78 @@ private def originalRAM : {m // ServiceLoader.load staged (fun _ => 0) = m} := b
 #print axioms ServicePlatformUserSeed.seed_eq
 #print axioms ServicePlatformUserFetch.first
 
+-- Physical bytes stop at CALL. Replay CALL through dispatcher RET and
+-- reload/TEST in the warm word projection, not the subsequent peer resume.
+open BootByteWalk (word) in
+open ServicePlatformFirstWrites (put) in
+private def checkYield (input : ServicePlatformFirstResume.Output)
+    (e : ServicePlatformIntRun.Event) (controls : Bool) : IO Unit := do
+  let u := input.user
+  let marked := put (put e.ram 0x10cf10 0xa55a) 0x109028 0x5aa5
+  let changed := { e with ram := marked, trap := { e.trap with
+    gpr := fun r => 0x1234567800000001 + r } }
+  for event in (if controls then [e, changed] else [e]) do
+    let some issued := ServicePlatformYieldRun.run input event
+      | throw (IO.userError "yield CALL refused")
+    let x := issued.args
+    let some w := ServicePlatformYieldStep.run x
+      | throw (IO.userError "yield peer dispatch refused")
+    unless x.m.mem 0x10cf48 == 0x100295 && word issued.ram 0x10cf48 == 0x100326 &&
+        w.m.mem 0x10cf48 == 0x100326 && x.r RSP == 0x10cf50 && w.r RSP == 0x10cf50 &&
+        w.r 0 == 0x113000 && !w.zf && w.m.mem 0x101130 == 0x113000 &&
+        w.m.mem 0x109000 == 0x109000 do
+      throw (IO.userError "wrong yield stack, publication or reload")
+    for r in FormLang.Backend.X64.saved, i in [:6] do
+      unless w.m.mem (0x10cf40 - 8*i) == x.r r do
+        throw (IO.userError s!"wrong dispatcher spill for GPR {r}")
+    let saved := BootInterrupt.regs.reverse.map event.trap.gpr
+    unless saved.length == 15 do throw (IO.userError "unexpected saved register count")
+    let fields := [128, 0, 0x200002, u.cs, u.rflags, 8*u.rsp, u.ss]
+    for v in saved ++ fields, i in [:22] do
+      let a := 0x10cf50 + 8*i
+      unless word issued.ram a == v && x.m.mem a == v && w.m.mem a == v do
+        throw (IO.userError s!"wrong yield frame word {i}")
+    -- Immediately outside dispatch scratch/frame, current, quota and peer.
+    for a in [0x10cf10, 0x10d000, BootInterrupt.current, 0x109028, 0x113000] do
+      let v := word event.ram a
+      unless word issued.ram a == v && x.m.mem a == v && w.m.mem a == v do
+        throw (IO.userError s!"yield changed exterior word {a}")
+    if (ServicePlatformYieldStep.run (ServicePlatformStep.put x 0x113000 0)).isSome then
+      throw (IO.userError "inactive peer took live dispatch path")
+  if !controls then return
+  -- Mutate at each block's input rather than replaying the same handler walk.
+  let flip := fun a j => if j == a then e.ram j ^^^ 1 else e.ram j
+  -- Common handler opcode and the present bit on root A's low entry.
+  for a in [0x100239, 0x103000] do
+    if (ServicePlatformYieldRun.stage input { e with ram := flip a }).isSome then
+      throw (IO.userError s!"yield accepted handler or root mutation at {a}")
+  for (a,v) in [(BootInterrupt.current,0), (0x109008,0), (0x10cfe0,8), (0x10cfc8,32)] do
+    if (ServicePlatformYieldRun.stage input { e with ram := put e.ram a v }).isSome then
+      throw (IO.userError s!"yield accepted bad word at {a}")
+  let saved := ServicePlatformYieldSave.save e.ram e.trap.gpr
+  for a in [0x100383, 0x10040c] do
+    if (ServicePlatformYieldRun.trace (fun j => if j == a then saved j ^^^ 1 else saved j)).isSome then
+      throw (IO.userError s!"yield accepted altered trace at {a}")
+  let some traced := ServicePlatformYieldRun.trace saved | throw (IO.userError "trace refused")
+  let call := ServicePlatformYieldRun.call input e
+  unless (call traced).isSome do throw (IO.userError "unmodified yield call refused")
+  for a in [0x100321, BootCallSite.service.callee] do
+    if (call (fun j => if j == a then traced j ^^^ 1 else traced j)).isSome then
+      throw (IO.userError s!"yield accepted altered call or dispatcher at {a}")
+  for (a,v) in [(0x10cff8,0), (0x10cfd8,0x201000), (0x10cff0,0x205001)] do
+    if (call (put traced a v)).isSome then
+      throw (IO.userError s!"yield accepted bad continuation at {a}")
+
+#print axioms checkYield
+
 open BootByteWalk (Bytes word) in
-private def checkIntRun (out : ServicePlatformFirstResume.Output) : IO Unit := do
+private def checkIntRun (out : ServicePlatformFirstResume.Output) (controls : Bool) : IO Unit := do
   let sp := 0x10cfc8
   -- Force every byte to be written, even where IRET left matching words.
   let poison : Bytes := fun a =>
     if a == sp-1 then 0xa5 else if a == sp+56 then 0x5a else
     if sp ≤ a ∧ a < sp+56 then 0xcc else out.ram a
-  for input in [out, { out with ram := poison }] do
+  for input in [out, { out with ram := poison }], i in [:2] do
     let some e := ServicePlatformIntRun.run input id
       | throw (IO.userError "first INT refused")
     let k := e.kernel input.cpu
@@ -195,6 +261,8 @@ private def checkIntRun (out : ServicePlatformFirstResume.Output) : IO Unit := d
       unless e.ram a == input.ram a do throw (IO.userError s!"INT overwrote {a}")
     for a in [0x1010c4, BootInterrupt.current] do
       unless word e.ram a == word input.ram a do throw (IO.userError s!"INT changed {a}")
+
+    checkYield input e (controls && i == 1)
 
   -- Short IDTR, moved base, selector, DPL 0, target, high half and TSS.RSP0.
   let changes : List (Nat × UInt8) := [(0x1010af,8), (0x1010b0,1), (0x102802,1),
@@ -220,10 +288,11 @@ private def checkFirstResume (y : XSt) : IO Unit := do
   let skipped := put (put dirty (frame + 15*8) 123) (frame + 16*8) 456
   for t in [Tenant.a, .b] do
     let run := fun ram => ServicePlatformFirstResume.run t y ram FormLang.Sys.X86Trap.u0
-    for ram in [m, skipped] do
+    for ram in [m, skipped], i in [:2] do
       let some out := run ram | throw (IO.userError s!"first return refused under root {root t}")
       let u := out.user
-      checkIntRun out
+      -- Exercise every delivery. Run the extra mutations once on a poisoned frame.
+      checkIntRun out (i == 0 && root t == root .a)
       unless word out.ram BootInterrupt.current == 0x109000 && out.cpu.m.cr3 == 0x103000 &&
           word out.ram 0x1010c4 == 0x10d000 && u.rsp0 == 0x10d000 / 8 &&
           out.ram 0x101000 == 2 && out.ram 0x101008 == 2 &&
@@ -262,6 +331,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
       if (run (put m a 0)).isSome then
         throw (IO.userError s!"accepted invalid first-return data at {a}")
   IO.println "PASS: both warm roots, first return, overwrite/skip, user INT 128, A bits, permission and vector controls"
+  IO.println "PASS: yield CALL, saved frame, peer dispatch through reload/TEST and rejection controls"
   IO.println "PASS: INT common entry, seven frame words, GPRs, decision, vector, IDT, TSS and nine stub controls"
 
 #print axioms checkFirstResume
