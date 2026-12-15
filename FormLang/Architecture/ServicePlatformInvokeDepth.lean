@@ -86,11 +86,11 @@ private theorem along (s : Inv x p y) (path : XSteps Invoke.program p y j z k) :
   | refl => exact s
   | step f a _ ih => exact ih (s.step (site f) a)
 
-private theorem inv (e : Guest.Low.Wrapper.Entry b .a q x)
+private theorem inv {t} (e : Guest.Low.Wrapper.Entry b t q x)
     (pre : XSteps Invoke.program 0 x p y k) : Inv x p y :=
   along ⟨e.rsp, fun _ _ _ => rfl⟩ pre
 
-theorem push {b q x p y k r} (e : Guest.Low.Wrapper.Entry b .a q x)
+theorem push {b q x p y k r t} (e : Guest.Low.Wrapper.Entry b t q x)
     (pre : XSteps Invoke.program 0 x p y k) (f : fetchX Invoke.program p = some (.push r)) :
     r ≠ RSP ∧ y.r r < W ∧ 0x204fc8 ≤ y.r RSP - 8 ∧ y.r RSP - 8 < 0x204ff8 ∧
       (y.r RSP - 8) % 8 = 0 := by
@@ -101,7 +101,7 @@ theorem push {b q x p y k r} (e : Guest.Low.Wrapper.Entry b .a q x)
   have := bound (p+1)
   rw [s.sp]; unfold addr; omega
 
-theorem pop {b q x p y k r} (e : Guest.Low.Wrapper.Entry b .a q x)
+theorem pop {b q x p y k r t} (e : Guest.Low.Wrapper.Entry b t q x)
     (pre : XSteps Invoke.program 0 x p y k) (f : fetchX Invoke.program p = some (.pop r)) :
     r ≠ RSP ∧ 0x204fc8 ≤ y.r RSP ∧ y.r RSP < 0x204ff8 ∧ y.r RSP % 8 = 0 := by
   have h := site f
