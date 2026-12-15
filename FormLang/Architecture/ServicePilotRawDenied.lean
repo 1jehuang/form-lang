@@ -16,8 +16,9 @@ against `x` with only the prefix's actual private stores replayed. `pilot_prefix
 exhibits a nonempty such run for both jobs.
 
 As in `ServicePilotDeliveredAD`, `sup` models the CPL switch, `Trap` is an
-external input, and `fetchStep` uses the data TLB and PSC. There is no decoded
-#PF gate, independent eviction, asynchronous intervention or timing claim. -/
+external input, and `fetchStep` uses the data TLB and PSC. These results do
+not decode a #PF gate or model independent eviction, asynchronous intervention
+or timing. -/
 namespace FormLang.Architecture.ServicePilotRawDenied
 open X86 X86.Ni BootCacheLive BootCacheWalk
 open Sys.KBootPages (Tenant Walk privateByte)
@@ -254,6 +255,19 @@ private theorem installed_outside (y : XSt) (i : Bool) (tr : Trap) (a : Nat)
   · exact ServicePilotDenied.install_mem y tr a ha.1 ha.2
   · exact ServicePilotDeniedB.install_memB y tr a ha.1 ha.2
 
+private theorem finish_save (ctx : Context (sup fault) i)
+    (rt : (sup fault).m.mem (token i + 8) = (sup fault).m.cr3)
+    (pr : (sup fault).m.mem (token i + 16) = token (!i))
+    (tr : Trap) : Outcome i fault.m.mem fault tr := by
+  have inc : Incoming (install (sup fault) i tr) i := by
+    cases i
+    · exact (installed ctx rt pr tr).1
+    · exact (ServicePilotDeniedB.installedB ctx rt pr tr).1
+  have keep (a : Nat) (ha : Outside i a) : (save (install (sup fault) i tr)).m.mem a = fault.m.mem a := by
+    exact (save_outside inc a ha).trans (installed_outside (sup fault) i tr a ha)
+  refine ⟨save_correct inc, ?_, fun a ha _ => keep a ha⟩
+  intro a ha; rw [keep a ha]; exact Same.refl _
+
 private theorem Prepared.finish (h : Prepared b i s) (st : Low.Stable (sup s) (sup fault))
     (e : Effects (ten i) s.m.mem fault.m.mem) (tr : Trap) : Outcome i s.m.mem fault tr := by
   have ctx : Context (sup fault) i :=
@@ -264,34 +278,84 @@ private theorem Prepared.finish (h : Prepared b i s) (st : Low.Stable (sup s) (s
       (h.root.trans st.cr3.symm)
   have pr : (sup fault).m.mem (token i + 16) = token (!i) :=
     (e.off _ (fun c => ServicePilotDeliveredAD.peer_off i _ c.table)).trans h.peer
-  have inc : Incoming (install (sup fault) i tr) i := by
-    cases i
-    · exact (installed ctx rt pr tr).1
-    · exact (ServicePilotDeniedB.installedB ctx rt pr tr).1
-  have keep (a : Nat) (ha : Outside i a) : (save (install (sup fault) i tr)).m.mem a = fault.m.mem a := by
-    exact (save_outside inc a ha).trans (installed_outside (sup fault) i tr a ha)
-  refine ⟨save_correct inc, ?_, fun a ha off => (keep a ha).trans (e.off a off)⟩
-  intro a ha; rw [keep a ha]; exact e.same a
+  exact (finish_save ctx rt pr tr).prepend e
+
+/-- Actual user state after a denied attempt, before switching privilege.
+The PSC may have filled, even though the TLB is unchanged. -/
+structure Fault (b : ByteArray) (i : Bool) (x fault : XSt) : Prop where
+  ready : Ready b (ten i) fault.m
+  root : fault.m.mem (token i + 8) = fault.m.cr3
+  peer : fault.m.mem (token i + 16) = token (!i)
+  regs : fault.m.reg = x.m.reg
+  tlb : fault.m.tlb = x.m.tlb
+  same : SameMem fault.m.mem x.m.mem
+  off : ∀ a, ¬ Cell (ten i) a → fault.m.mem a = x.m.mem a
+
+private theorem fault_of_fill (h : Ready b (ten i) x.m)
+    (root : x.m.mem (token i + 8) = x.m.cr3) (peer : x.m.mem (token i + 16) = token (!i))
+    (regs : fault.m.reg = x.m.reg) (tl : fault.m.tlb = x.m.tlb)
+    (cr : fault.m.cr3 = x.m.cr3) (cpl : fault.m.cpl = x.m.cpl) (va : Nat)
+    (post : Effects (ten i) x.m.mem fault.m.mem ∧ fault.m.psc = fillPsc x.m va) :
+    Fault b i x fault := by
+  obtain ⟨e, cache⟩ := post
+  refine ⟨⟨⟨h.live.certified, tables_preserved h.live.tables e.same,
+      (show X86.root fault.m = X86.root x.m by simp only [X86.root, cr]).trans h.live.activeRoot⟩,
+    pscSound_same (pscSound_fill h.psc va) e.same cr cache, ?_, cpl.trans h.user⟩,
+    (e.off _ (fun c => ServicePilotDeliveredAD.root_off i _ c.table)).trans (root.trans cr.symm),
+    (e.off _ (fun c => ServicePilotDeliveredAD.peer_off i _ c.table)).trans peer,
+    regs, tl, e.same, e.off⟩
+  constructor
+  · intro v entry hit
+    rw [tl] at hit
+    exact h.tlb.globals v entry hit
+  · intro v entry hit
+    rw [tl, show pcid fault.m = pcid x.m by simp only [pcid, cr]] at hit
+    exact h.tlb.localFrame v entry hit
+
+theorem fault_data (h : Ready b (ten i) x.m)
+    (root : x.m.mem (token i + 8) = x.m.cr3) (peer : x.m.mem (token i + 16) = token (!i))
+    {op : Insn} {ra : Nat} {wr : Bool} (acc : target op = some (ra, wr))
+    (deny : (xlate x.m (x.m.reg ra) wr).1 = none) : Fault b i x (access x op) := by
+  obtain ⟨regs, tl, cr, cpl, _⟩ := ServicePilotDenied.denied_step h.live h.psc acc deny
+  refine fault_of_fill h root peer regs tl cr cpl (x.m.reg ra) ?_
+  have e := xlate_effects h (x.m.reg ra) wr
+  cases op <;> simp only [target, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at acc
+  all_goals obtain ⟨rfl, rfl⟩ := acc
+  all_goals simp only [access, step]
+  all_goals generalize xlate x.m _ _ = r at deny e ⊢
+  all_goals rcases r with ⟨_ | pa, tl, c, mm⟩
+  all_goals first | exact ⟨e, rfl⟩ | cases deny
+
+theorem fault_fetch (h : Ready b (ten i) x.m)
+    (root : x.m.mem (token i + 8) = x.m.cr3) (peer : x.m.mem (token i + 16) = token (!i))
+    {rip : Nat} (deny : (fetchStep x.m rip).1 = none) : Fault b i x (fetchX x rip) := by
+  obtain ⟨regs, tl, cr, cpl, _⟩ := ServicePilotDeliveredAD.fetch_fault h.live h.psc deny
+  refine fault_of_fill h root peer regs tl cr cpl rip ?_
+  have e := xfetch_effects h rip
+  simp only [ServicePilotDeliveredAD.fetchX, fetchStep]
+  generalize xfetch x.m rip = r at e ⊢
+  rcases r with ⟨_ | pa, tl, c, mm⟩ <;> exact ⟨e, rfl⟩
+
+/-- Only after the actual fault, prime the supervisor translations and save.
+The reference memory precedes both the fault and the four fills. -/
+theorem Fault.outcome (h : Fault b i x fault) (ctx : Context (sup (primeAD i fault)) i)
+    (tr : Trap) : Outcome i x.m.mem (primeAD i fault) tr := by
+  have e : Effects (ten i) x.m.mem fault.m.mem := ⟨h.same, h.off⟩
+  exact (finish_save ctx (primeAD_root h.ready i h.root) (primeAD_peer h.ready i h.peer) tr).prepend
+    (e.trans (prime_effects h.ready i))
 
 private theorem Prepared.data (h : Prepared b i s) {op : Insn} {ra : Nat} {wr : Bool}
     (acc : target op = some (ra, wr)) (deny : (xlate s.m (s.m.reg ra) wr).1 = none)
     (tr : Trap) : Outcome i s.m.mem (access s op) tr := by
   apply h.finish (access_stable h.ready acc deny).1
-  have e := xlate_effects h.ready (s.m.reg ra) wr
-  cases op <;> simp only [target, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at acc
-  all_goals obtain ⟨rfl, rfl⟩ := acc
-  all_goals simp only [access, step]
-  all_goals generalize xlate s.m _ _ = r at deny e ⊢
-  all_goals rcases r with ⟨_ | pa, tl, c, mm⟩
-  all_goals first | exact e | cases deny
+  have f := fault_data h.ready h.root h.peer acc deny
+  exact ⟨f.same, f.off⟩
 
 private theorem Prepared.fetch (h : Prepared b i s) {rip : Nat}
     (deny : (fetchStep s.m rip).1 = none) (tr : Trap) : Outcome i s.m.mem (fetchX s rip) tr := by
   apply h.finish (fetch_stable h.ready deny).1
-  have e := xfetch_effects h.ready rip
-  simp only [ServicePilotDeliveredAD.fetchX, fetchStep]
-  generalize xfetch s.m rip = r at e ⊢
-  rcases r with ⟨_ | pa, tl, c, mm⟩ <;> exact e
+  have f := fault_fetch h.ready h.root h.peer deny
+  exact ⟨f.same, f.off⟩
 
 /-! ## Even the terminal denial premise can be taken on the raw state
 
