@@ -16,6 +16,8 @@ import FormLang.Architecture.ServicePlatformInvokeFuel
 import FormLang.Architecture.ServicePlatformExitRun
 import FormLang.Architecture.ServicePlatformExitFuel
 import FormLang.Architecture.ServicePlatformExitReplay
+import FormLang.Architecture.ServicePlatformDoneCuts
+import FormLang.Architecture.ServicePlatformDoneLive
 import FormLang.Architecture.ServicePortLog
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
@@ -35,6 +37,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformInvokeFuel
   lake build FormLang.Architecture.ServicePlatformExitRun FormLang.Architecture.ServicePortLog
   lake build FormLang.Architecture.ServicePlatformExitFuel FormLang.Architecture.ServicePlatformExitReplay
+  lake build FormLang.Architecture.ServicePlatformDoneCuts FormLang.Architecture.ServicePlatformDoneLive
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -221,7 +224,7 @@ private def shareState (x : XSt) (ranges : List (Nat × Nat)) : {y // y = x} := 
   exact ⟨{x with m := {x.m with mem := m.val}}, by rw [m.property]⟩
 
 private def shareDispatch (x : XSt) : {y // y = x} :=
-  shareState x [(0x100228,78), (0x101000,26), (0x102800,4), (0x103000,1),
+  shareState x [(0x100228,78), (0x100d90,5), (0x101000,26), (0x102800,4), (0x103000,1),
     (0x104000,1), (0x105000,2), (0x106000,5), (0x107000,4), (0x108fc0,8),
     (0x109000,6), (0x10cf10,30), (0x10d000,1), (0x10e000,1), (0x10f000,2),
     (0x110000,5), (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,6), (0x116f50,22), (0x200000,58),
@@ -230,7 +233,7 @@ private def shareDispatch (x : XSt) : {y // y = x} :=
 -- Share the reset snapshot before checking it. Subsequent byte walks
 -- revisit every wiped word, including after B returns from its wrapper.
 private def shareResetB (x : XSt) : {y // y = x} :=
-  shareState x [(0x100330,11), (0x101000,2), (0x101070,8), (0x1010c0,2),
+  shareState x [(0x100d90,5), (0x101030,8), (0x100330,11), (0x101000,2), (0x101070,8), (0x1010c0,2),
     (0x103000,1), (0x104000,1), (0x105000,1), (0x109000,1),
     (0x10d000,1), (0x10e000,1), (0x10f000,2), (0x110000,5),
     (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,2),
@@ -257,16 +260,50 @@ private def checkExitFrame (e : ServicePlatformIntRun.Event) (s : XSt) (sp : Nat
   for r in BootInterrupt.regs do
     unless e.trap.gpr r == s.r r && k.r r == s.r r do throw (IO.userError s!"exit changed GPR {r}")
 
+-- Only the two returned rows and replay CPU feed start, not DMA replies.
+-- The last step models fallthrough if the debug OUT did not stop execution.
+private def checkDone (a b : BootSerialReturn.S) (w : XSt) (lsr : Nat → Nat)
+    (period : Nat) (controls : Bool) : IO Unit := do
+  let x := (shareState w [(0x101030,8),(0x100d90,5),(0x116f48,1)]).val
+  let s := ServicePlatformDoneLive.start ⟨a,b,x,[]⟩
+  let n := 174 + 45*period
+  let attempt := ServicePlatformDoneCuts.attempt
+  let some t := attempt lsr n s | throw (IO.userError s!"DONE refused {n} steps")
+  let expected := Receipt.line 0x201000 1 42 ++ Receipt.line 0x202000 1 255 ++ Receipt.banner true
+  unless s.pc == 0x101044 && t.pc == 0x10106b && t.reads == 119*period &&
+      t.log.length == t.reads + 120 && ServicePortLog.writes t.log == expected do
+    throw (IO.userError s!"wrong DONE stream or endpoint at {t.pc}, {t.reads} reads")
+  let some (.wr 0xf4 v) := t.log.getLast? | throw (IO.userError "missing debug OUT")
+  unless v == 16 && 2*v+1 == 33 do throw (IO.userError "wrong debug status")
+  for fuel in [n-1,n+1] do
+    if (attempt lsr fuel s).isSome then throw (IO.userError s!"DONE accepted {fuel}")
+  if controls then
+    if (attempt (fun _ => 0) n s).isSome then throw (IO.userError "busy DONE completed")
+    -- Both mutations target byte 4 of an aligned little-endian word.
+    let flip := fun base : Nat =>
+      let mem := fun j => if j == base then x.m.mem j ^^^ 2^32 else x.m.mem j
+      {s with x := {x with m := {x.m with mem := mem}}}
+    if (attempt lsr n (flip 0x101040)).isSome then throw (IO.userError "accepted changed DONE opcode")
+    let some bad := attempt lsr n (flip 0x100d90) | throw (IO.userError "changed banner failed to run")
+    if ServicePortLog.writes bad.log == expected then throw (IO.userError "ignored changed banner")
+  IO.println s!"PASS: DONE {n} steps, {t.reads} total reads, banner, OUT 0xf4=16, status 33, modeled HLT fallthrough"
+
+#print axioms shareState
+#print axioms ServicePlatformDoneLive.start
+#print axioms ServicePlatformDoneCuts.exact_run
+#print axioms checkDone
+
 -- Continue the same polling stream from the live interrupt. As for A,
 -- reset and dispatch are word projections, not a replay of quota hooks.
 private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
-    (controls : Bool) (period readsA : Nat) : IO Unit := do
+    (controls : Bool) (period : Nat) (rowA : BootSerialReturn.S) : IO Unit := do
   let x := ServicePlatformExitWarm.irqAt true (e.kernel cpu)
   let .valid := Receipt.route (BootTraceSample.sample x outer.ra) Receipt.branches
     | throw (IO.userError "B exit sample did not select valid row")
   let s := ServicePlatformExitReport.sourceAt true x
   let m := (shareRange (shareRange e.ram 0x100383 138).val 0x101010 52).val
   let lsr := fun i : Nat => if (i+1) % period == 0 then 0x20 else 0
+  let readsA := rowA.reads
   let poll := fun j => lsr (readsA+j)
   -- ff executes one more hexadecimal adjustment than 2a.
   let n := if period == 1 then 872 else 1028
@@ -290,12 +327,13 @@ private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
   for a in [0x109028,0x10cf00,0x113028,0x116f00] do
     unless w.m.mem a == BootByteWalk.word e.ram a do throw (IO.userError s!"B reset changed {a}")
   IO.println s!"PASS: sampled B 1/255 row, {n} steps, {t.reads} reads after {readsA}, both wiped, DONE"
+  checkDone rowA t w lsr period controls
 
 #print axioms checkShutdownB
 
 open BootByteWalk (Bytes word) in
 private def checkExitB (b : ServicePlatformFirstResume.Output) (guest cpu : XSt) (ip : Nat)
-    (m : Bytes) (controls : Bool) (period readsA : Nat) : IO Unit := do
+    (m : Bytes) (controls : Bool) (period : Nat) (rowA : BootSerialReturn.S) : IO Unit := do
   let ranges := [(0x1010ae,10), (0x1010c4,8), (0x102810,16), (0x100232,8), (0x10f000,8)]
   let m ← ranges.foldlM (fun ram (a,n) => pure (shareRange ram a n).val) m
   let some e := ServicePlatformExitRun.deliverAt true b.user cpu ip m id
@@ -309,7 +347,7 @@ private def checkExitB (b : ServicePlatformFirstResume.Output) (guest cpu : XSt)
   for i in [:1024] do
     unless word e.ram (0x107000 + 8*i) == 0 do throw (IO.userError s!"B exit revived A word {i}")
   IO.println "PASS: B INT 129 common entry, TSS, selectors, frame, GPRs, answer and A scrub"
-  checkShutdownB e cpu controls period readsA
+  checkShutdownB e cpu controls period rowA
   if !controls then return
   let deliver := ServicePlatformExitRun.deliverAt true b.user cpu
   if (deliver (ip+2) m id).isSome then throw (IO.userError "B exit advanced twice")
@@ -324,7 +362,7 @@ private def checkExitB (b : ServicePlatformFirstResume.Output) (guest cpu : XSt)
 open ServicePlatformInvokeFuel (attempt) in
 open ServicePlatformInvokeExit (finish store) in
 open BootByteWalk (Bytes word) in
-private def checkInvokeB (resume : ServicePlatformFirstResume.Output) (guest : XSt) (ram : Bytes) (controls : Bool) (period readsA : Nat) : IO Unit := do
+private def checkInvokeB (resume : ServicePlatformFirstResume.Output) (guest : XSt) (ram : Bytes) (controls : Bool) (period : Nat) (rowA : BootSerialReturn.S) : IO Unit := do
   let ranges := [(0x200000,464), (0x111000,24), (0x112fc0,64),
     (0x10d000,8), (0x10e000,8), (0x10f008,8), (0x110000,40)]
   let ram ← ranges.foldlM (fun m (a,n) => pure (shareRange m a n).val) ram
@@ -346,7 +384,7 @@ private def checkInvokeB (resume : ServicePlatformFirstResume.Output) (guest : X
     unless word out (0x107000 + 8*i) == 0 do throw (IO.userError s!"B wrapper revived A word {i}")
   unless word out 0x109000 == 0 && word out 0x101000 == 2 && word out 0x101008 == 2 do
     throw (IO.userError "B wrapper lost retirement or paid ledger")
-  checkExitB resume guest cpu next out controls period readsA
+  checkExitB resume guest cpu next out controls period rowA
   IO.println "PASS: B wrapper saves, RET, ordered 1/255 stores, INT 129 decode, scrub and ledger"
   if !controls then return
   for k in [61,63] do
@@ -367,7 +405,7 @@ open ServicePlatformShimStep (finishJob beginJob) in
 open BootByteWalk (word) in
 open ServicePlatformFirstWrites (put) in
 private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : BootByteWalk.Bytes)
-    (controls : Bool) (period readsA : Nat) : IO Unit := do
+    (controls : Bool) (period : Nat) (rowA : BootSerialReturn.S) : IO Unit := do
   -- B uses data slot 2 and stack slot 4 in its own leaf table.
   let ranges := [(0x10d000,8), (0x10e000,8), (0x10f008,8), (0x110000,40),
     (0x111000,24), (0x200000,80)]
@@ -385,7 +423,7 @@ private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : B
     unless word ram (0x107000 + 8*i) == 0 do throw (IO.userError s!"B shim revived A word {i}")
   unless word ram 0x109000 == 0 && word ram 0x101000 == 2 && word ram 0x101008 == 2 do
     throw (IO.userError "B shim lost retirement or paid ledger")
-  checkInvokeB out guest ram controls period readsA
+  checkInvokeB out guest ram controls period rowA
   if (finishJob .b out (.load 7 0) 5 post).isSome then
     throw (IO.userError "B accepted wrong LOAD length")
   let some (_,first,_) := beginJob .b out (.load 7 0) 4 (put post 0x111000 42)
@@ -412,7 +450,7 @@ private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : B
 open ServicePlatformPeerResume in
 open BootByteWalk (word) in
 open ServicePlatformFirstWrites (put) in
-private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls : Bool) (period readsA : Nat) : IO Unit := do
+private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls : Bool) (period : Nat) (rowA : BootSerialReturn.S) : IO Unit := do
   let some out := runAt true w scratch | throw (IO.userError "delayed B refused")
   let u := out.user
   unless out.cpu.r 0 == 0x113000 && word out.ram BootInterrupt.current == 0x113000 &&
@@ -436,7 +474,7 @@ private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls
       unless word post a == w.m.mem a do throw (IO.userError s!"B return changed {a}")
   unless word post 0x109000 == 0 && word post 0x101000 == 2 && word post 0x101008 == 2 do
     throw (IO.userError "B return lost retirement or paid ledger")
-  checkTranslatedB out post controls period readsA
+  checkTranslatedB out post controls period rowA
   let m := ServicePlatformInitBytes.byte w
   if (beginJobAt true (w.set 0 0x109000) m).isSome ||
       (beginJobAt true w (put m 0x113008 0x103000)).isSome then
@@ -485,7 +523,7 @@ private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
       let a := base + 8*i
       unless w.m.mem a == BootByteWalk.word m a do throw (IO.userError s!"A reset changed {a}")
   IO.println "PASS: modeled reset and dispatch, A wiped and dead, B selected, peer frame and sentinels intact"
-  checkReturnB w scratch (!warm) period t.reads
+  checkReturnB w scratch (!warm) period t
 
 #print axioms ServicePlatformExitReplay.replay
 #print axioms checkExitReplay
