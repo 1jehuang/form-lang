@@ -36,6 +36,15 @@ k = 1600000
 [9901] = 0
 slots = 0
 
+# Direct-mapped rewrite results, local to this frame. Empty the key in
+# every slot even when running on dirty RAM. No canonical node is zero.
+# [2500100,2598404) lies above the last continuation and below the heap.
+p = 2500100
+clear_memo:
+[p] = 0
+p = p + 6
+if p < 2598404 goto clear_memo
+
 read:
 if k != 1600000 goto reject
 if pc == end goto finish
@@ -307,7 +316,56 @@ fuel = fuel - 1
 if [node + 5] <= cut goto result
 tag = [node]
 if tag == 1 goto variable
-if k >= 2500000 goto reject
+# A normal form is a DAG. Rewriting an open shared subtree from scratch
+# at every occurrence can exhaust fuel even on a small final proof.
+# Index by node number modulo 16384. Addresses are 2600000 + 6*i, so
+# subtract multiples of 6*16384, largest first. The heap span is smaller
+# than 256 such blocks. A collision is a miss, never a claim of equality.
+p = node - 2600000
+if p < 12582912 goto below128
+p = p - 12582912
+below128:
+if p < 6291456 goto below64
+p = p - 6291456
+below64:
+if p < 3145728 goto below32
+p = p - 3145728
+below32:
+if p < 1572864 goto below16
+p = p - 1572864
+below16:
+if p < 786432 goto below8
+p = p - 786432
+below8:
+if p < 393216 goto below4
+p = p - 393216
+below4:
+if p < 196608 goto below2
+p = p - 196608
+below2:
+if p < 98304 goto below1
+p = p - 98304
+below1:
+p = p + 2500100
+if [p] != node goto miss
+if [p + 1] != sub goto miss
+if [p + 2] != cut goto miss
+if [p + 3] != lift goto miss
+node = [p + 4]
+goto result
+
+# Save the full key on the continuation stack, not in the slot. A nested
+# reduction may reuse the very same slot before this one returns. Reserve
+# the six-word return and six-word traversal frames together.
+miss:
+if k >= 2499994 goto reject
+[k] = node
+[k + 1] = sub
+[k + 2] = cut
+[k + 3] = lift
+[k + 4] = p
+[k + 5] = 7
+k = k + 6
 [k] = tag
 [k + 1] = [node + 2]
 [k + 2] = sub
@@ -366,10 +424,23 @@ if p == 3 goto with_function_type
 if p == 4 goto with_result_type
 if p == 5 goto left_done
 if p == 6 goto right_done
+if p == 7 goto remember
 if p != 0 goto reject
 [sp] = node
 sp = sp + 1
 goto read
+
+# Only completed rewrites reach here. The node is already canonical,
+# including beta reductions triggered while rebuilding an application.
+remember:
+k = k - 5
+p = [k + 4]
+[p] = [k]
+[p + 1] = [k + 1]
+[p + 2] = [k + 2]
+[p + 3] = [k + 3]
+[p + 4] = node
+goto result
 
 finish:
 if globals == 0 goto reject
