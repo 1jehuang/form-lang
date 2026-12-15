@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServicePlatformSelected
 import FormLang.Architecture.ServicePlatformResult
 import FormLang.Architecture.ServicePlatformContinueGuard
 import FormLang.Architecture.ServicePlatformResultMark
@@ -34,11 +35,11 @@ variable {initial ram m m₂ : Bytes} {x v z y yr zr z₂ y₂ : XSt} {B k n : N
   {o q out b : Output} {w : XSt} {e d : Event}
 
 /-- B inherits the live exit gate from A's delivery, with A still retired. -/
-theorem live (h : ServicePlatform.Handoff initial ram)
+theorem live_at (h : ServicePlatform.Handoff initial ram)
     (c : Called ram x scratch gf retire p o e w q d v out z)
     (r : Pending p x v z y m)
     (g : Delivered ram x v out.user (publish y) (afterStores m) gf a)
-    (done : Done p x v (publish y) a row n yr zr)
+    (done : ServicePlatformSelected.Selected v a zr)
     (called : Entered p v zr a scratch b z₂)
     (pending : ServicePlatformResultTrace.Pending p v zr a z₂ y₂ m₂) :
     ServicePlatformExitLive.Live ram b.user (publish y₂) (postAt .b m₂) true ∧
@@ -53,12 +54,12 @@ theorem live (h : ServicePlatform.Handoff initial ram)
     exact off j (by omega)
   have kept (j : Nat) (key : ServicePlatformExitBytes.Key j) :=
     (off j (by unfold ServicePlatformExitBytes.Key at key; omega)).trans
-      (ServicePlatformResultBytes.kept g done j key)
+      (ServicePlatformResultBytes.kept_at g done j key)
   have reg (a : Nat) (lo : 0x1010ae ≤ a) (hi : a < 0x1010b8) : postAt .b m₂ a = ram a :=
     (kept a (.inr (.inl ⟨by omega,hi⟩))).trans (ServicePlatformIntDescriptor.off _ _ _ (by omega))
   obtain ⟨idtr,desc,pc⟩ := ServicePlatformIntRead.exit_lookup h reg
     (fun a lo hi => kept a (.inr (.inr ⟨lo,hi⟩)))
-  obtain ⟨root,other,md⟩ := ServicePlatformContinueGuard.record h c r g done
+  obtain ⟨root,other,md⟩ := ServicePlatformContinueGuard.record_at h c r g done
   obtain ⟨tss,cur⟩ := ServicePlatformContinueGuard.state called.resumed
   obtain ⟨ok,value⟩ := ServicePlatformInvokePost.words_at .b m₂
   have f := called.resumed.returned
@@ -71,9 +72,21 @@ theorem live (h : ServicePlatform.Handoff initial ram)
     (same 0x101128 (by decide)).trans cur,(same 0x1010c4 (by decide)).trans tss,
     (same 0x113008 (by decide)).trans root,(same 0x113010 (by decide)).trans other,
     ?_,ok,value,l.tables,marks,kept,idtr,desc,pc⟩,
-    (same 0x109000 (by decide)).trans (ServicePlatformContinueGuard.dead h c r g done)⟩
+    (same 0x109000 (by decide)).trans (ServicePlatformContinueGuard.dead_at h c r g done)⟩
   rw [← same 0x113018 (by decide), ← same 0x113020 (by decide)] at md
   exact md
 
+theorem live (h : ServicePlatform.Handoff initial ram)
+    (c : Called ram x scratch gf retire p o e w q d v out z)
+    (r : Pending p x v z y m)
+    (g : Delivered ram x v out.user (publish y) (afterStores m) gf a)
+    (done : Done p x v (publish y) a row n yr zr)
+    (called : Entered p v zr a scratch b z₂)
+    (pending : ServicePlatformResultTrace.Pending p v zr a z₂ y₂ m₂) :
+    ServicePlatformExitLive.Live ram b.user (publish y₂) (postAt .b m₂) true ∧
+    word (postAt .b m₂) 0x109000 = 0 :=
+  live_at h c r g (ServicePlatformSelected.project g done) called pending
+
+#print axioms live_at
 #print axioms live
 end FormLang.Architecture.ServicePlatformFinalLive

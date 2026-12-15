@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServicePlatformSelected
 import FormLang.Architecture.ServicePlatformFinalLive
 import FormLang.Architecture.ServicePlatformFinalSafe
 
@@ -56,17 +57,17 @@ private theorem linked {u s a} (l : ServicePlatformExitLive.Live ram u s m true)
   unfold Key at key
   omega
 
-theorem complete (h : ServicePlatform.Handoff initial ram)
+theorem complete_at (h : ServicePlatform.Handoff initial ram)
     (c : Called ram x scratch gf retire p o e w q d v out z)
     (r : Pending p x v z y m)
     (g : Delivered ram x v out.user (publish y) (afterStores m) gf a)
-    (done : Done p x v (publish y) a row n yr zr)
+    (done : ServicePlatformSelected.Selected v a zr)
     (called : Entered p v zr a scratch b z₂)
     (pending : ServicePlatformResultTrace.Pending p v zr a z₂ y₂ m₂) :
     let irq := eventAt true b.user (publish y₂) (postAt .b m₂) gf
     Gate ram zr a b.user (publish y₂) (postAt .b m₂) gf irq := by
   intro irq
-  obtain ⟨l,dead⟩ := ServicePlatformFinalLive.live h c r g done called pending
+  obtain ⟨l,dead⟩ := ServicePlatformFinalLive.live_at h c r g done called pending
   have hit := ServicePlatformExitDelivery.run_at true h l gf
   have norm := ServicePlatformExitDelivery.normalized_at true l gf
   have keep := linked l norm
@@ -79,5 +80,17 @@ theorem complete (h : ServicePlatform.Handoff initial ram)
     ServicePlatformExitSample.sample_at true l norm⟩
   exact ServicePlatformFinalSafe.safe (u := user b.user (publish y₂) 0x200044) pending.final l.top dead
 
+theorem complete (h : ServicePlatform.Handoff initial ram)
+    (c : Called ram x scratch gf retire p o e w q d v out z)
+    (r : Pending p x v z y m)
+    (g : Delivered ram x v out.user (publish y) (afterStores m) gf a)
+    (done : Done p x v (publish y) a row n yr zr)
+    (called : Entered p v zr a scratch b z₂)
+    (pending : ServicePlatformResultTrace.Pending p v zr a z₂ y₂ m₂) :
+    let irq := eventAt true b.user (publish y₂) (postAt .b m₂) gf
+    Gate ram zr a b.user (publish y₂) (postAt .b m₂) gf irq :=
+  complete_at h c r g (ServicePlatformSelected.project g done) called pending
+
+#print axioms complete_at
 #print axioms complete
 end FormLang.Architecture.ServicePlatformFinalGate
