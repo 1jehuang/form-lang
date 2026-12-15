@@ -3,6 +3,7 @@ import FormLang.Architecture.ServiceKernelBoundary
 import FormLang.Architecture.ServicePlatformConsole
 import FormLang.Architecture.ServicePlatformFirst
 import FormLang.Architecture.ServicePlatformIntDma
+import FormLang.Architecture.ServicePlatformYieldDma
 import FormLang.Architecture.ServiceTickWitness
 import FormLang.Backend.X64StagedRun
 import FormLang.Architecture.ServiceLoader
@@ -217,6 +218,30 @@ run_meta do
     ``ServicePlatformIntMerge.saved_merge, ``ServicePlatformIntDma.deliver,
     ``ServicePlatformIntDma.compare, ``ServicePlatformIntDma.first,
     ``ServicePlatformIntDma.exact_length, ``ServicePlatformIntDma.witness,
+    ``ServicePlatformYieldRead.exact_read, ``ServicePlatformYieldText.Text.interrupt,
+    ``ServicePlatformYieldText.Text.call, ``ServicePlatformYieldText.Text.dispatch,
+    ``ServicePlatformYieldText.Text.trace, ``ServicePlatformYieldText.Text.ret,
+    ``ServicePlatformYieldSave.off, ``ServicePlatformYieldSave.pushed,
+    ``ServicePlatformYieldWalk.Ready.frame, ``ServicePlatformYieldWalk.Ready.stack,
+    ``ServicePlatformYieldWalk.initial, ``ServicePlatformYieldWalk.Ready.pull,
+    ``ServicePlatformYieldView.input, ``ServicePlatformYieldBytes.kept,
+    ``ServicePlatformYieldRecord.record, ``ServicePlatformYieldCache.ready,
+    ``ServicePlatformYieldState.Live.stack, ``ServicePlatformYieldState.agree,
+    ``ServicePlatformYieldState.state, ``ServicePlatformYieldTrace.off,
+    ``ServicePlatformYieldTrace.stable, ``ServicePlatformYieldTrace.outside,
+    ``ServicePlatformYieldTrace.registers, ``ServicePlatformYieldTrace.stage,
+    ``ServicePlatformYieldStore.issued, ``ServicePlatformYieldStore.read,
+    ``ServicePlatformYieldStore.off, ``ServicePlatformYieldCall.enter,
+    ``ServicePlatformYieldNative.execute, ``ServicePlatformYieldStep.replay,
+    ``ServicePlatformYieldStep.result, ``ServicePlatformYieldSpill.spills,
+    ``ServicePlatformYieldWidths.fits, ``ServicePlatformYieldPaid.exterior,
+    ``ServicePlatformYieldPaid.paid, ``ServicePlatformYieldImage.stack_cases,
+    ``ServicePlatformYieldImage.merge, ``ServicePlatformYieldDispatch.dispatch,
+    ``ServicePlatformYieldDispatch.Dispatched.fields, ``ServicePlatformYieldMatch.frame,
+    ``ServicePlatformYieldAgreement.agree, ``ServicePlatformYield.select,
+    ``ServicePlatformYield.first, ``ServicePlatformYield.exact_length,
+    ``ServicePlatformYieldDma.compare, ``ServicePlatformYieldDma.first,
+    ``ServicePlatformYieldDma.exact_length, ``ServicePlatformYieldDma.witness,
     ``ServiceLoaderTrace.staged_from, ``ServiceLoaderTrace.Entries.quota, ``ServiceAccounts.close,
     ``ServicePlatformRun.started, ``ServicePlatformConsole.every,
     ``ServicePlatformCode.loaded, ``ServicePlatformCode.linked,
