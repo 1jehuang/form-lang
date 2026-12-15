@@ -1,0 +1,58 @@
+import TailScale
+
+# Use Core denotations directly. In particular iteC and iterC below are
+# exactly the interpretations of ite and rep, for arbitrary body programs.
+def WorstBound : forall (S : Type) (C : Type) (R : Type), (C -> Cost R) -> Step S C -> Cost R -> Prop :=
+  fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C) (b : Cost R) =>
+    forall (s : S), LeCost R (view (cost S C p s)) b
+theorem worst_ite : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (test : S -> Bool)
+    (p : Step S C) (q : Step S C) (b : Cost R), (forall (s : S), IsBool (test s)) ->
+    WorstBound S C R view p b -> WorstBound S C R view q b -> WorstBound S C R view (iteC S C test p q) b
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (test : S -> Bool)
+    (p : Step S C) (q : Step S C) (b : Cost R) (ht : forall (s : S), IsBool (test s))
+    (hp : WorstBound S C R view p b) (hq : WorstBound S C R view q b) (s : S) =>
+    ht s (fun (v : Bool) => LeCost R (view (v C (cost S C p s) (cost S C q s))) b) (hp s) (hq s)
+theorem worst_rep : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (zero : C)
+    (add : C -> C -> C), Counts R C view -> EqCost R (view zero) (zeroCost R) -> ReadsAdd R C view add ->
+    forall (p : Step S C) (b : Cost R), WorstBound S C R view p b -> forall (n : Count), IsCount n ->
+    WorstBound S C R view (iterC S C zero add n p) (nsmul R n b)
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (zero : C) (add : C -> C -> C)
+    (valid : Counts R C view) (hz : EqCost R (view zero) (zeroCost R)) (plus : ReadsAdd R C view add)
+    (p : Step S C) (b : Cost R) (hp : WorstBound S C R view p b) (n : Count) (hn : IsCount n) =>
+    hn (fun (m : Count) => WorstBound S C R view (iterC S C zero add m p) (nsmul R m b))
+      (fun (s : S) (r : R) => hz r (LeN (view zero r)) (nat_le_refl (view zero r)))
+      (fun (m : Count) (ih : WorstBound S C R view (iterC S C zero add m p) (nsmul R m b)) (s : S) (r : R) =>
+        nat_symm (view (cost S C (iterC S C zero add (succN m) p) s) r)
+          (addN (view (cost S C p s) r) (view (cost S C (iterC S C zero add m p) (post S C p s)) r))
+          (plus (cost S C p s) (cost S C (iterC S C zero add m p) (post S C p s)) r)
+          (fun (a : Count) => LeN a (mulN (succN m) (b r)))
+          (nat_add_le_add (view (cost S C p s) r) (view (cost S C (iterC S C zero add m p) (post S C p s)) r)
+            (b r) (mulN m (b r)) (valid (cost S C p s) r) (hp s r) (ih (post S C p s) r)))
+
+# No metric axioms on dist. Both start states are arbitrary.
+def Sensitive : forall (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> Step S C -> (S -> S -> Count) -> R -> Count -> Prop :=
+  fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (dist : S -> S -> Count) (r : R) (k : Count) => forall (s : S) (t : S),
+    LeN (view (cost S C p s) r) (addN (view (cost S C p t) r) (mulN k (dist s t)))
+theorem sensitive_const : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (dist : S -> S -> Count) (r : R), Counts R C view ->
+    (forall (s : S) (t : S), EqN (view (cost S C p s) r) (view (cost S C p t) r)) ->
+    Sensitive S C R view p dist r zeroN
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (dist : S -> S -> Count) (r : R) (valid : Counts R C view)
+    (h : forall (s : S) (t : S), EqN (view (cost S C p s) r) (view (cost S C p t) r)) (s : S) (t : S) =>
+    h s t (fun (x : Count) => LeN (view (cost S C p s) r) (addN x zeroN))
+      (nat_le_add_right (view (cost S C p s) r) zeroN (valid (cost S C p s) r) is_zero)
+theorem sensitive_mono : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (dist : S -> S -> Count) (r : R) (k : Count) (j : Count), Counts R C view ->
+    (forall (s : S) (t : S), IsCount (dist s t)) -> LeN k j ->
+    Sensitive S C R view p dist r k -> Sensitive S C R view p dist r j
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (dist : S -> S -> Count) (r : R) (k : Count) (j : Count) (valid : Counts R C view)
+    (hd : forall (s : S) (t : S), IsCount (dist s t)) (le : LeN k j)
+    (h : Sensitive S C R view p dist r k) (s : S) (t : S) =>
+    nat_le_trans (view (cost S C p s) r) (addN (view (cost S C p t) r) (mulN k (dist s t)))
+      (addN (view (cost S C p t) r) (mulN j (dist s t))) (h s t)
+      (nat_add_le_add_left (mulN k (dist s t)) (mulN j (dist s t)) (view (cost S C p t) r)
+        (valid (cost S C p t) r) (nat_mul_le_mul_right k j (dist s t) (hd s t) le))

@@ -1,0 +1,84 @@
+import TailBounds
+import TailDist
+
+# Cost observation at a single resource. The event comparator is an actual
+# selector on natural weights, proved correct on both branches by Cut.
+def readAt : forall (S : Type) (C : Type) (R : Type), (C -> Cost R) -> Step S C -> R -> S -> Count :=
+  fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C) (r : R) (s : S) =>
+    view (cost S C p s) r
+def exceed : forall (S : Type), (S -> Count) -> (Count -> SelectN) -> S -> SelectN :=
+  fun (S : Type) (f : S -> Count) (c : Count -> SelectN) (s : S) => c (f s)
+theorem cut_decides : forall (b : Count) (c : Count -> SelectN), Cut b c ->
+    forall (n : Count), IsCount n -> DecidesN (LtN b n) (c n)
+  by term fun (b : Count) (c : Count -> SelectN) (hc : Cut b c) (n : Count) (hn : IsCount n)
+    (Z : Prop) (yes : LtN b n -> YesN (c n) -> Z) (no : (LtN b n -> VoidP) -> NoN (c n) -> Z) =>
+    hc n hn Z yes (fun (le : LeN n b) => no (nat_not_lt_of_ge n b hn le))
+theorem excess_mono : forall (S : Type) (d : Dist S) (f : S -> Count) (b : Count) (j : Count)
+    (c : Count -> SelectN) (k : Count -> SelectN), IsDist S d -> (forall (s : S), IsCount (f s)) ->
+    Cut b c -> Cut j k -> LeN b j -> LeN (mass S d (exceed S f k)) (mass S d (exceed S f c))
+  by term fun (S : Type) (d : Dist S) (f : S -> Count) (b : Count) (j : Count)
+    (c : Count -> SelectN) (k : Count -> SelectN) (hd : IsDist S d) (hf : forall (s : S), IsCount (f s))
+    (hc : Cut b c) (hk : Cut j k) (le : LeN b j) =>
+    mass_le S d (fun (s : S) => LtN j (f s)) (fun (s : S) => LtN b (f s)) (exceed S f k) (exceed S f c) hd
+      (fun (s : S) => cut_decides j k hk (f s) (hf s)) (fun (s : S) => cut_decides b c hc (f s) (hf s))
+      (fun (s : S) => nat_lt_of_le_of_lt b j (f s) le)
+
+# Universal over comparators to make the result independent of their
+# implementation. cut_exists supplies a witness for every IsCount b, and
+# tail_certify shows that evaluating just one correct comparator suffices.
+def TailBound : forall (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> Step S C -> Dist S -> R -> Count -> Count -> Prop :=
+  fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C) (d : Dist S)
+    (r : R) (b : Count) (eps : Count) => forall (c : Count -> SelectN), Cut b c ->
+    LeN (mass S d (exceed S (readAt S C R view p r) c)) eps
+theorem tail_from_cut : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (d : Dist S) (r : R) (b : Count) (j : Count) (eps : Count) (c : Count -> SelectN),
+    Counts R C view -> IsDist S d -> Cut b c -> LeN b j ->
+    LeN (mass S d (exceed S (readAt S C R view p r) c)) eps -> TailBound S C R view p d r j eps
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (d : Dist S) (r : R) (b : Count) (j : Count) (eps : Count) (c : Count -> SelectN)
+    (valid : Counts R C view) (hd : IsDist S d) (hc : Cut b c) (le : LeN b j)
+    (h : LeN (mass S d (exceed S (readAt S C R view p r) c)) eps) (k : Count -> SelectN) (hk : Cut j k) =>
+    nat_le_trans (mass S d (exceed S (readAt S C R view p r) k))
+      (mass S d (exceed S (readAt S C R view p r) c)) eps
+      (excess_mono S d (readAt S C R view p r) b j c k hd (fun (s : S) => valid (cost S C p s) r) hc hk le) h
+theorem tail_certify : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (d : Dist S) (r : R) (b : Count) (eps : Count) (c : Count -> SelectN), Counts R C view -> IsDist S d ->
+    Cut b c -> LeN (mass S d (exceed S (readAt S C R view p r) c)) eps -> TailBound S C R view p d r b eps
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (d : Dist S) (r : R) (b : Count) (eps : Count) (c : Count -> SelectN)
+    (valid : Counts R C view) (hd : IsDist S d) (hc : Cut b c) =>
+    tail_from_cut S C R view p d r b b eps c valid hd hc (nat_le_refl b)
+theorem tail_mono : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (d : Dist S) (r : R) (b : Count) (j : Count) (eps : Count), Counts R C view -> IsDist S d ->
+    IsCount b -> LeN b j -> TailBound S C R view p d r b eps -> TailBound S C R view p d r j eps
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (d : Dist S) (r : R) (b : Count) (j : Count) (eps : Count) (valid : Counts R C view)
+    (hd : IsDist S d) (hb : IsCount b) (le : LeN b j) (h : TailBound S C R view p d r b eps) =>
+    cut_exists b hb (TailBound S C R view p d r j eps) (fun (c : Count -> SelectN) (hc : Cut b c) =>
+      tail_from_cut S C R view p d r b j eps c valid hd hc le (h c hc))
+theorem tail_of_worst : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C)
+    (b : Cost R) (d : Dist S) (r : R), Counts R C view -> IsDist S d -> WorstBound S C R view p b ->
+    TailBound S C R view p d r (b r) zeroN
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C) (b : Cost R)
+    (d : Dist S) (r : R) (valid : Counts R C view) (hd : IsDist S d) (h : WorstBound S C R view p b)
+    (c : Count -> SelectN) (hc : Cut (b r) c) =>
+    mass_false S d (exceed S (readAt S C R view p r) c) hd
+      (fun (s : S) => hc (view (cost S C p s) r) (valid (cost S C p s) r) (NoN (c (view (cost S C p s) r)))
+        (fun (lt : LtN (b r) (view (cost S C p s) r)) (y : YesN (c (view (cost S C p s) r))) =>
+          nat_not_lt_of_ge (view (cost S C p s) r) (b r) (valid (cost S C p s) r) (h s r) lt
+            (NoN (c (view (cost S C p s) r))))
+        (fun (le : LeN (view (cost S C p s) r) (b r)) (n : NoN (c (view (cost S C p s) r))) => n))
+      (LeN (mass S d (exceed S (readAt S C R view p r) c)))
+      (nat_le_refl (mass S d (exceed S (readAt S C R view p r) c)))
+
+# Two repeated samples, of weights two and one. Exceedance of one collects
+# all three units, whereas a tie collects none.
+def weightedPair : forall (S : Type), S -> Dist S := fun (S : Type) (s : S) =>
+  distCons S twoN s (distCons S oneN s (distNil S))
+theorem weighted_excess : forall (S : Type) (s : S),
+    EqN (mass S (weightedPair S s) (fun (t : S) => above (daySucc dayZero) twoN)) (succN twoN)
+  by term fun (S : Type) (s : S) => nat_refl (succN twoN)
+theorem weighted_tie : forall (S : Type) (s : S),
+    EqN (mass S (weightedPair S s) (fun (t : S) => above (daySucc dayZero) oneN)) zeroN
+  by term fun (S : Type) (s : S) => nat_refl zeroN

@@ -1,0 +1,60 @@
+import TailCut
+
+# A distribution is a finite list of weight/sample pairs. Zero weights and
+# repeated samples are allowed. Neither mass nor expected cost normalizes.
+def Dist : Type -> Type3 := fun (A : Type) => forall (X : Type2), X -> (Count -> A -> X -> X) -> X
+def distNil : forall (A : Type), Dist A := fun (A : Type) (X : Type2) (z : X)
+  (c : Count -> A -> X -> X) => z
+def distCons : forall (A : Type), Count -> A -> Dist A -> Dist A :=
+  fun (A : Type) (w : Count) (a : A) (d : Dist A) (X : Type2) (z : X) (c : Count -> A -> X -> X) =>
+    c w a (d X z c)
+def DistStep : forall (A : Type), (Dist A -> Prop) -> Prop := fun (A : Type) (P : Dist A -> Prop) =>
+  forall (w : Count) (a : A) (d : Dist A), IsCount w -> P d -> P (distCons A w a d)
+def IsDist : forall (A : Type), Dist A -> Prop := fun (A : Type) (d : Dist A) =>
+  forall (P : Dist A -> Prop), P (distNil A) -> DistStep A P -> P d
+theorem dist_nil : forall (A : Type), IsDist A (distNil A)
+  by term fun (A : Type) (P : Dist A -> Prop) (z : P (distNil A)) (c : DistStep A P) => z
+theorem dist_cons : forall (A : Type), DistStep A (IsDist A)
+  by term fun (A : Type) (w : Count) (a : A) (d : Dist A) (hw : IsCount w) (hd : IsDist A d)
+    (P : Dist A -> Prop) (z : P (distNil A)) (c : DistStep A P) => c w a d hw (hd P z c)
+
+def mass : forall (A : Type), Dist A -> (A -> SelectN) -> Count :=
+  fun (A : Type) (d : Dist A) (e : A -> SelectN) => d Count zeroN
+    (fun (w : Count) (a : A) (n : Count) => addN (e a w zeroN) n)
+def DecidesN : Prop -> SelectN -> Prop := fun (E : Prop) (e : SelectN) => forall (Z : Prop),
+  (E -> YesN e -> Z) -> ((E -> VoidP) -> NoN e -> Z) -> Z
+
+# Every selected weight is generated. These lemmas also cover arbitrary
+# selector implementations, not just those produced by above.
+theorem selected_count : forall (E : Prop) (e : SelectN), DecidesN E e ->
+    forall (w : Count), IsCount w -> IsCount (e w zeroN)
+  by term fun (E : Prop) (e : SelectN) (h : DecidesN E e) (w : Count) (hw : IsCount w) =>
+    h (IsCount (e w zeroN)) (fun (p : E) (t : YesN e) => t w zeroN hw is_zero IsCount hw)
+      (fun (p : E -> VoidP) (f : NoN e) => f w zeroN hw is_zero IsCount is_zero)
+theorem selected_le : forall (E : Prop) (F : Prop) (e : SelectN) (f : SelectN),
+    DecidesN E e -> DecidesN F f -> (E -> F) -> forall (w : Count), IsCount w -> LeN (e w zeroN) (f w zeroN)
+  by term fun (E : Prop) (F : Prop) (e : SelectN) (f : SelectN)
+    (he : DecidesN E e) (hf : DecidesN F f) (imp : E -> F) (w : Count) (hw : IsCount w) =>
+    he (LeN (e w zeroN) (f w zeroN))
+      (fun (p : E) (t : YesN e) => t w zeroN hw is_zero (fun (x : Count) => LeN x (f w zeroN))
+        (hf (LeN w (f w zeroN)) (fun (q : F) (u : YesN f) => u w zeroN hw is_zero (LeN w) (nat_le_refl w))
+          (fun (q : F -> VoidP) (u : NoN f) => q (imp p) (LeN w (f w zeroN)))))
+      (fun (p : E -> VoidP) (t : NoN e) => t w zeroN hw is_zero (fun (x : Count) => LeN x (f w zeroN))
+        (nat_zero_le (f w zeroN) (selected_count F f hf w hw)))
+theorem mass_le : forall (A : Type) (d : Dist A) (E : A -> Prop) (F : A -> Prop)
+    (e : A -> SelectN) (f : A -> SelectN), IsDist A d -> (forall (a : A), DecidesN (E a) (e a)) ->
+    (forall (a : A), DecidesN (F a) (f a)) -> (forall (a : A), E a -> F a) -> LeN (mass A d e) (mass A d f)
+  by term fun (A : Type) (d : Dist A) (E : A -> Prop) (F : A -> Prop) (e : A -> SelectN) (f : A -> SelectN)
+    (hd : IsDist A d) (he : forall (a : A), DecidesN (E a) (e a)) (hf : forall (a : A), DecidesN (F a) (f a))
+    (imp : forall (a : A), E a -> F a) =>
+    hd (fun (t : Dist A) => LeN (mass A t e) (mass A t f)) (nat_le_refl zeroN)
+      (fun (w : Count) (a : A) (t : Dist A) (hw : IsCount w) =>
+        nat_add_le_add (e a w zeroN) (mass A t e) (f a w zeroN) (mass A t f)
+          (selected_count (E a) (e a) (he a) w hw) (selected_le (E a) (F a) (e a) (f a) (he a) (hf a) (imp a) w hw))
+theorem mass_false : forall (A : Type) (d : Dist A) (e : A -> SelectN),
+    IsDist A d -> (forall (a : A), NoN (e a)) -> EqN (mass A d e) zeroN
+  by term fun (A : Type) (d : Dist A) (e : A -> SelectN) (hd : IsDist A d) (h : forall (a : A), NoN (e a)) =>
+    hd (fun (t : Dist A) => EqN (mass A t e) zeroN) (nat_refl zeroN)
+      (fun (w : Count) (a : A) (t : Dist A) (hw : IsCount w) (ih : EqN (mass A t e) zeroN) =>
+        h a w zeroN hw is_zero (fun (x : Count) => EqN (addN x (mass A t e)) zeroN)
+          (nat_congr (addN zeroN) (mass A t e) zeroN ih))

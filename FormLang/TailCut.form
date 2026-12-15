@@ -1,0 +1,73 @@
+import TailScale
+
+# A cut at b selects its first argument iff the input is STRICTLY above b.
+# Selectors return actual Counts. The correctness predicate tracks both
+# decisions, including the equality case on the non-exceeding side.
+def SelectN : Type2 := Count -> Count -> Count
+def YesN : SelectN -> Prop := fun (f : SelectN) =>
+  forall (x : Count) (y : Count), IsCount x -> IsCount y -> EqN x (f x y)
+def NoN : SelectN -> Prop := fun (f : SelectN) =>
+  forall (x : Count) (y : Count), IsCount x -> IsCount y -> EqN y (f x y)
+def CutAt : Count -> Count -> SelectN -> Prop := fun (b : Count) (n : Count) (f : SelectN) =>
+  forall (Z : Prop), (LtN b n -> YesN f -> Z) -> (LeN n b -> NoN f -> Z) -> Z
+def Cut : Count -> (Count -> SelectN) -> Prop := fun (b : Count) (c : Count -> SelectN) =>
+  forall (n : Count), IsCount n -> CutAt b n (c n)
+def aboveZero : Count -> SelectN := fun (n : Count) (x : Count) (y : Count)
+  (X : Type1) (f : X -> X) (z : X) => n X (fun (v : X) => x X f z) (y X f z)
+def aboveSucc : (Count -> SelectN) -> Count -> SelectN :=
+  fun (c : Count -> SelectN) (n : Count) => c (predN n)
+theorem cut_zero : Cut zeroN aboveZero
+  by term count_ind (fun (n : Count) => CutAt zeroN n (aboveZero n))
+    (fun (Z : Prop) (l : LtN zeroN zeroN -> YesN (aboveZero zeroN) -> Z)
+      (r : LeN zeroN zeroN -> NoN (aboveZero zeroN) -> Z) =>
+      r (nat_le_refl zeroN) (fun (x : Count) (y : Count) (hx : IsCount x) (hy : IsCount y) =>
+        nat_symm (addN zeroN y) y (nat_zero_add y hy)))
+    (fun (n : Count) (hn : IsCount n) (ih : CutAt zeroN n (aboveZero n)) (Z : Prop)
+      (l : LtN zeroN (succN n) -> YesN (aboveZero (succN n)) -> Z)
+      (r : LeN (succN n) zeroN -> NoN (aboveZero (succN n)) -> Z) =>
+      l (nat_succ_le_succ zeroN n hn) (fun (x : Count) (y : Count) (hx : IsCount x) (hy : IsCount y) =>
+        nat_symm (addN zeroN x) x (nat_zero_add x hx)))
+theorem cut_succ : forall (b : Count) (c : Count -> SelectN), Cut b c -> Cut (succN b) (aboveSucc c)
+  by term fun (b : Count) (c : Count -> SelectN) (h : Cut b c) =>
+    count_ind (fun (n : Count) => CutAt (succN b) n (aboveSucc c n))
+      (fun (Z : Prop) (l : LtN (succN b) zeroN -> YesN (c zeroN) -> Z)
+        (r : LeN zeroN (succN b) -> NoN (c zeroN) -> Z) => h zeroN is_zero Z
+          (fun (lt : LtN b zeroN) (t : YesN (c zeroN)) => nat_not_succ_le_zero b lt Z)
+          (fun (le : LeN zeroN b) => r (nat_le_step zeroN b le)))
+      (fun (n : Count) (hn : IsCount n) (ih : CutAt (succN b) n (aboveSucc c n)) =>
+        nat_symm (predN (succN n)) n (nat_pred_succ n hn)
+          (fun (x : Count) => CutAt (succN b) (succN n) (c x))
+          (fun (Z : Prop) (l : LtN (succN b) (succN n) -> YesN (c n) -> Z)
+            (r : LeN (succN n) (succN b) -> NoN (c n) -> Z) => h n hn Z
+              (fun (lt : LtN b n) => l (nat_succ_le_succ (succN b) n lt))
+              (fun (le : LeN n b) => r (nat_succ_le_succ n b le))))
+
+# Count itself cannot iterate a Count -> SelectN at its own universe.
+# A Day is a numeral one level higher, folding to both the ordinary count
+# and the comparison function. Every generated Count has such a cut.
+def Day : Type3 := forall (X : Type2), (X -> X) -> X -> X
+def dayZero : Day := fun (X : Type2) (f : X -> X) (z : X) => z
+def daySucc : Day -> Day := fun (n : Day) (X : Type2) (f : X -> X) (z : X) => f (n X f z)
+def IsDay : Day -> Prop := fun (n : Day) => forall (P : Day -> Prop), P dayZero ->
+  (forall (d : Day), P d -> P (daySucc d)) -> P n
+theorem day_zero : IsDay dayZero by term fun (P : Day -> Prop) (z : P dayZero)
+  (s : forall (d : Day), P d -> P (daySucc d)) => z
+theorem day_succ : forall (d : Day), IsDay d -> IsDay (daySucc d)
+  by term fun (d : Day) (h : IsDay d) (P : Day -> Prop) (z : P dayZero)
+    (s : forall (a : Day), P a -> P (daySucc a)) => s d (h P z s)
+def days : Day -> Count := fun (d : Day) => d Count succN zeroN
+def above : Day -> Count -> SelectN := fun (d : Day) => d (Count -> SelectN) aboveSucc aboveZero
+theorem day_count : forall (d : Day), IsDay d -> IsCount (days d)
+  by term fun (d : Day) (h : IsDay d) => h (fun (n : Day) => IsCount (days n)) is_zero
+    (fun (n : Day) => is_succ (days n))
+theorem day_cut : forall (d : Day), IsDay d -> Cut (days d) (above d)
+  by term fun (d : Day) (h : IsDay d) => h (fun (n : Day) => Cut (days n) (above n)) cut_zero
+    (fun (n : Day) => cut_succ (days n) (above n))
+theorem cut_exists : forall (b : Count), IsCount b -> forall (Z : Prop),
+    (forall (c : Count -> SelectN), Cut b c -> Z) -> Z
+  by term fun (b : Count) (hb : IsCount b) => hb
+    (fun (n : Count) => forall (Z : Prop), (forall (c : Count -> SelectN), Cut n c -> Z) -> Z)
+    (fun (Z : Prop) (k : forall (c : Count -> SelectN), Cut zeroN c -> Z) => k aboveZero cut_zero)
+    (fun (n : Count) (ih : forall (Z : Prop), (forall (c : Count -> SelectN), Cut n c -> Z) -> Z)
+      (Z : Prop) (k : forall (c : Count -> SelectN), Cut (succN n) c -> Z) =>
+      ih Z (fun (c : Count -> SelectN) (h : Cut n c) => k (aboveSucc c) (cut_succ n c h)))
