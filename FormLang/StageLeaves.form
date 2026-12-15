@@ -1,0 +1,133 @@
+import StageDispatch
+import StageCopy
+
+# A basic operation skips its tag and copies four words. An asm task
+# skips two header words and copies the computed payload count. In both
+# cases the source is the read-only, protected copy above the output.
+
+def Rule_copy_eval : Prop := forall (w : Words) (m : Regs) (a : Count) (p : Count) (s : MSt) (Q : PostS),
+    Flat w -> IsCount p -> At m a w -> SeparateS m (pc p) (ahead p w) -> Carries m (mem s) ->
+    Rg s w1 (pc a) -> Rg s w9 (pc p) -> Rg s w3 (wordLen w) ->
+    (forall (t : MSt), CopyFrame s t -> WritesS (mem s) p w (mem t) -> Rg t w9 (ahead p w) -> Q t) -> Runs copy s Q
+theorem cut_copy_eval : CutS -> Rule_copy_eval
+  by term fun (u : CutS) => u Rule_copy_eval copy_eval
+
+def Rule_finish_output : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (x : Words) (R : PostS) (s : MSt) (t : MSt), Site m b d w p r s -> LeN (ahead p x) b ->
+    OutputK m b d w p r x R -> StillR w8 s t -> StillR w10 s t -> Rg t w9 (ahead p x) ->
+    WritesS (mem s) p x (mem t) -> R t
+theorem cut_finish_output : CutS -> Rule_finish_output
+  by term fun (u : CutS) => u Rule_finish_output finish_output
+
+theorem copy_output : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (x : Words) (a : Count) (R : PostS) (s : MSt), Flat x -> IsCount p -> LeN (ahead p x) b ->
+    At m a x -> OutputK m b d w p r x R -> Site m b d w p r s -> Rg s w1 (pc a) -> Rg s w3 (wordLen x) -> Runs copy s R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (x : Words) (a : Count) (R : PostS) (s : MSt) (fx : Flat x) (hp : IsCount p) (l : LeN (ahead p x) b)
+    (src : At m a x) (k : OutputK m b d w p r x R) (h : Site m b d w p r s)
+    (u : Rg s w1 (pc a)) (v : Rg s w3 (wordLen x)) =>
+    cut_copy_eval (count_cut p hp) x m a p s R fx hp src
+      (separate_right m b d (pc p) (ahead p x) (site_fk m b d w p r s h) l)
+      (site_cm m b d w p r s h) u (site_op m b d w p r s h) v
+      (fun (t : MSt) (f : CopyFrame s t) (wr : WritesS (mem s) p x (mem t)) (op : Rg t w9 (ahead p x)) =>
+        cut_finish_output (count_cut p hp) m b d w p r x R s t h l k
+          (f w8 rd1_8 rd3_8 rd4_8 rd5_8 rd9_8) (f w10 rd1_10 rd3_10 rd4_10 rd5_10 rd9_10) op wr)
+
+def Rule_copy_output : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (x : Words) (a : Count) (R : PostS) (s : MSt), Flat x -> IsCount p -> LeN (ahead p x) b ->
+    At m a x -> OutputK m b d w p r x R -> Site m b d w p r s -> Rg s w1 (pc a) -> Rg s w3 (wordLen x) -> Runs copy s R
+theorem cut_copy_output : CutS -> Rule_copy_output
+  by term fun (u : CutS) => u Rule_copy_output copy_output
+
+theorem case_cBasic : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (a : Count) (rec :
+  Record) (R : PostS), At m (addN a w1) (recordW rec) -> IsCount p -> LeN (ahead p (recordW rec)) b -> OutputK m b d w
+  p r (recordW rec) R -> CompileAt m b d w p r a cBasic R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (a : Count) (rec : Record) (R :
+    PostS) (src : At m (addN a w1) (recordW rec)) (hp : IsCount p) (l : LeN (ahead p (recordW rec)) b) (k : OutputK m
+    b d w p r (recordW rec) R) =>
+    fun (s : MSt) (h : Site m b d w p r s) (h11 : Rg s w11 (pc a)) =>
+    run_seq cBasicInit copy s R
+      (cut_seq_li (count_cut p hp) s w5 w1 (sequence (basic (addI w1 w11 w5)) (basic (li w3 w4))) (NextS copy R)
+        (fun (s1 : MSt) (v1 : Rg s1 w5 w1) (f1 : Spare w5 s s1) (m1 : RM s s1) =>
+          cut_seq_add (count_cut p hp) s1 w1 w11 w5 (pc a) w1 (basic (li w3 w4)) (NextS copy R) (f1 w11 (pc a) rd5_11
+            h11) v1
+          (fun (s2 : MSt) (v2 : Rg s2 w1 (addN a w1)) (f2 : Spare w1 s1 s2) (m2 : RM s1 s2) =>
+            cut_do_li (count_cut p hp) s2 w3 w4 (NextS copy R)
+            (fun (s3 : MSt) (v3 : Rg s3 w3 w4) (f3 : Spare w3 s2 s3) (m3 : RM s2 s3) =>
+              cut_copy_output (count_cut p hp) m b d w p r (recordW rec) (addN a w1) R s3 (flat_record rec) hp l src k
+              (site_same m b d w p r s s3 h (fun (z : Count) (g : Rg s w8 z) => (f3 w8 z rd3_8 (f2 w8 z rd1_8 (f1 w8 z
+                rd5_8 g)))) (fun (z : Count) (g : Rg s w9 z) => (f3 w9 z rd3_9 (f2 w9 z rd1_9 (f1 w9 z rd5_9 g))))
+                (fun (z : Count) (g : Rg s w10 z) => (f3 w10 z rd3_10 (f2 w10 z rd1_10 (f1 w10 z rd5_10 g)))) (rm_comp
+                s s2 s3 (rm_comp s s1 s2 m1 m2) m3))
+              (f3 w1 (addN a w1) rd3_1 v2) v3))))
+
+def Rule_case_cBasic : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (a : Count) (rec :
+  Record) (R : PostS), At m (addN a w1) (recordW rec) -> IsCount p -> LeN (ahead p (recordW rec)) b -> OutputK m b d w
+  p r (recordW rec) R -> CompileAt m b d w p r a cBasic R
+theorem cut_case_cBasic : CutS -> Rule_case_cBasic
+  by term fun (u : CutS) => u Rule_case_cBasic case_cBasic
+theorem eval_WorkBasic : forall (m : Regs) (b : Count) (d : Count) (Q : PostS), WorkBasic m b (LoopWP m b d Q)
+  by term fun (m : Regs) (b : Count) (d : Count) (Q : PostS) =>
+    fun (w : Words) (a : Count) (rec : Record) (hw : Flat w) (tag : Reads m (pc a) zeroN) (src : At m (addN a w1)
+      (recordW rec)) (p : Count) (r : Regs) (hp : IsCount p) (l : LeN (ahead p (recordW rec)) b) (k : Resume (LoopWP m
+      b d Q) w p r (recordW rec)) =>
+    loop_tag0 m b d w p r a Q hw tag
+      (cut_case_cBasic (count_cut p hp) m b d w p r a rec (afterTask Q) src hp l
+        (resume_output m b d w p r (recordW rec) Q hp k))
+
+theorem case_cAsm : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (a : Count) (n :
+  Count) (x : Words) (R : PostS), Reads m (addN a w1) n -> IsCount n -> Flat x -> EqN (wordLen x) (timesI n w4) -> At
+  m (addN a w2) x -> IsCount p -> LeN (ahead p x) b -> OutputK m b d w p r x R -> CompileAt m b d w p r a cAsm R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (a : Count) (n : Count) (x :
+    Words) (R : PostS) (len : Reads m (addN a w1) n) (hn : IsCount n) (fx : Flat x) (e : EqN (wordLen x) (timesI n
+    w4)) (src : At m (addN a w2) x) (hp : IsCount p) (l : LeN (ahead p x) b) (k : OutputK m b d w p r x R) =>
+    fun (s : MSt) (h : Site m b d w p r s) (h11 : Rg s w11 (pc a)) =>
+    run_seq cAsmInit copy s R
+      (cut_seq_li (count_cut p hp) s w5 w1 (sequence (basic (addI w17 w11 w5)) (sequence (basic (ld w3 w17)) (sequence
+        (basic (addI w3 w3 w3)) (sequence (basic (addI w3 w3 w3)) (sequence (basic (li w5 w2)) (basic (addI w1 w11
+        w5))))))) (NextS copy R)
+        (fun (s1 : MSt) (v1 : Rg s1 w5 w1) (f1 : Spare w5 s s1) (m1 : RM s s1) =>
+          cut_seq_add (count_cut p hp) s1 w17 w11 w5 (pc a) w1 (sequence (basic (ld w3 w17)) (sequence (basic (addI w3
+            w3 w3)) (sequence (basic (addI w3 w3 w3)) (sequence (basic (li w5 w2)) (basic (addI w1 w11 w5)))))) (NextS
+            copy R) (f1 w11 (pc a) rd5_11 h11) v1
+          (fun (s2 : MSt) (v2 : Rg s2 w17 (addN a w1)) (f2 : Spare w17 s1 s2) (m2 : RM s1 s2) =>
+            cut_seq_ld (count_cut p hp) s2 w3 w17 (addN a w1) n (sequence (basic (addI w3 w3 w3)) (sequence (basic
+              (addI w3 w3 w3)) (sequence (basic (li w5 w2)) (basic (addI w1 w11 w5))))) (NextS copy R) v2 (m2 (addN a
+              w1) n (m1 (addN a w1) n (site_cm m b d w p r s h (addN a w1) n len)))
+            (fun (s3 : MSt) (v3 : Rg s3 w3 n) (f3 : Spare w3 s2 s3) (m3 : RM s2 s3) =>
+              cut_seq_add (count_cut p hp) s3 w3 w3 w3 n n (sequence (basic (addI w3 w3 w3)) (sequence (basic (li w5
+                w2)) (basic (addI w1 w11 w5)))) (NextS copy R) v3 v3
+              (fun (s4 : MSt) (v4 : Rg s4 w3 (twiceS n)) (f4 : Spare w3 s3 s4) (m4 : RM s3 s4) =>
+                cut_seq_add (count_cut p hp) s4 w3 w3 w3 (twiceS n) (twiceS n) (sequence (basic (li w5 w2)) (basic
+                (addI w1 w11 w5))) (NextS copy R) v4 v4
+                (fun (s5 : MSt) (v5 : Rg s5 w3 (fourS n)) (f5 : Spare w3 s4 s5) (m5 : RM s4 s5) =>
+                  cut_seq_li (count_cut p hp) s5 w5 w2 (basic (addI w1 w11 w5)) (NextS copy R)
+                (fun (s6 : MSt) (v6 : Rg s6 w5 w2) (f6 : Spare w5 s5 s6) (m6 : RM s5 s6) =>
+                  cut_do_add (count_cut p hp) s6 w1 w11 w5 (pc a) w2 (NextS copy R) (f6 w11 (pc a) rd5_11 (f5 w11 (pc
+                a) rd3_11 (f4 w11 (pc a) rd3_11 (f3 w11 (pc a) rd3_11 (f2 w11 (pc a) rd17_11 (f1 w11 (pc a) rd5_11
+                h11)))))) v6
+                (fun (s7 : MSt) (v7 : Rg s7 w1 (addN a w2)) (f7 : Spare w1 s6 s7) (m7 : RM s6 s7) =>
+                  cut_copy_output (count_cut p hp) m b d w p r x (addN a w2) R s7 fx hp l src k
+              (site_same m b d w p r s s7 h (fun (z : Count) (g : Rg s w8 z) => (f7 w8 z rd1_8 (f6 w8 z rd5_8 (f5 w8 z
+                rd3_8 (f4 w8 z rd3_8 (f3 w8 z rd3_8 (f2 w8 z rd17_8 (f1 w8 z rd5_8 g)))))))) (fun (z : Count) (g : Rg
+                s w9 z) => (f7 w9 z rd1_9 (f6 w9 z rd5_9 (f5 w9 z rd3_9 (f4 w9 z rd3_9 (f3 w9 z rd3_9 (f2 w9 z rd17_9
+                (f1 w9 z rd5_9 g)))))))) (fun (z : Count) (g : Rg s w10 z) => (f7 w10 z rd1_10 (f6 w10 z rd5_10 (f5
+                w10 z rd3_10 (f4 w10 z rd3_10 (f3 w10 z rd3_10 (f2 w10 z rd17_10 (f1 w10 z rd5_10 g)))))))) (rm_comp s
+                s6 s7 (rm_comp s s5 s6 (rm_comp s s4 s5 (rm_comp s s3 s4 (rm_comp s s2 s3 (rm_comp s s1 s2 m1 m2) m3)
+                m4) m5) m6) m7))
+              v7 (rg_eq s7 w3 (fourS n) (wordLen x) (nat_trans (fourS n) (timesI n w4) (wordLen x) (four_times n hn)
+                (nat_symm (wordLen x) (timesI n w4) e)) (f7 w3 (fourS n) rd1_3 (f6 w3 (fourS n) rd5_3 v5)))))))))))
+
+def Rule_case_cAsm : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (a : Count) (n :
+  Count) (x : Words) (R : PostS), Reads m (addN a w1) n -> IsCount n -> Flat x -> EqN (wordLen x) (timesI n w4) -> At
+  m (addN a w2) x -> IsCount p -> LeN (ahead p x) b -> OutputK m b d w p r x R -> CompileAt m b d w p r a cAsm R
+theorem cut_case_cAsm : CutS -> Rule_case_cAsm
+  by term fun (u : CutS) => u Rule_case_cAsm case_cAsm
+theorem eval_WorkAsm : forall (m : Regs) (b : Count) (d : Count) (Q : PostS), WorkAsm m b (LoopWP m b d Q)
+  by term fun (m : Regs) (b : Count) (d : Count) (Q : PostS) =>
+    fun (w : Words) (a : Count) (n : Count) (x : Words) (hw : Flat w) (tag : Reads m (pc a) w4) (len : Reads m (addN a
+      w1) n) (hn : IsCount n) (fx : Flat x) (e : EqN (wordLen x) (timesI n w4)) (src : At m (addN a w2) x) (p : Count)
+      (r : Regs) (hp : IsCount p) (l : LeN (ahead p x) b) (k : Resume (LoopWP m b d Q) w p r x) =>
+    loop_tag4 m b d w p r a Q hw tag
+      (cut_case_cAsm (count_cut p hp) m b d w p r a n x (afterTask Q) len hn fx e src hp l
+        (resume_output m b d w p r x Q hp k))
