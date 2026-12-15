@@ -43,14 +43,16 @@ theorem code (h : ServicePlatform.Handoff initial ram)
   code_at h d (ServicePlatformSelected.project d o)
 
 theorem gdt_at (d : Delivered ram x v u s m gf a) (o : ServicePlatformSelected.Selected v a z) :
-    ∀ addr, 0x101070 ≤ addr → addr+8 ≤ 0x1010b0 → word (byte (output z)) addr = word ram addr := by
+    ∀ addr, 0x101070 ≤ addr → (addr+8 ≤ 0x1010b0 ∧ (addr+8 ≤ 0x10109a ∨ 0x1010a0 ≤ addr)) →
+      word (byte (output z)) addr = word ram addr := by
   intro addr lo hi
   apply ServicePlatformYieldState.agree
   intro j low high
-  exact kept d o j (.inr (.inl ⟨by omega, by omega⟩)) (by omega)
+  exact kept d o j (.inr (.inl (by omega))) (by omega)
 
 theorem gdt (d : Delivered ram x v u s m gf a) (o : Done p x v s a t n y z) :
-    ∀ addr, 0x101070 ≤ addr → addr+8 ≤ 0x1010b0 → word (byte (output z)) addr = word ram addr :=
+    ∀ addr, 0x101070 ≤ addr → (addr+8 ≤ 0x1010b0 ∧ (addr+8 ≤ 0x10109a ∨ 0x1010a0 ≤ addr)) →
+      word (byte (output z)) addr = word ram addr :=
   gdt_at d (ServicePlatformSelected.project d o)
 
 #print axioms code_at

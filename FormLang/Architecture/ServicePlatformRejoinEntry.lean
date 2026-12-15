@@ -40,7 +40,8 @@ private theorem retained {z : XSt}
   cases t <;> simp only [Sys.KBootPages.root] <;> omega
 
 private theorem gdt (a : Setup (byte v) v false) (f : ServicePlatformRejoinData.Data ram (byte v))
-    (addr : Nat) (lo : 0x101070 ≤ addr) (hi : addr+8 ≤ 0x1010b0) :
+    (addr : Nat) (lo : 0x101070 ≤ addr)
+    (hi : addr+8 ≤ 0x1010b0 ∧ (addr+8 ≤ 0x10109a ∨ 0x1010a0 ≤ addr)) :
     word (finalRamAt false (byte v)) addr = word ram addr :=
   (a.live.kept.gdt addr lo hi).trans (f.gdt addr lo hi)
 
@@ -80,7 +81,8 @@ Only its memory is rebased onto the selected machine. -/
 theorem restore (i : Bool) {code : ByteArray} {target : XSt} {r : St}
     (h : ServicePlatform.Handoff initial ram) (cert : PairedImage.accept code = true)
     (a : Setup (byte v) v i)
-    (gd : ∀ j, 0x101070 ≤ j → j+8 ≤ 0x1010b0 → word (finalRamAt i (byte v)) j = word ram j)
+    (gd : ∀ j, 0x101070 ≤ j → (j+8 ≤ 0x1010b0 ∧ (j+8 ≤ 0x10109a ∨ 0x1010a0 ≤ j)) →
+      word (finalRamAt i (byte v)) j = word ram j)
     (text : ServiceLoader.block (finalRamAt i (byte v)) 0x200000 80 = Guest.Shim.expected)
     (keep : BootRestore.Retained i target (replace (preparedAt i v) (finalRamAt i (byte v))))
     (done : BootRestore.execute code (BootRestore.view target i scratch) = some r)

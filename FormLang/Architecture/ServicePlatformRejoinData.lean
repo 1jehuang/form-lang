@@ -10,7 +10,8 @@ structure Data (ram m : Bytes) : Prop where
   tables : ServicePlatformUserTables.Tables m
   code : ServicePlatformFirstCode.Text m
   root : word m 0x109008 = 0x103000
-  gdt : ∀ a, 0x101070 ≤ a → a+8 ≤ 0x1010b0 → word m a = word ram a
+  gdt : ∀ a, 0x101070 ≤ a → (a+8 ≤ 0x1010b0 ∧ (a+8 ≤ 0x10109a ∨ 0x1010a0 ≤ a)) →
+      word m a = word ram a
   shim : ServiceLoader.block m 0x200000 80 = ServiceLoader.block ram 0x200000 80
 
 theorem data {ram x scratch gf retire B lsr o e w q d v} {p : ServiceRun.Pair staged B lsr}

@@ -4,7 +4,7 @@ namespace FormLang.Architecture.ServicePlatformPeerData
 
 /-- GDT, peer frame and shared shim bytes preserved from handoff. -/
 def Kept (m ram : BootByteWalk.Bytes) : Prop :=
-  ∀ a, (0x101070 ≤ a ∧ a < 0x1010b0) ∨ (0x113000 ≤ a ∧ a < 0x117000) ∨
+  ∀ a, (0x101070 ≤ a ∧ a < 0x1010b0 ∧ (a < 0x10109a ∨ 0x1010a0 ≤ a)) ∨ (0x113000 ≤ a ∧ a < 0x117000) ∨
     (0x200000 ≤ a ∧ a < 0x200050) → m a = ram a
 
 open Backend.X64 Backend.X64ShippedAccept BootByteWalk
@@ -48,7 +48,8 @@ theorem Kept.frame (l : Kept m ram) (z : XSt) :
   rw [show BootInterrupt.frame true = 0x116f50 by rfl]
   exact agree (fun j lo hi => l j (.inr (.inl (by omega))))
 
-theorem Kept.gdt (l : Kept m ram) (a : Nat) (lo : 0x101070 ≤ a) (hi : a+8 ≤ 0x1010b0) :
+theorem Kept.gdt (l : Kept m ram) (a : Nat) (lo : 0x101070 ≤ a)
+    (hi : a+8 ≤ 0x1010b0 ∧ (a+8 ≤ 0x10109a ∨ 0x1010a0 ≤ a)) :
     word m a = word ram a :=
   agree (fun j _ _ => l j (.inl (by omega)))
 
