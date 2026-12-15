@@ -9,6 +9,7 @@ import FormLang.Architecture.ServicePlatformIntRun
 import FormLang.Architecture.ServicePlatformYieldRun
 import FormLang.Architecture.ServicePlatformYieldStep
 import FormLang.Architecture.ServicePlatformPeerResume
+import FormLang.Architecture.ServicePlatformRejoinFetch
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
@@ -22,7 +23,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformFirstResume FormLang.Architecture.ServicePlatformStepMarks
   lake build FormLang.Architecture.ServicePlatformUserSeed FormLang.Architecture.ServicePlatformUserFetch
   lake build FormLang.Architecture.ServicePlatformYieldRun FormLang.Architecture.ServicePlatformYieldStep
-  lake build FormLang.Architecture.ServicePlatformPeerResume
+  lake build FormLang.Architecture.ServicePlatformPeerResume FormLang.Architecture.ServicePlatformRejoinFetch
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -180,6 +181,52 @@ private def originalRAM : {m // ServiceLoader.load staged (fun _ => 0) = m} := b
 
 private def peerLow := [0x10d000, 0x10e000, 0x10f000]
 
+open ServicePlatformPeerResume in
+open ServicePlatformFirstWrites (put) in
+open BootByteWalk (word) in
+private def checkRejoin (back : XSt) (scratch : FormLang.Sys.X86Trap.St)
+    (controls : Bool) : IO Unit := do
+  let some out := runAt false back scratch | throw (IO.userError "A rejoin refused")
+  let u := out.user
+  unless out.cpu.r 0 == 0x109000 && word out.ram BootInterrupt.current == 0x109000 &&
+      out.cpu.m.cr3 == 0x103000 && out.cpu.r RSP == 0x10cf50 &&
+      word out.ram 0x1010c4 == 0x10d000 && 8*u.rsp0 == 0x10d000 &&
+      u.rip == 0x200002 && u.cs == 0x23 && u.rflags == 0x202 &&
+      8*u.rsp == 0x205000 && u.ss == 0x1b && FormLang.Sys.X86Trap.cpl u == 3 do
+    throw (IO.userError "wrong A rejoin publication, stack or user return")
+  for r in BootInterrupt.regs.reverse, i in [:15] do
+    unless u.gpr r == back.m.mem (0x10cf50 + 8*i) do
+      throw (IO.userError s!"wrong rejoined A GPR {r}")
+  let some (.load 7 0, 4, post) := ServicePlatformRejoinFetch.fetch out
+    | throw (IO.userError "wrong A rejoin instruction")
+  for i in [:22] do
+    let a := 0x116f50 + 8*i
+    unless word post a == back.m.mem a do throw (IO.userError s!"A rejoin changed B word {i}")
+  for a in [0x101000, 0x101008] do
+    unless word post a == 2 do throw (IO.userError s!"A rejoin changed admission at {a}")
+  if !controls then return
+  let m := ServicePlatformInitBytes.byte back
+  for wrong in [back.set 0 0x113000, { back with m := { back.m with cr3 := 0x103000 } }] do
+    if (beginJobAt false wrong m).isSome then throw (IO.userError "A accepted wrong job or incoming root")
+  if (beginJobAt false back (put m 0x109008 0x10d000)).isSome then
+    throw (IO.userError "A accepted wrong requested root")
+  let some (x,n) := beginJobAt false back m | throw (IO.userError "A switch refused")
+  let some (y,p) := armAt false x n | throw (IO.userError "A arm refused")
+  for (a,v) in [(0x10cfd8,2^48), (0x10cfe0,0), (0x10cfe8,0), (0x10cff0,2^48), (0x10cff8,0)] do
+    if (restoreAt false y (put p a v) scratch).isSome then
+      throw (IO.userError s!"A accepted invalid return field at {a}")
+  let skipped := put (put p 0x10cfc8 123) 0x10cfd0 456
+  let some alt := restoreAt false y skipped scratch | throw (IO.userError "A required skipped slots")
+  unless alt.user.rip == u.rip && alt.user.rsp == u.rsp do throw (IO.userError "A skip changed return")
+  let denied := fun a => if a == 0x106000 then out.ram a &&& 0xfb else out.ram a
+  let corrupt := fun a => if a == 0x200002 then 0xff else out.ram a
+  for ram in [denied, corrupt] do
+    if (ServicePlatformRejoinFetch.fetch { out with ram := ram }).isSome then
+      throw (IO.userError "A decoded denied text or corrupt opcode")
+
+#print axioms checkRejoin
+#print axioms ServicePlatformRejoinFetch.instruction
+
 open ServicePlatformFirstWrites (put) in
 open BootByteWalk (word) in
 private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold : Bool) : IO Unit := do
@@ -254,6 +301,7 @@ private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold 
   for a in [0x101000, 0x101008] do
     unless word issued.ram a == 2 && back.m.mem a == 2 do
       throw (IO.userError s!"B yield changed paid ledger at {a}")
+  checkRejoin back e.trap (!cold)
   if cold then return
   let wrong := { out with cpu := { out.cpu with m := { out.cpu.m with cr3 := 0x103000 } } }
   let stage := ServicePlatformYieldRun.stageAt true
@@ -482,6 +530,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
   IO.println "PASS: both warm roots, first return, overwrite/skip, user INT 128, A bits, permission and vector controls"
   IO.println "PASS: yield CALL, saved frame, peer dispatch through reload/TEST and rejection controls"
   IO.println "PASS: B yield saves, paid ledger, intact A frame and warm dispatch selecting A"
+  IO.println "PASS: A rejoin, 15 saved GPRs, translated LOAD decode only and controls"
   IO.println "PASS: warm and unmarked B restore, 15 GPRs, translated INT 128, saved A frame and peer controls"
   IO.println "PASS: INT common entry, seven frame words, GPRs, decision, vector, IDT, TSS and nine stub controls"
   IO.println "PASS: warm and cold B INT, A frame, ledger, B root, TSS, gate, low walk, stub and overwrite controls"
