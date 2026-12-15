@@ -1,0 +1,78 @@
+import FormLang.Architecture.ServiceResidentAdmission
+
+namespace FormLang.Architecture.ServiceResidentWitnessElf.Admission
+open Backend.X64 ServiceResidentStage
+
+/-- Closed under both outcomes of the staging branches, including the copy back edge. -/
+private inductive Site : Nat → Prop where
+  | test : Site 0x11e6cb
+  | skip : Site 0x11e6ce
+  | init : Site 0x11e6d0
+  | read : Site 0x11e6d2
+  | write : Site 0x11e6d7
+  | inc : Site 0x11e6df
+  | cmp : Site 0x11e6e3
+  | back : Site 0x11e6e6
+  | base : Site 0x11e6e8
+  | arg : Site 0x11e6ee
+  | len : Site 0x11e6f2
+  | gas : Site 0x11e6f5
+  | shr : Site 0x11e6f8
+  | save9 : Site 0x11e6fc
+  | ptr : Site 0x11e701
+  | save8 : Site 0x11e704
+  | save10 : Site 0x11e709
+  | call : Site 0x11e70e
+  | entry : Site 0x10040f
+
+private theorem stageStep {p op fall} (x : XSt) (atSite : Site p)
+    (f : fetch p = some (op,fall)) : Site (op.rip x fall) ∧
+    (op.exec x fall).r 13 = x.r 13 ∧ (op.exec x fall).r 5 = x.r 5 := by
+  have stop : fetch 0x10040f = none := rfl
+  cases atSite <;>
+    simp only [sites.test, sites.skip, sites.init, sites.read, sites.write, sites.inc,
+      sites.cmp, sites.back, sites.base, sites.arg, sites.len, sites.gas, sites.shr,
+      sites.save9, sites.ptr, sites.save8, sites.save10, sites.call, stop] at f <;>
+    cases f <;> refine ⟨?_,rfl,rfl⟩ <;> simp only [Op.rip] <;> first | constructor | split <;> constructor
+
+private theorem stageRegs {p x dest y n} (path : ServiceResidentStage.Trace p x dest y n) (s : Site p) :
+    y.r 13 = x.r 13 ∧ y.r 5 = x.r 5 := by
+  induction path with
+  | done => exact ⟨rfl,rfl⟩
+  | @step p x op fall pc dest y n f jump _ ih =>
+    obtain ⟨next,a,b⟩ := stageStep x s f
+    obtain ⟨c,d⟩ := ih (jump ▸ next)
+    exact ⟨c.trans a,d.trans b⟩
+
+private theorem fillRegs (x : XSt) (ps : List Nat) :
+    (ServicePilotResetHits.fills x ps).r = x.r := by
+  induction ps generalizing x with
+  | nil => rfl
+  | cons p ps ih =>
+    unfold ServicePilotResetHits.fills at *
+    rw [List.foldl_cons,ih]
+    rfl
+
+private theorem issued (x : XSt) (i : Nat) :
+    (issue x i).r RSP = x.r RSP ∧ (issue x i).r 13 = x.r 13 ∧ (issue x i).r 5 = x.r 5 := by
+  unfold issue
+  cases choose x i <;> exact ⟨rfl,rfl,rfl⟩
+
+/-- The projected service preserves the controller stack pointer, live mask
+and owner index exactly, without range assumptions on the incoming registers. -/
+theorem Run.caller {x i scratch gf d r y k} (path : Run x i scratch gf d r y k) :
+    y.r RSP = x.r RSP ∧ y.r 13 = x.r 13 ∧ y.r 5 = x.r 5 := by
+  cases path with
+  | reject | cancel => exact issued x i
+  | @invoke q c u z out n y hand e result =>
+    obtain ⟨sp,mask,owner⟩ := issued x i
+    obtain ⟨a,b⟩ := stageRegs hand.path .test
+    have m : out.r 13 = c.r 13 := e.result.regs 2 (by decide)
+    have o : out.r 5 = c.r 5 := e.result.regs 5 (by decide)
+    have prime : (ServiceResidentReset.prime out).r = out.r := fillRegs out _
+    change y.r RSP = _ ∧ y.r 13 = _ ∧ y.r 5 = _
+    rw [result.sp,result.post.regs 13 (by decide),result.post.regs 5 (by decide),prime,m,o,a,b]
+    exact ⟨sp,mask,owner⟩
+
+#print axioms Run.caller
+end FormLang.Architecture.ServiceResidentWitnessElf.Admission
