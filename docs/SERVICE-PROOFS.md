@@ -321,9 +321,36 @@ Unlike the two-job **25,515** bound, `ServicePlatformExitOutcome.subtotal`
 counts startup, both yield dispatches, A's shim, guest including RET, two
 stores, one receipt, reset including RET and terminal dispatch. `bound` gives
 `12303 + BootSerialReturn.rowBound B` (13,221 for `B = 1`), excluding delivery,
-wrapper glue, switch/restore and quota calls. The [checkReturnB fixture](../scripts/proof-witness/Check.lean)
-at `196cecc` observed B's delayed return and translated LOAD. That observation
-does not prove B's full path or establish live execution of the whole service.
+wrapper glue, switch/restore and quota calls.
+
+[ServicePlatformContinueEntry.resume](../FormLang/Architecture/ServicePlatformContinueEntry.lean)
+restores B's saved user state from the machine selected by A's terminal
+dispatch. This uses successful modeled gate delivery for A, not a proof of
+physical delivery. B's restored registers match the original `p.d.guest.x`
+after rebasing memory. Under CR3 `0x10d000`, four translated instruction
+bytes at `0x200002` decode as `.load 7 0`. This fetch leaves A's private
+bytes zero and B's private bytes intact. The supervisor walk's `Outside`
+predicate alone misses two text-walk accessed bits:
+[ServicePlatformContinuePaid.frame](../FormLang/Architecture/ServicePlatformContinuePaid.lean)
+allows changes at `0x10f008` and `0x110000` even away from the TSS and
+current-pointer stores. `counterexample` shows the latter byte changes on
+zero RAM.
+
+Under the same launch and UART hypotheses,
+[ServicePlatformContinue.first](../FormLang/Architecture/ServicePlatformContinue.lean)
+threads A's receipt and DMA replies through B's fetch. `exact_length` gives
+a unique successful row budget iff the schedule length is `k + 49` and
+fuel is 60. `execute` chooses the pair and launch before the schedule and
+final batch. `witness` retains the 52 polls and `0xa5` at `0x800000` on
+B's post-fetch RAM. The subtotal above still excludes the restore.
+
+[ServicePlatformContinueWarm.start](../FormLang/Architecture/ServicePlatformContinueWarm.lean)
+rebases B's original start witness on that RAM. `live` supplies `Live` for
+[ServicePlatformShimTrace.trace_at](../FormLang/Architecture/ServicePlatformShimTrace.lean),
+a generic 12-step theorem for either tenant given the resumed PC, CPL 3
+and matching CR3. It executes the LOAD and 11 more steps through CALL to
+`0x200050`. This does not establish B's device shutdown, live IRQ delivery
+or continuous physical execution.
 
 `ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
 yields. `ServiceAccounts.close` starts retirement from guest A's entry ledger,
