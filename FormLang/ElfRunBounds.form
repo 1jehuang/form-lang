@@ -1,0 +1,82 @@
+import ElfRuns
+
+# The largest stride is 8*256^2. Even 512 of these advance the starting
+# value by only 16*256^3. All actual starts have a high byte below 64.
+def elfPairsMax : Count -> Count := fun (r : Count) => hMul h2 r
+def elfMegaStep : Count -> Count := fun (r : Count) => hMul h8 (hW2 r)
+def elfDataStep : Count -> Count := fun (r : Count) => hMul h4 r
+def elfStartCap : Count -> Count := fun (r : Count) => hMul elf64 (hW3 r)
+def elfAdvance : Count -> Count := fun (r : Count) => hMul h16 (hW3 r)
+def ElfFits : Count -> Count -> Prop := fun (limit : Count) (x : Count) => Both (IsCount x) (LeN x limit)
+
+theorem elf_times_succ : forall (n : Count) (x : Count), IsCount n -> IsCount x ->
+    EqN (hMul n (succN x)) (addN n (hMul n x))
+  by term fun (n : Count) (x : Count) (hn : IsCount n) (hx : IsCount x) =>
+    count_ind (fun (m : Count) => EqN (hMul m (succN x)) (addN m (hMul m x))) (nat_refl zeroN)
+      (fun (m : Count) (hm : IsCount m) (ih : EqN (hMul m (succN x)) (addN m (hMul m x))) =>
+        nat_add_comm x m hx hm (fun (k : Count) => EqN (hMul (succN m) (succN x)) (succN (addN k (hMul m x))))
+          (nat_congr (addN (succN x)) (hMul m (succN x)) (addN m (hMul m x)) ih)) n hn
+theorem elf_times8 : forall (r : Count), IsCount r -> EqN (hMul r h8) (hMul h8 r)
+  by term count_ind (fun (r : Count) => EqN (hMul r h8) (hMul h8 r)) (nat_refl zeroN)
+    (fun (r : Count) (hr : IsCount r) (ih : EqN (hMul r h8) (hMul h8 r)) =>
+      nat_symm (hMul h8 (succN r)) (addN h8 (hMul h8 r)) (elf_times_succ h8 r hIs8 hr)
+        (EqN (hMul (succN r) h8)) (nat_congr (addN h8) (hMul r h8) (hMul h8 r) ih))
+theorem elf_advance : forall (r : Count), IsCount r ->
+    EqN (hMul (elfPairsMax r) (elfMegaStep r)) (elfAdvance r)
+  by term fun (r : Count) (hr : IsCount r) =>
+    nat_trans (hMul (elfPairsMax r) (elfMegaStep r)) (hMul h16 (hMul r (hW2 r))) (elfAdvance r)
+      (nat_congr (fun (x : Count) => hMul h2 (hMul x (hW2 r))) (hMul r h8) (hMul h8 r) (elf_times8 r hr))
+      (nat_congr (hMul h16) (hMul r (hW2 r)) (hW3 r) (elf_mul_assoc r r r hr))
+theorem elf_mega_count : forall (r : Count), IsCount r -> IsCount (elfMegaStep r)
+  by term fun (r : Count) (hr : IsCount r) => hIsMul h8 (hW2 r) hIs8 (hIsMul r r hr hr)
+theorem elf_data_stride : forall (r : Count), EqN r h256 -> ElfFits (elfMegaStep r) (elfDataStep r)
+  by term fun (r : Count) (e : EqN r h256) =>
+    (fun (hr : IsCount r) => both_intro (IsCount (elfDataStep r)) (LeN (elfDataStep r) (elfMegaStep r))
+      (hIsMul h4 r hIs4 hr)
+      (nat_le_trans (elfDataStep r) (hMul h8 r) (elfMegaStep r)
+        (hMulMono r h4 h8 hr hIs4 (elf_more h4 h4 hIs4))
+        (elf_mul_mono h8 r (hW2 r) hIs8 hr
+          (nat_zero_add r hr (fun (v : Count) => LeN v (hW2 r))
+            (hMulMono r h1 r hr (is_succ zeroN is_zero) (elf_positive r e)))))) (hRadix r e)
+
+theorem elf_fourth_power : forall (r : Count), IsCount r -> EqN (hMul r (hW3 r)) (hW32 r)
+  by term fun (r : Count) (hr : IsCount r) =>
+    elf_mul_assoc r r r hr (fun (x : Count) => EqN (hMul r (hW3 r)) (hMul x r)) (elf_mul_assoc r (hW2 r) r hr)
+theorem elf_room : forall (r : Count), EqN r h256 -> LeN (addN (elfStartCap r) (elfAdvance r)) (hW32 r)
+  by term fun (r : Count) (e : EqN r h256) =>
+    (fun (hr : IsCount r) => elf_fourth_power r hr (LeN (addN (elfStartCap r) (elfAdvance r)))
+      (hMulMono (hW3 r) (addN elf64 h16) r
+      (hIsMul (hW2 r) r (hIsMul r r hr hr) hr) (hStep64 h16 hIs16)
+      (nat_symm r h256 e (LeN (addN elf64 h16))
+        (elf_more (addN elf64 h16) (addN (hMul h8 h16) (addN (hMul h2 h16) h16))
+          (hStep128 (addN (hMul h2 h16) h16) (hStep32 h16 hIs16)))))) (hRadix r e)
+theorem elf_ramp_safe : forall (r : Count) (n : Count) (x : Count) (d : Count),
+    EqN r h256 -> ElfFits (elfPairsMax r) n -> HByte (elfStartCap r) x -> ElfFits (elfMegaStep r) d ->
+    LtN (addN x (hMul n d)) (hW32 r)
+  by term fun (r : Count) (n : Count) (x : Count) (d : Count) (e : EqN r h256)
+    (hn : ElfFits (elfPairsMax r) n) (hx : HByte (elfStartCap r) x) (hd : ElfFits (elfMegaStep r) d) =>
+    (fun (hr : IsCount r) (a : IsCount n) =>
+      nat_le_trans (succN (addN x (hMul n d))) (addN (elfStartCap r) (elfAdvance r)) (hW32 r)
+        (nat_add_le_add (succN x) (hMul n d) (elfStartCap r) (elfAdvance r)
+          (is_succ x (both_left (IsCount x) (LtN x (elfStartCap r)) hx))
+          (both_right (IsCount x) (LtN x (elfStartCap r)) hx)
+          (elf_advance r hr (LeN (hMul n d))
+            (nat_le_trans (hMul n d) (hMul n (elfMegaStep r)) (hMul (elfPairsMax r) (elfMegaStep r))
+              (elf_mul_mono n d (elfMegaStep r) a (both_left (IsCount d) (LeN d (elfMegaStep r)) hd)
+                (both_right (IsCount d) (LeN d (elfMegaStep r)) hd))
+              (hMulMono (elfMegaStep r) n (elfPairsMax r) (elf_mega_count r hr) a
+                (both_right (IsCount n) (LeN n (elfPairsMax r)) hn))))) (elf_room r e))
+    (hRadix r e) (both_left (IsCount n) (LeN n (elfPairsMax r)) hn)
+
+def ElfBuildRamp : Prop := forall (r : Count) (n : Count) (x : Count) (d : Count),
+    EqN r h256 -> ElfFits (elfPairsMax r) n -> HByte (elfStartCap r) x -> ElfFits (elfMegaStep r) d ->
+    ElfRegion r (hMul n h2) (ElfPairs n x d)
+theorem elf_ramp : ElfBuildRamp
+  by term fun (r : Count) (n : Count) (x : Count) (d : Count) (e : EqN r h256)
+    (hn : ElfFits (elfPairsMax r) n) (hx : HByte (elfStartCap r) x) (hd : ElfFits (elfMegaStep r) d) =>
+    elf_pairs r d (both_left (IsCount d) (LeN d (elfMegaStep r)) hd)
+      (elf_zero (hW32 r) (nat_lt_of_le_of_lt zeroN (hW3 r) (hW32 r)
+        (both_left (IsCount (hW3 r)) (LtN (hW3 r) (hW32 r)) (elf_cube r e))
+        (both_right (IsCount (hW3 r)) (LtN (hW3 r) (hW32 r)) (elf_cube r e))))
+      n (both_left (IsCount n) (LeN n (elfPairsMax r)) hn)
+      x (both_left (IsCount x) (LtN x (elfStartCap r)) hx) (elf_ramp_safe r n x d e hn hx hd)

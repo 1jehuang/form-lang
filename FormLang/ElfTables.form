@@ -1,0 +1,60 @@
+import ElfPte
+
+# The complete 1536-entry Sv39 image, in PTE order. A root entry and
+# each individual page-table store occupy two cells, as do the fills.
+def elfSingle : Count -> ElfShape := fun (x : Count) => ElfPairs h1 x zeroN
+def elfBlank : Count -> ElfShape := fun (n : Count) => ElfPairs n zeroN zeroN
+def ElfRoot : Count -> ElfShape := fun (r : Count) =>
+  ElfJoin (elfSingle zeroN) (ElfJoin (elfSingle (elfToL1 r)) (ElfJoin (elfSingle (elfRWX r)) (elfBlank elf509)))
+def ElfMiddle : Count -> ElfShape := fun (r : Count) =>
+  ElfJoin (elfSingle (elfToL0 r)) (ElfJoin (ElfPairs elf63 (elfMega r) (elfMegaStep r)) (elfBlank elf448))
+# UART overwrites small-page entry 8. Split the affine loop at that
+# slot, then resume it at i=9, *not* at its pre-overwrite value i=8.
+def ElfLeaf : Count -> ElfShape := fun (r : Count) =>
+  ElfJoin (ElfPairs h8 (elfSmall r) (elfDataStep r))
+    (ElfJoin (elfSingle (elfUART r)) (ElfPairs elf503 (elfAfter r) (elfDataStep r)))
+def ElfTables : Count -> ElfShape := fun (r : Count) => ElfJoin (ElfRoot r) (ElfJoin (ElfMiddle r) (ElfLeaf r))
+def elfTableCount : Count -> Count := fun (r : Count) => addN (elfPage r) (addN (elfPage r) (elfPage r))
+
+theorem elf_table_page : forall (r : Count) (S : ElfShape), EqN r h256 ->
+    ElfRegion r (elfPage h256) S -> ElfRegion r (elfPage r) S
+  by term fun (r : Count) (S : ElfShape) (e : EqN r h256) =>
+    nat_symm r h256 e (fun (t : Count) => ElfRegion r (elfPage t) S)
+def ElfProvideTables : Prop := forall (r : Count), EqN r h256 -> ElfRegion r (elfTableCount r) (ElfTables r)
+theorem elf_tables : ElfProvideTables
+  by term fun (r : Count) (e : EqN r h256) =>
+    elf_share r e ElfProvideStarts elf_starts r e (ElfRegion r (elfTableCount r) (ElfTables r))
+      (fun (zero : HByte (elfStartCap r) zeroN) (to1 : HByte (elfStartCap r) (elfToL1 r))
+        (rwx : HByte (elfStartCap r) (elfRWX r)) (to0 : HByte (elfStartCap r) (elfToL0 r))
+        (big : HByte (elfStartCap r) (elfMega r)) (small : HByte (elfStartCap r) (elfSmall r))
+        (uart : HByte (elfStartCap r) (elfUART r)) (after : HByte (elfStartCap r) (elfAfter r)) =>
+        elf_share r e ElfProvideRuns elf_runs r e (ElfRegion r (elfTableCount r) (ElfTables r))
+          (fun (u : ElfFits (elfPairsMax r) h1) (a : ElfFits (elfPairsMax r) h8)
+            (b : ElfFits (elfPairsMax r) elf63) (c : ElfFits (elfPairsMax r) elf509)
+            (d : ElfFits (elfPairsMax r) elf448) (f : ElfFits (elfPairsMax r) elf503)
+            (z : ElfFits (elfMegaStep r) zeroN) (m : ElfFits (elfMegaStep r) (elfMegaStep r))
+            (s : ElfFits (elfMegaStep r) (elfDataStep r)) =>
+            (fun (put : ElfBuildRamp) (cat : ElfCombine) =>
+              cat r (elfPage r) (addN (elfPage r) (elfPage r)) (ElfRoot r) (ElfJoin (ElfMiddle r) (ElfLeaf r))
+                (elf_table_page r (ElfRoot r) e
+                  (cat r h2 (addN h4 (hMul elf509 h2)) (elfSingle zeroN)
+                    (ElfJoin (elfSingle (elfToL1 r)) (ElfJoin (elfSingle (elfRWX r)) (elfBlank elf509)))
+                    (put r h1 zeroN zeroN e u zero z)
+                    (cat r h2 (addN h2 (hMul elf509 h2)) (elfSingle (elfToL1 r)) (ElfJoin (elfSingle (elfRWX r)) (elfBlank elf509))
+                      (put r h1 (elfToL1 r) zeroN e u to1 z)
+                      (cat r h2 (hMul elf509 h2) (elfSingle (elfRWX r)) (elfBlank elf509)
+                        (put r h1 (elfRWX r) zeroN e u rwx z) (put r elf509 zeroN zeroN e c zero z)))))
+                (cat r (elfPage r) (elfPage r) (ElfMiddle r) (ElfLeaf r)
+                  (elf_table_page r (ElfMiddle r) e
+                    (cat r h2 (addN (hMul elf63 h2) (hMul elf448 h2)) (elfSingle (elfToL0 r))
+                      (ElfJoin (ElfPairs elf63 (elfMega r) (elfMegaStep r)) (elfBlank elf448))
+                      (put r h1 (elfToL0 r) zeroN e u to0 z)
+                      (cat r (hMul elf63 h2) (hMul elf448 h2) (ElfPairs elf63 (elfMega r) (elfMegaStep r)) (elfBlank elf448)
+                        (put r elf63 (elfMega r) (elfMegaStep r) e b big m) (put r elf448 zeroN zeroN e d zero z))))
+                  (elf_table_page r (ElfLeaf r) e
+                    (cat r h16 (addN h2 (hMul elf503 h2)) (ElfPairs h8 (elfSmall r) (elfDataStep r))
+                      (ElfJoin (elfSingle (elfUART r)) (ElfPairs elf503 (elfAfter r) (elfDataStep r)))
+                      (put r h8 (elfSmall r) (elfDataStep r) e a small s)
+                      (cat r h2 (hMul elf503 h2) (elfSingle (elfUART r)) (ElfPairs elf503 (elfAfter r) (elfDataStep r))
+                        (put r h1 (elfUART r) zeroN e u uart z) (put r elf503 (elfAfter r) (elfDataStep r) e f after s))))))
+            (elf_share r e ElfBuildRamp elf_ramp) (elf_share r e ElfCombine elf_combine)))

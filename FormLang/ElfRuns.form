@@ -1,0 +1,63 @@
+import ElfFill
+
+# A constructed region has an exact shape, consists of checked 32-bit
+# cells, and has an exact word count. Shapes are retained across joins.
+def ElfShape : Type3 := HBytes -> Prop
+def ElfRegion : Count -> Count -> ElfShape -> Prop :=
+  fun (r : Count) (n : Count) (S : ElfShape) => forall (Z : Prop),
+    (forall (ws : HBytes), S ws -> ElfWords r ws -> EqN (hLen ws) n -> Z) -> Z
+def ElfJoin : ElfShape -> ElfShape -> ElfShape := fun (A : ElfShape) (B : ElfShape) (ws : HBytes) =>
+  forall (P : ElfShape), (forall (u : HBytes) (v : HBytes), A u -> B v -> P (hCat u v)) -> P ws
+def ElfCombine : Prop := forall (r : Count) (a : Count) (b : Count) (A : ElfShape) (B : ElfShape),
+  ElfRegion r a A -> ElfRegion r b B -> ElfRegion r (addN a b) (ElfJoin A B)
+theorem elf_combine : ElfCombine
+  by term fun (r : Count) (a : Count) (b : Count) (A : ElfShape) (B : ElfShape)
+    (x : ElfRegion r a A) (y : ElfRegion r b B) (Z : Prop)
+    (k : forall (ws : HBytes), ElfJoin A B ws -> ElfWords r ws -> EqN (hLen ws) (addN a b) -> Z) =>
+    x Z (fun (u : HBytes) (s : A u) (hu : ElfWords r u) (l : EqN (hLen u) a) =>
+      y Z (fun (v : HBytes) (t : B v) (hv : ElfWords r v) (m : EqN (hLen v) b) =>
+        k (hCat u v) (fun (P : ElfShape) (j : forall (i : HBytes) (p : HBytes), A i -> B p -> P (hCat i p)) => j u v s t)
+          (elf_list_cat (HByte (hW32 r)) u v hu hv)
+          (l (fun (i : Count) => EqN (hLen (hCat u v)) (addN i b))
+            (m (fun (i : Count) => EqN (hLen (hCat u v)) (addN (hLen u) i))
+              (hLenCat (HByte (hW32 r)) u v hu (hIsLen (HByte (hW32 r)) v hv))))))
+
+# Each step of the production stride-two table fill writes the low PTE
+# cell then leaves one cleared high cell. The next low cell is x + d.
+def ElfPairs : Count -> Count -> Count -> ElfShape := fun (n : Count) (x : Count) (d : Count) (ws : HBytes) =>
+  forall (P : Count -> Count -> ElfShape), (forall (a : Count), P zeroN a hNil) ->
+    (forall (i : Count) (a : Count) (v : HBytes), P i (addN a d) v ->
+      P (succN i) a (hCons a (hCons zeroN v))) -> P n x ws
+theorem elf_pairs_step : forall (i : Count) (x : Count) (d : Count) (v : HBytes),
+    ElfPairs i (addN x d) d v -> ElfPairs (succN i) x d (hCons x (hCons zeroN v))
+  by term fun (i : Count) (x : Count) (d : Count) (v : HBytes) (h : ElfPairs i (addN x d) d v)
+    (P : Count -> Count -> ElfShape) (z : forall (a : Count), P zeroN a hNil)
+    (s : forall (j : Count) (a : Count) (t : HBytes), P j (addN a d) t ->
+      P (succN j) a (hCons a (hCons zeroN t))) => s i x v (h P z s)
+def ElfBuildPairs : Count -> Count -> Count -> Prop := fun (r : Count) (d : Count) (i : Count) =>
+  forall (x : Count), IsCount x -> LtN (addN x (hMul i d)) (hW32 r) ->
+    ElfRegion r (hMul i h2) (ElfPairs i x d)
+theorem elf_no_pairs : forall (r : Count) (d : Count), ElfBuildPairs r d zeroN
+  by term fun (r : Count) (d : Count) (x : Count) (hx : IsCount x) (l : LtN (addN x zeroN) (hW32 r))
+    (Z : Prop) (k : forall (ws : HBytes), ElfPairs zeroN x d ws -> ElfWords r ws -> EqN (hLen ws) zeroN -> Z) =>
+    k hNil (fun (P : Count -> Count -> ElfShape) (z : forall (a : Count), P zeroN a hNil)
+      (s : forall (j : Count) (a : Count) (t : HBytes), P j (addN a d) t ->
+        P (succN j) a (hCons a (hCons zeroN t))) => z x) (hEmpty (HByte (hW32 r))) (nat_refl zeroN)
+theorem elf_more_pairs : forall (r : Count) (d : Count), IsCount d -> HByte (hW32 r) zeroN ->
+    forall (i : Count), IsCount i -> ElfBuildPairs r d i -> ElfBuildPairs r d (succN i)
+  by term fun (r : Count) (d : Count) (hd : IsCount d) (hz : HByte (hW32 r) zeroN)
+    (i : Count) (hi : IsCount i) (ih : ElfBuildPairs r d i) (x : Count) (hx : IsCount x)
+    (l : LtN (addN x (hMul (succN i) d)) (hW32 r)) (Z : Prop)
+    (k : forall (ws : HBytes), ElfPairs (succN i) x d ws -> ElfWords r ws -> EqN (hLen ws) (hMul (succN i) h2) -> Z) =>
+    ih (addN x d) (is_add x d hx hd) l Z
+      (fun (v : HBytes) (p : ElfPairs i (addN x d) d v) (w : ElfWords r v) (m : EqN (hLen v) (hMul i h2)) =>
+        k (hCons x (hCons zeroN v)) (elf_pairs_step i x d v p)
+          (hPush (HByte (hW32 r)) x (hCons zeroN v)
+            (both_intro (IsCount x) (LtN x (hW32 r)) hx
+              (nat_lt_of_le_of_lt x (addN x (hMul (succN i) d)) (hW32 r)
+                (nat_le_add_right x (hMul (succN i) d) hx (hIsMul (succN i) d (is_succ i hi) hd)) l))
+            (hPush (HByte (hW32 r)) zeroN v hz w)) (nat_congr (addN h2) (hLen v) (hMul i h2) m))
+theorem elf_pairs : forall (r : Count) (d : Count), IsCount d -> HByte (hW32 r) zeroN ->
+    forall (i : Count), IsCount i -> ElfBuildPairs r d i
+  by term fun (r : Count) (d : Count) (hd : IsCount d) (hz : HByte (hW32 r) zeroN) =>
+    count_ind (ElfBuildPairs r d) (elf_no_pairs r d) (elf_more_pairs r d hd hz)

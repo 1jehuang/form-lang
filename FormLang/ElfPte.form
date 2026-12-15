@@ -1,0 +1,89 @@
+import ElfRunBounds
+import ElfCodec
+
+# Exact low PTE words in NativeElf.tables. High cells are supplied by
+# ElfPairs. Indices 1, 2 in the root and 0 in L1 are singleton writes.
+def elfC7 : Count := elfHex exC ex7
+def elf20 : Count := elfHex h2 zeroN
+def elfToL1 : Count -> Count := fun (r : Count) => hV4 r h1 h8 zeroN elf20
+def elfRWX : Count -> Count := fun (r : Count) => hV4 r (elfHex exC exF) zeroN zeroN elf20
+def elfToL0 : Count -> Count := fun (r : Count) => hV4 r h1 exC zeroN elf20
+# L1[1] = 0x208800c7, L0[0] = 0x200400c7, L0[9] = 0x200424c7.
+def elfMega : Count -> Count := fun (r : Count) => hV4 r elfC7 zeroN (elfHex h8 h8) elf20
+def elfSmall : Count -> Count := fun (r : Count) => hV4 r elfC7 zeroN h4 elf20
+def elfAfter : Count -> Count := fun (r : Count) => hV4 r elfC7 (elfHex h2 h4) h4 elf20
+def elfUART : Count -> Count := fun (r : Count) => hV4 r elfC7 zeroN zeroN h4
+
+def ElfStartRule : Count -> Prop := fun (r : Count) => forall (a : Count) (b : Count) (c : Count) (d : Count),
+    HByte r a -> HByte r b -> HByte r c -> HByte elf64 d -> HByte (elfStartCap r) (hV4 r a b c d)
+theorem elf_start_rule : forall (r : Count), IsCount r -> ElfStartRule r
+  by term fun (r : Count) (hr : IsCount r) (a : Count) (b : Count) (c : Count) (d : Count)
+    (ha : HByte r a) (hb : HByte r b) (hc : HByte r c) (hd : HByte elf64 d) =>
+    hJoinBound r (hMul (hMul elf64 r) r) a (hJoin r b (hJoin r c d)) hr ha
+      (hJoinBound r (hMul elf64 r) b (hJoin r c d) hr hb (hJoinBound r elf64 c d hr hc hd))
+theorem elf_hi20 : HByte elf64 elf20
+  by term elf_nib elf20 (addN h16 (addN h8 ex7)) (hStep32 zeroN is_zero) (hStep16 (addN h8 ex7) (hStep8 ex7 ex7_ok))
+theorem elf_hi04 : HByte elf64 h4
+  by term elf_nib h4 h59 hIs4 (hStep32 (addN h16 (addN h8 ex3)) (hStep16 (addN h8 ex3) (hStep8 ex3 ex3_ok)))
+theorem elf_hi00 : HByte elf64 zeroN
+  by term elf_nib zeroN (addN (hMul h2 h16) (addN h16 exF)) is_zero
+    (hStep32 (addN h16 exF) (hStep16 exF exF_ok))
+
+def ElfProvideStarts : Prop := forall (r : Count), EqN r h256 -> forall (Z : Prop),
+    (HByte (elfStartCap r) zeroN -> HByte (elfStartCap r) (elfToL1 r) -> HByte (elfStartCap r) (elfRWX r) ->
+      HByte (elfStartCap r) (elfToL0 r) -> HByte (elfStartCap r) (elfMega r) -> HByte (elfStartCap r) (elfSmall r) ->
+      HByte (elfStartCap r) (elfUART r) -> HByte (elfStartCap r) (elfAfter r) -> Z) -> Z
+theorem elf_starts : ElfProvideStarts
+  by term fun (r : Count) (e : EqN r h256) (Z : Prop)
+    (k : HByte (elfStartCap r) zeroN -> HByte (elfStartCap r) (elfToL1 r) -> HByte (elfStartCap r) (elfRWX r) ->
+      HByte (elfStartCap r) (elfToL0 r) -> HByte (elfStartCap r) (elfMega r) -> HByte (elfStartCap r) (elfSmall r) ->
+      HByte (elfStartCap r) (elfUART r) -> HByte (elfStartCap r) (elfAfter r) -> Z) =>
+    elf_hex r e Z (fun (hex : ElfHex r) =>
+      (fun (s : ElfStartRule r) (z : HByte r zeroN) (u : HByte r h1) (a : HByte r elfC7) (b : HByte r h4) =>
+        k (s zeroN zeroN zeroN zeroN z z z elf_hi00)
+          (s h1 h8 zeroN elf20 u (hex zeroN h8 nib0 nib8) z elf_hi20)
+          (s (elfHex exC exF) zeroN zeroN elf20 (hex exC exF nibC nibF) z z elf_hi20)
+          (s h1 exC zeroN elf20 u (hex zeroN exC nib0 nibC) z elf_hi20)
+          (s elfC7 zeroN (elfHex h8 h8) elf20 a z (hex h8 h8 nib8 nib8) elf_hi20)
+          (s elfC7 zeroN h4 elf20 a z b elf_hi20)
+          (s elfC7 zeroN zeroN h4 a z z elf_hi04)
+          (s elfC7 (elfHex h2 h4) h4 elf20 a (hex h2 h4 nib2 nib4) b elf_hi20))
+      (elf_share r e (forall (t : Count), IsCount t -> ElfStartRule t) elf_start_rule r (hRadix r e))
+      (hex zeroN zeroN nib0 nib0) (hex zeroN h1 nib0 nib1) (hex exC ex7 nibC nib7) (hex zeroN h4 nib0 nib4))
+
+# Run lengths, as lower or upper half of one 512-entry table.
+def elf63 : Count := elfHex ex3 exF
+def elf509 : Count := addN h256 (elfHex exF exD)
+def elf448 : Count := addN h256 (elfHex exC zeroN)
+def elf503 : Count := addN h256 (elfHex exF ex7)
+theorem elf_small_run : forall (r : Count) (n : Count), IsCount r -> HByte r n -> ElfFits (elfPairsMax r) n
+  by term fun (r : Count) (n : Count) (hr : IsCount r) (h : HByte r n) =>
+    h (ElfFits (elfPairsMax r) n) (fun (hn : IsCount n) (l : LtN n r) =>
+      both_intro (IsCount n) (LeN n (elfPairsMax r)) hn
+        (nat_le_trans n r (elfPairsMax r)
+          (nat_le_trans n (succN n) r (nat_le_step n n (nat_le_refl n)) l) (nat_le_add_right r r hr hr)))
+theorem elf_large_run : forall (r : Count) (n : Count), EqN r h256 -> HByte r n -> ElfFits (elfPairsMax r) (addN h256 n)
+  by term fun (r : Count) (n : Count) (e : EqN r h256) (h : HByte r n) =>
+    h (ElfFits (elfPairsMax r) (addN h256 n)) (fun (hn : IsCount n) (l : LtN n r) =>
+      e (fun (x : Count) => ElfFits (elfPairsMax r) (addN x n))
+        (both_intro (IsCount (addN r n)) (LeN (addN r n) (elfPairsMax r)) (is_add r n (hRadix r e) hn)
+          (nat_add_le_add_left n r r (hRadix r e) (nat_le_trans n (succN n) r (nat_le_step n n (nat_le_refl n)) l))))
+def ElfProvideRuns : Prop := forall (r : Count), EqN r h256 -> forall (Z : Prop),
+  (ElfFits (elfPairsMax r) h1 -> ElfFits (elfPairsMax r) h8 -> ElfFits (elfPairsMax r) elf63 ->
+    ElfFits (elfPairsMax r) elf509 -> ElfFits (elfPairsMax r) elf448 -> ElfFits (elfPairsMax r) elf503 ->
+    ElfFits (elfMegaStep r) zeroN -> ElfFits (elfMegaStep r) (elfMegaStep r) -> ElfFits (elfMegaStep r) (elfDataStep r) -> Z) -> Z
+theorem elf_runs : ElfProvideRuns
+  by term fun (r : Count) (e : EqN r h256) (Z : Prop)
+    (k : ElfFits (elfPairsMax r) h1 -> ElfFits (elfPairsMax r) h8 -> ElfFits (elfPairsMax r) elf63 ->
+      ElfFits (elfPairsMax r) elf509 -> ElfFits (elfPairsMax r) elf448 -> ElfFits (elfPairsMax r) elf503 ->
+      ElfFits (elfMegaStep r) zeroN -> ElfFits (elfMegaStep r) (elfMegaStep r) -> ElfFits (elfMegaStep r) (elfDataStep r) -> Z) =>
+    elf_hex r e Z (fun (hex : ElfHex r) =>
+      (fun (hr : IsCount r) (m : IsCount (elfMegaStep r)) =>
+        k (elf_small_run r h1 hr (hex zeroN h1 nib0 nib1)) (elf_small_run r h8 hr (hex zeroN h8 nib0 nib8))
+          (elf_small_run r elf63 hr (hex ex3 exF nib3 nibF))
+          (elf_large_run r (elfHex exF exD) e (hex exF exD nibF nibD))
+          (elf_large_run r (elfHex exC zeroN) e (hex exC zeroN nibC nib0))
+          (elf_large_run r (elfHex exF ex7) e (hex exF ex7 nibF nib7))
+          (both_intro (IsCount zeroN) (LeN zeroN (elfMegaStep r)) is_zero m)
+          (both_intro (IsCount (elfMegaStep r)) (LeN (elfMegaStep r) (elfMegaStep r)) m (nat_le_refl (elfMegaStep r)))
+          (elf_data_stride r e)) (hRadix r e) (elf_mega_count r (hRadix r e)))
