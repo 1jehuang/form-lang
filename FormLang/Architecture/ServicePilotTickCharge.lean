@@ -10,11 +10,11 @@ open ServicePilotWitnessElf (pilot)
 open ServicePilotDeliveredAD (OffTables primeAD_off)
 open ServiceResume (silent)
 
-structure Charged (irq w : XSt) : Prop where
-  handle : ServicePilotHandler.handle pilot irq = some ⟨.dispatch, true, 2⟩
+structure Charged (irq w : XSt) (left : Nat := 2) : Prop where
+  handle : ServicePilotHandler.handle pilot irq = some ⟨.dispatch, true, left⟩
   handler : ∀ trace service : Hook, BootInterrupt.handler trace service irq = some w
   ready : BootCallSite.Ready w false true
-  budget : w.m.mem (token false + 40) = 2
+  budget : w.m.mem (token false + 40) = left
   record : w.m.mem (token false + 8) = irq.m.cr3
   alone : w.m.mem 0x113000 = 0
   retained : BootRestore.Retained false (save irq) w
@@ -43,11 +43,11 @@ private theorem save_frame {x : XSt} (inc : Incoming x false) :
   rw [sp, show frame false + 120 - 8 * regs.length = frame false by decide] at outside
   exact ⟨stable, by unfold save; exact outside⟩
 
-private theorem continuing {x : XSt} (inc : Incoming x false)
-    (projected : ServicePilotHandler.handle pilot x = some ⟨.dispatch, true, 2⟩)
+private theorem continuing {x : XSt} {left : Nat} (inc : Incoming x false)
+    (projected : ServicePilotHandler.handle pilot x = some ⟨.dispatch, true, left⟩)
     (irq : x.m.mem (x.r RSP) = 32) (live : decision x false = true)
-    (three : x.m.mem (token false + 40) = 3) (zero : x.m.mem 0x113000 = 0) :
-    ∃ w, Charged x w := by
+    (debit : BootInterrupt.dec (x.m.mem (token false + 40)) = left) (zero : x.m.mem 0x113000 = 0) :
+    ∃ w, Charged x w left := by
   obtain ⟨w, call, ready, slots⟩ := to_call inc silent silent
   rw [live] at ready
   have alone : w.m.mem 0x113000 = 0 := (slots true).trans zero
@@ -81,8 +81,8 @@ private theorem continuing {x : XSt} (inc : Incoming x false)
   rw [← same] at ready alone
   refine ⟨_, projected, runAll, ready, ?_, ?_, alone, ?_, ?_, ?_, ?_⟩
   · simp only [classify, set_mem, charge, vec, ite_true, XSt.setM, X86.upd, job]
-    change BootInterrupt.dec (y.m.mem (token false + 40)) = 2
-    rw [saved.budget, three]; rfl
+    change BootInterrupt.dec (y.m.mem (token false + 40)) = left
+    rw [saved.budget, debit]
   · have ne : token false + 8 ≠ token false + 40 := by decide
     simp only [classify, set_mem, charge, vec, ite_true, XSt.setM, X86.upd, job, ite_eq_right ne]
     exact saved.cr3.trans stable.cr3
@@ -101,25 +101,34 @@ private theorem continuing {x : XSt} (inc : Incoming x false)
   · simp only [classify, charge, vec, ite_true]
     exact stable.pkru
 
-theorem run {mem u y pc k gf irr} (p : Prefix mem u y pc k)
-    (d : Delivered y (view mem u y pc) gf irr) (zero : y.m.mem 0x113000 = 0) :
-    ∃ w, Charged (entry y (view mem u y pc) gf) w := by
+theorem run_more {mem u y pc k gf irr credit} (p : Prefix mem u y pc k credit)
+    (d : Delivered y (view mem u y pc) gf irr) (zero : y.m.mem 0x113000 = 0)
+    (more : 1 < credit) (bound : credit < W64) :
+    ∃ w, Charged (entry y (view mem u y pc) gf) w (credit - 1) := by
   let x := entry y (view mem u y pc) gf
   have off : OffTables (token false + 40) ∧ OffTables 0x113000 := by
     constructor <;> intro t <;> cases t <;>
       simp [ServicePilotDenied.TableByte, Sys.KBootPages.root, token]
-  have three : x.m.mem (token false + 40) = 3 := by
+  have budget : x.m.mem (token false + 40) = credit := by
     simp [x, entry, install, current, ServicePilotDenied.frame_val, token]
     exact (primeAD_off p.ready false off.1).trans p.budget
   have z : x.m.mem 0x113000 = (supervisor y).m.mem 0x113000 := by
     simp [x, entry, install, current, ServicePilotDenied.frame_val]
-  refine continuing d.incoming ?_ rfl ?_ three (z.trans ((primeAD_off p.ready false off.2).trans zero))
-  · rw [d.handle, p.budget]; rfl
+  have pos : 0 < credit := by omega
+  refine continuing d.incoming ?_ rfl ?_ ?_ (z.trans ((primeAD_off p.ready false off.2).trans zero))
+  · rw [d.handle, p.budget, ServicePilotHandler.tick _ _ pos bound]
+    simp [more]
   · unfold decision
-    rw [three]
-    simp [entry, install, current, ServicePilotDenied.frame_val, XSt.r, X86.upd,
+    rw [budget, show x.m.mem (x.r RSP) = 32 from rfl, (BootInterrupt.timer pos bound _).2]
+    simp [more, entry, install, current, ServicePilotDenied.frame_val, XSt.r, X86.upd,
       BootGate.trap, BootGate.vector, p.valid]
-    rfl
+  · rw [budget, (BootInterrupt.timer pos bound true).1]
 
+theorem run {mem u y pc k gf irr} (p : Prefix mem u y pc k)
+    (d : Delivered y (view mem u y pc) gf irr) (zero : y.m.mem 0x113000 = 0) :
+    ∃ w, Charged (entry y (view mem u y pc) gf) w := by
+  exact run_more p d zero (by decide) (by decide)
+
+#print axioms run_more
 #print axioms run
 end FormLang.Architecture.ServicePilotTickCharge
