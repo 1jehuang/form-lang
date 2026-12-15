@@ -7,21 +7,13 @@ root=$PWD
 src=$root/scripts/proof-witness/native
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/mail-boot.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
-lake build FormLang.Backend.X64 FormLang.Sys.KGuest FormLang.Sys.KScrub FormLang.Architecture.BootDispatch \
-    FormLang.Architecture.ServicePilotReset \
-    FormLang.Architecture.ServicePilotReturn \
-    FormLang.Architecture.ServicePilotTerminal \
-    FormLang.Architecture.ServicePilotWipe \
-    FormLang.Architecture.ServicePilotConsole \
-    FormLang.Architecture.ServicePilotStart \
-    FormLang.Architecture.ServicePilotEnter \
-    FormLang.Architecture.ServicePilotHandler \
-    FormLang.Architecture.ServicePilotIDT \
-    FormLang.Architecture.ServicePilotMode \
-    FormLang.Architecture.ServicePilotPorts \
-    FormLang.Architecture.ServicePilotCode \
-    FormLang.Architecture.ServicePilotStopExamples \
-    FormLang.Architecture.ServicePilotStoppedCapture >"$d/build.log" 2>&1 || { tail -25 "$d/build.log"; exit 1; }
+# Include the Lean capture checker run by serial_pilot.py. No runner should
+# rely on a previous proof audit leaving unrelated oleans behind.
+mapfile -t modules < <(awk '$1 == "import" && $2 ~ /^FormLang\./ {print $2}' \
+    scripts/serverless/emit.lean scripts/formboot/Dispatch.lean \
+    scripts/proof-witness/{Pilot,PilotCapture}.lean | sort -u)
+(( ${#modules[@]} )) || { echo 'no pilot imports found' >&2; exit 1; }
+lake build "${modules[@]}" >"$d/build.log" 2>&1 || { tail -25 "$d/build.log"; exit 1; }
 lake env lean --run scripts/serverless/emit.lean "$d"
 lake env lean --run scripts/formboot/Dispatch.lean "$d/dispatch.o" >"$d/dispatch.log"
 cd "$d"
