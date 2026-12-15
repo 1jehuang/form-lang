@@ -222,11 +222,11 @@ The Lean evaluator then reads that pilot ELF, checking the 37-byte resume
 setup, 39-byte register restore, 66 task installation bytes, 77 device
 initialization bytes, both CR3 words, all 4,096 paging entries,
 user entry and the dispatcher, reset and guest procedure bytes. It checks
-1,771 single-byte rejection cases, including 126 for startup, 136 for routing,
-247 for guest staging, 158 for the IDT and stubs,
+1,787 single-byte rejection cases, including 126 for startup, 136 for routing,
+247 for guest staging, 158 for the IDT and three stubs, 16 for the page-fault gate and stub,
 229 for the handler and trace, 94 for terminal guards, 41 for initial reset, 141 for retirement reset,
 85 for return, 156 for terminal wipe and 122 for diagnostics. Counts include
-overlapping checks. Another 24 changes to initial descriptor low halves must
+overlapping checks. Another 32 changes to initial descriptor low halves must
 be accepted because installation overwrites them. This is a file observation
 in a trusted scratch directory, not a proof that a loader will consume those exact bytes on another system.
 
@@ -439,6 +439,41 @@ the number of spinner jumps** for those slices. The same exclusions apply.
 `ServicePilotProbeSession.twenty_two` exhibits all 22 continuing dispatches
 under the readiness bound. The two probes leave the ten-call receipt
 unchanged.
+
+## Denied alternatives at a live guest boundary
+
+`ServicePilotFaultWindow.at_call` selects a paid occurrence in that same
+post-probe history, even when requests repeat. From the end of CALL to the
+pending RET, `ServicePilotFaultBoundary.cover` includes both ends of every
+guest segment, including zero-step segments after a timer return. Every
+byte of the actual pending operand translates into A's private memory.
+In contrast, reads, writes and fetches in the guard page
+`[0x202000, 0x203000)` are denied. These are **alternative attempts**, not
+failures of the decoded guest program. The prefix bound above still applies
+to the counted slices. It does not count exception handling or cleanup.
+
+Assume the processor delivers vector 14 with a supplied error word, the
+installed tables stay stable and the supervisor accesses complete. The
+denial alone does not establish the exception class or error code.
+`ServicePilotFaultLive.data` and `.fetch` start from the live translation
+state, not a freshly primed copy. The hardware gate selects 0x1001bb, while
+a user software INT cannot select it. The linked stub pushes the vector
+above the hardware error word and jumps to 0x100239. A data attempt saves
+the current PC. A fetch saves the attempted RIP. The trace compares 14
+against 129 and branches to 0x100629 without spending a timer credit.
+The selected call does not return a reply or run the remaining history.
+
+Before cleanup the handler preserves all tenant-reachable bytes. Under
+the terminal assumptions above, the wipe clears both private arenas and
+all 184 bytes of the supervisor CALL and saved frame. For two refusals with
+the same shared text page, console status stream and starting read index,
+`ServicePilotFaultIsolation.agree` proves equal tenant-visible bytes, all
+16 final GPRs, diagnostic output, read count and status 17. The diagnostic
+may be partial and uses at most 15 million additional reads.
+
+`ServicePilotFaultExample.thirty` checks all ten call positions with the
+same RET pending at credits 3, 2 and 1. These are 30 alternatives on one
+modeled history, not 30 hardware faults or an emulator timing measurement.
 
 ## Trust boundary
 
