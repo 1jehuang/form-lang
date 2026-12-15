@@ -5,6 +5,7 @@ import FormLang.Architecture.ServicePlatformWrapDecode
 import FormLang.Architecture.ServicePlatformFirstResume
 import FormLang.Architecture.ServicePlatformUserSeed
 import FormLang.Architecture.ServicePlatformUserFetch
+import FormLang.Architecture.ServicePlatformIntRun
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
@@ -17,6 +18,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformInitGuard FormLang.Architecture.ServicePlatformStep
   lake build FormLang.Architecture.ServicePlatformFirstResume FormLang.Architecture.ServicePlatformStepMarks
   lake build FormLang.Architecture.ServicePlatformUserSeed FormLang.Architecture.ServicePlatformUserFetch
+  lake build FormLang.Architecture.ServicePlatformIntRun
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -170,12 +172,49 @@ private def originalRAM : {m // ServiceLoader.load staged (fun _ => 0) = m} := b
 #print axioms ServicePlatformUserSeed.seed_eq
 #print axioms ServicePlatformUserFetch.first
 
+open BootByteWalk (Bytes word) in
+private def checkIntRun (out : ServicePlatformFirstResume.Output) : IO Unit := do
+  let sp := 0x10cfc8
+  -- Force every byte to be written, even where IRET left matching words.
+  let poison : Bytes := fun a =>
+    if a == sp-1 then 0xa5 else if a == sp+56 then 0x5a else
+    if sp ≤ a ∧ a < sp+56 then 0xcc else out.ram a
+  for input in [out, { out with ram := poison }] do
+    let some e := ServicePlatformIntRun.run input id
+      | throw (IO.userError "first INT refused")
+    let k := e.kernel input.cpu
+    let u := input.user
+    unless e.trap.rip == 0x100239 && FormLang.Sys.X86Trap.cpl e.trap == 0 &&
+        e.trap.rsp == sp/8 && k.r RSP == sp && BootInterrupt.decision k false do
+      throw (IO.userError "wrong INT common entry or decision")
+    for r in BootInterrupt.regs do
+      unless k.r r == u.gpr r do throw (IO.userError s!"INT changed GPR {r}")
+    for w in [128, 0, 0x200002, u.cs, u.rflags, 8*u.rsp, u.ss], i in [:7] do
+      unless k.m.mem (sp+8*i) == w do throw (IO.userError s!"wrong INT word {i}")
+    for a in [sp-1, sp+56] do
+      unless e.ram a == input.ram a do throw (IO.userError s!"INT overwrote {a}")
+    for a in [0x1010c4, BootInterrupt.current] do
+      unless word e.ram a == word input.ram a do throw (IO.userError s!"INT changed {a}")
+
+  -- Short IDTR, moved base, selector, DPL 0, target, high half and TSS.RSP0.
+  let changes : List (Nat × UInt8) := [(0x1010af,8), (0x1010b0,1), (0x102802,1),
+    (0x102805,0x60), (0x102800,1), (0x102808,1), (0x1010c4,1)]
+  for (a, mask) in changes ++ (List.range 9).map (fun i => (0x100229+i, 1)) do
+    let ram := fun j => if j == a then out.ram j ^^^ mask else out.ram j
+    if (ServicePlatformIntRun.run { out with ram } id).isSome then
+      throw (IO.userError s!"INT accepted mutation at {a}")
+
+#print axioms checkIntRun
+
 -- Warm both low chains over the observed return, not a fresh loader image.
 open ServicePlatformFirstWrites in
 open BootByteWalk (word) in
 private def checkFirstResume (y : XSt) : IO Unit := do
-  let m := ServicePlatformUserSeed.backing originalRAM.val
+  let backing := ServicePlatformUserSeed.backing originalRAM.val
     (ServicePlatformStepMarks.marks [.a,.b] (ServicePlatformInitBytes.byte y))
+  -- Each gate byte otherwise materializes a full handoff snapshot per read.
+  let gate := (ServiceLoader.block backing 0x102800 8).toArray
+  let m := fun a => if 0x102800 ≤ a ∧ a < 0x102808 then gate[a-0x102800]! else backing a
   let frame := BootInterrupt.frame false
   let dirty := put (put m BootInterrupt.current 1) 0x1010c4 2
   let skipped := put (put dirty (frame + 15*8) 123) (frame + 16*8) 456
@@ -184,6 +223,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
     for ram in [m, skipped] do
       let some out := run ram | throw (IO.userError s!"first return refused under root {root t}")
       let u := out.user
+      checkIntRun out
       unless word out.ram BootInterrupt.current == 0x109000 && out.cpu.m.cr3 == 0x103000 &&
           word out.ram 0x1010c4 == 0x10d000 && u.rsp0 == 0x10d000 / 8 &&
           out.ram 0x101000 == 2 && out.ram 0x101008 == 2 &&
@@ -212,6 +252,8 @@ private def checkFirstResume (y : XSt) : IO Unit := do
       | throw (IO.userError "restore refused altered INT vector")
     let some (.int 129, 2, _) := ServicePlatformUserFetch.fetch changed
       | throw (IO.userError "user fetch missed altered INT vector")
+    if (ServicePlatformIntRun.run changed id).isSome then
+      throw (IO.userError "delivery accepted INT 129")
     for a in [0x10011b, 0x100337, 0x100346, 0x10035c] do
       if (run (fun j => if j == a then m j ^^^ 1 else m j)).isSome then
         throw (IO.userError s!"accepted altered first-return code at {a}")
@@ -220,6 +262,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
       if (run (put m a 0)).isSome then
         throw (IO.userError s!"accepted invalid first-return data at {a}")
   IO.println "PASS: both warm roots, first return, overwrite/skip, user INT 128, A bits, permission and vector controls"
+  IO.println "PASS: INT common entry, seven frame words, GPRs, decision, vector, IDT, TSS and nine stub controls"
 
 #print axioms checkFirstResume
 
