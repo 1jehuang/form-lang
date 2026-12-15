@@ -25,7 +25,9 @@ The optional second command reads an existing **paired** ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
 and checks mutations including both initial frames, the exit immediate and
-the first byte of every registered procedure. It then checks the paired
+the first byte of every registered procedure. It checks the startup CALL
+targets and six comparison branches at boundary values, and rejects a
+single-bit change at each of the 254 wrapper bytes. It then checks the paired
 symbol inventory and its negative controls using `readelf` and `objcopy`.
 `scripts/check-serverless.sh` runs this gate on its freshly built template.
 See [native SERVICE lifecycle](ARCHITECTURE-COVERAGE.md#native-service-lifecycle)
@@ -44,10 +46,11 @@ are not operator approval or proof that a production artifact is trusted.
 ## Physical byte and device projections
 
 `ServicePlatformConsole.all_runs` combines the staged post-DMA handoff,
-projected mode switch, all nine loaded procedure bindings, native job results,
-loaded paired execution and modeled 119-byte transmit queue. It constructs a
-linked pair per handoff and proves that every completed voluntary pair with
-the given restores and gate flags satisfies the contract. The read count is
+projected mode switch, all nine loaded procedure bindings, quota startup,
+native job results, loaded paired execution and modeled 119-byte transmit
+queue. It constructs a linked pair per handoff and proves that every completed
+voluntary pair from the returned supervisor state with the given restores
+and gate flags satisfies the contract. The read count is
 fixed by the UART readiness bits. The gate also audits the read-only DMA
 disclosure and unfair IRQ starvation counterexamples,
 the separate six-tick witness and refusal of timeout prefixes. See the
@@ -80,6 +83,17 @@ It requires no supplied success verdict, dispatch choices or receipt.
 device: both yield dispatches, shims, guest paths including RET, serial rows,
 reset wrappers and terminal dispatches. This excludes trap/restore glue,
 quota execution, DONE and host work. It is not a hardware time bound.
+
+For the staged post-DMA handoff, `ServicePlatformLaunch.uniform` returns the
+same supervisor state and step count for every snapshot padding and scratch
+ledger. Its 14-word reset and four reserve/dispatch bodies add at most 829
+steps. `ServicePlatformRun.Started.cost` therefore bounds the expanded slices
+at **25,684 steps** for an always-ready device. The startup wrapper, five
+callee RETs and retirement quota bodies are still outside the count.
+`ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
+yields. `ServiceAccounts.close` starts retirement from guest A's entry ledger,
+not a fresh initialization. Table indexing, translation-only cache preparation
+and the retirement ABI are [explicit projections](SERVICE-PLATFORM.md#proved-conditional-on-the-models).
 
 The successful path excludes asynchronous interruptions. `ServiceInterrupts`
 separately proves timer and ordinary fault cases from normalized non-nested
@@ -148,8 +162,9 @@ The gate also audits the following interfaces. They are not yet one persistent x
 * `ServiceLoaderTrace.staged_execute` threads actual segment-loaded RAM
   through both modeled yields and terminal lanes. `staged_result` gives the
   same contract, including the guest cost bound, for any such linked pair.
-  Neither executes firmware, setup, cache changes, instruction fetches or
-  console hardware continuously.
+  `staged_from` accepts the ready state and retained frames from startup.
+  These results do not execute firmware, setup, cache changes, instruction
+  fetches or console hardware continuously.
 * `ServiceTimerChain` links timer frames, handler and wrapper dispatch to
   normalized histories. With three credits each, the conditional retirement
   bounds are five and six calls. Interrupt delivery and protected intermission

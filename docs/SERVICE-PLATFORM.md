@@ -72,11 +72,12 @@ that particular UART, legacy timer routing or a debug exit device.
 
 Start at [ServicePlatformConsole.all_runs](../FormLang/Architecture/ServicePlatformConsole.lean).
 Fix a bounded-ready UART stream. For **each** allowed post-DMA handoff and
-entry state, the theorem constructs a loaded pair and covers **every**
-completed voluntary pair connected to those restores with the same gate
-flag transform. All have the same results, private-memory clearing, queue
-and read count. The count is chosen before the incoming RAM, scratch state,
-flag transform or retirement hook. `execute` remains the single-witness API.
+entry state, startup returns a supervisor state and instruction count. The
+theorem constructs a loaded pair and covers **every** completed voluntary
+pair linked to that returned state with the same gate flag transform. All
+have the same results, private-memory clearing, queue and read count. The
+UART read count is chosen before the incoming RAM, scratch state, flag
+transform or retirement hook. `execute` remains the single-witness API.
 
 The quantified [pair](../FormLang/Architecture/ServiceRun.lean) includes
 linked guest paths, completed bounded serial rows, resets and dispatches.
@@ -126,23 +127,45 @@ or one continuous instruction trace through reset, firmware and interrupts.
    `0x10011b` while retaining both restore frames. For either job the projected
    TSS stack write and readback give the same timer, yield and exit gate
    behavior as the staged image. Both yield gates, all four restores and the
-   second shim fetch use the snapshot on the same pair. These projections
-   assume successful legal operations and stable setup. They do not execute
-   the quota callee, establish continuous control flow or predict device
-   responses. The staged witness tests 97 one-byte mutations, three truncated
-   inputs and four adjacent controls without changing the ELF on disk.
+   second shim fetch use the snapshot on the same pair.
+
+   [ServicePlatformLaunch.uniform](../FormLang/Architecture/ServicePlatformLaunch.lean)
+   starts from that CALL. It gives one returned state and step count for all
+   snapshot padding and logical scratch assignments. The 254-byte startup
+   wrapper links five calls. On the same modeled machine the reset clears
+   14 ledger words, then each job reserves and dispatches using gas 1 from
+   loaded RAM. `continues` proves that both gas checks and all four result
+   checks take the success path. Both reservations hold 2, both restore
+   frames survive, and the outer return selects `0x10011b` with RSP `0x10cf50`.
+   `Run.reset_prefix` and `ServicePlatformInitLane.Decision.attempt` bound
+   intermediate execution and data accesses, not just final states.
+
+   [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
+   reindexes the supervisor tables in `[0x103000,0x106000)` because the
+   model's walker uses entry indices rather than byte offsets. It performs
+   two translation-only write requests at `0x600200` and `0x4001e0`, preserving
+   memory outside those tables. This is not an unchanged byte view of all
+   RAM. Wrapper moves, guards and returns are projections, not a continuous
+   instruction trace. Legal operations and stable setup remain assumptions.
 4. [ServicePlatformCode.linked](../FormLang/Architecture/ServicePlatformCode.lean)
    ties every paired Form action to its generated procedure and exact bytes at
    the loaded physical address. [ServicePlatformRun](../FormLang/Architecture/ServicePlatformRun.lean)
    reconstructs both jobs and three credits per slot. Every modeled native
    execution for those jobs retires with 42 and 255 respectively. The separate
    loaded trace includes restores, voluntary yields, both guest paths, private
-   scrub, dispatch and receipts. [ServiceLoaderTrace.staged_result](../FormLang/Architecture/ServiceLoaderTrace.lean)
-   derives guest costs from deterministic shim and return paths. Including
-   both yield dispatches, each such pair has `p.counted + 44` at most
-   `23019 + 2*rowBound B`, or 24,855 instructions for `B = 1`. This excludes
-   trap/restore glue, quota execution, DONE and host work. Form logical job
-   memory is distinct from the x86 byte memory.
+   scrub, dispatch and receipts. [ServiceLoaderTrace.Entries.quota](../FormLang/Architecture/ServiceLoaderTrace.lean)
+   preserves the selector, reservation words and ledger through both yields.
+   [ServiceAccounts.close](../FormLang/Architecture/ServiceAccounts.lean)
+   uses that ledger at guest A's entry for both retirements and rejects stale
+   replay for both jobs. Retirement still uses projected quota ABI entries.
+
+   `staged_result` bounds `p.counted + 44` including both yield dispatches by
+   `23019 + 2*rowBound B` (24,855 steps for `B = 1`). `Started.cost` adds
+   `k ≤ 829`: 173 reset steps and up to 164 per reserve or dispatch body.
+   The combined bound is `23848 + 2*rowBound B` (**25,684** for `B = 1`).
+   It excludes the startup wrapper and callee RETs, retirement quota bodies,
+   trap/restore glue, DONE, firmware and host work. These are modeled steps,
+   not cycles. Form logical job memory is distinct from x86 byte memory.
 5. [ServicePortLog.read_cursor](../FormLang/Architecture/ServicePortLog.lean)
    derives the first-ready cursor from the decoded row instructions. Both
    52-byte rows and the monitored 15-byte DONE suffix share one LSR stream.
@@ -181,6 +204,15 @@ Both produced identical canonical 119-byte transcripts, status 33, result 42
 and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
+
+The December 15, 2026 08:43 UTC development check passed 808 SERVICE proof
+roots and audited 9,375 pilot declarations across 228 modules. The static
+paired witness rejected 97 landing, port and CALL mutations and all 254
+one-byte changes to the startup wrapper, with adjacent and truncated inputs
+as controls. It checked five CALL targets, six branches, 16 boundary PCs and
+24 decoder refusals. The full build passed. The separate TCG pilot matched
+four complete and six refused UART captures. This check did not repeat the
+paired KVM run or qualify the platform.
 
 The only performance comparator is the [original three runs](../scripts/service-platform/xps388h-v1-samples.json)
 of the same two user-mode bodies on this reference. No optimality claim is
