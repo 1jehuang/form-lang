@@ -46,6 +46,21 @@ theorem maskOrder_mem (hi : i < 16) :
     j ∈ maskOrder i m ↔ j < 16 ∧ m.testBit j = true := by
   rw [maskOrder, mem_order hi, maskFlag_ne]
 
+/-- Reordering a batch from ascending input to cyclic delivery does not
+lose, duplicate or invent an owner, even for a non-normalized start. -/
+theorem maskOrder_perm (start mask : Nat) :
+    (maskOrder start mask).Perm ((List.range 16).filter fun i => maskFlag mask i != 0) := by
+  have same : candidate 16 start = candidate 16 (start % 16) := by
+    funext k
+    simp only [candidate, Nat.add_assoc, Nat.mod_add_mod]
+  have lt : start % 16 < 16 := Nat.mod_lt _ (by decide)
+  unfold maskOrder order route
+  rw [same]
+  apply (List.perm_ext_iff_of_nodup (order_nodup lt (maskFlag mask))
+    (List.filter_sublist.nodup List.nodup_range)).mpr
+  intro j
+  rw [mem_order lt, List.mem_filter, List.mem_range, bne_iff_ne]
+
 theorem BatchMask.nonempty (valid : BatchMask m) (hi : i < 16) : maskOrder i m ≠ [] := by
   have member : m.log2 ∈ maskOrder i m := (maskOrder_mem hi).mpr
     ⟨(Nat.log2_lt valid.1).mpr valid.2, Nat.testBit_log2 valid.1⟩
