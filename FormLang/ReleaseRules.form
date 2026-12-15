@@ -1,0 +1,86 @@
+import Release
+
+# Runtime.Released.paretoFunctional. Apply the same safe replacement on
+# the compared case for both the weak and the strict part of dominance.
+theorem rParetoFunctional : forall (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (cycles : RCycles I) (functional : RBytes -> Prop) (correct : RBytes -> Prop)
+    (a : RBytes), RSafetyZeroCost I M cases metric cost cycles functional correct ->
+    RPareto I M cases metric cost correct a -> RPareto I M cases metric cost functional a
+  by term fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (cycles : RCycles I) (functional : RBytes -> Prop) (correct : RBytes -> Prop)
+    (a : RBytes) (free : RSafetyZeroCost I M cases metric cost cycles functional correct)
+    (pareto : RPareto I M cases metric cost correct a)
+    (i : I) (hi : cases i) (b : RBytes) (hb : functional b) (weak : RWeak M metric (cost i) b a)
+    (m : M) (hm : metric m) (strict : RLt (cost i b m) (cost i a m)) =>
+    free b hb RFalse (fun (c : RBytes) (hc : correct c)
+      (price : forall (j : I), cases j -> RWeak M metric (cost j) c b)
+      (speed : forall (j : I), cases j -> RLe (cycles j c) (cycles j b)) =>
+      pareto i hi c hc (fun (n : M) (hn : metric n) =>
+        rLeTrans (cost i c n) (cost i b n) (cost i a n) (price i hi n hn) (weak n hn)) m hm
+        (rLeLt (cost i c m) (cost i b m) (cost i a m) (price i hi m hm) strict))
+
+theorem rRuntimeFunctional : forall (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (cycles : RCycles I) (functional : RBytes -> Prop) (correct : RBytes -> Prop)
+    (a : RBytes), RSafetyZeroCost I M cases metric cost cycles functional correct ->
+    RFastest I cases cycles correct a -> RFastest I cases cycles functional a
+  by term fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (cycles : RCycles I) (functional : RBytes -> Prop) (correct : RBytes -> Prop)
+    (a : RBytes) (free : RSafetyZeroCost I M cases metric cost cycles functional correct)
+    (fast : RFastest I cases cycles correct a) (i : I) (hi : cases i) (b : RBytes) (hb : functional b) =>
+    free b hb (RLe (cycles i a) (cycles i b)) (fun (c : RBytes) (hc : correct c)
+      (price : forall (j : I), cases j -> RWeak M metric (cost j) c b)
+      (speed : forall (j : I), cases j -> RLe (cycles j c) (cycles j b)) =>
+      rLeTrans (cycles i a) (cycles i c) (cycles i b) (fast i hi c hc) (speed i hi))
+
+# Eliminate a world's release obligations to obtain BOTH optimality
+# guarantees, including competitors that do not satisfy memory safety.
+theorem rOptimalFunctional : forall (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (runtime : Prop) (a : RBytes) (functional : RBytes -> Prop) (safe : RBytes -> Prop)
+    (cycles : RCycles I) (cost : RCosts I M) (body : RCosts I M) (glue : RCosts I M) (boundary : RBehavior I),
+    RObligations I M cases metric runtime a functional safe cycles cost body glue boundary ->
+    RAnd (RPareto I M cases metric cost functional a) (runtime -> RFastest I cases cycles functional a)
+  by term fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (runtime : Prop) (a : RBytes) (functional : RBytes -> Prop) (safe : RBytes -> Prop)
+    (cycles : RCycles I) (cost : RCosts I M) (body : RCosts I M) (glue : RCosts I M) (boundary : RBehavior I)
+    (h : RObligations I M cases metric runtime a functional safe cycles cost body glue boundary) =>
+    h (RAnd (RPareto I M cases metric cost functional a) (runtime -> RFastest I cases cycles functional a))
+      (fun (ok : RCorrect functional safe a) (pareto : RPareto I M cases metric cost (RCorrect functional safe) a)
+        (bounds : forall (i : I), cases i -> boundary i a) (sum : RAccounted I M cases metric cost body glue a)
+        (fast : runtime -> RFastest I cases cycles (RCorrect functional safe) a)
+        (free : RSafetyZeroCost I M cases metric cost cycles functional (RCorrect functional safe)) =>
+        rPair (RPareto I M cases metric cost functional a) (runtime -> RFastest I cases cycles functional a)
+          (rParetoFunctional I M cases metric cost cycles functional (RCorrect functional safe) a free pareto)
+          (fun (hr : runtime) =>
+            rRuntimeFunctional I M cases metric cost cycles functional (RCorrect functional safe) a free (fast hr)))
+
+# Each rule refutes a mandatory world conjunct, independently of all the
+# others. Thus no other metric or permitted world can compensate a violation.
+theorem rRejectsCostlySafety : forall (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (cycles : RCycles I) (functional : RBytes -> Prop) (correct : RBytes -> Prop)
+    (b : RBytes), functional b -> forall (i : I), cases i -> forall (m : M), metric m ->
+    (forall (c : RBytes), correct c -> RLt (cost i b m) (cost i c m)) ->
+    RNot (RSafetyZeroCost I M cases metric cost cycles functional correct)
+  by term fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (cycles : RCycles I) (functional : RBytes -> Prop) (correct : RBytes -> Prop)
+    (b : RBytes) (hb : functional b) (i : I) (hi : cases i) (m : M) (hm : metric m)
+    (better : forall (c : RBytes), correct c -> RLt (cost i b m) (cost i c m))
+    (free : RSafetyZeroCost I M cases metric cost cycles functional correct) =>
+    free b hb RFalse (fun (c : RBytes) (hc : correct c)
+      (price : forall (j : I), cases j -> RWeak M metric (cost j) c b)
+      (speed : forall (j : I), cases j -> RLe (cycles j c) (cycles j b)) =>
+      rNotLt (cost i c m) (cost i b m) (price i hi m hm) (better c hc))
+theorem rRejectsInvalidAccess : forall (I : Type1) (cases : I -> Prop) (limit : RNum)
+    (seen : RAttempts I) (a : RBytes) (i : I) (e : RAttempt),
+    cases i -> seen i a e -> RNot (RValid limit e) -> RNot (RMemorySafe I cases limit seen a)
+  by term fun (I : Type1) (cases : I -> Prop) (limit : RNum) (seen : RAttempts I)
+    (a : RBytes) (i : I) (e : RAttempt) (hi : cases i) (access : seen i a e)
+    (invalid : RNot (RValid limit e)) (safe : RMemorySafe I cases limit seen a) => invalid (safe i hi e access)
+theorem rRejectsDominated : forall (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (correct : RBytes -> Prop) (a : RBytes) (b : RBytes) (i : I) (m : M),
+    cases i -> metric m -> correct b -> RWeak M metric (cost i) b a -> RLt (cost i b m) (cost i a m) ->
+    RNot (RPareto I M cases metric cost correct a)
+  by term fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (correct : RBytes -> Prop) (a : RBytes) (b : RBytes) (i : I) (m : M)
+    (hi : cases i) (hm : metric m) (hb : correct b) (weak : RWeak M metric (cost i) b a)
+    (strict : RLt (cost i b m) (cost i a m)) (pareto : RPareto I M cases metric cost correct a) =>
+    pareto i hi b hb weak m hm strict

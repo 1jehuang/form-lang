@@ -1,0 +1,165 @@
+import ReleaseMemory
+
+# Runtime.ReleaseContract. I is this world's case carrier, M the fixed
+# metric carrier. Predicates on them restrict folds to declared constructors.
+# The task, case behavior and access relation all see the complete artifact.
+def RCycles : Type1 -> Type1 := fun (I : Type1) => I -> RBytes -> RNum
+def RCosts : Type1 -> Type1 -> Type1 := fun (I : Type1) (M : Type1) => I -> RBytes -> M -> RNum
+def RBehavior : Type1 -> Type1 := fun (I : Type1) => I -> RBytes -> Prop
+def RAttempts : Type1 -> Type1 := fun (I : Type1) => I -> RBytes -> RAttempt -> Prop
+
+def RFunctional : forall (I : Type1), (I -> Prop) -> (RBytes -> Prop) -> RBehavior I -> RBytes -> Prop :=
+  fun (I : Type1) (cases : I -> Prop) (task : RBytes -> Prop) (behaves : RBehavior I) (b : RBytes) =>
+    RAnd (RArtifact b) (RAnd (task b) (forall (i : I), cases i -> behaves i b))
+def RMemorySafe : forall (I : Type1), (I -> Prop) -> RNum -> RAttempts I -> RBytes -> Prop :=
+  fun (I : Type1) (cases : I -> Prop) (limit : RNum) (seen : RAttempts I) (b : RBytes) =>
+    forall (i : I), cases i -> forall (e : RAttempt), seen i b e -> RValid limit e
+def RCorrect : (RBytes -> Prop) -> (RBytes -> Prop) -> RBytes -> Prop :=
+  fun (functional : RBytes -> Prop) (safe : RBytes -> Prop) (b : RBytes) =>
+    RAnd (functional b) (safe b)
+
+def RWeak : forall (M : Type1), (M -> Prop) -> (RBytes -> M -> RNum) -> RBytes -> RBytes -> Prop :=
+  fun (M : Type1) (metric : M -> Prop) (cost : RBytes -> M -> RNum) (b : RBytes) (a : RBytes) =>
+    forall (m : M), metric m -> RLe (cost b m) (cost a m)
+def RPareto : forall (I : Type1) (M : Type1), (I -> Prop) -> (M -> Prop) -> RCosts I M ->
+    (RBytes -> Prop) -> RBytes -> Prop :=
+  fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop) (cost : RCosts I M)
+    (correct : RBytes -> Prop) (a : RBytes) =>
+    forall (i : I), cases i -> forall (b : RBytes), correct b -> RWeak M metric (cost i) b a ->
+      forall (m : M), metric m -> RNot (RLt (cost i b m) (cost i a m))
+def RFastest : forall (I : Type1), (I -> Prop) -> RCycles I -> (RBytes -> Prop) -> RBytes -> Prop :=
+  fun (I : Type1) (cases : I -> Prop) (cycles : RCycles I) (correct : RBytes -> Prop) (a : RBytes) =>
+    forall (i : I), cases i -> forall (b : RBytes), correct b -> RLe (cycles i a) (cycles i b)
+def RAccounted : forall (I : Type1) (M : Type1), (I -> Prop) -> (M -> Prop) ->
+    RCosts I M -> RCosts I M -> RCosts I M -> RBytes -> Prop :=
+  fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (body : RCosts I M) (glue : RCosts I M) (a : RBytes) =>
+    forall (i : I), cases i -> forall (m : M), metric m ->
+      REq RNum (cost i a m) (rAdd (body i a m) (glue i a m))
+
+# One safe replacement has to work for ALL cases and ALL metrics, not
+# separate optimizers selected after observing the compared case or metric.
+def RReplacement : forall (I : Type1) (M : Type1), (I -> Prop) -> (M -> Prop) ->
+    RCosts I M -> RCycles I -> (RBytes -> Prop) -> RBytes -> Prop -> Prop :=
+  fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (cycles : RCycles I) (correct : RBytes -> Prop) (b : RBytes) (P : Prop) =>
+    forall (c : RBytes), correct c ->
+      (forall (i : I), cases i -> RWeak M metric (cost i) c b) ->
+      (forall (i : I), cases i -> RLe (cycles i c) (cycles i b)) -> P
+def RSafetyZeroCost : forall (I : Type1) (M : Type1), (I -> Prop) -> (M -> Prop) ->
+    RCosts I M -> RCycles I -> (RBytes -> Prop) -> (RBytes -> Prop) -> Prop :=
+  fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop)
+    (cost : RCosts I M) (cycles : RCycles I) (functional : RBytes -> Prop) (correct : RBytes -> Prop) =>
+    forall (b : RBytes), functional b -> forall (P : Prop),
+      RReplacement I M cases metric cost cycles correct b P -> P
+
+# Evidence that the numbers in a view really are naturals, for all
+# artifacts, not just well-behaved competitors. No modular arithmetic.
+def RNaturalCycles : forall (I : Type1), (I -> Prop) -> RCycles I -> Prop :=
+  fun (I : Type1) (cases : I -> Prop) (cycles : RCycles I) =>
+    forall (i : I), cases i -> forall (b : RBytes), RArtifact b -> RIsNum (cycles i b)
+def RNaturalCost : forall (I : Type1) (M : Type1), (I -> Prop) -> (M -> Prop) -> RCosts I M -> Prop :=
+  fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop) (cost : RCosts I M) =>
+    forall (i : I), cases i -> forall (b : RBytes), RArtifact b ->
+      forall (m : M), metric m -> RIsNum (cost i b m)
+
+# A WorldView packages the case carrier and every observable of the
+# reference, including the entire access relation and address limit. Eq
+# below transports arbitrary predicates on complete views, not test vectors.
+def RObserver : Type1 -> Type2 := fun (M : Type1) =>
+  forall (I : Type1), (I -> Prop) -> (RBytes -> Prop) -> RCycles I -> RBehavior I ->
+    RCosts I M -> RCosts I M -> RCosts I M -> RBehavior I -> RNum -> RAttempts I -> Prop
+def RView : Type1 -> Type2 := fun (M : Type1) => RObserver M -> Prop
+def rView : forall (M : Type1) (I : Type1), (I -> Prop) -> (RBytes -> Prop) -> RCycles I ->
+    RBehavior I -> RCosts I M -> RCosts I M -> RCosts I M -> RBehavior I -> RNum -> RAttempts I -> RView M :=
+  fun (M : Type1) (I : Type1) (cases : I -> Prop) (task : RBytes -> Prop) (cycles : RCycles I)
+    (behaves : RBehavior I) (cost : RCosts I M) (body : RCosts I M) (glue : RCosts I M)
+    (boundary : RBehavior I) (limit : RNum) (seen : RAttempts I) (k : RObserver M) =>
+    k I cases task cycles behaves cost body glue boundary limit seen
+def RViewEq : forall (M : Type1), RView M -> RView M -> Prop :=
+  fun (M : Type1) (u : RView M) (v : RView M) => forall (P : RView M -> Prop), P u -> P v
+def RPossible : forall (W : Type1) (M : Type1), (W -> Prop) -> (W -> RView M) -> RView M -> Prop :=
+  fun (W : Type1) (M : Type1) (allowed : W -> Prop) (model : W -> RView M) (v : RView M) =>
+    forall (P : Prop), (forall (w : W), allowed w -> RViewEq M (model w) v -> P) -> P
+def RExact : forall (W : Type1) (M : Type1), (W -> Prop) -> (W -> RView M) -> (RView M -> Prop) -> Prop :=
+  fun (W : Type1) (M : Type1) (allowed : W -> Prop) (model : W -> RView M) (reference : RView M -> Prop) =>
+    forall (v : RView M), RAnd (reference v -> RPossible W M allowed model v)
+      (RPossible W M allowed model v -> reference v)
+
+# Per-world obligations of Released, factored from the outer quantifier.
+def RObligations : forall (I : Type1) (M : Type1), (I -> Prop) -> (M -> Prop) -> Prop -> RBytes ->
+    (RBytes -> Prop) -> (RBytes -> Prop) -> RCycles I -> RCosts I M -> RCosts I M ->
+    RCosts I M -> RBehavior I -> Prop :=
+  fun (I : Type1) (M : Type1) (cases : I -> Prop) (metric : M -> Prop) (runtime : Prop) (a : RBytes)
+    (functional : RBytes -> Prop) (safe : RBytes -> Prop) (cycles : RCycles I)
+    (cost : RCosts I M) (body : RCosts I M) (glue : RCosts I M) (boundary : RBehavior I) =>
+    forall (P : Prop), (RCorrect functional safe a ->
+      RPareto I M cases metric cost (RCorrect functional safe) a ->
+      (forall (i : I), cases i -> boundary i a) -> RAccounted I M cases metric cost body glue a ->
+      (runtime -> RFastest I cases cycles (RCorrect functional safe) a) ->
+      RSafetyZeroCost I M cases metric cost cycles functional (RCorrect functional safe) -> P) -> P
+def RAt : forall (M : Type1), (M -> Prop) -> Prop -> RBytes -> RObserver M :=
+  fun (M : Type1) (metric : M -> Prop) (runtime : Prop) (a : RBytes)
+    (I : Type1) (cases : I -> Prop) (task : RBytes -> Prop) (cycles : RCycles I)
+    (behaves : RBehavior I) (cost : RCosts I M) (body : RCosts I M) (glue : RCosts I M)
+    (boundary : RBehavior I) (limit : RNum) (seen : RAttempts I) =>
+    forall (P : Prop), (RExists I cases -> RIsNum limit -> RNaturalCycles I cases cycles ->
+      RNaturalCost I M cases metric cost -> RNaturalCost I M cases metric body ->
+      RNaturalCost I M cases metric glue ->
+      RObligations I M cases metric runtime a (RFunctional I cases task behaves)
+        (RMemorySafe I cases limit seen) cycles cost body glue boundary -> P) -> P
+
+# Quantify over explicitly constructed views. A constant-true continuation
+# is not a witness. A world's case carrier may depend on that world.
+def RCheckedViews : forall (M : Type1), (M -> Prop) -> Prop -> RBytes -> (RView M -> Prop) -> Prop :=
+  fun (M : Type1) (metric : M -> Prop) (runtime : Prop) (a : RBytes) (P : RView M -> Prop) =>
+    forall (I : Type1) (cases : I -> Prop) (task : RBytes -> Prop) (cycles : RCycles I)
+      (behaves : RBehavior I) (cost : RCosts I M) (body : RCosts I M) (glue : RCosts I M)
+      (boundary : RBehavior I) (limit : RNum) (seen : RAttempts I),
+      RAt M metric runtime a I cases task cycles behaves cost body glue boundary limit seen ->
+        P (rView M I cases task cycles behaves cost body glue boundary limit seen)
+def RInWorld : forall (M : Type1), (M -> Prop) -> Prop -> RBytes -> RView M -> Prop :=
+  fun (M : Type1) (metric : M -> Prop) (runtime : Prop) (a : RBytes) (v : RView M) =>
+    forall (P : RView M -> Prop), RCheckedViews M metric runtime a P -> P v
+theorem rWorldIntro : forall (M : Type1) (metric : M -> Prop) (runtime : Prop) (a : RBytes),
+    RCheckedViews M metric runtime a (RInWorld M metric runtime a)
+  by term fun (M : Type1) (metric : M -> Prop) (runtime : Prop) (a : RBytes)
+    (I : Type1) (cases : I -> Prop) (task : RBytes -> Prop) (cycles : RCycles I)
+    (behaves : RBehavior I) (cost : RCosts I M) (body : RCosts I M) (glue : RCosts I M)
+    (boundary : RBehavior I) (limit : RNum) (seen : RAttempts I)
+    (h : RAt M metric runtime a I cases task cycles behaves cost body glue boundary limit seen)
+    (P : RView M -> Prop) (k : RCheckedViews M metric runtime a P) =>
+    k I cases task cycles behaves cost body glue boundary limit seen h
+theorem rWorldElim : forall (M : Type1) (metric : M -> Prop) (runtime : Prop) (a : RBytes) (v : RView M),
+    RInWorld M metric runtime a v -> v (RAt M metric runtime a)
+  by term fun (M : Type1) (metric : M -> Prop) (runtime : Prop) (a : RBytes) (v : RView M)
+    (world : RInWorld M metric runtime a v) => world (fun (u : RView M) => u (RAt M metric runtime a))
+      (fun (I : Type1) (cases : I -> Prop) (task : RBytes -> Prop) (cycles : RCycles I)
+        (behaves : RBehavior I) (cost : RCosts I M) (body : RCosts I M) (glue : RCosts I M)
+        (boundary : RBehavior I) (limit : RNum) (seen : RAttempts I)
+        (h : RAt M metric runtime a I cases task cycles behaves cost body glue boundary limit seen) => h)
+
+def Released : forall (W : Type1) (M : Type1), (W -> Prop) -> (M -> Prop) -> (W -> RView M) ->
+    (RView M -> Prop) -> Prop -> RBytes -> Prop :=
+  fun (W : Type1) (M : Type1) (allowed : W -> Prop) (metric : M -> Prop) (model : W -> RView M)
+    (reference : RView M -> Prop) (runtime : Prop) (a : RBytes) =>
+    forall (P : Prop), (RExists W allowed -> RExists M metric -> RExact W M allowed model reference ->
+      (forall (w : W), allowed w -> RInWorld M metric runtime a (model w)) -> P) -> P
+
+# Transfer the entire per-world result to every independently reviewed
+# reference view. Reverse coverage is also mandatory in Released.RExact.
+theorem rReferenceRelease : forall (W : Type1) (M : Type1) (allowed : W -> Prop) (metric : M -> Prop)
+    (model : W -> RView M) (reference : RView M -> Prop) (runtime : Prop) (a : RBytes),
+    Released W M allowed metric model reference runtime a ->
+    forall (v : RView M), reference v -> v (RAt M metric runtime a)
+  by term fun (W : Type1) (M : Type1) (allowed : W -> Prop) (metric : M -> Prop)
+    (model : W -> RView M) (reference : RView M -> Prop) (runtime : Prop) (a : RBytes)
+    (h : Released W M allowed metric model reference runtime a) (v : RView M) (hv : reference v) =>
+    h (v (RAt M metric runtime a))
+      (fun (hw : RExists W allowed) (hm : RExists M metric) (exact : RExact W M allowed model reference)
+        (all : forall (w : W), allowed w -> RInWorld M metric runtime a (model w)) =>
+        rLeft (reference v -> RPossible W M allowed model v) (RPossible W M allowed model v -> reference v)
+          (exact v) hv (v (RAt M metric runtime a))
+          (fun (w : W) (ok : allowed w) (same : RViewEq M (model w) v) =>
+            same (fun (u : RView M) => u (RAt M metric runtime a))
+              (rWorldElim M metric runtime a (model w) (all w ok))))
