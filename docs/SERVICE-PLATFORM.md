@@ -261,11 +261,18 @@ or one continuous instruction trace through reset, firmware and interrupts.
 
    [PeerEntry.enter](../FormLang/Architecture/ServicePlatformPeerEntry.lean)
    relates B's restored user fields and observed RSP0 to the **same** paired
-   continuation for every snapshot padding. The next gate uses that
-   continuation's supervisor, not a second delivery on the updated bytes.
-   These results assume successful gate installation and delivery for A,
-   stable IDTR and TR, no IST, successful segment loads, legal flat data
-   accesses and no interference through B's fetch.
+   continuation for every snapshot padding.
+   [ServicePlatformSecond.first](../FormLang/Architecture/ServicePlatformSecond.lean)
+   then delivers B's INT 128 from the RAM left by those two user walks.
+   It reads the descriptor and TSS from that RAM, writes the five hardware
+   words, walks under B for the stub and pushes the remaining two words.
+   At the common label (CPL 0, RIP `0x100239`, byte RSP `0x116fc8`) only
+   the 56-byte B frame can differ from the post-fetch image. Both paid
+   admissions, the aligned quota words and all 22 A words are preserved.
+   The comparison uses the B interrupt in the original pair, not a fresh
+   supervisor run. The projections assume successful installation and
+   delivery of both gates, stable IDTR and TR, no IST, successful segment
+   loads, legal flat data accesses and no interference through delivery.
 
    [ServicePlatformDma.paired](../FormLang/Architecture/ServicePlatformDma.lean)
    permits sequential checked batches before every startup instruction
@@ -276,9 +283,11 @@ or one continuous instruction trace through reset, firmware and interrupts.
    preserves that equality through selection of B.
    [ServicePlatformPeerDma.first](../FormLang/Architecture/ServicePlatformPeerDma.lean)
    proves the same split on B's return and again after both instruction
-   bytes: the reservation matches quiet execution, while exterior bytes and
-   replies match the device requests run alone. The witness keeps `0xa5` at
-   `0x800000` through a denied write, a denied read and B's fetch. Both quiet
+   bytes. [SecondDma.first](../FormLang/Architecture/ServicePlatformSecondDma.lean)
+   consumes this fetch once and preserves the split at B's common entry:
+   the reservation matches quiet execution, while exterior bytes and replies
+   match the device requests run alone. The witness keeps `0xa5` at
+   `0x800000` through a denied write, a denied read and B's gate. Both quiet
    and device schedules require exactly `k + 49` startup entries. The proof
    requires complete mediation without bypass and no later interference.
    It does not verify a physical IOMMU.
@@ -355,7 +364,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 12:52 UTC development check passed 1,081 SERVICE proof
+The December 15, 2026 13:08 UTC development check passed 1,112 SERVICE proof
 roots and audited 9,474 pilot declarations across 246 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
@@ -384,7 +393,11 @@ unmarked low tables. It checked all 15 GPRs, TSS replacement, two skipped
 slots, the four user-walk accessed bits, INT 128 and all 22 saved A words.
 It refused a wrong job, wrong incoming or selected root, a missing B root
 entry, mutations in each of the three code windows, invalid CS and
-supervisor-only user text. The full build passed. The separate TCG pilot
+supervisor-only user text. B's INT reached the common label with the expected
+seven words, registers, decision, ledger and A frame. The witness rejected
+A's root and changes to B's TSS, gate, supervisor walk, stub opcode and jump.
+It also checked complete overwrite of a poisoned 56-byte B frame with both
+adjacent bytes preserved. The full build passed. The separate TCG pilot
 matched four complete and six refused UART captures, including 385 output
 mutation controls. This check did not repeat the paired KVM run or qualify
 the platform.

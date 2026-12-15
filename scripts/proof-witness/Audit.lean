@@ -4,7 +4,7 @@ import FormLang.Architecture.ServicePlatformConsole
 import FormLang.Architecture.ServicePlatformFirst
 import FormLang.Architecture.ServicePlatformIntDma
 import FormLang.Architecture.ServicePlatformYieldDma
-import FormLang.Architecture.ServicePlatformPeerDma
+import FormLang.Architecture.ServicePlatformSecondDma
 import FormLang.Architecture.ServiceTickWitness
 import FormLang.Backend.X64StagedRun
 import FormLang.Architecture.ServiceLoader
@@ -263,6 +263,21 @@ run_meta do
     ``ServicePlatformPeer.first, ``ServicePlatformPeer.exact_length,
     ``ServicePlatformPeerDma.first, ``ServicePlatformPeerDma.exact_length,
     ``ServicePlatformPeerDma.witness,
+    ``ServicePlatformIntDelivery.prior_at, ``ServicePlatformIntDelivery.deliver_at,
+    ``ServicePlatformIntDelivery.execute_at, ``ServicePlatformIntDelivery.normalized_at,
+    ``ServicePlatformIntDelivery.invoke_at, ``ServicePlatformIntFrame.hardware_off_at,
+    ``ServicePlatformIntFrame.hardware_tables_at, ``ServicePlatformIntFrame.off_at,
+    ``ServicePlatformIntFrame.tables_at, ``ServicePlatformIntFrame.words_at,
+    ``ServicePlatformIntMarks.commute_at, ``ServicePlatformIntMarks.marked,
+    ``ServicePlatformIntMerge.saved_merge_at, ``ServicePlatformIntObserve.compare_at,
+    ``ServicePlatformIntRead.sameRead, ``ServicePlatformIntStub.fetch_at,
+    ``ServicePlatformSecond.live, ``ServicePlatformSecond.deliver, ``ServicePlatformSecond.first,
+    ``ServicePlatformSecond.exact_length, ``ServicePlatformSecondBytes.keep,
+    ``ServicePlatformSecondBytes.lookup, ``ServicePlatformSecondDma.first,
+    ``ServicePlatformSecondDma.exact_length, ``ServicePlatformSecondDma.witness,
+    ``ServicePlatformSecondPaid.paid, ``ServicePlatformYieldCache.ready_at,
+    ``ServicePlatformYieldSave.off_at, ``ServicePlatformYieldSave.pushed_at,
+    ``ServicePlatformYieldView.input_at, ``ServicePlatformYieldWalk.Ready.peer,
     ``ServiceLoaderTrace.staged_from, ``ServiceLoaderTrace.Entries.quota, ``ServiceAccounts.close,
     ``ServicePlatformRun.started, ``ServicePlatformConsole.every,
     ``ServicePlatformCode.loaded, ``ServicePlatformCode.linked,
