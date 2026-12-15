@@ -1,0 +1,68 @@
+import SysSerialize
+import SysReadText
+
+# Fused character emitter. No intermediate list, AST, length, opcode
+# check or range test is consulted. The read-only validator is separate.
+def sysPrintFlush : SysPending -> SysPrinter -> SysPrinter := fun (p : SysPending) (f : SysPrinter) =>
+  p (SysTokens -> SysPrinter) (fun (t : SysTokens) => f)
+    (fun (v : Count) (t : SysTokens) => sysPrintNum v f) sysNil
+def SysWriter : Type4 := SysPending -> (SysPrinter -> Prop) -> Prop
+def sysWriteEnd : SysWriter := fun (p : SysPending) (P : SysPrinter -> Prop) => P (sysPrintFlush p sysPrintEnd)
+def sysWriteStep : SysGlyph -> SysWriter -> SysWriter := fun (g : SysGlyph) (f : SysWriter)
+  (p : SysPending) (P : SysPrinter -> Prop) =>
+  g (fun (d : Count) => f (sysNext p d) P)
+    (fun (k : SysKey) => f sysNone (fun (v : SysPrinter) => P (sysPrintFlush p (sysPrintKw k v))))
+    (f sysNone (fun (v : SysPrinter) => P (sysPrintFlush p v)))
+def sysWrite : SysText -> SysWriter := fun (s : SysText) => s SysWriter sysWriteEnd sysWriteStep
+def sysOutput : SysSource -> SysTape := fun (s : SysSource) (G : Regs) (p : Count) (e : SysExit) =>
+  sysWrite (sysText s) sysNone (fun (v : SysPrinter) => v sysK0 G (pc p) e)
+
+theorem sys_print_flush : forall (p : SysPending) (t : SysTokens), SysValid p -> forall (P : SysPrinter -> Prop),
+    Eq Prop (P (sysPrintFlush p (sysPrinter t))) (P (sysPrinter (sysEmit p t)))
+  by term fun (p : SysPending) (t : SysTokens) (h : SysValid p) (P : SysPrinter -> Prop) =>
+    h (fun (q : SysPending) => Eq Prop (P (sysPrintFlush q (sysPrinter t))) (P (sysPrinter (sysEmit q t))))
+      (refl Prop (P (sysPrinter t))) (fun (v : Count) (hv : IsCount v) => refl Prop (P (sysPrinter (sysNum v t))))
+def SysWritten : SysLexer := fun (s : SysText) (p : SysPending) (t : SysTokens) =>
+  forall (P : SysPrinter -> Prop), Eq Prop (sysWrite s p P) (P (sysPrinter t))
+theorem sys_fin_lex : forall (s : SysText) (p : SysPending) (t : SysTokens), SysLex s p t -> SysWritten s p t
+  by term fun (s : SysText) (p : SysPending) (t : SysTokens) (h : SysLex s p t) => h SysWritten
+    (fun (q : SysPending) => sys_print_flush q sysNil)
+    (fun (d : Count) (u : SysText) (q : SysPending) (v : SysTokens) (hd : IsCount d) (l : LeN d w9)
+      (hq : SysValid q) (ih : SysWritten u (sysNext q d) v) => ih)
+    (fun (k : SysKey) (u : SysText) (q : SysPending) (v : SysTokens) (hk : SysKeyword k)
+      (hq : SysValid q) (ih : SysWritten u sysNone v) (P : SysPrinter -> Prop) =>
+      trans Prop (sysWrite (sysChar (sysLetter k) u) q P) (P (sysPrintFlush q (sysPrinter (sysKw k v))))
+        (P (sysPrinter (sysEmit q (sysKw k v)))) (ih (fun (a : SysPrinter) => P (sysPrintFlush q (sysPrintKw k a))))
+        (sys_print_flush q (sysKw k v) hq P))
+    (fun (u : SysText) (q : SysPending) (v : SysTokens) (hq : SysValid q) (ih : SysWritten u sysNone v)
+      (P : SysPrinter -> Prop) => trans Prop (sysWrite (sysChar sysGap u) q P) (P (sysPrintFlush q (sysPrinter v)))
+        (P (sysPrinter (sysEmit q v))) (ih (fun (a : SysPrinter) => P (sysPrintFlush q a)))
+        (sys_print_flush q v hq P))
+theorem sys_output_lex : forall (s : SysSource) (t : SysTokens), SysLex (sysText s) sysNone t ->
+    SysSame (sysOutput s) (sysPrint t)
+  by term fun (s : SysSource) (t : SysTokens) (lex : SysLex (sysText s) sysNone t)
+    (G : Regs) (p : Count) (e : SysExit) => sys_fin_lex (sysText s) sysNone t lex
+      (fun (v : SysPrinter) => v sysK0 G (pc p) e)
+      (fun (X : Prop) => Both (sysOutput s G p e -> X) (X -> sysOutput s G p e))
+      (sys_same (sysOutput s) G p e)
+
+# Every observation, at every base, through the exclusive output end.
+# The final mode is ready, not just an unspecified state with the same words.
+theorem sys_fin_lex_parse : forall (s : SysSource) (a : Stmt), SysCodes s -> SysParseText s a ->
+    SysSame (sysOutput s) (sysPut (ser a) (sysPrint sysNil))
+  by term fun (s : SysSource) (a : Stmt) (hs : SysCodes s) (p : SysParseText s a) =>
+    sys_parse_source s a hs p (SysSame (sysOutput s) (sysPut (ser a) (sysPrint sysNil)))
+      (fun (t : SysTokens) (lex : SysLex (sysText s) sysNone t) (h : SysParse t a sysNil) =>
+        sys_same_trans (sysOutput s) (sysPrint t) (sysPut (ser a) (sysPrint sysNil))
+          (sys_output_lex s t lex) (sys_tok_run_parse t a sysNil h))
+
+def sysDone : Count -> SysExit := fun (end : Count) (k : SysK) (p : Count) =>
+  k (EqN p end) VoidP VoidP VoidP VoidP VoidP
+def SysWrites : SysSource -> Regs -> Count -> Count -> Prop := fun (s : SysSource) (m : Regs) (p : Count) (end : Count) =>
+  sysOutput s (Reads m) p (sysDone end)
+theorem sys_write_exact : forall (s : SysSource) (a : Stmt), SysCodes s -> SysParseText s a ->
+    forall (m : Regs) (p : Count) (end : Count),
+    Both (SysWrites s m p end -> Both (At m p (ser a)) (EqN (addN p (wordLen (ser a))) end))
+      (Both (At m p (ser a)) (EqN (addN p (wordLen (ser a))) end) -> SysWrites s m p end)
+  by term fun (s : SysSource) (a : Stmt) (hs : SysCodes s) (h : SysParseText s a) (m : Regs) (p : Count) (end : Count) =>
+    sys_fin_lex_parse s a hs h (Reads m) p (sysDone end)

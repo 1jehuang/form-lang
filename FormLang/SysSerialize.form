@@ -1,0 +1,50 @@
+import SysPrintRaw
+import SysProgress
+
+# Leaf templates include the trailing zero *only* for L, R and T.
+# F already contains all four fields. No parse information is used by
+# the emitter, even to select an opcode.
+theorem sys_print_basic : forall (b : Basic) (r : SysTokens),
+    SysSame (sysPush zeroN (sysRowTape (encodeB b) (sysPrint r))) (sysPut (ser (basic b)) (sysPrint r))
+  by term fun (b : Basic) (r : SysTokens) =>
+    sys_prepend zeroN (sysRowTape (encodeB b) (sysPrint r)) (recordW (encodeB b)) (sysPrint r)
+      (sys_print_row (encodeB b) (sysPrint r))
+theorem sys_print_leaf : forall (t : SysTokens) (b : Basic) (r : SysTokens),
+    SysLeaf t b r -> SysPrefix t (ser (basic b)) r
+  by term fun (t : SysTokens) (b : Basic) (r : SysTokens) (h : SysLeaf t b r) =>
+    h (fun (u : SysTokens) (x : Basic) (v : SysTokens) => SysPrefix u (ser (basic x)) v)
+      (fun (a : Count) (b : Count) => sys_print_basic (li a b))
+      (fun (a : Count) (b : Count) (c : Count) => sys_print_basic (addI a b c))
+      (fun (a : Count) (b : Count) (c : Count) => sys_print_basic (subI a b c))
+      (fun (a : Count) (b : Count) => sys_print_basic (ld a b))
+      (fun (a : Count) (b : Count) => sys_print_basic (st a b))
+      (sys_print_basic fence)
+theorem sys_print_pair : forall (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens),
+    SysPrefix t (ser a) u -> SysPrefix u (ser b) r -> SysPrefix t (catW (ser a) (ser b)) r
+  by term fun (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens) =>
+    sys_link_tapes (sysPrint t) (sysPrint u) (sysPrint r) (ser a) (ser b)
+theorem sys_print_header : forall (tag : Count) (v : Count) (t : SysTokens) (w : Words) (r : SysTokens),
+    SysPrefix t w r -> SysSame (sysPush tag (sysPush v (sysPrint t)))
+      (sysPut (catW (word tag) (catW (word v) w)) (sysPrint r))
+  by term fun (tag : Count) (v : Count) (t : SysTokens) (w : Words) (r : SysTokens) (h : SysPrefix t w r) =>
+    sys_prepend tag (sysPush v (sysPrint t)) (catW (word v) w) (sysPrint r)
+      (sys_prepend v (sysPrint t) w (sysPrint r) h)
+
+# Equivalent to tokRun_parse, retaining the continuation on the exact
+# residual token stream. Both arms are serialized in source order.
+theorem sys_tok_run_parse : forall (t : SysTokens) (a : Stmt) (r : SysTokens),
+    SysParse t a r -> SysPrefix t (ser a) r
+  by term fun (t : SysTokens) (a : Stmt) (r : SysTokens) (h : SysParse t a r) =>
+    h (fun (u : SysTokens) (x : Stmt) (v : SysTokens) => SysPrefix u (ser x) v) sys_print_leaf
+      (fun (u : SysTokens) (x : Stmt) (v : SysTokens) (y : Stmt) (z : SysTokens)
+        (l : SysPrefix u (ser x) v) (j : SysPrefix v (ser y) z) =>
+        sys_prepend w1 (sysPrint u) (catW (ser x) (ser y)) (sysPrint z) (sys_print_pair u x v y z l j))
+      (fun (n : Count) (u : SysTokens) (x : Stmt) (v : SysTokens) (y : Stmt) (z : SysTokens)
+        (l : SysPrefix u (ser x) v) (j : SysPrefix v (ser y) z) =>
+        sys_print_header w2 n u (catW (ser x) (ser y)) z (sys_print_pair u x v y z l j))
+      (fun (n : Count) (u : SysTokens) (x : Stmt) (z : SysTokens) => sys_print_header w3 n u (ser x) z)
+      (fun (n : Count) (u : SysTokens) (d : Code) (z : SysTokens) (raw : SysRaw n u d z) =>
+        both_left (EqN (span d) n) (EqN (pc (sysLen u)) (addN (timesI n w4) (sysLen z)))
+          (sys_raw_length n u d z raw)
+          (fun (v : Count) => SysPrefix (sysKw keyA (sysNum v u)) (ser (asm d)) z)
+          (sys_print_header w4 (span d) u (assemble d) z (sys_print_raw n u d z raw)))
