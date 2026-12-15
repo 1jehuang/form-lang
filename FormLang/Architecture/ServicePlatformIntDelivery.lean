@@ -52,16 +52,19 @@ theorem deliver_at (i : Bool) (h : ServicePlatform.Handoff initial ram)
     deliverAt i o gf 128 2 m = some (event o gf m i) := by
   have hw := prior_at i o.cpu top l.tss l.current
   have low : 0x100232 ≤ BootInterrupt.frame i + 136 := by cases i <;> decide
-  have fetched : ServicePlatformIntStub.runAt (jobId i)
-      (Sys.X86Trap.deliver 0x100229 gf (source o.user m 2)).rip (hardware m (source o.user m 2)) =
-      some (128,0x100239,hardware m (afterInt o.user)) := by
-    have a := ServicePlatformIntStub.fetch_at (jobId i) h
+  have fetched : ServicePlatformNormalize.execute false (jobId i)
+      (Sys.X86Trap.deliver 0x100229 gf (source o.user m 2)) (hardware m (source o.user m 2))
+      (ServicePlatformNormalize.cost false) =
+      some (ServicePlatformNormalize.finish false (Sys.X86Trap.deliver 0x100229 gf (source o.user m 2))
+        (hardware m (afterInt o.user))) := by
+    have a := ServicePlatformNormalizeWalk.yield_at (jobId i) h
       (hardware_tables_at i (u := afterInt o.user) l.tables top).valid
       (fun a lo hi => (hardware_off_at i m (u := afterInt o.user) top a
         (.inl (Nat.lt_of_lt_of_le hi low))).trans (l.code a lo hi))
     rw [ServicePlatformIntMarks.commute_at i m (u := afterInt o.user) top,l.marked] at a
     rw [hw]
-    exact a
+    exact ServicePlatformNormalize.complete (exit := false) (gf := gf)
+      (u := BootGate.prior (replace o.cpu m) i (afterInt o.user)) (post := hardware m (afterInt o.user)) a
   simp only [deliverAt,user,root,l.target,l.tss,and_self,guard,↓reduceIte,pure,
     Option.bind_eq_bind,Option.bind_some,fetched]
   rw [hw]

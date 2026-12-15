@@ -1,6 +1,6 @@
 import FormLang.Architecture.ServicePlatformIntRead
 import FormLang.Architecture.ServicePlatformIntFrame
-import FormLang.Architecture.ServicePlatformIntStub
+import FormLang.Architecture.ServicePlatformNormalize
 import FormLang.Architecture.ServicePlatformUserFetch
 
 /-! User INTs in the paired projection. Use the post-user-walk RAM
@@ -27,9 +27,9 @@ in slot units. As in BootGate.project, only DF is projected from RFLAGS. -/
 def Event.kernel (e : Event) (s : XSt) :=
   ServicePlatformFirstData.replace (BootGate.project s e.trap) e.ram
 
-/-- Apply the hardware pushes first. The certified stub decoder receives
-the selected PC and bytes walked on the resulting RAM. No synthetic
-error/vector word is placed on the byte stack until decode succeeds. -/
+/-- Apply the hardware pushes first. The software stub receives
+the selected PC and bytes walked on the resulting RAM. Both PUSHes update
+the slot and byte stacks. The decoded jump retires before the first CLD. -/
 def deliverAt (i : Bool) (o : Output) (gf : Nat → Nat) (v len : Nat) (m : Bytes) : Option Event := do
   guard (v = 128 ∧ len = 2 ∧ cpl o.user = 3 ∧
     o.cpu.m.cr3 = Sys.KBootPages.root (ServiceHandoff.jobId i) * 4096)
@@ -37,10 +37,9 @@ def deliverAt (i : Bool) (o : Output) (gf : Nat → Nat) (v len : Nat) (m : Byte
   let u := source o.user m len
   guard (word m 0x1010c4 = BootPair.token i + 16384)
   let hw := Sys.X86Trap.deliver pc gf u
-  let (vec,next,n) ← ServicePlatformIntStub.runAt (ServiceHandoff.jobId i) hw.rip (hardware m u)
-  guard (vec = v)
-  let irq := { BootGate.push vec (BootGate.push 0 hw) with rip := next }
-  return ⟨irq,stub n (8*u.rsp0) vec⟩
+  let z ← ServicePlatformNormalize.execute false (ServiceHandoff.jobId i) hw (hardware m u)
+    (ServicePlatformNormalize.cost false)
+  return ⟨z.cpu,z.ram⟩
 
 /-- The vector, instruction length and byte memory are the results of
 the two user translations and the guest decoder. -/

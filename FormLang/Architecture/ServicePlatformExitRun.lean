@@ -32,9 +32,9 @@ def deliverAt (i : Bool) (u : St) (s : XSt) (ip : Nat) (m : Bytes) (gf : Nat →
   guard (word m 0x1010c4 = BootPair.token i + 16384)
   let v := source u s ip m
   let hw := Sys.X86Trap.deliver pc gf v
-  let (vec,next,n) ← ServicePlatformIntStub.exitAt (ServiceHandoff.jobId i) hw.rip (hardware m v)
-  guard (vec = 129)
-  return ⟨{BootGate.push vec (BootGate.push 0 hw) with rip := next},stub n (8*v.rsp0) vec⟩
+  let z ← ServicePlatformNormalize.execute true (ServiceHandoff.jobId i) hw (hardware m v)
+    (ServicePlatformNormalize.cost true)
+  return ⟨z.cpu,z.ram⟩
 
 def deliver := deliverAt false
 
