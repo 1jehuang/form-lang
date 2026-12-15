@@ -1,0 +1,59 @@
+import Stack
+
+# Finite pass list. The head executes first. Stages is constructor evidence
+# with a local contract for each pass, NOT a proof about the composite.
+def Pipeline : Type2 -> Type3 := fun (A : Type2) => forall (X : Type2), X -> ((A -> A) -> X -> X) -> X
+def pipeNil : forall (A : Type2), Pipeline A := fun (A : Type2) (X : Type2) (z : X) (c : (A -> A) -> X -> X) => z
+def pipeCons : forall (A : Type2), (A -> A) -> Pipeline A -> Pipeline A :=
+  fun (A : Type2) (f : A -> A) (ps : Pipeline A) (X : Type2) (z : X) (c : (A -> A) -> X -> X) => c f (ps X z c)
+def applyPipeline : forall (A : Type2), Pipeline A -> A -> A := fun (A : Type2) (ps : Pipeline A) =>
+  ps (A -> A) (fun (p : A) => p) (fun (f : A -> A) (suffix : A -> A) (p : A) => suffix (f p))
+def StageStep : forall (A : Type2), ((A -> A) -> Prop) -> (Pipeline A -> Prop) -> Prop :=
+  fun (A : Type2) (good : (A -> A) -> Prop) (P : Pipeline A -> Prop) =>
+    forall (f : A -> A) (ps : Pipeline A), good f -> P ps -> P (pipeCons A f ps)
+def Stages : forall (A : Type2), ((A -> A) -> Prop) -> Pipeline A -> Prop :=
+  fun (A : Type2) (good : (A -> A) -> Prop) (ps : Pipeline A) =>
+    forall (P : Pipeline A -> Prop), P (pipeNil A) -> StageStep A good P -> P ps
+theorem stages_nil : forall (A : Type2) (good : (A -> A) -> Prop), Stages A good (pipeNil A)
+  by term fun (A : Type2) (good : (A -> A) -> Prop) (P : Pipeline A -> Prop) (z : P (pipeNil A)) (c : StageStep A good P) => z
+theorem stages_cons : forall (A : Type2) (good : (A -> A) -> Prop), StageStep A good (Stages A good)
+  by term fun (A : Type2) (good : (A -> A) -> Prop) (f : A -> A) (ps : Pipeline A)
+    (hf : good f) (h : Stages A good ps) (P : Pipeline A -> Prop) (z : P (pipeNil A)) (c : StageStep A good P) =>
+    c f ps hf (h P z c)
+
+def Pass : forall (A : Type2) (S : Type) (C : Type), (C -> C -> Prop) -> Run A S C -> (A -> A) -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C) (f : A -> A) =>
+    forall (p : A), ImprovesStep S C le (run (f p)) (run p)
+def PassExact : forall (A : Type2) (S : Type) (C : Type), Run A S C -> (A -> A) -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (run : Run A S C) (f : A -> A) =>
+    forall (p : A) (s : S), Eq C (cost S C (run (f p)) s) (cost S C (run p) s)
+theorem improves_trans : forall (S : Type) (C : Type) (le : C -> C -> Prop), TransLE C le ->
+    forall (a : Step S C) (b : Step S C) (c : Step S C), ImprovesStep S C le a b ->
+    ImprovesStep S C le b c -> ImprovesStep S C le a c
+  by term fun (S : Type) (C : Type) (le : C -> C -> Prop) (tr : TransLE C le)
+    (a : Step S C) (b : Step S C) (c : Step S C) (ab : ImprovesStep S C le a b) (bc : ImprovesStep S C le b c) (s : S) =>
+    ab s (ImprovesAt S C le a c s) (fun (x : Eq S (post S C a s) (post S C b s)) (u : le (cost S C a s) (cost S C b s)) =>
+      bc s (ImprovesAt S C le a c s) (fun (y : Eq S (post S C b s) (post S C c s)) (v : le (cost S C b s) (cost S C c s)) =>
+        both_intro (Eq S (post S C a s) (post S C c s)) (le (cost S C a s) (cost S C c s))
+          (trans S (post S C a s) (post S C b s) (post S C c s) x y) (tr (cost S C a s) (cost S C b s) (cost S C c s) u v)))
+theorem pipeline_sound : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C)
+    (ps : Pipeline A), ReflLE C le -> TransLE C le -> Stages A (Pass A S C le run) ps ->
+    Pass A S C le run (applyPipeline A ps)
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C) (ps : Pipeline A)
+    (r : ReflLE C le) (tr : TransLE C le) (h : Stages A (Pass A S C le run) ps) =>
+    h (fun (u : Pipeline A) => Pass A S C le run (applyPipeline A u))
+      (fun (p : A) (s : S) => both_intro (Eq S (post S C (run p) s) (post S C (run p) s))
+        (le (cost S C (run p) s) (cost S C (run p) s)) (refl S (post S C (run p) s)) (r (cost S C (run p) s)))
+      (fun (f : A -> A) (u : Pipeline A) (hf : Pass A S C le run f)
+        (ih : Pass A S C le run (applyPipeline A u)) (p : A) =>
+        improves_trans S C le tr (run (applyPipeline A u (f p))) (run (f p)) (run p) (ih (f p)) (hf p))
+theorem pipeline_exact : forall (A : Type2) (S : Type) (C : Type) (run : Run A S C) (ps : Pipeline A),
+    Stages A (PassExact A S C run) ps -> PassExact A S C run (applyPipeline A ps)
+  by term fun (A : Type2) (S : Type) (C : Type) (run : Run A S C) (ps : Pipeline A)
+    (h : Stages A (PassExact A S C run) ps) =>
+    h (fun (u : Pipeline A) => PassExact A S C run (applyPipeline A u))
+      (fun (p : A) (s : S) => refl C (cost S C (run p) s))
+      (fun (f : A -> A) (u : Pipeline A) (hf : PassExact A S C run f)
+        (ih : PassExact A S C run (applyPipeline A u)) (p : A) (s : S) =>
+        trans C (cost S C (run (applyPipeline A u (f p))) s) (cost S C (run (f p)) s)
+          (cost S C (run p) s) (ih (f p) s) (hf p s))

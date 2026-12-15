@@ -1,0 +1,81 @@
+import BoundaryGlue
+import BoundaryPipeline
+
+# Machine-level improvements compose with source-to-machine simulation.
+# Only the last comparison applies abs: a pass preserves the whole state.
+def Shipped : forall (S : Type) (T : Type) (C : Type),
+    (C -> C -> Prop) -> (T -> S) -> Step T C -> Step S C -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S) (g : Step T C) (p : Step S C) =>
+    forall (t : T), Both (Eq S (abs (post T C g t)) (post S C p (abs t))) (le (cost T C g t) (cost S C p (abs t)))
+theorem ship_after_pass : forall (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (g : Step T C) (f : Step T C) (p : Step S C), ImprovesStep T C le g f -> Sim S T C abs f p -> Shipped S T C le abs g p
+  by term fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (g : Step T C) (f : Step T C) (p : Step S C) (h : ImprovesStep T C le g f) (sim : Sim S T C abs f p) (t : T) =>
+    sim t (fun (s : S) (c : C) => Both (Eq S (abs (post T C g t)) s) (le (cost T C g t) c))
+      (h t (Both (Eq S (abs (post T C g t)) (abs (post T C f t))) (le (cost T C g t) (cost T C f t)))
+        (fun (e : Eq T (post T C g t) (post T C f t)) =>
+          both_intro (Eq S (abs (post T C g t)) (abs (post T C f t))) (le (cost T C g t) (cost T C f t))
+            (congr T S abs (post T C g t) (post T C f t) e)))
+theorem optimal_after_pass : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C)
+    (spec : Spec S) (f : A -> A) (p : A), TransLE C le -> Pass A S C le run f ->
+    Optimal A S C le run spec p -> Optimal A S C le run spec (f p)
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C)
+    (spec : Spec S) (f : A -> A) (p : A) (tr : TransLE C le) (h : Pass A S C le run f) (best : Optimal A S C le run spec p) =>
+    both_intro (Meets S C spec (run (f p))) (LowerBound A S C le run spec (cost S C (run (f p))))
+      (fun (s : S) => h p s (spec s (post S C (run (f p)) s))
+        (fun (e : Eq S (post S C (run (f p)) s) (post S C (run p) s)) (b : le (cost S C (run (f p)) s) (cost S C (run p) s)) =>
+          symm S (post S C (run (f p)) s) (post S C (run p) s) e (spec s) (optimal_meets A S C le run spec p best s)))
+      (fun (q : A) (mq : Meets S C spec (run q)) (s : S) =>
+        tr (cost S C (run (f p)) s) (cost S C (run p) s) (cost S C (run q) s)
+          (both_right (Eq S (post S C (run (f p)) s) (post S C (run p) s))
+            (le (cost S C (run (f p)) s) (cost S C (run p) s)) (h p s))
+          (lowerBound_of_optimal A S C le run spec p best q mq s))
+
+theorem shipped_spec : forall (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C)
+    (abs : U -> S) (code : O -> Prog M U) (ps : Pipeline (Prog M U)), ReflLE C le -> TransLE C le ->
+    Tower M U C zero add le low O S upper abs code ->
+    Stages (Prog M U) (Pass (Prog M U) U C le (exec M U C zero add low)) ps ->
+    forall (p : Prog O S), FoldRel O S p -> Shipped S U C le abs
+      (exec M U C zero add low (applyPipeline (Prog M U) ps (compile O S M U abs code p)))
+      (exec O S C zero add upper p)
+  by term fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
+    (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U)
+    (ps : Pipeline (Prog M U)) (r : ReflLE C le) (tr : TransLE C le) (tw : Tower M U C zero add le low O S upper abs code)
+    (good : Stages (Prog M U) (Pass (Prog M U) U C le (exec M U C zero add low)) ps) (p : Prog O S) (hp : FoldRel O S p) =>
+    ship_after_pass S U C le abs (exec M U C zero add low (applyPipeline (Prog M U) ps (compile O S M U abs code p)))
+      (exec M U C zero add low (compile O S M U abs code p)) (exec O S C zero add upper p)
+      (pipeline_sound (Prog M U) U C le (exec M U C zero add low) ps r tr good (compile O S M U abs code p))
+      (flatten M U C zero add le low O S upper abs code tw p hp)
+theorem shipped_exact : forall (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C)
+    (abs : U -> S) (code : O -> Prog M U) (ps : Pipeline (Prog M U)),
+    Tower M U C zero add le low O S upper abs code ->
+    Stages (Prog M U) (PassExact (Prog M U) U C (exec M U C zero add low)) ps ->
+    forall (p : Prog O S), FoldRel O S p -> SameCost S U C abs
+      (exec M U C zero add low (applyPipeline (Prog M U) ps (compile O S M U abs code p)))
+      (exec O S C zero add upper p)
+  by term fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
+    (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U)
+    (ps : Pipeline (Prog M U)) (tw : Tower M U C zero add le low O S upper abs code)
+    (exact : Stages (Prog M U) (PassExact (Prog M U) U C (exec M U C zero add low)) ps)
+    (p : Prog O S) (hp : FoldRel O S p) (u : U) =>
+    cost_on_machine M U C zero add le low O S upper abs code tw p hp u
+      (Eq C (cost U C (exec M U C zero add low (applyPipeline (Prog M U) ps (compile O S M U abs code p))) u))
+      (pipeline_exact (Prog M U) U C (exec M U C zero add low) ps exact (compile O S M U abs code p) u)
+theorem shipped_optimal : forall (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C)
+    (abs : U -> S) (code : O -> Prog M U) (ps : Pipeline (Prog M U)), ReflLE C le -> TransLE C le ->
+    Tower M U C zero add le low O S upper abs code ->
+    Stages (Prog M U) (Pass (Prog M U) U C le (exec M U C zero add low)) ps ->
+    forall (spec : Spec S) (p : Prog O S), FoldRel O S p -> OptimalExec O S C zero add le upper spec p ->
+    OptimalExec M U C zero add le low (pull S U abs spec) (applyPipeline (Prog M U) ps (compile O S M U abs code p))
+  by term fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
+    (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U)
+    (ps : Pipeline (Prog M U)) (r : ReflLE C le) (tr : TransLE C le) (tw : Tower M U C zero add le low O S upper abs code)
+    (good : Stages (Prog M U) (Pass (Prog M U) U C le (exec M U C zero add low)) ps)
+    (spec : Spec S) (p : Prog O S) (hp : FoldRel O S p) (h : OptimalExec O S C zero add le upper spec p) =>
+    optimal_after_pass (Prog M U) U C le (exec M U C zero add low) (pull S U abs spec)
+      (applyPipeline (Prog M U) ps) (compile O S M U abs code p) tr
+      (pipeline_sound (Prog M U) U C le (exec M U C zero add low) ps r tr good)
+      (tower_optimal_on_machine M U C zero add le low O S upper abs code r tr tw spec p hp h)
