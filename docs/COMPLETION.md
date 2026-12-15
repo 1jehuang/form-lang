@@ -44,7 +44,7 @@ references point to existing acceptance tasks, not a separate release path.
 - [ ] M6.4 Prove memory safety at every prefix including failed attempts and competitors.
 - [ ] M6.5 Establish reference fidelity and complete competitor scope for each production profile.
 - [ ] M6.6 Prove whole-artifact Pareto, safety-zero-cost and requested runtime bounds.
-- [ ] M6.7 Obtain independent production profile review and approval before publishing.
+- [ ] M6.7 Obtain independent production profile review and approval before publishing. **Partial:** [AVX2 leaf technical review](AVX2-VERTICAL-REVIEW.md), `ab69256`. The authority has not approved or registered this proposal.
 
 ## M4: Hardware concurrency
 

@@ -77,6 +77,8 @@ Cycle-only, source-only or benchmark evidence is insufficient.
 AVX2 update and a [callable SysV leaf](LEVENSHTEIN-RELEASE.md#callable-avx2-leaf).
 The latter includes an unaligned output store and the return-address read.
 `python3 scripts/test-vertical-release.py` rehearses the proposed profile
-in a disposable checkout. The publisher reads only the approved registry,
-not `config/review/`. Neither example is an approved publication profile,
-a whole-executable certificate or a cycle claim.
+in disposable checkouts. The publisher reads only the approved registry,
+not `config/review/`. The [technical review](AVX2-VERTICAL-REVIEW.md)
+records the source checks and the coordinated reseal needed to preserve
+the toy profile. Neither example is an approved publication profile, a
+whole-executable certificate or a cycle claim.
