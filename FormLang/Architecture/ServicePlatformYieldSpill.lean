@@ -88,7 +88,7 @@ private theorem slots {s z : XSt} (e : WrappedEntry s)
     ite_eq_right (show s.r RSP - 8*(i+1) ≠ 8*s.r 7 by omega)]
   exact words i hi
 
-private theorem issue_saved {x : XSt} (r : BootCallSite.Ready x false true)
+private theorem issue_saved {x : XSt} {i : Bool} (r : BootCallSite.Ready x i true)
     (q : Nat) (hq : q ∈ regs) : (issue service x).r q = x.r q := by
   have hit : Low.Hit (arguments service x).m ((arguments service x).r RSP - 8) true := by
     change Low.Hit _ (x.r RSP - 8) true
@@ -109,12 +109,12 @@ private theorem reload_sp {z : XSt} {c : Site} (hit : Low.Hit z.m c.reload false
   simp only [exec1,x86,X86.step,eq,tr]; rfl
 
 /-- The peer dispatch leaves the caller's return PC and all six saves in memory. -/
-theorem spills {x z : XSt} (r : BootCallSite.Ready x false true)
+theorem spills_at {x z : XSt} (i : Bool) (r : BootCallSite.Ready x i true)
     (h : XSteps Dispatch.program 0 (issue service x) 24 z 22) :
-    (reload service z).r RSP = 0x10cf50 ∧ (reload service z).m.mem 0x10cf48 = 0x100326 ∧
-    ∀ i (hi : i < regs.length), (reload service z).m.mem (0x10cf48 - 8*(i+1)) = x.r regs[i] := by
+    (reload service z).r RSP = BootInterrupt.frame i ∧ (reload service z).m.mem (BootWrapped.stack i) = 0x100326 ∧
+    ∀ j (hj : j < regs.length), (reload service z).m.mem (BootWrapped.stack i - 8*(j+1)) = x.r regs[j] := by
   obtain ⟨_,en,sv,ra,_,dest⟩ := BootCallSite.prepare r
-  have sp : (issue service x).r RSP = 0x10cf48 := (issued r).2.1
+  have sp : (issue service x).r RSP = BootWrapped.stack i := (issued r).2.1
   have keep := issue_saved r
   generalize issue service x = s at en sv ra dest sp keep h
   have words := slots en h
@@ -125,7 +125,13 @@ theorem spills {x z : XSt} (r : BootCallSite.Ready x false true)
   rw [zsp,sp] at ret
   rw [sp] at words ra
   refine ⟨rfl,ret.trans ra,?_⟩
-  intro i hi
-  exact (words i hi).trans (keep _ (List.getElem_mem hi))
+  intro j hj
+  exact (words j hj).trans (keep _ (List.getElem_mem hj))
+
+theorem spills {x z : XSt} (r : BootCallSite.Ready x false true)
+    (h : XSteps Dispatch.program 0 (issue service x) 24 z 22) :
+    (reload service z).r RSP = 0x10cf50 ∧ (reload service z).m.mem 0x10cf48 = 0x100326 ∧
+    ∀ i (hi : i < regs.length), (reload service z).m.mem (0x10cf48 - 8*(i+1)) = x.r regs[i] := by
+  exact spills_at false r h
 
 end FormLang.Architecture.ServicePlatformYieldSpill
