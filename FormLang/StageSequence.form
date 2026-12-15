@@ -1,0 +1,116 @@
+import StageDispatch
+
+# A nested scan leaves the work stack, protected input and output alone.
+
+def Rule_scan_eval : Prop := forall (m : Regs) (p : Count) (end : Count) (n : Count) (s : MSt) (Q : PostS),
+    ScanRun m p end n -> Carries m (mem s) -> Rg s w1 (pc p) ->
+    (forall (t : MSt), ScanFrame s t -> RM s t -> Rg t w1 (pc end) -> Rg t w2 (pc n) -> Q t) -> Runs scan s Q
+theorem cut_scan_eval : CutS -> Rule_scan_eval
+  by term fun (u : CutS) => u Rule_scan_eval scan_eval
+
+def Rule_site_push : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (s : MSt) (kind :
+  Count) (ra : Count) (rb : Count) (a : Count) (y : Count) (Q : PostS), Site m b d w p r s -> Diff w5 ra -> Diff w6 ra
+  -> Diff w8 ra -> Diff w5 rb -> Diff w6 rb -> Diff w8 rb -> Rg s ra a -> Rg s rb y -> (forall (t : MSt), Site m b d
+  (frameW w kind a y) p r t -> PushFrame s t -> Q t) -> Runs (push kind ra rb) s Q
+theorem cut_site_push : CutS -> Rule_site_push
+  by term fun (u : CutS) => u Rule_site_push site_push
+
+theorem scan_site : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (end : Count) (n : Count) (s : MSt) (R : PostS), ScanRun m a end n -> Site m b d w p r s ->
+    Rg s w1 (pc a) -> (forall (t : MSt), Site m b d w p r t -> ScanFrame s t ->
+      Rg t w1 (pc end) -> Rg t w2 (pc n) -> R t) -> Runs scan s R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (end : Count) (n : Count) (s : MSt) (R : PostS) (run : ScanRun m a end n)
+    (h : Site m b d w p r s) (rp : Rg s w1 (pc a)) (k : forall (t : MSt), Site m b d w p r t -> ScanFrame s t ->
+      Rg t w1 (pc end) -> Rg t w2 (pc n) -> R t) =>
+    cut_scan_eval (read_cut (regs s) w1 (pc a) rp) m a end n s R run (site_cm m b d w p r s h) rp
+      (fun (t : MSt) (f : ScanFrame s t) (g : RM s t) => k t (site_scan m b d w p r s t h f g) f)
+
+theorem push_pending : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (i : Count) (a : Count) (s : MSt) (R : PostS), Diff w5 i -> Diff w6 i -> Diff w8 i ->
+    Site m b d w p r s -> Rg s i (pc a) ->
+    (forall (t : MSt), Site m b d (pending w a) p r t -> PushFrame s t -> R t) -> Runs (push zeroN i i) s R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (i : Count) (a : Count) (s : MSt) (R : PostS) (d5 : Diff w5 i) (d6 : Diff w6 i) (d8 : Diff w8 i)
+    (h : Site m b d w p r s) (g : Rg s i (pc a)) =>
+    cut_site_push (read_cut (regs s) i (pc a) g) m b d w p r s zeroN i i (pc a) (pc a) R h d5 d6 d8 d5 d6 d8 g g
+
+def Rule_scan_site : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (end : Count) (n : Count) (s : MSt) (R : PostS), ScanRun m a end n -> Site m b d w p r s ->
+    Rg s w1 (pc a) -> (forall (t : MSt), Site m b d w p r t -> ScanFrame s t ->
+      Rg t w1 (pc end) -> Rg t w2 (pc n) -> R t) -> Runs scan s R
+theorem cut_scan_site : CutS -> Rule_scan_site
+  by term fun (u : CutS) => u Rule_scan_site scan_site
+
+def Rule_push_pending : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (i : Count) (a : Count) (s : MSt) (R : PostS), Diff w5 i -> Diff w6 i -> Diff w8 i ->
+    Site m b d w p r s -> Rg s i (pc a) ->
+    (forall (t : MSt), Site m b d (pending w a) p r t -> PushFrame s t -> R t) -> Runs (push zeroN i i) s R
+theorem cut_push_pending : CutS -> Rule_push_pending
+  by term fun (u : CutS) => u Rule_push_pending push_pending
+
+# Push the second child first and then the first child. Its address is
+# reconstructed from A, while the second address comes from scan.
+def seqTail : Stmt := sequence (basic (li w5 w1)) (sequence (basic (addI w14 w11 w5)) (push zeroN w14 w14))
+theorem seq_push : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (end : Count) (s : MSt) (R : PostS), Site m b d w p r s -> Rg s w1 (pc end) -> Rg s w11 (pc a) ->
+    AtSite m b d (pending (pending w end) (addN a w1)) p r R -> Runs cSeqPush s R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (end : Count) (s : MSt) (R : PostS) (h : Site m b d w p r s) (u : Rg s w1 (pc end)) (v : Rg s w11 (pc a))
+    (k : AtSite m b d (pending (pending w end) (addN a w1)) p r R) =>
+    run_seq (push zeroN w1 w1) seqTail s R
+      (cut_push_pending (read_cut (regs s) w1 (pc end) u) m b d w p r w1 end s (NextS seqTail R)
+        rd5_1 rd6_1 rd8_1 h u (fun (t : MSt) (ht : Site m b d (pending w end) p r t) (ft : PushFrame s t) =>
+        cut_seq_li (read_cut (regs s) w1 (pc end) u) t w5 w1 (sequence (basic (addI w14 w11 w5)) (push zeroN w14 w14)) R
+          (fun (x : MSt) (one : Rg x w5 w1) (fx : Spare w5 t x) (mx : RM t x) =>
+          cut_seq_add (read_cut (regs s) w1 (pc end) u) x w14 w11 w5 (pc a) w1 (push zeroN w14 w14) R
+            (fx w11 (pc a) rd5_11 (ft w11 rd5_11 rd6_11 rd8_11 (pc a) v)) one
+            (fun (y : MSt) (left : Rg y w14 (addN a w1)) (fy : Spare w14 x y) (my : RM x y) =>
+              cut_push_pending (read_cut (regs s) w1 (pc end) u) m b d (pending w end) p r w14 (addN a w1) y R
+                rd5_14 rd6_14 rd8_14
+                (site_reg m b d (pending w end) p r x y w14
+                  (site_reg m b d (pending w end) p r t x w5 ht rd5_8 rd5_9 rd5_10 fx mx) rd14_8 rd14_9 rd14_10 fy my)
+                left (fun (z : MSt) (hz : Site m b d (pending (pending w end) (addN a w1)) p r z)
+                  (fz : PushFrame y z) => k z hz)))))
+
+def Rule_seq_push : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (end : Count) (s : MSt) (R : PostS), Site m b d w p r s -> Rg s w1 (pc end) -> Rg s w11 (pc a) ->
+    AtSite m b d (pending (pending w end) (addN a w1)) p r R -> Runs cSeqPush s R
+theorem cut_seq_push : CutS -> Rule_seq_push
+  by term fun (u : CutS) => u Rule_seq_push seq_push
+
+theorem case_cSeq : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (end : Count) (n : Count) (R : PostS), ScanRun m (addN a w1) end n ->
+    AtSite m b d (pending (pending w end) (addN a w1)) p r R -> CompileAt m b d w p r a cSeq R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (end : Count) (n : Count) (R : PostS) (run : ScanRun m (addN a w1) end n)
+    (k : AtSite m b d (pending (pending w end) (addN a w1)) p r R)
+    (s : MSt) (h : Site m b d w p r s) (v : Rg s w11 (pc a)) =>
+    run_seq cSeqInit (sequence scan cSeqPush) s R
+      (cut_seq_li (read_cut (regs s) w11 (pc a) v) s w5 w1 (basic (addI w1 w11 w5)) (NextS (sequence scan cSeqPush) R)
+        (fun (x : MSt) (one : Rg x w5 w1) (fx : Spare w5 s x) (mx : RM s x) =>
+        cut_do_add (read_cut (regs s) w11 (pc a) v) x w1 w11 w5 (pc a) w1 (NextS (sequence scan cSeqPush) R)
+          (fx w11 (pc a) rd5_11 v) one
+          (fun (y : MSt) (left : Rg y w1 (addN a w1)) (fy : Spare w1 x y) (my : RM x y) =>
+          run_seq scan cSeqPush y R
+            (cut_scan_site (read_cut (regs s) w11 (pc a) v) m b d w p r (addN a w1) end n y (NextS cSeqPush R) run
+              (site_reg m b d w p r x y w1 (site_reg m b d w p r s x w5 h rd5_8 rd5_9 rd5_10 fx mx)
+                rd1_8 rd1_9 rd1_10 fy my) left
+              (fun (t : MSt) (ht : Site m b d w p r t) (f : ScanFrame y t) (u : Rg t w1 (pc end)) (l : Rg t w2 (pc n)) =>
+                cut_seq_push (read_cut (regs s) w11 (pc a) v) m b d w p r a end t R ht u
+                  (f w11 rd1_11 rd2_11 rd3_11 rd4_11 rd5_11 rd6_11 (pc a)
+                    (fy w11 (pc a) rd1_11 (fx w11 (pc a) rd5_11 v))) k)))))
+
+def Rule_case_cSeq : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (end : Count) (n : Count) (R : PostS), ScanRun m (addN a w1) end n ->
+    AtSite m b d (pending (pending w end) (addN a w1)) p r R -> CompileAt m b d w p r a cSeq R
+theorem cut_case_cSeq : CutS -> Rule_case_cSeq
+  by term fun (u : CutS) => u Rule_case_cSeq case_cSeq
+
+theorem eval_WorkSeq : forall (m : Regs) (b : Count) (d : Count) (Q : PostS), WorkSeq m (LoopWP m b d Q)
+  by term fun (m : Regs) (b : Count) (d : Count) (Q : PostS) (w : Words) (a : Count) (t : Count) (n : Count)
+    (hw : Flat w) (tag : Reads m (pc a) w1) (run : ScanRun m (addN a w1) t n) (p : Count) (r : Regs)
+    (k : LoopWP m b d Q (pending (pending w t) (addN a w1)) (pc p) r) =>
+    loop_tag1 m b d w p r a Q hw tag
+      (cut_case_cSeq (read_cut m (pc a) w1 tag) m b d w p r a t n (afterTask Q) run
+        (cut_loop_resume (read_cut m (pc a) w1 tag) m b d (pending (pending w t) (addN a w1)) p r Q k))
