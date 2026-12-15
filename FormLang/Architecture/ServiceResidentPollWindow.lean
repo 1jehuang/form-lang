@@ -45,7 +45,7 @@ structure Meter (status : Status) (i : Nat) (ops : List Op) (cap j : Nat)
 def Idle (status : Status) (i : Nat) (ops : List Op) : Prop :=
   (∀ n, Traffic.Quiet status false i n) ∧ ∀ j pass xs, ¬ Walk status i ops j pass xs
 
-private theorem measure {a : UInt8} {tail : List Op} {cap : Nat}
+theorem measure {a : UInt8} {tail : List Op} {cap : Nat}
     (eq : ops = .idle a :: tail) (fixed : idles tail = 0) (lt : tail.length ≤ cap)
     (status : Status) (i : Nat) :
     Idle status i ops ∨ ∃ j pass xs, Meter status i ops cap j pass xs := by
@@ -91,6 +91,7 @@ theorem header (ok : h.Valid) (status : Status) : ∃ j pass xs, HeaderMeter sta
   · rw [time]; omega
 
 #print axioms refusal
+#print axioms measure
 #print axioms turn
 #print axioms drain
 #print axioms header
