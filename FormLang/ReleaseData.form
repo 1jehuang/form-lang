@@ -1,0 +1,140 @@
+# Logic and data for Runtime.lean. These folds live in Type1, so equality
+# and existential elimination are the large versions of Leibniz transport.
+def RFalse : Prop := forall (P : Prop), P
+def RTrue : Prop := forall (P : Prop), P -> P
+theorem rTrue : RTrue by term fun (P : Prop) (p : P) => p
+def RNot : Prop -> Prop := fun (P : Prop) => P -> RFalse
+def RAnd : Prop -> Prop -> Prop :=
+  fun (P : Prop) (Q : Prop) => forall (X : Prop), (P -> Q -> X) -> X
+theorem rPair : forall (P : Prop) (Q : Prop), P -> Q -> RAnd P Q
+  by term fun (P : Prop) (Q : Prop) (p : P) (q : Q) (X : Prop) (k : P -> Q -> X) => k p q
+theorem rLeft : forall (P : Prop) (Q : Prop), RAnd P Q -> P
+  by term fun (P : Prop) (Q : Prop) (h : RAnd P Q) => h P (fun (p : P) (q : Q) => p)
+theorem rRight : forall (P : Prop) (Q : Prop), RAnd P Q -> Q
+  by term fun (P : Prop) (Q : Prop) (h : RAnd P Q) => h Q (fun (p : P) (q : Q) => q)
+def ROr : Prop -> Prop -> Prop :=
+  fun (P : Prop) (Q : Prop) => forall (X : Prop), (P -> X) -> (Q -> X) -> X
+def RExists : forall (A : Type1), (A -> Prop) -> Prop :=
+  fun (A : Type1) (P : A -> Prop) => forall (X : Prop), (forall (a : A), P a -> X) -> X
+theorem rWitness : forall (A : Type1) (P : A -> Prop) (a : A), P a -> RExists A P
+  by term fun (A : Type1) (P : A -> Prop) (a : A) (ha : P a)
+    (X : Prop) (k : forall (b : A), P b -> X) => k a ha
+def REq : forall (A : Type1), A -> A -> Prop :=
+  fun (A : Type1) (x : A) (y : A) => forall (P : A -> Prop), P x -> P y
+theorem rRefl : forall (A : Type1) (x : A), REq A x x
+  by term fun (A : Type1) (x : A) (P : A -> Prop) (px : P x) => px
+theorem rSymm : forall (A : Type1) (x : A) (y : A), REq A x y -> REq A y x
+  by term fun (A : Type1) (x : A) (y : A) (h : REq A x y) =>
+    h (fun (a : A) => REq A a x) (rRefl A x)
+
+# Unbounded Church counts. RIsNum is induction evidence, not a postulate
+# about arbitrary functions. RLe is the reflexive, successor-closed order.
+def RNum : Type1 := forall (X : Type), (X -> X) -> X -> X
+def rZero : RNum := fun (X : Type) (s : X -> X) (z : X) => z
+def rSucc : RNum -> RNum := fun (n : RNum) (X : Type) (s : X -> X) (z : X) => s (n X s z)
+def rOne : RNum := rSucc rZero
+def rTwo : RNum := rSucc rOne
+def rThree : RNum := rSucc rTwo
+def rFour : RNum := rSucc rThree
+def rAdd : RNum -> RNum -> RNum :=
+  fun (n : RNum) (m : RNum) (X : Type) (s : X -> X) (z : X) => n X s (m X s z)
+def rMul : RNum -> RNum -> RNum :=
+  fun (n : RNum) (m : RNum) (X : Type) (s : X -> X) (z : X) => n X (m X s) z
+def RIsNum : RNum -> Prop := fun (n : RNum) => forall (P : RNum -> Prop), P rZero ->
+  (forall (m : RNum), P m -> P (rSucc m)) -> P n
+theorem rIsZero : RIsNum rZero
+  by term fun (P : RNum -> Prop) (z : P rZero) (s : forall (m : RNum), P m -> P (rSucc m)) => z
+theorem rIsSucc : forall (n : RNum), RIsNum n -> RIsNum (rSucc n)
+  by term fun (n : RNum) (h : RIsNum n) (P : RNum -> Prop) (z : P rZero)
+    (s : forall (m : RNum), P m -> P (rSucc m)) => s n (h P z s)
+theorem rIsOne : RIsNum rOne by term rIsSucc rZero rIsZero
+theorem rIsTwo : RIsNum rTwo by term rIsSucc rOne rIsOne
+def RLe : RNum -> RNum -> Prop := fun (n : RNum) (m : RNum) =>
+  forall (P : RNum -> Prop), (forall (a : RNum), P a -> P (rSucc a)) -> P n -> P m
+def RLt : RNum -> RNum -> Prop := fun (n : RNum) (m : RNum) => RAnd (RLe n m) (RNot (RLe m n))
+theorem rLeRefl : forall (n : RNum), RLe n n
+  by term fun (n : RNum) (P : RNum -> Prop) (s : forall (a : RNum), P a -> P (rSucc a)) (h : P n) => h
+theorem rLeSucc : forall (n : RNum), RLe n (rSucc n)
+  by term fun (n : RNum) (P : RNum -> Prop) (s : forall (a : RNum), P a -> P (rSucc a)) => s n
+theorem rLeTrans : forall (a : RNum) (b : RNum) (c : RNum), RLe a b -> RLe b c -> RLe a c
+  by term fun (a : RNum) (b : RNum) (c : RNum) (h : RLe a b) (k : RLe b c)
+    (P : RNum -> Prop) (s : forall (n : RNum), P n -> P (rSucc n)) (p : P a) => k P s (h P s p)
+theorem rSuccMono : forall (a : RNum) (b : RNum), RLe a b -> RLe (rSucc a) (rSucc b)
+  by term fun (a : RNum) (b : RNum) (h : RLe a b) (P : RNum -> Prop)
+    (s : forall (n : RNum), P n -> P (rSucc n)) =>
+    h (fun (x : RNum) => P (rSucc x)) (fun (x : RNum) => s (rSucc x))
+theorem rZeroLe : forall (a : RNum), RIsNum a -> RLe rZero a
+  by term fun (a : RNum) (h : RIsNum a) (P : RNum -> Prop)
+    (s : forall (n : RNum), P n -> P (rSucc n)) (p : P rZero) => h P p s
+theorem rAddMono : forall (a : RNum) (b : RNum) (c : RNum), RLe a b -> RLe (rAdd a c) (rAdd b c)
+  by term fun (a : RNum) (b : RNum) (c : RNum) (h : RLe a b) (P : RNum -> Prop)
+    (s : forall (n : RNum), P n -> P (rSucc n)) =>
+    h (fun (x : RNum) => P (rAdd x c)) (fun (x : RNum) => s (rAdd x c))
+theorem rNotLt : forall (a : RNum) (b : RNum), RLe a b -> RNot (RLt b a)
+  by term fun (a : RNum) (b : RNum) (h : RLe a b) (lt : RLt b a) =>
+    rRight (RLe b a) (RNot (RLe a b)) lt h
+theorem rLeLt : forall (a : RNum) (b : RNum) (c : RNum), RLe a b -> RLt b c -> RLt a c
+  by term fun (a : RNum) (b : RNum) (c : RNum) (h : RLe a b) (lt : RLt b c) =>
+    lt (RLt a c) (fun (k : RLe b c) (l : RNot (RLe c b)) =>
+      rPair (RLe a c) (RNot (RLe c a)) (rLeTrans a b c h k)
+        (fun (x : RLe c a) => l (rLeTrans c a b x h)))
+
+# Finite artifacts fold from right to left. An octet is a natural below
+# 256. The payload is not identified with its length, cost or a digest.
+def RBytes : Type1 := forall (X : Type), (RNum -> X -> X) -> X -> X
+def rNil : RBytes := fun (X : Type) (f : RNum -> X -> X) (z : X) => z
+def rCons : RNum -> RBytes -> RBytes :=
+  fun (b : RNum) (bs : RBytes) (X : Type) (f : RNum -> X -> X) (z : X) => f b (bs X f z)
+def rLength : RBytes -> RNum := fun (bs : RBytes) (X : Type) (s : X -> X) (z : X) =>
+  bs X (fun (op : RNum) (x : X) => s x) z
+def rSixteen : RNum := rMul rFour rFour
+def ROctet : RNum -> Prop :=
+  fun (n : RNum) => RAnd (RIsNum n) (RNot (RLe (rMul rSixteen rSixteen) n))
+def RArtifact : RBytes -> Prop := fun (bs : RBytes) =>
+  forall (P : RBytes -> Prop), P rNil ->
+    (forall (b : RNum) (t : RBytes), ROctet b -> P t -> P (rCons b t)) -> P bs
+theorem rArtifactNil : RArtifact rNil
+  by term fun (P : RBytes -> Prop) (e : P rNil)
+    (c : forall (b : RNum) (t : RBytes), ROctet b -> P t -> P (rCons b t)) => e
+theorem rArtifactCons : forall (b : RNum) (t : RBytes), ROctet b -> RArtifact t -> RArtifact (rCons b t)
+  by term fun (b : RNum) (t : RBytes) (hb : ROctet b) (ht : RArtifact t)
+    (P : RBytes -> Prop) (e : P rNil)
+    (c : forall (n : RNum) (x : RBytes), ROctet n -> P x -> P (rCons n x)) => c b t hb (ht P e c)
+
+# Closure proves that concrete and model-derived counts are natural.
+# The extra induction in rIsAdd handles the absence of eta conversion.
+theorem rIsAdd : forall (a : RNum) (b : RNum), RIsNum a -> RIsNum b -> RIsNum (rAdd a b)
+  by term fun (a : RNum) (b : RNum) (ha : RIsNum a) (hb : RIsNum b) =>
+    ha (fun (x : RNum) => RIsNum (rAdd x b))
+      (hb (fun (x : RNum) => RIsNum (rAdd rZero x)) rIsZero
+        (fun (x : RNum) (h : RIsNum (rAdd rZero x)) => rIsSucc (rAdd rZero x) h))
+      (fun (x : RNum) => rIsSucc (rAdd x b))
+theorem rIsMul : forall (a : RNum) (b : RNum), RIsNum a -> RIsNum b -> RIsNum (rMul a b)
+  by term fun (a : RNum) (b : RNum) (ha : RIsNum a) (hb : RIsNum b) =>
+    ha (fun (x : RNum) => RIsNum (rMul x b)) rIsZero
+      (fun (x : RNum) => rIsAdd b (rMul x b) hb)
+
+# Shift three arbitrary propositions left, filling with truth. After at
+# least three shifts the first component is true for every initial triple.
+# Universal quantification makes this test successor-closed even when the
+# induction argument is a function that is not known to be a numeral.
+def RTriple : Type := Prop -> Prop -> Prop -> Prop
+def rShift : RTriple -> RTriple :=
+  fun (p : RTriple) (x : Prop) (y : Prop) (z : Prop) => p y z RTrue
+def RAtLeastThree : RNum -> Prop := fun (n : RNum) => forall (x : Prop) (y : Prop) (z : Prop),
+  n RTriple rShift (fun (a : Prop) (b : Prop) (c : Prop) => a) x y z
+theorem rShiftClosed : forall (n : RNum), RAtLeastThree n -> RAtLeastThree (rSucc n)
+  by term fun (n : RNum) (h : RAtLeastThree n) (x : Prop) (y : Prop) (z : Prop) => h y z RTrue
+theorem rOverTwo : forall (n : RNum), RAtLeastThree n -> RNot (RLe n rTwo)
+  by term fun (n : RNum) (h : RAtLeastThree n) (k : RLe n rTwo) =>
+    k RAtLeastThree rShiftClosed h RFalse RFalse RFalse
+theorem rTwoFits : RNot (RLe (rMul rSixteen rSixteen) rTwo)
+  by term rOverTwo (rMul rSixteen rSixteen) (fun (a : Prop) (b : Prop) (c : Prop) => rTrue)
+theorem rSmallOctet : forall (n : RNum), RIsNum n -> RLe n rTwo -> ROctet n
+  by term fun (n : RNum) (h : RIsNum n) (k : RLe n rTwo) =>
+    rPair (RIsNum n) (RNot (RLe (rMul rSixteen rSixteen) n)) h
+      (fun (l : RLe (rMul rSixteen rSixteen) n) =>
+        rTwoFits (rLeTrans (rMul rSixteen rSixteen) n rTwo l k))
+theorem rOctetZero : ROctet rZero by term rSmallOctet rZero rIsZero (rZeroLe rTwo rIsTwo)
+theorem rOctetOne : ROctet rOne by term rSmallOctet rOne rIsOne (rLeSucc rOne)
+theorem rOctetTwo : ROctet rTwo by term rSmallOctet rTwo rIsTwo (rLeRefl rTwo)

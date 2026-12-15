@@ -1,0 +1,99 @@
+import ReleaseData
+
+# RuntimeMemory.lean. The pre-state flags are propositions (the obligation
+# that the flag holds). The initialized predicate is indexed by address.
+def ROp : Type := Prop -> Prop -> Prop -> Prop
+def rRead : ROp := fun (r : Prop) (w : Prop) (f : Prop) => r
+def rWrite : ROp := fun (r : Prop) (w : Prop) (f : Prop) => w
+def rFree : ROp := fun (r : Prop) (w : Prop) (f : Prop) => f
+def RIsOp : ROp -> Prop :=
+  fun (op : ROp) => forall (P : ROp -> Prop), P rRead -> P rWrite -> P rFree -> P op
+theorem rIsRead : RIsOp rRead
+  by term fun (P : ROp -> Prop) (r : P rRead) (w : P rWrite) (f : P rFree) => r
+theorem rIsWrite : RIsOp rWrite
+  by term fun (P : ROp -> Prop) (r : P rRead) (w : P rWrite) (f : P rFree) => w
+theorem rIsFree : RIsOp rFree
+  by term fun (P : ROp -> Prop) (r : P rRead) (w : P rWrite) (f : P rFree) => f
+
+def REventFields : Type1 :=
+  RNum -> RNum -> RNum -> Prop -> Prop -> Prop -> Prop -> (RNum -> Prop) ->
+    RNum -> RNum -> RNum -> RNum -> ROp -> Prop
+def RAttempt : Type1 := REventFields -> Prop
+def rAttempt : RNum -> RNum -> RNum -> Prop -> Prop -> Prop -> Prop -> (RNum -> Prop) ->
+    RNum -> RNum -> RNum -> RNum -> ROp -> RAttempt :=
+  fun (token : RNum) (base : RNum) (size : RNum) (live : Prop) (readable : Prop)
+    (writable : Prop) (releasable : Prop) (init : RNum -> Prop)
+    (via : RNum) (addr : RNum) (width : RNum) (align : RNum) (op : ROp) (k : REventFields) =>
+    k token base size live readable writable releasable init via addr width align op
+
+# For positive alignment, addr % align = 0 iff addr is a multiple of align.
+def RAligned : RNum -> RNum -> Prop := fun (addr : RNum) (align : RNum) =>
+  RExists RNum (fun (q : RNum) => RAnd (RIsNum q) (REq RNum (rMul q align) addr))
+def RInRange : RNum -> RNum -> RNum -> RNum -> RNum -> Prop :=
+  fun (base : RNum) (size : RNum) (addr : RNum) (width : RNum) (align : RNum) =>
+    forall (P : Prop), (RLt rZero width -> RLt rZero align -> RAligned addr align ->
+      RLe base addr -> RLe (rAdd addr width) (rAdd base size) -> P) -> P
+def RInitialized : (RNum -> Prop) -> RNum -> RNum -> Prop :=
+  fun (init : RNum -> Prop) (addr : RNum) (width : RNum) =>
+    forall (i : RNum), RIsNum i -> RLt i width -> init (rAdd addr i)
+def RAccessOK : ROp -> RNum -> RNum -> RNum -> RNum -> RNum -> Prop -> Prop -> Prop ->
+    (RNum -> Prop) -> Prop :=
+  fun (op : ROp) (base : RNum) (size : RNum) (addr : RNum) (width : RNum) (align : RNum)
+    (readable : Prop) (writable : Prop) (releasable : Prop) (init : RNum -> Prop) =>
+    op (RAnd (RInRange base size addr width align) (RAnd readable (RInitialized init addr width)))
+       (RAnd (RInRange base size addr width align) writable)
+       (RAnd releasable (REq RNum addr base))
+
+# Validity packages the actual event's fields with their evidence. In
+# particular an arbitrary continuation cannot masquerade as a valid event.
+def RValidEvents : RNum -> (RAttempt -> Prop) -> Prop :=
+  fun (limit : RNum) (P : RAttempt -> Prop) =>
+    forall (token : RNum) (base : RNum) (size : RNum) (live : Prop) (readable : Prop)
+      (writable : Prop) (releasable : Prop) (init : RNum -> Prop)
+      (via : RNum) (addr : RNum) (width : RNum) (align : RNum) (op : ROp),
+    RIsNum token -> RIsNum base -> RIsNum size -> RIsNum via -> RIsNum addr ->
+    RIsNum width -> RIsNum align -> RIsOp op ->
+    live -> REq RNum via token -> RLe (rAdd base size) limit ->
+    RAccessOK op base size addr width align readable writable releasable init ->
+    P (rAttempt token base size live readable writable releasable init via addr width align op)
+def RValid : RNum -> RAttempt -> Prop := fun (limit : RNum) (e : RAttempt) =>
+  forall (P : RAttempt -> Prop), RValidEvents limit P -> P e
+theorem rValidIntro : forall (limit : RNum), RValidEvents limit (RValid limit)
+  by term fun (limit : RNum) (token : RNum) (base : RNum) (size : RNum) (live : Prop) (readable : Prop)
+    (writable : Prop) (releasable : Prop) (init : RNum -> Prop)
+    (via : RNum) (addr : RNum) (width : RNum) (align : RNum) (op : ROp)
+    (ht : RIsNum token) (hb : RIsNum base) (hs : RIsNum size) (hv : RIsNum via) (ha : RIsNum addr)
+    (hw : RIsNum width) (hl : RIsNum align) (ho : RIsOp op) (alive : live)
+    (owns : REq RNum via token) (fits : RLe (rAdd base size) limit)
+    (ok : RAccessOK op base size addr width align readable writable releasable init)
+    (P : RAttempt -> Prop) (k : RValidEvents limit P) =>
+    k token base size live readable writable releasable init via addr width align op
+      ht hb hs hv ha hw hl ho alive owns fits ok
+
+# One-cell layout lemmas used for the demo's read and write.
+theorem rOnePositive : RLt rZero rOne
+  by term rPair (RLe rZero rOne) (RNot (RLe rOne rZero)) (rLeSucc rZero)
+    (fun (h : RLe rOne rZero) => h (fun (n : RNum) => n Prop (fun (x : Prop) => RTrue) RFalse)
+      (fun (n : RNum) (p : n Prop (fun (x : Prop) => RTrue) RFalse) => rTrue) rTrue)
+def RBelowOne : RNum -> Prop :=
+  fun (n : RNum) => RAnd (RLe rZero n) (RLt n rOne -> REq RNum n rZero)
+theorem rBelowOne : forall (n : RNum), RIsNum n -> RLt n rOne -> REq RNum n rZero
+  by term fun (n : RNum) (h : RIsNum n) =>
+    rRight (RLe rZero n) (RLt n rOne -> REq RNum n rZero)
+      (h RBelowOne (rPair (RLe rZero rZero) (RLt rZero rOne -> REq RNum rZero rZero)
+          (rLeRefl rZero) (fun (x : RLt rZero rOne) => rRefl RNum rZero))
+        (fun (a : RNum) (ih : RBelowOne a) =>
+          ih (RBelowOne (rSucc a)) (fun (le : RLe rZero a) (small : RLt a rOne -> REq RNum a rZero) =>
+            rPair (RLe rZero (rSucc a)) (RLt (rSucc a) rOne -> REq RNum (rSucc a) rZero)
+              (rLeTrans rZero a (rSucc a) le (rLeSucc a))
+              (fun (lt : RLt (rSucc a) rOne) =>
+                rNotLt rOne (rSucc a) (rSuccMono rZero a le) lt (REq RNum (rSucc a) rZero)))))
+theorem rCellInRange : forall (a : RNum), RIsNum a -> REq RNum (rMul a rOne) a ->
+    RInRange a rOne a rOne rOne
+  by term fun (a : RNum) (ha : RIsNum a) (ea : REq RNum (rMul a rOne) a)
+    (P : Prop) (k : RLt rZero rOne -> RLt rZero rOne -> RAligned a rOne ->
+      RLe a a -> RLe (rAdd a rOne) (rAdd a rOne) -> P) =>
+    k rOnePositive rOnePositive
+      (rWitness RNum (fun (q : RNum) => RAnd (RIsNum q) (REq RNum (rMul q rOne) a)) a
+        (rPair (RIsNum a) (REq RNum (rMul a rOne) a) ha ea))
+      (rLeRefl a) (rLeRefl (rAdd a rOne))
