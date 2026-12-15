@@ -207,6 +207,43 @@ private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold 
     let a := 0x10cf50 + 8*i
     unless word post a == w.m.mem a do throw (IO.userError s!"changed A frame word {i}")
 
+  let gf : Nat → Nat := id
+  let some e := ServicePlatformIntRun.runAt true out gf
+    | throw (IO.userError "B INT refused")
+  let sp := 0x116fc8
+  let k := e.kernel out.cpu
+  unless FormLang.Sys.X86Trap.cpl e.trap == 0 && e.trap.rip == 0x100239 &&
+      8*e.trap.rsp == sp && k.r RSP == sp && BootInterrupt.decision k true do
+    throw (IO.userError "wrong B common entry or decision")
+  for r in BootInterrupt.regs do
+    unless e.trap.gpr r == u.gpr r && k.r r == u.gpr r do
+      throw (IO.userError s!"B INT changed GPR {r}")
+  let fields := [128, 0, u.rip+2, u.cs, u.rflags, 8*u.rsp, u.ss]
+  for v in fields, i in [:7] do
+    unless k.m.mem (sp+8*i) == v do throw (IO.userError s!"wrong B INT word {i}")
+  for a in [0x101000, 0x101008] do
+    unless k.m.mem a == 2 do throw (IO.userError s!"B INT changed ledger at {a}")
+  for i in [:22] do
+    let a := 0x10cf50 + 8*i
+    unless k.m.mem a == w.m.mem a do throw (IO.userError s!"B INT changed A frame word {i}")
+  if cold then return
+  let wrong := { out with cpu := { out.cpu with m := { out.cpu.m with cr3 := 0x103000 } } }
+  if (ServicePlatformIntRun.deliverAt true wrong gf 128 2 post).isSome then
+    throw (IO.userError "B INT accepted A root")
+  -- TSS, gate target, B supervisor PDE (user text uses +8), stub opcode and jump.
+  let deliver := ServicePlatformIntRun.deliverAt true out gf 128 2
+  for a in [0x1010c4, 0x102800, 0x10f000, 0x100229, 0x100231] do
+    if (deliver (fun j => if j == a then post j ^^^ 1 else post j)).isSome then
+      throw (IO.userError s!"B INT accepted mutation at {a}")
+  let poison : BootByteWalk.Bytes := fun a =>
+    if a == sp-1 then 0xa5 else if a == sp+56 then 0x5a else
+    if sp ≤ a ∧ a < sp+56 then 0xcc else post a
+  let some clean := deliver poison | throw (IO.userError "B INT refused poisoned frame")
+  for v in fields, i in [:7] do
+    unless word clean.ram (sp+8*i) == v do throw (IO.userError s!"B INT left stale word {i}")
+  unless clean.ram (sp-1) == 0xa5 && clean.ram (sp+56) == 0x5a do
+    throw (IO.userError "B INT overwrote adjacent sentinel")
+
 open ServicePlatformPeerResume in
 open BootByteWalk (Bytes) in
 open ServicePlatformFirstWrites (put) in
@@ -229,6 +266,8 @@ private def peerControls (w : XSt) (scratch : FormLang.Sys.X86Trap.St)
     throw (IO.userError "B fetched supervisor-only user text")
 
 #print axioms checkPeer
+#print axioms ServicePlatformIntRun.runAt
+#print axioms ServicePlatformIntRun.deliverAt
 #print axioms peerControls
 
 -- Replay CALL through dispatcher RET and reload/TEST in the warm word projection.
@@ -402,6 +441,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
   IO.println "PASS: yield CALL, saved frame, peer dispatch through reload/TEST and rejection controls"
   IO.println "PASS: warm and unmarked B restore, 15 GPRs, translated INT 128, saved A frame and peer controls"
   IO.println "PASS: INT common entry, seven frame words, GPRs, decision, vector, IDT, TSS and nine stub controls"
+  IO.println "PASS: warm and cold B INT, A frame, ledger, B root, TSS, gate, low walk, stub and overwrite controls"
 
 #print axioms checkFirstResume
 
