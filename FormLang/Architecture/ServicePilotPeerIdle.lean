@@ -71,6 +71,13 @@ private theorem completed {b : ByteArray} (ok : ServicePilotRetirement.Checks b)
     out.m.mem 0x113000 = (ServicePilotGuestDecode.leave z).m.mem 0x113000 :=
   terminal ok c h.terminal ptr h.returned
 
+/-- Retirement preserves the peer slot even when execution resumed mid-call. -/
+theorem at_endpoint {b q x z u mem gf out} (ok : ServicePilotRetirement.Checks b)
+    (c : ServicePilotRetirement.Context x) (p : ServicePilotRetirement.Endpoint b q x z)
+    (h : ServicePilotRetirement.Completed b q x z u mem gf out) :
+    out.m.mem 0x113000 = z.m.mem 0x113000 :=
+  completed ok c (p.controller 0x117010 (by decide)) h
+
 private theorem ptr_eq (keep : ∀ a, 0x109000 ≤ a → y.m.mem a = x.m.mem a) :
     suspended y = suspended x := keep 0x117010 (by decide)
 
@@ -103,6 +110,7 @@ theorem initial {es : List Event} {w mid : XSt} {k l : Nat}
     (ServicePilotBootWindow.start ram x w).m.mem 0x113000 = 0 :=
   (off _ _ (by decide)).trans p.reset.tokenB
 
+#print axioms at_endpoint
 #print axioms round
 #print axioms history
 #print axioms initial
