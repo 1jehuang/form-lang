@@ -1,0 +1,97 @@
+import RamInternKey
+
+# base, split, delta stand for 9900, 2750000 and 14010000. Abstract
+# constants keep millions of unary successors out of normalization.
+def RIComposite : Count -> Count -> Count -> Count -> Count -> Prop :=
+  fun (split : Count) (delta : Count) (tag : Count) (child : Count) (bucket : Count) =>
+    forall (P : Count -> Prop),
+      (LtN child split -> P (addN (addN child delta) tag)) ->
+      (LeN split child -> P (addN child k4)) -> P bucket
+
+def RIBucket : Count -> Count -> Count -> Count -> Count -> Count -> Count -> Prop :=
+  fun (base : Count) (split : Count) (delta : Count) (tag : Count) (a : Count) (b : Count) (bucket : Count) =>
+    forall (Z : Prop),
+      (LeN tag k1 -> EqN bucket (addN base tag) -> Z) ->
+      (forall (c : Count), LtN k1 tag -> RIMax b a c -> RIComposite split delta tag c bucket -> Z) -> Z
+
+theorem ri_scalar_bucket : forall (base : Count) (split : Count) (delta : Count) (tag : Count) (a : Count) (b : Count),
+    LeN tag k1 -> RIBucket base split delta tag a b (addN base tag)
+  by term fun (base : Count) (split : Count) (delta : Count) (tag : Count) (a : Count) (b : Count)
+    (small : LeN tag k1) (Z : Prop) (s : LeN tag k1 -> EqN (addN base tag) (addN base tag) -> Z)
+    (p : forall (c : Count), LtN k1 tag -> RIMax b a c -> RIComposite split delta tag c (addN base tag) -> Z) =>
+    s small (nat_refl (addN base tag))
+
+theorem ri_pair_bucket : forall (base : Count) (split : Count) (delta : Count) (tag : Count) (a : Count) (b : Count)
+    (c : Count) (bucket : Count), LtN k1 tag -> RIMax b a c -> RIComposite split delta tag c bucket ->
+    RIBucket base split delta tag a b bucket
+  by term fun (base : Count) (split : Count) (delta : Count) (tag : Count) (a : Count) (b : Count)
+    (c : Count) (bucket : Count) (big : LtN k1 tag) (m : RIMax b a c) (h : RIComposite split delta tag c bucket)
+    (Z : Prop) (s : LeN tag k1 -> EqN bucket (addN base tag) -> Z)
+    (p : forall (i : Count), LtN k1 tag -> RIMax b a i -> RIComposite split delta tag i bucket -> Z) => p c big m h
+
+# Cached variable addresses are only starting points, never hit evidence.
+def RINZ : Count -> Prop := fun (p : Count) => EqN p k0 -> VoidP
+def RIStart : RIHeap -> Count -> Count -> Count -> Count -> Count -> Count -> Prop :=
+  fun (M : RIHeap) (table : Count) (slots : Count) (tag : Count) (a : Count) (bucket : Count) (start : Count) =>
+    forall (P : Count -> Prop),
+      ((EqN tag k1 -> VoidP) -> P (M bucket)) ->
+      (EqN tag k1 -> LeN slots a -> P (M bucket)) ->
+      (EqN tag k1 -> LtN a slots -> EqN (M (addN table a)) k0 -> P (M bucket)) ->
+      (EqN tag k1 -> LtN a slots -> RINZ (M (addN table a)) -> P (M (addN table a))) -> P start
+
+# Positive successful searches only. Cost counts mismatches (next labels),
+# excluding the initial fuel debit in intern. No injectivity of buckets.
+def RIWalkRel : Type2 := Count -> Count -> Count -> Prop
+def RIHere : RIHeap -> Count -> Count -> Count -> RIWalkRel -> Prop :=
+  fun (M : RIHeap) (tag : Count) (a : Count) (b : Count) (P : RIWalkRel) =>
+    forall (p : Count), RINZ p -> RIFields M p tag a b -> P p p k0
+def RIPass : RIHeap -> Count -> Count -> Count -> RIWalkRel -> Prop :=
+  fun (M : RIHeap) (tag : Count) (a : Count) (b : Count) (P : RIWalkRel) =>
+    forall (p : Count) (q : Count) (n : Count), RINZ p -> (RIFields M p tag a b -> VoidP) ->
+      P (riNext M p) q n -> P p q (succN n)
+def RIWalk : RIHeap -> Count -> Count -> Count -> RIWalkRel :=
+  fun (M : RIHeap) (tag : Count) (a : Count) (b : Count) (p : Count) (q : Count) (n : Count) =>
+    forall (P : RIWalkRel), RIHere M tag a b P -> RIPass M tag a b P -> P p q n
+
+theorem ri_here : forall (M : RIHeap) (tag : Count) (a : Count) (b : Count), RIHere M tag a b (RIWalk M tag a b)
+  by term fun (M : RIHeap) (tag : Count) (a : Count) (b : Count) (p : Count) (h : RINZ p)
+    (f : RIFields M p tag a b) (P : RIWalkRel) (d : RIHere M tag a b P) (s : RIPass M tag a b P) => d p h f
+theorem ri_pass : forall (M : RIHeap) (tag : Count) (a : Count) (b : Count), RIPass M tag a b (RIWalk M tag a b)
+  by term fun (M : RIHeap) (tag : Count) (a : Count) (b : Count) (p : Count) (q : Count) (n : Count)
+    (h : RINZ p) (m : RIFields M p tag a b -> VoidP) (w : RIWalk M tag a b (riNext M p) q n)
+    (P : RIWalkRel) (d : RIHere M tag a b P) (s : RIPass M tag a b P) => s p q n h m (w P d s)
+
+# Every reachable non-null candidate is a record with its own correct +5.
+# Membership may include zero and is not indexed by the requested key.
+def RIChain : RIHeap -> (Count -> Prop) -> Prop := fun (M : RIHeap) (D : Count -> Prop) =>
+  forall (p : Count), D p -> RINZ p ->
+    Both (RICalc M (M p) (riA M p) (riB M p) (riFree M p)) (D (riNext M p))
+
+theorem ri_match : forall (M : RIHeap) (p : Count) (tag : Count) (a : Count) (b : Count),
+    RICalc M (M p) (riA M p) (riB M p) (riFree M p) -> RIFields M p tag a b -> RIReady M p tag a b
+  by term fun (M : RIHeap) (p : Count) (tag : Count) (a : Count) (b : Count)
+    (c : RICalc M (M p) (riA M p) (riB M p) (riFree M p)) (h : RIFields M p tag a b) =>
+    both_intro (RIFields M p tag a b) (RICalc M tag a b (riFree M p)) h
+      (h (RICalc M tag a b (riFree M p)) (fun (e : EqN (M p) tag) (x : EqN (riA M p) a) (y : EqN (riB M p) b) =>
+        y (fun (j : Count) => RICalc M tag a j (riFree M p))
+          (x (fun (i : Count) => RICalc M tag i (riB M p) (riFree M p))
+            (e (fun (k : Count) => RICalc M k (riA M p) (riB M p) (riFree M p)) c))))
+
+theorem ri_walk : forall (M : RIHeap) (tag : Count) (a : Count) (b : Count) (start : Count) (q : Count) (n : Count)
+    (D : Count -> Prop), RIChain M D -> D start -> RIWalk M tag a b start q n -> RIReady M q tag a b
+  by term fun (M : RIHeap) (tag : Count) (a : Count) (b : Count) (start : Count) (q : Count) (n : Count)
+    (D : Count -> Prop) (chain : RIChain M D) (d : D start) (walk : RIWalk M tag a b start q n) =>
+    walk (fun (i : Count) (j : Count) (m : Count) => D i -> RIReady M j tag a b)
+      (fun (p : Count) (h : RINZ p) (f : RIFields M p tag a b) (dp : D p) =>
+        ri_match M p tag a b (both_left (RICalc M (M p) (riA M p) (riB M p) (riFree M p))
+          (D (riNext M p)) (chain p dp h)) f)
+      (fun (p : Count) (j : Count) (m : Count) (h : RINZ p) (miss : RIFields M p tag a b -> VoidP)
+        (ih : D (riNext M p) -> RIReady M j tag a b) (dp : D p) =>
+        ih (both_right (RICalc M (M p) (riA M p) (riB M p) (riFree M p)) (D (riNext M p)) (chain p dp h))) d
+
+theorem ri_hit : forall (M : RIHeap) (tag : Count) (a : Count) (b : Count) (start : Count) (q : Count) (n : Count)
+    (D : Count -> Prop) (t : KT), RIChain M D -> D start -> RIWalk M tag a b start q n ->
+    RIKey M tag a b t -> RIRep M q t
+  by term fun (M : RIHeap) (tag : Count) (a : Count) (b : Count) (start : Count) (q : Count) (n : Count)
+    (D : Count -> Prop) (t : KT) (chain : RIChain M D) (d : D start) (w : RIWalk M tag a b start q n)
+    (key : RIKey M tag a b t) => ri_decode M q tag a b t key (ri_walk M tag a b start q n D chain d w)
