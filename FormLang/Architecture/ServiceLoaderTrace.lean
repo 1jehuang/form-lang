@@ -221,11 +221,11 @@ theorem recode {m : ByteArray} (hm : PairedImage.accept m = true) (hb : PairedIm
     refine ⟨?_,h.entry,h.live,h.handled,h.bypass,h.path,h.selected,h.branch,?_,
       h.published,h.peer,h.own,h.ready⟩
     · exact (ServicePlatformGate.invoke hm hb .yield true _ i _ gf).trans h.invoke
-    · rw [h.selected]; exact ServicePlatformGate.resume hm hb roots _
+    · rw [h.selected]; exact ServicePlatformGate.resume hm roots _
   obtain ⟨_,text,u,x,y,z,v,x',y',z',w,r,runA,initA,fetchA,a,runB,initB,fetchB,d,
     postA,pc,priv,user,mem,postB,rest⟩ := e
   have run := ServicePlatformGate.restore hm hb
-  refine ⟨ServicePlatformGate.launch hm hb roots,text,u,x,y,z,v,x',y',z',w,r,
+  refine ⟨ServicePlatformGate.launch hm roots,text,u,x,y,z,v,x',y',z',w,r,
     (run _).trans runA,initA,fetchA,step a,(run _).trans runB,initB,?_,step d,
     (run _).trans postA,pc,priv,user,mem,(run _).trans postB,rest⟩
   rw [shim]; exact fetchB

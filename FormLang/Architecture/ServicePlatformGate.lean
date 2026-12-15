@@ -19,18 +19,16 @@ theorem restore (hm : PairedImage.accept m = true) (hb : PairedImage.accept b = 
   rw [PairedImage.restore_site hm, PairedImage.restore_site hb]
 
 -- Only the executing image needs certification here. The staged plan reads just CR3.
-theorem resume (hm : PairedImage.accept m = true) (hb : PairedImage.accept b = true)
+theorem resume (hm : PairedImage.accept m = true)
     (roots : ∀ t, Sys.KBootPages.jobCR3 m t = Sys.KBootPages.jobCR3 b t) (i : Bool) :
     BootTSS.resumeAt m (BootPair.token i) = some (BootTSS.planned b i) := by
-  have _ := hb
   rw [BootTSS.selected hm]
   unfold BootTSS.planned
   rw [roots]
 
-theorem launch (hm : PairedImage.accept m = true) (hb : PairedImage.accept b = true)
+theorem launch (hm : PairedImage.accept m = true)
     (roots : ∀ t, Sys.KBootPages.jobCR3 m t = Sys.KBootPages.jobCR3 b t) :
     BootTSS.launch m = some (BootTSS.planned b false) := by
-  have _ := hb
   rw [BootTSS.launched hm]
   unfold BootTSS.planned
   rw [roots]
