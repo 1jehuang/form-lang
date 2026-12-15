@@ -39,6 +39,10 @@ def main(tmp):
     run(sample.replace('preserved', 'double'), 'duplicate theorem')
     run(sample + 'F', 'expected Sys program')
     run((ROOT/'examples/ledger.form').read_text())
+    run('F\ntheorem cycle : A by logic use cycle; exact 1', 'earlier logical theorem')
+    run('F\ntheorem bad : A by logic exact 1\ntheorem next : A by logic use bad; exact 1',
+        'bad failed')
+    run(sample + 'theorem wrong : A by logic use double; exact 1', 'earlier logical theorem')
     run(sample + 'theorem identity : (A -> B) -> A -> B by logic intro; exact 1')
     for claim in (
         'A -> B by logic intro; exact 1',
@@ -51,6 +55,9 @@ def main(tmp):
         '(A -> B) -> B by logic intro; cases 1; exact 3',
         'A & B by logic intro; exact 1',
         'A -> A by logic split; exact 1',
+        '(A -> B) -> C -> B by logic intro; intro; mp 1 2; exact 3',
+        '(A & B) -> A -> B by logic intro; intro; mp 1 2; exact 3',
+        '(A -> B) -> B by logic intro; mp 1 0; exact 2',
     ):
         run('F\ntheorem invalid : ' + claim, 'invalid failed')
     run('F\ntheorem bad : (A -> A by logic intro; exact 1', 'closing parenthesis')

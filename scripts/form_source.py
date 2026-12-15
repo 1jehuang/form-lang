@@ -13,7 +13,7 @@ def parse(data):
     # Transport the pinned bootstrap sources byte-for-byte.
     if re.fullmatch(rb'[SIWALPMRTF0-9\s]+', data) and data.strip():
         return data, {}
-    body, claims = [], {}
+    body, claims, proved = [], {}, {}
     for line in data.splitlines():
         line = line.partition(b'#')[0].strip()
         if not line:
@@ -26,7 +26,21 @@ def parse(data):
             name, statement, proof = logic.groups()
             if name in claims:
                 raise ValueError('duplicate theorem name')
-            claims[name] = logical_frame(statement, proof)
+            # Discharge imports as explicit implication premises. Earlier
+            # obligations must all succeed before the artifact is published.
+            dependencies = []
+            while proof.startswith(b'use '):
+                command, sep, proof = proof.partition(b';')
+                dependency = command[4:].strip()
+                if not sep or dependency not in proved:
+                    raise ValueError('use requires an earlier logical theorem')
+                dependencies.append(proved[dependency])
+                proof = proof.strip()
+            if sum(map(len, dependencies)) + len(statement) > 131072:
+                raise ValueError('excessive logical imports')
+            prefix = b''.join(b'(' + dep + b') -> ' for dep in dependencies)
+            claims[name] = logical_frame(prefix + statement, b'intro;'*len(dependencies) + proof)
+            proved[name] = statement
             continue
         match = re.fullmatch(rb'theorem\s+(\w+)\s*:\s*out([0-9]+)\s*=\s*(.+?)\s+by\s+affine', line)
         if not match:
@@ -69,25 +83,23 @@ def frames(image, claims):
 
 def logical_frame(statement, proof):
     """Intern syntax only. The guest derives all goals and checks all scopes."""
-    ops = {b'intro': 0, b'split': 1, b'exact': 2, b'apply': 3, b'cases': 4}
+    ops = {b'intro': 0, b'split': 1, b'exact': 2, b'apply': 3, b'cases': 4, b'mp': 5}
     steps = []
     for command in proof.split(b';'):
         parts = command.split()
         if not parts or parts[0] not in ops or len(steps) >= 8192:
             raise ValueError('invalid or excessive logic tactics')
         op = ops[parts[0]]
-        if op < 2 and len(parts) == 1:
-            index = 0
-        elif op >= 2 and len(parts) == 2 and parts[1].isdigit() and len(parts[1]) <= 5:
-            index = int(parts[1])
-        else:
+        arity = 0 if op < 2 else 2 if op == 5 else 1
+        args = parts[1:]
+        if len(args) != arity or any(not a.isdigit() or len(a) > 5 for a in args):
             raise ValueError('invalid tactic arguments')
-        steps.append((op, index))
+        steps.append((op, *map(int, args), *([0]*(2-arity))))
 
     tokens = iter(re.findall(rb'->|[A-Za-z_]\w*|\S', statement))
     look = next(tokens, None)
     nodes, addresses = [], {}
-    base = 524288 + 2 + 2*len(steps)
+    base = 524288 + 2 + 3*len(steps)
 
     def intern(key, record):
         if key not in addresses:
@@ -123,5 +135,5 @@ def logical_frame(statement, proof):
     if look is not None:
         raise ValueError('trailing formula tokens')
     return (struct.pack('<2Q', len(steps), root)
-            + b''.join(struct.pack('<2Q', *s) for s in steps)
+            + b''.join(struct.pack('<3Q', *s) for s in steps)
             + b''.join(struct.pack('<3Q', *n) for n in nodes))

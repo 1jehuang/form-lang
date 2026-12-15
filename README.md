@@ -146,7 +146,12 @@ Use `intro` to assume the premise of an implication. Hypotheses are numbered
 from 1 in introduction order. `cases N` appends the two parts of hypothesis N
 to the context. `split` proves a conjunction left first, with separate scopes.
 `exact N` closes a matching goal. `apply N` uses an implication whose conclusion
-matches the goal and leaves its premise to prove. All goals must be closed
+matches the goal and leaves its premise to prove. `mp N M` derives and appends
+the conclusion of implication N from a matching hypothesis M. Start a proof
+with `use NAME;` to introduce an earlier logical theorem as a hypothesis.
+Imports are ordered, with no forward references or cycles. The host prefixes
+the earlier statement as an implication premise and inserts `intro`. Both
+the imported proof and its consumer must pass the checker. All goals must be closed
 with no extra steps. Each proof is limited to 8192 steps and formula parsing
 to 128 nested levels.
 
