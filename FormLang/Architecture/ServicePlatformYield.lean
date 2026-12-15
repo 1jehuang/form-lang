@@ -34,6 +34,8 @@ structure Selected (ram : Bytes) (x : XSt) (scratch : St) (gf : Nat → Nat)
     (retire : BootInterrupt.Hook) (p : ServiceRun.Pair staged B lsr)
     (o : Output) (e : Event) (w : XSt) : Prop where
   delivered : Delivered ram x scratch gf retire p o e
+  initial : ServiceStart.Initial false o.user
+  root : word e.ram 0x109008 = 0x103000
   text : ServicePlatformYieldText.Text e.ram
   live : Dispatched o e w
   result : advance o gf = some w
@@ -51,7 +53,7 @@ theorem select (h : ServicePlatform.Handoff initial ram)
   have s := ServicePlatformYieldState.state h (start.connected h).1.returned.frame ret same d
   obtain ⟨w,r⟩ := ServicePlatformYieldDispatch.dispatch s
   obtain ⟨words,paid⟩ := ServicePlatformYieldPaid.paid d r.outside
-  refine ⟨w,d,s.live.text,r,?_,words,paid,ServicePlatformYieldAgreement.agree d r⟩
+  refine ⟨w,d,ret.first,s.root,s.live.text,r,?_,words,paid,ServicePlatformYieldAgreement.agree d r⟩
   simp only [advance,d.run,Option.bind_eq_bind,Option.bind_some,ServicePlatformYieldDispatch.run,r.executed]
 
 theorem first (h : ServicePlatform.Handoff initial ram)

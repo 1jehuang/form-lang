@@ -13,7 +13,8 @@ open ServicePlatformFirstFrame (observed)
 open ServicePlatformFirstData (replace)
 open ServicePlatformFirstGDT (Allowed)
 open ServicePlatformPeerEffect ServicePlatformPeerSwitch ServicePlatformPeerSetup
-open ServicePlatformPeerResume (restore run)
+open ServicePlatformPeerResume (restoreAt runAt run)
+open ServiceHandoff (jobId)
 open ServicePlatformInitBytes (byte)
 open ServicePlatformIntRun (Event)
 open ServicePlatformYieldAgreement (Compared)
@@ -23,21 +24,20 @@ open ServiceStart (Initial afterInt)
 
 variable {initial ram m n : Bytes} {x y w : XSt} {u scratch : St} {o : Output} {e : Event}
 
-private theorem restored
-    (read : pull .b 0x10035c 39 m PairedImage.restoreBytes = some (PairedImage.restoreBytes,n))
+theorem restored_at (i : Bool)
+    (read : pull (jobId i) 0x10035c 39 m PairedImage.restoreBytes = some (PairedImage.restoreBytes,n))
     (exec : BootRestore.executeCode PairedImage.restoreBytes
-      (BootRestore.view (replace y n) true scratch) = some u) (ok : Allowed n u) :
-    restore y m scratch = some ⟨replace y n,n,observed n u⟩ := by
+      (BootRestore.view (replace y n) i scratch) = some u) (ok : Allowed n u) :
+    restoreAt i y m scratch = some ⟨replace y n,n,observed n u⟩ := by
   have check : ServicePlatformFirstResume.check n u = true := by
     simp only [ServicePlatformFirstResume.check,ok.gdtr,ok.check,beq_self_eq_true,Bool.and_self]
-  simp only [restore,ServicePlatformYieldRead.exact_block,read,Option.bind_eq_bind,
-    Option.bind_some,exec,check,guard,↓reduceIte,pure]
-  rfl
+  cases i <;> simp only [restoreAt,ServicePlatformYieldRead.exact_block,read,Option.bind_eq_bind,
+    Option.bind_some,exec,check,guard,↓reduceIte,pure,observed]
 
-private theorem result {q : Output} (a : Setup ram w)
-    (ret : restore (prepared w) (armed (published (byte w))) scratch = some q) :
-    run w scratch = some q := by
-  simp only [run,a.start,Option.bind_eq_bind,Option.bind_some,a.stack,ret]
+theorem result_at (i : Bool) {q : Output} (a : Setup ram w i)
+    (ret : restoreAt i (preparedAt i w) (armedAt i (publishedAt i (byte w))) scratch = some q) :
+    runAt i w scratch = some q := by
+  simp only [runAt,a.start,Option.bind_eq_bind,Option.bind_some,a.stack,ret]
 
 private theorem shim (h : ServicePlatform.Handoff initial ram) (pad : Bytes)
     (l : ServicePlatformPeerData.Kept m ram) :
@@ -50,7 +50,7 @@ private theorem shim (h : ServicePlatform.Handoff initial ram) (pad : Bytes)
 private theorem initial_view (h : Initial true u) (n : Bytes) : Initial true (observed n u) :=
   ⟨h.regs,h.pc,h.cs,h.flags,h.sp,h.ss,h.user⟩
 
-private theorem allowed_view (h : Allowed n u) : Allowed n (observed n u) :=
+theorem allowed_view (h : Allowed n u) : Allowed n (observed n u) :=
   ⟨h.gdtr,h.data,h.code,h.check,h.outcome⟩
 
 private theorem top_view (h : word n 0x1010c4 = 0x117000) (u : St) :
@@ -112,12 +112,15 @@ theorem enter (h : ServicePlatform.Handoff initial ram)
   have event := ServicePlatformPeerFrame.invoke same tss tail.2.2.2.1.invoke
   let n := finalRam (byte w)
   have seen : Guest.Shim.fetch (ServiceLoader.block n 0x200000 80) u.rip = some (.int 128,2) := by
-    rw [shim h pad a.live.kept, init.pc, ← tail.2.1.pc]
+    rw [shim (m := n) h pad a.live.kept, init.pc, ← tail.2.1.pc]
     exact tail.2.2.1
   refine ⟨⟨replace (prepared w) n,n,observed n u⟩,?_,?_⟩
-  · exact ⟨result a (restored a.code exec gd),a.switched.replace n,rfl,rfl,current,tss,
+  · exact ⟨result_at true a (restored_at true a.code exec gd),a.switched.replace n,rfl,rfl,current,tss,
       top_view tss u,allowed_view gd,initial_view init n,seen,a.live.tables⟩
   · exact ⟨irq,y,z,v,x',y',z',w',r,inv,m,path,tail,cmp,congrArg (observed n) same,event⟩
 
+#print axioms restored_at
+#print axioms result_at
+#print axioms allowed_view
 #print axioms enter
 end FormLang.Architecture.ServicePlatformPeerEntry
