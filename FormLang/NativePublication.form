@@ -1,95 +1,4 @@
-import NativeArtifact
-
-# Low digit plus radix times the remaining digits. All Count arithmetic
-# is unbounded. Use a symbolic radix, fixed to 256 at the port below.
-def hJoin : Count -> Count -> Count -> Count := fun (r : Count) (lo : Count) (hi : Count) =>
-  addN lo (hMul hi r)
-def hW2 : Count -> Count := fun (r : Count) => hMul r r
-def hW3 : Count -> Count := fun (r : Count) => hMul (hW2 r) r
-def hW32 : Count -> Count := fun (r : Count) => hMul (hW3 r) r
-def hW64 : Count -> Count := fun (r : Count) => hMul (hW32 r) (hW32 r)
-theorem hIs32 : forall (r : Count), IsCount r -> IsCount (hW32 r)
-  by term fun (r : Count) (hr : IsCount r) =>
-    hIsMul (hW3 r) r (hIsMul (hW2 r) r (hIsMul r r hr hr) hr) hr
-
-theorem hMulMono : forall (k : Count) (a : Count) (b : Count), IsCount k -> IsCount a -> LeN a b ->
-    LeN (hMul a k) (hMul b k)
-  by term fun (k : Count) (a : Count) (b : Count) (hk : IsCount k) (ha : IsCount a) (le : LeN a b) =>
-    both_right (IsCount b) (LeN (hMul a k) (hMul b k))
-      (le (fun (n : Count) => Both (IsCount n) (LeN (hMul a k) (hMul n k)))
-        (both_intro (IsCount a) (LeN (hMul a k) (hMul a k)) ha (nat_le_refl (hMul a k)))
-        (fun (n : Count) (p : Both (IsCount n) (LeN (hMul a k) (hMul n k))) =>
-          p (Both (IsCount (succN n)) (LeN (hMul a k) (hMul (succN n) k)))
-            (fun (hn : IsCount n) (l : LeN (hMul a k) (hMul n k)) =>
-              both_intro (IsCount (succN n)) (LeN (hMul a k) (hMul (succN n) k)) (is_succ n hn)
-                (nat_le_trans (hMul a k) (hMul n k) (hMul (succN n) k) l
-                  (nat_le_add_left k (hMul n k) hk (hIsMul n k hn hk))))))
-
-# Composing a low digit and a high block is itself strictly bounded.
-theorem hJoinBound : forall (r : Count) (cap : Count) (lo : Count) (hi : Count),
-    IsCount r -> HByte r lo -> HByte cap hi -> HByte (hMul cap r) (hJoin r lo hi)
-  by term fun (r : Count) (cap : Count) (lo : Count) (hi : Count) (hr : IsCount r)
-    (l : HByte r lo) (h : HByte cap hi) =>
-    l (HByte (hMul cap r) (hJoin r lo hi)) (fun (hl : IsCount lo) (lb : LtN lo r) =>
-      h (HByte (hMul cap r) (hJoin r lo hi)) (fun (hh : IsCount hi) (hb : LtN hi cap) =>
-        both_intro (IsCount (hJoin r lo hi)) (LtN (hJoin r lo hi) (hMul cap r))
-          (is_add lo (hMul hi r) hl (hIsMul hi r hh hr))
-          (nat_le_trans (succN (hJoin r lo hi)) (hMul (succN hi) r) (hMul cap r)
-            (nat_add_le_add_right (succN lo) r (hMul hi r) lb)
-            (hMulMono r (succN hi) cap hr (is_succ hi hh) hb))))
-
-# A nonzero high part puts the value at or above the narrowing limit.
-theorem hHighZero : forall (r : Count) (lo : Count) (hi : Count), IsCount r -> IsCount lo -> IsCount hi ->
-    LtN (hJoin r lo hi) r -> EqN hi zeroN
-  by term fun (r : Count) (lo : Count) (hi : Count) (hr : IsCount r) (hl : IsCount lo) (hh : IsCount hi) =>
-    count_ind (fun (k : Count) => LtN (hJoin r lo k) r -> EqN k zeroN)
-      (fun (lt : LtN (hJoin r lo zeroN) r) => nat_refl zeroN)
-      (fun (k : Count) (hk : IsCount k) (ih : LtN (hJoin r lo k) r -> EqN k zeroN)
-        (lt : LtN (hJoin r lo (succN k)) r) =>
-        nat_not_lt_of_ge r (hJoin r lo (succN k)) hr
-          (nat_le_trans r (hMul (succN k) r) (hJoin r lo (succN k))
-            (nat_le_add_right r (hMul k r) hr (hIsMul k r hk hr))
-            (nat_le_add_left lo (hMul (succN k) r) hl (hIsMul (succN k) r (is_succ k hk) hr)))
-          lt (EqN (succN k) zeroN)) hi hh
-theorem hNoLoss : forall (r : Count) (lo : Count) (hi : Count), IsCount r -> IsCount lo -> IsCount hi ->
-    LtN (hJoin r lo hi) r -> EqN (hJoin r lo hi) lo
-  by term fun (r : Count) (lo : Count) (hi : Count) (hr : IsCount r) (hl : IsCount lo) (hh : IsCount hi)
-    (lt : LtN (hJoin r lo hi) r) =>
-    nat_symm hi zeroN (hHighZero r lo hi hr hl hh lt) (fun (k : Count) => EqN (hJoin r lo k) lo)
-      (nat_add_zero lo hl)
-
-# Four actual bytes, in little-endian order. HQuad is the graph of
-# decoding exactly four octets, not an assumption about an opaque packer.
-def hFour : Count -> Count -> Count -> Count -> HBytes :=
-  fun (a : Count) (b : Count) (c : Count) (d : Count) => hCons a (hCons b (hCons c (hCons d hNil)))
-def hV4 : Count -> Count -> Count -> Count -> Count -> Count :=
-  fun (r : Count) (a : Count) (b : Count) (c : Count) (d : Count) => hJoin r a (hJoin r b (hJoin r c d))
-def HQuad : Count -> HBytes -> Count -> Prop := fun (r : Count) (bs : HBytes) (w : Count) =>
-  forall (P : HBytes -> Count -> Prop),
-    (forall (a : Count) (b : Count) (c : Count) (d : Count),
-      HByte r a -> HByte r b -> HByte r c -> HByte r d -> P (hFour a b c d) (hV4 r a b c d)) -> P bs w
-theorem hQuadBound : forall (r : Count) (bs : HBytes) (w : Count), IsCount r -> HQuad r bs w -> HByte (hW32 r) w
-  by term fun (r : Count) (bs : HBytes) (w : Count) (hr : IsCount r) (q : HQuad r bs w) =>
-    q (fun (t : HBytes) (v : Count) => HByte (hW32 r) v)
-      (fun (a : Count) (b : Count) (c : Count) (d : Count)
-        (ha : HByte r a) (hb : HByte r b) (hc : HByte r c) (hd : HByte r d) =>
-        hJoinBound r (hW3 r) a (hJoin r b (hJoin r c d)) hr ha
-          (hJoinBound r (hW2 r) b (hJoin r c d) hr hb (hJoinBound r r c d hr hc hd)))
-theorem hQuadLen : forall (r : Count) (bs : HBytes) (w : Count) (t : HBytes), HQuad r bs w ->
-    EqN (hLen (hCat bs t)) (addN h4 (hLen t))
-  by term fun (r : Count) (bs : HBytes) (w : Count) (t : HBytes) (q : HQuad r bs w) =>
-    q (fun (u : HBytes) (v : Count) => EqN (hLen (hCat u t)) (addN h4 (hLen t)))
-      (fun (a : Count) (b : Count) (c : Count) (d : Count)
-        (ha : HByte r a) (hb : HByte r b) (hc : HByte r c) (hd : HByte r d) => nat_refl (addN h4 (hLen t)))
-theorem hQuadPush : forall (r : Count) (bs : HBytes) (w : Count) (t : HBytes),
-    HQuad r bs w -> HArtifact r t -> HArtifact r (hCat bs t)
-  by term fun (r : Count) (bs : HBytes) (w : Count) (t : HBytes) (q : HQuad r bs w) (ht : HArtifact r t) =>
-    q (fun (u : HBytes) (v : Count) => HArtifact r (hCat u t))
-      (fun (a : Count) (b : Count) (c : Count) (d : Count)
-        (ha : HByte r a) (hb : HByte r b) (hc : HByte r c) (hd : HByte r d) =>
-        hPush (HByte r) a (hCons b (hCons c (hCons d t))) ha
-          (hPush (HByte r) b (hCons c (hCons d t)) hb
-            (hPush (HByte r) c (hCons d t) hc (hPush (HByte r) d t hd ht))))
+import NativeFileProtocol
 
 # Consume whole pairs of quads, including the shell. ws is the sequence
 # of *full* decoded unsigned cells. low is the provisional low-byte image,
@@ -135,18 +44,6 @@ theorem hOutputBytes : forall (r : Count) (ws : HBytes) (dump : HBytes) (low : H
       (fun (l : HBytes) (h : HBytes) (x : Count) (y : Count) (v : HBytes) (d : HBytes) (b : HBytes)
         (ql : HQuad r l x) (qh : HQuad r h y) => hQuadPush r l x b ql)
 
-# Independent read32 graph: the output consumes four bytes for *each*
-# entire input value. HPack32 cannot itself discard high bits.
-def HPack32 : Count -> HBytes -> HBytes -> Prop := fun (r : Count) (ws : HBytes) (bs : HBytes) =>
-  forall (P : HBytes -> HBytes -> Prop), P hNil hNil ->
-    (forall (l : HBytes) (x : Count) (v : HBytes) (b : HBytes), HQuad r l x -> P v b ->
-      P (hCons x v) (hCat l b)) -> P ws bs
-theorem hPackStep : forall (r : Count) (l : HBytes) (x : Count) (v : HBytes) (b : HBytes),
-    HQuad r l x -> HPack32 r v b -> HPack32 r (hCons x v) (hCat l b)
-  by term fun (r : Count) (l : HBytes) (x : Count) (v : HBytes) (b : HBytes)
-    (q : HQuad r l x) (h : HPack32 r v b) (P : HBytes -> HBytes -> Prop) (z : P hNil hNil)
-    (s : forall (d : HBytes) (w : Count) (t : HBytes) (u : HBytes), HQuad r d w -> P t u ->
-      P (hCons w t) (hCat d u)) => s l x v b q (h P z s)
 def HNarrow : Count -> HBytes -> Prop := fun (r : Count) => hEvery (fun (w : Count) => LtN w (hW32 r))
 theorem hPackFits : forall (r : Count) (ws : HBytes) (bs : HBytes),
     IsCount r -> HPack32 r ws bs -> HNarrow r ws
@@ -177,15 +74,6 @@ theorem hNarrowExact : forall (r : Count) (ws : HBytes) (dump : HBytes) (low : H
   by term fun (r : Count) (ws : HBytes) (dump : HBytes) (low : HBytes) (hr : IsCount r) (u : HChunks r ws dump low) =>
     hIff (HNarrow r ws) (HPack32 r ws low) (hPackChecked r ws dump low hr u) (hPackFits r ws low hr)
 
-# Adapter constants as products in radix 256. Form base 0x200000, ELF
-# base 0x500000, shell 0x1400, code capacity 0xec000 / 4 = 59 * 4096.
-def hFormBase : Count -> Count := fun (r : Count) => hMul r (hMul r (hMul h2 h16))
-def hElfBase : Count -> Count := fun (r : Count) => hMul r (hMul r (hMul (succN h4) h16))
-def hShell : Count -> Count := fun (r : Count) => hMul r (addN h16 h4)
-def h59 : Count := addN (hMul (succN h2) h16) (addN h8 (succN h2))
-def hWordLimit : Count -> Count := fun (r : Count) => addN (hShell r) (hMul h59 (hMul r h16))
-theorem hRadix : forall (r : Count), EqN r h256 -> IsCount r
-  by term fun (r : Count) (e : EqN r h256) => nat_symm r h256 e IsCount hIs256
 theorem hIsFormBase : forall (r : Count), IsCount r -> IsCount (hFormBase r)
   by term fun (r : Count) (hr : IsCount r) =>
     hIsMul r (hMul r (hMul h2 h16)) hr (hIsMul r (hMul h2 h16) hr (hStep32 zeroN is_zero))
@@ -228,11 +116,6 @@ theorem hFormExact : forall (r : Count) (size : Count) (stop : Count), IsCount r
             (nat_symm stop (addN (hMul q h4) (hFormBase r)) e (LeN (hFormBase r))
               (nat_le_add_left (hMul q h4) (hFormBase r) (hIsMul q h4 hq hIs4) (hIsFormBase r hr)))
             e (hMulMono h4 q size hIs4 hq hi) (nat_refl (hMul q h4))))
-
-# n is the number of complete dumped cells, not the payload size. The
-# strict lower bound rejects an empty payload. The upper bound is inclusive.
-def HElfOK : Count -> Count -> Count -> Prop := fun (r : Count) (stop : Count) (n : Count) =>
-  forall (Z : Prop), (EqN stop (addN n (hElfBase r)) -> LtN (hShell r) n -> LeN n (hWordLimit r) -> Z) -> Z
 
 def HExtract : Count -> Count -> Count -> Count -> HBytes -> HBytes -> HBytes -> Prop :=
   fun (r : Count) (size : Count) (fc : Count) (ec : Count) (ws : HBytes) (dump : HBytes) (low : HBytes) =>
@@ -322,3 +205,21 @@ theorem hFinishExact : forall (r : Count) (size : Count) (fc : Count) (ec : Coun
         (fun (f : HFormOK r size fc) (e : HElfOK r ec (hLen ws)) (u : HChunks r ws dump low) (p : HPack32 r ws low)
           (hw : HUnsigned r ws) (hb : HArtifact r low) (d : EqN (hLen dump) (hMul (hLen ws) h8))
           (l : EqN (hLen low) (hMul (hLen ws) h4)) => l))
+
+# Instantiate the generic descriptor bridge with the concrete extractor.
+theorem hRunRefines : forall (r : Count) (size : Count) (fc : Count) (ec : Count) (ws : HBytes) (dump : HBytes)
+    (low : HBytes) (transport : Prop) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop),
+    HRecorded m -> forall (prior : HFile) (ok : Bool) (out : HFile),
+    HIff (HEffect (HRun (HExtract r size fc ec ws dump low) transport low m w cap tmp rename) prior tmp ok out)
+      (HEffect (HGuard (HExtract r size fc ec ws dump low) low (hMul (hLen ws) h4)
+        (Both transport (HStage m w cap tmp (hMul (hLen ws) h4))) tmp rename) prior tmp ok out)
+  by term fun (r : Count) (size : Count) (fc : Count) (ec : Count) (ws : HBytes) (dump : HBytes)
+    (low : HBytes) (transport : Prop) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop)
+    (hm : HRecorded m) (prior : HFile) (ok : Bool) (out : HFile) =>
+    hRunBridge r (HExtract r size fc ec ws dump low) transport low (hMul (hLen ws) h4) m w cap tmp rename
+      (fun (a : HExtract r size fc ec ws dump low) => a (HArtifact r low)
+        (fun (f : HFormCheck r size fc) (e : HElfOK r ec (hLen ws)) (u : HChunks r ws dump low) (t : HNarrow r ws) =>
+          hOutputBytes r ws dump low u)) hm prior ok out
+      (fun (a : HExtract r size fc ec ws dump low) => a (EqN (hLen low) (hMul (hLen ws) h4))
+        (fun (f : HFormCheck r size fc) (e : HElfOK r ec (hLen ws)) (u : HChunks r ws dump low) (t : HNarrow r ws) =>
+          hOutputLength r ws dump low u))
