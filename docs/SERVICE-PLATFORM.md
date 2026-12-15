@@ -373,6 +373,15 @@ or one continuous instruction trace through reset, firmware and interrupts.
    delivery, yields, switching, guests and HLT. This is still a warm word
    model with linked handler snapshots, not a continuous physical execution.
 
+   [SwitchChain.safe](../FormLang/Architecture/ServicePlatformSwitchChain.lean)
+   connects the same accepted run to the initial 30-instruction return and
+   three 28-instruction peer returns, each including the 22-step restore.
+   The first two peer inputs are the results of the two 80-instruction
+   voluntary handlers. The last is A's paid dispatch. Adding these six
+   segments gives `27132 + 3*j`, at least 27,489. This still excludes boot
+   through the launch RET, delivery, guest instructions and HLT. Instruction
+   windows use fresh supervisor gathers, not a hardware fetch-order model.
+
    [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
    reindexes the supervisor tables in `[0x103000,0x106000)` because the
    model's walker uses entry indices rather than byte offsets. It performs
@@ -457,7 +466,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 18:59 UTC development check passed 1,975 SERVICE proof
+The December 15, 2026 19:46 UTC development check passed 2,065 SERVICE proof
 roots, 9,476 pilot declarations across 246 modules and 6,604 resident
 declarations across 123 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
@@ -469,7 +478,10 @@ branch and changing the live entry opcode blocked the first step. The
 byte-table representation with marks on both low chains at the returned state.
 It did not replay every walk of the 782 steps. From either warm root it
 observed both saved bytes, rejected 18 restore mutations in total and accepted
-changes to overwritten or skipped slots. The translated fetch saw INT 128 and
+changes to overwritten or skipped slots. The switch checks covered exact
+restore fuel and rejected neighboring lengths and mutated setup instructions.
+Both 80-step voluntary handlers fed their executed states into peer restore.
+The translated fetch saw INT 128 and
 four accessed bits. It failed at CPL 0, with a missing PDE, and with a
 supervisor-only or non-executable PTE. Changing the second instruction byte
 to 0x81 yielded INT 129, which the first-yield path refused. From both roots
@@ -509,7 +521,7 @@ The final OUT was observed after 218 or 263 DONE steps with 119 or 238
 cumulative reads. On the cold, always-ready pair, the two paid handlers
 and DONE took 13,498 + 13,499 + 218 = 27,215 modeled instructions. Both
 rows read back as `[257,0,1,0,0,0,0]`. The production Lean build completed
-2,004 jobs.
+2,100 jobs.
 The separate TCG pilot
 matched four complete and six refused UART captures, including 385 output
 mutation controls. This check did not repeat the paired KVM run or qualify
