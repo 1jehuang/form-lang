@@ -1,0 +1,280 @@
+import Arithmetic
+
+# Common data and comparisons for the single-file handoff. Both directions
+# of an equivalence are proofs. A decidable test supplies either a witness
+# or a refutation, never an unconstrained success flag.
+def HTrue : Prop := VoidP -> VoidP
+theorem hTrue : HTrue by term fun (v : VoidP) => v
+def HIff : Prop -> Prop -> Prop := fun (P : Prop) (Q : Prop) => Both (P -> Q) (Q -> P)
+theorem hIff : forall (P : Prop) (Q : Prop), (P -> Q) -> (Q -> P) -> HIff P Q
+  by term fun (P : Prop) (Q : Prop) => both_intro (P -> Q) (Q -> P)
+theorem hTo : forall (P : Prop) (Q : Prop), HIff P Q -> P -> Q
+  by term fun (P : Prop) (Q : Prop) => both_left (P -> Q) (Q -> P)
+theorem hFrom : forall (P : Prop) (Q : Prop), HIff P Q -> Q -> P
+  by term fun (P : Prop) (Q : Prop) => both_right (P -> Q) (Q -> P)
+def HDec : Prop -> Prop := fun (P : Prop) => forall (Z : Prop), (P -> Z) -> ((P -> VoidP) -> Z) -> Z
+theorem hEqDec : forall (a : Count) (b : Count), IsCount a -> IsCount b -> HDec (EqN a b)
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b)
+    (Z : Prop) (yes : EqN a b -> Z) (no : (EqN a b -> VoidP) -> Z) =>
+    nat_le_total a ha b hb Z
+      (fun (l : LeN a b) => nat_le_cases a b l Z yes
+        (fun (lt : LtN a b) => no (fun (e : EqN a b) => nat_lt_irrefl b hb (e (fun (k : Count) => LtN k b) lt))))
+      (fun (l : LeN b a) => nat_le_cases b a l Z (fun (e : EqN b a) => yes (nat_symm b a e))
+        (fun (lt : LtN b a) => no (fun (e : EqN a b) => nat_lt_irrefl b hb (e (LtN b) lt))))
+
+# Multiplication iterates a block of k successor steps, n times.
+def hMul : Count -> Count -> Count := fun (n : Count) (k : Count) (X : Type1) (f : X -> X) (z : X) =>
+  n X (k X f) z
+theorem hIsMul : forall (n : Count) (k : Count), IsCount n -> IsCount k -> IsCount (hMul n k)
+  by term fun (n : Count) (k : Count) (hn : IsCount n) (hk : IsCount k) =>
+    hn (fun (a : Count) => IsCount (hMul a k)) is_zero (fun (a : Count) => is_add k (hMul a k) hk)
+def h1 : Count := succN zeroN
+def h2 : Count := succN h1
+def h4 : Count := hMul h2 h2
+def h8 : Count := hMul h2 h4
+def h16 : Count := hMul h4 h4
+def h256 : Count := hMul h16 h16
+theorem hIs2 : IsCount h2 by term is_succ h1 (is_succ zeroN is_zero)
+theorem hIs4 : IsCount h4 by term hIsMul h2 h2 hIs2 hIs2
+theorem hIs8 : IsCount h8 by term hIsMul h2 h4 hIs2 hIs4
+theorem hIs16 : IsCount h16 by term hIsMul h4 h4 hIs4 hIs4
+theorem hStep2 : forall (n : Count), IsCount n -> IsCount (addN h2 n)
+  by term fun (n : Count) (h : IsCount n) => is_succ (succN n) (is_succ n h)
+theorem hStep4 : forall (n : Count), IsCount n -> IsCount (addN h4 n)
+  by term fun (n : Count) (h : IsCount n) => hStep2 (addN h2 n) (hStep2 n h)
+theorem hStep8 : forall (n : Count), IsCount n -> IsCount (addN h8 n)
+  by term fun (n : Count) (h : IsCount n) => hStep4 (addN h4 n) (hStep4 n h)
+theorem hStep16 : forall (n : Count), IsCount n -> IsCount (addN h16 n)
+  by term fun (n : Count) (h : IsCount n) => hStep8 (addN h8 n) (hStep8 n h)
+theorem hStep32 : forall (n : Count), IsCount n -> IsCount (addN (hMul h2 h16) n)
+  by term fun (n : Count) (h : IsCount n) => hStep16 (addN h16 n) (hStep16 n h)
+theorem hStep64 : forall (n : Count), IsCount n -> IsCount (addN (hMul h4 h16) n)
+  by term fun (n : Count) (h : IsCount n) => hStep32 (addN (hMul h2 h16) n) (hStep32 n h)
+theorem hStep128 : forall (n : Count), IsCount n -> IsCount (addN (hMul h8 h16) n)
+  by term fun (n : Count) (h : IsCount n) => hStep64 (addN (hMul h4 h16) n) (hStep64 n h)
+theorem hIs256 : IsCount h256 by term hStep128 (hMul h8 h16) (hStep128 zeroN is_zero)
+
+# The radix parameter will always be constrained by EqN r h256 at the
+# concrete interface. Keeping it symbolic avoids normalizing 2^64 successors.
+def HByte : Count -> Count -> Prop := fun (r : Count) (b : Count) => Both (IsCount b) (LtN b r)
+def HBytes : Type3 := forall (X : Type2), (Count -> X -> X) -> X -> X
+def hNil : HBytes := fun (X : Type2) (c : Count -> X -> X) (z : X) => z
+def hCons : Count -> HBytes -> HBytes :=
+  fun (b : Count) (bs : HBytes) (X : Type2) (c : Count -> X -> X) (z : X) => c b (bs X c z)
+def hCat : HBytes -> HBytes -> HBytes :=
+  fun (a : HBytes) (b : HBytes) (X : Type2) (c : Count -> X -> X) (z : X) => a X c (b X c z)
+def hLen : HBytes -> Count := fun (bs : HBytes) => bs Count (fun (b : Count) (n : Count) => succN n) zeroN
+def hEvery : (Count -> Prop) -> HBytes -> Prop := fun (F : Count -> Prop) (bs : HBytes) =>
+  bs (Type1 -> Prop) (fun (b : Count) (p : Type1 -> Prop) (T : Type1) => Both (F b) (p Type))
+    (fun (T : Type1) => HTrue) Type
+
+# Constructor evidence excludes exotic inhabitants of the fold type.
+def HList : (Count -> Prop) -> HBytes -> Prop := fun (F : Count -> Prop) (bs : HBytes) =>
+  forall (P : HBytes -> Prop), P hNil ->
+    (forall (b : Count) (t : HBytes), F b -> P t -> P (hCons b t)) -> P bs
+def HArtifact : Count -> HBytes -> Prop := fun (r : Count) => HList (HByte r)
+theorem hEmpty : forall (F : Count -> Prop), HList F hNil
+  by term fun (F : Count -> Prop) (P : HBytes -> Prop) (z : P hNil)
+    (s : forall (b : Count) (t : HBytes), F b -> P t -> P (hCons b t)) => z
+theorem hPush : forall (F : Count -> Prop) (b : Count) (t : HBytes),
+    F b -> HList F t -> HList F (hCons b t)
+  by term fun (F : Count -> Prop) (b : Count) (t : HBytes) (hb : F b) (ht : HList F t)
+    (P : HBytes -> Prop) (z : P hNil) (s : forall (x : Count) (u : HBytes), F x -> P u -> P (hCons x u)) =>
+    s b t hb (ht P z s)
+theorem hInd : forall (F : Count -> Prop) (P : HBytes -> Prop), P hNil ->
+    (forall (b : Count) (t : HBytes), F b -> HList F t -> P t -> P (hCons b t)) ->
+    forall (bs : HBytes), HList F bs -> P bs
+  by term fun (F : Count -> Prop) (P : HBytes -> Prop) (z : P hNil)
+    (s : forall (b : Count) (t : HBytes), F b -> HList F t -> P t -> P (hCons b t))
+    (bs : HBytes) (h : HList F bs) => both_right (HList F bs) (P bs)
+    (h (fun (t : HBytes) => Both (HList F t) (P t)) (both_intro (HList F hNil) (P hNil) (hEmpty F) z)
+      (fun (b : Count) (t : HBytes) (hb : F b) (ih : Both (HList F t) (P t)) =>
+        ih (Both (HList F (hCons b t)) (P (hCons b t))) (fun (ht : HList F t) (p : P t) =>
+          both_intro (HList F (hCons b t)) (P (hCons b t)) (hPush F b t hb ht) (s b t hb ht p))))
+theorem hIsLen : forall (F : Count -> Prop) (bs : HBytes), HList F bs -> IsCount (hLen bs)
+  by term fun (F : Count -> Prop) (bs : HBytes) (h : HList F bs) =>
+    h (fun (t : HBytes) => IsCount (hLen t)) is_zero
+      (fun (b : Count) (t : HBytes) (hb : F b) => is_succ (hLen t))
+theorem hLenCat : forall (F : Count -> Prop) (a : HBytes) (b : HBytes), HList F a -> IsCount (hLen b) ->
+    EqN (hLen (hCat a b)) (addN (hLen a) (hLen b))
+  by term fun (F : Count -> Prop) (a : HBytes) (b : HBytes) (ha : HList F a) (hb : IsCount (hLen b)) =>
+    ha (fun (t : HBytes) => EqN (hLen (hCat t b)) (addN (hLen t) (hLen b)))
+      (nat_symm (addN zeroN (hLen b)) (hLen b) (nat_zero_add (hLen b) hb))
+      (fun (x : Count) (t : HBytes) (hx : F x) => nat_congr succN (hLen (hCat t b)) (addN (hLen t) (hLen b)))
+
+# Leibniz equality of complete files, not just equality of lengths or hashes.
+def HEq : HBytes -> HBytes -> Prop := fun (a : HBytes) (b : HBytes) =>
+  forall (P : HBytes -> Prop), P a -> P b
+theorem hRefl : forall (a : HBytes), HEq a a
+  by term fun (a : HBytes) (P : HBytes -> Prop) (p : P a) => p
+theorem hSym : forall (a : HBytes) (b : HBytes), HEq a b -> HEq b a
+  by term fun (a : HBytes) (b : HBytes) (e : HEq a b) => e (fun (t : HBytes) => HEq t a) (hRefl a)
+theorem hTrans : forall (a : HBytes) (b : HBytes) (c : HBytes), HEq a b -> HEq b c -> HEq a c
+  by term fun (a : HBytes) (b : HBytes) (c : HBytes) (e : HEq a b) (d : HEq b c) => d (HEq a) e
+theorem hLenEq : forall (a : HBytes) (b : HBytes), HEq a b -> EqN (hLen a) (hLen b)
+  by term fun (a : HBytes) (b : HBytes) (e : HEq a b) =>
+    e (fun (t : HBytes) => EqN (hLen a) (hLen t)) (nat_refl (hLen a))
+theorem hConsEq : forall (a : Count) (b : Count) (s : HBytes) (t : HBytes),
+    EqN a b -> HEq s t -> HEq (hCons a s) (hCons b t)
+  by term fun (a : Count) (b : Count) (s : HBytes) (t : HBytes) (e : EqN a b) (d : HEq s t) =>
+    d (fun (v : HBytes) => HEq (hCons a s) (hCons b v))
+      (e (fun (x : Count) => HEq (hCons a s) (hCons x s)) (hRefl (hCons a s)))
+
+# Synchronized scan. The only terminating case is joint end of file.
+def HScan : HBytes -> HBytes -> Prop := fun (a : HBytes) (b : HBytes) =>
+  forall (P : HBytes -> HBytes -> Prop), P hNil hNil ->
+    (forall (x : Count) (y : Count) (s : HBytes) (t : HBytes),
+      EqN x y -> P s t -> P (hCons x s) (hCons y t)) -> P a b
+theorem hScanSound : forall (a : HBytes) (b : HBytes), HScan a b -> HEq a b
+  by term fun (a : HBytes) (b : HBytes) (h : HScan a b) => h HEq (hRefl hNil) hConsEq
+theorem hScanSelf : forall (F : Count -> Prop) (bs : HBytes), HList F bs -> HScan bs bs
+  by term fun (F : Count -> Prop) (bs : HBytes) (h : HList F bs)
+    (P : HBytes -> HBytes -> Prop) (z : P hNil hNil)
+    (s : forall (x : Count) (y : Count) (u : HBytes) (v : HBytes),
+      EqN x y -> P u v -> P (hCons x u) (hCons y v)) =>
+    h (fun (t : HBytes) => P t t) z (fun (x : Count) (t : HBytes) (hx : F x) => s x x t t (nat_refl x))
+theorem hScanExact : forall (F : Count -> Prop) (a : HBytes) (b : HBytes), HList F b ->
+    HIff (HScan a b) (HEq a b)
+  by term fun (F : Count -> Prop) (a : HBytes) (b : HBytes) (hb : HList F b) =>
+    hIff (HScan a b) (HEq a b) (hScanSound a b)
+      (fun (e : HEq a b) => hSym a b e (fun (t : HBytes) => HScan t b) (hScanSelf F b hb))
+
+# Constructive decidability on generated bytes. Split the head and tail
+# without assuming injectivity for the Church encoding.
+def hHead : HBytes -> Count := fun (bs : HBytes) => bs Count (fun (x : Count) (y : Count) => x) zeroN
+def hTail : HBytes -> HBytes := fun (bs : HBytes) (X : Type2) (c : Count -> X -> X) (z : X) =>
+  bs ((X -> X -> X) -> X)
+    (fun (x : Count) (p : (X -> X -> X) -> X) (k : X -> X -> X) =>
+      k (p (fun (a : X) (b : X) => b)) (c x (p (fun (a : X) (b : X) => b))))
+    (fun (k : X -> X -> X) => k z z) (fun (a : X) (b : X) => a)
+theorem hTailCons : forall (F : Count -> Prop) (x : Count) (s : HBytes), HList F s ->
+    HEq (hTail (hCons x s)) s
+  by term fun (F : Count -> Prop) (x : Count) (s : HBytes) (h : HList F s) =>
+    h (fun (t : HBytes) => HEq (hTail (hCons x t)) t) (hRefl hNil)
+      (fun (y : Count) (t : HBytes) (hy : F y) => hConsEq y y (hTail (hCons x t)) t (nat_refl y))
+theorem hTailInj : forall (F : Count -> Prop) (x : Count) (y : Count) (s : HBytes) (t : HBytes),
+    HList F s -> HList F t -> HEq (hCons x s) (hCons y t) -> HEq s t
+  by term fun (F : Count -> Prop) (x : Count) (y : Count) (s : HBytes) (t : HBytes)
+    (hs : HList F s) (ht : HList F t) (e : HEq (hCons x s) (hCons y t)) =>
+    hTailCons F y t ht (HEq s) (e (fun (u : HBytes) => HEq s (hTail u))
+      (hSym (hTail (hCons x s)) s (hTailCons F x s hs)))
+theorem hConsNotNil : forall (x : Count) (s : HBytes), HEq (hCons x s) hNil -> VoidP
+  by term fun (x : Count) (s : HBytes) (e : HEq (hCons x s) hNil) =>
+    hLenEq (hCons x s) hNil e NonzeroN hTrue
+def HComparable : Count -> HBytes -> Prop := fun (r : Count) (s : HBytes) =>
+  forall (t : HBytes), HArtifact r t -> HDec (HEq s t)
+theorem hBytesDec : forall (r : Count) (s : HBytes), HArtifact r s -> HComparable r s
+  by term fun (r : Count) => hInd (HByte r) (HComparable r)
+    (fun (t : HBytes) (ht : HArtifact r t) => ht (fun (v : HBytes) => HDec (HEq hNil v))
+      (fun (Z : Prop) (yes : HEq hNil hNil -> Z) (no : (HEq hNil hNil -> VoidP) -> Z) => yes (hRefl hNil))
+      (fun (y : Count) (v : HBytes) (hy : HByte r y) (ih : HDec (HEq hNil v))
+        (Z : Prop) (yes : HEq hNil (hCons y v) -> Z) (no : (HEq hNil (hCons y v) -> VoidP) -> Z) =>
+        no (fun (e : HEq hNil (hCons y v)) => hConsNotNil y v (hSym hNil (hCons y v) e))))
+    (fun (x : Count) (s : HBytes) (hx : HByte r x) (hs : HArtifact r s) (ih : HComparable r s) =>
+      hInd (HByte r) (fun (t : HBytes) => HDec (HEq (hCons x s) t))
+        (fun (Z : Prop) (yes : HEq (hCons x s) hNil -> Z) (no : (HEq (hCons x s) hNil -> VoidP) -> Z) =>
+          no (hConsNotNil x s))
+        (fun (y : Count) (t : HBytes) (hy : HByte r y) (ht : HArtifact r t) (j : HDec (HEq (hCons x s) t))
+          (Z : Prop) (yes : HEq (hCons x s) (hCons y t) -> Z)
+          (no : (HEq (hCons x s) (hCons y t) -> VoidP) -> Z) =>
+          hEqDec x y (both_left (IsCount x) (LtN x r) hx) (both_left (IsCount y) (LtN y r) hy) Z
+            (fun (e : EqN x y) => ih t ht Z
+              (fun (d : HEq s t) => yes (hConsEq x y s t e d))
+              (fun (ne : HEq s t -> VoidP) => no (fun (d : HEq (hCons x s) (hCons y t)) =>
+                ne (hTailInj (HByte r) x y s t hs ht d))))
+            (fun (ne : EqN x y -> VoidP) => no (fun (d : HEq (hCons x s) (hCons y t)) =>
+              ne (d (fun (u : HBytes) => EqN x (hHead u)) (nat_refl x))))))
+
+# Option Bytes at the destination. Only the last successful rename may
+# install a file. Failure includes an absent source, absent stage or error.
+def HFile : Type3 := (HBytes -> Prop) -> Prop -> Prop
+def hAbsent : HFile := fun (some : HBytes -> Prop) (none : Prop) => none
+def hPresent : HBytes -> HFile := fun (bs : HBytes) (some : HBytes -> Prop) (none : Prop) => some bs
+def HFileEq : HFile -> HFile -> Prop := fun (a : HFile) (b : HFile) => forall (P : HFile -> Prop), P a -> P b
+theorem hFileRefl : forall (a : HFile), HFileEq a a
+  by term fun (a : HFile) (P : HFile -> Prop) (h : P a) => h
+theorem hFileInj : forall (a : HBytes) (b : HBytes), HFileEq (hPresent a) (hPresent b) -> HEq a b
+  by term fun (a : HBytes) (b : HBytes) (e : HFileEq (hPresent a) (hPresent b)) =>
+    e (fun (f : HFile) => f (HEq a) VoidP) (hRefl a)
+
+def HEffect : Prop -> HFile -> HBytes -> Bool -> HFile -> Prop :=
+  fun (G : Prop) (prior : HFile) (tmp : HBytes) (ok : Bool) (out : HFile) =>
+    forall (P : Bool -> HFile -> Prop), (G -> P trueB (hPresent tmp)) ->
+      ((G -> VoidP) -> P falseB prior) -> P ok out
+theorem hCommit : forall (G : Prop) (prior : HFile) (tmp : HBytes),
+    G -> HEffect G prior tmp trueB (hPresent tmp)
+  by term fun (G : Prop) (prior : HFile) (tmp : HBytes) (g : G)
+    (P : Bool -> HFile -> Prop) (yes : G -> P trueB (hPresent tmp)) (no : (G -> VoidP) -> P falseB prior) => yes g
+theorem hAbort : forall (G : Prop) (prior : HFile) (tmp : HBytes),
+    (G -> VoidP) -> HEffect G prior tmp falseB prior
+  by term fun (G : Prop) (prior : HFile) (tmp : HBytes) (g : G -> VoidP)
+    (P : Bool -> HFile -> Prop) (yes : G -> P trueB (hPresent tmp)) (no : (G -> VoidP) -> P falseB prior) => no g
+theorem hSuccess : forall (G : Prop) (prior : HFile) (tmp : HBytes) (out : HFile),
+    HIff (HEffect G prior tmp trueB out) (Both G (HFileEq (hPresent tmp) out))
+  by term fun (G : Prop) (prior : HFile) (tmp : HBytes) (out : HFile) =>
+    hIff (HEffect G prior tmp trueB out) (Both G (HFileEq (hPresent tmp) out))
+      (fun (e : HEffect G prior tmp trueB out) =>
+        e (fun (b : Bool) (f : HFile) => b Prop (Both G (HFileEq (hPresent tmp) f)) HTrue)
+          (fun (g : G) => both_intro G (HFileEq (hPresent tmp) (hPresent tmp)) g (hFileRefl (hPresent tmp)))
+          (fun (ng : G -> VoidP) => hTrue))
+      (fun (h : Both G (HFileEq (hPresent tmp) out)) => h (HEffect G prior tmp trueB out)
+        (fun (g : G) (e : HFileEq (hPresent tmp) out) => e (HEffect G prior tmp trueB) (hCommit G prior tmp g)))
+theorem hFailure : forall (G : Prop) (prior : HFile) (tmp : HBytes) (out : HFile),
+    HIff (HEffect G prior tmp falseB out) (Both (G -> VoidP) (HFileEq prior out))
+  by term fun (G : Prop) (prior : HFile) (tmp : HBytes) (out : HFile) =>
+    hIff (HEffect G prior tmp falseB out) (Both (G -> VoidP) (HFileEq prior out))
+      (fun (e : HEffect G prior tmp falseB out) =>
+        e (fun (b : Bool) (f : HFile) => b Prop HTrue (Both (G -> VoidP) (HFileEq prior f)))
+          (fun (g : G) => hTrue)
+          (fun (ng : G -> VoidP) => both_intro (G -> VoidP) (HFileEq prior prior) ng (hFileRefl prior)))
+      (fun (h : Both (G -> VoidP) (HFileEq prior out)) => h (HEffect G prior tmp falseB out)
+        (fun (ng : G -> VoidP) (e : HFileEq prior out) => e (HEffect G prior tmp falseB) (hAbort G prior tmp ng)))
+theorem hPreserve : forall (G : Prop) (prior : HFile) (tmp : HBytes) (out : HFile),
+    HEffect G prior tmp falseB out -> HFileEq prior out
+  by term fun (G : Prop) (prior : HFile) (tmp : HBytes) (out : HFile) (e : HEffect G prior tmp falseB out) =>
+    e (fun (b : Bool) (f : HFile) => b Prop HTrue (HFileEq prior f))
+      (fun (g : G) => hTrue) (fun (ng : G -> VoidP) => hFileRefl prior)
+
+# A guard equivalence and equality ONLY on the accepting path suffice to
+# refine both branches, even for a missing prior file and failed rename.
+theorem hEffectExact : forall (G : Prop) (S : Prop) (a : HBytes) (b : HBytes),
+    (G -> S) -> (S -> G) -> (G -> HEq a b) -> forall (prior : HFile) (ok : Bool) (out : HFile),
+    HIff (HEffect G prior a ok out) (HEffect S prior b ok out)
+  by term fun (G : Prop) (S : Prop) (a : HBytes) (b : HBytes) (f : G -> S) (g : S -> G)
+    (same : G -> HEq a b) (prior : HFile) (ok : Bool) (out : HFile) =>
+    hIff (HEffect G prior a ok out) (HEffect S prior b ok out)
+      (fun (h : HEffect G prior a ok out) (P : Bool -> HFile -> Prop)
+        (yes : S -> P trueB (hPresent b)) (no : (S -> VoidP) -> P falseB prior) =>
+        h P (fun (x : G) => hSym a b (same x) (fun (t : HBytes) => P trueB (hPresent t)) (yes (f x)))
+          (fun (n : G -> VoidP) => no (fun (y : S) => n (g y))))
+      (fun (h : HEffect S prior b ok out) (P : Bool -> HFile -> Prop)
+        (yes : G -> P trueB (hPresent a)) (no : (G -> VoidP) -> P falseB prior) =>
+        h P (fun (y : S) => same (g y) (fun (t : HBytes) => P trueB (hPresent t)) (yes (g y)))
+          (fun (n : S -> VoidP) => no (fun (x : G) => n (f x))))
+
+# Abstract Artifact.publish. A false source or stage flag stands for none.
+# The operational guard uses the scan and installs the staged file. The
+# specification requires whole-file equality and names the source instead.
+def HGuard : Prop -> HBytes -> Count -> Prop -> HBytes -> Prop -> Prop :=
+  fun (source : Prop) (data : HBytes) (n : Count) (stage : Prop) (tmp : HBytes) (rename : Prop) =>
+    forall (Z : Prop), (source -> EqN (hLen data) n -> stage -> HScan tmp data -> rename -> Z) -> Z
+def HApproved : Prop -> HBytes -> Count -> Prop -> HBytes -> Prop -> Prop :=
+  fun (source : Prop) (data : HBytes) (n : Count) (stage : Prop) (tmp : HBytes) (rename : Prop) =>
+    forall (Z : Prop), (source -> EqN (hLen data) n -> stage -> HEq tmp data -> rename -> Z) -> Z
+theorem hPublication : forall (r : Count) (source : Prop) (data : HBytes) (n : Count)
+    (stage : Prop) (tmp : HBytes) (rename : Prop), HArtifact r data ->
+    forall (prior : HFile) (ok : Bool) (out : HFile),
+    HIff (HEffect (HGuard source data n stage tmp rename) prior tmp ok out)
+      (HEffect (HApproved source data n stage tmp rename) prior data ok out)
+  by term fun (r : Count) (source : Prop) (data : HBytes) (n : Count) (stage : Prop)
+    (tmp : HBytes) (rename : Prop) (hd : HArtifact r data) =>
+    hEffectExact (HGuard source data n stage tmp rename) (HApproved source data n stage tmp rename) tmp data
+      (fun (g : HGuard source data n stage tmp rename) (Z : Prop)
+        (k : source -> EqN (hLen data) n -> stage -> HEq tmp data -> rename -> Z) =>
+        g Z (fun (s : source) (e : EqN (hLen data) n) (p : stage) (h : HScan tmp data) => k s e p (hScanSound tmp data h)))
+      (fun (g : HApproved source data n stage tmp rename) (Z : Prop)
+        (k : source -> EqN (hLen data) n -> stage -> HScan tmp data -> rename -> Z) =>
+        g Z (fun (s : source) (e : EqN (hLen data) n) (p : stage) (h : HEq tmp data) =>
+          k s e p (hSym tmp data h (fun (t : HBytes) => HScan t data) (hScanSelf (HByte r) data hd))))
+      (fun (g : HGuard source data n stage tmp rename) => g (HEq tmp data)
+        (fun (s : source) (e : EqN (hLen data) n) (p : stage) (h : HScan tmp data) (j : rename) => hScanSound tmp data h))
