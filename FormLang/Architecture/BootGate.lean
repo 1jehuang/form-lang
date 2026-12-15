@@ -86,13 +86,14 @@ private theorem offsets {a f topSlot : Nat} (ha : a % 8 = 0)
     atSlot _ _ (by omega),atSlot _ _ (by omega),atSlot _ _ (by omega),atSlot _ _ (by omega)⟩
 
 private theorem memory {i : Bool} {u : St} (cs : u.cs = 0x23)
-    (top : 8*u.rsp0 = token i+16384) (s : XSt) (g : Gate) (gf : Nat → Nat) (a : Nat) :
-    (project s (enter s i g u gf)).m.mem a = (install s i (trap g u gf)).m.mem a := by
+    (top : 8*u.rsp0 = token i+16384) (s : XSt) (pc vec : Nat) (gf : Nat → Nat) (a : Nat) :
+    (project s {push vec (push 0 (deliver pc gf (prior s i u))) with rip := 0x100239}).m.mem a =
+      (install s i ⟨vec,0,u.rip,u.rflags,8*u.rsp,u.ss,u.gpr,decide (gf u.rflags / 1024 % 2 = 1)⟩).m.mem a := by
   obtain ⟨pos,room,low⟩ := layout top
   clear top
   have aligned : current % 8 = 0 := by decide
-  simp only [project,enter,push,deliver,prior,Sys.X86Trap.upd,Sys.X86Trap.frameMem,
-    install,trap,cs]
+  simp only [project,push,deliver,prior,Sys.X86Trap.upd,Sys.X86Trap.frameMem,
+    install,cs]
   generalize frame i = f at pos low ⊢
   generalize u.rsp0 = topSlot at pos room ⊢
   have topWord : 8*(topSlot-5-1-1+5) = f+120+40 := by omega
@@ -116,6 +117,22 @@ private theorem memory {i : Bool} {u : St} (cs : u.cs = 0x23)
       show a ≠ f+120+24 from ne 3,show a ≠ f+120+32 from ne 4,
       show a ≠ f+120+40 from ne 5,show a ≠ f+120+48 from ne 6,ite_false]
 
+/-- Normalize a delivered frame after pushing a synthetic zero error and a vector.
+The delivery PC and vector need not belong to the paired image. -/
+theorem normalized_no_error {i : Bool} {u : St} (cs : u.cs = 0x23)
+    (top : 8*u.rsp0 = token i+16384) (s : XSt) (pc vec : Nat) (gf : Nat → Nat) :
+    project s {push vec (push 0 (deliver pc gf (prior s i u))) with rip := 0x100239} =
+      install s i ⟨vec,0,u.rip,u.rflags,8*u.rsp,u.ss,u.gpr,decide (gf u.rflags / 1024 % 2 = 1)⟩ := by
+  let z : St := {push vec (push 0 (deliver pc gf (prior s i u))) with rip := 0x100239}
+  have ptr : 8*z.rsp = frame i + 120 := by
+    change 8*(u.rsp0-5-1-1) = _
+    have := (layout top).1; omega
+  have mem := funext (memory cs top s pc vec gf)
+  change project s z = _
+  unfold project
+  rw [ptr]
+  exact congrArg (fun m => {s with df := decide (gf u.rflags / 1024 % 2 = 1), m := {s.m with
+    mem := m, reg := X86.upd u.gpr RSP (frame i+120)}}) mem
 
 /-- At the common interrupt label the projected machine agrees on every
 register and word, not just on the fields that the classifier reads. -/
@@ -125,17 +142,7 @@ theorem normalized {i : Bool} {u : St} (cs : u.cs = 0x23)
     (enter s i g u gf).rip = 0x100239 ∧
     project s (enter s i g u gf) = install s i (trap g u gf) := by
   refine ⟨by rw [Sys.X86Trap.cpl,cs],by change Sys.X86Trap.KCS % 4 = 0; decide,rfl,?_⟩
-  have ptr : 8*(enter s i g u gf).rsp = frame i + 120 := by
-    change 8*(u.rsp0-5-1-1) = _
-    have := (layout top).1; omega
-  have mem := funext (memory cs top s g gf)
-  let z := enter s i g u gf
-  change (project s z).m.mem = _ at mem
-  change 8*z.rsp = _ at ptr
-  unfold project
-  rw [show 8*(enter s i g u gf).rsp = _ from ptr]
-  exact congrArg (fun m => {s with df := (trap g u gf).df, m := {s.m with
-    mem := m, reg := X86.upd u.gpr RSP (frame i+120)}}) mem
+  exact normalized_no_error cs top s (base+offset g) (vector g) gf
 
 /-- Execute the decoded pushes and jump from the actual delivery PC. -/
 def runGate (b : ByteArray) (s : XSt) (i : Bool) (g : Gate) (u : St)
