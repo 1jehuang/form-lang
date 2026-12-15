@@ -122,6 +122,14 @@ def play (s : State) (b : Batch) : Turn :=
   let (es, xs) := deliver s.count s.accounts (b.frames s)
   ⟨es, (b.order s).getLastD s.cursor, s.count + (b.order s).length, xs⟩
 
+theorem deliver_frames (n : Nat) (xs : Store) (fs : List Frame) :
+    (deliver n xs fs).1.map Entry.frame = fs := by
+  induction fs generalizing n xs <;> simp [deliver, *]
+
+theorem play_frames (s : State) (b : Batch) :
+    (play s b).entries.map Entry.frame = b.frames s :=
+  deliver_frames s.count s.accounts (b.frames s)
+
 def Header.ready (h : Header) : Bytes := "FORM16\nREADY".toUTF8.toList ++ putLE 8 h.nonce
 
 def ticket (nonce number owner : Nat) : Bytes :=
