@@ -16,6 +16,17 @@ def RvExecution : (Count -> Count) -> Count -> Count -> Code -> MSt -> (Count ->
       RvTally (fetch src) start zeroN s (pc (span src)) v x n ->
       rvRuns MSt (rvDispatch d w body) zeroN t (rvLength body) u n -> RvSync gp v u -> RvStopped d w body u -> Z) -> Z
 
+# Keep the path induction and terminal inversion shared when specializing
+# to the concrete layout. rv_share is transport in a constant family.
+def RvLiftRule : Prop := forall (d : Count -> Count) (w : Count) (gp : Count) (src : Code) (init : MSt)
+    (start : Count -> Count) (C : RvCode), RvDouble d -> IsCount w -> IsCount gp ->
+    RvInstalled d src start C -> RvSafeAt d w gp src init start C ->
+    forall (p : Count) (s : MSt) (r : Count) (v : MSt) (x : Vec), Steps (fetch src) p s r v x ->
+      RvLiftPath d w gp src init start C p s r v x
+
+def RvStopRule : Prop := forall (d : Count -> Count) (w : Count) (body : RvChunk), RvFlat body ->
+    forall (t : MSt), RvStopped d w body t
+
 theorem rv_execute : forall (d : Count -> Count) (w : Count) (gp : Count) (src : Code) (s : MSt)
     (start : Count -> Count) (body : RvChunk) (t : MSt) (v : MSt) (x : Vec), Image src -> MRun src s v x ->
     RvAdmission d w gp src s start body -> RvSync gp s t -> RvExecution d w gp src s start body t v x
@@ -27,7 +38,8 @@ theorem rv_execute : forall (d : Count -> Count) (w : Count) (gp : Count) (src :
     admit Z (fun (hd : RvDouble d) (hw : IsCount w) (hg : IsCount gp) (entry : EqN (start zeroN) zeroN)
       (place : RvPlace d (span src) start zeroN src body) (exit : EqN (start (span src)) (rvLength body))
       (safe : RvSafeAt d w gp src s start (rvCells (rvText body))) =>
-      rv_lift_path d w gp src s start (rvCells (rvText body)) hd hw hg (rv_install d src start body entry place) safe
+      rv_share d hd RvLiftRule rv_lift_path d w gp src s start (rvCells (rvText body)) hd hw hg
+        (rv_install d src start body entry place) safe
         zeroN s (pc (span src)) v x run nilV (steps_refl (fetch src) zeroN s) t sync Z
         (fun (n : Count) (u : MSt) (meter : RvTally (fetch src) start zeroN s (pc (span src)) v x n)
           (path : rvRuns MSt (rvEdges d w (rvCells (rvText body))) (start zeroN) t (start (pc (span src))) u n)
@@ -38,9 +50,10 @@ theorem rv_execute : forall (d : Count -> Count) (w : Count) (gp : Count) (src :
                 (nat_congr start (pc (span src)) (span src) (nat_add_zero (span src) (image_span src img))) exit
                 (fun (q : Count) => rvRuns MSt (rvDispatch d w body) (start zeroN) t q u n)
                 (rv_run_encode MSt (rvMachine d w) (rvCells (rvText body)) (rv_ready_cat body (rvOneI rvEcall)
-                  (rv_flat_ready body (rv_place_flat d (span src) start zeroN src body place)) (rv_ready_one rvEcall rv_is_ecall))
+                  (rv_flat_ready body (rv_place_flat d (span src) start zeroN src body place))
+                  (rv_ready_one rvEcall rv_is_ecall))
                   (start zeroN) t (start (pc (span src))) u n path))) done
-            (rv_stopped d w body (rv_place_flat d (span src) start zeroN src body place) u)))
+            (rv_share d hd RvStopRule rv_stopped d w body (rv_place_flat d (span src) start zeroN src body place) u)))
 
 theorem rv_compile_execute : forall (d : Count -> Count) (w : Count) (gp : Count) (a : Stmt) (s : MSt)
     (start : Count -> Count) (body : RvChunk) (t : MSt) (v : MSt) (x : Vec), Eval a s v x ->

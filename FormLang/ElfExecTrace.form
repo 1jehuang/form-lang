@@ -7,18 +7,33 @@ def ElfExecTrace : Count -> (Count -> Count) -> Count -> MSt -> Count -> MSt -> 
     Both (rvRuns MSt (elfExecStep r d MSt (rvMachine d w) file) zeroN t end u n)
       (ElfExecStop r d MSt (rvMachine d w) file end u)
 
+# Prove lifting once for any instruction semantics that rejects ECALL.
+# Only the final corollary instantiates the full scalar action.
+def ElfActionTransfer : Prop := forall (r : Count) (d : Count -> Count) (act : RvAction MSt) (c : RvChunk)
+    (p : Count) (t : MSt) (u : MSt) (n : Count), RvDouble d -> RvFlat c -> IsCount p -> rvCells c p rvEcall ->
+    ElfExecTail c p -> (forall (q : Count) (v : MSt), act p u q v rvEcall -> VoidP) ->
+    rvRuns MSt (rvStepW MSt act (rvWords (rvCells c))) zeroN t p u n -> forall (file : HBytes),
+    ElfRvFetch r d c file -> Both (rvRuns MSt (elfExecStep r d MSt act file) zeroN t p u n)
+      (ElfExecStop r d MSt act file p u)
+
+theorem elf_action_transfer : ElfActionTransfer
+  by term fun (r : Count) (d : Count -> Count) (act : RvAction MSt) (c : RvChunk)
+    (p : Count) (t : MSt) (u : MSt) (n : Count) (hd : RvDouble d) (flat : RvFlat c) (hp : IsCount p)
+    (endcell : rvCells c p rvEcall) (tail : ElfExecTail c p) (halt : forall (q : Count) (v : MSt), act p u q v rvEcall -> VoidP)
+    (path : rvRuns MSt (rvStepW MSt act (rvWords (rvCells c))) zeroN t p u n)
+    (file : HBytes) (read : ElfRvFetch r d c file) =>
+    both_intro (rvRuns MSt (elfExecStep r d MSt act file) zeroN t p u n) (ElfExecStop r d MSt act file p u)
+      (elf_exec_lift r d MSt act c file flat read zeroN t p u n path)
+      (elf_exec_stop r d MSt act c p file hd flat hp endcell tail read u halt)
+
 def ElfExecTransfer : Prop := forall (r : Count) (d : Count -> Count) (w : Count) (c : RvChunk) (p : Count)
     (t : MSt) (u : MSt) (n : Count),
     RvDouble d -> RvFlat c -> IsCount p -> rvCells c p rvEcall -> ElfExecTail c p ->
     rvRuns MSt (rvStepW MSt (rvMachine d w) (rvWords (rvCells c))) zeroN t p u n -> forall (file : HBytes),
     ElfRvFetch r d c file -> ElfExecTrace r d w t p u n file
+
 theorem elf_exec_transfer : ElfExecTransfer
   by term fun (r : Count) (d : Count -> Count) (w : Count) (c : RvChunk) (p : Count) (t : MSt) (u : MSt) (n : Count)
-    (hd : RvDouble d) (flat : RvFlat c) (hp : IsCount p) (endcell : rvCells c p rvEcall) (tail : ElfExecTail c p)
-    (path : rvRuns MSt (rvStepW MSt (rvMachine d w) (rvWords (rvCells c))) zeroN t p u n)
-    (file : HBytes) (read : ElfRvFetch r d c file) =>
-    both_intro (rvRuns MSt (elfExecStep r d MSt (rvMachine d w) file) zeroN t p u n)
-      (ElfExecStop r d MSt (rvMachine d w) file p u)
-      (elf_exec_lift r d MSt (rvMachine d w) c file flat read zeroN t p u n path)
-      (elf_exec_stop r d MSt (rvMachine d w) c p file hd flat hp
-        endcell tail read u (fun (q : Count) (v : MSt) (bad : VoidP) => bad))
+    (hd : RvDouble d) (flat : RvFlat c) (hp : IsCount p) (endcell : rvCells c p rvEcall) (tail : ElfExecTail c p) =>
+    hd zeroN (fun (b : Count) => ElfActionTransfer) elf_action_transfer r d (rvMachine d w) c p t u n
+      hd flat hp endcell tail (fun (q : Count) (v : MSt) (bad : VoidP) => bad)
