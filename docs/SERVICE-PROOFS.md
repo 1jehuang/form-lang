@@ -1,5 +1,58 @@
 # Form service proof gate
 
+## Original paired template to exact host release
+
+[ServicePlatformTemplateRun.execute](../FormLang/Architecture/ServicePlatformTemplateRun.lean)
+proves that `run w limit` returns a certified terminal state `u` and DMA replies
+`rs` **if and only if** the original file equals `shipped`,
+`ServiceModeSwitch.Ready w.mode` holds, the schedule has exactly 782 entries,
+and the first `limit` UART samples contain at least 119 ready hits. No receipt,
+intermediate machine or checker verdict is an input. `ServicePlatformTemplateRun.reject`
+rejects any differing optional byte, including a missing or extra byte or one
+that [staging](../FormLang/Architecture/ServicePlatformTemplate.lean) would overwrite.
+
+`ServicePlatformTemplateRun.sound` turns any successful return into `Certified`.
+Its `executed` field gives **the same** `ServicePlatformBootRun.run (patch w) limit =
+some (u,rs)` used below. The patched file is `staged`, satisfies the boot input
+witness and passes `ServiceCapstone.check` with `ServicePortLog.writes u.log`.
+By `Certified.exact`, `ServiceCertificate.released` returns a pair exactly for
+status `2 * u.x.r 0 + 1` (33) and that exact UART byte list, and the pair must
+be `(some 42, some 255)`. This is a modeled host decision, not security release
+approval or evidence of physical execution.
+
+* [ServicePlatformBootRun.accepted](../FormLang/Architecture/ServicePlatformBootRun.lean)
+  uses the staged file in place of the original. `World` supplies arbitrary
+  initial RAM and scratch/register inputs, sequential DMA batches and tenant
+  choices, and an indexed UART oracle. The [loader](../FormLang/Architecture/ServicePlatformBootImage.lean)
+  projects fixed PT_LOAD ranges. [ServiceModeSwitch.Ready](../FormLang/Architecture/ServiceModeSwitch.lean)
+  assumes uninterrupted flat protected entry at `0x100010`, CPL 0, bounded
+  CR0/EFER with PE set and PG/LMA clear, PAE, long mode and NX support, legal
+  controls, valid fetches and descriptors. The proof connects machine projections,
+  not continuous hardware semantics.
+* [ServicePlatformBoot.complete](../FormLang/Architecture/ServicePlatformBoot.lean)
+  gives `ServicePlatformBoot.Complete` for that return. `Stages` links launch,
+  four switches, the paid terminal run and concatenated replies. The native
+  results are 42 and 255. `u.reads` is the shortest prefix reaching hit 119.
+  `Stages.count` charges **28,529 + 3 × u.reads** software steps through OUT,
+  counting each switch and each successful REP comparison once. This excludes
+  loader work, DMA, architectural interrupt delivery, projection changes and
+  optional HLT. It is not a cycle or wall-clock bound.
+* `ServicePlatformTemplateRun.ready` uses the example mode, empty DMA batches,
+  an all-A schedule and constant LSR 32: 119 reads and **28,886** charged steps.
+  For the staged example, [ServicePlatformBootReady.ready](../FormLang/Architecture/ServicePlatformBootReady.lean)
+  requires exactly `limit ≥ 119` for success, `stalled` fails at every limit,
+  and `delayed` requires `limit ≥ d + 119` for its specified stream.
+* [ServicePlatformBootStable.future](../FormLang/Architecture/ServicePlatformBootStable.lean)
+  preserves `(u,rs)` for any oracle agreeing on the consumed prefix and any cap
+  covering it. `earlier` rules out every smaller cap on the original run.
+* [ServicePlatformBootCommit.cuts](../FormLang/Architecture/ServicePlatformBootCommit.lean)
+  recovers the paid state and DONE path to `u`. No shorter DONE path from that
+  state under the accepted oracle releases. Under **any** subsequent polling
+  oracle, every such path retains `Kept`, `Held` and `NoReplay` at its endpoint.
+  This does not guarantee completion under a different oracle.
+
+## Development gate
+
 **Development only.** Start with the Lean toolchain on PATH:
 
 ```sh
