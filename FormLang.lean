@@ -283,6 +283,7 @@ import FormLang.Hardware.Binary64
 import FormLang.Hardware.PagedRam
 import FormLang.Hardware.UserCopy
 import FormLang.Hardware.PackedExecution
+import FormLang.Simd
 import FormLang.Hardware.Dma
 import FormLang.Hardware.DeviceBoundary
 import FormLang.Hardware.TimingBoundary
