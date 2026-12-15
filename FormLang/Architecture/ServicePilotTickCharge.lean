@@ -21,6 +21,7 @@ structure Charged (irq w : XSt) : Prop where
   outside : ∀ a, (a < frame false ∨ frame false + 120 ≤ a) →
     a ≠ token false + 40 → w.m.mem a = irq.m.mem a
   tlb : w.m.tlb = irq.m.tlb
+  pkru : w.m.pkru = irq.m.pkru
 
 private theorem save_frame {x : XSt} (inc : Incoming x false) :
     Dispatch.Low.Stable (cld x) (save x) ∧
@@ -78,7 +79,7 @@ private theorem continuing {x : XSt} (inc : Incoming x false)
     rw [finish, ite_eq_right nz]
   have same := Option.some.inj ((runAll silent silent).symm.trans call)
   rw [← same] at ready alone
-  refine ⟨_, projected, runAll, ready, ?_, ?_, alone, ?_, ?_, ?_⟩
+  refine ⟨_, projected, runAll, ready, ?_, ?_, alone, ?_, ?_, ?_, ?_⟩
   · simp only [classify, set_mem, charge, vec, ite_true, XSt.setM, X86.upd, job]
     change BootInterrupt.dec (y.m.mem (token false + 40)) = 2
     rw [saved.budget, three]; rfl
@@ -97,6 +98,8 @@ private theorem continuing {x : XSt} (inc : Incoming x false)
     exact outside p hp
   · simp only [classify, charge, vec, ite_true]
     exact stable.tlb
+  · simp only [classify, charge, vec, ite_true]
+    exact stable.pkru
 
 theorem run {mem u y pc k gf irr} (p : Prefix mem u y pc k)
     (d : Delivered y (view mem u y pc) gf irr) (zero : y.m.mem 0x113000 = 0) :
