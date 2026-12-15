@@ -104,7 +104,7 @@ end Run
 variable {ram : Bytes} {x w mid y : XSt} {f : Schedule} {ps : List Packet} {u : Words}
   {es : List Event} {k l : Nat}
 
-private theorem resources (es : List Event) :
+theorem resources (es : List Event) :
     (inputsOf es).length ≤ 10 ∧ bytes (inputsOf es) ≤ 772 := by
   obtain ⟨h,_⟩ := debit boot embedded
   obtain ⟨t,bound⟩ := debit port es
