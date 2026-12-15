@@ -47,4 +47,6 @@ theorem stale {n s m t pre e mid z post q r}
     exact (congrArg Prod.fst (step.valid again)).trans
       (congrArg Prod.fst (Sys.KService.stale Sys.KInvoke.engine _ _ late))
 
+#print axioms spent
+#print axioms stale
 end FormLang.Architecture.ServiceResident.Charge

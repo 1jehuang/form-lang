@@ -495,10 +495,11 @@ emulator and the trusted checkout are not independently verified by hashes.
 
 The December 15, 2026 21:25 UTC development check passed 2,233 SERVICE proof
 roots, 9,476 pilot declarations across 246 modules and 6,604 resident
-declarations across 123 modules. The subsequent 23:05 UTC
-[resident input check](RESIDENT.md#arbitrary-received-bytes) audited
-7,530 declarations across 201 resident modules. All 41 resident tests
-passed, including 23 startup, intake and second-batch refusal cases.
+declarations across 123 modules. The subsequent 23:26 UTC
+[resident account check](RESIDENT.md#charges-from-received-bytes) audited
+7,672 declarations across 216 modules. All 41 resident tests passed,
+including 23 startup, intake and second-batch refusal cases. Replaying
+the captured RX matched all 800 records in the 99-round TCG session.
 All 105,928 resident ELF bytes were unchanged.
 
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte

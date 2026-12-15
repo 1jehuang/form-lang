@@ -47,4 +47,5 @@ theorem opening {x status j xs} (head : Raw.Head x status j xs) :
       have empty := (List.append_eq_nil_iff.mp (congrArg Prod.snd (Option.some.inj full.symm))).1
       exact .inr ⟨h, by rw [empty]⟩
 
+#print axioms opening
 end FormLang.Architecture.ServiceResident.Charge

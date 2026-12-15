@@ -209,6 +209,34 @@ first-mask samples separately. Linked [guard bytes](../FormLang/Architecture/Ser
 are checked, not a claim that every C path executes those guards. Neither
 stream authenticates a client or makes the host ledger trustworthy.
 
+### Charges from received bytes
+
+[`Charge.execute`](../FormLang/Architecture/ServiceResidentCharge.lean)
+(commit `e73f7dd`) gives a [readback](../FormLang/Architecture/ServiceResidentChargeReceipt.lean)
+for each of those outcomes. The [ledger](../FormLang/Architecture/ServiceResidentChargeRead.lean)
+uses **only the bytes transferred into the guest**. An incomplete batch
+adds no entries. A complete batch issues its first decision. Each correct
+ACK admits the next decision in service order. If even the first reply
+byte fails, the current decision still counts, but later unserved rows do
+not. A missing NEXT does not undo the batch. Failure before READY leaves
+an empty decision list, not a claim about an initialized account bank.
+
+After READY, the [same cut](../FormLang/Architecture/ServiceResidentChargeState.lean)
+identifies the sequence, nonce, paid invocation count, and all 16 epoch
+and fuel balances. The [failure proof](../FormLang/Architecture/ServiceResidentChargeLoss.lean)
+preserves them through the modeled return **before** erasure. Cancellation
+spends an epoch, not fuel. A [stale request](../FormLang/Architecture/ServiceResidentChargeTicket.lean)
+cannot reuse the epoch by changing its payload. Increasing the horizon
+[only extends](../FormLang/Architecture/ServiceResidentChargeHorizon.lean)
+the issued prefix. For equal initial owner balances and equal issued
+frames for that owner, [interleaving](../FormLang/Architecture/ServiceResidentChargeRows.lean)
+does not change their responses, balances or [counted service work](../FormLang/Architecture/ServiceResidentChargePrice.lean).
+This does not cover timing, global ticket numbers or reply delivery.
+
+These are **guest** decisions. The supervisor can have prepaid a row that
+was never served. The guest ledger is neither a refund instruction nor
+an authenticated or durable record.
+
 ### First failed port or indefinite wait
 
 [`ResidentPoll.execute`](../FormLang/Architecture/ServiceResidentPoll.lean)
@@ -318,7 +346,11 @@ more runs stop sending after 0, 7, 8, 15 or 16 correct ACK bytes. Another
 payload intake. Four more runs after NEXT send a second length of 269 or
 65,535 after a valid packet, select a disabled owner, or withhold the high
 mask byte. All 23 TCG cases ended with EOF and status 35 before another
-reply or marker.
+reply or marker. The [RX ledger checker](../scripts/kernel/Charges.lean)
+matched all 800 live records and the three records in each of the eight
+second-batch ACK failures. Two additional cuts of a capture distinguish
+complete intake from one byte short. Flipping a balance byte was rejected.
+
 The [offline export](../scripts/kernel/PACKAGE.md) runs the
 same service from a read-only tree. Virtual BIOS and UEFI boots test load
 compatibility, not the admitted microvm profile. KVM runs a separate gate.
