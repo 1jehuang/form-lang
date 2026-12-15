@@ -1,0 +1,82 @@
+import Optimal
+
+# LowerBound, lowerBound_of_optimal and lowerBound_transfer live in Optimal:
+# the exact optimality theorem already uses all three. The measured gap is
+# a pointwise upper bound, not truncated subtraction in the cost carrier.
+def WithinGap : forall (S : Type) (C : Type),
+    (C -> C -> Prop) -> (C -> C -> C) -> Step S C -> (S -> C) -> (S -> C) -> Prop :=
+  fun (S : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C) (f : Step S C)
+    (lb : S -> C) (gap : S -> C) => forall (s : S), le (cost S C f s) (add (lb s) (gap s))
+
+# RightZeroLE is bidirectional in the order. We need no extensional equality
+# of costs, and in particular no axiom identifying functions pointwise.
+theorem within_gap_zero : forall (S : Type) (C : Type) (le : C -> C -> Prop) (zero : C) (add : C -> C -> C),
+    TransLE C le -> RightZeroLE C le zero add -> forall (f : Step S C) (lb : S -> C),
+    WithinGap S C le add f lb (fun (s : S) => zero) -> forall (s : S), le (cost S C f s) (lb s)
+  by term fun (S : Type) (C : Type) (le : C -> C -> Prop) (zero : C) (add : C -> C -> C)
+    (tr : TransLE C le) (rz : RightZeroLE C le zero add) (f : Step S C) (lb : S -> C)
+    (hg : WithinGap S C le add f lb (fun (s : S) => zero)) (s : S) =>
+    tr (cost S C f s) (add (lb s) zero) (lb s) (hg s)
+      (both_left (le (add (lb s) zero) (lb s)) (le (lb s) (add (lb s) zero)) (rz (lb s)))
+
+theorem optimal_of_gap_zero : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run A S C) (spec : Spec S) (p : A) (lb : S -> C),
+    TransLE C le -> RightZeroLE C le zero add -> LowerBound A S C le run spec lb ->
+    Meets S C spec (run p) -> WithinGap S C le add (run p) lb (fun (s : S) => zero) ->
+    Optimal A S C le run spec p
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run A S C) (spec : Spec S) (p : A) (lb : S -> C)
+    (tr : TransLE C le) (rz : RightZeroLE C le zero add) (hl : LowerBound A S C le run spec lb)
+    (hp : Meets S C spec (run p)) (hg : WithinGap S C le add (run p) lb (fun (s : S) => zero)) =>
+    both_intro (Meets S C spec (run p)) (LowerBound A S C le run spec (cost S C (run p))) hp
+      (fun (q : A) (hq : Meets S C spec (run q)) (s : S) =>
+        tr (cost S C (run p) s) (lb s) (cost S C (run q) s)
+          (within_gap_zero S C le zero add tr rz (run p) lb hg s) (hl q hq s))
+
+# A measured gap bounds the excess over *every* correct rival on the same
+# start state. No correctness premise about p is needed for this inequality.
+def GapVsAny : forall (A : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> (C -> C -> C) -> Run A S C -> Spec S -> A -> (S -> C) -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C)
+    (run : Run A S C) (spec : Spec S) (p : A) (gap : S -> C) =>
+    forall (q : A), Meets S C spec (run q) -> WithinGap S C le add (run p) (cost S C (run q)) gap
+
+theorem gap_vs_any : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C)
+    (run : Run A S C) (spec : Spec S) (p : A) (lb : S -> C) (gap : S -> C),
+    ReflLE C le -> TransLE C le -> MonoAdd C le add -> LowerBound A S C le run spec lb ->
+    WithinGap S C le add (run p) lb gap -> GapVsAny A S C le add run spec p gap
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C)
+    (run : Run A S C) (spec : Spec S) (p : A) (lb : S -> C) (gap : S -> C)
+    (r : ReflLE C le) (tr : TransLE C le) (mono : MonoAdd C le add)
+    (hl : LowerBound A S C le run spec lb) (hg : WithinGap S C le add (run p) lb gap)
+    (q : A) (hq : Meets S C spec (run q)) (s : S) =>
+    tr (cost S C (run p) s) (add (lb s) (gap s)) (add (cost S C (run q) s) (gap s)) (hg s)
+      (mono (lb s) (gap s) (cost S C (run q) s) (gap s) (hl q hq s) (r (gap s)))
+
+# The gap itself transfers by exact cost alone. Completeness is used for
+# transferring the validity of the lower bound, not for this direction.
+theorem gap_transfer : forall (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C)
+    (abs : T -> S) (f : Step S C) (g : Step T C) (lb : S -> C) (gap : S -> C),
+    SameCost S T C abs g f -> WithinGap S C le add f lb gap ->
+    WithinGap T C le add g (fun (t : T) => lb (abs t)) (fun (t : T) => gap (abs t))
+  by term fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C)
+    (abs : T -> S) (f : Step S C) (g : Step T C) (lb : S -> C) (gap : S -> C)
+    (e : SameCost S T C abs g f) (h : WithinGap S C le add f lb gap) (t : T) =>
+    symm C (cost T C g t) (cost S C f (abs t)) (e t)
+      (fun (x : C) => le x (add (lb (abs t)) (gap (abs t)))) (h (abs t))
+
+theorem gap_compile : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C), Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    forall (p : Prog O S), FoldRel O S p -> forall (lb : S -> C) (gap : S -> C),
+    WithinGap S C le add (exec O S C zero add upper p) lb gap ->
+    WithinGap T C le add (exec L T C zero add lower (compile O S L T abs code p))
+      (fun (t : T) => lb (abs t)) (fun (t : T) => gap (abs t))
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) (ex : Exact O S L T C abs code upper (exec L T C zero add lower))
+    (p : Prog O S) (hp : FoldRel O S p) (lb : S -> C) (gap : S -> C) =>
+    gap_transfer S T C le add abs (exec O S C zero add upper p)
+      (exec L T C zero add lower (compile O S L T abs code p)) lb gap
+      (sim_cost S T C abs (exec L T C zero add lower (compile O S L T abs code p)) (exec O S C zero add upper p)
+        (compile_sim O S L T C zero add abs code upper lower ex p hp))
