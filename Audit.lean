@@ -1,4 +1,35 @@
 import FormLang
+import Lean.Util.CollectAxioms
+
+namespace StatisticsRegression
+open FormLang.Statistics
+
+private def workload : Law Nat := ⟨[(0,999),(98,64),(1,64),(1,256)],by decide⟩
+example : workload.quantile id onePercent = 64 := by decide
+example : ¬ workload.Tail id 63 onePercent := by decide
+
+private def prior : Law Bool := ⟨[(1,false),(1,true)],by decide⟩
+private def reveal (fee : Nat) : Test Bool :=
+  ⟨1,by decide,Bool.toNat,fun h => by cases h <;> decide,fee⟩
+private def loss (a h : Bool) := if a == h then 0 else 10
+example : (Test.design prior loss ⟨false,[true]⟩ [reveal 1]).fee = 1 := by decide
+example : (Test.design prior loss ⟨false,[true]⟩ [reveal 6]).fee = 0 := by decide
+
+end StatisticsRegression
+
+open Lean in
+run_meta do
+  let env ← getEnv
+  for root in #[`FormLang.Statistics, `FormLang.Architecture.ServiceStatistics] do
+    let names := env.constants.fold (fun acc n d =>
+      if root.isPrefixOf n && d.isTheorem then n :: acc else acc) []
+    if names.isEmpty then throwError "No theorems exported under {root}"
+    for n in names do
+      for ax in ← collectAxioms n do
+        unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
+          throwError "Unexpected axiom {ax} in {n}"
+    logInfo m!"{root}: audited {names.length} theorems"
+
 open FormLang
 #print axioms FormLang.Stage2.NativeEncoding.word_exec
 #print axioms FormLang.Stage2.NativeProof.template_correct

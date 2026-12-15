@@ -30,6 +30,7 @@ Proven so far (no `sorry`, no custom axioms; see `Audit.lean`):
 | `Properties.lean` | Termination, determinism, no failure outcome in the core |
 | `Pareto.lean` | Instance optimality, Pareto optimality (transfers down layers), optimality within a design class, optimality conditional on a ledgered conjecture |
 | `Tail.lean` | Proven worst case per path, tail bounds over weighted distributions (a p99 is a theorem), sensitivity (no cliffs) |
+| [`Statistics/`](docs/STATISTICS.md) | Finite probability, inference, experiment choice, and workload assumptions behind kernel instruction percentiles |
 | `Failure.lean` | Failures as specified outcomes; `exec_allowed`: no unspecified failure in any program; out-of-memory as an outcome, budgets never exceeded |
 | `Security.lean` | `post_indep_cost`: safety never depends on the cost model; `ct_exec`: constant time; tenant work bounds; owned vs shared memory never double counted |
 | `OnlineOpt.lean` | Best-possible online via adversary bounds; optimal under a recorded workload model (ledgered); ski rental: break-even is 2-competitive and no deterministic policy beats it |
