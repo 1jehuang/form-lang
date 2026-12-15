@@ -1,0 +1,72 @@
+import AffineBasis
+
+# Lift the actual ISA Basic semantics, including its graph-based writes.
+# A single affine witness works uniformly for every initial bank.
+def AfState : Type2 := AfBank -> MSt
+def afStart : AfState := fun (x : AfBank) => mstate (bank x) (bank afZero)
+def afStep : AfState -> Basic -> AfState := fun (s : AfState) (b : Basic) (x : AfBank) => execB b (s x)
+def afRead : AfState -> Count -> AfBank -> Word := fun (s : AfState) (i : Count) (x : AfBank) => regs (s x) i
+def AfExact : (AfBank -> Word) -> AfVal -> Prop := fun (v : AfBank -> Word) (f : AfVal) =>
+  forall (x : AfBank), AfNat x -> ResultW (v x) (f x)
+def AfCell : (AfBank -> Word) -> Prop := fun (v : AfBank -> Word) =>
+  forall (Z : Prop), (forall (f : AfVal), AfLinear f -> AfExact v f -> Z) -> Z
+def AfInv : AfState -> Prop := fun (s : AfState) => forall (i : Count), AfReg i -> AfCell (afRead s i)
+theorem af_start : AfInv afStart
+  by term fun (i : Count) (r : AfReg i) (Z : Prop)
+    (out : forall (f : AfVal), AfLinear f -> AfExact (afRead afStart i) f -> Z) =>
+    out (afX i) (af_input i r) (fun (x : AfBank) (a : AfNat x) => result_single (x i))
+theorem af_dec : forall (d : Count) (i : Count), IsCount d -> IsCount i -> SysDec (EqN d i)
+  by term fun (d : Count) (i : Count) (a : IsCount d) (b : IsCount i) (Z : Prop)
+    (hit : EqN d i -> Z) (miss : (EqN d i -> VoidP) -> Z) => sys_order d i a b Z
+      (fun (l : LeN d i) => nat_le_cases d i l Z hit
+        (fun (t : LtN d i) => miss (fun (p : EqN d i) => nat_lt_irrefl i b (p (fun (j : Count) => LtN j i) t))))
+      (fun (t : LtN i d) => miss (fun (p : EqN d i) => nat_lt_irrefl i b (p (LtN i) t)))
+theorem af_write_hit : forall (m : Regs) (v : Word) (d : Count) (i : Count) (n : Count),
+    EqN d i -> ResultW v n -> ResultW (updW m (EqN d) v i) n
+  by term fun (m : Regs) (v : Word) (d : Count) (i : Count) (n : Count) (p : EqN d i) (h : ResultW v n) =>
+    h (ResultW (updW m (EqN d) v i) n) (fun (r : v n) (u : forall (k : Count), v k -> EqN n k) =>
+      both_intro (updW m (EqN d) v i n) (forall (k : Count), updW m (EqN d) v i k -> EqN n k)
+        (fun (Z : Prop) (y : EqN d i -> v n -> Z) (no : (EqN d i -> VoidP) -> m i n -> Z) => y p r)
+        (fun (k : Count) (t : updW m (EqN d) v i k) => t (EqN n k)
+          (fun (e : EqN d i) => u k) (fun (q : EqN d i -> VoidP) (w : m i k) => q p (EqN n k))))
+theorem af_write_miss : forall (m : Regs) (v : Word) (d : Count) (i : Count) (n : Count),
+    (EqN d i -> VoidP) -> ResultW (m i) n -> ResultW (updW m (EqN d) v i) n
+  by term fun (m : Regs) (v : Word) (d : Count) (i : Count) (n : Count) (p : EqN d i -> VoidP) (h : ResultW (m i) n) =>
+    h (ResultW (updW m (EqN d) v i) n) (fun (r : m i n) (u : forall (k : Count), m i k -> EqN n k) =>
+      both_intro (updW m (EqN d) v i n) (forall (k : Count), updW m (EqN d) v i k -> EqN n k)
+        (fun (Z : Prop) (y : EqN d i -> v n -> Z) (no : (EqN d i -> VoidP) -> m i n -> Z) => no p r)
+        (fun (k : Count) (t : updW m (EqN d) v i k) => t (EqN n k)
+          (fun (e : EqN d i) (w : v k) => p e (EqN n k)) (fun (q : EqN d i -> VoidP) => u k)))
+def afWrite : AfState -> Count -> (AfBank -> Word) -> AfState :=
+  fun (s : AfState) (d : Count) (v : AfBank -> Word) (x : AfBank) => setReg (s x) d (v x)
+theorem af_write : forall (s : AfState) (d : Count) (v : AfBank -> Word), AfInv s -> AfReg d ->
+    AfCell v -> AfInv (afWrite s d v)
+  by term fun (s : AfState) (d : Count) (v : AfBank -> Word) (a : AfInv s) (r : AfReg d) (c : AfCell v)
+    (i : Count) (t : AfReg i) (Z : Prop) (out : forall (f : AfVal), AfLinear f -> AfExact (afRead (afWrite s d v) i) f -> Z) =>
+    af_dec d i (both_left (IsCount d) (LtN d af27) r) (both_left (IsCount i) (LtN i af27) t) Z
+      (fun (p : EqN d i) => c Z (fun (f : AfVal) (l : AfLinear f) (e : AfExact v f) =>
+        out f l (fun (x : AfBank) (b : AfNat x) => af_write_hit (regs (s x)) (v x) d i (f x) p (e x b))))
+      (fun (p : EqN d i -> VoidP) => a i t Z (fun (f : AfVal) (l : AfLinear f) (e : AfExact (afRead s i) f) =>
+        out f l (fun (x : AfBank) (b : AfNat x) => af_write_miss (regs (s x)) (v x) d i (f x) p (e x b))))
+theorem af_li : forall (s : AfState) (d : Count) (n : Count), AfInv s -> AfReg d -> IsCount n -> AfInv (afStep s (li d n))
+  by term fun (s : AfState) (d : Count) (n : Count) (a : AfInv s) (r : AfReg d) (h : IsCount n) =>
+    af_write s d (fun (x : AfBank) => EqN n) a r
+      (fun (Z : Prop) (out : forall (f : AfVal), AfLinear f -> AfExact (fun (x : AfBank) => EqN n) f -> Z) =>
+        out (afK n) (af_const n h) (fun (x : AfBank) (b : AfNat x) => result_single n))
+def afSum : Word -> Word -> Word := fun (u : Word) (v : Word) =>
+  bindW u (fun (n : Count) => bindW v (fun (m : Count) => EqN (addN n m)))
+theorem af_sum : forall (u : Word) (v : Word) (n : Count) (m : Count),
+    ResultW u n -> ResultW v m -> ResultW (afSum u v) (addN n m)
+  by term fun (u : Word) (v : Word) (n : Count) (m : Count) (a : ResultW u n) (b : ResultW v m) =>
+    result_bind u (fun (k : Count) => bindW v (fun (j : Count) => EqN (addN k j))) n (addN n m) a
+      (result_bind v (fun (j : Count) => EqN (addN n j)) m (addN n m) b (result_single (addN n m)))
+theorem af_addI : forall (s : AfState) (d : Count) (i : Count) (j : Count), AfInv s -> AfReg d -> AfReg i -> AfReg j ->
+    AfInv (afStep s (addI d i j))
+  by term fun (s : AfState) (d : Count) (i : Count) (j : Count) (a : AfInv s) (r : AfReg d) (u : AfReg i) (v : AfReg j) =>
+    af_write s d (fun (x : AfBank) => afSum (afRead s i x) (afRead s j x)) a r
+      (fun (Z : Prop) (out : forall (f : AfVal), AfLinear f ->
+        AfExact (fun (x : AfBank) => afSum (afRead s i x) (afRead s j x)) f -> Z) =>
+        a i u Z (fun (f : AfVal) (l : AfLinear f) (p : AfExact (afRead s i) f) =>
+        a j v Z (fun (g : AfVal) (k : AfLinear g) (q : AfExact (afRead s j) g) =>
+          out (afAdd f g) (af_add f g l k) (fun (x : AfBank) (b : AfNat x) =>
+            af_sum (afRead s i x) (afRead s j x) (f x) (g x) (p x b) (q x b)))))

@@ -1,0 +1,69 @@
+import AffineExec
+import SelfHostData
+
+# Snoc a complete encoded record. The length indices count records, not
+# words. Each accumulator carries a predicate recording every range check,
+# including writes that are subsequently overwritten.
+def afNil : Words := words zeroN (fun (i : Count) (v : Count) => VoidP)
+def afPush : Words -> Basic -> Words := fun (w : Words) (b : Basic) => catW w (recordW (encodeB b))
+def afPair : Words -> Count -> Count -> Words := fun (w : Words) (k : Count) (v : Count) =>
+  catW w (catW (word k) (word v))
+def AfSafe : Type2 := AfBank -> Prop
+def afAny : AfSafe := fun (x : AfBank) => VoidP -> VoidP
+def afStoreSafe : AfSafe -> AfState -> Count -> AfSafe := fun (p : AfSafe) (s : AfState) (d : Count) (x : AfBank) =>
+  Both (p x) (forall (n : Count), afRead s d x n -> SysWord n)
+def afAccumSafe : AfSafe -> AfVal -> AfSafe := fun (p : AfSafe) (f : AfVal) (x : AfBank) => Both (p x) (SysWord (f x))
+def AfLiteral : Count -> Prop := fun (n : Count) => Both (IsCount n) (SysWord n)
+def AfCodeP : Type3 := Words -> Count -> AfState -> AfSafe -> Prop
+def AfLoad : AfCodeP -> Prop := fun (P : AfCodeP) =>
+  forall (w : Words) (n : Count) (s : AfState) (p : AfSafe) (d : Count) (v : Count),
+  P w n s p -> AfReg d -> AfLiteral v ->
+  P (afPush w (li d v)) (succN n) (afStep s (li d v)) (afStoreSafe p (afStep s (li d v)) d)
+def AfPlus : AfCodeP -> Prop := fun (P : AfCodeP) =>
+  forall (w : Words) (n : Count) (s : AfState) (p : AfSafe) (d : Count) (i : Count) (j : Count),
+  P w n s p -> AfReg d -> AfReg i -> AfReg j ->
+  P (afPush w (addI d i j)) (succN n) (afStep s (addI d i j)) (afStoreSafe p (afStep s (addI d i j)) d)
+def AfCode : AfCodeP := fun (w : Words) (n : Count) (s : AfState) (p : AfSafe) =>
+  forall (P : AfCodeP), P afNil zeroN afStart afAny -> AfLoad P -> AfPlus P -> P w n s p
+theorem af_nil : AfCode afNil zeroN afStart afAny
+  by term fun (P : AfCodeP) (z : P afNil zeroN afStart afAny) (l : AfLoad P) (a : AfPlus P) => z
+theorem af_load : AfLoad AfCode
+  by term fun (w : Words) (n : Count) (s : AfState) (p : AfSafe) (d : Count) (v : Count)
+    (h : AfCode w n s p) (r : AfReg d) (b : AfLiteral v) (P : AfCodeP) (z : P afNil zeroN afStart afAny)
+    (l : AfLoad P) (a : AfPlus P) => l w n s p d v (h P z l a) r b
+theorem af_plusI : AfPlus AfCode
+  by term fun (w : Words) (n : Count) (s : AfState) (p : AfSafe) (d : Count) (i : Count) (j : Count)
+    (h : AfCode w n s p) (r : AfReg d) (u : AfReg i) (v : AfReg j) (P : AfCodeP) (z : P afNil zeroN afStart afAny)
+    (l : AfLoad P) (a : AfPlus P) => a w n s p d i j (h P z l a) r u v
+theorem af_code : forall (w : Words) (n : Count) (s : AfState) (p : AfSafe), AfCode w n s p -> AfInv s
+  by term fun (w : Words) (n : Count) (s : AfState) (p : AfSafe) (h : AfCode w n s p) =>
+    h (fun (u : Words) (k : Count) (t : AfState) (q : AfSafe) => AfInv t) af_start
+      (fun (u : Words) (k : Count) (t : AfState) (q : AfSafe) (d : Count) (v : Count)
+        (ih : AfInv t) (r : AfReg d) (b : AfLiteral v) => af_li t d v ih r (both_left (IsCount v) (SysWord v) b))
+      (fun (u : Words) (k : Count) (t : AfState) (q : AfSafe) (d : Count) (i : Count) (j : Count) => af_addI t d i j)
+
+# Terms always read the initial bank, not the evolving program state.
+def AfTermsP : Type3 := Words -> Count -> AfVal -> AfSafe -> Prop
+def AfLitTerm : AfTermsP -> Prop := fun (P : AfTermsP) =>
+  forall (w : Words) (n : Count) (f : AfVal) (p : AfSafe) (v : Count), P w n f p -> AfLiteral v ->
+  P (afPair w zeroN v) (succN n) (afAdd f (afK v)) (afAccumSafe p (afAdd f (afK v)))
+def AfVarTerm : AfTermsP -> Prop := fun (P : AfTermsP) =>
+  forall (w : Words) (n : Count) (f : AfVal) (p : AfSafe) (i : Count), P w n f p -> AfReg i ->
+  P (afPair w w1 i) (succN n) (afAdd f (afX i)) (afAccumSafe p (afAdd f (afX i)))
+def AfTerms : AfTermsP := fun (w : Words) (n : Count) (f : AfVal) (p : AfSafe) =>
+  forall (P : AfTermsP), P afNil zeroN (afK zeroN) afAny -> AfLitTerm P -> AfVarTerm P -> P w n f p
+theorem af_no_terms : AfTerms afNil zeroN (afK zeroN) afAny
+  by term fun (P : AfTermsP) (z : P afNil zeroN (afK zeroN) afAny) (l : AfLitTerm P) (a : AfVarTerm P) => z
+theorem af_lit_term : AfLitTerm AfTerms
+  by term fun (w : Words) (n : Count) (f : AfVal) (p : AfSafe) (v : Count) (h : AfTerms w n f p) (r : AfLiteral v)
+    (P : AfTermsP) (z : P afNil zeroN (afK zeroN) afAny) (l : AfLitTerm P) (a : AfVarTerm P) => l w n f p v (h P z l a) r
+theorem af_var_term : AfVarTerm AfTerms
+  by term fun (w : Words) (n : Count) (f : AfVal) (p : AfSafe) (i : Count) (h : AfTerms w n f p) (r : AfReg i)
+    (P : AfTermsP) (z : P afNil zeroN (afK zeroN) afAny) (l : AfLitTerm P) (a : AfVarTerm P) => a w n f p i (h P z l a) r
+theorem af_terms : forall (w : Words) (n : Count) (f : AfVal) (p : AfSafe), AfTerms w n f p -> AfLinear f
+  by term fun (w : Words) (n : Count) (f : AfVal) (p : AfSafe) (h : AfTerms w n f p) =>
+    h (fun (u : Words) (k : Count) (g : AfVal) (q : AfSafe) => AfLinear g) (af_const zeroN is_zero)
+      (fun (u : Words) (k : Count) (g : AfVal) (q : AfSafe) (v : Count) (ih : AfLinear g) (r : AfLiteral v) =>
+        af_add g (afK v) ih (af_const v (both_left (IsCount v) (SysWord v) r)))
+      (fun (u : Words) (k : Count) (g : AfVal) (q : AfSafe) (i : Count) (ih : AfLinear g) (r : AfReg i) =>
+        af_add g (afX i) ih (af_input i r))
