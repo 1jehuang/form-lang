@@ -13,17 +13,17 @@ def project (x : XSt) : XSt := projectAt false x
 private theorem transfer (i : Bool) (x k u : XSt)
     (ctx : BootInterrupt.Context (ServiceExitGate.supervisor k u) i)
     (a : x.r 7 = BootPair.token i) (b : x.r 6 = BootPair.token (!i))
-    (v : x.r 2 = BootPair.resume i (!i)) (sp : x.r RSP = BootInterrupt.frame i) (df : x.df = false) :
+    (v : x.r 2 = BootPair.token i) (sp : x.r RSP = BootInterrupt.frame i) (df : x.df = false) :
     BootCallSite.Ready
       {k with m := {k.m with reg := x.m.reg, mem := x.m.mem}, df := x.df, cf := x.cf, zf := x.zf}
-      i (!i) := by
+      i true := by
   refine ⟨a,b,v,?_,df,ctx.stackPage,ctx.jobs i true,ctx.jobs (!i) false,ctx.resultPage⟩
   cases i <;> exact sp
 
 theorem ready_at (i : Bool) (x : XSt)
     (a : x.r 7 = BootPair.token i) (b : x.r 6 = BootPair.token (!i))
-    (v : x.r 2 = BootPair.resume i (!i)) (sp : x.r RSP = BootInterrupt.frame i) (df : x.df = false) :
-    BootCallSite.Ready (projectAt i x) i (!i) := by
+    (v : x.r 2 = BootPair.token i) (sp : x.r RSP = BootInterrupt.frame i) (df : x.df = false) :
+    BootCallSite.Ready (projectAt i x) i true := by
   have cert := Backend.X64StagedPolicy.staged_certificate staged_paired staged_receipt
   have h := BootExitContext.from_record (i := i) cert (BootExitContext.user staged i)
     (fun _ => rfl)
