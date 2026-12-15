@@ -1,0 +1,156 @@
+import RamInternSearch
+import RamInternMove
+
+# A single successful store, and the two read-after-write laws it needs.
+def RIApart : Count -> Count -> Prop := fun (x : Count) (y : Count) => EqN x y -> VoidP
+def RIStore : RIHeap -> Count -> Count -> RIHeap -> Prop :=
+  fun (M : RIHeap) (p : Count) (v : Count) (N : RIHeap) =>
+    Both (EqN (N p) v) (forall (i : Count), RIApart i p -> EqN (N i) (M i))
+theorem ri_written : forall (M : RIHeap) (p : Count) (v : Count) (N : RIHeap),
+    RIStore M p v N -> EqN (N p) v
+  by term fun (M : RIHeap) (p : Count) (v : Count) (N : RIHeap) =>
+    both_left (EqN (N p) v) (forall (i : Count), RIApart i p -> EqN (N i) (M i))
+theorem ri_other : forall (M : RIHeap) (p : Count) (v : Count) (N : RIHeap),
+    RIStore M p v N -> forall (i : Count), RIApart i p -> EqN (N i) (M i)
+  by term fun (M : RIHeap) (p : Count) (v : Count) (N : RIHeap) =>
+    both_right (EqN (N p) v) (forall (i : Count), RIApart i p -> EqN (N i) (M i))
+theorem ri_apart : forall (i : Count) (j : Count), IsCount i -> LtN i j -> RIApart i j
+  by term fun (i : Count) (j : Count) (h : IsCount i) (l : LtN i j) (e : EqN i j) =>
+    nat_lt_irrefl i h (nat_symm i j e (LtN i) l)
+theorem ri_swap : forall (i : Count) (j : Count), RIApart i j -> RIApart j i
+  by term fun (i : Count) (j : Count) (d : RIApart i j) (e : EqN j i) => d (nat_symm j i e)
+
+# The allocation frontier is obtained from base by stepping six per node.
+def riFront : Count -> Count -> Count := fun (base : Count) (n : Count) =>
+  fun (X : Type1) (f : X -> X) (z : X) => n X (fun (v : X) => f (f (f (f (f (f v)))))) (base X f z)
+theorem ri_front_step : forall (base : Count) (n : Count),
+    EqN (riFront base (succN n)) (riStep (riFront base n))
+  by term fun (base : Count) (n : Count) => nat_refl (riStep (riFront base n))
+
+def RIDisjoint : Count -> Count -> Prop := fun (p : Count) (bucket : Count) =>
+  forall (i : Count), LeN p i -> LtN i (riStep p) -> RIApart i bucket
+
+# Side initialization of variable and split slots is abstracted by a frame:
+# it must preserve the new prefix, old protected words and the linked head.
+def RIInit : RIHeap -> RIHeap -> Count -> Count -> Count -> Prop := fun (X : RIHeap) (Y : RIHeap) (base : Count) (p : Count) (bucket : Count) =>
+  Both (EqN (Y bucket) (X bucket)) (forall (i : Count), LeN base i -> LtN i (riStep p) -> RIApart i bucket -> EqN (Y i) (X i))
+
+# Trace in execution order. +3 uses the actual bucket read after writing b.
+def RIAllocate : RIHeap -> RIHeap -> Count -> Count -> Count -> Count -> Count -> Count -> Count -> Prop :=
+  fun (M : RIHeap) (N : RIHeap) (base : Count) (p : Count) (bucket : Count) (tag : Count) (a : Count) (b : Count) (q : Count) =>
+  forall (Z : Prop), (forall (A : RIHeap) (B : RIHeap) (C : RIHeap) (L : RIHeap) (H : RIHeap) (U : RIHeap) (V : RIHeap),
+    RIStore M p tag A ->
+    RIStore A (succN p) a B ->
+    RIStore B (succN (succN p)) b C ->
+    RIStore C (succN (succN (succN p))) (C bucket) L ->
+    RIStore L (succN (succN (succN (succN p)))) k0 H ->
+    RIStore H bucket p U ->
+    RIInit U V base p bucket ->
+    RIStore V (succN (succN (succN (succN (succN p))))) q N -> Z) -> Z
+
+def RIRecord : RIHeap -> RIHeap -> Count -> Count -> Count -> Count -> Count -> Count -> Count -> Prop :=
+  fun (M : RIHeap) (N : RIHeap) (base : Count) (p : Count) (bucket : Count) (tag : Count) (a : Count) (b : Count) (q : Count) =>
+  forall (Z : Prop), (RIFields N p tag a b -> EqN (riNext N p) (M bucket) -> EqN (riHead N p) k0 ->
+    EqN (N bucket) p -> EqN (riFree N p) q ->
+    (forall (i : Count), IsCount i -> LeN base i -> LtN i p -> RIApart i bucket -> EqN (N i) (M i)) -> Z) -> Z
+
+theorem ri_record : forall (M : RIHeap) (N : RIHeap) (base : Count) (p : Count) (bucket : Count) (tag : Count) (a : Count) (b : Count) (q : Count),
+    IsCount p -> LeN base p -> RIDisjoint p bucket -> RIAllocate M N base p bucket tag a b q -> RIRecord M N base p bucket tag a b q
+  by term fun (M : RIHeap) (N : RIHeap) (base : Count) (p : Count) (bucket : Count) (tag : Count) (a : Count) (b : Count) (q : Count)
+    (hp : IsCount p) (bp : LeN base p) (dj : RIDisjoint p bucket) (w : RIAllocate M N base p bucket tag a b q) =>
+    w (RIRecord M N base p bucket tag a b q) (fun (A : RIHeap) (B : RIHeap) (C : RIHeap) (L : RIHeap) (H : RIHeap) (U : RIHeap) (V : RIHeap)
+      (s0 : RIStore M p tag A)
+      (s1 : RIStore A (succN p) a B)
+      (s2 : RIStore B (succN (succN p)) b C)
+      (s3 : RIStore C (succN (succN (succN p))) (C bucket) L)
+      (s4 : RIStore L (succN (succN (succN (succN p)))) k0 H)
+      (s5 : RIStore H bucket p U)
+      (s6 : RIInit U V base p bucket)
+      (s7 : RIStore V (succN (succN (succN (succN (succN p))))) q N)
+      (Z : Prop) (k : RIFields N p tag a b -> EqN (riNext N p) (M bucket) -> EqN (riHead N p) k0 ->
+        EqN (N bucket) p -> EqN (riFree N p) q ->
+        (forall (i : Count), IsCount i -> LeN base i -> LtN i p -> RIApart i bucket -> EqN (N i) (M i)) -> Z) =>
+      k (ri_fields N p tag a b
+          (nat_trans (N p) (V p) tag
+            (ri_other V (succN (succN (succN (succN (succN p))))) q N s7 p (ri_apart p (succN (succN (succN (succN (succN p))))) hp (nat_le_step (succN p) (succN (succN (succN (succN p)))) (nat_le_step (succN p) (succN (succN (succN p))) (nat_le_step (succN p) (succN (succN p)) (nat_le_step (succN p) (succN p) (nat_le_refl (succN p))))))))
+            (nat_trans (V p) (U p) tag
+            (both_right (EqN (V bucket) (U bucket)) (forall (u : Count), LeN base u -> LtN u (riStep p) -> RIApart u bucket -> EqN (V u) (U u)) s6 p (nat_le_trans base p p bp (nat_le_refl p)) (nat_le_step (succN p) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN p) (succN (succN (succN (succN p)))) (nat_le_step (succN p) (succN (succN (succN p))) (nat_le_step (succN p) (succN (succN p)) (nat_le_step (succN p) (succN p) (nat_le_refl (succN p))))))) (dj p (nat_le_refl p) (nat_le_step (succN p) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN p) (succN (succN (succN (succN p)))) (nat_le_step (succN p) (succN (succN (succN p))) (nat_le_step (succN p) (succN (succN p)) (nat_le_step (succN p) (succN p) (nat_le_refl (succN p)))))))))
+            (nat_trans (U p) (H p) tag
+            (ri_other H bucket p U s5 p (dj p (nat_le_refl p) (nat_le_step (succN p) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN p) (succN (succN (succN (succN p)))) (nat_le_step (succN p) (succN (succN (succN p))) (nat_le_step (succN p) (succN (succN p)) (nat_le_step (succN p) (succN p) (nat_le_refl (succN p)))))))))
+            (nat_trans (H p) (L p) tag
+            (ri_other L (succN (succN (succN (succN p)))) k0 H s4 p (ri_apart p (succN (succN (succN (succN p)))) hp (nat_le_step (succN p) (succN (succN (succN p))) (nat_le_step (succN p) (succN (succN p)) (nat_le_step (succN p) (succN p) (nat_le_refl (succN p)))))))
+            (nat_trans (L p) (C p) tag
+            (ri_other C (succN (succN (succN p))) (C bucket) L s3 p (ri_apart p (succN (succN (succN p))) hp (nat_le_step (succN p) (succN (succN p)) (nat_le_step (succN p) (succN p) (nat_le_refl (succN p))))))
+            (nat_trans (C p) (B p) tag
+            (ri_other B (succN (succN p)) b C s2 p (ri_apart p (succN (succN p)) hp (nat_le_step (succN p) (succN p) (nat_le_refl (succN p)))))
+            (nat_trans (B p) (A p) tag
+            (ri_other A (succN p) a B s1 p (ri_apart p (succN p) hp (nat_le_refl (succN p))))
+            (ri_written M p tag A s0))))))))
+          (nat_trans (N (succN p)) (V (succN p)) a
+            (ri_other V (succN (succN (succN (succN (succN p))))) q N s7 (succN p) (ri_apart (succN p) (succN (succN (succN (succN (succN p))))) (is_succ p hp) (nat_le_step (succN (succN p)) (succN (succN (succN (succN p)))) (nat_le_step (succN (succN p)) (succN (succN (succN p))) (nat_le_step (succN (succN p)) (succN (succN p)) (nat_le_refl (succN (succN p))))))))
+            (nat_trans (V (succN p)) (U (succN p)) a
+            (both_right (EqN (V bucket) (U bucket)) (forall (u : Count), LeN base u -> LtN u (riStep p) -> RIApart u bucket -> EqN (V u) (U u)) s6 (succN p) (nat_le_trans base p (succN p) bp (nat_le_step p p (nat_le_refl p))) (nat_le_step (succN (succN p)) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN p)) (succN (succN (succN (succN p)))) (nat_le_step (succN (succN p)) (succN (succN (succN p))) (nat_le_step (succN (succN p)) (succN (succN p)) (nat_le_refl (succN (succN p))))))) (dj (succN p) (nat_le_step p p (nat_le_refl p)) (nat_le_step (succN (succN p)) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN p)) (succN (succN (succN (succN p)))) (nat_le_step (succN (succN p)) (succN (succN (succN p))) (nat_le_step (succN (succN p)) (succN (succN p)) (nat_le_refl (succN (succN p)))))))))
+            (nat_trans (U (succN p)) (H (succN p)) a
+            (ri_other H bucket p U s5 (succN p) (dj (succN p) (nat_le_step p p (nat_le_refl p)) (nat_le_step (succN (succN p)) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN p)) (succN (succN (succN (succN p)))) (nat_le_step (succN (succN p)) (succN (succN (succN p))) (nat_le_step (succN (succN p)) (succN (succN p)) (nat_le_refl (succN (succN p)))))))))
+            (nat_trans (H (succN p)) (L (succN p)) a
+            (ri_other L (succN (succN (succN (succN p)))) k0 H s4 (succN p) (ri_apart (succN p) (succN (succN (succN (succN p)))) (is_succ p hp) (nat_le_step (succN (succN p)) (succN (succN (succN p))) (nat_le_step (succN (succN p)) (succN (succN p)) (nat_le_refl (succN (succN p)))))))
+            (nat_trans (L (succN p)) (C (succN p)) a
+            (ri_other C (succN (succN (succN p))) (C bucket) L s3 (succN p) (ri_apart (succN p) (succN (succN (succN p))) (is_succ p hp) (nat_le_step (succN (succN p)) (succN (succN p)) (nat_le_refl (succN (succN p))))))
+            (nat_trans (C (succN p)) (B (succN p)) a
+            (ri_other B (succN (succN p)) b C s2 (succN p) (ri_apart (succN p) (succN (succN p)) (is_succ p hp) (nat_le_refl (succN (succN p)))))
+            (ri_written A (succN p) a B s1)))))))
+          (nat_trans (N (succN (succN p))) (V (succN (succN p))) b
+            (ri_other V (succN (succN (succN (succN (succN p))))) q N s7 (succN (succN p)) (ri_apart (succN (succN p)) (succN (succN (succN (succN (succN p))))) (is_succ (succN p) (is_succ p hp)) (nat_le_step (succN (succN (succN p))) (succN (succN (succN (succN p)))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN p))) (nat_le_refl (succN (succN (succN p))))))))
+            (nat_trans (V (succN (succN p))) (U (succN (succN p))) b
+            (both_right (EqN (V bucket) (U bucket)) (forall (u : Count), LeN base u -> LtN u (riStep p) -> RIApart u bucket -> EqN (V u) (U u)) s6 (succN (succN p)) (nat_le_trans base p (succN (succN p)) bp (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p)))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN (succN p)))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN p))) (nat_le_refl (succN (succN (succN p))))))) (dj (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN (succN p)))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN p))) (nat_le_refl (succN (succN (succN p)))))))))
+            (nat_trans (U (succN (succN p))) (H (succN (succN p))) b
+            (ri_other H bucket p U s5 (succN (succN p)) (dj (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN (succN p)))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN p))) (nat_le_refl (succN (succN (succN p)))))))))
+            (nat_trans (H (succN (succN p))) (L (succN (succN p))) b
+            (ri_other L (succN (succN (succN (succN p)))) k0 H s4 (succN (succN p)) (ri_apart (succN (succN p)) (succN (succN (succN (succN p)))) (is_succ (succN p) (is_succ p hp)) (nat_le_step (succN (succN (succN p))) (succN (succN (succN p))) (nat_le_refl (succN (succN (succN p)))))))
+            (nat_trans (L (succN (succN p))) (C (succN (succN p))) b
+            (ri_other C (succN (succN (succN p))) (C bucket) L s3 (succN (succN p)) (ri_apart (succN (succN p)) (succN (succN (succN p))) (is_succ (succN p) (is_succ p hp)) (nat_le_refl (succN (succN (succN p))))))
+            (ri_written B (succN (succN p)) b C s2)))))))
+        (nat_trans (riNext N p) (C bucket) (M bucket)
+          (nat_trans (N (succN (succN (succN p)))) (V (succN (succN (succN p)))) (C bucket)
+            (ri_other V (succN (succN (succN (succN (succN p))))) q N s7 (succN (succN (succN p))) (ri_apart (succN (succN (succN p))) (succN (succN (succN (succN (succN p))))) (is_succ (succN (succN p)) (is_succ (succN p) (is_succ p hp))) (nat_le_step (succN (succN (succN (succN p)))) (succN (succN (succN (succN p)))) (nat_le_refl (succN (succN (succN (succN p))))))))
+            (nat_trans (V (succN (succN (succN p)))) (U (succN (succN (succN p)))) (C bucket)
+            (both_right (EqN (V bucket) (U bucket)) (forall (u : Count), LeN base u -> LtN u (riStep p) -> RIApart u bucket -> EqN (V u) (U u)) s6 (succN (succN (succN p))) (nat_le_trans base p (succN (succN (succN p))) bp (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p))))) (nat_le_step (succN (succN (succN (succN p)))) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN (succN (succN p)))) (succN (succN (succN (succN p)))) (nat_le_refl (succN (succN (succN (succN p))))))) (dj (succN (succN (succN p))) (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p)))) (nat_le_step (succN (succN (succN (succN p)))) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN (succN (succN p)))) (succN (succN (succN (succN p)))) (nat_le_refl (succN (succN (succN (succN p)))))))))
+            (nat_trans (U (succN (succN (succN p)))) (H (succN (succN (succN p)))) (C bucket)
+            (ri_other H bucket p U s5 (succN (succN (succN p))) (dj (succN (succN (succN p))) (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p)))) (nat_le_step (succN (succN (succN (succN p)))) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN (succN (succN p)))) (succN (succN (succN (succN p)))) (nat_le_refl (succN (succN (succN (succN p)))))))))
+            (nat_trans (H (succN (succN (succN p)))) (L (succN (succN (succN p)))) (C bucket)
+            (ri_other L (succN (succN (succN (succN p)))) k0 H s4 (succN (succN (succN p))) (ri_apart (succN (succN (succN p))) (succN (succN (succN (succN p)))) (is_succ (succN (succN p)) (is_succ (succN p) (is_succ p hp))) (nat_le_refl (succN (succN (succN (succN p)))))))
+            (ri_written C (succN (succN (succN p))) (C bucket) L s3)))))
+          (nat_trans (C bucket) (B bucket) (M bucket)
+            (ri_other B (succN (succN p)) b C s2 bucket (ri_swap (succN (succN p)) bucket (dj (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN (succN p)))) (nat_le_step (succN (succN (succN p))) (succN (succN (succN p))) (nat_le_refl (succN (succN (succN p))))))))))
+            (nat_trans (B bucket) (A bucket) (M bucket)
+            (ri_other A (succN p) a B s1 bucket (ri_swap (succN p) bucket (dj (succN p) (nat_le_step p p (nat_le_refl p)) (nat_le_step (succN (succN p)) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN (succN p)) (succN (succN (succN (succN p)))) (nat_le_step (succN (succN p)) (succN (succN (succN p))) (nat_le_step (succN (succN p)) (succN (succN p)) (nat_le_refl (succN (succN p))))))))))
+            (ri_other M p tag A s0 bucket (ri_swap p bucket (dj p (nat_le_refl p) (nat_le_step (succN p) (succN (succN (succN (succN (succN p))))) (nat_le_step (succN p) (succN (succN (succN (succN p)))) (nat_le_step (succN p) (succN (succN (succN p))) (nat_le_step (succN p) (succN (succN p)) (nat_le_step (succN p) (succN p) (nat_le_refl (succN p)))))))))))))
+        (nat_trans (N (succN (succN (succN (succN p))))) (V (succN (succN (succN (succN p))))) k0
+            (ri_other V (succN (succN (succN (succN (succN p))))) q N s7 (succN (succN (succN (succN p)))) (ri_apart (succN (succN (succN (succN p)))) (succN (succN (succN (succN (succN p))))) (is_succ (succN (succN (succN p))) (is_succ (succN (succN p)) (is_succ (succN p) (is_succ p hp)))) (nat_le_refl (succN (succN (succN (succN (succN p))))))))
+            (nat_trans (V (succN (succN (succN (succN p))))) (U (succN (succN (succN (succN p))))) k0
+            (both_right (EqN (V bucket) (U bucket)) (forall (u : Count), LeN base u -> LtN u (riStep p) -> RIApart u bucket -> EqN (V u) (U u)) s6 (succN (succN (succN (succN p)))) (nat_le_trans base p (succN (succN (succN (succN p)))) bp (nat_le_step p (succN (succN (succN p))) (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p)))))) (nat_le_step (succN (succN (succN (succN (succN p))))) (succN (succN (succN (succN (succN p))))) (nat_le_refl (succN (succN (succN (succN (succN p))))))) (dj (succN (succN (succN (succN p)))) (nat_le_step p (succN (succN (succN p))) (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p))))) (nat_le_step (succN (succN (succN (succN (succN p))))) (succN (succN (succN (succN (succN p))))) (nat_le_refl (succN (succN (succN (succN (succN p)))))))))
+            (nat_trans (U (succN (succN (succN (succN p))))) (H (succN (succN (succN (succN p))))) k0
+            (ri_other H bucket p U s5 (succN (succN (succN (succN p)))) (dj (succN (succN (succN (succN p)))) (nat_le_step p (succN (succN (succN p))) (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p))))) (nat_le_step (succN (succN (succN (succN (succN p))))) (succN (succN (succN (succN (succN p))))) (nat_le_refl (succN (succN (succN (succN (succN p)))))))))
+            (ri_written L (succN (succN (succN (succN p)))) k0 H s4))))
+        (nat_trans (N bucket) (V bucket) p
+            (ri_other V (succN (succN (succN (succN (succN p))))) q N s7 bucket (ri_swap (succN (succN (succN (succN (succN p))))) bucket (dj (succN (succN (succN (succN (succN p))))) (nat_le_step p (succN (succN (succN (succN p)))) (nat_le_step p (succN (succN (succN p))) (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p)))))) (nat_le_refl (succN (succN (succN (succN (succN (succN p))))))))))
+            (nat_trans (V bucket) (U bucket) p
+            (both_left (EqN (V bucket) (U bucket)) (forall (u : Count), LeN base u -> LtN u (riStep p) -> RIApart u bucket -> EqN (V u) (U u)) s6)
+            (ri_written H bucket p U s5)))
+        (ri_written V (succN (succN (succN (succN (succN p))))) q N s7)
+        (fun (i : Count) (hi : IsCount i) (bi : LeN base i) (lt : LtN i p) (di : RIApart i bucket) =>
+          (nat_trans (N i) (V i) (M i)
+            (ri_other V (succN (succN (succN (succN (succN p))))) q N s7 i (ri_apart i (succN (succN (succN (succN (succN p))))) hi (nat_le_trans (succN i) p (succN (succN (succN (succN (succN p))))) lt (nat_le_step p (succN (succN (succN (succN p)))) (nat_le_step p (succN (succN (succN p))) (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p)))))))))
+            (nat_trans (V i) (U i) (M i)
+            (both_right (EqN (V bucket) (U bucket)) (forall (u : Count), LeN base u -> LtN u (riStep p) -> RIApart u bucket -> EqN (V u) (U u)) s6 i bi (nat_le_trans (succN i) p (riStep p) lt (nat_le_step p (succN (succN (succN (succN (succN p))))) (nat_le_step p (succN (succN (succN (succN p)))) (nat_le_step p (succN (succN (succN p))) (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p)))))))) di)
+            (nat_trans (U i) (H i) (M i)
+            (ri_other H bucket p U s5 i di)
+            (nat_trans (H i) (L i) (M i)
+            (ri_other L (succN (succN (succN (succN p)))) k0 H s4 i (ri_apart i (succN (succN (succN (succN p)))) hi (nat_le_trans (succN i) p (succN (succN (succN (succN p)))) lt (nat_le_step p (succN (succN (succN p))) (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p))))))))
+            (nat_trans (L i) (C i) (M i)
+            (ri_other C (succN (succN (succN p))) (C bucket) L s3 i (ri_apart i (succN (succN (succN p))) hi (nat_le_trans (succN i) p (succN (succN (succN p))) lt (nat_le_step p (succN (succN p)) (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p)))))))
+            (nat_trans (C i) (B i) (M i)
+            (ri_other B (succN (succN p)) b C s2 i (ri_apart i (succN (succN p)) hi (nat_le_trans (succN i) p (succN (succN p)) lt (nat_le_step p (succN p) (nat_le_step p p (nat_le_refl p))))))
+            (nat_trans (B i) (A i) (M i)
+            (ri_other A (succN p) a B s1 i (ri_apart i (succN p) hi (nat_le_trans (succN i) p (succN p) lt (nat_le_step p p (nat_le_refl p)))))
+            (ri_other M p tag A s0 i (ri_apart i p hi (nat_le_trans (succN i) p p lt (nat_le_refl p)))))))))))))
