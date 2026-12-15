@@ -21,11 +21,12 @@ private theorem run_ok (a : Stmt) (s : MSt) (hf : branching a = true) (ok : OK a
   rw [← lrun_brun]
   exact Run.lf ((eq a).trans hf) ok
 
-theorem read_safe (s : MSt) (room : s.regs 1 + 4 ≤ Resource.memoryEnd) :
+theorem read_safe (s : MSt) (room : s.regs 1 + 4 ≤ Resource.memoryEnd)
+    (base : 0x1200 ≤ s.regs 1) :
     Run readStmt s (brun readStmt s) := by
   apply run_ok _ _ (by rfl)
   unfold Resource.memoryEnd at room
-  simp [readStmt, OK, Safe, lrun, execB, Resource.memoryEnd] <;> omega
+  simp [readStmt, OK, SafeAt, lrun, execB, Resource.memoryEnd] <;> omega
 
 private theorem straight_seq (a b : Stmt) (s : MSt) (ha : Straight a = true)
     (h : OK a s) (k : OK b (srun a s)) : OK (.seq a b) s := by
@@ -48,7 +49,7 @@ theorem double_ok (n : Nat) (s : MSt) (h : s.regs 8 * 2^n < 2^64) :
     rw [Nat.pow_succ, ← Nat.mul_assoc, Nat.mul_two] at h
     rw [doubleStmt]
     refine straight_seq _ _ _ (double_straight _) (ih (by omega)) ?_
-    simpa [OK, Safe, double_run] using h
+    simpa [OK, SafeAt, double_run] using h
 
 private theorem field_ok (r n b : Nat) (s : MSt) (hr : r ≠ 8)
     (h : s.regs 7 + (s.regs r + b) * 2^n < 2^64) : OK (fieldStmt r n b) s := by
@@ -56,7 +57,7 @@ private theorem field_ok (r n b : Nat) (s : MSt) (hr : r ≠ 8)
   unfold fieldStmt
   refine straight_seq _ _ _ rfl True.intro (straight_seq _ _ _ rfl ?_
     (straight_seq _ _ _ (double_straight _) (double_ok _ _ ?_) ?_))
-  all_goals simp [OK, Safe, srun, execB, double_run, hr] <;> omega
+  all_goals simp [OK, SafeAt, srun, execB, double_run, hr] <;> omega
 
 private theorem fields_ok (fs : List Field) (hv : Valid fs) (s : MSt)
     (h : s.regs 7 + value s fs < 2^64) : OK (fieldsStmt fs) s := by
@@ -82,7 +83,8 @@ theorem double_safe (n : Nat) (s : MSt) (h : s.regs 8 * 2^n < 2^64) :
   straight_safe _ _ (double_straight _) (double_ok n s h)
 
 theorem emitChunk_ok (c : Chunk) (s : MSt) (hv : Valid c.2)
-    (h : c.1 + value s c.2 < 2^64) (room : s.regs 2 < Resource.memoryEnd) :
+    (h : c.1 + value s c.2 < 2^64) (room : s.regs 2 < Resource.memoryEnd)
+    (base : 0x1200 ≤ s.regs 2) :
     OK (emitChunkStmt c) s := by
   unfold emitChunkStmt
   refine straight_seq _ _ _ (by simp [wordStmt, Straight, fields_straight]) ?_ ?_
@@ -91,18 +93,20 @@ theorem emitChunk_ok (c : Chunk) (s : MSt) (hv : Valid c.2)
     exact straight_seq _ _ _ rfl True.intro (fields_ok _ hv _ (hw.symm ▸ h))
   · have hf := word_frame c.1 c.2 2 (by decide) (by decide) s
     unfold Resource.memoryEnd at room
-    simp [OK, Safe, lrun, execB, hf, Resource.memoryEnd] <;> omega
+    simp [OK, SafeAt, lrun, execB, hf, Resource.memoryEnd] <;> omega
 
 theorem emitChunk_straight (c : Chunk) : Straight (emitChunkStmt c) = true := by
   simp [emitChunkStmt, wordStmt, Straight, fields_straight]
 
 theorem emitChunk_safe (c : Chunk) (s : MSt) (hv : Valid c.2)
-    (h : c.1 + value s c.2 < 2^64) (room : s.regs 2 < Resource.memoryEnd) :
+    (h : c.1 + value s c.2 < 2^64) (room : s.regs 2 < Resource.memoryEnd)
+    (base : 0x1200 ≤ s.regs 2) :
     Run (emitChunkStmt c) s (srun (emitChunkStmt c) s) :=
-  straight_safe _ _ (emitChunk_straight _) (emitChunk_ok c s hv h room)
+  straight_safe _ _ (emitChunk_straight _) (emitChunk_ok c s hv h room base)
 
 theorem emitChunks_ok (cs : List Chunk) (s : MSt) (hs : SafeChunks cs)
-    (bound : ∀ w ∈ encoded s cs, w < 2^64) (room : s.regs 2 + cs.length ≤ Resource.memoryEnd) :
+    (bound : ∀ w ∈ encoded s cs, w < 2^64) (room : s.regs 2 + cs.length ≤ Resource.memoryEnd)
+    (base : 0x1200 ≤ s.regs 2) :
     OK (emitChunksStmt cs) s := by
   induction cs generalizing s with
   | nil => exact True.intro
@@ -115,16 +119,16 @@ theorem emitChunks_ok (cs : List Chunk) (s : MSt) (hs : SafeChunks cs)
     rw [List.length_cons] at room
     rw [emitChunksStmt]
     refine straight_seq _ _ _ (emitChunk_straight c)
-      (emitChunk_ok c s hv bound.1 (by omega)) (ih _ ht ?_ ?_)
+      (emitChunk_ok c s hv bound.1 (by omega) base) (ih _ ht ?_ ?_ ?_)
     · rw [encoded_frame _ ht]
       exact bound.2
-    · rw [emitChunk_cursor]
-      omega
+    all_goals rw [emitChunk_cursor]; omega
 
 /-- Safety of the actual dispatch path. Only the space occupied by this opcode's
     expansion is required, with no precondition on scratch registers. -/
 theorem dispatch_safe (b : Basic) (hb : Supported (.basic b)) (s : MSt)
-    (hr : Ready (.basic b) s) (room : s.regs 2 + (chunks (.basic b)).length ≤ Resource.memoryEnd) :
+    (hr : Ready (.basic b) s) (room : s.regs 2 + (chunks (.basic b)).length ≤ Resource.memoryEnd)
+    (base : 0x1200 ≤ s.regs 2) :
     Run dispatchStmt s (brun dispatchStmt s) := by
   apply run_ok _ _ dispatch_branching
   cases b <;> simp only [Supported] at hb
@@ -133,7 +137,7 @@ theorem dispatch_safe (b : Basic) (hb : Supported (.basic b)) (s : MSt)
     simp only [Ready, encode, List.getElem!_cons_zero, List.getElem!_cons_succ] at hr
     rcases hr with ⟨h3,h4,h5,h6⟩
     simp only [dispatchStmt, boundedStmt, canonicalStmt, threeStmt, twoStmt,
-      OK, Safe, lrun, execB, upd, h3, h4, h5, h6, ↓reduceIte, Nat.sub_self,
+      OK, SafeAt, lrun, execB, upd, h3, h4, h5, h6, ↓reduceIte, Nat.sub_self,
       Nat.reduceSub, Nat.reduceAdd, Nat.reduceEqDiff, true_and]
     try simp (disch := omega) only [ite_eq_right]
     apply emitChunks_ok
@@ -143,5 +147,6 @@ theorem dispatch_safe (b : Basic) (hb : Supported (.basic b)) (s : MSt)
     · simp [liChunks, addChunks, subChunks, ldChunks, stChunks, fenceChunks, encoded, value,
         h4, h5, h6] <;> omega
     · exact room
+    · exact base
 
 end FormLang.Stage2.NativeRuntime

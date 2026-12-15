@@ -19,7 +19,7 @@ theorem stage_output {cs p} (hp : parse cs = some p) (len : cs.length ≤ Resour
       t.mem LENW = OUT + (assemble (compile p)).length := by
   obtain ⟨u,exec,words,stop⟩ := stage1_safe p s input (stack_slack hp len) work_safe
   have publish : OK recordLen u := by
-    exact ⟨trivial,show LENW < Resource.memoryEnd by decide⟩
+    exact ⟨trivial,show 0x1200 ≤ LENW ∧ LENW < Resource.memoryEnd by decide⟩
   refine ⟨_,.seq exec (.lf rfl publish),?_,?_⟩
   · intro i hi
     have ne : OUT + i ≠ LENW := by unfold LENW OUT; omega

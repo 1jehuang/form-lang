@@ -12,7 +12,7 @@ def Block (a : Stmt) (s t : MSt) : Prop := ∀ {C p}, CodeAt C p (compile a) →
 
 variable {a b : Stmt} {s t u : MSt} {r : Nat}
 
-theorem Run.block (h : Run a s t) : Block a s t := fun hc => h.link hc
+theorem Run.block (h : Run a s t) : Block a s t := fun hc => h.path_of_le (Nat.le_refl _) hc
 
 theorem Block.seq (h : Block a s t) (k : Block b t u) : Block (.seq a b) s u := by
   intro C p hc
@@ -39,7 +39,13 @@ theorem Block.whole (h : Block a s t) :
     ∃ c n, SRun (compile a) Resource.memoryEnd 0 s (compile a).length t c n := by
   have run := h (codeAt_self _)
   rw [Int.zero_add] at run
-  exact run
+  exact run.run
+
+theorem Block.protected {a s t} (h : Block a s t) : Protected (compile a) Resource.memoryEnd 0 s := by
+  have path := h (codeAt_self _)
+  rw [Int.zero_add] at path
+  intro q u cost i pre read
+  exact path.closed (fetch_end _) pre read
 
 /-- Safe replacement in any sequence or conditional context. -/
 def Replace (a b : Stmt) := ∀ {s t}, Run a s t → Block b s t

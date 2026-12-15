@@ -1,4 +1,5 @@
 import FormLang.Stage2.StageOutputSafe
+import FormLang.Stage2.NativeFailureSafe
 
 /-! Safety through the native translation boundary. The Form result and
 exclusive cursor have both been published; stale ELF publication is cleared. -/
@@ -47,6 +48,22 @@ private theorem guard_end : (entryPC : Int) = outputPC + (compile prepare).lengt
   simp only [handoff,List.length_append,List.length_singleton] at *
   omega
 
+theorem guard_ready {p : Stmt} {s : MSt}
+    (words : At s.mem OUT (assemble (compile p)))
+    (stop : s.mem LENW = OUT + (assemble (compile p)).length)
+    (limit : OUT + (assemble (compile p)).length < NativePass.elf-1) :
+    Ready p (guardStart s) ∧ (guardStart s).regs 8 = 0 := by
+  let u := SelfHost.Stage1.lrun prepare s
+  change Ready p u ∧ u.regs 8 = 0
+  have ne : LENW ≠ NativePass.elf-1 := by decide
+  refine ⟨⟨?_,?_,?_⟩,?_⟩
+  · intro i hi
+    have sep : OUT + i ≠ NativePass.elf-1 := by omega
+    simp [u,prepare,SelfHost.Stage1.lrun,execB,SelfHost.Stage1.upd_apply,sep,words i hi]
+  · simpa [u,prepare,SelfHost.Stage1.lrun,execB,SelfHost.Stage1.upd_apply,ne] using stop
+  · simp [u,prepare,SelfHost.Stage1.lrun,execB,SelfHost.Stage1.upd_apply]
+  · simp [u,prepare,SelfHost.Stage1.lrun,execB,SelfHost.Stage1.upd_apply,ne,stop,OUT]; omega
+
 private theorem transition {p : Stmt} {s : MSt}
     (words : At s.mem OUT (assemble (compile p)))
     (stop : s.mem LENW = OUT + (assemble (compile p)).length)
@@ -54,16 +71,8 @@ private theorem transition {p : Stmt} {s : MSt}
     ∃ u c n, SRun seedCode Resource.memoryEnd outputPC s entryPC u c n ∧ Ready p u := by
   let u := SelfHost.Stage1.lrun prepare s
   have ok : SafeLink.OK prepare s := by
-    simp [prepare,SafeLink.OK,Safe,SelfHost.Stage1.lrun,execB,Resource.memoryEnd,NativePass.elf,LENW,OUT]
-  have post : Ready p u ∧ u.regs 8 = 0 := by
-    have ne : LENW ≠ NativePass.elf-1 := by decide
-    refine ⟨⟨?_,?_,?_⟩,?_⟩
-    · intro i hi
-      have sep : OUT + i ≠ NativePass.elf-1 := by omega
-      simp [u,prepare,SelfHost.Stage1.lrun,execB,SelfHost.Stage1.upd_apply,sep,words i hi]
-    · simpa [u,prepare,SelfHost.Stage1.lrun,execB,SelfHost.Stage1.upd_apply,ne] using stop
-    · simp [u,prepare,SelfHost.Stage1.lrun,execB,SelfHost.Stage1.upd_apply]
-    · simp [u,prepare,SelfHost.Stage1.lrun,execB,SelfHost.Stage1.upd_apply,ne,stop,OUT]; omega
+    simp [prepare,SafeLink.OK,SafeLink.SafeAt,SelfHost.Stage1.lrun,execB,Resource.memoryEnd,NativePass.elf,LENW,OUT]
+  have post : Ready p u ∧ u.regs 8 = 0 := guard_ready words stop limit
   have atGuard := guard_at
   unfold handoff at atGuard
   obtain ⟨c,n,run⟩ := (SafeLink.Run.lf rfl ok).link atGuard.left

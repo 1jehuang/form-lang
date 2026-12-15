@@ -26,7 +26,7 @@ private theorem seq {a b : Sys.Sys Unit} {s t u : MSt}
   exact ⟨_,_,seq_ok ha hb,.seq ea eb,fun h => .seq (sa h) (sb (by unfold Valid; rwa [h2])),k2.trans h2⟩
 
 private theorem op (b : Basic) (s : MSt)
-    (safe : Valid s → Rv64.Safe Resource.memoryEnd (.basic b) s := by intro; exact True.intro)
+    (safe : Valid s → SafeLink.SafeAt Resource.memoryEnd (.basic b) s := by intro; exact True.intro)
     (keep : ∀ t : MSt, (execB b t).regs 2 = t.regs 2 := by intro; rfl) :
     Runs (Sys.emit (.basic b)) s (execB b s) :=
   ⟨_,_,emit_ok _,.basic,fun h => .basic (safe h),keep s⟩
@@ -37,7 +37,7 @@ private theorem nop (s : MSt) : Runs (Sys.emit .skip) s s :=
 private def Writes (m : Sys.Sys Unit) (s : MSt) (f : Mem) : Prop :=
   ∃ t, Runs m s t ∧ t.regs 2 = s.regs 2 ∧ t.regs 9 = s.regs 9 ∧ t.mem = f
 
-private theorem put_run (p v : Nat) (s : MSt) (hp : p < Resource.memoryEnd) :
+private theorem put_run (p v : Nat) (s : MSt) (hp : 0x1200 ≤ p ∧ p < Resource.memoryEnd) :
     Writes ((writer% put) p v) s (upd s.mem p v) :=
   ⟨_,seq (op (.li 3 p) s) (seq (op (.li 4 v) _) (op (.st 3 4) _ (fun _ => hp))),rfl,rfl,rfl⟩
 
@@ -61,7 +61,7 @@ private def loopBody : Stmt := .seq (.basic (.st 3 4)) (.seq (.basic (.add 3 3 6
 
 private theorem loop_run (n k d : Nat) (hk : k = 1 ∨ k = 2) (s : MSt)
     (h5 : s.regs 5 = n) (h6 : s.regs 6 = k) (h7 : s.regs 7 = d) (h9 : s.regs 9 = 1)
-    (addr : s.regs 3 + n*k ≤ Resource.memoryEnd) (value : s.regs 4 + n*d < W) :
+    (lo : 0x1200 ≤ s.regs 3) (addr : s.regs 3 + n*k ≤ Resource.memoryEnd) (value : s.regs 4 + n*d < W) :
     ∃ t, SafeLink.Run (.whilenz 5 loopBody) s t ∧ t.regs 2 = s.regs 2 ∧ t.regs 9 = 1 ∧
       t.mem = patch s.mem (s.regs 3) n k (fun i => s.regs 4 + i*d) := by
   induction n generalizing s with
@@ -71,10 +71,11 @@ private theorem loop_run (n k d : Nat) (hk : k = 1 ∨ k = 2) (s : MSt)
   | succ n ih =>
     let u := execB (.sub 5 5 9) (execB (.add 4 4 7) (execB (.add 3 3 6) (execB (.st 3 4) s)))
     rw [Nat.succ_mul] at addr value
-    have store : s.regs 3 < Resource.memoryEnd := by omega
+    have store : 0x1200 ≤ s.regs 3 ∧ s.regs 3 < Resource.memoryEnd := by omega
     have inc : s.regs 3 + s.regs 6 < W := by unfold Resource.memoryEnd at addr; omega
     have step : s.regs 4 + s.regs 7 < W := by omega
     obtain ⟨t,e,h2,hn,hm⟩ := ih u (by simp [u,execB,upd,h5,h9]) h6 h7 h9
+      (by change _ ≤ s.regs 3 + s.regs 6; omega)
       (by change s.regs 3 + s.regs 6 + n*k ≤ _; omega)
       (by change s.regs 4 + s.regs 7 + n*d < _; omega)
     refine ⟨t,.w_nz (by omega) (.seq (.basic store) (.seq (.basic inc)
@@ -85,10 +86,10 @@ private theorem loop_run (n k d : Nat) (hk : k = 1 ∨ k = 2) (s : MSt)
     rw [h6,h7,patch_step _ _ _ _ _ _ hk]
 
 private theorem fill_run (p n k v d : Nat) (hk : k = 1 ∨ k = 2)
-    (addr : p + n*k ≤ Resource.memoryEnd) (value : v + n*d < W) (s : MSt) (h9 : s.regs 9 = 1) :
+    (lo : 0x1200 ≤ p) (addr : p + n*k ≤ Resource.memoryEnd) (value : v + n*d < W) (s : MSt) (h9 : s.regs 9 = 1) :
     Writes ((writer% fill) p n k v d) s (patch s.mem p n k (fun i => v + i*d)) := by
   let u := execB (.li 7 d) (execB (.li 6 k) (execB (.li 5 n) (execB (.li 4 v) (execB (.li 3 p) s))))
-  obtain ⟨t,e,h2,hn,hm⟩ := loop_run n k d hk u rfl rfl rfl h9 addr value
+  obtain ⟨t,e,h2,hn,hm⟩ := loop_run n k d hk u rfl rfl rfl h9 lo addr value
   obtain ⟨c,ev⟩ := e.eval
   refine ⟨t,seq (op (.li 3 p) s) (seq (op (.li 4 v) _) (seq (op (.li 5 n) _)
     (seq (op (.li 6 k) _) (seq (op (.li 7 d) _) ?_)))),h2,hn.trans h9.symm,hm⟩
@@ -96,7 +97,7 @@ private theorem fill_run (p n k v d : Nat) (hk : k = 1 ∨ k = 2)
     ev,fun _ => e,h2⟩
 
 private theorem literals_run (ws : Array Nat) (j n p : Nat) (s : MSt)
-    (h3 : s.regs 3 = p) (h9 : s.regs 9 = 1) (addr : p+n ≤ Resource.memoryEnd) :
+    (h3 : s.regs 3 = p) (h9 : s.regs 9 = 1) (lo : 0x1200 ≤ p) (addr : p+n ≤ Resource.memoryEnd) :
     ∃ t, Runs ((writer% literals) ws j n) s t ∧ t.regs 2 = s.regs 2 ∧ t.regs 9 = 1 ∧
       t.regs 3 = p+n ∧ t.mem = patch s.mem p n 1 (fun i => ws[j+i]!) := by
   induction n using Nat.strongRecOn generalizing j p s with
@@ -108,7 +109,7 @@ private theorem literals_run (ws : Array Nat) (j n p : Nat) (s : MSt)
     funext a; simp [patch]; omega
   | 1 =>
     rw [writer% literals.eq_2]
-    have store : s.regs 3 < Resource.memoryEnd := by omega
+    have store : 0x1200 ≤ s.regs 3 ∧ s.regs 3 < Resource.memoryEnd := by omega
     have inc : s.regs 3 + s.regs 9 < W := by unfold Resource.memoryEnd at addr; omega
     refine ⟨_,seq (op (.li 4 ws[j]!) s) (seq (op (.st 3 4) _ (fun _ => store))
       (op (.add 3 3 9) _ (fun _ => inc))),rfl,h9,?_,?_⟩
@@ -120,18 +121,18 @@ private theorem literals_run (ws : Array Nat) (j n p : Nat) (s : MSt)
     rw [writer% literals.eq_3]
     let k := (n+2)/2
     have hk : k < n+2 := by unfold k; omega
-    obtain ⟨u,eu,h2u,h9u,h3u,hu⟩ := ih k hk j p s h3 h9 (by omega)
+    obtain ⟨u,eu,h2u,h9u,h3u,hu⟩ := ih k hk j p s h3 h9 lo (by omega)
     obtain ⟨t,et,h2t,h9t,h3t,ht⟩ := ih (n+2-k) (by unfold k; omega)
-      (j+k) (p+k) u h3u h9u (by omega)
+      (j+k) (p+k) u h3u h9u (by omega) (by omega)
     refine ⟨t,seq eu et,h2t.trans h2u,h9t,by omega,?_⟩
     rw [ht,hu]; funext a
     simp [patch,Nat.mod_one]; repeat' split <;> try omega
     rw [show j+k+(a-(p+k)) = j+(a-p) by omega]
 
-private theorem stub_run (p : Nat) (ws : List Nat) (addr : p+ws.length ≤ Resource.memoryEnd)
+private theorem stub_run (p : Nat) (ws : List Nat) (lo : 0x1200 ≤ p) (addr : p+ws.length ≤ Resource.memoryEnd)
     (s : MSt) (h9 : s.regs 9 = 1) :
     Writes ((writer% stub) p ws) s (patch s.mem p ws.length 1 (fun i => ws.toArray[i]!)) := by
-  obtain ⟨t,e,h2,h9t,_,hm⟩ := literals_run ws.toArray 0 ws.length p (execB (.li 3 p) s) rfl h9 addr
+  obtain ⟨t,e,h2,h9t,_,hm⟩ := literals_run ws.toArray 0 ws.length p (execB (.li 3 p) s) rfl h9 lo addr
   exact ⟨t,seq (op (.li 3 p) s) e,h2,h9t.trans h9.symm,by simpa [execB] using hm⟩
 
 private def Spec (m : Sys.Sys Unit) (f : Nat → Mem → Mem) : Prop :=
@@ -145,7 +146,7 @@ private theorem join {a b : Sys.Sys Unit} {f g : Nat → Mem → Mem}
   obtain ⟨t,et,h2t,h9t,ht⟩ := hb u (h9u.trans h9)
   exact ⟨t,seq eu et,h2t.trans h2,h9t.trans h9u,by rw [ht,h2,hu]⟩
 
-private theorem setCell (p v : Nat) (hp : p < Resource.memoryEnd := by decide) :
+private theorem setCell (p v : Nat) (hp : 0x1200 ≤ p ∧ p < Resource.memoryEnd := by decide) :
     Spec ((writer% put) p v) (fun _ m => upd m p v) := fun s _ => put_run p v s hp
 
 private def seg := base + 1024
@@ -163,10 +164,10 @@ private theorem sizes_run : Spec
   refine ⟨_,seq (op (.li 3 seg) s) (seq (op (.sub 4 2 3) _) (seq (op (.add 4 4 4) _ ?_)
     (seq (op (.add 4 4 4) _ ?_) (seq (op (.li 3 (base+24)) _) (seq (op (.st 3 4) _ ?_)
     (seq (op (.li 3 (base+26)) _) (op (.st 3 4) _ ?_))))))),rfl,rfl,?_⟩
-  · intro h; have := fits h; simp [Rv64.Safe,execB,upd]; omega
-  · intro h; have := fits h; simp [Rv64.Safe,execB,upd]; omega
-  · exact fun _ => (show base+24 < Resource.memoryEnd by decide)
-  · exact fun _ => (show base+26 < Resource.memoryEnd by decide)
+  · intro h; have := fits h; simp [SafeLink.SafeAt,execB,upd]; omega
+  · intro h; have := fits h; simp [SafeLink.SafeAt,execB,upd]; omega
+  · exact fun _ => (show 0x1200 ≤ base+24 ∧ base+24 < Resource.memoryEnd by decide)
+  · exact fun _ => (show 0x1200 ≤ base+26 ∧ base+26 < Resource.memoryEnd by decide)
   simp [execB,upd,sizes,bytes,show ∀ n : Nat, n+n+(n+n) = n*4 by intro n; omega]
 
 private def hdr (r : Nat) (m : Mem) := sizes r <|
@@ -205,9 +206,9 @@ private theorem tbl_run : Spec (writer% tables) (fun _ => tbl) := by
     join (setCell (root+4) (Rv64.pteLeafRWX Rv64.RAM)) <|
     join (setCell l1 (Rv64.pteTable Rv64.L0)) <|
     join (f := fun _ m => patch m (l1+2) 63 2 (fun i => mega+i*524288))
-      (fill_run (l1+2) 63 2 mega 524288 (.inr rfl) (by decide) (by decide)) <|
+      (fill_run (l1+2) 63 2 mega 524288 (.inr rfl) (by decide) (by decide) (by decide)) <|
     join (f := fun _ m => patch m l0 512 2 (fun i => small+i*1024))
-      (fill_run l0 512 2 small 1024 (.inr rfl) (by decide) (by decide)) <|
+      (fill_run l0 512 2 small 1024 (.inr rfl) (by decide) (by decide) (by decide)) <|
     setCell (l0+2*uart) (Rv64.pteLeafRW Rv64.UART_PA)
   exact h
 
@@ -221,18 +222,18 @@ private def shell (r : Nat) (m : Mem) :=
 private theorem publish : Spec ((writer% li) 3 (base-1) >>> (writer% store) 3 2)
     (fun r m => upd m (base-1) r) := fun s _ =>
   ⟨_,seq (op (.li 3 (base-1)) s)
-    (op (.st 3 2) _ (fun _ => (show base-1 < Resource.memoryEnd by decide))),rfl,rfl,rfl⟩
+    (op (.st 3 2) _ (fun _ => (show 0x1200 ≤ base-1 ∧ base-1 < Resource.memoryEnd by decide))),rfl,rfl,rfl⟩
 
 private theorem boot_fits : boot.length ≤ 512 := by decide +kernel
 private theorem handler_fits : Rv64.handler.length ≤ 512 := by decide +kernel
 
 private theorem construct_run : Spec (writer% construct) (fun r m => upd (shell r m) (base-1) r) := by
   have h :=
-    join (f := fun _ => clear) (fill_run base (payload-base) 1 0 0 (.inl rfl) (by decide) (by decide)) <|
+    join (f := fun _ => clear) (fill_run base (payload-base) 1 0 0 (.inl rfl) (by decide) (by decide) (by decide)) <|
     join hdr_run <| join (f := fun _ => paste seg boot)
-      (stub_run seg boot (Nat.le_trans (Nat.add_le_add_left boot_fits seg) (by decide))) <|
+      (stub_run seg boot (by decide) (Nat.le_trans (Nat.add_le_add_left boot_fits seg) (by decide))) <|
     join (f := fun _ => paste (seg+512) Rv64.handler)
-      (stub_run (seg+512) Rv64.handler (Nat.le_trans (Nat.add_le_add_left handler_fits _) (by decide))) <|
+      (stub_run (seg+512) Rv64.handler (by decide) (Nat.le_trans (Nat.add_le_add_left handler_fits _) (by decide))) <|
     join tbl_run publish
   exact h
 

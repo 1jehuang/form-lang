@@ -10,16 +10,16 @@ theorem guard_safe (p : Stmt) (s : MSt) (input : At s.mem IN (ser p))
     (size : (compile p).length ≤ Resource.memoryEnd) :
     ∃ t, Run SysValidate.guardStmt s t ∧ t.regs 23 = 0 ∧ t.mem = s.mem := by
   have prep : OK SysValidate.prepareStmt s := by
-    simp only [SysValidate.prepareStmt, OK, Stage1.li, addI, Safe, lrun, execB, upd_apply,
+    simp only [SysValidate.prepareStmt, OK, Stage1.li, addI, SafeAt, lrun, execB, upd_apply,
       Nat.reduceEqDiff, ↓reduceIte, Nat.add_zero, cursor, true_and, and_true]
     exact Nat.lt_of_le_of_lt room (by decide)
-  obtain ⟨u,run,ptr,_,mem,frame⟩ := scan_safe p (lrun SysValidate.prepareStmt s) input room size
+  obtain ⟨u,run,ptr,_,mem,frame⟩ := scan_safe p (lrun SysValidate.prepareStmt s) input room size (by decide : 0x1200 ≤ IN)
   have saved := frame 21 (by decide)
   simp only [SysValidate.prepareStmt, Stage1.li, addI, lrun, execB, upd_apply, Nat.reduceEqDiff,
     ↓reduceIte, Nat.add_zero, cursor] at ptr saved mem
   refine ⟨_, .seq (.lf rfl prep) (.seq run (.lf (a := SysValidate.compareStmt) rfl ?_)), ?_, mem⟩
   all_goals
-    simp only [SysValidate.compareStmt, OK, subI, addI, Safe, lrun, execB, upd_apply,
+    simp only [SysValidate.compareStmt, OK, subI, addI, SafeAt, lrun, execB, upd_apply,
       Nat.reduceEqDiff, ↓reduceIte, ptr, saved, Nat.sub_self, Nat.add_zero]
     <;> decide
 

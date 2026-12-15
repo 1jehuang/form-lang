@@ -8,8 +8,8 @@ open Isa SelfHost SelfHost.Stage1 Front Backend.Rv64 SafeLink
 
 private theorem reject_tail (front back : Stmt) (s : MSt) (bad : s.regs 23 ≠ 0) :
     ∃ u, Run (.seq (.ifz 23 front SysCompiler.failureStmt) (guarded back)) s u := by
-  have len : LENW < Resource.memoryEnd := by decide
-  have elf : NativePass.elf - 1 < Resource.memoryEnd := by decide
+  have len : 0x1200 ≤ LENW ∧ LENW < Resource.memoryEnd := by decide
+  have elf : 0x1200 ≤ NativePass.elf - 1 ∧ NativePass.elf - 1 < Resource.memoryEnd := by decide
   unfold guarded SysCompiler.failureStmt
   -- The failure store makes the guard compute 1 - 0, skipping the native body.
   exact ⟨_, .seq (.ifz_nz bad (.seq (.basic trivial) (.seq (.basic trivial) (.basic len)))) <|
@@ -23,12 +23,20 @@ private theorem reject_run {s t : MSt} (prefixRun : Run (Sys.gen Validated.check
   obtain ⟨u, tail⟩ := reject_tail pipeline body t bad
   exact ⟨u, .seq prefixRun tail⟩
 
-theorem reject_safe {cs s N} (input : Loaded cs s) (small : ∀ c ∈ cs, c < 2^32)
-    (bad : ¬Admitted cs) (room : Resource.memoryEnd ≤ N) : ReachableSafe seedCode N 0 s := by
+/-- The rejected path is restricted to high RAM, including both cursor stores. -/
+theorem reject_protected {cs s N} (input : Loaded cs s) (small : ∀ c ∈ cs, c < 2^32)
+    (bad : ¬Admitted cs) (room : Resource.memoryEnd ≤ N) : Protected seedCode N 0 s := by
   obtain ⟨t, check, _, status⟩ := Validated.safe_check cs input.1 small input.2.1 s input.2.2
   obtain ⟨_, run⟩ := reject_run check (fun h => bad (status.mp h))
-  obtain ⟨_, _, trace⟩ := run.whole room
-  exact safe_of_halted_run trace (fetch_end _)
+  have linked := run.path_of_le room (codeAt_self _)
+  rw [Int.zero_add] at linked
+  intro q u c i path read
+  exact linked.closed (fetch_end _) path read
+
+theorem reject_safe {cs s N} (input : Loaded cs s) (small : ∀ c ∈ cs, c < 2^32)
+    (bad : ¬Admitted cs) (room : Resource.memoryEnd ≤ N) : ReachableSafe seedCode N 0 s := by
+  intro q u c i path read
+  exact (reject_protected input small bad room path read).safe
 
 /-- Rejection clears both cursors even for nonzero initial publication slots. -/
 theorem native_reject_safe {cs s gp N t} (input : Loaded cs s) (small : ∀ c ∈ cs, c < 2^32)

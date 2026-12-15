@@ -24,7 +24,7 @@ def RejectedBlocks (pass reloc : Sys.Sys Unit) (s t : MSt) : Prop :=
 
 abbrev NativeFailure := RejectedBlocks (NativePass.pass NativeLiteral.emit) NativeBranch.codegen
 
-private theorem prepend {b code s t} (ok : Backend.Rv64.Safe Resource.memoryEnd (.basic b) s)
+private theorem prepend {b code s t} (ok : SafeAt Resource.memoryEnd (.basic b) s)
     (rest : Block code (execB b s) t) : Block (.seq (.basic b) code) s t :=
   Block.seq (Run.basic (b := b) (s := s) ok).block rest
 
@@ -36,7 +36,7 @@ theorem RejectedBlocks.skip_package {pass reloc s t} (bad : RejectedBlocks pass 
   obtain ⟨a,first,frame,outcome⟩ := bad
   have before : a.mem (NativeElf.base-1) = s.mem (NativeElf.base-1) := by
     exact frame _ NativePass.layout.2.1 (by decide)
-  have addr : IN - 1 < Resource.memoryEnd := by decide
+  have addr : 0x1200 ≤ IN - 1 ∧ IN - 1 < Resource.memoryEnd := by decide
   constructor
   · unfold blockStmt
     refine prepend (by trivial) <| prepend (by exact addr) <|
@@ -53,10 +53,10 @@ def guardStart (s : MSt) :=
   execB (.sub 8 8 3) <| execB (.li 8 1) <| execB (.ld 3 1) <| execB (.li 1 LENW) <|
   execB (.st 1 2) <| execB (.li 2 0) <| execB (.li 1 (NativePass.elf-1)) s
 
-private theorem guard_enter {s t : MSt} {code : Stmt} (valid : s.mem LENW ≠ 0)
+theorem guard_enter {s t : MSt} {code : Stmt} (valid : s.mem LENW ≠ 0)
     (run : Block code (guardStart s) t) : Block (guarded code) s t := by
-  have addr : NativePass.elf - 1 < Resource.memoryEnd := by decide
-  have len : LENW < Resource.memoryEnd := by decide
+  have addr : 0x1200 ≤ NativePass.elf - 1 ∧ NativePass.elf - 1 < Resource.memoryEnd := by decide
+  have len : 0x1200 ≤ LENW ∧ LENW < Resource.memoryEnd := by decide
   have enter : (guardStart s).regs 8 = 0 := by
     change 1 - s.mem LENW = 0
     omega
@@ -82,7 +82,7 @@ theorem guarded_failure {s t : MSt} (valid : s.mem LENW ≠ 0)
     exact Nat.not_lt_zero _ lo
 
 private theorem reject_large (OUT payload table maxRecords : Nat) (lp : Stmt) (s : MSt)
-    (len : OUT-1 < Resource.memoryEnd) (over : OUT + 4 * maxRecords < s.mem (OUT-1)) :
+    (len : 0x1200 ≤ OUT-1 ∧ OUT-1 < Resource.memoryEnd) (over : OUT + 4 * maxRecords < s.mem (OUT-1)) :
     ∃ t, Run (NativePass.wrapAt OUT payload table maxRecords lp) s t ∧ t.mem = s.mem ∧ t.regs 12 ≠ 0 := by
   have nz : s.mem (OUT-1) - OUT - 4 * maxRecords ≠ 0 := by omega
   unfold NativePass.wrapAt

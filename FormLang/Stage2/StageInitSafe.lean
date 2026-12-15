@@ -18,7 +18,9 @@ private theorem copy_scratch (p : Stmt) (a : MSt) (input : At a.mem IN (ser p))
     ∃ t, Run copy a t ∧ t.regs 9 = stackBase p ∧ t.regs 20 = copyBase p ∧
       At t.mem (copyBase p) (ser p) := by
   unfold stackBase copyBase at room
+  have inBase : 0x1200 ≤ IN := by decide
   obtain ⟨t, run⟩ := copy_safe a (by omega) (by rw [count, dst]; exact room)
+    (by omega) (by rw [dst]; unfold copyBase; omega)
   obtain ⟨_, ev⟩ := run.eval
   have spec : Runs copy a fun u => u.regs 9 = stackBase p ∧ u.regs 20 = copyBase p ∧
       At u.mem (copyBase p) (ser p) := by
@@ -39,7 +41,7 @@ private theorem scratch (p : Stmt) (s : MSt) (input : At s.mem IN (ser p))
   unfold stackBase copyBase at room
   have setup : Run prepare s (lrun prepare s) := by
     apply Run.lf rfl
-    simp [prepare, OK, Backend.Rv64.Safe, li, addI, subI, lrun, execB]
+    simp [prepare, OK, SafeAt, li, addI, subI, lrun, execB]
     omega
   let a := lrun prepare s
   have src : a.regs 1 = IN := by unfold a prepare; lsimp
@@ -62,11 +64,11 @@ private theorem scratch (p : Stmt) (s : MSt) (input : At s.mem IN (ser p))
 private def seed :=
   li 4 0 ⨾ addI 10 9 4 ⨾ addI 8 9 4 ⨾ push 0 20 20 ⨾ li 9 OUT ⨾ subI 19 8 10
 
-private theorem seed_safe (s : MSt) (space : s.regs 9 + 3 ≤ memoryEnd) :
+private theorem seed_safe (s : MSt) (space : s.regs 9 + 3 ≤ memoryEnd) (base : 0x1200 ≤ s.regs 9) :
     Run seed s (lrun seed s) := by
   have fit : memoryEnd < 2^64 := by decide
   apply Run.lf rfl
-  simp [seed, push, OK, Backend.Rv64.Safe, li, stI, addI, subI, lrun, execB]
+  simp [seed, push, OK, SafeAt, li, stI, addI, subI, lrun, execB]
   omega
 
 /-- The initial scan, scratch copy and first push safely establish the work
@@ -81,11 +83,13 @@ theorem stage1_safe (p : Stmt) (s : MSt) (input : At s.mem IN (ser p))
   have limit : stackBase p + 9 ≤ memoryEnd := by unfold stackEnd at room; omega
   have span := limit
   unfold stackBase copyBase at span
+  have inBase : 0x1200 ≤ IN := by decide
   obtain ⟨a, scanned, pos, size, mem, _⟩ := scan_safe p (lrun (li 1 IN) s) input
-    (by change IN + _ ≤ _; omega) (by omega)
+    (by change IN + _ ≤ _; omega) (by omega) inBase
   obtain ⟨b, prep, cp, top, base, data⟩ := scratch p a (by rw [mem]; exact input) pos size (by omega)
+  have spBase : 0x1200 ≤ b.regs 9 := by rw [top]; unfold stackBase copyBase; omega
   obtain ⟨t, loop, post⟩ := work_safe (seed_inv top base data) room
   exact ⟨t, .seq (.basic trivial) (.seq scanned (.seq prep (.seq cp
-      (.seq (seed_safe b (by omega)) loop)))), post⟩
+      (.seq (seed_safe b (by omega) spBase) loop)))), post⟩
 
 end FormLang.Stage2.StageSafe

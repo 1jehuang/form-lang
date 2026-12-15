@@ -5,7 +5,6 @@ import FormLang.Stage2.SafeLink
 on pending statements needed for the next input character. -/
 namespace FormLang.Stage2.Validated
 open Isa Front SelfHost.Stage1 Program SafeLink
-open Backend.Rv64 (Safe)
 
 /-- The canonicality decision tree only writes literals and differences. -/
 private def testsOnly : Stmt → Bool
@@ -15,7 +14,7 @@ private def testsOnly : Stmt → Bool
 
 private theorem tests_ok (b : Stmt) (s : MSt) (h : testsOnly b = true) : OK b s := by
   induction b generalizing s with
-  | basic i => cases i <;> simp [testsOnly,OK,Safe] at *
+  | basic i => cases i <;> simp [testsOnly,OK,SafeAt] at *
   | seq a b ha hb =>
     simp [testsOnly] at h
     exact ⟨ha s h.1,hb _ h.2⟩
@@ -42,7 +41,7 @@ private theorem record_ok (s : MSt) : OK record.stmt s := by
 private theorem record_six (s : MSt) : (lrun record.stmt s).regs 6 = s.regs 6 := by
   unfold record; dsimp only; rw [SysCanonical.check_run]; rfl
 
-attribute [local simp] Program.seq branch Program.li add sub fail nop Stmt.skip lrun execB OK Safe
+attribute [local simp] Program.seq branch Program.li add sub fail nop Stmt.skip lrun execB OK SafeAt
 
 private theorem ite_six (p : Prop) [Decidable p] (a b : MSt) :
     (if p then a else b).regs 6 = if p then a.regs 6 else b.regs 6 := by split <;> rfl

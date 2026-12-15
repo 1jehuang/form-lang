@@ -17,7 +17,8 @@ private theorem scan_safe
     (cs : List Nat) (hz : ∀ c ∈ cs, c ≠ 0) (small : ∀ c ∈ cs, c < 2^32)
     (s : MSt) (q : Q) (a : Option Nat) (d : Data s q a) (good : q ≠ .bad)
     (input : At s.mem (s.regs 1) (cs ++ [0])) (loaded : s.regs 3 = s.mem (s.regs 1))
-    (cap : s.regs 1 + cs.length < IN) (slots : s.regs 6 + cs.length ≤ Resource.maxText+1) :
+    (cap : s.regs 1 + cs.length < IN) (lo : 0x1200 ≤ s.regs 1)
+    (slots : s.regs 6 + cs.length ≤ Resource.maxText+1) :
     ∃ u, Run scanning s u ∧ OK finish.stmt u := by
   induction cs generalizing s q a with
   | nil => exact ⟨s,.w_z (loaded.trans (At_cons.mp input).1),finish_ok d good⟩
@@ -47,14 +48,14 @@ private theorem scan_safe
       have h : u.regs 1 + u.regs 8 < IN := by omega
       have addOK : Safe Resource.memoryEnd (.basic (.add 1 1 8)) u :=
         Nat.lt_trans h (by decide : IN < 2^64)
-      have readOK : Safe Resource.memoryEnd (.basic (.ld 3 1)) (execB (.add 1 1 8) u) :=
-        Nat.lt_trans h (by decide : IN < Resource.memoryEnd)
+      have readOK : SafeAt Resource.memoryEnd (.basic (.ld 3 1)) (execB (.add 1 1 8) u) :=
+        ⟨by change _ ≤ u.regs 1 + u.regs 8; omega, Nat.lt_trans h (by decide : IN < Resource.memoryEnd)⟩
       have body : Run scanBody s v := .seq run (.ifz_z pass (.seq (.basic addOK) (.basic readOK)))
       have dv : Data v r b := ⟨du.rep.frame rfl rfl rfl rfl rfl rfl rfl,du.zero,du.one,
         du.value,du.flag,du.small⟩
       have hv : v.mem = s.mem := mem
       obtain ⟨out,loop,done⟩ := ih (fun x hx => hz x (by simp [hx])) (fun x hx => small x (by simp [hx]))
-        v r b dv bad (by rw [hv,inc]; exact tail) rfl (by omega)
+        v r b dv bad (by rw [hv,inc]; exact tail) rfl (by omega) (by omega)
         (by change u.regs 6 + cs.length ≤ _; omega)
       exact ⟨out,.w_nz nz body loop,done⟩
 
@@ -66,12 +67,12 @@ theorem safe_check
       (t.regs 23 = 0 ↔ (parse cs).isSome = true ∧ WordsFit cs) := by
   have cap : TXT + cs.length < IN := by unfold TXT IN; unfold Resource.maxText at len; omega
   have initial : OK init.stmt s := by
-    simp only [init,Program.seq,Program.li,load,OK,Safe,lrun,execB,upd_apply,Nat.reduceEqDiff,
+    simp only [init,Program.seq,Program.li,load,OK,SafeAt,lrun,execB,upd_apply,Nat.reduceEqDiff,
       ↓reduceIte,true_and]
     decide
   let v := lrun init.stmt s
   have d : Data v (.args 1 0) none := ⟨⟨rfl,rfl,rfl,by decide⟩,rfl,rfl,rfl,rfl,by decide⟩
-  obtain ⟨u,loop,done⟩ := scan_safe cs hz small v _ _ d (by simp) input rfl cap
+  obtain ⟨u,loop,done⟩ := scan_safe cs hz small v _ _ d (by simp) input rfl cap (by decide : 0x1200 ≤ TXT)
     (by change 1 + cs.length ≤ _; omega)
   have e : Run (Sys.gen check) s (lrun finish.stmt u) := by
     rw [check_gen]

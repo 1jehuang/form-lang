@@ -1,4 +1,4 @@
-import FormLang.Stage2.SafeLink
+import FormLang.Stage2.NativeBasicSafe
 import FormLang.Stage2.NativePatchProof
 import FormLang.Stage2.SysReloc
 import FormLang.Stage2.NativePassProof
@@ -87,12 +87,12 @@ private def Frame (s t : MSt) := t.regs 1 = s.regs 1 ∧ t.regs 2 = s.regs 2 ∧
 private def PatchSpec (P : Bool → Stmt) := ∀ j (s : MSt),
   (s.regs 5 = 0 ↔ s.regs 14 ≤ s.regs 15) → (j = false → s.regs 4 ≤ 26) →
   fits (4 * ((s.regs 15 : Int) - s.regs 14)) (if j then 21 else 13) = true →
-  s.regs 14 < Resource.memoryEnd →
+  (0x1200 ≤ s.regs 14 ∧ s.regs 14 < Resource.memoryEnd) →
   SafeRuns (P j) s fun t => Frame s t ∧
     t.mem = upd s.mem (s.regs 14) (word j (s.regs 4) ((s.regs 15 : Int) - s.regs 14)).encode
 
 private def Room (C : List Instr) (s : MSt) :=
-  C.length ≤ maxRecords ∧ s.regs 11 + C.length < payload
+  C.length ≤ maxRecords ∧ 0x1200 ≤ s.regs 11 ∧ s.regs 11 + C.length < payload
 
 -- Only the forward case adds an offset. Both table reads allow the ECALL slot.
 private theorem index_pair_safe {s v t : MSt} {c d} {C : List Instr} (room : Room C s)
@@ -103,10 +103,11 @@ private theorem index_pair_safe {s v t : MSt} {c d} {C : List Instr} (room : Roo
       (.seq (.basic (.sub 8 6 10)) (.ifz 8 (.basic (.add 15 13 6)) rejectStmt))
       (.seq (.basic (.sub 8 6 13)) (.ifz 8 (.ifz 6 rejectStmt (.basic (.sub 15 13 6))) rejectStmt)) := rfl
   rw [code] at idx ⊢
-  have sep := room.2
+  obtain ⟨_,base,sep⟩ := room
   have low : payload < Resource.memoryEnd := by decide
   have high : Resource.memoryEnd < W := by decide
-  have bounds : v.regs 11 + v.regs 13 < payload ∧ v.regs 11 + v.regs 15 < payload := by
+  have bounds : 0x1200 ≤ v.regs 11 ∧ v.regs 11 + v.regs 13 < payload ∧
+      v.regs 11 + v.regs 15 < payload := by
     rw [loopFree_eq idx rfl]
     rcases valid with ⟨sg,le⟩ | ⟨sg,nz,le⟩
     · simp [lrun,execB,upd,sg,Nat.sub_eq_zero_of_le le]; omega
@@ -114,12 +115,10 @@ private theorem index_pair_safe {s v t : MSt} {c d} {C : List Instr} (room : Roo
   constructor
   · refine safe_lf rfl ?_ idx
     rcases valid with ⟨sg,le⟩ | ⟨sg,nz,le⟩
-    · simp [OK,Safe,lrun,execB,upd,sg,Nat.sub_eq_zero_of_le le]; omega
-    · simp [OK,Safe,lrun,execB,upd,sg,nz,Nat.sub_eq_zero_of_le le]
-  · refine safe_lf rfl ?_ pair
-    change ((v.regs 11 + v.regs 13 < W ∧ v.regs 11 + v.regs 13 < Resource.memoryEnd) ∧
-      v.regs 11 + v.regs 15 < W) ∧ v.regs 11 + v.regs 15 < Resource.memoryEnd
-    omega
+    · simp [OK,SafeAt,lrun,execB,upd,sg,Nat.sub_eq_zero_of_le le]; omega
+    · simp [OK,SafeAt,lrun,execB,upd,sg,nz,Nat.sub_eq_zero_of_le le]
+  · exact safe_lf rfl (readPair_ok v bounds.1 (Nat.lt_trans bounds.2.1 low)
+      (Nat.lt_trans bounds.2.2 low)) pair
 
 private theorem resolve_ok {P} (patch : PatchSpec P) {C : List Instr} (inc : Increasing C)
     (s : MSt) (j : Bool) (d o : Int) (tab : SysReloc.Table C payload s) (room : Room C s)
@@ -152,8 +151,9 @@ private theorem resolve_ok {P} (patch : PatchSpec P) {C : List Instr} (inc : Inc
       omega
   have r := keep 4 (by decide) (by decide) (by decide)
   rw [eq] at fit
-  have addr : t.regs 14 < Resource.memoryEnd := by
+  have addr : 0x1200 ≤ t.regs 14 ∧ t.regs 14 < Resource.memoryEnd := by
     rw [src]
+    have : 0x1200 ≤ payload := by decide
     have := SysReloc.capacity C (s.regs 13)
     have := room.1
     have := NativePass.layout.2.2
@@ -188,7 +188,7 @@ private theorem norm_run (s : MSt) (j : Bool) (r : Nat) (d : Int)
   obtain ⟨op,a,b,c⟩ := ready
   refine ⟨_,Run.lf (a := normalize) rfl ?_,?_⟩
   · have sign : (encInt d).1 < W := by unfold encInt; split <;> simp
-    cases j <;> simp [normalize,boundedStmt,canonicalStmt,OK,Safe,lrun,execB,upd,op,b,c,a,
+    cases j <;> simp [normalize,boundedStmt,canonicalStmt,OK,SafeAt,lrun,execB,upd,op,b,c,a,
       show 27-r ≠ 0 by omega,mag,sign]
   cases j with
   | false =>
@@ -293,18 +293,11 @@ private theorem dispatch_ok {P} (patch : PatchSpec P) {C : List Instr} (inc : In
     apply (select_branch patch inc s true 0 d o tab room pc count status ready (by decide) eq fit).mono
     rintro t ⟨frame,mem⟩; exact ⟨frame,chunk_single mem⟩
 
-private theorem read_safe (s : MSt) (space : s.regs 1 + 4 ≤ payload) :
-    Run readStmt s (brun readStmt s) := by
-  refine safe_lf rfl ?_ (brun_eval readStmt rfl s)
-  have : payload < Resource.memoryEnd := by decide
-  have : Resource.memoryEnd < W := by decide
-  simp [readStmt,OK,Safe,lrun,execB,upd]; omega
-
 private theorem body_ok {P} (patch : PatchSpec P) {C : List Instr} (inc : Increasing C)
     (s : MSt) (tab : SysReloc.Table C payload s) (room : Room C s)
     (pc : s.regs 13 < C.length) (count : s.regs 13 + s.regs 10 = C.length)
     (status : s.regs 12 = 0) (bs : Basics C (s.regs 13) s)
-    {i : Instr} (atPC : C[s.regs 13] = i) (space : s.regs 1 + 4 ≤ payload)
+    {i : Instr} (atPC : C[s.regs 13] = i) (base : 0x1200 ≤ s.regs 1) (space : s.regs 1 + 4 ≤ payload)
     (record : At s.mem (s.regs 1) (encode i))
     {xs : List RInstr} (ok : lowerI C (s.regs 13) i = .ok xs) :
     SafeRuns (body P) s fun t => ChunkOK s t (payload + start C (s.regs 13)) xs ∧
@@ -322,7 +315,7 @@ private theorem body_ok {P} (patch : PatchSpec P) {C : List Instr} (inc : Increa
   | seq pre branch =>
     cases pre with
     | seq a b =>
-      have rd := read_safe s space
+      have rd := read_safe s (Nat.le_trans space (by decide)) base
       have add : t.regs 13 + 1 < W := by
         change t.regs 13 = s.regs 13 at k
         have := room.1
@@ -351,8 +344,9 @@ private structure Cursor (C rest : List Instr) (s : MSt) : Prop where
   total : s.regs 13 + s.regs 10 = C.length
   status : s.regs 12 = 0
   input : At s.mem (s.regs 1) (assemble rest)
+  base : 0x1200 ≤ s.regs 1
   space : s.regs 1 + 4 * rest.length ≤ payload
-  sep : s.regs 11 + C.length < payload
+  room : Room C s
   tab : SysReloc.Table C payload s
   bs : Basics C (s.regs 13) s
   halt : s.mem (payload + start C C.length) = 0x73
@@ -367,12 +361,14 @@ private theorem advance {C : List Instr} (inc : Increasing C) {i : Instr} {rest 
     Cursor C rest t := by
   have count := cur.count
   have total := cur.total
+  have base := cur.base
   have space := cur.space
   rw [List.length_cons] at count space
-  refine ⟨by rw [k,suffix],by omega,by omega,f,?_,by omega,by rw [x]; exact cur.sep,?_,?_,?_⟩
+  refine ⟨by rw [k,suffix],by omega,by omega,f,?_,by omega,by omega,?_,?_,?_,?_⟩
   · rw [p]; apply At_frame tail
     intro a _ lt; rw [assemble_length] at lt; exact frame a (.inl (by omega))
-  · intro a ha; have := cur.sep
+  · unfold Room; rw [x]; exact cur.room
+  · intro a ha; have := cur.room.2.2
     rw [x,frame _ (.inl (by omega)),cur.tab _ ha]
   · intro a ha le b xs eq lower
     apply At_frame (cur.bs a ha (by omega) b xs eq lower)
@@ -389,7 +385,7 @@ private theorem advance {C : List Instr} (inc : Increasing C) {i : Instr} {rest 
     omega
 
 private theorem traverse {P} (patch : PatchSpec P) {C : List Instr} (inc : Increasing C)
-    (size : C.length ≤ maxRecords) (rest : List Instr) (s : MSt) (cur : Cursor C rest s) (xs : List RInstr)
+    (rest : List Instr) (s : MSt) (cur : Cursor C rest s) (xs : List RInstr)
     (ok : lowerFrom C (s.regs 13) rest = .ok xs) :
     SafeRuns (.whilenz 10 (body P)) s fun t => ChunkOK s t (payload + start C (s.regs 13)) xs ∧
       t.regs 2 = s.regs 2 ∧ t.regs 12 = 0 ∧ t.regs 10 = 0 ∧ t.regs 13 = C.length ∧
@@ -420,8 +416,9 @@ private theorem traverse {P} (patch : PatchSpec P) {C : List Instr} (inc : Incre
     simp [pure,Except.pure] at ok; subst xs
     have pos : payload + start C (s.regs 13 + 1) = payload + start C (s.regs 13) + b.length := by
       rw [start_succ C pc,suffix.1,lowerI_len hb,Nat.add_assoc]
-    obtain ⟨v,run,chunk,p,q,n,x,f,k⟩ := body_ok patch inc s cur.tab ⟨size,cur.sep⟩ pc cur.total
-      cur.status cur.bs suffix.1 (by have := cur.space; rw [List.length_cons] at this; omega) record hb
+    obtain ⟨v,run,chunk,p,q,n,x,f,k⟩ := body_ok patch inc s cur.tab cur.room pc cur.total
+      cur.status cur.bs suffix.1 cur.base (by have := cur.space; rw [List.length_cons] at this; omega)
+      record hb
     have next := advance inc cur suffix.2 tail (t := v) (by rw [pos]; exact chunk.2) p n x f k
     obtain ⟨t,loop,more,dst,status,left,last,src⟩ := ih v next bs (by rw [k,hbs])
     rw [k,pos] at more
@@ -449,11 +446,13 @@ private theorem verified : PatchSpec patchStmt := by
 private theorem initial {C : List Instr} {s : MSt} (ready : RelocationReady C s)
     (size : C.length ≤ maxRecords) : Cursor C C (brun init s) := by
   have sep : table + maxRecords < payload := by decide
-  refine ⟨rfl,ready.count,?_,rfl,ready.input,?_,?_,?_,?_,ready.halt⟩
+  refine ⟨rfl,ready.count,?_,rfl,ready.input,show 0x1200 ≤ OUT by decide,?_,?_,?_,?_,ready.halt⟩
   · change 0 + s.regs 10 = C.length; rw [Nat.zero_add,ready.count]
   · change OUT + 4*C.length ≤ payload
     have := NativePass.layout.1; omega
-  · change s.regs 11 + C.length < payload; rw [ready.base]; omega
+  · change Room C s
+    unfold Room; rw [ready.base]
+    exact ⟨size,by decide,by omega⟩
   · change SysReloc.Table C payload s
     unfold SysReloc.Table; rw [ready.base]; exact ready.lookup
   · intro k hk _ b xs eq lower
@@ -461,7 +460,7 @@ private theorem initial {C : List Instr} {s : MSt} (ready : RelocationReady C s)
     rw [eq,emitted,lower] at h; exact h
 
 /-- Every assembled record is visited once. All additions fit in an RV64 word,
-and all record reads, table reads and patch stores stay below `Resource.memoryEnd`.
+and all record reads, table reads and patch stores stay in `[0x1200, Resource.memoryEnd)`.
 Only reserved B/J slots can change.
 The output contains the complete reference image including the final ECALL.
 The virtual zero temporary belongs to a different, straight-line lowering. -/
@@ -478,7 +477,7 @@ theorem codegen_safe {C : List Instr} {s : MSt} {ws : List Nat} (alloc : Nat)
   rename_i xs code
   simp [pure,Except.pure] at ok; subst ws
   obtain ⟨t,loop,⟨words,frame⟩,dst,flag,n,last,src⟩ :=
-    traverse verified (increasing code) size C _ (initial ready size) xs code
+    traverse verified (increasing code) C _ (initial ready size) xs code
   rw [generated]
   refine ⟨t,.seq (Run.lf (a := init) rfl ⟨⟨trivial,trivial⟩,trivial⟩) loop,words,?_,flag,n,last,src,?_⟩
   · obtain ⟨pre,eq,len⟩ := (lowerFrom_layout C C 0 xs code).2

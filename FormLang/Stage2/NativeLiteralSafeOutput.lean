@@ -11,13 +11,14 @@ structure Output (n : Nat) (s : MSt) : Prop where
   b : s.regs 19 ≤ 4096
   c : s.regs 20 ≤ 4096
   room : s.regs 2 + n ≤ Resource.memoryEnd
+  base : 0x1200 ≤ s.regs 2
 
 private theorem chunk {n : Nat} {s : MSt} (h : Output (n+1) s) (c : Chunk)
     (hv : NativeEncoding.Valid c.2) (hw : c.1 + value s c.2 < 2^64) :
     ∃ t, Run (emitChunkStmt c) s t ∧ Output n t ∧ t.regs 6 = s.regs 6 ∧
       t.regs 19 = s.regs 19 ∧ t.regs 20 = s.regs 20 ∧ t.regs 9 = 1 := by
-  rcases h with ⟨rd,a,b,d,room⟩
-  refine ⟨_,emitChunk_safe c s hv hw (by omega),?_,?_,?_,?_,?_⟩
+  rcases h with ⟨rd,a,b,d,room,base⟩
+  refine ⟨_,emitChunk_safe c s hv hw (by omega) base,?_,?_,?_,?_,?_⟩
   · constructor <;> simp [emitChunk_frame,emitChunk_cursor] <;> omega
   iterate 3 (simp [emitChunk_frame])
   · simp [emitChunkStmt,srun,execB]
@@ -26,7 +27,7 @@ private theorem low_safe {n : Nat} {s : MSt} (h : Output (n+1) s) (op : Nat)
     (hop : op < 128) (lo : s.regs 6 < 4096) :
     ∃ t, Run (lowAdd op) s t ∧ Output n t ∧ t.regs 19 = s.regs 19 ∧ t.regs 20 = s.regs 20 := by
   by_cases z : s.regs 6 = 0
-  · exact ⟨s,.ifz_z z .skip,⟨h.rd,h.a,h.b,h.c,by have := h.room; omega⟩,rfl,rfl⟩
+  · exact ⟨s,.ifz_z z .skip,⟨h.rd,h.a,h.b,h.c,by have := h.room; omega,h.base⟩,rfl,rfl⟩
   let c : Chunk := (op, [(4,7,5), (4,15,5), (6,20,0)])
   have hw : c.1 + value s c.2 < 2^64 := by have := h.rd; simp [c,value]; omega
   have hv : NativeEncoding.Valid c.2 := by simp [c,NativeEncoding.Valid]
@@ -39,9 +40,9 @@ private theorem roll_safe {n : Nat} {u : MSt} (hu : Output n u) :
   have ok : OK roll u := by
     have := hu.b
     have := hu.c
-    simp [roll,copy,imm,add,OK,lrun,execB,Backend.Rv64.Safe]; omega
+    simp [roll,copy,imm,add,OK,lrun,execB,SafeAt]; omega
   refine ⟨_,.lf (by decide) ok,?_,?_,?_,?_⟩
-  · constructor <;> simp [roll,copy,imm,add,lrun,execB,hu.rd,hu.b,hu.c,hu.room]
+  · constructor <;> simp [roll,copy,imm,add,lrun,execB,hu.rd,hu.b,hu.c,hu.room,hu.base]
   all_goals simp [roll,copy,imm,add,lrun,execB]
 
 private theorem shift_bound (op : Nat) (hop : op < 2^24) (s : MSt) (rd : s.regs 4 ≤ 26) :
@@ -54,7 +55,7 @@ private theorem pop_safe {n : Nat} {s : MSt} (h : Output (n+2) s) :
   obtain ⟨t,emit,ht,_,b,c,unit⟩ := chunk h (0xc01013,[(4,7,5),(4,15,5)])
     (by simp [NativeEncoding.Valid]) (shift_bound _ (by decide) s h.rd)
   let v := lrun (sub 6 18 9) t
-  have hv : Output (n+1) v := ⟨ht.rd,ht.a,ht.b,ht.c,ht.room⟩
+  have hv : Output (n+1) v := ⟨ht.rd,ht.a,ht.b,ht.c,ht.room,ht.base⟩
   have lo : v.regs 6 < 4096 := by
     change t.regs 18 - t.regs 9 < 4096
     have := ht.a
@@ -85,16 +86,16 @@ private theorem upper_safe {s : MSt} (h : Output 8 s) (hi : s.regs 13 ≤ 2^20)
   exact ⟨u,.seq emit low,hu⟩
 
 private theorem digit_ok (s : MSt) : OK digit s := by
-  simp [digit,OK,imm,sub,Backend.Rv64.Safe]
+  simp [digit,OK,imm,sub,SafeAt]
 
 private theorem short_safe {s : MSt} (h : Output 8 s) (hx : s.regs 5 < 2048) :
     ∃ t, Run (.seq (copy 6 5) (.seq digit (emitChunkStmt (0x13, [(4,7,5), (6,20,0)])))) s t ∧
       Output 6 t := by
-  have cp : OK (copy 6 5) s := by simp [OK,copy,imm,add,lrun,execB,Backend.Rv64.Safe]; omega
+  have cp : OK (copy 6 5) s := by simp [OK,copy,imm,add,lrun,execB,SafeAt]; omega
   let u := lrun digit (lrun (copy 6 5) s)
   have hu : Output 7 u ∧ u.regs 6 < 4096 := by
-    rcases h with ⟨rd,a,b,c,room⟩
-    by_cases z : s.regs 3 = 0 <;> refine ⟨⟨?_,?_,?_,?_,?_⟩,?_⟩ <;>
+    rcases h with ⟨rd,a,b,c,room,base⟩
+    by_cases z : s.regs 3 = 0 <;> refine ⟨⟨?_,?_,?_,?_,?_,?_⟩,?_⟩ <;>
       simp [u,digit,copy,imm,add,sub,lrun,execB,z,rd,a,b,c] <;> omega
   obtain ⟨t,emit,ht,_⟩ := chunk hu.1 (0x13, [(4,7,5), (6,20,0)])
     (by simp [NativeEncoding.Valid]) (by have := hu.1.rd; simp [value]; omega)
@@ -109,12 +110,12 @@ private theorem long_safe {s : MSt} (h : Output 8 s) (hx : s.regs 5 < 2^31) :
   obtain ⟨t,div,r⟩ := divide_safe s x
   let fix := Stmt.ifz 3 .skip (imm 8 (2^20) >>> sub 13 8 13)
   let u := lrun fix (lrun digit t)
-  have ok : OK fix (lrun digit t) := by simp [fix,OK,imm,sub,Backend.Rv64.Safe]
+  have ok : OK fix (lrun digit t) := by simp [fix,OK,imm,sub,SafeAt]
   have hu : Output 8 u ∧ u.regs 13 ≤ 2^20 ∧ u.regs 6 < 4096 := by
-    rcases h with ⟨rd,a,b,c,room⟩
+    rcases h with ⟨rd,a,b,c,room,base⟩
     rcases r with ⟨⟨_,ptr,_,d,_,a',b',c'⟩,hi,lo⟩
     rw [rounded_eq _ x] at hi
-    by_cases z : t.regs 3 = 0 <;> refine ⟨⟨?_,?_,?_,?_,?_⟩,?_,?_⟩ <;>
+    by_cases z : t.regs 3 = 0 <;> refine ⟨⟨?_,?_,?_,?_,?_,?_⟩,?_,?_⟩ <;>
       simp [u,fix,digit,imm,sub,lrun,execB,z,d,a',b',c',ptr,rd,a,b,c,room] <;> omega
   obtain ⟨v,run,hv⟩ := upper_safe hu.1 hu.2.1 hu.2.2
   exact ⟨v,.seq div (.seq (.lf (by decide) (digit_ok _)) (.seq (.lf (by decide) ok) run)),hv⟩
@@ -122,7 +123,7 @@ private theorem long_safe {s : MSt} (h : Output 8 s) (hx : s.regs 5 < 2^31) :
 theorem output_safe {s : MSt} (h : Output 8 s) (hx : s.regs 5 < 2^31) :
     ∃ t, Run (baseCase >>> Stmt.whilenz 18 pop) s t := by
   let u := lrun (sub 8 8 5) (lrun (imm 8 2048) s)
-  have hu : Output 8 u := ⟨h.rd,h.a,h.b,h.c,h.room⟩
+  have hu : Output 8 u := ⟨h.rd,h.a,h.b,h.c,h.room,h.base⟩
   have cmp : u.regs 8 = 2048 - s.regs 5 := rfl
   have base : ∃ t, Run baseCase s t ∧ Output 6 t := by
     by_cases z : u.regs 8 = 0

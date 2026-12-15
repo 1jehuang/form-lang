@@ -4,16 +4,17 @@ import FormLang.Stage2.DispatchSafe
 pops, then pushes at most three successors. Nine words of slack suffice
 without constraining the depth or shape of any particular source tree. -/
 namespace FormLang.Stage2.StageSafe
-open Isa SelfHost SelfHost.Stage1 SafeLink Backend.Rv64
+open Isa SelfHost SelfHost.Stage1 SafeLink
 
-private theorem pop_ok (s : MSt) (lo : 3 ≤ s.regs 8) (hi : s.regs 8 ≤ Resource.memoryEnd) :
+private theorem pop_ok (s : MSt) (lo : 0x1200 ≤ s.regs 8 - 3) (hi : s.regs 8 ≤ Resource.memoryEnd) :
     OK pop s := by
   unfold Resource.memoryEnd at hi
-  simp [pop,OK,Safe,Stage1.li,subI,ldI,addI,lrun,execB,Resource.memoryEnd]; omega
+  simp [pop,OK,SafeAt,Stage1.li,subI,ldI,addI,lrun,execB,Resource.memoryEnd]; omega
 
-private theorem jump_ok (s : MSt) (hi : s.regs 9 + 4 ≤ Resource.memoryEnd) : OK cJmp s := by
+private theorem jump_ok (s : MSt) (hi : s.regs 9 + 4 ≤ Resource.memoryEnd)
+    (lo : 0x1200 ≤ s.regs 9) : OK cJmp s := by
   unfold Resource.memoryEnd at hi
-  simp [cJmp,emitW,OK,Safe,Stage1.li,stI,addI,lrun,execB,Resource.memoryEnd]; omega
+  simp [cJmp,emitW,OK,SafeAt,Stage1.li,stI,addI,lrun,execB,Resource.memoryEnd]; omega
 
 private theorem active {ctx : Ctx} {n : Nat} {s : MSt}
     (inv : Inv ctx n s) (room : ctx.SB + 3*n + 9 ≤ Resource.memoryEnd)
@@ -23,17 +24,19 @@ private theorem active {ctx : Ctx} {n : Nat} {s : MSt}
   cases items with
   | nil => simp at live; contradiction
   | cons it rest =>
-    have sp := g.2.1
+    have ⟨_,sp,_,_,pos,_,endp,order,_⟩ := g
     rw [List.length_cons] at sp
     have top := good_top g
-    have down := Run.lf (show LoopFree pop = true from rfl) (pop_ok s (by omega) (by omega))
+    -- The input copy follows the output buffer and the stack follows the copy.
+    have outBase : 0x1200 ≤ OUT := by decide
+    have dstBase := Nat.le_trans outBase bounded.2.2.1
+    have copyBase : 0x1200 ≤ ctx.Bb := by omega
     have base : s.regs 8 - 3 = ctx.SB + 3 * rest.length := by omega
+    have spBase : 0x1200 ≤ s.regs 8 - 3 := by omega
+    have down := Run.lf (show LoopFree pop = true from rfl) (pop_ok s spBase (by omega))
     have dest : s.regs 9 + it.out.length ≤ Resource.memoryEnd := by
       have len := congrArg List.length out
       simp only [outW_cons,List.length_append] at len
-      have pos := g.2.2.2.2.1
-      have endp := g.2.2.2.2.2.2.1
-      have order := g.2.2.2.2.2.2.2.1
       omega
     cases it with
     | comp a p =>
@@ -43,11 +46,12 @@ private theorem active {ctx : Ctx} {n : Nat} {s : MSt}
       have src := valid a p List.mem_cons_self
       obtain ⟨t,run⟩ := cComp_safe p (lrun pop s) (by rw [addr]; change At s.mem a (ser p); exact good_read g src)
         (by rw [addr]; exact Nat.le_trans src.2.2 (by omega)) dest (by lsimp; omega)
+        (by rw [addr]; exact Nat.le_trans copyBase src.2.1) dstBase spBase
       exact ⟨_,.seq down (.seq (.ifz_z tag run) (.basic trivial))⟩
     | jmp a b =>
       simp only [Item.enc,At_cons,At_nil,and_true] at top
       have tag : (lrun pop s).regs 12 ≠ 0 := by lsimp; rw [base,top.1]; decide
-      have run := Run.lf (show LoopFree cJmp = true from rfl) (jump_ok (lrun pop s) dest)
+      have run := Run.lf (show LoopFree cJmp = true from rfl) (jump_ok (lrun pop s) dest dstBase)
       exact ⟨_,.seq down (.seq (.ifz_nz tag run) (.basic trivial))⟩
 
 theorem work_safe {ctx : Ctx} {n : Nat} {s : MSt}

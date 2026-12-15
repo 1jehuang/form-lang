@@ -16,18 +16,18 @@ private structure Descend (k : Nat) (s : MSt) : Prop extends Output 8 s where
 
 private theorem save_safe {s : MSt} (h : Output 8 s) (lo : s.regs 6 < 4096)
     (hi : s.regs 13 < 2^63) : OK save s ∧ Output 8 (lrun save s) := by
-  rcases h with ⟨rd,a,b,c,room⟩
+  rcases h with ⟨rd,a,b,c,room,base⟩
   by_cases z : s.regs 3 = 0
   all_goals
-    refine ⟨?_,⟨?_,?_,?_,?_,?_⟩⟩ <;>
-      simp [save,digit,copy,large,imm,add,sub,lrun,execB,OK,Backend.Rv64.Safe,z,rd,room,a,b] <;>
+    refine ⟨?_,⟨?_,?_,?_,?_,?_,?_⟩⟩ <;>
+      simp [save,digit,copy,large,imm,add,sub,lrun,execB,OK,SafeAt,z,rd,room,base,a,b] <;>
       omega
 
 private theorem push_safe {k : Nat} {s : MSt} (h : Descend (k+1) s) :
     ∃ u, Run (.seq divide save) s u ∧ Descend k u := by
   obtain ⟨t,run,r⟩ := divide_safe s h.mag
   have out : Output 8 t := by
-    constructor <;> simp [r.rd,r.a,r.b,r.c,r.ptr,h.rd,h.a,h.b,h.c,h.room]
+    constructor <;> simp [r.rd,r.a,r.b,r.c,r.ptr,h.rd,h.a,h.b,h.c,h.room,h.base]
   have q := r.hi
   rw [rounded_eq _ h.mag] at q
   have x := h.mag
@@ -56,13 +56,13 @@ termination_by k
 local infixr:30 " >>> " => Stmt.seq
 
 private theorem stack_safe (s : MSt) (hd : s.regs 4 ≤ 26) (hx : s.regs 5 < 2^63)
-    (room : s.regs 2 + 8 ≤ Resource.memoryEnd) :
+    (room : s.regs 2 + 8 ≤ Resource.memoryEnd) (base : 0x1200 ≤ s.regs 2) :
     ∃ t, Run (imm 18 0 >>> imm 19 0 >>> imm 20 0 >>> large >>> body) s t := by
   let u := lrun large (lrun (imm 20 0) (lrun (imm 19 0) (lrun (imm 18 0) s)))
   have init : Descend 3 u := by
     have big : 2^63 ≤ bound 3 := by decide
-    refine ⟨⟨?_,?_,?_,?_,?_⟩,?_,?_,?_⟩ <;>
-      simp [u,large,imm,sub,lrun,execB,hd,room,hx] <;> omega
+    refine ⟨⟨?_,?_,?_,?_,?_,?_⟩,?_,?_,?_⟩ <;>
+      simp [u,large,imm,sub,lrun,execB,hd,room,base,hx] <;> omega
   obtain ⟨t,run⟩ := body_safe 3 u init
   exact ⟨t,.seq (.basic trivial) (.seq (.basic trivial) (.seq (.basic trivial)
     (.seq (.seq (.basic trivial) (.basic trivial)) run)))⟩
@@ -84,10 +84,11 @@ end Runtime
 
 /-- No bounds on initial scratch registers or memory contents are required. -/
 theorem emit_safe (s : MSt) (hd : s.regs 4 ≤ 26) (hn : s.regs 5 < 2^64)
-    (room : s.regs 2 + 8 ≤ Resource.memoryEnd) : ∃ t, SafeLink.Run (Sys.gen emit) s t := by
+    (room : s.regs 2 + 8 ≤ Resource.memoryEnd) (base : 0x1200 ≤ s.regs 2) :
+    ∃ t, SafeLink.Run (Sys.gen emit) s t := by
   rw [Runtime.code]
   obtain ⟨u,sign,rd,hx,ptr⟩ := Runtime.sign_safe s _ _ rfl rfl hn
-  obtain ⟨t,tail⟩ := Runtime.stack_safe u (rd ▸ hd) hx (ptr ▸ room)
+  obtain ⟨t,tail⟩ := Runtime.stack_safe u (rd ▸ hd) hx (ptr ▸ room) (ptr ▸ base)
   cases sign with
   | seq one rest =>
     cases rest with

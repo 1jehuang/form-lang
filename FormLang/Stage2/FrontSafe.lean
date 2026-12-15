@@ -25,7 +25,8 @@ private theorem scan
     (cs : List Nat) (hz : ∀ c ∈ cs, c ≠ 0) (small : ∀ c ∈ cs, c < 2^32)
     (s : MSt) (a : Option Nat) (x : X) (rep : Rep a x s)
     (input : At s.mem (s.regs 1) (cs ++ [0])) (loaded : s.regs 3 = s.mem (s.regs 1))
-    (cap : s.regs 1 + cs.length < IN) (fit : ∀ n, Tok.num n ∈ lexGo cs a → n < 2^64)
+    (lo : 0x1200 ≤ s.regs 1) (cap : s.regs 1 + cs.length < IN)
+    (fit : ∀ n, Tok.num n ∈ lexGo cs a → n < 2^64)
     (tail : fin cs (a,x) = fin text (none,⟨0,0,[]⟩)) :
     ∃ t, Run (loop ⨾ body) s t ∧ At t.mem IN (ser p) ∧ t.regs 2 = IN + (ser p).length := by
   have capacity (s : MSt) (a : Option Nat) (x : X) (cs : List Nat)
@@ -63,14 +64,14 @@ private theorem scan
     have lt : u.regs 1 + u.regs 8 < IN := by omega
     have step : Run (body ⨾ addI 1 1 8 ⨾ ldI 3 1) s v :=
       .seq (.lf LF_body safe) (.seq (.basic (Nat.lt_trans lt (by decide : IN < 2^64)))
-        (.basic (Nat.lt_trans lt (by decide : IN < Resource.memoryEnd))))
+        (.basic ⟨by change _ ≤ u.regs 1 + u.regs 8; omega, Nat.lt_trans lt (by decide : IN < Resource.memoryEnd)⟩))
     have vrep : Rep (charStep c (a,x)).1 (charStep c (a,x)).2 v := by
       apply rep_regs (st' := v) rep' rfl; intro r h1 h3; simp [v,u,execB,h1,h3]
     have vp : v.regs 1 = s.regs 1 + 1 := inc
     have rest : At v.mem (v.regs 1) (cs ++ [0]) := by
       rw [vp]; exact At_frame_lt (At_cons.mp input).2 frame (by simp; omega)
     obtain ⟨out,run,result⟩ := ih (fun d h => hz d (by simp [h]))
-      (fun d h => small d (by simp [h])) v _ _ vrep rest rfl (by omega) (next_words fit) tail
+      (fun d h => small d (by simp [h])) v _ _ vrep rest rfl (by omega) (by omega) (next_words fit) tail
     cases run with
     | seq more finish => exact ⟨out,.seq (.w_nz nz step more) finish,result⟩
 
@@ -83,10 +84,10 @@ theorem front_safe {cs : List Nat} {p : Stmt} (hp : parse cs = some p)
   let init := li 1 TXT ⨾ li 2 IN ⨾ li 8 1 ⨾ li 4 0 ⨾ li 5 0 ⨾ li 6 0 ⨾ li 7 0 ⨾ ldI 3 1
   let v := lrun init s
   have rep : Rep none ⟨0,0,[]⟩ v := ⟨rfl,rfl,rfl,rfl,by decide,rfl,rfl,At_nil _ _⟩
-  obtain ⟨out,run,post⟩ := scan hp len cs hz small v _ _ rep input rfl (Resource.layout hp len).text fit rfl
+  obtain ⟨out,run,post⟩ := scan hp len cs hz small v _ _ rep input rfl (by decide : 0x1200 ≤ TXT) (Resource.layout hp len).text fit rfl
   refine ⟨out,?_,post⟩
   unfold front
   iterate 7 (refine Run.seq (.basic trivial) ?_)
-  exact .seq (.basic (by decide : TXT < Resource.memoryEnd)) run
+  exact .seq (.basic (by decide : 0x1200 ≤ TXT ∧ TXT < Resource.memoryEnd)) run
 
 end FormLang.Stage2.FrontSafe

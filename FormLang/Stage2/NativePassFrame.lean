@@ -89,8 +89,8 @@ private def Framed (p : Stmt) (s : MSt) := ∃ t, Run p s t ∧ Frame s t
 
 private theorem patch_frame (j : Bool) (s : MSt) (hr : j = false → s.regs 4 ≤ 26)
     (lo : payload ≤ s.regs 14) (hi : s.regs 14 < Resource.memoryEnd) : Framed (patchStmt j) s :=
-  ⟨_,patch_safe j s hr hi,(confined_frame _ (by cases j <;> decide +kernel :
-    confined (patchStmt j) = true) s lo).1⟩
+  ⟨_,patch_safe j s hr ⟨Nat.le_trans (by decide) lo,hi⟩,
+    (confined_frame _ (by cases j <;> decide +kernel : confined (patchStmt j) = true) s lo).1⟩
 
 private def Keep (s t : MSt) := t.regs 1 = s.regs 1 ∧ t.regs 10 ≤ s.regs 10 ∧
   t.regs 11 = s.regs 11 ∧ t.regs 13 = s.regs 13 ∧ t.mem = s.mem
@@ -116,12 +116,9 @@ private theorem pair_frame (s : MSt) (g : Good s) (reg : Reg s) (bound : s.regs 
   let v := lrun (Sys.gen readPair) s
   have size := g.2.1
   have safe : OK (Sys.gen readPair) s := by
-    change ((s.regs 11 + s.regs 13 < W ∧ s.regs 11 + s.regs 13 < Resource.memoryEnd) ∧
-      s.regs 11 + s.regs 15 < W) ∧ s.regs 11 + s.regs 15 < Resource.memoryEnd
     have := g.1
     have : table + maxRecords < Resource.memoryEnd := by decide
-    have : Resource.memoryEnd < W := by decide
-    omega
+    exact readPair_ok s (by rw [g.1]; decide) (by omega) (by omega)
   have ptr : v.regs 14 = s.mem (table + s.regs 13) := by rw [← g.1]; rfl
   have patch : Framed patches v := by
     have lo := ptr.symm ▸ g.2.2.1
@@ -149,11 +146,11 @@ private theorem resolve_frame (s : MSt) (g : Good s) (reg : Reg s) : Framed reso
     unfold Reg at reg
     by_cases z : s.regs 5 = 0
     · by_cases a : s.regs 6 - s.regs 10 = 0 <;>
-        simp [v,code,OK,Safe,lrun,execB,upd,rejectStmt,Keep,Reg,z,a] <;> omega
+        simp [v,code,OK,SafeAt,lrun,execB,upd,rejectStmt,Keep,Reg,z,a] <;> omega
     by_cases a : s.regs 6 - s.regs 13 = 0
     · by_cases b : s.regs 6 = 0 <;>
-        simp [v,code,OK,Safe,lrun,execB,upd,rejectStmt,Keep,Reg,z,a,b] <;> omega
-    simp [v,code,OK,Safe,lrun,execB,upd,rejectStmt,Keep,Reg,z,a]; omega
+        simp [v,code,OK,SafeAt,lrun,execB,upd,rejectStmt,Keep,Reg,z,a,b] <;> omega
+    simp [v,code,OK,SafeAt,lrun,execB,upd,rejectStmt,Keep,Reg,z,a]; omega
   obtain ⟨ok,keep,r,b⟩ := idx
   by_cases z : v.regs 12 = 0
   · obtain ⟨t,run,f⟩ := pair_frame v (keep.good g) r (b z)
@@ -172,9 +169,9 @@ private theorem norm_frame (s : MSt) (g : Good s) (x : s.regs 4 < W) (y : s.regs
   have h : OK norm s ∧ Keep s v ∧ (v.regs 12 = 0 → Reg v) := by
     by_cases z : s.regs 3 - 6 = 0
     · by_cases a : 27 - s.regs 4 = 0 <;>
-        simp [v,norm,OK,Safe,lrun,execB,upd,boundedStmt,rejectStmt,Keep,Reg,z,a] <;> omega
+        simp [v,norm,OK,SafeAt,lrun,execB,upd,boundedStmt,rejectStmt,Keep,Reg,z,a] <;> omega
     by_cases b : s.regs 6 = 0 <;>
-      simp [v,norm,OK,Safe,lrun,execB,upd,canonicalStmt,rejectStmt,Keep,Reg,z,b,x,y]
+      simp [v,norm,OK,SafeAt,lrun,execB,upd,canonicalStmt,rejectStmt,Keep,Reg,z,b,x,y]
   obtain ⟨ok,k,r⟩ := h
   by_cases z : v.regs 12 = 0
   · let pre := Stmt.basic (.li 9 2)
@@ -231,9 +228,10 @@ private theorem step_frame {n : Nat} (size : n ≤ maxRecords) (s : MSt) (inv : 
   have room := NativePass.layout.1
   have small : table + maxRecords < payload := by decide
   have top : payload < Resource.memoryEnd := by decide
+  have start : 0x1200 ≤ OUT := by decide
   let v := brun prefixStmt s
   have read : Run prefixStmt s v :=
-    .seq (.seq (read_safe s (by omega)) (.basic trivial)) (.basic trivial)
+    .seq (.seq (read_safe s (by omega) (by omega)) (.basic trivial)) (.basic trivial)
   have g : Good v := ⟨base,show s.regs 13 + s.regs 10 ≤ maxRecords by omega,tab _ (by
     change s.regs 13 < n; omega)⟩
   have x : v.regs 4 < W := words (s.regs 1 + 1) (by omega) (by omega)

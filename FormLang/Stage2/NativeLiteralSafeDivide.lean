@@ -20,7 +20,7 @@ private theorem scan_step {s : MSt} {k : Nat} (h : ScanBound k s) (hk : k < 51) 
   by_cases e : 2^62 - s.regs 14 = 0
   all_goals
     refine ⟨?_, ⟨?_,?_,?_,?_⟩, ?_⟩ <;>
-      simp [OK,Backend.Rv64.Safe,scanStep,add,sub,lrun,execB,bit,one,e,Nat.pow_succ _ k] <;>
+      simp [OK,SafeAt,scanStep,add,sub,lrun,execB,bit,one,e,Nat.pow_succ _ k] <;>
       omega
 
 private theorem scan_safe (n k : Nat) (s : MSt) (h : ScanBound k s)
@@ -43,7 +43,7 @@ theorem post_of_run {a s t Q} (run : Run a s t) (spec : Runs a s Q) : Q t := by
 
 private theorem finish_safe {s : MSt} (h : ScanBound 51 s) : ∃ t, Run finish s t := by
   have q := h.q
-  have cp : OK (copy 8 13) s := by simp [OK,copy,imm,add,lrun,execB,Backend.Rv64.Safe]; omega
+  have cp : OK (copy 8 13) s := by simp [OK,copy,imm,add,lrun,execB,SafeAt]; omega
   let t := lrun (copy 8 13) s
   have dbl := NativeRuntime.double_safe 12 t (by simp [t,copy,lrun,imm,add,execB]; omega)
   let u := srun (doubleStmt 12) t
@@ -52,13 +52,13 @@ private theorem finish_safe {s : MSt} (h : ScanBound 51 s) : ∃ t, Run finish s
     omega
   refine ⟨_, .seq (.lf (by decide) cp) (.seq dbl (.lf (by decide) ?_))⟩
   change OK _ u
-  simp [OK,sub,imm,add,lrun,execB,Backend.Rv64.Safe]
+  simp [OK,sub,imm,add,lrun,execB,SafeAt]
   exact fun _ => inc
 
 theorem divide_safe (s : MSt) (hx : s.regs 5 < 2^63) :
     ∃ t, Run divide s t ∧ Result s t := by
   have cp : OK (copy 14 5) (lrun (imm 13 0) s) := by
-    simp [OK,copy,imm,add,lrun,execB,Backend.Rv64.Safe]; omega
+    simp [OK,copy,imm,add,lrun,execB,SafeAt]; omega
   let init := lrun (imm 9 1) (lrun (imm 16 (2^62)) (lrun (imm 15 51)
     (lrun (copy 14 5) (lrun (imm 13 0) s))))
   have h : ScanBound 0 init := by

@@ -6,8 +6,8 @@ import FormLang.Stage2.NativeRejectSafe
 streams, ELF, descriptor observations and destination are linked to the
 same compilation. The application starts in *fresh* data memory. The host
 model is at the syscall and buffer boundaries, not x86-64 execution of the
-Linux driver. Safety for the compiler's memory window is proved here, not
-required of the caller. Physical realization additionally excludes UART. -/
+Linux driver. All compiler accesses are proved to stay in the data window
+above UART. An arbitrary consumer program needs its own safety argument. -/
 namespace FormLang.Stage2.NativeBootstrap
 open Isa Backend.Rv64 NativePhysical
 open HostFile (Directory Request)
@@ -37,8 +37,7 @@ all data bytes, retaining the very same terminal state and count. -/
 structure CompilerRun (img : ByteArray) (data : Artifact.Bytes) (v : RSt) (n : Nat) : Prop where
   seed : image seedCode = .ok img
   boot : ∀ counter, ApplicationBoot (elf img).data.toList (Artifact.codes data) counter 5554 n v
-  ram : AvoidsUART seedCode (initialForm (Artifact.codes data)) →
-    ∀ m, Corresponds m (initialTarget (Artifact.codes data)) →
+  ram : ∀ m, Corresponds m (initialTarget (Artifact.codes data)) →
     ∃ b, RamHalt (elf img).data.toList (initialTarget (Artifact.codes data)) m 5554 v b n ∧
       Corresponds b v
 
@@ -47,8 +46,33 @@ private theorem byte_bound {data : Artifact.Bytes} : ∀ x ∈ Artifact.codes da
   obtain ⟨b, _, rfl⟩ := List.mem_map.mp hx
   exact Nat.lt_trans b.toNat_lt (by decide : 256 < 2^32)
 
+/-- Unlike a generic window bound, the structural compiler invariant also
+rules out the UART alias and every subword access. -/
+theorem protected_ram {C s} (h : SafeLink.Protected C Resource.memoryEnd 0 s) :
+    ReachableSafe C Resource.memoryEnd 0 s ∧ AvoidsUART C s := by
+  refine ⟨fun path read => (h path read).safe, ?_⟩
+  intro q u cost i path read
+  have ok := h path read
+  cases i with
+  | basic b =>
+    cases b <;> simp only [SafeLink.SafeAt,ramGuard] at ok ⊢ <;>
+      first | rfl | contradiction | exact decide_eq_true (.inr ok.1)
+  | _ => rfl
+
+theorem self_avoids_uart : AvoidsUART seedCode (initialForm selfText) := by
+  obtain ⟨P, ok, len, _⟩ := seed_lowered
+  have input : Loaded selfText (initialForm selfText) :=
+    ⟨source_nul_free, source_length, initial_text _⟩
+  have small : ∀ x ∈ selfText, x < 2^32 := by
+    intro x hx
+    obtain ⟨ch, _, rfl⟩ := List.mem_map.mp hx
+    exact ch.val.toBitVec.isLt
+  intro q u c i path read
+  exact (protected_ram (admitted_protected NativeLiteral.emit_safe (p := program) input small
+    source_parse source_words ok (by rw [len]; decide))).2 path read
+
 private theorem compiler_run {data img v n} (seed : image seedCode = .ok img)
-    (safe : ReachableSafe seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)))
+    (high : SafeLink.Protected seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)))
     (halt : PayloadHalt (elf img).data.toList (initialTarget (Artifact.codes data)) 5554 v n) :
     CompilerRun img data v n := by
   obtain ⟨xs, ok, len, words⟩ := seed_lowered
@@ -60,7 +84,8 @@ private theorem compiler_run {data img v n} (seed : image seedCode = .ok img)
   change decodePayload (compilerImage xs).data.toList = _ at dec
   rw [decode_image ok size] at dec; cases dec
   refine ⟨imageEq, application_boot size run stop (decode_image ok size), ?_⟩
-  intro guard m init
+  intro m init
+  obtain ⟨safe, guard⟩ := protected_ram high
   have rel := initial_rel (Artifact.codes data) (fun x hx => Nat.lt_trans (byte_bound x hx) (by decide))
   obtain ⟨b, path, final⟩ := realize run (mapped_decoded ok rel safe guard) init
   exact ⟨b, ⟨_, decode_image ok size, path, stop⟩, final⟩
@@ -76,9 +101,9 @@ theorem compile_delivered {data frame p xs} (span : Artifact.input data = some f
   have loaded : Loaded (Artifact.codes data) (initialForm (Artifact.codes data)) :=
     (load_text span ⟨fun _ => 0, fun _ => 0⟩).2
   obtain ⟨img, P, n, v, seed, decode, run, stop, _, commit⟩ := compile_file span hp fit ok size
-  have safe : ReachableSafe seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)) :=
-    admitted_safe NativeLiteral.emit_safe loaded byte_bound hp fit ok size
-  exact ⟨img, v, n, compiler_run seed safe ⟨P, decode, run, stop⟩, commit,
+  have high : SafeLink.Protected seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)) :=
+    admitted_protected NativeLiteral.emit_safe loaded byte_bound hp fit ok size
+  exact ⟨img, v, n, compiler_run seed high ⟨P, decode, run, stop⟩, commit,
     deliver commit (application_correct ok size)⟩
 
 /-- Start at a successful regular-file read. The compiler starts on exactly
@@ -87,8 +112,7 @@ is made on the final snapshot. Both the reference extractor and the host
 select the very same application. -/
 theorem read_build_run {o cs p xs} (source : HostFile.source o = some cs)
     (hp : Front.parse cs = some p) (fit : Validated.WordsFit cs)
-    (ok : lowerA (compile p) = .ok xs) (size : xs.length * 4 ≤ 0xec000)
-    (guard : AvoidsUART seedCode (initialForm cs)) :
+    (ok : lowerA (compile p) = .ok xs) (size : xs.length * 4 ≤ 0xec000) :
     ∃ img v n b, CompilerRun img o.contents v n ∧
       RamHalt (elf img).data.toList (initialTarget cs) (snapshot (Artifact.framed o.contents)) 5554 v b n ∧
       NativeFileProtocol.extract (ramCells b) o.contents.length = some (compilerImage xs).data.toList ∧
@@ -98,7 +122,7 @@ theorem read_build_run {o cs p xs} (source : HostFile.source o = some cs)
   obtain ⟨img, v, n, exec, commit, _⟩ := compile_delivered span hp fit ok size
   have init := injected_entry (framed_injected o.contents) (fun x hx =>
     Nat.lt_trans (byte_bound x hx) (by decide))
-  obtain ⟨b, ram, rel⟩ := exec.ram guard _ init
+  obtain ⟨b, ram, rel⟩ := exec.ram _ init
   have posted := commit.ram rel
   exact ⟨img, v, n, b, exec, ram, posted.extract, HostFile.candidate_exact.mpr posted.valid,
     deliver posted (application_correct ok size)⟩
@@ -118,11 +142,11 @@ theorem reject_delivered {data frame} (span : Artifact.input data = some frame)
   have seed := NativeElf.image_eq _ _ words (by rw [List.length_map,len]; decide)
   have loaded : Loaded (Artifact.codes data) (initialForm (Artifact.codes data)) :=
     (load_text span ⟨fun _ => 0, fun _ => 0⟩).2
-  have safe : ReachableSafe seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)) :=
-    reject_safe loaded byte_bound bad (Nat.le_refl _)
+  have high : SafeLink.Protected seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)) :=
+    reject_protected loaded byte_bound bad (Nat.le_refl _)
   have obs : PayloadHalt (compilerImage P).data.toList (initialTarget (Artifact.codes data)) 5554 v n :=
     ⟨_, decode_image ox (by rw [len]; decide), decoded_steps run, fetch_map_ecall stop⟩
-  refine ⟨_, v, n, compiler_run seed safe obs, cleared, failed, ?_⟩
+  refine ⟨_, v, n, compiler_run seed high obs, cleared, failed, ?_⟩
   have none : HostFile.candidate (targetMemory GP_VA v) data.length = none := by
     apply Option.eq_none_iff_forall_ne_some.mpr
     intro file found
