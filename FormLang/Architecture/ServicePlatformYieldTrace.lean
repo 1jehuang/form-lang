@@ -48,7 +48,8 @@ private theorem returned (h : State o e) :
   have vec := (outside e 0x100295 (0x10cf48+128) (by decide)).trans h.input.vec
   have ra : word (stack e 0x100295) 0x10cf48 = 0x100295 := readback _ _ _
   have defn : put (save e.ram e.trap.gpr) 0x10cf48 0x100295 = stack e 0x100295 := rfl
-  simp only [ServicePlatformYieldRun.trace, defn, cmp, ret, vec, ra, Option.bind_eq_bind,
+  simp only [ServicePlatformYieldRun.trace, ServicePlatformYieldRead.exact_read,
+    defn, cmp, ret, vec, ra, Option.bind_eq_bind,
     Option.bind_some, beq_self_eq_true, guard, ↓reduceIte, pure]
 
 private theorem kept (e : Event) (a : Nat) (sep : a+8 ≤ 0x10cf50 ∨ 0x10cfc8 ≤ a) :
@@ -61,7 +62,8 @@ theorem stage (h : State o e) : ServicePlatformYieldRun.stage o e = some (stack 
   have root := (kept e (0x109000+8) (by decide)).trans h.root
   have int := (kept e 0x10cfc8 (by decide)).trans h.input.vec
   have v := h.input
-  simp only [ServicePlatformYieldRun.stage, v.pc, v.cpl, v.root, v.sp, body, v.cs,
+  simp only [ServicePlatformYieldRun.stage, ServicePlatformYieldRead.exact_read,
+    v.pc, v.cpl, v.root, v.sp, body, v.cs,
     job, root, int, beq_self_eq_true, Option.bind_eq_bind, Option.bind_some, guard, ↓reduceIte,
     pure, Bool.and_true, show (128 != 32) = true by decide,
     show 0x109000 + 0x3f50 = 0x10cf50 by decide]

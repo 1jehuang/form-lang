@@ -1,5 +1,6 @@
 import FormLang.Architecture.ServicePlatformYieldCache
 import FormLang.Architecture.ServicePlatformYieldSave
+import FormLang.Architecture.ServicePlatformYieldRead
 
 /-! Successful synchronous first yield, from the common interrupt label to
 form_dispatch. Check entire linked blocks (including bytes not executed), not
@@ -17,9 +18,9 @@ def traceHead : ByteArray := ⟨#[0x48,0x81,0xbc,0x24,0x80,0,0,0,0x80,0,0,0,0x74
 
 def trace (m : Bytes) : Option Bytes := do
   let pushed := put m 0x10cf48 0x100295
-  let (_, cmp) ← pull .a 0x100383 14 pushed traceHead
+  let (_, cmp) ← ServicePlatformYieldRead.pull 0x100383 14 pushed traceHead
   guard (word cmp (0x10cf48 + 128) == 128)
-  let (_, ret) ← pull .a 0x10040c 1 cmp ⟨#[0xc3]⟩
+  let (_, ret) ← ServicePlatformYieldRead.pull 0x10040c 1 cmp ⟨#[0xc3]⟩
   guard (word ret 0x10cf48 == 0x100295)
   return ret
 
@@ -28,7 +29,7 @@ charge: only the synchronous yield branch can reach a result here. -/
 def stage (o : Output) (e : Event) : Option Bytes := do
   guard (e.trap.rip == 0x100239 && Sys.X86Trap.cpl e.trap == 0 &&
     o.cpu.m.cr3 == 0x103000 && 8*e.trap.rsp == 0x10cfc8)
-  let (_, m) ← pull .a 0x100223 237 e.ram PairedImage.interruptBytes
+  let (_, m) ← ServicePlatformYieldRead.pull 0x100223 237 e.ram PairedImage.interruptBytes
   guard (word m 0x10cfe0 == 0x23)
   let s := ServicePlatformYieldSave.save m e.trap.gpr
   let job := word s BootInterrupt.current
@@ -55,10 +56,10 @@ def call (o : Output) (e : Event) (m : Bytes) : Option Issued := do
   guard (word m 0x10cfc8 == 128 &&
     BootInterrupt.valid (word m 0x10cff8) (word m 0x10cff0) (word m 0x10cfd8) && job != 0)
   let a := arguments o e m job (word m (job + 16))
-  let (code, before) ← pull .a 0x100310 39 m PairedImage.callBytes
+  let (code, before) ← ServicePlatformYieldRead.pull 0x100310 39 m PairedImage.callBytes
   let site ← BootCallSite.decode code
   let pushed := put before 0x10cf48 site.returnPC
-  let (_, after) ← pull .a site.callee 73 pushed ⟨Dispatch.expected.toArray⟩
+  let (_, after) ← ServicePlatformYieldRead.pull site.callee 73 pushed ⟨Dispatch.expected.toArray⟩
   return ⟨ServicePlatformYieldCache.project a, after⟩
 
 def run (o : Output) (e : Event) : Option Issued := do
