@@ -14,6 +14,7 @@ import FormLang.Architecture.ServicePlatformShimStep
 import FormLang.Architecture.ServicePlatformInvokeExit
 import FormLang.Architecture.ServicePlatformInvokeFuel
 import FormLang.Architecture.ServicePlatformExitRun
+import FormLang.Architecture.ServicePlatformRouteStep
 import FormLang.Architecture.ServicePlatformExitFuel
 import FormLang.Architecture.ServicePlatformExitReplay
 import FormLang.Architecture.ServicePlatformDoneCuts
@@ -37,7 +38,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformYieldRun FormLang.Architecture.ServicePlatformYieldStep
   lake build FormLang.Architecture.ServicePlatformPeerResume FormLang.Architecture.ServicePlatformRejoinFetch
   lake build FormLang.Architecture.ServicePlatformShimStep FormLang.Architecture.ServicePlatformInvokeExit
-  lake build FormLang.Architecture.ServicePlatformInvokeFuel
+  lake build FormLang.Architecture.ServicePlatformInvokeFuel FormLang.Architecture.ServicePlatformRouteStep
   lake build FormLang.Architecture.ServicePlatformExitRun FormLang.Architecture.ServicePortLog
   lake build FormLang.Architecture.ServicePlatformExitFuel FormLang.Architecture.ServicePlatformExitReplay
   lake build FormLang.Architecture.ServicePlatformDoneStop FormLang.Architecture.ServicePlatformDoneLive
@@ -353,10 +354,11 @@ private def checkDone (a b : BootSerialReturn.S) (w : XSt) (lsr : Nat → Nat)
 private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
     (controls : Bool) (period : Nat) (rowA : BootSerialReturn.S) : IO Unit := do
   let x := ServicePlatformExitWarm.irqAt true (e.kernel cpu)
-  let .valid := Receipt.route (BootTraceSample.sample x outer.ra) Receipt.branches
-    | throw (IO.userError "B exit sample did not select valid row")
-  let s := ServicePlatformExitReport.sourceAt true x
   let m := (shareRange (shareRange e.ram 0x100383 138).val 0x101010 52).val
+  let some s := ServicePlatformRouteStep.enter m x
+    | throw (IO.userError "B exit guard refused")
+  unless s.pc == 0x1003cc && !s.x.cf && !s.x.zf do
+    throw (IO.userError "wrong B row entry PC or flags")
   let lsr := fun i : Nat => if (i+1) % period == 0 then 0x20 else 0
   let readsA := rowA.reads
   let poll := fun j => lsr (readsA+j)
@@ -381,7 +383,7 @@ private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
       unless w.m.mem (base + 8*i) == 0 do throw (IO.userError s!"uncleared word {base + 8*i}")
   for a in [0x109028,0x10cf00,0x113028,0x116f00] do
     unless w.m.mem a == BootByteWalk.word e.ram a do throw (IO.userError s!"B reset changed {a}")
-  IO.println s!"PASS: sampled B 1/255 row, {n} steps, {t.reads} reads after {readsA}, both wiped, DONE"
+  IO.println s!"PASS: stepped B 1/255 row, {n} steps, {t.reads} reads after {readsA}, both wiped, DONE"
   checkDone rowA t w lsr period controls
 
 #print axioms checkShutdownB
@@ -583,14 +585,34 @@ private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
 #print axioms ServicePlatformExitReplay.replay
 #print axioms checkExitReplay
 
--- Sample the guard decision. Only the valid row and its callees are stepped.
+private def checkRouteControls (m : BootByteWalk.Bytes) (x : XSt) : IO Unit := do
+  let put := fun (y : XSt) (a v : Nat) =>
+    { y with m := { y.m with mem := fun j => if j == a then v else y.m.mem j } }
+  let p := BootTraceSample.physical false
+  let zero := put x p 0
+  for bad in [put x (x.r RSP) 128, put x (x.r RSP) 130, put x p 2, put x (p+8) 256, zero] do
+    if (ServicePlatformRouteStep.enter m bad).isSome then
+      throw (IO.userError "guard accepted invalid vector, status or value")
+  let ok := put zero (p+8) 0
+  let some s := ServicePlatformRouteStep.enter m ok | throw (IO.userError "guard refused 0/0")
+  unless s.pc == 0x1003cc && !s.x.cf && s.x.zf do throw (IO.userError "wrong 0/0 entry")
+  for a in [0x100383,0x10039d,0x1003a7,0x1003b5,0x1003bf,0x1003c6] do
+    let bad := fun j => if j == a then 0 else m j
+    if (ServicePlatformRouteStep.enter bad ok).isSome then
+      throw (IO.userError s!"guard accepted corrupt opcode at {a}")
+  IO.println "PASS: exit guard vector, status, range, zero pair and opcode controls"
+
+#print axioms ServicePlatformRouteStep.replay
+#print axioms ServicePlatformRouteStep.entered
+#print axioms checkRouteControls
 private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes)
     (scratch : FormLang.Sys.X86Trap.St) (controls : Bool) : IO Unit := do
   let x := ServicePlatformExitWarm.irq k
-  let .valid := Receipt.route (BootTraceSample.sample x outer.ra) Receipt.branches
-    | throw (IO.userError "A exit sample did not select valid row")
-  let s := ServicePlatformExitReport.source x
   let m := (shareRange (shareRange m 0x100383 138).val 0x101010 52).val
+  let some s := ServicePlatformRouteStep.enter m x
+    | throw (IO.userError "A exit guard refused")
+  unless s.pc == 0x1003cc && !s.x.cf && !s.x.zf do
+    throw (IO.userError "wrong A row entry PC or flags")
   for (period,n,reads) in [(1,871,52),(2,1027,104)] do
     let lsr := fun i : Nat => if (i+1) % period == 0 then 0x20 else 0
     let some t := ServicePlatformExitFuel.attempt lsr m n s | throw (IO.userError s!"A row refused {n} steps")
@@ -602,12 +624,13 @@ private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes)
       for fuel in [n-1,n+1] do
         if (ServicePlatformExitFuel.attempt lsr m fuel s).isSome then throw (IO.userError s!"A row accepted {fuel}")
   if controls then
+    checkRouteControls m x
     if (ServicePlatformExitFuel.attempt (fun _ => 0) m 1027 s).isSome then throw (IO.userError "busy A row returned")
     for a in [0x1003cc,0x101010,0x101031] do
       let bad := fun j => if j == a then 0 else m j
       if (ServicePlatformExitFuel.attempt (fun _ => 0x20) bad 871 s).isSome then
         throw (IO.userError s!"A row accepted corrupt opcode at {a}")
-    IO.println "PASS: sampled A valid row, 871/1027 steps, 52/104 reads, receipt, fuel, busy and opcode controls"
+    IO.println "PASS: stepped A valid row, 871/1027 steps, 52/104 reads, receipt, fuel, busy and opcode controls"
 
 #print axioms ServicePlatformExitFuel.exact_run
 #print axioms ServicePlatformExitFuel.unique
