@@ -1,0 +1,105 @@
+import FormLang.Architecture.ServiceResidentSafety
+import FormLang.Architecture.ServiceResidentMeterMax
+
+/-!
+# Exact price of the counted service slices
+
+The counter k carried by Delivery, Sweep and Loop counts stage through
+CALL, the guest including CALL/RET/INT, and staging reset through readback.
+The 11,283-step retirement reset and the pre-RET scheduler body have
+separate witnesses. Interrupt handling, all other controller work, serial
+polling and cache fills are not assigned instruction prices here. In
+particular these indices are not a cycle count for an entire boot.
+-/
+namespace FormLang.Architecture.ServiceResident
+open Backend.X64 Sys.KResident ServiceResidentWitnessElf
+open Controller (Inputs Delivery Sweep Loop)
+open Sys.KService (Request)
+open ServiceResidentCalls (work)
+open ServicePilotRecurring (counter)
+open Sys.KReady.Progress (Round)
+
+variable {ram : BootByteWalk.Bytes} {x y : XSt} {f : Inputs} {nonce n k : Nat}
+  {h : Header} {es : List Entry} {bs : List Batch} {rs : List Round}
+  {input output : Bytes} {u : State}
+
+/-- Charge the full copy even if the interpreter stops at the first invalid
+opcode. Length zero skips the copy's counter initialization. -/
+def price (q : Request) := ServiceResidentStage.cost q.code.length +
+  (25 + Guest.meter q.input.toNat q.code) + 4126
+
+theorem price_bounds (q : Request) (small : q.code.length ≤ 256) :
+    4163 ≤ price q ∧ price q ≤ 4164 + 50*q.code.length ∧ price q ≤ 16960 := by
+  have := Guest.meter_bound q.input.toNat q.code
+  have := meter_max q.input q.code small
+  unfold price ServiceResidentStage.cost ServiceResidentStage.copyCost
+  split <;> omega
+
+theorem peak_price (q : Request) (arg : q.input = 255) (code : q.code = peakCode) :
+    price q = 16960 := by
+  rw [price,arg,code,peak_length,peak_meter]
+  rfl
+
+theorem delivery_price {s t fs e} (call : Delivery ram f nonce n s t fs x e y k) :
+    k = ((work e).toList.map price).sum ∧ ∀ q ∈ (work e).toList, q.code.length ≤ 256 := by
+  cases eq : work e with
+  | none => simp [(call.skipped eq).2.1]
+  | some q =>
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,inv,_,_,_,cost⟩ := call.paid eq
+    obtain ⟨_,ref⟩ := inv.ref.uninterrupted
+    rw [ref.run.price ref.start.entry] at cost
+    simpa [eq,price] using And.intro cost ref.start.entry.small
+
+private def Priced (es : List Entry) (k : Nat) :=
+  k = ((es.filterMap work).map price).sum ∧ ∀ q ∈ es.filterMap work, q.code.length ≤ 256
+
+private theorem sweep_price {last cs ops a} (run : Sweep ram f nonce last x cs es y ops a k) :
+    Priced es k := by
+  induction run with
+  | stop => simp [Priced]
+  | @step _ _ _ _ _ _ _ e _ _ _ _ _ _ _ _ _ _ _ d _ ih =>
+    obtain ⟨cost,fits⟩ := delivery_price d
+    obtain ⟨total,small⟩ := ih
+    have cons : ∀ rest, (e::rest).filterMap work = (work e).toList ++ rest.filterMap work := by
+      cases hw : work e <;> simp [hw]
+    unfold Priced
+    rw [cons,List.map_append,List.sum_append,cost,total]
+    exact ⟨rfl,fun q h => (List.mem_append.mp h).elim (fits q) (small q)⟩
+
+private theorem loop_price {s ops a} (run : Loop ram f h s x bs rs es y ops a k) :
+    Priced es k := by
+  induction run with
+  | stop => simp [Priced]
+  | turn t _ ih =>
+    obtain ⟨c,p⟩ := sweep_price t.path.steps
+    obtain ⟨d,q⟩ := ih
+    unfold Priced
+    rw [List.filterMap_append,List.map_append,List.sum_append,c,d]
+    exact ⟨rfl,fun r h => (List.mem_append.mp h).elim (p r) (q r)⟩
+
+private theorem total (qs : List Request) (small : ∀ q ∈ qs, q.code.length ≤ 256) :
+    let k := (qs.map price).sum
+    4163*qs.length ≤ k ∧ k ≤ 4164*qs.length + 50*ServiceResidentCalls.bytes qs ∧
+    k ≤ 16960*qs.length := by
+  induction qs with
+  | nil => simp [ServiceResidentCalls.bytes]
+  | cons q qs ih =>
+    obtain ⟨one,rest⟩ := List.forall_mem_cons.mp small
+    obtain ⟨lo,hi,peak⟩ := price_bounds q one
+    have tail := ih rest
+    simp only [ServiceResidentCalls.bytes,List.map_cons,List.sum_cons,List.length_cons] at tail ⊢
+    omega
+
+/-- The cost is determined by the paid offers, including on the resumed
+paths. Skips contribute no guest cost. A zero-byte invocation is not a skip. -/
+theorem Execution.price_exact (run : Execution ram x f input output h bs es u rs y k) :
+    k = ((es.filterMap work).map price).sum ∧
+    4163*counter y ≤ k ∧ k ≤ 4164*counter y + 50*(es.map Entry.charge).sum ∧
+    k ≤ 16960*counter y := by
+  obtain ⟨eq,small⟩ := loop_price run.run.steps
+  have bound := total _ small
+  rw [eq,run.invoked,← ServiceResidentCalls.charged es]
+  exact ⟨rfl,bound⟩
+
+#print axioms Execution.price_exact
+end FormLang.Architecture.ServiceResident
