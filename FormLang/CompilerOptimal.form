@@ -1,0 +1,60 @@
+import CompilerDet
+import CompilerWireStmt
+
+# Pointwise order on exactly the five ISA resources. Do not quantify over
+# arbitrary functions of five counts (which need not even be monotone).
+def instrR : Resource := fun (i : Count) (l : Count) (s : Count) (b : Count) (f : Count) => i
+def loadR : Resource := fun (i : Count) (l : Count) (s : Count) (b : Count) (f : Count) => l
+def storeR : Resource := fun (i : Count) (l : Count) (s : Count) (b : Count) (f : Count) => s
+def branchR : Resource := fun (i : Count) (l : Count) (s : Count) (b : Count) (f : Count) => b
+def flushR : Resource := fun (i : Count) (l : Count) (s : Count) (b : Count) (f : Count) => f
+def LeV : Vec -> Vec -> Prop := fun (x : Vec) (y : Vec) => forall (Z : Prop),
+  (LeN (x instrR) (y instrR) -> LeN (x loadR) (y loadR) -> LeN (x storeR) (y storeR) ->
+    LeN (x branchR) (y branchR) -> LeN (x flushR) (y flushR) -> Z) -> Z
+
+def SpecI : Type2 := MSt -> MSt -> Prop
+def RunI : Type2 := MSt -> MSt -> Vec -> Prop
+def MeetsI : SpecI -> RunI -> Prop := fun (post : SpecI) (run : RunI) =>
+  forall (s : MSt) (Z : Prop), (forall (t : MSt) (x : Vec), run s t x -> post s t -> Z) -> Z
+def BeatsI : RunI -> RunI -> Prop := fun (run : RunI) (rival : RunI) =>
+  forall (s : MSt) (t : MSt) (u : MSt) (x : Vec) (y : Vec), run s t x -> rival s u y -> LeV x y
+
+# Every encodable program is a competitor, even hand-written machine code
+# with backward jumps. No syntax-directed or terminating-trace cost oracle.
+def SMeets : SpecI -> Stmt -> Prop := fun (post : SpecI) (a : Stmt) => MeetsI post (Eval a)
+def MMeets : SpecI -> Code -> Prop := fun (post : SpecI) (d : Code) => MeetsI post (MRun d)
+def SBest : SpecI -> RunI -> Prop := fun (post : SpecI) (run : RunI) =>
+  forall (b : Stmt), WireStmt b -> SMeets post b -> BeatsI run (Eval b)
+def MBest : SpecI -> RunI -> Prop := fun (post : SpecI) (run : RunI) =>
+  forall (d : Code), Packed d -> MMeets post d -> BeatsI run (MRun d)
+def SOptimal : SpecI -> Stmt -> Prop := fun (post : SpecI) (a : Stmt) =>
+  Both (SMeets post a) (SBest post (Eval a))
+def MOptimal : SpecI -> Code -> Prop := fun (post : SpecI) (d : Code) =>
+  Both (MMeets post d) (MBest post (MRun d))
+
+theorem meets_compile : forall (post : SpecI) (a : Stmt), SMeets post a -> MMeets post (compileStmt a)
+  by term fun (post : SpecI) (a : Stmt) (meet : SMeets post a) (s : MSt) (Z : Prop)
+    (k : forall (t : MSt) (x : Vec), MRun (compileStmt a) s t x -> post s t -> Z) =>
+    meet s Z (fun (t : MSt) (x : Vec) (h : Eval a s t x) => k t x (compile_run a s t x h))
+theorem meets_asm : forall (post : SpecI) (d : Code), Image d -> MMeets post d -> SMeets post (asm d)
+  by term fun (post : SpecI) (d : Code) (hd : Image d) (meet : MMeets post d) (s : MSt) (Z : Prop)
+    (k : forall (t : MSt) (x : Vec), Eval (asm d) s t x -> post s t -> Z) =>
+    meet s Z (fun (t : MSt) (x : Vec) (h : MRun d s t x) => k t x (eval_asm d s t x hd h))
+
+# Only the optimal program needs a source run to identify a competing
+# target trace. It follows from total correctness in SMeets.
+theorem best_compile : forall (post : SpecI) (a : Stmt), SMeets post a -> SBest post (Eval a) ->
+    MBest post (MRun (compileStmt a))
+  by term fun (post : SpecI) (a : Stmt) (meet : SMeets post a) (best : SBest post (Eval a))
+    (d : Code) (wd : Packed d) (rival : MMeets post d)
+    (s : MSt) (t : MSt) (u : MSt) (x : Vec) (y : Vec) (h : MRun (compileStmt a) s t x) (g : MRun d s u y) =>
+    meet s (LeV x y) (fun (r : MSt) (c : Vec) (e : Eval a s r c) (p : post s r) =>
+      same_cost t x r c (machine_eq_source a s r c e t x h) (fun (v : Vec) => LeV v y -> LeV x y)
+        (fun (f : LeV x y) => f)
+        (best (asm d) (wire_stmt_asm d wd) (meets_asm post d (both_left (Image d) (HasWire d) wd) rival)
+          s r u c y e (eval_asm d s u y (both_left (Image d) (HasWire d) wd) g)))
+theorem optimal_on_isa : forall (post : SpecI) (a : Stmt), SOptimal post a -> MOptimal post (compileStmt a)
+  by term fun (post : SpecI) (a : Stmt) (h : SOptimal post a) => h (MOptimal post (compileStmt a))
+    (fun (meet : SMeets post a) (best : SBest post (Eval a)) =>
+      both_intro (MMeets post (compileStmt a)) (MBest post (MRun (compileStmt a)))
+        (meets_compile post a meet) (best_compile post a meet best))
