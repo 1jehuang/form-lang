@@ -1,0 +1,83 @@
+import Optimal
+import TailScale
+
+# A multiplicative factor and an additive slack on ONE named coordinate.
+# The subject must meet the same spec as every rival, at all starts.
+def compLimit : Count -> Count -> Count -> Count :=
+  fun (a : Count) (b : Count) (x : Count) => addN (mulN a x) b
+theorem comp_limit_mono : forall (a : Count) (b : Count) (x : Count) (y : Count),
+    IsCount a -> IsCount x -> LeN x y -> LeN (compLimit a b x) (compLimit a b y)
+  by term fun (a : Count) (b : Count) (x : Count) (y : Count) (ha : IsCount a) (hx : IsCount x) (le : LeN x y) =>
+    nat_add_le_add_right (mulN a x) (mulN a y) b (nat_mul_le_mul_left x y a ha hx le)
+def Ratio : forall (A : Type2) (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> Run A S C -> Spec S -> R -> Count -> Count -> A -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (run : Run A S C)
+    (spec : Spec S) (r : R) (a : Count) (b : Count) (p : A) =>
+    forall (q : A), Meets S C spec (run q) -> forall (s : S),
+      LeN (view (cost S C (run p) s) r) (compLimit a b (view (cost S C (run q) s) r))
+def Competitive : forall (A : Type2) (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> Run A S C -> Spec S -> R -> Count -> Count -> A -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (run : Run A S C)
+    (spec : Spec S) (r : R) (a : Count) (b : Count) (p : A) =>
+    Both (Meets S C spec (run p)) (Ratio A S C R view run spec r a b p)
+theorem competitive_of_optimal : forall (A : Type2) (S : Type) (C : Type) (R : Type)
+    (view : C -> Cost R) (run : Run A S C) (spec : Spec S) (r : R) (p : A), Counts R C view ->
+    Optimal A S C (ObsLE R C view) run spec p -> Competitive A S C R view run spec r oneN zeroN p
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (run : Run A S C)
+    (spec : Spec S) (r : R) (p : A) (valid : Counts R C view) (h : Optimal A S C (ObsLE R C view) run spec p) =>
+    both_intro (Meets S C spec (run p)) (Ratio A S C R view run spec r oneN zeroN p)
+      (optimal_meets A S C (ObsLE R C view) run spec p h)
+      (fun (q : A) (mq : Meets S C spec (run q)) (s : S) =>
+        nat_symm (mulN oneN (view (cost S C (run q) s) r)) (view (cost S C (run q) s) r)
+          (nat_one_mul (view (cost S C (run q) s) r) (valid (cost S C (run q) s) r))
+          (LeN (view (cost S C (run p) s) r))
+          (lowerBound_of_optimal A S C (ObsLE R C view) run spec p h q mq s r))
+
+# Pull each lower rival back through completeness, before evaluating it
+# at the given input. Simulation is used only for the subject.
+theorem competitive_transfer : forall (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type) (R : Type)
+    (view : C -> Cost R) (abs : T -> S) (run : Run A S C) (low : Run B T C), Counts R C view ->
+    Complete A S B T C (ObsLE R C view) abs run low -> forall (spec : Spec S) (r : R)
+    (a : Count) (b : Count) (p : A) (q : B), IsCount a -> Sim S T C abs (low q) (run p) ->
+    Competitive A S C R view run spec r a b p -> Competitive B T C R view low (pull S T abs spec) r a b q
+  by term fun (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (abs : T -> S) (run : Run A S C) (low : Run B T C) (valid : Counts R C view)
+    (hc : Complete A S B T C (ObsLE R C view) abs run low) (spec : Spec S) (r : R)
+    (a : Count) (b : Count) (p : A) (q : B) (ha : IsCount a) (sim : Sim S T C abs (low q) (run p))
+    (h : Competitive A S C R view run spec r a b p) =>
+    h (Competitive B T C R view low (pull S T abs spec) r a b q)
+      (fun (mp : Meets S C spec (run p)) (bound : Ratio A S C R view run spec r a b p) =>
+        both_intro (Meets T C (pull S T abs spec) (low q)) (Ratio B T C R view low (pull S T abs spec) r a b q)
+          (meets_transfer S T C abs (low q) (run p) spec (sim_post S T C abs (low q) (run p) sim) mp)
+          (fun (u : B) (mu : Meets T C (pull S T abs spec) (low u)) =>
+            covered_meets A S B T C (ObsLE R C view) abs run low hc spec u mu
+              (forall (t : T), LeN (view (cost T C (low q) t) r) (compLimit a b (view (cost T C (low u) t) r)))
+              (fun (v : A) (mv : Meets S C spec (run v)) (le : NoMore S T C (ObsLE R C view) abs (low u) (run v))
+                (t : T) => symm C (cost T C (low q) t) (cost S C (run p) (abs t))
+                  (sim_cost S T C abs (low q) (run p) sim t)
+                  (fun (x : C) => LeN (view x r) (compLimit a b (view (cost T C (low u) t) r)))
+                  (nat_le_trans (view (cost S C (run p) (abs t)) r)
+                    (compLimit a b (view (cost S C (run v) (abs t)) r)) (compLimit a b (view (cost T C (low u) t) r))
+                    (bound v mv (abs t)) (comp_limit_mono a b (view (cost S C (run v) (abs t)) r)
+                      (view (cost T C (low u) t) r) ha (valid (cost S C (run v) (abs t)) r) (le t r))))))
+
+# Per-operation exactness suffices. No syntax or image restriction is
+# placed on programs competing with the compiled result.
+theorem competitive_compile : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (R : Type)
+    (view : C -> Cost R) (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C), Counts R C view ->
+    Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    CompleteExec O S L T C zero add (ObsLE R C view) abs upper lower ->
+    forall (spec : Spec S) (r : R) (a : Count) (b : Count) (p : Prog O S), IsCount a -> FoldRel O S p ->
+    Competitive (Prog O S) S C R view (exec O S C zero add upper) spec r a b p ->
+    Competitive (Prog L T) T C R view (exec L T C zero add lower) (pull S T abs spec) r a b
+      (compile O S L T abs code p)
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) (valid : Counts R C view)
+    (ex : Exact O S L T C abs code upper (exec L T C zero add lower))
+    (hc : CompleteExec O S L T C zero add (ObsLE R C view) abs upper lower)
+    (spec : Spec S) (r : R) (a : Count) (b : Count) (p : Prog O S) (ha : IsCount a) (hp : FoldRel O S p) =>
+    competitive_transfer (Prog O S) S (Prog L T) T C R view abs (exec O S C zero add upper)
+      (exec L T C zero add lower) valid hc spec r a b p (compile O S L T abs code p) ha
+      (compile_sim O S L T C zero add abs code upper lower ex p hp)
