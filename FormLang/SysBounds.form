@@ -1,0 +1,64 @@
+import SysReadText
+import SysResource
+
+# Count raw input characters independently of classification. The NUL
+# terminator occupies an additional cell, not a source character.
+def sysSize : SysSource -> Count := fun (s : SysSource) => s (SysText -> Count)
+  (fun (t : SysText) => zeroN) (fun (c : Count) (f : SysText -> Count) (t : SysText) => succN (f t)) sysEof
+theorem sys_size : forall (s : SysSource), SysCodes s -> IsCount (sysSize s)
+  by term fun (s : SysSource) (h : SysCodes s) => h (fun (u : SysSource) => IsCount (sysSize u)) is_zero
+    (fun (c : Count) (u : SysSource) (hc : IsCount c) => is_succ (sysSize u))
+theorem sys_chars : forall (s : SysSource), SysCodes s -> EqN (sysChars (sysText s)) (sysSize s)
+  by term fun (s : SysSource) (h : SysCodes s) => h (fun (u : SysSource) => EqN (sysChars (sysText u)) (sysSize u))
+    (nat_refl zeroN) (fun (c : Count) (u : SysSource) (hc : IsCount c) =>
+      nat_congr succN (sysChars (sysText u)) (sysSize u))
+
+# The pending numeral has already paid for one output token. In
+# particular, a keyword may both flush and emit at the same character.
+theorem sys_emit_length : forall (p : SysPending) (t : SysTokens) (n : Count), SysValid p -> LeN (sysLen t) n ->
+    LeN (sysLen (sysEmit p t)) (sysCarry p n)
+  by term fun (p : SysPending) (t : SysTokens) (n : Count) (hp : SysValid p) (l : LeN (sysLen t) n) =>
+    hp (fun (q : SysPending) => LeN (sysLen (sysEmit q t)) (sysCarry q n)) l
+      (fun (a : Count) (ha : IsCount a) => nat_succ_le_succ (sysLen t) n l)
+def SysLexCost : SysLexer := fun (s : SysText) (p : SysPending) (t : SysTokens) =>
+  LeN (sysLen t) (sysCarry p (sysChars s))
+theorem sys_lex_cost : forall (s : SysText) (p : SysPending) (t : SysTokens), SysLex s p t -> SysLexCost s p t
+  by term fun (s : SysText) (p : SysPending) (t : SysTokens) (h : SysLex s p t) => h SysLexCost
+    (fun (q : SysPending) (hq : SysValid q) => sys_emit_length q sysNil zeroN hq (nat_le_refl zeroN))
+    (fun (d : Count) (u : SysText) (q : SysPending) (v : SysTokens)
+      (hd : IsCount d) (l : LeN d w9) (hq : SysValid q) (ih : SysLexCost u (sysNext q d) v) =>
+      hq (fun (r : SysPending) => LeN (sysLen v) (sysCarry r (succN (sysChars u)))) ih
+        (fun (a : Count) (ha : IsCount a) => nat_le_step (sysLen v) (succN (sysChars u)) ih))
+    (fun (k : SysKey) (u : SysText) (q : SysPending) (v : SysTokens) (hk : SysKeyword k)
+      (hq : SysValid q) (ih : SysLexCost u sysNone v) =>
+      sys_emit_length q (sysKw k v) (succN (sysChars u)) hq (nat_succ_le_succ (sysLen v) (sysChars u) ih))
+    (fun (u : SysText) (q : SysPending) (v : SysTokens) (hq : SysValid q) (ih : SysLexCost u sysNone v) =>
+      sys_emit_length q v (succN (sysChars u)) hq (nat_le_step (sysLen v) (sysChars u) ih))
+theorem sys_lex_length : forall (s : SysSource) (t : SysTokens),
+    SysCodes s -> SysLex (sysText s) sysNone t -> LeN (sysLen t) (sysSize s)
+  by term fun (s : SysSource) (t : SysTokens) (h : SysCodes s) (lex : SysLex (sysText s) sysNone t) =>
+    sys_chars s h (LeN (sysLen t)) (sys_lex_cost (sysText s) sysNone t lex)
+
+theorem sys_bounds_mono : forall (s : Stmt) (n : Count) (m : Count), LeN n m -> SysBounds s n -> SysBounds s m
+  by term fun (s : Stmt) (n : Count) (m : Count) (l : LeN n m) (b : SysBounds s n) (Z : Prop)
+    (c : LeN (sysWork s) m -> Both (LeN (sysInst s) m) (LeN (sysSer s) (sysFive m)) -> Z) =>
+    b Z (fun (w : LeN (sysWork s) n) (r : Both (LeN (sysInst s) n) (LeN (sysSer s) (sysFive n))) =>
+      r Z (fun (i : LeN (sysInst s) n) (x : LeN (sysSer s) (sysFive n)) =>
+        c (nat_le_trans (sysWork s) n m w l)
+          (both_intro (LeN (sysInst s) m) (LeN (sysSer s) (sysFive m)) (nat_le_trans (sysInst s) n m i l)
+            (nat_le_trans (sysSer s) (sysFive n) (sysFive m) x (sys_five_mono n m l)))))
+theorem sys_text_bounds : forall (s : SysSource) (a : Stmt), SysCodes s -> SysParseText s a -> SysBounds a (sysSize s)
+  by term fun (s : SysSource) (a : Stmt) (h : SysCodes s) (p : SysParseText s a) =>
+    sys_parse_source s a h p (SysBounds a (sysSize s)) (fun (t : SysTokens) (lex : SysLex (sysText s) sysNone t)
+      (parsed : SysParse t a sysNil) => sys_bounds_mono a (sysLen t) (sysSize s) (sys_lex_length s t h lex)
+        (sys_complete_bounds t a (sys_lex_stream (sysText s) sysNone t lex) parsed))
+theorem sys_bound_inst : forall (a : Stmt) (n : Count), SysBounds a n -> LeN (sysInst a) n
+  by term fun (a : Stmt) (n : Count) (b : SysBounds a n) => b (LeN (sysInst a) n)
+    (fun (w : LeN (sysWork a) n) => both_left (LeN (sysInst a) n) (LeN (sysSer a) (sysFive n)))
+theorem sys_image_length : forall (s : SysSource) (a : Stmt), SysCodes s -> SysParseText s a ->
+    LeN (wordLen (assemble (compileStmt a))) (timesI (sysSize s) w4)
+  by term fun (s : SysSource) (a : Stmt) (h : SysCodes s) (p : SysParseText s a) =>
+    sys_bound_inst a (sysSize s) (sys_text_bounds s a h p)
+      (fun (n : Count) => LeN (imageLen (compileStmt a)) (timesI n w4))
+      (nat_le_refl (imageLen (compileStmt a)))
+      (fun (n : Count) => sys_keep_four (imageLen (compileStmt a)) (timesI n w4))
