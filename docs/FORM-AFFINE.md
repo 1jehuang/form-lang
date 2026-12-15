@@ -1,5 +1,16 @@
 # Native affine proof boundary
 
+`FormLang/ModAffineFrame.form` proves the **modulo 2^64** contract by
+term. `ma_sound` covers LI/ADD programs and literal/input sums, and
+`ma_accepted` adds the structured frame and length checks. Passing the
+origin and all 27 unit comparisons implies that on every generated bank
+both simulated word reads have the **same unique bounded result**.
+Every exact output read is also congruent to the unbounded RHS. Neither
+the probes nor any other execution have a sum-fit precondition.
+Conversely, `ma_complete` constructs passing comparisons from common
+unique results on all banks. These are theorems about the relations
+below, not about a parser, executable exit code or hardware.
+
 `FormLang/AffineFrame.form` proves two implications by term, without
 invoking `by affine` or importing a Lean result:
 
@@ -54,6 +65,39 @@ new primitive, axiom, or induction over arbitrary Church encodings is used.
   assumption is made about these comparisons. Data expressions contain
   addition only. The executable's loop decrements require nonzero guards.
 
+## Wrapping on either side
+
+* `ModAffine.MaEq m a b` witnesses generated `p,q` with
+  `p*m + a = q*m + b`. `ma_pair` shuffles the sums, `ma_cancel`
+  moves the common prefix past the multiples and cancels it, and
+  `ma_trans` adds two agreements and cancels their shared middle.
+  `ma_closed` aligns potentially **unequal** natural intercepts before
+  cancellation. `ma_basis` reuses `af_span` on arbitrary generated
+  coordinates. There is no reduction or induction bound on totals.
+* `ModAffineWord` imports `IsaQuotient` and `AffineClient`. `ma_small`
+  applies `divrem_unique` at the common translated total, so congruent
+  bounded representatives coincide. `ma_reduce` gets a quotient and
+  remainder from `divrem_exists` and a unique `modW` result from
+  `mod_result`. `MaRep` includes existence, uniqueness, range and
+  congruence. `ma_sum` proves that reducing the sum of two already
+  reduced words represents the unbounded sum. No modular oracle is used.
+* `ModAffineExec.MaInv` pairs `execB` with a second state initialized
+  by reducing the generated input coordinates. LI writes its legal
+  literal unchanged. `maAddI` reads both old registers, adds and reduces,
+  then uses the same `setReg` update. `ma_addI` imposes no distinctness
+  conditions. Memory remains unused. `ModAffineGrammar` indexes both
+  runs by the same records. The RHS reduces zero, each initial read or
+  literal, and each partial sum. `ma_cover_code` and `ma_cover_terms`
+  supply such runs for **every** original `AfCode` and `AfTerms`
+  derivation without requiring their fit histories to hold.
+* `ModAffineFrame.MaTest` reads the reduced RHS and requires both
+  saturating differences against the reduced program read to be zero.
+  `ma_sample` uses `af_test` to recover equality and hence congruence.
+  `ma_verify` applies `ma_basis` and returns `MaCorrect`. `MaAccepted`
+  requires `PowTwo sys64 m` and preserves `afFrame`, `AfLimit`, register,
+  literal and length restrictions. The modular result alone does not
+  imply exact equality. The original exact theorems above are unchanged.
+
 ## Controls
 
 Run `for f in FormLang/Affine*.form; do ./form --check "$f" || exit 1; done`.
@@ -101,11 +145,41 @@ The last two are counterexamples to importing a bare executable verdict
 as exact equality. Passing probes also cannot establish fit on arbitrary
 inputs: `P 26 26 26` doubles `2^63` to `2^64`. For an exact interpretation
 of an actual word execution, require word inputs and the program and
-RHS range histories at that input too. No modular theorem is claimed.
+RHS range histories at that input too.
+
+### Modular controls
+
+Run `for f in FormLang/ModAffine*.form; do ./form --check "$f" || exit 1; done`.
+All seven endpoints checked on the checkout host with SHA-256
+`a626f37fe997c88a38aeeffb0d1de57549a7da412de7866d79600c03b353417c`.
+
+* `ModAffineClient.ma_exists` uses `sys_threshold` (supply `sys_nat15`
+  for its symbolic induction) to construct `MaBoundary m b`: the actual
+  power, legal MAX and one, and `MAX+1 = m` as naturals. `ma_program`,
+  `ma_clear`, `ma_term` and `ma_rhs` construct the encoded runs for the
+  last two rows above. `ma_examples` proves **both** sets of passing
+  probes from this arithmetic boundary. The positive clients use
+  `af_points`, not an assumption that probes pass. They do not parse
+  decimal text or construct byte-length certificates.
+* `ModAffineReject.ma_mutation` proves that adding one more copy of any
+  legal input to an affine function cannot pass: its unit would force
+  zero congruent to one, even with an arbitrarily large common prefix.
+  It uses `AfLiteral w1`, provided by `ma_lit1` at the same threshold.
+
+Observed separately with the same host and two-line `--check` format as
+above, using `theorem claim : out26 = <RHS> by affine`. Each positive
+returned 0 (`checked claim by affine`), each mutation 1 (`theorem claim failed`).
+
+| Program | Passing RHS | Failing RHS |
+|---|---|---|
+| `S L 26 MAX S L 0 1 P 26 26 0` | `0` | `in26` |
+| `L 26 0` | `MAX + 1` | `MAX + 1 + in26` |
+| `P 26 26 26` | `MAX + 1 + in26 + in26` | `MAX + 1 + in26` |
+| `S L 0 MAX P 26 26 0` | `MAX + in26` | `MAX + in26 + in26` |
 
 ## Still outside the proof
 
-`AfAccepted` is not a parser or a theorem deriving its premises from an
+Neither `AfAccepted` nor `MaAccepted` derives its premises from an
 exit status. `bootstrap/affine_source.form` must recognize the stripped
 ASCII declaration, token boundaries, decimal digit limits (20 literal,
 two register, counting leading zeros), name and keyword rules, NUL,
@@ -119,6 +193,6 @@ Point 27 writes ones at scratch words 127 and 227, outside the two
 27-word banks starting at 100 and 200. Only the register bound lets it
 stand for zero. Actual pointer arithmetic, termination, the mapping from
 these executions to the `AfChecks` witnesses, and ISA/RV64 correspondence
-are not proved here. In particular no current parser limit excludes a
-sample addition overflow. These files change neither the runtime checker
-nor the audit or release policy.
+are not proved here. The modular simulation models reduction after each
+addition, not the host's implementation of that operation. These files
+change neither the runtime checker nor the audit or release policy.
