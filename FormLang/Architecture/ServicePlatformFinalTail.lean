@@ -46,7 +46,7 @@ theorem finish (d : Gate ram zr a u s m gf e)
   rw [line, Receipt.width, Nat.zero_add, Nat.zero_add] at cost
   obtain ⟨y,z,ret⟩ := ServicePlatformFinalReset.retire d.safe d.mem d.sample r
   exact ⟨t,n,y,z,r,line,cursor,cost,bytes,reads,ret,
-    ServicePlatformRoute.route d.sample d.text d.serial r⟩
+    ServicePlatformRoute.route d.sample d.text d.serial d.setup r⟩
 
 theorem Done.exact (o : Done p zr a s e t n y z) {reads : Nat} (offset : reads = p.a.t.reads) (j : Nat) :
     ServicePlatformExitTail.runAt true (fun i => lsr (reads+i)) s e j =

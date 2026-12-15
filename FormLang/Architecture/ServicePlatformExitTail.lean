@@ -25,7 +25,7 @@ def row (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) := rowAt false lsr s
 
 def runAt (i : Bool) (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) : Option (S × XSt) := do
   let t ← rowAt i lsr s a n
-  let u ← ServicePlatformExitReplay.runAt i t
+  let u ← ServicePlatformExitReplay.linked i a.ram t
   return (t,u)
 
 def run (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) := runAt false lsr s a n
@@ -55,13 +55,14 @@ theorem finish (d : Delivered ram x v u s m gf a)
   rw [line, Receipt.width, Nat.zero_add, Nat.zero_add] at cost
   obtain ⟨y,z,ret⟩ := ServicePlatformExitReset.retire d.fits d.safe d.slot d.mem d.sample r
   exact ⟨t,n,y,z,r,line,cursor,cost,bytes,reads,ret,
-    ServicePlatformRoute.route d.sample d.text d.serial r⟩
+    ServicePlatformRoute.route d.sample d.text d.serial d.setup r⟩
 
 theorem exact_at (i : Bool)
     (r : Report lsr B a.ram (ServicePlatformExitWarm.irqAt i (a.kernel s)) t n i)
     (g : ServicePlatformRoute.Routed lsr a.ram (ServicePlatformExitWarm.irqAt i (a.kernel s)) t n i)
     (replay : ServicePlatformExitReplay.runAt i t = some y) (j : Nat) :
     runAt i lsr s a j = if j = n then some (t,y) else none := by
+  have linked := (ServicePlatformExitReplay.linked_eq i g.reset).trans replay
   have actual := ServicePlatformExitFuel.exact_run.mpr ⟨g.run,r.pc⟩
   have step : rowAt i lsr s a j = attempt lsr a.ram j
       (ServicePlatformRoute.row i (ServicePlatformExitWarm.irqAt i (a.kernel s))) := by
@@ -70,7 +71,7 @@ theorem exact_at (i : Bool)
   split
   · next eq =>
     simp only [eq,actual,Option.bind_eq_bind,Option.bind_some,
-      replay,pure]
+      linked,pure]
   · next ne =>
     cases h : attempt lsr a.ram j (ServicePlatformRoute.row i (ServicePlatformExitWarm.irqAt i (a.kernel s))) with
     | none => rfl

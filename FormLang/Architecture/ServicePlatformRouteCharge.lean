@@ -18,7 +18,7 @@ variable {initial ram : Bytes} {x : XSt} {lsr gf : Nat → Nat} {scratch : St}
 
 private theorem move {m x t j a} (r : Routed lsr m x t j a) {other : Nat → Nat}
     (same : ∀ q, q < t.reads → other q = lsr q) : Routed other m x t j a :=
-  ⟨r.front,r.path,r.entered,ServicePlatformSerialRow.transfer r.run same⟩
+  ⟨r.front,r.path,r.entered,ServicePlatformSerialRow.transfer r.run same,r.reset⟩
 
 /-- One result, two guard traces and the DONE trace. The second serial run starts
     where the first actually stopped reading, even if all future polls stall. -/
@@ -65,6 +65,19 @@ theorem charged (h : ServicePlatform.Handoff initial ram) (launch : ServicePlatf
   unfold throughCall
   omega
 
+/-- Add both return classifiers and nested CALL setups. The reset bodies
+    and their RETs are already in the original subtotal. -/
+def throughSetup (k n l i : Nat) := throughCall k n l i + 2*15
+
+theorem setup (h : ServicePlatform.Handoff initial ram) (launch : ServicePlatformLaunch.Run ram b regs x k)
+    (ok : run ram scratch gf lsr s last t f n g l i = some (u,rs)) :
+    throughSetup k n l i = k + 24568 + 3*u.reads ∧
+    k + 24925 ≤ throughSetup k n l i ∧ throughSetup k n l i ≤ 25397 + 3*u.reads := by
+  have p := charged h launch ok
+  unfold throughSetup
+  omega
+
+#print axioms setup
 #print axioms charged
 #print axioms paths
 #print axioms price

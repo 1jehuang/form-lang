@@ -3,6 +3,7 @@ import FormLang.Architecture.ServicePlatformRouteVector
 import FormLang.Architecture.ServicePlatformRouteFlags
 import FormLang.Architecture.ServicePlatformRouteLink
 import FormLang.Architecture.ServicePlatformFront
+import FormLang.Architecture.ServicePlatformReset
 
 /-! Join the live CALL operands to the row without seeding its pointer or
     restoring pre-guard flags. Both paths end at the original row return. -/
@@ -24,6 +25,7 @@ structure Routed (lsr : Nat → Nat) (m : Bytes) (x : XSt) (t : S) (n : Nat) (i 
   path : Path m (called x) (row i x) 11
   entered : ServicePlatformRouteStep.handler m x = some (row i x)
   run : BootSerialReturn.Run lsr (ServicePlatformExitSerial.code m) (row i x) t n
+  reset : ServicePlatformResetStep.Path m t (ServicePlatformReset.target t) 15
 
 private theorem sameFlags (v : S) (n : Nat) :
     flags (ServicePlatformFrontRax.set (flags v false false) n) false false =
@@ -49,12 +51,14 @@ private theorem guardPath (txt : ServicePlatformYieldText.Text m)
 theorem route (h : ServicePlatformExitSample.Sample x i)
     (txt : ServicePlatformYieldText.Text m)
     (link : ServicePlatformExitSerial.code m = BootSerialReturn.code staged)
+    (code : ServiceLoader.block m 0x10050b 22 = BootSerialAccess.span staged 0x150b 22)
     (r : Report lsr B m x t n i) : Routed lsr m x t n i := by
   have g := guardPath txt h
   have f := ServicePlatformFront.path txt h.incoming (.inl h.vector)
   have entry := ServicePlatformFrontStep.entered f rfl
   have first := ServicePlatformRouteFlags.run link rfl r.run r.pc false false
-  refine ⟨f,g,?_,ServicePlatformFrontRax.run link rfl first r.pc _⟩
+  refine ⟨f,g,?_,ServicePlatformFrontRax.run link rfl first r.pc _,
+    ServicePlatformReset.path h txt code r⟩
   rw [ServicePlatformRouteStep.handler,entry]
   simp only [Option.bind_eq_bind,Option.bind_some]
   exact ServicePlatformRouteStep.guarded g rfl

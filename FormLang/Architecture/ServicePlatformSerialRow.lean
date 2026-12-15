@@ -32,7 +32,7 @@ theorem transfer {c lsr s t n} (p : BootSerialReturn.Run lsr c s t n) {other : N
 private theorem expose {i lsr x a n t z} (ok : runAt i lsr x a n = some (t,z)) :
     ∃ w : S, w.reads = 0 ∧
     (∀ oracle j, rowAt i oracle x a j = attempt oracle a.ram j w) ∧
-    attempt lsr a.ram n w = some t ∧ ServicePlatformExitReplay.runAt i t = some z := by
+    attempt lsr a.ram n w = some t ∧ ServicePlatformExitReplay.linked i a.ram t = some z := by
   simp only [runAt, rowAt, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.some.injEq, Prod.mk.injEq] at ok
   obtain ⟨u,⟨w,routed,h⟩,v,r,rfl,rfl⟩ := ok
