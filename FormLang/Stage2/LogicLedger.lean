@@ -430,4 +430,103 @@ theorem module_sound (ok : checkModule jobs = true) (M : Interpretation ι) (d :
     ∀ j ∈ jobs, denotes M d j.claim :=
   checkFrom_sound (earlier := []) (by simp [EarlierValid]) ok
 
+/-! ## Two real jobs from `FormLang/Ledger.form`
+
+The reference packer `scripts/form_logic.py` supplies these word fixtures.
+X, Y and P have source IDs 0, 1 and 2. Private unit/head have certificate
+IDs 0 and 1. The first occurrences of XY, X and Y have IDs 2, 3 and 4.
+-/
+namespace Regression
+
+def decompose : Job where
+  name := 10
+  claim := .imp (.ledger [0,1]) (.conj (.ledger [0]) (.ledger [1]))
+  inductOn := some 0
+  frame :=
+    [16,524383, 1,0,0, 0,0,0, 1,0,0, 0,0,0, 2,2,0, 2,1,0, 0,0,0, 0,0,0,
+     4,2,0, 5,1,4, 4,5,0, 1,0,0, 1,0,0, 2,3,0, 2,6,0, 2,7,0,
+     0,0,0, 0,0,0, 0,0,0, 2,524341,524344, 1,524338,524347,
+     0,0,0, 1,524353,524353, 2,524356,524344, 1,524344,524359,
+     0,0,0, 2,524365,524338, 2,524365,524341, 2,524371,524344,
+     1,524368,524374, 1,524350,524377, 2,524362,524380]
+  certificate :=
+    let u := Formula.atom 0
+    let h := Formula.atom 1
+    let xy := Formula.atom 2
+    let x := Formula.atom 3
+    let y := Formula.atom 4
+    let original := Formula.imp xy (.conj x y)
+    let nil := Formula.imp y (.conj (.imp u u) y)
+    let cons := Formula.imp (.conj h xy) (.conj (.conj h x) y)
+    [(524338,xy), (524341,x), (524344,y), (524347,.conj x y), (524350,original),
+     (524353,u), (524356,.imp u u), (524359,.conj (.imp u u) y), (524362,nil),
+     (524365,h), (524368,.conj h xy), (524371,.conj h x), (524374,.conj (.conj h x) y),
+     (524377,cons), (524380,.imp original cons), (524383,.conj nil (.imp original cons))]
+
+def weaken : Job where
+  name := 11
+  claim := .imp (.imp (.ledger [0]) (.name 2)) (.imp (.ledger [0,1]) (.name 2))
+  uses := [10]
+  frame :=
+    [7,524338, 0,0,0, 0,0,0, 0,0,0, 5,1,3, 4,4,0, 3,2,0, 2,5,0,
+     0,0,0, 0,0,0, 0,0,0, 2,524314,524317, 1,524311,524320,
+     0,0,0, 1,524314,524326, 1,524311,524326, 1,524329,524332, 1,524323,524335]
+  certificate :=
+    let xy := Formula.atom 2
+    let x := Formula.atom 3
+    let y := Formula.atom 4
+    let p := Formula.atom 6
+    let premise := Formula.imp xy (.conj x y)
+    let goal := Formula.imp (.imp x p) (.imp xy p)
+    [(524311,xy), (524314,x), (524317,y), (524320,.conj x y), (524323,premise),
+     (524326,p), (524329,.imp x p), (524332,.imp xy p), (524335,goal),
+     (524338,.imp premise goal)]
+
+theorem decompose_checked : decompose.check [] = true := by decide +kernel
+
+theorem weaken_checked : weaken.check [(decompose.name, decompose.claim)] = true := by decide +kernel
+
+theorem jobs_checked : checkModule [decompose, weaken] = true := by
+  simp only [checkModule, checkFrom, decompose_checked, weaken_checked, Bool.and_self]
+
+/-- The induction job directly proves one direction of the append law. -/
+theorem checked_decompose (X Y : Ledger) : (X ++ Y).Holds → X.Holds ∧ Y.Holds := by
+  have h := module_sound jobs_checked (ι := Empty) ⟨fun _ => False, fun _ _ => False⟩
+    (fun n => if n = 0 then X else Y) decompose (by simp)
+  simpa [denotes, decompose, Expr.eval, holds] using h
+
+/-- Consequence of those checked jobs for actual `FormLang.Ledger` values. -/
+theorem checked_weaken (X Y : Ledger) (P : Prop) :
+    (X.Holds → P) → (X ++ Y).Holds → P := by
+  have h := module_sound jobs_checked (ι := Empty) ⟨fun _ => P, fun _ _ => False⟩
+    (fun n => if n = 0 then X else Y) weaken (by simp)
+  simpa [denotes, weaken, Expr.eval, holds] using h
+
+/-- Absent, repeated or non-leading X is rejected, even below a binder. -/
+theorem induction_guards :
+    admissible 0 (.ledger [1]) = false ∧ admissible 0 (.ledger [1,0]) = false ∧
+    admissible 0 (.extra (.ledger [0,0])) = false ∧
+    admissible 0 (.extra (.ledger [0,1,1])) = true := by decide
+
+/-- No proof of `Head -> Holds[X]` by induction can exploit a user name
+that happens to have the same numeric ID as the private cons head. -/
+theorem no_head_alias (w : Frame) (c : Certificate) :
+    verify w c (obligations 0 (.imp (.name 1) (.ledger [0]))) = false := by
+  cases ok : verify w c (obligations 0 (.imp (.name 1) (.ledger [0]))) with
+  | false => rfl
+  | true =>
+    have h := induction_sound (ι := Empty) (by decide) ok
+      ⟨fun _ => True, fun _ _ => False⟩ (fun _ => [⟨"bad", False⟩])
+    have bad : False := h True.intro ⟨"bad",False⟩ (by simp)
+    contradiction
+
+/-- Forward and self references, a broken dependency, a duplicate name,
+and combining imports with induction do not produce a checked proof. -/
+theorem import_guards :
+    checkModule [weaken, decompose] = false ∧ checkModule [{weaken with name := 10}] = false ∧
+    checkModule [{decompose with certificate := []}, weaken] = false ∧
+    Job.check [(10,decompose.claim)] {weaken with name := 10} = false ∧
+    Job.check [(11,weaken.claim)] {decompose with uses := [11]} = false := by decide
+
+end Regression
 end FormLang.Stage2.LogicLedger
