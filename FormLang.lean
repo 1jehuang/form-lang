@@ -110,6 +110,9 @@ import FormLang.Architecture.ServicePlatformPaidLog
 import FormLang.Architecture.ServicePlatformVoluntaryCut
 import FormLang.Architecture.ServicePlatformSwitchChain
 import FormLang.Architecture.ServicePlatformSwitchLive
+import FormLang.Architecture.ServicePlatformBoot
+import FormLang.Architecture.ServicePlatformBootReady
+import FormLang.Architecture.ServicePlatformBootStable
 import FormLang.Architecture.ServicePlatformRouteReject
 import FormLang.Architecture.ServicePlatformTerminalDma
 import FormLang.Architecture.ServicePlatformSerialNoStale
