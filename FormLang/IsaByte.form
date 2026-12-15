@@ -1,0 +1,57 @@
+import IsaQuotient
+import IsaSub
+
+# Thread positivity as well as naturality through the two powers. No
+# word size bound is assumed and no byte at the high end is silently lost.
+def PositiveW : Word -> Prop := fun (v : Word) =>
+  forall (Z : Prop), (forall (n : Count), IsCount n -> LtN zeroN n -> ResultW v n -> Z) -> Z
+theorem byte_power_pos : forall (k : Count), IsCount k -> PositiveW (bytePower k)
+  by term fun (k : Count) (hk : IsCount k) (Z : Prop)
+    (f : forall (n : Count), IsCount n -> LtN zeroN n -> ResultW (bytePower k) n -> Z) =>
+    f (scaleI k) (scale_count k hk) (scale_pos k hk) (scale_result k hk)
+theorem natural_bind_pos : forall (v : Word) (f : Count -> Word), PositiveW v ->
+    (forall (a : Count), IsCount a -> LtN zeroN a -> NaturalW (f a)) -> NaturalW (bindW v f)
+  by term fun (v : Word) (f : Count -> Word) (h : PositiveW v)
+    (g : forall (a : Count), IsCount a -> LtN zeroN a -> NaturalW (f a)) (Z : Prop)
+    (k : forall (b : Count), IsCount b -> ResultW (bindW v f) b -> Z) =>
+    h Z (fun (a : Count) (ha : IsCount a) (pos : LtN zeroN a) (x : ResultW v a) =>
+      g a ha pos Z (fun (b : Count) (hb : IsCount b) (y : ResultW (f a) b) => k b hb (result_bind v f a b x y)))
+theorem natural_get : forall (w : Count) (o : Count) (k : Count), IsCount w -> IsCount o -> IsCount k ->
+    NaturalW (getB w o k)
+  by term fun (w : Count) (o : Count) (k : Count) (hw : IsCount w) (ho : IsCount o) (hk : IsCount k) =>
+    natural_bind_pos (bytePower o) (fun (a : Count) => bindW (bytePower k) (fun (b : Count) =>
+      bindW (divW w a) (fun (t : Count) => modW t b))) (byte_power_pos o ho)
+      (fun (a : Count) (ha : IsCount a) (pa : LtN zeroN a) =>
+        natural_bind_pos (bytePower k) (fun (b : Count) => bindW (divW w a) (fun (t : Count) => modW t b))
+          (byte_power_pos k hk) (fun (b : Count) (hb : IsCount b) (pb : LtN zeroN b) =>
+            natural_bind (divW w a) (fun (t : Count) => modW t b) (natural_div w a hw ha pa)
+              (fun (t : Count) (ht : IsCount t) => natural_mod t b ht hb pb)))
+
+# The masked value is truncated before multiplying by the offset scale.
+# Saturating subtraction and addition then reproduce putB's exact graph.
+def replaceBytesI : Count -> Count -> Count -> Count -> Count -> Word :=
+  fun (w : Count) (v : Count) (scale : Count) (size : Count) (old : Count) =>
+    bindW (subW w (timesI old scale)) (fun (rest : Count) =>
+      bindW (modW v size) (fun (lo : Count) => EqN (addN rest (timesI lo scale))))
+theorem natural_replace : forall (w : Count) (v : Count) (a : Count) (b : Count) (d : Count),
+    IsCount w -> IsCount v -> IsCount a -> IsCount b -> LtN zeroN b -> IsCount d ->
+    NaturalW (replaceBytesI w v a b d)
+  by term fun (w : Count) (v : Count) (a : Count) (b : Count) (d : Count) (hw : IsCount w) (hv : IsCount v)
+    (ha : IsCount a) (hb : IsCount b) (pb : LtN zeroN b) (hd : IsCount d) =>
+    natural_bind (subW w (timesI d a))
+      (fun (r : Count) => bindW (modW v b) (fun (l : Count) => EqN (addN r (timesI l a))))
+      (natural_sub w (timesI d a) hw (is_times d a hd ha)) (fun (r : Count) (hr : IsCount r) =>
+        natural_bind (modW v b) (fun (l : Count) => EqN (addN r (timesI l a))) (natural_mod v b hv hb pb)
+          (fun (l : Count) (hl : IsCount l) =>
+            natural_single (addN r (timesI l a)) (is_add r (timesI l a) hr (is_times l a hl ha))))
+theorem natural_put : forall (w : Count) (o : Count) (k : Count) (v : Count),
+    IsCount w -> IsCount o -> IsCount k -> IsCount v -> NaturalW (putB w o k v)
+  by term fun (w : Count) (o : Count) (k : Count) (v : Count)
+    (hw : IsCount w) (ho : IsCount o) (hk : IsCount k) (hv : IsCount v) =>
+    natural_bind_pos (bytePower o) (fun (a : Count) => bindW (bytePower k) (fun (b : Count) =>
+      bindW (getB w o k) (replaceBytesI w v a b))) (byte_power_pos o ho)
+      (fun (a : Count) (ha : IsCount a) (pa : LtN zeroN a) =>
+        natural_bind_pos (bytePower k) (fun (b : Count) => bindW (getB w o k) (replaceBytesI w v a b))
+          (byte_power_pos k hk) (fun (b : Count) (hb : IsCount b) (pb : LtN zeroN b) =>
+            natural_bind (getB w o k) (replaceBytesI w v a b) (natural_get w o k hw ho hk)
+              (fun (d : Count) => natural_replace w v a b d hw hv ha hb pb)))

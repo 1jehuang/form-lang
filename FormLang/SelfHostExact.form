@@ -1,0 +1,31 @@
+import CompilerBinaryDet
+import SelfHostCost
+
+# Binary optimality is a property of the output memory as fetched, not of
+# a hypothetical source-level interpreter. Competitors are all packed ISA
+# programs meeting the same total specification.
+def BinaryOptimal : SpecI -> Regs -> Count -> Code -> Prop :=
+  fun (post : SpecI) (m : Regs) (base : Count) (d : Code) =>
+    Both (MeetsI post (BinaryRun m base d)) (MBest post (BinaryRun m base d))
+theorem binary_optimal : forall (post : SpecI) (d : Code) (m : Regs) (base : Count),
+    Packed d -> At m base (assemble d) -> MOptimal post d -> BinaryOptimal post m base d
+  by term fun (post : SpecI) (d : Code) (m : Regs) (base : Count) (wd : Packed d)
+    (out : At m base (assemble d)) (opt : MOptimal post d) => opt (BinaryOptimal post m base d)
+      (fun (meet : MMeets post d) (best : MBest post (MRun d)) =>
+        both_intro (MeetsI post (BinaryRun m base d)) (MBest post (BinaryRun m base d))
+          (fun (s : MSt) (Z : Prop) (k : forall (t : MSt) (x : Vec), BinaryRun m base d s t x -> post s t -> Z) =>
+            meet s Z (fun (t : MSt) (x : Vec) (h : MRun d s t x) => k t x (machine_to_binary d m base wd out s t x h)))
+          (fun (c : Code) (wc : Packed c) (rival : MMeets post c) (s : MSt) (t : MSt) (u : MSt) (x : Vec) (y : Vec)
+            (h : BinaryRun m base d s t x) => best c wc rival s t u x y (binary_to_machine d m base wd out s t x h)))
+theorem self_hosted_binary_optimal : forall (src : Count) (dst : Count) (p : Stmt), CompilerSpec src dst p ->
+    forall (post : SpecI) (a : Stmt), WireStmt a -> SOptimal post a -> forall (s : MSt), InputAt src a s ->
+    forall (Z : Prop), (forall (t : MSt) (x : Vec), Eval p s t x -> OutputAt dst a t ->
+      BinaryOptimal post (mem t) dst (compileStmt a) -> Z) -> Z
+  by term fun (src : Count) (dst : Count) (p : Stmt) (hp : CompilerSpec src dst p)
+    (post : SpecI) (a : Stmt) (wa : WireStmt a) (opt : SOptimal post a) (s : MSt) (hin : InputAt src a s)
+    (Z : Prop) (k : forall (t : MSt) (x : Vec), Eval p s t x -> OutputAt dst a t ->
+      BinaryOptimal post (mem t) dst (compileStmt a) -> Z) =>
+    self_hosted_optimal src dst p hp post a wa opt s hin Z
+      (fun (build : Build dst p a s) (best : MOptimal post (compileStmt a)) =>
+        build Z (fun (t : MSt) (x : Vec) (e : Eval p s t x) (out : OutputAt dst a t) =>
+          k t x e out (binary_optimal post (compileStmt a) (mem t) dst (compile_wire a wa) out best)))
