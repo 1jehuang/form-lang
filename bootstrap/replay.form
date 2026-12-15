@@ -1,0 +1,203 @@
+# Interpret the bootstrap subset of Form ISA, not arbitrary Form programs.
+# At 524288: mode (1 pinned text, 2 serialized), instruction count, input
+# word count n, four words per instruction, then the input. Text has one
+# byte per word and an extra NUL. The transport supplies the exact spans.
+# At 524285: (steps, 0, output words) or (faulting pc, error, 0).
+registers mode count n src serialEnd limit out pc steps p op a b c addr x y
+
+[524285] = 0
+[524286] = 1
+[524287] = 0
+mode = [524288]
+count = [524289]
+n = [524290]
+if count == 0 goto halt
+if count > 4096 goto halt
+if n == 0 goto halt
+if n > 16384 goto halt
+p = count + count
+src = 524291 + p + p
+out = 2097152
+p = n + n
+limit = out + p + p
+serialEnd = 1048576 + n
+if mode == 2 goto init
+if mode != 1 goto halt
+if [src + n] != 0 goto halt
+# Text mode also needs at most five serialization words per input byte.
+serialEnd = serialEnd + p + p
+p = 1048576
+clear_serial:
+[p] = 0
+p = p + 1
+if p < serialEnd goto clear_serial
+
+# Neither guest registers nor the copy and work stack depend on prior RAM.
+# All three initialization loops have fixed bounds independent of ISA fuel.
+init:
+[2097151] = 0
+p = 6000
+clear_regs:
+[p] = 0
+p = p + 1
+if p < 6027 goto clear_regs
+p = 3145728
+clear_stack:
+[p] = 0
+p = p + 1
+if p < 3407872 goto clear_stack
+pc = 0
+steps = 0
+
+# pc is an instruction index. Only advance and checked jumps can change it.
+# As in the reference loop, observing termination also requires fuel.
+fetch:
+if steps >= 5000000 goto exhausted
+if pc == count goto finish
+steps = steps + 1
+p = pc + pc
+p = 524291 + p + p
+op = [p]
+a = [p + 1]
+b = [p + 2]
+c = [p + 3]
+if op == 7 goto jump
+if op == 6 goto branch
+if op > 4 goto unsupported
+if a > 26 goto operand
+a = 6000 + a
+if op == 0 goto literal
+if b > 26 goto operand
+b = [6000 + b]
+if op <= 2 goto arithmetic
+if c != 0 goto operand
+addr = b
+if op == 3 goto memory
+addr = [a]
+
+# R and T. The input is immutable and relocated into the frame, never
+# aliased with the status or code. Only the bounded serializer, output
+# cursor, append-only image and 256K-word compiler workspace are writable.
+memory:
+if addr >= 3145728 goto stack
+if addr >= 2097151 goto output
+if addr >= 1048576 goto serial
+if mode != 1 goto bad_address
+if op != 3 goto bad_address
+if addr < 524288 goto bad_address
+if addr > 524288 + n goto bad_address
+addr = addr - 524288 + src
+goto read
+serial:
+if addr >= serialEnd goto bad_address
+if mode == 1 goto access
+if op != 3 goto bad_address
+addr = addr - 1048576 + src
+goto read
+stack:
+if addr >= 3407872 goto bad_address
+access:
+if op == 4 goto write
+read:
+[a] = [addr]
+goto advance
+output:
+if op != 4 goto bad_address
+if addr != 2097151 goto append
+if mode != 1 goto bad_address
+goto write
+append:
+if addr != out goto bad_address
+if addr >= limit goto bad_address
+out = out + 1
+write:
+[addr] = b
+goto advance
+
+# L accepts a full word. P must agree with natural addition without wrap.
+# M is native saturating subtraction, including when the operands alias.
+literal:
+if c != 0 goto operand
+[a] = b
+goto advance
+arithmetic:
+if c > 26 goto operand
+c = [6000 + c]
+if op == 2 goto subtract
+if b > 18446744073709551615 - c goto overflow
+[a] = b + c
+goto advance
+subtract:
+[a] = b - c
+advance:
+pc = pc + 1
+goto fetch
+
+# Conditional and unconditional relative jumps share (sign, magnitude).
+# Check before arithmetic so a bad target cannot saturate or wrap to a pc.
+branch:
+if a > 26 goto operand
+x = [6000 + a]
+a = b
+b = c
+goto target
+jump:
+if c != 0 goto operand
+x = 0
+target:
+if a > 1 goto operand
+if a == 1 goto backward
+if b > count - pc goto bad_pc
+if x != 0 goto advance
+pc = pc + b
+goto fetch
+backward:
+if b == 0 goto operand
+if b > pc goto bad_pc
+if x != 0 goto advance
+pc = pc - b
+goto fetch
+
+# Exactly the initialized prefix must be reported, including for an empty
+# result. Check four-word alignment before publishing even one instruction.
+finish:
+y = [6009]
+if mode == 2 goto cursor
+y = [2097151]
+cursor:
+if y != out goto bad_cursor
+p = 2097152
+align:
+if p == out goto publish
+if p > out goto bad_cursor
+p = p + 4
+goto align
+publish:
+[524285] = steps
+[524286] = 0
+[524287] = out - 2097152
+goto halt
+
+unsupported:
+[524286] = 2
+goto reject
+operand:
+[524286] = 3
+goto reject
+bad_pc:
+[524286] = 4
+goto reject
+bad_address:
+[524286] = 5
+goto reject
+overflow:
+[524286] = 6
+goto reject
+exhausted:
+[524286] = 7
+goto reject
+bad_cursor:
+[524286] = 8
+reject:
+[524285] = pc
+halt:
