@@ -1,0 +1,99 @@
+import BackwardStmt
+
+# The test/body/jump layout is shared by ifz and whilenz. A zero test
+# skips to past the jump. A nonzero test reaches the jump with the body's
+# post-state and a strictly shorter trace, even if the body was empty.
+def Arrived : Fetch -> Count -> Count -> Stmt -> MSt -> Count -> MSt -> Vec -> Prop :=
+  fun (F : Fetch) (n : Count) (p : Count) (a : Stmt) (s : MSt) (e : Count) (t : MSt) (c : Vec) =>
+    forall (P : Vec -> Prop), (forall (u : MSt) (x : Vec) (m : Count) (y : Vec),
+      Eval a s u x -> LtN m n -> StepsN F m (addN p (over (compileStmt a))) u e t y ->
+        P (addV brC (addV x y))) -> P c
+theorem arrive : forall (r : Count) (a : Stmt) (i : Instr), Decomposes a ->
+    forall (F : Fetch), Unique F -> forall (p : Count) (e : Count), IsCount p ->
+    CodeAt (Zone F e) p (arm r (compileStmt a) i) -> forall (t : MSt) (n : Count) (s : MSt) (c : Vec),
+    StepsN F n (pc p) s e t c -> forall (Z : Prop),
+    (ZeroReg r s -> Remains F n e t c (addN p (past (compileStmt a))) s brC -> Z) ->
+    (NZReg r s -> Arrived F n p a s e t c -> Zone F e (addN p (over (compileStmt a))) i -> Z) -> Z
+  by term fun (r : Count) (a : Stmt) (i : Instr) (ha : Decomposes a) (F : Fetch) (uf : Unique F)
+    (p : Count) (e : Count) (hp : IsCount p) (at : CodeAt (Zone F e) p (arm r (compileStmt a) i))
+    (t : MSt) (n : Count) (s : MSt) (c : Vec) (h : StepsN F n (pc p) s e t c) (Z : Prop)
+    (yes : ZeroReg r s -> Remains F n e t c (addN p (past (compileStmt a))) s brC -> Z)
+    (no : NZReg r s -> Arrived F n p a s e t c -> Zone F e (addN p (over (compileStmt a))) i -> Z) =>
+    (fun (l : CodeAt (Zone F e) p (lead r (compileStmt a))) =>
+      peel_bz F uf n p s e t c r (past (compileStmt a)) hp
+        (codeAt_one (Zone F e) p (bz r (past (compileStmt a)))
+          (codeAt_left (Zone F e) p (oneI (bz r (past (compileStmt a)))) (compileStmt a) l)) h Z yes
+        (fun (g : NZReg r s) (rem : Remains F n e t c (addN p w1) s brC) => no g
+          (fun (P : Vec -> Prop) (j : forall (u : MSt) (x : Vec) (m : Count) (y : Vec), Eval a s u x ->
+            LtN m n -> StepsN F m (addN p (over (compileStmt a))) u e t y -> P (addV brC (addV x y))) =>
+            rem P (fun (m : Count) (y : Vec) (lt : LtN m n) (tail : StepsN F m (addN p w1) s e t y) =>
+              ha F uf (addN p w1) e (is_add p w1 hp (is_succ zeroN is_zero))
+                (codeAt_right (Zone F e) p (oneI (bz r (past (compileStmt a)))) (compileStmt a) l)
+                t m s y tail (fun (v : Vec) => P (addV brC v))
+                (fun (u : MSt) (x : Vec) (k : Count) (v : Vec) (ev : Eval a s u x) (le : LeN k m) =>
+                  j u x k v ev (nat_lt_of_le_of_lt k m n le lt))))
+          (codeAt_one (Zone F e) (addN p (over (compileStmt a))) i
+            (codeAt_right (Zone F e) p (lead r (compileStmt a)) (oneI i) at))))
+      (codeAt_left (Zone F e) p (lead r (compileStmt a)) (oneI i) at)
+
+# The zero arm starts at past b, the same offset as the end of whilenz r b.
+# Only the nonzero path executes the extra jump over the zero arm.
+theorem decompose_ifz : forall (r : Count) (a : Stmt) (b : Stmt), IsStmt a -> IsStmt b ->
+    Decomposes a -> Decomposes b -> Decomposes (ifz r a b)
+  by term fun (r : Count) (a : Stmt) (b : Stmt) (sa : IsStmt a) (sb : IsStmt b) (ha : Decomposes a)
+    (hb : Decomposes b) (F : Fetch) (uf : Unique F) (p : Count) (e : Count) (hp : IsCount p)
+    (at : CodeAt (Zone F e) p (compileStmt (ifz r a b))) (t : MSt) (n : Count) (s : MSt) (c : Vec)
+    (h : StepsN F n (pc p) s e t c) (P : Vec -> Prop)
+    (j : Pieces F n (Eval (ifz r a b)) (afterStmt p (ifz r a b)) s e t P) =>
+    arrive r b (jmp (over (compileStmt a))) hb F uf p e hp
+      (codeAt_left (Zone F e) p (arm r (compileStmt b) (jmp (over (compileStmt a)))) (compileStmt a) at)
+      t n s c h (P c)
+      (fun (hz : ZeroReg r s) (rem : Remains F n e t c (addN p (past (compileStmt b))) s brC) =>
+        rem P (fun (m : Count) (y : Vec) (lt : LtN m n) (tail : StepsN F m (addN p (past (compileStmt b))) s e t y) =>
+          ha F uf (addN p (past (compileStmt b))) e (after_count p (whilenz r b) hp (is_whilenz r b sb))
+            (codeAt_right (Zone F e) p (arm r (compileStmt b) (jmp (over (compileStmt a)))) (compileStmt a) at)
+            t m s y tail (fun (v : Vec) => P (addV brC v))
+            (fun (u : MSt) (x : Vec) (k : Count) (v : Vec) (ev : Eval a s u x) (le : LeN k m) =>
+              j u (addV brC x) k v (eval_ifz_z r a b s u x sb hz ev) (nat_le_trans k m n le (drop_lt m n lt)))))
+      (fun (hn : NZReg r s) (run : Arrived F n p b s e t c)
+        (f : Zone F e (addN p (over (compileStmt b))) (jmp (over (compileStmt a)))) =>
+        run P (fun (u : MSt) (x : Vec) (m : Count) (y : Vec) (ev : Eval b s u x) (l : LtN m n)
+          (tail : StepsN F m (addN p (over (compileStmt b))) u e t y) =>
+          stepsN_peel F uf m (addN p (over (compileStmt b))) u e t y (jmp (over (compileStmt a))) f tail
+            (addN p (over (compileStmt b))) zeroN (after_count (addN p w1) b (is_add p w1 hp (is_succ zeroN is_zero)) sb)
+            always_yes (nat_refl (addN p (over (compileStmt b)))) (fun (v : Vec) => P (addV (addV brC x) v))
+            (fun (k : Count) (v : Vec) (g : LtN k m) => j u (addV (addV brC x) brC) k v
+              (eval_ifz_nz r a b s u x sa hn ev) (nat_le_trans k m n (drop_lt k m g) (drop_lt m n l)))))
+
+# Peeling back (span a) returns to p with d < m < n machine steps left.
+# Reapply the induction hypothesis there, not to a fresh run from s.
+theorem decompose_loop : forall (r : Count) (a : Stmt), IsStmt a -> Decomposes a -> Decomposes (whilenz r a)
+  by term fun (r : Count) (a : Stmt) (sa : IsStmt a) (ha : Decomposes a)
+    (F : Fetch) (uf : Unique F) (p : Count) (e : Count) (hp : IsCount p)
+    (at : CodeAt (Zone F e) p (compileStmt (whilenz r a))) (t : MSt) (k : Count) (b : MSt) (w : Vec)
+    (g : StepsN F k (pc p) b e t w) =>
+    count_strong (DecompAt F p (whilenz r a) e t)
+      (fun (n : Count) (ih : EarlierN (DecompAt F p (whilenz r a) e t) n) (s : MSt) (c : Vec)
+        (h : StepsN F n (pc p) s e t c) (P : Vec -> Prop)
+        (j : Pieces F n (Eval (whilenz r a)) (afterStmt p (whilenz r a)) s e t P) =>
+        arrive r a (back (span (compileStmt a))) ha F uf p e hp at t n s c h (P c)
+          (fun (hz : ZeroReg r s) (rem : Remains F n e t c (addN p (past (compileStmt a))) s brC) =>
+            rem P (fun (m : Count) (y : Vec) (l : LtN m n) => j s brC m y (eval_w_z r a s sa hz) (drop_lt m n l)))
+          (fun (hn : NZReg r s) (run : Arrived F n p a s e t c)
+            (f : Zone F e (addN p (over (compileStmt a))) (back (span (compileStmt a)))) =>
+            run P (fun (u : MSt) (x : Vec) (m : Count) (y : Vec) (ev : Eval a s u x) (l : LtN m n)
+              (rest : StepsN F m (addN p (over (compileStmt a))) u e t y) =>
+              stepsN_peel F uf m (addN p (over (compileStmt a))) u e t y (back (span (compileStmt a))) f rest
+                p zeroN hp always_yes (nat_refl (addN p (over (compileStmt a))))
+                (fun (v : Vec) => P (addV (addV brC x) v))
+                (fun (d : Count) (v : Vec) (sm : LtN d m) (tail : StepsN F d (pc p) u e t v) =>
+                  (fun (lt : LtN d n) => ih d (stepsN_count F d (pc p) u e t v tail) lt u v tail
+                    (fun (z : Vec) => P (addV (addV (addV brC x) brC) z))
+                    (fun (r1 : MSt) (x1 : Vec) (m1 : Count) (y1 : Vec) (ew : Eval (whilenz r a) u r1 x1) (le : LeN m1 d) =>
+                      j r1 (addV (addV (addV brC x) brC) x1) m1 y1 (eval_w_nz r a s u r1 x x1 hn ev ew)
+                        (nat_le_trans m1 d n le (drop_lt d n lt))))
+                    (nat_lt_of_le_of_lt d m n (drop_lt d m sm) l)))))
+      k (stepsN_count F k (pc p) b e t w g) b w g
+
+theorem decompose : forall (a : Stmt), AsmWF a -> Decomposes a
+  by term wf_ind Decomposes decompose_basic decompose_seq decompose_ifz decompose_loop decompose_asm
