@@ -1,7 +1,7 @@
 # Building Form in bare RV64 RAM
 
-The target artifact is still the **Linux x86-64** `form` executable. The
-machine doing the construction is not. A small RV64I monitor runs the
+The artifacts are the **Linux x86-64** `form` executable and the **RV64**
+`native.elf` compiler. A small RV64I monitor runs the
 same [cold builder](FORM-COLD.md), including the textual assembler seed,
 assembler self-check and `bootstrap/linux.form` emitter. The emitted bytes
 are data. No x86 instructions, guest OS, filesystem, firmware services,
@@ -17,14 +17,16 @@ This route needs neither a previous `form` nor an assembler:
 ```sh
 set -eu
 d=$(mktemp -d)
-python3 scripts/test-cold-virt.py --source-only --output "$d/cold"
+python3 scripts/test-cold-virt.py --source-only --output "$d/cold" --native-output "$d/native.elf"
 ```
 
 The observer reads the text files, packs them without changing their
 contents, decodes `bootstrap/zero/virt.hex`, boots, stops the VM and copies
-the reported bytes into a **new** file. It never runs that output. Omit
-`--output` to compare every byte against `./form`, or specify
-`--reference FILE` for an explicit oracle with either mode. A pinned binary is only an
+the reported bytes into **new** files. It never runs either output. Omit
+both output options to compare every host byte against `./form`, or specify
+`--reference FILE` for an explicit oracle with either mode. The native hash
+is always checked. If `bootstrap/native.elf` exists in the observer tree,
+the observer also compares every byte against it. A pinned binary is only an
 oracle for its own snapshot. In particular `--rebuild` selects modules
 from the *running* image, which may not yet include new resource slots.
 
@@ -83,14 +85,28 @@ cmp "$d/virt" "$d/decoded"
   address and length before status 1. Failure sets status 2 without output.
   Both park in a `wfi` loop. The observer polls status with QMP `pmemsave`,
   issues `stop`, confirms the VM is not running, rereads the descriptor,
-  checks bounds and saves the whole span. No interactive input or memory
+  checks bounds and saves the whole Linux span. No interactive input or memory
   writes after reset. A timeout is **not** an accepted failure control.
+* Before linking, birth runs the Form native compiler on itself, checks
+  the reproduced ISA and runs that ISA again. It requires both native ELF
+  results to match. No new port is needed: after successful stop the
+  observer reads host cell 110 (exactly 10,675) and cells 7,000,000 through
+  7,010,674 inclusive from the same RAM. It rejects values wider than 32
+  bits, packs each word little-endian and checks the SHA-256 below. This
+  observes the generated ELF, not execution of that ELF.
 
 ## Evidence and limits
 
-On QEMU 11.1.2 the 307,101-byte snapshot at `9cb6118` produced 1,477,360 bytes, SHA-256
-`c52e3c6a0e46fa40877fa91602d4d25416e82e6c1fe4902a74021167b59e9808`.
-These matched `./form`, the Linux cold monitor and its self-rebuild on the same texts.
+On QEMU 11.1.2 the 311,403-byte Form export at `6347f87` matched independent
+packing. Both outputs matched the checkout byte for byte:
+
+| Output | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `form` | 1,499,736 | `a626f37fe997c88a38aeeffb0d1de57549a7da412de7866d79600c03b353417c` |
+| `bootstrap/native.elf` | 42,700 | `a8c632f7b0836f6eca21422a04bba9933cd98acd2027ab6b1fd52dd4dc8af1b4` |
+
+Repeating the source-only command in a tree with just the 40 texts, without
+either executable, gave identical files by external `cmp`.
 `--controls` boots each mutation separately and requires `(2, 0, 0)`:
 missing birth, trailing LF on the seed, non-ASCII resource prefix, appending
 `[1] = 2` to `registers.form`, and empty `linux.form`.
