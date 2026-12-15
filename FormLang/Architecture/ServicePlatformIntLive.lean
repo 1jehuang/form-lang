@@ -15,14 +15,15 @@ open ServicePlatformInitBytes (byte)
 open ServicePlatformUserSeed (backing)
 open Sys.KBootPages (Tenant)
 
-structure Live (ram : Bytes) (o : Output) (m : Bytes) : Prop where
+/-- Facts on the post-fetch RAM used by either initial INT. -/
+structure Live (ram : Bytes) (o : Output) (m : Bytes) (i : Bool := false) : Prop where
   idtr : ServicePlatformIntRead.idtr m = PairedImage.idtr
   descriptor : ServicePlatformIntDescriptor.read m 0x102800 = ⟨0x229,8,0xee00,16,0⟩
   target : ServicePlatformIntRead.select m 128 = some 0x100229
-  current : word m 0x101128 = 0x109000
-  tss : word m 0x1010c4 = 0x10d000
+  current : word m 0x101128 = BootPair.token i
+  tss : word m 0x1010c4 = BootPair.token i + 16384
   code : ∀ a, 0x100229 ≤ a → a < 0x100232 → m a = ram a
-  marked : ServiceSupervisor.postRam m .a = m
+  marked : ServiceSupervisor.postRam m (ServiceHandoff.jobId i) = m
   tables : ServicePlatformUserTables.Tables m
   fetched : ServicePlatformUserFetch.fetch o = some (.int 128,2,m)
 

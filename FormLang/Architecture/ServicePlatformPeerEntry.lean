@@ -76,9 +76,9 @@ variable {B k : Nat} {lsr gf : Nat → Nat} {mode : ServiceModeSwitch.Input}
 
 /-- Both gate observations, the warm dispatch and B's restore use one set of
 witnesses. The TSS read in the second invocation comes from the live store. -/
-def Joined (p : ServiceRun.Pair staged B lsr) (code : ByteArray) (x : XSt) (scratch : St)
-    (gf : Nat → Nat) (retire : BootInterrupt.Hook) (o : Output) (e : Event) (w : XSt) (q : Output) :=
-  ∃ irq handled dispatched v x' y' z' w' r,
+abbrev Linked (p : ServiceRun.Pair staged B lsr) (code : ByteArray) (x : XSt) (scratch : St)
+    (gf : Nat → Nat) (retire : BootInterrupt.Hook) (o : Output) (e : Event) (w : XSt) (q : Output)
+    (irq handled dispatched : XSt) (v : St) (x' y' z' : XSt) (w' r : St) :=
     BootIDT.invoke code 128 true (ServiceExitGate.supervisor (BootExitContext.kernel staged false) x)
       false (afterInt o.user) gf = some irq ∧
     ServicePlatformIntObserve.Match (e.kernel o.cpu) irq ∧
@@ -89,6 +89,11 @@ def Joined (p : ServiceRun.Pair staged B lsr) (code : ByteArray) (x : XSt) (scra
     BootIDT.invoke code 128 true
       (ServiceExitGate.supervisor (BootExitContext.kernel staged true) (reload service dispatched))
       true (afterInt q.user) gf = some x'
+
+def Joined (p : ServiceRun.Pair staged B lsr) (code : ByteArray) (x : XSt) (scratch : St)
+    (gf : Nat → Nat) (retire : BootInterrupt.Hook) (o : Output) (e : Event) (w : XSt) (q : Output) :=
+  ∃ irq handled dispatched v x' y' z' w' r,
+    Linked p code x scratch gf retire o e w q irq handled dispatched v x' y' z' w' r
 
 theorem enter (h : ServicePlatform.Handoff initial ram)
     (start : ServicePlatformRun.Started ram mode scratch gf retire p x k) (a : Setup ram w)
