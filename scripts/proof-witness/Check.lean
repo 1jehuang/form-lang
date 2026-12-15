@@ -1,5 +1,6 @@
 import FormLang.Architecture.BootInputWitness
 import FormLang.Architecture.ServicePlatformLanding
+import FormLang.Architecture.ServicePlatformInitCode
 import FormLang.Architecture.BootPortSetup
 import FormLang.Backend.X64StagedRun
 
@@ -7,6 +8,7 @@ import FormLang.Backend.X64StagedRun
 Static observation only. From the repository root with the paired template:
   lake build FormLang.Architecture.BootInputWitness FormLang.Backend.X64StagedRun
   lake build FormLang.Architecture.ServicePlatformLanding FormLang.Architecture.BootPortSetup
+  lake build FormLang.Architecture.ServicePlatformInitCode
   scripts/check-proof.py scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -17,6 +19,7 @@ open FormLang.Backend.X64 FormLang.Sys.KBootPages
 #print axioms reject_gas
 #print axioms ServicePlatformLanding.landing
 #print axioms ServicePlatformLanding.call
+#print axioms ServicePlatformInitCode.linked
 #print axioms BootPortSetup.exact_bytes
 #print axioms BootPortSetup.trace
 
@@ -44,6 +47,32 @@ private def bootMatches (b : ByteArray) : Bool :=
     ServicePlatformLanding.decodeCall (b.extract 0x1116 0x111b) 0x100116 ==
       some (0x10040d, 0x10011b)
 
+private def checkLaunch (b : ByteArray) : IO Unit := do
+  unless ServicePlatformInitCode.check b do throw (IO.userError "unexpected start_service bytes")
+  -- Pin return and target PCs independently of the caller encoder.
+  let calls : List (Nat × Nat × PairedProcedures.Role) :=
+    [(0x100420, 0x100cb0, .reset),
+     (0x10046b, 0x117310, .account false .reserve),
+     (0x100489, 0x100690, .account false .dispatch),
+     (0x1004de, 0x117930, .account true .reserve),
+     (0x1004fc, 0x1009a0, .account true .dispatch)]
+  for (ra, target, role) in calls do
+    unless ServicePlatformInitCode.callAt b ra == some (target, ra) &&
+        target == 0xff000 + PairedProcedures.offset role do
+      throw (IO.userError s!"unexpected start_service CALL returning to {ra}")
+  let mut tested := 0
+  for off in [0x140d:0x150b] do
+    if ServicePlatformInitCode.check (b.set! off (b[off]! ^^^ 1)) then
+      throw (IO.userError s!"missed start_service mutation at {off}")
+    tested := tested + 1
+  unless tested == 254 do throw (IO.userError "unexpected start_service mutation count")
+  for off in [0x140c, 0x150b] do
+    unless ServicePlatformInitCode.check (b.set! off (b[off]! ^^^ 1)) do
+      throw (IO.userError s!"start_service depends on adjacent byte at {off}")
+  if ServicePlatformInitCode.check (b.extract 0 0x150a) then
+    throw (IO.userError "accepted start_service without RET")
+  IO.println s!"PASS: start_service, {calls.length} CALLs, {tested} mutations, adjacency and truncation"
+
 #eval show IO Unit from do
   let path := (← IO.getEnv "FORM_PROOF_IMAGE").getD ".lake/serverless/paired.elf"
   let template ← IO.FS.readBinFile path
@@ -70,6 +99,7 @@ private def bootMatches (b : ByteArray) : Bool :=
       (ServicePlatformLanding.decodeCall (b.extract 0x1116 0x111a) 0x100116).isSome then
     throw (IO.userError "decoded truncated boot instruction")
   IO.println s!"PASS: landing, 17 port outputs, CALL, {tested} mutations, adjacency and truncation"
+  checkLaunch b
   unless b.size == template.size && validate b do
     throw <| IO.userError "staged image failed admission"
   let some bytes := ServiceCapstone.check b | throw (IO.userError "service capstone refused witness")
