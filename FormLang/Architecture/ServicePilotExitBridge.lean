@@ -147,7 +147,7 @@ private theorem Supervisor.pushes (h : Supervisor b x) (rs : List Nat)
     obtain ⟨hit', off'⟩ := hits (k+1) (by simpa)
     exact ⟨st.hit hit', off'⟩
 
-private theorem Supervisor.saved (h : Supervisor b x) (ctx : Context x false) (tr : Trap) :
+theorem Supervisor.saved (h : Supervisor b x) (ctx : Context x false) (tr : Trap) :
     Supervisor b (save (install x false tr)) := by
   have irq : Supervisor b (cld (install x false tr)) := by
     refine h.change ?_ rfl rfl rfl
@@ -365,6 +365,82 @@ private theorem push_sp (rs : List Nat) (s : XSt) :
     change (execL (rs.map .push) (exec1 (.push q) s)).r RSP = _
     rw [ih, step, List.length_cons]; omega
 
+/-- The decoded retirement call, including the timer's conditional budget write. -/
+structure ProbeCall (b : ByteArray) (irq z : XSt) : Prop where
+  issued : invokeEnd b irq = some (0x10051d, z)
+  supervisor : Supervisor b z
+  sp : z.r RSP = 0x10cf48
+  job : z.r 3 = token false
+  df : z.df = false
+  memory : ∀ a, a ≠ 0x10cf48 → a ≠ token false + 40 → z.m.mem a = (save irq).m.mem a
+  ticks : z.m.mem (token false + 40) = if irq.m.mem (irq.r RSP) = 32 then
+    dec (irq.m.mem (token false + 40)) else irq.m.mem (token false + 40)
+
+-- Expiration needs the same call facts even without supervisor evidence.
+private theorem probe_saved {irq : XSt} (h : Saved irq y false)
+    (issue : invokeEnd b irq = some (0x10051d,
+      BootCallSite.call (charge (y.set 3 (y.m.mem current))) 0x100307)) :
+    ∃ z, invokeEnd b irq = some (0x10051d, z) ∧
+      (Supervisor b y → Supervisor b z) ∧ z.r RSP = 0x10cf48 ∧
+      z.r 3 = token false ∧ z.df = false ∧
+      (∀ a, a ≠ 0x10cf48 → a ≠ token false + 40 → z.m.mem a = y.m.mem a) ∧
+      z.m.mem (token false + 40) = (if irq.m.mem (irq.r RSP) = 32 then
+        dec (irq.m.mem (token false + 40)) else irq.m.mem (token false + 40)) := by
+  let a := y.set 3 (y.m.mem current)
+  let d := charge a
+  refine ⟨BootCallSite.call d 0x100307, issue, ?_⟩
+  have sp : a.r RSP = frame false := h.sp
+  have job : a.r 3 = token false := h.active
+  have vec : a.m.mem (frame false + 120) = irq.m.mem (irq.r RSP) := h.fields 0
+  have budget : a.m.mem (token false + 40) = irq.m.mem (token false + 40) := h.budget
+  have charged : d = if irq.m.mem (irq.r RSP) = 32 then
+      a.setM (token false + 40) (dec (irq.m.mem (token false + 40))) else a := by
+    unfold d charge
+    rw [sp, vec, job, budget]
+  have loc : d.r RSP - 8 = 0x10cf48 := by
+    rw [charged]; split <;> change a.r RSP - 8 = _ <;> rw [sp] <;> rfl
+  have hit : Dispatch.Low.Hit d.m (d.r RSP - 8) true := by
+    rw [loc, charged]; split <;> exact h.stackPage true
+  have off : OffTables (d.r RSP - 8) := by
+    rw [loc]; intro t; cases t <;> simp [TableByte, Sys.KBootPages.root]
+  have keep (p : Nat) (nt : p ≠ token false + 40) : d.m.mem p = a.m.mem p := by
+    rw [charged]; split
+    · simp [XSt.setM, X86.upd, nt]
+    · rfl
+  obtain ⟨rsp, reg, df, mem, _⟩ := BootCallSite.call_step d 0x100307 hit
+  rw [loc] at rsp mem
+  refine ⟨?_, rsp, (reg 3 (by decide)).trans ?_, df.trans ?_, ?_, ?_⟩
+  · intro s
+    apply Supervisor.call _ _ hit off
+    have sa : Supervisor b a := s.set _ _
+    refine sa.change ?_ ?_ ?_ ?_
+    · intro t p ht
+      apply keep
+      intro eq
+      subst p
+      cases t <;> simp [TableByte, Sys.KBootPages.root, token] at ht
+    all_goals rw [charged]; split <;> rfl
+  · rw [charged]; split <;> exact job
+  · rw [charged]; split <;> exact h.df
+  · intro p ns nt
+    rw [mem, X86.upd, ite_eq_right ns]; exact keep p nt
+  · rw [mem, X86.upd, ite_eq_right (by decide : token false + 40 ≠ 0x10cf48), charged]
+    split
+    · simp [XSt.setM, X86.upd]
+    · exact budget
+
+theorem issued_probe {b : ByteArray} {irq : XSt} {flag : Bool} {left : Nat}
+    (ok : ServicePilotHandler.check b) (s : Supervisor b (save irq))
+    (h : Saved irq (save irq) false)
+    (r : ServicePilotHandler.handle b irq = some ⟨.retire, flag, left⟩) :
+    ∃ z, ProbeCall b irq z := by
+  have edge : invokeEnd b irq = some (0x10051d,
+      BootCallSite.call (charge (BootSerialAccess.caller irq)) 0x100307) := by
+    unfold invokeEnd
+    rw [r, decoded ok]; rfl
+  obtain ⟨z, issue, sup, sp, job, df, mem, ticks⟩ := probe_saved h edge
+  exact ⟨z, issue, sup s, sp, job, df, mem, ticks⟩
+
 /-- A charged timer retires A but cannot match the requested software exit. -/
 structure Expired (b : ByteArray) (irq z : XSt) : Prop where
   issued : invokeEnd b irq = some (0x10051d, z)
@@ -383,29 +459,12 @@ private theorem expired_saved {irq : XSt} (term : ServicePilotTerminal.check b)
     (issue : invokeEnd b irq = some (0x10051d,
       BootCallSite.call (charge (y.set 3 (y.m.mem current))) 0x100307)) :
     ∃ z, Expired b irq z := by
-  let a := y.set 3 (y.m.mem current)
-  have sp : a.r RSP = frame false := h.sp
-  have vec : a.m.mem (frame false + 120) = 32 := (h.fields 0).trans timer
-  have exp : a.m.mem 0x117000 = 129 := by
+  obtain ⟨z, issued, _, rsp, _, df, keep, ticks⟩ := probe_saved h issue
+  have vec : y.m.mem (frame false + 120) = 32 := (h.fields 0).trans timer
+  have exp : y.m.mem 0x117000 = 129 := by
     have e := h.fields (0x117000 - (frame false + 120))
     rw [orig] at e
     exact e.trans wanted
-  have job : a.r 3 = token false := h.active
-  have budget : a.m.mem (token false + 40) = 1 := h.budget.trans one
-  let d := a.setM (token false + 40) 0
-  have charged : charge a = d := by
-    rw [charge, sp, vec, ite_eq_left rfl, job, budget, show dec 1 = 0 by decide]
-  have loc : d.r RSP - 8 = 0x10cf48 := by change a.r RSP - 8 = _; rw [sp]; rfl
-  have hit : Dispatch.Low.Hit d.m (d.r RSP - 8) true := by rw [loc]; exact h.stackPage true
-  obtain ⟨rsp, _, df, mem, _⟩ := BootCallSite.call_step d 0x100307 hit
-  rw [loc] at rsp mem
-  rw [charged] at issue
-  generalize BootCallSite.call d 0x100307 = z at issue rsp df mem
-  have keep (p : Nat) (ns : p ≠ 0x10cf48) (nt : p ≠ token false + 40) :
-      z.m.mem p = a.m.mem p := by
-    rw [mem, X86.upd, ite_eq_right ns]
-    change X86.upd a.m.mem (token false + 40) 0 p = _
-    rw [X86.upd, ite_eq_right nt]
   have expected : z.m.mem 0x117000 = 129 :=
     (keep _ (by decide) (by decide)).trans exp
   have vector : z.m.mem (z.r RSP + 128) = 32 := by
@@ -414,10 +473,9 @@ private theorem expired_saved {irq : XSt} (term : ServicePilotTerminal.check b)
   have refused : ¬ServicePilotTerminal.allowed z := by
     intro allow
     exact (by decide : 32 ≠ 129) (vector.symm.trans (allow.1.trans expected))
-  refine ⟨z, issue, rsp, df.trans h.df, ?_, expected, vector, refused, ?_⟩
-  · rw [mem, X86.upd, ite_eq_right (by decide : token false + 40 ≠ 0x10cf48)]
-    rfl
-  · rw [ServicePilotTerminal.destination term, ite_eq_right refused]
+  rw [timer, ite_eq_left rfl, one, show dec 1 = 0 by decide] at ticks
+  refine ⟨z, issued, rsp, df, ticks, expected, vector, refused, ?_⟩
+  rw [ServicePilotTerminal.destination term, ite_eq_right refused]
 
 theorem expired {irq : XSt} (ok : ServicePilotHandler.check b) (term : ServicePilotTerminal.check b)
     (h : Saved irq (save irq) false) (timer : irq.m.mem (irq.r RSP) = 32)
