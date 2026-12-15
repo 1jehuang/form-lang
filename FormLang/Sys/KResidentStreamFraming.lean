@@ -147,10 +147,28 @@ private theorem echo_records (es : List Entry) (nonce : Nat) (rest : Bytes) :
 theorem echo_turn (t : Turn) (nonce : Nat) : echo t.entries.length (t.bytes nonce) = t.acks nonce := by
   rw [Turn.bytes, List.append_assoc, echo_records, Turn.acks]
 
+private theorem packet_count {h s b} (ok : Batch.Valid h s b) :
+    (play s b).entries.length = b.packets.length := by
+  simpa [Batch.submitted] using ok.permutation.length_eq
+
 theorem echo_batch {h s b} (ok : Batch.Valid h s b) :
     echo b.packets.length ((play s b).bytes h.nonce) = (play s b).acks h.nonce := by
-  have count : (play s b).entries.length = b.packets.length := by
-    simpa [Batch.submitted] using ok.permutation.length_eq
-  rw [← count, echo_turn]
+  rw [← packet_count ok, echo_turn]
+
+theorem ready_length (h : Header) : h.ready.length = 20 := by
+  rw [Header.ready, List.length_append, putLE_length]; decide +kernel
+
+theorem done_length (n : Nat) : (done n).length = 12 := by
+  rw [done, List.length_append, putLE_length]; decide +kernel
+
+/-- The synchronous driver needs only the submitted packet count to know
+how many bytes to read, even when inner packets will be rejected. -/
+theorem reply_length {h s b} (ok : Batch.Valid h s b) :
+    ((play s b).bytes h.nonce).length = 35 * b.packets.length + 12 := by
+  have record (e : Entry) := (e.length h.nonce).2
+  rw [Turn.bytes, List.length_append, List.length_append, putLE_length,
+    show "NEXT".toUTF8.toList.length = 4 by decide +kernel]
+  simp [List.length_flatMap, record, List.map_const', List.sum_replicate_nat,
+    packet_count ok, Nat.mul_comm]
 
 end FormLang.Sys.KResident.Stream
