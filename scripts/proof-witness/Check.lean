@@ -13,6 +13,9 @@ import FormLang.Architecture.ServicePlatformRejoinFetch
 import FormLang.Architecture.ServicePlatformShimStep
 import FormLang.Architecture.ServicePlatformInvokeExit
 import FormLang.Architecture.ServicePlatformExitRun
+import FormLang.Architecture.ServicePlatformExitFuel
+import FormLang.Architecture.ServicePlatformExitReport
+import FormLang.Architecture.ServicePortLog
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
@@ -28,7 +31,8 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformYieldRun FormLang.Architecture.ServicePlatformYieldStep
   lake build FormLang.Architecture.ServicePlatformPeerResume FormLang.Architecture.ServicePlatformRejoinFetch
   lake build FormLang.Architecture.ServicePlatformShimStep FormLang.Architecture.ServicePlatformInvokeExit
-  lake build FormLang.Architecture.ServicePlatformExitRun
+  lake build FormLang.Architecture.ServicePlatformExitRun FormLang.Architecture.ServicePortLog
+  lake build FormLang.Architecture.ServicePlatformExitFuel FormLang.Architecture.ServicePlatformExitReport
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -195,6 +199,59 @@ private def shareRange (m : BootByteWalk.Bytes) (a n : Nat) : {b // b = m} :=
     · simp [bs, Nat.add_sub_of_le (by omega : a ≤ j)]
     · rfl⟩
 
+section ExitRow
+open BootSerialReturn BootSerialAccess
+
+-- Construct the three immutable fetch windows once per image, not per step.
+private def rowAttempt (lsr : Nat → Nat) (c : Nat → Option (BootSerialReturn.Op × Nat))
+    (n : Nat) (s : S) : Option S :=
+  match n with
+  | 0 => if s.pc = outer.ra then some s else none
+  | j+1 => match c s.pc with
+    | none => none
+    | some (op,len) => rowAttempt lsr c j (BootSerialReturn.exec lsr op len s)
+
+private theorem rowAttempt_eq (lsr m n s) :
+    rowAttempt lsr (ServicePlatformExitSerial.code m) n s =
+      ServicePlatformExitFuel.attempt lsr m n s := by
+  induction n generalizing s with
+  | zero => rfl
+  | succ n ih =>
+    rw [rowAttempt, ServicePlatformExitFuel.attempt]
+    split <;> rename_i h <;> rw [h] <;> first | rfl | apply ih
+
+-- Sample the guard decision. Only the valid row and its callees are stepped.
+private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes) (controls : Bool) : IO Unit := do
+  let x := ServicePlatformExitWarm.irq k
+  let .valid := Receipt.route (BootTraceSample.sample x outer.ra) Receipt.branches
+    | throw (IO.userError "A exit sample did not select valid row")
+  let s := ServicePlatformExitReport.source x
+  let m := (shareRange (shareRange m 0x100383 138).val 0x101010 52).val
+  let c := ServicePlatformExitSerial.code m
+  for (period,n,reads) in [(1,871,52),(2,1027,104)] do
+    let lsr := fun i : Nat => if (i+1) % period == 0 then 0x20 else 0
+    let some t := rowAttempt lsr c n s | throw (IO.userError s!"A row refused {n} steps")
+    unless t.pc == outer.ra && t.reads == reads && t.log.length == reads + 52 &&
+        ServicePortLog.writes t.log == Receipt.line 0x201000 1 42 do
+      throw (IO.userError s!"wrong A row at {n} steps")
+    if controls then
+      for fuel in [n-1,n+1] do
+        if (rowAttempt lsr c fuel s).isSome then throw (IO.userError s!"A row accepted {fuel}")
+  if controls then
+    if (rowAttempt (fun _ => 0) c 1027 s).isSome then throw (IO.userError "busy A row returned")
+    for a in [0x1003cc,0x101010,0x101031] do
+      let bad := fun j => if j == a then 0 else m j
+      if (rowAttempt (fun _ => 0x20) (ServicePlatformExitSerial.code bad) 871 s).isSome then
+        throw (IO.userError s!"A row accepted corrupt opcode at {a}")
+    IO.println "PASS: sampled A valid row, 871/1027 steps, 52/104 reads, receipt, fuel, busy and opcode controls"
+
+#print axioms rowAttempt_eq
+#print axioms ServicePlatformExitFuel.exact_run
+#print axioms ServicePlatformExitFuel.unique
+#print axioms ServicePlatformExitReport.report
+#print axioms checkExitRow
+end ExitRow
+
 open ServicePlatformExitRun (deliver) in
 open BootByteWalk (Bytes word) in
 private def checkExitDelivery (u : FormLang.Sys.X86Trap.St) (s : XSt) (next : Nat)
@@ -221,6 +278,7 @@ private def checkExitDelivery (u : FormLang.Sys.X86Trap.St) (s : XSt) (next : Na
     for i in [:n] do
       let a := base + 8*i
       unless word e.ram a == word out a do throw (IO.userError s!"A delivery changed {a}")
+  checkExitRow k e.ram controls
   IO.println "PASS: A exit INT 129, common entry, frame, decision, GPRs, token, quota, B and results"
   if !controls then return
   if (deliver u s (next+2) out id).isSome then throw (IO.userError "A exit advanced twice")
