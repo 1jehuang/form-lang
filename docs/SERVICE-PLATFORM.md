@@ -495,11 +495,11 @@ emulator and the trusted checkout are not independently verified by hashes.
 
 The December 15, 2026 21:25 UTC development check passed 2,233 SERVICE proof
 roots, 9,476 pilot declarations across 246 modules and 6,604 resident
-declarations across 123 modules. The subsequent 22:28 UTC
-[resident port check](RESIDENT.md#first-failed-port-or-indefinite-wait)
-audited 7,175 declarations across 161 resident modules. All 40 resident
-tests passed, including the 19 startup, intake and second-batch ACK
-refusal cases. All 105,928 resident ELF bytes were unchanged.
+declarations across 123 modules. The subsequent 23:05 UTC
+[resident input check](RESIDENT.md#arbitrary-received-bytes) audited
+7,530 declarations across 201 resident modules. All 41 resident tests
+passed, including 23 startup, intake and second-batch refusal cases.
+All 105,928 resident ELF bytes were unchanged.
 
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder

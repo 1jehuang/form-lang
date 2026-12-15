@@ -172,6 +172,43 @@ and specified interfaces, not statistical properties of the tests.
 | Memory | Checked pages confine permitted user walks. The separate DMA result assumes complete sequential effective requests, no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
 | Shutdown | Under the stated serial supply, `Execution.shutdown` links the last sampled status to the last byte, saved frame, return and clean wipe. The terminal plan has 10,243 qword stores and 10,240 readback probes. Three scalar clears are not read back. The erasure lower bounds assume bounded contiguous transfers, all-dirty memory or fresh residue detection, not physical remanence. |
 
+### Arbitrary received bytes
+
+[`Raw.execute`](../FormLang/Architecture/ServiceResidentRaw.lean) (commit
+`235c9e3`) chooses a single boot state before the controller inputs, line
+status and data. It does **not** assume that received bytes match a valid
+request. The status index advances for each completed line-status read.
+The data index advances only when an input byte transfers. A command
+horizon `n` counts attempts after READY and requires `16 × n < 2^64` for
+sequence room. It is not an instruction budget.
+
+For fixed streams and horizon, all [receipts](../FormLang/Architecture/ServiceResidentRawUnique.lean)
+agree on the sample count, chronological transfers and outcome. This holds
+across different initial states and controller inputs. A larger in-range
+horizon can only extend the observed prefix. It cannot change a stop,
+refusal or permanent wait. Except for permanent waiting, changing unread
+status samples or untransferred data cannot change the result.
+
+- **Online:** the observation ends at READY or a complete NEXT. The
+  [same cursor](../FormLang/Architecture/ServiceResidentRawContinue.lean)
+  can resume without another boot.
+- **Waiting:** the first mask byte stays quiet forever at a clean cursor.
+  The sample count ends *before* this unbounded wait.
+- **Rejected:** a poll fails, or a completed invalid field makes every
+  extension fail to parse. The [failure result](../FormLang/Architecture/ServiceResidentRawObserver.lean)
+  gives the projected failure return and wipe. A failed output poll does
+  not imply a malformed input.
+- **Stopped:** [exactly](../FormLang/Architecture/ServiceResidentRawAccepted.lean)
+  a valid session, including the stop mask and a completed DONE drain.
+  The oracle on the consumed input recovers the transmitted bytes. The
+  proof does not require that the external sender has no unread bytes.
+
+The [meter](../FormLang/Architecture/ServiceResidentRawClock.lean) bounds
+non-idle status samples by `(286 + 5165 × n) × 1000000` and counts actual
+first-mask samples separately. Linked [guard bytes](../FormLang/Architecture/ServiceResidentRawSites.lean)
+are checked, not a claim that every C path executes those guards. Neither
+stream authenticates a client or makes the host ledger trustworthy.
+
 ### First failed port or indefinite wait
 
 [`ResidentPoll.execute`](../FormLang/Architecture/ServiceResidentPoll.lean)
@@ -203,7 +240,7 @@ finite walk, even a refusal, [the split meter](../FormLang/Architecture/ServiceR
 charges at most `(299 + 5165 × batches) × 1000000` non-idle samples.
 First-mask samples are charged separately, not bounded by that expression.
 These are completed port accesses, not instruction counts or elapsed time.
-The result is not a refinement of arbitrary bytes or every C instruction.
+This scheduled-byte lemma is used by the arbitrary-input result above.
 
 ### A failed ACK after a published reply
 
@@ -278,8 +315,10 @@ completes owner 1, receives NEXT, then acknowledges owner 2 and corrupts
 the session, sequence or owner field for owner 0 in separate runs. Five
 more runs stop sending after 0, 7, 8, 15 or 16 correct ACK bytes. Another
 11 runs leave the input open and silent during header, mask, length or
-payload intake. All 19 TCG cases ended with EOF and status 35 before
-another reply or marker.
+payload intake. Four more runs after NEXT send a second length of 269 or
+65,535 after a valid packet, select a disabled owner, or withhold the high
+mask byte. All 23 TCG cases ended with EOF and status 35 before another
+reply or marker.
 The [offline export](../scripts/kernel/PACKAGE.md) runs the
 same service from a read-only tree. Virtual BIOS and UEFI boots test load
 compatibility, not the admitted microvm profile. KVM runs a separate gate.
