@@ -1,0 +1,61 @@
+import RvTrace
+
+# Every edge of a single basic instruction goes from slot 0 to slot 1.
+# This is independent of the effect on data and of its cost vector.
+def RvCellF : Basic -> Fetch := fun (b : Basic) => fetch (oneI (ibasic b))
+def RvUnitEdge : Path := fun (p : Count) (s : MSt) (q : Count) (t : MSt) (x : Vec) =>
+  forall (P : Count -> Count -> Prop), P zeroN w1 -> P p q
+theorem rv_unit_edge : forall (b : Basic), DoI (RvCellF b) RvUnitEdge
+  by term fun (b : Basic) (a : Count) (s : MSt) (i : Instr) (z : Count) (ha : IsCount a)
+    (h : Decided (guardI i s) z) (hi : IsCount (startI (stepI i s z)))
+    (f : RvCellF b (addN a (startI (stepI i s z))) i) =>
+    fetch_cell (oneI (ibasic b)) (image_one (ibasic b)) (addN a (startI (stepI i s z))) i f
+      (fun (p : Count) (j : Instr) => EqN (addN a (startI (stepI j s z))) p -> AtEffect RvUnitEdge a s (stepI j s z))
+      (fun (e : EqN (pc a) zeroN) (P : Count -> Count -> Prop) (u : P zeroN w1) =>
+        nat_symm a zeroN (nat_trans a (pc a) zeroN (nat_symm (pc a) a (nat_add_zero a ha)) e)
+          (fun (k : Count) => P (pc k) (addN k w1)) u)
+      (nat_refl (addN a (startI (stepI i s z))))
+
+# If a further fetch exists, the prefix cannot have taken a step.
+# Thus it suffices to check the initial state, for every candidate chunk.
+def RvAtEntry : Basic -> Path := fun (b : Basic) (p : Count) (s : MSt) (q : Count) (t : MSt) (x : Vec) =>
+  forall (i : Instr), RvCellF b q i -> forall (P : Count -> MSt -> Prop), P q t -> P p s
+theorem rv_safe_single : forall (d : Count -> Count) (w : Count) (gp : Count) (b : Basic) (s : MSt)
+    (start : Count -> Count) (C : RvCode), (forall (c : RvChunk), RvPre d w gp s (encodeB b) c) ->
+    RvSafeAt d w gp (oneI (ibasic b)) s start C
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (b : Basic) (s : MSt) (start : Count -> Count)
+    (C : RvCode) (h : forall (c : RvChunk), RvPre d w gp s (encodeB b) c)
+    (p : Count) (t : MSt) (x : Vec) (i : Instr) (c : RvChunk) (r : Steps (RvCellF b) zeroN s p t x)
+    (f : RvCellF b p i) (low : RvLowerI d w1 start p i c)
+    (size : EqN (start (succN p)) (addN (start p) (rvLength c))) (loc : RvAt C (start p) c) =>
+    r (RvAtEntry b)
+      (fun (a : Count) (u : MSt) (j : Instr) (g : RvCellF b a j) (P : Count -> MSt -> Prop) (v : P a u) => v)
+      (fun (a : Count) (u : MSt) (k : Count) (v : MSt) (y : Vec) (l : Count) (m : MSt) (z : Vec)
+        (e : Edge (RvCellF b) a u k v y) (ih : RvAtEntry b k v l m z) (j : Instr) (g : RvCellF b l j) =>
+        e RvUnitEdge (rv_unit_edge b) (fun (o : Count) (n : Count) => Halt (RvCellF b) n)
+          (fetch_end (oneI (ibasic b)) (image_one (ibasic b))) j
+          (ih j g (fun (n : Count) (t : MSt) => RvCellF b n j) g)
+          (forall (P : Count -> MSt -> Prop), P l m -> P a u))
+      i f (fun (a : Count) (u : MSt) => RvPre d w gp u (encode i) c -> RvPre d w gp t (encode i) c)
+      (fun (v : RvPre d w gp t (encode i) c) => v)
+      (fetch_cell (oneI (ibasic b)) (image_one (ibasic b)) p i f
+        (fun (a : Count) (j : Instr) => RvPre d w gp s (encode j) c) (h c))
+
+# In a unit layout, the path length is the change in PC.
+def RvDistance : RvMeter := fun (p : Count) (s : MSt) (q : Count) (v : MSt) (x : Vec) (n : Count) =>
+  forall (Z : Prop), (IsCount n -> EqN (addN p n) (pc q) -> Z) -> Z
+theorem rv_single_tally : forall (b : Basic) (s : MSt) (v : MSt) (x : Vec) (n : Count),
+    RvTally (fetch (oneI (ibasic b))) (fun (p : Count) => p) zeroN s w1 v x n -> EqN n w1
+  by term fun (b : Basic) (s : MSt) (v : MSt) (x : Vec) (n : Count)
+    (h : RvTally (RvCellF b) (fun (p : Count) => p) zeroN s w1 v x n) =>
+    h RvDistance
+      (fun (p : Count) (t : MSt) (Z : Prop) (k : IsCount zeroN -> EqN (pc p) (pc p) -> Z) => k is_zero (nat_refl (pc p)))
+      (fun (p : Count) (t : MSt) (q : Count) (u : MSt) (y : Vec) (r : Count) (a : MSt) (z : Vec)
+        (m : Count) (l : Count) (e : Edge (RvCellF b) p t q u y) (hm : IsCount m)
+        (d : EqN (succN p) (addN p m)) (ih : RvDistance q u r a z l)
+        (Z : Prop) (k : IsCount (addN m l) -> EqN (addN p (addN m l)) (pc r) -> Z) =>
+        ih Z (fun (hl : IsCount l) (f : EqN (addN q l) (pc r)) => k (is_add m l hm hl)
+          (nat_trans q (succN p) (addN p m)
+            (e RvUnitEdge (rv_unit_edge b) (fun (i : Count) (j : Count) => EqN j (succN i)) (nat_refl w1)) d
+            (fun (i : Count) => EqN (addN i l) (pc r)) f)))
+      (EqN n w1) (fun (hn : IsCount n) (f : EqN (pc n) w1) => nat_add_zero n hn (fun (i : Count) => EqN i w1) f)
