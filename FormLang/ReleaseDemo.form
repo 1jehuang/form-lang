@@ -99,3 +99,78 @@ theorem dOnlyFirst : forall (a : RBytes), DReleased a -> REq RBytes a dFirst
       dCopies a ok (fun (b : RBytes) => DReleased b -> REq RBytes b dFirst)
         (fun (ha : DReleased dFirst) => rRefl RBytes dFirst)
         (fun (hb : DReleased dSecond) => dSecondDenied hb (REq RBytes dSecond dFirst)) h)
+
+# Logical counterpart of bootstrap/release.form on complete snapshots.
+# DCells carries two observations: the first byte is 0, and the first
+# two bytes are 1,0. Missing cells fail. DMatches checks length separately.
+def DCellPair : Type := (Prop -> Prop -> Prop) -> Prop
+def DCells : RBytes -> DCellPair := fun (a : RBytes) =>
+  a DCellPair (fun (op : RNum) (rest : DCellPair) (k : Prop -> Prop -> Prop) =>
+    k (REq RNum op rZero) (RAnd (REq RNum op rOne) (rest (fun (p : Prop) (q : Prop) => p))))
+    (fun (k : Prop -> Prop -> Prop) => k RFalse RFalse)
+def DZeroHead : RBytes -> Prop := fun (a : RBytes) => DCells a (fun (p : Prop) (q : Prop) => p)
+def DPairHead : RBytes -> Prop := fun (a : RBytes) => DCells a (fun (p : Prop) (q : Prop) => q)
+def DMatches : RBytes -> Prop :=
+  fun (a : RBytes) => RAnd (REq RNum (rLength a) rTwo) (DPairHead a)
+
+theorem dMatchWinner : DMatches dFirst
+  by term rPair (REq RNum rTwo rTwo) (DPairHead dFirst) (rRefl RNum rTwo)
+    (rPair (REq RNum rOne rOne) (REq RNum rZero rZero) (rRefl RNum rOne) (rRefl RNum rZero))
+theorem dMatchComplete : forall (a : RBytes), DReleased a -> DMatches a
+  by term fun (a : RBytes) (h : DReleased a) =>
+    rSymm RBytes a dFirst (dOnlyFirst a h) DMatches dMatchWinner
+
+theorem dArtifactInd : forall (P : RBytes -> Prop), P rNil ->
+    (forall (op : RNum) (t : RBytes), ROctet op -> RArtifact t -> P t -> P (rCons op t)) ->
+    forall (a : RBytes), RArtifact a -> P a
+  by term fun (P : RBytes -> Prop) (z : P rNil)
+    (s : forall (op : RNum) (t : RBytes), ROctet op -> RArtifact t -> P t -> P (rCons op t))
+    (a : RBytes) (ha : RArtifact a) =>
+    rRight (RArtifact a) (P a) (ha (fun (x : RBytes) => RAnd (RArtifact x) (P x))
+      (rPair (RArtifact rNil) (P rNil) rArtifactNil z)
+      (fun (op : RNum) (t : RBytes) (byte : ROctet op) (ih : RAnd (RArtifact t) (P t)) =>
+        ih (RAnd (RArtifact (rCons op t)) (P (rCons op t))) (fun (ht : RArtifact t) (p : P t) =>
+          rPair (RArtifact (rCons op t)) (P (rCons op t)) (rArtifactCons op t byte ht) (s op t byte ht p))))
+
+# For an arbitrary suffix, three initial successors cannot be length 2.
+theorem dNoLong : forall (n : RNum), RIsNum n -> RNot (REq RNum (rSucc (rSucc (rSucc n))) rTwo)
+  by term fun (n : RNum) (hn : RIsNum n) (eq : REq RNum (rSucc (rSucc (rSucc n))) rTwo) =>
+    rOverTwo rThree (fun (x : Prop) (y : Prop) (z : Prop) => rTrue)
+      (eq (RLe rThree) (rSuccMono rTwo (rSucc (rSucc n))
+        (rSuccMono rOne (rSucc n) (rSuccMono rZero n (rZeroLe n hn)))))
+def DNoSuffix : RBytes -> Prop := fun (t : RBytes) =>
+  REq RNum (rSucc (rSucc (rLength t))) rTwo -> REq RBytes t rNil
+theorem dNoSuffix : forall (t : RBytes), RArtifact t -> DNoSuffix t
+  by term dArtifactInd DNoSuffix (fun (eq : REq RNum rTwo rTwo) => rRefl RBytes rNil)
+    (fun (op : RNum) (t : RBytes) (byte : ROctet op) (ht : RArtifact t) (ih : DNoSuffix t)
+      (eq : REq RNum (rSucc (rSucc (rSucc (rLength t)))) rTwo) =>
+      dNoLong (rLength t) (dLengthNatural t ht) eq (REq RBytes (rCons op t) rNil))
+theorem dConsEq : forall (x : RNum) (y : RNum) (a : RBytes) (b : RBytes),
+    REq RNum x y -> REq RBytes a b -> REq RBytes (rCons x a) (rCons y b)
+  by term fun (x : RNum) (y : RNum) (a : RBytes) (b : RBytes) (head : REq RNum x y) (tail : REq RBytes a b) =>
+    head (fun (op : RNum) => REq RBytes (rCons x a) (rCons op b))
+      (tail (fun (t : RBytes) => REq RBytes (rCons x a) (rCons x t)) (rRefl RBytes (rCons x a)))
+def DHaltTail : RBytes -> Prop := fun (t : RBytes) =>
+  REq RNum (rSucc (rLength t)) rTwo -> DZeroHead t -> REq RBytes t (rCons rZero rNil)
+theorem dHaltTail : forall (t : RBytes), RArtifact t -> DHaltTail t
+  by term dArtifactInd DHaltTail
+    (fun (eq : REq RNum rOne rTwo) (bad : RFalse) => bad (REq RBytes rNil (rCons rZero rNil)))
+    (fun (op : RNum) (t : RBytes) (byte : ROctet op) (ht : RArtifact t) (ih : DHaltTail t)
+      (eq : REq RNum (rSucc (rSucc (rLength t))) rTwo) (halt : REq RNum op rZero) =>
+      dConsEq op rZero t rNil halt (dNoSuffix t ht eq))
+theorem dExactBytes : forall (a : RBytes), RArtifact a -> DMatches a -> REq RBytes a dFirst
+  by term dArtifactInd (fun (x : RBytes) => DMatches x -> REq RBytes x dFirst)
+    (fun (h : DMatches rNil) => rRight (REq RNum rZero rTwo) RFalse h (REq RBytes rNil dFirst))
+    (fun (op : RNum) (t : RBytes) (byte : ROctet op) (ht : RArtifact t)
+      (ih : DMatches t -> REq RBytes t dFirst) (h : DMatches (rCons op t)) =>
+      h (REq RBytes (rCons op t) dFirst) (fun (eq : REq RNum (rSucc (rLength t)) rTwo)
+        (cells : RAnd (REq RNum op rOne) (DZeroHead t)) =>
+        cells (REq RBytes (rCons op t) dFirst) (fun (copy : REq RNum op rOne) (halt : DZeroHead t) =>
+          dConsEq op rOne t (rCons rZero rNil) copy (dHaltTail t ht eq halt))))
+theorem dMatchSound : forall (a : RBytes), RArtifact a -> DMatches a -> DReleased a
+  by term fun (a : RBytes) (ha : RArtifact a) (m : DMatches a) =>
+    rSymm RBytes a dFirst (dExactBytes a ha m) DReleased dFullCert
+theorem dAdmission : forall (a : RBytes), RArtifact a ->
+    RAnd (DMatches a -> DReleased a) (DReleased a -> DMatches a)
+  by term fun (a : RBytes) (ha : RArtifact a) =>
+    rPair (DMatches a -> DReleased a) (DReleased a -> DMatches a) (dMatchSound a ha) (dMatchComplete a)
