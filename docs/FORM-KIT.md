@@ -52,11 +52,13 @@ theorem keep : forall (P : Prop), P -> P
 ```
 
 A theorem about abstract propositions is not a claim about emitted code.
-`ReflectedCopy.form` uses `@image` to check **all eight emitted instruction
-fields**, then proves copy behavior and the two-instruction count in the
-Form machine model under the stated memory and input assumptions. Change
-`dst = src` to `dst = dst` in a scratch copy beside its imports to see the
-stale proof rejected. The proof does not establish RV64 cycle counts.
+`ReflectedCopy.form` checks the normalized program (`@source`), all eight
+Form instruction fields (`@image`) and all 12 RV64 bytes including ECALL
+(`@payload`). It proves agreement of the copy results, even after modeled
+publication and readback. Run `./form FormLang/ReflectedCopy.form copy.elf`
+to emit the ELF instead. Change `dst = src` to `dst = dst` in a scratch copy
+beside its imports to see the stale proof rejected. Two normal retirements
+in the stated machine model do not imply two cycles on a real processor.
 
 ## Reproduce this kit's compiler
 

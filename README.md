@@ -206,7 +206,8 @@ universes, not silently interchangeable. There are no axioms, recursive
 definitions, implicit arguments, eta conversion or proof irrelevance in
 this fragment. Resource exhaustion rejects the module. Definitions and
 proofs are erased, not compiled into runtime functions. A dependent proof can
-refer to its program's actual Form ISA instructions using `@image`.
+use `@source` for the normalized program, `@image` for the Form ISA rows and
+`@payload` for the RV64 instruction bytes from the same build.
 
 For module reuse, put `import Equality` at the beginning of a sibling
 `.form` file. Imports are checked together in dependency order. Each file is
@@ -228,13 +229,13 @@ The sum theorem still holds, but `exact_row` fails because the two register
 operands are in the wrong order. `@image` denotes every instruction field,
 including padding, not a digest or a user-supplied description.
 
-For a complete execution example, run
-`./form --kind form FormLang/ReflectedCopy.form copy.bin`. Its definition
-`def reflectedWords : Words := imageWords @image` feeds the actual two rows
-to a proof about the [Form binary machine](docs/FORM-COMPILER.md#image-reflection).
-The proof concerns that model, not execution of the RV64 ELF. The root must
-have a nonempty image. Imported proof libraries accept the fold as a
-parameter instead of referring to `@image` directly.
+Run `./form FormLang/ReflectedCopy.form copy.elf`. The [copy proof](docs/FORM-COMPILER.md#image-reflection)
+binds the named program to two Form instructions and the 12-byte RV64
+payload. It proves destination agreement, staged file readback and two
+retirements before ECALL under explicit machine assumptions. This is not
+a cycle count or a proof that a particular processor conforms. Only a root
+with a nonempty program can use the three atoms. Libraries take the folds
+as parameters.
 
 ### Register equalities (`by affine`)
 

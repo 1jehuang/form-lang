@@ -68,16 +68,24 @@ normalization or equality judgments. Its resource limits include:
   proof or a replacement for the transitive Lean axiom audits. Use a stable
   checkout. `--check` prints the declarations for an individual closure.
 
-The [image atom](FORM-COMPILER.md#image-reflection) uses the immutable ISA
-snapshot that `compile.form` saves for `--kind form` and `by affine`.
-`proofs.form` appends its word count and contents after the term source's
-NUL. `parse.form` saves those words before the output buffer can overwrite
-them, then emits ordinary lambda and application actions. The separate
-`term.form` kernel does not accept an image opcode or a claim of equality.
-The connection to the emitted file trusts this staging and elaboration,
-as well as the output writer. Kernel acceptance alone cannot detect a
-parser quoting the wrong image. The tests compare the actual words,
-reference actions and changed programs on both hosts.
+The [three reflection atoms](FORM-COMPILER.md#image-reflection) share the
+same compilation. After the term source's NUL, `proofs.form` appends three
+counted spans: the ISA's 64-bit words, normalized program bytes from before
+named assembly, and 32-bit words from ELF offset `0x5000` through EOF.
+`parse.form` snapshots the referenced data before its output can overwrite
+it. It expands the atoms into ordinary terms, splitting payload words in
+little-endian order. The kernel accepts neither a quotation opcode nor a
+precomputed equality. Correct staging, elaboration and output writing are
+still trusted. A consistent but incorrect quotation could fool this check.
+`scripts/test-reflected-copy.py` compares the two hosts, file contents and
+observed guest state, and checks rejection before output replacement.
+
+`term.form` memoizes completed capture-avoiding rewrites in 16,384 slots
+local to the checking frame. A hit requires the same canonical node,
+substitution, cutoff and lift, not just the same slot. A nested rewrite
+may reuse a slot, so the caller saves its key on its continuation and only
+publishes a result on return. The table starts empty even on dirty RAM.
+This reuses computations, not type judgments or earlier module verdicts.
 
 ## Reproduction versus provenance
 

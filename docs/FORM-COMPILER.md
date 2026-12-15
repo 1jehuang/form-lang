@@ -140,16 +140,22 @@ scalar `compile_faithful` theorem does not cover the patched ELF.
 
 ## Image reflection
 
-`@image` is a term atom in a root with a nonempty program. It is available
-in definitions, theorem statements and witnesses. It always quotes the
-Form ISA image, even for `--check`, `--kind serialized` or ELF output. It
-does not quote the source, Sys tree, RV64 instructions or ELF. There is no
-external image argument. Import `ImageWords` from a sibling `.form` file
-for the following type and the `imageWords` decoder:
+A root with a nonempty program can use three term atoms in definitions,
+theorem statements and witnesses. Each describes the current invocation,
+including for `--check` and for every output kind. There is no external
+quotation argument. Imported libraries must take the values as parameters.
+
+| Atom | Exact contents | Library and decoder |
+|---|---|---|
+| `@source` | Normalized program before named assembly, not the original file with imports and proofs | `ByteFold`, `foldBytes` |
+| `@image` | Complete Form ISA rows, including unused fields | `ImageWords`, `imageWords` |
+| `@payload` | Little-endian bytes at ELF offset `0x5000` through EOF, including the final ECALL, not the header or monitor | `ByteFold`, `foldBytes` |
 
 ```text
 def ImageFold : Type4 := forall (W : Type2) (I : Type3),
   (W -> W) -> (W -> W) -> W -> (W -> W -> W -> W -> I -> I) -> I -> I
+def ByteFold : Type4 := forall (B : Type2) (L : Type3),
+  (B -> B) -> (B -> B) -> B -> (B -> L -> L) -> L -> L
 ```
 
 The parser produces a closed term with seven binders `W I even odd z row nil`.
@@ -158,23 +164,56 @@ two is `even (odd z)` and five is `odd (even (odd z))`. The outermost bit
 is the low bit. Rows have exactly four words in order, including unused
 fields. The first row is outermost and the last has tail `nil`. Thus the
 representation retains every bit, row boundary and the instruction count.
-Each occurrence costs 43 term actions plus 10 per row and two per significant
-word bit. The parser counts the atom as one surface expression. The expanded
-term still consumes kernel resources. Name it once with `def` if reused.
+An image costs 43 term actions plus 10 per row and two per significant
+word bit. A byte fold uses the same binary coding with a single byte per
+cons, first byte outermost. Zero bytes are retained. It costs 34 actions
+plus four per byte and two per significant bit. The parser counts each
+atom as one surface expression. The expanded term still consumes kernel
+resources. Name it once with `def` if reused.
 Use the binary fold directly for large literals rather than normalizing
 an enormous unary `Count`.
 
-[`ReflectedCopy.form`](../FormLang/ReflectedCopy.form) compiles `dst = src`
-and proves `reflected_rows` about `imageWords @image`. The proof reuses
-`copy_rows` by definitional equality, so it only checks when the decoded
-rows match. Under `At` (the image is present at the given base in fixed
-instruction memory), `reflected_binary` constructs a binary run and proves
-its result and cost unique. Given `IsCount x` and `Rg s zeroN x`,
-`reflected_copy` proves the destination contains `x`, scratch is zero,
-other known reads survive and the run takes exactly two Form instructions.
-This uses the non-wrapping model. The [host boundary](FORM-HOST.md) and
-the correctness of arbitrary source translation are not consequences of
-this proof.
+### A checked copy from text to execution
+
+Run `./form FormLang/ReflectedCopy.form copy.elf`. The following are three
+views of the **same build**, checked by [explicit Form proofs](../FormLang/ReflectedCopy.form):
+
+```text
+@source   registers src dst\ndst = src             (one LF, no final LF)
+@image    (0, 2, 0, 0) (1, 1, 0, 2)               (two four-word rows)
+@payload  93 03 00 00  33 83 72 00  73 00 00 00   (ADDI, ADD, ECALL)
+```
+
+* `reflected_source`, `reflected_syntax` and `reflected_payload` check
+  the three quotations against independent specifications. `NamedSyntax`
+  covers two distinct three-letter lowercase names and one assignment,
+  with exact separators and references bound by declaration order. For
+  this grammar the text determines unique rows, even for self-copies.
+* `reflected_chain` constructs the Form instruction memory from those rows
+  at any natural base in any prior memory. It gives a run and a unique
+  state and cost for every completed run. The RV64 model fetches four
+  bytes at a time from the quoted suffix and decodes the instructions.
+  If Form slot 0 and x5 initially contain the same natural value, slot 1
+  and x6 agree on that value after the copy. Slot 2 and x7 are zero.
+  The other registers are preserved. Both arithmetic steps add zero,
+  so agreement does not rely on a general wraparound correspondence.
+* `reflected_build` constructs a modeled 20,492-byte file, including the
+  [reference ELF prefix](FORM-ELF.md), and a fresh successful stage given
+  source availability, successful I/O and rename. `reflected_publish`
+  covers arbitrary modeled stages with the specified prefix length and
+  metadata premises. Success gives exact file contents, a suffix read
+  and the chain for **every** such read. Failure preserves the prior file.
+* `reflected_world` covers all finite traces starting at payload PC 0.
+  Hidden state and delay counts are unrestricted. Delays must preserve
+  the observed PC and register file. Retirements must project to the
+  byte fetch, decode and local register rules in `RvCopyStep`. Each trace
+  is a valid prefix. If every enabled instruction admits a finite extension
+  by one retirement, a maximal execution exists and **every** finite maximal
+  execution has the specified register file at PC 2 after two retirements.
+  Here PCs count words. ECALL is fetched, not retired. Maximal means no
+  such extension remains, not merely no immediate step. `RvCopyDelay`
+  constructs a model with a delay before each instruction. This proves
+  neither scheduler fairness nor a cycle bound.
 
 ### Which checks support this?
 
@@ -197,14 +236,19 @@ this proof.
 * **Integration checks:** `scripts/test-form-source.py` compares named
   and explicit Sys outputs on the Linux CLI. `scripts/check-form-bootstrap.py`
   checks independently specified records and RV64 bytes, including an
-  overwritten sum and a jump over a two-word literal. A reproducible
-  compiler could consistently make the same mistake on every rebuild.
+  overwritten sum and a jump over a two-word literal. Run
+  `python3 scripts/test-reflected-copy.py` to compare both ELF outputs
+  and the full five-page prefix, inspect loaded bytes and all 32 integer
+  registers at the three PCs in QEMU (cold and primed), and reject a
+  changed spelling, a stale payload and a one-bit candidate change without
+  replacing the output. These are observations, not proofs of the host.
 
-There is no single Form proof from arbitrary named text through the
-running [Linux host](FORM-HOST.md), kernel, file publication and physical
-hardware. In particular the copy theorem does not prove the parser always
-selects those rows. The [release contract](RUNTIME-RELEASE.md) is separate
-from development compilation.
+This validates one translation, not the parser or compiler for arbitrary
+input. The [Linux host](FORM-HOST.md) must quote the right buffers, the
+checker must be sound, and the OS, loader and processor must implement
+their stated contracts. The prefix construction does not verify boot
+execution. There is no hardware optimality claim. The [release contract](RUNTIME-RELEASE.md)
+is separate from development compilation.
 
 ## Source, machine and cost
 
