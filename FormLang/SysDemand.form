@@ -1,0 +1,66 @@
+import SysForest
+import SysModes
+import SysWire
+
+# The residual grammar. A Need is an actual numeral followed by a stream
+# satisfying the continuation, not a promise that a numeral will arrive.
+def SysNeed : SysForests -> SysTokens -> Prop := fun (P : SysForests) (t : SysTokens) =>
+  forall (R : SysTokens -> Prop), (forall (v : Count) (u : SysTokens), P v u -> R (sysNum v u)) -> R t
+theorem sys_need : forall (P : SysForests) (v : Count) (u : SysTokens), P v u -> SysNeed P (sysNum v u)
+  by term fun (P : SysForests) (v : Count) (u : SysTokens) (h : P v u) (R : SysTokens -> Prop)
+    (k : forall (a : Count) (t : SysTokens), P a t -> R (sysNum a t)) => k v u h
+def SysArg1 : SysForests := fun (n : Count) => SysNeed (fun (v : Count) => SysForest n)
+def SysArg2 : SysForests := fun (n : Count) => SysNeed (fun (v : Count) => SysArg1 n)
+def SysArg3 : SysForests := fun (n : Count) => SysNeed (fun (v : Count) => SysArg2 n)
+def SysBatch : Count -> SysForests := fun (n : Count) (k : Count) (t : SysTokens) =>
+  forall (Z : Prop), (forall (d : Code) (r : SysTokens), SysRaw k t d r -> SysForest n r -> Z) -> Z
+def SysField4 : Count -> Count -> Count -> Count -> Count -> SysForests :=
+  fun (n : Count) (k : Count) (o : Count) (a : Count) (b : Count) (c : Count) (t : SysTokens) =>
+    Both (SysCanonical (record o a b c)) (SysBatch n k t)
+def SysField3 : Count -> Count -> Count -> Count -> SysForests :=
+  fun (n : Count) (k : Count) (o : Count) (a : Count) (b : Count) => SysNeed (SysField4 n k o a b)
+def SysField2 : Count -> Count -> Count -> SysForests :=
+  fun (n : Count) (k : Count) (o : Count) (a : Count) => SysNeed (SysField3 n k o a)
+def SysField1 : Count -> Count -> SysForests :=
+  fun (n : Count) (k : Count) (o : Count) => SysNeed (SysField2 n k o)
+
+# One invariant covers all nine states. At an instruction boundary an
+# accepting run must supply exactly n complete remaining statements.
+def SysWant : SysTokens -> SysAct := fun (t : SysTokens) (n : Count) (q : SysMode) =>
+  q (SysForest n t) (SysArg1 n t) (SysArg2 n t) (SysArg3 n t) (SysNeed (SysBatch n) t)
+    (fun (k : Count) => SysNeed (SysField1 n k) t)
+    (fun (k : Count) (o : Count) => SysField1 n k o t)
+    (fun (k : Count) (o : Count) (a : Count) => SysField2 n k o a t)
+    (fun (k : Count) (o : Count) (a : Count) (b : Count) => SysField3 n k o a b t)
+def SysInv : SysTokens -> Prop := fun (t : SysTokens) =>
+  forall (n : Count), IsCount n -> forall (q : SysMode), SysState q -> sysRun t n q -> SysWant t n q
+
+theorem sys_pack : forall (n : Count) (k : Count) (t : SysTokens),
+    SysNeed (SysField1 n k) t -> SysBatch n (succN k) t
+  by term fun (n : Count) (k : Count) (t : SysTokens) (h : SysNeed (SysField1 n k) t) =>
+    h (SysBatch n (succN k)) (fun (o : Count) (u : SysTokens) (g : SysField1 n k o u) =>
+      g (fun (v : SysTokens) => SysBatch n (succN k) (sysNum o v))
+        (fun (a : Count) (v : SysTokens) (p : SysField2 n k o a v) =>
+          p (fun (x : SysTokens) => SysBatch n (succN k) (sysNum o (sysNum a x)))
+            (fun (b : Count) (x : SysTokens) (q : SysField3 n k o a b x) =>
+              q (fun (y : SysTokens) => SysBatch n (succN k) (sysNum o (sysNum a (sysNum b y))))
+                (fun (c : Count) (y : SysTokens) (last : SysField4 n k o a b c y) (Z : Prop)
+                  (f : forall (d : Code) (r : SysTokens),
+                    SysRaw (succN k) (sysFour o a b c y) d r -> SysForest n r -> Z) =>
+                  last Z (fun (canon : SysCanonical (record o a b c)) (tail : SysBatch n k y) =>
+                    sys_canonical_decode (record o a b c) canon Z
+                      (fun (i : Instr) (w : SysRound (record o a b c) i) =>
+                        tail Z (fun (d : Code) (r : SysTokens) (raw : SysRaw k y d r) =>
+                          f (joinI (oneI i) d) r (sys_more k o a b c y i d r w raw))))))))
+
+theorem sys_batch : forall (t : SysTokens), SysInv t -> forall (n : Count), IsCount n ->
+    forall (k : Count), IsCount k -> sysBegin (sysRun t) n k -> SysBatch n k t
+  by term fun (t : SysTokens) (ih : SysInv t) (n : Count) (hn : IsCount n) =>
+    count_ind (fun (k : Count) => sysBegin (sysRun t) n k -> SysBatch n k t)
+      (fun (h : sysRun t n sysB) (Z : Prop)
+        (f : forall (d : Code) (r : SysTokens), SysRaw zeroN t d r -> SysForest n r -> Z) =>
+        f emptyI t (sys_empty t) (ih n hn sysB sys_mode_B h))
+      (fun (k : Count) (hk : IsCount k) (prev : sysBegin (sysRun t) n k -> SysBatch n k t)
+        (h : sysBegin (sysRun t) n (succN k)) =>
+        sys_pack n k t (ih n hn (sysRaw k) (sys_mode_Raw k hk)
+          (nat_pred_succ k hk (fun (m : Count) => sysRun t n (sysRaw m)) h)))

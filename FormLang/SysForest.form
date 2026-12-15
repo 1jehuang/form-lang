@@ -1,0 +1,57 @@
+import SysParser
+
+# A forest of n complete statements covers the entire remaining input.
+# Independent of the validator: the step takes a real recursive parse
+# followed by exactly n further parses, starting at the returned suffix.
+def SysForests : Type3 := Count -> SysTokens -> Prop
+def SysCons : SysForests -> Prop := fun (P : SysForests) =>
+  forall (n : Count) (t : SysTokens) (s : Stmt) (r : SysTokens),
+    IsCount n -> SysParse t s r -> P n r -> P (succN n) t
+def SysForest : SysForests := fun (n : Count) (t : SysTokens) =>
+  forall (P : SysForests), P zeroN sysNil -> SysCons P -> P n t
+theorem sys_end : SysForest zeroN sysNil
+  by term fun (P : SysForests) (z : P zeroN sysNil) (f : SysCons P) => z
+theorem sys_cons : SysCons SysForest
+  by term fun (n : Count) (t : SysTokens) (s : Stmt) (r : SysTokens) (hn : IsCount n)
+    (h : SysParse t s r) (g : SysForest n r) (P : SysForests) (z : P zeroN sysNil) (f : SysCons P) =>
+    f n t s r hn h (g P z f)
+
+def SysHead : SysForests := fun (n : Count) (t : SysTokens) => forall (Z : Prop),
+  (forall (s : Stmt) (r : SysTokens), SysParse t s r -> SysForest n r -> Z) -> Z
+# Carry the original forest along with one-step inversion. In particular,
+# uncons has to return evidence for the tail at exactly the requested index.
+def SysView : SysForests := fun (n : Count) (t : SysTokens) => Both (SysForest n t)
+  (forall (m : Count), IsCount m -> EqN (succN m) n -> SysHead m t)
+theorem sys_view : SysCons SysView
+  by term fun (n : Count) (t : SysTokens) (s : Stmt) (r : SysTokens)
+    (hn : IsCount n) (h : SysParse t s r) (ih : SysView n r) =>
+    ih (SysView (succN n) t) (fun (f : SysForest n r)
+      (v : forall (m : Count), IsCount m -> EqN (succN m) n -> SysHead m r) =>
+      both_intro (SysForest (succN n) t)
+        (forall (m : Count), IsCount m -> EqN (succN m) (succN n) -> SysHead m t)
+        (sys_cons n t s r hn h f)
+        (fun (m : Count) (hm : IsCount m) (e : EqN (succN m) (succN n)) (Z : Prop)
+          (k : forall (u : Stmt) (x : SysTokens), SysParse t u x -> SysForest m x -> Z) =>
+          k s r h (nat_symm m n (nat_succ_inj m n hm hn e) (fun (j : Count) => SysForest j r) f)))
+theorem sys_split : forall (n : Count) (t : SysTokens), IsCount n -> SysForest (succN n) t -> SysHead n t
+  by term fun (n : Count) (t : SysTokens) (hn : IsCount n) (h : SysForest (succN n) t) =>
+    both_right (SysForest (succN n) t)
+      (forall (m : Count), IsCount m -> EqN (succN m) (succN n) -> SysHead m t)
+      (h SysView
+        (both_intro (SysForest zeroN sysNil)
+          (forall (m : Count), IsCount m -> EqN (succN m) zeroN -> SysHead m sysNil) sys_end
+          (fun (m : Count) (hm : IsCount m) (e : EqN (succN m) zeroN) =>
+            e NonzeroN (fun (q : VoidP) => q) (SysHead m sysNil))) sys_view)
+      n hn (nat_refl (succN n))
+theorem sys_last : forall (t : SysTokens), SysForest zeroN t -> forall (P : SysTokens -> Prop), P t -> P sysNil
+  by term fun (t : SysTokens) (h : SysForest zeroN t) (P : SysTokens -> Prop) =>
+    h (fun (n : Count) (u : SysTokens) => EqN n zeroN -> P u -> P sysNil)
+      (fun (e : EqN zeroN zeroN) (p : P sysNil) => p)
+      (fun (n : Count) (u : SysTokens) (s : Stmt) (r : SysTokens) (hn : IsCount n) (g : SysParse u s r)
+        (ih : EqN n zeroN -> P r -> P sysNil) (e : EqN (succN n) zeroN) =>
+        e NonzeroN (fun (q : VoidP) => q) (P u -> P sysNil)) (nat_refl zeroN)
+theorem sys_single : forall (t : SysTokens), SysForest w1 t -> SysComplete t
+  by term fun (t : SysTokens) (h : SysForest w1 t) (Z : Prop)
+    (k : forall (s : Stmt), SysParse t s sysNil -> Z) => sys_split zeroN t is_zero h Z
+      (fun (s : Stmt) (r : SysTokens) (p : SysParse t s r) (z : SysForest zeroN r) =>
+        k s (sys_last r z (SysParse t s) p))
