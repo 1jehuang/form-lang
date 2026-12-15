@@ -1,0 +1,78 @@
+import RvRun
+import RvControl
+
+# registers src dst  /  dst = src. PCs count instructions, not bytes.
+def rvCopySrc : RvReg := rvReg rvO rvO rvI rvO rvI
+def rvCopyDst : RvReg := rvReg rvO rvO rvI rvI rvO
+def rvCopyTmp : RvReg := rvReg rvO rvO rvI rvI rvI
+def rvCopyZero : RvInstr := rvAddi rvCopyTmp rvX0 rvO rvX0 rvO rvX0
+def rvCopyAdd : RvInstr := rvAdd rvCopyDst rvCopySrc rvCopyTmp
+def RvCopyFetch : RvImage -> Prop := fun (img : RvImage) =>
+  Both (img zeroN (rvEncode rvCopyZero))
+    (Both (img (succN zeroN) (rvEncode rvCopyAdd)) (img (succN (succN zeroN)) (rvEncode rvEcall)))
+
+# Independent, MSB-first word literals. The fetch proofs below must typecheck
+# with these exact witnesses against the encoded instructions in RvCopyFetch.
+# 0x00000393: addi x7,x0,0
+def rvCopyZeroWord : RvWord := fun (X : Type2) (k : RvRaw X) => k
+  rvO rvO rvO rvO  rvO rvO rvO rvO  rvO rvO rvO rvO  rvO rvO rvO rvO
+  rvO rvO rvO rvO  rvO rvO rvI rvI  rvI rvO rvO rvI  rvO rvO rvI rvI
+# 0x00728333: add x6,x5,x7
+def rvCopyAddWord : RvWord := fun (X : Type2) (k : RvRaw X) => k
+  rvO rvO rvO rvO  rvO rvO rvO rvO  rvO rvI rvI rvI  rvO rvO rvI rvO
+  rvI rvO rvO rvO  rvO rvO rvI rvI  rvO rvO rvI rvI  rvO rvO rvI rvI
+# 0x00000073: ecall
+def rvCopyEcallWord : RvWord := fun (X : Type2) (k : RvRaw X) => k
+  rvO rvO rvO rvO  rvO rvO rvO rvO  rvO rvO rvO rvO  rvO rvO rvO rvO
+  rvO rvO rvO rvO  rvO rvO rvO rvO  rvO rvI rvI rvI  rvO rvO rvI rvI
+
+# A five-bit address comparison. mux selects its first value at zero,
+# otherwise its second. A write selects exactly the matching nonzero rd.
+def rvCopyMux : Count -> Count -> Count -> Count := fun (b : Count) (lo : Count) (hi : Count)
+    (X : Type1) (f : X -> X) (z : X) => b X (fun (u : X) => hi X f z) (lo X f z)
+def rvCopyXor : Count -> Count -> Count := fun (a : Count) (b : Count) =>
+  rvCopyMux a b (rvCopyMux b rvI rvO)
+def rvCopyMatch : RvReg -> RvReg -> Count := fun (d : RvReg) (a : RvReg) =>
+  rvCopyMux (addN (rvCopyXor (rvR4 d) (rvR4 a)) (addN (rvCopyXor (rvR3 d) (rvR3 a))
+    (addN (rvCopyXor (rvR2 d) (rvR2 a)) (addN (rvCopyXor (rvR1 d) (rvR1 a))
+      (rvCopyXor (rvR0 d) (rvR0 a)))))) rvI rvO
+def rvCopyWrite : RvRegs -> RvReg -> Count -> RvRegs :=
+  fun (r : RvRegs) (d : RvReg) (v : Count) (a : RvReg) =>
+    rvCopyMux (rvCopyMatch d a) (r a) (rvCopyMux (rvCopyMatch d rvX0) v (r a))
+
+# The supported data path is ADDI with a zero immediate and ADD with a
+# zero right operand. Compute both sums from the decoded operands. No
+# arbitrary-precision addition is being used to model an overflowing ADD.
+def rvCopySum : RvRegs -> RvReg -> RvReg -> Count -> RvRegs :=
+  fun (r : RvRegs) (d : RvReg) (a : RvReg) (v : Count) =>
+    rvCopyWrite r d (addN (rvReadReg r a) v)
+def rvCopyMid : RvRegs -> RvRegs := fun (r : RvRegs) => rvCopySum r rvCopyTmp rvX0 zeroN
+def rvCopyOut : RvRegs -> RvRegs := fun (r : RvRegs) =>
+  rvCopySum (rvCopyMid r) rvCopyDst rvCopySrc (rvReadReg (rvCopyMid r) rvCopyTmp)
+
+# Least action closed under these two rules. Rebuilding all five selector
+# bits matches the register operands supplied by the instruction decoder.
+def RvCopyI : RvAction RvRegs -> Prop := fun (act : RvAction RvRegs) =>
+  forall (p : Count) (r : RvRegs) (d : RvReg) (a : RvReg),
+    act p r (succN p) (rvCopySum r (rvFive d) (rvFive a) zeroN) (rvAddi d a rvO rvX0 rvO rvX0)
+def RvCopyR : RvAction RvRegs -> Prop := fun (act : RvAction RvRegs) =>
+  forall (p : Count) (r : RvRegs) (d : RvReg) (a : RvReg) (b : RvReg),
+    EqN (rvReadReg r (rvFive b)) zeroN ->
+    act p r (succN p) (rvCopySum r (rvFive d) (rvFive a) (rvReadReg r (rvFive b))) (rvAdd d a b)
+def rvCopyAct : RvAction RvRegs := fun (p : Count) (r : RvRegs) (q : Count) (t : RvRegs) (i : RvInstr) =>
+  forall (act : RvAction RvRegs), RvCopyI act -> RvCopyR act -> act p r q t i
+
+theorem rv_copy_zero_step : forall (img : RvImage) (r : RvRegs), img zeroN (rvEncode rvCopyZero) ->
+    rvStepW RvRegs rvCopyAct img zeroN r rvI (rvCopyMid r)
+  by term fun (img : RvImage) (r : RvRegs) (h : img zeroN (rvEncode rvCopyZero))
+    (Z : Prop) (k : forall (w : RvWord), img zeroN w -> rvDecode w (rvCopyAct zeroN r rvI (rvCopyMid r)) -> Z) =>
+    k rvCopyZeroWord h (fun (act : RvAction RvRegs) (addi : RvCopyI act) (add : RvCopyR act) =>
+      addi zeroN r rvCopyTmp rvX0)
+theorem rv_copy_mid_zero : forall (r : RvRegs), EqN (rvReadReg (rvCopyMid r) rvCopyTmp) zeroN
+  by term fun (r : RvRegs) => rv_read_zero r
+theorem rv_copy_add_step : forall (img : RvImage) (r : RvRegs), img rvI (rvEncode rvCopyAdd) ->
+    rvStepW RvRegs rvCopyAct img rvI (rvCopyMid r) rv2 (rvCopyOut r)
+  by term fun (img : RvImage) (r : RvRegs) (h : img rvI (rvEncode rvCopyAdd))
+    (Z : Prop) (k : forall (w : RvWord), img rvI w -> rvDecode w (rvCopyAct rvI (rvCopyMid r) rv2 (rvCopyOut r)) -> Z) =>
+    k rvCopyAddWord h (fun (act : RvAction RvRegs) (addi : RvCopyI act) (add : RvCopyR act) =>
+      add rvI (rvCopyMid r) rvCopyDst rvCopySrc rvCopyTmp (rv_copy_mid_zero r))
