@@ -1,0 +1,66 @@
+import SysAlphabet
+import SysRun
+
+# None or a pending numeral. The small projections below ignore a
+# SysTokens argument to keep the result in the selector's universe.
+def SysPending : Type4 := forall (X : Type3), X -> (Count -> X) -> X
+def sysNone : SysPending := fun (X : Type3) (z : X) (s : Count -> X) => z
+def sysSome : Count -> SysPending := fun (a : Count) (X : Type3) (z : X) (s : Count -> X) => s a
+def SysValid : SysPending -> Prop := fun (p : SysPending) => forall (P : SysPending -> Prop),
+  P sysNone -> (forall (a : Count), IsCount a -> P (sysSome a)) -> P p
+theorem sys_none : SysValid sysNone
+  by term fun (P : SysPending -> Prop) (z : P sysNone) (s : forall (a : Count), IsCount a -> P (sysSome a)) => z
+theorem sys_some : forall (a : Count), IsCount a -> SysValid (sysSome a)
+  by term fun (a : Count) (ha : IsCount a) (P : SysPending -> Prop) (z : P sysNone)
+    (s : forall (v : Count), IsCount v -> P (sysSome v)) => s a ha
+def sysValue : SysPending -> Count := fun (p : SysPending) => p (SysTokens -> Count)
+  (fun (t : SysTokens) => zeroN) (fun (a : Count) (t : SysTokens) => a) sysNil
+def sysCarry : SysPending -> Count -> Count := fun (p : SysPending) (n : Count) => p (SysTokens -> Count)
+  (fun (t : SysTokens) => n) (fun (a : Count) (t : SysTokens) => succN n) sysNil
+def sysEmit : SysPending -> SysTokens -> SysTokens := fun (p : SysPending) (t : SysTokens) =>
+  p SysTokens t (fun (a : Count) => sysNum a t)
+def sysFlush : SysPending -> SysAct -> SysAct := fun (p : SysPending) (f : SysAct) =>
+  p (SysTokens -> SysAct) (fun (t : SysTokens) => f) (fun (a : Count) (t : SysTokens) => sysNumber a f) sysNil
+
+def sysDecimal : Count -> Count -> Count := fun (a : Count) (d : Count) => addN (timesI (succN w9) a) d
+def sysNext : SysPending -> Count -> SysPending := fun (p : SysPending) (d : Count) =>
+  sysSome (sysDecimal (sysValue p) d)
+theorem sys_value : forall (p : SysPending), SysValid p -> IsCount (sysValue p)
+  by term fun (p : SysPending) (h : SysValid p) => h (fun (q : SysPending) => IsCount (sysValue q))
+    is_zero (fun (a : Count) (ha : IsCount a) => ha)
+theorem sys_next : forall (p : SysPending) (d : Count), SysValid p -> IsCount d -> SysValid (sysNext p d)
+  by term fun (p : SysPending) (d : Count) (h : SysValid p) (hd : IsCount d) =>
+    sys_some (sysDecimal (sysValue p) d) (is_add (timesI (succN w9) (sysValue p)) d
+      (is_times (succN w9) (sysValue p) sys_nat10 (sys_value p h)) hd)
+
+# Retain one classified event per input character. The underlying raw
+# source is a fold of arbitrary natural codes, before NUL framing.
+def SysText : Type5 := forall (X : Type4), X -> (SysGlyph -> X -> X) -> X
+def sysEof : SysText := fun (X : Type4) (z : X) (f : SysGlyph -> X -> X) => z
+def sysChar : SysGlyph -> SysText -> SysText := fun (c : SysGlyph) (s : SysText)
+  (X : Type4) (z : X) (f : SysGlyph -> X -> X) => f c (s X z f)
+def sysChars : SysText -> Count := fun (s : SysText) => s (SysPending -> Count)
+  (fun (p : SysPending) => zeroN) (fun (g : SysGlyph) (f : SysPending -> Count) (p : SysPending) => succN (f p)) sysNone
+def SysConsChar : (SysText -> Prop) -> Prop := fun (P : SysText -> Prop) =>
+  forall (c : SysGlyph) (s : SysText), SysClass c -> P s -> P (sysChar c s)
+def SysEvents : SysText -> Prop := fun (s : SysText) =>
+  forall (P : SysText -> Prop), P sysEof -> SysConsChar P -> P s
+def SysSource : Type6 := forall (X : Type5), X -> (Count -> X -> X) -> X
+def sysStop : SysSource := fun (X : Type5) (z : X) (f : Count -> X -> X) => z
+def sysByte : Count -> SysSource -> SysSource := fun (c : Count) (s : SysSource) (X : Type5)
+  (z : X) (f : Count -> X -> X) => f c (s X z f)
+def sysText : SysSource -> SysText := fun (s : SysSource) =>
+  s SysText sysEof (fun (c : Count) => sysChar (sysClass c))
+def SysSourceStep : (SysSource -> Prop) -> Prop := fun (P : SysSource -> Prop) =>
+  forall (c : Count) (s : SysSource), IsCount c -> P s -> P (sysByte c s)
+def SysCodes : SysSource -> Prop := fun (s : SysSource) =>
+  forall (P : SysSource -> Prop), P sysStop -> SysSourceStep P -> P s
+theorem sys_stop : SysCodes sysStop
+  by term fun (P : SysSource -> Prop) (z : P sysStop) (f : SysSourceStep P) => z
+theorem sys_byte : SysSourceStep SysCodes
+  by term fun (c : Count) (s : SysSource) (hc : IsCount c) (h : SysCodes s)
+    (P : SysSource -> Prop) (z : P sysStop) (f : SysSourceStep P) => f c s hc (h P z f)
+theorem sys_classify : forall (s : SysSource), SysCodes s -> SysEvents (sysText s)
+  by term fun (s : SysSource) (h : SysCodes s) (P : SysText -> Prop) (z : P sysEof) (f : SysConsChar P) =>
+    h (fun (t : SysSource) => P (sysText t)) z
+      (fun (c : Count) (t : SysSource) (hc : IsCount c) => f (sysClass c) (sysText t) (sys_class_total c hc))

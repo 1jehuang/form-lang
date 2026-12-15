@@ -1,0 +1,97 @@
+import SysText
+
+# Reference lexer. Continuation semantics: observe the resulting tokens
+# with any predicate. This fold has no validation, bounds or arity tests.
+def SysLexF : Type4 := SysPending -> (SysTokens -> Prop) -> Prop
+def sysLexEnd : SysLexF := fun (p : SysPending) (P : SysTokens -> Prop) => P (sysEmit p sysNil)
+def sysLexStep : SysGlyph -> SysLexF -> SysLexF := fun (g : SysGlyph) (f : SysLexF)
+  (p : SysPending) (P : SysTokens -> Prop) =>
+  g (fun (d : Count) => f (sysNext p d) P)
+    (fun (k : SysKey) => f sysNone (fun (t : SysTokens) => P (sysEmit p (sysKw k t))))
+    (f sysNone (fun (t : SysTokens) => P (sysEmit p t)))
+def sysLexGo : SysText -> SysLexF := fun (s : SysText) => s SysLexF sysLexEnd sysLexStep
+def sysLex : SysSource -> (SysTokens -> Prop) -> Prop := fun (s : SysSource) => sysLexGo (sysText s) sysNone
+
+# Generate its computation graph. In particular both the end marker
+# and a non-digit flush any pending numeral before further keywords.
+def SysLexer : Type5 := SysText -> SysPending -> SysTokens -> Prop
+def SysEndLex : SysLexer -> Prop := fun (P : SysLexer) =>
+  forall (p : SysPending), SysValid p -> P sysEof p (sysEmit p sysNil)
+def SysDigitLex : SysLexer -> Prop := fun (P : SysLexer) =>
+  forall (d : Count) (s : SysText) (p : SysPending) (t : SysTokens),
+    IsCount d -> LeN d w9 -> SysValid p -> P s (sysNext p d) t -> P (sysChar (sysDigit d) s) p t
+def SysLetterLex : SysLexer -> Prop := fun (P : SysLexer) =>
+  forall (k : SysKey) (s : SysText) (p : SysPending) (t : SysTokens),
+    SysKeyword k -> SysValid p -> P s sysNone t -> P (sysChar (sysLetter k) s) p (sysEmit p (sysKw k t))
+def SysGapLex : SysLexer -> Prop := fun (P : SysLexer) =>
+  forall (s : SysText) (p : SysPending) (t : SysTokens),
+    SysValid p -> P s sysNone t -> P (sysChar sysGap s) p (sysEmit p t)
+def SysLex : SysLexer := fun (s : SysText) (p : SysPending) (t : SysTokens) => forall (P : SysLexer),
+  SysEndLex P -> SysDigitLex P -> SysLetterLex P -> SysGapLex P -> P s p t
+
+theorem sys_lex_end : SysEndLex SysLex
+  by term fun (p : SysPending) (hp : SysValid p) (P : SysLexer)
+    (z : SysEndLex P) (d : SysDigitLex P) (k : SysLetterLex P) (g : SysGapLex P) => z p hp
+theorem sys_lex_digit : SysDigitLex SysLex
+  by term fun (a : Count) (s : SysText) (p : SysPending) (t : SysTokens)
+    (ha : IsCount a) (l : LeN a w9) (hp : SysValid p) (h : SysLex s (sysNext p a) t)
+    (P : SysLexer) (z : SysEndLex P) (d : SysDigitLex P) (k : SysLetterLex P) (g : SysGapLex P) =>
+    d a s p t ha l hp (h P z d k g)
+theorem sys_lex_key : SysLetterLex SysLex
+  by term fun (x : SysKey) (s : SysText) (p : SysPending) (t : SysTokens)
+    (hx : SysKeyword x) (hp : SysValid p) (h : SysLex s sysNone t)
+    (P : SysLexer) (z : SysEndLex P) (d : SysDigitLex P) (k : SysLetterLex P) (g : SysGapLex P) =>
+    k x s p t hx hp (h P z d k g)
+theorem sys_lex_gap : SysGapLex SysLex
+  by term fun (s : SysText) (p : SysPending) (t : SysTokens) (hp : SysValid p) (h : SysLex s sysNone t)
+    (P : SysLexer) (z : SysEndLex P) (d : SysDigitLex P) (k : SysLetterLex P) (g : SysGapLex P) =>
+    g s p t hp (h P z d k g)
+
+def SysLexTotal : SysText -> Prop := fun (s : SysText) => forall (p : SysPending), SysValid p ->
+  forall (Z : Prop), (forall (t : SysTokens), SysLex s p t -> Z) -> Z
+theorem sys_lex_total : forall (s : SysText), SysEvents s -> SysLexTotal s
+  by term fun (s : SysText) (h : SysEvents s) => h SysLexTotal
+    (fun (p : SysPending) (hp : SysValid p) (Z : Prop)
+      (f : forall (t : SysTokens), SysLex sysEof p t -> Z) => f (sysEmit p sysNil) (sys_lex_end p hp))
+    (fun (c : SysGlyph) (u : SysText) (hc : SysClass c) (ih : SysLexTotal u) =>
+      hc (fun (g : SysGlyph) => SysLexTotal (sysChar g u))
+        (fun (p : SysPending) (hp : SysValid p) (Z : Prop)
+          (f : forall (t : SysTokens), SysLex (sysChar sysGap u) p t -> Z) =>
+          ih sysNone sys_none Z (fun (t : SysTokens) (g : SysLex u sysNone t) =>
+            f (sysEmit p t) (sys_lex_gap u p t hp g)))
+        (fun (d : Count) (hd : IsCount d) (l : LeN d w9) (p : SysPending) (hp : SysValid p) (Z : Prop)
+          (f : forall (t : SysTokens), SysLex (sysChar (sysDigit d) u) p t -> Z) =>
+          ih (sysNext p d) (sys_next p d hp hd) Z (fun (t : SysTokens) (g : SysLex u (sysNext p d) t) =>
+            f t (sys_lex_digit d u p t hd l hp g)))
+        (fun (k : SysKey) (hk : SysKeyword k) (p : SysPending) (hp : SysValid p) (Z : Prop)
+          (f : forall (t : SysTokens), SysLex (sysChar (sysLetter k) u) p t -> Z) =>
+          ih sysNone sys_none Z (fun (t : SysTokens) (g : SysLex u sysNone t) =>
+            f (sysEmit p (sysKw k t)) (sys_lex_key k u p t hk hp g))))
+
+def SysLexExact : SysLexer := fun (s : SysText) (p : SysPending) (t : SysTokens) =>
+  forall (P : SysTokens -> Prop), Eq Prop (sysLexGo s p P) (P t)
+theorem sys_lex_exact : forall (s : SysText) (p : SysPending) (t : SysTokens), SysLex s p t -> SysLexExact s p t
+  by term fun (s : SysText) (p : SysPending) (t : SysTokens) (h : SysLex s p t) => h SysLexExact
+    (fun (q : SysPending) (hq : SysValid q) (P : SysTokens -> Prop) => refl Prop (P (sysEmit q sysNil)))
+    (fun (d : Count) (u : SysText) (q : SysPending) (v : SysTokens) (hd : IsCount d) (l : LeN d w9)
+      (hq : SysValid q) (ih : SysLexExact u (sysNext q d) v) => ih)
+    (fun (k : SysKey) (u : SysText) (q : SysPending) (v : SysTokens) (hk : SysKeyword k)
+      (hq : SysValid q) (ih : SysLexExact u sysNone v) (P : SysTokens -> Prop) =>
+      ih (fun (x : SysTokens) => P (sysEmit q (sysKw k x))))
+    (fun (u : SysText) (q : SysPending) (v : SysTokens) (hq : SysValid q)
+      (ih : SysLexExact u sysNone v) (P : SysTokens -> Prop) => ih (fun (x : SysTokens) => P (sysEmit q x)))
+
+theorem sys_emit_stream : forall (p : SysPending), SysValid p -> forall (t : SysTokens),
+    SysStream t -> SysStream (sysEmit p t)
+  by term fun (p : SysPending) (h : SysValid p) (t : SysTokens) (ht : SysStream t) =>
+    h (fun (q : SysPending) => SysStream (sysEmit q t)) ht
+      (fun (a : Count) (ha : IsCount a) => sys_num a t ha ht)
+theorem sys_lex_stream : forall (s : SysText) (p : SysPending) (t : SysTokens), SysLex s p t -> SysStream t
+  by term fun (s : SysText) (p : SysPending) (t : SysTokens) (h : SysLex s p t) =>
+    h (fun (u : SysText) (q : SysPending) (v : SysTokens) => SysStream v)
+      (fun (q : SysPending) (hq : SysValid q) => sys_emit_stream q hq sysNil sys_nil)
+      (fun (d : Count) (u : SysText) (q : SysPending) (v : SysTokens) (hd : IsCount d) (l : LeN d w9)
+        (hq : SysValid q) (ih : SysStream v) => ih)
+      (fun (k : SysKey) (u : SysText) (q : SysPending) (v : SysTokens) (hk : SysKeyword k)
+        (hq : SysValid q) (ih : SysStream v) => sys_emit_stream q hq (sysKw k v) (sys_kw k v hk ih))
+      (fun (u : SysText) (q : SysPending) (v : SysTokens) (hq : SysValid q) => sys_emit_stream q hq v)
