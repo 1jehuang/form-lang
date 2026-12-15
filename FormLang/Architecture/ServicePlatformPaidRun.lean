@@ -71,8 +71,8 @@ theorem second (c : Entered p v zr a scratch b z)
     | some => rw [eq] at bad; exact False.elim (bad rfl)
 
 def run (ram : Bytes) (scratch : St) (gf lsr : Nat → Nat) (s : Schedule) (last : Batch)
-    (tenant : Tenant) (f n g l : Nat) : Option End := do
-  let (x,a,rs) ← ServicePlatformVoluntaryDma.execute ram scratch gf s last tenant 80 80 f
+    (tenant : Tenant) (f n g l : Nat) (ip : Nat := 0x100049) : Option End := do
+  let (x,a,rs) ← ServicePlatformVoluntaryDma.execute ram scratch gf s last tenant 80 80 f ip
   let one ← accept lsr false a.ram (ServicePlatformExitGate.handler x a) n
   let (y,e) ← again one.x scratch gf g
   let two ← accept (fun q => lsr (one.reads + q)) true e.ram (ServicePlatformFinalGate.handler y e) l

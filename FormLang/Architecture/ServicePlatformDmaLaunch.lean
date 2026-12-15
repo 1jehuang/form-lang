@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServicePlatformInstallBoot
 import FormLang.Architecture.ServicePlatformDmaFrame
 import FormLang.Architecture.ServicePlatformDmaRun
 import FormLang.Architecture.ServicePlatformUserWalk
@@ -5,7 +6,7 @@ import FormLang.Architecture.ServicePlatformRun
 
 /-! DMA on the physical paired startup. The same checked handoff and
 `Started` supply both guests and the one returned XSt. The byte runner starts
-with IDT installation and the physical CALL store. The warmed word machine
+at the long-mode landing and consumes the installed tables and CALL store. The warmed word machine
 still supplies all data operands. No instruction fetch or DMA batch is
 synthesized from the logical account state. -/
 namespace FormLang.Architecture.ServicePlatformDma
@@ -16,9 +17,18 @@ open ServicePlatformStepLaunch (walked)
 open ServicePlatformRun (Started)
 open ServicePlatform (reserved)
 
-/-- One batch before each instruction, then one final batch at the cut. -/
-def startup (ram : Bytes) (s : Schedule) (last : Batch) :=
-  run last s 0x10040d (input ram) (seed ram)
+/-- First run the uninterrupted landing and setup. Device interleaving starts
+at the native CALL target, one batch per instruction and a final batch at the cut. -/
+def startup (ram : Bytes) (s : Schedule) (last : Batch) (ip : Nat := 0x100049) : Option Result := do
+  let a ← ServicePlatformInstallBoot.setup ram ip
+  run last s a.pc a.cpu a.ram
+
+theorem prepared {initial ram} (h : ServicePlatform.Handoff initial ram) (s : Schedule) (last : Batch) :
+    startup ram s last = run last s 0x10040d (input ram) (seed ram) := by
+  rw [startup, ServicePlatformInstallBoot.ready h]
+  rfl
+
+#print axioms prepared
 
 /-- Expected RAM at a cut, not used by `startup`. -/
 def memory (ram : Bytes) (s : Schedule) (last : Batch) (y : XSt) :=
@@ -58,6 +68,7 @@ theorem factor (h : ServicePlatform.Handoff initial ram)
     exact ⟨_,actual,tables.valid⟩
   have r := follow c.path (frame h (started.launch ram gf)) baseline s last ram
   rw [seed_merge] at r
+  rw [prepared h]
   exact r
 
 /-- No holes in the attainable prefix lengths. Overrunning the RET fails. -/
@@ -140,8 +151,8 @@ theorem replies {pre : Batch} {old : List ServiceDma.Reply}
   exact ⟨fun a ha => (keep a ha).trans (same a ha),by rw [reply]; exact answer⟩
 
 /-- Accept only the actual first-job PC, after the final batch. -/
-def returned (ram : Bytes) (s : Schedule) (last : Batch) : Option (XSt × Bytes × List ServiceDma.Reply) := do
-  let (pc,y,m,rs) ← startup ram s last
+def returned (ram : Bytes) (s : Schedule) (last : Batch) (ip : Nat := 0x100049) : Option (XSt × Bytes × List ServiceDma.Reply) := do
+  let (pc,y,m,rs) ← startup ram s last ip
   guard (pc == 0x10011b)
   return (y,m,rs)
 

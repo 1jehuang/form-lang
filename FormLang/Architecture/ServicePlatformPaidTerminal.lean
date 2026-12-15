@@ -42,8 +42,8 @@ variable {s : Schedule} {last : Batch} {t : Tenant} {r : End}
 
 /-- The dispatcher charges include the scans and native quota decisions. -/
 def run (ram : Bytes) (scratch : St) (gf lsr : Nat → Nat) (s : Schedule) (last : Batch)
-    (t : Tenant) (f n g l i : Nat) : Option (S × List ServiceDma.Reply) := do
-  let a ← ServicePlatformPaidRun.run ram scratch gf lsr s last t f n g l
+    (t : Tenant) (f n g l i : Nat) (ip : Nat := 0x100049) : Option (S × List ServiceDma.Reply) := do
+  let a ← ServicePlatformPaidRun.run ram scratch gf lsr s last t f n g l ip
   let v ← ServicePlatformDoneStop.attempt lsr i (ServicePlatformDoneLive.start a)
   return (v,a.replies)
 

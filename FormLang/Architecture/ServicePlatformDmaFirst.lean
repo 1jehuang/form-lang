@@ -20,9 +20,9 @@ open Sys.X86Trap (St)
 
 /-- The branch into first resume checks the live PC. No use of `memory`,
 `merge`, `backing` or an uninterrupted run in the execution function. -/
-def execute (ram : Bytes) (scratch : St) (s : Schedule) (last : Batch) (t : Tenant) :
-    Option (Output × List ServiceDma.Reply) := do
-  let (x,m,rs) ← returned ram s last
+def execute (ram : Bytes) (scratch : St) (s : Schedule) (last : Batch) (t : Tenant)
+    (ip : Nat := 0x100049) : Option (Output × List ServiceDma.Reply) := do
+  let (x,m,rs) ← returned ram s last ip
   let o ← ServicePlatformFirstResume.run t x m scratch
   return (o,rs)
 

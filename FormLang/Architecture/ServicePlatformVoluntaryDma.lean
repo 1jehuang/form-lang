@@ -22,8 +22,8 @@ variable {initial ram : Bytes} {x : XSt} {B k : Nat} {lsr : Nat → Nat}
   {retire : BootInterrupt.Hook} {p : ServiceRun.Pair staged B lsr}
 
 def execute (ram : Bytes) (scratch : St) (gf : Nat → Nat) (s : Schedule) (last : Batch)
-    (t : Tenant) (a b f : Nat) : Option (XSt × Event × List ServiceDma.Reply) := do
-  let (o,rs) ← ServicePlatformDma.execute ram scratch s last t
+    (t : Tenant) (a b f : Nat) (ip : Nat := 0x100049) : Option (XSt × Event × List ServiceDma.Reply) := do
+  let (o,rs) ← ServicePlatformDma.execute ram scratch s last t ip
   let q ← next false o scratch gf a
   let out ← next true q scratch gf b
   let (op,n,m) ← ServicePlatformRejoinFetch.fetch out

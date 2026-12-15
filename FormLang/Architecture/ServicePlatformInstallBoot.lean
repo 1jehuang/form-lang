@@ -37,7 +37,8 @@ def issue (ram : Bytes) (tr : Nat) (r : State) : Option Launch := do
   let (target,ra) ← ServicePlatformLanding.decodeCall ⟨(ServiceLoader.block r.ram p.pc 5).toArray⟩ p.pc
   return ⟨target, words ram r.sp ra, put r.ram (r.sp-8) ra, tr, r.idtr, p.log⟩
 
-def setup (ram : Bytes) (ip : Nat) : Option Launch := do
+/-- Keep the 385-step evaluator folded during downstream symbolic reasoning. -/
+@[irreducible] def setup (ram : Bytes) (ip : Nat) : Option Launch := do
   let land ← ServicePlatformLanding.run ⟨(ServiceLoader.block ram ip 15).toArray⟩ ip
   guard (land.ds == 16 && land.es == 16 && land.ss == 16)
   let (pc,tr,m) ← ServicePlatformInstallTask.run land.next (ServiceLoader.block ram land.next 37)
@@ -57,7 +58,7 @@ theorem project (h : ServicePlatform.Handoff initial ram) :
   rw [ServicePlatform.reload h]
   rfl
 
-private theorem call (h : ServicePlatform.Handoff initial ram) {r : State}
+theorem call (h : ServicePlatform.Handoff initial ram) {r : State}
     (pc : r.pc = 0x1000c9) (sp : r.sp = 0x10cf50) (mem : r.ram = installed (patch ram))
     (id : r.idtr = PairedImage.idtr.data.toList)
     (io : ServiceLoader.block r.ram 0x1000c9 77 = BootPortSetup.bytes.data.toList)
@@ -97,5 +98,6 @@ theorem ready (h : ServicePlatform.Handoff initial ram) :
   exact call h pc sp m id io e8
 
 #print axioms project
+#print axioms call
 #print axioms ready
 end FormLang.Architecture.ServicePlatformInstallBoot
