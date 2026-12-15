@@ -1,4 +1,4 @@
-import IsaDiv
+import IsaFetch
 import SelfHostData
 
 # The four offsets of a record, independently of its contents.
@@ -36,21 +36,42 @@ theorem assemble_length : forall (d : Code), EqN (wordLen (assemble d)) (timesI 
   by term fun (d : Code) => nat_refl (imageLen d)
 
 def Index4 : Count -> Count -> Count := fun (p : Count) (j : Count) => addN (timesI p w4) j
-theorem index_parts : forall (d : Code), Image d -> forall (p : Count) (i : Instr) (j : Count) (v : Count),
-    Cell d p i -> Field (encode i) j v -> DivRem (Index4 p j) w4 p j
-  by term fun (d : Code) (hd : Image d) (p : Count) (i : Instr) (j : Count) (v : Count)
-    (f : Cell d p i) (s : Field (encode i) j v) =>
-    field_bound (encode i) j v s (DivRem (Index4 p j) w4 p j) (fun (hj : IsCount j) (l : LtN j w4) =>
-      both_intro (IsCount p) (Both (IsCount j) (Both (LtN j w4) (EqN (Index4 p j) (Index4 p j))))
-        (both_left (IsCount p) (LtN p (span d)) (cell_bound d hd p i f))
-        (both_intro (IsCount j) (Both (LtN j w4) (EqN (Index4 p j) (Index4 p j))) hj
-          (both_intro (LtN j w4) (EqN (Index4 p j) (Index4 p j)) l (nat_refl (Index4 p j)))))
+# An independent inverse for the record index. Rotate four slots and
+# increment the vacated slot. Four rotations increment the first slot once.
+def FourSlots : Type1 -> Type1 := fun (X : Type1) => (X -> X -> X -> X -> X) -> X
+def quarter : Count -> Count := fun (n : Count) (X : Type1) (f : X -> X) (z : X) =>
+  n (FourSlots X)
+    (fun (t : FourSlots X) (k : X -> X -> X -> X -> X) =>
+      k (t (fun (a : X) (b : X) (c : X) (d : X) => b)) (t (fun (a : X) (b : X) (c : X) (d : X) => c))
+        (t (fun (a : X) (b : X) (c : X) (d : X) => d)) (f (t (fun (a : X) (b : X) (c : X) (d : X) => a))))
+    (fun (k : X -> X -> X -> X -> X) => k z z z z) (fun (a : X) (b : X) (c : X) (d : X) => a)
+theorem index_quarter : forall (p : Count) (w : Record) (j : Count) (v : Count), IsCount p ->
+    Field w j v -> EqN (quarter (Index4 p j)) p
+  by term fun (p : Count) (w : Record) (j : Count) (v : Count) (hp : IsCount p) (s : Field w j v) =>
+    hp (fun (n : Count) => EqN (quarter (Index4 n j)) n)
+      (s (fun (k : Count) (x : Count) => EqN (quarter k) zeroN)
+        (nat_refl zeroN) (nat_refl zeroN) (nat_refl zeroN) (nat_refl zeroN))
+      (fun (n : Count) => nat_congr succN (quarter (Index4 n j)) n)
+theorem index_unique : forall (p : Count) (q : Count) (w : Record) (t : Record)
+    (j : Count) (v : Count) (m : Count) (z : Count), IsCount p -> IsCount q ->
+    Field w j v -> Field t m z -> EqN (Index4 p j) (Index4 q m) -> Both (EqN p q) (EqN j m)
+  by term fun (p : Count) (q : Count) (w : Record) (t : Record) (j : Count) (v : Count) (m : Count) (z : Count)
+    (hp : IsCount p) (hq : IsCount q) (s : Field w j v) (b : Field t m z) (e : EqN (Index4 p j) (Index4 q m)) =>
+    (fun (eq : EqN p q) => both_intro (EqN p q) (EqN j m) eq
+      (cancel_prefix (timesI q w4) (is_times q w4 hq fourN) j m
+        (both_left (IsCount j) (LtN j w4) (field_bound w j v s))
+        (both_left (IsCount m) (LtN m w4) (field_bound t m z b))
+        (eq (fun (x : Count) => EqN (Index4 x j) (Index4 q m)) e)))
+      (index_quarter q t m z hq b (EqN p) (e (fun (x : Count) => EqN p (quarter x))
+        (nat_symm (quarter (Index4 p j)) p (index_quarter p w j v hp s))))
 theorem assemble_offset : forall (d : Code), Image d -> forall (k : Count) (x : Count),
     WordAt (assemble d) k x -> IsCount k
   by term fun (d : Code) (hd : Image d) (k : Count) (x : Count) (h : WordAt (assemble d) k x) =>
     h (fun (q : Count) (v : Count) => IsCount q)
       (fun (p : Count) (i : Instr) (j : Count) (v : Count) (f : Cell d p i) (s : Field (encode i) j v) =>
-        divrem_count (Index4 p j) w4 p j fourN (index_parts d hd p i j v f s))
+        is_add (timesI p w4) j
+          (is_times p w4 (both_left (IsCount p) (LtN p (span d)) (cell_bound d hd p i f)) fourN)
+          (both_left (IsCount j) (LtN j w4) (field_bound (encode i) j v s)))
 
 # Disjoint intervals of four words plus unique instruction fetch imply
 # uniqueness of every word. A loader cannot pick a different matching byte.
@@ -65,9 +86,9 @@ theorem assemble_unique : forall (d : Code), Image d -> forall (k : Count) (x : 
         g (fun (u : Count) (z : Count) => EqN (Index4 p j) u -> EqN v z)
           (fun (q : Count) (n : Instr) (m : Count) (z : Count) (a : Cell d q n) (b : Field (encode n) m z)
             (e : EqN (Index4 p j) (Index4 q m)) =>
-            divrem_unique (Index4 q m) w4 p j q m fourN
-              (e (fun (u : Count) => DivRem u w4 p j) (index_parts d hd p i j v f s))
-              (index_parts d hd q n m z a b) (EqN v z)
+            index_unique p q (encode i) (encode n) j v m z
+              (both_left (IsCount p) (LtN p (span d)) (cell_bound d hd p i f))
+              (both_left (IsCount q) (LtN q (span d)) (cell_bound d hd q n a)) s b e (EqN v z)
               (fun (eq : EqN p q) (em : EqN j m) =>
                 field_unique (encode n) m v (em (fun (u : Count) => Field (encode n) u v)
                   (cell_unique d hd p i f q n a eq (fun (t : Instr) => Field (encode t) j v) s)) z b)))
