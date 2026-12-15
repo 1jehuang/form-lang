@@ -57,3 +57,102 @@ theorem control_step {p : List Row} {raw : List Nat} {image : List (List Nat)}
       simp [Edge.instr, Edge.native, Isa.stepI, Backend.Rv64.next, tested, zero, taken, oldNext, rvNext]
 
 end FormLang.Simd.Relocation
+
+/-! ## Emission controls
+
+These are finite regression witnesses, not assumptions in `control_step`.
+The literal rows and words below were read as little-endian u64s from
+`./form --kind form` and u32s from `./form` at ELF offset 0x5000 for:
+
+```
+registers x
+vectors a
+x = 0
+loop:
+a = [x]
+a = a + a
+if x > 0 goto loop
+goto done
+[x] = a
+x = 4294967297
+done:
+```
+
+Compare also plain Sys `A 35` with the scalar rows of `reserve`, where
+all 28 reserved slots are `[5,0,0,0]`. The one changed control in the
+negative case is accepted by that scalar compiler, not by compaction.
+-/
+namespace FormLang.Simd.Relocation.Cases
+open Backend.Rv64 Stage2
+
+private def probe (back terminal : Int) : List Row :=
+  [.vector (.init 1), .scalar (.basic (.li 0 0)), .vector (.load 0 0),
+   .vector (.bin .add 0 0 0), .scalar (.basic (.li 1 0)), .scalar (.basic (.sub 2 0 1)),
+   .scalar (.bz 2 2), .scalar (.jmp back), .scalar (.jmp terminal),
+   .vector (.store 0 0), .scalar (.basic (.li 0 4294967297))]
+
+private def scalarWords (jump : Nat) : List Nat :=
+  List.replicate 11 0x12000073 ++ [0x293] ++ List.replicate 9 0x12000073 ++
+  [0x313, 0x62b233, 0x406283b3, 0xfff20213, 0x43f3b3, 0x38463, jump, 0x300006f] ++
+  List.replicate 8 0x12000073 ++ [0x1002b7, 0xc29293, 0x128293, 0x73]
+
+theorem scalar_emission : ScalarPayload (probe (-12) 10) (scalarWords 0xfc5ff06f) := by
+  refine ⟨rfl, ?_⟩
+  rw [Reloc.words_eq]; rfl
+
+/-- Both jumps cross eight-slot transfers. The forward jump also crosses
+one three-word literal and targets the terminal. -/
+theorem compact_emission : compact (probe (-12) 10) = some
+    [[16,1,0,0], [0,0,0,0], [20,0,0,0], [22,0,0,0], [0,1,0,0], [2,2,0,1],
+     [6,2,0,2], [7,1,5,0], [7,0,3,0], [21,0,0,0], [0,0,4294967297,0]] := by decide
+
+theorem patched_emission : patched (probe (-12) 10) (scalarWords 0xfc5ff06f) =
+    [0x20000213, 0x10022073, 0xcd927257, 0xffc20213, 0x20463, 0x100073,
+     0x10000b7, 0xffd08093, 0x1137, 0xffd10113, 0x5e003057, 0x293,
+     0x12f863, 0x22e863, 0xdfd28213, 0x227463, 0x100073, 0x329213, 0x320233,
+     0x2027007, 0x2000057, 0x313, 0x62b233, 0x406283b3, 0xfff20213, 0x43f3b3,
+     0x38463, 0xfc5ff06f, 0x300006f, 0x12f863, 0x22e863, 0xdfd28213, 0x227463,
+     0x100073, 0x329213, 0x320233, 0x2027027, 0x1002b7, 0xc29293, 0x128293, 0x73] := by decide
+
+/-- Changing the jump at scalar PC 24 from -12 to -11 moves the target to
+PC 13, one slot inside the load. Only payload word 27 changes in plain Sys. -/
+theorem interior_control : ScalarPayload (probe (-11) 10) (scalarWords 0xfc9ff06f) ∧
+    compact (probe (-11) 10) = none := by
+  refine ⟨⟨rfl, ?_⟩, ?_⟩
+  · rw [Reloc.words_eq]; rfl
+  · exact compact_interior (e := .jump true) (m := 11) (i := 7) (j := 2) (k := 1)
+      (v := .load 0 0) rfl (by decide) rfl (by decide) (by decide) (by decide)
+
+/-- Old PC 25 + 11 = 36 is one past the terminal. In contrast to the
+interior mutation this also fails in ordinary scalar relocation. -/
+theorem beyond_terminal : (Reloc.words (reserve (probe (-12) 11))).toOption = none ∧
+    compact (probe (-12) 11) = none := by
+  rw [Reloc.words_eq]
+  exact ⟨rfl, by decide⟩
+
+/-- Forward interior, setup interior, forbidden PC zero, negative zero and
+an unsupported backward conditional. Positive zero at a nonzero source is
+a legal self edge. -/
+theorem rejection_controls :
+    compact (probe (-12) 2) = none ∧ compact (probe (-23) 10) = none ∧
+    compact (probe (-24) 10) = none ∧
+    retarget (probe (-12) 10) 7 true 0 = none ∧ retarget (probe (-12) 10) 7 false 0 = some 0 ∧
+    compactRow (probe (-12) 10) 6 (.scalar (.bz 2 (-1))) = none := by decide
+
+private def shipped : List Row :=
+  [.vector (.init 3)] ++ (List.range 8).flatMap (fun n =>
+    [.scalar (.basic (.li 1 (16+n))), .scalar (.basic (.li 2 (1+n))), .scalar (.basic (.st 1 2))]) ++
+  [.scalar (.basic (.li 1 10)), .vector (.splat 1 1), .scalar (.basic (.li 1 1)),
+   .vector (.splat 2 1), .scalar (.basic (.li 0 0)), .scalar (.basic (.li 1 16)),
+   .scalar (.basic (.add 1 1 0)), .vector (.load 0 1), .vector (.bin .mul 0 0 1),
+   .vector (.bin .add 0 0 2), .scalar (.basic (.li 1 32)), .scalar (.basic (.add 1 1 0)),
+   .vector (.store 0 1), .scalar (.basic (.li 1 4)), .scalar (.basic (.add 0 0 1)),
+   .scalar (.basic (.li 1 8)), .scalar (.basic (.sub 2 1 0)), .scalar (.bz 2 2), .scalar (.jmp (-27))]
+
+/-- `examples/simd.form`: the last jump crosses both transfers. -/
+theorem shipped_loop : oldPC shipped 43 = 69 ∧ oldPC shipped 30 = 42 ∧
+    (compact shipped).bind (·[43]?) = some [7,1,13,0] ∧
+    offset shipped 43 = 88 ∧ offset shipped 30 = 58 ∧
+    NativeDecode.decode 0xf89ff06f = some (.j (-30)) := by decide
+
+end FormLang.Simd.Relocation.Cases
