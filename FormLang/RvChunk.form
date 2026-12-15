@@ -1,0 +1,42 @@
+import RvConstruct
+import RvRun
+
+# Flat RV64 chunks, distinct from the four-field Form ISA. Length indexes
+# the right summand of a concatenation. Placement has no opcode premises.
+def RvChunk : Type5 := forall (X : Type4), (Count -> RvCode -> X) -> X
+def rvChunk : Count -> RvCode -> RvChunk := fun (n : Count) (c : RvCode) (X : Type4)
+  (k : Count -> RvCode -> X) => k n c
+def rvLength : RvChunk -> Count := fun (a : RvChunk) (X : Type1) (f : X -> X) (z : X) =>
+  a (RvInstr -> X) (fun (n : Count) (c : RvCode) (unused : RvInstr) => n X f z) rvEcall
+def rvCells : RvChunk -> RvCode := fun (a : RvChunk) => a RvCode (fun (n : Count) (c : RvCode) => c)
+def rvEmpty : RvChunk := rvChunk zeroN (fun (p : Count) (i : RvInstr) => VoidP)
+def rvOneI : RvInstr -> RvChunk := fun (i : RvInstr) => rvChunk rvI (fun (p : Count) (j : RvInstr) =>
+  forall (Q : RvCode), Q zeroN i -> Q p j)
+def rvCat : RvChunk -> RvChunk -> RvChunk := fun (a : RvChunk) (b : RvChunk) =>
+  rvChunk (addN (rvLength a) (rvLength b)) (fun (p : Count) (i : RvInstr) => forall (Q : RvCode),
+    (forall (q : Count) (j : RvInstr), rvCells a q j -> Q q j) ->
+    (forall (q : Count) (j : RvInstr), rvCells b q j -> Q (addN (rvLength a) q) j) -> Q p i)
+def RvReady : RvChunk -> Prop := fun (a : RvChunk) => RvProgram (rvCells a)
+theorem rv_ready_empty : RvReady rvEmpty
+  by term fun (p : Count) (i : RvInstr) (h : VoidP) => h (RvEncodable i)
+theorem rv_ready_one : forall (i : RvInstr), RvEncodable i -> RvReady (rvOneI i)
+  by term fun (i : RvInstr) (h : RvEncodable i) (p : Count) (j : RvInstr) (f : rvCells (rvOneI i) p j) =>
+    f (fun (q : Count) (k : RvInstr) => RvEncodable k) h
+theorem rv_ready_cat : forall (a : RvChunk) (b : RvChunk), RvReady a -> RvReady b -> RvReady (rvCat a b)
+  by term fun (a : RvChunk) (b : RvChunk) (ha : RvReady a) (hb : RvReady b)
+    (p : Count) (i : RvInstr) (h : rvCells (rvCat a b) p i) =>
+    h (fun (q : Count) (j : RvInstr) => RvEncodable j) ha hb
+# The trailing ECALL really occurs at the original chunk length.
+theorem rv_ecall_tail : forall (a : RvChunk), rvCells (rvCat a (rvOneI rvEcall)) (rvLength a) rvEcall
+  by term fun (a : RvChunk) (Q : RvCode)
+    (l : forall (q : Count) (j : RvInstr), rvCells a q j -> Q q j)
+    (r : forall (q : Count) (j : RvInstr), rvCells (rvOneI rvEcall) q j -> Q (addN (rvLength a) q) j) =>
+    r zeroN rvEcall (fun (K : RvCode) (h : K zeroN rvEcall) => h)
+
+# A few literal register and shift encodings used by lowerB and liS.
+def rvX3 : RvReg := rvReg rvO rvO rvO rvI rvI
+def rvX12 : RvReg := rvReg rvO rvI rvI rvO rvO
+def rvX31 : RvReg := rvReg rvI rvI rvI rvI rvI
+theorem rv_x3 : RvFive rvX3 by term rv_five rvO rvO rvO rvI rvI rv_o rv_o rv_o rv_i rv_i
+theorem rv_x12 : RvFive rvX12 by term rv_five rvO rvI rvI rvO rvO rv_o rv_i rv_i rv_o rv_o
+theorem rv_x31 : RvFive rvX31 by term rv_five rvI rvI rvI rvI rvI rv_i rv_i rv_i rv_i rv_i

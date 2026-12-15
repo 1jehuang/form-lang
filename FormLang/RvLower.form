@@ -1,0 +1,103 @@
+import RvBasic
+import RvTarget
+
+# Signed source displacements are represented by endpoint pairs. In the
+# native ISA a negative jump stores the predecessor of its magnitude.
+def RvBSource : Instr -> Count -> Count -> Count -> Prop :=
+  fun (i : Instr) (r : Count) (u : Count) (v : Count) => forall (P : Instr -> Count -> Count -> Prop),
+    (forall (k : Count), IsCount k -> P (bz r k) zeroN k) ->
+    (forall (k : Count), IsCount k -> P (bzBack r k) (succN k) zeroN) -> P i u v
+def RvJSource : Instr -> Count -> Count -> Prop :=
+  fun (i : Instr) (u : Count) (v : Count) => forall (P : Instr -> Count -> Count -> Prop),
+    (forall (k : Count), IsCount k -> P (jmp k) zeroN k) ->
+    (forall (k : Count), IsCount k -> P (back k) (succN k) zeroN) -> P i u v
+# A target may be exactly the end (the trailing ECALL). Resolve it through
+# the same start table used to place the chunks, not a branch-local map.
+def RvResolved : (Count -> Count) -> Count -> (Count -> Count) -> Count -> Count -> Count ->
+    Count -> RvBits -> Prop :=
+  fun (d : Count -> Count) (last : Count) (start : Count -> Count) (p : Count) (u : Count) (v : Count)
+    (s : Count) (lo : RvBits) => forall (Z : Prop),
+    (forall (base : Count), IsCount base -> EqN p (addN base u) -> LeN (addN base v) last ->
+      RvTarget d s lo (start p) (start (addN base v)) -> Z) -> Z
+
+def RvLowerI : (Count -> Count) -> Count -> (Count -> Count) -> Count -> Instr -> RvChunk -> Prop :=
+  fun (d : Count -> Count) (last : Count) (start : Count -> Count) (p : Count) (i : Instr) (c : RvChunk) =>
+    forall (P : Instr -> RvChunk -> Prop),
+    (forall (b : Basic) (a : RvChunk), RvLowerB d b a -> P (ibasic b) a) ->
+    (forall (op : Instr) (r : Count) (u : Count) (v : Count) (x : RvReg)
+      (s : Count) (j : Count) (g : RvReg) (t : Count) (l : RvF3),
+      RvBSource op r u v -> RvHome d r x -> RvBit s -> RvBit j -> RvFive g -> RvBit t -> RvThree l ->
+      RvResolved d last start p u v s (rvLoB j g t l) -> P op (rvOneI (rvBeq x rvX0 s j g t l))) ->
+    (forall (op : Instr) (u : Count) (v : Count) (s : Count) (a : RvReg) (f : RvF3)
+      (j : Count) (g : RvReg) (t : Count) (l : RvF3),
+      RvJSource op u v -> RvBit s -> RvFive a -> RvThree f -> RvBit j -> RvFive g -> RvBit t -> RvThree l ->
+      RvResolved d last start p u v s (rvLoJ a f j g t l) -> P op (rvOneI (rvJ s a f j g t l))) -> P i c
+theorem rv_lower_i_ready : forall (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (i : Instr) (c : RvChunk), RvLowerI d last start p i c -> RvReady c
+  by term fun (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (i : Instr) (c : RvChunk) (h : RvLowerI d last start p i c) =>
+    h (fun (op : Instr) (a : RvChunk) => RvReady a) (rv_lower_b_ready d)
+      (fun (op : Instr) (r : Count) (u : Count) (v : Count) (x : RvReg)
+        (s : Count) (j : Count) (g : RvReg) (t : Count) (l : RvF3)
+        (src : RvBSource op r u v) (hr : RvHome d r x) (hs : RvBit s) (hj : RvBit j)
+        (hg : RvFive g) (ht : RvBit t) (hl : RvThree l) (hit : RvResolved d last start p u v s (rvLoB j g t l)) =>
+        rv_ready_one (rvBeq x rvX0 s j g t l) (rv_is_beq x rvX0 s j g t l (rv_home d r x hr) rv_x0 hs hj hg ht hl))
+      (fun (op : Instr) (u : Count) (v : Count) (s : Count) (a : RvReg) (f : RvF3)
+        (j : Count) (g : RvReg) (t : Count) (l : RvF3) (src : RvJSource op u v)
+        (hs : RvBit s) (ha : RvFive a) (hf : RvThree f) (hj : RvBit j) (hg : RvFive g)
+        (ht : RvBit t) (hl : RvThree l) (hit : RvResolved d last start p u v s (rvLoJ a f j g t l)) =>
+        rv_ready_one (rvJ s a f j g t l) (rv_is_j s a f j g t l hs ha hf hj hg ht hl))
+
+# Walk the real Code constructors, so a join translates in order and the
+# second input starts at the first input's span. Success has no encoding,
+# parsing, encodability or whole-image range premise.
+def RvLayout : Type5 := Count -> Code -> RvChunk -> Prop
+def RvPlace : (Count -> Count) -> Count -> (Count -> Count) -> RvLayout :=
+  fun (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (src : Code) (body : RvChunk) => forall (P : RvLayout),
+    (forall (k : Count), P k emptyI rvEmpty) ->
+    (forall (k : Count) (i : Instr) (c : RvChunk), RvLowerI d last start k i c ->
+      EqN (start (succN k)) (addN (start k) (rvLength c)) -> P k (oneI i) c) ->
+    (forall (k : Count) (a : Code) (b : Code) (x : RvChunk) (y : RvChunk),
+      P k a x -> P (addN k (span a)) b y -> P k (joinI a b) (rvCat x y)) -> P p src body
+theorem rv_place_ready : forall (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (src : Code) (body : RvChunk), RvPlace d last start p src body -> RvReady body
+  by term fun (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (src : Code) (body : RvChunk) (h : RvPlace d last start p src body) =>
+    h (fun (k : Count) (a : Code) (x : RvChunk) => RvReady x) (fun (k : Count) => rv_ready_empty)
+      (fun (k : Count) (i : Instr) (c : RvChunk) (ok : RvLowerI d last start k i c)
+        (size : EqN (start (succN k)) (addN (start k) (rvLength c))) => rv_lower_i_ready d last start k i c ok)
+      (fun (k : Count) (a : Code) (b : Code) => rv_ready_cat)
+
+def RvLowerA : (Count -> Count) -> Code -> RvChunk -> Prop :=
+  fun (d : Count -> Count) (src : Code) (out : RvChunk) => forall (P : RvChunk -> Prop),
+    (forall (start : Count -> Count) (body : RvChunk), RvDouble d -> EqN (start zeroN) zeroN ->
+      RvPlace d (span src) start zeroN src body -> EqN (start (span src)) (rvLength body) ->
+      P (rvCat body (rvOneI rvEcall))) -> P out
+theorem rv_lower_a_ready : forall (d : Count -> Count) (src : Code) (out : RvChunk),
+    RvLowerA d src out -> RvReady out
+  by term fun (d : Count -> Count) (src : Code) (out : RvChunk) (h : RvLowerA d src out) =>
+    h RvReady (fun (start : Count -> Count) (body : RvChunk) (hd : RvDouble d) (z : EqN (start zeroN) zeroN)
+      (ok : RvPlace d (span src) start zeroN src body) (e : EqN (start (span src)) (rvLength body)) =>
+      rv_ready_cat body (rvOneI rvEcall) (rv_place_ready d (span src) start zeroN src body ok)
+        (rv_ready_one rvEcall rv_is_ecall))
+theorem rv_lower_a_decode : forall (d : Count -> Count) (src : Code) (out : RvChunk), RvLowerA d src out ->
+    forall (p : Count) (i : RvInstr), rvCells out p i -> RvRecovered i
+  by term fun (d : Count -> Count) (src : Code) (out : RvChunk) (h : RvLowerA d src out)
+    (p : Count) (i : RvInstr) (cell : rvCells out p i) => rv_decode_encode i (rv_lower_a_ready d src out h p i cell)
+theorem rv_lower_a_bound : forall (d : Count -> Count) (src : Code) (out : RvChunk), RvLowerA d src out ->
+    forall (p : Count) (i : RvInstr), rvCells out p i -> RvFits rv32 (rvRaw (rvEncode i))
+  by term fun (d : Count -> Count) (src : Code) (out : RvChunk) (h : RvLowerA d src out)
+    (p : Count) (i : RvInstr) (cell : rvCells out p i) => rv_encode_bound i (rv_lower_a_ready d src out h p i cell)
+theorem rv_lower_words_bound : forall (d : Count -> Count) (src : Code) (out : RvChunk), RvLowerA d src out ->
+    forall (p : Count) (w : RvWord), rvWords (rvCells out) p w -> RvFits rv32 (rvRaw w)
+  by term fun (d : Count -> Count) (src : Code) (out : RvChunk) (h : RvLowerA d src out) =>
+    rv_words_bound (rvCells out) (rv_lower_a_ready d src out h)
+theorem rv_lower_terminal : forall (d : Count -> Count) (src : Code) (out : RvChunk), RvLowerA d src out ->
+    forall (Z : Prop), (forall (k : Count), rvWords (rvCells out) k (rvEncode rvEcall) -> Z) -> Z
+  by term fun (d : Count -> Count) (src : Code) (out : RvChunk) (h : RvLowerA d src out) (Z : Prop) =>
+    h (fun (a : RvChunk) => (forall (k : Count), rvWords (rvCells a) k (rvEncode rvEcall) -> Z) -> Z)
+      (fun (start : Count -> Count) (body : RvChunk) (hd : RvDouble d) (z : EqN (start zeroN) zeroN)
+        (ok : RvPlace d (span src) start zeroN src body) (e : EqN (start (span src)) (rvLength body))
+        (k : forall (p : Count), rvWords (rvCells (rvCat body (rvOneI rvEcall))) p (rvEncode rvEcall) -> Z) =>
+        k (rvLength body) (rv_cell (rvCells (rvCat body (rvOneI rvEcall))) (rvLength body) rvEcall (rv_ecall_tail body)))

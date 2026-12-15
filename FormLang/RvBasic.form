@@ -1,0 +1,86 @@
+import IsaBasic
+import RvLiteral
+
+# Successful ordinary register allocation and signed LI decomposition.
+# d is constrained to exact doubling once at the outer lowering boundary.
+def RvHome : (Count -> Count) -> Count -> RvReg -> Prop :=
+  fun (d : Count -> Count) (r : Count) (x : RvReg) => forall (Z : Prop),
+    (IsCount r -> LtN r (addN rv25 rv2) -> RvFive x -> EqN (rvUnsigned d (rvBits5 x)) (addN rv5 r) -> Z) -> Z
+theorem rv_home : forall (d : Count -> Count) (r : Count) (x : RvReg), RvHome d r x -> RvFive x
+  by term fun (d : Count -> Count) (r : Count) (x : RvReg) (h : RvHome d r x) =>
+    h (RvFive x) (fun (hr : IsCount r) (lt : LtN r (addN rv25 rv2)) (hx : RvFive x)
+      (e : EqN (rvUnsigned d (rvBits5 x)) (addN rv5 r)) => hx)
+# n = u-v or n = u-v+2^64. The proof only needs the expansion grammar,
+# so acceptance of a wider set of mathematically equivalent recipes is safe.
+def RvLoad : (Count -> Count) -> Count -> RvReg -> RvChunk -> Prop :=
+  fun (d : Count -> Count) (n : Count) (x : RvReg) (c : RvChunk) => forall (Z : Prop),
+    (forall (u : Count) (v : Count) (w : Count) (s : Count), RvPow (addN rv32 rv32) w ->
+      IsCount n -> LtN n w -> RvBit s -> EqN (addN n v) (addN u (rvDebt s w)) -> RvLiteral d x u v c -> Z) -> Z
+theorem rv_load_ready : forall (d : Count -> Count) (n : Count) (x : RvReg) (c : RvChunk),
+    RvFive x -> RvLoad d n x c -> RvReady c
+  by term fun (d : Count -> Count) (n : Count) (x : RvReg) (c : RvChunk) (hx : RvFive x) (h : RvLoad d n x c) =>
+    h (RvReady c) (fun (u : Count) (v : Count) (w : Count) (s : Count) (pw : RvPow (addN rv32 rv32) w)
+      (hn : IsCount n) (lt : LtN n w) (hs : RvBit s) (e : EqN (addN n v) (addN u (rvDebt s w))) =>
+      rv_literal_ready d x hx u v c)
+
+# TP = x4, GP = x3. -1 is twelve ones. The order of SD's operands is
+# value first, address second. The subtraction mask uses the original inputs.
+def rvMinusOne : RvInstr := rvAddi rvX4 rvX4 rvI rvX31 rvI rvX31
+def rvSubChunk : RvReg -> RvReg -> RvReg -> RvChunk := fun (r : RvReg) (a : RvReg) (b : RvReg) =>
+  rvCat (rvCat (rvOneI (rvSltu rvX4 a b)) (rvOneI (rvSub r a b)))
+    (rvCat (rvOneI rvMinusOne) (rvOneI (rvAnd r r rvX4)))
+def rvAddress : RvReg -> RvChunk := fun (a : RvReg) =>
+  rvCat (rvOneI (rvSlli rvX4 a rvO rvX3)) (rvOneI (rvAdd rvX4 rvX4 rvX3))
+def rvLdChunk : RvReg -> RvReg -> RvChunk := fun (r : RvReg) (a : RvReg) =>
+  rvCat (rvAddress a) (rvOneI (rvLd r rvX4))
+def rvStChunk : RvReg -> RvReg -> RvChunk := fun (a : RvReg) (b : RvReg) =>
+  rvCat (rvAddress a) (rvOneI (rvSd b rvX4))
+theorem rv_sub_ready : forall (r : RvReg) (a : RvReg) (b : RvReg), RvFive r -> RvFive a -> RvFive b ->
+    RvReady (rvSubChunk r a b)
+  by term fun (r : RvReg) (a : RvReg) (b : RvReg) (hr : RvFive r) (ha : RvFive a) (hb : RvFive b) =>
+    rv_ready_cat (rvCat (rvOneI (rvSltu rvX4 a b)) (rvOneI (rvSub r a b)))
+      (rvCat (rvOneI rvMinusOne) (rvOneI (rvAnd r r rvX4)))
+      (rv_ready_cat (rvOneI (rvSltu rvX4 a b)) (rvOneI (rvSub r a b))
+        (rv_ready_one (rvSltu rvX4 a b) (rv_is_sltu rvX4 a b rv_x4 ha hb))
+        (rv_ready_one (rvSub r a b) (rv_is_sub r a b hr ha hb)))
+      (rv_ready_cat (rvOneI rvMinusOne) (rvOneI (rvAnd r r rvX4))
+        (rv_ready_one rvMinusOne (rv_is_addi rvX4 rvX4 rvI rvX31 rvI rvX31 rv_x4 rv_x4 rv_i rv_x31 rv_i rv_x31))
+        (rv_ready_one (rvAnd r r rvX4) (rv_is_and r r rvX4 hr hr rv_x4)))
+theorem rv_address_ready : forall (a : RvReg), RvFive a -> RvReady (rvAddress a)
+  by term fun (a : RvReg) (ha : RvFive a) =>
+    rv_ready_cat (rvOneI (rvSlli rvX4 a rvO rvX3)) (rvOneI (rvAdd rvX4 rvX4 rvX3))
+      (rv_ready_one (rvSlli rvX4 a rvO rvX3) (rv_is_slli rvX4 a rvO rvX3 rv_x4 ha rv_o rv_x3))
+      (rv_ready_one (rvAdd rvX4 rvX4 rvX3) (rv_is_add rvX4 rvX4 rvX3 rv_x4 rv_x4 rv_x3))
+
+# Actual IsaBasic constructors. No ordinary-success clause for LDW/STW.
+def RvLowerB : (Count -> Count) -> Basic -> RvChunk -> Prop :=
+  fun (d : Count -> Count) (op : Basic) (c : RvChunk) => forall (P : Basic -> RvChunk -> Prop),
+    (forall (r : Count) (n : Count) (x : RvReg) (a : RvChunk),
+      RvHome d r x -> RvLoad d n x a -> P (li r n) a) ->
+    (forall (r : Count) (a : Count) (b : Count) (x : RvReg) (y : RvReg) (z : RvReg),
+      RvHome d r x -> RvHome d a y -> RvHome d b z -> P (addI r a b) (rvOneI (rvAdd x y z))) ->
+    (forall (r : Count) (a : Count) (b : Count) (x : RvReg) (y : RvReg) (z : RvReg),
+      RvHome d r x -> RvHome d a y -> RvHome d b z -> P (subI r a b) (rvSubChunk x y z)) ->
+    (forall (r : Count) (a : Count) (x : RvReg) (y : RvReg),
+      RvHome d r x -> RvHome d a y -> P (ld r a) (rvLdChunk x y)) ->
+    (forall (a : Count) (b : Count) (y : RvReg) (z : RvReg),
+      RvHome d a y -> RvHome d b z -> P (st a b) (rvStChunk y z)) ->
+    P fence (rvOneI rvSfence) -> P op c
+theorem rv_lower_b_ready : forall (d : Count -> Count) (op : Basic) (c : RvChunk), RvLowerB d op c -> RvReady c
+  by term fun (d : Count -> Count) (op : Basic) (c : RvChunk) (h : RvLowerB d op c) =>
+    h (fun (b : Basic) (u : RvChunk) => RvReady u)
+      (fun (r : Count) (n : Count) (x : RvReg) (a : RvChunk) (hr : RvHome d r x) =>
+        rv_load_ready d n x a (rv_home d r x hr))
+      (fun (r : Count) (a : Count) (b : Count) (x : RvReg) (y : RvReg) (z : RvReg)
+        (hr : RvHome d r x) (ha : RvHome d a y) (hb : RvHome d b z) =>
+        rv_ready_one (rvAdd x y z) (rv_is_add x y z (rv_home d r x hr) (rv_home d a y ha) (rv_home d b z hb)))
+      (fun (r : Count) (a : Count) (b : Count) (x : RvReg) (y : RvReg) (z : RvReg)
+        (hr : RvHome d r x) (ha : RvHome d a y) (hb : RvHome d b z) =>
+        rv_sub_ready x y z (rv_home d r x hr) (rv_home d a y ha) (rv_home d b z hb))
+      (fun (r : Count) (a : Count) (x : RvReg) (y : RvReg) (hr : RvHome d r x) (ha : RvHome d a y) =>
+        rv_ready_cat (rvAddress y) (rvOneI (rvLd x rvX4)) (rv_address_ready y (rv_home d a y ha))
+          (rv_ready_one (rvLd x rvX4) (rv_is_ld x rvX4 (rv_home d r x hr) rv_x4)))
+      (fun (a : Count) (b : Count) (y : RvReg) (z : RvReg) (ha : RvHome d a y) (hb : RvHome d b z) =>
+        rv_ready_cat (rvAddress y) (rvOneI (rvSd z rvX4)) (rv_address_ready y (rv_home d a y ha))
+          (rv_ready_one (rvSd z rvX4) (rv_is_sd z rvX4 (rv_home d b z hb) rv_x4)))
+      (rv_ready_one rvSfence rv_is_sfence)

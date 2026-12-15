@@ -1,0 +1,38 @@
+import RvStmt
+import RvControl
+import RvReloc
+import RvReject
+import RvVectors
+
+# Integration over every accepted scalar layout, not only the example.
+# The input of rvStepW is the encoded word graph, never the source graph.
+theorem rv_lower_word_exact : forall (d : Count -> Count) (src : Code) (out : RvChunk), RvLowerA d src out ->
+    forall (p : Count) (w : RvWord), rvWords (rvCells out) p w -> forall (P : RvWord -> Prop),
+    Eq Prop (rvDecode w (fun (i : RvInstr) => P (rvEncode i))) (P w)
+  by term fun (d : Count -> Count) (src : Code) (out : RvChunk) (h : RvLowerA d src out)
+    (p : Count) (w : RvWord) (hw : rvWords (rvCells out) p w) =>
+    rv_encode_decode w (hw RvEmitted (fun (i : RvInstr) (hi : rvCells out p i) =>
+      rv_emitted i (rv_lower_a_ready d src out h p i hi)))
+theorem rv_lower_run : forall (d : Count -> Count) (src : Code) (out : RvChunk), RvLowerA d src out ->
+    forall (S : Type2) (act : RvAction S),
+    RvSim S (rvStepI S act (rvCells out)) (rvStepW S act (rvWords (rvCells out)))
+  by term fun (d : Count -> Count) (src : Code) (out : RvChunk) (h : RvLowerA d src out)
+    (S : Type2) (act : RvAction S) => rv_run_encode S act (rvCells out) (rv_lower_a_ready d src out h)
+theorem rv_lower_run_inv : forall (d : Count -> Count) (src : Code) (out : RvChunk), RvLowerA d src out ->
+    forall (S : Type2) (act : RvAction S),
+    RvSim S (rvStepW S act (rvWords (rvCells out))) (rvStepI S act (rvCells out))
+  by term fun (d : Count -> Count) (src : Code) (out : RvChunk) (h : RvLowerA d src out)
+    (S : Type2) (act : RvAction S) => rv_run_decode S act (rvCells out) (rv_lower_a_ready d src out h)
+
+# Concrete next-PC semantics and arbitrary state update. Both machines
+# must use the same update, which can include memory, registers and traces.
+def rvScalar : forall (S : Type2), (Count -> Count) -> (S -> RvRegs) -> (S -> S -> RvPost) -> RvAction S :=
+  fun (S : Type2) (d : Count -> Count) (regs : S -> RvRegs) (update : S -> S -> RvPost)
+    (p : Count) (x : S) (q : Count) (y : S) (i : RvInstr) => Both (rvNext d (regs x) p q i) (update x y i)
+theorem rv_scalar_run : forall (d : Count -> Count) (src : Code) (out : RvChunk), RvLowerA d src out ->
+    forall (S : Type2) (regs : S -> RvRegs) (update : S -> S -> RvPost),
+    RvSim S (rvStepI S (rvScalar S d regs update) (rvCells out))
+      (rvStepW S (rvScalar S d regs update) (rvWords (rvCells out)))
+  by term fun (d : Count -> Count) (src : Code) (out : RvChunk) (h : RvLowerA d src out)
+    (S : Type2) (regs : S -> RvRegs) (update : S -> S -> RvPost) =>
+    rv_lower_run d src out h S (rvScalar S d regs update)

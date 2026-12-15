@@ -1,0 +1,88 @@
+import RvLower
+import CompilerCode
+
+# A single successful Basic expansion suffices for a complete compiled
+# statement, with the length table, final ECALL and layout all constructed.
+theorem rv_lower_ibasic : forall (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (b : Basic) (a : RvChunk), RvLowerB d b a -> RvLowerI d last start p (ibasic b) a
+  by term fun (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (b : Basic) (a : RvChunk) (h : RvLowerB d b a) (P : Instr -> RvChunk -> Prop)
+    (one : forall (op : Basic) (c : RvChunk), RvLowerB d op c -> P (ibasic op) c)
+    (branch : forall (op : Instr) (r : Count) (u : Count) (v : Count) (x : RvReg)
+      (s : Count) (j : Count) (g : RvReg) (t : Count) (l : RvF3),
+      RvBSource op r u v -> RvHome d r x -> RvBit s -> RvBit j -> RvFive g -> RvBit t -> RvThree l ->
+      RvResolved d last start p u v s (rvLoB j g t l) -> P op (rvOneI (rvBeq x rvX0 s j g t l)))
+    (jump : forall (op : Instr) (u : Count) (v : Count) (s : Count) (a : RvReg) (f : RvF3)
+      (j : Count) (g : RvReg) (t : Count) (l : RvF3),
+      RvJSource op u v -> RvBit s -> RvFive a -> RvThree f -> RvBit j -> RvFive g -> RvBit t -> RvThree l ->
+      RvResolved d last start p u v s (rvLoJ a f j g t l) -> P op (rvOneI (rvJ s a f j g t l))) => one b a h
+theorem rv_place_one : forall (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (i : Instr) (c : RvChunk), RvLowerI d last start p i c ->
+    EqN (start (succN p)) (addN (start p) (rvLength c)) -> RvPlace d last start p (oneI i) c
+  by term fun (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (i : Instr) (c : RvChunk) (h : RvLowerI d last start p i c)
+    (e : EqN (start (succN p)) (addN (start p) (rvLength c))) (P : RvLayout)
+    (nil : forall (k : Count), P k emptyI rvEmpty)
+    (one : forall (k : Count) (j : Instr) (a : RvChunk), RvLowerI d last start k j a ->
+      EqN (start (succN k)) (addN (start k) (rvLength a)) -> P k (oneI j) a)
+    (cat : forall (k : Count) (a : Code) (b : Code) (x : RvChunk) (y : RvChunk),
+      P k a x -> P (addN k (span a)) b y -> P k (joinI a b) (rvCat x y)) => one p i c h e
+theorem rv_basic_stmt : forall (d : Count -> Count), RvDouble d -> forall (b : Basic) (c : RvChunk),
+    RvLowerB d b c -> RvLowerA d (compileStmt (basic b)) (rvCat c (rvOneI rvEcall))
+  by term fun (d : Count -> Count) (hd : RvDouble d) (b : Basic) (c : RvChunk) (h : RvLowerB d b c)
+    (P : RvChunk -> Prop) (k : forall (start : Count -> Count) (body : RvChunk), RvDouble d ->
+      EqN (start zeroN) zeroN -> RvPlace d rvI start zeroN (oneI (ibasic b)) body ->
+      EqN (start rvI) (rvLength body) -> P (rvCat body (rvOneI rvEcall))) =>
+    k (fun (p : Count) => timesI p (rvLength c)) c hd (nat_refl zeroN)
+      (rv_place_one d rvI (fun (p : Count) => timesI p (rvLength c)) zeroN (ibasic b) c
+        (rv_lower_ibasic d rvI (fun (p : Count) => timesI p (rvLength c)) zeroN b c h)
+        (nat_refl (rvLength c))) (nat_refl (rvLength c))
+
+# Concrete nonempty instance. Form register 0 maps to x5, not to the
+# hardwired zero. An aliased SUB still emits the four-instruction mask.
+def rvX5 : RvReg := rvReg rvO rvO rvI rvO rvI
+theorem rv_x5 : RvFive rvX5 by term rv_five rvO rvO rvI rvO rvI rv_o rv_o rv_i rv_o rv_i
+theorem rv_digit_value : forall (d : Count -> Count), RvDouble d ->
+    forall (s : RvBits) (n : Count) (b : Count), EqN (rvUnsigned d s) n ->
+      EqN (rvUnsigned d (rvLow b s)) (addN b (addN n n))
+  by term fun (d : Count -> Count) (hd : RvDouble d) (s : RvBits) (n : Count) (b : Count)
+    (e : EqN (rvUnsigned d s) n) => nat_congr (addN b) (d (rvUnsigned d s)) (addN n n)
+      (nat_symm (rvUnsigned d s) n e (fun (x : Count) => EqN (d x) (addN n n))
+        (nat_symm (addN n n) (d n) (hd n)))
+theorem rv_count5 : IsCount rv5
+  by term is_succ rv4 (is_succ rv3 (is_succ rv2 (is_succ rvI (is_succ zeroN is_zero))))
+theorem rv_count10 : IsCount rv10 by term is_add rv5 rv5 rv_count5 rv_count5
+theorem rv_home_zero : forall (d : Count -> Count), RvDouble d -> RvHome d zeroN rvX5
+  by term fun (d : Count -> Count) (hd : RvDouble d) (Z : Prop)
+    (k : IsCount zeroN -> LtN zeroN (addN rv25 rv2) -> RvFive rvX5 ->
+      EqN (rvUnsigned d (rvBits5 rvX5)) (addN rv5 zeroN) -> Z) =>
+    k is_zero (nat_succ_le_succ zeroN (succN rv25)
+      (is_succ rv25 (is_add rv20 rv5 (is_add rv10 rv10 rv_count10 rv_count10) rv_count5))) rv_x5
+      (rv_digit_value d hd (rvLow rvO (rvBits3 rvFn1)) rv2 rvI
+        (rv_digit_value d hd (rvBits3 rvFn1) rvI rvO
+          (rv_digit_value d hd (rvLow rvO (rvBitString rvO)) zeroN rvI
+            (rv_digit_value d hd (rvBitString rvO) zeroN rvO
+              (rv_digit_value d hd rvNil zeroN rvO (nat_refl zeroN))))))
+theorem rv_lower_sub : forall (d : Count -> Count) (r : Count) (a : Count) (b : Count)
+    (x : RvReg) (y : RvReg) (z : RvReg), RvHome d r x -> RvHome d a y -> RvHome d b z ->
+    RvLowerB d (subI r a b) (rvSubChunk x y z)
+  by term fun (d : Count -> Count) (r : Count) (a : Count) (b : Count) (x : RvReg) (y : RvReg) (z : RvReg)
+    (hr : RvHome d r x) (ha : RvHome d a y) (hb : RvHome d b z) (P : Basic -> RvChunk -> Prop)
+    (lit : forall (q : Count) (n : Count) (w : RvReg) (c : RvChunk),
+      RvHome d q w -> RvLoad d n w c -> P (li q n) c)
+    (plus : forall (q : Count) (m : Count) (n : Count) (w : RvReg) (u : RvReg) (v : RvReg),
+      RvHome d q w -> RvHome d m u -> RvHome d n v -> P (addI q m n) (rvOneI (rvAdd w u v)))
+    (minus : forall (q : Count) (m : Count) (n : Count) (w : RvReg) (u : RvReg) (v : RvReg),
+      RvHome d q w -> RvHome d m u -> RvHome d n v -> P (subI q m n) (rvSubChunk w u v))
+    (load : forall (q : Count) (m : Count) (w : RvReg) (u : RvReg),
+      RvHome d q w -> RvHome d m u -> P (ld q m) (rvLdChunk w u))
+    (store : forall (m : Count) (n : Count) (u : RvReg) (v : RvReg),
+      RvHome d m u -> RvHome d n v -> P (st m n) (rvStChunk u v))
+    (flush : P fence (rvOneI rvSfence)) => minus r a b x y z hr ha hb
+def rvExample : RvChunk := rvCat (rvSubChunk rvX5 rvX5 rvX5) (rvOneI rvEcall)
+theorem rv_example_lower : forall (d : Count -> Count), RvDouble d ->
+    RvLowerA d (compileStmt (basic (subI zeroN zeroN zeroN))) rvExample
+  by term fun (d : Count -> Count) (hd : RvDouble d) =>
+    rv_basic_stmt d hd (subI zeroN zeroN zeroN) (rvSubChunk rvX5 rvX5 rvX5)
+      (rv_lower_sub d zeroN zeroN zeroN rvX5 rvX5 rvX5 (rv_home_zero d hd) (rv_home_zero d hd) (rv_home_zero d hd))
+theorem rv_example_size : EqN (rvLength rvExample) rv5 by term nat_refl rv5
