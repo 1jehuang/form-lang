@@ -6,7 +6,9 @@ import FormLang.Levenshtein.Encoding
 incoming horizontal bits are A = !PH (YMM6), B = MH (YMM5), B ⇒ A.
 X = Eq | Mv is in YMM3. Preserve all registers except the two results.
 Charge one instruction per register operation. No free input-dependent
-branch inside the emitted fragment, even if its generator uses control flow. -/
+branch inside the emitted fragment, even if its generator uses control flow.
+`callable_minimum` also bounds the logic in a destructive calling convention
+with an intermediate store, without counting the store itself. -/
 namespace FormLang.Levenshtein.Vertical
 open Hardware.RegisterFile Hardware.Avx2Logic
 
@@ -57,13 +59,10 @@ theorem correct : Correct l (code l) := by
   · intro r h0 h1
     simp [code, effect, put, h0, h1]
 
-/- One lane contains all six valid (A,B,X) combinations. A single operation
-can create only one new column, so a two-instruction contender would have
-to compute the two mandatory output columns in its two destinations. -/
-private def witness : Vectors := fun r _ =>
-  if r = 6 then 15 else if r = 5 then 3 else if r = 3 then 42 else 0
-
-private theorem validWitness : Valid witness := fun _ => by change (3 : Word) &&& 15 = 3; decide
+/- One lane contains all six valid (A,B,X) combinations. Each operation can
+create only one new column, even if the same destination is reused. -/
+private def witness (a b x : Reg) : Vectors := fun r _ =>
+  if r = a then 15 else if r = b then 3 else if r = x then 42 else 0
 
 private abbrev col (s : Vectors) (r : Reg) := s r 0
 
@@ -77,15 +76,17 @@ private def source (i : Fin 5) : Word :=
 private theorem impossible : ∀ g : Gate, ∀ i j : Fin 5, eval g (source i) (source j) ≠ 7 := by
   intro g; cases g <;> decide +kernel
 
-private theorem present (r : Reg) : ∃ i, col witness r = source i := by
+private theorem initial (a b x r : Reg) :
+    (∃ i, col (witness a b x) r = source i) ∧
+    col (witness a b x) r ≠ 32 ∧ col (witness a b x) r ≠ 7 := by
   unfold col witness
   split
-  · exact ⟨0,rfl⟩
+  · exact ⟨⟨0,rfl⟩, by decide⟩
   split
-  · exact ⟨1,rfl⟩
+  · exact ⟨⟨1,rfl⟩, by decide⟩
   split
-  · exact ⟨2,rfl⟩
-  · exact ⟨3,rfl⟩
+  · exact ⟨⟨2,rfl⟩, by decide⟩
+  · exact ⟨⟨3,rfl⟩, by decide⟩
 
 private theorem cannot (s : Vectors) (hs : ∀ r, ∃ i, col s r = source i) (o : Op) :
     col (effect s o) o.dst ≠ 7 := by
@@ -95,56 +96,73 @@ private theorem cannot (s : Vectors) (hs : ∀ r, ∃ i, col s r = source i) (o 
   rw [effect_lane, ha, hb]
   exact impossible _ i j
 
-private theorem outputs {ops : List Op} (h : Correct l ops) :
-    col (ops.foldl effect witness) l.neg = 32 ∧ col (ops.foldl effect witness) l.pos = 7 := by
-  obtain ⟨a,b⟩ := (h witness validWitness).1 0
-  unfold col
-  rw [a,b]
-  decide
+/- A column observed after any prefix must have been written somewhere in
+the trace if absent initially. It need not survive the suffix. -/
+private def Written (s : Vectors) (goal : Word) : List Op → Prop
+  | [] => False
+  | p :: rest => col (effect s p) p.dst = goal ∨ Written (effect s p) goal rest
 
-private theorem needWrite (r : Reg) (goal : Word) (nz : col witness r ≠ goal)
-    (p q : Op) (h : col (effect (effect witness p) q) r = goal) :
-    col (effect witness p) p.dst = goal ∨ col (effect (effect witness p) q) q.dst = goal := by
-  by_cases hq : r = q.dst
-  · exact .inr (hq ▸ h)
-  unfold col at h
-  rw [effect_frame _ _ _ hq] at h
-  by_cases hp : r = p.dst
-  · subst r; exact .inl h
-  · rw [effect_frame _ _ _ hp] at h
-    exact False.elim (nz h)
+private theorem needWrite (r : Reg) (goal : Word) (pre post : List Op)
+    (s : Vectors) (nz : col s r ≠ goal) (h : col (pre.foldl effect s) r = goal) :
+    Written s goal (pre ++ post) := by
+  induction pre generalizing s with
+  | nil => exact (nz h).elim
+  | cons p rest ih =>
+    simp only [List.cons_append, Written]
+    by_cases hp : col (effect s p) p.dst = goal
+    · exact .inl hp
+    · refine .inr (ih (effect s p) ?_ h)
+      by_cases hr : r = p.dst
+      · rw [hr]; exact hp
+      · unfold col; rw [effect_frame _ _ _ hr]; exact nz
 
-private theorem fresh (r : Reg) (hr : r = l.pos ∨ r = l.neg) : col witness r = 0 := by
-  obtain ⟨h3,h5,h6⟩ := l.free r hr
-  simp [col,witness,h3,h5,h6]
+private theorem gateFloor (s : Vectors) (hs : ∀ r, ∃ i, col s r = source i)
+    (ops : List Op) (m : Written s 32 ops) (v : Written s 7 ops) : 3 ≤ ops.length := by
+  match ops with
+  | [] => exact False.elim m
+  | [p] =>
+    simp only [Written, or_false] at v
+    exact False.elim (cannot s hs p v)
+  | [p,q] =>
+    simp only [Written, or_false] at m v
+    -- Only the second write could be P (7), forcing the first to be M (32).
+    -- But 32 is already among the sources ruled out by `cannot`.
+    have last := v.resolve_left (cannot s hs p)
+    have produced := m.resolve_right (by rw [last]; decide)
+    exfalso
+    apply cannot (effect s p) _ q last
+    intro r
+    by_cases eq : r = p.dst
+    · subst r; exact ⟨4,produced⟩
+    · unfold col; rw [effect_frame _ _ _ eq]; exact hs r
+  | _ :: _ :: _ :: _ => simp
 
-private theorem notTwo (p q : Op) (h : Correct l [p,q]) : False := by
-  obtain ⟨m,v⟩ := outputs l h
-  have a := needWrite l.neg 32 (by rw [fresh l _ (.inr rfl)]; decide) p q m
-  have b := needWrite l.pos 7 (by rw [fresh l _ (.inl rfl)]; decide) p q v
-  have first := cannot witness present p
-  have last : col (effect (effect witness p) q) q.dst = 7 := b.resolve_left first
-  have produced : col (effect witness p) p.dst = 32 := a.resolve_right (by rw [last]; decide)
-  apply cannot (effect witness p) _ q last
-  intro r
-  by_cases eq : r = p.dst
-  · subst r; exact ⟨4,produced⟩
-  · unfold col; rw [effect_frame _ _ _ eq]; exact present r
+private theorem witnessFloor (a b x r t : Reg) (pre post : List Op)
+    (m : col (pre.foldl effect (witness a b x)) r = 32)
+    (v : col (post.foldl effect (pre.foldl effect (witness a b x))) t = 7) :
+    3 ≤ pre.length + post.length := by
+  have hm := needWrite r 32 pre post _ (initial a b x r).2.1 m
+  have hv := needWrite t 7 (pre ++ post) [] _ (initial a b x t).2.2
+    (by rw [List.foldl_append]; exact v)
+  rw [List.append_nil] at hv
+  rw [← List.length_append]
+  exact gateFloor _ (fun u => (initial a b x u).1) _ hm hv
 
 theorem minimum (ops : List Op) (h : Correct l ops) : 3 ≤ ops.length := by
-  match ops with
-  | [] =>
-    have v : col witness l.pos = 7 := (outputs l h).2
-    rw [fresh l _ (.inl rfl)] at v; contradiction
-  | [p] =>
-    have v : col (effect witness p) l.pos = 7 := (outputs l h).2
-    by_cases hp : l.pos = p.dst
-    · rw [hp] at v; exact False.elim (cannot witness present p v)
-    · have eq : col (effect witness p) l.pos = col witness l.pos := by
-        unfold col; rw [effect_frame _ _ _ hp]
-      rw [eq, fresh l _ (.inl rfl)] at v; contradiction
-  | [p,q] => exact False.elim (notTwo l p q h)
-  | _ :: _ :: _ :: _ => simp
+  have valid : Valid (witness 6 5 3) := fun _ => by change (3 : Word) &&& 15 = 3; decide
+  obtain ⟨m,v⟩ := (h _ valid).1 0
+  exact witnessFloor 6 5 3 l.neg l.pos ops [] m v
+
+/-- For inputs A, B, X in registers 0, 1, 2, count only the logic before
+and after storing M from `r`. No frame condition is assumed, so `r` may
+be overwritten after the store. -/
+theorem callable_minimum (pre post : List Op) (r : Reg)
+    (ok : ∀ s : Vectors, (∀ i, s 1 i &&& s 0 i = s 1 i) → ∀ i,
+      (pre.foldl effect s) r i = s 2 i &&& ~~~(s 0 i) ∧
+      (post.foldl effect (pre.foldl effect s)) 0 i = (~~~(s 2 i ||| ~~~(s 0 i)) ||| s 1 i)) :
+    3 ≤ pre.length + post.length := by
+  obtain ⟨m,v⟩ := ok (witness 0 1 2) (fun _ => by change (3 : Word) &&& 15 = 3; decide) 0
+  exact witnessFloor 0 1 2 r 0 pre post m v
 
 open Hardware.LogicBlock
 
