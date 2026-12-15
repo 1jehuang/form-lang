@@ -1,0 +1,119 @@
+import FormLang.Architecture.ServicePlatformRejoinFrame
+import FormLang.Architecture.ServicePlatformRejoinData
+import FormLang.Architecture.ServicePlatformRejoinGuest
+
+/-! Restore A after both yields. The reference frame is the one saved by A,
+not the initial PT_LOAD frame. Use B's actual dispatcher bytes as the baseline
+for the three supervisor walks. No register or stack is reinitialized. -/
+namespace FormLang.Architecture.ServicePlatformRejoinEntry
+open Backend.X64 Backend.X64ShippedAccept BootByteWalk
+open Sys.X86Trap (St)
+open BootCallSite (reload service)
+open ServicePlatformInitBytes (byte)
+open ServicePlatformFirstFrame (observed)
+open ServicePlatformFirstData (replace)
+open ServicePlatformFirstGDT (Allowed)
+open ServicePlatformFirstResume (Output)
+open ServicePlatformIntRun (Event)
+open ServicePlatformPeerSetup (Setup setup_at)
+open ServicePlatformPeerSwitch (Switched preparedAt)
+open ServicePlatformPeerEffect (finalRamAt)
+open ServicePlatformPeerEntry (Linked restored_at result_at allowed_view)
+open ServicePlatformSnapshot (image)
+open ServicePlatformBack (Selected)
+open ServiceStart (Initial)
+
+variable {initial ram m : Bytes} {x w v : XSt} {u scratch : St} {o q : Output} {e d : Event}
+  {B : Nat} {lsr gf : Nat → Nat} {retire : BootInterrupt.Hook} {p : ServiceRun.Pair staged B lsr}
+
+/-- Read the saved frame through the memory in which the restore runs. -/
+private theorem retained {z : XSt}
+    (r : BootRestore.Retained false z (replace v (byte v))) :
+    BootRestore.Retained false z (replace (preparedAt false v) (finalRamAt false (byte v))) := by
+  intro j hj
+  refine Eq.trans ?_ (r j hj)
+  change word (finalRamAt false (byte v)) (0x10cf50 + 8*j) = word (byte v) _
+  apply ServicePlatformYieldState.agree
+  intro k lo hi
+  apply ServicePlatformPeerEffect.frame_at false _ _ _ (by omega) (by omega)
+  intro t l hl
+  cases t <;> simp only [Sys.KBootPages.root] <;> omega
+
+private theorem gdt (a : Setup (byte v) v false) (f : ServicePlatformRejoinData.Data ram (byte v))
+    (addr : Nat) (lo : 0x101070 ≤ addr) (hi : addr+8 ≤ 0x1010b0) :
+    word (finalRamAt false (byte v)) addr = word ram addr :=
+  (a.live.kept.gdt addr lo hi).trans (f.gdt addr lo hi)
+
+private theorem shim (h : ServicePlatform.Handoff initial ram) (a : Setup (byte v) v false)
+    (f : ServicePlatformRejoinData.Data ram (byte v)) :
+    ServiceLoader.block (finalRamAt false (byte v)) 0x200000 80 = Guest.Shim.expected := by
+  have guest := (ServiceLoader.code staged_receipt ram).2
+  rw [ServicePlatform.reload h] at guest
+  exact a.live.kept.shim.trans (f.shim.trans (guest.trans
+    (eq_of_beq Backend.X64StagedPolicy.staged_shim)))
+
+private theorem user_view (init : Initial false {u with rip := 0x200000}) (n : Bytes) :
+    Initial false {(observed n u) with rip := 0x200000} :=
+  ⟨init.regs,rfl,init.cs,init.flags,init.sp,init.ss,init.user⟩
+
+private theorem top_view (h : word m 0x1010c4 = 0x10d000) (u : St) :
+    8 * (observed m u).rsp0 = 0x10d000 := by
+  change 8 * (word m 0x1010c4 / 8) = _
+  rw [h]
+
+structure Returned (v : XSt) (scratch : St) (out : Output) : Prop where
+  execute : ServicePlatformPeerResume.runAt false v scratch = some out
+  switched : Switched v out.cpu false
+  bytes : out.ram = finalRamAt false (byte v)
+  words : out.cpu.m.mem = word out.ram
+  current : word out.ram 0x101128 = 0x109000
+  tss : word out.ram 0x1010c4 = 0x10d000
+  top : 8 * out.user.rsp0 = 0x10d000
+  allowed : Allowed out.ram out.user
+  pc : out.user.rip = 0x200002
+  fields : Initial false {out.user with rip := 0x200000}
+  shim : ServiceLoader.block out.ram 0x200000 80 = Guest.Shim.expected
+  tables : ServicePlatformUserTables.Tables out.ram
+
+/-- Keep the same paired continuation. Rebasing changes memory, not the
+projected guest's registers. This is not equality of physical cache states. -/
+def Joined (p : ServiceRun.Pair staged B lsr) (code : ByteArray) (x : XSt) (scratch : St)
+    (gf : Nat → Nat) (retire : BootInterrupt.Hook) (o : Output) (e : Event) (w : XSt) (q : Output)
+    (d : Event) (v : XSt) (out : Output) :=
+  ∃ irq y z b x' y' z' r t,
+    Linked p code x scratch gf retire o e w q irq y z b x' y' z' r t ∧
+    ServicePlatformIntObserve.MatchAt true (d.kernel q.cpu) x' ∧
+    ServicePlatformBackAgreement.Compared v z' ∧
+    out.user = observed out.ram {r with mem := (BootRestore.view out.cpu false scratch).mem} ∧
+    ∀ mem, Guest.Shim.resume (ServiceRun.firstUser staged mem) out.user =
+      {p.a.guest.x with m := {p.a.guest.x.m with mem := mem}}
+
+theorem enter (h : ServicePlatform.Handoff initial ram)
+    (s : Selected ram x scratch gf retire p o e w q d v) (pad : Bytes) :
+    ∃ out, Returned v scratch out ∧ Joined p (image ram pad) x scratch gf retire o e w q d v out := by
+  have previous := s.delivered.resumed.selected
+  have f := ServicePlatformRejoinData.data s previous.root
+  have a : Setup (byte v) v false := setup_at false ⟨f.tables,f.code,fun _ _ => rfl⟩ f.root s.live
+  obtain ⟨irq,y,z,b,x',y',z',r,t,l,obs,cmp⟩ := s.agree pad
+  have cert := (ServicePlatformSnapshot.admitted h pad).1
+  have tail := l.2.2.2.1
+  have done := tail.2.2.2.2.1
+  obtain ⟨ip,init⟩ := ServicePlatformRejoinFrame.resumed cert previous.initial l.2.2.1
+    tail.2.2.2.1.peer done
+  have exec := BootRestore.transfer cert (retained cmp.retained) done
+  rw [BootRestore.execute, PairedImage.restore_site cert] at exec
+  let n := finalRamAt false (byte v)
+  let cpu := replace (preparedAt false v) n
+  let u := {r with mem := (BootRestore.view cpu false scratch).mem}
+  have iu : Initial false {u with rip := 0x200000} :=
+    ⟨init.regs,rfl,init.cs,init.flags,init.sp,init.ss,init.user⟩
+  have gd := ServicePlatformFirstGDT.returned (u := u) h (gdt a f) iu ip
+  obtain ⟨current,tss⟩ := ServicePlatformPeerEffect.readback_at false (byte v)
+  refine ⟨⟨cpu,n,observed n u⟩,?_,?_⟩
+  · exact ⟨result_at false a (restored_at false a.code exec gd),a.switched.replace n,rfl,rfl,
+      current,tss,top_view tss u,allowed_view gd,ip,user_view (u := u) iu n,shim h a f,a.live.tables⟩
+  · exact ⟨irq,y,z,b,x',y',z',r,t,l,obs,cmp,rfl,
+      ServicePlatformRejoinGuest.rebase l n (BootRestore.view cpu false scratch).mem⟩
+
+#print axioms enter
+end FormLang.Architecture.ServicePlatformRejoinEntry
