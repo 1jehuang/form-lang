@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 import machine
-from test_media import Wire
+from test_machine import Capture
 
 
 def check(label, actual, expected):
@@ -54,25 +54,6 @@ def workload():
     yield 'wrap', {0: packet(1, cancel=True), 5: b'', 14: packet(1, b'\x02\x01')}, {0: 1, 5: 0, 14: 3}
 
 
-def body_steps(packet):
-    # Independent branch-length calculation for paid packets (fuel = length).
-    value = packet[9]
-    steps = 22
-    for op in packet[12:]:
-        if op == 0:
-            steps += 21
-        elif op == 1:
-            steps += 37 if value == 255 else 38
-            value = (value + 1) % 256
-        elif op == 2:
-            steps += 40 if value == 0 else 45
-            value = (value - 1) % 256
-        else:
-            steps += 41
-            break
-    return steps
-
-
 def peak_workload():
     code = b'\x02' * 255 + b'\xff'
     packets = {i: packet(0, code, 255) for i in range(16)}
@@ -80,16 +61,15 @@ def peak_workload():
 
 
 def exercise(uart, batches, fuel):
-    wire = Wire(uart, uefi=False)
-    cursor = 15
-    ready = stage = paid = invoke = bound = 0
+    wire = Capture(uart)
+    cursor, paid = 15, 0
     with machine.predictor() as model:
         vm = machine.Machine(wire, model, {i: (0, fuel) for i in range(16)})
-        check('boot bytes', (wire.sent, wire.received), (266, 20))
+        check('boot bytes', wire.sizes, (266, 20))
         for name, packets, tags in batches:
-            tx, rx = wire.sent, wire.received
+            tx, rx = wire.sizes
             replies = vm.batch(packets)
-            counts = wire.sent - tx, wire.received - rx
+            counts = len(wire.sent) - tx, len(wire.received) - rx
             check(name, counts, (2 + sum(19 + len(p) for p in packets.values()), 12 + 35*len(packets)))
             if name == 'peak':
                 check('peak batch bytes', counts, (4594, 572))
@@ -100,22 +80,13 @@ def exercise(uart, batches, fuel):
             order = sorted(packets, key=lambda i: (i-cursor-1) % 16)
             check('owner order', list(replies), order)
             check('tags', {i: r[0] for i, r in replies.items()}, tags)
-            ready += 22 + 16*16  # terminal miss
-            for i in order:
-                probes = (i-cursor-1) % 16 + 1
-                cursor = i
-                ready += 22 + 16*probes
-                if tags[i] in (2, 3):
-                    paid += 1
-                    n = len(packets[i]) - 12
-                    stage += 13 + 5*n if n else 12
-                    invoke += body_steps(packets[i])
-                    bound += 95*n + 75
-        tx, rx = wire.sent, wire.received
+            cursor = order[-1]
+            paid += sum(tag in (2, 3) for tag in tags.values())
+        tx, rx = wire.sizes
         vm.finish()
-        check('stop bytes', (wire.sent - tx, wire.received - rx), (2, 12))
-    print(f'total: sent={wire.sent} received={wire.received} paid={paid} Invoke bound={bound}')
-    return (ready, stage, 4126*paid, invoke, 3*paid), bound, (wire.sent, wire.received)
+        check('stop bytes', (len(wire.sent) - tx, len(wire.received) - rx), (2, 12))
+    print(f'total: sent={len(wire.sent)} received={len(wire.received)} paid={paid}')
+    return wire, paid
 
 
 def measure(work, batches, fuel):
@@ -124,7 +95,7 @@ def measure(work, batches, fuel):
         with peer:
             proc = launch(work, peer)
         try:
-            expected, bound, frames = exercise(uart, batches, fuel)
+            wire, paid = exercise(uart, batches, fuel)
             out, _ = proc.communicate(timeout=5)
             check('guest exit', proc.returncode, 33)
         finally:
@@ -137,11 +108,11 @@ def measure(work, batches, fuel):
                     proc.wait(timeout=5)
             proc.stdout.close()
     observed = tuple(map(int, out.split()))
-    check('ready stage scrub invoke wrapper', observed, expected)
-    if observed[3] > bound:
+    check('ready stage scrub invoke wrapper', observed, wire.invoice())
+    if observed[3] > 11538 * paid:
         raise AssertionError('Invoke exceeded aggregate bound')
-    print('ready stage scrub invoke wrapper:', *observed)
-    return observed, frames
+    print('ready stage scrub invoke wrapper:', *observed, '(Lean invoice matched)')
+    return observed, wire.sizes
 
 
 def check_peak(observed, frames):
@@ -157,7 +128,9 @@ def main():
         raise SystemExit('no arguments accepted')
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
         build(work)
-        measure(work, workload(), 1024)
+        mixed, frames = measure(work, workload(), 1024)
+        check('mixed slices', mixed, (1904, 20751, 78394, 139040, 57))
+        check('mixed session bytes', frames, (5014, 803))
         check_peak(*measure(work, peak_workload(), 256))
 
 

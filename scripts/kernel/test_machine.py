@@ -24,6 +24,20 @@ class Capture:
         self.sent = bytearray()
         self.received = bytearray()
 
+    @property
+    def sizes(self):
+        return len(self.sent), len(self.received)
+
+    def invoice(self):
+        """Price a completed public test session, not the predictor's inputs."""
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            a, b = Path(tmp) / 'to-guest', Path(tmp) / 'from-guest'
+            a.write_bytes(self.sent)
+            b.write_bytes(self.received)
+            cmd = ['lake', 'env', 'lean', '--run', 'scripts/kernel/Invoice.lean', a, b]
+            out = subprocess.check_output(cmd, cwd=machine.ROOT, stderr=subprocess.PIPE, timeout=45)
+            return tuple(map(int, out.split()))
+
     def settimeout(self, timeout):
         self.sock.settimeout(timeout)
 
@@ -150,7 +164,16 @@ class Guest(unittest.TestCase):
             self.assertEqual(replies, {i: (2, 0, 1, 0) for i in ledger})
             self.assertEqual((len(log.sent)-start[0], len(log.received)-start[1]), (4594, 572))
             vm.finish()
-        self.assertEqual((len(log.sent), len(log.received)), (4862, 604))
+        self.assertEqual(log.sizes, (4862, 604))
+        self.assertEqual(log.invoice(), (886, 20688, 66016, 184608, 48))
+        # The last ACK's slot byte immediately precedes the stop mask.
+        for stream, index in [(log.sent, -3), (log.received, -1)]:
+            stream[index] ^= 1
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                log.invoice()
+            stream[index] ^= 1
+            self.assertEqual(error.exception.stdout, b'')
+            self.assertIn(b'invalid resident transcript or reply', error.exception.stderr)
 
     def test_live_capture(self):
         ledger = {i: (0, 65536) for i in range(16)}

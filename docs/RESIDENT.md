@@ -163,6 +163,7 @@ and specified interfaces, not statistical properties of the tests.
 | Boot and reuse | `Startup.boot` threads one load through the initial reset, disabled peer, invalid-instruction and timer probes into service. `serve` realizes any valid header and finite list of bounded offers with sequence room. `Online.respond` extends the current state without a future transcript or a stop. |
 | Fair service | Each valid batch has up to 16 unique owner slots. Each gets a physical publication cut in its own batch, including refusals. The cyclic cursor survives turns. `Execution.at_submission` distinguishes repetitions of an identical packet. No external backlog, duration or unbounded arrival guarantee. |
 | Replies and charges | The input-only offers, whole-stream oracle and incremental predictor agree. The slot, nonce, sequence, result and post-account match before a 17-byte ACK. The host checks every 35-byte record and the NEXT/DONE count. A normal stop also requires EOF and the clean guest exit. Nonce generation and transport fidelity are external. |
+| Before ACK and at NEXT | [`Publication.sanitized`](../FormLang/Architecture/ServiceResidentAt.lean) clears the selected packet, guest arena and staging buffer while retaining unserved packets. [`Online.vacant`](../FormLang/Architecture/ServiceResidentBoundary.lean) gives clean staging, a fresh arena and all 16 rows empty before the next batch. This concerns modeled RAM, not the entire stack, registers or physical remnants. |
 | Isolation and failure | `Execution.at_paid` covers the selected job, live guest instruction and attempted operand boundaries, zero, one or two modeled timer interruptions and return. A third delivered tick can instead retire it before publication with its debit intact **until** the terminal wipe. This is not a refund or a continuation after fatal failure. |
 | Memory | Checked pages confine permitted user walks. The separate DMA result assumes complete sequential effective requests, no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
 | Shutdown | Under the stated serial supply, `Execution.shutdown` links the last sampled status to the last byte, saved frame, return and clean wipe. The terminal plan has 10,243 qword stores and 10,240 readback probes. Three scalar clears are not read back. The erasure lower bounds assume bounded contiguous transfers, all-dirty memory or fresh residue detection, not physical remanence. |
@@ -176,6 +177,14 @@ staging reset with readback. Their exact sum is 4,163 to 16,960. Skips cost
 zero **in these service slices**. `Execution.price_exact` and `turn_price`
 charge each actual program, not its worst-case replacement.
 
+[`Publication.partition`](../FormLang/Architecture/ServiceResidentOwner.lean)
+attributes the service work through the current receipt to the 16 owners
+before the ACK, even if the ACK never arrives. `Online.separate` says that
+holding one owner’s starting balance and submissions fixed holds its paid
+jobs, service costs, responses and final account fixed across runs. This
+excludes shared scheduling work, response times and physical side channels.
+Fuel is charged in bytes, not instructions.
+
 `joint_peak` exhibits a single batch attaining all 16 paid maxima and the
 selector bound together: input 255, 255 decrement bytes and an invalid final
 byte in every slot. That is **272,246 selected instructions**, 4,594 bytes
@@ -185,8 +194,10 @@ session including startup and stop. With R batches the wire bound is
 (B ≤ 1,000,000) and D for the first mask byte, the poll bound is
 (299 + 5,165R)B + (R + 1)D. Idle wait is otherwise unbounded.
 
-The [TCG calibration](../scripts/kernel/MEASURE.md) compares these slices on
-the running guest. It excludes the separate 11,283-step retirement reset,
+The [TCG calibration](../scripts/kernel/MEASURE.md) checks five independent
+counts from the running guest against a [proved executable invoice](../FormLang/Architecture/ServiceResidentInvoice.lean)
+computed from both socket streams. Altering an ACK or the DONE count gives
+no invoice. The measured slices exclude the 11,283-step retirement reset,
 interrupt handling, other controller work, cache setup, waiting, host work
 and boot. It is **not** a whole-kernel instruction count, a cycle guarantee
 or an optimum over architectures. Optimality results for dispatch, independent
