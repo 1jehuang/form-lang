@@ -1,0 +1,378 @@
+# Host module 26. [8100] dwords of a pinned RV64 ELF at 7000000.
+# The caller checks the complete file and prepares guest RAM. Enter at
+# NativeBootStub.Ready, not the ELF entry point. No devices or RAM reset.
+# [8101] = 1 only on the final ECALL. [8102] counts attempted steps
+# including it (zero for a malformed frame, at most 25000000).
+# Scratch: [8110,8285) for slots and tables, [7400000,8366656) for code.
+registers pc stop src steps w op d a b f g i x y n p q t v
+
+[8101] = 0
+[8102] = 0
+n = [8100]
+# 4096 bytes of ELF header/padding, 16384 of boot, 0xEC000 max payload.
+if n <= 5120 goto halt
+if n > 246784 goto halt
+if [7000000 + n - 1] != 115 goto halt
+src = 7005120
+n = n - 5120
+n = n + n
+pc = 7400000
+stop = pc + n + n
+
+# x0..x31. Only TP (x4) and Form registers (x5..x31) can be written.
+p = 8110
+clear:
+[p] = 0
+p = p + 1
+if p < 8142 goto clear
+[8113] = 1073741824
+
+# Both B and J split the same five bits of a byte displacement:
+# field[4:1] = offset[4:1], field[0] = offset[11]. Reject bit 1 set.
+p = 0
+offsets:
+[8150 + p] = p
+[8151 + p] = 2048 + p
+[8152 + p] = 1
+[8153 + p] = 1
+p = p + 4
+if p < 32 goto offsets
+p = 8200
+x = 1
+powers:
+[p] = x
+x = x + x
+p = p + 1
+if p < 8264 goto powers
+
+# Decode every word, including unreachable instructions, before execution.
+# Four host words per instruction keep branch displacements in bytes.
+# Records: operation, destination slot, source slot, slot/immediate/target.
+# Tags 0..5: ADDI, ADD, SUB, SLTU, AND, BEQ. Tags 6..11: SLLI, ADDIW,
+# LD, SD, SFENCE.VMA, ECALL. LUI and JAL x0 use ADDI and BEQ respectively.
+# Peel funct7, rs2, rs1, funct3 and rd, leaving the seven-bit opcode.
+[8270] = 33554432
+[8271] = 1048576
+[8272] = 32768
+[8273] = 4096
+[8274] = 128
+decode:
+w = [src]
+if w > 4294967295 goto halt
+x = w
+p = 8270
+field:
+y = [p]
+q = 0
+divide:
+if x < y goto extracted
+x = x - y
+q = q + 1
+goto divide
+extracted:
+[p + 10] = q
+p = p + 1
+if p < 8275 goto field
+g = [8280]
+b = [8281]
+a = [8282]
+f = [8283]
+d = [8284]
+op = x
+i = 8110 + b
+if op == 51 goto binary
+if op == 19 goto immediate
+if op == 27 goto immediate
+if op == 55 goto upper
+if op == 99 goto branch
+if op == 111 goto jump
+if op == 3 goto memory
+if op == 35 goto memory
+if w == 301990003 goto fence
+if w != 115 goto halt
+if pc + 4 != stop goto halt
+op = 11
+goto record
+fence:
+op = 10
+goto record
+
+# NativeDecode's R encodings with the compiler's reserved register roles.
+binary:
+if f == 3 goto less
+if f == 7 goto mask
+if f != 0 goto halt
+if d == 4 goto address
+if d < 5 goto halt
+if a < 5 goto halt
+if b < 5 goto halt
+op = 1
+if g == 0 goto record
+if g != 32 goto halt
+op = 2
+goto record
+address:
+if g != 0 goto halt
+if a != 4 goto halt
+if b != 3 goto halt
+op = 1
+goto record
+less:
+if g != 0 goto halt
+if d != 4 goto halt
+if a < 5 goto halt
+if b < 5 goto halt
+op = 3
+goto record
+mask:
+if g != 0 goto halt
+if d < 5 goto halt
+if a != d goto halt
+if b != 4 goto halt
+op = 4
+goto record
+
+# LUI is an ADDI from x0 with an already sign-extended 32-bit constant.
+upper:
+n = 7
+x = d
+scale_rd:
+x = x + x
+n = n - 1
+if n != 0 goto scale_rd
+i = w - x - 55
+if i < 2147483648 goto positive
+i = i + 18446744069414584320
+positive:
+a = 0
+goto add_imm
+immediate:
+i = g + g
+i = i + i
+i = i + i
+i = i + i
+i = i + i + b
+if f == 1 goto shift
+if f != 0 goto halt
+if i < 2048 goto signed
+i = i + 18446744073709547520
+signed:
+if op == 27 goto word_imm
+if d != 4 goto add_imm
+if a != 4 goto halt
+if i != 18446744073709551615 goto halt
+goto add_ready
+add_imm:
+if d < 5 goto halt
+if a == 0 goto add_ready
+if a != d goto halt
+add_ready:
+op = 0
+goto record
+word_imm:
+if d < 5 goto halt
+if a != d goto halt
+op = 7
+goto record
+shift:
+if op != 19 goto halt
+if i >= 64 goto halt
+if a < 5 goto halt
+op = 6
+if d == 4 goto scale_word
+if d != a goto halt
+goto record
+scale_word:
+if i != 3 goto halt
+goto record
+
+# LD and SD have zero displacement. TP holds the computed address.
+memory:
+if f != 3 goto halt
+if g != 0 goto halt
+if a != 4 goto halt
+if op == 35 goto store
+if b != 0 goto halt
+if d < 5 goto halt
+op = 8
+goto record
+store:
+if d != 0 goto halt
+if b < 5 goto halt
+d = b
+op = 9
+goto record
+
+# BEQ against zero, or JAL x0 represented as BEQ x0,x0. The sign
+# correction is always smaller than pc, even at the first instruction.
+branch:
+if f != 0 goto halt
+if a < 5 goto halt
+if b != 0 goto halt
+i = pc
+b = d
+if g < 64 goto relative
+i = i - 4096
+g = g - 64
+goto relative
+jump:
+if d != 0 goto halt
+x = a + a
+x = x + x
+x = x + x + f
+n = 12
+scale_jump:
+x = x + x
+n = n - 1
+if n != 0 goto scale_jump
+i = pc + x
+a = 0
+if g < 64 goto relative
+i = i - 1048576
+g = g - 64
+relative:
+x = [8150 + b]
+if x == 1 goto halt
+y = g + g
+y = y + y
+y = y + y
+y = y + y
+i = i + x + y + y
+if i < 7400000 goto halt
+if i >= stop goto halt
+op = 5
+record:
+[pc] = op
+[pc + 1] = 8110 + d
+[pc + 2] = 8110 + a
+[pc + 3] = i
+src = src + 1
+pc = pc + 4
+if pc < stop goto decode
+
+# Only checked transfers can change pc other than fall-through, and the
+# final record is ECALL. Guest stores cannot alias these records or slots.
+pc = 7400000
+steps = 0
+fetch:
+if steps >= 25000000 goto finish
+steps = steps + 1
+op = [pc]
+d = [pc + 1]
+x = [[pc + 2]]
+i = [pc + 3]
+if op == 0 goto addi
+if op <= 4 goto arithmetic
+if op == 5 goto transfer
+if op == 6 goto slli
+if op == 7 goto addiw
+if op <= 9 goto access
+if op == 10 goto advance
+if op != 11 goto finish
+if pc + 4 != stop goto finish
+[8101] = 1
+goto finish
+transfer:
+if x != 0 goto advance
+pc = i
+goto fetch
+addi:
+x = x + i
+goto write
+arithmetic:
+y = [i]
+if op == 2 goto sub
+if op == 3 goto sltu
+if op == 4 goto bit_and
+x = x + y
+goto write
+sub:
+# Form subtraction saturates. RV64 subtraction wraps on a borrow.
+if x < y goto borrow
+x = x - y
+goto write
+borrow:
+x = 18446744073709551615 - y + x + 1
+goto write
+sltu:
+if x >= y goto zero
+x = 1
+goto write
+bit_and:
+# The usual masks after SLTU/SUB/ADDI are all ones or all zeros.
+if y == 18446744073709551615 goto write
+if y == 0 goto zero
+t = 0
+n = 64
+and_bit:
+t = t + t
+if x < 9223372036854775808 goto shift_bit
+if y < 9223372036854775808 goto shift_bit
+t = t + 1
+shift_bit:
+x = x + x
+y = y + y
+n = n - 1
+if n != 0 goto and_bit
+x = t
+goto write
+zero:
+x = 0
+goto write
+slli:
+if i == 0 goto write
+double:
+x = x + x
+i = i - 1
+if i != 0 goto double
+goto write
+addiw:
+x = x + i
+if x < 2147483648 goto write
+if x >= 18446744071562067968 goto write
+p = 8264
+truncate:
+p = p - 1
+if x < [p] goto next_bit
+x = x - [p]
+next_bit:
+if p > 8232 goto truncate
+if x < 2147483648 goto write
+x = x + 18446744069414584320
+goto write
+
+# Translate a byte address only inside the 128 MiB GP window. Remove the
+# 24 word-index bits and require a zero remainder. Page 8 is UART, not RAM.
+access:
+if x < 1073741824 goto finish
+if x >= 1207959552 goto finish
+x = x - 1073741824
+t = 0
+p = 8227
+index:
+p = p - 1
+t = t + t
+v = [p]
+if x < v goto lower
+x = x - v
+t = t + 1
+lower:
+if p > 8203 goto index
+if x != 0 goto finish
+if t < 4096 goto ram
+if t < 4608 goto finish
+ram:
+if op == 9 goto sd
+x = [16777216 + t]
+goto write
+sd:
+[16777216 + t] = [d]
+goto advance
+write:
+[d] = x
+advance:
+pc = pc + 4
+goto fetch
+finish:
+[8102] = steps
+halt:
