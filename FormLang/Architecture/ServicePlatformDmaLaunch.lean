@@ -5,7 +5,7 @@ import FormLang.Architecture.ServicePlatformRun
 
 /-! DMA on the physical paired startup. The same checked handoff and
 `Started` supply both guests and the one returned XSt. The byte runner starts
-with just the physical CALL store on handoff RAM. The warmed word machine
+with IDT installation and the physical CALL store. The warmed word machine
 still supplies all data operands. No instruction fetch or DMA batch is
 synthesized from the logical account state. -/
 namespace FormLang.Architecture.ServicePlatformDma
@@ -40,7 +40,7 @@ private theorem seed_merge (ram : Bytes) : merge (seed ram) ram = seed ram := by
   by_cases ha : reserved a
   · exact inside _ _ a ha
   · unfold reserved at ha
-    exact (outside _ _ a ha).trans (ServicePlatformFirstWrites.off _ _ _ _ (by omega)).symm
+    exact (outside _ _ a ha).trans (seed_off ram a (by omega) (by omega)).symm
 
 @[simp] theorem roots_length (s : Schedule) : (roots s).length = s.length := List.length_map _
 
