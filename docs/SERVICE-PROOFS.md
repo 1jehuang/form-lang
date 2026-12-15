@@ -293,8 +293,37 @@ always-ready device. That 44 counts yield dispatches, not startup.
 [ServicePlatformShimOutcome.bound](../FormLang/Architecture/ServicePlatformShimOutcome.lean)
 tightens that same startup-inclusive count to
 `23679 + 2 * BootSerialReturn.rowBound B`, or **25,515 steps** for `B = 1`.
-None of these counts includes retirement quota bodies or charges separately
-for live replay, RET or output stores.
+The underlying [ServiceOutcome.Pair.counted](../FormLang/Architecture/ServiceOutcome.lean)
+includes both guest RETs but excludes reset RETs, output stores, wrapper glue
+and quota calls. Live replay is not a second charge.
+
+### From A's live invoke to B selection
+
+[ServicePlatformInvokeDma.first](../FormLang/Architecture/ServicePlatformInvokeDma.lean)
+carries the checked device transcript through A's invoke without new traffic
+inside the wrapper. [ServicePlatformExitDma.first](../FormLang/Architecture/ServicePlatformExitDma.lean)
+connects the two output stores to [A's vector 129 gate](../FormLang/Architecture/ServicePlatformExitGate.lean).
+[ServicePlatformExitTail.finish](../FormLang/Architecture/ServicePlatformExitTail.lean)
+replays `Receipt.line 0x201000 1 42` with 52 to `52 * B` UART polls.
+
+Under `Handoff`, `Ready` and `Within B lsr`,
+[ServicePlatformExitOutcome.execute](../FormLang/Architecture/ServicePlatformExitOutcome.lean)
+chooses the launch before the device schedule. For that launch, `first` gives
+`Complete` and `exact_length` gives a unique successful row budget exactly
+when the schedule has `k + 49` entries and guest fuel is 60. From that row's
+return, `reset` proves 11,283 steps plus the reset RET.
+[Retired](../FormLang/Architecture/ServicePlatformExitReset.lean) records zeroed
+A private bytes, all 22 saved B words preserved and B selected (`0x113000`)
+before switching CR3. Retirement uses a separate ledger model, not physical
+quota execution. `witness` gives 52 polls and `0xa5` at `0x800000`.
+
+Unlike the two-job **25,515** bound, `ServicePlatformExitOutcome.subtotal`
+counts startup, both yield dispatches, A's shim, guest including RET, two
+stores, one receipt, reset including RET and terminal dispatch. `bound` gives
+`12303 + BootSerialReturn.rowBound B` (13,221 for `B = 1`), excluding delivery,
+wrapper glue, switch/restore and quota calls. The [checkReturnB fixture](../scripts/proof-witness/Check.lean)
+at `196cecc` observed B's delayed return and translated LOAD. That observation
+does not prove B's full path or establish live execution of the whole service.
 
 `ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
 yields. `ServiceAccounts.close` starts retirement from guest A's entry ledger,
