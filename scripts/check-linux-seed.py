@@ -20,8 +20,8 @@ def cross_build(compiler, work):
     modules = {}
     for line in resources.splitlines():
         number, value = line.split(b' ', 1)
-        slot = int(number) - 100
-        if 7 <= slot <= 31:
+        slot = int(number) - 400
+        if 7 <= slot <= 63:
             if slot in modules:
                 raise ValueError(f'duplicate host module {slot}')
             modules[slot] = ROOT / value.decode('ascii')
