@@ -1,0 +1,157 @@
+import Tactics
+import TailScale
+
+# Numerical part of the block-copy example. Core uses small state and
+# charge carriers. Observe the state, the copy count and the syscall count
+# as genuine Core.Count numerals, with no equality of functions required.
+def Counter : forall (C : Type), C -> (C -> C -> C) -> (C -> Count) -> Prop :=
+  fun (C : Type) (zero : C) (add : C -> C -> C) (read : C -> Count) =>
+    forall (Z : Prop), ((forall (c : C), IsCount (read c)) -> EqN (read zero) zeroN -> ReadsSum C add read -> Z) -> Z
+def Advances : forall (S : Type) (C : Type), (S -> Count) -> Count -> Step S C -> Prop :=
+  fun (S : Type) (C : Type) (phi : S -> Count) (d : Count) (f : Step S C) =>
+    forall (s : S), EqN (phi (post S C f s)) (addN (phi s) d)
+def Charges : forall (S : Type) (C : Type), (C -> Count) -> Count -> Step S C -> Prop :=
+  fun (S : Type) (C : Type) (read : C -> Count) (d : Count) (f : Step S C) =>
+    forall (s : S), EqN (read (cost S C f s)) d
+def Copies : forall (S : Type) (C : Type), (S -> Count) -> (C -> Count) -> (C -> Count) -> Count -> Step S C -> Prop :=
+  fun (S : Type) (C : Type) (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (d : Count) (f : Step S C) =>
+    forall (Z : Prop), (Advances S C phi d f -> Charges S C cp d f -> Charges S C sys zeroN f -> Z) -> Z
+
+theorem advances_iter : forall (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (phi : S -> Count)
+    (d : Count) (f : Step S C), (forall (s : S), IsCount (phi s)) -> Advances S C phi d f ->
+    forall (n : Count), IsCount n -> Advances S C phi (mulN n d) (iterC S C zero add n f)
+  by term fun (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (phi : S -> Count)
+    (d : Count) (f : Step S C) (valid : forall (s : S), IsCount (phi s)) (h : Advances S C phi d f)
+    (n : Count) (hn : IsCount n) =>
+    hn (fun (m : Count) => Advances S C phi (mulN m d) (iterC S C zero add m f))
+      (fun (s : S) => nat_symm (addN (phi s) zeroN) (phi s) (nat_add_zero (phi s) (valid s)))
+      (fun (m : Count) (ih : Advances S C phi (mulN m d) (iterC S C zero add m f)) (s : S) =>
+        h s (fun (x : Count) => EqN (phi (post S C (iterC S C zero add m f) (post S C f s))) (addN x (mulN m d)))
+          (ih (post S C f s)))
+theorem charges_iter : forall (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (read : C -> Count)
+    (d : Count) (f : Step S C), Counter C zero add read -> Charges S C read d f ->
+    forall (n : Count), IsCount n -> Charges S C read (mulN n d) (iterC S C zero add n f)
+  by term fun (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (read : C -> Count)
+    (d : Count) (f : Step S C) (obs : Counter C zero add read) (h : Charges S C read d f)
+    (n : Count) (hn : IsCount n) =>
+    obs (Charges S C read (mulN n d) (iterC S C zero add n f))
+      (fun (valid : forall (c : C), IsCount (read c)) (hz : EqN (read zero) zeroN) (sum : ReadsSum C add read) =>
+        hn (fun (m : Count) => Charges S C read (mulN m d) (iterC S C zero add m f))
+          (fun (s : S) => hz)
+          (fun (m : Count) (ih : Charges S C read (mulN m d) (iterC S C zero add m f)) (s : S) =>
+            add_congr (read (cost S C f s)) (read (cost S C (iterC S C zero add m f) (post S C f s)))
+              d (mulN m d) (h s) (ih (post S C f s))
+              (EqN (read (cost S C (iterC S C zero add (succN m) f) s)))
+              (sum (cost S C f s) (cost S C (iterC S C zero add m f) (post S C f s)))))
+theorem no_syscalls : forall (n : Count), IsCount n -> EqN (mulN n zeroN) zeroN
+  by term fun (n : Count) (hn : IsCount n) =>
+    hn (fun (m : Count) => EqN (mulN m zeroN) zeroN) (nat_refl zeroN)
+      (fun (m : Count) => nat_congr (addN zeroN) (mulN m zeroN) zeroN)
+theorem copies_iter : forall (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (d : Count) (f : Step S C),
+    (forall (s : S), IsCount (phi s)) -> Counter C zero add cp -> Counter C zero add sys ->
+    Copies S C phi cp sys d f -> forall (n : Count), IsCount n ->
+    Copies S C phi cp sys (mulN n d) (iterC S C zero add n f)
+  by term fun (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (d : Count) (f : Step S C)
+    (valid : forall (s : S), IsCount (phi s)) (a : Counter C zero add cp) (b : Counter C zero add sys)
+    (h : Copies S C phi cp sys d f) (n : Count) (hn : IsCount n) (Z : Prop)
+    (k : Advances S C phi (mulN n d) (iterC S C zero add n f) ->
+      Charges S C cp (mulN n d) (iterC S C zero add n f) -> Charges S C sys zeroN (iterC S C zero add n f) -> Z) =>
+    h Z (fun (postOk : Advances S C phi d f) (costOk : Charges S C cp d f) (free : Charges S C sys zeroN f) =>
+      k (advances_iter S C zero add phi d f valid postOk n hn) (charges_iter S C zero add cp d f a costOk n hn)
+        (fun (s : S) => no_syscalls n hn (EqN (sys (cost S C (iterC S C zero add n f) s)))
+          (charges_iter S C zero add sys zeroN f b free n hn s)))
+
+# Each resource is compared independently. In particular even a trade
+# of cheaper syscalls for a more expensive copy is not an improvement.
+def CopyLE : forall (C : Type), (C -> Count) -> (C -> Count) -> C -> C -> Prop :=
+  fun (C : Type) (cp : C -> Count) (sys : C -> Count) (x : C) (y : C) =>
+    Both (LeN (cp x) (cp y)) (LeN (sys x) (sys y))
+theorem copy_refl : forall (C : Type) (cp : C -> Count) (sys : C -> Count), ReflLE C (CopyLE C cp sys)
+  by term fun (C : Type) (cp : C -> Count) (sys : C -> Count) (x : C) =>
+    both_intro (LeN (cp x) (cp x)) (LeN (sys x) (sys x)) (nat_le_refl (cp x)) (nat_le_refl (sys x))
+def CopySpec : forall (S : Type), (S -> Count) -> Count -> S -> S -> Prop :=
+  fun (S : Type) (phi : S -> Count) (d : Count) (s : S) (t : S) => EqN (phi t) (addN (phi s) d)
+
+# A true opcode is word, false is sys. The state and charge laws below
+# describe just the representation of successor and of the two unit
+# vectors, not a program-level cost or correctness hypothesis.
+def machineOps : forall (L : Type) (S : Type) (C : Type),
+    (L -> Bool) -> (S -> S) -> C -> C -> L -> Step S C :=
+  fun (L : Type) (S : Type) (C : Type) (kind : L -> Bool) (inc : S -> S) (w : C) (call : C) (l : L) =>
+    iteC S C (fun (s : S) => kind l) (step S C inc (fun (s : S) => w))
+      (step S C (fun (s : S) => s) (fun (s : S) => call))
+def WordCode : forall (L : Type), (L -> Bool) -> L -> Prop :=
+  fun (L : Type) (kind : L -> Bool) (word : L) => forall (P : Bool -> Prop), P trueB -> P (kind word)
+def CopyUnits : forall (S : Type) (C : Type), (S -> Count) -> (C -> Count) -> (C -> Count) ->
+    (S -> S) -> C -> C -> Prop :=
+  fun (S : Type) (C : Type) (phi : S -> Count) (cp : C -> Count) (sys : C -> Count)
+    (inc : S -> S) (w : C) (call : C) => forall (Z : Prop),
+    ((forall (s : S), EqN (phi (inc s)) (addN (phi s) oneN)) ->
+      EqN (cp w) oneN -> EqN (sys w) zeroN -> EqN (cp call) zeroN -> EqN (sys call) oneN -> Z) -> Z
+
+theorem word_copies : forall (L : Type) (S : Type) (C : Type) (phi : S -> Count) (cp : C -> Count)
+    (sys : C -> Count) (kind : L -> Bool) (inc : S -> S) (w : C) (call : C) (word : L),
+    CopyUnits S C phi cp sys inc w call -> WordCode L kind word ->
+    Copies S C phi cp sys oneN (machineOps L S C kind inc w call word)
+  by term fun (L : Type) (S : Type) (C : Type) (phi : S -> Count) (cp : C -> Count)
+    (sys : C -> Count) (kind : L -> Bool) (inc : S -> S) (w : C) (call : C) (word : L)
+    (units : CopyUnits S C phi cp sys inc w call) (hw : WordCode L kind word) =>
+    hw (fun (b : Bool) => Copies S C phi cp sys oneN (machineOps L S C (fun (l : L) => b) inc w call word))
+      (fun (Z : Prop) (k : Advances S C phi oneN (step S C inc (fun (s : S) => w)) ->
+        Charges S C cp oneN (step S C inc (fun (s : S) => w)) ->
+        Charges S C sys zeroN (step S C inc (fun (s : S) => w)) -> Z) =>
+        units Z (fun (hi : forall (s : S), EqN (phi (inc s)) (addN (phi s) oneN))
+          (wc : EqN (cp w) oneN) (ws : EqN (sys w) zeroN) (sc : EqN (cp call) zeroN) (ss : EqN (sys call) oneN) =>
+          k hi (fun (s : S) => wc) (fun (s : S) => ws)))
+
+theorem machine_potential : forall (L : Type) (S : Type) (C : Type) (phi : S -> Count) (cp : C -> Count)
+    (sys : C -> Count) (kind : L -> Bool) (inc : S -> S) (w : C) (call : C),
+    (forall (s : S), IsCount (phi s)) -> CopyUnits S C phi cp sys inc w call ->
+    (forall (l : L), IsBool (kind l)) -> forall (l : L),
+    Satisfies S C (Potential S C phi cp) (machineOps L S C kind inc w call l)
+  by term fun (L : Type) (S : Type) (C : Type) (phi : S -> Count) (cp : C -> Count)
+    (sys : C -> Count) (kind : L -> Bool) (inc : S -> S) (w : C) (call : C)
+    (valid : forall (s : S), IsCount (phi s)) (units : CopyUnits S C phi cp sys inc w call)
+    (tags : forall (l : L), IsBool (kind l)) (l : L) =>
+    units (Satisfies S C (Potential S C phi cp) (machineOps L S C kind inc w call l))
+      (fun (hi : forall (s : S), EqN (phi (inc s)) (addN (phi s) oneN))
+        (wc : EqN (cp w) oneN) (ws : EqN (sys w) zeroN) (sc : EqN (cp call) zeroN) (ss : EqN (sys call) oneN) =>
+        tags l (fun (b : Bool) => Satisfies S C (Potential S C phi cp)
+            (machineOps L S C (fun (x : L) => b) inc w call l))
+          (fun (s : S) => nat_symm (cp w) oneN wc (fun (n : Count) => LeN (phi (inc s)) (addN (phi s) n))
+            (hi s (LeN (phi (inc s))) (nat_le_refl (phi (inc s)))))
+          (fun (s : S) => nat_le_add_right (phi s) (cp call) (valid s)
+            (nat_symm (cp call) zeroN sc IsCount is_zero)))
+
+# The increase specified by the client bounds a rival's copy count. The
+# syscall component is independently bounded below by zero.
+theorem copy_lower_bound : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (phi : S -> Count) (cp : C -> Count) (d : Count),
+    (forall (s : S), IsCount (phi s)) -> Counter C zero add cp -> IsCount d ->
+    (forall (o : O), Satisfies S C (Potential S C phi cp) (ops o)) ->
+    forall (q : Prog O S), FoldRel O S q -> Advances S C phi d (exec O S C zero add ops q) ->
+    forall (s : S), LeN d (cp (cost S C (exec O S C zero add ops q) s))
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (phi : S -> Count) (cp : C -> Count) (d : Count)
+    (valid : forall (s : S), IsCount (phi s)) (a : Counter C zero add cp) (hd : IsCount d)
+    (hop : forall (o : O), Satisfies S C (Potential S C phi cp) (ops o))
+    (q : Prog O S) (hq : FoldRel O S q) (mq : Advances S C phi d (exec O S C zero add ops q)) (s : S) =>
+    a (LeN d (cp (cost S C (exec O S C zero add ops q) s)))
+      (fun (counts : forall (c : C), IsCount (cp c)) (hz : EqN (cp zero) zeroN) (sum : ReadsSum C add cp) =>
+        potential_lower (phi s) (phi (post S C (exec O S C zero add ops q) s)) d
+          (cp (cost S C (exec O S C zero add ops q) s)) (valid s) hd (counts (cost S C (exec O S C zero add ops q) s))
+          (mq s) (potential_charges O S C zero add ops phi cp valid (counts zero) sum hop q hq s))
+
+theorem copy_against : forall (C : Type) (zero : C) (add : C -> C -> C) (cp : C -> Count) (sys : C -> Count)
+    (d : Count) (x : C) (y : C), Counter C zero add sys -> EqN (cp x) d -> EqN (sys x) zeroN -> LeN d (cp y) ->
+    CopyLE C cp sys x y
+  by term fun (C : Type) (zero : C) (add : C -> C -> C) (cp : C -> Count) (sys : C -> Count)
+    (d : Count) (x : C) (y : C) (b : Counter C zero add sys) (copies : EqN (cp x) d)
+    (free : EqN (sys x) zeroN) (l : LeN d (cp y)) =>
+    both_intro (LeN (cp x) (cp y)) (LeN (sys x) (sys y))
+      (nat_symm (cp x) d copies (fun (n : Count) => LeN n (cp y)) l)
+      (nat_symm (sys x) zeroN free (fun (n : Count) => LeN n (sys y))
+        (b (IsCount (sys y)) (fun (valid : forall (c : C), IsCount (sys c))
+          (hz : EqN (sys zero) zeroN) (sum : ReadsSum C add sys) => valid y)))
