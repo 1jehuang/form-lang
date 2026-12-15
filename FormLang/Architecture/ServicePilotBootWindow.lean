@@ -27,8 +27,10 @@ abbrev start (ram : Bytes) (x w : XSt) := raw w (initial ram x).m.mem
 
 def port : Device := ⟨serial,.empty,.empty⟩
 def offered (ps : List Packet) := events serial ps
-def inputs (ps : List Packet) := calls boot embedded ++ calls port (offered ps)
-def outputs (ps : List Packet) := replies boot embedded ++ replies port (offered ps)
+abbrev inputsOf (es : List Event) := calls boot embedded ++ calls port es
+abbrev outputsOf (es : List Event) := replies boot embedded ++ replies port es
+def inputs (ps : List Packet) := inputsOf (offered ps)
+def outputs (ps : List Packet) := outputsOf (offered ps)
 
 /-- The six successful echoes consume all credit, even for malformed packets.
 No later schedule can append another guest call or change the account. -/
@@ -57,36 +59,61 @@ theorem exchange {ps : List Packet} (six : ps.length = 6) : ∃ u, Exchange ps u
   rw [no,List.append_nil]
   exact ⟨rfl,same,fun i => (quiet i).1⟩
 
-variable {ram : Bytes} {x w mid y : XSt} {f : Schedule} {ps : List Packet} {u : Words}
-  {k l : Nat}
-
-/-- Keep the exact intermediate machine, accounting cut and the full history
-so that OneLoad.at_call applies unchanged across the device switch. -/
-structure Run (ram : Bytes) (x : XSt) (f : Schedule) (ps : List Packet) (u : Words)
+/-- Any finite serial event trace, even one stopped before the next commit.
+Keep the exact intermediate machine and the combined invocation history
+without assuming completion of a serial exchange. -/
+structure Prefix (ram : Bytes) (x : XSt) (f : Schedule) (es : List Event)
     (w mid y : XSt) (k l : Nat) : Prop where
   reset : Reset ram x w
   initial : Clean ram (start ram x w)
-  protocol : Exchange ps u
   first : History ram f 0 (start ram x w) (calls boot embedded) (replies boot embedded) mid k
   guard : counter mid = 4
-  second : History ram f 4 mid (calls port (offered ps)) (replies port (offered ps)) y l
-  history : History ram f 0 (start ram x w) (inputs ps) (outputs ps) y (k+l)
+  second : History ram f 4 mid (calls port es) (replies port es) y l
+  history : History ram f 0 (start ram x w) (inputsOf es) (outputsOf es) y (k+l)
   clean : Cleared mid ∧ Cleared y
-  count : counter y = 4 + (calls port (offered ps)).length
+  count : counter y = 4 + (calls port es).length
   limit : counter y ≤ 10
-  guest : k+l ≤ 95 * bytes (inputs ps) + 78 * counter y
+  guest : k+l ≤ 95 * bytes (inputsOf es) + 78 * counter y
   work : k+l + 11283 * (1 + counter y) ≤ 198233
 
-private theorem resources (ps : List Packet) :
-    (inputs ps).length ≤ 10 ∧ bytes (inputs ps) ≤ 772 := by
+/-- A completed six-frame exchange specializes the same invocation history. -/
+structure Run (ram : Bytes) (x : XSt) (f : Schedule) (ps : List Packet) (u : Words)
+    (w mid y : XSt) (k l : Nat) : Prop extends Prefix ram x f (offered ps) w mid y k l where
+  protocol : Exchange ps u
+
+-- Inherited fields support r.history but not the original Run.history r syntax.
+namespace Run
+namespace Projection
+variable {ram : Bytes} {x : XSt} {f : Schedule} {ps : List Packet} {u : Words}
+  {w mid y : XSt} {k l : Nat} (self : Run ram x f ps u w mid y k l)
+abbrev reset := self.toPrefix.reset
+abbrev initial := self.toPrefix.initial
+abbrev first := self.toPrefix.first
+abbrev guard := self.toPrefix.guard
+abbrev second := self.toPrefix.second
+abbrev history : History ram f 0 (start ram x w) (inputs ps) (outputs ps) y (k+l) := self.toPrefix.history
+abbrev clean := self.toPrefix.clean
+abbrev count := self.toPrefix.count
+abbrev limit := self.toPrefix.limit
+abbrev guest : k+l ≤ 95 * bytes (inputs ps) + 78 * counter y := self.toPrefix.guest
+abbrev work := self.toPrefix.work
+end Projection
+export Projection (reset initial first guard second history clean count limit guest work)
+end Run
+
+variable {ram : Bytes} {x w mid y : XSt} {f : Schedule} {ps : List Packet} {u : Words}
+  {es : List Event} {k l : Nat}
+
+private theorem resources (es : List Event) :
+    (inputsOf es).length ≤ 10 ∧ bytes (inputsOf es) ≤ 772 := by
   obtain ⟨h,_⟩ := debit boot embedded
-  obtain ⟨t,bound⟩ := debit port (offered ps)
+  obtain ⟨t,bound⟩ := debit port es
   rw [show fuel boot = 260 from rfl] at h
   rw [show fuel port = 512 from rfl] at t
   rw [show port.words.slots.toNat = 6 from rfl] at bound
-  have total : bytes (inputs ps) = bytes (calls boot embedded) + bytes (calls port (offered ps)) := by
-    rw [inputs,bytes,List.map_append,List.sum_append]; rfl
-  rw [inputs,List.length_append,embedded_calls,← inputs]
+  have total : bytes (inputsOf es) = bytes (calls boot embedded) + bytes (calls port es) := by
+    rw [inputsOf,bytes,List.map_append,List.sum_append]; rfl
+  rw [inputsOf,List.length_append,embedded_calls,← inputsOf]
   omega
 
 private theorem counts {as bs : List Request} {rs : List Response} {n : Nat}
@@ -103,57 +130,68 @@ private theorem counts {as bs : List Request} {rs : List Response} {n : Nat}
     rw [List.length_append,four]; omega
   exact ⟨by rw [List.length_append,four],limit,b.clean nonempty,b.cost.1⟩
 
-theorem execute (ram : Bytes) (x : XSt) (f : Schedule) (six : ps.length = 6) :
-    ∃ u w mid y k l, Run ram x f ps u w mid y k l := by
+theorem prefix_run (ram : Bytes) (x : XSt) (f : Schedule) (es : List Event) :
+    ∃ w mid y k l, Prefix ram x f es w mid y k l := by
   obtain ⟨w,reset,c⟩ := ServicePilotInitialArena.boot ram x
-  obtain ⟨u,ex⟩ := exchange six
-  have small : ∀ q ∈ inputs ps, q.code.length ≤ 256 := by
+  have small : ∀ q ∈ inputsOf es, q.code.length ≤ 256 := by
     intro q h
     rcases List.mem_append.mp h with a | a
     · exact (admission boot embedded).small q a
-    · exact (admission port (offered ps)).small q a
+    · exact (admission port es).small q a
   obtain ⟨y,n,h⟩ := History.total ram f 0 c.live small
-  have answers : (inputs ps).map expected = outputs ps := by
-    rw [inputs,List.map_append,outputs,(ordered boot embedded).2,(ordered port (offered ps)).2]
+  have answers : (inputsOf es).map expected = outputsOf es := by
+    rw [inputsOf,List.map_append,outputsOf,(ordered boot embedded).2,(ordered port es).2]
   rw [answers] at h
-  obtain ⟨limit,spent⟩ := resources ps
-  obtain ⟨cnt,cap,clear,guest⟩ := counts (as := calls boot embedded) (bs := calls port (offered ps))
+  obtain ⟨limit,spent⟩ := resources es
+  obtain ⟨cnt,cap,clear,guest⟩ := counts (as := calls boot embedded) (bs := calls port es)
     h c.live c.zero limit embedded_calls
   have work : n + 11283 * (1 + counter y) ≤ 198233 := by
-    change n ≤ 95 * bytes (inputs ps) + 78 * counter y at guest
+    change n ≤ 95 * bytes (inputsOf es) + 78 * counter y at guest
     omega
-  unfold inputs at h
+  unfold inputsOf at h
   obtain ⟨mid,rs,ts,k,l,left,right,_,rfl⟩ := h.split
   have a := left.result c.live (by rw [c.zero]; decide)
   have guard : counter mid = 4 := by rw [a.count,c.zero,embedded_calls]; rfl
   have clean := a.clean (List.ne_nil_of_length_pos (by rw [embedded_calls]; decide))
   have b := right.result a.live (by rw [guard]; decide)
   rw [a.answers,← (ordered boot embedded).2] at left
-  rw [b.answers,← (ordered port (offered ps)).2,embedded_calls] at right
-  exact ⟨u,w,mid,y,k,l,reset,c,ex,left,guard,right,h,⟨clean,clear⟩,cnt,cap,guest,work⟩
+  rw [b.answers,← (ordered port es).2,embedded_calls] at right
+  exact ⟨w,mid,y,k,l,reset,c,left,guard,right,h,⟨clean,clear⟩,cnt,cap,guest,work⟩
 
-/-- Pick any invoked request in either phase. The decoder, its complete
-prefix theorem, warm supervisor restore and counted scrub all refer to the
-same call. The request's index counts admitted invocations, not polls. -/
-theorem Run.at_call {as bs : List Request} {q : Request}
-    (h : Run ram x f ps u w mid y k l) (pick : inputs ps = as ++ q :: bs) :
+theorem execute (ram : Bytes) (x : XSt) (f : Schedule) (six : ps.length = 6) :
+    ∃ u w mid y k l, Run ram x f ps u w mid y k l := by
+  obtain ⟨u,ex⟩ := exchange six
+  obtain ⟨w,mid,y,k,l,h⟩ := prefix_run ram x f (offered ps)
+  exact ⟨u,w,mid,y,k,l,h,ex⟩
+
+/-- The decoder, its complete prefix theorem, warm supervisor restore and
+counted scrub all refer to the same call. The index counts admitted
+invocations, not polls. -/
+abbrev CallAt (ram : Bytes) (x : XSt) (f : Schedule) (w y : XSt) (n : Nat)
+    (as : List Request) (q : Request) (bs : List Request) : Prop :=
     let s := f as.length
     ∃ prev next a b c v z out m,
       History ram f 0 (start ram x w) as (as.map expected) prev a ∧
       ServicePilotOneLoad.Call ram s prev q next b v z out m ∧
       History ram f (as.length+1) next bs (bs.map expected) y c ∧
-      k+l = a+(b+c) ∧ counter prev = as.length ∧
+      n = a+(b+c) ∧ counter prev = as.length ∧
       Backend.X64.Guest.Low.Wrapper.response next = expected q ∧
       (as ≠ [] → ServicePilotReentry.Resumed prev (ServicePilotRecurring.input prev q s.layout) v) ∧
       (∀ p, 0x107000+8*q.code.length ≤ p → p < 0x109000 →
         Backend.X64.Scrub.Low.byte (ServicePilotNormal.guest ServicePilotWitnessElf.pilot
-          (ServicePilotRecurring.input prev q s.layout) v) p = 0) ∧ Cleared next := by
+          (ServicePilotRecurring.input prev q s.layout) v) p = 0) ∧ Cleared next
+
+/-- Pick any invoked request in either phase, even in a stopped trace. -/
+theorem Prefix.at_call {as bs : List Request} {q : Request}
+    (h : Prefix ram x f es w mid y k l) (pick : inputsOf es = as ++ q :: bs) :
+    CallAt ram x f w y (k+l) as q bs := by
+  unfold CallAt
   intro s
   have all := h.history
   rw [pick] at all
   obtain ⟨prev,next,us,vs,a,b,c,v,z,out,m,left,call,right,_,sum,warm,tail,clean⟩ :=
     ServicePilotOneLoad.at_call all h.initial.text h.initial.live h.initial.arena
-  have limit := (resources ps).1
+  have limit := (resources es).1
   rw [pick,List.length_append,List.length_cons] at limit
   have small : as.length < W64 := Nat.lt_of_le_of_lt (show as.length ≤ 10 by omega) (by decide)
   have before := left.result h.initial.live (by rw [h.initial.zero]; decide)
@@ -166,6 +204,11 @@ theorem Run.at_call {as bs : List Request} {q : Request}
   rw [before.answers] at left
   rw [after.answers] at right
   exact ⟨prev,next,a,b,c,v,z,out,m,left,call,right,sum,count,step.returned.answer,warm,tail,clean⟩
+
+theorem Run.at_call {as bs : List Request} {q : Request}
+    (h : Run ram x f ps u w mid y k l) (pick : inputs ps = as ++ q :: bs) :
+    CallAt ram x f w y (k+l) as q bs :=
+  h.toPrefix.at_call pick
 
 /-- No choice of response, budget or machine is left after fixing the
 inputs and the trusted schedule, even at the account handoff. -/
@@ -185,6 +228,8 @@ theorem maximum_count (h : Run ram x f maximum u w mid y k l) : counter y = 6 :=
   rw [h.count,show (calls port (offered maximum)).length = 2 from ServicePilotMailExamples.maximum_calls]
 
 #print axioms exchange
+#print axioms prefix_run
+#print axioms Prefix.at_call
 #print axioms execute
 #print axioms Run.at_call
 #print axioms Run.unique
