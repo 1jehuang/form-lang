@@ -199,6 +199,32 @@ private def shareRange (m : BootByteWalk.Bytes) (a n : Nat) : {b // b = m} :=
     · simp [bs, Nat.add_sub_of_le (by omega : a ≤ j)]
     · rfl⟩
 
+-- The byte view of a dispatch reconstructs the same aligned word for each
+-- of its eight bytes. Share those words before the next byte walk, retaining
+-- the original memory for every other address (including unaligned reads).
+private def shareWords (m : Nat → Nat) (a n : Nat) : {b // b = m} :=
+  let ws := Array.ofFn (fun i : Fin n => m (a + 8*i.val))
+  ⟨fun j => let k := (j-a)/8
+            if h : k < n ∧ a + 8*k = j then ws[k]'(by simpa [ws] using h.1) else m j, by
+    funext j
+    dsimp only
+    split
+    · next h => simp only [ws, Array.getElem_ofFn, h.2]
+    · rfl⟩
+
+private def shareDispatch (x : XSt) : {y // y = x} := by
+  let ranges := [(0x100228,78), (0x101000,26), (0x102800,4), (0x103000,1),
+    (0x104000,1), (0x105000,2), (0x106000,5), (0x107000,4), (0x108fc0,8),
+    (0x109000,6), (0x10cf10,30), (0x10d000,1), (0x10e000,1), (0x10f000,2),
+    (0x110000,1), (0x113000,6), (0x116f50,22), (0x200000,58),
+    (0x4001e0,1), (0x600200,14)]
+  let m := ranges.foldl (fun (b : {f // f = x.m.mem}) (a,n) =>
+    let c := shareWords b.val a n
+    ⟨c.val, c.property.trans b.property⟩) ⟨x.m.mem, rfl⟩
+  exact ⟨{x with m := {x.m with mem := m.val}}, by rw [m.property]⟩
+
+#print axioms shareDispatch
+
 section ExitRow
 open BootSerialReturn BootSerialAccess
 
@@ -477,6 +503,7 @@ private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold 
     | throw (IO.userError "B yield CALL refused")
   let some back := ServicePlatformYieldStep.run issued.args
     | throw (IO.userError "B live dispatch refused")
+  let back := (shareDispatch back).val
   let x := issued.args
   unless x.r 7 == 0x113000 && x.r 2 == 0x113000 && x.r 6 == 0x109000 &&
       x.r RSP == 0x116f50 && back.r RSP == 0x116f50 && x.m.mem 0x116f48 == 0x100295 &&
@@ -578,6 +605,7 @@ private def checkYield (input : ServicePlatformFirstResume.Output)
     let some w := ServicePlatformYieldStep.run x
       | throw (IO.userError "yield peer dispatch refused")
     if controls then
+      let w := (shareDispatch w).val
       let some peer := ServicePlatformPeerResume.run w input.user
         | throw (IO.userError s!"B resume refused for event {idx}")
       checkPeer w peer (idx == 1)
@@ -685,6 +713,7 @@ private def sharedBacking (ram live : Bytes) :
 open ServicePlatformFirstWrites in
 open BootByteWalk (word) in
 private def checkFirstResume (y : XSt) : IO Unit := do
+  let y := (shareDispatch y).val
   let backing := (sharedBacking originalRAM.val
     (ServicePlatformStepMarks.marks [.a,.b] (ServicePlatformInitBytes.byte y))).val
   let m := (shareRange (shareRange backing 0x102800 8).val 0x102810 8).val
