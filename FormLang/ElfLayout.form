@@ -1,0 +1,54 @@
+import ElfPage
+
+# Construct the immutable 0x1000-byte page and append two independently
+# serialized cell vectors. The segment starts immediately after the page.
+# Only its first 0x4000 bytes are fixed. The payload is caller supplied.
+def ElfFixed : Count -> HBytes -> Prop := fun (r : Count) (boot : HBytes) =>
+  Both (ElfWords r boot) (EqN (hLen boot) (elfBoot r))
+def ElfLayout : Count -> Count -> HBytes -> HBytes -> Prop :=
+  fun (r : Count) (n : Count) (boot : HBytes) (code : HBytes) => forall (Z : Prop),
+    (forall (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes),
+      ElfPage r n page hdr -> ElfSpan r (elfPage r) page hdr -> ElfSpan r (elfBoot r) boot stub ->
+      ElfSpan r n code raw -> LtN zeroN n -> LeN n (elfMax r) -> Z) -> Z
+
+theorem elf_serialize : forall (r : Count) (n : Count) (w : HBytes),
+    EqN r h256 -> ElfWords r w -> EqN (hLen w) n -> forall (Z : Prop),
+    (forall (b : HBytes), ElfSpan r n w b -> Z) -> Z
+  by term fun (r : Count) (n : Count) (w : HBytes) (e : EqN r h256) (hw : ElfWords r w) (l : EqN (hLen w) n)
+    (Z : Prop) (k : forall (b : HBytes), ElfSpan r n w b -> Z) =>
+    elf_roundtrip r w (hRadix r e) (elf_positive r e) hw Z
+      (fun (b : HBytes) (p : HPack32 r w b) (a : HArtifact r b) (len : EqN (hLen b) (hMul (hLen w) h4))
+        (read : ElfRead r b w) => k b (elf_span r n w b p l))
+def ElfConstruct : Prop := forall (r : Count) (n : Count) (boot : HBytes) (code : HBytes),
+    EqN r h256 -> ElfFixed r boot -> ElfWords r code -> EqN (hLen code) n ->
+    LtN zeroN n -> LeN n (elfMax r) -> ElfLayout r n boot code
+theorem elf_layout : ElfConstruct
+  by term fun (r : Count) (n : Count) (boot : HBytes) (code : HBytes) (e : EqN r h256) (f : ElfFixed r boot)
+    (words : ElfWords r code) (len : EqN (hLen code) n) (lo : LtN zeroN n) (hi : LeN n (elfMax r))
+    (Z : Prop) (k : forall (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes),
+      ElfPage r n page hdr -> ElfSpan r (elfPage r) page hdr -> ElfSpan r (elfBoot r) boot stub ->
+      ElfSpan r n code raw -> LtN zeroN n -> LeN n (elfMax r) -> Z) =>
+    elf_page r n e (len IsCount (hIsLen (HByte (hW32 r)) code words)) hi Z
+      (fun (page : HBytes) (hdr : HBytes) (h : ElfPage r n page hdr) =>
+        f Z (fun (w : ElfWords r boot) (l : EqN (hLen boot) (elfBoot r)) =>
+          elf_serialize r (elfBoot r) boot e w l Z
+            (fun (stub : HBytes) (b : ElfSpan r (elfBoot r) boot stub) =>
+              elf_serialize r n code e words len Z (fun (raw : HBytes) (c : ElfSpan r n code raw) =>
+                k page hdr stub raw h (elf_page_span r n page hdr e h) b c lo hi))))
+
+# The size field is the actual number of bytes after p_offset. This
+# equality is proved from the emitted bytes, not an input to elf_layout.
+theorem elf_segment_size : forall (r : Count) (n : Count) (boot : HBytes) (stub : HBytes)
+    (code : HBytes) (raw : HBytes), IsCount r -> ElfSpan r (elfBoot r) boot stub ->
+    ElfSpan r n code raw -> EqN (hLen (hCat stub raw)) (elfSize r n)
+  by term fun (r : Count) (n : Count) (boot : HBytes) (stub : HBytes) (code : HBytes) (raw : HBytes)
+    (hr : IsCount r) (f : ElfSpan r (elfBoot r) boot stub) (c : ElfSpan r n code raw) =>
+    elf_span_bytes r (addN (elfBoot r) n) (hCat boot code) (hCat stub raw)
+      (elf_span_cat r (elfBoot r) boot stub n code raw hr f c)
+theorem elf_prefix : forall (r : Count) (page : HBytes) (hdr : HBytes) (boot : HBytes) (stub : HBytes),
+    IsCount r -> ElfSpan r (elfPage r) page hdr -> ElfSpan r (elfBoot r) boot stub ->
+    ElfSpan r (hShell r) (hCat page boot) (hCat hdr stub)
+  by term fun (r : Count) (page : HBytes) (hdr : HBytes) (boot : HBytes) (stub : HBytes) (hr : IsCount r)
+    (p : ElfSpan r (elfPage r) page hdr) (f : ElfSpan r (elfBoot r) boot stub) =>
+    elf_shell r hr (fun (m : Count) => ElfSpan r m (hCat page boot) (hCat hdr stub))
+      (elf_span_cat r (elfPage r) page hdr (elfBoot r) boot stub hr p f)

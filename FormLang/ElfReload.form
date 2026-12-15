@@ -1,0 +1,93 @@
+import ElfLayout
+import ElfAt
+
+# An exclusive end excludes every later fetch as well. Keep length in
+# the statement to rule out an earlier end disguised as a stronger bound.
+def ElfEnd : Count -> HBytes -> Prop := fun (n : Count) (xs : HBytes) =>
+  Both (EqN (hLen xs) n) (forall (p : Count) (x : Count), LeN n p -> ElfAt xs p x -> VoidP)
+theorem elf_end : forall (F : Count -> Prop) (n : Count) (xs : HBytes),
+    HList F xs -> EqN (hLen xs) n -> ElfEnd n xs
+  by term fun (F : Count -> Prop) (n : Count) (xs : HBytes) (h : HList F xs) (e : EqN (hLen xs) n) =>
+    e (fun (k : Count) => ElfEnd k xs)
+      (both_intro (EqN (hLen xs) (hLen xs))
+        (forall (p : Count) (x : Count), LeN (hLen xs) p -> ElfAt xs p x -> VoidP)
+        (nat_refl (hLen xs)) (elf_at_end F xs h))
+
+# A cell and octet account of the *same* image. Both reload and lookup
+# use the independent byte reader, not a copy of the writer's input.
+def elfFileSize : Count -> Count -> Count := fun (r : Count) (n : Count) => hMul (elfCount r n) h4
+def elfPayloadOffset : Count -> Count := fun (r : Count) => hMul (hShell r) h4
+def ElfReload : Count -> Count -> HBytes -> HBytes -> HBytes -> HBytes -> Prop :=
+  fun (r : Count) (n : Count) (code : HBytes) (raw : HBytes) (cells : HBytes) (file : HBytes) =>
+    forall (Z : Prop), (HPack32 r cells file -> HArtifact r file -> HElfOK r (elfStop r n) (hLen cells) ->
+      ElfRead r file cells -> ElfPlaced (hShell r) code (elfRead32 r file) ->
+      ElfPlaced (elfPayloadOffset r) raw file -> ElfEnd (elfCount r n) (elfRead32 r file) ->
+      ElfEnd (elfFileSize r n) file -> Z) -> Z
+
+theorem elf_reload_facts : forall (r : Count) (n : Count) (code : HBytes) (raw : HBytes)
+    (cells : HBytes) (file : HBytes), IsCount r -> LtN zeroN n -> LeN n (elfMax r) ->
+    ElfSpan r (elfCount r n) cells file -> ElfPlaced (hShell r) code cells -> ElfPlaced (elfPayloadOffset r) raw file ->
+    ElfReload r n code raw cells file
+  by term fun (r : Count) (n : Count) (code : HBytes) (raw : HBytes) (cells : HBytes) (file : HBytes)
+    (hr : IsCount r) (lo : LtN zeroN n) (hi : LeN n (elfMax r)) (s : ElfSpan r (elfCount r n) cells file)
+    (w : ElfPlaced (hShell r) code cells) (b : ElfPlaced (elfPayloadOffset r) raw file)
+    (Z : Prop) (k : HPack32 r cells file -> HArtifact r file -> HElfOK r (elfStop r n) (hLen cells) ->
+      ElfRead r file cells -> ElfPlaced (hShell r) code (elfRead32 r file) ->
+      ElfPlaced (elfPayloadOffset r) raw file -> ElfEnd (elfCount r n) (elfRead32 r file) ->
+      ElfEnd (elfFileSize r n) file -> Z) =>
+    s Z (fun (p : HPack32 r cells file) (l : EqN (hLen cells) (elfCount r n)) =>
+      (fun (read : ElfRead r file cells) (a : HArtifact r file) =>
+        (fun (eq : HEq cells (elfRead32 r file)) =>
+          k p a (nat_symm (hLen cells) (elfCount r n) l (HElfOK r (elfStop r n)) (elf_cursor r n hr lo hi))
+            read (eq (ElfPlaced (hShell r) code) w) b
+            (eq (ElfEnd (elfCount r n)) (elf_end (HByte (hW32 r)) (elfCount r n) cells (elf_pack_words r cells file hr p) l))
+            (elf_end (HByte r) (elfFileSize r n) file a (elf_span_bytes r (elfCount r n) cells file s)))
+          (hSym (elfRead32 r file) cells (both_right (ElfAligned file) (HEq (elfRead32 r file) cells) read)))
+        (elf_read_words r cells file p) (elf_pack_bytes r cells file p))
+
+theorem elf_reload : forall (r : Count) (n : Count) (shell : HBytes) (prefix : HBytes)
+    (code : HBytes) (raw : HBytes), IsCount r -> LtN zeroN n -> LeN n (elfMax r) ->
+    ElfSpan r (hShell r) shell prefix -> ElfSpan r n code raw ->
+    ElfReload r n code raw (hCat shell code) (hCat prefix raw)
+  by term fun (r : Count) (n : Count) (shell : HBytes) (prefix : HBytes) (code : HBytes) (raw : HBytes)
+    (hr : IsCount r) (lo : LtN zeroN n) (hi : LeN n (elfMax r))
+    (s : ElfSpan r (hShell r) shell prefix) (c : ElfSpan r n code raw) =>
+    (fun (p : HPack32 r shell prefix) (q : HPack32 r code raw) =>
+      elf_reload_facts r n code raw (hCat shell code) (hCat prefix raw) hr lo hi
+        (elf_span_cat r (hShell r) shell prefix n code raw hr s c)
+        (elf_placed (HByte (hW32 r)) shell code (hShell r)
+          (elf_pack_words r shell prefix hr p) (elf_pack_words r code raw hr q) (elf_span_len r (hShell r) shell prefix s))
+        (elf_placed (HByte r) prefix raw (elfPayloadOffset r)
+          (elf_pack_bytes r shell prefix p) (elf_pack_bytes r code raw q) (elf_span_bytes r (hShell r) shell prefix s)))
+      (elf_span_pack r (hShell r) shell prefix s) (elf_span_pack r n code raw c)
+
+# Expose all three regions, not just an arbitrary witness of ELF success.
+# The same boot and code appear under both the reload and size claims.
+def ElfLinked : Count -> Count -> HBytes -> HBytes -> Prop :=
+  fun (r : Count) (n : Count) (boot : HBytes) (code : HBytes) => forall (Z : Prop),
+    (forall (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes),
+      ElfPage r n page hdr -> ElfSpan r (elfPage r) page hdr -> ElfSpan r (elfBoot r) boot stub ->
+      ElfSpan r n code raw -> EqN (hLen (hCat stub raw)) (elfSize r n) ->
+      ElfReload r n code raw (hCat page (hCat boot code)) (hCat hdr (hCat stub raw)) -> Z) -> Z
+def ElfLink : Prop := forall (r : Count) (n : Count) (boot : HBytes) (code : HBytes),
+    IsCount r -> ElfLayout r n boot code -> ElfLinked r n boot code
+theorem elf_link : ElfLink
+  by term fun (r : Count) (n : Count) (boot : HBytes) (code : HBytes) (hr : IsCount r)
+    (h : ElfLayout r n boot code) (Z : Prop) (k : forall (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes),
+      ElfPage r n page hdr -> ElfSpan r (elfPage r) page hdr -> ElfSpan r (elfBoot r) boot stub ->
+      ElfSpan r n code raw -> EqN (hLen (hCat stub raw)) (elfSize r n) ->
+      ElfReload r n code raw (hCat page (hCat boot code)) (hCat hdr (hCat stub raw)) -> Z) =>
+    h Z (fun (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes)
+      (head : ElfPage r n page hdr) (p : ElfSpan r (elfPage r) page hdr) (f : ElfSpan r (elfBoot r) boot stub)
+      (c : ElfSpan r n code raw) (lo : LtN zeroN n) (hi : LeN n (elfMax r)) =>
+      k page hdr stub raw head p f c (elf_segment_size r n boot stub code raw hr f c)
+        (elf_reload r n (hCat page boot) (hCat hdr stub) code raw hr lo hi
+          (elf_prefix r page hdr boot stub hr p f) c))
+def ElfPackage : Prop := forall (r : Count) (n : Count) (boot : HBytes) (code : HBytes),
+    EqN r h256 -> ElfFixed r boot -> ElfWords r code -> EqN (hLen code) n ->
+    LtN zeroN n -> LeN n (elfMax r) -> ElfLinked r n boot code
+theorem elf_package : ElfPackage
+  by term fun (r : Count) (n : Count) (boot : HBytes) (code : HBytes) (e : EqN r h256) (f : ElfFixed r boot)
+    (words : ElfWords r code) (len : EqN (hLen code) n) (lo : LtN zeroN n) (hi : LeN n (elfMax r)) =>
+    elf_share r e ElfLink elf_link r n boot code (hRadix r e)
+      (elf_share r e ElfConstruct elf_layout r n boot code e f words len lo hi)
