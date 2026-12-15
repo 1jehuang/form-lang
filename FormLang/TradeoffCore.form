@@ -1,0 +1,95 @@
+import TailCut
+
+# Core.Step takes small state and charge carriers. Here both the state
+# and the two resource counters are concrete Counts (Type2), so specialize
+# the same continuation semantics at that universe. Day is exactly the
+# higher-level numeral fold needed to execute repetition of such steps.
+def TStep : Type2 := Count -> (Count -> Count -> Count -> Count) -> Count
+def tPost : TStep -> Count -> Count := fun (p : TStep) (s : Count) =>
+  p s (fun (u : Count) (t : Count) (m : Count) => u)
+def tTime : TStep -> Count -> Count := fun (p : TStep) (s : Count) =>
+  p s (fun (u : Count) (t : Count) (m : Count) => t)
+def tMem : TStep -> Count -> Count := fun (p : TStep) (s : Count) =>
+  p s (fun (u : Count) (t : Count) (m : Count) => m)
+def tInc : Count -> Count -> TStep := fun (time : Count) (mem : Count) (s : Count)
+  (k : Count -> Count -> Count -> Count) => k (succN s) time mem
+def tSkipC : TStep := fun (s : Count) (k : Count -> Count -> Count -> Count) => k s zeroN zeroN
+def tSeqC : TStep -> TStep -> TStep := fun (p : TStep) (q : TStep) (s : Count)
+  (k : Count -> Count -> Count -> Count) => k (tPost q (tPost p s))
+    (addN (tTime p s) (tTime q (tPost p s))) (addN (tMem p s) (tMem q (tPost p s)))
+def tIteC : (Count -> SelectN) -> TStep -> TStep -> TStep := fun (c : Count -> SelectN) (p : TStep) (q : TStep)
+  (s : Count) (k : Count -> Count -> Count -> Count) => c s (p s k) (q s k)
+def tIterC : Day -> TStep -> TStep := fun (n : Day) (p : TStep) => n TStep (tSeqC p) tSkipC
+
+# Two primitive slots. The exposed layer orders them fast,lean, the
+# machine orders them lean,fast. StoreH has no second constructor.
+def TProg : Type3 := forall (X : Type2), X -> X -> X -> (X -> X -> X) ->
+  ((Count -> SelectN) -> X -> X -> X) -> (Day -> X -> X) -> X
+def tFirst : TProg := fun (X : Type2) (a : X) (b : X) (z : X) (s : X -> X -> X)
+  (i : (Count -> SelectN) -> X -> X -> X) (r : Day -> X -> X) => a
+def tSecond : TProg := fun (X : Type2) (a : X) (b : X) (z : X) (s : X -> X -> X)
+  (i : (Count -> SelectN) -> X -> X -> X) (r : Day -> X -> X) => b
+def tSkip : TProg := fun (X : Type2) (a : X) (b : X) (z : X) (s : X -> X -> X)
+  (i : (Count -> SelectN) -> X -> X -> X) (r : Day -> X -> X) => z
+def tSeq : TProg -> TProg -> TProg := fun (p : TProg) (q : TProg) (X : Type2)
+  (a : X) (b : X) (z : X) (s : X -> X -> X) (i : (Count -> SelectN) -> X -> X -> X) (r : Day -> X -> X) =>
+    s (p X a b z s i r) (q X a b z s i r)
+def tIte : (Count -> SelectN) -> TProg -> TProg -> TProg := fun (test : Count -> SelectN)
+  (p : TProg) (q : TProg) (X : Type2) (a : X) (b : X) (z : X) (s : X -> X -> X)
+  (i : (Count -> SelectN) -> X -> X -> X) (r : Day -> X -> X) => i test (p X a b z s i r) (q X a b z s i r)
+def tRep : Day -> TProg -> TProg := fun (n : Day) (p : TProg) (X : Type2) (a : X) (b : X) (z : X)
+  (s : X -> X -> X) (i : (Count -> SelectN) -> X -> X -> X) (r : Day -> X -> X) => r n (p X a b z s i r)
+def tExec : TStep -> TStep -> TProg -> TStep := fun (a : TStep) (b : TStep) (p : TProg) =>
+  p TStep a b tSkipC tSeqC tIteC tIterC
+def storeRun : TProg -> TStep := tExec (tInc oneN twoN) (tInc twoN oneN)
+def machineRun : TProg -> TStep := tExec (tInc twoN oneN) (tInc oneN twoN)
+def storeCompile : TProg -> TProg := fun (p : TProg) (X : Type2) (a : X) (b : X) (z : X)
+  (s : X -> X -> X) (i : (Count -> SelectN) -> X -> X -> X) (r : Day -> X -> X) => p X b a z s i r
+theorem store_exact : forall (p : TProg) (s : Count) (k : Count -> Count -> Count -> Count),
+    EqN (machineRun (storeCompile p) s k) (storeRun p s k)
+  by term fun (p : TProg) (s : Count) (k : Count -> Count -> Count -> Count) => nat_refl (storeRun p s k)
+
+# As with Core.Built, quantify over ALL generated programs. No assumptions
+# about rivals' behavior, loop counts or costs other than the constructors.
+def chooseLeft : SelectN := fun (x : Count) (y : Count) => x
+def chooseRight : SelectN := fun (x : Count) (y : Count) => y
+def TGuard : (Count -> SelectN) -> Prop := fun (c : Count -> SelectN) => forall (s : Count), IsCount s ->
+  forall (P : SelectN -> Prop), P chooseLeft -> P chooseRight -> P (c s)
+def TSeqRule : (TProg -> Prop) -> Prop := fun (P : TProg -> Prop) =>
+  forall (p : TProg) (q : TProg), P p -> P q -> P (tSeq p q)
+def TIteRule : (TProg -> Prop) -> Prop := fun (P : TProg -> Prop) =>
+  forall (c : Count -> SelectN) (p : TProg) (q : TProg), TGuard c -> P p -> P q -> P (tIte c p q)
+def TRepRule : (TProg -> Prop) -> Prop := fun (P : TProg -> Prop) =>
+  forall (n : Day) (p : TProg), IsDay n -> P p -> P (tRep n p)
+def TGenerated : Prop -> TProg -> Prop := fun (enabled : Prop) (p : TProg) => forall (P : TProg -> Prop),
+  P tFirst -> (enabled -> P tSecond) -> P tSkip -> TSeqRule P -> TIteRule P -> TRepRule P -> P p
+def Exposed : Prop := VoidP -> VoidP
+theorem exposed : Exposed by term fun (x : VoidP) => x
+theorem generated_first : forall (e : Prop), TGenerated e tFirst
+  by term fun (e : Prop) (P : TProg -> Prop) (a : P tFirst) (b : e -> P tSecond) (z : P tSkip)
+    (s : TSeqRule P) (i : TIteRule P) (r : TRepRule P) => a
+theorem generated_second : forall (e : Prop), e -> TGenerated e tSecond
+  by term fun (e : Prop) (h : e) (P : TProg -> Prop) (a : P tFirst) (b : e -> P tSecond) (z : P tSkip)
+    (s : TSeqRule P) (i : TIteRule P) (r : TRepRule P) => b h
+theorem generated_skip : forall (e : Prop), TGenerated e tSkip
+  by term fun (e : Prop) (P : TProg -> Prop) (a : P tFirst) (b : e -> P tSecond) (z : P tSkip)
+    (s : TSeqRule P) (i : TIteRule P) (r : TRepRule P) => z
+theorem generated_seq : forall (e : Prop), TSeqRule (TGenerated e)
+  by term fun (e : Prop) (p : TProg) (q : TProg) (hp : TGenerated e p) (hq : TGenerated e q)
+    (P : TProg -> Prop) (a : P tFirst) (b : e -> P tSecond) (z : P tSkip) (s : TSeqRule P) (i : TIteRule P) (r : TRepRule P) =>
+    s p q (hp P a b z s i r) (hq P a b z s i r)
+theorem generated_ite : forall (e : Prop), TIteRule (TGenerated e)
+  by term fun (e : Prop) (c : Count -> SelectN) (p : TProg) (q : TProg) (hc : TGuard c)
+    (hp : TGenerated e p) (hq : TGenerated e q) (P : TProg -> Prop) (a : P tFirst) (b : e -> P tSecond)
+    (z : P tSkip) (s : TSeqRule P) (i : TIteRule P) (r : TRepRule P) => i c p q hc (hp P a b z s i r) (hq P a b z s i r)
+theorem generated_rep : forall (e : Prop), TRepRule (TGenerated e)
+  by term fun (e : Prop) (n : Day) (p : TProg) (hn : IsDay n) (hp : TGenerated e p) (P : TProg -> Prop)
+    (a : P tFirst) (b : e -> P tSecond) (z : P tSkip) (s : TSeqRule P) (i : TIteRule P) (r : TRepRule P) =>
+    r n p hn (hp P a b z s i r)
+theorem store_compile_generated : forall (e : Prop) (p : TProg), TGenerated e p -> TGenerated Exposed (storeCompile p)
+  by term fun (e : Prop) (p : TProg) (h : TGenerated e p) =>
+    h (fun (q : TProg) => TGenerated Exposed (storeCompile q)) (generated_second Exposed exposed)
+      (fun (ok : e) => generated_first Exposed) (generated_skip Exposed)
+      (fun (u : TProg) (v : TProg) => generated_seq Exposed (storeCompile u) (storeCompile v))
+      (fun (c : Count -> SelectN) (u : TProg) (v : TProg) => generated_ite Exposed c (storeCompile u) (storeCompile v))
+      (fun (n : Day) (u : TProg) => generated_rep Exposed n (storeCompile u))

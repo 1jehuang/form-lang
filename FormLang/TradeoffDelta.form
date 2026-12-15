@@ -1,0 +1,111 @@
+import TradeoffCore
+
+# Progress is witnessed, not truncated: u = s + n simultaneously proves
+# nondecrease and that the natural difference u - s is exactly n.
+def TMeasure : Type2 := Count -> Count -> Count
+def TAdditive : TMeasure -> Prop := fun (g : TMeasure) => forall (x : Count) (y : Count) (z : Count) (w : Count),
+  IsCount x -> IsCount y -> IsCount z -> IsCount w -> EqN (g (addN x z) (addN y w)) (addN (g x y) (g z w))
+def TDelta : TMeasure -> Count -> Count -> Count -> Count -> Count -> Prop :=
+  fun (g : TMeasure) (k : Count) (s : Count) (u : Count) (x : Count) (y : Count) => forall (Z : Prop),
+    (forall (n : Count), IsCount n -> EqN u (addN s n) -> IsCount x -> IsCount y -> EqN (g x y) (mulN n k) -> Z) -> Z
+def Prop1 : TMeasure -> Count -> TStep -> Prop := fun (g : TMeasure) (k : Count) (p : TStep) =>
+  forall (s : Count), IsCount s -> TDelta g k s (tPost p s) (tTime p s) (tMem p s)
+theorem delta_skip : forall (g : TMeasure) (k : Count), EqN (g zeroN zeroN) zeroN -> Prop1 g k tSkipC
+  by term fun (g : TMeasure) (k : Count) (hz : EqN (g zeroN zeroN) zeroN) (s : Count) (hs : IsCount s) (Z : Prop)
+    (give : forall (n : Count), IsCount n -> EqN s (addN s n) -> IsCount zeroN -> IsCount zeroN ->
+      EqN (g zeroN zeroN) (mulN n k) -> Z) =>
+    give zeroN is_zero (nat_symm (addN s zeroN) s (nat_add_zero s hs)) is_zero is_zero hz
+theorem delta_inc : forall (g : TMeasure) (k : Count) (x : Count) (y : Count),
+    IsCount k -> IsCount x -> IsCount y -> EqN (g x y) k -> Prop1 g k (tInc x y)
+  by term fun (g : TMeasure) (k : Count) (x : Count) (y : Count) (hk : IsCount k) (hx : IsCount x) (hy : IsCount y)
+    (h : EqN (g x y) k) (s : Count) (hs : IsCount s) (Z : Prop)
+    (give : forall (n : Count), IsCount n -> EqN (succN s) (addN s n) -> IsCount x -> IsCount y ->
+      EqN (g x y) (mulN n k) -> Z) =>
+    give oneN is_one (nat_symm (addN s oneN) (succN s)
+      (nat_add_zero s hs (fun (v : Count) => EqN (addN s oneN) (succN v)) (nat_add_succ s zeroN hs))) hx hy
+      (nat_symm (mulN oneN k) k (nat_one_mul k hk) (EqN (g x y)) h)
+
+theorem delta_link : forall (g : TMeasure) (k : Count), TAdditive g ->
+    forall (s : Count) (u : Count) (v : Count) (x : Count) (y : Count) (z : Count) (w : Count), IsCount s ->
+    TDelta g k s u x y -> (IsCount u -> TDelta g k u v z w) -> TDelta g k s v (addN x z) (addN y w)
+  by term fun (g : TMeasure) (k : Count) (plus : TAdditive g)
+    (s : Count) (u : Count) (v : Count) (x : Count) (y : Count) (z : Count) (w : Count) (hs : IsCount s)
+    (a : TDelta g k s u x y) (b : IsCount u -> TDelta g k u v z w) (Z : Prop)
+    (give : forall (n : Count), IsCount n -> EqN v (addN s n) -> IsCount (addN x z) -> IsCount (addN y w) ->
+      EqN (g (addN x z) (addN y w)) (mulN n k) -> Z) =>
+    a Z (fun (n : Count) (hn : IsCount n) (eu : EqN u (addN s n)) (hx : IsCount x) (hy : IsCount y)
+      (left : EqN (g x y) (mulN n k)) =>
+      b (nat_symm u (addN s n) eu IsCount (is_add s n hs hn)) Z
+        (fun (m : Count) (hm : IsCount m) (ev : EqN v (addN u m)) (hz : IsCount z) (hw : IsCount w)
+          (right : EqN (g z w) (mulN m k)) =>
+          give (addN n m) (is_add n m hn hm) (eu (fun (r : Count) => EqN v (addN r m)) ev)
+            (is_add x z hx hz) (is_add y w hy hw)
+            (left (fun (r : Count) => EqN (g (addN x z) (addN y w)) (addN r (mulN m k)))
+              (right (fun (r : Count) => EqN (g (addN x z) (addN y w)) (addN (g x y) r))
+                (plus x y z w hx hy hz hw)))))
+theorem delta_seq : forall (g : TMeasure) (k : Count), TAdditive g ->
+    forall (p : TStep) (q : TStep), Prop1 g k p -> Prop1 g k q -> Prop1 g k (tSeqC p q)
+  by term fun (g : TMeasure) (k : Count) (plus : TAdditive g) (p : TStep) (q : TStep)
+    (a : Prop1 g k p) (b : Prop1 g k q) (s : Count) (hs : IsCount s) =>
+    delta_link g k plus s (tPost p s) (tPost q (tPost p s)) (tTime p s) (tMem p s)
+      (tTime q (tPost p s)) (tMem q (tPost p s)) hs (a s hs) (b (tPost p s))
+theorem delta_measure : forall (g : TMeasure) (k : Count) (a : TStep) (b : TStep) (e : Prop),
+    EqN (g zeroN zeroN) zeroN -> TAdditive g -> Prop1 g k a -> (e -> Prop1 g k b) ->
+    forall (p : TProg), TGenerated e p -> Prop1 g k (tExec a b p)
+  by term fun (g : TMeasure) (k : Count) (a : TStep) (b : TStep) (e : Prop) (hz : EqN (g zeroN zeroN) zeroN)
+    (plus : TAdditive g) (ha : Prop1 g k a) (hb : e -> Prop1 g k b) (p : TProg) (h : TGenerated e p) =>
+    h (fun (q : TProg) => Prop1 g k (tExec a b q)) ha hb (delta_skip g k hz)
+      (fun (u : TProg) (v : TProg) => delta_seq g k plus (tExec a b u) (tExec a b v))
+      (fun (c : Count -> SelectN) (u : TProg) (v : TProg) (hc : TGuard c)
+        (hu : Prop1 g k (tExec a b u)) (hv : Prop1 g k (tExec a b v)) (s : Count) (hs : IsCount s) =>
+        hc s hs (fun (f : SelectN) => TDelta g k s
+          (f (tPost (tExec a b u) s) (tPost (tExec a b v) s)) (f (tTime (tExec a b u) s) (tTime (tExec a b v) s))
+          (f (tMem (tExec a b u) s) (tMem (tExec a b v) s))) (hu s hs) (hv s hs))
+      (fun (n : Day) (u : TProg) (hn : IsDay n) (hu : Prop1 g k (tExec a b u)) =>
+        hn (fun (m : Day) => Prop1 g k (tIterC m (tExec a b u))) (delta_skip g k hz)
+          (fun (m : Day) => delta_seq g k plus (tExec a b u) (tIterC m (tExec a b u)) hu))
+
+def threeN : Count := succN twoN
+theorem is_three : IsCount threeN by term is_succ twoN is_two
+def sumTM : TMeasure := addN
+theorem sumTM_add : TAdditive sumTM
+  by term fun (x : Count) (y : Count) (z : Count) (w : Count) (hx : IsCount x) (hy : IsCount y)
+    (hz : IsCount z) (hw : IsCount w) => nat_add_shuffle x z y w hz hy
+theorem store_sum : forall (p : TProg), TGenerated Exposed p -> Prop1 sumTM threeN (storeRun p)
+  by term delta_measure sumTM threeN (tInc oneN twoN) (tInc twoN oneN) Exposed (nat_refl zeroN) sumTM_add
+    (delta_inc sumTM threeN oneN twoN is_three is_one is_two (nat_refl threeN))
+    (fun (e : Exposed) => delta_inc sumTM threeN twoN oneN is_three is_two is_one (nat_refl threeN))
+theorem hidden_time : forall (p : TProg), TGenerated VoidP p -> Prop1 chooseLeft oneN (storeRun p)
+  by term delta_measure chooseLeft oneN (tInc oneN twoN) (tInc twoN oneN) VoidP (nat_refl zeroN)
+    (fun (x : Count) (y : Count) (z : Count) (w : Count) (hx : IsCount x) (hy : IsCount y)
+      (hz : IsCount z) (hw : IsCount w) => nat_refl (addN x z))
+    (delta_inc chooseLeft oneN oneN twoN is_one is_one is_two (nat_refl oneN))
+    (fun (e : VoidP) => e (Prop1 chooseLeft oneN (tInc twoN oneN)))
+theorem hidden_mem : forall (p : TProg), TGenerated VoidP p -> Prop1 chooseRight twoN (storeRun p)
+  by term delta_measure chooseRight twoN (tInc oneN twoN) (tInc twoN oneN) VoidP (nat_refl zeroN)
+    (fun (x : Count) (y : Count) (z : Count) (w : Count) (hx : IsCount x) (hy : IsCount y)
+      (hz : IsCount z) (hw : IsCount w) => nat_refl (addN y w))
+    (delta_inc chooseRight twoN oneN twoN is_two is_one is_two (nat_refl twoN))
+    (fun (e : VoidP) => e (Prop1 chooseRight twoN (tInc twoN oneN)))
+
+# Cancellation pins the witnessed amount of progress to the specification.
+def TMeets : Count -> TStep -> Prop := fun (n : Count) (p : TStep) =>
+  forall (s : Count), IsCount s -> EqN (tPost p s) (addN s n)
+theorem trade_cancel : forall (m : Count) (n : Count), IsCount m -> IsCount n ->
+    forall (s : Count), IsCount s -> EqN (addN s m) (addN s n) -> EqN m n
+  by term fun (m : Count) (n : Count) (hm : IsCount m) (hn : IsCount n) =>
+    count_ind (fun (s : Count) => EqN (addN s m) (addN s n) -> EqN m n)
+      (fun (h : EqN (addN zeroN m) (addN zeroN n)) =>
+        nat_zero_add n hn (EqN m) (nat_zero_add m hm (fun (x : Count) => EqN x (addN zeroN n)) h))
+      (fun (s : Count) (hs : IsCount s) (ih : EqN (addN s m) (addN s n) -> EqN m n)
+        (e : EqN (addN (succN s) m) (addN (succN s) n)) =>
+        ih (nat_succ_inj (addN s m) (addN s n) (is_add s m hs hm) (is_add s n hs hn) e))
+theorem delta_value : forall (g : TMeasure) (k : Count) (p : TStep) (n : Count), IsCount n ->
+    Prop1 g k p -> TMeets n p -> forall (s : Count), IsCount s -> EqN (g (tTime p s) (tMem p s)) (mulN n k)
+  by term fun (g : TMeasure) (k : Count) (p : TStep) (n : Count) (hn : IsCount n)
+    (h : Prop1 g k p) (meet : TMeets n p) (s : Count) (hs : IsCount s) =>
+    h s hs (EqN (g (tTime p s) (tMem p s)) (mulN n k))
+      (fun (m : Count) (hm : IsCount m) (e : EqN (tPost p s) (addN s m)) (ht : IsCount (tTime p s))
+        (hc : IsCount (tMem p s)) (value : EqN (g (tTime p s) (tMem p s)) (mulN m k)) =>
+        trade_cancel m n hm hn s hs (e (fun (x : Count) => EqN x (addN s n)) (meet s hs))
+          (fun (x : Count) => EqN (g (tTime p s) (tMem p s)) (mulN x k)) value)
