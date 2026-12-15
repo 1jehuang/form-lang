@@ -35,22 +35,31 @@ private theorem shortDecode {l : List Nat} (h : Guest.Shim.decode l = some (.int
   unfold Guest.Shim.decode at h
   split at h <;> simp at h <;> subst_vars <;> rfl
 
+theorem instruction {o : ServicePlatformFirstResume.Output} (t : Tenant)
+    (rootEq : o.cpu.m.cr3 = root t * 4096) (cpl : Sys.X86Trap.cpl o.user = 3)
+    (pc : o.user.rip = 0x200000)
+    (shim : Guest.Shim.fetch (ServiceLoader.block o.ram 0x200000 80) o.user.rip = some (.int 128,2))
+    (h : Tables o.ram) :
+    let z := textPost (textPost o.ram t) t
+    fetch o = some (.int 128,2,z) ∧ Tables z := by
+  obtain ⟨a,ha⟩ := read_text h t 0x200000 (by decide) (by decide)
+  obtain ⟨b,hb⟩ := read_text ha t (0x200000+1) (by decide) (by decide)
+  rw [ServicePlatformUserTextWalk.text _ _ _ (by decide)] at b
+  have s := shim
+  rw [pc,Guest.Shim.fetch,ite_eq_right (by decide),Nat.sub_self,List.drop_zero] at s
+  have d := shortDecode s
+  rw [ServiceLoader.block,List.ofFn_succ,List.ofFn_succ] at d
+  change Guest.Shim.decode [(o.ram 0x200000).toNat,(o.ram (0x200000+1)).toNat] = _ at d
+  refine ⟨?_,hb⟩
+  simp only [fetch,cpl,beq_self_eq_true,guard,↓reduceIte,pure,Option.bind_eq_bind,
+    Option.bind_some,rootEq,pc,a,b,d]
+
 theorem first {t x m scratch o} (r : ServicePlatformFirstEntry.Returned t x m scratch o)
     (h : Tables o.ram) :
     let z := textPost (textPost o.ram .a) .a
     fetch o = some (.int 128,2,z) ∧ Tables z := by
-  obtain ⟨a,ha⟩ := read_text h .a 0x200000 (by decide) (by decide)
-  obtain ⟨b,hb⟩ := read_text ha .a (0x200000+1) (by decide) (by decide)
-  rw [text _ _ _ (by decide)] at b
-  have s := r.shim
-  rw [r.first.pc,Guest.Shim.fetch,ite_eq_right (by decide),Nat.sub_self,List.drop_zero] at s
-  have d := shortDecode s
-  rw [ServiceLoader.block,List.ofFn_succ,List.ofFn_succ] at d
-  change Guest.Shim.decode [(o.ram 0x200000).toNat,(o.ram (0x200000+1)).toNat] = _ at d
-  have rootEq : o.cpu.m.cr3 = root .a * 4096 := r.switched.root
-  refine ⟨?_,hb⟩
-  simp only [fetch,r.first.user,beq_self_eq_true,guard,↓reduceIte,pure,Option.bind_eq_bind,
-    Option.bind_some,rootEq,r.first.pc,a,b,d]
+  exact instruction .a r.switched.root r.first.user r.first.pc r.shim h
 
+#print axioms instruction
 #print axioms first
 end FormLang.Architecture.ServicePlatformUserFetch
