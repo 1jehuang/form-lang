@@ -79,6 +79,21 @@ private theorem retireLane (ok : ServiceCapstone.check b = some uart) (l : Lane 
   · obtain ⟨_,_,_,_,_,reject⟩ := replay
     simp [ServiceLifecycle.endService,l.scan ok,ServiceLifecycle.guards_pass done post reject]
 
+def Closed (p : Pair b B lsr) (r m : KAdmission.Mem) := ∃ a d,
+  Retired p.a r m a ∧ Retired p.d r a d ∧
+  ∀ j, Held d j (job b (KBootQuota.job j)).code.length true ∧ BootQuotaChain.NoReplay d j
+
+theorem close {b uart B lsr} (ok : ServiceCapstone.check b = some uart) (p : Pair b B lsr)
+    (scratch : KAdmission.Mem) {m : KAdmission.Mem}
+    (live : ∀ j, Held m j (job b (KBootQuota.job j)).code.length false) (fits : Fits m) :
+    Closed p scratch m := by
+  obtain ⟨a,ra,done,peer,fit'⟩ := retireLane ok p.a scratch (live false) fits
+  obtain ⟨d,rd,done',peer',_⟩ := retireLane ok p.d scratch ((live true).move peer) fit'
+  refine ⟨a,d,ra,rd,?_⟩
+  intro j
+  have h : Held d j (job b (KBootQuota.job j)).code.length true := by cases j; exact done.move peer'; exact done'
+  exact ⟨h,BootQuotaChain.noReplay h⟩
+
 def Checked (p : Pair b B lsr) (r : KAdmission.Mem) := ∃ w u n a d,
   Reset r (BootPair.initialWord b) 0xc0040 14 w ∧ Launched b false w u ∧ Launched b true u n ∧
   Retired p.a r n a ∧ Retired p.d r a d ∧
@@ -92,12 +107,7 @@ theorem checked (ok : ServiceCapstone.check b = some uart) (p : Pair b B lsr) (s
   have size (j) : gas b j ≤ 256 := by rw [gasEq]; exact (inputs valid _).len
   obtain ⟨n,start,live⟩ := KBootQuota.start scratch (BootPair.initialWord b) size
   obtain ⟨⟨w,u,reset,one,two⟩,fit⟩ := beginBoth (gate valid).1 start
-  obtain ⟨a,ra,done,peer,fit'⟩ := retireLane ok p.a scratch (live false) fit
-  obtain ⟨d,rd,done',peer',_⟩ := retireLane ok p.d scratch ((live true).move peer) fit'
-  refine ⟨w,u,n,a,d,reset,one,two,ra,rd,?_⟩
-  intro j
-  rw [← gasEq]
-  have h : Held d j (gas b j) true := by cases j; exact done.move peer'; exact done'
-  exact ⟨h,BootQuotaChain.noReplay h⟩
+  obtain ⟨a,d,closed⟩ := close ok p scratch (fun j => gasEq j ▸ live j) fit
+  exact ⟨w,u,n,a,d,reset,one,two,closed⟩
 
 end FormLang.Architecture.ServiceAccounts
