@@ -6,17 +6,18 @@ open ServicePlatformShimReturn (publish)
 open ServicePlatformInvokePost renaming post → afterStores
 open ServicePlatformInitBytes (byte)
 
-/-- B's published root survives the second yield, A's rejoin and terminal dispatch. -/
-theorem root {initial ram x scratch gf retire B lsr o e w q d v out z y m a t n yr zr}
+open ServicePlatformExitReset (output)
+
+/-- All four metadata words of B survive terminal dispatch byte for byte. -/
+theorem kept {initial ram x scratch gf retire B lsr o e w q d v out z y m a t n yr zr}
     {p : ServiceRun.Pair staged B lsr} (h : ServicePlatform.Handoff initial ram)
     (c : ServicePlatformShim.Called ram x scratch gf retire p o e w q d v out z)
     (r : ServicePlatformInvoke.Pending p x v z y m)
     (g : ServicePlatformExitGate.Delivered ram x v out.user (publish y) (afterStores m) gf a)
-    (done : ServicePlatformExitTail.Done p x v (publish y) a t n yr zr) :
-    word (byte (ServicePlatformExitReset.output zr)) 0x113008 = 0x10d000 := by
+    (done : ServicePlatformExitTail.Done p x v (publish y) a t n yr zr)
+    (j : Nat) (lo : 0x113008 ≤ j) (hi : j < 0x113028) : byte (output zr) j = ram j := by
+  clear h -- Only decoding the preserved bytes in `record` requires the handoff.
   have back := c.resumed.selected
-  refine Eq.trans (ServicePlatformYieldState.agree ?_) (back.delivered.resumed.setup.live.kept.root h)
-  intro j lo hi
   have walk (n : Bytes) (u : Tenant) : ServicePlatformUserTextWalk.post n u j = n j := by
     apply ServicePlatformPeerFetch.off
     cases u <;> simp only [Sys.KBootPages.root] <;> omega
@@ -35,7 +36,36 @@ theorem root {initial ram x scratch gf retire B lsr o e w q d v out z y m a t n 
   rw [ServicePlatformPeerEffect.frame_at false _ j outside (by omega) (by omega),
     back.live.untouched j away, back.delivered.outside j (by omega),
     ServicePlatformPeerPaid.post, walk, walk]
-  rfl
+  exact back.delivered.resumed.setup.live.kept j (.inr (.inl (by omega)))
 
+theorem record {initial ram x scratch gf retire B lsr o e w q d v out z y m a t n yr zr}
+    {p : ServiceRun.Pair staged B lsr} (h : ServicePlatform.Handoff initial ram)
+    (c : ServicePlatformShim.Called ram x scratch gf retire p o e w q d v out z)
+    (r : ServicePlatformInvoke.Pending p x v z y m)
+    (g : ServicePlatformExitGate.Delivered ram x v out.user (publish y) (afterStores m) gf a)
+    (done : ServicePlatformExitTail.Done p x v (publish y) a t n yr zr) :
+    word (byte (output zr)) 0x113008 = 0x10d000 ∧ word (byte (output zr)) 0x113010 = 0x109000 ∧
+    (word (byte (output zr)) 0x113018, BitVec.ofNat 64 (word (byte (output zr)) 0x113020)) =
+      Receipt.job staged (BootTraceSample.offset true) := by
+  have read (a : Nat) (lo : 0x113008 ≤ a) (hi : a+8 ≤ 0x113028) :
+      word (byte (output zr)) a = Sys.KBootPages.le staged (8192 + (a - 0x101000)) 8 := by
+    have eq := ServiceLoader.cold staged_receipt ram a (by omega) (by omega)
+    rw [ServicePlatform.reload h] at eq
+    exact (ServicePlatformYieldState.agree (fun j _ _ => kept h c r g done j (by omega) (by omega))).trans eq
+  refine ⟨?_, ?_, Eq.trans ?_ (Receipt.jobs staged_receipt).2.symm⟩
+  all_goals (repeat rw [read _ (by decide) (by decide), stagedView.le]) <;> decide +kernel
+
+/-- B's published root survives the second yield, A's rejoin and terminal dispatch. -/
+theorem root {initial ram x scratch gf retire B lsr o e w q d v out z y m a t n yr zr}
+    {p : ServiceRun.Pair staged B lsr} (h : ServicePlatform.Handoff initial ram)
+    (c : ServicePlatformShim.Called ram x scratch gf retire p o e w q d v out z)
+    (r : ServicePlatformInvoke.Pending p x v z y m)
+    (g : ServicePlatformExitGate.Delivered ram x v out.user (publish y) (afterStores m) gf a)
+    (done : ServicePlatformExitTail.Done p x v (publish y) a t n yr zr) :
+    word (byte (ServicePlatformExitReset.output zr)) 0x113008 = 0x10d000 :=
+  (record h c r g done).1
+
+#print axioms kept
+#print axioms record
 #print axioms root
 end FormLang.Architecture.ServicePlatformContinueRecord
