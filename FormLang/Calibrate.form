@@ -1,0 +1,100 @@
+import TailScale
+import Lemmas
+import Refine
+
+# A finite resource list folds into Count. Enumeration and unit prices are
+# data, with no uniqueness requirement: repeated entries contribute again.
+def Resources : Type -> Type3 :=
+  fun (R : Type) => forall (X : Type2), (R -> X -> X) -> X -> X
+def noResources : forall (R : Type), Resources R :=
+  fun (R : Type) (X : Type2) (cons : R -> X -> X) (nil : X) => nil
+def resourceCons : forall (R : Type), R -> Resources R -> Resources R :=
+  fun (R : Type) (r : R) (rs : Resources R) (X : Type2) (cons : R -> X -> X) (nil : X) =>
+    cons r (rs X cons nil)
+def IsResources : forall (R : Type), Resources R -> Prop :=
+  fun (R : Type) (rs : Resources R) => forall (P : Resources R -> Prop), P (noResources R) ->
+    (forall (r : R) (t : Resources R), P t -> P (resourceCons R r t)) -> P rs
+theorem resources_nil : forall (R : Type), IsResources R (noResources R)
+  by term fun (R : Type) (P : Resources R -> Prop) (z : P (noResources R))
+    (k : forall (r : R) (t : Resources R), P t -> P (resourceCons R r t)) => z
+theorem resources_cons : forall (R : Type) (r : R) (rs : Resources R),
+    IsResources R rs -> IsResources R (resourceCons R r rs)
+  by term fun (R : Type) (r : R) (rs : Resources R) (h : IsResources R rs)
+    (P : Resources R -> Prop) (z : P (noResources R))
+    (k : forall (r : R) (t : Resources R), P t -> P (resourceCons R r t)) => k r rs (h P z k)
+
+def weighted : forall (R : Type), R -> Count -> Cost R -> Count :=
+  fun (R : Type) (r : R) (w : Count) (c : Cost R) => mulN w (c r)
+def timeL : forall (R : Type), (R -> Count) -> Resources R -> Cost R -> Count :=
+  fun (R : Type) (u : R -> Count) (rs : Resources R) (c : Cost R) =>
+    rs Count (fun (r : R) (a : Count) => addN (weighted R r (u r) c) a) zeroN
+
+# Prove the stronger Lemmas.Additive contract: validity, zero and sums
+# for every pointwise-equal representative, not just literal vector sums.
+theorem additive_zero : forall (R : Type), Additive R (fun (c : Cost R) => zeroN)
+  by term fun (R : Type) (Z : Prop) (k : MeasureCounts R (fun (c : Cost R) => zeroN) ->
+    MeasureZero R (fun (c : Cost R) => zeroN) -> MeasureSum R (fun (c : Cost R) => zeroN) -> Z) =>
+    k (fun (x : Cost R) (hx : IsCost R x) => is_zero)
+      (fun (z : Cost R) (e : EqCost R z (zeroCost R)) => nat_refl zeroN)
+      (fun (x : Cost R) (y : Cost R) (z : Cost R) (hx : IsCost R x) (hy : IsCost R y)
+        (e : EqCost R z (addCost R x y)) => nat_refl zeroN)
+theorem weighted_additive : forall (R : Type) (r : R) (w : Count), IsCount w -> Additive R (weighted R r w)
+  by term fun (R : Type) (r : R) (w : Count) (hw : IsCount w) =>
+    hw (fun (n : Count) => Additive R (weighted R r n)) (additive_zero R)
+      (fun (n : Count) => additive_add R (fun (x : Cost R) => x r) (weighted R r n) (additive_get R r))
+theorem timeL_additive : forall (R : Type) (u : R -> Count), IsCost R u -> forall (rs : Resources R),
+    IsResources R rs -> Additive R (timeL R u rs)
+  by term fun (R : Type) (u : R -> Count) (hu : IsCost R u) (rs : Resources R) (h : IsResources R rs) =>
+    h (fun (t : Resources R) => Additive R (timeL R u t)) (additive_zero R)
+      (fun (r : R) (t : Resources R) => additive_add R (weighted R r (u r)) (timeL R u t)
+        (weighted_additive R r (u r) (hu r)))
+theorem timeL_add : forall (R : Type) (u : R -> Count) (rs : Resources R),
+    IsCost R u -> IsResources R rs -> MeasureSum R (timeL R u rs)
+  by term fun (R : Type) (u : R -> Count) (rs : Resources R) (hu : IsCost R u) (h : IsResources R rs) =>
+    timeL_additive R u hu rs h (MeasureSum R (timeL R u rs))
+      (fun (valid : MeasureCounts R (timeL R u rs)) (zero : MeasureZero R (timeL R u rs))
+        (plus : MeasureSum R (timeL R u rs)) => plus)
+theorem timeL_mono : forall (R : Type) (u : R -> Count) (rs : Resources R),
+    IsCost R u -> IsResources R rs -> forall (a : Cost R) (b : Cost R), IsCost R a -> LeCost R a b ->
+    LeN (timeL R u rs a) (timeL R u rs b)
+  by term fun (R : Type) (u : R -> Count) (rs : Resources R) (hu : IsCost R u) (h : IsResources R rs)
+    (a : Cost R) (b : Cost R) (ha : IsCost R a) (le : LeCost R a b) =>
+    h (fun (t : Resources R) => LeN (timeL R u t a) (timeL R u t b)) (nat_le_refl zeroN)
+      (fun (r : R) (t : Resources R) =>
+        nat_add_le_add (weighted R r (u r) a) (timeL R u t a) (weighted R r (u r) b) (timeL R u t b)
+          (is_mul (u r) (a r) (hu r) (ha r)) (nat_mul_le_mul_left (a r) (b r) (u r) (hu r) (ha r) (le r)))
+
+# Specialize to an arbitrary representation of the Core charge carrier.
+def time : forall (R : Type) (C : Type), (R -> Count) -> Resources R -> (C -> Cost R) -> C -> Count :=
+  fun (R : Type) (C : Type) (u : R -> Count) (rs : Resources R) (view : C -> Cost R) (x : C) =>
+    timeL R u rs (view x)
+theorem time_add : forall (R : Type) (C : Type) (u : R -> Count) (rs : Resources R)
+    (view : C -> Cost R) (add : C -> C -> C), IsCost R u -> IsResources R rs ->
+    Counts R C view -> ReadsAdd R C view add -> ReadsSum C add (time R C u rs view)
+  by term fun (R : Type) (C : Type) (u : R -> Count) (rs : Resources R) (view : C -> Cost R)
+    (add : C -> C -> C) (hu : IsCost R u) (h : IsResources R rs) (valid : Counts R C view)
+    (plus : ReadsAdd R C view add) (x : C) (y : C) =>
+    timeL_add R u rs hu h (view x) (view y) (view (add x y)) (valid x) (valid y) (plus x y)
+theorem time_mono : forall (R : Type) (C : Type) (u : R -> Count) (rs : Resources R) (view : C -> Cost R),
+    IsCost R u -> IsResources R rs -> Counts R C view -> forall (x : C) (y : C), ObsLE R C view x y ->
+    LeN (time R C u rs view x) (time R C u rs view y)
+  by term fun (R : Type) (C : Type) (u : R -> Count) (rs : Resources R) (view : C -> Cost R)
+    (hu : IsCost R u) (h : IsResources R rs) (valid : Counts R C view) (x : C) (y : C) =>
+    timeL_mono R u rs hu h (view x) (view y) (valid x)
+
+# Equality of raw charges suffices even without additive observation laws.
+# The compiler theorem is derived from the per-operation obligation.
+theorem time_compile : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C), Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    forall (R : Type) (u : R -> Count) (rs : Resources R) (view : C -> Cost R) (p : Prog O S), FoldRel O S p ->
+    forall (t : T), EqN (time R C u rs view (cost T C (exec L T C zero add lower (compile O S L T abs code p)) t))
+      (time R C u rs view (cost S C (exec O S C zero add upper p) (abs t)))
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (abs : T -> S) (code : O -> Prog L T) (upper : O -> Step S C) (lower : L -> Step T C)
+    (ex : Exact O S L T C abs code upper (exec L T C zero add lower))
+    (R : Type) (u : R -> Count) (rs : Resources R) (view : C -> Cost R) (p : Prog O S) (hp : FoldRel O S p) (t : T) =>
+    compile_sim O S L T C zero add abs code upper lower ex p hp t
+      (fun (s : S) (c : C) => EqN (time R C u rs view
+        (cost T C (exec L T C zero add lower (compile O S L T abs code p)) t)) (time R C u rs view c))
+      (nat_refl (time R C u rs view (cost T C (exec L T C zero add lower (compile O S L T abs code p)) t)))
