@@ -8,7 +8,7 @@ def idtr (m : Bytes) : ByteArray := ⟨(ServiceLoader.block m 0x1010ae 10).toArr
 def select (m : Bytes) (v : Nat) : Option Nat :=
   BootIDT.select (idtr m) (read m) v true
 
-private theorem sameRead {m n : Bytes}
+theorem sameRead {m n : Bytes}
     (desc : ∀ a, 0x102800 ≤ a → a < 0x102810 → m a = n a) :
     read m 0x102800 = read n 0x102800 := by
   have chunk (a k : Nat) (lo : 0x102800 ≤ a) (hi : a+k ≤ 0x102810) :
