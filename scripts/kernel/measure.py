@@ -73,18 +73,27 @@ def body_steps(packet):
     return steps
 
 
-def exercise(uart):
+def peak_workload():
+    code = b'\x02' * 255 + b'\xff'
+    packets = {i: packet(0, code, 255) for i in range(16)}
+    yield 'peak', packets, {i: 2 for i in packets}
+
+
+def exercise(uart, batches, fuel):
     wire = Wire(uart, uefi=False)
     cursor = 15
     ready = stage = paid = invoke = bound = 0
     with machine.predictor() as model:
-        vm = machine.Machine(wire, model, {i: (0, 1024) for i in range(16)})
+        vm = machine.Machine(wire, model, {i: (0, fuel) for i in range(16)})
         check('boot bytes', (wire.sent, wire.received), (266, 20))
-        for name, packets, tags in workload():
+        for name, packets, tags in batches:
             tx, rx = wire.sent, wire.received
             replies = vm.batch(packets)
             counts = wire.sent - tx, wire.received - rx
             check(name, counts, (2 + sum(19 + len(p) for p in packets.values()), 12 + 35*len(packets)))
+            if name == 'peak':
+                check('peak batch bytes', counts, (4594, 572))
+                check('invalid, charged 256', replies, {i: (2, 0, 1, 0) for i in range(16)})
             if name == 'full':
                 check('max batch', sum(counts), 5166)
             print(f'{name}: sent={counts[0]} received={counts[1]}')
@@ -106,7 +115,41 @@ def exercise(uart):
         vm.finish()
         check('stop bytes', (wire.sent - tx, wire.received - rx), (2, 12))
     print(f'total: sent={wire.sent} received={wire.received} paid={paid} Invoke bound={bound}')
-    return (ready, stage, 4126*paid, invoke, 3*paid), bound
+    return (ready, stage, 4126*paid, invoke, 3*paid), bound, (wire.sent, wire.received)
+
+
+def measure(work, batches, fuel):
+    uart, peer = socket.socketpair()
+    with uart:
+        with peer:
+            proc = launch(work, peer)
+        try:
+            expected, bound, frames = exercise(uart, batches, fuel)
+            out, _ = proc.communicate(timeout=5)
+            check('guest exit', proc.returncode, 33)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait(timeout=5)
+            proc.stdout.close()
+    observed = tuple(map(int, out.split()))
+    check('ready stage scrub invoke wrapper', observed, expected)
+    if observed[3] > bound:
+        raise AssertionError('Invoke exceeded aggregate bound')
+    print('ready stage scrub invoke wrapper:', *observed)
+    return observed, frames
+
+
+def check_peak(observed, frames):
+    check('peak slices', observed, (886, 20688, 66016, 184608, 48))
+    check('peak aggregate', sum(observed), 272246)
+    check('peak session bytes', frames, (4862, 604))
+    check('peak session total', sum(frames), 5466)
+    print(f'peak: selected instructions={sum(observed)} session bytes={sum(frames)}')
 
 
 def main():
@@ -114,28 +157,8 @@ def main():
         raise SystemExit('no arguments accepted')
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
         build(work)
-        uart, peer = socket.socketpair()
-        with uart:
-            with peer:
-                proc = launch(work, peer)
-            try:
-                expected, bound = exercise(uart)
-                out, _ = proc.communicate(timeout=5)
-                check('guest exit', proc.returncode, 33)
-            finally:
-                if proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                        proc.wait(timeout=5)
-                proc.stdout.close()
-    observed = tuple(map(int, out.split()))
-    check('ready stage scrub invoke wrapper', observed, expected)
-    if observed[3] > bound:
-        raise AssertionError('Invoke exceeded aggregate bound')
-    print('ready stage scrub invoke wrapper:', *observed)
+        measure(work, workload(), 1024)
+        check_peak(*measure(work, peak_workload(), 256))
 
 
 if __name__ == '__main__':

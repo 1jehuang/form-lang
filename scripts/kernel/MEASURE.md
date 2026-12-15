@@ -17,6 +17,10 @@ vCPU, 30 CPU seconds and a 45-second timeout with a two-second kill grace.
 
 ## Observed with QEMU 11.1.4
 
+Each run boots twice with separate predictors and plugin counters.
+
+### Mixed session (1024 initial fuel per owner)
+
 Four independent boots returned status 33 with these same counts. In a separate
 negative check, increasing only the expected ready total by one in memory
 failed the comparison even under Python `-O`.
@@ -54,6 +58,32 @@ In addition to summing that bound, the script checks an independent branch
 count from the fixed public programs: base 22, NOP 21, increment 38 (37 on
 wrap), decrement 45 (40 on wrap), invalid 41 then stop. This exact prediction
 is a regression calculation, not a new theorem.
+
+### Joint peak (one batch, separate boot)
+
+All 16 accounts start at epoch 0 with 256 fuel. The `0xffff` batch sends
+each owner an epoch-0 packet with input 255, 255 decrements (`02`) reaching
+zero without wrapping, then invalid opcode `ff`. Every reply was `(2, 0, 1, 0)`:
+invalid, canonical zero value, epoch 1, no remaining fuel (charge 256).
+
+| Selected slice | Calculation | Observed |
+| --- | --- | ---: |
+| Ready | 16 one-probe hits and one 16-probe miss | 886 |
+| Stage | 16 × (13 + 5 × 256) | 20688 |
+| Scrub | 16 × 4126 | 66016 |
+| Invoke before RET | 16 × (22 + 255 × 45 + 41) | 184608 |
+| Wrapper | 16 × 3 | 48 |
+| Total | Selected slices only | 272246 |
+
+This is the concrete fixture for `ServiceResident.joint_peak`, not a proof
+that the emulator implements the model. The looser Invoke bound here is
+390320. The batch alone used 4594 sent and 572 received bytes. Including
+boot and stop gives 4862 sent and 604 received, **5466 session bytes**.
+In a separate negative check under Python `-O`, adding one to each of the
+five observed slice counts or either session byte count, one at a time,
+failed all seven comparisons as expected.
+
+### Limits for both sessions
 
 These are TCG instruction execution callbacks, not retirement measurements.
 The comparison assumes this witness's virtual layout and successful paths.
