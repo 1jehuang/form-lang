@@ -210,16 +210,62 @@ theorem Run.at_call {as bs : List Request} {q : Request}
     CallAt ram x f w y (k+l) as q bs :=
   h.toPrefix.at_call pick
 
+/-- Cut the serial trace at any event boundary. The suffix uses the actual
+raw return and the continuing mailbox. With no calls before the cut, the
+cleared machine is still the one returned by the boot history. -/
+theorem Prefix.at_cut {as bs : List Event}
+    (h : Prefix ram x f (as ++ bs) w mid y k l) :
+    let d := as.foldl act port
+    ∃ z a b, History ram f 4 mid (calls port as) (replies port as) z a ∧
+      History ram f (counter z) z (calls d bs) (replies d bs) y b ∧
+      l = a+b ∧ counter z = 4 + (calls port as).length ∧ Cleared z := by
+  intro d
+  have serial := h.second
+  rw [ServicePilotMailbox.calls_append] at serial
+  obtain ⟨z,rs,ts,a,b,left,right,_,sum⟩ := serial.split
+  have ready := h.first.result h.initial.live (by rw [h.initial.zero]; decide)
+  have before := left.result ready.live (by rw [h.guard]; decide)
+  have fit : 4 + (calls port as).length < W64 := by
+    have bound := (resources as).1
+    rw [inputsOf,List.length_append,embedded_calls] at bound
+    exact Nat.lt_of_le_of_lt bound (by decide)
+  have count : counter z = 4 + (calls port as).length := by
+    rw [before.count,h.guard,Nat.mod_eq_of_lt fit]
+  have clean : Cleared z := by
+    by_cases empty : calls port as = []
+    · rw [empty] at left
+      cases left
+      exact h.clean.1
+    exact before.clean empty
+  have after := right.result before.live (by rw [count]; exact fit)
+  rw [before.answers,← (ordered port as).2] at left
+  rw [after.answers,← (ordered d bs).2,← count] at right
+  exact ⟨z,a,b,left,right,sum,count,clean⟩
+
+/-- Different serial schedules with the same admitted calls agree on the
+raw machines and guest step counts, not necessarily on mailbox state. -/
+theorem Prefix.agree {es2 : List Event} {w' mid' y' : XSt} {k' l' : Nat}
+    (h : Prefix ram x f es w mid y k l) (r : Prefix ram x f es2 w' mid' y' k' l')
+    (same : calls port es = calls port es2) :
+    w = w' ∧ mid = mid' ∧ y = y' ∧ k = k' ∧ l = l' := by
+  obtain ⟨rfl,_⟩ := Backend.X64.ret_det h.reset.ret h.reset.steps r.reset.steps
+  obtain ⟨_,rfl,rfl⟩ := h.first.unique r.first
+  have second := h.second
+  rw [same] at second
+  obtain ⟨_,rfl,rfl⟩ := second.unique r.second
+  exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+theorem Prefix.unique {w' mid' y' : XSt} {k' l' : Nat}
+    (h : Prefix ram x f es w mid y k l) (r : Prefix ram x f es w' mid' y' k' l') :
+    w = w' ∧ mid = mid' ∧ y = y' ∧ k = k' ∧ l = l' :=
+  h.agree r rfl
+
 /-- No choice of response, budget or machine is left after fixing the
 inputs and the trusted schedule, even at the account handoff. -/
 theorem Run.unique {w' mid' y' : XSt} {k' l' : Nat} {u' : Words}
     (h : Run ram x f ps u w mid y k l) (r : Run ram x f ps u' w' mid' y' k' l') :
-    u = u' ∧ w = w' ∧ mid = mid' ∧ y = y' ∧ k = k' ∧ l = l' := by
-  obtain ⟨_,rfl⟩ := h.protocol.window.unique r.protocol.window
-  obtain ⟨rfl,_⟩ := Backend.X64.ret_det h.reset.ret h.reset.steps r.reset.steps
-  obtain ⟨_,rfl,rfl⟩ := h.first.unique r.first
-  obtain ⟨_,rfl,rfl⟩ := h.second.unique r.second
-  exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+    u = u' ∧ w = w' ∧ mid = mid' ∧ y = y' ∧ k = k' ∧ l = l' :=
+  ⟨(h.protocol.window.unique r.protocol.window).2,h.toPrefix.unique r.toPrefix⟩
 
 theorem regular_count (h : Run ram x f regular u w mid y k l) : counter y = 7 := by
   rw [h.count,show (calls port (offered regular)).length = 3 from ServicePilotMailExamples.regular_calls]
@@ -232,6 +278,9 @@ theorem maximum_count (h : Run ram x f maximum u w mid y k l) : counter y = 6 :=
 #print axioms Prefix.at_call
 #print axioms execute
 #print axioms Run.at_call
+#print axioms Prefix.at_cut
+#print axioms Prefix.agree
+#print axioms Prefix.unique
 #print axioms Run.unique
 #print axioms regular_count
 #print axioms maximum_count
