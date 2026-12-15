@@ -1,0 +1,80 @@
+import RvRetire
+
+# Every architectural choice has some finite one-retirement realization.
+# Other traces may delay indefinitely. Quiet excludes even delayed retirement.
+def RvResponds : forall (S : Type2) (A : Type2), (S -> A) -> RvEdge S -> RvEdge S -> RvEdge A -> Prop :=
+  fun (S : Type2) (A : Type2) (obs : S -> A) (idle : RvEdge S) (retire : RvEdge S) (edge : RvEdge A) =>
+    forall (p : Count) (x : S) (q : Count) (b : A), edge p (obs x) q b ->
+      forall (Z : Prop), (forall (y : S), RvTraceRun S idle retire p x q y rvI -> RvEq2 A (obs y) b -> Z) -> Z
+def RvStops : forall (A : Type2), RvEdge A -> Count -> A -> Prop :=
+  fun (A : Type2) (edge : RvEdge A) (q : Count) (b : A) =>
+    forall (i : Count) (c : A), edge q b i c -> VoidP
+def RvQuiet : forall (S : Type2), RvEdge S -> RvEdge S -> Count -> S -> Prop :=
+  fun (S : Type2) (idle : RvEdge S) (retire : RvEdge S) (q : Count) (y : S) =>
+    forall (i : Count) (z : S) (m : Count), RvTraceRun S idle retire q y i z m -> EqN m zeroN
+def RvObserved : forall (S : Type2) (A : Type2), (S -> A) -> RvEdge S -> RvEdge S -> Count -> S -> Count -> A -> Count -> Prop :=
+  fun (S : Type2) (A : Type2) (obs : S -> A) (idle : RvEdge S) (retire : RvEdge S)
+    (p : Count) (x : S) (q : Count) (b : A) (n : Count) =>
+    forall (Z : Prop), (forall (y : S), RvTraceRun S idle retire p x q y n ->
+      RvEq2 A (obs y) b -> RvQuiet S idle retire q y -> Z) -> Z
+def RvFinishes : forall (A : Type2), RvEdge A -> RvPath A :=
+  fun (A : Type2) (edge : RvEdge A) (p : Count) (a : A) (q : Count) (b : A) (n : Count) =>
+    Both (rvRuns A edge p a q b n) (RvStops A edge q b)
+
+# Fold over the projected path: a stopped start rules out the step case.
+theorem rv_stopped_count : forall (A : Type2) (e : RvEdge A) (p : Count) (a : A)
+    (q : Count) (b : A) (n : Count), rvRuns A e p a q b n -> RvStops A e p a -> EqN n zeroN
+  by term fun (A : Type2) (e : RvEdge A) (p : Count) (a : A) (q : Count) (b : A) (n : Count)
+    (run : rvRuns A e p a q b n) =>
+    run (fun (i : Count) (s : A) (j : Count) (t : A) (m : Count) => RvStops A e i s -> EqN m zeroN)
+      (fun (i : Count) (s : A) (stop : RvStops A e i s) => nat_refl zeroN)
+      (fun (i : Count) (s : A) (j : Count) (t : A) (k : Count) (u : A) (m : Count)
+        (h : e i s j t) (ih : RvStops A e j t -> EqN m zeroN) (stop : RvStops A e i s) =>
+        stop j t h (EqN (succN m) zeroN))
+
+theorem rv_observed_iff : forall (S : Type2) (A : Type2) (obs : S -> A)
+    (idle : RvEdge S) (retire : RvEdge S) (edge : RvEdge A),
+    RvSilent S A obs idle -> RvProjects S A obs retire edge -> RvResponds S A obs idle retire edge ->
+    forall (p : Count) (x : S) (q : Count) (b : A) (n : Count),
+    Both (RvFinishes A edge p (obs x) q b n -> RvObserved S A obs idle retire p x q b n)
+      (RvObserved S A obs idle retire p x q b n -> RvFinishes A edge p (obs x) q b n)
+  by term fun (S : Type2) (A : Type2) (obs : S -> A)
+    (idle : RvEdge S) (retire : RvEdge S) (edge : RvEdge A)
+    (silent : RvSilent S A obs idle) (projects : RvProjects S A obs retire edge)
+    (responds : RvResponds S A obs idle retire edge) (p : Count) (x : S) (q : Count) (b : A) (n : Count) =>
+    both_intro (RvFinishes A edge p (obs x) q b n -> RvObserved S A obs idle retire p x q b n)
+      (RvObserved S A obs idle retire p x q b n -> RvFinishes A edge p (obs x) q b n)
+      (fun (fin : RvFinishes A edge p (obs x) q b n) => fin (RvObserved S A obs idle retire p x q b n)
+        (fun (run : rvRuns A edge p (obs x) q b n) =>
+          run (fun (i : Count) (s : A) (j : Count) (t : A) (m : Count) =>
+            forall (w : S), RvEq2 A (obs w) s -> RvStops A edge j t -> RvObserved S A obs idle retire i w j t m)
+          (fun (i : Count) (s : A) (w : S) (eq : RvEq2 A (obs w) s) (stop : RvStops A edge i s)
+            (Z : Prop) (give : forall (y : S), RvTraceRun S idle retire i w i y zeroN ->
+              RvEq2 A (obs y) s -> RvQuiet S idle retire i y -> Z) =>
+            give w (rv_embed_trace S idle retire i w i w zeroN (rv_stay S retire i w)) eq
+              (fun (j : Count) (z : S) (m : Count) (h : RvTraceRun S idle retire i w j z m) =>
+                rv_stopped_count A edge i (obs w) j (obs z) m
+                  (rv_project_trace S A obs idle retire edge silent projects i w j z m h)
+                  (eq (fun (a : A) => RvStops A edge i a -> RvStops A edge i (obs w))
+                    (fun (d : RvStops A edge i (obs w)) => d) stop)))
+          (fun (i : Count) (s : A) (j : Count) (t : A) (k : Count) (u : A) (m : Count)
+            (h : edge i s j t) (ih : forall (v : S), RvEq2 A (obs v) t -> RvStops A edge k u ->
+              RvObserved S A obs idle retire j v k u m)
+            (w : S) (eq : RvEq2 A (obs w) s) (stop : RvStops A edge k u)
+            (Z : Prop) (give : forall (y : S), RvTraceRun S idle retire i w k y (succN m) ->
+              RvEq2 A (obs y) u -> RvQuiet S idle retire k y -> Z) =>
+            responds i w j t (eq (fun (a : A) => edge i a j t -> edge i (obs w) j t)
+              (fun (d : edge i (obs w) j t) => d) h) Z
+              (fun (v : S) (step : RvTraceRun S idle retire i w j v rvI) (ev : RvEq2 A (obs v) t) =>
+                ih v ev stop Z (fun (y : S) (tail : RvTraceRun S idle retire j v k y m) =>
+                  give y (rv_trace_cat S idle retire i w j v k y rvI m step tail))))
+          x (rv_refl2 A (obs x))))
+      (fun (seen : RvObserved S A obs idle retire p x q b n) => seen (RvFinishes A edge p (obs x) q b n)
+        (fun (y : S) (run : RvTraceRun S idle retire p x q y n) (eq : RvEq2 A (obs y) b)
+          (quiet : RvQuiet S idle retire q y) =>
+          eq (fun (a : A) => RvFinishes A edge p (obs x) q a n)
+            (both_intro (rvRuns A edge p (obs x) q (obs y) n) (RvStops A edge q (obs y))
+              (rv_project_trace S A obs idle retire edge silent projects p x q y n run)
+              (fun (i : Count) (c : A) (h : edge q (obs y) i c) => responds q y i c h VoidP
+                (fun (z : S) (step : RvTraceRun S idle retire q y i z rvI) (ez : RvEq2 A (obs z) c) =>
+                  quiet i z rvI step NonzeroN (fun (d : VoidP) => d))))))
