@@ -270,6 +270,21 @@ in a trusted scratch directory, not a proof that a loader will consume those exa
   The projection does not execute all instructions, model PIC response,
   or assume `end_service` returns to the dispatcher. The pilot switches
   stacks there, unlike the paired returning hook.
+* `ServicePilotTickReturn.at_call` selects a paid invocation in any boot
+  prefix, even if the serial session later stops. At each live Invoke
+  boundary after CALL through pending RET, consider a first raised,
+  unshadowed IRQ0 instead of the next guest instruction. The disabled B
+  slot follows from reset and history. The continuing handler charges A
+  from three ticks to two without using either hook. The 21-step dispatch
+  path stops at RET, the reload consumes it once and selects A again.
+  The linked resume path and register restore read that same state. They
+  agree on the interrupted PC, byte RSP, selectors and projected flags.
+  The 15 saved registers are restored, the job root is unchanged and the
+  IRET checks give CPL 3, IF 1, IOPL 0. These are two views of one return,
+  not two IRETs. The reference history identifies the interruption point,
+  not a suffix run after return. Gate delivery, stable tables and successful
+  supervisor accesses remain assumptions. There is no physical PIC EOI,
+  deadline, second tick or guarantee the interrupted call finishes here.
 * `ServicePilotTerminal.destination` checks the seven branches at
   `end_service` against the linked template. The saved vector must match
   the supervisor expectation and RBX must identify job A. Non-129 vectors
