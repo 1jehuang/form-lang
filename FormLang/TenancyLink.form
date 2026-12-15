@@ -28,6 +28,69 @@ def sameMem : forall (A : Type2) (T : Type2) (owner : A -> T) (u : T) (m : A -> 
   fun (A : Type2) (T : Type2) (owner : A -> T) (u : T) (m : A -> Count) (b : A -> Count) =>
     forall (a : A), Same T (owner a) u -> EqN (m a) (b a)
 
+# Generic slot simulation, also used for public action replay.
+def slotStep : forall (O : Type2) (A : Type2) (addr : O -> A) (V : Type2) (body : O -> V -> V) (wr : (A -> V) ->
+      A -> V -> A -> V) (e : O) (m : A -> V),
+    A -> V :=
+  fun (O : Type2) (A : Type2) (addr : O -> A) (V : Type2) (body : O -> V -> V) (wr : (A -> V) -> A -> V -> A ->
+      V) (e : O) (m : A -> V) =>
+    wr m (addr e) (body e (m (addr e)))
+
+def slotAgree : forall (A : Type2) (V : Type2) (T : Type2) (scope : A -> T) (u : T) (b : A -> V) (d : A -> V),
+    Prop :=
+  fun (A : Type2) (V : Type2) (T : Type2) (scope : A -> T) (u : T) (b : A -> V) (d : A -> V) =>
+    forall (x : A), Same T (scope x) u -> Same V (b x) (d x)
+
+theorem slot_same : forall (V : Type2) (x : V) (y : V) (z : V) (xy : Same V x y) (yz : Same V y z),
+    Same V x z
+  by term fun (V : Type2) (x : V) (y : V) (z : V) (xy : Same V x y) (yz : Same V y z) =>
+    yz (Same V x) xy
+
+theorem slot_congr : forall (V : Type2) (f : V -> V) (x : V) (y : V) (h : Same V x y),
+    Same V (f x) (f y)
+  by term fun (V : Type2) (f : V -> V) (x : V) (y : V) (h : Same V x y) =>
+    h (fun (z : V) => Same V (f x) (f z)) (same_id V (f x))
+
+theorem slot_invariant : forall (T : Type2) (O : Type2) (A : Type2) (addr : O -> A) (V : Type2) (body : O -> V
+      -> V) (wr : (A -> V) -> A -> V -> A -> V) (dec : forall (a : A) (x : A) (Z : Prop), (Same A a x -> Z) ->
+      ((Same A a x -> VoidP) -> Z) -> Z) (set : forall (m : A -> V) (a : A) (v : V), Same V (wr m a v a) v)
+      (frame : forall (m : A -> V) (a : A) (v : V) (x : A), (Same A a x -> VoidP) -> Same V (wr m a v x) (m x))
+      (scope : A -> T) (m : A -> V) (u : T) (t : History O) (p : History O) (g : Cut T O (issuer A O addr T
+      scope) u t p),
+    slotAgree A V T scope u (t (A -> V) (slotStep O A addr V body wr) m) (p (A -> V) (slotStep O A addr V body
+      wr) m)
+  by term fun (T : Type2) (O : Type2) (A : Type2) (addr : O -> A) (V : Type2) (body : O -> V -> V) (wr : (A ->
+      V) -> A -> V -> A -> V) (dec : forall (a : A) (x : A) (Z : Prop), (Same A a x -> Z) -> ((Same A a x ->
+      VoidP) -> Z) -> Z) (set : forall (m : A -> V) (a : A) (v : V), Same V (wr m a v a) v) (frame : forall (m :
+      A -> V) (a : A) (v : V) (x : A), (Same A a x -> VoidP) -> Same V (wr m a v x) (m x)) (scope : A -> T) (m :
+      A -> V) (u : T) (t : History O) (p : History O) (g : Cut T O (issuer A O addr T scope) u t p) =>
+    purge_sim T O (issuer A O addr T scope) (A -> V) (slotStep O A addr V body wr) m
+      (A -> V) (slotStep O A addr V body wr) m u (slotAgree A V T scope u)
+      (fun (a : A) (h : Same T (scope a) u) => same_id V (m a))
+      (fun (e : O) (b : A -> V) (d : A -> V) (he : Same T (scope (addr e)) u)
+        (ih : slotAgree A V T scope u b d) (a : A) (ha : Same T (scope a) u) =>
+        dec (addr e) a (Same V (slotStep O A addr V body wr e b a) (slotStep O A addr V body wr e d a))
+          (fun (h : Same A (addr e) a) => h
+            (fun (x : A) => Same V (slotStep O A addr V body wr e b x) (slotStep O A addr V body wr e d x))
+            (slot_same V (slotStep O A addr V body wr e b (addr e)) (body e (b (addr e))) (slotStep O A addr V
+              body wr e d (addr e))
+              (set b (addr e) (body e (b (addr e))))
+              (slot_same V (body e (b (addr e))) (body e (d (addr e))) (slotStep O A addr V body wr e d (addr e))
+                (slot_congr V (body e) (b (addr e)) (d (addr e)) (ih (addr e) he))
+                (same_rev V (slotStep O A addr V body wr e d (addr e)) (body e (d (addr e))) (set d (addr e)
+                  (body e (d (addr e))))))))
+          (fun (h : Same A (addr e) a -> VoidP) =>
+            slot_same V (slotStep O A addr V body wr e b a) (b a) (slotStep O A addr V body wr e d a)
+              (frame b (addr e) (body e (b (addr e))) a h)
+              (slot_same V (b a) (d a) (slotStep O A addr V body wr e d a) (ih a ha)
+                (same_rev V (slotStep O A addr V body wr e d a) (d a) (frame d (addr e) (body e (d (addr e))) a
+                  h)))))
+      (fun (e : O) (b : A -> V) (d : A -> V) (he : Same T (scope (addr e)) u -> VoidP)
+        (ih : slotAgree A V T scope u b d) (a : A) (ha : Same T (scope a) u) =>
+        slot_same V (slotStep O A addr V body wr e b a) (b a) (d a)
+          (frame b (addr e) (body e (b (addr e))) a (fun (h : Same A (addr e) a) =>
+            he (same_rev A (addr e) a h (fun (x : A) => Same T (scope x) u) ha))) (ih a ha)) t p g
+
 theorem link_lrun : forall (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count)
       -> A -> Count -> A -> Count) (T : Type2) (owner : A -> T) (m : A -> Count) (dec : forall (a : A) (x : A)
       (Z : Prop), (Same A a x -> Z) -> ((Same A a x -> VoidP) -> Z) -> Z) (set : forall (m : A -> Count) (a : A)
@@ -41,31 +104,7 @@ theorem link_lrun : forall (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Cou
       Count), EqN (put m a v a) v) (frame : forall (m : A -> Count) (a : A) (v : Count) (x : A), (Same A a x ->
       VoidP) -> EqN (put m a v x) (m x)) (u : T) (t : History O) (p : History O) (g : Cut T O (issuer A O addr T
       owner) u t p) =>
-    purge_sim T O (issuer A O addr T owner) (A -> Count) (memStep A O addr f put) m
-      (A -> Count) (memStep A O addr f put) m u (sameMem A T owner u)
-      (fun (a : A) (h : Same T (owner a) u) => nat_refl (m a))
-      (fun (e : O) (b : A -> Count) (d : A -> Count) (he : Same T (owner (addr e)) u)
-        (ih : sameMem A T owner u b d) (a : A) (ha : Same T (owner a) u) =>
-        dec (addr e) a (EqN (memStep A O addr f put e b a) (memStep A O addr f put e d a))
-          (fun (h : Same A (addr e) a) => h
-            (fun (x : A) => EqN (memStep A O addr f put e b x) (memStep A O addr f put e d x))
-            (nat_trans (memStep A O addr f put e b (addr e)) (f e (b (addr e))) (memStep A O addr f put e d
-              (addr e))
-              (set b (addr e) (f e (b (addr e))))
-              (nat_trans (f e (b (addr e))) (f e (d (addr e))) (memStep A O addr f put e d (addr e))
-                (nat_congr (f e) (b (addr e)) (d (addr e)) (ih (addr e) he))
-                (nat_symm (memStep A O addr f put e d (addr e)) (f e (d (addr e))) (set d (addr e) (f e (d (addr
-                  e))))))))
-          (fun (h : Same A (addr e) a -> VoidP) =>
-            nat_trans (memStep A O addr f put e b a) (b a) (memStep A O addr f put e d a)
-              (frame b (addr e) (f e (b (addr e))) a h)
-              (nat_trans (b a) (d a) (memStep A O addr f put e d a) (ih a ha)
-                (nat_symm (memStep A O addr f put e d a) (d a) (frame d (addr e) (f e (d (addr e))) a h)))))
-      (fun (e : O) (b : A -> Count) (d : A -> Count) (he : Same T (owner (addr e)) u -> VoidP)
-        (ih : sameMem A T owner u b d) (a : A) (ha : Same T (owner a) u) =>
-        nat_trans (memStep A O addr f put e b a) (b a) (d a)
-          (frame b (addr e) (f e (b (addr e))) a (fun (h : Same A (addr e) a) =>
-            he (same_rev A (addr e) a h (fun (x : A) => Same T (owner x) u) ha))) (ih a ha)) t p g
+    slot_invariant T O A addr Count f put dec set frame owner m u t p g
 
 theorem memory_ni : forall (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count)
       -> A -> Count -> A -> Count) (T : Type2) (owner : A -> T) (m : A -> Count) (dec : forall (a : A) (x : A)
