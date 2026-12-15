@@ -10,12 +10,16 @@ import FormLang.Architecture.ServicePilotIDT
 import FormLang.Architecture.ServicePilotMode
 import FormLang.Architecture.ServicePilotPorts
 import FormLang.Architecture.ServicePilotCode
+import FormLang.Architecture.ServicePilotRetirement
 open FormLang.Architecture
 open FormLang.Architecture.ServicePilotRestore
 
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "expected pilot ELF path")
   let b ← IO.FS.readBinFile path
+  unless b == ServicePilotWitnessElf.pilot do
+    throw (IO.userError "pilot ELF differs from the kernel-checked witness; review the linked artifact before regenerating it")
+  IO.println s!"PASS: all {b.size} bytes match the embedded pilot ELF"
   let boot := fun image => ServicePilotMode.entryCheck image && ServicePilotMode.check image
   unless boot b do throw (IO.userError "unexpected protected-mode entry")
   for (start,stop) in [(24,28),(0x1000,0x100c),(0x1010,0x1058),(0x2078,0x2098),(0x20a8,0x20ae)] do
