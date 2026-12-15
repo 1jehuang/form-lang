@@ -7,9 +7,10 @@ open BootByteWalk hiding put
 open ServicePlatformFirstWrites ServiceSupervisor ServicePlatformIntFrame
 open ServicePlatformUserTextWalk renaming post → textPost
 
-private theorem stack (m : Bytes) (p v : Nat) (hi : 0x106000 ≤ p) :
-    postRam (put m p v) .a = put (postRam m .a) p v := by
-  have step (r : Bytes) (b : Nat) (lt : b < 0x106000) :
+private theorem stack (t : Sys.KBootPages.Tenant) (m : Bytes) (p v : Nat)
+    (hi : Sys.KBootPages.root t * 4096 + 8192 < p) :
+    postRam (put m p v) t = put (postRam m t) p v := by
+  have step (r : Bytes) (b : Nat) (lt : b < p) :
       access (put r p v) b = put (access r b) p v := by
     funext j
     by_cases h : j = b
@@ -17,19 +18,33 @@ private theorem stack (m : Bytes) (p v : Nat) (hi : 0x106000 ≤ p) :
       rw [off (access r b) p v b (by omega)]
       simp only [access, mark, off r p v b (by omega)]
     · simp only [access, mark, ite_eq_right h, put]
-  rw [postRam, step _ _ (by decide), step _ _ (by decide), step _ _ (by decide)]
+  generalize hb : Sys.KBootPages.root t * 4096 = b at hi
+  change access (access (access (put m p v) (Sys.KBootPages.root t * 4096))
+    (Sys.KBootPages.root t * 4096 + 4096)) (Sys.KBootPages.root t * 4096 + 8192) = _
+  rw [hb, step _ _ (by omega), step _ _ (by omega), step _ _ hi, ← hb]
   rfl
+
+theorem commute_at (i : Bool) (m : Bytes) {u : Sys.X86Trap.St}
+    (top : 8*u.rsp0 = BootPair.token i + 16384) :
+    postRam (hardware m u) (ServiceHandoff.jobId i) =
+      hardware (postRam m (ServiceHandoff.jobId i)) u := by
+  simp only [hardware, top]
+  iterate 5 rw [stack _ _ _ _ (by cases i <;> decide)]
 
 theorem commute (m : Bytes) {u : Sys.X86Trap.St} (top : 8*u.rsp0 = 0x10d000) :
     postRam (hardware m u) .a = hardware (postRam m .a) u := by
-  simp only [hardware, top]
-  iterate 5 rw [stack _ _ _ (by decide)]
+  exact commute_at false m top
 
-theorem low (m : Bytes) (a : Nat) (ha : a < 0x103000) : textPost m .a a = m a := by
-  have base : Sys.KBootPages.root .a * 4096 = 0x103000 := rfl
-  simp only [textPost, base, access, mark, ite_eq_right (show a ≠ 0x103000 + 12288 by omega),
-    ite_eq_right (show a ≠ 0x103000 + 8192 + 8 by omega),
-    ite_eq_right (show a ≠ 0x103000 + 4096 by omega), ite_eq_right (Nat.ne_of_lt ha)]
+private theorem below (t : Sys.KBootPages.Tenant) (m : Bytes) (a : Nat)
+    (ha : a < Sys.KBootPages.root t * 4096) : textPost m t a = m a := by
+  dsimp only [textPost]
+  generalize Sys.KBootPages.root t * 4096 = b at ha ⊢
+  simp only [access, mark, ite_eq_right (show a ≠ b + 12288 by omega),
+    ite_eq_right (show a ≠ b + 8192 + 8 by omega),
+    ite_eq_right (show a ≠ b + 4096 by omega), ite_eq_right (Nat.ne_of_lt ha)]
+
+theorem low (m : Bytes) (a : Nat) (ha : a < 0x103000) : textPost m .a a = m a :=
+  below .a m a ha
 
 private theorem swap (m : Bytes) (p q : Nat) :
     access (access m p) q = access (access m q) p := by
@@ -42,18 +57,24 @@ private theorem swap (m : Bytes) (p q : Nat) :
   · subst a; simp [access, mark, Ne.symm h]
   simp [access, mark, hp, hq]
 
-private theorem across (m : Bytes) : postRam (textPost m .a) .a = textPost (postRam m .a) .a := by
-  have step (r : Bytes) (p : Nat) : postRam (access r p) .a = access (postRam r .a) p := by
+private theorem across (t : Sys.KBootPages.Tenant) (m : Bytes) : postRam (textPost m t) t = textPost (postRam m t) t := by
+  have step (r : Bytes) (p : Nat) : postRam (access r p) t = access (postRam r t) p := by
     rw [postRam, swap r p, swap _ p, swap _ p]
     rfl
   simp only [textPost, step]
+
+theorem marked (t : Sys.KBootPages.Tenant) (m : Bytes) :
+    let r := postRam m t
+    let n := textPost (textPost r t) t
+    postRam n t = n := by
+  dsimp only
+  rw [across, across]
+  exact congrArg (fun r => textPost (textPost r t) t) (ServicePlatformStepMarks.repeated t m 1)
 
 theorem saturated (t : Sys.KBootPages.Tenant) (m : Bytes) :
     let r := ServicePlatformFirstEffect.finalRam t m
     let n := textPost (textPost r .a) .a
     postRam n .a = n := by
-  dsimp only [ServicePlatformFirstEffect.finalRam]
-  rw [across, across]
-  exact congrArg (fun r => textPost (textPost r .a) .a) (ServicePlatformStepMarks.repeated .a _ 1)
+  exact marked .a (ServicePlatformFirstEffect.armed (ServicePlatformFirstEffect.published t m))
 
 end FormLang.Architecture.ServicePlatformIntMarks
