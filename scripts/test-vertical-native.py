@@ -70,9 +70,12 @@ def main():
         out, checker = work / "build", work / "vertical-test"
         sp.run([sys.executable, "scripts/build-vertical.py", out], cwd=ROOT, check=True)
         flags = ["-O2", "-mavx2", "-Wall", "-Wextra", "-Werror", "-Iexamples/levenshtein"]
-        source = "scripts/levenshtein/vertical-test.c"
+        sources = [
+            "scripts/levenshtein/vertical-test.c",
+            "scripts/levenshtein/vertical-probe.S",
+        ]
         sp.run(
-            ["gcc", *flags, source, out / "vertical.o", "-o", checker],
+            ["gcc", *flags, *sources, out / "vertical.o", "-o", checker],
             cwd=ROOT,
             check=True,
         )
