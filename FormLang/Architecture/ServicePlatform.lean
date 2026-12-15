@@ -115,28 +115,20 @@ private theorem descriptor (h : Handoff initial ram) (a : Nat) (lo : 0x101000 �
   rw [reload h] at eq
   exact eq
 
-/-- Byte-addressed walk of the first long-mode target. Here the word
-view is used only at the three checked, aligned entries. -/
+/-- Both supervisor roots are backed by these three physical words. -/
+theorem low_tables (h : Handoff initial ram) (t : Tenant) (l : Nat) (hl : l < 3) :
+    word ram (root t * 4096 + 4096*l) = expected t l 0 := by
+  have k : l < 4 := by omega
+  rw [show root t * 4096 + 4096*l = (root t+l)*4096 + 8*0 by omega,
+    tables h t l k 0 (by decide)]
+  exact checked (Bool.and_eq_true_iff.mp staged_pages).1 t l k 0 (by decide)
+
+/-- Byte-addressed walk of the first long-mode target, now a specialization
+of the same RAM walk used for later supervisor fetches. -/
 theorem target (h : Handoff initial ram) :
     (walkBytes 0x100049 3 0x103000 true true false ram).1 =
-      some ⟨0x100000,true,false,false,0x105000,false,0⟩ := by
-  let m := BootCacheWalk.tableWordView (word ram)
-  have entry0 (l : Nat) (hl : l < 4) : m ((root .a+l)*4096+0) = expected .a l 0 :=
-    ((view ram _ 0 (by decide)).trans (tables h .a l hl 0 (by decide))).trans
-      (checked (Bool.and_eq_true_iff.mp staged_pages).1 .a l hl 0 (by decide))
-  have top : m 0x103000 = 0x104007 := entry0 0 (by decide)
-  have mid : m 0x104000 = 0x105007 := entry0 1 (by decide)
-  have leaf : m 0x105000 = 131 := entry0 2 (by decide)
-  refine (four_levels ram 0x103000 0x100049).leaf.trans ?_
-  change (X86.walk m 0x103000 0x100049).1.map byteLeaf = _
-  simp only [X86.walk,X86.walkL,show X86.idx 0x100049 3 = 0 by decide,
-    show X86.idx 0x100049 2 = 0 by decide,show X86.idx 0x100049 1 = 0 by decide,
-    Nat.add_zero,top,mid,leaf,X86.upd,ite_eq_right (show 0x104000 ≠ 0x103000 by decide),
-    ite_eq_right (show 0x105000 ≠ 0x103000 by decide),ite_eq_right (show 0x105000 ≠ 0x104000 by decide),
-    show X86.nextBase 0x104007 = 0x104000 by decide,show X86.nextBase 0x105007 = 0x105000 by decide,
-    show X86.psBit 0x104007 = false by decide,show X86.psBit 0x105007 = false by decide,
-    show X86.psBit 131 = true by decide,Bool.false_eq_true,and_false,ite_false,ite_true,true_or,and_true]
-  rfl
+      some ⟨0x100000,true,false,false,0x105000,false,0⟩ :=
+  congrArg Prod.fst (ServiceSupervisor.walk_ram .a 0x100049 (by decide) (low_tables h .a))
 
 /-- Initial GDT contents, before an accessed-bit update. The 16-bit limit
 and 32-bit base are the low six bytes of the LGDT operand. -/
