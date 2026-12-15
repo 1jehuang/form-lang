@@ -180,6 +180,46 @@ verify the C compiler, the complete assembly, or continuous guest execution.
   0x204ff8, its cold translation to 0x108ff8, the cached load and return word
   0x200005. This four-operation projection omits the intervening guest body.
   The table view carries A/D changes back to aligned raw table words only.
+* **Startup.** `ServicePilotInitialArena.boot` starts from the embedded ELF
+  loaded over arbitrary RAM, with trusted vector 129 selection and modeled
+  supervisor translation fills. The first reset clears A's arena in 11,283
+  steps with RET still pending. Firmware and the vector 6 and 32 probes are
+  outside this history. `ServicePilotStart.routing` takes C returns as inputs:
+  serial entry requires boot = 1 and four calls. Success also needs serial = 1.
+* **One load.** `ServicePilotBootWindow.prefix_run` threads the raw machine
+  through four embedded calls and any finite serial mailbox event trace.
+  Only the account is fresh. `ServicePilotBootWindow.execute` specializes
+  this to six acknowledged packets. The history covers up to ten calls and
+  772 code bytes in total. The 198,233-step bound covers guest code and resets
+  (including the initial wipe), not supervisor glue, polling or time. The
+  schedule supplies placement and scratch state, not answers. Calls assume
+  uninterrupted execution, stable TSS and successful INT 129 delivery.
+* **Live guest.** `ServicePilotInvokeSafety.at_call` selects any invocation
+  in that history. Each returns the engine answer and clears A's arena,
+  saved frame and live token. From just after CALL through the pending RET,
+  `ServicePilotLiveDecode.every_prefix` decodes the next instruction from
+  live bytes. `ServicePilotOneLoad.Decoded` relates translated fetch queries
+  to the same ELF without interleaving fetch effects. For each attempted
+  data or stack access, `ServicePilotInvokeSafety.Boundary.access` proves
+  alignment and translation of all eight bytes into A, not B. Loads read
+  staged bytes, POPs recover saved registers and RET targets the INT 129 site.
+* **Alternative first tick.** At any such boundary, given raised, unshadowed
+  IRQ0, stable tables and modeled gate delivery without competing events,
+  `ServicePilotPrefixTimer.first_tick` selects dispatch with EOI intent and
+  two ticks left. It does not prove interrupt arrival, EOI, dispatch or resume.
+* **Terminal.** `ServicePilotFinalScan.terminal` models wiping and scanning
+  two ranges, then executes the register tail. It assumes intact control flow,
+  successful forward string operations on identity-mapped RAM and completing
+  I/O. `ServicePilotReceiptHeader.receipt` equates pre-OUT status 16 with
+  the full 32-byte success diagnostic, not physical erasure or host delivery.
+* **Successful capture.** Under `ServicePilotWirePoll.Within` (each direction
+  ready within 1,000,000 error-free reads from every index),
+  `ServicePilotSession.execute` handles six frames with matching peer echoes
+  on one status stream. `ServicePilotCapture.check_iff` equates acceptance
+  with matching the modeled status-16 output and exact unread input suffix.
+  Output is `MAIL\n`, six three-byte replies, then the 16-digit hexadecimal
+  call count and ` FORM BOOT DONE\n`. Only invalid bytecode and result replies
+  add to the four embedded calls. A seventh frame stays unread.
 * The audit includes counterexamples, not just positive results. Exact table
   preservation is false (`adKeep_false`). Raw byte addresses cannot be
   treated as table-cell indices (`src_not_ready`). Do not use the obsolete
