@@ -18,9 +18,11 @@ private theorem instruction (h : Covered ram base P x stop y n) (lo : 0x10050b �
   subst j
   have high := Nat.le_trans lo d.bounds.1
   have atPC : fetch (rip base P p) t = some (.inr (withRel (relAt P p.toNat i) i), blen i) := by
-    rw [fetch, ite_eq_right (by omega), ite_eq_left high, ServicePlatformStepWidth.decode d]
+    rw [fetch, decodeWindow, ite_eq_right (by omega), ite_eq_left high, ServicePlatformStepWidth.decode d]
     rfl
-  exact ⟨⟨live,_,_,atPC,d.size,ServicePlatformStepWidth.width i,reads⟩,atPC⟩
+  have range := h.range
+  obtain ⟨_,_⟩ := d.bounds
+  exact ⟨⟨live,by omega,_,_,atPC,d.size,ServicePlatformStepWidth.width i,reads⟩,atPC⟩
 
 private theorem unchanged (d : Int) (i : XInstr) (x : XSt) : exec1 (withRel d i) x = exec1 i x := by
   cases i <;> rfl

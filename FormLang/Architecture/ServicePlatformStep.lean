@@ -45,24 +45,30 @@ def lowered (pc : Nat) (x : XSt) (i : XInstr) : Option (Nat × XSt) :=
 
 /-- The wrapper and the generated procedures have disjoint addresses.
 The outer return PC ends the slice. -/
-def fetch (pc : Nat) (x : XSt) : Option ((Op ⊕ XInstr) × Nat) :=
-  let bs := ServiceLoader.block (ServicePlatformInitBytes.byte x) pc 15
+def decodeWindow (pc : Nat) (bs : List UInt8) : Option ((Op ⊕ XInstr) × Nat) :=
   if 0x10040d ≤ pc ∧ pc < 0x10050b then
     (ServicePlatformWrapDecode.decode bs).map fun (o,n) => (.inl o,n)
   else if 0x10050b ≤ pc then
     (dec (bytesOf bs)).map fun (i,n) => (.inr i,n)
   else none
 
-def step (pc : Nat) (x : XSt) : Option (Nat × XSt) := do
-  let (instr,n) ← fetch pc x
+def fetch (pc : Nat) (x : XSt) :=
+  decodeWindow pc (ServiceLoader.block (ServicePlatformInitBytes.byte x) pc 15)
+
+/-- Shared successor function for projected and page-walked windows. -/
+def applyDecoded (pc : Nat) (x : XSt) (d : Option ((Op ⊕ XInstr) × Nat)) : Option (Nat × XSt) := do
+  let (instr,n) ← d
   match instr with
   | .inl o => wrap (pc+n) x o
   | .inr i => lowered (pc+n) x i
+
+def step (pc : Nat) (x : XSt) := applyDecoded pc x (fetch pc x)
 
 /-- The observation is checked for every consumed byte, not for over-read
 padding used to supply the decoder window. -/
 structure Safe (ram : Bytes) (pc : Nat) (x : XSt) : Prop where
   intact : Intact ram x
+  span : pc + 15 ≤ 0x103000 ∨ 0x117000 ≤ pc ∧ pc + 15 ≤ 2^21
   instruction : ∃ i n, fetch pc x = some (i,n) ∧ 0 < n ∧ n ≤ 15 ∧
     ∀ j, j < n → ServicePlatformInitFetch.Read x (pc+j)
 
@@ -97,10 +103,11 @@ theorem Site.run {o : Op} (site : Site pc o n) (live : Intact ram x)
     (e : wrap (pc+n) x o = some (q,y)) : Path ram pc x q y 1 := by
   have f : fetch pc x = some (.inl o,n) := by
     have inside : pc < 0x10050b := by have := site.high; have := site.pos; omega
-    rw [fetch, ite_eq_left (And.intro site.low inside), ServicePlatformStepWindow.decode live
+    rw [fetch, decodeWindow, ite_eq_left (And.intro site.low inside), ServicePlatformStepWindow.decode live
       site.low n site.width site.high ServicePlatformWrapDecode.decode _ site.decode]
     rfl
-  refine Steps.one ⟨live,_,_,f,site.pos,site.width,?_⟩ ?_
+  have span := site.high
+  refine Steps.one ⟨live,.inl (by omega),_,_,f,site.pos,site.width,?_⟩ ?_
   · intro j hj
     have := site.low
     have := site.high

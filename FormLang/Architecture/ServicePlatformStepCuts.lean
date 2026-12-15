@@ -4,8 +4,8 @@ namespace FormLang.Architecture.ServicePlatformStepCuts
 open Backend.X64 BootByteWalk ServicePlatformStep
 
 theorem stop (x : XSt) : step 0x10011b x = none := by
-  have h : fetch 0x10011b x = none := by simp [fetch]
-  simp [step, h]
+  have h : fetch 0x10011b x = none := by simp [fetch, decodeWindow]
+  simp [step, h, applyDecoded]
 
 /-- Determinism forces any trace to follow the certified path up to the stop PC. -/
 theorem every {ram pc x z k p y n} (full : Path ram pc x 0x10011b z k)

@@ -35,6 +35,8 @@ structure Covered (ram : Bytes) (base : Nat) (P : List XInstr) (x : XSt)
     (stop : Int) (y : XSt) (n : Nat) : Prop where
   path : XSteps P 0 x stop y n
   last : fetchX P stop = some .ret
+  range : (0x100000 ≤ base ∧ base + bpos P P.length ≤ 0x100db4) ∨
+    (0x117000 ≤ base ∧ base + bpos P P.length ≤ 0x117c39)
   at_cut : ∀ p t k, XSteps P 0 x p t k → k ≤ n ∧ XSteps P p t stop y (n-k) ∧ Intact ram t ∧
     ∃ i, ServicePlatformInitDecode.Instruction (ServicePlatformInitBytes.byte t) base P p i ∧
       ∀ j, j < blen i → Read t (rip base P p + j)
@@ -49,7 +51,7 @@ private theorem cover {P x stop y n base len}
     (enc : ∀ {t}, Frame (input ram) t → encFrom P 0 P =
       .ok (ServiceLoader.block (ServicePlatformInitBytes.byte t) base len)) :
     Covered ram base P x stop y n := by
-  refine ⟨full,last,?_⟩
+  refine ⟨full,last,range,?_⟩
   intro p t k steps
   obtain ⟨bound,tail,i,fetch⟩ := before_ret full last steps
   have state := intact h (keep steps)
