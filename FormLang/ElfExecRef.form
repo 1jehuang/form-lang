@@ -1,0 +1,39 @@
+import HandoffReboot
+
+# Project the read graph at the consumer's file, not at a hypothetical
+# writer output. The loader already relates these reads to all regions.
+theorem elf_exec_readback : forall (r : Count) (d : Count -> Count) (boot : HBytes) (c : RvChunk) (file : HBytes),
+    HandoffElf r d boot c file -> ElfRvFetch r d c file
+  by term fun (r : Count) (d : Count -> Count) (boot : HBytes) (c : RvChunk) (file : HBytes)
+    (load : HandoffElf r d boot c file) => load (ElfRvFetch r d c file)
+      (fun (ws : HBytes) (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes)
+        (head : ElfPage r (rvLength c) page hdr) (p : ElfSpan r (elfPage r) page hdr)
+        (f : ElfSpan r (elfBoot r) boot stub) (s : ElfSpan r (rvLength c) ws raw)
+        (len : EqN (hLen (hCat stub raw)) (elfSize r (rvLength c))) (eq : HEq file (hCat hdr (hCat stub raw)))
+        (rd : ElfReload r (rvLength c) ws raw (hCat page (hCat boot ws)) file)
+        (a : HArtifact r file) (get : ElfRvFetch r d c file) (last : ElfLast r (rvLength c) file) => get)
+
+def ElfExecRef : Count -> (Count -> Count) -> RvChunk -> (HBytes -> Prop) -> Prop :=
+  fun (r : Count) (d : Count -> Count) (c : RvChunk) (Next : HBytes -> Prop) => forall (Z : Prop),
+    (forall (boot : HBytes) (ref : HBytes), ElfReference r boot -> HandoffElf r d boot c ref ->
+      HandoffRun ref (HandoffElf r d boot c) -> Next ref ->
+      (forall (file : HBytes), HandoffElf r d boot c file -> Next file) -> Z) -> Z
+
+def ElfExecBuild : Prop := forall (r : Count) (d : Count -> Count) (src : Code) (c : RvChunk) (Next : HBytes -> Prop),
+  EqN r h256 -> RvLowerA d src c -> LtN zeroN (rvLength c) -> LeN (rvLength c) (elfMax r) ->
+  (forall (file : HBytes), ElfRvFetch r d c file -> Next file) -> ElfExecRef r d c Next
+theorem elf_exec_build : ElfExecBuild
+  by term fun (r : Count) (d : Count -> Count) (src : Code) (c : RvChunk) (Next : HBytes -> Prop)
+    (e : EqN r h256) (lower : RvLowerA d src c) (pos : LtN zeroN (rvLength c)) (cap : LeN (rvLength c) (elfMax r))
+    (use : forall (file : HBytes), ElfRvFetch r d c file -> Next file) (Z : Prop)
+    (k : forall (boot : HBytes) (ref : HBytes), ElfReference r boot -> HandoffElf r d boot c ref ->
+      HandoffRun ref (HandoffElf r d boot c) -> Next ref ->
+      (forall (file : HBytes), HandoffElf r d boot c file -> Next file) -> Z) =>
+    elf_share r e HandoffReboot handoff_reboot r d src c e lower
+      (hFrom (ElfSuccess r (rvLength c)) (ElfAllowed (elfMax r) (rvLength c))
+        (elf_guard_exact r (rvLength c) (hRadix r e) (rv_flat_length c (rv_lower_flat d src c lower)))
+        (both_intro (LtN zeroN (rvLength c)) (LeN (rvLength c) (elfMax r)) pos cap)) Z
+      (fun (boot : HBytes) (ref : HBytes) (shape : ElfReference r boot) (load : HandoffElf r d boot c ref)
+        (pub : HandoffRun ref (HandoffElf r d boot c)) =>
+        k boot ref shape load pub (use ref (elf_exec_readback r d boot c ref load))
+          (fun (file : HBytes) (h : HandoffElf r d boot c file) => use file (elf_exec_readback r d boot c file h)))
