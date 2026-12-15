@@ -18,9 +18,10 @@ Proved on actual projections:
   prior accesses keeps its values; the serial report prefix of earlier frames is
   unchanged by appending a fault frame.
 
-Remaining assumptions: the pilot IDT has no page-fault gate, so delivery is
-modeled by the existing `BootInterrupt.install` with an arbitrary `Trap`
-record (any vector/error/user words), not by a decoded #PF stub. `Context`
+This generic proof uses `BootInterrupt.install` with an arbitrary `Trap`
+record (any vector/error/user words). `ServicePilotFaultLive` separately
+connects the linked #PF stub to live slot-A prefixes, conditional on
+successful hardware delivery with a supplied error word. Here `Context`
 (identity hits for the stack, job and result pages) is assumed for the state in
 which the access was attempted; `install` does not model the CPL switch. The
 active job root/peer words are assumed as in `BootInterrupt.installed`. Live

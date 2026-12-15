@@ -28,8 +28,9 @@ slots with write permission and the result page). `ServicePilotCallerReady.HitsB
 supplies the stack page, B's slot and result, but only a read hit on A's slot,
 so it does not discharge `Context` by itself. B's record words
 `token true + 8 = cr3` and `token true + 16 = token false` are assumed as in
-`BootInterrupt.Incoming`. As for A, the pilot IDT has no #PF gate, so delivery is
-modeled by `install` with an arbitrary `Trap`; the CPL switch is not modeled. -/
+`BootInterrupt.Incoming`. This proof models delivery by `install` with an
+arbitrary `Trap`, not the CPL switch. The live #PF path in
+`ServicePilotFaultLive` is for slot A, not an admission of B. -/
 namespace FormLang.Architecture.ServicePilotDeniedB
 open X86 X86.Ni Sys.KBootPages BootCacheLive
 open Backend.X64 Backend.X64.Dispatch BootPair BootInterrupt
