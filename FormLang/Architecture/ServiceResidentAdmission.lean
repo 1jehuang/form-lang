@@ -1,5 +1,5 @@
 import FormLang.Architecture.ServiceResidentAdmissionRead
-import FormLang.Architecture.ServiceResidentReset
+import FormLang.Architecture.ServiceResidentPreemption
 import FormLang.Architecture.ServiceResidentCallsPaid
 
 /-!
@@ -11,7 +11,8 @@ checked fixed-form admission operands. Compare the resulting two stores
 (one for cancellation, none for rejection) and the guest live-ins with the
 wire step. No assumed response, guest path or decoded request is an input
 to the projection. This does not model fetch of all controller instructions,
-its temporary stack cells, interrupt interleavings or UART transport.
+its temporary stack cells or UART transport. Only the paid Invoke body
+allows the modeled IRQ cuts.
 -/
 namespace FormLang.Architecture.ServiceResidentWitnessElf.Admission
 open Backend.X64 Sys.KService Sys.KServiceSession Sys.KResident
@@ -234,15 +235,15 @@ theorem paid (row : Row x f) (run : choose x f.owner = .run q) :
 
 /-- The only path to a nonzero cost is the complete paid stage, guest,
 return and readback on the issued state. No replacement bank or arena. -/
-inductive Run (x : XSt) (i : Nat) (scratch : Sys.X86Trap.St) (gf : Nat → Nat) :
+inductive Run (ram : BootByteWalk.Bytes) (x : XSt) (i : Nat) (device : Preemption.Device) :
     Decision → Response → XSt → Nat → Prop where
-  | reject : Run x i scratch gf .reject .rejected (issue x i) 0
-  | cancel : Run x i scratch gf .cancel .cancelled (issue x i) 0
+  | reject : Run ram x i device .reject .rejected (issue x i) 0
+  | cancel : Run ram x i device .cancel .cancelled (issue x i) 0
   | invoke {q c u z out n y} :
       ServiceResidentStage.Handoff q (issue x i) c →
-      ServicePilotNormal.Execution resident q c scratch (fun a => UInt8.ofNat (byte c a)) gf u z out n →
+      Preemption.Invocation ram q c device u z out n →
       ServiceResidentReset.Complete q (issue x i) c out y →
-      Run x i scratch gf (.run q) (Guest.Low.Wrapper.response y) (ServicePilotRestoreRaw.raw y c.m.mem)
+      Run ram x i device (.run q) (Guest.Low.Wrapper.response y) (ServicePilotRestoreRaw.raw y c.m.mem)
         (ServiceResidentStage.cost q.code.length + (n+3) + 4126)
 
 /-- The metric sums only the decoded staging, user steps including its
@@ -269,9 +270,9 @@ structure Post (s t : Bank) (f : Frame) (x y : XSt) (r : Response) (k : Nat) : P
     (∀ a, 0x11b900 ≤ a → a < 0x11c100 → byte y a = 0) ∧ y.r 8 = 0
 
 
-variable {scratch : Sys.X86Trap.St} {gf : Nat → Nat} {d : Decision} {k : Nat}
+variable {ram : BootByteWalk.Bytes} {device : Preemption.Device} {d : Decision} {k : Nat}
 
-private theorem run_result (path : Run x i scratch gf d r y k) :
+private theorem run_result (path : Run ram x i device d r y k) :
     r = d.result ∧ k ≤ budget d ∧
     (∀ a, 0x11b020 ≤ a → a < 0x11b900 ∨ 0x11c100 ≤ a → y.m.mem a = (issue x i).m.mem a) := by
   cases path with
@@ -282,7 +283,7 @@ private theorem run_result (path : Run x i scratch gf d r y k) :
     simp only [budget,ServiceResidentStage.cost,ServiceResidentStage.copyCost]
     split <;> omega
 
-private theorem maintained (hi : i < 16) (h : Ready x) (path : Run x i scratch gf d r y k) :
+private theorem maintained (hi : i < 16) (h : Ready x) (path : Run ram x i device d r y k) :
     Ready y ∧ counter y = if increment d = 0 then counter x else (counter x+1)%W64 := by
   have eq : counter (issue x i) = counter x := frame _ hi _ (by decide)
   cases path with
@@ -290,7 +291,7 @@ private theorem maintained (hi : i < 16) (h : Ready x) (path : Run x i scratch g
   | invoke _ _ result => exact ⟨result.reenter,by rw [result.count,eq]; rfl⟩
 
 theorem post (row : Row x f) (held : Holds s x) (h : Ready x) (step : Step s f r t)
-    (path : Run x f.owner scratch gf (choose x f.owner) r y k) : Post s t f x y r k := by
+    (path : Run ram x f.owner device (choose x f.owner) r y k) : Post s t f x y r k := by
   have bank := store row held step
   obtain ⟨answer,cost,keep⟩ := run_result path
   obtain ⟨live,count⟩ := maintained row.owner h path
@@ -308,13 +309,24 @@ theorem post (row : Row x f) (held : Holds s x) (h : Ready x) (step : Step s f r
       refine ⟨result.erased,result.clean,?_⟩
       exact result.extra.trans (by rw [flag])
 
+/-- Both refused rows and resumed jobs preserve a disabled B. Every
+invoked guest also leaves an empty private arena before its reply. -/
+theorem Run.fresh (path : Run ram x i device d r y k) (hi : i < 16) (l : Preemption.Fresh ram x) :
+    Preemption.Fresh ram y := by
+  have base : Preemption.Fresh ram (issue x i) := l.transport fun a ha => frame x hi a (by omega)
+  cases path with
+  | reject | cancel => exact base
+  | invoke _ e result =>
+    exact ⟨fun a lo top => (result.frame _ (by omega) (by omega)).trans (base.text a lo top),
+      result.idle.trans e.idle,result.erased.arena⟩
+
 /-- A caller reaching the packed-record projection need supply neither the
 bank update, accepted request, argument registers nor an erasure witness.
 The lease, caller program points and transport are outside this result. -/
 theorem serve (row : Row x f) (held : Holds s x) (h : Ready x) (step : Step s f r t)
-    (scratch : Sys.X86Trap.St) (gf : Nat → Nat) :
-    ∃ y k, Run x f.owner scratch gf (choose x f.owner) r y k ∧ Post s t f x y r k := by
-  suffices ∃ y k, Run x f.owner scratch gf (choose x f.owner) r y k by
+    (sp : x.r RSP = 0x11af90) (fresh : Preemption.Fresh ram x) (device : Preemption.Device) :
+    ∃ y k, Run ram x f.owner device (choose x f.owner) r y k ∧ Post s t f x y r k := by
+  suffices ∃ y k, Run ram x f.owner device (choose x f.owner) r y k by
     obtain ⟨y,k,path⟩ := this
     exact ⟨y,k,path,post row held h step path⟩
   have eq := (decision row held step).1
@@ -323,9 +335,12 @@ theorem serve (row : Row x f) (held : Holds s x) (h : Ready x) (step : Step s f 
   | reject => exact ⟨_,_,.reject⟩
   | cancel => exact ⟨_,_,.cancel⟩
   | run q =>
-    obtain ⟨c,u,z,out,n,y,hand,e,result⟩ := ServiceResidentReset.invoke (paid row chosen).1
-      (ready h row.owner) (saved_zero _ _) scratch gf
-    change ∃ y k, Run x f.owner scratch gf (.run q) (ServiceResidentCalls.expected q) y k
+    have stack : (issue x f.owner).r RSP = 0x11af90 := by rw [← sp,issue]; cases choose x f.owner <;> rfl
+    have live : Preemption.Fresh ram (issue x f.owner) :=
+      fresh.transport fun a ha => frame x row.owner a (by omega)
+    obtain ⟨c,u,z,out,n,y,hand,e,result⟩ := Preemption.invoke (paid row chosen).1
+      (ready h row.owner) stack live (saved_zero _ _) device
+    change ∃ y k, Run ram x f.owner device (.run q) (ServiceResidentCalls.expected q) y k
     rw [← result.answer]
     exact ⟨_,_,.invoke hand e result⟩
 

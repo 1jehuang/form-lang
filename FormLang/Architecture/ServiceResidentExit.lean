@@ -49,7 +49,7 @@ private theorem loop (run : Loop ram f h s x bs rs es y ops a k)
 
 theorem Execution.saved (run : Execution ram x f input output h bs es u rs y k) : Saved x y := by
   apply loop run.run.steps
-  have frame := (Prologue.installed ram x h).2.2.2.2
+  have frame := (Prologue.installed x h).2.2.2.2
   exact frame.transport fun a lo hi => Scheduler.install_frame _ _ (by unfold Scheduler.GP; omega)
 
 structure Callee (x w : XSt) : Prop where

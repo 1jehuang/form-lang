@@ -58,13 +58,13 @@ theorem frame {x : XSt} (sp : x.r RSP = 0x11af90) (a : Nat)
     off _ (by decide) (by decide), off _ (by decide) (by decide)]
   exact call.2.2.2 a (by omega)
 
-theorem installed (ram : BootByteWalk.Bytes) (x : XSt) (h : Sys.KResident.Header) :
+theorem installed (x : XSt) (h : Sys.KResident.Header) :
     code resident ∧ Return.code resident ∧ ServiceResidentImage.target resident 0x1003d5 = some 0x11e160 ∧
-    Scheduler.callerSP resident = (BootBank.start ram x h).r RSP ∧
-    Saved x (save (BootBank.start ram x h)) := by
-  have call := Return.call (x := top (BootBank.start ram x h)) rfl
+    Scheduler.callerSP resident = (BootBank.start x h).r RSP ∧
+    Saved x (save (BootBank.start x h)) := by
+  have call := Return.call (x := top (BootBank.start x h)) rfl
   refine ⟨checked,call.1,call.2.1,Scheduler.linked.stack,?_⟩
-  have sp : (BootBank.start ram x h).r RSP = 0x11af90 := rfl
+  have sp : (BootBank.start x h).r RSP = 0x11af90 := rfl
   constructor <;> simp only [save,setM_mem,sp] <;> first | exact call.2.2.1 | rfl
 
 #print axioms installed

@@ -10,8 +10,10 @@ open Sys.KServiceLedger (tickets)
 
 /-- All four response tags in one controller projection. Owner 2's cancellation
 advances its bank epoch without adding a third native invocation. -/
-theorem mixed (ram : BootByteWalk.Bytes) (x : XSt) (f : Controller.Inputs) :
-    ∃ src dst h a b es u rs y k, oracle src = some dst ∧
+theorem mixed (ram : BootByteWalk.Bytes) (initial : XSt) (p : ServicePilotProbeBoot.Plan)
+    (f : Controller.Inputs) :
+    ∃ src dst h a b es u x rs y k, oracle src = some dst ∧
+      Startup.Run ram initial p x ∧
       Execution ram x f src dst h [a,b] es u rs y k ∧
       es.map (fun e => (e.frame.owner,e.response)) =
         [(0,.rejected),(1,.invalid),(2,.cancelled),(0,.result 41),(1,.rejected)] ∧
@@ -20,14 +22,14 @@ theorem mixed (ram : BootByteWalk.Bytes) (x : XSt) (f : Controller.Inputs) :
       es.map Entry.charge = [0,1,0,0,0] ∧ es.length = 5 ∧
       counter y = 2 ∧ y.m.mem 0x11b400 = 5 ∧ (rs.flatMap Round.calls).length = 7 ∧
       (Admission.account Admission.bankLayout y 2).epoch =
-        (Admission.account Admission.bankLayout (Controller.start ram x h) 2).epoch + 1 := by
+        (Admission.account Admission.bankLayout (Controller.start x h) 2).epoch + 1 := by
   -- Reuse only the wire witness. All physical conclusions refer to execute's y.
   obtain ⟨src,dst,h,a,b,es,u,_,_,ok,wire,_,entries,answers,jobs,charges,_⟩ :=
-    ServiceResidentWitnessElf.mixed_calls ram x (fun i => fixed (f i).1 (f i).2 i)
-  obtain ⟨rs,y,k,run⟩ := execute wire ram x f
+    ServiceResidentWitnessElf.mixed_calls ram initial (fun i => fixed (f i).scratch (f i).gf i)
+  obtain ⟨x,rs,y,k,boot,run⟩ := execute wire ram initial p f
   have len : es.length = 5 := by simpa using congrArg List.length entries
   have calls : (es.filterMap work).length = 2 := by simpa using congrArg List.length jobs
-  refine ⟨src,dst,h,a,b,es,u,rs,y,k,ok,run,entries,answers,jobs,charges,len,
+  refine ⟨src,dst,h,a,b,es,u,x,rs,y,k,ok,boot,run,entries,answers,jobs,charges,len,
     run.invoked.trans calls,run.numbered.trans len,by rw [run.indexed,len]; rfl,?_⟩
   have cancelled : ((owned 2 es).map fun e => tickets e.response).sum = 1 := by
     have t := congrArg (fun xs => ((xs.filter (fun p => 2 == p.1)).map

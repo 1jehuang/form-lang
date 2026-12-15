@@ -60,7 +60,7 @@ private theorem issued (x : XSt) (i : Nat) :
 
 /-- The projected service preserves the controller stack pointer, live mask
 and owner index exactly, without range assumptions on the incoming registers. -/
-theorem Run.caller {x i scratch gf d r y k} (path : Run x i scratch gf d r y k) :
+theorem Run.caller {ram x i device d r y k} (path : Run ram x i device d r y k) :
     y.r RSP = x.r RSP ∧ y.r 13 = x.r 13 ∧ y.r 5 = x.r 5 := by
   cases path with
   | reject | cancel => exact issued x i

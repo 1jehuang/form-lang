@@ -7,8 +7,8 @@ import FormLang.Architecture.ServiceResidentPublish
 /-! A selected row on the shared machine: decide on the received bytes, update
 that bank, execute only paid work, clear the row, publish its post-balance,
 then clear the register mask bit. Reply/ACK equality is a statement about
-bytes, not guaranteed I/O. Every normal call uses the scratch and guest
-frame chosen for that serial number, without assuming either is zeroed. -/
+bytes, not guaranteed I/O. Each paid call takes its scratch, guest
+frame and interrupt cuts from the inputs for that serial number. -/
 namespace FormLang.Architecture.ServiceResidentWitnessElf.Controller
 open Backend.X64 Sys.KService Sys.KServiceSession Sys.KResident
 open ServiceResidentCalls (work)
@@ -16,7 +16,7 @@ open ServicePilotRecurring (counter)
 open ServiceResidentPacked (clear cleared)
 open Sys.KReady.Progress (Call)
 
-abbrev Inputs := Nat → Sys.X86Trap.St × (Nat → Nat)
+abbrev Inputs := Nat → Preemption.Device
 
 variable {ram : BootByteWalk.Bytes} {f : Inputs} {nonce n p m k j : Nat}
   {s t : Bank} {x y z : XSt} {fs : List Frame} {e : Entry} {es ds : List Entry}
@@ -50,7 +50,7 @@ structure Delivery (ram : BootByteWalk.Bytes) (f : Inputs) (nonce n : Nat) (s t 
   index : x.r 5 = e.frame.owner
   number : e.number = n+1
   limit : e.number < 2^64
-  path : Admission.Run x e.frame.owner (f n).1 (f n).2 (Admission.choose x e.frame.owner)
+  path : Admission.Run ram x e.frame.owner (f n) (Admission.choose x e.frame.owner)
     e.response y k
   post : Admission.Post s t e.frame x y e.response k
   selected : (Admission.choose x e.frame.owner).job = work e
@@ -63,9 +63,7 @@ theorem Delivery.paid (d : Delivery ram f nonce n s t fs x e y k) {q : Request}
     ServiceResidentCalls.Paid s e.frame q ∧ ServicePilotRecurring.Cleared y ∧
     (∀ a, 0x11b900 ≤ a → a < 0x11c100 → Scrub.Low.byte y a = 0) ∧
     ∃ c u v out count w, ServiceResidentStage.Handoff q (Admission.issue x e.frame.owner) c ∧
-      ServicePilotNormal.Execution resident q c (f n).1
-        (fun a => UInt8.ofNat (Scrub.Low.byte c a)) (f n).2 u v out count ∧
-      ServiceResidentCalls.Decoded resident ram (ServicePilotNormal.guest resident c u) v count ∧
+      Preemption.Invocation ram q c (f n) u v out count ∧
       ServiceResidentReset.Complete q (Admission.issue x e.frame.owner) c out w ∧
       y = ServicePilotRestoreRaw.raw w c.m.mem ∧ e.response = Guest.Low.Wrapper.response w ∧
       k = ServiceResidentStage.cost q.code.length + (count+3) + 4126 := by
@@ -76,9 +74,8 @@ theorem Delivery.paid (d : Delivery ram f nonce n s t fs x e y k) {q : Request}
   have clear := d.post.erasure _ choice
   have path := d.path
   rw [choice] at path
-  have row := d.before.pending.rows e.frame (.head _)
   exact ⟨(ServiceResidentCalls.work_iff d.post.ledger).mp paid, clear.1,clear.2.1,
-    path.live row.owner d.before.text⟩
+    path.live⟩
 
 theorem Delivery.skipped (d : Delivery ram f nonce n s t fs x e y k)
     (skip : work e = none) : y = Admission.issue x e.frame.owner ∧ k = 0 ∧
@@ -107,9 +104,8 @@ private theorem posted (d : Delivery ram f nonce n s t fs x e y k)
     Scheduler.advance_active (gp.transport ?_) ?_ ?_⟩
   · intro a ha; exact mem _ (by omega) (by omega)
   · intro a lo _; exact out.frame _ (by omega)
-  · intro a lo hi
-    exact (mem _ (by omega) (by omega)).trans ((d.post.slots _ (by omega)).trans
-      (d.before.text _ lo hi))
+  · have row := d.before.pending.rows e.frame (.head _)
+    exact (d.path.fresh row.owner d.before.fresh).transport fun a ha => mem a (by omega) (by omega)
   · intro a ha
     unfold Scheduler.GP at ha
     exact (mem a (by omega) (by omega)).trans (d.post.slots _ (by omega))
@@ -158,7 +154,7 @@ theorem deliver (l : Live ram nonce n s (e.frame::fs) x) (idx : x.r 5 = e.frame.
     (balance : e.post = t e.frame.owner) (f : Inputs) :
     ∃ y k, Delivery ram f nonce n s t fs x e y k := by
   have row := l.pending.rows e.frame (.head _)
-  obtain ⟨y,k,path,post⟩ := Admission.serve row l.held l.ready st (f n).1 (f n).2
+  obtain ⟨y,k,path,post⟩ := Admission.serve row l.held l.ready st l.sp l.fresh (f n)
   have c := cleared y e.frame.owner row.owner
   refine ⟨y,k,l,idx,num,fit,path,post,?_,balance,c,Publish.post row.owner balance num fit
     (post.after.transport ?_) ?_ ?_⟩

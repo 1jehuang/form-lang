@@ -110,7 +110,7 @@ exactly the first e.number decisions. Delivery.paid and Delivery.skipped
 invert the selected path at this same cut. -/
 theorem Execution.at_entry (run : Execution ram x f input output h bs es u rs y k)
     (he : e ∈ es) : ∃ v,
-    Publication ram f h.nonce (Controller.start ram x h) es (Traffic.schedule h bs) k e v ∧
+    Publication ram f h.nonce (Controller.start x h) es (Traffic.schedule h bs) k e v ∧
     (∀ tail, readReply (Publish.record (publish v e.frame.owner) e.frame.owner e.response ++ tail) =
       some (h.nonce,e.number,e.frame.owner,e.response,e.post,tail)) ∧
     (∀ tail, readTicket (Publish.ack (publish v e.frame.owner) e.frame.owner ++ tail) =
@@ -121,7 +121,7 @@ theorem Execution.at_entry (run : Execution ram x f input output h bs es u rs y 
      row = e.post ∧ row.fuel + (seen.map Entry.charge).sum = (bank h.accounts i).fuel ∧
        row.epoch = (bank h.accounts i).epoch + (seen.map fun a => Sys.KServiceLedger.tickets a.response).sum) ∧
     counter (publish v e.frame.owner) = ((es.take e.number).filterMap ServiceResidentCalls.work).length := by
-  have zero : counter (Controller.start ram x h) = 0 := by
+  have zero : counter (Controller.start x h) = 0 := by
     have h := run.run.measure.count
     rw [run.invoked] at h
     omega
