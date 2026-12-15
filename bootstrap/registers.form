@@ -1,6 +1,6 @@
-# Assemble normalized named Form source to one ASCII Sys A block. The input
-# at word 524288 is zero terminated. Publish the length only after resolving
-# all jumps and writing the complete block at 1048576.
+# Assemble named Form source to one ASCII Sys A block. Check the whole raw
+# input at word 524288, including comments, up to the zero terminator.
+# Publish the length only after resolving all jumps and writing at 1048576.
 registers p cursor heap gap ch link name start val twice quad count pc tmp target mode cmp sp left op item dst field
 
 [524287] = 0
@@ -38,6 +38,8 @@ heap = 2000000
 p = 5000
 cursor = 1500000
 gap = 0
+# First token slot of the current source line, initially after the keywords.
+start = 1500009
 
 # Tokens are triples (tag, preceding whitespace, literal value if tag 1).
 # Punctuation uses ASCII tags. A name's tag is its terminal trie node.
@@ -85,17 +87,33 @@ if link == 5050 goto punctuation
 goto token
 punctuation:
 if ch == 0 goto end_text
+if ch == 35 goto comment
 if ch == 10 goto line_feed
+if ch == 13 goto line_feed
 if ch > 32 goto symbol
 if ch == 32 goto whitespace
 if ch < 9 goto halt
 if ch > 13 goto halt
 whitespace:
+if cursor == start goto skip
 gap = 1
+skip:
 p = p + 1
 goto scan
+
+# A comment never joins two statements. Emit one LF per nonempty line,
+# treating the second half of CRLF like any other empty line.
+comment:
+p = p + 1
+ch = [p]
+if ch == 0 goto end_text
+if ch == 13 goto line_feed
+if ch != 10 goto comment
 line_feed:
-if gap != 0 goto halt
+if cursor == start goto skip
+start = cursor + 3
+gap = 0
+ch = 10
 symbol:
 [cursor] = ch
 p = p + 1
@@ -104,10 +122,10 @@ goto token
 # Decimal words have at most twenty digits, including leading zeros. Test
 # the last possible digit before multiplying so wrap cannot mask overflow.
 numeral:
-start = p
+count = p + 20
 val = 0
 digit:
-if p >= start + 20 goto halt
+if p >= count goto halt
 if val < 1844674407370955161 goto accumulate
 if val > 1844674407370955161 goto halt
 if ch > 53 goto halt
@@ -134,10 +152,12 @@ if p != 5017 goto parse
 p = 524288
 goto scan
 parse:
-if gap != 0 goto halt
+if cursor == start goto terminated
 [cursor] = 10
 [cursor + 1] = 0
-[cursor + 3] = 0
+cursor = cursor + 3
+terminated:
+[cursor] = 0
 p = 1500009
 if [p] != [1500000] goto halt
 if [p + 1] != 0 goto halt

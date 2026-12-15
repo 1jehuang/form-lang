@@ -14,13 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 LIMIT = 131072
 
 
-def source(name):
-    lines = (ROOT/'bootstrap'/name).read_bytes().splitlines()
-    return b'\n'.join(line for raw in lines if (line := raw.partition(b'#')[0].strip()))
+def normalize(text):
+    return b'\n'.join(line for raw in text.splitlines() if (line := raw.partition(b'#')[0].strip()))
 
 
 def oracle(text):
-    return form_registers.lower(text.split(b'\n'))
+    return form_registers.lower(normalize(text).split(b'\n'))
 
 
 def compile_elf(block):
@@ -50,9 +49,12 @@ def run(image, text):
 
 
 def main(tmp):
-    assembler = source('registers.form')
+    assembler = (ROOT/'bootstrap/registers.form').read_bytes()
+    assembly = (ROOT/'bootstrap/registers-seed.form').read_bytes()
+    if assembly != oracle(assembler):
+        raise AssertionError('checked-in Sys seed differs from oracle')
     image = tmp/'registers.elf'
-    seed = compile_elf(oracle(assembler))
+    seed = compile_elf(assembly)
     image.write_bytes(seed)
 
     def exact(text):
@@ -65,13 +67,24 @@ def main(tmp):
                                  f'expected {expected[pos:pos+60]!r}')
         return actual
 
+    exact(normalize(assembler))
     rebuilt = compile_elf(exact(assembler))
     if rebuilt != seed:
         raise AssertionError('native register assembler did not reproduce its ELF')
     image.write_bytes(rebuilt)
     exact(assembler)
-    exact(source('term.form'))
-    print('PASS: exact register assembler self-lowering, ELF reproduction and term.form')
+    term = (ROOT/'bootstrap/term.form').read_bytes()
+    exact(normalize(term))
+    exact(term)
+    print('PASS: raw and normalized assembler self-lowering, ELF reproduction and term.form')
+
+    for newline in (b'\n', b'\r\n', b'\r'):
+        text = newline.join((b'', b'  # heading', b'\tregisters x y# names', b' \t',
+                             b'  start:\t # label', b'\vx = 1# ignored ] = 2', b'',
+                             b'\tif x != y goto start\f '))
+        exact(text)
+        exact(text + b'# inline comment at EOF')
+        exact(text + newline + b'# last comment' + newline)
 
     header = b'registers x y\n'
     full = b'registers ' + b' '.join(b'r%d' % i for i in range(26)) + b'\n'
@@ -94,6 +107,10 @@ def main(tmp):
         b'registers x', header + b'x=x', header + b'L:', header + b'goto absent',
         header + b'x=[' + nested + b']', header + b'x=18446744073709551616',
         header + b'y=99999999999999999999', header + b'x=000000000000000000000',
+        b'  # no program\r\n\t', header + b'  x=1 junk # comment\r\n',
+        header + b'x=1# comment\r  junk', header + b'x=1\r + 2',
+        header + b'x = # incomplete\r\n  1', header + b'x=1\n  x : # bad label',
+        header + b'x:\r  goto x junk # bad jump',
     )
     # Keep x defined as a label as well as a register. A malformed branch
     # must fail on its syntax, not merely because its destination is missing.
@@ -119,10 +136,13 @@ def main(tmp):
     prefix = header + b'x=1\n'
     longest = prefix + b'L' * (LIMIT - len(prefix) - 1) + b':'
     exact(longest)
+    commented = prefix + b'#' + b'x' * (LIMIT - len(prefix) - 1)
+    exact(commented)
     largest = header + b'x=10' + b'\nx=0' * 16382
     if len(exact(largest)) != LIMIT:
         raise AssertionError('expected exact-fit assembly')
     for text in (b'', b'other x\nx=1', b'registers x\nx=\xff', longest[:-1] + b'L:',
+                 commented + b'x', prefix + b'#\xff',
                  largest.replace(b'x=10', b'x=100'), largest + b'\nx=0'):
         if run(image, text):
             raise AssertionError(f'guest accepted invalid span or frame: {text[:60]!r}')
