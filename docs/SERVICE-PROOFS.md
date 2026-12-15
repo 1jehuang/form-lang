@@ -132,15 +132,33 @@ selects the stub at `0x100229`. [Delivery](../FormLang/Architecture/ServicePlatf
 places the hardware frame, reads the nine stub bytes through root A and
 reaches `0x100239` at CPL 0. Only the seven frame words can change. Both
 admissions remain paid. `Agrees` links registers, DF, current job, the
-frame and the positive decision to the same `Joined` witness. The later
-handler still uses the projected machine, not this byte map.
+frame and the positive decision to the same `Joined` witness.
+
+From `ServicePlatformYieldState.State` at that label,
+[ServicePlatformYieldCall.enter](../FormLang/Architecture/ServicePlatformYieldCall.lean)
+saves registers and takes the trace shortcut: vector 128 returns immediately.
+The current job and peer come from live pre-CALL RAM. The dispatch CALL
+replaces the trace return address `0x100295` with `0x100326`.
+[ServicePlatformYieldRead.exact_read](../FormLang/Architecture/ServicePlatformYieldRead.lean)
+proves the guarded block read agrees with root A's translated pull, including
+failure. The shortcut requires a low span and three matching entries with
+accessed bits set. Otherwise it uses fresh walks.
+
+[ServicePlatformYieldDispatch.dispatch](../FormLang/Architecture/ServicePlatformYieldDispatch.lean)
+proves 22 native dispatcher steps on the projected ABI. After RET, reload
+and TEST, B (`0x113000`) is selected, not resumed. The physical byte
+projection recovers every aligned word. No cache execution is inferred.
+[ServicePlatformYieldImage.merge](../FormLang/Architecture/ServicePlatformYieldImage.lean)
+preserves the DMA merge on projected bytes given matching saved registers
+and the same merge relation on input RAM.
 
 [ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
 extends the result to checked, sequential device batches through startup.
 At the label the reservation is byte-identical to quiet execution, with
 the exact device-only replies and exterior bytes. It assumes no bypass
 and no further interference after the last batch before the first job gate.
-The bound below excludes DMA, the extra switch, restore, fetch and interrupt.
+The bound below excludes DMA and the first handoff, including the extra
+switch, restore, fetch and interrupt.
 
 In [`ServicePlatformRun`](../FormLang/Architecture/ServicePlatformRun.lean),
 `Started.cost` bounds `p.counted + 44 + k` at **25,684 steps** for an
