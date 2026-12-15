@@ -1,39 +1,15 @@
 """Local QEMU acceptance tests. Requires the built .lake/serverless/paired.elf."""
-from collections import Counter
-import json
 import os
-import re
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import paired
+import tcg_inventory
 from isolation import command
 
 IMAGE = paired.ROOT / '.lake/serverless/paired.elf'
-
-
-def inventory(argv, directory):
-    # Paused before firmware executes. Give the private stdio pipes to QMP
-    # instead of the UART. No listening socket or monitor in the runner.
-    args = argv.copy()
-    args[args.index('-serial') + 1] = 'null'
-    args += ['-S', '-qmp', 'stdio']
-    requests = [
-        {'execute': 'qmp_capabilities'},
-        {'execute': 'query-cpus-fast'},
-        {'execute': 'query-block'},
-        {'execute': 'human-monitor-command', 'arguments': {'command-line': 'info network'}},
-        {'execute': 'human-monitor-command', 'arguments': {'command-line': 'info qtree'}},
-        {'execute': 'quit'},
-    ]
-    result = subprocess.run(args, cwd=directory, capture_output=True, text=True,
-                            input=''.join(json.dumps(r) + '\n' for r in requests),
-                            timeout=10, check=True)
-    replies = [json.loads(line) for line in result.stdout.splitlines()]
-    _, cpus, blocks, network, tree, _ = [r['return'] for r in replies if 'return' in r]
-    return cpus, blocks, network, tree
 
 
 class Isolation(unittest.TestCase):
@@ -49,9 +25,9 @@ class Isolation(unittest.TestCase):
 
         def launch(argv, timeout, directory, *, vm=False, image_fd=-1):
             if vm:
-                self.assertEqual(argv[-2:], ['-kernel', f'/proc/self/fd/{image_fd}'])
-                self.assertEqual(argv, command(argv[-1]))
-                launches.append(argv)
+                elf = f'/proc/self/fd/{image_fd}'
+                self.assertEqual(argv, command(elf))
+                launches.append(tcg_inventory.check_argv(argv, elf))
             return bounded(argv, timeout, self.directory, vm=vm, image_fd=image_fd)
 
         with patch.object(paired, 'bounded', launch), patch.dict(os.environ, TMPDIR=self.directory):
@@ -59,46 +35,57 @@ class Isolation(unittest.TestCase):
         self.assertEqual(len(launches), 10)
 
     def check_inventory(self, argv, *, kvm=False):
-        cpus, blocks, network, tree = inventory(argv, self.directory)
-        self.assertEqual(len(cpus), 1, 'CPU count')
-        self.assertEqual(blocks, [], 'block device')
-        self.assertEqual(network.strip(), '', 'network interface')
-        self.assertEqual(re.findall(r'dma_enabled = (\w+)', tree), ['false'], 'firmware DMA')
-        # Exact counts also reject devices nested under any virtio transport.
-        devices = Counter(re.findall(r'^\s*dev: ([^,]+),', tree, re.M))
-        expected = Counter({
-            'virtio-mmio': 8, 'ioapic': 1, 'isabus-bridge': 1, 'isa-debug-exit': 1,
-            'isa-pit': 1, 'isa-i8259': 2, 'isa-serial': 1, 'fw_cfg_io': 1,
-        })
-        if kvm:
-            expected['kvmclock'] = 1
-        self.assertEqual(devices, expected, 'device tree')
+        # Also called by kvm_accept.py, which changes the accelerator and icount.
+        tcg_inventory.check_paused(argv, self.directory, kvm=kvm)
 
     def test_inventory(self):
         argv = command(IMAGE)
-        for flag, value in [('-cpu', 'qemu64,-apic'), ('-smp', '1'), ('-nic', 'none'), ('-monitor', 'none'),
-                            ('-serial', 'stdio'), ('-accel', 'tcg')]:
-            self.assertEqual(argv.count(flag), 1)
-            self.assertEqual(argv[argv.index(flag) + 1], value)
-        self.assertIn('-nodefaults', argv)
-        self.assertIn('-no-user-config', argv)
-        self.assertNotIn('-qmp', argv)
-        self.check_inventory(argv)
+        paused = argv.copy()
+        paused[paused.index('-serial') + 1] = 'null'
+        run = subprocess.run
+
+        def probe(args, **kwargs):
+            self.assertEqual(args, paused + ['-S', '-qmp', 'stdio'])
+            self.assertNotIn('"cont"', kwargs['input'])
+            return run(args, **kwargs)
+
+        with patch('tcg_inventory.subprocess.run', side_effect=probe) as observed:
+            tcg_inventory.check_inventory(argv, IMAGE, directory=self.directory)
+        observed.assert_called_once()
+        self.assertEqual(argv, command(IMAGE))  # Probe changes only its private copy.
+
+    def test_argv_drift(self):
+        argv = command(IMAGE)
+        # Refuse substitutions (including the kernel), omissions, and extras
+        # before even the paused probe can start a changed command.
+        with patch('tcg_inventory.subprocess.run') as run:
+            for i, arg in enumerate(argv):
+                altered = argv.copy()
+                altered[i] = arg + '.changed'
+                with self.subTest(index=i), self.assertRaisesRegex(ValueError, 'TCG argv'):
+                    tcg_inventory.check_inventory(altered, IMAGE)
+            for altered in [argv[1:], argv[:-2], argv + ['-smp', '1'], argv + ['-qmp', 'stdio']]:
+                with self.subTest(argv=altered), self.assertRaisesRegex(ValueError, 'TCG argv'):
+                    tcg_inventory.check_inventory(altered, IMAGE)
+            run.assert_not_called()
 
     def test_live_mutants(self):
-        two = command(IMAGE)
+        base = tcg_inventory.check_argv(command(IMAGE), IMAGE)
+        two = base.copy()
         two[two.index('-smp') + 1] = '2'
-        dma = command(IMAGE)
+        ram = base.copy()
+        ram[ram.index('-m') + 1] = '64M'
+        dma = base.copy()
         dma[dma.index('-global') + 1] = 'fw_cfg_io.dma_enabled=on'
         # No host networking or disk: unattached NIC and a null backend.
         for reason, argv in [
-            ('CPU count', two), ('firmware DMA', dma),
-            ('network interface', command(IMAGE) + ['-device', 'virtio-net-device']),
-            ('block device', command(IMAGE) + ['-drive', 'if=none,id=d,file=null-co://,format=raw',
-                                               '-device', 'virtio-blk-device,drive=d']),
-            ('device tree', command(IMAGE) + ['-device', 'virtio-balloon-device']),
+            ('CPU count', two), ('memory size', ram), ('firmware DMA', dma),
+            ('network interface', base + ['-device', 'virtio-net-device']),
+            ('block device', base + ['-drive', 'if=none,id=d,file=null-co://,format=raw',
+                                     '-device', 'virtio-blk-device,drive=d']),
+            ('device tree', base + ['-device', 'virtio-balloon-device']),
         ]:
-            with self.subTest(reason=reason), self.assertRaisesRegex(AssertionError, reason):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 self.check_inventory(argv)
 
 
