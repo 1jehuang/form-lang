@@ -127,7 +127,9 @@ private theorem extend {qs vs} (win : Window w ps rs t) (tail : Window t qs vs u
   | nil => exact tail
   | cons out ack _ ih => exact .cons out ack (ih tail)
 
-private theorem released (win : Window w ps rs t) (a : Nat) (vs : List (Nat × Response)) :
+/-- The received bytes of any acknowledged prefix, and the reply boundary
+for any continuation at the remaining credit. -/
+theorem released (win : Window w ps rs t) (a : Nat) (vs : List (Nat × Response)) :
     received (traffic a ps rs) = peer a ps ∧
     replies a (rs ++ vs) = sent (traffic a ps rs) ++ replies (a-ps.length) vs := by
   induction win generalizing a with
