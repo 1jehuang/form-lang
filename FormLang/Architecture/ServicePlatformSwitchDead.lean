@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServicePlatformFirstResume
+import FormLang.Architecture.BootRestore
 
 namespace FormLang.Architecture.ServicePlatformSwitchDead
 open Backend.X64Trap Sys.X86Trap
