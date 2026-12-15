@@ -261,6 +261,7 @@ private structure Restored (t : Tenant) (x y z : XSt) : Prop where
   ok : z.r 0 = y.r 8
   value : z.r 2 = y.r 9
   outside : ∀ p, Outside t p → z.m.mem p = x.m.mem p
+  slots : ∀ k (hk : k < saved.length), z.m.mem (stackPA t (top - 8*(k+1))) = x.r saved[k]
 
 private theorem pop {t : Tenant} {x u y : XSt} (stack : StackHit t x.m) (sp : x.r RSP = top)
     (p : Pushed t x u) (ctxBody : fixed y = fixed u) (bodySp : y.r RSP = u.r RSP) : Restored t x y (execL suffix y) := by
@@ -276,7 +277,7 @@ private theorem pop {t : Tenant} {x u y : XSt} (stack : StackHit t x.m) (sp : x.
     rw [frame_bytes,vs]; unfold top; omega)
   rw [suffix,execL_append,epi]
   change Restored t x y (execL (saved.reverse.map .pop) v)
-  refine ⟨st.trans ctx,?_,?_,other 0 (by decide) (by decide),other 2 (by decide) (by decide),?_⟩
+  refine ⟨st.trans ctx,?_,?_,other 0 (by decide) (by decide),other 2 (by decide) (by decide),?_,?_⟩
   · rw [rsp,vs,sp]; rfl
   · intro r hr
     obtain ⟨k,hk,rfl⟩ := List.getElem_of_mem (List.mem_reverse.mpr hr)
@@ -290,6 +291,10 @@ private theorem pop {t : Tenant} {x u y : XSt} (stack : StackHit t x.m) (sp : x.
     rw [mem]
     change y.m.mem i = _
     rw [memory,p.outside i hi]
+  · intro k hk
+    rw [mem]
+    change y.m.mem _ = _
+    rw [memory,p.slots k hk]
 
 private theorem returned {s v : XSt} {n : Nat} (run : XSteps program 0 s exitPC v n)
     (restored : ∀ r ∈ saved, v.r r = s.r r) (sp : v.r RSP = s.r RSP)
@@ -341,13 +346,28 @@ private theorem finish {b t q x u y z n} (e : Entry b t q x) (p : Low.Post b t q
     change (UInt64.ofNat (x.r RSP)).toNat % 16 = 8
     rw [e.rsp]; decide
 
-/-- Full sequential wrapper, counting instructions up to but excluding RET. -/
-theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
-    ∃ z n, XSteps program 0 x exitPC z n ∧ Post b t q x z n := by
+private theorem executeWithSlots {b t q x} (h : Input b t q) (e : Entry b t q x) :
+    ∃ z n, XSteps program 0 x exitPC z n ∧ Post b t q x z n ∧
+      ∀ k (hk : k < saved.length), z.m.mem (stackPA t (top - 8*(k+1))) = x.r saved[k] := by
   have p := push e.stack e.rsp
   obtain ⟨y,n,path,post⟩ := Low.execute h (p.ready h e)
   have run := wrap path
-  exact ⟨_,_,run,finish e post (pop e.stack e.rsp p post.context post.stack) run⟩
+  have r := pop e.stack e.rsp p post.context post.stack
+  exact ⟨_,_,run,finish e post r run,r.slots⟩
+
+/-- Full sequential wrapper, counting instructions up to but excluding RET. -/
+theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
+    ∃ z n, XSteps program 0 x exitPC z n ∧ Post b t q x z n := by
+  obtain ⟨z,n,run,post,_⟩ := executeWithSlots h e
+  exact ⟨z,n,run,post⟩
+
+/-- POP restores the registers without clearing their saved words at RET. -/
+theorem slots {b t q x z n} (h : Input b t q) (e : Entry b t q x)
+    (path : XSteps program 0 x exitPC z n) (k : Nat) (hk : k < saved.length) :
+    z.m.mem (stackPA t (top - 8*(k+1))) = x.r saved[k] := by
+  obtain ⟨_,_,run,_,words⟩ := executeWithSlots h e
+  obtain ⟨rfl,rfl⟩ := ret_det terminal path run
+  exact words k hk
 
 /-- The paired payload follows three header words. Count the prologue,
 body and epilogue up to, but not including, the terminal RET. -/
