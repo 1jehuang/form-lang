@@ -20,7 +20,7 @@ open Sys.KServiceWindow (Packet)
 open ServicePilotWireWindow (Bytes Dialog loop traffic)
 open ServicePilotWirePoll (Status ByteOp pump ops hello console)
 open ServicePilotSession (Session parsed plan exchange)
-open ServicePilotWireStop (Cut Refused stop)
+open ServicePilotWireStop (Cut stop)
 open ServicePilotMailExamples (serial)
 open ServicePilotMailStop (events)
 open ServicePilotBootWindow (Prefix inputsOf offered port)
@@ -47,7 +47,7 @@ variable {ram : BootByteWalk.Bytes} {x w mid y : XSt} {f : Schedule} {s : Status
   {moved rest : List ByteOp} {bad : ByteOp}
 
 private theorem locate (p : parsed ps bs d) (eq : plan d = moved ++ bad :: rest) :
-    ∃ c, Refused 6 serial (rxBytes moved) c ∧ c.paid <+: ps ∧
+    ∃ c, stop 6 serial (rxBytes moved) = some c ∧ c.paid <+: ps ∧
       ServicePilotCutRx.Location serial ps moved bad c := by
   obtain ⟨_,ex⟩ := ServicePilotBootWindow.exchange p.1
   rw [plan,p.2.2.2] at eq
@@ -55,12 +55,38 @@ private theorem locate (p : parsed ps bs d) (eq : plan d = moved ++ bad :: rest)
     (by rw [p.1]; exact Nat.le_refl _) (by rw [p.1]; exact Nat.le_refl _)
     (by decide) (by rw [p.1]; decide) eq
   rw [p.1] at h
-  exact ⟨cut,h,hp,loc⟩
+  exact ⟨cut,ServicePilotStopConverse.recover h (Nat.le_refl _) (Nat.le_refl _) (by decide),hp,loc⟩
+
+private theorem cut_account {xs : Bytes} (cut : stop 6 serial xs = some c) :
+    ServicePilotMailStop.Result 6 serial c :=
+  ServicePilotMailStop.realizes (ServicePilotWireStop.sound cut (Nat.le_refl _)
+    (Nat.le_refl _) (by decide)).2 (Nat.le_refl _) (Nat.le_refl _) (by decide)
+
+private theorem read_cap (p : parsed ps bs d) (s : Status) :
+    (exchange s d).next ≤ 1649000000 := by
+  obtain ⟨_,ex⟩ := ServicePilotBootWindow.exchange p.1
+  have size : (plan d).length ≤ 1649 := by
+    rw [plan,ServicePilotWirePoll.length,p.2.2.2]
+    have bound := ex.bound
+    rw [← ServicePilotWireWindow.volume_eq ex.window 6] at bound
+    exact bound
+  have cap : (exchange s d).next ≤ 0 + (plan d).length * 1000000 :=
+    (ServicePilotWirePoll.account s 1000000 0 (plan d)).limit
+  omega
+
+/-- Recover the paid prefix and read cap from the wire alone, before any boot. -/
+theorem interrupted_cut {ps : List Packet} {bs : Bytes} {d : Dialog} {s : Status}
+    (p : parsed ps bs d) (failure : (exchange s d).success = false) :
+    ∃ c, stop 6 serial (rxBytes (exchange s d).moved) = some c ∧
+      ServicePilotMailStop.Result 6 serial c ∧ c.paid <+: ps ∧
+      (exchange s d).next ≤ 1649000000 := by
+  obtain ⟨bad,rest,_,eq,_⟩ := ServicePilotWirePoll.pump_failure failure
+  obtain ⟨cut,h,hp,_⟩ := locate p eq
+  exact ⟨cut,h,cut_account h,hp,read_cap p s⟩
 
 theorem Interrupted.account (h : Interrupted ram x f s bs ps d c w mid y k l o) :
     ServicePilotMailStop.Result 6 serial c :=
-  ServicePilotMailStop.realizes (ServicePilotWireStop.sound h.cut (Nat.le_refl _)
-    (Nat.le_refl _) (by decide)).2 (Nat.le_refl _) (Nat.le_refl _) (by decide)
+  cut_account h.cut
 
 /-- The prefix is replayable up to the same status index. Its next byte
 fails, either on the first line error or after a full budget of misses
@@ -73,8 +99,7 @@ theorem Interrupted.first (h : Interrupted ram x f s bs ps d c w mid y k l o) :
       c.paid <+: ps ∧ ServicePilotCutRx.Location serial ps r.moved bad c ∧
       ServicePilotCutTx.Balance serial c r.moved bad ∧ ServicePilotCutInput.Remainder bs d r.moved bad rest := by
   obtain ⟨bad,tail,j,eq,pre,fail⟩ := ServicePilotWirePoll.pump_failure h.failure
-  obtain ⟨cut,ref,hp,loc⟩ := locate h.wire eq
-  have parsedCut := ServicePilotStopConverse.recover ref (Nat.le_refl _) (Nat.le_refl _) (by decide)
+  obtain ⟨cut,parsedCut,hp,loc⟩ := locate h.wire eq
   obtain rfl := Option.some.inj (parsedCut.symm.trans h.cut)
   exact ⟨bad,tail,j,eq,pre,fail,hp,loc,
     ServicePilotCutTx.balance loc h.account (Nat.le_refl _) (Nat.le_refl _) (by decide),
@@ -82,14 +107,7 @@ theorem Interrupted.first (h : Interrupted ram x f s bs ps d c w mid y k l o) :
 
 theorem Interrupted.bounded (h : Interrupted ram x f s bs ps d c w mid y k l o) :
     (exchange s d).next ≤ 1649000000 ∧ (exchange s d).next + o.reads ≤ 1664000000 := by
-  obtain ⟨_,ex⟩ := ServicePilotBootWindow.exchange h.wire.1
-  have size : (plan d).length ≤ 1649 := by
-    rw [plan,ServicePilotWirePoll.length,h.wire.2.2.2]
-    have bound := ex.bound
-    rw [← ServicePilotWireWindow.volume_eq ex.window 6] at bound
-    exact bound
-  have cap : (exchange s d).next ≤ 0 + (plan d).length * 1000000 :=
-    (ServicePilotWirePoll.account s 1000000 0 (plan d)).limit
+  have cap := read_cap h.wire s
   have diag := h.tail.bounded
   omega
 
@@ -148,11 +166,9 @@ theorem Interrupted.at_call {as rest : List Request} {q : Request}
 theorem finish (ram : BootByteWalk.Bytes) (x : XSt) (f : Schedule) (p : parsed ps bs d)
     (failure : (exchange s d).success = false) :
     ∃ c w mid y k l o, Interrupted ram x f s bs ps d c w mid y k l o := by
-  obtain ⟨bad,rest,_,eq,_⟩ := ServicePilotWirePoll.pump_failure failure
-  obtain ⟨cut,ref,_⟩ := locate p eq
+  obtain ⟨cut,h,_⟩ := interrupted_cut p failure
   obtain ⟨w,mid,y,k,l,machine⟩ := ServicePilotBootWindow.prefix_run ram x f (events serial cut)
-  exact ⟨cut,w,mid,y,k,l,_,p,failure,
-    ServicePilotStopConverse.recover ref (Nat.le_refl _) (Nat.le_refl _) (by decide),
+  exact ⟨cut,w,mid,y,k,l,_,p,failure,h,
     machine,ServicePilotFailureTail.finish y s _⟩
 
 /-- No fairness or per-byte success hypothesis. A successful transfer can
@@ -171,6 +187,7 @@ theorem classify (ram : BootByteWalk.Bytes) (x : XSt) (f : Schedule) (s : Status
     obtain ⟨c,w,mid,y,k,l,o,r⟩ := finish ram x f (ps := ps) ⟨six,ok,src,log⟩ h
     exact .inr ⟨_,_,_,_,_,_,_,_,r,r.tail.status⟩
 
+#print axioms interrupted_cut
 #print axioms Interrupted.first
 #print axioms Interrupted.bounded
 #print axioms Interrupted.attempts
