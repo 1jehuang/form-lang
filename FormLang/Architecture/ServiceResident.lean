@@ -50,31 +50,41 @@ structure Execution (ram : BootByteWalk.Bytes) (x : XSt) (f : Inputs)
   maximum : Scheduler.cost (rs.flatMap Round.calls) ≤ 886*bs.length
   service : k ≤ 100*(es.map Entry.charge).sum + 4217*counter y
 
+/-- Collect the interface and resource guarantees without choosing a
+particular scheduler history or replaying the incoming machine. -/
+theorem assemble (armed : Startup.Armed ram x) (wire : Session input output h bs es u)
+    (tr : Rounds (rec 15) (bs.map Batch.mask) rs (rec u.cursor))
+    (run : Drained ram f h h.start (start x h) bs rs es u y k) :
+    Execution ram x f input output h bs es u rs y k := by
+  have predictor : Stream.predict? h.bytes (bs.map Batch.bytes) [0,0] = some ⟨input,output,es,u⟩ :=
+    Stream.predict?_iff.mpr ⟨h,bs,rfl,rfl,rfl,wire⟩
+  have a := Sys.KReady.Progress.session_matches wire tr
+  obtain ⟨price,limit⟩ := Scheduler.costs wire tr
+  have number := wire.numbers.1
+  rw [number] at price
+  have valid : Header.Valid h := by cases wire with | run v _ => exact v
+  obtain ⟨live,table,zero⟩ := Controller.boot valid armed
+  have count := run.measure.count
+  rw [zero,Nat.zero_add] at count
+  refine ⟨armed,wire,predictor,Traffic.ordered wire,live,table,tr,a,run,count,
+    run.live.seq.trans number,by rw [a.calls,number],price,limit,?_⟩
+  rw [count]; exact run.measure.ticks
+
 /-- No hardware execution or successful scheduler outcome is required as
 an input. Even the final miss at every NEXT is constructed. -/
 theorem execute (wire : Session input output h bs es u) (ram : BootByteWalk.Bytes)
     (initial : XSt) (p : Plan) (f : Inputs) :
     ∃ x rs y k, Startup.Run ram initial p x ∧ Execution ram x f input output h bs es u rs y k := by
   obtain ⟨x,boot⟩ := Startup.boot ram initial p
-  have predictor : Stream.predict? h.bytes (bs.map Batch.bytes) [0,0] = some ⟨input,output,es,u⟩ :=
-    Stream.predict?_iff.mpr ⟨h,bs,rfl,rfl,rfl,wire⟩
   obtain ⟨_,cur,legal⟩ := Sys.KReady.Progress.session_order wire
   obtain ⟨rs,tr,_⟩ := Sys.KReady.Progress.rounds_exist (show 15 < 16 by decide) legal
   rw [← cur] at tr
-  have a := Sys.KReady.Progress.session_matches wire tr
-  obtain ⟨price,limit⟩ := Scheduler.costs wire tr
-  have number := wire.numbers.1
-  rw [number] at price
-  have facts := And.intro wire (Traffic.ordered wire)
+  have pack (y : XSt) (k : Nat) := assemble (f := f) (y := y) (k := k) boot.armed wire tr
   cases wire with
   | run valid d =>
     obtain ⟨live,table,zero⟩ := Controller.boot valid boot.armed
     obtain ⟨y,k,run⟩ := Controller.loop d (by change 15 < 16; decide) live table (by rw [zero]; exact Nat.zero_le _) tr f
-    have count := run.measure.count
-    rw [zero,Nat.zero_add] at count
-    refine ⟨x,rs,y,k,boot,boot.armed,facts.1,predictor,facts.2,live,table,tr,a,run,count,
-      run.live.seq.trans number,by rw [a.calls,number],price,limit,?_⟩
-    rw [count]; exact run.measure.ticks
+    exact ⟨x,rs,y,k,boot,pack y k run⟩
 
 theorem realize (ram : BootByteWalk.Bytes) (initial : XSt) (p : Plan) (f : Inputs) :
     oracle input = some output ↔
