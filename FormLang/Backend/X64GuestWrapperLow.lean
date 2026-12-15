@@ -260,6 +260,8 @@ private structure Restored (t : Tenant) (x y z : XSt) : Prop where
   regs : ∀ r ∈ saved, z.r r = x.r r
   ok : z.r 0 = y.r 8
   value : z.r 2 = y.r 9
+  keep8 : z.r 8 = y.r 8
+  keep9 : z.r 9 = y.r 9
   outside : ∀ p, Outside t p → z.m.mem p = x.m.mem p
   slots : ∀ k (hk : k < saved.length), z.m.mem (stackPA t (top - 8*(k+1))) = x.r saved[k]
 
@@ -277,7 +279,8 @@ private theorem pop {t : Tenant} {x u y : XSt} (stack : StackHit t x.m) (sp : x.
     rw [frame_bytes,vs]; unfold top; omega)
   rw [suffix,execL_append,epi]
   change Restored t x y (execL (saved.reverse.map .pop) v)
-  refine ⟨st.trans ctx,?_,?_,other 0 (by decide) (by decide),other 2 (by decide) (by decide),?_,?_⟩
+  refine ⟨st.trans ctx,?_,?_,other 0 (by decide) (by decide),other 2 (by decide) (by decide),
+    other 8 (by decide) (by decide),other 9 (by decide) (by decide),?_,?_⟩
   · rw [rsp,vs,sp]; rfl
   · intro r hr
     obtain ⟨k,hk,rfl⟩ := List.getElem_of_mem (List.mem_reverse.mpr hr)
@@ -348,12 +351,13 @@ private theorem finish {b t q x u y z n} (e : Entry b t q x) (p : Low.Post b t q
 
 private theorem executeWithSlots {b t q x} (h : Input b t q) (e : Entry b t q x) :
     ∃ z n, XSteps program 0 x exitPC z n ∧ Post b t q x z n ∧
+      z.r 8 = z.r 0 ∧ z.r 9 = z.r 2 ∧
       ∀ k (hk : k < saved.length), z.m.mem (stackPA t (top - 8*(k+1))) = x.r saved[k] := by
   have p := push e.stack e.rsp
   obtain ⟨y,n,path,post⟩ := Low.execute h (p.ready h e)
   have run := wrap path
   have r := pop e.stack e.rsp p post.context post.stack
-  exact ⟨_,_,run,finish e post r run,r.slots⟩
+  exact ⟨_,_,run,finish e post r run,r.keep8.trans r.ok.symm,r.keep9.trans r.value.symm,r.slots⟩
 
 /-- Full sequential wrapper, counting instructions up to but excluding RET. -/
 theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
@@ -365,9 +369,23 @@ theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
 theorem slots {b t q x z n} (h : Input b t q) (e : Entry b t q x)
     (path : XSteps program 0 x exitPC z n) (k : Nat) (hk : k < saved.length) :
     z.m.mem (stackPA t (top - 8*(k+1))) = x.r saved[k] := by
-  obtain ⟨_,_,run,_,words⟩ := executeWithSlots h e
+  obtain ⟨_,_,run,_,_,_,words⟩ := executeWithSlots h e
   obtain ⟨rfl,rfl⟩ := ret_det terminal path run
   exact words k hk
+
+/-- At RET, the saved registers and both result sources still fit in a word. -/
+theorem survivor {b t q x z n} (h : Input b t q) (e : Entry b t q x)
+    (path : XSteps program 0 x exitPC z n) : ∀ r ∈ [5,8,9,12], z.r r < 2^64 := by
+  obtain ⟨_,_,run,post,h8,h9,_⟩ := executeWithSlots h e
+  obtain ⟨rfl,rfl⟩ := ret_det terminal path run
+  have canon := post.canonical
+  intro r hr
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+  rcases hr with rfl | rfl | rfl | rfl
+  · rw [post.restored 5 (by decide)]; exact e.fit 5
+  · rw [h8]; omega
+  · rw [h9]; omega
+  · rw [post.restored 12 (by decide)]; exact e.fit 12
 
 /-- The paired payload follows three header words. Count the prologue,
 body and epilogue up to, but not including, the terminal RET. -/
