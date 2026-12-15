@@ -1,0 +1,79 @@
+import ElfRv
+
+# A nonzero upper field forces the word above every seven-bit opcode.
+# Keep doubling symbolic even for fixed instructions with a high bit set.
+def elfExecPush : (Count -> Count) -> Count -> Count -> Count :=
+  fun (d : Count -> Count) (b : Count) (x : Count) => addN b (d x)
+def ElfExecHigh : (Count -> Count) -> RvBits -> Prop := fun (d : Count -> Count) (s : RvBits) =>
+  Both (IsCount (rvUnsigned d s)) (EqN (rvUnsigned d s) zeroN -> EqN (s addN zeroN) zeroN)
+theorem elf_exec_high : forall (d : Count -> Count), RvDouble d -> forall (n : Count) (s : RvBits),
+    RvWidth n s -> ElfExecHigh d s
+  by term fun (d : Count -> Count) (hd : RvDouble d) (n : Count) (s : RvBits) (h : RvWidth n s) =>
+    h (fun (k : Count) => ElfExecHigh d)
+      (both_intro (IsCount zeroN) (EqN zeroN zeroN -> EqN zeroN zeroN) is_zero (fun (e : EqN zeroN zeroN) => e))
+      (fun (k : Count) (t : RvBits) (b : Count) (hb : RvBit b) (ih : ElfExecHigh d t) =>
+        ih (ElfExecHigh d (rvLow b t)) (fun (ht : IsCount (rvUnsigned d t))
+          (z : EqN (rvUnsigned d t) zeroN -> EqN (t addN zeroN) zeroN) =>
+          (fun (x : Count) (hx : IsCount x) (f : EqN x zeroN -> EqN (t addN zeroN) zeroN) =>
+            hd x (fun (y : Count) => Both (IsCount (addN b y))
+              (EqN (addN b y) zeroN -> EqN (addN b (t addN zeroN)) zeroN))
+              (both_intro (IsCount (addN b (addN x x)))
+                (EqN (addN b (addN x x)) zeroN -> EqN (addN b (t addN zeroN)) zeroN)
+                (is_add b (addN x x) (rv_bit_count b hb) (is_add x x hx hx))
+                (fun (e : EqN (addN b (addN x x)) zeroN) =>
+                  nat_add_eq_zero b (addN x x) (rv_bit_count b hb) (is_add x x hx hx) e
+                    (EqN (addN b (t addN zeroN)) zeroN) (fun (a : EqN b zeroN) (c : EqN (addN x x) zeroN) =>
+                      nat_symm b zeroN a (fun (u : Count) => EqN (addN u (t addN zeroN)) zeroN)
+                        (nat_symm (t addN zeroN) zeroN (f (both_left (EqN x zeroN) (EqN x zeroN)
+                          (nat_add_eq_zero x x hx hx c))) (fun (v : Count) => EqN (addN zeroN v) zeroN)
+                          (nat_refl zeroN)))))) (rvUnsigned d t) ht z))
+
+def ElfExecLower : (Count -> Count) -> Count -> RvBits -> Prop :=
+  fun (d : Count -> Count) (x : Count) (s : RvBits) =>
+    Both (IsCount (rvRadix elfTwice s)) (LeN (rvRadix elfTwice s) (s (elfExecPush d) x))
+theorem elf_exec_lower : forall (d : Count -> Count), RvDouble d -> forall (x : Count), LeN rvI x ->
+    forall (n : Count) (s : RvBits), RvWidth n s -> ElfExecLower d x s
+  by term fun (d : Count -> Count) (hd : RvDouble d) (x : Count) (pos : LeN rvI x)
+    (n : Count) (s : RvBits) (h : RvWidth n s) => h (fun (k : Count) => ElfExecLower d x)
+      (both_intro (IsCount rvI) (LeN rvI x) ex1_ok pos)
+      (fun (k : Count) (t : RvBits) (b : Count) (hb : RvBit b) (ih : ElfExecLower d x t) =>
+        ih (ElfExecLower d x (rvLow b t))
+          (fun (hr : IsCount (rvRadix elfTwice t)) (l : LeN (rvRadix elfTwice t) (t (elfExecPush d) x)) =>
+            (fun (r : Count) (v : Count) (a : IsCount r) (e : LeN r v) =>
+              both_intro (IsCount (addN r r)) (LeN (addN r r) (addN b (d v))) (is_add r r a a)
+                (hd v (fun (u : Count) => LeN (addN r r) (addN b u))
+                  (nat_zero_add (addN r r) (is_add r r a a) (fun (u : Count) => LeN u (addN b (addN v v)))
+                    (nat_add_le_add zeroN (addN r r) b (addN v v) is_zero (nat_zero_le b (rv_bit_count b hb))
+                      (nat_add_le_add r r v v a e e))))) (rvRadix elfTwice t) (t (elfExecPush d) x) hr l))
+
+theorem elf_exec_hex : forall (a : Count) (b : Count), IsCount a -> IsCount b -> IsCount (elfHex a b)
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) =>
+    is_add b (hMul a h16) hb (hIsMul a h16 ha hIs16)
+theorem elf_exec_small : LtN ex73 ex80
+  by term nat_le_add_right (succN ex73) exC (is_succ ex73 (elf_exec_hex ex7 ex3 ex7_ok ex3_ok)) exC_ok
+
+def ElfExecFields : (Count -> Count) -> RvBits -> RvBits -> Prop :=
+  fun (d : Count -> Count) (hi : RvBits) (lo : RvBits) =>
+    EqN (rvUnsigned d (rvJoin hi lo)) ex73 -> Both (EqN (hi addN zeroN) zeroN) (EqN (rvUnsigned elfTwice lo) ex73)
+theorem elf_exec_fields : forall (d : Count -> Count), RvDouble d -> forall (hi : RvBits) (lo : RvBits),
+    RvWidth rv25 hi -> RvWidth rv7 lo -> ElfExecFields d hi lo
+  by term fun (d : Count -> Count) (hd : RvDouble d) (hi : RvBits) (lo : RvBits)
+    (a : RvWidth rv25 hi) (b : RvWidth rv7 lo) (e : EqN (rvUnsigned d (rvJoin hi lo)) ex73) =>
+    (fun (Z : Prop) (k : EqN (hi addN zeroN) zeroN -> EqN (rvUnsigned elfTwice lo) ex73 -> Z) =>
+      elf_exec_high d hd rv25 hi a Z (fun (hn : IsCount (rvUnsigned d hi))
+        (sum : EqN (rvUnsigned d hi) zeroN -> EqN (hi addN zeroN) zeroN) =>
+        (fun (x : Count) (hx : IsCount x) (zero : EqN x zeroN -> EqN (hi addN zeroN) zeroN)
+          (hit : EqN (lo (elfExecPush d) x) ex73) =>
+          count_ind (fun (u : Count) => EqN x u -> Z)
+            (fun (z : EqN x zeroN) => k (zero z) (elf_raw_double d hd rv7 lo b (fun (v : Count) => EqN v ex73)
+              (z (fun (v : Count) => EqN (lo (elfExecPush d) v) ex73) hit)))
+            (fun (u : Count) (hu : IsCount u) (ih : EqN x u -> Z) (eq : EqN x (succN u)) =>
+              elf_exec_lower d hd x (nat_symm x (succN u) eq (LeN rvI) (nat_succ_le_succ zeroN u (nat_zero_le u hu)))
+                rv7 lo b Z (fun (hr : IsCount (rvRadix elfTwice lo)) (l : LeN (rvRadix elfTwice lo) (lo (elfExecPush d) x)) =>
+                  rv_bound rv7 lo b elfTwice rv_double Z
+                    (fun (pow : RvPow rv7 (rvRadix elfTwice lo)) (v : HByte (rvRadix elfTwice lo) (rvUnsigned elfTwice lo)) =>
+                      nat_not_lt_of_ge ex80 ex73 (hStep128 zeroN is_zero)
+                        (elf_power_unique rv7 (rvRadix elfTwice lo) ex80 ex7_ok pow
+                          (both_left (RvPow rv7 ex80) (forall (q : Count), RvPow rv7 q -> EqN ex80 q) (pow_result rv7 ex7_ok))
+                          (fun (q : Count) => LeN q ex73) (hit (LeN (rvRadix elfTwice lo)) l)) elf_exec_small Z)))
+            x hx (nat_refl x)) (rvUnsigned d hi) hn sum e))
