@@ -29,7 +29,7 @@ def decode : List Nat → Option (Op × Nat)
   | _ => none
 
 def fetch (m : Bytes) (pc : Nat) :=
-  if 0x100223 ≤ pc ∧ pc < 0x100310 then
+  if 0x100295 ≤ pc ∧ pc < 0x100310 then
     decode (((ServiceLoader.block m 0x100223 237).drop (pc-0x100223)).map UInt8.toNat)
   else if 0x10050b ≤ pc ∧ pc < 0x100521 then
     decode (((ServiceLoader.block m 0x10050b 22).drop (pc-0x10050b)).map UInt8.toNat)
