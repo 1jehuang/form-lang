@@ -10,8 +10,10 @@ private def push (m : Bytes) (sp : Nat) : List Nat → Bytes
   | v :: vs => push (put m (sp-8) v) (sp-8) vs
 
 /-- Save the linked register sequence below the seven interrupt and stub words. -/
-def save (m : Bytes) (r : Nat → Nat) : Bytes :=
-  push m 0x10cfc8 (BootInterrupt.regs.map fun i => r i)
+def saveAt (i : Bool) (m : Bytes) (r : Nat → Nat) : Bytes :=
+  push m (BootInterrupt.frame i + 120) (BootInterrupt.regs.map r)
+
+def save (m : Bytes) (r : Nat → Nat) : Bytes := saveAt false m r
 
 private theorem push_off (m : Bytes) (sp : Nat) (vs : List Nat) (a : Nat)
     (room : 8*vs.length ≤ sp) (sep : a < sp-8*vs.length ∨ sp ≤ a) :
@@ -43,15 +45,26 @@ private theorem push_word (m : Bytes) (sp : Nat) (vs : List Nat) (room : 8*vs.le
       rw [show sp-8*(k.succ+1) = sp-8-8*(k+1) by omega]
       exact ih _ _ (by omega) k (by omega)
 
+private theorem save_size : 8 * BootInterrupt.regs.length = 120 := by decide
+
+theorem off_at (i : Bool) (m : Bytes) (r : Nat → Nat) (a : Nat)
+    (sep : a < BootInterrupt.frame i ∨ BootInterrupt.frame i + 120 ≤ a) :
+    saveAt i m r a = m a := by
+  apply push_off
+  · rw [List.length_map, save_size]; omega
+  · rw [List.length_map, save_size, Nat.add_sub_cancel]; exact sep
+
+theorem pushed_at (i : Bool) (m : Bytes) (r : Nat → Nat) (k : Nat) (hk : k < BootInterrupt.regs.length) :
+    word (saveAt i m r) (BootInterrupt.frame i + 120 - 8*(k+1)) = (r BootInterrupt.regs[k]) % 2^64 := by
+  rw [saveAt, push_word _ _ _ (by rw [List.length_map, save_size]; omega) k
+    (by rw [List.length_map]; exact hk), List.getElem_map]
+
 theorem off (m : Bytes) (r : Nat → Nat) (a : Nat) (sep : a < 0x10cf50 ∨ 0x10cfc8 ≤ a) :
     save m r a = m a := by
-  apply push_off
-  · rw [List.length_map]; decide
-  · rw [List.length_map]; exact sep
+  exact off_at false m r a sep
 
 theorem pushed (m : Bytes) (r : Nat → Nat) (k : Nat) (hk : k < BootInterrupt.regs.length) :
     word (save m r) (0x10cfc8-8*(k+1)) = (r BootInterrupt.regs[k]) % 2^64 := by
-  rw [save, push_word _ _ _ (by rw [List.length_map]; decide) k (by rw [List.length_map]; exact hk),
-    List.getElem_map]
+  exact pushed_at false m r k hk
 
 end FormLang.Architecture.ServicePlatformYieldSave
