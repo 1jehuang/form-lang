@@ -17,7 +17,7 @@ private def inputs (es : List Event) := (es.filter fun e => match e with
   | .rd _ => true
   | .wr _ _ => false).length
 
-private def Counted (s : S) := inputs s.log = s.reads
+def Counted (s : S) := inputs s.log = s.reads
 
 private theorem serial {a : S} (h : Counted a) (lsr op k) :
     Counted (BootSerialReturn.exec lsr op k a) ∧
@@ -29,7 +29,7 @@ private theorem serial {a : S} (h : Counted a) (lsr op k) :
     simp [Counted, inputs, BootSerialReturn.exec] at h ⊢
     exact h
 
-private theorem row {lsr c a b n} (run : BootSerialReturn.Run lsr c a b n) :
+theorem row {lsr c a b n} (run : BootSerialReturn.Run lsr c a b n) :
     Counted a → Counted b := by
   induction run with
   | refl => exact id
@@ -65,17 +65,16 @@ private theorem uart (es : List Event)
 variable {ram x scratch gf retire B lsr k j s last t r}
   {p : ServiceRun.Pair Backend.X64ShippedAccept.staged B lsr}
 
-theorem shape (h : Complete ram x scratch gf retire p k j s last t r) {u : S}
+theorem countedStart {r : ServicePlatformFinalRun.End} (left : Counted r.first)
+    (right : Counted r.second) : Counted (ServicePlatformDoneLive.start r) := by
+  change inputs (r.first.log ++ r.second.log) = r.first.reads + r.second.reads
+  rw [← show inputs r.first.log = _ from left, ← show inputs r.second.log = _ from right]
+  simp [inputs]
+
+theorem shapeOfCounted (init : Counted (ServicePlatformDoneLive.start r)) {u : S}
     (d : ServicePlatformDone.Report p j r u) :
     ∃ v : S, Uart v ∧ u.log = v.log ++ [.wr 0xf4 16] ∧ writes v.log = wire ∧
       polls v.log = j ∧ v.log.length = j + 119 := by
-  have init : Counted (ServicePlatformDoneLive.start r) := by
-    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,a,_,_,_,b,_⟩ := h.chain
-    have left := row a.report.run rfl
-    have right := row b.report.run rfl
-    change inputs (r.first.log ++ r.second.log) = r.first.reads + r.second.reads
-    rw [← show inputs r.first.log = _ from left, ← show inputs r.second.log = _ from right]
-    simp [inputs]
   let n := ServicePlatformDone.fuel p j
   have pos : 0 < n := Nat.lt_of_lt_of_le (by decide : 0 < 218) d.bounds.1
   obtain ⟨v,pre,post⟩ := ServicePlatformDoneCuts.split d.trace (n-1) (Nat.sub_le n 1)
@@ -105,12 +104,21 @@ theorem shape (h : Complete ram x scratch gf retire p k j s last t r) {u : S}
   rw [len,rd,show writes v.log = wire from wr]
   exact congrArg (j + ·) (Backend.X64.Receipt.wire_length _ _)
 
+theorem shape (h : Complete ram x scratch gf retire p k j s last t r) {u : S}
+    (d : ServicePlatformDone.Report p j r u) :
+    ∃ v : S, Uart v ∧ u.log = v.log ++ [.wr 0xf4 16] ∧ writes v.log = wire ∧
+      polls v.log = j ∧ v.log.length = j + 119 := by
+  apply shapeOfCounted _ d
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,a,_,_,_,b,_⟩ := h.chain
+  exact countedStart (row a.report.run rfl) (row b.report.run rfl)
+
 theorem total (h : Complete ram x scratch gf retire p k j s last t r) {u : S}
     (d : ServicePlatformDone.Report p j r u) : polls u.log = j ∧ u.log.length = j + 120 := by
   obtain ⟨v,_,log,_,rd,len⟩ := shape h d
   rw [log,polls_append,rd,List.length_append,len]
   exact ⟨rfl,rfl⟩
 
+#print axioms shapeOfCounted
 #print axioms polls_append
 #print axioms shape
 #print axioms total
