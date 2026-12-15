@@ -53,4 +53,6 @@ theorem unique {nonce : Nat} {es : List Entry} {wire : Bytes}
       obtain ⟨rfl, eq⟩ := ih tail (List.append_cancel_left echo')
       exact ⟨rfl, eq⟩
 
+#print axioms split
+#print axioms unique
 end FormLang.Architecture.ServiceResident.Abort

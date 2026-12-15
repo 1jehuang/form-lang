@@ -34,4 +34,6 @@ theorem zero {h s b} (ok : Sys.KResident.Batch.Valid h s b) : seed h.enabled b.m
     simp [lo, on]
   · simp [Nat.testBit_and, bit]
 
+#print axioms siteMask
+#print axioms zero
 end FormLang.Architecture.ServiceResident.Abort
