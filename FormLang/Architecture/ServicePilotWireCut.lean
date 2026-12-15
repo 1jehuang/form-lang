@@ -205,6 +205,29 @@ theorem Stopped.no_unread (h : Stopped n w bs c log unread)
   generalize c.reason = r at ending timeout
   cases ending <;> first | rfl | simp at timeout
 
+/-- Compute unread bytes from the peer input alone. A framing overflow
+consumes the header, not its declared body. A wrong echo consumes exactly
+one byte after the final complete frame. -/
+def leftover (credit : Nat) (bs : Bytes) (c : Cut) : Bytes :=
+  let tail := bs.drop (peer credit c.released).length
+  match c.reason with
+  | .short | .missing _ => []
+  | .oversized => tail.drop 2
+  | .wrong p _ => (tail.drop (framed p).length).drop 1
+
+theorem Stopped.leftover_eq (h : Stopped n w bs c log unread) :
+    leftover w.aSlots.toNat bs c = unread := by
+  obtain ⟨rs,t,last,win,eq,ending⟩ := h.shape
+  have front := (released win w.aSlots.toNat []).1
+  rw [leftover,h.input,eq,show ∀ a b, received (a ++ b) = received a ++ received b from
+    fun a b => by simp only [received,List.flatMap_append],front,List.append_assoc,List.drop_left]
+  generalize c.reason = why at ending ⊢
+  cases ending with
+  | short | oversized | missing => rfl
+  | @wrong p r ticket e =>
+    change (((framed p ++ [e]) ++ unread).drop (framed p).length).drop 1 = unread
+    rw [List.append_assoc,List.drop_left]; rfl
+
 /-- A short request may lack just the final byte of a 270-byte frame. -/
 private theorem short_bound (cut : receive bs = none) : bs.length ≤ 269 := by
   match bs with
@@ -306,6 +329,7 @@ theorem Stopped.tight (h : Stopped n w bs c log unread) :
 #print axioms exists_stopped
 #print axioms Stopped.unique
 #print axioms Stopped.no_unread
+#print axioms Stopped.leftover_eq
 #print axioms Stopped.sharp
 #print axioms Stopped.attempts
 #print axioms Stopped.bound
