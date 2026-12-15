@@ -1,0 +1,191 @@
+import Claims
+import Order
+
+# BoundLedger.lean, with rule identities A and admission predicates rather
+# than diagnostic names. For a fixed program q, each member r of rs must
+# admit q. The five structural rules need no induction or equality test.
+def Allowed : forall (A : Type) (P : Type2), (A -> P -> Prop) -> Ledger A -> P -> Prop :=
+  fun (A : Type) (P : Type2) (admits : A -> P -> Prop) (rs : Ledger A) (q : P) =>
+    LedgerHolds A (fun (r : A) => admits r q) rs
+
+# P can be Prog O S. For a fixed interpreter and specification, take meets q
+# to be correctness of run q and charge q to be cost S C (run q). S and C
+# are the small state and cost carriers of Step. The budget may depend on
+# the starting state but never on the competitor.
+def RuleLowerBound : forall (P : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> (P -> S -> C) -> (P -> Prop) -> (S -> C) -> Prop :=
+  fun (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (charge : P -> S -> C)
+    (meets : P -> Prop) (lb : S -> C) =>
+    forall (q : P), meets q -> forall (s : S), le (lb s) (charge q s)
+def Bound : forall (A : Type) (P : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> (P -> S -> C) -> (P -> Prop) -> (A -> P -> Prop) -> Ledger A -> (S -> C) -> Prop :=
+  fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (charge : P -> S -> C)
+    (meets : P -> Prop) (admits : A -> P -> Prop) (rs : Ledger A) (lb : S -> C) =>
+    forall (q : P), meets q -> Allowed A P admits rs q -> forall (s : S), le (lb s) (charge q s)
+
+# Keep the same ledger of identities in Claim. Its statement projection
+# supplies the obligation for each rule, now quantified over all correct q.
+def RuleObligation : forall (A : Type) (P : Type2), (P -> Prop) -> (A -> P -> Prop) -> A -> Prop :=
+  fun (A : Type) (P : Type2) (meets : P -> Prop) (admits : A -> P -> Prop) (r : A) =>
+    forall (q : P), meets q -> admits r q
+
+# To replace rs by ts, derive the old admissions from the new ones for
+# the same correct rival. Dropping the head keeps all tail occurrences.
+theorem bound_relax : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop)
+    (rs : Ledger A) (ts : Ledger A) (lb : S -> C), Bound A P S C le charge meets admits rs lb ->
+    (forall (q : P), meets q -> Allowed A P admits ts q -> Allowed A P admits rs q) ->
+    Bound A P S C le charge meets admits ts lb
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop)
+    (rs : Ledger A) (ts : Ledger A) (lb : S -> C) (h : Bound A P S C le charge meets admits rs lb)
+    (justify : forall (q : P), meets q -> Allowed A P admits ts q -> Allowed A P admits rs q)
+    (q : P) (ok : meets q) (allowed : Allowed A P admits ts q) => h q ok (justify q ok allowed)
+
+theorem bound_drop : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop)
+    (r : A) (rs : Ledger A) (lb : S -> C), Bound A P S C le charge meets admits (ledgerCons A r rs) lb ->
+    (forall (q : P), meets q -> Allowed A P admits rs q -> admits r q) ->
+    Bound A P S C le charge meets admits rs lb
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop)
+    (r : A) (rs : Ledger A) (lb : S -> C) (h : Bound A P S C le charge meets admits (ledgerCons A r rs) lb)
+    (derive : forall (q : P), meets q -> Allowed A P admits rs q -> admits r q) =>
+    bound_relax A P S C le charge meets admits (ledgerCons A r rs) rs lb h
+      (fun (q : P) (ok : meets q) (rest : Allowed A P admits rs q) =>
+        ledger_holds_cons A (fun (a : A) => admits a q) r rs (derive q ok rest) rest)
+
+theorem bound_close : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop) (lb : S -> C),
+    Bound A P S C le charge meets admits (ledgerNil A) lb -> RuleLowerBound P S C le charge meets lb
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop) (lb : S -> C)
+    (h : Bound A P S C le charge meets admits (ledgerNil A) lb) (q : P) (ok : meets q) =>
+    h q ok (ledger_holds_nil A (fun (a : A) => admits a q))
+
+theorem bound_claim : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop) (rs : Ledger A) (lb : S -> C),
+    Bound A P S C le charge meets admits rs lb ->
+    Claim A (RuleObligation A P meets admits) rs (RuleLowerBound P S C le charge meets lb)
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop) (rs : Ledger A) (lb : S -> C)
+    (h : Bound A P S C le charge meets admits rs lb)
+    (holds : LedgerHolds A (RuleObligation A P meets admits) rs) (q : P) (ok : meets q) =>
+    h q ok (fun (r : A) (mem : LedgerMem A r rs) => holds r mem q ok)
+
+# The Church existential chooses one correct rs-admitted program p for q,
+# with a cost comparison at every start state, not a different p per state.
+def RuleSimulation : forall (A : Type) (P : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> (P -> S -> C) -> (P -> Prop) -> (A -> P -> Prop) -> Ledger A -> Ledger A -> Prop :=
+  fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop) (rs : Ledger A) (ts : Ledger A) =>
+    forall (q : P), meets q -> Allowed A P admits ts q -> forall (Z : Prop),
+      (forall (p : P), meets p -> Allowed A P admits rs p ->
+        (forall (s : S), le (charge p s) (charge q s)) -> Z) -> Z
+
+theorem bound_simulate : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop)
+    (rs : Ledger A) (ts : Ledger A) (lb : S -> C), TransLE C le ->
+    Bound A P S C le charge meets admits rs lb -> RuleSimulation A P S C le charge meets admits rs ts ->
+    Bound A P S C le charge meets admits ts lb
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop)
+    (rs : Ledger A) (ts : Ledger A) (lb : S -> C) (tr : TransLE C le)
+    (h : Bound A P S C le charge meets admits rs lb) (sim : RuleSimulation A P S C le charge meets admits rs ts)
+    (q : P) (ok : meets q) (allowed : Allowed A P admits ts q) =>
+    sim q ok allowed (forall (s : S), le (lb s) (charge q s))
+      (fun (p : P) (good : meets p) (admitted : Allowed A P admits rs p)
+        (noMore : forall (s : S), le (charge p s) (charge q s)) (s : S) =>
+        tr (lb s) (charge p s) (charge q s) (h p good admitted s) (noMore s))
+
+# For an abstract order, cheap refutes the floor at one state. With ObsLE,
+# one strictly cheaper resource suffices by nat_not_lt_of_ge on its count.
+# This negative conclusion needs neither finiteness nor decidability.
+theorem bound_not_allowed : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop) (rs : Ledger A) (lb : S -> C),
+    Bound A P S C le charge meets admits rs lb -> forall (p : P), meets p -> forall (s : S),
+    (le (lb s) (charge p s) -> VoidP) -> Allowed A P admits rs p -> VoidP
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop) (rs : Ledger A) (lb : S -> C)
+    (h : Bound A P S C le charge meets admits rs lb) (p : P) (ok : meets p) (s : S)
+    (cheap : le (lb s) (charge p s) -> VoidP) (allowed : Allowed A P admits rs p) =>
+    cheap (h p ok allowed s)
+
+# Search a generated ledger. At each entry visit either supplies its proof
+# to the continuation or returns the result Z early. On exhaustion finish
+# receives proofs for every member. No parametricity of Church folds is used.
+theorem ledger_search : forall (A : Type) (stmt : A -> Prop) (rs : Ledger A) (Z : Prop),
+    IsLedger A rs -> (forall (a : A), LedgerMem A a rs -> (stmt a -> Z) -> Z) ->
+    (LedgerHolds A stmt rs -> Z) -> Z
+  by term fun (A : Type) (stmt : A -> Prop) (rs : Ledger A) (Z : Prop) (gen : IsLedger A rs) =>
+    gen (fun (xs : Ledger A) => (forall (a : A), LedgerMem A a xs -> (stmt a -> Z) -> Z) ->
+        (LedgerHolds A stmt xs -> Z) -> Z)
+      (fun (visit : forall (a : A), LedgerMem A a (ledgerNil A) -> (stmt a -> Z) -> Z)
+        (finish : LedgerHolds A stmt (ledgerNil A) -> Z) => finish (ledger_holds_nil A stmt))
+      (fun (x : A) (xs : Ledger A)
+        (ih : (forall (a : A), LedgerMem A a xs -> (stmt a -> Z) -> Z) -> (LedgerHolds A stmt xs -> Z) -> Z)
+        (visit : forall (a : A), LedgerMem A a (ledgerCons A x xs) -> (stmt a -> Z) -> Z)
+        (finish : LedgerHolds A stmt (ledgerCons A x xs) -> Z) =>
+        visit x (ledger_mem_head A x xs) (fun (hx : stmt x) =>
+          ih (fun (a : A) (m : LedgerMem A a xs) => visit a (ledger_mem_tail A a x xs m))
+            (fun (rest : LedgerHolds A stmt xs) => finish (ledger_holds_cons A stmt x xs hx rest))))
+
+# Return an actual failing member, not just a negated universal. Only
+# admissions for this particular p and entries of rs need to be decided.
+theorem bound_escape : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop) (rs : Ledger A) (lb : S -> C),
+    Bound A P S C le charge meets admits rs lb -> forall (p : P), meets p -> forall (s : S),
+    (le (lb s) (charge p s) -> VoidP) -> IsLedger A rs ->
+    (forall (a : A), LedgerMem A a rs -> LedgerOr (admits a p) (admits a p -> VoidP)) ->
+    forall (Z : Prop), (forall (a : A), LedgerMem A a rs -> (admits a p -> VoidP) -> Z) -> Z
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop) (rs : Ledger A) (lb : S -> C)
+    (h : Bound A P S C le charge meets admits rs lb) (p : P) (ok : meets p) (s : S)
+    (cheap : le (lb s) (charge p s) -> VoidP) (gen : IsLedger A rs)
+    (decide : forall (a : A), LedgerMem A a rs -> LedgerOr (admits a p) (admits a p -> VoidP))
+    (Z : Prop) (k : forall (a : A), LedgerMem A a rs -> (admits a p -> VoidP) -> Z) =>
+    ledger_search A (fun (a : A) => admits a p) rs Z gen
+      (fun (a : A) (m : LedgerMem A a rs) (next : admits a p -> Z) => decide a m Z next (k a m))
+      (fun (allowed : Allowed A P admits rs p) =>
+        bound_not_allowed A P S C le charge meets admits rs lb h p ok s cheap allowed Z)
+
+# A correct competitor violates the floor while satisfying every rule
+# distinct from a. The existential binds the program and its start state.
+def RuleEssential : forall (A : Type) (P : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> (P -> S -> C) -> (P -> Prop) -> (A -> P -> Prop) -> Ledger A -> (S -> C) -> A -> Prop :=
+  fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop) (rs : Ledger A) (lb : S -> C) (a : A) =>
+    forall (Z : Prop), (forall (p : P), meets p ->
+      (forall (b : A), LedgerMem A b rs -> (Eq A b a -> VoidP) -> admits b p) ->
+      forall (s : S), (le (lb s) (charge p s) -> VoidP) -> Z) -> Z
+
+def LedgerSubset : forall (A : Type), Ledger A -> Ledger A -> Prop :=
+  fun (A : Type) (xs : Ledger A) (ys : Ledger A) => forall (a : A), LedgerMem A a xs -> LedgerMem A a ys
+
+# Inclusion-minimality, not minimum cardinality. Search only ts for a.
+# Decide identity only between listed rules. The witness admits each unequal b.
+theorem bound_minimal : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop)
+    (rs : Ledger A) (ts : Ledger A) (lb : S -> C), IsLedger A ts ->
+    (forall (a : A), LedgerMem A a rs -> forall (b : A), LedgerMem A b ts ->
+      LedgerOr (Eq A b a) (Eq A b a -> VoidP)) ->
+    LedgerHolds A (RuleEssential A P S C le charge meets admits rs lb) rs -> LedgerSubset A ts rs ->
+    Bound A P S C le charge meets admits ts lb -> LedgerSubset A rs ts
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (charge : P -> S -> C) (meets : P -> Prop) (admits : A -> P -> Prop)
+    (rs : Ledger A) (ts : Ledger A) (lb : S -> C) (gen : IsLedger A ts)
+    (decide : forall (a : A), LedgerMem A a rs -> forall (b : A), LedgerMem A b ts ->
+      LedgerOr (Eq A b a) (Eq A b a -> VoidP))
+    (witness : LedgerHolds A (RuleEssential A P S C le charge meets admits rs lb) rs)
+    (sub : LedgerSubset A ts rs) (valid : Bound A P S C le charge meets admits ts lb)
+    (a : A) (ha : LedgerMem A a rs) =>
+    witness a ha (LedgerMem A a ts) (fun (p : P) (ok : meets p)
+      (other : forall (b : A), LedgerMem A b rs -> (Eq A b a -> VoidP) -> admits b p)
+      (s : S) (cheap : le (lb s) (charge p s) -> VoidP) =>
+      ledger_search A (fun (b : A) => admits b p) ts (LedgerMem A a ts) gen
+        (fun (b : A) (hb : LedgerMem A b ts) (next : admits b p -> LedgerMem A a ts) =>
+          decide a ha b hb (LedgerMem A a ts)
+            (fun (e : Eq A b a) => e (fun (r : A) => LedgerMem A r ts) hb)
+            (fun (ne : Eq A b a -> VoidP) => next (other b (sub b hb) ne)))
+        (fun (allowed : Allowed A P admits ts p) =>
+          bound_not_allowed A P S C le charge meets admits ts lb valid p ok s cheap allowed (LedgerMem A a ts)))
