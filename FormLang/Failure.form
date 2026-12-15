@@ -1,0 +1,107 @@
+import Cost
+
+# Failure.lean: State and error can contain unbounded Count values. A graph
+# has two observations: success at t, or failure with e. Each carries the
+# entire Cost R. No assumption of determinism is needed for restriction.
+def OutF : Type2 -> Type2 -> Type2 := fun (S : Type2) (E : Type2) =>
+  (S -> Prop) -> (E -> Prop) -> Prop
+def okF : forall (S : Type2) (E : Type2), S -> OutF S E :=
+  fun (S : Type2) (E : Type2) (t : S) (ok : S -> Prop) (err : E -> Prop) => ok t
+def errF : forall (S : Type2) (E : Type2), E -> OutF S E :=
+  fun (S : Type2) (E : Type2) (e : E) (ok : S -> Prop) (err : E -> Prop) => err e
+def StepF : Type2 -> Type2 -> Type -> Type2 := fun (S : Type2) (E : Type2) (R : Type) =>
+  S -> OutF S E -> Cost R -> Prop
+def skipF : forall (S : Type2) (E : Type2) (R : Type), StepF S E R :=
+  fun (S : Type2) (E : Type2) (R : Type) (s : S) (r : OutF S E) (c : Cost R) =>
+    r (fun (t : S) => Both (forall (P : S -> Prop), P s -> P t) (EqCost R (zeroCost R) c))
+      (fun (e : E) => VoidP)
+
+# The stopped arm retains the *first* charge and never runs the suffix.
+# Only successful prefixes pass a state and add the second charge.
+def seqF : forall (S : Type2) (E : Type2) (R : Type), StepF S E R -> StepF S E R -> StepF S E R :=
+  fun (S : Type2) (E : Type2) (R : Type) (f : StepF S E R) (g : StepF S E R)
+    (s : S) (r : OutF S E) (c : Cost R) => forall (Z : Prop),
+    (r (fun (t : S) => VoidP) (fun (e : E) => f s (errF S E e) c) -> Z) ->
+    (forall (u : S) (a : Cost R) (b : Cost R), f s (okF S E u) a -> g u r b ->
+      EqCost R (addCost R a b) c -> Z) -> Z
+def iteF : forall (S : Type2) (E : Type2) (R : Type), (S -> Bool) -> StepF S E R -> StepF S E R -> StepF S E R :=
+  fun (S : Type2) (E : Type2) (R : Type) (test : S -> Bool) (f : StepF S E R) (g : StepF S E R)
+    (s : S) (r : OutF S E) (c : Cost R) => test s Prop (f s r c) (g s r c)
+
+# Count and Core.Prog eliminate into Type1, not the universe of StepF.
+# Give the graph of the fold: zero is skip, successor prefixes one f.
+def iterF : forall (S : Type2) (E : Type2) (R : Type), StepF S E R -> Count -> StepF S E R -> Prop :=
+  fun (S : Type2) (E : Type2) (R : Type) (f : StepF S E R) (n : Count) (g : StepF S E R) =>
+    forall (P : Count -> StepF S E R -> Prop), P zeroN (skipF S E R) ->
+      (forall (m : Count) (h : StepF S E R), P m h -> P (succN m) (seqF S E R f h)) -> P n g
+
+# O names operations. T is Core's test input, read from full state S by see.
+# This is the same op/skip/seq/ite/rep syntax as in Core.Built.
+def FoldF : Type -> Type -> Type2 -> Type2 -> Type -> Type2 :=
+  fun (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type) => Prog O T -> StepF S E R -> Prop
+def FSeqCase : forall (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type), FoldF O T S E R -> Prop :=
+  fun (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type) (P : FoldF O T S E R) =>
+    forall (p : Prog O T) (q : Prog O T) (f : StepF S E R) (g : StepF S E R),
+      P p f -> P q g -> P (seq O T p q) (seqF S E R f g)
+def FIteCase : forall (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type),
+    (S -> T) -> FoldF O T S E R -> Prop :=
+  fun (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type) (see : S -> T) (P : FoldF O T S E R) =>
+    forall (test : T -> Bool) (p : Prog O T) (q : Prog O T) (f : StepF S E R) (g : StepF S E R),
+      (forall (t : T), IsBool (test t)) -> P p f -> P q g ->
+      P (ite O T test p q) (iteF S E R (fun (s : S) => test (see s)) f g)
+def FRepCase : forall (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type), FoldF O T S E R -> Prop :=
+  fun (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type) (P : FoldF O T S E R) =>
+    forall (p : Prog O T) (f : StepF S E R) (n : Count) (g : StepF S E R),
+      P p f -> IsCount n -> iterF S E R f n g -> P (rep O T n p) g
+def execF : forall (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type),
+    (S -> T) -> (O -> StepF S E R) -> FoldF O T S E R :=
+  fun (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type) (see : S -> T) (ops : O -> StepF S E R)
+    (p : Prog O T) (f : StepF S E R) => forall (P : FoldF O T S E R),
+    (forall (o : O), P (op O T o) (ops o)) -> P (skip O T) (skipF S E R) ->
+    FSeqCase O T S E R P -> FIteCase O T S E R see P -> FRepCase O T S E R P -> P p f
+
+def OnlyAllowed : forall (S : Type2) (E : Type2) (R : Type), (E -> Prop) -> StepF S E R -> Prop :=
+  fun (S : Type2) (E : Type2) (R : Type) (allowed : E -> Prop) (f : StepF S E R) =>
+    forall (s : S) (e : E) (c : Cost R), f s (errF S E e) c -> allowed e
+theorem skipF_allowed : forall (S : Type2) (E : Type2) (R : Type) (allowed : E -> Prop),
+    OnlyAllowed S E R allowed (skipF S E R)
+  by term fun (S : Type2) (E : Type2) (R : Type) (allowed : E -> Prop)
+    (s : S) (e : E) (c : Cost R) (h : VoidP) => h (allowed e)
+theorem seqF_allowed : forall (S : Type2) (E : Type2) (R : Type) (allowed : E -> Prop)
+    (f : StepF S E R) (g : StepF S E R), OnlyAllowed S E R allowed f -> OnlyAllowed S E R allowed g ->
+    OnlyAllowed S E R allowed (seqF S E R f g)
+  by term fun (S : Type2) (E : Type2) (R : Type) (allowed : E -> Prop) (f : StepF S E R) (g : StepF S E R)
+    (hf : OnlyAllowed S E R allowed f) (hg : OnlyAllowed S E R allowed g)
+    (s : S) (e : E) (c : Cost R) (h : seqF S E R f g s (errF S E e) c) =>
+    h (allowed e) (hf s e c) (fun (u : S) (a : Cost R) (b : Cost R) (x : f s (okF S E u) a)
+      (y : g u (errF S E e) b) (add : EqCost R (addCost R a b) c) => hg u e b y)
+theorem iterF_allowed : forall (S : Type2) (E : Type2) (R : Type) (allowed : E -> Prop)
+    (f : StepF S E R), OnlyAllowed S E R allowed f -> forall (n : Count) (g : StepF S E R),
+    iterF S E R f n g -> OnlyAllowed S E R allowed g
+  by term fun (S : Type2) (E : Type2) (R : Type) (allowed : E -> Prop) (f : StepF S E R)
+    (hf : OnlyAllowed S E R allowed f) (n : Count) (g : StepF S E R) (h : iterF S E R f n g) =>
+    h (fun (m : Count) => OnlyAllowed S E R allowed) (skipF_allowed S E R allowed)
+      (fun (m : Count) (u : StepF S E R) => seqF_allowed S E R allowed f u hf)
+theorem exec_allowed : forall (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type)
+    (see : S -> T) (ops : O -> StepF S E R) (allowed : E -> Prop),
+    (forall (o : O), OnlyAllowed S E R allowed (ops o)) -> forall (p : Prog O T) (f : StepF S E R),
+    execF O T S E R see ops p f -> OnlyAllowed S E R allowed f
+  by term fun (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type) (see : S -> T) (ops : O -> StepF S E R)
+    (allowed : E -> Prop) (safe : forall (o : O), OnlyAllowed S E R allowed (ops o))
+    (p : Prog O T) (f : StepF S E R) (h : execF O T S E R see ops p f) =>
+    h (fun (q : Prog O T) => OnlyAllowed S E R allowed) safe (skipF_allowed S E R allowed)
+      (fun (q : Prog O T) (r : Prog O T) => seqF_allowed S E R allowed)
+      (fun (test : T -> Bool) (q : Prog O T) (r : Prog O T) (u : StepF S E R) (v : StepF S E R)
+        (ht : forall (t : T), IsBool (test t)) (hu : OnlyAllowed S E R allowed u) (hv : OnlyAllowed S E R allowed v)
+        (s : S) (e : E) (c : Cost R) => ht (see s)
+          (fun (b : Bool) => b Prop (u s (errF S E e) c) (v s (errF S E e) c) -> allowed e)
+          (hu s e c) (hv s e c))
+      (fun (q : Prog O T) (u : StepF S E R) (n : Count) (g : StepF S E R)
+        (hu : OnlyAllowed S E R allowed u) (hn : IsCount n) => iterF_allowed S E R allowed u hu n g)
+theorem exec_never_fails : forall (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type)
+    (see : S -> T) (ops : O -> StepF S E R),
+    (forall (o : O), OnlyAllowed S E R (fun (e : E) => VoidP) (ops o)) ->
+    forall (p : Prog O T) (f : StepF S E R), execF O T S E R see ops p f ->
+    forall (s : S) (e : E) (c : Cost R), f s (errF S E e) c -> VoidP
+  by term fun (O : Type) (T : Type) (S : Type2) (E : Type2) (R : Type) (see : S -> T)
+    (ops : O -> StepF S E R) => exec_allowed O T S E R see ops (fun (e : E) => VoidP)
