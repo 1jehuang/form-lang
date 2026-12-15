@@ -34,4 +34,19 @@ theorem rebase (m : BootByteWalk.Bytes) (mem memNew : Nat → Nat) :
   exact resume_mem (BootExitContext.user staged false)
     (observed m {w' with mem := mem}) (reload service z').m.mem memNew
 
+/-- Observing the TSS and replacing frame memory preserve every resumed register of B. -/
+theorem second_project (m : BootByteWalk.Bytes) (mem : Nat → Nat) :
+    p.d.guest.x = Guest.Shim.resume (BootSecondEntry.user staged p.a.out.m.mem)
+      (observed m {t with mem := mem}) :=
+  l.2.2.2.1.2.2.2.2.2.2.2.2.2.2.2.2
+
+/-- Changing the user memory changes only the second guest's memory. -/
+theorem second_rebase (m : BootByteWalk.Bytes) (mem memNew : Nat → Nat) :
+    Guest.Shim.resume (BootSecondEntry.user staged memNew) (observed m {t with mem := mem}) =
+      {p.d.guest.x with m := {p.d.guest.x.m with mem := memNew}} := by
+  refine Eq.trans ?_ (congrArg (fun a : XSt => {a with m := {a.m with mem := memNew}})
+    (second_project l m mem).symm)
+  exact resume_mem (BootExitContext.user staged true)
+    (observed m {t with mem := mem}) p.a.out.m.mem memNew
+
 end FormLang.Architecture.ServicePlatformRejoinGuest
