@@ -1,0 +1,144 @@
+import Core
+import Order
+
+# Count, zeroN, succN and IsCount are the loop numerals of Core. Count lives
+# above Type, so spell out Leibniz equality at its own universe. In particular
+# no function extensionality or induction over arbitrary folds is assumed.
+def EqN : Count -> Count -> Prop :=
+  fun (a : Count) (b : Count) => forall (P : Count -> Prop), P a -> P b
+theorem nat_refl : forall (a : Count), EqN a a
+  by term fun (a : Count) (P : Count -> Prop) (pa : P a) => pa
+theorem nat_symm : forall (a : Count) (b : Count), EqN a b -> EqN b a
+  by term fun (a : Count) (b : Count) (e : EqN a b) => e (fun (n : Count) => EqN n a) (nat_refl a)
+theorem nat_trans : forall (a : Count) (b : Count) (c : Count), EqN a b -> EqN b c -> EqN a c
+  by term fun (a : Count) (b : Count) (c : Count) (e : EqN a b) (d : EqN b c) => d (EqN a) e
+theorem nat_congr : forall (f : Count -> Count) (a : Count) (b : Count), EqN a b -> EqN (f a) (f b)
+  by term fun (f : Count -> Count) (a : Count) (b : Count) (e : EqN a b) =>
+    e (fun (n : Count) => EqN (f a) (f n)) (nat_refl (f a))
+
+# Strengthen the predicate before using the ordinary elimination principle.
+theorem count_ind : forall (P : Count -> Prop), P zeroN ->
+    (forall (m : Count), IsCount m -> P m -> P (succN m)) -> forall (n : Count), IsCount n -> P n
+  by term fun (P : Count -> Prop) (z : P zeroN)
+    (s : forall (m : Count), IsCount m -> P m -> P (succN m)) (n : Count) (hn : IsCount n) =>
+    both_right (IsCount n) (P n)
+      (hn (fun (m : Count) => Both (IsCount m) (P m))
+        (both_intro (IsCount zeroN) (P zeroN) is_zero z)
+        (fun (m : Count) (ih : Both (IsCount m) (P m)) =>
+          ih (Both (IsCount (succN m)) (P (succN m))) (fun (hm : IsCount m) (p : P m) =>
+            both_intro (IsCount (succN m)) (P (succN m)) (is_succ m hm) (s m hm p))))
+
+# Iterate a pair of consecutive values, initialized to (z,z), and return
+# its first component. The pair uses just a binary selector in universe X.
+def predN : Count -> Count := fun (n : Count) (X : Type1) (f : X -> X) (z : X) =>
+  n ((X -> X -> X) -> X)
+    (fun (p : (X -> X -> X) -> X) (k : X -> X -> X) =>
+      k (p (fun (a : X) (b : X) => b)) (f (p (fun (a : X) (b : X) => b))))
+    (fun (k : X -> X -> X) => k z z) (fun (a : X) (b : X) => a)
+theorem nat_pred_zero : EqN (predN zeroN) zeroN by term nat_refl zeroN
+theorem nat_pred_succ : forall (n : Count), IsCount n -> EqN (predN (succN n)) n
+  by term fun (n : Count) (hn : IsCount n) =>
+    hn (fun (m : Count) => EqN (predN (succN m)) m) (nat_refl zeroN)
+      (fun (m : Count) => nat_congr succN (predN (succN m)) m)
+theorem nat_succ_inj : forall (a : Count) (b : Count), IsCount a -> IsCount b ->
+    EqN (succN a) (succN b) -> EqN a b
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) (e : EqN (succN a) (succN b)) =>
+    nat_pred_succ b hb (EqN a) (e (fun (n : Count) => EqN a (predN n))
+      (nat_symm (predN (succN a)) a (nat_pred_succ a ha)))
+
+# LeN is the reflexive, successor-closed relation generated from the left
+# endpoint. The elimination principle is induction on a proof of a <= b.
+def LeN : Count -> Count -> Prop := fun (a : Count) (b : Count) =>
+  forall (P : Count -> Prop), P a -> (forall (m : Count), P m -> P (succN m)) -> P b
+def LtN : Count -> Count -> Prop := fun (a : Count) (b : Count) => LeN (succN a) b
+theorem nat_le_refl : forall (a : Count), LeN a a
+  by term fun (a : Count) (P : Count -> Prop) (pa : P a) (s : forall (m : Count), P m -> P (succN m)) => pa
+theorem nat_le_step : forall (a : Count) (b : Count), LeN a b -> LeN a (succN b)
+  by term fun (a : Count) (b : Count) (h : LeN a b) (P : Count -> Prop) (pa : P a)
+    (s : forall (m : Count), P m -> P (succN m)) => s b (h P pa s)
+theorem nat_le_trans : forall (a : Count) (b : Count) (c : Count), LeN a b -> LeN b c -> LeN a c
+  by term fun (a : Count) (b : Count) (c : Count) (h : LeN a b) (k : LeN b c) =>
+    k (LeN a) h (nat_le_step a)
+theorem nat_zero_le : forall (a : Count), IsCount a -> LeN zeroN a
+  by term fun (a : Count) (ha : IsCount a) => ha
+theorem nat_succ_le_succ : forall (a : Count) (b : Count), LeN a b -> LeN (succN a) (succN b)
+  by term fun (a : Count) (b : Count) (h : LeN a b) =>
+    h (fun (m : Count) => LeN (succN a) (succN m)) (nat_le_refl (succN a))
+      (fun (m : Count) => nat_le_step (succN a) (succN m))
+theorem nat_lt_of_le_of_lt : forall (a : Count) (b : Count) (c : Count), LeN a b -> LtN b c -> LtN a c
+  by term fun (a : Count) (b : Count) (c : Count) (h : LeN a b) =>
+    nat_le_trans (succN a) (succN b) c (nat_succ_le_succ a b h)
+
+# Count can fold to a family of propositions. Zero gives falsehood and
+# every successor gives an inhabited proposition, regardless of its input.
+def NonzeroN : Count -> Prop := fun (n : Count) =>
+  n (Type -> Prop) (fun (x : Type -> Prop) (A : Type) => VoidP -> VoidP)
+    (fun (A : Type) => VoidP) Prop
+theorem nat_not_succ_le_zero : forall (a : Count), LeN (succN a) zeroN -> VoidP
+  by term fun (a : Count) (h : LeN (succN a) zeroN) =>
+    h NonzeroN (fun (v : VoidP) => v) (fun (m : Count) (p : NonzeroN m) (v : VoidP) => v)
+theorem nat_eq_zero_of_le_zero : forall (a : Count), LeN a zeroN -> EqN a zeroN
+  by term fun (a : Count) (h : LeN a zeroN) =>
+    h (fun (m : Count) => EqN m zeroN -> EqN a zeroN) (fun (e : EqN a zeroN) => e)
+      (fun (m : Count) (ih : EqN m zeroN -> EqN a zeroN) (e : EqN (succN m) zeroN) =>
+        e NonzeroN (fun (v : VoidP) => v) (EqN a zeroN)) (nat_refl zeroN)
+
+theorem nat_pred_le : forall (a : Count), IsCount a -> LeN (predN a) a
+  by term count_ind (fun (a : Count) => LeN (predN a) a) (nat_le_refl zeroN)
+    (fun (a : Count) (ha : IsCount a) (ih : LeN (predN a) a) =>
+      nat_le_step (predN (succN a)) a
+        (nat_pred_succ a ha (LeN (predN (succN a))) (nat_le_refl (predN (succN a)))))
+
+# Predecessor is monotone on generated counts. Induct on <=, carrying
+# evidence for its moving right endpoint to use pred(succ m) = m.
+theorem nat_pred_mono : forall (a : Count) (b : Count), IsCount a -> LeN a b -> LeN (predN a) (predN b)
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (h : LeN a b) =>
+    both_right (IsCount b) (LeN (predN a) (predN b))
+      (h (fun (m : Count) => Both (IsCount m) (LeN (predN a) (predN m)))
+        (both_intro (IsCount a) (LeN (predN a) (predN a)) ha (nat_le_refl (predN a)))
+        (fun (m : Count) (ih : Both (IsCount m) (LeN (predN a) (predN m))) =>
+          ih (Both (IsCount (succN m)) (LeN (predN a) (predN (succN m))))
+            (fun (hm : IsCount m) (l : LeN (predN a) (predN m)) =>
+              both_intro (IsCount (succN m)) (LeN (predN a) (predN (succN m))) (is_succ m hm)
+                (nat_symm (predN (succN m)) m (nat_pred_succ m hm) (LeN (predN a))
+                  (nat_le_trans (predN a) (predN m) m l (nat_pred_le m hm))))))
+theorem nat_le_of_succ_le_succ : forall (a : Count) (b : Count), IsCount a -> IsCount b ->
+    LeN (succN a) (succN b) -> LeN a b
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) (h : LeN (succN a) (succN b)) =>
+    nat_pred_succ b hb (LeN a) (nat_pred_succ a ha (fun (m : Count) => LeN m (predN (succN b)))
+      (nat_pred_mono (succN a) (succN b) (is_succ a ha) h))
+theorem nat_lt_irrefl : forall (a : Count), IsCount a -> LtN a a -> VoidP
+  by term count_ind (fun (a : Count) => LtN a a -> VoidP) (nat_not_succ_le_zero zeroN)
+    (fun (a : Count) (ha : IsCount a) (ih : LtN a a -> VoidP) (h : LtN (succN a) (succN a)) =>
+      ih (nat_le_of_succ_le_succ (succN a) a (is_succ a ha) ha h))
+theorem nat_not_lt_of_ge : forall (a : Count) (b : Count), IsCount a -> LeN a b -> LtN b a -> VoidP
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (h : LeN a b) (l : LtN b a) =>
+    nat_lt_irrefl a ha (nat_lt_of_le_of_lt a b a h l)
+theorem nat_le_cases : forall (a : Count) (b : Count), LeN a b ->
+    forall (Z : Prop), (EqN a b -> Z) -> (LtN a b -> Z) -> Z
+  by term fun (a : Count) (b : Count) (h : LeN a b) =>
+    h (fun (m : Count) => forall (Z : Prop), (EqN a m -> Z) -> (LtN a m -> Z) -> Z)
+      (fun (Z : Prop) (eq : EqN a a -> Z) (lt : LtN a a -> Z) => eq (nat_refl a))
+      (fun (m : Count) (ih : forall (Z : Prop), (EqN a m -> Z) -> (LtN a m -> Z) -> Z)
+        (Z : Prop) (eq : EqN a (succN m) -> Z) (lt : LtN a (succN m) -> Z) =>
+        lt (ih (LtN a (succN m))
+          (fun (e : EqN a m) => e (fun (n : Count) => LtN a (succN n)) (nat_le_refl (succN a)))
+          (nat_le_step (succN a) m)))
+theorem nat_le_antisymm : forall (a : Count) (b : Count), IsCount a -> LeN a b -> LeN b a -> EqN a b
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (h : LeN a b) (k : LeN b a) =>
+    nat_le_cases a b h (EqN a b) (fun (e : EqN a b) => e)
+      (fun (l : LtN a b) => nat_lt_irrefl a ha (nat_le_trans (succN a) b a l k) (EqN a b))
+
+# Totality is a property of individual counts, not of resource vectors.
+def ComparableN : Count -> Count -> Prop := fun (a : Count) (b : Count) =>
+  forall (Z : Prop), (LeN a b -> Z) -> (LeN b a -> Z) -> Z
+theorem nat_le_total : forall (a : Count), IsCount a -> forall (b : Count), IsCount b -> ComparableN a b
+  by term count_ind (fun (a : Count) => forall (b : Count), IsCount b -> ComparableN a b)
+    (fun (b : Count) (hb : IsCount b) (Z : Prop) (l : LeN zeroN b -> Z) (r : LeN b zeroN -> Z) => l hb)
+    (fun (a : Count) (ha : IsCount a) (ih : forall (b : Count), IsCount b -> ComparableN a b) =>
+      count_ind (ComparableN (succN a))
+        (fun (Z : Prop) (l : LeN (succN a) zeroN -> Z) (r : LeN zeroN (succN a) -> Z) => r (is_succ a ha))
+        (fun (b : Count) (hb : IsCount b) (j : ComparableN (succN a) b) (Z : Prop)
+          (l : LeN (succN a) (succN b) -> Z) (r : LeN (succN b) (succN a) -> Z) =>
+          ih b hb Z (fun (h : LeN a b) => l (nat_succ_le_succ a b h))
+            (fun (h : LeN b a) => r (nat_succ_le_succ b a h))))
