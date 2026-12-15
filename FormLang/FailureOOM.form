@@ -1,0 +1,119 @@
+import FailureFold
+
+# Count operation sizes are supplied by a decoder, so the small Core
+# alphabet need not itself contain Count. Resource labels are immaterial:
+# the one allocation counter is observed identically at every label.
+def allocCharge : Cost Prop := fun (r : Prop) => succN zeroN
+def outOfMemory : Count := zeroN
+def Alloc : Count -> Count -> StepF Count Count Prop :=
+  fun (cap : Count) (n : Count) (used : Count) (r : OutF Count Count) (c : Cost Prop) =>
+    Both (EqCost Prop allocCharge c)
+      (r (fun (u : Count) => Both (EqN (addN used n) u) (LeN (addN used n) cap))
+         (fun (e : Count) => Both (EqN outOfMemory e) (LtN cap (addN used n))))
+
+theorem alloc_step_total : forall (cap : Count) (n : Count) (used : Count),
+    IsCount cap -> IsCount n -> IsCount used -> forall (Z : Prop),
+    (Alloc cap n used (okF Count Count (addN used n)) allocCharge -> Z) ->
+    (Alloc cap n used (errF Count Count outOfMemory) allocCharge -> Z) -> Z
+  by term fun (cap : Count) (n : Count) (used : Count) (hc : IsCount cap) (hn : IsCount n)
+    (hu : IsCount used) (Z : Prop)
+    (ok : Alloc cap n used (okF Count Count (addN used n)) allocCharge -> Z)
+    (err : Alloc cap n used (errF Count Count outOfMemory) allocCharge -> Z) =>
+    nat_le_total (addN used n) (is_add used n hu hn) cap hc Z
+      (fun (h : LeN (addN used n) cap) => ok (both_intro (EqCost Prop allocCharge allocCharge)
+        (Both (EqN (addN used n) (addN used n)) (LeN (addN used n) cap))
+        (fun (r : Prop) => nat_refl (succN zeroN))
+        (both_intro (EqN (addN used n) (addN used n)) (LeN (addN used n) cap) (nat_refl (addN used n)) h)))
+      (fun (h : LeN cap (addN used n)) => nat_le_cases cap (addN used n) h Z
+        (fun (e : EqN cap (addN used n)) => ok (both_intro (EqCost Prop allocCharge allocCharge)
+          (Both (EqN (addN used n) (addN used n)) (LeN (addN used n) cap))
+          (fun (r : Prop) => nat_refl (succN zeroN))
+          (both_intro (EqN (addN used n) (addN used n)) (LeN (addN used n) cap) (nat_refl (addN used n))
+            (e (fun (x : Count) => LeN x cap) (nat_le_refl cap)))))
+        (fun (l : LtN cap (addN used n)) => err (both_intro (EqCost Prop allocCharge allocCharge)
+          (Both (EqN outOfMemory outOfMemory) (LtN cap (addN used n)))
+          (fun (r : Prop) => nat_refl (succN zeroN))
+          (both_intro (EqN outOfMemory outOfMemory) (LtN cap (addN used n)) (nat_refl zeroN) l))))
+
+theorem alloc_within_cap : forall (cap : Count) (n : Count) (used : Count) (u : Count) (c : Cost Prop),
+    Alloc cap n used (okF Count Count u) c -> LeN u cap
+  by term fun (cap : Count) (n : Count) (used : Count) (u : Count) (c : Cost Prop)
+    (h : Alloc cap n used (okF Count Count u) c) => h (LeN u cap)
+    (fun (charge : EqCost Prop allocCharge c) (x : Both (EqN (addN used n) u) (LeN (addN used n) cap)) =>
+      x (LeN u cap) (fun (e : EqN (addN used n) u) => e (fun (v : Count) => LeN v cap)))
+
+theorem alloc_total : forall (O : Type) (T : Type) (see : Count -> T) (size : O -> Count) (cap : Count)
+    (p : Prog O T) (f : StepF Count Count Prop),
+    execF O T Count Count Prop see (fun (o : O) => Alloc cap (size o)) p f ->
+    OnlyAllowed Count Count Prop (EqN outOfMemory) f
+  by term fun (O : Type) (T : Type) (see : Count -> T) (size : O -> Count) (cap : Count) =>
+    exec_allowed O T Count Count Prop see (fun (o : O) => Alloc cap (size o)) (EqN outOfMemory)
+      (fun (o : O) (s : Count) (e : Count) (c : Cost Prop) (h : Alloc cap (size o) s (errF Count Count e) c) =>
+        h (EqN outOfMemory e) (fun (charge : EqCost Prop allocCharge c) =>
+          both_left (EqN outOfMemory e) (LtN cap (addN s (size o)))))
+
+# Successful prefixes preserve the budget, including skip and empty loops.
+def BudgetF : Count -> Count -> (OutF Count Count -> Cost Prop -> Prop) -> Prop :=
+  fun (cap : Count) (s : Count) (run : OutF Count Count -> Cost Prop -> Prop) =>
+    forall (t : Count) (c : Cost Prop), LeN s cap -> run (okF Count Count t) c -> LeN t cap
+theorem alloc_exec_budget : forall (O : Type) (T : Type) (see : Count -> T) (size : O -> Count) (cap : Count)
+    (p : Prog O T) (f : StepF Count Count Prop),
+    execF O T Count Count Prop see (fun (o : O) => Alloc cap (size o)) p f ->
+    forall (s : Count), BudgetF cap s (f s)
+  by term fun (O : Type) (T : Type) (see : Count -> T) (size : O -> Count) (cap : Count) =>
+    execF_rule O T Count Count Prop see (fun (o : O) => Alloc cap (size o)) (BudgetF cap)
+      (fun (o : O) (s : Count) (t : Count) (c : Cost Prop) (hs : LeN s cap) => alloc_within_cap cap (size o) s t c)
+      (fun (s : Count) (t : Count) (c : Cost Prop) (hs : LeN s cap)
+        (h : skipF Count Count Prop s (okF Count Count t) c) => h (LeN t cap)
+          (fun (e : EqN s t) (z : EqCost Prop (zeroCost Prop) c) => e (fun (x : Count) => LeN x cap) hs))
+      (fun (f : StepF Count Count Prop) (g : StepF Count Count Prop)
+        (hf : forall (s : Count), BudgetF cap s (f s)) (hg : forall (s : Count), BudgetF cap s (g s))
+        (s : Count) (t : Count) (c : Cost Prop) (hs : LeN s cap)
+        (h : seqF Count Count Prop f g s (okF Count Count t) c) =>
+          h (LeN t cap) (fun (v : VoidP) => v (LeN t cap))
+            (fun (u : Count) (a : Cost Prop) (b : Cost Prop) (x : f s (okF Count Count u) a)
+              (y : g u (okF Count Count t) b) (e : EqCost Prop (addCost Prop a b) c) => hg u t b (hf s u a hs x) y))
+
+# A graph restriction alone could be vacuous. Produce an actual observation.
+def Allocates : Count -> (OutF Count Count -> Cost Prop -> Prop) -> Prop :=
+  fun (s : Count) (run : OutF Count Count -> Cost Prop -> Prop) => IsCount s -> forall (Z : Prop),
+    (forall (t : Count) (c : Cost Prop), IsCount t -> run (okF Count Count t) c -> Z) ->
+    (forall (c : Cost Prop), run (errF Count Count outOfMemory) c -> Z) -> Z
+
+theorem alloc_exec_exists : forall (O : Type) (T : Type) (see : Count -> T) (size : O -> Count) (cap : Count),
+    IsCount cap -> (forall (o : O), IsCount (size o)) -> forall (p : Prog O T) (f : StepF Count Count Prop),
+    execF O T Count Count Prop see (fun (o : O) => Alloc cap (size o)) p f ->
+    forall (s : Count), Allocates s (f s)
+  by term fun (O : Type) (T : Type) (see : Count -> T) (size : O -> Count) (cap : Count)
+    (hc : IsCount cap) (sizes : forall (o : O), IsCount (size o)) =>
+    execF_rule O T Count Count Prop see (fun (o : O) => Alloc cap (size o)) Allocates
+      (fun (o : O) (s : Count) (hs : IsCount s) (Z : Prop)
+        (ok : forall (t : Count) (c : Cost Prop), IsCount t -> Alloc cap (size o) s (okF Count Count t) c -> Z)
+        (err : forall (c : Cost Prop), Alloc cap (size o) s (errF Count Count outOfMemory) c -> Z) =>
+        alloc_step_total cap (size o) s hc (sizes o) hs Z
+          (ok (addN s (size o)) allocCharge (is_add s (size o) hs (sizes o))) (err allocCharge))
+      (fun (s : Count) (hs : IsCount s) (Z : Prop)
+        (ok : forall (t : Count) (c : Cost Prop), IsCount t -> skipF Count Count Prop s (okF Count Count t) c -> Z)
+        (err : forall (c : Cost Prop), skipF Count Count Prop s (errF Count Count outOfMemory) c -> Z) =>
+        ok s (zeroCost Prop) hs (both_intro (EqN s s) (EqCost Prop (zeroCost Prop) (zeroCost Prop))
+          (nat_refl s) (fun (r : Prop) => nat_refl zeroN)))
+      (fun (f : StepF Count Count Prop) (g : StepF Count Count Prop)
+        (hf : forall (s : Count), Allocates s (f s)) (hg : forall (s : Count), Allocates s (g s))
+        (s : Count) (hs : IsCount s) (Z : Prop)
+        (ok : forall (t : Count) (c : Cost Prop), IsCount t -> seqF Count Count Prop f g s (okF Count Count t) c -> Z)
+        (err : forall (c : Cost Prop), seqF Count Count Prop f g s (errF Count Count outOfMemory) c -> Z) =>
+        hf s hs Z (fun (u : Count) (a : Cost Prop) (hu : IsCount u) (x : f s (okF Count Count u) a) =>
+          hg u hu Z (fun (t : Count) (b : Cost Prop) (ht : IsCount t) (y : g u (okF Count Count t) b) =>
+            ok t (addCost Prop a b) ht (fun (P : Prop) (stop : VoidP -> P)
+              (go : forall (v : Count) (i : Cost Prop) (j : Cost Prop), f s (okF Count Count v) i ->
+                g v (okF Count Count t) j -> EqCost Prop (addCost Prop i j) (addCost Prop a b) -> P) =>
+              go u a b x y (fun (r : Prop) => nat_refl (addN (a r) (b r)))))
+          (fun (b : Cost Prop) (y : g u (errF Count Count outOfMemory) b) =>
+            err (addCost Prop a b) (fun (P : Prop) (stop : f s (errF Count Count outOfMemory) (addCost Prop a b) -> P)
+              (go : forall (v : Count) (i : Cost Prop) (j : Cost Prop), f s (okF Count Count v) i ->
+                g v (errF Count Count outOfMemory) j -> EqCost Prop (addCost Prop i j) (addCost Prop a b) -> P) =>
+              go u a b x y (fun (r : Prop) => nat_refl (addN (a r) (b r))))))
+        (fun (a : Cost Prop) (x : f s (errF Count Count outOfMemory) a) =>
+          err a (fun (P : Prop) (stop : f s (errF Count Count outOfMemory) a -> P)
+            (go : forall (v : Count) (i : Cost Prop) (j : Cost Prop), f s (okF Count Count v) i ->
+              g v (errF Count Count outOfMemory) j -> EqCost Prop (addCost Prop i j) a -> P) => stop x)))
