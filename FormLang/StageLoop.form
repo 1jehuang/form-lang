@@ -1,0 +1,91 @@
+import StageSite
+import StageWire
+
+# Interpret the trace's abstract WP by real Eval, with fixed region,
+# actual stack pointer and the guard computed at the last iteration.
+def LoopWP : Regs -> Count -> Count -> PostS -> WP :=
+  fun (m : Regs) (b : Count) (d : Count) (Q : PostS) (w : Words) (p : Count) (r : Regs) =>
+    forall (s : MSt), Site m b d w p r s -> Rg s w19 (wordLen w) -> Runs mainLoop s Q
+def AtSite : Regs -> Count -> Count -> Words -> Count -> Regs -> PostS -> Prop :=
+  fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (R : PostS) =>
+    forall (s : MSt), Site m b d w p r s -> R s
+def afterTask : PostS -> PostS := fun (Q : PostS) => NextS (basic (subI w19 w8 w10)) (NextS mainLoop Q)
+
+theorem loop_resume : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (Q : PostS),
+    LoopWP m b d Q w p r -> AtSite m b d w p r (afterTask Q)
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (Q : PostS)
+    (k : LoopWP m b d Q w p r) (s : MSt) (h : Site m b d w p r s) =>
+    h (afterTask Q s) (fun (hd : IsCount d) (bd : LeN b d) (fk : Fenced m b d) (fw : Flat w)
+      (pb : LeN (pc p) b) (sp : Rg s w8 (ahead d w)) (op : Rg s w9 (pc p)) (sb : Rg s w10 d)
+      (cm : Carries m (mem s)) (stk : At (mem s) d w) (lo : Below r (pc p) (mem s)) =>
+      cut_do_sub (count_cut d hd) s w19 w8 w10 (ahead d w) d (wordLen w) (NextS mainLoop Q)
+        sp sb hd (flat_length w fw) (nat_refl (ahead d w))
+        (fun (t : MSt) (v : Rg t w19 (wordLen w)) (f : Spare w19 s t) (g : RM s t) =>
+          k t (site_reg m b d w p r s t w19 h rd19_8 rd19_9 rd19_10 f g) v))
+
+# Remove the last triple only. Old stack cells are allowed to stay in
+# memory and will be overwritten if a later task reuses their addresses.
+
+def Rule_pop_eval : Prop := forall (p : Count) (kind : Count) (a : Count) (b : Count) (s : MSt) (Q : PostS),
+    IsCount p -> At (mem s) p (triple kind a b) -> Rg s w8 (addN p w3) ->
+    (forall (t : MSt), StillR w9 s t -> StillR w10 s t -> RM s t -> Rg t w8 (pc p) ->
+      Rg t w12 kind -> Rg t w11 a -> Rg t w13 b -> Q t) -> Runs pop s Q
+theorem cut_pop_eval : CutS -> Rule_pop_eval
+  by term fun (u : CutS) => u Rule_pop_eval pop_eval
+theorem site_pop : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (s : MSt) (kind :
+  Count) (x : Count) (y : Count) (Q : PostS), Flat w -> Site m b d (frameW w kind x y) p r s -> (forall (t : MSt),
+  Site m b d w p r t -> Rg t w12 kind -> Rg t w11 x -> Rg t w13 y -> Q t) -> Runs pop s Q
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (s : MSt) (kind : Count) (x :
+    Count) (y : Count) (Q : PostS) (hw : Flat w) (h : Site m b d (frameW w kind x y) p r s) (k : forall (t : MSt),
+    Site m b d w p r t -> Rg t w12 kind -> Rg t w11 x -> Rg t w13 y -> Q t) =>
+    h (Runs pop s Q) (fun (hd : IsCount d) (bd : LeN b d) (fk : Fenced m b d) (fw : Flat (frameW w kind x y)) (pb :
+      LeN (pc p) b) (sp : Rg s w8 (ahead d (frameW w kind x y))) (op : Rg s w9 (pc p)) (sb : Rg s w10 d) (cm : Carries
+      m (mem s)) (stk : At (mem s) d (frameW w kind x y)) (lo : Below r (pc p) (mem s)) =>
+      cut_pop_eval (count_cut d hd) (ahead d w) kind x y s Q (count_ahead d w hd hw)
+        (at_right (mem s) d w (triple kind x y) stk) sp
+        (fun (t : MSt) (u : StillR w9 s t) (v : StillR w10 s t) (f : RM s t) (sp2 : Rg t w8 (ahead d w)) =>
+          k t (site_make m b d w p r t hd bd fk hw pb sp2 (u (pc p) op) (v d sb)
+            (carry_seq m (mem s) (mem t) cm f)
+            (carry_at (mem s) (mem t) d w f (at_left (mem s) d w (triple kind x y) stk))
+            (fun (i : Count) (a : Count) (l : LtN i (pc p)) (e : Reads r i a) => f i a (lo i a l e)))))
+
+theorem loop_step : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (kind : Count) (x : Count) (y : Count) (Q : PostS), Flat w ->
+    (forall (t : MSt), Site m b d w p r t -> Rg t w12 kind -> Rg t w11 x -> Rg t w13 y ->
+      Runs (ifz w12 cComp cJmp) t (afterTask Q)) -> LoopWP m b d Q (frameW w kind x y) p r
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (kind : Count) (x : Count) (y : Count) (Q : PostS) (hw : Flat w)
+    (k : forall (t : MSt), Site m b d w p r t -> Rg t w12 kind -> Rg t w11 x -> Rg t w13 y ->
+      Runs (ifz w12 cComp cJmp) t (afterTask Q)) (s : MSt) (h : Site m b d (frameW w kind x y) p r s)
+    (nz : Rg s w19 (addN (wordLen w) w3)) =>
+    run_more w19 mainBody s Q
+      (rg_nz s w19 (addN w2 (wordLen w))
+        (rg_eq s w19 (addN (wordLen w) w3) (addN w3 (wordLen w))
+          (nat_add_comm (wordLen w) w3 (flat_length w hw) sn3) nz))
+      (run_seq pop (sequence (ifz w12 cComp cJmp) (basic (subI w19 w8 w10))) s (NextS mainLoop Q)
+        (site_pop m b d w p r s kind x y
+          (NextS (sequence (ifz w12 cComp cJmp) (basic (subI w19 w8 w10))) (NextS mainLoop Q)) hw h
+          (fun (t : MSt) (g : Site m b d w p r t) (l : Rg t w12 kind) (a : Rg t w11 x) (v : Rg t w13 y) =>
+            run_seq (ifz w12 cComp cJmp) (basic (subI w19 w8 w10)) t (NextS mainLoop Q) (k t g l a v))))
+
+def CompileAt : Regs -> Count -> Count -> Words -> Count -> Regs -> Count -> Stmt -> PostS -> Prop :=
+  fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs) (a : Count) (prog : Stmt) (R : PostS) =>
+    forall (s : MSt), Site m b d w p r s -> Rg s w11 (pc a) -> Runs prog s R
+theorem loop_compile : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (Q : PostS), Flat w -> CompileAt m b d w p r a cComp (afterTask Q) -> LoopWP m b d Q (pending w a) p r
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (Q : PostS) (hw : Flat w) (f : CompileAt m b d w p r a cComp (afterTask Q)) =>
+    loop_step m b d w p r zeroN (pc a) (pc a) Q hw
+      (fun (s : MSt) (h : Site m b d w p r s) (z : Rg s w12 zeroN) (u : Rg s w11 (pc a)) (v : Rg s w13 (pc a)) =>
+        run_if_z w12 cComp cJmp s (afterTask Q) (wire_stmt_is cJmp wire_cJmp) z (f s h u))
+
+# At the last guard the stack is really empty. No extra pop or dummy
+# task, and the end state retains the entire previously committed prefix.
+theorem loop_done : forall (m : Regs) (b : Count) (d : Count) (Q : PostS) (p : Count) (r : Regs),
+    (forall (s : MSt), Below r (pc p) (mem s) -> Q s) -> LoopWP m b d Q noneW p r
+  by term fun (m : Regs) (b : Count) (d : Count) (Q : PostS) (p : Count) (r : Regs)
+    (k : forall (s : MSt), Below r (pc p) (mem s) -> Q s) (s : MSt) (h : Site m b d noneW p r s)
+    (z : Rg s w19 zeroN) => run_stop w19 mainBody s Q (wire_stmt_is mainBody wire_mainBody) z
+      (h (Q s) (fun (hd : IsCount d) (bd : LeN b d) (fk : Fenced m b d) (fw : Flat noneW)
+        (pb : LeN (pc p) b) (sp : Rg s w8 (pc d)) (op : Rg s w9 (pc p)) (sb : Rg s w10 d)
+        (cm : Carries m (mem s)) (stk : At (mem s) d noneW) => k s))
