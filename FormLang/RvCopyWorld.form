@@ -1,0 +1,161 @@
+import RvCopyUnique
+import RvRetire
+
+# Architectural safety, not timing. S includes arbitrary hidden state. A
+# silent transition preserves only the projected PC and registers. Each
+# retirement must fetch from bs, decode and obey the two local data rules.
+# Neither completion nor the number of retirements is a premise.
+def RvObserve : HBytes -> Prop := fun (bs : HBytes) =>
+  forall (S : Type2) (obs : S -> RvRegs) (idle : RvEdge S) (retire : RvEdge S),
+    RvSilent S RvRegs obs idle -> RvProjects S RvRegs obs retire (rvCopyEdge bs) ->
+    forall (x : S) (p : Count) (y : S) (n : Count), RvTraceRun S idle retire zeroN x p y n ->
+    Both (RvCopyShift (obs x) zeroN p (obs y) n)
+      (rvPayload bs p rvCopyEcallWord -> RvCopyResult (obs x) p (obs y) n)
+
+theorem rv_ecall_terminal : forall (bs : HBytes) (p : Count) (r : RvRegs),
+    rvPayload bs p rvCopyEcallWord -> RvCopyTerminal bs p r
+  by term fun (bs : HBytes) (p : Count) (r : RvRegs) (read : rvPayload bs p rvCopyEcallWord)
+    (q : Count) (t : RvRegs) (step : rvCopyEdge bs p r q t) =>
+    rv_copy_next p r q t rvEcall (rv_copy_invert bs p r q t rvCopyEcallWord read step) (fun (i : Count) => i)
+
+def RvPrefixes : HBytes -> Prop := fun (bs : HBytes) =>
+  forall (r : RvRegs) (p : Count) (t : RvRegs) (n : Count),
+    rvRuns RvRegs (rvCopyEdge bs) zeroN r p t n -> RvCopyShift r zeroN p t n
+
+theorem rv_observe : forall (bs : HBytes), RvPrefixes bs -> RvCopyUnique bs -> RvObserve bs
+  by term fun (bs : HBytes) (prefix : RvPrefixes bs) (unique : RvCopyUnique bs)
+    (S : Type2) (obs : S -> RvRegs) (idle : RvEdge S) (retire : RvEdge S)
+    (quiet : RvSilent S RvRegs obs idle) (local : RvProjects S RvRegs obs retire (rvCopyEdge bs))
+    (x : S) (p : Count) (y : S) (n : Count) (run : RvTraceRun S idle retire zeroN x p y n) =>
+    (fun (path : rvRuns RvRegs (rvCopyEdge bs) zeroN (obs x) p (obs y) n) =>
+      both_intro (RvCopyShift (obs x) zeroN p (obs y) n)
+        (rvPayload bs p rvCopyEcallWord -> RvCopyResult (obs x) p (obs y) n)
+        (prefix (obs x) p (obs y) n path)
+        (fun (read : rvPayload bs p rvCopyEcallWord) =>
+          unique (obs x) p (obs y) n path (rv_ecall_terminal bs p (obs y) read)))
+      (rv_project_trace S RvRegs obs idle retire (rvCopyEdge bs) quiet local zeroN x p y n run)
+
+# Responsiveness supplies a finite extension by one retirement where the
+# model is enabled. It says nothing about the resulting PC, data or delay.
+def RvCanRetire : forall (S : Type2), RvEdge S -> RvEdge S -> Count -> S -> Prop :=
+  fun (S : Type2) (idle : RvEdge S) (retire : RvEdge S) (p : Count) (x : S) =>
+    forall (Z : Prop), (forall (q : Count) (y : S), RvTraceRun S idle retire p x q y rvI -> Z) -> Z
+def RvResponsive : forall (S : Type2), (S -> RvRegs) -> RvEdge S -> RvEdge S -> HBytes -> Prop :=
+  fun (S : Type2) (obs : S -> RvRegs) (idle : RvEdge S) (retire : RvEdge S) (bs : HBytes) =>
+    forall (p : Count) (x : S) (q : Count) (t : RvRegs),
+      rvCopyEdge bs p (obs x) q t -> RvCanRetire S idle retire p x
+
+# No further finite extension can retire a single instruction. A temporary
+# lack of an immediate successor is not by itself a maximal execution.
+def RvMaximal : forall (S : Type2), RvEdge S -> RvEdge S -> Count -> S -> Prop :=
+  fun (S : Type2) (idle : RvEdge S) (retire : RvEdge S) (p : Count) (x : S) =>
+    RvCanRetire S idle retire p x -> VoidP
+
+def RvCompletion : HBytes -> Prop := fun (bs : HBytes) =>
+  forall (S : Type2) (obs : S -> RvRegs) (idle : RvEdge S) (retire : RvEdge S),
+    RvSilent S RvRegs obs idle -> RvProjects S RvRegs obs retire (rvCopyEdge bs) ->
+    RvResponsive S obs idle retire bs -> forall (x : S) (p : Count) (y : S) (n : Count),
+    RvTraceRun S idle retire zeroN x p y n -> RvMaximal S idle retire p y ->
+    Both (RvCopyResult (obs x) p (obs y) n) (rvPayload bs p rvCopyEcallWord)
+
+theorem rv_completion : forall (bs : HBytes), RvCopyUnique bs -> rvPayload bs rv2 rvCopyEcallWord -> RvCompletion bs
+  by term fun (bs : HBytes) (unique : RvCopyUnique bs) (last : rvPayload bs rv2 rvCopyEcallWord)
+    (S : Type2) (obs : S -> RvRegs) (idle : RvEdge S) (retire : RvEdge S)
+    (quiet : RvSilent S RvRegs obs idle) (local : RvProjects S RvRegs obs retire (rvCopyEdge bs))
+    (live : RvResponsive S obs idle retire bs) (x : S) (p : Count) (y : S) (n : Count)
+    (run : RvTraceRun S idle retire zeroN x p y n) (done : RvMaximal S idle retire p y) =>
+    (fun (out : RvCopyResult (obs x) p (obs y) n) =>
+      both_intro (RvCopyResult (obs x) p (obs y) n) (rvPayload bs p rvCopyEcallWord) out
+        (nat_symm p rv2 (both_left (EqN p rv2) (Both (RvEq2 RvRegs (obs y) (rvCopyOut (obs x))) (EqN n rv2)) out)
+          (fun (i : Count) => rvPayload bs i rvCopyEcallWord) last))
+      (unique (obs x) p (obs y) n
+        (rv_project_trace S RvRegs obs idle retire (rvCopyEdge bs) quiet local zeroN x p y n run)
+        (fun (q : Count) (u : RvRegs) (e : rvCopyEdge bs p (obs y) q u) => done (live p y q u e)))
+
+# The prefix invariant supplies the next edge without a hardware PC premise.
+theorem rv_copy_enabled : forall (r : RvRegs) (p : Count) (t : RvRegs) (n : Count),
+    RvCopyShift r zeroN p t n -> LtN n rv2 -> forall (Z : Prop),
+    (forall (q : Count) (u : RvRegs), rvCopyEdge rvCopyBytes p t q u -> Z) -> Z
+  by term fun (r : RvRegs) (p : Count) (t : RvRegs) (n : Count) (shape : RvCopyShift r zeroN p t n) =>
+    shape (fun (i : Count) (s : RvRegs) (k : Count) => LtN k rv2 -> forall (Z : Prop),
+      (forall (q : Count) (u : RvRegs), rvCopyEdge rvCopyBytes i s q u -> Z) -> Z)
+      (fun (lt : LtN zeroN rv2) (Z : Prop)
+        (j : forall (q : Count) (u : RvRegs), rvCopyEdge rvCopyBytes zeroN r q u -> Z) =>
+        j rvI (rvCopyMid r) (rv_copy_zero_step (rvPayload rvCopyBytes) r rv_copy_li_read))
+      (fun (lt : LtN rvI rv2) (Z : Prop)
+        (j : forall (q : Count) (u : RvRegs), rvCopyEdge rvCopyBytes rvI (rvCopyMid r) q u -> Z) =>
+        j rv2 (rvCopyOut r) (rv_copy_add_step (rvPayload rvCopyBytes) r rv_copy_add_read))
+      (fun (lt : LtN rv2 rv2) (Z : Prop)
+        (j : forall (q : Count) (u : RvRegs), rvCopyEdge rvCopyBytes rv2 (rvCopyOut r) q u -> Z) =>
+        nat_lt_irrefl rv2 hIs2 lt Z)
+
+theorem rv_copy_two : forall (r : RvRegs) (p : Count) (t : RvRegs),
+    RvCopyShift r zeroN p t rv2 -> EqN p rv2
+  by term fun (r : RvRegs) (p : Count) (t : RvRegs) (shape : RvCopyShift r zeroN p t rv2) =>
+    shape (fun (i : Count) (u : RvRegs) (k : Count) => EqN i k) (nat_refl zeroN) (nat_refl rvI) (nat_refl rv2)
+
+# Even after any finite number of delays, a fetched ECALL excludes a
+# positive number of further retirements. This needs no progress premise.
+theorem rv_ecall_maximal : forall (bs : HBytes) (S : Type2) (obs : S -> RvRegs) (idle : RvEdge S) (retire : RvEdge S),
+    RvSilent S RvRegs obs idle -> RvProjects S RvRegs obs retire (rvCopyEdge bs) ->
+    forall (p : Count) (x : S), rvPayload bs p rvCopyEcallWord -> RvMaximal S idle retire p x
+  by term fun (bs : HBytes) (S : Type2) (obs : S -> RvRegs) (idle : RvEdge S) (retire : RvEdge S)
+    (quiet : RvSilent S RvRegs obs idle) (local : RvProjects S RvRegs obs retire (rvCopyEdge bs))
+    (p : Count) (x : S) (read : rvPayload bs p rvCopyEcallWord) (more : RvCanRetire S idle retire p x) =>
+    more VoidP (fun (q : Count) (y : S) (run : RvTraceRun S idle retire p x q y rvI) =>
+      rv_project_trace S RvRegs obs idle retire (rvCopyEdge bs) quiet local p x q y rvI run
+        (fun (i : Count) (r : RvRegs) (j : Count) (t : RvRegs) (n : Count) =>
+          RvCopyTerminal bs i r -> NonzeroN n -> VoidP)
+        (fun (i : Count) (r : RvRegs) (halt : RvCopyTerminal bs i r) (bad : NonzeroN zeroN) => bad)
+        (fun (i : Count) (r : RvRegs) (j : Count) (t : RvRegs) (k : Count) (u : RvRegs) (n : Count)
+          (e : rvCopyEdge bs i r j t) (tail : RvCopyTerminal bs j t -> NonzeroN n -> VoidP)
+          (halt : RvCopyTerminal bs i r) (pos : NonzeroN (succN n)) => halt j t e)
+        (rv_ecall_terminal bs p (obs x) read) (fun (v : VoidP) => v))
+
+# Existence, not a time bound or a fairness claim about an infinite trace.
+def RvReach : HBytes -> Prop := fun (bs : HBytes) =>
+  forall (S : Type2) (obs : S -> RvRegs) (idle : RvEdge S) (retire : RvEdge S),
+    RvSilent S RvRegs obs idle -> RvProjects S RvRegs obs retire (rvCopyEdge bs) ->
+    RvResponsive S obs idle retire bs -> forall (x : S) (Z : Prop),
+      (forall (y : S), RvTraceRun S idle retire zeroN x rv2 y rv2 -> RvMaximal S idle retire rv2 y ->
+        RvCopyResult (obs x) rv2 (obs y) rv2 -> rvPayload bs rv2 rvCopyEcallWord -> Z) -> Z
+
+theorem rv_reach : RvObserve rvCopyBytes -> RvReach rvCopyBytes
+  by term fun (safety : RvObserve rvCopyBytes) (S : Type2) (obs : S -> RvRegs) (idle : RvEdge S) (retire : RvEdge S)
+    (quiet : RvSilent S RvRegs obs idle) (local : RvProjects S RvRegs obs retire (rvCopyEdge rvCopyBytes))
+    (live : RvResponsive S obs idle retire rvCopyBytes) (x : S) (Z : Prop)
+    (k : forall (y : S), RvTraceRun S idle retire zeroN x rv2 y rv2 -> RvMaximal S idle retire rv2 y ->
+      RvCopyResult (obs x) rv2 (obs y) rv2 -> rvPayload rvCopyBytes rv2 rvCopyEcallWord -> Z) =>
+    live zeroN x rvI (rvCopyMid (obs x)) (rv_copy_zero_step (rvPayload rvCopyBytes) (obs x) rv_copy_li_read) Z
+      (fun (j : Count) (v : S) (one : RvTraceRun S idle retire zeroN x j v rvI) =>
+        safety S obs idle retire quiet local x j v rvI one Z
+          (fun (prefix : RvCopyShift (obs x) zeroN j (obs v) rvI)
+            (end1 : rvPayload rvCopyBytes j rvCopyEcallWord -> RvCopyResult (obs x) j (obs v) rvI) =>
+            rv_copy_enabled (obs x) j (obs v) rvI prefix (nat_le_refl rv2) Z
+              (fun (i : Count) (u : RvRegs) (e : rvCopyEdge rvCopyBytes j (obs v) i u) =>
+                live j v i u e Z (fun (p : Count) (y : S) (two : RvTraceRun S idle retire j v p y rvI) =>
+                  (fun (path : RvTraceRun S idle retire zeroN x p y rv2) =>
+                    safety S obs idle retire quiet local x p y rv2 path Z
+                      (fun (shape : RvCopyShift (obs x) zeroN p (obs y) rv2)
+                        (end2 : rvPayload rvCopyBytes p rvCopyEcallWord -> RvCopyResult (obs x) p (obs y) rv2) =>
+                        (fun (at : EqN p rv2) =>
+                          k y (at (fun (l : Count) => RvTraceRun S idle retire zeroN x l y rv2) path)
+                            (rv_ecall_maximal rvCopyBytes S obs idle retire quiet local rv2 y rv_copy_end_read)
+                            (at (fun (l : Count) => RvCopyResult (obs x) l (obs y) rv2)
+                              (end2 (nat_symm p rv2 at (fun (l : Count) => rvPayload rvCopyBytes l rvCopyEcallWord)
+                                rv_copy_end_read))) rv_copy_end_read)
+                          (rv_copy_two (obs x) p (obs y) shape)))
+                    (rv_trace_cat S idle retire zeroN x j v p y rvI rvI one two)))))
+
+# State the guarantee for any byte-exact read, not just a closed literal.
+def RvCopyWorld : HBytes -> Prop := fun (bs : HBytes) =>
+  forall (v : HBytes), HEq bs v -> Both (RvObserve v) (Both (RvCompletion v) (RvReach v))
+theorem rv_copy_world : RvCopyWorld rvCopyBytes
+  by term fun (v : HBytes) (same : HEq rvCopyBytes v) =>
+    (fun (safe : RvObserve v) =>
+      both_intro (RvObserve v) (Both (RvCompletion v) (RvReach v)) safe
+        (both_intro (RvCompletion v) (RvReach v)
+          (rv_completion v (same RvCopyUnique rv_copy_unique)
+            (same (fun (bs : HBytes) => rvPayload bs rv2 rvCopyEcallWord) rv_copy_end_read))
+          (same (fun (bs : HBytes) => RvObserve bs -> RvReach bs) rv_reach safe)))
+      (rv_observe v (same RvPrefixes rv_copy_prefix) (same RvCopyUnique rv_copy_unique))
