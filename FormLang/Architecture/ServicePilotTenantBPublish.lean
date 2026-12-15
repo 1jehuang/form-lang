@@ -44,7 +44,6 @@ open X86 Sys.KBootPages BootCacheLive BootCacheWalk ServicePilotTlb ServicePilot
   ServicePilotGprRestore ServicePilotPopXlate ServicePilotXlateBridge ServicePilotTlbReuse
 open BootInterrupt (regs frame)
 open Sys.X86Trap (St cpl)
-open Backend.X64Trap (runBytes bytes)
 
 /-- `pathT` at any RAX equal to `token true` is `pathB`. -/
 theorem pathT_token {b : ByteArray} {rax : Nat} (h : rax = token true) (raw : Nat → Nat)
@@ -52,25 +51,6 @@ theorem pathT_token {b : ByteArray} {rax : Nat} (h : rax = token true) (raw : Na
   subst h; rfl
 
 /-! ### The real restore pins slots 17 and 18 -/
-
-private theorem decoded {b : ByteArray} (cert : PairedImage.accept b = true) (s : St) :
-    BootRestore.execute b s = (Sys.X86Trap.run (Sys.X86Trap.pops regs) s).bind
-      (fun post => Sys.X86Trap.term .iretq {post with rsp := post.rsp+2}) := by
-  have pops : runBytes 15 (bytes (Backend.X64Trap.restore Backend.X64Trap.bootRegs)) s =
-      Sys.X86Trap.run (Sys.X86Trap.pops regs) s :=
-    (Backend.X64Trap.bytes_execute (Backend.X64Trap.restore Backend.X64Trap.bootRegs) s).trans
-      (Backend.X64Trap.run_restore Backend.X64Trap.bootRegs s)
-  unfold BootRestore.execute
-  rw [PairedImage.restore_site cert]
-  have popBytes : (PairedImage.restoreBytes.extract 10 33).data.toList =
-      bytes (Backend.X64Trap.restore Backend.X64Trap.bootRegs) := by decide +kernel
-  have retBytes : (PairedImage.restoreBytes.extract 37 39).data.toList =
-      bytes [.iretq] := by decide +kernel
-  have ret (t : St) : runBytes 1 (bytes [.iretq]) t = Sys.X86Trap.term .iretq t := by
-    simpa [Backend.X64Trap.runOps, Backend.X64Trap.eval] using
-      Backend.X64Trap.bytes_execute [.iretq] t
-  simp only [popBytes, retBytes, pops, ret]
-  rfl
 
 private theorem idx : ∀ j : Fin 15, regs.idxOf (regs.getD j.val 0) = j.val := by decide +kernel
 
@@ -85,7 +65,7 @@ theorem execute_iret {b : ByteArray} (cert : PairedImage.accept b = true) {s u :
       simp only at this
       rw [this]; rfl)
   rw [List.append_nil, Sys.X86Trap.run] at pr
-  rw [decoded cert, pr] at h
+  rw [BootRestore.decoded cert, pr] at h
   change Sys.X86Trap.term .iretq {s with gpr := g, rsp := s.rsp + 15 + 2} = some u at h
   simp only [Sys.X86Trap.term] at h
   split at h

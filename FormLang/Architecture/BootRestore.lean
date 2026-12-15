@@ -17,7 +17,8 @@ def executeCode (code : ByteArray) (s : St) : Option St := do
 def execute (b : ByteArray) (s : St) : Option St :=
   executeCode (b.extract 0x135c 0x1383) s
 
-private theorem decoded {b : ByteArray} (cert : PairedImage.accept b = true) (s : St) :
+/-- All admitted images execute the same pops, two-slot skip and IRET. -/
+theorem decoded {b : ByteArray} (cert : PairedImage.accept b = true) (s : St) :
     execute b s = (Sys.X86Trap.run (Sys.X86Trap.pops regs) s).bind
       (fun post => term .iretq {post with rsp := post.rsp+2}) := by
   have pops : runBytes 15 (bytes (restore bootRegs)) s =
