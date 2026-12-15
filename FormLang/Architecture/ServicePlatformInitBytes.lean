@@ -30,6 +30,19 @@ private theorem readback (ram : Bytes) (t : XSt) (v : Nat)
     show v - v % 8 + v % 8 = v by omega]
   exact UInt8.ofNat_toNat
 
+/-- Reading back an aligned word through its bytes preserves the word. -/
+theorem word_eq {ram : Bytes} {t : XSt} {p : Nat} (ha : p % 8 = 0)
+    (eq : t.m.mem p = word ram p) : word (byte t) p = word ram p := by
+  have interval (v n : Nat) (lo : p ≤ v) (hi : v + n ≤ p + 8) :
+      readLE (byte t) v n = readLE ram v n := by
+    induction n generalizing v with
+    | zero => rfl
+    | succ n ih =>
+      have base : v - v % 8 = p := by omega
+      rw [readLE, readLE, readback ram t v (by rw [base]; exact eq),
+        ih (v + 1) (by omega) (by omega)]
+  exact interval p 8 (Nat.le_refl _) (Nat.le_refl _)
+
 /-- Both code spans and serial data after the two mutable reservation words. -/
 theorem loaded {initial ram : Bytes} {t : XSt} (h : ServicePlatform.Handoff initial ram)
     (f : ServicePlatformInitABI.Frame (ServicePlatformInitInput.input ram) t) (a : Nat)
