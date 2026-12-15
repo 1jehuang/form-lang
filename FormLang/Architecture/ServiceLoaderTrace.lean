@@ -204,16 +204,11 @@ private theorem initialReady (cert : ServiceCertificate.accept b) (ram : Bytes) 
 
 variable {B : Nat} {lsr : Nat → Nat} {uart : Receipt.Bytes}
 
-/-- Restore first from `start` (by default the PT_LOAD output), then from A's
-reload. The two post-yield restores also use their actual predecessors. -/
-def Entries (p : Pair b B lsr) (ram : Bytes) (scratch : St) (gf : Nat → Nat) (retire : Hook)
-    (code : ByteArray := b) (start : XSt := ServiceLoader.state b ram) :=
-  BootTSS.launch code = some (BootTSS.planned b false) ∧
-  block (load b ram) 0x10035c 39 = PairedImage.restoreBytes.data.toList ∧
-  ∃ u x y z v x' y' z' w r,
-    BootRestore.execute code (view start false scratch) = some u ∧ Initial false u ∧
-    Shim.fetch (block (load b ram) 0x200000 80) u.rip = some (.int 128,2) ∧
-    Yield b false start u gf retire x y z code ∧
+/-- Suffix from the first dispatch's actual return state through both guest
+entries. The abbreviation keeps the original Entries introduction and
+elimination patterns unchanged. -/
+abbrev Continuation (p : Pair b B lsr) (scratch : St) (gf : Nat → Nat) (retire : Hook)
+    (code : ByteArray) (z : XSt) (v : St) (x' y' z' : XSt) (w r : St) :=
     BootRestore.execute code (view (reload service z) true scratch) = some v ∧ Initial true v ∧
     Shim.fetch (Shim.region code) v.rip = some (.int 128,2) ∧
     Yield b true (reload service z) v gf retire x' y' z' code ∧
@@ -224,6 +219,18 @@ def Entries (p : Pair b B lsr) (ram : Bytes) (scratch : St) (gf : Nat → Nat) (
     BootRestore.execute code (view p.a.out true scratch) = some r ∧
     r.rip = 0x200002 ∧ cpl r = 3 ∧
     p.d.guest.x = Shim.resume (BootSecondEntry.user b p.a.out.m.mem) r
+
+/-- Restore first from `start` (by default the PT_LOAD output), then from A's
+reload. The two post-yield restores also use their actual predecessors. -/
+def Entries (p : Pair b B lsr) (ram : Bytes) (scratch : St) (gf : Nat → Nat) (retire : Hook)
+    (code : ByteArray := b) (start : XSt := ServiceLoader.state b ram) :=
+  BootTSS.launch code = some (BootTSS.planned b false) ∧
+  block (load b ram) 0x10035c 39 = PairedImage.restoreBytes.data.toList ∧
+  ∃ u x y z v x' y' z' w r,
+    BootRestore.execute code (view start false scratch) = some u ∧ Initial false u ∧
+    Shim.fetch (block (load b ram) 0x200000 80) u.rip = some (.int 128,2) ∧
+    Yield b false start u gf retire x y z code ∧
+    Continuation p scratch gf retire code z v x' y' z' w r
 
 /-- Both initial yields preserve the quota words of the actual launch state. -/
 theorem Entries.quota {b B lsr} {p : Pair b B lsr} {ram scratch gf retire start}
