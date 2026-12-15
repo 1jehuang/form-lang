@@ -1,5 +1,4 @@
-import FormLang.Architecture.ServiceResidentOnline
-import FormLang.Architecture.ServiceResidentPrice
+import FormLang.Architecture.ServiceResidentSafety
 import FormLang.Architecture.ServiceResidentExit
 import FormLang.Architecture.ServiceResidentPeak
 import FormLang.Sys.KResidentWindow
@@ -71,7 +70,7 @@ theorem Online.respond {b : Batch}
     obtain ⟨e,he,eq⟩ := List.mem_map.mp (ok.permutation.mem_iff.mpr offered)
     obtain ⟨lo,hi⟩ := (play_history u b).position he
     rw [(play_history u b).numbers.1,bill.entries] at hi
-    obtain ⟨v,cut⟩ := publication step p.state.2.2.2.2.2 he
+    obtain ⟨v,cut⟩ := publication step p.state.2.2.2.2.2 p.vacant.stage he
     exact ⟨e,he,eq,lo,hi,v,by simpa only [Traffic.turn,List.append_assoc,Controller.receipts] using cut⟩
 
 /-- A uniform clean status window suffices even at the first mask byte.

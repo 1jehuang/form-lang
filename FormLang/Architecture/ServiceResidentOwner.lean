@@ -11,9 +11,6 @@ open ServiceResidentCalls (work)
 variable {ram : BootByteWalk.Bytes} {x y : XSt} {f : Inputs} {input output : Bytes}
   {h : Header} {bs : List Batch} {es : List Entry} {u : State} {rs : List Round} {k : Nat}
 
-/-- One price per entry, including zero for entries without a paid call. -/
-def billed (e : Entry) : Nat := ((ServiceResidentCalls.work e).toList.map price).sum
-
 def charges (i : Nat) (es : List Entry) := (owned i es).map billed
 
 private theorem local_work {as bs : List Entry}
@@ -77,6 +74,24 @@ private theorem split_price (valid : ∀ e ∈ es, e.frame.owner < 16) :
     rw [add_entry e es List.nodup_range,ite_eq_left mem,← ih (fun a ha => valid a (List.mem_cons_of_mem _ ha))]
     cases job : work e <;> simp [billed,job]
 
+/-- Attribute every prefix, not just the end-of-session total. For a
+publication the final entry's owner is already charged, even when the
+peer never acknowledges receipt. -/
+theorem Publication.partition {v} {e : Entry} {ops nonce}
+    (p : Publication ram f nonce x es ops k e v)
+    (valid : ∀ a ∈ es, a.frame.owner < 16) :
+    ∃ pre post, es = pre ++ e::post ∧
+      let subtotal := ((List.range 16).map fun i => (charges i (pre ++ [e])).sum).sum
+      subtotal ≤ k ∧ Controller.Measured x (pre ++ [e]) (Controller.publish v e.frame.owner) subtotal := by
+  obtain ⟨pre,post,cut,bound,meter⟩ := p.meter
+  have ok : ∀ a ∈ pre ++ [e], a.frame.owner < 16 := by
+    intro a ha
+    apply valid
+    rw [cut,← List.singleton_append (x := e) (l := post),← List.append_assoc]
+    exact List.mem_append_left _ ha
+  rw [billed_total,split_price ok] at bound meter
+  exact ⟨pre,post,cut,bound,meter⟩
+
 /-- Exact partition of the same counted slices as `Execution.price_exact`. -/
 theorem Execution.partition (run : Execution ram x f input output h bs es u rs y k) :
     k = ((List.range 16).map fun i => (charges i es).sum).sum :=
@@ -100,6 +115,7 @@ theorem Online.partition (p : Online ram x f h input output bs rs es u y k) :
     k = ((List.range 16).map fun i => (charges i es).sum).sum :=
   p.close.partition
 
+#print axioms Publication.partition
 #print axioms Execution.separate
 #print axioms Execution.partition
 #print axioms Online.separate

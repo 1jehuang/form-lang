@@ -1,12 +1,11 @@
-import FormLang.Architecture.ServiceResident
-import FormLang.Architecture.ServiceResidentSweepCut
+import FormLang.Architecture.ServiceResidentBoundary
 
 /-! Every occurrence in a completed capture has a physical publication
 cut on the same execution. A different ACK or a failed poll is a statement
 about that prefix, not an assumption that any later work completes. -/
 namespace FormLang.Architecture.ServiceResident
 open Backend.X64 Sys.KResident ServiceResidentWitnessElf
-open Controller (Inputs TurnRun Loop Delivery Measured AckCut publish)
+open Controller (Inputs TurnRun Loop Delivery Measured AckCut publish CleanStage)
 open ServicePilotRecurring (counter)
 open Sys.KReady.Progress (Round)
 
@@ -23,62 +22,82 @@ structure Publication (ram : BootByteWalk.Bytes) (f : Inputs) (nonce : Nat)
     Scheduler.Mapped (Scheduler.spill .probe w) ∧ Scheduler.Pick w z m c ∧
     c.owner = e.frame.owner ∧ Delivery ram f nonce n before after rest z e v j ∧
     AckCut nonce pre e after v exchange ∧
-    ops = early ++ exchange ++ late ∧ j ≤ k
-  meter : ∃ pre post j, es = pre ++ e::post ∧ j ≤ k ∧
-    Measured initial (pre ++ [e]) (publish v e.frame.owner) j
+    ops = early ++ exchange ++ late ∧ j ≤ k ∧ CleanStage z
+  meter : ∃ pre post, es = pre ++ e::post ∧ ((pre ++ [e]).map billed).sum ≤ k ∧
+    Measured initial (pre ++ [e]) (publish v e.frame.owner) ((pre ++ [e]).map billed).sum
   ordered : ∃ early late, ops = early ++ Controller.published v e ++ late
   record : Publish.record (publish v e.frame.owner) e.frame.owner e.response = e.bytes nonce
   ticket : Publish.ack (publish v e.frame.owner) e.frame.owner = e.ack nonce
 
+/-- The selected packet is zero while outstanding peer rows are still
+present. The debit, clean staging and exact price all refer to the same
+physical response, including on a partial or mismatched ACK. -/
+theorem Publication.sanitized {nonce v} (p : Publication ram f nonce x es ops k e v) :
+    ∃ n s t fs src pre exchange early late,
+      Delivery ram f nonce n s t fs src e v (billed e) ∧
+      CleanStage src ∧ Controller.Sanitized ram e fs (publish v e.frame.owner) ∧
+      AckCut nonce pre e t v exchange ∧ ops = early ++ exchange ++ late ∧ billed e ≤ k := by
+  obtain ⟨_,src,_,_,n,s,t,fs,j,pre,exchange,early,late,_,_,_,d,ack,op,le,clean⟩ := p.dispatch
+  have eq : j = billed e := (delivery_price d).1
+  subst j
+  exact ⟨n,s,t,fs,src,pre,exchange,early,late,d,clean,d.sanitized clean,ack,op,le⟩
+
 theorem publication {b : Batch} {r : Round} (run : TurnRun ram f h s x b r y k)
-    (small : counter x ≤ s.count) (he : e ∈ (play s b).entries) :
+    (small : counter x ≤ s.count) (clean : CleanStage x) (he : e ∈ (play s b).entries) :
     ∃ v, Publication ram f h.nonce x (play s b).entries
       (Traffic.intake b ++ Controller.receipts h.nonce (play s b).after.count (play s b).entries)
       k e v := by
   obtain ⟨pre,post,cut⟩ := List.append_of_mem he
-  obtain ⟨_,c,_,w,z,v,m,n,before,after,j,l,tailOps,_,_,_,_,_,mp,p,i,d,_,op,_,work,ack,meter⟩ :=
+  obtain ⟨_,c,_,w,z,v,m,n,before,after,j,l,tailOps,_,_,_,_,prior,mp,p,i,d,_,op,_,work,ack,meter⟩ :=
     run.path.steps.at_entry cut
   have live := Controller.load run.valid run.cursor run.before run.table
   have bound : counter (Controller.intake x b) ≤ (Controller.intake x b).m.mem 0x11b400 := by
     rw [live.2.2,live.1.seq]; exact small
-  refine ⟨v,⟨w,z,m,c,n,before,after,_,l,pre,_,Traffic.intake b,[],mp,p,i,d,ack,by rw [List.append_nil],by omega⟩,
-    ⟨pre,post,j+l,cut,by omega,(meter bound).pre live.2.2⟩,?_,ack.reply,ack.ticket⟩
+  obtain ⟨st,price⟩ := through prior (clean.intake run.valid run.cursor run.before)
+  have entry : l = billed e := (delivery_price d).1
+  have sum : ((pre ++ [e]).map billed).sum = j+l := by
+    simp only [List.map_append,List.sum_append,List.map_singleton,List.sum_singleton,price,entry]
+  refine ⟨v,⟨w,z,m,c,n,before,after,_,l,pre,_,Traffic.intake b,[],mp,p,i,d,ack,
+    by rw [List.append_nil],by omega,st.transport p.frame⟩,
+    ⟨pre,post,cut,by rw [sum]; omega,by rw [sum]; exact (meter bound).pre live.2.2⟩,
+    ?_,ack.reply,ack.ticket⟩
   refine ⟨Traffic.intake b ++ Traffic.exchange h.nonce pre,tailOps,?_⟩
   rw [op,Controller.published,ack.reply,ack.ticket]
   simp only [List.append_assoc]
 
 private theorem around {v z : XSt} {pre post : List Entry} {early late : List Traffic.Op}
     {spent total : Nat} (a : Publication ram f h.nonce y es ops k e v)
-    (p : Measured z pre y spent) (le : spent+k ≤ total) :
+    (p : Measured z pre y spent) (price : spent = (pre.map billed).sum) (le : spent+k ≤ total) :
     Publication ram f h.nonce z (pre ++ es ++ post) (early ++ ops ++ late) total e v := by
   refine ⟨?_,?_,?_,a.record,a.ticket⟩
-  · obtain ⟨w,u,m,c,n,s,t,fs,j,q,o,left,right,mp,pick,idx,d,ack,cut,bound⟩ := a.dispatch
-    refine ⟨w,u,m,c,n,s,t,fs,j,q,o,early ++ left,right ++ late,mp,pick,idx,d,ack,?_,by omega⟩
+  · obtain ⟨w,u,m,c,n,s,t,fs,j,q,o,left,right,mp,pick,idx,d,ack,cut,bound,clean⟩ := a.dispatch
+    refine ⟨w,u,m,c,n,s,t,fs,j,q,o,early ++ left,right ++ late,mp,pick,idx,d,ack,?_,by omega,clean⟩
     simp only [cut,List.append_assoc]
-  · obtain ⟨l,r,j,cut,bound,meter⟩ := a.meter
-    refine ⟨pre ++ l,r ++ post,spent+j,?_,by omega,?_⟩
+  · obtain ⟨l,r,cut,bound,meter⟩ := a.meter
+    refine ⟨pre ++ l,r ++ post,?_,?_⟩
     · simp only [cut,List.append_assoc,List.cons_append]
-    · rw [List.append_assoc]; exact p.append meter
+    rw [List.append_assoc,List.map_append,List.sum_append,← price]
+    exact ⟨by omega,p.append meter⟩
   · obtain ⟨l,r,eq⟩ := a.ordered
     exact ⟨early ++ l,r ++ late,by simp only [eq,List.append_assoc]⟩
 
 private theorem locate (run : Loop ram f h s x bs rs es y ops a k)
-    (small : counter x ≤ s.count) (he : e ∈ es) :
+    (small : counter x ≤ s.count) (clean : CleanStage x) (he : e ∈ es) :
     ∃ v, Publication ram f h.nonce x es ops k e v := by
   induction run with
   | stop => contradiction
   | @turn s x y z b bs es r rs ops a j k turn tail ih =>
     cases List.mem_append.mp he with
     | inl front =>
-      obtain ⟨v,atTurn⟩ := publication turn small front
+      obtain ⟨v,atTurn⟩ := publication turn small clean front
       have p := around (h := h) (pre := []) (post := es) (early := []) (late := ops)
-        (total := j+k) atTurn (Measured.nil (x := x) rfl) (by omega)
+        (total := j+k) atTurn (Measured.nil (x := x) rfl) rfl (by omega)
       exact ⟨v,by simpa only [List.nil_append] using p⟩
     | inr later =>
-      obtain ⟨v,atTail⟩ := ih turn.path.count later
+      obtain ⟨v,atTail⟩ := ih turn.path.count (clean_turn turn clean) later
       have p := around (h := h) (post := []) (late := []) (total := j+k)
         (early := Traffic.intake b ++ Controller.receipts h.nonce (play s b).after.count (play s b).entries)
-        atTail turn.after.2.2 (Nat.le_refl _)
+        atTail turn.after.2.2 ((turn_price turn).1.trans (billed_total _).symm) (Nat.le_refl _)
       exact ⟨v,by simpa only [List.append_nil] using p⟩
 
 
@@ -125,10 +144,11 @@ theorem Execution.at_entry (run : Execution ram x f input output h bs es u rs y 
     have h := run.run.measure.count
     rw [run.invoked] at h
     omega
-  obtain ⟨v,p⟩ := locate run.run.steps (zero ▸ Nat.zero_le _) he
+  have valid : Header.Valid h := by cases run.wire with | run valid _ => exact valid
+  obtain ⟨v,p⟩ := locate run.run.steps (zero ▸ Nat.zero_le _) (Controller.clean_start valid run.armed) he
   have whole := around (h := h) (pre := []) (post := []) (early := Traffic.startup h) (late := [])
-    (total := k) p (Measured.nil rfl) (by simp)
-  obtain ⟨pre,post,j,cut,_,bill⟩ := p.meter
+    (total := k) p (Measured.nil rfl) rfl (by simp)
+  obtain ⟨pre,post,cut,_,bill⟩ := p.meter
   obtain ⟨prefixEq,amount⟩ := debit run.wire cut
   refine ⟨v,by simpa only [Traffic.schedule,List.nil_append,List.append_nil] using whole,?_,?_,?_,?_⟩
   · rw [p.record]; exact run.wire.reply_exact he
@@ -139,5 +159,6 @@ theorem Execution.at_entry (run : Execution ram x f input output h bs es u rs y 
     rw [row,prefixEq]; exact ⟨rfl,amount⟩
   · rw [prefixEq,bill.count,zero,Nat.zero_add]
 
+#print axioms Publication.sanitized
 #print axioms Execution.at_entry
 end FormLang.Architecture.ServiceResident

@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServiceResidentSafety
+import FormLang.Architecture.ServiceResidentOnline
 import FormLang.Architecture.ServiceResidentMeterMax
 
 /-!
@@ -39,6 +39,17 @@ theorem peak_price (q : Request) (arg : q.input = 255) (code : q.code = peakCode
     price q = 16960 := by
   rw [price,arg,code,peak_length,peak_meter]
   rfl
+
+/-- One price per entry, including zero for entries without a paid call. -/
+def billed (e : Entry) : Nat := ((ServiceResidentCalls.work e).toList.map price).sum
+
+theorem billed_total (es : List Entry) :
+    (es.map billed).sum = ((es.filterMap work).map price).sum := by
+  induction es with
+  | nil => rfl
+  | cons e es ih =>
+    rw [List.map_cons,List.sum_cons,ih]
+    cases job : work e <;> simp [billed,job]
 
 theorem delivery_price {s t fs e} (call : Delivery ram f nonce n s t fs x e y k) :
     k = ((work e).toList.map price).sum ∧ ∀ q ∈ (work e).toList, q.code.length ≤ 256 := by

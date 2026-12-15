@@ -142,12 +142,14 @@ Only successful publication uses the final bank and sequence update. -/
 theorem Execution.at_paid (run : Execution ram x f input output h bs es u rs y k)
     (he : e ∈ es) (paid : work e = some q) :
     ∃ v, Publication ram f h.nonce (Controller.start x h) es (Traffic.schedule h bs) k e v ∧
-    ∃ src s t fs j, Delivery ram f h.nonce (e.number-1) s t fs src e v j ∧ j ≤ k ∧
-      PaidCut ram (f (e.number-1)) h.nonce s t src e q v j := by
+    ∃ src s t fs, Delivery ram f h.nonce (e.number-1) s t fs src e v (billed e) ∧
+      billed e ≤ k ∧ Controller.CleanStage src ∧
+      Controller.Sanitized ram e fs (Controller.publish v e.frame.owner) ∧
+      PaidCut ram (f (e.number-1)) h.nonce s t src e q v (billed e) := by
   obtain ⟨v,pub,_⟩ := run.at_entry he
-  obtain ⟨_,src,_,_,n,s,t,fs,j,_,_,_,_,_,_,_,call,_,_,limit⟩ := pub.dispatch
+  obtain ⟨n,s,t,fs,src,_,_,_,_,call,stage,clean,_,_,limit⟩ := pub.sanitized
   have num : e.number-1 = n := by rw [call.number,Nat.add_sub_cancel]
-  refine ⟨v,pub,src,s,t,fs,j,?_,limit,paid_cut call (run.wire.channels _ he).1 paid⟩
+  refine ⟨v,pub,src,s,t,fs,?_,limit,stage,clean,paid_cut call (run.wire.channels _ he).1 paid⟩
   rw [num]
   exact call
 
