@@ -21,7 +21,7 @@ private theorem exact_regs {j : Job} {b t owner epoch x u k}
   let env : Env := {wEnv 0 p with sp := p.r RSP, m0 := p.m.mem}
   have a := start_ok h x 0
   have high : Rel env (source b t x) (Low.shifted b t x) := by
-    refine ⟨by simp [Low.shifted,env,wEnv],rfl,?_,a.words,a.mem,a.fits,fun _ _ => rfl⟩
+    refine ⟨by simp [Low.shifted,env,wEnv],rfl,?_,a.words,a.mem,a.fits,fun _ _ => rfl,a.supervisor⟩
     intro r v hv
     simp [Low.shifted,(homeO_ne hv).2.2.2.2,a.regs r v hv]
   obtain ⟨z,r,eq⟩ := post.compare
