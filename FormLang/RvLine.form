@@ -1,0 +1,83 @@
+import RvMachine
+
+# Counted concatenation, including paths with non-sequential PCs.
+def RvAppend : RvEdge MSt -> RvPath MSt := fun (e : RvEdge MSt) (p : Count) (t : MSt) (q : Count) (u : MSt)
+    (n : Count) => forall (r : Count) (v : MSt) (m : Count), rvRuns MSt e q u r v m ->
+      rvRuns MSt e p t r v (addN n m)
+theorem rv_runs_count : forall (e : RvEdge MSt) (p : Count) (t : MSt) (q : Count) (u : MSt) (n : Count),
+    rvRuns MSt e p t q u n -> IsCount n
+  by term fun (e : RvEdge MSt) (p : Count) (t : MSt) (q : Count) (u : MSt) (n : Count)
+    (h : rvRuns MSt e p t q u n) => h (fun (i : Count) (a : MSt) (j : Count) (b : MSt) => IsCount)
+      (fun (i : Count) (a : MSt) => is_zero)
+      (fun (i : Count) (a : MSt) (j : Count) (b : MSt) (k : Count) (c : MSt) (m : Count) (x : e i a j b) => is_succ m)
+theorem rv_append : forall (e : RvEdge MSt) (p : Count) (t : MSt) (q : Count) (u : MSt) (n : Count),
+    rvRuns MSt e p t q u n -> RvAppend e p t q u n
+  by term fun (e : RvEdge MSt) (p : Count) (t : MSt) (q : Count) (u : MSt) (n : Count)
+    (h : rvRuns MSt e p t q u n) => h (RvAppend e)
+      (fun (i : Count) (a : MSt) (j : Count) (b : MSt) (m : Count) (x : rvRuns MSt e i a j b m) =>
+        nat_symm (pc m) m (nat_zero_add m (rv_runs_count e i a j b m x)) (rvRuns MSt e i a j b) x)
+      (fun (i : Count) (a : MSt) (j : Count) (b : MSt) (k : Count) (c : MSt) (m : Count)
+        (x : e i a j b) (ih : RvAppend e j b k c m) (r : Count) (v : MSt) (l : Count) (y : rvRuns MSt e k c r v l) =>
+        rv_more MSt e i a j b r v (addN m l) x (ih r v l y))
+def rvEdges : (Count -> Count) -> Count -> RvCode -> RvEdge MSt :=
+  fun (d : Count -> Count) (w : Count) => rvStepI MSt (rvMachine d w)
+theorem rv_fire : forall (d : Count -> Count) (w : Count) (C : RvCode) (p : Count) (t : MSt)
+    (q : Count) (u : MSt) (i : RvInstr), C p i -> rvMachine d w p t q u i -> rvRuns MSt (rvEdges d w C) p t q u rvI
+  by term fun (d : Count -> Count) (w : Count) (C : RvCode) (p : Count) (t : MSt)
+    (q : Count) (u : MSt) (i : RvInstr) (f : C p i) (h : rvMachine d w p t q u i) =>
+    rv_more MSt (rvEdges d w C) p t q u q u zeroN
+      (fun (Z : Prop) (k : forall (j : RvInstr), C p j -> rvMachine d w p t q u j -> Z) => k i f h)
+      (rv_stay MSt (rvEdges d w C) q u)
+
+# Run any installation of a straight-line chunk, including an installation
+# reached by a backwards jump. Its exact retired count is its flat length.
+def RvLine : (Count -> Count) -> Count -> RvChunk -> MSt -> MSt -> Prop :=
+  fun (d : Count -> Count) (w : Count) (a : RvChunk) (t : MSt) (u : MSt) =>
+    forall (C : RvCode) (p : Count), IsCount p -> RvAt C p a ->
+      rvRuns MSt (rvEdges d w C) p t (addN p (rvLength a)) u (rvLength a)
+theorem rv_line : forall (d : Count -> Count) (w : Count) (i : RvInstr) (t : MSt) (u : MSt),
+    (forall (p : Count), rvMachine d w p t (addN p rvI) u i) -> RvLine d w (rvOneI i) t u
+  by term fun (d : Count -> Count) (w : Count) (i : RvInstr) (t : MSt) (u : MSt)
+    (h : forall (p : Count), rvMachine d w p t (addN p rvI) u i) (C : RvCode) (p : Count)
+    (hp : IsCount p) (f : RvAt C p (rvOneI i)) =>
+    rv_fire d w C p t (addN p rvI) u i (rv_at_one C p i hp f) (h p)
+theorem rv_chain : forall (d : Count -> Count) (w : Count) (a : RvChunk) (b : RvChunk) (t : MSt) (u : MSt) (v : MSt),
+    RvLine d w a t u -> RvLine d w b u v -> RvLine d w (rvCat a b) t v
+  by term fun (d : Count -> Count) (w : Count) (a : RvChunk) (b : RvChunk) (t : MSt) (u : MSt) (v : MSt)
+    (l : RvLine d w a t u) (r : RvLine d w b u v) (C : RvCode) (p : Count) (hp : IsCount p) (h : RvAt C p (rvCat a b)) =>
+    (fun (x : rvRuns MSt (rvEdges d w C) p t (addN p (rvLength a)) u (rvLength a)) =>
+      rv_append (rvEdges d w C) p t (addN p (rvLength a)) u (rvLength a) x
+        (addN p (rvLength (rvCat a b))) v (rvLength b)
+        (r C (addN p (rvLength a)) (is_add p (rvLength a) hp
+          (rv_runs_count (rvEdges d w C) p t (addN p (rvLength a)) u (rvLength a) x)) (rv_at_right C p a b h)))
+      (l C p hp (rv_at_left C p a b h))
+
+# Evaluation builders do not construct any state or target PC except by
+# the independent machine relation, an actual fetch and its operands.
+theorem rv_tick : forall (p : Count) (step : Prop), step -> RvTick p (addN p rvI) step
+  by term fun (p : Count) (step : Prop) => both_intro (EqN (addN p rvI) (addN p rvI)) step (nat_refl (addN p rvI))
+theorem rv_read : forall (v : Word) (x : Count), ResultW v x -> v x
+  by term fun (v : Word) (x : Count) => both_left (v x) (forall (y : Count), v y -> EqN x y)
+theorem rv_bind : forall (v : Word) (op : Count -> Word) (x : Count) (n : Count), ResultW v x -> op x n -> bindW v op n
+  by term fun (v : Word) (op : Count -> Word) (x : Count) (n : Count) (h : ResultW v x) (e : op x n)
+    (Z : Prop) (k : forall (y : Count), v y -> op y n -> Z) => k x (rv_read v x h) e
+theorem rv_put : forall (t : MSt) (r : Count) (v : Word) (n : Count), LtN zeroN r -> v n ->
+    RvPut t r v (setReg t r (EqN n))
+  by term fun (t : MSt) (r : Count) (v : Word) (n : Count) (hr : LtN zeroN r) (h : v n)
+    (P : MSt -> Prop) (k : forall (x : Count), LtN zeroN r -> v x -> P (setReg t r (EqN x))) => k n hr h
+theorem rv_binary : forall (t : MSt) (op : Count -> Count -> Word) (r : Count) (a : Count) (b : Count)
+    (x : Count) (y : Count) (n : Count), LtN zeroN r -> ResultW (regs t a) x -> ResultW (regs t b) y -> op x y n ->
+    RvRR t (setReg t r (EqN n)) op r a b
+  by term fun (t : MSt) (op : Count -> Count -> Word) (r : Count) (a : Count) (b : Count)
+    (x : Count) (y : Count) (n : Count) (hr : LtN zeroN r) (ha : ResultW (regs t a) x) (hb : ResultW (regs t b) y)
+    (h : op x y n) => rv_put t r (bindW (regs t a) (fun (j : Count) => bindW (regs t b) (op j))) n hr
+      (rv_bind (regs t a) (fun (j : Count) => bindW (regs t b) (op j)) x n ha (rv_bind (regs t b) (op x) y n hb h))
+theorem rv_unary : forall (t : MSt) (op : Count -> Word) (r : Count) (a : Count) (x : Count) (n : Count),
+    LtN zeroN r -> ResultW (regs t a) x -> op x n -> RvPut t r (bindW (regs t a) op) (setReg t r (EqN n))
+  by term fun (t : MSt) (op : Count -> Word) (r : Count) (a : Count) (x : Count) (n : Count)
+    (hr : LtN zeroN r) (ha : ResultW (regs t a) x) (h : op x n) =>
+    rv_put t r (bindW (regs t a) op) n hr (rv_bind (regs t a) op x n ha h)
+theorem rv_pos_tp : LtN zeroN rv4 by term nat_succ_le_succ zeroN rv3 rv_c3
+theorem rv_pos_home : forall (r : Count), IsCount r -> LtN zeroN (rvIndex r)
+  by term fun (r : Count) (hr : IsCount r) => nat_le_trans rvI rv5 (rvIndex r)
+    (nat_succ_le_succ zeroN rv4 rv_c4) (rv_home_high r hr)

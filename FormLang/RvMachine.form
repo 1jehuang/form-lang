@@ -1,0 +1,74 @@
+import RvSync
+import RvControl
+
+# RV64 arithmetic on graph values. v is exactly the residue of u-b, not a
+# saturated difference. The two quotients avoid a signed-number primitive.
+def RvWrap : Count -> Count -> Count -> Word := fun (w : Count) (u : Count) (b : Count) (v : Count) =>
+  forall (Z : Prop), (RvWithin w v -> forall (q : Count) (r : Count), IsCount q -> IsCount r ->
+    EqN (addN b (addN v (timesI q w))) (addN u (timesI r w)) -> Z) -> Z
+# Truncate to 32 bits and sign extend by giving the top bit negative weight.
+def RvSext : Count -> Count -> Count -> Word := fun (w : Count) (u : Count) (b : Count) (v : Count) =>
+  forall (Z : Prop), (forall (p : Count) (s : Count) (l : Count), RvPow (addN rv20 rv11) p -> RvBit s ->
+    RvWithin p l -> RvWrap (addN p p) u b (addN l (rvDebt s p)) -> RvWrap w l (rvDebt s p) v -> Z) -> Z
+def rvLess : Count -> Count -> Word := fun (a : Count) (b : Count) (n : Count) =>
+  forall (P : Word), (LtN a b -> P rvI) -> (LeN b a -> P zeroN) -> P n
+# AND need only handle zero and all ones on this lowering path.
+def rvMask : Count -> Count -> Count -> Word := fun (w : Count) (x : Count) (m : Count) (n : Count) =>
+  forall (P : Word), (EqN m zeroN -> P zeroN) -> (EqN (succN m) w -> RvWithin w x -> P x) -> P n
+def rvPlus : Count -> Count -> Count -> Word := fun (w : Count) (a : Count) (b : Count) =>
+  RvWrap w (addN a b) zeroN
+def rvImm : (Count -> Count) -> (Count -> Count -> Word) -> Count -> RvBits -> Count -> Word :=
+  fun (d : Count -> Count) (op : Count -> Count -> Word) (s : Count) (l : RvBits) (x : Count) =>
+    op (addN x (rvUnsigned d l)) (rvDebt s (rvRadix d l))
+def rvUpper : (Count -> Count) -> Count -> Count -> RvBits -> Word :=
+  fun (d : Count -> Count) (w : Count) (s : Count) (l : RvBits) =>
+    RvWrap w (rvShift12 d (rvUnsigned d l)) (rvShift12 d (rvDebt s (rvRadix d l)))
+def rvShl : Count -> Count -> Count -> Word := fun (w : Count) (sh : Count) (x : Count) =>
+  RvWrap w (timesI x (powI sh)) zeroN
+
+# MSt is reused for the target's independent register and doubleword banks.
+# Only nonzero register writes are needed, and the state invariant maintains
+# x0=0. At the machine boundary all writebacks are canonical singleton reads.
+def RvPut : MSt -> Count -> Word -> MSt -> Prop := fun (t : MSt) (r : Count) (v : Word) (u : MSt) =>
+  forall (P : MSt -> Prop), (forall (n : Count), LtN zeroN r -> v n -> P (setReg t r (EqN n))) -> P u
+def RvSave : MSt -> Count -> Count -> MSt -> Prop := fun (t : MSt) (b : Count) (a : Count) (u : MSt) =>
+  forall (P : MSt -> Prop), (forall (x : Count) (y : Count), regs t a x -> regs t b y ->
+    P (setMem t (EqN x) (EqN y))) -> P u
+def RvSameState : MSt -> MSt -> Prop := fun (t : MSt) (u : MSt) => forall (P : MSt -> Prop), P t -> P u
+def RvRR : MSt -> MSt -> (Count -> Count -> Word) -> Count -> Count -> Count -> Prop :=
+  fun (t : MSt) (u : MSt) (op : Count -> Count -> Word) (r : Count) (a : Count) (b : Count) =>
+    RvPut t r (bindW (regs t a) (fun (x : Count) => bindW (regs t b) (op x))) u
+def RvTick : Count -> Count -> Prop -> Prop := fun (p : Count) (q : Count) (step : Prop) =>
+  Both (EqN (addN p rvI) q) step
+# Partial normal-step semantics of the emitted scalar subset. BEQ has x0
+# as its second operand. SFENCE leaves these architectural banks unchanged.
+# No case dispatch inspects a source instruction, layout or simulation fact.
+def rvMachine : (Count -> Count) -> Count -> RvAction MSt :=
+  fun (d : Count -> Count) (w : Count) (p : Count) (t : MSt) (q : Count) (u : MSt) (i : RvInstr) =>
+    i (Type2 -> Prop)
+      (fun (r : RvReg) (a : RvReg) (s : Count) (g : RvReg) (j : Count) (b : RvReg) (A : Type2) =>
+        RvTick p q (RvPut t (rvName r) (bindW (regs t (rvName a)) (rvImm d (RvWrap w) s (rvLoI g j b))) u))
+      (fun (r : RvReg) (a : RvReg) (s : Count) (g : RvReg) (j : Count) (b : RvReg) (A : Type2) =>
+        RvTick p q (RvPut t (rvName r) (bindW (regs t (rvName a)) (rvImm d (RvSext w) s (rvLoI g j b))) u))
+      (fun (r : RvReg) (s : Count) (g : RvReg) (j : Count) (b : RvReg) (a : RvReg) (f : RvF3) (A : Type2) =>
+        RvTick p q (RvPut t (rvName r) (rvUpper d w s (rvLoU g j b a f)) u))
+      (fun (r : RvReg) (a : RvReg) (j : Count) (b : RvReg) (A : Type2) =>
+        RvTick p q (RvPut t (rvName r) (bindW (regs t (rvName a)) (rvShl w (rvUnsigned rvTwice (rvSh j b)))) u))
+      (fun (r : RvReg) (a : RvReg) (b : RvReg) (A : Type2) =>
+        RvTick p q (RvRR t u (rvPlus w) (rvName r) (rvName a) (rvName b)))
+      (fun (r : RvReg) (a : RvReg) (b : RvReg) (A : Type2) =>
+        RvTick p q (RvRR t u (RvWrap w) (rvName r) (rvName a) (rvName b)))
+      (fun (r : RvReg) (a : RvReg) (b : RvReg) (A : Type2) =>
+        RvTick p q (RvRR t u rvLess (rvName r) (rvName a) (rvName b)))
+      (fun (r : RvReg) (a : RvReg) (b : RvReg) (A : Type2) =>
+        RvTick p q (RvRR t u (rvMask w) (rvName r) (rvName a) (rvName b)))
+      (fun (r : RvReg) (a : RvReg) (A : Type2) =>
+        RvTick p q (RvPut t (rvName r) (bindW (regs t (rvName a)) (mem t)) u))
+      (fun (b : RvReg) (a : RvReg) (A : Type2) => RvTick p q (RvSave t (rvName b) (rvName a) u))
+      (fun (A : Type2) => RvTick p q (RvSameState t u))
+      (fun (a : RvReg) (b : RvReg) (s : Count) (j : Count) (g : RvReg) (h : Count) (l : RvF3) (A : Type2) =>
+        Both (RvSameState t u) (Both (EqN (rvName b) zeroN)
+          (RvBranch (ZeroReg (rvName a) t) (RvTarget d s (rvLoB j g h l) p q) (EqN (addN p rvI) q))))
+      (fun (s : Count) (a : RvReg) (f : RvF3) (j : Count) (g : RvReg) (h : Count) (l : RvF3) (A : Type2) =>
+        Both (RvSameState t u) (RvTarget d s (rvLoJ a f j g h l) p q))
+      (fun (A : Type2) => VoidP) Count

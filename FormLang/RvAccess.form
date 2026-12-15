@@ -1,0 +1,80 @@
+import RvAlu
+
+# Address formation is two real target instructions. Each intermediate
+# fits the word because the final address does; no bound on GP is hidden.
+theorem rv_address : forall (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt),
+    RvDouble d -> IsCount gp -> RvSync gp s t -> forall (a : Count) (ra : RvReg) (x : Count),
+    RvHome d a ra -> ResultW (regs s a) x -> IsCount x -> LtN (rvByte gp x) w ->
+    forall (Z : Prop), (forall (u : MSt), RvLine d w (rvAddress ra) t u -> RvSync gp s u ->
+      ResultW (regs u rv4) (rvByte gp x) -> Z) -> Z
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt) (hd : RvDouble d)
+    (hg : IsCount gp) (h : RvSync gp s t) (a : Count) (ra : RvReg) (x : Count) (ha : RvHome d a ra)
+    (hx : ResultW (regs s a) x) (ix : IsCount x) (safe : LtN (rvByte gp x) w) (Z : Prop)
+    (k : forall (u : MSt), RvLine d w (rvAddress ra) t u -> RvSync gp s u -> ResultW (regs u rv4) (rvByte gp x) -> Z) =>
+    (fun (mid : MSt) (hi : RvLine d w (rvOneI (rvSlli rvX4 ra rvO rvX3)) t mid)
+      (hm : RvSync gp s mid) (tmp : ResultW (regs mid rv4) (timesI x rv8)) =>
+      hm Z (fun (z : ResultW (regs mid zeroN) zeroN) (g : ResultW (regs mid rv3) gp)
+        (regsOk : RvGprs rvAll s mid) (memOk : RvMemory gp s mid) =>
+        k (setReg mid rv4 (EqN (rvByte gp x)))
+          (rv_chain d w (rvOneI (rvSlli rvX4 ra rvO rvX3)) (rvOneI (rvAdd rvX4 rvX4 rvX3)) t mid
+            (setReg mid rv4 (EqN (rvByte gp x))) hi
+            (rv_line d w (rvAdd rvX4 rvX4 rvX3) mid (setReg mid rv4 (EqN (rvByte gp x))) (fun (p : Count) =>
+              rv_rr_tick p mid (rvPlus w) rvX4 rvX4 rvX3 rv4 rv4 rv3 (timesI x rv8) gp (rvByte gp x)
+                (nat_refl rv4) (nat_refl rv4) (nat_refl rv3) rv_pos_tp tmp g
+                (rv_nowrap w (rvByte gp x) (both_intro (IsCount (rvByte gp x)) (LtN (rvByte gp x) w)
+                  (is_add (timesI x rv8) gp (is_times x rv8 ix count8I) hg) safe)))))
+          (rv_tp rvAll gp s mid (rvByte gp x) hm) (rv_reg_hit mid rv4 (rvByte gp x))))
+    (setReg t rv4 (EqN (timesI x rv8)))
+    (rv_line d w (rvSlli rvX4 ra rvO rvX3) t (setReg t rv4 (EqN (timesI x rv8))) (fun (p : Count) =>
+      rv_unary_tick p t (rvShl w rv3) rvX4 ra rv4 (rvIndex a) x (timesI x rv8)
+        (nat_refl rv4) (rv_name d hd a ra ha) rv_pos_tp (rv_load_reg gp s t h a x (rv_home_count d a ra ha) hx)
+        (rv_nowrap w (timesI x rv8) (both_intro (IsCount (timesI x rv8)) (LtN (timesI x rv8) w)
+          (is_times x rv8 ix count8I) (nat_lt_of_le_of_lt (timesI x rv8) (rvByte gp x) w
+            (nat_le_add_right (timesI x rv8) gp (is_times x rv8 ix count8I) hg) safe)))))
+    (rv_tp rvAll gp s t (timesI x rv8) h) (rv_reg_hit t rv4 (timesI x rv8))
+
+theorem rv_sim_ld : forall (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt),
+    RvDouble d -> IsCount gp -> RvSync gp s t -> forall (r : Count) (a : Count) (rd : RvReg) (ra : RvReg),
+    RvHome d r rd -> RvHome d a ra -> forall (x : Count) (y : Count),
+    ResultW (regs s a) x -> IsCount x -> LtN (rvByte gp x) w -> ResultW (mem s x) y ->
+    RvBasicStep d w gp (rvLdChunk rd ra) t (execB (ld r a) s)
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt) (hd : RvDouble d)
+    (hg : IsCount gp) (h : RvSync gp s t) (r : Count) (a : Count) (rd : RvReg) (ra : RvReg)
+    (hr : RvHome d r rd) (ha : RvHome d a ra) (x : Count) (y : Count) (hx : ResultW (regs s a) x)
+    (ix : IsCount x) (safe : LtN (rvByte gp x) w) (hy : ResultW (mem s x) y) (Z : Prop)
+    (k : forall (u : MSt), RvLine d w (rvLdChunk rd ra) t u -> RvSync gp (execB (ld r a) s) u -> Z) =>
+    rv_address d w gp s t hd hg h a ra x ha hx ix safe Z
+      (fun (u : MSt) (go : RvLine d w (rvAddress ra) t u) (hu : RvSync gp s u) (tmp : ResultW (regs u rv4) (rvByte gp x)) =>
+        hu Z (fun (z : ResultW (regs u zeroN) zeroN) (g : ResultW (regs u rv3) gp)
+          (regsOk : RvGprs rvAll s u) (memOk : RvMemory gp s u) =>
+          k (setReg u (rvIndex r) (EqN y))
+            (rv_chain d w (rvAddress ra) (rvOneI (rvLd rd rvX4)) t u (setReg u (rvIndex r) (EqN y)) go
+              (rv_line d w (rvLd rd rvX4) u (setReg u (rvIndex r) (EqN y)) (fun (p : Count) =>
+                rv_unary_tick p u (mem u) rd rvX4 (rvIndex r) rv4 (rvByte gp x) y (rv_name d hd r rd hr)
+                  (nat_refl rv4) (rv_pos_home r (rv_home_count d r rd hr)) tmp
+                  (rv_read (mem u (rvByte gp x)) y
+                    (rv_same_result (mem s x) (mem u (rvByte gp x)) y (memOk x ix) hy)))))
+            (rv_assign gp s u r (bindW (regs s a) (mem s)) y (rv_home_count d r rd hr) hu
+              (result_bind (regs s a) (mem s) x y hx hy))))
+
+theorem rv_sim_st : forall (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt),
+    RvDouble d -> IsCount gp -> RvSync gp s t -> forall (a : Count) (b : Count) (ra : RvReg) (rb : RvReg),
+    RvHome d a ra -> RvHome d b rb -> forall (x : Count) (y : Count),
+    ResultW (regs s a) x -> IsCount x -> LtN (rvByte gp x) w -> ResultW (regs s b) y ->
+    RvBasicStep d w gp (rvStChunk ra rb) t (execB (st a b) s)
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt) (hd : RvDouble d)
+    (hg : IsCount gp) (h : RvSync gp s t) (a : Count) (b : Count) (ra : RvReg) (rb : RvReg)
+    (ha : RvHome d a ra) (hb : RvHome d b rb) (x : Count) (y : Count) (hx : ResultW (regs s a) x)
+    (ix : IsCount x) (safe : LtN (rvByte gp x) w) (hy : ResultW (regs s b) y) (Z : Prop)
+    (k : forall (u : MSt), RvLine d w (rvStChunk ra rb) t u -> RvSync gp (execB (st a b) s) u -> Z) =>
+    rv_address d w gp s t hd hg h a ra x ha hx ix safe Z
+      (fun (u : MSt) (go : RvLine d w (rvAddress ra) t u) (hu : RvSync gp s u) (tmp : ResultW (regs u rv4) (rvByte gp x)) =>
+        k (setMem u (EqN (rvByte gp x)) (EqN y))
+          (rv_chain d w (rvAddress ra) (rvOneI (rvSd rb rvX4)) t u (setMem u (EqN (rvByte gp x)) (EqN y)) go
+            (rv_line d w (rvSd rb rvX4) u (setMem u (EqN (rvByte gp x)) (EqN y)) (fun (p : Count) =>
+              rv_tick p (RvSave u (rvName rb) rv4 (setMem u (EqN (rvByte gp x)) (EqN y)))
+                (fun (P : MSt -> Prop) (put : forall (i : Count) (j : Count), regs u rv4 i -> regs u (rvName rb) j ->
+                  P (setMem u (EqN i) (EqN j))) => put (rvByte gp x) y (rv_read (regs u rv4) (rvByte gp x) tmp)
+                    (nat_symm (rvName rb) (rvIndex b) (rv_name d hd b rb hb) (fun (k : Count) => regs u k y)
+                      (rv_read (regs u (rvIndex b)) y (rv_load_reg gp s u hu b y (rv_home_count d b rb hb) hy)))))))
+          (rv_store_sync gp s u (regs s a) (regs s b) x y hg ix hu hx hy))

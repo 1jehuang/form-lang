@@ -1,0 +1,66 @@
+import RvLine
+
+# A constructive forward simulation of a basic instruction. The source
+# poststate is execB, not a value chosen by the machine specification.
+def RvBasicStep : (Count -> Count) -> Count -> Count -> RvChunk -> MSt -> MSt -> Prop :=
+  fun (d : Count -> Count) (w : Count) (gp : Count) (a : RvChunk) (t : MSt) (s : MSt) =>
+  forall (Z : Prop), (forall (u : MSt), RvLine d w a t u -> RvSync gp s u -> Z) -> Z
+theorem rv_plain : forall (w : Count) (u : Count) (b : Count) (v : Count), RvWithin w v ->
+    EqN (addN b v) u -> RvWrap w u b v
+  by term fun (w : Count) (u : Count) (b : Count) (v : Count) (h : RvWithin w v) (e : EqN (addN b v) u)
+    (Z : Prop) (k : RvWithin w v -> forall (q : Count) (r : Count), IsCount q -> IsCount r ->
+      EqN (addN b (addN v (timesI q w))) (addN u (timesI r w)) -> Z) =>
+    k h zeroN zeroN is_zero is_zero (nat_congr pc (addN b v) u e)
+theorem rv_nowrap : forall (w : Count) (v : Count), RvWithin w v -> RvWrap w v zeroN v
+  by term fun (w : Count) (v : Count) (h : RvWithin w v) =>
+    rv_plain w v zeroN v h (nat_zero_add v (both_left (IsCount v) (LtN v w) h))
+theorem rv_rr_tick : forall (p : Count) (t : MSt) (op : Count -> Count -> Word)
+    (rd : RvReg) (ra : RvReg) (rb : RvReg) (r : Count) (a : Count) (b : Count)
+    (x : Count) (y : Count) (n : Count), EqN (rvName rd) r -> EqN (rvName ra) a -> EqN (rvName rb) b ->
+    LtN zeroN r -> ResultW (regs t a) x -> ResultW (regs t b) y -> op x y n ->
+    RvTick p (addN p rvI) (RvRR t (setReg t r (EqN n)) op (rvName rd) (rvName ra) (rvName rb))
+  by term fun (p : Count) (t : MSt) (op : Count -> Count -> Word)
+    (rd : RvReg) (ra : RvReg) (rb : RvReg) (r : Count) (a : Count) (b : Count) (x : Count) (y : Count) (n : Count)
+    (er : EqN (rvName rd) r) (ea : EqN (rvName ra) a) (eb : EqN (rvName rb) b)
+    (hr : LtN zeroN r) (ha : ResultW (regs t a) x) (hb : ResultW (regs t b) y) (h : op x y n) =>
+    rv_tick p (RvRR t (setReg t r (EqN n)) op (rvName rd) (rvName ra) (rvName rb))
+      (nat_symm (rvName rd) r er (fun (z : Count) => RvRR t (setReg t r (EqN n)) op z (rvName ra) (rvName rb))
+        (nat_symm (rvName ra) a ea (fun (z : Count) => RvRR t (setReg t r (EqN n)) op r z (rvName rb))
+          (nat_symm (rvName rb) b eb (RvRR t (setReg t r (EqN n)) op r a) (rv_binary t op r a b x y n hr ha hb h))))
+theorem rv_unary_tick : forall (p : Count) (t : MSt) (op : Count -> Word) (rd : RvReg) (ra : RvReg)
+    (r : Count) (a : Count) (x : Count) (n : Count), EqN (rvName rd) r -> EqN (rvName ra) a ->
+    LtN zeroN r -> ResultW (regs t a) x -> op x n ->
+    RvTick p (addN p rvI) (RvPut t (rvName rd) (bindW (regs t (rvName ra)) op) (setReg t r (EqN n)))
+  by term fun (p : Count) (t : MSt) (op : Count -> Word) (rd : RvReg) (ra : RvReg)
+    (r : Count) (a : Count) (x : Count) (n : Count) (er : EqN (rvName rd) r) (ea : EqN (rvName ra) a)
+    (hr : LtN zeroN r) (ha : ResultW (regs t a) x) (h : op x n) =>
+    rv_tick p (RvPut t (rvName rd) (bindW (regs t (rvName ra)) op) (setReg t r (EqN n)))
+      (nat_symm (rvName rd) r er (fun (z : Count) => RvPut t z (bindW (regs t (rvName ra)) op) (setReg t r (EqN n)))
+        (nat_symm (rvName ra) a ea (fun (z : Count) => RvPut t r (bindW (regs t z) op) (setReg t r (EqN n)))
+          (rv_unary t op r a x n hr ha h)))
+theorem rv_sim_add : forall (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt),
+    RvDouble d -> RvSync gp s t -> forall (r : Count) (a : Count) (b : Count) (rd : RvReg) (ra : RvReg) (rb : RvReg),
+    RvHome d r rd -> RvHome d a ra -> RvHome d b rb -> forall (x : Count) (y : Count),
+    ResultW (regs s a) x -> ResultW (regs s b) y -> RvWithin w (addN x y) ->
+    RvBasicStep d w gp (rvOneI (rvAdd rd ra rb)) t (execB (addI r a b) s)
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt) (hd : RvDouble d) (h : RvSync gp s t)
+    (r : Count) (a : Count) (b : Count) (rd : RvReg) (ra : RvReg) (rb : RvReg)
+    (hr : RvHome d r rd) (ha : RvHome d a ra) (hb : RvHome d b rb) (x : Count) (y : Count)
+    (hx : ResultW (regs s a) x) (hy : ResultW (regs s b) y) (safe : RvWithin w (addN x y)) (Z : Prop)
+    (k : forall (u : MSt), RvLine d w (rvOneI (rvAdd rd ra rb)) t u -> RvSync gp (execB (addI r a b) s) u -> Z) =>
+    k (setReg t (rvIndex r) (EqN (addN x y)))
+      (rv_line d w (rvAdd rd ra rb) t (setReg t (rvIndex r) (EqN (addN x y))) (fun (p : Count) =>
+        rv_rr_tick p t (rvPlus w) rd ra rb (rvIndex r) (rvIndex a) (rvIndex b) x y (addN x y)
+          (rv_name d hd r rd hr) (rv_name d hd a ra ha) (rv_name d hd b rb hb) (rv_pos_home r (rv_home_count d r rd hr))
+          (rv_load_reg gp s t h a x (rv_home_count d a ra ha) hx) (rv_load_reg gp s t h b y (rv_home_count d b rb hb) hy)
+          (rv_nowrap w (addN x y) safe)))
+      (rv_assign gp s t r (bindW (regs s a) (fun (i : Count) => bindW (regs s b) (fun (j : Count) => EqN (addN i j))))
+        (addN x y) (rv_home_count d r rd hr) h
+        (result_bind (regs s a) (fun (i : Count) => bindW (regs s b) (fun (j : Count) => EqN (addN i j))) x (addN x y) hx
+          (result_bind (regs s b) (fun (j : Count) => EqN (addN x j)) y (addN x y) hy (result_single (addN x y)))))
+theorem rv_sim_fence : forall (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt),
+    RvSync gp s t -> RvBasicStep d w gp (rvOneI rvSfence) t (execB fence s)
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt) (h : RvSync gp s t)
+    (Z : Prop) (k : forall (u : MSt), RvLine d w (rvOneI rvSfence) t u -> RvSync gp s u -> Z) =>
+    k t (rv_line d w rvSfence t t (fun (p : Count) =>
+      rv_tick p (RvSameState t t) (fun (P : MSt -> Prop) (x : P t) => x))) h
