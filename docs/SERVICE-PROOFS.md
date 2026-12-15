@@ -416,7 +416,7 @@ sequential ABI projections, not quota instructions executed between rows.
 For actual row read counts `a` and `b`, [FinalClock.price](../FormLang/Architecture/ServicePlatformFinalClock.lean)
 gives `715 + 3a` and `716 + 3b`. [FinalBudget.price](../FormLang/Architecture/ServicePlatformFinalBudget.lean)
 gives `total = k + 24287 + 3(a + b)` with `104 ≤ a + b ≤ 104B`.
-This subtotal excludes interrupt delivery, guard sampling, switch glue,
+This subtotal excludes interrupt delivery, both guards, switch glue,
 quota hooks and DONE. These are projected instructions, not device latency
 or hardware cycles.
 
@@ -492,8 +492,7 @@ If `a`, `b`, `d` are reads consumed by A, B and DONE respectively, then
 `j = a + b + d`, `n = 715 + 3a`, `l = 716 + 3b` and `i = 173 + 3d`.
 The projected subtotal through OUT is `k + 24460 + 3j`, at most
 `25289 + 357B` under `Within B lsr`. It still excludes interrupt delivery,
-guard sampling, switch glue and quota hooks. The route is sampled, not
-executed. This is neither a cycle guarantee nor a hardware release test.
+both guards, switch glue and quota hooks.
 
 [SerialSafety.safe](../FormLang/Architecture/ServicePlatformSerialSafety.lean)
 ties success to the receipt, `Kept`, device-only replies and exactly `j`
@@ -503,9 +502,32 @@ polls in `j + 120` events. With other inputs fixed, agreement on samples
 rules out any other successful fuels, state or replies on that extension.
 No agreement at index `j` or beyond is needed.
 
-The [model witness](../scripts/proof-witness/Check.lean) samples the valid
-route rather than stepping the guard. The continuation uses the first
-A-root case and identity `gf` for B delivery. Cold means cleared low-walk
+Given `Handoff` and a successful `ServicePlatformTerminalRun.run`,
+[ServicePlatformRouteCharge.paths](../FormLang/Architecture/ServicePlatformRouteCharge.lean)
+recovers both [Routed](../FormLang/Architecture/ServicePlatformRoute.lean)
+traces and the DONE path from that same run. B starts polling at A's actual
+read count. Each guard starts at [ServicePlatformRouteStep.beginAt](../FormLang/Architecture/ServicePlatformRouteStep.lean)
+(`0x100383`, after a projected CALL). It executes 11 decoded instructions
+to the formatter at `0x1003cc`, checking vector 129, status 1 and the value
+range. The row retains the incoming branch state, including the loaded
+result pointer and computed CF and ZF (both clear), rather than restoring
+pre-guard flags. Operand reads use the aligned warm word view, not fresh
+byte translations or page walks.
+
+With a matching `ServicePlatformLaunch.Run`, `ServicePlatformRouteCharge.price`
+adds the two guards without changing row fuels or the prior totals:
+`subtotal k n l i = ServicePlatformFinal.total k n l + i + 2 * 11`
+`= k + 24482 + 3j`, between `k + 24839` and `25311 + 3j` inclusive.
+Both subtotals count projected instructions, not cycles or wall-clock time.
+Neither is a hardware release test.
+
+The [staged witness](../scripts/proof-witness/Check.lean) calls `enter` in
+`checkExitRow` and `checkShutdownB`, checks the formatter PC and flags and
+runs each row from that state. `checkRouteControls` rejects vectors 128 and
+130, status 2, value 256, status zero with a nonzero value, and six opcode
+mutations. The zero/zero pair reaches the formatter with CF clear and ZF set.
+
+The continuation uses the first A-root case and identity `gf` for B delivery. Cold means cleared low-walk
 accessed bits with stale TSS and changed saved state, not a cold boot.
 `checkExitB`, `checkShutdownB` and
 `checkDone` cover three continuations, not three hardware measurements:
