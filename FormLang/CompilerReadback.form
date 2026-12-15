@@ -1,0 +1,61 @@
+import IsaDense
+import CompilerBinary
+
+# Records are eliminators, so equate the four observable fields rather
+# than appealing to any extensionality axiom for record functions.
+theorem reads_same : forall (m : Regs) (a : Count) (x : Count) (y : Count),
+    Reads m a x -> Reads m a y -> EqN x y
+  by term fun (m : Regs) (a : Count) (x : Count) (y : Count) (h : Reads m a x) (g : Reads m a y) =>
+    both_right (m a x) (forall (z : Count), m a z -> EqN x z) h y
+      (both_left (m a y) (forall (z : Count), m a z -> EqN y z) g)
+def FieldsI : Type2 := Count -> Count -> Count -> Count -> Prop
+def ObservesI : FieldsI -> Record -> Prop := fun (P : FieldsI) (w : Record) =>
+  P (opcode w) (argA w) (argB w) (argC w)
+theorem read_record_same : forall (m : Regs) (a : Count) (v : Record) (w : Record),
+    ReadRecord m a v -> ReadRecord m a w -> forall (P : FieldsI), ObservesI P v -> ObservesI P w
+  by term fun (m : Regs) (a : Count) (v : Record) (w : Record) (h : ReadRecord m a v) (g : ReadRecord m a w)
+    (P : FieldsI) (k : ObservesI P v) => h (ObservesI P w)
+      (fun (o : Reads m a (opcode v)) (x : Reads m (addN a w1) (argA v))
+        (y : Reads m (addN a w2) (argB v)) (z : Reads m (addN a w3) (argC v)) => g (ObservesI P w)
+          (fun (p : Reads m a (opcode w)) (l : Reads m (addN a w1) (argA w))
+            (r : Reads m (addN a w2) (argB w)) (s : Reads m (addN a w3) (argC w)) =>
+            reads_same m (addN a w3) (argC v) (argC w) z s (P (opcode w) (argA w) (argB w))
+              (reads_same m (addN a w2) (argB v) (argB w) y r
+                (fun (b : Count) => P (opcode w) (argA w) b (argC v))
+                (reads_same m (addN a w1) (argA v) (argA w) x l
+                  (fun (b : Count) => P (opcode w) b (argB v) (argC v))
+                  (reads_same m a (opcode v) (opcode w) o p
+                    (fun (b : Count) => P b (argA v) (argB v) (argC v)) k)))))
+
+# Any successful decode at this address must agree with the encoded
+# instruction there. No assumption that the decoder is single-valued.
+theorem read_decode : forall (m : Regs) (a : Count) (v : Record) (i : Instr) (j : Instr),
+    ReadRecord m a v -> ReadRecord m a (encode j) -> WireInstr j -> decodeRecord v (EqI i) -> EqI i j
+  by term fun (m : Regs) (a : Count) (v : Record) (i : Instr) (j : Instr)
+    (h : ReadRecord m a v) (g : ReadRecord m a (encode j)) (wj : WireInstr j) (k : decodeRecord v (EqI i)) =>
+    decode1_encode j wj (EqI i) (fun (P : Prop) => P)
+      (read_record_same m a v (encode j) h g
+        (fun (o : Count) (x : Count) (y : Count) (z : Count) => decode1 o x y z (EqI i)) k)
+theorem fetchW_cell : forall (d : Code) (m : Regs) (base : Count), Packed d -> At m base (assemble d) ->
+    forall (p : Count) (i : Instr), fetchW m base (span d) p i -> Cell d p i
+  by term fun (d : Code) (m : Regs) (base : Count) (wd : Packed d) (out : At m base (assemble d))
+    (p : Count) (i : Instr) (h : fetchW m base (span d) p i) => h (Cell d p i)
+      (fun (v : Record) (l : Within (span d) p) (r : ReadRecord m (recordPC base p) v)
+        (k : decodeRecord v (EqI i)) => wd (Cell d p i) (fun (hd : Image d) (w : HasWire d) =>
+          cell_total d hd p l (Cell d p i) (fun (j : Instr) (f : Cell d p j) =>
+            read_decode m (recordPC base p) v i j r (read_assembled d m base out p j f) (w p j f) k
+              (fun (n : Instr) => Cell d p n -> Cell d p i) (fun (g : Cell d p i) => g) f)))
+
+# Reverse the entire binary execution, not just the fetched instruction.
+# The shift by 0 below normalizes to precisely the same two endpoints.
+theorem binary_to_machine : forall (d : Code) (m : Regs) (base : Count), Packed d -> At m base (assemble d) ->
+    forall (s : MSt) (t : MSt) (x : Vec), BinaryRun m base d s t x -> MRun d s t x
+  by term fun (d : Code) (m : Regs) (base : Count) (wd : Packed d) (out : At m base (assemble d))
+    (s : MSt) (t : MSt) (x : Vec) => steps_shift (fetchW m base (span d)) (fetch d) zeroN is_zero
+      (fun (p : Count) (i : Instr) (h : fetchW m base (span d) p i) =>
+        codeAt_self d p i (fetchW_cell d m base wd out p i h)) zeroN s (pc (span d)) t x
+theorem machine_to_binary : forall (d : Code) (m : Regs) (base : Count), Packed d -> At m base (assemble d) ->
+    forall (s : MSt) (t : MSt) (x : Vec), MRun d s t x -> BinaryRun m base d s t x
+  by term fun (d : Code) (m : Regs) (base : Count) (wd : Packed d) (out : At m base (assemble d))
+    (s : MSt) (t : MSt) (x : Vec) (h : MRun d s t x) =>
+    locate_asm d s t x h (fetchW m base (span d)) zeroN is_zero (loaded_codeAt d m base wd out)

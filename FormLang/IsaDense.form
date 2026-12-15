@@ -1,0 +1,69 @@
+import IsaFetch
+
+# Construct the offset, rather than assuming a subtraction operation with
+# a cancellation law. This also supplies witnesses for saturating subW.
+theorem count_diff : forall (a : Count) (p : Count), IsCount a -> LeN a p ->
+    forall (Z : Prop), (forall (k : Count), IsCount k -> EqN (addN a k) p -> Z) -> Z
+  by term fun (a : Count) (p : Count) (ha : IsCount a) (l : LeN a p) =>
+    l (fun (x : Count) => forall (Z : Prop), (forall (k : Count), IsCount k -> EqN (addN a k) x -> Z) -> Z)
+      (fun (Z : Prop) (f : forall (k : Count), IsCount k -> EqN (addN a k) a -> Z) =>
+        f zeroN is_zero (nat_add_zero a ha))
+      (fun (x : Count) (ih : forall (Z : Prop), (forall (k : Count), IsCount k -> EqN (addN a k) x -> Z) -> Z)
+        (Z : Prop) (f : forall (k : Count), IsCount k -> EqN (addN a k) (succN x) -> Z) =>
+        ih Z (fun (k : Count) (hk : IsCount k) (e : EqN (addN a k) x) =>
+          f (succN k) (is_succ k hk) (e (fun (y : Count) => EqN (addN a (succN k)) (succN y))
+            (nat_add_succ a k ha))))
+theorem count_lt_cancel : forall (a : Count) (k : Count) (b : Count),
+    IsCount a -> IsCount k -> IsCount b -> LtN (addN a k) (addN a b) -> LtN k b
+  by term fun (a : Count) (k : Count) (b : Count) (ha : IsCount a) (hk : IsCount k) (hb : IsCount b)
+    (l : LtN (addN a k) (addN a b)) =>
+    (fun (bad : LeN b k -> VoidP) => nat_le_total k hk b hb (LtN k b)
+      (fun (m : LeN k b) => nat_le_cases k b m (LtN k b)
+        (fun (e : EqN k b) => bad (e (fun (x : Count) => LeN x k) (nat_le_refl k)) (LtN k b))
+        (fun (r : LtN k b) => r))
+      (fun (m : LeN b k) => bad m (LtN k b)))
+      (fun (m : LeN b k) => nat_not_lt_of_ge (addN a b) (addN a k) (is_add a b ha hb)
+        (nat_add_le_add_left b k a ha m) l)
+
+# A position of a concatenation belongs either to the prefix or to the
+# suffix at a unique shifted index. No list selector or choice is needed.
+theorem within_split : forall (a : Count) (b : Count) (p : Count), IsCount a -> IsCount b ->
+    Within (addN a b) p -> forall (Z : Prop), (Within a p -> Z) ->
+    (forall (k : Count), Within b k -> EqN (addN a k) p -> Z) -> Z
+  by term fun (a : Count) (b : Count) (p : Count) (ha : IsCount a) (hb : IsCount b)
+    (h : Within (addN a b) p) (Z : Prop) (left : Within a p -> Z)
+    (right : forall (k : Count), Within b k -> EqN (addN a k) p -> Z) =>
+    h Z (fun (hp : IsCount p) (l : LtN p (addN a b)) =>
+      (fun (tail : LeN a p -> Z) => nat_le_total p hp a ha Z
+        (fun (m : LeN p a) => nat_le_cases p a m Z
+          (fun (e : EqN p a) => tail (e (fun (x : Count) => LeN x p) (nat_le_refl p)))
+          (fun (r : LtN p a) => left (both_intro (IsCount p) (LtN p a) hp r))) tail)
+        (fun (m : LeN a p) => count_diff a p ha m Z
+          (fun (k : Count) (hk : IsCount k) (e : EqN (addN a k) p) =>
+            right k (both_intro (IsCount k) (LtN k b) hk (count_lt_cancel a k b ha hk hb
+              (nat_symm (addN a k) p e (fun (x : Count) => LtN x (addN a b)) l))) e)))
+
+def HasCell : Code -> Count -> Prop := fun (d : Code) (p : Count) =>
+  forall (Z : Prop), (forall (i : Instr), Cell d p i -> Z) -> Z
+def DenseI : Code -> Prop := fun (d : Code) => forall (p : Count), Within (span d) p -> HasCell d p
+theorem dense_join : forall (a : Code) (b : Code), Image a -> Image b -> DenseI a -> DenseI b -> DenseI (joinI a b)
+  by term fun (a : Code) (b : Code) (ia : Image a) (ib : Image b) (da : DenseI a) (db : DenseI b)
+    (p : Count) (h : Within (span (joinI a b)) p) (Z : Prop) (f : forall (i : Instr), Cell (joinI a b) p i -> Z) =>
+    within_split (span a) (span b) p (image_span a ia) (image_span b ib) h Z
+      (fun (l : Within (span a) p) => da p l Z (fun (i : Instr) (c : Cell a p i) =>
+        f i (fun (R : Fetch) (left : forall (x : Count) (j : Instr), Cell a x j -> R x j)
+          (right : forall (x : Count) (j : Instr), Cell b x j -> R (addN (span a) x) j) => left p i c)))
+      (fun (k : Count) (l : Within (span b) k) (e : EqN (addN (span a) k) p) =>
+        db k l Z (fun (i : Instr) (c : Cell b k i) =>
+          f i (fun (R : Fetch) (left : forall (x : Count) (j : Instr), Cell a x j -> R x j)
+            (right : forall (x : Count) (j : Instr), Cell b x j -> R (addN (span a) x) j) =>
+              e (fun (x : Count) => R x i) (right k i c))))
+theorem cell_total : forall (d : Code), Image d -> DenseI d
+  by term image_ind DenseI
+    (fun (p : Count) (h : Within zeroN p) => nat_not_succ_le_zero p
+      (both_right (IsCount p) (LtN p zeroN) h) (HasCell emptyI p))
+    (fun (i : Instr) (p : Count) (h : Within w1 p) => h (HasCell (oneI i) p)
+      (fun (hp : IsCount p) (l : LtN p w1) (Z : Prop) (f : forall (j : Instr), Cell (oneI i) p j -> Z) =>
+        f i (fun (R : Fetch) (r : R zeroN i) => nat_symm p zeroN
+          (nat_eq_zero_of_le_zero p (nat_le_of_succ_le_succ p zeroN hp is_zero l))
+          (fun (x : Count) => R x i) r))) dense_join
