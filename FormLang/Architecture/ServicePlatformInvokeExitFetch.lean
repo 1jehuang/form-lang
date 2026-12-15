@@ -33,15 +33,16 @@ private theorem prefixBytes {m : Bytes} (image : ByteArray)
     0x19039 + (d+j) by omega]
   exact atOffset image _ _ _ _
 
-theorem sites {x : XSt} {m : Bytes} (root : x.m.cr3 = Sys.KBootPages.root .a * 4096)
+theorem sites_at {x : XSt} {m : Bytes} (t : Sys.KBootPages.Tenant)
+    (rootEq : x.m.cr3 = Sys.KBootPages.root t * 4096)
     (cpl : x.m.cpl = 3) (tables : ServicePlatformUserTables.Tables m)
-    (marks : ServicePlatformInvokeMarks.Marked m) (text : ServicePlatformInvokeText.Text m) :
+    (marks : ServicePlatformInvokeMarks.Marked m t) (text : ServicePlatformInvokeText.Text m) :
     fetch 0x200039 x m = some (.store 0 0,4,m) ∧
     fetch 0x20003d x m = some (.store 2 8,5,m) ∧
     fetch 0x200042 x m = some (.interrupt 129,2,m) := by
   have prefixEq := prefixBytes staged text (eq_of_beq Backend.X64StagedPolicy.staged_exit)
-  have win := ServicePlatformShimFetch.window_text .a tables marks.text 5
-  simp only [fetch,cpl,guard,↓reduceIte,pure,Option.bind_eq_bind,Option.bind_some,root,
+  have win := ServicePlatformShimFetch.window_text t tables marks.text 5
+  simp only [fetch,cpl,guard,↓reduceIte,pure,Option.bind_eq_bind,Option.bind_some,rootEq,
     win 0x200039 (by decide) (by decide), win 0x20003d (by decide) (by decide),
     win 0x200042 (by decide) (by decide), List.map_map, Function.comp_def,
     UInt8.ofNat_toNat]
@@ -53,5 +54,14 @@ theorem sites {x : XSt} {m : Bytes} (root : x.m.cr3 = Sys.KBootPages.root .a * 4
   · rw [← List.take_append_drop 2 (ServiceLoader.block m 0x200042 5),
       prefixEq 9 2 (by decide) (by decide)]; rfl
 
+theorem sites {x : XSt} {m : Bytes} (root : x.m.cr3 = Sys.KBootPages.root .a * 4096)
+    (cpl : x.m.cpl = 3) (tables : ServicePlatformUserTables.Tables m)
+    (marks : ServicePlatformInvokeMarks.Marked m) (text : ServicePlatformInvokeText.Text m) :
+    fetch 0x200039 x m = some (.store 0 0,4,m) ∧
+    fetch 0x20003d x m = some (.store 2 8,5,m) ∧
+    fetch 0x200042 x m = some (.interrupt 129,2,m) :=
+  sites_at .a root cpl tables marks text
+
+#print axioms sites_at
 #print axioms sites
 end FormLang.Architecture.ServicePlatformInvokeExitFetch
