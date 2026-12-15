@@ -228,6 +228,50 @@ private def shareDispatch (x : XSt) : {y // y = x} := by
 section ExitRow
 open BootSerialReturn BootSerialAccess
 
+open ServicePlatformShimStep (finishJob beginJob) in
+open BootByteWalk (word) in
+open ServicePlatformFirstWrites (put) in
+private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : BootByteWalk.Bytes) : IO Unit := do
+  -- B uses data slot 2 and stack slot 4 in its own leaf table.
+  let ranges := [(0x10d000,8), (0x10e000,8), (0x10f008,8), (0x110000,40),
+    (0x111000,24), (0x200000,80)]
+  let post ← ranges.foldlM (fun m (a,n) => pure (shareRange m a n).val) post
+  let some (guest,ram) := finishJob .b out (.load 7 0) 4 post
+    | throw (IO.userError "B shim failed before guest entry")
+  unless guest.r 7 == 0 && guest.r 6 == Placement.cursor .b && guest.r 2 == 1 &&
+      guest.r 1 == 1 && guest.r RSP == 0x204ff8 && guest.r GP == 0 do
+    throw (IO.userError "wrong B guest registers")
+  unless word ram 0x112ff8 == 0x200039 && ram 0x112ff7 == post 0x112ff7 &&
+      word ram 0x110020 == (word post 0x110020 ||| 0x60) &&
+      word ram 0x110010 == (word post 0x110010 ||| 0x20) do
+    throw (IO.userError "wrong B CALL store or page marks")
+  for i in [:1024] do
+    unless word ram (0x107000 + 8*i) == 0 do throw (IO.userError s!"B shim revived A word {i}")
+  unless word ram 0x109000 == 0 && word ram 0x101000 == 2 && word ram 0x101008 == 2 do
+    throw (IO.userError "B shim lost retirement or paid ledger")
+  if (finishJob .b out (.load 7 0) 5 post).isSome then
+    throw (IO.userError "B accepted wrong LOAD length")
+  let some (_,first,_) := beginJob .b out (.load 7 0) 4 (put post 0x111000 42)
+    | throw (IO.userError "B refused changed operand")
+  unless first.r 7 == 42 do throw (IO.userError "B ignored changed operand")
+  let noData := fun a => if a == 0x110010 then post a &&& 0xfb else post a
+  if (beginJob .b out (.load 7 0) 4 noData).isSome then
+    throw (IO.userError "B read supervisor data")
+  if (finishJob .b out (.load 7 0) 4 (put post 0x111010 257)).isSome then
+    throw (IO.userError "B accepted gas 257")
+  let broken := fun a => if a == 0x200006 then 0xff else post a
+  if (finishJob .b out (.load 7 0) 4 broken).isSome then
+    throw (IO.userError "B accepted corrupt second opcode")
+  for mask in [0xfb, 0xfd] do
+    let blocked := fun a => if a == 0x110020 then post a &&& mask else post a
+    if (finishJob .b out (.load 7 0) 4 blocked).isSome then
+      throw (IO.userError "B wrote protected stack")
+  IO.println "PASS: delayed B translated header, CALL, page marks, scrub, ledger and controls"
+
+#print axioms shareRange
+#print axioms ServicePlatformShimStep.finishJob
+#print axioms checkTranslatedB
+
 open ServicePlatformPeerResume in
 open BootByteWalk (word) in
 open ServicePlatformFirstWrites (put) in
@@ -256,6 +300,7 @@ private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) : IO Unit
       unless word post a == w.m.mem a do throw (IO.userError s!"B return changed {a}")
   unless word post 0x109000 == 0 && word post 0x101000 == 2 && word post 0x101008 == 2 do
     throw (IO.userError "B return lost retirement or paid ledger")
+  checkTranslatedB out post
   let m := ServicePlatformInitBytes.byte w
   if (beginJobAt true (w.set 0 0x109000) m).isSome ||
       (beginJobAt true w (put m 0x113008 0x103000)).isSome then
@@ -308,7 +353,7 @@ private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes)
         ServicePortLog.writes t.log == Receipt.line 0x201000 1 42 do
       throw (IO.userError s!"wrong A row at {n} steps")
     if controls then
-      if period == 1 then checkExitReplay t m scratch
+      checkExitReplay t m scratch
       for fuel in [n-1,n+1] do
         if (ServicePlatformExitFuel.attempt lsr m fuel s).isSome then throw (IO.userError s!"A row accepted {fuel}")
   if controls then
