@@ -19,6 +19,16 @@ def main(compiler, probes):
             subprocess.run(cmd, check=True, timeout=30)
             if output.read_bytes() != (probes/(name+'.elf')).read_bytes():
                 raise ValueError(f'native byte disagreement: {name}')
+        # Exercise the actual precommit guard, not just the later shell cmp.
+        reference = path/'reference.elf'
+        altered = bytearray(output.read_bytes())
+        altered[-1] ^= 1
+        reference.write_bytes(altered)
+        output.write_bytes(b'prior')
+        mismatch = subprocess.run([*cmd, '--reference', reference], capture_output=True, timeout=30)
+        if (mismatch.returncode != 1 or output.read_bytes() != b'prior' or
+                mismatch.stderr.strip() != b'artifact differs from bootstrap reference'):
+            raise ValueError(f'failed bootstrap comparison: {mismatch.stderr!r}')
         # Reject both directions just outside B reach, malformed source,
         # unsupported register/subword and noncanonical or invalid jump targets.
         cases = [b'A 1 6 0 0 2', b'A 1 7 1 1 0', b'A 1 7 0 18446744073709551615 0',

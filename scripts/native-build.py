@@ -4,10 +4,10 @@ import argparse
 import os
 from pathlib import Path
 import struct
-import subprocess
 import sys
 import tempfile
 
+from native_artifact import publish_bytes
 from rv64_guest import halted
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +19,7 @@ def address(word):
     return 0x82000000 + word * 8
 
 
-def build(source, output, compiler, kind):
+def build(source, output, compiler, kind, reference=None):
     with source.open('rb') as stream:
         data = stream.read(MAX_TEXT + 1)
     if not 0 < len(data) <= MAX_TEXT or 0 in data:
@@ -53,11 +53,8 @@ def build(source, output, compiler, kind):
         if kind == 'elf':
             # Pure narrowing of guest-generated cells, including the entire ELF shell.
             result = b''.join(struct.pack('<I', w) for w, in struct.iter_unpack('<Q', result))
-        artifact = tmp/'artifact'
-        artifact.write_bytes(result)
-        subprocess.run([sys.executable, ROOT/'scripts/native-artifact.py', artifact, output,
-                        str(len(result))], check=True)
-        print(f'{source} -> {output} ({len(result)} {kind} bytes)')
+    publish_bytes(result, output, reference.read_bytes() if reference is not None else None)
+    print(f'{source} -> {output} ({len(result)} {kind} bytes)')
 
 
 if __name__ == '__main__':
@@ -65,6 +62,7 @@ if __name__ == '__main__':
     cli.add_argument('source', type=Path)
     cli.add_argument('output', type=Path)
     cli.add_argument('compiler', type=Path, nargs='?', default=ROOT/'bootstrap/native.elf')
+    cli.add_argument('--reference', type=Path, help='require byte equality before publication')
     cli.add_argument('--kind', choices=('form', 'serialized', 'elf'), default='elf')
     try:
         build(**vars(cli.parse_args()))

@@ -2,14 +2,13 @@
 """Fault and namespace controls for the production publisher. No guest required."""
 import os
 from pathlib import Path
-import runpy
 import secrets
 import stat
 import tempfile
 import unittest
 from unittest.mock import patch
 
-publish = runpy.run_path(str(Path(__file__).with_name('native-artifact.py')))['publish']
+from native_artifact import publish, publish_bytes
 
 
 class Publication(unittest.TestCase):
@@ -26,6 +25,16 @@ class Publication(unittest.TestCase):
 
     def commit(self):
         publish(self.source, self.target, 256)
+
+    def test_checked_publication(self):
+        reference = self.source.read_bytes()
+        for candidate in (reference[:-1], reference + b'x', b'x' + reference[1:]):
+            with patch.object(os, 'open') as opened, self.assertRaises(ValueError):
+                publish_bytes(candidate, self.target, reference)
+            opened.assert_not_called()
+            self.assertEqual(self.target.read_bytes(), b'prior')
+        publish_bytes(reference, self.target, reference)
+        self.assertEqual(self.target.read_bytes(), reference)
 
     def test_create(self):
         self.target.unlink()

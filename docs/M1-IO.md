@@ -1,6 +1,6 @@
 # M1: one host artifact
 
-**Contract.** On a normal return from `scripts/native-artifact.py`'s `publish`,
+**Contract.** On a normal return from `scripts/native_artifact.py`'s `publish_bytes`,
 the chosen directory entry names a regular file containing exactly the source
 bytes. On a synchronous publication failure the entry is unchanged, including
 absence. The commit point is one successful same-directory rename. Existing
@@ -14,22 +14,33 @@ adds both cursor checks and lossless narrowing for ELF.
 `NativeFileProtocol.run_refines` proves that the modeled byte extraction,
 descriptor checks and rename decision implement that contract. `machine_file`
 connects this to a stopped physical snapshot corresponding to the modeled
-compiler state. **Reviewed and tested,
+compiler state. `machine_extract` recovers the exact candidate from any such
+snapshot. For the bootstrap's pinned ELF builds, `NativeFileProtocol.checked_exact`
+proves rejection preserves the destination even for arbitrary candidate bytes.
+`NativeBootstrap.checked_reboot` proves that a successful checked publication
+against the modeled seed supplies a bootable next generation without requiring
+a faithful dump. This is an integrity guarantee, not proof that a matching
+candidate was computed by the guest. **Reviewed and tested,
 not mechanized:** the correspondence below from Python and OS operations to
 those arguments. This does not verify the interpreter, kernel, guest monitor
 or transfer from guest RAM.
 
 ## Correspondence
 
-`scripts/native-build.py` invokes the publisher on a private completed dump
-with `expected = len(result)`. Assuming exact extraction and packing, this is
-`4 * count` for ELF and `8 * count` for Form. Length alone cannot detect an
-incorrect dump of the right size. In the standalone CLI without a count,
-`expected` is implicitly the observed source length.
+`scripts/rv64_guest.py` waits for QMP shutdown with the CPU stopped and checks
+the final UART report including a complete unsigned 64-bit decimal counter.
+It does not force a stop on a partial report. `scripts/native-build.py` passes
+the immutable packed bytes directly to the publisher. There is no intermediate
+packed file or child publisher. `scripts/bootstrap.sh` requires byte equality
+against the pinned ELF before opening the destination directory for either
+self-build and for the pipeline ELF. The later `cmp` checks remain independent.
+The reference must be trustworthy and stable. Ordinary builds without a
+reference still rely on faithful extraction. The standalone `native-artifact.py`
+CLI retains the file reader below, defaulting to the observed input length.
 
 | Host step (POSIX operation, not a particular kernel ABI) | Abstract observation |
 | --- | --- |
-| Binary open, read up to `expected + 1` bytes, close. Reject negative counts and wrong lengths before opening the parent. | `source = some data` on exact input. Rejection or read error gives `source = none`. Zero bytes are valid for count zero. |
+| Standalone only: binary open, read up to `expected + 1` bytes, close. Reject negative counts and wrong lengths before opening the parent. | `source = some data` on exact input. Rejection or read error gives `source = none`. Zero bytes are valid for count zero. |
 | Open the parent once with `O_DIRECTORY`. Inspect the basename via `os.stat(dir_fd=..., follow_symlinks=False)` (`fstatat` without following the last symlink). | `prior` denotes absence or the bytes of the original regular file, not its inode number. Nonregular targets are rejected without mutation, outside the byte model. |
 | Create a distinct sibling via `openat` with `O_CREAT`, `O_EXCL`, `O_RDWR` and mode `0600`. Check `fstat`, full `write`, `fsync`, exact size and `pread` at offset zero on that same descriptor. Require successful `close` and recheck both entry identities without following links. | Parent, setup, I/O or identity failure gives `stage = none`. A mismatching readback fails the equality guard. An accepted `stage = some data` means every byte matched, including an empty file. |
 | `os.replace` with the same parent fd for source and destination (`renameat`). | `renameOK` is the result of this call. Before it, `renameOK` is immaterial on any rejecting branch. |

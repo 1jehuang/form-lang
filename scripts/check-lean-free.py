@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ('bootstrap.sh', 'native-build.py', 'native-artifact.py', 'rv64_guest.py',
+SCRIPTS = ('bootstrap.sh', 'native-build.py', 'native_artifact.py', 'rv64_guest.py',
            'compile-image.sh', 'bootstrap-rebuild.py')
 INPUTS = ('native.txt', 'native.elf', 'native.sha256', 'seed.elf', 'pipeline.txt',
           'stage1.txt', 'compiler.sha256', 'stage2.sha256', 'replay.sha256')

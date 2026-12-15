@@ -22,10 +22,13 @@ c, _ = s.accept()
 c.sendall(b'{"QMP":{}}\n')
 for line in c.makefile('rb'):
     request = json.loads(line)
+    reply = {}
+    if request['execute'] == 'query-status':
+        reply = {'status': os.environ['STATE'], 'running': False}
     if request['execute'] == 'cont':
         assert negotiated and not started
         started = True
-        Path(uart).write_text('[rv64] instret=1\n')
+        Path(uart).write_text(os.environ['REPORT'])
     if request['execute'] == 'qmp_capabilities':
         negotiated = True
     if request['execute'] == 'pmemsave':
@@ -34,12 +37,12 @@ for line in c.makefile('rb'):
         content = (struct.pack('<Q', int(os.environ['CURSOR']))
                    if args['val'] == 0x82fffff8 else bytes(args['size']))
         Path(args['filename']).write_bytes(content)
-    c.sendall(json.dumps({'return': {}, 'id': request['id']}).encode()+b'\n')
+    c.sendall(json.dumps({'return': reply, 'id': request['id']}).encode()+b'\n')
 '''
 
 
 class NativeAdapterTest(unittest.TestCase):
-    def run_case(self, text, end):
+    def run_case(self, text, end, state='shutdown', report='\n[rv64] instret=1\n'):
         with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as d:
             d = Path(d)
             fake = d / 'qemu'
@@ -47,10 +50,21 @@ class NativeAdapterTest(unittest.TestCase):
             fake.chmod(0o755)
             source, out = d / 'input', d / 'out'
             source.write_bytes(text)
-            env = {**os.environ, 'QEMU': str(fake), 'CURSOR': str(end)}
+            env = {**os.environ, 'QEMU': str(fake), 'CURSOR': str(end),
+                   'STATE': state, 'REPORT': report}
             run = subprocess.run(['bash', str(ROOT / 'scripts/compile-image.sh'), str(source), str(out)],
                                  env=env, text=True, capture_output=True, timeout=15)
             return run, out.read_bytes() if out.exists() else None
+
+    def test_incomplete_shutdown(self):
+        valid = '\n[rv64] instret=1\n'
+        for state, report in [('paused', valid), ('shutdown', 'FAULT' + valid),
+                              ('shutdown', valid[:-1]), ('shutdown', valid + 'junk'),
+                              ('shutdown', f'\n[rv64] instret={2**64}\n')]:
+            with self.subTest(state=state, report=report):
+                r, b = self.run_case(b'F\n', 0x200004, state, report)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIsNone(b)
 
     def test_valid_empty(self):
         r, b = self.run_case(b'A 0\n', 0x200000)

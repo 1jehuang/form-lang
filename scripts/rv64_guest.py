@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -53,20 +54,32 @@ def halted(image, tmp, loaders):
                     return response['return']
         command('qmp_capabilities')
         command('cont')
-        while not serial.exists() or b'[rv64] instret=' not in serial.read_bytes():
+        # A UART prefix can appear before the counter or shutdown store.
+        # With -no-shutdown the guest itself must reach a stopped snapshot.
+        while True:
+            status = command('query-status')
+            if status.get('status') == 'shutdown' and status.get('running') is False:
+                break
+            if status.get('running') is not True:
+                raise RuntimeError('unexpected RV64 guest state: '+str(status))
             if time.monotonic() > deadline or p.poll() is not None:
-                raise RuntimeError('RV64 guest did not complete: '+(serial.read_text() if serial.exists() else ''))
-            command('query-status')
+                raise RuntimeError('RV64 guest did not shut down')
             time.sleep(.02)
-        if b'FAULT' in serial.read_bytes():
+        report = serial.read_bytes()
+        if b'FAULT' in report:
             raise RuntimeError('RV64 guest faulted')
-        command('stop')
+        counter = re.search(rb'\n\[rv64\] instret=(0|[1-9][0-9]{0,19})\n\Z', report)
+        if not counter or int(counter[1]) >= 2**64:
+            raise RuntimeError('invalid RV64 completion report')
         def dump(address, count, name):
             f = tmp/name
             result = command('pmemsave', {'val': address, 'size': count, 'filename': str(f)})
             if result or not f.exists() or f.stat().st_size != count:
                 raise RuntimeError('memory extraction failed: '+str(result))
-            return f.read_bytes()
+            data = f.read_bytes()
+            if len(data) != count:
+                raise RuntimeError('memory extraction length changed')
+            return data
         yield dump
     finally:
         connection.close()

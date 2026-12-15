@@ -80,7 +80,7 @@ references point to existing acceptance tasks, not a separate release path.
 - [x] M1.1 Move total prefix and raw-record validation into the production Sys compiler. `Validated.check_spec`.
 - [x] M1.2 Prove all-input parser, AST and Form code generation agreement including malformed bytes. `NativeBootstrap.agreement` on framed input, `load_text` for byte ingress.
 - [x] M1.3 Enforce finite-word arithmetic, input/output bounds and production stack high water for self-compilation. `self_safe` covers the entire compiler. `compile_file` covers ordinary, fitting programs. UART exclusion is still separately tested.
-- [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation. `machine_file` and `NativeFileProtocol.run_refines` cover a corresponding snapshot and descriptor model. [Actual Python and OS operations](M1-IO.md) remain trusted.
+- [ ] M1.4 Verify strings, file I/O, artifact publication and error preservation. `machine_extract` covers corresponding RAM. `checked_exact` and `checked_reboot` cover arbitrary candidates against the pinned seed through modeled publication and reboot. [Actual Python and OS operations](M1-IO.md) remain trusted.
 - [ ] M1.5 Prove native instruction encoding, relocation, ELF, execution and compiler runtime chain. `self_hosted` proves both complete generations through monitor report and shutdown request without a trace premise. Physical hardware, trap delivery and device responses remain outside the model.
 - [x] M1.6 Rebuild native compiler ELF byte-identically through two self-hosted generations. `scripts/bootstrap.sh` and `two_native_generations`.
 - [x] M1.7 Remove Lean generation and host parser dependence from normal builds. `scripts/check-lean-free.py`.
