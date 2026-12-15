@@ -1,0 +1,57 @@
+import ElfReload
+import ElfRv
+
+# The three inputs to the writer are just the fixed region, a successful
+# RV lowering, and the payload capacity guard. Construct all the words and
+# bytes. No emitted payload, reload agreement or terminal word is assumed.
+def ElfNative : Count -> (Count -> Count) -> HBytes -> RvChunk -> Prop :=
+  fun (r : Count) (d : Count -> Count) (boot : HBytes) (c : RvChunk) => forall (Z : Prop),
+    (forall (ws : HBytes) (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes),
+      ElfPage r (rvLength c) page hdr -> ElfSpan r (elfPage r) page hdr -> ElfSpan r (elfBoot r) boot stub ->
+      ElfSpan r (rvLength c) ws raw -> EqN (hLen (hCat stub raw)) (elfSize r (rvLength c)) ->
+      ElfReload r (rvLength c) ws raw (hCat page (hCat boot ws)) (hCat hdr (hCat stub raw)) ->
+      ElfRvFetch r d c (hCat hdr (hCat stub raw)) -> ElfLast r (rvLength c) (hCat hdr (hCat stub raw)) -> Z) -> Z
+
+theorem elf_reload_place : forall (r : Count) (n : Count) (ws : HBytes) (raw : HBytes)
+    (cells : HBytes) (file : HBytes), ElfReload r n ws raw cells file -> ElfPlaced (hShell r) ws (elfRead32 r file)
+  by term fun (r : Count) (n : Count) (ws : HBytes) (raw : HBytes) (cells : HBytes) (file : HBytes)
+    (h : ElfReload r n ws raw cells file) => h (ElfPlaced (hShell r) ws (elfRead32 r file))
+      (fun (p : HPack32 r cells file) (a : HArtifact r file) (e : HElfOK r (elfStop r n) (hLen cells))
+        (rd : ElfRead r file cells) (hit : ElfPlaced (hShell r) ws (elfRead32 r file))
+        (bytes : ElfPlaced (elfPayloadOffset r) raw file) (end : ElfEnd (elfCount r n) (elfRead32 r file))
+        (stop : ElfEnd (elfFileSize r n) file) => hit)
+
+def ElfIntegrate : Prop := forall (r : Count) (d : Count -> Count) (boot : HBytes) (c : RvChunk) (ws : HBytes),
+  ElfTerminal d c -> ElfCovers d c ws -> ElfOrigin d c ws -> ElfLinked r (rvLength c) boot ws -> ElfNative r d boot c
+theorem elf_integrate : ElfIntegrate
+  by term fun (r : Count) (d : Count -> Count) (boot : HBytes) (c : RvChunk) (ws : HBytes)
+    (t : ElfTerminal d c) (cov : ElfCovers d c ws) (src : ElfOrigin d c ws) (h : ElfLinked r (rvLength c) boot ws)
+    (Z : Prop) (k : forall (v : HBytes) (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes),
+      ElfPage r (rvLength c) page hdr -> ElfSpan r (elfPage r) page hdr -> ElfSpan r (elfBoot r) boot stub ->
+      ElfSpan r (rvLength c) v raw -> EqN (hLen (hCat stub raw)) (elfSize r (rvLength c)) ->
+      ElfReload r (rvLength c) v raw (hCat page (hCat boot v)) (hCat hdr (hCat stub raw)) ->
+      ElfRvFetch r d c (hCat hdr (hCat stub raw)) -> ElfLast r (rvLength c) (hCat hdr (hCat stub raw)) -> Z) =>
+    h Z (fun (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes)
+      (head : ElfPage r (rvLength c) page hdr) (p : ElfSpan r (elfPage r) page hdr) (f : ElfSpan r (elfBoot r) boot stub)
+      (s : ElfSpan r (rvLength c) ws raw) (len : EqN (hLen (hCat stub raw)) (elfSize r (rvLength c)))
+      (read : ElfReload r (rvLength c) ws raw (hCat page (hCat boot ws)) (hCat hdr (hCat stub raw))) =>
+      (fun (fetch : ElfRvFetch r d c (hCat hdr (hCat stub raw))) =>
+        k ws page hdr stub raw head p f s len read fetch (elf_last r d c (hCat hdr (hCat stub raw)) t fetch))
+      (elf_rv_fetch r d c ws (hCat hdr (hCat stub raw)) cov src
+        (elf_reload_place r (rvLength c) ws raw (hCat page (hCat boot ws)) (hCat hdr (hCat stub raw)) read)))
+
+def ElfLowerPackage : Prop := forall (r : Count) (d : Count -> Count) (boot : HBytes) (src : Code) (c : RvChunk),
+    EqN r h256 -> ElfFixed r boot -> RvLowerA d src c -> LeN (rvLength c) (elfMax r) -> ElfNative r d boot c
+theorem elf_native : ElfLowerPackage
+  by term fun (r : Count) (d : Count -> Count) (boot : HBytes) (src : Code) (c : RvChunk) (e : EqN r h256)
+    (f : ElfFixed r boot) (lower : RvLowerA d src c) (hi : LeN (rvLength c) (elfMax r)) =>
+    (fun (t : ElfTerminal d c) => t (ElfNative r d boot c)
+      (fun (p : Count) (hd : RvDouble d) (hp : IsCount p) (last : EqN (succN p) (rvLength c))
+        (ecall : rvCells c p rvEcall) =>
+        elf_chunk r d c e hd (rv_lower_flat d src c lower) (ElfNative r d boot c)
+          (fun (ws : HBytes) (w : ElfWords r ws) (l : EqN (hLen ws) (rvLength c))
+            (a : ElfCovers d c ws) (b : ElfOrigin d c ws) =>
+            elf_share r e ElfIntegrate elf_integrate r d boot c ws t a b
+              (elf_share r e ElfPackage elf_package r (rvLength c) boot ws e f w l
+                (last (LtN zeroN) (nat_succ_le_succ zeroN p hp)) hi))))
+    (elf_terminal d src c lower)

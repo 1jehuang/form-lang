@@ -1,0 +1,95 @@
+import ElfChunk
+import ElfLiterals
+
+# Numerical interpretation of the raw tuple from the RV word machine.
+# This graph does not choose an instruction in advance of the fetch.
+def ElfRvCell : (Count -> Count) -> RvChunk -> ElfIndex :=
+  fun (d : Count -> Count) (c : RvChunk) (p : Count) (x : Count) => forall (P : Count -> Prop),
+    (forall (w : RvWord), rvWords (rvCells c) p w -> P (elfRaw d w)) -> P x
+def ElfRvFetch : Count -> (Count -> Count) -> RvChunk -> HBytes -> Prop :=
+  fun (r : Count) (d : Count -> Count) (c : RvChunk) (file : HBytes) =>
+    forall (p : Count) (x : Count), IsCount p ->
+      HIff (ElfAt (elfRead32 r file) (addN (hShell r) p) x) (ElfRvCell d c p x)
+theorem elf_rv_fetch : forall (r : Count) (d : Count -> Count) (c : RvChunk) (ws : HBytes) (file : HBytes),
+    ElfCovers d c ws -> ElfOrigin d c ws -> ElfPlaced (hShell r) ws (elfRead32 r file) -> ElfRvFetch r d c file
+  by term fun (r : Count) (d : Count -> Count) (c : RvChunk) (ws : HBytes) (file : HBytes)
+    (cov : ElfCovers d c ws) (src : ElfOrigin d c ws) (place : ElfPlaced (hShell r) ws (elfRead32 r file))
+    (p : Count) (x : Count) (hp : IsCount p) =>
+    (fun (A : Prop) (j : HIff A (ElfAt ws p x)) => hIff A (ElfRvCell d c p x)
+      (fun (h : A) => src (ElfRvCell d c)
+        (fun (q : Count) (i : RvInstr) (hi : rvCells c q i) (P : Count -> Prop)
+          (k : forall (w : RvWord), rvWords (rvCells c) q w -> P (elfRaw d w)) =>
+          k (rvEncode i) (rv_cell (rvCells c) q i hi)) p x (hTo A (ElfAt ws p x) j h))
+      (fun (h : ElfRvCell d c p x) => hFrom A (ElfAt ws p x) j
+        (h (ElfAt ws p) (fun (w : RvWord) (hw : rvWords (rvCells c) p w) =>
+          hw (fun (y : RvWord) => ElfAt ws p (elfRaw d y)) (cov p)))))
+    (ElfAt (elfRead32 r file) (addN (hShell r) p) x) (place p x hp)
+
+# Only ECALL is evaluated as a closed numeric instruction here. All
+# larger encodings keep the doubling function symbolic in the kernel.
+def elfTwice : Count -> Count := fun (a : Count) => addN a a
+theorem elf_raw_double : forall (d : Count -> Count), RvDouble d -> forall (n : Count) (s : RvBits),
+    RvWidth n s -> EqN (rvUnsigned d s) (rvUnsigned elfTwice s)
+  by term fun (d : Count -> Count) (hd : RvDouble d) (n : Count) (s : RvBits) (h : RvWidth n s) =>
+    h (fun (k : Count) (t : RvBits) => EqN (rvUnsigned d t) (rvUnsigned elfTwice t)) (nat_refl zeroN)
+      (fun (k : Count) (t : RvBits) (b : Count) (hb : RvBit b)
+        (ih : EqN (rvUnsigned d t) (rvUnsigned elfTwice t)) =>
+        nat_congr (addN b) (d (rvUnsigned d t)) (elfTwice (rvUnsigned elfTwice t))
+          (ih (fun (v : Count) => EqN (d (rvUnsigned d t)) (elfTwice v))
+            (nat_symm (elfTwice (rvUnsigned d t)) (d (rvUnsigned d t)) (hd (rvUnsigned d t)))))
+def elfZBit : (Count -> Count) -> Count -> Count := fun (d : Count -> Count) (n : Count) => addN zeroN (d n)
+def elfZ4 : (Count -> Count) -> Count -> Count := fun (f : Count -> Count) (n : Count) => f (f (f (f n)))
+def elfZ25 : (Count -> Count) -> Count -> Count := fun (f : Count -> Count) (n : Count) =>
+  f (elfZ4 (elfZ4 f) (elfZ4 f (elfZ4 f n)))
+theorem elf_z4 : forall (f : Count -> Count), EqN (f zeroN) zeroN -> EqN (elfZ4 f zeroN) zeroN
+  by term fun (f : Count -> Count) (e : EqN (f zeroN) zeroN) =>
+    nat_symm (f zeroN) zeroN e (fun (x : Count) => EqN (f (f (f x))) zeroN)
+      (nat_symm (f zeroN) zeroN e (fun (x : Count) => EqN (f (f x)) zeroN)
+        (nat_symm (f zeroN) zeroN e (fun (x : Count) => EqN (f x) zeroN) e))
+theorem elf_z25 : forall (f : Count -> Count), EqN (f zeroN) zeroN -> EqN (elfZ25 f zeroN) zeroN
+  by term fun (f : Count -> Count) (e : EqN (f zeroN) zeroN) =>
+    (fun (a : EqN (elfZ4 f zeroN) zeroN) =>
+      nat_symm (elfZ4 f zeroN) zeroN a (fun (x : Count) => EqN (f (elfZ4 (elfZ4 f) (elfZ4 f x))) zeroN)
+        (nat_symm (elfZ4 f zeroN) zeroN a (fun (x : Count) => EqN (f (elfZ4 (elfZ4 f) x)) zeroN)
+          (nat_symm (elfZ4 (elfZ4 f) zeroN) zeroN (elf_z4 (elfZ4 f) a) (fun (x : Count) => EqN (f x) zeroN) e)))
+    (elf_z4 f e)
+def elfLow : (Count -> Count) -> Count -> Count := fun (d : Count -> Count) =>
+  rvBits7 rvI rvX25 rvI (fun (b : Count) (v : Count) => addN b (d v))
+theorem elf_ecall_word : forall (d : Count -> Count), RvDouble d -> EqN (elfInsn d rvEcall) ex73
+  by term fun (d : Count -> Count) (hd : RvDouble d) =>
+    nat_symm (elfZ25 (elfZBit d) zeroN) zeroN
+      (elf_z25 (elfZBit d) (hd zeroN (fun (v : Count) => EqN (addN zeroN v) zeroN)
+        (nat_refl zeroN))) (fun (v : Count) => EqN (elfLow d v) ex73)
+      (elf_raw_double d hd rv7 (rvBits7 rvI rvX25 rvI) (rv_seven rvI rvX25 rvI rv_i rv_x25 rv_i))
+
+# RvLowerA appends one ECALL *after* all lowered chunks. Its exact index
+# discharges the strict lower length guard, even for an empty source.
+def ElfTerminal : (Count -> Count) -> RvChunk -> Prop := fun (d : Count -> Count) (c : RvChunk) =>
+  forall (Z : Prop), (forall (p : Count), RvDouble d -> IsCount p -> EqN (succN p) (rvLength c) ->
+    rvCells c p rvEcall -> Z) -> Z
+theorem elf_terminal : forall (d : Count -> Count) (src : Code) (c : RvChunk),
+    RvLowerA d src c -> ElfTerminal d c
+  by term fun (d : Count -> Count) (src : Code) (c : RvChunk) (h : RvLowerA d src c) =>
+    h (ElfTerminal d) (fun (start : Count -> Count) (a : RvChunk) (hd : RvDouble d) (z : EqN (start zeroN) zeroN)
+      (p : RvPlace d (span src) start zeroN src a) (e : EqN (start (span src)) (rvLength a)) (Z : Prop)
+      (k : forall (q : Count), RvDouble d -> IsCount q -> EqN (succN q) (addN (rvLength a) h1) ->
+        rvCells (rvCat a (rvOneI rvEcall)) q rvEcall -> Z) =>
+      (fun (ha : IsCount (rvLength a)) => k (rvLength a) hd ha
+        (nat_symm (addN (rvLength a) h1) (succN (rvLength a))
+          (nat_add_zero (rvLength a) ha (fun (x : Count) => EqN (addN (rvLength a) h1) (succN x))
+            (nat_add_succ (rvLength a) zeroN ha))) (rv_ecall_tail a))
+      (rv_flat_length a (rv_place_flat d (span src) start zeroN src a p)))
+
+def ElfLast : Count -> Count -> HBytes -> Prop := fun (r : Count) (n : Count) (file : HBytes) =>
+  forall (Z : Prop), (forall (p : Count), IsCount p -> EqN (succN p) n ->
+    ElfAt (elfRead32 r file) (addN (hShell r) p) ex73 -> Z) -> Z
+theorem elf_last : forall (r : Count) (d : Count -> Count) (c : RvChunk) (file : HBytes),
+    ElfTerminal d c -> ElfRvFetch r d c file -> ElfLast r (rvLength c) file
+  by term fun (r : Count) (d : Count -> Count) (c : RvChunk) (file : HBytes)
+    (t : ElfTerminal d c) (f : ElfRvFetch r d c file) (Z : Prop) (k : forall (p : Count), IsCount p ->
+      EqN (succN p) (rvLength c) -> ElfAt (elfRead32 r file) (addN (hShell r) p) ex73 -> Z) =>
+    t Z (fun (p : Count) (hd : RvDouble d) (hp : IsCount p) (len : EqN (succN p) (rvLength c))
+      (cell : rvCells c p rvEcall) => k p hp len
+        (hFrom (ElfAt (elfRead32 r file) (addN (hShell r) p) ex73) (ElfRvCell d c p ex73) (f p ex73 hp)
+          (fun (P : Count -> Prop) (map : forall (w : RvWord), rvWords (rvCells c) p w -> P (elfRaw d w)) =>
+            elf_ecall_word d hd P (map (rvEncode rvEcall) (rv_cell (rvCells c) p rvEcall cell)))))
