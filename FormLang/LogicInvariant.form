@@ -1,0 +1,53 @@
+import LogicGraph
+
+# One fold, used for all frames, including postponed siblings.
+def LEvery : LJ -> LStack -> Prop := fun (P : LJ) (K : LStack) =>
+    K (LF -> Prop) (fun (x : LF) => VoidP -> VoidP)
+      (fun (S : LS) (d : Count) (C : LC) (A : LF) (t : LF -> Prop) (x : LF) => Both (P S C A) (t x)) (lAtom l0)
+theorem l_cons : forall (P : LJ) (S : LS) (d : Count) (C : LC) (A : LF) (K : LStack),
+    P S C A -> LEvery P K -> LEvery P (lPush S d C A K)
+  by term fun (P : LJ) (S : LS) (d : Count) (C : LC) (A : LF) (K : LStack) => both_intro (P S C A) (LEvery P K)
+theorem l_uncons : forall (P : LJ) (S : LS) (d : Count) (C : LC) (A : LF) (K : LStack),
+    LEvery P (lPush S d C A K) -> forall (Z : Prop), (P S C A -> LEvery P K -> Z) -> Z
+  by term fun (P : LJ) (S : LS) (d : Count) (C : LC) (A : LF) (K : LStack)
+    (h : LEvery P (lPush S d C A K)) => h
+
+def LBelow : Count -> LS -> Prop := fun (n : Count) (S : LS) => forall (i : Count), S i -> LeN i n
+theorem l_fresh : forall (n : Count) (S : LS), IsCount n -> LBelow n S -> S (succN n) -> VoidP
+  by term fun (n : Count) (S : LS) (hn : IsCount n) (b : LBelow n S) (h : S (succN n)) =>
+    nat_lt_irrefl n hn (b (succN n) h)
+theorem l_raise : forall (n : Count) (S : LS), LBelow n S -> LBelow (succN n) (lEnter S (succN n))
+  by term fun (n : Count) (S : LS) (b : LBelow n S) (i : Count) (h : lEnter S (succN n) i) =>
+    h (fun (j : Count) => LeN j (succN n)) (nat_le_refl (succN n))
+      (fun (j : Count) (a : S j) => nat_le_step j n (b j a))
+def LGood : Count -> LJ := fun (n : Count) (S : LS) (C : LC) (A : LF) =>
+    forall (Z : Prop), (LBelow n S -> LContext S C -> LScoped S A -> Z) -> Z
+# Quantify over future counter values to reuse a frozen tail after generalize.
+def LSafe : Count -> LStack -> Prop := fun (n : Count) (K : LStack) =>
+    forall (m : Count), LeN n m -> LEvery (LGood m) K
+theorem l_later : forall (n : Count) (K : LStack), LSafe n K -> LSafe (succN n) K
+  by term fun (n : Count) (K : LStack) (h : LSafe n K) (m : Count) (l : LeN (succN n) m) =>
+    h m (nat_le_trans n (succN n) m (nat_le_step n n (nat_le_refl n)) l)
+theorem l_safe_push : forall (n : Count) (S : LS) (d : Count) (C : LC) (A : LF) (K : LStack),
+    LBelow n S -> LContext S C -> LScoped S A -> LSafe n K -> LSafe n (lPush S d C A K)
+  by term fun (n : Count) (S : LS) (d : Count) (C : LC) (A : LF) (K : LStack) (b : LBelow n S)
+    (c : LContext S C) (a : LScoped S A) (t : LSafe n K) (m : Count) (l : LeN n m) =>
+    l_cons (LGood m) S d C A K (fun (Z : Prop) (k : LBelow m S -> LContext S C -> LScoped S A -> Z) =>
+      k (fun (i : Count) (h : S i) => nat_le_trans i n m (b i h) l) c a) (t m l)
+theorem l_safe_pop : forall (n : Count) (S : LS) (d : Count) (C : LC) (A : LF) (K : LStack),
+    LSafe n (lPush S d C A K) -> forall (Z : Prop), (LBelow n S -> LContext S C -> LScoped S A -> LSafe n K -> Z) -> Z
+  by term fun (n : Count) (S : LS) (d : Count) (C : LC) (A : LF) (K : LStack) (h : LSafe n (lPush S d C A K))
+    (Z : Prop) (k : LBelow n S -> LContext S C -> LScoped S A -> LSafe n K -> Z) =>
+    l_uncons (LGood n) S d C A K (h n (nat_le_refl n)) Z (fun (g : LGood n S C A) (t : LEvery (LGood n) K) =>
+      g Z (fun (b : LBelow n S) (c : LContext S C) (a : LScoped S A) => k b c a
+        (fun (m : Count) (l : LeN n m) => both_right (LGood m S C A) (LEvery (LGood m) K) (h m l))))
+
+# A partial run is a proof with holes. No solved goals are required to run it.
+def LTrack : LJ -> LF -> LStates := fun (D : LJ) (R : LF) (W : LWire) (n : Count) (K : LStack) =>
+    forall (Z : Prop), (IsCount n -> LSafe n K -> (LEvery D K -> D lOut lEmpty R) -> Z) -> Z
+theorem l_begin : forall (D : LJ) (R : LF), LScoped lOut R -> LTrack D R lStart l0 (lRoot R)
+  by term fun (D : LJ) (R : LF) (r : LScoped lOut R) (Z : Prop)
+    (k : IsCount l0 -> LSafe l0 (lRoot R) -> (LEvery D (lRoot R) -> D lOut lEmpty R) -> Z) =>
+    k is_zero (l_safe_push l0 lOut l0 lEmpty R lNil (fun (i : Count) (h : VoidP) => h (LeN i l0))
+      (fun (i : Count) (A : LF) (h : VoidP) => h (LScoped lOut A)) r (fun (m : Count) (l : LeN l0 m) (x : VoidP) => x))
+      (both_left (D lOut lEmpty R) (LEvery D lNil))
