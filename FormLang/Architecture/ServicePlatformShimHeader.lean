@@ -12,10 +12,33 @@ def one (x : XSt) (m : Bytes) := read x m 7 0
 private def two (x : XSt) (m : Bytes) := read (one x m) (data m) 2 1
 def header (x : XSt) (m : Bytes) := read (two x m) (data m) 1 2
 
-theorem issue {x m} (h : Live x m) :
+/-- A read-only segment, including live states at both boundaries. -/
+inductive Chain (m : Bytes) : Nat → XSt → Nat → XSt → Nat → Prop where
+  | done {p x} : Live x m → Chain m p x p x 0
+  | cons {p x q y r z k} : Live x m → ServicePlatformShimStep.step p x m = some (q,y,m) →
+      Chain m q y r z k → Chain m p x r z (k+1)
+
+variable {m : Bytes} {p q r k n : Nat} {x y z : XSt}
+
+theorem Chain.path (c : Chain m p x q y k) : Path p x m q y m k := by
+  induction c with
+  | done => exact .done
+  | cons _ eq _ ih => exact .cons eq ih
+
+theorem Chain.live (c : Chain m p x q y k) : Live y m := by
+  induction c with
+  | done h => exact h
+  | cons _ _ _ ih => exact ih
+
+theorem Chain.append (c : Chain m p x q y k) (d : Chain m q y r z n) :
+    Chain m p x r z (n+k) := by
+  induction c with
+  | done => exact d
+  | cons h eq _ ih => exact .cons h eq (ih d)
+
+theorem issueChain {x m} (h : Live x m) :
     act 0x200006 x m (.load 7 0) = some (0x200006,one x m,data m) ∧
-    Path 0x200006 (one x m) (data m) 0x200010 (header x m) (data m) 2 ∧
-    Live (header x m) (data m) := by
+    Chain (data m) 0x200006 (one x m) 0x200010 (header x m) 2 := by
   obtain ⟨a,ha⟩ := load h 0x200006 7 0 (by decide) (by decide) (by decide)
   change Live (one x m) (data m) at ha
   obtain ⟨n,hn⟩ := load ha 0x20000b 2 1 (by decide) (by decide) (by decide)
@@ -23,11 +46,18 @@ theorem issue {x m} (h : Live x m) :
   change Live (two x m) (data m) at hn
   obtain ⟨g,hg⟩ := load hn 0x200010 1 2 (by decide) (by decide) (by decide)
   rw [data_twice] at g hg
-  refine ⟨a,.cons (q := 0x20000b) (y := two x m) (b := data m) ?_ (.cons ?_ .done),hg⟩
+  refine ⟨a,.cons (q := 0x20000b) ha ?_ (.cons hn ?_ (.done hg))⟩
   · rw [ha.code (op := .load 2 8) (n := 5) (by decide) (by decide) rfl]
     exact n
   · rw [hn.code (op := .load 1 16) (n := 5) (by decide) (by decide) rfl]
     exact g
+
+theorem issue {x m} (h : Live x m) :
+    act 0x200006 x m (.load 7 0) = some (0x200006,one x m,data m) ∧
+    Path 0x200006 (one x m) (data m) 0x200010 (header x m) (data m) 2 ∧
+    Live (header x m) (data m) := by
+  obtain ⟨a,c⟩ := issueChain h
+  exact ⟨a,c.path,c.live⟩
 
 private theorem inputs : PairedService.Input staged .a (ServiceCertificate.job staged .a) :=
   ServiceCertificate.inputs (Backend.X64StagedPolicy.staged_certificate
