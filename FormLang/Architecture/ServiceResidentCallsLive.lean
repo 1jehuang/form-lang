@@ -226,7 +226,7 @@ structure Decoded (b : ByteArray) (ram : Bytes) (x z : XSt) (n : Nat) : Prop whe
   every_prefix : ∀ {pc y k}, ServicePilotLiveDecode.Trace 0x200030 (afterCall x) pc y k →
     Fetch b ram y ∧ BootCacheWalk.Ready b .a y.m
 
-private theorem decoded (h : check b) (e : ServicePilotGuestDecode.Entry b q x)
+theorem decoded (h : check b) (e : ServicePilotGuestDecode.Entry b q x)
     (r : ServicePilotGuestDecode.Run b q x z n) (text : Text (load b ram) x) : Decoded b ram x z n := by
   have d := liveRun h r text
   refine ⟨d,fetch h d.primed (ServicePilotTextFetch.call e),
