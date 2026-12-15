@@ -1,0 +1,97 @@
+import Core
+
+# At a fixed input, exec gives a result in Type1. Use Leibniz equality at
+# that universe so deterministic compares the entire continuation result,
+# not just equality of the two standard observations.
+def Result : Type -> Type -> Type1 :=
+  fun (S : Type) (C : Type) => forall (X : Type), (S -> C -> X) -> X
+def ResultEq : forall (S : Type) (C : Type), Result S C -> Result S C -> Prop :=
+  fun (S : Type) (C : Type) (x : Result S C) (y : Result S C) =>
+    forall (P : Result S C -> Prop), P x -> P y
+theorem result_refl : forall (S : Type) (C : Type) (x : Result S C), ResultEq S C x x
+  by term fun (S : Type) (C : Type) (x : Result S C) (P : Result S C -> Prop) (p : P x) => p
+
+theorem deterministic : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (p : Prog O S) (s : S) (t : S), Eq S s t ->
+    ResultEq S C (exec O S C zero add ops p s) (exec O S C zero add ops p t)
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (p : Prog O S) (s : S) (t : S) (e : Eq S s t) =>
+    e (fun (u : S) => ResultEq S C (exec O S C zero add ops p s) (exec O S C zero add ops p u))
+      (result_refl S C (exec O S C zero add ops p s))
+
+# As in Properties.lean, the witness to existence is execution itself.
+# Neither this theorem nor determinism requires a program induction axiom.
+theorem total : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (p : Prog O S) (s : S) (Z : Prop),
+    (forall (r : Result S C), ResultEq S C (exec O S C zero add ops p s) r -> Z) -> Z
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (p : Prog O S) (s : S) (Z : Prop)
+    (k : forall (r : Result S C), ResultEq S C (exec O S C zero add ops p s) r -> Z) =>
+    k (exec O S C zero add ops p s) (result_refl S C (exec O S C zero add ops p s))
+
+# A reusable execution rule: properties of input, output, charge and
+# response to arbitrary continuations need only be checked on primitive
+# operations, skip and sequencing. Inspect the response through application
+# so the branch cases do not require eta conversion on open functions.
+def ExecRule : Type -> Type -> Type1 :=
+  fun (S : Type) (C : Type) => S -> S -> C -> Result S C -> Prop
+def Satisfies : forall (S : Type) (C : Type), ExecRule S C -> Step S C -> Prop :=
+  fun (S : Type) (C : Type) (P : ExecRule S C) (f : Step S C) =>
+    forall (s : S), P s (post S C f s) (cost S C f s) (fun (X : Type) (k : S -> C -> X) => f s X k)
+def SeqRule : forall (S : Type) (C : Type), (C -> C -> C) -> ExecRule S C -> Prop :=
+  fun (S : Type) (C : Type) (add : C -> C -> C) (P : ExecRule S C) =>
+    forall (f : Step S C) (g : Step S C), Satisfies S C P f -> Satisfies S C P g ->
+      Satisfies S C P (seqC S C add f g)
+
+theorem ite_rule : forall (S : Type) (C : Type) (P : ExecRule S C) (test : S -> Bool) (f : Step S C) (g : Step S C),
+    (forall (s : S), IsBool (test s)) -> Satisfies S C P f -> Satisfies S C P g -> Satisfies S C P (iteC S C test f g)
+  by term fun (S : Type) (C : Type) (P : ExecRule S C) (test : S -> Bool) (f : Step S C) (g : Step S C)
+    (ht : forall (s : S), IsBool (test s)) (hf : Satisfies S C P f) (hg : Satisfies S C P g) (s : S) =>
+    ht s (fun (b : Bool) => P s (b S (post S C f s) (post S C g s)) (b C (cost S C f s) (cost S C g s))
+      (fun (X : Type) (k : S -> C -> X) => b X (f s X k) (g s X k))) (hf s) (hg s)
+
+theorem iter_rule : forall (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (P : ExecRule S C),
+    Satisfies S C P (skipC S C zero) -> SeqRule S C add P -> forall (f : Step S C), Satisfies S C P f ->
+    forall (n : Count), IsCount n -> Satisfies S C P (iterC S C zero add n f)
+  by term fun (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (P : ExecRule S C)
+    (hz : Satisfies S C P (skipC S C zero)) (seqOk : SeqRule S C add P) (f : Step S C) (hf : Satisfies S C P f)
+    (n : Count) (hn : IsCount n) =>
+    hn (fun (m : Count) => Satisfies S C P (iterC S C zero add m f)) hz
+      (fun (m : Count) => seqOk f (iterC S C zero add m f) hf)
+
+theorem exec_rule : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (P : ExecRule S C), (forall (o : O), Satisfies S C P (ops o)) ->
+    Satisfies S C P (skipC S C zero) -> SeqRule S C add P -> forall (p : Prog O S), FoldRel O S p ->
+    Satisfies S C P (exec O S C zero add ops p)
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (P : ExecRule S C) (hop : forall (o : O), Satisfies S C P (ops o))
+    (hz : Satisfies S C P (skipC S C zero)) (seqOk : SeqRule S C add P) (p : Prog O S) (hp : FoldRel O S p) =>
+    hp (Step S C) (Step S C) ops ops (skipC S C zero) (skipC S C zero)
+      (seqC S C add) (seqC S C add) (iteC S C) (iteC S C) (iterC S C zero add) (iterC S C zero add)
+      (fun (f : Step S C) (other : Step S C) => Satisfies S C P f) hop hz
+      (fun (f : Step S C) (g : Step S C) (a : Step S C) (b : Step S C) => seqOk f g)
+      (fun (test : S -> Bool) (f : Step S C) (g : Step S C) (a : Step S C) (b : Step S C) =>
+        ite_rule S C P test f g)
+      (fun (f : Step S C) (a : Step S C) => iter_rule S C zero add P hz seqOk f)
+
+# Stronger for genuine pair-returning primitives, as in the Lean calculus:
+# every continuation receives the *same* post-state and cost, including
+# under data-dependent branching and counted iteration.
+def PairRule : forall (S : Type) (C : Type), ExecRule S C :=
+  fun (S : Type) (C : Type) (s : S) (t : S) (c : C) (r : Result S C) =>
+    forall (X : Type) (k : S -> C -> X), Eq X (r X k) (k t c)
+theorem pair_step : forall (S : Type) (C : Type) (next : S -> S) (charge : S -> C),
+    Satisfies S C (PairRule S C) (step S C next charge)
+  by term fun (S : Type) (C : Type) (next : S -> S) (charge : S -> C) (s : S) (X : Type) (k : S -> C -> X) =>
+    refl X (k (next s) (charge s))
+theorem total_pair : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C), (forall (o : O), Satisfies S C (PairRule S C) (ops o)) ->
+    forall (p : Prog O S), FoldRel O S p -> Satisfies S C (PairRule S C) (exec O S C zero add ops p)
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (ops : O -> Step S C)
+    (hop : forall (o : O), Satisfies S C (PairRule S C) (ops o)) =>
+    exec_rule O S C zero add ops (PairRule S C) hop
+      (pair_step S C (fun (s : S) => s) (fun (s : S) => zero))
+      (fun (f : Step S C) (g : Step S C) (hf : Satisfies S C (PairRule S C) f)
+        (hg : Satisfies S C (PairRule S C) g) =>
+        pair_step S C (fun (s : S) => post S C g (post S C f s))
+          (fun (s : S) => add (cost S C f s) (cost S C g (post S C f s))))
