@@ -29,22 +29,24 @@ private theorem byte (a : Nat)
 theorem text : ServicePlatformYieldText.Text m :=
   fun a lo hi => byte h keep a (.inl ⟨lo,hi⟩)
 
-theorem linked : code m = BootSerialReturn.code staged := by
+theorem slice (a n : Nat) (range : (0x1000 ≤ a ∧ a+n ≤ 0x1db4) ∨
+    (0x2010 ≤ a ∧ a+n ≤ 0x20b8)) :
+    ServiceLoader.block m (0xff000+a) n = BootSerialAccess.span staged a n := by
   have size : 0x191c2 ≤ staged.size := by
     have ok := staged_receipt
     simp only [Receipt.accept, Bool.and_eq_true, decide_eq_true_eq] at ok
     exact ok.1
-  have slice (a n : Nat) (range : (0x1000 ≤ a ∧ a+n ≤ 0x1db4) ∨
-      (0x2010 ≤ a ∧ a+n ≤ 0x20b8)) :
-      ServiceLoader.block m (0xff000+a) n = BootSerialAccess.span staged a n := by
-    refine ServiceLoader.block_eq (by omega) ?_
-    intro j hj
-    rw [byte h keep _ (by omega), show 0xff000+a+j-0xff000 = a+j by omega]
+  refine ServiceLoader.block_eq (by omega) ?_
+  intro j hj
+  rw [byte h keep _ (by omega), show 0xff000+a+j-0xff000 = a+j by omega]
+
+theorem linked : code m = BootSerialReturn.code staged := by
   unfold code BootSerialReturn.code
-  rw [← slice 0x1383 138 (by decide), ← slice 0x2010 33 (by decide),
-    ← slice 0x2031 19 (by decide)]
+  rw [← slice h keep 0x1383 138 (by decide), ← slice h keep 0x2010 33 (by decide),
+    ← slice h keep 0x2031 19 (by decide)]
   <;> rfl
 
 #print axioms text
+#print axioms slice
 #print axioms linked
 end FormLang.Architecture.ServicePlatformExitSerial
