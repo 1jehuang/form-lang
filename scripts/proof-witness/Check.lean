@@ -17,6 +17,7 @@ import FormLang.Architecture.ServicePlatformExitRun
 import FormLang.Architecture.ServicePlatformRouteStep
 import FormLang.Architecture.ServicePlatformExitFuel
 import FormLang.Architecture.ServicePlatformExitReplay
+import FormLang.Architecture.ServicePlatformSettleRun
 import FormLang.Architecture.ServicePlatformDoneCuts
 import FormLang.Architecture.ServicePlatformDoneStop
 import FormLang.Architecture.ServicePlatformDoneLive
@@ -41,6 +42,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformInvokeFuel FormLang.Architecture.ServicePlatformRouteStep
   lake build FormLang.Architecture.ServicePlatformExitRun FormLang.Architecture.ServicePortLog
   lake build FormLang.Architecture.ServicePlatformExitFuel FormLang.Architecture.ServicePlatformExitReplay
+  lake build FormLang.Architecture.ServicePlatformSettleRun
   lake build FormLang.Architecture.ServicePlatformDoneStop FormLang.Architecture.ServicePlatformDoneLive
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
@@ -227,21 +229,24 @@ private def shareState (x : XSt) (ranges : List (Nat × Nat)) : {y // y = x} := 
     ⟨c.val, c.property.trans b.property⟩) ⟨x.m.mem, rfl⟩
   exact ⟨{x with m := {x.m with mem := m.val}}, by rw [m.property]⟩
 
-private def shareDispatch (x : XSt) : {y // y = x} :=
-  shareState x [(0x100220,79), (0x100d90,5), (0x101000,26), (0x102800,4), (0x103000,1),
+-- Cache the caller and both live quota bodies before repeated byte projections.
+private def shareDispatch (x : XSt) (settle : Bool) : {y // y = x} :=
+  let code := if settle then [(0x100520,38),(0x117000,394)] else []
+  shareState x (code ++ [(0x100220,79), (0x100d90,5), (0x101000,26), (0x102800,4), (0x103000,1),
     (0x104000,1), (0x105000,2), (0x106000,5), (0x107000,4), (0x108fc0,8),
     (0x109000,6), (0x10cf10,30), (0x10d000,1), (0x10e000,1), (0x10f000,2),
     (0x110000,5), (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,6), (0x116f50,22), (0x200000,58),
-    (0x4001e0,1), (0x600200,14)]
+    (0x4001e0,1), (0x600200,14)])
 
 -- Share the reset snapshot before checking it. Subsequent byte walks
 -- revisit every wiped word, including after B returns from its wrapper.
-private def shareResetB (x : XSt) : {y // y = x} :=
-  shareState x [(0x100220,30), (0x100d90,5), (0x101030,8), (0x100330,11), (0x101000,2), (0x101070,8), (0x1010c0,2),
+private def shareResetB (x : XSt) (settle : Bool) : {y // y = x} :=
+  let code := if settle then [(0x100520,38),(0x117620,198)] else []
+  shareState x (code ++ [(0x100220,30), (0x100d90,5), (0x101030,8), (0x100330,11), (0x101000,2), (0x101070,8), (0x1010c0,2),
     (0x103000,1), (0x104000,1), (0x105000,1), (0x109000,1),
     (0x10d000,1), (0x10e000,1), (0x10f000,2), (0x110000,5),
     (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,2),
-    (0x116f50,22), (0x200000,58), (0x4001e0,1), (0x600200,14), (0x107000,1024)]
+    (0x116f50,22), (0x200000,58), (0x4001e0,1), (0x600200,14), (0x107000,1024)])
 
 #print axioms shareResetB
 #print axioms shareDispatch
@@ -395,6 +400,85 @@ private def checkResetCall (job controls : Bool) (m : BootByteWalk.Bytes)
 #print axioms ServicePlatformExitReplay.linked_eq
 #print axioms checkResetCall
 
+-- Share only the reset result. The old projection skips settlement and
+-- starts dispatch from y, not from the result of the new execution.
+open BootCallSite (service) in
+private def resetSnapshot (i : Bool) (u : XSt) :
+    {v : Option (Int × XSt) × Option XSt //
+      v.1 = Carve.Low.run 11283 Scrub.reset 0 u ∧ v.2 = ServicePlatformExitReplay.body i u} :=
+  let reset := Carve.Low.run 11283 Scrub.reset 0 u
+  let projected : Option XSt := do
+    let (p,y) ← reset
+    guard (p = 28)
+    let .ret ← fetchX Scrub.reset p | none
+    guard (y.m.mem (y.r RSP) = 0x100521)
+    guard (ServiceLifecycle.route y.m.mem (y.r 3) = some i)
+    ServicePlatformYieldStep.runTo (if i then 21 else 22)
+      (if i then service.donePC else service.resumePC) (ServiceDispatch.stage y)
+  ⟨(reset,projected), rfl,rfl⟩
+
+#print axioms resetSnapshot
+
+open ServicePlatformSettleABI in
+private def checkSettle (job : Bool) (lsr : Nat → Nat) (m : BootByteWalk.Bytes)
+    (t : BootSerialReturn.S) (entry : XSt) : IO (Option XSt) := do
+  let (reset,projected) := (resetSnapshot job entry).val
+  let some (28,y) := reset | throw (IO.userError "settlement reset refused")
+  let some .ret := fetchX Scrub.reset 28 | throw (IO.userError "missing reset RET")
+  let pc := y.m.mem (y.r RSP)
+  unless pc == 0x100521 && y.r RSP == slot job do throw (IO.userError "wrong reset return")
+  let base := BootTraceSample.physical job
+  let x := (shareState (ServicePlatformInitABI.back y) [(base,1024),(0x600200,14),
+    (0x101000,2),(slot job - 48,9),(finishTarget job,196)]).val
+  let start := ServicePlatformSettleStep.atPC t x pc
+  let m := (shareRange m 0x100521 284).val
+  let run := ServicePlatformSettleRun.run lsr m
+  let own := if job then 0x113000 else 0x109000
+  let peer := if job then 0x109000 else 0x113000
+  let row := fun i => 8 * FormLang.Sys.KBootQuota.addr i
+  let quota := fun (z : XSt) => (List.range 7).map (fun i => z.m.mem (row job + 8*i))
+  let some scan := run 3 start | throw (IO.userError "scan setup refused")
+  unless scan.pc == 0x10052c && scan.x.r 7 == base && scan.x.r 1 == 1024 && !scan.x.df do
+    throw (IO.userError "wrong scan start")
+  -- Keep actual loop checkpoints for the three failing JNE controls.
+  let some mid := run 512 scan | throw (IO.userError "first half refused")
+  let some last := run 511 mid | throw (IO.userError "second half refused")
+  let some clean := run 1 last | throw (IO.userError "last comparison refused")
+  unless clean.pc == 0x10052f && clean.x.zf && clean.x.r 1 == 0 && clean.x.r 7 == base+8192 do
+    throw (IO.userError "incomplete scan")
+  let some call := run (if job then 10 else 8) clean | throw (IO.userError "finish CALL refused")
+  unless call.pc == finishTarget job && call.x.m.mem (slot job) == finishPC job &&
+      quota call.x == [257,2,0,2,0,0,0] do throw (IO.userError "wrong finish entry")
+  let some paid := run 141 call | throw (IO.userError "finish refused")
+  unless paid.pc == finishPC job && paid.x.r 0 == 1 && quota paid.x == [257,0,1,0,0,0,0] do
+    throw (IO.userError "finish did not settle live quota")
+  let some stale := run 74 paid | throw (IO.userError "stale reserve refused")
+  unless stale.pc == stalePC job && stale.x.r 0 == 0 && stale.x.m.mem (slot job) == stale.pc &&
+      quota stale.x == quota paid.x do throw (IO.userError "stale reserve changed quota")
+  let some stop := run (if job then 7 else 8) stale | throw (IO.userError "settlement RET refused")
+  let z := stop.x
+  unless stop.pc == 0x100310 && (run 1 stop).isNone && stop.reads == t.reads && stop.log == t.log &&
+      z.r RSP == slot job + 24 && z.r 3 == own && z.r 7 == own && z.r 6 == peer && z.r 2 == 0 &&
+      quota z == quota paid.x do throw (IO.userError "wrong settlement endpoint")
+  for i in [:1024] do
+    unless z.m.mem (base+8*i) == 0 do throw (IO.userError s!"settlement revived word {i}")
+  for (a,n) in [(peer,1),(row (!job),7),(0x101000,2)] do
+    for i in [:n] do
+      unless z.m.mem (a+8*i) == x.m.mem (a+8*i) do throw (IO.userError "changed peer or charge")
+  for (i,s) in [(0,scan),(512,mid),(1023,last)] do
+    let dirty := {s with x := ServicePlatformStep.put s.x (base+8*i) 1}
+    let some fail := run 2 dirty | throw (IO.userError "dirty scan refused before JNE")
+    unless fail.pc == 0x101050 && fail.x.r 1 == 1023-i && fail.x.r 7 == base+8*(i+1) do
+      throw (IO.userError s!"missed dirty word {i}")
+  let bad := fun a => if a == scan.pc then 0 else m a
+  if (ServicePlatformSettleRun.run lsr bad 1 scan).isSome ||
+      (run 1 {call with x := ServicePlatformStep.put call.x call.pc 0}).isSome then
+    throw (IO.userError "accepted damaged scan or live finish opcode")
+  IO.println s!"PASS: settlement job {job.toNat}, {1258+job.toNat} steps, scan, finish, stale reserve, RET, controls"
+  return projected
+
+#print axioms checkSettle
+
 -- Continue the same polling stream from the live interrupt. As for A,
 -- reset and dispatch are word projections, not a replay of quota hooks.
 private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
@@ -420,8 +504,10 @@ private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
     if (ServicePlatformExitFuel.attempt poll m fuel s).isSome then throw (IO.userError s!"B row accepted {fuel}")
   if controls && (ServicePlatformExitFuel.attempt (fun _ => 0) m n s).isSome then
     throw (IO.userError "busy B row returned")
-  let _ ← checkResetCall true controls m t
-  let some w := ServicePlatformExitReplay.linked true m t | throw (IO.userError "B reset or dispatch refused")
+  let entry ← checkResetCall true controls m t
+  let projected ← if controls && period == 1 then checkSettle true poll m t entry
+    else pure (ServicePlatformExitReplay.linked true m t)
+  let some w := projected | throw (IO.userError "B reset or dispatch refused")
   unless w.m.cr3 == 0x10d000 && w.r RSP == 0x116f50 && w.m.mem 0x116f48 == 0x100326 &&
       w.m.mem 0x109000 == 0 && w.m.mem 0x113000 == 0 && w.m.mem BootInterrupt.current == 0x113000 &&
       w.m.mem 0x101130 == 0 && w.r 0 == 0 && w.zf && BootCallSite.service.donePC == 0x101044 do
@@ -599,8 +685,10 @@ private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls
 private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
     (scratch : FormLang.Sys.X86Trap.St) (warm : Bool) (period : Nat) : IO Unit := do
   let entry ← checkResetCall false warm m t
-  let some w := ServicePlatformExitReplay.linked false m t | throw (IO.userError "A reset or dispatch refused")
-  let w := (shareResetB w).val
+  let projected ← if !warm && period == 1 then checkSettle false (fun _ => 0x20) m t entry
+    else pure (ServicePlatformExitReplay.linked false m t)
+  let some w := projected | throw (IO.userError "A reset or dispatch refused")
+  let w := (shareResetB w (!warm && period == 1)).val
   -- Reset's fifth push saves R14 inside mutable stack scratch, not in the frame.
   let some (pc, pre) := Carve.Low.run 4 Scrub.reset 0 entry | throw (IO.userError "reset saves refused")
   let some (_, saved) := Carve.Low.run 1 Scrub.reset pc pre | throw (IO.userError "reset R14 save refused")
@@ -910,7 +998,7 @@ private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold 
     | throw (IO.userError "B yield CALL refused")
   let some back := ServicePlatformYieldStep.run issued.args
     | throw (IO.userError "B live dispatch refused")
-  let back := (shareDispatch back).val
+  let back := (shareDispatch back cold).val
   let x := issued.args
   unless x.r 7 == 0x113000 && x.r 2 == 0x113000 && x.r 6 == 0x109000 &&
       x.r RSP == 0x116f50 && back.r RSP == 0x116f50 && x.m.mem 0x116f48 == 0x100295 &&
@@ -1012,7 +1100,7 @@ private def checkYield (input : ServicePlatformFirstResume.Output)
     let some w := ServicePlatformYieldStep.run x
       | throw (IO.userError "yield peer dispatch refused")
     if controls then
-      let w := (shareDispatch w).val
+      let w := (shareDispatch w (idx == 1)).val
       let some peer := ServicePlatformPeerResume.run w input.user
         | throw (IO.userError s!"B resume refused for event {idx}")
       checkPeer w peer (idx == 1)
@@ -1120,7 +1208,7 @@ private def sharedBacking (ram live : Bytes) :
 open ServicePlatformFirstWrites in
 open BootByteWalk (word) in
 private def checkFirstResume (y : XSt) : IO Unit := do
-  let y := (shareDispatch y).val
+  let y := (shareDispatch y true).val
   let backing := (sharedBacking originalRAM.val
     (ServicePlatformStepMarks.marks [.a,.b] (ServicePlatformInitBytes.byte y))).val
   let m := (shareRange (shareRange backing 0x102800 8).val 0x102810 8).val
