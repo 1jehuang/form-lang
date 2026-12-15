@@ -7,6 +7,7 @@ latency or constructing a second execution. -/
 namespace FormLang.Architecture.ServicePortLog
 open Backend.X64 Backend.X64.Dispatch BootPair BootWrapped BootInterrupt BootSerialAccess
 open BootSerialReturn
+open ServicePlatformPortOrder (Ordered)
 
 variable {lsr : Nat → Nat} {s t z : S} {i : Bool} {k n : Nat}
 
@@ -22,14 +23,17 @@ private theorem busy {j : Nat} (miss : ¬ thre (lsr n)) (next : First lsr (n+1) 
 /-- Replaying a compatible monitor on the actual writes recovers the
 machine's read cursor. This avoids importing the terminal monitor here. -/
 private def Paced (lsr : Nat → Nat) (s : S) : Prop :=
+  Ordered lsr s.reads s.log ∧
   ∀ poll : Nat → Option Nat, (∀ n j, First lsr n j → poll n = some j) →
     (writes s.log).foldlM (fun j _ => poll j) 0 = some s.reads
 
 private theorem Paced.advance {b : UInt8} (start : Paced lsr s)
-    (output : writes t.log = writes s.log ++ [b]) (read : First lsr s.reads t.reads) :
+    (output : writes t.log = writes s.log ++ [b]) (read : First lsr s.reads t.reads)
+    (order : Ordered lsr t.reads t.log) :
     Paced lsr t := by
+  refine ⟨order,?_⟩
   intro poll follows
-  rw [output,List.foldlM_append,start poll follows]
+  rw [output,List.foldlM_append,start.2 poll follows]
   simpa using follows _ _ read
 
 private def Tail (lsr : Nat → Nat) (s z : S) := ∃ n, BootSerialReturn.Run lsr fixed s z n ∧ z.pc = outer.ra
@@ -47,10 +51,16 @@ private theorem Tail.next {p op len} (r : Tail lsr s z) (pc : s.pc = p)
   obtain ⟨_,_,c⟩ := peel a b pc f
   exact ⟨_,c,b⟩
 
+private theorem pollCount {j : Nat} (h : First lsr (n+1) j) :
+    j - n = (j - (n+1)) + 1 := by
+  obtain ⟨k,eq,_⟩ := h
+  omega
+
 private theorem polling (r : BootSerialReturn.Run lsr fixed s z n) (endpc : z.pc = outer.ra)
-    (pc : s.pc = 0x101037) :
+    (pc : s.pc = 0x101037) (dx : s.x.r 2 % 65536 = 0x3fd) :
     ∃ t, Tail lsr t z ∧ t.pc = 0x10103c ∧ Keep s.x t.x ∧ t.x.r 6 = s.x.r 6 ∧
       t.x.r 7 = s.x.r 7 ∧ t.x.r 0 / 256 = s.x.r 0 / 256 ∧ writes t.log = writes s.log ∧
+      t.log = s.log ++ List.replicate (t.reads - s.reads) (.rd 0x3fd) ∧
       First lsr s.reads t.reads := by
   induction n using Nat.strongRecOn generalizing s with
   | ind n ih =>
@@ -68,6 +78,9 @@ private theorem polling (r : BootSerialReturn.Run lsr fixed s z n) (endpc : z.pc
       change (s.x.r 0 / 256 * 256 + lsr s.reads % 256) / 256 = _
       omega
     have wr : writes v.log = writes s.log := by simp [v,u,BootSerialReturn.exec,writes]
+    have log : v.log = s.log ++ [.rd 0x3fd] := by
+      change s.log ++ [.rd (s.x.r 2 % 65536)] = _
+      rw [dx]
     have test : u.x.zf = true ↔ ¬ thre (lsr s.reads) := by
       change decide (al (setAl s.x (lsr s.reads)) &&& 32 = 0) = true ↔ _
       rw [decide_eq_true_eq,thre_iff]
@@ -75,13 +88,16 @@ private theorem polling (r : BootSerialReturn.Run lsr fixed s z n) (endpc : z.pc
     · have p : v.pc = 0x101037 := by
         change (if u.x.zf then jump (u.pc+2) (-5) else _) = _
         rw [ite_eq_left h,show u.pc = 0x10103a from congrArg (· + 1 + 2) pc]; rfl
-      obtain ⟨t,a',b',k',si',di',ah',w',first⟩ := ih c (by omega) rc p
-      exact ⟨t,a',b',kp.trans k',si'.trans si,di'.trans di,ah'.trans ah,w'.trans wr,
-        busy (test.mp h) first⟩
+      obtain ⟨t,a',b',k',si',di',ah',w',log',first⟩ := ih c (by omega) rc p dx
+      refine ⟨t,a',b',kp.trans k',si'.trans si,di'.trans di,ah'.trans ah,w'.trans wr,
+        ?_,busy (test.mp h) first⟩
+      rw [log',log,List.append_assoc,pollCount (n := s.reads) (j := t.reads) first,List.replicate_succ]
+      rfl
     · have hit : thre (lsr s.reads) := Classical.byContradiction (fun miss => h (test.mpr miss))
-      refine ⟨v,⟨_,rc,endpc⟩,?_,kp,si,di,ah,wr,0,rfl,hit,by simp⟩
-      change (if u.x.zf then _ else u.pc+2) = _
-      rw [ite_eq_right h]; exact congrArg (· + 1 + 2 + 2) pc
+      refine ⟨v,⟨_,rc,endpc⟩,?_,kp,si,di,ah,wr,?_,0,rfl,hit,by simp⟩
+      · change (if u.x.zf then _ else u.pc+2) = _
+        rw [ite_eq_right h]; exact congrArg (· + 1 + 2 + 2) pc
+      · rw [show v.reads = s.reads + 1 from rfl,Nat.add_sub_cancel_left]; exact log
 
 private theorem emit (r : Tail lsr s z) (pc : s.pc = 0x101031) :
     ∃ t, Tail lsr t z ∧ t.pc = s.x.m.mem (s.x.r RSP) ∧ Ret s.x t.x ∧
@@ -92,7 +108,8 @@ private theorem emit (r : Tail lsr s z) (pc : s.pc = 0x101031) :
   let b := BootSerialReturn.exec lsr (.movDx 0x3fd) 4 a
   obtain ⟨_,rb,e⟩ := ra.next (show a.pc = 0x101033 from congrArg (· + 2) pc)
     (show fixed 0x101033 = some (.movDx 0x3fd,4) by decide)
-  obtain ⟨u,ru,pu,ku,si,di,ah,wr,first⟩ := polling rb e (show b.pc = 0x101037 from congrArg (· + 2 + 4) pc)
+  obtain ⟨u,ru,pu,ku,si,di,ah,wr,log,first⟩ := polling rb e
+    (show b.pc = 0x101037 from congrArg (· + 2 + 4) pc) (by simp [BootSerialReturn.exec])
   let c := BootSerialReturn.exec lsr .movAlAh 2 u
   have rc := ru.next pu (show fixed 0x10103c = some (.movAlAh,2) by decide)
   let d := BootSerialReturn.exec lsr (.movDx 0x3f8) 4 c
@@ -112,9 +129,7 @@ private theorem emit (r : Tail lsr s z) (pc : s.pc = 0x101031) :
   · change d.x.m.mem (d.x.r RSP) = _; rw [k.mem,k.sp]
   · change Ret _ (d.x.set RSP (d.x.r RSP + 8))
     exact ⟨k.mem,k.stable.trans ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,k.df,k.job,k.rcx,by simp [k.sp]⟩
-  · suffices out : writes v.log = writes s.log ++ [UInt8.ofNat (al s.x)] from
-      ⟨out,fun a => a.advance out first⟩
-    have dx : d.x.r 2 % 65536 = 0x3f8 := by simp [d,BootSerialReturn.exec]
+  · have dx : d.x.r 2 % 65536 = 0x3f8 := by simp [d,BootSerialReturn.exec]
     have val : al d.x = al s.x := by
       change al (setAl u.x (u.x.r 0 / 256 % 256)) = _
       rw [al_setAl,ah]
@@ -123,6 +138,14 @@ private theorem emit (r : Tail lsr s z) (pc : s.pc = 0x101031) :
       generalize s.x.r 0 / 65536 = q
       rw [show (q * 65536 + al s.x * 256 + al s.x) / 256 = q * 256 + al s.x by omega]
       rw [Nat.add_comm,Nat.add_mul_mod_self_right,Nat.mod_eq_of_lt small,Nat.mod_eq_of_lt small]
+    have events : v.log = s.log ++ List.replicate (v.reads - s.reads) (.rd 0x3fd) ++
+        [.wr 0x3f8 (al s.x)] := by
+      change u.log ++ [.wr (d.x.r 2 % 65536) (al d.x)] = _
+      rw [dx,val,log]; rfl
+    have small : al s.x < 256 := Nat.mod_lt _ (by decide)
+    suffices out : writes v.log = writes s.log ++ [UInt8.ofNat (al s.x)] from
+      ⟨out,fun a => a.advance out first (ServicePlatformPortOrder.advance (s := s) (t := v)
+        a.1 first small events)⟩
     change writes (u.log ++ [.wr (d.x.r 2 % 65536) (al d.x)]) = _
     change writes u.log = writes s.log at wr
     rw [dx,val,← wr]; simp [writes]
@@ -396,7 +419,7 @@ private theorem serial_paced {x : XSt} {b : ByteArray} (cert : Receipt.accept b)
   have eq : y.m.mem (y.r 3 + 24) = ptr := by
     rw [layout'.job,layout'.below _ (by cases i <;> decide)]
   dsimp only
-  rw [eq]; exact ⟨w.1,w.2 (fun _ _ => rfl)⟩
+  rw [eq]; exact ⟨w.1,w.2 ⟨.empty,fun _ _ => rfl⟩⟩
 
 theorem serial {x : XSt} {b : ByteArray} (cert : Receipt.accept b) (h : Incoming x i)
     (md : Metadata x i b)
@@ -406,6 +429,16 @@ theorem serial {x : XSt} {b : ByteArray} (cert : Receipt.accept b) (h : Incoming
     writes t.log = Receipt.line f.slot.toNat f.ok.toNat f.value.toNat :=
   (serial_paced cert h md run pc).1
 
+/-- Every byte in the completed row follows exactly its first-ready polling sequence. -/
+theorem ordered {x : XSt} {b : ByteArray} (cert : Receipt.accept b) (h : Incoming x i)
+    (md : Metadata x i b)
+    (run : BootSerialReturn.Run lsr (code b) (start x (x.m.mem (token i + 24))) t n)
+    (pc : t.pc = outer.ra) :
+    Ordered lsr t.reads t.log :=
+  (serial_paced cert h md run pc).2.1
+
+#print axioms ordered
+
 /-- The same decoded run supplies the output bytes and the number of LSR
 reads. Each write follows its first ready sample, not an arbitrary delay. -/
 theorem read_cursor {x : XSt} {b : ByteArray} (cert : Receipt.accept b) (h : Incoming x i)
@@ -414,7 +447,7 @@ theorem read_cursor {x : XSt} {b : ByteArray} (cert : Receipt.accept b) (h : Inc
     (pc : t.pc = outer.ra) (poll : Nat → Option Nat)
     (follows : ∀ n j, First lsr n j → poll n = some j) :
     (writes t.log).foldlM (fun j _ => poll j) 0 = some t.reads :=
-  (serial_paced cert h md run pc).2 poll follows
+  (serial_paced cert h md run pc).2.2 poll follows
 
 open ServiceCertificate ServiceHandoff ServiceRetirement ServiceExitGate Guest
 variable {b : Image} {uart : Receipt.Bytes} {B : Nat}
