@@ -1,0 +1,343 @@
+# Deterministic single-disk ZIP, method 0 (stored), CRC-32/ISO-HDLC.
+# Caller supplies [8500] = 1..32 and [8510 + 3*i] = (name, data, size).
+# Name is NUL-terminated ASCII. Data is binary. Both are one byte per
+# word in [100000,6000000). No command port, file I/O or publication.
+# On success [8501] = 1, [8502] = byte length, one byte per word from
+# 6000000. On failure both status words are 0, ignore all output cells.
+# Last descriptor ends at 8605. Scratch: 8620..8692, 7150000..7218155.
+registers entries index item name data size p q x y start out local state value dest c0 c1 c2 c3
+
+[8501] = 0
+[8502] = 0
+entries = [8500]
+if entries < 1 goto halt
+if entries > 32 goto halt
+
+# Preflight the complete layout before emitting into the 1 MiB span.
+# 22 bytes of end record, 30 local + 46 central + two names per file.
+out = 22
+index = 0
+item = 8510
+validate:
+name = [item]
+data = [item + 1]
+size = [item + 2]
+if name < 100000 goto halt
+if name >= 6000000 goto halt
+if data < 100000 goto halt
+if data >= 6000000 goto halt
+if size > 1048576 goto halt
+if data + size > 6000000 goto halt
+
+# Require printable, relative file paths without empty, . or .. segments.
+p = name
+start = name
+scan:
+if p >= 6000000 goto halt
+if p > name + 65535 goto halt
+x = [p]
+if x == 0 goto segment
+if x < 32 goto halt
+if x > 126 goto halt
+if x == 92 goto halt
+if x == 58 goto halt
+if x != 47 goto next_character
+segment:
+if p == start goto halt
+if [start] != 46 goto end_segment
+if p == start + 1 goto halt
+if p != start + 2 goto end_segment
+if [start + 1] == 46 goto halt
+end_segment:
+if x == 0 goto measured
+start = p + 1
+next_character:
+p = p + 1
+goto scan
+measured:
+x = p - name
+[8620 + index] = x
+out = out + 76 + x + x + size
+if out > 1048576 goto halt
+
+# No duplicate paths or file/child conflicts in either order.
+y = 8510
+prior:
+if y == item goto next_item
+p = [y]
+q = name
+compare:
+if [p] != [q] goto distinct
+if [p] == 0 goto halt
+p = p + 1
+q = q + 1
+goto compare
+distinct:
+if [p] != 0 goto prefix
+if [q] == 47 goto halt
+prefix:
+if [q] != 0 goto advance
+if [p] == 47 goto halt
+advance:
+y = y + 3
+goto prior
+next_item:
+item = item + 3
+index = index + 1
+if index < entries goto validate
+[8692] = out
+
+# Sys has addition and saturating subtraction, but no XOR or shift.
+# Build byte row addresses, floor(b/2) and the carry into the next byte.
+x = 0
+y = 0
+p = 7150000
+rows:
+[7216000 + x] = p
+[7216001 + x] = p + 256
+[7216300 + x] = y
+[7216301 + x] = y
+[7216600 + x] = 0
+[7216601 + x] = 128
+x = x + 2
+y = y + 1
+p = p + 512
+if x < 256 goto rows
+
+# Grow an n by n XOR table to 2n by 2n. The off-diagonal quadrants
+# differ by the new high bit. The opposite diagonal is a direct copy.
+[7150000] = 0
+size = 1
+square:
+x = 0
+row:
+p = [7216000 + x]
+q = [7216000 + x + size]
+y = 0
+column:
+value = [p + y]
+[q + y + size] = value
+value = value + size
+[p + y + size] = value
+[q + y] = value
+y = y + 1
+if y < size goto column
+x = x + 1
+if x < size goto row
+size = size + size
+if size < 256 goto square
+
+# Reflected CRC polynomial 0xedb88320, least significant byte first.
+# Table T[128] is the polynomial. Halving the basis bit shifts its CRC
+# right and XORs the polynomial iff the discarded low bit was set.
+# Combine this contribution with every already-known higher-bit subset.
+[7217000] = 0
+[7217300] = 0
+[7217600] = 0
+[7217900] = 0
+c0 = 32
+c1 = 131
+c2 = 184
+c3 = 237
+size = 128
+basis:
+x = 0
+subset:
+y = x + size
+[7217000 + y] = [[7216000 + c0] + [7217000 + x]]
+[7217300 + y] = [[7216000 + c1] + [7217300 + x]]
+[7217600 + y] = [[7216000 + c2] + [7217600 + x]]
+[7217900 + y] = [[7216000 + c3] + [7217900 + x]]
+x = y + size
+if x < 256 goto subset
+if size == 1 goto row_tables
+size = [7216300 + size]
+x = [7216600 + c0]
+c0 = [7216300 + c0] + [7216600 + c1]
+c1 = [7216300 + c1] + [7216600 + c2]
+c2 = [7216300 + c2] + [7216600 + c3]
+c3 = [7216300 + c3]
+if x == 0 goto basis
+c0 = [[7216000 + c0] + 32]
+c1 = [[7216000 + c1] + 131]
+c2 = [[7216000 + c2] + 184]
+c3 = [[7216000 + c3] + 237]
+goto basis
+row_tables:
+x = 0
+lookup:
+[7217000 + x] = [7216000 + [7217000 + x]]
+[7217300 + x] = [7216000 + [7217300 + x]]
+[7217600 + x] = [7216000 + [7217600 + x]]
+x = x + 1
+if x < 256 goto lookup
+
+# Local records. Version 2.0, no flags or extra fields, fixed DOS
+# timestamp 1980-01-01 00:00. Overwrite every byte on repeated calls.
+out = 6000000
+item = 8510
+index = 0
+file:
+local = out
+[8660 + index] = local
+[local] = 80
+[local + 1] = 75
+[local + 2] = 3
+[local + 3] = 4
+[local + 4] = 20
+p = local + 5
+clear:
+[p] = 0
+p = p + 1
+if p < local + 12 goto clear
+[local + 12] = 33
+[local + 13] = 0
+size = [item + 2]
+value = size
+dest = local + 18
+state = 1
+goto little
+written_size:
+[local + 22] = [local + 18]
+[local + 23] = [local + 19]
+[local + 24] = [local + 20]
+[local + 25] = [local + 21]
+# Name length is 16 bits. The two high zeros encode extra-field length.
+value = [8620 + index]
+dest = local + 26
+state = 2
+goto little
+written_name_size:
+out = local + 30
+p = [item]
+copy_name:
+[out] = [p]
+p = p + 1
+out = out + 1
+if [p] != 0 goto copy_name
+
+# crc = T[(crc XOR byte) & 255] XOR (crc >> 8). Initialize all ones
+# and complement at the end, including for empty payloads.
+c0 = 255
+c1 = 255
+c2 = 255
+c3 = 255
+p = [item + 1]
+q = p + size
+if p == q goto checksum
+payload:
+y = [p]
+if y > 255 goto halt
+[out] = y
+x = [[7216000 + c0] + y]
+c0 = [[7217000 + x] + c1]
+c1 = [[7217300 + x] + c2]
+c2 = [[7217600 + x] + c3]
+c3 = [7217900 + x]
+out = out + 1
+p = p + 1
+if p < q goto payload
+checksum:
+[local + 14] = 255 - c0
+[local + 15] = 255 - c1
+[local + 16] = 255 - c2
+[local + 17] = 255 - c3
+item = item + 3
+index = index + 1
+if index < entries goto file
+
+# Central records share the exact local version, method, flags, time,
+# checksum, sizes, name length and zero extra length (26 bytes).
+start = out
+index = 0
+central:
+local = [8660 + index]
+[out] = 80
+[out + 1] = 75
+[out + 2] = 1
+[out + 3] = 2
+[out + 4] = 20
+[out + 5] = 0
+p = local + 4
+q = out + 6
+fields:
+[q] = [p]
+p = p + 1
+q = q + 1
+if q < out + 32 goto fields
+no_attributes:
+[q] = 0
+q = q + 1
+if q < out + 42 goto no_attributes
+dest = q
+value = local - 6000000
+state = 3
+goto little
+written_offset:
+p = local + 30
+q = p + [8620 + index]
+out = out + 46
+central_name:
+[out] = [p]
+out = out + 1
+p = p + 1
+if p < q goto central_name
+index = index + 1
+if index < entries goto central
+
+# End of central directory, one disk, no comment.
+[out] = 80
+[out + 1] = 75
+[out + 2] = 5
+[out + 3] = 6
+[out + 4] = 0
+[out + 5] = 0
+[out + 6] = 0
+[out + 7] = 0
+[out + 8] = entries
+[out + 9] = 0
+[out + 10] = entries
+[out + 11] = 0
+value = out - start
+dest = out + 12
+state = 4
+goto little
+written_directory_size:
+value = start - 6000000
+dest = out + 16
+state = 5
+goto little
+written_directory_offset:
+[out + 20] = 0
+[out + 21] = 0
+if out + 22 != 6000000 + [8692] goto halt
+[8502] = [8692]
+[8501] = 1
+goto halt
+
+# Common little-endian field writer. Values are at most 1 MiB, so
+# the two loops together take at most 270 subtractions per field.
+little:
+x = 0
+y = 0
+high:
+if value < 65536 goto middle
+value = value - 65536
+x = x + 1
+goto high
+middle:
+if value < 256 goto low
+value = value - 256
+y = y + 1
+goto middle
+low:
+[dest] = value
+[dest + 1] = y
+[dest + 2] = x
+[dest + 3] = 0
+if state == 1 goto written_size
+if state == 2 goto written_name_size
+if state == 3 goto written_offset
+if state == 4 goto written_directory_size
+goto written_directory_offset
+halt:
