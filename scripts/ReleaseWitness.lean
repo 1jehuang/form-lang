@@ -34,5 +34,6 @@ run_meta do
     for ax in ← collectAxioms n do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError m!"unapproved axiom in {n}: {ax}"
+  IO.println "FormReleaseWitness: exact admission and axioms checked"
 
 end FormReleaseWitness

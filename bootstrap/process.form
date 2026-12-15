@@ -2,7 +2,7 @@
 # [7600] argc, [7610..7629] NUL-terminated byte-string pointers, [7601..2]
 # stdin pointer and size, [7603] capture stdout. Return [7604] success and
 # [7605] captured byte count at 8000000. See docs/FORM-PROCESS.md.
-registers argc arg p q n ch addr nameLen path end input size reader writer child good
+registers argc arg p q n ch addr nameLen path end input size reader writer child good deadline fraction
 
 [7604] = 0
 [7605] = 0
@@ -12,7 +12,10 @@ if argc == 0 goto halt
 if argc > 20 goto halt
 if [7603] > 1 goto halt
 size = [7602]
+if size > 4500000 goto halt
+if [7603] == 0 goto input_span
 if size > 131072 goto halt
+input_span:
 if size == 0 goto arguments
 p = [7601]
 if p < 100000 goto halt
@@ -79,6 +82,29 @@ if reader < 3 goto read_error
 read_all:
 n = 0
 read:
+if child == 0 goto read_ready
+# Poll before every pipe read, including the EOF/extra-byte probe. The
+# single reader consumes at most the available bytes, so this cannot
+# leave the parent blocked waiting for a descendant to close stdout.
+[9980] = 228
+[9981] = 1
+[9982] = 268496896
+[9999] = 4
+if [9987] != 0 goto read_error
+if [7680] > deadline goto read_error
+if [7680] < deadline goto poll
+if [7681] >= fraction goto read_error
+poll:
+[7684] = reader + 4294967296
+[9980] = 7
+[9981] = 268496928
+[9982] = 1
+[9983] = 100
+[9999] = 4
+if [9987] == 18446744073709551612 goto read
+if [9987] == 0 goto read
+if [9987] != 1 goto read_error
+read_ready:
 [9980] = 0
 [9981] = reader
 [9982] = 348435456 + n
@@ -177,6 +203,17 @@ if [9987] != 0 goto abort
 # before wait4, so the amount buffered by the kernel is also bounded.
 capture:
 writer = 0
+# clock_gettime(CLOCK_MONOTONIC, &t). Preserve the previous 180 s
+# wall-clock cap for Lake and bound captured Git/Witness output too.
+[9980] = 228
+[9981] = 1
+[9982] = 268496896
+[9999] = 4
+if [9987] != 0 goto abort
+deadline = [7680] + 180
+fraction = [7681]
+[7682] = 0
+[7683] = 10000000
 if [7603] == 0 goto fork
 [9980] = 293
 [9981] = 268496528
@@ -221,14 +258,17 @@ goto halt
 # zero denotes a normal zero exit. Do not return partial or failed output.
 join:
 if child > 2147483647 goto halt
+if good != 1 goto terminate
+wait_ready:
 [7637] = 0
 [9980] = 61
 [9981] = child
 [9982] = 268496552
-[9983] = 0
+[9983] = good
 [9984] = 0
 [9999] = 4
-if [9987] == 18446744073709551612 goto join
+if [9987] == 18446744073709551612 goto interrupted
+if [9987] == 0 goto pending
 if [9987] != child goto halt
 if [7637] != 0 goto halt
 if good != 1 goto halt
@@ -242,6 +282,35 @@ if writer == 0 goto success
 success:
 [7604] = 1
 goto halt
+
+interrupted:
+if [9983] == 0 goto wait_ready
+pending:
+if [9983] != 1 goto halt
+[9980] = 228
+[9981] = 1
+[9982] = 268496896
+[9999] = 4
+if [9987] != 0 goto terminate
+if [7680] > deadline goto terminate
+if [7680] < deadline goto pause
+if [7681] >= fraction goto terminate
+pause:
+# nanosleep(10 ms). EINTR simply causes another wait/deadline check.
+[9980] = 35
+[9981] = 268496912
+[9982] = 0
+[9999] = 4
+if [9987] == 0 goto join
+if [9987] == 18446744073709551612 goto join
+terminate:
+# No successful wait has reaped this child. Kill and reap that exact PID.
+good = 0
+[9980] = 62
+[9981] = child
+[9982] = 9
+[9999] = 4
+goto wait_ready
 
 # Child only. dup2 leaves the original descriptors CLOEXEC. No redirection
 # of stderr. execve uses the untouched native environment from linux.form.
