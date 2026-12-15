@@ -1,0 +1,106 @@
+import StageCuts
+import StageWrite
+import StageWire
+
+# A segment consumes exactly the given flat span, with c further words
+# outstanding. It leaves an actual Eval of the residual loop to its caller.
+def CopyK : MSt -> Count -> Count -> Words -> Count -> PostS -> Prop :=
+  fun (s : MSt) (a : Count) (p : Count) (w : Words) (c : Count) (Q : PostS) =>
+    forall (t : MSt), CopyFrame s t -> WritesS (mem s) p w (mem t) ->
+      Rg t w1 (ahead a w) -> Rg t w9 (ahead p w) -> Rg t w3 (pc c) -> Runs copy t Q
+def CopySeg : Words -> Prop := fun (w : Words) =>
+  forall (m : Regs) (a : Count) (p : Count) (c : Count) (s : MSt) (Q : PostS),
+    IsCount p -> IsCount c -> At m a w -> SeparateS m (pc p) (ahead p w) -> Carries m (mem s) ->
+    Rg s w1 (pc a) -> Rg s w9 (pc p) -> Rg s w3 (addN (wordLen w) c) -> CopyK s a p w c Q -> Runs copy s Q
+
+theorem copy_empty : CopySeg noneW
+  by term fun (m : Regs) (a : Count) (p : Count) (c : Count) (s : MSt) (Q : PostS)
+    (hp : IsCount p) (hc : IsCount c) (h : At m a noneW) (sep : SeparateS m (pc p) (pc p))
+    (cm : Carries m (mem s)) (ha : Rg s w1 (pc a)) (op : Rg s w9 (pc p)) (rc : Rg s w3 (pc c))
+    (k : CopyK s a p noneW c Q) => k s (copyframe_id s) (write_empty (mem s) p) ha op rc
+
+theorem copy_one : forall (x : Count), CopySeg (word x)
+  by term fun (x : Count) (m : Regs) (a : Count) (p : Count) (c : Count) (s : MSt) (Q : PostS)
+    (hp : IsCount p) (hc : IsCount c) (h : At m a (word x)) (sep : SeparateS m (pc p) (addN p w1))
+    (cm : Carries m (mem s)) (h1 : Rg s w1 (pc a)) (h9 : Rg s w9 (pc p)) (h3 : Rg s w3 (succN c))
+    (k : CopyK s a p (word x) c Q) => run_more w3 copyBody s Q (rg_nz s w3 c h3)
+      (cut_seq_ld (count_cut p hp) s w4 w1 (pc a) x (sequence (basic (st w9 w4)) (sequence (basic (li w5 w1))
+        (sequence (basic (addI w1 w1 w5)) (sequence (basic (addI w9 w9 w5)) (basic (subI w3 w3 w5)))))) (NextS copy Q)
+        h1 (cm (pc a) x (read_word m a x h))
+        (fun (s1 : MSt) (v1 : Rg s1 w4 x) (f1 : Spare w4 s s1) (m1 : RM s s1) =>
+          cut_seq_st (count_cut p hp) s1 w9 w4 (pc p) x (sequence (basic (li w5 w1)) (sequence (basic (addI w1 w1 w5))
+            (sequence (basic (addI w9 w9 w5)) (basic (subI w3 w3 w5))))) (NextS copy Q) (f1 w9 (pc p) rd4_9 h9) v1
+          (fun (s2 : MSt) (f2 : RR s1 s2) (v2 : Reads (mem s2) (pc p) x) (m2 : Kept (mem s1) (mem s2) (pc p)) =>
+            cut_seq_li (count_cut p hp) s2 w5 w1 (sequence (basic (addI w1 w1 w5)) (sequence (basic (addI w9 w9 w5))
+              (basic (subI w3 w3 w5)))) (NextS copy Q)
+            (fun (s3 : MSt) (v3 : Rg s3 w5 w1) (f3 : Spare w5 s2 s3) (m3 : RM s2 s3) =>
+              cut_seq_add (count_cut p hp) s3 w1 w1 w5 (pc a) w1 (sequence (basic (addI w9 w9 w5)) (basic (subI w3 w3
+                w5))) (NextS copy Q) (f3 w1 (pc a) rd5_1 (f2 w1 (pc a) (f1 w1 (pc a) rd4_1 h1))) v3
+              (fun (s4 : MSt) (v4 : Rg s4 w1 (addN a w1)) (f4 : Spare w1 s3 s4) (m4 : RM s3 s4) =>
+                cut_seq_add (count_cut p hp) s4 w9 w9 w5 (pc p) w1 (basic (subI w3 w3 w5)) (NextS copy Q) (f4 w9 (pc
+                p) rd1_9 (f3 w9 (pc p) rd5_9 (f2 w9 (pc p) (f1 w9 (pc p) rd4_9 h9)))) (f4 w5 w1 rd1_5 v3)
+                (fun (s5 : MSt) (v5 : Rg s5 w9 (addN p w1)) (f5 : Spare w9 s4 s5) (m5 : RM s4 s5) =>
+                  cut_do_sub (count_cut p hp) s5 w3 w3 w5 (succN c) w1 (pc c) (NextS copy Q) (f5 w3 (succN c) rd9_3
+                (f4 w3 (succN c) rd1_3 (f3 w3 (succN c) rd5_3 (f2 w3 (succN c) (f1 w3 (succN c) rd4_3 h3))))) (f5 w5
+                w1 rd9_5 (f4 w5 w1 rd1_5 v3)) sn1 (is_add c zeroN hc is_zero) (nat_refl (succN c))
+                (fun (s6 : MSt) (v6 : Rg s6 w3 (pc c)) (f6 : Spare w3 s5 s6) (m6 : RM s5 s6) =>
+                  k s6 (fun (i : Count) (d1 : Diff w1 i) (d3 : Diff w3 i) (d4 : Diff w4 i) (d5 : Diff w5 i) (d9 : Diff
+                w9 i) (x : Count) (g : Rg s i x) => (f6 i x d3 (f5 i x d9 (f4 i x d1 (f3 i x d5 (f2 i x (f1 i x d4
+                g)))))))
+              (write_at_step s s1 s2 s6 p x hp m1 v2 m2 (rm_comp s2 s5 s6 (rm_comp s2 s4 s5 (rm_comp s2 s3 s4 m3 m4)
+                m5) m6))
+              (f6 w1 (addN a w1) rd3_1 (f5 w1 (addN a w1) rd9_1 v4)) (f6 w9 (addN p w1) rd3_9 v5) v6)))))))
+
+# Restrict separation on each half independently. write_keeps, not the
+# initial memory assumption, makes all second-half loads valid after x.
+theorem copy_cat : FlatJoin CopySeg
+  by term fun (x : Words) (y : Words) (hx : Flat x) (hy : Flat y) (first : CopySeg x) (second : CopySeg y)
+    (m : Regs) (a : Count) (p : Count) (c : Count) (s : MSt) (Q : PostS)
+    (hp : IsCount p) (hc : IsCount c) (h : At m a (catW x y)) (sep : SeparateS m (pc p) (ahead p (catW x y)))
+    (cm : Carries m (mem s)) (ha : Rg s w1 (pc a)) (op : Rg s w9 (pc p)) (rc : Rg s w3 (addN (wordLen (catW x y)) c))
+    (k : CopyK s a p (catW x y) c Q) =>
+    (fun (mid : IsCount (ahead p x)) (sx : SeparateS m (pc p) (ahead p x)) =>
+      first m a p (addN (wordLen y) c) s Q hp (is_add (wordLen y) c (flat_length y hy) hc)
+        (at_left m a x y h) sx cm ha op rc
+        (fun (t : MSt) (f : CopyFrame s t) (w : WritesS (mem s) p x (mem t))
+          (u : Rg t w1 (ahead a x)) (v : Rg t w9 (ahead p x)) (d : Rg t w3 (addN (wordLen y) c)) =>
+          second m (ahead a x) (ahead p x) c t Q mid hc (at_right m a x y h)
+            (separate_shrink m (pc p) (ahead p (catW x y)) (ahead p x) (ahead p (catW x y)) sep
+              (le_ahead p x hp hx) (nat_le_refl (ahead p (catW x y))))
+            (write_keeps m (mem s) p x (mem t) sx cm w) u v d
+            (fun (z : MSt) (g : CopyFrame t z) (b : WritesS (mem t) (ahead p x) y (mem z)) =>
+              k z (copyframe_comp s t z f g) (write_cat (mem s) p x (mem t) y (mem z) mid hy w b))))
+      (count_ahead p x hp hx)
+      (separate_shrink m (pc p) (ahead p (catW x y)) (pc p) (ahead p x) sep (nat_le_refl (pc p))
+        (le_ahead (ahead p x) y (count_ahead p x hp hx) hy))
+
+theorem copy_view : FView CopySeg
+  by term fun (x : Words) (y : Words) (same : SameW x y) (step : CopySeg x)
+    (m : Regs) (a : Count) (p : Count) (c : Count) (s : MSt) (Q : PostS)
+    (hp : IsCount p) (hc : IsCount c) (h : At m a y) (sep : SeparateS m (pc p) (ahead p y))
+    (cm : Carries m (mem s)) (ha : Rg s w1 (pc a)) (op : Rg s w9 (pc p)) (rc : Rg s w3 (addN (wordLen y) c))
+    (k : CopyK s a p y c Q) => same (Runs copy s Q)
+      (fun (e : EqN (wordLen x) (wordLen y)) (f : ViewW x y) (g : ViewW y x) =>
+        step m a p c s Q hp hc (g m a h)
+          (nat_symm (wordLen x) (wordLen y) e (fun (n : Count) => SeparateS m (pc p) (addN p n)) sep)
+          cm ha op (nat_symm (wordLen x) (wordLen y) e (fun (n : Count) => Rg s w3 (addN n c)) rc)
+          (fun (t : MSt) (u : CopyFrame s t) (w : WritesS (mem s) p x (mem t))
+            (l : Rg t w1 (ahead a x)) (r : Rg t w9 (ahead p x)) =>
+            k t u (write_view (mem s) p x y (mem t) e f w)
+              (e (fun (n : Count) => Rg t w1 (addN a n)) l) (e (fun (n : Count) => Rg t w9 (addN p n)) r)))
+
+# Includes the empty span: that case runs the zero guard and writes nothing.
+theorem copy_eval : forall (w : Words) (m : Regs) (a : Count) (p : Count) (s : MSt) (Q : PostS),
+    Flat w -> IsCount p -> At m a w -> SeparateS m (pc p) (ahead p w) -> Carries m (mem s) ->
+    Rg s w1 (pc a) -> Rg s w9 (pc p) -> Rg s w3 (wordLen w) ->
+    (forall (t : MSt), CopyFrame s t -> WritesS (mem s) p w (mem t) -> Rg t w9 (ahead p w) -> Q t) -> Runs copy s Q
+  by term fun (w : Words) (m : Regs) (a : Count) (p : Count) (s : MSt) (Q : PostS)
+    (hw : Flat w) (hp : IsCount p) (h : At m a w) (sep : SeparateS m (pc p) (ahead p w))
+    (cm : Carries m (mem s)) (ha : Rg s w1 (pc a)) (op : Rg s w9 (pc p)) (rc : Rg s w3 (wordLen w))
+    (k : forall (t : MSt), CopyFrame s t -> WritesS (mem s) p w (mem t) -> Rg t w9 (ahead p w) -> Q t) =>
+    flat_ind CopySeg copy_empty copy_one copy_cat copy_view w hw m a p zeroN s Q hp is_zero h sep cm ha op
+      (rg_eq s w3 (wordLen w) (pc (wordLen w)) (nat_symm (pc (wordLen w)) (wordLen w)
+        (nat_add_zero (wordLen w) (flat_length w hw))) rc)
+      (fun (t : MSt) (f : CopyFrame s t) (out : WritesS (mem s) p w (mem t))
+        (u : Rg t w1 (ahead a w)) (v : Rg t w9 (ahead p w)) (z : Rg t w3 zeroN) =>
+        run_stop w3 copyBody t Q (wire_stmt_is copyBody wire_copyBody) z (k t f out v))
