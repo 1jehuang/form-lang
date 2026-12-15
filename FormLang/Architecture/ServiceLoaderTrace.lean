@@ -30,8 +30,20 @@ private theorem contextAt (cert : ServiceCertificate.accept b) (s : XSt)
   rebase (BootExitContext.from_record (i := i) cert (BootExitContext.user b i) (fun _ => rfl))
     (ready.record i)
 
+/-- Reservation words, quota limit and ledger window carried through launch. -/
+def QuotaKey (a : Nat) :=
+  a = 0x101000 ∨ a = 0x101008 ∨ a = 0x4001e0 ∨ (0x600200 ≤ a ∧ a < 0x600270)
+
 private def Away (i : Bool) (p : Nat) :=
-  8*result < p ∧ p ≠ 8*slot i ∧ (p < BootWrapped.stack i - 48 ∨ frame i + 168 < p)
+  (p ≠ 8*result ∧ p ≠ current) ∧ p ≠ 8*slot i ∧ (p < BootWrapped.stack i - 48 ∨ frame i + 168 < p)
+
+private theorem quotaAway (i : Bool) (a : Nat) (key : QuotaKey a) : Away i a := by
+  have bounds : 0x101008 < 8*slot i ∧ 8*slot i < 0x4001e0 ∧
+      0x101008 < BootWrapped.stack i - 48 ∧ frame i + 168 < 0x4001e0 := by
+    cases i <;> decide
+  unfold QuotaKey at key
+  unfold Away result current
+  omega
 
 private theorem savedOutside (inc : Incoming x i) (p : Nat) (away : Away i p) :
     (save x).m.mem p = x.m.mem p := by
@@ -49,7 +61,6 @@ private theorem savedOutside (inc : Incoming x i) (p : Nat) (away : Away i p) :
 
 private theorem outside (s : XSt) (t : Trap) (p : Nat) (away : Away i p) :
     (install s i t).m.mem p = s.m.mem p := by
-  have low : current < 8*result := by decide
   unfold Away BootInterrupt.frame at away
   have ne (d) (hd : d ≤ 48) : p ≠ frame i + 120 + d := by unfold BootInterrupt.frame; omega
   simp only [install,ite_eq_right (show p ≠ current by omega),
@@ -60,6 +71,7 @@ private theorem outside (s : XSt) (t : Trap) (p : Nat) (away : Away i p) :
 private theorem transport (ready : ServiceEntry.Ready b s.m.mem)
     (same : ∀ p, Away i p → z.m.mem p = s.m.mem p)
     (pub : z.m.mem (8*slot i) = token i) : ServiceEntry.Ready b z.m.mem := by
+  have low : current < 8*result := by decide
   have job : 8*slot i = token i := by cases i <;> decide
   constructor
   · intro j k hk
@@ -98,6 +110,7 @@ structure Yield (b : ByteArray) (i : Bool) (s : XSt) (u : St) (gf : Nat → Nat)
   peer : Retained (!i) s (reload service z)
   own : Retained i (save x) (reload service z)
   ready : ServiceEntry.Ready b (reload service z).m.mem
+  quota : ∀ a, QuotaKey a → (reload service z).m.mem a = s.m.mem a
 
 private theorem choose (s : XSt) (h : Initial i u) (gf : Nat → Nat) :
     decision (install s i (BootGate.trap .yield (afterInt u) gf)) i = true := by
@@ -124,7 +137,8 @@ private theorem effects {retire : Hook} (ready : ServiceEntry.Ready b s.m.mem)
     (gate : ∀ p, Away i p → x.m.mem p = s.m.mem p) :
     y = classify ((save x).set 3 ((save x).m.mem current)) ∧
     (reload service z).m.mem (8*slot i) = token i ∧ Retained (!i) s (reload service z) ∧
-    Retained i (save x) (reload service z) ∧ ServiceEntry.Ready b (reload service z).m.mem := by
+    Retained i (save x) (reload service z) ∧ ServiceEntry.Ready b (reload service z).m.mem ∧
+    ∀ a, QuotaKey a → (reload service z).m.mem a = s.m.mem a := by
   obtain ⟨a,ha,r,_⟩ := to_call inc ServiceResume.silent retire
   rw [handled] at ha; cases ha
   rw [live] at r
@@ -133,11 +147,12 @@ private theorem effects {retire : Hook} (ready : ServiceEntry.Ready b s.m.mem)
   have same (p : Nat) (away : Away i p) : (reload service z).m.mem p = s.m.mem p := by
     have dist := away.2.2
     unfold BootInterrupt.frame at dist
-    rw [rest p (by omega) away.2.1 (Nat.ne_of_gt away.1),mem,savedOutside inc p away]
+    rw [rest p (by omega) away.2.1 away.1.1,mem,savedOutside inc p away]
     exact gate p away
-  refine ⟨bypass,pub,?_,?_,transport ready same pub⟩
+  refine ⟨bypass,pub,?_,?_,transport ready same pub,fun a key => same a (quotaAway i a key)⟩
   · intro j hj
     apply same
+    have low : current < 8*result := by decide
     have bounds : 8*result < frame (!i) ∧ (frame (!i)+168 < 8*slot i ∨ 8*slot i < frame (!i)) ∧
         (frame (!i)+168 < BootWrapped.stack i - 48 ∨ frame i + 168 < frame (!i)) := by
       cases i <;> decide
@@ -160,9 +175,9 @@ private theorem dispatchYield (cert : ServiceCertificate.accept b) (h : Initial 
     ServiceResume.silent retire
   have nz : token (!i) ≠ 0 := by cases i <;> decide
   simp only [slotX,BootDispatch.pick,Dispatch.ticks,ite_eq_right nz] at path sel pc
-  obtain ⟨bypass,pub,peer,own,next⟩ := effects ready (x := x) inc irq live handled path
+  obtain ⟨bypass,pub,peer,own,next,quota⟩ := effects ready (x := x) inc irq live handled path
     (fun p away => outside k t p away)
-  refine ⟨x,y,z,?_,inc,live,handled,bypass,path,sel,pc,?_,pub,peer,own,next⟩
+  refine ⟨x,y,z,?_,inc,live,handled,bypass,path,sel,pc,?_,pub,peer,own,next,quota⟩
   · exact (BootIDT.delivers paired .yield k i _ gf).trans
       (BootGate.run_correct (u := BootTSS.setStack (BootTSS.planned b i) (afterInt u))
         paired h.cs (BootTSS.stack paired (BootTSS.selected paired i) (afterInt u)).1 k .yield gf)
@@ -210,6 +225,14 @@ def Entries (p : Pair b B lsr) (ram : Bytes) (scratch : St) (gf : Nat → Nat) (
     r.rip = 0x200002 ∧ cpl r = 3 ∧
     p.d.guest.x = Shim.resume (BootSecondEntry.user b p.a.out.m.mem) r
 
+/-- Both initial yields preserve the quota words of the actual launch state. -/
+theorem Entries.quota {b B lsr} {p : Pair b B lsr} {ram scratch gf retire start}
+    (e : Entries p ram scratch gf retire b start)
+    (a : Nat) (key : QuotaKey a) : p.a.guest.x.m.mem a = start.m.mem a := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,first,_,_,_,second,_,_,_,_,mem,_⟩ := e
+  rw [mem]
+  exact (second.quota a key).trans (first.quota a key)
+
 /-- Change only the code snapshot, retaining the pair and every trace witness. -/
 theorem recode {m : ByteArray} (hm : PairedImage.accept m = true) (hb : PairedImage.accept b = true)
     (roots : ∀ t, Sys.KBootPages.jobCR3 m t = Sys.KBootPages.jobCR3 b t)
@@ -219,7 +242,7 @@ theorem recode {m : ByteArray} (hm : PairedImage.accept m = true) (hb : PairedIm
   have step {i s u x y z} (h : Yield b i s u gf retire x y z) :
       Yield b i s u gf retire x y z m := by
     refine ⟨?_,h.entry,h.live,h.handled,h.bypass,h.path,h.selected,h.branch,?_,
-      h.published,h.peer,h.own,h.ready⟩
+      h.published,h.peer,h.own,h.ready,h.quota⟩
     · exact (ServicePlatformGate.invoke hm hb .yield true _ i _ gf).trans h.invoke
     · rw [h.selected]; exact ServicePlatformGate.resume hm roots _
   obtain ⟨_,text,u,x,y,z,v,x',y',z',w,r,runA,initA,fetchA,a,runB,initB,fetchB,d,
