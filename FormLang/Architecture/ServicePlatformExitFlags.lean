@@ -71,15 +71,19 @@ private theorem path {pc x j y n} (r : XSteps Invoke.program pc x j y n)
   | refl => exact h
   | step f n _ ih => exact ih (step f n h)
 
+theorem fixed_at {x y : XSt} {n}
+    (run : XSteps Invoke.program 0 x Guest.Low.Wrapper.exitPC y n)
+    (df : x.df = false) : flags (publish y) = 0x242 := by
+  obtain ⟨cf,zf⟩ := (path run ⟨by omega, by omega⟩).2 (by decide +kernel)
+  change 0x202 + y.cf.toNat + 64*y.zf.toNat + 1024*y.df.toNat = _
+  rw [cf,zf,run.df,df]
+  rfl
+
 theorem fixed {ram x scratch gf retire B lsr o e w q d v out z y m}
     {p : ServiceRun.Pair staged B lsr}
     (c : ServicePlatformShim.Called ram x scratch gf retire p o e w q d v out z)
-    (r : ServicePlatformInvoke.Pending p x v z y m) : flags (publish y) = 0x242 := by
-  have run := r.trace.outcome.run.path
-  obtain ⟨cf,zf⟩ := (path run ⟨by omega, by omega⟩).2 (by decide +kernel)
-  change 0x202 + y.cf.toNat + 64*y.zf.toNat + 1024*y.df.toNat = _
-  rw [cf,zf,run.df,c.entry.df]
-  rfl
+    (r : ServicePlatformInvoke.Pending p x v z y m) : flags (publish y) = 0x242 :=
+  fixed_at r.trace.outcome.run.path c.entry.df
 
 theorem agree {ram x scratch gf retire B lsr o e w q d v out z y m o1 e1 w1 q1 d1 v1 out1 z1 y1 m1}
     {p : ServiceRun.Pair staged B lsr}
@@ -90,6 +94,7 @@ theorem agree {ram x scratch gf retire B lsr o e w q d v out z y m o1 e1 w1 q1 d
     flags (publish y) = flags (publish y1) :=
   (fixed c r).trans (fixed b s).symm
 
+#print axioms fixed_at
 #print axioms fixed
 #print axioms agree
 end FormLang.Architecture.ServicePlatformExitFlags
