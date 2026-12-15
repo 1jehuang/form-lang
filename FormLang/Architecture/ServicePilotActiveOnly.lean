@@ -149,7 +149,7 @@ private theorem stable (h : BootCacheWalk.Ready b .a x.m) (r : Retired b x u gf)
   have saved : Stable a (save (entry x u gf)) := st
   exact (installed.trans saved).trans (end_stable r.saved)
 
-private theorem guest_pcid (e : Execution b q x scratch mem gf u z out n) :
+theorem guest_pcid (e : Execution b q x scratch mem gf u z out n) :
     pcid (guest b x u).m = 0 := by
   have cert := e.start.entry.ready.live.certified
   simp only [Sys.KBootPages.accept,Bool.and_eq_true,List.all_eq_true,beq_iff_eq] at cert
@@ -160,21 +160,28 @@ theorem callee_pcid (e : Execution b q x scratch mem gf u z out n) :
   have cr : (callee b mem u z gf).m.cr3 = (leave z).m.cr3 := (stable e.run.ready e.exit.retired).cr3
   rw [pcid,cr,e.run.cr3]; exact guest_pcid e
 
-theorem callee_tlb (e : Execution b q x scratch mem gf u z out n)
-    (p : Nat) (ne : p ≠ 0) (v : Nat) : (callee b mem u z gf).m.tlb p v = none := by
-  have r := e.run
+theorem ret_tlb (e : Execution b q x scratch mem gf u z out n)
+    (p : Nat) (ne : p ≠ 0) : z.m.tlb p = fun _ => none := by
   have i := e.start.entry
   have other : p ≠ pcid (guest b x u).m := by rw [guest_pcid e]; exact ne
   have cold : EmptyTag b p (guest b x u).m := ⟨i.ready.live,i.ready.psc,other,by rw [i.ht]⟩
-  have user : (leave z).m.tlb p = fun _ => none := by
-    change z.m.tlb p = _
-    rw [r.returned.stable.tlb]; exact call_tlb cold
-  have supTag : EmptyTag b p (supM (leave z).m) :=
-    ⟨⟨r.ready.live.certified,r.ready.live.tables,r.ready.live.activeRoot⟩, r.ready.psc,
-      by change p ≠ pcid (leave z).m; rw [pcid,r.cr3]; exact other, user⟩
+  rw [e.run.returned.stable.tlb]; exact call_tlb cold
+
+theorem prime_inactive {x : XSt} (h : BootCacheWalk.Ready b .a x.m)
+    (p : Nat) (ne : p ≠ pcid x.m) (empty : x.m.tlb p = fun _ => none) :
+    (sup (primeAD false x)).m.tlb p = fun _ => none :=
+  prime_tlb (b := b) (x := x)
+    ⟨⟨h.live.certified,h.live.tables,h.live.activeRoot⟩,h.psc,ne,empty⟩
+
+theorem callee_tlb (e : Execution b q x scratch mem gf u z out n)
+    (p : Nat) (ne : p ≠ 0) (v : Nat) : (callee b mem u z gf).m.tlb p v = none := by
+  have r := e.run
+  have other : p ≠ pcid (leave z).m := by
+    rw [pcid,r.cr3]; change p ≠ pcid (guest b x u).m
+    rw [guest_pcid e]; exact ne
   have kept : (callee b mem u z gf).m.tlb = (sup (primeAD false (leave z))).m.tlb :=
     (stable r.ready e.exit.retired).tlb
-  rw [kept,prime_tlb supTag]
+  rw [kept,prime_inactive (x := leave z) r.ready p other (ret_tlb e p ne)]
 
 theorem pcid_zero (ok : Checks b) (e : Execution b q x scratch mem gf u z out n) :
     pcid out.m = 0 := by
@@ -280,6 +287,9 @@ theorem psc (e : Execution b q x scratch mem gf u z out n)
 
 #print axioms no_global
 #print axioms xmiss_inactive
+#print axioms guest_pcid
+#print axioms ret_tlb
+#print axioms prime_inactive
 #print axioms callee_pcid
 #print axioms pcid_zero
 #print axioms callee_tlb
