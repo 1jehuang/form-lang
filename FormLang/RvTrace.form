@@ -1,0 +1,68 @@
+import RvBranch
+
+# Reachability uses the original Form ISA Steps. The only dynamic premises
+# are the numeric checks of RvPre at actual installed source fetches.
+def RvSafeAt : (Count -> Count) -> Count -> Count -> Code -> MSt -> (Count -> Count) -> RvCode -> Prop :=
+  fun (d : Count -> Count) (w : Count) (gp : Count) (src : Code) (init : MSt) (start : Count -> Count) (C : RvCode) =>
+    forall (p : Count) (s : MSt) (x : Vec) (i : Instr) (c : RvChunk), Steps (fetch src) zeroN init p s x ->
+      fetch src p i -> RvLowerI d (span src) start p i c -> EqN (start (succN p)) (addN (start p) (rvLength c)) ->
+      RvAt C (start p) c -> RvPre d w gp s (encode i) c
+
+def RvEdgeLift : (Count -> Count) -> Count -> Count -> Code -> MSt -> (Count -> Count) -> RvCode -> Path :=
+  fun (d : Count -> Count) (w : Count) (gp : Count) (src : Code) (init : MSt) (start : Count -> Count) (C : RvCode)
+    (p : Count) (s : MSt) (q : Count) (u : MSt) (x : Vec) =>
+    forall (prefix : Vec), Steps (fetch src) zeroN init p s prefix -> forall (t : MSt), RvSync gp s t ->
+      forall (Z : Prop), (forall (m : Count), IsCount m -> EqN (start (succN p)) (addN (start p) m) ->
+        RvCross d w gp start C p t m q u -> Z) -> Z
+def RvProofEdge : Prop := forall (d : Count -> Count) (w : Count) (gp : Count) (src : Code) (init : MSt)
+    (start : Count -> Count) (C : RvCode), RvDouble d -> IsCount w -> IsCount gp ->
+    RvInstalled d src start C -> RvSafeAt d w gp src init start C ->
+    forall (p : Count) (s : MSt) (q : Count) (u : MSt) (x : Vec), Edge (fetch src) p s q u x ->
+      RvEdgeLift d w gp src init start C p s q u x
+theorem rv_edge_lift : RvProofEdge
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (src : Code) (init : MSt) (start : Count -> Count)
+    (C : RvCode) (hd : RvDouble d) (hw : IsCount w) (hg : IsCount gp) (all : RvInstalled d src start C)
+    (safe : RvSafeAt d w gp src init start C) (p : Count) (s : MSt) (q : Count) (u : MSt) (x : Vec)
+    (edge : Edge (fetch src) p s q u x) =>
+    edge (RvEdgeLift d w gp src init start C)
+      (fun (a : Count) (b : MSt) (i : Instr) (z : Count) (ha : IsCount a) (choice : Decided (guardI i b) z)
+        (hi : IsCount (startI (stepI i b z))) (f : fetch src (addN a (startI (stepI i b z))) i) =>
+        (fun (j : Count) (e : EqN j (addN a (startI (stepI i b z)))) (at : fetch src j i) (prefix : Vec)
+          (past : Steps (fetch src) zeroN init j b prefix) (t : MSt) (h : RvSync gp b t) (Z : Prop)
+          (k : forall (m : Count), IsCount m -> EqN (start (succN j)) (addN (start j) m) ->
+            RvCross d w gp start C j t m (addN a (endI (stepI i b z))) (nextI (stepI i b z)) -> Z) =>
+          all j i at Z (fun (c : RvChunk) (hj : IsCount (start j)) (low : RvLowerI d (span src) start j i c)
+            (size : EqN (start (succN j)) (addN (start j) (rvLength c))) (loc : RvAt C (start j) c) =>
+            k (rvLength c) (rv_flat_length c (rv_lower_i_flat d (span src) start j i c low)) size
+              (rv_share d hd RvProofTransfer rv_transfer d w gp (span src) start C j b t hd hw hg h i c low hj size loc
+                (safe j b prefix i c past at low size loc) a z ha choice e)))
+        (addN a (startI (stepI i b z))) (nat_refl (addN a (startI (stepI i b z)))) f)
+
+# An independent source-only cost relation: each real source Edge charges
+# its *layout width* exactly once. It mentions no target machine or state.
+def RvMeter : Type2 := Count -> MSt -> Count -> MSt -> Vec -> Count -> Prop
+def RvMeterZero : RvMeter -> Prop := fun (P : RvMeter) => forall (p : Count) (s : MSt), P p s p s nilV zeroN
+def RvMeterStep : Fetch -> (Count -> Count) -> RvMeter -> Prop :=
+  fun (F : Fetch) (start : Count -> Count) (P : RvMeter) =>
+  forall (p : Count) (s : MSt) (q : Count) (u : MSt) (x : Vec) (r : Count) (v : MSt) (y : Vec) (m : Count) (n : Count),
+    Edge F p s q u x -> IsCount m -> EqN (start (succN p)) (addN (start p) m) -> P q u r v y n ->
+    P p s r v (addV x y) (addN m n)
+def RvTally : Fetch -> (Count -> Count) -> RvMeter := fun (F : Fetch) (start : Count -> Count)
+    (p : Count) (s : MSt) (q : Count) (u : MSt) (x : Vec) (n : Count) =>
+  forall (P : RvMeter), RvMeterZero P -> RvMeterStep F start P -> P p s q u x n
+theorem rv_tally_zero : forall (F : Fetch) (start : Count -> Count), RvMeterZero (RvTally F start)
+  by term fun (F : Fetch) (start : Count -> Count) (p : Count) (s : MSt) (P : RvMeter)
+    (a : RvMeterZero P) (b : RvMeterStep F start P) => a p s
+theorem rv_tally_more : forall (F : Fetch) (start : Count -> Count), RvMeterStep F start (RvTally F start)
+  by term fun (F : Fetch) (start : Count -> Count) (p : Count) (s : MSt) (q : Count) (u : MSt) (x : Vec)
+    (r : Count) (v : MSt) (y : Vec) (m : Count) (n : Count) (e : Edge F p s q u x) (hm : IsCount m)
+    (len : EqN (start (succN p)) (addN (start p) m)) (h : RvTally F start q u r v y n)
+    (P : RvMeter) (a : RvMeterZero P) (b : RvMeterStep F start P) => b p s q u x r v y m n e hm len (h P a b)
+theorem rv_tally_steps : forall (F : Fetch) (start : Count -> Count) (p : Count) (s : MSt) (q : Count) (u : MSt)
+    (x : Vec) (n : Count), RvTally F start p s q u x n -> Steps F p s q u x
+  by term fun (F : Fetch) (start : Count -> Count) (p : Count) (s : MSt) (q : Count) (u : MSt)
+    (x : Vec) (n : Count) (h : RvTally F start p s q u x n) =>
+    h (fun (i : Count) (a : MSt) (j : Count) (b : MSt) (y : Vec) (m : Count) => Steps F i a j b y)
+      (steps_refl F) (fun (i : Count) (a : MSt) (j : Count) (b : MSt) (y : Vec) (k : Count) (c : MSt)
+        (z : Vec) (m : Count) (l : Count) (e : Edge F i a j b y) (hm : IsCount m)
+        (len : EqN (start (succN i)) (addN (start i) m)) => steps_step F i a j b y k c z e)
