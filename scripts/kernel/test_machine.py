@@ -1,0 +1,228 @@
+"""Guarded regression. Compare the live UART including ACKs with Oracle.lean
+and independent owner-order, balance, tag and bytecode computations."""
+import argparse
+from contextlib import nullcontext
+import fcntl
+import os
+from pathlib import Path
+import random
+import struct
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import machine
+from test_service import Accounts
+
+
+class Capture:
+    """Observe only bytes actually exchanged at the socket."""
+    def __init__(self, uart):
+        self.sock = uart
+        self.sent = bytearray()
+        self.received = bytearray()
+
+    def settimeout(self, timeout):
+        self.sock.settimeout(timeout)
+
+    def sendall(self, data):
+        self.sock.sendall(data)
+        self.sent.extend(data)
+
+    def recv(self, n):
+        data = self.sock.recv(n)
+        self.received.extend(data)
+        return data
+
+
+def call(epoch, code=b'', arg=0, flag=0):
+    return struct.pack('<QBBH', epoch, flag, arg, len(code)) + code
+
+
+def expect(account, packet):
+    epoch, fuel = account
+    denied = 0, 0, epoch, fuel
+    if len(packet) < 12:
+        return denied
+    ticket, cancel, value, length = struct.unpack_from('<QBBH', packet)
+    if length != len(packet) - 12 or cancel > 1 or ticket != epoch or epoch == machine.MAX:
+        return denied
+    if cancel:
+        return 1, 0, epoch + 1, fuel
+    if length > fuel:
+        return denied
+    code = packet[12:]
+    if any(x > 2 for x in code):
+        return 2, 0, epoch + 1, fuel - length
+    return 3, (value + code.count(1) - code.count(2)) % 256, epoch + 1, fuel - length
+
+
+class Guest(unittest.TestCase):
+    def test_identity_and_seals(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'copy.elf'
+            data = machine.IMAGE.read_bytes()
+            for other in (data[:-1], data + b'!', data[:-1] + bytes([data[-1] ^ 1])):
+                path.write_bytes(other)
+                with self.assertRaisesRegex(RuntimeError, 'witness'):
+                    machine.sealed(path)
+            path.write_bytes(data)
+            fd = machine.sealed(path)
+            try:
+                path.write_bytes(b'changed after sealing')
+                self.assertEqual(os.pread(fd, len(data), 0), data)
+                self.assertEqual(fcntl.fcntl(fd, fcntl.F_GET_SEALS),
+                                 fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW |
+                                 fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
+                with self.assertRaises(PermissionError):
+                    os.write(fd, b'x')
+            finally:
+                os.close(fd)
+
+    def test_stopped_inventory(self):
+        cmd = machine.command
+
+        def changed(image):
+            argv = cmd(image)
+            argv[argv.index('-m') + 1] = '48M'
+            return argv
+
+        with patch.object(machine, 'command', changed), self.assertRaises(machine.GuestExit) as error:
+            with machine.guest(()) as uart:
+                machine._end(uart, time.monotonic() + machine.TIMEOUT)
+        self.assertEqual(error.exception.status, b'refused\n')
+
+    def test_serial_refusals(self):
+        header = struct.pack('<QHQQ', 93, 1, 0, 10)
+        for case in ('nonce', 'enabled', 'owner', 'size', 'session', 'number', 'lane'):
+            with self.subTest(case=case):
+                with self.assertRaises(machine.GuestExit) as error, machine.guest(()) as uart:
+                    end = time.monotonic() + machine.TIMEOUT
+                    self.assertEqual(machine._receive(uart, 7, end), b'FORM16\n')
+                    if case == 'nonce':
+                        machine._send(uart, bytes(8), end)
+                    elif case == 'enabled':
+                        machine._send(uart, header[:8] + bytes(2), end)
+                    else:
+                        machine._send(uart, header, end)
+                        self.assertEqual(machine._receive(uart, 13, end), b'READY' + header[:8])
+                        if case == 'owner':
+                            machine._send(uart, b'\x02\0', end)
+                        elif case == 'size':
+                            machine._send(uart, struct.pack('<HH', 1, 269), end)
+                        else:
+                            machine._send(uart, struct.pack('<HH', 1, 12) + call(0), end)
+                            raw = machine._receive(uart, 35, end)
+                            self.assertEqual(machine.RECORD.unpack(raw), (93, 1, 0, 3, 0, 1, 10))
+                            k = {'session': 8, 'number': 16, 'lane': 17}[case]
+                            machine._send(uart, raw[:k-1] + bytes([raw[k-1] ^ 1]), end)
+                    machine._end(uart, end)
+                self.assertEqual(error.exception.status, b'35\n')
+
+    def test_predictor_refuses_partial_body(self):
+        header = struct.pack('<QHQQ', 1, 1, 0, 1)
+
+        def framed(data):
+            return struct.pack('<H', len(data)) + data
+
+        for message, n in [(b'\x01', 0), (framed(header)[:-1], 0), (framed(header+b'!'), 0),
+                           (struct.pack('<H', 267), 0), (framed(header)+struct.pack('<H', 4323), 20),
+                           (framed(header)+framed(b'\0\0\0'), 20),
+                           (framed(header)+framed(b'\x01\0\x01\0'), 20)]:
+            out = subprocess.run([machine.CHECKER], capture_output=True, input=message, timeout=10,
+                                 env=os.environ | {'LEAN_NUM_THREADS': '1'})
+            self.assertNotEqual(out.returncode, 0)
+            self.assertEqual(out.stdout, (b'FORM16\nREADY'+header[:8])[:n])
+
+    def test_live_capture(self):
+        ledger = {i: (0, 65536) for i in range(16)}
+        ledger[1] = (machine.MAX - 1, machine.MAX)
+        ledger[2] = (0, 0)
+        rng = random.Random(827)
+        with machine.guest(()) as uart, machine.predictor() as model:
+            log = Capture(uart)
+            vm = machine.Machine(log, model, ledger)
+            cursor, count, rounds = 15, 0, 0
+            tags = set()
+
+            def exercise(packets):
+                nonlocal cursor, count, rounds
+                replies = vm.batch(packets)
+                order = sorted(packets, key=lambda i: (i-cursor-1) % 16)
+                self.assertEqual(list(replies), order)
+                for i, reply in replies.items():
+                    self.assertEqual(reply, expect(ledger[i], packets[i]))
+                    tags.add(reply[0])
+                    ledger[i] = reply[2:]
+                cursor = order[-1]
+                rounds += 1
+                count += len(replies)
+                self.assertEqual(vm.count, count)
+
+            exercise({7: call(0, b'\x01', 255)})
+            first_ack = len(log.sent) - 17
+            time.sleep(.05)
+            exercise({i: call(ledger[i][0], b'\x02'*256, i) for i in reversed(ledger)})
+            exercise({7: call(0), 1: call(machine.MAX), 2: call(0, b'\xff', flag=1),
+                      4: b'', 12: call(1, flag=2), 13: call(1)+b'\x00', 15: call(1, b'\xff')})
+            for _ in range(96):
+                packets = {}
+                for i in rng.sample(range(16), rng.randint(1, 16)):
+                    epoch, _ = ledger[i]
+                    code = bytes(rng.randrange(3) for _ in range(rng.choice([0, 1, 3, 31, 255])))
+                    arg = rng.randrange(256)
+                    packets[i] = rng.choice([call(epoch, code, arg), call(epoch, code, arg),
+                                              call(epoch, code+b'\xff', arg), call(epoch, flag=1),
+                                              call(epoch ^ 1), rng.randbytes(rng.randrange(269))])
+                exercise(packets)
+            vm.finish()
+        self.assertEqual(tags, {0, 1, 2, 3})
+        self.assertEqual(len(log.received), 32 + 35*count + 12*rounds)
+        self.assertEqual(log.received[-12:], b'DONE' + struct.pack('<Q', count))
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / 'in', Path(tmp) / 'out'
+            cmd = ['lake', 'env', 'lean', '--run', 'scripts/kernel/Oracle.lean', a, b]
+
+            def compare(tx, rx, error=None):
+                a.write_bytes(tx)
+                b.write_bytes(rx)
+                proc = subprocess.run(cmd, cwd=machine.ROOT, capture_output=True, timeout=45)
+                if error is None:
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                else:
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertIn(error, proc.stderr + proc.stdout)
+
+            compare(log.sent, log.received)
+            bad = log.sent.copy()
+            bad[first_ack+16] ^= 1
+            compare(bad, log.received, b'invalid resident transcript')
+            compare(log.sent[:-1], log.received, b'invalid resident transcript')
+            compare(log.sent, log.received + b'!', b'mismatch at byte')
+            compare(log.sent, log.received[:-1], b'mismatch at byte')
+            altered = log.received.copy()
+            altered[20+18] ^= 1
+            compare(log.sent, altered, b'mismatch at byte 38')
+        print(f'{rounds} live rounds, {count} checked replies, {len(log.sent)} RX and '
+              f'{len(log.received)} TX bytes, full Oracle replay and 5 controls', flush=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--kvm', action='store_true', help='require KVM, never fall back')
+    args = parser.parse_args()
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(Guest)
+    profile = nullcontext()
+    if args.kvm:
+        from kvm_accept import command
+        profile = patch.object(machine, 'command', command)
+        # The process-loss child runs in the default TCG service suite.
+        for case in unittest.defaultTestLoader.getTestCaseNames(Accounts):
+            if case != 'test_process_loss_before_ack':
+                suite.addTest(Accounts(case))
+    print('resident guest:', 'KVM' if args.kvm else 'TCG', flush=True)
+    with profile:
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+    raise SystemExit(not result.wasSuccessful())
