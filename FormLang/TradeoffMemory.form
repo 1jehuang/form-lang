@@ -1,0 +1,50 @@
+import TradeoffDelta
+import Tactics
+
+# Unlike Pareto optimality, minimizing one coordinate requires an
+# independent lower bound. Every machine increment pays at least one
+# memory unit. Use the actual final state as the progress potential.
+def MemCovers : Count -> Count -> Count -> Prop := fun (s : Count) (u : Count) (m : Count) =>
+  forall (Z : Prop), (IsCount u -> IsCount m -> LeN u (addN s m) -> Z) -> Z
+def MemPays : TStep -> Prop := fun (p : TStep) =>
+  forall (s : Count), IsCount s -> MemCovers s (tPost p s) (tMem p s)
+theorem mem_skip : MemPays tSkipC
+  by term fun (s : Count) (hs : IsCount s) (Z : Prop) (k : IsCount s -> IsCount zeroN -> LeN s (addN s zeroN) -> Z) =>
+    k hs is_zero (nat_le_add_right s zeroN hs is_zero)
+theorem mem_inc : forall (x : Count) (y : Count), IsCount y -> LeN oneN y -> MemPays (tInc x y)
+  by term fun (x : Count) (y : Count) (hy : IsCount y) (positive : LeN oneN y) (s : Count) (hs : IsCount s)
+    (Z : Prop) (k : IsCount (succN s) -> IsCount y -> LeN (succN s) (addN s y) -> Z) =>
+    k (is_succ s hs) hy (nat_add_zero s hs (fun (v : Count) => LeN (succN v) (addN s y))
+      (nat_add_succ s zeroN hs (fun (v : Count) => LeN v (addN s y)) (nat_add_le_add_left oneN y s hs positive)))
+theorem mem_seq : forall (p : TStep) (q : TStep), MemPays p -> MemPays q -> MemPays (tSeqC p q)
+  by term fun (p : TStep) (q : TStep) (a : MemPays p) (b : MemPays q) (s : Count) (hs : IsCount s)
+    (Z : Prop) (k : IsCount (tPost q (tPost p s)) -> IsCount (addN (tMem p s) (tMem q (tPost p s))) ->
+      LeN (tPost q (tPost p s)) (addN s (addN (tMem p s) (tMem q (tPost p s)))) -> Z) =>
+    a s hs Z (fun (hu : IsCount (tPost p s)) (hx : IsCount (tMem p s)) (l : LeN (tPost p s) (addN s (tMem p s))) =>
+      b (tPost p s) hu Z (fun (hv : IsCount (tPost q (tPost p s))) (hy : IsCount (tMem q (tPost p s)))
+        (r : LeN (tPost q (tPost p s)) (addN (tPost p s) (tMem q (tPost p s)))) =>
+        k hv (is_add (tMem p s) (tMem q (tPost p s)) hx hy)
+          (nat_le_trans (tPost q (tPost p s)) (addN (tPost p s) (tMem q (tPost p s)))
+            (addN (addN s (tMem p s)) (tMem q (tPost p s))) r
+            (nat_add_le_add_right (tPost p s) (addN s (tMem p s)) (tMem q (tPost p s)) l))))
+theorem machine_mem_pays : forall (q : TProg), TGenerated Exposed q -> MemPays (machineRun q)
+  by term fun (q : TProg) (hq : TGenerated Exposed q) =>
+    hq (fun (p : TProg) => MemPays (machineRun p))
+      (mem_inc twoN oneN is_one (nat_le_refl oneN))
+      (fun (e : Exposed) => mem_inc oneN twoN is_two (nat_le_step oneN oneN (nat_le_refl oneN))) mem_skip
+      (fun (p : TProg) (r : TProg) => mem_seq (machineRun p) (machineRun r))
+      (fun (c : Count -> SelectN) (p : TProg) (r : TProg) (hc : TGuard c)
+        (a : MemPays (machineRun p)) (b : MemPays (machineRun r)) (s : Count) (hs : IsCount s) =>
+        hc s hs (fun (f : SelectN) => MemCovers s (f (tPost (machineRun p) s) (tPost (machineRun r) s))
+          (f (tMem (machineRun p) s) (tMem (machineRun r) s))) (a s hs) (b s hs))
+      (fun (d : Day) (p : TProg) (hd : IsDay d) (a : MemPays (machineRun p)) =>
+        hd (fun (i : Day) => MemPays (tIterC i (machineRun p))) mem_skip
+          (fun (i : Day) => mem_seq (machineRun p) (tIterC i (machineRun p)) a))
+theorem machine_memory_lower : forall (n : Count), IsCount n -> forall (q : TProg), TGenerated Exposed q ->
+    TMeets n (machineRun q) -> forall (s : Count), IsCount s -> LeN n (tMem (machineRun q) s)
+  by term fun (n : Count) (hn : IsCount n) (q : TProg) (hq : TGenerated Exposed q) (m : TMeets n (machineRun q))
+    (s : Count) (hs : IsCount s) =>
+    machine_mem_pays q hq s hs (LeN n (tMem (machineRun q) s))
+      (fun (hu : IsCount (tPost (machineRun q) s)) (hm : IsCount (tMem (machineRun q) s))
+        (l : LeN (tPost (machineRun q) s) (addN s (tMem (machineRun q) s))) =>
+        potential_lower s (tPost (machineRun q) s) n (tMem (machineRun q) s) hs hn hm (m s hs) l)
