@@ -50,24 +50,46 @@ theorem Receipt.unread (r : Receipt ram x f status d limit j xs tag) {t : Nat �
     Receipt ram x f status t limit j xs tag :=
   ⟨r.input.same (by simpa only [Nat.zero_add] using agree),r.result⟩
 
+private theorem advances {status i ops cap j pass xs}
+    (m : ResidentPoll.Meter status i ops cap j pass xs) : i ≤ j := by
+  obtain ⟨_, _, _, eq, _⟩ := Abort.cost m.run
+  omega
+
+theorem extendPrefix {ram x f h status d limit} {bs es s y k i front}
+    (c : ResidentPoll.Cursor ram x f h status bs es s y k i front) (eq : Boundary h bs s front)
+    (rx : Follows d 0 front) (left : Nat) (count : bs.length + left = limit)
+    (fits : s.count + 16*left < 2^64) :
+    ∃ j ys tag, Receipt ram x f status d limit j (front ++ ys) tag ∧ i ≤ j := by
+  induction left generalizing bs es s y k i front with
+  | zero =>
+    refine ⟨i, [], .online, ?_, Nat.le_refl i⟩
+    rw [List.append_nil]
+    exact ⟨rx, .online count c eq⟩
+  | succ n ih =>
+    obtain ⟨_, _, _, p, _⟩ := c.online
+    have more : bs.length < limit := by omega
+    rcases step p status d i (0 + (Traffic.stream false front).length) (by omega) with
+      idle | ⟨j,xs,read,bad⟩ | ⟨j,read,m⟩ | ⟨b,j,ok,read,m⟩
+    · refine ⟨i, [], .waiting, ?_, Nat.le_refl i⟩
+      rw [List.append_nil]
+      exact ⟨rx, .waiting more c eq idle⟩
+    · refine ⟨j, xs, _, ⟨rx.append read, .failed more c eq bad⟩, ?_⟩
+      obtain ⟨_, _, _, _, m, _⟩ := bad
+      exact advances m
+    · refine ⟨j, Abort.drain s, .stopped, ⟨rx.append read, ?_⟩, advances m⟩
+      rw [← eq.close]
+      exact .stopped more (c.finish eq.close m)
+    · obtain ⟨_, _, _, _, _, next⟩ := c.next ok m
+      obtain ⟨v, ys, tag, r, le⟩ := ih next (eq.next b) (rx.append read) (by simp; omega) (room ok fits)
+      rw [List.append_assoc] at r
+      exact ⟨v, _, tag, r, Nat.le_trans (advances m) le⟩
+
 theorem resume (c : Cursor ram x f h status bs es s y k i front) (eq : Boundary h bs s front)
     (rx : Follows d 0 front) (left : Nat) (count : bs.length + left = limit)
     (fits : s.count + 16*left < 2^64) :
     ∃ j xs tag, Receipt ram x f status d limit j xs tag := by
-  induction left generalizing bs es s y k i front with
-  | zero => exact ⟨_,_,_,rx,.online count c eq⟩
-  | succ n ih =>
-    obtain ⟨_,_,_,p,_⟩ := c.online
-    have more : bs.length < limit := by omega
-    rcases step p status d i (0+(Traffic.stream false front).length) (by omega) with
-      idle | ⟨j,xs,read,bad⟩ | ⟨j,read,m⟩ | ⟨b,j,ok,read,m⟩
-    · exact ⟨_,_,_,rx,.waiting more c eq idle⟩
-    · exact ⟨_,_,_,rx.append read,.failed more c eq bad⟩
-    · have same := rx.append read
-      rw [← eq.close] at same
-      exact ⟨_,_,_,same,.stopped more (c.finish eq.close m)⟩
-    · obtain ⟨_,_,_,_,_,next⟩ := c.next ok m
-      exact ih next (eq.next b) (rx.append read) (by simp; omega) (room ok fits)
+  obtain ⟨j,ys,tag,r,_⟩ := extendPrefix c eq rx left count fits
+  exact ⟨j,front ++ ys,tag,r⟩
 
 theorem run (armed : Startup.Armed ram x) (f : Controller.Inputs) (status : Status)
     (d : Nat → UInt8) (limit : Nat) (fits : 16*limit < 2^64) :
@@ -77,6 +99,7 @@ theorem run (armed : Startup.Armed ram x) (f : Controller.Inputs) (status : Stat
   · exact resume c (init h) rx limit (Nat.zero_add _) (by simpa [Header.start] using fits)
 
 #print axioms Receipt.unread
+#print axioms extendPrefix
 #print axioms resume
 #print axioms run
 end FormLang.Architecture.ServiceResident.Raw

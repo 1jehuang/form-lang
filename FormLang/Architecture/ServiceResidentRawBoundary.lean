@@ -23,21 +23,23 @@ theorem Boundary.close {h bs s front} (c : Boundary h bs s front) :
   rw [← List.append_nil bs, c]
   rfl
 
+theorem delta {h s b} (ok : Batch.Valid h s b) : (play s b).after.count ≤ s.count + 16 := by
+  have width := Traffic.batch_exact ok
+  have limit := width.maxTx
+  rw [width.tx] at limit
+  rw [(play_history s b).numbers.1, width.entries]
+  omega
+
 theorem room {h s b n} (ok : Batch.Valid h s b) (room : s.count + 16*(n+1) < 2^64) :
     (play s b).after.count + 16*n < 2^64 := by
-  have sub : (b.packets.map Prod.fst).Sublist (List.range 16) := by
-    rw [ok.ids]
-    exact List.filter_sublist
-  have width : (play s b).entries.length = b.packets.length := by
-    simpa [Batch.submitted] using ok.permutation.length_eq
-  have bound : b.packets.length ≤ 16 := by simpa using sub.length_le
-  rw [(play_history s b).numbers.1, width]
+  have := delta ok
   omega
 
 #print axioms Boundary
 #print axioms init
 #print axioms Boundary.next
 #print axioms Boundary.close
+#print axioms delta
 #print axioms room
 
 end FormLang.Architecture.ServiceResident.Raw
