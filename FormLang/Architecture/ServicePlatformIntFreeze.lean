@@ -30,19 +30,22 @@ theorem before {initial ram : BootByteWalk.Bytes} {x : Backend.X64.XSt}
       if p = 0x10cf48 then 0x10011b else word ram p := congrFun (ServicePlatformCall.issued h).mem p
   exact eq.trans (ite_eq_right (show p ≠ 0x10cf48 by omega))
 
-/-- The live text, IDTR and vector gate retain the overlaid handoff values. -/
-theorem after {ram m : Bytes}
+def Key (a : Nat) : Prop := (0x100229 ≤ a ∧ a < 0x100232) ∨
+  (0x1010ae ≤ a ∧ a < 0x1010b8) ∨ (0x102800 ≤ a ∧ a < 0x102810)
+
+/-- Preserve the three live ranges even if the startup's DMA batches
+leave a different exterior. Nothing connects bytes outside these ranges. -/
+theorem after {ram m n : Bytes}
     (same : ∀ a, a < 0x103000 → (a < 0x101000 ∨ 0x101010 ≤ a) → m a = ram a)
-    (t : Sys.KBootPages.Tenant) (a : Nat)
-    (key : (0x100229 ≤ a ∧ a < 0x100232) ∨ (0x1010ae ≤ a ∧ a < 0x1010b8) ∨
-      (0x102800 ≤ a ∧ a < 0x102810)) :
-    ServicePlatformFirstEffect.finalRam t (ServicePlatformIntDescriptor.overlay ram m) a =
-      ServicePlatformIntDescriptor.overlay ram ram a := by
-  have low : a < 0x103000 := by omega
+    (reach : ∀ a, Key a → n a = ServicePlatformIntDescriptor.overlay ram m a)
+    (t : Sys.KBootPages.Tenant) (a : Nat) (key : Key a) :
+    ServicePlatformFirstEffect.finalRam t n a = ServicePlatformIntDescriptor.overlay ram ram a := by
+  have eq := reach a key
+  unfold Key at key
   have outside : ServicePlatformStepMemory.Outside a := by
     intro u l _
     cases u <;> simp only [Sys.KBootPages.root] <;> omega
-  rw [ServicePlatformFirstEffect.frame t _ a outside (by omega) (by omega)]
-  exact ServicePlatformIntDescriptor.local_eq ram m ram a (same a low (by omega))
+  rw [ServicePlatformFirstEffect.frame t _ a outside (by omega) (by omega),eq]
+  exact ServicePlatformIntDescriptor.local_eq ram m ram a (same a (by omega) (by omega))
 
 end FormLang.Architecture.ServicePlatformIntFreeze
