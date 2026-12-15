@@ -135,6 +135,39 @@ class Guest(unittest.TestCase):
                     machine._end(uart, end)
                 self.assertEqual(error.exception.status, b'35\n')
 
+    def test_second_batch_ack_refusal(self):
+        header = struct.pack('<QH', 93, 7) + struct.pack('<QQ', 0, 10) * 3
+
+        def framed(epoch, arg):
+            packet = call(epoch, b'\x01', arg)
+            return struct.pack('<H', len(packet)) + packet
+
+        # Owner 1 moves the cursor so the next turn must publish 2, 0, 1.
+        first = struct.pack('<H', 2) + framed(0, 10)
+        second = struct.pack('<H', 7) + framed(0, 20) + framed(1, 30) + framed(0, 40)
+        for case, k in (('session', 8), ('number', 16), ('lane', 17)):
+            with self.subTest(case=case):
+                with self.assertRaises(machine.GuestExit) as error, machine.guest(()) as uart:
+                    end = time.monotonic() + machine.TIMEOUT
+                    self.assertEqual(machine._receive(uart, 7, end), b'FORM16\n')
+                    machine._send(uart, header, end)
+                    self.assertEqual(machine._receive(uart, 13, end), b'READY' + header[:8])
+                    machine._send(uart, first, end)
+                    raw = machine._receive(uart, machine.RECORD.size, end)
+                    self.assertEqual(machine.RECORD.unpack(raw), (93, 1, 1, 3, 11, 1, 9))
+                    machine._send(uart, raw[:17], end)
+                    self.assertEqual(machine._receive(uart, 12, end), b'NEXT' + struct.pack('<Q', 1))
+                    machine._send(uart, second, end)
+                    raw = machine._receive(uart, machine.RECORD.size, end)
+                    self.assertEqual(machine.RECORD.unpack(raw), (93, 2, 2, 3, 41, 1, 9))
+                    machine._send(uart, raw[:17], end)
+                    raw = machine._receive(uart, machine.RECORD.size, end)
+                    self.assertEqual(machine.RECORD.unpack(raw), (93, 3, 0, 3, 21, 1, 9))
+                    # Stop at the mismatched field, exactly where the guest stops reading.
+                    machine._send(uart, raw[:k-1] + bytes([raw[k-1] ^ 1]), end)
+                    machine._end(uart, end)  # EOF before owner 1, NEXT or DONE.
+                self.assertEqual(error.exception.status, b'35\n')
+
     def test_predictor_refuses_partial_body(self):
         header = struct.pack('<QHQQ', 1, 1, 0, 1)
 
