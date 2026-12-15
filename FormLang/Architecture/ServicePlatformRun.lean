@@ -1,4 +1,6 @@
 import FormLang.Architecture.ServicePlatformCode
+import FormLang.Architecture.ServicePlatformFetch
+import FormLang.Architecture.ServicePlatformSetup
 import FormLang.Architecture.ServiceTickWindow
 
 /-! Tie the staged kernel's input and scheduler ledgers to physical bytes.
@@ -114,11 +116,18 @@ variable {B : Nat} {lsr : Nat → Nat}
 
 /-- A single post-traffic RAM for all projections. `trace` includes both
 restores, yields, guest paths, reset effects, UART output and selected costs.
-The setup/cache and gate projections are not continuous execution of all
+For each choice of uninstalled bytes, setup and entries use the same RAM
+snapshot. The setup/cache and gate projections are not continuous execution of all
 instructions from `entryPoint`, and Form logical memory is not byte RAM. -/
 structure Result (ram : Bytes) (s : ServiceModeSwitch.Input) (scratch : Sys.X86Trap.St)
     (gf : Nat → Nat) (retire : BootInterrupt.Hook) (p : ServiceRun.Pair staged B lsr) : Prop where
   entryPoint : ∃ t, Entry ram s t
+  setup : ∀ {t}, Entry ram s t → ∀ pad,
+    ServicePlatformSetup.Setup t (ServicePlatformSnapshot.image ram pad)
+  issued : ServicePlatformCall.Issued ram
+  fetch : ServicePlatformFetch.Coverage ram
+  entries : ∀ pad, ServiceLoaderTrace.Entries p ram scratch gf retire
+    (ServicePlatformSnapshot.image ram pad)
   memory : (ServiceLoader.state staged ram).m.mem = word ram
   code : ∀ a, ServicePlatformCode.Bound ram a
   credits : ∀ i, budget ram i = 3
@@ -136,7 +145,10 @@ theorem every (h : Handoff initial ram) {s : ServiceModeSwitch.Input}
     (uart : BootSerialReturn.Within B lsr)
     (entries : ServiceLoaderTrace.Entries p ram scratch gf retire)
     (flags : p.a.guest.gf = gf ∧ p.d.guest.gf = gf) : Result ram s scratch gf retire p := by
-  refine ⟨enter h ready,?_,ServicePlatformCode.linked h,three h,ServicePlatform.tables h,
+  refine ⟨enter h ready, fun {_} e => ServicePlatformSetup.setup h e.controls,
+    ServicePlatformCall.issued h, ServicePlatformFetch.coverage h,
+    ServicePlatformSetup.entries h entries, ?_,
+    ServicePlatformCode.linked h,three h,ServicePlatform.tables h,
     ServiceLoaderTrace.staged_result uart entries flags,
     native h .a staged_answers.1,native h .b staged_answers.2⟩
   change word (ServiceLoader.load staged ram) = word ram
