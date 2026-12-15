@@ -187,7 +187,8 @@ def nodeOK (w : Frame) (L : Labels) (p : Nat) (f : Formula) : Bool :=
   | some (1,a,b), .imp x y | some (2,a,b), .conj x y =>
     decide (L a = some x ∧ L b = some y)
   | some (3,t,n), .all body =>
-    (List.range n).all fun j => decide ((word w (t+j)).bind L = some (body.specialize (j+1)))
+    decide (n ≤ w.length) && (List.range n).all fun j =>
+      decide ((word w (t+j)).bind L = some (body.specialize (j+1)))
   | some (4,a,i), .indexed name j => decide (i = j ∧ L a = some (.atom name))
   | _, _ => false
 
@@ -210,15 +211,19 @@ private theorem Represents.imp (R : Represents w L) (lab : L p = some f)
     (read : triple w p = some (1,a,b)) :
     ∃ x y, f = .imp x y ∧ L a = some x ∧ L b = some y := by
   have ok := R lab
-  cases f <;> simp [nodeOK, read] at ok
-  exact ⟨_, _, rfl, ok⟩
+  unfold nodeOK at ok
+  rw [read] at ok
+  cases f <;> try contradiction
+  exact ⟨_, _, rfl, of_decide_eq_true ok⟩
 
 private theorem Represents.conj (R : Represents w L) (lab : L p = some f)
     (read : triple w p = some (2,a,b)) :
     ∃ x y, f = .conj x y ∧ L a = some x ∧ L b = some y := by
   have ok := R lab
-  cases f <;> simp [nodeOK, read] at ok
-  exact ⟨_, _, rfl, ok⟩
+  unfold nodeOK at ok
+  rw [read] at ok
+  cases f <;> try contradiction
+  exact ⟨_, _, rfl, of_decide_eq_true ok⟩
 
 theorem Represents.specialize (R : Represents w L) (lab : L p = some f)
     (hit : instanceAt w p i = some q) :
@@ -229,10 +234,12 @@ theorem Represents.specialize (R : Represents w L) (lab : L p = some f)
   split at hit <;> try contradiction
   rename_i bounds
   have ok := R lab
-  cases f <;> simp only [nodeOK, read, Bool.false_eq_true] at ok
-  all_goals try contradiction
+  unfold nodeOK at ok
+  rw [read] at ok
+  cases f <;> try contradiction
   refine ⟨_, rfl, ?_⟩
-  have entry := List.all_eq_true.mp ok (i-1) (List.mem_range.mpr (by omega))
+  have entries := (Bool.and_eq_true_iff.mp ok).2
+  have entry := List.all_eq_true.mp entries (i-1) (List.mem_range.mpr (by omega))
   simpa [hit, Nat.sub_add_cancel bounds.1] using entry
 
 /-! ## Fresh indices -/
@@ -489,4 +496,94 @@ theorem verify_sound {c : Certificate} (ok : verify w c f = true)
   obtain ⟨R,root,closed,pass⟩ := verify_spec ok
   exact check_sound R root closed pass M ρ
 
+/-! ## Packed examples
+
+Words from the reference `scripts/form_logic.py` (with explicit parameters
+for mutations). These tests exercise decoding as well as the stack rules.
+-/
+namespace Regression
+
+/-- `(forall i. P[i] & (P[i] -> Q[i])) -> forall j. Q[j] & Q[j]`.
+`intro; generalize x; split; at 1 x; cases 2; mp 4 3; exact 5;
+at 1 x; cases 2; apply 4; exact 3`. Both children inherit `x`. -/
+def indexedFrame : Frame :=
+  [11,524350, 0,0,0, 6,0,1, 1,0,0, 7,1,1, 4,2,0, 5,4,3, 2,5,0, 7,1,1, 4,2,0, 3,4,0, 2,3,0,
+   0,0,0, 4,524323,0, 0,0,0, 4,524329,0, 1,524326,524332, 2,524326,524335,
+   3,524368,1, 2,524332,524332, 3,524369,1, 1,524341,524347,
+   4,524323,1, 4,524329,1, 1,524353,524356, 2,524353,524359, 2,524356,524356,
+   524362,524365]
+
+def premise : Body := .conj (.pred 0) (.imp (.pred 0) (.pred 1))
+def conclusion : Body := .conj (.pred 1) (.pred 1)
+def indexedGoal : Formula := .imp (.all premise) (.all conclusion)
+
+def indexedLabels : Certificate :=
+  [(524323,.atom 0), (524329,.atom 1), (524341,.all premise), (524347,.all conclusion),
+   (524350,indexedGoal), (524353,.indexed 0 1), (524356,.indexed 1 1),
+   (524359,.imp (.indexed 0 1) (.indexed 1 1)),
+   (524362,premise.specialize 1), (524365,conclusion.specialize 1)]
+
+theorem all_rules_verified : verify indexedFrame indexedLabels indexedGoal = true := by decide
+
+/-- An interned universal can be used by `exact` even when its row is empty. -/
+theorem empty_table_verified :
+    let f := Formula.all (.pred 0)
+    verify [2,524305, 0,0,0, 2,1,0, 0,0,0, 4,524296,0, 3,524308,0, 1,524302,524302]
+      [(524302,f), (524305,.imp f f)] (.imp f f) = true := by decide
+
+/-- `A -> A & A` with one child pending, `A -> A` with an extra step,
+and `(A -> A) & A` trying to reuse the first child's assumption. -/
+theorem reject_bad_stacks :
+    check [3,524305, 0,0,0, 1,0,0, 2,1,0, 0,0,0, 2,524299,524299, 1,524299,524302] = false ∧
+    check [3,524302, 0,0,0, 2,1,0, 0,0,0, 0,0,0, 1,524299,524299] = false ∧
+    check [4,524308, 1,0,0, 0,0,0, 2,1,0, 2,1,0, 0,0,0, 1,524302,524302, 2,524305,524302] = false :=
+  by decide
+
+/-- Earlier in the script does not mean in scope: the second `at 1 x`
+in `intro; split; generalize x; at 1 x; exact 2; at 1 x; exact 2` fails.
+The alleged result is false when the index type is empty and A is false. -/
+theorem reject_sibling_index :
+    check [7,524320, 0,0,0, 1,0,0, 6,0,1, 7,1,1, 2,2,0, 7,1,1, 2,2,0,
+      0,0,0, 3,524323,1, 2,524314,524311, 1,524314,524317, 524311] = false ∧
+    ¬ Formula.holds (ι := Empty) ⟨fun _ => False, fun _ _ => False⟩ (fun _ => none)
+      (.imp (.all (.atom 0)) (.conj (.all (.atom 0)) (.atom 0))) :=
+  ⟨by decide, fun h => (h (fun x => nomatch x)).2⟩
+
+/-- Two sibling proofs of `forall i. P[i] -> P[i]`. -/
+def siblings (second : Nat) : Frame :=
+  [7,524323, 1,0,0, 6,0,1, 0,0,0, 2,1,0, 6,0,second, 0,0,0, 2,1,0,
+   0,0,0, 4,524311,0, 1,524314,524314, 3,524338,2, 2,524320,524320,
+   4,524311,1, 1,524326,524326, 4,524311,2, 1,524332,524332, 524329,524335]
+
+theorem freshness_is_global :
+    check (siblings 2) = true ∧ check (siblings 1) = false ∧ check (siblings 3) = false := by decide
+
+/-- `((forall x. P[x]) -> A) -> forall y. P[y] -> A`. After applying the
+first assumption, a fresh index cannot use `P[y]` as its own instance. -/
+theorem reject_capture :
+    check [6,524329, 0,0,0, 6,0,1, 0,0,0, 3,1,0, 6,0,2, 2,2,0,
+      0,0,0, 4,524308,0, 3,524344,2, 0,0,0, 1,524314,524317, 1,524311,524317,
+      3,524346,2, 1,524320,524326, 4,524308,1, 4,524308,2, 1,524332,524317,
+      1,524335,524317, 524332,524335,524338,524341] = false := by decide
+
+/-- `(forall i. P[i]) -> forall j. Q[j]`, with the last table cell exposed. -/
+def mismatch (last : Nat) : Frame :=
+  [4,524320, 0,0,0, 6,0,1, 7,1,1, 2,2,0, 0,0,0, 4,524302,0, 3,524329,1,
+   0,0,0, 4,524311,0, 3,524330,1, 1,524308,524317, 4,524302,1, 4,524311,1, 524323,last]
+
+/-- Redirecting Q's instance to P's fools the bare address comparison, but
+no certificate can verify the false implication. This is not parser output. -/
+theorem forged_table :
+    check (mismatch 524326) = false ∧ check (mismatch 524323) = true ∧
+    ∀ c, verify (mismatch 524323) c (.imp (.all (.pred 0)) (.all (.pred 1))) = false := by
+  refine ⟨by decide, by decide, ?_⟩
+  intro c
+  cases ok : verify (mismatch 524323) c (.imp (.all (.pred 0)) (.all (.pred 1))) with
+  | false => rfl
+  | true =>
+    have h := verify_sound ok (ι := Unit) ⟨fun _ => False, fun p _ => p = 0⟩ (fun _ => none)
+    have bad : (1 : Nat) = 0 := h (fun _ => rfl) ()
+    contradiction
+
+end Regression
 end FormLang.Stage2.LogicCheck
