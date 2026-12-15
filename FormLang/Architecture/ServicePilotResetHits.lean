@@ -151,7 +151,7 @@ theorem fills_preserved (live : Live b .a x.m) (psc : PscSound x.m) (ps : List N
 theorem preserved (live : Live b .a x.m) (psc : PscSound x.m) : Preserved b x (prime x) :=
   fills_preserved live psc (pages x)
 
-private theorem fills_hit (live : Live b .a x.m) (psc : PscSound x.m) (cpl : x.m.cpl = 0)
+theorem fills_hit (live : Live b .a x.m) (psc : PscSound x.m) (cpl : x.m.cpl = 0)
     (ps : List Nat) {a : Nat} (low : a < 2^21) (w : Bool)
     (h : vpn a ∈ ps ∨ Hit x.m a w) : Hit (fills x ps).m a w := by
   induction ps generalizing x with
