@@ -1,4 +1,5 @@
 import FormLang.Architecture.ServiceLoader
+import FormLang.Architecture.ServicePlatformGate
 
 /-! SERVICE from actual PT_LOAD RAM. `ServiceLoaded.Entries` fixes the first
 supervisor to a global ELF word oracle. Instead, supply the prepared supervisor
@@ -82,8 +83,8 @@ private theorem transport (ready : ServiceEntry.Ready b s.m.mem)
 /-- One initial INT 128 and the linked live dispatch. The peer frame survives
 and the yielding job's saved frame is available for a later restore. -/
 structure Yield (b : ByteArray) (i : Bool) (s : XSt) (u : St) (gf : Nat → Nat)
-    (retire : Hook) (x y z : XSt) : Prop where
-  invoke : BootIDT.invoke b 128 true (supervisor (BootExitContext.kernel b i) s) i
+    (retire : Hook) (x y z : XSt) (code : ByteArray := b) : Prop where
+  invoke : BootIDT.invoke code 128 true (supervisor (BootExitContext.kernel b i) s) i
     (BootTSS.setStack (BootTSS.planned b i) (afterInt u)) gf = some x
   entry : Incoming x i
   live : decision x i = true
@@ -92,7 +93,7 @@ structure Yield (b : ByteArray) (i : Bool) (s : XSt) (u : St) (gf : Nat → Nat)
   path : XSteps Dispatch.program 0 (issue service y) 24 z 22
   selected : (reload service z).r 0 = token (!i)
   branch : nextPC service z = service.resumePC
-  plan : BootTSS.resumeAt b ((reload service z).r 0) = some (BootTSS.planned b (!i))
+  plan : BootTSS.resumeAt code ((reload service z).r 0) = some (BootTSS.planned b (!i))
   published : (reload service z).m.mem (8*slot i) = token i
   peer : Retained (!i) s (reload service z)
   own : Retained i (save x) (reload service z)
@@ -190,23 +191,44 @@ variable {B : Nat} {lsr : Nat → Nat} {uart : Receipt.Bytes}
 
 /-- The two initial restores use different RAM: first the PT_LOAD output,
 then A's reload. The two post-yield restores also use their actual predecessors. -/
-def Entries (p : Pair b B lsr) (ram : Bytes) (scratch : St) (gf : Nat → Nat) (retire : Hook) :=
-  BootTSS.launch b = some (BootTSS.planned b false) ∧
+def Entries (p : Pair b B lsr) (ram : Bytes) (scratch : St) (gf : Nat → Nat) (retire : Hook)
+    (code : ByteArray := b) :=
+  BootTSS.launch code = some (BootTSS.planned b false) ∧
   block (load b ram) 0x10035c 39 = PairedImage.restoreBytes.data.toList ∧
   ∃ u x y z v x' y' z' w r,
-    BootRestore.execute b (view (state b ram) false scratch) = some u ∧ Initial false u ∧
+    BootRestore.execute code (view (state b ram) false scratch) = some u ∧ Initial false u ∧
     Shim.fetch (block (load b ram) 0x200000 80) u.rip = some (.int 128,2) ∧
-    Yield b false (state b ram) u gf retire x y z ∧
-    BootRestore.execute b (view (reload service z) true scratch) = some v ∧ Initial true v ∧
-    Shim.fetch (Shim.region b) v.rip = some (.int 128,2) ∧
-    Yield b true (reload service z) v gf retire x' y' z' ∧
-    BootRestore.execute b (view (reload service z') false scratch) = some w ∧
+    Yield b false (state b ram) u gf retire x y z code ∧
+    BootRestore.execute code (view (reload service z) true scratch) = some v ∧ Initial true v ∧
+    Shim.fetch (Shim.region code) v.rip = some (.int 128,2) ∧
+    Yield b true (reload service z) v gf retire x' y' z' code ∧
+    BootRestore.execute code (view (reload service z') false scratch) = some w ∧
     w.rip = 0x200002 ∧ cpl w = 3 ∧
     p.a.guest.x = Shim.resume (firstUser b (reload service z').m.mem) w ∧
     p.a.guest.x.m.mem = (reload service z').m.mem ∧
-    BootRestore.execute b (view p.a.out true scratch) = some r ∧
+    BootRestore.execute code (view p.a.out true scratch) = some r ∧
     r.rip = 0x200002 ∧ cpl r = 3 ∧
     p.d.guest.x = Shim.resume (BootSecondEntry.user b p.a.out.m.mem) r
+
+/-- Change only the code snapshot, retaining the pair and every trace witness. -/
+theorem recode {m : ByteArray} (hm : PairedImage.accept m = true) (hb : PairedImage.accept b = true)
+    (roots : ∀ t, Sys.KBootPages.jobCR3 m t = Sys.KBootPages.jobCR3 b t)
+    (shim : Shim.region m = Shim.region b) {p : Pair b B lsr} {ram : Bytes} {scratch : St}
+    {gf : Nat → Nat} {retire : Hook} (e : Entries p ram scratch gf retire) :
+    Entries p ram scratch gf retire m := by
+  have step {i s u x y z} (h : Yield b i s u gf retire x y z) :
+      Yield b i s u gf retire x y z m := by
+    refine ⟨?_,h.entry,h.live,h.handled,h.bypass,h.path,h.selected,h.branch,?_,
+      h.published,h.peer,h.own,h.ready⟩
+    · exact (ServicePlatformGate.invoke hm hb .yield true _ i _ gf).trans h.invoke
+    · rw [h.selected]; exact ServicePlatformGate.resume hm hb roots _
+  obtain ⟨_,text,u,x,y,z,v,x',y',z',w,r,runA,initA,fetchA,a,runB,initB,fetchB,d,
+    postA,pc,priv,user,mem,postB,rest⟩ := e
+  have run := ServicePlatformGate.restore hm hb
+  refine ⟨ServicePlatformGate.launch hm hb roots,text,u,x,y,z,v,x',y',z',w,r,
+    (run _).trans runA,initA,fetchA,step a,(run _).trans runB,initB,?_,step d,
+    (run _).trans postA,pc,priv,user,mem,(run _).trans postB,rest⟩
+  rw [shim]; exact fetchB
 
 private theorem linked (ok : ServiceCapstone.check b = some uart) (exit : Exit.check b)
     (frameB : frameCheck b true) (ram : Bytes) (scratch : St) (gf : Nat → Nat) (retire : Hook)
