@@ -1,0 +1,47 @@
+import RamCollectWalk
+
+def rcLookup : RcRam -> RcRun -> RcRam := fun (G : RcRam) (B : RcRun) (i : Count) => B i (rc3 (B i (G i)))
+def RcAway : RcRam -> Count -> Count -> Prop := fun (G : RcRam) (m : Count) (q : Count) =>
+  forall (k : Count), IsCount k -> LtN k m -> EqN q (G k) -> VoidP
+
+theorem rc_walk_frame : forall (G : RcRam) (B : RcRun) (m : Count) (V : RcRam) (q : Count),
+    RcWalk G B m V -> RcAway G m q -> forall (i : Count), IsCount i -> LeN i m -> EqN (B i q) (B zeroN q)
+  by term fun (G : RcRam) (B : RcRun) (m : Count) (V : RcRam) (q : Count) (walk : RcWalk G B m V)
+    (away : RcAway G m q) (i : Count) (hi : IsCount i) (li : LeN i m) =>
+    rc_before (fun (k : Count) => EqN (B k q) (B zeroN q)) i hi (nat_refl (B zeroN q))
+      (fun (k : Count) (hk : IsCount k) (l : LtN k i) (ih : EqN (B k q) (B zeroN q)) =>
+        (fun (u : LtN k m) => nat_trans (B (succN k) q) (B k q) (B zeroN q)
+          (both_right (EqN (B (succN k) (G k)) (V k))
+            (forall (a : Count), (EqN a (G k) -> VoidP) -> EqN (B (succN k) a) (B k a))
+            (walk k hk u) q (away k hk u)) ih) (nat_le_trans (succN k) i m l li))
+
+theorem rc_relocate : forall (G : RcRam) (B : RcRun) (m : Count), RcLayout G -> RcOrder G ->
+    RcWalk G B m (rcLookup G B) -> forall (i : Count) (old : Count), IsCount i -> LtN i m ->
+    EqN (B zeroN (G i)) old -> RcAway G m (rc3 old) -> EqN (B m (G i)) (B zeroN (rc3 old))
+  by term fun (G : RcRam) (B : RcRun) (m : Count) (layout : RcLayout G) (ord : RcOrder G)
+    (walk : RcWalk G B m (rcLookup G B)) (i : Count) (old : Count) (hi : IsCount i) (li : LtN i m)
+    (e : EqN (B zeroN (G i)) old) (away : RcAway G m (rc3 old)) =>
+    nat_trans (B m (G i)) (B i (rc3 old)) (B zeroN (rc3 old))
+      (nat_trans (B i (G i)) (B zeroN (G i)) old (rc_walk_read G B m (rcLookup G B) layout ord walk i hi li) e
+        (fun (q : Count) => EqN (B m (G i)) (B i (rc3 q)))
+        (rc_walk_write G B m (rcLookup G B) layout ord walk i hi li))
+      (rc_walk_frame G B m (rcLookup G B) (rc3 old) walk away i hi
+        (nat_le_trans i (succN i) m (nat_le_step i i (nat_le_refl i)) li))
+
+theorem rc_heap_end : forall (A : RcRam) (F : RcRam) (L : Count -> Prop) (n : Count),
+    RcSix A -> HeapRank L F -> EqN (F zeroN) zeroN -> IsCount n -> LeN (A (F n)) (A n)
+  by term fun (A : RcRam) (F : RcRam) (L : Count -> Prop) (n : Count)
+    (six : RcSix A) (s : HeapRank L F) (z : EqN (F zeroN) zeroN) (hn : IsCount n) =>
+    heap_bound L F s z n hn (LeN (A (F n)) (A n)) (fun (hf : IsCount (F n)) (l : LeN (F n) n) =>
+      nat_le_cases (F n) n l (LeN (A (F n)) (A n))
+        (fun (e : EqN (F n) n) => e (fun (q : Count) => LeN (A (F n)) (A q)) (nat_le_refl (A (F n))))
+        (fun (lt : LtN (F n) n) => nat_le_trans (A (F n)) (succN (A (F n))) (A n)
+          (nat_le_step (A (F n)) (A (F n)) (nat_le_refl (A (F n)))) (rc_order A six (F n) n hf lt)))
+
+theorem rc_bounded_word : forall (A : RcRam) (o : RcRam) (i : Count) (n : Count) (limit : Count),
+    RcSix A -> RcInside o -> IsCount i -> LtN i n -> LeN (A n) limit -> LtN (o (A i)) limit
+  by term fun (A : RcRam) (o : RcRam) (i : Count) (n : Count) (limit : Count)
+    (six : RcSix A) (w : RcInside o) (hi : IsCount i) (l : LtN i n) (bound : LeN (A n) limit) =>
+    nat_le_trans (succN (o (A i))) (A n) limit
+      (nat_lt_of_le_of_lt (o (A i)) (rc5 (A i)) (A n)
+        (both_right (LeN (A i) (o (A i))) (LeN (o (A i)) (rc5 (A i))) (w (A i))) (rc_gap A six i n hi l)) bound
