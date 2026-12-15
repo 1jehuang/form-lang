@@ -1,0 +1,155 @@
+import Properties
+import Cost
+
+# Any resource projection of a zero-cost sequence is zero in both parts.
+# The right charge is evaluated at the left program's post-state.
+theorem zero_parts : forall (R : Type) (C : Type) (view : C -> Cost R) (add : C -> C -> C),
+    Counts R C view -> ReadsAdd R C view add -> forall (r : R) (x : C) (y : C),
+    EqN (view (add x y) r) zeroN -> Both (EqN (view x r) zeroN) (EqN (view y r) zeroN)
+  by term fun (R : Type) (C : Type) (view : C -> Cost R) (add : C -> C -> C)
+    (valid : Counts R C view) (plus : ReadsAdd R C view add) (r : R) (x : C) (y : C)
+    (e : EqN (view (add x y) r) zeroN) =>
+    nat_add_eq_zero (view x r) (view y r) (valid x r) (valid y r)
+      (plus x y r (fun (n : Count) => EqN n zeroN) e)
+
+def ZeroPreserves : forall (S : Type) (C : Type), (C -> Count) -> (S -> S -> Prop) -> ExecRule S C :=
+  fun (S : Type) (C : Type) (read : C -> Count) (pres : S -> S -> Prop)
+    (s : S) (t : S) (c : C) (result : Result S C) => EqN (read c) zeroN -> pres s t
+
+theorem zero_seq : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (add : C -> C -> C)
+    (r : R) (pres : S -> S -> Prop), Counts R C view -> ReadsAdd R C view add -> TransLE S pres ->
+    SeqRule S C add (ZeroPreserves S C (fun (x : C) => view x r) pres)
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (add : C -> C -> C)
+    (r : R) (pres : S -> S -> Prop) (valid : Counts R C view) (plus : ReadsAdd R C view add)
+    (tr : TransLE S pres) (f : Step S C) (g : Step S C)
+    (hf : Satisfies S C (ZeroPreserves S C (fun (x : C) => view x r) pres) f)
+    (hg : Satisfies S C (ZeroPreserves S C (fun (x : C) => view x r) pres) g)
+    (s : S) (e : EqN (view (add (cost S C f s) (cost S C g (post S C f s))) r) zeroN) =>
+    zero_parts R C view add valid plus r (cost S C f s) (cost S C g (post S C f s)) e
+      (pres s (post S C g (post S C f s))) (fun (a : EqN (view (cost S C f s) r) zeroN)
+        (b : EqN (view (cost S C g (post S C f s)) r) zeroN) =>
+        tr s (post S C f s) (post S C g (post S C f s)) (hf s a) (hg (post S C f s) b))
+
+# No hypothesis that the relation is symmetric, decidable or equality.
+# Skip needs only reflexivity. Branch and iteration are handled by exec_rule.
+theorem zero_preserves : forall (O : Type) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step S C) (r : R) (pres : S -> S -> Prop),
+    Counts R C view -> ReadsAdd R C view add -> ReflLE S pres -> TransLE S pres ->
+    (forall (o : O) (s : S), EqN (view (cost S C (ops o) s) r) zeroN -> pres s (post S C (ops o) s)) ->
+    forall (p : Prog O S), FoldRel O S p -> forall (s : S),
+    EqN (view (cost S C (exec O S C zero add ops p) s) r) zeroN -> pres s (post S C (exec O S C zero add ops p) s)
+  by term fun (O : Type) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step S C) (r : R) (pres : S -> S -> Prop)
+    (valid : Counts R C view) (plus : ReadsAdd R C view add) (reflP : ReflLE S pres) (tr : TransLE S pres)
+    (hop : forall (o : O) (s : S), EqN (view (cost S C (ops o) s) r) zeroN -> pres s (post S C (ops o) s)) =>
+    exec_rule O S C zero add ops (ZeroPreserves S C (fun (x : C) => view x r) pres) hop
+      (fun (s : S) (e : EqN (view zero r) zeroN) => reflP s) (zero_seq S C R view add r pres valid plus tr)
+
+# Natural-valued measures on vectors of generated counts. Zero and sum are
+# specified up to EqCost, the pointwise equality used throughout Cost.form.
+# This avoids assuming function extensionality to rewrite a vector argument.
+def MeasureCounts : forall (R : Type), (Cost R -> Count) -> Prop :=
+  fun (R : Type) (g : Cost R -> Count) => forall (x : Cost R), IsCost R x -> IsCount (g x)
+def MeasureZero : forall (R : Type), (Cost R -> Count) -> Prop :=
+  fun (R : Type) (g : Cost R -> Count) => forall (z : Cost R), EqCost R z (zeroCost R) -> EqN (g z) zeroN
+def MeasureSum : forall (R : Type), (Cost R -> Count) -> Prop :=
+  fun (R : Type) (g : Cost R -> Count) => forall (x : Cost R) (y : Cost R) (z : Cost R),
+    IsCost R x -> IsCost R y -> EqCost R z (addCost R x y) -> EqN (g z) (addN (g x) (g y))
+def Additive : forall (R : Type), (Cost R -> Count) -> Prop :=
+  fun (R : Type) (g : Cost R -> Count) => forall (Z : Prop),
+    (MeasureCounts R g -> MeasureZero R g -> MeasureSum R g -> Z) -> Z
+
+theorem additive_get : forall (R : Type) (r : R), Additive R (fun (x : Cost R) => x r)
+  by term fun (R : Type) (r : R) (Z : Prop)
+    (k : MeasureCounts R (fun (x : Cost R) => x r) -> MeasureZero R (fun (x : Cost R) => x r) ->
+      MeasureSum R (fun (x : Cost R) => x r) -> Z) =>
+    k (fun (x : Cost R) (hx : IsCost R x) => hx r)
+      (fun (z : Cost R) (e : EqCost R z (zeroCost R)) => e r)
+      (fun (x : Cost R) (y : Cost R) (z : Cost R) (hx : IsCost R x) (hy : IsCost R y)
+        (e : EqCost R z (addCost R x y)) => e r)
+
+theorem add_congr : forall (a : Count) (b : Count) (c : Count) (d : Count),
+    EqN a c -> EqN b d -> EqN (addN a b) (addN c d)
+  by term fun (a : Count) (b : Count) (c : Count) (d : Count) (x : EqN a c) (y : EqN b d) =>
+    y (fun (n : Count) => EqN (addN a b) (addN c n)) (nat_congr (fun (n : Count) => addN n b) a c x)
+
+def sumMeasure : forall (R : Type), (Cost R -> Count) -> (Cost R -> Count) -> Cost R -> Count :=
+  fun (R : Type) (g : Cost R -> Count) (h : Cost R -> Count) (x : Cost R) => addN (g x) (h x)
+theorem additive_add : forall (R : Type) (g : Cost R -> Count) (h : Cost R -> Count),
+    Additive R g -> Additive R h -> Additive R (sumMeasure R g h)
+  by term fun (R : Type) (g : Cost R -> Count) (h : Cost R -> Count) (ag : Additive R g) (ah : Additive R h)
+    (Z : Prop) (k : MeasureCounts R (sumMeasure R g h) -> MeasureZero R (sumMeasure R g h) ->
+      MeasureSum R (sumMeasure R g h) -> Z) =>
+    ag Z (fun (vg : MeasureCounts R g) (zg : MeasureZero R g) (sg : MeasureSum R g) =>
+      ah Z (fun (vh : MeasureCounts R h) (zh : MeasureZero R h) (sh : MeasureSum R h) =>
+        k (fun (x : Cost R) (hx : IsCost R x) => is_add (g x) (h x) (vg x hx) (vh x hx))
+          (fun (z : Cost R) (e : EqCost R z (zeroCost R)) =>
+            add_congr (g z) (h z) zeroN zeroN (zg z e) (zh z e))
+          (fun (x : Cost R) (y : Cost R) (z : Cost R) (hx : IsCost R x) (hy : IsCost R y)
+            (e : EqCost R z (addCost R x y)) =>
+            nat_add_shuffle (g x) (g y) (h x) (h y) (vg y hy) (vh x hx) (EqN (addN (g z) (h z)))
+              (add_congr (g z) (h z) (addN (g x) (g y)) (addN (h x) (h y))
+                (sg x y z hx hy e) (sh x y z hx hy e)))))
+
+# First prove the induction directly on the small charge carrier. It works
+# even for measures not factored through resource vectors. Nothing about a
+# representation of charges, injectivity or equality of functions is needed.
+def ReadsSum : forall (C : Type), (C -> C -> C) -> (C -> Count) -> Prop :=
+  fun (C : Type) (add : C -> C -> C) (g : C -> Count) =>
+    forall (x : C) (y : C), EqN (g (add x y)) (addN (g x) (g y))
+def MeasureLe : forall (S : Type) (C : Type), (C -> Count) -> (C -> Count) -> ExecRule S C :=
+  fun (S : Type) (C : Type) (h : C -> Count) (g : C -> Count)
+    (s : S) (t : S) (c : C) (result : Result S C) => LeN (h c) (g c)
+
+theorem measure_le_add : forall (C : Type) (add : C -> C -> C) (g : C -> Count) (h : C -> Count),
+    (forall (x : C), IsCount (h x)) -> ReadsSum C add g -> ReadsSum C add h ->
+    forall (x : C) (y : C), LeN (h x) (g x) -> LeN (h y) (g y) -> LeN (h (add x y)) (g (add x y))
+  by term fun (C : Type) (add : C -> C -> C) (g : C -> Count) (h : C -> Count)
+    (valid : forall (x : C), IsCount (h x)) (sg : ReadsSum C add g) (sh : ReadsSum C add h)
+    (x : C) (y : C) (a : LeN (h x) (g x)) (b : LeN (h y) (g y)) =>
+    nat_symm (g (add x y)) (addN (g x) (g y)) (sg x y) (LeN (h (add x y)))
+      (nat_symm (h (add x y)) (addN (h x) (h y)) (sh x y) (fun (n : Count) => LeN n (addN (g x) (g y)))
+        (nat_add_le_add (h x) (h y) (g x) (g y) (valid x) a b))
+
+theorem dominated_charges : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (g : C -> Count) (h : C -> Count), (forall (x : C), IsCount (h x)) ->
+    EqN (g zero) zeroN -> EqN (h zero) zeroN -> ReadsSum C add g -> ReadsSum C add h ->
+    (forall (o : O) (s : S), LeN (h (cost S C (ops o) s)) (g (cost S C (ops o) s))) ->
+    forall (p : Prog O S), FoldRel O S p -> forall (s : S),
+    LeN (h (cost S C (exec O S C zero add ops p) s)) (g (cost S C (exec O S C zero add ops p) s))
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (g : C -> Count) (h : C -> Count) (valid : forall (x : C), IsCount (h x))
+    (zg : EqN (g zero) zeroN) (zh : EqN (h zero) zeroN) (sg : ReadsSum C add g) (sh : ReadsSum C add h)
+    (hop : forall (o : O) (s : S), LeN (h (cost S C (ops o) s)) (g (cost S C (ops o) s))) =>
+    exec_rule O S C zero add ops (MeasureLe S C h g) hop
+      (fun (s : S) => nat_symm (g zero) zeroN zg (LeN (h zero))
+        (zh (LeN (h zero)) (nat_le_refl (h zero))))
+      (fun (f : Step S C) (k : Step S C) (hf : Satisfies S C (MeasureLe S C h g) f)
+        (hk : Satisfies S C (MeasureLe S C h g) k) (s : S) =>
+        measure_le_add C add g h valid sg sh (cost S C f s) (cost S C k (post S C f s))
+          (hf s) (hk (post S C f s)))
+
+# Apply that result to two arbitrary additive vector measures, not just
+# coordinates. Cost.form supplies the model of the resource observation.
+theorem dominated : forall (O : Type) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step S C) (g : Cost R -> Count) (h : Cost R -> Count),
+    Counts R C view -> EqCost R (view zero) (zeroCost R) -> ReadsAdd R C view add ->
+    Additive R g -> Additive R h ->
+    (forall (o : O) (s : S), LeN (h (view (cost S C (ops o) s))) (g (view (cost S C (ops o) s)))) ->
+    forall (p : Prog O S), FoldRel O S p -> forall (s : S),
+    LeN (h (view (cost S C (exec O S C zero add ops p) s))) (g (view (cost S C (exec O S C zero add ops p) s)))
+  by term fun (O : Type) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step S C) (g : Cost R -> Count) (h : Cost R -> Count)
+    (valid : Counts R C view) (vz : EqCost R (view zero) (zeroCost R)) (plus : ReadsAdd R C view add)
+    (ag : Additive R g) (ah : Additive R h)
+    (hop : forall (o : O) (s : S), LeN (h (view (cost S C (ops o) s))) (g (view (cost S C (ops o) s))))
+    (p : Prog O S) (hp : FoldRel O S p) =>
+    ag (Satisfies S C (MeasureLe S C (fun (x : C) => h (view x)) (fun (x : C) => g (view x)))
+      (exec O S C zero add ops p)) (fun (vg : MeasureCounts R g) (zg : MeasureZero R g) (sg : MeasureSum R g) =>
+      ah (Satisfies S C (MeasureLe S C (fun (x : C) => h (view x)) (fun (x : C) => g (view x)))
+        (exec O S C zero add ops p)) (fun (vh : MeasureCounts R h) (zh : MeasureZero R h) (sh : MeasureSum R h) =>
+        dominated_charges O S C zero add ops (fun (x : C) => g (view x)) (fun (x : C) => h (view x))
+          (fun (x : C) => vh (view x) (valid x)) (zg (view zero) vz) (zh (view zero) vz)
+          (fun (x : C) (y : C) => sg (view x) (view y) (view (add x y)) (valid x) (valid y) (plus x y))
+          (fun (x : C) (y : C) => sh (view x) (view y) (view (add x y)) (valid x) (valid y) (plus x y))
+          hop p hp))
