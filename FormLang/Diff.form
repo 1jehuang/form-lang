@@ -1,0 +1,80 @@
+import DiffScale
+import Optimal
+
+# A recorded workload contains start states, not operations. Each sample
+# begins a fresh execution. The fold is specialized to a single coordinate.
+def Trace : Type -> Type2 := fun (S : Type) => (S -> Count -> Count) -> Count -> Count
+def traceNil : forall (S : Type), Trace S := fun (S : Type) (f : S -> Count -> Count) (z : Count) => z
+def traceCons : forall (S : Type), S -> Trace S -> Trace S :=
+  fun (S : Type) (s : S) (t : Trace S) (f : S -> Count -> Count) (z : Count) => f s (t f z)
+def IsTrace : forall (S : Type), Trace S -> Prop := fun (S : Type) (t : Trace S) =>
+  forall (P : Trace S -> Prop), P (traceNil S) -> (forall (s : S) (u : Trace S), P u -> P (traceCons S s u)) -> P t
+theorem trace_nil : forall (S : Type), IsTrace S (traceNil S)
+  by term fun (S : Type) (P : Trace S -> Prop) (z : P (traceNil S))
+    (c : forall (s : S) (u : Trace S), P u -> P (traceCons S s u)) => z
+theorem trace_cons : forall (S : Type) (s : S) (t : Trace S), IsTrace S t -> IsTrace S (traceCons S s t)
+  by term fun (S : Type) (s : S) (t : Trace S) (h : IsTrace S t) (P : Trace S -> Prop) (z : P (traceNil S))
+    (c : forall (a : S) (u : Trace S), P u -> P (traceCons S a u)) => c s t (h P z c)
+def traceCost : forall (S : Type) (C : Type) (R : Type), (C -> Cost R) -> Step S C -> Trace S -> Cost R :=
+  fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C) (t : Trace S) (r : R) =>
+    t (fun (s : S) => addN (view (cost S C p s) r)) zeroN
+theorem traceCost_mono : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (fast : Step S C) (old : Step S C), Counts R C view ->
+    (forall (s : S), ObsLE R C view (cost S C fast s) (cost S C old s)) -> forall (t : Trace S), IsTrace S t ->
+    LeCost R (traceCost S C R view fast t) (traceCost S C R view old t)
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (fast : Step S C) (old : Step S C)
+    (valid : Counts R C view) (h : forall (s : S), ObsLE R C view (cost S C fast s) (cost S C old s))
+    (t : Trace S) (ht : IsTrace S t) =>
+    ht (fun (u : Trace S) => LeCost R (traceCost S C R view fast u) (traceCost S C R view old u))
+      (cost_le_refl R (zeroCost R))
+      (fun (s : S) (u : Trace S) => cost_add_le_add R (view (cost S C fast s)) (traceCost S C R view fast u)
+        (view (cost S C old s)) (traceCost S C R view old u) (valid (cost S C fast s)) (h s))
+
+# Signed integers as formal differences, with equality and order by cross
+# addition. In particular a negative change is NOT truncated to natural zero.
+def SignedDiff : Type2 := (Count -> Count -> Count) -> Count
+def minusD : Count -> Count -> SignedDiff := fun (a : Count) (b : Count) (f : Count -> Count -> Count) => f a b
+def plusPart : SignedDiff -> Count := fun (d : SignedDiff) => d (fun (a : Count) (b : Count) => a)
+def minusPart : SignedDiff -> Count := fun (d : SignedDiff) => d (fun (a : Count) (b : Count) => b)
+def crossD : SignedDiff -> SignedDiff -> Count :=
+  fun (d : SignedDiff) (e : SignedDiff) => addN (plusPart d) (minusPart e)
+def EqDiff : SignedDiff -> SignedDiff -> Prop := fun (d : SignedDiff) (e : SignedDiff) => EqN (crossD d e) (crossD e d)
+def LeDiff : SignedDiff -> SignedDiff -> Prop := fun (d : SignedDiff) (e : SignedDiff) => LeN (crossD d e) (crossD e d)
+def zeroD : SignedDiff := minusD zeroN zeroN
+def costDiff : forall (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> Step S C -> Step S C -> Trace S -> R -> SignedDiff :=
+  fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (old : Step S C) (new : Step S C) (t : Trace S) (r : R) =>
+    minusD (traceCost S C R view new t r) (traceCost S C R view old t r)
+theorem costDiff_self : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (p : Step S C) (t : Trace S) (r : R), EqDiff (costDiff S C R view p p t r) zeroD
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (p : Step S C) (t : Trace S) (r : R) =>
+    nat_refl (addN (traceCost S C R view p t r) zeroN)
+theorem costDiff_nonpos : forall (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (old : Step S C) (new : Step S C), Counts R C view ->
+    (forall (s : S), ObsLE R C view (cost S C new s) (cost S C old s)) -> forall (t : Trace S), IsTrace S t ->
+    forall (r : R), LeDiff (costDiff S C R view old new t r) zeroD
+  by term fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (old : Step S C) (new : Step S C)
+    (valid : Counts R C view) (h : forall (s : S), ObsLE R C view (cost S C new s) (cost S C old s))
+    (t : Trace S) (ht : IsTrace S t) (r : R) =>
+    nat_add_le_add_right (traceCost S C R view new t r) (traceCost S C R view old t r) zeroN
+      (traceCost_mono S C R view new old valid h t ht r)
+theorem diff_negative_one : EqDiff (minusD oneN twoN) zeroD -> VoidP
+  by term fun (h : EqDiff (minusD oneN twoN) zeroD) =>
+    nat_lt_irrefl oneN is_one (nat_symm oneN twoN h (LeN twoN) (nat_le_refl twoN))
+
+# Lift per-operation improvement, including preservation of the state
+# passed to the suffix, without requiring a separate proof per program.
+theorem traceCost_improves : forall (O : Type) (S : Type) (C : Type) (R : Type)
+    (view : C -> Cost R) (zero : C) (add : C -> C -> C) (fast : O -> Step S C) (old : O -> Step S C),
+    Counts R C view -> ReadsAdd R C view add -> Improves O S C (ObsLE R C view) fast old ->
+    forall (p : Prog O S), FoldRel O S p -> forall (t : Trace S), IsTrace S t ->
+    LeCost R (traceCost S C R view (exec O S C zero add fast p) t) (traceCost S C R view (exec O S C zero add old p) t)
+  by term fun (O : Type) (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (zero : C) (add : C -> C -> C)
+    (fast : O -> Step S C) (old : O -> Step S C) (valid : Counts R C view) (plus : ReadsAdd R C view add)
+    (h : Improves O S C (ObsLE R C view) fast old) (p : Prog O S) (hp : FoldRel O S p) =>
+    traceCost_mono S C R view (exec O S C zero add fast p) (exec O S C zero add old p) valid
+      (fun (s : S) => both_right
+        (Eq S (post S C (exec O S C zero add fast p) s) (post S C (exec O S C zero add old p) s))
+        (ObsLE R C view (cost S C (exec O S C zero add fast p) s) (cost S C (exec O S C zero add old p) s))
+        (exec_mono O S C (ObsLE R C view) zero add fast old (obs_refl R C view)
+          (obs_mono R C view add valid plus) h p hp s))
