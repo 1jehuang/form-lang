@@ -1,0 +1,39 @@
+import RvPathLift
+
+def rvText : RvChunk -> RvChunk := fun (body : RvChunk) => rvCat body (rvOneI rvEcall)
+def rvBinary : RvChunk -> RvImage := fun (body : RvChunk) => rvWords (rvCells (rvText body))
+def rvDispatch : (Count -> Count) -> Count -> RvChunk -> RvEdge MSt :=
+  fun (d : Count -> Count) (w : Count) (body : RvChunk) => rvStepW MSt (rvMachine d w) (rvBinary body)
+
+# An ECALL witness alone would not rule out another instruction at that PC.
+# The left summand ends strictly earlier. Every right cell is the sentinel.
+theorem rv_tail_only : forall (body : RvChunk), RvFlat body -> forall (i : RvInstr),
+    rvCells (rvText body) (rvLength body) i -> forall (P : RvPost), P rvEcall -> P i
+  by term fun (body : RvChunk) (flat : RvFlat body) (i : RvInstr)
+    (cell : rvCells (rvText body) (rvLength body) i) (P : RvPost) (h : P rvEcall) =>
+    cell (fun (q : Count) (j : RvInstr) => EqN q (rvLength body) -> P j)
+      (fun (q : Count) (j : RvInstr) (f : rvCells body q j) (e : EqN q (rvLength body)) =>
+        nat_lt_irrefl (rvLength body) (rv_flat_length body flat)
+          (e (fun (k : Count) => LtN k (rvLength body))
+            (both_right (IsCount q) (LtN q (rvLength body)) (rv_flat_bound body flat q j f))) (P j))
+      (fun (q : Count) (j : RvInstr) (f : rvCells (rvOneI rvEcall) q j)
+        (e : EqN (addN (rvLength body) q) (rvLength body)) => f (fun (k : Count) => P) h)
+      (nat_refl (rvLength body))
+
+def RvStopped : (Count -> Count) -> Count -> RvChunk -> MSt -> Prop :=
+  fun (d : Count -> Count) (w : Count) (body : RvChunk) (t : MSt) =>
+    Both (rvBinary body (rvLength body) (rvEncode rvEcall))
+      (forall (q : Count) (u : MSt), rvDispatch d w body (rvLength body) t q u -> VoidP)
+theorem rv_stopped : forall (d : Count -> Count) (w : Count) (body : RvChunk), RvFlat body ->
+    forall (t : MSt), RvStopped d w body t
+  by term fun (d : Count -> Count) (w : Count) (body : RvChunk) (flat : RvFlat body) (t : MSt) =>
+    both_intro (rvBinary body (rvLength body) (rvEncode rvEcall))
+      (forall (q : Count) (u : MSt), rvDispatch d w body (rvLength body) t q u -> VoidP)
+      (rv_cell (rvCells (rvText body)) (rvLength body) rvEcall (rv_ecall_tail body))
+      (fun (q : Count) (u : MSt) (edge : rvDispatch d w body (rvLength body) t q u) =>
+        rv_fetch_decode (rvCells (rvText body)) (rv_ready_cat body (rvOneI rvEcall)
+          (rv_flat_ready body flat) (rv_ready_one rvEcall rv_is_ecall)) (rvLength body)
+          (rvMachine d w (rvLength body) t q u) edge VoidP
+          (fun (i : RvInstr) (cell : rvCells (rvText body) (rvLength body) i) =>
+            rv_tail_only body flat i cell (fun (j : RvInstr) => rvMachine d w (rvLength body) t q u j -> VoidP)
+              (fun (bad : VoidP) => bad)))
