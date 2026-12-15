@@ -1,0 +1,35 @@
+import ElfLayout
+
+# The header sizes include the three payload words, but the prefix ends
+# just before them. The boot bytes serialize the caller's fixed words.
+def CopyShell : Count -> HBytes -> HBytes -> Prop := fun (r : Count) (boot : HBytes) (a : HBytes) =>
+  forall (Z : Prop), (forall (page : HBytes) (hdr : HBytes) (stub : HBytes),
+    ElfPage r ex3 page hdr -> ElfSpan r (elfBoot r) boot stub -> HEq a (hCat hdr stub) -> Z) -> Z
+
+# Compare 3 <= 16 <= r * 16 <= 59 * (r * 16) without expanding the cap.
+theorem copy_shell_fits : forall (r : Count), EqN r h256 -> LeN ex3 (elfMax r)
+  by term fun (r : Count) (e : EqN r h256) =>
+    nat_le_trans ex3 (elfBoot r) (elfMax r)
+      (nat_le_trans ex3 h16 (elfBoot r) (elf_more ex3 exD exD_ok)
+        (hMulMono h16 h1 r hIs16 ex1_ok (elf_positive r e)))
+      (hMulMono (elfBoot r) h1 h59 (hIsMul r h16 (hRadix r e) hIs16) ex1_ok
+        (elf_share r e (LeN h1 h59) (elf_more h1 (elfHex ex3 exA) (hStep32 (addN h16 exA) (hStep16 exA exA_ok)))))
+
+theorem copy_shell : forall (r : Count) (boot : HBytes), EqN r h256 -> ElfFixed r boot -> forall (Z : Prop),
+    (forall (a : HBytes), CopyShell r boot a -> HArtifact r a -> EqN (hLen a) (hMul (hShell r) h4) -> Z) -> Z
+  by term fun (r : Count) (boot : HBytes) (e : EqN r h256) (fixed : ElfFixed r boot) (Z : Prop)
+    (k : forall (a : HBytes), CopyShell r boot a -> HArtifact r a -> EqN (hLen a) (hMul (hShell r) h4) -> Z) =>
+    elf_page r ex3 e ex3_ok (copy_shell_fits r e) Z
+      (fun (page : HBytes) (hdr : HBytes) (h : ElfPage r ex3 page hdr) =>
+        fixed Z (fun (w : ElfWords r boot) (l : EqN (hLen boot) (elfBoot r)) =>
+          elf_serialize r (elfBoot r) boot e w l Z
+            (fun (stub : HBytes) (b : ElfSpan r (elfBoot r) boot stub) =>
+              (fun (span : ElfSpan r (hShell r) (hCat page boot) (hCat hdr stub)) =>
+                k (hCat hdr stub)
+                  (fun (T : Prop) (j : forall (p : HBytes) (u : HBytes) (v : HBytes),
+                    ElfPage r ex3 p u -> ElfSpan r (elfBoot r) boot v -> HEq (hCat hdr stub) (hCat u v) -> T) =>
+                    j page hdr stub h b (hRefl (hCat hdr stub)))
+                  (elf_pack_bytes r (hCat page boot) (hCat hdr stub)
+                    (elf_span_pack r (hShell r) (hCat page boot) (hCat hdr stub) span))
+                  (elf_span_bytes r (hShell r) (hCat page boot) (hCat hdr stub) span))
+              (elf_prefix r page hdr boot stub (hRadix r e) (elf_page_span r ex3 page hdr e h) b))))
