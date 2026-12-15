@@ -60,8 +60,12 @@ theorem report_frame {p s q t events b} (run : NativeReport.Run p s q t events)
 /-- The MMIO widths, test alignment and span of scratch are facts about the
 actual RV64 layout. The data window begins strictly above the entire scratch. -/
 theorem addresses : TEST_PA % 4 = 0 ∧ TEST_PA + 4 ≤ UART_PA ∧ UART_PA + 1 ≤ RAM ∧
-    RAM + 0x1000 ≤ PAYLOAD ∧ PAYLOAD + 0xec000 = DIGITS ∧ DIGITS + 32 ≤ DATA_PA ∧
-    DATA_PA < RAM + 0x10000000 ∧ RAM + 0x10000000 ≤ W := by decide
+    RAM + 4*(boot (RAM + 0x800)).length ≤ RAM + 0x800 ∧
+    RAM + 0x800 + 4*handler.length ≤ ROOT ∧ ROOT + 0x3000 = PAYLOAD ∧
+    PAYLOAD + 0xec000 = DIGITS ∧ DIGITS + 32 ≤ DATA_PA ∧
+    DATA_PA < RAM + 0x10000000 ∧ RAM + 0x10000000 ≤ W := by
+  rw [NativeMonitor.handler_layout]
+  decide +kernel
 
 /-- Byte-for-byte placement at RAM, including the boot stub, handler, actual
 page tables and the payload. `NativeLoader.load` checks the only admitted

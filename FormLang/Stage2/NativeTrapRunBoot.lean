@@ -219,3 +219,29 @@ theorem ApplicationBoot.live {file text counter pc n v m b world}
   exact ⟨final, trace.live ok.devices⟩
 
 end FormLang.Stage2.NativeBootstrap
+
+namespace FormLang.Stage2.NativeTrapRun
+open Backend.Rv64 NativeBootstrap NativePhysical NativeDevice
+
+/-- An unconditional counterexample on a real image: the empty payload's
+first instruction is ECALL. Both controllers see the same physical run. Even
+if the boot sample wraps, both transmit `4` and only the first powers off. -/
+theorem ignored_shutdown (counter : Nat) :
+    let file := (compilerImage [.ecall]).data.toList
+    let m := snapshot (Artifact.framed [])
+    let obs := consume uartOnly [] (NativeReport.output 4)
+    ∃ final, Trace direct file [] m counter 0 0 (initialTarget []) (place file m) final ∧
+      Reported ready 4 ∧ obs.serial.map UInt8.toNat = line 4 ∧ obs.shutdown = false ∧
+      readLE final (RAM + 0x800 + 4*199) 4 = jal 0 0 ∧
+      ∃ last, last.mem = view final ∧ ∀ csr k, NativeMonitor.Steps handler csr 199 last 199 last k := by
+  intro file m obs
+  have ok : lowerA [] = .ok [.ecall] := rfl
+  have size : [RInstr.ecall].length * 4 ≤ 0xec000 := by decide
+  have dec := decode_image ok size
+  have halt : RamHalt file (initialTarget []) (place file m) 0 (initialTarget []) (place file m) 0 :=
+    ⟨_, dec, .refl, rfl⟩
+  have start := application_boot (text := []) (pc := 0) size .refl rfl dec counter
+  obtain ⟨final, live⟩ := start.live (image_fits size) halt reliable
+  exact ⟨final, live.toTrace, live.reported, live.toTrace.unresponsive⟩
+
+end FormLang.Stage2.NativeTrapRun
