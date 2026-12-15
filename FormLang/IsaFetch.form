@@ -1,0 +1,137 @@
+import IsaSteps
+
+# Offsets for both code layout and relative jumps. Neither cancellation
+# nor injectivity is assumed for arbitrary functions of the Count type.
+theorem cancel_prefix : forall (d : Count), IsCount d -> forall (a : Count) (b : Count),
+    IsCount a -> IsCount b -> EqN (addN d a) (addN d b) -> EqN a b
+  by term count_ind (fun (d : Count) => forall (a : Count) (b : Count),
+      IsCount a -> IsCount b -> EqN (addN d a) (addN d b) -> EqN a b)
+    (fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) (e : EqN (pc a) (pc b)) =>
+      nat_add_zero b hb (EqN a) (e (EqN a) (nat_symm (pc a) a (nat_add_zero a ha))))
+    (fun (d : Count) (hd : IsCount d)
+      (ih : forall (a : Count) (b : Count), IsCount a -> IsCount b -> EqN (addN d a) (addN d b) -> EqN a b)
+      (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b)
+      (e : EqN (addN (succN d) a) (addN (succN d) b)) =>
+      ih a b ha hb (nat_succ_inj (addN d a) (addN d b) (is_add d a hd ha) (is_add d b hd hb) e))
+theorem cancel_suffix : forall (d : Count), IsCount d -> forall (a : Count) (b : Count),
+    IsCount a -> IsCount b -> EqN (addN a d) (addN b d) -> EqN a b
+  by term fun (d : Count) (hd : IsCount d) (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b)
+    (e : EqN (addN a d) (addN b d)) => cancel_prefix d hd a b ha hb
+      (nat_add_comm b d hb hd (EqN (addN d a)) (e (EqN (addN d a)) (nat_add_comm d a hd ha)))
+
+def Within : Count -> Count -> Prop := fun (n : Count) (k : Count) => Both (IsCount k) (LtN k n)
+def Bounded : Code -> Prop := fun (c : Code) =>
+  forall (p : Count) (i : Instr), Cell c p i -> Within (span c) p
+theorem bound_join : forall (a : Code) (b : Code), IsCount (span a) -> IsCount (span b) ->
+    Bounded a -> Bounded b -> Bounded (joinI a b)
+  by term fun (a : Code) (b : Code) (ha : IsCount (span a)) (hb : IsCount (span b))
+    (la : Bounded a) (lb : Bounded b) (p : Count) (i : Instr) (f : Cell (joinI a b) p i) =>
+    f (fun (k : Count) (j : Instr) => Within (addN (span a) (span b)) k)
+      (fun (k : Count) (j : Instr) (g : Cell a k j) =>
+        la k j g (Within (addN (span a) (span b)) k) (fun (hk : IsCount k) (l : LtN k (span a)) =>
+          both_intro (IsCount k) (LtN k (addN (span a) (span b))) hk
+            (nat_le_trans (succN k) (span a) (addN (span a) (span b)) l
+              (nat_le_add_right (span a) (span b) ha hb))))
+      (fun (k : Count) (j : Instr) (g : Cell b k j) =>
+        lb k j g (Within (addN (span a) (span b)) (addN (span a) k))
+          (fun (hk : IsCount k) (l : LtN k (span b)) =>
+            both_intro (IsCount (addN (span a) k)) (LtN (addN (span a) k) (addN (span a) (span b)))
+              (is_add (span a) k ha hk)
+              (nat_add_succ (span a) k ha (fun (z : Count) => LeN z (addN (span a) (span b)))
+                (nat_add_le_add_left (succN k) (span b) (span a) ha l))))
+
+# Build a stronger structural induction once, retaining evidence for both
+# subimages. This also works for subsequent invariants of linked images.
+theorem image_ind : forall (P : Code -> Prop), P emptyI -> (forall (i : Instr), P (oneI i)) ->
+    (forall (a : Code) (b : Code), Image a -> Image b -> P a -> P b -> P (joinI a b)) ->
+    forall (c : Code), Image c -> P c
+  by term fun (P : Code -> Prop) (z : P emptyI) (s : forall (i : Instr), P (oneI i))
+    (j : forall (a : Code) (b : Code), Image a -> Image b -> P a -> P b -> P (joinI a b))
+    (c : Code) (h : Image c) =>
+    both_right (Image c) (P c) (h (fun (d : Code) => Both (Image d) (P d))
+      (both_intro (Image emptyI) (P emptyI) image_empty z)
+      (fun (i : Instr) => both_intro (Image (oneI i)) (P (oneI i)) (image_one i) (s i))
+      (fun (a : Code) (b : Code) (ha : Both (Image a) (P a)) (hb : Both (Image b) (P b))
+        (Z : Prop) (k : Image (joinI a b) -> P (joinI a b) -> Z) =>
+        ha Z (fun (ia : Image a) (pa : P a) => hb Z (fun (ib : Image b) (pb : P b) =>
+          k (image_join a b ia ib) (j a b ia ib pa pb)))))
+theorem cell_bound : forall (c : Code), Image c -> Bounded c
+  by term image_ind Bounded
+    (fun (p : Count) (i : Instr) (f : Cell emptyI p i) => f (Within zeroN p))
+    (fun (i : Instr) (p : Count) (j : Instr) (f : Cell (oneI i) p j) =>
+      f (fun (x : Count) (k : Instr) => Within w1 x)
+        (both_intro (IsCount zeroN) (LtN zeroN w1) is_zero (nat_le_refl w1)))
+    (fun (a : Code) (b : Code) (ia : Image a) (ib : Image b) =>
+      bound_join a b (image_span a ia) (image_span b ib))
+
+# A left cell cannot collide with a right cell.
+theorem different_sides : forall (a : Code) (b : Code), Image a -> Image b ->
+    forall (p : Count) (i : Instr) (q : Count) (j : Instr), Cell a p i -> Cell b q j ->
+    EqN p (addN (span a) q) -> VoidP
+  by term fun (a : Code) (b : Code) (ia : Image a) (ib : Image b)
+    (p : Count) (i : Instr) (q : Count) (j : Instr) (f : Cell a p i) (g : Cell b q j)
+    (e : EqN p (addN (span a) q)) =>
+    cell_bound a ia p i f VoidP (fun (hp : IsCount p) (l : LtN p (span a)) =>
+      cell_bound b ib q j g VoidP (fun (hq : IsCount q) (m : LtN q (span b)) =>
+        nat_not_lt_of_ge (span a) (addN (span a) q) (image_span a ia)
+          (nat_le_add_right (span a) q (image_span a ia) hq)
+          (e (fun (x : Count) => LtN x (span a)) l)))
+
+def EqI : Instr -> Instr -> Prop := fun (i : Instr) (j : Instr) => forall (P : Instr -> Prop), P i -> P j
+theorem instr_refl : forall (i : Instr), EqI i i
+  by term fun (i : Instr) (P : Instr -> Prop) (h : P i) => h
+def OnlyAt : Fetch -> Fetch := fun (F : Fetch) (p : Count) (i : Instr) =>
+  forall (q : Count) (j : Instr), F q j -> EqN p q -> EqI i j
+def Unique : Fetch -> Prop := fun (F : Fetch) =>
+  forall (p : Count) (i : Instr), F p i -> OnlyAt F p i
+
+theorem unique_join : forall (a : Code) (b : Code), Image a -> Image b ->
+    Unique (Cell a) -> Unique (Cell b) -> Unique (Cell (joinI a b))
+  by term fun (a : Code) (b : Code) (ia : Image a) (ib : Image b)
+    (ua : Unique (Cell a)) (ub : Unique (Cell b)) (k : Count) (n : Instr) (h : Cell (joinI a b) k n) =>
+    h (OnlyAt (Cell (joinI a b)))
+      (fun (p : Count) (i : Instr) (f : Cell a p i) (l : Count) (m : Instr) (v : Cell (joinI a b) l m) =>
+        v (fun (q : Count) (j : Instr) => EqN p q -> EqI i j)
+          (ua p i f)
+          (fun (q : Count) (j : Instr) (g : Cell b q j) (e : EqN p (addN (span a) q)) =>
+            different_sides a b ia ib p i q j f g e (EqI i j)))
+      (fun (p : Count) (i : Instr) (f : Cell b p i) (l : Count) (m : Instr) (v : Cell (joinI a b) l m) =>
+        v (fun (q : Count) (j : Instr) => EqN (addN (span a) p) q -> EqI i j)
+          (fun (q : Count) (j : Instr) (g : Cell a q j) (e : EqN (addN (span a) p) q) =>
+            different_sides a b ia ib q j p i g f (nat_symm (addN (span a) p) q e) (EqI i j))
+          (fun (q : Count) (j : Instr) (g : Cell b q j) (e : EqN (addN (span a) p) (addN (span a) q)) =>
+            ub p i f q j g (cancel_prefix (span a) (image_span a ia) p q
+              (both_left (IsCount p) (LtN p (span b)) (cell_bound b ib p i f))
+              (both_left (IsCount q) (LtN q (span b)) (cell_bound b ib q j g)) e)))
+theorem cell_unique : forall (c : Code), Image c -> Unique (Cell c)
+  by term image_ind (fun (d : Code) => Unique (Cell d))
+    (fun (p : Count) (i : Instr) (f : Cell emptyI p i) => f (OnlyAt (Cell emptyI) p i))
+    (fun (i : Instr) (p : Count) (j : Instr) (f : Cell (oneI i) p j) =>
+      f (OnlyAt (Cell (oneI i)))
+        (fun (q : Count) (k : Instr) (g : Cell (oneI i) q k) (e : EqN zeroN q) =>
+          g (fun (z : Count) (t : Instr) => EqI i t) (instr_refl i))) unique_join
+
+# Fetch at origin and the indexed graph agree on generated images, not
+# merely on addresses visited by the compiler proof.
+theorem fetch_cell : forall (d : Code), Image d -> forall (p : Count) (i : Instr),
+    fetch d p i -> Cell d p i
+  by term fun (d : Code) (hd : Image d) (p : Count) (i : Instr) (h : fetch d p i) =>
+    h (Cell d) (fun (q : Count) (j : Instr) (f : Cell d q j) =>
+      nat_symm (pc q) q (nat_zero_add q (both_left (IsCount q) (LtN q (span d)) (cell_bound d hd q j f)))
+        (fun (x : Count) => Cell d x j) f)
+theorem cell_fetch : forall (d : Code), Image d -> forall (p : Count) (i : Instr),
+    Cell d p i -> fetch d p i
+  by term fun (d : Code) (hd : Image d) (p : Count) (i : Instr) (f : Cell d p i) =>
+    nat_zero_add p (both_left (IsCount p) (LtN p (span d)) (cell_bound d hd p i f))
+      (fun (x : Count) => fetch d x i) (codeAt_self d p i f)
+theorem fetch_unique : forall (d : Code), Image d -> Unique (fetch d)
+  by term fun (d : Code) (hd : Image d) (p : Count) (i : Instr) (f : fetch d p i)
+    (q : Count) (j : Instr) (g : fetch d q j) =>
+    cell_unique d hd p i (fetch_cell d hd p i f) q j (fetch_cell d hd q j g)
+def Halt : Fetch -> Count -> Prop := fun (F : Fetch) (p : Count) => forall (i : Instr), F p i -> VoidP
+theorem fetch_end : forall (d : Code), Image d -> Halt (fetch d) (pc (span d))
+  by term fun (d : Code) (hd : Image d) =>
+    nat_symm (pc (span d)) (span d) (nat_add_zero (span d) (image_span d hd)) (Halt (fetch d))
+      (fun (i : Instr) (h : fetch d (span d) i) => nat_lt_irrefl (span d) (image_span d hd)
+        (both_right (IsCount (span d)) (LtN (span d) (span d))
+          (cell_bound d hd (span d) i (fetch_cell d hd (span d) i h))))

@@ -1,0 +1,114 @@
+import IsaFetch
+
+# A predicate of the three observable outputs of one transition. For a
+# fixed pc and state the fetch fixes the instruction, then right cancellation
+# fixes the displacement base, including when the jump goes backwards.
+def OutI : Type2 := Count -> MSt -> Vec -> Prop
+def Follow : OutI -> Count -> MSt -> Instr -> Prop :=
+  fun (P : OutI) (a : Count) (s : MSt) (i : Instr) =>
+    P (addN a (endI (stepI i s))) (nextI (stepI i s)) (costI (stepI i s))
+def FromI : Fetch -> OutI -> Count -> MSt -> Prop :=
+  fun (F : Fetch) (P : OutI) (p : Count) (s : MSt) => forall (a : Count) (i : Instr),
+    IsCount a -> F p i -> EqN (addN a (startI (stepI i s))) p -> Follow P a s i
+theorem edge_from : forall (F : Fetch), Unique F -> forall (P : OutI) (p : Count) (s : MSt)
+    (q : Count) (t : MSt) (x : Vec), Edge F p s q t x -> P q t x -> FromI F P p s
+  by term fun (F : Fetch) (uf : Unique F) (P : OutI) (p : Count) (s : MSt) (q : Count) (t : MSt)
+    (x : Vec) (e : Edge F p s q t x) =>
+    e (fun (k : Count) (r : MSt) (l : Count) (u : MSt) (v : Vec) => P l u v -> FromI F P k r)
+      (fun (b : Count) (r : MSt) (i : Instr) (hb : IsCount b) (hd : IsCount (startI (stepI i r)))
+        (f : F (addN b (startI (stepI i r))) i) (h : Follow P b r i)
+        (a : Count) (j : Instr) (ha : IsCount a) (g : F (addN b (startI (stepI i r))) j) =>
+        uf (addN b (startI (stepI i r))) i f (addN b (startI (stepI i r))) j g
+          (nat_refl (addN b (startI (stepI i r))))
+          (fun (n : Instr) => EqN (addN a (startI (stepI n r))) (addN b (startI (stepI i r))) -> Follow P a r n)
+          (fun (l : EqN (addN a (startI (stepI i r))) (addN b (startI (stepI i r)))) =>
+            nat_symm a b (cancel_suffix (startI (stepI i r)) hd a b ha hb l)
+              (fun (z : Count) => Follow P z r i) h))
+theorem edge_det : forall (F : Fetch), Unique F -> forall (p : Count) (s : MSt)
+    (q : Count) (t : MSt) (x : Vec) (k : Count) (u : MSt) (y : Vec),
+    Edge F p s q t x -> Edge F p s k u y -> forall (P : OutI), P q t x -> P k u y
+  by term fun (F : Fetch) (uf : Unique F) (p : Count) (s : MSt)
+    (q : Count) (t : MSt) (x : Vec) (k : Count) (u : MSt) (y : Vec)
+    (e : Edge F p s q t x) (g : Edge F p s k u y) (P : OutI) (h : P q t x) =>
+    g (fun (a : Count) (r : MSt) (b : Count) (l : MSt) (v : Vec) => FromI F P a r -> P b l v)
+      (fun (a : Count) (r : MSt) (i : Instr) (ha : IsCount a) (hd : IsCount (startI (stepI i r)))
+        (f : F (addN a (startI (stepI i r))) i) (w : FromI F P (addN a (startI (stepI i r))) r) =>
+        w a i ha f (nat_refl (addN a (startI (stepI i r))))) (edge_from F uf P p s q t x e h)
+theorem edge_live : forall (F : Fetch) (p : Count) (s : MSt) (q : Count) (t : MSt) (x : Vec),
+    Edge F p s q t x -> Halt F p -> VoidP
+  by term fun (F : Fetch) (p : Count) (s : MSt) (q : Count) (t : MSt) (x : Vec) (e : Edge F p s q t x) =>
+    e (fun (a : Count) (r : MSt) (b : Count) (u : MSt) (y : Vec) => Halt F a -> VoidP)
+      (fun (a : Count) (r : MSt) (i : Instr) (ha : IsCount a) (hd : IsCount (startI (stepI i r)))
+        (f : F (addN a (startI (stepI i r))) i) (h : Halt F (addN a (startI (stepI i r)))) => h i f)
+
+# Inversion for a second path to a halt. Given the first edge, the path
+# cannot be reflexive. It starts with that edge and retains the suffix cost.
+def Peel : Fetch -> Path :=
+  fun (F : Fetch) (a : Count) (s : MSt) (d : Count) (t : MSt) (z : Vec) =>
+    forall (b : Count) (u : MSt) (x : Vec), Edge F a s b u x -> Halt F d ->
+    forall (P : Vec -> Prop), (forall (y : Vec), Steps F b u d t y -> P (addV x y)) -> P z
+theorem steps_peel : forall (F : Fetch), Unique F -> forall (a : Count) (s : MSt) (d : Count) (t : MSt)
+    (z : Vec), Steps F a s d t z -> Peel F a s d t z
+  by term fun (F : Fetch) (uf : Unique F) (a : Count) (s : MSt) (d : Count) (t : MSt)
+    (z : Vec) (h : Steps F a s d t z) =>
+    both_right (Steps F a s d t z) (Peel F a s d t z)
+      (h (fun (p : Count) (r : MSt) (q : Count) (l : MSt) (v : Vec) =>
+          Both (Steps F p r q l v) (Peel F p r q l v))
+        (fun (p : Count) (r : MSt) =>
+          both_intro (Steps F p r p r nilV) (Peel F p r p r nilV) (steps_refl F p r)
+            (fun (b : Count) (u : MSt) (x : Vec) (e : Edge F p r b u x) (hd : Halt F p)
+              (P : Vec -> Prop) (j : forall (y : Vec), Steps F b u p r y -> P (addV x y)) =>
+              edge_live F p r b u x e hd (P nilV)))
+        (fun (p : Count) (r : MSt) (q : Count) (l : MSt) (v : Vec) (k : Count) (m : MSt) (w : Vec)
+          (f : Edge F p r q l v) (ih : Both (Steps F q l k m w) (Peel F q l k m w))
+          (Z : Prop) (j : Steps F p r k m (addV v w) -> Peel F p r k m (addV v w) -> Z) =>
+          ih Z (fun (tail : Steps F q l k m w) (inv : Peel F q l k m w) =>
+            j (steps_step F p r q l v k m w f tail)
+              (fun (b : Count) (u : MSt) (x : Vec) (e : Edge F p r b u x) (hd : Halt F k) (P : Vec -> Prop) =>
+                edge_det F uf p r q l v b u x f e
+                  (fun (c : Count) (n : MSt) (y : Vec) =>
+                    (forall (o : Vec), Steps F c n k m o -> P (addV y o)) -> P (addV v w))
+                  (fun (next : forall (o : Vec), Steps F q l k m o -> P (addV v o)) => next w tail)))))
+
+# Joint Leibniz equality. Its two projections are ordinary equality of
+# machine states and of the complete resource vector, not inequalities.
+def Same : MSt -> Vec -> MSt -> Vec -> Prop := fun (s : MSt) (x : Vec) (t : MSt) (y : Vec) =>
+  forall (P : MSt -> Vec -> Prop), P s x -> P t y
+theorem same_refl : forall (s : MSt) (x : Vec), Same s x s x
+  by term fun (s : MSt) (x : Vec) (P : MSt -> Vec -> Prop) (h : P s x) => h
+theorem same_state : forall (s : MSt) (x : Vec) (t : MSt) (y : Vec),
+    Same s x t y -> forall (P : MSt -> Prop), P s -> P t
+  by term fun (s : MSt) (x : Vec) (t : MSt) (y : Vec) (h : Same s x t y) (P : MSt -> Prop) =>
+    h (fun (u : MSt) (v : Vec) => P u)
+theorem same_cost : forall (s : MSt) (x : Vec) (t : MSt) (y : Vec),
+    Same s x t y -> forall (P : Vec -> Prop), P x -> P y
+  by term fun (s : MSt) (x : Vec) (t : MSt) (y : Vec) (h : Same s x t y) (P : Vec -> Prop) =>
+    h (fun (u : MSt) (v : Vec) => P v)
+theorem steps_halted : forall (F : Fetch) (a : Count) (s : MSt) (b : Count) (t : MSt) (x : Vec),
+    Steps F a s b t x -> Halt F a -> Same s nilV t x
+  by term fun (F : Fetch) (a : Count) (s : MSt) (b : Count) (t : MSt) (x : Vec) (h : Steps F a s b t x) =>
+    h (fun (p : Count) (r : MSt) (q : Count) (u : MSt) (y : Vec) => Halt F p -> Same r nilV u y)
+      (fun (p : Count) (r : MSt) (hp : Halt F p) => same_refl r nilV)
+      (fun (p : Count) (r : MSt) (q : Count) (u : MSt) (v : Vec) (k : Count) (m : MSt) (w : Vec)
+        (e : Edge F p r q u v) (ih : Halt F q -> Same u nilV m w) (hp : Halt F p) =>
+        edge_live F p r q u v e hp (Same r nilV m (addV v w)))
+def Determines : Fetch -> Path :=
+  fun (F : Fetch) (a : Count) (s : MSt) (d : Count) (t : MSt) (x : Vec) =>
+    Halt F d -> forall (u : MSt) (y : Vec), Steps F a s d u y -> Same t x u y
+theorem steps_det : forall (F : Fetch), Unique F -> forall (a : Count) (s : MSt) (d : Count) (t : MSt)
+    (x : Vec), Steps F a s d t x -> Determines F a s d t x
+  by term fun (F : Fetch) (uf : Unique F) (a : Count) (s : MSt) (d : Count) (t : MSt)
+    (x : Vec) (h : Steps F a s d t x) => h (Determines F)
+      (fun (p : Count) (r : MSt) (hp : Halt F p) (u : MSt) (y : Vec) (g : Steps F p r p u y) =>
+        steps_halted F p r p u y g hp)
+      (fun (p : Count) (r : MSt) (q : Count) (l : MSt) (v : Vec) (k : Count) (m : MSt) (w : Vec)
+        (e : Edge F p r q l v) (ih : Determines F q l k m w) (hk : Halt F k)
+        (u : MSt) (y : Vec) (g : Steps F p r k u y) =>
+        steps_peel F uf p r k u y g q l v e hk (Same m (addV v w) u)
+          (fun (z : Vec) (tail : Steps F q l k u z) =>
+            ih hk u z tail (fun (n : MSt) (c : Vec) => Same m (addV v w) n (addV v c))
+              (same_refl m (addV v w))))
+theorem machine_det : forall (d : Code), Image d -> forall (s : MSt) (t : MSt) (x : Vec),
+    MRun d s t x -> forall (u : MSt) (y : Vec), MRun d s u y -> Same t x u y
+  by term fun (d : Code) (hd : Image d) (s : MSt) (t : MSt) (x : Vec) (h : MRun d s t x) =>
+    steps_det (fetch d) (fetch_unique d hd) zeroN s (pc (span d)) t x h (fetch_end d hd)
