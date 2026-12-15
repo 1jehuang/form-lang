@@ -1,0 +1,45 @@
+import CompilerBinary
+import SelfHostSpec
+
+# This stronger variant of SelfHost.self_hosted_correct fetches directly
+# from the build's final memory, with no intervening stage-zero reload.
+# Compile time c and running cost x are independent, never equated.
+def Executes : Count -> Stmt -> MSt -> Prop := fun (dst : Count) (a : Stmt) (t : MSt) =>
+  forall (r : MSt) (u : MSt) (x : Vec), Eval a r u x -> BinaryRun (mem t) dst (compileStmt a) r u x
+theorem self_hosted_correct : forall (src : Count) (dst : Count) (p : Stmt),
+    CompilerSpec src dst p -> forall (a : Stmt), WireStmt a -> forall (s : MSt), InputAt src a s ->
+    forall (Z : Prop), (forall (t : MSt) (c : Vec), Eval p s t c -> OutputAt dst a t -> Executes dst a t -> Z) -> Z
+  by term fun (src : Count) (dst : Count) (p : Stmt) (hp : CompilerSpec src dst p)
+    (a : Stmt) (wa : WireStmt a) (s : MSt) (hin : InputAt src a s) (Z : Prop)
+    (k : forall (t : MSt) (c : Vec), Eval p s t c -> OutputAt dst a t -> Executes dst a t -> Z) =>
+    hp a wa s hin Z (fun (t : MSt) (c : Vec) (e : Eval p s t c) (out : OutputAt dst a t) =>
+      k t c e out (source_to_output a wa (mem t) dst out))
+
+# A machine compiler: instruction memory is fixed to a previous build's
+# output; the new input can be in an entirely different data state.
+def MachineCompiler : Count -> Count -> Stmt -> Regs -> Prop :=
+  fun (src : Count) (dst : Count) (p : Stmt) (m : Regs) =>
+    forall (a : Stmt), WireStmt a -> forall (s : MSt), InputAt src a s -> forall (Z : Prop),
+      (forall (t : MSt) (c : Vec), BinaryRun m dst (compileStmt p) s t c ->
+        OutputAt dst a t -> Executes dst a t -> Z) -> Z
+theorem compiler_transfer : forall (src : Count) (dst : Count) (p : Stmt), CompilerSpec src dst p ->
+    forall (boot : MSt), Executes dst p boot -> MachineCompiler src dst p (mem boot)
+  by term fun (src : Count) (dst : Count) (p : Stmt) (hp : CompilerSpec src dst p)
+    (boot : MSt) (runs : Executes dst p boot) (a : Stmt) (wa : WireStmt a)
+    (s : MSt) (hin : InputAt src a s) (Z : Prop)
+    (k : forall (t : MSt) (c : Vec), BinaryRun (mem boot) dst (compileStmt p) s t c ->
+      OutputAt dst a t -> Executes dst a t -> Z) =>
+    self_hosted_correct src dst p hp a wa s hin Z
+      (fun (t : MSt) (c : Vec) (e : Eval p s t c) => k t c (runs s t c e))
+
+# The first build supplies the instruction memory of a machine that can
+# compile every subsequent input, including p again, and execute the result.
+theorem two_generations : forall (src : Count) (dst : Count) (p : Stmt),
+    CompilerSpec src dst p -> WireStmt p -> forall (s : MSt), InputAt src p s -> forall (Z : Prop),
+      (forall (t : MSt) (c : Vec), Eval p s t c -> OutputAt dst p t -> MachineCompiler src dst p (mem t) -> Z) -> Z
+  by term fun (src : Count) (dst : Count) (p : Stmt) (hp : CompilerSpec src dst p)
+    (wp : WireStmt p) (s : MSt) (hin : InputAt src p s) (Z : Prop)
+    (k : forall (t : MSt) (c : Vec), Eval p s t c -> OutputAt dst p t -> MachineCompiler src dst p (mem t) -> Z) =>
+    self_hosted_correct src dst p hp p wp s hin Z
+      (fun (t : MSt) (c : Vec) (e : Eval p s t c) (out : OutputAt dst p t) (runs : Executes dst p t) =>
+        k t c e out (compiler_transfer src dst p hp t runs))

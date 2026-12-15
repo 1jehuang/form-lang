@@ -1,0 +1,28 @@
+import CompilerWire
+import SelfHostData
+
+# The ABI is parametric in the two addresses. The particular IN = 0x100000
+# and OUT = 0x200000 of SelfHost.lean are 2^20 and 2^21. Use the power
+# graph rather than normalizing Church numerals with millions of binders.
+def HostABI : Count -> Count -> Prop := fun (src : Count) (dst : Count) =>
+  Both (PowTwo (timesI w5 w4) src) (PowTwo (succN (timesI w5 w4)) dst)
+def InputAt : Count -> Stmt -> MSt -> Prop := fun (src : Count) (a : Stmt) (s : MSt) =>
+  At (mem s) src (ser a)
+def OutputAt : Count -> Stmt -> MSt -> Prop := fun (dst : Count) (a : Stmt) (t : MSt) =>
+  At (mem t) dst (assemble (compileStmt a))
+
+# The only stage-one obligation is a terminating *source* run producing
+# the right image. No compiler correctness, machine run or fixed point is
+# assumed. WireStmt excludes exotic Church terms, not loops or assembly.
+def Build : Count -> Stmt -> Stmt -> MSt -> Prop :=
+  fun (dst : Count) (p : Stmt) (a : Stmt) (s : MSt) => forall (Z : Prop),
+    (forall (t : MSt) (c : Vec), Eval p s t c -> OutputAt dst a t -> Z) -> Z
+def CompilerSpec : Count -> Count -> Stmt -> Prop :=
+  fun (src : Count) (dst : Count) (p : Stmt) => forall (a : Stmt), WireStmt a ->
+    forall (s : MSt), InputAt src a s -> Build dst p a s
+
+# Self-application produces exactly stage zero's words, not equality of
+# source programs, equality of hashes, or merely observational agreement.
+theorem bootstrap_fixpoint : forall (src : Count) (dst : Count) (p : Stmt),
+    CompilerSpec src dst p -> WireStmt p -> forall (s : MSt), InputAt src p s -> Build dst p p s
+  by term fun (src : Count) (dst : Count) (p : Stmt) (hp : CompilerSpec src dst p) => hp p
