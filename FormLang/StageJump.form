@@ -1,0 +1,74 @@
+import StageDispatch
+import StageEmit
+
+# A popped jump task bypasses statement dispatch. The two payload words
+# are copied exactly, including the sign field, without arithmetic on them.
+
+def Rule_emit_jump : Prop := forall (p : Count) (x : Count) (y : Count) (s : MSt) (Q : PostS), IsCount p -> Rg s w9 (pc p) ->
+  Rg s w11 x -> Rg s w13 y -> (forall (t : MSt), BranchFrame s t -> Rg t w9 (addN p w4) -> WritesS (mem s) p (recordW
+  (record w7 x y zeroN)) (mem t) -> Q t) -> Runs cJmp s Q
+theorem cut_emit_jump : CutS -> Rule_emit_jump
+  by term fun (u : CutS) => u Rule_emit_jump emit_jump
+
+def Rule_emit_branch : Prop := forall (p : Count) (n : Count) (x : Count) (rest : Stmt) (s : MSt) (Q : PostS), IsCount p ->
+  IsCount n -> Rg s w9 (pc p) -> Rg s w2 (pc n) -> Rg s w13 x -> (forall (t : MSt), BranchFrame s t -> Rg t w9 (addN p
+  w4) -> WritesS (mem s) p (branchW x n) (mem t) -> Runs rest t Q) -> Runs (branchStep rest) s Q
+theorem cut_emit_branch : CutS -> Rule_emit_branch
+  by term fun (u : CutS) => u Rule_emit_branch emit_branch
+
+def Rule_loop_step : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (kind : Count) (x : Count) (y : Count) (Q : PostS), Flat w ->
+    (forall (t : MSt), Site m b d w p r t -> Rg t w12 kind -> Rg t w11 x -> Rg t w13 y ->
+      Runs (ifz w12 cComp cJmp) t (afterTask Q)) -> LoopWP m b d Q (frameW w kind x y) p r
+theorem cut_loop_step : CutS -> Rule_loop_step
+  by term fun (u : CutS) => u Rule_loop_step loop_step
+
+theorem jump_site : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (x : Count) (y : Count) (s : MSt) (R : PostS), IsCount p -> LeN (addN p w4) b ->
+    OutputK m b d w p r (recordW (record w7 x y zeroN)) R -> Site m b d w p r s ->
+    Rg s w11 x -> Rg s w13 y -> Runs cJmp s R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (x : Count) (y : Count) (s : MSt) (R : PostS) (hp : IsCount p) (l : LeN (addN p w4) b)
+    (k : OutputK m b d w p r (recordW (record w7 x y zeroN)) R) (h : Site m b d w p r s)
+    (u : Rg s w11 x) (v : Rg s w13 y) =>
+    cut_emit_jump (count_cut p hp) p x y s R hp (site_op m b d w p r s h) u v
+      (fun (t : MSt) (f : BranchFrame s t) (op : Rg t w9 (addN p w4))
+        (wr : WritesS (mem s) p (recordW (record w7 x y zeroN)) (mem t)) =>
+        finish_output m b d w p r (recordW (record w7 x y zeroN)) R s t h l k
+          (f w8 rd4_8 rd5_8 rd9_8) (f w10 rd4_10 rd5_10 rd9_10) op wr)
+
+def Rule_jump_site : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (x : Count) (y : Count) (s : MSt) (R : PostS), IsCount p -> LeN (addN p w4) b ->
+    OutputK m b d w p r (recordW (record w7 x y zeroN)) R -> Site m b d w p r s ->
+    Rg s w11 x -> Rg s w13 y -> Runs cJmp s R
+theorem cut_jump_site : CutS -> Rule_jump_site
+  by term fun (u : CutS) => u Rule_jump_site jump_site
+
+theorem eval_WorkJump : forall (m : Regs) (b : Count) (d : Count) (Q : PostS), WorkJump b (LoopWP m b d Q)
+  by term fun (m : Regs) (b : Count) (d : Count) (Q : PostS) (w : Words) (x : Count) (y : Count)
+    (hw : Flat w) (p : Count) (r : Regs) (hp : IsCount p) (l : LeN (addN p w4) b)
+    (k : Resume (LoopWP m b d Q) w p r (recordW (record w7 x y zeroN))) =>
+    cut_loop_step (count_cut p hp) m b d w (pc p) r w1 x y Q hw
+      (fun (s : MSt) (h : Site m b d w p r s) (nz : Rg s w12 w1) (u : Rg s w11 x) (v : Rg s w13 y) =>
+        run_if_nz w12 cComp cJmp s (afterTask Q) zeroN (wire_stmt_is cComp wire_cComp) nz
+          (cut_jump_site (count_cut p hp) m b d w p r x y s (afterTask Q) hp l
+            (resume_output m b d w p r (recordW (record w7 x y zeroN)) Q hp k) h u v))
+
+# Both branch forms emit [6,x,0,n+2] before pushing tasks. Return the
+# exact commitment and the new site to the remaining source statements.
+theorem branch_site : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (x : Count) (n : Count) (rest : Stmt) (s : MSt) (R : PostS), IsCount p -> IsCount n -> LeN (addN p w4) b ->
+    Site m b d w p r s -> Rg s w2 (pc n) -> Rg s w13 x ->
+    (forall (t : MSt), BranchFrame s t -> Site m b d w (addN p w4) (mem t) t ->
+      CommitW r p (branchW x n) (mem t) -> Runs rest t R) -> Runs (branchStep rest) s R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (x : Count) (n : Count) (rest : Stmt) (s : MSt) (R : PostS) (hp : IsCount p) (hn : IsCount n)
+    (l : LeN (addN p w4) b) (h : Site m b d w p r s) (u : Rg s w2 (pc n)) (v : Rg s w13 x)
+    (k : forall (t : MSt), BranchFrame s t -> Site m b d w (addN p w4) (mem t) t ->
+      CommitW r p (branchW x n) (mem t) -> Runs rest t R) =>
+    cut_emit_branch (count_cut p hp) p n x rest s R hp hn (site_op m b d w p r s h) u v
+      (fun (t : MSt) (f : BranchFrame s t) (op : Rg t w9 (addN p w4))
+        (wr : WritesS (mem s) p (branchW x n) (mem t)) =>
+        k t f (site_output m b d w p r s t (branchW x n) h l
+          (f w8 rd4_8 rd5_8 rd9_8) (f w10 rd4_10 rd5_10 rd9_10) op wr)
+          (site_commit m b d w p r s t (branchW x n) h wr))
