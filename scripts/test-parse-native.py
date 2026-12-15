@@ -31,9 +31,11 @@ def reflection(root):
     words = [0, 1, 1 << 63, 2**64-1, 0xdeadbeef, 0x1234567887654321, 3, 0]
     image = struct.pack('<8Q', *words)
     source = b'def a : Type := @image'
-    for large in (False, True):
-        # At the maximum hosted text length the NUL itself lies at SERIAL.
-        text = source.ljust(native.MAX_CLOSURE if large else native.MAX_TEXT)
+    # The NUL can coincide with SERIAL or be overwritten further inside
+    # the action buffer. Exercise both boundaries, including the quote.
+    for large, limit in ((False, native.MAX_TEXT), (True, native.SERIAL-native.TXT),
+                         (True, native.MAX_CLOSURE)):
+        text = source.ljust(limit)
         frame = native.parse_terms(text, COMPILER, root, [], image, large=large)
         actions = iter(struct.iter_unpack('<QQ', frame[8:]))
         for _ in range(36):  # target and the seven checked binder types
@@ -50,6 +52,9 @@ def reflection(root):
 
     # Raw parser controls bypass the adapter's image-size validation.
     guest = native.kernel('parse', COMPILER, root)
+    over = native.widen(source.ljust(native.MAX_CLOSURE + 1)) + struct.pack('<Q', len(words)) + image
+    _, code, result = native.stage(guest, over, native.SERIAL, 2*native.MAX_ACTIONS+1, large=True)
+    assert code == 1 and not result
     for size in (0, 1, 3, 5, 524289, 2**64-1):
         payload = native.widen(source) + struct.pack('<Q', size) + image
         _, code, result = native.stage(guest, payload, native.SERIAL, 2*native.MAX_TEXT+1)
@@ -58,7 +63,7 @@ def reflection(root):
     # Cost: 3 for the first declaration, 45 fixed for the second, then
     # ten actions per row and two per significant bit of the final word.
     text = b'def P : Type := Prop\n' + source
-    for large, budget in ((False, native.MAX_TEXT), (True, native.MAX_CLOSURE)):
+    for large, budget in ((False, native.MAX_TEXT), (True, native.MAX_ACTIONS)):
         rows, extra = divmod(budget-48, 10)
         for cost in (extra, extra+2):
             image = bytes(32*rows-8) + struct.pack('<Q', 2**(cost//2)-1)
@@ -97,10 +102,10 @@ def byte_reflection(root):
     for line in lines:
         oracle.add(line.replace(b'@image', IMAGE_TERM).replace(b'@source', byte_fold(program))
                    .replace(b'@payload', byte_fold(payload)))
-    for large, budget in ((False, native.MAX_TEXT), (True, native.MAX_CLOSURE)):
+    for large, budget in ((False, native.MAX_TEXT), (True, native.MAX_ACTIONS)):
         # End the last atom at the text limit. In hosted mode the action
-        # stream overwrites every input span while processing the first quote.
-        text = b'\n'.join(lines).rjust(budget)
+        # stream can overlap input, so the snapshots must already be complete.
+        text = b'\n'.join(lines).rjust(native.MAX_CLOSURE if large else budget)
         frame = native.parse_terms(text, COMPILER, root, ['f', 'g'], SMALL_IMAGE,
                                    large=large, program=program, payload=payload)
         assert frame == oracle.frame(), large
@@ -117,7 +122,7 @@ def byte_guest(root):
         return struct.pack(f'<{len(values)}Q', *values)
 
     def run(text, spans, large=False):
-        budget = native.MAX_CLOSURE if large else native.MAX_TEXT
+        budget = native.MAX_ACTIONS if large else native.MAX_TEXT
         return native.stage(guest, native.widen(text) + spans, native.SERIAL, 2*budget+1, large=large)
 
     def reject(atom, spans):
@@ -161,7 +166,7 @@ def byte_guest(root):
     # A declaration costs 36 fixed actions, 16 per space and 28 for
     # [1, 1, 1, 7]. Changing 7 to 3 saves two, adding a declaration costs
     # three (one over at commit). 255 overflows inside the final byte.
-    for large, budget in ((False, native.MAX_TEXT), (True, native.MAX_CLOSURE)):
+    for large, budget in ((False, native.MAX_TEXT), (True, native.MAX_ACTIONS)):
         spaces = (budget-64)//16
         for prefix, last in ((b'', 7), (b'def P : Type := Prop\n', 3), (b'', 255)):
             program = cells(spaces+4) + cells(32)*spaces + cells(1, 1, 1, last)

@@ -16,10 +16,12 @@ LIMIT = 131072
 def main(tmp):
     exe = native.kernel('imports', ROOT/'bootstrap/native.elf', tmp)
 
-    def check(files, code, expected=b''):
+    def check(files, code, expected=b'', *, large=False):
         # widen supplies the extra NUL after the last source terminator.
         payload = native.widen(b''.join(name + b'\0' + text + b'\0' for name, text in files))
-        _, status, frame = native.stage(exe, payload, native.SERIAL, 2*LIMIT+2)
+        _, status, frame = native.stage(exe, payload, native.SERIAL,
+                                       native.MAX_CLOSURE+2 if large else 2*LIMIT+2,
+                                       large=large, start=2700000 if large else native.TXT)
         actual = bytes(w for w, in struct.iter_unpack('<Q', frame))
         if status != code or actual != expected:
             pos = next((i for i, (a, b) in enumerate(zip(actual, expected)) if a != b),
@@ -100,6 +102,15 @@ def main(tmp):
     full = [((b'N%d' % i).rjust(255, b'_'), b'#') for i in range(n)]
     check(full + [(b'R'*(tail-3), b'#')], 0, b'\0\0')
     check(full + [(b'R'*(tail-2), b'#')], 5)
+    # The hosted aggregate limit counts every raw byte, even if the
+    # module is not reached from the root. Fill the output as well.
+    deps = [bytes([x]) for x in b'ABCDE']
+    imports = b''.join(b'import ' + name + b'\n' for name in deps)
+    body = b'r' * (LIMIT - len(imports))
+    files = [(b'R', imports + body)] + [(name, name * LIMIT) for name in deps]
+    check(files, 0, b'\n'.join(name * LIMIT for name in deps) + b'\0' + body + b'\0', large=True)
+    check(files + [(b'Z', b'#')], 5, large=True)
+    check([(b'R', b'R'*(LIMIT+1))], 5, large=True)
     print('PASS: 10000 sibling requests in one batch, raw and framed input bounds')
 
 

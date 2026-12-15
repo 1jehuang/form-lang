@@ -1,0 +1,78 @@
+import BootText
+
+# Fetch the compiler from this particular self-build. The source and
+# machine runs share every witness, including the final state and cost.
+# The compiler's instruction memory is independent of the client's RAM.
+def BootCompile : Count -> Count -> Stmt -> MSt -> SysSource -> Stmt -> Prop :=
+  fun (src : Count) (dst : Count) (p : Stmt) (boot : MSt) (s : SysSource) (a : Stmt) =>
+    forall (r : Regs) (m : Regs) (Z : Prop), (forall (t : Regs) (u : MSt) (c : Vec),
+      WritesS m src (ser a) t -> SysWrites s t src (ahead src (ser a)) ->
+      Eval p (mstate r t) u c -> BinaryRun (mem boot) dst (compileStmt p) (mstate r t) u c ->
+      OutputAt dst a u -> BootApplication dst a u -> Z) -> Z
+
+theorem boot_compile : forall (src : Count) (dst : Count) (p : Stmt) (boot : MSt), Executes dst p boot ->
+    forall (s : SysSource) (a : Stmt), WireStmt a -> SysBuild src dst p s a -> BootCompile src dst p boot s a
+  by term fun (src : Count) (dst : Count) (p : Stmt) (boot : MSt) (run : Executes dst p boot)
+    (s : SysSource) (a : Stmt) (wa : WireStmt a) (build : SysBuild src dst p s a)
+    (r : Regs) (m : Regs) (Z : Prop) (k : forall (t : Regs) (u : MSt) (c : Vec),
+      WritesS m src (ser a) t -> SysWrites s t src (ahead src (ser a)) ->
+      Eval p (mstate r t) u c -> BinaryRun (mem boot) dst (compileStmt p) (mstate r t) u c ->
+      OutputAt dst a u -> BootApplication dst a u -> Z) =>
+    build r m Z (fun (t : Regs) (u : MSt) (c : Vec) (w : WritesS m src (ser a) t)
+      (v : SysWrites s t src (ahead src (ser a))) (e : Eval p (mstate r t) u c)
+      (out : OutputAt dst a u) (x : Executes dst a u) =>
+      k t u c w v e (run (mstate r t) u c e) out (boot_application dst a u wa out))
+
+def BootClients : Count -> Count -> Stmt -> MSt -> Prop :=
+  fun (src : Count) (dst : Count) (p : Stmt) (boot : MSt) =>
+    forall (q : Count) (s : SysSource), SysThreshold q -> SysCodes s -> SysAdmit q s ->
+    forall (Z : Prop), (forall (a : Stmt), SysParseText s a -> WireStmt a -> SysBounds a (sysSize s) ->
+      SysWords (ser a) -> SysWords (assemble (compileStmt a)) -> BootCompile src dst p boot s a -> Z) -> Z
+
+theorem boot_clients : forall (src : Count) (dst : Count) (p : Stmt) (boot : MSt),
+    BootText src dst p -> Executes dst p boot -> BootClients src dst p boot
+  by term fun (src : Count) (dst : Count) (p : Stmt) (boot : MSt) (text : BootText src dst p)
+    (run : Executes dst p boot) (q : Count) (s : SysSource) (hq : SysThreshold q) (hs : SysCodes s)
+    (ok : SysAdmit q s) (Z : Prop) (k : forall (a : Stmt), SysParseText s a -> WireStmt a -> SysBounds a (sysSize s) ->
+      SysWords (ser a) -> SysWords (assemble (compileStmt a)) -> BootCompile src dst p boot s a -> Z) =>
+    text q s hq hs ok Z (fun (a : Stmt) (h : SysParseText s a) (wa : WireStmt a) (b : SysBounds a (sysSize s))
+      (v : SysWords (ser a)) (w : SysWords (assemble (compileStmt a))) (build : SysBuild src dst p s a) =>
+      k a h wa b v w (boot_compile src dst p boot run s a wa build))
+
+# Arbitrary initial registers and memory. Construct the serialized
+# compiler itself, then run it. The one image produced must work for
+# every wire input (including itself) and every admitted textual client.
+def BootRun : Count -> Count -> Stmt -> Prop := fun (src : Count) (dst : Count) (p : Stmt) =>
+  forall (r : Regs) (m : Regs) (Z : Prop), (forall (t : Regs) (u : MSt) (c : Vec),
+    WritesS m src (ser p) t -> Eval p (mstate r t) u c -> OutputAt dst p u ->
+    MachineCompiler src dst p (mem u) -> BootClients src dst p u -> Z) -> Z
+
+theorem boot_run : forall (src : Count) (dst : Count) (p : Stmt), IsCount src ->
+    CompilerSpec src dst p -> WireStmt p -> BootRun src dst p
+  by term fun (src : Count) (dst : Count) (p : Stmt) (hs : IsCount src) (spec : CompilerSpec src dst p)
+    (wp : WireStmt p) (r : Regs) (m : Regs) (Z : Prop) (k : forall (t : Regs) (u : MSt) (c : Vec),
+      WritesS m src (ser p) t -> Eval p (mstate r t) u c -> OutputAt dst p u ->
+      MachineCompiler src dst p (mem u) -> BootClients src dst p u -> Z) =>
+    sys_allocate_ser p (wire_stmt_is p wp) m src hs Z (fun (t : Regs) (w : WritesS m src (ser p) t) =>
+      self_hosted_correct src dst p spec p wp (mstate r t) (wrote_at m src (ser p) t w) Z
+        (fun (u : MSt) (c : Vec) (e : Eval p (mstate r t) u c) (out : OutputAt dst p u) (run : Executes dst p u) =>
+          k t u c w e out (compiler_transfer src dst p spec u run)
+            (boot_clients src dst p u (boot_from_spec src dst p hs spec) run)))
+
+# The dependent eliminator retains the exact subject. Taking P = BootRun
+# recovers the direct statement. Clients need not normalize the entire
+# compiled Stage1 program just to use a projection of the contract.
+def BootReady : Count -> Count -> Stmt -> Prop := fun (src : Count) (dst : Count) (p : Stmt) =>
+  forall (P : Stmt -> Prop), (forall (a : Stmt), BootRun src dst a -> P a) -> P p
+
+theorem boot_intro : forall (src : Count) (dst : Count) (p : Stmt), IsCount src ->
+    CompilerSpec src dst p -> WireStmt p -> BootReady src dst p
+  by term fun (src : Count) (dst : Count) (p : Stmt) (hs : IsCount src) (spec : CompilerSpec src dst p)
+    (wp : WireStmt p) (P : Stmt -> Prop) (k : forall (a : Stmt), BootRun src dst a -> P a) =>
+    k p (boot_run src dst p hs spec wp)
+
+theorem boot_ready : forall (src : Count) (dst : Count), IsCount src -> IsCount dst ->
+    BootReady src dst (stage1 src dst)
+  by term fun (src : Count) (dst : Count) (hs : IsCount src) (hd : IsCount dst) =>
+    count_cut src hs (forall (p : Stmt), IsCount src -> CompilerSpec src dst p -> WireStmt p -> BootReady src dst p)
+      (boot_intro src dst) (stage1 src dst) hs (stage1_spec src dst hs hd) (wire_stage1 src dst)

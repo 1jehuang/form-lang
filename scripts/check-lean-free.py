@@ -17,7 +17,7 @@ PROFILE = 'demo-copy/toy-v6/exact-scope'
 def check(kit):
     def run(*args, ok=True, host='./form'):
         result = subprocess.run([host, *args], cwd=kit, env={'PATH': ''},
-                                capture_output=True, text=True, timeout=240)
+                                capture_output=True, text=True, timeout=900 if args[0] == '--audit' else 240)
         if result.returncode != (0 if ok else 1):
             raise AssertionError((args, result.returncode, result.stdout[-500:], result.stderr))
         return result.stdout
@@ -57,7 +57,9 @@ def check(kit):
     result = run(*args, host='./out/form3')
     image = kit/'out/copy.bin'
     expected = struct.pack('<8Q', 0, 2, 0, 0, 1, 1, 0, 2)
-    if 'checked reflected_copy by term\n' not in result or image.read_bytes() != expected:
+    required = ['source', 'payload', 'chain', 'build', 'world', 'copy']
+    if (any(f'checked reflected_{name} by term\n' not in result for name in required)
+            or image.read_bytes() != expected):
         raise AssertionError('wrong reflected copy or skipped execution proof')
     prior = image.stat()
     copy.write_text(original.replace('dst = src', 'dst = dst'))
@@ -88,23 +90,27 @@ def check(kit):
 
     # Exercise the large aggregate frame through the last action, not only
     # long comments. One over-budget root and a late type error must fail.
-    for i in range(4):
+    for i in range(6):
         text = 'def P : Type := Prop\n' if not i else f'import F{i-1}\n'
-        if i == 3:
+        if i == 5:
             text += 'F\n'
-        text += ''.join(f'def T{i}_{j} : Type := ' + 'P->'*80 + 'P\n' for j in range(300))
+        text += ''.join(f'def T{i}_{j} : Type := ' + 'P->'*80 + 'P\n' for j in range(350))
         (kit/f'F{i}.form').write_text(text.ljust(131072))
-    if len(run('--check', 'F3.form').splitlines()) != 1201:
+    if len(run('--check', 'F5.form').splitlines()) != 2101:
         raise AssertionError('truncated term batch')
-    run('--kind', 'form', 'F3.form', 'out/limit.bin')
+    run('--kind', 'form', 'F5.form', 'out/limit.bin')
     if (kit/'out/limit.bin').read_bytes() != struct.pack('<4Q', 5, 0, 0, 0):
         raise AssertionError('wrong image at full aggregate budget')
-    (kit/'F4.form').write_text('import F3\n')
-    run('--check', 'F4.form', ok=False)
-    last = kit/'F3.form'
-    last.write_text(last.read_text().replace('T3_299 : Type', 'T3_299 : Prop'))
-    run('--check', 'F3.form', ok=False)
-    run('--kind', 'form', 'F3.form', 'out/rejected', ok=False)
+    last = kit/'F5.form'
+    text = last.read_text()
+    # The extra file adds exactly one source byte, without changing the
+    # length of the root or putting a program in an imported file.
+    (kit/'Extra.form').write_text('#')
+    last.write_text(('import Extra\n' + text)[:131072])
+    run('--check', 'F5.form', ok=False)
+    last.write_text(text.replace('T5_349 : Type', 'T5_349 : Prop'))
+    run('--check', 'F5.form', ok=False)
+    run('--kind', 'form', 'F5.form', 'out/rejected', ok=False)
     if (kit/'out/rejected').exists():
         raise AssertionError('published with an invalid final declaration')
     (kit/'input').write_bytes(b'\x01\x00')

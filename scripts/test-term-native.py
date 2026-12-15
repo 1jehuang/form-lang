@@ -148,6 +148,37 @@ def test(root):
     check(guest, twice, 2*len(names), 1, poison=True)
     print('PASS: doubled Refine closure with prefilled lookup tables')
 
+    # A raw, well-scoped stream can require more than 2333334 *distinct*
+    # canonical nodes over its lifetime. Each step substitutes a fresh
+    # closed type into a 256-arrow family, discards the result via K, and
+    # retains a different type. Earlier declarations must stay transparent
+    # across repeated collections. No test-only limit or opcode is used.
+    sort, prop, bind, pi = (0, 1), (0, 0), (3, 0), (4, 0)
+    lam, app, commit = (5, 0), (6, 0), (7, 0)
+    width = 256
+    actions = list(unit)  # type T = Prop (global 1)
+    # expand : Type -> Type := fun (P : Type) => P -> ... -> P
+    actions += [sort, bind, sort, pi, sort, bind]
+    for i in range(width):
+        actions += [(1, i+1), bind]
+    actions += [(1, width+1)] + [pi]*width + [lam, commit]
+    # K : Type -> Type -> Type := fun (P Q : Type) => Q
+    actions += [sort, bind, sort, bind, sort, pi, pi, sort, bind, sort, bind,
+                (1, 1), lam, lam, commit]
+    prev = 1
+    for index in range(4, 10004):
+        # T' : Type := K (expand T) (T -> Prop)
+        actions += [sort, (2, 3), (2, 2), (2, prev), app, app,
+                    (2, prev), bind, prop, pi, app, commit]
+        prev = index
+    # Recompute an old root, demanding exact pointer equality with the
+    # remapped global. Using the adjacent type instead must be rejected.
+    for old, ok in ((5001, 1), (5002, 0)):
+        final = [(2, 5000), bind, prop, pi, bind, (2, old), pi,
+                 (2, 5001), bind, (1, 1), lam, commit]
+        check(guest, frame(*actions, *final), 10004, ok, large=True, poison=True)
+    print('PASS: repeated compaction, exact moved type, distinct neighbor rejected')
+
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as work:

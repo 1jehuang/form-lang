@@ -15,7 +15,9 @@ from rv64_guest import halted
 ROOT = Path(__file__).resolve().parents[1]
 TXT, SERIAL, FORM, ELF = 0x80000, 0x100000, 0x200000, 0x500000
 MAX_TEXT = 131072
-MAX_CLOSURE = 524288
+MAX_CLOSURE = 786432
+MAX_SNAPSHOT = 2097152
+MAX_ACTIONS = 524288
 PAYLOAD_START, MAX_PAYLOAD = 0x5000, 0xec000
 
 
@@ -87,7 +89,7 @@ def stage(executable, payload, output, limit, *, large=False, start=TXT):
     with tempfile.TemporaryDirectory(dir=executable.parent, prefix='stage.') as work:
         tmp = Path(work)
         base = address(TXT-3)
-        header = struct.pack('<Q', MAX_CLOSURE if large else MAX_TEXT) + bytes(24)
+        header = struct.pack('<Q', MAX_ACTIONS if large else MAX_TEXT) + bytes(24)
         # Large snapshots for imports and module must not overlap the
         # output or scratch arenas. Keep the status words at TXT-3..TXT-1.
         spans = [(base-8, header), (address(start), payload)]
@@ -187,10 +189,10 @@ def resolve(source, data, compiler, root):
     snapshot = bytearray(stem + b'\0' + data + b'\0')
     remaining = MAX_CLOSURE - len(data)
     while True:
-        if len(snapshot) >= 3*MAX_CLOSURE:
+        if len(snapshot) >= MAX_SNAPSHOT:
             raise ValueError('invalid import snapshot length')
         _, code, frame = stage(reader, widen(snapshot), SERIAL, MAX_CLOSURE+2,
-                               large=True, start=2500000)
+                               large=True, start=2700000)
         if not code and frame:
             if frame[-8:] != bytes(8):
                 raise ValueError('invalid resolved module length')
@@ -241,7 +243,7 @@ def module(source, data, compiler, root):
 def module_snapshot(source, data, compiler, root):
     resolved = resolve(source, data, compiler, root)
     reader = kernel('module', compiler, root)
-    count, code, frame = stage(reader, resolved, SERIAL, 1048576, large=True, start=7500000)
+    count, code, frame = stage(reader, resolved, SERIAL, 1048576, large=True, start=8500000)
     if code or not frame:
         errors = {1: 'expected Sys program or named registers followed by Form declarations',
                   2: 'imports must contain only explicit term declarations',
@@ -267,7 +269,7 @@ def parse_terms(text, compiler, root, names, image=b'', *, large=False, program=
     request = (widen(text) + struct.pack('<Q', len(image)//8) + image
                + struct.pack('<Q', len(program)) + widen(program)[:-8]
                + struct.pack('<Q', len(payload)//4) + cells)
-    index, code, frame = stage(parser, request, SERIAL, 2*budget+1, large=large)
+    index, code, frame = stage(parser, request, SERIAL, 2*(MAX_ACTIONS if large else MAX_TEXT)+1, large=large)
     if not frame:
         reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep'}
         where = names[index-1] if 1 <= index <= len(names) else 'module'

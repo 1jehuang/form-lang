@@ -27,6 +27,9 @@ sp = 100000
 floor = sp
 ctx = 50000
 heap = 2600000
+# Next collection watermark. It advances by at least 600000 fresh nodes
+# after each sweep. Even if the live set fills RAM, allocation fails shut.
+[9902] = 9800000
 # Meter the entire ordered import closure, not just the root module. The
 # old 3M cap nearly ran out checking Refine alone. Keep one finite budget
 # across declarations, including every collision and substitution traversal.
@@ -39,6 +42,7 @@ slots = 0
 # Direct-mapped rewrite results, local to this frame. Empty the key in
 # every slot even when running on dirty RAM. No canonical node is zero.
 # [2500100,2598404) lies above the last continuation and below the heap.
+cold:
 p = 2500100
 clear_memo:
 [p] = 0
@@ -77,7 +81,99 @@ p = 10000 + globals + globals
 [p + 1] = [sp - 4]
 globals = globals + 1
 sp = floor
-goto read
+if heap < [9902] goto read
+if pc == end goto read
+
+# This is the only collection point. We have just committed both checked
+# globals, and ctx, operand and rewrite stacks are empty. No addresses are
+# exposed in later actions: a global operand is an index. Charge six units
+# per allocated record, covering four bounded scans, at most 2*16384 root
+# slots twice and a cold memo (at least 600000 records at each collection).
+p = heap - 2600000
+if fuel < p goto reject
+fuel = fuel - p
+node = 2600000
+unmark:
+[node + 3] = 0
+node = node + 6
+if node < heap goto unmark
+p = 10000
+arg = 10000 + globals + globals
+roots:
+node = [p]
+[node + 3] = 1
+p = p + 1
+if p < arg goto roots
+
+# Every child was interned before its parent. Descending order therefore
+# closes the mark set in one pass. Sorts and variables have scalar fields.
+node = heap
+trace:
+node = node - 6
+if [node + 3] == 0 goto older
+if [node] < 2 goto older
+a = [node + 1]
+b = [node + 2]
+[a + 3] = 1
+[b + 3] = 1
+older:
+if node > 2600000 goto trace
+
+# In increasing order each live record moves to its live rank, never up.
+# Slot +3 of each OLD record holds its forwarding address. Do not copy or
+# overwrite that slot at the destination until all roots have been moved.
+p = 2600000
+move:
+if [node + 3] == 0 goto skip_move
+tag = [node]
+a = [node + 1]
+b = [node + 2]
+if tag < 2 goto moved
+a = [a + 3]
+b = [b + 3]
+if a < 2600000 goto reject
+if b < 2600000 goto reject
+if a >= p goto reject
+if b >= p goto reject
+moved:
+[node + 3] = p
+[p] = tag
+[p + 1] = a
+[p + 2] = b
+[p + 5] = [node + 5]
+p = p + 6
+skip_move:
+node = node + 6
+if node < heap goto move
+heap = p
+[9902] = heap + 3600000
+p = 10000
+relocate:
+node = [p]
+q = [node + 3]
+if q < 2600000 goto reject
+if q >= heap goto reject
+[p] = q
+p = p + 1
+if p < arg goto relocate
+
+# Rebuild all indices using the same bucket function as allocation. A
+# node's bucket is in a strictly older child, initialized on its own turn.
+# Internal op 9 cannot enter from the input (read rejects every op > 8).
+[9900] = 0
+[9901] = 0
+slots = 0
+op = 9
+node = 2600000
+reindex:
+tag = [node]
+a = [node + 1]
+b = [node + 2]
+goto bucket
+next_index:
+node = node + 6
+if node < heap goto reindex
+goto cold
 
 universe:
 if arg > 31 goto reject
@@ -231,6 +327,7 @@ bucket:
 p = 9900 + tag
 if tag == 0 goto lookup
 if tag != 1 goto composite
+if op == 9 goto link_node
 # A variable node is just (1,index,0), not its context-dependent type.
 # A cached pointer starts search at that exact node. On a cold or sparse
 # index, search the complete list, including nodes older than the slot.
@@ -253,6 +350,7 @@ goto lookup
 fallback:
 p = p + 4
 lookup:
+if op == 9 goto link_node
 node = [p]
 search:
 if node == 0 goto allocate
@@ -272,6 +370,7 @@ heap = heap + 6
 [node] = tag
 [node + 1] = a
 [node + 2] = b
+link_node:
 [node + 3] = [p]
 [node + 4] = 0
 [p] = node
@@ -288,6 +387,7 @@ q = node + 14010000
 [q + 3] = 0
 [q + 4] = 0
 free_start:
+if op == 9 goto next_index
 q = 0
 if tag == 0 goto free_index
 q = a
