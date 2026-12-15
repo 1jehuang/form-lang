@@ -1,0 +1,139 @@
+import Equality
+
+# Observable semantics of Core.lean. S is the state type. The cost type C,
+# zero and add are parameters: e.g. resource vectors with pointwise addition.
+# No algebraic laws, fixed initial state or state-independent costs are assumed.
+# A Step returns its two results to a continuation. Interfaces supply a Step
+# per operation, built from separate next-state and charge functions by step.
+# Only post and cost are compared by simulation. We do not identify every
+# inhabitant of Step with a pair, or C with any particular numeric model.
+def Step : Type -> Type -> Type1 :=
+  fun (S : Type) (C : Type) => S -> forall (X : Type), (S -> C -> X) -> X
+def step : forall (S : Type) (C : Type), (S -> S) -> (S -> C) -> Step S C :=
+  fun (S : Type) (C : Type) (next : S -> S) (charge : S -> C)
+    (s : S) (X : Type) (k : S -> C -> X) => k (next s) (charge s)
+def post : forall (S : Type) (C : Type), Step S C -> S -> S :=
+  fun (S : Type) (C : Type) (f : Step S C) (s : S) => f s S (fun (p : S) (c : C) => p)
+def cost : forall (S : Type) (C : Type), Step S C -> S -> C :=
+  fun (S : Type) (C : Type) (f : Step S C) (s : S) => f s C (fun (p : S) (c : C) => c)
+theorem post_step : forall (S : Type) (C : Type) (next : S -> S) (charge : S -> C) (s : S),
+    Eq S (post S C (step S C next charge) s) (next s)
+  by term fun (S : Type) (C : Type) (next : S -> S) (charge : S -> C) (s : S) => refl S (next s)
+theorem cost_step : forall (S : Type) (C : Type) (next : S -> S) (charge : S -> C) (s : S),
+    Eq C (cost S C (step S C next charge) s) (charge s)
+  by term fun (S : Type) (C : Type) (next : S -> S) (charge : S -> C) (s : S) => refl C (charge s)
+
+def skipC : forall (S : Type) (C : Type), C -> Step S C :=
+  fun (S : Type) (C : Type) (zero : C) => step S C (fun (s : S) => s) (fun (s : S) => zero)
+def seqC : forall (S : Type) (C : Type), (C -> C -> C) -> Step S C -> Step S C -> Step S C :=
+  fun (S : Type) (C : Type) (add : C -> C -> C) (p : Step S C) (q : Step S C) =>
+    step S C (fun (s : S) => post S C q (post S C p s))
+      (fun (s : S) => add (cost S C p s) (cost S C q (post S C p s)))
+
+# Exact composition at every input, for arbitrary operand denotations.
+theorem cost_seq : forall (S : Type) (C : Type) (add : C -> C -> C)
+    (p : Step S C) (q : Step S C) (s : S),
+    Eq C (cost S C (seqC S C add p q) s) (add (cost S C p s) (cost S C q (post S C p s)))
+  by term fun (S : Type) (C : Type) (add : C -> C -> C)
+    (p : Step S C) (q : Step S C) (s : S) =>
+    refl C (add (cost S C p s) (cost S C q (post S C p s)))
+theorem post_seq : forall (S : Type) (C : Type) (add : C -> C -> C)
+    (p : Step S C) (q : Step S C) (s : S),
+    Eq S (post S C (seqC S C add p q) s) (post S C q (post S C p s))
+  by term fun (S : Type) (C : Type) (add : C -> C -> C)
+    (p : Step S C) (q : Step S C) (s : S) => refl S (post S C q (post S C p s))
+theorem cost_skip : forall (S : Type) (C : Type) (zero : C) (s : S),
+    Eq C (cost S C (skipC S C zero) s) zero
+  by term fun (S : Type) (C : Type) (zero : C) (s : S) => refl C zero
+theorem post_skip : forall (S : Type) (C : Type) (zero : C) (s : S),
+    Eq S (post S C (skipC S C zero) s) s
+  by term fun (S : Type) (C : Type) (zero : C) (s : S) => refl S s
+
+# Encoded booleans and counts are folds. IsBool and IsCount express exactly
+# the elimination principles used below, not parametricity axioms about all
+# inhabitants of these function types. Each constructor has a membership proof.
+def Bool : Type1 := forall (X : Type), X -> X -> X
+def trueB : Bool := fun (X : Type) (x : X) (y : X) => x
+def falseB : Bool := fun (X : Type) (x : X) (y : X) => y
+def IsBool : Bool -> Prop :=
+  fun (b : Bool) => forall (P : Bool -> Prop), P trueB -> P falseB -> P b
+theorem is_true : IsBool trueB
+  by term fun (P : Bool -> Prop) (t : P trueB) (f : P falseB) => t
+theorem is_false : IsBool falseB
+  by term fun (P : Bool -> Prop) (t : P trueB) (f : P falseB) => f
+def iteC : forall (S : Type) (C : Type), (S -> Bool) -> Step S C -> Step S C -> Step S C :=
+  fun (S : Type) (C : Type) (test : S -> Bool) (p : Step S C) (q : Step S C)
+    (s : S) (X : Type) (k : S -> C -> X) => test s X (p s X k) (q s X k)
+
+def Count : Type2 := forall (X : Type1), (X -> X) -> X -> X
+def zeroN : Count := fun (X : Type1) (f : X -> X) (z : X) => z
+def succN : Count -> Count :=
+  fun (n : Count) (X : Type1) (f : X -> X) (z : X) => f (n X f z)
+def IsCount : Count -> Prop := fun (n : Count) =>
+  forall (P : Count -> Prop), P zeroN -> (forall (m : Count), P m -> P (succN m)) -> P n
+theorem is_zero : IsCount zeroN
+  by term fun (P : Count -> Prop) (z : P zeroN) (s : forall (m : Count), P m -> P (succN m)) => z
+theorem is_succ : forall (n : Count), IsCount n -> IsCount (succN n)
+  by term fun (n : Count) (h : IsCount n) (P : Count -> Prop) (z : P zeroN)
+    (s : forall (m : Count), P m -> P (succN m)) => s n (h P z s)
+def iterC : forall (S : Type) (C : Type), C -> (C -> C -> C) -> Count -> Step S C -> Step S C :=
+  fun (S : Type) (C : Type) (zero : C) (add : C -> C -> C) (n : Count) (p : Step S C) =>
+    n (Step S C) (seqC S C add p) (skipC S C zero)
+theorem cost_rep_succ : forall (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (n : Count) (p : Step S C) (s : S),
+    Eq C (cost S C (iterC S C zero add (succN n) p) s)
+      (add (cost S C p s) (cost S C (iterC S C zero add n p) (post S C p s)))
+  by term fun (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (n : Count) (p : Step S C) (s : S) => cost_seq S C add p (iterC S C zero add n p) s
+
+# A program is encoded by its fold, with one case for each constructor of
+# Prog in Core.lean. O indexes operations and S is the state read by tests.
+def Prog : Type -> Type -> Type2 := fun (O : Type) (S : Type) =>
+  forall (X : Type1), (O -> X) -> X -> (X -> X -> X) ->
+    ((S -> Bool) -> X -> X -> X) -> (Count -> X -> X) -> X
+def op : forall (O : Type) (S : Type), O -> Prog O S :=
+  fun (O : Type) (S : Type) (o : O) (X : Type1) (run : O -> X) (nil : X)
+    (thenDo : X -> X -> X) (branch : (S -> Bool) -> X -> X -> X) (loop : Count -> X -> X) =>
+    run o
+def skip : forall (O : Type) (S : Type), Prog O S :=
+  fun (O : Type) (S : Type) (X : Type1) (run : O -> X) (nil : X)
+    (thenDo : X -> X -> X) (branch : (S -> Bool) -> X -> X -> X) (loop : Count -> X -> X) =>
+    nil
+def seq : forall (O : Type) (S : Type), Prog O S -> Prog O S -> Prog O S :=
+  fun (O : Type) (S : Type) (p : Prog O S) (q : Prog O S) (X : Type1) (run : O -> X) (nil : X)
+    (thenDo : X -> X -> X) (branch : (S -> Bool) -> X -> X -> X) (loop : Count -> X -> X) =>
+    thenDo (p X run nil thenDo branch loop) (q X run nil thenDo branch loop)
+def ite : forall (O : Type) (S : Type), (S -> Bool) -> Prog O S -> Prog O S -> Prog O S :=
+  fun (O : Type) (S : Type) (test : S -> Bool) (p : Prog O S) (q : Prog O S)
+    (X : Type1) (run : O -> X) (nil : X) (thenDo : X -> X -> X)
+    (branch : (S -> Bool) -> X -> X -> X) (loop : Count -> X -> X) =>
+    branch test (p X run nil thenDo branch loop) (q X run nil thenDo branch loop)
+def rep : forall (O : Type) (S : Type), Count -> Prog O S -> Prog O S :=
+  fun (O : Type) (S : Type) (n : Count) (p : Prog O S) (X : Type1) (run : O -> X) (nil : X)
+    (thenDo : X -> X -> X) (branch : (S -> Bool) -> X -> X -> X) (loop : Count -> X -> X) =>
+    loop n (p X run nil thenDo branch loop)
+
+def exec : forall (O : Type) (S : Type) (C : Type),
+    C -> (C -> C -> C) -> (O -> Step S C) -> Prog O S -> Step S C :=
+  fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (p : Prog O S) =>
+    p (Step S C) ops (skipC S C zero) (seqC S C add) (iteC S C) (iterC S C zero add)
+
+# Equality at every input and continuation, not a function extensionality rule.
+def StepEq : forall (S : Type) (C : Type), Step S C -> Step S C -> Prop :=
+  fun (S : Type) (C : Type) (p : Step S C) (q : Step S C) =>
+    forall (s : S) (X : Type) (k : S -> C -> X), Eq X (p s X k) (q s X k)
+theorem exec_seq : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (p : Prog O S) (q : Prog O S),
+    StepEq S C (exec O S C zero add ops (seq O S p q))
+      (seqC S C add (exec O S C zero add ops p) (exec O S C zero add ops q))
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (p : Prog O S) (q : Prog O S) (s : S) (X : Type) (k : S -> C -> X) =>
+    refl X (exec O S C zero add ops (seq O S p q) s X k)
+theorem exec_rep : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (n : Count) (p : Prog O S),
+    StepEq S C (exec O S C zero add ops (rep O S n p))
+      (iterC S C zero add n (exec O S C zero add ops p))
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (n : Count) (p : Prog O S) (s : S) (X : Type) (k : S -> C -> X) =>
+    refl X (exec O S C zero add ops (rep O S n p) s X k)
