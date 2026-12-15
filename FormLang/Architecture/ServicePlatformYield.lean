@@ -34,6 +34,7 @@ structure Selected (ram : Bytes) (x : XSt) (scratch : St) (gf : Nat → Nat)
     (retire : BootInterrupt.Hook) (p : ServiceRun.Pair staged B lsr)
     (o : Output) (e : Event) (w : XSt) : Prop where
   delivered : Delivered ram x scratch gf retire p o e
+  text : ServicePlatformYieldText.Text e.ram
   live : Dispatched o e w
   result : advance o gf = some w
   quota : ∀ a, ServiceLoaderTrace.QuotaKey a → a%8 = 0 → word (byte w) a = x.m.mem a
@@ -50,8 +51,8 @@ theorem select (h : ServicePlatform.Handoff initial ram)
   have s := ServicePlatformYieldState.state h (start.connected h).1.returned.frame ret same d
   obtain ⟨w,r⟩ := ServicePlatformYieldDispatch.dispatch s
   obtain ⟨words,paid⟩ := ServicePlatformYieldPaid.paid d r.outside
-  refine ⟨w,d,r,?_,words,paid,ServicePlatformYieldAgreement.agree d r⟩
-  simp only [advance,d.run,Option.bind_eq_bind,Option.bind_some,r.executed]
+  refine ⟨w,d,s.live.text,r,?_,words,paid,ServicePlatformYieldAgreement.agree d r⟩
+  simp only [advance,d.run,Option.bind_eq_bind,Option.bind_some,ServicePlatformYieldDispatch.run,r.executed]
 
 theorem first (h : ServicePlatform.Handoff initial ram)
     (start : Started ram mode scratch gf retire p x k) (ts : List Tenant) (t : Tenant)
