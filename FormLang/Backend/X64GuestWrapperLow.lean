@@ -435,6 +435,16 @@ structure StagedReturn (t : Tenant) (q : Request) (x z : XSt) (n : Nat) : Prop w
   answer : response z = (engine q.input q.code).elim .invalid Response.result
   bound : n ≤ 95 * q.code.length + 75
 
+/-- Every path to this RET has the same price. The generated wrapper adds
+seven prologue and eight epilogue instructions to the metered body. -/
+theorem staged_price {t q x z n} (e : Low.Staged t q x) (stack : StackHit t x.m)
+    (rsp : x.r RSP = top) (path : XSteps program 0 x exitPC z n) :
+    n = 22 + meter q.input.toNat q.code := by
+  have p := push stack rsp
+  obtain ⟨y,m,body,_,_,_,_,eq⟩ := Low.staged_meter (p.staged e) p.zero
+  have := (ret_det terminal path (wrap body)).2
+  omega
+
 /-- Includes the six pushes, generated body, result moves and six pops. The
 terminal RET and the caller's INT are separate control transfers. -/
 theorem staged_execute {t q x} (e : Low.Staged t q x) (stack : StackHit t x.m)

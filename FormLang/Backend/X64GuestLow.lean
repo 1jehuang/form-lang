@@ -1,4 +1,5 @@
 import FormLang.Backend.X64PairedService
+import FormLang.Backend.X64GuestMeter
 
 /-! Sequential guest body, from its first instruction to (but not including) RET.
 RSI is a low word cursor. The shifted direct map is only a proof device: the
@@ -478,11 +479,11 @@ private theorem staged_reg {x t q} (e : Staged t q x) (r : Nat) :
 
 /-- No assumed run: the bounded, register-supplied payload reaches the return
 sequence using the same guest program as the paired ABI. -/
-theorem staged_execute {t q x} (e : Staged t q x) (zero : x.r GP = 0) :
+theorem staged_meter {t q x} (e : Staged t q x) (zero : x.r GP = 0) :
     ∃ y n, XSteps guestProgram 0 x stop y n ∧ fixed y = fixed x ∧
       y.r RSP = x.r RSP ∧ reply y = (engine q.input q.code).elim .invalid Response.result ∧
       ((y.r 8 = 0 ∧ y.r 9 = 0) ∨ (y.r 8 = 1 ∧ y.r 9 < 256)) ∧
-      n ≤ 95*q.code.length + 60 := by
+      n = 7 + meter q.input.toNat q.code := by
   let mem := compareMem t q
   let E : Env := ⟨0, x.r RSP, frame sp, mem⟩
   let s : MSt := ⟨fun i => (rise mem x).r ((homeO i).getD 0), fun a => mem (0+8*a-X86.KBASE)⟩
@@ -501,16 +502,26 @@ theorem staged_execute {t q x} (e : Staged t q x) (zero : x.r GP = 0) :
   have dat : Data t 0 q.code.length mem x := by
     refine ⟨e.hit, by decide, fun j hj => ?_⟩
     simp only [mem, Nat.mul_zero, Nat.add_zero, e.payload j hj, compare_word]
-  obtain ⟨v,c,n,z,run,contract,_,_,_,_,_,answer,_,bound⟩ :=
+  obtain ⟨v,c,n,z,run,contract,_,_,_,_,_,answer,_,_⟩ :=
     guest_loaded (E := E) load (fun j hj => staged_span t j (Nat.lt_of_lt_of_le hj e.small) (x.r RSP) mem) rel
   obtain ⟨y,path,low,keep⟩ := follow load rfl .refl run dat rel
   have ok : y.r 8 = v.regs 4 := low.reg 4 8 rfl
   have value : y.r 9 = v.regs 5 := low.reg 5 9 rfl
-  refine ⟨y,n,by simpa [stop,start] using path,keep,low.rsp,?_,?_,bound⟩
+  refine ⟨y,n,by simpa [stop,start] using path,keep,low.rsp,?_,?_,meter_srun load run⟩
   · unfold reply; rw [ok, value]; exact answer
   · rw [ok,value,contract.output.status,contract.output.result,load.arg]
     cases eq : KGuest.interpret _ _ _ _ _ with
     | none => exact .inl ⟨rfl,rfl⟩
     | some v => exact .inr ⟨rfl,byte_result q.input.toNat_lt eq⟩
+
+/-- Retain the original length-only interface for callers not inspecting the program. -/
+theorem staged_execute {t q x} (e : Staged t q x) (zero : x.r GP = 0) :
+    ∃ y n, XSteps guestProgram 0 x stop y n ∧ fixed y = fixed x ∧
+      y.r RSP = x.r RSP ∧ reply y = (engine q.input q.code).elim .invalid Response.result ∧
+      ((y.r 8 = 0 ∧ y.r 9 = 0) ∨ (y.r 8 = 1 ∧ y.r 9 < 256)) ∧
+      n ≤ 95*q.code.length + 60 := by
+  obtain ⟨y,n,path,ctx,rsp,answer,canon,eq⟩ := staged_meter e zero
+  have := meter_bound q.input.toNat q.code
+  exact ⟨y,n,path,ctx,rsp,answer,canon,by omega⟩
 
 end FormLang.Backend.X64.Guest.Low

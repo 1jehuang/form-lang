@@ -100,6 +100,13 @@ structure Run (b : ByteArray) (q : Request) (x z : XSt) (n : Nat) : Prop where
     ((leave z).r 0 = 1 ∧ (leave z).r 2 < 256)
   bound : n + 3 ≤ 95*q.code.length + 78
 
+/-- Exact decoded cost through INT, including CALL and RET. The marginal
+price follows the actual accumulator and stops at the first bad byte. -/
+theorem Run.price (run : Run b q x z n) (e : Entry b q x) :
+    n + 3 = 25 + Guest.meter q.input.toNat q.code := by
+  have eq := Guest.Low.Wrapper.staged_price (staged e run.warm) run.warm.stack run.warm.rsp run.path
+  omega
+
 /-- CALL, decoded Invoke, translated RET and INT. Count all three transfers,
 not the non-retired read fill or the following UD2. -/
 theorem execute (ok : ServicePilotCode.check b) (e : Entry b q x) :
