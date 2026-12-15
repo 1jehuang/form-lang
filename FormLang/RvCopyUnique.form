@@ -1,0 +1,67 @@
+import RvCopyDet
+
+# Three possible prefixes. Shift the retire count by the length m still
+# to run. Consuming a step moves to the next case and removes one succN
+# from m, preserving the total k without any arithmetic on opaque folds.
+def RvCopyCases : Type2 := Count -> RvRegs -> Count -> Prop
+def RvCopyShift : RvRegs -> Count -> RvCopyCases :=
+  fun (r : RvRegs) (m : Count) (p : Count) (s : RvRegs) (k : Count) => forall (P : RvCopyCases),
+    P zeroN r m -> P rvI (rvCopyMid r) (succN m) -> P rv2 (rvCopyOut r) (succN (succN m)) -> P p s k
+theorem rv_copy_transport : forall (p : Count) (s : RvRegs) (q : Count) (t : RvRegs),
+    RvCopyDet p s q t -> forall (P : Count -> RvRegs -> Prop), P p s -> P q t
+  by term fun (p : Count) (s : RvRegs) (q : Count) (t : RvRegs) (h : RvCopyDet p s q t)
+    (P : Count -> RvRegs -> Prop) (a : P p s) => h (P q t) (fun (pc : EqN p q) (regs : RvEq2 RvRegs s t) =>
+      regs (P q) (pc (fun (i : Count) => P i s) a))
+theorem rv_copy_advance : forall (r : RvRegs) (m : Count) (p : Count) (s : RvRegs) (q : Count) (t : RvRegs) (k : Count),
+    rvCopyEdge rvCopyBytes p s q t -> RvCopyShift r (succN m) p s k -> RvCopyShift r m q t k
+  by term fun (r : RvRegs) (m : Count) (p : Count) (s : RvRegs) (q : Count) (t : RvRegs) (k : Count)
+    (e : rvCopyEdge rvCopyBytes p s q t) (h : RvCopyShift r (succN m) p s k)
+    (P : RvCopyCases) (z : P zeroN r m) (a : P rvI (rvCopyMid r) (succN m))
+    (b : P rv2 (rvCopyOut r) (succN (succN m))) =>
+    h (fun (i : Count) (x : RvRegs) (n : Count) => rvCopyEdge rvCopyBytes i x q t -> P q t n)
+      (fun (u : rvCopyEdge rvCopyBytes zeroN r q t) =>
+        rv_copy_transport rvI (rvCopyMid r) q t (rv_copy_li_det r q t u)
+          (fun (i : Count) (x : RvRegs) => P i x (succN m)) a)
+      (fun (u : rvCopyEdge rvCopyBytes rvI (rvCopyMid r) q t) =>
+        rv_copy_transport rv2 (rvCopyOut r) q t (rv_copy_add_det r q t u)
+          (fun (i : Count) (x : RvRegs) => P i x (succN (succN m))) b)
+      (fun (u : rvCopyEdge rvCopyBytes rv2 (rvCopyOut r) q t) =>
+        rv_payload_stop (rvCopyOut r) q t u (P q t (succN (succN (succN m))))) e
+
+# Induct on the actual edge path. This also classifies nonmaximal runs.
+def RvCopyTrack : RvRegs -> RvPath RvRegs :=
+  fun (r : RvRegs) (p : Count) (s : RvRegs) (q : Count) (t : RvRegs) (m : Count) =>
+    forall (k : Count), RvCopyShift r m p s k -> RvCopyShift r zeroN q t k
+theorem rv_copy_prefix : forall (r : RvRegs) (p : Count) (t : RvRegs) (n : Count),
+    rvRuns RvRegs (rvCopyEdge rvCopyBytes) zeroN r p t n -> RvCopyShift r zeroN p t n
+  by term fun (r : RvRegs) (p : Count) (t : RvRegs) (n : Count)
+    (run : rvRuns RvRegs (rvCopyEdge rvCopyBytes) zeroN r p t n) =>
+    run (RvCopyTrack r)
+      (fun (i : Count) (x : RvRegs) (k : Count) (h : RvCopyShift r zeroN i x k) => h)
+      (fun (i : Count) (x : RvRegs) (j : Count) (y : RvRegs) (l : Count) (v : RvRegs) (m : Count)
+        (e : rvCopyEdge rvCopyBytes i x j y) (ih : RvCopyTrack r j y l v m) (k : Count)
+        (h : RvCopyShift r (succN m) i x k) => ih k (rv_copy_advance r m i x j y k e h))
+      n (fun (P : RvCopyCases) (z : P zeroN r n) (a : P rvI (rvCopyMid r) (succN n))
+        (b : P rv2 (rvCopyOut r) (succN (succN n))) => z)
+
+# The first two prefixes each have a concrete step on the same bytes,
+# so no maximal run can end early. ECALL is not a retirement.
+def RvCopyTerminal : HBytes -> Count -> RvRegs -> Prop := fun (bs : HBytes) (p : Count) (t : RvRegs) =>
+  forall (q : Count) (u : RvRegs), rvCopyEdge bs p t q u -> VoidP
+def RvCopyResult : RvRegs -> RvCopyCases := fun (r : RvRegs) (p : Count) (t : RvRegs) (n : Count) =>
+  Both (EqN p rv2) (Both (RvEq2 RvRegs t (rvCopyOut r)) (EqN n rv2))
+def RvCopyUnique : HBytes -> Prop := fun (bs : HBytes) => forall (r : RvRegs) (p : Count) (t : RvRegs) (n : Count),
+  rvRuns RvRegs (rvCopyEdge bs) zeroN r p t n -> RvCopyTerminal bs p t -> RvCopyResult r p t n
+theorem rv_copy_unique : RvCopyUnique rvCopyBytes
+  by term fun (r : RvRegs) (p : Count) (t : RvRegs) (n : Count)
+    (run : rvRuns RvRegs (rvCopyEdge rvCopyBytes) zeroN r p t n) =>
+    rv_copy_prefix r p t n run (fun (i : Count) (x : RvRegs) (k : Count) =>
+      RvCopyTerminal rvCopyBytes i x -> RvCopyResult r i x k)
+      (fun (stop : RvCopyTerminal rvCopyBytes zeroN r) => stop rvI (rvCopyMid r)
+        (rv_copy_zero_step (rvPayload rvCopyBytes) r rv_copy_li_read) (RvCopyResult r zeroN r zeroN))
+      (fun (stop : RvCopyTerminal rvCopyBytes rvI (rvCopyMid r)) => stop rv2 (rvCopyOut r)
+        (rv_copy_add_step (rvPayload rvCopyBytes) r rv_copy_add_read) (RvCopyResult r rvI (rvCopyMid r) rvI))
+      (fun (stop : RvCopyTerminal rvCopyBytes rv2 (rvCopyOut r)) =>
+        both_intro (EqN rv2 rv2) (Both (RvEq2 RvRegs (rvCopyOut r) (rvCopyOut r)) (EqN rv2 rv2)) (nat_refl rv2)
+          (both_intro (RvEq2 RvRegs (rvCopyOut r) (rvCopyOut r)) (EqN rv2 rv2)
+            (rv_refl2 RvRegs (rvCopyOut r)) (nat_refl rv2)))
