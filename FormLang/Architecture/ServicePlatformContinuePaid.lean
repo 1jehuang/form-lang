@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServicePlatformExitFrame
+import FormLang.Architecture.ServicePlatformSelected
 
 namespace FormLang.Architecture.ServicePlatformContinuePaid
 open Backend.X64 Backend.X64ShippedAccept BootByteWalk
@@ -42,41 +42,55 @@ private theorem away (m : Bytes) (a : Nat)
 
 variable {ram x v u s m gf a t n y z B lsr} {p : ServiceRun.Pair staged B lsr}
 
-theorem kept (d : Delivered ram x v u s m gf a) (o : Done p x v s a t n y z) :
+theorem kept_at (_d : Delivered ram x v u s m gf a) (o : ServicePlatformSelected.Selected v a z) :
     let b := byte (output z)
     (∀ j, Sys.KBootPages.privateByte .a j → post b j = 0) ∧
     (∀ j, Sys.KBootPages.privateByte .b j → post b j = ServicePlatformShim.memory v j) ∧
     (∀ j, ¬ServicePlatform.reserved j → post b j = a.ram j) := by
   intro b
-  refine ⟨fun j hj => (away b j ?_).trans (o.retired.clean j hj),
-    fun j hj => (away b j ?_).trans (o.retired.peer j hj), ?_⟩
+  refine ⟨fun j hj => (away b j ?_).trans (o.clean j hj),
+    fun j hj => (away b j ?_).trans (o.peer j hj), ?_⟩
   · simp [Sys.KBootPages.privateByte, Sys.KBootPages.root] at hj
     omega
   · simp [Sys.KBootPages.privateByte, Sys.KBootPages.root] at hj
     omega
   · intro j hj
     unfold ServicePlatform.reserved at hj
-    exact (away b j (by omega)).trans (ServicePlatformExitFrame.off d o j (by omega) (by omega) (by omega))
+    exact (away b j (by omega)).trans (o.off j (by omega) (by omega) (by omega) (by omega) (by omega))
 
 /-- Transport only B's admission. Finish belongs to the separate ledger. -/
-theorem held (d : Delivered ram x v u s m gf a) (o : Done p x v s a t n y z) :
+theorem held_at (d : Delivered ram x v u s m gf a) (o : ServicePlatformSelected.Selected v a z) :
     let b := byte (output z)
     Sys.KBootQuota.Held (ServicePlatformIntQuota.view (post b)) true 1 false := by
   intro b
-  have same (k : Nat) (key : ServiceLoaderTrace.QuotaKey k) : word (post b) k = word a.ram k := by
+  have same (k : Nat)
+      (key : k = 0x101008 ∨ (0x600238 ≤ k ∧ k < 0x600270)) : word (post b) k = word a.ram k := by
     apply ServicePlatformYieldState.agree
     intro j lo hi
-    unfold ServiceLoaderTrace.QuotaKey at key
-    exact (away b j (by omega)).trans (ServicePlatformExitFrame.off d o j (by omega) (by omega) (by omega))
-  refine (d.safe.held true).move ⟨same (8*Sys.KBootQuota.saved true) (by unfold ServiceLoaderTrace.QuotaKey; decide), ?_⟩
+    exact (away b j (by omega)).trans (o.off j (by omega) (by omega) (by omega) (by omega) (by omega))
+  refine (d.safe.held true).move ⟨same (8*Sys.KBootQuota.saved true) (.inl rfl), ?_⟩
   intro k hk
   apply same
-  right; right; right
+  right
   rw [show Sys.KBootQuota.addr true = 0xc0047 from rfl]
   omega
 
+theorem kept (d : Delivered ram x v u s m gf a) (o : Done p x v s a t n y z) :
+    let b := byte (output z)
+    (∀ j, Sys.KBootPages.privateByte .a j → post b j = 0) ∧
+    (∀ j, Sys.KBootPages.privateByte .b j → post b j = ServicePlatformShim.memory v j) ∧
+    (∀ j, ¬ServicePlatform.reserved j → post b j = a.ram j) :=
+  kept_at d (ServicePlatformSelected.project d o)
+
+theorem held (d : Delivered ram x v u s m gf a) (o : Done p x v s a t n y z) :
+    let b := byte (output z)
+    Sys.KBootQuota.Held (ServicePlatformIntQuota.view (post b)) true 1 false :=
+  held_at d (ServicePlatformSelected.project d o)
+
 #print axioms frame
 #print axioms counterexample
+#print axioms kept_at
+#print axioms held_at
 #print axioms kept
 #print axioms held
 end FormLang.Architecture.ServicePlatformContinuePaid
