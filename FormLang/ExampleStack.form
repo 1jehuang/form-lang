@@ -182,3 +182,47 @@ theorem optimal_generated_family : forall (O : Type) (S : Type) (C : Type) (le :
         both_intro (Meets S C spec (run (decode i)))
           (LowerBound A S C le (fun (a : A) => run (decode a)) spec (cost S C (run (decode i))))
           m (fun (a : A) => b (decode a) (gen a)))
+
+# Change interpreters back from the restricted macro layer to the original
+# machine. Exact simulation is needed for both subject and arbitrary rival.
+theorem generated_restore : forall (L : Type) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (low : Run (Prog L S) S C) (run : Run (Prog L S) S C),
+    (forall (q : Prog L S), FoldRel L S q -> Sim S S C (idAbs S) (low q) (run q)) ->
+    forall (spec : Spec S) (p : Prog L S), FoldRel L S p -> GeneratedOptimal L S C le low spec p ->
+    GeneratedOptimal L S C le run spec p
+  by term fun (L : Type) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (low : Run (Prog L S) S C) (run : Run (Prog L S) S C)
+    (sim : forall (q : Prog L S), FoldRel L S q -> Sim S S C (idAbs S) (low q) (run q))
+    (spec : Spec S) (p : Prog L S) (hp : FoldRel L S p) (h : GeneratedOptimal L S C le low spec p) =>
+    h (GeneratedOptimal L S C le run spec p) (fun (m : Meets S C spec (low p))
+      (b : GeneratedBound L S C le low spec (cost S C (low p))) =>
+      both_intro (Meets S C spec (run p)) (GeneratedBound L S C le run spec (cost S C (run p)))
+        (fun (s : S) => sim p hp s (fun (t : S) (c : C) => spec s t) (m s))
+        (fun (q : Prog L S) (hq : FoldRel L S q) (mq : Meets S C spec (run q)) (s : S) =>
+          sim p hp s (fun (t : S) (c : C) => le c (cost S C (run q) s))
+            (sim q hq s (fun (t : S) (c : C) => le (cost S C (low p) s) c)
+              (b q hq (meets_transfer S S C (idAbs S) (low q) (run q) spec
+                (sim_post S S C (idAbs S) (low q) (run q) (sim q hq)) mq) s))))
+
+theorem bulk_optimal_on_machine : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (inj : L -> O) (ops : L -> Step S C) (code : O -> Prog L S), ReflLE C le ->
+    BaseCode O L S inj code -> (forall (o : O), FoldRel L S (code o)) ->
+    forall (spec : Spec S) (p : Prog O S), FoldRel O S p ->
+    GeneratedOptimal O S C le (exec O S C zero add (macroOps O L S C zero add ops code)) spec p ->
+    GeneratedOptimal L S C le (exec L S C zero add ops) spec
+      (compile O S L S (idAbs S) (machineCode O L S code) p)
+  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (inj : L -> O) (ops : L -> Step S C) (code : O -> Prog L S) (r : ReflLE C le)
+    (base : BaseCode O L S inj code) (gen : forall (o : O), FoldRel L S (code o))
+    (spec : Spec S) (p : Prog O S) (hp : FoldRel O S p)
+    (h : GeneratedOptimal O S C le (exec O S C zero add (macroOps O L S C zero add ops code)) spec p) =>
+    generated_restore L S C le (exec L S C zero add (restrictOps O L S C inj (macroOps O L S C zero add ops code)))
+      (exec L S C zero add ops)
+      (restore_program L S C zero add (restrictOps O L S C inj (macroOps O L S C zero add ops code)) ops
+        (restore_ops O L S C zero add inj ops code base))
+      spec (compile O S L S (idAbs S) (machineCode O L S code) p)
+      (compile_fold_rel O S L S (idAbs S) (machineCode O L S code)
+        (fun (o : O) => compile_fold_rel L S L S (idAbs S) (op L S)
+          (fun (l : L) => fold_rel L S (op L S l) (built_op L S l)) (code o) (gen o)) p hp)
+      (generated_on_machine O L S C zero add le inj (macroOps O L S C zero add ops code) (machineCode O L S code)
+        (bulk_stack O L S C zero add le inj ops code r base gen) spec p hp h)
