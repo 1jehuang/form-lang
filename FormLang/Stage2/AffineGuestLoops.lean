@@ -9,7 +9,8 @@ outside the banks, and a destination can alias either (or both) operands. -/
 namespace FormLang.Stage2.AffineGuest
 open Isa SelfHost SelfHost.Stage1 AffineCheck
 
-private theorem join {p q s t u} (a : Exec p s t) (b : Exec q t u) : Exec (before p q) s u := by
+/-- Sequence two proofs without changing the source's nesting of `S` nodes. -/
+theorem Exec.join {p q s t u} (a : Exec p s t) (b : Exec q t u) : Exec (before p q) s u := by
   induction a with
   | seq left _ _ ih => exact .seq left (ih b)
   | basic h => exact .seq (.basic h) b
@@ -176,12 +177,12 @@ private theorem op_step {f k v y op ops s} (h : OpInv f k v y (op :: ops) s) :
     obtain ⟨_, rd, inv, tag, dst, value, _⟩ := op_read h
       (show encode (Op.li d w).instr = [0,d.val,w.toNat,0] from rfl)
     obtain ⟨_, wr, out⟩ := write_li d w inv tag dst value
-    exact ⟨_, join rd wr, out⟩
+    exact ⟨_, rd.join wr, out⟩
   | add d a b =>
     obtain ⟨_, rd, inv, tag, dst, left, right⟩ := op_read h
       (show encode (Op.add d a b).instr = [1,d.val,a.val,b.val] from rfl)
     obtain ⟨_, wr, out⟩ := write_add d a b inv tag dst left right
-    exact ⟨_, join rd wr, out⟩
+    exact ⟨_, rd.join wr, out⟩
 
 private theorem op_loop {f k v y ops s} (h : OpInv f k v y ops s) :
     ∃ t, Exec (.whilenz 8 opBody) s t ∧ OpInv f k v (run ops y) [] t := by
@@ -262,7 +263,7 @@ theorem run_point {f k v s} (bounds : Frame.Bounded f) (hk : k < 28)
   obtain ⟨_, start, terms⟩ := start_sum rest
   obtain ⟨_, sum, work, value⟩ := sum_loop terms
   obtain ⟨_, cmp, done⟩ := compare_run work (rhs f.terms (point k)) value
-  exact ⟨_, join dec (.seq clearRun (join seedRun (join head
-    (.seq code (join start (.seq sum cmp)))))), done⟩
+  exact ⟨_, dec.join (.seq clearRun (seedRun.join (head.join
+    (.seq code (start.join (.seq sum cmp)))))), done⟩
 
 end FormLang.Stage2.AffineGuest
