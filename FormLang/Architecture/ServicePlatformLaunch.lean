@@ -114,21 +114,25 @@ theorem continues {b i x z m n k} (g : Guards b) (l : Lane b i x z m n k) :
   · rw [g.reserve, left.guard]; rfl
   · rw [g.dispatch, right.guard]; rfl
 
-private theorem before_ret {P : List XInstr} {a b p : Int} {x y t : XSt} {n k : Nat}
+/-- Determinism and the non-stepping RET bound any prefix, including the
+empty prefix. The pending instruction and the suffix use the same state. -/
+theorem before_ret {P : List XInstr} {a b p : Int} {x y t : XSt} {n k : Nat}
     (full : XSteps P a x b y n) (stop : fetchX P b = some .ret)
-    (other : XSteps P a x p t k) : k ≤ n := by
+    (other : XSteps P a x p t k) :
+    k ≤ n ∧ XSteps P p t b y (n-k) ∧ ∃ i, fetchX P p = some i := by
   induction full generalizing k with
   | refl =>
     cases other with
-    | refl => exact Nat.le_refl _
+    | refl => exact ⟨Nat.le_refl _,.refl,_,stop⟩
     | step f h _ => rw [stop] at f; cases f; cases h
-  | step f h _ ih =>
+  | step f h rest ih =>
     cases other with
-    | refl => exact Nat.zero_le _
+    | refl => exact ⟨Nat.zero_le _,.step f h rest,_,f⟩
     | step g z tail =>
       rw [f] at g; cases g
       rw [h] at z; cases z
-      exact Nat.succ_le_succ (ih stop tail)
+      obtain ⟨le,path,atPC⟩ := ih stop tail
+      exact ⟨Nat.succ_le_succ le,by rw [Nat.succ_sub_succ_eq_sub]; exact path,atPC⟩
 
 open Scrub.Low.Access (Startup)
 
@@ -142,7 +146,7 @@ theorem Run.reset_prefix {ram b r z k p y j} (s : Run ram b r z k)
       ∀ a w, Scrub.Low.Access.attempt y i = some (a,w) → a % 8 = 0 ∧
         ∀ d < 8, Startup (a+d) ∧ X86.xlate y.m (a+d) w = (some (a+d),y.m.tlb,0,y.m.mem) := by
   obtain ⟨_,_,_,_,_,_,_,_,t,_⟩ := s.path
-  exact ⟨before_ret t.path t.last steps,
+  exact ⟨(before_ret t.path t.last steps).1,
     ServicePlatformInitReset.prefix_safe s.warm.sp s.warm.hot s.warm.stack steps⟩
 
 /-- No choice of image padding, abstract scratch registers or call witnesses
