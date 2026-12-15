@@ -305,11 +305,42 @@ or one continuous instruction trace through reset, firmware and interrupts.
    run, while exterior bytes and replies match the device requests run alone.
    [RejoinDma.first](../FormLang/Architecture/ServicePlatformRejoinDma.lean)
    extends both comparisons through A's return and the four-byte fetch.
-   The witness keeps `0xa5` at `0x800000` through a denied write, a denied read,
-   both yields and the rejoin. Both quiet
-   and device schedules require exactly `k + 49` startup entries. The proof
+   [InvokeDma.first](../FormLang/Architecture/ServicePlatformInvokeDma.lean)
+   extends the agreement to A's pending exit interrupt. The witness keeps
+   `0xa5` at `0x800000` through a denied write, a denied read, both yields,
+   A's retirement and B's delayed four-byte instruction fetch. Quiet and
+   device schedules require exactly `k + 49` startup entries. The proof
    requires complete mediation without bypass and no later interference.
    It does not verify a physical IOMMU.
+
+   [ContinueOutcome.execute](../FormLang/Architecture/ServicePlatformContinueOutcome.lean)
+   chooses the pair and launch before the device schedule. A's shim uses
+   the first four fetched bytes, then 11 more translated instructions.
+   [InvokeTrace.cut](../FormLang/Architecture/ServicePlatformInvokeTrace.lean)
+   covers all 61 boundaries of the 60-step wrapper, with live byte windows,
+   translated loads and stack writes, and a warm register projection.
+   RET uses the saved target. The two stores publish `(1,42)` through
+   `(1,1)`, so a reader of the first word alone has no atomic pair guarantee.
+
+   [ExitOutcome.first](../FormLang/Architecture/ServicePlatformExitOutcome.lean)
+   connects INT 129 to A's row, 1,024-word wipe and B selection. It assumes
+   successful modeled gate delivery and samples the valid-row branch. The
+   row decoder consumes the original UART stream. The 11,283 reset steps
+   and RET are separate from the 22-step dispatcher and projected retirement
+   ledger calls. A's scratch range is mutable. Its fifth reset push saves
+   R14 at `0x10cf10`. The interrupt frame is not an immutable A frame.
+
+   [Continue.first](../FormLang/Architecture/ServicePlatformContinue.lean)
+   restores the saved B frame, not a boot seed. The user PC is `0x200002`
+   with CR3 `0x10d000`. Two B accessed bits outside the supervisor walk
+   footprint are allowed to change. [ContinueCall.safe](../FormLang/Architecture/ServicePlatformContinueCall.lean)
+   preserves A's wiped bytes and B's paid admission through all cuts of
+   the 11 instructions after the initial operand. No preserved A request
+   is required. At this CALL the device replies and all exterior bytes
+   agree with the device run alone. [ContinueReturn.finish](../FormLang/Architecture/ServicePlatformContinueReturn.lean)
+   proves a 62-step warm wrapper path to RET and projected publication of
+   `(1,255)`. This is not continuous execution of B's exit interrupt or
+   shutdown. The paired reference trace below has a different scope.
 
    [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
    reindexes the supervisor tables in `[0x103000,0x106000)` because the
@@ -337,7 +368,13 @@ or one continuous instruction trace through reset, firmware and interrupts.
    `k ≤ 829`: 173 reset steps and up to 164 per reserve or dispatch body.
    That bound is `23848 + 2*rowBound B` (25,684 for `B = 1`). Counting the
    44 startup instructions and five callee RETs as well gives `k+49 ≤ 878`
-   for startup and `23897 + 2*rowBound B` (**25,733** for `B = 1`) overall.
+   for startup and `23897 + 2*rowBound B` (25,733 for `B = 1`) overall.
+   [ShimOutcome.bound](../FormLang/Architecture/ServicePlatformShimOutcome.lean)
+   uses the exact 60 and 62 pre-RET lengths to tighten the same expression
+   to `23679 + 2*rowBound B` (**25,515** for `B = 1`). This counts both
+   guest RETs, but not the two exit stores per job or either reset RET.
+   The separate A-only subtotal includes A's two stores and reset RET:
+   `12303 + rowBound B` (13,221 for `B = 1`).
    This second 44 is distinct from the two 22-step yield dispatches, which
    are already counted. The bound excludes the switches, restores and user
    fetches, interrupt and handler wrappers, device batches, retirement quota
@@ -383,8 +420,9 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 13:44 UTC development check passed 1,174 SERVICE proof
-roots and audited 9,474 pilot declarations across 246 modules. The paired
+The December 15, 2026 16:11 UTC development check passed 1,479 SERVICE proof
+roots, 9,476 pilot declarations across 246 modules and 6,604 resident
+declarations across 123 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
@@ -421,7 +459,11 @@ with the expected saved frame, spills, ledger and A frame. A returned with
 all 15 saved GPRs and the delayed PC. The witness rejected wrong roots and
 job selection, invalid return fields, supervisor-only text and a corrupted
 load opcode. Changing the skipped words did not change RIP or RSP.
-The separate TCG pilot
+The staged replay also checked both translated shim calls, A's guest RET
+and stores, and the A exit route with 52 and 104 UART reads. It checked
+all 1,024 cleared words and the delayed B restore on both warm schedules
+and the unmarked B fixture with 52 reads. It observed the R14 scratch
+spill and preserved exterior sentinels. The separate TCG pilot
 matched four complete and six refused UART captures, including 385 output
 mutation controls. This check did not repeat the paired KVM run or qualify
 the platform.

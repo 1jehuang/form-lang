@@ -349,8 +349,16 @@ rebases B's original start witness on that RAM. `live` supplies `Live` for
 [ServicePlatformShimTrace.trace_at](../FormLang/Architecture/ServicePlatformShimTrace.lean),
 a generic 12-step theorem for either tenant given the resumed PC, CPL 3
 and matching CR3. It executes the LOAD and 11 more steps through CALL to
-`0x200050`. This does not establish B's device shutdown, live IRQ delivery
-or continuous physical execution.
+`0x200050`. [ContinueCall.safe](../FormLang/Architecture/ServicePlatformContinueCall.lean)
+proves that every cut of this suffix keeps the saved frames, B admission
+and A wipe. [ContinueOutcome.execute](../FormLang/Architecture/ServicePlatformContinueOutcome.lean)
+uses just B's retained request to reach that CALL on the original schedule.
+At CALL the exterior still matches the device-only transcript. The
+[projected wrapper](../FormLang/Architecture/ServicePlatformContinueReturn.lean)
+takes 62 steps to RET. Its return slot, projected stores `(1,255)` and
+response agree with the same pair, while A's private bytes stay zero.
+This does not establish B's device shutdown, live IRQ delivery or
+continuous physical execution.
 
 `ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
 yields. `ServiceAccounts.close` starts retirement from guest A's entry ledger,
