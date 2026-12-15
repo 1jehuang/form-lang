@@ -121,7 +121,8 @@ private theorem last_exists (h : why.atEnd t bs) (room : 0 < t.slots.toNat)
     refine ⟨_,rest,_,u,.wrong out bad,?_,win,rfl⟩
     simpa [received] using packet_eq (p := p) parse
 
-private theorem extend {qs vs} (win : Window w ps rs t) (tail : Window t qs vs u) :
+/-- Concatenation threads the actual retained words into the next window. -/
+theorem extend {qs vs} (win : Window w ps rs t) (tail : Window t qs vs u) :
     Window w (ps ++ qs) (rs ++ vs) u := by
   induction win with
   | nil => exact tail
