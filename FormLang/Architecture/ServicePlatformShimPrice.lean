@@ -1,22 +1,26 @@
-import FormLang.Backend.X64GuestLow
+import FormLang.Architecture.ServicePlatformShimReturn
 
 namespace FormLang.Architecture.ServicePlatformShimPrice
-open Backend.X64 Guest PairedService
+open Backend.X64 Backend.X64ShippedAccept Guest PairedService
+open Backend.X64ShippedPaired (staged_paired)
+open ServiceCertificate (job)
 
-/-- Exact retired instructions for any paired guest body, excluding RET. -/
+/-- The paired guest body excludes the wrapper and the terminal RET. -/
 theorem body {b tenant q x y n} (h : Input b tenant q) (e : Guest.Low.Entry b tenant q x)
-    (path : XSteps guestProgram 0 x Guest.Low.stop y n) :
-    n = 7 + Guest.meter q.input.toNat q.code := by
-  obtain ⟨z,steps,_⟩ := (Low.every_return h e path).compare
-  let p := project b tenant x
-  let E := {wEnv 0 p with sp := p.r RSP, m0 := p.m.mem}
-  have a := start_ok h x 0
-  have high : Rel E (source b tenant x) (Low.shifted b tenant x) := by
-    refine ⟨by simp [Low.shifted,E,wEnv],by simp [Low.shifted,E,p,RSP,GP],?_,
-      a.words,a.mem,a.fits,fun _ _ => rfl,a.supervisor⟩
-    intro r u hu
-    simp [Low.shifted,(homeO_ne hu).2.2.2.2,a.regs r u hu]
-  obtain ⟨_,_,_,_,run,_⟩ := guest_refines a.load (by simpa [Win,E,p] using a.span) high steps
-  exact meter_srun a.load run
+    (path : XSteps guestProgram 0 x Low.stop y n) :
+    n = 7 + Guest.meter q.input.toNat q.code := Low.paired_price h e path
 
+private theorem staged_cost : 22 + meter (job staged .a).input.toNat (job staged .a).code = 60 := by
+  simp only [job,ServiceCertificate.word,Sys.KBootPages.entry,stagedView.le]
+  decide +kernel
+
+/-- A's checked increment path: 45 body instructions, seven prologue and
+    eight epilogue instructions. No RET, exit stores or interrupt included. -/
+theorem price {x z n} (e : Low.Wrapper.Entry staged .a (job staged .a) x)
+    (path : XSteps Invoke.program 0 x Low.Wrapper.exitPC z n) : n = 60 := by
+  have cert := Backend.X64StagedPolicy.staged_certificate staged_paired staged_receipt
+  exact (Low.Wrapper.paired_price (ServiceCertificate.inputs cert .a) e path).trans staged_cost
+
+#print axioms body
+#print axioms price
 end FormLang.Architecture.ServicePlatformShimPrice
