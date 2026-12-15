@@ -1,9 +1,12 @@
 import FormLang.Architecture.BootInputWitness
+import FormLang.Architecture.ServicePlatformLanding
+import FormLang.Architecture.BootPortSetup
 import FormLang.Backend.X64StagedRun
 
 /-!
 Static observation only. From the repository root with the paired template:
   lake build FormLang.Architecture.BootInputWitness FormLang.Backend.X64StagedRun
+  lake build FormLang.Architecture.ServicePlatformLanding FormLang.Architecture.BootPortSetup
   scripts/check-proof.py scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -12,6 +15,10 @@ open FormLang.Backend.X64 FormLang.Sys.KBootPages
 
 #print axioms validate_iff
 #print axioms reject_gas
+#print axioms ServicePlatformLanding.landing
+#print axioms ServicePlatformLanding.call
+#print axioms BootPortSetup.exact_bytes
+#print axioms BootPortSetup.trace
 
 -- The same 259 little-endian words as scripts/serverless/paired.py:encode
 -- for a one-byte program with gas 1. All high bytes and padding are zero.
@@ -27,6 +34,16 @@ private def reject (b : ByteArray) (off : Nat) (name : String)
   if gate changed || validate changed then
     throw <| IO.userError s!"unexpected acceptance: {name} at {off}"
 
+-- Local observations only. An immediate can still decode after a bit flip.
+private def bootMatches (b : ByteArray) : Bool :=
+  let expected := BootPortSetup.uart ++ BootPortSetup.pit ++ BootPortSetup.pic
+  ServicePlatformLanding.run (b.extract 0x1049 0x1058) 0x100049 ==
+      some ⟨16, 16, 16, BootInterrupt.frame false, 0x100058⟩ &&
+    BootPortSetup.check b && expected.length == 17 &&
+    BootPortSetup.run (b.extract 0x10c9 0x1116).data.toList 0 0 0 == some expected &&
+    ServicePlatformLanding.decodeCall (b.extract 0x1116 0x111b) 0x100116 ==
+      some (0x10040d, 0x10011b)
+
 #eval show IO Unit from do
   let path := (← IO.getEnv "FORM_PROOF_IMAGE").getD ".lake/serverless/paired.elf"
   let template ← IO.FS.readBinFile path
@@ -37,6 +54,22 @@ private def reject (b : ByteArray) (off : Nat) (name : String)
   unless b == FormLang.Backend.X64ShippedAccept.staged do
     throw (IO.userError "staged request differs from the kernel-checked image")
   IO.println "PASS: template and staged ELF match both embedded images byte for byte"
+  unless bootMatches b do throw (IO.userError "unexpected staged boot observations")
+  let mut tested := 0
+  for (lo, hi) in [(0x1049, 0x1058), (0x10c9, 0x1116), (0x1116, 0x111b)] do
+    for off in [lo:hi] do
+      if bootMatches (b.set! off (b[off]! ^^^ 1)) then
+        throw (IO.userError s!"missed boot mutation at {off}")
+      tested := tested + 1
+  unless tested == 97 do throw (IO.userError "unexpected boot mutation count")
+  for off in [0x1048, 0x1058, 0x10c8, 0x111b] do
+    unless bootMatches (b.set! off (b[off]! ^^^ 1)) do
+      throw (IO.userError s!"boot observation depends on adjacent byte at {off}")
+  if (ServicePlatformLanding.run (b.extract 0x1049 0x1057) 0x100049).isSome ||
+      (BootPortSetup.run (b.extract 0x10c9 0x1115).data.toList 0 0 0).isSome ||
+      (ServicePlatformLanding.decodeCall (b.extract 0x1116 0x111a) 0x100116).isSome then
+    throw (IO.userError "decoded truncated boot instruction")
+  IO.println s!"PASS: landing, 17 port outputs, CALL, {tested} mutations, adjacency and truncation"
   unless b.size == template.size && validate b do
     throw <| IO.userError "staged image failed admission"
   let some bytes := ServiceCapstone.check b | throw (IO.userError "service capstone refused witness")
