@@ -234,10 +234,13 @@ preserve both 22-word frames, aligned quota words and both `Held` proofs
 through projected publication. This is not physical wrapper execution or hardware
 interrupt delivery and does not cover `INT 129`.
 
+[ServicePlatformInvokeBody.trace](../FormLang/Architecture/ServicePlatformInvokeBody.lean)
+connects either tenant's wrapper path to translated execution, six saved
+source registers, RET and ordered publication. `cut` splits the body at
+any instruction boundary, with the next fetch and suffix to the same RET.
 Given `Called` and intact wrapper text in post-CALL RAM,
 [ServicePlatformInvokeTrace.trace](../FormLang/Architecture/ServicePlatformInvokeTrace.lean)
-replays A from `0x200050`. `cut` covers every prefix of length 0 through 60,
-including the next fetch and a suffix to the same RET state. The warm `XSt`
+replays A from `0x200050` with cuts 0 through 60. The warm `XSt`
 shadow tracks registers and cache annotations. Fresh user walks on live byte
 RAM supply instructions and operands without intervening external writes.
 [ServicePlatformInvokeStep.Live.fetch](../FormLang/Architecture/ServicePlatformInvokeStep.lean)
@@ -353,12 +356,39 @@ and matching CR3. It executes the LOAD and 11 more steps through CALL to
 proves that every cut of this suffix keeps the saved frames, B admission
 and A wipe. [ContinueOutcome.execute](../FormLang/Architecture/ServicePlatformContinueOutcome.lean)
 uses just B's retained request to reach that CALL on the original schedule.
-At CALL the exterior still matches the device-only transcript. The
-[projected wrapper](../FormLang/Architecture/ServicePlatformContinueReturn.lean)
-takes 62 steps to RET. Its return slot, projected stores `(1,255)` and
-response agree with the same pair, while A's private bytes stay zero.
-This does not establish B's device shutdown, live IRQ delivery or
-continuous physical execution.
+
+### Both translated publications on one schedule
+
+[ServicePlatformResultTrace.complete](../FormLang/Architecture/ServicePlatformResultTrace.lean)
+connects that delayed CALL and the [projected B outcome](../FormLang/Architecture/ServicePlatformContinueReturn.lean)
+to the same byte runner as A. `Pending.fuel` requires exactly 62 body steps.
+`cut` covers 0 through 62 inclusive, with no earlier RET. Every cut and
+both store states preserve A's wipe, B's admission, the ledger, both saved
+frames, return slot and exterior bytes. RET resumes at `0x200039`. The
+stores give `(0, 1) → (1, 1) → (1, 255)`, matching the pair's B result.
+Decoding `INT 129` gives next PC `0x200044`, not B interrupt delivery,
+a second receipt, device shutdown or continuous physical execution.
+
+Under `Handoff`, `Ready` and `Within B lsr`,
+[ServicePlatformResult.execute](../FormLang/Architecture/ServicePlatformResult.lean)
+(`f468b0e`) fixes the pair, console and launch before the schedule and final
+batch. For that start, `exact_length` gives a unique successful **A** row
+budget iff the schedule has `k + 49` entries and the two body fuels are
+respectively 60 and 62. `wrong_length` rejects any other length. `first`
+ties both publications to the same device replies and device-only exterior
+RAM. `Complete` adds only B's shim, body, RET and stores to A's subtotal:
+`subtotal k n + 12 + 62 + 1 + 2 ≤ 12380 + BootSerialReturn.rowBound B`.
+The same exclusions apply. This is separate from the two-job bound above.
+
+The [staged witness](../scripts/proof-witness/Check.lean) checks delayed B
+restore, LOAD and CALL after A's reset (`196cecc`, `9dd93be`, `262eaa5`).
+[ContinueRecord.kept](../FormLang/Architecture/ServicePlatformContinueRecord.lean)
+proves all four B metadata words survive dispatch. In contrast, `checkReturnB`
+rejects stale selection, a substituted root or noncanonical saved RIP.
+`checkInvokeB` (`31abc30`) checks both paths through the six saves and
+restores, RET, intermediate status, persistent dirty bit, final result,
+next PC, A scrub and ledger. Cold-path controls reject fuel 61 or 63,
+a corrupt opcode, write-protected stack or output, and a wrong vector.
 
 `ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
 yields. `ServiceAccounts.close` starts retirement from guest A's entry ledger,
