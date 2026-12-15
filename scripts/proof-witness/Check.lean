@@ -257,9 +257,45 @@ private def checkExitFrame (e : ServicePlatformIntRun.Event) (s : XSt) (sp : Nat
   for r in BootInterrupt.regs do
     unless e.trap.gpr r == s.r r && k.r r == s.r r do throw (IO.userError s!"exit changed GPR {r}")
 
+-- Continue the same polling stream from the live interrupt. As for A,
+-- reset and dispatch are word projections, not a replay of quota hooks.
+private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
+    (controls : Bool) (period readsA : Nat) : IO Unit := do
+  let x := ServicePlatformExitWarm.irqAt true (e.kernel cpu)
+  let .valid := Receipt.route (BootTraceSample.sample x outer.ra) Receipt.branches
+    | throw (IO.userError "B exit sample did not select valid row")
+  let s := ServicePlatformExitReport.sourceAt true x
+  let m := (shareRange (shareRange e.ram 0x100383 138).val 0x101010 52).val
+  let lsr := fun i : Nat => if (i+1) % period == 0 then 0x20 else 0
+  let poll := fun j => lsr (readsA+j)
+  -- ff executes one more hexadecimal adjustment than 2a.
+  let n := if period == 1 then 872 else 1028
+  let some t := ServicePlatformExitFuel.attempt poll m n s
+    | throw (IO.userError s!"B row refused {n} steps")
+  unless t.pc == outer.ra && t.reads == 52*period && t.log.length == t.reads + 52 &&
+      ServicePortLog.writes t.log == Receipt.line 0x202000 1 255 do
+    throw (IO.userError s!"wrong B row at {n} steps")
+  for fuel in [n-1,n+1] do
+    if (ServicePlatformExitFuel.attempt poll m fuel s).isSome then throw (IO.userError s!"B row accepted {fuel}")
+  if controls && (ServicePlatformExitFuel.attempt (fun _ => 0) m n s).isSome then
+    throw (IO.userError "busy B row returned")
+  let some w := ServicePlatformExitReplay.runAt true t | throw (IO.userError "B reset or dispatch refused")
+  unless w.m.cr3 == 0x10d000 && w.r RSP == 0x116f50 && w.m.mem 0x116f48 == 0x100326 &&
+      w.m.mem 0x109000 == 0 && w.m.mem 0x113000 == 0 && w.m.mem BootInterrupt.current == 0x113000 &&
+      w.m.mem 0x101130 == 0 && w.r 0 == 0 && w.zf && BootCallSite.service.donePC == 0x101044 do
+    throw (IO.userError "wrong B retirement, root, return or DONE selection")
+  for base in [0x107000,0x111000] do
+    for i in [:1024] do
+      unless w.m.mem (base + 8*i) == 0 do throw (IO.userError s!"uncleared word {base + 8*i}")
+  for a in [0x109028,0x10cf00,0x113028,0x116f00] do
+    unless w.m.mem a == BootByteWalk.word e.ram a do throw (IO.userError s!"B reset changed {a}")
+  IO.println s!"PASS: sampled B 1/255 row, {n} steps, {t.reads} reads after {readsA}, both wiped, DONE"
+
+#print axioms checkShutdownB
+
 open BootByteWalk (Bytes word) in
 private def checkExitB (b : ServicePlatformFirstResume.Output) (guest cpu : XSt) (ip : Nat)
-    (m : Bytes) (controls : Bool) : IO Unit := do
+    (m : Bytes) (controls : Bool) (period readsA : Nat) : IO Unit := do
   let ranges := [(0x1010ae,10), (0x1010c4,8), (0x102810,16), (0x100232,8), (0x10f000,8)]
   let m ← ranges.foldlM (fun ram (a,n) => pure (shareRange ram a n).val) m
   let some e := ServicePlatformExitRun.deliverAt true b.user cpu ip m id
@@ -273,6 +309,7 @@ private def checkExitB (b : ServicePlatformFirstResume.Output) (guest cpu : XSt)
   for i in [:1024] do
     unless word e.ram (0x107000 + 8*i) == 0 do throw (IO.userError s!"B exit revived A word {i}")
   IO.println "PASS: B INT 129 common entry, TSS, selectors, frame, GPRs, answer and A scrub"
+  checkShutdownB e cpu controls period readsA
   if !controls then return
   let deliver := ServicePlatformExitRun.deliverAt true b.user cpu
   if (deliver (ip+2) m id).isSome then throw (IO.userError "B exit advanced twice")
@@ -287,7 +324,7 @@ private def checkExitB (b : ServicePlatformFirstResume.Output) (guest cpu : XSt)
 open ServicePlatformInvokeFuel (attempt) in
 open ServicePlatformInvokeExit (finish store) in
 open BootByteWalk (Bytes word) in
-private def checkInvokeB (resume : ServicePlatformFirstResume.Output) (guest : XSt) (ram : Bytes) (controls : Bool) : IO Unit := do
+private def checkInvokeB (resume : ServicePlatformFirstResume.Output) (guest : XSt) (ram : Bytes) (controls : Bool) (period readsA : Nat) : IO Unit := do
   let ranges := [(0x200000,464), (0x111000,24), (0x112fc0,64),
     (0x10d000,8), (0x10e000,8), (0x10f008,8), (0x110000,40)]
   let ram ← ranges.foldlM (fun m (a,n) => pure (shareRange m a n).val) ram
@@ -309,7 +346,7 @@ private def checkInvokeB (resume : ServicePlatformFirstResume.Output) (guest : X
     unless word out (0x107000 + 8*i) == 0 do throw (IO.userError s!"B wrapper revived A word {i}")
   unless word out 0x109000 == 0 && word out 0x101000 == 2 && word out 0x101008 == 2 do
     throw (IO.userError "B wrapper lost retirement or paid ledger")
-  checkExitB resume guest cpu next out controls
+  checkExitB resume guest cpu next out controls period readsA
   IO.println "PASS: B wrapper saves, RET, ordered 1/255 stores, INT 129 decode, scrub and ledger"
   if !controls then return
   for k in [61,63] do
@@ -330,7 +367,7 @@ open ServicePlatformShimStep (finishJob beginJob) in
 open BootByteWalk (word) in
 open ServicePlatformFirstWrites (put) in
 private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : BootByteWalk.Bytes)
-    (controls : Bool) : IO Unit := do
+    (controls : Bool) (period readsA : Nat) : IO Unit := do
   -- B uses data slot 2 and stack slot 4 in its own leaf table.
   let ranges := [(0x10d000,8), (0x10e000,8), (0x10f008,8), (0x110000,40),
     (0x111000,24), (0x200000,80)]
@@ -348,7 +385,7 @@ private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : B
     unless word ram (0x107000 + 8*i) == 0 do throw (IO.userError s!"B shim revived A word {i}")
   unless word ram 0x109000 == 0 && word ram 0x101000 == 2 && word ram 0x101008 == 2 do
     throw (IO.userError "B shim lost retirement or paid ledger")
-  checkInvokeB out guest ram controls
+  checkInvokeB out guest ram controls period readsA
   if (finishJob .b out (.load 7 0) 5 post).isSome then
     throw (IO.userError "B accepted wrong LOAD length")
   let some (_,first,_) := beginJob .b out (.load 7 0) 4 (put post 0x111000 42)
@@ -375,7 +412,7 @@ private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : B
 open ServicePlatformPeerResume in
 open BootByteWalk (word) in
 open ServicePlatformFirstWrites (put) in
-private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls : Bool) : IO Unit := do
+private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls : Bool) (period readsA : Nat) : IO Unit := do
   let some out := runAt true w scratch | throw (IO.userError "delayed B refused")
   let u := out.user
   unless out.cpu.r 0 == 0x113000 && word out.ram BootInterrupt.current == 0x113000 &&
@@ -399,7 +436,7 @@ private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls
       unless word post a == w.m.mem a do throw (IO.userError s!"B return changed {a}")
   unless word post 0x109000 == 0 && word post 0x101000 == 2 && word post 0x101008 == 2 do
     throw (IO.userError "B return lost retirement or paid ledger")
-  checkTranslatedB out post controls
+  checkTranslatedB out post controls period readsA
   let m := ServicePlatformInitBytes.byte w
   if (beginJobAt true (w.set 0 0x109000) m).isSome ||
       (beginJobAt true w (put m 0x113008 0x103000)).isSome then
@@ -417,7 +454,7 @@ private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls
 
 -- Modeled word execution only, not physical hardware or the quota hook.
 private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
-    (scratch : FormLang.Sys.X86Trap.St) (warm : Bool) : IO Unit := do
+    (scratch : FormLang.Sys.X86Trap.St) (warm : Bool) (period : Nat) : IO Unit := do
   let some w := ServicePlatformExitReplay.run t | throw (IO.userError "A reset or dispatch refused")
   let w := (shareResetB w).val
   -- Reset's fifth push saves R14 inside mutable stack scratch, not in the frame.
@@ -448,7 +485,7 @@ private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
       let a := base + 8*i
       unless w.m.mem a == BootByteWalk.word m a do throw (IO.userError s!"A reset changed {a}")
   IO.println "PASS: modeled reset and dispatch, A wiped and dead, B selected, peer frame and sentinels intact"
-  checkReturnB w scratch (!warm)
+  checkReturnB w scratch (!warm) period t.reads
 
 #print axioms ServicePlatformExitReplay.replay
 #print axioms checkExitReplay
@@ -467,7 +504,7 @@ private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes)
     unless t.pc == outer.ra && t.reads == reads && t.log.length == reads + 52 &&
         ServicePortLog.writes t.log == Receipt.line 0x201000 1 42 do
       throw (IO.userError s!"wrong A row at {n} steps")
-    if controls || period == 1 then checkExitReplay t m scratch controls
+    if controls || period == 1 then checkExitReplay t m scratch controls period
     if controls then
       for fuel in [n-1,n+1] do
         if (ServicePlatformExitFuel.attempt lsr m fuel s).isSome then throw (IO.userError s!"A row accepted {fuel}")
