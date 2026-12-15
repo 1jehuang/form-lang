@@ -1,0 +1,45 @@
+import NamedCopy
+import ImageWords
+
+registers src dst
+dst = src
+
+# Read the emitted instructions, not a second copy of the program.
+def reflectedWords : Words := imageWords @image
+
+# Exact length and reads in both directions, including ignored padding.
+theorem reflected_rows : SameW reflectedWords (assemble (copyCode w1 zeroN w2))
+  by term copy_rows w1 zeroN w2
+
+# The non-wrapping Form ISA, not RV64. At requires exact reads from fixed
+# instruction memory. It suffices for a run and fixes every completed run.
+theorem reflected_binary : forall (m : Regs) (base : Count), At m base reflectedWords -> forall (s : MSt),
+    Both (BinaryRun m base (copyCode w1 zeroN w2) s (copyEnd w1 zeroN w2 s) copyCost)
+      (forall (t : MSt) (v : Vec), BinaryRun m base (copyCode w1 zeroN w2) s t v ->
+        Same t v (copyEnd w1 zeroN w2 s) copyCost)
+  by term copy_binary w1 zeroN w2
+
+# Rg is a unique read and IsCount supplies natural-number induction. For
+# every completed run, r1 receives that value, r2 is zero, previously
+# determined reads of other registers and data memory survive, and the
+# instruction count (not a cycle count) is exactly two.
+def CopyFacts : MSt -> Count -> MSt -> Vec -> Prop := fun (s : MSt) (x : Count) (t : MSt) (v : Vec) =>
+  Both (CopyPost s w1 w2 x t) (EqN (v instrR) w2)
+theorem reflected_copy : forall (m : Regs) (base : Count) (s : MSt) (x : Count) (t : MSt) (v : Vec),
+    At m base reflectedWords -> IsCount x -> Rg s zeroN x ->
+    BinaryRun m base (copyCode w1 zeroN w2) s t v -> CopyFacts s x t v
+  by term fun (m : Regs) (base : Count) (s : MSt) (x : Count) (t : MSt) (v : Vec)
+    (rows : At m base reflectedWords) (hx : IsCount x) (src : Rg s zeroN x)
+    (run : BinaryRun m base (copyCode w1 zeroN w2) s t v) =>
+    reflected_binary m base rows s (CopyFacts s x t v)
+      (fun (first : BinaryRun m base (copyCode w1 zeroN w2) s (copyEnd w1 zeroN w2 s) copyCost)
+        (fixed : forall (u : MSt) (c : Vec), BinaryRun m base (copyCode w1 zeroN w2) s u c ->
+          Same u c (copyEnd w1 zeroN w2 s) copyCost) =>
+        fixed t v run (fun (u : MSt) (c : Vec) => CopyFacts s x u c -> CopyFacts s x t v)
+          (fun (h : CopyFacts s x t v) => h)
+          (both_intro (CopyPost s w1 w2 x (copyEnd w1 zeroN w2 s)) (EqN (copyCost instrR) w2)
+            (copy_frame w1 zeroN w2 s x
+              (fun (e : EqN w2 zeroN) => e NonzeroN (fun (h : VoidP) => h))
+              (fun (e : EqN w1 w2) => nat_lt_irrefl w1 (is_succ zeroN is_zero)
+                (nat_symm w1 w2 e (LtN w1) (nat_le_refl w2))) hx src)
+            copy_instructions))

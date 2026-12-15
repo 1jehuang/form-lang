@@ -14,6 +14,7 @@ from rv64_guest import halted
 ROOT = Path(__file__).resolve().parents[1]
 TXT, SERIAL, FORM, ELF = 0x80000, 0x100000, 0x200000, 0x500000
 MAX_TEXT = 131072
+MAX_CLOSURE = 524288
 
 
 def address(word):
@@ -68,16 +69,23 @@ def compile_bytes(data, compiler, kind, *, need_image=False):
         return result, image
 
 
-def stage(executable, payload, output, limit):
+def stage(executable, payload, output, limit, *, large=False, start=TXT):
     """Run a native stage. Clear and read back all status words before boot."""
     with tempfile.TemporaryDirectory(dir=executable.parent, prefix='stage.') as work:
         tmp = Path(work)
-        snapshot = tmp/'source'
-        data = bytes(24) + payload
         base = address(TXT-3)
-        snapshot.write_bytes(data)
-        loaders = ['-device', f'loader,file={snapshot},addr={base},force-raw=on']
-        with halted(executable, tmp, loaders, expected_input=(base, data)) as dump:
+        header = struct.pack('<Q', MAX_CLOSURE if large else MAX_TEXT) + bytes(24)
+        # Large snapshots for imports and module must not overlap the
+        # output or scratch arenas. Keep the status words at TXT-3..TXT-1.
+        spans = [(base-8, header), (address(start), payload)]
+        if start == TXT:
+            spans = [(base-8, header + payload)]
+        loaders = []
+        for i, (addr, data) in enumerate(spans):
+            snapshot = tmp/f'source{i}'
+            snapshot.write_bytes(data)
+            loaders += ['-device', f'loader,file={snapshot},addr={addr},force-raw=on']
+        with halted(executable, tmp, loaders, expected_spans=spans) as dump:
             index, code, words = struct.unpack('<3Q', dump(base, 24, 'status'))
             if words > limit:
                 raise ValueError(f'invalid {executable.stem} output length')
@@ -136,13 +144,14 @@ def resolve(source, data, compiler, root):
     stem = os.fsencode(source.stem)
     seen = {stem}
     snapshot = bytearray(stem + b'\0' + data + b'\0')
-    remaining = MAX_TEXT - len(data)
+    remaining = MAX_CLOSURE - len(data)
     while True:
-        if len(snapshot) >= 3*MAX_TEXT:
+        if len(snapshot) >= 3*MAX_CLOSURE:
             raise ValueError('invalid import snapshot length')
-        _, code, frame = stage(reader, widen(snapshot), SERIAL, 2*MAX_TEXT+2)
+        _, code, frame = stage(reader, widen(snapshot), SERIAL, MAX_CLOSURE+2,
+                               large=True, start=2500000)
         if not code and frame:
-            if len(frame) > 8*(MAX_TEXT+2) or frame[-8:] != bytes(8):
+            if frame[-8:] != bytes(8):
                 raise ValueError('invalid resolved module length')
             return frame
         if code != 1 or not frame:
@@ -156,7 +165,7 @@ def resolve(source, data, compiler, root):
             if not name or name in seen or b'/' in name or b'.' in name or len(name) > 250:
                 raise ValueError('invalid sibling request')
             seen.add(name)
-            body = sibling(source.with_name(os.fsdecode(name) + '.form'), remaining)
+            body = sibling(source.with_name(os.fsdecode(name) + '.form'), min(remaining, MAX_TEXT))
             remaining -= len(body)
             snapshot.extend(name + b'\0' + body + b'\0')
 
@@ -187,7 +196,7 @@ def decode_jobs(count, frame):
 def module(source, data, compiler, root):
     resolved = resolve(source, data, compiler, root)
     reader = kernel('module', compiler, root)
-    count, code, frame = stage(reader, resolved, SERIAL, 1048576)
+    count, code, frame = stage(reader, resolved, SERIAL, 1048576, large=True, start=7500000)
     if code or not frame:
         errors = {1: 'expected Sys program or named registers followed by Form declarations',
                   2: 'imports must contain only explicit term declarations',
@@ -199,11 +208,15 @@ def module(source, data, compiler, root):
     return program, jobs
 
 
-def parse_terms(text, compiler, root, names):
-    if not 0 < len(text) <= MAX_TEXT or 0 in text:
+def parse_terms(text, compiler, root, names, image=b'', *, large=False):
+    budget = MAX_CLOSURE if large else MAX_TEXT
+    if not 0 < len(text) <= budget or 0 in text:
         raise ValueError('invalid proof source length')
+    if len(image) % 32 or len(image) > 32*MAX_TEXT:
+        raise ValueError('invalid term image span')
     parser = kernel('parse', compiler, root)
-    index, code, frame = stage(parser, widen(text), SERIAL, 2*MAX_TEXT+1)
+    payload = widen(text) + struct.pack('<Q', len(image)//8) + image
+    index, code, frame = stage(parser, payload, SERIAL, 2*budget+1, large=large)
     if not frame:
         reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep'}
         where = names[index-1] if 1 <= index <= len(names) else 'module'
@@ -256,7 +269,7 @@ def parse_logic(text, compiler, root):
 def verify(image, jobs, compiler, root):
     for rule, names, text in jobs:
         if rule == 'term':
-            frame = parse_terms(text, compiler, root, names)
+            frame = parse_terms(text, compiler, root, names, image, large=True)
         elif rule == 'affine':
             frame = parse_affine(text, image, compiler, root)
         elif rule == 'logic':
@@ -264,7 +277,7 @@ def verify(image, jobs, compiler, root):
         else:
             raise ValueError('unknown proof rule')
         checker = kernel(rule, compiler, root)
-        _, index, verdict = stage(checker, frame, None, 1)
+        _, index, verdict = stage(checker, frame, None, 1, large=rule == 'term')
         if not verdict:
             if rule == 'term':
                 if 1 <= index <= len(names):

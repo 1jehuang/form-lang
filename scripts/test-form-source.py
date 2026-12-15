@@ -1,6 +1,7 @@
 """Exercise the .form proof path via the real compiler, checker and publication."""
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 
@@ -119,6 +120,36 @@ def main(tmp):
                     'registers x\nx = [x + 1', 'registers x\nx = unknown'):
         run(invalid, 'native assembler rejected')
     print('PASS: native dependent proofs, universes, capture avoidance and proof erasure')
+
+    # Commuting the sum preserves the affine theorem, but not the words.
+    exact = (ROOT/'examples/image.form').read_text()
+    commuted = exact.replace('result = x + y', 'result = y + x')
+    check(exact)
+    check(commuted, 'exact_row failed type checking')
+    check(commuted.split('def ImageFold')[0] + 'theorem sum : out2 = in0 + in1 by affine')
+    assert run(exact, kind='form') == struct.pack('<4Q', 1, 2, 0, 1)
+    for kind in ('form', 'elf', 'serialized'):
+        assert run(exact, kind=kind) == run(exact.split('def ImageFold')[0], kind=kind)
+        run(commuted, 'exact_row failed type checking', kind)
+        run(exact.replace('result = x + y', 'result = x + y\nresult = x + y'),
+            'exact_row failed type checking', kind)
+    body = exact[exact.index('def ImageFold'):exact.index('# Opcode')]
+    image = body + 'def emitted : ImageFold := @image\n'
+    check(image, 'invalid term syntax')
+    check('A 0\n' + image, 'invalid term syntax')
+    for spelling in ('@', '@im', '@Image', '@imageX', '@image0', '@image_', 'f@image'):
+        check('F\n' + image.replace('@image', spelling),
+              'unknown term name' if spelling == 'f@image' else 'invalid term syntax')
+    check('F\n' + body + 'def ill : ImageFold := (fun (x : Type) => x) @image',
+          'ill failed type checking')
+    (tmp/'Remote.form').write_text(image)
+    check('import Remote\nF', 'only explicit term')
+    (tmp/'Remote.form').write_text(body + '# @image is inert here\n')
+    check('import Remote\nF\ndef keep : ImageFold := (fun (image : ImageFold) => @image) @image',
+          imported=1)
+    full = 2**64 - 1
+    assert run(f'L 0 {full}\n' + image, kind='form') == struct.pack('<4Q', 0, 0, full, 0)
+    print('PASS: reflected ISA words, stale/absent images, imported scope and erasure')
 
     ledger = (ROOT/'FormLang/Ledger.form').read_text()
     check(ledger)

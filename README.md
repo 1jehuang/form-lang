@@ -7,6 +7,7 @@ x86-64. They need no scripts, language runtime, Lean, QEMU or tools on `PATH`.
 ```sh
 ./form examples/double.form double.elf            # RV64 development image
 ./form --kind form examples/double.form double.bin # Form ISA words
+./form --check FormLang/ReflectedCopy.form         # proof about this program's words
 ./form --check FormLang/SelfHostExact.form        # one proof closure
 ./form --audit                                   # all top-level Form roots
 ./form --bootstrap out                           # out must not exist
@@ -174,21 +175,36 @@ redexes with capture-avoiding substitution, and compares canonical terms.
 universes, not silently interchangeable. There are no axioms, recursive
 definitions, implicit arguments, eta conversion or proof irrelevance in
 this fragment. Resource exhaustion rejects the module. Definitions and
-proofs are erased, not compiled into runtime functions. Only the `affine`
-rule below directly binds a claim to the accompanying machine instructions.
+proofs are erased, not compiled into runtime functions. A dependent proof can
+refer to its program's actual Form ISA instructions using `@image`.
 
 For module reuse, put `import Equality` at the beginning of a sibling
 `.form` file. Imports are checked together in dependency order. Each file is
 read once, cycles are rejected and imported files must contain only explicit
 definitions, term proofs and their imports. All declarations share the same
-namespace. Individual sources and emission closures are limited to 128 KiB.
-`--check` and `--audit` allow 512 KiB per closure, not per file.
+namespace. Individual sources are limited to 128 KiB. Checking and emitting
+an ordinary module both allow 512 KiB of source across its import closure.
 
 `./form --check FormLang/Core.form` checks the equality
 library and state-threaded cost semantics, including the exact sequencing
 law. `bootstrap/parse.form` resolves term names and binders into a postfix
 stream for `bootstrap/term.form`. The Python term parser is a test oracle
 only. Run `python3 scripts/test-parse-native.py` to compare the streams.
+
+### Proving properties of emitted instructions
+
+Try `./form --check examples/image.form`. Then change `x + y` to `y + x`.
+The sum theorem still holds, but `exact_row` fails because the two register
+operands are in the wrong order. `@image` denotes every instruction field,
+including padding, not a digest or a user-supplied description.
+
+For a complete execution example, run
+`./form --kind form FormLang/ReflectedCopy.form copy.bin`. Its definition
+`def reflectedWords : Words := imageWords @image` feeds the actual two rows
+to a proof about the [Form binary machine](docs/FORM-COMPILER.md#image-reflection).
+The proof concerns that model, not execution of the RV64 ELF. The root must
+have a nonempty image. Imported proof libraries accept the fold as a
+parameter instead of referring to `@image` directly.
 
 ### Register equalities (`by affine`)
 

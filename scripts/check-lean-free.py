@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 from zipfile import ZipFile
@@ -23,7 +24,7 @@ def check(kit):
 
     shutil.copy2(ROOT/'form', kit/'form')
     shutil.copytree(ROOT/'bootstrap', kit/'bootstrap')
-    for folder, pattern in [('FormLang', '*.form'), ('examples', 'double.form'),
+    for folder, pattern in [('FormLang', '*.form'), ('examples', '*.form'),
                             ('config', 'runtime-policies.json')]:
         (kit/folder).mkdir()
         for path in (ROOT/folder).glob(pattern):
@@ -42,6 +43,23 @@ def check(kit):
             raise AssertionError(name)
     run('--kind', 'serialized', 'bootstrap/stage1.form', 'out/replay', '--reference', 'out/stage1.ser')
     run('examples/double.form', 'out/double.elf', host='./out/form3')
+    run('--check', 'examples/image.form', host='./out/form3')
+    # More than 128 KiB of imported proof source. Check and emission use
+    # the same closure, even when referring to the real instruction image.
+    copy = kit/'FormLang/ReflectedCopy.form'
+    original = copy.read_text()
+    args = ('--kind', 'form', 'FormLang/ReflectedCopy.form', 'out/copy.bin')
+    result = run(*args, host='./out/form3')
+    image = kit/'out/copy.bin'
+    expected = struct.pack('<8Q', 0, 2, 0, 0, 1, 1, 0, 2)
+    if 'checked reflected_copy by term\n' not in result or image.read_bytes() != expected:
+        raise AssertionError('wrong reflected copy or skipped execution proof')
+    prior = image.stat()
+    copy.write_text(original.replace('dst = src', 'dst = dst'))
+    run(*args, ok=False)
+    if not os.path.samestat(prior, image.stat()) or image.read_bytes() != expected:
+        raise AssertionError('stale execution proof replaced output')
+    copy.write_text(original)
     run('--check', 'FormLang/SelfHostExact.form')
     run('--check', 'FormLang/SysValidation.form')
     roots = sorted(str(p.relative_to(kit)) for p in (kit/'FormLang').glob('*.form'))
@@ -67,15 +85,23 @@ def check(kit):
     # long comments. One over-budget root and a late type error must fail.
     for i in range(4):
         text = 'def P : Type := Prop\n' if not i else f'import F{i-1}\n'
+        if i == 3:
+            text += 'F\n'
         text += ''.join(f'def T{i}_{j} : Type := ' + 'P->'*80 + 'P\n' for j in range(300))
         (kit/f'F{i}.form').write_text(text.ljust(131072))
     if len(run('--check', 'F3.form').splitlines()) != 1201:
         raise AssertionError('truncated term batch')
+    run('--kind', 'form', 'F3.form', 'out/limit.bin')
+    if (kit/'out/limit.bin').read_bytes() != struct.pack('<4Q', 5, 0, 0, 0):
+        raise AssertionError('wrong image at full aggregate budget')
     (kit/'F4.form').write_text('import F3\n')
     run('--check', 'F4.form', ok=False)
     last = kit/'F3.form'
     last.write_text(last.read_text().replace('T3_299 : Type', 'T3_299 : Prop'))
     run('--check', 'F3.form', ok=False)
+    run('--kind', 'form', 'F3.form', 'out/rejected', ok=False)
+    if (kit/'out/rejected').exists():
+        raise AssertionError('published with an invalid final declaration')
     (kit/'input').write_bytes(b'\x01\x00')
     args = ('--check-release', 'input', '--profile', PROFILE, '--evidence', 'out/proof.zip')
     run(*args)

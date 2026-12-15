@@ -44,9 +44,10 @@ Logic and affine jobs have separate checks. Proof syntax is erased before
 code generation. The trusted kernel checks explicit terms, not precomputed
 normalization or equality judgments. Its resource limits include:
 
-* 128 KiB per source, 64 nested modules, 128 KiB total for emission and the
-  sealed release proof. For `--check` and `--audit`, up to 512 KiB total per
-  closure and 524288 term actions. No individual program limit is enlarged.
+* 128 KiB per source, 64 nested modules. Ordinary `.form` builds, `--check`
+  and `--audit` allow 512 KiB total per closure and 524288 term actions.
+  The sealed release proof still uses 128 KiB total and 131072 actions.
+  No individual program or output limit is enlarged.
 * 1 MiB expanded job stream, 16384 explicit declarations, bounded term depth,
   heap and reduction fuel. Failure to fit is a rejection, not an unproved
   assumption. A separate direct RV64 parser invocation uses the original
@@ -59,6 +60,17 @@ normalization or equality judgments. Its resource limits include:
   filesystem search, a freeze of the whole checkout, a statement-equivalence
   proof or a replacement for the transitive Lean axiom audits. Use a stable
   checkout. `--check` prints the declarations for an individual closure.
+
+The [image atom](FORM-COMPILER.md#image-reflection) uses the immutable ISA
+snapshot that `compile.form` saves for `--kind form` and `by affine`.
+`proofs.form` appends its word count and contents after the term source's
+NUL. `parse.form` saves those words before the output buffer can overwrite
+them, then emits ordinary lambda and application actions. The separate
+`term.form` kernel does not accept an image opcode or a claim of equality.
+The connection to the emitted file trusts this staging and elaboration,
+as well as the output writer. Kernel acceptance alone cannot detect a
+parser quoting the wrong image. The tests compare the actual words,
+reference actions and changed programs on both hosts.
 
 ## Reproduction versus provenance
 

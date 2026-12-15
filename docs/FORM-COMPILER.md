@@ -6,7 +6,7 @@ the machine of `Isa.lean` (not `ISA.lean`), and the contracts of
 between the kernels. To check the proof roots and their imports locally:
 
 ```sh
-for m in NamedCopy CompilerLoadExact IsaWireBasic IsaByte SelfHost SelfHostExact; do
+for m in NamedCopy ReflectedCopy CompilerLoadExact IsaWireBasic IsaByte SelfHost SelfHostExact; do
   ./form --check "FormLang/$m.form" || exit 1
 done
 ```
@@ -50,13 +50,52 @@ source change, and it is only valid if the specification permits it.
 2. The Sys compiler lays out control flow and emits Form ISA records.
    `--kind serialized` instead gives the prefix representation of the Sys
    statement. Proof terms do not add runtime instructions. `by affine`
-   checks the actual Form ISA image for its supported instructions. An
-   unrelated `by term` theorem is not a certificate for that image.
+   checks the actual Form ISA image for its supported instructions.
+   Dependent proofs can use `@image` to refer to it too. An unrelated
+   `by term` theorem is not a certificate for that image.
 3. `./form copy.form copy.elf` emits a bootable RV64 ELF. Form register
    `r` maps to `x(5+r)`. Here the payload is `addi x7,x0,0`, `add x5,x5,x7`,
    then the terminal `ecall`. In general one record can take multiple RV64
    words. For example saturating subtraction takes four. Jump displacements
    use the expanded sizes, so a skipped instruction still occupies space.
+
+### Image reflection
+
+`@image` is a term atom in a root with a nonempty program. It is available
+in definitions, theorem statements and witnesses. It always quotes the
+Form ISA image, even for `--check`, `--kind serialized` or ELF output. It
+does not quote the source, Sys tree, RV64 instructions or ELF. There is no
+external image argument. Import `ImageWords` from a sibling `.form` file
+for the following type and the `imageWords` decoder:
+
+```text
+def ImageFold : Type4 := forall (W : Type2) (I : Type3),
+  (W -> W) -> (W -> W) -> W -> (W -> W -> W -> W -> I -> I) -> I -> I
+```
+
+The parser produces a closed term with seven binders `W I even odd z row nil`.
+Each word is the shortest unsigned binary representation: zero is `z`,
+two is `even (odd z)` and five is `odd (even (odd z))`. The outermost bit
+is the low bit. Rows have exactly four words in order, including unused
+fields. The first row is outermost and the last has tail `nil`. Thus the
+representation retains every bit, row boundary and the instruction count.
+Each occurrence costs 43 term actions plus 10 per row and two per significant
+word bit. The parser counts the atom as one surface expression. The expanded
+term still consumes kernel resources. Name it once with `def` if reused.
+Use the binary fold directly for large literals rather than normalizing
+an enormous unary `Count`.
+
+[`ReflectedCopy.form`](../FormLang/ReflectedCopy.form) compiles `dst = src`
+and proves `reflected_rows` about `imageWords @image`. The proof reuses
+`copy_rows` by definitional equality, so it only checks when the decoded
+rows match. Under `At` (the image is present at the given base in fixed
+instruction memory), `reflected_binary` constructs a binary run and proves
+its result and cost unique. Given `IsCount x` and `Rg s zeroN x`,
+`reflected_copy` proves the destination contains `x`, scratch is zero,
+other known reads survive and the run takes exactly two Form instructions.
+This uses the non-wrapping model. The [host boundary](FORM-HOST.md) and
+the correctness of arbitrary source translation are not consequences of
+this proof.
 
 ### Which checks support this?
 

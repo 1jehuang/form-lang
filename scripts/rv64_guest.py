@@ -11,7 +11,7 @@ import time
 
 
 @contextmanager
-def halted(image, tmp, loaders, *, expected_input=None):
+def halted(image, tmp, loaders, *, expected_input=None, expected_spans=()):
     qemu = os.environ.get('QEMU') or shutil.which('qemu-system-riscv64') or str(Path.home()/'.local/qemu-rv/usr/bin/qemu-system-riscv64')
     sock, serial = tmp/'q', tmp/'serial'
     # Negotiate the monitor before any fast guest can reach shutdown.
@@ -64,8 +64,9 @@ def halted(image, tmp, loaders, *, expected_input=None):
             return data
         command('qmp_capabilities')
         if expected_input is not None:
-            base, framed = expected_input
-            if dump(base, len(framed), 'input-readback') != framed:
+            expected_spans = (*expected_spans, expected_input)
+        for i, (base, framed) in enumerate(expected_spans):
+            if dump(base, len(framed), f'input-readback{i}') != framed:
                 raise RuntimeError('RV64 input readback mismatch')
         command('cont')
         # A UART prefix can appear before the counter or shutdown store.
