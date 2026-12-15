@@ -33,7 +33,8 @@ private theorem step {s f r t} (h : Step s f r t) (owner : f.owner = 0)
     have zero := own.trans owner
     rw [← enc] at size
     change q.code.length + 12 = 268 at size
-    have len : q.code.length = 256 := by omega
+    have len : q.code.length = 256 :=
+      Nat.add_right_cancel (show q.code.length + 12 = 256 + 12 from size)
     have e := h.valid ok
     simp only [applyOne,Prod.mk.injEq] at e
     simp only [e.1,e.2,zero,↓reduceIte]
@@ -58,8 +59,13 @@ private theorem account {s fs rs t} (h : Sys.KServiceSession.Run s fs rs t)
     obtain ⟨one,rest⟩ := List.forall_mem_cons.mp full
     obtain ⟨ep,gas⟩ := step first one.1 one.2
     obtain ⟨ep',gas'⟩ := ih rest
-    simp only [advances,used,List.map_cons,List.sum_cons,List.filter_cons] at *
-    cases flag : invoked r <;> simp only [flag, Bool.false_eq_true,↓reduceIte,List.length_cons] at * <;> omega
+    constructor
+    · change (u 0).epoch = (s 0).epoch + (tickets r + advances rs)
+      rw [ep',ep,Nat.add_assoc]
+    · have merge : 256 * used ((f.owner,r) :: rs) =
+          256 * used rs + (if invoked r then 256 else 0) := by
+        cases flag : invoked r <;> simp [used,flag,Nat.mul_succ]
+      rw [merge,← Nat.add_assoc,gas',gas]
 
 variable {c : Cut} {ram : Bytes} {x w mid y : XSt} {f : Schedule} {k l : Nat}
 
@@ -95,6 +101,9 @@ structure Balances (c : Cut) (y : XSt) (n : Nat) : Prop where
   slots : (final serial c).words.slots.toNat = 6 - n
   credit : (final serial c).words.aSlots.toNat = 6 - n
 
+private theorem remaining {n available : Nat}
+    (paid : available + 256 * min 2 n = 512) : available = 512 - 256 * n := by omega
+
 theorem paid (hp : c.paid <+: maximum) (acct : Result 6 serial c)
     (h : Prefix ram x f (events serial c) w mid y k l) : Balances c y c.paid.length := by
   obtain ⟨count,ticks⟩ := receipts hp acct
@@ -122,9 +131,10 @@ theorem paid (hp : c.paid <+: maximum) (acct : Result 6 serial c)
   change (final serial c).words.bFuel.toNat + _ = 0 at peer
   have g : (final serial c).words.slots.toNat + c.paid.length = 6 := acct.slots
   have a : (final serial c).words.aSlots.toNat + c.paid.length = 6 := acct.credit
-  refine ⟨h.count.trans (congrArg (4 + ·) (size.symm.trans count)),?_,by omega,by omega,by omega,by omega⟩
-  unfold fuel
-  omega
+  have owner := remaining gas
+  refine ⟨h.count.trans (congrArg (4 + ·) (size.symm.trans count)),?_,owner,
+    ep.trans (Nat.zero_add _),Nat.eq_sub_of_add_eq g,Nat.eq_sub_of_add_eq a⟩
+  rw [fuel,(Nat.eq_zero_of_add_eq_zero peer).1,Nat.add_zero,owner]
 
 theorem offsets {moved : List ByteOp} {bad : ByteOp}
     (loc : ServicePilotCutRx.Location serial maximum moved bad c)
