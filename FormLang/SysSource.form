@@ -1,0 +1,100 @@
+import SysReadText
+import SysValidation
+import SysDecision
+import SysScan
+
+# Parsing and range checking on the reference side: consume *all*
+# tokens and require each completed numeral (including A headers) to fit.
+def SysInRange : SysSource -> Prop := fun (s : SysSource) => sysLex s SysFits
+def SysReference : SysSource -> Prop := fun (s : SysSource) => Both (SysInRange s) (sysLex s SysComplete)
+theorem sys_reference_iff : forall (s : SysSource) (t : SysTokens), SysLex (sysText s) sysNone t ->
+    Both (SysReference s -> SysGood t sysStart) (SysGood t sysStart -> SysReference s)
+  by term fun (s : SysSource) (t : SysTokens) (lex : SysLex (sysText s) sysNone t) =>
+    (fun (h : SysLexExact (sysText s) sysNone t) =>
+      both_intro (SysReference s -> SysGood t sysStart) (SysGood t sysStart -> SysReference s)
+        (fun (r : SysReference s) => r (SysGood t sysStart)
+          (fun (w : SysInRange s) (p : sysLex s SysComplete) => both_intro (SysFits t) (SysAccept t)
+            (h SysFits (fun (X : Prop) => X) w)
+            (sys_parse_accept t (h SysComplete (fun (X : Prop) => X) p))))
+        (fun (g : SysGood t sysStart) => g (SysReference s)
+          (fun (w : SysFits t) (a : SysAccept t) => both_intro (SysInRange s) (sysLex s SysComplete)
+            (symm Prop (sysLex s SysFits) (SysFits t) (h SysFits) (fun (X : Prop) => X) w)
+            (symm Prop (sysLex s SysComplete) (SysComplete t) (h SysComplete) (fun (X : Prop) => X)
+              (sys_accept_parse t (sys_lex_stream (sysText s) sysNone t lex) a)))))
+      (sys_lex_exact (sysText s) sysNone t lex)
+theorem sys_checked_iff : forall (q : Count) (s : SysSource) (t : SysTokens),
+    SysThreshold q -> SysLex (sysText s) sysNone t ->
+    Both (SysChecked q s -> SysGood t sysStart) (SysGood t sysStart -> SysChecked q s)
+  by term fun (q : Count) (s : SysSource) (t : SysTokens) (hq : SysThreshold q) (h : SysLex (sysText s) sysNone t)
+    (Z : Prop) (k : (SysChecked q s -> SysGood t sysStart) -> (SysGood t sysStart -> SysChecked q s) -> Z) =>
+    sys_scan_exact q hq (sysText s) sysNone t h sysStart Z
+      (fun (to : SysSmall sysNone -> SysChecked q s -> SysGood t sysStart)
+        (back : SysGood t sysStart -> Both (SysSmall sysNone) (SysChecked q s)) =>
+        k (to sys_word_zero) (fun (g : SysGood t sysStart) =>
+          both_right (SysSmall sysNone) (SysChecked q s) (back g)))
+
+# Character-level recognition theorem. No validity, fit, fuel or input
+# length premise is required, only constructor evidence for the source.
+theorem sys_source_iff : forall (q : Count) (s : SysSource), SysThreshold q -> SysCodes s ->
+    Both (SysChecked q s -> SysReference s) (SysReference s -> SysChecked q s)
+  by term fun (q : Count) (s : SysSource) (hq : SysThreshold q) (hs : SysCodes s) (Z : Prop)
+    (k : (SysChecked q s -> SysReference s) -> (SysReference s -> SysChecked q s) -> Z) =>
+    sys_lex_source s hs Z (fun (t : SysTokens) (h : SysLex (sysText s) sysNone t) =>
+      sys_reference_iff s t h Z (fun (to : SysReference s -> SysGood t sysStart) (back : SysGood t sysStart -> SysReference s) =>
+        sys_checked_iff q s t hq h Z (fun (f : SysChecked q s -> SysGood t sysStart) (g : SysGood t sysStart -> SysChecked q s) =>
+          k (fun (a : SysChecked q s) => back (f a)) (fun (a : SysReference s) => g (to a)))))
+theorem sys_source_rejection : forall (q : Count) (s : SysSource), SysThreshold q -> SysCodes s ->
+    Both ((SysReference s -> VoidP) -> SysChecked q s -> VoidP)
+      ((SysChecked q s -> VoidP) -> SysReference s -> VoidP)
+  by term fun (q : Count) (s : SysSource) (hq : SysThreshold q) (hs : SysCodes s) (Z : Prop)
+    (k : ((SysReference s -> VoidP) -> SysChecked q s -> VoidP) ->
+      ((SysChecked q s -> VoidP) -> SysReference s -> VoidP) -> Z) =>
+    sys_source_iff q s hq hs Z (fun (f : SysChecked q s -> SysReference s) (g : SysReference s -> SysChecked q s) =>
+      k (fun (b : SysReference s -> VoidP) (a : SysChecked q s) => b (f a))
+        (fun (b : SysChecked q s -> VoidP) (a : SysReference s) => b (g a)))
+
+# Constructive yes/no, with a negative proof rather than time-out.
+theorem sys_dec_word : forall (q : Count) (v : Count), SysThreshold q -> IsCount v -> SysDec (SysWord v)
+  by term fun (q : Count) (v : Count) (hq : SysThreshold q) (hv : IsCount v) (Z : Prop)
+    (yes : SysWord v -> Z) (no : (SysWord v -> VoidP) -> Z) =>
+    sys_dec_lt v (sysLimit q) hv (sys_limit_nat q (sys_threshold_count q hq)) Z
+      (fun (l : LtN v (sysLimit q)) => yes (sys_bound_word q v hq l))
+      (fun (bad : LtN v (sysLimit q) -> VoidP) => no (fun (w : SysWord v) => bad (sys_word_bound q v hq w)))
+theorem sys_dec_fits : forall (q : Count) (t : SysTokens), SysThreshold q -> SysStream t -> SysDec (SysFits t)
+  by term fun (q : Count) (t : SysTokens) (hq : SysThreshold q) (h : SysStream t) =>
+    h (fun (u : SysTokens) => SysDec (SysFits u)) (sys_yes SysPass SysPass sys_pass)
+      (fun (k : SysKey) (u : SysTokens) (hk : SysKeyword k) (ih : SysDec (SysFits u)) => ih)
+      (fun (v : Count) (u : SysTokens) (hv : IsCount v) =>
+        sys_dec_both (SysWord v) (SysFits u) (sys_dec_word q v hq hv))
+theorem sys_dec_source : forall (q : Count) (s : SysSource), SysThreshold q -> SysCodes s -> SysDec (SysChecked q s)
+  by term fun (q : Count) (s : SysSource) (hq : SysThreshold q) (hs : SysCodes s) (Z : Prop)
+    (yes : SysChecked q s -> Z) (no : (SysChecked q s -> VoidP) -> Z) =>
+    sys_lex_source s hs Z (fun (t : SysTokens) (h : SysLex (sysText s) sysNone t) =>
+      sys_checked_iff q s t hq h Z (fun (f : SysChecked q s -> SysGood t sysStart) (g : SysGood t sysStart -> SysChecked q s) =>
+        (fun (stream : SysStream t) => sys_dec_both (SysFits t) (SysAccept t)
+          (sys_dec_fits q t hq stream) (sys_decide t stream) Z
+          (fun (a : SysGood t sysStart) => yes (g a))
+          (fun (bad : SysGood t sysStart -> VoidP) => no (fun (a : SysChecked q s) => bad (f a))))
+          (sys_lex_stream (sysText s) sysNone t h)))
+
+# An accepted source supplies a real parse and a fitting range witness.
+theorem sys_checked_parse : forall (q : Count) (s : SysSource), SysThreshold q -> SysCodes s ->
+    SysChecked q s -> forall (Z : Prop), (forall (a : Stmt), SysParseText s a -> SysInRange s -> Z) -> Z
+  by term fun (q : Count) (s : SysSource) (hq : SysThreshold q) (hs : SysCodes s) (g : SysChecked q s) (Z : Prop)
+    (k : forall (a : Stmt), SysParseText s a -> SysInRange s -> Z) =>
+    sys_lex_source s hs Z (fun (t : SysTokens) (lex : SysLex (sysText s) sysNone t) =>
+      both_left (SysChecked q s -> SysGood t sysStart) (SysGood t sysStart -> SysChecked q s)
+        (sys_checked_iff q s t hq lex) g Z (fun (w : SysFits t) (acc : SysAccept t) =>
+          sys_accept_parse t (sys_lex_stream (sysText s) sysNone t lex) acc Z
+            (fun (a : Stmt) (p : SysParse t a sysNil) => k a (sys_parse_intro s t a lex p)
+              (symm Prop (SysInRange s) (SysFits t) (sys_lex_exact (sysText s) sysNone t lex SysFits)
+                (fun (X : Prop) => X) w))))
+theorem sys_parse_checked : forall (q : Count) (s : SysSource) (a : Stmt), SysThreshold q -> SysCodes s ->
+    SysParseText s a -> SysInRange s -> SysChecked q s
+  by term fun (q : Count) (s : SysSource) (a : Stmt) (hq : SysThreshold q) (hs : SysCodes s)
+    (p : SysParseText s a) (w : SysInRange s) =>
+    sys_parse_source s a hs p (SysChecked q s) (fun (t : SysTokens) (lex : SysLex (sysText s) sysNone t)
+      (h : SysParse t a sysNil) => both_right (SysChecked q s -> SysGood t sysStart) (SysGood t sysStart -> SysChecked q s)
+        (sys_checked_iff q s t hq lex) (both_intro (SysFits t) (SysAccept t)
+          (sys_lex_exact (sysText s) sysNone t lex SysFits (fun (X : Prop) => X) w)
+          (sys_parse_accept t (fun (Z : Prop) (k : forall (x : Stmt), SysParse t x sysNil -> Z) => k a h))))
