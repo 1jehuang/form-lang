@@ -86,9 +86,9 @@ private theorem offsets {a f topSlot : Nat} (ha : a % 8 = 0)
     atSlot _ _ (by omega),atSlot _ _ (by omega),atSlot _ _ (by omega),atSlot _ _ (by omega)⟩
 
 private theorem memory {i : Bool} {u : St} (cs : u.cs = 0x23)
-    (top : 8*u.rsp0 = token i+16384) (s : XSt) (pc vec : Nat) (gf : Nat → Nat) (a : Nat) :
-    (project s {push vec (push 0 (deliver pc gf (prior s i u))) with rip := 0x100239}).m.mem a =
-      (install s i ⟨vec,0,u.rip,u.rflags,8*u.rsp,u.ss,u.gpr,decide (gf u.rflags / 1024 % 2 = 1)⟩).m.mem a := by
+    (top : 8*u.rsp0 = token i+16384) (s : XSt) (pc vec err : Nat) (gf : Nat → Nat) (a : Nat) :
+    (project s {push vec (push err (deliver pc gf (prior s i u))) with rip := 0x100239}).m.mem a =
+      (install s i ⟨vec,err,u.rip,u.rflags,8*u.rsp,u.ss,u.gpr,decide (gf u.rflags / 1024 % 2 = 1)⟩).m.mem a := by
   obtain ⟨pos,room,low⟩ := layout top
   clear top
   have aligned : current % 8 = 0 := by decide
@@ -101,8 +101,8 @@ private theorem memory {i : Bool} {u : St} (cs : u.cs = 0x23)
   clear topWord
   by_cases ha : a % 8 = 0
   · rw [ite_eq_left ha,show 8*(a/8) = a by omega]
-    obtain ⟨v,err,ip,cs',fl,sp,ss⟩ := offsets ha pos room
-    simp only [v,err,ip,cs',fl,sp,ss]
+    obtain ⟨v,errSlot,ip,cs',fl,sp,ss⟩ := offsets ha pos room
+    simp only [v,errSlot,ip,cs',fl,sp,ss]
     by_cases same : a = current
     · have ne (d : Nat) : a ≠ f+120+d := by omega
       simp only [ne,show a ≠ f+120 by omega,ite_eq_left same,ite_false]
@@ -117,22 +117,29 @@ private theorem memory {i : Bool} {u : St} (cs : u.cs = 0x23)
       show a ≠ f+120+24 from ne 3,show a ≠ f+120+32 from ne 4,
       show a ≠ f+120+40 from ne 5,show a ≠ f+120+48 from ne 6,ite_false]
 
+/-- Normalize a delivered frame given an explicit error word and vector. -/
+theorem normalized_error {i : Bool} {u : St} (cs : u.cs = 0x23)
+    (top : 8*u.rsp0 = token i+16384) (s : XSt) (pc vec err : Nat) (gf : Nat → Nat) :
+    project s {push vec (push err (deliver pc gf (prior s i u))) with rip := 0x100239} =
+      install s i ⟨vec,err,u.rip,u.rflags,8*u.rsp,u.ss,u.gpr,decide (gf u.rflags / 1024 % 2 = 1)⟩ := by
+  let z : St := {push vec (push err (deliver pc gf (prior s i u))) with rip := 0x100239}
+  have ptr : 8*z.rsp = frame i + 120 := by
+    change 8*(u.rsp0-5-1-1) = _
+    have := (layout top).1; omega
+  have mem := funext (memory cs top s pc vec err gf)
+  change project s z = _
+  unfold project
+  rw [ptr]
+  exact congrArg (fun m => {s with df := decide (gf u.rflags / 1024 % 2 = 1), m := {s.m with
+    mem := m, reg := X86.upd u.gpr RSP (frame i+120)}}) mem
+
 /-- Normalize a delivered frame after pushing a synthetic zero error and a vector.
 The delivery PC and vector need not belong to the paired image. -/
 theorem normalized_no_error {i : Bool} {u : St} (cs : u.cs = 0x23)
     (top : 8*u.rsp0 = token i+16384) (s : XSt) (pc vec : Nat) (gf : Nat → Nat) :
     project s {push vec (push 0 (deliver pc gf (prior s i u))) with rip := 0x100239} =
       install s i ⟨vec,0,u.rip,u.rflags,8*u.rsp,u.ss,u.gpr,decide (gf u.rflags / 1024 % 2 = 1)⟩ := by
-  let z : St := {push vec (push 0 (deliver pc gf (prior s i u))) with rip := 0x100239}
-  have ptr : 8*z.rsp = frame i + 120 := by
-    change 8*(u.rsp0-5-1-1) = _
-    have := (layout top).1; omega
-  have mem := funext (memory cs top s pc vec gf)
-  change project s z = _
-  unfold project
-  rw [ptr]
-  exact congrArg (fun m => {s with df := decide (gf u.rflags / 1024 % 2 = 1), m := {s.m with
-    mem := m, reg := X86.upd u.gpr RSP (frame i+120)}}) mem
+  exact normalized_error cs top s pc vec 0 gf
 
 /-- At the common interrupt label the projected machine agrees on every
 register and word, not just on the fields that the classifier reads. -/
