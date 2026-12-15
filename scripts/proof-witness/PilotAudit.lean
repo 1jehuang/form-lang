@@ -14,6 +14,8 @@ import FormLang.Architecture.ServicePilotCutRegression
 import FormLang.Architecture.ServicePilotTickExamples
 import FormLang.Architecture.ServicePilotTickFailure
 import FormLang.Architecture.ServicePilotTickSelect
+import FormLang.Architecture.ServicePilotProbeResult
+import FormLang.Architecture.ServicePilotProbeRefusal
 
 /-! Development pilot only. Audit the entire imported pilot graph rather
 than a selection of end theorems. In particular, this includes private
