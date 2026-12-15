@@ -1,0 +1,75 @@
+import NativeCheckedHandoff
+
+# In the success arm the consumer can use only the bytes in the output
+# file. The failure arm has the original destination, not a new empty file
+# or a reference file. The observation is indexed by BOTH status and file.
+def Handoff : Prop -> HBytes -> (HBytes -> Prop) -> HFile -> Bool -> HFile -> Prop :=
+  fun (G : Prop) (ref : HBytes) (Next : HBytes -> Prop) (prior : HFile) (ok : Bool) (out : HFile) =>
+    forall (P : Bool -> HFile -> Prop),
+      (forall (bs : HBytes), G -> HEq bs ref -> Next bs -> P trueB (hPresent bs)) ->
+      ((G -> VoidP) -> P falseB prior) -> P ok out
+
+theorem handoff_effect : forall (G : Prop) (ref : HBytes) (Next : HBytes -> Prop)
+    (prior : HFile) (ok : Bool) (out : HFile),
+    Handoff G ref Next prior ok out -> HEffect G prior ref ok out
+  by term fun (G : Prop) (ref : HBytes) (Next : HBytes -> Prop) (prior : HFile) (ok : Bool) (out : HFile)
+    (h : Handoff G ref Next prior ok out) (P : Bool -> HFile -> Prop)
+    (yes : G -> P trueB (hPresent ref)) =>
+    h P (fun (bs : HBytes) (g : G) (e : HEq bs ref) (n : Next bs) =>
+      hSym bs ref e (fun (file : HBytes) => P trueB (hPresent file)) (yes g))
+
+theorem handoff_exact : forall (A : Prop) (G : Prop) (ref : HBytes) (Next : HBytes -> Prop)
+    (prior : HFile) (ok : Bool) (out : HFile), HIff A (HEffect G prior ref ok out) ->
+    (G -> Next ref) -> HIff A (Handoff G ref Next prior ok out)
+  by term fun (A : Prop) (G : Prop) (ref : HBytes) (Next : HBytes -> Prop) (prior : HFile) (ok : Bool) (out : HFile)
+    (e : HIff A (HEffect G prior ref ok out)) (next : G -> Next ref) =>
+    hIff A (Handoff G ref Next prior ok out)
+      (fun (a : A) (P : Bool -> HFile -> Prop)
+        (yes : forall (bs : HBytes), G -> HEq bs ref -> Next bs -> P trueB (hPresent bs)) =>
+        hTo A (HEffect G prior ref ok out) e a P (fun (g : G) => yes ref g (hRefl ref) (next g)))
+      (fun (h : Handoff G ref Next prior ok out) => hFrom A (HEffect G prior ref ok out) e
+        (handoff_effect G ref Next prior ok out h))
+
+theorem handoff_success : forall (G : Prop) (ref : HBytes) (Next : HBytes -> Prop) (prior : HFile) (out : HFile),
+    Handoff G ref Next prior trueB out -> out (fun (bs : HBytes) => Both (HEq bs ref) (Next bs)) VoidP
+  by term fun (G : Prop) (ref : HBytes) (Next : HBytes -> Prop) (prior : HFile) (out : HFile)
+    (h : Handoff G ref Next prior trueB out) =>
+    h (fun (b : Bool) (f : HFile) => b Prop (f (fun (bs : HBytes) => Both (HEq bs ref) (Next bs)) VoidP) HTrue)
+      (fun (bs : HBytes) (g : G) => both_intro (HEq bs ref) (Next bs)) (fun (ng : G -> VoidP) => hTrue)
+
+theorem handoff_failure : forall (G : Prop) (ref : HBytes) (Next : HBytes -> Prop) (prior : HFile) (out : HFile),
+    HIff (Handoff G ref Next prior falseB out) (Both (G -> VoidP) (HFileEq prior out))
+  by term fun (G : Prop) (ref : HBytes) (Next : HBytes -> Prop) (prior : HFile) (out : HFile) =>
+    hIff (Handoff G ref Next prior falseB out) (Both (G -> VoidP) (HFileEq prior out))
+      (fun (h : Handoff G ref Next prior falseB out) =>
+        hTo (HEffect G prior ref falseB out) (Both (G -> VoidP) (HFileEq prior out)) (hFailure G prior ref out)
+          (handoff_effect G ref Next prior falseB out h))
+      (fun (n : Both (G -> VoidP) (HFileEq prior out)) (P : Bool -> HFile -> Prop)
+        (yes : forall (bs : HBytes), G -> HEq bs ref -> Next bs -> P trueB (hPresent bs))
+        (no : (G -> VoidP) -> P falseB prior) =>
+        n (P falseB out) (fun (ng : G -> VoidP) (e : HFileEq prior out) => e (P falseB) (no ng)))
+
+# The staged bytes and the arbitrary candidate are each equal to the
+# actual loaded file. Nothing about candidate provenance is required.
+def HandoffMatch : HBytes -> HBytes -> (HBytes -> Prop) -> HBytes -> Prop :=
+  fun (candidate : HBytes) (tmp : HBytes) (Next : HBytes -> Prop) (bs : HBytes) =>
+    forall (Z : Prop), (HEq candidate bs -> HEq tmp bs -> Next bs -> Z) -> Z
+
+def HandoffPublish : HBytes -> (HBytes -> Prop) -> Prop := fun (ref : HBytes) (Next : HBytes -> Prop) =>
+  forall (present : Prop) (candidate : HBytes) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes)
+    (rename : Prop), HRecorded m -> forall (prior : HFile) (ok : Bool) (out : HFile),
+    HIff (HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp ok out)
+      (Handoff (HPinned present candidate ref m w cap tmp rename) ref (HandoffMatch candidate tmp Next) prior ok out)
+
+theorem handoff_checked : forall (r : Count) (ref : HBytes) (Next : HBytes -> Prop),
+    HArtifact r ref -> Next ref -> HandoffPublish ref Next
+  by term fun (r : Count) (ref : HBytes) (Next : HBytes -> Prop) (hr : HArtifact r ref) (n : Next ref)
+    (present : Prop) (candidate : HBytes) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes)
+    (rename : Prop) (hm : HRecorded m) (prior : HFile) (ok : Bool) (out : HFile) =>
+    handoff_exact (HEffect (HChecked present candidate ref m w cap tmp rename) prior tmp ok out)
+      (HPinned present candidate ref m w cap tmp rename) ref (HandoffMatch candidate tmp Next) prior ok out
+      (hCheckedExact r present candidate ref m w cap tmp rename hr hm prior ok out)
+      (fun (g : HPinned present candidate ref m w cap tmp rename) (Z : Prop)
+        (k : HEq candidate ref -> HEq tmp ref -> Next ref -> Z) =>
+        g Z (fun (s : present) (e : HEq candidate ref) (v : HStage m w cap tmp (hLen ref))
+          (t : HEq tmp ref) (j : rename) => k e t n))

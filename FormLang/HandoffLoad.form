@@ -1,0 +1,47 @@
+import Handoff
+import ElfNative
+
+# Retain the generated image and the location of all its regions, but
+# index the reload, fetch graph and terminal by the file being consumed.
+def HandoffElf : Count -> (Count -> Count) -> HBytes -> RvChunk -> HBytes -> Prop :=
+  fun (r : Count) (d : Count -> Count) (boot : HBytes) (c : RvChunk) (file : HBytes) => forall (Z : Prop),
+    (forall (ws : HBytes) (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes),
+      ElfPage r (rvLength c) page hdr -> ElfSpan r (elfPage r) page hdr -> ElfSpan r (elfBoot r) boot stub ->
+      ElfSpan r (rvLength c) ws raw -> EqN (hLen (hCat stub raw)) (elfSize r (rvLength c)) ->
+      HEq file (hCat hdr (hCat stub raw)) -> ElfReload r (rvLength c) ws raw (hCat page (hCat boot ws)) file ->
+      HArtifact r file -> ElfRvFetch r d c file -> ElfLast r (rvLength c) file -> Z) -> Z
+
+theorem handoff_artifact : forall (r : Count) (n : Count) (ws : HBytes) (raw : HBytes) (cells : HBytes) (file : HBytes),
+    ElfReload r n ws raw cells file -> HArtifact r file
+  by term fun (r : Count) (n : Count) (ws : HBytes) (raw : HBytes) (cells : HBytes) (file : HBytes)
+    (h : ElfReload r n ws raw cells file) => h (HArtifact r file)
+      (fun (p : HPack32 r cells file) (a : HArtifact r file) (e : HElfOK r (elfStop r n) (hLen cells))
+        (rd : ElfRead r file cells) (hit : ElfPlaced (hShell r) ws (elfRead32 r file))
+        (b : ElfPlaced (elfPayloadOffset r) raw file) (end : ElfEnd (elfCount r n) (elfRead32 r file))
+        (stop : ElfEnd (elfFileSize r n) file) => a)
+
+# Construct the pin from the writer. All later descriptor observations
+# are universally quantified, including those that cannot publish.
+def HandoffNative : Prop := forall (r : Count) (d : Count -> Count) (boot : HBytes) (c : RvChunk),
+    ElfNative r d boot c -> forall (Z : Prop),
+    (forall (ref : HBytes), HandoffElf r d boot c ref -> HandoffPublish ref (HandoffElf r d boot c) -> Z) -> Z
+theorem handoff_native : HandoffNative
+  by term fun (r : Count) (d : Count -> Count) (boot : HBytes) (c : RvChunk) (h : ElfNative r d boot c)
+    (Z : Prop) (k : forall (ref : HBytes), HandoffElf r d boot c ref -> HandoffPublish ref (HandoffElf r d boot c) -> Z) =>
+    h Z (fun (ws : HBytes) (page : HBytes) (hdr : HBytes) (stub : HBytes) (raw : HBytes)
+      (head : ElfPage r (rvLength c) page hdr) (p : ElfSpan r (elfPage r) page hdr) (f : ElfSpan r (elfBoot r) boot stub)
+      (s : ElfSpan r (rvLength c) ws raw) (len : EqN (hLen (hCat stub raw)) (elfSize r (rvLength c)))
+      (read : ElfReload r (rvLength c) ws raw (hCat page (hCat boot ws)) (hCat hdr (hCat stub raw)))
+      (fetch : ElfRvFetch r d c (hCat hdr (hCat stub raw))) (last : ElfLast r (rvLength c) (hCat hdr (hCat stub raw))) =>
+      (fun (a : HArtifact r (hCat hdr (hCat stub raw))) =>
+        (fun (load : HandoffElf r d boot c (hCat hdr (hCat stub raw))) =>
+          k (hCat hdr (hCat stub raw)) load (handoff_checked r (hCat hdr (hCat stub raw)) (HandoffElf r d boot c) a load))
+        (fun (Y : Prop) (j : forall (v : HBytes) (q : HBytes) (u : HBytes) (b : HBytes) (t : HBytes),
+          ElfPage r (rvLength c) q u -> ElfSpan r (elfPage r) q u -> ElfSpan r (elfBoot r) boot b ->
+          ElfSpan r (rvLength c) v t -> EqN (hLen (hCat b t)) (elfSize r (rvLength c)) ->
+          HEq (hCat hdr (hCat stub raw)) (hCat u (hCat b t)) ->
+          ElfReload r (rvLength c) v t (hCat q (hCat boot v)) (hCat hdr (hCat stub raw)) ->
+          HArtifact r (hCat hdr (hCat stub raw)) -> ElfRvFetch r d c (hCat hdr (hCat stub raw)) ->
+          ElfLast r (rvLength c) (hCat hdr (hCat stub raw)) -> Y) =>
+          j ws page hdr stub raw head p f s len (hRefl (hCat hdr (hCat stub raw))) read a fetch last))
+      (handoff_artifact r (rvLength c) ws raw (hCat page (hCat boot ws)) (hCat hdr (hCat stub raw)) read))
