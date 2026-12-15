@@ -11,6 +11,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'serverless'))
 import isolation
+import tcg_inventory
 
 
 REJECTED, CANCELLED, INVALID, RESULT = range(4)  # native/mailbox.h
@@ -105,7 +106,8 @@ def exchange(send, receive, scenario):
 
 def boot(elf, scenario):
     deadline = time.monotonic() + BOOT_SECONDS
-    with subprocess.Popen(isolation.command(elf), stdin=subprocess.PIPE,
+    argv = tcg_inventory.check_argv(isolation.command(elf), elf)
+    with subprocess.Popen(argv, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, bufsize=0) as guest:
         sent, seen = bytearray(), bytearray()
 
@@ -165,6 +167,10 @@ def compare(elf):
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         raise SystemExit('usage: serial_pilot.py pilot.elf')
+    # Separate paused instance, before any firmware runs. No monitor is
+    # attached to the regression boots, which use stdio for COM1 instead.
+    tcg_inventory.check_inventory(isolation.command(sys.argv[1]), sys.argv[1])
+    print('PASS: paused pilot TCG profile, 1 CPU, 32 MiB and expected devices.')
     compare(sys.argv[1])
     print('PASS: six UART exchanges, seven ring-3 calls. Four protocol failure boots halted.')
     print('PASS: queued seventh request produced no additional reply or guest call.')
