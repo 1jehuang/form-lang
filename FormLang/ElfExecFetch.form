@@ -1,0 +1,75 @@
+import ElfExecClass
+
+# No source or chunk argument. Interpret the numeric little-endian read by
+# its relational inverse on emitted tuples, then dispatch via rvDecode.
+def elfExecRead : Count -> HBytes -> ElfIndex := fun (r : Count) (file : HBytes) (p : Count) =>
+  ElfAt (elfRead32 r file) (addN (hShell r) p)
+def elfExecImage : Count -> (Count -> Count) -> HBytes -> RvImage :=
+  fun (r : Count) (d : Count -> Count) (file : HBytes) (p : Count) (x : RvWord) =>
+    Both (RvEmitted x) (elfExecRead r file p (elfRaw d x))
+def elfExecStep : Count -> (Count -> Count) -> forall (S : Type2), RvAction S -> HBytes -> RvEdge S :=
+  fun (r : Count) (d : Count -> Count) (S : Type2) (act : RvAction S) (file : HBytes) =>
+    rvStepW S act (elfExecImage r d file)
+
+theorem elf_exec_fetch : forall (r : Count) (d : Count -> Count) (c : RvChunk) (file : HBytes),
+    RvFlat c -> ElfRvFetch r d c file -> forall (p : Count) (x : RvWord),
+    rvWords (rvCells c) p x -> elfExecImage r d file p x
+  by term fun (r : Count) (d : Count -> Count) (c : RvChunk) (file : HBytes) (flat : RvFlat c)
+    (read : ElfRvFetch r d c file) (p : Count) (x : RvWord) (get : rvWords (rvCells c) p x) =>
+    get (elfExecImage r d file p) (fun (i : RvInstr) (at : rvCells c p i) =>
+      both_intro (RvEmitted (rvEncode i)) (elfExecRead r file p (elfInsn d i))
+        (rv_emitted i (rv_flat_ready c flat p i at))
+        (hFrom (elfExecRead r file p (elfInsn d i)) (ElfRvCell d c p (elfInsn d i))
+          (read p (elfInsn d i) (both_left (IsCount p) (LtN p (rvLength c)) (rv_flat_bound c flat p i at)))
+          (fun (P : Count -> Prop) (k : forall (y : RvWord), rvWords (rvCells c) p y -> P (elfRaw d y)) =>
+            k (rvEncode i) (rv_cell (rvCells c) p i at))))
+
+theorem elf_exec_lift : forall (r : Count) (d : Count -> Count) (S : Type2) (act : RvAction S) (c : RvChunk) (file : HBytes),
+    RvFlat c -> ElfRvFetch r d c file ->
+    RvSim S (rvStepW S act (rvWords (rvCells c))) (elfExecStep r d S act file)
+  by term fun (r : Count) (d : Count -> Count) (S : Type2) (act : RvAction S) (c : RvChunk) (file : HBytes)
+    (flat : RvFlat c) (read : ElfRvFetch r d c file) =>
+    rv_lift_edges S (rvStepW S act (rvWords (rvCells c))) (elfExecStep r d S act file)
+      (fun (p : Count) (s : S) (q : Count) (t : S) (edge : rvStepW S act (rvWords (rvCells c)) p s q t)
+        (Z : Prop) (k : forall (x : RvWord), elfExecImage r d file p x -> rvDecode x (act p s q t) -> Z) =>
+        edge Z (fun (x : RvWord) (get : rvWords (rvCells c) p x) =>
+          k x (elf_exec_fetch r d c file flat read p x get)))
+
+def ElfExecTail : RvChunk -> Count -> Prop := fun (c : RvChunk) (p : Count) =>
+  forall (i : RvInstr), rvCells c p i -> forall (P : RvPost), P rvEcall -> P i
+# The reverse direction of the loader graph rules out an alternate
+# numeric read at the terminal PC. No general tuple injectivity assumed.
+theorem elf_exec_last : forall (r : Count) (d : Count -> Count) (c : RvChunk) (p : Count) (file : HBytes),
+    RvDouble d -> IsCount p -> ElfExecTail c p -> ElfRvFetch r d c file -> forall (n : Count),
+    elfExecRead r file p n -> EqN n ex73
+  by term fun (r : Count) (d : Count -> Count) (c : RvChunk) (p : Count) (file : HBytes) (hd : RvDouble d)
+    (hp : IsCount p) (tail : ElfExecTail c p) (read : ElfRvFetch r d c file) (n : Count)
+    (hit : elfExecRead r file p n) =>
+    hTo (elfExecRead r file p n) (ElfRvCell d c p n)
+      (read p n hp) hit (fun (v : Count) => EqN v ex73)
+      (fun (x : RvWord) (get : rvWords (rvCells c) p x) =>
+        get (fun (y : RvWord) => EqN (elfRaw d y) ex73)
+          (fun (i : RvInstr) (at : rvCells c p i) =>
+            tail i at (fun (j : RvInstr) => EqN (elfInsn d j) ex73) (elf_ecall_word d hd)))
+
+def ElfExecStop : Count -> (Count -> Count) -> forall (S : Type2), RvAction S -> HBytes -> Count -> S -> Prop :=
+  fun (r : Count) (d : Count -> Count) (S : Type2) (act : RvAction S) (file : HBytes) (p : Count) (s : S) =>
+    Both (elfExecImage r d file p (rvEncode rvEcall))
+      (forall (q : Count) (t : S), elfExecStep r d S act file p s q t -> VoidP)
+theorem elf_exec_stop : forall (r : Count) (d : Count -> Count) (S : Type2) (act : RvAction S) (c : RvChunk) (p : Count) (file : HBytes),
+    RvDouble d -> RvFlat c -> IsCount p -> rvCells c p rvEcall -> ElfExecTail c p -> ElfRvFetch r d c file -> forall (s : S),
+    (forall (q : Count) (t : S), act p s q t rvEcall -> VoidP) -> ElfExecStop r d S act file p s
+  by term fun (r : Count) (d : Count -> Count) (S : Type2) (act : RvAction S) (c : RvChunk) (p : Count) (file : HBytes)
+    (hd : RvDouble d) (flat : RvFlat c) (hp : IsCount p) (endcell : rvCells c p rvEcall) (tail : ElfExecTail c p) (read : ElfRvFetch r d c file) (s : S)
+    (block : forall (q : Count) (t : S), act p s q t rvEcall -> VoidP) =>
+    both_intro (elfExecImage r d file p (rvEncode rvEcall))
+      (forall (q : Count) (t : S), elfExecStep r d S act file p s q t -> VoidP)
+      (elf_exec_fetch r d c file flat
+        read p (rvEncode rvEcall) (rv_cell (rvCells c) p rvEcall endcell))
+      (fun (q : Count) (t : S) (edge : elfExecStep r d S act file p s q t) =>
+        edge VoidP (fun (x : RvWord) (get : elfExecImage r d file p x)
+          (decoded : rvDecode x (act p s q t)) =>
+          get VoidP (fun (ok : RvEmitted x) (hit : elfExecRead r file p (elfRaw d x)) =>
+            block q t (rv_decode_encode rvEcall rv_is_ecall (act p s q t) (fun (A : Prop) => A)
+              (ok ElfExecClass elf_exec_class d hd (elf_exec_last r d c p file hd hp tail read (elfRaw d x) hit)
+                (fun (y : RvWord) => rvDecode y (act p s q t)) decoded)))))
