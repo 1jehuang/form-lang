@@ -1,6 +1,7 @@
 import FormLang.Architecture.BootInputWitness
 import FormLang.Architecture.ServicePlatformLanding
 import FormLang.Architecture.ServicePlatformInitGuard
+import FormLang.Architecture.ServicePlatformWrapDecode
 import FormLang.Architecture.BootPortSetup
 import FormLang.Backend.X64StagedRun
 
@@ -8,7 +9,7 @@ import FormLang.Backend.X64StagedRun
 Static observation only. From the repository root with the paired template:
   lake build FormLang.Architecture.BootInputWitness FormLang.Backend.X64StagedRun
   lake build FormLang.Architecture.ServicePlatformLanding FormLang.Architecture.BootPortSetup
-  lake build FormLang.Architecture.ServicePlatformInitGuard
+  lake build FormLang.Architecture.ServicePlatformInitGuard FormLang.Architecture.ServicePlatformWrapDecode
   scripts/check-proof.py scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -21,6 +22,7 @@ open FormLang.Backend.X64 FormLang.Sys.KBootPages
 #print axioms ServicePlatformLanding.call
 #print axioms ServicePlatformInitCode.linked
 #print axioms ServicePlatformInitGuard.guards
+#print axioms ServicePlatformWrapDecode.decode
 #print axioms BootPortSetup.exact_bytes
 #print axioms BootPortSetup.trace
 
@@ -48,8 +50,40 @@ private def bootMatches (b : ByteArray) : Bool :=
     ServicePlatformLanding.decodeCall (b.extract 0x1116 0x111b) 0x100116 ==
       some (0x10040d, 0x10011b)
 
+-- Walk fallthrough bytes, not the dynamic path taken by either tenant.
+open ServicePlatformWrapDecode in
+private def checkWrapDecode (b : ByteArray) : IO Unit := do
+  let mut off := 0x140d
+  let mut calls := 0
+  let mut branches := 0
+  let mut mutations := 0
+  for _ in [:44] do
+    let window := (b.extract off (min (off + 15) 0x150b)).data.toList
+    let some (op, n) := decode window | throw (IO.userError s!"no wrapper decode at {off}")
+    unless 0 < n && n ≤ window.length do
+      throw (IO.userError s!"invalid wrapper length {n} at {off}")
+    let bytes := window.take n
+    let expected := some (op, n)
+    unless decode bytes == expected && decode (bytes ++ [0xff, 0, 0xc3]) == expected do
+      throw (IO.userError s!"tail-dependent wrapper decode at {off}")
+    if (decode (bytes.take (n - 1))).isSome then
+      throw (IO.userError s!"decoded truncated wrapper instruction at {off}")
+    for i in [:n] do
+      if decode (window.set i (window[i]! ^^^ 1)) == expected then
+        throw (IO.userError s!"unchanged wrapper decode after mutation at {off + i}")
+      mutations := mutations + 1
+    match op with
+    | .call _ => calls := calls + 1
+    | .ja _ | .jne _ => branches := branches + 1
+    | _ => pure ()
+    off := off + n
+  unless off == 0x150b && calls == 5 && branches == 6 && mutations == 254 do
+    throw (IO.userError s!"wrapper coverage: end {off}, {calls} calls, {branches} branches, {mutations} mutations")
+  IO.println s!"PASS: 44 wrapper instructions, {calls} calls, {branches} branches, truncations, tails and {mutations} mutations"
+
 private def checkLaunch (b : ByteArray) : IO Unit := do
   unless ServicePlatformInitCode.check b do throw (IO.userError "unexpected start_service bytes")
+  checkWrapDecode b
   -- Pin return and target PCs independently of the caller encoder.
   let calls : List (Nat × Nat × PairedProcedures.Role) :=
     [(0x100420, 0x100cb0, .reset),
