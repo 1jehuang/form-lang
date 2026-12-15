@@ -1,6 +1,7 @@
 # Hosted build of one immutable module closure. See driver.form for device IDs.
 # Request 70 path, 71 kind (1 ELF, 2 ISA, 3 serialized, 4 check,
-# 5 check sealed imports.form snapshot from 400000 up to [78] exclusive).
+# 5 check sealed imports.form snapshot from 400000 up to [78] exclusive,
+# 6..9 export this .form closure for a bare request of kind 1..4).
 # A nonzero [79] requests a regular audit root, with per-job reporting off.
 # Only contract.form sets up [131] and the pinned seed for --build.
 # Result 72 buffer, 73 length in bytes, 74 width, 75 diagnostic (0 success).
@@ -61,6 +62,12 @@ i = i + 1
 if i < 5 goto suffix_test
 ext = p - 5
 read_source:
+if kind < 6 goto local_source
+[75] = 647
+if ext == 0 goto halt
+if kind > 9 goto halt
+goto read_root
+local_source:
 [75] = 97
 if kind != 4 goto read_root
 if ext == 0 goto halt
@@ -215,6 +222,7 @@ resolved:
 if w < 2 goto halt
 if w > budget + 2 goto halt
 if [serial + w - 1] != 0 goto halt
+if kind >= 6 goto export_request
 p = 0
 save:
 [800000 + p] = [serial + p]
@@ -503,6 +511,99 @@ failed:
 if [12007] != 3 goto halt
 [75] = 60
 goto halt
+# Export the untouched, resolved snapshot, not normalized source, parsed
+# declarations, or any host verdict. The ROM always opens Root.form. Map
+# the first record to that name and reject any collision with an import.
+# The resolver checked every stem and body terminator, import name, source
+# bound, cycle and duplicate. An ASCII-only body is a ROM requirement.
+export_request:
+[75] = 647
+p = 400000
+last = 3000000
+record:
+if last >= 3008192 goto halt
+stem = p
+if p != 400000 goto find_body
+stem = [1649]
+find_body:
+if [p] == 0 goto found_body
+p = p + 1
+goto find_body
+found_body:
+p = p + 1
+start = p
+ascii:
+if [p] > 127 goto halt
+p = p + 1
+if [p - 1] != 0 goto ascii
+# Insert (stem, body) by byte order. Terminated stem order agrees with
+# filename order: the extension dot sorts below every identifier byte.
+i = last
+insert:
+if i == 3000000 goto keep
+q = [i - 2]
+n = 0
+compare:
+if [q + n] < [stem + n] goto keep
+if [q + n] > [stem + n] goto shift
+if [stem + n] == 0 goto halt
+n = n + 1
+goto compare
+shift:
+[i] = q
+[i + 1] = [i - 1]
+i = i - 2
+goto insert
+keep:
+[i] = stem
+[i + 1] = start
+last = last + 2
+if p < free goto record
+if p != free goto halt
+# Repeat name NUL data NUL and terminate with one extra NUL. All sources
+# are below 2497152. Reserve room for that last byte on each copy.
+i = 3000000
+dst = 7000016
+limit = 9097167
+emit_record:
+p = [i]
+emit_name:
+if [p] == 0 goto emit_suffix
+if dst >= limit goto halt
+[dst] = [p]
+p = p + 1
+dst = dst + 1
+goto emit_name
+emit_suffix:
+p = [1013]
+emit_ext:
+if dst >= limit goto halt
+[dst] = [p]
+p = p + 1
+dst = dst + 1
+if [p - 1] != 0 goto emit_ext
+p = [i + 1]
+emit_body:
+if dst >= limit goto halt
+[dst] = [p]
+p = p + 1
+dst = dst + 1
+if [p - 1] != 0 goto emit_body
+i = i + 2
+if i < last goto emit_record
+[dst] = 0
+dst = dst + 1
+# Little-endian kind and body size, unpacked into single-byte cells.
+[2999998] = kind - 5
+[2999999] = dst - 7000016
+[9995] = 7000000
+[9996] = 2999998
+[9997] = 16
+[9998] = 1
+[9999] = 6
+[72] = 7000000
+[73] = dst - 7000000
+[74] = 1
 success:
 [75] = 0
 halt:

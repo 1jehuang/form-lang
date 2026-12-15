@@ -90,6 +90,21 @@ def app_request(kind, sources):
     return struct.pack('<QQ', APP[kind][0], len(body)) + body
 
 
+def unpack_request(raw):
+    # Check only the transport. Never resolve imports or check Form here.
+    if not 16 < len(raw) <= 2097152 + 16:
+        raise ValueError('invalid request length')
+    tag, size = struct.unpack_from('<QQ', raw)
+    kind = next((name for name, spec in APP.items() if spec[0] == tag), None)
+    parts = raw[16:].split(b'\0')
+    if not kind or size != len(raw) - 16 or len(parts) % 2 or parts[-2:] != [b'', b'']:
+        raise ValueError('invalid request framing')
+    files = {parts[i].decode('ascii'): parts[i + 1] for i in range(0, len(parts) - 2, 2)}
+    if app_request(kind, files) != raw:
+        raise ValueError('unsorted or duplicate request files')
+    return kind, files
+
+
 def read_app(save, kind, reject=None):
     report = struct.unpack('<7Q', save(RESULT, 56))
     if reject is not None:
@@ -180,7 +195,12 @@ def boot(args, blob, negative=False, *, kind=None, app=None, reject=None):
 
 
 def run_application(args, blob, kind):
-    files = {'Root.form': args.application.read_bytes()}
+    if args.request:
+        kind, files = unpack_request(args.request.read_bytes())
+    else:
+        files = {'Root.form': args.application.read_bytes()}
+    if kind == 'check' and (args.reference or args.output):
+        raise ValueError('check requests do not produce output files')
     for module in args.include:
         if module.name in files:
             raise ValueError(f'duplicate application module {module.name}')
@@ -219,6 +239,14 @@ def app_controls(args, blob):
             root = Path(tmp)
             for filename, data in app.items():
                 (root / filename).write_bytes(data)
+            # Use a named, non-Root entry in addition to the Linux oracle.
+            (root / 'Entry.form').write_bytes(source)
+            subprocess.run([Path('form').resolve(), '--bare-request', '--kind', kind,
+                            'Entry.form', 'request'], cwd=root, env={}, check=True,
+                           stdout=subprocess.DEVNULL)
+            wire = (root / 'request').read_bytes()
+            if wire != app_request(kind, app) or unpack_request(wire) != (kind, app):
+                raise RuntimeError(f'bare request bytes differ: {name}')
             cmd = ['--check', 'Root.form'] if kind == 'check' else ['--kind', kind, 'Root.form', 'out']
             log = subprocess.check_output([Path('form').resolve(), *cmd], env={}, cwd=root)
             answer = b'' if kind == 'check' else (root / 'out').read_bytes()
@@ -246,7 +274,9 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('archive', nargs='?', type=Path, help='use an existing export instead of running ./form')
     mode.add_argument('--source-only', action='store_true', help='pack checkout directly without running ./form')
-    parser.add_argument('--application', type=Path, help='cold compile a Form source instead of saving the host')
+    application = parser.add_mutually_exclusive_group()
+    application.add_argument('--request', type=Path, help='run an existing form --bare-request export')
+    application.add_argument('--application', type=Path, help='cold compile a Form source instead of saving the host')
     parser.add_argument('--include', type=Path, action='append', default=[], help='sibling module to send with the application')
     parser.add_argument('--kind', choices=APP, help='application result (default: elf)')
     parser.add_argument('--reference', type=Path, help='byte oracle (default: form only for a no-output host build)')
@@ -257,9 +287,11 @@ def main():
     parser.add_argument('--timeout', type=int, default=300, help='seconds per boot')
     parser.add_argument('--controls', action='store_true')
     args = parser.parse_args()
-    if args.application:
+    if args.application or args.request:
         if args.controls or args.native_output:
-            parser.error('--application cannot be combined with --controls or --native-output')
+            parser.error('application mode cannot be combined with --controls or --native-output')
+        if args.request and (args.kind or args.include):
+            parser.error('a request already includes its kind and modules')
         if args.kind == 'check' and (args.reference or args.output):
             parser.error('--kind check does not produce a file')
     elif args.kind or args.include:
@@ -267,13 +299,13 @@ def main():
     files = sources()
     if args.archive:
         blob = args.archive.read_bytes()
-    elif args.source_only or args.application:
+    elif args.source_only or args.application or args.request:
         blob = pack(files)
     else:
         blob = exported(files)
     if blob != pack(files):
         raise ValueError('archive differs from current source texts or framing')
-    if args.application:
+    if args.application or args.request:
         return run_application(args, blob, args.kind or 'elf')
     output, native = boot(args, blob)
     reference = args.reference or (None if args.output or args.native_output else Path('form'))
