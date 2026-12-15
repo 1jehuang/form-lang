@@ -12,19 +12,19 @@ from form_terms import Module
 ROOT = Path(__file__).resolve().parents[1]
 native = importlib.import_module('native-build')
 COMPILER = ROOT/'bootstrap/native.elf'
+SMALL_IMAGE = struct.pack('<8Q', 0, 2, 0, 0, 1, 1, 0, 2)
+IMAGE_TERM = (b'(fun (W : Type2) (I : Type3) (even : W -> W) (odd : W -> W) (z : W) '
+              b'(row : W -> W -> W -> W -> I -> I) (nil : I) => '
+              b'row z (even (odd z)) z z (row (odd z) (odd z) z (even (odd z)) nil))')
 
 
 def reflection(root):
     # The explicit expression and the real macro must deliver *identical*
     # action streams, including underneath binders with the same names.
     source = b'def f : Type := fun (row : Type) (z : Type) => row @image (@image z)'
-    explicit = (b'(fun (W : Type2) (I : Type3) (even : W -> W) (odd : W -> W) (z : W) '
-                b'(row : W -> W -> W -> W -> I -> I) (nil : I) => '
-                b'row z (even (odd z)) z z (row (odd z) (odd z) z (even (odd z)) nil))')
     oracle = Module()
-    oracle.add(source.replace(b'@image', explicit))
-    image = struct.pack('<8Q', 0, 2, 0, 0, 1, 1, 0, 2)
-    assert native.parse_terms(source, COMPILER, root, [], image) == oracle.frame()
+    oracle.add(source.replace(b'@image', IMAGE_TERM))
+    assert native.parse_terms(source, COMPILER, root, [], SMALL_IMAGE) == oracle.frame()
 
     # Inspect full-width words without expanding them into unary Count.
     # Decode the emitted variables from outermost (low bit) to innermost.
@@ -72,6 +72,110 @@ def reflection(root):
     print('PASS: exact closed image fold, 64-bit fields, snapshot overlap and both action limits')
 
 
+def byte_fold(data):
+    # Construct ordinary Form syntax, not parser actions. Double and add
+    # from the most significant bit, leaving a zero byte exactly z.
+    tail = b'nil'
+    for byte in reversed(data):
+        value = b'z'
+        for bit in f'{byte:b}'.lstrip('0'):
+            op = b'even' if bit == '0' else b'odd'
+            value = b'(' + op + b' ' + value + b')'
+        tail = b'(row ' + value + b' ' + tail + b')'
+    return (b'(fun (B : Type2) (L : Type3) (even : B -> B) (odd : B -> B) (z : B) '
+            b'(row : B -> L -> L) (nil : L) => ' + tail + b')')
+
+
+def byte_reflection(root):
+    program = b'A\x01\x7f\x80\xff\n'
+    # Little-endian 0x80ff0001, an all-zero cell, then ECALL through EOF.
+    payload = bytes.fromhex('0100ff80 00000000 73000000')
+    lines = [b'def f : Type := fun (B : Type) (row : B) (z : B) => row @source '
+             b'(fun (row : B) (nil : B) => @payload (@source row) (@image nil)) z @payload',
+             b'def g : @payload -> Type := f @source']
+    oracle = Module()
+    for line in lines:
+        oracle.add(line.replace(b'@image', IMAGE_TERM).replace(b'@source', byte_fold(program))
+                   .replace(b'@payload', byte_fold(payload)))
+    for large, budget in ((False, native.MAX_TEXT), (True, native.MAX_CLOSURE)):
+        # End the last atom at the text limit. In hosted mode the action
+        # stream overwrites every input span while processing the first quote.
+        text = b'\n'.join(lines).rjust(budget)
+        frame = native.parse_terms(text, COMPILER, root, ['f', 'g'], SMALL_IMAGE,
+                                   large=large, program=program, payload=payload)
+        assert frame == oracle.frame(), large
+    print('PASS: exact closed source and little-endian payload folds, shadowing and snapshot overlap')
+
+
+def byte_guest(root):
+    # Supply raw guest cells so neither host-side validation nor a matching
+    # endian mistake in the adapter can make a broken parser pass.
+    guest = native.kernel('parse', COMPILER, root)
+    decl = b'def f : Type := '
+
+    def cells(*values):
+        return struct.pack(f'<{len(values)}Q', *values)
+
+    def run(text, spans, large=False):
+        budget = native.MAX_CLOSURE if large else native.MAX_TEXT
+        return native.stage(guest, native.widen(text) + spans, native.SERIAL, 2*budget+1, large=large)
+
+    def reject(atom, spans):
+        assert run(decl + atom, spans) == (1, 1, b''), (atom, spans)
+
+    image = cells(4, 0, 2, 0, 0)
+    source = image + cells(1, 255)
+    payload = source + cells(3, 0xffffffff, 0x80000100, 0x73)
+    octets = bytes.fromhex('ffffffff 00010080 73000000')
+    for atom, spans, data in ((b'@source', source, b'\xff'),
+                              (b'@payload', payload, octets)):
+        oracle = Module()
+        oracle.add(decl + byte_fold(data))
+        assert run(decl + atom, spans) == (1, 0, oracle.frame()), atom
+        for bad in (atom[:-1], atom[:-1]+b'X', atom+b'X', atom+b'0', atom+b'_',
+                    b'Prop'+atom, atom+b'(Prop)', atom+atom):
+            reject(bad, payload)
+        # Both quotes require an ISA image and a counted, non-NUL source.
+        reject(atom, b'')
+        reject(atom, cells(3, 0, 2, 0, 1, 65, 1, 0x73))
+        reject(atom, image)
+        for size in (0, 2**64-1):
+            reject(atom, image + cells(size, 65, 1, 0x73))
+        for byte in (0, 256, 2**64-1):
+            reject(atom, image + cells(2, 65, byte, 1, 0x73))
+    reject(b'@payload', source)
+    for size in (0, 2**64-1):
+        reject(b'@payload', source + cells(size, 0x73))
+    for word in (2**32, 2**64-1):
+        reject(b'@payload', source + cells(2, 0x73, word))
+
+    # A maximum payload would itself exceed the action budget. An unknown
+    # target distinguishes successful snapshotting (2) from a bad span (1)
+    # before expansion. Supply every cell, including the first excess one.
+    for n, m, code in ((native.MAX_TEXT, native.MAX_PAYLOAD//4, 2),
+                       (native.MAX_TEXT+1, 1, 1), (1, native.MAX_PAYLOAD//4+1, 1)):
+        spans = image + cells(n) + cells(65)*n + cells(m) + bytes(8*m)
+        assert run(b'def f : Missing := @payload', spans) == (1, code, b''), (n, m)
+    print('PASS: standalone byte folds, quote syntax, missing lengths and out-of-range guest cells')
+
+    # A declaration costs 36 fixed actions, 16 per space and 28 for
+    # [1, 1, 1, 7]. Changing 7 to 3 saves two, adding a declaration costs
+    # three (one over at commit). 255 overflows inside the final byte.
+    for large, budget in ((False, native.MAX_TEXT), (True, native.MAX_CLOSURE)):
+        spaces = (budget-64)//16
+        for prefix, last in ((b'', 7), (b'def P : Type := Prop\n', 3), (b'', 255)):
+            program = cells(spaces+4) + cells(32)*spaces + cells(1, 1, 1, last)
+            words = cells(spaces//4+1) + cells(0x20202020)*(spaces//4) + cells(last << 24 | 0x010101)
+            for atom, spans in ((b'@source', image + program), (b'@payload', source + words)):
+                index, code, frame = run(prefix + decl + atom, spans, large)
+                if last == 7:
+                    assert (index, code, len(frame)) == (1, 0, 8+16*budget)
+                    assert frame[:8] == cells(budget)
+                else:
+                    assert (index, code, frame) == (2 if prefix else 1, 1, b''), (atom, budget, last)
+    print('PASS: exact byte quote action limits, one-action and in-fold overflow in both modes')
+
+
 def test(root):
     def parse(source):
         return native.parse_terms(source, COMPILER, root, [])
@@ -107,6 +211,8 @@ def test(root):
             raise AssertionError(f'unexpectedly parsed {line[:70]!r}')
     print('PASS: native parser matches reference bytes and rejects malformed terms')
     reflection(root)
+    byte_reflection(root)
+    byte_guest(root)
 
 
 if __name__ == '__main__':
