@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ('bootstrap.sh', 'form_source.py', 'check-form-bootstrap.py',
            'native-build.py', 'native_artifact.py', 'rv64_guest.py', 'compile-image.sh',
            'bootstrap-rebuild.py')
-INPUTS = ('registers-seed.form', 'registers.form', 'logic.form', 'affine.form', 'affine_source.form',
+INPUTS = ('registers-seed.form', 'registers.form', 'logic.form', 'logic_source.form',
+          'affine.form', 'affine_source.form',
           'parse.form', 'term.form', 'native.form', 'native.elf',
           'native.sha256', 'seed.elf', 'pipeline.form', 'stage1.form', 'compiler.sha256',
           'stage2.sha256', 'replay.sha256')
@@ -30,7 +31,7 @@ def main():
         for folder, names in [('bootstrap', INPUTS), ('scripts', SCRIPTS),
                               ('examples', ('double.form',)),
                               ('FormLang', ('Ledger.form', 'BoundLedger.form', 'Equality.form',
-                                            'Core.form', 'Refine.form'))]:
+                                            'Core.form', 'Refine.form', 'Claims.form'))]:
             (kit/folder).mkdir()
             for name in names:
                 shutil.copy2(ROOT/folder/name, kit/folder/name)
@@ -48,6 +49,7 @@ def main():
         for args in (['examples/double.form', 'out/double.elf', 'out/native3.elf'],
                      ['--check', 'FormLang/Ledger.form'],
                      ['--check', 'FormLang/BoundLedger.form'],
+                     ['--check', 'FormLang/Claims.form'],
                      ['--check', 'FormLang/Refine.form']):
             subprocess.run(['python3', 'scripts/native-build.py', *args], cwd=kit, env=env,
                            check=True, timeout=60)

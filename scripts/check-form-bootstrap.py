@@ -5,18 +5,13 @@ from pathlib import Path
 import sys
 import tempfile
 
-import form_source
-
-
 native = importlib.import_module('native-build')
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def main(compiler):
     original = (ROOT/'bootstrap/registers-seed.form').read_bytes()
-    source, claims = form_source.parse((ROOT/'bootstrap/registers.form').read_bytes())
-    if claims or not source.startswith(b'registers '):
-        sys.exit('expected a named register assembler without claims')
+    source = (ROOT/'bootstrap/registers.form').read_bytes()
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
         root = Path(work).resolve()
         assembler = native.kernel('registers-seed', compiler, root)

@@ -139,6 +139,25 @@ def parse_affine(text, image, compiler, root):
     return frame
 
 
+def parse_logic(text, compiler, root):
+    if not 0 < len(text) <= 2*MAX_TEXT or 0 in text:
+        raise ValueError('invalid logic source length')
+    parser = kernel('logic_source', compiler, root)
+    # Header, tactics, interned triples and specialization tables.
+    _, code, frame = stage(parser, widen(text), SERIAL, 2 + 3*8192 + 4*250000)
+    if code or not frame:
+        reasons = {2: 'expected closing parenthesis', 3: 'index must be fresh',
+                   4: 'expected generalize NAME or at N EARLIER_INDEX',
+                   5: 'expected a single index binder', 6: 'expected bound predicate index',
+                   7: 'expected ledger name', 8: 'induct on the first ledger only, without repetitions',
+                   9: 'induction variable absent from ledger predicates'}
+        raise ValueError(reasons.get(code, 'invalid or excessive logic formula or tactics'))
+    steps, goal = struct.unpack_from('<2Q', frame)
+    if not 1 <= steps <= 8192 or not TXT+2+3*steps <= goal <= TXT+len(frame)//8-3:
+        raise ValueError('invalid native logic frame')
+    return frame
+
+
 def verify(image, claims, compiler):
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='proof.') as work:
         root = Path(work).resolve()
@@ -147,6 +166,10 @@ def verify(image, claims, compiler):
                 frame = parse_terms(frame, compiler, root, names)
             elif rule == 'affine':
                 frame = parse_affine(frame, image, compiler, root)
+            elif rule == 'logic':
+                frame = parse_logic(frame, compiler, root)
+            else:
+                raise ValueError('unknown proof rule')
             checker = kernel(rule, compiler, root)
             tmp = root/str(i)
             tmp.mkdir()
