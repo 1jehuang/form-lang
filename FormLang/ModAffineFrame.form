@@ -1,0 +1,93 @@
+import ModAffineGrammar
+
+# Two saturating differences, now on the actual reduced reads.
+def MaTest : MaRead -> MaRead -> AfSafe := fun (w : MaRead) (v : MaRead) (x : AfBank) =>
+  forall (Z : Prop), (forall (b : Count), v x b -> AfTest (w x) b -> Z) -> Z
+theorem ma_test : forall (w : MaRead) (v : MaRead) (x : AfBank) (a : Count) (b : Count),
+    IsCount a -> IsCount b -> ResultW (w x) a -> ResultW (v x) b -> MaTest w v x -> EqN a b
+  by term fun (w : MaRead) (v : MaRead) (x : AfBank) (a : Count) (b : Count)
+    (ha : IsCount a) (hb : IsCount b) (u : ResultW (w x) a) (t : ResultW (v x) b) (p : MaTest w v x) =>
+    p (EqN a b) (fun (n : Count) (r : v x n) (j : AfTest (w x) n) =>
+      af_test (w x) a b u ha hb (nat_symm b n (both_right (v x b) (forall (i : Count), v x i -> EqN b i) t n r) (AfTest (w x)) j))
+theorem ma_sample : forall (m : Count) (w : MaRead) (v : MaRead) (f : AfVal) (g : AfVal),
+    IsCount m -> AfLinear f -> AfLinear g -> MaTracks m w f -> MaTracks m v g ->
+    forall (x : AfBank), AfNat x -> MaTest w v x -> MaAgree m f g x
+  by term fun (m : Count) (w : MaRead) (v : MaRead) (f : AfVal) (g : AfVal) (hm : IsCount m) (l : AfLinear f) (j : AfLinear g)
+    (p : MaTracks m w f) (q : MaTracks m v g) (x : AfBank) (h : AfNat x) (t : MaTest w v x) =>
+    p x h (MaAgree m f g x) (fun (a : Count) (ha : IsCount a) (la : LtN a m) (e : MaEq m (f x) a) (u : ResultW (w x) a) =>
+    q x h (MaAgree m f g x) (fun (b : Count) (hb : IsCount b) (lb : LtN b m) (d : MaEq m (g x) b) (r : ResultW (v x) b) =>
+      ma_trans m (f x) b (g x) hm (both_left (AfNatural f) (AfLaw f) l x h) hb (both_left (AfNatural g) (AfLaw g) j x h)
+        (ma_test w v x a b ha hb u r t (MaEq m (f x)) e) (ma_sym m (g x) b d)))
+
+# Common bounded result for both reads, with uniqueness on each side.
+def MaSame : Count -> Word -> Word -> Prop := fun (m : Count) (w : Word) (v : Word) =>
+  forall (Z : Prop), (forall (a : Count), IsCount a -> LtN a m -> ResultW w a -> ResultW v a -> Z) -> Z
+theorem ma_same : forall (m : Count) (w : Word) (v : Word) (n : Count), IsCount m -> IsCount n ->
+    MaRep m w n -> MaRep m v n -> MaSame m w v
+  by term fun (m : Count) (w : Word) (v : Word) (n : Count) (hm : IsCount m) (hn : IsCount n)
+    (p : MaRep m w n) (q : MaRep m v n) (Z : Prop) (k : forall (a : Count), IsCount a -> LtN a m -> ResultW w a -> ResultW v a -> Z) =>
+    p Z (fun (a : Count) (ha : IsCount a) (la : LtN a m) (e : MaEq m n a) (u : ResultW w a) =>
+    q Z (fun (b : Count) (hb : IsCount b) (lb : LtN b m) (d : MaEq m n b) (r : ResultW v b) =>
+      k b hb lb (ma_small m a b hm ha hb la lb (ma_trans m a n b hm ha hn hb (ma_sym m n a e) d) (ResultW w) u) r))
+def MaCorrect : Count -> MaRead -> MaRead -> MaRead -> AfVal -> Prop :=
+  fun (m : Count) (s : MaRead) (w : MaRead) (v : MaRead) (g : AfVal) =>
+    forall (x : AfBank), AfNat x -> Both (MaSame m (w x) (v x)) (forall (n : Count), s x n -> MaEq m n (g x))
+theorem ma_verify : forall (m : Count) (s : MaRead) (w : MaRead) (v : MaRead) (g : AfVal),
+    IsCount m -> MaCell m s w -> MaAccum m g v -> AfChecks (MaTest w v) -> IsCount af27 -> MaCorrect m s w v g
+  by term fun (m : Count) (s : MaRead) (w : MaRead) (v : MaRead) (g : AfVal) (hm : IsCount m)
+    (c : MaCell m s w) (b : MaAccum m g v) (t : AfChecks (MaTest w v)) (hh : IsCount af27) =>
+    c (MaCorrect m s w v g) (fun (f : AfVal) (l : AfLinear f) (e : AfExact s f) (p : MaTracks m w f) =>
+    b (MaCorrect m s w v g) (fun (j : AfLinear g) (q : MaTracks m v g) (x : AfBank) (h : AfNat x) =>
+      (fun (d : MaEq m (f x) (g x)) =>
+        both_intro (MaSame m (w x) (v x)) (forall (n : Count), s x n -> MaEq m n (g x))
+          (ma_same m (w x) (v x) (f x) hm (both_left (AfNatural f) (AfLaw f) l x h) (p x h)
+            (ma_change m (v x) (f x) (g x) hm (both_left (AfNatural f) (AfLaw f) l x h)
+              (both_left (AfNatural g) (AfLaw g) j x h) d (q x h)))
+          (fun (n : Count) (a : s x n) => both_right (s x (f x)) (forall (i : Count), s x i -> EqN (f x) i) (e x h) n a
+            (fun (i : Count) => MaEq m i (g x)) d))
+        (ma_basis m f g hm l j (af_samples (MaTest w v) (MaAgree m f g) (ma_sample m w v f g hm l j p q) t) hh x h)))
+theorem ma_sound : forall (m : Count) (image : Words) (terms : Words) (n : Count) (k : Count) (d : Count)
+    (s : AfState) (t : AfState) (g : AfVal) (v : MaRead), PowTwo sys64 m -> MaCode m image n s t -> MaTerms m terms k g v ->
+    AfReg d -> AfChecks (MaTest (afRead t d) v) -> MaCorrect m (afRead s d) (afRead t d) v g
+  by term fun (m : Count) (image : Words) (terms : Words) (n : Count) (k : Count) (d : Count)
+    (s : AfState) (t : AfState) (g : AfVal) (v : MaRead) (h : PowTwo sys64 m) (a : MaCode m image n s t)
+    (b : MaTerms m terms k g v) (r : AfReg d) (p : AfChecks (MaTest (afRead t d) v)) =>
+    ma_verify m (afRead s d) (afRead t d) v g (ma_nat m (ma_width m h))
+      (ma_code m image n s t h a d r) (ma_terms m terms k g v h b) p (af_width d r)
+
+# The wire limits and layouts are unchanged. No p or q fit history.
+def MaAccepted : Count -> Words -> Words -> Count -> Count -> Count -> AfState -> AfState -> AfVal -> MaRead -> Prop :=
+  fun (m : Count) (frame : Words) (image : Words) (size : Count) (bytes : Count) (d : Count)
+    (s : AfState) (t : AfState) (g : AfVal) (v : MaRead) =>
+  forall (P : Words -> Prop),
+    (forall (terms : Words) (n : Count) (k : Count), PowTwo sys64 m ->
+      MaCode m image n s t -> MaTerms m terms k g v -> AfReg d -> AfLimit n k bytes ->
+      EqN size (timesI n w4) -> EqN (wordLen image) size -> EqN (wordLen terms) (timesI k w2) ->
+      AfChecks (MaTest (afRead t d) v) -> P (afFrame image terms n k d)) -> P frame
+theorem ma_accepted : forall (m : Count) (frame : Words) (image : Words) (size : Count) (bytes : Count) (d : Count)
+    (s : AfState) (t : AfState) (g : AfVal) (v : MaRead), MaAccepted m frame image size bytes d s t g v ->
+    MaCorrect m (afRead s d) (afRead t d) v g
+  by term fun (m : Count) (frame : Words) (image : Words) (size : Count) (bytes : Count) (d : Count)
+    (s : AfState) (t : AfState) (g : AfVal) (v : MaRead) (h : MaAccepted m frame image size bytes d s t g v) =>
+    h (fun (u : Words) => MaCorrect m (afRead s d) (afRead t d) v g)
+      (fun (terms : Words) (n : Count) (k : Count) (p : PowTwo sys64 m)
+        (a : MaCode m image n s t) (b : MaTerms m terms k g v) (r : AfReg d) (l : AfLimit n k bytes)
+        (i : EqN size (timesI n w4)) (j : EqN (wordLen image) size) (o : EqN (wordLen terms) (timesI k w2)) =>
+        ma_sound m image terms n k d s t g v p a b r)
+
+# Converse for the test suite: unique common results give the actual
+# zero and generated unit witnesses, with both comparisons satisfied.
+theorem ma_pass : forall (m : Count) (w : MaRead) (v : MaRead) (x : AfBank), MaSame m (w x) (v x) -> MaTest w v x
+  by term fun (m : Count) (w : MaRead) (v : MaRead) (x : AfBank) (h : MaSame m (w x) (v x)) (Z : Prop)
+    (k : forall (b : Count), v x b -> AfTest (w x) b -> Z) =>
+    h Z (fun (a : Count) (ha : IsCount a) (l : LtN a m) (u : ResultW (w x) a) (r : ResultW (v x) a) =>
+      k a (both_left (v x a) (forall (n : Count), v x n -> EqN a n) r)
+        (fun (T : Prop) (o : forall (b : Count), w x b -> subW b a zeroN -> subW a b zeroN -> T) =>
+          o a (both_left (w x a) (forall (n : Count), w x n -> EqN a n) u)
+            (af_sat a a (nat_le_refl a)) (af_sat a a (nat_le_refl a))))
+theorem ma_complete : forall (m : Count) (w : MaRead) (v : MaRead),
+    (forall (x : AfBank), AfNat x -> MaSame m (w x) (v x)) -> AfChecks (MaTest w v)
+  by term fun (m : Count) (w : MaRead) (v : MaRead) (h : forall (x : AfBank), AfNat x -> MaSame m (w x) (v x)) =>
+    both_intro (MaTest w v afZero) (AfPoints (MaTest w v)) (ma_pass m w v afZero (h afZero af_zero))
+      (af_points (MaTest w v) (fun (i : Count) (e : AfBank) (r : AfReg i) (u : AfUnit i e) =>
+        ma_pass m w v e (h e (af_unit_nat i e u))))
