@@ -90,7 +90,7 @@ private structure Pushed (s u : XSt) : Prop where
   args : ∀ r, r ≠ RSP → r ≠ GP → u.r r = s.r r
   slots : ∀ k (hk : k < saved.length), u.m.mem (s.r RSP - 8*(k+1)) = s.r saved[k]
   frame : ∀ p, p < s.r RSP - 48 ∨ s.r RSP ≤ p → u.m.mem p = s.m.mem p
-  hit : ∀ a w, Hit s.m a w → Hit u.m a w
+  stable : Stable s u
 
 private theorem Pushed.result {s u : XSt} (h : Pushed s u) (e : WrappedEntry s) :
     u.m.mem (8*u.r 6) = s.m.mem (8*s.r 6) ∧
@@ -132,7 +132,7 @@ private theorem prologue {s : XSt} (e : WrappedEntry s) : Pushed s (execL (pro 0
     rw [pro,execL_append]; rfl
   rw [eq]
   generalize execL (saved.map .push) s = x at regs slots frame ctx ⊢
-  refine ⟨⟨?_,?_,?_,?_,?_⟩,?_,?_,slots,frame,fun _ _ h => ctx.hit h⟩
+  refine ⟨⟨?_,?_,?_,?_,?_⟩,?_,?_,slots,frame,⟨ctx.tlb,ctx.cr3,ctx.cpl,ctx.smap,ctx.ac,ctx.pkru⟩⟩
   · simp [GP]
   · simp [regs,RSP,GP]; exact e.sep
   · simp [regs,RSP,GP]; exact ctx.hit e.current
@@ -140,6 +140,51 @@ private theorem prologue {s : XSt} (e : WrappedEntry s) : Pushed s (execL (pro 0
   · simp [regs,RSP,GP]; exact ctx.hit e.dest
   · simp [regs,RSP,GP,saved]
   · intro r hr hg; simp [regs,hr,hg]
+
+private theorem wrap_context (P : List XInstr) (cost : Nat → Nat)
+    (cert : ∀ u, Entry u → ∃ v, XSteps P 0 u P.length v (cost (u.m.mem (8*u.r 6))) ∧
+        v.m.mem = writes u ∧ Preserved u v ∧ v.r RSP = u.r RSP)
+    (stop : fetchX (wrappedCode P) (stopPC P) = some .ret)
+    {s : XSt} (e : WrappedEntry s) (rip : UInt64)
+    (he : Hardware.SysVLeaf.entry (proj s rip)) :
+    let ra := UInt64.ofNat (s.m.mem (s.r RSP))
+    ∃ z, XSteps (wrappedCode P) 0 s (stopPC P) z (7 + cost (s.m.mem (8*s.r 6)) + 6) ∧
+      fetchX (wrappedCode P) (stopPC P) = some .ret ∧ z.r RSP = s.r RSP ∧
+      X86.xlate z.m (z.r RSP) false = (some (s.r RSP),z.m.tlb,0,z.m.mem) ∧
+      z.m.mem (z.r RSP) = s.m.mem (s.r RSP) ∧
+      Hardware.SysVLeaf.returned (proj s rip) (proj (exec1 .ret z) ra) ra ∧
+      (∀ a, Outside s a → z.m.mem a = writes s a) ∧
+      Stable s z := by
+  intro ra
+  let u := execL (pro 0) s
+  have hu : Pushed s u := prologue e
+  obtain ⟨read,frame,out⟩ := hu.result e
+  obtain ⟨v,bodyRun,vm,preserved,spBody⟩ := cert u hu.entry
+  have vsp := spBody.trans hu.sp
+  have hits (a w) (h : Hit s.m a w) : Hit v.m a w := preserved.hit (hu.stable.hit h)
+  have enough := e.stack
+  have popHit (k : Nat) (hk : k < saved.reverse.length) : Hit v.m (v.r RSP + 8*k) false := by
+    change k < 6 at hk
+    rw [vsp,show s.r RSP - 48 + 8*k = s.r RSP - 8*((5-k)+1) by omega]
+    exact hits _ _ (e.stackHit (5-k) (by omega) false)
+  obtain ⟨sp,popped,_,mem,stable⟩ := Low.pops saved.reverse v (by decide) (by decide) popHit
+  let z := execL epi v
+  have zsp : z.r RSP = s.r RSP := sp.trans (by rw [vsp]; change s.r RSP - 48 + 48 = _; omega)
+  have zm : z.m.mem = writes u := mem.trans vm
+  have restored : ∀ r ∈ saved, z.r r = s.r r := by
+    refine restore enough vsp ?_ popped
+    intro k hk
+    change k < 6 at hk
+    rw [vm,frame _ (by omega) (by omega),hu.slots k hk]
+  rw [read] at bodyRun
+  have run := wrap bodyRun
+  have bodyCtx : Stable u v :=
+    ⟨preserved.tlb,preserved.cr3,preserved.cpl,preserved.smap,preserved.ac,preserved.pkru⟩
+  have all := hu.stable.trans (bodyCtx.trans stable)
+  refine ⟨z,run,stop,zsp,?_,?_,returned run restored zsp rip ra he,?_,all⟩
+  · rw [zsp]; exact translate (all.hit e.returnHit)
+  · rw [zsp,zm,frame _ (by omega) (by omega),hu.frame _ (by omega)]
+  · intro a ha; rw [zm,out a ha]
 
 /-- An alternative native body can reuse the wrapper proof when it has the
 same ordered footprint, stack discipline and cached translation effects. -/
@@ -157,34 +202,25 @@ theorem wrap_plan (P : List XInstr) (cost : Nat → Nat)
       Hardware.SysVLeaf.returned (proj s rip) (proj (exec1 .ret z) ra) ra ∧
       (∀ a, Outside s a → z.m.mem a = writes s a) ∧
       (∀ a w, Hit s.m a w → Hit z.m a w) := by
-  intro ra
-  let u := execL (pro 0) s
-  have hu : Pushed s u := prologue e
-  obtain ⟨read,frame,out⟩ := hu.result e
-  obtain ⟨v,bodyRun,vm,preserved,spBody⟩ := cert u hu.entry
-  have vsp := spBody.trans hu.sp
-  have hits (a w) (h : Hit s.m a w) : Hit v.m a w := preserved.hit (hu.hit a w h)
-  have enough := e.stack
-  have popHit (k : Nat) (hk : k < saved.reverse.length) : Hit v.m (v.r RSP + 8*k) false := by
-    change k < 6 at hk
-    rw [vsp,show s.r RSP - 48 + 8*k = s.r RSP - 8*((5-k)+1) by omega]
-    exact hits _ _ (e.stackHit (5-k) (by omega) false)
-  obtain ⟨sp,popped,_,mem,stable⟩ := Low.pops saved.reverse v (by decide) (by decide) popHit
-  let z := execL epi v
-  have zsp : z.r RSP = s.r RSP := sp.trans (by rw [vsp]; change s.r RSP - 48 + 48 = _; omega)
-  have zm : z.m.mem = writes u := mem.trans vm
-  have restored : ∀ r ∈ saved, z.r r = s.r r := by
-    refine restore enough vsp ?_ popped
-    intro k hk
-    change k < 6 at hk
-    rw [vm,frame _ (by omega) (by omega),hu.slots k hk]
-  rw [read] at bodyRun
-  have run := wrap bodyRun
-  have zh (a w) (h : Hit s.m a w) : Hit z.m a w := stable.hit (hits a w h)
-  refine ⟨z,run,stop,zsp,?_,?_,returned run restored zsp rip ra he,?_,zh⟩
-  · rw [zsp]; exact translate (zh _ _ e.returnHit)
-  · rw [zsp,zm,frame _ (by omega) (by omega),hu.frame _ (by omega)]
-  · intro a ha; rw [zm,out a ha]
+  obtain ⟨z,run,ret,sp,tr,addr,abi,mem,ctx⟩ := wrap_context P cost cert stop e rip he
+  exact ⟨z,run,ret,sp,tr,addr,abi,mem,fun _ _ h => ctx.hit h⟩
+
+/-- The same wrapper also preserves the translation and protection context.
+This does not imply equality of the paging-structure or data caches. -/
+theorem wrapped_stable {s : XSt} (e : WrappedEntry s) (rip : UInt64)
+    (he : Hardware.SysVLeaf.entry (proj s rip)) :
+    let ra := UInt64.ofNat (s.m.mem (s.r RSP))
+    ∃ z, XSteps program 0 s 24 z (7 + ticks (s.m.mem (8*s.r 6)) + 6) ∧
+      fetchX program 24 = some .ret ∧ z.r RSP = s.r RSP ∧
+      X86.xlate z.m (z.r RSP) false = (some (s.r RSP),z.m.tlb,0,z.m.mem) ∧
+      z.m.mem (z.r RSP) = s.m.mem (s.r RSP) ∧
+      Hardware.SysVLeaf.returned (proj s rip) (proj (exec1 .ret z) ra) ra ∧
+      (∀ a, Outside s a → z.m.mem a = writes s a) ∧
+      Stable s z := by
+  apply wrap_context body ticks _ rfl e rip he
+  intro u h
+  obtain ⟨v,r,m,p⟩ := Low.run h
+  exact ⟨v,r,m,p,body_sp r⟩
 
 /-- Execution of the selected branch in the 25-instruction program stops
 at RET, whose stack word is translated and checked separately. The protected
@@ -199,9 +235,7 @@ theorem wrapped {s : XSt} (e : WrappedEntry s) (rip : UInt64)
       Hardware.SysVLeaf.returned (proj s rip) (proj (exec1 .ret z) ra) ra ∧
       (∀ a, Outside s a → z.m.mem a = writes s a) ∧
       (∀ a w, Hit s.m a w → Hit z.m a w) := by
-  apply wrap_plan body ticks _ rfl e rip he
-  intro u h
-  obtain ⟨v,r,m,p⟩ := Low.run h
-  exact ⟨v,r,m,p,body_sp r⟩
+  obtain ⟨z,run,ret,sp,tr,addr,abi,mem,ctx⟩ := wrapped_stable e rip he
+  exact ⟨z,run,ret,sp,tr,addr,abi,mem,fun _ _ h => ctx.hit h⟩
 
 end FormLang.Backend.X64.Dispatch.Low
