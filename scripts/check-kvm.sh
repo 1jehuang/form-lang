@@ -15,3 +15,5 @@ lake env lean --run scripts/formboot/Dispatch.lean "$d/dispatch.o" >/dev/null
 bash scripts/formboot/qemu.sh "$d" normal kvm
 bash scripts/formboot/qemu.sh "$d" spinner kvm
 scripts/kprocess/check.sh kvm
+scripts/kernel/build.sh
+python3 -B -Werror scripts/kernel/test_machine.py --kvm

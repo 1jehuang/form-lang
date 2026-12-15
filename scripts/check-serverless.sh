@@ -12,8 +12,12 @@ bash scripts/kadmission/check.sh
 scripts/formboot/test.sh
 scripts/serverless.sh
 scripts/check-service-proofs.sh .lake/serverless/paired.elf
-lake build FormLang.Backend.X64GuestResume FormLang.Backend.X64Bitset FormLang.Sys.KReservation FormLang.Sys.KBuffer >/dev/null
-lake build FormLang.Backend.X64DistanceResume >/dev/null
+scripts/check-resident.sh
+# Keep compile failures visible even if Lake sends them to stdout.
+log=$(mktemp "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-service.XXXXXXXX")
+trap 'rm -f -- "$log"' EXIT
+lake build FormLang.Backend.X64DistanceResume FormLang.Backend.X64Bitset \
+    FormLang.Sys.KReservation FormLang.Sys.KBuffer >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
 lake env lean scripts/kdistance/Check.lean
 python3 scripts/kbuffer/check.py
 scripts/kprocess/check.sh
