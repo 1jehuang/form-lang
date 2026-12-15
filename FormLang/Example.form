@@ -3,37 +3,39 @@ import ExampleCount
 import Erasure
 
 # The bulk opcode is Option L, reusing Erasure's option fold. Here none
-# means the block8 macro (not a ghost), some l is an old machine opcode.
+# means the block macro (not a ghost), some l is an old machine opcode.
 # The three premises on a small opcode representation are exhaustiveness,
-# correct encoding of old opcodes, and correct encoding of block8.
+# correct encoding of old opcodes, and correct encoding of the block.
 def eightWords : Count := mulN twoN (mulN twoN twoN)
 theorem eight_words : IsCount eightWords
   by term is_mul twoN (mulN twoN twoN) is_two (is_mul twoN twoN is_two is_two)
-def blockWords : Count -> Count := fun (n : Count) => mulN n eightWords
+def blockWords : Count -> Count -> Count := fun (width : Count) (n : Count) => mulN n width
 
-def bulkBody : forall (L : Type) (S : Type), L -> GhostTag L -> Prog L S :=
-  fun (L : Type) (S : Type) (word : L) (a : GhostTag L) (X : Type1) (run : L -> X) (nil : X)
+def bulkBody : forall (width : Count) (L : Type) (S : Type), L -> GhostTag L -> Prog L S :=
+  fun (width : Count) (L : Type) (S : Type) (word : L) (a : GhostTag L) (X : Type1) (run : L -> X) (nil : X)
     (thenDo : X -> X -> X) (branch : (S -> Bool) -> X -> X -> X) (loop : Count -> X -> X) =>
-    a X run (loop eightWords (run word))
-def bulkCode : forall (O : Type) (L : Type) (S : Type), (O -> GhostTag L) -> L -> O -> Prog L S :=
-  fun (O : Type) (L : Type) (S : Type) (tag : O -> GhostTag L) (word : L) (o : O) => bulkBody L S word (tag o)
+    a X run (loop width (run word))
+def bulkCode : forall (width : Count) (O : Type) (L : Type) (S : Type), (O -> GhostTag L) -> L -> O -> Prog L S :=
+  fun (width : Count) (O : Type) (L : Type) (S : Type) (tag : O -> GhostTag L) (word : L) (o : O) => bulkBody width L S word (tag o)
 def OldTags : forall (O : Type) (L : Type), (O -> GhostTag L) -> (L -> O) -> Prop :=
   fun (O : Type) (L : Type) (tag : O -> GhostTag L) (inj : L -> O) =>
     forall (l : L) (P : GhostTag L -> Prop), P (realTag L l) -> P (tag (inj l))
 def BlockTag : forall (L : Type), GhostTag L -> Prop :=
   fun (L : Type) (x : GhostTag L) => forall (P : GhostTag L -> Prop), P (ghostTag L) -> P x
 
-theorem bulk_old : forall (O : Type) (L : Type) (S : Type) (tag : O -> GhostTag L) (word : L) (inj : L -> O),
-    OldTags O L tag inj -> BaseCode O L S inj (bulkCode O L S tag word)
-  by term fun (O : Type) (L : Type) (S : Type) (tag : O -> GhostTag L) (word : L) (inj : L -> O)
+theorem bulk_old : forall (width : Count) (O : Type) (L : Type) (S : Type) (tag : O -> GhostTag L) (word : L) (inj : L -> O),
+    OldTags O L tag inj -> BaseCode O L S inj (bulkCode width O L S tag word)
+  by term fun (width : Count) (O : Type) (L : Type) (S : Type) (tag : O -> GhostTag L) (word : L) (inj : L -> O)
     (h : OldTags O L tag inj) (l : L) =>
-    h l (fun (a : GhostTag L) => EqProgram L S (op L S l) (bulkBody L S word a)) (program_refl L S (op L S l))
-theorem bulk_bodies : forall (O : Type) (L : Type) (S : Type) (tag : O -> GhostTag L) (word : L),
-    (forall (o : O), IsTag L (tag o)) -> forall (o : O), FoldRel L S (bulkCode O L S tag word o)
-  by term fun (O : Type) (L : Type) (S : Type) (tag : O -> GhostTag L) (word : L)
+    h l (fun (a : GhostTag L) => EqProgram L S (op L S l) (bulkBody width L S word a)) (program_refl L S (op L S l))
+theorem bulk_bodies : forall (width : Count) (hwid : IsCount width)
+    (O : Type) (L : Type) (S : Type) (tag : O -> GhostTag L) (word : L),
+    (forall (o : O), IsTag L (tag o)) -> forall (o : O), FoldRel L S (bulkCode width O L S tag word o)
+  by term fun (width : Count) (hwid : IsCount width)
+    (O : Type) (L : Type) (S : Type) (tag : O -> GhostTag L) (word : L)
     (tags : forall (o : O), IsTag L (tag o)) (o : O) =>
-    fold_rel L S (bulkCode O L S tag word o) (tags o (fun (a : GhostTag L) => Built L S (bulkBody L S word a))
-      (built_op L S) (built_rep L S eightWords (op L S word) eight_words (built_op L S word)))
+    fold_rel L S (bulkCode width O L S tag word o) (tags o (fun (a : GhostTag L) => Built L S (bulkBody width L S word a))
+      (built_op L S) (built_rep L S width (op L S word) hwid (built_op L S word)))
 
 def copyBlocks : forall (O : Type) (S : Type), O -> Count -> Prog O S :=
   fun (O : Type) (S : Type) (block : O) (n : Count) => rep O S n (op O S block)
@@ -42,35 +44,40 @@ theorem copyBlocks_built : forall (O : Type) (S : Type) (block : O) (n : Count),
   by term fun (O : Type) (S : Type) (block : O) (n : Count) (hn : IsCount n) =>
     fold_rel O S (copyBlocks O S block n) (built_rep O S n (op O S block) hn (built_op O S block))
 
-# Numerical execution: composing the one-word theorem twice gives 8*n
-# words and exactly (8*n,0). blockWords n uses n iterations of size eight.
-theorem block8_exact : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+# Iterate the one-word result at two levels. The width is general here,
+# then instantiated to eight at the machine boundary.
+theorem block_exact : forall (width : Count) (hwid : IsCount width)
+    (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (ops : L -> Step S C)
     (tag : O -> GhostTag L) (word : L) (block : O), (forall (s : S), IsCount (phi s)) ->
     Counter C zero add cp -> Counter C zero add sys -> Copies S C phi cp sys oneN (ops word) ->
-    BlockTag L (tag block) -> Copies S C phi cp sys eightWords
-      (macroOps O L S C zero add ops (bulkCode O L S tag word) block)
-  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    BlockTag L (tag block) -> Copies S C phi cp sys width
+      (macroOps O L S C zero add ops (bulkCode width O L S tag word) block)
+  by term fun (width : Count) (hwid : IsCount width)
+    (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (ops : L -> Step S C)
     (tag : O -> GhostTag L) (word : L) (block : O) (valid : forall (s : S), IsCount (phi s))
     (a : Counter C zero add cp) (b : Counter C zero add sys) (hw : Copies S C phi cp sys oneN (ops word))
     (hb : BlockTag L (tag block)) =>
-    hb (fun (x : GhostTag L) => Copies S C phi cp sys eightWords (exec L S C zero add ops (bulkBody L S word x)))
-      (copies_iter S C zero add phi cp sys oneN (ops word) valid a b hw eightWords eight_words)
+    hb (fun (x : GhostTag L) => Copies S C phi cp sys width (exec L S C zero add ops (bulkBody width L S word x)))
+      (nat_mul_one width hwid (fun (d : Count) => Copies S C phi cp sys d (iterC S C zero add width (ops word)))
+        (copies_iter S C zero add phi cp sys oneN (ops word) valid a b hw width hwid))
 
-theorem copyBlocks_exact : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+theorem copyBlocks_exact : forall (width : Count) (hwid : IsCount width)
+    (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (ops : L -> Step S C)
     (tag : O -> GhostTag L) (word : L) (block : O), (forall (s : S), IsCount (phi s)) ->
     Counter C zero add cp -> Counter C zero add sys -> Copies S C phi cp sys oneN (ops word) ->
-    BlockTag L (tag block) -> forall (n : Count), IsCount n -> Copies S C phi cp sys (blockWords n)
-      (exec O S C zero add (macroOps O L S C zero add ops (bulkCode O L S tag word)) (copyBlocks O S block n))
-  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    BlockTag L (tag block) -> forall (n : Count), IsCount n -> Copies S C phi cp sys (blockWords width n)
+      (exec O S C zero add (macroOps O L S C zero add ops (bulkCode width O L S tag word)) (copyBlocks O S block n))
+  by term fun (width : Count) (hwid : IsCount width)
+    (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (ops : L -> Step S C)
     (tag : O -> GhostTag L) (word : L) (block : O) (valid : forall (s : S), IsCount (phi s))
     (a : Counter C zero add cp) (b : Counter C zero add sys) (hw : Copies S C phi cp sys oneN (ops word))
     (hb : BlockTag L (tag block)) =>
-    copies_iter S C zero add phi cp sys eightWords (macroOps O L S C zero add ops (bulkCode O L S tag word) block)
-      valid a b (block8_exact O L S C zero add phi cp sys ops tag word block valid a b hw hb)
+    copies_iter S C zero add phi cp sys width (macroOps O L S C zero add ops (bulkCode width O L S tag word) block)
+      valid a b (block_exact width hwid O L S C zero add phi cp sys ops tag word block valid a b hw hb)
 
 theorem copies_meet : forall (S : Type) (C : Type) (phi : S -> Count) (cp : C -> Count) (sys : C -> Count)
     (d : Count) (f : Step S C), Copies S C phi cp sys d f -> Meets S C (CopySpec S phi d) f
@@ -79,20 +86,22 @@ theorem copies_meet : forall (S : Type) (C : Type) (phi : S -> Count) (cp : C ->
     h (Advances S C phi d f) (fun (m : Advances S C phi d f)
       (a : Charges S C cp d f) (b : Charges S C sys zeroN f) => m)
 
-theorem copyBlocks_meets : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+theorem copyBlocks_meets : forall (width : Count) (hwid : IsCount width)
+    (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (ops : L -> Step S C)
     (tag : O -> GhostTag L) (word : L) (block : O), (forall (s : S), IsCount (phi s)) ->
     Counter C zero add cp -> Counter C zero add sys -> Copies S C phi cp sys oneN (ops word) ->
-    BlockTag L (tag block) -> forall (n : Count), IsCount n -> Meets S C (CopySpec S phi (blockWords n))
-      (exec O S C zero add (macroOps O L S C zero add ops (bulkCode O L S tag word)) (copyBlocks O S block n))
-  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    BlockTag L (tag block) -> forall (n : Count), IsCount n -> Meets S C (CopySpec S phi (blockWords width n))
+      (exec O S C zero add (macroOps O L S C zero add ops (bulkCode width O L S tag word)) (copyBlocks O S block n))
+  by term fun (width : Count) (hwid : IsCount width)
+    (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (ops : L -> Step S C)
     (tag : O -> GhostTag L) (word : L) (block : O) (valid : forall (s : S), IsCount (phi s))
     (a : Counter C zero add cp) (b : Counter C zero add sys) (hw : Copies S C phi cp sys oneN (ops word))
     (hb : BlockTag L (tag block)) (n : Count) (hn : IsCount n) =>
-    copies_meet S C phi cp sys (blockWords n) (exec O S C zero add
-        (macroOps O L S C zero add ops (bulkCode O L S tag word)) (copyBlocks O S block n))
-      (copyBlocks_exact O L S C zero add phi cp sys ops tag word block valid a b hw hb n hn)
+    copies_meet S C phi cp sys (blockWords width n) (exec O S C zero add
+        (macroOps O L S C zero add ops (bulkCode width O L S tag word)) (copyBlocks O S block n))
+      (copyBlocks_exact width hwid O L S C zero add phi cp sys ops tag word block valid a b hw hb n hn)
 
 # Every new opcode inherits the machine potential from its body. The
 # lower bound is therefore not restricted to programs using block8.
@@ -128,22 +137,66 @@ theorem optimal_copies : forall (O : Type) (S : Type) (C : Type) (zero : C) (add
         copy_against C zero add cp sys d (cost S C (exec O S C zero add ops p) s) (cost S C (exec O S C zero add ops q) s)
           b (x s) (y s) (copy_lower_bound O S C zero add ops phi cp d valid a hd hop q hq mq s)))
 
-theorem copyBlocks_optimal : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+theorem copyBlocks_optimal : forall (width : Count) (hwid : IsCount width)
+    (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (ops : L -> Step S C)
     (tag : O -> GhostTag L) (word : L) (block : O), (forall (s : S), IsCount (phi s)) ->
     Counter C zero add cp -> Counter C zero add sys -> Copies S C phi cp sys oneN (ops word) ->
     (forall (l : L), Satisfies S C (Potential S C phi cp) (ops l)) ->
     (forall (o : O), IsTag L (tag o)) -> BlockTag L (tag block) -> forall (n : Count), IsCount n ->
-    GeneratedOptimal O S C (CopyLE C cp sys) (exec O S C zero add (macroOps O L S C zero add ops (bulkCode O L S tag word)))
-      (CopySpec S phi (blockWords n)) (copyBlocks O S block n)
-  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    GeneratedOptimal O S C (CopyLE C cp sys) (exec O S C zero add (macroOps O L S C zero add ops (bulkCode width O L S tag word)))
+      (CopySpec S phi (blockWords width n)) (copyBlocks O S block n)
+  by term fun (width : Count) (hwid : IsCount width)
+    (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (ops : L -> Step S C)
     (tag : O -> GhostTag L) (word : L) (block : O) (valid : forall (s : S), IsCount (phi s))
     (a : Counter C zero add cp) (b : Counter C zero add sys) (hw : Copies S C phi cp sys oneN (ops word))
     (hop : forall (l : L), Satisfies S C (Potential S C phi cp) (ops l))
     (tags : forall (o : O), IsTag L (tag o)) (hb : BlockTag L (tag block)) (n : Count) (hn : IsCount n) =>
-    optimal_copies O S C zero add phi cp sys (macroOps O L S C zero add ops (bulkCode O L S tag word))
-      (blockWords n) (copyBlocks O S block n) valid a b (is_mul n eightWords hn eight_words)
-      (macro_potential O L S C zero add phi cp ops (bulkCode O L S tag word) valid a
-        (bulk_bodies O L S tag word tags) hop)
-      (copyBlocks_exact O L S C zero add phi cp sys ops tag word block valid a b hw hb n hn)
+    optimal_copies O S C zero add phi cp sys (macroOps O L S C zero add ops (bulkCode width O L S tag word))
+      (blockWords width n) (copyBlocks O S block n) valid a b (is_mul n width hn hwid)
+      (macro_potential O L S C zero add phi cp ops (bulkCode width O L S tag word) valid a
+        (bulk_bodies width hwid O L S tag word tags) hop)
+      (copyBlocks_exact width hwid O L S C zero add phi cp sys ops tag word block valid a b hw hb n hn)
+
+# The additive observation sends the initial charge to zero. Reindex the
+# width family by this zero prefix, so the body of the proof can stay
+# polymorphic rather than unfolding eight copies throughout the tower.
+def WidthFamily : Count -> Prop := fun (n : Count) => forall (P : Count -> Prop),
+  (forall (width : Count), IsCount width -> P width) -> P n
+theorem width_zero_prefix : forall (C : Type) (zero : C) (add : C -> C -> C) (cp : C -> Count),
+    Counter C zero add cp -> forall (n : Count), IsCount n -> WidthFamily n
+  by term fun (C : Type) (zero : C) (add : C -> C -> C) (cp : C -> Count) (a : Counter C zero add cp)
+    (n : Count) (hn : IsCount n) =>
+    a (WidthFamily n) (fun (counts : forall (c : C), IsCount (cp c)) (hz : EqN (cp zero) zeroN) (sum : ReadsSum C add cp) =>
+      nat_zero_add n hn WidthFamily (hz (fun (z : Count) => WidthFamily (addN z n))
+        (fun (P : Count -> Prop) (k : forall (width : Count), IsCount width -> P width) =>
+          k (addN (cp zero) n) (is_add (cp zero) n (counts zero) hn))))
+
+# For machineOps, word_copies and machine_potential discharge the two
+# semantic opcode premises solely from the representation laws.
+theorem copyBlocks_optimal_on_machine : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (ops : L -> Step S C)
+    (tag : O -> GhostTag L) (inj : L -> O) (word : L) (block : O), (forall (s : S), IsCount (phi s)) ->
+    Counter C zero add cp -> Counter C zero add sys -> Copies S C phi cp sys oneN (ops word) ->
+    (forall (l : L), Satisfies S C (Potential S C phi cp) (ops l)) ->
+    (forall (o : O), IsTag L (tag o)) -> OldTags O L tag inj -> BlockTag L (tag block) ->
+    forall (n : Count), IsCount n -> GeneratedOptimal L S C (CopyLE C cp sys)
+      (exec L S C zero add ops) (CopySpec S phi (blockWords eightWords n))
+      (compile O S L S (idAbs S) (machineCode O L S (bulkCode eightWords O L S tag word)) (copyBlocks O S block n))
+  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (phi : S -> Count) (cp : C -> Count) (sys : C -> Count) (ops : L -> Step S C)
+    (tag : O -> GhostTag L) (inj : L -> O) (word : L) (block : O) (valid : forall (s : S), IsCount (phi s))
+    (a : Counter C zero add cp) (b : Counter C zero add sys) (hw : Copies S C phi cp sys oneN (ops word))
+    (hop : forall (l : L), Satisfies S C (Potential S C phi cp) (ops l))
+    (tags : forall (o : O), IsTag L (tag o)) (old : OldTags O L tag inj) (hb : BlockTag L (tag block))
+    (n : Count) (hn : IsCount n) =>
+    width_zero_prefix C zero add cp a eightWords eight_words
+      (fun (width : Count) => GeneratedOptimal L S C (CopyLE C cp sys)
+      (exec L S C zero add ops) (CopySpec S phi (blockWords width n))
+      (compile O S L S (idAbs S) (machineCode O L S (bulkCode width O L S tag word)) (copyBlocks O S block n)))
+      (fun (width : Count) (hwid : IsCount width) =>
+        bulk_optimal_on_machine O L S C zero add (CopyLE C cp sys) inj ops (bulkCode width O L S tag word)
+          (copy_refl C cp sys) (bulk_old width O L S tag word inj old) (bulk_bodies width hwid O L S tag word tags)
+          (CopySpec S phi (blockWords width n)) (copyBlocks O S block n) (copyBlocks_built O S block n hn)
+          (copyBlocks_optimal width hwid O L S C zero add phi cp sys ops tag word block valid a b hw hop tags hb n hn))
