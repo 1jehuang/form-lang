@@ -1,0 +1,151 @@
+import Snapshot
+
+# VM state really is a numeral. Compiled branches read only the entry,
+# never the TLB, a register or the history of a graph update.
+def VmObs : Type2 := Count -> Vec -> Prop
+def VmProg : Type2 := Count -> VmObs -> Prop
+def vmSkip : VmProg := fun (x : Count) (k : VmObs) => k x nilV
+def vmSnap : VmProg := fun (x : Count) (k : VmObs) => k w1 snapCost
+def vmSeq : VmProg -> VmProg -> VmProg := fun (p : VmProg) (q : VmProg) (x : Count) (k : VmObs) =>
+  p x (fun (y : Count) (a : Vec) => q y (fun (z : Count) (b : Vec) => k z (addV a b)))
+def vmIf : (Count -> Prop) -> VmProg -> VmProg -> VmProg := fun (g : Count -> Prop) (p : VmProg) (q : VmProg)
+  (x : Count) (k : VmObs) => Both (g x -> p x k) ((g x -> VoidP) -> q x k)
+def vmRep : Day -> VmProg -> VmProg := fun (n : Day) (p : VmProg) => n VmProg (vmSeq p) vmSkip
+def VmGuard : (Count -> Prop) -> Prop := fun (g : Count -> Prop) => forall (v : Count), IsCount v -> MiDec (g v)
+def vmRead : Count -> (Count -> Prop) -> MiState -> Prop := fun (a : Count) (g : Count -> Prop) (s : MiState) =>
+  forall (v : Count), miM s a v -> g v
+
+theorem vm_true : forall (a : Count) (g : Count -> Prop) (s : MiState) (x : Count),
+    ResultW (miM s a) x -> g x -> vmRead a g s
+  by term fun (a : Count) (g : Count -> Prop) (s : MiState) (x : Count) (r : ResultW (miM s a) x)
+    (h : g x) (v : Count) (m : miM s a v) => mi_unique (miM s a) x r v m g h
+theorem vm_false : forall (a : Count) (g : Count -> Prop) (s : MiState) (x : Count),
+    ResultW (miM s a) x -> (g x -> VoidP) -> vmRead a g s -> VoidP
+  by term fun (a : Count) (g : Count -> Prop) (s : MiState) (x : Count) (r : ResultW (miM s a) x)
+    (h : g x -> VoidP) (u : vmRead a g s) => h (u x (mi_get (miM s a) x r))
+theorem vm_guard : forall (a : Count) (g : Count -> Prop), IsCount a -> VmGuard g -> MiGuard (vmRead a g)
+  by term fun (a : Count) (g : Count -> Prop) (ha : IsCount a) (hg : VmGuard g) (s : MiState) (hs : MiValid s)
+    (Z : Prop) (y : vmRead a g s -> Z) (n : (vmRead a g s -> VoidP) -> Z) =>
+    hs Z (fun (b : MiBank (miX s)) (m : MiBank (miM s)) (t : MiBank (miT s)) =>
+      m a ha Z (fun (x : Count) (hx : IsCount x) (r : ResultW (miM s a) x) => hg x hx Z
+        (fun (h : g x) => y (vm_true a g s x r h)) (fun (h : g x -> VoidP) => n (vm_false a g s x r h))))
+
+def VmExact : VmProg -> Count -> Count -> Vec -> Prop := fun (p : VmProg) (s : Count) (t : Count) (c : Vec) =>
+  forall (k : VmObs), Both (p s k -> k t c) (k t c -> p s k)
+theorem vm_out : forall (p : VmProg) (s : Count) (t : Count) (c : Vec), VmExact p s t c ->
+    forall (k : VmObs), p s k -> k t c
+  by term fun (p : VmProg) (s : Count) (t : Count) (c : Vec) (h : VmExact p s t c) (k : VmObs) =>
+    both_left (p s k -> k t c) (k t c -> p s k) (h k)
+theorem vm_in : forall (p : VmProg) (s : Count) (t : Count) (c : Vec), VmExact p s t c ->
+    forall (k : VmObs), k t c -> p s k
+  by term fun (p : VmProg) (s : Count) (t : Count) (c : Vec) (h : VmExact p s t c) (k : VmObs) =>
+    both_right (p s k -> k t c) (k t c -> p s k) (h k)
+theorem vm_ret : forall (t : Count) (c : Vec) (k : VmObs), Both (k t c -> k t c) (k t c -> k t c)
+  by term fun (t : Count) (c : Vec) (k : VmObs) => both_intro (k t c -> k t c) (k t c -> k t c)
+    (fun (h : k t c) => h) (fun (h : k t c) => h)
+theorem vm_seq : forall (p : VmProg) (q : VmProg) (s : Count) (t : Count) (u : Count) (a : Vec) (b : Vec),
+    VmExact p s t a -> VmExact q t u b -> VmExact (vmSeq p q) s u (addV a b)
+  by term fun (p : VmProg) (q : VmProg) (s : Count) (t : Count) (u : Count) (a : Vec) (b : Vec)
+    (x : VmExact p s t a) (y : VmExact q t u b) (k : VmObs) =>
+    both_intro (vmSeq p q s k -> k u (addV a b)) (k u (addV a b) -> vmSeq p q s k)
+      (fun (h : vmSeq p q s k) => vm_out q t u b y (fun (v : Count) (d : Vec) => k v (addV a d))
+        (vm_out p s t a x (fun (v : Count) (d : Vec) => q v (fun (w : Count) (e : Vec) => k w (addV d e))) h))
+      (fun (h : k u (addV a b)) => vm_in p s t a x (fun (v : Count) (d : Vec) => q v (fun (w : Count) (e : Vec) => k w (addV d e)))
+        (vm_in q t u b y (fun (v : Count) (d : Vec) => k v (addV a d)) h))
+theorem vm_yes : forall (g : Count -> Prop) (p : VmProg) (q : VmProg) (s : Count) (t : Count) (c : Vec),
+    g s -> VmExact p s t c -> VmExact (vmIf g p q) s t c
+  by term fun (g : Count -> Prop) (p : VmProg) (q : VmProg) (s : Count) (t : Count) (c : Vec)
+    (h : g s) (e : VmExact p s t c) (k : VmObs) => both_intro (vmIf g p q s k -> k t c) (k t c -> vmIf g p q s k)
+      (fun (x : vmIf g p q s k) => vm_out p s t c e k (both_left (g s -> p s k) ((g s -> VoidP) -> q s k) x h))
+      (fun (x : k t c) => both_intro (g s -> p s k) ((g s -> VoidP) -> q s k)
+        (fun (y : g s) => vm_in p s t c e k x) (fun (n : g s -> VoidP) => n h (q s k)))
+theorem vm_no : forall (g : Count -> Prop) (p : VmProg) (q : VmProg) (s : Count) (t : Count) (c : Vec),
+    (g s -> VoidP) -> VmExact q s t c -> VmExact (vmIf g p q) s t c
+  by term fun (g : Count -> Prop) (p : VmProg) (q : VmProg) (s : Count) (t : Count) (c : Vec)
+    (h : g s -> VoidP) (e : VmExact q s t c) (k : VmObs) => both_intro (vmIf g p q s k -> k t c) (k t c -> vmIf g p q s k)
+      (fun (x : vmIf g p q s k) => vm_out q s t c e k (both_right (g s -> p s k) ((g s -> VoidP) -> q s k) x h))
+      (fun (x : k t c) => both_intro (g s -> p s k) ((g s -> VoidP) -> q s k)
+        (fun (y : g s) => h y (p s k)) (fun (n : g s -> VoidP) => vm_in q s t c e k x))
+
+# Structural compilation graph. Each constructor carries the two denotations.
+def VmBuilt : Count -> Count -> VmProg -> MiProg -> Prop := fun (pt : Count) (p : Count) (u : VmProg) (q : MiProg) =>
+  forall (P : VmProg -> MiProg -> Prop), P vmSnap (snapshot pt p) -> P vmSkip miSkip ->
+    (forall (a : VmProg) (b : VmProg) (m : MiProg) (n : MiProg), P a m -> P b n -> P (vmSeq a b) (miSeq m n)) ->
+    (forall (g : Count -> Prop) (a : VmProg) (b : VmProg) (m : MiProg) (n : MiProg), VmGuard g -> P a m -> P b n ->
+      P (vmIf g a b) (miIf (vmRead (addN pt p) g) m n)) ->
+    (forall (d : Day) (a : VmProg) (m : MiProg), IsDay d -> P a m -> P (vmRep d a) (miRep d m)) -> P u q
+
+theorem vm_compiled : forall (pt : Count) (p : Count) (u : VmProg) (q : MiProg),
+    IsCount pt -> IsCount p -> VmBuilt pt p u q -> MiBuilt pt q
+  by term fun (pt : Count) (p : Count) (u : VmProg) (q : MiProg) (hp : IsCount pt) (hi : IsCount p)
+    (h : VmBuilt pt p u q) (P : MiProg -> Prop) (ops : MiOps pt P) (z : P miSkip)
+    (seqP : forall (a : MiProg) (b : MiProg), P a -> P b -> P (miSeq a b))
+    (br : forall (g : MiState -> Prop) (a : MiProg) (b : MiProg), MiGuard g -> P a -> P b -> P (miIf g a b))
+    (repP : forall (d : Day) (a : MiProg), IsDay d -> P a -> P (miRep d a)) =>
+    h (fun (v : VmProg) (m : MiProg) => P m) (snap_built pt p hp hi P ops z seqP br repP) z
+      (fun (a : VmProg) (b : VmProg) => seqP)
+      (fun (g : Count -> Prop) (a : VmProg) (b : VmProg) (m : MiProg) (n : MiProg) (hg : VmGuard g) =>
+        br (vmRead (addN pt p) g) m n (vm_guard (addN pt p) g (is_add pt p hp hi) hg))
+      (fun (d : Day) (a : VmProg) => repP d)
+
+# One shared charge witnesses exact execution on both sides.
+def VmSim : Count -> VmProg -> MiProg -> Prop := fun (a : Count) (u : VmProg) (m : MiProg) =>
+  forall (s : MiState) (x : Count), IsCount x -> ResultW (miM s a) x -> forall (Z : Prop),
+    (forall (y : Count) (t : MiState) (c : Vec),
+      IsCount y -> ResultW (miM t a) y -> VmExact u x y c -> MiExact m s t c -> Z) -> Z
+theorem vm_sim_skip : forall (a : Count), VmSim a vmSkip miSkip
+  by term fun (a : Count) (s : MiState) (x : Count) (hx : IsCount x) (r : ResultW (miM s a) x) (Z : Prop)
+    (k : forall (y : Count) (t : MiState) (c : Vec),
+      IsCount y -> ResultW (miM t a) y -> VmExact vmSkip x y c -> MiExact miSkip s t c -> Z) =>
+    k x s nilV hx r (vm_ret x nilV) (mi_ret s nilV)
+theorem vm_sim_snap : forall (pt : Count) (p : Count), IsCount pt -> IsCount p -> VmSim (addN pt p) vmSnap (snapshot pt p)
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) (s : MiState) (x : Count) (hx : IsCount x) (r : ResultW (miM s (addN pt p)) x) (Z : Prop)
+    (k : forall (y : Count) (t : MiState) (c : Vec),
+      IsCount y -> ResultW (miM t (addN pt p)) y -> VmExact vmSnap x y c -> MiExact (snapshot pt p) s t c -> Z) =>
+    k w1 (snapPost pt p s) snapCost is_one (snap_written pt p s) (vm_ret w1 snapCost) (snap_exact pt p s hp hi)
+theorem vm_sim_seq : forall (a : Count) (u : VmProg) (v : VmProg) (m : MiProg) (n : MiProg),
+    VmSim a u m -> VmSim a v n -> VmSim a (vmSeq u v) (miSeq m n)
+  by term fun (a : Count) (u : VmProg) (v : VmProg) (m : MiProg) (n : MiProg) (l : VmSim a u m) (j : VmSim a v n)
+    (s : MiState) (x : Count) (hx : IsCount x) (r : ResultW (miM s a) x) (Z : Prop)
+    (k : forall (y : Count) (t : MiState) (c : Vec),
+      IsCount y -> ResultW (miM t a) y -> VmExact (vmSeq u v) x y c -> MiExact (miSeq m n) s t c -> Z) =>
+    l s x hx r Z (fun (y : Count) (t : MiState) (c : Vec)
+      (hy : IsCount y) (ry : ResultW (miM t a) y) (vy : VmExact u x y c) (my : MiExact m s t c) =>
+    j t y hy ry Z (fun (w : Count) (o : MiState) (d : Vec)
+      (hw : IsCount w) (rw : ResultW (miM o a) w) (vw : VmExact v y w d) (mw : MiExact n t o d) =>
+      k w o (addV c d) hw rw (vm_seq u v x y w c d vy vw) (mi_seq m n s t o c d my mw)))
+theorem vm_sim_if : forall (a : Count) (g : Count -> Prop) (u : VmProg) (v : VmProg) (m : MiProg) (n : MiProg),
+    VmGuard g -> VmSim a u m -> VmSim a v n -> VmSim a (vmIf g u v) (miIf (vmRead a g) m n)
+  by term fun (a : Count) (g : Count -> Prop) (u : VmProg) (v : VmProg) (m : MiProg) (n : MiProg)
+    (hg : VmGuard g) (l : VmSim a u m) (j : VmSim a v n) (s : MiState) (x : Count) (hx : IsCount x) (r : ResultW (miM s a) x) (Z : Prop)
+    (k : forall (y : Count) (t : MiState) (c : Vec),
+      IsCount y -> ResultW (miM t a) y -> VmExact (vmIf g u v) x y c -> MiExact (miIf (vmRead a g) m n) s t c -> Z) => hg x hx Z
+      (fun (h : g x) => l s x hx r Z (fun (y : Count) (t : MiState) (c : Vec)
+      (hy : IsCount y) (ry : ResultW (miM t a) y) (vy : VmExact u x y c) (my : MiExact m s t c) =>
+        k y t c hy ry (vm_yes g u v x y c h vy) (mi_yes (vmRead a g) m n s t c (vm_true a g s x r h) my)))
+      (fun (h : g x -> VoidP) => j s x hx r Z (fun (y : Count) (t : MiState) (c : Vec)
+      (hy : IsCount y) (ry : ResultW (miM t a) y) (vy : VmExact v x y c) (my : MiExact n s t c) =>
+        k y t c hy ry (vm_no g u v x y c h vy) (mi_no (vmRead a g) m n s t c (vm_false a g s x r h) my)))
+theorem snap_caller_cost : forall (pt : Count) (p : Count) (u : VmProg) (q : MiProg),
+    IsCount pt -> IsCount p -> VmBuilt pt p u q -> VmSim (addN pt p) u q
+  by term fun (pt : Count) (p : Count) (u : VmProg) (q : MiProg) (hp : IsCount pt) (hi : IsCount p)
+    (h : VmBuilt pt p u q) => h (VmSim (addN pt p)) (vm_sim_snap pt p hp hi) (vm_sim_skip (addN pt p))
+      (vm_sim_seq (addN pt p)) (vm_sim_if (addN pt p))
+      (fun (d : Day) (v : VmProg) (m : MiProg) (hd : IsDay d) (r : VmSim (addN pt p) v m) =>
+        hd (fun (i : Day) => VmSim (addN pt p) (vmRep i v) (miRep i m)) (vm_sim_skip (addN pt p))
+          (fun (i : Day) => vm_sim_seq (addN pt p) v (vmRep i v) m (miRep i m) r))
+
+# Read the abstract input from any valid initial machine, rather than
+# requiring the client to exhibit either a read or an execution.
+def VmMatch : Count -> VmProg -> MiProg -> MiState -> Prop := fun (a : Count) (u : VmProg) (q : MiProg) (s : MiState) =>
+  forall (Z : Prop), (forall (x : Count) (y : Count) (t : MiState) (c : Vec), IsCount x -> ResultW (miM s a) x ->
+    IsCount y -> ResultW (miM t a) y -> VmExact u x y c -> MiExact q s t c -> Z) -> Z
+theorem snap_caller : forall (pt : Count) (p : Count) (u : VmProg) (q : MiProg), IsCount pt -> IsCount p ->
+    VmBuilt pt p u q -> forall (s : MiState), MiValid s -> VmMatch (addN pt p) u q s
+  by term fun (pt : Count) (p : Count) (u : VmProg) (q : MiProg) (hp : IsCount pt) (hi : IsCount p)
+    (h : VmBuilt pt p u q) (s : MiState) (hs : MiValid s) (Z : Prop)
+    (k : forall (x : Count) (y : Count) (t : MiState) (c : Vec), IsCount x -> ResultW (miM s (addN pt p)) x ->
+      IsCount y -> ResultW (miM t (addN pt p)) y -> VmExact u x y c -> MiExact q s t c -> Z) =>
+    hs Z (fun (b : MiBank (miX s)) (m : MiBank (miM s)) (f : MiBank (miT s)) =>
+      m (addN pt p) (is_add pt p hp hi) Z (fun (x : Count) (hx : IsCount x) (r : ResultW (miM s (addN pt p)) x) =>
+        snap_caller_cost pt p u q hp hi h s x hx r Z (fun (y : Count) (t : MiState) (c : Vec) => k x y t c hx r)))
