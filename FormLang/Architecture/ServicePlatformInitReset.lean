@@ -48,6 +48,17 @@ theorem prefix_safe {x : XSt} {p y k} (sp : x.r RSP = 0x10cf48) (hot : Quota.Low
   · exact stack a (by omega) (by omega) w
   · exact hot a (.inr row) w
 
+/-- Include the caller's return-slot write even for the empty reset prefix. -/
+theorem prefix_frame {x : XSt} {p y k} (sp : x.r RSP = 0x10cf48) (hot : Quota.Low.Hot x)
+    (stack : ∀ a, 0x10c000 ≤ a → a < 0x10d000 → ∀ w, Dispatch.Low.Hit x.m a w)
+    (steps : XSteps Scrub.reset 0 (enter x) p y k) : Frame x y := by
+  obtain ⟨_,_,mem,_⟩ := entry sp hot stack
+  obtain ⟨_,keep,_⟩ := prefix_safe sp hot stack steps
+  intro a ha
+  unfold Keep at ha
+  rw [keep a (by unfold Startup; omega),mem]
+  exact ite_eq_right (show a ≠ 0x10cf38 by omega)
+
 theorem run {x : XSt} {r m} (sp : x.r RSP = 0x10cf48) (hot : Quota.Low.Hot x)
     (stack : ∀ a, 0x10c000 ≤ a → a < 0x10d000 → ∀ w, Dispatch.Low.Hit x.m a w)
     (words : ∀ r q, homeO r = some q → x.r q < 2^64) (fits : Quota.Low.Fits (ledger x))
@@ -101,5 +112,6 @@ theorem run {x : XSt} {r m} (sp : x.r RSP = 0x10cf48) (hot : Quota.Low.Hot x)
   · intro a ha; exact outside a ha.2.2 (by have := ha.1; intros; omega)
 
 #print axioms prefix_safe
+#print axioms prefix_frame
 #print axioms run
 end FormLang.Architecture.ServicePlatformInitReset

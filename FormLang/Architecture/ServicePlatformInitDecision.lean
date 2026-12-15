@@ -17,6 +17,16 @@ private theorem pushed {x m} (s : State x m) (i : Bool) (pc : Nat) :
   exact ⟨h.1.trans sp,h.2.1,by rw [← sp]; exact h.2.2.2.1,
     ⟨st.tlb,st.cr3,st.cpl,st.smap,st.ac,st.pkru⟩⟩
 
+theorem issue_frame {x m} (s : State x m) (i : Bool) (pc : Nat) :
+    (issue x i pc).r RSP = 0x10cf38 ∧ Frame x (issue x i pc) := by
+  obtain ⟨sp,_,mem,_⟩ := pushed s i pc
+  refine ⟨sp,?_⟩
+  intro a ha
+  rw [mem]
+  exact ite_eq_right (show a ≠ 0x10cf38 by have := ha.2.2; omega)
+
+#print axioms issue_frame
+
 theorem enter {x m i} (s : State x m) (small : m (Sys.KBootQuota.saved i) < 2^64)
     (pc : Nat) : Quota.Low.Entry (issue x i pc) m i := by
   obtain ⟨sp,reg,mem,st⟩ := pushed s i pc
