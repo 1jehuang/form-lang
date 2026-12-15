@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Offline paired SERVICE source inventory. Never authorizes hardware use."""
+"""Paired SERVICE development evidence. Never authorizes hardware use."""
 
 import argparse
 import hashlib
 import json
 from pathlib import Path
+import platform
+from statistics import median
+import struct
+import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = 'scripts/serverless/isolation.py'
@@ -13,6 +18,10 @@ CONSOLE = 'scripts/formboot/console.inc'
 LIFECYCLE = 'scripts/serverless/lifecycle.inc'
 ISOLATION = 'FormLang/Architecture/ServiceIsolation.lean'
 POLICIES = 'config/runtime-policies.json'
+TARGET = 'config/service-platform-v1.json'
+BASELINE = 'scripts/service-platform/xps388h-v1-samples.json'
+IMAGE = '.lake/serverless/paired.elf'
+BODIES = ('invoke256', 'reset1024')
 
 # Bind each observation to the complete source, not a token in a comment.
 SNAPSHOT = {
@@ -22,6 +31,21 @@ SNAPSHOT = {
     LIFECYCLE: '8d1bd570b1ec7cba04c354004e8fea234f3387aa955aefc557bb489d38c7f95f',
     ISOLATION: 'd614035034ed5bacf872ff8f4f7d437e16830d5117022b60dd11b86171814096',
     POLICIES: '374f1948f28166aa627d1f6c5b1f869df6816889b8748d4265498171c3965827',
+    TARGET: 'f5ffbb2b2841bcff72044f8b2d417c3ae65aa1ed5c5b4d640f94c7c6c3dd126d',
+    BASELINE: 'fd35af107ec0bcb72ead45bd76aeaee752f8f928908a7d9859d2685c354b37c5',
+    'scripts/service-platform/sample.py': '5e32f77dd1a37db6d41be93c69d59623c569446f13dbe3bbc0f03eca22dc5107',
+    'scripts/service-platform/sample.c': 'b60462d471fc079d474cfc043916cb6accad642e5d2066808e34f5e8572422a4',
+    'scripts/service-platform/guest.py': 'd8f7bcf8bb2210e6149fd88b5627ad52aff9429eba4fa9f6b6830c47525d356f',
+    'scripts/serverless/emit.lean': '838f739a5bbd1b81383ad7f264c6bf18b7e956cdad8c9780825b80a1b4057493',
+    'scripts/check-xps388h.py': '54b0b4efd891dea026686add526520b9b4a73c032db898e4b2d22c2095c2a097',
+    'FormLang/Hardware/Xps388H.lean': 'ddc990f2cb635573aec9b9773d4a80db8ba1626f7d3071d8715cc900ed445626',
+    'scripts/kpages/check.py': 'd4bffb8eec4bb561a656ad2f7c1092f03b6af2933ddf711d40923217ec32bc38',
+    'scripts/serverless/anchor.py': 'c2c0964f9747beef0eb5a85ef13241851ba5572f108004e3c3d22aa42255fde1',
+    'scripts/serverless/ingress.py': 'b8d690ee7d397b1cd2f95b5acd1952ac495d153037514d55f2e0fbdebff5af43',
+    'scripts/serverless/paired.py': '55a5fdd35722e0df946bb3f823f969347db3490311c18a18066309be87ed18ad',
+    'scripts/serverless/guard.py': '0d2b9a6dc9bd46f420ad0f4ba4d524d37b00aff457f94e478898660d4184dd5d',
+    'scripts/serverless/inventory.py': 'b429702f4d4f11b5907de83c9f41c32af7e3ac640c58479fffe433596c6982c2',
+    'scripts/serverless/kvm_accept.py': '6c5982d2ae425618f410c6c46be337f100abb6d62cc15b6e04c9a850537b20fe',
 }
 
 # (source, observed fact, outstanding physical precondition)
@@ -74,13 +98,15 @@ def report(digest=source_digest):
     return {'ready': False, 'sources': sources, 'blockers': blockers}
 
 
-def self_test():
+def test_snapshot():
     expected = {'one_cpu', 'boot_trust', 'dma', 'interrupts', 'device_ownership',
                 'resets', 'timing_speculation', 'review'}
 
     def check(result, bad=None):
         if result['ready'] is not False or set(result['blockers']) != expected:
             raise AssertionError('expected refusal with all eight blockers')
+        if [k for k, v in result['sources'].items() if not v['matches_snapshot']] != ([] if bad is None else [bad]):
+            raise AssertionError('snapshot mismatch')
         for row in result['blockers'].values():
             if not row['unmet'] or bool(row['observed']) != (row['source'] != bad):
                 raise AssertionError(row)
@@ -96,17 +122,207 @@ def self_test():
         changed = dict(SNAPSHOT)
         changed[target] = hashlib.sha256(b'{"approved":true}').hexdigest()
         check(report(changed.__getitem__), target)
-    print('PASS: snapshot and refusal controls. Platform remains blocked.')
+
+def batch_medians(runs):
+    """Three independent processes, not a pool of 153 correlated batches."""
+    if type(runs) is not list or len(runs) != 3:
+        raise ValueError('expected three sample runs')
+    medians = {body: [] for body in BODIES}
+    for run in runs:
+        if (type(run) is not dict or set(run) != {'cpu', 'iterations', *BODIES}
+                or type(run['cpu']) is not int or run['cpu'] != 0
+                or type(run['iterations']) is not int or run['iterations'] != 4096):
+            raise ValueError('wrong benchmark schema, CPU or iteration count')
+        for body in BODIES:
+            samples = run[body]
+            if (type(samples) is not list or len(samples) != 51 or
+                    not all(type(x) is int and x > 0 for x in samples)):
+                raise ValueError(f'invalid {body} batch times')
+            medians[body].append(median(samples))
+    return medians
+
+
+def compare(policy, runs):
+    result = {}
+    for body, values in batch_medians(runs).items():
+        base = policy['baseline_batch_ns'][body]
+        limit = base * (100 + policy['maximum_regression_percent']) // 100
+        result[body] = {'run_medians_ns': values, 'median_ns': median(values),
+                        'baseline_ns': base, 'limit_ns': limit, 'passed': median(values) <= limit}
+    return result
+
+
+def load_target(snapshot):
+    changed = [k for k, v in snapshot['sources'].items() if not v['matches_snapshot']]
+    if changed:
+        raise ValueError('unreviewed source or reference: ' + ', '.join(changed))
+    target = json.loads((ROOT / TARGET).read_bytes())
+    raw = batch_medians(json.loads((ROOT / BASELINE).read_bytes()))
+    if {k: median(v) for k, v in raw.items()} != target['performance']['baseline_batch_ns']:
+        raise ValueError('reference medians disagree with raw samples')
+    return target
+
+
+def read_host(reference):
+    """Linux reports, not attestation. Never collect serial numbers or UUIDs."""
+    cpu = Path('/sys/devices/system/cpu')
+    blocks = Path('/proc/cpuinfo').read_text().strip().split('\n\n')
+    cpus = []
+    for block in blocks:
+        fields = dict((k.strip(), v.strip()) for k, v in
+                      (line.split(':', 1) for line in block.splitlines() if ':' in line))
+        flags = set(fields['flags'].split())
+        cpus.append({'id': int(fields['processor']), 'hypervisor': 'hypervisor' in flags,
+                     'missing': sorted(set(reference['required_flags']) - flags),
+                     'model': {k: fields[k] for k in reference['processor']}})
+
+    def attributes(path, keys):
+        return {k: (path / k).read_text().strip() for k in keys}
+
+    efi = {}
+    for var in reference['efi']:
+        path = Path('/sys/firmware/efi/efivars') / (var + '-8be4df61-93ca-11d2-aa0d-00e098032b8c')
+        data = path.read_bytes()
+        if len(data) != 5:
+            raise ValueError(f'unexpected {var} layout')
+        efi[var] = data[4]
+    # Stable addresses and group members, not ephemeral IOMMU group numbers.
+    rows = []
+    for dev in sorted(Path('/sys/bus/pci/devices').iterdir()):
+        identity = attributes(dev, ('class', 'vendor', 'device', 'revision'))
+        group = sorted(q.name for q in (dev / 'iommu_group/devices').iterdir())
+        rows.append([dev.name, *identity.values(), group])
+    pci = hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()
+
+    def version(tool):
+        return subprocess.check_output([tool, '--version'], text=True, timeout=10).splitlines()[0]
+
+    return {'dmi': attributes(Path('/sys/class/dmi/id'), reference['dmi']),
+            'online': (cpu / 'online').read_text().strip(),
+            'cpus': sorted(cpus, key=lambda c: c['id']),
+            'cpu0': attributes(cpu / 'cpu0/cpufreq', reference['cpu0']), 'efi': efi,
+            'iommu_units': len(list(Path('/sys/class/iommu').iterdir())),
+            'pci_devices': len(rows), 'pci_groups': len({tuple(row[-1]) for row in rows}),
+            'pci_sha256': pci, 'system': [platform.system(), platform.machine(), platform.release()],
+            'cc': version('cc'), 'qemu': version('qemu-system-x86_64')}
+
+
+def drift(reference, observed):
+    expected = {k: v for k, v in reference.items() if k not in ('processor', 'required_flags')}
+    expected['cpus'] = [{'id': i, 'hypervisor': False, 'missing': [], 'model': reference['processor']}
+                        for i in range(16)]
+    return sorted(k for k in expected.keys() | observed.keys()
+                  if k not in observed or k not in expected or observed[k] != expected[k])
+
+
+def image_digests(image):
+    # Same two 259-word slots as the Lean staged witness. Check them again in
+    # the actual sealed descriptor, not just this independently staged buffer.
+    if len(image) != 105836:
+        raise ValueError('wrong template size')
+    staged = bytearray(image)
+    for offset, arg, op in ((0x8000, 41, 1), (0x12000, 0, 2)):
+        struct.pack_into('<4Q2040x', staged, offset, arg, 1, 1, op)
+    return {'template_sha256': hashlib.sha256(image).hexdigest(),
+            'staged_sha256': hashlib.sha256(staged).hexdigest()}
+
+
+def inventory(target):
+    if source_digest(IMAGE) != target['template_sha256']:
+        raise ValueError('unrecognized SERVICE template')
+    images = image_digests((ROOT / IMAGE).read_bytes())
+    if any(target[k] != v for k, v in images.items()):
+        raise ValueError('image drift')
+    observed = read_host(target['reference'])
+    return {'target': target['id'], **images, 'observed': observed,
+            'mismatches': drift(target['reference'], observed)}
+
+
+def exercise(result, target):
+    def run(*cmd):
+        subprocess.run(cmd, cwd=ROOT, stdout=sys.stderr, check=True, timeout=1800)
+
+    def capture(script):
+        return json.loads(subprocess.check_output(
+            [sys.executable, '-B', 'scripts/service-platform/' + script], cwd=ROOT, timeout=150))
+
+    run('scripts/check-service-proofs.sh', IMAGE)
+    run('lake', 'build', 'formcheck')
+    run(sys.executable, '-B', 'scripts/check-xps388h.py')
+    result['formcheck_sha256'] = source_digest('.lake/build/bin/formcheck')
+    result['guests'] = capture('guest.py')
+    # No retries, selection of fastest runs, or automatic baseline updates.
+    result['samples'] = [capture('sample.py') for _ in range(3)]
+    result['performance'] = compare(target['performance'], result['samples'])
+    if (load_target(report()) != target or inventory(target) != result['inventory']
+            or source_digest('.lake/build/bin/formcheck') != result['formcheck_sha256']):
+        raise ValueError('environment changed during exercise')
+    if not all(row['passed'] for row in result['performance'].values()):
+        raise ValueError('native median regression')
+
+
+def self_test():
+    test_snapshot()
+    target = load_target(report())
+    reference = target['reference']
+    fixture = {k: v for k, v in reference.items() if k not in ('processor', 'required_flags')}
+    cpus = [{'id': n, 'model': reference['processor'], 'missing': [], 'hypervisor': False}
+            for n in range(16)]
+    fixture['cpus'] = cpus
+    if drift(reference, fixture):
+        raise AssertionError('rejected reference inventory')
+    for k in fixture:
+        if drift(reference, {**fixture, k: None}) != [k]:
+            raise AssertionError(f'accepted drift in {k}')
+    for change in ({'id': 0}, {'missing': ['nx']}, {'hypervisor': True},
+                   {'model': {**reference['processor'], 'microcode': 'unknown'}}):
+        if not drift(reference, {**fixture, 'cpus': cpus[:-1] + [{**cpus[-1], **change}]}):
+            raise AssertionError('ignored a mismatched secondary CPU')
+    policy = target['performance']
+    runs = json.loads((ROOT / BASELINE).read_bytes())
+    checks = compare(policy, runs)
+    for body, row in checks.items():
+        for over in (0, 1):
+            measured = compare(policy, [{**r, body: [row['limit_ns'] + over] * 51} for r in runs])
+            if [k for k in measured if not measured[k]['passed']] != ([body] if over else []):
+                raise AssertionError('incorrect regression threshold')
+    for bad in (runs[:-1], runs + runs[:1], *([*runs[:2], {**runs[2], **change}] for change in (
+            {'cpu': False}, {'cpu': 1}, {'iterations': 4095}, {'extra': True},
+            {'invoke256': [True] * 51}, {'reset1024': [0] * 51}, {'reset1024': [1] * 50}))):
+        try:
+            batch_medians(bad)
+        except ValueError:
+            continue
+        raise AssertionError('accepted malformed measurements')
+    print('PASS: snapshot, inventory drift, reference medians and refusal controls. Platform remains blocked.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('--self-test', action='store_true', help='test refusal, not readiness')
-    if parser.parse_args().self_test:
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--self-test', action='store_true', help='offline refusal and regression controls')
+    mode.add_argument('--inventory', action='store_true', help='compare host reports and image digests')
+    mode.add_argument('--exercise', action='store_true', help='run proofs, both guests and native comparisons')
+    args = parser.parse_args()
+    if args.self_test:
         self_test()
         return 0
-    print(json.dumps(report(), indent=2, sort_keys=True))
-    return 1
+    result = report()
+    if args.inventory or args.exercise:
+        result['evidence_passed'] = False
+        try:
+            target = load_target(result)
+            result['inventory'] = inventory(target)
+            if result['inventory']['mismatches']:
+                raise ValueError('host differs from reference')
+            if args.exercise:
+                exercise(result, target)
+            result['evidence_passed'] = True
+        except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as e:
+            result['error'] = str(e)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    # A successful development check is not a successful deployment check.
+    return 0 if result.get('evidence_passed') else 1
 
 
 if __name__ == '__main__':
