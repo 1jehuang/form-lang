@@ -1,7 +1,8 @@
 # Dependent proof kernel, compiled by the same native Sys compiler as the code.
 # Input: count followed by (action, operand) pairs. Each declaration builds its
 # target and witness separately. No inferred types or equality answers are input.
-registers pc end sp floor ctx globals heap fuel op arg tag a b node sub cut lift k p q
+# Output: (declaration count, 1) or (first failed declaration, 0).
+registers pc end sp floor ctx globals heap fuel op arg tag a b node sub cut lift k p q slots
 
 # Memory addresses are word offsets. Context frames contain (prior floor,
 # domain, domain sort). Operand stack carries (normal term, normal type).
@@ -33,6 +34,7 @@ heap = 2600000
 k = 1600000
 [9900] = 0
 [9901] = 0
+slots = 0
 
 read:
 if k != 1600000 goto reject
@@ -203,8 +205,8 @@ k = k + 1
 goto intern
 
 # Normal forms are hash-consed. Each six-word record stores (tag,a,b,next,
-# bucket head,largest free index). Composite nodes use the newer child as a
-# bucket key. Always compare the whole triple, never just the bucket key.
+# bucket head,largest free index). Always compare the whole triple, even on
+# a cache hit. Only the bucket head can change after interning.
 intern:
 if fuel == 0 goto reject
 fuel = fuel - 1
@@ -218,17 +220,36 @@ goto rewrite
 
 bucket:
 p = 9900 + tag
-if tag < 2 goto lookup
-p = a + 4
-if a >= b goto lookup
-p = b + 4
+if tag == 0 goto lookup
+if tag != 1 goto composite
+# A variable node is just (1,index,0), not its context-dependent type.
+# A cached pointer starts search at that exact node. On a cold or sparse
+# index, search the complete list, including nodes older than the slot.
+if a >= slots goto lookup
+node = [75000 + a]
+if node != 0 goto search
+goto lookup
+
+# Split the newer child's bucket by tag for the first 25000 nodes. Later
+# children retain the original single bucket. The partition never changes,
+# so no key moves and no search chain can get longer.
+composite:
+p = a
+if a >= b goto split
+p = b
+split:
+if p >= 2750000 goto fallback
+p = p + 14010000 + tag
+goto lookup
+fallback:
+p = p + 4
 lookup:
 node = [p]
 search:
 if node == 0 goto allocate
 if [node] != tag goto next
 if [node + 1] != a goto next
-if [node + 2] == b goto result
+if [node + 2] == b goto found
 next:
 if fuel == 0 goto reject
 fuel = fuel - 1
@@ -245,6 +266,19 @@ heap = heap + 6
 [node + 3] = [p]
 [node + 4] = 0
 [p] = node
+# Initialize one variable slot and this child's three heads before use.
+# At node 2600000 + 6*i, slots = i until the side tables fill. Variable
+# slots fit between context and stack [75000,100000). Tag heads occupy
+# [16610000,16760000), past the last heap record (16600003 inclusive)
+# and below the 16777216-word RAM limit. No zeroed RAM required.
+if node >= 2750000 goto free_start
+[75000 + slots] = 0
+slots = slots + 1
+q = node + 14010000
+[q + 2] = 0
+[q + 3] = 0
+[q + 4] = 0
+free_start:
 q = 0
 if tag == 0 goto free_index
 q = a
@@ -257,6 +291,10 @@ if q >= [a + 5] goto free_index
 q = [a + 5]
 free_index:
 [node + 5] = q
+found:
+if tag != 1 goto result
+if a >= slots goto result
+[75000 + a] = node
 goto result
 
 # Capture-avoiding de Bruijn rewriting. With sub=0, lift free indices by
@@ -337,6 +375,7 @@ finish:
 if globals == 0 goto reject
 if ctx != 50000 goto reject
 if sp != 100000 goto reject
+[524286] = globals
 [524287] = 1
 goto halt
 reject:

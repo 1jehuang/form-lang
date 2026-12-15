@@ -271,6 +271,8 @@ def verify(image, jobs, compiler, root):
                     raise ValueError(f'declaration {names[index-1]} failed type checking')
                 raise ValueError('invalid dependent proof module')
             raise ValueError(f'theorem {names[0]} failed')
+        if rule == 'term' and index != len(names):
+            raise ValueError('invalid checked term declaration count')
         for name in names:
             print(f'checked {name} by {rule}')
 
