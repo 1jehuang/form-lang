@@ -1,0 +1,73 @@
+import ElfHeader
+import ElfFill
+
+# A span counts cells, never octets. The same derivation checks both
+# projections of a concatenation, so there is no independent byte cursor.
+def ElfSpan : Count -> Count -> HBytes -> HBytes -> Prop :=
+  fun (r : Count) (n : Count) (w : HBytes) (b : HBytes) => Both (HPack32 r w b) (EqN (hLen w) n)
+theorem elf_span : forall (r : Count) (n : Count) (w : HBytes) (b : HBytes),
+    HPack32 r w b -> EqN (hLen w) n -> ElfSpan r n w b
+  by term fun (r : Count) (n : Count) (w : HBytes) (b : HBytes) => both_intro (HPack32 r w b) (EqN (hLen w) n)
+theorem elf_span_pack : forall (r : Count) (n : Count) (w : HBytes) (b : HBytes),
+    ElfSpan r n w b -> HPack32 r w b
+  by term fun (r : Count) (n : Count) (w : HBytes) (b : HBytes) => both_left (HPack32 r w b) (EqN (hLen w) n)
+theorem elf_span_len : forall (r : Count) (n : Count) (w : HBytes) (b : HBytes),
+    ElfSpan r n w b -> EqN (hLen w) n
+  by term fun (r : Count) (n : Count) (w : HBytes) (b : HBytes) => both_right (HPack32 r w b) (EqN (hLen w) n)
+theorem elf_span_bytes : forall (r : Count) (n : Count) (w : HBytes) (b : HBytes),
+    ElfSpan r n w b -> EqN (hLen b) (hMul n h4)
+  by term fun (r : Count) (n : Count) (w : HBytes) (b : HBytes) (s : ElfSpan r n w b) =>
+    elf_span_len r n w b s (fun (k : Count) => EqN (hLen b) (hMul k h4))
+      (elf_pack_size r w b (elf_span_pack r n w b s))
+theorem elf_span_cat : forall (r : Count) (m : Count) (u : HBytes) (a : HBytes)
+    (n : Count) (v : HBytes) (b : HBytes), IsCount r -> ElfSpan r m u a -> ElfSpan r n v b ->
+    ElfSpan r (addN m n) (hCat u v) (hCat a b)
+  by term fun (r : Count) (m : Count) (u : HBytes) (a : HBytes) (n : Count) (v : HBytes) (b : HBytes)
+    (hr : IsCount r) (x : ElfSpan r m u a) (y : ElfSpan r n v b) =>
+    (fun (p : HPack32 r u a) (q : HPack32 r v b) =>
+      elf_span r (addN m n) (hCat u v) (hCat a b) (elf_pack_cat r u a v b p q)
+        (elf_span_len r m u a x (fun (k : Count) => EqN (hLen (hCat u v)) (addN k n))
+          (elf_span_len r n v b y (fun (k : Count) => EqN (hLen (hCat u v)) (addN (hLen u) k))
+            (hLenCat (HByte (hW32 r)) u v (elf_pack_words r u a hr p)
+              (hIsLen (HByte (hW32 r)) v (elf_pack_words r v b hr q))))))
+      (elf_span_pack r m u a x) (elf_span_pack r n v b y)
+
+# This is the whole first page, not just its magic number. The size in
+# both program-header slots is a function of the *payload* cell count.
+def elfPreamble : Count -> Count -> HBytes -> ElfPart := fun (r : Count) (n : Count) => elfHead r (elfSize r n)
+def ElfPage : Count -> Count -> HBytes -> HBytes -> Prop :=
+  fun (r : Count) (n : Count) (w : HBytes) (b : HBytes) => forall (P : HBytes -> HBytes -> Prop),
+    (forall (sz : HBytes) (pad : HBytes) (zeros : HBytes), HQuad r sz (elfSize r n) ->
+      ElfFill (elfPad r) pad zeros ->
+      P (elfPreamble r n sz elfPutWord pad) (elfPreamble r n sz elfPutBytes zeros)) -> P w b
+# Transport the full count before induction, so composing its continuation
+# does not unroll a page of zero cells inside each downstream theorem.
+theorem elf_pad_count : forall (r : Count), EqN r h256 -> IsCount (elfPad r)
+  by term fun (r : Count) (e : EqN r h256) =>
+    nat_symm r h256 e (fun (x : Count) => IsCount (elfPad x)) (elf_pad h256 hIs256)
+theorem elf_page : forall (r : Count) (n : Count), EqN r h256 -> IsCount n -> LeN n (elfMax r) ->
+    forall (Z : Prop), (forall (w : HBytes) (b : HBytes), ElfPage r n w b -> Z) -> Z
+  by term fun (r : Count) (n : Count) (e : EqN r h256) (hn : IsCount n) (hi : LeN n (elfMax r)) (Z : Prop)
+    (k : forall (w : HBytes) (b : HBytes), ElfPage r n w b -> Z) =>
+    elf_le32 r (elfSize r n) (hRadix r e) (elf_positive r e) (elf_size_fits r n e hn hi) Z
+      (fun (sz : HBytes) (q : HQuad r sz (elfSize r n)) =>
+        elf_fill (elfPad r) (elf_pad_count r e) Z
+          (fun (w : HBytes) (b : HBytes) (f : ElfFill (elfPad r) w b) =>
+            k (elfPreamble r n sz elfPutWord w) (elfPreamble r n sz elfPutBytes b)
+              (fun (P : HBytes -> HBytes -> Prop)
+                (c : forall (s : HBytes) (v : HBytes) (t : HBytes), HQuad r s (elfSize r n) ->
+                  ElfFill (elfPad r) v t -> P (elfPreamble r n s elfPutWord v) (elfPreamble r n s elfPutBytes t)) =>
+                c sz w b q f)))
+theorem elf_head_count : forall (r : Count) (n : Count) (sz : HBytes) (w : HBytes),
+    EqN (hLen (elfPreamble r n sz elfPutWord w)) (addN elf30 (hLen w))
+  by term fun (r : Count) (n : Count) (sz : HBytes) (w : HBytes) => nat_refl (addN elf30 (hLen w))
+theorem elf_page_span : forall (r : Count) (n : Count) (w : HBytes) (b : HBytes),
+    EqN r h256 -> ElfPage r n w b -> ElfSpan r (elfPage r) w b
+  by term fun (r : Count) (n : Count) (w : HBytes) (b : HBytes) (e : EqN r h256) (h : ElfPage r n w b) =>
+    h (ElfSpan r (elfPage r)) (fun (sz : HBytes) (v : HBytes) (t : HBytes) (q : HQuad r sz (elfSize r n))
+      (f : ElfFill (elfPad r) v t) =>
+      elf_span r (elfPage r) (elfPreamble r n sz elfPutWord v) (elfPreamble r n sz elfPutBytes t)
+        (elf_header r e (elfSize r n) sz q v t (elf_fill_pack r (elfPad r) v t (elf_positive r e) f))
+        (elf_pad_total r e (EqN (hLen (elfPreamble r n sz elfPutWord v)))
+          (elf_fill_count (elfPad r) v t f (fun (k : Count) => EqN (hLen (elfPreamble r n sz elfPutWord v)) (addN elf30 k))
+            (elf_head_count r n sz v))))
