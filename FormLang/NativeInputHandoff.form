@@ -1,0 +1,432 @@
+import NativeArtifact
+
+# Source admission is a span/octet check, not successful compilation.
+# 2 * 256^2 = 131072 bytes. Each text byte becomes one little-endian
+# doubleword. There is a further full zero cell even at maximum size.
+def hTextLimit : Count -> Count := fun (r : Count) => hMul (hMul h2 r) r
+def hZero4 : HBytes := hFour zeroN zeroN zeroN zeroN
+def hPadded : Count -> HBytes -> HBytes := fun (x : Count) (t : HBytes) =>
+  hCat (hFour x zeroN zeroN zeroN) (hCat hZero4 t)
+def hTerminal : HBytes := hPadded zeroN hNil
+def hFrame : HBytes -> HBytes := fun (data : HBytes) (X : Type2) (c : Count -> X -> X) (z : X) =>
+  data X (fun (x : Count) (t : X) => hPadded x hNil X c t) (hTerminal X c z)
+theorem hFrameLength : forall (r : Count) (data : HBytes), HArtifact r data ->
+    EqN (hLen (hFrame data)) (hMul (succN (hLen data)) h8)
+  by term fun (r : Count) (data : HBytes) (hd : HArtifact r data) =>
+    hd (fun (t : HBytes) => EqN (hLen (hFrame t)) (hMul (succN (hLen t)) h8)) (nat_refl h8)
+      (fun (b : Count) (t : HBytes) (hb : HByte r b) =>
+        nat_congr (addN h8) (hLen (hFrame t)) (hMul (succN (hLen t)) h8))
+theorem hZeroByte : forall (r : Count), EqN r h256 -> HByte r zeroN
+  by term fun (r : Count) (e : EqN r h256) => both_intro (IsCount zeroN) (LtN zeroN r) is_zero
+    (nat_le_cases zeroN r (hRadix r e) (LtN zeroN r)
+      (fun (z : EqN zeroN r) => nat_symm zeroN r z NonzeroN (nat_symm r h256 e NonzeroN hTrue) (LtN zeroN r))
+      (fun (l : LtN zeroN r) => l))
+theorem hQuadPad : forall (r : Count) (x : Count), HByte r zeroN -> HByte r x ->
+    HQuad r (hFour x zeroN zeroN zeroN) (hV4 r x zeroN zeroN zeroN)
+  by term fun (r : Count) (x : Count) (z : HByte r zeroN) (hx : HByte r x) (P : HBytes -> Count -> Prop)
+    (k : forall (a : Count) (b : Count) (c : Count) (d : Count),
+      HByte r a -> HByte r b -> HByte r c -> HByte r d -> P (hFour a b c d) (hV4 r a b c d)) =>
+    k x zeroN zeroN zeroN hx z z z
+theorem hPaddedBytes : forall (r : Count) (x : Count) (t : HBytes),
+    HByte r zeroN -> HByte r x -> HArtifact r t -> HArtifact r (hPadded x t)
+  by term fun (r : Count) (x : Count) (t : HBytes) (z : HByte r zeroN) (hx : HByte r x) (ht : HArtifact r t) =>
+    hQuadPush r (hFour x zeroN zeroN zeroN) (hV4 r x zeroN zeroN zeroN) (hCat hZero4 t) (hQuadPad r x z hx)
+      (hQuadPush r hZero4 zeroN t (hQuadPad r zeroN z z) ht)
+theorem hFrameBytes : forall (r : Count) (data : HBytes), HByte r zeroN -> HArtifact r data -> HArtifact r (hFrame data)
+  by term fun (r : Count) (data : HBytes) (z : HByte r zeroN) (hd : HArtifact r data) =>
+    hd (fun (t : HBytes) => HArtifact r (hFrame t)) (hPaddedBytes r zeroN hNil z z (hEmpty (HByte r)))
+      (fun (x : Count) (t : HBytes) (hx : HByte r x) => hPaddedBytes r x (hFrame t) z hx)
+
+# Two equivalent presentations of acceptance, including rejection of any
+# embedded NUL, high non-octet, empty or overlong text. Start with finite
+# generated natural-valued cells, not a promised byte string.
+def HNonzero : Count -> Prop := fun (x : Count) => EqN x zeroN -> VoidP
+def HTextCell : Count -> Count -> Prop := fun (r : Count) (x : Count) => Both (LtN zeroN x) (LtN x r)
+def HInputCheck : Count -> HBytes -> Prop := fun (r : Count) (data : HBytes) =>
+  forall (Z : Prop), (HNonzero (hLen data) -> LeN (hLen data) (hTextLimit r) -> hEvery (HTextCell r) data -> Z) -> Z
+def HSource : Count -> HBytes -> Prop := fun (r : Count) (data : HBytes) =>
+  forall (Z : Prop), (LtN zeroN (hLen data) -> LeN (hLen data) (hTextLimit r) ->
+    HArtifact r data -> hEvery HNonzero data -> Z) -> Z
+theorem hPositive : forall (n : Count), IsCount n -> HNonzero n -> LtN zeroN n
+  by term fun (n : Count) (hn : IsCount n) (nz : HNonzero n) => nat_le_cases zeroN n hn (LtN zeroN n)
+    (fun (e : EqN zeroN n) => nz (nat_symm zeroN n e) (LtN zeroN n)) (fun (p : LtN zeroN n) => p)
+theorem hNotZero : forall (n : Count), LtN zeroN n -> HNonzero n
+  by term fun (n : Count) (p : LtN zeroN n) (e : EqN n zeroN) => nat_not_succ_le_zero zeroN (e (LtN zeroN) p)
+theorem hInputOctets : forall (r : Count) (data : HBytes), HList IsCount data -> hEvery (HTextCell r) data ->
+    Both (HArtifact r data) (hEvery HNonzero data)
+  by term fun (r : Count) (data : HBytes) (hd : HList IsCount data) =>
+    hd (fun (t : HBytes) => hEvery (HTextCell r) t -> Both (HArtifact r t) (hEvery HNonzero t))
+      (fun (u : HTrue) => both_intro (HArtifact r hNil) HTrue (hEmpty (HByte r)) hTrue)
+      (fun (x : Count) (t : HBytes) (hx : IsCount x)
+        (ih : hEvery (HTextCell r) t -> Both (HArtifact r t) (hEvery HNonzero t)) (c : hEvery (HTextCell r) (hCons x t)) =>
+        c (Both (HArtifact r (hCons x t)) (hEvery HNonzero (hCons x t)))
+          (fun (v : HTextCell r x) (rest : hEvery (HTextCell r) t) =>
+            ih rest (Both (HArtifact r (hCons x t)) (hEvery HNonzero (hCons x t)))
+              (fun (a : HArtifact r t) (b : hEvery HNonzero t) =>
+                both_intro (HArtifact r (hCons x t)) (hEvery HNonzero (hCons x t))
+                  (hPush (HByte r) x t (both_intro (IsCount x) (LtN x r) hx (both_right (LtN zeroN x) (LtN x r) v)) a)
+                  (both_intro (HNonzero x) (hEvery HNonzero t) (hNotZero x (both_left (LtN zeroN x) (LtN x r) v)) b))))
+theorem hInputCells : forall (r : Count) (data : HBytes), HArtifact r data -> hEvery HNonzero data -> hEvery (HTextCell r) data
+  by term fun (r : Count) (data : HBytes) (hd : HArtifact r data) =>
+    hd (fun (t : HBytes) => hEvery HNonzero t -> hEvery (HTextCell r) t) (fun (u : HTrue) => u)
+      (fun (x : Count) (t : HBytes) (hx : HByte r x) (ih : hEvery HNonzero t -> hEvery (HTextCell r) t)
+        (c : hEvery HNonzero (hCons x t)) => c (hEvery (HTextCell r) (hCons x t))
+          (fun (nz : HNonzero x) (rest : hEvery HNonzero t) =>
+            both_intro (HTextCell r x) (hEvery (HTextCell r) t)
+              (both_intro (LtN zeroN x) (LtN x r) (hPositive x (both_left (IsCount x) (LtN x r) hx) nz)
+                (both_right (IsCount x) (LtN x r) hx)) (ih rest)))
+theorem hInputSound : forall (r : Count) (data : HBytes), HList IsCount data -> HInputCheck r data -> HSource r data
+  by term fun (r : Count) (data : HBytes) (hd : HList IsCount data) (h : HInputCheck r data)
+    (Z : Prop) (k : LtN zeroN (hLen data) -> LeN (hLen data) (hTextLimit r) -> HArtifact r data -> hEvery HNonzero data -> Z) =>
+    h Z (fun (nz : HNonzero (hLen data)) (l : LeN (hLen data) (hTextLimit r)) (c : hEvery (HTextCell r) data) =>
+      hInputOctets r data hd c Z (k (hPositive (hLen data) (hIsLen IsCount data hd) nz) l))
+theorem hInputFull : forall (r : Count) (data : HBytes), HSource r data -> HInputCheck r data
+  by term fun (r : Count) (data : HBytes) (h : HSource r data) (Z : Prop)
+    (k : HNonzero (hLen data) -> LeN (hLen data) (hTextLimit r) -> hEvery (HTextCell r) data -> Z) =>
+    h Z (fun (p : LtN zeroN (hLen data)) (l : LeN (hLen data) (hTextLimit r))
+      (a : HArtifact r data) (nz : hEvery HNonzero data) => k (hNotZero (hLen data) p) l (hInputCells r data a nz))
+theorem hInputExact : forall (r : Count) (data : HBytes), HList IsCount data ->
+    HIff (HInputCheck r data) (HSource r data)
+  by term fun (r : Count) (data : HBytes) (hd : HList IsCount data) =>
+    hIff (HInputCheck r data) (HSource r data) (hInputSound r data hd) (hInputFull r data)
+
+# m is a byte-addressed snapshot. Each cons consumes exactly one physical
+# address, including every high byte and all eight terminal zeros.
+def HRam : Type2 := Count -> Count
+def HRead : HRam -> Count -> HBytes -> Prop := fun (m : HRam) (p : Count) (xs : HBytes) =>
+  xs (Count -> Prop)
+    (fun (b : Count) (next : Count -> Prop) (q : Count) => Both (EqN (m q) b) (next (succN q)))
+    (fun (q : Count) => HTrue) p
+def HReadback : HRam -> Count -> HBytes -> Prop := fun (m : HRam) (p : Count) (file : HBytes) =>
+  forall (Z : Prop), (forall (seen : HBytes), HRead m p seen -> EqN (hLen seen) (hLen file) -> HScan seen file -> Z) -> Z
+theorem hReadbackMemory : forall (m : HRam) (p : Count) (file : HBytes), HReadback m p file -> HRead m p file
+  by term fun (m : HRam) (p : Count) (file : HBytes) (h : HReadback m p file) =>
+    h (HRead m p file) (fun (seen : HBytes) (a : HRead m p seen) (l : EqN (hLen seen) (hLen file)) (s : HScan seen file) =>
+      hScanSound seen file s (HRead m p) a)
+theorem hReadbackIff : forall (r : Count) (m : HRam) (p : Count) (file : HBytes), HArtifact r file ->
+    HIff (HReadback m p file) (HRead m p file)
+  by term fun (r : Count) (m : HRam) (p : Count) (file : HBytes) (a : HArtifact r file) =>
+    hIff (HReadback m p file) (HRead m p file) (hReadbackMemory m p file)
+      (fun (h : HRead m p file) (Z : Prop)
+        (k : forall (seen : HBytes), HRead m p seen -> EqN (hLen seen) (hLen file) -> HScan seen file -> Z) =>
+        k file h (nat_refl (hLen file)) (hScanSelf (HByte r) file a))
+
+def hRead4 : Count -> HRam -> Count -> Count := fun (r : Count) (m : HRam) (p : Count) =>
+  hV4 r (m p) (m (succN p)) (m (addN h2 p)) (m (addN (succN h2) p))
+def hRead8 : Count -> HRam -> Count -> Count := fun (r : Count) (m : HRam) (p : Count) =>
+  hJoin (hW32 r) (hRead4 r m p) (hRead4 r m (addN h4 p))
+theorem hQuadCongr : forall (r : Count) (a : Count) (b : Count) (c : Count) (d : Count)
+    (x : Count) (y : Count) (z : Count) (w : Count), EqN a x -> EqN b y -> EqN c z -> EqN d w ->
+    EqN (hV4 r a b c d) (hV4 r x y z w)
+  by term fun (r : Count) (a : Count) (b : Count) (c : Count) (d : Count)
+    (x : Count) (y : Count) (z : Count) (w : Count) (f : EqN a x) (g : EqN b y) (h : EqN c z) (j : EqN d w) =>
+    j (fun (n : Count) => EqN (hV4 r a b c d) (hV4 r x y z n))
+      (h (fun (n : Count) => EqN (hV4 r a b c d) (hV4 r x y n d))
+        (g (fun (n : Count) => EqN (hV4 r a b c d) (hV4 r x n c d))
+          (f (fun (n : Count) => EqN (hV4 r a b c d) (hV4 r n b c d)) (nat_refl (hV4 r a b c d)))))
+theorem hReadQuad : forall (r : Count) (m : HRam) (p : Count) (a : Count) (b : Count) (c : Count) (d : Count) (t : HBytes),
+    HRead m p (hCat (hFour a b c d) t) ->
+    Both (EqN (hRead4 r m p) (hV4 r a b c d)) (HRead m (addN h4 p) t)
+  by term fun (r : Count) (m : HRam) (p : Count) (a : Count) (b : Count) (c : Count) (d : Count) (t : HBytes)
+    (v : HRead m p (hCat (hFour a b c d) t)) (Z : Prop)
+    (k : EqN (hRead4 r m p) (hV4 r a b c d) -> HRead m (addN h4 p) t -> Z) =>
+    v Z (fun (e : EqN (m p) a) (s : HRead m (succN p) (hCons b (hCons c (hCons d t)))) =>
+      s Z (fun (f : EqN (m (succN p)) b) (u : HRead m (addN h2 p) (hCons c (hCons d t))) =>
+        u Z (fun (g : EqN (m (addN h2 p)) c) (w : HRead m (addN (succN h2) p) (hCons d t)) =>
+          w Z (fun (h : EqN (m (addN (succN h2) p)) d) =>
+            k (hQuadCongr r (m p) (m (succN p)) (m (addN h2 p)) (m (addN (succN h2) p)) a b c d e f g h)))))
+theorem hReadCell : forall (r : Count) (m : HRam) (p : Count) (x : Count) (t : HBytes),
+    IsCount x -> HRead m p (hPadded x t) -> Both (EqN (hRead8 r m p) x) (HRead m (addN h8 p) t)
+  by term fun (r : Count) (m : HRam) (p : Count) (x : Count) (t : HBytes) (hx : IsCount x)
+    (h : HRead m p (hPadded x t)) (Z : Prop) (k : EqN (hRead8 r m p) x -> HRead m (addN h8 p) t -> Z) =>
+    hReadQuad r m p x zeroN zeroN zeroN (hCat hZero4 t) h Z
+      (fun (l : EqN (hRead4 r m p) (hV4 r x zeroN zeroN zeroN)) (s : HRead m (addN h4 p) (hCat hZero4 t)) =>
+        hReadQuad r m (addN h4 p) zeroN zeroN zeroN zeroN t s Z
+          (fun (u : EqN (hRead4 r m (addN h4 p)) zeroN) =>
+            k (nat_symm (hRead4 r m (addN h4 p)) zeroN u
+              (fun (n : Count) => EqN (hJoin (hW32 r) (hRead4 r m p) n) x)
+              (nat_symm (hRead4 r m p) (hV4 r x zeroN zeroN zeroN) l
+                (fun (n : Count) => EqN (hJoin (hW32 r) n zeroN) x) (nat_add_zero x hx)))))
+theorem hReadZero : forall (r : Count) (m : HRam) (p : Count), HRead m p hTerminal -> EqN (hRead8 r m p) zeroN
+  by term fun (r : Count) (m : HRam) (p : Count) (h : HRead m p hTerminal) =>
+    both_left (EqN (hRead8 r m p) zeroN) HTrue (hReadCell r m p zeroN hNil is_zero h)
+
+# Total source lookup, default zero after the last byte. It is a separate
+# fold on the original text, not on framed data or the memory snapshot.
+def hCodeAt : HBytes -> Count -> Count := fun (data : HBytes) =>
+  data (Count -> Count)
+    (fun (x : Count) (rest : Count -> Count) (i : Count) (X : Type1) (f : X -> X) (z : X) =>
+      i X (fun (v : X) => rest (predN i) X f z) (x X f z))
+    (fun (i : Count) => zeroN)
+theorem hCodeHead : forall (x : Count) (t : HBytes), IsCount x -> EqN (hCodeAt (hCons x t) zeroN) x
+  by term fun (x : Count) (t : HBytes) => nat_add_zero x
+theorem hCodeNext : forall (x : Count) (t : HBytes) (i : Count), IsCount i -> IsCount (hCodeAt t i) ->
+    EqN (hCodeAt (hCons x t) (succN i)) (hCodeAt t i)
+  by term fun (x : Count) (t : HBytes) (i : Count) (hi : IsCount i) (hc : IsCount (hCodeAt t i)) =>
+    nat_symm (predN (succN i)) i (nat_pred_succ i hi)
+      (fun (n : Count) => EqN (addN (hCodeAt t n) zeroN) (hCodeAt t i)) (nat_add_zero (hCodeAt t i) hc)
+theorem hCodeNatural : forall (r : Count) (data : HBytes), HArtifact r data ->
+    forall (i : Count), IsCount i -> IsCount (hCodeAt data i)
+  by term fun (r : Count) (data : HBytes) (h : HArtifact r data) =>
+    h (fun (t : HBytes) => forall (i : Count), IsCount i -> IsCount (hCodeAt t i))
+      (fun (i : Count) (hi : IsCount i) => is_zero)
+      (fun (x : Count) (t : HBytes) (hx : HByte r x) (ih : forall (i : Count), IsCount i -> IsCount (hCodeAt t i)) =>
+        count_ind (fun (i : Count) => IsCount (hCodeAt (hCons x t) i))
+          (is_add x zeroN (both_left (IsCount x) (LtN x r) hx) is_zero)
+          (fun (i : Count) (hi : IsCount i) (j : IsCount (hCodeAt (hCons x t) i)) =>
+            nat_symm (hCodeAt (hCons x t) (succN i)) (hCodeAt t i) (hCodeNext x t i hi (ih i hi)) IsCount (ih i hi)))
+
+# Eight-byte addressing. The index can be beyond the terminator. In that
+# case the proof will use precisely one disjoint-cell clearing observation.
+def hPos : Count -> Count -> Count := fun (i : Count) (p : Count) => addN (hMul i h8) p
+theorem hPosNext : forall (i : Count) (p : Count), IsCount i ->
+    EqN (hPos (succN i) p) (hPos i (addN h8 p))
+  by term fun (i : Count) (p : Count) (hi : IsCount i) =>
+    hi (fun (k : Count) => EqN (hPos (succN k) p) (hPos k (addN h8 p))) (nat_refl (addN h8 p))
+      (fun (k : Count) => nat_congr (addN h8) (hPos (succN k) p) (hPos k (addN h8 p)))
+def HObserveWord : Count -> HRam -> Count -> Count -> Count -> Prop :=
+  fun (r : Count) (m : HRam) (stop : Count) (p : Count) (x : Count) =>
+    (LeN stop p -> HRead m p hTerminal) -> EqN (hRead8 r m p) x
+def HAtIndex : Count -> HRam -> HBytes -> Count -> Count -> Prop :=
+  fun (r : Count) (m : HRam) (data : HBytes) (p : Count) (i : Count) =>
+    HObserveWord r m (hPos (succN (hLen data)) p) (hPos i p) (hCodeAt data i)
+theorem hAtFirst : forall (r : Count) (m : HRam) (data : HBytes) (p : Count),
+    IsCount p -> EqN (hRead8 r m p) (hCodeAt data zeroN) -> HAtIndex r m data p zeroN
+  by term fun (r : Count) (m : HRam) (data : HBytes) (p : Count) (hp : IsCount p)
+    (e : EqN (hRead8 r m p) (hCodeAt data zeroN)) =>
+    nat_symm (hPos zeroN p) p (nat_zero_add p hp)
+      (fun (q : Count) => HObserveWord r m (hPos (succN (hLen data)) p) q (hCodeAt data zeroN))
+      (fun (c : LeN (hPos (succN (hLen data)) p) p -> HRead m p hTerminal) => e)
+theorem hAtNext : forall (r : Count) (m : HRam) (p : Count) (i : Count) (x : Count) (t : HBytes),
+    IsCount i -> HArtifact r t -> HAtIndex r m t (addN h8 p) i -> HAtIndex r m (hCons x t) p (succN i)
+  by term fun (r : Count) (m : HRam) (p : Count) (i : Count) (x : Count) (t : HBytes)
+    (hi : IsCount i) (ht : HArtifact r t) (a : HAtIndex r m t (addN h8 p) i) =>
+    nat_symm (hPos (succN i) p) (hPos i (addN h8 p)) (hPosNext i p hi)
+      (fun (q : Count) => HObserveWord r m (hPos (succN (succN (hLen t))) p) q (hCodeAt (hCons x t) (succN i)))
+      (nat_symm (hPos (succN (succN (hLen t))) p) (hPos (succN (hLen t)) (addN h8 p))
+        (hPosNext (succN (hLen t)) p (is_succ (hLen t) (hIsLen (HByte r) t ht)))
+        (fun (end : Count) => HObserveWord r m end (hPos i (addN h8 p)) (hCodeAt (hCons x t) (succN i)))
+        (nat_symm (hCodeAt (hCons x t) (succN i)) (hCodeAt t i)
+          (hCodeNext x t i hi (hCodeNatural r t ht i hi))
+          (HObserveWord r m (hPos (succN (hLen t)) (addN h8 p)) (hPos i (addN h8 p))) a))
+
+def HFrameAt : Count -> HRam -> HBytes -> Prop := fun (r : Count) (m : HRam) (data : HBytes) =>
+  forall (p : Count), IsCount p -> HRead m p (hFrame data) -> forall (i : Count), IsCount i -> HAtIndex r m data p i
+theorem hFrameAt : forall (r : Count) (m : HRam) (data : HBytes), HArtifact r data -> HFrameAt r m data
+  by term fun (r : Count) (m : HRam) => hInd (HByte r) (HFrameAt r m)
+    (fun (p : Count) (hp : IsCount p) (h : HRead m p hTerminal) =>
+      count_ind (HAtIndex r m hNil p) (hAtFirst r m hNil p hp (hReadZero r m p h))
+        (fun (i : Count) (hi : IsCount i) (ih : HAtIndex r m hNil p i)
+          (clear : LeN (hPos h1 p) (hPos (succN i) p) -> HRead m (hPos (succN i) p) hTerminal) =>
+          hReadZero r m (hPos (succN i) p)
+            (clear (nat_add_le_add_right h8 (hMul (succN i) h8) p
+              (nat_le_add_right h8 (hMul i h8) hIs8 (hIsMul i h8 hi hIs8))))))
+    (fun (x : Count) (t : HBytes) (hx : HByte r x) (ht : HArtifact r t) (ih : HFrameAt r m t)
+      (p : Count) (hp : IsCount p) (h : HRead m p (hFrame (hCons x t))) =>
+      hReadCell r m p x (hFrame t) (both_left (IsCount x) (LtN x r) hx) h
+        (forall (i : Count), IsCount i -> HAtIndex r m (hCons x t) p i)
+        (fun (first : EqN (hRead8 r m p) x) (rest : HRead m (addN h8 p) (hFrame t)) =>
+          count_ind (HAtIndex r m (hCons x t) p)
+            (hAtFirst r m (hCons x t) p hp
+              (nat_symm (hCodeAt (hCons x t) zeroN) x (hCodeHead x t (both_left (IsCount x) (LtN x r) hx))
+                (EqN (hRead8 r m p)) first))
+            (fun (i : Count) (hi : IsCount i) (j : HAtIndex r m (hCons x t) p i) =>
+              hAtNext r m p i x t hi ht (ih (addN h8 p) (hStep8 p hp) rest i hi))))
+
+# Model a split word-address map: below cut the offset is from small,
+# otherwise from big. Mapped selects RAM-backed words, never the UART.
+# This is the static graph, not a claim about TLBs or page-table execution.
+def HWordPA : Count -> Count -> Count -> Count -> Count -> Prop :=
+  fun (cut : Count) (small : Count) (big : Count) (a : Count) (p : Count) =>
+    forall (Z : Prop), (LtN a cut -> EqN p (hPos a small) -> Z) ->
+      (LeN cut a -> EqN p (hPos a big) -> Z) -> Z
+def HClearCell : HRam -> Count -> Count -> Count -> Prop := fun (m : HRam) (base : Count) (n : Count) (p : Count) =>
+  Both (LeN (addN h8 p) base -> HRead m p hTerminal)
+    (LeN (addN n base) p -> HRead m p hTerminal)
+
+# The unbounded logical initial memory is zero before TXT. From TXT on it
+# is independently indexed source lookup (zero after the source). These
+# alternatives classify *every* generated address, not only text offsets.
+def HInitial : Count -> HBytes -> Count -> Count -> Prop :=
+  fun (txt : Count) (data : HBytes) (a : Count) (word : Count) =>
+    forall (Z : Prop), (LtN a txt -> EqN word zeroN -> Z) ->
+      (forall (i : Count), IsCount i -> EqN a (addN i txt) -> EqN word (hCodeAt data i) -> Z) -> Z
+def HGap : Count -> Count -> Prop := fun (txt : Count) (a : Count) =>
+  forall (Z : Prop), (forall (i : Count), IsCount i -> EqN a (addN i txt) -> Z) -> Z
+theorem hGap : forall (txt : Count) (a : Count), IsCount txt -> LeN txt a -> HGap txt a
+  by term fun (txt : Count) (a : Count) (ht : IsCount txt) (l : LeN txt a) =>
+    l (HGap txt)
+      (fun (Z : Prop) (k : forall (i : Count), IsCount i -> EqN txt (addN i txt) -> Z) =>
+        k zeroN is_zero (nat_symm (addN zeroN txt) txt (nat_zero_add txt ht)))
+      (fun (b : Count) (ih : HGap txt b) (Z : Prop) (k : forall (i : Count), IsCount i -> EqN (succN b) (addN i txt) -> Z) =>
+        ih Z (fun (i : Count) (hi : IsCount i) (e : EqN b (addN i txt)) =>
+          k (succN i) (is_succ i hi) (nat_congr succN b (addN i txt) e)))
+theorem hClassify : forall (txt : Count) (a : Count), IsCount txt -> IsCount a ->
+    forall (Z : Prop), (LtN a txt -> Z) -> (forall (i : Count), IsCount i -> EqN a (addN i txt) -> Z) -> Z
+  by term fun (txt : Count) (a : Count) (ht : IsCount txt) (ha : IsCount a) (Z : Prop) (lo : LtN a txt -> Z)
+    (hi : forall (i : Count), IsCount i -> EqN a (addN i txt) -> Z) =>
+    nat_le_total a ha txt ht Z
+      (fun (l : LeN a txt) => nat_le_cases a txt l Z
+        (fun (e : EqN a txt) => hi zeroN is_zero
+          (nat_trans a txt (addN zeroN txt) e (nat_symm (addN zeroN txt) txt (nat_zero_add txt ht)))) lo)
+      (fun (l : LeN txt a) => hGap txt a ht l Z hi)
+
+# The two layout inequalities are independent of the observed snapshot.
+def HLayout : Count -> Count -> Count -> Count -> Prop :=
+  fun (cut : Count) (txt : Count) (small : Count) (big : Count) =>
+    forall (Z : Prop), (IsCount cut -> IsCount txt -> IsCount big -> LeN cut txt -> LeN small big -> Z) -> Z
+theorem hBefore : forall (txt : Count) (a : Count) (b : Count) (big : Count) (p : Count),
+    IsCount a -> LeN b big -> LtN a txt -> EqN p (hPos a b) -> LeN (addN h8 p) (hPos txt big)
+  by term fun (txt : Count) (a : Count) (b : Count) (big : Count) (p : Count) (ha : IsCount a)
+    (lb : LeN b big) (lt : LtN a txt) (e : EqN p (hPos a b)) =>
+    nat_symm p (hPos a b) e (fun (q : Count) => LeN (addN h8 q) (hPos txt big))
+      (nat_add_le_add (hMul (succN a) h8) b (hMul txt h8) big (hIsMul (succN a) h8 (is_succ a ha) hIs8)
+        (hMulMono h8 (succN a) txt hIs8 (is_succ a ha) lt) lb)
+theorem hLeading : forall (cut : Count) (txt : Count) (small : Count) (big : Count) (a : Count) (p : Count),
+    IsCount a -> LeN small big -> HWordPA cut small big a p -> LtN a txt -> LeN (addN h8 p) (hPos txt big)
+  by term fun (cut : Count) (txt : Count) (small : Count) (big : Count) (a : Count) (p : Count)
+    (ha : IsCount a) (lb : LeN small big) (pa : HWordPA cut small big a p) (lt : LtN a txt) =>
+    pa (LeN (addN h8 p) (hPos txt big))
+      (fun (l : LtN a cut) => hBefore txt a small big p ha lb lt)
+      (fun (l : LeN cut a) => hBefore txt a big big p ha (nat_le_refl big) lt)
+theorem hRelative : forall (cut : Count) (txt : Count) (small : Count) (big : Count) (a : Count) (p : Count) (i : Count),
+    IsCount cut -> IsCount txt -> LeN cut txt -> HWordPA cut small big a p -> IsCount i ->
+    EqN a (addN i txt) -> EqN p (hPos i (hPos txt big))
+  by term fun (cut : Count) (txt : Count) (small : Count) (big : Count) (a : Count) (p : Count) (i : Count)
+    (hc : IsCount cut) (ht : IsCount txt) (l : LeN cut txt) (pa : HWordPA cut small big a p) (hi : IsCount i)
+    (e : EqN a (addN i txt)) =>
+    pa (EqN p (hPos i (hPos txt big)))
+      (fun (lt : LtN a cut) (s : EqN p (hPos a small)) =>
+        nat_not_lt_of_ge cut a hc (nat_le_trans cut txt a l
+          (nat_symm a (addN i txt) e (LeN txt) (nat_le_add_left i txt hi ht))) lt (EqN p (hPos i (hPos txt big))))
+      (fun (ge : LeN cut a) (s : EqN p (hPos a big)) => e (fun (n : Count) => EqN p (hPos n big)) s)
+
+theorem hReadOffset : forall (r : Count) (m : HRam) (data : HBytes) (base : Count) (i : Count) (p : Count),
+    HArtifact r data -> IsCount base -> HRead m base (hFrame data) -> IsCount i -> EqN p (hPos i base) ->
+    (LeN (addN (hLen (hFrame data)) base) p -> HRead m p hTerminal) -> EqN (hRead8 r m p) (hCodeAt data i)
+  by term fun (r : Count) (m : HRam) (data : HBytes) (base : Count) (i : Count) (p : Count)
+    (hd : HArtifact r data) (hb : IsCount base) (read : HRead m base (hFrame data)) (hi : IsCount i) (e : EqN p (hPos i base)) =>
+    nat_symm p (hPos i base) e
+      (fun (q : Count) => HObserveWord r m (addN (hLen (hFrame data)) base) q (hCodeAt data i))
+      (nat_symm (hLen (hFrame data)) (hMul (succN (hLen data)) h8) (hFrameLength r data hd)
+        (fun (n : Count) => HObserveWord r m (addN n base) (hPos i base) (hCodeAt data i))
+        (hFrameAt r m data hd base hb read i hi))
+theorem hMappedWord : forall (r : Count) (m : HRam) (data : HBytes) (cut : Count) (txt : Count)
+    (small : Count) (big : Count), HArtifact r data -> HLayout cut txt small big -> HRead m (hPos txt big) (hFrame data) ->
+    forall (a : Count) (p : Count), IsCount a -> HWordPA cut small big a p ->
+    HClearCell m (hPos txt big) (hLen (hFrame data)) p -> HInitial txt data a (hRead8 r m p)
+  by term fun (r : Count) (m : HRam) (data : HBytes) (cut : Count) (txt : Count) (small : Count) (big : Count)
+    (hd : HArtifact r data) (layout : HLayout cut txt small big) (read : HRead m (hPos txt big) (hFrame data))
+    (a : Count) (p : Count) (ha : IsCount a) (pa : HWordPA cut small big a p)
+    (clear : HClearCell m (hPos txt big) (hLen (hFrame data)) p) (Z : Prop)
+    (lo : LtN a txt -> EqN (hRead8 r m p) zeroN -> Z)
+    (hi : forall (i : Count), IsCount i -> EqN a (addN i txt) -> EqN (hRead8 r m p) (hCodeAt data i) -> Z) =>
+    layout Z (fun (hc : IsCount cut) (ht : IsCount txt) (hb : IsCount big) (lt : LeN cut txt) (lb : LeN small big) =>
+      clear Z (fun (before : LeN (addN h8 p) (hPos txt big) -> HRead m p hTerminal)
+        (after : LeN (addN (hLen (hFrame data)) (hPos txt big)) p -> HRead m p hTerminal) =>
+        hClassify txt a ht ha Z
+          (fun (l : LtN a txt) => lo l (hReadZero r m p (before (hLeading cut txt small big a p ha lb pa l))))
+          (fun (i : Count) (u : IsCount i) (e : EqN a (addN i txt)) => hi i u e
+            (hReadOffset r m data (hPos txt big) i p hd (is_add (hMul txt h8) big (hIsMul txt h8 ht hIs8) hb)
+              read u (hRelative cut txt small big a p i hc ht lt pa u e) after))))
+
+# Literal production layout expressed in radix r = 256. The split at
+# word 0x40000 is the 2 MiB boundary. TXT is word 0x80000. The two PA
+# bases are 0x80100000 and 0x82000000. Thus hInputPA is 0x82400000.
+def hCut : Count -> Count := fun (r : Count) => hMul (hMul h4 r) r
+def hTxt : Count -> Count := fun (r : Count) => hMul (hMul h8 r) r
+def hRAMBase : Count -> Count := fun (r : Count) => hMul r (hMul r (hMul r (hMul h8 h16)))
+def hDataPA : Count -> Count := fun (r : Count) => addN (hMul r (hMul r h16)) (hRAMBase r)
+def hBigPA : Count -> Count := fun (r : Count) => addN (hMul r (hMul r (hMul r h2))) (hRAMBase r)
+def hInputPA : Count -> Count := fun (r : Count) => hPos (hTxt r) (hBigPA r)
+def h248 : Count := addN (hMul h8 h16) (addN (hMul h4 h16) (addN (hMul h2 h16) (addN h16 h8)))
+theorem hIs248 : IsCount h248
+  by term hStep128 (addN (hMul h4 h16) (addN (hMul h2 h16) (addN h16 h8)))
+    (hStep64 (addN (hMul h2 h16) (addN h16 h8)) (hStep32 (addN h16 h8) (hStep16 h8 hIs8)))
+theorem hEightLeRadix : LeN h8 h256
+  by term hIs248 (fun (n : Count) => LeN h8 (addN n h8)) (nat_le_refl h8)
+    (fun (n : Count) => nat_le_step h8 (addN n h8))
+theorem hMulRight : forall (n : Count) (a : Count) (b : Count), IsCount n -> IsCount a -> LeN a b ->
+    LeN (hMul n a) (hMul n b)
+  by term fun (n : Count) (a : Count) (b : Count) (hn : IsCount n) (ha : IsCount a) (l : LeN a b) =>
+    hn (fun (x : Count) => LeN (hMul x a) (hMul x b)) (nat_le_refl zeroN)
+      (fun (x : Count) => nat_add_le_add a (hMul x a) b (hMul x b) ha l)
+theorem hBaseOrder : forall (r : Count), IsCount r -> LeN h8 r -> LeN (hDataPA r) (hBigPA r)
+  by term fun (r : Count) (hr : IsCount r) (e : LeN h8 r) =>
+    nat_add_le_add_right (hMul r (hMul r h16)) (hMul r (hMul r (hMul r h2))) (hRAMBase r)
+      (hMulRight r (hMul r h16) (hMul r (hMul r h2)) hr (hIsMul r h16 hr hIs16)
+        (hMulRight r h16 (hMul r h2) hr hIs16 (hMulMono h2 h8 r hIs2 hIs8 e)))
+theorem hCutOrder : forall (r : Count), IsCount r -> LeN (hCut r) (hTxt r)
+  by term fun (r : Count) (hr : IsCount r) =>
+    hMulMono r (hMul h4 r) (hMul h8 r) hr (hIsMul h4 r hIs4 hr)
+      (hMulMono r h4 h8 hr hIs4 (nat_le_add_right h4 h4 hIs4 hIs4))
+theorem hLargeNatural : forall (r : Count) (n : Count), IsCount r -> IsCount n ->
+    IsCount (hMul r (hMul r (hMul r n)))
+  by term fun (r : Count) (n : Count) (hr : IsCount r) (hn : IsCount n) =>
+    hIsMul r (hMul r (hMul r n)) hr (hIsMul r (hMul r n) hr (hIsMul r n hr hn))
+theorem hProductionLayout : forall (r : Count), IsCount r -> LeN h8 r ->
+    HLayout (hCut r) (hTxt r) (hDataPA r) (hBigPA r)
+  by term fun (r : Count) (hr : IsCount r) (l : LeN h8 r) (Z : Prop)
+    (k : IsCount (hCut r) -> IsCount (hTxt r) -> IsCount (hBigPA r) -> LeN (hCut r) (hTxt r) -> LeN (hDataPA r) (hBigPA r) -> Z) =>
+    k (hIsMul (hMul h4 r) r (hIsMul h4 r hIs4 hr) hr) (hIsMul (hMul h8 r) r (hIsMul h8 r hIs8 hr) hr)
+      (is_add (hMul r (hMul r (hMul r h2))) (hRAMBase r) (hLargeNatural r h2 hr hIs2)
+        (hLargeNatural r (hMul h8 h16) hr (hStep128 zeroN is_zero)))
+      (hCutOrder r hr) (hBaseOrder r hr l)
+
+# RAM-backed words below 0x1000000 except the UART page [0x1000,0x1200).
+def HMapped : Count -> Count -> Prop := fun (r : Count) (a : Count) =>
+  Both (LtN a (hW3 r)) (forall (Z : Prop), (LtN a (hMul r h16) -> Z) -> (LeN (hMul r (addN h16 h2)) a -> Z) -> Z)
+def HPhysical : Count -> Count -> Count -> Prop := fun (r : Count) => HWordPA (hCut r) (hDataPA r) (hBigPA r)
+def HClearedOutside : Count -> HRam -> Count -> Prop := fun (r : Count) (m : HRam) (n : Count) =>
+  forall (a : Count) (p : Count), IsCount a -> HMapped r a -> HPhysical r a p -> HClearCell m (hInputPA r) n p
+def HCorresponds : Count -> HRam -> HBytes -> Prop := fun (r : Count) (m : HRam) (data : HBytes) =>
+  forall (a : Count) (p : Count), IsCount a -> HMapped r a -> HPhysical r a p -> HInitial (hTxt r) data a (hRead8 r m p)
+
+# Every address has a physical observation in the split map. The memory
+# theorem cannot hide missing observations behind an empty address graph.
+theorem hWordExists : forall (cut : Count) (small : Count) (big : Count) (a : Count), IsCount cut -> IsCount a ->
+    forall (Z : Prop), (forall (p : Count), HWordPA cut small big a p -> Z) -> Z
+  by term fun (cut : Count) (small : Count) (big : Count) (a : Count) (hc : IsCount cut) (ha : IsCount a)
+    (Z : Prop) (k : forall (p : Count), HWordPA cut small big a p -> Z) =>
+    hClassify cut a hc ha Z
+      (fun (l : LtN a cut) => k (hPos a small) (fun (X : Prop) (lo : LtN a cut -> EqN (hPos a small) (hPos a small) -> X)
+        (hi : LeN cut a -> EqN (hPos a small) (hPos a big) -> X) => lo l (nat_refl (hPos a small))))
+      (fun (i : Count) (u : IsCount i) (e : EqN a (addN i cut)) => k (hPos a big)
+        (fun (X : Prop) (lo : LtN a cut -> EqN (hPos a big) (hPos a small) -> X)
+          (hi : LeN cut a -> EqN (hPos a big) (hPos a big) -> X) =>
+          hi (nat_symm a (addN i cut) e (LeN cut) (nat_le_add_left i cut u hc)) (nat_refl (hPos a big))))
+
+# Success of input preparation constructs the file, rather than taking an
+# equality of the input and the frame as a hypothesis.
+def HInput : Count -> HBytes -> HBytes -> Prop := fun (r : Count) (data : HBytes) (file : HBytes) =>
+  forall (P : HBytes -> Prop), (HInputCheck r data -> P (hFrame data)) -> P file
+theorem hInputFile : forall (r : Count) (data : HBytes) (file : HBytes), HList IsCount data ->
+    HIff (HInput r data file) (Both (HSource r data) (HEq (hFrame data) file))
+  by term fun (r : Count) (data : HBytes) (file : HBytes) (hd : HList IsCount data) =>
+    hIff (HInput r data file) (Both (HSource r data) (HEq (hFrame data) file))
+      (fun (h : HInput r data file) => h (fun (t : HBytes) => Both (HSource r data) (HEq (hFrame data) t))
+        (fun (g : HInputCheck r data) => both_intro (HSource r data) (HEq (hFrame data) (hFrame data))
+          (hInputSound r data hd g) (hRefl (hFrame data))))
+      (fun (h : Both (HSource r data) (HEq (hFrame data) file)) (P : HBytes -> Prop)
+        (k : HInputCheck r data -> P (hFrame data)) =>
+        h (P file) (fun (s : HSource r data) (e : HEq (hFrame data) file) => e P (k (hInputFull r data s))))
+theorem hFramedInjected : forall (r : Count) (m : HRam) (data : HBytes),
+    HLayout (hCut r) (hTxt r) (hDataPA r) (hBigPA r) -> HArtifact r data ->
+    HReadback m (hInputPA r) (hFrame data) -> HClearedOutside r m (hLen (hFrame data)) -> HCorresponds r m data
+  by term fun (r : Count) (m : HRam) (data : HBytes) (layout : HLayout (hCut r) (hTxt r) (hDataPA r) (hBigPA r))
+    (hd : HArtifact r data) (read : HReadback m (hInputPA r) (hFrame data)) (clear : HClearedOutside r m (hLen (hFrame data)))
+    (a : Count) (p : Count) (ha : IsCount a) (mapped : HMapped r a) (pa : HPhysical r a p) =>
+    hMappedWord r m data (hCut r) (hTxt r) (hDataPA r) (hBigPA r) hd layout
+      (hReadbackMemory m (hInputPA r) (hFrame data) read) a p ha pa (clear a p ha mapped pa)
+theorem hInputEntry : forall (r : Count) (data : HBytes) (file : HBytes) (m : HRam),
+    EqN r h256 -> HList IsCount data -> HInput r data file ->
+    HReadback m (hInputPA r) file -> HClearedOutside r m (hLen file) -> HCorresponds r m data
+  by term fun (r : Count) (data : HBytes) (file : HBytes) (m : HRam) (radix : EqN r h256)
+    (hd : HList IsCount data) (input : HInput r data file) =>
+    input (fun (t : HBytes) => HReadback m (hInputPA r) t -> HClearedOutside r m (hLen t) -> HCorresponds r m data)
+      (fun (g : HInputCheck r data) =>
+        hInputSound r data hd g
+          (HReadback m (hInputPA r) (hFrame data) -> HClearedOutside r m (hLen (hFrame data)) -> HCorresponds r m data)
+          (fun (l : LtN zeroN (hLen data)) (u : LeN (hLen data) (hTextLimit r)) (a : HArtifact r data) (nz : hEvery HNonzero data) =>
+            hFramedInjected r m data (hProductionLayout r (hRadix r radix)
+              (nat_symm r h256 radix (LeN h8) hEightLeRadix)) a))
