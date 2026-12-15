@@ -1,4 +1,5 @@
 import FormLang.Architecture.ServiceRun
+import FormLang.Architecture.ServicePlatformPortOrder
 
 /-! Serial output of a completed service run. Inverting the actual run lets
 us use its remaining length for polling termination, without assuming THRE
@@ -7,17 +8,7 @@ namespace FormLang.Architecture.ServicePortLog
 open Backend.X64 Backend.X64.Dispatch BootPair BootWrapped BootInterrupt BootSerialAccess
 open BootSerialReturn
 
-/-- The transmitted bytes in chronological order, omitting status reads. -/
-def writes (log : List Event) : Receipt.Bytes := log.filterMap fun e => match e with
-  | .wr 0x3f8 v => some (UInt8.ofNat v)
-  | _ => none
-
 variable {lsr : Nat → Nat} {s t z : S} {i : Bool} {k n : Nat}
-
-/-- One byte consumes exactly the busy prefix and the first THRE sample.
-No bound or readiness is assumed for the rest of the stream. -/
-def First (lsr : Nat → Nat) (n j : Nat) :=
-  ∃ k, j = n+k+1 ∧ thre (lsr (n+k)) ∧ ∀ i < k, ¬ thre (lsr (n+i))
 
 private theorem busy {j : Nat} (miss : ¬ thre (lsr n)) (next : First lsr (n+1) j) :
     First lsr n j := by
