@@ -60,7 +60,9 @@ private def reject (b : ByteArray) (off : Nat) (name : String)
       ServiceFinish.status (b.set! 0x204a 17) == none do
     throw (IO.userError "terminal status mutation did not fail closed")
   IO.println "PASS: both IRET frames and terminal status mutation checks"
-  reject b 0x19050 "linked invoke" PairedImage.accept
+  for role in PairedProcedures.roles do
+    reject b (PairedProcedures.offset role) "registered SERVICE procedure" PairedImage.accept
+  IO.println s!"PASS: rejected mutations at all {PairedProcedures.roles.length} registered procedure offsets"
   reject b 0x1383 "receipt" Receipt.accept
   reject b 0x19034 "shared shim" Guest.Shim.check
   for t in [Tenant.a, .b] do

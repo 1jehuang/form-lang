@@ -14,7 +14,12 @@ the checked count. Only `propext`, `Quot.sound` and `Classical.choice`
 are allowed. The optional second command reads an existing ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
-and checks mutations including both initial frames and the exit immediate.
+and checks mutations including both initial frames, the exit immediate and
+the first byte of every registered procedure. It then checks the paired
+symbol inventory and its negative controls using `readelf` and `objcopy`.
+`scripts/check-serverless.sh` runs this gate on its freshly built template.
+See [native SERVICE lifecycle](ARCHITECTURE-COVERAGE.md#native-service-lifecycle)
+for the audited contracts, instruction bounds and remaining assumptions.
 It does not boot a guest or measure performance.
 The concrete file verdict is an observation by the Lean evaluator, not a
 proof by kernel reduction of every byte of a particular external file.

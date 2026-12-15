@@ -15,6 +15,7 @@ lake env lean scripts/proof-witness/Audit.lean
 lake env lean scripts/proof-witness/Pump.lean
 if (( $# )); then
     FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Check.lean
+    python3 scripts/kpages/inventory.py "$1"
 else
     echo 'Symbolic and embedded image proofs passed. No file-specific witness requested.'
 fi

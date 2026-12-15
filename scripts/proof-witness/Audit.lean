@@ -1,4 +1,5 @@
 import Lean
+import FormLang.Architecture.ServiceKernelBoundary
 import FormLang.Backend.X64StagedRun
 import FormLang.Architecture.ServiceLoader
 import FormLang.Architecture.ServiceReuse
@@ -75,6 +76,12 @@ open FormLang FormLang.Architecture FormLang.Backend.X64 FormLang.Sys
 open Lean in
 run_meta do
   let roots := #[
+    ``ServiceLane.rows_disjoint, ``ServiceKernel.implements, ``ServiceKernel.metered,
+    ``ServiceKernel.covered, ``ServiceKernel.paired_source, ``ServiceKernel.linked,
+    ``ServiceKernel.history, ``ServiceKernel.total, ``ServiceKernel.retire,
+    ``ServiceKernel.lifecycle_refines, ``ServiceKernel.staged, ``ServiceKernel.admitted,
+    ``ServiceKernel.no_replay, ``ServiceKernel.interrupt_start, ``ServiceKernel.interrupt_step,
+    ``ServiceKernel.boot_schedule, ``ServiceKernel.reporting, ``ServiceKernel.observed,
     ``ServicePilotSerial.error_first, ``ServicePilotSerial.timeout, ``ServicePilotSerial.budget,
     ``ServicePilotSerial.batch_bound, ``ServicePilotSerial.round_bound,
     ``ServicePilotSerial.window_bound, ``ServicePilotSerial.run_bound, ``ServicePilotSerial.combined,

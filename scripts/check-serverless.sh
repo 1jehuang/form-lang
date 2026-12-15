@@ -11,6 +11,7 @@ scripts/kscrub.sh
 bash scripts/kadmission/check.sh
 scripts/formboot/test.sh
 scripts/serverless.sh
+scripts/check-service-proofs.sh .lake/serverless/paired.elf
 lake build FormLang.Backend.X64GuestResume FormLang.Backend.X64Bitset FormLang.Sys.KReservation FormLang.Sys.KBuffer >/dev/null
 lake build FormLang.Backend.X64DistanceResume >/dev/null
 lake env lean scripts/kdistance/Check.lean

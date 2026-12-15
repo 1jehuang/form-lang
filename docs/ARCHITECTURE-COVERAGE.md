@@ -7,6 +7,43 @@ of generated entries for `PairedImage.accept`. `_start` is a tenth global text
 symbol written in assembly. These counts concern `scripts/serverless.sh`, not
 the allocator fixture, every Sys definition or a release approval.
 
+## Native SERVICE lifecycle
+
+`ServiceKernel.certified` is a single `Architecture.Certified` family over
+`Action n`, with `n ≤ 65536` from `KAdmission.Tenant`. `ServiceLane.index`
+embeds zero-based lanes in disjoint seven-word rows. Public SERVICE owners
+are numbered from one. The paired specialization uses the existing generators,
+not reimplementations. `paired_source` and `covered` check both directions of
+the role binding. `linked` ties each paired action to its emitted image slice.
+
+* `ServiceKernel.history` covers arbitrary finite sequences of compiled calls
+  sharing memory, with ABI registers supplied at each boundary. Enabled calls
+  preserve quota validity and the rows of all non-targeted tenants. Dispatcher
+  writes and scrub ranges must be separate from the protected rows. The
+  dispatcher still selects between two supplied slots, not an N-way scheduler.
+* `ServiceKernel.lifecycle` specifies an already staged job. `total` and
+  `retire` cover reservation, accounting dispatch, guest, reset and finish in
+  that order. All five use one memory. The result matches the interpreter,
+  all 256 arena words are cleared, the reservation is released and the epoch
+  advances. `no_replay` rejects the old epoch without changing memory.
+  `staged` constructs a fresh logical state per lane, not a shared physical
+  boot. The one-unit example reservation is not a measure of runtime.
+* `metered` bounds each accounting call, including rejection, at 54 Form ISA
+  instructions by checking a longest path through the emitted statement.
+  For length L, the five bodies cost at most `3*54 + (19*L + 12) + 1285`
+  instructions. This excludes staging, register setup, interrupts, the
+  separate scheduling dispatcher and I/O. It is not a hardware cycle bound.
+* `ServiceKernel.admitted` supplies both lane witnesses from a checked image.
+  `boot_schedule` refines supplied interrupt histories to the `scheduling`
+  spec under the capstone's fuel, tick and yield premises. `reporting` covers
+  finite frame lists. `observed` relates A's computed response to the paired
+  release given completed console rows, exit bytes and UART readiness.
+
+These are separate projections. The proofs do not construct the IRQ history
+or console rows from the five calls, prove `_start` executes them, or turn
+the paired ELF into an arbitrary-tenant executable. The mailbox pilot is
+not admitted by these proofs. The production hardware gate remains closed.
+
 ## What counts as registered
 
 `FormLang/Architecture.lean` packages a particular `program : A → Sys Unit`

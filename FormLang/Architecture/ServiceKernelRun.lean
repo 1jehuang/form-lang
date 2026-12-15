@@ -45,7 +45,8 @@ def Job.plan (j : Job n) : List (Action n) :=
 
 structure Ready (j : Job n) (m : Mem) : Prop where
   valid : Valid m
-  owner : j.q.owner = j.lane.val
+  /-- Public SERVICE slots are one-based. Admission rows are zero-based. -/
+  owner : j.q.owner = j.lane.val + 1
   live : j.q.cancel = false
   admit : Allowed (index cap j.lane) false .reserve (j.args m)
   loaded : KInvoke.Loaded j.q j.base (j.guest m)
@@ -198,5 +199,19 @@ theorem retire (h : Ready cap j m) (e : Execution cap j m) : Retired e := by
   · intro i ne
     apply frame i
     simp [Job.plan,Other,ne]
+
+/-- A completed epoch cannot be reused even with different scratch registers,
+charge, or choice of admission operation. -/
+theorem no_replay (e : Execution cap j m) (r : Retired e) (s u : MSt) (op : Op) {c}
+    (same : s.mem = e.final.mem) (stale : s.regs 0 = j.q.epoch)
+    (run : Run (program cap) s (.account j.lane op) u c) :
+    u.regs 16 = 0 ∧ u.mem = s.mem ∧ c.get .instr ≤ 54 := by
+  have valid : Valid s.mem := same.symm ▸ r.valid
+  obtain ⟨post,_,cost⟩ := metered cap (a := .account j.lane op) valid trivial run
+  rcases post.1 with ⟨ok,_⟩ | ⟨_,bit,mem⟩
+  · have epoch := ok.2.2.1
+    rw [same,r.released.2.1,stale] at epoch
+    exact (Nat.succ_ne_self _ epoch).elim
+  · exact ⟨bit,mem,cost⟩
 
 end FormLang.Architecture.ServiceKernel
