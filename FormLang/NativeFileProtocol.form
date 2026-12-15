@@ -1,0 +1,295 @@
+import NativePublication
+
+# A bounded read is the entire file when it fits. Otherwise it returns
+# exactly the cap and the corresponding prefix. An I/O error is NOT a
+# prefix. It is represented separately by a missing source or failed I/O.
+def HTake : HBytes -> Count -> HBytes -> Prop := fun (file : HBytes) (cap : Count) (read : HBytes) =>
+  forall (Z : Prop), (LeN (hLen file) cap -> HEq read file -> Z) ->
+    (forall (tail : HBytes), LtN cap (hLen file) -> EqN (hLen read) cap -> HEq file (hCat read tail) -> Z) -> Z
+theorem hTakeAll : forall (file : HBytes) (cap : Count), LeN (hLen file) cap -> HTake file cap file
+  by term fun (file : HBytes) (cap : Count) (le : LeN (hLen file) cap) (Z : Prop)
+    (all : LeN (hLen file) cap -> HEq file file -> Z)
+    (short : forall (tail : HBytes), LtN cap (hLen file) -> EqN (hLen file) cap -> HEq file (hCat file tail) -> Z) =>
+    all le (hRefl file)
+
+# The one-byte overrun probe rejects BOTH a short file and a matching
+# prefix followed by even one extra byte. It permits an empty file at n=0.
+def HProbe : HBytes -> Count -> HBytes -> Prop := fun (file : HBytes) (n : Count) (read : HBytes) =>
+  Both (HTake file (succN n) read) (EqN (hLen read) n)
+theorem hProbeSound : forall (file : HBytes) (n : Count) (read : HBytes), IsCount n -> HProbe file n read ->
+    Both (HEq read file) (EqN (hLen file) n)
+  by term fun (file : HBytes) (n : Count) (read : HBytes) (hn : IsCount n) (p : HProbe file n read) =>
+    p (Both (HEq read file) (EqN (hLen file) n))
+      (fun (t : HTake file (succN n) read) (len : EqN (hLen read) n) =>
+        t (Both (HEq read file) (EqN (hLen file) n))
+          (fun (fits : LeN (hLen file) (succN n)) (e : HEq read file) =>
+            both_intro (HEq read file) (EqN (hLen file) n) e (e (fun (a : HBytes) => EqN (hLen a) n) len))
+          (fun (tail : HBytes) (over : LtN (succN n) (hLen file)) (m : EqN (hLen read) (succN n))
+            (prefix : HEq file (hCat read tail)) =>
+            nat_lt_irrefl n hn (len (LeN (succN n))
+              (nat_symm (hLen read) (succN n) m (LeN (succN n)) (nat_le_refl (succN n))))
+              (Both (HEq read file) (EqN (hLen file) n))))
+theorem hProbeFull : forall (file : HBytes) (n : Count), EqN (hLen file) n -> HProbe file n file
+  by term fun (file : HBytes) (n : Count) (len : EqN (hLen file) n) =>
+    both_intro (HTake file (succN n) file) (EqN (hLen file) n)
+      (hTakeAll file (succN n) (len (fun (k : Count) => LeN (hLen file) (succN k))
+        (nat_le_step (hLen file) (hLen file) (nat_le_refl (hLen file))))) len
+theorem hProbeExact : forall (file : HBytes) (n : Count) (read : HBytes), IsCount n ->
+    HIff (HProbe file n read) (Both (HEq read file) (EqN (hLen file) n))
+  by term fun (file : HBytes) (n : Count) (read : HBytes) (hn : IsCount n) =>
+    hIff (HProbe file n read) (Both (HEq read file) (EqN (hLen file) n)) (hProbeSound file n read hn)
+      (fun (h : Both (HEq read file) (EqN (hLen file) n)) => h (HProbe file n read)
+        (fun (e : HEq read file) (len : EqN (hLen file) n) => hSym read file e (HProbe file n) (hProbeFull file n len)))
+
+# A successful pread at zero may be short, modeled by cap. A full but
+# corrupt read remains visible to the synchronized scan. The size check
+# is separate: it rules out a corrupt suffix beyond the requested length.
+def HPread : HBytes -> Count -> HBytes -> Prop := fun (tmp : HBytes) (cap : Count) (data : HBytes) =>
+  forall (Z : Prop), (forall (read : HBytes), HTake tmp cap read ->
+    EqN (hLen read) (hLen data) -> HScan read data -> Z) -> Z
+theorem hReadbackSound : forall (tmp : HBytes) (cap : Count) (data : HBytes),
+    IsCount (hLen data) -> EqN (hLen tmp) (hLen data) -> HPread tmp cap data ->
+    Both (LeN (hLen data) cap) (HEq tmp data)
+  by term fun (tmp : HBytes) (cap : Count) (data : HBytes) (hd : IsCount (hLen data))
+    (sz : EqN (hLen tmp) (hLen data)) (p : HPread tmp cap data) =>
+    p (Both (LeN (hLen data) cap) (HEq tmp data))
+      (fun (read : HBytes) (t : HTake tmp cap read) (len : EqN (hLen read) (hLen data)) (s : HScan read data) =>
+        t (Both (LeN (hLen data) cap) (HEq tmp data))
+          (fun (fits : LeN (hLen tmp) cap) (e : HEq read tmp) =>
+            both_intro (LeN (hLen data) cap) (HEq tmp data) (sz (fun (k : Count) => LeN k cap) fits)
+              (e (fun (a : HBytes) => HEq a data) (hScanSound read data s)))
+          (fun (tail : HBytes) (short : LtN cap (hLen tmp)) (m : EqN (hLen read) cap) (prefix : HEq tmp (hCat read tail)) =>
+            nat_lt_irrefl (hLen data) hd (sz (LtN (hLen data))
+              (len (fun (k : Count) => LtN k (hLen tmp))
+                (nat_symm (hLen read) cap m (fun (k : Count) => LtN k (hLen tmp)) short)))
+              (Both (LeN (hLen data) cap) (HEq tmp data))))
+theorem hReadbackFull : forall (r : Count) (tmp : HBytes) (cap : Count) (data : HBytes),
+    HArtifact r data -> LeN (hLen data) cap -> HEq tmp data -> HPread tmp cap data
+  by term fun (r : Count) (tmp : HBytes) (cap : Count) (data : HBytes) (hd : HArtifact r data)
+    (fits : LeN (hLen data) cap) (e : HEq tmp data) =>
+    hSym tmp data e (fun (t : HBytes) => HPread t cap data)
+      (fun (Z : Prop) (k : forall (read : HBytes), HTake data cap read ->
+        EqN (hLen read) (hLen data) -> HScan read data -> Z) =>
+        k data (hTakeAll data cap fits) (nat_refl (hLen data)) (hScanSelf (HByte r) data hd))
+theorem hReadbackExact : forall (r : Count) (tmp : HBytes) (cap : Count) (data : HBytes),
+    HArtifact r data -> EqN (hLen tmp) (hLen data) ->
+    HIff (HPread tmp cap data) (Both (LeN (hLen data) cap) (HEq tmp data))
+  by term fun (r : Count) (tmp : HBytes) (cap : Count) (data : HBytes) (hd : HArtifact r data)
+    (sz : EqN (hLen tmp) (hLen data)) =>
+    hIff (HPread tmp cap data) (Both (LeN (hLen data) cap) (HEq tmp data))
+      (hReadbackSound tmp cap data (hIsLen (HByte r) data hd) sz)
+      (fun (h : Both (LeN (hLen data) cap) (HEq tmp data)) => h (HPread tmp cap data) (hReadbackFull r tmp cap data hd))
+
+# Only the first character matters for sibling freshness. For hidden names
+# the stage starts with 'a' (97), otherwise with '.' (46). Suffix arbitrary.
+def hDot : Count := addN (hMul h2 h16) (addN h8 (addN h4 h2))
+def h50 : Count := addN (hMul h2 h16) (addN h16 h2)
+def hA : Count := addN (succN hDot) h50
+def HEven : Count -> Prop := fun (n : Count) =>
+  n (Type -> Prop -> Prop -> Prop)
+    (fun (p : Type -> Prop -> Prop -> Prop) (X : Type) (a : Prop) (b : Prop) => p X b a)
+    (fun (X : Type) (a : Prop) (b : Prop) => a) Prop HTrue VoidP
+theorem hDotNotA : EqN hDot hA -> VoidP
+  by term fun (e : EqN hDot hA) => e HEven hTrue
+def HSibling : HBytes -> HBytes -> Prop := fun (name : HBytes) (tmp : HBytes) =>
+  forall (Z : Prop), (forall (tail : HBytes), EqN (hHead name) hDot -> HEq tmp (hCons hA tail) -> Z) ->
+    (forall (tail : HBytes), (EqN (hHead name) hDot -> VoidP) -> HEq tmp (hCons hDot tail) -> Z) -> Z
+theorem hSiblingNe : forall (name : HBytes) (tmp : HBytes), HSibling name tmp -> HEq tmp name -> VoidP
+  by term fun (name : HBytes) (tmp : HBytes) (s : HSibling name tmp) (e : HEq tmp name) =>
+    s VoidP
+      (fun (tail : HBytes) (dot : EqN (hHead name) hDot) (t : HEq tmp (hCons hA tail)) =>
+        hDotNotA (t (fun (bs : HBytes) => EqN hDot (hHead bs))
+          (hSym tmp name e (fun (bs : HBytes) => EqN hDot (hHead bs)) (nat_symm (hHead name) hDot dot))))
+      (fun (tail : HBytes) (n : EqN (hHead name) hDot -> VoidP) (t : HEq tmp (hCons hDot tail)) =>
+        n (t (fun (bs : HBytes) => EqN (hHead name) (hHead bs))
+          (hSym tmp name e (fun (bs : HBytes) => EqN (hHead name) (hHead bs)) (nat_refl (hHead name)))))
+
+# Absence (ENOENT) differs from every device/inode pair, including (0,0).
+def HSlot : Type2 := (Count -> Count -> Prop) -> Prop -> Prop
+def hMissing : HSlot := fun (found : Count -> Count -> Prop) (missing : Prop) => missing
+def hFound : Count -> Count -> HSlot := fun (d : Count) (i : Count) (found : Count -> Count -> Prop) (missing : Prop) => found d i
+def HInspected : HSlot -> Prop := fun (a : HSlot) => forall (P : HSlot -> Prop), P hMissing ->
+  (forall (d : Count) (i : Count), IsCount d -> IsCount i -> P (hFound d i)) -> P a
+theorem hInspected : forall (d : Count) (i : Count), IsCount d -> IsCount i -> HInspected (hFound d i)
+  by term fun (d : Count) (i : Count) (hd : IsCount d) (hi : IsCount i) (P : HSlot -> Prop) (none : P hMissing)
+    (some : forall (a : Count) (b : Count), IsCount a -> IsCount b -> P (hFound a b)) => some d i hd hi
+def HMatch : HSlot -> HSlot -> Prop := fun (a : HSlot) (b : HSlot) =>
+  a (fun (d : Count) (i : Count) => b (fun (x : Count) (y : Count) => Both (EqN d x) (EqN i y)) VoidP)
+    (b (fun (x : Count) (y : Count) => VoidP) HTrue)
+def HSlotEq : HSlot -> HSlot -> Prop := fun (a : HSlot) (b : HSlot) => forall (P : HSlot -> Prop), P a -> P b
+theorem hMatchSound : forall (a : HSlot) (b : HSlot), HInspected a -> HInspected b -> HMatch a b -> HSlotEq a b
+  by term fun (a : HSlot) (b : HSlot) (ha : HInspected a) (hb : HInspected b) =>
+    ha (fun (u : HSlot) => HMatch u b -> HSlotEq u b)
+      (hb (fun (v : HSlot) => HMatch hMissing v -> HSlotEq hMissing v)
+        (fun (ok : HTrue) (P : HSlot -> Prop) (p : P hMissing) => p)
+        (fun (d : Count) (i : Count) (hd : IsCount d) (hi : IsCount i) (bad : VoidP) => bad (HSlotEq hMissing (hFound d i))))
+      (fun (d : Count) (i : Count) (hd : IsCount d) (hi : IsCount i) =>
+        hb (fun (v : HSlot) => HMatch (hFound d i) v -> HSlotEq (hFound d i) v)
+          (fun (bad : VoidP) => bad (HSlotEq (hFound d i) hMissing))
+          (fun (x : Count) (y : Count) (hx : IsCount x) (hy : IsCount y) (e : Both (EqN d x) (EqN i y))
+            (P : HSlot -> Prop) (p : P (hFound d i)) => e (P (hFound x y)) (fun (dev : EqN d x) (ino : EqN i y) =>
+              ino (fun (n : Count) => P (hFound x n)) (dev (fun (n : Count) => P (hFound n i)) p))))
+theorem hMatchFull : forall (a : HSlot) (b : HSlot), HInspected a -> HInspected b -> HSlotEq a b -> HMatch a b
+  by term fun (a : HSlot) (b : HSlot) (ha : HInspected a) (hb : HInspected b) (e : HSlotEq a b) =>
+    e (HMatch a) (ha (fun (s : HSlot) => HMatch s s) hTrue
+      (fun (d : Count) (i : Count) (hd : IsCount d) (hi : IsCount i) =>
+        both_intro (EqN d d) (EqN i i) (nat_refl d) (nat_refl i)))
+
+# io includes successful setup, exclusive creation, regular-file checks,
+# chmod/fsync and close. The desired mode, observed mode, created inode,
+# post-write descriptor, sibling and both target observations stay visible.
+def HMeta : Type2 := (HSlot -> HSlot -> Prop) -> Prop
+def hLog : Prop -> Count -> Count -> Count -> Count -> HSlot -> HSlot -> HSlot -> HSlot -> HMeta :=
+  fun (io : Prop) (want : Count) (mode : Count) (d : Count) (i : Count)
+    (fd : HSlot) (sibling : HSlot) (old : HSlot) (now : HSlot) (R : HSlot -> HSlot -> Prop) =>
+    forall (Z : Prop), (io -> EqN mode want -> R (hFound d i) fd -> R (hFound d i) sibling -> R old now -> Z) -> Z
+def HRecorded : HMeta -> Prop := fun (m : HMeta) => forall (P : HMeta -> Prop),
+  (forall (io : Prop) (want : Count) (mode : Count) (d : Count) (i : Count)
+    (fd : HSlot) (sibling : HSlot) (old : HSlot) (now : HSlot), IsCount d -> IsCount i ->
+    HInspected fd -> HInspected sibling -> HInspected old -> HInspected now ->
+    P (hLog io want mode d i fd sibling old now)) -> P m
+theorem hLogMap : forall (R : HSlot -> HSlot -> Prop) (S : HSlot -> HSlot -> Prop),
+    (forall (a : HSlot) (b : HSlot), HInspected a -> HInspected b -> R a b -> S a b) ->
+    forall (m : HMeta), HRecorded m -> m R -> m S
+  by term fun (R : HSlot -> HSlot -> Prop) (S : HSlot -> HSlot -> Prop)
+    (f : forall (a : HSlot) (b : HSlot), HInspected a -> HInspected b -> R a b -> S a b)
+    (m : HMeta) (hm : HRecorded m) =>
+    hm (fun (n : HMeta) => n R -> n S)
+      (fun (io : Prop) (want : Count) (mode : Count) (d : Count) (i : Count)
+        (fd : HSlot) (sibling : HSlot) (old : HSlot) (now : HSlot) (hd : IsCount d) (hi : IsCount i)
+        (ha : HInspected fd) (hb : HInspected sibling) (ho : HInspected old) (hn : HInspected now)
+        (h : hLog io want mode d i fd sibling old now R) (Z : Prop)
+        (k : io -> EqN mode want -> S (hFound d i) fd -> S (hFound d i) sibling -> S old now -> Z) =>
+        h Z (fun (ok : io) (e : EqN mode want) (a : R (hFound d i) fd) (b : R (hFound d i) sibling) (c : R old now) =>
+          k ok e (f (hFound d i) fd (hInspected d i hd hi) ha a)
+            (f (hFound d i) sibling (hInspected d i hd hi) hb b) (f old now ho hn c)))
+theorem hRechecksExact : forall (m : HMeta), HRecorded m -> HIff (m HMatch) (m HSlotEq)
+  by term fun (m : HMeta) (hm : HRecorded m) => hIff (m HMatch) (m HSlotEq)
+    (hLogMap HMatch HSlotEq hMatchSound m hm) (hLogMap HSlotEq HMatch hMatchFull m hm)
+
+# Operational stage checks use the actual read, compare lengths, then
+# perform the descriptor and entry tests. Stage abstracts a short read or
+# a failed check as missing. A corrupt full read is still compared later.
+def HChecks : HMeta -> Count -> Count -> HBytes -> HBytes -> Prop :=
+  fun (m : HMeta) (written : Count) (cap : Count) (tmp : HBytes) (read : HBytes) =>
+    forall (Z : Prop), (EqN written (hLen read) -> EqN (hLen tmp) (hLen read) ->
+      HPread tmp cap read -> m HMatch -> Z) -> Z
+def HStage : HMeta -> Count -> Count -> HBytes -> Count -> Prop :=
+  fun (m : HMeta) (written : Count) (cap : Count) (tmp : HBytes) (n : Count) =>
+    forall (Z : Prop), (m HSlotEq -> EqN written n -> EqN (hLen tmp) n -> LeN n cap -> Z) -> Z
+theorem hChecksSound : forall (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (data : HBytes),
+    HRecorded m -> IsCount (hLen data) -> HChecks m w cap tmp data ->
+    Both (HStage m w cap tmp (hLen data)) (HEq tmp data)
+  by term fun (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (data : HBytes)
+    (hm : HRecorded m) (hd : IsCount (hLen data)) (c : HChecks m w cap tmp data) =>
+    c (Both (HStage m w cap tmp (hLen data)) (HEq tmp data))
+      (fun (a : EqN w (hLen data)) (b : EqN (hLen tmp) (hLen data)) (p : HPread tmp cap data) (v : m HMatch) =>
+        hReadbackSound tmp cap data hd b p (Both (HStage m w cap tmp (hLen data)) (HEq tmp data))
+          (fun (l : LeN (hLen data) cap) => both_intro (HStage m w cap tmp (hLen data)) (HEq tmp data)
+            (fun (Z : Prop) (k : m HSlotEq -> EqN w (hLen data) -> EqN (hLen tmp) (hLen data) -> LeN (hLen data) cap -> Z) =>
+              k (hLogMap HMatch HSlotEq hMatchSound m hm v) a b l)))
+theorem hChecksFull : forall (r : Count) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (data : HBytes),
+    HRecorded m -> HArtifact r data -> HStage m w cap tmp (hLen data) -> HEq tmp data -> HChecks m w cap tmp data
+  by term fun (r : Count) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (data : HBytes)
+    (hm : HRecorded m) (hd : HArtifact r data) (s : HStage m w cap tmp (hLen data)) (e : HEq tmp data)
+    (Z : Prop) (k : EqN w (hLen data) -> EqN (hLen tmp) (hLen data) -> HPread tmp cap data -> m HMatch -> Z) =>
+    s Z (fun (v : m HSlotEq) (a : EqN w (hLen data)) (b : EqN (hLen tmp) (hLen data)) (l : LeN (hLen data) cap) =>
+      k a b (hReadbackFull r tmp cap data hd l e) (hLogMap HSlotEq HMatch hMatchFull m hm v))
+
+# A plan reaches rename only via a source probe and staged readback. The
+# emitted object is tmp, not data. Source and rename are independent I/O
+# observations. In particular the pre-rename branches need no rename fact.
+def HPlan : Prop -> HBytes -> Count -> HMeta -> Count -> Count -> HBytes -> Prop -> Prop :=
+  fun (source : Prop) (data : HBytes) (n : Count) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop) =>
+    forall (Z : Prop), (forall (read : HBytes), source -> HProbe data n read -> HChecks m w cap tmp read -> rename -> Z) -> Z
+theorem hPlanSound : forall (source : Prop) (data : HBytes) (n : Count) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop), HRecorded m -> IsCount n ->
+    HPlan source data n m w cap tmp rename -> HApproved source data n (HStage m w cap tmp n) tmp rename
+  by term fun (source : Prop) (data : HBytes) (n : Count) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes)
+    (rename : Prop) (hm : HRecorded m) (hn : IsCount n) (p : HPlan source data n m w cap tmp rename)
+    (Z : Prop) (k : source -> EqN (hLen data) n -> HStage m w cap tmp n -> HEq tmp data -> rename -> Z) =>
+    p Z (fun (read : HBytes) (s : source) (probe : HProbe data n read) (c : HChecks m w cap tmp read) (j : rename) =>
+      hProbeSound data n read hn probe Z (fun (e : HEq read data) (len : EqN (hLen data) n) =>
+        hChecksSound m w cap tmp data hm (nat_symm (hLen data) n len IsCount hn) (e (HChecks m w cap tmp) c) Z
+          (fun (stage : HStage m w cap tmp (hLen data)) (same : HEq tmp data) =>
+            k s len (len (HStage m w cap tmp) stage) same j)))
+theorem hPlanFull : forall (r : Count) (source : Prop) (data : HBytes) (n : Count) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop), HRecorded m -> (source -> HArtifact r data) ->
+    HApproved source data n (HStage m w cap tmp n) tmp rename -> HPlan source data n m w cap tmp rename
+  by term fun (r : Count) (source : Prop) (data : HBytes) (n : Count) (m : HMeta) (w : Count) (cap : Count)
+    (tmp : HBytes) (rename : Prop) (hm : HRecorded m) (hd : source -> HArtifact r data)
+    (a : HApproved source data n (HStage m w cap tmp n) tmp rename)
+    (Z : Prop) (k : forall (read : HBytes), source -> HProbe data n read -> HChecks m w cap tmp read -> rename -> Z) =>
+    a Z (fun (s : source) (len : EqN (hLen data) n) (stage : HStage m w cap tmp n) (e : HEq tmp data) =>
+      k data s (hProbeFull data n len) (hChecksFull r m w cap tmp data hm (hd s)
+        (nat_symm (hLen data) n len (HStage m w cap tmp) stage) e))
+theorem hApprovedBytes : forall (source : Prop) (data : HBytes) (n : Count) (stage : Prop) (tmp : HBytes) (rename : Prop),
+    HApproved source data n stage tmp rename -> HEq tmp data
+  by term fun (source : Prop) (data : HBytes) (n : Count) (stage : Prop) (tmp : HBytes) (rename : Prop)
+    (a : HApproved source data n stage tmp rename) => a (HEq tmp data)
+      (fun (s : source) (l : EqN (hLen data) n) (v : stage) (e : HEq tmp data) (j : rename) => e)
+theorem hPublishRefines : forall (r : Count) (source : Prop) (data : HBytes) (n : Count) (m : HMeta)
+    (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop), HRecorded m -> IsCount n -> (source -> HArtifact r data) ->
+    forall (prior : HFile) (ok : Bool) (out : HFile),
+    HIff (HEffect (HPlan source data n m w cap tmp rename) prior tmp ok out)
+      (HEffect (HApproved source data n (HStage m w cap tmp n) tmp rename) prior data ok out)
+  by term fun (r : Count) (source : Prop) (data : HBytes) (n : Count) (m : HMeta) (w : Count) (cap : Count)
+    (tmp : HBytes) (rename : Prop) (hm : HRecorded m) (hn : IsCount n) (hd : source -> HArtifact r data) =>
+    hEffectExact (HPlan source data n m w cap tmp rename) (HApproved source data n (HStage m w cap tmp n) tmp rename) tmp data
+      (hPlanSound source data n m w cap tmp rename hm hn) (hPlanFull r source data n m w cap tmp rename hm hd)
+      (fun (p : HPlan source data n m w cap tmp rename) => hApprovedBytes source data n (HStage m w cap tmp n) tmp rename
+        (hPlanSound source data n m w cap tmp rename hm hn p))
+
+# The adapter passes the ACTUAL packed length to the publisher. Move a
+# transport failure to the abstract stage and use the extracted length
+# theorem to recover the adapter's independently computed byte count n.
+def HRun : Prop -> Prop -> HBytes -> HMeta -> Count -> Count -> HBytes -> Prop -> Prop :=
+  fun (extract : Prop) (transport : Prop) (data : HBytes) => HPlan (Both extract transport) data (hLen data)
+theorem hRunBridge : forall (r : Count) (S : Prop) (transport : Prop) (data : HBytes) (n : Count)
+    (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop),
+    (S -> HArtifact r data) -> HRecorded m -> forall (prior : HFile) (ok : Bool) (out : HFile),
+    (S -> EqN (hLen data) n) ->
+    HIff (HEffect (HRun S transport data m w cap tmp rename) prior tmp ok out)
+      (HEffect (HGuard S data n (Both transport (HStage m w cap tmp n)) tmp rename) prior tmp ok out)
+  by term fun (r : Count) (S : Prop) (transport : Prop) (data : HBytes) (n : Count)
+    (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop)
+    (file : S -> HArtifact r data) (hm : HRecorded m) (prior : HFile) (ok : Bool) (out : HFile)
+    (length : S -> EqN (hLen data) n) =>
+    hEffectExact (HRun S transport data m w cap tmp rename)
+      (HGuard S data n (Both transport (HStage m w cap tmp n)) tmp rename) tmp tmp
+      (fun (p : HRun S transport data m w cap tmp rename) (Z : Prop)
+        (k : S -> EqN (hLen data) n -> Both transport (HStage m w cap tmp n) -> HScan tmp data -> rename -> Z) =>
+        hPlanSound (Both S transport) data (hLen data) m w cap tmp rename hm
+          (p (IsCount (hLen data)) (fun (read : HBytes) (st : Both S transport) (a : HProbe data (hLen data) read)
+            (c : HChecks m w cap tmp read) (j : rename) => hIsLen (HByte r) data (file (both_left S transport st)))) p Z
+          (fun (st : Both S transport) (l : EqN (hLen data) (hLen data)) (v : HStage m w cap tmp (hLen data))
+            (e : HEq tmp data) (j : rename) => st Z (fun (s : S) (t : transport) =>
+              k s (length s) (both_intro transport (HStage m w cap tmp n) t (length s (HStage m w cap tmp) v))
+                (hSym tmp data e (fun (a : HBytes) => HScan a data) (hScanSelf (HByte r) data (file s))) j)))
+      (fun (g : HGuard S data n (Both transport (HStage m w cap tmp n)) tmp rename) =>
+        hPlanFull r (Both S transport) data (hLen data) m w cap tmp rename hm
+          (fun (st : Both S transport) => file (both_left S transport st))
+          (fun (Z : Prop) (k : Both S transport -> EqN (hLen data) (hLen data) ->
+            HStage m w cap tmp (hLen data) -> HEq tmp data -> rename -> Z) =>
+            g Z (fun (s : S) (l : EqN (hLen data) n) (v : Both transport (HStage m w cap tmp n))
+              (e : HScan tmp data) (j : rename) => v Z (fun (t : transport) (a : HStage m w cap tmp n) =>
+                k (both_intro S transport s t) (nat_refl (hLen data))
+                  (nat_symm (hLen data) n l (HStage m w cap tmp) a) (hScanSound tmp data e) j))))
+      (fun (p : HRun S transport data m w cap tmp rename) => hRefl tmp) prior ok out
+
+theorem hRunRefines : forall (r : Count) (size : Count) (fc : Count) (ec : Count) (ws : HBytes) (dump : HBytes)
+    (low : HBytes) (transport : Prop) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop),
+    HRecorded m -> forall (prior : HFile) (ok : Bool) (out : HFile),
+    HIff (HEffect (HRun (HExtract r size fc ec ws dump low) transport low m w cap tmp rename) prior tmp ok out)
+      (HEffect (HGuard (HExtract r size fc ec ws dump low) low (hMul (hLen ws) h4)
+        (Both transport (HStage m w cap tmp (hMul (hLen ws) h4))) tmp rename) prior tmp ok out)
+  by term fun (r : Count) (size : Count) (fc : Count) (ec : Count) (ws : HBytes) (dump : HBytes)
+    (low : HBytes) (transport : Prop) (m : HMeta) (w : Count) (cap : Count) (tmp : HBytes) (rename : Prop)
+    (hm : HRecorded m) (prior : HFile) (ok : Bool) (out : HFile) =>
+    hRunBridge r (HExtract r size fc ec ws dump low) transport low (hMul (hLen ws) h4) m w cap tmp rename
+      (fun (a : HExtract r size fc ec ws dump low) => a (HArtifact r low)
+        (fun (f : HFormCheck r size fc) (e : HElfOK r ec (hLen ws)) (u : HChunks r ws dump low) (t : HNarrow r ws) =>
+          hOutputBytes r ws dump low u)) hm prior ok out
+      (fun (a : HExtract r size fc ec ws dump low) => a (EqN (hLen low) (hMul (hLen ws) h4))
+        (fun (f : HFormCheck r size fc) (e : HElfOK r ec (hLen ws)) (u : HChunks r ws dump low) (t : HNarrow r ws) =>
+          hOutputLength r ws dump low u))
