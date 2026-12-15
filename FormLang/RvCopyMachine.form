@@ -1,0 +1,89 @@
+import RvCopyStep
+
+# The conditional write leaves all other architectural observations alone.
+# The two miss tests below reduce on every concrete five-bit selector.
+theorem rv_copy_write_miss : forall (r : RvRegs) (d : RvReg) (v : Count) (a : RvReg),
+    EqN (rvCopyMatch d a) zeroN -> EqN (rvReadReg (rvCopyWrite r d v) a) (rvReadReg r a)
+  by term fun (r : RvRegs) (d : RvReg) (v : Count) (a : RvReg) (h : EqN (rvCopyMatch d a) zeroN) =>
+    nat_symm (rvCopyMatch d a) zeroN h (fun (k : Count) =>
+      EqN (rvReadReg (fun (b : RvReg) => rvCopyMux k (r b) (rvCopyMux (rvCopyMatch d rvX0) v (r b))) a)
+        (rvReadReg r a)) (nat_refl (rvReadReg r a))
+def RvCopyFrame : RvRegs -> Prop := fun (r : RvRegs) => forall (a : RvReg),
+  EqN (rvCopyMatch rvCopyDst a) zeroN -> EqN (rvCopyMatch rvCopyTmp a) zeroN ->
+  EqN (rvReadReg (rvCopyOut r) a) (rvReadReg r a)
+theorem rv_copy_frame : forall (r : RvRegs), RvCopyFrame r
+  by term fun (r : RvRegs) (a : RvReg) (hd : EqN (rvCopyMatch rvCopyDst a) zeroN)
+    (ht : EqN (rvCopyMatch rvCopyTmp a) zeroN) =>
+    nat_trans (rvReadReg (rvCopyOut r) a) (rvReadReg (rvCopyMid r) a) (rvReadReg r a)
+      (rv_copy_write_miss (rvCopyMid r) rvCopyDst
+        (addN (rvReadReg (rvCopyMid r) rvCopySrc) (rvReadReg (rvCopyMid r) rvCopyTmp)) a hd)
+      (rv_copy_write_miss r rvCopyTmp (addN (rvReadReg r rvX0) zeroN) a ht)
+
+# rvReadReg exposes the fold of x5. Adding the zero just read from x7
+# reduces to that very fold, without assuming eta or IsCount for x.
+def RvCopyPost : RvRegs -> Count -> Prop := fun (r : RvRegs) (x : Count) =>
+  Both (EqN (rvReadReg (rvCopyOut r) rvCopyDst) x)
+    (Both (EqN (rvReadReg (rvCopyOut r) rvCopySrc) x)
+      (Both (EqN (rvReadReg (rvCopyOut r) rvCopyTmp) zeroN) (RvCopyFrame r)))
+theorem rv_copy_post : forall (r : RvRegs) (x : Count), EqN (rvReadReg r rvCopySrc) x -> RvCopyPost r x
+  by term fun (r : RvRegs) (x : Count) (h : EqN (rvReadReg r rvCopySrc) x) =>
+    both_intro (EqN (rvReadReg (rvCopyOut r) rvCopyDst) x)
+      (Both (EqN (rvReadReg (rvCopyOut r) rvCopySrc) x)
+        (Both (EqN (rvReadReg (rvCopyOut r) rvCopyTmp) zeroN) (RvCopyFrame r))) h
+      (both_intro (EqN (rvReadReg (rvCopyOut r) rvCopySrc) x)
+        (Both (EqN (rvReadReg (rvCopyOut r) rvCopyTmp) zeroN) (RvCopyFrame r)) h
+        (both_intro (EqN (rvReadReg (rvCopyOut r) rvCopyTmp) zeroN) (RvCopyFrame r)
+          (rv_copy_mid_zero r) (rv_copy_frame r)))
+theorem rv_copy_dst : forall (r : RvRegs) (x : Count), RvCopyPost r x -> EqN (rvReadReg (rvCopyOut r) rvCopyDst) x
+  by term fun (r : RvRegs) (x : Count) => both_left (EqN (rvReadReg (rvCopyOut r) rvCopyDst) x)
+    (Both (EqN (rvReadReg (rvCopyOut r) rvCopySrc) x)
+      (Both (EqN (rvReadReg (rvCopyOut r) rvCopyTmp) zeroN) (RvCopyFrame r)))
+
+# Both action constructors respect the committed next-PC semantics.
+theorem rv_copy_next : forall (p : Count) (r : RvRegs) (q : Count) (t : RvRegs) (i : RvInstr),
+    rvCopyAct p r q t i -> forall (d : Count -> Count), rvNext d r p q i
+  by term fun (p : Count) (r : RvRegs) (q : Count) (t : RvRegs) (i : RvInstr)
+    (h : rvCopyAct p r q t i) (d : Count -> Count) =>
+    h (fun (u : Count) (s : RvRegs) (v : Count) (w : RvRegs) => rvNext d s u v)
+      (fun (u : Count) (s : RvRegs) (rd : RvReg) (a : RvReg) => nat_refl (succN u))
+      (fun (u : Count) (s : RvRegs) (rd : RvReg) (a : RvReg) (b : RvReg)
+        (z : EqN (rvReadReg s (rvFive b)) zeroN) => nat_refl (succN u))
+
+# The image need not be functional. This *particular* word is present,
+# decodes positively to ECALL and cannot retire to any normal successor.
+def RvCopyHalt : RvRegs -> Prop := fun (r : RvRegs) => forall (q : Count) (t : RvRegs),
+  rvDecode rvCopyEcallWord (rvCopyAct rv2 r q t) -> VoidP
+def RvCopyStop : RvImage -> RvRegs -> Prop := fun (img : RvImage) (r : RvRegs) =>
+  Both (img rv2 rvCopyEcallWord) (Both (rvDecode rvCopyEcallWord (RvEqI rvEcall)) (RvCopyHalt r))
+# ECALL ignores displacement scaling. The universal rv_copy_next rule
+# therefore suffices at identity, without expanding unused jump offsets.
+theorem rv_copy_halt : forall (r : RvRegs), RvCopyHalt r
+  by term fun (r : RvRegs) (q : Count) (t : RvRegs) (h : rvDecode rvCopyEcallWord (rvCopyAct rv2 r q t)) =>
+    rv_copy_next rv2 r q t rvEcall h (fun (n : Count) => n)
+theorem rv_copy_stop : forall (img : RvImage) (r : RvRegs), img rv2 (rvEncode rvEcall) -> RvCopyStop img r
+  by term fun (img : RvImage) (r : RvRegs) (h : img rv2 (rvEncode rvEcall)) =>
+    both_intro (img rv2 rvCopyEcallWord) (Both (rvDecode rvCopyEcallWord (RvEqI rvEcall)) (RvCopyHalt r)) h
+      (both_intro (rvDecode rvCopyEcallWord (RvEqI rvEcall)) (RvCopyHalt r)
+        (fun (P : RvPost) (a : P rvEcall) => a) (rv_copy_halt r))
+
+# Two normal steps, two retirements. The positive stop is separate.
+theorem rv_copy_pair : forall (e : RvEdge RvRegs) (r : RvRegs) (s : RvRegs) (t : RvRegs),
+    e zeroN r rvI s -> e rvI s rv2 t -> rvRuns RvRegs e zeroN r rv2 t rv2
+  by term fun (e : RvEdge RvRegs) (r : RvRegs) (s : RvRegs) (t : RvRegs)
+    (h : e zeroN r rvI s) (k : e rvI s rv2 t) =>
+    rv_more RvRegs e zeroN r rvI s rv2 t rvI h (rv_more RvRegs e rvI s rv2 t rv2 t zeroN k (rv_stay RvRegs e rv2 t))
+def RvCopyMachine : RvImage -> RvRegs -> Count -> Prop := fun (img : RvImage) (r : RvRegs) (x : Count) =>
+  Both (rvRuns RvRegs (rvStepW RvRegs rvCopyAct img) zeroN r rv2 (rvCopyOut r) rv2)
+    (Both (RvCopyPost r x) (RvCopyStop img (rvCopyOut r)))
+theorem rv_copy_machine : forall (img : RvImage) (r : RvRegs) (x : Count),
+    RvCopyFetch img -> EqN (rvReadReg r rvCopySrc) x -> RvCopyMachine img r x
+  by term fun (img : RvImage) (r : RvRegs) (x : Count) (f : RvCopyFetch img) (h : EqN (rvReadReg r rvCopySrc) x) =>
+    f (RvCopyMachine img r x) (fun (hi : img zeroN (rvEncode rvCopyZero))
+      (tail : Both (img rvI (rvEncode rvCopyAdd)) (img rv2 (rvEncode rvEcall))) =>
+      tail (RvCopyMachine img r x) (fun (hr : img rvI (rvEncode rvCopyAdd)) (he : img rv2 (rvEncode rvEcall)) =>
+        both_intro (rvRuns RvRegs (rvStepW RvRegs rvCopyAct img) zeroN r rv2 (rvCopyOut r) rv2)
+          (Both (RvCopyPost r x) (RvCopyStop img (rvCopyOut r)))
+          (rv_copy_pair (rvStepW RvRegs rvCopyAct img) r (rvCopyMid r) (rvCopyOut r)
+            (rv_copy_zero_step img r hi) (rv_copy_add_step img r hr))
+          (both_intro (RvCopyPost r x) (RvCopyStop img (rvCopyOut r)) (rv_copy_post r x h)
+            (rv_copy_stop img (rvCopyOut r) he))))
