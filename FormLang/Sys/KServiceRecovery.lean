@@ -178,6 +178,17 @@ theorem Move.recovered {i x y} (h : Move i x .recover y) :
   cases h with
   | recover _ eq => exact ⟨eq,rfl⟩
 
+/-- No recovery, admission or call from a mismatched offline image. The
+only possible next move is another restart, still subject to Nonrollback. -/
+theorem Move.quarantined {i x e y s} (h : Move i x e y) (cold : x = .idle s)
+    (old : s.db ≠ s.old) (next : s.db ≠ s.next) :
+    ∃ t, e = .restart s t ∧ y = .idle t := by
+  cases h with
+  | reject | prepare => cases cold; exact False.elim (old rfl)
+  | commit | grant | finish | error => contradiction
+  | restart => subst x; exact ⟨_,rfl,rfl⟩
+  | recover _ eq => cases cold; exact False.elim (eq.elim old next)
+
 /-- Restoring just an obsolete DB cannot even recover a settled grant. -/
 theorem stale_restore (i : Nat) (j : Job) {db : Account} (stale : db.epoch ≤ j.a.epoch) :
     ¬ ∃ t, Move i (.idle ⟨db,j.after,j.after⟩) .recover t := by
