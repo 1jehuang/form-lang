@@ -12,6 +12,7 @@ import FormLang.Architecture.ServicePlatformPeerResume
 import FormLang.Architecture.ServicePlatformRejoinFetch
 import FormLang.Architecture.ServicePlatformShimStep
 import FormLang.Architecture.ServicePlatformInvokeExit
+import FormLang.Architecture.ServicePlatformInvokeFuel
 import FormLang.Architecture.ServicePlatformExitRun
 import FormLang.Architecture.ServicePlatformExitFuel
 import FormLang.Architecture.ServicePlatformExitReplay
@@ -31,6 +32,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformYieldRun FormLang.Architecture.ServicePlatformYieldStep
   lake build FormLang.Architecture.ServicePlatformPeerResume FormLang.Architecture.ServicePlatformRejoinFetch
   lake build FormLang.Architecture.ServicePlatformShimStep FormLang.Architecture.ServicePlatformInvokeExit
+  lake build FormLang.Architecture.ServicePlatformInvokeFuel
   lake build FormLang.Architecture.ServicePlatformExitRun FormLang.Architecture.ServicePortLog
   lake build FormLang.Architecture.ServicePlatformExitFuel FormLang.Architecture.ServicePlatformExitReplay
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
@@ -225,14 +227,14 @@ private def shareDispatch (x : XSt) : {y // y = x} :=
     (0x110000,5), (0x111000,3), (0x111ff8,2), (0x112ff8,1), (0x113000,6), (0x116f50,22), (0x200000,58),
     (0x4001e0,1), (0x600200,14)]
 
--- Share the reset snapshot before checking it. Both subsequent byte walks
--- revisit every wiped word, but B only needs the beginning of the text page.
+-- Share the reset snapshot before checking it. Subsequent byte walks
+-- revisit every wiped word, including after B returns from its wrapper.
 private def shareResetB (x : XSt) : {y // y = x} :=
   shareState x [(0x100330,11), (0x101000,2), (0x101070,8), (0x1010c0,2),
     (0x103000,1), (0x104000,1), (0x105000,1), (0x109000,1),
     (0x10d000,1), (0x10e000,1), (0x10f000,2), (0x110000,5),
     (0x111000,3), (0x111ff8,2), (0x112ff8,1), (0x113000,2),
-    (0x116f50,22), (0x200000,10), (0x4001e0,1), (0x600200,14), (0x107000,1024)]
+    (0x116f50,22), (0x200000,58), (0x4001e0,1), (0x600200,14), (0x107000,1024)]
 
 #print axioms shareResetB
 #print axioms shareDispatch
@@ -240,10 +242,52 @@ private def shareResetB (x : XSt) : {y // y = x} :=
 section ExitRow
 open BootSerialReturn BootSerialAccess
 
+open ServicePlatformInvokeFuel (attempt) in
+open ServicePlatformInvokeExit (finish store) in
+open BootByteWalk (Bytes word) in
+private def checkInvokeB (guest : XSt) (ram : Bytes) (controls : Bool) : IO Unit := do
+  let ranges := [(0x200000,464), (0x111000,24), (0x112fc0,64),
+    (0x10d000,8), (0x10e000,8), (0x10f008,8), (0x110000,40)]
+  let ram ← ranges.foldlM (fun m (a,n) => pure (shareRange m a n).val) ram
+  let some (pc,z,b) := attempt 62 0x200050 guest ram | throw (IO.userError "B wrapper refused")
+  unless pc == 0x200039 && z.r RSP == 0x205000 && word b 0x112ff8 == pc &&
+      z.r 0 == 1 && z.r 2 == 255 do throw (IO.userError "wrong B return or result registers")
+  for r in saved, i in [:6] do
+    unless word b (0x112ff0 - 8*i) == guest.r r && z.r r == guest.r r do
+      throw (IO.userError s!"wrong B saved slot or restored register {r}")
+  let some (q,_,first) := store pc z b | throw (IO.userError "B first store refused")
+  unless q == 0x20003d && word b 0x111000 == 0 && word first 0x111000 == 1 &&
+      word first 0x111008 == word b 0x111008 && word first 0x111008 != 255 &&
+      word first 0x110010 == (word ram 0x110010 ||| 0x40) do
+    throw (IO.userError "wrong B intermediate status or dirty bit")
+  let some (next,_,out) := finish pc z b | throw (IO.userError "B exit refused")
+  unless next == 0x200044 && word out 0x111000 == 1 && word out 0x111008 == 255 &&
+      word out 0x110010 == word first 0x110010 do throw (IO.userError "wrong B exit or result")
+  for i in [:1024] do
+    unless word out (0x107000 + 8*i) == 0 do throw (IO.userError s!"B wrapper revived A word {i}")
+  unless word out 0x109000 == 0 && word out 0x101000 == 2 && word out 0x101008 == 2 do
+    throw (IO.userError "B wrapper lost retirement or paid ledger")
+  IO.println "PASS: B wrapper saves, RET, ordered 1/255 stores, INT 129 decode, scrub and ledger"
+  if !controls then return
+  for k in [61,63] do
+    if (attempt k 0x200050 guest ram).isSome then throw (IO.userError s!"B accepted fuel {k}")
+  let broken := fun a => if a == 0x200050 then 0xff else ram a
+  let denied := fun a => if a == 0x110020 then ram a &&& 0xfd else ram a
+  for m in [broken, denied] do
+    if (attempt 62 0x200050 guest m).isSome then throw (IO.userError "B accepted opcode or stack fault")
+  let ro := fun a => if a == 0x110010 then b a &&& 0xfd else b a
+  let wrong := fun a => if a == 0x200043 then 128 else b a
+  if (finish pc z ro).isSome || (finish pc z wrong).isSome then
+    throw (IO.userError "B accepted read-only data or wrong exit vector")
+  IO.println "PASS: B wrapper fuel, opcode, stack, data and exit vector controls"
+
+#print axioms checkInvokeB
+
 open ServicePlatformShimStep (finishJob beginJob) in
 open BootByteWalk (word) in
 open ServicePlatformFirstWrites (put) in
-private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : BootByteWalk.Bytes) : IO Unit := do
+private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : BootByteWalk.Bytes)
+    (controls : Bool) : IO Unit := do
   -- B uses data slot 2 and stack slot 4 in its own leaf table.
   let ranges := [(0x10d000,8), (0x10e000,8), (0x10f008,8), (0x110000,40),
     (0x111000,24), (0x200000,80)]
@@ -261,6 +305,7 @@ private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : B
     unless word ram (0x107000 + 8*i) == 0 do throw (IO.userError s!"B shim revived A word {i}")
   unless word ram 0x109000 == 0 && word ram 0x101000 == 2 && word ram 0x101008 == 2 do
     throw (IO.userError "B shim lost retirement or paid ledger")
+  checkInvokeB guest ram controls
   if (finishJob .b out (.load 7 0) 5 post).isSome then
     throw (IO.userError "B accepted wrong LOAD length")
   let some (_,first,_) := beginJob .b out (.load 7 0) 4 (put post 0x111000 42)
@@ -287,7 +332,7 @@ private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : B
 open ServicePlatformPeerResume in
 open BootByteWalk (word) in
 open ServicePlatformFirstWrites (put) in
-private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) : IO Unit := do
+private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls : Bool) : IO Unit := do
   let some out := runAt true w scratch | throw (IO.userError "delayed B refused")
   let u := out.user
   unless out.cpu.r 0 == 0x113000 && word out.ram BootInterrupt.current == 0x113000 &&
@@ -311,7 +356,7 @@ private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) : IO Unit
       unless word post a == w.m.mem a do throw (IO.userError s!"B return changed {a}")
   unless word post 0x109000 == 0 && word post 0x101000 == 2 && word post 0x101008 == 2 do
     throw (IO.userError "B return lost retirement or paid ledger")
-  checkTranslatedB out post
+  checkTranslatedB out post controls
   let m := ServicePlatformInitBytes.byte w
   if (beginJobAt true (w.set 0 0x109000) m).isSome ||
       (beginJobAt true w (put m 0x113008 0x103000)).isSome then
@@ -360,7 +405,7 @@ private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
       let a := base + 8*i
       unless w.m.mem a == BootByteWalk.word m a do throw (IO.userError s!"A reset changed {a}")
   IO.println "PASS: modeled reset and dispatch, A wiped and dead, B selected, peer frame and sentinels intact"
-  checkReturnB w scratch
+  checkReturnB w scratch (!warm)
 
 #print axioms ServicePlatformExitReplay.replay
 #print axioms checkExitReplay
