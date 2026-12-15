@@ -17,6 +17,7 @@ import FormLang.Architecture.ServicePlatformExitRun
 import FormLang.Architecture.ServicePlatformExitFuel
 import FormLang.Architecture.ServicePlatformExitReplay
 import FormLang.Architecture.ServicePlatformDoneCuts
+import FormLang.Architecture.ServicePlatformDoneStop
 import FormLang.Architecture.ServicePlatformDoneLive
 import FormLang.Architecture.ServicePortLog
 import FormLang.Architecture.ServicePlatformStepMarks
@@ -37,7 +38,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformInvokeFuel
   lake build FormLang.Architecture.ServicePlatformExitRun FormLang.Architecture.ServicePortLog
   lake build FormLang.Architecture.ServicePlatformExitFuel FormLang.Architecture.ServicePlatformExitReplay
-  lake build FormLang.Architecture.ServicePlatformDoneCuts FormLang.Architecture.ServicePlatformDoneLive
+  lake build FormLang.Architecture.ServicePlatformDoneStop FormLang.Architecture.ServicePlatformDoneLive
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -260,6 +261,29 @@ private def checkExitFrame (e : ServicePlatformIntRun.Event) (s : XSt) (sp : Nat
   for r in BootInterrupt.regs do
     unless e.trap.gpr r == s.r r && k.r r == s.r r do throw (IO.userError s!"exit changed GPR {r}")
 
+-- Replay the common prefix once, then run the production guards on short suffixes.
+open ServicePlatformDoneStep (run) in
+private theorem doneAppend (lsr : Nat → Nat) (k i : Nat) (s : BootSerialReturn.S) :
+    run lsr (k+i) s = (run lsr k s).bind (run lsr i) := by
+  induction k generalizing s with
+  | zero => simp [run]
+  | succ k ih =>
+    simp only [Nat.succ_add, run, Option.bind_assoc]
+    exact congrArg (Option.bind (ServicePlatformDoneStep.step lsr s)) (funext ih)
+
+open ServicePlatformDoneStep (run) in
+private def doneWindow (lsr : Nat → Nat) (k : Nat) (s : BootSerialReturn.S) :
+    {p : Nat → Option BootSerialReturn.S × Option BootSerialReturn.S // ∀ i,
+      p i = (ServicePlatformDoneStop.attempt lsr (k+i) s,
+             ServicePlatformDoneCuts.attempt lsr (k+i) s)} :=
+  let r := run lsr k s
+  ⟨fun i => (r.bind (ServicePlatformDoneStop.attempt lsr i),
+             r.bind (ServicePlatformDoneCuts.attempt lsr i)), by
+    intro i
+    unfold ServicePlatformDoneStop.attempt ServicePlatformDoneCuts.attempt
+    rw [doneAppend]
+    cases h : run lsr k s <;> simp [r, h]⟩
+
 -- Only the two returned rows and replay CPU feed start, not DMA replies.
 -- The last step models fallthrough if the debug OUT did not stop execution.
 private def checkDone (a b : BootSerialReturn.S) (w : XSt) (lsr : Nat → Nat)
@@ -268,16 +292,26 @@ private def checkDone (a b : BootSerialReturn.S) (w : XSt) (lsr : Nat → Nat)
   let s := ServicePlatformDoneLive.start ⟨a,b,x,[]⟩
   let n := 174 + 45*period
   let attempt := ServicePlatformDoneCuts.attempt
-  let some t := attempt lsr n s | throw (IO.userError s!"DONE refused {n} steps")
+  let stop := ServicePlatformDoneStop.attempt
+  let window := (doneWindow lsr (n-2) s).val
+  if (window 0).1.isSome then throw (IO.userError s!"OUT accepted {n-2}")
+  let (out, early) := window 1
+  let some u := out | throw (IO.userError s!"OUT refused {n-1} steps")
+  if early.isSome then throw (IO.userError s!"DONE accepted {n-1}")
+  let (late, halt) := window 2
+  if late.isSome then throw (IO.userError s!"OUT accepted {n}")
+  let some t := halt | throw (IO.userError s!"DONE refused {n} steps")
   let expected := Receipt.line 0x201000 1 42 ++ Receipt.line 0x202000 1 255 ++ Receipt.banner true
   unless s.pc == 0x101044 && t.pc == 0x10106b && t.reads == 119*period &&
       t.log.length == t.reads + 120 && ServicePortLog.writes t.log == expected do
     throw (IO.userError s!"wrong DONE stream or endpoint at {t.pc}, {t.reads} reads")
   let some (.wr 0xf4 v) := t.log.getLast? | throw (IO.userError "missing debug OUT")
   unless v == 16 && 2*v+1 == 33 do throw (IO.userError "wrong debug status")
-  for fuel in [n-1,n+1] do
-    if (attempt lsr fuel s).isSome then throw (IO.userError s!"DONE accepted {fuel}")
+  unless u.log == t.log && u.reads == t.reads do throw (IO.userError "HLT changed OUT trace")
+  if (window 3).2.isSome then throw (IO.userError s!"DONE accepted {n+1}")
   if controls then
+    if (stop lsr 0 {u with log := [.wr 0xf4 17]}).isSome then
+      throw (IO.userError "OUT accepted wrong debug value")
     if (attempt (fun _ => 0) n s).isSome then throw (IO.userError "busy DONE completed")
     -- Both mutations target byte 4 of an aligned little-endian word.
     let flip := fun base : Nat =>
@@ -286,11 +320,13 @@ private def checkDone (a b : BootSerialReturn.S) (w : XSt) (lsr : Nat → Nat)
     if (attempt lsr n (flip 0x101040)).isSome then throw (IO.userError "accepted changed DONE opcode")
     let some bad := attempt lsr n (flip 0x100d90) | throw (IO.userError "changed banner failed to run")
     if ServicePortLog.writes bad.log == expected then throw (IO.userError "ignored changed banner")
-  IO.println s!"PASS: DONE {n} steps, {t.reads} total reads, banner, OUT 0xf4=16, status 33, modeled HLT fallthrough"
+  IO.println s!"PASS: DONE {n} steps, {t.reads} total reads, banner, OUT 0xf4=16 at {n-1} steps, status 33, modeled HLT fallthrough"
 
 #print axioms shareState
 #print axioms ServicePlatformDoneLive.start
 #print axioms ServicePlatformDoneCuts.exact_run
+#print axioms ServicePlatformDoneStop.exact_run
+#print axioms doneWindow
 #print axioms checkDone
 
 -- Continue the same polling stream from the live interrupt. As for A,
