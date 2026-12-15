@@ -1,0 +1,101 @@
+import ReleaseRules
+import ReleaseToyCost
+
+# Closed release proof for demo-copy/toy-v6/exact-scope only. The policy
+# demands the minimum modeled runtime in addition to both Pareto metrics.
+def DFunctional : RBytes -> Prop := RFunctional DChoice DTag DCopies DBehaves
+def DSafe : RBytes -> Prop := RMemorySafe DChoice DTag rTwo DSeen
+def DCorrect : RBytes -> Prop := RCorrect DFunctional DSafe
+def DReleased : RBytes -> Prop := Released DWorld DChoice DAllowed DTag dModel DReference RTrue
+
+theorem dFunctional : forall (b : RBytes), RArtifact b -> DCopies b -> DFunctional b
+  by term fun (b : RBytes) (artifact : RArtifact b) (copy : DCopies b) =>
+    rPair (RArtifact b) (RAnd (DCopies b) (forall (i : DChoice), DTag i -> DBehaves i b)) artifact
+      (rPair (DCopies b) (forall (i : DChoice), DTag i -> DBehaves i b) copy
+        (fun (i : DChoice) (hi : DTag i) => copy))
+theorem dCorrect : forall (b : RBytes), DFunctional b -> DCorrect b
+  by term fun (b : RBytes) (h : DFunctional b) => rPair (DFunctional b) (DSafe b) h
+    (fun (i : DChoice) (hi : DTag i) => dAttemptsValid b
+      (rLeft (RArtifact b) (RAnd (DCopies b) (forall (j : DChoice), DTag j -> DBehaves j b)) h))
+theorem dCopies : forall (b : RBytes), DCorrect b -> DCopies b
+  by term fun (b : RBytes) (h : DCorrect b) =>
+    rLeft (DCopies b) (forall (i : DChoice), DTag i -> DBehaves i b)
+      (rRight (RArtifact b) (RAnd (DCopies b) (forall (i : DChoice), DTag i -> DBehaves i b))
+        (rLeft (DFunctional b) (DSafe b) h))
+theorem dFirstCorrect : DCorrect dFirst by term dCorrect dFirst (dFunctional dFirst dFirstBytes dViaFirst)
+theorem dSecondCorrect : DCorrect dSecond by term dCorrect dSecond (dFunctional dSecond dSecondBytes dViaSecond)
+
+theorem dPareto : forall (w : DWorld), RPareto DChoice DChoice DTag DTag (dCost w) DCorrect dFirst
+  by term fun (w : DWorld) (i : DChoice) (hi : DTag i) (b : RBytes) (hb : DCorrect b)
+    (weak : RWeak DChoice DTag (dCost w i) b dFirst) (m : DChoice) (hm : DTag m) =>
+    rNotLt (dCost w i dFirst m) (dCost w i b m)
+      (hm (fun (n : DChoice) => RLe (dCost w i dFirst n) (dCost w i b n))
+        (dRuntimeMinimum w i hi b (dCopies b hb)) (dSizeMinimum b (dCopies b hb)))
+theorem dFastest : forall (w : DWorld), RFastest DChoice DTag (dCycles w) DCorrect dFirst
+  by term fun (w : DWorld) (i : DChoice) (hi : DTag i) (b : RBytes) (hb : DCorrect b) =>
+    dRuntimeMinimum w i hi b (dCopies b hb)
+theorem dSafetyFree : forall (w : DWorld),
+    RSafetyZeroCost DChoice DChoice DTag DTag (dCost w) (dCycles w) DFunctional DCorrect
+  by term fun (w : DWorld) (b : RBytes) (hb : DFunctional b) (P : Prop)
+    (k : RReplacement DChoice DChoice DTag DTag (dCost w) (dCycles w) DCorrect b P) =>
+    k b (dCorrect b hb)
+      (fun (i : DChoice) (hi : DTag i) (m : DChoice) (hm : DTag m) => rLeRefl (dCost w i b m))
+      (fun (i : DChoice) (hi : DTag i) => rLeRefl (dCycles w i b))
+
+def DObligations : DWorld -> RBytes -> Prop := fun (w : DWorld) (a : RBytes) =>
+  RObligations DChoice DChoice DTag DTag RTrue a DFunctional DSafe (dCycles w) (dCost w) dBody (dGlue w) DBoundary
+theorem dObligations : forall (w : DWorld), DObligations w dFirst
+  by term fun (w : DWorld) (P : Prop)
+    (k : DCorrect dFirst -> RPareto DChoice DChoice DTag DTag (dCost w) DCorrect dFirst ->
+      (forall (i : DChoice), DTag i -> DBoundary i dFirst) ->
+      RAccounted DChoice DChoice DTag DTag (dCost w) dBody (dGlue w) dFirst ->
+      (RTrue -> RFastest DChoice DTag (dCycles w) DCorrect dFirst) ->
+      RSafetyZeroCost DChoice DChoice DTag DTag (dCost w) (dCycles w) DFunctional DCorrect -> P) =>
+    k dFirstCorrect (dPareto w) (fun (i : DChoice) (hi : DTag i) => rRefl RNum rZero)
+      (dAccounted w) (fun (hr : RTrue) => dFastest w) (dSafetyFree w)
+theorem dAllWorlds : forall (w : DWorld), DAllowed w -> RInWorld DChoice DTag RTrue dFirst (dModel w)
+  by term fun (w : DWorld) (hw : DAllowed w) =>
+    rWorldIntro DChoice DTag RTrue dFirst DChoice DTag DCopies (dCycles w) DBehaves
+      (dCost w) dBody (dGlue w) DBoundary rTwo DSeen
+      (fun (P : Prop) (k : RExists DChoice DTag -> RIsNum rTwo -> RNaturalCycles DChoice DTag (dCycles w) ->
+        RNaturalCost DChoice DChoice DTag DTag (dCost w) -> RNaturalCost DChoice DChoice DTag DTag dBody ->
+        RNaturalCost DChoice DChoice DTag DTag (dGlue w) -> DObligations w dFirst -> P) =>
+        k dHasChoice rIsTwo (dCyclesNatural w hw) (dCostNatural w hw) dBodyNatural (dGlueNatural w hw)
+          (dObligations w))
+theorem dFullCert : DReleased dFirst
+  by term fun (P : Prop) (k : RExists DWorld DAllowed -> RExists DChoice DTag ->
+    RExact DWorld DChoice DAllowed dModel DReference ->
+    (forall (w : DWorld), DAllowed w -> RInWorld DChoice DTag RTrue dFirst (dModel w)) -> P) =>
+    k dConsistent dHasChoice dExact dAllWorlds
+
+# Converse. Select the zero-overhead world and the short case. Correctness
+# forces a copy and the runtime clause rules out the legal but slower copy.
+theorem dExtract : forall (a : RBytes), DReleased a -> forall (w : DWorld), DAllowed w -> DObligations w a
+  by term fun (a : RBytes) (h : DReleased a) (w : DWorld) (hw : DAllowed w) =>
+    h (DObligations w a) (fun (worlds : RExists DWorld DAllowed) (metrics : RExists DChoice DTag)
+      (exact : RExact DWorld DChoice DAllowed dModel DReference)
+      (all : forall (u : DWorld), DAllowed u -> RInWorld DChoice DTag RTrue a (dModel u)) =>
+      rWorldElim DChoice DTag RTrue a (dModel w) (all w hw) (DObligations w a)
+        (fun (inputs : RExists DChoice DTag) (limit : RIsNum rTwo) (cy : RNaturalCycles DChoice DTag (dCycles w))
+          (co : RNaturalCost DChoice DChoice DTag DTag (dCost w)) (bo : RNaturalCost DChoice DChoice DTag DTag dBody)
+          (gl : RNaturalCost DChoice DChoice DTag DTag (dGlue w)) (ob : DObligations w a) => ob))
+theorem dNotFourLeTwo : RNot (RLe rFour rTwo)
+  by term rOverTwo rFour (fun (x : Prop) (y : Prop) (z : Prop) => rTrue)
+theorem dSecondDenied : RNot (DReleased dSecond)
+  by term fun (h : DReleased dSecond) => dExtract dSecond h dNoOverhead dZeroAllowed RFalse
+    (fun (ok : DCorrect dSecond) (p : RPareto DChoice DChoice DTag DTag (dCost dNoOverhead) DCorrect dSecond)
+      (bound : forall (i : DChoice), DTag i -> DBoundary i dSecond)
+      (sum : RAccounted DChoice DChoice DTag DTag (dCost dNoOverhead) dBody (dGlue dNoOverhead) dSecond)
+      (fast : RTrue -> RFastest DChoice DTag (dCycles dNoOverhead) DCorrect dSecond)
+      (free : RSafetyZeroCost DChoice DChoice DTag DTag (dCost dNoOverhead) (dCycles dNoOverhead) DFunctional DCorrect) =>
+      dNotFourLeTwo (fast rTrue dShort dIsShort dFirst dFirstCorrect))
+theorem dOnlyFirst : forall (a : RBytes), DReleased a -> REq RBytes a dFirst
+  by term fun (a : RBytes) (h : DReleased a) => dExtract a h dNoOverhead dZeroAllowed (REq RBytes a dFirst)
+    (fun (ok : DCorrect a) (p : RPareto DChoice DChoice DTag DTag (dCost dNoOverhead) DCorrect a)
+      (bound : forall (i : DChoice), DTag i -> DBoundary i a)
+      (sum : RAccounted DChoice DChoice DTag DTag (dCost dNoOverhead) dBody (dGlue dNoOverhead) a)
+      (fast : RTrue -> RFastest DChoice DTag (dCycles dNoOverhead) DCorrect a)
+      (free : RSafetyZeroCost DChoice DChoice DTag DTag (dCost dNoOverhead) (dCycles dNoOverhead) DFunctional DCorrect) =>
+      dCopies a ok (fun (b : RBytes) => DReleased b -> REq RBytes b dFirst)
+        (fun (ha : DReleased dFirst) => rRefl RBytes dFirst)
+        (fun (hb : DReleased dSecond) => dSecondDenied hb (REq RBytes dSecond dFirst)) h)

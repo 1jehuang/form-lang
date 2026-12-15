@@ -1,0 +1,95 @@
+import ReleaseToy
+
+# Natural numbers in every observable, including illegal programs.
+def DTableNatural : RNum -> Prop := fun (n : RNum) =>
+  forall (a : RNum) (b : RNum) (c : RNum), RIsNum a -> RIsNum b -> RIsNum c ->
+    RIsNum (dSelect n a b c)
+theorem dTableNatural : forall (op : RNum), RIsNum op -> DTableNatural op
+  by term fun (op : RNum) (h : RIsNum op) => h DTableNatural
+    (fun (a : RNum) (b : RNum) (c : RNum) (ha : RIsNum a) (hb : RIsNum b) (hc : RIsNum c) =>
+      ha (fun (x : RNum) => RIsNum (dSelect rZero x b c)) rIsZero
+        (fun (x : RNum) => rIsSucc (dSelect rZero x b c)))
+    (fun (n : RNum) (ih : DTableNatural n) (a : RNum) (b : RNum) (c : RNum)
+      (ha : RIsNum a) (hb : RIsNum b) (hc : RIsNum c) => ih b c c hb hc hc)
+theorem dChargeNatural : forall (op : RNum), ROctet op -> RIsNum (dCharge op)
+  by term fun (op : RNum) (h : ROctet op) =>
+    dTableNatural op (rLeft (RIsNum op) (RNot (RLe (rMul rSixteen rSixteen) op)) h)
+      rOne rOne rThree rIsOne rIsOne (rIsSucc rTwo rIsTwo)
+theorem dSumNatural : forall (b : RBytes), RArtifact b -> RIsNum (dSum b)
+  by term fun (b : RBytes) (h : RArtifact b) => h (fun (x : RBytes) => RIsNum (dSum x)) rIsZero
+    (fun (op : RNum) (t : RBytes) (byte : ROctet op) =>
+      rIsAdd (dCharge op) (dSum t) (dChargeNatural op byte))
+theorem dLengthNatural : forall (b : RBytes), RArtifact b -> RIsNum (rLength b)
+  by term fun (b : RBytes) (h : RArtifact b) => h (fun (x : RBytes) => RIsNum (rLength x)) rIsZero
+    (fun (op : RNum) (t : RBytes) (byte : ROctet op) => rIsSucc (rLength t))
+theorem dLocalNatural : RNaturalCycles DChoice DTag dLocal
+  by term fun (i : DChoice) (hi : DTag i) (b : RBytes) (hb : RArtifact b) =>
+    hi (fun (j : DChoice) => RIsNum (dLocal j b)) (dSumNatural b hb)
+      (rIsMul rTwo (dSum b) rIsTwo (dSumNatural b hb))
+theorem dCyclesNatural : forall (w : DWorld), DAllowed w -> RNaturalCycles DChoice DTag (dCycles w)
+  by term fun (w : DWorld) (hw : DAllowed w) (i : DChoice) (hi : DTag i) (b : RBytes) (hb : RArtifact b) =>
+    rIsAdd (dLocal i b) (w i) (dLocalNatural i hi b hb) (hw i hi)
+theorem dCostNatural : forall (w : DWorld), DAllowed w -> RNaturalCost DChoice DChoice DTag DTag (dCost w)
+  by term fun (w : DWorld) (hw : DAllowed w) (i : DChoice) (hi : DTag i) (b : RBytes) (hb : RArtifact b)
+    (m : DChoice) (hm : DTag m) =>
+    hm (fun (n : DChoice) => RIsNum (dCost w i b n)) (dCyclesNatural w hw i hi b hb) (dLengthNatural b hb)
+theorem dBodyNatural : RNaturalCost DChoice DChoice DTag DTag dBody
+  by term fun (i : DChoice) (hi : DTag i) (b : RBytes) (hb : RArtifact b) (m : DChoice) (hm : DTag m) =>
+    hm (fun (n : DChoice) => RIsNum (dBody i b n)) (dLocalNatural i hi b hb) (dLengthNatural b hb)
+theorem dGlueNatural : forall (w : DWorld), DAllowed w -> RNaturalCost DChoice DChoice DTag DTag (dGlue w)
+  by term fun (w : DWorld) (hw : DAllowed w) (i : DChoice) (hi : DTag i) (b : RBytes) (hb : RArtifact b)
+    (m : DChoice) (hm : DTag m) =>
+    hm (fun (n : DChoice) => RIsNum (dGlue w i b n)) (hw i hi) rIsZero
+
+# Specify both model and reference in complete WorldView observables. The
+# reference specifies raw charge expressions and contains no dCost lookup.
+def dModel : DWorld -> RView DChoice := fun (w : DWorld) =>
+  rView DChoice DChoice DTag DCopies (dCycles w) DBehaves (dCost w) dBody (dGlue w) DBoundary rTwo DSeen
+def dReferenceView : DWorld -> RView DChoice := fun (w : DWorld) =>
+  rView DChoice DChoice DTag DCopies
+    (fun (i : DChoice) (b : RBytes) => rAdd (i (dSum b) (rMul rTwo (dSum b))) (w i))
+    (fun (i : DChoice) (b : RBytes) => DCopies b)
+    (fun (i : DChoice) (b : RBytes) (m : DChoice) =>
+      m (rAdd (i (dSum b) (rMul rTwo (dSum b))) (w i)) (rLength b))
+    (fun (i : DChoice) (b : RBytes) (m : DChoice) =>
+      m (i (dSum b) (rMul rTwo (dSum b))) (rLength b))
+    (fun (i : DChoice) (b : RBytes) (m : DChoice) => m (w i) rZero)
+    DBoundary rTwo (fun (i : DChoice) => DAttempts)
+def DReference : RView DChoice -> Prop := fun (v : RView DChoice) =>
+  RExists DWorld (fun (w : DWorld) => RAnd (DAllowed w) (RViewEq DChoice (dReferenceView w) v))
+theorem dExact : RExact DWorld DChoice DAllowed dModel DReference
+  by term fun (v : RView DChoice) =>
+    rPair (DReference v -> RPossible DWorld DChoice DAllowed dModel v)
+      (RPossible DWorld DChoice DAllowed dModel v -> DReference v)
+      (fun (h : DReference v) (P : Prop)
+        (k : forall (w : DWorld), DAllowed w -> RViewEq DChoice (dModel w) v -> P) =>
+        h P (fun (w : DWorld) (hw : RAnd (DAllowed w) (RViewEq DChoice (dReferenceView w) v)) => hw P (k w)))
+      (fun (h : RPossible DWorld DChoice DAllowed dModel v) =>
+        h (DReference v) (fun (w : DWorld) (hw : DAllowed w) (eq : RViewEq DChoice (dModel w) v) =>
+          rWitness DWorld (fun (u : DWorld) => RAnd (DAllowed u) (RViewEq DChoice (dReferenceView u) v)) w
+            (rPair (DAllowed w) (RViewEq DChoice (dReferenceView w) v) hw eq)))
+
+# Workload charges at both cases before arbitrary common overhead.
+theorem dShortFirst : REq RNum (dLocal dShort dFirst) rTwo by term rRefl RNum rTwo
+theorem dShortSecond : REq RNum (dLocal dShort dSecond) rFour by term rRefl RNum rFour
+theorem dLongFirst : REq RNum (dLocal dLong dFirst) rFour by term rRefl RNum rFour
+theorem dLongSecond : REq RNum (dLocal dLong dSecond) (rAdd rFour rFour)
+  by term rRefl RNum (rAdd rFour rFour)
+theorem dTwoLeFour : RLe rTwo rFour
+  by term rLeTrans rTwo rThree rFour (rLeSucc rTwo) (rLeSucc rThree)
+theorem dFourLeEight : RLe rFour (rAdd rFour rFour)
+  by term rAddMono rZero rFour rFour (rZeroLe rFour (rIsSucc rThree (rIsSucc rTwo rIsTwo)))
+theorem dLocalMinimum : RFastest DChoice DTag dLocal DCopies dFirst
+  by term fun (i : DChoice) (hi : DTag i) (b : RBytes) (copy : DCopies b) =>
+    copy (fun (x : RBytes) => RLe (dLocal i dFirst) (dLocal i x)) (rLeRefl (dLocal i dFirst))
+      (hi (fun (j : DChoice) => RLe (dLocal j dFirst) (dLocal j dSecond)) dTwoLeFour dFourLeEight)
+theorem dRuntimeMinimum : forall (w : DWorld), RFastest DChoice DTag (dCycles w) DCopies dFirst
+  by term fun (w : DWorld) (i : DChoice) (hi : DTag i) (b : RBytes) (copy : DCopies b) =>
+    rAddMono (dLocal i dFirst) (dLocal i b) (w i) (dLocalMinimum i hi b copy)
+theorem dSizeMinimum : forall (b : RBytes), DCopies b -> RLe (rLength dFirst) (rLength b)
+  by term fun (b : RBytes) (copy : DCopies b) =>
+    copy (fun (x : RBytes) => RLe (rLength dFirst) (rLength x)) (rLeRefl rTwo) (rLeRefl rTwo)
+theorem dAccounted : forall (w : DWorld), RAccounted DChoice DChoice DTag DTag (dCost w) dBody (dGlue w) dFirst
+  by term fun (w : DWorld) (i : DChoice) (hi : DTag i) (m : DChoice) (hm : DTag m) =>
+    hm (fun (n : DChoice) => REq RNum (dCost w i dFirst n) (rAdd (dBody i dFirst n) (dGlue w i dFirst n)))
+      (rRefl RNum (dCycles w i dFirst)) (rRefl RNum (rLength dFirst))

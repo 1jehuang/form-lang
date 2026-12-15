@@ -1,0 +1,127 @@
+import Release
+
+# demo-copy/toy-v6/exact-scope. The terminating copy implementations in
+# RuntimeReleaseDemo are exactly [1,0] and [2,0]. A proof of DCopies
+# eliminates into either constructor, at the actual byte-string index.
+def dFirst : RBytes := rCons rOne (rCons rZero rNil)
+def dSecond : RBytes := rCons rTwo (rCons rZero rNil)
+def DCopies : RBytes -> Prop := fun (b : RBytes) =>
+  forall (P : RBytes -> Prop), P dFirst -> P dSecond -> P b
+theorem dViaFirst : DCopies dFirst
+  by term fun (P : RBytes -> Prop) (x : P dFirst) (y : P dSecond) => x
+theorem dViaSecond : DCopies dSecond
+  by term fun (P : RBytes -> Prop) (x : P dFirst) (y : P dSecond) => y
+theorem dFirstBytes : RArtifact dFirst
+  by term rArtifactCons rOne (rCons rZero rNil) rOctetOne (rArtifactCons rZero rNil rOctetZero rArtifactNil)
+theorem dSecondBytes : RArtifact dSecond
+  by term rArtifactCons rTwo (rCons rZero rNil) rOctetTwo (rArtifactCons rZero rNil rOctetZero rArtifactNil)
+
+# Case and metric are both binary. DTag is the constructor evidence for
+# each. A world assigns independently arbitrary natural overheads to them.
+def DChoice : Type1 := RNum -> RNum -> RNum
+def dShort : DChoice := fun (s : RNum) (l : RNum) => s
+def dLong : DChoice := fun (s : RNum) (l : RNum) => l
+def dCycleMetric : DChoice := dShort
+def dSizeMetric : DChoice := dLong
+def DTag : DChoice -> Prop := fun (t : DChoice) =>
+  forall (P : DChoice -> Prop), P dShort -> P dLong -> P t
+theorem dIsShort : DTag dShort
+  by term fun (P : DChoice -> Prop) (s : P dShort) (l : P dLong) => s
+theorem dIsLong : DTag dLong
+  by term fun (P : DChoice -> Prop) (s : P dShort) (l : P dLong) => l
+theorem dHasChoice : RExists DChoice DTag by term rWitness DChoice DTag dShort dIsShort
+def DWorld : Type1 := DChoice -> RNum
+def DAllowed : DWorld -> Prop := fun (w : DWorld) => forall (i : DChoice), DTag i -> RIsNum (w i)
+def dNoOverhead : DWorld := fun (i : DChoice) => rZero
+theorem dZeroAllowed : DAllowed dNoOverhead by term fun (i : DChoice) (h : DTag i) => rIsZero
+theorem dConsistent : RExists DWorld DAllowed by term rWitness DWorld DAllowed dNoOverhead dZeroAllowed
+
+# A three-way cost table for all byte values, not just legal programs.
+# At zero take a, at one b, and at every higher value c. Iteration
+# shifts the pair of remaining entries left, repeating the last entry.
+def dSelect : RNum -> RNum -> RNum -> RNum -> RNum :=
+  fun (n : RNum) (a : RNum) (b : RNum) (c : RNum) (X : Type) (s : X -> X) (z : X) =>
+    n (X -> X -> X) (fun (p : X -> X -> X) (u : X) (v : X) => p v (c X s z))
+      (fun (u : X) (v : X) => u) (a X s z) (b X s z)
+def dCharge : RNum -> RNum := fun (op : RNum) => dSelect op rOne rOne rThree
+def dSum : RBytes -> RNum := fun (b : RBytes) (X : Type) (s : X -> X) (z : X) =>
+  b X (fun (op : RNum) (rest : X) => dCharge op X s rest) z
+def dLocal : RCycles DChoice := fun (i : DChoice) (b : RBytes) => i (dSum b) (rMul rTwo (dSum b))
+def dCycles : DWorld -> RCycles DChoice :=
+  fun (w : DWorld) (i : DChoice) (b : RBytes) => rAdd (dLocal i b) (w i)
+def dCost : DWorld -> RCosts DChoice DChoice :=
+  fun (w : DWorld) (i : DChoice) (b : RBytes) (m : DChoice) => m (dCycles w i b) (rLength b)
+def dBody : RCosts DChoice DChoice :=
+  fun (i : DChoice) (b : RBytes) (m : DChoice) => m (dLocal i b) (rLength b)
+def dGlue : DWorld -> RCosts DChoice DChoice :=
+  fun (w : DWorld) (i : DChoice) (b : RBytes) (m : DChoice) => m (w i) rZero
+def DBehaves : RBehavior DChoice := fun (i : DChoice) (b : RBytes) => DCopies b
+
+# Fold the last-opcode test with False as the empty-list result.
+def DBoundary : RBehavior DChoice := fun (i : DChoice) (b : RBytes) =>
+  b (Prop -> Prop) (fun (op : RNum) (tail : Prop -> Prop) (prev : Prop) => tail (REq RNum op rZero))
+    (fun (prev : Prop) => prev) RFalse
+
+# Live instance 1 is input[0], initialized and read-only. Live instance 2
+# is output[1], uninitialized and write-only. Neither is releasable.
+def DInputInit : RNum -> Prop := fun (addr : RNum) => REq RNum addr rZero
+def DOutputInit : RNum -> Prop := fun (addr : RNum) => RFalse
+def dLoadInput : RAttempt :=
+  rAttempt rOne rZero rOne RTrue RTrue RFalse RFalse DInputInit rOne rZero rOne rOne rRead
+def dStoreOutput : RAttempt :=
+  rAttempt rTwo rOne rOne RTrue RFalse RTrue RFalse DOutputInit rTwo rOne rOne rOne rWrite
+theorem dInputReady : RInitialized DInputInit rZero rOne
+  by term fun (i : RNum) (hi : RIsNum i) (lt : RLt i rOne) =>
+    rSymm RNum i rZero (rBelowOne i hi lt)
+      (fun (j : RNum) => DInputInit (rAdd rZero j)) (rRefl RNum rZero)
+theorem dLoadValid : RValid rTwo dLoadInput
+  by term rValidIntro rTwo rOne rZero rOne RTrue RTrue RFalse RFalse DInputInit
+    rOne rZero rOne rOne rRead rIsOne rIsZero rIsOne rIsOne rIsZero rIsOne rIsOne rIsRead
+    rTrue (rRefl RNum rOne) (rLeSucc rOne)
+    (rPair (RInRange rZero rOne rZero rOne rOne) (RAnd RTrue (RInitialized DInputInit rZero rOne))
+      (rCellInRange rZero rIsZero (rRefl RNum rZero))
+      (rPair RTrue (RInitialized DInputInit rZero rOne) rTrue dInputReady))
+theorem dStoreValid : RValid rTwo dStoreOutput
+  by term rValidIntro rTwo rTwo rOne rOne RTrue RFalse RTrue RFalse DOutputInit
+    rTwo rOne rOne rOne rWrite rIsTwo rIsOne rIsOne rIsTwo rIsOne rIsOne rIsOne rIsWrite
+    rTrue (rRefl RNum rTwo) (rLeRefl rTwo)
+    (rPair (RInRange rOne rOne rOne rOne rOne) RTrue (rCellInRange rOne rIsOne (rRefl RNum rOne)) rTrue)
+
+# A copy opcode exposes BOTH accesses, then the tail's accesses. Halt,
+# illegal opcodes and end of code stop. No final-state/termination filter.
+def DCopyOp : RNum -> Prop := fun (op : RNum) => ROr (REq RNum op rOne) (REq RNum op rTwo)
+def DStep : RAttempt -> RNum -> Prop -> Prop := fun (e : RAttempt) (op : RNum) (later : Prop) =>
+  RAnd (DCopyOp op) (ROr (REq RAttempt e dLoadInput) (ROr (REq RAttempt e dStoreOutput) later))
+def DAttempts : RBytes -> RAttempt -> Prop :=
+  fun (b : RBytes) (e : RAttempt) => b Prop (DStep e) RFalse
+def DSeen : RAttempts DChoice := fun (i : DChoice) => DAttempts
+def DSafeBytes : RBytes -> Prop := fun (b : RBytes) => forall (e : RAttempt), DAttempts b e -> RValid rTwo e
+theorem dAttemptsValid : forall (b : RBytes), RArtifact b -> DSafeBytes b
+  by term fun (b : RBytes) (h : RArtifact b) => h DSafeBytes
+    (fun (e : RAttempt) (f : RFalse) => f (RValid rTwo e))
+    (fun (op : RNum) (tail : RBytes) (byte : ROctet op) (ih : DSafeBytes tail)
+      (e : RAttempt) (access : DAttempts (rCons op tail) e) =>
+      access (RValid rTwo e) (fun (copy : DCopyOp op)
+        (which : ROr (REq RAttempt e dLoadInput) (ROr (REq RAttempt e dStoreOutput) (DAttempts tail e))) =>
+        which (RValid rTwo e)
+          (fun (eq : REq RAttempt e dLoadInput) =>
+            rSymm RAttempt e dLoadInput eq (RValid rTwo) dLoadValid)
+          (fun (rest : ROr (REq RAttempt e dStoreOutput) (DAttempts tail e)) => rest (RValid rTwo e)
+            (fun (eq : REq RAttempt e dStoreOutput) =>
+              rSymm RAttempt e dStoreOutput eq (RValid rTwo) dStoreValid) (ih e))))
+
+# The attempt inventory is nonempty even for an unterminated prefix.
+theorem dPrefixLoad : DAttempts (rCons rOne rNil) dLoadInput
+  by term fun (P : Prop) (k : DCopyOp rOne -> ROr (REq RAttempt dLoadInput dLoadInput)
+    (ROr (REq RAttempt dLoadInput dStoreOutput) RFalse) -> P) =>
+    k (fun (X : Prop) (a : REq RNum rOne rOne -> X) (b : REq RNum rOne rTwo -> X) => a (rRefl RNum rOne))
+      (fun (X : Prop) (a : REq RAttempt dLoadInput dLoadInput -> X)
+        (b : ROr (REq RAttempt dLoadInput dStoreOutput) RFalse -> X) => a (rRefl RAttempt dLoadInput))
+theorem dPrefixStore : DAttempts (rCons rOne rNil) dStoreOutput
+  by term fun (P : Prop) (k : DCopyOp rOne -> ROr (REq RAttempt dStoreOutput dLoadInput)
+    (ROr (REq RAttempt dStoreOutput dStoreOutput) RFalse) -> P) =>
+    k (fun (X : Prop) (a : REq RNum rOne rOne -> X) (b : REq RNum rOne rTwo -> X) => a (rRefl RNum rOne))
+      (fun (X : Prop) (a : REq RAttempt dStoreOutput dLoadInput -> X)
+        (b : ROr (REq RAttempt dStoreOutput dStoreOutput) RFalse -> X) =>
+        b (fun (Y : Prop) (c : REq RAttempt dStoreOutput dStoreOutput -> Y)
+          (d : RFalse -> Y) => c (rRefl RAttempt dStoreOutput)))
