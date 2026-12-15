@@ -117,7 +117,8 @@ theorem restore {b i} (valid : ServiceCertificate.accept b) (frames : ServiceSta
 
 def block (m : Bytes) (pa n : Nat) := List.ofFn fun j : Fin n => m (pa+j.val)
 
-private theorem block_eq {b : ByteArray} {m : Bytes} {pa off n : Nat}
+/-- Relate a physical block to an in-bounds slice of its source artifact. -/
+theorem block_eq {b : ByteArray} {m : Bytes} {pa off n : Nat}
     (size : off+n ≤ b.size) (bytes : ∀ j, j < n → m (pa+j) = b[off+j]?.getD 0) :
     block m pa n = (b.extract off (off+n)).data.toList := by
   apply List.ext_getElem
