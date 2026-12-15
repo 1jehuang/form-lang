@@ -52,28 +52,53 @@ private theorem shim (h : ServicePlatform.Handoff initial ram) (a : Setup (byte 
   exact a.live.kept.shim.trans (f.shim.trans (guest.trans
     (eq_of_beq Backend.X64StagedPolicy.staged_shim)))
 
-private theorem user_view (init : Initial false {u with rip := 0x200000}) (n : Bytes) :
-    Initial false {(observed n u) with rip := 0x200000} :=
+private theorem user_view {i : Bool} (init : Initial i {u with rip := 0x200000}) (n : Bytes) :
+    Initial i {(observed n u) with rip := 0x200000} :=
   ⟨init.regs,rfl,init.cs,init.flags,init.sp,init.ss,init.user⟩
 
-private theorem top_view (h : word m 0x1010c4 = 0x10d000) (u : St) :
-    8 * (observed m u).rsp0 = 0x10d000 := by
+private theorem top_view (i : Bool) (h : word m 0x1010c4 = BootPair.token i + 16384) (u : St) :
+    8 * (observed m u).rsp0 = BootPair.token i + 16384 := by
   change 8 * (word m 0x1010c4 / 8) = _
-  rw [h]
+  rw [h]; cases i <;> rfl
 
-structure Returned (v : XSt) (scratch : St) (out : Output) : Prop where
-  execute : ServicePlatformPeerResume.runAt false v scratch = some out
-  switched : Switched v out.cpu false
-  bytes : out.ram = finalRamAt false (byte v)
+structure Returned (v : XSt) (scratch : St) (out : Output) (i : Bool := false) : Prop where
+  execute : ServicePlatformPeerResume.runAt i v scratch = some out
+  switched : Switched v out.cpu i
+  bytes : out.ram = finalRamAt i (byte v)
   words : out.cpu.m.mem = word out.ram
-  current : word out.ram 0x101128 = 0x109000
-  tss : word out.ram 0x1010c4 = 0x10d000
-  top : 8 * out.user.rsp0 = 0x10d000
+  current : word out.ram 0x101128 = BootPair.token i
+  tss : word out.ram 0x1010c4 = BootPair.token i + 16384
+  top : 8 * out.user.rsp0 = BootPair.token i + 16384
   allowed : Allowed out.ram out.user
   pc : out.user.rip = 0x200002
-  fields : Initial false {out.user with rip := 0x200000}
+  fields : Initial i {out.user with rip := 0x200000}
   shim : ServiceLoader.block out.ram 0x200000 80 = Guest.Shim.expected
   tables : ServicePlatformUserTables.Tables out.ram
+
+/-- Both delayed returns consume the saved frame of the job that yielded.
+Only its memory is rebased onto the selected machine. -/
+theorem restore (i : Bool) {code : ByteArray} {target : XSt} {r : St}
+    (h : ServicePlatform.Handoff initial ram) (cert : PairedImage.accept code = true)
+    (a : Setup (byte v) v i)
+    (gd : ∀ j, 0x101070 ≤ j → j+8 ≤ 0x1010b0 → word (finalRamAt i (byte v)) j = word ram j)
+    (text : ServiceLoader.block (finalRamAt i (byte v)) 0x200000 80 = Guest.Shim.expected)
+    (keep : BootRestore.Retained i target (replace (preparedAt i v) (finalRamAt i (byte v))))
+    (done : BootRestore.execute code (BootRestore.view target i scratch) = some r)
+    (ip : r.rip = 0x200002) (init : Initial i {r with rip := 0x200000}) :
+    ∃ out, Returned v scratch out i ∧
+      out.user = observed out.ram {r with mem := (BootRestore.view out.cpu i scratch).mem} := by
+  have exec := BootRestore.transfer cert keep done
+  rw [BootRestore.execute, PairedImage.restore_site cert] at exec
+  let n := finalRamAt i (byte v)
+  let cpu := replace (preparedAt i v) n
+  let u := {r with mem := (BootRestore.view cpu i scratch).mem}
+  have iu : Initial i {u with rip := 0x200000} :=
+    ⟨init.regs,rfl,init.cs,init.flags,init.sp,init.ss,init.user⟩
+  have ok := ServicePlatformFirstGDT.returned_at i (u := u) h gd iu ip
+  obtain ⟨current,tss⟩ := ServicePlatformPeerEffect.readback_at i (byte v)
+  exact ⟨⟨cpu,n,observed n u⟩,⟨result_at i a (restored_at i a.code exec ok),
+    a.switched.replace n,rfl,rfl,current,tss,top_view i tss u,allowed_view ok,ip,
+    user_view (u := u) iu n,text,a.live.tables⟩,rfl⟩
 
 /-- Keep the same paired continuation. Rebasing changes memory, not the
 projected guest's registers. This is not equality of physical cache states. -/
@@ -100,20 +125,12 @@ theorem enter (h : ServicePlatform.Handoff initial ram)
   have done := tail.2.2.2.2.1
   obtain ⟨ip,init⟩ := ServicePlatformRejoinFrame.resumed cert previous.initial l.2.2.1
     tail.2.2.2.1.peer done
-  have exec := BootRestore.transfer cert (retained cmp.retained) done
-  rw [BootRestore.execute, PairedImage.restore_site cert] at exec
-  let n := finalRamAt false (byte v)
-  let cpu := replace (preparedAt false v) n
-  let u := {r with mem := (BootRestore.view cpu false scratch).mem}
-  have iu : Initial false {u with rip := 0x200000} :=
-    ⟨init.regs,rfl,init.cs,init.flags,init.sp,init.ss,init.user⟩
-  have gd := ServicePlatformFirstGDT.returned (u := u) h (gdt a f) iu ip
-  obtain ⟨current,tss⟩ := ServicePlatformPeerEffect.readback_at false (byte v)
-  refine ⟨⟨cpu,n,observed n u⟩,?_,?_⟩
-  · exact ⟨result_at false a (restored_at false a.code exec gd),a.switched.replace n,rfl,rfl,
-      current,tss,top_view tss u,allowed_view gd,ip,user_view (u := u) iu n,shim h a f,a.live.tables⟩
-  · exact ⟨irq,y,z,b,x',y',z',r,t,l,obs,cmp,rfl,
-      ServicePlatformRejoinGuest.rebase l n (BootRestore.view cpu false scratch).mem⟩
+  obtain ⟨out,ret,eq⟩ := restore false h cert a (gdt a f) (shim h a f) (retained cmp.retained)
+    done ip init
+  refine ⟨out,ret,irq,y,z,b,x',y',z',r,t,l,obs,cmp,eq,?_⟩
+  rw [eq]
+  exact ServicePlatformRejoinGuest.rebase l out.ram (BootRestore.view out.cpu false scratch).mem
 
+#print axioms restore
 #print axioms enter
 end FormLang.Architecture.ServicePlatformRejoinEntry

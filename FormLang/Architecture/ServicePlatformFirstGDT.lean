@@ -45,10 +45,17 @@ theorem allowed {initial ram m u} (h : ServicePlatform.Handoff initial ram)
     (init : ServiceStart.Initial false u) : Allowed m u := by
   exact allowedOfCanonical h same (by rw [init.pc]; decide) init.cs init.flags init.sp init.ss
 
+theorem returned_at (i : Bool) {initial ram m u} (h : ServicePlatform.Handoff initial ram)
+    (same : ∀ a, 0x101070 ≤ a → a+8 ≤ 0x1010b0 → word m a = word ram a)
+    (init : ServiceStart.Initial i {u with rip := 0x200000})
+    (pc : u.rip = 0x200002) : Allowed m u :=
+  allowedOfCanonical h same (by rw [pc]; decide) init.cs init.flags init.sp init.ss
+
 theorem returned {initial ram m u} (h : ServicePlatform.Handoff initial ram)
     (same : ∀ a, 0x101070 ≤ a → a+8 ≤ 0x1010b0 → word m a = word ram a)
     (init : ServiceStart.Initial false {u with rip := 0x200000})
-    (pc : u.rip = 0x200002) : Allowed m u := by
-  exact allowedOfCanonical h same (by rw [pc]; decide) init.cs init.flags init.sp init.ss
+    (pc : u.rip = 0x200002) : Allowed m u := returned_at false h same init pc
+
+#print axioms returned_at
 
 end FormLang.Architecture.ServicePlatformFirstGDT
