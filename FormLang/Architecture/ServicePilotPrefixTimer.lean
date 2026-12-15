@@ -3,8 +3,9 @@ import FormLang.Architecture.ServicePilotAcceptStep
 
 /-! IRQ0 at any live Invoke boundary of the normal pilot, from just after CALL
 through just before RET. The uninterrupted execution identifies the prefix.
-Taking an interrupt is an alternative at that boundary, not an assertion
-that the interrupted guest will finish the call, resume, or even dispatch.
+Taking a first interrupt is an alternative at that boundary. The handler
+selects dispatch with two ticks left. This does not assert that dispatch
+executes, the guest resumes, or the interrupted call finishes.
 
 `XSt` has CF/ZF/DF, not a full RFLAGS register. `snapshot` projects those
 bits and retains the restored IF/IOPL values here. We check this agreement,
@@ -194,6 +195,26 @@ private theorem top (mem : Bytes) (u : St) (y : XSt) (pc : Nat) :
 private theorem trace_off : OffTables 0x117000 := by
   intro t; cases t <;> simp [ServicePilotDenied.TableByte, Sys.KBootPages.root]
 
+private theorem budget_off : OffTables (token false + 40) := by
+  intro t; cases t <;> simp [ServicePilotDenied.TableByte, Sys.KBootPages.root, token]
+
+private theorem user_off {r : ServicePilotFrame.Request} {a : Nat}
+    (off : ¬ ServicePilotKeptMasked.Masked a) :
+    (ServicePilotFrameMachine.user b x r u).m.mem a = (ServicePilotFrame.build x r).m.mem a :=
+  ServicePilotIretReady.view_off off
+
+/-- The restored request length bounds the copy. Neither staging the frame
+nor projecting table words into the user machine changes the saved budget. -/
+private theorem guest_budget (s : ServicePilotNormal.Started b q x scratch u) :
+    (guest b x u).m.mem (token false + 40) = 3 := by
+  have small : (ServicePilotEnter.request x).count ≤ 256 := by
+    rw [← s.prepared.len, s.entry.len]
+    exact s.entry.small
+  have frame := ServicePilotRecordLink.build_frame (ServicePilotCallerFrame.before x)
+    (ServicePilotEnter.request x) small (token false + 40) (by decide)
+  refine Eq.trans ?_ (frame.trans s.saved.budget)
+  exact user_off (by decide)
+
 structure Prefix (mem : Bytes) (u : St) (y : XSt) (pc k : Nat) : Prop where
   fetch : Fetch mem y
   ready : Ready pilot .a y.m
@@ -210,6 +231,7 @@ structure Prefix (mem : Bytes) (u : St) (y : XSt) (pc k : Nat) : Prop where
   root : y.m.mem (token false + 8) = y.m.cr3
   peer : y.m.mem (token false + 16) = token true
   expected : y.m.mem 0x117000 = 129
+  budget : y.m.mem (token false + 40) = 3
 
 /-- No supplied instruction list, stack bounds, saved control bits, or job
 record. Both the byte fetch and the lifted path come from the same trace. -/
@@ -232,7 +254,8 @@ theorem every_prefix (e : Execution pilot q x scratch (load pilot ram) gf u z ou
   refine ⟨fetch, ready, cost, ⟨lo, by omega⟩, by rw [sp]; exact ⟨lower, upper⟩, ?_,
     e.start.selected, top _ _ _ _, init.cs, init.ss, restored e, retained init.flags _,
     (same _ (by decide) (root_off false)).trans (c.root.trans (keep.cr3.trans w.cr3).symm),
-    (same _ (by decide) (peer_off false)).trans c.peer, (same _ (by decide) trace_off).trans c.vector⟩
+    (same _ (by decide) (peer_off false)).trans c.peer, (same _ (by decide) trace_off).trans c.vector,
+    (same _ (by decide) budget_off).trans (guest_budget e.start)⟩
   change 8 * (y.r RSP / 8) = y.r RSP
   rw [sp]; exact exactSp
 
@@ -268,12 +291,9 @@ structure Delivered (y : XSt) (v : St) (gf : Nat → Nat) (irr : Nat → Bool) :
   handle : ServicePilotHandler.handle pilot (entry y v gf) =
     some (ServicePilotHandler.branch 32 129 (y.m.mem (token false + 40)) true)
 
-private theorem budget_off : OffTables (token false + 40) := by
-  intro t; cases t <;> simp [ServicePilotDenied.TableByte, Sys.KBootPages.root, token]
-
 /-- `ofPic` supplies the no-shadow condition. No independent gate, TSS,
-IF, cache-hit, or saved-frame hypothesis at the boundary. The branch uses
-the unmodified prefix budget, including its modular DEC behavior at zero. -/
+IF, cache-hit, or saved-frame hypothesis at the boundary. The branch reads
+the unmodified prefix budget. -/
 theorem Prefix.deliver (p : Prefix mem u y pc k) (gf : Nat → Nat)
     (irr : Nat → Bool) (raised : irr 0 = true) : Delivered y (view mem u y pc) gf irr := by
   let v := view mem u y pc
@@ -337,9 +357,22 @@ theorem timer (e : Execution pilot q x scratch (load pilot ram) gf u z out n)
   have p := every_prefix e d seg
   exact ⟨p, p.deliver gf irr raised⟩
 
+/-- First unshadowed IRQ0 on the uninterrupted prefix. The `true` is EOI
+intent only, not physical EOI, and the branch is not a proof of resumption. -/
+theorem first_tick (e : Execution pilot q x scratch (load pilot ram) gf u z out n)
+    (d : Decoded (load pilot ram) q (guest pilot x u) z n)
+    (seg : ServicePilotLiveDecode.Trace 0x200030 (afterCall (guest pilot x u)) pc y k)
+    (irr : Nat → Bool) (raised : irr 0 = true) :
+    ServicePilotHandler.handle pilot (entry y (view (load pilot ram) u y pc) gf) =
+      some ⟨.dispatch, true, 2⟩ := by
+  obtain ⟨p, delivered⟩ := timer e d seg irr raised
+  rw [delivered.handle, p.budget]
+  rfl
+
 #print axioms every_prefix
 #print axioms Prefix.deliver
 #print axioms Delivered.frame
 #print axioms timer
+#print axioms first_tick
 
 end FormLang.Architecture.ServicePilotPrefixTimer
