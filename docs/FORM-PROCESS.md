@@ -15,7 +15,7 @@ must be in `[100000, 6000000)`.
 | --- | --- |
 | `7600` | Argument count, `1..20`, including the command |
 | `7610 + i` | Pointer to argument `i`, NUL-terminated within 131072 bytes including the NUL |
-| `7601`, `7602` | Stdin pointer and byte count, `0..131072`. At zero length the pointer is ignored. |
+| `7601`, `7602` | Stdin pointer and byte count, up to 131072 when capturing stdout or 4500000 when inheriting it. At zero length the pointer is ignored. |
 | `7603` | `1` capture stdout, `0` inherit stdout. Stderr is always inherited. |
 | `7604` | Result: `1` on success, `0` on failure |
 | `7605` | Captured byte count, `0..1048576`. Zero on failure or when inheriting stdout. |
@@ -56,11 +56,15 @@ of the original `envp` vector there for `execve`.
   child PID, and raw wait status zero. A failed redirect or `execve` exits
   the child with status 127. Nonzero exits and signals fail even if stdout
   looks valid. Only after success are captured bytes copied to the caller.
+* The parent uses a 180-second monotonic deadline per invocation. It polls
+  a captured pipe for up to 100 ms before each read, including the EOF
+  probe, and checks for the child with nonblocking `wait4` and 10 ms sleeps.
+  On timeout it refuses the result and attempts to kill and reap the exact
+  child, not its descendants. This is not a real-time bound on blocking
+  system calls or cleanup.
 
 This assumes the single-threaded host, Linux procfs, open standard descriptors
-and no unintended inheritable descriptors. The limits bound transfers and
-host buffers, not the runtime of trusted tools. They must terminate and close
-their output, including in descendants. Inherited output and other external
+and no unintended inheritable descriptors. Inherited output and other external
 effects cannot be rolled back.
 
 ## Scoped checks

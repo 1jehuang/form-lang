@@ -338,6 +338,9 @@ the addresses 2^20 and 2^21, but the transfer theorems are parametric.
 * `self_hosted_binary_optimal` additionally uses source optimality and
   transfers it to binary reads of the build's final memory.
 
-These are conditional transfers. They do not by themselves exhibit a
-compiler satisfying `CompilerSpec`, or prove that an external build or
-loader produced the specified words.
+These are generic conditional transfers. [Stage1](FORM-STAGE1.md) supplies
+`stage1_spec` for the concrete compiler. In [BootBuild](FORM-SELFHOST.md),
+`boot_ready` constructs the input, runs the self-build and uses its output
+to compile admitted Sys text. [Backward simulation](FORM-BACKWARD.md) needs
+assembly confinement. None of these results identifies a file written by an
+external build or verifies the Linux loader.

@@ -149,9 +149,11 @@ premise in this comparison.
   claim. Build cost is separate from application cost.
 
 These contracts use the [Form compiler model](FORM-COMPILER.md) with
-unbounded natural arithmetic. They do not establish that a particular
-compiler meets `CompilerSpec`, that raw jumps or register numbers are
-suitable for RV64, or that the actual guest validator, input loader,
+unbounded natural arithmetic. [Stage1](FORM-STAGE1.md) proves `CompilerSpec`
+for a particular compiler. [BootBuild](FORM-SELFHOST.md) combines that proof
+with the Sys contracts and uses the self-built image for admitted clients.
+This does not show that raw jumps or register numbers are suitable for
+RV64, or that the actual guest validator, input loader,
 [Linux host](FORM-HOST.md), file publication or hardware implements the
 folds. They do not model in-place parsing, speculation, or a machine trace
 of first-error termination. The checked serialization buffer is a memory

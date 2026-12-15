@@ -1,7 +1,7 @@
 # Scalar execution in native Form
 
-Import `RvExecute` for the execution theorem. `Rv64` is the separate
-encoding and lowering aggregate. Check the two entry points independently.
+Import `RvExecute` for the execution theorem and `Rv64` for encoding and
+lowering. A client can import both in either order.
 
 ## Contract
 
@@ -87,8 +87,9 @@ failed at `rv_lower_fence`.
 For this specialization the native checker accepted the proof via
 `rv_share d hd ProbeExecution rv_execute`, where `ProbeExecution : Prop`
 is the exact universally quantified type of `rv_execute` and `hd : RvDouble d`.
-Direct application in the large example failed type checking. `rv_share`
-is a proved identity on proofs, not an additional premise. Similarly,
-combining the execution imports into the encoding aggregate failed at
-`rv_scalar_run`; the independently checked entry points above avoid that
-combination. The underlying checker cause is open.
+Direct application in the original large example failed type checking.
+`rv_share` is a proved identity on proofs, not an additional premise.
+The [shipping checker](FORM-HOST.md) now accepts a combined client importing
+`RvExecute` and `Rv64` in either order, including both `rv_scalar_run` and
+`rv_compile_execute`. See [execution after ELF reload](FORM-ELF-EXEC.md)
+for the corresponding file-level result.

@@ -15,7 +15,7 @@ All 14 roots checked. At verification the largest individual source in these
 closures was `Optimal.form` (24,060 bytes). The largest unique source closure
 was `Example.form` (171,521 bytes), followed by `Boundary.form` (116,446)
 and `Tradeoff.form` (113,676). The [host](FORM-HOST.md) limits are 128 KiB
-per file and 512 KiB per ordinary check closure. Source size is not the only
+per file and 768 KiB per ordinary check closure. Source size is not the only
 limit: the kernel also meters normalization across the closure.
 
 These are explicit terms checked by `./form`. The `.lean` files specify the

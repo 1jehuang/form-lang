@@ -81,9 +81,8 @@ exit 1 at the named declaration rather than an import or syntax failure.
 | ElfExec | Use `succN n` instead of `n` only in the trace in `ElfExecution` | `elf_compile_execute` |
 | ElfExec | Stop at `rvLength (rvText body)` instead of `rvLength body` in `ElfExecution` | `elf_compile_execute` |
 
-The six smaller roots were checked with the repository `./form`. The full
-root (93 modules, 631,634 source bytes) requires a host with the 768 KiB
-aggregate frame and declaration-boundary collection. Its scoped checks
-used the coordinator's `gc1 --check` prototype, not the old 512 KiB seed.
-No new proof rules, axioms, or kernel budget increases are prerequisites
-for the collection step.
+The [shipping host](FORM-HOST.md) checked all seven roots, including the
+full endpoint (93 modules, 631,634 source bytes). The independent RV64
+checker also accepted `ElfExec.form`. The 768 KiB aggregate frame and
+[declaration-boundary collection](FORM-TERM-HEAP.md) let these imports fit
+without new proof rules, axioms or extra reduction fuel for collection.

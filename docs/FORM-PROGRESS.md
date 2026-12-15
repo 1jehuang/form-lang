@@ -37,8 +37,10 @@ unit and resumes at the landing PC with unchanged state. `run_no_unhandled`
 requires coverage, while `run_unhandled` constructs the missing-entry outcome.
 `uc_covers` proves coverage for the UserCopy load at 1 with landing 4.
 `uc_fault_at` gives the empty-table fault at `src + i` from the load PC.
-This does not prove instruction decoding, arrival at that PC, normal return,
-remaining count, or copied-prefix and untouched-memory postconditions.
+The projection alone does not prove instruction decoding or arrival at
+that PC. The separate [UserCopy proof](FORM-USERCOPY.md) starts at index
+zero and establishes the return, exact remainder, copied prefix and
+preservation of other memory for its loop model.
 
 ## Bounded wait
 

@@ -11,7 +11,8 @@ Python, Lean or `PATH` command for these operations:
 ./form examples/simd.form simd.elf
 ./form --kind form examples/double.form double.bin
 ./form --kind serialized bootstrap/stage1.form stage1.ser
-./form --check FormLang/SelfHostExact.form
+./form --check FormLang/BootBuild.form
+./form --check FormLang/ElfExec.form
 ./form --audit
 ./form --rebuild form.next --reference form
 ./form --bootstrap fresh-directory
@@ -29,12 +30,13 @@ the running image and checking `bootstrap/form.sha256`.
 
 `linux.form` generates the executable header, entry stub, checked RAM
 accesses, direct Linux system-call/packing ports and a table of internal
-modules. The module list is embedded from rows 407 through 463 of `host.txt`.
-The corresponding module IDs are 7 through 63. Compiler, assembler, resolver,
-parsers and checkers (7 through 19) see their own resettable 128 MiB guest
-arena, not the host command port. The trusted driver and helpers start at
-20. They can access both arenas and Linux. This is a trust split for a fixed
-set of reviewed components, not a sandbox for arbitrary toolchain sources.
+modules. The module slots correspond to rows 407 through 463 of `host.txt`
+(IDs 7 through 63). The current sources occupy IDs 7 through 39. Compiler,
+assembler, resolver, parsers and checkers (7 through 19) see their own
+resettable 128 MiB guest arena, not the host command port. The trusted
+driver and helpers start at 20. They can access both arenas and Linux.
+This is a trust split for a fixed set of reviewed components, not a
+sandbox for arbitrary toolchain sources.
 
 `driver.form` and `compile.form` implement the CLI. `imports.form` requests
 missing sibling modules in batches and constructs an ordered, cycle-checked
@@ -52,8 +54,9 @@ code generation. The trusted kernel checks explicit terms, not precomputed
 normalization or equality judgments. Its resource limits include:
 
 * 128 KiB per source, 64 nested modules. Ordinary `.form` builds, `--check`
-  and `--audit` allow 512 KiB total per closure and 524288 term actions.
-  The sealed release proof still uses 128 KiB total and 131072 actions.
+  and `--audit` allow 768 KiB total per closure, 524288 term actions and
+  192 million units of reduction fuel. The sealed release proof retains
+  128 KiB total, 131072 actions and 48 million units.
   No individual program or output limit is enlarged.
 * 1 MiB expanded job stream, 16384 explicit declarations, bounded term depth,
   heap and reduction fuel. Failure to fit is a rejection, not an unproved
@@ -86,6 +89,18 @@ substitution, cutoff and lift, not just the same slot. A nested rewrite
 may reuse a slot, so the caller saves its key on its continuation and only
 publishes a result on return. The table starts empty even on dirty RAM.
 This reuses computations, not type judgments or earlier module verdicts.
+
+The heap holds 2,333,334 six-word nodes. Only **between** declarations,
+with empty working stacks, can the kernel compact it. Both the value and
+type of every checked global are roots. A backward scan marks their older
+children. A forward scan moves retained terms in order, using forwarding
+links to relocate child and global pointers. The kernel rebuilds the lookup
+indices and empties the rewrite cache. The first threshold is 1,200,000
+nodes, then 600,000 new nodes after each compaction. Every sweep charges
+six fuel units per allocated node. A single declaration can still exhaust
+the heap. [TermHeap](FORM-TERM-HEAP.md) proves the graph properties, not
+the implementation. `scripts/test-term-native.py` tests repeated moves and
+rejection when a moved term is given a different type.
 
 ## Reproduction versus provenance
 
@@ -150,4 +165,8 @@ the actual Form commands with empty `PATH`. It is not a build dependency.
 
 `--check-release ... --profile ... [--evidence ZIP]` checks the sealed
 Form proof without Lean. The optional deterministic evidence ZIP is **not**
-a certified publication. See [the publication contract](RUNTIME-RELEASE.md).
+a certified publication. To publish the registered toy example, use
+`--publish` with `--certificate ReleaseWitness.demoLiteral`. This requires no
+Git checkout or external tools. Asking for the named Lean witness also
+requires Git and Lake and cannot fall back to Form. See the
+[publication contract](RUNTIME-RELEASE.md).

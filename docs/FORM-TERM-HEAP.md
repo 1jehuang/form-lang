@@ -35,7 +35,7 @@ also seeded and remapped. Sharing and repeated roots are allowed.
   at `r` to `HeapEval` at `F r` by induction on the old derivation. Each
   composite step obtains both child marks and proves both new strict bounds.
   Instantiate the algebra with term constructors or a free-index fold
-  (e.g. variable index plus one, sort zero, maximum of the left and the
+  (e.g. one-based variable index, sort zero, maximum of the left and the
   tag-adjusted right, using predecessor under a binder). Apply separately
   to each global term and type. No semantic preservation premise is needed.
 

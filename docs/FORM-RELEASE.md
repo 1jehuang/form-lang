@@ -5,7 +5,8 @@ is released under the Form port of **`demo-copy/toy-v6/exact-scope`**, and
 that no other byte string is released under it. This is the toy instruction
 set in `FormLang.Experiments.RuntimeReleaseDemo.releasePolicy`. It is not a
 policy for the Form compiler, the RV64 test machine, or a physical CPU.
-Nothing here adds a release authority or changes [certified publication](RUNTIME-RELEASE.md).
+The registry remains the release authority. The [Form publisher](RUNTIME-RELEASE.md)
+accepts the native witness for this entry and no other profile.
 
 ```sh
 ./form --check FormLang/ReleaseWitness.form
@@ -17,6 +18,32 @@ parser and dependent term kernel. The second checks the reviewed entry in
 `config/runtime-policies.json`, exercises proof rejections and runs the
 compiled comparison guest in QEMU. Neither command runs Lean or publishes a
 candidate. The Python file is a regression test, not a release checker.
+
+## Publish and replay the native witness
+
+`ReleaseWitness.form` closes the release proposition on the two literal
+octets (`demoLiteral`) and the all-artifact comparator equivalence
+(`demoComparator`). In a trusted kit or checkout:
+
+```sh
+printf '\001\000' > toy.bin
+PATH='' ./form --publish toy.bin toy.zip --profile demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral
+```
+
+The publisher checks the candidate, source pins, proof closure and running
+checker pin. The 13 ZIP members are the candidate (`artifact.bin`), manifest,
+eight Form proof sources, comparator, registry and checker digest. The
+manifest identifies the reviewed proof inputs, **not** the current Git HEAD.
+Extract into a fresh directory. From there invoke the matching trusted
+`form` binary with the same arguments except for input `artifact.bin` and
+output `replay.zip`. Compare the entire ZIP to the original. No copy of the
+checker is bundled inside the certificate.
+
+`python3 scripts/test-portable-release.py` independently checks the pinned
+source revision, archive contents, byte-identical replay and preservation
+of the prior destination on refusal. In contrast, `--check-release` with
+`--evidence` writes a check record, not a publication. Asking for the Lean
+witness requires the live reference checks, never a silent substitution.
 
 ## What is proved in Form
 

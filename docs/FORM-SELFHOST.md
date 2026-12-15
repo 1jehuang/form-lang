@@ -21,8 +21,24 @@ the exact comparisons and the Linux facilities required.
 The audit checks each top-level Form library source with its own transitive
 imports, without a proof cache. It requires the integration roots listed in
 `bootstrap/host.txt`. A newly added root is checked even if it is not on that list.
-Checking one module does not substitute for the audit. No math library or
-Lean sources are required to rebuild the compiler itself.
+Checking one module does not substitute for the audit. Rebuilding the
+compiler itself needs only the trusted `form` and `bootstrap/`, not even
+`FormLang/`. The library is required for checking proofs that import it.
+
+## Reproduction record
+
+For the toolchain at `0f6c24e`, the three Linux executables were identical
+(1,315,104 bytes, SHA-256
+`e64b4f83099ae1d15c814ab1e3629c57031d852477eeb257f4693c21b5048911`).
+An independent RV64 build in QEMU produced those same bytes. The minimal
+two-entry checkout also reproduced the host and target images with an
+empty `PATH`. Its third-generation compiler emitted the kit's addition
+example, then rejected a changed operand without replacing the prior ELF.
+
+The standalone archive from `609e2a8` passed the same bootstrap, all 302
+proof roots present in that archive, and byte-identical replay of the
+[native toy certificate](FORM-RELEASE.md). These are observations for a
+specific snapshot, not a fixed root count or a trust anchor.
 
 ## What is proved by the Form terms
 
