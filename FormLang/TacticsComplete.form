@@ -1,0 +1,133 @@
+import Optimal
+
+# Reverse simulation: the abstract execution has the same projected
+# effect as the concrete one, at no greater cost. The relation uses the
+# actual lower post-state for the right operand, even under iteration.
+def BackAt : forall (S : Type) (T : Type) (C : Type), (C -> C -> Prop) -> (T -> S) ->
+    Step T C -> Step S C -> T -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (g : Step T C) (f : Step S C) (t : T) =>
+    Both (Eq S (abs (post T C g t)) (post S C f (abs t))) (le (cost S C f (abs t)) (cost T C g t))
+def BackSim : forall (S : Type) (T : Type) (C : Type), (C -> C -> Prop) -> (T -> S) ->
+    Step T C -> Step S C -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (g : Step T C) (f : Step S C) => forall (t : T), BackAt S T C le abs g f t
+theorem back_skip : forall (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (zero : C), ReflLE C le -> BackSim S T C le abs (skipC T C zero) (skipC S C zero)
+  by term fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (zero : C) (r : ReflLE C le) (t : T) =>
+    both_intro (Eq S (abs t) (abs t)) (le zero zero) (refl S (abs t)) (r zero)
+
+theorem back_seq : forall (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (add : C -> C -> C), MonoAdd C le add -> forall (g : Step T C) (h : Step T C) (f : Step S C) (k : Step S C),
+    BackSim S T C le abs g f -> BackSim S T C le abs h k ->
+    BackSim S T C le abs (seqC T C add g h) (seqC S C add f k)
+  by term fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (add : C -> C -> C) (mono : MonoAdd C le add) (g : Step T C) (h : Step T C) (f : Step S C) (k : Step S C)
+    (a : BackSim S T C le abs g f) (b : BackSim S T C le abs h k) (t : T) (Z : Prop)
+    (done : Eq S (abs (post T C h (post T C g t))) (post S C k (post S C f (abs t))) ->
+      le (add (cost S C f (abs t)) (cost S C k (post S C f (abs t))))
+         (add (cost T C g t) (cost T C h (post T C g t))) -> Z) =>
+    a t Z (fun (e : Eq S (abs (post T C g t)) (post S C f (abs t)))
+      (l : le (cost S C f (abs t)) (cost T C g t)) =>
+      b (post T C g t) Z (fun (d : Eq S (abs (post T C h (post T C g t))) (post S C k (abs (post T C g t))))
+        (r : le (cost S C k (abs (post T C g t))) (cost T C h (post T C g t))) =>
+        done (e (fun (s : S) => Eq S (abs (post T C h (post T C g t))) (post S C k s)) d)
+          (mono (cost S C f (abs t)) (cost S C k (post S C f (abs t))) (cost T C g t)
+            (cost T C h (post T C g t)) l (e (fun (s : S) => le (cost S C k s) (cost T C h (post T C g t))) r))))
+
+# repState(abs t) = t synchronizes every lower guard with its translation.
+theorem back_ite : forall (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (repState : S -> T), (forall (t : T), Eq T (repState (abs t)) t) ->
+    forall (c : T -> Bool) (g : Step T C) (h : Step T C) (f : Step S C) (k : Step S C),
+    (forall (t : T), IsBool (c t)) -> BackSim S T C le abs g f -> BackSim S T C le abs h k ->
+    BackSim S T C le abs (iteC T C c g h) (iteC S C (fun (s : S) => c (repState s)) f k)
+  by term fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (repState : S -> T) (inv : forall (t : T), Eq T (repState (abs t)) t)
+    (c : T -> Bool) (g : Step T C) (h : Step T C) (f : Step S C) (k : Step S C)
+    (hc : forall (t : T), IsBool (c t)) (a : BackSim S T C le abs g f) (b : BackSim S T C le abs h k) (t : T) =>
+    symm T (repState (abs t)) t (inv t)
+      (fun (u : T) => BackAt S T C le abs (iteC T C c g h) (iteC S C (fun (s : S) => c u) f k) t)
+      (hc t (fun (v : Bool) => BackAt S T C le abs (iteC T C (fun (u : T) => v) g h)
+        (iteC S C (fun (s : S) => v) f k) t) (a t) (b t))
+
+theorem back_iter : forall (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (zero : C) (add : C -> C -> C), ReflLE C le -> MonoAdd C le add -> forall (g : Step T C) (f : Step S C),
+    BackSim S T C le abs g f -> forall (n : Count), IsCount n ->
+    BackSim S T C le abs (iterC T C zero add n g) (iterC S C zero add n f)
+  by term fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (zero : C) (add : C -> C -> C) (r : ReflLE C le) (mono : MonoAdd C le add) (g : Step T C) (f : Step S C)
+    (a : BackSim S T C le abs g f) (n : Count) (hn : IsCount n) =>
+    hn (fun (i : Count) => BackSim S T C le abs (iterC T C zero add i g) (iterC S C zero add i f))
+      (back_skip S T C le abs zero r)
+      (fun (i : Count) => back_seq S T C le abs add mono g (iterC T C zero add i g) f (iterC S C zero add i f) a)
+
+def BackOps : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type), (C -> C -> Prop) ->
+    (T -> S) -> (L -> Prog O S) -> (Prog O S -> Step S C) -> (L -> Step T C) -> Prop :=
+  fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (back : L -> Prog O S) (run : Prog O S -> Step S C) (lower : L -> Step T C) =>
+    forall (l : L), BackSim S T C le abs (lower l) (run (back l))
+
+# Prog.lift is Core compilation with operations mapped in reverse. Its
+# witness is a single program, chosen before the concrete start state.
+theorem back_compile : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (repState : S -> T)
+    (back : L -> Prog O S) (upper : O -> Step S C) (lower : L -> Step T C), ReflLE C le -> MonoAdd C le add ->
+    (forall (t : T), Eq T (repState (abs t)) t) -> BackOps O S L T C le abs back (exec O S C zero add upper) lower ->
+    forall (q : Prog L T), FoldRel L T q -> BackSim S T C le abs (exec L T C zero add lower q)
+      (exec O S C zero add upper (compile L T O S repState back q))
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (repState : S -> T)
+    (back : L -> Prog O S) (upper : O -> Step S C) (lower : L -> Step T C)
+    (r : ReflLE C le) (mono : MonoAdd C le add) (inv : forall (t : T), Eq T (repState (abs t)) t)
+    (ops : BackOps O S L T C le abs back (exec O S C zero add upper) lower)
+    (q : Prog L T) (hq : FoldRel L T q) =>
+    hq (Step T C) (Step S C) lower (fun (l : L) => exec O S C zero add upper (back l))
+      (skipC T C zero) (skipC S C zero) (seqC T C add) (seqC S C add)
+      (iteC T C) (fun (c : T -> Bool) => iteC S C (fun (s : S) => c (repState s)))
+      (iterC T C zero add) (iterC S C zero add) (BackSim S T C le abs)
+      ops (back_skip S T C le abs zero r) (back_seq S T C le abs add mono)
+      (back_ite S T C le abs repState inv) (back_iter S T C le abs zero add r mono)
+
+theorem back_post : forall (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (g : Step T C) (f : Step S C), BackSim S T C le abs g f -> SamePost S T C abs g f
+  by term fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (g : Step T C) (f : Step S C) (h : BackSim S T C le abs g f) (t : T) =>
+    both_left (Eq S (abs (post T C g t)) (post S C f (abs t))) (le (cost S C f (abs t)) (cost T C g t)) (h t)
+theorem back_cost : forall (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (g : Step T C) (f : Step S C), BackSim S T C le abs g f -> NoMore S T C le abs g f
+  by term fun (S : Type) (T : Type) (C : Type) (le : C -> C -> Prop) (abs : T -> S)
+    (g : Step T C) (f : Step S C) (h : BackSim S T C le abs g f) (t : T) =>
+    both_right (Eq S (abs (post T C g t)) (post S C f (abs t))) (le (cost S C f (abs t)) (cost T C g t)) (h t)
+
+# Complete quantifies over the entire declared rival carrier B. Here it
+# can index any family of generated lower programs, not just compiler
+# outputs. No induction axiom for arbitrary Prog inhabitants is used.
+theorem complete_of_ops : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (repState : S -> T)
+    (back : L -> Prog O S) (upper : O -> Step S C) (lower : L -> Step T C), ReflLE C le -> MonoAdd C le add ->
+    (forall (t : T), Eq T (repState (abs t)) t) -> (forall (s : S), Eq S (abs (repState s)) s) ->
+    BackOps O S L T C le abs back (exec O S C zero add upper) lower ->
+    forall (B : Type2) (decode : B -> Prog L T), (forall (q : B), FoldRel L T (decode q)) ->
+    Complete (Prog O S) S B T C le abs (exec O S C zero add upper)
+      (fun (q : B) => exec L T C zero add lower (decode q))
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (repState : S -> T)
+    (back : L -> Prog O S) (upper : O -> Step S C) (lower : L -> Step T C)
+    (r : ReflLE C le) (mono : MonoAdd C le add) (inv : forall (t : T), Eq T (repState (abs t)) t)
+    (surj : forall (s : S), Eq S (abs (repState s)) s)
+    (ops : BackOps O S L T C le abs back (exec O S C zero add upper) lower)
+    (B : Type2) (decode : B -> Prog L T) (gen : forall (q : B), FoldRel L T (decode q)) (Z : Prop)
+    (k : Onto S T abs -> Covers (Prog O S) S B T C le abs (exec O S C zero add upper)
+      (fun (q : B) => exec L T C zero add lower (decode q)) -> Z) =>
+    k (fun (s : S) (P : Prop) (out : forall (t : T), Eq S (abs t) s -> P) => out (repState s) (surj s))
+      (fun (q : B) (P : Prop) (out : forall (p : Prog O S),
+        SamePost S T C abs (exec L T C zero add lower (decode q)) (exec O S C zero add upper p) ->
+        NoMore S T C le abs (exec L T C zero add lower (decode q)) (exec O S C zero add upper p) -> P) =>
+        out (compile L T O S repState back (decode q))
+          (back_post S T C le abs (exec L T C zero add lower (decode q))
+            (exec O S C zero add upper (compile L T O S repState back (decode q)))
+            (back_compile O S L T C zero add le abs repState back upper lower r mono inv ops (decode q) (gen q)))
+          (back_cost S T C le abs (exec L T C zero add lower (decode q))
+            (exec O S C zero add upper (compile L T O S repState back (decode q)))
+            (back_compile O S L T C zero add le abs repState back upper lower r mono inv ops (decode q) (gen q))))
