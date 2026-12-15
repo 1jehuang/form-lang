@@ -1,0 +1,74 @@
+import SysTokens
+import SelfHostData
+
+# Streaming serialization (Front.Syntax.tokStep). Six possible (K,Z)
+# pairs: ready, 1/2/3 operands without padding, 1/2 with one trailing
+# zero. An arbitrary observation G is made for each address and value.
+# The continuation observes the final state and exclusive output cursor.
+def SysK : Type := Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop
+def sysK0 : SysK := fun (x : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (e : Prop) => x
+def sysK1 : SysK := fun (x : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (e : Prop) => a
+def sysK2 : SysK := fun (x : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (e : Prop) => b
+def sysK3 : SysK := fun (x : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (e : Prop) => c
+def sysZ1 : SysK := fun (x : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (e : Prop) => d
+def sysZ2 : SysK := fun (x : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (e : Prop) => e
+def SysExit : Type2 := SysK -> Count -> Prop
+def SysTape : Type2 := Regs -> Count -> SysExit -> Prop
+def SysPrinter : Type2 := SysK -> SysTape
+def sysPush : Count -> SysTape -> SysTape := fun (x : Count) (f : SysTape) (G : Regs) (p : Count) (e : SysExit) =>
+  Both (G (pc p) x) (f G (addN p w1) e)
+def sysRow4 : Count -> Count -> Count -> Count -> SysTape -> SysTape :=
+  fun (o : Count) (a : Count) (b : Count) (c : Count) (f : SysTape) =>
+    sysPush o (sysPush a (sysPush b (sysPush c f)))
+def sysPrintEnd : SysPrinter := fun (k : SysK) (G : Regs) (p : Count) (e : SysExit) => e k (pc p)
+def sysPrintKw : SysKey -> SysPrinter -> SysPrinter := fun (x : SysKey) (f : SysPrinter)
+  (k : SysK) (G : Regs) (p : Count) (e : SysExit) =>
+  x (sysPush w1 (f sysK0) G p e) (sysPush w2 (f sysK0) G p e) (sysPush w3 (f sysK0) G p e)
+    (sysPush w4 (f sysK0) G p e)
+    (sysPush zeroN (sysPush zeroN (f sysZ2)) G p e) (sysPush zeroN (sysPush w1 (f sysK3)) G p e)
+    (sysPush zeroN (sysPush w2 (f sysK3)) G p e) (sysPush zeroN (sysPush w3 (f sysZ2)) G p e)
+    (sysPush zeroN (sysPush w4 (f sysZ2)) G p e)
+    (sysPush zeroN (sysRow4 w5 zeroN zeroN zeroN (f sysK0)) G p e)
+def sysPrintNum : Count -> SysPrinter -> SysPrinter := fun (v : Count) (f : SysPrinter)
+  (k : SysK) (G : Regs) (p : Count) (e : SysExit) =>
+  sysPush v (fun (H : Regs) (q : Count) (z : SysExit) =>
+    k (f sysK0 H q z) (f sysK0 H q z) (f sysK1 H q z) (f sysK2 H q z)
+      (sysPush zeroN (f sysK0) H q z) (f sysZ1 H q z)) G p e
+def sysPrinter : SysTokens -> SysPrinter := fun (t : SysTokens) => t SysPrinter sysPrintEnd sysPrintKw sysPrintNum
+# Normalize the base as p+0 to make an empty prefix neutral even for
+# symbolic Church counts (the kernel has no eta conversion).
+def sysPrint : SysTokens -> SysTape := fun (t : SysTokens) (G : Regs) (p : Count) (e : SysExit) =>
+  sysPrinter t sysK0 G (pc p) e
+
+# The specification reads the indexed Words graph. In particular G can
+# be Reads m (exclusive reads), or a range condition independent of p.
+def SysSeen : Regs -> Count -> Words -> Prop := fun (G : Regs) (p : Count) (w : Words) =>
+  forall (k : Count) (x : Count), WordAt w k x -> G (addN p k) x
+def sysPut : Words -> SysTape -> SysTape := fun (w : Words) (f : SysTape) (G : Regs) (p : Count) (e : SysExit) =>
+  Both (SysSeen G p w) (f G (addN p (wordLen w)) e)
+def SysSame : SysTape -> SysTape -> Prop := fun (f : SysTape) (g : SysTape) =>
+  forall (G : Regs) (p : Count) (e : SysExit), Both (f G p e -> g G p e) (g G p e -> f G p e)
+def SysPrefix : SysTokens -> Words -> SysTokens -> Prop := fun (t : SysTokens) (w : Words) (r : SysTokens) =>
+  SysSame (sysPrint t) (sysPut w (sysPrint r))
+theorem sys_same : forall (f : SysTape), SysSame f f
+  by term fun (f : SysTape) (G : Regs) (p : Count) (e : SysExit) =>
+    both_intro (f G p e -> f G p e) (f G p e -> f G p e) (fun (h : f G p e) => h) (fun (h : f G p e) => h)
+theorem sys_same_trans : forall (f : SysTape) (g : SysTape) (h : SysTape),
+    SysSame f g -> SysSame g h -> SysSame f h
+  by term fun (f : SysTape) (g : SysTape) (h : SysTape) (a : SysSame f g) (b : SysSame g h)
+    (G : Regs) (p : Count) (e : SysExit) (Z : Prop) (k : (f G p e -> h G p e) -> (h G p e -> f G p e) -> Z) =>
+    a G p e Z (fun (l : f G p e -> g G p e) (r : g G p e -> f G p e) =>
+      b G p e Z (fun (s : g G p e -> h G p e) (t : h G p e -> g G p e) =>
+        k (fun (x : f G p e) => s (l x)) (fun (x : h G p e) => r (t x))))
+theorem sys_tail_same : forall (a : Words) (f : SysTape) (g : SysTape), SysSame f g ->
+    SysSame (sysPut a f) (sysPut a g)
+  by term fun (a : Words) (f : SysTape) (g : SysTape) (h : SysSame f g)
+    (G : Regs) (p : Count) (e : SysExit) (Z : Prop)
+    (k : (sysPut a f G p e -> sysPut a g G p e) -> (sysPut a g G p e -> sysPut a f G p e) -> Z) =>
+    h G (addN p (wordLen a)) e Z
+      (fun (l : f G (addN p (wordLen a)) e -> g G (addN p (wordLen a)) e)
+        (r : g G (addN p (wordLen a)) e -> f G (addN p (wordLen a)) e) =>
+        k (fun (x : sysPut a f G p e) (V : Prop) (c : SysSeen G p a -> g G (addN p (wordLen a)) e -> V) =>
+            x V (fun (u : SysSeen G p a) (v : f G (addN p (wordLen a)) e) => c u (l v)))
+          (fun (x : sysPut a g G p e) (V : Prop) (c : SysSeen G p a -> f G (addN p (wordLen a)) e -> V) =>
+            x V (fun (u : SysSeen G p a) (v : g G (addN p (wordLen a)) e) => c u (r v))))

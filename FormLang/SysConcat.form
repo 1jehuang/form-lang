@@ -1,0 +1,80 @@
+import SysPrint
+
+# Composition at the exclusive end of the first span. Cursor addition
+# associates by conversion even for an arbitrary symbolic base.
+theorem sys_assoc : forall (P : Prop) (Q : Prop) (R : Prop) (T : Prop),
+    (P -> Q -> R) -> (R -> Both P Q) ->
+    Both (Both P (Both Q T) -> Both R T) (Both R T -> Both P (Both Q T))
+  by term fun (P : Prop) (Q : Prop) (R : Prop) (T : Prop) (join : P -> Q -> R) (split : R -> Both P Q)
+    (Z : Prop) (k : (Both P (Both Q T) -> Both R T) -> (Both R T -> Both P (Both Q T)) -> Z) =>
+    k (fun (h : Both P (Both Q T)) (V : Prop) (c : R -> T -> V) =>
+        h V (fun (p : P) (r : Both Q T) => r V (fun (q : Q) => c (join p q))))
+      (fun (h : Both R T) (V : Prop) (c : P -> Both Q T -> V) =>
+        h V (fun (r : R) (t : T) => split r V (fun (p : P) (q : Q) => c p (both_intro Q T q t))))
+theorem sys_seen_cat : forall (G : Regs) (p : Count) (a : Words) (b : Words),
+    SysSeen G p a -> SysSeen G (addN p (wordLen a)) b -> SysSeen G p (catW a b)
+  by term fun (G : Regs) (p : Count) (a : Words) (b : Words) (ha : SysSeen G p a)
+    (hb : SysSeen G (addN p (wordLen a)) b) (k : Count) (x : Count) (h : WordAt (catW a b) k x) =>
+    h (fun (i : Count) => G (addN p i)) ha hb
+theorem sys_seen_split : forall (G : Regs) (p : Count) (a : Words) (b : Words),
+    SysSeen G p (catW a b) -> Both (SysSeen G p a) (SysSeen G (addN p (wordLen a)) b)
+  by term fun (G : Regs) (p : Count) (a : Words) (b : Words) (h : SysSeen G p (catW a b)) =>
+    both_intro (SysSeen G p a) (SysSeen G (addN p (wordLen a)) b)
+      (fun (k : Count) (x : Count) (v : WordAt a k x) => h k x (fun (P : Regs)
+        (l : forall (i : Count) (y : Count), WordAt a i y -> P i y)
+        (r : forall (i : Count) (y : Count), WordAt b i y -> P (addN (wordLen a) i) y) => l k x v))
+      (fun (k : Count) (x : Count) (v : WordAt b k x) => h (addN (wordLen a) k) x (fun (P : Regs)
+        (l : forall (i : Count) (y : Count), WordAt a i y -> P i y)
+        (r : forall (i : Count) (y : Count), WordAt b i y -> P (addN (wordLen a) i) y) => r k x v))
+theorem sys_cat_put : forall (a : Words) (b : Words) (f : SysTape),
+    SysSame (sysPut a (sysPut b f)) (sysPut (catW a b) f)
+  by term fun (a : Words) (b : Words) (f : SysTape) (G : Regs) (p : Count) (e : SysExit) =>
+    sys_assoc (SysSeen G p a) (SysSeen G (addN p (wordLen a)) b) (SysSeen G p (catW a b))
+      (f G (addN p (wordLen (catW a b))) e) (sys_seen_cat G p a b) (sys_seen_split G p a b)
+theorem sys_link_tapes : forall (f : SysTape) (g : SysTape) (h : SysTape) (a : Words) (b : Words),
+    SysSame f (sysPut a g) -> SysSame g (sysPut b h) -> SysSame f (sysPut (catW a b) h)
+  by term fun (f : SysTape) (g : SysTape) (h : SysTape) (a : Words) (b : Words)
+    (x : SysSame f (sysPut a g)) (y : SysSame g (sysPut b h)) =>
+    sys_same_trans f (sysPut a g) (sysPut (catW a b) h) x
+      (sys_same_trans (sysPut a g) (sysPut a (sysPut b h)) (sysPut (catW a b) h)
+        (sys_tail_same a g (sysPut b h) y) (sys_cat_put a b h))
+theorem sys_print_word : forall (x : Count) (f : SysTape), SysSame (sysPush x f) (sysPut (word x) f)
+  by term fun (x : Count) (f : SysTape) (G : Regs) (p : Count) (e : SysExit) (Z : Prop)
+    (k : (sysPush x f G p e -> sysPut (word x) f G p e) -> (sysPut (word x) f G p e -> sysPush x f G p e) -> Z) =>
+    k (fun (h : sysPush x f G p e) (V : Prop) (c : SysSeen G p (word x) -> f G (addN p w1) e -> V) =>
+        h V (fun (r : G (pc p) x) => c (fun (i : Count) (y : Count) (a : WordAt (word x) i y) =>
+          a (fun (j : Count) => G (addN p j)) r)))
+      (fun (h : sysPut (word x) f G p e) (V : Prop) (c : G (pc p) x -> f G (addN p w1) e -> V) =>
+        h V (fun (r : SysSeen G p (word x)) => c (r zeroN x (fun (P : Regs) (a : P zeroN x) => a))))
+theorem sys_prepend : forall (x : Count) (f : SysTape) (a : Words) (g : SysTape),
+    SysSame f (sysPut a g) -> SysSame (sysPush x f) (sysPut (catW (word x) a) g)
+  by term fun (x : Count) (f : SysTape) (a : Words) (g : SysTape) =>
+    sys_link_tapes (sysPush x f) f g (word x) a (sys_print_word x f)
+
+# Group four separate output events into exactly the ISA record graph.
+def sysRowTape : Record -> SysTape -> SysTape := fun (r : Record) =>
+  sysRow4 (opcode r) (argA r) (argB r) (argC r)
+theorem sys_print_row : forall (r : Record) (f : SysTape), SysSame (sysRowTape r f) (sysPut (recordW r) f)
+  by term fun (r : Record) (f : SysTape) (G : Regs) (p : Count) (e : SysExit) (Z : Prop)
+    (k : (sysRowTape r f G p e -> sysPut (recordW r) f G p e) ->
+      (sysPut (recordW r) f G p e -> sysRowTape r f G p e) -> Z) =>
+    k (fun (h : sysRowTape r f G p e) (V : Prop) (c : SysSeen G p (recordW r) -> f G (addN p w4) e -> V) =>
+        h V (fun (o : G (pc p) (opcode r)) (abc : sysPush (argA r) (sysPush (argB r) (sysPush (argC r) f)) G (addN p w1) e) =>
+          abc V (fun (a : G (addN p w1) (argA r)) (bc : sysPush (argB r) (sysPush (argC r) f) G (addN p w2) e) =>
+            bc V (fun (b : G (addN p w2) (argB r)) (last : sysPush (argC r) f G (addN p w3) e) =>
+              last V (fun (d : G (addN p w3) (argC r)) => c (fun (j : Count) (x : Count) (v : Field r j x) =>
+                v (fun (i : Count) => G (addN p i)) o a b d))))))
+      (fun (h : sysPut (recordW r) f G p e) => h (sysRowTape r f G p e)
+        (fun (s : SysSeen G p (recordW r)) (tail : f G (addN p w4) e) =>
+          both_intro (G (pc p) (opcode r)) (sysPush (argA r) (sysPush (argB r) (sysPush (argC r) f)) G (addN p w1) e)
+            (s zeroN (opcode r) (fun (P : Regs) (o : P zeroN (opcode r)) (a : P w1 (argA r))
+              (b : P w2 (argB r)) (d : P w3 (argC r)) => o))
+          (both_intro (G (addN p w1) (argA r)) (sysPush (argB r) (sysPush (argC r) f) G (addN p w2) e)
+            (s w1 (argA r) (fun (P : Regs) (o : P zeroN (opcode r)) (a : P w1 (argA r))
+              (b : P w2 (argB r)) (d : P w3 (argC r)) => a))
+          (both_intro (G (addN p w2) (argB r)) (sysPush (argC r) f G (addN p w3) e)
+            (s w2 (argB r) (fun (P : Regs) (o : P zeroN (opcode r)) (a : P w1 (argA r))
+              (b : P w2 (argB r)) (d : P w3 (argC r)) => b))
+          (both_intro (G (addN p w3) (argC r)) (f G (addN p w4) e)
+            (s w3 (argC r) (fun (P : Regs) (o : P zeroN (opcode r)) (a : P w1 (argA r))
+              (b : P w2 (argB r)) (d : P w3 (argC r)) => d)) tail)))))

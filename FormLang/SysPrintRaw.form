@@ -1,0 +1,74 @@
+import SysConcat
+import SysParser
+
+# Interleaving fields at 4*i+j and concatenating the record templates
+# agree for every observation. This includes an empty assembly payload.
+def SysObservedCode : Regs -> Count -> Code -> Prop := fun (G : Regs) (p : Count) (d : Code) =>
+  forall (k : Count) (i : Instr), Cell d k i -> SysSeen G (addN p (timesI k w4)) (recordW (encode i))
+theorem sys_seen_image : forall (G : Regs) (p : Count) (d : Code),
+    SysObservedCode G p d -> SysSeen G p (assemble d)
+  by term fun (G : Regs) (p : Count) (d : Code) (h : SysObservedCode G p d)
+    (k : Count) (x : Count) (u : WordAt (assemble d) k x) => u (fun (j : Count) => G (addN p j))
+      (fun (a : Count) (i : Instr) (j : Count) (v : Count) (c : Cell d a i) => h a i c j v)
+theorem sys_image_seen : forall (G : Regs) (p : Count) (d : Code),
+    SysSeen G p (assemble d) -> SysObservedCode G p d
+  by term fun (G : Regs) (p : Count) (d : Code) (h : SysSeen G p (assemble d))
+    (a : Count) (i : Instr) (c : Cell d a i) (j : Count) (v : Count) (u : Field (encode i) j v) =>
+    h (addN (timesI a w4) j) v (fun (P : Regs) (f : forall (k : Count) (b : Instr) (m : Count) (x : Count),
+      Cell d k b -> Field (encode b) m x -> P (addN (timesI k w4) m) x) => f a i j v c u)
+theorem sys_seen_cons : forall (G : Regs) (p : Count) (i : Instr) (d : Code), SysSeen G p (recordW (encode i)) ->
+    SysSeen G (addN p w4) (assemble d) -> SysSeen G p (assemble (joinI (oneI i) d))
+  by term fun (G : Regs) (p : Count) (i : Instr) (d : Code) (u : SysSeen G p (recordW (encode i)))
+    (v : SysSeen G (addN p w4) (assemble d)) => sys_seen_image G p (joinI (oneI i) d)
+      (fun (k : Count) (b : Instr) (c : Cell (joinI (oneI i) d) k b) =>
+        c (fun (a : Count) (x : Instr) => SysSeen G (addN p (timesI a w4)) (recordW (encode x)))
+          (fun (a : Count) (x : Instr) (l : Cell (oneI i) a x) =>
+            l (fun (m : Count) (y : Instr) => SysSeen G (addN p (timesI m w4)) (recordW (encode y))) u)
+          (sys_image_seen G (addN p w4) d v))
+theorem sys_seen_uncons : forall (G : Regs) (p : Count) (i : Instr) (d : Code),
+    SysSeen G p (assemble (joinI (oneI i) d)) ->
+    Both (SysSeen G p (recordW (encode i))) (SysSeen G (addN p w4) (assemble d))
+  by term fun (G : Regs) (p : Count) (i : Instr) (d : Code) (h : SysSeen G p (assemble (joinI (oneI i) d))) =>
+    (fun (F : Fetch) (c : CodeAt F zeroN (joinI (oneI i) d))
+      (u : F zeroN i -> SysSeen G p (recordW (encode i)))
+      (v : CodeAt F w1 d -> SysObservedCode G (addN p w4) d) =>
+      both_intro (SysSeen G p (recordW (encode i))) (SysSeen G (addN p w4) (assemble d))
+        (u (codeAt_one F zeroN i (codeAt_left F zeroN (oneI i) d c)))
+        (sys_seen_image G (addN p w4) d (v (codeAt_right F zeroN (oneI i) d c))))
+      (fun (a : Count) (x : Instr) => SysSeen G (addN p (timesI a w4)) (recordW (encode x)))
+      (sys_image_seen G p (joinI (oneI i) d) h)
+      (fun (u : SysSeen G p (recordW (encode i))) => u) (fun (v : SysObservedCode G (addN p w4) d) => v)
+theorem sys_image_put : forall (i : Instr) (d : Code) (f : SysTape),
+    SysSame (sysPut (recordW (encode i)) (sysPut (assemble d) f)) (sysPut (assemble (joinI (oneI i) d)) f)
+  by term fun (i : Instr) (d : Code) (f : SysTape) (G : Regs) (p : Count) (e : SysExit) =>
+    sys_assoc (SysSeen G p (recordW (encode i))) (SysSeen G (addN p w4) (assemble d))
+      (SysSeen G p (assemble (joinI (oneI i) d))) (f G (addN p (imageLen (joinI (oneI i) d))) e)
+      (sys_seen_cons G p i d) (sys_seen_uncons G p i d)
+
+theorem sys_empty_print : forall (t : SysTokens), SysPrefix t (assemble emptyI) t
+  by term fun (t : SysTokens) (G : Regs) (p : Count) (e : SysExit) =>
+    both_intro (sysPrint t G p e -> sysPut (assemble emptyI) (sysPrint t) G p e)
+      (sysPut (assemble emptyI) (sysPrint t) G p e -> sysPrint t G p e)
+      (both_intro (SysSeen G p (assemble emptyI)) (sysPrint t G p e) (sys_seen_image G p emptyI
+        (fun (k : Count) (i : Instr) (c : Cell emptyI k i) => c (SysSeen G (addN p (timesI k w4)) (recordW (encode i))))))
+      (both_right (SysSeen G p (assemble emptyI)) (sysPrint t G p e))
+theorem sys_print_join : forall (i : Instr) (d : Code) (t : SysTokens) (r : SysTokens),
+    SysPrefix t (assemble d) r ->
+    SysSame (sysRowTape (encode i) (sysPrint t)) (sysPut (assemble (joinI (oneI i) d)) (sysPrint r))
+  by term fun (i : Instr) (d : Code) (t : SysTokens) (r : SysTokens) (ih : SysPrefix t (assemble d) r) =>
+    sys_same_trans (sysRowTape (encode i) (sysPrint t)) (sysPut (recordW (encode i)) (sysPrint t))
+      (sysPut (assemble (joinI (oneI i) d)) (sysPrint r)) (sys_print_row (encode i) (sysPrint t))
+      (sys_same_trans (sysPut (recordW (encode i)) (sysPrint t))
+        (sysPut (recordW (encode i)) (sysPut (assemble d) (sysPrint r)))
+        (sysPut (assemble (joinI (oneI i) d)) (sysPrint r))
+        (sys_tail_same (recordW (encode i)) (sysPrint t) (sysPut (assemble d) (sysPrint r)) ih)
+        (sys_image_put i d (sysPrint r)))
+theorem sys_print_raw : forall (n : Count) (t : SysTokens) (d : Code) (r : SysTokens),
+    SysRaw n t d r -> SysPrefix t (assemble d) r
+  by term fun (n : Count) (t : SysTokens) (d : Code) (r : SysTokens) (h : SysRaw n t d r) =>
+    h (fun (m : Count) (u : SysTokens) (v : Code) (z : SysTokens) => SysPrefix u (assemble v) z) sys_empty_print
+      (fun (m : Count) (o : Count) (a : Count) (b : Count) (c : Count) (u : SysTokens) (i : Instr) (v : Code) (z : SysTokens)
+        (w : SysRound (record o a b c) i) (ih : SysPrefix u (assemble v) z) =>
+        both_right (WireInstr i) (SysEqR (encode i) (record o a b c)) w
+          (fun (y : Record) => SysSame (sysRowTape y (sysPrint u)) (sysPut (assemble (joinI (oneI i) v)) (sysPrint z)))
+          (sys_print_join i v u z ih))
