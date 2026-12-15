@@ -1,0 +1,157 @@
+import Arithmetic
+
+# The ISA in Isa.lean (not the unrelated ISA.lean). Addresses, registers,
+# data words and counts are unbounded Core.Count numerals. As for Core.Built,
+# constructor evidence, rather than a parametricity axiom, is needed whenever
+# induction on a Church value is used.
+def pc : Count -> Count := fun (p : Count) => addN p zeroN
+def w1 : Count := succN zeroN
+def w2 : Count := succN w1
+def w3 : Count := succN w2
+def w4 : Count := succN w3
+def w5 : Count := succN w4
+def w6 : Count := succN w5
+def w7 : Count := succN w6
+def w8 : Count := succN w7
+def w9 : Count := succN w8
+def Regs : Type2 := Count -> Count
+def MSt : Type2 := (Regs -> Regs -> Regs) -> Regs
+def mstate : Regs -> Regs -> MSt :=
+  fun (r : Regs) (m : Regs) (k : Regs -> Regs -> Regs) => k r m
+def regs : MSt -> Regs := fun (s : MSt) => s (fun (r : Regs) (m : Regs) => r)
+def mem : MSt -> Regs := fun (s : MSt) => s (fun (r : Regs) (m : Regs) => m)
+def ZeroReg : Count -> MSt -> Prop := fun (r : Count) (s : MSt) => EqN (regs s r) zeroN
+def NZReg : Count -> MSt -> Prop :=
+  fun (r : Count) (s : MSt) => forall (Z : Prop),
+    (forall (n : Count), EqN (regs s r) (succN n) -> Z) -> Z
+# Successor evidence is equivalent to disequality on generated words.
+theorem nz_of_ne : forall (n : Count), IsCount n -> (EqN n zeroN -> VoidP) ->
+    forall (Z : Prop), (forall (m : Count), EqN n (succN m) -> Z) -> Z
+  by term fun (n : Count) (hn : IsCount n) =>
+    hn (fun (x : Count) => (EqN x zeroN -> VoidP) -> forall (Z : Prop),
+      (forall (m : Count), EqN x (succN m) -> Z) -> Z)
+      (fun (h : EqN zeroN zeroN -> VoidP) (Z : Prop)
+        (k : forall (m : Count), EqN zeroN (succN m) -> Z) => h (nat_refl zeroN) Z)
+      (fun (x : Count) (ih : (EqN x zeroN -> VoidP) -> forall (Z : Prop),
+         (forall (m : Count), EqN x (succN m) -> Z) -> Z)
+        (h : EqN (succN x) zeroN -> VoidP) (Z : Prop)
+        (k : forall (m : Count), EqN (succN x) (succN m) -> Z) => k x (nat_refl (succN x)))
+theorem nz_ne : forall (r : Count) (s : MSt), NZReg r s -> ZeroReg r s -> VoidP
+  by term fun (r : Count) (s : MSt) (h : NZReg r s) (z : ZeroReg r s) =>
+    h VoidP (fun (n : Count) (e : EqN (regs s r) (succN n)) =>
+      z NonzeroN (nat_symm (regs s r) (succN n) e NonzeroN (fun (v : VoidP) => v)))
+
+# Selector order: instructions, loads, stores, branches, flushes. A sum
+# exposes the sum of the two counts at every selector. Resource vectors are
+# not scalarized. By beta reduction addN and addV associate exactly.
+def Resource : Type2 := Count -> Count -> Count -> Count -> Count -> Count
+def Vec : Type2 := Resource -> Count
+def cv : Count -> Count -> Count -> Count -> Count -> Vec :=
+  fun (i : Count) (l : Count) (s : Count) (b : Count) (f : Count) (r : Resource) => r i l s b f
+def addV : Vec -> Vec -> Vec := fun (a : Vec) (b : Vec) (r : Resource) => addN (a r) (b r)
+def nilV : Vec := fun (r : Resource) => zeroN
+# Eta-long charges make zero-append a conversion on each single step.
+def charge : Vec -> Vec := fun (v : Vec) => addV v nilV
+def brC : Vec := charge (cv w1 zeroN zeroN w1 zeroN)
+
+# A record has four *independently observable* words, not a single opaque
+# identifier. Basic pairs the deterministic state update and its cost with
+# that record. IsaBasic supplies the eight constructors and their semantics.
+def Record : Type2 := (Count -> Count -> Count -> Count -> Count) -> Count
+def record : Count -> Count -> Count -> Count -> Record :=
+  fun (o : Count) (a : Count) (b : Count) (c : Count)
+    (k : Count -> Count -> Count -> Count -> Count) => k o a b c
+def Basic : Type3 := forall (X : Type2), ((MSt -> MSt) -> Vec -> Record -> X) -> X
+def mkBasic : (MSt -> MSt) -> Vec -> Record -> Basic :=
+  fun (f : MSt -> MSt) (v : Vec) (w : Record) (X : Type2)
+    (k : (MSt -> MSt) -> Vec -> Record -> X) => k f v w
+def execB : Basic -> MSt -> MSt :=
+  fun (b : Basic) => b (MSt -> MSt) (fun (f : MSt -> MSt) (v : Vec) (w : Record) => f)
+def bcost : Basic -> Vec :=
+  fun (b : Basic) => charge (b Vec (fun (f : MSt -> MSt) (v : Vec) (w : Record) => v))
+def encodeB : Basic -> Record :=
+  fun (b : Basic) => b Record (fun (f : MSt -> MSt) (v : Vec) (w : Record) => w)
+
+# A transition from base+d to base+e represents the signed displacement
+# e-d. Here d=0 or e=0. Negative *destinations* cannot lead to a run to
+# the end of an image: there would be no fetch there. This representation
+# keeps every fetch address nonnegative, even for backwards jumps.
+def Effect : Type3 := forall (X : Type2), (Count -> Count -> MSt -> Vec -> X) -> X
+def move : Count -> Count -> MSt -> Vec -> Effect :=
+  fun (d : Count) (e : Count) (s : MSt) (v : Vec) (X : Type2)
+    (k : Count -> Count -> MSt -> Vec -> X) => k d e s v
+def Instr : Type3 := forall (X : Type2), ((MSt -> Effect) -> Record -> X) -> X
+def instr : (MSt -> Effect) -> Record -> Instr :=
+  fun (a : MSt -> Effect) (w : Record) (X : Type2) (k : (MSt -> Effect) -> Record -> X) => k a w
+def stepI : Instr -> MSt -> Effect :=
+  fun (i : Instr) (s : MSt) (X : Type2) (k : Count -> Count -> MSt -> Vec -> X) =>
+    i X (fun (a : MSt -> Effect) (w : Record) => a s X k)
+def startI : Effect -> Count :=
+  fun (a : Effect) => a Count (fun (d : Count) (e : Count) (s : MSt) (v : Vec) => d)
+def endI : Effect -> Count :=
+  fun (a : Effect) => a Count (fun (d : Count) (e : Count) (s : MSt) (v : Vec) => e)
+def nextI : Effect -> MSt :=
+  fun (a : Effect) => a MSt (fun (d : Count) (e : Count) (s : MSt) (v : Vec) => s)
+def costI : Effect -> Vec :=
+  fun (a : Effect) => charge (a Vec (fun (d : Count) (e : Count) (s : MSt) (v : Vec) => v))
+def encode : Instr -> Record := fun (i : Instr) => i Record (fun (a : MSt -> Effect) (w : Record) => w)
+def ibasic : Basic -> Instr := fun (b : Basic) =>
+  instr (fun (s : MSt) => move zeroN w1 (execB b s) (bcost b)) (encodeB b)
+def onZero : Count -> Count -> Count -> Count :=
+  fun (n : Count) (a : Count) (b : Count) (X : Type1) (f : X -> X) (z : X) =>
+    n X (fun (x : X) => b X f z) (a X f z)
+def branchI : Count -> Count -> Count -> MSt -> Effect :=
+  fun (r : Count) (d : Count) (e : Count) (s : MSt) =>
+    move (onZero (regs s r) d zeroN) (onZero (regs s r) e w1) s brC
+def bz : Count -> Count -> Instr := fun (r : Count) (m : Count) =>
+  instr (branchI r zeroN m) (record w6 r zeroN m)
+def bzBack : Count -> Count -> Instr := fun (r : Count) (n : Count) =>
+  instr (branchI r (succN n) zeroN) (record w6 r w1 (succN n))
+def jmp : Count -> Instr := fun (m : Count) =>
+  instr (fun (s : MSt) => move zeroN m s brC) (record w7 zeroN m zeroN)
+def back : Count -> Instr := fun (n : Count) =>
+  instr (fun (s : MSt) => move (succN n) zeroN s brC) (record w7 w1 (succN n) zeroN)
+
+# A flat code image is its length and its indexed graph. Cell (join a b)
+# is the least relation containing the left graph and the shifted right
+# graph. There is no control-flow interpretation in this layout definition.
+def Fetch : Type3 := Count -> Instr -> Prop
+def Code : Type3 := forall (X : Type2), (Count -> Fetch -> X) -> X
+def block : Count -> Fetch -> Code :=
+  fun (n : Count) (f : Fetch) (X : Type2) (k : Count -> Fetch -> X) => k n f
+def span : Code -> Count := fun (c : Code) => c Count (fun (n : Count) (f : Fetch) => n)
+def Cell : Code -> Fetch := fun (c : Code) (p : Count) (i : Instr) =>
+  c (Count -> Prop) (fun (n : Count) (f : Fetch) (z : Count) => f p i) zeroN
+def emptyI : Code := block zeroN (fun (p : Count) (i : Instr) => forall (Z : Prop), Z)
+def oneI : Instr -> Code := fun (i : Instr) =>
+  block w1 (fun (p : Count) (j : Instr) => forall (R : Fetch), R zeroN i -> R p j)
+def joinI : Code -> Code -> Code := fun (a : Code) (b : Code) =>
+  block (addN (span a) (span b)) (fun (p : Count) (i : Instr) =>
+    forall (R : Fetch), (forall (x : Count) (j : Instr), Cell a x j -> R x j) ->
+      (forall (x : Count) (j : Instr), Cell b x j -> R (addN (span a) x) j) -> R p i)
+
+def CodeAt : Fetch -> Count -> Code -> Prop :=
+  fun (F : Fetch) (p : Count) (c : Code) => forall (k : Count) (i : Instr),
+    Cell c k i -> F (addN p k) i
+def fetch : Code -> Fetch := fun (c : Code) (p : Count) (i : Instr) =>
+  forall (F : Fetch), CodeAt F zeroN c -> F p i
+theorem codeAt_self : forall (c : Code), CodeAt (fetch c) zeroN c
+  by term fun (c : Code) (k : Count) (i : Instr) (h : Cell c k i)
+    (F : Fetch) (a : CodeAt F zeroN c) => a k i h
+theorem codeAt_one : forall (F : Fetch) (p : Count) (i : Instr),
+    CodeAt F p (oneI i) -> F (pc p) i
+  by term fun (F : Fetch) (p : Count) (i : Instr) (h : CodeAt F p (oneI i)) =>
+    h zeroN i (fun (R : Fetch) (x : R zeroN i) => x)
+theorem codeAt_left : forall (F : Fetch) (p : Count) (a : Code) (b : Code),
+    CodeAt F p (joinI a b) -> CodeAt F p a
+  by term fun (F : Fetch) (p : Count) (a : Code) (b : Code) (h : CodeAt F p (joinI a b))
+    (k : Count) (i : Instr) (x : Cell a k i) =>
+    h k i (fun (R : Fetch) (l : forall (y : Count) (j : Instr), Cell a y j -> R y j)
+      (r : forall (y : Count) (j : Instr), Cell b y j -> R (addN (span a) y) j) => l k i x)
+theorem codeAt_right : forall (F : Fetch) (p : Count) (a : Code) (b : Code),
+    CodeAt F p (joinI a b) -> CodeAt F (addN p (span a)) b
+  by term fun (F : Fetch) (p : Count) (a : Code) (b : Code) (h : CodeAt F p (joinI a b))
+    (k : Count) (i : Instr) (x : Cell b k i) =>
+    h (addN (span a) k) i
+      (fun (R : Fetch) (l : forall (y : Count) (j : Instr), Cell a y j -> R y j)
+        (r : forall (y : Count) (j : Instr), Cell b y j -> R (addN (span a) y) j) => r k i x)
