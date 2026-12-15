@@ -44,6 +44,15 @@ MAX_CASES = (
     (packet(3, 41, FULL, cancel=True), CANCELLED, 0),
 )
 
+# Zero byte fuel does not preclude an empty program. This reaches the full
+# ten-call bound, including the four embedded calls. The count field is hex.
+ALL_SIX = MAX_CASES[:2] + tuple(
+    (packet(epoch, value, b''), RESULT, value)
+    for epoch, value in enumerate((0, 255, 17, 42), start=2)
+)
+EXTRA = packet(4, 17, b'\x01')
+TRAILING = struct.pack('<H', len(EXTRA)) + EXTRA
+
 
 def remaining(deadline):
     seconds = deadline - time.monotonic()
@@ -61,28 +70,25 @@ def expect(stream, expected, deadline):
         chunk = os.read(stream.fileno(), len(expected) - len(got) or 1)
         got += chunk
         if got == expected:
-            return
+            return got
         if not chunk or not expected.startswith(got):
             raise ValueError(f'expected {expected!r}, received {got!r}')
 
 
-def exchange(guest, deadline, scenario):
-    expect(guest.stdout, b'MAIL\n', deadline)
+def exchange(send, receive, scenario):
+    receive(b'MAIL\n')
     if scenario == 'partial':
-        if guest.stdin.write(b'\x0c\x00\x00') != 3:
-            raise OSError('short partial-frame write')
+        send(b'\x0c\x00\x00')
         return
     if scenario in ('oversize', 'wipe fault', 'failure timeout'):
-        if guest.stdin.write(struct.pack('<H', 269)) != 2:
-            raise OSError('short serial length write')
+        send(struct.pack('<H', 269))
         return
-    cases = MAX_CASES if scenario == 'maximum' else CASES
+    cases = {'maximum': MAX_CASES, 'all-six': ALL_SIX}.get(scenario, CASES)
     for index, (payload, tag, value) in enumerate(cases):
         frame = struct.pack('<H', len(payload)) + payload
-        if guest.stdin.write(frame) != len(frame):
-            raise OSError('short serial request write')
+        send(frame)
         ticket = len(cases) - index - 1
-        expect(guest.stdout, bytes((tag, value, ticket)), deadline)
+        receive(bytes((tag, value, ticket)))
         if scenario == 'missing ack':
             return
         # On the negative boot, replay the first ack on the second reply.
@@ -91,10 +97,8 @@ def exchange(guest, deadline, scenario):
         if scenario == 'trailing' and ticket == 0:
             # Queue another complete frame with the final echo. No seventh
             # reply may precede the exact receipt or follow it before EOF.
-            extra = packet(4, 17, b'\x01')
-            ack += struct.pack('<H', len(extra)) + extra
-        if guest.stdin.write(ack) != len(ack):
-            raise OSError('short serial ack write')
+            ack += TRAILING
+        send(ack)
         if replay:
             break
 
@@ -103,42 +107,69 @@ def boot(elf, scenario):
     deadline = time.monotonic() + BOOT_SECONDS
     with subprocess.Popen(isolation.command(elf), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, bufsize=0) as guest:
+        sent, seen = bytearray(), bytearray()
+
+        def send(data):
+            if guest.stdin.write(data) != len(data):
+                raise OSError('short serial write')
+            sent.extend(data)
+
+        def receive(expected):
+            seen.extend(expect(guest.stdout, expected, deadline))
+
         try:
             # All requests and acks together fit in a single pipe buffer.
             os.set_blocking(guest.stdin.fileno(), False)
             if scenario != 'before greeting':
-                exchange(guest, deadline, scenario)
+                exchange(send, receive, scenario)
             if scenario == 'wipe fault':
                 receipt, status = b'', 37
             elif scenario in ('success timeout', 'failure timeout'):
                 receipt, status = b'', 35
             elif scenario == 'maximum':
                 receipt, status = b'0000000000000006 FORM BOOT DONE\n', 33
+            elif scenario == 'all-six':
+                receipt, status = b'000000000000000a FORM BOOT DONE\n', 33
             elif scenario not in ('normal', 'trailing'):
                 receipt, status = b'FORM BOOT FAIL\n', 35
             else:
                 receipt, status = b'0000000000000007 FORM BOOT DONE\n', 33
-            expect(guest.stdout, receipt, deadline)
-            expect(guest.stdout, b'', deadline)
+            receive(receipt)
+            receive(b'')
             actual = guest.wait(timeout=remaining(deadline))
             if actual != status:
                 raise ValueError(f'expected QEMU status {status}, received {actual}')
+            return sent, seen
         finally:
             if guest.poll() is None:
                 guest.kill()  # Popen context reaps on every exit path.
 
 
+def compare(elf):
+    # Keep the independent per-turn expectations above. Also hand the bytes
+    # actually written/read to Lean, without any reply or call-count hints.
+    root = Path(__file__).resolve().parents[2]
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        for label in ('normal', 'maximum', 'all-six', 'trailing', 'stale ack', 'oversize', 'partial', 'missing ack'):
+            try:
+                sent, seen = boot(elf, label)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                raise SystemExit(f'{label} boot: {exc}') from exc
+            (Path(tmp) / f'{label}.in').write_bytes(sent)
+            (Path(tmp) / f'{label}.out').write_bytes(seen)
+        (Path(tmp) / 'suffix').write_bytes(TRAILING)
+        subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/proof-witness/PilotCapture.lean', tmp],
+                       cwd=root, check=True, timeout=60)
+
+
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         raise SystemExit('usage: serial_pilot.py pilot.elf')
-    for label in ('normal', 'maximum', 'trailing', 'stale ack', 'oversize', 'partial', 'missing ack'):
-        try:
-            boot(sys.argv[1], label)
-        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-            raise SystemExit(f'{label} boot: {exc}') from exc
+    compare(sys.argv[1])
     print('PASS: six UART exchanges, seven ring-3 calls. Four protocol failure boots halted.')
     print('PASS: queued seventh request produced no additional reply or guest call.')
     print('PASS: six maximum frames, fuel exhaustion and two cancellations, six ring-3 calls.')
+    print('PASS: two full programs then four empty ones at zero fuel, ten ring-3 calls.')
 
     # Build negative fixtures separately, never change the normal pilot.
     original = Path(sys.argv[1]).read_bytes()
