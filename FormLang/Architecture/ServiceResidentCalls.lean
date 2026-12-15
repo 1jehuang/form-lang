@@ -141,6 +141,38 @@ private theorem erased (r : ServicePilotNormal.Result q x out) : Cleared (raw ou
   · exact (ServicePilotRestoreRaw.private_byte out _ a (.inl ⟨lo,hi⟩)).trans (r.arena a lo hi)
   · exact (ServicePilotRestoreRaw.private_byte out _ a (.inr (.inl ⟨lo,hi⟩))).trans (r.frame a lo hi)
 
+structure Reused (b : ByteArray) (q : Request) (x y : XSt) : Prop where
+  source : Source b y
+  peer : y.m.mem (token false + 16) = token true
+  vector : y.m.mem 0x117000 = 129
+  clean : Cleared y
+  count : counter y = (counter x + 1) % W64
+  result : ServicePilotNormal.Result q x y
+
+/-- Does not depend on the particular staging function. This also applies
+to a controller that has made its own packet, ledger and caller stores. -/
+theorem reuse {scratch u : St} {mem : Bytes} {gf : Nat → Nat} (ok : Checks b)
+    (e : Execution b q x scratch mem gf u z out n) : Reused b q x (raw out x.m.mem) := by
+  have keep := ServicePilotRecurring.retained ok e
+  have c := e.start.context
+  have vec := (control e _ (.inr (.inr (by decide)))).trans c.vector
+  have clean := erased e.result
+  refine ⟨⟨ServicePilotRestoreRaw.byteTables keep.tables _,?_⟩,?_,?_,clean,?_,
+    ⟨e.result.sp,e.result.regs,?_,e.result.canonical,e.result.answer,clean.arena,clean.frame,clean.token⟩⟩
+  · exact (off _ _ (by decide)).trans (keep.root.trans ((control e _ (.inl rfl)).trans
+      (c.root.trans e.start.job)))
+  · exact (off _ _ (by decide)).trans (keep.peer.trans ((control e _ (.inr (.inl rfl))).trans c.peer))
+  · exact (off _ _ (by decide)).trans (keep.vector.trans vec)
+  · have inc := keep.counter
+    rw [ite_eq_left vec] at inc
+    have before := (control e 0x117018 (.inr (.inr (by decide)))).trans
+      ((e.start.prepared.controller _ (by decide)).trans e.start.saved.counter)
+    exact (off _ _ (by decide)).trans (inc.trans (congrArg (fun v => (v+1)%W64) before))
+  · intro a ha
+    have := e.start.saved.room
+    have := e.start.saved.sp
+    exact (off _ _ (by unfold ServicePilotKeptMasked.Masked; omega)).trans (e.result.above a ha)
+
 structure Returned (b : ByteArray) (ram : Bytes) (s : Setup) (x : XSt) (q : Request)
     (y : XSt) (n : Nat) : Prop where
   live : Live b ram y
@@ -158,33 +190,22 @@ structure Returned (b : ByteArray) (ram : Bytes) (s : Setup) (x : XSt) (q : Requ
 projection back to physical slots, rather than establishing a cold start. -/
 theorem Round.returned (ok : Checks b) (r : Round b ram s x q y n) : Returned b ram s x q y n := by
   obtain ⟨u,z,out,k,e,rfl,rfl⟩ := r.run
-  have keep := ServicePilotRecurring.retained ok e
-  have c := e.start.context
+  have keep := reuse ok e
   have small := e.start.entry.small
   have p := r.placement
   have lo := s.lo
   have hi := s.hi
   let y := raw out (input x q s).m.mem
-  have vec := (control e _ (.inr (.inr (by decide)))).trans c.vector
+  have staged : counter (input x q s) = counter x := p.below _ (by omega)
   have count : counter y = (counter x + 1) % W64 := by
-    have inc := keep.counter
-    rw [ite_eq_left vec] at inc
-    have before := (control e 0x117018 (.inr (.inr (by decide)))).trans
-      ((e.start.prepared.controller _ (by decide)).trans (e.start.saved.counter.trans (p.below _ (by omega))))
-    exact (off _ _ (by decide)).trans (inc.trans (congrArg (fun v => (v+1)%W64) before))
+    rw [keep.count,staged]
   have caller (a : Nat) (ha : s.sp ≤ a) : y.m.mem a = (input x q s).m.mem a :=
-    (off _ _ (by unfold ServicePilotKeptMasked.Masked; omega)).trans
-      (e.result.above a (by rw [p.stack]; exact ha))
+    keep.result.above a (by rw [p.stack]; exact ha)
   have outside (a : Nat) (ha : s.sp < a) (apart : a < 0x11b900 ∨ 0x11b900 + 8*q.code.length ≤ a) :
       y.m.mem a = x.m.mem a :=
     (caller a (by omega)).trans (p.outside a (by omega) apart)
-  refine ⟨⟨⟨ServicePilotRestoreRaw.byteTables keep.tables _,?_⟩,?_,?_,?_,?_⟩,
-    erased e.result,count,e.result.answer,⟨by omega,e.cost⟩,
-    e.result.sp.trans (congrArg (· + 8) p.stack),e.result.regs,caller,outside⟩
-  · exact (off _ _ (by decide)).trans (keep.root.trans ((control e _ (.inl rfl)).trans
-      (c.root.trans e.start.job)))
-  · exact (off _ _ (by decide)).trans (keep.peer.trans ((control e _ (.inr (.inl rfl))).trans c.peer))
-  · exact (off _ _ (by decide)).trans (keep.vector.trans vec)
+  refine ⟨⟨keep.source,keep.peer,keep.vector,?_,?_⟩,keep.clean,count,keep.result.answer,⟨by omega,e.cost⟩,
+    keep.result.sp.trans (congrArg (· + 8) p.stack),keep.result.regs,caller,outside⟩
   · rw [count]; exact Nat.mod_lt _ (by decide)
   · intro a ha apart
     exact (outside a (by omega) (by omega)).trans (r.live.intact a ha apart)
@@ -303,6 +324,7 @@ theorem loaded (pages : ServiceResidentPages.check b) (ok : Checks b)
   exact ⟨y,n,h,h.result ok⟩
 
 #print axioms boot
+#print axioms reuse
 #print axioms Round.witness
 #print axioms Round.returned
 #print axioms History.unique
