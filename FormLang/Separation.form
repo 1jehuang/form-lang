@@ -1,0 +1,169 @@
+import Core
+import Order
+
+# Total heaps, no decidable footprint or equality of functions required.
+def Heap : Type -> Type -> Type := fun (A : Type) (V : Type) => A -> V
+def Agree : forall (A : Type) (V : Type), (A -> Prop) -> Heap A V -> Heap A V -> Prop :=
+  fun (A : Type) (V : Type) (fp : A -> Prop) (h : Heap A V) (k : Heap A V) =>
+    forall (a : A), fp a -> Eq V (h a) (k a)
+def Untouched : forall (A : Type) (V : Type), (A -> Prop) -> Heap A V -> Heap A V -> Prop :=
+  fun (A : Type) (V : Type) (fp : A -> Prop) (h : Heap A V) (k : Heap A V) =>
+    forall (a : A), (fp a -> VoidP) -> Eq V (k a) (h a)
+
+# Compare the footprint and the entire charge, not just a projection.
+def MatchAt : forall (A : Type) (V : Type) (C : Type), (A -> Prop) ->
+    Step (Heap A V) C -> Step (Heap A V) C -> Heap A V -> Heap A V -> Prop :=
+  fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C) (g : Step (Heap A V) C)
+    (h : Heap A V) (k : Heap A V) =>
+    Both (Agree A V fp (post (Heap A V) C f h) (post (Heap A V) C g k))
+      (Eq C (cost (Heap A V) C f h) (cost (Heap A V) C g k))
+def WritesIn : forall (A : Type) (V : Type) (C : Type), (A -> Prop) -> Step (Heap A V) C -> Prop :=
+  fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C) =>
+    forall (h : Heap A V), Untouched A V fp h (post (Heap A V) C f h)
+def ReadsIn : forall (A : Type) (V : Type) (C : Type), (A -> Prop) -> Step (Heap A V) C -> Prop :=
+  fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C) =>
+    forall (h : Heap A V) (k : Heap A V), Agree A V fp h k -> MatchAt A V C fp f f h k
+def Local : forall (A : Type) (V : Type) (C : Type), (A -> Prop) -> Step (Heap A V) C -> Prop :=
+  fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C) =>
+    Both (WritesIn A V C fp f) (ReadsIn A V C fp f)
+theorem local_intro : forall (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C),
+    WritesIn A V C fp f -> ReadsIn A V C fp f -> Local A V C fp f
+  by term fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C) =>
+    both_intro (WritesIn A V C fp f) (ReadsIn A V C fp f)
+theorem local_writes : forall (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C),
+    Local A V C fp f -> WritesIn A V C fp f
+  by term fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C) =>
+    both_left (WritesIn A V C fp f) (ReadsIn A V C fp f)
+theorem local_reads : forall (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C),
+    Local A V C fp f -> ReadsIn A V C fp f
+  by term fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C) =>
+    both_right (WritesIn A V C fp f) (ReadsIn A V C fp f)
+
+theorem local_skip : forall (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (zero : C),
+    Local A V C fp (skipC (Heap A V) C zero)
+  by term fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (zero : C) =>
+    local_intro A V C fp (skipC (Heap A V) C zero)
+      (fun (h : Heap A V) (a : A) (out : fp a -> VoidP) => refl V (h a))
+      (fun (h : Heap A V) (k : Heap A V) (e : Agree A V fp h k) =>
+        both_intro (Agree A V fp h k) (Eq C zero zero) e (refl C zero))
+
+theorem match_charge : forall (C : Type) (add : C -> C -> C) (x : C) (y : C) (u : C) (v : C),
+    Eq C x u -> Eq C y v -> Eq C (add x y) (add u v)
+  by term fun (C : Type) (add : C -> C -> C) (x : C) (y : C) (u : C) (v : C)
+    (l : Eq C x u) (r : Eq C y v) =>
+    l (fun (z : C) => Eq C (add x y) (add z v)) (congr C C (add x) y v r)
+
+theorem local_seq : forall (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (add : C -> C -> C)
+    (f : Step (Heap A V) C) (g : Step (Heap A V) C), Local A V C fp f -> Local A V C fp g ->
+    Local A V C fp (seqC (Heap A V) C add f g)
+  by term fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (add : C -> C -> C)
+    (f : Step (Heap A V) C) (g : Step (Heap A V) C) (hf : Local A V C fp f) (hg : Local A V C fp g) =>
+    local_intro A V C fp (seqC (Heap A V) C add f g)
+      (fun (h : Heap A V) (a : A) (out : fp a -> VoidP) =>
+        trans V (post (Heap A V) C g (post (Heap A V) C f h) a) (post (Heap A V) C f h a) (h a)
+          (local_writes A V C fp g hg (post (Heap A V) C f h) a out) (local_writes A V C fp f hf h a out))
+      (fun (h : Heap A V) (k : Heap A V) (e : Agree A V fp h k) (Z : Prop)
+        (done : Agree A V fp (post (Heap A V) C g (post (Heap A V) C f h))
+            (post (Heap A V) C g (post (Heap A V) C f k)) ->
+          Eq C (cost (Heap A V) C (seqC (Heap A V) C add f g) h)
+            (cost (Heap A V) C (seqC (Heap A V) C add f g) k) -> Z) =>
+        local_reads A V C fp f hf h k e Z
+          (fun (mid : Agree A V fp (post (Heap A V) C f h) (post (Heap A V) C f k))
+            (left : Eq C (cost (Heap A V) C f h) (cost (Heap A V) C f k)) =>
+            local_reads A V C fp g hg (post (Heap A V) C f h) (post (Heap A V) C f k) mid Z
+              (fun (endAgree : Agree A V fp (post (Heap A V) C g (post (Heap A V) C f h))
+                  (post (Heap A V) C g (post (Heap A V) C f k)))
+                (right : Eq C (cost (Heap A V) C g (post (Heap A V) C f h))
+                  (cost (Heap A V) C g (post (Heap A V) C f k))) =>
+                done endAgree (match_charge C add (cost (Heap A V) C f h) (cost (Heap A V) C g (post (Heap A V) C f h))
+                  (cost (Heap A V) C f k) (cost (Heap A V) C g (post (Heap A V) C f k)) left right))))
+
+theorem local_iter : forall (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (zero : C) (add : C -> C -> C)
+    (f : Step (Heap A V) C), Local A V C fp f -> forall (n : Count), IsCount n ->
+    Local A V C fp (iterC (Heap A V) C zero add n f)
+  by term fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (zero : C) (add : C -> C -> C)
+    (f : Step (Heap A V) C) (hf : Local A V C fp f) (n : Count) (hn : IsCount n) =>
+    hn (fun (m : Count) => Local A V C fp (iterC (Heap A V) C zero add m f)) (local_skip A V C fp zero)
+      (fun (m : Count) => local_seq A V C fp add f (iterC (Heap A V) C zero add m f) hf)
+
+# The guard of a branch cannot distinguish heaps that agree on fp.
+def FpGuard : forall (A : Type) (V : Type), (A -> Prop) -> (Heap A V -> Bool) -> Prop :=
+  fun (A : Type) (V : Type) (fp : A -> Prop) (c : Heap A V -> Bool) =>
+    forall (h : Heap A V) (k : Heap A V), Agree A V fp h k -> forall (P : Bool -> Prop), P (c h) -> P (c k)
+theorem local_ite : forall (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (c : Heap A V -> Bool)
+    (f : Step (Heap A V) C) (g : Step (Heap A V) C), (forall (h : Heap A V), IsBool (c h)) ->
+    FpGuard A V fp c -> Local A V C fp f -> Local A V C fp g -> Local A V C fp (iteC (Heap A V) C c f g)
+  by term fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (c : Heap A V -> Bool)
+    (f : Step (Heap A V) C) (g : Step (Heap A V) C) (hc : forall (h : Heap A V), IsBool (c h))
+    (guard : FpGuard A V fp c) (hf : Local A V C fp f) (hg : Local A V C fp g) =>
+    local_intro A V C fp (iteC (Heap A V) C c f g)
+      (fun (h : Heap A V) => hc h (fun (b : Bool) => Untouched A V fp h
+          (b (Heap A V) (post (Heap A V) C f h) (post (Heap A V) C g h)))
+        (local_writes A V C fp f hf h) (local_writes A V C fp g hg h))
+      (fun (h : Heap A V) (k : Heap A V) (e : Agree A V fp h k) =>
+        guard h k e (fun (b : Bool) => MatchAt A V C fp (iteC (Heap A V) C c f g)
+          (iteC (Heap A V) C (fun (u : Heap A V) => b) f g) h k)
+          (hc h (fun (b : Bool) => MatchAt A V C fp
+              (iteC (Heap A V) C (fun (u : Heap A V) => b) f g)
+              (iteC (Heap A V) C (fun (u : Heap A V) => b) f g) h k)
+            (local_reads A V C fp f hf h k e) (local_reads A V C fp g hg h k e)))
+
+# This is a separate syntax fold, not a hypothesis about execution. Both
+# subtrees must pass even if one is dead. Repetition checks the body once.
+# The unused type argument puts the predicate in Prog's fold universe.
+def GuardTree : Type1 := Type -> Prop
+def guardLeaf : GuardTree := fun (X : Type) => VoidP -> VoidP
+def guardPair : GuardTree -> GuardTree -> GuardTree :=
+  fun (x : GuardTree) (y : GuardTree) (X : Type) => Both (x X) (y X)
+def guardIte : forall (A : Type) (V : Type), (A -> Prop) -> (Heap A V -> Bool) ->
+    GuardTree -> GuardTree -> GuardTree :=
+  fun (A : Type) (V : Type) (fp : A -> Prop) (c : Heap A V -> Bool) (x : GuardTree) (y : GuardTree) (X : Type) =>
+    Both (FpGuard A V fp c) (guardPair x y X)
+def FpBranches : forall (O : Type) (A : Type) (V : Type), (A -> Prop) -> Prog O (Heap A V) -> Prop :=
+  fun (O : Type) (A : Type) (V : Type) (fp : A -> Prop) (p : Prog O (Heap A V)) =>
+    p GuardTree (fun (o : O) => guardLeaf) guardLeaf guardPair (guardIte A V fp)
+      (fun (n : Count) (x : GuardTree) => x) Prop
+
+theorem exec_local : forall (O : Type) (A : Type) (V : Type) (C : Type) (fp : A -> Prop)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step (Heap A V) C),
+    (forall (o : O), Local A V C fp (ops o)) -> forall (p : Prog O (Heap A V)),
+    FoldRel O (Heap A V) p -> FpBranches O A V fp p -> Local A V C fp (exec O (Heap A V) C zero add ops p)
+  by term fun (O : Type) (A : Type) (V : Type) (C : Type) (fp : A -> Prop)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step (Heap A V) C) (hop : forall (o : O), Local A V C fp (ops o))
+    (p : Prog O (Heap A V)) (hp : FoldRel O (Heap A V) p) =>
+    hp (Step (Heap A V) C) GuardTree ops (fun (o : O) => guardLeaf) (skipC (Heap A V) C zero) guardLeaf
+      (seqC (Heap A V) C add) guardPair (iteC (Heap A V) C) (guardIte A V fp)
+      (iterC (Heap A V) C zero add) (fun (n : Count) (x : GuardTree) => x)
+      (fun (f : Step (Heap A V) C) (x : GuardTree) => x Prop -> Local A V C fp f)
+      (fun (o : O) (ok : guardLeaf Prop) => hop o) (fun (ok : guardLeaf Prop) => local_skip A V C fp zero)
+      (fun (f : Step (Heap A V) C) (g : Step (Heap A V) C) (x : GuardTree) (y : GuardTree)
+        (hf : x Prop -> Local A V C fp f) (hg : y Prop -> Local A V C fp g) (ok : guardPair x y Prop) =>
+        local_seq A V C fp add f g (hf (both_left (x Prop) (y Prop) ok)) (hg (both_right (x Prop) (y Prop) ok)))
+      (fun (c : Heap A V -> Bool) (f : Step (Heap A V) C) (g : Step (Heap A V) C) (x : GuardTree) (y : GuardTree)
+        (hc : forall (h : Heap A V), IsBool (c h)) (hf : x Prop -> Local A V C fp f) (hg : y Prop -> Local A V C fp g)
+        (ok : guardIte A V fp c x y Prop) =>
+        ok (Local A V C fp (iteC (Heap A V) C c f g)) (fun (guard : FpGuard A V fp c) (subs : guardPair x y Prop) =>
+          local_ite A V C fp c f g hc guard (hf (both_left (x Prop) (y Prop) subs)) (hg (both_right (x Prop) (y Prop) subs))))
+      (fun (f : Step (Heap A V) C) (x : GuardTree) (hf : x Prop -> Local A V C fp f)
+        (n : Count) (hn : IsCount n) (ok : x Prop) => local_iter A V C fp zero add f (hf ok) n hn)
+
+def Framed : forall (A : Type) (V : Type) (C : Type), (A -> Prop) -> Step (Heap A V) C ->
+    Heap A V -> Heap A V -> Prop :=
+  fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C) (small : Heap A V) (big : Heap A V) =>
+    Both (Untouched A V fp big (post (Heap A V) C f big)) (MatchAt A V C fp f f big small)
+theorem frame_local : forall (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C),
+    Local A V C fp f -> forall (small : Heap A V) (big : Heap A V), Agree A V fp small big -> Framed A V C fp f small big
+  by term fun (A : Type) (V : Type) (C : Type) (fp : A -> Prop) (f : Step (Heap A V) C) (hf : Local A V C fp f)
+    (small : Heap A V) (big : Heap A V) (e : Agree A V fp small big) =>
+    both_intro (Untouched A V fp big (post (Heap A V) C f big)) (MatchAt A V C fp f f big small)
+      (local_writes A V C fp f hf big)
+      (local_reads A V C fp f hf big small (fun (a : A) (inside : fp a) => symm V (small a) (big a) (e a inside)))
+theorem frame : forall (O : Type) (A : Type) (V : Type) (C : Type) (fp : A -> Prop)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step (Heap A V) C),
+    (forall (o : O), Local A V C fp (ops o)) -> forall (p : Prog O (Heap A V)),
+    FoldRel O (Heap A V) p -> FpBranches O A V fp p -> forall (small : Heap A V) (big : Heap A V),
+    Agree A V fp small big -> Framed A V C fp (exec O (Heap A V) C zero add ops p) small big
+  by term fun (O : Type) (A : Type) (V : Type) (C : Type) (fp : A -> Prop)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step (Heap A V) C) (hop : forall (o : O), Local A V C fp (ops o))
+    (p : Prog O (Heap A V)) (hp : FoldRel O (Heap A V) p) (guards : FpBranches O A V fp p) =>
+    frame_local A V C fp (exec O (Heap A V) C zero add ops p) (exec_local O A V C fp zero add ops hop p hp guards)
