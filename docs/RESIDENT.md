@@ -172,6 +172,30 @@ and specified interfaces, not statistical properties of the tests.
 | Memory | Checked pages confine permitted user walks. The separate DMA result assumes complete sequential effective requests, no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
 | Shutdown | Under the stated serial supply, `Execution.shutdown` links the last sampled status to the last byte, saved frame, return and clean wipe. The terminal plan has 10,243 qword stores and 10,240 readback probes. Three scalar clears are not read back. The erasure lower bounds assume bounded contiguous transfers, all-dirty memory or fresh residue detection, not physical remanence. |
 
+### A failed ACK after a published reply
+
+[`Online.refused_ack`](../FormLang/Architecture/ServiceResidentAbort.lean)
+starts at READY or any completed NEXT. Once the batch parser succeeds,
+turn rejection is equivalent to a first wrong or incomplete 17-byte echo.
+[`Wire.unique`](../FormLang/Architecture/ServiceResidentAbortWire.lean)
+fixes the occurrence, including when packets repeat. The wire contains
+exactly the earlier replies and the current one, not the remaining replies,
+NEXT or DONE. A short input models refusal once a missing read times out or
+errors. It does not prove the device will return.
+
+At that same publication, [`Cut.rows`](../FormLang/Architecture/ServiceResidentAbortCut.lean)
+accounts for every guest row from the original header through this reply.
+The pending rows have not run. The guest does not reverse the current debit,
+and its terminal wipe is **not** a refund of any host reservation. The
+accepted owner mask gives a zero failure value. [The register proof](../FormLang/Architecture/ServiceResidentAbortFlag.lean)
+carries it through the preceding probes and service calls to the linked
+`MOV ECX,R14D` at `0x11e77c`. The common RET restores the saved caller.
+The ordinary wiped-memory observer gives `0x11` and no readback can give
+clean status `0x10`. Wiping also clears pending slots. This holds even if
+the reader changes local words in `[0x11af60,0x11afe8)` while preserving RSP,
+R14 and memory outside that range. [This frame](../FormLang/Architecture/ServiceResidentAbortLocals.lean)
+is a projection of the reader, not a proof of arbitrary controller failures.
+
 ### Costs and calibration
 
 A full turn needs at most 17 selector invocations including the miss, 32 flag
@@ -216,7 +240,11 @@ their stated information and access models.
 The normal checks exercise native selection for 1,048,602 ring inputs,
 99 rounds and 800 predicted replies in one boot, the joint peak, refusal
 cases, account and queue limits, partial commits and process death before
-the first ACK. The [offline export](../scripts/kernel/PACKAGE.md) runs the
+the first ACK. A [second-batch test](../scripts/kernel/test_machine.py)
+completes owner 1, receives NEXT, then acknowledges owner 2 and corrupts
+the session, sequence or owner field for owner 0 in separate runs. All
+three TCG runs ended with EOF and status 35 before another reply or marker.
+The [offline export](../scripts/kernel/PACKAGE.md) runs the
 same service from a read-only tree. Virtual BIOS and UEFI boots test load
 compatibility, not the admitted microvm profile. KVM runs a separate gate.
 

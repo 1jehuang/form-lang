@@ -495,8 +495,11 @@ emulator and the trusted checkout are not independently verified by hashes.
 
 The December 15, 2026 21:25 UTC development check passed 2,233 SERVICE proof
 roots, 9,476 pilot declarations across 246 modules and 6,604 resident
-declarations across 123 modules. The paired
-witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
+declarations across 123 modules. The subsequent 21:44 UTC
+[resident refusal check](RESIDENT.md#a-failed-ack-after-a-published-reply)
+audited 6,716 declarations across 133 resident modules. All 39 resident
+tests passed, including three second-batch ACK refusal cases. The resident
+ELF was unchanged. The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
 in **782 steps** with both reservations set to 2. Gas 257 took the refusal
