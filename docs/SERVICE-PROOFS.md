@@ -43,10 +43,13 @@ are not operator approval or proof that a production artifact is trusted.
 
 ## Physical byte and device projections
 
-`ServicePlatformConsole.execute` combines the staged post-DMA handoff,
+`ServicePlatformConsole.all_runs` combines the staged post-DMA handoff,
 projected mode switch, all nine loaded procedure bindings, native job results,
-loaded paired execution and modeled 119-byte transmit queue. The gate also
-audits the read-only DMA disclosure and unfair IRQ starvation counterexamples,
+loaded paired execution and modeled 119-byte transmit queue. It constructs a
+linked pair per handoff and proves that every completed voluntary pair with
+the given restores and gate flags satisfies the contract. The read count is
+fixed by the UART readiness bits. The gate also audits the read-only DMA
+disclosure and unfair IRQ starvation counterexamples,
 the separate six-tick witness and refusal of timeout prefixes. See the
 [x86 reference contract](SERVICE-PLATFORM.md) for premises and the separate
 `--exercise` command, which runs both real VM launches and the native timing
@@ -143,8 +146,10 @@ The gate also audits the following interfaces. They are not yet one persistent x
   It does not cover torn writes, resets, host crashes or physical erasure.
 
 * `ServiceLoaderTrace.staged_execute` threads actual segment-loaded RAM
-  through both modeled yields and terminal lanes. It does not execute firmware,
-  setup, cache changes, instruction fetches or console hardware continuously.
+  through both modeled yields and terminal lanes. `staged_result` gives the
+  same contract, including the guest cost bound, for any such linked pair.
+  Neither executes firmware, setup, cache changes, instruction fetches or
+  console hardware continuously.
 * `ServiceTimerChain` links timer frames, handler and wrapper dispatch to
   normalized histories. With three credits each, the conditional retirement
   bounds are five and six calls. Interrupt delivery and protected intermission

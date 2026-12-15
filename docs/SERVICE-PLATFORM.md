@@ -70,11 +70,18 @@ that particular UART, legacy timer routing or a debug exit device.
 
 ## Proved, conditional on the models
 
-Start at [ServicePlatformConsole.execute](../FormLang/Architecture/ServicePlatformConsole.lean).
-It gives one paired witness with shared post-traffic RAM, linked code,
-Form results and a queue observation. The component theorems quantify over
-allowed inputs and device choices. This is **not** one continuous instruction
-trace through reset, firmware, every interrupt and every call.
+Start at [ServicePlatformConsole.all_runs](../FormLang/Architecture/ServicePlatformConsole.lean).
+Fix a bounded-ready UART stream. For **each** allowed post-DMA handoff and
+entry state, the theorem constructs a loaded pair and covers **every**
+completed voluntary pair connected to those restores with the same gate
+flag transform. All have the same results, private-memory clearing, queue
+and read count. The count is chosen before the incoming RAM, scratch state,
+flag transform or retirement hook. `execute` remains the single-witness API.
+
+The quantified [pair](../FormLang/Architecture/ServiceRun.lean) includes
+linked guest paths, completed bounded serial rows, resets and dispatches.
+This is **not** a proof that every physical execution reaches that boundary,
+or one continuous instruction trace through reset, firmware and interrupts.
 
 1. [ServiceDma](../FormLang/Hardware/ServiceDma.lean) models a finite sequential
    list of effective requester translations with no bypass, including reads.
@@ -107,16 +114,21 @@ trace through reset, firmware, every interrupt and every call.
    reconstructs both jobs and three credits per slot. Every modeled native
    execution for those jobs retires with 42 and 255 respectively. The separate
    loaded trace includes restores, voluntary yields, both guest paths, private
-   scrub, dispatch and receipts. The immediate-ready witness bounds selected
-   slices at 24,855 instructions, not all boot, interrupt, or I/O work.
-   Form logical job memory is distinct from the x86 byte memory.
+   scrub, dispatch and receipts. [ServiceLoaderTrace.staged_result](../FormLang/Architecture/ServiceLoaderTrace.lean)
+   derives guest costs from deterministic shim and return paths. Including
+   both yield dispatches, each such pair has `p.counted + 44` at most
+   `23019 + 2*rowBound B`, or 24,855 instructions for `B = 1`. This excludes
+   trap/restore glue, quota execution, DONE and host work. Form logical job
+   memory is distinct from the x86 byte memory.
 5. [ServicePortLog.read_cursor](../FormLang/Architecture/ServicePortLog.lean)
    derives the first-ready cursor from the decoded row instructions. Both
    52-byte rows and the monitored 15-byte DONE suffix share one LSR stream.
    Assuming THRE within every `B` consecutive samples, all matching modeled
    [device attempts](../FormLang/Architecture/ServicePlatformUart.lean) from
    an empty queue produce the exact 119 bytes after 119 to `119*B` status
-   reads. A matching attempt sequence exists. Without readiness, any timeout
+   reads. A matching attempt sequence exists. `cursor_unique` also compares
+   completions with different polling bounds or other status bits: equal
+   THRE bits suffice for equal read counts. Without readiness, any timeout
    prefix of this stream is refused at **every** status. A successful release
    requires the exact transcript and status 33. The bounded monitor does not
    implement a timeout in the assembly loop. Queueing is not wire delivery.
@@ -133,9 +145,10 @@ trace through reset, firmware, every interrupt and every call.
 
 ## Observed, not proved
 
-On December 15, 2026 UTC the integrated check passed the transitive axiom
-audit of 736 SERVICE proof roots, the separate pilot audit, file comparisons
-and mutation tests. Both template and staged image have 105,836 bytes. The
+On December 15, 2026 at 05:58 UTC the integrated check passed the transitive
+axiom audit of 741 SERVICE proof roots, the separate pilot audit of 8,310
+declarations across 171 modules, file comparisons and mutation tests.
+Both template and staged image have 105,836 bytes. The
 [guest check](../scripts/service-platform/guest.py) uses fresh disposable
 accounts and anchors. It runs real ingress, the SERVICE checker and the
 normal guardian with TCG and KVM (userspace IRQ chip, no fallback). Each
@@ -157,10 +170,10 @@ each. The invocation uses 64 repetitions of `[1,0,2,1]` on 224 and checks 32,
 unchanged program and guards. The reset dirties 1,024 words once per batch,
 then repeatedly scrubs the hot arena and checks zeroes and guards at the end.
 
-| Batch duration in ns | Original median | Maximum accepted | Integrated run |
-| --- | ---: | ---: | ---: |
-| invoke256 | 1,790,039 | 2,237,548 | 1,740,116 |
-| reset1024 | 2,260,427 | 2,825,533 | 2,253,667 |
+| Batch duration in ns | Original median | Maximum accepted | 04:19 UTC | 05:58 UTC |
+| --- | ---: | ---: | ---: | ---: |
+| invoke256 | 1,790,039 | 2,237,548 | 1,740,116 | 1,792,701 |
+| reset1024 | 2,260,427 | 2,825,533 | 2,253,667 | 2,258,532 |
 
 Each figure uses the median of three process medians. Either result more
 than 25% above its reference fails, with no fastest-run selection, retries
@@ -169,10 +182,11 @@ frequency, temperature and harness overhead can affect it. It measures
 neither whole-service latency nor worst-case time. A passing result is not
 evidence of a speedup.
 
-A later check on the same host refused the comparison before launching either
+Between these runs, a check refused the comparison before launching either
 guest: `cpu0.energy_performance_preference` was `performance` instead of the
 reference `balance_power`. This is environment drift, **not** a measured
-slowdown. No power policy or baseline was changed to make the check pass.
+slowdown. The host matched the original profile again at 05:58 UTC. The
+checker never changed the power policy or the baseline.
 
 ## What remains to establish
 
