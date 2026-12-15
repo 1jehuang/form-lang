@@ -24,26 +24,37 @@ namespace Abort
 
 /-- After the common near RET the normal wiped-memory observer reports
 failure. Even an arbitrary readback oracle cannot turn it into success. -/
-structure Shutdown (x v z : XSt) : Prop where
-  ret : Return.Post z (fail z) false
-  restored : Callee x (Return.afterRet (fail z))
-  refused : let w := Return.afterRet (fail z)
+structure Shutdown (x v z : XSt) (result : XSt := fail z) : Prop where
+  ret : Return.Post z result false
+  restored : Callee x (Return.afterRet result)
+  refused : let w := Return.afterRet result
     observe resident (route resident (UInt32.ofNat (w.r 0))) (memory (wipe resident (bytes w))) = some 0x11
-  noSuccess : let w := Return.afterRet (fail z)
+  noSuccess : let w := Return.afterRet result
     ∀ rd, observe resident (route resident (UInt32.ofNat (w.r 0))) rd ≠ some 0x10
-  same : wipe resident (bytes (Return.afterRet (fail z))) = wipe resident (bytes v)
-  ready : ServiceResidentPages.Ready resident (wipe resident (bytes (Return.afterRet (fail z))))
+  same : wipe resident (bytes (Return.afterRet result)) = wipe resident (bytes v)
+  ready : ServiceResidentPages.Ready resident (wipe resident (bytes (Return.afterRet result)))
 
-theorem Cut.shutdown (a : Cut ram x f h es y b pre e post v) (ok : Batch.Valid h s b)
-    (l : Locals v z) : Shutdown x v z := by
-  obtain ⟨_,_,live,_⟩ := a.ledger
-  obtain ⟨r,c,obs,eq⟩ := l.restore live.sp a.saved (a.selector.trans (zero ok))
-  refine ⟨r,c,obs,?_,eq,?_⟩
+/-- The near RET, ECX test and terminal observer are common to the
+publication branch, direct intake refusal and both marker loops. -/
+theorem shutdown_of_post {w : XSt} (saved : Prologue.Saved x z) (r : Return.Post z w false)
+    (eq : wipe resident (bytes z) = wipe resident (bytes v))
+    (tables : ServiceResidentPages.Ready resident (wipe resident (bytes v))) :
+    Shutdown x v z w := by
+  refine ⟨r,Callee.reload saved r,?_,?_,by rw [r.same,eq],by rw [r.same,eq]; exact tables⟩
+  · dsimp only
+    rw [r.branch, r.same]
+    exact r.terminal.status
   · dsimp only
     intro rd
     rw [r.branch]
     exact ServiceResidentWipe.failure Return.wipeCode rd
-  · rw [eq]; exact live.terminal.after
+
+theorem Cut.shutdown (a : Cut ram x f h es y b pre e post v) (ok : Batch.Valid h s b)
+    (l : Locals v z) : Shutdown x v z := by
+  obtain ⟨_,_,live,_⟩ := a.ledger
+  obtain ⟨r,_,_,eq⟩ := l.restore live.sp a.saved (a.selector.trans (zero ok))
+  rw [r.same] at eq
+  exact shutdown_of_post (a.saved.transport fun a lo _ => l.off a (.inr lo)) r eq live.terminal.after
 
 /-- The current in-memory publication determines the ticket that failed.
 The exact cost counts service slices up to this reply, not the wire or
@@ -100,6 +111,7 @@ theorem Online.refused_ack (p : Online ram x f h input output bs rs es s y k)
   · rintro ⟨pre,e,post,bad,_,a⟩
     exact ⟨pre,e,post,bad,a.trace⟩
 
+#print axioms Abort.shutdown_of_post
 #print axioms Abort.Cut.shutdown
 #print axioms Online.refused_ack
 end FormLang.Architecture.ServiceResident
