@@ -336,21 +336,61 @@ in a trusted scratch directory, not a proof that a loader will consume those exa
   walks into [0x117000, 0x200000), containing the controller and mailbox
   storage. This is not proof of dynamic translation or fault handling.
 * `ServicePilotCode.linked` ties the three procedures to the registered
-  encoders at pilot offsets. The surrounding call paths are not verified.
+  encoders at pilot offsets. This check alone does not cover their callers.
 * `KServicePacketAccess` proves index bounds in a Lean model of dispatch.
   `KServiceStream` and `KServiceAckWire` cover a buffered exchange and echo
   under serialized ownership. These are not proofs of actual C accesses,
   UART delivery, or processor store ordering.
 
+## From the loaded image through both startup probes
+
+`ServicePilotProbeBoot.execute` starts the charged call history on the
+machine returned by the probes, not on another copy of the image.
+
+1. `ServicePilotInitialArena.loaded_boot` starts from the unmodified
+   PT_LOAD projection, before any vector-129 store. The first reset leaves
+   a zero vector and counter. Projecting its saved RET reaches 0x1003a7.
+2. `ServicePilotProbeCall.fault` checks the live MOV and PUSH that mark the
+   private data and stack pages. UD2 saves its own PC (0x200017). The proof
+   uses the installed hardware gate for vector 6 and the linked no-error
+   stub, checks both markers, and follows the reset back to 0x1003b8.
+3. `ServicePilotProbeTimer.timer` permits any finite number of EB FE jumps
+   at 0x200027 before each of three raised, unshadowed IRQ0s. The first
+   two dispatches resume the actual interrupted machine with two ticks,
+   then one. The third reaches the guard with zero credit. Here the
+   expected vector is **32**, so this is a successful probe, not a normal
+   call timeout. After reset the saved return points to 0x1003c9.
+4. `ServicePilotProbeArm.ready` changes only the expected vector to 129.
+   The same raw state, including its page-table updates, starts the four
+   embedded calls with counter zero, then the serial history.
+
+For any parsable six-frame input and any modeled status stream,
+`ServicePilotProbeResult.execute` proves that status 16 requires and
+follows from both a completed exchange and the complete success receipt.
+If a transfer fails, only received bytes determine the paid prefix. Its
+terminal status is 17, with at most 1,664,000,000 status reads including
+the diagnostic. A completed exchange can still time out on its diagnostic.
+For a rejected input, `ServicePilotProbeRefusal.refused_iff` instead shows
+**existence** of a consistent stream with a full failure diagnostic. It
+does not assume a missing byte was received or promise progress on every
+stream.
+
+These are linked projections. The proof assumes installed and stable
+tables, successful supervisor accesses, the stated deliveries at spinner
+boundaries, and the mailbox, C-return, console and wipe contracts above.
+It does not step firmware, all assembly or C, or prove a device will
+generate the interrupts. A spinner without deliveries has no time bound.
+
 ## How many interrupts can a paid call survive?
 
-In the model, **two timer interrupts can return to the guest. A third
-ends the service in failure.** These are raised, unshadowed IRQ0s at live
-Invoke boundaries after CALL through the pending RET. A gap can be zero,
-including between two deliveries. Gate delivery, stable installed tables
-and successful supervisor accesses are assumptions. This does not establish
-physical recognition, PIC acknowledgement, a PIT deadline or interrupt
-safety during startup, in the shim or in supervisor code.
+During an ordinary paid call, **two timer interrupts can return to the
+guest. A third ends the service in failure.** These are raised, unshadowed
+IRQ0s at live Invoke boundaries after CALL through the pending RET. A gap
+can be zero, including between two deliveries. The proof assumes gate
+delivery, stable installed tables and successful supervisor accesses.
+It does not establish physical recognition, PIC acknowledgement, a PIT
+deadline or interrupt safety at arbitrary points during startup, in the
+shim or in supervisor code.
 
 * `ServicePilotTickReplay.continue_from` matches every prefix from the
   resumed cold state to the reference guest trace and supplies the rest
@@ -380,8 +420,9 @@ safety during startup, in the shim or in supervisor code.
   exchanges and partial writes. These are modeled observations, not proof
   that the compiled C or physical UART implements the exchange.
 
-The counted slices are guest steps, 11,283 steps per initial or returning
-reset, and 21 per continuing dispatch. The upper bound is 198,233 without
+For the ordinary history without the two probes, the counted slices are
+guest steps, 11,283 steps per initial or returning reset, and 21 per
+continuing dispatch. The upper bound is 198,233 without
 interrupts and 198,653 with up to 20 dispatches, including prefixes that
 expire. It excludes handler overhead, controller work and port operations.
 It is neither an elapsed-time bound nor an exact worst-case step count.
@@ -391,6 +432,13 @@ all ten calls take two interrupts just before RET. With the stated readiness
 bound, the six-packet `allSix` exchange leaves the peer suffix unread and
 the same charged run emits `000000000000000a FORM BOOT DONE` followed by
 LF, with status 16. This is a Lean witness, not a timed emulator run.
+
+Including startup, `ServicePilotProbeBoot.Run.work` adds two resets, four
+marker stores and two continuing probe dispatches, giving **221,265 plus
+the number of spinner jumps** for those slices. The same exclusions apply.
+`ServicePilotProbeSession.twenty_two` exhibits all 22 continuing dispatches
+under the readiness bound. The two probes leave the ten-call receipt
+unchanged.
 
 ## Trust boundary
 
