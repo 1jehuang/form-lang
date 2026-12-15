@@ -145,6 +145,29 @@ structure Execution (b : ByteArray) (q : Request) (x : XSt) (scratch : St)
   result : Result q x out
   cost : n + 3 ≤ 95*q.code.length + 78 ∧ n + 3 ≤ 24398
 
+/-- A completed guest returns to the word saved by this caller. -/
+theorem Started.finish {scratch mem gf} (s : Started b q x scratch u)
+    (c : Completed b q (guest b x u) z u mem gf out) :
+    (∃ w, XSteps Scrub.reset 0
+      (ServicePilotReset.enter (ServicePilotResetHits.prime (callee b mem u z gf))) 28 w 11283 ∧
+      ServicePilotReturn.finish b w = some (x.m.mem (x.r RSP),out)) ∧ Result q x out := by
+  have t := c.returned
+  have ptr : suspended (guest b x u) = suspended (before x) := ptr_eq s.prepared.controller
+  have saved := s.saved
+  have room := saved.room
+  have sp := saved.sp
+  have keep (a : Nat) (ha : suspended (before x) ≤ a) :
+      (guest b x u).m.mem a = (before x).m.mem a := by
+    exact s.prepared.controller a (by omega)
+  obtain ⟨w,run,_,done⟩ := t.reset
+  rw [ptr,keep _ (by omega),saved.ra] at done
+  refine ⟨⟨w,run,done⟩,⟨?_,?_,?_,t.canonical,t.answer,t.post.arena,
+    t.post.frame,t.post.dead⟩⟩
+  · rw [t.sp,ptr]; omega
+  · intro k hk; rw [t.regs k hk,ptr,keep _ (by omega),saved.regs k hk]
+  · intro a ha
+    exact (t.caller a (by omega)).trans ((keep a (by omega)).trans (saved.above a ha))
+
 /-- From an admitted supervisor call, without a supplied user path or
 assumed return. The bound is for guest instructions, not elapsed time. -/
 theorem execute (ok : Checks b) (h : Input b q x) (scratch : St) (mem : Bytes) (gf : Nat → Nat) :
@@ -152,24 +175,10 @@ theorem execute (ok : Checks b) (h : Input b q x) (scratch : St) (mem : Bytes) (
   obtain ⟨u,s⟩ := start ok h scratch
   obtain ⟨z,n,r⟩ := ServicePilotGuestDecode.execute ok.code s.entry
   obtain ⟨out,c⟩ := ServicePilotRetirement.complete ok s.context r s.initial.cs mem gf
-  have t := c.returned
-  have ptr : suspended (guest b x u) = suspended (before x) := ptr_eq s.prepared.controller
-  have saved := s.saved
-  have room := h.stack.room
-  have sp := saved.sp
-  have keep (a : Nat) (ha : suspended (before x) ≤ a) :
-      (guest b x u).m.mem a = (before x).m.mem a := by
-    have := saved.room
-    exact s.prepared.controller a (by omega)
-  obtain ⟨w,run,_,done⟩ := t.reset
-  rw [ptr,keep _ (by omega),saved.ra] at done
-  refine ⟨u,z,out,n,s,r,c,⟨w,run,done⟩,⟨?_,?_,?_,t.canonical,t.answer,t.post.arena,
-    t.post.frame,t.post.dead⟩,r.bound,?_⟩
-  · rw [t.sp,ptr]; omega
-  · intro k hk; rw [t.regs k hk,ptr,keep _ (by omega),saved.regs k hk]
-  · intro a ha
-    exact (t.caller a (by omega)).trans ((keep a (by omega)).trans (saved.above a ha))
-  · have := r.bound; have := h.small; omega
+  obtain ⟨target,result⟩ := s.finish c
+  refine ⟨u,z,out,n,s,r,c,target,result,r.bound,?_⟩
+  have := r.bound; have := h.small; omega
+
 
 /-- In particular the witnesses cannot hide nondeterministic substitutions
 of an unrelated restore, result, reset completion or guest step count. -/
@@ -228,6 +237,7 @@ theorem loaded (ram : Bytes) (x : XSt) (q : Request) (dt sp ret : Nat)
   exact ⟨u,z,out,n,e,e.result.sp.trans (congrArg (· + 8) a.sp),
     fun addr ha => e.result.above addr (by rw [a.sp]; omega),w,p,f⟩
 
+#print axioms Started.finish
 #print axioms execute
 #print axioms Execution.unique
 #print axioms Started.iret
