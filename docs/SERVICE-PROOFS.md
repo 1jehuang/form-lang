@@ -147,9 +147,10 @@ On a checked low identity walk the entries may be unmarked. The first byte
 of a nonempty block sets all three accessed bits once. Other paths use
 ordered fresh walks.
 
-[ServicePlatformYieldDispatch.dispatch](../FormLang/Architecture/ServicePlatformYieldDispatch.lean)
-proves 22 native dispatcher steps on the projected ABI. After RET, reload
-and TEST, the dispatcher selects B (`0x113000`) with root A still active.
+[ServicePlatformYieldDispatch.dispatch_at](../FormLang/Architecture/ServicePlatformYieldDispatch.lean)
+proves 22 native dispatcher steps for either caller on the warm ABI
+projection, not translated reads of dispatcher code. After RET, reload
+and TEST, A selects B (`0x113000`) with root A still active.
 The physical byte projection recovers every aligned word. No cache execution
 is inferred.
 [ServicePlatformYieldImage.merge](../FormLang/Architecture/ServicePlatformYieldImage.lean)
@@ -188,6 +189,19 @@ gate delivery, not continuous hardware execution.
 The [image tests](../scripts/proof-witness/Check.lean) cover warm and cold B
 walks, frame overwrite boundaries and rejection of the wrong root or altered
 TSS, gate, supervisor walk or stub bytes.
+
+From B's delivered event and `Dispatched q d v true`,
+[ServicePlatformBackMerge.saved](../FormLang/Architecture/ServicePlatformBackMerge.lean)
+supplies the 22 unchanged A frame words at `0x10cf50` required by
+[ServicePlatformBackAgreement.agree](../FormLang/Architecture/ServicePlatformBackAgreement.lean).
+It links B's selection, published slot, 22 frame words and aligned quota
+ledger to the same pair's second dispatch. B selects A (`0x109000`),
+not yet a proof that A resumes.
+[ServicePlatformBackMerge.merge](../FormLang/Architecture/ServicePlatformBackMerge.lean)
+carries a DMA merge on B's delivered RAM to the projected output bytes.
+The [staged witness](../scripts/proof-witness/Check.lean) checks live byte
+reads through B's yield CALL, then warm dispatch, both frames and the paid
+ledger. It rejects a wrong root, altered code or vector and inactive A.
 
 [ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
 extends the result to checked, sequential device batches through startup.
