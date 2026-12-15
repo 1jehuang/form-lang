@@ -1,4 +1,4 @@
-# Linking checker collection to the RAM walks
+# Linking checker collection and numeric rewrite to the RAM proofs
 
 `RamLinkSweep` constructs the collection alternative of `RKCollect` used
 by `RKCommit`. It imports the real `RamKernel`, `RamKernelCarry` and
@@ -47,7 +47,7 @@ These are block-model proofs. They do not derive the traces, alignment,
 coverage, snapshot agreements, or actual memo clearing from Sys execution.
 No checker primitive or trusted assumption was added.
 
-## Observed checks and open numeric specialization
+## Collection checks
 
 The four commands above passed on host SHA-256
 `a626f37fe997c88a38aeeffb0d1de57549a7da412de7866d79600c03b353417c`.
@@ -56,38 +56,61 @@ memo with `J` or the raw forwarding map with `F`, at `ram_link_roots`
 when using `rcRaw (R n)` instead of `rcLookup G B` as the walk values,
 and at `rl_both_words` when substituting `rlShort` for the new root table.
 
-The **separate numeric rewrite specialization is open**. A scratch client
-applied `ram_kernel` to `rk_ram_call` and `rk_ram_calls`, and
-`ram_kernel_wire` to the same call relation, retaining `RKLayout` and
-`RKFinish` as premises and both original conclusions. Even imports alone
-failed. For K = `RamKernel`, A = `RamKernelAdapter`, C = `RamKernelCarry`,
-the native checker reported these declarations before reaching the client:
+## Numeric rewrite to typed rows
 
-| Import order | Diagnostic declaration |
+```sh
+for m in RamRewrite RamRewriteClosed RamRewriteExamples RamKernelAdapter RamKernelLinked; do
+  ./form --check "FormLang/$m.form" || exit 1
+done
+```
+
+**Proved.** `RamKernelLinked.ram_kernel_linked` specializes the two
+[RAM kernel theorems](FORM-RAM-KERNEL.md) to `rk_ram_call`. For the
+production `RKLayout` and `RKFinish g c b rk_ram_call ...` it yields
+
+```text
+Both (Both (RKDone w n H M g) (RKTyped g H M (out dest)))
+     (RKStream I start (rkPairs (succN start) (I start)) w)
+```
+
+No callback law is a premise. `rr_local_safe`, `rr_apply_safe` and
+`rr_subst_safe` each eliminate one numeric block result, retaining both
+memo safety and representation at the returned pointer. The old graph
+lemmas project the second component. The three adapter ports use the
+paired theorems directly, with `rk_ram_calls` packaging them for
+`ram_kernel`. The relation itself still selects `rrRewrite` at operation
+0 and `rrIntern` at tag 4. The wire proof uses the very same finish.
+
+`rr_share` eliminates the input representation at the constant family
+`P -> P`. `rk_layout_share` does likewise with the layout. These let the
+checker reuse closed proofs without expanding their bodies under every
+caller binder. Neither supplies `P`: the arguments are `rr_rewrite`,
+`rr_intern` and `ram_kernel` respectively. All nineteen block proofs are
+checked. No change to the checker, assumptions or numeric transitions.
+The finish still requires a successful block history including the
+collection relation. This does not derive the history from Sys execution.
+
+**Observed.** The five checks above passed on the same native host as the
+collection checks. `RamRewriteClosed` supplies a cold skip path and
+`RamRewriteExamples` checks stale memo, wrong lift and wrong return
+counterexamples. A private client also applied `rk_ram_local` to
+`rr_flat_path`, obtaining both safety and the represented local graph.
+Private mutations rejected with exit 1:
+
+| Mutation | Diagnostic declaration |
 | --- | --- |
-| KA, KAC | `rr_local` |
-| AK, AKC | `RKTest` |
-| KCA | `rr_blocks` |
-| CKA | `rr_intern` |
-| ACK | `RKDispatch` |
-| CAK | `rk_do_commit` |
-| `RamRewrite` then KA | `RKStream` |
+| Use input memo safety for output | `rr_subst_safe` |
+| Remove nonzero argument premise | `rr_subst_safe` |
+| Replace intern tag 4 by 3 | `rk_ram_apply` |
+| Use the success word instead of the count for typed rows | `ram_kernel_linked` |
+| Start pair counting at the header, not its successor | `ram_kernel_linked` |
+| Pass only the local proof instead of all three ports | `ram_kernel_linked` |
 
-A private replay of `bootstrap/term.form` using the `scripts/form_terms.py`
-parser oracle measured 108,175 actions for KA imports, 108,644 with the
-client (338,920 source bytes). Neither the 524,288 action cap nor the
-768 KiB source cap binds. KA exhausted the 192,000,000 fuel budget in
-`rr_local` (declaration 654). AK had 5,694,926 left after committing
-`rk_sim`, short of the 7,483,584 collection charge before `RKTest`.
-The diagnostic names agreed with native checks. These fuel readings are
-observations, not a theorem or an alternative acceptance test. Screening
-34 schedules with a single dependency imported before KA or AK also found
-no fit. This does not exclude all possible orderings.
-
-A scoped refactor to test is to derive memo safety and the represented
-result together in the rewrite rules, keeping existing projections for
-other clients. The adapter currently invokes `rr_rewrite` or `rr_intern`
-for safety in addition to the call made for the result. The three adapter
-proofs consumed 26,090,212 units in A alone. Also measure the 19-rule
-`rr_blocks` instantiation (17,796,627 units in KA). These costs are not
-predicted savings. Recheck the full client after any refactor.
+A private replay of `bootstrap/term.form` using `scripts/form_terms.py`
+measured 109,974 actions, 344,087 source bytes in 49 files and 2,661,235
+fuel left out of 192,000,000. With the adapter first, `rr_blocks` cost
+14,264,941 units versus 17,796,627 in the previous kernel-first probe.
+The old adapter's three proofs alone cost 26,090,212 in isolation.
+The new paired proofs and their three adapter aliases together cost
+2,265,521 in the linked closure. These are observations for particular
+import schedules, not guaranteed savings or alternative acceptance tests.

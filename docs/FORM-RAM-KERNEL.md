@@ -11,6 +11,7 @@ Check the proof boundaries and clients separately:
 ```sh
 ./form --check FormLang/RamKernel.form
 ./form --check FormLang/RamKernelAdapter.form
+./form --check FormLang/RamKernelLinked.form
 ./form --check FormLang/RamKernelCarry.form
 ./form --check FormLang/RamKernelReject.form
 ```
@@ -36,6 +37,10 @@ Check the proof boundaries and clients separately:
   `KernelType kEmpty t A`. The theorem kind requires u=0. No lookup or
   occupied-slot premise is required. These are the transparent, expanded
   derivations of the existing calculus.
+* [`ram_kernel_linked`](FORM-RAM-LINK.md) combines `ram_kernel` and
+  `ram_kernel_wire` for the same `RKFinish` at `rk_ram_call`. Its only
+  premises after the state parameters are `RKLayout` and that finish.
+  It constructs `RKCalls rk_ram_call` from the numeric block proofs.
 
 ## Numeric state and proof
 
@@ -94,11 +99,8 @@ the next one-based slot. `rk_append` preserves every earlier index.
   call fields after heap and memo are operation (0 rewrite, 4 intern),
   node, sub, cut, lift, new memo, result. Application uses the two input
   pointers in the node and sub positions. A substitution allows stale
-  lift and requires a nonzero argument pointer. The adapter and generic
-  theorem are separately checked. A scratch attempt to import both full
-  proof closures was rejected by the native checker. Its diagnostic did
-  not distinguish resource exhaustion from a typing failure. No single
-  linked native check of that specialization is claimed.
+  lift and requires a nonzero argument pointer. The paired rewrite
+  results in `RamRewrite` supply both parts of each port directly.
 * [Collection](FORM-RAM-COLLECT.md): `RKCollect` either leaves heap,
   memo and globals unchanged, or changes epoch, resets the memo and
   requires `RKCarry` only over [10000,10000+2*globals). `rk_forwarded`
