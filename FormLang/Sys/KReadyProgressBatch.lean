@@ -33,7 +33,8 @@ theorem mem_order (hi : i < N) : j ∈ order N i f ↔ j < N ∧ f j ≠ 0 := by
   · rintro ⟨⟨k,_,rfl⟩,nz⟩; exact ⟨Nat.mod_lt _ (by omega),nz⟩
   · exact fun h => ⟨covers hi h.1,h.2⟩
 
-private theorem route_split (lt : k < b) :
+/-- Split exactly after a chosen probe, restarting from that selected cursor. -/
+theorem route_split (lt : k < b) :
     route N i b = route N i k ++ candidate N i k :: route N (candidate N i k) (b-(k+1)) := by
   have eq : List.range b = List.range (k+1) ++
       (List.range (b-(k+1))).map (k+1+·) := by
