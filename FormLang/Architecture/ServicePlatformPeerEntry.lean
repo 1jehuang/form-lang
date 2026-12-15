@@ -32,7 +32,7 @@ theorem restored_at (i : Bool)
   have check : ServicePlatformFirstResume.check n u = true := by
     simp only [ServicePlatformFirstResume.check,ok.gdtr,ok.check,beq_self_eq_true,Bool.and_self]
   cases i <;> simp only [restoreAt,ServicePlatformYieldRead.exact_block,read,Option.bind_eq_bind,
-    Option.bind_some,exec,check,guard,↓reduceIte,pure,observed]
+    Option.bind_some,ServicePlatformSwitchReturn.restore_eq,exec,check,guard,↓reduceIte,pure,observed]
 
 theorem result_at (i : Bool) {q : Output} (a : Setup ram w i)
     (ret : restoreAt i (preparedAt i w) (armedAt i (publishedAt i (byte w))) scratch = some q) :

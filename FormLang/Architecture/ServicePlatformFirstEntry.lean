@@ -24,7 +24,8 @@ private theorem restored {n : Bytes}
     restore y m scratch = some ⟨replace y n,n,observed n u⟩ := by
   have check : ServicePlatformFirstResume.check n u = true := by
     simp only [ServicePlatformFirstResume.check,ok.gdtr,ok.check,beq_self_eq_true,Bool.and_self]
-  simp only [restore,fetch,Option.bind_eq_bind,Option.bind_some,exec,check,guard,↓reduceIte,pure]
+  simp only [restore,fetch,Option.bind_eq_bind,Option.bind_some,
+    ServicePlatformSwitchReturn.restore_eq,exec,check,guard,↓reduceIte,pure]
   rfl
 
 private theorem result {t : Tenant} {a b : Bytes} {o : Output}

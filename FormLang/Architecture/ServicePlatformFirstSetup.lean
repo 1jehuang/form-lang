@@ -24,10 +24,9 @@ private theorem enter (t : Tenant) (x : XSt) {n o : Bytes}
     (block : pull t 0x100337 15 n before = some (before,o))
     (root : word (ServicePlatformFirstWrites.put o 0x101128 0x109000) 0x109008 = 0x103000) :
     beginJob t x m = some (selected x, ServicePlatformFirstWrites.put o 0x101128 0x109000) := by
-  obtain ⟨job, jump, current, disp, _⟩ := operands
   have reg : (select x 0x109000).r 0 = 0x109000 := rfl
-  simp only [beginJob, gate, Option.bind_eq_bind, Option.bind_some, job, jump, block, current, disp,
-    reg, Nat.reduceAdd, root]
+  simp only [beginJob, gate, Option.bind_eq_bind, Option.bind_some, ServicePlatformSwitchStep.gate,
+    block, ServicePlatformSwitchStep.publish, reg, Nat.reduceAdd, root]
   exact loaded x _
 
 theorem begin_job (h : ServicePlatform.Handoff initial ram) (l : Live ram m)
@@ -42,11 +41,10 @@ theorem arm_job (l : Live ram m) (x : XSt) :
     arm (selected x) m = some (prepared x,armed m) ∧ Live ram (armed m) := by
   obtain ⟨block, a⟩ := l.pull .a (by decide) (by decide) (blocks l.code).2
   refine ⟨?_,a.write _ _ (by decide) (by decide)⟩
-  obtain ⟨_, _, _, _, add, tss, sub⟩ := operands
   have sp : (prepared x).r RSP = BootInterrupt.frame false := (switched x).sp
   have top : (stack (selected x) 16384).r RSP = 0x10d000 := by
     simp [selected,stack,switch,select,XSt.r,XSt.set,X86.step,X86.upd,RSP]
-  simp only [arm, block, Option.bind_eq_bind, Option.bind_some, add, tss, sub, top,
+  simp only [arm, block, Option.bind_eq_bind, Option.bind_some, ServicePlatformSwitchStep.arm, top,
     ← armed.eq_def, ← prepared.eq_def, sp, beq_self_eq_true, guard, ↓reduceIte, pure]
 
 theorem fetch (h : ServicePlatform.Handoff initial ram) (l : Live ram m)
