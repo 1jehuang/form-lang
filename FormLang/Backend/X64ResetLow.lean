@@ -25,25 +25,29 @@ private theorem tick {x p n} (r : Ready x p (n+1)) (hn : n < W)
     (h : Hit x.m (8*p) true) :
     let y := execL iter x
     Ready y (p+1) n ∧ Stable x y ∧ y.r RSP = x.r RSP ∧
-      y.m.mem = X86.upd x.m.mem (8*p) 0 := by
+      y.m.mem = X86.upd x.m.mem (8*p) 0 ∧
+      ∀ q, q ∉ [3,11,13,14] → y.r q = x.r q := by
   simp only [iter, execL, List.foldl_cons, List.foldl_nil, show exec1 (.leaS 14 15 3) x = x.set 14 (8*p) by
     simp [exec1,r.gp,r.ptr], store x 10 _ h]
   obtain ⟨gp,one,zero,ptr,left⟩ := r
   unfold XSt.r at gp one zero ptr left
   simp [exec1,x86_add,put,touch,XSt.set,XSt.r,X86.upd,one,zero,ptr,left,
     wr_nat hn,RSP]
-  exact ⟨⟨gp,one,zero,rfl,rfl⟩,⟨rfl,rfl,rfl,rfl,rfl,rfl⟩⟩
+  refine ⟨⟨gp,one,zero,rfl,rfl⟩,⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,?_⟩
+  intro q h3 h11 h13 h14
+  simp [h3,h11,h13,h14]
 
 private theorem loop {x p n} (r : Ready x p n) (hn : n < W)
     (hits : ∀ i, i < n → Hit x.m (8*(p+i)) true) :
     ∃ y, XSteps reset 11 x 22 y (11*n+2) ∧ Stable x y ∧ y.r RSP = x.r RSP ∧
       (∀ i, i < n → y.m.mem (8*(p+i)) = 0) ∧
-      ∀ a, (∀ i, i < n → a ≠ 8*(p+i)) → y.m.mem a = x.m.mem a := by
+      (∀ a, (∀ i, i < n → a ≠ 8*(p+i)) → y.m.mem a = x.m.mem a) ∧
+      Ready y (p+n) 0 ∧ ∀ q, q ∉ [3,11,13,14] → y.r q = x.r q := by
   induction n generalizing x p with
   | zero =>
     refine ⟨exec1 (.test 11) x, .step (i := .test 11) rfl (pc' := 12) rfl
       (.step (i := .jz 10) rfl (pc' := 22) ?_ .refl), ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,
-      rfl, by simp, fun _ _ => rfl⟩
+      rfl, by simp, fun _ _ => rfl, ⟨r.gp,r.one,r.zero,r.ptr,r.left⟩, fun _ _ => rfl⟩
     simp [next,exec1,r.left]
   | succ n ih =>
     let t := exec1 (.test 11) x
@@ -55,13 +59,14 @@ private theorem loop {x p n} (r : Ready x p n) (hn : n < W)
       run_seq reset (reset.drop 21) iter (reset.take 13) t rfl (by decide)
     have c : XSteps reset 21 (execL iter t) 11 (execL iter t) 1 :=
       .one (i := .jmp (-10)) rfl rfl
-    obtain ⟨rr,s,sp,m⟩ := tick (x := t) (p := p) (n := n)
+    obtain ⟨rr,s,sp,m,keep⟩ := tick (x := t) (p := p) (n := n)
       ⟨r.gp,r.one,r.zero,r.ptr,r.left⟩ (by omega) (hits 0 (by omega))
-    obtain ⟨y,d,st,sy,z,f⟩ := ih rr (by omega) (by
+    obtain ⟨y,d,st,sy,z,f,done,k⟩ := ih rr (by omega) (by
       intro i hi
       rw [Nat.add_assoc]; exact s.hit (hits _ (by omega)))
     refine ⟨y, ?_, Stable.trans (t := x) ⟨s.tlb,s.cr3,s.cpl,s.smap,s.ac,s.pkru⟩ st,
-      sy.trans sp, ?_, ?_⟩
+      sy.trans sp, ?_, ?_, by rwa [show p+(n+1) = p+1+n by omega],
+      fun q hq => (k q hq).trans (keep q hq)⟩
     · rw [show 11*(n+1)+2 = 2+8+1+(11*n+2) by omega]
       exact ((a.trans b).trans c).trans d
     · intro i hi
@@ -78,6 +83,22 @@ def first (j : Tenant) := (root j + 4)*512
 def stack (j : Tenant) := (root j + 6)*4096 + 16384 - 176 - 24
 
 def outside (j : Tenant) (a : Nat) := a < stack j - 48 ∨ stack j ≤ a
+
+structure RangeCall (top p n : Nat) (x : XSt) : Prop where
+  arg : x.r 7 = p
+  count : x.r 6 = n
+  sp : x.r RSP = top
+  data : ∀ i, i < n → Hit x.m (8*(p+i)) true
+  slots : ∀ a, top - 48 ≤ a → a < top → ∀ w, Hit x.m a w
+
+structure RangeResult (top p n : Nat) (x y : XSt) : Prop where
+  stable : Stable x y
+  savedRegs : ∀ q ∈ saved, y.r q = x.r q
+  sp : y.r RSP = top
+  df : y.df = x.df
+  clear : ∀ i, i < n → y.m.mem (8*(p+i)) = 0
+  frame : ∀ a, (a < top - 48 ∨ top ≤ a) → (∀ i, i < n → a ≠ 8*(p+i)) → y.m.mem a = x.m.mem a
+  words : (∀ r q, homeO r = some q → x.r q < W) → ∀ r q, homeO r = some q → y.r q < W
 
 structure StackCall (top : Nat) (j : Tenant) (x : XSt) : Prop where
   arg : x.r 7 = first j
@@ -118,9 +139,9 @@ private theorem setup (u : XSt) : Ready (execL initRegs u) (u.r 7) (u.r 6) ∧
 
 /-- No path or successful-step hypothesis. All pushes, stores and pops go
 through X86.step with low addresses. RET is terminal in the backend. -/
-theorem wrapped_at {top j x} (h : StackCall top j x) (big : 48 ≤ top)
-    (away : 8*(first j+1024) ≤ top-48) :
-    ∃ y, XSteps reset 0 x 28 y 11283 ∧ fetchX reset 28 = some .ret ∧ StackResult top j x y := by
+theorem range_at {top p n x} (h : RangeCall top p n x) (big : 48 ≤ top)
+    (endFit : p+n < W) (away : 8*(p+n) ≤ top-48 ∨ top ≤ 8*p) :
+    ∃ y, XSteps reset 0 x 28 y (11*n+19) ∧ fetchX reset 28 = some .ret ∧ RangeResult top p n x y := by
   let u := execL (saved.map .push) x
   obtain ⟨regs,slots,other,st⟩ := Dispatch.Low.pushes saved x (by decide)
     (by rw [h.sp]; exact big) (by
@@ -137,7 +158,7 @@ theorem wrapped_at {top j x} (h : StackCall top j x) (big : 48 ≤ top)
   rw [regs 7,regs 6,ite_eq_right (show 7 ≠ RSP by decide),
     ite_eq_right (show 6 ≠ RSP by decide),h.arg,h.count] at r
   have ts : Stable x t := st.trans st'
-  obtain ⟨v,b,s,sp,z,f⟩ := loop r (by decide) (fun i hi => ts.hit (h.data i hi))
+  obtain ⟨v,b,s,sp,z,f,done,keep⟩ := loop r (by omega) (fun i hi => ts.hit (h.data i hi))
   have vs := ts.trans s
   have vsP : v.r RSP = top - 48 := by rw [sp,sp',regs,ite_eq_left rfl,h.sp]
   have slot : ∀ k (hk : k < 6), v.m.mem (top - 8*(k+1)) = x.r saved[k] := by
@@ -148,12 +169,14 @@ theorem wrapped_at {top j x} (h : StackCall top j x) (big : 48 ≤ top)
   let y := execL epi v
   have ep : XSteps reset 22 v 28 y 6 :=
     run_seq reset [.ret] epi (pro 0 ++ body) v rfl (by decide)
-  obtain ⟨ps,pr,_,pm,pt⟩ := Dispatch.Low.pops [15,14,13,12,5,3] v (by decide) (by decide)
+  obtain ⟨ps,pr,pkeep,pm,pt⟩ := Dispatch.Low.pops [15,14,13,12,5,3] v (by decide) (by decide)
     (by intro k hk; change k < 6 at hk; rw [vsP]; exact vs.hit (h.slots _ (by omega) (by omega) _))
-  have full : XSteps reset 0 x 28 y 11283 := (run.trans b).trans ep
+  have full : XSteps reset 0 x 28 y (11*n+19) := by
+    rw [show 11*n+19 = 11+(11*n+2)+6 by omega]
+    exact (run.trans b).trans ep
   change y.m.mem = v.m.mem at pm
-  refine ⟨y,full,rfl,vs.trans pt,?_,?_,full.df,?_,?_⟩
-  · intro q hq
+  have restore : ∀ q ∈ saved, y.r q = x.r q := by
+    intro q hq
     have rev : ∀ k (hk : k < 6), y.r saved[k] = x.r saved[k] := by
       intro k hk
       have e := pr (5-k) (by simp; omega)
@@ -164,11 +187,38 @@ theorem wrapped_at {top j x} (h : StackCall top j x) (big : 48 ≤ top)
       rw [ix] at e; exact e
     obtain ⟨k,hk,rfl⟩ := List.mem_iff_getElem.mp hq
     exact rev k hk
+  refine ⟨y,full,rfl,vs.trans pt,restore,?_,full.df,?_,?_,?_⟩
   · change y.r RSP = v.r RSP + 48 at ps; rw [ps,vsP]; omega
   · rw [pm]; exact z
   · intro a ho ha
     rw [pm,f _ ha,mem]; apply other
     rw [h.sp]; exact ho
+  · intro bounds a q ha
+    by_cases hs : q ∈ saved
+    · rw [restore q hs]; exact bounds a q ha
+    have ns : q ≠ RSP := by
+      unfold homeO at ha
+      split at ha <;> cases ha <;> decide
+    simp [saved] at hs
+    have e : y.r q = v.r q := pkeep q ns (by simp; omega)
+    rw [e]
+    by_cases h0 : q = 0
+    · rw [h0,done.one]; decide
+    by_cases h10 : q = 10
+    · rw [h10,done.zero]; decide
+    by_cases h11 : q = 11
+    · rw [h11,done.left]; decide
+    rw [keep q (by simp; omega)]
+    have eq : t.r q = u.r q := by
+      simp [t,initRegs,execL,exec1,x86_mov,x86_add,XSt.set,XSt.r,X86.upd,h0,h10,h11,hs.1,hs.2.2.2.2.2]
+    rw [eq,regs,ite_eq_right ns]; exact bounds a q ha
+
+theorem wrapped_at {top j x} (h : StackCall top j x) (big : 48 ≤ top)
+    (away : 8*(first j+1024) ≤ top-48) :
+    ∃ y, XSteps reset 0 x 28 y 11283 ∧ fetchX reset 28 = some .ret ∧ StackResult top j x y := by
+  have c : RangeCall top (first j) 1024 x := ⟨h.arg,h.count,h.sp,h.data,h.slots⟩
+  obtain ⟨y,run,ret,r⟩ := range_at c big (by cases j <;> decide) (.inl away)
+  exact ⟨y,run,ret,r.stable,r.savedRegs,r.sp,r.df,r.clear,r.frame⟩
 
 theorem wrapped {j x} (h : Call j x) :
     ∃ y, XSteps reset 0 x 28 y 11283 ∧ fetchX reset 28 = some .ret ∧ Result j x y := by
