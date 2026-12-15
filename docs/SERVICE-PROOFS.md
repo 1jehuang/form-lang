@@ -141,18 +141,34 @@ From `ServicePlatformYieldState.State` at the common label,
 saves registers and takes the trace shortcut: vector 128 returns immediately.
 The current job and peer come from live pre-CALL RAM. The dispatch CALL
 replaces the trace return address `0x100295` with `0x100326`.
-[ServicePlatformYieldRead.exact_read](../FormLang/Architecture/ServicePlatformYieldRead.lean)
-proves the guarded block read agrees with root A's translated pull, including
-failure. The shortcut requires a low span and three matching entries with
-accessed bits set. Otherwise it uses fresh walks.
+[ServicePlatformYieldRead.exact_block](../FormLang/Architecture/ServicePlatformYieldRead.lean)
+proves equality with either root's translated pull, including failure.
+On a checked low identity walk the entries may be unmarked. The first byte
+of a nonempty block sets all three accessed bits once. Other paths use
+ordered fresh walks.
 
 [ServicePlatformYieldDispatch.dispatch](../FormLang/Architecture/ServicePlatformYieldDispatch.lean)
 proves 22 native dispatcher steps on the projected ABI. After RET, reload
-and TEST, B (`0x113000`) is selected, not resumed. The physical byte
+and TEST, the dispatcher selects B (`0x113000`) with root A still active. The physical byte
 projection recovers every aligned word. No cache execution is inferred.
 [ServicePlatformYieldImage.merge](../FormLang/Architecture/ServicePlatformYieldImage.lean)
 preserves the DMA merge on projected bytes given matching saved registers
 and the same merge relation on input RAM.
+
+Given handoff, live RAM and dispatch,
+[ServicePlatformPeerSetup.setup](../FormLang/Architecture/ServicePlatformPeerSetup.lean)
+prepares B, switches from root A to B and reads the restore bytes through B.
+[ServicePlatformPeerFrame.transfer](../FormLang/Architecture/ServicePlatformPeerFrame.lean)
+uses retained frame slots to recover B's original continuation except for
+memory. With live TSS `RSP0 = 0x117000`, `invoke` preserves the original
+invocation result on the projected next gate.
+[ServicePlatformUserFetch.instruction](../FormLang/Architecture/ServicePlatformUserFetch.lean)
+proves the two-byte `INT 128` fetch given the user entry, shim and tables.
+These lemmas do not establish continuous interrupt delivery for B.
+[ServicePlatformPeerPaid.paid](../FormLang/Architecture/ServicePlatformPeerPaid.lean)
+preserves both admissions and `saved` preserves A's 22 saved words.
+[ServicePlatformPeerMerge.resume](../FormLang/Architecture/ServicePlatformPeerMerge.lean)
+and `fetch` commute the respective RAM updates with the DMA merge.
 
 [ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
 extends the result to checked, sequential device batches through startup.
