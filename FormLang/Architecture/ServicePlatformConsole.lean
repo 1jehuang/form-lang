@@ -123,36 +123,58 @@ correct by this theorem. The counter is not a physical deadline. -/
 theorem execute {initial ram : BootByteWalk.Bytes} (h : ServicePlatform.Handoff initial ram)
     {s : ServiceModeSwitch.Input} (ready : ServiceModeSwitch.Ready s)
     (scratch : Sys.X86Trap.St) (gf : Nat → Nat) (retire : BootInterrupt.Hook) (w : Within B lsr) :
-    ∃ (p : ServiceRun.Pair staged B lsr) (j : Nat),
-      ServicePlatformRun.Result ram s scratch gf retire p ∧ Console p j := by
-  obtain ⟨p,res⟩ := ServicePlatformRun.execute h ready scratch gf retire w
+    ∃ (p : ServiceRun.Pair staged B lsr) (start : XSt) (k j : Nat),
+      ServicePlatformRun.Started ram s scratch gf retire p start k ∧ Console p j := by
+  obtain ⟨p,start,k,res⟩ := ServicePlatformRun.execute h ready scratch gf retire w
   obtain ⟨j,io⟩ := console p w
-  exact ⟨p,j,res,io⟩
+  exact ⟨p,start,k,j,res,io⟩
+
+/-- The same read count also controls completed voluntary pairs with any
+supplied entry state, without any assumption about how it was obtained. -/
+theorem every {initial ram : BootByteWalk.Bytes} (h : ServicePlatform.Handoff initial ram)
+    {s : ServiceModeSwitch.Input} (ready : ServiceModeSwitch.Ready s)
+    {scratch : Sys.X86Trap.St} {gf : Nat → Nat} {retire : BootInterrupt.Hook}
+    {start : XSt} {p : ServiceRun.Pair staged B lsr} {j : Nat} (w : Within B lsr)
+    (count : cursor lsr B 0 wire = some j)
+    (e : ServiceLoaderTrace.Entries p ram scratch gf retire staged start)
+    (flags : p.a.guest.gf = gf ∧ p.d.guest.gf = gf) :
+    ServicePlatformRun.Result ram s scratch gf retire p start ∧ Console p j := by
+  obtain ⟨k,d⟩ := console p w
+  have eq := Option.some.inj (count.symm.trans (wire_cursor d))
+  subst k
+  exact ⟨ServicePlatformRun.every h ready w e flags,d⟩
 
 /-- Choose one read count before choosing any machine inputs. For each
-admissible handoff there is a linked pair, and every such completed voluntary
-pair satisfies both contracts at that count. This does not turn the separate
+admissible handoff, startup returns one supervisor state and count. There
+is a linked pair, and every completed voluntary pair from that state meets
+the same launch, account and console contracts. This does not turn the separate
 timer projection or arbitrary interrupted prefixes into `ServiceRun.Pair`. -/
 theorem all_runs (w : Within B lsr) :
     ∃ j, cursor lsr B 0 wire = some j ∧
       ∀ {initial ram : BootByteWalk.Bytes} {s : ServiceModeSwitch.Input},
         ServicePlatform.Handoff initial ram → ServiceModeSwitch.Ready s →
         ∀ (scratch : Sys.X86Trap.St) (gf : Nat → Nat) (retire : BootInterrupt.Hook),
-          (∃ p : ServiceRun.Pair staged B lsr, ServiceLoaderTrace.Entries p ram scratch gf retire ∧
-            p.a.guest.gf = gf ∧ p.d.guest.gf = gf) ∧
-          ∀ p : ServiceRun.Pair staged B lsr, ServiceLoaderTrace.Entries p ram scratch gf retire →
-            (p.a.guest.gf = gf ∧ p.d.guest.gf = gf) →
-            ServicePlatformRun.Result ram s scratch gf retire p ∧ Console p j := by
+          ∃ (start : XSt) (k : Nat),
+            (∃ p : ServiceRun.Pair staged B lsr,
+              ServicePlatformRun.Started ram s scratch gf retire p start k ∧ Console p j) ∧
+            ∀ p : ServiceRun.Pair staged B lsr,
+              ServiceLoaderTrace.Entries p ram scratch gf retire staged start →
+              (p.a.guest.gf = gf ∧ p.d.guest.gf = gf) →
+              ServicePlatformRun.Started ram s scratch gf retire p start k ∧ Console p j := by
   obtain ⟨p,_⟩ := ServiceRun.construct admission staged_exit id w
   obtain ⟨j,c⟩ := console p w
   refine ⟨j,wire_cursor c,?_⟩
   intro initial ram s h ready scratch gf retire
-  obtain ⟨q,r⟩ := ServicePlatformRun.execute h ready scratch gf retire w
-  refine ⟨⟨q,r.trace.entries,r.trace.flags⟩,?_⟩
-  intro t entries flags
-  obtain ⟨k,d⟩ := console t w
+  obtain ⟨q,start,k,j',r,d⟩ := execute h ready scratch gf retire w
   have eq := cursor_unique c d (fun _ => Iff.rfl)
-  subst k
-  exact ⟨ServicePlatformRun.every h ready w entries flags,d⟩
+  subst j'
+  refine ⟨start,k,⟨q,r,d⟩,?_⟩
+  intro t entries flags
+  obtain ⟨base,io⟩ := every h ready w (wire_cursor c) entries flags
+  exact ⟨ServicePlatformRun.started r.launch base,io⟩
+
+#print axioms execute
+#print axioms every
+#print axioms all_runs
 
 end FormLang.Architecture.ServicePlatformConsole
