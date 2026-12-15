@@ -1,0 +1,59 @@
+import ElfStubs
+import ElfTables
+
+# Cleared gaps after the boot and handler. Each half is 512 cells,
+# regardless of the number of literal rows used by its stub.
+def elf452 : Count := addN h256 (elfHex exC h4)
+def elf312 : Count := addN h256 ex38
+def ElfGap : Count -> ElfShape := fun (n : Count) (ws : HBytes) =>
+  forall (Z : Prop), (forall (bytes : HBytes), ElfFill n ws bytes -> Z) -> Z
+def ElfGapRule : Prop := forall (r : Count) (n : Count), EqN r h256 -> IsCount n -> ElfRegion r n (ElfGap n)
+theorem elf_gap : ElfGapRule
+  by term fun (r : Count) (n : Count) (e : EqN r h256) (hn : IsCount n) (Z : Prop)
+    (k : forall (ws : HBytes), ElfGap n ws -> ElfWords r ws -> EqN (hLen ws) n -> Z) =>
+    elf_fill n hn Z (fun (w : HBytes) (b : HBytes) (f : ElfFill n w b) =>
+      k w (fun (T : Prop) (a : forall (t : HBytes), ElfFill n w t -> T) => a b f)
+        (elf_pack_words r w b (hRadix r e) (elf_fill_pack r n w b (elf_positive r e) f)) (elf_fill_count n w b f))
+theorem elf_452 : IsCount elf452
+  by term is_add h256 (elfHex exC h4) hIs256 (hStep128 (addN elf64 h4) (hStep64 h4 hIs4))
+theorem elf_312 : IsCount elf312
+  by term is_add h256 ex38 hIs256 (hStep32 (addN h16 h8) (hStep16 h8 hIs8))
+theorem elf_given : forall (r : Count) (n : Count) (ws : HBytes),
+    ElfWords r ws -> EqN (hLen ws) n -> ElfRegion r n (HEq ws)
+  by term fun (r : Count) (n : Count) (ws : HBytes) (h : ElfWords r ws) (l : EqN (hLen ws) n)
+    (Z : Prop) (k : forall (u : HBytes), HEq ws u -> ElfWords r u -> EqN (hLen u) n -> Z) => k ws (hRefl ws) h l
+
+def ElfStaged : HBytes -> HBytes -> ElfShape := fun (a : HBytes) (b : HBytes) =>
+  ElfJoin (ElfJoin (HEq a) (ElfGap elf452)) (ElfJoin (HEq b) (ElfGap elf312))
+def ElfMonitor : Count -> ElfShape := fun (r : Count) (ws : HBytes) =>
+  forall (Z : Prop), (forall (a : HBytes) (b : HBytes), ElfStubs r a b -> ElfStaged a b ws -> Z) -> Z
+def ElfProvideMonitor : Prop := forall (r : Count), EqN r h256 -> ElfRegion r (elfPage r) (ElfMonitor r)
+theorem elf_monitor : ElfProvideMonitor
+  by term fun (r : Count) (e : EqN r h256) (Z : Prop)
+    (k : forall (ws : HBytes), ElfMonitor r ws -> ElfWords r ws -> EqN (hLen ws) (elfPage r) -> Z) =>
+    elf_share r e ElfProvideStubs elf_stubs r e Z
+      (fun (a : HBytes) (b : HBytes) (stubs : ElfStubs r a b) (ha : ElfWords r a) (hb : ElfWords r b)
+        (la : EqN (hLen a) elf60) (lb : EqN (hLen b) elf200) =>
+        (fun (cat : ElfCombine) (gap : ElfGapRule) =>
+          elf_table_page r (ElfStaged a b) e
+            (cat r (addN elf60 elf452) (addN elf200 elf312) (ElfJoin (HEq a) (ElfGap elf452)) (ElfJoin (HEq b) (ElfGap elf312))
+              (cat r elf60 elf452 (HEq a) (ElfGap elf452) (elf_given r elf60 a ha la) (gap r elf452 e elf_452))
+              (cat r elf200 elf312 (HEq b) (ElfGap elf312) (elf_given r elf200 b hb lb) (gap r elf312 e elf_312))) Z
+            (fun (ws : HBytes) (s : ElfStaged a b ws) => k ws
+              (fun (T : Prop) (j : forall (u : HBytes) (v : HBytes), ElfStubs r u v -> ElfStaged u v ws -> T) =>
+                j a b stubs s)))
+        (elf_share r e ElfCombine elf_combine) (elf_share r e ElfGapRule elf_gap))
+
+# The reference fixed image consists only of literal stubs, cleared
+# padding, and the three checked page tables. No payload cells occur here.
+def ElfReference : Count -> ElfShape := fun (r : Count) => ElfJoin (ElfMonitor r) (ElfTables r)
+theorem elf_four_pages : forall (r : Count), EqN r h256 ->
+    EqN (addN (elfPage r) (elfTableCount r)) (elfBoot r)
+  by term fun (r : Count) (e : EqN r h256) => nat_symm r h256 e
+    (fun (t : Count) => EqN (addN (elfPage t) (elfTableCount t)) (elfBoot t)) (nat_refl (elfBoot h256))
+def ElfProvideFixed : Prop := forall (r : Count), EqN r h256 -> ElfRegion r (elfBoot r) (ElfReference r)
+theorem elf_fixed : ElfProvideFixed
+  by term fun (r : Count) (e : EqN r h256) =>
+    elf_four_pages r e (fun (n : Count) => ElfRegion r n (ElfReference r))
+      (elf_share r e ElfCombine elf_combine r (elfPage r) (elfTableCount r) (ElfMonitor r) (ElfTables r)
+        (elf_share r e ElfProvideMonitor elf_monitor r e) (elf_share r e ElfProvideTables elf_tables r e))
