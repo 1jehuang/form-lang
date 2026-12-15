@@ -37,7 +37,7 @@ private theorem fits (b : ByteArray) (a n : Nat) : Sys.KBootPages.le b a n < 256
     omega
 
 /-- A/D differences preserve the high bits, so packing cannot truncate a live entry. -/
-private theorem pages {x : XSt} (h : ServicePilotFrameMachine.Source resident x) :
+theorem source_ready {x : XSt} (h : ServicePilotFrameMachine.Source resident x) :
     ServiceResidentPages.Ready resident (bytes x) := by
   refine ⟨resident_pages, ?_⟩
   intro t l hl i hi
@@ -60,7 +60,7 @@ structure Terminal (x : XSt) : Prop where
       if q = 0 then (if clean then 0x10 else 0x11) else if q = 4 then 0x11b020 else 0
 
 theorem Live.terminal {ram nonce n s fs x} (l : Live ram nonce n s fs x) : Terminal x := by
-  have ready := pages l.ready.source
+  have ready := source_ready l.ready.source
   have post := fun clean => ServiceResidentWipe.terminal resident_wipe clean (bytes x)
   exact ⟨post, ready, ServiceResidentWipe.ready resident_wipe ready,
     ServiceResidentWipe.controller resident_wipe _ _, (post _).gpr x.r⟩
@@ -71,6 +71,7 @@ theorem Terminal.private_zero {x : XSt} (h : Terminal x) (t : Tenant) (a : Nat)
     (by unfold privateByte at inside; unfold ServiceResidentPages.arena; omega)
   rwa [ServiceResidentPages.arena, Nat.add_sub_of_le inside.1] at zero
 
+#print axioms source_ready
 #print axioms Live.terminal
 #print axioms Terminal.private_zero
 end FormLang.Architecture.ServiceResidentWitnessElf.Controller
