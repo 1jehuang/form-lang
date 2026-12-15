@@ -63,4 +63,77 @@ theorem preserved {protectedByte before after} (t : Traffic protectedByte before
   | nil => rfl
   | cons r rs ih => exact (ih (before := (step r before).1)).trans (step_preserved r before p h)
 
+/-- Two memories may differ only on protected physical bytes. -/
+def AgreeOutside (protectedByte : Nat → Prop) (m m' : Ram) : Prop :=
+  ∀ p, ¬ protectedByte p → m p = m' p
+
+private theorem decode_eq {m m' : Ram} (ps : List Nat)
+    (h : ∀ p ∈ ps, m p = m' p) : decode m ps = decode m' ps := by
+  induction ps with
+  | nil => rfl
+  | cons p ps ih =>
+    rw [decode, decode, h p (by simp), ih (fun q hq => h q (by simp [hq]))]
+
+private theorem encode_agree {protectedByte m m'} (h : AgreeOutside protectedByte m m')
+    (v : Nat) (ps : List Nat) : AgreeOutside protectedByte (encode m v ps) (encode m' v ps) := by
+  induction ps generalizing m m' v with
+  | nil => exact h
+  | cons p ps ih =>
+    simp only [encode]
+    apply ih
+    intro q hq
+    simp only [h q hq]
+
+theorem load_eq {protectedByte m m'} (e : Effective protectedByte) (d a n : Nat)
+    (h : AgreeOutside protectedByte m m') :
+    load (e.controller.env d) m a n = load (e.controller.env d) m' a n := by
+  unfold load
+  cases hr : resolve (e.controller.env d) .read a n with
+  | error => rfl
+  | ok ps =>
+    apply congrArg (Except.ok (ε := Error))
+    apply decode_eq
+    intro p hp
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hp
+    exact h _ fun secret => e.readExcluded d _ secret
+      (e.readConfined d _ _ (((resolve_ok_iff _ _ _ _ _).mp hr).2 i hi))
+
+private theorem step_agree {protectedByte m m'} (r : Request protectedByte)
+    (h : AgreeOutside protectedByte m m') :
+    AgreeOutside protectedByte (step r m).1 (step r m').1 ∧ (step r m).2 = (step r m').2 := by
+  cases r with
+  | read e d a n => exact ⟨h, congrArg Reply.read (load_eq e d a n h)⟩
+  | write e d a n v =>
+    simp only [step, store]
+    cases resolve (e.controller.env d) .write a n with
+    | error => exact ⟨h, rfl⟩
+    | ok ps => exact ⟨encode_agree h v ps, rfl⟩
+
+/-- Same finite requests (including environments and payloads) give identical
+replies, including faults. This says nothing about timing or request selection. -/
+theorem run_agree {protectedByte m m'} (rs : List (Request protectedByte))
+    (h : AgreeOutside protectedByte m m') :
+    AgreeOutside protectedByte (run rs m).1 (run rs m').1 ∧ (run rs m).2 = (run rs m').2 := by
+  induction rs generalizing m m' with
+  | nil => exact ⟨h, rfl⟩
+  | cons r rs ih =>
+    obtain ⟨hs, reply⟩ := step_agree r h
+    obtain ⟨hr, replies⟩ := ih hs
+    exact ⟨hr, by simp only [run, reply, replies]⟩
+
+/-- Empty write ownership still permits a read-only mapping of byte zero. -/
+theorem write_exclusion_insufficient :
+    ∃ (c : Dma.Controller) (m m' : Ram), (∀ d p, ¬ c.owns d p) ∧
+      AgreeOutside (· = 0) m m' ∧ load (c.env 0) m 0 1 ≠ load (c.env 0) m' 0 1 := by
+  let env : Env := ⟨1, 1, fun _ => some ⟨0, true, false, .ram⟩⟩
+  let c : Dma.Controller := ⟨fun _ => env, fun _ _ => False, by
+    intro d a p hp
+    cases a <;> contradiction⟩
+  refine ⟨c, fun _ => 0, fun p => if p = 0 then 1 else 0, fun _ _ => id, ?_, ?_⟩
+  · intro p hp
+    exact (ite_eq_right hp).symm
+  · change (Except.ok 0 : Except Error Nat) ≠ .ok 1
+    intro eq
+    cases eq
+
 end FormLang.Hardware.ServiceDma
