@@ -35,6 +35,10 @@ the encoded ECALL is fetched there and no next machine edge exists. The
 ECALL itself is not retired. This is neither a count of file words nor a
 hardware cycle bound.
 
+[SysRetire and ElfRetire](FORM-RETIRE.md) connect these same file reads
+to a complete Sys parse, the exact 64-bit modulus and implementation
+traces with hidden state and arbitrary finite delays.
+
 ## Why the read is enough
 
 1. `elfExecRead r file p` uses `ElfAt` at `hShell r + p` of `elfRead32 r
@@ -82,7 +86,7 @@ exit 1 at the named declaration rather than an import or syntax failure.
 | ElfExec | Stop at `rvLength (rvText body)` instead of `rvLength body` in `ElfExecution` | `elf_compile_execute` |
 
 The [shipping host](FORM-HOST.md) checked all seven roots, including the
-full endpoint (93 modules, 631,634 source bytes). The independent RV64
-checker also accepted `ElfExec.form`. The 768 KiB aggregate frame and
+full endpoint (93 modules, 630,302 source bytes at `25caaee`). The independent
+RV64 checker also accepted `ElfExec.form`. The 768 KiB aggregate frame and
 [declaration-boundary collection](FORM-TERM-HEAP.md) let these imports fit
 without new proof rules, axioms or extra reduction fuel for collection.

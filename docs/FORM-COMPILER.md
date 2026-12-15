@@ -6,7 +6,7 @@ the machine of `Isa.lean` (not `ISA.lean`), and the contracts of
 between the kernels. To check the proof roots and their imports locally:
 
 ```sh
-for m in NamedCopy ReflectedCopy CompilerLoadExact IsaWireBasic IsaByte SelfHost SelfHostExact; do
+for m in NamedCopy ReflectedCopy ReflectedSys SysRetire CompilerLoadExact IsaWireBasic IsaByte SelfHost SelfHostExact; do
   ./form --check "FormLang/$m.form" || exit 1
 done
 ```
@@ -243,8 +243,14 @@ views of the **same build**, checked by [explicit Form proofs](../FormLang/Refle
   changed spelling, a stale payload and a one-bit candidate change without
   replacing the output. These are observations, not proofs of the host.
 
-This validates one translation, not the parser or compiler for arbitrary
-input. The [Linux host](FORM-HOST.md) must quote the right buffers, the
+For a second live program, [the checked Sys ADD](FORM-RETIRE.md) proves
+the complete character parse, the Form record, the emitted ADD and ECALL,
+and a matching execution with exactly one retirement. The same test also
+checks that substituting a shift, despite equal length and arithmetic
+result, blocks publication.
+
+These checks validate specific translations, not the host's parser or
+compiler for arbitrary input. The [Linux host](FORM-HOST.md) must quote the right buffers, the
 checker must be sound, and the OS, loader and processor must implement
 their stated contracts. The prefix construction does not verify boot
 execution. There is no hardware optimality claim. The [release contract](RUNTIME-RELEASE.md)

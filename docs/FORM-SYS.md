@@ -6,12 +6,14 @@ all numeral tokens are smaller than 2^64. `SysOutput.sys_write_exact`
 identifies the emitted words and exclusive end cursor with the statement
 compiler's `ser`. `SysBridge.sys_checked_build` uses that result to connect
 accepted text to a compiler satisfying `CompilerSpec`.
+[SysRetire](FORM-RETIRE.md) connects the same character check to a
+64-bit scalar ELF, its reloads and corresponding retirement traces.
 
 These are native `by term` proofs, not calls to Lean. Check the main roots
 and their imports individually from the checkout root:
 
 ```sh
-for m in SysParseN SysSource SysOutput SysCompileText SysBridge SysAdmission SysExamples; do
+for m in SysParseN SysSource SysOutput SysCompileText SysBridge SysAdmission SysExamples SysRetire; do
   ./form --check "FormLang/$m.form" || exit 1
 done
 ```

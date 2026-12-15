@@ -40,6 +40,7 @@ contains a logical proof and a dependent function definition.
 ./form --check FormLang/Equality.form
 ./form --check FormLang/Chain.form
 ./form --kind form FormLang/ReflectedCopy.form copy.bin
+./form FormLang/ReflectedSys.form add.elf
 ```
 
 An `import Name` at the top of a file imports definitions and term proofs
@@ -60,6 +61,11 @@ to emit the ELF instead. Change `dst = src` to `dst = dst` in a scratch copy
 beside its imports to see the stale proof rejected. Two normal retirements
 in the stated machine model do not imply two cycles on a real processor.
 
+`ReflectedSys.form` checks `P 1 0 0`. It requires an ADD with the same
+source register twice, not a shift by one. The proof checks all eight
+payload bytes including ECALL, but counts only one normal retirement.
+It needs synchronized initial states and an input whose double fits.
+
 ## Reproduce this kit's compiler
 
 ```sh
@@ -68,6 +74,7 @@ in the stated machine model do not imply two cycles on a real processor.
 ./build/form3 --check examples/mixed.form
 ./build/form3 --check FormLang/BootBuild.form
 ./build/form3 --check FormLang/ElfExec.form
+./build/form3 --check FormLang/SysRetire.form
 ```
 
 Use a fresh name for `build`. Bootstrap requires procfs and permission to
@@ -77,7 +84,10 @@ fixed points. The audit checks every top-level `FormLang/*.form` root and
 its imports. `BootBuild` proves that Stage1 can compile itself and that the
 result can compile admitted Sys text on the Form word machine. `ElfExec`
 proves a separate scalar execution result after ELF reload, subject to
-layout, capacity, arithmetic and initial-state conditions. Neither check
+layout, capacity, arithmetic and initial-state conditions. `SysRetire`
+connects the character validator to this result and to implementations
+that preserve observations on delays, project each retirement and can
+realize each allowed architectural step. None of these checks
 proves the seed trustworthy, the kernel sound or every reference theorem
 migrated.
 

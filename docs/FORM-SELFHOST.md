@@ -8,6 +8,7 @@ step, a system compiler, Python, Git, Lean or an external emulator.
 PATH='' ./form --bootstrap build
 PATH='' ./build/form3 --check FormLang/BootBuild.form
 PATH='' ./build/form3 --check FormLang/ElfExec.form
+PATH='' ./build/form3 --check FormLang/SysRetire.form
 PATH='' ./build/form3 --audit
 ```
 
@@ -39,6 +40,12 @@ The standalone archive from `609e2a8` passed the same bootstrap, all 302
 proof roots present in that archive, and byte-identical replay of the
 [native toy certificate](FORM-RELEASE.md). These are observations for a
 specific snapshot, not a fixed root count or a trust anchor.
+
+At `4e94a54` the empty-PATH kit check passed all 311 roots and reproduced
+the three hosts, target fixed points and certificate evidence. It rejected
+an extra retirement in the live ADD proof without replacing the prior ELF.
+The [scalar tests](FORM-RETIRE.md#independent-observations-and-negative-controls)
+also compared both hosts' files and observed the two programs in QEMU.
 
 ## What is proved by the Form terms
 
@@ -96,6 +103,11 @@ proof of the Linux host, cold privileged boot, arbitrary RV64 extensions
 or every numeric precondition of the real compiler compiling itself.
 [HandoffReboot](FORM-HANDOFF.md) separates file observations and effects
 from successful installation, readback and preservation on rejection.
+
+[SysRetire](FORM-RETIRE.md) uses the accepted character stream and the
+scanner's 64-bit threshold for this execution and its retirement count.
+`ReflectedSys.form` additionally checks the real compiler's three
+observations for a concrete ADD and constructs the placement and tally.
 
 ### Additional native proofs
 

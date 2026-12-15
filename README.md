@@ -9,6 +9,8 @@ x86-64. They need no scripts, language runtime, Lean, QEMU or tools on `PATH`.
 ./form examples/simd.form simd.elf                # four-lane RV64V development image
 ./form --kind form examples/double.form double.bin # Form ISA words
 ./form --check FormLang/ReflectedCopy.form         # proof about this program's words
+./form FormLang/ReflectedSys.form add.elf         # explicit ADD with one retirement
+./form --check FormLang/SysRetire.form            # accepted Sys to scalar observations
 ./form --check FormLang/BootBuild.form            # self-built Stage1 compiles Sys text
 ./form --check FormLang/ElfExec.form              # scalar execution after ELF reload
 ./form --audit                                   # all top-level Form roots
@@ -239,6 +241,12 @@ retirements before ECALL under explicit machine assumptions. This is not
 a cycle count or a proof that a particular processor conforms. Only a root
 with a nonempty program can use the three atoms. Libraries take the folds
 as parameters.
+
+For an example where equal results and equal instruction counts are **not**
+enough, [the checked Sys ADD](docs/FORM-RETIRE.md) doubles a register.
+It requires `ADD x6,x5,x5`, not a shift by one. The proof connects the
+actual source, Form row and RV64 bytes to a matching one-retirement
+execution under explicit input and machine conditions.
 
 ### Register equalities (`by affine`)
 
