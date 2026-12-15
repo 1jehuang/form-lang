@@ -1,0 +1,287 @@
+# Hosted proof driver. Words 12000..12004: module.form job range [start,end),
+# ISA start, ISA words and expected declaration count. Both input spans are
+# immutable and disjoint from the host ports, status and staging area.
+# 12005: verdict. 12006: bad jobs (1), parser error (2), bad frame (3),
+# checker error (4). 12007..12011: kind, parser code, 1-based declaration
+# within the job, failing name start and length (zero if unavailable).
+registers job end image size checked base kind names text stop count p ch dst parser src words n goal index start
+
+[12005] = 0
+[12006] = 1
+[12007] = 0
+[12008] = 0
+[12009] = 0
+[12010] = 0
+[12011] = 0
+job = [12000]
+end = [12001]
+image = [12002]
+size = [12003]
+if job > end goto halt
+if end > 16777216 goto halt
+if end - job > 1048576 goto halt
+if image > 16777216 goto halt
+if size > 524288 goto halt
+if image + size > 16777216 goto halt
+base = 16777216 + 524288
+checked = 0
+
+# Fixed output fragments: 'checked ' and ' by '. Names are printed directly
+# from the job, never from unchecked kernel memory.
+[12100] = 99
+[12101] = 104
+[12102] = 101
+[12103] = 99
+[12104] = 107
+[12105] = 101
+[12106] = 100
+[12107] = 32
+[12108] = 32
+[12109] = 98
+[12110] = 121
+[12111] = 32
+
+# A job is kind, names NUL, text NUL. Only the single final term job
+# carries several names, separated by LF, in environment order.
+next_job:
+[12006] = 1
+if job == end goto finish
+kind = [job]
+[12007] = kind
+if kind < 3 goto halt
+if kind > 5 goto halt
+names = job + 1
+p = names
+count = 0
+name:
+start = p
+count = count + 1
+if checked + count > [12004] goto halt
+letter:
+if p >= end goto halt
+if p > names + 131072 goto halt
+ch = [p]
+if ch == 0 goto name_end
+if ch == 10 goto name_end
+if ch == 95 goto advance
+if ch < 48 goto halt
+if ch <= 57 goto advance
+if ch < 65 goto halt
+if ch <= 90 goto advance
+if ch < 97 goto halt
+if ch > 122 goto halt
+advance:
+p = p + 1
+goto letter
+name_end:
+if p == start goto halt
+p = p + 1
+if ch == 0 goto payload
+if kind != 3 goto halt
+goto name
+
+# Port 1 clears kernel RAM. All three parsers read a bounded text snapshot
+# at kernel word 524288. For affine, prepend the complete instruction image.
+payload:
+text = p
+[9999] = 1
+dst = base
+n = 131072
+if kind == 3 goto copy_text
+if kind == 5 goto affine_input
+n = 262144
+goto copy_text
+affine_input:
+[dst] = size
+dst = dst + 1
+p = image
+copy_image:
+if p == image + size goto copy_text
+[dst] = [p]
+dst = dst + 1
+p = p + 1
+goto copy_image
+copy_text:
+stop = text
+character:
+if stop >= end goto halt
+if stop > text + n goto halt
+ch = [stop]
+if ch > 127 goto halt
+[dst] = ch
+if ch == 0 goto parse
+dst = dst + 1
+stop = stop + 1
+goto character
+parse:
+if stop == text goto halt
+job = stop + 1
+if kind != 3 goto invoke
+if job != end goto halt
+invoke:
+# Kinds 3,4,5 select parser/checker pairs 10/11, 12/13 and 14/15.
+parser = 4 + kind + kind
+[base - 1] = 0
+[9999] = parser
+words = [base - 1]
+if words == 0 goto parse_error
+[12006] = 3
+src = base + 524288
+if [base - 2] != 0 goto parse_error
+if kind == 3 goto term_frame
+if kind == 5 goto affine_frame
+
+# Logic: header, tactic triples, interned formulas and specialization tables.
+# The goal pointer addresses the checker input, not the parser output.
+if words < 8 goto halt
+if words > 1024578 goto halt
+n = [src]
+if n == 0 goto halt
+if n > 8192 goto halt
+goal = [src + 1]
+if goal < 524290 + n + n + n goto halt
+if goal > 524288 + words - 3 goto halt
+goto stage
+
+# Terms: action count and (opcode, operand) pairs. Every reported name
+# must correspond to a definition (7) or theorem (8) commit action.
+term_frame:
+if [base - 3] != count goto halt
+if words < 3 goto halt
+if words > 262145 goto halt
+n = [src]
+if n > 131072 goto halt
+if n + n + 1 != words goto halt
+p = src + 1
+n = 0
+action:
+if [p] > 8 goto halt
+if [p] < 7 goto operand
+n = n + 1
+operand:
+p = p + 2
+if p < src + words goto action
+if n != count goto halt
+goto stage
+
+# Affine: instruction count, term count, output register, exact ISA and
+# two words per term. Bound each count before doubling it.
+affine_frame:
+src = base + 1572864
+if words < 3 goto halt
+if words > 3 + size + stop - text + stop - text goto halt
+n = [src]
+if n == 0 goto halt
+if n > 131072 goto halt
+n = n + n
+if n + n != size goto halt
+n = [src + 1]
+if n == 0 goto halt
+if n > stop - text goto halt
+if words != 3 + size + n + n goto halt
+if [src + 2] > 26 goto halt
+p = 0
+compare:
+if [src + 3 + p] != [image + p] goto halt
+p = p + 1
+if p < size goto compare
+
+# Save only the validated span. Even the largest frame fits below 6000000.
+# The checker must not see the parser's heap, input, status or old verdict.
+stage:
+p = 0
+save:
+[4000000 + p] = [src + p]
+p = p + 1
+if p < words goto save
+[9999] = 1
+p = 0
+restore:
+[base + p] = [4000000 + p]
+p = p + 1
+if p < words goto restore
+[base - 1] = 0
+[9999] = parser + 1
+if [base - 1] != 1 goto check_error
+checked = checked + count
+[12006] = 0
+if kind == 3 goto term_suffix
+if kind == 4 goto logic_suffix
+# affine LF
+[12112] = 97
+[12113] = 102
+[12114] = 102
+[12115] = 105
+[12116] = 110
+[12117] = 101
+[12118] = 10
+goto report
+logic_suffix:
+[12112] = 108
+[12113] = 111
+[12114] = 103
+[12115] = 105
+[12116] = 99
+[12117] = 10
+goto report
+term_suffix:
+[12112] = 116
+[12113] = 101
+[12114] = 114
+[12115] = 109
+[12116] = 10
+goto report
+
+# A rejected term job supplies its own 1-based failure index. Never
+# attribute an out-of-range index to the first or last declaration.
+parse_error:
+[12006] = 2
+[12008] = [base - 2]
+[12009] = 1
+if kind != 3 goto report
+[12009] = [base - 3]
+goto report
+check_error:
+[12006] = 4
+[12009] = 1
+if kind != 3 goto report
+[12009] = [base - 2]
+report:
+p = names
+index = 0
+report_name:
+index = index + 1
+start = p
+scan:
+if [p] == 0 goto found
+if [p] == 10 goto found
+p = p + 1
+goto scan
+found:
+if [12006] == 0 goto print
+if index != [12009] goto next_name
+[12010] = start
+[12011] = p - start
+goto halt
+print:
+[9996] = 12100
+[9997] = 8
+[9999] = 2
+[9996] = start
+[9997] = p - start
+[9999] = 2
+[9996] = 12108
+[9997] = kind + 6
+[9999] = 2
+next_name:
+p = p + 1
+if p < text goto report_name
+if [12006] != 0 goto halt
+goto next_job
+
+finish:
+if checked != [12004] goto halt
+[12007] = 0
+[12006] = 0
+[12005] = 1
+halt:
