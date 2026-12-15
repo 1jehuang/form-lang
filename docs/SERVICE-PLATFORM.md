@@ -352,8 +352,11 @@ or one continuous instruction trace through reset, firmware and interrupts.
    Its counted subtotal is `k + 24460 + 3*j`. Including the two decoded
    guards, [RouteCharge.price](../FormLang/Architecture/ServicePlatformRouteCharge.lean)
    gives `k + 24482 + 3*j` for `j` actual status reads. At 119 reads this is
-   at most 25,668, not an instruction or time bound for continuous execution.
-   Delivery, supervisor transitions and the separate quota hooks remain
+   at most 25,668. `RouteCharge.handlers` follows both normalized events
+   by PC through reset RET, keeping the original register and ledger witnesses.
+   `RouteCharge.setup` also counts both 28-step entries and both 15-step
+   call setups, giving `k + 24568 + 3*j`. Neither subtotal bounds continuous
+   execution or elapsed time. Delivery, other supervisor transitions and quota hooks remain
    outside this subtotal. The paired reference trace has a different scope.
 
    [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
@@ -439,7 +442,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 17:26 UTC development check passed 1,706 SERVICE proof
+The December 15, 2026 18:06 UTC development check passed 1,800 SERVICE proof
 roots, 9,476 pilot declarations across 246 modules and 6,604 resident
 declarations across 123 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
@@ -484,9 +487,11 @@ all 1,024 cleared words and the delayed B restore on both warm schedules
 and the unmarked B fixture with 52 reads. It observed the R14 scratch
 spill and preserved exterior sentinels. B then published (1,255) and its
 row took 872 or 1,028 steps. Both receipt guards used the decoded handler
-bytes. Vector, opcode, status and value mutations exercised rejection paths.
+bytes. The staged checks included the interrupt prologue and nested reset
+setup. CS, stack, root, timer, vector, opcode, status and value mutations
+exercised rejection paths.
 The final OUT was observed after 218 or 263 DONE steps with 119 or 238
-cumulative reads. The production Lean build completed 1,776 jobs.
+cumulative reads. The production Lean build completed 1,856 jobs.
 The separate TCG pilot
 matched four complete and six refused UART captures, including 385 output
 mutation controls. This check did not repeat the paired KVM run or qualify

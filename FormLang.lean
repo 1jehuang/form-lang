@@ -99,6 +99,8 @@ import FormLang.Architecture.ServicePlatformIntDma
 import FormLang.Architecture.ServicePlatformYieldDma
 import FormLang.Architecture.ServicePlatformSecondDma
 import FormLang.Architecture.ServicePlatformRouteCharge
+import FormLang.Architecture.ServicePlatformFrontRefuse
+import FormLang.Architecture.ServicePlatformSettleDecode
 import FormLang.Architecture.ServicePlatformRouteReject
 import FormLang.Architecture.ServicePlatformTerminalDma
 import FormLang.Architecture.ServicePlatformSerialNoStale
