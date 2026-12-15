@@ -25,10 +25,10 @@ open ServicePilotDenied (TableByte frame_val)
 
 variable {y h d : XSt} {pc : Nat} {v : St} {gf : Nat → Nat} {irr : Nat → Bool}
 
-/-- The first range includes A's tables and private pages. The second starts
+/-- The first range includes A's tables and private pages. Two more cells hold the job root and peer. The last range starts
 at B's tables, past A's job slot, hardware frame and dispatcher stack. -/
 private def Protected (a : Nat) : Prop :=
-  (0x103000 ≤ a ∧ a < 0x109000) ∨ 0x10d000 ≤ a
+  (0x103000 ≤ a ∧ a < 0x109000) ∨ a = 0x109008 ∨ a = 0x109010 ∨ 0x10d000 ≤ a
 
 private theorem footprint (r : Returned y pc v gf irr h d) (a : Nat) (p : Protected a) :
     (reloadState d).m.mem a = (supervisor y).m.mem a := by
@@ -55,9 +55,10 @@ private theorem tables (r : Returned y pc v gf irr h d) (ready : BootCacheWalk.R
 
 private theorem unchanged (r : Returned y pc v gf irr h d)
     (ready : BootCacheWalk.Ready pilot .a y.m) (a : Nat)
-    (loc : privateByte .a a ∨ privateByte .b a ∨ 0x200000 ≤ a) :
+    (loc : privateByte .a a ∨ privateByte .b a ∨ 0x117000 ≤ a ∨
+      a = BootPair.token false + 8 ∨ a = BootPair.token false + 16) :
     (reloadState d).m.mem a = y.m.mem a := by
-  simp only [privateByte, root] at loc
+  simp only [privateByte, root, show BootPair.token false = 0x109000 by decide] at loc
   rw [footprint r a (by unfold Protected; omega)]
   exact ServicePilotDeliveredAD.primeAD_off ready false (by
     intro t; cases t <;> simp only [TableByte, root] <;> omega)
@@ -86,6 +87,10 @@ structure Cold (ram : Bytes) (y : XSt) (pc : Nat) (x : XSt) : Prop where
   ready : BootCacheWalk.Ready pilot .a x.m
   empty : x.m.tlb = fun _ _ => none
   key : x.m.pkru = 0
+  job : x.m.cr3 = jobCR3 pilot .a
+  record : x.m.mem (BootPair.token false + 8) = y.m.mem (BootPair.token false + 8)
+  peer : x.m.mem (BootPair.token false + 16) = y.m.mem (BootPair.token false + 16)
+  controller : ∀ a, 0x117000 ≤ a → x.m.mem a = y.m.mem a
   budget : x.m.mem (BootPair.token false + 40) = 2
   idle : x.m.mem 0x113000 = 0
   privateEq : ∀ t a, privateByte t a → x.m.mem a = y.m.mem a
@@ -116,15 +121,22 @@ theorem after_tick (call : SafeCall ram s prev q next b u z out m)
   have atPC := call.decoded.run.every_prefix seg
   have bound := call.every seg
   have keep := unchanged r bound.timer.ready
+  have controller (a : Nat) (lo : 0x117000 ≤ a) : x.m.mem a = y.m.mem a := by
+    rw [same, keep a (.inr (.inr (.inl lo)))]
   have text : Text (load pilot ram) x := by
     intro a lo hi
-    rw [same, keep a (.inr (.inr lo))]
+    rw [controller a (by omega)]
     exact atPC.text a lo hi
   have eq := (text.decode_eq bound.timer.code.1).trans atPC.agree.symm
   obtain ⟨i, len, dec, -, pos, last, -⟩ := atPC.next
-  refine ⟨t, v, ld, rr, allowed, reg, ctx, empty, key, ?_, ?_, ?_, text,
+  refine ⟨t, v, ld, rr, allowed, reg, ctx, empty, key, ld.cr3, ?_, ?_, controller,
+    ?_, ?_, ?_, text,
     ServicePilotOneLoad.fetch text (ServicePilotTextFetch.of_empty ctx empty), eq,
     i, len, eq.trans dec, pos, last, ?_⟩
+  · rw [show (user t v).m.mem = _ from same]
+    exact keep _ (.inr (.inr (.inr (.inl rfl))))
+  · rw [show (user t v).m.mem = _ from same]
+    exact keep _ (.inr (.inr (.inr (.inr rfl))))
   · rw [show (user t v).m.mem = _ from same]; exact r.budget
   · rw [show (user t v).m.mem = _ from same]; exact r.idle
   · intro tenant a loc
