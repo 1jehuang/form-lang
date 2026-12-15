@@ -71,7 +71,7 @@ private theorem path {pc x j y n} (r : XSteps Invoke.program pc x j y n)
   | refl => exact h
   | step f n _ ih => exact ih (step f n h)
 
-private theorem fixed {ram x scratch gf retire B lsr o e w q d v out z y m}
+theorem fixed {ram x scratch gf retire B lsr o e w q d v out z y m}
     {p : ServiceRun.Pair staged B lsr}
     (c : ServicePlatformShim.Called ram x scratch gf retire p o e w q d v out z)
     (r : ServicePlatformInvoke.Pending p x v z y m) : flags (publish y) = 0x242 := by
@@ -90,5 +90,6 @@ theorem agree {ram x scratch gf retire B lsr o e w q d v out z y m o1 e1 w1 q1 d
     flags (publish y) = flags (publish y1) :=
   (fixed c r).trans (fixed b s).symm
 
+#print axioms fixed
 #print axioms agree
 end FormLang.Architecture.ServicePlatformExitFlags
