@@ -1,0 +1,223 @@
+import Gap
+import Pareto
+import RuleLedger
+
+# Surface.lean: body p, spec, costFn and lb are indices of the evidence.
+# Costs are exact in the small carrier C. Comparisons observe every resource
+# through view. These claims concern the chosen run, not artifact bytes.
+def FnCostExact : forall (S : Type) (C : Type), Step S C -> (S -> C) -> Prop :=
+  fun (S : Type) (C : Type) (body : Step S C) (costFn : S -> C) =>
+    forall (s : S), Eq C (cost S C body s) (costFn s)
+def FnEvidence : forall (A : Type2) (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> Run A S C -> Spec S -> A -> (S -> C) -> (S -> C) -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) =>
+    forall (Z : Prop), (Meets S C spec (run p) -> FnCostExact S C (run p) costFn ->
+      LowerBound A S C (ObsLE R C view) run spec lb -> Z) -> Z
+
+theorem fn_evidence_intro : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C),
+    Meets S C spec (run p) -> FnCostExact S C (run p) costFn ->
+    LowerBound A S C (ObsLE R C view) run spec lb -> FnEvidence A S C R view run spec p costFn lb
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (ok : Meets S C spec (run p)) (exact : FnCostExact S C (run p) costFn)
+    (bound : LowerBound A S C (ObsLE R C view) run spec lb) (Z : Prop)
+    (k : Meets S C spec (run p) -> FnCostExact S C (run p) costFn ->
+      LowerBound A S C (ObsLE R C view) run spec lb -> Z) => k ok exact bound
+theorem fn_spec_ok : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C),
+    FnEvidence A S C R view run spec p costFn lb -> Meets S C spec (run p)
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (e : FnEvidence A S C R view run spec p costFn lb) =>
+    e (Meets S C spec (run p)) (fun (ok : Meets S C spec (run p)) (exact : FnCostExact S C (run p) costFn)
+      (bound : LowerBound A S C (ObsLE R C view) run spec lb) => ok)
+theorem fn_cost_exact : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C),
+    FnEvidence A S C R view run spec p costFn lb -> FnCostExact S C (run p) costFn
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (e : FnEvidence A S C R view run spec p costFn lb) =>
+    e (FnCostExact S C (run p) costFn) (fun (ok : Meets S C spec (run p)) (exact : FnCostExact S C (run p) costFn)
+      (bound : LowerBound A S C (ObsLE R C view) run spec lb) => exact)
+theorem fn_lb_valid : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C),
+    FnEvidence A S C R view run spec p costFn lb -> LowerBound A S C (ObsLE R C view) run spec lb
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (e : FnEvidence A S C R view run spec p costFn lb) =>
+    e (LowerBound A S C (ObsLE R C view) run spec lb)
+      (fun (ok : Meets S C spec (run p)) (exact : FnCostExact S C (run p) costFn)
+        (bound : LowerBound A S C (ObsLE R C view) run spec lb) => bound)
+
+# The floor already holds for every correct q. This also works with any
+# occurrence removed, without discharging assumptions in run or spec.
+theorem fn_bound : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C),
+    FnEvidence A S C R view run spec p costFn lb ->
+    forall (Name : Type) (admits : Name -> A -> Prop) (rules : Ledger Name),
+    Bound Name A S C (ObsLE R C view) (fun (q : A) => cost S C (run q))
+      (fun (q : A) => Meets S C spec (run q)) admits rules lb
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (e : FnEvidence A S C R view run spec p costFn lb)
+    (Name : Type) (admits : Name -> A -> Prop) (rules : Ledger Name)
+    (q : A) (ok : Meets S C spec (run q)) (allowed : Allowed Name A admits rules q) =>
+    fn_lb_valid A S C R view run spec p costFn lb e q ok
+
+# The reported cost, not just the run's charge, is within the given gap of
+# each correct competitor at the very same start state.
+theorem gap_known : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (add : C -> C -> C) (gap : S -> C), Counts R C view -> ReadsAdd R C view add ->
+    FnEvidence A S C R view run spec p costFn lb -> WithinGap S C (ObsLE R C view) add (run p) lb gap ->
+    forall (q : A), Meets S C spec (run q) -> forall (s : S),
+    ObsLE R C view (costFn s) (add (cost S C (run q) s) (gap s))
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (add : C -> C -> C) (gap : S -> C) (valid : Counts R C view) (plus : ReadsAdd R C view add)
+    (e : FnEvidence A S C R view run spec p costFn lb) (hg : WithinGap S C (ObsLE R C view) add (run p) lb gap)
+    (q : A) (ok : Meets S C spec (run q)) (s : S) =>
+    fn_cost_exact A S C R view run spec p costFn lb e s
+      (fun (x : C) => ObsLE R C view x (add (cost S C (run q) s) (gap s)))
+      (gap_vs_any A S C (ObsLE R C view) add run spec p lb gap (obs_refl R C view) (obs_trans R C view)
+        (obs_mono R C view add valid plus) (fn_lb_valid A S C R view run spec p costFn lb e) hg q ok s)
+
+def Budgeted : forall (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> (S -> C) -> (S -> C) -> Prop :=
+  fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (costFn : S -> C) (budget : S -> C) =>
+    forall (s : S), ObsLE R C view (costFn s) (budget s)
+theorem budgeted_holds : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (budget : S -> C),
+    FnEvidence A S C R view run spec p costFn lb -> Budgeted S C R view costFn budget ->
+    forall (s : S), ObsLE R C view (cost S C (run p) s) (budget s)
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (budget : S -> C)
+    (e : FnEvidence A S C R view run spec p costFn lb) (within : Budgeted S C R view costFn budget) (s : S) =>
+    symm C (cost S C (run p) s) (costFn s) (fn_cost_exact A S C R view run spec p costFn lb e s)
+      (fun (x : C) => ObsLE R C view x (budget s)) (within s)
+
+# A use has a witness state with a strictly positive advertised count.
+def Uses : forall (S : Type) (C : Type) (R : Type), (C -> Cost R) -> (S -> C) -> R -> Prop :=
+  fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (costFn : S -> C) (r : R) =>
+    forall (Z : Prop), (forall (s : S), LtN zeroN (view (costFn s) r) -> Z) -> Z
+theorem not_uses : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (r : R),
+    Counts R C view -> FnEvidence A S C R view run spec p costFn lb -> (Uses S C R view costFn r -> VoidP) ->
+    forall (s : S), EqN (view (cost S C (run p) s) r) zeroN
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (r : R)
+    (valid : Counts R C view) (e : FnEvidence A S C R view run spec p costFn lb)
+    (unused : Uses S C R view costFn r -> VoidP) (s : S) =>
+    symm C (cost S C (run p) s) (costFn s) (fn_cost_exact A S C R view run spec p costFn lb e s)
+      (fun (x : C) => EqN (view x r) zeroN)
+      (nat_le_cases zeroN (view (costFn s) r) (nat_zero_le (view (costFn s) r) (valid (costFn s) r))
+        (EqN (view (costFn s) r) zeroN) (nat_symm zeroN (view (costFn s) r))
+        (fun (pos : LtN zeroN (view (costFn s) r)) =>
+          unused (fun (Z : Prop) (k : forall (t : S), LtN zeroN (view (costFn t) r) -> Z) => k s pos)
+            (EqN (view (costFn s) r) zeroN)))
+
+def OptimalOn : forall (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> (S -> C) -> (S -> C) -> R -> Prop :=
+  fun (S : Type) (C : Type) (R : Type) (view : C -> Cost R) (costFn : S -> C) (lb : S -> C) (r : R) =>
+    forall (s : S), EqN (view (costFn s) r) (view (lb s) r)
+theorem optimal_of_all : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C),
+    FnEvidence A S C R view run spec p costFn lb -> (forall (r : R), OptimalOn S C R view costFn lb r) ->
+    Optimal A S C (ObsLE R C view) run spec p
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (e : FnEvidence A S C R view run spec p costFn lb) (all : forall (r : R), OptimalOn S C R view costFn lb r) =>
+    both_intro (Meets S C spec (run p)) (LowerBound A S C (ObsLE R C view) run spec (cost S C (run p)))
+      (fn_spec_ok A S C R view run spec p costFn lb e)
+      (fun (q : A) (ok : Meets S C spec (run q)) (s : S) =>
+        symm C (cost S C (run p) s) (costFn s) (fn_cost_exact A S C R view run spec p costFn lb e s)
+          (fun (x : C) => ObsLE R C view x (cost S C (run q) s))
+          (fun (r : R) => nat_symm (view (costFn s) r) (view (lb s) r) (all r s)
+            (fun (n : Count) => LeN n (view (cost S C (run q) s) r))
+            (fn_lb_valid A S C R view run spec p costFn lb e q ok s r)))
+
+# A declaration is indexed by its grade. The dependent eliminator admits
+# only the two constructors below, not an arbitrary boolean fold applied to
+# two propositions. Neither constructor accepts FnEvidence alone.
+def OptimalityGrade : Type1 := Bool
+def fullGrade : OptimalityGrade := trueB
+def paretoGrade : OptimalityGrade := falseB
+def Fn : forall (A : Type2) (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> Run A S C -> Spec S -> A -> (S -> C) -> (S -> C) -> OptimalityGrade -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (grade : OptimalityGrade) =>
+    forall (P : OptimalityGrade -> Prop),
+      (FnEvidence A S C R view run spec p costFn lb -> (forall (r : R), OptimalOn S C R view costFn lb r) ->
+        P fullGrade) ->
+      (FnEvidence A S C R view run spec p costFn lb -> Pareto A S C R view run spec p -> P paretoGrade) -> P grade
+
+theorem fn_full : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C),
+    FnEvidence A S C R view run spec p costFn lb -> (forall (r : R), OptimalOn S C R view costFn lb r) ->
+    Fn A S C R view run spec p costFn lb fullGrade
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (e : FnEvidence A S C R view run spec p costFn lb) (all : forall (r : R), OptimalOn S C R view costFn lb r)
+    (P : OptimalityGrade -> Prop)
+    (full : FnEvidence A S C R view run spec p costFn lb -> (forall (r : R), OptimalOn S C R view costFn lb r) ->
+      P fullGrade)
+    (pareto : FnEvidence A S C R view run spec p costFn lb -> Pareto A S C R view run spec p -> P paretoGrade) =>
+    full e all
+theorem fn_pareto_intro : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C),
+    FnEvidence A S C R view run spec p costFn lb -> Pareto A S C R view run spec p ->
+    Fn A S C R view run spec p costFn lb paretoGrade
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (e : FnEvidence A S C R view run spec p costFn lb) (hp : Pareto A S C R view run spec p)
+    (P : OptimalityGrade -> Prop)
+    (full : FnEvidence A S C R view run spec p costFn lb -> (forall (r : R), OptimalOn S C R view costFn lb r) ->
+      P fullGrade)
+    (pareto : FnEvidence A S C R view run spec p costFn lb -> Pareto A S C R view run spec p -> P paretoGrade) =>
+    pareto e hp
+
+theorem fn_evidence : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (grade : OptimalityGrade),
+    Fn A S C R view run spec p costFn lb grade -> FnEvidence A S C R view run spec p costFn lb
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (grade : OptimalityGrade)
+    (f : Fn A S C R view run spec p costFn lb grade) =>
+    f (fun (g : OptimalityGrade) => FnEvidence A S C R view run spec p costFn lb)
+      (fun (e : FnEvidence A S C R view run spec p costFn lb)
+        (all : forall (r : R), OptimalOn S C R view costFn lb r) => e)
+      (fun (e : FnEvidence A S C R view run spec p costFn lb) (hp : Pareto A S C R view run spec p) => e)
+theorem fn_certificate : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (grade : OptimalityGrade),
+    Fn A S C R view run spec p costFn lb grade ->
+    grade Prop (forall (r : R), OptimalOn S C R view costFn lb r) (Pareto A S C R view run spec p)
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (grade : OptimalityGrade)
+    (f : Fn A S C R view run spec p costFn lb grade) =>
+    f (fun (g : OptimalityGrade) =>
+        g Prop (forall (r : R), OptimalOn S C R view costFn lb r) (Pareto A S C R view run spec p))
+      (fun (e : FnEvidence A S C R view run spec p costFn lb)
+        (all : forall (r : R), OptimalOn S C R view costFn lb r) => all)
+      (fun (e : FnEvidence A S C R view run spec p costFn lb) (hp : Pareto A S C R view run spec p) => hp)
+
+theorem fn_optimal : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C),
+    Fn A S C R view run spec p costFn lb fullGrade -> Optimal A S C (ObsLE R C view) run spec p
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C)
+    (f : Fn A S C R view run spec p costFn lb fullGrade) =>
+    optimal_of_all A S C R view run spec p costFn lb
+      (fn_evidence A S C R view run spec p costFn lb fullGrade f)
+      (fn_certificate A S C R view run spec p costFn lb fullGrade f)
+theorem fn_pareto : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (grade : OptimalityGrade),
+    Counts R C view -> Fn A S C R view run spec p costFn lb grade -> Pareto A S C R view run spec p
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (costFn : S -> C) (lb : S -> C) (grade : OptimalityGrade)
+    (valid : Counts R C view) (f : Fn A S C R view run spec p costFn lb grade) =>
+    f (fun (g : OptimalityGrade) => Pareto A S C R view run spec p)
+      (fun (e : FnEvidence A S C R view run spec p costFn lb)
+        (all : forall (r : R), OptimalOn S C R view costFn lb r) =>
+        pareto_of_optimal A S C R view run spec p valid (optimal_of_all A S C R view run spec p costFn lb e all))
+      (fun (e : FnEvidence A S C R view run spec p costFn lb) (hp : Pareto A S C R view run spec p) => hp)
