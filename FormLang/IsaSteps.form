@@ -29,8 +29,8 @@ def AtEffect : Path -> Count -> MSt -> Effect -> Prop :=
   fun (R : Path) (a : Count) (s : MSt) (v : Effect) =>
     R (addN a (startI v)) s (addN a (endI v)) (nextI v) (costI v)
 def DoI : Fetch -> Path -> Prop := fun (F : Fetch) (R : Path) =>
-  forall (a : Count) (s : MSt) (i : Instr), IsCount a -> IsCount (startI (stepI i s)) ->
-    F (addN a (startI (stepI i s))) i -> AtEffect R a s (stepI i s)
+  forall (a : Count) (s : MSt) (i : Instr) (d : Count), IsCount a -> Decided (guardI i s) d ->
+    IsCount (startI (stepI i s d)) -> F (addN a (startI (stepI i s d))) i -> AtEffect R a s (stepI i s d)
 def Edge : Fetch -> Path :=
   fun (F : Fetch) (a : Count) (s : MSt) (b : Count) (t : MSt) (c : Vec) =>
     forall (R : Path), DoI F R -> R a s b t c
@@ -70,33 +70,29 @@ theorem steps_trans : forall (F : Fetch) (a : Count) (s : MSt) (b : Count) (u : 
         (e : Edge F p r q w v) (ih : Extend F q w z m c) (d : Count) (t : MSt) (y : Vec)
         (k : Steps F z m d t y) => steps_step F p r q w v d t (addV c y) e (ih d t y k))
 
-# One instruction, with the displacement still abstract. Exposing the
-# Effect lets a test rewrite just the register value, not the whole state.
+# One instruction with the displacement still abstract. The supplied test
+# decision must agree with the fetched instruction's actual guard.
 def Single : Fetch -> Count -> MSt -> Instr -> Effect -> Prop :=
   fun (F : Fetch) (a : Count) (s : MSt) (i : Instr) (v : Effect) =>
     IsCount (startI v) -> F (addN a (startI v)) i -> AtEffect (Steps F) a s v
-theorem steps_single : forall (F : Fetch) (a : Count) (s : MSt) (i : Instr),
-    IsCount a -> Single F a s i (stepI i s)
-  by term fun (F : Fetch) (a : Count) (s : MSt) (i : Instr) (ha : IsCount a)
-    (hd : IsCount (startI (stepI i s))) (f : F (addN a (startI (stepI i s))) i) =>
-    steps_step F (addN a (startI (stepI i s))) s (addN a (endI (stepI i s))) (nextI (stepI i s))
-      (costI (stepI i s)) (addN a (endI (stepI i s))) (nextI (stepI i s)) nilV
-      (fun (R : Path) (k : DoI F R) => k a s i ha hd f)
-      (steps_refl F (addN a (endI (stepI i s))) (nextI (stepI i s)))
+theorem steps_single : forall (F : Fetch) (a : Count) (s : MSt) (i : Instr) (d : Count),
+    IsCount a -> Decided (guardI i s) d -> Single F a s i (stepI i s d)
+  by term fun (F : Fetch) (a : Count) (s : MSt) (i : Instr) (d : Count) (ha : IsCount a)
+    (hg : Decided (guardI i s) d) (hd : IsCount (startI (stepI i s d))) (f : F (addN a (startI (stepI i s d))) i) =>
+    steps_step F (addN a (startI (stepI i s d))) s (addN a (endI (stepI i s d))) (nextI (stepI i s d))
+      (costI (stepI i s d)) (addN a (endI (stepI i s d))) (nextI (stepI i s d)) nilV
+      (fun (R : Path) (k : DoI F R) => k a s i d ha hg hd f)
+      (steps_refl F (addN a (endI (stepI i s d))) (nextI (stepI i s d)))
 theorem steps_bz_z : forall (F : Fetch) (a : Count) (s : MSt) (r : Count) (m : Count),
     IsCount a -> ZeroReg r s -> F (pc a) (bz r m) -> Steps F (pc a) s (addN a m) s brC
   by term fun (F : Fetch) (a : Count) (s : MSt) (r : Count) (m : Count) (ha : IsCount a)
     (hz : ZeroReg r s) =>
-    hz (fun (n : Count) => Single F a s (bz r m) (move (onZero n zeroN zeroN) (onZero n m w1) s brC))
-      (steps_single F a s (bz r m) ha) is_zero
+    steps_single F a s (bz r m) zeroN ha (yesI (ZeroReg r s) hz) is_zero
 theorem steps_bz_nz : forall (F : Fetch) (a : Count) (s : MSt) (r : Count) (m : Count),
     IsCount a -> NZReg r s -> F (pc a) (bz r m) -> Steps F (pc a) s (addN a w1) s brC
   by term fun (F : Fetch) (a : Count) (s : MSt) (r : Count) (m : Count) (ha : IsCount a)
     (hn : NZReg r s) =>
-    hn (F (pc a) (bz r m) -> Steps F (pc a) s (addN a w1) s brC)
-      (fun (k : Count) (h : EqN (regs s r) (succN k)) =>
-        h (fun (n : Count) => Single F a s (bz r m) (move (onZero n zeroN zeroN) (onZero n m w1) s brC))
-          (steps_single F a s (bz r m) ha) is_zero)
+    steps_single F a s (bz r m) w1 ha (noI (ZeroReg r s) hn) is_zero
 
 # Relocate the entire trace. Its end need not be a halt in the target.
 def Lifts : Fetch -> Fetch -> Count -> Prop := fun (F : Fetch) (G : Fetch) (p : Count) =>
@@ -114,9 +110,9 @@ theorem edge_shift : forall (F : Fetch) (G : Fetch) (p : Count), IsCount p -> Li
   by term fun (F : Fetch) (G : Fetch) (p : Count) (hp : IsCount p) (l : Lifts F G p)
     (a : Count) (s : MSt) (b : Count) (t : MSt) (x : Vec) (e : Edge F a s b t x) =>
     e (shiftPath (Edge G) p)
-      (fun (q : Count) (u : MSt) (i : Instr) (hq : IsCount q) (hd : IsCount (startI (stepI i u)))
-        (f : F (addN q (startI (stepI i u))) i) (R : Path) (j : DoI G R) =>
-        j (addN p q) u i (is_add p q hp hq) hd (l (addN q (startI (stepI i u))) i f))
+      (fun (q : Count) (u : MSt) (i : Instr) (d : Count) (hq : IsCount q) (hg : Decided (guardI i u) d)
+        (hd : IsCount (startI (stepI i u d))) (f : F (addN q (startI (stepI i u d))) i) (R : Path) (j : DoI G R) =>
+        j (addN p q) u i d (is_add p q hp hq) hg hd (l (addN q (startI (stepI i u d))) i f))
 theorem steps_shift : forall (F : Fetch) (G : Fetch) (p : Count), IsCount p -> Lifts F G p ->
     forall (a : Count) (s : MSt) (b : Count) (t : MSt) (x : Vec),
     Steps F a s b t x -> Steps G (addN p a) s (addN p b) t x

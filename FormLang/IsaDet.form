@@ -1,29 +1,37 @@
 import IsaFetch
 
 # A predicate of the three observable outputs of one transition. For a
-# fixed pc and state the fetch fixes the instruction, then right cancellation
-# fixes the displacement base, including when the jump goes backwards.
+# fixed pc and state the fetch fixes the instruction, decision_det fixes
+# the direction and cancellation fixes the base even for backwards jumps.
 def OutI : Type2 := Count -> MSt -> Vec -> Prop
-def Follow : OutI -> Count -> MSt -> Instr -> Prop :=
-  fun (P : OutI) (a : Count) (s : MSt) (i : Instr) =>
-    P (addN a (endI (stepI i s))) (nextI (stepI i s)) (costI (stepI i s))
+def Follow : OutI -> Count -> Effect -> Prop := fun (P : OutI) (a : Count) (v : Effect) =>
+  P (addN a (endI v)) (nextI v) (costI v)
+def Must : OutI -> Count -> Count -> Effect -> Prop :=
+  fun (P : OutI) (a : Count) (p : Count) (v : Effect) => EqN (addN a (startI v)) p -> Follow P a v
 def FromI : Fetch -> OutI -> Count -> MSt -> Prop :=
-  fun (F : Fetch) (P : OutI) (p : Count) (s : MSt) => forall (a : Count) (i : Instr),
-    IsCount a -> F p i -> EqN (addN a (startI (stepI i s))) p -> Follow P a s i
+  fun (F : Fetch) (P : OutI) (p : Count) (s : MSt) => forall (a : Count) (i : Instr) (d : Count),
+    IsCount a -> F p i -> Decided (guardI i s) d -> Must P a p (stepI i s d)
+theorem follow_cancel : forall (P : OutI) (a : Count) (b : Count) (v : Effect),
+    IsCount a -> IsCount b -> IsCount (startI v) -> Follow P b v -> Must P a (addN b (startI v)) v
+  by term fun (P : OutI) (a : Count) (b : Count) (v : Effect) (ha : IsCount a)
+    (hb : IsCount b) (hv : IsCount (startI v)) (h : Follow P b v)
+    (l : EqN (addN a (startI v)) (addN b (startI v))) =>
+    nat_symm a b (cancel_suffix (startI v) hv a b ha hb l) (fun (z : Count) => Follow P z v) h
 theorem edge_from : forall (F : Fetch), Unique F -> forall (P : OutI) (p : Count) (s : MSt)
     (q : Count) (t : MSt) (x : Vec), Edge F p s q t x -> P q t x -> FromI F P p s
   by term fun (F : Fetch) (uf : Unique F) (P : OutI) (p : Count) (s : MSt) (q : Count) (t : MSt)
     (x : Vec) (e : Edge F p s q t x) =>
     e (fun (k : Count) (r : MSt) (l : Count) (u : MSt) (v : Vec) => P l u v -> FromI F P k r)
-      (fun (b : Count) (r : MSt) (i : Instr) (hb : IsCount b) (hd : IsCount (startI (stepI i r)))
-        (f : F (addN b (startI (stepI i r))) i) (h : Follow P b r i)
-        (a : Count) (j : Instr) (ha : IsCount a) (g : F (addN b (startI (stepI i r))) j) =>
-        uf (addN b (startI (stepI i r))) i f (addN b (startI (stepI i r))) j g
-          (nat_refl (addN b (startI (stepI i r))))
-          (fun (n : Instr) => EqN (addN a (startI (stepI n r))) (addN b (startI (stepI i r))) -> Follow P a r n)
-          (fun (l : EqN (addN a (startI (stepI i r))) (addN b (startI (stepI i r)))) =>
-            nat_symm a b (cancel_suffix (startI (stepI i r)) hd a b ha hb l)
-              (fun (z : Count) => Follow P z r i) h))
+      (fun (b : Count) (r : MSt) (i : Instr) (d : Count) (hb : IsCount b) (hg : Decided (guardI i r) d)
+        (hd : IsCount (startI (stepI i r d))) (f : F (addN b (startI (stepI i r d))) i)
+        (h : Follow P b (stepI i r d)) (a : Count) (j : Instr) (l : Count) (ha : IsCount a)
+        (g : F (addN b (startI (stepI i r d))) j) =>
+        uf (addN b (startI (stepI i r d))) i f (addN b (startI (stepI i r d))) j g
+          (nat_refl (addN b (startI (stepI i r d))))
+          (fun (n : Instr) => Decided (guardI n r) l -> Must P a (addN b (startI (stepI i r d))) (stepI n r l))
+          (fun (hl : Decided (guardI i r) l) => decision_det (guardI i r) d l hg hl
+            (fun (z : Count) => Must P a (addN b (startI (stepI i r d))) (stepI i r z))
+            (follow_cancel P a b (stepI i r d) ha hb hd h)))
 theorem edge_det : forall (F : Fetch), Unique F -> forall (p : Count) (s : MSt)
     (q : Count) (t : MSt) (x : Vec) (k : Count) (u : MSt) (y : Vec),
     Edge F p s q t x -> Edge F p s k u y -> forall (P : OutI), P q t x -> P k u y
@@ -31,15 +39,17 @@ theorem edge_det : forall (F : Fetch), Unique F -> forall (p : Count) (s : MSt)
     (q : Count) (t : MSt) (x : Vec) (k : Count) (u : MSt) (y : Vec)
     (e : Edge F p s q t x) (g : Edge F p s k u y) (P : OutI) (h : P q t x) =>
     g (fun (a : Count) (r : MSt) (b : Count) (l : MSt) (v : Vec) => FromI F P a r -> P b l v)
-      (fun (a : Count) (r : MSt) (i : Instr) (ha : IsCount a) (hd : IsCount (startI (stepI i r)))
-        (f : F (addN a (startI (stepI i r))) i) (w : FromI F P (addN a (startI (stepI i r))) r) =>
-        w a i ha f (nat_refl (addN a (startI (stepI i r))))) (edge_from F uf P p s q t x e h)
+      (fun (a : Count) (r : MSt) (i : Instr) (d : Count) (ha : IsCount a) (hg : Decided (guardI i r) d)
+        (hd : IsCount (startI (stepI i r d))) (f : F (addN a (startI (stepI i r d))) i)
+        (w : FromI F P (addN a (startI (stepI i r d))) r) =>
+        w a i d ha f hg (nat_refl (addN a (startI (stepI i r d))))) (edge_from F uf P p s q t x e h)
 theorem edge_live : forall (F : Fetch) (p : Count) (s : MSt) (q : Count) (t : MSt) (x : Vec),
     Edge F p s q t x -> Halt F p -> VoidP
   by term fun (F : Fetch) (p : Count) (s : MSt) (q : Count) (t : MSt) (x : Vec) (e : Edge F p s q t x) =>
     e (fun (a : Count) (r : MSt) (b : Count) (u : MSt) (y : Vec) => Halt F a -> VoidP)
-      (fun (a : Count) (r : MSt) (i : Instr) (ha : IsCount a) (hd : IsCount (startI (stepI i r)))
-        (f : F (addN a (startI (stepI i r))) i) (h : Halt F (addN a (startI (stepI i r)))) => h i f)
+      (fun (a : Count) (r : MSt) (i : Instr) (d : Count) (ha : IsCount a) (hg : Decided (guardI i r) d)
+        (hd : IsCount (startI (stepI i r d))) (f : F (addN a (startI (stepI i r d))) i)
+        (h : Halt F (addN a (startI (stepI i r d)))) => h i f)
 
 # Inversion for a second path to a halt. Given the first edge, the path
 # cannot be reflexive. It starts with that edge and retains the suffix cost.
