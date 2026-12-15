@@ -1,0 +1,133 @@
+import SysLex
+import SysDecimal
+
+# Check *completed* numerical tokens for the reference specification.
+# The extra argument is a universe adapter for the SysTokens fold.
+def SysFits : SysTokens -> Prop := fun (t : SysTokens) => t (Count -> Prop)
+  (fun (x : Count) => SysPass) (fun (k : SysKey) (f : Count -> Prop) => f)
+  (fun (v : Count) (f : Count -> Prop) (x : Count) => Both (SysWord v) (f x)) zeroN
+
+def SysSmall : SysPending -> Prop := fun (p : SysPending) => SysWord (sysValue p)
+theorem sys_pow_positive : forall (n : Count) (m : Count), IsCount n -> PowTwo n m -> LtN zeroN m
+  by term fun (n : Count) (m : Count) (hn : IsCount n) (h : PowTwo n m) =>
+    pow_result n hn (LtN zeroN m) (fun (p : PowTwo n (powI n)) (u : forall (v : Count), PowTwo n v -> EqN (powI n) v) =>
+      u m h (LtN zeroN) (pow_pos n hn))
+theorem sys_word_zero : SysWord zeroN
+  by term fun (m : Count) (h : PowTwo sys64 m) =>
+    h (fun (k : Count) (v : Count) => Both (IsCount v) (LtN zeroN v))
+      (both_intro (IsCount w1) (LtN zeroN w1) sys_nat1 (nat_le_refl w1))
+      (fun (k : Count) (v : Count) (ih : Both (IsCount v) (LtN zeroN v)) (Z : Prop)
+        (c : IsCount (addN v v) -> LtN zeroN (addN v v) -> Z) =>
+        ih Z (fun (hv : IsCount v) (l : LtN zeroN v) => c (is_add v v hv hv)
+          (nat_le_trans w1 v (addN v v) l (nat_le_add_right v v hv hv))))
+      (LtN zeroN m) (fun (hm : IsCount m) (l : LtN zeroN m) => l)
+
+# Independent one-pass character scanner. The continuation observes the
+# streaming validator action, not a reference token list. The guard is
+# required immediately on a digit, even when no terminator has been seen.
+def SysObserver : Type2 := SysAct -> Prop
+def SysCheckF : Type4 := Count -> SysPending -> (SysObserver -> Prop)
+def sysCheckEnd : SysCheckF := fun (q : Count) (p : SysPending) (P : SysObserver) => P (sysFlush p sysFinish)
+def sysCheckStep : SysGlyph -> SysCheckF -> SysCheckF := fun (g : SysGlyph) (f : SysCheckF)
+  (q : Count) (p : SysPending) (P : SysObserver) =>
+  g (fun (d : Count) => Both (SysGuard q (sysValue p) d) (f q (sysNext p d) P))
+    (fun (k : SysKey) => f q sysNone (fun (a : SysAct) => P (sysFlush p (sysKeyword k a))))
+    (f q sysNone (fun (a : SysAct) => P (sysFlush p a)))
+def sysScan : SysText -> SysCheckF := fun (s : SysText) => s SysCheckF sysCheckEnd sysCheckStep
+def sysStart : SysObserver := fun (a : SysAct) => a w1 sysB
+def SysChecked : Count -> SysSource -> Prop := fun (q : Count) (s : SysSource) =>
+  sysScan (sysText s) q sysNone sysStart
+
+# Keep the incoming prefix bound in the *conclusion* of the reverse
+# direction. This proves that no suffix can repair an overflowed prefix.
+def SysGood : SysTokens -> SysObserver -> Prop := fun (t : SysTokens) (P : SysObserver) =>
+  Both (SysFits t) (P (sysRun t))
+def SysRefine : (SysObserver -> Prop) -> SysPending -> SysTokens -> Prop :=
+  fun (f : SysObserver -> Prop) (p : SysPending) (t : SysTokens) => forall (P : SysObserver),
+    Both (SysSmall p -> f P -> SysGood t P) (SysGood t P -> Both (SysSmall p) (f P))
+theorem sys_scan_flush : forall (p : SysPending) (t : SysTokens) (f : SysObserver -> Prop),
+    SysValid p -> SysRefine f sysNone t ->
+    SysRefine (fun (P : SysObserver) => f (fun (a : SysAct) => P (sysFlush p a))) p (sysEmit p t)
+  by term fun (p : SysPending) (t : SysTokens) (f : SysObserver -> Prop) (hp : SysValid p)
+    (ih : SysRefine f sysNone t) =>
+    hp (fun (u : SysPending) => SysRefine (fun (P : SysObserver) => f (fun (a : SysAct) => P (sysFlush u a)))
+      u (sysEmit u t))
+      (fun (P : SysObserver) => ih (fun (a : SysAct) => P a))
+      (fun (x : Count) (hx : IsCount x) (P : SysObserver) (Z : Prop)
+        (k : (SysWord x -> f (fun (a : SysAct) => P (sysNumber x a)) -> SysGood (sysNum x t) P) ->
+          (SysGood (sysNum x t) P -> Both (SysWord x) (f (fun (a : SysAct) => P (sysNumber x a)))) -> Z) =>
+        (fun (R : SysObserver) (j : (SysWord x -> f R -> Both (SysFits (sysNum x t)) (R (sysRun t))) ->
+          (Both (SysFits (sysNum x t)) (R (sysRun t)) -> Both (SysWord x) (f R)) -> Z) =>
+          ih R Z (fun (yes : SysSmall sysNone -> f R -> SysGood t R)
+            (back : SysGood t R -> Both (SysSmall sysNone) (f R)) =>
+            j (fun (wx : SysWord x) (h : f R) (V : Prop) (c : SysFits (sysNum x t) -> R (sysRun t) -> V) =>
+                yes sys_word_zero h V (fun (ht : SysFits t) => c (both_intro (SysWord x) (SysFits t) wx ht)))
+              (fun (g : Both (SysFits (sysNum x t)) (R (sysRun t))) (V : Prop) (c : SysWord x -> f R -> V) =>
+                g V (fun (fit : SysFits (sysNum x t)) (h : R (sysRun t)) =>
+                  fit V (fun (wx : SysWord x) (ht : SysFits t) => c wx (both_right (SysSmall sysNone) (f R)
+                    (back (both_intro (SysFits t) (R (sysRun t)) ht h))))))))
+          (fun (a : SysAct) => P (sysNumber x a)) k)
+
+theorem sys_scan_digit : forall (q : Count) (d : Count) (p : SysPending) (t : SysTokens) (f : SysObserver -> Prop),
+    SysThreshold q -> IsCount d -> LeN d w9 -> SysValid p -> SysRefine f (sysNext p d) t ->
+    SysRefine (fun (P : SysObserver) => Both (SysGuard q (sysValue p) d) (f P)) p t
+  by term fun (q : Count) (d : Count) (p : SysPending) (t : SysTokens) (f : SysObserver -> Prop)
+    (hq : SysThreshold q) (hd : IsCount d) (l : LeN d w9) (hp : SysValid p)
+    (ih : SysRefine f (sysNext p d) t) (P : SysObserver) (Z : Prop)
+    (k : (SysSmall p -> Both (SysGuard q (sysValue p) d) (f P) -> SysGood t P) ->
+      (SysGood t P -> Both (SysSmall p) (Both (SysGuard q (sysValue p) d) (f P))) -> Z) =>
+    ih P Z (fun (yes : SysSmall (sysNext p d) -> f P -> SysGood t P)
+      (back : SysGood t P -> Both (SysSmall (sysNext p d)) (f P)) =>
+      k (fun (w : SysSmall p) (h : Both (SysGuard q (sysValue p) d) (f P)) => h (SysGood t P)
+          (fun (g : SysGuard q (sysValue p) d) => yes (sys_digit_safe q (sysValue p) d hq (sys_value p hp) hd l g)))
+        (fun (g : SysGood t P) (V : Prop) (c : SysSmall p -> Both (SysGuard q (sysValue p) d) (f P) -> V) =>
+          back g V (fun (w : SysSmall (sysNext p d)) (h : f P) =>
+            c (sys_prefix_safe (sysValue p) d (sys_value p hp) hd w)
+              (both_intro (SysGuard q (sysValue p) d) (f P)
+                (sys_digit_guard q (sysValue p) d hq (sys_value p hp) hd w) h))))
+
+theorem sys_scan_empty : SysRefine (fun (P : SysObserver) => P sysFinish) sysNone sysNil
+  by term fun (P : SysObserver) => both_intro
+    (SysSmall sysNone -> P sysFinish -> SysGood sysNil P)
+    (SysGood sysNil P -> Both (SysSmall sysNone) (P sysFinish))
+    (fun (w : SysSmall sysNone) => both_intro SysPass (P sysFinish) sys_pass)
+    (fun (h : SysGood sysNil P) => both_intro (SysSmall sysNone) (P sysFinish) sys_word_zero
+      (both_right SysPass (P sysFinish) h))
+theorem sys_scan_key : forall (k : SysKey) (t : SysTokens) (f : SysObserver -> Prop), SysRefine f sysNone t ->
+    SysRefine (fun (P : SysObserver) => f (fun (a : SysAct) => P (sysKeyword k a))) sysNone (sysKw k t)
+  by term fun (k : SysKey) (t : SysTokens) (f : SysObserver -> Prop) (ih : SysRefine f sysNone t)
+    (P : SysObserver) => ih (fun (a : SysAct) => P (sysKeyword k a))
+def SysScanSpec : Count -> SysLexer := fun (q : Count) (s : SysText) (p : SysPending) (t : SysTokens) =>
+  SysRefine (sysScan s q p) p t
+theorem sys_scan_exact : forall (q : Count), SysThreshold q -> forall (s : SysText) (p : SysPending) (t : SysTokens),
+    SysLex s p t -> SysScanSpec q s p t
+  by term fun (q : Count) (hq : SysThreshold q) (s : SysText) (p : SysPending) (t : SysTokens)
+    (h : SysLex s p t) => h (SysScanSpec q)
+      (fun (a : SysPending) (ha : SysValid a) =>
+        sys_scan_flush a sysNil (fun (P : SysObserver) => P sysFinish) ha sys_scan_empty)
+      (fun (d : Count) (u : SysText) (a : SysPending) (v : SysTokens) (hd : IsCount d) (l : LeN d w9)
+        (ha : SysValid a) => sys_scan_digit q d a v (sysScan u q (sysNext a d)) hq hd l ha)
+      (fun (k : SysKey) (u : SysText) (a : SysPending) (v : SysTokens) (hk : SysKeyword k) (ha : SysValid a)
+        (ih : SysScanSpec q u sysNone v) => sys_scan_flush a (sysKw k v)
+          (fun (P : SysObserver) => sysScan u q sysNone (fun (b : SysAct) => P (sysKeyword k b))) ha
+          (sys_scan_key k v (sysScan u q sysNone) ih))
+      (fun (u : SysText) (a : SysPending) (v : SysTokens) (ha : SysValid a) =>
+        sys_scan_flush a v (sysScan u q sysNone) ha)
+
+# The stronger backwards invariant is useful even for malformed syntax:
+# observing with an always-true predicate checks only the decimal ranges.
+theorem sys_scan_prefix : forall (q : Count) (s : SysText) (p : SysPending) (t : SysTokens),
+    SysThreshold q -> SysLex s p t -> SysFits t -> SysSmall p
+  by term fun (q : Count) (s : SysText) (p : SysPending) (t : SysTokens)
+    (hq : SysThreshold q) (h : SysLex s p t) (ht : SysFits t) =>
+    sys_scan_exact q hq s p t h (fun (a : SysAct) => SysPass) (SysSmall p)
+      (fun (yes : SysSmall p -> sysScan s q p (fun (a : SysAct) => SysPass) -> Both (SysFits t) SysPass)
+        (back : Both (SysFits t) SysPass -> Both (SysSmall p) (sysScan s q p (fun (a : SysAct) => SysPass))) =>
+        both_left (SysSmall p) (sysScan s q p (fun (a : SysAct) => SysPass))
+          (back (both_intro (SysFits t) SysPass ht sys_pass)))
+theorem sys_overflow : forall (q : Count) (s : SysText) (a : Count) (t : SysTokens),
+    SysThreshold q -> LeN (sysLimit q) a -> SysLex s (sysSome a) t -> SysFits t -> VoidP
+  by term fun (q : Count) (s : SysText) (a : Count) (t : SysTokens)
+    (hq : SysThreshold q) (l : LeN (sysLimit q) a) (h : SysLex s (sysSome a) t) (ht : SysFits t) =>
+    nat_not_lt_of_ge (sysLimit q) a (sys_limit_nat q (sys_threshold_count q hq)) l
+      (sys_word_bound q a hq (sys_scan_prefix q s (sysSome a) t hq h ht))
