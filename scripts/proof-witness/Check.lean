@@ -19,6 +19,8 @@ import FormLang.Architecture.ServicePlatformExitReplay
 import FormLang.Architecture.ServicePlatformDoneCuts
 import FormLang.Architecture.ServicePlatformDoneStop
 import FormLang.Architecture.ServicePlatformDoneLive
+import FormLang.Architecture.ServicePlatformSerialPlan
+import FormLang.Architecture.ServicePlatformSerialLate
 import FormLang.Architecture.ServicePortLog
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
@@ -284,6 +286,14 @@ private def doneWindow (lsr : Nat → Nat) (k : Nat) (s : BootSerialReturn.S) :
     rw [doneAppend]
     cases h : run lsr k s <;> simp [r, h]⟩
 
+private def checkPlan (label : String) (lsr : Nat → Nat) (reads a b out : Nat) : IO Unit := do
+  let plan := ServicePlatformSerialPlan.plan lsr
+  let actual := plan reads
+  unless actual == some (reads,a,b,out) do
+    throw (IO.userError s!"{label}: expected UART plan {repr (reads,a,b,out)}, got {repr actual}")
+  if (plan (reads-1)).isSome then
+    throw (IO.userError s!"{label}: UART plan accepted {reads-1} reads")
+
 -- Only the two returned rows and replay CPU feed start, not DMA replies.
 -- The last step models fallthrough if the debug OUT did not stop execution.
 private def checkDone (a b : BootSerialReturn.S) (w : XSt) (lsr : Nat → Nat)
@@ -309,7 +319,13 @@ private def checkDone (a b : BootSerialReturn.S) (w : XSt) (lsr : Nat → Nat)
   unless v == 16 && 2*v+1 == 33 do throw (IO.userError "wrong debug status")
   unless u.log == t.log && u.reads == t.reads do throw (IO.userError "HLT changed OUT trace")
   if (window 3).2.isSome then throw (IO.userError s!"DONE accepted {n+1}")
+  checkPlan s!"period {period}" lsr (119*period) (715+156*period) (716+156*period) (173+45*period)
   if controls then
+    let d := 17
+    let burst := ServicePlatformSerialLate.stream d
+    checkPlan s!"delay {d}" (burst 119) (d+119) (871+3*d) 872 218
+    if (ServicePlatformSerialPlan.plan (burst 118) (d+150)).isSome then
+      throw (IO.userError s!"UART plan accepted only 118 ready reads after delay {d}")
     if (stop lsr 0 {u with log := [.wr 0xf4 17]}).isSome then
       throw (IO.userError "OUT accepted wrong debug value")
     if (attempt (fun _ => 0) n s).isSome then throw (IO.userError "busy DONE completed")
@@ -327,6 +343,9 @@ private def checkDone (a b : BootSerialReturn.S) (w : XSt) (lsr : Nat → Nat)
 #print axioms ServicePlatformDoneCuts.exact_run
 #print axioms ServicePlatformDoneStop.exact_run
 #print axioms doneWindow
+#print axioms ServicePlatformSerialPlan.plan
+#print axioms ServicePlatformSerialLate.stream
+#print axioms checkPlan
 #print axioms checkDone
 
 -- Continue the same polling stream from the live interrupt. As for A,
