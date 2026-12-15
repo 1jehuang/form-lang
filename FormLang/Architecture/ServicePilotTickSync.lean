@@ -35,6 +35,25 @@ theorem start {ram pc} (cold : ServicePilotTickCold.Cold ram y pc x) : Sync 2 y 
     cold.key, cold.job, fun tag _ => congrFun cold.empty tag, cold.record, cold.peer,
     cold.controller, cold.budget, cold.idle, cold.privateEq⟩
 
+/-- A second reload starts cold relative to the interrupted machine,
+while the reference state and its instruction index stay fixed. -/
+theorem Sync.again {left : Nat} (s : Sync budget y x) (h : ServicePilotTickCold.Fresh left x w) :
+    Sync left y w := by
+  refine ⟨⟨fun i hi => (h.agrees.regs i hi).trans (s.agrees.regs i hi),
+    h.agrees.cf.trans s.agrees.cf, h.agrees.zf.trans s.agrees.zf,
+    h.agrees.df.trans s.agrees.df⟩, h.ready, ?_, h.key, h.job,
+    fun tag _ => congrFun h.empty tag, h.record.trans s.record, h.peer.trans s.peer,
+    fun a hi => (h.controller a hi).trans (s.controller a hi), h.budget, h.idle,
+    fun t a ha => (h.privateEq t a ha).trans (s.privateEq t a ha)⟩
+  rw [h.empty]; exact ServicePilotTickPages.cold
+
+theorem Sync.primed (s : Sync budget y x) (tag : Nat) (ne : tag ≠ 0) :
+    (ServicePilotPrefixTimer.supervisor x).m.tlb tag = fun _ => none := by
+  have active : X86.pcid x.m = 0 := by
+    rw [X86.pcid, s.job, ServicePilotSupContext.pilot_cr3]; rfl
+  have neq : tag ≠ X86.pcid x.m := by rwa [active]
+  exact ServicePilotActiveOnly.prime_inactive (x := x) s.ready tag neq (s.inactive tag neq)
+
 private theorem retained (e : Effect y x z w) {a : Nat} (hi : 0x109000 ≤ a)
     (off : OffTables a) : w.m.mem a = x.m.mem a ∧ z.m.mem a = y.m.mem a := by
   apply (e.memory a off).resolve_right
@@ -75,5 +94,7 @@ theorem Sync.text {mem : BootByteWalk.Bytes} (s : Sync budget y x)
   fun a lo hi => (s.controller a (by omega)).trans (ref a lo hi)
 
 #print axioms start
+#print axioms Sync.again
+#print axioms Sync.primed
 #print axioms Sync.advance
 end FormLang.Architecture.ServicePilotTickSync
