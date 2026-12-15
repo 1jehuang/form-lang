@@ -45,6 +45,7 @@ if [50008] != 1 goto present
 [700 + file] = 0
 if file == 4 goto next_input
 if file == 8 goto next_input
+if file == 9 goto next_input
 goto halt
 present:
 if [50005] != 1 goto halt
@@ -85,13 +86,14 @@ serial = 16777216 + 1048576
 image = 16777216 + 2097152
 elf = 16777216 + 5242880
 
+# 12: assemble named registers.form with embedded module 8 first.
 # 10,11: derive both first-generation images from pinned source using
 # the host compiler. No input ELF is ever executed.
 # 0,1: native.elf -> native2 -> native3 on native.form.
 # 2,3: native3 on pipeline.form and stage1.form.
-# 4: native3 on the raw assembler seed. 5,7: assemble named source with
+# 4: native3 on the derived assembler text. 5,7: assemble named source with
 # the preceding ELF. 6,8: compile the resulting Sys with native3 again.
-step = 10
+step = 12
 [8100] = 10675
 run:
 [9999] = 1
@@ -110,6 +112,7 @@ if step == 3 goto select_text
 file = 9
 if step == 4 goto select_text
 file = 10
+if step == 12 goto select_text
 if step == 5 goto select_text
 if step == 7 goto select_text
 input = 4700000
@@ -126,6 +129,7 @@ if [input + p] == 0 goto halt
 p = p + 1
 if p < len goto stage
 [base + len] = 0
+if step == 12 goto derive_sys
 if step < 10 goto external
 [9999] = 7
 goto validate
@@ -203,6 +207,25 @@ p = p + 1
 if p < n goto save_serial
 goto advance
 
+# Require one nonempty scalar Sys block, no vector prefix. Keep a
+# separate snapshot beyond file 10 so later guest clears cannot erase it.
+derive_sys:
+[9999] = 8
+if [base - 3] != 0 goto halt
+n = [base - 1]
+if n == 0 goto halt
+if n > 131072 goto halt
+file = 9
+src = 1500000
+p = 0
+copy_sys:
+if [serial + p] == 0 goto halt
+if [serial + p] > 127 goto halt
+[src + p] = [serial + p]
+p = p + 1
+if p < n goto copy_sys
+goto check_derived
+
 # Retain the actual generated words and hash the complete little-endian
 # file. The subsequent RV64 generation must reproduce every word, not
 # just the payload. If supplied, require an identical fixture as well.
@@ -234,25 +257,33 @@ n = n + n
 [9997] = n
 [9998] = 1
 [9999] = 6
-[9000] = 5000000
+src = 5000000
+check_derived:
+[9000] = src
 [9001] = n
 [9999] = 27
 if [9002] != 1 goto halt
 pin = [450 + file]
 p = 0
-image_pin:
+derived_pin:
 if [9010 + p] != [pin + p] goto halt
 p = p + 1
-if p < 64 goto image_pin
+if p < 64 goto derived_pin
 if [700 + file] == 0 goto derived
 if [700 + file] != n goto halt
 ptr = [500 + file]
 p = 0
 witness:
-if [ptr + p] != [5000000 + p] goto halt
+if [ptr + p] != [src + p] goto halt
 p = p + 1
 if p < n goto witness
 derived:
+if step != 12 goto derived_elf
+[509] = src
+[709] = n
+step = 10
+goto run
+derived_elf:
 if step == 10 goto advance
 step = 0
 goto run
