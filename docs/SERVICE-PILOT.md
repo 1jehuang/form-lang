@@ -290,10 +290,8 @@ in a trusted scratch directory, not a proof that a loader will consume those exa
   prefix. Translated instruction bytes still match the loaded image. The
   pending instruction decodes identically, attempts the same operand, and
   every attempted access translates all eight aligned bytes into A, not B.
-  These are queries on the cold state, not a replay of the warm suffix.
-  Gate delivery, stable tables and successful supervisor accesses remain
-  assumptions. There is no physical PIC EOI, deadline, second tick or
-  guarantee the interrupted call finishes here.
+  This theorem covers the pending instruction. The replay below covers
+  the remaining guest instructions.
 * `ServicePilotTerminal.destination` checks the seven branches at
   `end_service` against the linked template. The saved vector must match
   the supervisor expectation and RBX must identify job A. Non-129 vectors
@@ -343,6 +341,56 @@ in a trusted scratch directory, not a proof that a loader will consume those exa
   `KServiceStream` and `KServiceAckWire` cover a buffered exchange and echo
   under serialized ownership. These are not proofs of actual C accesses,
   UART delivery, or processor store ordering.
+
+## How many interrupts can a paid call survive?
+
+In the model, **two timer interrupts can return to the guest. A third
+ends the service in failure.** These are raised, unshadowed IRQ0s at live
+Invoke boundaries after CALL through the pending RET. A gap can be zero,
+including between two deliveries. Gate delivery, stable installed tables
+and successful supervisor accesses are assumptions. This does not establish
+physical recognition, PIC acknowledgement, a PIT deadline or interrupt
+safety during startup, in the shim or in supervisor code.
+
+* `ServicePilotTickReplay.continue_from` matches every prefix from the
+  resumed cold state to the reference guest trace and supplies the rest
+  through the pending RET. Each return debits the budget (3 to 2 to 1).
+  `ServicePilotTickComplete.finish` connects the remaining trace to RET,
+  INT 129, reset and the caller. It preserves the reply and guest step
+  count, not all machine state. Page walks can update the page tables.
+* `ServicePilotTickWindow.run` chooses zero, one or two returns separately
+  for each paid call in any finite mailbox event history. The four embedded
+  calls still pass the initial count guard. At most six serial calls follow.
+  `ServicePilotTickSelect.adjacent` starts the next call from the actual
+  returned state, including all 4,096 table words, the staged code's zero
+  tail and a fresh budget of three. Identical call lists, setup and plans
+  give identical boundary states and counts (`same_calls`).
+* `ServicePilotTickSelect.at_call` selects any paid occurrence, including
+  repeated requests, and allows a third tick at any fitting cut. The final
+  decrement precedes the decoded call to `end_service`. Vector 32 instead
+  of 129 takes the failure branch at 0x100629. Under the terminal erasure
+  and port assumptions above, `ServicePilotTickFailTail.fail` gives both
+  scans, the cleared ranges, register cleanup, status 17 and at most
+  15 million additional reads. The selected call's normal reply and the
+  rest of the reference history are **not** executed on this path.
+* For completed calls, `ServicePilotTickSuccess.transport` and
+  `ServicePilotTickFailure` run the final scan on the new state. With the
+  same wire inputs and readiness, the counter, diagnostic bytes, status,
+  reads and final GPRs agree with the original session, including stopped
+  exchanges and partial writes. These are modeled observations, not proof
+  that the compiled C or physical UART implements the exchange.
+
+The counted slices are guest steps, 11,283 steps per initial or returning
+reset, and 21 per continuing dispatch. The upper bound is 198,233 without
+interrupts and 198,653 with up to 20 dispatches, including prefixes that
+expire. It excludes handler overhead, controller work and port operations.
+It is neither an elapsed-time bound nor an exact worst-case step count.
+
+The dispatch limit itself is attainable. In `ServicePilotTickExamples.twenty`,
+all ten calls take two interrupts just before RET. With the stated readiness
+bound, the six-packet `allSix` exchange leaves the peer suffix unread and
+the same charged run emits `000000000000000a FORM BOOT DONE` followed by
+LF, with status 16. This is a Lean witness, not a timed emulator run.
 
 ## Trust boundary
 
