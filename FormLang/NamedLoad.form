@@ -1,0 +1,80 @@
+import NamedCopy
+import IsaLoad
+
+# A single realization of a word graph rules out conflicting values at
+# equal physical addresses. No cancellation or induction on k or l is needed.
+theorem at_words_unique : forall (r : Regs) (p : Count) (w : Words), At r p w ->
+    forall (k : Count) (x : Count), WordAt w k x -> forall (l : Count) (y : Count),
+    WordAt w l y -> EqN (addN p k) (addN p l) -> EqN x y
+  by term fun (r : Regs) (p : Count) (w : Words) (h : At r p w)
+    (k : Count) (x : Count) (f : WordAt w k x) (l : Count) (y : Count) (g : WordAt w l y)
+    (e : EqN (addN p k) (addN p l)) =>
+    reads_same r (addN p l) x y (e (fun (q : Count) => Reads r q x) (h k x f)) (h l y g)
+
+# The witness r need not be the old memory m. At every covered address
+# the loader installs the requested word and excludes the fallback to m.
+theorem load_witness : forall (m : Regs) (p : Count) (w : Words) (r : Regs),
+    At r p w -> At (loadImg m p w) p w
+  by term fun (m : Regs) (p : Count) (w : Words) (r : Regs) (h : At r p w)
+    (k : Count) (x : Count) (f : WordAt w k x) =>
+    both_intro (loadImg m p w (addN p k) x) (forall (y : Count), loadImg m p w (addN p k) y -> EqN x y)
+      (fun (Z : Prop) (put : forall (l : Count), WordAt w l x -> EqN (addN p k) (addN p l) -> Z)
+        (keep : Outside p w (addN p k) -> m (addN p k) x -> Z) => put k f (nat_refl (addN p k)))
+      (fun (y : Count) (g : loadImg m p w (addN p k) y) => g (EqN x y)
+        (fun (l : Count) => at_words_unique r p w h k x f l y)
+        (fun (o : Outside p w (addN p k)) (v : m (addN p k) y) => o k x f (nat_refl (addN p k)) (EqN x y)))
+
+# Use the assembled image only as the witness. The actual overlay is w.
+theorem load_view : forall (c : Code) (w : Words) (m : Regs) (p : Count),
+    Image c -> ViewW (assemble c) w -> IsCount p -> At (loadImg m p w) p w
+  by term fun (c : Code) (w : Words) (m : Regs) (p : Count) (hc : Image c)
+    (view : ViewW (assemble c) w) (hp : IsCount p) =>
+    load_witness m p w (loadImg m p (assemble c))
+      (view (loadImg m p (assemble c)) p (load_at m p c hp hc))
+
+# In the opposite direction the literal overlay realizes all assembled
+# reads. This gives exact decoded fetches, including at unvisited indices.
+theorem load_same_image : forall (c : Code) (w : Words) (m : Regs) (p : Count),
+    Image c -> SameW w (assemble c) -> IsCount p -> At (loadImg m p w) p (assemble c)
+  by term fun (c : Code) (w : Words) (m : Regs) (p : Count) (hc : Image c)
+    (same : SameW w (assemble c)) (hp : IsCount p) => same (At (loadImg m p w) p (assemble c))
+      (fun (len : EqN (wordLen w) (wordLen (assemble c))) (to : ViewW w (assemble c))
+        (from : ViewW (assemble c) w) => to (loadImg m p w) p (load_view c w m p hc from hp))
+theorem fetchW_same_exact : forall (c : Code) (w : Words) (m : Regs) (p : Count),
+    Packed c -> SameW w (assemble c) -> IsCount p -> forall (q : Count) (i : Instr),
+    Both (fetch c q i -> fetchW (loadImg m p w) p (span c) q i)
+      (fetchW (loadImg m p w) p (span c) q i -> fetch c q i)
+  by term fun (c : Code) (w : Words) (m : Regs) (p : Count) (wc : Packed c)
+    (same : SameW w (assemble c)) (hp : IsCount p) (q : Count) (i : Instr) =>
+    (fun (hc : Image c) (out : At (loadImg m p w) p (assemble c)) =>
+      both_intro (fetch c q i -> fetchW (loadImg m p w) p (span c) q i)
+        (fetchW (loadImg m p w) p (span c) q i -> fetch c q i)
+        (fun (f : fetch c q i) => fetchW_at c (loadImg m p w) p wc out q i (fetch_cell c hc q i f))
+        (fun (g : fetchW (loadImg m p w) p (span c) q i) =>
+          cell_fetch c hc q i (fetchW_cell c (loadImg m p w) p wc out q i g)))
+      (both_left (Image c) (HasWire c) wc)
+      (load_same_image c w m p (both_left (Image c) (HasWire c) wc) same hp)
+
+# No assumptions about slot values, distinctness or the old memory.
+theorem named_load : forall (d : Count) (a : Count) (z : Count) (m : Regs) (p : Count),
+    IsCount p -> At (loadImg m p (copyRows d a z)) p (copyRows d a z)
+  by term fun (d : Count) (a : Count) (z : Count) (m : Regs) (p : Count) =>
+    load_view (copyCode d a z) (copyRows d a z) m p
+      (compile_image (namedCopy d a z) (wire_stmt_is (namedCopy d a z) (copy_wire d a z)))
+      (pair_output (ibasic (li z zeroN)) (ibasic (addI d a z)))
+theorem copy_rows_unique : forall (d : Count) (a : Count) (z : Count) (k : Count) (x : Count),
+    WordAt (copyRows d a z) k x -> forall (l : Count) (y : Count),
+    WordAt (copyRows d a z) l y -> EqN k l -> EqN x y
+  by term fun (d : Count) (a : Count) (z : Count) (k : Count) (x : Count) (f : WordAt (copyRows d a z) k x)
+    (l : Count) (y : Count) (g : WordAt (copyRows d a z) l y) (e : EqN k l) =>
+    at_words_unique (loadImg (WordAt noneW) zeroN (copyRows d a z)) zeroN (copyRows d a z)
+      (named_load d a z (WordAt noneW) zeroN is_zero) k x f l y g (nat_congr (addN zeroN) k l e)
+
+# A completed run exists, and every completed run agrees on state and cost.
+theorem named_binary : forall (d : Count) (a : Count) (z : Count) (m : Regs) (p : Count),
+    IsCount p -> forall (s : MSt),
+    Both (BinaryRun (loadImg m p (copyRows d a z)) p (copyCode d a z) s (copyEnd d a z s) copyCost)
+      (forall (t : MSt) (v : Vec), BinaryRun (loadImg m p (copyRows d a z)) p (copyCode d a z) s t v ->
+        Same t v (copyEnd d a z s) copyCost)
+  by term fun (d : Count) (a : Count) (z : Count) (m : Regs) (p : Count) (hp : IsCount p) =>
+    copy_binary d a z (loadImg m p (copyRows d a z)) p (named_load d a z m p hp)
