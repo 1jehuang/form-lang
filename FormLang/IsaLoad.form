@@ -1,0 +1,104 @@
+import IsaDiv
+import SelfHostData
+
+# The four offsets of a record, independently of its contents.
+theorem fourN : IsCount w4
+  by term is_succ w3 (is_succ w2 (is_succ w1 (is_succ zeroN is_zero)))
+theorem field_bound : forall (w : Record) (j : Count) (x : Count), Field w j x -> Within w4 j
+  by term fun (w : Record) (j : Count) (x : Count) (h : Field w j x) =>
+    h (fun (k : Count) (v : Count) => Within w4 k)
+      (both_intro (IsCount zeroN) (LtN zeroN w4) is_zero
+        (nat_le_step w1 w3 (nat_le_step w1 w2 (nat_le_step w1 w1 (nat_le_refl w1)))))
+      (both_intro (IsCount w1) (LtN w1 w4) (is_succ zeroN is_zero)
+        (nat_le_step w2 w3 (nat_le_step w2 w2 (nat_le_refl w2))))
+      (both_intro (IsCount w2) (LtN w2 w4) (is_succ w1 (is_succ zeroN is_zero))
+        (nat_le_step w3 w3 (nat_le_refl w3)))
+      (both_intro (IsCount w3) (LtN w3 w4) (is_succ w2 (is_succ w1 (is_succ zeroN is_zero)))
+        (nat_le_refl w4))
+def Slot : Record -> Regs := fun (w : Record) (j : Count) (x : Count) =>
+  zeroTag j (EqN (opcode w) x) (zeroTag (predN j) (EqN (argA w) x)
+    (zeroTag (predN (predN j)) (EqN (argB w) x) (EqN (argC w) x)))
+theorem field_slot : forall (w : Record) (j : Count) (x : Count), Field w j x -> Slot w j x
+  by term fun (w : Record) (j : Count) (x : Count) (h : Field w j x) =>
+    h (Slot w) (nat_refl (opcode w)) (nat_refl (argA w)) (nat_refl (argB w)) (nat_refl (argC w))
+theorem field_unique : forall (w : Record) (j : Count) (x : Count), Field w j x ->
+    forall (y : Count), Field w j y -> EqN x y
+  by term fun (w : Record) (j : Count) (x : Count) (h : Field w j x) =>
+    h (fun (k : Count) (v : Count) => forall (y : Count), Field w k y -> EqN v y)
+      (field_slot w zeroN) (field_slot w w1) (field_slot w w2) (field_slot w w3)
+theorem assemble_get : forall (d : Code) (p : Count) (i : Instr) (j : Count) (v : Count),
+    Cell d p i -> Field (encode i) j v -> WordAt (assemble d) (addN (timesI p w4) j) v
+  by term fun (d : Code) (p : Count) (i : Instr) (j : Count) (v : Count)
+    (f : Cell d p i) (s : Field (encode i) j v) (P : Regs)
+    (k : forall (q : Count) (n : Instr) (l : Count) (x : Count),
+      Cell d q n -> Field (encode n) l x -> P (addN (timesI q w4) l) x) => k p i j v f s
+theorem assemble_length : forall (d : Code), EqN (wordLen (assemble d)) (timesI (span d) w4)
+  by term fun (d : Code) => nat_refl (imageLen d)
+
+def Index4 : Count -> Count -> Count := fun (p : Count) (j : Count) => addN (timesI p w4) j
+theorem index_parts : forall (d : Code), Image d -> forall (p : Count) (i : Instr) (j : Count) (v : Count),
+    Cell d p i -> Field (encode i) j v -> DivRem (Index4 p j) w4 p j
+  by term fun (d : Code) (hd : Image d) (p : Count) (i : Instr) (j : Count) (v : Count)
+    (f : Cell d p i) (s : Field (encode i) j v) =>
+    field_bound (encode i) j v s (DivRem (Index4 p j) w4 p j) (fun (hj : IsCount j) (l : LtN j w4) =>
+      both_intro (IsCount p) (Both (IsCount j) (Both (LtN j w4) (EqN (Index4 p j) (Index4 p j))))
+        (both_left (IsCount p) (LtN p (span d)) (cell_bound d hd p i f))
+        (both_intro (IsCount j) (Both (LtN j w4) (EqN (Index4 p j) (Index4 p j))) hj
+          (both_intro (LtN j w4) (EqN (Index4 p j) (Index4 p j)) l (nat_refl (Index4 p j)))))
+theorem assemble_offset : forall (d : Code), Image d -> forall (k : Count) (x : Count),
+    WordAt (assemble d) k x -> IsCount k
+  by term fun (d : Code) (hd : Image d) (k : Count) (x : Count) (h : WordAt (assemble d) k x) =>
+    h (fun (q : Count) (v : Count) => IsCount q)
+      (fun (p : Count) (i : Instr) (j : Count) (v : Count) (f : Cell d p i) (s : Field (encode i) j v) =>
+        divrem_count (Index4 p j) w4 p j fourN (index_parts d hd p i j v f s))
+
+# Disjoint intervals of four words plus unique instruction fetch imply
+# uniqueness of every word. A loader cannot pick a different matching byte.
+theorem assemble_unique : forall (d : Code), Image d -> forall (k : Count) (x : Count),
+    WordAt (assemble d) k x -> forall (l : Count) (y : Count),
+    WordAt (assemble d) l y -> EqN k l -> EqN x y
+  by term fun (d : Code) (hd : Image d) (k : Count) (x : Count) (h : WordAt (assemble d) k x) =>
+    h (fun (u : Count) (v : Count) => forall (l : Count) (y : Count),
+      WordAt (assemble d) l y -> EqN u l -> EqN v y)
+      (fun (p : Count) (i : Instr) (j : Count) (v : Count) (f : Cell d p i) (s : Field (encode i) j v)
+        (l : Count) (y : Count) (g : WordAt (assemble d) l y) =>
+        g (fun (u : Count) (z : Count) => EqN (Index4 p j) u -> EqN v z)
+          (fun (q : Count) (n : Instr) (m : Count) (z : Count) (a : Cell d q n) (b : Field (encode n) m z)
+            (e : EqN (Index4 p j) (Index4 q m)) =>
+            divrem_unique (Index4 q m) w4 p j q m fourN
+              (e (fun (u : Count) => DivRem u w4 p j) (index_parts d hd p i j v f s))
+              (index_parts d hd q n m z a b) (EqN v z)
+              (fun (eq : EqN p q) (em : EqN j m) =>
+                field_unique (encode n) m v (em (fun (u : Count) => Field (encode n) u v)
+                  (cell_unique d hd p i f q n a eq (fun (t : Instr) => Field (encode t) j v) s)) z b)))
+
+# Overlay the flat image at base and keep the old memory outside it. No
+# instruction/cost metadata is carried by this word-to-word memory graph.
+def Outside : Count -> Words -> Count -> Prop := fun (a : Count) (w : Words) (p : Count) =>
+  forall (k : Count) (x : Count), WordAt w k x -> EqN p (addN a k) -> VoidP
+def loadImg : Regs -> Count -> Words -> Regs :=
+  fun (m : Regs) (a : Count) (w : Words) (p : Count) (x : Count) => forall (Z : Prop),
+    (forall (k : Count), WordAt w k x -> EqN p (addN a k) -> Z) -> (Outside a w p -> m p x -> Z) -> Z
+theorem load_frame : forall (m : Regs) (a : Count) (w : Words) (p : Count),
+    Outside a w p -> forall (x : Count), Both (m p x -> loadImg m a w p x) (loadImg m a w p x -> m p x)
+  by term fun (m : Regs) (a : Count) (w : Words) (p : Count) (h : Outside a w p) (x : Count) =>
+    both_intro (m p x -> loadImg m a w p x) (loadImg m a w p x -> m p x)
+      (fun (f : m p x) (Z : Prop) (j : forall (k : Count), WordAt w k x -> EqN p (addN a k) -> Z)
+        (o : Outside a w p -> m p x -> Z) => o h f)
+      (fun (g : loadImg m a w p x) => g (m p x)
+        (fun (k : Count) (f : WordAt w k x) (e : EqN p (addN a k)) => h k x f e (m p x))
+        (fun (l : Outside a w p) (f : m p x) => f))
+theorem load_at : forall (m : Regs) (a : Count) (d : Code), IsCount a -> Image d ->
+    At (loadImg m a (assemble d)) a (assemble d)
+  by term fun (m : Regs) (a : Count) (d : Code) (ha : IsCount a) (hd : Image d)
+    (k : Count) (x : Count) (h : WordAt (assemble d) k x) =>
+    both_intro (loadImg m a (assemble d) (addN a k) x)
+      (forall (y : Count), loadImg m a (assemble d) (addN a k) y -> EqN x y)
+      (fun (Z : Prop) (j : forall (l : Count), WordAt (assemble d) l x -> EqN (addN a k) (addN a l) -> Z)
+        (o : Outside a (assemble d) (addN a k) -> m (addN a k) x -> Z) => j k h (nat_refl (addN a k)))
+      (fun (y : Count) (g : loadImg m a (assemble d) (addN a k) y) => g (EqN x y)
+        (fun (l : Count) (f : WordAt (assemble d) l y) (e : EqN (addN a k) (addN a l)) =>
+          assemble_unique d hd k x h l y f (cancel_prefix a ha k l
+            (assemble_offset d hd k x h) (assemble_offset d hd l y f) e))
+        (fun (o : Outside a (assemble d) (addN a k)) (f : m (addN a k) y) =>
+          o k x h (nat_refl (addN a k)) (EqN x y)))

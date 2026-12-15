@@ -1,0 +1,44 @@
+import CompilerStmt
+import IsaBasic
+
+# Flat word spans, including their lengths. WordAt xs k x means that the
+# word at relative offset k in xs is x. These constructors are independent
+# of the binary decoder, the machine step relation and the compiler spec.
+def Words : Type3 := forall (X : Type2), (Count -> Regs -> X) -> X
+def words : Count -> Regs -> Words :=
+  fun (n : Count) (g : Regs) (X : Type2) (f : Count -> Regs -> X) => f n g
+def wordLen : Words -> Count := fun (xs : Words) => xs Count (fun (n : Count) (g : Regs) => n)
+def WordAt : Words -> Regs := fun (xs : Words) => xs Regs (fun (n : Count) (g : Regs) => g)
+def word : Count -> Words := fun (x : Count) =>
+  words w1 (fun (k : Count) (y : Count) => forall (P : Regs), P zeroN x -> P k y)
+def catW : Words -> Words -> Words := fun (a : Words) (b : Words) =>
+  words (addN (wordLen a) (wordLen b)) (fun (p : Count) (x : Count) =>
+    forall (P : Regs), (forall (k : Count) (v : Count), WordAt a k v -> P k v) ->
+      (forall (k : Count) (v : Count), WordAt b k v -> P (addN (wordLen a) k) v) -> P p x)
+
+# Record fields. Assembly interleaves them at 4*pc+j, j=0..3.
+def Field : Record -> Regs := fun (w : Record) (k : Count) (v : Count) =>
+  forall (P : Regs), P zeroN (opcode w) -> P w1 (argA w) -> P w2 (argB w) -> P w3 (argC w) -> P k v
+def recordW : Record -> Words := fun (w : Record) => words w4 (Field w)
+def imageLen : Code -> Count := fun (d : Code) => timesI (span d) w4
+def assemble : Code -> Words := fun (d : Code) =>
+  words (imageLen d) (fun (k : Count) (x : Count) =>
+    forall (P : Regs), (forall (p : Count) (i : Instr) (j : Count) (v : Count),
+      Cell d p i -> Field (encode i) j v -> P (addN (timesI p w4) j) v) -> P k x)
+
+# Prefix order is source order, *not* the order the compiler lays out
+# the branches. An asm header carries the instruction count, not word count.
+def ser : Stmt -> Words := fun (s : Stmt) =>
+  s Words
+    (fun (b : Basic) => catW (word zeroN) (recordW (encodeB b)))
+    (fun (a : Words) (b : Words) => catW (word w1) (catW a b))
+    (fun (r : Count) (a : Words) (b : Words) => catW (word w2) (catW (word r) (catW a b)))
+    (fun (r : Count) (a : Words) => catW (word w3) (catW (word r) a))
+    (fun (d : Code) => catW (word w4) (catW (word (span d)) (assemble d)))
+
+# At requires an exact word read at every offset. Holding a different,
+# simultaneous value at any covered address is also excluded.
+def Reads : Regs -> Count -> Count -> Prop := fun (m : Regs) (p : Count) (x : Count) =>
+  Both (m p x) (forall (y : Count), m p y -> EqN x y)
+def At : Regs -> Count -> Words -> Prop := fun (m : Regs) (a : Count) (xs : Words) =>
+  forall (k : Count) (x : Count), WordAt xs k x -> Reads m (addN a k) x
