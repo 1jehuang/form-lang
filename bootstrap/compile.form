@@ -4,7 +4,7 @@
 # A nonzero [79] requests a regular audit root, with per-job reporting off.
 # Result 72 buffer, 73 length in bytes, 74 width, 75 diagnostic (0 success).
 # Also return 76 ISA word count and 77 Sys length for the bootstrap checks.
-registers path name p q ch stem ext free left n w base serial start last limit code kind image dst i
+registers path name p q ch stem ext free left n w base serial start last limit code kind image dst i budget bound
 
 [72] = 2800000
 [73] = 0
@@ -20,6 +20,13 @@ kind = [71]
 base = 16777216 + 524288
 serial = 16777216 + 1048576
 image = 16777216 + 2097152
+budget = 131072
+bound = 793216
+if kind != 4 goto setup
+budget = 524288
+bound = 1972864
+setup:
+[12012] = budget
 if kind != 5 goto root_path
 [75] = 26
 free = [78]
@@ -70,8 +77,9 @@ if p < 3500000 + n goto check_root
 [12004] = 0
 if ext == 0 goto raw
 
-# Build imports.form's snapshot in [400000,793216). Never reopen an
-# accepted input: it stays in the snapshot until DFS is complete.
+# Snapshot in [400000,bound). Up to 3 words per source byte including
+# framing. Never reopen an accepted input until DFS is complete. Only
+# --check increases the aggregate limit, not the size of any one file.
 free = 400000
 p = name
 stem_copy:
@@ -89,14 +97,19 @@ free = free + 1
 if p < 3500000 + n goto body_copy
 [free] = 0
 free = free + 1
-left = 131072 - n
+left = budget - n
 resolve:
 [75] = 26
-if free >= 793216 goto halt
+if free >= bound goto halt
 [9999] = 1
+[base - 4] = budget
+dst = base
+if kind != 4 goto indexed
+dst = 16777216 + 2500000
+indexed:
 p = 400000
 snapshot:
-[base + p - 400000] = [p]
+[dst + p - 400000] = [p]
 p = p + 1
 if p < free goto snapshot
 [9999] = 9
@@ -110,7 +123,7 @@ goto halt
 requests:
 if kind == 5 goto halt
 if w == 0 goto halt
-if w > 262146 goto halt
+if w > budget goto halt
 start = serial
 last = serial + w
 # Only sibling identifiers, no separators, dots, embedded NULs or aliases.
@@ -140,7 +153,7 @@ if start == stem goto halt
 if ch > 57 goto halt
 if ch < 48 goto halt
 valid:
-if free >= 793214 goto halt
+if free >= bound - 2 goto halt
 [q] = ch
 [free] = ch
 free = free + 1
@@ -160,11 +173,14 @@ p = p + 1
 if [p - 1] != 0 goto append_ext
 [75] = 22
 if left == 0 goto halt
-if free >= 793215 goto halt
-limit = 793214 - free
+if free >= bound - 1 goto halt
+limit = bound - 2 - free
 if left >= limit goto read_next
 limit = left
 read_next:
+if limit <= 131072 goto bounded
+limit = 131072
+bounded:
 [50000] = 2
 [50001] = 200000
 [50002] = free
@@ -191,7 +207,7 @@ goto resolve
 # Move the complete resolved span through host RAM across a clean reset.
 resolved:
 if w < 2 goto halt
-if w > 131074 goto halt
+if w > budget + 2 goto halt
 if [serial + w - 1] != 0 goto halt
 p = 0
 save:
@@ -199,9 +215,14 @@ save:
 p = p + 1
 if p < w goto save
 [9999] = 1
+[base - 4] = budget
+dst = base
+if kind != 4 goto normalized
+dst = 16777216 + 7500000
+normalized:
 p = 0
 restore:
-[base + p] = [800000 + p]
+[dst + p] = [800000 + p]
 p = p + 1
 if p < w goto restore
 [9999] = 16

@@ -4,13 +4,24 @@
 # (code 0) or a batch of missing names, each NUL terminated (code 1).
 # Publish the word count at 524287 only for a complete result. Otherwise
 # 524286 reports bad import (2), cycle (3), depth (4) or bad snapshot (5).
-registers p ch start stop mode node link heap raw root out requests sp line split pending kind
+# For the hosted proof path only, [524284] = 524288 selects a 512 KiB
+# aggregate at 2500000, still <=128 KiB per file. The output ABI is
+# unchanged. Requests at 1700000 and the trie at 4500000 are disjoint
+# from both layouts. Even five words per framed byte fit below 16 Mi.
+registers p ch start stop mode node link heap raw root out requests sp line split pending kind limit budget
 
 [524286] = 5
 [524287] = 0
 [5000] = 0
-heap = 1600000
+heap = 4500000
 p = 524288
+limit = 917504
+budget = 131072
+if [524284] != 524288 goto init
+p = 2500000
+limit = 4072864
+budget = 524288
+init:
 raw = 0
 mode = 0
 
@@ -20,11 +31,11 @@ mode = 0
 # allocation per input byte: stems and visited import names are disjoint.
 stem:
 start = p
-stop = 917504
+stop = limit
 intern:
 link = 5000
 letter:
-if p >= 917504 goto halt
+if p >= limit goto halt
 if p == stop goto lookup
 ch = [p]
 if ch == 0 goto indexed_name
@@ -70,18 +81,19 @@ source:
 p = p + 1
 [node + 3] = p
 span:
-if p >= 917504 goto halt
+if p >= limit goto halt
 ch = [p]
 if ch == 0 goto next_file
 if ch > 255 goto halt
 raw = raw + 1
-if raw > 131072 goto halt
+if raw > budget goto halt
+if p >= [node + 3] + 131072 goto halt
 p = p + 1
 goto span
 next_file:
 if p == [node + 3] goto halt
 p = p + 1
-if p >= 917504 goto halt
+if p >= limit goto halt
 mode = 1
 if [p] != 0 goto stem
 
@@ -128,10 +140,10 @@ goto success
 # precede locals, a resumed parent never has a pending declaration. Write
 # lines directly in DFS postorder, restarting continuation state per file.
 # Each separator replaces an omitted line break or import, so all output
-# before the two NULs fits in the original 131072-byte source budget.
+# before the two NULs fits in the selected source budget.
 resolve:
 mode = 2
-requests = 1400000
+requests = 1700000
 sp = 5002
 node = root
 visit:
@@ -280,7 +292,7 @@ resume:
 p = [sp + 1]
 goto begin_file
 finish:
-if requests != 1400000 goto batch
+if requests != 1700000 goto batch
 if pending != 0 goto success
 [out] = 0
 out = out + 1
@@ -291,7 +303,7 @@ out = out + 1
 goto publish
 batch:
 out = 1048576
-p = 1400000
+p = 1700000
 copy_request:
 [out] = [p]
 out = out + 1
@@ -312,6 +324,6 @@ goto halt
 deep:
 # A missing earlier dependency could visit this child first. Recheck
 # depth after filling that gap instead of rejecting a shared dependency.
-if requests != 1400000 goto batch
+if requests != 1700000 goto batch
 [524286] = 4
 halt:
