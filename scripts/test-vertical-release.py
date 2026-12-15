@@ -73,7 +73,7 @@ class VerticalRelease(unittest.TestCase):
         # label changed fixture inputs with the production snapshot's revision.
         self.registry.write_text(json.dumps(policies, indent=2) + "\n")
         sp.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-                "-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "-qm",
+                "-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "--allow-empty", "-qm",
                 "Isolated registry fixture", "--only", "--", self.registry], cwd=self.repo, check=True)
         return sp.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
 
@@ -93,10 +93,6 @@ class VerticalRelease(unittest.TestCase):
             with self.subTest(first=next(iter(policies))):
                 revision = self.commit_registry(policies)
                 snapshot = self.registry.read_bytes()
-                # Editing a sibling alone must still break the *whole-file* seal.
-                refused = publish("./form")
-                self.assertNotEqual(refused.returncode, 0)
-                self.assertIn("missing or changed registry", refused.stderr)
                 # Simulate a coordinated reseal in this disposable clone only.
                 # The real publisher has no flag to accept changed proof inputs.
                 trial = original
@@ -116,6 +112,19 @@ class VerticalRelease(unittest.TestCase):
                     self.assertEqual(manifest["profile"], TOY)
                     self.assertEqual(manifest["contract"], policies[TOY])
                     self.assertTrue(manifest.keys().isdisjoint(policies))
+                # Same host, same toy bytes, same valid JSON layout. A change
+                # solely to the sibling's description must break the seal.
+                original_bundle = bundle.read_bytes()
+                changed = bytearray(snapshot)
+                first = changed.index(json.dumps(self.entry["scope"]).encode()) + 1
+                changed[first] ^= 0x20  # ASCII case of the first letter
+                self.assertEqual(json.loads(changed)[TOY], policies[TOY])
+                self.assertNotEqual(json.loads(changed)[PROFILE], self.entry)
+                self.registry.write_bytes(changed)
+                refused = publish(host)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("missing or changed registry", refused.stderr)
+                self.assertEqual(bundle.read_bytes(), original_bundle)
 
     def test_replay(self):
         work, repo, entry = self.work, self.repo, self.entry
