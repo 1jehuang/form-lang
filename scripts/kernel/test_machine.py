@@ -145,8 +145,10 @@ class Guest(unittest.TestCase):
         # Owner 1 moves the cursor so the next turn must publish 2, 0, 1.
         first = struct.pack('<H', 2) + framed(0, 10)
         second = struct.pack('<H', 7) + framed(0, 20) + framed(1, 30) + framed(0, 40)
-        for case, k in (('session', 8), ('number', 16), ('lane', 17)):
-            with self.subTest(case=case):
+        cases = [('session', 8), ('number', 16), ('lane', 17)]
+        cases.extend(('idle', k) for k in (0, 7, 8, 15, 16))
+        for case, k in cases:
+            with self.subTest(case=case, k=k):
                 with self.assertRaises(machine.GuestExit) as error, machine.guest(()) as uart:
                     end = time.monotonic() + machine.TIMEOUT
                     self.assertEqual(machine._receive(uart, 7, end), b'FORM16\n')
@@ -163,8 +165,12 @@ class Guest(unittest.TestCase):
                     machine._send(uart, raw[:17], end)
                     raw = machine._receive(uart, machine.RECORD.size, end)
                     self.assertEqual(machine.RECORD.unpack(raw), (93, 3, 0, 3, 21, 1, 9))
-                    # Stop at the mismatched field, exactly where the guest stops reading.
-                    machine._send(uart, raw[:k-1] + bytes([raw[k-1] ^ 1]), end)
+                    if case == 'idle':
+                        # Leave the UART open and silent after the correct prefix.
+                        if k:
+                            machine._send(uart, raw[:k], end)
+                    else:
+                        machine._send(uart, raw[:k-1] + bytes([raw[k-1] ^ 1]), end)
                     machine._end(uart, end)  # EOF before owner 1, NEXT or DONE.
                 self.assertEqual(error.exception.status, b'35\n')
 
