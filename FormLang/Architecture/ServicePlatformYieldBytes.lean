@@ -21,7 +21,7 @@ private theorem untouched (ts : List Tenant) (m : Bytes) (a : Nat)
       ite_eq_right (show a ≠ Sys.KBootPages.root t * 4096 + 4096 from outside t 1 (by decide)),
       ite_eq_right (show a ≠ Sys.KBootPages.root t * 4096 by simpa using outside t 0 (by decide))]
 
-theorem bounded {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant} {scratch : St}
+private theorem preserved {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant} {scratch : St}
     {gf retire B lsr} {p : ServiceRun.Pair staged B lsr} {o : Output} {e : Event}
     (h : ServicePlatform.Handoff initial ram)
     (f : ServicePlatformInitABI.Frame (ServicePlatformInitInput.input ram) x)
@@ -29,9 +29,10 @@ theorem bounded {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant
     (same : ∀ a, ServicePlatform.reserved a → b a = ServicePlatformUserSeed.backing ram
       (ServicePlatformStepMarks.marks ts (ServicePlatformInitBytes.byte x)) a)
     (d : ServicePlatformInt.Delivered ram x scratch gf retire p o e) (a : Nat)
-    (key : ((0x100000 ≤ a ∧ a < 0x101000) ∨ (0x109000 ≤ a ∧ a < 0x10cf08) ∨
+    (key : ( ((0x100000 ≤ a ∧ a < 0x101000) ∨ (0x109000 ≤ a ∧ a < 0x10cf08) ∨
       (0x113000 ≤ a ∧ a < 0x117000)) ∨ (0x101070 ≤ a ∧ a < 0x1010b0) ∨
-      (0x200000 ≤ a ∧ a < 0x200050)) : e.ram a = ram a := by
+      (0x200000 ≤ a ∧ a < 0x200050)) ∨
+      ((0x107000 ≤ a ∧ a < 0x108000) ∨ (0x111000 ≤ a ∧ a < 0x112000))) : e.ram a = ram a := by
   have outside : ServicePlatformStepMemory.Outside a := by
     intro u l hl
     cases u <;> simp only [Sys.KBootPages.root] <;> omega
@@ -54,6 +55,30 @@ theorem bounded {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant
       if q = 0x10cf48 then 0x10011b else word ram q := congrFun (ServicePlatformCall.issued h).mem q
   exact eq.trans (ite_eq_right (show q ≠ 0x10cf48 by unfold q; omega))
 
+theorem bounded {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant} {scratch : St}
+    {gf retire B lsr} {p : ServiceRun.Pair staged B lsr} {o : Output} {e : Event}
+    (h : ServicePlatform.Handoff initial ram)
+    (f : ServicePlatformInitABI.Frame (ServicePlatformInitInput.input ram) x)
+    (ret : ServicePlatformFirstEntry.Returned t x b scratch o)
+    (same : ∀ a, ServicePlatform.reserved a → b a = ServicePlatformUserSeed.backing ram
+      (ServicePlatformStepMarks.marks ts (ServicePlatformInitBytes.byte x)) a)
+    (d : ServicePlatformInt.Delivered ram x scratch gf retire p o e) (a : Nat)
+    (key : ((0x100000 ≤ a ∧ a < 0x101000) ∨ (0x109000 ≤ a ∧ a < 0x10cf08) ∨
+      (0x113000 ≤ a ∧ a < 0x117000)) ∨ (0x101070 ≤ a ∧ a < 0x1010b0) ∨
+      (0x200000 ≤ a ∧ a < 0x200050)) : e.ram a = ram a :=
+  preserved h f ret same d a (.inl key)
+
+theorem data {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant} {scratch : St}
+    {gf retire B lsr} {p : ServiceRun.Pair staged B lsr} {o : Output} {e : Event}
+    (h : ServicePlatform.Handoff initial ram)
+    (f : ServicePlatformInitABI.Frame (ServicePlatformInitInput.input ram) x)
+    (ret : ServicePlatformFirstEntry.Returned t x b scratch o)
+    (same : ∀ a, ServicePlatform.reserved a → b a = ServicePlatformUserSeed.backing ram
+      (ServicePlatformStepMarks.marks ts (ServicePlatformInitBytes.byte x)) a)
+    (d : ServicePlatformInt.Delivered ram x scratch gf retire p o e) (a : Nat)
+    (key : (0x107000 ≤ a ∧ a < 0x108000) ∨ (0x111000 ≤ a ∧ a < 0x112000)) : e.ram a = ram a :=
+  preserved h f ret same d a (.inr key)
+
 /-- Only reserved bytes must agree at the outer return, even with exterior traffic. -/
 theorem kept {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant} {scratch : St}
     {gf retire B lsr} {p : ServiceRun.Pair staged B lsr} {o : Output} {e : Event}
@@ -68,5 +93,6 @@ theorem kept {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant} {
   bounded h f ret same d a (.inl key)
 
 #print axioms bounded
+#print axioms data
 #print axioms kept
 end FormLang.Architecture.ServicePlatformYieldBytes
