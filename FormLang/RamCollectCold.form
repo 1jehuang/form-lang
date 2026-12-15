@@ -1,0 +1,70 @@
+import RamCollectRelocate
+
+# Equality only on payload words of the live prefix. All links, heads,
+# stale tail words and memo contents may differ.
+def RcFrame : RcRam -> Count -> RcRam -> RcRam -> Prop := fun (A : RcRam) (n : Count) (U : RcRam) (V : RcRam) =>
+  forall (i : Count), IsCount i -> LtN i n -> RcTriple V (A i) (U (A i)) (U (succN (A i))) (U (rc2 (A i)))
+theorem rc_frame_triple : forall (U : RcRam) (V : RcRam) (p : Count),
+    RcTriple V p (U p) (U (succN p)) (U (rc2 p)) -> forall (t : Count) (a : Count) (b : Count),
+    RcTriple U p t a b -> RcTriple V p t a b
+  by term fun (U : RcRam) (V : RcRam) (p : Count) (same : RcTriple V p (U p) (U (succN p)) (U (rc2 p)))
+    (t : Count) (a : Count) (b : Count) (row : RcTriple U p t a b) => row (RcTriple V p t a b)
+      (fun (e : EqN (U p) t) (x : EqN (U (succN p)) a) (y : EqN (U (rc2 p)) b) =>
+        e (fun (k : Count) => RcTriple V p k a b) (x (fun (k : Count) => RcTriple V p (U p) k b)
+          (y (RcTriple V p (U p) (U (succN p))) same)))
+theorem rc_frame_rows : forall (A : RcRam) (n : Count) (U : RcRam) (V : RcRam), RcFrame A n U V ->
+    forall (i : Count) (t : Count) (a : Count) (b : Count), IsCount i -> LtN i n ->
+    RcRows A U i t a b -> RcRows A V i t a b
+  by term fun (A : RcRam) (n : Count) (U : RcRam) (V : RcRam) (frame : RcFrame A n U V)
+    (i : Count) (t : Count) (a : Count) (b : Count) (hi : IsCount i) (l : LtN i n) (row : RcRows A U i t a b) =>
+    row (RcRows A V i t a b) (fun (leaf : HeapSmall t -> RcTriple U (A i) t a b)
+      (pair : HeapBig t -> RcTriple U (A i) t (A a) (A b)) =>
+      both_intro (HeapSmall t -> RcTriple V (A i) t a b) (HeapBig t -> RcTriple V (A i) t (A a) (A b))
+        (fun (s : HeapSmall t) => rc_frame_triple U V (A i) (frame i hi l) t a b (leaf s))
+        (fun (g : HeapBig t) => rc_frame_triple U V (A i) (frame i hi l) t (A a) (A b) (pair g)))
+
+theorem rc_frame_eval : forall (X : Type2) (A : RcRam) (n : Count) (U : RcRam) (V : RcRam), RcFrame A n U V ->
+    forall (atom : Count -> Count -> X) (pair : Count -> X -> X -> X) (r : Count) (v : X),
+    IsCount r -> LtN r n -> HeapEval X (RcRows A U) atom pair r v -> HeapEval X (RcRows A V) atom pair r v
+  by term fun (X : Type2) (A : RcRam) (n : Count) (U : RcRam) (V : RcRam) (frame : RcFrame A n U V)
+    (atom : Count -> Count -> X) (pair : Count -> X -> X -> X) (r : Count) (v : X)
+    (hr : IsCount r) (lr : LtN r n) (ev : HeapEval X (RcRows A U) atom pair r v)
+    (P : Count -> X -> Prop) (leaf : HeapAtomRule X (RcRows A V) atom P) (node : HeapPairRule X (RcRows A V) pair P) =>
+    ev (fun (i : Count) (x : X) => IsCount i -> LtN i n -> P i x)
+      (fun (i : Count) (t : Count) (a : Count) (b : Count) (s : HeapSmall t) (h : RcRows A U i t a b)
+        (hi : IsCount i) (li : LtN i n) => leaf i t a b s (rc_frame_rows A n U V frame i t a b hi li h))
+      (fun (i : Count) (t : Count) (a : Count) (b : Count) (x : X) (y : X) (g : HeapBig t) (h : RcRows A U i t a b)
+        (ha : IsCount a) (hb : IsCount b) (la : LtN a i) (lb : LtN b i)
+        (ia : IsCount a -> LtN a n -> P a x) (ib : IsCount b -> LtN b n -> P b y)
+        (hi : IsCount i) (li : LtN i n) =>
+        (fun (u : LeN i n) => node i t a b x y g (rc_frame_rows A n U V frame i t a b hi li h) ha hb la lb
+          (ia ha (nat_le_trans (succN a) i n la u)) (ib hb (nat_le_trans (succN b) i n lb u)))
+          (nat_le_trans i (succN i) n (nat_le_step i i (nat_le_refl i)) li)) hr lr
+
+def RcOutside : RcRam -> Count -> RcRam -> Count -> Prop := fun (A : RcRam) (n : Count) (G : RcRam) (m : Count) =>
+  forall (i : Count), IsCount i -> LtN i n -> forall (o : RcRam), RcInside o -> RcAway G m (o (A i))
+theorem rc_walk_payload : forall (A : RcRam) (n : Count) (G : RcRam) (B : RcRun) (m : Count) (V : RcRam),
+    RcOutside A n G m -> IsCount m -> RcWalk G B m V -> RcFrame A n (B zeroN) (B m)
+  by term fun (A : RcRam) (n : Count) (G : RcRam) (B : RcRun) (m : Count) (V : RcRam)
+    (away : RcOutside A n G m) (hm : IsCount m) (walk : RcWalk G B m V)
+    (i : Count) (hi : IsCount i) (l : LtN i n) (Z : Prop)
+    (k : EqN (B m (A i)) (B zeroN (A i)) -> EqN (B m (succN (A i))) (B zeroN (succN (A i))) ->
+      EqN (B m (rc2 (A i))) (B zeroN (rc2 (A i))) -> Z) =>
+    k (rc_walk_frame G B m V (A i) walk (away i hi l rcId rc_inside0) m hm (nat_le_refl m))
+      (rc_walk_frame G B m V (succN (A i)) walk (away i hi l succN rc_inside1) m hm (nat_le_refl m))
+      (rc_walk_frame G B m V (rc2 (A i)) walk (away i hi l rc2 rc_inside2) m hm (nat_le_refl m))
+
+theorem ram_collect_cold : forall (X : Type2) (A : RcRam) (n : Count) (G : RcRam) (B : RcRun) (m : Count),
+    RcOutside A n G m -> IsCount m -> RcLayout G -> RcSix G -> RcWalk G B m rcZero ->
+    forall (atom : Count -> Count -> X) (pair : Count -> X -> X -> X) (r : Count) (v : X),
+    IsCount r -> LtN r n -> HeapEval X (RcRows A (B zeroN)) atom pair r v ->
+    Both (HeapEval X (RcRows A (B m)) atom pair r v)
+      (forall (i : Count) (node : Count), IsCount i -> LtN i m -> RcNz node -> EqN (B m (G i)) node -> VoidP)
+  by term fun (X : Type2) (A : RcRam) (n : Count) (G : RcRam) (B : RcRun) (m : Count)
+    (away : RcOutside A n G m) (hm : IsCount m) (layout : RcLayout G) (six : RcSix G) (walk : RcWalk G B m rcZero)
+    (atom : Count -> Count -> X) (pair : Count -> X -> X -> X) (r : Count) (v : X)
+    (hr : IsCount r) (lr : LtN r n) (ev : HeapEval X (RcRows A (B zeroN)) atom pair r v) =>
+    both_intro (HeapEval X (RcRows A (B m)) atom pair r v)
+      (forall (i : Count) (node : Count), IsCount i -> LtN i m -> RcNz node -> EqN (B m (G i)) node -> VoidP)
+      (rc_frame_eval X A n (B zeroN) (B m) (rc_walk_payload A n G B m rcZero away hm walk) atom pair r v hr lr ev)
+      (rc_cold G B m layout six walk)

@@ -1,0 +1,37 @@
+import RamCollectRelocate
+
+# Old slot zero dead, slots one and two live. With heap base 1, their
+# destinations are 1 and 7. Observe the link column from old slot one
+# onward, just after writing slot two's forwarding word. The payload
+# stores to old slot one must preserve BOTH links, not merely the latest.
+def rcSeven : Count := succN (rc5 rcOne)
+def rcGood : RcRam := fun (i : Count) (X : Type1) (f : X -> X) (z : X) =>
+  i X (fun (u : X) => rcSeven X f z) (f z)
+def rcDamaged : RcRam := fun (i : Count) (X : Type1) (f : X -> X) (z : X) =>
+  i X (fun (u : X) => rcSeven X f z) z
+
+theorem rc_positive_links : Both (EqN (rcGood zeroN) rcOne) (EqN (rcGood rcOne) rcSeven)
+  by term both_intro (EqN (rcGood zeroN) rcOne) (EqN (rcGood rcOne) rcSeven) (nat_refl rcOne) (nat_refl rcSeven)
+
+# Clearing the destination link really is a one-cell update. It preserves
+# the new forwarding word at one, but destroys the older root's lookup.
+theorem rc_damage_store : RcPut rcGood rcDamaged zeroN zeroN
+  by term fun (i : Count) (hi : IsCount i) =>
+    hi (fun (k : Count) => forall (Z : Prop), (EqN k zeroN -> EqN (rcDamaged k) zeroN -> Z) ->
+      ((EqN k zeroN -> VoidP) -> EqN (rcDamaged k) (rcGood k) -> Z) -> Z)
+      (fun (Z : Prop) (hit : EqN zeroN zeroN -> EqN zeroN zeroN -> Z)
+        (miss : (EqN zeroN zeroN -> VoidP) -> EqN zeroN rcOne -> Z) => hit (nat_refl zeroN) (nat_refl zeroN))
+      (fun (k : Count) (ih : forall (Y : Prop), (EqN k zeroN -> EqN (rcDamaged k) zeroN -> Y) ->
+        ((EqN k zeroN -> VoidP) -> EqN (rcDamaged k) (rcGood k) -> Y) -> Y)
+        (Z : Prop) (hit : EqN (succN k) zeroN -> EqN rcSeven zeroN -> Z)
+        (miss : (EqN (succN k) zeroN -> VoidP) -> EqN rcSeven rcSeven -> Z) =>
+        miss (fun (e : EqN (succN k) zeroN) => nat_not_succ_le_zero k (e (LeN (succN k)) (nat_le_refl (succN k)))) (nat_refl rcSeven))
+
+theorem rc_bad_link : Both (EqN (rcDamaged rcOne) rcSeven) (RcSame rcGood rcDamaged -> VoidP)
+  by term both_intro (EqN (rcDamaged rcOne) rcSeven) (RcSame rcGood rcDamaged -> VoidP) (nat_refl rcSeven)
+    (fun (bad : RcSame rcGood rcDamaged) => rc_one (nat_symm zeroN rcOne (bad zeroN is_zero)))
+
+theorem rc_no_stale_hit : forall (B : RcRun) (G : RcRam) (m : Count), RcLayout G -> RcSix G ->
+    RcWalk G B m rcZero -> forall (i : Count), IsCount i -> LtN i m -> EqN (B m (G i)) rcOne -> VoidP
+  by term fun (B : RcRun) (G : RcRam) (m : Count) (h : RcLayout G) (s : RcSix G) (walk : RcWalk G B m rcZero)
+    (i : Count) (hi : IsCount i) (l : LtN i m) => rc_cold G B m h s walk i rcOne hi l rc_one
