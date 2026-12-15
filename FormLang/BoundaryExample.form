@@ -1,0 +1,66 @@
+import BoundaryGlue
+import TailScale
+
+# A cycle applies an arbitrary tick function to an arbitrary counter X.
+# The tests quantify over X, tick and the initial counter, not an assumed
+# numeric measurement. tick can be observed independently of work state S.
+def cycleZero : forall (X : Type), X -> X := fun (X : Type) (x : X) => x
+def cycleAdd : forall (X : Type), (X -> X) -> (X -> X) -> X -> X :=
+  fun (X : Type) (f : X -> X) (g : X -> X) (x : X) => f (g x)
+def cycles : forall (X : Type), (X -> X) -> Count -> X -> X := fun (X : Type) (tick : X -> X) (n : Count) (x : X) =>
+  n (Type -> X) (fun (c : Type -> X) (A : Type) => tick (c A)) (fun (A : Type) => x) Prop
+def CrossOp : Type -> Type := fun (S : Type) => (S -> S) -> (S -> S) -> (S -> S) -> S -> S
+def workOp : forall (S : Type), CrossOp S := fun (S : Type) (w : S -> S) (c : S -> S) (r : S -> S) => w
+def callOp : forall (S : Type), CrossOp S := fun (S : Type) (w : S -> S) (c : S -> S) (r : S -> S) => c
+def retOp : forall (S : Type), CrossOp S := fun (S : Type) (w : S -> S) (c : S -> S) (r : S -> S) => r
+def crossMach : forall (S : Type) (X : Type), (S -> S) -> (X -> X) -> CrossOp S -> Step S (X -> X) :=
+  fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (o : CrossOp S) =>
+    step S (X -> X) (o work (cycleZero S) (cycleZero S)) (fun (s : S) => tick)
+def crossRun : forall (S : Type) (X : Type), (S -> S) -> (X -> X) -> Run (Prog (CrossOp S) S) S (X -> X) :=
+  fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) =>
+    exec (CrossOp S) S (X -> X) (cycleZero X) (cycleAdd X) (crossMach S X work tick)
+theorem call_glue : forall (S : Type) (X : Type) (work : S -> S) (tick : X -> X),
+    Glue S S (X -> X) (cycleZero S) (crossRun S X work tick (op (CrossOp S) S (callOp S))) tick
+  by term fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) => skip_glue S S (X -> X) tick (cycleZero S)
+theorem ret_glue : forall (S : Type) (X : Type) (work : S -> S) (tick : X -> X),
+    Glue S S (X -> X) (cycleZero S) (crossRun S X work tick (op (CrossOp S) S (retOp S))) tick
+  by term fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) => skip_glue S S (X -> X) tick (cycleZero S)
+
+# One abstract operation. Its payload is ignored.
+def workCode : forall (S : Type), Prop -> Prog (CrossOp S) S :=
+  fun (S : Type) (u : Prop) => op (CrossOp S) S (workOp S)
+def calledCode : forall (S : Type), Prop -> Prog (CrossOp S) S := fun (S : Type) =>
+  withGlue Prop (CrossOp S) S (workCode S) (op (CrossOp S) S (callOp S)) (op (CrossOp S) S (retOp S))
+def crossCharge : forall (S : Type) (X : Type), (S -> S) -> (X -> X) -> (Prop -> Prog (CrossOp S) S) ->
+    Count -> S -> X -> X := fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X)
+    (code : Prop -> Prog (CrossOp S) S) (n : Count) => cost S (X -> X) (crossRun S X work tick
+      (compile Prop S (CrossOp S) S (cycleZero S) code (rep Prop S n (op Prop S VoidP))))
+def crossTen : Count := mulN (succN (succN (succN twoN))) twoN
+theorem called_three : forall (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (s : S) (x : X),
+    Eq X (crossCharge S X work tick (calledCode S) oneN s x) (cycles X tick (succN twoN) x)
+  by term fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (s : S) (x : X) => refl X (cycles X tick (succN twoN) x)
+theorem fused_one : forall (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (s : S) (x : X),
+    Eq X (crossCharge S X work tick (workCode S) oneN s x) (cycles X tick oneN x)
+  by term fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (s : S) (x : X) => refl X (tick x)
+theorem called_thirty : forall (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (s : S) (x : X),
+    Eq X (crossCharge S X work tick (calledCode S) crossTen s x) (cycles X tick (mulN crossTen (succN twoN)) x)
+  by term fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (s : S) (x : X) =>
+    refl X (cycles X tick (mulN crossTen (succN twoN)) x)
+theorem fused_ten : forall (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (s : S) (x : X),
+    Eq X (crossCharge S X work tick (workCode S) crossTen s x) (cycles X tick crossTen x)
+  by term fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (s : S) (x : X) => refl X (cycles X tick crossTen x)
+
+# Exact upper models for all generated callers. No claim that arbitrary
+# endofunctions commute: the three concrete charges are the same tick.
+def workUpper : forall (S : Type) (X : Type), (S -> S) -> (X -> X) -> Prop -> Step S (X -> X) :=
+  fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (u : Prop) =>
+    step S (X -> X) work (fun (s : S) => tick)
+theorem work_exact : forall (S : Type) (X : Type) (work : S -> S) (tick : X -> X),
+    Exact Prop S (CrossOp S) S (X -> X) (cycleZero S) (workCode S) (workUpper S X work tick) (crossRun S X work tick)
+  by term fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (u : Prop) (s : S)
+    (P : S -> (X -> X) -> Prop) (h : P (work s) tick) => h
+theorem called_exact : forall (S : Type) (X : Type) (work : S -> S) (tick : X -> X),
+    Exact Prop S (CrossOp S) S (X -> X) (cycleZero S) (calledCode S)
+      (crossing Prop S (X -> X) (cycleAdd X) (workUpper S X work tick) tick tick) (crossRun S X work tick)
+  by term fun (S : Type) (X : Type) (work : S -> S) (tick : X -> X) (u : Prop) (s : S)
+    (P : S -> (X -> X) -> Prop) (h : P (work s) (cycleAdd X tick (cycleAdd X tick tick))) => h
