@@ -1,0 +1,105 @@
+import DesignRefine
+import DesignStore
+import IsaWireBasic
+
+# Input: every register is one. The loop executes a singleton inline
+# assembly block that sets register zero to zero, then exits.
+def dInitial : MSt := mstate (bank (fun (k : Count) => w1)) (bank (fun (k : Count) => zeroN))
+def dFinal : MSt := putD dInitial zeroN zeroN
+def dImage : Code := oneI (ibasic (li zeroN zeroN))
+def dBody : Stmt := asm dImage
+def dLoop : Stmt := whilenz zeroN dBody
+def dLoopCost : Vec := addV (addV (addV brC assignCost) brC) brC
+theorem d_nonzero : NZReg zeroN dInitial
+  by term fun (h : EqN w1 zeroN) => nat_not_succ_le_zero zeroN (h (LeN w1) (nat_le_refl w1))
+theorem d_zero : ZeroReg zeroN dFinal
+  by term fun (Z : Prop) (hit : EqN zeroN zeroN -> EqN zeroN zeroN -> Z)
+    (miss : (EqN zeroN zeroN -> VoidP) -> EqN w1 zeroN -> Z) => hit (nat_refl zeroN) (nat_refl zeroN)
+theorem d_body_run : Eval dBody dInitial dFinal assignCost
+  by term eval_asm dImage dInitial dFinal assignCost (image_one (ibasic (li zeroN zeroN)))
+    (compile_run (assignD zeroN zeroN) dInitial dFinal assignCost (eval_basic (li zeroN zeroN) dInitial))
+theorem d_loop_run : Eval dLoop dInitial dFinal dLoopCost
+  by term eval_w_nz zeroN dBody dInitial dFinal dFinal assignCost brC d_nonzero d_body_run
+    (eval_w_z zeroN dBody dFinal (is_asm dImage (image_one (ibasic (li zeroN zeroN)))) d_zero)
+theorem d_loop_clean : storeFree dLoop
+  by term clean_one (ibasic (li zeroN zeroN)) (fun (s : MSt) (d : Count) => nat_refl zeroN)
+theorem d_loop_wire : WireStmt dLoop
+  by term wire_stmt_loop zeroN dBody (wire_stmt_asm dImage (packed_one (ibasic (li zeroN zeroN))
+    (wire_basic (li zeroN zeroN) (wire_li zeroN zeroN))))
+theorem d_loop_machine : MRun (compileStmt dLoop) dInitial dFinal dLoopCost
+  by term compile_run dLoop dInitial dFinal dLoopCost d_loop_run
+theorem d_loop_checked : ZeroStores dLoopCost
+  by term machine_noStore dLoop (wire_stmt_is dLoop d_loop_wire) d_loop_clean dInitial dFinal dLoopCost d_loop_machine
+theorem d_loop_four : EqN (dLoopCost instrR) w4 by term nat_refl w4
+
+# A sequence followed by a branch sees the updated guard, not the input.
+def dBranch : Stmt := ifz zeroN (basic fence) (basic (ld w2 w1))
+def dProgram : Stmt := sequence (assignD zeroN zeroN) dBranch
+theorem d_structured : Structured dProgram
+  by term fun (P : Stmt -> Prop) (b : forall (i : Basic), P (basic i)) (j : StmtSeq P) (i : StmtIf P) =>
+    j (assignD zeroN zeroN) dBranch (b (li zeroN zeroN))
+      (i zeroN (basic fence) (basic (ld w2 w1)) (b fence) (b (ld w2 w1)))
+theorem d_progress : FinishesD dProgram dInitial dDone
+  by term progress dProgram d_structured dDone dInitial
+    (fun (Z : Prop) (l : ZeroReg zeroN dFinal -> dDone dFinal -> Z)
+      (r : NZReg zeroN dFinal -> dDone (execB (ld w2 w1) dFinal) -> Z) => l d_zero (fun (v : VoidP) => v))
+theorem d_free : AsmFree dProgram
+  by term both_intro (WireBasic (li zeroN zeroN)) (AsmFree dBranch) (wire_li zeroN zeroN)
+    (both_intro (WireBasic fence) (WireBasic (ld w2 w1)) wire_fence (wire_ld w2 w1))
+theorem d_paid_program : forall (Z : Prop),
+    (forall (t : MSt) (x : Vec), Eval dProgram dInitial t x -> PaidD x -> Z) -> Z
+  by term fun (Z : Prop) (k : forall (t : MSt) (x : Vec), Eval dProgram dInitial t x -> PaidD x -> Z) =>
+    d_progress Z (fun (t : MSt) (x : Vec) (e : Eval dProgram dInitial t x) (p : dDone t) =>
+      k t x e (no_free_lunch dProgram dInitial t x e d_free))
+
+theorem d_saving : SavesOne dFinal assignCost (putD (putD dInitial zeroN w2) zeroN zeroN) (addV assignCost assignCost)
+  by term machine_dse zeroN w2 zeroN dInitial dFinal assignCost (putD (putD dInitial zeroN w2) zeroN zeroN)
+    (addV assignCost assignCost)
+    (compile_run (assignD zeroN zeroN) dInitial dFinal assignCost (eval_basic (li zeroN zeroN) dInitial))
+    (compile_run (twiceD zeroN w2 zeroN) dInitial (putD (putD dInitial zeroN w2) zeroN zeroN)
+      (addV assignCost assignCost) (twice_run dInitial zeroN w2 zeroN))
+theorem d_context : BankExt -> Refines (sequence (assignD zeroN zeroN) (basic fence))
+    (sequence (twiceD zeroN w2 zeroN) (basic fence))
+  by term fun (ext : BankExt) => refines_seq (assignD zeroN zeroN) (basic fence) (twiceD zeroN w2 zeroN) (basic fence)
+    (wf_basic (li zeroN zeroN)) (wf_basic fence) (assign_generated zeroN zeroN)
+    (dse_exact ext zeroN w2 zeroN) (refines_refl (basic fence))
+
+# Rejected even in unexecuted code. Test word and subword stores.
+theorem d_reject_loop : storeFree (whilenz zeroN (basic (st w1 w2))) -> VoidP
+  by term d_nonzero
+theorem d_reject_branch : storeFree (ifz zeroN (basic fence) (basic (stw w2 w1 zeroN))) -> VoidP
+  by term fun (h : storeFree (ifz zeroN (basic fence) (basic (stw w2 w1 zeroN)))) =>
+    d_nonzero (both_right (noStoreB fence) (noStoreB (stw w2 w1 zeroN)) h)
+def dBad : Instr := ibasic (st w1 w2)
+theorem d_reject_asm : storeFree (asm (oneI dBad)) -> VoidP
+  by term fun (h : CleanCode (oneI dBad)) => d_nonzero
+    (h zeroN dBad (fun (R : Fetch) (v : R zeroN dBad) => v) dInitial zeroN)
+
+# IsStmt alone allows exotic free actions. The generated leaf check matters.
+def dFake : Basic := mkBasic (fun (s : MSt) => s) nilV (encodeB fence)
+theorem d_fake_run : Eval (basic dFake) dInitial dInitial nilV by term eval_basic dFake dInitial
+theorem d_reject_fake : AsmFree (basic dFake) -> VoidP
+  by term fun (h : AsmFree (basic dFake)) => d_nonzero (nat_symm zeroN w1 (basic_instr dFake h))
+theorem d_reject_reverse : LeV (addV assignCost assignCost) assignCost -> VoidP
+  by term fun (h : LeV (addV assignCost assignCost) assignCost) => h VoidP
+    (fun (l : LeN w2 w1) (a : LeN zeroN zeroN) (b : LeN zeroN zeroN) (c : LeN zeroN zeroN) (d : LeN zeroN zeroN) =>
+      nat_lt_irrefl w1 (is_succ zeroN is_zero) l)
+
+# Wrong-register variant: writing register one last does not kill the
+# preceding write of zero to register zero. The two poststates disagree.
+theorem d_other_reg : EqN w1 zeroN -> VoidP by term d_nonzero
+theorem d_changed : ZeroReg zeroN (putD dFinal w1 w2)
+  by term fun (Z : Prop) (hit : EqN w1 zeroN -> EqN w2 zeroN -> Z)
+    (miss : (EqN w1 zeroN -> VoidP) -> ZeroReg zeroN dFinal -> Z) => miss d_other_reg d_zero
+theorem d_reject_other_reg : StateSame (putD dInitial w1 w2) (putD dFinal w1 w2) -> VoidP
+  by term fun (h : StateSame (putD dInitial w1 w2) (putD dFinal w1 w2)) => h VoidP
+    (fun (r : BankSame (regs (putD dInitial w1 w2)) (regs (putD dFinal w1 w2))) (m : BankSame (mem dInitial) (mem dFinal)) =>
+      r VoidP (fun (f : BankSub (regs (putD dInitial w1 w2)) (regs (putD dFinal w1 w2)))
+        (g : BankSub (regs (putD dFinal w1 w2)) (regs (putD dInitial w1 w2))) => g zeroN zeroN d_changed VoidP
+          (fun (e : EqN w1 zeroN) (p : EqN w2 zeroN) => d_other_reg e)
+          (fun (n : EqN w1 zeroN -> VoidP) (p : EqN w1 zeroN) => n p)))
+theorem d_checked_decision : ZeroStores dLoopCost
+  by term certified_store dLoop d_loop_wire (ZeroStores dLoopCost)
+    (fun (dec : DChoice (storeFree dLoop)) (sound : storeFree dLoop -> StoresNone dLoop) =>
+      dec (ZeroStores dLoopCost) (fun (h : storeFree dLoop) => sound h dInitial dFinal dLoopCost d_loop_run)
+        (fun (n : storeFree dLoop -> VoidP) => n d_loop_clean (ZeroStores dLoopCost)))

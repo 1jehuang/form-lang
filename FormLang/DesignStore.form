@@ -74,3 +74,92 @@ theorem self_hosted_noStore : forall (src : Count) (dst : Count) (p : Stmt), Com
         (fun (i : MSt) (o : MSt) (x : Vec) (b : BinaryRun (mem t) dst (compileStmt a) i o x) =>
           machine_noStore a (wire_stmt_is a wa) h i o x
             (binary_to_machine (compileStmt a) (mem t) dst (compile_wire a wa) out i o x b)))
+
+# Constructive yes/no result for the generated input domain. The negative
+# continuation refutes the syntactic test, not the all-runs property.
+def DChoice : Prop -> Prop := fun (P : Prop) => forall (Z : Prop), (P -> Z) -> ((P -> VoidP) -> Z) -> Z
+theorem d_yes : forall (P : Prop), P -> DChoice P
+  by term fun (P : Prop) (h : P) (Z : Prop) (y : P -> Z) (n : (P -> VoidP) -> Z) => y h
+theorem d_no : forall (P : Prop), (P -> VoidP) -> DChoice P
+  by term fun (P : Prop) (h : P -> VoidP) (Z : Prop) (y : P -> Z) (n : (P -> VoidP) -> Z) => n h
+theorem d_choice_pair : forall (P : Prop) (Q : Prop), DChoice P -> DChoice Q -> DChoice (Both P Q)
+  by term fun (P : Prop) (Q : Prop) (a : DChoice P) (b : DChoice Q) (Z : Prop) (y : Both P Q -> Z)
+    (n : (Both P Q -> VoidP) -> Z) => a Z (fun (p : P) => b Z (fun (q : Q) => y (both_intro P Q p q))
+      (fun (f : Q -> VoidP) => n (fun (h : Both P Q) => f (both_right P Q h))))
+    (fun (f : P -> VoidP) => n (fun (h : Both P Q) => f (both_left P Q h)))
+theorem d_accept : DChoice (EqN zeroN zeroN) by term d_yes (EqN zeroN zeroN) (nat_refl zeroN)
+theorem d_refuse : DChoice (EqN w1 zeroN)
+  by term d_no (EqN w1 zeroN) (fun (h : EqN w1 zeroN) => nat_not_succ_le_zero zeroN (h (LeN w1) (nat_le_refl w1)))
+theorem test_basic : forall (b : Basic), WireBasic b -> DChoice (noStoreB b)
+  by term fun (b : Basic) (h : WireBasic b) => h (fun (k : Basic) => DChoice (noStoreB k))
+    (fun (a : Count) (v : Count) => d_accept)
+    (fun (a : Count) (v : Count) (w : Count) => d_accept)
+    (fun (a : Count) (v : Count) (w : Count) => d_accept)
+    (fun (a : Count) (v : Count) => d_accept)
+    (fun (a : Count) (v : Count) => d_refuse) d_accept
+    (fun (k : Count) (hk : SW k) (a : Count) (v : Count) => d_accept)
+    (fun (k : Count) (hk : SW k) (a : Count) (v : Count) => d_refuse)
+def dBlank : MSt := mstate (bank (fun (k : Count) => zeroN)) (bank (fun (k : Count) => zeroN))
+theorem test_instr : forall (i : Instr), WireInstr i -> DChoice (noStoreI i)
+  by term fun (i : Instr) (h : WireInstr i) => h (fun (j : Instr) => DChoice (noStoreI j))
+    (fun (b : Basic) (w : WireBasic b) => test_basic b w (DChoice (noStoreI (ibasic b)))
+      (fun (f : noStoreB b) => d_yes (noStoreI (ibasic b)) (fun (s : MSt) (d : Count) => f))
+      (fun (f : noStoreB b -> VoidP) => d_no (noStoreI (ibasic b)) (fun (v : noStoreI (ibasic b)) => f (v dBlank zeroN))))
+    (fun (r : Count) (m : Count) => d_yes (noStoreI (bz r m)) (fun (s : MSt) (d : Count) => nat_refl zeroN))
+    (fun (r : Count) (n : Count) (hn : IsCount n) => d_yes (noStoreI (bzBack r n)) (fun (s : MSt) (d : Count) => nat_refl zeroN))
+    (fun (m : Count) => d_yes (noStoreI (jmp m)) (fun (s : MSt) (d : Count) => nat_refl zeroN))
+    (fun (n : Count) (hn : IsCount n) => d_yes (noStoreI (back n)) (fun (s : MSt) (d : Count) => nat_refl zeroN))
+
+def DAll : (Instr -> Prop) -> Code -> Prop := fun (P : Instr -> Prop) (a : Code) =>
+  forall (p : Count) (i : Instr), Cell a p i -> P i
+theorem d_left : forall (P : Instr -> Prop) (a : Code) (b : Code), DAll P (joinI a b) -> DAll P a
+  by term fun (P : Instr -> Prop) (a : Code) (b : Code) (h : DAll P (joinI a b)) (p : Count) (i : Instr) (e : Cell a p i) =>
+    h p i (fun (R : Fetch) (l : forall (x : Count) (j : Instr), Cell a x j -> R x j)
+      (r : forall (x : Count) (j : Instr), Cell b x j -> R (addN (span a) x) j) => l p i e)
+theorem d_right : forall (P : Instr -> Prop) (a : Code) (b : Code), DAll P (joinI a b) -> DAll P b
+  by term fun (P : Instr -> Prop) (a : Code) (b : Code) (h : DAll P (joinI a b)) (p : Count) (i : Instr) (e : Cell b p i) =>
+    h (addN (span a) p) i (fun (R : Fetch) (l : forall (x : Count) (j : Instr), Cell a x j -> R x j)
+      (r : forall (x : Count) (j : Instr), Cell b x j -> R (addN (span a) x) j) => r p i e)
+def DScan : Code -> Prop := fun (a : Code) => HasWire a -> DChoice (CleanCode a)
+theorem test_image : forall (a : Code), Image a -> DScan a
+  by term fun (a : Code) (im : Image a) => im DScan
+    (fun (w : HasWire emptyI) => d_yes (CleanCode emptyI)
+      (fun (p : Count) (i : Instr) (h : Cell emptyI p i) => h (noStoreI i)))
+    (fun (i : Instr) (w : HasWire (oneI i)) => test_instr i (w zeroN i (fun (R : Fetch) (h : R zeroN i) => h))
+      (DChoice (CleanCode (oneI i))) (fun (v : noStoreI i) => d_yes (CleanCode (oneI i)) (clean_one i v))
+      (fun (v : noStoreI i -> VoidP) => d_no (CleanCode (oneI i)) (fun (f : CleanCode (oneI i)) =>
+        v (f zeroN i (fun (R : Fetch) (h : R zeroN i) => h)))))
+    (fun (b : Code) (c : Code) (l : DScan b) (r : DScan c) (w : HasWire (joinI b c)) =>
+      d_choice_pair (CleanCode b) (CleanCode c) (l (d_left WireInstr b c w)) (r (d_right WireInstr b c w))
+        (DChoice (CleanCode (joinI b c)))
+        (fun (v : Both (CleanCode b) (CleanCode c)) => d_yes (CleanCode (joinI b c))
+          (v (CleanCode (joinI b c)) (clean_join b c)))
+        (fun (v : Both (CleanCode b) (CleanCode c) -> VoidP) => d_no (CleanCode (joinI b c))
+          (fun (h : CleanCode (joinI b c)) => v (both_intro (CleanCode b) (CleanCode c)
+            (d_left noStoreI b c h) (d_right noStoreI b c h)))))
+theorem test_store : forall (a : Stmt), WireStmt a -> DChoice (storeFree a)
+  by term fun (a : Stmt) (wa : WireStmt a) => wa (fun (b : Stmt) => DChoice (storeFree b)) test_basic
+    (fun (b : Stmt) (c : Stmt) => d_choice_pair (storeFree b) (storeFree c))
+    (fun (r : Count) (b : Stmt) (c : Stmt) => d_choice_pair (storeFree b) (storeFree c))
+    (fun (r : Count) (b : Stmt) (h : DChoice (storeFree b)) => h)
+    (fun (d : Code) (w : Packed d) => w (DChoice (CleanCode d)) (test_image d))
+
+# A checker pairs a decision procedure on generated inputs with soundness.
+def Checker : (Stmt -> Prop) -> (Stmt -> Prop) -> Prop := fun (test : Stmt -> Prop) (P : Stmt -> Prop) =>
+  forall (a : Stmt), WireStmt a -> Both (DChoice (test a)) (test a -> P a)
+def bothTests : (Stmt -> Prop) -> (Stmt -> Prop) -> Stmt -> Prop :=
+  fun (f : Stmt -> Prop) (g : Stmt -> Prop) (a : Stmt) => Both (f a) (g a)
+theorem checker_both : forall (f : Stmt -> Prop) (g : Stmt -> Prop) (P : Stmt -> Prop) (Q : Stmt -> Prop),
+    Checker f P -> Checker g Q -> Checker (bothTests f g) (bothTests P Q)
+  by term fun (f : Stmt -> Prop) (g : Stmt -> Prop) (P : Stmt -> Prop) (Q : Stmt -> Prop)
+    (c : Checker f P) (d : Checker g Q) (a : Stmt) (wa : WireStmt a) =>
+    both_intro (DChoice (bothTests f g a)) (bothTests f g a -> bothTests P Q a)
+      (d_choice_pair (f a) (g a) (both_left (DChoice (f a)) (f a -> P a) (c a wa))
+        (both_left (DChoice (g a)) (g a -> Q a) (d a wa)))
+      (fun (h : bothTests f g a) => h (bothTests P Q a) (fun (l : f a) (r : g a) =>
+        both_intro (P a) (Q a) (both_right (DChoice (f a)) (f a -> P a) (c a wa) l)
+          (both_right (DChoice (g a)) (g a -> Q a) (d a wa) r)))
+def StoresNone : Stmt -> Prop := fun (a : Stmt) => forall (s : MSt) (t : MSt) (x : Vec), Eval a s t x -> ZeroStores x
+theorem certified_store : Checker storeFree StoresNone
+  by term fun (a : Stmt) (wa : WireStmt a) => both_intro (DChoice (storeFree a)) (storeFree a -> StoresNone a)
+    (test_store a wa) (fun (h : storeFree a) (s : MSt) (t : MSt) (x : Vec) (e : Eval a s t x) => storeChecker a s t x e h)
