@@ -149,12 +149,29 @@ def PackageRun (xs : List RInstr) (t : MSt) :=
     let code := compile (Sys.gen NativeElf.package alloc)
     Steps code 0 s code.length t c
 
-/-- On successful ordinary lowering, the byte bound alone suffices for the
-record table, relocation pass, and ELF writer, even with dirty initial RAM. -/
-theorem body_transport {p : Stmt} {xs : List RInstr} (ok : lowerA (compile p) = .ok xs)
+/-- The final image at the host's ISA port has both the exact cursor and
+every original record. The bound allows transfer across memory views. -/
+structure Recorded (C : List Instr) (m : Nat → Nat) : Prop where
+  cursor : m LENW = OUT + 4*C.length
+  words : At m OUT (assemble C)
+  fits : C.length ≤ NativePass.maxRecords
+
+theorem Recorded.transfer {C m v} (h : Recorded C m)
+    (same : ∀ i, LENW ≤ i → i < NativePass.table → v i = m i) : Recorded C v := by
+  refine ⟨(same LENW (Nat.le_refl _) (by decide)).trans h.cursor, ?_, h.fits⟩
+  intro i hi
+  rw [assemble_length] at hi
+  have room := h.fits
+  have cap : OUT + 4 * NativePass.maxRecords ≤ NativePass.table := by decide
+  have lo : LENW ≤ OUT := by decide
+  exact (same _ (by omega) (by omega)).trans (h.words _ (by rwa [assemble_length]))
+
+/-- The native passes retain the original Form ISA even after the compiler
+has installed the complete ELF in the other buffer. -/
+theorem body_recorded {p : Stmt} {xs : List RInstr} (ok : lowerA (compile p) = .ok xs)
     (size : xs.length * 4 ≤ 0xec000) (s : MSt) (ready : Ready p s) :
     ∃ t c, Steps (compile body) 0 s (compile body).length t c ∧ Published xs t ∧
-      t.mem LENW = OUT + 4*(compile p).length ∧ PackageRun xs t := by
+      Recorded (compile p) t.mem ∧ PackageRun xs t := by
   obtain ⟨valid,lt⟩ := admission (C := compile p) (k := 0) (rest := compile p) ok
   have fits : (compile p).length ≤ NativePass.maxRecords := by unfold NativePass.maxRecords; omega
   have normal := ordinary valid
@@ -169,21 +186,31 @@ theorem body_transport {p : Stmt} {xs : List RInstr} (ok : lowerA (compile p) = 
   obtain ⟨c,run⟩ := link pass NativeBranch.codegen NativeElf.package first prepared.status second flag last
   rw [body_eq]
   refine ⟨t,c,run,out,?_,?_⟩
-  · have cur : b.mem LENW = OUT + 4*(compile p).length := by
-      rw [frame _ (.inl (by decide)),mem,NativePass.image_frame _ _ _ _ _
-        (.inl (by decide)) (.inl (by decide))]
-      exact len
-    obtain ⟨u,_,pkg,_,keep⟩ := NativeElf.package_bounds b (nextBase NativeBranch.codegen n)
+  · obtain ⟨u,_,pkg,_,keep⟩ := NativeElf.package_bounds b (nextBase NativeBranch.codegen n)
     have same := (Steps.det (fetch_end _) pkg last).1
     subst u
     rw [payload_layout.2.1,List.length_map] at cursor
     have valid : NativeElf.payload < b.regs 2 ∧ b.regs 2 ≤ NativeElf.payload + NativeElf.maxWords := by
       unfold NativeElf.maxWords; omega
     rw [ite_eq_left valid] at keep
-    rw [keep.2 LENW (.inl (by decide)),cur]
+    have saved : Recorded (compile p) a.mem := ⟨by
+      rw [mem,NativePass.image_frame _ _ _ _ _ (.inl (by decide)) (.inl (by decide))]
+      exact len, prepared.input, fits⟩
+    apply saved.transfer
+    intro i _ hi
+    have top : NativePass.table < NativeElf.base-1 := by decide
+    have sep : NativePass.table < NativePass.payload := by decide
+    rw [keep.2 i (.inl (by omega)), frame _ (.inl (by omega))]
   · rw [payload_layout.2.1] at cursor image
     exact ⟨b,_,_,cursor,by rw [List.length_map]; omega,
       by rw [List.length_map]; unfold NativeElf.maxWords; omega,image,last⟩
+
+theorem body_transport {p : Stmt} {xs : List RInstr} (ok : lowerA (compile p) = .ok xs)
+    (size : xs.length * 4 ≤ 0xec000) (s : MSt) (ready : Ready p s) :
+    ∃ t c, Steps (compile body) 0 s (compile body).length t c ∧ Published xs t ∧
+      t.mem LENW = OUT + 4*(compile p).length ∧ PackageRun xs t := by
+  obtain ⟨t,c,run,out,h,pkg⟩ := body_recorded ok size s ready
+  exact ⟨t,c,run,out,h.cursor,pkg⟩
 
 /-- On successful ordinary lowering, the byte bound alone suffices for the
 record table, relocation pass, and ELF writer, even with dirty initial RAM. -/

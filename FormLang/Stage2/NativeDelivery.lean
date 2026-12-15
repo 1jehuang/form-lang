@@ -92,19 +92,73 @@ private theorem compiler_run {data img v n} (seed : image seedCode = .ok img)
 
 /-- The two uses of ELF decoding concern different programs: the compiler
 runs on source bytes; its output is the application the consumer runs. -/
+theorem compile_dual {data frame p xs} (span : Artifact.input data = some frame)
+    (hp : Front.parse (Artifact.codes data) = some p) (fit : Validated.WordsFit (Artifact.codes data))
+    (ok : lowerA (compile p) = .ok xs) (size : xs.length * 4 ≤ 0xec000) :
+    ∃ img v n, CompilerRun img data v n ∧ Recorded (compile p) (targetMemory GP_VA v) ∧
+      Commit (targetMemory GP_VA v) data.length (compilerImage xs).data.toList ∧
+      ∀ dir req, Delivered p dir req (targetMemory GP_VA v) data.length := by
+  have loaded : Loaded (Artifact.codes data) (initialForm (Artifact.codes data)) :=
+    (load_text span ⟨fun _ => 0, fun _ => 0⟩).2
+  obtain ⟨img, P, n, v, seed, decode, run, stop, records, _, commit⟩ := compile_recorded span hp fit ok size
+  have high : SafeLink.Protected seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)) :=
+    admitted_protected NativeLiteral.emit_safe loaded byte_bound hp fit ok size
+  exact ⟨img, v, n, compiler_run seed high ⟨P, decode, run, stop⟩, records, commit,
+    deliver commit (application_correct ok size)⟩
+
 theorem compile_delivered {data frame p xs} (span : Artifact.input data = some frame)
     (hp : Front.parse (Artifact.codes data) = some p) (fit : Validated.WordsFit (Artifact.codes data))
     (ok : lowerA (compile p) = .ok xs) (size : xs.length * 4 ≤ 0xec000) :
     ∃ img v n, CompilerRun img data v n ∧
       Commit (targetMemory GP_VA v) data.length (compilerImage xs).data.toList ∧
       ∀ dir req, Delivered p dir req (targetMemory GP_VA v) data.length := by
-  have loaded : Loaded (Artifact.codes data) (initialForm (Artifact.codes data)) :=
-    (load_text span ⟨fun _ => 0, fun _ => 0⟩).2
-  obtain ⟨img, P, n, v, seed, decode, run, stop, _, commit⟩ := compile_file span hp fit ok size
-  have high : SafeLink.Protected seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)) :=
-    admitted_protected NativeLiteral.emit_safe loaded byte_bound hp fit ok size
-  exact ⟨img, v, n, compiler_run seed high ⟨P, decode, run, stop⟩, commit,
-    deliver commit (application_correct ok size)⟩
+  obtain ⟨img, v, n, exec, _, commit, post⟩ := compile_dual span hp fit ok size
+  exact ⟨img, v, n, exec, commit, post⟩
+
+/-- Snapshot of the Form image by its *actual* cursor. -/
+def isaSnapshot (cells : Nat → Nat) : List Nat :=
+  (List.range (cells LENW - SelfHost.OUT)).map fun i => cells (SelfHost.OUT + i)
+
+theorem Recorded.snapshot {C m} (r : Recorded C m) : isaSnapshot m = assemble C := by
+  rw [isaSnapshot,r.cursor,Nat.add_sub_cancel_left,← assemble_length]
+  apply List.ext_getElem
+  · simp
+  · intro i hi hj
+    simp only [List.getElem_map,List.getElem_range]
+    exact r.words i hj
+
+theorem Recorded.ram {C b v} (r : Recorded C (targetMemory GP_VA v)) (rel : Corresponds b v) :
+    Recorded C (ramCells b) := by
+  apply r.transfer
+  intro i lo hi
+  have low : 0x1200 ≤ LENW := by decide
+  have high : NativePass.table < 0x1000000 := by decide
+  exact rel i ⟨by omega, .inr (by omega)⟩
+
+/-- The hosted quotation omits 5120 words. This coincides with the loader's
+one-page ELF header and four pages of monitor and page tables. -/
+theorem payload_slice {xs : List RInstr} (size : xs.length * 4 ≤ 0xec000) :
+    (compilerImage xs).data.toList.drop 0x5000 = words32 (xs.map RInstr.encode) := by
+  have payload := NativeLoader.compiler_payload xs size
+  unfold NativeLoader.load at payload
+  dsimp only at payload
+  split at payload <;> try contradiction
+  simpa only [Option.map_some, Option.some.injEq,List.drop_drop] using payload
+
+/-- Two artifacts, one final physical RAM, no second compilation. -/
+theorem compile_snapshot {data frame p xs} (span : Artifact.input data = some frame)
+    (hp : Front.parse (Artifact.codes data) = some p) (fit : Validated.WordsFit (Artifact.codes data))
+    (ok : lowerA (compile p) = .ok xs) (size : xs.length * 4 ≤ 0xec000) :
+    ∃ img v n b, CompilerRun img data v n ∧
+      RamHalt (elf img).data.toList (initialTarget (Artifact.codes data))
+        (snapshot (Artifact.framed data)) 5554 v b n ∧
+      Corresponds b v ∧ Recorded (compile p) (ramCells b) ∧
+      Commit (ramCells b) data.length (compilerImage xs).data.toList := by
+  obtain ⟨img, v, n, exec, records, commit, _⟩ := compile_dual span hp fit ok size
+  have init := injected_entry (framed_injected data) (fun x hx =>
+    Nat.lt_trans (byte_bound x hx) (by decide))
+  obtain ⟨b, ram, rel⟩ := exec.ram _ init
+  exact ⟨img, v, n, b, exec, ram, rel, records.ram rel, commit.ram rel⟩
 
 /-- Start at a successful regular-file read. The compiler starts on exactly
 the observed bytes in an otherwise cleared mapped data window. No assumption
@@ -119,13 +173,19 @@ theorem read_build_run {o cs p xs} (source : HostFile.source o = some cs)
       HostFile.candidate (ramCells b) o.contents.length = some (compilerImage xs).data.toList ∧
       ∀ dir req, Delivered p dir req (ramCells b) o.contents.length := by
   obtain ⟨rfl, span⟩ := HostFile.source_exact source
-  obtain ⟨img, v, n, exec, commit, _⟩ := compile_delivered span hp fit ok size
-  have init := injected_entry (framed_injected o.contents) (fun x hx =>
-    Nat.lt_trans (byte_bound x hx) (by decide))
-  obtain ⟨b, ram, rel⟩ := exec.ram _ init
-  have posted := commit.ram rel
+  obtain ⟨img, v, n, b, exec, ram, _, _, posted⟩ := compile_snapshot span hp fit ok size
   exact ⟨img, v, n, b, exec, ram, posted.extract, HostFile.candidate_exact.mpr posted.valid,
     deliver posted (application_correct ok size)⟩
+
+private theorem cleared_install {cells : Nat → Nat} (zero : cells LENW = 0) (size dir req) :
+    HostFile.install dir req cells size = (false, dir) := by
+  have no : HostFile.candidate cells size = none := by
+    apply Option.eq_none_iff_forall_ne_some.mpr
+    intro file found
+    have low := (HostFile.candidate_exact.mp found).1.1
+    rw [zero] at low
+    exact (by decide : ¬SelfHost.OUT ≤ 0) low
+  rw [HostFile.install, no]
 
 /-- An ECALL from a rejected compilation is not a successful build. Neither
 an accepting proof callback nor arbitrary prior output can bypass the zero
@@ -147,13 +207,23 @@ theorem reject_delivered {data frame} (span : Artifact.input data = some frame)
   have obs : PayloadHalt (compilerImage P).data.toList (initialTarget (Artifact.codes data)) 5554 v n :=
     ⟨_, decode_image ox (by rw [len]; decide), decoded_steps run, fetch_map_ecall stop⟩
   refine ⟨_, v, n, compiler_run seed high obs, cleared, failed, ?_⟩
-  have none : HostFile.candidate (targetMemory GP_VA v) data.length = none := by
-    apply Option.eq_none_iff_forall_ne_some.mpr
-    intro file found
-    have lower := (HostFile.candidate_exact.mp found).1.1
-    rw [cleared] at lower
-    exact (by decide : ¬SelfHost.OUT ≤ 0) lower
-  intro dir req
-  rw [HostFile.install, none]
+  exact cleared_install cleared data.length
+
+/-- The failure cursor is read back from physical memory. In particular an
+arbitrary directory, reference and proof callback cannot revive the old ELF. -/
+theorem reject_snapshot {data frame} (span : Artifact.input data = some frame)
+    (bad : ¬Admitted (Artifact.codes data)) :
+    ∃ img v n b, CompilerRun img data v n ∧
+      RamHalt (elf img).data.toList (initialTarget (Artifact.codes data))
+        (snapshot (Artifact.framed data)) 5554 v b n ∧
+      ramCells b LENW = 0 ∧ ramCells b (NativeElf.base - 1) = 0 ∧
+      ∀ dir req, HostFile.install dir req (ramCells b) data.length = (false, dir) := by
+  obtain ⟨img, v, n, exec, cleared, failed, _⟩ := reject_delivered span bad
+  have init := injected_entry (framed_injected data) (fun x hx =>
+    Nat.lt_trans (byte_bound x hx) (by decide))
+  obtain ⟨b, ram, rel⟩ := exec.ram _ init
+  have zero : ramCells b LENW = 0 := (rel LENW (by unfold NativeMapping.Mapped; decide)).trans cleared
+  refine ⟨img,v,n,b,exec,ram,zero,(rel _ (by unfold NativeMapping.Mapped; decide)).trans failed,?_⟩
+  exact cleared_install zero data.length
 
 end FormLang.Stage2.NativeBootstrap

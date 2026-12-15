@@ -24,17 +24,25 @@ private theorem checked {C xs t} (ok : lowerA C = .ok xs) (pub : Published xs t)
   · unfold elfOK; rw [pub.1]; omega
   · unfold narrowOK words count; rw [pub.1,← hr]; exact cells
 
+theorem commit_recorded {cs s p xs} (input : Loaded cs s) (hp : Front.parse cs = some p)
+    (fit : Validated.WordsFit cs) (ok : lowerA (compile p) = .ok xs)
+    (size : xs.length * 4 ≤ 0xec000) :
+    ∃ u c, FetchRun s seedCode.length u c ∧ Published xs u ∧ Recorded (compile p) u.mem ∧
+      Commit u.mem cs.length (compilerImage xs).data.toList := by
+  obtain ⟨u,c,run,pub,form,pkg⟩ := compile_to input hp fit (body_recorded ok size)
+  obtain ⟨elf,words⟩ := checked ok pub pkg
+  have valid : formOK u.mem cs.length := by
+    have bound := (Resource.parse_bounds hp).2.1
+    unfold formOK; rw [form.cursor]; omega
+  exact ⟨u,c,run,pub,form,finish_image valid elf words pub.2⟩
+
 theorem commit_elf {cs s p xs} (input : Loaded cs s) (hp : Front.parse cs = some p)
     (fit : Validated.WordsFit cs) (ok : lowerA (compile p) = .ok xs)
     (size : xs.length * 4 ≤ 0xec000) :
     ∃ u c, FetchRun s seedCode.length u c ∧ Published xs u ∧
       Commit u.mem cs.length (compilerImage xs).data.toList := by
-  obtain ⟨u,c,run,pub,form,pkg⟩ := compile_to input hp fit (body_transport ok size)
-  obtain ⟨elf,words⟩ := checked ok pub pkg
-  have valid : formOK u.mem cs.length := by
-    have bound := (Resource.parse_bounds hp).2.1
-    unfold formOK; rw [form]; omega
-  exact ⟨u,c,run,pub,finish_image valid elf words pub.2⟩
+  obtain ⟨u,c,run,pub,_,commit⟩ := commit_recorded input hp fit ok size
+  exact ⟨u,c,run,pub,commit⟩
 
 /-- In the concrete entry model every cursor and every cell passes the host
 checks. The only success conditions left in `Commit` are staging and rename. -/
