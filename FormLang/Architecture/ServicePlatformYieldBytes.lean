@@ -31,7 +31,7 @@ private theorem preserved {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {
     (d : ServicePlatformInt.Delivered ram x scratch gf retire p o e) (a : Nat)
     (key : ( ((0x100000 ≤ a ∧ a < 0x101000) ∨ (0x109000 ≤ a ∧ a < 0x10cf08) ∨
       (0x113000 ≤ a ∧ a < 0x117000)) ∨ (0x101070 ≤ a ∧ a < 0x1010b0) ∨
-      (0x200000 ≤ a ∧ a < 0x200050)) ∨
+      (0x200000 ≤ a ∧ a < 0x2001c2)) ∨
       ((0x107000 ≤ a ∧ a < 0x108000) ∨ (0x111000 ≤ a ∧ a < 0x112000))) : e.ram a = ram a := by
   have outside : ServicePlatformStepMemory.Outside a := by
     intro u l hl
@@ -66,7 +66,18 @@ theorem bounded {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant
     (key : ((0x100000 ≤ a ∧ a < 0x101000) ∨ (0x109000 ≤ a ∧ a < 0x10cf08) ∨
       (0x113000 ≤ a ∧ a < 0x117000)) ∨ (0x101070 ≤ a ∧ a < 0x1010b0) ∨
       (0x200000 ≤ a ∧ a < 0x200050)) : e.ram a = ram a :=
-  preserved h f ret same d a (.inl key)
+  preserved h f ret same d a (.inl (by omega))
+
+theorem user {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant} {scratch : St}
+    {gf retire B lsr} {p : ServiceRun.Pair staged B lsr} {o : Output} {e : Event}
+    (h : ServicePlatform.Handoff initial ram)
+    (f : ServicePlatformInitABI.Frame (ServicePlatformInitInput.input ram) x)
+    (ret : ServicePlatformFirstEntry.Returned t x b scratch o)
+    (same : ∀ a, ServicePlatform.reserved a → b a = ServicePlatformUserSeed.backing ram
+      (ServicePlatformStepMarks.marks ts (ServicePlatformInitBytes.byte x)) a)
+    (d : ServicePlatformInt.Delivered ram x scratch gf retire p o e) (a : Nat)
+    (lo : 0x200000 ≤ a) (hi : a < 0x2001c2) : e.ram a = ram a :=
+  preserved h f ret same d a (.inl (.inr (.inr ⟨lo,hi⟩)))
 
 theorem data {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant} {scratch : St}
     {gf retire B lsr} {p : ServiceRun.Pair staged B lsr} {o : Output} {e : Event}
@@ -93,6 +104,7 @@ theorem kept {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant} {
   bounded h f ret same d a (.inl key)
 
 #print axioms bounded
+#print axioms user
 #print axioms data
 #print axioms kept
 end FormLang.Architecture.ServicePlatformYieldBytes
