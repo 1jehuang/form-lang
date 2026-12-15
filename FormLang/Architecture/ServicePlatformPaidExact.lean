@@ -19,7 +19,7 @@ variable {initial ram : Bytes} {scratch : St} {gf lsr : Nat → Nat} {s : Schedu
   {a e : Event} {rs : List ServiceDma.Reply} {t u : S} {r : Sys.KAdmission.Mem}
   {n l reads f₁ g₁ f₂ g₂ : Nat}
 
-theorem exact (fire : ∀ f, ServicePlatformExitDma.execute ram scratch gf s last tenant f =
+theorem exact (fire : ∀ f, ServicePlatformVoluntaryDma.execute ram scratch gf s last tenant 80 80 f =
       if f = 60 then some (aCpu,a,rs) else none)
     (one : Sent lsr a.ram (ServicePlatformExitGate.handler aCpu a) t n false yA vA zA r f₁ g₁)
     (off : t.reads = reads)
@@ -53,6 +53,7 @@ theorem wrong_length (h : ServicePlatform.Handoff initial ram)
     (len : s.length ≠ j + 49) (last : Batch) (tenant : Tenant) (f i g k : Nat) :
     run ram scratch gf lsr s last tenant f i g k = none := by
   unfold run
+  rw [ServicePlatformVoluntaryDma.fixed h start]
   cases eq : ServicePlatformExitDma.execute ram scratch gf s last tenant f with
   | none => rfl
   | some => exact False.elim (len ((ServicePlatformExitDma.exact_length h start s last tenant f).mp

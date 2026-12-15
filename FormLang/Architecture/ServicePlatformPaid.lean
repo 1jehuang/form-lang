@@ -107,7 +107,9 @@ theorem first (h : ServicePlatform.Handoff initial ram)
   have closed := ServicePlatformSettleRows.closed two gate.safe (ServicePlatformSettleRows.paid one).1
   refine ⟨count p.a.m fa ga,count p.d.m fb gb,
     ⟨atPC t (output zr) (dest false),atPC row (output zf) (dest true),output zf,replies⟩,out,?_,
-    ServicePlatformPaidExact.exact fire one left.matchesReads next two,rfl,
+    ServicePlatformPaidExact.exact (fun f =>
+      (ServicePlatformVoluntaryDma.fixed h st s last tenant f).trans (fire f))
+      one left.matchesReads next two,rfl,
     ServicePlatformPaidExterior.device gate two same,cleared.1,cleared.2,
     ServicePlatformPaidFinal.tables gate two,closed,⟨left.matchesReads,right.matchesReads⟩,report⟩
   exact .link entry c pa g one selected called pending gate two rfl rfl rfl rfl rfl

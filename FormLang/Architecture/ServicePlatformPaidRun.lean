@@ -1,6 +1,7 @@
 import FormLang.Architecture.ServicePlatformSettleDispatch
+import FormLang.Architecture.ServicePlatformVoluntaryDma
 
-/-! A single pair of normalized handlers. Only the CPUs returned by their
+/-! Both voluntary handlers run before the paid exits. Only the CPUs returned by their
     dispatchers feed the next stage. The first reads of B follow the last
     reads of A. Neither settlement is replaced by the projected ABI hook. -/
 namespace FormLang.Architecture.ServicePlatformPaidRun
@@ -71,7 +72,7 @@ theorem second (c : Entered p v zr a scratch b z)
 
 def run (ram : Bytes) (scratch : St) (gf lsr : Nat → Nat) (s : Schedule) (last : Batch)
     (tenant : Tenant) (f n g l : Nat) : Option End := do
-  let (x,a,rs) ← ServicePlatformExitDma.execute ram scratch gf s last tenant f
+  let (x,a,rs) ← ServicePlatformVoluntaryDma.execute ram scratch gf s last tenant 80 80 f
   let one ← accept lsr false a.ram (ServicePlatformExitGate.handler x a) n
   let (y,e) ← again one.x scratch gf g
   let two ← accept (fun q => lsr (one.reads + q)) true e.ram (ServicePlatformFinalGate.handler y e) l
