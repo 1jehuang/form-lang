@@ -80,20 +80,20 @@ private theorem setup_word {s t ra rs} (rel : Rel GP_VA Resource.memoryEnd s t)
 
 private theorem checked_lower {C pc i xs s t} (ok : lowerI C pc i = .ok xs)
     (rel : Rel GP_VA Resource.memoryEnd s t) (safe : Safe Resource.memoryEnd i s)
-    (guard : ramGuard i s = true) : Checked xs t := by
+    (guard : ramGuard i s = true) : 0 < xs.length ∧ Checked xs t := by
   cases i with
   | bz _ _ =>
     obtain ⟨_,_,_,rfl⟩ := lowerI_bz ok
-    exact ⟨trivial,.inr rfl,trivial⟩
+    exact ⟨Nat.zero_lt_one,trivial,.inr rfl,trivial⟩
   | jmp _ =>
     obtain ⟨_,_,rfl⟩ := lowerI_jmp ok
-    exact ⟨trivial,.inr rfl,trivial⟩
+    exact ⟨Nat.zero_lt_one,trivial,.inr rfl,trivial⟩
   | basic b =>
     change lowerB b = .ok xs at ok
     cases b with
     | li _ _ =>
       obtain ⟨_,_,rfl⟩ := lowerB_li ok
-      exact pure_block (liS_seq _ _ _) (li_ops _ _ _) t
+      exact ⟨liS_len_pos _ _ _ (by decide),pure_block (liS_seq _ _ _) (li_ops _ _ _) t⟩
     | add _ _ _ =>
       obtain ⟨_,_,_,rfl⟩ := lowerB_add ok
       simp [Checked,MappedOp,isSeq]
@@ -113,7 +113,7 @@ private theorem checked_lower {C pc i xs s t} (ok : lowerI C pc i = .ok xs)
     | fence =>
       change Except.ok [RInstr.sfence] = _ at ok
       cases ok
-      exact ⟨trivial,.inl rfl,trivial⟩
+      exact ⟨Nat.zero_lt_one,trivial,.inl rfl,trivial⟩
     | ldw | stw => simp [ramGuard] at guard
 
 /-- A reachable prefix either ends in the first block, or deterministically
@@ -134,27 +134,41 @@ private theorem mapped_trans {P pc s q u n endPC t k}
       exact ih (fun p h f => front (.step hf hn p) (Nat.succ_lt_succ h) f)
         rest tail (Nat.lt_of_succ_lt_succ lt) read
 
-private theorem mapped_path {C xs pc s t endPC u c n target}
+/-- Each source step covers at least one retirement, so induction on the
+target budget also covers loops and prefixes ending inside a block. -/
+private theorem mapped_path {C xs pc s t endPC target n}
     (ok : lowerA C = .ok xs) (rel : Rel GP_VA Resource.memoryEnd s t)
-    (path : SRun C Resource.memoryEnd pc s endPC u c n)
+    (lo : 0 ≤ pc) (hi : pc ≤ (C.length : Int)) (safe : ReachableSafe C Resource.memoryEnd pc s)
     (guard : ∀ {p v k i}, Steps C pc s p v k → fetch C p = some i → ramGuard i v = true) :
-    MappedRun xs (start C pc.toNat) t (start C endPC.toNat) target n := by
-  induction path generalizing t with
-  | refl => intro _ _ _ _ _ lt; exact (Nat.not_lt_zero _ lt).elim
-  | @step pc s i pc' s' cost _ _ _ _ hf hs safe _ ih =>
-    obtain ⟨lo,lt,read⟩ := fetch_some hf
-    have one := SRun.step hf hs safe .refl
-    obtain ⟨t',steps,rel',_⟩ := sim ok one t lo (by omega) rel
+    MappedRun xs (start C pc.toNat) t endPC target n := by
+  induction n generalizing pc s t with
+  | zero => intro _ _ _ _ _ lt; exact (Nat.not_lt_zero _ lt).elim
+  | succ n ih =>
+    intro _ _ _ _ trace bound read
+    by_cases done : pc = C.length
+    · subst pc
+      rw [Int.toNat_natCast] at trace
+      have halt := sim_halt ok
+      cases trace with
+      | refl => cases Option.some.inj (halt.symm.trans read); trivial
+      | step hf hn _ => rw [halt] at hf; cases hf; cases hn
+    have lt : pc.toNat < C.length := by omega
+    have hf : fetch C pc = some C[pc.toNat] := by
+      rw [fetch, ite_eq_left lo, List.getElem?_eq_getElem lt]
+    obtain ⟨q,u,c,hs⟩ := show ∃ q u c, stepI C[pc.toNat] pc s = (q,u,c) from ⟨_,_,_,rfl⟩
+    have one := SRun.step hf hs (safe .refl hf) .refl
+    obtain ⟨t',steps,rel',lo',hi'⟩ := sim ok one t lo hi rel
     rw [Nat.add_zero] at steps
-    apply mapped_trans steps
-    · obtain ⟨block,pre,post,lower,layout,len⟩ := (lowerFrom_layout C C 0 xs ok).1 pc.toNat lt
-      rw [List.getElem?_eq_getElem lt,Option.some.injEq] at read
-      rw [Nat.zero_add,read] at lower
-      change pre.length = start C pc.toNat at len
+    obtain ⟨block,pre,post,lower,layout,len⟩ := (lowerFrom_layout C C 0 xs ok).1 pc.toNat lt
+    obtain ⟨width,checked⟩ := checked_lower lower rel (safe .refl hf) (guard .refl hf)
+    rw [lowerI_len lower] at width
+    change pre.length = start C pc.toNat at len
+    have front : MappedRun xs (start C pc.toNat) t (start C q.toNat) t' (rvLen C[pc.toNat]) := by
       rw [← len,← lowerI_len lower]
-      exact checked_block (endPC := start C pc'.toNat) (target := t') layout
-        (checked_lower lower rel safe (guard .refl hf))
-    · exact ih rel' (fun p f => guard (.step hf hs p) f)
+      exact checked_block (endPC := start C q.toNat) (target := t') layout checked
+    have rest : MappedRun xs (start C q.toNat) t' endPC target n :=
+      ih rel' lo' hi' (fun p f => safe (.step hf hs p) f) (fun p f => guard (.step hf hs p) f)
+    exact mapped_trans (endPC := endPC) (t := target) steps front rest trace (by omega) read
 
 private theorem original_fetch {xs pc i} (read : fetchR (xs.map canonical) pc = some i) :
     ∃ j, fetchR xs pc = some j ∧ canonical j = i := by
@@ -176,6 +190,21 @@ private theorem original_steps {xs pc s q u k} (path : RSteps (xs.map canonical)
     rw [exec_canonical] at ih
     exact .step hj hn ih
 
+private theorem mapped_decoded {C xs s t endPC target n}
+    (ok : lowerA C = .ok xs) (rel : Rel GP_VA Resource.memoryEnd s t)
+    (safe : ReachableSafe C Resource.memoryEnd 0 s)
+    (guard : ∀ {pc v k i}, Steps C 0 s pc v k → fetch C pc = some i → ramGuard i v = true) :
+    MappedRun (xs.map canonical) 0 t endPC target n := by
+  have mapped : MappedRun xs 0 t endPC target n :=
+    mapped_path (endPC := endPC) (target := target) ok rel (by decide : (0 : Int) ≤ 0)
+      (by omega) safe guard
+  intro q v k i trace lt read
+  obtain ⟨j,hj,rfl⟩ := original_fetch read
+  have op := mapped (original_steps trace) lt hj
+  cases j <;> try exact op
+  simp only [canonical]
+  split <;> trivial
+
 /-- Dynamic Form safety supplies bounds, `ramGuard` excludes UART, and
 the ordinary RV64 state relation supplies the stored-word width. No
 target address or final-state premise is required. -/
@@ -183,14 +212,8 @@ theorem lowering_mapped {C xs s t u c n target}
     (ok : lowerA C = .ok xs) (rel : Rel GP_VA Resource.memoryEnd s t)
     (path : SRun C Resource.memoryEnd 0 s C.length u c n)
     (guard : ∀ {pc v k i}, Steps C 0 s pc v k → fetch C pc = some i → ramGuard i v = true) :
-    MappedRun (xs.map canonical) 0 t (start C C.length) target n := by
-  have safe : MappedRun xs 0 t (start C C.length) target n :=
-    mapped_path (target := target) ok rel path guard
-  intro q v k i trace lt read
-  obtain ⟨j,hj,rfl⟩ := original_fetch read
-  have op := safe (original_steps trace) lt hj
-  cases j <;> try exact op
-  simp only [canonical]
-  split <;> trivial
+    MappedRun (xs.map canonical) 0 t (start C C.length) target n :=
+  mapped_decoded (endPC := start C C.length) (target := target) ok rel
+    (safe_of_halted_run path (fetch_end C)) guard
 
 end FormLang.Stage2.NativePhysical
