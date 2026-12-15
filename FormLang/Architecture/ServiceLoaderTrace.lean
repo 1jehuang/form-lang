@@ -189,16 +189,16 @@ private theorem initialReady (cert : ServiceCertificate.accept b) (ram : Bytes) 
 
 variable {B : Nat} {lsr : Nat → Nat} {uart : Receipt.Bytes}
 
-/-- The two initial restores use different RAM: first the PT_LOAD output,
-then A's reload. The two post-yield restores also use their actual predecessors. -/
+/-- Restore first from `start` (by default the PT_LOAD output), then from A's
+reload. The two post-yield restores also use their actual predecessors. -/
 def Entries (p : Pair b B lsr) (ram : Bytes) (scratch : St) (gf : Nat → Nat) (retire : Hook)
-    (code : ByteArray := b) :=
+    (code : ByteArray := b) (start : XSt := ServiceLoader.state b ram) :=
   BootTSS.launch code = some (BootTSS.planned b false) ∧
   block (load b ram) 0x10035c 39 = PairedImage.restoreBytes.data.toList ∧
   ∃ u x y z v x' y' z' w r,
-    BootRestore.execute code (view (state b ram) false scratch) = some u ∧ Initial false u ∧
+    BootRestore.execute code (view start false scratch) = some u ∧ Initial false u ∧
     Shim.fetch (block (load b ram) 0x200000 80) u.rip = some (.int 128,2) ∧
-    Yield b false (state b ram) u gf retire x y z code ∧
+    Yield b false start u gf retire x y z code ∧
     BootRestore.execute code (view (reload service z) true scratch) = some v ∧ Initial true v ∧
     Shim.fetch (Shim.region code) v.rip = some (.int 128,2) ∧
     Yield b true (reload service z) v gf retire x' y' z' code ∧
@@ -214,8 +214,8 @@ def Entries (p : Pair b B lsr) (ram : Bytes) (scratch : St) (gf : Nat → Nat) (
 theorem recode {m : ByteArray} (hm : PairedImage.accept m = true) (hb : PairedImage.accept b = true)
     (roots : ∀ t, Sys.KBootPages.jobCR3 m t = Sys.KBootPages.jobCR3 b t)
     (shim : Shim.region m = Shim.region b) {p : Pair b B lsr} {ram : Bytes} {scratch : St}
-    {gf : Nat → Nat} {retire : Hook} (e : Entries p ram scratch gf retire) :
-    Entries p ram scratch gf retire m := by
+    {gf : Nat → Nat} {retire : Hook} {start : XSt} (e : Entries p ram scratch gf retire b start) :
+    Entries p ram scratch gf retire m start := by
   have step {i s u x y z} (h : Yield b i s u gf retire x y z) :
       Yield b i s u gf retire x y z m := by
     refine ⟨?_,h.entry,h.live,h.handled,h.bypass,h.path,h.selected,h.branch,?_,
@@ -231,18 +231,24 @@ theorem recode {m : ByteArray} (hm : PairedImage.accept m = true) (hb : PairedIm
   rw [shim]; exact fetchB
 
 private theorem linked (ok : ServiceCapstone.check b = some uart) (exit : Exit.check b)
-    (frameB : frameCheck b true) (ram : Bytes) (scratch : St) (gf : Nat → Nat) (retire : Hook)
-    (w : Within B lsr) (initial : BootRestore.execute b (view (state b ram) false scratch) = some u)
-    (initA : Initial false u) (text : block (load b ram) 0x10035c 39 = PairedImage.restoreBytes.data.toList)
-    (fetch : Shim.fetch (block (load b ram) 0x200000 80) u.rip = some (.int 128,2)) :
-    ∃ p : Pair b B lsr, Entries p ram scratch gf retire ∧ p.a.guest.gf = gf ∧ p.d.guest.gf = gf := by
+    (checks : ∀ i, frameCheck b i) {ram : Bytes} {start : XSt}
+    (ready : ServiceEntry.Ready b start.m.mem) (keep : ∀ i, Retained i (state b ram) start)
+    (scratch : St) (gf : Nat → Nat) (retire : Hook) (w : Within B lsr) :
+    ∃ p : Pair b B lsr, Entries p ram scratch gf retire b start ∧
+      p.a.guest.gf = gf ∧ p.d.guest.gf = gf := by
   obtain ⟨cert,shim,_⟩ := ServicePolicy.admission_iff.mp (ServiceCapstone.accepted ok).1
   obtain ⟨paired,receipt⟩ := ServiceCertificate.gate cert
-  have ready := initialReady cert ram
+  have loaded (i) : Retained i (BootExitContext.user b i) start :=
+    fun j hj => (keep i j hj).trans (ServiceLoader.retained receipt ram i j hj)
+  obtain ⟨u,initial,initA⟩ := ServiceStart.restore cert (checks false) (loaded false) scratch
+  obtain ⟨text,guest⟩ := ServiceLoader.code receipt ram
+  rw [PairedImage.restore_site paired] at text
+  have fetch : Shim.fetch (block (load b ram) 0x200000 80) u.rip = some (.int 128,2) := by
+    rw [guest,initA.pc]; exact (Shim.targets shim).1
   obtain ⟨x,y,z,a⟩ := dispatchYield cert initA ready ready.live gf retire
   have kept : Retained true (BootExitContext.user b true) (reload service z) :=
-    fun j hj => (a.peer j hj).trans (ServiceLoader.retained receipt ram true j hj)
-  obtain ⟨v,runB,initB⟩ := ServiceStart.restore cert frameB kept scratch
+    fun j hj => (a.peer j hj).trans (loaded true j hj)
+  obtain ⟨v,runB,initB⟩ := ServiceStart.restore cert (checks true) kept scratch
   obtain ⟨x',y',z',d⟩ := dispatchYield cert initB a.ready a.published gf retire
   have savedA : Retained false (save x) (reload service z') :=
     fun j hj => (d.peer j hj).trans (a.own j hj)
@@ -274,8 +280,8 @@ private theorem limit (l : Lane b i B lsr) : l.t.reads ≤ rowBound B := by
 oracle-based entries by the chained loader trace. Cost counts only the named
 slices. The row and DONE reads share one bounded-ready UART stream. -/
 structure Result (p : Pair staged B lsr) (ram : Bytes) (scratch : St)
-    (gf : Nat → Nat) (retire : Hook) : Prop where
-  entries : Entries p ram scratch gf retire
+    (gf : Nat → Nat) (retire : Hook) (start : XSt := ServiceLoader.state staged ram) : Prop where
+  entries : Entries p ram scratch gf retire staged start
   flags : p.a.guest.gf = gf ∧ p.d.guest.gf = gf
   guarded : ServiceLoaded.Guarded p.a ∧ ServiceLoaded.Guarded p.d
   accounts : ∀ mem, ServiceAccounts.Checked p mem
@@ -295,8 +301,8 @@ private theorem guestBound (ok : ServiceCapstone.check b = some uart) (exit : Ex
 
 /-- Every linked voluntary pair with matching flags satisfies the staged contract. -/
 theorem staged_result {p : Pair staged B lsr} {ram : Bytes} {scratch : St} {gf : Nat → Nat}
-    {retire : Hook} (w : Within B lsr) (entries : Entries p ram scratch gf retire)
-    (flags : p.a.guest.gf = gf ∧ p.d.guest.gf = gf) : Result p ram scratch gf retire := by
+    {retire : Hook} {start : XSt} (w : Within B lsr) (entries : Entries p ram scratch gf retire staged start)
+    (flags : p.a.guest.gf = gf ∧ p.d.guest.gf = gf) : Result p ram scratch gf retire start := by
   have post := outcome admission staged_exit p
   obtain ⟨j,out,le,decoded,release⟩ := ServiceFinish.result admission staged_exit w p
   refine ⟨entries,flags,⟨ServiceGuards.linked admission p.a,ServiceGuards.linked admission p.d⟩,
@@ -317,14 +323,21 @@ theorem staged_result {p : Pair staged B lsr} {ram : Bytes} {scratch : St} {gf :
     have hd := p.d.bound
     omega
 
+/-- Start in ready supervisor RAM retaining both loaded frames. Code blocks
+are still observed in the original PT_LOAD output. -/
+theorem staged_from {ram : Bytes} {start : XSt} (ready : ServiceEntry.Ready staged start.m.mem)
+    (keep : ∀ i, BootRestore.Retained i (ServiceLoader.state staged ram) start)
+    (scratch : St) (gf : Nat → Nat) (retire : Hook) (w : Within B lsr) :
+    ∃ p : Pair staged B lsr, Result p ram scratch gf retire start := by
+  obtain ⟨p,entries,flags⟩ := linked admission staged_exit frames ready keep scratch gf retire w
+  exact ⟨p,staged_result w entries flags⟩
+
 /-- No successful restore, dispatch, schedule, receipt, or memory contents
 are premises. Both initial yields are voluntary, without asynchronous events. -/
 theorem staged_execute (ram : Bytes) (scratch : St) (gf : Nat → Nat) (retire : Hook)
     (w : Within B lsr) : ∃ p : Pair staged B lsr, Result p ram scratch gf retire := by
-  obtain ⟨u,run,init,text,fetch⟩ := staged_restore ram false scratch
-  obtain ⟨p,entries,flags⟩ := linked admission staged_exit (frames true) ram scratch gf retire
-    w run init text fetch
-  exact ⟨p,staged_result w entries flags⟩
+  obtain ⟨cert,_,_⟩ := ServicePolicy.admission_iff.mp (ServiceCapstone.accepted admission).1
+  exact staged_from (initialReady cert ram) (fun _ _ _ => rfl) scratch gf retire w
 
 /-- Concrete inhabited UART and hook, still with arbitrary initial RAM. -/
 theorem staged_ready (ram : Bytes) (scratch : St) (gf : Nat → Nat) :
