@@ -107,6 +107,22 @@ final memory has exactly the low-chain marks from the prior and chosen roots.
 Data accesses use absolute word addresses. This is not physical execution or
 a model of cache behavior, trap delivery or firmware.
 
+[`ServicePlatformFirst.first`](../FormLang/Architecture/ServicePlatformFirst.lean)
+continues from `0x10011b` on the same walked RAM with the original guest pair.
+Given `Handoff` and `Started`, `exact_length` says `execute` succeeds exactly
+for `k + 49` startup roots. [`ServicePlatformFirstResume.run`](../FormLang/Architecture/ServicePlatformFirstResume.lean)
+checks four byte windows: job selection and setup through MOV CR3 under one
+separately chosen root, then stack setup and restore under A. It checks IRET
+against the live GDTR bytes and GDT entries and reads RSP0 back from the
+TSS at `0x1010c4` (`0x10d000`), assuming an installed TR and legal data accesses.
+
+[`ServicePlatformFirstEntry.Returned`](../FormLang/Architecture/ServicePlatformFirstEntry.lean)
+observes INT 128 in the physical shim, not through a translated user fetch.
+`Joined` uses the restored user state, but `BootGate.prior` replaces its memory
+with the launch supervisor's aligned word map, not the updated byte RAM.
+`ServicePlatformFirst.witness` retains the always-ready bound below without
+charging for the additional switch and restore.
+
 In [`ServicePlatformRun`](../FormLang/Architecture/ServicePlatformRun.lean),
 `Started.cost` bounds `p.counted + 44 + k` at **25,684 steps** for an
 always-ready device. That 44 counts yield dispatches, not startup.
