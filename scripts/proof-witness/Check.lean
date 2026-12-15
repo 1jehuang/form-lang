@@ -12,6 +12,7 @@ import FormLang.Architecture.ServicePlatformPeerResume
 import FormLang.Architecture.ServicePlatformRejoinFetch
 import FormLang.Architecture.ServicePlatformShimStep
 import FormLang.Architecture.ServicePlatformInvokeExit
+import FormLang.Architecture.ServicePlatformExitRun
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
@@ -27,6 +28,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformYieldRun FormLang.Architecture.ServicePlatformYieldStep
   lake build FormLang.Architecture.ServicePlatformPeerResume FormLang.Architecture.ServicePlatformRejoinFetch
   lake build FormLang.Architecture.ServicePlatformShimStep FormLang.Architecture.ServicePlatformInvokeExit
+  lake build FormLang.Architecture.ServicePlatformExitRun
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -193,11 +195,53 @@ private def shareRange (m : BootByteWalk.Bytes) (a n : Nat) : {b // b = m} :=
     · simp [bs, Nat.add_sub_of_le (by omega : a ≤ j)]
     · rfl⟩
 
+open ServicePlatformExitRun (deliver) in
+open BootByteWalk (Bytes word) in
+private def checkExitDelivery (u : FormLang.Sys.X86Trap.St) (s : XSt) (next : Nat)
+    (out : Bytes) (controls : Bool) : IO Unit := do
+  let ranges := [(0x1010ae,10), (0x1010c4,8), (0x102810,16), (0x100232,8), (0x105000,8)]
+  let out ← ranges.foldlM (fun m (a,n) => pure (shareRange m a n).val) out
+  let some e := deliver u s next out id | throw (IO.userError "A exit delivery refused")
+  let k := e.kernel s
+  let sp := 0x10cfc8
+  unless e.trap.rip == 0x100239 && FormLang.Sys.X86Trap.cpl e.trap == 0 &&
+      8*e.trap.rsp == sp && k.r RSP == sp && !BootInterrupt.decision k false do
+    throw (IO.userError "wrong A exit common entry or decision")
+  let flags := 0x202 + s.cf.toNat + 64*s.zf.toNat + 1024*s.df.toNat
+  for w in [129, 0, 0x200044, 0x23, flags, 0x205000, 0x1b], i in [:7] do
+    unless k.m.mem (sp+8*i) == w && (BootGate.project s e.trap).m.mem (sp+8*i) == w do
+      throw (IO.userError s!"wrong A exit frame word {i}")
+  unless BootInterrupt.regs.length == 15 do throw (IO.userError "wrong A exit GPR count")
+  for r in BootInterrupt.regs do
+    unless k.r r == s.r r do throw (IO.userError s!"A exit changed GPR {r}")
+  unless word e.ram BootInterrupt.current == 0x109000 && word e.ram 0x109000 == 0x109000 &&
+      word e.ram 0x107000 == 1 && word e.ram 0x107008 == 42 do
+    throw (IO.userError "A exit lost active token or result")
+  for (base,n) in [(0x101000,2), (0x4001e0,1), (0x600200,14), (0x109028,1), (0x116f50,22)] do
+    for i in [:n] do
+      let a := base + 8*i
+      unless word e.ram a == word out a do throw (IO.userError s!"A delivery changed {a}")
+  IO.println "PASS: A exit INT 129, common entry, frame, decision, GPRs, token, quota, B and results"
+  if !controls then return
+  if (deliver u s (next+2) out id).isSome then throw (IO.userError "A exit advanced twice")
+  for bad in [{ s with m := { s.m with cr3 := 0x10d000 } },
+      { s with m := { s.m with cpl := 0 } }, s.set RSP 0x204ff8] do
+    if (deliver u bad next out id).isSome then throw (IO.userError "A exit accepted wrong root/CPL/SP")
+  let changes : List (Nat × UInt8) := [(0x1010c4,1), (0x102810,1), (0x102815,0x60),
+    (0x100235,1), (0x100239,1)]
+  for (a,mask) in changes ++ [(0x10023a,1)] do
+    let m := fun j => if j == a then out j ^^^ mask else out j
+    unless (deliver u s next m id).isSome == (a == 0x10023a) do
+      throw (IO.userError s!"wrong A exit mutation outcome at {a}")
+  IO.println "PASS: A exit continuation, root/CPL/SP, TSS, gate, DPL, vector and fallthrough controls"
+
+#print axioms checkExitDelivery
+
 open ServicePlatformInvokeStep (run leave fetch step) in
 open ServicePlatformInvokeExit (finish store) in
 open ServicePlatformFirstWrites (put) in
 open BootByteWalk (Bytes word) in
-private def checkInvoke (guest : XSt) (ram : Bytes) (controls : Bool) : IO Unit := do
+private def checkInvoke (u : FormLang.Sys.X86Trap.St) (guest : XSt) (ram : Bytes) (controls : Bool) : IO Unit := do
   -- Cache post-CALL bytes only. Each instruction still observes subsequent writes.
   let ranges := [(0x200000,450+14), (0x107000,32), (0x108fc0,64),
     (0x103000,8), (0x104000,8), (0x105008,8), (0x106000,40)]
@@ -211,7 +255,7 @@ private def checkInvoke (guest : XSt) (ram : Bytes) (controls : Bool) : IO Unit 
   let some (pc2,z,b) := leave pc y m | throw (IO.userError "A RET refused")
   unless pc2 == 0x200039 && z.r RSP == 0x205000 && z.r 0 == 1 && z.r 2 == 42 do
     throw (IO.userError "wrong A return or result registers")
-  let some (next,_,out) := finish pc2 z b | throw (IO.userError "A exit refused")
+  let some (next,s,out) := finish pc2 z b | throw (IO.userError "A exit refused")
   unless next == 0x200044 && word out 0x107000 == 1 && word out 0x107008 == 42 &&
       word out 0x106008 == (word ram 0x106008 ||| 0x40) do
     throw (IO.userError "wrong A exit PC, result stores or dirty bit")
@@ -220,6 +264,7 @@ private def checkInvoke (guest : XSt) (ram : Bytes) (controls : Bool) : IO Unit 
     for i in [:n] do
       let a := base + 8*i
       unless word out a == word ram a do throw (IO.userError s!"A exit changed protected word {a}")
+  checkExitDelivery u s next out controls
   IO.println "PASS: A wrapper saves, RET, ordered result and protected words"
   if !controls then return
   let kernel := { guest with m := { guest.m with cpl := 0 } }
@@ -280,7 +325,7 @@ private def checkRejoin (back : XSt) (scratch : FormLang.Sys.X86Trap.St)
     unless word ram a == back.m.mem a do throw (IO.userError s!"A continuation changed B word {i}")
   for a in [0x101000, 0x101008] do
     unless word ram a == 2 do throw (IO.userError s!"A continuation changed admission at {a}")
-  checkInvoke guest ram controls
+  checkInvoke u guest ram controls
   if !controls then return
   if (finish out (.load 7 0) 5 post).isSome then throw (IO.userError "A accepted wrong LOAD length")
   let noData := fun a => if a == 0x106008 then post a &&& 0xfb else post a
@@ -566,15 +611,24 @@ private def checkIntRun (out : ServicePlatformFirstResume.Output) (controls : Bo
 
 #print axioms checkIntRun
 
+-- Build the handoff snapshot once, rather than once per byte of both gates.
+open BootByteWalk (Bytes) in
+private def sharedBacking (ram live : Bytes) :
+    {m // ServicePlatformUserSeed.backing ram live = m} := by
+  let table := BootIDT.built (ServicePlatformSnapshot.image ram ram) PairedImage.idtSetup
+  unfold ServicePlatformUserSeed.backing ServicePlatformIntDescriptor.overlay
+  rw [show BootIDT.built (ServicePlatformSnapshot.image ram ram) PairedImage.idtSetup = table from rfl]
+  exact ⟨_, rfl⟩
+
+#print axioms sharedBacking
+
 -- Warm both low chains over the observed return, not a fresh loader image.
 open ServicePlatformFirstWrites in
 open BootByteWalk (word) in
 private def checkFirstResume (y : XSt) : IO Unit := do
-  let backing := ServicePlatformUserSeed.backing originalRAM.val
-    (ServicePlatformStepMarks.marks [.a,.b] (ServicePlatformInitBytes.byte y))
-  -- Each gate byte otherwise materializes a full handoff snapshot per read.
-  let gate := (ServiceLoader.block backing 0x102800 8).toArray
-  let m := fun a => if 0x102800 ≤ a ∧ a < 0x102808 then gate[a-0x102800]! else backing a
+  let backing := (sharedBacking originalRAM.val
+    (ServicePlatformStepMarks.marks [.a,.b] (ServicePlatformInitBytes.byte y))).val
+  let m := (shareRange (shareRange backing 0x102800 8).val 0x102810 8).val
   let frame := BootInterrupt.frame false
   let dirty := put (put m BootInterrupt.current 1) 0x1010c4 2
   let skipped := put (put dirty (frame + 15*8) 123) (frame + 16*8) 456
