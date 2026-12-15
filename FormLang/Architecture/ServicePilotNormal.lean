@@ -73,6 +73,7 @@ structure Started (b : ByteArray) (q : Request) (x : XSt) (scratch u : St) : Pro
     (BootRestore.view (build (before x) (request x)) false scratch) = some u
   initial : Initial (request x) u
   ip : u.rip = 0x200000
+  job : (guest b x u).m.cr3 = Sys.KBootPages.jobCR3 b .a
   prepared : Prepared b (before x) (request x) u
   entry : ServicePilotGuestDecode.Entry b q (guest b x u)
   context : ServicePilotRetirement.Context (guest b x u)
@@ -114,9 +115,11 @@ theorem start (ok : Checks b) (h : Input b q x) (scratch : St) :
   obtain ⟨u,restore,initial⟩ := ServicePilotRestore.returns site (before x) (request x) scratch
     (ServicePilotEnter.selected en x).2
   have p := ServicePilotFrameMachine.prepare_live ok.image (h.saved_source s) h.small' h.tag initial
+  obtain ⟨v,_,_,root,same⟩ := ServicePilotFrameMachine.path_live ok.image (h.saved_source s) h.small' initial
+  have job : (guest b x u).m.cr3 = Sys.KBootPages.jobCR3 b .a := (congrArg X86.MSt.cr3 same).trans root
   exact ⟨u,h.pass ok,s,ServicePilotCallerFrame.commute en x _ h.small' h.source,
     fun a lo hi => (ServicePilotFrame.staged _ _ h.small' h.source a lo hi).1,ok.resume,
-    restore,initial,initial.ip.trans h.ip,p,ingress h s p,context h s p⟩
+    restore,initial,initial.ip.trans h.ip,job,p,ingress h s p,context h s p⟩
 
 /-- Caller-visible postcondition, independently of the initial contents of
 both private pages or any value beneath the caller's incoming RSP. -/
