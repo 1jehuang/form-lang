@@ -390,6 +390,72 @@ restores, RET, intermediate status, persistent dirty bit, final result,
 next PC, A scrub and ledger. Cold-path controls reject fuel 61 or 63,
 a corrupt opcode, write-protected stack or output, and a wrong vector.
 
+### B delivery, final dispatch and the live DONE loop
+
+[ServicePlatformFinal.execute](../FormLang/Architecture/ServicePlatformFinal.lean)
+extends the publication result through modeled B `INT 129` delivery, its
+second row, reset and the final dispatcher TEST. Under `Handoff`, mode
+`Ready` and `Within B lsr`, it fixes one pair, launch, startup count `k`
+and console cursor `j` before **any** schedule of length `k + 49`, final
+batch and warm root. `exact_length` characterizes success for that start:
+the length must match and the four fuels must be `(60, p.a.m, 62, p.d.m)`.
+`Complete` gives both private regions zero, both slots inactive, intact
+tables and linked text, and no selected job. ZF selects `0x101044`.
+Replies and nonreserved bytes agree with the device-only run.
+[FinalDma.witness](../FormLang/Architecture/ServicePlatformFinalDma.lean)
+instantiates the busy schedule with the example mode, silent hook, B root
+and always-ready UART. It preserves the fault/readback transcript and
+changes `0x800000` from zero to `0xa5`.
+
+[FinalAccounts.close](../FormLang/Architecture/ServicePlatformFinalAccounts.lean)
+uses the two reset endpoints. A's finish ledger feeds B's scan, not a fresh
+ledger from B's frame. Both finish calls succeed, both reserve retries fail,
+and each account satisfies `Held … 1 true` and `NoReplay`. These are
+sequential ABI projections, not quota instructions executed between rows.
+
+For actual row read counts `a` and `b`, [FinalClock.price](../FormLang/Architecture/ServicePlatformFinalClock.lean)
+gives `715 + 3a` and `716 + 3b`. [FinalBudget.price](../FormLang/Architecture/ServicePlatformFinalBudget.lean)
+gives `total = k + 24287 + 3(a + b)` with `104 ≤ a + b ≤ 104B`.
+This subtotal excludes interrupt delivery, guard sampling, switch glue,
+quota hooks and DONE. These are projected instructions, not device latency
+or hardware cycles.
+
+[End.observe](../FormLang/Architecture/ServicePlatformFinalRun.lean) checks
+the selected PC and live finish block, then **models** sending the live
+message starting at read `a + b`. It returns `some (wire, 33, j)` without
+executing DONE. [FinalReply](../FormLang/Architecture/ServicePlatformFinalReply.lean)
+separates the 104 executed row bytes from the 15-byte suffix. `release`
+returns `some (some 42, some 255)` for status 33 and the exact stream.
+`refused` rejects any other status or bytes. `prefix` rejects every proper
+prefix at every status. This checks equality, not authenticity or delivery.
+
+The instruction proofs start separately. [DoneLive.initial](../FormLang/Architecture/ServicePlatformDoneLive.lean)
+uses the returned CPU, both logs and their combined cursor.
+[DoneLoop.banner](../FormLang/Architecture/ServicePlatformDoneLoop.lean)
+reads the live NUL-terminated message and executes the putc calls under
+`Within`. It appends exactly the banner, without the NUL, and reaches
+`0x101066` with EBX = 16 in `171 + 3d` steps for `d` additional reads.
+Only the return word may change in memory. [DoneExit.exit](../FormLang/Architecture/ServicePlatformDoneExit.lean)
+adds MOV and OUT (`0xf4 ← 16`, modeled status `2 × 16 + 1 = 33`) to reach
+`0x10106a`. Only if execution continues does a separate modeled HLT step
+fall through to `0x10106b`. Given a path to that exclusive endpoint,
+[DoneCuts.exact_run](../FormLang/Architecture/ServicePlatformDoneCuts.lean)
+accepts exactly its fuel, neither a shorter prefix nor extra steps. It
+does not predict a physical halt, device exit or host response.
+
+The [model witness](../scripts/proof-witness/Check.lean) samples the valid
+route rather than stepping the guard. The continuation uses the first
+A-root case and identity `gf` for B delivery. Cold means cleared low-walk
+accessed bits with stale TSS and changed saved state, not a cold boot.
+`checkExitB`, `checkShutdownB` and
+`checkDone` cover three continuations, not three hardware measurements:
+
+| B path and UART readiness | A / B row steps | DONE including HLT | Total reads |
+|---|---:|---:|---:|
+| Warm, every read | 871 / 872 | 219 | 119 |
+| Warm, every second read | 1027 / 1028 | 264 | 238 |
+| Cold, every read | 871 / 872 | 219 | 119 |
+
 `ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
 yields. `ServiceAccounts.close` starts retirement from guest A's entry ledger,
 not a fresh initialization. Table indexing, translation-only cache preparation
