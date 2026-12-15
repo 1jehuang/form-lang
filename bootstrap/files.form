@@ -1,0 +1,443 @@
+# Linux x86-64 file service. 50000: read (1), read NOFOLLOW (2), publish
+# 0600 (3) or publish 0700 (4). 50001..50004: pathname (bytes then NUL),
+# data pointer, read limit or exact write length in bytes, bytes per word.
+# 50005..50007: success, actual bytes, diagnostic (zero on success).
+# Errors: request 1, path 2, span/narrowing 3, read open/type 4, read I/O
+# or size 5, parent/target 6, stage creation 7, write/mode/fsync 8,
+# readback/close 9, changed entry 10, rename 11.
+# Path and data are in [100000,10000000). Packed data and readback stay
+# private at 10000000 and 12000000. A size+1 read and a zero padding word
+# both fit in each 2000000-word region, including at the 8 MiB byte limit.
+# Like native_artifact.py, assume a trusted parent, stable entries
+# and local, unambiguous rename semantics. No power-loss guarantee.
+registers mode path data size width name p q ch count last left parent fd state prior dev ino created stageDev stageIno
+
+[50005] = 0
+[50006] = 0
+[50007] = 1
+mode = [50000]
+path = [50001]
+data = [50002]
+size = [50003]
+width = [50004]
+if mode < 1 goto halt
+if mode > 4 goto halt
+if size > 8388608 goto halt
+if width == 1 goto pathname
+if width == 4 goto pathname
+if width != 8 goto halt
+
+# Pack only after checking every byte, including the PATH_MAX boundary.
+# The last slash belongs to the directory, so '/out' opens '/' not '.'.
+pathname:
+[50007] = 2
+if path < 100000 goto halt
+name = path
+p = path
+scan:
+if p >= 10000000 goto halt
+if p >= path + 4096 goto halt
+ch = [p]
+if ch > 255 goto halt
+if ch == 0 goto path_end
+[60000 + p - path] = ch
+if ch != 47 goto advance
+name = p + 1
+advance:
+p = p + 1
+goto scan
+path_end:
+if p == name goto halt
+if p > name + 255 goto halt
+if mode <= 2 goto pack_path
+if [name] != 46 goto pack_name
+if p == name + 1 goto halt
+if p != name + 2 goto pack_name
+if [name + 1] == 46 goto halt
+pack_name:
+[9995] = 52000
+[9996] = name
+[9997] = p - name + 1
+[9998] = 1
+[9999] = 5
+p = 60000 + name - path
+if p != 60000 goto parent_path
+[p] = 46
+p = p + 1
+parent_path:
+[p] = 0
+path = 60000
+pack_path:
+[9995] = 51000
+[9996] = path
+[9997] = p - path + 1
+[9998] = 1
+[9999] = 5
+# Virtual addresses are 268435456 + 8 * host word. Packed paths:
+# 51000 full input path or parent, 52000 basename, 53000 stage name.
+parent = 18446744073709551516
+if mode > 2 goto measure
+[50007] = 4
+state = 1
+[9982] = 268843456
+goto entry_stat
+
+# Stat before opening to exclude special files. Check the opened descriptor
+# as well. Mode 2 never follows the final symlink in either operation.
+input_entry:
+dev = [54000]
+ino = [54001]
+[50007] = 5
+if [54006] > size goto halt
+size = [54006]
+
+# Divide size by width exactly. Save floor(size / 8) along the way so the
+# final partial packed word can be compared without reading stale padding.
+measure:
+[50007] = 3
+if data < 100000 goto halt
+if data >= 10000000 goto halt
+p = 50020
+q = width
+powers:
+if q > size goto divide
+[p] = q
+p = p + 1
+q = q + q
+goto powers
+divide:
+left = size
+count = 0
+last = 0
+bit:
+if p == 50020 goto measured
+p = p - 1
+count = count + count
+if left < [p] goto shifted
+left = left - [p]
+count = count + 1
+shifted:
+if [p] != 8 goto bit
+last = count
+goto bit
+measured:
+if left != 0 goto halt
+if data + count > 10000000 goto halt
+if mode > 2 goto narrow
+
+# openat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY).
+[50007] = 4
+[9980] = 257
+[9981] = parent
+[9982] = 268843456
+[9983] = 526592
+if mode == 1 goto open_read
+[9983] = 657664
+open_read:
+[9999] = 4
+fd = [9987]
+if fd > 2147483647 goto halt
+state = 2
+goto descriptor_stat
+input_fd:
+if [54000] != dev goto read_error
+if [54001] != ino goto read_error
+[50007] = 5
+if [54006] != size goto read_error
+# Demand exactly the stat size from a size+1 read. A short read or a
+# suffix is an error. Do not touch caller data until close succeeds.
+[9980] = 0
+[9981] = fd
+[9982] = 348435456
+[9983] = size + 1
+[9999] = 4
+if [9987] != size goto read_error
+[9980] = 3
+[9981] = fd
+[9999] = 4
+if [9987] != 0 goto halt
+if count == 0 goto success
+[9995] = data
+[9996] = 10000000
+[9997] = count
+[9998] = width
+[9999] = 6
+goto success
+read_error:
+[9980] = 3
+[9981] = fd
+[9999] = 4
+goto halt
+
+# Validate the entire source before opening the parent. Narrowing by
+# truncation would publish a different artifact from the checked one.
+narrow:
+[10000000 + last] = 0
+[12000000 + last] = 0
+if count == 0 goto directory
+if width == 8 goto pack_data
+q = 255
+if width == 1 goto check_data
+q = 4294967295
+check_data:
+p = data
+check_word:
+if [p] > q goto halt
+p = p + 1
+if p < data + count goto check_word
+pack_data:
+[9995] = 10000000
+[9996] = data
+[9997] = count
+[9998] = width
+[9999] = 5
+
+# Pin the parent with O_DIRECTORY | O_CLOEXEC. All entry checks and
+# mutations below are relative to this one descriptor.
+directory:
+[50007] = 6
+[9980] = 257
+[9981] = parent
+[9982] = 268843456
+[9983] = 589824
+[9999] = 4
+parent = [9987]
+if parent > 2147483647 goto halt
+prior = 0
+state = 3
+[9982] = 268851456
+goto entry_stat
+old_entry:
+prior = 1
+dev = [54000]
+ino = [54001]
+
+# '.artifact-' or 'artifact-' plus 128 random bits in lowercase hex. The
+# first character differs from the destination even if it does not exist.
+stage_name:
+[50007] = 7
+[9980] = 318
+[9981] = 268875456
+[9982] = 16
+[9983] = 0
+[9999] = 4
+if [9987] != 16 goto close_parent
+[9995] = 55100
+[9996] = 55000
+[9997] = 16
+[9998] = 1
+[9999] = 6
+[56000] = 46
+[56001] = 97
+[56002] = 114
+[56003] = 116
+[56004] = 105
+[56005] = 102
+[56006] = 97
+[56007] = 99
+[56008] = 116
+[56009] = 45
+p = 55100
+q = 56010
+hex:
+ch = [p]
+left = 0
+quotient:
+if ch < 16 goto digits
+ch = ch - 16
+left = left + 1
+goto quotient
+digits:
+if left < 10 goto high
+left = left + 39
+high:
+if ch < 10 goto low
+ch = ch + 39
+low:
+[q] = left + 48
+[q + 1] = ch + 48
+p = p + 1
+q = q + 2
+if p < 55116 goto hex
+[q] = 0
+p = 56000
+if [name] != 46 goto pack_stage
+p = p + 1
+pack_stage:
+[9995] = 53000
+[9996] = p
+[9997] = q - p + 1
+[9998] = 1
+[9999] = 5
+
+# O_CLOEXEC | O_RDWR | O_CREAT | O_EXCL, initially private and not
+# executable. A failed exclusive open never authorizes an unlink.
+[9980] = 257
+[9981] = parent
+[9982] = 268859456
+[9983] = 524482
+[9984] = 384
+[9999] = 4
+fd = [9987]
+if fd > 2147483647 goto close_parent
+created = 0
+state = 4
+goto descriptor_stat
+stage_fd:
+created = 1
+stageDev = [54000]
+stageIno = [54001]
+[50007] = 8
+[9980] = 1
+[9981] = fd
+[9982] = 348435456
+[9983] = size
+[9999] = 4
+if [9987] != size goto abort_stage
+# Set exact final permissions independently of umask, then fsync the fd.
+[9980] = 91
+[9981] = fd
+[9982] = 384
+if mode == 3 goto chmod
+[9982] = 448
+chmod:
+[9999] = 4
+if [9987] != 0 goto abort_stage
+[9980] = 74
+[9981] = fd
+[9999] = 4
+if [9987] != 0 goto abort_stage
+[50007] = 9
+state = 5
+goto descriptor_stat
+
+# Exact size plus pread64 at offset zero rules out a matching prefix with
+# extra bytes. Both scratch windows include one zeroed padding word.
+readback:
+if [54000] != stageDev goto abort_stage
+if [54001] != stageIno goto abort_stage
+if [54006] != size goto abort_stage
+q = 33152
+if mode == 3 goto permissions
+q = 33216
+permissions:
+if [55000] != q goto abort_stage
+[9980] = 17
+[9981] = fd
+[9982] = 364435456
+[9983] = size
+[9984] = 0
+[9999] = 4
+if [9987] != size goto abort_stage
+p = 0
+compare:
+if [10000000 + p] != [12000000 + p] goto abort_stage
+p = p + 1
+if p <= last goto compare
+[9980] = 3
+[9981] = fd
+[9999] = 4
+if [9987] != 0 goto cleanup
+[50007] = 10
+state = 6
+goto inspect_stage
+stage_entry:
+if [54000] != stageDev goto close_parent
+if [54001] != stageIno goto close_parent
+if state == 8 goto unlink
+state = 7
+[9982] = 268851456
+goto entry_stat
+recheck:
+if prior == 0 goto cleanup
+if [54000] != dev goto cleanup
+if [54001] != ino goto cleanup
+
+# One same-directory renameat is the only commit point. Releasing the
+# parent afterwards cannot undo a successful publication.
+rename:
+[50007] = 11
+[9980] = 264
+[9981] = parent
+[9982] = 268859456
+[9983] = parent
+[9984] = 268851456
+[9999] = 4
+if [9987] != 0 goto cleanup
+success:
+[50006] = size
+[50007] = 0
+[50005] = 1
+if mode <= 2 goto halt
+goto close_parent
+
+# Cleanup is best effort. After recording an identity never unlink a
+# replacement entry. Never retry a failed close on a possibly reused fd.
+abort_stage:
+[9980] = 3
+[9981] = fd
+[9999] = 4
+cleanup:
+if created == 0 goto unlink
+state = 8
+goto inspect_stage
+unlink:
+[9980] = 263
+[9981] = parent
+[9982] = 268859456
+[9983] = 0
+[9999] = 4
+close_parent:
+[9980] = 3
+[9981] = parent
+[9999] = 4
+goto halt
+
+# Shared newfstatat/fstat path. The x86-64 stat layout has device and
+# inode at words 0 and 1, mode in low 32 bits of word 3, size at word 6.
+# Only ENOENT counts as absence. Never follow either publication entry.
+descriptor_stat:
+[9980] = 5
+[9981] = fd
+[9982] = 268867456
+goto stat_call
+inspect_stage:
+[9982] = 268859456
+entry_stat:
+[9980] = 262
+[9981] = parent
+[9983] = 268867456
+[9984] = 256
+if mode != 1 goto stat_call
+[9984] = 0
+stat_call:
+[9999] = 4
+if [9987] == 0 goto regular
+if [9987] != 18446744073709551614 goto stat_error
+if state == 3 goto stage_name
+if state != 7 goto stat_error
+if prior == 0 goto rename
+goto cleanup
+regular:
+[9995] = 55000
+[9996] = 54003
+[9997] = 1
+[9998] = 4
+[9999] = 6
+if [55000] < 32768 goto stat_error
+if [55000] >= 36864 goto stat_error
+if state == 1 goto input_entry
+if state == 2 goto input_fd
+if state == 3 goto old_entry
+if state == 4 goto stage_fd
+if state == 5 goto readback
+if state == 7 goto recheck
+goto stage_entry
+stat_error:
+if state == 1 goto halt
+if state == 2 goto read_error
+if state == 3 goto close_parent
+if state <= 5 goto abort_stage
+if state <= 7 goto cleanup
+goto close_parent
+halt:
