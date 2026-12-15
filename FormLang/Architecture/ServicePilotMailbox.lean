@@ -124,7 +124,7 @@ theorem execute (ram : Bytes) (f : Schedule) (x : XSt) (d : Device) (es : List E
   rw [← (ordered d es).2] at h
   exact ⟨y,n,h,result h⟩
 
-private theorem log_append (d : Device) (as bs : List Event) :
+theorem log_append (d : Device) (as bs : List Event) :
     committed d (as++bs) = committed d as ++ committed (as.foldl act d) bs := by
   induction as generalizing d with
   | nil => rfl
@@ -158,5 +158,6 @@ theorem cut {as bs : List Event} (h : Execution ram f x d (as++bs) y n) :
 #print axioms result
 #print axioms execute
 #print axioms cut
+#print axioms log_append
 
 end FormLang.Architecture.ServicePilotMailbox
