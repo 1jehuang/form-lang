@@ -1,6 +1,6 @@
 import FormLang.Architecture.BootInputWitness
 import FormLang.Architecture.ServicePlatformLanding
-import FormLang.Architecture.ServicePlatformInitCode
+import FormLang.Architecture.ServicePlatformInitGuard
 import FormLang.Architecture.BootPortSetup
 import FormLang.Backend.X64StagedRun
 
@@ -8,7 +8,7 @@ import FormLang.Backend.X64StagedRun
 Static observation only. From the repository root with the paired template:
   lake build FormLang.Architecture.BootInputWitness FormLang.Backend.X64StagedRun
   lake build FormLang.Architecture.ServicePlatformLanding FormLang.Architecture.BootPortSetup
-  lake build FormLang.Architecture.ServicePlatformInitCode
+  lake build FormLang.Architecture.ServicePlatformInitGuard
   scripts/check-proof.py scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -20,6 +20,7 @@ open FormLang.Backend.X64 FormLang.Sys.KBootPages
 #print axioms ServicePlatformLanding.landing
 #print axioms ServicePlatformLanding.call
 #print axioms ServicePlatformInitCode.linked
+#print axioms ServicePlatformInitGuard.guards
 #print axioms BootPortSetup.exact_bytes
 #print axioms BootPortSetup.trace
 
@@ -60,6 +61,36 @@ private def checkLaunch (b : ByteArray) : IO Unit := do
     unless ServicePlatformInitCode.callAt b ra == some (target, ra) &&
         target == 0xff000 + PairedProcedures.offset role do
       throw (IO.userError s!"unexpected start_service CALL returning to {ra}")
+  -- Independent fallthrough PCs in gas, reserve, dispatch order.
+  let mut edges := 0
+  let mut controls := 0
+  for (tenant, gas, reserve, dispatch) in
+      [(false, 0x10044c, 0x100475, 0x100493), (true, 0x1004bf, 0x1004e8, 0x100506)] do
+    let guards : List ((ByteArray → Bool → Nat → Option Nat) × Nat × Nat × List Nat) :=
+      [(ServicePlatformInitGuard.gasPC, gas, 256, [257]),
+       (ServicePlatformInitGuard.reserveNext, reserve, 1, [0, 2]),
+       (ServicePlatformInitGuard.dispatchNext, dispatch, 1, [0, 2])]
+    for (step, next, pass, failures) in guards do
+      unless step b tenant pass == some next do
+        throw (IO.userError s!"expected fallthrough to {next} for RAX={pass}")
+      edges := edges + 1
+      for v in failures do
+        unless step b tenant v == some 0x101050 do
+          throw (IO.userError s!"expected failure branch before {next} for RAX={v}")
+        edges := edges + 1
+      -- Both CMP forms end immediately before a six-byte near Jcc.
+      let stop := next - 0xff000
+      for (kind, off, mask) in [("JA/JNE", stop - 5, 2), ("signed immediate", stop - 7, 128),
+          ("signed displacement", stop - 1, 128)] do
+        let changed := b.set! off (b[off]! ^^^ (mask : UInt8))
+        if (step changed tenant pass).isSome then
+          throw (IO.userError s!"decoded {kind} mutation at {off}")
+        controls := controls + 1
+      if (step (b.extract 0 (stop - 1)) tenant pass).isSome then
+        throw (IO.userError s!"decoded truncated branch before {next}")
+      controls := controls + 1
+  unless edges == 16 && controls == 24 do throw (IO.userError "unexpected launch edge coverage")
+  IO.println s!"PASS: 6 launch branches, {edges} boundary PCs, {controls} decoder refusals"
   let mut tested := 0
   for off in [0x140d:0x150b] do
     if ServicePlatformInitCode.check (b.set! off (b[off]! ^^^ 1)) then
