@@ -194,39 +194,51 @@ structure Entry (b : ByteArray) (t : Tenant) (q : Request) (x : XSt) : Prop wher
 
 def Outside (t : Tenant) (p : Nat) := p < stackPA t (top - 48) ∨ stackPA t top ≤ p
 
-private structure Pushed (b : ByteArray) (t : Tenant) (q : Request) (x u : XSt) : Prop where
-  ready : Low.Entry b t q u
+private structure Pushed (t : Tenant) (x u : XSt) : Prop where
+  zero : u.r GP = 0
+  regs : ∀ r, r ≠ GP → r ≠ RSP → u.r r = x.r r
   stable : Stable x u
   rsp : u.r RSP = top - 48
   slots : ∀ k (hk : k < saved.length), u.m.mem (stackPA t (top - 8*(k+1))) = x.r saved[k]
   outside : ∀ p, Outside t p → u.m.mem p = x.m.mem p
 
-private theorem push {b t q x} (h : Input b t q) (e : Entry b t q x) :
-    Pushed b t q x (execL (pro 0) x) := by
+private theorem push {t : Tenant} {x : XSt} (stack : StackHit t x.m) (rsp : x.r RSP = top) :
+    Pushed t x (execL (pro 0) x) := by
   obtain ⟨regs,slots,out,st⟩ := pushes (tenant := t) saved x (by decide)
-    (by rw [e.rsp]; decide) (by
+    (by rw [rsp]; decide) (by
       intro k hk
-      refine ⟨e.stack,?_⟩
+      refine ⟨stack,?_⟩
       change k < 6 at hk
-      rw [frame_bytes,e.rsp]; unfold top; omega)
-  simp only [e.rsp,show saved.length = 6 from rfl] at regs slots out
+      rw [frame_bytes,rsp]; unfold top; omega)
+  simp only [rsp,show saved.length = 6 from rfl] at regs slots out
   rw [show execL (pro 0) x = (execL (saved.map .push) x).set GP 0 by
     simp only [pro,execL_append]; rfl]
   generalize execL (saved.map XInstr.push) x = u at *
-  refine ⟨?_,st.trans ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,by simp [regs,RSP,GP],slots,out⟩
-  refine ⟨?_,by simp,?_,?_,?_,?_,?_,?_⟩
-  · simpa only [Hit, X86.pcid, X86.allowed, XSt.set, st.tlb, st.cr3, st.cpl, st.smap, st.ac,
-      st.pkru] using e.hit
-  · simpa [regs,GP,RSP] using e.arg
-  · simpa [regs,GP,RSP] using e.ptr
-  · simpa [regs,GP,RSP] using e.len
-  · simpa [regs,GP,RSP] using e.gas
-  · intro r
-    rw [set_r,regs]
-    split <;> first | decide | skip
-    split <;> first | decide | exact e.fit r
+  refine ⟨by simp, ?_,st.trans ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,by simp [regs,RSP,GP],slots,out⟩
+  intro r hg hs
+  simp [regs,hg,hs]
+
+private theorem Pushed.hit {t x u} (p : Pushed t x u) (h : Hit t x.m) : Hit t u.m := by
+  simpa only [Hit, X86.pcid, X86.allowed, p.stable.tlb, p.stable.cr3, p.stable.cpl,
+    p.stable.smap, p.stable.ac, p.stable.pkru] using h
+
+private theorem Pushed.fit {t x u} (p : Pushed t x u) (h : ∀ r, x.r r < W) : ∀ r, u.r r < W := by
+  intro r
+  by_cases hg : r = GP
+  · rw [hg,p.zero]; decide
+  by_cases hs : r = RSP
+  · rw [hs,p.rsp]; decide
+  rw [p.regs r hg hs]; exact h r
+
+private theorem Pushed.ready {b t q x u} (p : Pushed t x u) (h : Input b t q) (e : Entry b t q x) :
+    Low.Entry b t q u := by
+  refine ⟨p.hit e.hit, p.zero, ?_, ?_, ?_, ?_, p.fit e.fit, ?_⟩
+  · exact (p.regs 7 (by decide) (by decide)).trans e.arg
+  · exact (p.regs 6 (by decide) (by decide)).trans e.ptr
+  · exact (p.regs 2 (by decide) (by decide)).trans e.len
+  · exact (p.regs 1 (by decide) (by decide)).trans e.gas
   · intro j hj
-    rw [set_mem,out _ (Or.inl ?_),e.payload j hj]
+    rw [p.outside _ (Or.inl ?_),e.payload j hj]
     have := h.len
     unfold stackPA dataPA top pageVA; omega
 
@@ -244,32 +256,34 @@ private structure Restored (t : Tenant) (x y z : XSt) : Prop where
   value : z.r 2 = y.r 9
   outside : ∀ p, Outside t p → z.m.mem p = x.m.mem p
 
-private theorem pop {b t q x u y n} (e : Entry b t q x) (p : Pushed b t q x u)
-    (h : Low.Post b t q u y n) : Restored t x y (execL suffix y) := by
+private theorem pop {t : Tenant} {x u y : XSt} (stack : StackHit t x.m) (sp : x.r RSP = top)
+    (p : Pushed t x u) (ctxBody : fixed y = fixed u) (bodySp : y.r RSP = u.r RSP) : Restored t x y (execL suffix y) := by
+  have memory := congrArg X86.MSt.mem ctxBody
+  change y.m.mem = u.m.mem at memory
   let v := execL results y
-  have vs : v.r RSP = top - 48 := h.stack.trans p.rsp
-  have st : Stable x v := (p.stable.trans (stable_fixed h.context)).trans ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+  have vs : v.r RSP = top - 48 := bodySp.trans p.rsp
+  have st : Stable x v := (p.stable.trans (stable_fixed ctxBody)).trans ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
   obtain ⟨rsp,regs,other,mem,ctx⟩ := pops (tenant := t) saved.reverse v (by decide) (by decide) (by
     intro k hk
-    refine ⟨keep st e.stack,?_⟩
+    refine ⟨keep st stack,?_⟩
     change k < 6 at hk
     rw [frame_bytes,vs]; unfold top; omega)
   rw [suffix,execL_append,epi]
   change Restored t x y (execL (saved.reverse.map .pop) v)
   refine ⟨st.trans ctx,?_,?_,other 0 (by decide) (by decide),other 2 (by decide) (by decide),?_⟩
-  · rw [rsp,vs,e.rsp]; rfl
+  · rw [rsp,vs,sp]; rfl
   · intro r hr
     obtain ⟨k,hk,rfl⟩ := List.getElem_of_mem (List.mem_reverse.mpr hr)
     rw [regs k hk,List.getElem_reverse,vs]
     change y.m.mem _ = _
     have six : saved.length = 6 := rfl
     rw [List.length_reverse] at hk
-    rw [h.mem,← p.slots (saved.length - 1 - k) (by omega)]
+    rw [memory,← p.slots (saved.length - 1 - k) (by omega)]
     exact congrArg (fun j => u.m.mem (stackPA t j)) (by unfold top; omega)
   · intro i hi
     rw [mem]
     change y.m.mem i = _
-    rw [h.mem,p.outside i hi]
+    rw [memory,p.outside i hi]
 
 private theorem returned {s v : XSt} {n : Nat} (run : XSteps program 0 s exitPC v n)
     (restored : ∀ r ∈ saved, v.r r = s.r r) (sp : v.r RSP = s.r RSP)
@@ -324,10 +338,10 @@ private theorem finish {b t q x u y z n} (e : Entry b t q x) (p : Low.Post b t q
 /-- Full sequential wrapper, counting instructions up to but excluding RET. -/
 theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
     ∃ z n, XSteps program 0 x exitPC z n ∧ Post b t q x z n := by
-  have p := push h e
-  obtain ⟨y,n,path,post⟩ := Low.execute h p.ready
+  have p := push e.stack e.rsp
+  obtain ⟨y,n,path,post⟩ := Low.execute h (p.ready h e)
   have run := wrap path
-  exact ⟨_,_,run,finish e post (pop e p post) run⟩
+  exact ⟨_,_,run,finish e post (pop e.stack e.rsp p post.context post.stack) run⟩
 
 theorem every_return {b t q x z n} (h : Input b t q) (e : Entry b t q x)
     (path : XSteps program 0 x exitPC z n) : Post b t q x z n := by
@@ -393,5 +407,46 @@ theorem paired {b t q} (h : Input b t q) (rest : Nat → Nat) :
     refine ⟨?_,stack_translate e.stack hv w⟩
     rw [cr,stack_walk pages t _ hv]
     exact ⟨by cases w <;> decide,rfl⟩
+
+/-- The prologue cannot overwrite the headerless payload. The only modified
+argument at body entry is the private GP, which is explicitly reset. -/
+private theorem Pushed.staged {t x u q} (p : Pushed t x u) (e : Low.Staged t q x) :
+    Low.Staged t q u := by
+  refine ⟨p.hit e.hit, e.small, ?_, ?_, ?_, ?_, p.fit e.fit, ?_⟩
+  · exact (p.regs 7 (by decide) (by decide)).trans e.arg
+  · exact (p.regs 6 (by decide) (by decide)).trans e.ptr
+  · exact (p.regs 2 (by decide) (by decide)).trans e.len
+  · exact (p.regs 1 (by decide) (by decide)).trans e.gas
+  · intro j hj
+    rw [p.outside _ (Or.inl ?_), e.payload j hj]
+    have := e.small
+    unfold stackPA dataPA top pageVA; omega
+
+/-- Effects immediately before RET, without an assumption about which ELF
+originally supplied the payload or the contents of a paired ABI header. -/
+structure StagedReturn (t : Tenant) (q : Request) (x z : XSt) (n : Nat) : Prop where
+  atRet : fetchX program exitPC = some .ret
+  stable : Stable x z
+  stack : z.r RSP = top
+  restored : ∀ r ∈ saved, z.r r = x.r r
+  outside : ∀ p, Outside t p → z.m.mem p = x.m.mem p
+  slot : X86.xlate z.m (z.r RSP) false = (some (stackPA t top),z.m.tlb,0,z.m.mem)
+  canonical : (z.r 0 = 0 ∧ z.r 2 = 0) ∨ (z.r 0 = 1 ∧ z.r 2 < 256)
+  answer : response z = (engine q.input q.code).elim .invalid Response.result
+  bound : n ≤ 95 * q.code.length + 75
+
+/-- Includes the six pushes, generated body, result moves and six pops. The
+terminal RET and the caller's INT are separate control transfers. -/
+theorem staged_execute {t q x} (e : Low.Staged t q x) (stack : StackHit t x.m)
+    (rsp : x.r RSP = top) :
+    ∃ z n, XSteps program 0 x exitPC z n ∧ StagedReturn t q x z n := by
+  have p := push stack rsp
+  obtain ⟨y,n,path,ctx,sp,answer,canon,bound⟩ := Low.staged_execute (p.staged e) p.zero
+  have r := pop stack rsp p ctx sp
+  refine ⟨_,_,wrap path,terminal,r.stable,r.rsp.trans rsp,r.regs,r.outside,?_,?_,?_,by omega⟩
+  · rw [r.rsp,rsp]
+    exact stack_translate (keep r.stable stack) ((frame_bytes _).mpr (by decide)) false
+  · rw [r.ok,r.value]; exact canon
+  · unfold response; rw [r.ok,r.value]; exact answer
 
 end FormLang.Backend.X64.Guest.Low.Wrapper

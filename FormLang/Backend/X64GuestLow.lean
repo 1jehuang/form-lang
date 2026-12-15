@@ -12,19 +12,30 @@ def Hit (t : Tenant) (m : X86.MSt) : Prop :=
     X86.allowed m false (X86.wBit f) (X86.uBit f) (X86.pkOf f) = true ∧
     X86.fr f = dataPA t
 
-theorem translate {t m} (hit : Hit t m) {j : Nat} (hj : j < 256) :
-    8 * (cursor t + j) < X86.KBASE ∧
-    X86.xlate m (8 * (cursor t + j)) false =
-      (some (dataPA t + 24 + 8*j), m.tlb, 0, m.mem) := by
+/-- Paired jobs store three header words in the data page. The standalone
+mailbox passes those values in registers and starts at word zero. -/
+private def firstWord (t : Tenant) (skip : Nat) := (dataVA t + 8*skip) / 8
+private def highWord (t : Tenant) (skip : Nat) := X86.KBASE / 8 + firstWord t skip
+
+private theorem translateAt {t m skip} (small : skip ≤ 3) (hit : Hit t m) {j : Nat} (hj : j < 256) :
+    8 * (firstWord t skip + j) < X86.KBASE ∧
+    X86.xlate m (8 * (firstWord t skip + j)) false =
+      (some (dataPA t + 8*skip + 8*j), m.tlb, 0, m.mem) := by
   obtain ⟨_,f,look,perm,addr⟩ := hit
-  have facts : 8 * (cursor t + j) < X86.KBASE ∧
-      X86.vpn (8 * (cursor t + j)) = X86.vpn (dataVA t) ∧
-      8 * (cursor t + j) % 4096 = 24 + 8*j := by
-    cases t <;> simp [cursor, dataVA, slot, X86.vpn, X86.KBASE] <;> omega
+  have facts : 8 * (firstWord t skip + j) < X86.KBASE ∧
+      X86.vpn (8 * (firstWord t skip + j)) = X86.vpn (dataVA t) ∧
+      8 * (firstWord t skip + j) % 4096 = 8*skip + 8*j := by
+    cases t <;> simp [firstWord, dataVA, slot, X86.vpn, X86.KBASE] <;> omega
   refine ⟨facts.1, ?_⟩
   simp only [X86.xlate, Nat.not_le.mpr facts.1, ite_false, X86.hitOk, facts.2.1,
     look, Bool.not_false, Bool.true_or, ite_true, Option.getD_some, perm, addr,
     facts.2.2, Nat.add_assoc]
+
+theorem translate {t m} (hit : Hit t m) {j : Nat} (hj : j < 256) :
+    8 * (cursor t + j) < X86.KBASE ∧
+    X86.xlate m (8 * (cursor t + j)) false =
+      (some (dataPA t + 24 + 8*j), m.tlb, 0, m.mem) :=
+  translateAt (skip := 3) (by decide) hit hj
 
 /-- Ignore only GPRs and the two caches touched by a hit. -/
 def fixed (x : XSt) : X86.MSt :=
@@ -96,38 +107,39 @@ private theorem shape {pc i} (h : fetch guestCode pc = some i) : check i :=
   List.all_eq_true.mp (show guestCode.all check = true by decide) i
     (List.mem_of_getElem? (fetch_some h).2.2)
 
-private structure Data (t : Tenant) (n : Nat) (mem : Nat → Nat) (x : XSt) : Prop where
+private structure Data (t : Tenant) (skip n : Nat) (mem : Nat → Nat) (x : XSt) : Prop where
   hit : Hit t x.m
-  words : ∀ j, j < n → x.m.mem (dataPA t + 24 + 8*j) = mem (0 + 8*(base t+j) - X86.KBASE)
+  small : skip ≤ 3
+  words : ∀ j, j < n → x.m.mem (dataPA t + 8*skip + 8*j) = mem (0 + 8*(highWord t skip+j) - X86.KBASE)
 
-private theorem Data.keep {t n mem x y} (h : Data t n mem x) (e : fixed y = fixed x) :
-    Data t n mem y := by
+private theorem Data.keep {t skip n mem x y} (h : Data t skip n mem x) (e : fixed y = fixed x) :
+    Data t skip n mem y := by
   have a : Hit t (fixed x) := h.hit
-  have b : ∀ j, j < n → (fixed x).mem (dataPA t + 24 + 8*j) =
-      mem (0 + 8*(base t+j) - X86.KBASE) := h.words
+  have b : ∀ j, j < n → (fixed x).mem (dataPA t + 8*skip + 8*j) =
+      mem (0 + 8*(highWord t skip+j) - X86.KBASE) := h.words
   rw [← e] at a b
-  exact ⟨a,b⟩
+  exact ⟨a,h.small,b⟩
 
 private def touch (x : XSt) (a p : Nat) : XSt :=
   {x with m := {x.m with psc := X86.fillPsc x.m a, dc := X86.dcAcc x.m a p}}
 
-private theorem read {t x j} (hit : Hit t (XSt.m x)) (hj : j < 256) :
-    let a := 8 * (cursor t + j)
-    let p := dataPA t + 24 + 8*j
+private theorem read {t x j skip} (small : skip ≤ 3) (hit : Hit t (XSt.m x)) (hj : j < 256) :
+    let a := 8 * (firstWord t skip + j)
+    let p := dataPA t + 8*skip + 8*j
     exec1 (.ld 11 T) (x.set T a) = (touch (x.set T a) a p).set 11 (x.m.mem p) := by
   intro a p
-  have tr := (translate (m := (x.set T a).m) (t := t) hit hj).2
-  have eq : (x.set T a).m.reg T = 8 * (cursor t + j) := by
+  have tr := (translateAt small (m := (x.set T a).m) (t := t) hit hj).2
+  have eq : (x.set T a).m.reg T = 8 * (firstWord t skip + j) := by
     change (x.set T a).r T = a
     simp
   simp only [exec1,x86,X86.step,eq,tr]
   rfl
 
-private theorem basic {t n mem x} {E : Env} {s pc b l} (dat : Data t n mem x) (hn : n ≤ 256)
+private theorem basic {t skip n mem x} {E : Env} {s pc b l} (dat : Data t skip n mem x) (hn : n ≤ 256)
     (gp : E.gp = 0) (rel : Rel E s (rise mem x))
     (hf : fetch guestCode pc = some (.basic b)) (hl : lowerB b = .ok l)
     (safe : Safe E (.basic b) s)
-    (span : ∀ j, KAccess.Reads s (.basic b) j → ∃ k, k < n ∧ j = base t + k) :
+    (span : ∀ j, KAccess.Reads s (.basic b) j → ∃ k, k < n ∧ j = highWord t skip + k) :
     Rel E (execB b s) (rise mem (execL l x)) ∧ fixed (execL l x) = fixed x ∧
     ∀ i ∈ l, isSeq i = true := by
   obtain ⟨high,seq⟩ := sim_basic hl rel safe
@@ -143,27 +155,27 @@ private theorem basic {t n mem x} {E : Env} {s pc b l} (dat : Data t n mem x) (h
       exact (Except.ok.inj hl).symm
     subst l
     obtain ⟨j,hj,ptr⟩ := span (s.regs 1) rfl
-    have rsi : x.r 6 = cursor t + j := by
+    have rsi : x.r 6 = firstWord t skip + j := by
       have r : X86.KBASE / 8 + x.r 6 = s.regs 1 := rel.reg 1 6 rfl
-      unfold base at ptr
+      unfold highWord at ptr
       omega
     have r15 : x.r GP = 0 := rel.gpx.trans gp
-    have value : x.m.mem (dataPA t + 24 + 8*j) = s.mem (s.regs 1) := by
+    have value : x.m.mem (dataPA t + 8*skip + 8*j) = s.mem (s.regs 1) := by
       have e := rel.mem (s.regs 1) safe
       rw [gp,ptr] at e
       rw [ptr,dat.words j hj]; exact e
     simp only [execL,List.foldl_cons,List.foldl_nil,show exec1 (.leaS T GP 6) x =
-      x.set T (8 * (cursor t + j)) by simp [exec1,r15,rsi],read dat.hit (Nat.lt_of_lt_of_le hj hn),value]
+      x.set T (8 * (firstWord t skip + j)) by simp [exec1,r15,rsi],read dat.small dat.hit (Nat.lt_of_lt_of_le hj hn),value]
     refine ⟨(rel.set (rd := 18) (q := 11) rfl (rel.mword _ safe)).congr ?_ rfl,rfl,seq⟩
     intro q _ hq
     by_cases e : q = 11 <;> simp [rise,touch,XSt.r,XSt.set,X86.upd,hq,e]
   · obtain ⟨a,b⟩ := block mem x ok
     rw [a]; exact ⟨high,b,seq⟩
 
-private theorem one {t n mem x} {E : Env} {s pc i} (dat : Data t n mem x) (hn : n ≤ 256)
+private theorem one {t skip n mem x} {E : Env} {s pc i} (dat : Data t skip n mem x) (hn : n ≤ 256)
     (gp : E.gp = 0) (rel : Rel E s (rise mem x))
     (hf : fetch guestCode pc = some i) (safe : Safe E i s)
-    (span : ∀ j, KAccess.Reads s i j → ∃ k, k < n ∧ j = base t + k) :
+    (span : ∀ j, KAccess.Reads s i j → ∃ k, k < n ∧ j = highWord t skip + k) :
     ∃ y, XSteps guestProgram (start guestCode pc.toNat) x
       (start guestCode (stepI i pc s).1.toNat) y (xLen i) ∧
       Rel E (stepI i pc s).2.1 (rise mem y) ∧ fixed y = fixed x := by
@@ -213,10 +225,10 @@ private theorem one {t n mem x} {E : Env} {s pc i} (dat : Data t n mem x) (hn : 
         simp [xLen]; omega
     · exact rel.congr (fun _ _ _ => rfl) rfl
 
-private theorem follow {q t mem E s₀ pc s pc' s' c n d x}
-    (load : Loaded q (base t) s₀) (gp : Env.gp E = 0)
+private theorem follow {q t skip mem E s₀ pc s pc' s' c n d x}
+    (load : Loaded q (highWord t skip) s₀) (gp : Env.gp E = 0)
     (path : Steps guestCode 0 s₀ pc s d) (run : SRun guestCode E pc s pc' s' c n)
-    (dat : Data t q.code.length mem x) (rel : Rel E s (rise mem x)) :
+    (dat : Data t skip q.code.length mem x) (rel : Rel E s (rise mem x)) :
     ∃ y, XSteps guestProgram (start guestCode pc.toNat) x (start guestCode pc'.toNat) y n ∧
       Rel E s' (rise mem y) ∧ fixed y = fixed x := by
   induction run generalizing d x with
@@ -329,8 +341,8 @@ theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
       fun _ _ => rfl,a.supervisor⟩
     intro r u hu
     simp [shifted,(homeO_ne hu).2.2.2.2,a.regs r u hu]
-  have dat : Data t q.code.length p.m.mem x := by
-    refine ⟨e.hit,?_⟩
+  have dat : Data t 3 q.code.length p.m.mem x := by
+    refine ⟨e.hit,by decide,?_⟩
     intro j hj
     rw [e.payload j hj]
     exact (payload_word b t (fun j => x.m.mem j % W) (Nat.lt_of_lt_of_le hj h.len)).symm
@@ -424,5 +436,81 @@ theorem paired {b t q} (h : Input b t q) (rest : Nat → Nat) :
     cases t <;> simp [cursor,dataVA,slot] <;> omega
   rw [cr,off,data_walk pages t .read (by omega)]
   exact ⟨by decide,Nat.add_assoc ..⟩
+
+/-! ## Requests staged in RAM instead of a paired ELF record
+
+The pilot passes the three header words in registers. It does not reserve
+space for them at the start of its page. In particular, no paired-image
+acceptance or prediction premise belongs in this contract. -/
+
+structure Staged (t : Tenant) (q : Request) (x : XSt) : Prop where
+  hit : Hit t x.m
+  small : q.code.length ≤ 256
+  arg : x.r 7 = q.input.toNat
+  ptr : x.r 6 = dataVA t / 8
+  len : x.r 2 = q.code.length
+  gas : x.r 1 = q.code.length
+  fit : ∀ u, x.r u < W
+  payload : ∀ j, j < q.code.length → x.m.mem (dataPA t + 8*j) = loadCode q.code j
+
+/-- A comparison memory for the ISA proof. Only the payload interval is ever
+read; this is not the memory of the executing guest. -/
+private def compareMem (t : Tenant) (q : Request) (p : Nat) :=
+  loadCode q.code ((p - dataVA t) / 8)
+
+private theorem compare_word (t : Tenant) (q : Request) (j : Nat) :
+    compareMem t q (0 + 8*(highWord t 0 + j) - X86.KBASE) = loadCode q.code j := by
+  unfold compareMem
+  congr 1
+  cases t <;> simp [highWord, firstWord, dataVA, slot, X86.KBASE] <;> omega
+
+private theorem staged_span (t : Tenant) (j : Nat) (lt : j < 256) (n : Nat) (m : Nat → Nat) :
+    Win ⟨0, n, frame sp, m⟩ (highWord t 0+j) := by
+  simp only [Win, frame_bytes]
+  cases t <;> simp [highWord, firstWord, dataVA, slot, X86.KBASE] <;> omega
+
+private theorem staged_reg {x t q} (e : Staged t q x) (r : Nat) :
+    (rise (compareMem t q) x).r r < W := by
+  rw [rise_r]
+  split
+  · next h => rw [h, e.ptr]; cases t <;> decide
+  · exact e.fit r
+
+/-- No assumed run: the bounded, register-supplied payload reaches the return
+sequence using the same guest program as the paired ABI. -/
+theorem staged_execute {t q x} (e : Staged t q x) (zero : x.r GP = 0) :
+    ∃ y n, XSteps guestProgram 0 x stop y n ∧ fixed y = fixed x ∧
+      y.r RSP = x.r RSP ∧ reply y = (engine q.input q.code).elim .invalid Response.result ∧
+      ((y.r 8 = 0 ∧ y.r 9 = 0) ∨ (y.r 8 = 1 ∧ y.r 9 < 256)) ∧
+      n ≤ 95*q.code.length + 60 := by
+  let mem := compareMem t q
+  let E : Env := ⟨0, x.r RSP, frame sp, mem⟩
+  let s : MSt := ⟨fun i => (rise mem x).r ((homeO i).getD 0), fun a => mem (0+8*a-X86.KBASE)⟩
+  have load : Loaded q (highWord t 0) s := by
+    refine ⟨e.small, e.arg, ?_, e.len, e.gas, fun j _ => compare_word t q j⟩
+    change X86.KBASE / 8 + x.r 6 = highWord t 0
+    rw [e.ptr]; rfl
+  have rel : Rel E s (rise mem x) := by
+    refine ⟨zero, rfl, ?_, fun r _ _ => staged_reg e ((homeO r).getD 0),
+      fun _ _ => rfl, ?_, fun _ _ => rfl, by simp [rise]⟩
+    · intro r u h
+      change (rise mem x).r u = (rise mem x).r ((homeO r).getD 0)
+      rw [h]; rfl
+    · intro a _
+      exact Nat.lt_trans (UInt8.toNat_lt _) (by decide : 256 < W)
+  have dat : Data t 0 q.code.length mem x := by
+    refine ⟨e.hit, by decide, fun j hj => ?_⟩
+    simp only [mem, Nat.mul_zero, Nat.add_zero, e.payload j hj, compare_word]
+  obtain ⟨v,c,n,z,run,contract,_,_,_,_,_,answer,_,bound⟩ :=
+    guest_loaded (E := E) load (fun j hj => staged_span t j (Nat.lt_of_lt_of_le hj e.small) (x.r RSP) mem) rel
+  obtain ⟨y,path,low,keep⟩ := follow load rfl .refl run dat rel
+  have ok : y.r 8 = v.regs 4 := low.reg 4 8 rfl
+  have value : y.r 9 = v.regs 5 := low.reg 5 9 rfl
+  refine ⟨y,n,by simpa [stop,start] using path,keep,low.rsp,?_,?_,bound⟩
+  · unfold reply; rw [ok, value]; exact answer
+  · rw [ok,value,contract.output.status,contract.output.result,load.arg]
+    cases eq : KGuest.interpret _ _ _ _ _ with
+    | none => exact .inl ⟨rfl,rfl⟩
+    | some v => exact .inr ⟨rfl,byte_result q.input.toNat_lt eq⟩
 
 end FormLang.Backend.X64.Guest.Low
