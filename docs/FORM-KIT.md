@@ -73,10 +73,10 @@ fixed points. The audit checks every top-level `FormLang/*.form` root and
 its imports. Neither check proves the seed trustworthy, the kernel sound,
 or every reference theorem migrated. This is a **development kit**, not
 release authorization. The reference formalization and external validation
-tools live in the full repository, not in this archive. Commands for
-independent release witnesses and certified publication require that full
-environment. Their presence in `./form --help` does not mean the kit can
-issue a release.
+tools live in the full repository, not in this archive. The portable
+`ReleaseWitness.demoLiteral` certificate applies only to the sealed toy
+model. Independent Lean witness checks and `--check-runtime` need the full
+repository and its reference toolchain.
 
 See `REVISION` for the source commit and `LICENSE` for terms. A digest
 shipped alongside a binary is a consistency check, not authentication.

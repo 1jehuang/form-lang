@@ -1,0 +1,118 @@
+import Interference
+import PublicBranches
+
+# Two executions can differ in both their initial private state and their
+# interpretation of primitive operations. The common observable consists of
+# the public projection of the post-state and the entire modeled charge.
+def PublicPair : forall (S : Type) (C : Type) (L : Type),
+    (S -> L) -> Step S C -> Step S C -> Prop :=
+  fun (S : Type) (C : Type) (L : Type) (low : S -> L) (a : Step S C) (b : Step S C) =>
+    forall (s : S) (t : S), Eq L (low s) (low t) -> CTAt S C L low a b s t
+
+# Pull a two-run result through two separate simulations. Sim transports
+# observations from concrete to abstract, so use an implication motive on
+# each side to pull the conclusion in the opposite direction.
+theorem public_pair_transfer : forall (S : Type) (T : Type) (C : Type) (L : Type)
+    (low : S -> L) (abs : T -> S) (a : Step S C) (b : Step S C) (f : Step T C) (g : Step T C),
+    Sim S T C abs f a -> Sim S T C abs g b -> PublicPair S C L low a b ->
+    PublicPair T C L (fun (t : T) => low (abs t)) f g
+  by term fun (S : Type) (T : Type) (C : Type) (L : Type) (low : S -> L) (abs : T -> S)
+    (a : Step S C) (b : Step S C) (f : Step T C) (g : Step T C)
+    (left : Sim S T C abs f a) (right : Sim S T C abs g b) (h : PublicPair S C L low a b)
+    (s : T) (t : T) (e : Eq L (low (abs s)) (low (abs t))) =>
+    left s (fun (u : S) (x : C) =>
+      Both (Eq L (low u) (low (post S C b (abs t)))) (Eq C x (cost S C b (abs t))) ->
+      CTAt T C L (fun (v : T) => low (abs v)) f g s t)
+      (right t (fun (v : S) (y : C) =>
+        Both (Eq L (low (abs (post T C f s))) (low v)) (Eq C (cost T C f s) y) ->
+        CTAt T C L (fun (z : T) => low (abs z)) f g s t)
+        (fun (p : CTAt T C L (fun (z : T) => low (abs z)) f g s t) => p))
+      (h (abs s) (abs t) e)
+
+theorem stream_sim : forall (O : Type) (S : Type) (C : Type) (E : Type)
+    (zero : C) (add : C -> C -> C) (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E),
+    Isolated O S C E ops -> forall (p : Prog O S), FoldRel O S p -> forall (i : Count -> E) (j : Count -> E),
+    Sim S S C (fun (s : S) => s) (exec O S C zero add (under O S C E pos put ops i) p)
+      (exec O S C zero add (under O S C E pos put ops j) p)
+  by term fun (O : Type) (S : Type) (C : Type) (E : Type) (zero : C) (add : C -> C -> C)
+    (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E) (h : Isolated O S C E ops)
+    (p : Prog O S) (hp : FoldRel O S p) (i : Count -> E) (j : Count -> E) =>
+    sim_intro S S C (fun (s : S) => s) (exec O S C zero add (under O S C E pos put ops i) p)
+      (exec O S C zero add (under O S C E pos put ops j) p)
+      (fun (s : S) => isolated_exec O S C E zero add pos put ops h i j p hp s S (fun (t : S) (c : C) => t))
+      (isolated_cost O S C E zero add pos put ops h p hp i j)
+
+# Only the baseline stream needs a primitive CT proof. The two streams
+# being compared need not agree at any position, even at the first event.
+theorem ct_isolated : forall (O : Type) (S : Type) (C : Type) (E : Type) (L : Type) (low : S -> L)
+    (zero : C) (add : C -> C -> C) (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E),
+    Isolated O S C E ops -> forall (base : Count -> E),
+    (forall (o : O), CT S C L low (under O S C E pos put ops base o)) ->
+    forall (p : Prog O S), FoldRel O S p -> PublicBranches O S L low p ->
+    forall (i : Count -> E) (j : Count -> E), PublicPair S C L low
+      (exec O S C zero add (under O S C E pos put ops i) p)
+      (exec O S C zero add (under O S C E pos put ops j) p)
+  by term fun (O : Type) (S : Type) (C : Type) (E : Type) (L : Type) (low : S -> L)
+    (zero : C) (add : C -> C -> C) (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E)
+    (h : Isolated O S C E ops) (base : Count -> E)
+    (hop : forall (o : O), CT S C L low (under O S C E pos put ops base o))
+    (p : Prog O S) (hp : FoldRel O S p) (guards : PublicBranches O S L low p)
+    (i : Count -> E) (j : Count -> E) (s : S) (t : S) =>
+    public_pair_transfer S S C L low (fun (u : S) => u)
+      (exec O S C zero add (under O S C E pos put ops base) p)
+      (exec O S C zero add (under O S C E pos put ops base) p)
+      (exec O S C zero add (under O S C E pos put ops i) p)
+      (exec O S C zero add (under O S C E pos put ops j) p)
+      (stream_sim O S C E zero add pos put ops h p hp i base)
+      (stream_sim O S C E zero add pos put ops h p hp j base)
+      (ct_exec O S C L low zero add (under O S C E pos put ops base) hop p hp guards) s t
+
+# Two independent implementations may use different operation programs.
+# Exactness and the source two-run result suffice; completeness is not
+# needed because this is not an optimality or physical timing claim.
+theorem ct_compile_pair : forall (O : Type) (S : Type) (M : Type) (T : Type) (C : Type) (L : Type)
+    (low : S -> L) (zero : C) (add : C -> C -> C) (abs : T -> S)
+    (left : O -> Prog M T) (right : O -> Prog M T) (a : O -> Step S C) (b : O -> Step S C)
+    (f : M -> Step T C) (g : M -> Step T C),
+    Exact O S M T C abs left a (exec M T C zero add f) -> Exact O S M T C abs right b (exec M T C zero add g) ->
+    forall (p : Prog O S), FoldRel O S p ->
+    PublicPair S C L low (exec O S C zero add a p) (exec O S C zero add b p) ->
+    PublicPair T C L (fun (t : T) => low (abs t))
+      (exec M T C zero add f (compile O S M T abs left p)) (exec M T C zero add g (compile O S M T abs right p))
+  by term fun (O : Type) (S : Type) (M : Type) (T : Type) (C : Type) (L : Type)
+    (low : S -> L) (zero : C) (add : C -> C -> C) (abs : T -> S)
+    (left : O -> Prog M T) (right : O -> Prog M T) (a : O -> Step S C) (b : O -> Step S C)
+    (f : M -> Step T C) (g : M -> Step T C)
+    (ha : Exact O S M T C abs left a (exec M T C zero add f))
+    (hb : Exact O S M T C abs right b (exec M T C zero add g)) (p : Prog O S) (hp : FoldRel O S p) =>
+    public_pair_transfer S T C L low abs (exec O S C zero add a p) (exec O S C zero add b p)
+      (exec M T C zero add f (compile O S M T abs left p)) (exec M T C zero add g (compile O S M T abs right p))
+      (compile_sim O S M T C zero add abs left a f ha p hp)
+      (compile_sim O S M T C zero add abs right b g hb p hp)
+
+# Compare compiled executions directly. Neither private inputs, stream
+# values, nor the two machine implementations are required to be equal.
+theorem ct_isolated_compile : forall (O : Type) (S : Type) (M : Type) (T : Type) (C : Type) (E : Type)
+    (L : Type) (low : S -> L) (zero : C) (add : C -> C -> C)
+    (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E),
+    Isolated O S C E ops -> forall (base : Count -> E),
+    (forall (o : O), CT S C L low (under O S C E pos put ops base o)) ->
+    forall (p : Prog O S), FoldRel O S p -> PublicBranches O S L low p ->
+    forall (i : Count -> E) (j : Count -> E) (abs : T -> S) (left : O -> Prog M T) (right : O -> Prog M T)
+      (f : M -> Step T C) (g : M -> Step T C),
+    Exact O S M T C abs left (under O S C E pos put ops i) (exec M T C zero add f) ->
+    Exact O S M T C abs right (under O S C E pos put ops j) (exec M T C zero add g) ->
+    PublicPair T C L (fun (t : T) => low (abs t))
+      (exec M T C zero add f (compile O S M T abs left p)) (exec M T C zero add g (compile O S M T abs right p))
+  by term fun (O : Type) (S : Type) (M : Type) (T : Type) (C : Type) (E : Type) (L : Type)
+    (low : S -> L) (zero : C) (add : C -> C -> C) (pos : S -> Count) (put : S -> Count -> S)
+    (ops : EventOps O S C E) (h : Isolated O S C E ops) (base : Count -> E)
+    (hop : forall (o : O), CT S C L low (under O S C E pos put ops base o))
+    (p : Prog O S) (hp : FoldRel O S p) (guards : PublicBranches O S L low p)
+    (i : Count -> E) (j : Count -> E) (abs : T -> S) (left : O -> Prog M T) (right : O -> Prog M T)
+    (f : M -> Step T C) (g : M -> Step T C)
+    (ha : Exact O S M T C abs left (under O S C E pos put ops i) (exec M T C zero add f))
+    (hb : Exact O S M T C abs right (under O S C E pos put ops j) (exec M T C zero add g)) =>
+    ct_compile_pair O S M T C L low zero add abs left right
+      (under O S C E pos put ops i) (under O S C E pos put ops j) f g ha hb p hp
+      (ct_isolated O S C E L low zero add pos put ops h base hop p hp guards i j)

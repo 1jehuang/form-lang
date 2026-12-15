@@ -3,15 +3,16 @@
 Check these proof-only roots separately from the repository root:
 
 ```sh
-for module in Optimal Gap Pareto Stack Properties Lemmas; do
-  scripts/native-build.py --check "FormLang/$module.form" || exit 1
+for module in Optimal Gap Pareto Stack Properties Lemmas Chain Interference PublicBranches Security Share; do
+  ./form --check "FormLang/$module.form" || exit 1
 done
 ```
 
-Each invocation runs the native parser and dependent term checker in RV64
-QEMU on the root and its imports. No Lean proof oracle or native executable
-output is involved. Source size and normalization fuel apply to the entire
-import closure. The six roots are not one combined module.
+Each invocation runs the Form parser and dependent term checker on Linux
+x86-64 without Lean, QEMU, Python or a proof cache. Source size and
+normalization fuel apply to the root and its import closure. `./form --audit`
+checks every top-level `.form` proof module separately. Neither command
+emits an executable. See [the host limits and trust boundary](FORM-HOST.md).
 
 ## Contracts and representations
 
@@ -57,6 +58,62 @@ For a Core interface use `A = Prog O S` and `run = exec O S C zero add ops`.
 These are proofs in the native encodings, not a mechanized equivalence of
 Form and Lean kernels. They do not supply a machine cost model, completeness
 witness, lower bound or a proof of any ledger conjecture for a deployment.
+
+## Following a claim to the machine
+
+* `Claims.form` defines membership in lists of assumption identities and
+  `Claim` as an implication from `LedgerHolds`. `IsLedger` gives structural
+  induction, not evidence that the assumptions hold. `Contract.form` lifts
+  exactness of each operation through the actual compiler. `Package.form`
+  compares two implementations at equal abstract inputs and proves equal
+  abstract posts and exact charges. The private states can differ.
+* `Chain.form` transports a relation on input and output through a `Tower`.
+  `machineClaim` keeps the top-level invariant's ledger, positions the
+  abstract input at the machine's initial state, and obtains cost equality
+  separately. The tower and the caller's `FoldRel` are still premises.
+* `RuleLedger.form` and `RuleBracket.form` distinguish optimality among
+  admitted programs from optimality among **all** correct programs.
+  `bracket_transfer_claim` records completeness at the head of the new ledger
+  even if the rule list is empty. The tail contains the obligation that
+  each individual rule admit every correct rival.
+* `FnCertificates.form` separates evidence of correctness, exact cost and
+  a lower bound from the proof of attaining that bound on every resource or
+  of Pareto optimality. The grade is part of the certificate's type. These
+  predicates concern the supplied interpreter, not the bytes of an ELF.
+
+## Which interference is covered?
+
+`Interference.form` samples a stream at a position read from a small state
+and passes the successor to the model's cursor writer. `under_tick` requires
+that this write reads back correctly for generated counts. `isolated_exec`
+does not assume or infer that hardware is isolated. It requires equal next
+states **and** charges for every pair of events at every primitive. Given
+that premise and `FoldRel`, execution agrees for every stream pair, start
+state and result continuation. `isolated_worst_case` lifts a bound from one
+baseline stream. `tenantBound_isolated` needs only `le c (add c zero)` to
+express zero additional charge. These are model charges, not timing samples.
+
+`PublicBranches.form` separately checks the guards and the primitive
+observations. Its `ct_exec` compares two states with equal public projections
+and proves equality of the public post-state and modeled charge. Changing
+the cost model need not preserve that charge. `post_indep_cost` and
+`safety_transfer` instead preserve post-state behavior when the primitive
+post-states agree, even across different charge types.
+
+`Security.form` combines both results. In `ct_isolated_compile` the two
+executions may use different private inputs, streams, code maps and lower
+interpreters. They share the abstraction, public projection and charge
+model. The assumptions are isolation, primitive public agreement on a
+baseline stream, a `FoldRel` program with public guards, and per-operation
+exactness on each side. The conclusion compares public results and charges
+of the two compiled programs, not their concrete states or physical timing.
+
+`Share.form` adds owned counts and takes a pointwise maximum of the shared
+counts for each enumerated region. `combine_total_value` proves existence
+and uniqueness for generated counts and resource lists. `combine_shared_idem`
+uses pointwise equality of the shared observations. `total_combine_le` bounds
+the result by the sum of separate totals. Duplicate entries in the region
+list still contribute once per occurrence.
 
 ## One-layer client
 
