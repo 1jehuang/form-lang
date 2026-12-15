@@ -1,3 +1,5 @@
+import FormLang.Architecture.ServicePlatformNormalizeWitness
+import FormLang.Architecture.ServicePlatformNormalizeGuest
 import FormLang.Architecture.ServicePlatformVoluntarySafe
 import FormLang.Architecture.ServicePlatformSwitchStart
 import FormLang.Architecture.ServicePlatformSwitchActual
@@ -20,10 +22,34 @@ open ServicePlatformFrontStep (start)
 open ServicePlatformVoluntaryInput (cpu)
 open ServicePlatformVoluntarySafe (Leg)
 open ServicePlatformPaidTerminal (run)
+open ServicePlatformNormalizeWitness (Witness)
 
 variable {initial ram : Bytes} {x : XSt} {k : Nat} {lsr gf : Nat → Nat} {scratch : St}
   {s : Schedule} {last : Batch} {t : Tenant} {pad : ByteArray} {regs : Sys.KAdmission.Mem}
   {u : S} {rs : List ServiceDma.Reply} {f n g l i : Nat}
+
+/-- The fetched INT 128 and both pushed words belong to this leg's delivered event. -/
+def Yield (job : Bool) (o : Output) (gf : Nat → Nat) (e : Event) : Prop :=
+  ∃ m, ServicePlatformUserFetch.fetch o = some (.int 128,2,m) ∧
+    ServicePlatformIntRead.select m 128 = some 0x100229 ∧
+    Witness false job gf (ServicePlatformIntRun.source o.user m 2) m e
+
+/-- Use the exact CPU left by the second store and the RAM returned by the INT fetch. -/
+def Posted (job : Bool) (o : Output) (op : Guest.Shim.Op) (len : Nat) (post : Bytes)
+    (fuel : Nat) (gf : Nat → Nat) (x : XSt) (e : Event) : Prop :=
+  ∃ ip w, ServicePlatformNormalizeGuest.Post (ServiceHandoff.jobId job) o op len post fuel x ip w ∧
+    ServicePlatformExitRun.deliverAt job o.user x ip w gf = some e ∧ ip = 0x200044 ∧
+    ServicePlatformIntRead.select w 129 = some 0x100232 ∧
+    Witness true job gf (ServicePlatformExitRun.source o.user x ip w) w e
+
+private theorem left {o op len post ax e}
+    (finish : ServicePlatformExitRun.finish o op len post gf f = some (ax,e)) :
+    Posted false o op len post f gf ax e := by
+  simp only [ServicePlatformExitRun.finish,Option.bind_eq_bind,Option.bind_eq_some_iff,
+    Option.pure_def,Option.some.injEq,Prod.mk.injEq] at finish
+  obtain ⟨⟨z,b⟩,shim,⟨ip,c,w⟩,pub,a,delivered,rfl,rfl⟩ := finish
+  exact ⟨ip,w, ServicePlatformNormalizeGuest.post (t:=.a) shim pub,delivered,
+    ServicePlatformNormalizeWitness.exit_at (job:=false) delivered⟩
 
 /-- No fresh launches or projected dispatch results: the four switch inputs
 come from the accepted startup, two INT 128 handlers and A's INT 129 handler. -/
@@ -35,11 +61,14 @@ inductive Flow (ram : Bytes) (scratch : St) (gf lsr : Nat → Nat) (s : Schedule
       (gate : ServicePlatformDma.returned ram s last = some (x,m,rs))
       (launch : ServicePlatformSwitchStart.Trace t x m scratch o)
       (first : Leg scratch gf false o e y q)
+      (stubA : Yield false o gf e)
       (peer : ServicePlatformSwitchActual.Trace true y scratch q)
       (second : Leg scratch gf true q d v out)
+      (stubB : Yield true q gf d)
       (resumed : ServicePlatformSwitchActual.Trace false v scratch out)
       (fetch : ServicePlatformRejoinFetch.fetch out = some (op,len,post))
       (finish : ServicePlatformExitRun.finish out op len post gf f = some (ax,a))
+      (exitA : Posted false out op len post f gf ax a)
       (paidA : ServicePlatformPaidRun.accept lsr false a.ram
         (ServicePlatformExitGate.handler ax a) n = some one)
       (delayed : ServicePlatformSwitchActual.Trace true one.x scratch b)
@@ -47,6 +76,7 @@ inductive Flow (ram : Bytes) (scratch : St) (gf lsr : Nat → Nat) (s : Schedule
       (shim : ServicePlatformShimStep.finishJob .b b opB lenB postB = some (z,bytes))
       (pub : ServicePlatformInvoke.finish g z bytes = some (ip,bx,w))
       (postIRQ : ServicePlatformExitRun.deliverAt true b.user bx ip w gf = some irq)
+      (exitB : Posted true b opB lenB postB g gf bx irq)
       (paidB : ServicePlatformPaidRun.accept (fun j => lsr (one.reads+j)) true irq.ram
         (ServicePlatformFinalGate.handler bx irq) l = some two)
       (done : ServicePlatformDoneStep.Path lsr
@@ -88,9 +118,13 @@ private theorem flow {m o e y q d v out}
   simp only [ServicePlatformPaidRun.again,Option.bind_eq_bind,Option.bind_eq_some_iff,
     Option.pure_def,Option.some.injEq,Prod.mk.injEq] at again
   obtain ⟨b,back,⟨_,_,_⟩,fetchB,⟨_,_⟩,shim,⟨_,_,_⟩,pub,_,post,rfl,rfl⟩ := again
-  exact .link gate launch one (ServicePlatformSwitchActual.trace one.returned)
-    two (ServicePlatformSwitchActual.trace two.returned) fetch posted pa
-    (ServicePlatformSwitchActual.trace back) fetchB shim pub post pb done
+  exact .link gate launch one (ServicePlatformNormalizeWitness.yield_at one.delivered)
+    (ServicePlatformSwitchActual.trace one.returned) two
+    (ServicePlatformNormalizeWitness.yield_at two.delivered)
+    (ServicePlatformSwitchActual.trace two.returned) fetch posted (left posted) pa
+    (ServicePlatformSwitchActual.trace back) fetchB shim pub post
+    ⟨_,_,ServicePlatformNormalizeGuest.post shim pub,post,ServicePlatformNormalizeWitness.exit_at post⟩
+    pb done
 
 /-- Include the 30 startup switch instructions and three 28-step peer returns.
 This subtotal excludes delivery, guest work and the path up to the launch RET. -/
