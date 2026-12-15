@@ -15,10 +15,11 @@ PROFILE = 'demo-copy/toy-v6/exact-scope'
 
 
 def check(kit):
-    def run(*args, ok=True, host='./form'):
+    def run(*args, ok=True, host='./form', fail_at=None):
         result = subprocess.run([host, *args], cwd=kit, env={'PATH': ''},
                                 capture_output=True, text=True, timeout=900 if args[0] == '--audit' else 240)
-        if result.returncode != (0 if ok else 1):
+        if (result.returncode != (0 if ok and fail_at is None else 1) or
+                (fail_at and f'declaration {fail_at} failed type checking' not in result.stderr)):
             raise AssertionError((args, result.returncode, result.stdout[-500:], result.stderr))
         return result.stdout
 
@@ -69,6 +70,26 @@ def check(kit):
     copy.write_text(original)
     run('--check', 'FormLang/SelfHostExact.form')
     run('--check', 'FormLang/SysValidation.form')
+    # Audit covers the normal order. The reverse order used to exhaust
+    # the reduction budget when combining the scanner and ELF semantics.
+    root = kit/'FormLang/SysRetire.form'
+    original = root.read_text()
+    imports, body = original.split('\n\n', 1)
+    reverse = '\n'.join(reversed(imports.splitlines()))
+    if reverse == imports:
+        raise AssertionError('missing independent retirement imports')
+    root.write_text(reverse + '\n\n' + body)
+    result = run('--check', 'FormLang/SysRetire.form', host='./out/form3')
+    for name in ('rv_observed_iff', 'elf_retire', 'sys_retire'):
+        if f'checked {name} by term\n' not in result:
+            raise AssertionError(f'skipped {name}')
+    root.write_text(original)
+    observation = kit/'FormLang/RvRealize.form'
+    text = observation.read_text()
+    observation.write_text(text.replace('q b n -> RvObserved S A obs idle retire p x q b n)',
+                                        'q b n -> RvObserved S A obs idle retire p x q b (succN n))', 1))
+    run('--check', 'FormLang/RvRealize.form', host='./out/form3', fail_at='rv_observed_iff')
+    observation.write_text(text)
     roots = sorted(str(p.relative_to(kit)) for p in (kit/'FormLang').glob('*.form'))
     # Force multiple directory reads and verify the exact sorted inventory.
     for i in range(1200):
