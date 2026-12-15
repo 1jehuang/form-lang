@@ -1,0 +1,140 @@
+import Nat
+import Refine
+import Properties
+
+# A small state carries both the local data and a stream position. Reading
+# the position as a Count avoids putting a Type2 component in Core.State.
+# Every primitive observes the stream at that position, returns a new local
+# state and writes the successor of the original position. Isolation below
+# needs no assumption that the cursor representation is canonical.
+def EventOps : Type -> Type -> Type -> Type -> Type1 :=
+  fun (O : Type) (S : Type) (C : Type) (E : Type) => O -> E -> Step S C
+def under : forall (O : Type) (S : Type) (C : Type) (E : Type),
+    (S -> Count) -> (S -> Count -> S) -> EventOps O S C E -> (Count -> E) -> O -> Step S C :=
+  fun (O : Type) (S : Type) (C : Type) (E : Type) (pos : S -> Count) (put : S -> Count -> S)
+    (ops : EventOps O S C E) (events : Count -> E) (o : O) =>
+    step S C (fun (s : S) => put (post S C (ops o (events (pos s))) s) (succN (pos s)))
+      (fun (s : S) => cost S C (ops o (events (pos s))) s)
+
+theorem under_tick : forall (O : Type) (S : Type) (C : Type) (E : Type)
+    (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E),
+    (forall (s : S) (n : Count), IsCount n -> EqN (pos (put s n)) n) ->
+    forall (events : Count -> E) (o : O) (s : S), IsCount (pos s) ->
+    EqN (pos (post S C (under O S C E pos put ops events o) s)) (succN (pos s))
+  by term fun (O : Type) (S : Type) (C : Type) (E : Type) (pos : S -> Count) (put : S -> Count -> S)
+    (ops : EventOps O S C E) (read : forall (s : S) (n : Count), IsCount n -> EqN (pos (put s n)) n)
+    (events : Count -> E) (o : O) (s : S) (valid : IsCount (pos s)) =>
+    read (post S C (ops o (events (pos s))) s) (succN (pos s)) (is_succ (pos s) valid)
+
+# Both observations of the primitive are independent of its event.
+def Isolated : forall (O : Type) (S : Type) (C : Type) (E : Type), EventOps O S C E -> Prop :=
+  fun (O : Type) (S : Type) (C : Type) (E : Type) (ops : EventOps O S C E) =>
+    forall (o : O) (a : E) (b : E), Sim S S C (fun (s : S) => s) (ops o a) (ops o b)
+
+theorem isolated_step : forall (O : Type) (S : Type) (C : Type) (E : Type)
+    (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E), Isolated O S C E ops ->
+    forall (i : Count -> E) (j : Count -> E) (o : O), Sim S S C (fun (s : S) => s)
+      (under O S C E pos put ops i o) (under O S C E pos put ops j o)
+  by term fun (O : Type) (S : Type) (C : Type) (E : Type) (pos : S -> Count) (put : S -> Count -> S)
+    (ops : EventOps O S C E) (h : Isolated O S C E ops) (i : Count -> E) (j : Count -> E)
+    (o : O) (s : S) (P : S -> C -> Prop) =>
+    h o (i (pos s)) (j (pos s)) s (fun (t : S) => P (put t (succN (pos s))))
+
+# Lift equal observations to equality for every continuation. PairRule is
+# necessary: two projections do not determine arbitrary continuation code.
+theorem paired_equal : forall (S : Type) (C : Type) (f : Step S C) (g : Step S C),
+    Satisfies S C (PairRule S C) f -> Satisfies S C (PairRule S C) g ->
+    Sim S S C (fun (s : S) => s) f g -> StepEq S C f g
+  by term fun (S : Type) (C : Type) (f : Step S C) (g : Step S C)
+    (hf : Satisfies S C (PairRule S C) f) (hg : Satisfies S C (PairRule S C) g)
+    (h : Sim S S C (fun (s : S) => s) f g) (s : S) (X : Type) (k : S -> C -> X) =>
+    trans X (f s X k) (k (post S C g s) (cost S C g s)) (g s X k)
+      (h s (fun (t : S) (c : C) => Eq X (f s X k) (k t c)) (hf s X k))
+      (symm X (g s X k) (k (post S C g s) (cost S C g s)) (hg s X k))
+
+theorem under_pair : forall (O : Type) (S : Type) (C : Type) (E : Type)
+    (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E) (i : Count -> E) (o : O),
+    Satisfies S C (PairRule S C) (under O S C E pos put ops i o)
+  by term fun (O : Type) (S : Type) (C : Type) (E : Type) (pos : S -> Count) (put : S -> Count -> S)
+    (ops : EventOps O S C E) (i : Count -> E) (o : O) =>
+    pair_step S C (fun (s : S) => put (post S C (ops o (i (pos s))) s) (succN (pos s)))
+      (fun (s : S) => cost S C (ops o (i (pos s))) s)
+
+theorem isolated_exec : forall (O : Type) (S : Type) (C : Type) (E : Type)
+    (zero : C) (add : C -> C -> C) (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E),
+    Isolated O S C E ops -> forall (i : Count -> E) (j : Count -> E) (p : Prog O S), FoldRel O S p ->
+    StepEq S C (exec O S C zero add (under O S C E pos put ops i) p)
+      (exec O S C zero add (under O S C E pos put ops j) p)
+  by term fun (O : Type) (S : Type) (C : Type) (E : Type) (zero : C) (add : C -> C -> C)
+    (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E) (h : Isolated O S C E ops)
+    (i : Count -> E) (j : Count -> E) (p : Prog O S) (hp : FoldRel O S p) =>
+    paired_equal S C (exec O S C zero add (under O S C E pos put ops i) p)
+      (exec O S C zero add (under O S C E pos put ops j) p)
+      (total_pair O S C zero add (under O S C E pos put ops i) (under_pair O S C E pos put ops i) p hp)
+      (total_pair O S C zero add (under O S C E pos put ops j) (under_pair O S C E pos put ops j) p hp)
+      (hp (Step S C) (Step S C) (under O S C E pos put ops i) (under O S C E pos put ops j)
+        (skipC S C zero) (skipC S C zero) (seqC S C add) (seqC S C add) (iteC S C) (iteC S C)
+        (iterC S C zero add) (iterC S C zero add) (Sim S S C (fun (s : S) => s))
+        (isolated_step O S C E pos put ops h i j) (sim_skip S S C zero (fun (s : S) => s))
+        (sim_seq S S C add (fun (s : S) => s))
+        (fun (test : S -> Bool) => sim_ite S S C (fun (s : S) => s) test)
+        (sim_iter S S C zero add (fun (s : S) => s)))
+
+# The initial position can be arbitrary. For a fresh run pass a state
+# initialized with put s zeroN. No quantifier is restricted to a trace log.
+def streamCost : forall (O : Type) (S : Type) (C : Type) (E : Type),
+    C -> (C -> C -> C) -> (S -> Count) -> (S -> Count -> S) -> EventOps O S C E ->
+    Prog O S -> (Count -> E) -> S -> C :=
+  fun (O : Type) (S : Type) (C : Type) (E : Type) (zero : C) (add : C -> C -> C)
+    (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E) (p : Prog O S) (i : Count -> E) =>
+    cost S C (exec O S C zero add (under O S C E pos put ops i) p)
+
+theorem isolated_cost : forall (O : Type) (S : Type) (C : Type) (E : Type)
+    (zero : C) (add : C -> C -> C) (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E),
+    Isolated O S C E ops -> forall (p : Prog O S), FoldRel O S p ->
+    forall (i : Count -> E) (j : Count -> E) (s : S),
+    Eq C (streamCost O S C E zero add pos put ops p i s) (streamCost O S C E zero add pos put ops p j s)
+  by term fun (O : Type) (S : Type) (C : Type) (E : Type) (zero : C) (add : C -> C -> C)
+    (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E) (h : Isolated O S C E ops)
+    (p : Prog O S) (hp : FoldRel O S p) (i : Count -> E) (j : Count -> E) (s : S) =>
+    isolated_exec O S C E zero add pos put ops h i j p hp s C (fun (t : S) (c : C) => c)
+
+def WorstCase : forall (S : Type) (C : Type) (E : Type),
+    (C -> C -> Prop) -> ((Count -> E) -> S -> C) -> (S -> C) -> Prop :=
+  fun (S : Type) (C : Type) (E : Type) (le : C -> C -> Prop) (work : (Count -> E) -> S -> C)
+    (bound : S -> C) => forall (i : Count -> E) (s : S), le (work i s) (bound s)
+
+def TenantBound : forall (S : Type) (C : Type) (E : Type),
+    (C -> C -> Prop) -> (C -> C -> C) -> ((Count -> E) -> S -> C) -> (S -> C) -> (S -> C) -> Prop :=
+  fun (S : Type) (C : Type) (E : Type) (le : C -> C -> Prop) (add : C -> C -> C)
+    (work : (Count -> E) -> S -> C) (base : S -> C) (extra : S -> C) =>
+    WorstCase S C E le work (fun (s : S) => add (base s) (extra s))
+
+# Transfer any bound on one baseline stream to all streams, without
+# transitivity, decidability, monotonicity or an order on events.
+theorem isolated_worst_case : forall (O : Type) (S : Type) (C : Type) (E : Type)
+    (zero : C) (add : C -> C -> C) (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E),
+    Isolated O S C E ops -> forall (p : Prog O S), FoldRel O S p ->
+    forall (le : C -> C -> Prop) (j : Count -> E) (bound : S -> C),
+    (forall (s : S), le (streamCost O S C E zero add pos put ops p j s) (bound s)) ->
+    WorstCase S C E le (streamCost O S C E zero add pos put ops p) bound
+  by term fun (O : Type) (S : Type) (C : Type) (E : Type) (zero : C) (add : C -> C -> C)
+    (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E) (h : Isolated O S C E ops)
+    (p : Prog O S) (hp : FoldRel O S p) (le : C -> C -> Prop) (j : Count -> E) (bound : S -> C)
+    (base : forall (s : S), le (streamCost O S C E zero add pos put ops p j s) (bound s))
+    (i : Count -> E) (s : S) =>
+    isolated_cost O S C E zero add pos put ops h p hp j i s (fun (x : C) => le x (bound s)) (base s)
+
+theorem tenantBound_isolated : forall (O : Type) (S : Type) (C : Type) (E : Type)
+    (zero : C) (add : C -> C -> C) (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E),
+    Isolated O S C E ops -> forall (p : Prog O S), FoldRel O S p ->
+    forall (le : C -> C -> Prop) (j : Count -> E), (forall (c : C), le c (add c zero)) ->
+    TenantBound S C E le add (streamCost O S C E zero add pos put ops p)
+      (streamCost O S C E zero add pos put ops p j) (fun (s : S) => zero)
+  by term fun (O : Type) (S : Type) (C : Type) (E : Type) (zero : C) (add : C -> C -> C)
+    (pos : S -> Count) (put : S -> Count -> S) (ops : EventOps O S C E) (h : Isolated O S C E ops)
+    (p : Prog O S) (hp : FoldRel O S p) (le : C -> C -> Prop) (j : Count -> E)
+    (right : forall (c : C), le c (add c zero)) =>
+    isolated_worst_case O S C E zero add pos put ops h p hp le j
+      (fun (s : S) => add (streamCost O S C E zero add pos put ops p j s) zero)
+      (fun (s : S) => right (streamCost O S C E zero add pos put ops p j s))
