@@ -1,0 +1,251 @@
+import StageTag
+import StageScan
+import StageWire
+
+# A trace point specifies the actual scanner registers. The two graphs
+# are kept separate: o is the initial state, m may contain fewer reads.
+# The trace carries eta-long addresses, even at the next subtree boundary.
+def ScanGoal : MSt -> PostS -> ScanPred := fun (o : MSt) (Q : PostS) (p : Count) (c : Count) (n : Count) =>
+  forall (s : MSt), ScanFrame o s -> RM o s -> Rg s w1 (pc p) -> Rg s w3 c -> Rg s w2 (pc n) -> Runs scanLoop s Q
+
+theorem tag_scan : forall (s : MSt) (t : MSt), TagFrame s t -> ScanFrame s t
+  by term fun (s : MSt) (t : MSt) (f : TagFrame s t) (i : Count) (d1 : Diff w1 i) (d2 : Diff w2 i)
+    (d3 : Diff w3 i) (d4 : Diff w4 i) (d5 : Diff w5 i) (d6 : Diff w6 i) => f i d4 d5
+
+theorem scan_skip_asm : forall (p : Count) (d : Count), IsCount d ->
+    EqN (addN (addN p (fourS d)) w2) (addN (addN p w2) (timesI d w4))
+  by term fun (p : Count) (d : Count) (hd : IsCount d) =>
+    nat_congr (addN p) (addN (fourS d) w2) (addN w2 (timesI d w4))
+      (nat_trans (addN (fourS d) w2) (addN (timesI d w4) w2) (addN w2 (timesI d w4))
+        (nat_congr (fun (n : Count) => addN n w2) (fourS d) (timesI d w4) (four_times d hd))
+        (nat_add_comm (timesI d w4) w2 (is_times d w4 hd sn4) sn2))
+
+
+def Rule_run_tag0 : Prop := forall (r : Count) (p : Count) (a : Stmt) (b : Stmt) (c : Stmt) (d : Stmt) (e : Stmt) (s : MSt) (Q
+  : PostS), IsStmt b -> IsStmt c -> IsStmt d -> IsStmt e -> Rg s r p -> Reads (mem s) p zeroN -> (forall (t : MSt),
+  TagFrame s t -> RM s t -> Runs a t Q) -> Runs (pickS r a b c d e) s Q
+theorem cut_run_tag0 : CutS -> Rule_run_tag0
+  by term fun (u : CutS) => u Rule_run_tag0 run_tag0
+
+def Rule_run_tag1 : Prop := forall (r : Count) (p : Count) (a : Stmt) (b : Stmt) (c : Stmt) (d : Stmt) (e : Stmt) (s : MSt) (Q
+  : PostS), IsStmt a -> IsStmt c -> IsStmt d -> IsStmt e -> Rg s r p -> Reads (mem s) p w1 -> (forall (t : MSt),
+  TagFrame s t -> RM s t -> Rg t w5 w1 -> Runs b t Q) -> Runs (pickS r a b c d e) s Q
+theorem cut_run_tag1 : CutS -> Rule_run_tag1
+  by term fun (u : CutS) => u Rule_run_tag1 run_tag1
+
+def Rule_run_tag2 : Prop := forall (r : Count) (p : Count) (a : Stmt) (b : Stmt) (c : Stmt) (d : Stmt) (e : Stmt) (s : MSt) (Q
+  : PostS), IsStmt a -> IsStmt b -> IsStmt d -> IsStmt e -> Rg s r p -> Reads (mem s) p w2 -> (forall (t : MSt),
+  TagFrame s t -> RM s t -> Rg t w5 w1 -> Runs c t Q) -> Runs (pickS r a b c d e) s Q
+theorem cut_run_tag2 : CutS -> Rule_run_tag2
+  by term fun (u : CutS) => u Rule_run_tag2 run_tag2
+
+def Rule_run_tag3 : Prop := forall (r : Count) (p : Count) (a : Stmt) (b : Stmt) (c : Stmt) (d : Stmt) (e : Stmt) (s : MSt) (Q
+  : PostS), IsStmt a -> IsStmt b -> IsStmt c -> IsStmt e -> Rg s r p -> Reads (mem s) p w3 -> (forall (t : MSt),
+  TagFrame s t -> RM s t -> Rg t w5 w1 -> Runs d t Q) -> Runs (pickS r a b c d e) s Q
+theorem cut_run_tag3 : CutS -> Rule_run_tag3
+  by term fun (u : CutS) => u Rule_run_tag3 run_tag3
+
+def Rule_run_tag4 : Prop := forall (r : Count) (p : Count) (a : Stmt) (b : Stmt) (c : Stmt) (d : Stmt) (e : Stmt) (s : MSt) (Q
+  : PostS), IsStmt a -> IsStmt b -> IsStmt c -> IsStmt d -> Rg s r p -> Reads (mem s) p w4 -> (forall (t : MSt),
+  TagFrame s t -> RM s t -> Rg t w5 w1 -> Runs e t Q) -> Runs (pickS r a b c d e) s Q
+theorem cut_run_tag4 : CutS -> Rule_run_tag4
+  by term fun (u : CutS) => u Rule_run_tag4 run_tag4
+
+theorem scan_eval_0 : forall (m : Regs) (o : MSt) (Q : PostS), Carries m (mem o) -> ScanBasic m (ScanGoal o Q)
+  by term fun (m : Regs) (o : MSt) (Q : PostS) (cm : Carries m (mem o)) =>
+    fun (p : Count) (c : Count) (n : Count) (hc : IsCount c) (tag : Reads m (pc p) zeroN) (k : ScanGoal o Q (addN p
+      w5) c (addN n w1)) (s : MSt) (fo : ScanFrame o s) (mo : RM o s) (rp : Rg s w1 (pc p)) (rc : Rg s w3 (succN c))
+      (rn : Rg s w2 (pc n)) =>
+    run_more w3 scanBody s Q (rg_nz s w3 c rc)
+      (cut_run_tag0 (count_cut c hc) w1 (pc p) sBasic sSeq sIf sLoop sAsm s (NextS scanLoop Q)
+        (wire_stmt_is sSeq wire_sSeq) (wire_stmt_is sIf wire_sIf) (wire_stmt_is sLoop wire_sLoop) (wire_stmt_is sAsm
+          wire_sAsm) rp (mo (pc p) zeroN (cm (pc p) zeroN tag))
+        (fun (t : MSt) (ft : TagFrame s t) (mt : RM s t) =>
+          cut_seq_li (count_cut c hc) t w5 w5 (sequence (basic (addI w1 w1 w5)) (sequence (basic (li w5 w1)) (sequence (basic (addI w2 w2
+            w5)) (basic (subI w3 w3 w5))))) (NextS scanLoop Q)
+          (fun (s1 : MSt) (v1 : Rg s1 w5 w5) (f1 : Spare w5 t s1) (m1 : RM t s1) =>
+            cut_seq_add (count_cut c hc) s1 w1 w1 w5 (pc p) w5 (sequence (basic (li w5 w1)) (sequence (basic (addI w2 w2 w5)) (basic (subI
+              w3 w3 w5)))) (NextS scanLoop Q) (f1 w1 (pc p) rd5_1 (ft w1 rd4_1 rd5_1 (pc p) rp)) v1
+            (fun (s2 : MSt) (v2 : Rg s2 w1 (addN p w5)) (f2 : Spare w1 s1 s2) (m2 : RM s1 s2) =>
+              cut_seq_li (count_cut c hc) s2 w5 w1 (sequence (basic (addI w2 w2 w5)) (basic (subI w3 w3 w5))) (NextS scanLoop Q)
+              (fun (s3 : MSt) (v3 : Rg s3 w5 w1) (f3 : Spare w5 s2 s3) (m3 : RM s2 s3) =>
+                cut_seq_add (count_cut c hc) s3 w2 w2 w5 (pc n) w1 (basic (subI w3 w3 w5)) (NextS scanLoop Q) (f3 w2 (pc n) rd5_2 (f2 w2
+                (pc n) rd1_2 (f1 w2 (pc n) rd5_2 (ft w2 rd4_2 rd5_2 (pc n) rn)))) v3
+                (fun (s4 : MSt) (v4 : Rg s4 w2 (addN n w1)) (f4 : Spare w2 s3 s4) (m4 : RM s3 s4) =>
+                  cut_do_sub (count_cut c hc) s4 w3 w3 w5 (succN c) w1 c (NextS scanLoop Q) (f4 w3 (succN c) rd2_3 (f3 w3 (succN c) rd5_3
+                (f2 w3 (succN c) rd1_3 (f1 w3 (succN c) rd5_3 (ft w3 rd4_3 rd5_3 (succN c) rc))))) (f4 w5 w1 rd2_5 v3)
+                sn1 hc (nat_refl (succN c))
+                (fun (s5 : MSt) (v5 : Rg s5 w3 c) (f5 : Spare w3 s4 s5) (m5 : RM s4 s5) =>
+                  k s5 (scanframe_comp o t s5 (scanframe_comp o s t fo (tag_scan s t ft)) (fun (i : Count) (d1 : Diff
+                w1 i) (d2 : Diff w2 i) (d3 : Diff w3 i) (d4 : Diff w4 i) (d5 : Diff w5 i) (d6 : Diff w6 i) (x : Count)
+                (g : Rg t i x) => (f5 i x d3 (f4 i x d2 (f3 i x d5 (f2 i x d1 (f1 i x d5 g)))))))
+              (rm_comp o t s5 (rm_comp o s t mo mt) (rm_comp t s4 s5 (rm_comp t s3 s4 (rm_comp t s2 s3 (rm_comp t s1
+                s2 m1 m2) m3) m4) m5))
+              (f5 w1 (addN p w5) rd3_1 (f4 w1 (addN p w5) rd2_1 (f3 w1 (addN p w5) rd5_1 v2)))
+              v5
+              (f5 w2 (addN n w1) rd3_2 v4))))))))
+
+theorem scan_eval_1 : forall (m : Regs) (o : MSt) (Q : PostS), Carries m (mem o) -> ScanSeq m (ScanGoal o Q)
+  by term fun (m : Regs) (o : MSt) (Q : PostS) (cm : Carries m (mem o)) =>
+    fun (p : Count) (c : Count) (n : Count) (hc : IsCount c) (tag : Reads m (pc p) w1) (k : ScanGoal o Q (addN p w1)
+      (succN (succN c)) (pc n)) (s : MSt) (fo : ScanFrame o s) (mo : RM o s) (rp : Rg s w1 (pc p)) (rc : Rg s w3
+      (succN c)) (rn : Rg s w2 (pc n)) =>
+    run_more w3 scanBody s Q (rg_nz s w3 c rc)
+      (cut_run_tag1 (count_cut c hc) w1 (pc p) sBasic sSeq sIf sLoop sAsm s (NextS scanLoop Q)
+        (wire_stmt_is sBasic wire_sBasic) (wire_stmt_is sIf wire_sIf) (wire_stmt_is sLoop wire_sLoop) (wire_stmt_is
+          sAsm wire_sAsm) rp (mo (pc p) w1 (cm (pc p) w1 tag))
+        (fun (t : MSt) (ft : TagFrame s t) (mt : RM s t) (h5 : Rg t w5 w1) =>
+          cut_seq_add (count_cut c hc) t w1 w1 w5 (pc p) w1 (basic (addI w3 w3 w5)) (NextS scanLoop Q) (ft w1 rd4_1 rd5_1 (pc p) rp) h5
+          (fun (s1 : MSt) (v1 : Rg s1 w1 (addN p w1)) (f1 : Spare w1 t s1) (m1 : RM t s1) =>
+            cut_do_add (count_cut c hc) s1 w3 w3 w5 (succN c) w1 (NextS scanLoop Q) (f1 w3 (succN c) rd1_3 (ft w3 rd4_3 rd5_3 (succN c)
+              rc)) (f1 w5 w1 rd1_5 h5)
+            (fun (s2 : MSt) (v2 : Rg s2 w3 (addN (succN c) w1)) (f2 : Spare w3 s1 s2) (m2 : RM s1 s2) =>
+              k s2 (scanframe_comp o t s2 (scanframe_comp o s t fo (tag_scan s t ft)) (fun (i : Count) (d1 : Diff w1
+                i) (d2 : Diff w2 i) (d3 : Diff w3 i) (d4 : Diff w4 i) (d5 : Diff w5 i) (d6 : Diff w6 i) (x : Count) (g
+                : Rg t i x) => (f2 i x d3 (f1 i x d1 g))))
+              (rm_comp o t s2 (rm_comp o s t mo mt) (rm_comp t s1 s2 m1 m2))
+              (f2 w1 (addN p w1) rd3_1 v1)
+              (rg_eq s2 w3 (addN (succN c) w1) (succN (succN c)) (stage_inc (succN c) (is_succ c hc)) v2)
+              (f2 w2 (pc n) rd3_2 (f1 w2 (pc n) rd1_2 (ft w2 rd4_2 rd5_2 (pc n) rn)))))))
+
+theorem scan_eval_2 : forall (m : Regs) (o : MSt) (Q : PostS), Carries m (mem o) -> ScanIf m (ScanGoal o Q)
+  by term fun (m : Regs) (o : MSt) (Q : PostS) (cm : Carries m (mem o)) =>
+    fun (p : Count) (c : Count) (n : Count) (hc : IsCount c) (tag : Reads m (pc p) w2) (k : ScanGoal o Q (addN p w2)
+      (succN (succN c)) (addN n w2)) (s : MSt) (fo : ScanFrame o s) (mo : RM o s) (rp : Rg s w1 (pc p)) (rc : Rg s w3
+      (succN c)) (rn : Rg s w2 (pc n)) =>
+    run_more w3 scanBody s Q (rg_nz s w3 c rc)
+      (cut_run_tag2 (count_cut c hc) w1 (pc p) sBasic sSeq sIf sLoop sAsm s (NextS scanLoop Q)
+        (wire_stmt_is sBasic wire_sBasic) (wire_stmt_is sSeq wire_sSeq) (wire_stmt_is sLoop wire_sLoop) (wire_stmt_is
+          sAsm wire_sAsm) rp (mo (pc p) w2 (cm (pc p) w2 tag))
+        (fun (t : MSt) (ft : TagFrame s t) (mt : RM s t) (h5 : Rg t w5 w1) =>
+          cut_seq_li (count_cut c hc) t w5 w2 (sequence (basic (addI w1 w1 w5)) (sequence (basic (addI w2 w2 w5)) (sequence (basic (li w5
+            w1)) (basic (addI w3 w3 w5))))) (NextS scanLoop Q)
+          (fun (s1 : MSt) (v1 : Rg s1 w5 w2) (f1 : Spare w5 t s1) (m1 : RM t s1) =>
+            cut_seq_add (count_cut c hc) s1 w1 w1 w5 (pc p) w2 (sequence (basic (addI w2 w2 w5)) (sequence (basic (li w5 w1)) (basic (addI
+              w3 w3 w5)))) (NextS scanLoop Q) (f1 w1 (pc p) rd5_1 (ft w1 rd4_1 rd5_1 (pc p) rp)) v1
+            (fun (s2 : MSt) (v2 : Rg s2 w1 (addN p w2)) (f2 : Spare w1 s1 s2) (m2 : RM s1 s2) =>
+              cut_seq_add (count_cut c hc) s2 w2 w2 w5 (pc n) w2 (sequence (basic (li w5 w1)) (basic (addI w3 w3 w5))) (NextS scanLoop Q)
+                (f2 w2 (pc n) rd1_2 (f1 w2 (pc n) rd5_2 (ft w2 rd4_2 rd5_2 (pc n) rn))) (f2 w5 w2 rd1_5 v1)
+              (fun (s3 : MSt) (v3 : Rg s3 w2 (addN n w2)) (f3 : Spare w2 s2 s3) (m3 : RM s2 s3) =>
+                cut_seq_li (count_cut c hc) s3 w5 w1 (basic (addI w3 w3 w5)) (NextS scanLoop Q)
+                (fun (s4 : MSt) (v4 : Rg s4 w5 w1) (f4 : Spare w5 s3 s4) (m4 : RM s3 s4) =>
+                  cut_do_add (count_cut c hc) s4 w3 w3 w5 (succN c) w1 (NextS scanLoop Q) (f4 w3 (succN c) rd5_3 (f3 w3 (succN c) rd2_3 (f2
+                w3 (succN c) rd1_3 (f1 w3 (succN c) rd5_3 (ft w3 rd4_3 rd5_3 (succN c) rc))))) v4
+                (fun (s5 : MSt) (v5 : Rg s5 w3 (addN (succN c) w1)) (f5 : Spare w3 s4 s5) (m5 : RM s4 s5) =>
+                  k s5 (scanframe_comp o t s5 (scanframe_comp o s t fo (tag_scan s t ft)) (fun (i : Count) (d1 : Diff
+                w1 i) (d2 : Diff w2 i) (d3 : Diff w3 i) (d4 : Diff w4 i) (d5 : Diff w5 i) (d6 : Diff w6 i) (x : Count)
+                (g : Rg t i x) => (f5 i x d3 (f4 i x d5 (f3 i x d2 (f2 i x d1 (f1 i x d5 g)))))))
+              (rm_comp o t s5 (rm_comp o s t mo mt) (rm_comp t s4 s5 (rm_comp t s3 s4 (rm_comp t s2 s3 (rm_comp t s1
+                s2 m1 m2) m3) m4) m5))
+              (f5 w1 (addN p w2) rd3_1 (f4 w1 (addN p w2) rd5_1 (f3 w1 (addN p w2) rd2_1 v2)))
+              (rg_eq s5 w3 (addN (succN c) w1) (succN (succN c)) (stage_inc (succN c) (is_succ c hc)) v5)
+              (f5 w2 (addN n w2) rd3_2 (f4 w2 (addN n w2) rd5_2 v3)))))))))
+
+theorem scan_eval_3 : forall (m : Regs) (o : MSt) (Q : PostS), Carries m (mem o) -> ScanWhile m (ScanGoal o Q)
+  by term fun (m : Regs) (o : MSt) (Q : PostS) (cm : Carries m (mem o)) =>
+    fun (p : Count) (c : Count) (n : Count) (hc : IsCount c) (tag : Reads m (pc p) w3) (k : ScanGoal o Q (addN p w2)
+      (succN c) (addN n w2)) (s : MSt) (fo : ScanFrame o s) (mo : RM o s) (rp : Rg s w1 (pc p)) (rc : Rg s w3 (succN
+      c)) (rn : Rg s w2 (pc n)) =>
+    run_more w3 scanBody s Q (rg_nz s w3 c rc)
+      (cut_run_tag3 (count_cut c hc) w1 (pc p) sBasic sSeq sIf sLoop sAsm s (NextS scanLoop Q)
+        (wire_stmt_is sBasic wire_sBasic) (wire_stmt_is sSeq wire_sSeq) (wire_stmt_is sIf wire_sIf) (wire_stmt_is sAsm
+          wire_sAsm) rp (mo (pc p) w3 (cm (pc p) w3 tag))
+        (fun (t : MSt) (ft : TagFrame s t) (mt : RM s t) (h5 : Rg t w5 w1) =>
+          cut_seq_li (count_cut c hc) t w5 w2 (sequence (basic (addI w1 w1 w5)) (basic (addI w2 w2 w5))) (NextS scanLoop Q)
+          (fun (s1 : MSt) (v1 : Rg s1 w5 w2) (f1 : Spare w5 t s1) (m1 : RM t s1) =>
+            cut_seq_add (count_cut c hc) s1 w1 w1 w5 (pc p) w2 (basic (addI w2 w2 w5)) (NextS scanLoop Q) (f1 w1 (pc p) rd5_1 (ft w1 rd4_1
+              rd5_1 (pc p) rp)) v1
+            (fun (s2 : MSt) (v2 : Rg s2 w1 (addN p w2)) (f2 : Spare w1 s1 s2) (m2 : RM s1 s2) =>
+              cut_do_add (count_cut c hc) s2 w2 w2 w5 (pc n) w2 (NextS scanLoop Q) (f2 w2 (pc n) rd1_2 (f1 w2 (pc n) rd5_2 (ft w2 rd4_2
+                rd5_2 (pc n) rn))) (f2 w5 w2 rd1_5 v1)
+              (fun (s3 : MSt) (v3 : Rg s3 w2 (addN n w2)) (f3 : Spare w2 s2 s3) (m3 : RM s2 s3) =>
+                k s3 (scanframe_comp o t s3 (scanframe_comp o s t fo (tag_scan s t ft)) (fun (i : Count) (d1 : Diff w1
+                i) (d2 : Diff w2 i) (d3 : Diff w3 i) (d4 : Diff w4 i) (d5 : Diff w5 i) (d6 : Diff w6 i) (x : Count) (g
+                : Rg t i x) => (f3 i x d2 (f2 i x d1 (f1 i x d5 g)))))
+              (rm_comp o t s3 (rm_comp o s t mo mt) (rm_comp t s2 s3 (rm_comp t s1 s2 m1 m2) m3))
+              (f3 w1 (addN p w2) rd2_1 v2)
+              (f3 w3 (succN c) rd2_3 (f2 w3 (succN c) rd1_3 (f1 w3 (succN c) rd5_3 (ft w3 rd4_3 rd5_3 (succN c) rc))))
+              v3)))))
+
+theorem scan_eval_4 : forall (m : Regs) (o : MSt) (Q : PostS), Carries m (mem o) -> ScanAsm m (ScanGoal o Q)
+  by term fun (m : Regs) (o : MSt) (Q : PostS) (cm : Carries m (mem o)) =>
+    fun (p : Count) (c : Count) (n : Count) (d : Count) (hc : IsCount c) (hd : IsCount d) (tag : Reads m (pc p) w4)
+      (len : Reads m (addN p w1) d) (k : ScanGoal o Q (addN (addN p w2) (timesI d w4)) c (addN n d)) (s : MSt) (fo :
+      ScanFrame o s) (mo : RM o s) (rp : Rg s w1 (pc p)) (rc : Rg s w3 (succN c)) (rn : Rg s w2 (pc n)) =>
+    run_more w3 scanBody s Q (rg_nz s w3 c rc)
+      (cut_run_tag4 (count_cut c hc) w1 (pc p) sBasic sSeq sIf sLoop sAsm s (NextS scanLoop Q)
+        (wire_stmt_is sBasic wire_sBasic) (wire_stmt_is sSeq wire_sSeq) (wire_stmt_is sIf wire_sIf) (wire_stmt_is
+          sLoop wire_sLoop) rp (mo (pc p) w4 (cm (pc p) w4 tag))
+        (fun (t : MSt) (ft : TagFrame s t) (mt : RM s t) (h5 : Rg t w5 w1) =>
+          cut_seq_add (count_cut c hc) t w4 w1 w5 (pc p) w1 (sequence (basic (ld w4 w4)) (sequence (basic (addI w2 w2 w4)) (sequence (basic
+            (addI w6 w4 w4)) (sequence (basic (addI w6 w6 w6)) (sequence (basic (addI w1 w1 w6)) (sequence (basic (li
+            w5 w2)) (sequence (basic (addI w1 w1 w5)) (sequence (basic (li w5 w1)) (basic (subI w3 w3 w5))))))))))
+            (NextS scanLoop Q) (ft w1 rd4_1 rd5_1 (pc p) rp) h5
+          (fun (s1 : MSt) (v1 : Rg s1 w4 (addN p w1)) (f1 : Spare w4 t s1) (m1 : RM t s1) =>
+            cut_seq_ld (count_cut c hc) s1 w4 w4 (addN p w1) d (sequence (basic (addI w2 w2 w4)) (sequence (basic (addI w6 w4 w4))
+              (sequence (basic (addI w6 w6 w6)) (sequence (basic (addI w1 w1 w6)) (sequence (basic (li w5 w2))
+              (sequence (basic (addI w1 w1 w5)) (sequence (basic (li w5 w1)) (basic (subI w3 w3 w5))))))))) (NextS
+              scanLoop Q) v1 (m1 (addN p w1) d (mt (addN p w1) d (mo (addN p w1) d (cm (addN p w1) d len))))
+            (fun (s2 : MSt) (v2 : Rg s2 w4 d) (f2 : Spare w4 s1 s2) (m2 : RM s1 s2) =>
+              cut_seq_add (count_cut c hc) s2 w2 w2 w4 (pc n) d (sequence (basic (addI w6 w4 w4)) (sequence (basic (addI w6 w6 w6))
+                (sequence (basic (addI w1 w1 w6)) (sequence (basic (li w5 w2)) (sequence (basic (addI w1 w1 w5))
+                (sequence (basic (li w5 w1)) (basic (subI w3 w3 w5)))))))) (NextS scanLoop Q) (f2 w2 (pc n) rd4_2 (f1
+                w2 (pc n) rd4_2 (ft w2 rd4_2 rd5_2 (pc n) rn))) v2
+              (fun (s3 : MSt) (v3 : Rg s3 w2 (addN n d)) (f3 : Spare w2 s2 s3) (m3 : RM s2 s3) =>
+                cut_seq_add (count_cut c hc) s3 w6 w4 w4 d d (sequence (basic (addI w6 w6 w6)) (sequence (basic (addI w1 w1 w6)) (sequence
+                (basic (li w5 w2)) (sequence (basic (addI w1 w1 w5)) (sequence (basic (li w5 w1)) (basic (subI w3 w3
+                w5))))))) (NextS scanLoop Q) (f3 w4 d rd2_4 v2) (f3 w4 d rd2_4 v2)
+                (fun (s4 : MSt) (v4 : Rg s4 w6 (twiceS d)) (f4 : Spare w6 s3 s4) (m4 : RM s3 s4) =>
+                  cut_seq_add (count_cut c hc) s4 w6 w6 w6 (twiceS d) (twiceS d) (sequence (basic (addI w1 w1 w6)) (sequence (basic (li w5
+                w2)) (sequence (basic (addI w1 w1 w5)) (sequence (basic (li w5 w1)) (basic (subI w3 w3 w5)))))) (NextS
+                scanLoop Q) v4 v4
+                (fun (s5 : MSt) (v5 : Rg s5 w6 (fourS d)) (f5 : Spare w6 s4 s5) (m5 : RM s4 s5) =>
+                  cut_seq_add (count_cut c hc) s5 w1 w1 w6 (pc p) (fourS d) (sequence (basic (li w5 w2)) (sequence (basic (addI w1 w1 w5))
+                (sequence (basic (li w5 w1)) (basic (subI w3 w3 w5))))) (NextS scanLoop Q) (f5 w1 (pc p) rd6_1 (f4 w1
+                (pc p) rd6_1 (f3 w1 (pc p) rd2_1 (f2 w1 (pc p) rd4_1 (f1 w1 (pc p) rd4_1 (ft w1 rd4_1 rd5_1 (pc p)
+                rp)))))) v5
+                (fun (s6 : MSt) (v6 : Rg s6 w1 (addN p (fourS d))) (f6 : Spare w1 s5 s6) (m6 : RM s5 s6) =>
+                  cut_seq_li (count_cut c hc) s6 w5 w2 (sequence (basic (addI w1 w1 w5)) (sequence (basic (li w5 w1)) (basic (subI w3 w3
+                w5)))) (NextS scanLoop Q)
+                (fun (s7 : MSt) (v7 : Rg s7 w5 w2) (f7 : Spare w5 s6 s7) (m7 : RM s6 s7) =>
+                  cut_seq_add (count_cut c hc) s7 w1 w1 w5 (addN p (fourS d)) w2 (sequence (basic (li w5 w1)) (basic (subI w3 w3 w5)))
+                (NextS scanLoop Q) (f7 w1 (addN p (fourS d)) rd5_1 v6) v7
+                (fun (s8 : MSt) (v8 : Rg s8 w1 (addN (addN p (fourS d)) w2)) (f8 : Spare w1 s7 s8) (m8 : RM s7 s8) =>
+                  cut_seq_li (count_cut c hc) s8 w5 w1 (basic (subI w3 w3 w5)) (NextS scanLoop Q)
+                (fun (s9 : MSt) (v9 : Rg s9 w5 w1) (f9 : Spare w5 s8 s9) (m9 : RM s8 s9) =>
+                  cut_do_sub (count_cut c hc) s9 w3 w3 w5 (succN c) w1 c (NextS scanLoop Q) (f9 w3 (succN c) rd5_3 (f8 w3 (succN c) rd1_3
+                (f7 w3 (succN c) rd5_3 (f6 w3 (succN c) rd1_3 (f5 w3 (succN c) rd6_3 (f4 w3 (succN c) rd6_3 (f3 w3
+                (succN c) rd2_3 (f2 w3 (succN c) rd4_3 (f1 w3 (succN c) rd4_3 (ft w3 rd4_3 rd5_3 (succN c)
+                rc)))))))))) v9 sn1 hc (nat_refl (succN c))
+                (fun (s10 : MSt) (v10 : Rg s10 w3 c) (f10 : Spare w3 s9 s10) (m10 : RM s9 s10) =>
+                  k s10 (scanframe_comp o t s10 (scanframe_comp o s t fo (tag_scan s t ft)) (fun (i : Count) (d1 :
+                Diff w1 i) (d2 : Diff w2 i) (d3 : Diff w3 i) (d4 : Diff w4 i) (d5 : Diff w5 i) (d6 : Diff w6 i) (x :
+                Count) (g : Rg t i x) => (f10 i x d3 (f9 i x d5 (f8 i x d1 (f7 i x d5 (f6 i x d1 (f5 i x d6 (f4 i x d6
+                (f3 i x d2 (f2 i x d4 (f1 i x d4 g))))))))))))
+              (rm_comp o t s10 (rm_comp o s t mo mt) (rm_comp t s9 s10 (rm_comp t s8 s9 (rm_comp t s7 s8 (rm_comp t s6
+                s7 (rm_comp t s5 s6 (rm_comp t s4 s5 (rm_comp t s3 s4 (rm_comp t s2 s3 (rm_comp t s1 s2 m1 m2) m3) m4)
+                m5) m6) m7) m8) m9) m10))
+              (rg_eq s10 w1 (addN (addN p (fourS d)) w2) (addN (addN p w2) (timesI d w4)) (scan_skip_asm p d hd) (f10
+                w1 (addN (addN p (fourS d)) w2) rd3_1 (f9 w1 (addN (addN p (fourS d)) w2) rd5_1 v8)))
+              v10
+              (f10 w2 (addN n d) rd3_2 (f9 w2 (addN n d) rd5_2 (f8 w2 (addN n d) rd1_2 (f7 w2 (addN n d) rd5_2 (f6 w2
+                (addN n d) rd1_2 (f5 w2 (addN n d) rd6_2 (f4 w2 (addN n d) rd6_2 v3)))))))))))))))))))
+
+# Closing at c = 0 also covers an asm of length zero. Neither initial
+# contents of the temporary registers nor totality of the memory is used.
+theorem scan_eval : forall (m : Regs) (p : Count) (end : Count) (n : Count) (s : MSt) (Q : PostS),
+    ScanRun m p end n -> Carries m (mem s) -> Rg s w1 (pc p) ->
+    (forall (t : MSt), ScanFrame s t -> RM s t -> Rg t w1 (pc end) -> Rg t w2 (pc n) -> Q t) -> Runs scan s Q
+  by term fun (m : Regs) (p : Count) (end : Count) (n : Count) (s : MSt) (Q : PostS)
+    (run : ScanRun m p end n) (cm : Carries m (mem s)) (rp : Rg s w1 (pc p))
+    (k : forall (t : MSt), ScanFrame s t -> RM s t -> Rg t w1 (pc end) -> Rg t w2 (pc n) -> Q t) =>
+    seq_li s w3 w1 (sequence (basic (li w2 zeroN)) scanLoop) Q
+      (fun (u : MSt) (c : Rg u w3 w1) (fu : Spare w3 s u) (mu : RM s u) =>
+      seq_li u w2 zeroN scanLoop Q (fun (v : MSt) (z : Rg v w2 zeroN) (fv : Spare w2 u v) (mv : RM u v) =>
+        run (ScanGoal s Q) (scan_eval_0 m s Q cm) (scan_eval_1 m s Q cm) (scan_eval_2 m s Q cm)
+          (scan_eval_3 m s Q cm) (scan_eval_4 m s Q cm)
+          (fun (t : MSt) (f : ScanFrame s t) (h : RM s t) (a : Rg t w1 (pc end)) (done : Rg t w3 zeroN)
+            (b : Rg t w2 (pc n)) => run_stop w3 scanBody t Q (wire_stmt_is scanBody wire_scanBody) done (k t f h a b))
+          v (fun (i : Count) (d1 : Diff w1 i) (d2 : Diff w2 i) (d3 : Diff w3 i) (d4 : Diff w4 i)
+            (d5 : Diff w5 i) (d6 : Diff w6 i) (x : Count) (g : Rg s i x) => fv i x d2 (fu i x d3 g))
+          (rm_comp s u v mu mv) (fv w1 (pc p) rd2_1 (fu w1 (pc p) rd3_1 rp)) (fv w3 w1 rd2_3 c) z))
