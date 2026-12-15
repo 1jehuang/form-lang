@@ -1,0 +1,117 @@
+import TradeoffRuns
+
+# Identity state abstraction. A matching source program must be chosen
+# once, before seeing the start. Its effect is equal and each charge is
+# bounded independently. Compilation swaps the two slots, so swapping
+# back covers *all* generated machine rivals, not just the two endpoints.
+def TNoMore : TStep -> TStep -> Count -> Prop := fun (p : TStep) (q : TStep) (s : Count) =>
+  Both (LeN (tTime p s) (tTime q s)) (LeN (tMem p s) (tMem q s))
+def TSamePost : TStep -> TStep -> Prop := fun (p : TStep) (q : TStep) =>
+  forall (s : Count), IsCount s -> EqN (tPost p s) (tPost q s)
+def TCovers : TStep -> TStep -> Prop := fun (p : TStep) (q : TStep) =>
+  forall (s : Count), IsCount s -> TNoMore p q s
+def TComplete : Prop -> Prop := fun (e : Prop) => forall (q : TProg), TGenerated Exposed q ->
+  forall (Z : Prop), (forall (p : TProg), TGenerated e p -> TSamePost (storeRun p) (machineRun q) ->
+    TCovers (storeRun p) (machineRun q) -> Z) -> Z
+theorem store_complete : TComplete Exposed
+  by term fun (q : TProg) (hq : TGenerated Exposed q) (Z : Prop)
+    (k : forall (p : TProg), TGenerated Exposed p -> TSamePost (storeRun p) (machineRun q) ->
+      TCovers (storeRun p) (machineRun q) -> Z) =>
+    k (storeCompile q) (store_compile_generated Exposed q hq)
+      (fun (s : Count) (hs : IsCount s) => nat_refl (tPost (machineRun q) s))
+      (fun (s : Count) (hs : IsCount s) => both_intro
+        (LeN (tTime (machineRun q) s) (tTime (machineRun q) s)) (LeN (tMem (machineRun q) s) (tMem (machineRun q) s))
+        (nat_le_refl (tTime (machineRun q) s)) (nat_le_refl (tMem (machineRun q) s)))
+theorem trade_meets : forall (p : TStep) (q : TStep) (n : Count), TSamePost p q -> TMeets n q -> TMeets n p
+  by term fun (p : TStep) (q : TStep) (n : Count) (postEq : TSamePost p q) (m : TMeets n q)
+    (s : Count) (hs : IsCount s) => nat_trans (tPost p s) (tPost q s) (addN s n) (postEq s hs) (m s hs)
+
+# The strict coordinate is either time or memory. The other coordinate
+# must not increase. A lower time alone is not a Pareto improvement.
+def TBetter : TStep -> TStep -> Count -> Prop := fun (p : TStep) (q : TStep) (s : Count) =>
+  forall (Z : Prop), (LtN (tTime p s) (tTime q s) -> LeN (tMem p s) (tMem q s) -> Z) ->
+    (LeN (tTime p s) (tTime q s) -> LtN (tMem p s) (tMem q s) -> Z) -> Z
+theorem better_of_no_more : forall (p : TStep) (q : TStep) (r : TStep) (s : Count),
+    TNoMore p q s -> TBetter q r s -> TBetter p r s
+  by term fun (p : TStep) (q : TStep) (r : TStep) (s : Count) (le : TNoMore p q s) (lt : TBetter q r s)
+    (Z : Prop) (time : LtN (tTime p s) (tTime r s) -> LeN (tMem p s) (tMem r s) -> Z)
+    (mem : LeN (tTime p s) (tTime r s) -> LtN (tMem p s) (tMem r s) -> Z) =>
+    le Z (fun (t : LeN (tTime p s) (tTime q s)) (m : LeN (tMem p s) (tMem q s)) => lt Z
+      (fun (a : LtN (tTime q s) (tTime r s)) (b : LeN (tMem q s) (tMem r s)) =>
+        time (nat_lt_of_le_of_lt (tTime p s) (tTime q s) (tTime r s) t a)
+          (nat_le_trans (tMem p s) (tMem q s) (tMem r s) m b))
+      (fun (a : LeN (tTime q s) (tTime r s)) (b : LtN (tMem q s) (tMem r s)) =>
+        mem (nat_le_trans (tTime p s) (tTime q s) (tTime r s) t a)
+          (nat_lt_of_le_of_lt (tMem p s) (tMem q s) (tMem r s) m b)))
+
+def TUndominated : Prop -> (TProg -> TStep) -> Count -> TStep -> Prop :=
+  fun (e : Prop) (run : TProg -> TStep) (n : Count) (target : TStep) =>
+    forall (q : TProg), TGenerated e q -> TMeets n (run q) -> forall (s : Count), IsCount s ->
+      TBetter (run q) target s -> VoidP
+def TPareto : Prop -> (TProg -> TStep) -> Count -> TProg -> Prop :=
+  fun (e : Prop) (run : TProg -> TStep) (n : Count) (p : TProg) => forall (Z : Prop),
+    (TGenerated e p -> TMeets n (run p) -> TUndominated e run n (run p) -> Z) -> Z
+theorem trade_pareto_transfer : forall (e : Prop), TComplete e -> forall (n : Count) (p : TProg),
+    TPareto e storeRun n p -> TPareto Exposed machineRun n (storeCompile p)
+  by term fun (e : Prop) (full : TComplete e) (n : Count) (p : TProg) (h : TPareto e storeRun n p)
+    (Z : Prop) (k : TGenerated Exposed (storeCompile p) -> TMeets n (storeRun p) ->
+      TUndominated Exposed machineRun n (storeRun p) -> Z) =>
+    h Z (fun (gen : TGenerated e p) (m : TMeets n (storeRun p)) (best : TUndominated e storeRun n (storeRun p)) =>
+      k (store_compile_generated e p gen) m
+        (fun (q : TProg) (hq : TGenerated Exposed q) (mq : TMeets n (machineRun q)) (s : Count) (hs : IsCount s)
+          (lt : TBetter (machineRun q) (storeRun p) s) =>
+          full q hq VoidP (fun (u : TProg) (hu : TGenerated e u) (postEq : TSamePost (storeRun u) (machineRun q))
+            (cheap : TCovers (storeRun u) (machineRun q)) =>
+            best u hu (trade_meets (storeRun u) (machineRun q) n postEq mq) s hs
+              (better_of_no_more (storeRun u) (machineRun q) (storeRun p) s (cheap s hs) lt))))
+
+# Strict improvement in either coordinate strictly decreases the sum.
+theorem better_sum : forall (p : TStep) (q : TStep) (s : Count), IsCount (tTime p s) -> TBetter p q s ->
+    LtN (sumTM (tTime p s) (tMem p s)) (sumTM (tTime q s) (tMem q s))
+  by term fun (p : TStep) (q : TStep) (s : Count) (valid : IsCount (tTime p s)) (lt : TBetter p q s) =>
+    lt (LtN (sumTM (tTime p s) (tMem p s)) (sumTM (tTime q s) (tMem q s)))
+      (fun (a : LtN (tTime p s) (tTime q s)) (b : LeN (tMem p s) (tMem q s)) =>
+        nat_add_le_add (succN (tTime p s)) (tMem p s) (tTime q s) (tMem q s) (is_succ (tTime p s) valid) a b)
+      (fun (a : LeN (tTime p s) (tTime q s)) (b : LtN (tMem p s) (tMem q s)) =>
+        nat_add_succ (tTime p s) (tMem p s) valid (fun (v : Count) => LeN v (addN (tTime q s) (tMem q s)))
+          (nat_add_le_add (tTime p s) (succN (tMem p s)) (tTime q s) (tMem q s) valid a b))
+theorem store_time_count : forall (q : TProg), TGenerated Exposed q ->
+    forall (s : Count), IsCount s -> IsCount (tTime (storeRun q) s)
+  by term fun (q : TProg) (hq : TGenerated Exposed q) (s : Count) (hs : IsCount s) =>
+    store_sum q hq s hs (IsCount (tTime (storeRun q) s)) (fun (n : Count) (hn : IsCount n)
+      (e : EqN (tPost (storeRun q) s) (addN s n)) (ht : IsCount (tTime (storeRun q) s)) (hm : IsCount (tMem (storeRun q) s))
+      (h : EqN (sumTM (tTime (storeRun q) s) (tMem (storeRun q) s)) (mulN n threeN)) => ht)
+theorem sum_not_strict : forall (a : Count) (b : Count) (d : Count),
+    IsCount d -> EqN a d -> EqN b d -> LtN a b -> VoidP
+  by term fun (a : Count) (b : Count) (d : Count) (hd : IsCount d) (x : EqN a d) (y : EqN b d) (lt : LtN a b) =>
+    nat_lt_irrefl d hd (y (LtN d) (x (fun (u : Count) => LtN u b) lt))
+theorem pareto_of_sum : forall (n : Count) (p : TProg), IsCount n -> TGenerated Exposed p -> TMeets n (storeRun p) ->
+    (forall (s : Count), IsCount s -> EqN (sumTM (tTime (storeRun p) s) (tMem (storeRun p) s)) (mulN n threeN)) ->
+    TPareto Exposed storeRun n p
+  by term fun (n : Count) (p : TProg) (hn : IsCount n) (hp : TGenerated Exposed p) (m : TMeets n (storeRun p))
+    (total : forall (s : Count), IsCount s -> EqN (sumTM (tTime (storeRun p) s) (tMem (storeRun p) s)) (mulN n threeN))
+    (Z : Prop) (k : TGenerated Exposed p -> TMeets n (storeRun p) -> TUndominated Exposed storeRun n (storeRun p) -> Z) =>
+    k hp m (fun (q : TProg) (hq : TGenerated Exposed q) (mq : TMeets n (storeRun q)) (s : Count) (hs : IsCount s)
+      (lt : TBetter (storeRun q) (storeRun p) s) =>
+      sum_not_strict (sumTM (tTime (storeRun q) s) (tMem (storeRun q) s))
+        (sumTM (tTime (storeRun p) s) (tMem (storeRun p) s)) (mulN n threeN) (is_mul n threeN hn is_three)
+        (delta_value sumTM threeN (storeRun q) n hn (store_sum q hq) mq s hs) (total s hs)
+        (better_sum (storeRun q) (storeRun p) s (store_time_count q hq s hs) lt))
+
+# The invariant covers mixtures as well as the two named endpoints.
+theorem store_pareto : forall (n : Count) (p : TProg), IsCount n -> TGenerated Exposed p ->
+    TMeets n (storeRun p) -> TPareto Exposed storeRun n p
+  by term fun (n : Count) (p : TProg) (hn : IsCount n) (hp : TGenerated Exposed p) (m : TMeets n (storeRun p)) =>
+    pareto_of_sum n p hn hp m (delta_value sumTM threeN (storeRun p) n hn (store_sum p hp) m)
+theorem fastN_pareto : forall (d : Day), IsDay d -> TPareto Exposed storeRun (days d) (fastN d)
+  by term fun (d : Day) (hd : IsDay d) => store_pareto (days d) (fastN d) (day_count d hd)
+    (fastN_generated Exposed d hd) (fastN_meets d hd)
+theorem leanN_pareto : forall (d : Day), IsDay d -> TPareto Exposed storeRun (days d) (leanN d)
+  by term fun (d : Day) (hd : IsDay d) => store_pareto (days d) (leanN d) (day_count d hd)
+    (leanN_generated d hd) (leanN_meets d hd)
+theorem fastN_pareto_machine : forall (d : Day), IsDay d ->
+    TPareto Exposed machineRun (days d) (storeCompile (fastN d))
+  by term fun (d : Day) (hd : IsDay d) => trade_pareto_transfer Exposed store_complete (days d) (fastN d) (fastN_pareto d hd)
+theorem leanN_pareto_machine : forall (d : Day), IsDay d ->
+    TPareto Exposed machineRun (days d) (storeCompile (leanN d))
+  by term fun (d : Day) (hd : IsDay d) => trade_pareto_transfer Exposed store_complete (days d) (leanN d) (leanN_pareto d hd)
