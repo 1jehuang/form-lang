@@ -1,0 +1,82 @@
+import RvSafe
+
+# A lifted source edge goes from start[p] to start[q]. Its retirement
+# charge is the width of the instruction at p, not the distance to q.
+def RvCross : (Count -> Count) -> Count -> Count -> (Count -> Count) -> RvCode ->
+    Count -> MSt -> Count -> Count -> MSt -> Prop :=
+  fun (d : Count -> Count) (w : Count) (gp : Count) (start : Count -> Count) (C : RvCode)
+    (p : Count) (t : MSt) (n : Count) (q : Count) (s : MSt) =>
+    forall (Z : Prop), (forall (u : MSt), rvRuns MSt (rvEdges d w C) (start p) t (start q) u n -> RvSync gp s u -> Z) -> Z
+def RvFollowing : (Count -> Count) -> Count -> Count -> (Count -> Count) -> RvCode ->
+    Count -> MSt -> Count -> Count -> Effect -> Prop :=
+  fun (d : Count -> Count) (w : Count) (gp : Count) (start : Count -> Count) (C : RvCode)
+    (p : Count) (t : MSt) (n : Count) (a : Count) (e : Effect) =>
+    EqN p (addN a (startI e)) -> RvCross d w gp start C p t n (addN a (endI e)) (nextI e)
+def RvTransfer : (Count -> Count) -> Count -> Count -> (Count -> Count) -> RvCode ->
+    Count -> MSt -> MSt -> Instr -> RvChunk -> Prop :=
+  fun (d : Count -> Count) (w : Count) (gp : Count) (start : Count -> Count) (C : RvCode)
+    (p : Count) (s : MSt) (t : MSt) (i : Instr) (c : RvChunk) =>
+    IsCount (start p) -> EqN (start (succN p)) (addN (start p) (rvLength c)) -> RvAt C (start p) c ->
+    RvPre d w gp s (encode i) c -> forall (a : Count) (z : Count), IsCount a -> Decided (guardI i s) z ->
+      RvFollowing d w gp start C p t (rvLength c) a (stepI i s z)
+theorem rv_after : forall (p : Count) (a : Count), IsCount a -> EqN p (pc a) -> EqN (succN p) (addN a rvI)
+  by term fun (p : Count) (a : Count) (ha : IsCount a) (e : EqN p (pc a)) =>
+    nat_trans (succN p) (succN (pc a)) (addN a rvI) (nat_congr succN p (pc a) e)
+      (nat_symm (addN a rvI) (succN (pc a)) (nat_add_succ a zeroN ha))
+def RvProofTransferBasic : Prop := forall (d : Count -> Count) (w : Count) (gp : Count) (start : Count -> Count)
+    (C : RvCode) (p : Count) (s : MSt) (t : MSt), RvDouble d -> IsCount w -> IsCount gp -> RvSync gp s t ->
+    forall (b : Basic) (c : RvChunk), RvLowerB d b c -> RvTransfer d w gp start C p s t (ibasic b) c
+theorem rv_transfer_basic : RvProofTransferBasic
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (start : Count -> Count)
+    (C : RvCode) (p : Count) (s : MSt) (t : MSt) (hd : RvDouble d) (hw : IsCount w) (hg : IsCount gp)
+    (h : RvSync gp s t) (b : Basic) (c : RvChunk) (low : RvLowerB d b c) (hp : IsCount (start p))
+    (size : EqN (start (succN p)) (addN (start p) (rvLength c))) (at : RvAt C (start p) c)
+    (ok : RvPre d w gp s (encodeB b) c) (a : Count) (z : Count) (ha : IsCount a)
+    (choice : Decided (AlwaysI s) z) (e : EqN p (pc a)) (Z : Prop)
+    (k : forall (u : MSt), rvRuns MSt (rvEdges d w C) (start p) t (start (addN a rvI)) u (rvLength c) ->
+      RvSync gp (execB b s) u -> Z) =>
+    rv_share d hd RvSimBasic rv_sim_basic d w gp s t hd hw hg h b c low ok Z
+      (fun (u : MSt) (go : RvLine d w c t u) => k u
+        (rv_after p a ha e (fun (q : Count) => rvRuns MSt (rvEdges d w C) (start p) t (start q) u (rvLength c))
+          (nat_symm (start (succN p)) (addN (start p) (rvLength c)) size
+            (fun (q : Count) => rvRuns MSt (rvEdges d w C) (start p) t q u (rvLength c)) (go C (start p) hp at))))
+
+# The fetch base for a negative displacement is forced. Cancellation
+# relates the base used in the ISA step to the one in the resolver.
+theorem rv_resolve_at : forall (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (u : Count) (v : Count) (sg : Count) (l : RvBits), RvResolved d last start p u v sg l ->
+    IsCount u -> forall (a : Count), IsCount a -> EqN p (addN a u) ->
+    RvTarget d sg l (start p) (start (addN a v))
+  by term fun (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (u : Count) (v : Count) (sg : Count) (l : RvBits) (h : RvResolved d last start p u v sg l)
+    (hu : IsCount u) (a : Count) (ha : IsCount a) (e : EqN p (addN a u)) =>
+    h (RvTarget d sg l (start p) (start (addN a v)))
+      (fun (b : Count) (hb : IsCount b) (f : EqN p (addN b u)) (le : LeN (addN b v) last)
+        (hit : RvTarget d sg l (start p) (start (addN b v))) =>
+        cancel_suffix u hu b a hb ha (f (fun (x : Count) => EqN x (addN a u)) e)
+          (fun (x : Count) => RvTarget d sg l (start p) (start (addN x v))) hit)
+theorem rv_cross_one : forall (d : Count -> Count) (w : Count) (gp : Count) (start : Count -> Count)
+    (C : RvCode) (p : Count) (s : MSt) (t : MSt) (q : Count) (i : RvInstr), RvSync gp s t ->
+    IsCount (start p) -> RvAt C (start p) (rvOneI i) -> rvMachine d w (start p) t (start q) t i ->
+    RvCross d w gp start C p t rvI q s
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (start : Count -> Count) (C : RvCode)
+    (p : Count) (s : MSt) (t : MSt) (q : Count) (i : RvInstr) (h : RvSync gp s t)
+    (hp : IsCount (start p)) (at : RvAt C (start p) (rvOneI i)) (step : rvMachine d w (start p) t (start q) t i)
+    (Z : Prop) (k : forall (u : MSt), rvRuns MSt (rvEdges d w C) (start p) t (start q) u rvI -> RvSync gp s u -> Z) =>
+    k t (rv_fire d w C (start p) t (start q) t i (rv_at_one C (start p) i hp at) step) h
+def RvProofJumpLive : Prop := forall (d : Count -> Count) (w : Count) (gp : Count) (last : Count) (start : Count -> Count)
+    (C : RvCode) (p : Count) (s : MSt) (t : MSt) (sg : Count) (r : RvReg) (f : RvF3) (j : Count)
+    (g : RvReg) (b : Count) (l : RvF3), RvSync gp s t -> forall (u : Count) (v : Count), IsCount u ->
+    RvResolved d last start p u v sg (rvLoJ r f j g b l) -> IsCount (start p) ->
+    RvAt C (start p) (rvOneI (rvJ sg r f j g b l)) -> forall (a : Count), IsCount a ->
+    RvFollowing d w gp start C p t rvI a (move u v s brC)
+theorem rv_jump_live : RvProofJumpLive
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (last : Count) (start : Count -> Count)
+    (C : RvCode) (p : Count) (s : MSt) (t : MSt) (sg : Count) (r : RvReg) (f : RvF3) (j : Count)
+    (g : RvReg) (b : Count) (l : RvF3) (h : RvSync gp s t) (u : Count) (v : Count) (hu : IsCount u)
+    (target : RvResolved d last start p u v sg (rvLoJ r f j g b l)) (hp : IsCount (start p))
+    (at : RvAt C (start p) (rvOneI (rvJ sg r f j g b l))) (a : Count) (ha : IsCount a) (e : EqN p (addN a u)) =>
+    rv_cross_one d w gp start C p s t (addN a v) (rvJ sg r f j g b l) h hp at
+      (both_intro (RvSameState t t) (RvTarget d sg (rvLoJ r f j g b l) (start p) (start (addN a v)))
+        (fun (P : MSt -> Prop) (x : P t) => x)
+        (rv_resolve_at d last start p u v sg (rvLoJ r f j g b l) target hu a ha e))
