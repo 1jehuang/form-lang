@@ -1,0 +1,150 @@
+import Separation
+
+# The syntax check and the modeled observations of Security.lean are
+# independent. In particular, a public test says nothing about charges.
+# Bool lives above Type, so compare tests by Leibniz equality at Bool.
+def PublicGuard : forall (S : Type) (L : Type), (S -> L) -> (S -> Bool) -> Prop :=
+  fun (S : Type) (L : Type) (low : S -> L) (c : S -> Bool) =>
+    forall (s : S) (t : S), Eq L (low s) (low t) -> forall (P : Bool -> Prop), P (c s) -> P (c t)
+
+# Reuse Separation's guard fold carrier. Check both subtrees even for a
+# constant guard, and check the body once even for a zero-count loop.
+def publicIte : forall (S : Type) (L : Type), (S -> L) -> (S -> Bool) ->
+    GuardTree -> GuardTree -> GuardTree :=
+  fun (S : Type) (L : Type) (low : S -> L) (c : S -> Bool) (x : GuardTree) (y : GuardTree) (X : Type) =>
+    Both (PublicGuard S L low c) (guardPair x y X)
+def PublicBranches : forall (O : Type) (S : Type) (L : Type), (S -> L) -> Prog O S -> Prop :=
+  fun (O : Type) (S : Type) (L : Type) (low : S -> L) (p : Prog O S) =>
+    p GuardTree (fun (o : O) => guardLeaf) guardLeaf guardPair (publicIte S L low)
+      (fun (n : Count) (x : GuardTree) => x) Prop
+
+# Compare only the public post-state and the entire modeled charge. This
+# is neither a wall-clock bound nor a claim about a physical implementation.
+def CTAt : forall (S : Type) (C : Type) (L : Type),
+    (S -> L) -> Step S C -> Step S C -> S -> S -> Prop :=
+  fun (S : Type) (C : Type) (L : Type) (low : S -> L) (f : Step S C) (g : Step S C) (s : S) (t : S) =>
+    Both (Eq L (low (post S C f s)) (low (post S C g t))) (Eq C (cost S C f s) (cost S C g t))
+def CT : forall (S : Type) (C : Type) (L : Type), (S -> L) -> Step S C -> Prop :=
+  fun (S : Type) (C : Type) (L : Type) (low : S -> L) (f : Step S C) =>
+    forall (s : S) (t : S), Eq L (low s) (low t) -> CTAt S C L low f f s t
+
+theorem ct_skip : forall (S : Type) (C : Type) (L : Type) (low : S -> L) (zero : C),
+    CT S C L low (skipC S C zero)
+  by term fun (S : Type) (C : Type) (L : Type) (low : S -> L) (zero : C)
+    (s : S) (t : S) (e : Eq L (low s) (low t)) =>
+    both_intro (Eq L (low s) (low t)) (Eq C zero zero) e (refl C zero)
+
+# The suffix runs on two potentially different states. Its premise is the
+# prefix's public post equality, not equality of the private states.
+theorem ct_seq : forall (S : Type) (C : Type) (L : Type) (low : S -> L) (add : C -> C -> C)
+    (f : Step S C) (g : Step S C), CT S C L low f -> CT S C L low g -> CT S C L low (seqC S C add f g)
+  by term fun (S : Type) (C : Type) (L : Type) (low : S -> L) (add : C -> C -> C)
+    (f : Step S C) (g : Step S C) (hf : CT S C L low f) (hg : CT S C L low g)
+    (s : S) (t : S) (e : Eq L (low s) (low t)) (Z : Prop)
+    (done : Eq L (low (post S C (seqC S C add f g) s)) (low (post S C (seqC S C add f g) t)) ->
+      Eq C (cost S C (seqC S C add f g) s) (cost S C (seqC S C add f g) t) -> Z) =>
+    hf s t e Z (fun (mid : Eq L (low (post S C f s)) (low (post S C f t)))
+      (first : Eq C (cost S C f s) (cost S C f t)) =>
+      hg (post S C f s) (post S C f t) mid Z
+        (fun (last : Eq L (low (post S C g (post S C f s))) (low (post S C g (post S C f t))))
+          (second : Eq C (cost S C g (post S C f s)) (cost S C g (post S C f t))) =>
+          done last (match_charge C add (cost S C f s) (cost S C g (post S C f s))
+            (cost S C f t) (cost S C g (post S C f t)) first second)))
+
+theorem ct_iter : forall (S : Type) (C : Type) (L : Type) (low : S -> L) (zero : C) (add : C -> C -> C)
+    (f : Step S C), CT S C L low f -> forall (n : Count), IsCount n ->
+    CT S C L low (iterC S C zero add n f)
+  by term fun (S : Type) (C : Type) (L : Type) (low : S -> L) (zero : C) (add : C -> C -> C)
+    (f : Step S C) (hf : CT S C L low f) (n : Count) (hn : IsCount n) =>
+    hn (fun (m : Count) => CT S C L low (iterC S C zero add m f)) (ct_skip S C L low zero)
+      (fun (m : Count) => ct_seq S C L low add f (iterC S C zero add m f) hf)
+
+# First use the common guard's Boolean evidence, then transport the right
+# decision to c t. No comparison between the two different arms is needed.
+theorem ct_ite : forall (S : Type) (C : Type) (L : Type) (low : S -> L) (c : S -> Bool)
+    (f : Step S C) (g : Step S C), (forall (s : S), IsBool (c s)) -> PublicGuard S L low c ->
+    CT S C L low f -> CT S C L low g -> CT S C L low (iteC S C c f g)
+  by term fun (S : Type) (C : Type) (L : Type) (low : S -> L) (c : S -> Bool)
+    (f : Step S C) (g : Step S C) (hc : forall (s : S), IsBool (c s)) (guard : PublicGuard S L low c)
+    (hf : CT S C L low f) (hg : CT S C L low g) (s : S) (t : S) (e : Eq L (low s) (low t)) =>
+    guard s t e (fun (b : Bool) => CTAt S C L low (iteC S C c f g) (iteC S C (fun (u : S) => b) f g) s t)
+      (hc s (fun (b : Bool) => CTAt S C L low (iteC S C (fun (u : S) => b) f g)
+          (iteC S C (fun (u : S) => b) f g) s t)
+        (hf s t e) (hg s t e))
+
+# Core.fold_rel supplies FoldRel from Built. Relate the execution fold to
+# the separate guard fold by the implication from syntax evidence to CT.
+theorem ct_exec : forall (O : Type) (S : Type) (C : Type) (L : Type) (low : S -> L)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step S C), (forall (o : O), CT S C L low (ops o)) ->
+    forall (p : Prog O S), FoldRel O S p -> PublicBranches O S L low p ->
+    CT S C L low (exec O S C zero add ops p)
+  by term fun (O : Type) (S : Type) (C : Type) (L : Type) (low : S -> L)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step S C) (hop : forall (o : O), CT S C L low (ops o))
+    (p : Prog O S) (hp : FoldRel O S p) =>
+    hp (Step S C) GuardTree ops (fun (o : O) => guardLeaf) (skipC S C zero) guardLeaf
+      (seqC S C add) guardPair (iteC S C) (publicIte S L low)
+      (iterC S C zero add) (fun (n : Count) (x : GuardTree) => x)
+      (fun (f : Step S C) (x : GuardTree) => x Prop -> CT S C L low f)
+      (fun (o : O) (ok : guardLeaf Prop) => hop o) (fun (ok : guardLeaf Prop) => ct_skip S C L low zero)
+      (fun (f : Step S C) (g : Step S C) (x : GuardTree) (y : GuardTree)
+        (hf : x Prop -> CT S C L low f) (hg : y Prop -> CT S C L low g) (ok : guardPair x y Prop) =>
+        ct_seq S C L low add f g (hf (both_left (x Prop) (y Prop) ok)) (hg (both_right (x Prop) (y Prop) ok)))
+      (fun (c : S -> Bool) (f : Step S C) (g : Step S C) (x : GuardTree) (y : GuardTree)
+        (hc : forall (s : S), IsBool (c s)) (hf : x Prop -> CT S C L low f) (hg : y Prop -> CT S C L low g)
+        (ok : publicIte S L low c x y Prop) =>
+        ok (CT S C L low (iteC S C c f g)) (fun (guard : PublicGuard S L low c) (subs : guardPair x y Prop) =>
+          ct_ite S C L low c f g hc guard (hf (both_left (x Prop) (y Prop) subs)) (hg (both_right (x Prop) (y Prop) subs))))
+      (fun (f : Step S C) (x : GuardTree) (hf : x Prop -> CT S C L low f)
+        (n : Count) (hn : IsCount n) (ok : x Prop) => ct_iter S C L low zero add f (hf ok) n hn)
+
+# Changing only the charge model preserves *all* post-state properties,
+# even for nonpublic branches. The carriers, zeros and combiners may differ.
+def PostEq : forall (S : Type) (C : Type) (D : Type), Step S C -> Step S D -> Prop :=
+  fun (S : Type) (C : Type) (D : Type) (f : Step S C) (u : Step S D) =>
+    forall (s : S), Eq S (post S C f s) (post S D u s)
+
+theorem post_indep_seq : forall (S : Type) (C : Type) (D : Type) (add : C -> C -> C) (sum : D -> D -> D)
+    (f : Step S C) (g : Step S C) (u : Step S D) (v : Step S D), PostEq S C D f u -> PostEq S C D g v ->
+    PostEq S C D (seqC S C add f g) (seqC S D sum u v)
+  by term fun (S : Type) (C : Type) (D : Type) (add : C -> C -> C) (sum : D -> D -> D)
+    (f : Step S C) (g : Step S C) (u : Step S D) (v : Step S D)
+    (hf : PostEq S C D f u) (hg : PostEq S C D g v) (s : S) =>
+    hf s (fun (t : S) => Eq S (post S C g (post S C f s)) (post S D v t)) (hg (post S C f s))
+
+theorem post_indep_iter : forall (S : Type) (C : Type) (D : Type)
+    (zero : C) (add : C -> C -> C) (base : D) (sum : D -> D -> D)
+    (f : Step S C) (u : Step S D), PostEq S C D f u -> forall (n : Count), IsCount n ->
+    PostEq S C D (iterC S C zero add n f) (iterC S D base sum n u)
+  by term fun (S : Type) (C : Type) (D : Type) (zero : C) (add : C -> C -> C) (base : D) (sum : D -> D -> D)
+    (f : Step S C) (u : Step S D) (hf : PostEq S C D f u) (n : Count) (hn : IsCount n) =>
+    hn (fun (m : Count) => PostEq S C D (iterC S C zero add m f) (iterC S D base sum m u))
+      (fun (s : S) => refl S s)
+      (fun (m : Count) => post_indep_seq S C D add sum f (iterC S C zero add m f) u (iterC S D base sum m u) hf)
+
+theorem post_indep_cost : forall (O : Type) (S : Type) (C : Type) (D : Type)
+    (zero : C) (add : C -> C -> C) (base : D) (sum : D -> D -> D) (ops : O -> Step S C) (alt : O -> Step S D),
+    (forall (o : O), PostEq S C D (ops o) (alt o)) -> forall (p : Prog O S), FoldRel O S p ->
+    forall (s : S), Eq S (post S C (exec O S C zero add ops p) s) (post S D (exec O S D base sum alt p) s)
+  by term fun (O : Type) (S : Type) (C : Type) (D : Type)
+    (zero : C) (add : C -> C -> C) (base : D) (sum : D -> D -> D) (ops : O -> Step S C) (alt : O -> Step S D)
+    (same : forall (o : O), PostEq S C D (ops o) (alt o)) (p : Prog O S) (hp : FoldRel O S p) =>
+    hp (Step S C) (Step S D) ops alt (skipC S C zero) (skipC S D base)
+      (seqC S C add) (seqC S D sum) (iteC S C) (iteC S D)
+      (iterC S C zero add) (iterC S D base sum) (PostEq S C D)
+      same (fun (s : S) => refl S s) (post_indep_seq S C D add sum)
+      (fun (c : S -> Bool) (f : Step S C) (g : Step S C) (u : Step S D) (v : Step S D)
+        (hc : forall (s : S), IsBool (c s)) (hf : PostEq S C D f u) (hg : PostEq S C D g v) (s : S) =>
+        hc s (fun (b : Bool) => Eq S (b S (post S C f s) (post S C g s)) (b S (post S D u s) (post S D v s)))
+          (hf s) (hg s))
+      (post_indep_iter S C D zero add base sum)
+
+theorem safety_transfer : forall (O : Type) (S : Type) (C : Type) (D : Type)
+    (zero : C) (add : C -> C -> C) (base : D) (sum : D -> D -> D) (ops : O -> Step S C) (alt : O -> Step S D),
+    (forall (o : O), PostEq S C D (ops o) (alt o)) -> forall (p : Prog O S), FoldRel O S p ->
+    forall (Safe : S -> S -> Prop), (forall (s : S), Safe s (post S C (exec O S C zero add ops p) s)) ->
+    forall (s : S), Safe s (post S D (exec O S D base sum alt p) s)
+  by term fun (O : Type) (S : Type) (C : Type) (D : Type)
+    (zero : C) (add : C -> C -> C) (base : D) (sum : D -> D -> D) (ops : O -> Step S C) (alt : O -> Step S D)
+    (same : forall (o : O), PostEq S C D (ops o) (alt o)) (p : Prog O S) (hp : FoldRel O S p)
+    (Safe : S -> S -> Prop) (hs : forall (s : S), Safe s (post S C (exec O S C zero add ops p) s)) (s : S) =>
+    post_indep_cost O S C D zero add base sum ops alt same p hp s (Safe s) (hs s)
