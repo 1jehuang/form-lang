@@ -1,6 +1,7 @@
 import FormLang.Architecture.ServicePlatformCode
 import FormLang.Architecture.ServicePlatformFetch
 import FormLang.Architecture.ServicePlatformSetup
+import FormLang.Architecture.ServicePlatformLaunch
 import FormLang.Architecture.ServiceTickWindow
 
 /-! Tie the staged kernel's input and scheduler ledgers to physical bytes.
@@ -120,19 +121,20 @@ For each choice of uninstalled bytes, setup and entries use the same RAM
 snapshot. The setup/cache and gate projections are not continuous execution of all
 instructions from `entryPoint`, and Form logical memory is not byte RAM. -/
 structure Result (ram : Bytes) (s : ServiceModeSwitch.Input) (scratch : Sys.X86Trap.St)
-    (gf : Nat → Nat) (retire : BootInterrupt.Hook) (p : ServiceRun.Pair staged B lsr) : Prop where
+    (gf : Nat → Nat) (retire : BootInterrupt.Hook) (p : ServiceRun.Pair staged B lsr)
+    (start : XSt := ServiceLoader.state staged ram) : Prop where
   entryPoint : ∃ t, Entry ram s t
   setup : ∀ {t}, Entry ram s t → ∀ pad,
     ServicePlatformSetup.Setup t (ServicePlatformSnapshot.image ram pad)
   issued : ServicePlatformCall.Issued ram
   fetch : ServicePlatformFetch.Coverage ram
   entries : ∀ pad, ServiceLoaderTrace.Entries p ram scratch gf retire
-    (ServicePlatformSnapshot.image ram pad)
+    (ServicePlatformSnapshot.image ram pad) start
   memory : (ServiceLoader.state staged ram).m.mem = word ram
   code : ∀ a, ServicePlatformCode.Bound ram a
   credits : ∀ i, budget ram i = 3
   tables : BootCacheWalk.ByteRealizes staged (word ram)
-  trace : ServiceLoaderTrace.Result p ram scratch gf retire
+  trace : ServiceLoaderTrace.Result p ram scratch gf retire start
   left : Native .a (payload ram .a) 42
   right : Native .b (payload ram .b) 255
 
@@ -143,8 +145,8 @@ theorem every (h : Handoff initial ram) {s : ServiceModeSwitch.Input}
     (ready : ServiceModeSwitch.Ready s) {scratch : Sys.X86Trap.St} {gf : Nat → Nat}
     {retire : BootInterrupt.Hook} {p : ServiceRun.Pair staged B lsr}
     (uart : BootSerialReturn.Within B lsr)
-    (entries : ServiceLoaderTrace.Entries p ram scratch gf retire)
-    (flags : p.a.guest.gf = gf ∧ p.d.guest.gf = gf) : Result ram s scratch gf retire p := by
+    {start : XSt} (entries : ServiceLoaderTrace.Entries p ram scratch gf retire staged start)
+    (flags : p.a.guest.gf = gf ∧ p.d.guest.gf = gf) : Result ram s scratch gf retire p start := by
   refine ⟨enter h ready, fun {_} e => ServicePlatformSetup.setup h e.controls,
     ServicePlatformCall.issued h, ServicePlatformFetch.coverage h,
     ServicePlatformSetup.entries h entries, ?_,
@@ -154,26 +156,88 @@ theorem every (h : Handoff initial ram) {s : ServiceModeSwitch.Input}
   change word (ServiceLoader.load staged ram) = word ram
   rw [reload h]
 
+open ServicePlatformInitReset (ledger)
+open ServiceLoaderTrace (QuotaKey)
+
+/-- Keep precisely the caller's reservation and account cells. The two
+initial yield gates may change other memory, including their stacks. -/
+private theorem transfer {x y : XSt} (same : ∀ a, QuotaKey a → y.m.mem a = x.m.mem a)
+    (fits : Quota.Low.Fits (ledger x)) (live : ∀ i, Sys.KBootQuota.Held (ledger x) i 1 false) :
+    Quota.Low.Fits (ledger y) ∧ ∀ i, Sys.KBootQuota.Held (ledger y) i 1 false := by
+  have account (j) (hj : Quota.Low.Account j) : ledger y j = ledger x j := by
+    apply same
+    rcases hj with rfl|h
+    · exact .inr (.inr (.inl rfl))
+    · exact .inr (.inr (.inr (by omega)))
+  constructor
+  · intro j hj
+    rw [account j hj]
+    exact fits j hj
+  · intro i
+    apply (live i).move
+    constructor
+    · exact same (8*Sys.KBootQuota.saved i) (by cases i <;> unfold QuotaKey <;> decide)
+    · intro j hj
+      apply account
+      right
+      cases i <;> simp only [show Sys.KBootQuota.addr false = 0xc0040 from rfl,
+        show Sys.KBootQuota.addr true = 0xc0047 from rfl] <;> omega
+
+/-- One launch output, both yields and the actual ledger at entry to guest A.
+Retirement uses the existing quota ABI projection, not a continuous CPU
+trace. Its logical input is no longer an independently initialized ledger. -/
+structure Started (ram : Bytes) (s : ServiceModeSwitch.Input) (scratch : Sys.X86Trap.St)
+    (gf : Nat → Nat) (retire : BootInterrupt.Hook) (p : ServiceRun.Pair staged B lsr)
+    (start : XSt) (k : Nat) : Prop extends Result ram s scratch gf retire p start where
+  launch : ∀ pad r, ServicePlatformLaunch.Run ram (ServicePlatformSnapshot.image ram pad) r start k
+  active : ∀ i, Sys.KBootQuota.Held (ledger p.a.guest.x) i 1 false
+  closed : ∀ r, ServiceAccounts.Closed p r (ledger p.a.guest.x)
+  cost : p.counted + 44 + k ≤ 23848 + 2*BootSerialReturn.rowBound B
+
+theorem started {s : ServiceModeSwitch.Input} {scratch : Sys.X86Trap.St} {gf : Nat → Nat}
+    {retire : BootInterrupt.Hook} {p : ServiceRun.Pair staged B lsr} {start : XSt} {k : Nat}
+    (launch : ∀ pad r, ServicePlatformLaunch.Run ram (ServicePlatformSnapshot.image ram pad) r start k)
+    (res : Result ram s scratch gf retire p start) : Started ram s scratch gf retire p start k := by
+  have l := launch ram gf
+  obtain ⟨fits,active⟩ := transfer (x := start) (y := p.a.guest.x)
+    res.trace.entries.quota l.fits l.held
+  refine ⟨res,launch,active,fun r => ServiceAccounts.close admission p r ?_ fits,?_⟩
+  · intro i
+    have len : (ServiceCertificate.job staged (Sys.KBootQuota.job i)).code.length = 1 := by
+      cases i; exact lengths.1; exact lengths.2
+    rw [len]; exact active i
+  · have old := res.trace.cost
+    have boot := l.bound
+    omega
+
 /-- Arbitrary incoming memory, checked DMA schedules, allowed entry state,
 scratch state, gate flag transform, retirement hook and bounded UART stalls.
-No assumed guest result, successful dispatch, terminal frame, or receipt. -/
+The same returned supervisor feeds all four restores through the traced
+predecessor states, for every padding and quota scratch assignment. -/
 theorem execute (h : Handoff initial ram) {s : ServiceModeSwitch.Input}
     (ready : ServiceModeSwitch.Ready s) (scratch : Sys.X86Trap.St) (gf : Nat → Nat)
     (retire : BootInterrupt.Hook) (uart : BootSerialReturn.Within B lsr) :
-    ∃ p : ServiceRun.Pair staged B lsr, Result ram s scratch gf retire p := by
-  obtain ⟨p,trace⟩ := ServiceLoaderTrace.staged_execute ram scratch gf retire uart
-  exact ⟨p,every h ready uart trace.entries trace.flags⟩
+    ∃ (p : ServiceRun.Pair staged B lsr) (start : XSt) (k : Nat), Started ram s scratch gf retire p start k := by
+  obtain ⟨start,k,launch⟩ := ServicePlatformLaunch.uniform h
+  have l := launch ram gf
+  obtain ⟨p,trace⟩ := ServiceLoaderTrace.staged_from l.ready l.retained scratch gf retire uart
+  exact ⟨p,start,k,started launch (every h ready uart trace.entries trace.flags)⟩
 
 /-- Nonvacuity with a legal projected entry, no DMA, an always-ready UART
 and the silent hook. The bound is only for the counted instruction slices. -/
 theorem witness (initial : Bytes) (scratch : Sys.X86Trap.St) (gf : Nat → Nat) :
-    ∃ p : ServiceRun.Pair staged 1 (fun _ => 0x20),
-      Result (ServiceLoader.load staged initial) ServiceModeSwitch.exampleInput scratch gf
-        ServiceResume.silent p ∧ p.counted + 44 ≤ 24855 := by
+    ∃ (p : ServiceRun.Pair staged 1 (fun _ => 0x20)) (start : XSt) (k : Nat),
+      Started (ServiceLoader.load staged initial) ServiceModeSwitch.exampleInput scratch gf
+        ServiceResume.silent p start k ∧ p.counted + 44 + k ≤ 25684 := by
   have idle (m : Bytes) : ServiceDma.Traffic reserved m m := ⟨[],rfl⟩
   have empty : Handoff initial (ServiceLoader.load staged initial) := idle _
-  obtain ⟨p,r⟩ := execute empty ServiceModeSwitch.witness scratch gf ServiceResume.silent
+  obtain ⟨p,start,k,r⟩ := execute empty ServiceModeSwitch.witness scratch gf ServiceResume.silent
     BootSerialReturn.within_ready
-  exact ⟨p,r,r.trace.cost⟩
+  exact ⟨p,start,k,r,r.cost⟩
+
+#print axioms started
+#print axioms every
+#print axioms execute
+#print axioms witness
 
 end FormLang.Architecture.ServicePlatformRun
