@@ -195,13 +195,31 @@ From B's delivered event and `Dispatched q d v true`,
 supplies the 22 unchanged A frame words at `0x10cf50` required by
 [ServicePlatformBackAgreement.agree](../FormLang/Architecture/ServicePlatformBackAgreement.lean).
 It links B's selection, published slot, 22 frame words and aligned quota
-ledger to the same pair's second dispatch. B selects A (`0x109000`),
-not yet a proof that A resumes.
+ledger to the same pair's second dispatch. B selects A (`0x109000`).
 [ServicePlatformBackMerge.merge](../FormLang/Architecture/ServicePlatformBackMerge.lean)
 carries a DMA merge on B's delivered RAM to the projected output bytes.
 The [staged witness](../scripts/proof-witness/Check.lean) checks live byte
 reads through B's yield CALL, then warm dispatch, both frames and the paid
 ledger. It rejects a wrong root, altered code or vector and inactive A.
+
+[ServicePlatformRejoinEntry.enter](../FormLang/Architecture/ServicePlatformRejoinEntry.lean)
+uses that second dispatcher's bytes to switch back to A and restore the
+frame A saved on yield. `Returned` gives user PC `0x200002`, not the
+startup PC `0x200000`. `Joined` relates the restored registers to the same
+paired continuation after rebasing memory.
+[ServicePlatformRejoin.resume](../FormLang/Architecture/ServicePlatformRejoin.lean)
+adds the translated four-byte fetch and decode of `.load 7 0`. It neither
+reads the operand nor executes the load. After fetch, `Resumed` preserves
+both 22-word frames, aligned quota words and both `Held` proofs (`1 false`).
+Under `Handoff` and `Started`, `first` connects both selected returns
+(A yields to B, then B yields back to A) and `exact_length` characterizes
+`instruction` success by `ts.length = k + 49`. Both dispatches use the warm
+ABI projection, not hardware execution. The cost exclusions below still apply.
+
+The [staged witness](../scripts/proof-witness/Check.lean) (`702d903`,
+`checkRejoin`) checks A's 15 saved registers, user return and load decode.
+Its controls reject wrong roots, invalid return fields, denied text and a
+corrupt opcode.
 
 [ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
 extends the result to checked, sequential device batches through startup.
