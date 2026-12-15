@@ -1,0 +1,57 @@
+import RvPaths
+
+# Finite traces count retirements only. Delays can change hidden state.
+# No bound on delays or eventual retirement is required.
+def RvDelay : forall (S : Type2), RvEdge S -> RvPath S -> Prop :=
+  fun (S : Type2) (idle : RvEdge S) (P : RvPath S) =>
+    forall (p : Count) (x : S) (q : Count) (y : S) (r : Count) (z : S) (n : Count),
+      idle p x q y -> P q y r z n -> P p x r z n
+def RvTraceRun : forall (S : Type2), RvEdge S -> RvEdge S -> RvPath S :=
+  fun (S : Type2) (idle : RvEdge S) (retire : RvEdge S)
+    (p : Count) (x : S) (q : Count) (y : S) (n : Count) =>
+    forall (P : RvPath S), RvStay S P -> RvDelay S idle P -> RvMore S retire P -> P p x q y n
+
+def RvSilent : forall (S : Type2) (A : Type2), (S -> A) -> RvEdge S -> Prop :=
+  fun (S : Type2) (A : Type2) (obs : S -> A) (idle : RvEdge S) =>
+    forall (p : Count) (x : S) (q : Count) (y : S),
+      idle p x q y -> Both (EqN p q) (RvEq2 A (obs x) (obs y))
+def RvProjects : forall (S : Type2) (A : Type2), (S -> A) -> RvEdge S -> RvEdge A -> Prop :=
+  fun (S : Type2) (A : Type2) (obs : S -> A) (retire : RvEdge S) (edge : RvEdge A) =>
+    forall (p : Count) (x : S) (q : Count) (y : S),
+      retire p x q y -> edge p (obs x) q (obs y)
+
+theorem rv_embed_trace : forall (S : Type2) (idle : RvEdge S) (retire : RvEdge S)
+    (p : Count) (x : S) (q : Count) (y : S) (n : Count),
+    rvRuns S retire p x q y n -> RvTraceRun S idle retire p x q y n
+  by term fun (S : Type2) (idle : RvEdge S) (retire : RvEdge S)
+    (p : Count) (x : S) (q : Count) (y : S) (n : Count) (run : rvRuns S retire p x q y n)
+    (P : RvPath S) (a : RvStay S P) (d : RvDelay S idle P) (b : RvMore S retire P) => run P a b
+
+theorem rv_delay : forall (S : Type2) (idle : RvEdge S) (retire : RvEdge S),
+    RvDelay S idle (RvTraceRun S idle retire)
+  by term fun (S : Type2) (idle : RvEdge S) (retire : RvEdge S)
+    (p : Count) (x : S) (q : Count) (y : S) (r : Count) (z : S) (n : Count)
+    (h : idle p x q y) (run : RvTraceRun S idle retire q y r z n)
+    (P : RvPath S) (a : RvStay S P) (d : RvDelay S idle P) (b : RvMore S retire P) =>
+    d p x q y r z n h (run P a d b)
+
+theorem rv_project_trace : forall (S : Type2) (A : Type2) (obs : S -> A)
+    (idle : RvEdge S) (retire : RvEdge S) (edge : RvEdge A),
+    RvSilent S A obs idle -> RvProjects S A obs retire edge ->
+    forall (p : Count) (x : S) (q : Count) (y : S) (n : Count),
+      RvTraceRun S idle retire p x q y n -> rvRuns A edge p (obs x) q (obs y) n
+  by term fun (S : Type2) (A : Type2) (obs : S -> A)
+    (idle : RvEdge S) (retire : RvEdge S) (edge : RvEdge A)
+    (silent : RvSilent S A obs idle) (projects : RvProjects S A obs retire edge)
+    (p : Count) (x : S) (q : Count) (y : S) (n : Count) (run : RvTraceRun S idle retire p x q y n)
+    (P : RvPath A) (a : RvStay A P) (b : RvMore A edge P) =>
+    run (fun (i : Count) (s : S) (j : Count) (t : S) => P i (obs s) j (obs t))
+      (fun (i : Count) (s : S) => a i (obs s))
+      (fun (i : Count) (s : S) (j : Count) (t : S) (k : Count) (u : S) (m : Count)
+        (h : idle i s j t) => silent i s j t h (P j (obs t) k (obs u) m -> P i (obs s) k (obs u) m)
+          (fun (pc : EqN i j) (eq : RvEq2 A (obs s) (obs t)) =>
+            pc (fun (v : Count) => P v (obs t) k (obs u) m -> P i (obs s) k (obs u) m)
+              (eq (fun (w : A) => P i w k (obs u) m -> P i (obs s) k (obs u) m)
+                (fun (tail : P i (obs s) k (obs u) m) => tail))))
+      (fun (i : Count) (s : S) (j : Count) (t : S) (k : Count) (u : S) (m : Count)
+        (h : retire i s j t) => b i (obs s) j (obs t) k (obs u) m (projects i s j t h))
