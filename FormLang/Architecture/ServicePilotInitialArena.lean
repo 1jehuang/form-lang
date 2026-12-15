@@ -180,6 +180,13 @@ private theorem resetAt (ram : Bytes) (x : XSt) (M : Nat → Nat)
   · intro a lo hi
     exact (transfer a (by unfold Masked; omega) (upper a (by omega))).trans (same a (by omega))
 
+private theorem staged {ram : Bytes} {x : XSt} {M : Nat → Nat}
+    (h : ∃ out, ResetAt (prime ram x) out ∧ CleanAt ram 129 (raw out M)) :
+    ∃ out, Reset ram x out ∧ Clean ram (raw out M) := by
+  obtain ⟨out,r,c⟩ := h
+  exact ⟨out, ⟨r.header,r.sites,r.target,r.linked,r.steps,r.ret,r.sp,r.address,r.tokenB,r.arena,r.upper⟩,
+    ⟨⟨c.source,c.peer,c.vector⟩,c.zero,c.arena,c.text⟩⟩
+
 /-- At the raw interface the A/D bits come from the execution. No fresh load
 or cleanup writes are used to establish the first normal caller's state. -/
 theorem boot (ram : Bytes) (x : XSt) :
@@ -192,9 +199,7 @@ theorem boot (ram : Bytes) (x : XSt) :
   have before := resetAt ram x (initial ram x).m.mem km same
   have v : (initial ram x).m.mem 0x117000 = 129 := rfl
   rw [v] at before
-  obtain ⟨out,r,c⟩ := before
-  exact ⟨out, ⟨r.header,r.sites,r.target,r.linked,r.steps,r.ret,r.sp,r.address,r.tokenB,r.arena,r.upper⟩,
-    ⟨⟨c.source,c.peer,c.vector⟩,c.zero,c.arena,c.text⟩⟩
+  exact staged before
 
 /-- The probe path retains the loader's zero vector through the first wipe. -/
 theorem loaded_boot (ram : Bytes) (x : XSt) :
