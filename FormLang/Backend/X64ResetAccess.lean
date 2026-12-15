@@ -232,14 +232,12 @@ private def launch : Shape where
   slots := fun _ lo hi => Or.inl ⟨lo,hi⟩
   words := by intros; right; omega
 
-theorem startup {x : XSt} {p y k} (sp : x.r RSP = 0x10cf38) (arg : x.r 7 = 0xc0040)
-    (len : x.r 6 = 14) (hot : ∀ a, Startup a → ∀ w, Dispatch.Low.Hit x.m a w)
-    (run : XSteps reset 0 x p y k) :
-    Dispatch.Low.Stable x y ∧ (∀ a, ¬Startup a → y.m.mem a = x.m.mem a) ∧
+private theorem project {j : Shape} {x : XSt} {p y k} (init : Inv j 0 x)
+    (hot : Warm j x) (run : XSteps reset 0 x p y k) :
+    Stable x y ∧ Frame j x y ∧
     ∀ i, fetchX reset p = some i → allowed p i ∧ ∀ a w, attempt y i = some (a,w) →
-      a % 8 = 0 ∧ ∀ d < 8, Startup (a+d) ∧
+      a % 8 = 0 ∧ ∀ d < 8, j.region (a+d) ∧
         X86.xlate y.m (a+d) w = (some (a+d),y.m.tlb,0,y.m.mem) := by
-  have init : Inv launch 0 x := by simp [Inv,launch,sp,arg,len]
   obtain ⟨h,s,m⟩ := follow init hot run
   refine ⟨s,m,?_⟩
   intro i f
@@ -251,6 +249,47 @@ theorem startup {x : XSt} {p y k} (sp : x.r RSP = 0x10cf38) (arg : x.r 7 = 0xc00
   intro d hd
   have u := covers t hd
   exact ⟨u,translate (s.hit (hot _ u w))⟩
+
+theorem startup {x : XSt} {p y k} (sp : x.r RSP = 0x10cf38) (arg : x.r 7 = 0xc0040)
+    (len : x.r 6 = 14) (hot : ∀ a, Startup a → ∀ w, Dispatch.Low.Hit x.m a w)
+    (run : XSteps reset 0 x p y k) :
+    Dispatch.Low.Stable x y ∧ (∀ a, ¬Startup a → y.m.mem a = x.m.mem a) ∧
+    ∀ i, fetchX reset p = some i → allowed p i ∧ ∀ a w, attempt y i = some (a,w) →
+      a % 8 = 0 ∧ ∀ d < 8, Startup (a+d) ∧
+        X86.xlate y.m (a+d) w = (some (a+d),y.m.tlb,0,y.m.mem) := by
+  have init : Inv launch 0 x := by simp [Inv,launch,sp,arg,len]
+  exact project init hot run
+
+-- A dirty writable identity hit covers either access on the same low page.
+private theorem pageHit {m a b} (h : Hit m a true) (low : b < X86.KBASE)
+    (eq : X86.vpn b = X86.vpn a) (w : Bool) : Hit m b w := by
+  obtain ⟨_,f,look,dirty,perm,pa⟩ := h
+  refine ⟨low,f,by rw [eq]; exact look,?_,?_,?_⟩
+  · cases w <;> first | rfl | exact dirty
+  · cases w
+    · simp [X86.allowed] at perm ⊢
+      grind
+    · exact perm
+  · unfold X86.vpn at eq; omega
+
+private theorem callWarm {j x} (h : Call j x) : Warm (tenant j) x := by
+  intro a ha
+  rcases ha with data | ⟨lo,hi⟩
+  · unfold privateByte at data
+    have small : root j ≤ 269 := by cases j <;> decide
+    apply pageHit (h.data ((a / 4096 - (root j + 4))*512) (by omega))
+    · unfold X86.KBASE; omega
+    · unfold X86.vpn first; omega
+  · exact h.slots a lo hi
+
+/-- Every tenant reset prefix needs only the call's cached hits, not a walk. -/
+theorem call {j x p y k} (h : Call j x) (run : XSteps reset 0 x p y k) :
+    Dispatch.Low.Stable x y ∧ (∀ a, ¬used j a → y.m.mem a = x.m.mem a) ∧
+    ∀ i, fetchX reset p = some i → allowed p i ∧ ∀ a w, attempt y i = some (a,w) →
+      a % 8 = 0 ∧ ∀ d < 8, used j (a+d) ∧
+        X86.xlate y.m (a+d) w = (some (a+d),y.m.tlb,0,y.m.mem) := by
+  have init : Inv (tenant j) 0 x := by simp [Inv,tenant,h.sp,h.arg,h.count]
+  exact project init (callWarm h) run
 
 /-- Excludes the peer's entire ten-frame allocation (including its stack),
 both paging regions and the return address. -/
