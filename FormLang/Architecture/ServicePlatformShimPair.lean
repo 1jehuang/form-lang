@@ -21,19 +21,27 @@ private theorem warm {i irq} (e : ServiceRetirement.ExitAt staged i irq) :
   · simpa only [StackHit,X86.pcid,X86.allowed,s.tlb,s.cr3,s.cpl,s.smap,s.ac,s.pkru] using e.start.stack
   · simpa only [Exit.Writable,X86.pcid,X86.allowed,s.tlb,s.cr3,s.cpl,s.smap,s.ac,s.pkru] using e.start.write
 
+private theorem published {i irq} (e : ServiceRetirement.ExitAt staged i irq) :
+    e.n = ServicePlatformShimPrice.count (jobId i) ∧
+    ServicePlatformShimReturn.Published e.y e.z (ServicePlatformShimPrice.count (jobId i)) (jobId i) := by
+  obtain ⟨a,wr,ptr,ra⟩ := warm e
+  have price := ServicePlatformShimPrice.price_at (jobId i) a e.path
+  obtain ⟨z,n,pub⟩ := ServicePlatformShimReturn.execute_at (jobId i) a wr ptr ra
+  obtain ⟨ez,en⟩ := ret_det terminal pub.path e.path
+  rw [ez,en,price] at pub
+  exact ⟨price,pub⟩
+
 variable {B lsr} (p : ServiceRun.Pair staged B lsr)
 
 /-- Publication and wrapper lengths for the actual two lanes, excluding RET. -/
 theorem pair : p.a.guest.n = 60 ∧ p.d.guest.n = 62 ∧
     ServicePlatformShimReturn.Published p.a.guest.y p.a.guest.z 60 := by
-  obtain ⟨a,wr,ptr,ra⟩ := warm p.a.guest
-  have first : p.a.guest.n = 60 := ServicePlatformShimPrice.price_at .a a p.a.guest.path
-  have second := ServicePlatformShimPrice.price_at .b (warm p.d.guest).1 p.d.guest.path
-  refine ⟨first,second,?_⟩
-  obtain ⟨z,n,pub⟩ := ServicePlatformShimReturn.execute a wr ptr ra
-  obtain ⟨ez,en⟩ := ret_det terminal pub.path p.a.guest.path
-  rw [ez,en,first] at pub
-  exact pub
+  obtain ⟨first,pub⟩ := published p.a.guest
+  exact ⟨first,(published p.d.guest).1,pub⟩
+
+/-- Publication on the paired run's actual B path, excluding RET. -/
+theorem second : ServicePlatformShimReturn.Published p.d.guest.y p.d.guest.z 62 .b :=
+  (published p.d.guest).2
 
 /-- Counted service instructions, not whole boot instructions or hardware cycles. -/
 theorem cost : p.counted = 22757 + (p.a.m + p.d.m) ∧
@@ -46,5 +54,6 @@ theorem cost : p.counted = 22757 + (p.a.m + p.d.m) ∧
   omega
 
 #print axioms pair
+#print axioms second
 #print axioms cost
 end FormLang.Architecture.ServicePlatformShimPair
