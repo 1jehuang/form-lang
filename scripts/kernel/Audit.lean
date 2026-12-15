@@ -1,8 +1,10 @@
 import Lean
-import FormLang.Architecture.ServiceResidentAt
 import FormLang.Architecture.ServiceResidentDma
 import FormLang.Architecture.ServiceResidentExamples
 import FormLang.Architecture.ServiceResidentExit
+import FormLang.Architecture.ServiceResidentSafety
+import FormLang.Architecture.ServiceResidentSwitchCount
+import FormLang.Architecture.ServiceResidentWipeBound
 import FormLang.Sys.KReadyProgressScan
 import FormLang.Sys.KResidentRate
 
