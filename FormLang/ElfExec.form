@@ -1,0 +1,40 @@
+import ElfExecLayout
+import ElfExecRef
+import ElfExecTrace
+
+# One count and final state, outside the quantifier over consumer files.
+def ElfExecution : Count -> (Count -> Count) -> Count -> Count -> Code -> MSt -> (Count -> Count) -> RvChunk ->
+    MSt -> MSt -> Vec -> Prop :=
+  fun (r : Count) (d : Count -> Count) (w : Count) (gp : Count) (src : Code) (s : MSt) (start : Count -> Count)
+    (body : RvChunk) (t : MSt) (v : MSt) (x : Vec) => forall (Z : Prop),
+      (forall (n : Count) (u : MSt), IsCount n -> RvTally (fetch src) start zeroN s (pc (span src)) v x n ->
+        RvSync gp v u -> ElfExecRef r d (rvText body) (ElfExecTrace r d w t (rvLength body) u n) -> Z) -> Z
+
+def ElfExecCompile : Prop := forall (d : Count -> Count) (w : Count) (gp : Count) (a : Stmt) (s : MSt)
+    (start : Count -> Count) (body : RvChunk) (t : MSt) (v : MSt) (x : Vec), Eval a s v x ->
+    RvAdmission d w gp (compileStmt a) s start body -> RvSync gp s t ->
+    RvExecution d w gp (compileStmt a) s start body t v x
+
+theorem elf_compile_execute : forall (r : Count) (d : Count -> Count) (w : Count) (gp : Count) (a : Stmt) (s : MSt)
+    (start : Count -> Count) (body : RvChunk) (t : MSt) (v : MSt) (x : Vec), EqN r h256 -> Eval a s v x ->
+    RvAdmission d w gp (compileStmt a) s start body -> RvSync gp s t -> LeN (rvLength (rvText body)) (elfMax r) ->
+    ElfExecution r d w gp (compileStmt a) s start body t v x
+  by term fun (r : Count) (d : Count -> Count) (w : Count) (gp : Count) (a : Stmt) (s : MSt)
+    (start : Count -> Count) (body : RvChunk) (t : MSt) (v : MSt) (x : Vec) (e : EqN r h256) (eval : Eval a s v x)
+    (admit : RvAdmission d w gp (compileStmt a) s start body) (sync : RvSync gp s t)
+    (cap : LeN (rvLength (rvText body)) (elfMax r)) (Z : Prop)
+    (k : forall (n : Count) (u : MSt), IsCount n -> RvTally (fetch (compileStmt a)) start zeroN s (pc (span (compileStmt a))) v x n ->
+      RvSync gp v u -> ElfExecRef r d (rvText body) (ElfExecTrace r d w t (rvLength body) u n) -> Z) =>
+    elf_exec_layout d w gp (compileStmt a) s start body admit Z
+      (fun (hd : RvDouble d) (flat : RvFlat body) (lower : RvLowerA d (compileStmt a) (rvText body))
+        (pos : LtN zeroN (rvLength (rvText body))) =>
+        elf_share r e ElfExecCompile rv_compile_execute d w gp a s start body t v x eval admit sync Z
+          (fun (n : Count) (u : MSt) (hn : IsCount n)
+            (meter : RvTally (fetch (compileStmt a)) start zeroN s (pc (span (compileStmt a))) v x n)
+            (path : rvRuns MSt (rvDispatch d w body) zeroN t (rvLength body) u n)
+            (done : RvSync gp v u) (stop : RvStopped d w body u) =>
+            k n u hn meter done (elf_share r e ElfExecBuild elf_exec_build r d (compileStmt a) (rvText body)
+              (ElfExecTrace r d w t (rvLength body) u n) e lower pos cap
+              (elf_share r e ElfExecTransfer elf_exec_transfer r d w (rvText body) (rvLength body) t u n hd
+                (rv_lower_flat d (compileStmt a) (rvText body) lower) (rv_flat_length body flat)
+                (rv_ecall_tail body) (rv_tail_only body flat) path))))
