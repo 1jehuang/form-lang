@@ -156,6 +156,33 @@ theorem Run.unique {ram b b' r r' z z' k k'} (s : Run ram b r z k)
   obtain ⟨rfl,rfl⟩ := ServicePlatformInitUnique.lane a.second d.second
   exact ⟨rfl,rfl⟩
 
+/-- Choose one returned machine and instruction count before choosing the
+uninstalled file bytes or the logical source evaluator's scratch registers. -/
+theorem uniform {initial ram : Bytes} (h : ServicePlatform.Handoff initial ram) :
+    ∃ z k, ∀ pad r, Run ram (image ram pad) r z k := by
+  obtain ⟨z,k,ref⟩ := run h ram (fun _ => 0)
+  refine ⟨z,k,?_⟩
+  intro pad r
+  obtain ⟨z',k',other⟩ := run h pad r
+  obtain ⟨rfl,rfl⟩ := ref.unique other
+  exact other
+
+private theorem sized {x : XSt} {n : Mem} (s : State x n) : Quota.Low.Fits (ledger x) := by
+  intro j hj
+  rw [ledger, s.view j hj]
+  exact s.fits j hj
+
+theorem Run.fits {ram b r z k} (h : Run ram b r z k) : Quota.Low.Fits (ledger z) := by
+  obtain ⟨_,_,p,_,_,_,_,_,t,_,rfl,_⟩ := h.path
+  exact sized (x := p) t.second.ready
+
+theorem Run.held {ram b r z k} (h : Run ram b r z k) (i : Bool) :
+    Held (ledger z) i 1 false :=
+  ⟨(h.charged i).1,by decide,(h.charged i).2⟩
+
+#print axioms Run.fits
+#print axioms Run.held
+#print axioms uniform
 #print axioms continues
 #print axioms Run.reset_prefix
 #print axioms Run.unique
