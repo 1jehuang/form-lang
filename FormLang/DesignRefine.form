@@ -1,0 +1,132 @@
+import DesignRewrite
+
+# Leibniz equality of register banks is stronger than agreement on every
+# read. Only the exact-state corollary takes this extra premise.
+def BankExt : Prop := forall (a : Regs) (b : Regs), BankSame a b -> forall (P : Regs -> Prop), P a -> P b
+def Refines : Stmt -> Stmt -> Prop := fun (a : Stmt) (b : Stmt) =>
+  forall (s : MSt) (t : MSt) (x : Vec), Eval a s t x -> forall (Z : Prop),
+    (forall (y : Vec), Eval b s t y -> LeV x y -> Z) -> Z
+theorem dse_exact : BankExt -> forall (r : Count) (n : Count) (m : Count), Refines (assignD r m) (twiceD r n m)
+  by term fun (ext : BankExt) (r : Count) (n : Count) (m : Count) (s : MSt) (t : MSt) (x : Vec)
+    (e : Eval (assignD r m) s t x) => eval_det (assignD r m) s (putD s r m) assignCost (eval_basic (li r m) s) t x e
+      (fun (u : MSt) (v : Vec) => forall (Z : Prop), (forall (y : Vec), Eval (twiceD r n m) s u y -> LeV v y -> Z) -> Z)
+      (fun (Z : Prop) (k : forall (y : Vec), Eval (twiceD r n m) s (putD s r m) y -> LeV assignCost y -> Z) =>
+        k (addV assignCost assignCost)
+          (ext (regs (putD s r m)) (regs (putD (putD s r n) r m)) (upd_upd (regs s) (EqN r) (EqN n) (EqN m))
+            (fun (g : Regs) => Eval (twiceD r n m) s (mstate g (mem s)) (addV assignCost assignCost) ->
+              Eval (twiceD r n m) s (putD s r m) (addV assignCost assignCost))
+            (fun (v : Eval (twiceD r n m) s (putD s r m) (addV assignCost assignCost)) => v) (twice_run s r n m)) twice_le)
+
+# Split the actual finite trace using Backward's prefix theorem, not
+# a shape axiom for Church-encoded statements.
+def SplitEval : Stmt -> Stmt -> MSt -> MSt -> Vec -> Prop :=
+  fun (a : Stmt) (b : Stmt) (s : MSt) (t : MSt) (v : Vec) => forall (P : Vec -> Prop),
+    (forall (u : MSt) (x : Vec) (y : Vec), Eval a s u x -> Eval b u t y -> P (addV x y)) -> P v
+theorem split_at : forall (a : Stmt) (b : Stmt), AsmWF a -> AsmWF b -> forall (F : Fetch), Unique F ->
+    CodeAt F zeroN (compileStmt (sequence a b)) -> Halt F (afterStmt zeroN (sequence a b)) ->
+    forall (s : MSt) (t : MSt) (v : Vec), Steps F zeroN s (afterStmt zeroN (sequence a b)) t v -> SplitEval a b s t v
+  by term fun (a : Stmt) (b : Stmt) (ha : AsmWF a) (hb : AsmWF b) (F : Fetch) (uf : Unique F)
+    (at : CodeAt F zeroN (compileStmt (sequence a b))) (stop : Halt F (afterStmt zeroN (sequence a b)))
+    (s : MSt) (t : MSt) (v : Vec) (run : Steps F zeroN s (afterStmt zeroN (sequence a b)) t v)
+    (P : Vec -> Prop) (k : forall (u : MSt) (x : Vec) (y : Vec), Eval a s u x -> Eval b u t y -> P (addV x y)) =>
+    stepsN_of_steps F zeroN s (afterStmt zeroN (sequence a b)) t v run (P v)
+      (fun (n : Count) (h : StepsN F n zeroN s (afterStmt zeroN (sequence a b)) t v) =>
+        decompose a ha F uf zeroN (afterStmt zeroN (sequence a b)) is_zero
+          (zone_halt F zeroN (compileStmt a) (afterStmt zeroN (sequence a b))
+            (codeAt_left F zeroN (compileStmt a) (compileStmt b) at) stop) t n s v h P
+          (fun (u : MSt) (x : Vec) (m : Count) (y : Vec) (e : Eval a s u x) (l : LeN m n)
+            (rest : StepsN F m (afterStmt zeroN a) u (afterStmt zeroN (sequence a b)) t y) =>
+            k u x y e (complete_at_end b hb F uf (afterStmt zeroN a) (after_count zeroN a is_zero (wf_stmt a ha))
+              (codeAt_right F zeroN (compileStmt a) (compileStmt b) at) stop u t y
+              (stepsN_to_steps F m (afterStmt zeroN a) u (afterStmt zeroN (sequence a b)) t y rest))))
+theorem split_eval : forall (a : Stmt) (b : Stmt), AsmWF a -> AsmWF b ->
+    forall (s : MSt) (t : MSt) (v : Vec), Eval (sequence a b) s t v -> SplitEval a b s t v
+  by term fun (a : Stmt) (b : Stmt) (ha : AsmWF a) (hb : AsmWF b) (s : MSt) (t : MSt) (v : Vec)
+    (e : Eval (sequence a b) s t v) => (fun (im : Image (compileStmt (sequence a b))) =>
+      split_at a b ha hb (fetch (compileStmt (sequence a b))) (fetch_unique (compileStmt (sequence a b)) im)
+        (codeAt_self (compileStmt (sequence a b))) (fetch_end (compileStmt (sequence a b)) im) s t v
+        (compile_run (sequence a b) s t v e)) (compile_image (sequence a b) (eval_stmt (sequence a b) s t v e))
+
+# Only the first reduced cost needs a generated-count hypothesis to
+# transport the right inequality through Church addition.
+def GeneratedV : Vec -> Prop := fun (x : Vec) => forall (Z : Prop),
+  (IsCount (x instrR) -> IsCount (x loadR) -> IsCount (x storeR) -> IsCount (x branchR) -> IsCount (x flushR) -> Z) -> Z
+def GeneratedCosts : Stmt -> Prop := fun (a : Stmt) =>
+  forall (s : MSt) (t : MSt) (x : Vec), Eval a s t x -> GeneratedV x
+theorem d_le_refl : forall (x : Vec), LeV x x
+  by term fun (x : Vec) (Z : Prop) (k : LeN (x instrR) (x instrR) ->
+    LeN (x loadR) (x loadR) ->
+    LeN (x storeR) (x storeR) ->
+    LeN (x branchR) (x branchR) ->
+    LeN (x flushR) (x flushR) -> Z) =>
+    k (nat_le_refl (x instrR)) (nat_le_refl (x loadR)) (nat_le_refl (x storeR)) (nat_le_refl (x branchR)) (nat_le_refl (x flushR))
+theorem d_le_trans : forall (x : Vec) (y : Vec) (z : Vec), LeV x y -> LeV y z -> LeV x z
+  by term fun (x : Vec) (y : Vec) (z : Vec) (h : LeV x y) (g : LeV y z) (Z : Prop)
+    (k : LeN (x instrR) (z instrR) ->
+    LeN (x loadR) (z loadR) ->
+    LeN (x storeR) (z storeR) ->
+    LeN (x branchR) (z branchR) ->
+    LeN (x flushR) (z flushR) -> Z) => h Z (fun (a0 : LeN (x instrR) (y instrR))
+      (a1 : LeN (x loadR) (y loadR))
+      (a2 : LeN (x storeR) (y storeR))
+      (a3 : LeN (x branchR) (y branchR))
+      (a4 : LeN (x flushR) (y flushR)) => g Z (fun (b0 : LeN (y instrR) (z instrR))
+      (b1 : LeN (y loadR) (z loadR))
+      (b2 : LeN (y storeR) (z storeR))
+      (b3 : LeN (y branchR) (z branchR))
+      (b4 : LeN (y flushR) (z flushR)) =>
+      k (nat_le_trans (x instrR) (y instrR) (z instrR) a0 b0)
+        (nat_le_trans (x loadR) (y loadR) (z loadR) a1 b1)
+        (nat_le_trans (x storeR) (y storeR) (z storeR) a2 b2)
+        (nat_le_trans (x branchR) (y branchR) (z branchR) a3 b3)
+        (nat_le_trans (x flushR) (y flushR) (z flushR) a4 b4)))
+theorem d_le_add : forall (x : Vec) (y : Vec) (u : Vec) (v : Vec),
+    GeneratedV x -> LeV x u -> LeV y v -> LeV (addV x y) (addV u v)
+  by term fun (x : Vec) (y : Vec) (u : Vec) (v : Vec) (c : GeneratedV x) (h : LeV x u) (g : LeV y v) (Z : Prop)
+    (k : LeN (addV x y instrR) (addV u v instrR) ->
+    LeN (addV x y loadR) (addV u v loadR) ->
+    LeN (addV x y storeR) (addV u v storeR) ->
+    LeN (addV x y branchR) (addV u v branchR) ->
+    LeN (addV x y flushR) (addV u v flushR) -> Z) => c Z (fun (c0 : IsCount (x instrR))
+      (c1 : IsCount (x loadR))
+      (c2 : IsCount (x storeR))
+      (c3 : IsCount (x branchR))
+      (c4 : IsCount (x flushR)) => h Z (fun (a0 : LeN (x instrR) (u instrR))
+      (a1 : LeN (x loadR) (u loadR))
+      (a2 : LeN (x storeR) (u storeR))
+      (a3 : LeN (x branchR) (u branchR))
+      (a4 : LeN (x flushR) (u flushR)) => g Z (fun (b0 : LeN (y instrR) (v instrR))
+      (b1 : LeN (y loadR) (v loadR))
+      (b2 : LeN (y storeR) (v storeR))
+      (b3 : LeN (y branchR) (v branchR))
+      (b4 : LeN (y flushR) (v flushR)) =>
+      k (nat_add_le_add (x instrR) (y instrR) (u instrR) (v instrR) c0 a0 b0)
+        (nat_add_le_add (x loadR) (y loadR) (u loadR) (v loadR) c1 a1 b1)
+        (nat_add_le_add (x storeR) (y storeR) (u storeR) (v storeR) c2 a2 b2)
+        (nat_add_le_add (x branchR) (y branchR) (u branchR) (v branchR) c3 a3 b3)
+        (nat_add_le_add (x flushR) (y flushR) (u flushR) (v flushR) c4 a4 b4))))
+theorem refines_refl : forall (a : Stmt), Refines a a
+  by term fun (a : Stmt) (s : MSt) (t : MSt) (x : Vec) (e : Eval a s t x) (Z : Prop)
+    (k : forall (y : Vec), Eval a s t y -> LeV x y -> Z) => k x e (d_le_refl x)
+theorem refines_trans : forall (a : Stmt) (b : Stmt) (c : Stmt), Refines a b -> Refines b c -> Refines a c
+  by term fun (a : Stmt) (b : Stmt) (c : Stmt) (f : Refines a b) (g : Refines b c)
+    (s : MSt) (t : MSt) (x : Vec) (e : Eval a s t x) (Z : Prop)
+    (k : forall (z : Vec), Eval c s t z -> LeV x z -> Z) => f s t x e Z
+      (fun (y : Vec) (h : Eval b s t y) (l : LeV x y) => g s t y h Z
+        (fun (z : Vec) (j : Eval c s t z) (m : LeV y z) => k z j (d_le_trans x y z l m)))
+theorem refines_seq : forall (a : Stmt) (b : Stmt) (c : Stmt) (d : Stmt),
+    AsmWF a -> AsmWF b -> GeneratedCosts a -> Refines a c -> Refines b d -> Refines (sequence a b) (sequence c d)
+  by term fun (a : Stmt) (b : Stmt) (c : Stmt) (d : Stmt) (ha : AsmWF a) (hb : AsmWF b) (gc : GeneratedCosts a)
+    (f : Refines a c) (g : Refines b d) (s : MSt) (t : MSt) (v : Vec) (e : Eval (sequence a b) s t v) =>
+    split_eval a b ha hb s t v e
+      (fun (w : Vec) => forall (Z : Prop), (forall (z : Vec), Eval (sequence c d) s t z -> LeV w z -> Z) -> Z)
+      (fun (u : MSt) (x : Vec) (y : Vec) (l : Eval a s u x) (r : Eval b u t y) (Z : Prop)
+        (k : forall (z : Vec), Eval (sequence c d) s t z -> LeV (addV x y) z -> Z) =>
+        f s u x l Z (fun (p : Vec) (i : Eval c s u p) (j : LeV x p) =>
+          g u t y r Z (fun (q : Vec) (m : Eval d u t q) (n : LeV y q) =>
+            k (addV p q) (eval_seq c d s u t p q i m) (d_le_add x y p q (gc s u x l) j n))))
+theorem assign_generated : forall (r : Count) (m : Count), GeneratedCosts (assignD r m)
+  by term fun (r : Count) (m : Count) (s : MSt) (t : MSt) (x : Vec) (e : Eval (assignD r m) s t x) =>
+    same_cost (putD s r m) assignCost t x (eval_det (assignD r m) s (putD s r m) assignCost (eval_basic (li r m) s) t x e)
+      GeneratedV (fun (Z : Prop) (k : IsCount w1 -> IsCount zeroN -> IsCount zeroN -> IsCount zeroN -> IsCount zeroN -> Z) =>
+        k (is_succ zeroN is_zero) is_zero is_zero is_zero is_zero)
