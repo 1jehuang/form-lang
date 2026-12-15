@@ -1,0 +1,76 @@
+import Design
+import SelfHost
+import CompilerReadback
+
+# Test the actual static cost of each basic, not a potentially forged tag.
+def ZeroStores : DLaw := fun (x : Vec) => EqN (x storeR) zeroN
+def noStoreB : DTest := fun (b : Basic) => ZeroStores (bcost b)
+def noStoreI : Instr -> Prop := fun (i : Instr) => forall (s : MSt) (d : Count), ZeroStores (costI (stepI i s d))
+def CleanCode : Code -> Prop := fun (c : Code) => forall (p : Count) (i : Instr), Cell c p i -> noStoreI i
+def storeFree : Stmt -> Prop := dCheck noStoreB CleanCode
+theorem clean_one : forall (i : Instr), noStoreI i -> CleanCode (oneI i)
+  by term fun (i : Instr) (h : noStoreI i) (p : Count) (j : Instr) (c : Cell (oneI i) p j) =>
+    c (fun (q : Count) (k : Instr) => noStoreI k) h
+theorem clean_join : forall (a : Code) (b : Code), CleanCode a -> CleanCode b -> CleanCode (joinI a b)
+  by term fun (a : Code) (b : Code) (f : CleanCode a) (g : CleanCode b)
+    (p : Count) (i : Instr) (c : Cell (joinI a b) p i) => c (fun (q : Count) (k : Instr) => noStoreI k) f g
+theorem clean_arm : forall (r : Count) (b : Code) (j : Instr), CleanCode b -> noStoreI j -> CleanCode (arm r b j)
+  by term fun (r : Count) (b : Code) (j : Instr) (h : CleanCode b) (g : noStoreI j) =>
+    clean_join (lead r b) (oneI j) (clean_join (oneI (bz r (past b))) b
+      (clean_one (bz r (past b)) (fun (s : MSt) (d : Count) => nat_refl zeroN)) h) (clean_one j g)
+
+# Even a jump escaping a pasted assembly block cannot reach a storing
+# instruction in this image. No block confinement premise for this law.
+def CompilesClean : Stmt -> Prop := fun (a : Stmt) => storeFree a -> CleanCode (compileStmt a)
+theorem compile_clean : forall (a : Stmt), IsStmt a -> CompilesClean a
+  by term fun (a : Stmt) (h : IsStmt a) => h CompilesClean
+    (fun (b : Basic) (v : noStoreB b) => clean_one (ibasic b) (fun (s : MSt) (d : Count) => v))
+    (fun (b : Stmt) (c : Stmt) (f : CompilesClean b) (g : CompilesClean c) (v : storeFree (sequence b c)) =>
+      v (CleanCode (compileStmt (sequence b c))) (fun (l : storeFree b) (r : storeFree c) =>
+        clean_join (compileStmt b) (compileStmt c) (f l) (g r)))
+    (fun (r : Count) (b : Stmt) (c : Stmt) (f : CompilesClean b) (g : CompilesClean c) (v : storeFree (ifz r b c)) =>
+      v (CleanCode (compileStmt (ifz r b c))) (fun (l : storeFree b) (u : storeFree c) =>
+        clean_join (arm r (compileStmt c) (jmp (over (compileStmt b)))) (compileStmt b)
+          (clean_arm r (compileStmt c) (jmp (over (compileStmt b))) (g u)
+            (fun (s : MSt) (d : Count) => nat_refl zeroN)) (f l)))
+    (fun (r : Count) (b : Stmt) (f : CompilesClean b) (v : storeFree b) =>
+      clean_arm r (compileStmt b) (back (span (compileStmt b))) (f v) (fun (s : MSt) (d : Count) => nat_refl zeroN))
+    (fun (d : Code) (im : Image d) (v : CleanCode d) => v)
+
+def CleanPath : Path := fun (a : Count) (s : MSt) (b : Count) (t : MSt) (x : Vec) => ZeroStores x
+theorem clean_edge : forall (c : Code), Image c -> CleanCode c -> DoI (fetch c) CleanPath
+  by term fun (c : Code) (im : Image c) (h : CleanCode c) (p : Count) (s : MSt) (i : Instr) (d : Count)
+    (hp : IsCount p) (z : Decided (guardI i s) d) (hd : IsCount (startI (stepI i s d)))
+    (f : fetch c (addN p (startI (stepI i s d))) i) => h (addN p (startI (stepI i s d))) i
+      (fetch_cell c im (addN p (startI (stepI i s d))) i f) s d
+theorem clean_plus : DAdd ZeroStores
+  by term fun (x : Vec) (y : Vec) (hx : ZeroStores x) (hy : ZeroStores y) =>
+    nat_symm (x storeR) zeroN hx (fun (n : Count) => EqN (addN n (y storeR)) zeroN)
+      (nat_symm (y storeR) zeroN hy (fun (n : Count) => EqN (addN zeroN n) zeroN) (nat_refl zeroN))
+theorem steps_noStore : forall (c : Code), Image c -> CleanCode c ->
+    forall (a : Count) (s : MSt) (b : Count) (t : MSt) (x : Vec), Steps (fetch c) a s b t x -> ZeroStores x
+  by term fun (c : Code) (im : Image c) (h : CleanCode c) (a : Count) (s : MSt) (b : Count) (t : MSt)
+    (x : Vec) (e : Steps (fetch c) a s b t x) => e CleanPath (fun (p : Count) (i : MSt) => nat_refl zeroN)
+      (fun (p : Count) (i : MSt) (q : Count) (u : MSt) (v : Vec) (r : Count) (o : MSt) (w : Vec)
+        (edge : Edge (fetch c) p i q u v) => clean_plus v w (edge CleanPath (clean_edge c im h)))
+theorem storeChecker : forall (a : Stmt) (s : MSt) (t : MSt) (x : Vec), Eval a s t x -> storeFree a -> ZeroStores x
+  by term d_sound noStoreB CleanCode ZeroStores (fun (b : Basic) (v : noStoreB b) => v)
+    (fun (d : Code) (s : MSt) (t : MSt) (x : Vec) (im : Image d) (e : MRun d s t x) (h : CleanCode d) =>
+      steps_noStore d im h zeroN s (pc (span d)) t x e) (nat_refl zeroN) clean_plus
+theorem machine_noStore : forall (a : Stmt), IsStmt a -> storeFree a ->
+    forall (s : MSt) (t : MSt) (x : Vec), MRun (compileStmt a) s t x -> ZeroStores x
+  by term fun (a : Stmt) (ia : IsStmt a) (h : storeFree a) (s : MSt) =>
+    steps_noStore (compileStmt a) (compile_image a ia) (compile_clean a ia h) zeroN s (pc (span (compileStmt a)))
+def CleanOutput : Count -> Stmt -> MSt -> Prop := fun (dst : Count) (a : Stmt) (t : MSt) =>
+  forall (i : MSt) (o : MSt) (x : Vec), BinaryRun (mem t) dst (compileStmt a) i o x -> ZeroStores x
+theorem self_hosted_noStore : forall (src : Count) (dst : Count) (p : Stmt), CompilerSpec src dst p ->
+    forall (a : Stmt), WireStmt a -> storeFree a -> forall (s : MSt), InputAt src a s -> forall (Z : Prop),
+    (forall (t : MSt) (c : Vec), Eval p s t c -> OutputAt dst a t -> Executes dst a t -> CleanOutput dst a t -> Z) -> Z
+  by term fun (src : Count) (dst : Count) (p : Stmt) (hp : CompilerSpec src dst p)
+    (a : Stmt) (wa : WireStmt a) (h : storeFree a) (s : MSt) (input : InputAt src a s) (Z : Prop)
+    (k : forall (t : MSt) (c : Vec), Eval p s t c -> OutputAt dst a t -> Executes dst a t -> CleanOutput dst a t -> Z) =>
+    self_hosted_correct src dst p hp a wa s input Z (fun (t : MSt) (c : Vec) (e : Eval p s t c)
+      (out : OutputAt dst a t) (run : Executes dst a t) => k t c e out run
+        (fun (i : MSt) (o : MSt) (x : Vec) (b : BinaryRun (mem t) dst (compileStmt a) i o x) =>
+          machine_noStore a (wire_stmt_is a wa) h i o x
+            (binary_to_machine (compileStmt a) (mem t) dst (compile_wire a wa) out i o x b)))
