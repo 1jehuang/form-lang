@@ -32,6 +32,15 @@ private theorem afterReload {z : XSt} (sp : z.r RSP = BootWrapped.stack true)
     Ready (ServicePlatformExitReset.output z) := by
   exact reloadReady service sp df hit read
 
+theorem dispatch {x z k} (h : BootCallSite.Ready x true false)
+    (path : XSteps Dispatch.program 0 (issue service x) 24 z k) :
+    Ready (ServicePlatformExitReset.output z) := by
+  obtain ⟨_,en,sv,_,_,read⟩ := prepare h
+  obtain ⟨_,sp,_,_,call⟩ := issued h
+  obtain ⟨w,run,stop,zsp,_,_,ret,_,stable⟩ := Dispatch.Low.wrapped_stable en _ sv
+  obtain ⟨rfl,_⟩ := ret_det stop path run
+  exact afterReload (zsp.trans sp) ret.2.2.2 (stable.hit (call.hit (h.page true))) (stable.hit read)
+
 theorem ready {ram : Bytes} {zr : XSt} {a : ServicePlatformIntRun.Event} {u : Sys.X86Trap.St}
     {s : XSt} {m : Bytes} {gf : Nat → Nat} {e : ServicePlatformIntRun.Event}
     {B : Nat} {lsr : Nat → Nat} {p : ServiceRun.Pair staged B lsr}
@@ -40,11 +49,8 @@ theorem ready {ram : Bytes} {zr : XSt} {a : ServicePlatformIntRun.Event} {u : Sy
     (o : ServicePlatformFinalTail.Done p zr a s e t n y z) :
     Ready (ServicePlatformExitReset.output z) := by
   have h := ServiceDispatch.ready d.sample.incoming o.report.ready o.retired.effect
-  obtain ⟨_,en,sv,_,_,read⟩ := prepare h
-  obtain ⟨_,sp,_,_,call⟩ := issued h
-  obtain ⟨w,run,stop,zsp,_,_,ret,_,stable⟩ := Dispatch.Low.wrapped_stable en _ sv
-  obtain ⟨rfl,_⟩ := ret_det stop o.retired.branch.run run
-  exact afterReload (zsp.trans sp) ret.2.2.2 (stable.hit (call.hit (h.page true))) (stable.hit read)
+  exact dispatch h o.retired.branch.run
 
+#print axioms dispatch
 #print axioms ready
 end FormLang.Architecture.ServicePlatformDoneEntry
