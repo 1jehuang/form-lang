@@ -1,0 +1,127 @@
+import Refine
+import Order
+
+# Core's operations are small. Each annotated opcode a : A decodes to a
+# real operation or a ghost instruction. The elimination evidence rules
+# out arbitrary non-constructor inhabitants of the option fold.
+def GhostTag : Type -> Type2 := fun (O : Type) => forall (X : Type1), (O -> X) -> X -> X
+def realTag : forall (O : Type), O -> GhostTag O :=
+  fun (O : Type) (o : O) (X : Type1) (some : O -> X) (none : X) => some o
+def ghostTag : forall (O : Type), GhostTag O :=
+  fun (O : Type) (X : Type1) (some : O -> X) (none : X) => none
+def IsTag : forall (O : Type), GhostTag O -> Prop :=
+  fun (O : Type) (a : GhostTag O) => forall (P : GhostTag O -> Prop),
+    (forall (o : O), P (realTag O o)) -> P (ghostTag O) -> P a
+theorem is_real : forall (O : Type) (o : O), IsTag O (realTag O o)
+  by term fun (O : Type) (o : O) (P : GhostTag O -> Prop) (r : forall (x : O), P (realTag O x))
+    (g : P (ghostTag O)) => r o
+theorem is_ghost : forall (O : Type), IsTag O (ghostTag O)
+  by term fun (O : Type) (P : GhostTag O -> Prop) (r : forall (x : O), P (realTag O x)) (g : P (ghostTag O)) => g
+
+# T represents S x G. Only the first projection equation is needed to
+# erase ghosts. The second one describes the ghost update independently.
+def FstPair : forall (S : Type) (G : Type) (T : Type), (T -> S) -> (S -> G -> T) -> Prop :=
+  fun (S : Type) (G : Type) (T : Type) (fst : T -> S) (pair : S -> G -> T) =>
+    forall (s : S) (g : G), Eq S (fst (pair s g)) s
+def SndPair : forall (S : Type) (G : Type) (T : Type), (T -> G) -> (S -> G -> T) -> Prop :=
+  fun (S : Type) (G : Type) (T : Type) (snd : T -> G) (pair : S -> G -> T) =>
+    forall (s : S) (g : G), Eq G (snd (pair s g)) g
+def withGhost : forall (O : Type) (S : Type) (G : Type) (T : Type) (C : Type), C ->
+    (O -> Step S C) -> (T -> S) -> (T -> G) -> (S -> G -> T) -> (G -> G) -> GhostTag O -> Step T C :=
+  fun (O : Type) (S : Type) (G : Type) (T : Type) (C : Type) (zero : C) (ops : O -> Step S C)
+    (fst : T -> S) (snd : T -> G) (pair : S -> G -> T) (update : G -> G) (a : GhostTag O) =>
+    a (Step T C) (fun (o : O) => step T C (fun (t : T) => pair (post S C (ops o) (fst t)) (snd t))
+        (fun (t : T) => cost S C (ops o) (fst t)))
+      (step T C (fun (t : T) => pair (fst t) (update (snd t))) (fun (t : T) => zero))
+theorem ghost_update : forall (O : Type) (S : Type) (G : Type) (T : Type) (C : Type) (zero : C)
+    (ops : O -> Step S C) (fst : T -> S) (snd : T -> G) (pair : S -> G -> T) (update : G -> G),
+    SndPair S G T snd pair -> forall (t : T),
+    Eq G (snd (post T C (withGhost O S G T C zero ops fst snd pair update (ghostTag O)) t)) (update (snd t))
+  by term fun (O : Type) (S : Type) (G : Type) (T : Type) (C : Type) (zero : C)
+    (ops : O -> Step S C) (fst : T -> S) (snd : T -> G) (pair : S -> G -> T) (update : G -> G)
+    (law : SndPair S G T snd pair) (t : T) => law (fst t) (update (snd t))
+theorem ghost_preserved : forall (O : Type) (S : Type) (G : Type) (T : Type) (C : Type) (zero : C)
+    (ops : O -> Step S C) (fst : T -> S) (snd : T -> G) (pair : S -> G -> T) (update : G -> G),
+    SndPair S G T snd pair -> forall (o : O) (t : T),
+    Eq G (snd (post T C (withGhost O S G T C zero ops fst snd pair update (realTag O o)) t)) (snd t)
+  by term fun (O : Type) (S : Type) (G : Type) (T : Type) (C : Type) (zero : C)
+    (ops : O -> Step S C) (fst : T -> S) (snd : T -> G) (pair : S -> G -> T) (update : G -> G)
+    (law : SndPair S G T snd pair) (o : O) (t : T) => law (post S C (ops o) (fst t)) (snd t)
+
+# Both translations operate on actual Core programs. The lifted guards
+# consult fst only. A ghost instruction in the shipped code becomes skip.
+def lift : forall (A : Type) (S : Type) (T : Type), (T -> S) -> Prog A S -> Prog A T :=
+  fun (A : Type) (S : Type) (T : Type) (fst : T -> S) => compile A S A T fst (op A T)
+def eraseOp : forall (O : Type) (S : Type), GhostTag O -> Prog O S :=
+  fun (O : Type) (S : Type) (a : GhostTag O) (X : Type1) (run : O -> X) (nil : X)
+    (thenDo : X -> X -> X) (branch : (S -> Bool) -> X -> X -> X) (loop : Count -> X -> X) => a X run nil
+def erase : forall (A : Type) (O : Type) (S : Type), (A -> GhostTag O) -> Prog A S -> Prog O S :=
+  fun (A : Type) (O : Type) (S : Type) (tag : A -> GhostTag O) =>
+    compile A S O S (fun (s : S) => s) (fun (a : A) => eraseOp O S (tag a))
+theorem erase_fold_rel : forall (A : Type) (O : Type) (S : Type) (tag : A -> GhostTag O),
+    (forall (a : A), IsTag O (tag a)) -> forall (p : Prog A S), FoldRel A S p -> FoldRel O S (erase A O S tag p)
+  by term fun (A : Type) (O : Type) (S : Type) (tag : A -> GhostTag O) (h : forall (a : A), IsTag O (tag a)) =>
+    compile_fold_rel A S O S (fun (s : S) => s) (fun (a : A) => eraseOp O S (tag a))
+      (fun (a : A) => fold_rel O S (eraseOp O S (tag a))
+        (h a (fun (x : GhostTag O) => Built O S (eraseOp O S x)) (built_op O S) (built_skip O S)))
+
+theorem erase_op_sim : forall (O : Type) (S : Type) (G : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step S C) (fst : T -> S) (snd : T -> G)
+    (pair : S -> G -> T) (update : G -> G), FstPair S G T fst pair -> forall (a : GhostTag O), IsTag O a ->
+    Sim S T C fst (withGhost O S G T C zero ops fst snd pair update a) (exec O S C zero add ops (eraseOp O S a))
+  by term fun (O : Type) (S : Type) (G : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step S C) (fst : T -> S) (snd : T -> G)
+    (pair : S -> G -> T) (update : G -> G) (law : FstPair S G T fst pair) (a : GhostTag O) (h : IsTag O a) =>
+    h (fun (x : GhostTag O) => Sim S T C fst (withGhost O S G T C zero ops fst snd pair update x)
+        (exec O S C zero add ops (eraseOp O S x)))
+      (fun (o : O) (t : T) (P : S -> C -> Prop) => law (post S C (ops o) (fst t)) (snd t)
+        (fun (s : S) => P s (cost S C (ops o) (fst t))))
+      (fun (t : T) (P : S -> C -> Prop) => law (fst t) (update (snd t)) (fun (s : S) => P s zero))
+
+theorem erase_sim : forall (A : Type) (O : Type) (S : Type) (G : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (ops : O -> Step S C) (fst : T -> S) (snd : T -> G)
+    (pair : S -> G -> T) (update : G -> G) (tag : A -> GhostTag O), FstPair S G T fst pair ->
+    (forall (a : A), IsTag O (tag a)) -> forall (p : Prog A S), FoldRel A S p ->
+    Sim S T C fst (exec A T C zero add (fun (a : A) => withGhost O S G T C zero ops fst snd pair update (tag a))
+      (lift A S T fst p)) (exec O S C zero add ops (erase A O S tag p))
+  by term fun (A : Type) (O : Type) (S : Type) (G : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (fst : T -> S) (snd : T -> G) (pair : S -> G -> T) (update : G -> G)
+    (tag : A -> GhostTag O) (law : FstPair S G T fst pair) (h : forall (a : A), IsTag O (tag a))
+    (p : Prog A S) (hp : FoldRel A S p) =>
+    hp (Step T C) (Step S C) (fun (a : A) => withGhost O S G T C zero ops fst snd pair update (tag a))
+      (fun (a : A) => exec O S C zero add ops (eraseOp O S (tag a)))
+      (skipC T C zero) (skipC S C zero) (seqC T C add) (seqC S C add)
+      (fun (c : S -> Bool) => iteC T C (fun (t : T) => c (fst t)))
+      (fun (c : S -> Bool) => iteC S C (fun (s : S) => c s))
+      (iterC T C zero add) (iterC S C zero add) (Sim S T C fst)
+      (fun (a : A) => erase_op_sim O S G T C zero add ops fst snd pair update law (tag a) (h a))
+      (sim_skip S T C zero fst) (sim_seq S T C add fst)
+      (fun (c : S -> Bool) => sim_ite S T C fst (fun (s : S) => c s)) (sim_iter S T C zero add fst)
+
+# A check must actually preserve the state and charge k on Inv. No
+# behavior is required outside Inv. No subtraction or cancellation on C.
+def CheckOn : forall (S : Type) (C : Type), (S -> Prop) -> C -> Step S C -> Prop :=
+  fun (S : Type) (C : Type) (inv : S -> Prop) (k : C) (f : Step S C) =>
+    forall (s : S), inv s -> Both (Eq S (post S C f s) s) (Eq C (cost S C f s) k)
+def Saved : forall (S : Type) (C : Type), (C -> C -> C) -> C -> Step S C -> Step S C -> S -> Prop :=
+  fun (S : Type) (C : Type) (add : C -> C -> C) (k : C) (before : Step S C) (after : Step S C) (s : S) =>
+    Both (Eq S (post S C before s) (post S C after s)) (Eq C (cost S C before s) (add k (cost S C after s)))
+theorem drop_checked_step : forall (S : Type) (C : Type) (add : C -> C -> C) (inv : S -> Prop) (k : C)
+    (f : Step S C), CheckOn S C inv k f -> forall (p : Step S C) (s : S), inv s ->
+    Saved S C add k (seqC S C add f p) p s
+  by term fun (S : Type) (C : Type) (add : C -> C -> C) (inv : S -> Prop) (k : C) (f : Step S C)
+    (h : CheckOn S C inv k f) (p : Step S C) (s : S) (hs : inv s) =>
+    h s hs (Saved S C add k (seqC S C add f p) p s)
+      (fun (e : Eq S (post S C f s) s) (d : Eq C (cost S C f s) k) =>
+        both_intro (Eq S (post S C p (post S C f s)) (post S C p s))
+          (Eq C (add (cost S C f s) (cost S C p (post S C f s))) (add k (cost S C p s)))
+          (congr S S (post S C p) (post S C f s) s e)
+          (d (fun (x : C) => Eq C (add (cost S C f s) (cost S C p (post S C f s))) (add x (cost S C p s)))
+            (congr S C (fun (t : S) => add (cost S C f s) (cost S C p t)) (post S C f s) s e)))
+theorem remove_check : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (chk : O) (inv : S -> Prop) (k : C), CheckOn S C inv k (ops chk) ->
+    forall (p : Prog O S) (s : S), inv s ->
+    Saved S C add k (exec O S C zero add ops (seq O S (op O S chk) p)) (exec O S C zero add ops p) s
+  by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : O -> Step S C) (chk : O) (inv : S -> Prop) (k : C) (h : CheckOn S C inv k (ops chk)) (p : Prog O S) =>
+    drop_checked_step S C add inv k (ops chk) h (exec O S C zero add ops p)
