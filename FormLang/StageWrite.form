@@ -1,0 +1,116 @@
+import StageRange
+
+# The low side uses the very CommitW consumed by a WorkRun continuation.
+# The high side is needed to protect scratch input and previously pushed
+# tasks. Both include exactness (no newly introduced competing value).
+def WritesS : Regs -> Count -> Words -> Regs -> Prop :=
+  fun (m : Regs) (p : Count) (w : Words) (t : Regs) => Both (CommitW m p w t) (Above m (ahead p w) t)
+theorem wrote_commit : forall (m : Regs) (p : Count) (w : Words) (t : Regs), WritesS m p w t -> CommitW m p w t
+  by term fun (m : Regs) (p : Count) (w : Words) (t : Regs) =>
+    both_left (CommitW m p w t) (Above m (ahead p w) t)
+theorem wrote_above : forall (m : Regs) (p : Count) (w : Words) (t : Regs), WritesS m p w t -> Above m (ahead p w) t
+  by term fun (m : Regs) (p : Count) (w : Words) (t : Regs) =>
+    both_right (CommitW m p w t) (Above m (ahead p w) t)
+theorem wrote_below : forall (m : Regs) (p : Count) (w : Words) (t : Regs), WritesS m p w t -> Below m (pc p) t
+  by term fun (m : Regs) (p : Count) (w : Words) (t : Regs) (h : WritesS m p w t) =>
+    wrote_commit m p w t h t (below_refl t (ahead p w)) (Below m (pc p) t)
+      (fun (l : Below m (pc p) t) (a : At t p w) => l)
+theorem wrote_at : forall (m : Regs) (p : Count) (w : Words) (t : Regs), WritesS m p w t -> At t p w
+  by term fun (m : Regs) (p : Count) (w : Words) (t : Regs) (h : WritesS m p w t) =>
+    commit_at m p w t (wrote_commit m p w t h)
+theorem below_join : forall (m : Regs) (p : Count) (t : Regs) (u : Regs), Below m p t -> Below t p u -> Below m p u
+  by term fun (m : Regs) (p : Count) (t : Regs) (u : Regs) (f : Below m p t) (g : Below t p u)
+    (a : Count) (v : Count) (h : LtN a p) (x : Reads m a v) => g a v h (f a v h x)
+theorem below_shrink : forall (m : Regs) (p : Count) (q : Count) (t : Regs), LeN p q -> Below m q t -> Below m p t
+  by term fun (m : Regs) (p : Count) (q : Count) (t : Regs) (l : LeN p q) (f : Below m q t)
+    (a : Count) (v : Count) (h : LtN a p) => f a v (nat_le_trans (succN a) p q h l)
+theorem write_empty : forall (m : Regs) (p : Count), WritesS m p noneW m
+  by term fun (m : Regs) (p : Count) => both_intro (CommitW m p noneW m) (Above m (pc p) m)
+    (fun (u : Regs) (f : Below m (pc p) u) (Z : Prop) (k : Below m (pc p) u -> At u p noneW -> Z) =>
+      k f (at_empty u p)) (above_refl m (pc p))
+theorem write_word : forall (m : Regs) (p : Count) (x : Count) (t : Regs),
+    IsCount p -> Reads t (pc p) x -> Kept m t (pc p) -> WritesS m p (word x) t
+  by term fun (m : Regs) (p : Count) (x : Count) (t : Regs) (hp : IsCount p) (h : Reads t (pc p) x)
+    (g : Kept m t (pc p)) =>
+    both_intro (CommitW m p (word x) t) (Above m (addN p w1) t)
+      (fun (u : Regs) (f : Below t (addN p w1) u) (Z : Prop) (k : Below m (pc p) u -> At u p (word x) -> Z) =>
+        k (fun (i : Count) (v : Count) (e : LtN i (pc p)) (r : Reads m i v) =>
+          f i v (nat_le_trans (succN i) (pc p) (addN p w1) e (le_ahead p (word x) hp (flat_word x)))
+            (g i v (diff_left (pc p) i (is_add p zeroN hp is_zero) e) r))
+          (at_word u p x (f (pc p) x (inc_bound p hp) h)))
+      (fun (i : Count) (v : Count) (e : LeN (addN p w1) i) =>
+        g i v (diff_right (pc p) i (is_add p zeroN hp is_zero)
+          (nat_le_trans (succN p) (addN p w1) i (inc_bound p hp) e)))
+
+theorem write_cat : forall (m : Regs) (p : Count) (a : Words) (t : Regs) (b : Words) (u : Regs),
+    IsCount (ahead p a) -> Flat b -> WritesS m p a t -> WritesS t (ahead p a) b u -> WritesS m p (catW a b) u
+  by term fun (m : Regs) (p : Count) (a : Words) (t : Regs) (b : Words) (u : Regs)
+    (hp : IsCount (ahead p a)) (hb : Flat b) (x : WritesS m p a t) (y : WritesS t (ahead p a) b u) =>
+    both_intro (CommitW m p (catW a b) u) (Above m (ahead p (catW a b)) u)
+      (commit_cat m p a t b u (wrote_commit m p a t x) (wrote_commit t (ahead p a) b u y))
+      (fun (i : Count) (v : Count) (g : LeN (ahead p (catW a b)) i) (r : Reads m i v) =>
+        wrote_above t (ahead p a) b u y i v g (wrote_above m p a t x i v
+          (nat_le_trans (ahead p a) (ahead p (catW a b)) i (le_ahead (ahead p a) b hp hb) g) r))
+theorem write_before : forall (m : Regs) (t : Regs) (p : Count) (w : Words) (u : Regs),
+    Carries m t -> WritesS t p w u -> WritesS m p w u
+  by term fun (m : Regs) (t : Regs) (p : Count) (w : Words) (u : Regs) (f : Carries m t) (h : WritesS t p w u) =>
+    both_intro (CommitW m p w u) (Above m (ahead p w) u)
+      (fun (v : Regs) (a : Below u (ahead p w) v) (Z : Prop) (k : Below m (pc p) v -> At v p w -> Z) =>
+        wrote_commit t p w u h v a Z (fun (b : Below t (pc p) v) =>
+          k (fun (i : Count) (x : Count) (l : LtN i (pc p)) (r : Reads m i x) => b i x l (f i x r))))
+      (fun (i : Count) (x : Count) (l : LeN (ahead p w) i) (r : Reads m i x) =>
+        wrote_above t p w u h i x l (f i x r))
+theorem write_after : forall (m : Regs) (p : Count) (w : Words) (t : Regs) (u : Regs),
+    WritesS m p w t -> Carries t u -> WritesS m p w u
+  by term fun (m : Regs) (p : Count) (w : Words) (t : Regs) (u : Regs) (h : WritesS m p w t) (f : Carries t u) =>
+    both_intro (CommitW m p w u) (Above m (ahead p w) u)
+      (fun (v : Regs) (a : Below u (ahead p w) v) => wrote_commit m p w t h v
+        (fun (i : Count) (x : Count) (l : LtN i (ahead p w)) (r : Reads t i x) => a i x l (f i x r)))
+      (fun (i : Count) (x : Count) (l : LeN (ahead p w) i) (r : Reads m i x) =>
+        f i x (wrote_above m p w t h i x l r))
+theorem write_at_step : forall (s : MSt) (a : MSt) (b : MSt) (t : MSt) (p : Count) (x : Count),
+    IsCount p -> RM s a -> Reads (mem b) (pc p) x -> Kept (mem a) (mem b) (pc p) -> RM b t ->
+    WritesS (mem s) p (word x) (mem t)
+  by term fun (s : MSt) (a : MSt) (b : MSt) (t : MSt) (p : Count) (x : Count) (hp : IsCount p)
+    (u : RM s a) (h : Reads (mem b) (pc p) x) (g : Kept (mem a) (mem b) (pc p)) (v : RM b t) =>
+    write_before (mem s) (mem a) p (word x) (mem t) u
+      (write_after (mem a) p (word x) (mem b) (mem t) (write_word (mem a) p x (mem b) hp h g) v)
+
+# It is enough for each read of the frozen graph to be outside the slice
+# being written. This covers both copy directions with the same loop proof.
+def SeparateS : Regs -> Count -> Count -> Prop := fun (m : Regs) (p : Count) (q : Count) =>
+  forall (a : Count) (v : Count), Reads m a v -> forall (Z : Prop), (LtN a p -> Z) -> (LeN q a -> Z) -> Z
+theorem separate_left : forall (m : Regs) (a : Count) (b : Count) (p : Count) (q : Count),
+    Fenced m a b -> LeN b p -> SeparateS m p q
+  by term fun (m : Regs) (a : Count) (b : Count) (p : Count) (q : Count) (h : Fenced m a b) (e : LeN b p)
+    (i : Count) (x : Count) (r : Reads m i x) (Z : Prop) (l : LtN i p -> Z) (u : LeN q i -> Z) =>
+    l (nat_le_trans (succN i) b p (both_right (LeN a i) (LtN i b) (h i x r)) e)
+theorem separate_right : forall (m : Regs) (a : Count) (b : Count) (p : Count) (q : Count),
+    Fenced m a b -> LeN q a -> SeparateS m p q
+  by term fun (m : Regs) (a : Count) (b : Count) (p : Count) (q : Count) (h : Fenced m a b) (e : LeN q a)
+    (i : Count) (x : Count) (r : Reads m i x) (Z : Prop) (l : LtN i p -> Z) (u : LeN q i -> Z) =>
+    u (nat_le_trans q a i e (both_left (LeN a i) (LtN i b) (h i x r)))
+theorem separate_shrink : forall (m : Regs) (a : Count) (b : Count) (p : Count) (q : Count),
+    SeparateS m a b -> LeN a p -> LeN q b -> SeparateS m p q
+  by term fun (m : Regs) (a : Count) (b : Count) (p : Count) (q : Count)
+    (h : SeparateS m a b) (e : LeN a p) (f : LeN q b)
+    (i : Count) (x : Count) (r : Reads m i x) (Z : Prop) (l : LtN i p -> Z) (u : LeN q i -> Z) =>
+    h i x r Z (fun (s : LtN i a) => l (nat_le_trans (succN i) a p s e))
+      (fun (s : LeN b i) => u (nat_le_trans q b i f s))
+theorem write_keeps : forall (m : Regs) (s : Regs) (p : Count) (w : Words) (t : Regs),
+    SeparateS m (pc p) (ahead p w) -> Carries m s -> WritesS s p w t -> Carries m t
+  by term fun (m : Regs) (s : Regs) (p : Count) (w : Words) (t : Regs) (sep : SeparateS m (pc p) (ahead p w))
+    (f : Carries m s) (h : WritesS s p w t) (i : Count) (x : Count) (r : Reads m i x) =>
+    sep i x r (Reads t i x)
+      (fun (l : LtN i (pc p)) => wrote_below s p w t h i x l (f i x r))
+      (fun (u : LeN (ahead p w) i) => wrote_above s p w t h i x u (f i x r))
+theorem write_view : forall (m : Regs) (p : Count) (a : Words) (b : Words) (t : Regs),
+    EqN (wordLen a) (wordLen b) -> ViewW a b -> WritesS m p a t -> WritesS m p b t
+  by term fun (m : Regs) (p : Count) (a : Words) (b : Words) (t : Regs)
+    (e : EqN (wordLen a) (wordLen b)) (v : ViewW a b) (h : WritesS m p a t) =>
+    both_intro (CommitW m p b t) (Above m (ahead p b) t)
+      (fun (u : Regs) (f : Below t (ahead p b) u) (Z : Prop) (k : Below m (pc p) u -> At u p b -> Z) =>
+        wrote_commit m p a t h u
+          (nat_symm (wordLen a) (wordLen b) e (fun (n : Count) => Below t (addN p n) u) f) Z
+          (fun (g : Below m (pc p) u) (j : At u p a) => k g (v u p j)))
+      (e (fun (n : Count) => Above m (addN p n) t) (wrote_above m p a t h))

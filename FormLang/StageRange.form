@@ -1,0 +1,87 @@
+import StageDrain
+import StageMath
+
+# A Flat view need not reveal its component offsets by reduction. Transport
+# the whole At assertion across a frame instead of assuming WordAt bounded
+# for arbitrary Church terms. Strengthen the induction at concatenation.
+def FlatJoin : (Words -> Prop) -> Prop := fun (P : Words -> Prop) =>
+  forall (a : Words) (b : Words), Flat a -> Flat b -> P a -> P b -> P (catW a b)
+theorem flat_ind : forall (P : Words -> Prop), P noneW -> (forall (x : Count), P (word x)) ->
+    FlatJoin P -> FView P -> forall (w : Words), Flat w -> P w
+  by term fun (P : Words -> Prop) (z : P noneW) (f : forall (x : Count), P (word x))
+    (j : FlatJoin P) (v : FView P) (w : Words) (h : Flat w) =>
+    both_right (Flat w) (P w) (h (fun (a : Words) => Both (Flat a) (P a))
+      (both_intro (Flat noneW) (P noneW) flat_empty z)
+      (fun (x : Count) => both_intro (Flat (word x)) (P (word x)) (flat_word x) (f x))
+      (fun (a : Words) (b : Words) (x : Both (Flat a) (P a)) (y : Both (Flat b) (P b))
+        (Z : Prop) (k : Flat (catW a b) -> P (catW a b) -> Z) =>
+        x Z (fun (ha : Flat a) (sa : P a) => y Z (fun (hb : Flat b) (sb : P b) =>
+          k (flat_cat a b ha hb) (j a b ha hb sa sb))))
+      (fun (a : Words) (b : Words) (e : SameW a b) (x : Both (Flat a) (P a))
+        (Z : Prop) (k : Flat b -> P b -> Z) => x Z (fun (ha : Flat a) (sa : P a) =>
+          k (flat_view a b e ha) (v a b e sa))))
+theorem count_ahead : forall (p : Count) (w : Words), IsCount p -> Flat w -> IsCount (ahead p w)
+  by term fun (p : Count) (w : Words) (hp : IsCount p) (hw : Flat w) =>
+    is_add p (wordLen w) hp (flat_length w hw)
+theorem le_ahead : forall (p : Count) (w : Words), IsCount p -> Flat w -> LeN (pc p) (ahead p w)
+  by term fun (p : Count) (w : Words) (hp : IsCount p) (hw : Flat w) =>
+    nat_add_le_add_left zeroN (wordLen w) p hp (flat_length w hw)
+
+def SpanFrame : Regs -> Count -> Count -> Regs -> Prop :=
+  fun (m : Regs) (p : Count) (q : Count) (n : Regs) =>
+    forall (a : Count) (x : Count), LeN p a -> LtN a q -> Reads m a x -> Reads n a x
+def TransportW : Words -> Prop := fun (w : Words) => forall (m : Regs) (p : Count) (n : Regs),
+  IsCount p -> At m p w -> SpanFrame m (pc p) (ahead p w) n -> At n p w
+theorem transport_cat : FlatJoin TransportW
+  by term fun (a : Words) (b : Words) (ha : Flat a) (hb : Flat b) (x : TransportW a) (y : TransportW b)
+    (m : Regs) (p : Count) (n : Regs) (hp : IsCount p) (h : At m p (catW a b))
+    (f : SpanFrame m (pc p) (ahead p (catW a b)) n) =>
+    at_cat n p a b
+      (x m p n hp (at_left m p a b h) (fun (i : Count) (v : Count) (l : LeN (pc p) i) (r : LtN i (ahead p a)) =>
+        f i v l (nat_le_trans (succN i) (ahead p a) (ahead p (catW a b)) r
+          (le_ahead (ahead p a) b (count_ahead p a hp ha) hb))))
+      (y m (ahead p a) n (count_ahead p a hp ha) (at_right m p a b h)
+        (fun (i : Count) (v : Count) (l : LeN (ahead p a) i) =>
+          f i v (nat_le_trans (pc p) (ahead p a) i (le_ahead p a hp ha) l)))
+theorem transport_view : FView TransportW
+  by term fun (a : Words) (b : Words) (e : SameW a b) (x : TransportW a)
+    (m : Regs) (p : Count) (n : Regs) (hp : IsCount p) (h : At m p b) (f : SpanFrame m (pc p) (ahead p b) n) =>
+    e (At n p b) (fun (l : EqN (wordLen a) (wordLen b)) (u : ViewW a b) (v : ViewW b a) =>
+      u n p (x m p n hp (v m p h) (nat_symm (wordLen a) (wordLen b) l
+        (fun (z : Count) => SpanFrame m (pc p) (addN p z) n) f)))
+theorem flat_transport : forall (w : Words), Flat w -> TransportW w
+  by term flat_ind TransportW
+    (fun (m : Regs) (p : Count) (n : Regs) (hp : IsCount p) (h : At m p noneW) (f : SpanFrame m (pc p) (pc p) n) =>
+      at_empty n p)
+    (fun (x : Count) (m : Regs) (p : Count) (n : Regs) (hp : IsCount p) (h : At m p (word x))
+      (f : SpanFrame m (pc p) (addN p w1) n) =>
+      at_word n p x (f (pc p) x (nat_le_refl (pc p)) (inc_bound p hp) (read_word m p x h)))
+    transport_cat transport_view
+
+# Restrict a possibly partial memory graph to the protected input interval.
+# Even arbitrary callers of a trace rule can then read only that interval.
+def InSpan : Count -> Count -> Count -> Prop := fun (p : Count) (q : Count) (i : Count) =>
+  Both (LeN p i) (LtN i q)
+def SliceS : Regs -> Count -> Count -> Regs := fun (m : Regs) (p : Count) (q : Count) (i : Count) (v : Count) =>
+  Both (InSpan p q i) (m i v)
+def Fenced : Regs -> Count -> Count -> Prop := fun (m : Regs) (p : Count) (q : Count) =>
+  forall (i : Count) (v : Count), Reads m i v -> InSpan p q i
+theorem slice_fenced : forall (m : Regs) (p : Count) (q : Count), Fenced (SliceS m p q) p q
+  by term fun (m : Regs) (p : Count) (q : Count) (i : Count) (v : Count) (h : Reads (SliceS m p q) i v) =>
+    both_left (InSpan p q i) (m i v) (valueW (SliceS m p q i) v h)
+theorem slice_reads : forall (m : Regs) (p : Count) (q : Count), Carries (SliceS m p q) m
+  by term fun (m : Regs) (p : Count) (q : Count) (i : Count) (v : Count) (h : Reads (SliceS m p q) i v) =>
+    valueW (SliceS m p q i) v h (Reads m i v) (fun (r : InSpan p q i) (x : m i v) =>
+      both_intro (m i v) (forall (y : Count), m i y -> EqN v y) x
+        (fun (y : Count) (f : m i y) => uniqueW (SliceS m p q i) v h y
+          (both_intro (InSpan p q i) (m i y) r f)))
+theorem slice_frame : forall (m : Regs) (p : Count) (q : Count), SpanFrame m p q (SliceS m p q)
+  by term fun (m : Regs) (p : Count) (q : Count) (i : Count) (v : Count)
+    (l : LeN p i) (r : LtN i q) (h : Reads m i v) =>
+    both_intro (SliceS m p q i v) (forall (y : Count), SliceS m p q i y -> EqN v y)
+      (both_intro (InSpan p q i) (m i v) (both_intro (LeN p i) (LtN i q) l r) (valueW (m i) v h))
+      (fun (y : Count) (f : SliceS m p q i y) => uniqueW (m i) v h y (both_right (InSpan p q i) (m i y) f))
+theorem slice_at : forall (w : Words) (m : Regs) (p : Count), Flat w -> IsCount p -> At m p w ->
+    At (SliceS m (pc p) (ahead p w)) p w
+  by term fun (w : Words) (m : Regs) (p : Count) (hw : Flat w) (hp : IsCount p) (h : At m p w) =>
+    flat_transport w hw m p (SliceS m (pc p) (ahead p w)) hp h (slice_frame m (pc p) (ahead p w))
