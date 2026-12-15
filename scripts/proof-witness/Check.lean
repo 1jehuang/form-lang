@@ -228,7 +228,7 @@ private def shareState (x : XSt) (ranges : List (Nat × Nat)) : {y // y = x} := 
   exact ⟨{x with m := {x.m with mem := m.val}}, by rw [m.property]⟩
 
 private def shareDispatch (x : XSt) : {y // y = x} :=
-  shareState x [(0x100228,78), (0x100d90,5), (0x101000,26), (0x102800,4), (0x103000,1),
+  shareState x [(0x100220,79), (0x100d90,5), (0x101000,26), (0x102800,4), (0x103000,1),
     (0x104000,1), (0x105000,2), (0x106000,5), (0x107000,4), (0x108fc0,8),
     (0x109000,6), (0x10cf10,30), (0x10d000,1), (0x10e000,1), (0x10f000,2),
     (0x110000,5), (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,6), (0x116f50,22), (0x200000,58),
@@ -237,7 +237,7 @@ private def shareDispatch (x : XSt) : {y // y = x} :=
 -- Share the reset snapshot before checking it. Subsequent byte walks
 -- revisit every wiped word, including after B returns from its wrapper.
 private def shareResetB (x : XSt) : {y // y = x} :=
-  shareState x [(0x100d90,5), (0x101030,8), (0x100330,11), (0x101000,2), (0x101070,8), (0x1010c0,2),
+  shareState x [(0x100220,30), (0x100d90,5), (0x101030,8), (0x100330,11), (0x101000,2), (0x101070,8), (0x1010c0,2),
     (0x103000,1), (0x104000,1), (0x105000,1), (0x109000,1),
     (0x10d000,1), (0x10e000,1), (0x10f000,2), (0x110000,5),
     (0x111000,3), (0x111ff8,2), (0x112fc0,8), (0x113000,2),
@@ -349,14 +349,33 @@ private def checkDone (a b : BootSerialReturn.S) (w : XSt) (lsr : Nat → Nat)
 #print axioms checkPlan
 #print axioms checkDone
 
+-- Materialize each proved-equal view once, not on every byte fetch.
+private def handlerBytes (m : BootByteWalk.Bytes) : IO BootByteWalk.Bytes := do
+  let ranges := [(0x100223,237), (0x100383,138), (0x101010,52)]
+  ranges.foldlM (fun ram (a,n) => pure (shareRange ram a n).val) m
+
+private def checkHandlerFrame (x : XSt) (s : BootSerialReturn.S) : IO Unit := do
+  let sp := x.r RSP
+  unless s.x.r RSP + 128 == sp && s.x.m.mem (s.x.r RSP) == 0x100295 &&
+      s.x.r 0 == x.m.cr3 && s.x.m.cr3 == x.m.cr3 && !s.x.df do
+    throw (IO.userError "wrong handler stack, CALL return, CR3 or DF")
+  for r in BootInterrupt.regs, k in [:15] do
+    unless s.x.m.mem (sp - 8*(k+1)) == x.r r do
+      throw (IO.userError s!"wrong handler save for register {r}")
+
+#print axioms ServicePlatformFrontStep.entered
+#print axioms ServicePlatformRouteStep.handler
+#print axioms checkHandlerFrame
+
 -- Continue the same polling stream from the live interrupt. As for A,
 -- reset and dispatch are word projections, not a replay of quota hooks.
 private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
     (controls : Bool) (period : Nat) (rowA : BootSerialReturn.S) : IO Unit := do
   let x := ServicePlatformExitWarm.irqAt true (e.kernel cpu)
-  let m := (shareRange (shareRange e.ram 0x100383 138).val 0x101010 52).val
-  let some s := ServicePlatformRouteStep.enter m x
+  let m ← handlerBytes e.ram
+  let some s := ServicePlatformRouteStep.handler m x
     | throw (IO.userError "B exit guard refused")
+  checkHandlerFrame x s
   unless s.pc == 0x1003cc && !s.x.cf && !s.x.zf do
     throw (IO.userError "wrong B row entry PC or flags")
   let lsr := fun i : Nat => if (i+1) % period == 0 then 0x20 else 0
@@ -589,28 +608,38 @@ private def checkRouteControls (m : BootByteWalk.Bytes) (x : XSt) : IO Unit := d
   let put := fun (y : XSt) (a v : Nat) =>
     { y with m := { y.m with mem := fun j => if j == a then v else y.m.mem j } }
   let p := BootTraceSample.physical false
+  let sp := x.r RSP
+  -- Keep CS valid on the shifted stack so the stack comparison itself fails.
+  let shifted := put (x.set RSP (sp-8)) (sp+16) 0x23
+  for bad in [shifted, put x (sp+24) 8, put x (x.m.mem BootInterrupt.current + 8) 0,
+      put x sp 32] do
+    if (ServicePlatformFrontStep.enter m bad).isSome then
+      throw (IO.userError "synchronous CALL accepted wrong stack, CS, root or timer")
   let zero := put x p 0
   for bad in [put x (x.r RSP) 128, put x (x.r RSP) 130, put x p 2, put x (p+8) 256, zero] do
-    if (ServicePlatformRouteStep.enter m bad).isSome then
+    if (ServicePlatformRouteStep.handler m bad).isSome then
       throw (IO.userError "guard accepted invalid vector, status or value")
   let ok := put zero (p+8) 0
-  let some s := ServicePlatformRouteStep.enter m ok | throw (IO.userError "guard refused 0/0")
+  let some s := ServicePlatformRouteStep.handler m ok | throw (IO.userError "guard refused 0/0")
   unless s.pc == 0x1003cc && !s.x.cf && s.x.zf do throw (IO.userError "wrong 0/0 entry")
-  for a in [0x100383,0x10039d,0x1003a7,0x1003b5,0x1003bf,0x1003c6] do
+  for a in [0x100239,0x10023a,0x100240,0x100246,0x10025d,0x100265,0x10026c,0x10026f,
+      0x100275,0x100278,0x10027c,0x100282,0x100288,0x100290,0x100291,
+      0x100383,0x10039d,0x1003a7,0x1003b5,0x1003bf,0x1003c6] do
     let bad := fun j => if j == a then 0 else m j
-    if (ServicePlatformRouteStep.enter bad ok).isSome then
+    if (ServicePlatformRouteStep.handler bad ok).isSome then
       throw (IO.userError s!"guard accepted corrupt opcode at {a}")
-  IO.println "PASS: exit guard vector, status, range, zero pair and opcode controls"
+  IO.println "PASS: handler stack, CS, root, timer, CALL, exit guard vector, status, range, zero pair and opcode controls"
 
 #print axioms ServicePlatformRouteStep.replay
-#print axioms ServicePlatformRouteStep.entered
+#print axioms ServicePlatformRouteStep.guarded
 #print axioms checkRouteControls
 private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes)
     (scratch : FormLang.Sys.X86Trap.St) (controls : Bool) : IO Unit := do
   let x := ServicePlatformExitWarm.irq k
-  let m := (shareRange (shareRange m 0x100383 138).val 0x101010 52).val
-  let some s := ServicePlatformRouteStep.enter m x
+  let m ← handlerBytes m
+  let some s := ServicePlatformRouteStep.handler m x
     | throw (IO.userError "A exit guard refused")
+  checkHandlerFrame x s
   unless s.pc == 0x1003cc && !s.x.cf && !s.x.zf do
     throw (IO.userError "wrong A row entry PC or flags")
   for (period,n,reads) in [(1,871,52),(2,1027,104)] do
