@@ -1,0 +1,191 @@
+import Gap
+import Cost
+import Claims
+
+# The gap may vary with the input. A claim about every correct competitor
+# at that same input is strictly more informative than a worst-case bound.
+def InstanceOptimal : forall (A : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> (C -> C -> C) -> Run A S C -> Spec S -> A -> (S -> C) -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C)
+    (run : Run A S C) (spec : Spec S) (p : A) (gap : S -> C) =>
+    Both (Meets S C spec (run p)) (GapVsAny A S C le add run spec p gap)
+
+theorem instance_of_optimal : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run A S C) (spec : Spec S) (p : A),
+    TransLE C le -> RightZeroLE C le zero add -> Optimal A S C le run spec p ->
+    InstanceOptimal A S C le add run spec p (fun (s : S) => zero)
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run A S C) (spec : Spec S) (p : A)
+    (tr : TransLE C le) (rz : RightZeroLE C le zero add) (h : Optimal A S C le run spec p) =>
+    both_intro (Meets S C spec (run p)) (GapVsAny A S C le add run spec p (fun (s : S) => zero))
+      (optimal_meets A S C le run spec p h)
+      (fun (q : A) (hq : Meets S C spec (run q)) (s : S) =>
+        tr (cost S C (run p) s) (cost S C (run q) s) (add (cost S C (run q) s) zero)
+          (lowerBound_of_optimal A S C le run spec p h q hq s)
+          (both_right (le (add (cost S C (run q) s) zero) (cost S C (run q) s))
+            (le (cost S C (run q) s) (add (cost S C (run q) s) zero)) (rz (cost S C (run q) s))))
+
+theorem instance_to_optimal : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run A S C) (spec : Spec S) (p : A),
+    TransLE C le -> RightZeroLE C le zero add -> InstanceOptimal A S C le add run spec p (fun (s : S) => zero) ->
+    Optimal A S C le run spec p
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run A S C) (spec : Spec S) (p : A)
+    (tr : TransLE C le) (rz : RightZeroLE C le zero add)
+    (h : InstanceOptimal A S C le add run spec p (fun (s : S) => zero)) =>
+    h (Optimal A S C le run spec p) (fun (hp : Meets S C spec (run p))
+      (hg : GapVsAny A S C le add run spec p (fun (s : S) => zero)) =>
+      both_intro (Meets S C spec (run p)) (LowerBound A S C le run spec (cost S C (run p))) hp
+        (fun (q : A) (hq : Meets S C spec (run q)) =>
+          within_gap_zero S C le zero add tr rz (run p) (cost S C (run q)) (hg q hq)))
+
+theorem instance_of_gap : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C)
+    (run : Run A S C) (spec : Spec S) (p : A) (lb : S -> C) (gap : S -> C),
+    ReflLE C le -> TransLE C le -> MonoAdd C le add -> Meets S C spec (run p) ->
+    LowerBound A S C le run spec lb -> WithinGap S C le add (run p) lb gap ->
+    InstanceOptimal A S C le add run spec p gap
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (add : C -> C -> C)
+    (run : Run A S C) (spec : Spec S) (p : A) (lb : S -> C) (gap : S -> C)
+    (r : ReflLE C le) (tr : TransLE C le) (mono : MonoAdd C le add) (hp : Meets S C spec (run p))
+    (hl : LowerBound A S C le run spec lb) (hg : WithinGap S C le add (run p) lb gap) =>
+    both_intro (Meets S C spec (run p)) (GapVsAny A S C le add run spec p gap) hp
+      (gap_vs_any A S C le add run spec p lb gap r tr mono hl hg)
+
+# Dominance is defined on genuine vectors, not a scalarization or an
+# abstract asymmetric ordering. The witness resource can depend on q and s.
+def StrictAtSome : forall (R : Type), Cost R -> Cost R -> Prop :=
+  fun (R : Type) (a : Cost R) (b : Cost R) =>
+    forall (Z : Prop), (forall (r : R), LtN (a r) (b r) -> Z) -> Z
+def Dominates : forall (R : Type), Cost R -> Cost R -> Prop :=
+  fun (R : Type) (a : Cost R) (b : Cost R) => Both (LeCost R a b) (StrictAtSome R a b)
+
+theorem dominates_of_le : forall (R : Type) (a : Cost R) (b : Cost R) (c : Cost R),
+    LeCost R a b -> Dominates R b c -> Dominates R a c
+  by term fun (R : Type) (a : Cost R) (b : Cost R) (c : Cost R) (h : LeCost R a b) (d : Dominates R b c) =>
+    d (Dominates R a c) (fun (l : LeCost R b c) (some : StrictAtSome R b c) =>
+      both_intro (LeCost R a c) (StrictAtSome R a c) (cost_le_trans R a b c h l)
+        (fun (Z : Prop) (k : forall (r : R), LtN (a r) (c r) -> Z) =>
+          some Z (fun (r : R) (lt : LtN (b r) (c r)) => k r (nat_lt_of_le_of_lt (a r) (b r) (c r) (h r) lt))))
+
+theorem not_dominates_of_ge : forall (R : Type) (a : Cost R) (b : Cost R),
+    IsCost R b -> LeCost R b a -> Dominates R a b -> VoidP
+  by term fun (R : Type) (a : Cost R) (b : Cost R) (valid : IsCost R b) (h : LeCost R b a) (d : Dominates R a b) =>
+    d VoidP (fun (l : LeCost R a b) (some : StrictAtSome R a b) =>
+      some VoidP (fun (r : R) => nat_not_lt_of_ge (b r) (a r) (valid r) (h r)))
+
+def Undominated : forall (A : Type2) (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> Run A S C -> Spec S -> A -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) =>
+    forall (q : A), Meets S C spec (run q) -> forall (s : S),
+      Dominates R (view (cost S C (run q) s)) (view (cost S C (run p) s)) -> VoidP
+def Pareto : forall (A : Type2) (S : Type) (C : Type) (R : Type),
+    (C -> Cost R) -> Run A S C -> Spec S -> A -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) =>
+    Both (Meets S C spec (run p)) (Undominated A S C R view run spec p)
+
+theorem pareto_of_optimal : forall (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A), Counts R C view ->
+    Optimal A S C (ObsLE R C view) run spec p -> Pareto A S C R view run spec p
+  by term fun (A : Type2) (S : Type) (C : Type) (R : Type) (view : C -> Cost R)
+    (run : Run A S C) (spec : Spec S) (p : A) (valid : Counts R C view)
+    (h : Optimal A S C (ObsLE R C view) run spec p) =>
+    both_intro (Meets S C spec (run p)) (Undominated A S C R view run spec p)
+      (optimal_meets A S C (ObsLE R C view) run spec p h)
+      (fun (q : A) (hq : Meets S C spec (run q)) (s : S) =>
+        not_dominates_of_ge R (view (cost S C (run q) s)) (view (cost S C (run p) s))
+          (valid (cost S C (run p) s)) (lowerBound_of_optimal A S C (ObsLE R C view) run spec p h q hq s))
+
+# Cover a correct rival once, then transport its strictly improving resource
+# through the pointwise upper cost inequality. No total order is required.
+theorem pareto_transfer : forall (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type) (R : Type)
+    (view : C -> Cost R) (abs : T -> S) (run : Run A S C) (low : Run B T C),
+    Complete A S B T C (ObsLE R C view) abs run low -> forall (spec : Spec S) (p : A) (q : B),
+    Sim S T C abs (low q) (run p) -> Pareto A S C R view run spec p ->
+    Pareto B T C R view low (pull S T abs spec) q
+  by term fun (A : Type2) (S : Type) (B : Type2) (T : Type) (C : Type) (R : Type)
+    (view : C -> Cost R) (abs : T -> S) (run : Run A S C) (low : Run B T C)
+    (hc : Complete A S B T C (ObsLE R C view) abs run low) (spec : Spec S) (p : A) (q : B)
+    (ex : Sim S T C abs (low q) (run p)) (h : Pareto A S C R view run spec p) =>
+    h (Pareto B T C R view low (pull S T abs spec) q)
+      (fun (mp : Meets S C spec (run p)) (best : Undominated A S C R view run spec p) =>
+        both_intro (Meets T C (pull S T abs spec) (low q)) (Undominated B T C R view low (pull S T abs spec) q)
+          (meets_transfer S T C abs (low q) (run p) spec (sim_post S T C abs (low q) (run p) ex) mp)
+          (fun (r : B) (mr : Meets T C (pull S T abs spec) (low r)) (t : T)
+            (d : Dominates R (view (cost T C (low r) t)) (view (cost T C (low q) t))) =>
+            covered_meets A S B T C (ObsLE R C view) abs run low hc spec r mr VoidP
+              (fun (a : A) (ma : Meets S C spec (run a)) (l : NoMore S T C (ObsLE R C view) abs (low r) (run a)) =>
+                best a ma (abs t) (dominates_of_le R (view (cost S C (run a) (abs t)))
+                  (view (cost T C (low r) t)) (view (cost S C (run p) (abs t))) (l t)
+                  (sim_cost S T C abs (low q) (run p) ex t
+                    (fun (x : C) => Dominates R (view (cost T C (low r) t)) (view x)) d)))))
+
+theorem pareto_compile : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (R : Type)
+    (zero : C) (add : C -> C -> C) (view : C -> Cost R) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C), Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    CompleteExec O S L T C zero add (ObsLE R C view) abs upper lower -> forall (spec : Spec S) (p : Prog O S),
+    FoldRel O S p -> Pareto (Prog O S) S C R view (exec O S C zero add upper) spec p ->
+    Pareto (Prog L T) T C R view (exec L T C zero add lower) (pull S T abs spec) (compile O S L T abs code p)
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (R : Type)
+    (zero : C) (add : C -> C -> C) (view : C -> Cost R) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) (ex : Exact O S L T C abs code upper (exec L T C zero add lower))
+    (hc : CompleteExec O S L T C zero add (ObsLE R C view) abs upper lower)
+    (spec : Spec S) (p : Prog O S) (hp : FoldRel O S p) =>
+    pareto_transfer (Prog O S) S (Prog L T) T C R view abs (exec O S C zero add upper)
+      (exec L T C zero add lower) hc spec p (compile O S L T abs code p)
+      (compile_sim O S L T C zero add abs code upper lower ex p hp)
+
+# Only OptimalIn restricts the design space. The subject must itself be
+# in the class, and every correct member remains eligible as a rival.
+def ClassBound : forall (A : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> Run A S C -> (A -> Prop) -> Spec S -> A -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C)
+    (design : A -> Prop) (spec : Spec S) (p : A) => forall (q : A), design q ->
+    Meets S C spec (run q) -> forall (s : S), le (cost S C (run p) s) (cost S C (run q) s)
+def OptimalIn : forall (A : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> Run A S C -> (A -> Prop) -> Spec S -> A -> Prop :=
+  fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run A S C)
+    (design : A -> Prop) (spec : Spec S) (p : A) =>
+    Both (design p) (Both (Meets S C spec (run p)) (ClassBound A S C le run design spec p))
+
+theorem optimal_in_of_optimal : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (run : Run A S C) (design : A -> Prop) (spec : Spec S) (p : A),
+    design p -> Optimal A S C le run spec p -> OptimalIn A S C le run design spec p
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (run : Run A S C) (design : A -> Prop) (spec : Spec S) (p : A) (member : design p)
+    (h : Optimal A S C le run spec p) =>
+    both_intro (design p) (Both (Meets S C spec (run p)) (ClassBound A S C le run design spec p)) member
+      (both_intro (Meets S C spec (run p)) (ClassBound A S C le run design spec p)
+        (optimal_meets A S C le run spec p h)
+        (fun (q : A) (d : design q) => lowerBound_of_optimal A S C le run spec p h q))
+
+def AnyDesign : forall (A : Type2), A -> Prop := fun (A : Type2) (p : A) => VoidP -> VoidP
+theorem optimal_in_univ : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (run : Run A S C) (spec : Spec S) (p : A),
+    OptimalIn A S C le run (AnyDesign A) spec p -> Optimal A S C le run spec p
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (run : Run A S C) (spec : Spec S) (p : A) (h : OptimalIn A S C le run (AnyDesign A) spec p) =>
+    h (Optimal A S C le run spec p) (fun (d : AnyDesign A p)
+      (best : Both (Meets S C spec (run p)) (ClassBound A S C le run (AnyDesign A) spec p)) =>
+      best (Optimal A S C le run spec p) (fun (mp : Meets S C spec (run p))
+        (l : ClassBound A S C le run (AnyDesign A) spec p) =>
+        both_intro (Meets S C spec (run p)) (LowerBound A S C le run spec (cost S C (run p))) mp
+          (fun (q : A) => l q (fun (v : VoidP) => v))))
+
+# The conjecture is stmt name on a singleton Claims ledger. It is *not*
+# asserted: the returned Claim still needs a LedgerHolds proof to use it.
+theorem conditionalOptimal : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run A S C) (spec : Spec S) (p : A)
+    (Name : Type) (stmt : Name -> Prop) (name : Name) (lb : S -> C),
+    TransLE C le -> RightZeroLE C le zero add -> (stmt name -> LowerBound A S C le run spec lb) ->
+    Meets S C spec (run p) -> WithinGap S C le add (run p) lb (fun (s : S) => zero) ->
+    Claim Name stmt (ledgerCons Name name (ledgerNil Name)) (Optimal A S C le run spec p)
+  by term fun (A : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run A S C) (spec : Spec S) (p : A)
+    (Name : Type) (stmt : Name -> Prop) (name : Name) (lb : S -> C)
+    (tr : TransLE C le) (rz : RightZeroLE C le zero add) (bound : stmt name -> LowerBound A S C le run spec lb)
+    (hp : Meets S C spec (run p)) (hg : WithinGap S C le add (run p) lb (fun (s : S) => zero))
+    (holds : LedgerHolds Name stmt (ledgerCons Name name (ledgerNil Name))) =>
+    optimal_of_gap_zero A S C le zero add run spec p lb tr rz
+      (bound (holds name (ledger_mem_head Name name (ledgerNil Name)))) hp hg
