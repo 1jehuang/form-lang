@@ -1,0 +1,123 @@
+import StageStart
+import StageWorkEval
+
+# At the copy boundary the source can be forgotten, including any part
+# that the output will overwrite. All reads in the work trace below are
+# on the newly made interval, whose survival through the push is proved
+# by start_site.
+def startCode : Count -> Stmt := fun (dst : Count) => sequence (initStack dst) mainLoop
+def copyCode : Count -> Stmt := fun (dst : Count) => sequence copy (startCode dst)
+def moveCode : Count -> Count -> Stmt := fun (src : Count) (dst : Count) =>
+  sequence (initCopy src dst) (copyCode dst)
+
+def Rule_init_stack_eval : Prop := forall (dst : Count) (b : Count) (d : Count) (s : MSt) (Q : PostS),
+    IsCount d -> Rg s w9 (pc d) -> Rg s w20 (pc b) ->
+    (forall (t : MSt), WritesS (mem s) d (triple zeroN (pc b) (pc b)) (mem t) ->
+      Rg t w8 (addN d w3) -> Rg t w9 dst -> Rg t w10 d -> Rg t w19 w3 -> Q t) -> Runs (initStack dst) s Q
+theorem cut_init_stack_eval : CutS -> Rule_init_stack_eval
+  by term fun (u : CutS) => u Rule_init_stack_eval init_stack_eval
+
+def Rule_init_copy_eval : Prop := forall (src : Count) (dst : Count) (w : Words) (n : Count) (s : MSt) (Q : PostS), IsCount src
+  -> Flat w -> IsCount n -> Rg s w1 (ahead src w) -> Rg s w2 (pc n) -> (forall (t : MSt), RM s t -> Rg t w1 src -> Rg
+  t w3 (wordLen w) -> Rg t w9 (scratchS src dst w n) -> Rg t w20 (scratchS src dst w n) -> Q t) -> Runs (initCopy src
+  dst) s Q
+theorem cut_init_copy_eval : CutS -> Rule_init_copy_eval
+  by term fun (u : CutS) => u Rule_init_copy_eval init_copy_eval
+
+def Rule_main_eval : Prop := forall (m : Regs) (b : Count) (d : Count) (p : Count) (x : Words) (s : MSt) (Q : PostS),
+    WorkRun m b (pending noneW b) noneW x -> IsCount p -> LeN (ahead p x) b ->
+    Site m b d (pending noneW b) p (mem s) s -> Rg s w19 w3 ->
+    (forall (t : MSt), At (mem t) p x -> Q t) -> Runs mainLoop s Q
+theorem cut_main_eval : CutS -> Rule_main_eval
+  by term fun (u : CutS) => u Rule_main_eval main_eval
+
+def Rule_work_run : Prop := forall (s : Stmt), IsStmt s -> forall (m : Regs) (b : Count) (a : Count) (w : Words),
+    Flat w -> At m a (ser s) -> WorkRun m b (pending w a) w (assemble (compileStmt s))
+theorem cut_work_run : CutS -> Rule_work_run
+  by term fun (u : CutS) => u Rule_work_run work_run
+
+theorem start_eval : forall (a : Stmt) (b : Count) (dst : Count) (s : MSt) (Q : PostS),
+    IsStmt a -> IsCount b -> IsCount dst -> LeN (ahead dst (assemble (compileStmt a))) b ->
+    At (mem s) b (ser a) -> Rg s w9 (ahead b (ser a)) -> Rg s w20 (pc b) ->
+    (forall (t : MSt), At (mem t) dst (assemble (compileStmt a)) -> Q t) -> Runs (startCode dst) s Q
+  by term fun (a : Stmt) (b : Count) (dst : Count) (s : MSt) (Q : PostS)
+    (ha : IsStmt a) (hb : IsCount b) (hp : IsCount dst) (l : LeN (ahead dst (assemble (compileStmt a))) b)
+    (hin : At (mem s) b (ser a)) (op : Rg s w9 (ahead b (ser a))) (root : Rg s w20 (pc b))
+    (k : forall (t : MSt), At (mem t) dst (assemble (compileStmt a)) -> Q t) =>
+    (fun (fw : Flat (ser a)) (hd : IsCount (ahead b (ser a))) =>
+      run_seq (initStack dst) mainLoop s Q
+        (cut_init_stack_eval (count_cut b hb) dst b (ahead b (ser a)) s (NextS mainLoop Q) hd op root
+          (fun (t : MSt) (wr : WritesS (mem s) (ahead b (ser a)) (triple zeroN (pc b) (pc b)) (mem t))
+            (sp : Rg t w8 (addN (ahead b (ser a)) w3)) (out : Rg t w9 dst) (sb : Rg t w10 (ahead b (ser a)))
+            (nz : Rg t w19 w3) =>
+            cut_main_eval (count_cut b hb) (SliceS (mem s) (pc b) (ahead b (ser a))) b (ahead b (ser a)) dst
+              (assemble (compileStmt a)) t Q
+              (cut_work_run (count_cut b hb) a ha (SliceS (mem s) (pc b) (ahead b (ser a))) b b noneW flat_empty
+                (slice_at (ser a) (mem s) b fw hb hin)) hp l
+              (start_site dst b (ahead b (ser a)) s t hp hb hd
+                (nat_le_trans dst (ahead dst (assemble (compileStmt a))) b
+                  (nat_le_add_right dst (imageLen (compileStmt a)) hp
+                    (flat_length (assemble (compileStmt a)) (flat_image (compileStmt a) (compile_image a ha)))) l)
+                (nat_le_add_right b (wordLen (ser a)) hb (flat_length (ser a) fw)) wr sp out sb)
+              nz k))) (flat_ser a ha) (count_ahead b (ser a) hb (flat_ser a ha))
+
+def Rule_start_eval : Prop := forall (a : Stmt) (b : Count) (dst : Count) (s : MSt) (Q : PostS),
+    IsStmt a -> IsCount b -> IsCount dst -> LeN (ahead dst (assemble (compileStmt a))) b ->
+    At (mem s) b (ser a) -> Rg s w9 (ahead b (ser a)) -> Rg s w20 (pc b) ->
+    (forall (t : MSt), At (mem t) dst (assemble (compileStmt a)) -> Q t) -> Runs (startCode dst) s Q
+theorem cut_start_eval : CutS -> Rule_start_eval
+  by term fun (u : CutS) => u Rule_start_eval start_eval
+
+# The source and the temporary destination are disjoint by scratch_input.
+# The copy's postcondition supplies both the new exact input and the
+# stack base. Its register frame supplies the still-live root address.
+theorem copy_input : forall (a : Stmt) (src : Count) (b : Count) (dst : Count) (s : MSt) (Q : PostS),
+    IsStmt a -> IsCount src -> IsCount b -> IsCount dst -> LeN (ahead src (ser a)) b ->
+    LeN (ahead dst (assemble (compileStmt a))) b -> At (mem s) src (ser a) ->
+    Rg s w1 src -> Rg s w3 (wordLen (ser a)) -> Rg s w9 b -> Rg s w20 b ->
+    (forall (t : MSt), At (mem t) dst (assemble (compileStmt a)) -> Q t) -> Runs (copyCode dst) s Q
+  by term fun (a : Stmt) (src : Count) (b : Count) (dst : Count) (s : MSt) (Q : PostS)
+    (ha : IsStmt a) (hs : IsCount src) (hb : IsCount b) (hp : IsCount dst) (l : LeN (ahead src (ser a)) b)
+    (r : LeN (ahead dst (assemble (compileStmt a))) b) (hin : At (mem s) src (ser a))
+    (rp : Rg s w1 src) (len : Rg s w3 (wordLen (ser a))) (op : Rg s w9 b) (root : Rg s w20 b)
+    (k : forall (t : MSt), At (mem t) dst (assemble (compileStmt a)) -> Q t) =>
+    run_seq copy (startCode dst) s Q
+      (cut_copy_eval (count_cut b hb) (ser a) (SliceS (mem s) (pc src) (ahead src (ser a))) src b s
+        (NextS (startCode dst) Q) (flat_ser a ha) hb (slice_at (ser a) (mem s) src (flat_ser a ha) hs hin)
+        (separate_left (SliceS (mem s) (pc src) (ahead src (ser a))) (pc src) (ahead src (ser a)) (pc b)
+          (ahead b (ser a)) (slice_fenced (mem s) (pc src) (ahead src (ser a)))
+          (nat_symm (pc b) b (nat_add_zero b hb) (LeN (ahead src (ser a))) l))
+        (slice_reads (mem s) (pc src) (ahead src (ser a))) (eta_rg s w1 src hs rp) (eta_rg s w9 b hb op) len
+        (fun (t : MSt) (f : CopyFrame s t) (wr : WritesS (mem s) b (ser a) (mem t)) (o : Rg t w9 (ahead b (ser a))) =>
+          cut_start_eval (count_cut b hb) a b dst t Q ha hb hp r (wrote_at (mem s) b (ser a) (mem t) wr) o
+            (f w20 rd1_20 rd3_20 rd4_20 rd5_20 rd9_20 (pc b) (eta_rg s w20 b hb root)) k))
+
+def Rule_copy_input : Prop := forall (a : Stmt) (src : Count) (b : Count) (dst : Count) (s : MSt) (Q : PostS),
+    IsStmt a -> IsCount src -> IsCount b -> IsCount dst -> LeN (ahead src (ser a)) b ->
+    LeN (ahead dst (assemble (compileStmt a))) b -> At (mem s) src (ser a) ->
+    Rg s w1 src -> Rg s w3 (wordLen (ser a)) -> Rg s w9 b -> Rg s w20 b ->
+    (forall (t : MSt), At (mem t) dst (assemble (compileStmt a)) -> Q t) -> Runs (copyCode dst) s Q
+theorem cut_copy_input : CutS -> Rule_copy_input
+  by term fun (u : CutS) => u Rule_copy_input copy_input
+
+# The first scan counted the exact serialized width and instruction count.
+# The two inequalities establish the noninterference conditions for copy
+# and for *all* later output writes independently.
+theorem move_eval : forall (a : Stmt) (src : Count) (dst : Count) (s : MSt) (Q : PostS),
+    IsStmt a -> IsCount src -> IsCount dst -> At (mem s) src (ser a) ->
+    Rg s w1 (ahead src (ser a)) -> Rg s w2 (pc (sizeI a)) ->
+    (forall (t : MSt), At (mem t) dst (assemble (compileStmt a)) -> Q t) -> Runs (moveCode src dst) s Q
+  by term fun (a : Stmt) (src : Count) (dst : Count) (s : MSt) (Q : PostS)
+    (ha : IsStmt a) (hs : IsCount src) (hp : IsCount dst) (hin : At (mem s) src (ser a))
+    (end : Rg s w1 (ahead src (ser a))) (size : Rg s w2 (pc (sizeI a)))
+    (k : forall (t : MSt), At (mem t) dst (assemble (compileStmt a)) -> Q t) =>
+    run_seq (initCopy src dst) (copyCode dst) s Q
+      (cut_init_copy_eval (count_cut src hs) src dst (ser a) (sizeI a) s (NextS (copyCode dst) Q)
+        hs (flat_ser a ha) (is_sizeI a ha) end size
+        (fun (t : MSt) (f : RM s t) (rp : Rg t w1 src) (len : Rg t w3 (wordLen (ser a)))
+          (op : Rg t w9 (scratchS src dst (ser a) (sizeI a))) (root : Rg t w20 (scratchS src dst (ser a) (sizeI a))) =>
+          cut_copy_input (count_cut src hs) a src (scratchS src dst (ser a) (sizeI a)) dst t Q ha hs
+            (scratch_count src dst (ser a) (sizeI a) hs hp (flat_ser a ha) (is_sizeI a ha)) hp
+            (scratch_input src dst (ser a) (sizeI a) hs hp (flat_ser a ha) (is_sizeI a ha))
+            (scratch_output src dst (ser a) (sizeI a) hs hp (flat_ser a ha) (is_sizeI a ha))
+            (carry_at (mem s) (mem t) src (ser a) f hin) rp len op root k))

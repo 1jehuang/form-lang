@@ -1,0 +1,32 @@
+import StageInit
+import StageSite
+
+# Only the scratch slice, not an arbitrary supergraph, is protected by
+# the loop invariant. Restricting the graph does not discard any input
+# word or allow a second value at a protected address.
+theorem frozen_span : forall (m : Regs) (b : Count) (d : Count), IsCount b -> Fenced (SliceS m (pc b) d) b d
+  by term fun (m : Regs) (b : Count) (d : Count) (hb : IsCount b) =>
+    nat_add_zero b hb (fun (i : Count) => Fenced (SliceS m (pc b) d) i d) (slice_fenced m (pc b) d)
+theorem eta_rg : forall (s : MSt) (i : Count) (p : Count), IsCount p -> Rg s i p -> Rg s i (pc p)
+  by term fun (s : MSt) (i : Count) (p : Count) (hp : IsCount p) =>
+    rg_eq s i p (pc p) (nat_symm (pc p) p (nat_add_zero p hp))
+theorem start_site : forall (dst : Count) (b : Count) (d : Count) (s : MSt) (t : MSt),
+    IsCount dst -> IsCount b -> IsCount d -> LeN dst b -> LeN b d ->
+    WritesS (mem s) d (triple zeroN (pc b) (pc b)) (mem t) ->
+    Rg t w8 (addN d w3) -> Rg t w9 dst -> Rg t w10 d ->
+    Site (SliceS (mem s) (pc b) d) b d (pending noneW b) dst (mem t) t
+  by term fun (dst : Count) (b : Count) (d : Count) (s : MSt) (t : MSt)
+    (hp : IsCount dst) (hb : IsCount b) (hd : IsCount d) (l : LeN dst b) (bd : LeN b d)
+    (wr : WritesS (mem s) d (triple zeroN (pc b) (pc b)) (mem t))
+    (sp : Rg t w8 (addN d w3)) (op : Rg t w9 dst) (sb : Rg t w10 d) =>
+    site_make (SliceS (mem s) (pc b) d) b d (pending noneW b) dst (mem t) t hd bd
+      (frozen_span (mem s) b d hb) (flat_pending noneW b flat_empty)
+      (nat_symm (pc dst) dst (nat_add_zero dst hp) (fun (i : Count) => LeN i b) l)
+      sp (eta_rg t w9 dst hp op) sb
+      (write_keeps (SliceS (mem s) (pc b) d) (mem s) d (triple zeroN (pc b) (pc b)) (mem t)
+        (separate_left (SliceS (mem s) (pc b) d) b d (pc d) (addN d w3) (frozen_span (mem s) b d hb)
+          (nat_symm (pc d) d (nat_add_zero d hd) (LeN d) (nat_le_refl d)))
+        (slice_reads (mem s) (pc b) d) wr)
+      (at_cat (mem t) d noneW (triple zeroN (pc b) (pc b)) (at_empty (mem t) d)
+        (wrote_at (mem s) d (triple zeroN (pc b) (pc b)) (mem t) wr))
+      (below_refl (mem t) (pc dst))
