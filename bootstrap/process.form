@@ -1,0 +1,301 @@
+# Linux x86-64 host module 31. Only trusted release code supplies argv.
+# [7600] argc, [7610..7629] NUL-terminated byte-string pointers, [7601..2]
+# stdin pointer and size, [7603] capture stdout. Return [7604] success and
+# [7605] captured byte count at 8000000. See docs/FORM-PROCESS.md.
+registers argc arg p q n ch addr nameLen path end input size reader writer child good
+
+[7604] = 0
+[7605] = 0
+if [65] == 0 goto halt
+argc = [7600]
+if argc == 0 goto halt
+if argc > 20 goto halt
+if [7603] > 1 goto halt
+size = [7602]
+if size > 131072 goto halt
+if size == 0 goto arguments
+p = [7601]
+if p < 100000 goto halt
+if p >= 6000000 goto halt
+end = p + size
+if end > 6000000 goto halt
+check_input:
+if [p] > 255 goto halt
+p = p + 1
+if p < end goto check_input
+
+# Native pointers are 268435456 + 8 * word index. One Linux MAX_ARG_STRLEN
+# slot per string. Check each word before narrowing, including the NUL.
+arguments:
+arg = 0
+q = 14000000
+addr = 380435456
+[q] = 0
+argument:
+p = [7610 + arg]
+if p < 100000 goto halt
+n = 0
+scan:
+if p + n >= 6000000 goto halt
+if n >= 131072 goto halt
+ch = [p + n]
+if ch > 255 goto halt
+n = n + 1
+if ch != 0 goto scan
+[9995] = q
+[9996] = p
+[9997] = n
+[9998] = 1
+[9999] = 5
+[7640 + arg] = addr
+if arg != 0 goto advance
+# Compare the zero-padded first word for exactly "git" or "lake".
+nameLen = n
+if [q] == 7629159 goto advance
+if [q] != 1701536108 goto halt
+advance:
+q = q + 16384
+addr = addr + 131072
+arg = arg + 1
+if arg < argc goto argument
+[7640 + argc] = 0
+
+# open("/proc/self/environ", O_RDONLY | O_CLOEXEC). Procfs reports size 0.
+[7630] = 7310238724270485551
+[7631] = 8244250809394488940
+[7632] = 28271
+[9980] = 2
+[9981] = 268496496
+[9982] = 524288
+[9999] = 4
+reader = [9987]
+if reader > 2147483647 goto halt
+child = 0
+good = 1
+if reader < 3 goto read_error
+
+# Both procfs and the child's stdout pipe require an actual EOF. One extra
+# byte distinguishes an exact 1 MiB result from an oversized prefix.
+read_all:
+n = 0
+read:
+[9980] = 0
+[9981] = reader
+[9982] = 348435456 + n
+[9983] = 1048577 - n
+[9999] = 4
+if [9987] == 18446744073709551612 goto read
+if [9987] == 0 goto close_reader
+if [9987] > 1048576 - n goto read_error
+n = n + [9987]
+goto read
+read_error:
+good = 0
+close_reader:
+[9980] = 3
+[9981] = reader
+[9999] = 4
+if [9987] == 0 goto closed
+good = 0
+closed:
+if child != 0 goto join
+if good != 1 goto halt
+if n == 0 goto halt
+[9995] = 12000000
+[9996] = 10000000
+[9997] = n
+[9998] = 1
+[9999] = 6
+
+# Match PATH= only at a record boundary. Require a complete environment,
+# exactly one PATH, and *all* entries absolute before attempting any tool.
+p = 12000000
+end = p + n
+if [end - 1] != 0 goto halt
+path = 0
+entry:
+if p + 5 >= end goto skip
+if [p] != 80 goto skip
+if [p + 1] != 65 goto skip
+if [p + 2] != 84 goto skip
+if [p + 3] != 72 goto skip
+if [p + 4] != 61 goto skip
+if path != 0 goto halt
+path = p + 5
+skip:
+p = p + 1
+if [p - 1] != 0 goto skip
+if p < end goto entry
+if path == 0 goto halt
+p = path
+component:
+if [p] != 47 goto halt
+q = p
+directory:
+if p - q + 1 + nameLen > 4096 goto halt
+if [p] == 0 goto prepare
+p = p + 1
+if [p - 1] == 58 goto component
+goto directory
+
+# A private memfd avoids a write/read pipe deadlock and never consumes the
+# caller's stdin. Even empty input has its own descriptor positioned at EOF.
+prepare:
+[7633] = 1836216166
+[9980] = 319
+[9981] = 268496520
+[9982] = 1
+[9999] = 4
+input = [9987]
+if input > 2147483647 goto halt
+if size == 0 goto capture
+[9995] = 10000000
+[9996] = [7601]
+[9997] = size
+[9998] = 1
+[9999] = 5
+n = 0
+write:
+[9980] = 1
+[9981] = input
+[9982] = 348435456 + n
+[9983] = size - n
+[9999] = 4
+if [9987] == 18446744073709551612 goto write
+if [9987] == 0 goto abort
+if [9987] > size - n goto abort
+n = n + [9987]
+if n < size goto write
+[9980] = 8
+[9981] = input
+[9982] = 0
+[9983] = 0
+[9999] = 4
+if [9987] != 0 goto abort
+
+# pipe2(O_CLOEXEC) returns a pair of 32-bit descriptors. Drain the pipe
+# before wait4, so the amount buffered by the kernel is also bounded.
+capture:
+writer = 0
+if [7603] == 0 goto fork
+[9980] = 293
+[9981] = 268496528
+[9982] = 524288
+[9999] = 4
+if [9987] != 0 goto abort
+[9995] = 7635
+[9996] = 7634
+[9997] = 2
+[9998] = 4
+[9999] = 6
+reader = [7635]
+writer = [7636]
+fork:
+[9980] = 57
+[9999] = 4
+child = [9987]
+if child == 0 goto redirect
+if child <= 2147483647 goto detach
+good = 0
+detach:
+[9980] = 3
+[9981] = input
+[9999] = 4
+if [9987] == 0 goto output
+good = 0
+output:
+if writer == 0 goto join
+[9980] = 3
+[9981] = writer
+[9999] = 4
+if [9987] != 0 goto read_error
+if good != 1 goto close_reader
+goto read_all
+abort:
+[9980] = 3
+[9981] = input
+[9999] = 4
+goto halt
+
+# Reap this exact child even on a read or close error. Only raw status
+# zero denotes a normal zero exit. Do not return partial or failed output.
+join:
+if child > 2147483647 goto halt
+[7637] = 0
+[9980] = 61
+[9981] = child
+[9982] = 268496552
+[9983] = 0
+[9984] = 0
+[9999] = 4
+if [9987] == 18446744073709551612 goto join
+if [9987] != child goto halt
+if [7637] != 0 goto halt
+if good != 1 goto halt
+if writer == 0 goto success
+[9995] = 8000000
+[9996] = 10000000
+[9997] = n
+[9998] = 1
+[9999] = 6
+[7605] = n
+success:
+[7604] = 1
+goto halt
+
+# Child only. dup2 leaves the original descriptors CLOEXEC. No redirection
+# of stderr. execve uses the untouched native environment from linux.form.
+redirect:
+[9980] = 33
+[9981] = input
+[9982] = 0
+[9999] = 4
+if [9987] != 0 goto failed
+if writer == 0 goto candidate
+[9980] = 33
+[9981] = writer
+[9982] = 1
+[9999] = 4
+if [9987] != 1 goto failed
+candidate:
+q = 65000
+copy:
+ch = [path]
+if ch == 0 goto append
+if ch == 58 goto append
+[q] = ch
+q = q + 1
+path = path + 1
+goto copy
+append:
+[q] = 47
+q = q + 1
+p = [7610]
+name:
+[q] = [p]
+p = p + 1
+q = q + 1
+if [q - 1] != 0 goto name
+[9995] = 70000
+[9996] = 65000
+[9997] = q - 65000
+[9998] = 1
+[9999] = 5
+[9980] = 59
+[9981] = 268995456
+[9982] = 268496576
+[9983] = [65]
+[9999] = 4
+# Continue only on ENOENT or ENOTDIR. Never fall back to a shell.
+if [path] == 0 goto failed
+if [9987] == 18446744073709551614 goto next
+if [9987] != 18446744073709551596 goto failed
+next:
+path = path + 1
+goto candidate
+failed:
+[9980] = 60
+[9981] = 127
+[9999] = 4
+goto failed
+halt:
