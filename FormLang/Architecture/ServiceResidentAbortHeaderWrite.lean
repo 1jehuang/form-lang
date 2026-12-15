@@ -44,7 +44,7 @@ private theorem accounts_frame (x : XSt) (n : Nat) (ps : Store)
     · obtain ⟨r,m⟩ := ih z (n - 16) (fun p hp => bound p (List.mem_cons_of_mem _ hp))
       exact ⟨r.trans regs, fun a ha => (m a ha).trans (mem a ha)⟩
 
-theorem frame {h : Header} (valid : h.Valid) (x : XSt) (n : Nat) :
+theorem frame_bounded {h : Header} (bound : ∀ p ∈ h.accounts, p.1 < 16) (x : XSt) (n : Nat) :
     (receive x h n).r = x.r ∧ ∀ a, (a < 0x11afc8 ∨ 0x11afd0 ≤ a) →
     (a < 0x11b408 ∨ 0x11b410 ≤ a) → (a < 0x11b800 ∨ 0x11b900 ≤ a) →
     (receive x h n).m.mem a = x.m.mem a := by
@@ -60,11 +60,18 @@ theorem frame {h : Header} (valid : h.Valid) (x : XSt) (n : Nat) :
   dsimp only
   split
   · exact ⟨regs, fun a ha hb _ => mem a ha hb⟩
-  · have bound : ∀ p ∈ h.accounts, p.1 < 16 := by
-      intro p hp
-      have id : p.1 ∈ owners h.enabled := valid.ids ▸ List.mem_map_of_mem hp
-      exact List.mem_range.mp (List.mem_filter.mp id).1
-    obtain ⟨r,m⟩ := accounts_frame z (n - 10) h.accounts bound
+  · obtain ⟨r,m⟩ := accounts_frame z (n - 10) h.accounts bound
     exact ⟨r.trans regs, fun a ha hb hc => (m a hc).trans (mem a ha hb)⟩
+
+theorem bound_of_valid {h : Header} (valid : h.Valid) : ∀ p ∈ h.accounts, p.1 < 16 := by
+  intro p hp
+  have id : p.1 ∈ owners h.enabled := valid.ids ▸ List.mem_map_of_mem hp
+  exact List.mem_range.mp (List.mem_filter.mp id).1
+
+theorem frame {h : Header} (valid : h.Valid) (x : XSt) (n : Nat) :
+    (receive x h n).r = x.r ∧ ∀ a, (a < 0x11afc8 ∨ 0x11afd0 ≤ a) →
+    (a < 0x11b408 ∨ 0x11b410 ≤ a) → (a < 0x11b800 ∨ 0x11b900 ≤ a) →
+    (receive x h n).m.mem a = x.m.mem a := by
+  exact frame_bounded (bound_of_valid valid) x n
 
 end FormLang.Architecture.ServiceResident.Abort.HeaderWrite

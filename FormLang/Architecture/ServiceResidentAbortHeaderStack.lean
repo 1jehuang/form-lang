@@ -47,16 +47,17 @@ structure Frame (x z : XSt) : Prop where
   caller : Callee x (returned z)
   same : wipe resident (bytes (returned z)) = wipe resident (bytes x)
 
-private theorem memory (armed : Startup.Armed ram x) (ok : h.Valid) (n : Nat) :
+private theorem memory (armed : Startup.Armed ram x)
+    (bound : ∀ p ∈ h.accounts, p.1 < 16) (n rx : Nat) :
     let w := entry x
-    let z := stage x h n
+    let z := HeaderWrite.receive (reserve (entry x) n) h rx
     w.r RSP = 0x11b018 ∧ z.m.mem 0x11b018 = 0x1003da ∧
     (17 ≤ n → z.m.mem 0x11aff0 = w.r 5) ∧
     wipe resident (bytes z) = wipe resident (bytes x) := by
   have call := Return.call armed.stack
   have sp : (entry x).r RSP = 0x11b018 := by
     rw [entry,Scheduler.install_regs,set_r,ite_eq_left rfl,armed.stack]
-  obtain ⟨_,fr⟩ := HeaderWrite.frame ok (reserve (entry x) n) (n-7)
+  obtain ⟨_,fr⟩ := HeaderWrite.frame_bounded bound (reserve (entry x) n) rx
   have off (a : Nat) (away : a ≠ 0x11aff0) :
       (reserve (entry x) n).m.mem a = (entry x).m.mem a := by
     simp only [reserve,set_r,ite_true,sp]
@@ -67,12 +68,10 @@ private theorem memory (armed : Startup.Armed ram x) (ok : h.Valid) (n : Nat) :
       · exact ite_eq_right away
   dsimp only
   refine ⟨sp,?_,?_,?_⟩
-  · unfold stage
-    rw [fr _ (by decide) (by decide) (by decide),off _ (by decide),entry,
+  · rw [fr _ (by decide) (by decide) (by decide),off _ (by decide),entry,
       Scheduler.install_frame _ _ (by unfold Scheduler.GP; decide)]
     exact call.2.2.1
   · intro after
-    unfold stage
     rw [fr _ (by decide) (by decide) (by decide),reserve,ite_eq_right (by omega)]
     simp only [set_r,ite_true,sp,ite_eq_right (show ¬ n < 17 by omega)]
     rw [setM_mem,X86.upd,ite_eq_left (by decide)]
@@ -84,8 +83,7 @@ private theorem memory (armed : Startup.Armed ram x) (ok : h.Valid) (n : Nat) :
       unfold ServiceResidentWipe.Written ServiceResidentWipe.Scanned at notWritten
       have low : cell a < 0x111000 ∨ 0x11e000 ≤ cell a := by unfold cell; omega
       have gp : ¬ Scheduler.GP (cell a) := by unfold Scheduler.GP cell; omega
-      have eq : (stage x h n).m.mem (cell a) = x.m.mem (cell a) := by
-        unfold stage
+      have eq : (HeaderWrite.receive (reserve (entry x) n) h rx).m.mem (cell a) = x.m.mem (cell a) := by
         rw [fr _ (by omega) (by omega) (by omega),off _ (by omega),entry,Scheduler.install_frame _ _ gp]
         exact call.2.2.2 _ (by omega)
       simp only [bytes,Scrub.Low.byte,eq]
@@ -112,12 +110,14 @@ private theorem registers {w z : XSt} {n : Nat} (sp : w.r RSP = 0x11b018)
       · subst q; exact saved
       · simp [ns,nz,no,five]
 
-theorem frame (armed : Startup.Armed ram x) (ok : h.Valid) (n : Nat) :
-    Frame x (unwind (stage x h n) n) := by
-  obtain ⟨sp,ra,slot,same⟩ := memory armed ok n
-  generalize hz : stage x h n = z at ra slot same ⊢
+/-- The projected stack stage is independent of RX, including a rejected nonce before allocation. -/
+theorem frame_at (armed : Startup.Armed ram x)
+    (bound : ∀ p ∈ h.accounts, p.1 < 16) (n rx : Nat) :
+    Frame x (unwind (HeaderWrite.receive (reserve (entry x) n) h rx) n) := by
+  obtain ⟨sp,ra,slot,same⟩ := memory armed bound n rx
+  generalize hz : HeaderWrite.receive (reserve (entry x) n) h rx = z at ra slot same ⊢
   have regs : z.r = (reserve (entry x) n).r := by
-    rw [← hz]; exact (HeaderWrite.frame ok _ _).1
+    rw [← hz]; exact (HeaderWrite.frame_bounded bound _ _).1
   have words (q : Nat) (ne : q ≠ RSP) : (entry x).r q = x.r q % W64 := by
     rw [entry,Scheduler.install_regs,set_r,ite_eq_right ne]; rfl
   obtain ⟨top,eax,rest⟩ := registers sp regs slot
@@ -134,6 +134,15 @@ theorem frame (armed : Startup.Armed ram x) (ok : h.Valid) (n : Nat) :
       change bytes (unwind z n) a = bytes z a
       simp only [bytes,Scrub.Low.byte,mem]
     rw [eq,same]
+
+theorem frame_bounded (armed : Startup.Armed ram x)
+    (bound : ∀ p ∈ h.accounts, p.1 < 16) (n : Nat) :
+    Frame x (unwind (stage x h n) n) := by
+  exact frame_at armed bound n (n-7)
+
+theorem frame (armed : Startup.Armed ram x) (ok : h.Valid) (n : Nat) :
+    Frame x (unwind (stage x h n) n) := by
+  exact frame_bounded armed (HeaderWrite.bound_of_valid ok) n
 
 #print axioms frame
 end FormLang.Architecture.ServiceResident.Abort.Early
