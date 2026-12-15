@@ -43,6 +43,11 @@ def check(kit):
             raise AssertionError(name)
     run('--kind', 'serialized', 'bootstrap/stage1.form', 'out/replay', '--reference', 'out/stage1.ser')
     run('examples/double.form', 'out/double.elf', host='./out/form3')
+    run('examples/simd.form', 'out/simd.elf', host='./out/form3')
+    run('examples/simd.form', 'out/simd-again.elf', '--reference', 'out/simd.elf')
+    run('--kind', 'form', 'examples/simd.form', 'out/simd.bin', host='./out/form3')
+    if (kit/'out/simd.bin').read_bytes()[:32] != struct.pack('<4Q', 16, 3, 0, 0):
+        raise AssertionError('rebuilt host omitted the SIMD initialization record')
     run('--check', 'examples/image.form', host='./out/form3')
     # More than 128 KiB of imported proof source. Check and emission use
     # the same closure, even when referring to the real instruction image.

@@ -6,6 +6,7 @@ x86-64. They need no scripts, language runtime, Lean, QEMU or tools on `PATH`.
 
 ```sh
 ./form examples/double.form double.elf            # RV64 development image
+./form examples/simd.form simd.elf                # four-lane RV64V development image
 ./form --kind form examples/double.form double.bin # Form ISA words
 ./form --check FormLang/ReflectedCopy.form         # proof about this program's words
 ./form --check FormLang/SelfHostExact.form        # one proof closure
@@ -162,6 +163,26 @@ both literals and the add for `x = 3 + 4`. Write `x = 7` if that is the
 implementation you want, then check the properties that matter, including
 any observed scratch registers. See [scalar translation and its proof
 boundaries](docs/FORM-COMPILER.md#scalar-translation).
+
+### Four-lane integer SIMD
+
+Put `vectors` directly after `registers` to use four unsigned 64-bit lanes
+per vector. For example, this adds five to four consecutive words:
+
+```text
+registers p
+vectors values bias
+p = 16
+values = [p]
+bias = 5
+values = values + bias
+[p] = values
+```
+
+`./form` emits RISC-V V 1.0 instructions directly, with no compiler flag.
+You need a V-enabled target to **run** the ELF, not to compile it. Arithmetic
+wraps per lane, including subtraction. See [the loop example](examples/simd.form)
+and [operators, memory checks and proof scope](docs/FORM-COMPILER.md#integer-simd).
 
 ### Dependent types and proof terms
 

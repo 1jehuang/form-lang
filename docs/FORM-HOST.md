@@ -8,6 +8,7 @@ Python, Lean or `PATH` command for these operations:
 ```sh
 ./form --help
 ./form examples/double.form double.elf
+./form examples/simd.form simd.elf
 ./form --kind form examples/double.form double.bin
 ./form --kind serialized bootstrap/stage1.form stage1.ser
 ./form --check FormLang/SelfHostExact.form
@@ -38,6 +39,12 @@ set of reviewed components, not a sandbox for arbitrary toolchain sources.
 `driver.form` and `compile.form` implement the CLI. `imports.form` requests
 missing sibling modules in batches and constructs an ordered, cycle-checked
 closure. `module.form` separates the program and mandatory proof jobs.
+For [named vector programs](FORM-COMPILER.md#integer-simd), `simd.form`
+(host module 37) consumes the register assembler's plan and the scalar
+compiler's relocation table, ISA and payload. It finalizes both the RVV
+payload and the Form rows before any proofs or file publication. It shares
+the host arena and is trusted like `compile.form`. The reference adapter
+runs the same pass compiled for RV64, without executing the Linux seed.
 `proofs.form` validates frame counts and limits and clears the guest between
 parser and checker. Explicit declarations share one ordered environment.
 Logic and affine jobs have separate checks. Proof syntax is erased before

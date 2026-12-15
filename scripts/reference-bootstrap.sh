@@ -41,6 +41,7 @@ if $reference; then
   # outputs including the serialization and both separate ISA fixed points.
   python3 scripts/check-linux-seed.py "$O/native3.elf"
   python3 scripts/check-rv64-kit.py
+  python3 scripts/test-simd-native.py
   ./form --bootstrap "$O/host"
   for artifact in native2.elf native3.elf pipeline.elf compiler2.bin compiler3.bin stage1.ser stage2.bin stage3.bin; do
     cmp "$O/$artifact" "$O/host/$artifact"

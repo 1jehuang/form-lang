@@ -59,7 +59,86 @@ source change, and it is only valid if the specification permits it.
    words. For example saturating subtraction takes four. Jump displacements
    use the expanded sizes, so a skipped instruction still occupies space.
 
-### Image reflection
+## Integer SIMD
+
+```sh
+./form examples/simd.form simd.elf
+./form --kind form examples/simd.form simd.bin
+qemu-system-riscv64 -M virt -m 256M -bios none -nographic \
+  -cpu rv64,v=true,vlen=128,elen=64 -kernel simd.elf
+python3 scripts/test-simd-native.py -v
+```
+
+The example stores `11, 21, 31, 41, 51, 61, 71, 81` at word indices 32
+through 39. The monitor prints the retired instruction count, not the
+result. The test reads the actual stopped RAM and checks the values.
+
+Declare `vectors a b c` on the line after `registers ...`. There may be
+zero to 26 named scalar registers and one to 16 distinct vector names.
+Names cannot overlap. A scalar or label called `vectors` still works.
+All four lanes start at zero. Use explicit vector operations, not implicit
+loop vectorization. A vector assignment executes one operation. Split a
+longer expression into assignments. Destinations can alias either input.
+
+| Statement | Effect on four 64-bit lanes | Form opcode |
+|---|---|---|
+| `vectors a b c` | Initialize the declared groups once before labels | 16 |
+| `c = a`, `c = ~a` | Copy, bitwise complement | 17, 18 |
+| `c = x`, `c = 42` | Broadcast a scalar register or decimal word | 19 |
+| `c = [p + 4]`, `[p] = c` | Read or write four consecutive words, low lane first | 20, 21 |
+| `c = a + b`, `c = a - b`, `c = a * b` | Wrap modulo 2^64, unlike saturating scalar subtraction | 22, 23, 24 |
+| `c = a & b`, `c = a \| b`, `c = a ^ b` | Bitwise AND, OR, XOR | 25, 26, 27 |
+| `c = a << b`, `c = a >> b` | Logical shifts by the low six bits of each corresponding count | 28, 29 |
+
+Both operands of a binary operation must be vectors. Addresses, conditions
+and loop control are scalar. Addresses use the ordinary scalar expression
+grammar. Transfers require a word index, not a byte address or a multiple
+of four. All four words must be RAM: the starting index must be in
+`0..4092` or `4608..16777212` inclusive. A single invalid literal is
+rejected during assembly. Every executed transfer checks the computed
+index before scaling it by eight, then traps via `ebreak` on a bad span.
+This checks the Form range and UART exclusion, not allocation ownership
+or physical faults. Address expressions themselves use scalar semantics.
+
+The target is the existing bare-metal RV64 environment with RISC-V V 1.0,
+64-bit integer lanes, VLEN at least 128 and writable `sstatus.VS`. Setup
+requests exactly four lanes at `e64,m2`, checks the returned length, and
+clears the declared groups. Vector `i` starts at `v(2*i)`. No operation
+uses masked execution or observes tail elements. The bounds use `x1` and
+`x2`, outside the scalar register bank. Scalar-only programs do not need V.
+This target does not turn the Linux x86-64 host into an AVX2 code generator.
+
+**Artifact contract.** A named program still serializes as one assembly
+node (`4`, row count, rows). Its compact ISA uses four little-endian u64
+fields per row, in order: opcode, destination vector, left vector, right
+vector. For setup the second field is the group count. For moves and NOT
+the third field is the source. For broadcasts and transfers the third field
+is a scalar register. For a store the second field is the source vector.
+Unused fields are zero. Scalar rows keep their usual tags. Control offsets
+count compact rows. Raw scalar Sys, the legacy scalar replay interpreter and
+`by affine` are not vector consumers. Term proofs can quote the final rows
+with `@image` and the actual little-endian RV64 payload with `@payload`.
+
+`registers.form` reserves one internal fence row per target word: ten plus
+the vector count for setup, eight per guarded transfer and one per other
+vector instruction. These count against the ordinary assembly limits. The
+scalar compiler resolves all jumps including over variable-length constants.
+`simd.form` checks each span against the relocation table and substitutes
+the same number of words. It recomputes the public Form branch offsets
+and rejects targets inside a reserved span. Neither proofs nor output
+receive placeholders. A plain Sys fence bypasses this pass.
+
+**Evidence.** `FormLang.Simd` proves the lane, register, memory and block
+contracts with resolved addresses. `FormLang.Simd.Rvv` proves binary word
+decoding for every operand combination, active-lane agreement under
+`Config.ready`, and the unsigned guard's equivalence to `Mapped` when RAM
+is available. The reference gate runs the same source through both hosts,
+checks exact image and payload quotes, and exercises the emitted ELF at
+VLEN 128, 256 and 512 under QEMU. Those are observations, not an end-to-end
+proof of the assembler, patching pass, full vector machine or timing. The
+scalar `compile_faithful` theorem does not cover the patched ELF.
+
+## Image reflection
 
 `@image` is a term atom in a root with a nonempty program. It is available
 in definitions, theorem statements and witnesses. It always quotes the

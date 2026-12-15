@@ -29,7 +29,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         kit = Path(tmp).resolve()
         for folder, names in [('bootstrap', INPUTS), ('scripts', SCRIPTS),
-                              ('examples', ('double.form', 'image.form')),
+                              ('examples', ('double.form', 'image.form', 'simd.form')),
                               ('FormLang', ('Ledger.form', 'BoundLedger.form', 'Equality.form',
                                             'Core.form', 'Refine.form', 'Claims.form'))]:
             (kit/folder).mkdir()
@@ -47,6 +47,7 @@ def main():
         subprocess.run(['bash', 'scripts/reference-bootstrap.sh', 'out'], cwd=kit, env=env,
                        check=True, timeout=480)
         for args in (['examples/double.form', 'out/double.elf'],
+                     ['examples/simd.form', 'out/simd.elf'],
                      ['--check', 'examples/image.form'],
                      ['--check', 'FormLang/Ledger.form'],
                      ['--check', 'FormLang/BoundLedger.form'],
