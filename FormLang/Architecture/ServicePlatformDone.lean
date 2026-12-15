@@ -57,17 +57,23 @@ private theorem earlier {a m : S} {n : Nat} (pre : Path lsr a m n)
   rw [← wr]
   exact ServicePlatformDoneMonotone.segment (t := ServicePlatformDoneStep.act m 2 .copy) next cut (show i ≤ n+1 by omega) live.uart
 
-theorem execute (h : Complete ram x scratch gf retire p k j s last t r) (w : Within B lsr) :
+theorem execute_at {B lsr j} {r : End} (p : ServiceRun.Pair staged B lsr) (w : Within B lsr)
+    (live : ServicePlatformDoneLive.Live (start r)) (pc : (start r).pc = 0x101044)
+    (ok : ServicePlatformFinalConsole.Checked lsr B r.first r.second j)
+    (cursor : ServicePlatformQueue.cursor lsr B 0 (ServicePlatformFinalReply.rows r) =
+      some (r.first.reads + r.second.reads))
+    (reads : r.first.reads + r.second.reads = p.a.t.reads + p.d.t.reads) :
     ∃ u, Report p j r u := by
-  obtain ⟨live,pc,logs⟩ := ServicePlatformDoneLive.initial h
+  have logs : writes (start r).log = ServicePlatformFinalReply.rows r := by
+    simp [ServicePlatformDoneLive.start, writes, ServicePlatformFinalReply.rows]
   obtain ⟨m,n,pre,ip,bx,liveM,off,cur,bytes,price⟩ := ServicePlatformDoneLoop.banner w live pc
   obtain ⟨u,z,path,stop,log,rd,eax,keep,halt,next,sameLog,sameRd,sameX⟩ :=
     ServicePlatformDoneExit.exit lsr liveM ip bx
-  obtain ⟨eq,lo,hi⟩ := ServicePlatformDoneCursor.agree h cur
+  obtain ⟨eq,lo,hi⟩ := ServicePlatformDoneCursor.agree_at ok cursor cur
   change n + 3 * (r.first.reads+r.second.reads) = 171 + 3*m.reads at price
   have len : fuel p j = n+2 := by
-    rw [fuel, ← ServicePlatformDoneCursor.reads h]; omega
-  have livebytes : writes m.log = wire := by rw [bytes,logs]; exact h.checked.wire
+    rw [fuel, ← reads]; omega
+  have livebytes : writes m.log = wire := by rw [bytes,logs]; exact ok.wire
   have finalbytes : writes u.log = wire := by
     rw [log, ← livebytes]; simp [writes]
   refine ⟨u,?_,stop,?_,rd.trans eq,finalbytes,eax,?_,?_,off.trans keep,?_,?_,
@@ -78,6 +84,12 @@ theorem execute (h : Complete ram x scratch gf retire p k j s last t r) (w : Wit
   · rw [len]; exact earlier pre liveM ip livebytes
   · omega
   · omega
+
+theorem execute (h : Complete ram x scratch gf retire p k j s last t r) (w : Within B lsr) :
+    ∃ u, Report p j r u := by
+  obtain ⟨live,pc,_⟩ := ServicePlatformDoneLive.initial h
+  exact execute_at p w live pc h.checked (ServicePlatformFinalReply.cursor h)
+    (ServicePlatformDoneCursor.reads h)
 
 theorem Report.exact {u : S} (d : Report p j r u) (i : Nat) :
     ServicePlatformDoneStop.attempt lsr i (start r) =
@@ -93,6 +105,7 @@ theorem Report.hlt {u : S} (d : Report p j r u) :
   obtain ⟨z,next,pc,log,reads,cpu⟩ := d.fallthrough
   exact ⟨z,pc,log,reads,cpu,ServicePlatformDoneCuts.exact_run (d.trace.append (.one next)) pc⟩
 
+#print axioms execute_at
 #print axioms execute
 #print axioms Report.exact
 #print axioms Report.hlt

@@ -16,17 +16,28 @@ theorem reads (h : Complete ram x scratch gf retire p k j s last t r) :
   obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,a,_,_,_,b,_⟩ := h.chain
   rw [a.matchesReads, b.matchesReads]
 
-theorem agree (h : Complete ram x scratch gf retire p k j s last t r) {n : Nat}
+theorem agree_at {r : End} {lsr B j}
+    (ok : ServicePlatformFinalConsole.Checked lsr B r.first r.second j)
+    (cursor : ServicePlatformQueue.cursor lsr B 0 (ServicePlatformFinalReply.rows r) =
+      some (r.first.reads + r.second.reads)) {n : Nat}
     (c : ServicePlatformQueue.cursor lsr B (r.first.reads + r.second.reads)
       (Receipt.banner true) = some n) :
     n = j ∧ r.first.reads + r.second.reads + 15 ≤ j ∧
       j ≤ r.first.reads + r.second.reads + 15 * B := by
-  have full := h.checked.cursor
+  have full := ok.cursor
   change ServicePlatformQueue.cursor lsr B 0
     (ServicePlatformFinalReply.rows r ++ Receipt.banner true) = some j at full
-  rw [ServicePlatformQueue.append, ServicePlatformFinalReply.cursor h, Option.bind_some] at full
+  rw [ServicePlatformQueue.append, cursor, Option.bind_some] at full
   exact ⟨Option.some.inj (c.symm.trans full), ServicePlatformConsole.bounds full⟩
 
+theorem agree (h : Complete ram x scratch gf retire p k j s last t r) {n : Nat}
+    (c : ServicePlatformQueue.cursor lsr B (r.first.reads + r.second.reads)
+      (Receipt.banner true) = some n) :
+    n = j ∧ r.first.reads + r.second.reads + 15 ≤ j ∧
+      j ≤ r.first.reads + r.second.reads + 15 * B :=
+  agree_at h.checked (ServicePlatformFinalReply.cursor h) c
+
+#print axioms agree_at
 #print axioms reads
 #print axioms agree
 end FormLang.Architecture.ServicePlatformDoneCursor
