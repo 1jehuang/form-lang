@@ -1,0 +1,224 @@
+import RuleLedger
+import Pareto
+
+# Specialize the rule ledger to one interpreter and specification. Neither
+# the charge nor the correctness test is supplied independently of run.
+def ProgramBound : forall (A : Type) (P : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> Run P S C -> Spec S -> (A -> P -> Prop) -> Ledger A -> (S -> C) -> Prop :=
+  fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run P S C) (spec : Spec S) =>
+    Bound A P S C le (fun (q : P) => cost S C (run q)) (fun (q : P) => Meets S C spec (run q))
+def ProgramObligation : forall (A : Type) (P : Type2) (S : Type) (C : Type),
+    Run P S C -> Spec S -> (A -> P -> Prop) -> A -> Prop :=
+  fun (A : Type) (P : Type2) (S : Type) (C : Type) (run : Run P S C) (spec : Spec S) =>
+    RuleObligation A P (fun (q : P) => Meets S C spec (run q))
+
+# The incumbent p and floor lb are indices. This Church conjunction stores
+# correctness, admission and validity. WithinGap is a separate pointwise
+# certificate, not a claim that the cost carrier supports subtraction.
+def Bracket : forall (A : Type) (P : Type2) (S : Type) (C : Type),
+    (C -> C -> Prop) -> Run P S C -> Spec S -> (A -> P -> Prop) -> Ledger A -> P -> (S -> C) -> Prop :=
+  fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run P S C) (spec : Spec S)
+    (admits : A -> P -> Prop) (rs : Ledger A) (p : P) (lb : S -> C) => forall (Z : Prop),
+    (Meets S C spec (run p) -> Allowed A P admits rs p -> ProgramBound A P S C le run spec admits rs lb -> Z) -> Z
+
+theorem bracket_intro : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (run : Run P S C) (spec : Spec S) (admits : A -> P -> Prop) (rs : Ledger A) (p : P) (lb : S -> C),
+    Meets S C spec (run p) -> Allowed A P admits rs p -> ProgramBound A P S C le run spec admits rs lb ->
+    Bracket A P S C le run spec admits rs p lb
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (run : Run P S C) (spec : Spec S) (admits : A -> P -> Prop) (rs : Ledger A) (p : P) (lb : S -> C)
+    (hp : Meets S C spec (run p)) (member : Allowed A P admits rs p)
+    (valid : ProgramBound A P S C le run spec admits rs lb) (Z : Prop)
+    (k : Meets S C spec (run p) -> Allowed A P admits rs p -> ProgramBound A P S C le run spec admits rs lb -> Z) =>
+    k hp member valid
+
+theorem bracket_savings : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (add : C -> C -> C) (run : Run P S C) (spec : Spec S) (admits : A -> P -> Prop) (rs : Ledger A)
+    (p : P) (lb : S -> C) (gap : S -> C), ReflLE C le -> TransLE C le -> MonoAdd C le add ->
+    Bracket A P S C le run spec admits rs p lb -> WithinGap S C le add (run p) lb gap ->
+    forall (q : P), Meets S C spec (run q) -> Allowed A P admits rs q ->
+    WithinGap S C le add (run p) (cost S C (run q)) gap
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (add : C -> C -> C) (run : Run P S C) (spec : Spec S) (admits : A -> P -> Prop) (rs : Ledger A)
+    (p : P) (lb : S -> C) (gap : S -> C) (r : ReflLE C le) (tr : TransLE C le) (mono : MonoAdd C le add)
+    (b : Bracket A P S C le run spec admits rs p lb) (hg : WithinGap S C le add (run p) lb gap)
+    (q : P) (ok : Meets S C spec (run q)) (allowed : Allowed A P admits rs q) =>
+    b (WithinGap S C le add (run p) (cost S C (run q)) gap)
+      (fun (hp : Meets S C spec (run p)) (member : Allowed A P admits rs p)
+        (valid : ProgramBound A P S C le run spec admits rs lb) (s : S) =>
+        tr (cost S C (run p) s) (add (lb s) (gap s)) (add (cost S C (run q) s) (gap s)) (hg s)
+          (mono (lb s) (gap s) (cost S C (run q) s) (gap s) (valid q ok allowed s) (r (gap s))))
+
+# No monotonicity is needed at zero. The ledger restricts the rivals and
+# the subject alike, not the set of input states on which they are judged.
+theorem bracket_zero : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run P S C) (spec : Spec S) (admits : A -> P -> Prop)
+    (rs : Ledger A) (p : P) (lb : S -> C), TransLE C le -> RightZeroLE C le zero add ->
+    Bracket A P S C le run spec admits rs p lb -> WithinGap S C le add (run p) lb (fun (s : S) => zero) ->
+    OptimalIn P S C le run (Allowed A P admits rs) spec p
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run P S C) (spec : Spec S) (admits : A -> P -> Prop)
+    (rs : Ledger A) (p : P) (lb : S -> C) (tr : TransLE C le) (rz : RightZeroLE C le zero add)
+    (b : Bracket A P S C le run spec admits rs p lb) (hg : WithinGap S C le add (run p) lb (fun (s : S) => zero)) =>
+    b (OptimalIn P S C le run (Allowed A P admits rs) spec p)
+      (fun (hp : Meets S C spec (run p)) (member : Allowed A P admits rs p)
+        (valid : ProgramBound A P S C le run spec admits rs lb) =>
+        both_intro (Allowed A P admits rs p)
+          (Both (Meets S C spec (run p)) (ClassBound P S C le run (Allowed A P admits rs) spec p)) member
+          (both_intro (Meets S C spec (run p)) (ClassBound P S C le run (Allowed A P admits rs) spec p) hp
+            (fun (q : P) (allowed : Allowed A P admits rs q) (ok : Meets S C spec (run q)) (s : S) =>
+              tr (cost S C (run p) s) (lb s) (cost S C (run q) s)
+                (within_gap_zero S C le zero add tr rz (run p) lb hg s) (valid q ok allowed s))))
+
+# To quantify over every correct program, use bound_claim: each listed
+# rule must admit every correct rival. Only the empty ledger closes for free.
+theorem bracket_optimal_claim : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run P S C) (spec : Spec S) (admits : A -> P -> Prop)
+    (rs : Ledger A) (p : P) (lb : S -> C), TransLE C le -> RightZeroLE C le zero add ->
+    Bracket A P S C le run spec admits rs p lb -> WithinGap S C le add (run p) lb (fun (s : S) => zero) ->
+    Claim A (ProgramObligation A P S C run spec admits) rs (Optimal P S C le run spec p)
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run P S C) (spec : Spec S) (admits : A -> P -> Prop)
+    (rs : Ledger A) (p : P) (lb : S -> C) (tr : TransLE C le) (rz : RightZeroLE C le zero add)
+    (b : Bracket A P S C le run spec admits rs p lb) (hg : WithinGap S C le add (run p) lb (fun (s : S) => zero))
+    (holds : LedgerHolds A (ProgramObligation A P S C run spec admits) rs) =>
+    b (Optimal P S C le run spec p) (fun (hp : Meets S C spec (run p)) (member : Allowed A P admits rs p)
+      (valid : ProgramBound A P S C le run spec admits rs lb) =>
+      optimal_of_gap_zero P S C le zero add run spec p lb tr rz
+        (bound_claim A P S C le (fun (q : P) => cost S C (run q)) (fun (q : P) => Meets S C spec (run q))
+          admits rs lb valid holds) hp hg)
+
+theorem bracket_optimal : forall (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run P S C) (spec : Spec S) (admits : A -> P -> Prop)
+    (p : P) (lb : S -> C), TransLE C le -> RightZeroLE C le zero add ->
+    Bracket A P S C le run spec admits (ledgerNil A) p lb -> WithinGap S C le add (run p) lb (fun (s : S) => zero) ->
+    Optimal P S C le run spec p
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (zero : C) (add : C -> C -> C) (run : Run P S C) (spec : Spec S) (admits : A -> P -> Prop)
+    (p : P) (lb : S -> C) (tr : TransLE C le) (rz : RightZeroLE C le zero add)
+    (b : Bracket A P S C le run spec admits (ledgerNil A) p lb)
+    (hg : WithinGap S C le add (run p) lb (fun (s : S) => zero)) =>
+    bracket_optimal_claim A P S C le zero add run spec admits (ledgerNil A) p lb tr rz b hg
+      (ledger_holds_nil A (ProgramObligation A P S C run spec admits))
+
+# Resource observations turn the same ledger into a Pareto claim. Generated
+# counts and the observation laws are required, not a total order on costs.
+theorem bracket_pareto_claim : forall (A : Type) (P : Type2) (S : Type) (C : Type) (R : Type)
+    (view : C -> Cost R) (zero : C) (add : C -> C -> C) (run : Run P S C) (spec : Spec S)
+    (admits : A -> P -> Prop) (rs : Ledger A) (p : P) (lb : S -> C),
+    Counts R C view -> EqCost R (view zero) (zeroCost R) -> ReadsAdd R C view add ->
+    Bracket A P S C (ObsLE R C view) run spec admits rs p lb ->
+    WithinGap S C (ObsLE R C view) add (run p) lb (fun (s : S) => zero) ->
+    Claim A (ProgramObligation A P S C run spec admits) rs (Pareto P S C R view run spec p)
+  by term fun (A : Type) (P : Type2) (S : Type) (C : Type) (R : Type)
+    (view : C -> Cost R) (zero : C) (add : C -> C -> C) (run : Run P S C) (spec : Spec S)
+    (admits : A -> P -> Prop) (rs : Ledger A) (p : P) (lb : S -> C)
+    (counts : Counts R C view) (hz : EqCost R (view zero) (zeroCost R)) (plus : ReadsAdd R C view add)
+    (b : Bracket A P S C (ObsLE R C view) run spec admits rs p lb)
+    (hg : WithinGap S C (ObsLE R C view) add (run p) lb (fun (s : S) => zero))
+    (holds : LedgerHolds A (ProgramObligation A P S C run spec admits) rs) =>
+    pareto_of_optimal P S C R view run spec p counts
+      (bracket_optimal_claim A P S C (ObsLE R C view) zero add run spec admits rs p lb
+        (obs_trans R C view) (obs_right_zero R C view zero add counts hz plus) b hg holds)
+
+# Map the rule identities without collapsing duplicates. Transporting
+# LedgerHolds in either direction uses induction, not fold parametricity.
+def ledgerMap : forall (A : Type) (B : Type), (A -> B) -> Ledger A -> Ledger B :=
+  fun (A : Type) (B : Type) (f : A -> B) (xs : Ledger A) (X : Type) (step : B -> X -> X) (z : X) =>
+    xs X (fun (a : A) => step (f a)) z
+
+theorem ledger_holds_of_map : forall (A : Type) (B : Type) (f : A -> B) (stmt : B -> Prop) (xs : Ledger A),
+    IsLedger A xs -> LedgerHolds B stmt (ledgerMap A B f xs) -> LedgerHolds A (fun (a : A) => stmt (f a)) xs
+  by term fun (A : Type) (B : Type) (f : A -> B) (stmt : B -> Prop) (xs : Ledger A) (gen : IsLedger A xs) =>
+    gen (fun (ys : Ledger A) => LedgerHolds B stmt (ledgerMap A B f ys) ->
+        LedgerHolds A (fun (a : A) => stmt (f a)) ys)
+      (fun (h : LedgerHolds B stmt (ledgerNil B)) => ledger_holds_nil A (fun (a : A) => stmt (f a)))
+      (fun (x : A) (ys : Ledger A) (ih : LedgerHolds B stmt (ledgerMap A B f ys) ->
+          LedgerHolds A (fun (a : A) => stmt (f a)) ys)
+        (holds : LedgerHolds B stmt (ledgerCons B (f x) (ledgerMap A B f ys))) =>
+        ledger_holds_cons_split B stmt (f x) (ledgerMap A B f ys) holds
+          (LedgerHolds A (fun (a : A) => stmt (f a)) (ledgerCons A x ys))
+          (fun (head : stmt (f x)) (tail : LedgerHolds B stmt (ledgerMap A B f ys)) =>
+            ledger_holds_cons A (fun (a : A) => stmt (f a)) x ys head (ih tail)))
+
+theorem ledger_holds_map : forall (A : Type) (B : Type) (f : A -> B) (stmt : B -> Prop) (xs : Ledger A),
+    IsLedger A xs -> LedgerHolds A (fun (a : A) => stmt (f a)) xs -> LedgerHolds B stmt (ledgerMap A B f xs)
+  by term fun (A : Type) (B : Type) (f : A -> B) (stmt : B -> Prop) (xs : Ledger A) (gen : IsLedger A xs) =>
+    gen (fun (ys : Ledger A) => LedgerHolds A (fun (a : A) => stmt (f a)) ys ->
+        LedgerHolds B stmt (ledgerMap A B f ys))
+      (fun (h : LedgerHolds A (fun (a : A) => stmt (f a)) (ledgerNil A)) => ledger_holds_nil B stmt)
+      (fun (x : A) (ys : Ledger A) (ih : LedgerHolds A (fun (a : A) => stmt (f a)) ys ->
+          LedgerHolds B stmt (ledgerMap A B f ys))
+        (holds : LedgerHolds A (fun (a : A) => stmt (f a)) (ledgerCons A x ys)) =>
+        ledger_holds_cons_split A (fun (a : A) => stmt (f a)) x ys holds
+          (LedgerHolds B stmt (ledgerCons B (f x) (ledgerMap A B f ys)))
+          (fun (head : stmt (f x)) (tail : LedgerHolds A (fun (a : A) => stmt (f a)) ys) =>
+            ledger_holds_cons B stmt (f x) (ledgerMap A B f ys) head (ih tail)))
+
+# A disjoint tag for completeness, even if A is empty. The cases project
+# different statements, without dispatch by name or reserving a rule ID.
+def TransferEntry : Type -> Type := fun (A : Type) => Prop -> (A -> Prop) -> Prop
+def completeEntry : forall (A : Type), TransferEntry A :=
+  fun (A : Type) (complete : Prop) (rule : A -> Prop) => complete
+def ruleEntry : forall (A : Type), A -> TransferEntry A :=
+  fun (A : Type) (a : A) (complete : Prop) (rule : A -> Prop) => rule a
+def transferStmt : forall (A : Type), Prop -> (A -> Prop) -> TransferEntry A -> Prop :=
+  fun (A : Type) (complete : Prop) (rule : A -> Prop) (e : TransferEntry A) => e complete rule
+def transferLedger : forall (A : Type), Ledger A -> Ledger (TransferEntry A) :=
+  fun (A : Type) (rs : Ledger A) =>
+    ledgerCons (TransferEntry A) (completeEntry A) (ledgerMap A (TransferEntry A) (ruleEntry A) rs)
+
+# Conversely, the bridge and the original rule proofs suffice to discharge
+# the new ledger. There are no further conditions on arbitrary tag values.
+theorem transfer_holds : forall (A : Type) (complete : Prop) (rule : A -> Prop) (rs : Ledger A),
+    IsLedger A rs -> complete -> LedgerHolds A rule rs ->
+    LedgerHolds (TransferEntry A) (transferStmt A complete rule) (transferLedger A rs)
+  by term fun (A : Type) (complete : Prop) (rule : A -> Prop) (rs : Ledger A)
+    (gen : IsLedger A rs) (hc : complete) (holds : LedgerHolds A rule rs) =>
+    ledger_holds_cons (TransferEntry A) (transferStmt A complete rule) (completeEntry A)
+      (ledgerMap A (TransferEntry A) (ruleEntry A) rs) hc
+      (ledger_holds_map A (TransferEntry A) (ruleEntry A) (transferStmt A complete rule) rs gen holds)
+
+theorem transfer_claim : forall (A : Type) (complete : Prop) (rule : A -> Prop) (rs : Ledger A) (Z : Prop),
+    IsLedger A rs -> (complete -> Claim A rule rs Z) ->
+    Claim (TransferEntry A) (transferStmt A complete rule) (transferLedger A rs) Z
+  by term fun (A : Type) (complete : Prop) (rule : A -> Prop) (rs : Ledger A) (Z : Prop)
+    (gen : IsLedger A rs) (k : complete -> Claim A rule rs Z)
+    (holds : LedgerHolds (TransferEntry A) (transferStmt A complete rule) (transferLedger A rs)) =>
+    ledger_holds_cons_split (TransferEntry A) (transferStmt A complete rule) (completeEntry A)
+      (ledgerMap A (TransferEntry A) (ruleEntry A) rs) holds Z
+      (fun (hc : complete) (tail : LedgerHolds (TransferEntry A) (transferStmt A complete rule)
+        (ledgerMap A (TransferEntry A) (ruleEntry A) rs)) =>
+        k hc (ledger_holds_of_map A (TransferEntry A) (ruleEntry A) (transferStmt A complete rule) rs gen tail))
+
+# BoundLedger.Bracket.transferClaim for the actual compiler. Exactness is
+# per operation. Only the incumbent needs FoldRel. CompleteExec remains the
+# head even for no rules, and ranges over all lower programs, not just images.
+theorem bracket_transfer_claim : forall (A : Type) (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) (spec : Spec S)
+    (admits : A -> Prog O S -> Prop) (rs : Ledger A) (p : Prog O S) (lb : S -> C),
+    TransLE C le -> RightZeroLE C le zero add -> Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    IsLedger A rs -> FoldRel O S p -> Bracket A (Prog O S) S C le (exec O S C zero add upper) spec admits rs p lb ->
+    WithinGap S C le add (exec O S C zero add upper p) lb (fun (s : S) => zero) ->
+    Claim (TransferEntry A) (transferStmt A (CompleteExec O S L T C zero add le abs upper lower)
+      (ProgramObligation A (Prog O S) S C (exec O S C zero add upper) spec admits)) (transferLedger A rs)
+      (OptimalExec L T C zero add le lower (pull S T abs spec) (compile O S L T abs code p))
+  by term fun (A : Type) (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C) (spec : Spec S)
+    (admits : A -> Prog O S -> Prop) (rs : Ledger A) (p : Prog O S) (lb : S -> C)
+    (tr : TransLE C le) (rz : RightZeroLE C le zero add)
+    (ex : Exact O S L T C abs code upper (exec L T C zero add lower)) (gen : IsLedger A rs) (built : FoldRel O S p)
+    (b : Bracket A (Prog O S) S C le (exec O S C zero add upper) spec admits rs p lb)
+    (hg : WithinGap S C le add (exec O S C zero add upper p) lb (fun (s : S) => zero)) =>
+    transfer_claim A (CompleteExec O S L T C zero add le abs upper lower)
+      (ProgramObligation A (Prog O S) S C (exec O S C zero add upper) spec admits) rs
+      (OptimalExec L T C zero add le lower (pull S T abs spec) (compile O S L T abs code p)) gen
+      (fun (hc : CompleteExec O S L T C zero add le abs upper lower)
+        (holds : LedgerHolds A (ProgramObligation A (Prog O S) S C (exec O S C zero add upper) spec admits) rs) =>
+        optimal_compile O S L T C le abs (compile O S L T abs code)
+          (exec O S C zero add upper) (exec L T C zero add lower) tr
+          (compile_sim O S L T C zero add abs code upper lower ex) hc spec p built
+          (bracket_optimal_claim A (Prog O S) S C le zero add (exec O S C zero add upper) spec admits rs p lb
+            tr rz b hg holds))
