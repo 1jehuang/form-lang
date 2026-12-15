@@ -14,7 +14,9 @@ import FormLang.Architecture.ServicePilotCutRegression
 import FormLang.Architecture.ServicePilotTickExamples
 import FormLang.Architecture.ServicePilotTickFailure
 import FormLang.Architecture.ServicePilotTickSelect
-import FormLang.Architecture.ServicePilotProbeResult
+import FormLang.Architecture.ServicePilotStreamFinite
+import FormLang.Architecture.ServicePilotStreamInput
+import FormLang.Architecture.ServicePilotStreamReply
 import FormLang.Architecture.ServicePilotProbeRefusal
 import FormLang.Architecture.ServicePilotFaultExample
 

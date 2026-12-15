@@ -37,7 +37,11 @@ each of four line-error bits alongside ready at each of 1,649 transfers
 fuel and the empty or ready slot on the first blocked poll, before cleanup
 (even on timeout). Packet and device storage must be zero after return.
 Six wrong tickets, eight never-ready positions and readiness on
-the millionth read exercise release and polling boundaries. The boot port
+the millionth read exercise release and polling boundaries. Two more
+sweeps combine a line error with a wrong final echo (1,649 positions)
+or an oversized final header (1,377 positions). A simultaneous error
+leaves the decisive byte unread. Four controls put the malformed byte
+first and check that no later status read occurs. The boot port
 wrappers use compiler memory barriers. Neither the host test nor the barriers
 establish physical device ordering or recovery from interrupted stores.
 
@@ -364,16 +368,40 @@ machine returned by the probes, not on another copy of the image.
    The same raw state, including its page-table updates, starts the four
    embedded calls with counter zero, then the serial history.
 
-For any parsable six-frame input and any modeled status stream,
-`ServicePilotProbeResult.execute` proves that status 16 requires and
-follows from both a completed exchange and the complete success receipt.
-If a transfer fails, only received bytes determine the paid prefix. Its
-terminal status is 17, with at most 1,664,000,000 status reads including
-the diagnostic. A completed exchange can still time out on its diagnostic.
-For a rejected input, `ServicePilotProbeRefusal.refused_iff` instead shows
-**existence** of a consistent stream with a full failure diagnostic. It
-does not assume a missing byte was received or promise progress on every
-stream.
+`ServicePilotProbeStream.execute` takes **any** modeled status and RX
+streams through this startup, the charged calls, and the terminal scan.
+It does not require a valid input, a ready UART or a preselected failure.
+Status is indexed by reads, RX by successful receives. An error during
+the greeting or a reply can precede a malformed byte in the candidate
+input. Only the transferred prefix counts. In this namespace:
+
+* `Result.input` and `Result.byte` identify each received byte. The bound
+  is **1,626 RX bytes**: six times two length bytes, 268 payload bytes and
+  one echo. TX adds the five-byte greeting and six three-byte replies to
+  the 1,649-operation budget. The proof does not require prefetching.
+* `finite_iff` says exactly when a finite buffer suffices. A successful
+  RX poll beyond its end needs more input, not a fictitious byte or a
+  timeout. `sharp` exhibits 1,625 bytes missing the last echo: always-ready
+  RX needs one more byte, but an actual failed poll closes the same buffer
+  with status 17. `Result.padding` permits arbitrary suffixes after 1,626
+  bytes for a fixed returned startup, schedule and status stream.
+* `Result.serial_iff` parses the actual received bytes. `Result.events`
+  fixes the charged event list from those bytes alone. `Result.reply`
+  bounds TX before diagnostics by the greeting and committed replies of
+  that run, with equality on exchange success. A partial reply does not
+  undo a debit. `Result.public_eq` gives the same wire result, counter,
+  diagnostic, read count, status and final GPRs for fixed input and status
+  streams even across different RAM and interrupt plans.
+* `Result.success` requires both a complete exchange and the complete
+  success receipt for status 16. A diagnostic timeout can still give 17.
+  `Result.failure` uses the consumed cut, returns 17 and bounds reads
+  including the diagnostic by 1,664,000,000. `Result.bounded` covers
+  either path with 1,681,000,000 reads. `Result.terminal` supplies the
+  wipe, scans and register tail on the actual returned state.
+
+`ServicePilotProbeRefusal.refused_iff` separately gives an example stream
+with a full failure diagnostic for each rejected buffer. The arbitrary
+stream theorem does not promise that the diagnostic reaches the peer.
 
 These are linked projections. The proof assumes installed and stable
 tables, successful supervisor accesses, the stated deliveries at spinner

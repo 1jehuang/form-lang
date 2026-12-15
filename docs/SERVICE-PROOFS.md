@@ -249,6 +249,14 @@ verify the C compiler, the complete assembly, or continuous guest execution.
   status 16 and a ten-call receipt. The 221,265 plus spinner jumps bound
   counts guest work, resets, marker stores and continuing dispatch slices,
   not handler overhead, controller work, I/O, terminal cleanup or time.
+* **Arbitrary serial input.** `ServicePilotProbeStream.execute` combines
+  that startup with arbitrary status and receive streams, including errors
+  before malformed bytes. `Result.events` fixes charges from actual RX,
+  `Result.reply` binds exchange TX to the same committed log, and
+  `Result.terminal` applies the scan to the charged return. `finite_iff`
+  distinguishes a real failed receive from an undersupplied input buffer.
+  The sharp 1,626-byte input bound is not the 1,649 RX+TX attempt bound.
+  This assumes completing I/O and the pilot projections, not C refinement.
 * **Alternative fault.** `ServicePilotFaultWindow.at_call` covers every
   charged cut of the selected call. `ServicePilotFaultWindow.guard_fetch`
   substitutes a denied guard fetch for the pending instruction, not a fault
