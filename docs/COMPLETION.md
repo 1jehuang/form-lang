@@ -77,6 +77,9 @@ references point to existing acceptance tasks, not a separate release path.
 
 [Self-hosted Form workflow and proof scope](FORM-SELFHOST.md) and the
 [independent Lean fixed point](M1-FIXED-POINT.md), `9024131`.
+For the remaining compiler, checker and execution obligations, use the
+[toolchain correctness checklist](TOOLCHAIN-CORRECTNESS.md). Byte equality
+alone does not discharge any of these obligations.
 
 - [x] M1.1 Move total prefix and raw-record validation into the production Sys compiler. `Validated.check_spec`.
 - [x] M1.2 Prove all-input parser, AST and Form code generation agreement including malformed bytes. `NativeBootstrap.agreement` on framed input, `load_text` for byte ingress.
