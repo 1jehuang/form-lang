@@ -31,7 +31,7 @@ def build(source, output, compiler, kind, reference=None):
         framed[:-8:8] = data
         snapshot.write_bytes(framed)
         loaders = ['-device', f'loader,file={snapshot},addr={address(TXT)},force-raw=on']
-        with halted(compiler, tmp, loaders) as dump:
+        with halted(compiler, tmp, loaders, expected_input=(address(TXT), framed)) as dump:
             def cursor(base):
                 return struct.unpack('<Q', dump(address(base-1), 8, str(base)))[0]
             words = cursor(FORM) - FORM

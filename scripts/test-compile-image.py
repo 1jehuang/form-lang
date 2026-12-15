@@ -17,7 +17,7 @@ s = socket.socket(socket.AF_UNIX)
 s.bind(mon)
 s.listen()
 assert '-S' in args, 'guest must not run before QMP negotiation'
-started = negotiated = False
+started = negotiated = checked = False
 c, _ = s.accept()
 c.sendall(b'{"QMP":{}}\n')
 for line in c.makefile('rb'):
@@ -26,23 +26,32 @@ for line in c.makefile('rb'):
     if request['execute'] == 'query-status':
         reply = {'status': os.environ['STATE'], 'running': False}
     if request['execute'] == 'cont':
-        assert negotiated and not started
+        assert negotiated and checked and not started
         started = True
         Path(uart).write_text(os.environ['REPORT'])
     if request['execute'] == 'qmp_capabilities':
         negotiated = True
     if request['execute'] == 'pmemsave':
-        assert started
         args = request['arguments']
-        content = (struct.pack('<Q', int(os.environ['CURSOR']))
-                   if args['val'] == 0x82fffff8 else bytes(args['size']))
+        if not started:
+            assert negotiated and args['val'] == 0x82400000
+            source = Path(os.environ['SOURCE']).read_bytes()
+            content = bytearray().join(struct.pack('<Q', c) for c in source + b'\0')
+            assert len(content) == args['size']
+            flip = int(os.environ['FLIP'])
+            if flip >= 0:
+                content[flip] ^= 1
+            checked = True
+        else:
+            content = (struct.pack('<Q', int(os.environ['CURSOR']))
+                       if args['val'] == 0x82fffff8 else bytes(args['size']))
         Path(args['filename']).write_bytes(content)
     c.sendall(json.dumps({'return': reply, 'id': request['id']}).encode()+b'\n')
 '''
 
 
 class NativeAdapterTest(unittest.TestCase):
-    def run_case(self, text, end, state='shutdown', report='\n[rv64] instret=1\n'):
+    def run_case(self, text, end, state='shutdown', report='\n[rv64] instret=1\n', flip=-1):
         with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as d:
             d = Path(d)
             fake = d / 'qemu'
@@ -51,10 +60,18 @@ class NativeAdapterTest(unittest.TestCase):
             source, out = d / 'input', d / 'out'
             source.write_bytes(text)
             env = {**os.environ, 'QEMU': str(fake), 'CURSOR': str(end),
-                   'STATE': state, 'REPORT': report}
+                   'STATE': state, 'REPORT': report, 'SOURCE': str(source), 'FLIP': str(flip)}
             run = subprocess.run(['bash', str(ROOT / 'scripts/compile-image.sh'), str(source), str(out)],
                                  env=env, text=True, capture_output=True, timeout=15)
             return run, out.read_bytes() if out.exists() else None
+
+    def test_input_readback(self):
+        for flip in (0, 7, 8, 16, 23):
+            with self.subTest(flip=flip):
+                r, b = self.run_case(b'F\n', 0x200004, flip=flip)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('RV64 input readback mismatch', r.stderr)
+                self.assertIsNone(b)
 
     def test_incomplete_shutdown(self):
         valid = '\n[rv64] instret=1\n'

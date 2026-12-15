@@ -27,6 +27,13 @@ or transfer from guest RAM.
 
 ## Correspondence
 
+Before starting the compiler, the adapter reads back the entire framed input
+from physical address `0x82400000`, including padding and the terminator.
+`NativePhysical.input_entry` proves that exact readback of an admitted frame
+and zero-filled mapped data RAM outside it establish the initial target memory
+relation. The adapter checks the frame, not the rest of RAM. QMP read fidelity,
+initial clearing and preservation until payload entry remain assumptions.
+
 `scripts/rv64_guest.py` waits for QMP shutdown with the CPU stopped and checks
 the final UART report including a complete unsigned 64-bit decimal counter.
 It does not force a stop on a partial report. `scripts/native-build.py` passes

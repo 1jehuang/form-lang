@@ -11,7 +11,7 @@ import time
 
 
 @contextmanager
-def halted(image, tmp, loaders):
+def halted(image, tmp, loaders, *, expected_input=None):
     qemu = os.environ.get('QEMU') or shutil.which('qemu-system-riscv64') or str(Path.home()/'.local/qemu-rv/usr/bin/qemu-system-riscv64')
     sock, serial = tmp/'q', tmp/'serial'
     # Negotiate the monitor before any fast guest can reach shutdown.
@@ -52,7 +52,20 @@ def halted(image, tmp, loaders):
                     if 'error' in response:
                         raise RuntimeError(response['error'])
                     return response['return']
+        def dump(address, count, name):
+            f = tmp/name
+            result = command('pmemsave', {'val': address, 'size': count, 'filename': str(f)})
+            if result or not f.exists() or f.stat().st_size != count:
+                raise RuntimeError('memory extraction failed: '+str(result))
+            data = f.read_bytes()
+            if len(data) != count:
+                raise RuntimeError('memory extraction length changed')
+            return data
         command('qmp_capabilities')
+        if expected_input is not None:
+            base, framed = expected_input
+            if dump(base, len(framed), 'input-readback') != framed:
+                raise RuntimeError('RV64 input readback mismatch')
         command('cont')
         # A UART prefix can appear before the counter or shutdown store.
         # With -no-shutdown the guest itself must reach a stopped snapshot.
@@ -71,15 +84,6 @@ def halted(image, tmp, loaders):
         counter = re.search(rb'\n\[rv64\] instret=(0|[1-9][0-9]{0,19})\n\Z', report)
         if not counter or int(counter[1]) >= 2**64:
             raise RuntimeError('invalid RV64 completion report')
-        def dump(address, count, name):
-            f = tmp/name
-            result = command('pmemsave', {'val': address, 'size': count, 'filename': str(f)})
-            if result or not f.exists() or f.stat().st_size != count:
-                raise RuntimeError('memory extraction failed: '+str(result))
-            data = f.read_bytes()
-            if len(data) != count:
-                raise RuntimeError('memory extraction length changed')
-            return data
         yield dump
     finally:
         connection.close()
@@ -89,4 +93,3 @@ def halted(image, tmp, loaders):
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
-
