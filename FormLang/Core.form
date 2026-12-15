@@ -137,3 +137,96 @@ theorem exec_rep : forall (O : Type) (S : Type) (C : Type) (zero : C) (add : C -
   by term fun (O : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (ops : O -> Step S C) (n : Count) (p : Prog O S) (s : S) (X : Type) (k : S -> C -> X) =>
     refl X (exec O S C zero add ops (rep O S n p) s X k)
+
+# Built is closure under the five constructors, encoded by structural induction.
+# Branches need Boolean evidence at every input, and loops need count evidence.
+# No induction principle is assumed for arbitrary functions of type Prog O S.
+def SeqCase : forall (O : Type) (S : Type), (Prog O S -> Prop) -> Prop :=
+  fun (O : Type) (S : Type) (P : Prog O S -> Prop) =>
+    forall (p : Prog O S) (q : Prog O S), P p -> P q -> P (seq O S p q)
+def IteCase : forall (O : Type) (S : Type), (Prog O S -> Prop) -> Prop :=
+  fun (O : Type) (S : Type) (P : Prog O S -> Prop) =>
+    forall (c : S -> Bool) (p : Prog O S) (q : Prog O S),
+      (forall (s : S), IsBool (c s)) -> P p -> P q -> P (ite O S c p q)
+def RepCase : forall (O : Type) (S : Type), (Prog O S -> Prop) -> Prop :=
+  fun (O : Type) (S : Type) (P : Prog O S -> Prop) =>
+    forall (p : Prog O S), P p -> forall (n : Count), IsCount n -> P (rep O S n p)
+def Built : forall (O : Type) (S : Type), Prog O S -> Prop :=
+  fun (O : Type) (S : Type) (p : Prog O S) =>
+    forall (P : Prog O S -> Prop), (forall (o : O), P (op O S o)) -> P (skip O S) ->
+      SeqCase O S P -> IteCase O S P -> RepCase O S P -> P p
+
+theorem built_op : forall (O : Type) (S : Type) (o : O),
+    Built O S (op O S o)
+  by term fun (O : Type) (S : Type) (o : O)
+    (P : Prog O S -> Prop) (ho : forall (o : O), P (op O S o)) (hz : P (skip O S))
+    (hj : SeqCase O S P) (hi : IteCase O S P) (hr : RepCase O S P) =>
+    ho o
+
+theorem built_skip : forall (O : Type) (S : Type),
+    Built O S (skip O S)
+  by term fun (O : Type) (S : Type)
+    (P : Prog O S -> Prop) (ho : forall (o : O), P (op O S o)) (hz : P (skip O S))
+    (hj : SeqCase O S P) (hi : IteCase O S P) (hr : RepCase O S P) =>
+    hz
+
+theorem built_seq : forall (O : Type) (S : Type) (p : Prog O S) (q : Prog O S),
+    Built O S p -> Built O S q -> Built O S (seq O S p q)
+  by term fun (O : Type) (S : Type) (p : Prog O S) (q : Prog O S)
+    (hp : Built O S p) (hq : Built O S q)
+    (P : Prog O S -> Prop) (ho : forall (o : O), P (op O S o)) (hz : P (skip O S))
+    (hj : SeqCase O S P) (hi : IteCase O S P) (hr : RepCase O S P) =>
+    hj p q (hp P ho hz hj hi hr) (hq P ho hz hj hi hr)
+
+theorem built_ite : forall (O : Type) (S : Type) (c : S -> Bool) (p : Prog O S) (q : Prog O S),
+    (forall (t : S), IsBool (c t)) -> Built O S p -> Built O S q -> Built O S (ite O S c p q)
+  by term fun (O : Type) (S : Type) (c : S -> Bool) (p : Prog O S) (q : Prog O S)
+    (hc : forall (t : S), IsBool (c t)) (hp : Built O S p) (hq : Built O S q)
+    (P : Prog O S -> Prop) (ho : forall (o : O), P (op O S o)) (hz : P (skip O S))
+    (hj : SeqCase O S P) (hi : IteCase O S P) (hr : RepCase O S P) =>
+    hi c p q hc (hp P ho hz hj hi hr) (hq P ho hz hj hi hr)
+
+theorem built_rep : forall (O : Type) (S : Type) (n : Count) (p : Prog O S),
+    IsCount n -> Built O S p -> Built O S (rep O S n p)
+  by term fun (O : Type) (S : Type) (n : Count) (p : Prog O S)
+    (hn : IsCount n) (hp : Built O S p)
+    (P : Prog O S -> Prop) (ho : forall (o : O), P (op O S o)) (hz : P (skip O S))
+    (hj : SeqCase O S P) (hi : IteCase O S P) (hr : RepCase O S P) =>
+    hr p (hp P ho hz hj hi hr) n hn
+
+# If each constructor preserves R between two interpreters X and Y, the
+# two folds of p are related. Derive this from Built once, independently
+# of any particular interpreter, cost model or simulation relation.
+def FoldRel : forall (O : Type) (S : Type), Prog O S -> Prop :=
+  fun (O : Type) (S : Type) (p : Prog O S) =>
+    forall (X : Type1) (Y : Type1) (opX : O -> X) (opY : O -> Y) (zX : X) (zY : Y)
+      (seqX : X -> X -> X) (seqY : Y -> Y -> Y)
+      (iteX : (S -> Bool) -> X -> X -> X) (iteY : (S -> Bool) -> Y -> Y -> Y)
+      (repX : Count -> X -> X) (repY : Count -> Y -> Y) (R : X -> Y -> Prop),
+    (forall (o : O), R (opX o) (opY o)) -> R zX zY ->
+    (forall (x : X) (u : X) (y : Y) (v : Y), R x y -> R u v -> R (seqX x u) (seqY y v)) ->
+    (forall (c : S -> Bool) (x : X) (u : X) (y : Y) (v : Y),
+      (forall (t : S), IsBool (c t)) -> R x y -> R u v -> R (iteX c x u) (iteY c y v)) ->
+    (forall (x : X) (y : Y), R x y -> forall (n : Count), IsCount n -> R (repX n x) (repY n y)) ->
+    R (p X opX zX seqX iteX repX) (p Y opY zY seqY iteY repY)
+
+theorem fold_rel : forall (O : Type) (S : Type) (p : Prog O S), Built O S p -> FoldRel O S p
+  by term fun (O : Type) (S : Type) (p : Prog O S) (hp : Built O S p)
+    (X : Type1) (Y : Type1) (opX : O -> X) (opY : O -> Y) (zX : X) (zY : Y)
+    (seqX : X -> X -> X) (seqY : Y -> Y -> Y)
+    (iteX : (S -> Bool) -> X -> X -> X) (iteY : (S -> Bool) -> Y -> Y -> Y)
+    (repX : Count -> X -> X) (repY : Count -> Y -> Y) (R : X -> Y -> Prop)
+    (ho : forall (o : O), R (opX o) (opY o)) (hz : R zX zY)
+    (hj : forall (x : X) (u : X) (y : Y) (v : Y), R x y -> R u v -> R (seqX x u) (seqY y v))
+    (hi : forall (c : S -> Bool) (x : X) (u : X) (y : Y) (v : Y),
+      (forall (t : S), IsBool (c t)) -> R x y -> R u v -> R (iteX c x u) (iteY c y v))
+    (hr : forall (x : X) (y : Y), R x y ->
+      forall (n : Count), IsCount n -> R (repX n x) (repY n y)) =>
+    hp (fun (q : Prog O S) => R (q X opX zX seqX iteX repX) (q Y opY zY seqY iteY repY)) ho hz
+      (fun (a : Prog O S) (b : Prog O S) =>
+        hj (a X opX zX seqX iteX repX) (b X opX zX seqX iteX repX)
+          (a Y opY zY seqY iteY repY) (b Y opY zY seqY iteY repY))
+      (fun (c : S -> Bool) (a : Prog O S) (b : Prog O S) =>
+        hi c (a X opX zX seqX iteX repX) (b X opX zX seqX iteX repX)
+          (a Y opY zY seqY iteY repY) (b Y opY zY seqY iteY repY))
+      (fun (a : Prog O S) => hr (a X opX zX seqX iteX repX) (a Y opY zY seqY iteY repY))
