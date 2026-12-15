@@ -2,6 +2,7 @@ import Lean
 import FormLang.Architecture.ServiceResidentDma
 import FormLang.Architecture.ServiceResidentExamples
 import FormLang.Architecture.ServiceResidentInvoice
+import FormLang.Architecture.ServiceResidentWorkload
 import FormLang.Architecture.ServiceResidentSwitchCount
 import FormLang.Architecture.ServiceResidentWipeBound
 import FormLang.Sys.KReadyProgressScan
