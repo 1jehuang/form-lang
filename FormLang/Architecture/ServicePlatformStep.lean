@@ -68,9 +68,15 @@ def step (pc : Nat) (x : XSt) := applyDecoded pc x (fetch pc x)
 padding used to supply the decoder window. -/
 structure Safe (ram : Bytes) (pc : Nat) (x : XSt) : Prop where
   intact : Intact ram x
-  span : pc + 15 ≤ 0x103000 ∨ 0x117000 ≤ pc ∧ pc + 15 ≤ 2^21
+  codeSpan : pc + 15 ≤ 0x101000 ∨ 0x117000 ≤ pc ∧ pc + 15 ≤ 2^21
   instruction : ∃ i n, fetch pc x = some (i,n) ∧ 0 < n ∧ n ≤ 15 ∧
     ∀ j, j < n → ServicePlatformInitFetch.Read x (pc+j)
+
+/-- Even the decoder's lookahead stays clear of installed descriptors. -/
+theorem Safe.span {ram pc x} (h : Safe ram pc x) :
+    pc + 15 ≤ 0x103000 ∨ 0x117000 ≤ pc ∧ pc + 15 ≤ 2^21 := by
+  have := h.codeSpan
+  omega
 
 inductive Steps (P : Nat → XSt → Prop) : Nat → XSt → Nat → XSt → Nat → Prop where
   | refl {pc x} : Steps P pc x pc x 0
