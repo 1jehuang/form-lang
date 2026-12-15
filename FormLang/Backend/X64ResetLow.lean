@@ -1,3 +1,4 @@
+import FormLang.Backend.X64Guest
 import FormLang.Backend.X64StackLow
 import FormLang.Backend.X64ResetBytes
 import FormLang.Backend.X64Placement
@@ -137,11 +138,10 @@ private theorem setup (u : XSt) : Ready (execL initRegs u) (u.r 7) (u.r 6) ∧
     (execL initRegs u).m.mem = u.m.mem := by
   exact ⟨⟨rfl,rfl,rfl,rfl,rfl⟩,⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,rfl,rfl⟩
 
-/-- No path or successful-step hypothesis. All pushes, stores and pops go
-through X86.step with low addresses. RET is terminal in the backend. -/
-theorem range_at {top p n x} (h : RangeCall top p n x) (big : 48 ≤ top)
+private theorem range_words {top p n x} (h : RangeCall top p n x) (big : 48 ≤ top)
     (endFit : p+n < W) (away : 8*(p+n) ≤ top-48 ∨ top ≤ 8*p) :
-    ∃ y, XSteps reset 0 x 28 y (11*n+19) ∧ fetchX reset 28 = some .ret ∧ RangeResult top p n x y := by
+    ∃ y, XSteps reset 0 x 28 y (11*n+19) ∧ fetchX reset 28 = some .ret ∧ RangeResult top p n x y ∧
+      ∀ q, q ≠ RSP → (q ≠ 10 → q ≠ 11 → x.r q < W) → y.r q < W := by
   let u := execL (saved.map .push) x
   obtain ⟨regs,slots,other,st⟩ := Dispatch.Low.pushes saved x (by decide)
     (by rw [h.sp]; exact big) (by
@@ -187,18 +187,10 @@ theorem range_at {top p n x} (h : RangeCall top p n x) (big : 48 ≤ top)
       rw [ix] at e; exact e
     obtain ⟨k,hk,rfl⟩ := List.mem_iff_getElem.mp hq
     exact rev k hk
-  refine ⟨y,full,rfl,vs.trans pt,restore,?_,full.df,?_,?_,?_⟩
-  · change y.r RSP = v.r RSP + 48 at ps; rw [ps,vsP]; omega
-  · rw [pm]; exact z
-  · intro a ho ha
-    rw [pm,f _ ha,mem]; apply other
-    rw [h.sp]; exact ho
-  · intro bounds a q ha
+  have word : ∀ q, q ≠ RSP → (q ≠ 10 → q ≠ 11 → x.r q < W) → y.r q < W := by
+    intro q ns bound
     by_cases hs : q ∈ saved
-    · rw [restore q hs]; exact bounds a q ha
-    have ns : q ≠ RSP := by
-      unfold homeO at ha
-      split at ha <;> cases ha <;> decide
+    · rw [restore q hs]; simp [saved] at hs; exact bound (by omega) (by omega)
     simp [saved] at hs
     have e : y.r q = v.r q := pkeep q ns (by simp; omega)
     rw [e]
@@ -211,7 +203,41 @@ theorem range_at {top p n x} (h : RangeCall top p n x) (big : 48 ≤ top)
     rw [keep q (by simp; omega)]
     have eq : t.r q = u.r q := by
       simp [t,initRegs,execL,exec1,x86_mov,x86_add,XSt.set,XSt.r,X86.upd,h0,h10,h11,hs.1,hs.2.2.2.2.2]
-    rw [eq,regs,ite_eq_right ns]; exact bounds a q ha
+    rw [eq,regs,ite_eq_right ns]; exact bound h10 h11
+
+  refine ⟨y,full,rfl,⟨vs.trans pt,restore,?_,full.df,?_,?_,?_⟩,word⟩
+  · change y.r RSP = v.r RSP + 48 at ps; rw [ps,vsP]; omega
+  · rw [pm]; exact z
+  · intro a ho ha
+    rw [pm,f _ ha,mem]; apply other
+    rw [h.sp]; exact ho
+  · intro bounds a q ha
+    have ns : q ≠ RSP := by
+      unfold homeO at ha
+      split at ha <;> cases ha <;> decide
+    exact word q ns (fun _ _ => bounds a q ha)
+
+/-- No path or successful-step hypothesis. All pushes, stores and pops go
+through X86.step with low addresses. RET is terminal in the backend. -/
+theorem range_at {top p n x} (h : RangeCall top p n x) (big : 48 ≤ top)
+    (endFit : p+n < W) (away : 8*(p+n) ≤ top-48 ∨ top ≤ 8*p) :
+    ∃ y, XSteps reset 0 x 28 y (11*n+19) ∧ fetchX reset 28 = some .ret ∧ RangeResult top p n x y := by
+  obtain ⟨y,run,ret,r,_⟩ := range_words h big endFit away
+  exact ⟨y,run,ret,r⟩
+
+/-- Reset clears the two loop registers, so only the other four need input bounds. -/
+theorem survivor {j x y} (h : Call j x) (path : XSteps reset 0 x 28 y 11283)
+    (small : ∀ r ∈ [5,8,9,12], x.r r < 2^64) : ∀ r ∈ [5,8,9,10,11,12], y.r r < 2^64 := by
+  have c : RangeCall (stack j) (first j) 1024 x := ⟨h.arg,h.count,h.sp,h.data,h.slots⟩
+  obtain ⟨z,run,ret,_,word⟩ := range_words c (by cases j <;> decide) (by cases j <;> decide)
+    (.inl (by cases j <;> decide))
+  have eq := (ret_det ret path run).1
+  rw [eq]
+  intro q hq
+  simp at hq
+  apply word q (by unfold RSP; omega)
+  intro h10 h11
+  exact small q (by simp; omega)
 
 theorem wrapped_at {top j x} (h : StackCall top j x) (big : 48 ≤ top)
     (away : 8*(first j+1024) ≤ top-48) :
