@@ -1,0 +1,80 @@
+import ElfExec
+import RvRealize
+
+# The same final state and count work for every local implementation.
+# The edge below will be instantiated by a read of the consumer's file.
+def RvWorld : RvEdge MSt -> MSt -> Count -> MSt -> Count -> Prop :=
+  fun (edge : RvEdge MSt) (t : MSt) (p : Count) (u : MSt) (n : Count) =>
+    forall (S : Type2) (obs : S -> MSt) (idle : RvEdge S) (retire : RvEdge S),
+      RvSilent S MSt obs idle -> RvProjects S MSt obs retire edge -> RvResponds S MSt obs idle retire edge ->
+      forall (x : S), RvEq2 MSt (obs x) t -> RvObserved S MSt obs idle retire zeroN x p u n
+
+def RvTerminal : RvEdge MSt -> Prop -> MSt -> Count -> MSt -> Count -> Prop :=
+  fun (edge : RvEdge MSt) (hit : Prop) (t : MSt) (p : Count) (u : MSt) (n : Count) =>
+    Both (rvRuns MSt edge zeroN t p u n) (Both hit (RvStops MSt edge p u))
+
+def RvReport : RvEdge MSt -> Prop -> MSt -> Count -> MSt -> Count -> Prop :=
+  fun (edge : RvEdge MSt) (hit : Prop) (t : MSt) (p : Count) (u : MSt) (n : Count) =>
+    Both (RvTerminal edge hit t p u n) (RvWorld edge t p u n)
+
+def RvReportRule : Prop := forall (edge : RvEdge MSt) (hit : Prop) (t : MSt) (p : Count) (u : MSt) (n : Count),
+  RvTerminal edge hit t p u n -> RvReport edge hit t p u n
+theorem rv_report : RvReportRule
+  by term fun (edge : RvEdge MSt) (hit : Prop) (t : MSt) (p : Count) (u : MSt) (n : Count)
+    (run : RvTerminal edge hit t p u n) =>
+    both_intro (RvTerminal edge hit t p u n) (RvWorld edge t p u n) run
+      (fun (S : Type2) (obs : S -> MSt) (idle : RvEdge S) (retire : RvEdge S)
+        (quiet : RvSilent S MSt obs idle) (sound : RvProjects S MSt obs retire edge)
+        (live : RvResponds S MSt obs idle retire edge) (x : S) (eq : RvEq2 MSt (obs x) t) =>
+        hTo (RvFinishes MSt edge zeroN (obs x) p u n) (RvObserved S MSt obs idle retire zeroN x p u n)
+          (rv_observed_iff S MSt obs idle retire edge quiet sound live zeroN x p u n)
+          (eq (fun (a : MSt) => RvFinishes MSt edge zeroN a p u n -> RvFinishes MSt edge zeroN (obs x) p u n)
+            (fun (h : RvFinishes MSt edge zeroN (obs x) p u n) => h)
+            (run (RvFinishes MSt edge zeroN t p u n)
+              (fun (steps : rvRuns MSt edge zeroN t p u n) (end : Both hit (RvStops MSt edge p u)) =>
+                both_intro (rvRuns MSt edge zeroN t p u n) (RvStops MSt edge p u) steps
+                  (both_right hit (RvStops MSt edge p u) end)))))
+
+# Transport a stronger postcondition using the same boot, file and handoff.
+def ElfMap : Prop := forall (r : Count) (d : Count -> Count) (c : RvChunk) (P : HBytes -> Prop) (Q : HBytes -> Prop),
+  (forall (f : HBytes), P f -> Q f) -> ElfExecRef r d c P -> ElfExecRef r d c Q
+theorem elf_map : ElfMap
+  by term fun (r : Count) (d : Count -> Count) (c : RvChunk) (P : HBytes -> Prop) (Q : HBytes -> Prop)
+    (lift : forall (f : HBytes), P f -> Q f) (ref : ElfExecRef r d c P) (Z : Prop)
+    (k : forall (boot : HBytes) (file : HBytes), ElfReference r boot -> HandoffElf r d boot c file ->
+      HandoffRun file (HandoffElf r d boot c) -> Q file -> (forall (f : HBytes), HandoffElf r d boot c f -> Q f) -> Z) =>
+    ref Z (fun (boot : HBytes) (file : HBytes) (shape : ElfReference r boot) (load : HandoffElf r d boot c file)
+      (pub : HandoffRun file (HandoffElf r d boot c)) (path : P file) (all : forall (f : HBytes), HandoffElf r d boot c f -> P f) =>
+      k boot file shape load pub (lift file path) (fun (f : HBytes) (h : HandoffElf r d boot c f) => lift f (all f h)))
+
+def ElfRetired : Count -> (Count -> Count) -> Count -> MSt -> Count -> MSt -> Count -> HBytes -> Prop :=
+  fun (r : Count) (d : Count -> Count) (w : Count) (t : MSt) (p : Count) (u : MSt) (n : Count) (f : HBytes) =>
+    RvReport (elfExecStep r d MSt (rvMachine d w) f) (elfExecImage r d f p (rvEncode rvEcall)) t p u n
+
+def ElfRetire : Count -> Count -> Stmt -> Prop := fun (r : Count) (w : Count) (a : Stmt) =>
+  forall (d : Count -> Count) (gp : Count) (s : MSt) (start : Count -> Count) (body : RvChunk) (t : MSt) (v : MSt)
+    (x : Vec), Eval a s v x -> RvAdmission d w gp (compileStmt a) s start body -> RvSync gp s t ->
+    LeN (rvLength (rvText body)) (elfMax r) -> forall (Z : Prop),
+      (forall (n : Count) (u : MSt), IsCount n -> RvTally (fetch (compileStmt a)) start zeroN s (pc (span (compileStmt a))) v x n ->
+        RvSync gp v u -> ElfExecRef r d (rvText body) (ElfRetired r d w t (rvLength body) u n) -> Z) -> Z
+
+def ElfCompileFile : Prop := forall (r : Count) (d : Count -> Count) (w : Count) (gp : Count) (a : Stmt) (s : MSt)
+    (start : Count -> Count) (body : RvChunk) (t : MSt) (v : MSt) (x : Vec), EqN r h256 -> Eval a s v x ->
+    RvAdmission d w gp (compileStmt a) s start body -> RvSync gp s t -> LeN (rvLength (rvText body)) (elfMax r) ->
+    ElfExecution r d w gp (compileStmt a) s start body t v x
+
+theorem elf_retire : forall (r : Count) (w : Count) (a : Stmt), EqN r h256 -> ElfRetire r w a
+  by term fun (r : Count) (w : Count) (a : Stmt) (e : EqN r h256) (d : Count -> Count) (gp : Count) (s : MSt)
+    (start : Count -> Count) (body : RvChunk) (t : MSt) (v : MSt) (x : Vec) (eval : Eval a s v x)
+    (ok : RvAdmission d w gp (compileStmt a) s start body) (sync : RvSync gp s t)
+    (cap : LeN (rvLength (rvText body)) (elfMax r)) (Z : Prop)
+    (k : forall (n : Count) (u : MSt), IsCount n -> RvTally (fetch (compileStmt a)) start zeroN s (pc (span (compileStmt a))) v x n ->
+      RvSync gp v u -> ElfExecRef r d (rvText body) (ElfRetired r d w t (rvLength body) u n) -> Z) =>
+    elf_share r e ElfCompileFile elf_compile_execute r d w gp a s start body t v x e eval ok sync cap Z
+      (fun (n : Count) (u : MSt) (hn : IsCount n)
+        (meter : RvTally (fetch (compileStmt a)) start zeroN s (pc (span (compileStmt a))) v x n)
+        (done : RvSync gp v u) (ref : ElfExecRef r d (rvText body) (ElfExecTrace r d w t (rvLength body) u n)) =>
+        k n u hn meter done (elf_share r e ElfMap elf_map r d (rvText body)
+          (ElfExecTrace r d w t (rvLength body) u n) (ElfRetired r d w t (rvLength body) u n)
+          (fun (f : HBytes) => elf_share r e RvReportRule rv_report (elfExecStep r d MSt (rvMachine d w) f)
+            (elfExecImage r d f (rvLength body) (rvEncode rvEcall)) t (rvLength body) u n) ref))
