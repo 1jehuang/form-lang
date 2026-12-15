@@ -1,0 +1,184 @@
+import RamIntern
+
+# Successful basic blocks only. H observes stable fields (0,1,2,5) of
+# the frame's nodes, L identifies addresses usable as resident nodes.
+# No decoding, syntax, or rewrite relation occurs in the transitions.
+def RRLive : Type2 := Count -> Prop
+def RRDecode : Type3 := Count -> KT
+def rrResident : RIHeap -> RRDecode -> RRLive := fun (H : RIHeap) (D : RRDecode) (p : Count) =>
+  RIRep H p (D p)
+
+# Slot address followed by the five consecutive words at that address.
+# The slot index is deliberately arbitrary. A nested miss can reuse p.
+def RRMemo : Type2 := Count -> Count -> Count -> Count -> Count -> Count -> Prop
+def rrCold : RRMemo := fun (p : Count) (t : Count) (s : Count) (c : Count) (n : Count) (u : Count) => VoidP
+def rrPut : RRMemo -> Count -> Count -> Count -> Count -> Count -> Count -> RRMemo :=
+  fun (M : RRMemo) (p : Count) (t : Count) (s : Count) (c : Count) (n : Count) (u : Count)
+    (i : Count) (a : Count) (b : Count) (j : Count) (m : Count) (v : Count) =>
+    forall (P : RRMemo),
+      (forall (q : Count) (w : Count) (x : Count) (y : Count) (z : Count) (r : Count),
+        (EqN q p -> VoidP) -> M q w x y z r -> P q w x y z r) ->
+      P p t s c n u -> P i a b j m v
+
+# Groups of live words, low address first, last word is the dispatch
+# tag. The shorter group reuses the bottom half of the previous six.
+def RRSix : Type3 -> Type3 := fun (X : Type3) =>
+  Count -> Count -> Count -> Count -> Count -> Count -> X -> X
+def RRThree : Type3 -> Type3 := fun (X : Type3) => Count -> Count -> Count -> X -> X
+def RRStack : Type4 := forall (X : Type3), X -> RRSix X -> RRThree X -> X
+def rrBase : RRStack := fun (X : Type3) (z : X) (f : RRSix X) (g : RRThree X) => z
+def rrSix : Count -> Count -> Count -> Count -> Count -> Count -> RRStack -> RRStack :=
+  fun (a : Count) (b : Count) (c : Count) (d : Count) (e : Count) (p : Count) (K : RRStack)
+    (X : Type3) (z : X) (f : RRSix X) (g : RRThree X) => f a b c d e p (K X z f g)
+def rrThree : Count -> Count -> Count -> RRStack -> RRStack :=
+  fun (a : Count) (b : Count) (p : Count) (K : RRStack)
+    (X : Type3) (z : X) (f : RRSix X) (g : RRThree X) => g a b p (K X z f g)
+
+# Live registers at rewrite (node sub cut lift), intern (tag a b) and
+# result (node). At beta lift is dead, not assumed reset to zero.
+def RRAt : Type4 := RRMemo -> RRStack -> Count -> Count -> Count -> Count -> Prop
+def RRIn : Type4 := RRMemo -> RRStack -> Count -> Count -> Count -> Prop
+def RROut : Type4 := RRMemo -> RRStack -> Count -> Prop
+
+def rrSkip : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (t : Count) (s : Count) (c : Count) (n : Count),
+      L t -> LeN (riFree H t) c ->
+      R M K t s c n ->
+      O M K t
+def rrShift : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (t : Count) (c : Count) (n : Count),
+      L t -> EqN (H t) k1 -> IsCount (riA H t) -> IsCount n -> LtN c (riA H t) ->
+      R M K t k0 c n ->
+      I M K k1 (addN (riA H t) n) k0
+def rrDrop : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (t : Count) (s : Count) (c : Count) (n : Count) (j : Count),
+      L t -> EqN (H t) k1 -> NonzeroN s -> EqN (riA H t) (succN j) -> IsCount j -> LtN c j ->
+      R M K t s c n ->
+      I M K k1 (predN (riA H t)) k0
+def rrDirect : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (t : Count) (s : Count) (n : Count),
+      L t -> EqN (H t) k1 -> NonzeroN s -> EqN (riA H t) k1 -> L s ->
+      R M K t s k0 n ->
+      O M K s
+def rrInsert : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (t : Count) (s : Count) (c : Count) (n : Count),
+      L t -> EqN (H t) k1 -> NonzeroN s -> EqN (riA H t) (succN (succN c)) ->
+      R M K t s (succN c) n ->
+      R M K s k0 k0 (succN c)
+def rrHit : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (t : Count) (s : Count) (c : Count) (n : Count) (p : Count) (u : Count),
+      M p t s c n u ->
+      R M K t s c n ->
+      O M K u
+def rrMissPi : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (t : Count) (s : Count) (c : Count) (n : Count) (p : Count),
+      L t -> EqN (H t) k2 -> L (riA H t) -> L (riB H t) ->
+      R M K t s c n ->
+      R M (rrSix k2 (riB H t) s c n k5 (rrSix t s c n p k7 K)) (riA H t) s c n
+def rrMissLam : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (t : Count) (s : Count) (c : Count) (n : Count) (p : Count),
+      L t -> EqN (H t) k3 -> L (riA H t) -> L (riB H t) ->
+      R M K t s c n ->
+      R M (rrSix k3 (riB H t) s c n k5 (rrSix t s c n p k7 K)) (riA H t) s c n
+def rrMissApp : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (t : Count) (s : Count) (c : Count) (n : Count) (p : Count),
+      L t -> EqN (H t) k4 -> L (riA H t) -> L (riB H t) -> (EqN (H (riA H t)) k3 -> VoidP) ->
+      R M K t s c n ->
+      R M (rrSix k4 (riB H t) s c n k5 (rrSix t s c n p k7 K)) (riA H t) s c n
+def rrLeftPi : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (b : Count) (s : Count) (c : Count) (n : Count) (d : Count),
+      O M (rrSix k2 b s c n k5 K) d ->
+      R M (rrThree k2 d k6 K) b s (succN c) n
+def rrLeftLam : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (b : Count) (s : Count) (c : Count) (n : Count) (d : Count),
+      O M (rrSix k3 b s c n k5 K) d ->
+      R M (rrThree k3 d k6 K) b s (succN c) n
+def rrLeftApp : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (b : Count) (s : Count) (c : Count) (n : Count) (d : Count),
+      O M (rrSix k4 b s c n k5 K) d ->
+      R M (rrThree k4 d k6 K) b s c n
+def rrRight : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (g : Count) (d : Count) (e : Count),
+      O M (rrThree g d k6 K) e ->
+      I M K g d e
+def rrRemember : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (t : Count) (s : Count) (c : Count) (n : Count) (p : Count) (u : Count),
+      O M (rrSix t s c n p k7 K) u ->
+      O (rrPut M p t s c n u) K u
+def rrBeta : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (a : Count) (b : Count) (n : Count),
+      L a -> EqN (H a) k3 -> L (riA H a) -> L (riB H a) -> NonzeroN b ->
+      I M K k4 a b ->
+      R M K (riB H a) b k0 n
+def rrBucketVar : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (a : Count) (u : Count),
+      L u -> EqN (H u) k1 -> EqN (riA H u) a -> EqN (riB H u) k0 ->
+      I M K k1 a k0 ->
+      O M K u
+def rrBucketPi : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (a : Count) (b : Count) (u : Count),
+      L u -> EqN (H u) k2 -> EqN (riA H u) a -> EqN (riB H u) b -> L a -> L b ->
+      I M K k2 a b ->
+      O M K u
+def rrBucketLam : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (a : Count) (b : Count) (u : Count),
+      L u -> EqN (H u) k3 -> EqN (riA H u) a -> EqN (riB H u) b -> L a -> L b ->
+      I M K k3 a b ->
+      O M K u
+def rrBucketApp : RIHeap -> RRLive -> RRAt -> RRIn -> RROut -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (R : RRAt) (I : RRIn) (O : RROut) =>
+    forall (M : RRMemo) (K : RRStack) (a : Count) (b : Count) (u : Count),
+      L u -> EqN (H u) k4 -> EqN (riA H u) a -> EqN (riB H u) b -> L a -> L b -> (EqN (H a) k3 -> VoidP) ->
+      I M K k4 a b ->
+      O M K u
+
+def RRBlocks : RIHeap -> RRLive -> (RRAt -> RRIn -> RROut -> Prop) -> Prop :=
+  fun (H : RIHeap) (L : RRLive) (goal : RRAt -> RRIn -> RROut -> Prop) =>
+    forall (R : RRAt) (I : RRIn) (O : RROut),
+      rrSkip H L R I O ->
+      rrShift H L R I O ->
+      rrDrop H L R I O ->
+      rrDirect H L R I O ->
+      rrInsert H L R I O ->
+      rrHit H L R I O ->
+      rrMissPi H L R I O ->
+      rrMissLam H L R I O ->
+      rrMissApp H L R I O ->
+      rrLeftPi H L R I O ->
+      rrLeftLam H L R I O ->
+      rrLeftApp H L R I O ->
+      rrRight H L R I O ->
+      rrRemember H L R I O ->
+      rrBeta H L R I O ->
+      rrBucketVar H L R I O ->
+      rrBucketPi H L R I O ->
+      rrBucketLam H L R I O ->
+      rrBucketApp H L R I O ->
+      goal R I O
+
+# A finite path from caller boundary to caller boundary, with no local
+# words left. For concrete clients, instantiate each block in PC order.
+def rrRewrite : RIHeap -> RRDecode -> RRMemo -> Count -> Count -> Count -> Count -> RRMemo -> Count -> Prop :=
+  fun (H : RIHeap) (D : RRDecode) (M : RRMemo) (t : Count) (s : Count) (c : Count) (n : Count) (N : RRMemo) (u : Count) =>
+    RRBlocks H (rrResident H D) (fun (R : RRAt) (I : RRIn) (O : RROut) => R M rrBase t s c n -> O N rrBase u)
+def rrIntern : RIHeap -> RRDecode -> RRMemo -> Count -> Count -> Count -> RRMemo -> Count -> Prop :=
+  fun (H : RIHeap) (D : RRDecode) (M : RRMemo) (g : Count) (a : Count) (b : Count) (N : RRMemo) (u : Count) =>
+    RRBlocks H (rrResident H D) (fun (R : RRAt) (I : RRIn) (O : RROut) => I M rrBase g a b -> O N rrBase u)
