@@ -180,6 +180,7 @@ private def originalRAM : {m // ServiceLoader.load staged (fun _ => 0) = m} := b
 
 private def peerLow := [0x10d000, 0x10e000, 0x10f000]
 
+open ServicePlatformFirstWrites (put) in
 open BootByteWalk (word) in
 private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold : Bool) : IO Unit := do
   let u := out.user
@@ -226,8 +227,49 @@ private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold 
   for i in [:22] do
     let a := 0x10cf50 + 8*i
     unless k.m.mem a == w.m.mem a do throw (IO.userError s!"B INT changed A frame word {i}")
+  -- Feed this gate event directly to the B handler, then use the warm projection.
+  let some issued := ServicePlatformYieldRun.runAt true out e
+    | throw (IO.userError "B yield CALL refused")
+  let some back := ServicePlatformYieldStep.run issued.args
+    | throw (IO.userError "B live dispatch refused")
+  let x := issued.args
+  unless x.r 7 == 0x113000 && x.r 2 == 0x113000 && x.r 6 == 0x109000 &&
+      x.r RSP == 0x116f50 && back.r RSP == 0x116f50 && x.m.mem 0x116f48 == 0x100295 &&
+      word issued.ram 0x116f48 == 0x100326 && back.m.mem 0x116f48 == 0x100326 &&
+      back.m.mem 0x113000 == 0x113000 && back.m.mem 0x101130 == 0x109000 &&
+      back.r 0 == 0x109000 && !back.zf do
+    throw (IO.userError "wrong B stack, publication or A selection")
+  for r in FormLang.Backend.X64.saved, i in [:6] do
+    unless back.m.mem (0x116f40 - 8*i) == x.r r do
+      throw (IO.userError s!"wrong B dispatcher spill for GPR {r}")
+  let saved := BootInterrupt.regs.reverse.map e.trap.gpr
+  unless saved.length == 15 do throw (IO.userError "wrong B save count")
+  for v in saved ++ fields, i in [:22] do
+    let b := 0x116f50 + 8*i
+    let a := 0x10cf50 + 8*i
+    unless word issued.ram b == v && x.m.mem b == v && back.m.mem b == v do
+      throw (IO.userError s!"wrong B yield frame word {i}")
+    unless word issued.ram a == w.m.mem a && back.m.mem a == w.m.mem a do
+      throw (IO.userError s!"B yield changed A frame word {i}")
+  for a in [0x101000, 0x101008] do
+    unless word issued.ram a == 2 && back.m.mem a == 2 do
+      throw (IO.userError s!"B yield changed paid ledger at {a}")
   if cold then return
   let wrong := { out with cpu := { out.cpu with m := { out.cpu.m with cr3 := 0x103000 } } }
+  let stage := ServicePlatformYieldRun.stageAt true
+  if (stage wrong e).isSome then throw (IO.userError "B yield accepted A root")
+  let badCode := fun j => if j == 0x100239 then e.ram j ^^^ 1 else e.ram j
+  for ram in [badCode, put e.ram sp 32] do
+    if (stage out { e with ram := ram }).isSome then
+      throw (IO.userError "B yield accepted wrong code or vector")
+  if (ServicePlatformYieldStep.run (ServicePlatformStep.put x 0x109000 0)).isSome then
+    throw (IO.userError "inactive A took live B dispatch path")
+  -- Isolate the save block so stale zeros cannot pass for fresh stores.
+  let dirty := fun j => if 0x116f50 ≤ j ∧ j < sp then 0xcc else e.ram j
+  let cleaned := ServicePlatformYieldSave.saveAt true dirty e.trap.gpr
+  for v in saved, i in [:15] do
+    unless word cleaned (0x116f50 + 8*i) == v do
+      throw (IO.userError s!"B save left stale word {i}")
   if (ServicePlatformIntRun.deliverAt true wrong gf 128 2 post).isSome then
     throw (IO.userError "B INT accepted A root")
   -- TSS, gate target, B supervisor PDE (user text uses +8), stub opcode and jump.
@@ -439,6 +481,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
         throw (IO.userError s!"accepted invalid first-return data at {a}")
   IO.println "PASS: both warm roots, first return, overwrite/skip, user INT 128, A bits, permission and vector controls"
   IO.println "PASS: yield CALL, saved frame, peer dispatch through reload/TEST and rejection controls"
+  IO.println "PASS: B yield saves, paid ledger, intact A frame and warm dispatch selecting A"
   IO.println "PASS: warm and unmarked B restore, 15 GPRs, translated INT 128, saved A frame and peer controls"
   IO.println "PASS: INT common entry, seven frame words, GPRs, decision, vector, IDT, TSS and nine stub controls"
   IO.println "PASS: warm and cold B INT, A frame, ledger, B root, TSS, gate, low walk, stub and overwrite controls"
