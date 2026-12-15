@@ -215,7 +215,9 @@ private theorem guest_budget (s : ServicePilotNormal.Started b q x scratch u) :
   refine Eq.trans ?_ (frame.trans s.saved.budget)
   exact user_off (by decide)
 
-structure Prefix (mem : Bytes) (u : St) (y : XSt) (pc k : Nat) : Prop where
+/-- A normal prefix starts with three ticks. Delivery, validation and frame
+saving use the actual remaining credit, not a fresh budget on restart. -/
+structure Prefix (mem : Bytes) (u : St) (y : XSt) (pc k : Nat) (credit : Nat := 3) : Prop where
   fetch : Fetch mem y
   ready : Ready pilot .a y.m
   cost : k + 3 ≤ 24398
@@ -231,7 +233,7 @@ structure Prefix (mem : Bytes) (u : St) (y : XSt) (pc k : Nat) : Prop where
   root : y.m.mem (token false + 8) = y.m.cr3
   peer : y.m.mem (token false + 16) = token true
   expected : y.m.mem 0x117000 = 129
-  budget : y.m.mem (token false + 40) = 3
+  budget : y.m.mem (token false + 40) = credit
   job : y.m.cr3 = Sys.KBootPages.jobCR3 pilot .a
 
 /-- No supplied instruction list, stack bounds, saved control bits, or job
@@ -261,11 +263,13 @@ theorem every_prefix (e : Execution pilot q x scratch (load pilot ram) gf u z ou
   change 8 * (y.r RSP / 8) = y.r RSP
   rw [sp]; exact exactSp
 
-theorem Prefix.inv (p : Prefix mem u y pc k) : Inv (view mem u y pc) :=
+variable {credit : Nat}
+
+theorem Prefix.inv (p : Prefix mem u y pc k credit) : Inv (view mem u y pc) :=
   ⟨p.restored.1, p.retained.1.trans p.restored.2.1, p.retained.2.trans p.restored.2.2⟩
 
 /-- The handler's comparisons pass. This is not a proof of resumption. -/
-theorem Prefix.valid (p : Prefix mem u y pc k) :
+theorem Prefix.valid (p : Prefix mem u y pc k credit) :
     valid (view mem u y pc).ss (8 * (view mem u y pc).rsp) (view mem u y pc).rip = true := by
   rw [p.ss, p.aligned]
   change BootInterrupt.valid 0x1b (y.r RSP) pc = true
@@ -296,7 +300,7 @@ structure Delivered (y : XSt) (v : St) (gf : Nat → Nat) (irr : Nat → Bool) :
 /-- `ofPic` supplies the no-shadow condition. No independent gate, TSS,
 IF, cache-hit, or saved-frame hypothesis at the boundary. The branch reads
 the unmodified prefix budget. -/
-theorem Prefix.deliver (p : Prefix mem u y pc k) (gf : Nat → Nat)
+theorem Prefix.deliver (p : Prefix mem u y pc k credit) (gf : Nat → Nat)
     (irr : Nat → Bool) (raised : irr 0 = true) : Delivered y (view mem u y pc) gf irr := by
   let v := view mem u y pc
   have ack := ServicePilotTimerDeliver.ack_irq0 irr raised v p.inv.1 p.inv.2.1
@@ -324,7 +328,7 @@ theorem Prefix.deliver (p : Prefix mem u y pc k) (gf : Nat → Nat)
 /-- The saved hardware and stub words and fifteen register pushes refer to
 the same live prefix. In particular the byte RSP is not rounded down. -/
 theorem Delivered.frame {irr : Nat → Bool} (d : Delivered y (view mem u y pc) gf irr)
-    (p : Prefix mem u y pc k) :
+    (p : Prefix mem u y pc k credit) :
     let m := (save (entry y (view mem u y pc) gf)).m.mem
     m 0x10cfc8 = 32 ∧ m 0x10cfd0 = 0 ∧ m 0x10cfd8 = pc ∧ m 0x10cfe0 = 0x23 ∧
     m 0x10cfe8 = flags y ∧ m 0x10cff0 = y.r RSP ∧ m 0x10cff8 = 0x1b ∧
