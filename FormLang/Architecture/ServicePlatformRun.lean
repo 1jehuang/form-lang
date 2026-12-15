@@ -1,7 +1,7 @@
 import FormLang.Architecture.ServicePlatformCode
 import FormLang.Architecture.ServicePlatformFetch
 import FormLang.Architecture.ServicePlatformSetup
-import FormLang.Architecture.ServicePlatformInitPrefix
+import FormLang.Architecture.ServicePlatformStepLaunch
 import FormLang.Architecture.ServiceTickWindow
 
 /-! Tie the staged kernel's input and scheduler ledgers to physical bytes.
@@ -202,6 +202,17 @@ theorem Started.instructions {s scratch gf retire} {p : ServiceRun.Pair staged B
     ServicePlatformInitPrefix.Coverage ram (ServicePlatformSnapshot.image ram pad) r start k :=
   ServicePlatformInitPrefix.coverage h (run.launch pad r)
 
+/-- Count the entire startup instruction path on the same state that supplies
+both yields. The 44 in p.counted + 44 counts the two yield dispatches, not
+the 44 startup wrapper instructions already included in k + 49. -/
+theorem Started.connected {s scratch gf retire} {p : ServiceRun.Pair staged B lsr} {start k}
+    (run : Started ram s scratch gf retire p start k) (h : Handoff initial ram) :
+    ServicePlatformStepLaunch.Connected ram start (k+49) ∧
+      p.counted + 44 + (k+49) ≤ 23897 + 2*BootSerialReturn.rowBound B := by
+  refine ⟨ServicePlatformStepLaunch.connected h (run.launch ram gf),?_⟩
+  have bound := run.cost
+  omega
+
 theorem started {s : ServiceModeSwitch.Input} {scratch : Sys.X86Trap.St} {gf : Nat → Nat}
     {retire : BootInterrupt.Hook} {p : ServiceRun.Pair staged B lsr} {start : XSt} {k : Nat}
     (launch : ∀ pad r, ServicePlatformLaunch.Run ram (ServicePlatformSnapshot.image ram pad) r start k)
@@ -231,18 +242,33 @@ theorem execute (h : Handoff initial ram) {s : ServiceModeSwitch.Input}
   obtain ⟨p,trace⟩ := ServiceLoaderTrace.staged_from l.ready l.retained scratch gf retire uart
   exact ⟨p,start,k,started launch (every h ready uart trace.entries trace.flags)⟩
 
+private theorem idle (m : Bytes) : ServiceDma.Traffic reserved m m := ⟨[],rfl⟩
+
 /-- Nonvacuity with a legal projected entry, no DMA, an always-ready UART
 and the silent hook. The bound is only for the counted instruction slices. -/
 theorem witness (initial : Bytes) (scratch : Sys.X86Trap.St) (gf : Nat → Nat) :
     ∃ (p : ServiceRun.Pair staged 1 (fun _ => 0x20)) (start : XSt) (k : Nat),
       Started (ServiceLoader.load staged initial) ServiceModeSwitch.exampleInput scratch gf
         ServiceResume.silent p start k ∧ p.counted + 44 + k ≤ 25684 := by
-  have idle (m : Bytes) : ServiceDma.Traffic reserved m m := ⟨[],rfl⟩
   have empty : Handoff initial (ServiceLoader.load staged initial) := idle _
   obtain ⟨p,start,k,r⟩ := execute empty ServiceModeSwitch.witness scratch gf ServiceResume.silent
     BootSerialReturn.within_ready
   exact ⟨p,start,k,r,r.cost⟩
 
+/-- The no-DMA witness also executes the walked startup, without a second
+launch or independent choice of guest states. -/
+theorem connected_witness (initial : Bytes) (scratch : Sys.X86Trap.St) (gf : Nat → Nat) :
+    let ram := ServiceLoader.load staged initial
+    ∃ (p : ServiceRun.Pair staged 1 (fun _ => 0x20)) (start : XSt) (k : Nat),
+      Started ram ServiceModeSwitch.exampleInput scratch gf ServiceResume.silent p start k ∧
+      ServicePlatformStepLaunch.Connected ram start (k+49) ∧
+      p.counted + 44 + (k+49) ≤ 25733 := by
+  have empty : Handoff initial (ServiceLoader.load staged initial) := idle _
+  obtain ⟨p,start,k,r,_⟩ := witness initial scratch gf
+  exact ⟨p,start,k,r,r.connected empty⟩
+
+#print axioms Started.connected
+#print axioms connected_witness
 #print axioms Started.instructions
 #print axioms started
 #print axioms every
