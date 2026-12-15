@@ -104,7 +104,10 @@ private theorem run_failure (size : actions.length = 2 * count)
     contradiction
   | succ n ih =>
     match actions with
-    | [] | [_] => simp only [List.length_cons, List.length_nil] at size; omega
+    | [] | [_] =>
+      exfalso
+      simp only [List.length_cons, List.length_nil] at size
+      omega
     | op :: arg :: rest =>
       rw [run] at err
       cases next : step fuel s op arg with

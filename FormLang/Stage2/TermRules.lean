@@ -73,7 +73,9 @@ theorem Scoped.shift (ok : t.Scoped d) (n cut : Nat) :
   | sort => trivial
   | var =>
     simp only [Term.shift, Scoped] at *
-    split <;> omega
+    split
+    · exact ⟨ok.1, Nat.le_trans ok.2 (Nat.le_add_right _ _)⟩
+    · exact ⟨Nat.lt_of_lt_of_le ok.1 (Nat.le_add_right _ _), Nat.add_le_add_right ok.2 n⟩
   | pi _ _ ha hb | lam _ _ ha hb =>
     exact ⟨ha ok.1 cut, by simpa [Nat.add_right_comm d 1 n] using hb ok.2 (cut + 1)⟩
   | app _ _ hf hx => exact ⟨hf ok.1 cut, hx ok.2 cut⟩
@@ -86,10 +88,11 @@ theorem Scoped.subst {cut : Nat} (ok : t.Scoped (d + cut + 1)) (arg : x.Scoped d
     rw [Term.subst]
     simp only [Scoped] at ok
     split
-    · simp only [Scoped]; omega
+    · rename_i le
+      exact ⟨ok.1, Nat.le_trans le (Nat.le_add_left _ _)⟩
     split
     · exact arg.shift cut 0
-    · simp only [Scoped]; omega
+    · exact ⟨by omega, Nat.sub_le_iff_le_add.mpr ok.2⟩
   | pi _ _ ha hb | lam _ _ ha hb => exact ⟨ha ok.1, hb (cut := cut + 1) ok.2⟩
   | app _ _ hf hx => exact ⟨hf ok.1, hx ok.2⟩
 

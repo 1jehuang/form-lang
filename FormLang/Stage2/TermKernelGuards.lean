@@ -61,9 +61,11 @@ theorem bind_guard (ok : step fuel s 3 0 = some t) :
   split at hit <;> try contradiction
   rename_i depth
   cases hit
-  simp only [State.sp, State.floor, stack, List.length_cons, List.map_cons, List.sum_cons,
-    List.length_nil]
-  omega
+  refine ⟨?_, depth, ?_, rfl⟩
+  · simp only [State.sp, stack, List.length_cons]
+    omega
+  · simp only [State.sp, State.floor, stack, List.length_cons, List.map_cons, List.sum_cons]
+    omega
 
 /-- Exactly one result above the saved floor. Replacing that operand with
 the Pi or lambda restores the prior floor without moving the stack pointer. -/
@@ -121,6 +123,9 @@ theorem commit_iff {k : Kind} : step fuel s k.opcode 0 = some t ↔
     cases hit
     exact ⟨cap, ctx, guard.1, _, _, _, stack, guard.2.1, rfl⟩
   · rintro ⟨cap, ctx, bound, a, w, u, stack, level, rfl⟩
-    exact ⟨cap, by simpa [State.commit, ctx, stack, bound] using level⟩
+    refine ⟨cap, ?_⟩
+    unfold State.commit
+    rw [ctx, stack]
+    exact ite_eq_left ⟨bound, level, Term.same_iff.mpr rfl⟩
 
 end FormLang.Stage2.TermKernel
