@@ -1,0 +1,184 @@
+import Stack
+
+# An instruction-set extension with macros. A lift of a machine opcode
+# encodes that same opcode. The other operations may encode any generated
+# body. No state or cost model is fixed here.
+def EqProgram : forall (O : Type) (S : Type), Prog O S -> Prog O S -> Prop :=
+  fun (O : Type) (S : Type) (p : Prog O S) (q : Prog O S) =>
+    forall (P : Prog O S -> Prop), P p -> P q
+theorem program_refl : forall (O : Type) (S : Type) (p : Prog O S), EqProgram O S p p
+  by term fun (O : Type) (S : Type) (p : Prog O S) (P : Prog O S -> Prop) (h : P p) => h
+
+def macroOps : forall (O : Type) (L : Type) (S : Type) (C : Type), C -> (C -> C -> C) ->
+    (L -> Step S C) -> (O -> Prog L S) -> O -> Step S C :=
+  fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (ops : L -> Step S C) (code : O -> Prog L S) (o : O) => exec L S C zero add ops (code o)
+def restrictOps : forall (O : Type) (L : Type) (S : Type) (C : Type),
+    (L -> O) -> (O -> Step S C) -> L -> Step S C :=
+  fun (O : Type) (L : Type) (S : Type) (C : Type) (inj : L -> O) (upper : O -> Step S C) (l : L) => upper (inj l)
+
+# Rename only primitives, passing every guard through literally. Even on
+# open folds this preserves execution by conversion, not by induction.
+def embedMachine : forall (O : Type) (L : Type) (S : Type), (L -> O) -> Prog L S -> Prog O S :=
+  fun (O : Type) (L : Type) (S : Type) (inj : L -> O) (q : Prog L S)
+    (X : Type1) (run : O -> X) (nil : X) (thenDo : X -> X -> X)
+    (branch : (S -> Bool) -> X -> X -> X) (loop : Count -> X -> X) =>
+    q X (fun (l : L) => run (inj l)) nil thenDo branch loop
+theorem embed_generated : forall (O : Type) (L : Type) (S : Type) (inj : L -> O) (q : Prog L S),
+    FoldRel L S q -> FoldRel O S (embedMachine O L S inj q)
+  by term fun (O : Type) (L : Type) (S : Type) (inj : L -> O) (q : Prog L S) (hq : FoldRel L S q)
+    (X : Type1) (Y : Type1) (opX : O -> X) (opY : O -> Y) (zX : X) (zY : Y)
+    (seqX : X -> X -> X) (seqY : Y -> Y -> Y)
+    (iteX : (S -> Bool) -> X -> X -> X) (iteY : (S -> Bool) -> Y -> Y -> Y)
+    (repX : Count -> X -> X) (repY : Count -> Y -> Y) (R : X -> Y -> Prop)
+    (hop : forall (o : O), R (opX o) (opY o)) =>
+    hq X Y (fun (l : L) => opX (inj l)) (fun (l : L) => opY (inj l)) zX zY seqX seqY iteX iteY repX repY R
+      (fun (l : L) => hop (inj l))
+
+# Stronger than the general complete_of_ops theorem for this inclusion:
+# no evidence of generation is required from the lower competitor.
+theorem bulk_complete : forall (O : Type) (L : Type) (S : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (inj : L -> O) (upper : O -> Step S C),
+    ReflLE C le -> CompleteExec O S L S C zero add le (idAbs S) upper (restrictOps O L S C inj upper)
+  by term fun (O : Type) (L : Type) (S : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (le : C -> C -> Prop) (inj : L -> O) (upper : O -> Step S C)
+    (r : ReflLE C le) (Z : Prop) (k : Onto S S (idAbs S) ->
+      Covers (Prog O S) S (Prog L S) S C le (idAbs S) (exec O S C zero add upper)
+        (exec L S C zero add (restrictOps O L S C inj upper)) -> Z) =>
+    k (fun (s : S) (P : Prop) (out : forall (t : S), Eq S t s -> P) => out s (refl S s))
+      (fun (q : Prog L S) (P : Prop) (out : forall (p : Prog O S),
+        SamePost S S C (idAbs S) (exec L S C zero add (restrictOps O L S C inj upper) q) (exec O S C zero add upper p) ->
+        NoMore S S C le (idAbs S) (exec L S C zero add (restrictOps O L S C inj upper) q) (exec O S C zero add upper p) -> P) =>
+        out (embedMachine O L S inj q)
+          (fun (s : S) => refl S (post S C (exec L S C zero add (restrictOps O L S C inj upper) q) s))
+          (fun (s : S) => r (cost S C (exec L S C zero add (restrictOps O L S C inj upper) q) s)))
+
+def BaseCode : forall (O : Type) (L : Type) (S : Type), (L -> O) -> (O -> Prog L S) -> Prop :=
+  fun (O : Type) (L : Type) (S : Type) (inj : L -> O) (code : O -> Prog L S) =>
+    forall (l : L), EqProgram L S (op L S l) (code (inj l))
+
+# Restoring the old instruction set via the inclusion gives the same
+# effects and charges as its original interpretation.
+theorem restore_ops : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (inj : L -> O) (ops : L -> Step S C) (code : O -> Prog L S), BaseCode O L S inj code ->
+    forall (l : L), Sim S S C (idAbs S)
+      (restrictOps O L S C inj (macroOps O L S C zero add ops code) l) (ops l)
+  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (inj : L -> O) (ops : L -> Step S C) (code : O -> Prog L S) (h : BaseCode O L S inj code) (l : L) =>
+    h l (fun (p : Prog L S) => Sim S S C (idAbs S) (exec L S C zero add ops p) (ops l))
+      (id_exact L S C zero add ops l)
+
+theorem restore_program : forall (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (low : L -> Step S C) (ops : L -> Step S C), (forall (l : L), Sim S S C (idAbs S) (low l) (ops l)) ->
+    forall (p : Prog L S), FoldRel L S p -> Sim S S C (idAbs S) (exec L S C zero add low p) (exec L S C zero add ops p)
+  by term fun (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (low : L -> Step S C) (ops : L -> Step S C) (hop : forall (l : L), Sim S S C (idAbs S) (low l) (ops l))
+    (p : Prog L S) (hp : FoldRel L S p) =>
+    hp (Step S C) (Step S C) low ops (skipC S C zero) (skipC S C zero) (seqC S C add) (seqC S C add)
+      (iteC S C) (iteC S C) (iterC S C zero add) (iterC S C zero add) (Sim S S C (idAbs S))
+      hop (sim_skip S S C zero (idAbs S)) (sim_seq S S C add (idAbs S))
+      (fun (c : S -> Bool) (f : Step S C) (g : Step S C) (a : Step S C) (b : Step S C)
+        (hc : forall (s : S), IsBool (c s)) (l : Sim S S C (idAbs S) f a) (r : Sim S S C (idAbs S) g b) (s : S) =>
+        sim_ite S S C (idAbs S) c f g a b hc l r s)
+      (sim_iter S S C zero add (idAbs S))
+
+theorem bulk_exact : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (inj : L -> O) (ops : L -> Step S C) (code : O -> Prog L S), BaseCode O L S inj code ->
+    (forall (o : O), FoldRel L S (code o)) -> Exact O S L S C (idAbs S) code (macroOps O L S C zero add ops code)
+      (exec L S C zero add (restrictOps O L S C inj (macroOps O L S C zero add ops code)))
+  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (inj : L -> O) (ops : L -> Step S C) (code : O -> Prog L S) (h : BaseCode O L S inj code)
+    (gen : forall (o : O), FoldRel L S (code o)) (o : O) =>
+    restore_program L S C zero add (restrictOps O L S C inj (macroOps O L S C zero add ops code)) ops
+      (restore_ops O L S C zero add inj ops code h) (code o) (gen o)
+
+# Flatten the actual cons/base tower, retaining the computed compiler as
+# an index. The machine and source share their state representation.
+def machineCode : forall (O : Type) (L : Type) (S : Type), (O -> Prog L S) -> O -> Prog L S :=
+  fun (O : Type) (L : Type) (S : Type) (code : O -> Prog L S) (o : O) =>
+    compile L S L S (idAbs S) (op L S) (code o)
+theorem bulk_stack : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (inj : L -> O) (ops : L -> Step S C) (code : O -> Prog L S), ReflLE C le ->
+    BaseCode O L S inj code -> (forall (o : O), FoldRel L S (code o)) ->
+    Tower L S C zero add le (restrictOps O L S C inj (macroOps O L S C zero add ops code))
+      O S (macroOps O L S C zero add ops code) (idAbs S) (machineCode O L S code)
+  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (inj : L -> O) (ops : L -> Step S C) (code : O -> Prog L S) (r : ReflLE C le)
+    (h : BaseCode O L S inj code) (gen : forall (o : O), FoldRel L S (code o)) =>
+    tower_cons L S C zero add le (restrictOps O L S C inj (macroOps O L S C zero add ops code))
+      O S L S (macroOps O L S C zero add ops code) (restrictOps O L S C inj (macroOps O L S C zero add ops code))
+      (idAbs S) code (idAbs S) (op L S) gen (bulk_exact O L S C zero add inj ops code h gen)
+      (bulk_complete O L S C zero add le inj (macroOps O L S C zero add ops code) r)
+      (tower_base L S C zero add le (restrictOps O L S C inj (macroOps O L S C zero add ops code)))
+
+# A lower bound by induction must quantify over generated syntax, not
+# assume induction on all functions of type Prog. Quantification is over
+# every such rival, and separately over every start state.
+def GeneratedBound : forall (O : Type) (S : Type) (C : Type),
+    (C -> C -> Prop) -> Run (Prog O S) S C -> Spec S -> (S -> C) -> Prop :=
+  fun (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run (Prog O S) S C)
+    (spec : Spec S) (lb : S -> C) => forall (q : Prog O S), FoldRel O S q ->
+      Meets S C spec (run q) -> forall (s : S), le (lb s) (cost S C (run q) s)
+def GeneratedOptimal : forall (O : Type) (S : Type) (C : Type),
+    (C -> C -> Prop) -> Run (Prog O S) S C -> Spec S -> Prog O S -> Prop :=
+  fun (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run (Prog O S) S C)
+    (spec : Spec S) (p : Prog O S) =>
+    Both (Meets S C spec (run p)) (GeneratedBound O S C le run spec (cost S C (run p)))
+
+theorem generated_transfer : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (inj : L -> O) (upper : O -> Step S C) (spec : Spec S) (p : Prog O S) (q : Prog L S),
+    Sim S S C (idAbs S) (exec L S C zero add (restrictOps O L S C inj upper) q) (exec O S C zero add upper p) ->
+    GeneratedOptimal O S C le (exec O S C zero add upper) spec p ->
+    GeneratedOptimal L S C le (exec L S C zero add (restrictOps O L S C inj upper)) spec q
+  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (inj : L -> O) (upper : O -> Step S C) (spec : Spec S) (p : Prog O S) (q : Prog L S)
+    (ex : Sim S S C (idAbs S) (exec L S C zero add (restrictOps O L S C inj upper) q) (exec O S C zero add upper p))
+    (h : GeneratedOptimal O S C le (exec O S C zero add upper) spec p) (Z : Prop)
+    (k : Meets S C spec (exec L S C zero add (restrictOps O L S C inj upper) q) ->
+      GeneratedBound L S C le (exec L S C zero add (restrictOps O L S C inj upper)) spec
+        (cost S C (exec L S C zero add (restrictOps O L S C inj upper) q)) -> Z) =>
+    h Z (fun (m : Meets S C spec (exec O S C zero add upper p))
+      (bound : GeneratedBound O S C le (exec O S C zero add upper) spec (cost S C (exec O S C zero add upper p))) =>
+      k (meets_transfer S S C (idAbs S) (exec L S C zero add (restrictOps O L S C inj upper) q)
+          (exec O S C zero add upper p) spec
+          (sim_post S S C (idAbs S) (exec L S C zero add (restrictOps O L S C inj upper) q)
+            (exec O S C zero add upper p) ex) m)
+        (fun (r : Prog L S) (hr : FoldRel L S r)
+          (mr : Meets S C spec (exec L S C zero add (restrictOps O L S C inj upper) r)) (s : S) =>
+          ex s (fun (t : S) (c : C) => le c (cost S C (exec L S C zero add (restrictOps O L S C inj upper) r) s) ->
+              le (cost S C (exec L S C zero add (restrictOps O L S C inj upper) q) s)
+                (cost S C (exec L S C zero add (restrictOps O L S C inj upper) r) s))
+            (fun (b : le (cost S C (exec L S C zero add (restrictOps O L S C inj upper) q) s)
+                (cost S C (exec L S C zero add (restrictOps O L S C inj upper) r) s)) => b)
+            (bound (embedMachine O L S inj r) (embed_generated O L S inj r hr) mr s)))
+
+theorem generated_on_machine : forall (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (inj : L -> O) (upper : O -> Step S C) (code : O -> Prog L S),
+    Tower L S C zero add le (restrictOps O L S C inj upper) O S upper (idAbs S) code ->
+    forall (spec : Spec S) (p : Prog O S), FoldRel O S p ->
+    GeneratedOptimal O S C le (exec O S C zero add upper) spec p ->
+    GeneratedOptimal L S C le (exec L S C zero add (restrictOps O L S C inj upper)) spec
+      (compile O S L S (idAbs S) code p)
+  by term fun (O : Type) (L : Type) (S : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (inj : L -> O) (upper : O -> Step S C) (code : O -> Prog L S)
+    (tower : Tower L S C zero add le (restrictOps O L S C inj upper) O S upper (idAbs S) code)
+    (spec : Spec S) (p : Prog O S) (hp : FoldRel O S p) =>
+    generated_transfer O L S C zero add le inj upper spec p (compile O S L S (idAbs S) code p)
+      (flatten L S C zero add le (restrictOps O L S C inj upper) O S upper (idAbs S) code tower p hp)
+
+# Recover Optimal itself for any carrier of generated programs containing
+# the subject. There is no restriction to outputs of the compiler.
+theorem optimal_generated_family : forall (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop)
+    (run : Run (Prog O S) S C) (spec : Spec S) (p : Prog O S), GeneratedOptimal O S C le run spec p ->
+    forall (A : Type2) (decode : A -> Prog O S) (i : A), (forall (a : A), FoldRel O S (decode a)) ->
+    EqProgram O S p (decode i) -> Optimal A S C le (fun (a : A) => run (decode a)) spec i
+  by term fun (O : Type) (S : Type) (C : Type) (le : C -> C -> Prop) (run : Run (Prog O S) S C)
+    (spec : Spec S) (p : Prog O S) (h : GeneratedOptimal O S C le run spec p)
+    (A : Type2) (decode : A -> Prog O S) (i : A) (gen : forall (a : A), FoldRel O S (decode a))
+    (e : EqProgram O S p (decode i)) =>
+    e (GeneratedOptimal O S C le run spec) h (Optimal A S C le (fun (a : A) => run (decode a)) spec i)
+      (fun (m : Meets S C spec (run (decode i)))
+        (b : GeneratedBound O S C le run spec (cost S C (run (decode i)))) =>
+        both_intro (Meets S C spec (run (decode i)))
+          (LowerBound A S C le (fun (a : A) => run (decode a)) spec (cost S C (run (decode i))))
+          m (fun (a : A) => b (decode a) (gen a)))
