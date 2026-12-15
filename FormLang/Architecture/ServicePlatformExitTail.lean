@@ -11,29 +11,33 @@ open Backend.X64 Backend.X64ShippedAccept BootByteWalk
 open BootSerialReturn (S Within)
 open ServicePortLog (writes)
 open ServicePlatformExitGate (Delivered handler)
-open ServicePlatformExitReport (Report source)
+open ServicePlatformExitReport (Report sourceAt)
 open ServicePlatformExitReset (Retired output)
 open ServicePlatformExitFuel (attempt)
 open ServicePlatformIntRun (Event)
 
-private def checked (x : XSt) (lsr : Nat → Nat) (m : Bytes) (n : Nat) : Option S := do
+private def checked (i : Bool) (x : XSt) (lsr : Nat → Nat) (m : Bytes) (n : Nat) : Option S := do
   let .valid := Receipt.route (BootTraceSample.sample x BootSerialAccess.outer.ra) Receipt.branches
     | none
-  attempt lsr m n (source x)
+  attempt lsr m n (sourceAt i x)
 
-def row (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) :=
-  checked (handler s a) lsr a.ram n
+def rowAt (i : Bool) (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) :=
+  checked i (ServicePlatformExitWarm.irqAt i (a.kernel s)) lsr a.ram n
 
-private theorem accepted {x lsr m n}
+def row (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) := rowAt false lsr s a n
+
+private theorem accepted (i : Bool) {x lsr m n}
     (ok : Receipt.route (BootTraceSample.sample x BootSerialAccess.outer.ra) Receipt.branches = .valid) :
-    checked x lsr m n = attempt lsr m n (source x) := by
+    checked i x lsr m n = attempt lsr m n (sourceAt i x) := by
   unfold checked
   rw [ok]
 
-def run (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) : Option (S × XSt) := do
-  let t ← row lsr s a n
-  let u ← ServicePlatformExitReplay.run t
+def runAt (i : Bool) (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) : Option (S × XSt) := do
+  let t ← rowAt i lsr s a n
+  let u ← ServicePlatformExitReplay.runAt i t
   return (t,u)
+
+def run (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) := runAt false lsr s a n
 
 variable {ram m : Bytes} {x v s y z : XSt} {B n : Nat} {lsr gf : Nat → Nat}
   {u : Sys.X86Trap.St} {p : ServiceRun.Pair staged B lsr} {a : Event} {t : S}
@@ -60,23 +64,31 @@ theorem finish (d : Delivered ram x v u s m gf a)
   obtain ⟨y,z,ret⟩ := ServicePlatformExitReset.retire d.fits d.safe d.slot d.mem d.sample r
   exact ⟨t,n,y,z,r,line,cursor,cost,bytes,reads,ret⟩
 
+theorem exact_at (i : Bool)
+    (r : Report lsr B a.ram (ServicePlatformExitWarm.irqAt i (a.kernel s)) t n i)
+    (replay : ServicePlatformExitReplay.runAt i t = some y) (j : Nat) :
+    runAt i lsr s a j = if j = n then some (t,y) else none := by
+  have actual := ServicePlatformExitFuel.exact_run.mpr ⟨r.run,r.pc⟩
+  have step : rowAt i lsr s a j = attempt lsr a.ram j (sourceAt i (ServicePlatformExitWarm.irqAt i (a.kernel s))) :=
+    accepted i r.route
+  rw [runAt,step]
+  split
+  · next eq =>
+    simp only [eq,actual,Option.bind_eq_bind,Option.bind_some,
+      replay,pure]
+  · next ne =>
+    cases h : attempt lsr a.ram j (sourceAt i (ServicePlatformExitWarm.irqAt i (a.kernel s))) with
+    | none => rfl
+    | some => exact False.elim (ne (ServicePlatformExitFuel.unique h actual).2)
+
 /-- The matched cursor and the selected B machine both come from this
 executable row. Extra fuel is rejected even after a successful return. -/
 theorem Done.exact (d : Done p x v s a t n y z) (j : Nat) :
     run lsr s a j = if j = n then some (t,output z) else none := by
-  have actual := ServicePlatformExitFuel.exact_run.mpr ⟨d.report.run,d.report.pc⟩
-  have step : row lsr s a j = attempt lsr a.ram j (source (handler s a)) :=
-    accepted d.report.route
-  rw [run,step]
-  split
-  · next eq =>
-    simp only [eq,actual,Option.bind_eq_bind,Option.bind_some,
-      ServicePlatformExitReplay.replay d.retired d.report.ready,pure]
-  · next ne =>
-    cases h : attempt lsr a.ram j (source (handler s a)) with
-    | none => rfl
-    | some => exact False.elim (ne (ServicePlatformExitFuel.unique h actual).2)
+  exact exact_at false (s := s) (a := a) d.report
+    (ServicePlatformExitReplay.replay d.retired d.report.ready) j
 
+#print axioms exact_at
 #print axioms finish
 #print axioms Done.exact
 end FormLang.Architecture.ServicePlatformExitTail
