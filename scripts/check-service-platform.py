@@ -105,7 +105,8 @@ def test_snapshot():
     def check(result, bad=None):
         if result['ready'] is not False or set(result['blockers']) != expected:
             raise AssertionError('expected refusal with all eight blockers')
-        if [k for k, v in result['sources'].items() if not v['matches_snapshot']] != ([] if bad is None else [bad]):
+        mismatched = [k for k, v in result['sources'].items() if not v['matches_snapshot']]
+        if mismatched != ([] if bad is None else [bad]):
             raise AssertionError('snapshot mismatch')
         for row in result['blockers'].values():
             if not row['unmet'] or bool(row['observed']) != (row['source'] != bad):
@@ -122,6 +123,7 @@ def test_snapshot():
         changed = dict(SNAPSHOT)
         changed[target] = hashlib.sha256(b'{"approved":true}').hexdigest()
         check(report(changed.__getitem__), target)
+
 
 def batch_medians(runs):
     """Three independent processes, not a pool of 153 correlated batches."""
@@ -211,8 +213,30 @@ def drift(reference, observed):
     expected = {k: v for k, v in reference.items() if k not in ('processor', 'required_flags')}
     expected['cpus'] = [{'id': i, 'hypervisor': False, 'missing': [], 'model': reference['processor']}
                         for i in range(16)]
-    return sorted(k for k in expected.keys() | observed.keys()
-                  if k not in observed or k not in expected or observed[k] != expected[k])
+    changes = {}
+
+    def compare_field(path, want, got):
+        if type(want) is dict and type(got) is dict:
+            for key in sorted(want.keys() | got.keys()):
+                field = path + '.' + key if path else key
+                if key not in want or key not in got:
+                    changes[field] = {'expected': want.get(key), 'observed': got.get(key)}
+                else:
+                    compare_field(field, want[key], got[key])
+        elif type(want) is list and type(got) is list and len(want) == len(got):
+            for index, (left, right) in enumerate(zip(want, got)):
+                compare_field(f'{path}[{index}]', left, right)
+        elif type(want) is not type(got) or want != got:
+            changes[path] = {'expected': want, 'observed': got}
+
+    compare_field('', expected, observed)
+    return changes
+
+
+def require_match(inventory, phase):
+    if inventory['mismatches']:
+        detail = json.dumps(inventory['mismatches'], sort_keys=True)
+        raise ValueError(f'{phase}: host differs from reference: {detail}')
 
 
 def image_digests(image):
@@ -254,9 +278,13 @@ def exercise(result, target):
     # No retries, selection of fastest runs, or automatic baseline updates.
     result['samples'] = [capture('sample.py') for _ in range(3)]
     result['performance'] = compare(target['performance'], result['samples'])
-    if (load_target(report()) != target or inventory(target) != result['inventory']
-            or source_digest('.lake/build/bin/formcheck') != result['formcheck_sha256']):
-        raise ValueError('environment changed during exercise')
+    if load_target(report()) != target or source_digest('.lake/build/bin/formcheck') != result['formcheck_sha256']:
+        raise ValueError('reference or formcheck changed during exercise')
+    after = inventory(target)
+    if after != result['inventory']:
+        result['inventory_after'] = after
+        require_match(after, 'postflight')
+        raise ValueError('inventory changed during exercise')
     if not all(row['passed'] for row in result['performance'].values()):
         raise ValueError('native median regression')
 
@@ -272,12 +300,26 @@ def self_test():
     if drift(reference, fixture):
         raise AssertionError('rejected reference inventory')
     for k in fixture:
-        if drift(reference, {**fixture, k: None}) != [k]:
+        if list(drift(reference, {**fixture, k: None})) != [k]:
             raise AssertionError(f'accepted drift in {k}')
-    for change in ({'id': 0}, {'missing': ['nx']}, {'hypervisor': True},
-                   {'model': {**reference['processor'], 'microcode': 'unknown'}}):
-        if not drift(reference, {**fixture, 'cpus': cpus[:-1] + [{**cpus[-1], **change}]}):
-            raise AssertionError('ignored a mismatched secondary CPU')
+    for field, change in [('id', {'id': 0}), ('missing', {'missing': ['nx']}),
+                          ('hypervisor', {'hypervisor': True}),
+                          ('model.microcode', {'model': {**reference['processor'], 'microcode': 'unknown'}})]:
+        altered = {**fixture, 'cpus': cpus[:-1] + [{**cpus[-1], **change}]}
+        if list(drift(reference, altered)) != ['cpus[15].' + field]:
+            raise AssertionError('misidentified a mismatched secondary CPU')
+    setting = 'energy_performance_preference'
+    altered = {**fixture, 'cpu0': {**fixture['cpu0'], setting: 'performance'}}
+    changes = drift(reference, altered)
+    if changes != {'cpu0.' + setting: {'expected': 'balance_power', 'observed': 'performance'}}:
+        raise AssertionError('incorrect CPU 0 power drift diagnosis')
+    for phase in ('preflight', 'postflight'):
+        try:
+            require_match({'mismatches': changes}, phase)
+        except ValueError as e:
+            if phase in str(e) and 'cpu0.' + setting in str(e):
+                continue
+        raise AssertionError('accepted a changed power profile')
     policy = target['performance']
     runs = json.loads((ROOT / BASELINE).read_bytes())
     checks = compare(policy, runs)
@@ -313,8 +355,7 @@ def main():
         try:
             target = load_target(result)
             result['inventory'] = inventory(target)
-            if result['inventory']['mismatches']:
-                raise ValueError('host differs from reference')
+            require_match(result['inventory'], 'preflight')
             if args.exercise:
                 exercise(result, target)
             result['evidence_passed'] = True
