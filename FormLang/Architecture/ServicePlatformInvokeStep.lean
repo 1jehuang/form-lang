@@ -1,4 +1,5 @@
 import FormLang.Architecture.ServicePlatformInvokeText
+import FormLang.Architecture.ServicePlatformInvokeFast
 import FormLang.Architecture.ServicePlatformInvokeDecode
 import FormLang.Architecture.ServicePlatformInvokeMarks
 import FormLang.Architecture.ServicePlatformInvokeStack
@@ -32,7 +33,7 @@ def Keeps (m b : Bytes) : Prop := ∀ a, a < 0x108fc8 ∨ 0x108ff8 ≤ a → b a
 the end of the linked segment is not required to have any fixed value. -/
 def fetch (pc : Nat) (x : XSt) (m : Bytes) : Option (XInstr × Nat × Bytes) := do
   guard (x.m.cpl = 3)
-  let (bs,b) ← ServicePlatformShimFetch.window x.m.cr3 pc m 15
+  let (bs,b) ← ServicePlatformInvokeFast.window x.m.cr3 pc m 15
   let (i,n) ← dec bs
   return (i,n,b)
 
@@ -86,7 +87,7 @@ theorem Live.fetch (h : Live x m) (f : fetchX Invoke.program p = some i) :
   have window := ServicePlatformShimFetch.window_text .a h.tables h.marks.text 15 (Guest.Fetch.rip p)
     (by omega) (by omega)
   have decEq := ServicePlatformInvokeDecode.decode h.text f
-  simp only [ServicePlatformInvokeStep.fetch,h.cpl,guard,↓reduceIte,pure,Option.bind_eq_bind,
+  simp only [ServicePlatformInvokeStep.fetch,ServicePlatformInvokeFast.window_eq,h.cpl,guard,↓reduceIte,pure,Option.bind_eq_bind,
     Option.bind_some,h.root,window,bytesOf] at decEq ⊢
   rw [decEq]; rfl
 
