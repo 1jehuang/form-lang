@@ -5,7 +5,7 @@ open Backend.X64 Guest.Low.Wrapper ServicePlatformInvokeStep
 open BootByteWalk hiding put
 open ServicePlatformFirstWrites (put readback off)
 
-private theorem words {x m} (h : Live x m) (a v : Nat) (aligned : a % 8 = 0)
+private theorem words {x m} {t : Sys.KBootPages.Tenant} (h : Live x m t) (a v : Nat) (aligned : a % 8 = 0)
     (small : v < W) (p : Nat) (hp : p % 8 = 0) :
     word (put m a v) p = X86.upd x.m.mem a v p := by
   by_cases eq : p = a
@@ -22,14 +22,17 @@ private theorem words {x m} (h : Live x m) (a v : Nat) (aligned : a % 8 = 0)
   rw [← h.words p hp, word, frame p 8 (by omega)]
   rfl
 
-theorem push {x m r} (h : Live x m) (nr : r ≠ RSP) (small : x.r r < W)
+theorem push {x m r} {t : Sys.KBootPages.Tenant} (h : Live x m t) (nr : r ≠ RSP) (small : x.r r < W)
     (lo : 0x204fc8 ≤ x.r RSP - 8) (hi : x.r RSP - 8 < 0x204ff8)
-    (al : (x.r RSP - 8)%8 = 0) : Effect (.push r) x m := by
-  let a := stackPA .a (x.r RSP - 8)
-  have addr : a = 0x108000 + (x.r RSP - 8 - 0x204000) := rfl
-  have keep : Keeps m (put m a (x.r r)) := fun j sep => off m a _ j (by omega)
+    (al : (x.r RSP - 8)%8 = 0) : Effect (.push r) x m t := by
+  let a := stackPA t (x.r RSP - 8)
+  have addr : a = (Sys.KBootPages.root t + 5) * 4096 + (x.r RSP - 8 - 0x204000) := rfl
+  have keep : Keeps m (put m a (x.r r)) t := by
+    intro j sep
+    unfold Guest.Shim.slotPA at sep
+    exact off m a _ j (by omega)
   refine ⟨put m a (x.r r), ?_, ?_, keep⟩
-  · have wr := ServicePlatformInvokeStack.write h.tables h.root h.cpl h.pk lo (by omega) al
+  · have wr := ServicePlatformInvokeStack.write_at t h.tables h.root h.cpl h.pk lo (by omega) al
       h.marks.tagged (x.r r)
     simp [act, guard, nr, show 8 ≤ x.r RSP by omega, wr, a]
   let s := x.set RSP (x.r RSP - 8)
@@ -39,10 +42,11 @@ theorem push {x m r} (h : Live x m) (nr : r ≠ RSP) (small : x.r r < W)
     ((Placement.frame_bytes _).mpr ⟨lo, by omega⟩) true
   rw [show exec1 (.push r) x = x86 (.st RSP r) s from rfl]
   simp only [x86, X86.step, eq, tr, val]
-  refine ⟨h.tables.write a _ (by omega), h.marks.put a _ (by omega), ?_,
+  refine ⟨h.tables.write a _ (by cases t <;> simp [Sys.KBootPages.root] at addr <;> omega),
+    h.marks.put_at a _ (by omega), ?_,
     h.root, h.cpl, h.pk, h.hit, words h a _ (by omega) small⟩
   intro j low high
-  rw [keep j (by omega), h.text j low high]
+  rw [keep j (by unfold Guest.Shim.slotPA; omega), h.text j low high]
 
 #print axioms push
 end FormLang.Architecture.ServicePlatformInvokePush
