@@ -167,11 +167,27 @@ uses the observed TSS `RSP0 = 0x117000` to recover the original invocation
 result on the projected next gate.
 [ServicePlatformUserFetch.instruction](../FormLang/Architecture/ServicePlatformUserFetch.lean)
 proves the two-byte `INT 128` fetch given the user entry, shim and tables.
-These lemmas do not establish continuous interrupt delivery for B.
+`Peer.first` stops at the fetch, before B's gate delivery.
 [ServicePlatformPeerPaid.paid](../FormLang/Architecture/ServicePlatformPeerPaid.lean)
 preserves both admissions and `saved` preserves A's 22 saved words.
 [ServicePlatformPeerMerge.resume](../FormLang/Architecture/ServicePlatformPeerMerge.lean)
 and `fetch` commute the respective RAM updates with the DMA merge.
+
+[ServicePlatformSecond.first](../FormLang/Architecture/ServicePlatformSecond.lean)
+continues from that same two-byte `INT 128` fetch under root B, without a
+second launch. Given `Handoff` and `Started`, `exact_length` makes `k + 49`
+startup roots necessary and sufficient for success. `deliver` uses B's
+post-fetch RAM and reaches `0x100239` at CPL 0, before `CLD`. Only the seven
+words in `[0x116fc8, 0x117000)` can change. A's 22 saved words, the quota
+ledger and both paid admissions survive. `Agrees` binds the event to the
+same pair's second supervisor invocation via
+[MatchAt true](../FormLang/Architecture/ServicePlatformIntObserve.lean):
+registers, DF, current job, seven frame words and a positive decision on
+both sides, not equality of entire machines. The model assumes successful
+gate delivery, not continuous hardware execution.
+The [image tests](../scripts/proof-witness/Check.lean) cover warm and cold B
+walks, frame overwrite boundaries and rejection of the wrong root or altered
+TSS, gate, supervisor walk or stub bytes.
 
 [ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
 extends the result to checked, sequential device batches through startup.
@@ -182,7 +198,10 @@ preserves this split through selection of B. Its `compare` proof derives
 the matching saved registers from the two restores and deliveries rather
 than assuming them. [ServicePlatformPeerDma.first](../FormLang/Architecture/ServicePlatformPeerDma.lean)
 keeps the same split through B's restore and fetch. Its witness retains
-both denied operations and the subsequent successful readback. These
+both denied operations and the subsequent successful readback.
+[ServicePlatformSecondDma.first](../FormLang/Architecture/ServicePlatformSecondDma.lean)
+preserves the RAM split and device replies through B's gate. Its `witness`
+retains the example transcript and the exterior byte `0xa5` at `0x800000`. These
 results require no bypass or interference after the final checked batch
 before the first job gate. The bound below excludes the device batches,
 switches, restores, user fetches and interrupt wrappers.
