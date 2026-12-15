@@ -27,17 +27,10 @@ variable {lsr : Nat → Nat} {m : Bytes} {s t u : S} {n k : Nat}
 
 theorem extend (p : ServicePlatformSettleDispatchRun.run lsr m n s = some t) :
     run lsr m n s = some t := by
-  induction n generalizing s with
-  | zero => exact p
-  | succ n ih =>
-    rw [ServicePlatformSettleDispatchRun.run, ServicePlatformHandlerRun.run] at p
-    cases eq : ServicePlatformSettleDispatchRun.step lsr m s with
-    | none => rw [eq] at p; contradiction
-    | some v =>
-      rw [eq] at p
-      have one : step lsr m s = some v := by simp only [step,eq]; rfl
-      rw [run, ServicePlatformHandlerRun.run, one]
-      exact ih (s := v) p
+  refine ServicePlatformHandlerRun.extend ?_ p
+  intro s t h
+  simp only [step, h]
+  rfl
 
 theorem prior (p : ServicePlatformHandlerStep.run lsr m n s = some t) :
     run lsr m n s = some t :=

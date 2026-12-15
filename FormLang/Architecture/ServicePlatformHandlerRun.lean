@@ -7,6 +7,20 @@ def run (step : S → Option S) : Nat → S → Option S
   | 0, s => some s
   | n+1, s => (step s).bind (run step n)
 
+theorem extend {first second : S → Option S} {n s t}
+    (incl : ∀ s t, first s = some t → second s = some t)
+    (p : run first n s = some t) : run second n s = some t := by
+  induction n generalizing s with
+  | zero => exact p
+  | succ n ih =>
+    rw [run] at p
+    cases h : first s with
+    | none => rw [h] at p; contradiction
+    | some v =>
+      rw [h] at p
+      rw [run, incl s v h]
+      exact ih (s := v) p
+
 variable {step : S → Option S} {n k : Nat} {s t u : S}
 
 private theorem run_add : run step (n+k) s = (run step n s).bind (run step k) := by

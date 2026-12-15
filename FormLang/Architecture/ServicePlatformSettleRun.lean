@@ -25,17 +25,10 @@ theorem trans (a : run lsr m n s = some t) (b : run lsr m k t = some u) :
 
 theorem extend (p : ServicePlatformHandlerStep.run lsr m n s = some t) :
     run lsr m n s = some t := by
-  induction n generalizing s with
-  | zero => exact p
-  | succ n ih =>
-    rw [ServicePlatformHandlerStep.run, ServicePlatformHandlerRun.run] at p
-    cases eq : ServicePlatformHandlerStep.step lsr m s with
-    | none => rw [eq] at p; contradiction
-    | some v =>
-      rw [eq] at p
-      have one : step lsr m s = some v := by simp only [step,eq]; rfl
-      rw [run,ServicePlatformHandlerRun.run,one]
-      exact ih (s := v) p
+  refine ServicePlatformHandlerRun.extend ?_ p
+  intro s t h
+  simp only [step, h]
+  rfl
 
 private theorem free (lsr : Nat → Nat) (m : BootByteWalk.Bytes) (s : S)
     (pc : (0x100521 ≤ s.pc ∧ s.pc < 0x10063d) ∨ 0x117000 ≤ s.pc) :
