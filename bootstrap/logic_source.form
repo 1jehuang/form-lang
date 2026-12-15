@@ -1,0 +1,648 @@
+# Translate statement LF tactics NUL (one byte per word at 524288) to the
+# deduction frame for logic.form. All pointers address the relocated frame
+# at 524288. Writes go to a disjoint buffer 524288 words higher. Publish
+# the word count only after the DAG and all instance tables are complete.
+registers pc tok ch key name start p q n heap out indices variable mode binder stack tag a b node ret slot bit
+
+[524287] = 0
+[524286] = 1
+pc = 524288
+tok = 2600000
+heap = 3000000
+[5000] = 0
+[5001] = 0
+
+# One token per byte at most. ASCII punctuation, 128 + decimal argument,
+# or a name trie address. LF and NUL each terminate one token stream.
+lex:
+if pc > 786432 goto halt
+ch = [pc]
+if ch == 0 goto end_text
+if pc == 786432 goto halt
+if ch == 10 goto separator
+if ch == 32 goto space
+if ch < 9 goto halt
+if ch <= 13 goto space
+if ch > 127 goto halt
+if ch == 45 goto arrow
+if ch == 95 goto identifier
+if ch < 48 goto punctuation
+if ch <= 57 goto numeral
+if ch < 65 goto punctuation
+if ch <= 90 goto identifier
+if ch < 97 goto punctuation
+if ch <= 122 goto identifier
+punctuation:
+[tok] = ch
+tok = tok + 1
+space:
+pc = pc + 1
+goto lex
+arrow:
+if [pc + 1] != 62 goto halt
+pc = pc + 1
+goto punctuation
+separator:
+if [5001] != 0 goto halt
+[5001] = tok + 1
+ch = 0
+goto punctuation
+
+# Names store (character, sibling, child, keyword key, eigenvariable).
+# Identity always uses the whole spelling, never a truncated key.
+identifier:
+start = pc
+key = 0
+p = 5000
+letter:
+if pc >= 786432 goto halt
+if pc >= start + 9 goto lookup_name
+key = key + key
+key = key + key
+key = key + key
+key = key + key
+key = key + key
+key = key + key
+key = key + key + ch
+lookup_name:
+name = [p]
+sibling:
+if name == 0 goto new_name
+if [name] == ch goto child
+p = name + 1
+name = [p]
+goto sibling
+new_name:
+name = heap
+heap = heap + 5
+[p] = name
+[name] = ch
+[name + 1] = 0
+[name + 2] = 0
+[name + 4] = 0
+child:
+p = name + 2
+pc = pc + 1
+ch = [pc]
+if ch == 95 goto letter
+if ch < 48 goto keyword
+if ch <= 57 goto letter
+if ch < 65 goto keyword
+if ch <= 90 goto letter
+if ch < 97 goto keyword
+if ch <= 122 goto letter
+keyword:
+# The base-128 spelling fits in 63 bits through nine letters. The only
+# longer keyword is generalize, checked as generaliz plus the final e.
+if pc <= start + 9 goto emit_name
+if pc != start + 10 goto other_name
+if key != 7479277417458775290 goto other_name
+if [pc - 1] != 101 goto other_name
+key = 1
+goto emit_name
+other_name:
+key = 0
+emit_name:
+[name + 3] = key
+[5000000 + name] = 0
+[tok] = name
+tok = tok + 1
+goto lex
+
+numeral:
+start = pc
+n = 0
+digit:
+if pc >= 786432 goto halt
+if pc >= start + 5 goto next_digit
+p = n + n
+q = p + p
+n = q + q + p + ch - 48
+next_digit:
+pc = pc + 1
+ch = [pc]
+if ch < 48 goto number_end
+if ch <= 57 goto digit
+number_end:
+# A numeric argument cannot run into another argument, as in at 1k.
+[tok] = 127
+if pc > start + 5 goto bad_number
+if ch == 59 goto emit_number
+if ch > 32 goto bad_number
+emit_number:
+[tok] = n + 128
+bad_number:
+tok = tok + 1
+goto lex
+
+# Tactics come first in the frame. Number each generalize in declaration
+# order. The checker enforces the additional branch ancestry test for at.
+end_text:
+[tok] = 0
+tok = [5001]
+if tok == 0 goto halt
+out = 524290
+indices = 0
+variable = 0
+n = 0
+if [tok] < 3000000 goto halt
+if [[tok] + 3] != 7628415720419391470 goto tactic
+# induction NAME; is a prefix, not a proof step.
+variable = [tok + 1]
+if variable < 3000000 goto halt
+if [tok + 2] != 59 goto halt
+tok = tok + 3
+tactic:
+if n >= 8192 goto halt
+if [tok] < 3000000 goto halt
+key = [[tok] + 3]
+tok = tok + 1
+# intro, split, exact, apply, cases, mp, generalize, at
+tag = 0
+if key == 28418324847 goto arguments
+tag = 1
+if key == 31106741492 goto arguments
+tag = 2
+if key == 27365241332 goto arguments
+tag = 3
+if key == 26274969209 goto arguments
+tag = 4
+if key == 26780431091 goto arguments
+tag = 5
+if key == 14064 goto arguments
+tag = 6
+if key == 1 goto arguments
+tag = 7
+if key != 12532 goto halt
+arguments:
+a = 0
+b = 0
+if tag < 2 goto emit_step
+if tag == 6 goto index_argument
+if [tok] < 128 goto bad_argument
+if [tok] >= 3000000 goto bad_argument
+a = [tok] - 128
+tok = tok + 1
+if tag == 7 goto index_argument
+if tag != 5 goto emit_step
+if [tok] < 128 goto halt
+if [tok] >= 3000000 goto halt
+b = [tok] - 128
+tok = tok + 1
+goto emit_step
+index_argument:
+name = [tok]
+if name < 3000000 goto bad_index
+tok = tok + 1
+if [tok] == 59 goto resolve_index
+if [tok] != 0 goto bad_index
+resolve_index:
+b = [name + 4]
+if tag == 7 goto earlier
+if b != 0 goto duplicate
+indices = indices + 1
+b = indices
+[name + 4] = b
+goto emit_step
+earlier:
+if b == 0 goto bad_index
+emit_step:
+[out + 524288] = tag
+[out + 524289] = a
+[out + 524290] = b
+out = out + 3
+n = n + 1
+if [tok] == 0 goto begin
+if [tok] != 59 goto halt
+tok = tok + 1
+goto tactic
+
+begin:
+# 5002: first formula node. 5003: next private list key. 5004: found X.
+# 5005 and 5006 hold the original and nil roots during induction.
+[1048576] = n
+[5002] = out
+[5003] = 1550000
+[5004] = 0
+# Initialize the two private atom roots and powers 2^0 through 2^23.
+[5000001] = 0
+[5000002] = 0
+[5010] = 1
+bit = 5011
+powers:
+[bit] = [bit - 1] + [bit - 1]
+bit = bit + 1
+if bit <= 5033 goto powers
+heap = 10000000
+n = 0
+mode = 0
+
+# Precedence climbing. A frame contains the pending operation and its left
+# operand. Both connectives associate to the right. Only a pending & (2)
+# refuses -> (1). Parentheses (4) and a binder (3) start at precedence 0.
+read_formula:
+tok = 2600000
+binder = 0
+stack = 6000
+[stack] = 0
+formula:
+if stack > 6256 goto halt
+name = [tok]
+tok = tok + 1
+if name == 40 goto parenthesis
+if name < 3000000 goto halt
+key = [name + 3]
+if key == 3534730327660 goto forall
+if key != 19561919091 goto atom
+if [tok] == 91 goto holds
+atom:
+tag = 0
+a = name
+b = 0
+ret = 1
+goto intern
+atom_done:
+if [tok] != 91 goto suffix
+if binder == 0 goto unbound
+if [tok + 1] != binder goto unbound
+if [tok + 2] != 93 goto unbound
+tok = tok + 3
+# Index zero is a private placeholder. Different binder spellings therefore
+# intern to the same body, without confusing P with the predicate P[i].
+tag = 4
+a = node
+b = 0
+goto connective
+parenthesis:
+stack = stack + 2
+[stack] = 4
+goto formula
+forall:
+if binder != 0 goto bad_binder
+binder = [tok]
+if binder < 3000000 goto bad_binder
+if [tok + 1] != 46 goto halt
+tok = tok + 2
+stack = stack + 2
+[stack] = 3
+goto formula
+
+# Ledger list keys are interned right to left as (5, name, suffix), in
+# private space. Nil drops X from Holds[X,...]. Cons keeps the tail and
+# conjoins one shared, fresh head. Neither private atom can name a source
+# proposition or a ledger, even if the user writes Unit or Head.
+holds:
+tok = tok + 1
+start = tok
+if [tok] == 93 goto list_end
+ledger_name:
+if [tok] < 3000000 goto bad_ledger
+if [tok] != variable goto next_name
+if tok != start goto repeated
+[5004] = 1
+next_name:
+tok = tok + 1
+if [tok] != 44 goto list_end
+tok = tok + 1
+goto ledger_name
+list_end:
+if [tok] != 93 goto halt
+p = tok - 1
+tok = tok + 1
+if mode != 1 goto list_start
+if [start] != variable goto list_start
+start = start + 2
+list_start:
+if p < start goto unit
+b = 0
+list_pair:
+tag = 5
+a = [p]
+ret = 2
+goto intern
+pair_done:
+p = p - 2
+b = node
+if p >= start goto list_pair
+tag = 0
+a = node
+b = 0
+ret = 4
+goto intern
+unit:
+tag = 0
+a = 1
+b = 0
+ret = 3
+goto intern
+unit_done:
+tag = 1
+a = node
+b = node
+goto connective
+ledger_done:
+if mode != 2 goto suffix
+if [start] != variable goto suffix
+p = node
+tag = 0
+a = 2
+b = 0
+ret = 5
+goto intern
+head_done:
+tag = 2
+a = node
+b = p
+goto connective
+
+suffix:
+if [tok] == 38 goto conjunction
+if [tok] != 45 goto returned
+if [stack] == 2 goto returned
+tag = 1
+goto right
+conjunction:
+tag = 2
+right:
+stack = stack + 2
+[stack] = tag
+[stack + 1] = node
+tok = tok + 1
+goto formula
+returned:
+tag = [stack]
+if tag == 0 goto root
+stack = stack - 2
+if tag == 4 goto close
+if tag == 3 goto quantify
+a = [stack + 3]
+b = node
+goto connective
+close:
+if [tok] != 41 goto missing_close
+tok = tok + 1
+goto suffix
+quantify:
+binder = 0
+a = node
+b = 0
+connective:
+ret = 0
+goto intern
+
+# Structural induction: P(nil) & (P(tail) -> P(head :: tail)). All three
+# passes use the same interner, so repeated subformulas share addresses.
+root:
+if [tok] != 0 goto halt
+if variable == 0 goto parsed
+if [5004] == 0 goto absent
+if mode == 2 goto successor
+[5005 + mode] = node
+mode = mode + 1
+goto read_formula
+successor:
+tag = 1
+a = [5005]
+b = node
+ret = 6
+goto intern
+step_done:
+tag = 2
+a = [5006]
+b = node
+ret = 7
+goto intern
+
+# Intern (tag, a, b) exactly. Each identifier, list key, atom or formula a
+# owns a radix tree at 5000000 + a, below 10M. The key 8*b + tag fits in
+# 24 bits because the largest b is a list suffix below 1943216. Leaves are
+# node pointers. A branch holds (threshold, bit, lower, upper) and children
+# test strictly lower bits. No hash chains or assumptions about fresh RAM.
+intern:
+key = b + b
+key = key + key
+key = key + key + tag
+bit = 0
+find:
+slot = 5000000 + a
+descend:
+node = [slot]
+if node < 10000000 goto leaf
+if [node + 1] < bit goto fork
+slot = node + 2
+if key < [node] goto descend
+slot = node + 3
+goto descend
+leaf:
+if bit != 0 goto fork
+if node == 0 goto allocate
+ch = [node + 524290]
+ch = ch + ch
+ch = ch + ch
+ch = ch + ch + [node + 524288]
+if key == ch goto result
+
+# Find the highest bit at which the new key and this leaf differ. Walk
+# the same path again, splicing one branch above all lower-bit tests.
+bit = 5033
+q = 0
+differ:
+name = q + [bit]
+if key < name goto lower
+if ch < name goto find
+q = name
+goto same
+lower:
+if ch >= name goto find
+same:
+if bit == 5010 goto halt
+bit = bit - 1
+goto differ
+fork:
+# At most one four-word branch per formula or private list node.
+if heap >= 11600000 goto halt
+[slot] = heap
+[heap] = name
+[heap + 1] = bit
+slot = heap + 2
+if key < name goto left_leaf
+[heap + 2] = node
+slot = heap + 3
+goto forked
+left_leaf:
+[heap + 3] = node
+forked:
+heap = heap + 4
+allocate:
+if tag == 5 goto list_slot
+# This bounds original nodes times (1 + eigenvariables), including nodes
+# not mentioning any index. At most 250000 triples can ever be published.
+n = n + indices + 1
+if n > 250000 goto halt
+node = out
+out = out + 3
+goto record
+list_slot:
+# At most 131072 names separated by commas. Dropping the first name
+# during induction introduces no new suffix keys.
+node = [5003]
+if node >= 1943216 goto halt
+[5003] = node + 3
+record:
+[node + 524288] = tag
+[node + 524289] = a
+[node + 524290] = b
+[5000000 + node] = 0
+[slot] = node
+result:
+if ret == 0 goto suffix
+if ret == 1 goto atom_done
+if ret == 2 goto pair_done
+if ret == 3 goto unit_done
+if ret == 4 goto ledger_done
+if ret == 5 goto head_done
+if ret == 6 goto step_done
+
+# Reuse the interning workspace to map each original node to a row of
+# cached instances. The product bound above keeps all rows below 260000.
+parsed:
+[1048577] = node
+q = out
+pc = [5002]
+p = 10000
+prepare:
+[5000000 + pc] = p
+p = p + indices
+if [pc + 524288] != 0 goto prepared
+# Atom keys distinguish names only while interning. Erase their payloads.
+[pc + 524289] = 0
+prepared:
+pc = pc + 3
+if pc < q goto prepare
+start = 10000
+clear:
+if start == p goto universals
+[start] = 0
+start = start + 1
+goto clear
+
+# Specialize each universal body at each proof index, memoizing across
+# all binders. Substituting a fixed positive index for 0 is injective on
+# these bodies (no nested binders). Only changed nodes need fresh storage,
+# exactly once per (node, index). Reuse unaffected atoms and connectives.
+universals:
+pc = [5002]
+stack = 6000
+universal:
+if pc == q goto tables
+if [pc + 524288] != 3 goto advance
+n = 0
+instance:
+if n == indices goto advance
+node = [pc + 524289]
+specialize:
+slot = [5000000 + node] + n
+if [slot] != 0 goto cached
+tag = [node + 524288]
+if tag == 0 goto cache
+if tag == 4 goto predicate
+if tag > 2 goto halt
+if stack >= 9000 goto halt
+[stack] = node
+[stack + 1] = 0
+stack = stack + 2
+node = [node + 524289]
+goto specialize
+predicate:
+a = [node + 524289]
+b = n + 1
+goto copy
+cached:
+node = [slot]
+goto resume
+cache:
+[slot] = node
+resume:
+if stack == 6000 goto next_index
+if [stack - 1] != 0 goto rebuild
+[stack - 1] = node
+node = [524290 + [stack - 2]]
+goto specialize
+rebuild:
+b = node
+stack = stack - 2
+node = [stack]
+a = [stack + 1]
+slot = [5000000 + node] + n
+if a != [node + 524289] goto changed
+if b == [node + 524290] goto cache
+changed:
+tag = [node + 524288]
+copy:
+if out >= 1298866 goto halt
+node = out
+out = out + 3
+[node + 524288] = tag
+[node + 524289] = a
+[node + 524290] = b
+goto cache
+next_index:
+n = n + 1
+goto instance
+advance:
+pc = pc + 3
+goto universal
+
+# Only now is the final table start known. Replace the binder's private
+# body pointer with (table, size). Empty tables do not assume an inhabitant.
+tables:
+pc = [5002]
+table:
+if pc == q goto publish
+if [pc + 524288] != 3 goto next_table
+p = [5000000 + [pc + 524289]]
+[pc + 524289] = out
+[pc + 524290] = indices
+n = 0
+entry:
+if n == indices goto next_table
+if out >= 1548866 goto halt
+if [p + n] == 0 goto halt
+[out + 524288] = [p + n]
+out = out + 1
+n = n + 1
+goto entry
+next_table:
+pc = pc + 3
+goto table
+publish:
+[524286] = 0
+[524287] = out - 524288
+goto halt
+
+missing_close:
+[524286] = 2
+goto halt
+duplicate:
+[524286] = 3
+goto halt
+bad_argument:
+if tag != 7 goto halt
+bad_index:
+[524286] = 4
+goto halt
+bad_binder:
+[524286] = 5
+goto halt
+unbound:
+[524286] = 6
+goto halt
+bad_ledger:
+[524286] = 7
+goto halt
+repeated:
+[524286] = 8
+goto halt
+absent:
+[524286] = 9
+halt:
