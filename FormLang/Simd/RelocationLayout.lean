@@ -80,6 +80,23 @@ theorem Plan.width_pos (v : Plan) : 0 < v.width := by
     List.length_map, List.length_range]
   rfl
 
+/-- The `copy` narrowing check for the words written by `patch`. -/
+theorem Plan.patch_bound (v : Plan) (groups : ∀ n, v = .init n → n ≤ 16)
+    {w : Nat} (mem : w ∈ v.patch) : w < 2^32 := by
+  cases v with
+  | init n =>
+    rw [patch] at mem
+    rcases List.mem_append.mp mem with fixed | clear
+    · simp at fixed; omega
+    · obtain ⟨i, hi, rfl⟩ := List.mem_map.mp clear
+      have := List.mem_range.mp hi
+      have := groups n rfl
+      omega
+  | bin op d a b =>
+    rw [patch, List.mem_singleton] at mem
+    rw [mem]; exact (Rvv.rvword_fields op d a b).1
+  | mov | complement | splat | load | store => simp [patch, transfer, home] at mem; omega
+
 inductive Row where
   | scalar (ins : Isa.Instr)
   | vector (plan : Plan)
