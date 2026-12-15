@@ -8,19 +8,10 @@ open BootByteWalk ServicePlatformRouteStep
 variable {m : Bytes} {s t : S} {n : Nat}
 
 theorem split (p : Path m s t n) (i : Nat) (hi : i ≤ n) :
-    ∃ u, Path m s u i ∧ Path m u t (n-i) := by
-  induction i generalizing s n with
-  | zero => exact ⟨s, .refl _, p⟩
-  | succ i ih =>
-    cases p with
-    | refl => omega
-    | step h tail =>
-      obtain ⟨u, a, b⟩ := ih tail (Nat.le_of_succ_le_succ hi)
-      rw [Nat.succ_sub_succ_eq_sub]
-      exact ⟨u, .step h a, b⟩
+    ∃ u, Path m s u i ∧ Path m u t (n-i) := ServicePlatformControl.split p i hi
 
 theorem unique (p : Path m s t n) {u} (q : Path m s u n) : t = u :=
-  Option.some.inj ((replay.mpr p).symm.trans (replay.mpr q))
+  ServicePlatformControl.unique p q
 
 /-- Loads may update register six without changing memory. -/
 theorem frame (p : Path m s t n) :
@@ -33,9 +24,9 @@ theorem frame (p : Path m s t n) :
     refine ⟨mem.trans ?_, df.trans ?_, fun i hi => (reg i hi).trans ?_,
       reads.trans ?_, log.trans ?_⟩ <;> cases op <;> first | rfl | simp [act, hi]
 
-theorem enter_path {x} (h : enter m x = some t) :
-    (Path m (beginAt x) t 11 ∨ Path m (beginAt x) t 13) ∧ t.pc = 0x1003cc := by
-  simp only [enter, bind, Option.bind_eq_some_iff] at h
+theorem suffix (h : guardAt m s = some t) :
+    (Path m s t 11 ∨ Path m s t 13) ∧ t.pc = 0x1003cc := by
+  simp only [guardAt, bind, Option.bind_eq_some_iff] at h
   obtain ⟨s, hs, rest⟩ := h
   split at rest <;> simp only [Option.bind_eq_some_iff] at rest <;>
     obtain ⟨u, hu, _, pc, eq⟩ := rest <;>
@@ -44,9 +35,33 @@ theorem enter_path {x} (h : enter m x = some t) :
   · cases Option.some.inj hu
     exact ⟨Or.inl (replay.mp hs), pc⟩
 
+theorem enter_path {x} (h : enter m x = some t) :
+    (Path m (beginAt x) t 11 ∨ Path m (beginAt x) t 13) ∧ t.pc = 0x1003cc := suffix h
+
 theorem reads {x} (h : enter m x = some t) : t.reads = 0 := by
   rcases (enter_path h).1 with p | p <;> exact (frame p).2.2.2.1
 
+theorem handler_path {x} (h : handler m x = some t) :
+    ∃ v, ServicePlatformFrontStep.Path m (ServicePlatformFrontStep.start x) v 28 ∧
+    v.pc = 0x100383 ∧ (Path m v t 11 ∨ Path m v t 13) ∧ t.pc = 0x1003cc := by
+  simp only [handler,ServicePlatformFrontStep.enter,bind,Option.bind_eq_some_iff] at h
+  obtain ⟨v,⟨u,r,_,p,e⟩,g⟩ := h
+  simp [guard] at p
+  cases Option.some.inj e
+  exact ⟨_,ServicePlatformControl.replay.mp r,p,suffix g⟩
+
+private theorem front {k : Nat} (h : ServicePlatformFrontStep.Path m s t k) : t.reads = s.reads := by
+  induction h with
+  | refl => rfl
+  | @step s t op len n _ _ ih => exact ih.trans (by cases op <;> rfl)
+
+theorem handler_reads {x} (h : handler m x = some t) : t.reads = 0 := by
+  obtain ⟨v,g,_,p,_⟩ := handler_path h
+  rcases p with p | p <;> exact (frame p).2.2.2.1.trans (front g)
+
+#print axioms handler_path
+#print axioms handler_reads
+#print axioms suffix
 #print axioms split
 #print axioms unique
 #print axioms frame

@@ -18,7 +18,7 @@ variable {initial ram : Bytes} {x : XSt} {lsr gf : Nat → Nat} {scratch : St}
 
 private theorem move {m x t j a} (r : Routed lsr m x t j a) {other : Nat → Nat}
     (same : ∀ q, q < t.reads → other q = lsr q) : Routed other m x t j a :=
-  ⟨r.path,r.entered,ServicePlatformSerialRow.transfer r.run same⟩
+  ⟨r.front,r.path,r.entered,ServicePlatformSerialRow.transfer r.run same⟩
 
 /-- One result, two guard traces and the DONE trace. The second serial run starts
     where the first actually stopped reading, even if all future polls stall. -/
@@ -54,6 +54,18 @@ theorem price (h : ServicePlatform.Handoff initial ram) (launch : ServicePlatfor
   rw [subtotal,safe.subtotal]
   omega
 
+/-- Include both complete non-timer entries, starting at CLD. -/
+def throughCall (k n l i : Nat) := subtotal k n l i + 2*28
+
+theorem charged (h : ServicePlatform.Handoff initial ram) (launch : ServicePlatformLaunch.Run ram b regs x k)
+    (ok : run ram scratch gf lsr s last t f n g l i = some (u,rs)) :
+    throughCall k n l i = k + 24538 + 3*u.reads ∧
+    k + 24895 ≤ throughCall k n l i ∧ throughCall k n l i ≤ 25367 + 3*u.reads := by
+  have p := price h launch ok
+  unfold throughCall
+  omega
+
+#print axioms charged
 #print axioms paths
 #print axioms price
 end FormLang.Architecture.ServicePlatformRouteCharge

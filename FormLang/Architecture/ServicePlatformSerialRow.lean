@@ -36,7 +36,7 @@ private theorem expose {i lsr x a n t z} (ok : runAt i lsr x a n = some (t,z)) :
   simp only [runAt, rowAt, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.some.injEq, Prod.mk.injEq] at ok
   obtain ⟨u,⟨w,routed,h⟩,v,r,rfl,rfl⟩ := ok
-  refine ⟨w,ServicePlatformRouteCuts.reads routed,?_,h,r⟩
+  refine ⟨w,ServicePlatformRouteCuts.handler_reads routed,?_,h,r⟩
   intro oracle j
   rw [rowAt,routed]; rfl
 

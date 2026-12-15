@@ -8,11 +8,11 @@ open ServicePlatformRouteSample (called)
 variable {m : Bytes} {x : XSt} {s : S}
 
 private theorem next {op len n} (f : fetch m s.pc = some (op,len)) :
-    run m (n+1) s = run m n (act op len s) := by rw [run, f]; rfl
+    run m (n+1) s = run m n (act op len s) := by rw [run, ServicePlatformControl.run, f]; rfl
 
 private theorem outside {n} (p : 0x1003cc ≤ s.pc) : run m (n+1) s = none := by
   have f : fetch m s.pc = none := ite_eq_right (fun h => Nat.not_lt.mpr p h.2)
-  rw [run, f]; rfl
+  rw [run, ServicePlatformControl.run, f]; rfl
 
 theorem yieldVector (h : ServicePlatformYieldText.Text m)
     (v : (called x).m.mem ((called x).r 4 + 128) % 2^64 = 128) : enter m x = none := by
@@ -20,7 +20,7 @@ theorem yieldVector (h : ServicePlatformYieldText.Text m)
   have r : run m 11 (beginAt x) = none := by
     refine (next a).trans ((next b).trans (outside ?_))
     simp [act, beginAt, v, jump]
-  simp [enter, r]
+  simp [enter, guardAt, r]
 
 theorem wrongVector (h : ServicePlatformYieldText.Text m)
     (v128 : (called x).m.mem ((called x).r 4 + 128) % 2^64 ≠ 128)
@@ -32,7 +32,7 @@ theorem wrongVector (h : ServicePlatformYieldText.Text m)
     refine (next c).trans ((next d).trans (outside ?_))
     unfold XSt.r at v129
     simp [act, XSt.r, v129, jump]
-  simp [enter, r]
+  simp [enter, guardAt, r]
 
 /-- Neither instruction budget from the status comparison reaches the receipt. -/
 def Cannot (m : Bytes) (s : S) : Prop :=
@@ -106,12 +106,12 @@ theorem zeroNonzero (h : ServicePlatformYieldText.Text m) (pc : s.pc = 0x1003a3)
   intro n hn t r
   rcases hn with rfl | rfl
   · obtain ⟨u,p,_,y⟩ := toCheck 0
-    rw [y,run] at r
+    rw [y,run,ServicePlatformControl.run] at r
     cases Option.some.inj r
     simp [p]
   · obtain ⟨u,p,l,y⟩ := toCheck 2
     obtain ⟨v,q,_,z⟩ := testZero (n := 0) p g j
-    rw [y,z,run] at r
+    rw [y,z,run,ServicePlatformControl.run] at r
     cases Option.some.inj r
     simp [q,XSt.r,l,hv,jump]
 

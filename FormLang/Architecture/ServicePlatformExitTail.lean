@@ -5,8 +5,8 @@ import FormLang.Architecture.ServicePlatformExitReplay
 import FormLang.Architecture.ServicePlatformRoute
 
 /-! Execute the decoded UART row and the reset/dispatch word projection
-from a supplied live interrupt. Decode the receipt guard and use the state
-it returns. The quota hooks remain projections. No second service run is used. -/
+from a supplied live interrupt. Decode from CLD through the receipt
+guard and use the state it returns. The quota hooks remain projections. No second service run is used. -/
 namespace FormLang.Architecture.ServicePlatformExitTail
 open Backend.X64 Backend.X64ShippedAccept BootByteWalk
 open BootSerialReturn (S Within)
@@ -18,7 +18,7 @@ open ServicePlatformExitFuel (attempt)
 open ServicePlatformIntRun (Event)
 
 def rowAt (i : Bool) (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) : Option S := do
-  let src ← ServicePlatformRouteStep.enter a.ram (ServicePlatformExitWarm.irqAt i (a.kernel s))
+  let src ← ServicePlatformRouteStep.handler a.ram (ServicePlatformExitWarm.irqAt i (a.kernel s))
   attempt lsr a.ram n src
 
 def row (lsr : Nat → Nat) (s : XSt) (a : Event) (n : Nat) := rowAt false lsr s a n
