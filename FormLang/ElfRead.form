@@ -1,0 +1,60 @@
+import NativeArtifact
+
+# Independent right fold over a byte stream. The four slots are the
+# complete reader and readers waiting for one, two or three earlier bytes.
+# Prepending d rotates the slots, using d as the *highest* octet of a
+# word when the three earlier bytes arrive. No serialized word is an input.
+def ElfSlots : Type2 -> Type2 := fun (X : Type2) =>
+  X -> (Count -> X) -> (Count -> Count -> X) -> (Count -> Count -> Count -> X) -> X
+def elfRead32 : Count -> HBytes -> HBytes :=
+  fun (r : Count) (bs : HBytes) (X : Type2) (push : Count -> X -> X) (z : X) =>
+  bs (ElfSlots X -> X)
+    (fun (d : Count) (s : ElfSlots X -> X) (k : ElfSlots X) => k
+      (s (fun (x : X) (f : Count -> X) (g : Count -> Count -> X) (h : Count -> Count -> Count -> X) => f d))
+      (fun (a : Count) => s (fun (x : X) (f : Count -> X) (g : Count -> Count -> X)
+        (h : Count -> Count -> Count -> X) => g a d))
+      (fun (a : Count) (b : Count) => s (fun (x : X) (f : Count -> X) (g : Count -> Count -> X)
+        (h : Count -> Count -> Count -> X) => h a b d))
+      (fun (a : Count) (b : Count) (c : Count) => push (hV4 r a b c d)
+        (s (fun (x : X) (f : Count -> X) (g : Count -> Count -> X) (h : Count -> Count -> Count -> X) => x))))
+    (fun (k : ElfSlots X) => k z (fun (a : Count) => z) (fun (a : Count) (b : Count) => z)
+      (fun (a : Count) (b : Count) (c : Count) => z))
+    (fun (x : X) (f : Count -> X) (g : Count -> Count -> X) (h : Count -> Count -> Count -> X) => x)
+
+# Guard the data projection above with the length modulo four. A partial
+# last group is a failure, not a silently dropped final word.
+def ElfFlag : Type2 := Type1 -> Prop
+def ElfMod4 : Type2 := ElfFlag -> ElfFlag -> ElfFlag -> ElfFlag -> ElfFlag
+def ElfAligned : HBytes -> Prop := fun (bs : HBytes) =>
+  bs ElfMod4 (fun (x : Count) (m : ElfMod4) (a : ElfFlag) (b : ElfFlag) (c : ElfFlag) (d : ElfFlag) => m b c d a)
+    (fun (a : ElfFlag) (b : ElfFlag) (c : ElfFlag) (d : ElfFlag) => a)
+    (fun (T : Type1) => HTrue) (fun (T : Type1) => VoidP) (fun (T : Type1) => VoidP) (fun (T : Type1) => VoidP) Type
+theorem elf_partial1 : forall (a : Count), ElfAligned (hCons a hNil) -> VoidP
+  by term fun (a : Count) (h : VoidP) => h
+theorem elf_partial2 : forall (a : Count) (b : Count), ElfAligned (hCons a (hCons b hNil)) -> VoidP
+  by term fun (a : Count) (b : Count) (h : VoidP) => h
+theorem elf_partial3 : forall (a : Count) (b : Count) (c : Count),
+    ElfAligned (hCons a (hCons b (hCons c hNil))) -> VoidP
+  by term fun (a : Count) (b : Count) (c : Count) (h : VoidP) => h
+
+def ElfRead : Count -> HBytes -> HBytes -> Prop := fun (r : Count) (bs : HBytes) (ws : HBytes) =>
+  Both (ElfAligned bs) (HEq (elfRead32 r bs) ws)
+theorem elf_read_cons : forall (r : Count) (l : HBytes) (x : Count) (v : HBytes) (b : HBytes),
+    HQuad r l x -> ElfRead r b v -> ElfRead r (hCat l b) (hCons x v)
+  by term fun (r : Count) (l : HBytes) (x : Count) (v : HBytes) (b : HBytes) (q : HQuad r l x) (h : ElfRead r b v) =>
+    q (fun (u : HBytes) (w : Count) => ElfRead r (hCat u b) (hCons w v))
+      (fun (i : Count) (j : Count) (k : Count) (m : Count)
+        (hi : HByte r i) (hj : HByte r j) (hk : HByte r k) (hm : HByte r m) =>
+        h (ElfRead r (hCat (hFour i j k m) b) (hCons (hV4 r i j k m) v))
+          (fun (a : ElfAligned b) (e : HEq (elfRead32 r b) v) =>
+            both_intro (ElfAligned b) (HEq (hCons (hV4 r i j k m) (elfRead32 r b)) (hCons (hV4 r i j k m) v)) a
+              (hConsEq (hV4 r i j k m) (hV4 r i j k m) (elfRead32 r b) v (nat_refl (hV4 r i j k m)) e)))
+theorem elf_read_words : forall (r : Count) (ws : HBytes) (bs : HBytes), HPack32 r ws bs -> ElfRead r bs ws
+  by term fun (r : Count) (ws : HBytes) (bs : HBytes) (p : HPack32 r ws bs) =>
+    p (fun (v : HBytes) (b : HBytes) => ElfRead r b v)
+      (both_intro HTrue (HEq hNil hNil) hTrue (hRefl hNil)) (elf_read_cons r)
+theorem elf_read_unique : forall (r : Count) (bs : HBytes) (v : HBytes) (w : HBytes),
+    ElfRead r bs v -> ElfRead r bs w -> HEq v w
+  by term fun (r : Count) (bs : HBytes) (v : HBytes) (w : HBytes) (a : ElfRead r bs v) (b : ElfRead r bs w) =>
+    both_right (ElfAligned bs) (HEq (elfRead32 r bs) v) a (fun (t : HBytes) => HEq t w)
+      (both_right (ElfAligned bs) (HEq (elfRead32 r bs) w) b)

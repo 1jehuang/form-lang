@@ -1,0 +1,88 @@
+import NativeArtifact
+
+# Constructive base-r serialization, with r=256 at the ELF interface.
+# We cannot iterate Count into Count at this universe. The graph instead
+# returns quotient and remainder to every continuation that needs them.
+def ElfDigit : Count -> Count -> Prop := fun (r : Count) (n : Count) =>
+  forall (Z : Prop), (forall (x : Count) (y : Count), HByte r x -> IsCount y ->
+    EqN n (hJoin r x y) -> Z) -> Z
+theorem elf_digit : forall (r : Count), LtN zeroN r -> forall (n : Count), IsCount n -> ElfDigit r n
+  by term fun (r : Count) (pos : LtN zeroN r) (n : Count) (hn : IsCount n) =>
+    hn (ElfDigit r)
+      (fun (Z : Prop) (k : forall (x : Count) (y : Count), HByte r x -> IsCount y ->
+        EqN zeroN (hJoin r x y) -> Z) =>
+        k zeroN zeroN (both_intro (IsCount zeroN) (LtN zeroN r) is_zero pos) is_zero (nat_refl zeroN))
+      (fun (m : Count) (ih : ElfDigit r m) (Z : Prop)
+        (k : forall (x : Count) (y : Count), HByte r x -> IsCount y -> EqN (succN m) (hJoin r x y) -> Z) =>
+        ih Z (fun (x : Count) (y : Count) (hx : HByte r x) (hy : IsCount y) (e : EqN m (hJoin r x y)) =>
+          hx Z (fun (a : IsCount x) (b : LtN x r) => nat_le_cases (succN x) r b Z
+            (fun (carry : EqN (succN x) r) =>
+              k zeroN (succN y) (both_intro (IsCount zeroN) (LtN zeroN r) is_zero pos) (is_succ y hy)
+                (carry (fun (t : Count) => EqN (succN m) (hJoin r t y)) (nat_congr succN m (hJoin r x y) e)))
+            (fun (room : LtN (succN x) r) =>
+              k (succN x) y (both_intro (IsCount (succN x)) (LtN (succN x) r) (is_succ x a) room) hy
+                (nat_congr succN m (hJoin r x y) e)))))
+
+theorem elf_quotient : forall (r : Count) (cap : Count) (x : Count) (y : Count),
+    IsCount r -> IsCount cap -> IsCount x -> IsCount y -> LtN (hJoin r x y) (hMul cap r) -> LtN y cap
+  by term fun (r : Count) (cap : Count) (x : Count) (y : Count) (hr : IsCount r) (hc : IsCount cap)
+    (hx : IsCount x) (hy : IsCount y) (lt : LtN (hJoin r x y) (hMul cap r)) =>
+    (fun (no : LeN cap y -> VoidP) => nat_le_total y hy cap hc (LtN y cap)
+      (fun (le : LeN y cap) => nat_le_cases y cap le (LtN y cap)
+        (fun (e : EqN y cap) => no (e (fun (a : Count) => LeN a y) (nat_le_refl y)) (LtN y cap))
+        (fun (l : LtN y cap) => l))
+      (fun (le : LeN cap y) => no le (LtN y cap)))
+    (fun (le : LeN cap y) => nat_not_lt_of_ge (hMul cap r) (hJoin r x y) (hIsMul cap r hc hr)
+      (nat_le_trans (hMul cap r) (hMul y r) (hJoin r x y) (hMulMono r cap y hr hc le)
+        (nat_le_add_left x (hMul y r) hx (hIsMul y r hy hr))) lt)
+
+theorem elf_split : forall (r : Count) (cap : Count) (n : Count), IsCount r -> LtN zeroN r ->
+    IsCount cap -> HByte (hMul cap r) n -> forall (Z : Prop),
+    (forall (x : Count) (y : Count), HByte r x -> HByte cap y -> EqN n (hJoin r x y) -> Z) -> Z
+  by term fun (r : Count) (cap : Count) (n : Count) (hr : IsCount r) (pos : LtN zeroN r)
+    (hc : IsCount cap) (bound : HByte (hMul cap r) n) (Z : Prop)
+    (k : forall (x : Count) (y : Count), HByte r x -> HByte cap y -> EqN n (hJoin r x y) -> Z) =>
+    bound Z (fun (hn : IsCount n) (lt : LtN n (hMul cap r)) =>
+      elf_digit r pos n hn Z (fun (x : Count) (y : Count) (hx : HByte r x) (hy : IsCount y)
+        (e : EqN n (hJoin r x y)) => k x y hx (both_intro (IsCount y) (LtN y cap) hy
+          (elf_quotient r cap x y hr hc (both_left (IsCount x) (LtN x r) hx) hy
+            (e (fun (v : Count) => LtN v (hMul cap r)) lt))) e))
+
+theorem elf_quad : forall (r : Count) (a : Count) (b : Count) (c : Count) (d : Count),
+    HByte r a -> HByte r b -> HByte r c -> HByte r d -> HQuad r (hFour a b c d) (hV4 r a b c d)
+  by term fun (r : Count) (a : Count) (b : Count) (c : Count) (d : Count)
+    (ha : HByte r a) (hb : HByte r b) (hc : HByte r c) (hd : HByte r d) (P : HBytes -> Count -> Prop)
+    (k : forall (i : Count) (j : Count) (l : Count) (m : Count),
+      HByte r i -> HByte r j -> HByte r l -> HByte r m -> P (hFour i j l m) (hV4 r i j l m)) =>
+    k a b c d ha hb hc hd
+
+theorem elf_le32 : forall (r : Count) (w : Count), IsCount r -> LtN zeroN r -> HByte (hW32 r) w ->
+    forall (Z : Prop), (forall (bytes : HBytes), HQuad r bytes w -> Z) -> Z
+  by term fun (r : Count) (w : Count) (hr : IsCount r) (pos : LtN zeroN r) (hw : HByte (hW32 r) w)
+    (Z : Prop) (k : forall (bytes : HBytes), HQuad r bytes w -> Z) =>
+    elf_split r (hW3 r) w hr pos (hIsMul (hW2 r) r (hIsMul r r hr hr) hr) hw Z
+      (fun (a : Count) (x : Count) (ha : HByte r a) (hx : HByte (hW3 r) x) (e : EqN w (hJoin r a x)) =>
+        elf_split r (hW2 r) x hr pos (hIsMul r r hr hr) hx Z
+          (fun (b : Count) (y : Count) (hb : HByte r b) (hy : HByte (hW2 r) y) (f : EqN x (hJoin r b y)) =>
+            elf_split r r y hr pos hr hy Z
+              (fun (c : Count) (d : Count) (hc : HByte r c) (hd : HByte r d) (g : EqN y (hJoin r c d)) =>
+                k (hFour a b c d) (nat_symm w (hV4 r a b c d)
+                  (g (fun (v : Count) => EqN w (hJoin r a (hJoin r b v))) (f (fun (u : Count) => EqN w (hJoin r a u)) e))
+                  (HQuad r (hFour a b c d)) (elf_quad r a b c d ha hb hc hd)))))
+
+def ElfWords : Count -> HBytes -> Prop := fun (r : Count) => HList (HByte (hW32 r))
+theorem elf_pack_nil : forall (r : Count), HPack32 r hNil hNil
+  by term fun (r : Count) (P : HBytes -> HBytes -> Prop) (z : P hNil hNil)
+    (s : forall (l : HBytes) (x : Count) (v : HBytes) (b : HBytes), HQuad r l x -> P v b ->
+      P (hCons x v) (hCat l b)) => z
+
+theorem elf_words32 : forall (r : Count) (ws : HBytes), IsCount r -> LtN zeroN r -> ElfWords r ws ->
+    forall (Z : Prop), (forall (bytes : HBytes), HPack32 r ws bytes -> Z) -> Z
+  by term fun (r : Count) (ws : HBytes) (hr : IsCount r) (pos : LtN zeroN r) (h : ElfWords r ws) =>
+    h (fun (v : HBytes) => forall (Z : Prop), (forall (t : HBytes), HPack32 r v t -> Z) -> Z)
+      (fun (Z : Prop) (k : forall (t : HBytes), HPack32 r hNil t -> Z) => k hNil (elf_pack_nil r))
+      (fun (w : Count) (v : HBytes) (hw : HByte (hW32 r) w)
+        (ih : forall (Z : Prop), (forall (t : HBytes), HPack32 r v t -> Z) -> Z)
+        (Z : Prop) (k : forall (t : HBytes), HPack32 r (hCons w v) t -> Z) =>
+        elf_le32 r w hr pos hw Z (fun (l : HBytes) (q : HQuad r l w) =>
+          ih Z (fun (t : HBytes) (p : HPack32 r v t) => k (hCat l t) (hPackStep r l w v t q p))))

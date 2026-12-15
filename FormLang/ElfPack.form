@@ -1,0 +1,52 @@
+import ElfWords
+import ElfRead
+
+# Facts about concatenation also needed for the layout proof. hCat hNil b
+# is an eta-expansion, not definitionally b for an arbitrary fold.
+theorem elf_cat_nil : forall (F : Count -> Prop) (s : HBytes), HList F s -> HEq (hCat hNil s) s
+  by term fun (F : Count -> Prop) (s : HBytes) (h : HList F s) =>
+    h (fun (t : HBytes) => HEq (hCat hNil t) t) (hRefl hNil)
+      (fun (x : Count) (t : HBytes) (hx : F x) => hConsEq x x (hCat hNil t) t (nat_refl x))
+theorem elf_list_cat : forall (F : Count -> Prop) (a : HBytes) (b : HBytes),
+    HList F a -> HList F b -> HList F (hCat a b)
+  by term fun (F : Count -> Prop) (a : HBytes) (b : HBytes) (ha : HList F a) (hb : HList F b) =>
+    ha (fun (t : HBytes) => HList F (hCat t b))
+      (hSym (hCat hNil b) b (elf_cat_nil F b hb) (HList F) hb)
+      (fun (x : Count) (t : HBytes) (hx : F x) => hPush F x (hCat t b) hx)
+
+theorem elf_pack_bytes : forall (r : Count) (ws : HBytes) (bs : HBytes), HPack32 r ws bs -> HArtifact r bs
+  by term fun (r : Count) (ws : HBytes) (bs : HBytes) (h : HPack32 r ws bs) =>
+    h (fun (v : HBytes) (t : HBytes) => HArtifact r t) (hEmpty (HByte r))
+      (fun (l : HBytes) (x : Count) (v : HBytes) (t : HBytes) => hQuadPush r l x t)
+theorem elf_pack_words : forall (r : Count) (ws : HBytes) (bs : HBytes),
+    IsCount r -> HPack32 r ws bs -> ElfWords r ws
+  by term fun (r : Count) (ws : HBytes) (bs : HBytes) (hr : IsCount r) (h : HPack32 r ws bs) =>
+    h (fun (v : HBytes) (t : HBytes) => ElfWords r v) (hEmpty (HByte (hW32 r)))
+      (fun (l : HBytes) (x : Count) (v : HBytes) (t : HBytes) (q : HQuad r l x) =>
+        hPush (HByte (hW32 r)) x v (hQuadBound r l x hr q))
+theorem elf_pack_size : forall (r : Count) (ws : HBytes) (bs : HBytes),
+    HPack32 r ws bs -> EqN (hLen bs) (hMul (hLen ws) h4)
+  by term fun (r : Count) (ws : HBytes) (bs : HBytes) (h : HPack32 r ws bs) =>
+    h (fun (v : HBytes) (t : HBytes) => EqN (hLen t) (hMul (hLen v) h4)) (nat_refl zeroN)
+      (fun (l : HBytes) (x : Count) (v : HBytes) (t : HBytes) (q : HQuad r l x)
+        (ih : EqN (hLen t) (hMul (hLen v) h4)) =>
+        ih (fun (n : Count) => EqN (hLen (hCat l t)) (addN h4 n)) (hQuadLen r l x t q))
+theorem elf_pack_cat : forall (r : Count) (xs : HBytes) (a : HBytes) (ys : HBytes) (b : HBytes),
+    HPack32 r xs a -> HPack32 r ys b -> HPack32 r (hCat xs ys) (hCat a b)
+  by term fun (r : Count) (xs : HBytes) (a : HBytes) (ys : HBytes) (b : HBytes)
+    (x : HPack32 r xs a) (y : HPack32 r ys b) =>
+    x (fun (v : HBytes) (t : HBytes) => HPack32 r (hCat v ys) (hCat t b))
+      (y (fun (v : HBytes) (t : HBytes) => HPack32 r (hCat hNil v) (hCat hNil t)) (elf_pack_nil r)
+        (fun (l : HBytes) (w : Count) (v : HBytes) (t : HBytes) =>
+          hPackStep r l w (hCat hNil v) (hCat hNil t)))
+      (fun (l : HBytes) (w : Count) (v : HBytes) (t : HBytes) => hPackStep r l w (hCat v ys) (hCat t b))
+
+# In particular, the byte input to the independent reader exists.
+theorem elf_roundtrip : forall (r : Count) (ws : HBytes), IsCount r -> LtN zeroN r -> ElfWords r ws ->
+    forall (Z : Prop), (forall (bs : HBytes), HPack32 r ws bs -> HArtifact r bs ->
+      EqN (hLen bs) (hMul (hLen ws) h4) -> ElfRead r bs ws -> Z) -> Z
+  by term fun (r : Count) (ws : HBytes) (hr : IsCount r) (pos : LtN zeroN r) (hw : ElfWords r ws)
+    (Z : Prop) (k : forall (bs : HBytes), HPack32 r ws bs -> HArtifact r bs ->
+      EqN (hLen bs) (hMul (hLen ws) h4) -> ElfRead r bs ws -> Z) =>
+    elf_words32 r ws hr pos hw Z (fun (bs : HBytes) (h : HPack32 r ws bs) =>
+      k bs h (elf_pack_bytes r ws bs h) (elf_pack_size r ws bs h) (elf_read_words r ws bs h))
