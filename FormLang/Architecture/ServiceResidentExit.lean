@@ -1,5 +1,5 @@
 import FormLang.Architecture.ServiceResident
-import FormLang.Architecture.ServiceResidentDispatchStack
+import FormLang.Architecture.ServiceResidentAbortStack
 import FormLang.Architecture.ServiceResidentLastPoll
 
 /-! Preserve the six spills and actual near-return value across all the
@@ -18,34 +18,18 @@ variable {ram : BootByteWalk.Bytes} {f : Inputs} {x y z : XSt} {h : Header}
   {es : List Entry} {bs : List Batch} {rs : List Round}
   {s u : State} {ops : List Traffic.Op} {k a : Nat} {input output : Bytes}
 
-private theorem moved (p : Scheduler.Frame x y) (saved : Saved z x) : Saved z y :=
-  saved.transport fun a lo hi => p.keep _ (by unfold Scheduler.GP; omega)
-    (by unfold Scheduler.Private; omega)
-
 private theorem sweep {last nonce cs} (run : Sweep ram f nonce last x cs es y ops a k)
     (saved : Saved z x) : Saved z y := by
   induction run with
-  | stop _ miss => exact moved miss.call.frame saved
-  | @step x u v _ m c cs e es _ _ _ _ _ _ _ _ pick _ d _ ih =>
-    apply ih
-    apply moved (Scheduler.advance_frame _)
-    have hi := (d.before.pending.rows _ (.head _)).owner
-    have frame := d.path.saved hi d.before.sp
-    apply (moved pick.frame saved).transport
-    intro a low top
-    exact (d.output.frame a (by omega)).trans ((d.clearSlot.keep.frame _ (by omega)).trans
-      (frame _ (by rw [d.before.sp]; exact low) top))
+  | stop _ miss => exact Abort.moved miss.call.frame saved
+  | step _ pick _ d _ ih =>
+    exact ih (Abort.moved (Scheduler.advance_frame _) (Abort.delivery d (Abort.picked pick saved)))
 
 private theorem loop (run : Loop ram f h s x bs rs es y ops a k)
     (saved : Saved z x) : Saved z y := by
   induction run with
   | stop => exact saved
-  | @turn s x y w b _ _ _ _ _ _ _ _ t _ ih =>
-    apply ih
-    apply sweep t.path.steps
-    apply moved (Scheduler.activate_frame _ _)
-    have keep := (Intake.load t.valid t.cursor t.before.pending).2.2
-    exact saved.transport fun a lo hi => keep _ (by omega)
+  | turn t _ ih => exact ih (sweep t.path.steps (Abort.intake t saved))
 
 theorem Execution.saved (run : Execution ram x f input output h bs es u rs y k) : Saved x y := by
   apply loop run.run.steps
@@ -61,7 +45,7 @@ structure Callee (x w : XSt) : Prop where
   r14 : w.r 14 = x.r 14 % W64
   r15 : w.r 15 = x.r 15 % W64
 
-private theorem reload {w : XSt} {clean : Bool} (saved : Saved x y) (r : Return.Post y w clean) :
+theorem Callee.reload {w : XSt} {clean : Bool} (saved : Saved x y) (r : Return.Post y w clean) :
     Callee x (Return.afterRet w) := by
   obtain ⟨b,p,t,u,v,w⟩ := r.reloads
   exact ⟨r.sp,b.trans saved.rbx,p.trans saved.rbp,t.trans saved.r12,
@@ -95,7 +79,7 @@ theorem Execution.shutdown {status B D j} (run : Execution ram x f input output 
   have saved : Saved x (sample y (status (j-1))) := run.saved.transport (fun _ _ _ => rfl)
   obtain ⟨out,ret⟩ := Return.done (x := sample y (status (j-1))) run.run.live.sp saved.ra ready
   refine ⟨Traffic.session_progress run.wire cap env,pos,⟨pre,i,eq,path,poll⟩,
-    out,ret,reload saved ret,ret.success.mpr rfl,?_⟩
+    out,ret,Callee.reload saved ret,ret.success.mpr rfl,?_⟩
   rw [returnState,ret.same]; exact run.run.terminal.after
 
 /-- At the XOR failure site with the same surviving frame, a failed
@@ -105,7 +89,7 @@ theorem Execution.failed (run : Execution ram x f input output h bs es u rs y k)
     Return.Post y (y.set 1 0) false ∧ Callee x (afterRet (y.set 1 0)) ∧
       observe resident false (memory (wipe resident (bytes y))) = some 0x11 := by
   have post := Return.failed run.run.live.sp run.saved.ra
-  exact ⟨post,reload run.saved post,post.terminal.status⟩
+  exact ⟨post,Callee.reload run.saved post,post.terminal.status⟩
 
 /-- Nonvacuity for every accepted transcript. A concrete, immediately
 ready port uses exactly one LSR sample per data byte, including DONE. -/
@@ -121,6 +105,7 @@ theorem Execution.immediate (run : Execution ram x f input output h bs es u rs y
   unfold Traffic.pollLimit at high
   rwa [show input.length + output.length = j by omega]
 
+#print axioms Callee.reload
 #print axioms Execution.immediate
 #print axioms Execution.saved
 #print axioms Execution.shutdown

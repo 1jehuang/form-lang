@@ -29,7 +29,10 @@ and every clear changes only its low half. -/
 structure Active (x : XSt) (p m : Nat) : Prop extends Table x p m where
   mask : x.r 13 = m
 
-def activate (x : XSt) (m : Nat) := (mark x m).set 13 m
+/-- At the first probe, R13D holds the selected mask. MOV R14D,ECX
+at 0x11e53e saves the zero result of the accepted subset test. The
+linked input check and this specialization are related in AbortMask. -/
+def activate (x : XSt) (m : Nat) := ((mark x m).set 13 m).set 14 0
 
 theorem activate_table (t : Table x p 0) (sm : m < 2^16) : Active (activate x m) p m :=
   ⟨(marked t sm).transport (fun _ _ => rfl), by simp [activate]⟩
@@ -56,7 +59,8 @@ structure Entered (s : Site) (x : XSt) : Prop where
   gp : ∀ a, GP a → ∀ w, Hit (enter s x).m a w
   stack : ∀ a, 0x11af58 ≤ a → a < 0x11af90 → ∀ w, Hit (enter s x).m a w
 
-theorem entered (s : Site) (sp : x.r RSP = 0x11af90) : Entered s x := by
+theorem enteredWithFlag (s : Site) (sp : x.r RSP = 0x11af90) :
+    Entered s x ∧ (enter s x).r 14 = x.r 14 := by
   have same : (spill s x).r = x.r := by cases s <;> rfl
   have pre : (arguments s x).r RSP - 8 = 0x11af88 := by
     change (spill s x).r RSP - 8 = _; rw [same,sp]
@@ -65,6 +69,7 @@ theorem entered (s : Site) (sp : x.r RSP = 0x11af90) : Entered s x := by
     rw [pre]; exact w.stack _ (by decide) (by decide) true
   obtain ⟨rsp,regs,df,mem,stable⟩ := BootCallSite.call_step _ (s.pc+5) push
   rw [pre] at rsp mem
+  refine ⟨?_,(regs 14 (by decide)).trans (congrFun same 14)⟩
   refine ⟨rsp,regs 7 (by decide),regs 6 (by decide),?_,df,?_,?_,?_,?_⟩
   · exact (regs 13 (by decide)).trans (congrFun same 13)
   · unfold enter; rw [rsp,mem]; simp [X86.upd]
@@ -78,6 +83,11 @@ theorem entered (s : Site) (sp : x.r RSP = 0x11af90) : Entered s x := by
     · exact ite_eq_right (show a ≠ 0x11af98 by omega)
   · exact fun a h b => stable.hit (w.gp a h.1 h.2 b)
   · exact fun a l h b => stable.hit (w.stack a l h b)
+
+theorem entered (s : Site) (sp : x.r RSP = 0x11af90) : Entered s x :=
+  (enteredWithFlag s sp).1
+
+#print axioms enteredWithFlag
 
 theorem Entered.table (e : Entered s x) (t : Table x p m) : Table (enter s x) p m :=
   t.transport (fun a h => e.keep a (by unfold GP at h; unfold Private; omega))

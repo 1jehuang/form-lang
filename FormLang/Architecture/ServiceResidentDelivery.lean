@@ -112,13 +112,23 @@ private theorem posted (d : Delivery ram f nonce n s t fs x e y k)
   · exact (c.regs _).trans (mr.trans mask)
   · exact (c.regs _).trans (owner.trans d.index)
 
+/-- The ledger and stack are live before the echo, not just after
+consuming the ticket and clearing the mask. -/
+theorem Delivery.atAck (d : Delivery ram f nonce n s t fs x e y k)
+    (gp : Scheduler.Table x p (Scheduler.unmark m e.frame.owner)) (mask : x.r 13 = m) :
+    Live ram nonce e.number t fs (publish y e.frame.owner) ∧
+    Scheduler.Active (complete y e.frame.owner) p (Scheduler.unmark m e.frame.owner) := by
+  have pending : Intake.Pending y (e.frame::fs) :=
+    d.before.pending.transport (fun a lo _ => d.post.slots _ lo)
+  exact posted d gp mask d.clearSlot.keep pending.pop d.output
+
+#print axioms Delivery.atAck
+
 theorem Delivery.next (d : Delivery ram f nonce n s t fs x e y k)
     (gp : Scheduler.Table x p (Scheduler.unmark m e.frame.owner)) (mask : x.r 13 = m) :
     Live ram nonce e.number t fs (complete y e.frame.owner) ∧
     Scheduler.Active (complete y e.frame.owner) p (Scheduler.unmark m e.frame.owner) := by
-  have pending : Intake.Pending y (e.frame::fs) :=
-    d.before.pending.transport (fun a lo _ => d.post.slots _ lo)
-  have h := posted d gp mask d.clearSlot.keep pending.pop d.output
+  have h := d.atAck gp mask
   exact ⟨h.1.transport (Scheduler.advance_frame _),h.2⟩
 
 private theorem by_job (d : Admission.Decision) :

@@ -20,13 +20,10 @@ theorem restore {x y : XSt} (sp : y.r RSP = 0x11af90) (saved : Prologue.Saved x 
     (let w := Return.afterRet (fail y)
      observe resident (route resident (UInt32.ofNat (w.r 0))) (memory (wipe resident (bytes w))) = some 0x11) := by
   have post : Return.Post y (fail y) false := Return.common sp saved.ra rfl rfl (by rw [fail, zero]; rfl)
-  refine ⟨post, ?_, ?_⟩
-  · obtain ⟨b,p,t,u,v,w⟩ := post.reloads
-    exact ⟨post.sp,b.trans saved.rbx,p.trans saved.rbp,t.trans saved.r12,
-      u.trans saved.r13,v.trans saved.r14,w.trans saved.r15⟩
-  · dsimp only
-    rw [post.branch, post.same]
-    exact post.terminal.status
+  refine ⟨post, Callee.reload saved post, ?_⟩
+  dsimp only
+  rw [post.branch, post.same]
+  exact post.terminal.status
 
 #print axioms site
 #print axioms restore

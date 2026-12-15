@@ -1,4 +1,5 @@
-import FormLang.Architecture.ServiceResidentExit
+import FormLang.Architecture.ServiceResidentLoop
+import FormLang.Architecture.ServiceResidentDispatchStack
 import FormLang.Architecture.ServiceResidentSweepCut
 
 /-! Preserve the caller's stack up to publication without assuming a later sweep step. -/
@@ -6,7 +7,7 @@ namespace FormLang.Architecture.ServiceResident.Abort
 open Backend.X64 Sys.KResident ServiceResidentWitnessElf
 open Prologue (Saved)
 
-private theorem moved {x y origin} (p : Scheduler.Frame x y) (saved : Saved origin x) :
+theorem moved {x y origin} (p : Scheduler.Frame x y) (saved : Saved origin x) :
     Saved origin y :=
   saved.transport fun a lo hi => p.keep _ (by unfold Scheduler.GP; omega)
     (by unfold Scheduler.Private; omega)
@@ -39,6 +40,7 @@ theorem intake {ram f h s x b r y k origin}
   have keep := (Intake.load run.valid run.cursor run.before.pending).2.2
   exact saved.transport fun a lo hi => keep _ (by omega)
 
+#print axioms moved
 #print axioms delivery
 #print axioms picked
 #print axioms through
