@@ -343,6 +343,17 @@ theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
   have run := wrap path
   exact ⟨_,_,run,finish e post (pop e.stack e.rsp p post.context post.stack) run⟩
 
+/-- The paired payload follows three header words. Count the prologue,
+body and epilogue up to, but not including, the terminal RET. -/
+theorem paired_price {b t q x z n} (h : Input b t q) (e : Entry b t q x)
+    (path : XSteps program 0 x exitPC z n) : n = 22 + meter q.input.toNat q.code := by
+  have p := push e.stack e.rsp
+  have a := p.ready h e
+  obtain ⟨_,_,body,_⟩ := Low.execute h a
+  have cost := Low.paired_price h a body
+  have count := (ret_det terminal path (wrap body)).2
+  omega
+
 theorem every_return {b t q x z n} (h : Input b t q) (e : Entry b t q x)
     (path : XSteps program 0 x exitPC z n) : Post b t q x z n := by
   obtain ⟨_,_,run,post⟩ := execute h e

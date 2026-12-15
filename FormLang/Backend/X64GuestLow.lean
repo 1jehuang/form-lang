@@ -333,8 +333,9 @@ private theorem byte_result {m a p n g v} (small : a < 256)
         unfold KGuest.step at op
         split at op <;> simp at op <;> omega
 
-theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
-    ∃ y n, XSteps guestProgram 0 x stop y n ∧ Post b t q x y n := by
+private theorem measured {b t q x} (h : Input b t q) (e : Entry b t q x) :
+    ∃ y n, XSteps guestProgram 0 x stop y n ∧ Post b t q x y n ∧
+      n = 7 + meter q.input.toNat q.code := by
   let p := project b t x
   have a := start_ok h x 0
   have high : Rel (env p p) (source b t x) (shifted b t x) := by
@@ -364,8 +365,21 @@ theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
     | none => exact .inl ⟨rfl,rfl⟩
     | some v => exact .inr ⟨rfl,byte_result q.input.toNat_lt eq⟩
   have frame := congrArg X86.MSt.mem keep
-  exact ⟨y,n,by simpa [stop,start] using path,ret,frame,keep,
-    (dat.keep keep).hit,low.rsp,low.gpx,canon,result,by rw [prediction h,result],bound,z,steps,same⟩
+  exact ⟨y,n,by simpa [stop,start] using path,
+    ⟨ret,frame,keep,(dat.keep keep).hit,low.rsp,low.gpx,canon,result,by rw [prediction h,result],
+      bound,z,steps,same⟩,meter_srun a.load run⟩
+
+theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
+    ∃ y n, XSteps guestProgram 0 x stop y n ∧ Post b t q x y n := by
+  obtain ⟨y,n,steps,post,_⟩ := measured h e
+  exact ⟨y,n,steps,post⟩
+
+/-- Exact count on every paired guest body return, including rejection
+paths. The source run already used for refinement supplies the meter. -/
+theorem paired_price {b t q x y n} (h : Input b t q) (e : Entry b t q x)
+    (path : XSteps guestProgram 0 x stop y n) : n = 7 + meter q.input.toNat q.code := by
+  obtain ⟨_,_,run,post,price⟩ := measured h e
+  exact (ret_det post.atRet path run).2.trans price
 
 theorem every_return {b t q x y n} (h : Input b t q) (e : Entry b t q x)
     (path : XSteps guestProgram 0 x stop y n) : Post b t q x y n := by

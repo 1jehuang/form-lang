@@ -43,23 +43,16 @@ theorem bitset_price {owner epoch bits p s E x y n}
     (by simpa [request,encode] using span) rel path
   exact bitset_srun loaded fits run
 
-/-- Actual low-cursor CPL3 run. The comparison path in `Low.Post` preserves
-retirement count, so no correspondence between instruction counts is assumed. -/
+/-- Actual low-cursor CPL3 run, specializing the paired guest meter. -/
 theorem Low.bitset_price {b tenant owner epoch bits x y n}
     (h : Input b tenant (request owner epoch bits)) (fits : bits.length < 256)
     (e : Low.Entry b tenant (request owner epoch bits) x)
     (path : XSteps guestProgram 0 x Low.stop y n) :
     n = 7 + 21 * bits.length + 17 * bits.count true := by
-  obtain ⟨z,steps,_⟩ := (Low.every_return h e path).compare
-  let p := project b tenant x
-  let E := {wEnv 0 p with sp := p.r RSP, m0 := p.m.mem}
-  have a := start_ok h x 0
-  have high : Rel E (source b tenant x) (Low.shifted b tenant x) := by
-    refine ⟨by simp [Low.shifted,E,wEnv],by simp [Low.shifted,E,p,RSP,GP],?_,
-      a.words,a.mem,a.fits,fun _ _ => rfl,a.supervisor⟩
-    intro r u hu
-    simp [Low.shifted,(homeO_ne hu).2.2.2.2,a.regs r u hu]
-  exact Guest.bitset_price a.load fits (by simpa [Win,E,p,request,encode] using a.span) high steps
+  rw [Low.paired_price h e path]
+  change 7 + meter 0 (encode bits) = _
+  rw [meter_encode bits 0 (by omega)]
+  omega
 
 theorem Low.bitset_bounds {b tenant owner epoch bits x y n}
     (h : Input b tenant (request owner epoch bits)) (fits : bits.length < 256)
