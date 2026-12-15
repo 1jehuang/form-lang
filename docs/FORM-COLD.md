@@ -32,6 +32,12 @@ The first comparison uses the existing compiler only as an oracle. A pinned
 `./form` can itself differ when sources have moved since its last build.
 The second checks one self-rebuild. Neither is a general correctness proof.
 
+After this first build, `--bootstrap` derives the raw assembler text and
+both RV64 images itself. It needs none of `bootstrap/registers-seed.form`,
+`bootstrap/native.elf` and `bootstrap/seed.elf`. If present, all three are
+checked as exact historical witnesses. This does **not** eliminate the
+textual register assembler as an input to the initial cold start.
+
 ## What runs
 
 1. The monitor parses the raw `A` block in `bootstrap/registers-seed.form`,
@@ -94,7 +100,7 @@ seed, replacing the first native `S` with `Q`, or emptying `linux.form`
 each gave nonzero exit and zero output bytes. These are regression examples,
 not claims of rejection for every malformed input.
 
-The expanded 40-text input at `6347f87` reproduced the same 1,499,736-byte
+The 40-text input at `c4ea851` reproduced the same 1,521,840-byte
 Linux host via the Linux monitor, the bare RV64 monitor and the independent
 RV64 compiler build. See [the transport and hashes](FORM-BARE.md). Corrupting
 the saved ISA or ELF, changing the ELF end pointer or making a dword too

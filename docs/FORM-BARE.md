@@ -61,6 +61,28 @@ python3 scripts/test-cold-virt.py --application bootstrap/native.form --output "
 python3 scripts/test-cold-virt.py --application FormLang/Equality.form --kind check
 ```
 
+With the installed Form host, **both** memory inputs can instead be
+prepared with no shell tools, scripts, emulators or package managers:
+
+```sh
+./form --cold-input "$d/tools"
+./form --bare-request examples/mixed.form "$d/job"
+./form --bare-request --kind check FormLang/Refine.form "$d/check"
+```
+
+The first input goes at `0x81000000`. Put **one** request at `0x81200000`.
+To exercise a prepared pair with the external observer, run
+`python3 scripts/test-cold-virt.py "$d/tools" --request "$d/job" --output "$d/out"`.
+The observer compares the compiler input against the current sources and
+validates the request framing. It does not run an installed host. Request
+export reuses the ordinary resolver, not the checker: a successful export
+of a false theorem is **not** acceptance by the target. The canonical
+transport includes only reached siblings and maps the entry to `Root.form`.
+An imported sibling called `Root` would collide, so export refuses it.
+Limit: 4096 files including the entry. Use fresh output names. In both
+commands the application and tools are trusted regular files from stable
+directories. The file names do not confer trust in their contents.
+
 Application mode uses just the compiler texts by default. Pass each required
 sibling as `--include path/Name.form`. The root is mounted as `Root.form`.
 The only optional byte oracle is `--reference FILE`. Check-only has no byte
@@ -129,12 +151,12 @@ output is executed. The Python script and QEMU are an external test fixture.
 
 ## Evidence and limits
 
-On QEMU 11.1.2 the 311,403-byte Form export at `6347f87` matched independent
+On QEMU 11.1.2 the 315,598-byte Form export at `c4ea851` matched independent
 packing. Both outputs matched the checkout byte for byte:
 
 | Output | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `form` | 1,499,736 | `a626f37fe997c88a38aeeffb0d1de57549a7da412de7866d79600c03b353417c` |
+| `form` | 1,521,840 | `394505da49ef2062fc79faa3a84e4aaabf779c80ba1c8b16d74162508d9e4a99` |
 | `bootstrap/native.elf` | 42,700 | `a8c632f7b0836f6eca21422a04bba9933cd98acd2027ab6b1fd52dd4dc8af1b4` |
 
 Repeating the source-only command in a tree with just the 40 texts, without
@@ -142,7 +164,8 @@ either executable, gave identical files by external `cmp`.
 `--controls` boots each mutation separately and requires `(2, 0, 0)`:
 missing birth, trailing LF on the seed, non-ASCII resource prefix, appending
 `[1] = 2` to `registers.form`, and empty `linux.form`.
-The default controls also compare the stopped output and declaration
+The default controls compare prepared requests to independent framing,
+then compare the stopped output and declaration
 count to Linux for mixed proofs, reflection, Sys serialization, SIMD,
 wrapping addition, the assembler, compiler self-application and a sibling
 import. False affine, logic and term claims, stale reflection, missing
