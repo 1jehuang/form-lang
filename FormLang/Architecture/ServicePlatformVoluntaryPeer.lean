@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServicePlatformSwitchWindow
 import FormLang.Architecture.ServicePlatformPeerResume
 
 namespace FormLang.Architecture.ServicePlatformVoluntaryPeer
@@ -20,10 +21,16 @@ private theorem beginSame {i m x n} {w v : XSt}
   have switched (a : Nat) : (switch w a).m.cr3 = (switch v a).m.cr3 := rfl
   simp only [beginJobAt, root, pick, Option.bind_eq_bind, Option.bind_eq_some_iff,
     pure, Option.some.injEq, Prod.mk.injEq] at ok ⊢
-  obtain ⟨u,h,⟨b,p⟩,read,t,g,rfl,rfl⟩ := ok
-  refine ⟨_,⟨u,h,(b,p),read,t,?_,rfl,rfl⟩,switched _,pick⟩
-  rw [switched]
-  exact g
+  obtain ⟨u,h,⟨b,p⟩,read,⟨z,d⟩,step,t,g,rfl,rfl⟩ := ok
+  have eq := (ServicePlatformSwitchWindow.block read).1
+  subst b
+  rw [ServicePlatformSwitchStep.publish] at step
+  cases step
+  refine ⟨_,⟨u,h,(_,p),read,_,ServicePlatformSwitchStep.publish w p,t,?_,rfl,?_⟩,?_⟩
+  · rw [pick, switched]
+    exact g
+  · rw [pick]
+  · exact ⟨by rw [pick, switched], pick⟩
 
 private theorem armSame {i m x n} {w v : XSt}
     (root : w.m.cr3 = v.m.cr3) (pick : w.r 0 = v.r 0)
@@ -34,10 +41,18 @@ private theorem armSame {i m x n} {w v : XSt}
     rw [pick]
   have lowered (a b : Nat) : (lower (stack w a) b).r RSP = (lower (stack v a) b).r RSP :=
     congrArg (· - b) (raised a)
-  simp only [armAt, lowered, raised, Option.bind_eq_bind, Option.bind_eq_some_iff,
+  simp only [armAt, Option.bind_eq_bind, Option.bind_eq_some_iff,
     pure, Option.some.injEq, Prod.mk.injEq] at ok ⊢
-  obtain ⟨⟨b,p⟩,read,t,g,rfl,rfl⟩ := ok
-  refine ⟨_,⟨(b,p),read,t,g,rfl,rfl⟩,root,?_,?_⟩ <;> simp only [lower, raised]
+  obtain ⟨⟨b,p⟩,read,⟨z,d⟩,step,t,g,rfl,rfl⟩ := ok
+  have eq := (ServicePlatformSwitchWindow.block read).1
+  subst b
+  rw [ServicePlatformSwitchStep.arm] at step
+  cases step
+  refine ⟨_,⟨(_,p),read,_,ServicePlatformSwitchStep.arm w p,t,?_,rfl,?_⟩,root,?_,?_⟩
+  · rw [lowered]
+    exact g
+  · rw [raised]
+  all_goals simp only [lower, raised]
 
 private theorem restoreSame {i m scratch q} {w v : XSt}
     (root : w.m.cr3 = v.m.cr3) (cf : w.cf = v.cf) (zf : w.zf = v.zf)
@@ -46,7 +61,12 @@ private theorem restoreSame {i m scratch q} {w v : XSt}
   simp only [restoreAt, Option.bind_eq_bind, Option.bind_eq_some_iff,
     pure, Option.some.injEq] at ok ⊢
   obtain ⟨⟨b,p⟩,read,u,exec,t,g,rfl⟩ := ok
-  refine ⟨_,⟨(b,p),read,u,exec,t,g,rfl⟩,?_⟩
+  have eq := (ServicePlatformSwitchWindow.block read).1
+  subst b
+  rw [ServicePlatformSwitchReturn.restore_eq] at exec
+  refine ⟨_,⟨(_,p),read,u,?_,t,g,rfl⟩,?_⟩
+  · rw [ServicePlatformSwitchReturn.restore_eq]
+    exact exec
   -- Expose the record before projecting flags to avoid reducing the RAM reader.
   simp only [ServicePlatformFirstData.replace]
   exact ⟨root,rfl,rfl,cf,zf⟩
