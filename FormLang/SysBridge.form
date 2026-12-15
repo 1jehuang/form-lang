@@ -1,0 +1,64 @@
+import SysSource
+import SysOutput
+import SysCompiler
+import SysAllocate
+import SelfHost
+
+# Place the exact streaming output into arbitrary initial memory. The
+# existential does not assume any assembler, parser or successful build.
+def SysPlaced : SysSource -> Stmt -> Regs -> Count -> Prop :=
+  fun (s : SysSource) (a : Stmt) (m : Regs) (p : Count) => forall (Z : Prop),
+    (forall (t : Regs), WritesS m p (ser a) t -> SysWrites s t p (ahead p (ser a)) -> Z) -> Z
+theorem sys_place_text : forall (s : SysSource) (a : Stmt), SysCodes s -> SysParseText s a -> IsStmt a ->
+    forall (m : Regs) (p : Count), IsCount p -> SysPlaced s a m p
+  by term fun (s : SysSource) (a : Stmt) (hs : SysCodes s) (h : SysParseText s a) (ha : IsStmt a)
+    (m : Regs) (p : Count) (hp : IsCount p) (Z : Prop)
+    (k : forall (t : Regs), WritesS m p (ser a) t -> SysWrites s t p (ahead p (ser a)) -> Z) =>
+    sys_allocate_ser a ha m p hp Z (fun (t : Regs) (w : WritesS m p (ser a) t) =>
+      sys_write_exact s a hs h t p (ahead p (ser a)) Z
+        (fun (f : SysWrites s t p (ahead p (ser a)) -> Both (At t p (ser a)) (EqN (ahead p (ser a)) (ahead p (ser a))))
+          (g : Both (At t p (ser a)) (EqN (ahead p (ser a)) (ahead p (ser a))) -> SysWrites s t p (ahead p (ser a))) =>
+          k t w (g (both_intro (At t p (ser a)) (EqN (ahead p (ser a)) (ahead p (ser a)))
+            (wrote_at m p (ser a) t w) (nat_refl (ahead p (ser a)))))))
+
+# Applies to ANY supplied matching emitter result, not just the memory
+# witness above. The only compiler hypothesis is the existing CompilerSpec.
+theorem sys_input_at : forall (s : SysSource) (a : Stmt), SysCodes s -> SysParseText s a ->
+    forall (p : Count) (u : MSt) (end : Count), SysWrites s (mem u) p end -> InputAt p a u
+  by term fun (s : SysSource) (a : Stmt) (hs : SysCodes s) (h : SysParseText s a)
+    (p : Count) (u : MSt) (end : Count) (w : SysWrites s (mem u) p end) =>
+    sys_write_exact s a hs h (mem u) p end (At (mem u) p (ser a))
+      (fun (f : SysWrites s (mem u) p end -> Both (At (mem u) p (ser a)) (EqN (ahead p (ser a)) end))
+        (g : Both (At (mem u) p (ser a)) (EqN (ahead p (ser a)) end) -> SysWrites s (mem u) p end) =>
+        both_left (At (mem u) p (ser a)) (EqN (ahead p (ser a)) end) (f w))
+def SysBuild : Count -> Count -> Stmt -> SysSource -> Stmt -> Prop :=
+  fun (src : Count) (dst : Count) (p : Stmt) (s : SysSource) (a : Stmt) =>
+    forall (r : Regs) (m : Regs) (Z : Prop), (forall (t : Regs) (u : MSt) (c : Vec),
+      WritesS m src (ser a) t -> SysWrites s t src (ahead src (ser a)) ->
+      Eval p (mstate r t) u c -> OutputAt dst a u -> Executes dst a u -> Z) -> Z
+theorem sys_build : forall (src : Count) (dst : Count) (p : Stmt), IsCount src -> CompilerSpec src dst p ->
+    forall (s : SysSource) (a : Stmt), SysCodes s -> SysParseText s a -> WireStmt a -> SysBuild src dst p s a
+  by term fun (src : Count) (dst : Count) (p : Stmt) (hn : IsCount src) (spec : CompilerSpec src dst p)
+    (s : SysSource) (a : Stmt) (hs : SysCodes s) (h : SysParseText s a) (wa : WireStmt a)
+    (r : Regs) (m : Regs) (Z : Prop) (k : forall (t : Regs) (u : MSt) (c : Vec),
+      WritesS m src (ser a) t -> SysWrites s t src (ahead src (ser a)) ->
+      Eval p (mstate r t) u c -> OutputAt dst a u -> Executes dst a u -> Z) =>
+    sys_place_text s a hs h (wire_stmt_is a wa) m src hn Z
+      (fun (t : Regs) (w : WritesS m src (ser a) t) (v : SysWrites s t src (ahead src (ser a))) =>
+        self_hosted_correct src dst p spec a wa (mstate r t)
+          (sys_input_at s a hs h src (mstate r t) (ahead src (ser a)) v) Z
+          (fun (u : MSt) (c : Vec) => k t u c w v))
+
+# No parse, word-fit, source AST, input buffer or termination of the
+# compiled application is assumed. Executes preserves any given Eval,
+# from the actual output memory, with its original execution cost.
+theorem sys_checked_build : forall (src : Count) (dst : Count) (p : Stmt), IsCount src -> CompilerSpec src dst p ->
+    forall (q : Count) (s : SysSource), SysThreshold q -> SysCodes s -> SysChecked q s ->
+    forall (Z : Prop), (forall (a : Stmt), SysParseText s a -> SysInRange s -> WireStmt a -> SysBuild src dst p s a -> Z) -> Z
+  by term fun (src : Count) (dst : Count) (p : Stmt) (hn : IsCount src) (spec : CompilerSpec src dst p)
+    (q : Count) (s : SysSource) (hq : SysThreshold q) (hs : SysCodes s) (ok : SysChecked q s)
+    (Z : Prop) (k : forall (a : Stmt), SysParseText s a -> SysInRange s -> WireStmt a -> SysBuild src dst p s a -> Z) =>
+    sys_checked_parse q s hq hs ok Z (fun (a : Stmt) (h : SysParseText s a) (fit : SysInRange s) =>
+      sys_parse_source s a hs h Z (fun (t : SysTokens) (lex : SysLex (sysText s) sysNone t) (v : SysParse t a sysNil) =>
+        (fun (wa : WireStmt a) => k a h fit wa (sys_build src dst p hn spec s a hs h wa))
+          (sys_parse_wire t a sysNil v)))

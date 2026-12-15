@@ -1,0 +1,31 @@
+import StageWrite
+
+# A serialized input is not assumed to inhabit some target memory. Build
+# it over arbitrary memory by one exact updW per word. WritesS also
+# retains every prior exact read below and above the written interval.
+def SysPlace : Words -> Prop := fun (w : Words) => forall (m : Regs) (p : Count), IsCount p ->
+  forall (Z : Prop), (forall (t : Regs), WritesS m p w t -> Z) -> Z
+theorem sys_place_empty : SysPlace noneW
+  by term fun (m : Regs) (p : Count) (hp : IsCount p) (Z : Prop)
+    (k : forall (t : Regs), WritesS m p noneW t -> Z) => k m (write_empty m p)
+theorem sys_place_word : forall (x : Count), SysPlace (word x)
+  by term fun (x : Count) (m : Regs) (p : Count) (hp : IsCount p) (Z : Prop)
+    (k : forall (t : Regs), WritesS m p (word x) t -> Z) =>
+    k (updW m (EqN (pc p)) (EqN x)) (write_word m p x (updW m (EqN (pc p)) (EqN x)) hp
+      (exact_hit m (EqN (pc p)) (EqN x) (pc p) x (exact_eq (pc p)) (exact_eq x))
+      (exact_miss m (EqN (pc p)) (EqN x) (pc p) (exact_eq (pc p))))
+theorem sys_place_cat : FlatJoin SysPlace
+  by term fun (a : Words) (b : Words) (ha : Flat a) (hb : Flat b) (l : SysPlace a) (r : SysPlace b)
+    (m : Regs) (p : Count) (hp : IsCount p) (Z : Prop) (k : forall (t : Regs), WritesS m p (catW a b) t -> Z) =>
+    l m p hp Z (fun (t : Regs) (left : WritesS m p a t) =>
+      r t (ahead p a) (count_ahead p a hp ha) Z (fun (u : Regs) (right : WritesS t (ahead p a) b u) =>
+        k u (write_cat m p a t b u (count_ahead p a hp ha) hb left right)))
+theorem sys_place_view : FView SysPlace
+  by term fun (a : Words) (b : Words) (e : SameW a b) (f : SysPlace a)
+    (m : Regs) (p : Count) (hp : IsCount p) (Z : Prop) (k : forall (t : Regs), WritesS m p b t -> Z) =>
+    e Z (fun (l : EqN (wordLen a) (wordLen b)) (v : ViewW a b) (g : ViewW b a) =>
+      f m p hp Z (fun (t : Regs) (h : WritesS m p a t) => k t (write_view m p a b t l v h)))
+theorem sys_allocate : forall (w : Words), Flat w -> SysPlace w
+  by term flat_ind SysPlace sys_place_empty sys_place_word sys_place_cat sys_place_view
+theorem sys_allocate_ser : forall (a : Stmt), IsStmt a -> SysPlace (ser a)
+  by term fun (a : Stmt) (h : IsStmt a) => sys_allocate (ser a) (flat_ser a h)
