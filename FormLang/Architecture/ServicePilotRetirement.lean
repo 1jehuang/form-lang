@@ -110,18 +110,32 @@ structure Completed (b : ByteArray) (q : Request) (x z : XSt) (u : St)
   stack : 8*(saved b mem u z).rsp = 0x205000
   returned : Returned b q x (callee b mem u z gf) z out
 
-private theorem finish (ok : Checks b) (c : Context x) (r : ServicePilotGuestDecode.Run b q x z n)
+/-- Retirement needs only two token words and controller memory preserved,
+not the guest's execution history or the remaining budget. -/
+structure Endpoint (b : ByteArray) (q : Request) (x z : XSt) : Prop where
+  int : interrupt b z = some (129,0x200007)
+  ready : BootCacheWalk.Ready b .a (leave z).m
+  stack : (leave z).r RSP = 0x205000
+  cr3 : (leave z).m.cr3 = x.m.cr3
+  root : (leave z).m.mem (token false+8) = x.m.mem (token false+8)
+  peer : (leave z).m.mem (token false+16) = x.m.mem (token false+16)
+  controller : ∀ a, 0x117000 ≤ a → (leave z).m.mem a = x.m.mem a
+  answer : response (leave z) = (engine q.input q.code).elim .invalid Response.result
+  canonical : ((leave z).r 0 = 0 ∧ (leave z).r 2 = 0) ∨
+    ((leave z).r 0 = 1 ∧ (leave z).r 2 < 256)
+
+private theorem finish (ok : Checks b) (c : Context x) (r : Endpoint b q x z)
     (mem : BootByteWalk.Bytes) (gf : Nat → Nat)
     (e : Terminal b (leave z) (saved b mem u z) gf) :
     ∃ out, Returned b q x (callee b mem u z gf) z out := by
   let y := callee b mem u z gf
-  have ptr : suspended y = suspended x := e.suspended.trans (r.preserved _ (by decide))
+  have ptr : suspended y = suspended x := e.suspended.trans (r.controller _ (by decide))
   have keep (a : Nat) (ha : suspended x ≤ a) : y.m.mem a = x.m.mem a := by
     have room := c.room
     have off : ServicePilotDeliveredAD.OffTables a := by
       intro t; cases t <;> simp only [ServicePilotDenied.TableByte,Sys.KBootPages.root] <;> omega
     exact (e.memory a off (by unfold BootInterrupt.current; omega) (by omega)).trans
-      (r.preserved a (by omega))
+      (r.controller a (by omega))
   obtain ⟨_,w,out,run,ret,done,p,caller⟩ := ServicePilotResetHits.terminal (x := y)
     ok.term ok.reset ok.back e.live e.psc e.cpl e.sp (by rw [ptr]; exact c.room)
     (by rw [ptr]; exact c.limit) (by rw [ptr]; exact c.align) e.allowed e.df
@@ -135,9 +149,7 @@ private theorem finish (ok : Checks b) (c : Context x) (r : ServicePilotGuestDec
   · rw [a,d]; exact r.canonical
   · intro a ha; exact (caller a (by rw [ptr]; exact ha)).trans (keep a ha)
 
-/-- All continuation and result words are properties of the same execution.
-No cold-cache, control-transfer target, or successful scan premise at exit. -/
-theorem complete (ok : Checks b) (c : Context x) (r : ServicePilotGuestDecode.Run b q x z n)
+theorem at_endpoint (ok : Checks b) (c : Context x) (r : Endpoint b q x z)
     (cs : u.cs = 0x23) (mem : BootByteWalk.Bytes) (gf : Nat → Nat) :
     ∃ out, Completed b q x z u mem gf out := by
   have top : 8*(saved b mem u z).rsp0 = 0x10d000 := by
@@ -145,8 +157,8 @@ theorem complete (ok : Checks b) (c : Context x) (r : ServicePilotGuestDecode.Ru
     change 8 * ((token false + 16384) / 8) = 0x10d000
     decide
   have t := retire_warm (x := leave z) (u := saved b mem u z) ok.handler ok.idt r.ready
-    ((r.preserved _ (by decide)).trans (c.root.trans r.cr3.symm))
-    ((r.preserved _ (by decide)).trans c.peer) ((r.preserved _ (by decide)).trans c.vector)
+    (r.root.trans (c.root.trans r.cr3.symm))
+    (r.peer.trans c.peer) ((r.controller _ (by decide)).trans c.vector)
     cs top gf
   have e := t.terminal ok.term
   obtain ⟨out,h⟩ := finish ok c r mem gf e
@@ -155,7 +167,16 @@ theorem complete (ok : Checks b) (c : Context x) (r : ServicePilotGuestDecode.Ru
   · change 8*((leave z).r RSP / 8) = _
     rw [r.stack]
 
+/-- All continuation and result words are properties of the same execution.
+No cold-cache, control-transfer target, or successful scan premise at exit. -/
+theorem complete (ok : Checks b) (c : Context x) (r : ServicePilotGuestDecode.Run b q x z n)
+    (cs : u.cs = 0x23) (mem : BootByteWalk.Bytes) (gf : Nat → Nat) :
+    ∃ out, Completed b q x z u mem gf out :=
+  at_endpoint ok c ⟨r.int, r.ready, r.stack, r.cr3, r.preserved _ (by decide),
+    r.preserved _ (by decide), fun a ha => r.preserved a (by omega), r.answer, r.canonical⟩ cs mem gf
+
 #print axioms pilot_checks
+#print axioms at_endpoint
 #print axioms complete
 
 end FormLang.Architecture.ServicePilotRetirement
