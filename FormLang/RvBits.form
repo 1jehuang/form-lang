@@ -1,0 +1,102 @@
+import Arithmetic
+
+# A digit is a generated zero or one, not an arbitrary Church numeral.
+def rvO : Count := zeroN
+def rvI : Count := succN zeroN
+def RvBit : Count -> Prop := fun (b : Count) => forall (P : Count -> Prop), P rvO -> P rvI -> P b
+theorem rv_o : RvBit rvO by term fun (P : Count -> Prop) (z : P rvO) (s : P rvI) => z
+theorem rv_i : RvBit rvI by term fun (P : Count -> Prop) (z : P rvO) (s : P rvI) => s
+theorem rv_bit_count : forall (b : Count), RvBit b -> IsCount b
+  by term fun (b : Count) (h : RvBit b) => h IsCount is_zero (is_succ zeroN is_zero)
+
+# A bit string acts on the right, with least significant digit outermost.
+# rvJoin hi lo means hi followed by lo in conventional MSB-first notation.
+def RvBits : Type2 := (Count -> Count -> Count) -> Count -> Count
+def rvNil : RvBits := fun (c : Count -> Count -> Count) (z : Count) => z
+def rvLow : Count -> RvBits -> RvBits :=
+  fun (b : Count) (s : RvBits) (c : Count -> Count -> Count) (z : Count) => c b (s c z)
+def rvJoin : RvBits -> RvBits -> RvBits :=
+  fun (h : RvBits) (l : RvBits) (c : Count -> Count -> Count) (z : Count) => l c (h c z)
+def RvWidth : Count -> RvBits -> Prop := fun (n : Count) (s : RvBits) =>
+  forall (P : Count -> RvBits -> Prop), P zeroN rvNil ->
+    (forall (k : Count) (t : RvBits) (b : Count), RvBit b -> P k t -> P (succN k) (rvLow b t)) -> P n s
+theorem rv_empty : RvWidth zeroN rvNil
+  by term fun (P : Count -> RvBits -> Prop) (z : P zeroN rvNil)
+    (c : forall (k : Count) (t : RvBits) (b : Count), RvBit b -> P k t -> P (succN k) (rvLow b t)) => z
+theorem rv_low : forall (k : Count) (t : RvBits) (b : Count),
+    RvBit b -> RvWidth k t -> RvWidth (succN k) (rvLow b t)
+  by term fun (k : Count) (t : RvBits) (b : Count) (hb : RvBit b) (ht : RvWidth k t)
+    (P : Count -> RvBits -> Prop) (z : P zeroN rvNil)
+    (c : forall (m : Count) (u : RvBits) (a : Count), RvBit a -> P m u -> P (succN m) (rvLow a u)) =>
+    c k t b hb (ht P z c)
+# The empty suffix case also eta-expands both folds. Induct on the prefix
+# rather than assuming eta conversion or function extensionality.
+theorem rv_join_nil : forall (n : Count) (s : RvBits), RvWidth n s ->
+    RvWidth (addN zeroN n) (rvJoin s rvNil)
+  by term fun (n : Count) (s : RvBits) (h : RvWidth n s) =>
+    h (fun (k : Count) (t : RvBits) => RvWidth (addN zeroN k) (rvJoin t rvNil)) rv_empty
+      (fun (k : Count) (t : RvBits) => rv_low (addN zeroN k) (rvJoin t rvNil))
+theorem rv_join : forall (m : Count) (n : Count) (s : RvBits) (t : RvBits),
+    RvWidth m s -> RvWidth n t -> RvWidth (addN n m) (rvJoin s t)
+  by term fun (m : Count) (n : Count) (s : RvBits) (t : RvBits) (hs : RvWidth m s) (ht : RvWidth n t) =>
+    ht (fun (k : Count) (u : RvBits) => RvWidth (addN k m) (rvJoin s u)) (rv_join_nil m s hs)
+      (fun (k : Count) (u : RvBits) => rv_low (addN k m) (rvJoin s u))
+
+# Leave doubling symbolic under the quantifier. Substituting the concrete
+# operation into a 32-bit numeral would normalize billions of successors.
+def RvDouble : (Count -> Count) -> Prop := fun (d : Count -> Count) =>
+  forall (x : Count), EqN (addN x x) (d x)
+theorem rv_double : RvDouble (fun (x : Count) => addN x x) by term fun (x : Count) => nat_refl (addN x x)
+def rvUnsigned : (Count -> Count) -> RvBits -> Count := fun (d : Count -> Count) (s : RvBits) =>
+  s (fun (b : Count) (v : Count) => addN b (d v)) zeroN
+def rvRadix : (Count -> Count) -> RvBits -> Count := fun (d : Count -> Count) (s : RvBits) =>
+  s (fun (b : Count) (p : Count) => d p) rvI
+def RvPow : Count -> Count -> Prop := fun (n : Count) (p : Count) =>
+  forall (P : Count -> Count -> Prop), P zeroN rvI ->
+    (forall (k : Count) (x : Count), P k x -> P (succN k) (addN x x)) -> P n p
+theorem rv_pow_zero : RvPow zeroN rvI
+  by term fun (P : Count -> Count -> Prop) (z : P zeroN rvI)
+    (s : forall (k : Count) (x : Count), P k x -> P (succN k) (addN x x)) => z
+theorem rv_pow_step : forall (k : Count) (x : Count), RvPow k x -> RvPow (succN k) (addN x x)
+  by term fun (k : Count) (x : Count) (h : RvPow k x) (P : Count -> Count -> Prop) (z : P zeroN rvI)
+    (s : forall (m : Count) (y : Count), P m y -> P (succN m) (addN y y)) => s k x (h P z s)
+
+# v < p implies 2*v + 1 < 2*p by adding the two successor bounds.
+theorem rv_one_lt : forall (v : Count) (p : Count), IsCount v -> LtN v p ->
+    LtN (succN (addN v v)) (addN p p)
+  by term fun (v : Count) (p : Count) (hv : IsCount v) (h : LtN v p) =>
+    nat_add_succ v v hv (fun (n : Count) => LtN n (addN p p))
+      (nat_add_le_add (succN v) (succN v) p p (is_succ v hv) h h)
+theorem rv_bit_lt : forall (v : Count) (p : Count) (b : Count), IsCount v -> LtN v p -> RvBit b ->
+    LtN (addN b (addN v v)) (addN p p)
+  by term fun (v : Count) (p : Count) (b : Count) (hv : IsCount v) (h : LtN v p) (hb : RvBit b) =>
+    hb (fun (a : Count) => LtN (addN a (addN v v)) (addN p p))
+      (nat_lt_of_le_of_lt (addN v v) (succN (addN v v)) (addN p p)
+        (nat_le_step (addN v v) (addN v v) (nat_le_refl (addN v v))) (rv_one_lt v p hv h))
+      (rv_one_lt v p hv h)
+def RvBound : Count -> Count -> Count -> Prop := fun (n : Count) (v : Count) (p : Count) =>
+  Both (RvPow n p) (Both (IsCount v) (LtN v p))
+theorem rv_bound_step : forall (k : Count) (v : Count) (p : Count) (b : Count), RvBit b ->
+    RvBound k v p -> RvBound (succN k) (addN b (addN v v)) (addN p p)
+  by term fun (k : Count) (v : Count) (p : Count) (b : Count) (hb : RvBit b) (h : RvBound k v p) =>
+    h (RvBound (succN k) (addN b (addN v v)) (addN p p))
+      (fun (hp : RvPow k p) (l : Both (IsCount v) (LtN v p)) =>
+        l (RvBound (succN k) (addN b (addN v v)) (addN p p)) (fun (hv : IsCount v) (lt : LtN v p) =>
+          both_intro (RvPow (succN k) (addN p p))
+            (Both (IsCount (addN b (addN v v))) (LtN (addN b (addN v v)) (addN p p))) (rv_pow_step k p hp)
+            (both_intro (IsCount (addN b (addN v v))) (LtN (addN b (addN v v)) (addN p p))
+              (is_add b (addN v v) (rv_bit_count b hb) (is_add v v hv hv)) (rv_bit_lt v p b hv lt hb))))
+theorem rv_radix_step : forall (d : Count -> Count), RvDouble d ->
+    forall (k : Count) (v : Count) (p : Count) (b : Count), RvBit b ->
+    RvBound k v p -> RvBound (succN k) (addN b (d v)) (d p)
+  by term fun (d : Count -> Count) (hd : RvDouble d) (k : Count) (v : Count) (p : Count) (b : Count)
+    (hb : RvBit b) (h : RvBound k v p) => hd p (RvBound (succN k) (addN b (d v)))
+      (hd v (fun (x : Count) => RvBound (succN k) (addN b x) (addN p p)) (rv_bound_step k v p b hb h))
+def RvFits : Count -> RvBits -> Prop := fun (n : Count) (s : RvBits) =>
+  forall (d : Count -> Count), RvDouble d -> RvBound n (rvUnsigned d s) (rvRadix d s)
+theorem rv_bound : forall (n : Count) (s : RvBits), RvWidth n s -> RvFits n s
+  by term fun (n : Count) (s : RvBits) (h : RvWidth n s) (d : Count -> Count) (hd : RvDouble d) =>
+    h (fun (k : Count) (t : RvBits) => RvBound k (rvUnsigned d t) (rvRadix d t))
+      (both_intro (RvPow zeroN rvI) (Both (IsCount zeroN) (LtN zeroN rvI)) rv_pow_zero
+        (both_intro (IsCount zeroN) (LtN zeroN rvI) is_zero (nat_le_refl rvI)))
+      (fun (k : Count) (t : RvBits) => rv_radix_step d hd k (rvUnsigned d t) (rvRadix d t))

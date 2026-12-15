@@ -1,0 +1,86 @@
+import RvBits
+
+# Widths are small unary indices. Data never use a unary 32-bit literal.
+def rv2 : Count := succN rvI
+def rv3 : Count := succN rv2
+def rv4 : Count := succN rv3
+def rv5 : Count := succN rv4
+def rv6 : Count := succN rv5
+def rv7 : Count := succN rv6
+def rv8 : Count := succN rv7
+def rv9 : Count := succN rv8
+def rv10 : Count := succN rv9
+def rv11 : Count := succN rv10
+def rv12 : Count := succN rv11
+def rv13 : Count := succN rv12
+def rv15 : Count := addN rv8 rv7
+def rv18 : Count := addN rv9 rv9
+def rv19 : Count := succN rv18
+def rv20 : Count := succN rv19
+def rv21 : Count := succN rv20
+def rv25 : Count := addN rv20 rv5
+def rv32 : Count := addN rv25 rv7
+
+# Products, MSB first. Rebuilding from projections ensures that neither a
+# normalized operand nor a packed word carries hidden data in its fold.
+def RvF3 : Type2 := (Count -> Count -> Count -> Count) -> Count
+def rvF3 : Count -> Count -> Count -> RvF3 :=
+  fun (a : Count) (b : Count) (c : Count) (k : Count -> Count -> Count -> Count) => k a b c
+def rvT2 : RvF3 -> Count := fun (x : RvF3) => x (fun (a : Count) (b : Count) (c : Count) => a)
+def rvT1 : RvF3 -> Count := fun (x : RvF3) => x (fun (a : Count) (b : Count) (c : Count) => b)
+def rvT0 : RvF3 -> Count := fun (x : RvF3) => x (fun (a : Count) (b : Count) (c : Count) => c)
+def rvTriple : RvF3 -> RvF3 := fun (x : RvF3) => rvF3 (rvT2 x) (rvT1 x) (rvT0 x)
+def RvReg : Type2 := (Count -> Count -> Count -> Count -> Count -> Count) -> Count
+def rvReg : Count -> Count -> Count -> Count -> Count -> RvReg :=
+  fun (a : Count) (b : Count) (c : Count) (d : Count) (e : Count)
+    (k : Count -> Count -> Count -> Count -> Count -> Count) => k a b c d e
+def rvR4 : RvReg -> Count := fun (x : RvReg) =>
+  x (fun (a : Count) (b : Count) (c : Count) (d : Count) (e : Count) => a)
+def rvR3 : RvReg -> Count := fun (x : RvReg) =>
+  x (fun (a : Count) (b : Count) (c : Count) (d : Count) (e : Count) => b)
+def rvR2 : RvReg -> Count := fun (x : RvReg) =>
+  x (fun (a : Count) (b : Count) (c : Count) (d : Count) (e : Count) => c)
+def rvR1 : RvReg -> Count := fun (x : RvReg) =>
+  x (fun (a : Count) (b : Count) (c : Count) (d : Count) (e : Count) => d)
+def rvR0 : RvReg -> Count := fun (x : RvReg) =>
+  x (fun (a : Count) (b : Count) (c : Count) (d : Count) (e : Count) => e)
+def rvFive : RvReg -> RvReg := fun (x : RvReg) => rvReg (rvR4 x) (rvR3 x) (rvR2 x) (rvR1 x) (rvR0 x)
+def rvUpper3 : RvReg -> RvF3 := fun (x : RvReg) => rvF3 (rvR4 x) (rvR3 x) (rvR2 x)
+def rvSplit5 : RvF3 -> Count -> Count -> RvReg :=
+  fun (x : RvF3) => rvReg (rvT2 x) (rvT1 x) (rvT0 x)
+
+# A seven-bit field is split [6 | 5:1 | 0]. The same shape handles the
+# opcode, funct7 and the scattered high bits of B/J immediates.
+def rvBitString : Count -> RvBits := fun (s : Count) => rvLow s rvNil
+def rvBits3 : RvF3 -> RvBits := fun (x : RvF3) =>
+  rvLow (rvT0 x) (rvLow (rvT1 x) (rvBitString (rvT2 x)))
+def rvBits5 : RvReg -> RvBits := fun (x : RvReg) =>
+  rvLow (rvR0 x) (rvLow (rvR1 x) (rvBits3 (rvUpper3 x)))
+def rvBits7 : Count -> RvReg -> Count -> RvBits := fun (s : Count) (g : RvReg) (t : Count) =>
+  rvLow t (rvJoin (rvBitString s) (rvBits5 g))
+def RvThree : RvF3 -> Prop := fun (x : RvF3) => RvWidth rv3 (rvBits3 x)
+def RvFive : RvReg -> Prop := fun (x : RvReg) => RvWidth rv5 (rvBits5 x)
+def RvSeven : Count -> RvReg -> Count -> Prop := fun (s : Count) (g : RvReg) (t : Count) =>
+  RvWidth rv7 (rvBits7 s g t)
+theorem rv_single : forall (a : Count), RvBit a -> RvWidth rvI (rvBitString a)
+  by term fun (a : Count) (ha : RvBit a) => rv_low zeroN rvNil a ha rv_empty
+theorem rv_three : forall (a : Count) (b : Count) (c : Count), RvBit a -> RvBit b -> RvBit c ->
+    RvThree (rvF3 a b c)
+  by term fun (a : Count) (b : Count) (c : Count) (ha : RvBit a) (hb : RvBit b) (hc : RvBit c) =>
+    rv_low rv2 (rvLow b (rvBitString a)) c hc (rv_low rvI (rvBitString a) b hb (rv_single a ha))
+theorem rv_split5 : forall (x : RvF3) (a : Count) (b : Count), RvThree x -> RvBit a -> RvBit b ->
+    RvFive (rvSplit5 x a b)
+  by term fun (x : RvF3) (a : Count) (b : Count) (hx : RvThree x) (ha : RvBit a) (hb : RvBit b) =>
+    rv_low rv4 (rvLow a (rvBits3 x)) b hb (rv_low rv3 (rvBits3 x) a ha hx)
+theorem rv_five : forall (a : Count) (b : Count) (c : Count) (d : Count) (e : Count),
+    RvBit a -> RvBit b -> RvBit c -> RvBit d -> RvBit e -> RvFive (rvReg a b c d e)
+  by term fun (a : Count) (b : Count) (c : Count) (d : Count) (e : Count)
+    (ha : RvBit a) (hb : RvBit b) (hc : RvBit c) =>
+    rv_split5 (rvF3 a b c) d e (rv_three a b c ha hb hc)
+theorem rv_seven : forall (s : Count) (g : RvReg) (t : Count), RvBit s -> RvFive g -> RvBit t ->
+    RvSeven s g t
+  by term fun (s : Count) (g : RvReg) (t : Count) (hs : RvBit s) (hg : RvFive g) (ht : RvBit t) =>
+    rv_low rv6 (rvJoin (rvBitString s) (rvBits5 g)) t ht
+      (rv_join rvI rv5 (rvBitString s) (rvBits5 g) (rv_single s hs) hg)
+theorem rv_register_bound : forall (x : RvReg), RvFive x -> RvFits rv5 (rvBits5 x)
+  by term fun (x : RvReg) => rv_bound rv5 (rvBits5 x)
