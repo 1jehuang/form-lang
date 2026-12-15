@@ -97,6 +97,29 @@ theorem run (ram : Bytes) (x : XSt) (f : Schedule) (plans : Plans) (es : List Ev
 
 /-- The exact raw machine and both costs at every split, before any later
 probe or call. A zero-length prefix is legal. -/
+theorem Body.cut {as bs : List Request} (h : Body ram x f plans es mid y n d)
+    (ready : Ready ram x) (zero : counter x = 0)
+    (pick : inputsOf es = as ++ bs) :
+    ∃ prev k a l b,
+      Chain ram f plans 0 x as (as.map expected) prev k a ∧
+      Chain ram f plans as.length prev bs (bs.map expected) y l b ∧
+      n = k+l ∧ d = a+b ∧ Ready ram prev ∧ counter prev = as.length ∧
+      (as ≠ [] → ServicePilotReentry.Local prev ∧ Cleared prev) ∧
+      k ≤ 95 * bytes as + 78 * as.length ∧ a ≤ 2 * as.length := by
+  have history := h.history
+  rw [pick] at history
+  obtain ⟨prev,us,vs,k,l,a,b,left,right,_,hn,hd⟩ := history.split
+  obtain ⟨r,p,cache,limit⟩ := left.result ready (by rw [zero]; decide)
+  have size := (ServicePilotTickWork.bounds es).1
+  rw [pick,List.length_append] at size
+  have fit : as.length < W64 := Nat.lt_of_le_of_lt (by omega : as.length ≤ 10) (by decide)
+  have cnt : counter prev = as.length := by
+    rw [r.count,zero,Nat.zero_add,Nat.mod_eq_of_lt fit]
+  have rest := (right.result p (by rwa [cnt])).1
+  rw [r.answers] at left
+  rw [rest.answers,Nat.zero_add] at right
+  exact ⟨prev,k,a,l,b,left,right,hn,hd,p,cnt,fun ne => ⟨cache ne,r.clean ne⟩,r.cost.1,limit⟩
+
 theorem Run.cut {as bs : List Request} (h : Run ram x f plans es w mid y n d)
     (pick : inputsOf es = as ++ bs) :
     ∃ prev k a l b,
@@ -105,23 +128,13 @@ theorem Run.cut {as bs : List Request} (h : Run ram x f plans es w mid y n d)
       n = k+l ∧ d = a+b ∧ Ready ram prev ∧ counter prev = as.length ∧
       (as ≠ [] → ServicePilotReentry.Local prev ∧ Cleared prev) ∧
       k ≤ 95 * bytes as + 78 * as.length ∧ a ≤ 2 * as.length := by
-  have history := h.history
-  rw [pick] at history
-  obtain ⟨prev,us,vs,k,l,a,b,left,right,_,hn,hd⟩ := history.split
-  have ready := ServicePilotTickReady.boot h.reset h.initial
-  obtain ⟨r,p,cache,limit⟩ := left.result ready (by rw [h.initial.zero]; decide)
-  have size := (ServicePilotTickWork.bounds es).1
-  rw [pick,List.length_append] at size
-  have fit : as.length < W64 := Nat.lt_of_le_of_lt (by omega : as.length ≤ 10) (by decide)
-  have cnt : counter prev = as.length := by
-    rw [r.count,h.initial.zero,Nat.zero_add,Nat.mod_eq_of_lt fit]
-  have rest := (right.result p (by rwa [cnt])).1
-  rw [r.answers] at left
-  rw [rest.answers,Nat.zero_add] at right
-  exact ⟨prev,k,a,l,b,left,right,hn,hd,p,cnt,fun ne => ⟨cache ne,r.clean ne⟩,r.cost.1,limit⟩
+  have body : Body ram (start ram x w) f plans es mid y n d :=
+    ⟨h.first,h.history,h.guard,h.clean,h.count,h.limit,h.guest,h.dispatches,h.work⟩
+  exact body.cut (ServicePilotTickReady.boot h.reset h.initial) h.initial.zero pick
 
 #print axioms from_ready
 #print axioms from_reset
 #print axioms run
+#print axioms Body.cut
 #print axioms Run.cut
 end FormLang.Architecture.ServicePilotTickWindow
