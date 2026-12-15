@@ -43,17 +43,32 @@ def main(tmp):
     run(sample.replace('preserved', 'double'), 'duplicate theorem')
     run(sample + 'F', 'expected Sys program')
 
-    def check(text, error=None):
+    def check(text, error=None, *, imported=0):
         source.write_text(text)
         result = subprocess.run([sys.executable, ROOT/'scripts/native-build.py', '--check', source],
                                 capture_output=True, text=True, timeout=45)
         if error:
             assert result.returncode == 1 and error in result.stderr, result
         else:
-            assert result.returncode == 0 and result.stdout.count('checked ') == declarations(text), result
+            assert result.returncode == 0 and result.stdout.count('checked ') == imported + declarations(text), result
 
     equality = (ROOT/'FormLang/Equality.form').read_text()
     check(equality)
+    (tmp/'Equality.form').write_text(equality)
+    (tmp/'Alias.form').write_text('import Equality\ndef same : forall (A : Type), A -> A :=\n'
+                                  '  fun (A : Type) (a : A) => a')
+    check('import Equality\nimport Alias\ntheorem reduce : forall (A : Type) (x : A),\n'
+          '  Eq A (same A x) x\n  by term refl', imported=declarations(equality)+1)
+    (tmp/'Broken.form').write_text('def bogus : Type := Type')
+    run('import Broken\nP 1 2 3', 'declaration bogus failed')
+    (tmp/'Loop.form').write_text('import test')
+    check('import Loop', 'cyclic import')
+    (tmp/'Exec.form').write_text('P 0 0 0')
+    check('import Exec', 'only explicit term')
+    check('import ../Equality', 'expected import NAME')
+    (tmp/'Link.form').symlink_to(tmp/'Equality.form')
+    check('import Link', 'regular sibling')
+    check('def id : Type := Prop\nimport Equality', 'expected import NAME')
     check('def Id : forall (A : Type), A -> A := fun (A : Type) (x : A) => x\n'
           'theorem identity : forall (P : Prop), P -> P by term fun (P : Prop) (h : P) => h\n'
           'theorem beta : forall (P : Prop), P -> P by term fun (P : Prop) => identity (Id Prop P)')

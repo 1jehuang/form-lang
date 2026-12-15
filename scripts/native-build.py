@@ -13,11 +13,17 @@ from rv64_guest import halted
 
 ROOT = Path(__file__).resolve().parents[1]
 TXT, SERIAL, FORM, ELF = 0x80000, 0x100000, 0x200000, 0x500000
-MAX_TEXT = 131072
+MAX_TEXT = form_source.MAX_TEXT
 
 
 def address(word):
     return 0x82000000 + word * 8
+
+
+def widen(text):
+    framed = bytearray(8 * (len(text) + 1))
+    framed[:-8:8] = text
+    return framed
 
 
 def compile_bytes(data, compiler, kind, *, need_image=False):
@@ -26,8 +32,7 @@ def compile_bytes(data, compiler, kind, *, need_image=False):
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='form.') as work:
         tmp = Path(work).resolve()
         snapshot = tmp/'text'
-        framed = bytearray(8 * (len(data) + 1))
-        framed[:-8:8] = data
+        framed = widen(data)
         snapshot.write_bytes(framed)
         loaders = ['-device', f'loader,file={snapshot},addr={address(TXT)},force-raw=on']
         with halted(compiler, tmp, loaders, expected_input=(address(TXT), framed)) as dump:
@@ -58,17 +63,48 @@ def compile_bytes(data, compiler, kind, *, need_image=False):
         return result, image
 
 
+def kernel(rule, compiler, root):
+    executable = root/f'{rule}.elf'
+    if not executable.exists():
+        text, declarations = form_source.parse((ROOT/f'bootstrap/{rule}.form').read_bytes())
+        if declarations:
+            raise ValueError('unexpected checker declarations')
+        data, _ = compile_bytes(text, compiler, 'elf')
+        executable.write_bytes(data)
+    return executable
+
+
+def parse_terms(text, compiler, root, names):
+    if not 0 < len(text) <= MAX_TEXT or 0 in text:
+        raise ValueError('invalid proof source length')
+    parser = kernel('parse', compiler, root)
+    tmp = Path(tempfile.mkdtemp(dir=root, prefix='parser.'))
+    snapshot = tmp/'source'
+    data = bytes(24) + widen(text)
+    base = address(TXT-3)
+    snapshot.write_bytes(data)
+    loaders = ['-device', f'loader,file={snapshot},addr={base},force-raw=on']
+    with halted(parser, tmp, loaders, expected_input=(base, data)) as dump:
+        index, code, words = struct.unpack('<3Q', dump(base, 24, 'status'))
+        if not words:
+            reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep'}
+            where = names[index-1] if 1 <= index <= len(names) else 'module'
+            raise ValueError(f"{reason.get(code, 'invalid term syntax')} in {where}")
+        if not 3 <= words <= 2*MAX_TEXT+1 or not words % 2:
+            raise ValueError('invalid native term parser output length')
+        frame = dump(address(SERIAL), words*8, 'terms')
+    if struct.unpack_from('<Q', frame)[0] != words//2:
+        raise ValueError('invalid native term action count')
+    return frame
+
+
 def verify(image, claims, compiler):
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='proof.') as work:
         root = Path(work).resolve()
         for i, (rule, names, frame) in enumerate(form_source.frames(image, claims)):
-            checker = root/f'{rule}.elf'
-            if not checker.exists():
-                kernel, declarations = form_source.parse((ROOT/f'bootstrap/{rule}.form').read_bytes())
-                if declarations:
-                    raise ValueError('unexpected checker declarations')
-                executable, _ = compile_bytes(kernel, compiler, 'elf')
-                checker.write_bytes(executable)
+            if rule == 'term':
+                frame = parse_terms(frame, compiler, root, names)
+            checker = kernel(rule, compiler, root)
             tmp = root/str(i)
             tmp.mkdir()
             # Include a zero verdict in the read-back so a missing store fails closed.
@@ -100,7 +136,7 @@ def build(source, output, compiler, kind, reference=None, check=False):
         raise ValueError('invalid compiler text span')
     claims = {}
     if source.suffix == '.form':
-        data, claims = form_source.parse(data, proof_only_allowed=check)
+        data, claims = form_source.parse(form_source.resolve(source, data), proof_only_allowed=check)
     if check and not claims:
         raise ValueError('no theorems to check')
     result, image = b'', b''

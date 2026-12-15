@@ -115,7 +115,8 @@ theorem commuted : out2 = in1 + in0 by affine
 ```
 
 `P` writes a sum, `L` loads a constant, and `S` sequences two statements.
-After the Sys program, write one theorem per line. `#` starts a comment.
+After the Sys program, put each declaration on its own line. Indent
+continuation lines. `#` starts a comment.
 
 For a named program, list the registers in order, starting at register 0:
 
@@ -154,6 +155,18 @@ definitions, implicit arguments, eta conversion or proof irrelevance in
 this fragment. Resource exhaustion rejects the module. Definitions and
 proofs are erased, not compiled into runtime functions. Only the `affine`
 rule below directly binds a claim to the accompanying machine instructions.
+
+For module reuse, put `import Equality` at the beginning of a sibling
+`.form` file. Imports are checked together in dependency order. Each file is
+read once, cycles are rejected and imported files must contain only explicit
+definitions, term proofs and their imports. All declarations share the same
+namespace. The import closure must fit the 128 KiB source limit.
+
+`scripts/native-build.py --check FormLang/Core.form` checks the equality
+library and state-threaded cost semantics, including the exact sequencing
+law. `bootstrap/parse.form` resolves term names and binders into a postfix
+stream for `bootstrap/term.form`. The Python term parser is a test oracle
+only. Run `python3 scripts/test-parse-native.py` to compare the streams.
 
 ### Register equalities (`by affine`)
 

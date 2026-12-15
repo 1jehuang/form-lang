@@ -1,4 +1,4 @@
-"""Frame explicit dependent terms. Type checking and reduction belong to the guest."""
+"""Test oracle for bootstrap/parse.form. Never used by the build or the isolated kit."""
 import re
 import struct
 

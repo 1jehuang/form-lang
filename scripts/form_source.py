@@ -1,9 +1,93 @@
 """Frame .form proofs for native checking. Only affine claims refer to code."""
 import re
+import stat
 import struct
+from dataclasses import dataclass
 
 import form_registers
-import form_terms
+
+
+MAX_TEXT = 131072
+
+
+@dataclass(frozen=True)
+class Term:
+    source: bytes
+
+
+def declarations(data):
+    """Join indented continuations only inside proof declarations."""
+    pending = []
+    for raw in data.splitlines():
+        line = raw.partition(b'#')[0].strip()
+        if not line:
+            continue
+        keyword = line.split(None, 1)[0]
+        if pending and raw[:1] in (b' ', b'\t') and keyword not in (b'def', b'theorem', b'import'):
+            pending.append(line)
+            continue
+        if pending:
+            yield b' '.join(pending)
+            pending.clear()
+        if keyword in (b'def', b'theorem'):
+            pending.append(line)
+        else:
+            yield line
+    if pending:
+        yield b' '.join(pending)
+
+
+def resolve(source, data):
+    """Collect explicit term imports before the first local declaration.
+
+    Only sibling proof modules are eligible. Never incorporate another file's
+    executable or import a proof referring to a different program image.
+    """
+    if not re.search(rb'(?m)^[ \t]*import\b', data):
+        return data
+    seen, visiting, imported = set(), set(), []
+    remaining = MAX_TEXT - len(data)
+
+    def visit(path, text, root=False):
+        nonlocal remaining
+        if len(visiting) >= 64:
+            raise ValueError('import depth exceeded')
+        visiting.add(path)
+        local = []
+        for line in declarations(text):
+            if line.split(None, 1)[0] != b'import':
+                local.append(line)
+                continue
+            match = re.fullmatch(rb'import\s+([A-Za-z_]\w*)', line)
+            if not match or local:
+                raise ValueError('expected import NAME at start of module')
+            child = path.with_name(match[1].decode() + '.form')
+            if child in visiting:
+                raise ValueError(f'cyclic import: {child.name}')
+            if child in seen:
+                continue
+            if not stat.S_ISREG(child.lstat().st_mode):
+                raise ValueError('expected a regular sibling module')
+            with child.open('rb') as stream:
+                body = stream.read(remaining + 1)
+            remaining -= len(body)
+            if remaining < 0 or not body or 0 in body:
+                raise ValueError('invalid import size or contents')
+            visit(child, body)
+        visiting.remove(path)
+        seen.add(path)
+        if not root:
+            for line in local:
+                if not (re.match(rb'def\s', line) or (re.match(rb'theorem\s', line)
+                        and re.search(rb'\bby\s+term\b', line))):
+                    raise ValueError('imports must contain only explicit term declarations')
+            imported.extend(local)
+        return local
+
+    local = visit(source, data, root=True)
+    boundary = next((i for i, line in enumerate(local) if line.split(None, 1)[0]
+                     in (b'def', b'theorem')), len(local))
+    return b'\n'.join(local[:boundary] + imported + local[boundary:])
 
 
 def register(digits):
@@ -17,12 +101,8 @@ def parse(data, *, proof_only_allowed=False):
     if re.fullmatch(rb'[SIWALPMRTF0-9\s]+', data) and data.strip():
         return data, {}
     body, claims, proved = [], {}, {}
-    module = form_terms.Module()
     named = False
-    for line in data.splitlines():
-        line = line.partition(b'#')[0].strip()
-        if not line:
-            continue
+    for line in declarations(data):
         if not body and not claims and line.split(None, 1)[0] == b'registers':
             named = True
         if named and not claims and line.split(None, 1)[0] not in (b'theorem', b'def'):
@@ -32,10 +112,15 @@ def parse(data, *, proof_only_allowed=False):
             body.append(line)
             continue
         if line.split(None, 1)[0] == b'def' or re.search(rb'\bby\s+term\b', line):
-            name = module.add(line)
+            # Only collect source and display names. parse.form handles tokens,
+            # binders, name resolution and the full declaration grammar.
+            declaration = re.match(rb'(?:theorem|def)\s+([A-Za-z_]\w*)\s*:', line)
+            if not declaration:
+                raise ValueError('expected a named term declaration')
+            name = declaration[1]
             if name in claims:
                 raise ValueError('duplicate theorem name')
-            claims[name] = module
+            claims[name] = Term(line)
             continue
         logic = re.fullmatch(rb'theorem\s+(\w+)\s*:\s*(.+?)\s+by\s+logic\s+(.+)', line)
         if logic:
@@ -87,10 +172,10 @@ def parse(data, *, proof_only_allowed=False):
 
 
 def frames(image, claims):
-    names = [n for n, claim in claims.items() if isinstance(claim, form_terms.Module)]
+    names = [n for n, claim in claims.items() if isinstance(claim, Term)]
     if names:
         # All definitions and explicit proofs share one ordered native environment.
-        yield 'term', [n.decode() for n in names], claims[names[0]].frame()
+        yield 'term', [n.decode() for n in names], b'\n'.join(claims[n].source for n in names)
     for name, claim in claims.items():
         if isinstance(claim, bytes):
             yield 'logic', [name.decode()], claim
