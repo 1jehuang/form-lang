@@ -197,7 +197,7 @@ def Fetch (b : ByteArray) (ram : Bytes) (x : XSt) : Prop :=
     (fetchStep x.m (cell a)).1 = some (word (load b ram) (cell a)) ∧
     b[fileOff a]? = some (ServicePilotLiveDecode.bytes x a)
 
-private theorem fetch (h : check b) (text : Text (load b ram) x) (t : ServicePilotTextFetch.Text x) :
+theorem fetch (h : check b) (text : Text (load b ram) x) (t : ServicePilotTextFetch.Text x) :
     Fetch b ram x := by
   intro a lo hi
   have low : 0x200000 ≤ cell a := by unfold cell; omega
