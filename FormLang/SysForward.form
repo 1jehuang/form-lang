@@ -1,0 +1,62 @@
+import SysRun
+import SysParser
+
+# Each parsed subtree fills exactly one slot, whatever follows it. This
+# direction needs no well-formedness assumption on the remaining stream.
+theorem sys_open : forall (k : SysKey) (t : SysTokens) (n : Count), IsCount n ->
+    sysOpen k (sysRun t) n -> sysRun (sysKw k t) (succN n) sysB
+  by term fun (k : SysKey) (t : SysTokens) (n : Count) (hn : IsCount n) =>
+    nat_symm (predN (succN n)) n (nat_pred_succ n hn) (sysOpen k (sysRun t))
+
+def SysRawPush : SysBlocks := fun (k : Count) (t : SysTokens) (d : Code) (r : SysTokens) =>
+  Both (IsCount k) (forall (n : Count), sysRun r n sysB -> sysBegin (sysRun t) n k)
+theorem sys_raw_more : SysMore SysRawPush
+  by term fun (k : Count) (o : Count) (a : Count) (b : Count) (c : Count)
+    (t : SysTokens) (i : Instr) (d : Code) (r : SysTokens)
+    (w : SysRound (record o a b c) i) (ih : SysRawPush k t d r) =>
+    ih (SysRawPush (succN k) (sysFour o a b c t) (joinI (oneI i) d) r)
+      (fun (hk : IsCount k) (push : forall (n : Count), sysRun r n sysB -> sysBegin (sysRun t) n k) =>
+        both_intro (IsCount (succN k))
+          (forall (n : Count), sysRun r n sysB -> sysBegin (sysRun (sysFour o a b c t)) n (succN k))
+          (is_succ k hk) (fun (n : Count) (h : sysRun r n sysB) =>
+            nat_symm (predN (succN k)) k (nat_pred_succ k hk)
+              (fun (v : Count) => sysRun (sysFour o a b c t) n (sysRaw v))
+              (both_intro (SysCanonical (record o a b c)) (sysBegin (sysRun t) n k)
+                (sys_round_canonical (record o a b c) i w) (push n h))))
+theorem sys_raw_push : forall (k : Count) (t : SysTokens) (d : Code) (r : SysTokens),
+    SysRaw k t d r -> forall (n : Count), sysRun r n sysB -> sysBegin (sysRun t) n k
+  by term fun (k : Count) (t : SysTokens) (d : Code) (r : SysTokens) (h : SysRaw k t d r) =>
+    both_right (IsCount k) (forall (n : Count), sysRun r n sysB -> sysBegin (sysRun t) n k)
+      (h SysRawPush (fun (u : SysTokens) =>
+        both_intro (IsCount zeroN) (forall (n : Count), sysRun u n sysB -> sysRun u n sysB) is_zero
+          (fun (n : Count) (f : sysRun u n sysB) => f)) sys_raw_more)
+
+def SysPush : SysTokens -> SysTokens -> Prop := fun (t : SysTokens) (r : SysTokens) =>
+  forall (n : Count), IsCount n -> sysRun r n sysB -> sysRun t (succN n) sysB
+theorem sys_leaf_push : forall (t : SysTokens) (b : Basic) (r : SysTokens), SysLeaf t b r -> SysPush t r
+  by term fun (t : SysTokens) (b : Basic) (r : SysTokens) (h : SysLeaf t b r) =>
+    h (fun (u : SysTokens) (x : Basic) (v : SysTokens) => SysPush u v)
+      (fun (a : Count) (b : Count) (u : SysTokens) => sys_open keyL (sysNum a (sysNum b u)))
+      (fun (a : Count) (b : Count) (c : Count) (u : SysTokens) => sys_open keyP (sysNum a (sysNum b (sysNum c u))))
+      (fun (a : Count) (b : Count) (c : Count) (u : SysTokens) => sys_open keyM (sysNum a (sysNum b (sysNum c u))))
+      (fun (a : Count) (b : Count) (u : SysTokens) => sys_open keyR (sysNum a (sysNum b u)))
+      (fun (a : Count) (b : Count) (u : SysTokens) => sys_open keyT (sysNum a (sysNum b u)))
+      (sys_open keyF)
+theorem sys_parse_push : forall (t : SysTokens) (s : Stmt) (r : SysTokens), SysParse t s r -> SysPush t r
+  by term fun (t : SysTokens) (s : Stmt) (r : SysTokens) (h : SysParse t s r) =>
+    h (fun (v : SysTokens) (x : Stmt) (z : SysTokens) => SysPush v z) sys_leaf_push
+      (fun (v : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (z : SysTokens)
+        (l : SysPush v u) (p : SysPush u z) (n : Count) (hn : IsCount n) (f : sysRun z n sysB) =>
+        sys_open keyS v n hn (l (succN n) (is_succ n hn) (p n hn f)))
+      (fun (x : Count) (v : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (z : SysTokens)
+        (l : SysPush v u) (p : SysPush u z) (n : Count) (hn : IsCount n) (f : sysRun z n sysB) =>
+        sys_open keyI (sysNum x v) n hn (l (succN n) (is_succ n hn) (p n hn f)))
+      (fun (x : Count) (v : SysTokens) (a : Stmt) (z : SysTokens)
+        (l : SysPush v z) (n : Count) (hn : IsCount n) (f : sysRun z n sysB) =>
+        sys_open keyW (sysNum x v) n hn (l n hn f))
+      (fun (k : Count) (v : SysTokens) (d : Code) (z : SysTokens)
+        (raw : SysRaw k v d z) (n : Count) (hn : IsCount n) (f : sysRun z n sysB) =>
+        sys_open keyA (sysNum k v) n hn (sys_raw_push k v d z raw n f))
+theorem sys_parse_accept : forall (t : SysTokens), SysComplete t -> SysAccept t
+  by term fun (t : SysTokens) (h : SysComplete t) => h (SysAccept t)
+    (fun (s : Stmt) (p : SysParse t s sysNil) => sys_parse_push t s sysNil p zeroN is_zero (nat_refl zeroN))

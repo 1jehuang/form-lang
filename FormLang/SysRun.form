@@ -1,0 +1,72 @@
+import SysTokens
+import SysCanonical
+
+# ValidatedTokens.Q. n (slots) is passed separately. At a boundary or
+# with 1..3 operands left use B, D1..D3. H wants a raw count. Raw, One,
+# Two and Three have k MORE records after the current one, and remember
+# the 0..3 fields read so far. Failure is the empty proposition: no tail
+# can make it successful. No operation loops over a claimed block size.
+def SysMode : Type2 := Prop -> Prop -> Prop -> Prop -> Prop -> (Count -> Prop) ->
+  (Count -> Count -> Prop) -> (Count -> Count -> Count -> Prop) ->
+  (Count -> Count -> Count -> Count -> Prop) -> Prop
+def sysB : SysMode := fun
+  (z : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (r : Count -> Prop)
+  (s : Count -> Count -> Prop) (t : Count -> Count -> Count -> Prop)
+  (u : Count -> Count -> Count -> Count -> Prop) => z
+def sysD1 : SysMode := fun
+  (z : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (r : Count -> Prop)
+  (s : Count -> Count -> Prop) (t : Count -> Count -> Count -> Prop)
+  (u : Count -> Count -> Count -> Count -> Prop) => a
+def sysD2 : SysMode := fun
+  (z : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (r : Count -> Prop)
+  (s : Count -> Count -> Prop) (t : Count -> Count -> Count -> Prop)
+  (u : Count -> Count -> Count -> Count -> Prop) => b
+def sysD3 : SysMode := fun
+  (z : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (r : Count -> Prop)
+  (s : Count -> Count -> Prop) (t : Count -> Count -> Count -> Prop)
+  (u : Count -> Count -> Count -> Count -> Prop) => c
+def sysH : SysMode := fun
+  (z : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (r : Count -> Prop)
+  (s : Count -> Count -> Prop) (t : Count -> Count -> Count -> Prop)
+  (u : Count -> Count -> Count -> Count -> Prop) => d
+def sysRaw : Count -> SysMode := fun (k : Count)
+  (z : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (r : Count -> Prop)
+  (s : Count -> Count -> Prop) (t : Count -> Count -> Count -> Prop)
+  (u : Count -> Count -> Count -> Count -> Prop) => r k
+def sysOne : Count -> Count -> SysMode := fun (k : Count) (o : Count)
+  (z : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (r : Count -> Prop)
+  (s : Count -> Count -> Prop) (t : Count -> Count -> Count -> Prop)
+  (u : Count -> Count -> Count -> Count -> Prop) => s k o
+def sysTwo : Count -> Count -> Count -> SysMode := fun (k : Count) (o : Count) (p : Count)
+  (z : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (r : Count -> Prop)
+  (s : Count -> Count -> Prop) (t : Count -> Count -> Count -> Prop)
+  (u : Count -> Count -> Count -> Count -> Prop) => t k o p
+def sysThree : Count -> Count -> Count -> Count -> SysMode := fun (k : Count) (o : Count) (p : Count) (q : Count)
+  (z : Prop) (a : Prop) (b : Prop) (c : Prop) (d : Prop) (r : Count -> Prop)
+  (s : Count -> Count -> Prop) (t : Count -> Count -> Count -> Prop)
+  (u : Count -> Count -> Count -> Count -> Prop) => u k o p q
+def SysAct : Type2 := Count -> SysMode -> Prop
+def sysOnly : SysMode -> Prop -> Prop := fun (q : SysMode) (p : Prop) =>
+  q p VoidP VoidP VoidP VoidP (fun (k : Count) => VoidP) (fun (k : Count) (o : Count) => VoidP)
+    (fun (k : Count) (o : Count) (a : Count) => VoidP)
+    (fun (k : Count) (o : Count) (a : Count) (b : Count) => VoidP)
+def sysFinish : SysAct := fun (n : Count) (q : SysMode) => sysOnly q (EqN n zeroN)
+
+# n is the slot count AFTER consuming the keyword's slot. S and I open
+# two children, W one. Before decrementing, reject if mode or slots fail.
+def sysOpen : SysKey -> SysAct -> Count -> Prop := fun (k : SysKey) (f : SysAct) (n : Count) =>
+  k (f (succN (succN n)) sysB) (f (succN (succN n)) sysD1) (f (succN n) sysD1)
+    (f n sysH) (f n sysD2) (f n sysD3) (f n sysD3) (f n sysD2) (f n sysD2) (f n sysB)
+def sysKeyword : SysKey -> SysAct -> SysAct := fun (k : SysKey) (f : SysAct) (n : Count) (q : SysMode) =>
+  sysOnly q (zeroTag n VoidP (sysOpen k f (predN n)))
+def sysBegin : SysAct -> Count -> Count -> Prop := fun (f : SysAct) (n : Count) (k : Count) =>
+  zeroTag k (f n sysB) (f n (sysRaw (predN k)))
+def sysNumber : Count -> SysAct -> SysAct := fun (v : Count) (f : SysAct) (n : Count) (q : SysMode) =>
+  q VoidP (f n sysB) (f n sysD1) (f n sysD2) (sysBegin f n v)
+    (fun (k : Count) => f n (sysOne k v))
+    (fun (k : Count) (o : Count) => f n (sysTwo k o v))
+    (fun (k : Count) (o : Count) (a : Count) => f n (sysThree k o a v))
+    (fun (k : Count) (o : Count) (a : Count) (b : Count) =>
+      Both (SysCanonical (record o a b v)) (sysBegin f n k))
+def sysRun : SysTokens -> SysAct := fun (t : SysTokens) => t SysAct sysFinish sysKeyword sysNumber
+def SysAccept : SysTokens -> Prop := fun (t : SysTokens) => sysRun t w1 sysB

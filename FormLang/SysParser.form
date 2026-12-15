@@ -1,0 +1,105 @@
+import SysTokens
+import SysRecord
+import CompilerStmt
+
+# Successful recursive descent, retaining the suffix, not a slot count.
+# A k block reads exactly k four-token records in order, each a SysRound.
+def sysFour : Count -> Count -> Count -> Count -> SysTokens -> SysTokens :=
+  fun (o : Count) (a : Count) (b : Count) (c : Count) (t : SysTokens) =>
+    sysNum o (sysNum a (sysNum b (sysNum c t)))
+def SysBlocks : Type3 := Count -> SysTokens -> Code -> SysTokens -> Prop
+def SysEmpty : SysBlocks -> Prop := fun (P : SysBlocks) => forall (t : SysTokens), P zeroN t emptyI t
+def SysMore : SysBlocks -> Prop := fun (P : SysBlocks) =>
+  forall (k : Count) (o : Count) (a : Count) (b : Count) (c : Count)
+    (t : SysTokens) (i : Instr) (d : Code) (r : SysTokens),
+    SysRound (record o a b c) i -> P k t d r -> P (succN k) (sysFour o a b c t) (joinI (oneI i) d) r
+def SysRaw : SysBlocks := fun (k : Count) (t : SysTokens) (d : Code) (r : SysTokens) =>
+  forall (P : SysBlocks), SysEmpty P -> SysMore P -> P k t d r
+theorem sys_empty : SysEmpty SysRaw
+  by term fun (t : SysTokens) (P : SysBlocks) (z : SysEmpty P) (s : SysMore P) => z t
+theorem sys_more : SysMore SysRaw
+  by term fun (k : Count) (o : Count) (a : Count) (b : Count) (c : Count)
+    (t : SysTokens) (i : Instr) (d : Code) (r : SysTokens)
+    (w : SysRound (record o a b c) i) (h : SysRaw k t d r) (P : SysBlocks) (z : SysEmpty P) (s : SysMore P) =>
+    s k o a b c t i d r w (h P z s)
+
+# The basic instructions have arities 2,3,3,2,2,0 respectively.
+def SysLeaves : Type3 := SysTokens -> Basic -> SysTokens -> Prop
+def SysBin : SysLeaves -> SysKey -> (Count -> Count -> Basic) -> Prop :=
+  fun (P : SysLeaves) (k : SysKey) (f : Count -> Count -> Basic) =>
+    forall (a : Count) (b : Count) (t : SysTokens), P (sysKw k (sysNum a (sysNum b t))) (f a b) t
+def SysTri : SysLeaves -> SysKey -> (Count -> Count -> Count -> Basic) -> Prop :=
+  fun (P : SysLeaves) (k : SysKey) (f : Count -> Count -> Count -> Basic) =>
+    forall (a : Count) (b : Count) (c : Count) (t : SysTokens),
+      P (sysKw k (sysNum a (sysNum b (sysNum c t)))) (f a b c) t
+def SysFence : SysLeaves -> Prop := fun (P : SysLeaves) => forall (t : SysTokens), P (sysKw keyF t) fence t
+def SysLeaf : SysLeaves := fun (t : SysTokens) (b : Basic) (r : SysTokens) => forall (P : SysLeaves),
+  SysBin P keyL li -> SysTri P keyP addI -> SysTri P keyM subI ->
+  SysBin P keyR ld -> SysBin P keyT st -> SysFence P -> P t b r
+theorem sys_leaf_L : SysBin SysLeaf keyL li
+  by term fun (a : Count) (b : Count) (t : SysTokens) (P : SysLeaves)
+    (l : SysBin P keyL li) (p : SysTri P keyP addI) (m : SysTri P keyM subI)
+    (r : SysBin P keyR ld) (v : SysBin P keyT st) (f : SysFence P) => l a b t
+theorem sys_leaf_P : SysTri SysLeaf keyP addI
+  by term fun (a : Count) (b : Count) (c : Count) (t : SysTokens) (P : SysLeaves)
+    (l : SysBin P keyL li) (p : SysTri P keyP addI) (m : SysTri P keyM subI)
+    (r : SysBin P keyR ld) (v : SysBin P keyT st) (f : SysFence P) => p a b c t
+theorem sys_leaf_M : SysTri SysLeaf keyM subI
+  by term fun (a : Count) (b : Count) (c : Count) (t : SysTokens) (P : SysLeaves)
+    (l : SysBin P keyL li) (p : SysTri P keyP addI) (m : SysTri P keyM subI)
+    (r : SysBin P keyR ld) (v : SysBin P keyT st) (f : SysFence P) => m a b c t
+theorem sys_leaf_R : SysBin SysLeaf keyR ld
+  by term fun (a : Count) (b : Count) (t : SysTokens) (P : SysLeaves)
+    (l : SysBin P keyL li) (p : SysTri P keyP addI) (m : SysTri P keyM subI)
+    (r : SysBin P keyR ld) (v : SysBin P keyT st) (f : SysFence P) => r a b t
+theorem sys_leaf_T : SysBin SysLeaf keyT st
+  by term fun (a : Count) (b : Count) (t : SysTokens) (P : SysLeaves)
+    (l : SysBin P keyL li) (p : SysTri P keyP addI) (m : SysTri P keyM subI)
+    (r : SysBin P keyR ld) (v : SysBin P keyT st) (f : SysFence P) => v a b t
+theorem sys_leaf_F : SysFence SysLeaf
+  by term fun (t : SysTokens) (P : SysLeaves)
+    (l : SysBin P keyL li) (p : SysTri P keyP addI) (m : SysTri P keyM subI)
+    (r : SysBin P keyR ld) (v : SysBin P keyT st) (f : SysFence P) => f t
+
+# Relational form of Front.parseN with the recursion fuel erased. In S
+# and I the second call starts at exactly the first call's returned tail.
+def SysParser : Type4 := SysTokens -> Stmt -> SysTokens -> Prop
+def SysBasic : SysParser -> Prop := fun (P : SysParser) =>
+  forall (t : SysTokens) (b : Basic) (r : SysTokens), SysLeaf t b r -> P t (basic b) r
+def SysSeq : SysParser -> Prop := fun (P : SysParser) =>
+  forall (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens),
+    P t a u -> P u b r -> P (sysKw keyS t) (sequence a b) r
+def SysIf : SysParser -> Prop := fun (P : SysParser) =>
+  forall (x : Count) (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens),
+    P t a u -> P u b r -> P (sysKw keyI (sysNum x t)) (ifz x a b) r
+def SysWhile : SysParser -> Prop := fun (P : SysParser) =>
+  forall (x : Count) (t : SysTokens) (a : Stmt) (r : SysTokens),
+    P t a r -> P (sysKw keyW (sysNum x t)) (whilenz x a) r
+def SysAsm : SysParser -> Prop := fun (P : SysParser) =>
+  forall (k : Count) (t : SysTokens) (d : Code) (r : SysTokens),
+    SysRaw k t d r -> P (sysKw keyA (sysNum k t)) (asm d) r
+def SysParse : SysParser := fun (t : SysTokens) (s : Stmt) (r : SysTokens) => forall (P : SysParser),
+  SysBasic P -> SysSeq P -> SysIf P -> SysWhile P -> SysAsm P -> P t s r
+def SysComplete : SysTokens -> Prop := fun (t : SysTokens) =>
+  forall (Z : Prop), (forall (s : Stmt), SysParse t s sysNil -> Z) -> Z
+
+theorem sys_basic : SysBasic SysParse
+  by term fun (t : SysTokens) (b : Basic) (r : SysTokens) (h : SysLeaf t b r)
+    (P : SysParser) (f : SysBasic P) (j : SysSeq P) (i : SysIf P) (w : SysWhile P) (a : SysAsm P) => f t b r h
+theorem sys_seq : SysSeq SysParse
+  by term fun (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens)
+    (h : SysParse t a u) (g : SysParse u b r)
+    (P : SysParser) (f : SysBasic P) (j : SysSeq P) (i : SysIf P) (w : SysWhile P) (d : SysAsm P) =>
+    j t a u b r (h P f j i w d) (g P f j i w d)
+theorem sys_if : SysIf SysParse
+  by term fun (x : Count) (t : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (r : SysTokens)
+    (h : SysParse t a u) (g : SysParse u b r)
+    (P : SysParser) (f : SysBasic P) (j : SysSeq P) (i : SysIf P) (w : SysWhile P) (d : SysAsm P) =>
+    i x t a u b r (h P f j i w d) (g P f j i w d)
+theorem sys_while : SysWhile SysParse
+  by term fun (x : Count) (t : SysTokens) (a : Stmt) (r : SysTokens) (h : SysParse t a r)
+    (P : SysParser) (f : SysBasic P) (j : SysSeq P) (i : SysIf P) (w : SysWhile P) (d : SysAsm P) =>
+    w x t a r (h P f j i w d)
+theorem sys_asm : SysAsm SysParse
+  by term fun (k : Count) (t : SysTokens) (d : Code) (r : SysTokens) (h : SysRaw k t d r)
+    (P : SysParser) (f : SysBasic P) (j : SysSeq P) (i : SysIf P) (w : SysWhile P) (a : SysAsm P) => a k t d r h
