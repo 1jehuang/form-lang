@@ -1,0 +1,46 @@
+"""Exercise the .form proof path via the real compiler, checker and publication."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main(tmp):
+    source, output = tmp/'test.form', tmp/'out'
+
+    def run(text, error=None, kind='elf'):
+        source.write_text(text)
+        output.write_bytes(b'prior')
+        result = subprocess.run([sys.executable, ROOT/'scripts/native-build.py', source,
+                                 output, '--kind', kind], capture_output=True, text=True, timeout=45)
+        if error:
+            assert result.returncode == 1 and error in result.stderr, result
+            assert output.read_bytes() == b'prior'
+        else:
+            assert not result.returncode, result
+            assert result.stdout.count('checked ') == text.count('theorem '), result
+            return output.read_bytes()
+
+    sample = (ROOT/'examples/double.form').read_text()
+    assert run(sample) == run(sample.split('theorem')[0])
+    run('S L 26 18446744073709551615 S L 0 1 P 26 26 0\n'
+        'theorem wrap : out26 = 0 by affine')
+    run('P 26 26 26\ntheorem twice : out26 = in26 + in26 by affine')
+    for kind in ('elf', 'serialized', 'form'):
+        run(sample.replace('out0 = in0', 'out0 = in26'), 'preserved failed', kind)
+    run(sample.replace('+ 7 by', '+ 6 by'), 'double failed')
+    run(sample.replace('P 2 2 2', 'P 2 2 0'), 'double failed')
+    run(sample.replace('P 2 2 2', 'M 2 2 2'), 'affine requires')
+    run(sample.replace('in1', 'in27'), 'register 0..26')
+    run(sample.replace('7 by', '18446744073709551616 by'), 'unsigned 64-bit')
+    run(sample.replace('preserved', 'double'), 'duplicate theorem')
+    run(sample + 'F', 'expected Sys program')
+    print('PASS: .form proof checking, erasure, RV64 wraparound and rejection controls')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as directory:
+        main(Path(directory))

@@ -104,15 +104,44 @@ Build: `lake build`. Audit: `lake env lean Audit.lean`.
 
 Check edited proofs with `scripts/check-proof.py FormLang/Sys/Tso.lean` after building imports. The checker times Lean theorem commands synchronously to avoid counting waits for earlier proofs. It warns at 500 ms, highlights proofs above 2 s, and shows 100–499 ms timings with `--profile`. These are advisory wall times, not evidence of exhaustive search. Plain `lake build` stays parallel and does not emit these hints.
 
+## Programs and proofs in `.form`
+
+Run `scripts/native-build.py examples/double.form double.elf` to check two
+theorems and compile the program without Lean. For example:
+
+```text
+P 2 0 1
+theorem commuted : out2 = in1 + in0 by affine
+```
+
+`P` writes a sum, `L` loads a constant, and `S` sequences two statements.
+After the Sys program, write one theorem per line. `#` starts a comment.
+`in0` through `in26` denote arbitrary initial register values. `outN` denotes
+the final value. The right side is a sum of inputs and unsigned 64-bit literals.
+All declared theorems must pass before publication. Plain Sys programs have
+no proof obligations. Run `python3 scripts/test-form-source.py` for controls.
+
+`bootstrap/affine.form` checks equalities for straight-line loads and adds
+modulo 2^64, not Lean naturals. These instructions preserve affine expressions
+in the initial registers. Evaluation at zero determines the constant, and
+each unit vector determines one coefficient after subtracting that constant.
+Thus agreement at all 28 points implies agreement on every input. Other
+instructions are rejected for this proof rule, not approximated.
+
+This checks the Form instruction image from the same compiler run as the
+output, not the ELF independently. It trusts the native compiler and lowering,
+the Form checker, QEMU and Python source framing, instruction admission and
+transport. It does not replace the existing Lean proofs or certify the checker.
+
 ## Building without Lean (native self-hosting)
 
-The Sys compiler rebuilds its complete RV64 ELF from `bootstrap/native.txt`.
+The Sys compiler rebuilds its complete RV64 ELF from `bootstrap/native.form`.
 Normal builds need Python 3, Bash, GNU coreutils, `cmp` and QEMU RV64, not
-Lean or a host language parser.
+Lean. Python handles theorem syntax, not Sys statement parsing.
 
 ```bash
-scripts/native-build.py prog.txt prog.elf   # bootable RV64 program
-scripts/compile-image.sh prog.txt prog.bin  # Form ISA image
+scripts/native-build.py prog.form prog.elf   # bootable RV64 program
+scripts/compile-image.sh prog.form prog.bin  # Form ISA image
 scripts/bootstrap.sh out                    # seed == native2 == native3
 python3 scripts/check-lean-free.py           # isolated bootstrap kit
 scripts/bootstrap.sh --check-reference      # also regenerate and audit with Lean

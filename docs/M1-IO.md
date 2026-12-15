@@ -89,5 +89,5 @@ The second injects synchronous faults and namespace changes into the production
 publisher, including a renamed parent, collisions, changed entries, a trailing
 suffix, and failures closing the stage versus the directory. The third runs
 the adapter against a simulated guest. For a real guest, build
-`bootstrap/native.txt` with `scripts/native-build.py` to a fresh scratch path
+`bootstrap/native.form` with `scripts/native-build.py` to a fresh scratch path
 and compare it byte-for-byte with `bootstrap/native.elf`.

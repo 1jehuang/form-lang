@@ -13,10 +13,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ('bootstrap.sh', 'native-build.py', 'native_artifact.py', 'rv64_guest.py',
+SCRIPTS = ('bootstrap.sh', 'form_source.py', 'native-build.py', 'native_artifact.py', 'rv64_guest.py',
            'compile-image.sh', 'bootstrap-rebuild.py')
-INPUTS = ('native.txt', 'native.elf', 'native.sha256', 'seed.elf', 'pipeline.txt',
-          'stage1.txt', 'compiler.sha256', 'stage2.sha256', 'replay.sha256')
+INPUTS = ('affine.form', 'native.form', 'native.elf', 'native.sha256', 'seed.elf', 'pipeline.form',
+          'stage1.form', 'compiler.sha256', 'stage2.sha256', 'replay.sha256')
 
 
 def main():
@@ -24,7 +24,8 @@ def main():
             str(Path.home()/'.local/qemu-rv/usr/bin/qemu-system-riscv64'))
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         kit = Path(tmp).resolve()
-        for folder, names in [('bootstrap', INPUTS), ('scripts', SCRIPTS)]:
+        for folder, names in [('bootstrap', INPUTS), ('scripts', SCRIPTS),
+                              ('examples', ('double.form',))]:
             (kit/folder).mkdir()
             for name in names:
                 shutil.copy2(ROOT/folder/name, kit/folder/name)
@@ -39,6 +40,9 @@ def main():
                    QEMU=str(Path(shutil.which(qemu) or qemu).absolute()), JCODE_SCRATCH_DIR=str(kit))
         subprocess.run(['bash', 'scripts/bootstrap.sh', 'out'], cwd=kit, env=env,
                        check=True, timeout=480)
+        subprocess.run(['python3', 'scripts/native-build.py', 'examples/double.form',
+                        'out/double.elf', 'out/native3.elf'], cwd=kit, env=env,
+                       check=True, timeout=60)
         source = (kit/'bootstrap/native.elf').read_bytes()
         if not source.startswith(b'\x7fELF'):
             sys.exit('not an ELF seed')

@@ -7,7 +7,7 @@ neither a trace nor a Boolean safety test. The theorem is not a claim that
 QEMU, physical hardware or the operating system implements the model.
 
 The executable input is `bootstrap/native.elf`. The compiler source is
-`bootstrap/native.txt`, the checked-in textual form of the Sys program
+`bootstrap/native.form`, the checked-in textual form of the Sys program
 `Stage2.NativeBootstrap.program`. Neither the Lean definitions that construct
 that source nor the proof checker are needed to rebuild it. Editing the Sys
 generator does not silently change the committed text: run the reference gate
@@ -24,7 +24,7 @@ scripts/check-kernel-compiler.sh
 
 Use a new output directory. Requires Bash, GNU coreutils, `cmp`, Python 3 and
 `qemu-system-riscv64` (`QEMU` can name the executable). Only the last two
-commands use Lean/Lake. The isolated kit contains neither a host parser nor
+commands use Lean/Lake. The isolated kit contains neither a host Sys parser nor
 Lean files. It boots the seed on QEMU `virt`, then boots its output on the
 same source. The third compiler also rebuilds the older `bootstrap/seed.elf`
 from **different** source. The earlier Form image and serialization checks

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Transport bytes to and from the Sys compiler. No source tokenization or linking."""
+"""Build Sys or .form with the native compiler and check declared Form theorems."""
 import argparse
 import os
 from pathlib import Path
@@ -7,6 +7,7 @@ import struct
 import sys
 import tempfile
 
+import form_source
 from native_artifact import publish_bytes
 from rv64_guest import halted
 
@@ -19,11 +20,7 @@ def address(word):
     return 0x82000000 + word * 8
 
 
-def build(source, output, compiler, kind, reference=None):
-    with source.open('rb') as stream:
-        data = stream.read(MAX_TEXT + 1)
-    if not 0 < len(data) <= MAX_TEXT or 0 in data:
-        raise ValueError('invalid compiler text span')
+def compile_bytes(data, compiler, kind, *, need_image=False):
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='form.') as work:
         tmp = Path(work).resolve()
         snapshot = tmp/'text'
@@ -37,6 +34,9 @@ def build(source, output, compiler, kind, reference=None):
             words = cursor(FORM) - FORM
             if not 0 <= words <= 4*len(data) or words % 4:
                 raise ValueError('invalid compiler output cursor')
+            image = b''
+            if words and (need_image or kind == 'form'):
+                image = dump(address(FORM), words*8, 'image')
             if kind == 'elf':
                 base = ELF
                 count = cursor(ELF) - ELF
@@ -48,11 +48,49 @@ def build(source, output, compiler, kind, reference=None):
                 if not 0 < count <= 5*len(data):
                     raise ValueError('invalid serialization cursor')
             else:
-                base, count = FORM, words
+                return image, image
             result = dump(address(base), count*8, 'output') if count else b''
         if kind == 'elf':
             # Pure narrowing of guest-generated cells, including the entire ELF shell.
             result = b''.join(struct.pack('<I', w) for w, in struct.iter_unpack('<Q', result))
+        return result, image
+
+
+def verify(image, claims, compiler):
+    kernel, declarations = form_source.parse((ROOT/'bootstrap/affine.form').read_bytes())
+    if declarations:
+        raise ValueError('unexpected checker declarations')
+    executable, _ = compile_bytes(kernel, compiler, 'elf')
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='proof.') as work:
+        root = Path(work).resolve()
+        checker = root/'checker.elf'
+        checker.write_bytes(executable)
+        for i, (name, frame) in enumerate(form_source.frames(image, claims)):
+            tmp = root/str(i)
+            tmp.mkdir()
+            # Include a zero verdict in the read-back so a missing store fails closed.
+            base = address(TXT-1)
+            data = bytes(8) + frame
+            snapshot = tmp/'claim'
+            snapshot.write_bytes(data)
+            loaders = ['-device', f'loader,file={snapshot},addr={base},force-raw=on']
+            with halted(checker, tmp, loaders, expected_input=(base, data)) as dump:
+                if dump(base, 8, 'verdict') != struct.pack('<Q', 1):
+                    raise ValueError(f'theorem {name} failed')
+            print(f'checked {name} by affine')
+
+
+def build(source, output, compiler, kind, reference=None):
+    with source.open('rb') as stream:
+        data = stream.read(MAX_TEXT + 1)
+    if not 0 < len(data) <= MAX_TEXT or 0 in data:
+        raise ValueError('invalid compiler text span')
+    claims = {}
+    if source.suffix == '.form':
+        data, claims = form_source.parse(data)
+    result, image = compile_bytes(data, compiler, kind, need_image=bool(claims))
+    if claims:
+        verify(image, claims, compiler)
     publish_bytes(result, output, reference.read_bytes() if reference is not None else None)
     print(f'{source} -> {output} ({len(result)} {kind} bytes)')
 
