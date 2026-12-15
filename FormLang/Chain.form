@@ -1,0 +1,58 @@
+import Stack
+import Claims
+
+# As in Compiles, quantify over source programs with FoldRel. Every Built
+# program has this evidence by fold_rel. Meets checks every start state.
+def Preserved : forall (O : Type) (S : Type) (C : Type), Run (Prog O S) S C -> Spec S -> Prop :=
+  fun (O : Type) (S : Type) (C : Type) (run : Run (Prog O S) S C) (rel : Spec S) =>
+    forall (p : Prog O S), FoldRel O S p -> Meets S C rel (run p)
+
+# compile_sim supplies Compiles from per-operation Exact. Only its post
+# equality is needed to transport the relation through the abstraction.
+theorem preserved_compile : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (abs : T -> S) (emit : Prog O S -> Prog L T) (run : Run (Prog O S) S C) (low : Run (Prog L T) T C),
+    Compiles O S L T C abs emit run low -> forall (rel : Spec S), Preserved O S C run rel ->
+    forall (p : Prog O S), FoldRel O S p -> Meets T C (pull S T abs rel) (low (emit p))
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (abs : T -> S) (emit : Prog O S -> Prog L T) (run : Run (Prog O S) S C) (low : Run (Prog L T) T C)
+    (ex : Compiles O S L T C abs emit run low) (rel : Spec S) (h : Preserved O S C run rel)
+    (p : Prog O S) (hp : FoldRel O S p) =>
+    meets_transfer S T C abs (low (emit p)) (run p) rel
+      (sim_post S T C abs (low (emit p)) (run p) (ex p hp)) (h p hp)
+
+theorem preserved_on_machine : forall (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (low : M -> Step U C) (O : Type) (S : Type)
+    (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U),
+    Tower M U C zero add le low O S upper abs code -> forall (rel : Spec S),
+    Preserved O S C (exec O S C zero add upper) rel -> forall (p : Prog O S), FoldRel O S p ->
+    Meets U C (pull S U abs rel) (exec M U C zero add low (compile O S M U abs code p))
+  by term fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
+    (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U)
+    (tower : Tower M U C zero add le low O S upper abs code) =>
+    preserved_compile O S M U C abs (compile O S M U abs code)
+      (exec O S C zero add upper) (exec M U C zero add low)
+      (flatten M U C zero add le low O S upper abs code tower)
+
+# The ledger discharges top-level preservation, not the Tower or FoldRel
+# obligations. Exact equality is in C itself and needs no order laws.
+theorem machineClaim : forall (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (le : C -> C -> Prop) (low : M -> Step U C) (O : Type) (S : Type)
+    (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U),
+    Tower M U C zero add le low O S upper abs code ->
+    forall (A : Type) (stmt : A -> Prop) (xs : Ledger A) (rel : Spec S),
+    Claim A stmt xs (Preserved O S C (exec O S C zero add upper) rel) ->
+    forall (p : Prog O S), FoldRel O S p -> Claim A stmt xs (forall (u : U),
+      Both (pull S U abs rel u (post U C (exec M U C zero add low (compile O S M U abs code p)) u))
+        (Eq C (cost U C (exec M U C zero add low (compile O S M U abs code p)) u)
+          (cost S C (exec O S C zero add upper p) (abs u))))
+  by term fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
+    (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U)
+    (tower : Tower M U C zero add le low O S upper abs code)
+    (A : Type) (stmt : A -> Prop) (xs : Ledger A) (rel : Spec S)
+    (h : Claim A stmt xs (Preserved O S C (exec O S C zero add upper) rel))
+    (p : Prog O S) (hp : FoldRel O S p) (hl : LedgerHolds A stmt xs) (u : U) =>
+    both_intro (pull S U abs rel u (post U C (exec M U C zero add low (compile O S M U abs code p)) u))
+      (Eq C (cost U C (exec M U C zero add low (compile O S M U abs code p)) u)
+        (cost S C (exec O S C zero add upper p) (abs u)))
+      (preserved_on_machine M U C zero add le low O S upper abs code tower rel (h hl) p hp u)
+      (cost_on_machine M U C zero add le low O S upper abs code tower p hp u)
