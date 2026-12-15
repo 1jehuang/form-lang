@@ -5,7 +5,7 @@ namespace FormLang.Architecture.ServicePlatformInitReturn
 open Backend.X64 Backend.X64ShippedAccept ServicePlatformInitABI
 
 /-- Undo caller alignment before reading the outer return address. -/
-def exiting (x : XSt) := x.set RSP (x.r RSP + 8)
+def exiting (x : XSt) := (flags x false false).set RSP (x.r RSP + 8)
 
 def out (x : XSt) := ServicePlatformInitABI.back (exiting x)
 

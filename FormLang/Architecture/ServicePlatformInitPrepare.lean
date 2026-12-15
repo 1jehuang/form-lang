@@ -12,7 +12,7 @@ private theorem project {x m} (s : State x m) (i : Bool) (j : Nat)
   have cap : 0x600200 + 56*i.toNat = 8*addr i := by cases i <;> rfl
   have slot : 0x101000 + 8*i.toNat = 8*Sys.KBootQuota.saved i := by cases i <;> rfl
   have recVal : 64 + 4*i.toNat = Sys.Kernel.rec (idOf i).val := by cases i <;> rfl
-  simp only [prepare, X86.upd, cur, cap, slot, recVal, s.gas, old, setup,
+  simp only [prepare, flags, X86.upd, cur, cap, slot, recVal, s.gas, old, setup,
     Sys.KBootQuota.select, Isa.upd, Nat.mul_right_inj (by decide : 8 ≠ 0)]
 
 theorem prepare_state {x m i} (s : ServicePlatformInitABI.State x m)
@@ -28,7 +28,7 @@ theorem prepare_state {x m i} (s : ServicePlatformInitABI.State x m)
       change x.m.mem (8*(data i+2)) + 1 < 2^64
       rw [s.gas]
       exact bound
-    · simpa only [prepare, XSt.r, XSt.set, X86.upd, ite_eq_right z] using s.words r q h
+    · simpa only [prepare, flags, XSt.r, XSt.set, X86.upd, ite_eq_right z] using s.words r q h
   · intro j h
     simp only [setup, Sys.KBootQuota.select, Isa.upd]
     split
@@ -41,7 +41,7 @@ theorem prepare_state {x m i} (s : ServicePlatformInitABI.State x m)
   · intro a ha
     unfold Keep at ha
     have le : i.toNat ≤ 1 := by cases i <;> decide
-    simp only [prepare, X86.upd, ite_eq_right (show a ≠ 0x101000 + 8*i.toNat by omega),
+    simp only [prepare, flags, X86.upd, ite_eq_right (show a ≠ 0x101000 + 8*i.toNat by omega),
       ite_eq_right (show a ≠ 0x600200 + 56*i.toNat by omega), ite_eq_right (show a ≠ 0x4001e0 by omega)]
   · simpa only [setup, Isa.upd, ite_true] using bound
 

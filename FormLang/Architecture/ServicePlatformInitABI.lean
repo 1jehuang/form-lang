@@ -31,6 +31,11 @@ structure State (x : XSt) (m : Mem) : Prop where
   gas : ∀ i, x.m.mem (8*(data i + 2)) = m (data i + 2)
   reservation : ∀ i, x.m.mem (8*Sys.KBootQuota.saved i) = m (Sys.KBootQuota.saved i)
 
+def flags (x : XSt) (cf zf : Bool) : XSt := {x with cf, zf}
+
+/-- Successful CMP RAX,1, also the flags produced by XOR EDI,EDI. -/
+def tested (x : XSt) := flags x false true
+
 /-- CUR, capacity, load from the data arena, and save incremented reservation.
 The associated launch evidence checks gas before the increment. -/
 def prepare (x : XSt) (i : Bool) : XSt :=
@@ -38,11 +43,11 @@ def prepare (x : XSt) (i : Bool) : XSt :=
   let cur := X86.upd x.m.mem 0x4001e0 (64 + 4*i.toNat)
   let cap := X86.upd cur (0x600200 + 56*i.toNat) 257
   let mem := X86.upd cap (0x101000 + 8*i.toNat) v
-  {x.set 0 v with m := {(x.set 0 v).m with mem}}
+  flags {x.set 0 v with m := {(x.set 0 v).m with mem}} (decide (x.m.mem (8*(data i + 2)) < 256)) false
 
 /-- Reload the arguments from this caller and push this call's return PC. -/
 def issue (x : XSt) (i : Bool) (pc : Nat) : XSt :=
-  BootCallSite.call (Quota.Low.reenter i x) pc
+  BootCallSite.call (Quota.Low.reenter i (tested x)) pc
 
 /-- This is a projection of a successful return, not a fetch at the new PC. -/
 def back (y : XSt) := exec1 .ret y

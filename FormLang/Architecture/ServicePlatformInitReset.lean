@@ -4,11 +4,11 @@ import FormLang.Backend.X64ResetAccess
 namespace FormLang.Architecture.ServicePlatformInitReset
 open ServicePlatformInitABI Backend.X64
 
-def enter (x : XSt) := BootCallSite.call (((x.set RSP (x.r RSP - 8)).set 7 0xc0040).set 6 14) 0x100420
+def enter (x : XSt) := BootCallSite.call ((((flags x false false).set RSP (x.r RSP - 8)).set 7 0xc0040).set 6 14) 0x100420
 
 def ledger (x : XSt) := fun j => x.m.mem (8*j)
 
-private def aligned (x : XSt) := ((x.set RSP (x.r RSP - 8)).set 7 0xc0040).set 6 14
+private def aligned (x : XSt) := (((flags x false false).set RSP (x.r RSP - 8)).set 7 0xc0040).set 6 14
 
 private theorem entry {x : XSt} (sp : x.r RSP = 0x10cf48) (hot : Quota.Low.Hot x)
     (stack : ∀ a, 0x10c000 ≤ a → a < 0x10d000 → ∀ w, Dispatch.Low.Hit x.m a w) :
@@ -95,7 +95,7 @@ theorem run {x : XSt} {r m} (sp : x.r RSP = 0x10cf48) (hot : Quota.Low.Hot x)
         · subst q; exact (by decide : 14 < 2^64)
         by_cases b : q = 7
         · subst q; exact (by decide : 0xc0040 < 2^64)
-        simpa [aligned,a,b,hp] using words r q eq) r q eq
+        simpa [aligned,a,b,hp] using! words r q eq) r q eq
       by_cases hp : q = RSP
       · subst q; change y.r RSP + 8 < _; rw [h.sp]; decide
       simpa [back,exec1,hp] using bound
