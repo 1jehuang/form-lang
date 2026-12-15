@@ -1,7 +1,10 @@
 # Linux x86-64 file service. 50000: read (1), read NOFOLLOW (2), publish
-# 0600 (3) or publish 0700 (4). 50001..50004: pathname (bytes then NUL),
+# 0600 (3), publish 0700 (4) or create 0644 without replacement (5).
+# 50001..50004: pathname (bytes then NUL),
 # data pointer, read limit or exact write length in bytes, bytes per word.
 # 50005..50007: success, actual bytes, diagnostic (zero on success).
+# 50008: first input lookup returned ENOENT. Still a failed read. In
+# particular a symlink, short read or disappearance after stat is not this.
 # Errors: request 1, path 2, span/narrowing 3, read open/type 4, read I/O
 # or size 5, parent/target 6, stage creation 7, write/mode/fsync 8,
 # readback/close 9, changed entry 10, rename 11.
@@ -15,13 +18,14 @@ registers mode path data size width name p q ch count last left parent fd state 
 [50005] = 0
 [50006] = 0
 [50007] = 1
+[50008] = 0
 mode = [50000]
 path = [50001]
 data = [50002]
 size = [50003]
 width = [50004]
 if mode < 1 goto halt
-if mode > 4 goto halt
+if mode > 5 goto halt
 if size > 8388608 goto halt
 if width == 1 goto pathname
 if width == 4 goto pathname
@@ -208,6 +212,7 @@ state = 3
 [9982] = 268851456
 goto entry_stat
 old_entry:
+if mode == 5 goto close_parent
 prior = 1
 dev = [54000]
 ino = [54001]
@@ -300,6 +305,8 @@ if [9987] != size goto abort_stage
 [9982] = 384
 if mode == 3 goto chmod
 [9982] = 448
+if mode == 4 goto chmod
+[9982] = 420
 chmod:
 [9999] = 4
 if [9987] != 0 goto abort_stage
@@ -320,6 +327,8 @@ if [54006] != size goto abort_stage
 q = 33152
 if mode == 3 goto permissions
 q = 33216
+if mode == 4 goto permissions
+q = 33188
 permissions:
 if [55000] != q goto abort_stage
 [9980] = 17
@@ -353,11 +362,15 @@ if prior == 0 goto cleanup
 if [54000] != dev goto cleanup
 if [54001] != ino goto cleanup
 
-# One same-directory renameat is the only commit point. Releasing the
-# parent afterwards cannot undo a successful publication.
+# The only commit point. Mode 5 also requires RENAME_NOREPLACE in the
+# kernel, with no fallback, even after observing absence twice.
 rename:
 [50007] = 11
 [9980] = 264
+if mode != 5 goto commit
+[9980] = 316
+[9985] = 1
+commit:
 [9981] = parent
 [9982] = 268859456
 [9983] = parent
@@ -414,6 +427,10 @@ stat_call:
 [9999] = 4
 if [9987] == 0 goto regular
 if [9987] != 18446744073709551614 goto stat_error
+if state != 1 goto absent
+[50008] = 1
+goto halt
+absent:
 if state == 3 goto stage_name
 if state != 7 goto stat_error
 if prior == 0 goto rename

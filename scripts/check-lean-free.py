@@ -23,15 +23,43 @@ def check(kit):
             raise AssertionError((args, result.returncode, result.stdout[-500:], result.stderr))
         return result.stdout
 
-    shutil.copy2(ROOT/'form', kit/'form')
-    shutil.copytree(ROOT/'bootstrap', kit/'bootstrap')
+    # Cold start with no Form executable, previously built ISA image or
+    # RV64 ELF in the tree. Hex decoding is transport, not authentication.
+    shutil.copytree(ROOT/'bootstrap', kit/'bootstrap',
+                    ignore=shutil.ignore_patterns('*.elf'))
+    monitor = kit/'monitor'
+    monitor.write_bytes(bytes.fromhex((kit/'bootstrap/zero/monitor.hex').read_text()))
+    monitor.chmod(0o700)
+    cold = subprocess.run(['./monitor'], cwd=kit, env={'PATH': ''},
+                          stdout=subprocess.PIPE, check=True, timeout=90).stdout
+    if cold != (ROOT/'form').read_bytes():
+        raise AssertionError('cold reconstruction differs from pinned host')
+    monitor.unlink()
+    (kit/'form').write_bytes(cold)
+    (kit/'form').chmod(0o700)
+    run('--bootstrap', 'out')
+    for name in ['native.elf', 'seed.elf']:
+        path = kit/'bootstrap'/name
+        fixture = (ROOT/'bootstrap'/name).read_bytes()
+        path.write_bytes(fixture[:-1] + bytes([fixture[-1] ^ 1]))
+        run('--bootstrap', 'stale', ok=False)
+        path.unlink()
+        path.symlink_to('absent')
+        run('--bootstrap', 'stale', ok=False)
+        path.unlink()
+        if (kit/'stale').exists():
+            raise AssertionError('invalid optional witness allowed publication')
+        path.write_bytes(fixture)
     for folder, pattern in [('FormLang', '*.form'), ('examples', '*.form'),
                             ('config', 'runtime-policies.json')]:
         (kit/folder).mkdir()
         for path in (ROOT/folder).glob(pattern):
             shutil.copy2(path, kit/folder/path.name)
-    run('--bootstrap', 'out')
+    run('--bootstrap', 'reference')
     run('--bootstrap', 'out', ok=False)
+    if ({p.name: p.read_bytes() for p in (kit/'out').iterdir()} !=
+            {p.name: p.read_bytes() for p in (kit/'reference').iterdir()}):
+        raise AssertionError('bootstrap changed when ELF witnesses were present')
     for names in [('form', 'out/form2', 'out/form3'),
                   ('bootstrap/native.elf', 'out/native2.elf', 'out/native3.elf'),
                   ('bootstrap/seed.elf', 'out/pipeline.elf'),
@@ -179,7 +207,7 @@ def check(kit):
     run('--bootstrap', 'bad', ok=False)
     if (kit/'bad').exists():
         raise AssertionError('published after a failed pin')
-    print(f'PASS: empty PATH, no scripts or Lean sources, three identical hosts, '
+    print(f'PASS: cold start, empty PATH, no input ELF, three identical hosts, '
           f'RV64 and ISA fixed points, {len(roots)} proof roots, native certificate and replay evidence')
 
 

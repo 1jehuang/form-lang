@@ -39,6 +39,14 @@ read:
 [50003] = limit
 [50004] = 1
 [9999] = 20
+# Only the first lookup returning ENOENT may omit a historical witness.
+# Present files must pass all the regular-file, length and digest checks.
+if [50008] != 1 goto present
+[700 + file] = 0
+if file == 4 goto next_input
+if file == 8 goto next_input
+goto halt
+present:
 if [50005] != 1 goto halt
 n = [50006]
 if n == 0 goto halt
@@ -62,32 +70,8 @@ ptr = 500000
 limit = 131072
 more:
 if file <= 10 goto read
-if [704] != 42700 goto halt
-if [708] != 25708 goto halt
 if [706] > 16384 goto halt
 if [707] > 16384 goto halt
-
-# Unpack both complete bootable ELFs directly from the checked snapshots.
-[9995] = 2200000
-[9996] = [504]
-[9997] = [704]
-[9998] = 1
-[9999] = 5
-[9995] = 7000000
-[9996] = 2200000
-[9997] = 10675
-[9998] = 4
-[9999] = 6
-[9995] = 2200000
-[9996] = [508]
-[9997] = [708]
-[9998] = 1
-[9999] = 5
-[9995] = 2100000
-[9996] = 2200000
-[9997] = 6427
-[9998] = 4
-[9999] = 6
 [85] = 2300000
 [86] = 2600000
 [87] = 2900000
@@ -101,19 +85,23 @@ serial = 16777216 + 1048576
 image = 16777216 + 2097152
 elf = 16777216 + 5242880
 
+# 10,11: derive both first-generation images from pinned source using
+# the host compiler. No input ELF is ever executed.
 # 0,1: native.elf -> native2 -> native3 on native.form.
 # 2,3: native3 on pipeline.form and stage1.form.
 # 4: native3 on the raw assembler seed. 5,7: assemble named source with
 # the preceding ELF. 6,8: compile the resulting Sys with native3 again.
-step = 0
+step = 10
 [8100] = 10675
 run:
 [9999] = 1
 [75] = 142
 file = 5
+if step == 10 goto select_text
 if step < 2 goto select_text
 file = 6
 [75] = 145
+if step == 11 goto select_text
 if step == 2 goto select_text
 file = 7
 [75] = 146
@@ -138,6 +126,10 @@ if [input + p] == 0 goto halt
 p = p + 1
 if p < len goto stage
 [base + len] = 0
+if step < 10 goto external
+[9999] = 7
+goto validate
+external:
 [9999] = 26
 if [8101] != 1 goto halt
 if [8102] == 0 goto halt
@@ -146,6 +138,7 @@ if step == 7 goto assembled
 
 # Validate both cursors and check narrowing even when this run supplies
 # an intermediate rather than a final ELF. Never compare just a prefix.
+validate:
 words = [image - 1]
 if words <= 2097152 goto halt
 words = words - 2097152
@@ -164,6 +157,7 @@ narrow:
 if [elf + p] > 4294967295 goto halt
 p = p + 1
 if p < code goto narrow
+if step >= 10 goto derive
 if step >= 4 goto assembler
 if step == 3 goto serialize
 id = 85 + step
@@ -208,6 +202,60 @@ save_serial:
 p = p + 1
 if p < n goto save_serial
 goto advance
+
+# Retain the actual generated words and hash the complete little-endian
+# file. The subsequent RV64 generation must reproduce every word, not
+# just the payload. If supplied, require an identical fixture as well.
+derive:
+if step == 11 goto derive_pipeline
+if code != 10675 goto halt
+file = 4
+out = 7000000
+goto derive_image
+derive_pipeline:
+if code != 6427 goto halt
+file = 8
+out = 2100000
+derive_image:
+p = 0
+copy_image:
+[out + p] = [elf + p]
+p = p + 1
+if p < code goto copy_image
+[9995] = 2200000
+[9996] = out
+[9997] = code
+[9998] = 4
+[9999] = 5
+n = code + code
+n = n + n
+[9995] = 5000000
+[9996] = 2200000
+[9997] = n
+[9998] = 1
+[9999] = 6
+[9000] = 5000000
+[9001] = n
+[9999] = 27
+if [9002] != 1 goto halt
+pin = [450 + file]
+p = 0
+image_pin:
+if [9010 + p] != [pin + p] goto halt
+p = p + 1
+if p < 64 goto image_pin
+if [700 + file] == 0 goto derived
+if [700 + file] != n goto halt
+ptr = [500 + file]
+p = 0
+witness:
+if [ptr + p] != [5000000 + p] goto halt
+p = p + 1
+if p < n goto witness
+derived:
+if step == 10 goto advance
+step = 0
+goto run
 
 assembler:
 p = 0
