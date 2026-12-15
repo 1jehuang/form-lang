@@ -1,4 +1,5 @@
 import FormLang.Architecture.ServicePlatformSerial
+import FormLang.Architecture.ServicePlatformSettleStart
 
 /-! The two computed guards and their actual rows in a finite execution.
     Keep the prior reporting subtotal comparable by adding the guards separately. -/
@@ -22,12 +23,13 @@ private theorem move {m x t j a} (r : Routed lsr m x t j a) {other : Nat → Nat
 
 /-- One result, two guard traces and the DONE trace. The second serial run starts
     where the first actually stopped reading, even if all future polls stall. -/
-theorem paths (h : ServicePlatform.Handoff initial ram)
+theorem handlers (h : ServicePlatform.Handoff initial ram)
     (ok : run ram scratch gf lsr s last t f n g l i = some (u,rs)) :
-    ∃ (r : End), ∃ m a p d,
+    ∃ (r : End), ∃ m a p d y z,
       ServicePlatformFinalRun.run ram scratch gf lsr s last t f n g l = some r ∧
-      Routed lsr m a r.first n false ∧
-      Routed (fun q => lsr (r.first.reads + q)) p d r.second l true ∧
+      ServicePlatformSettleStart.Trace lsr m a r.first n false y ∧
+      ServicePlatformSettleStart.Trace (fun q => lsr (r.first.reads + q)) p d r.second l true z ∧
+      (∀ rs, ServicePlatformFinalAccounts.Closed r.first y (ServicePlatformExitReport.entry r.second) z rs) ∧
       ServicePlatformDoneStep.Path lsr (ServicePlatformDoneLive.start r) u i := by
   obtain ⟨good,same,p,y,j,r,_,d,_,_,rfl,rfl,rfl,rfl,rfl⟩ :=
     ServicePlatformSerialSafety.recover h ServiceModeSwitch.witness ServiceResume.silent ok
@@ -37,10 +39,36 @@ theorem paths (h : ServicePlatform.Handoff initial ram)
   obtain ⟨e,c⟩ := ServicePlatformSerialTransfer.cut endRun d.out.trace agree
   have bound : r.first.reads + r.second.reads ≤ u.reads :=
     (ServicePlatformSerialSuffix.bounds c).1
-  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,a,_,_,_,b,_⟩ := d.prior.chain
-  exact ⟨r,_,_,_,_,e,move a.routed (fun q lt => agree q (by omega)),
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,ca,pa,ga,a,cb,pb,gb,b,_⟩ := d.prior.chain
+  have cert := Backend.X64StagedPolicy.staged_certificate
+    Backend.X64ShippedPaired.staged_paired Backend.X64ShippedAccept.staged_receipt
+  have wa := Guest.Low.Wrapper.survivor (ServiceCertificate.inputs cert .a)
+    ca.entry pa.trace.outcome.run.path
+  have wb := Guest.Low.Wrapper.survivor (ServiceCertificate.inputs cert .b)
+    cb.entry pb.outcome.run.path
+  have fa := (ServicePlatformExitLedger.paid ga.safe ga.fits ga.mem a.report.ready).1
+  have fb := (ServicePlatformFinalLedger.paid gb.safe gb.mem b.report.ready).1
+  have ra : Routed lsr _ _ _ _ false := move a.routed (fun q lt => agree q (by omega))
+  have rb : Routed (fun q => lsr (r.first.reads + q)) _ _ _ _ true :=
     move b.routed (fun q lt => (agree _ (by omega)).trans
-      (congrArg (fun j => good (j+q)) a.matchesReads)),c⟩
+      (congrArg (fun j => good (j+q)) a.matchesReads))
+  have left := ServicePlatformSettleStart.trace ra (ServicePlatformExitCuts.inputA ga a) ga.text ga.sample
+      (ServicePlatformSettleWarm.warm false _) (ServicePlatformSettleEvent.words ga.normal wa)
+      fa (a.retired.paid false)
+  have right := ServicePlatformSettleStart.trace rb (ServicePlatformFinalTail.input gb b) gb.text gb.sample
+      (ServicePlatformSettleWarm.warm true _) (ServicePlatformSettleEvent.words gb.normal wb)
+      fb b.retired.paid
+  exact ⟨r,_,_,_,_,_,_,e,left,right,fun regs => b.close a regs,c⟩
+
+theorem paths (h : ServicePlatform.Handoff initial ram)
+    (ok : run ram scratch gf lsr s last t f n g l i = some (u,rs)) :
+    ∃ (r : End), ∃ m a p d,
+      ServicePlatformFinalRun.run ram scratch gf lsr s last t f n g l = some r ∧
+      Routed lsr m a r.first n false ∧
+      Routed (fun q => lsr (r.first.reads + q)) p d r.second l true ∧
+      ServicePlatformDoneStep.Path lsr (ServicePlatformDoneLive.start r) u i := by
+  obtain ⟨r,_,_,_,_,_,_,e,a,b,_,c⟩ := handlers h ok
+  exact ⟨r,_,_,_,_,e,a.route,b.route,c⟩
 
 def subtotal (k n l i : Nat) := ServicePlatformFinal.total k n l + i + 2*11
 
@@ -79,6 +107,7 @@ theorem setup (h : ServicePlatform.Handoff initial ram) (launch : ServicePlatfor
 
 #print axioms setup
 #print axioms charged
+#print axioms handlers
 #print axioms paths
 #print axioms price
 end FormLang.Architecture.ServicePlatformRouteCharge
