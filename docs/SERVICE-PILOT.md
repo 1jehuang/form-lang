@@ -33,9 +33,10 @@ These are observations, not a proof of the C compiler or reset implementation.
 The host also runs the same `serial_window.inc` transfer loop with scripted
 port reads and writes. For a six-frame maximum-length transcript it injects
 each of four line-error bits alongside ready at each of 1,649 transfers
-(6,596 cutoffs). It checks the exact prefix, committed account and ready
-slot at reply and acknowledgement, and zero packet and device storage after
-return. Six wrong tickets, eight never-ready positions and readiness on
+(6,596 cutoffs). It checks the exact prefix and rechecks credits, epoch,
+fuel and the empty or ready slot on the first blocked poll, before cleanup
+(even on timeout). Packet and device storage must be zero after return.
+Six wrong tickets, eight never-ready positions and readiness on
 the millionth read exercise release and polling boundaries. The boot port
 wrappers use compiler memory barriers. Neither the host test nor the barriers
 establish physical device ordering or recovery from interrupted stores.
@@ -114,6 +115,28 @@ header or wrong echo consumes no more bytes after the decisive byte.
 the mailbox from a paid request whose reply remains ready before cleanup.
 For example, the missing first echo and stale second echo both end after
 five guest calls, but leave five and four slots respectively.
+
+By contrast, `ServicePilotInterrupted.classify` assumes a parsable six-packet
+plan and allows **any** status stream, without fairness. The exchange
+completes or stops at the first line error or timeout (status 17), even
+mid-greeting or mid-reply. Only transferred RX bytes determine the mailbox
+cut. The model tracks the unread suffix, guest calls and step counts, and
+retains a paid reply until its matching echo.
+
+For six maximum-length packets, `ServicePilotCutRegression.offsets` counts
+`i` successful byte transfers in either direction before interruption.
+Let `b = max(i - 5, 0)` exclude the greeting. With integer division,
+`n = (b + 4) / 274` requests are paid but only `b / 274` released: commit
+precedes three reply bytes and one echo. Both slot credits are `6 - n`,
+fuel is `max(512 - 256*n, 0)` and the guest counter is `4 + min(2, n)`.
+
+`ServicePilotCutRegression.all_cuts` gives paired witnesses exactly for
+`0 ≤ i < 1649`, with identical mailbox state and guest costs. After `i`
+immediate transfers, `0x23` overrides readiness (one more status read),
+then the full failure diagnostic takes 15 reads. Permanent silence instead
+costs 1,000,000 reads for the failed transfer and another 1,000,000 for
+the diagnostic, emitting nothing. These are model witnesses, not a proof
+of compiled code or physical UART behavior.
 
 For **any** six bounded packets, `ServicePilotAckBoundary.realize` compares
 a full exchange with one missing only the last echo. The admitted calls,
