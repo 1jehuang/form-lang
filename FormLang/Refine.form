@@ -1,52 +1,58 @@
 import Core
 
-# The two conjuncts of Refine.lean's Sim are encoded by their joint eliminator.
-# For each concrete t, g must give both the post-state predicted by f under abs
-# and exactly its cost. Neither an inequality nor a fixed input suffices.
+# SimAt transports predicates of the two observations together, from concrete
+# to abstract. sim_intro, sim_post and sim_cost prove both directions between
+# Sim and the two pointwise equalities in this encoding of Refine.lean.
 def SimAt : forall (S : Type) (T : Type) (C : Type),
     (T -> S) -> Step T C -> Step S C -> T -> Prop :=
   fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C) (t : T) =>
-    forall (P : Prop), (Eq S (abs (post T C g t)) (post S C f (abs t)) ->
-      Eq C (cost T C g t) (cost S C f (abs t)) -> P) -> P
+    forall (P : S -> C -> Prop), P (abs (post T C g t)) (cost T C g t) ->
+      P (post S C f (abs t)) (cost S C f (abs t))
 def Sim : forall (S : Type) (T : Type) (C : Type),
     (T -> S) -> Step T C -> Step S C -> Prop :=
   fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C) =>
     forall (t : T), SimAt S T C abs g f t
 
+theorem sim_intro : forall (S : Type) (T : Type) (C : Type) (abs : T -> S)
+    (g : Step T C) (f : Step S C),
+    (forall (t : T), Eq S (abs (post T C g t)) (post S C f (abs t))) ->
+    (forall (t : T), Eq C (cost T C g t) (cost S C f (abs t))) -> Sim S T C abs g f
+  by term fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C)
+    (hs : forall (t : T), Eq S (abs (post T C g t)) (post S C f (abs t)))
+    (hc : forall (t : T), Eq C (cost T C g t) (cost S C f (abs t)))
+    (t : T) (P : S -> C -> Prop) (h : P (abs (post T C g t)) (cost T C g t)) =>
+    hs t (fun (s : S) => P s (cost S C f (abs t))) (hc t (P (abs (post T C g t))) h)
+theorem sim_post : forall (S : Type) (T : Type) (C : Type) (abs : T -> S)
+    (g : Step T C) (f : Step S C), Sim S T C abs g f ->
+    forall (t : T), Eq S (abs (post T C g t)) (post S C f (abs t))
+  by term fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C)
+    (h : Sim S T C abs g f) (t : T) =>
+    h t (fun (s : S) (c : C) => Eq S (abs (post T C g t)) s) (refl S (abs (post T C g t)))
+theorem sim_cost : forall (S : Type) (T : Type) (C : Type) (abs : T -> S)
+    (g : Step T C) (f : Step S C), Sim S T C abs g f ->
+    forall (t : T), Eq C (cost T C g t) (cost S C f (abs t))
+  by term fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C)
+    (h : Sim S T C abs g f) (t : T) =>
+    h t (fun (s : S) (c : C) => Eq C (cost T C g t) c) (refl C (cost T C g t))
+
 theorem sim_skip : forall (S : Type) (T : Type) (C : Type) (zero : C) (abs : T -> S),
     Sim S T C abs (skipC T C zero) (skipC S C zero)
-  by term fun (S : Type) (T : Type) (C : Type) (zero : C) (abs : T -> S) (t : T)
-    (P : Prop) (k : Eq S (abs t) (abs t) -> Eq C zero zero -> P) =>
-    k (refl S (abs t)) (refl C zero)
+  by term fun (S : Type) (T : Type) (C : Type) (zero : C) (abs : T -> S)
+    (t : T) (P : S -> C -> Prop) (h : P (abs t) zero) => h
 
-# Both charges are rewritten. This needs no assumptions on the addition law.
-theorem add_congr : forall (C : Type) (add : C -> C -> C) (x : C) (y : C) (u : C) (v : C),
-    Eq C x u -> Eq C y v -> Eq C (add x y) (add u v)
-  by term fun (C : Type) (add : C -> C -> C) (x : C) (y : C) (u : C) (v : C)
-    (hx : Eq C x u) (hy : Eq C y v) =>
-    hx (fun (z : C) => Eq C (add x y) (add z v)) (congr C C (add x) y v hy)
-
-# Evaluate h2 at g1's post-state. The state equality a1 transports both
-# the post-state and the cost of f2 to the input left by f1.
+# Use h2 at g1's post-state, retaining g1's cost. Then h1 transports both
+# the charge already incurred and the input at which f2 is run.
 theorem sim_seq : forall (S : Type) (T : Type) (C : Type) (add : C -> C -> C) (abs : T -> S)
     (g1 : Step T C) (g2 : Step T C) (f1 : Step S C) (f2 : Step S C),
     Sim S T C abs g1 f1 -> Sim S T C abs g2 f2 ->
     Sim S T C abs (seqC T C add g1 g2) (seqC S C add f1 f2)
   by term fun (S : Type) (T : Type) (C : Type) (add : C -> C -> C) (abs : T -> S)
     (g1 : Step T C) (g2 : Step T C) (f1 : Step S C) (f2 : Step S C)
-    (h1 : Sim S T C abs g1 f1) (h2 : Sim S T C abs g2 f2) (t : T) (P : Prop)
-    (k : Eq S (abs (post T C g2 (post T C g1 t))) (post S C f2 (post S C f1 (abs t))) ->
-      Eq C (add (cost T C g1 t) (cost T C g2 (post T C g1 t)))
-        (add (cost S C f1 (abs t)) (cost S C f2 (post S C f1 (abs t)))) -> P) =>
-    h1 t P (fun (a1 : Eq S (abs (post T C g1 t)) (post S C f1 (abs t)))
-      (a2 : Eq C (cost T C g1 t) (cost S C f1 (abs t))) =>
-    h2 (post T C g1 t) P
-      (fun (b1 : Eq S (abs (post T C g2 (post T C g1 t))) (post S C f2 (abs (post T C g1 t))))
-        (b2 : Eq C (cost T C g2 (post T C g1 t)) (cost S C f2 (abs (post T C g1 t)))) =>
-      k (a1 (fun (s : S) => Eq S (abs (post T C g2 (post T C g1 t))) (post S C f2 s)) b1)
-        (add_congr C add (cost T C g1 t) (cost T C g2 (post T C g1 t))
-          (cost S C f1 (abs t)) (cost S C f2 (post S C f1 (abs t))) a2
-          (a1 (fun (s : S) => Eq C (cost T C g2 (post T C g1 t)) (cost S C f2 s)) b2))))
+    (h1 : Sim S T C abs g1 f1) (h2 : Sim S T C abs g2 f2) (t : T) (P : S -> C -> Prop)
+    (h : P (abs (post T C g2 (post T C g1 t)))
+      (add (cost T C g1 t) (cost T C g2 (post T C g1 t)))) =>
+    h1 t (fun (s : S) (c : C) => P (post S C f2 s) (add c (cost S C f2 s)))
+      (h2 (post T C g1 t) (fun (s : S) (c : C) => P s (add (cost T C g1 t) c)) h)
 
 # Stack two exact simulations, reusing the intermediate state beta u.
 theorem sim_trans : forall (S : Type) (T : Type) (U : Type) (C : Type)
@@ -54,16 +60,9 @@ theorem sim_trans : forall (S : Type) (T : Type) (U : Type) (C : Type)
     Sim T U C beta g h -> Sim S T C abs h f -> Sim S U C (fun (u : U) => abs (beta u)) g f
   by term fun (S : Type) (T : Type) (U : Type) (C : Type)
     (abs : T -> S) (beta : U -> T) (g : Step U C) (h : Step T C) (f : Step S C)
-    (hb : Sim T U C beta g h) (ha : Sim S T C abs h f) (u : U) (P : Prop)
-    (k : Eq S (abs (beta (post U C g u))) (post S C f (abs (beta u))) ->
-      Eq C (cost U C g u) (cost S C f (abs (beta u))) -> P) =>
-    hb u P (fun (b1 : Eq T (beta (post U C g u)) (post T C h (beta u)))
-      (b2 : Eq C (cost U C g u) (cost T C h (beta u))) =>
-    ha (beta u) P (fun (a1 : Eq S (abs (post T C h (beta u))) (post S C f (abs (beta u))))
-      (a2 : Eq C (cost T C h (beta u)) (cost S C f (abs (beta u)))) =>
-      k (a1 (Eq S (abs (beta (post U C g u))))
-          (congr T S abs (beta (post U C g u)) (post T C h (beta u)) b1))
-        (trans C (cost U C g u) (cost T C h (beta u)) (cost S C f (abs (beta u))) b2 a2)))
+    (hb : Sim T U C beta g h) (ha : Sim S T C abs h f) (u : U) (P : S -> C -> Prop)
+    (p : P (abs (beta (post U C g u))) (cost U C g u)) =>
+    ha (beta u) P (hb u (fun (t : T) (c : C) => P (abs t) c) p)
 
 # Cases on the common guard, evaluated on the abstract view of the state.
 theorem sim_ite : forall (S : Type) (T : Type) (C : Type) (abs : T -> S) (test : S -> Bool)
@@ -88,3 +87,112 @@ theorem sim_iter : forall (S : Type) (T : Type) (C : Type) (zero : C) (add : C -
       (sim_skip S T C zero abs)
       (fun (m : Count) (ih : Sim S T C abs (iterC T C zero add m g) (iterC S C zero add m f)) =>
         sim_seq S T C add abs g (iterC T C zero add m g) f (iterC S C zero add m f) h ih)
+
+# Compile by substituting the lower-layer code for each operation, lifting
+# tests through abs and passing the other three constructors through unchanged.
+def compile : forall (O : Type) (S : Type) (L : Type) (T : Type),
+    (T -> S) -> (O -> Prog L T) -> Prog O S -> Prog L T :=
+  fun (O : Type) (S : Type) (L : Type) (T : Type) (abs : T -> S)
+    (code : O -> Prog L T) (p : Prog O S) (X : Type1) (run : L -> X) (nil : X)
+    (thenDo : X -> X -> X) (branch : (T -> Bool) -> X -> X -> X) (loop : Count -> X -> X) =>
+    p X (fun (o : O) => code o X run nil thenDo branch loop) nil thenDo
+      (fun (c : S -> Bool) => branch (fun (t : T) => c (abs t))) loop
+
+# Separate the exactness of the individual operation programs from that of
+# the compiler. Keeping the interpreters explicit lets these contracts compose.
+def Exact : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type),
+    (T -> S) -> (O -> Prog L T) -> (O -> Step S C) -> (Prog L T -> Step T C) -> Prop :=
+  fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (abs : T -> S)
+    (code : O -> Prog L T) (upper : O -> Step S C) (run : Prog L T -> Step T C) =>
+    forall (o : O), Sim S T C abs (run (code o)) (upper o)
+def Compiles : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type),
+    (T -> S) -> (Prog O S -> Prog L T) ->
+    (Prog O S -> Step S C) -> (Prog L T -> Step T C) -> Prop :=
+  fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type) (abs : T -> S)
+    (emit : Prog O S -> Prog L T) (run : Prog O S -> Step S C) (runL : Prog L T -> Step T C) =>
+    forall (p : Prog O S), FoldRel O S p -> Sim S T C abs (runL (emit p)) (run p)
+
+# fold_rel supplies the certificate for every constructor-generated program.
+# sim_post and sim_cost independently project the two guaranteed equalities.
+theorem compile_sim : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C),
+    Exact O S L T C abs code upper (exec L T C zero add lower) ->
+    Compiles O S L T C abs (compile O S L T abs code)
+      (exec O S C zero add upper) (exec L T C zero add lower)
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (zero : C) (add : C -> C -> C) (abs : T -> S) (code : O -> Prog L T)
+    (upper : O -> Step S C) (lower : L -> Step T C)
+    (exact : Exact O S L T C abs code upper (exec L T C zero add lower))
+    (p : Prog O S) (hp : FoldRel O S p) =>
+    hp (Step T C) (Step S C) (fun (o : O) => exec L T C zero add lower (code o)) upper
+      (skipC T C zero) (skipC S C zero) (seqC T C add) (seqC S C add)
+      (fun (c : S -> Bool) => iteC T C (fun (t : T) => c (abs t))) (iteC S C)
+      (iterC T C zero add) (iterC S C zero add) (Sim S T C abs)
+      exact (sim_skip S T C zero abs) (sim_seq S T C add abs)
+      (sim_ite S T C abs) (sim_iter S T C zero add abs)
+
+# Compiled code remains eligible for another compilation. A lower test uses
+# the same boolean evidence at abs t, so the branch rule stays applicable.
+theorem compile_fold_rel : forall (O : Type) (S : Type) (L : Type) (T : Type)
+    (abs : T -> S) (code : O -> Prog L T), (forall (o : O), FoldRel L T (code o)) ->
+    forall (p : Prog O S), FoldRel O S p -> FoldRel L T (compile O S L T abs code p)
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (abs : T -> S) (code : O -> Prog L T)
+    (hcode : forall (o : O), FoldRel L T (code o)) (p : Prog O S) (hp : FoldRel O S p)
+    (X : Type1) (Y : Type1) (opX : L -> X) (opY : L -> Y) (zX : X) (zY : Y)
+    (seqX : X -> X -> X) (seqY : Y -> Y -> Y)
+    (iteX : (T -> Bool) -> X -> X -> X) (iteY : (T -> Bool) -> Y -> Y -> Y)
+    (repX : Count -> X -> X) (repY : Count -> Y -> Y) (R : X -> Y -> Prop)
+    (ho : forall (o : L), R (opX o) (opY o)) (hz : R zX zY)
+    (hj : forall (x : X) (u : X) (y : Y) (v : Y), R x y -> R u v -> R (seqX x u) (seqY y v))
+    (hi : forall (c : T -> Bool) (x : X) (u : X) (y : Y) (v : Y),
+      (forall (t : T), IsBool (c t)) -> R x y -> R u v -> R (iteX c x u) (iteY c y v))
+    (hr : forall (x : X) (y : Y), R x y ->
+      forall (n : Count), IsCount n -> R (repX n x) (repY n y)) =>
+    hp X Y (fun (o : O) => code o X opX zX seqX iteX repX)
+      (fun (o : O) => code o Y opY zY seqY iteY repY) zX zY seqX seqY
+      (fun (c : S -> Bool) => iteX (fun (t : T) => c (abs t)))
+      (fun (c : S -> Bool) => iteY (fun (t : T) => c (abs t))) repX repY R
+      (fun (o : O) => hcode o X Y opX opY zX zY seqX seqY iteX iteY repX repY R ho hz hj hi hr)
+      hz hj
+      (fun (c : S -> Bool) (x : X) (u : X) (y : Y) (v : Y) (hc : forall (s : S), IsBool (c s)) =>
+        hi (fun (t : T) => c (abs t)) x u y v (fun (t : T) => hc (abs t))) hr
+
+# Stack an implementation with a certified lower compiler. The Compiles
+# premise is the conclusion of compile_sim at that layer. Each operation's
+# code needs FoldRel, supplied by fold_rel or a prior compile_fold_rel.
+theorem impl_comp : forall (O : Type) (S : Type) (L : Type) (T : Type) (M : Type) (U : Type)
+    (C : Type) (abs : T -> S) (beta : U -> T) (code : O -> Prog L T) (emit : Prog L T -> Prog M U)
+    (upper : O -> Step S C) (runL : Prog L T -> Step T C) (runM : Prog M U -> Step U C),
+    (forall (o : O), FoldRel L T (code o)) -> Exact O S L T C abs code upper runL ->
+    Compiles L T M U C beta emit runL runM ->
+    Exact O S M U C (fun (u : U) => abs (beta u)) (fun (o : O) => emit (code o)) upper runM
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (M : Type) (U : Type)
+    (C : Type) (abs : T -> S) (beta : U -> T) (code : O -> Prog L T) (emit : Prog L T -> Prog M U)
+    (upper : O -> Step S C) (runL : Prog L T -> Step T C) (runM : Prog M U -> Step U C)
+    (hc : forall (o : O), FoldRel L T (code o)) (ha : Exact O S L T C abs code upper runL)
+    (hb : Compiles L T M U C beta emit runL runM) (o : O) =>
+    sim_trans S T U C abs beta (runM (emit (code o))) (runL (code o)) (upper o)
+      (hb (code o) (hc o)) (ha o)
+
+# Specialize the certified compiler to constructor-generated source programs.
+theorem post_compile : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (abs : T -> S) (emit : Prog O S -> Prog L T)
+    (run : Prog O S -> Step S C) (runL : Prog L T -> Step T C),
+    Compiles O S L T C abs emit run runL -> forall (p : Prog O S), Built O S p ->
+    forall (t : T), Eq S (abs (post T C (runL (emit p)) t)) (post S C (run p) (abs t))
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (abs : T -> S) (emit : Prog O S -> Prog L T)
+    (run : Prog O S -> Step S C) (runL : Prog L T -> Step T C)
+    (h : Compiles O S L T C abs emit run runL) (p : Prog O S) (hp : Built O S p) =>
+    sim_post S T C abs (runL (emit p)) (run p) (h p (fold_rel O S p hp))
+theorem cost_compile : forall (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (abs : T -> S) (emit : Prog O S -> Prog L T)
+    (run : Prog O S -> Step S C) (runL : Prog L T -> Step T C),
+    Compiles O S L T C abs emit run runL -> forall (p : Prog O S), Built O S p ->
+    forall (t : T), Eq C (cost T C (runL (emit p)) t) (cost S C (run p) (abs t))
+  by term fun (O : Type) (S : Type) (L : Type) (T : Type) (C : Type)
+    (abs : T -> S) (emit : Prog O S -> Prog L T)
+    (run : Prog O S -> Step S C) (runL : Prog L T -> Step T C)
+    (h : Compiles O S L T C abs emit run runL) (p : Prog O S) (hp : Built O S p) =>
+    sim_cost S T C abs (runL (emit p)) (run p) (h p (fold_rel O S p hp))
