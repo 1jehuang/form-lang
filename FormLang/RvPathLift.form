@@ -1,0 +1,40 @@
+import RvTrace
+
+# Strengthen the induction with a reachable prefix. A taken back edge
+# extends that prefix just like a fallthrough, without a PC ordering.
+def RvLiftPath : (Count -> Count) -> Count -> Count -> Code -> MSt -> (Count -> Count) -> RvCode -> Path :=
+  fun (d : Count -> Count) (w : Count) (gp : Count) (src : Code) (init : MSt) (start : Count -> Count) (C : RvCode)
+    (p : Count) (s : MSt) (r : Count) (v : MSt) (x : Vec) =>
+    forall (prefix : Vec), Steps (fetch src) zeroN init p s prefix -> forall (t : MSt), RvSync gp s t ->
+      forall (Z : Prop), (forall (n : Count) (b : MSt), RvTally (fetch src) start p s r v x n ->
+        rvRuns MSt (rvEdges d w C) (start p) t (start r) b n -> RvSync gp v b -> Z) -> Z
+
+theorem rv_lift_path : forall (d : Count -> Count) (w : Count) (gp : Count) (src : Code) (init : MSt)
+    (start : Count -> Count) (C : RvCode), RvDouble d -> IsCount w -> IsCount gp ->
+    RvInstalled d src start C -> RvSafeAt d w gp src init start C ->
+    forall (p : Count) (s : MSt) (r : Count) (v : MSt) (x : Vec), Steps (fetch src) p s r v x ->
+      RvLiftPath d w gp src init start C p s r v x
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (src : Code) (init : MSt) (start : Count -> Count)
+    (C : RvCode) (hd : RvDouble d) (hw : IsCount w) (hg : IsCount gp) (all : RvInstalled d src start C)
+    (safe : RvSafeAt d w gp src init start C) (i : Count) (a : MSt) (j : Count) (b : MSt) (cost : Vec)
+    (run : Steps (fetch src) i a j b cost) => run (RvLiftPath d w gp src init start C)
+      (fun (p : Count) (s : MSt) (prefix : Vec) (past : Steps (fetch src) zeroN init p s prefix)
+        (t : MSt) (sync : RvSync gp s t) (Z : Prop)
+        (k : forall (n : Count) (b : MSt), RvTally (fetch src) start p s p s nilV n ->
+          rvRuns MSt (rvEdges d w C) (start p) t (start p) b n -> RvSync gp s b -> Z) =>
+        k zeroN t (rv_tally_zero (fetch src) start p s) (rv_stay MSt (rvEdges d w C) (start p) t) sync)
+      (fun (p : Count) (s : MSt) (q : Count) (u : MSt) (x : Vec) (r : Count) (v : MSt) (y : Vec)
+        (edge : Edge (fetch src) p s q u x) (ih : RvLiftPath d w gp src init start C q u r v y)
+        (prefix : Vec) (past : Steps (fetch src) zeroN init p s prefix) (t : MSt) (sync : RvSync gp s t) (Z : Prop)
+        (k : forall (n : Count) (b : MSt), RvTally (fetch src) start p s r v (addV x y) n ->
+          rvRuns MSt (rvEdges d w C) (start p) t (start r) b n -> RvSync gp v b -> Z) =>
+        rv_edge_lift d w gp src init start C hd hw hg all safe p s q u x edge prefix past t sync Z
+          (fun (m : Count) (hm : IsCount m) (len : EqN (start (succN p)) (addN (start p) m))
+            (cross : RvCross d w gp start C p t m q u) => cross Z
+            (fun (mid : MSt) (first : rvRuns MSt (rvEdges d w C) (start p) t (start q) mid m) (h : RvSync gp u mid) =>
+              ih (addV prefix (addV x nilV)) (steps_trans (fetch src) zeroN init p s prefix past q u (addV x nilV)
+                (steps_step (fetch src) p s q u x q u nilV edge (steps_refl (fetch src) q u))) mid h Z
+                (fun (n : Count) (end : MSt) (meter : RvTally (fetch src) start q u r v y n)
+                  (rest : rvRuns MSt (rvEdges d w C) (start q) mid (start r) end n) (done : RvSync gp v end) =>
+                  k (addN m n) end (rv_tally_more (fetch src) start p s q u x r v y m n edge hm len meter)
+                    (rv_append (rvEdges d w C) (start p) t (start q) mid m first (start r) end n rest) done))))
