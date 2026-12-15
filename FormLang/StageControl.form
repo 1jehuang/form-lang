@@ -1,0 +1,100 @@
+import StageTails
+import StageHead
+
+# Discharge the two remaining WorkRun rules. The conditions below are
+# exactly the scanner facts produced by solve_if and solve_loop, not
+# hypotheses about how a body will execute when the output is used.
+
+def Rule_first_scan : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (end : Count) (n : Count) (rest : Stmt) (R : PostS),
+    Reads m (addN a w1) x -> ScanRun m (addN a w2) end n ->
+    (forall (t : MSt), Site m b d w p r t -> Rg t w13 x -> Rg t w14 (addN a w2) -> Rg t w1 (pc end) ->
+      Rg t w2 (pc n) -> Runs rest t R) -> CompileAt m b d w p r a (sequence cHead (sequence scan rest)) R
+theorem cut_first_scan : CutS -> Rule_first_scan
+  by term fun (u : CutS) => u Rule_first_scan first_scan
+
+def Rule_second_scan : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (end : Count) (n : Count) (last : Count) (j : Count) (s : MSt) (R : PostS),
+    ScanRun m end last j -> Site m b d w p r s -> Rg s w13 x -> Rg s w14 (addN a w2) ->
+    Rg s w1 (pc end) -> Rg s w2 (pc n) ->
+    (forall (t : MSt), Site m b d w p r t -> Rg t w13 x -> Rg t w14 (addN a w2) -> Rg t w15 (pc n) ->
+      Rg t w16 (pc end) -> Rg t w2 (pc j) -> Runs cIfPush t R) -> Runs (sequence cSave (sequence scan cIfPush)) s R
+theorem cut_second_scan : CutS -> Rule_second_scan
+  by term fun (u : CutS) => u Rule_second_scan second_scan
+
+def Rule_loop_push : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (n : Count) (s : MSt) (R : PostS), IsCount p -> IsCount n -> LeN (addN p w4) b ->
+    OutputK m b d (loopStack w a n) p r (branchW x n) R -> Site m b d w p r s ->
+    Rg s w13 x -> Rg s w14 (addN a w2) -> Rg s w2 (pc n) -> Runs cLoopPush s R
+theorem cut_loop_push : CutS -> Rule_loop_push
+  by term fun (u : CutS) => u Rule_loop_push loop_push
+
+def Rule_if_push : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (end : Count) (n : Count) (j : Count) (s : MSt) (R : PostS),
+    IsCount p -> IsCount n -> IsCount j -> LeN (addN p w4) b ->
+    OutputK m b d (ifStack w a end n) p r (branchW x j) R -> Site m b d w p r s ->
+    Rg s w13 x -> Rg s w14 (addN a w2) -> Rg s w15 (pc n) -> Rg s w16 (pc end) -> Rg s w2 (pc j) -> Runs cIfPush s R
+theorem cut_if_push : CutS -> Rule_if_push
+  by term fun (u : CutS) => u Rule_if_push if_push
+
+theorem case_cWhile : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (t : Count) (n : Count) (R : PostS), Reads m (addN a w1) x -> IsCount n ->
+    ScanRun m (addN a w2) t n -> IsCount p -> LeN (addN p w4) b ->
+    OutputK m b d (loopStack w a n) p r (branchW x n) R -> CompileAt m b d w p r a cWhile R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (t : Count) (n : Count) (R : PostS) (src : Reads m (addN a w1) x) (hn : IsCount n)
+    (run : ScanRun m (addN a w2) t n) (hp : IsCount p) (l : LeN (addN p w4) b)
+    (k : OutputK m b d (loopStack w a n) p r (branchW x n) R) =>
+    cut_first_scan (count_cut p hp) m b d w p r a x t n cLoopPush R src run
+      (fun (s : MSt) (h : Site m b d w p r s) (u : Rg s w13 x) (v : Rg s w14 (addN a w2))
+        (e : Rg s w1 (pc t)) => cut_loop_push (count_cut p hp) m b d w p r a x n s R hp hn l k h u v)
+
+theorem case_cIfz : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (t : Count) (u : Count) (n : Count) (j : Count) (R : PostS),
+    Reads m (addN a w1) x -> IsCount n -> IsCount j -> ScanRun m (addN a w2) t n -> ScanRun m t u j ->
+    IsCount p -> LeN (addN p w4) b -> OutputK m b d (ifStack w a t n) p r (branchW x j) R ->
+    CompileAt m b d w p r a cIfz R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (t : Count) (u : Count) (n : Count) (j : Count) (R : PostS)
+    (src : Reads m (addN a w1) x) (hn : IsCount n) (hj : IsCount j) (first : ScanRun m (addN a w2) t n)
+    (second : ScanRun m t u j) (hp : IsCount p) (l : LeN (addN p w4) b)
+    (k : OutputK m b d (ifStack w a t n) p r (branchW x j) R) =>
+    cut_first_scan (count_cut p hp) m b d w p r a x t n (sequence cSave (sequence scan cIfPush)) R src first
+      (fun (s : MSt) (h : Site m b d w p r s) (rx : Rg s w13 x) (ra : Rg s w14 (addN a w2))
+        (rt : Rg s w1 (pc t)) (rn : Rg s w2 (pc n)) =>
+        cut_second_scan (count_cut p hp) m b d w p r a x t n u j s R second h rx ra rt rn
+          (fun (z : MSt) => cut_if_push (count_cut p hp) m b d w p r a x t n j z R hp hn hj l k))
+
+def Rule_case_cWhile : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (t : Count) (n : Count) (R : PostS), Reads m (addN a w1) x -> IsCount n ->
+    ScanRun m (addN a w2) t n -> IsCount p -> LeN (addN p w4) b ->
+    OutputK m b d (loopStack w a n) p r (branchW x n) R -> CompileAt m b d w p r a cWhile R
+theorem cut_case_cWhile : CutS -> Rule_case_cWhile
+  by term fun (u : CutS) => u Rule_case_cWhile case_cWhile
+
+def Rule_case_cIfz : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (t : Count) (u : Count) (n : Count) (j : Count) (R : PostS),
+    Reads m (addN a w1) x -> IsCount n -> IsCount j -> ScanRun m (addN a w2) t n -> ScanRun m t u j ->
+    IsCount p -> LeN (addN p w4) b -> OutputK m b d (ifStack w a t n) p r (branchW x j) R ->
+    CompileAt m b d w p r a cIfz R
+theorem cut_case_cIfz : CutS -> Rule_case_cIfz
+  by term fun (u : CutS) => u Rule_case_cIfz case_cIfz
+
+theorem eval_WorkWhile : forall (m : Regs) (b : Count) (d : Count) (Q : PostS), WorkWhile m b (LoopWP m b d Q)
+  by term fun (m : Regs) (b : Count) (d : Count) (Q : PostS) (w : Words) (a : Count) (x : Count)
+    (t : Count) (n : Count) (hw : Flat w) (tag : Reads m (pc a) w3) (src : Reads m (addN a w1) x)
+    (hn : IsCount n) (run : ScanRun m (addN a w2) t n) (p : Count) (r : Regs) (hp : IsCount p)
+    (l : LeN (addN p w4) b) (k : Resume (LoopWP m b d Q) (loopStack w a n) p r (branchW x n)) =>
+    loop_tag3 m b d w p r a Q hw tag
+      (cut_case_cWhile (count_cut p hp) m b d w p r a x t n (afterTask Q) src hn run hp l
+        (resume_output m b d (loopStack w a n) p r (branchW x n) Q hp k))
+
+theorem eval_WorkIf : forall (m : Regs) (b : Count) (d : Count) (Q : PostS), WorkIf m b (LoopWP m b d Q)
+  by term fun (m : Regs) (b : Count) (d : Count) (Q : PostS) (w : Words) (a : Count) (x : Count)
+    (t : Count) (u : Count) (n : Count) (j : Count) (hw : Flat w) (tag : Reads m (pc a) w2)
+    (src : Reads m (addN a w1) x) (hn : IsCount n) (hj : IsCount j) (first : ScanRun m (addN a w2) t n)
+    (second : ScanRun m t u j) (p : Count) (r : Regs) (hp : IsCount p)
+    (l : LeN (addN p w4) b) (k : Resume (LoopWP m b d Q) (ifStack w a t n) p r (branchW x j)) =>
+    loop_tag2 m b d w p r a Q hw tag
+      (cut_case_cIfz (count_cut p hp) m b d w p r a x t u n j (afterTask Q) src hn hj first second hp l
+        (resume_output m b d (ifStack w a t n) p r (branchW x j) Q hp k))

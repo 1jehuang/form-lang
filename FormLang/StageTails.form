@@ -1,0 +1,114 @@
+import StageSequence
+import StageJump
+
+# The last two pushes are shared. Register j contains the jump length
+# before increment. Register i supplies the next subtree address. The
+# direction bit and the two source registers are explicit parameters.
+def pushPair : Count -> Stmt := fun (i : Count) =>
+  sequence (push w1 w4 w15) (push zeroN i i)
+def branchTail : Count -> Count -> Count -> Stmt := fun (dir : Count) (j : Count) (i : Count) =>
+  sequence (basic (li w5 w1)) (sequence (basic (addI w15 j w5)) (sequence (basic (li w4 dir)) (pushPair i)))
+
+theorem pair_push : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (dir : Count) (n : Count) (i : Count) (a : Count) (s : MSt) (R : PostS), Diff w5 i -> Diff w6 i -> Diff w8 i ->
+    Site m b d w p r s -> Rg s w4 dir -> Rg s w15 n -> Rg s i (pc a) ->
+    AtSite m b d (pending (jumping w dir n) a) p r R -> Runs (pushPair i) s R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (dir : Count) (n : Count) (i : Count) (a : Count) (s : MSt) (R : PostS) (d5 : Diff w5 i)
+    (d6 : Diff w6 i) (d8 : Diff w8 i) (h : Site m b d w p r s) (u : Rg s w4 dir) (v : Rg s w15 n)
+    (z : Rg s i (pc a)) (k : AtSite m b d (pending (jumping w dir n) a) p r R) =>
+    run_seq (push w1 w4 w15) (push zeroN i i) s R
+      (cut_site_push (read_cut (regs s) w4 dir u) m b d w p r s w1 w4 w15 dir n (NextS (push zeroN i i) R) h
+        rd5_4 rd6_4 rd8_4 rd5_15 rd6_15 rd8_15 u v
+        (fun (t : MSt) (ht : Site m b d (jumping w dir n) p r t) (f : PushFrame s t) =>
+          cut_push_pending (read_cut (regs s) w4 dir u) m b d (jumping w dir n) p r i a t R d5 d6 d8 ht
+            (f i d5 d6 d8 (pc a) z)
+            (fun (l : MSt) (hl : Site m b d (pending (jumping w dir n) a) p r l) (g : PushFrame t l) => k l hl)))
+
+def Rule_pair_push : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (dir : Count) (n : Count) (i : Count) (a : Count) (s : MSt) (R : PostS), Diff w5 i -> Diff w6 i -> Diff w8 i ->
+    Site m b d w p r s -> Rg s w4 dir -> Rg s w15 n -> Rg s i (pc a) ->
+    AtSite m b d (pending (jumping w dir n) a) p r R -> Runs (pushPair i) s R
+theorem cut_pair_push : CutS -> Rule_pair_push
+  by term fun (u : CutS) => u Rule_pair_push pair_push
+
+theorem tail_eval : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (dir : Count) (j : Count) (i : Count) (n : Count) (a : Count) (s : MSt) (R : PostS),
+    Diff w5 j -> Diff w4 i -> Diff w5 i -> Diff w6 i -> Diff w8 i -> Diff w15 i -> IsCount n ->
+    Site m b d w p r s -> Rg s j (pc n) -> Rg s i (pc a) ->
+    AtSite m b d (pending (jumping w dir (succN n)) a) p r R -> Runs (branchTail dir j i) s R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (dir : Count) (j : Count) (i : Count) (n : Count) (a : Count) (s : MSt) (R : PostS)
+    (dj : Diff w5 j) (d4 : Diff w4 i) (d5 : Diff w5 i) (d6 : Diff w6 i) (d8 : Diff w8 i) (d15 : Diff w15 i)
+    (hn : IsCount n) (h : Site m b d w p r s) (u : Rg s j (pc n)) (v : Rg s i (pc a))
+    (k : AtSite m b d (pending (jumping w dir (succN n)) a) p r R) =>
+    cut_seq_li (count_cut n hn) s w5 w1 (sequence (basic (addI w15 j w5)) (sequence (basic (li w4 dir)) (pushPair i))) R
+      (fun (x : MSt) (one : Rg x w5 w1) (fx : Spare w5 s x) (mx : RM s x) =>
+      cut_seq_add (count_cut n hn) x w15 j w5 (pc n) w1 (sequence (basic (li w4 dir)) (pushPair i)) R
+        (fx j (pc n) dj u) one (fun (y : MSt) (len : Rg y w15 (addN n w1)) (fy : Spare w15 x y) (my : RM x y) =>
+        cut_seq_li (count_cut n hn) y w4 dir (pushPair i) R
+          (fun (t : MSt) (bit : Rg t w4 dir) (ft : Spare w4 y t) (mt : RM y t) =>
+          cut_pair_push (count_cut n hn) m b d w p r dir (succN n) i a t R d5 d6 d8
+            (site_reg m b d w p r y t w4
+              (site_reg m b d w p r x y w15 (site_reg m b d w p r s x w5 h rd5_8 rd5_9 rd5_10 fx mx)
+                rd15_8 rd15_9 rd15_10 fy my) rd4_8 rd4_9 rd4_10 ft mt)
+            bit (ft w15 (succN n) rd4_15 (rg_eq y w15 (addN n w1) (succN n) (stage_inc n hn) len))
+            (ft i (pc a) d4 (fy i (pc a) d15 (fx i (pc a) d5 v))) k)))
+
+def Rule_tail_eval : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (dir : Count) (j : Count) (i : Count) (n : Count) (a : Count) (s : MSt) (R : PostS),
+    Diff w5 j -> Diff w4 i -> Diff w5 i -> Diff w6 i -> Diff w8 i -> Diff w15 i -> IsCount n ->
+    Site m b d w p r s -> Rg s j (pc n) -> Rg s i (pc a) ->
+    AtSite m b d (pending (jumping w dir (succN n)) a) p r R -> Runs (branchTail dir j i) s R
+theorem cut_tail_eval : CutS -> Rule_tail_eval
+  by term fun (u : CutS) => u Rule_tail_eval tail_eval
+
+def Rule_branch_site : Prop := forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (x : Count) (n : Count) (rest : Stmt) (s : MSt) (R : PostS), IsCount p -> IsCount n -> LeN (addN p w4) b ->
+    Site m b d w p r s -> Rg s w2 (pc n) -> Rg s w13 x ->
+    (forall (t : MSt), BranchFrame s t -> Site m b d w (addN p w4) (mem t) t ->
+      CommitW r p (branchW x n) (mem t) -> Runs rest t R) -> Runs (branchStep rest) s R
+theorem cut_branch_site : CutS -> Rule_branch_site
+  by term fun (u : CutS) => u Rule_branch_site branch_site
+
+# While: push [1,1,n+1] below the body. The branch skips n+2 instructions.
+theorem loop_push : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (n : Count) (s : MSt) (R : PostS), IsCount p -> IsCount n -> LeN (addN p w4) b ->
+    OutputK m b d (loopStack w a n) p r (branchW x n) R -> Site m b d w p r s ->
+    Rg s w13 x -> Rg s w14 (addN a w2) -> Rg s w2 (pc n) -> Runs cLoopPush s R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (n : Count) (s : MSt) (R : PostS) (hp : IsCount p) (hn : IsCount n)
+    (l : LeN (addN p w4) b) (k : OutputK m b d (loopStack w a n) p r (branchW x n) R)
+    (h : Site m b d w p r s) (u : Rg s w13 x) (v : Rg s w14 (addN a w2)) (z : Rg s w2 (pc n)) =>
+    cut_branch_site (count_cut p hp) m b d w p r x n (branchTail w1 w2 w14) s R hp hn l h z u
+      (fun (t : MSt) (f : BranchFrame s t) (ht : Site m b d w (addN p w4) (mem t) t)
+        (wr : CommitW r p (branchW x n) (mem t)) =>
+        cut_tail_eval (count_cut n hn) m b d w (addN p w4) (mem t) w1 w2 w14 n (addN a w2) t R
+          rd5_2 rd4_14 rd5_14 rd6_14 rd8_14 rd15_14 hn ht
+          (f w2 rd4_2 rd5_2 rd9_2 (pc n) z) (f w14 rd4_14 rd5_14 rd9_14 (addN a w2) v) (k (mem t) wr))
+
+# If: the first pushed task is the zero arm, followed by a forward jump
+# over it, and finally the nonzero arm. The latter is therefore compiled
+# first. The two independently scanned sizes may be different or zero.
+theorem if_push : forall (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (end : Count) (n : Count) (j : Count) (s : MSt) (R : PostS),
+    IsCount p -> IsCount n -> IsCount j -> LeN (addN p w4) b ->
+    OutputK m b d (ifStack w a end n) p r (branchW x j) R -> Site m b d w p r s ->
+    Rg s w13 x -> Rg s w14 (addN a w2) -> Rg s w15 (pc n) -> Rg s w16 (pc end) -> Rg s w2 (pc j) -> Runs cIfPush s R
+  by term fun (m : Regs) (b : Count) (d : Count) (w : Words) (p : Count) (r : Regs)
+    (a : Count) (x : Count) (end : Count) (n : Count) (j : Count) (s : MSt) (R : PostS)
+    (hp : IsCount p) (hn : IsCount n) (hj : IsCount j) (l : LeN (addN p w4) b)
+    (k : OutputK m b d (ifStack w a end n) p r (branchW x j) R) (h : Site m b d w p r s)
+    (u : Rg s w13 x) (v : Rg s w14 (addN a w2)) (len : Rg s w15 (pc n)) (addr : Rg s w16 (pc end)) (z : Rg s w2 (pc j)) =>
+    cut_branch_site (count_cut p hp) m b d w p r x j (sequence (push zeroN w14 w14) (branchTail zeroN w15 w16)) s R
+      hp hj l h z u (fun (t : MSt) (f : BranchFrame s t) (ht : Site m b d w (addN p w4) (mem t) t)
+        (wr : CommitW r p (branchW x j) (mem t)) =>
+        run_seq (push zeroN w14 w14) (branchTail zeroN w15 w16) t R
+          (cut_push_pending (count_cut p hp) m b d w (addN p w4) (mem t) w14 (addN a w2) t
+            (NextS (branchTail zeroN w15 w16) R) rd5_14 rd6_14 rd8_14 ht (f w14 rd4_14 rd5_14 rd9_14 (addN a w2) v)
+            (fun (y : MSt) (hy : Site m b d (pending w (addN a w2)) (addN p w4) (mem t) y) (g : PushFrame t y) =>
+              cut_tail_eval (count_cut n hn) m b d (pending w (addN a w2)) (addN p w4) (mem t) zeroN w15 w16 n end y R
+                rd5_15 rd4_16 rd5_16 rd6_16 rd8_16 rd15_16 hn hy
+                (g w15 rd5_15 rd6_15 rd8_15 (pc n) (f w15 rd4_15 rd5_15 rd9_15 (pc n) len))
+                (g w16 rd5_16 rd6_16 rd8_16 (pc end) (f w16 rd4_16 rd5_16 rd9_16 (pc end) addr))
+                (k (mem t) wr))))
