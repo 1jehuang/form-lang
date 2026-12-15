@@ -1,0 +1,107 @@
+import TenancyToy
+import TenancyCompose
+
+# Unbounded recency-stack semantics of LRU. Only the projection on the
+# selected victim is needed. The top w ranks are resident. A fresh touch
+# moves the victim down one rank, even when already outside the cache.
+# Miss prices are coordinates of the complete observable vector.
+
+# The first access is the victim itself. Each following load is foreign
+# and absent from the entire prefix. The count excludes the first load.
+def Burst : forall (T : Type2) (O : Type2) (own : O -> T) (a : O) (t : History O) (k : Count),
+    Prop :=
+  fun (T : Type2) (O : Type2) (own : O -> T) (a : O) (t : History O) (k : Count) =>
+    forall (P : History O -> Count -> Prop) (z : P (snocH O (startH O) a) zeroN) (f : forall (t : History O) (k
+      : Count) (b : O), (Same T (own b) (own a) -> VoidP) -> Along O (fun (x : O) => Same O x b -> VoidP) t -> P
+      t k -> P (snocH O t b) (succN k)), P t k
+
+theorem burst_start : forall (T : Type2) (O : Type2) (own : O -> T) (a : O),
+    Burst T O own a (snocH O (startH O) a) zeroN
+  by term fun (T : Type2) (O : Type2) (own : O -> T) (a : O) =>
+    fun (P : History O -> Count -> Prop) (z : P (snocH O (startH O) a) zeroN) (f : forall (t : History O) (k :
+      Count) (b : O), (Same T (own b) (own a) -> VoidP) -> Along O (fun (x : O) => Same O x b -> VoidP) t -> P t
+      k -> P (snocH O t b) (succN k)) => z
+
+theorem burst_extend : forall (T : Type2) (O : Type2) (own : O -> T) (a : O) (t : History O) (k : Count) (b : O)
+      (foreign : Same T (own b) (own a) -> VoidP) (fresh : Along O (fun (x : O) => Same O x b -> VoidP) t) (prev
+      : Burst T O own a t k),
+    Burst T O own a (snocH O t b) (succN k)
+  by term fun (T : Type2) (O : Type2) (own : O -> T) (a : O) (t : History O) (k : Count) (b : O) (foreign : Same
+      T (own b) (own a) -> VoidP) (fresh : Along O (fun (x : O) => Same O x b -> VoidP) t) (prev : Burst T O own
+      a t k) =>
+    fun (P : History O -> Count -> Prop) (z : P (snocH O (startH O) a) zeroN) (f : forall (t : History O) (k :
+      Count) (b : O), (Same T (own b) (own a) -> VoidP) -> Along O (fun (x : O) => Same O x b -> VoidP) t -> P t
+      k -> P (snocH O t b) (succN k)) => f t k b foreign fresh (prev P z f)
+
+theorem burst_cut : forall (T : Type2) (O : Type2) (own : O -> T) (a : O) (t : History O) (k : Count) (h : Burst
+      T O own a t k),
+    Cut T O own (own a) t (snocH O (startH O) a)
+  by term fun (T : Type2) (O : Type2) (own : O -> T) (a : O) (t : History O) (k : Count) (h : Burst T O own a t
+      k) =>
+    h (fun (t : History O) (k : Count) => Cut T O own (own a) t (snocH O (startH O) a))
+      (cut_keep T O own (own a) (startH O) (startH O) a (same_id T (own a)) (cut_nil T O own (own a)))
+      (fun (t : History O) (k : Count) (b : O) (foreign : Same T (own b) (own a) -> VoidP) (fresh : Along O (fun
+        (x : O) => Same O x b -> VoidP) t) => cut_skip T O own (own a) t (snocH O (startH O) a) b foreign)
+
+theorem evicted_rank : forall (T : Type2) (O : Type2) (own : O -> T) (S : Type2) (n : O -> S -> S) (s : S) (a :
+      O) (rank : S -> Count) (recent : S -> O -> Prop) (empty : forall (x : O), recent (n a s) x -> VoidP)
+      (frame : forall (z : S) (b : O) (x : O), (Same O b x -> VoidP) -> (recent z x -> VoidP) -> recent (n b z)
+      x -> VoidP) (reset : EqN (rank (n a s)) zeroN) (down : forall (z : S) (b : O), (Same T (own b) (own a) ->
+      VoidP) -> (recent z b -> VoidP) -> EqN (rank (n b z)) (succN (rank z))) (t : History O) (k : Count) (h :
+      Burst T O own a t k),
+    EqN (rank (t S n s)) k
+  by term fun (T : Type2) (O : Type2) (own : O -> T) (S : Type2) (n : O -> S -> S) (s : S) (a : O) (rank : S ->
+      Count) (recent : S -> O -> Prop) (empty : forall (x : O), recent (n a s) x -> VoidP) (frame : forall (z :
+      S) (b : O) (x : O), (Same O b x -> VoidP) -> (recent z x -> VoidP) -> recent (n b z) x -> VoidP) (reset :
+      EqN (rank (n a s)) zeroN) (down : forall (z : S) (b : O), (Same T (own b) (own a) -> VoidP) -> (recent z b
+      -> VoidP) -> EqN (rank (n b z)) (succN (rank z))) (t : History O) (k : Count) (h : Burst T O own a t k) =>
+    both_left (EqN (rank (t S n s)) k) (forall (x : O), Along O (fun (y : O) => Same O y x -> VoidP) t -> recent
+      (t S n s) x -> VoidP)
+      (h (fun (t : History O) (k : Count) => Both (EqN (rank (t S n s)) k) (forall (x : O), Along O (fun (y : O)
+        => Same O y x -> VoidP) t -> recent (t S n s) x -> VoidP))
+        (both_intro (EqN (rank (n a s)) zeroN) (forall (x : O), Along O (fun (y : O) => Same O y x -> VoidP)
+          (snocH O (startH O) a) -> recent (n a s) x -> VoidP)
+          reset (fun (x : O) (hx : Along O (fun (y : O) => Same O y x -> VoidP) (snocH O (startH O) a)) => empty
+            x))
+        (fun (t : History O) (k : Count) (b : O) (foreign : Same T (own b) (own a) -> VoidP) (fresh : Along O
+          (fun (x : O) => Same O x b -> VoidP) t) (ih : Both (EqN (rank (t S n s)) k) (forall (x : O), Along O
+          (fun (y : O) => Same O y x -> VoidP) t -> recent (t S n s) x -> VoidP)) =>
+          both_intro (EqN (rank (n b (t S n s))) (succN k))
+            (forall (x : O), Along O (fun (y : O) => Same O y x -> VoidP) (snocH O t b) -> recent (n b (t S n
+              s)) x -> VoidP)
+            (nat_trans (rank (n b (t S n s))) (succN (rank (t S n s))) (succN k)
+              (down (t S n s) b foreign (both_right (EqN (rank (t S n s)) k) (forall (x : O), Along O (fun (y :
+                O) => Same O y x -> VoidP) t -> recent (t S n s) x -> VoidP) ih b fresh))
+              (nat_congr succN (rank (t S n s)) k (both_left (EqN (rank (t S n s)) k) (forall (x : O), Along O
+                (fun (y : O) => Same O y x -> VoidP) t -> recent (t S n s) x -> VoidP) ih)))
+            (fun (x : O) (hx : Along O (fun (y : O) => Same O y x -> VoidP) (snocH O t b)) => frame (t S n s) b x
+              (both_right (Along O (fun (y : O) => Same O y x -> VoidP) t) (Same O b x -> VoidP) hx)
+              (both_right (EqN (rank (t S n s)) k) (forall (x : O), Along O (fun (y : O) => Same O y x -> VoidP)
+                t -> recent (t S n s) x -> VoidP) ih x (both_left (Along O (fun (y : O) => Same O y x -> VoidP)
+                t) (Same O b x -> VoidP) hx)))))
+
+theorem lru_no_reset_impossible : forall (R : Type) (T : Type2) (O : Type2) (own : O -> T) (S : Type2) (n : O ->
+      S -> S) (s : S) (a : O) (rank : S -> Count) (recent : S -> O -> Prop) (empty : forall (x : O), recent (n a
+      s) x -> VoidP) (frame : forall (z : S) (b : O) (x : O), (Same O b x -> VoidP) -> (recent z x -> VoidP) ->
+      recent (n b z) x -> VoidP) (reset : EqN (rank (n a s)) zeroN) (down : forall (z : S) (b : O), (Same T (own
+      b) (own a) -> VoidP) -> (recent z b -> VoidP) -> EqN (rank (n b z)) (succN (rank z))) (c : O -> S -> Cost
+      R) (r : R) (w : Count) (hw : LtN zeroN w) (hit : forall (z : S), LtN (rank z) w -> EqN (c a z r) zeroN)
+      (miss : forall (z : S), LeN w (rank z) -> EqN (c a z r) tnOne) (t : History O) (h : Burst T O own a t w)
+      (secure : TimeNI R T O own S n s c),
+    VoidP
+  by term fun (R : Type) (T : Type2) (O : Type2) (own : O -> T) (S : Type2) (n : O -> S -> S) (s : S) (a : O)
+      (rank : S -> Count) (recent : S -> O -> Prop) (empty : forall (x : O), recent (n a s) x -> VoidP) (frame :
+      forall (z : S) (b : O) (x : O), (Same O b x -> VoidP) -> (recent z x -> VoidP) -> recent (n b z) x ->
+      VoidP) (reset : EqN (rank (n a s)) zeroN) (down : forall (z : S) (b : O), (Same T (own b) (own a) ->
+      VoidP) -> (recent z b -> VoidP) -> EqN (rank (n b z)) (succN (rank z))) (c : O -> S -> Cost R) (r : R) (w
+      : Count) (hw : LtN zeroN w) (hit : forall (z : S), LtN (rank z) w -> EqN (c a z r) zeroN) (miss : forall
+      (z : S), LeN w (rank z) -> EqN (c a z r) tnOne) (t : History O) (h : Burst T O own a t w) (secure : TimeNI
+      R T O own S n s c) =>
+    one_not_zero (nat_trans tnOne (c a (t S n s) r) zeroN
+      (nat_symm (c a (t S n s) r) tnOne
+        (miss (t S n s) (nat_symm (rank (t S n s)) w
+          (evicted_rank T O own S n s a rank recent empty frame reset down t w h) (LeN w) (nat_le_refl w))))
+      (nat_trans (c a (t S n s) r) (c a (n a s) r) zeroN
+        (secure (own a) t (snocH O (startH O) a) (burst_cut T O own a t w h) a (same_id T (own a)) r)
+        (hit (n a s) (nat_symm (rank (n a s)) zeroN reset (fun (x : Count) => LtN x w) hw))))
+
