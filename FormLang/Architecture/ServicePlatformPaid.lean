@@ -44,24 +44,24 @@ open Sys.KBootQuota (Held)
 
 /-- The two older reset witnesses locate the serial rows. Only the actual
 settled dispatch outputs are passed to resume and DONE. -/
-def Chain (ram : Bytes) (x : XSt) (scratch : St) (gf : Nat → Nat) (retire : BootInterrupt.Hook)
+inductive Chain (ram : Bytes) (x : XSt) (scratch : St) (gf : Nat → Nat) (retire : BootInterrupt.Hook)
     (p : ServiceRun.Pair staged B lsr) (s : Schedule) (last : Batch) (tenant : Tenant)
-    (r : Sys.KAdmission.Mem) (n l : Nat) (result : End) :=
-  ∃ o e w q d v, ∃ out : Output, ∃ z y m t yr u zr f₁ g₁, ∃ b : Output, ∃ z₂ y₂ m₂ row yf vf zf f₂ g₂,
-    let a := event out.user (publish y) (afterStores m) gf
-    let irq := eventAt true b.user (publish y₂) (postAt .b m₂) gf
-    ServicePlatformDma.Entry ram x scratch gf retire p s last tenant o ∧
-    Called ram x scratch gf retire p o e w q d v out z ∧ Pending p x v z y m ∧
-    Delivered ram x v out.user (publish y) (afterStores m) gf a ∧
-    Sent lsr a.ram (ServicePlatformExitGate.handler (publish y) a) t p.a.m false yr u zr r f₁ g₁ ∧
-    Selected v a zr ∧ Entered p v zr a scratch b z₂ ∧
-    ServicePlatformResultTrace.Pending p v zr a z₂ y₂ m₂ ∧
-    Gate ram zr a b.user (publish y₂) (postAt .b m₂) gf irq ∧
-    Sent (fun i => lsr (p.a.t.reads+i)) irq.ram (ServicePlatformFinalGate.handler (publish y₂) irq)
-      row p.d.m true yf vf zf r f₂ g₂ ∧
-    n = count p.a.m f₁ g₁ ∧ l = count p.d.m f₂ g₂ ∧
-    result.first = atPC t (output zr) (dest false) ∧ result.second = atPC row (output zf) (dest true) ∧
-    result.cpu = output zf
+    (r : Sys.KAdmission.Mem) (n l : Nat) (result : End) : Prop where
+  | link {o q out b : Output} {e d a irq : Event} {w v z y yr u zr z₂ y₂ yf vf zf : XSt}
+      {t row : S} {m m₂ : Bytes} {f₁ g₁ f₂ g₂ : Nat}
+      (entry : ServicePlatformDma.Entry ram x scratch gf retire p s last tenant o)
+      (called : Called ram x scratch gf retire p o e w q d v out z) (posted : Pending p x v z y m)
+      (first : Delivered ram x v out.user (publish y) (afterStores m) gf a)
+      (one : Sent lsr a.ram (ServicePlatformExitGate.handler (publish y) a) t p.a.m false yr u zr r f₁ g₁)
+      (selected : Selected v a zr) (resumed : Entered p v zr a scratch b z₂)
+      (postedB : ServicePlatformResultTrace.Pending p v zr a z₂ y₂ m₂)
+      (second : Gate ram zr a b.user (publish y₂) (postAt .b m₂) gf irq)
+      (two : Sent (fun i => lsr (p.a.t.reads+i)) irq.ram (ServicePlatformFinalGate.handler (publish y₂) irq)
+        row p.d.m true yf vf zf r f₂ g₂)
+      (chargeA : n = count p.a.m f₁ g₁) (chargeB : l = count p.d.m f₂ g₂)
+      (firstOut : result.first = atPC t (output zr) (dest false))
+      (secondOut : result.second = atPC row (output zf) (dest true))
+      (cpu : result.cpu = output zf)
 
 structure Complete (ram : Bytes) (x : XSt) (scratch : St) (gf : Nat → Nat) (retire : BootInterrupt.Hook)
     (p : ServiceRun.Pair staged B lsr) (j : Nat) (s : Schedule) (last : Batch) (tenant : Tenant)
@@ -110,8 +110,7 @@ theorem first (h : ServicePlatform.Handoff initial ram)
     ServicePlatformPaidExact.exact fire one left.matchesReads next two,rfl,
     ServicePlatformPaidExterior.device gate two same,cleared.1,cleared.2,
     ServicePlatformPaidFinal.tables gate two,closed,⟨left.matchesReads,right.matchesReads⟩,report⟩
-  exact ⟨o,e,w,q,d,v,res,z,y,m,t,yr,u,zr,fa,ga,b,z₂,y₂,m₂,row,yf,vf,zf,fb,gb,entry,c,pa,g,
-    one,selected,called,pending,gate,two,rfl,rfl,rfl,rfl,rfl⟩
+  exact .link entry c pa g one selected called pending gate two rfl rfl rfl rfl rfl
 
 #print axioms first
 end FormLang.Architecture.ServicePlatformPaid
