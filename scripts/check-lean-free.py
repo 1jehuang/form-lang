@@ -25,7 +25,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         kit = Path(tmp).resolve()
         for folder, names in [('bootstrap', INPUTS), ('scripts', SCRIPTS),
-                              ('examples', ('double.form', 'ledger.form'))]:
+                              ('examples', ('double.form',)), ('FormLang', ('Ledger.form',))]:
             (kit/folder).mkdir()
             for name in names:
                 shutil.copy2(ROOT/folder/name, kit/folder/name)
@@ -40,9 +40,9 @@ def main():
                    QEMU=str(Path(shutil.which(qemu) or qemu).absolute()), JCODE_SCRATCH_DIR=str(kit))
         subprocess.run(['bash', 'scripts/bootstrap.sh', 'out'], cwd=kit, env=env,
                        check=True, timeout=480)
-        for example in ('double', 'ledger'):
-            subprocess.run(['python3', 'scripts/native-build.py', f'examples/{example}.form',
-                            f'out/{example}.elf', 'out/native3.elf'], cwd=kit, env=env,
+        for args in (['examples/double.form', 'out/double.elf', 'out/native3.elf'],
+                     ['--check', 'FormLang/Ledger.form']):
+            subprocess.run(['python3', 'scripts/native-build.py', *args], cwd=kit, env=env,
                            check=True, timeout=60)
         source = (kit/'bootstrap/native.elf').read_bytes()
         if not source.startswith(b'\x7fELF'):

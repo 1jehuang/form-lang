@@ -81,17 +81,27 @@ def verify(image, claims, compiler):
             print(f'checked {name} by {rule}')
 
 
-def build(source, output, compiler, kind, reference=None):
+def build(source, output, compiler, kind, reference=None, check=False):
+    if check and (output or reference or source.suffix != '.form' or kind != 'elf'):
+        raise ValueError('--check expects a .form source without output, reference or kind')
+    if not check and output is None:
+        raise ValueError('missing output path')
     with source.open('rb') as stream:
         data = stream.read(MAX_TEXT + 1)
     if not 0 < len(data) <= MAX_TEXT or 0 in data:
         raise ValueError('invalid compiler text span')
     claims = {}
     if source.suffix == '.form':
-        data, claims = form_source.parse(data)
-    result, image = compile_bytes(data, compiler, kind, need_image=bool(claims))
+        data, claims = form_source.parse(data, proof_only_allowed=check)
+    if check and not claims:
+        raise ValueError('no theorems to check')
+    result, image = b'', b''
+    if data:
+        result, image = compile_bytes(data, compiler, kind, need_image=bool(claims))
     if claims:
         verify(image, claims, compiler)
+    if check:
+        return
     publish_bytes(result, output, reference.read_bytes() if reference is not None else None)
     print(f'{source} -> {output} ({len(result)} {kind} bytes)')
 
@@ -99,7 +109,8 @@ def build(source, output, compiler, kind, reference=None):
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('source', type=Path)
-    cli.add_argument('output', type=Path)
+    cli.add_argument('output', type=Path, nargs='?')
+    cli.add_argument('--check', action='store_true', help='check .form theorems without publishing code')
     cli.add_argument('compiler', type=Path, nargs='?', default=ROOT/'bootstrap/native.elf')
     cli.add_argument('--reference', type=Path, help='require byte equality before publication')
     cli.add_argument('--kind', choices=('form', 'serialized', 'elf'), default='elf')

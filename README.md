@@ -164,7 +164,9 @@ arbitrary tail to that tail with one fresh proposition prepended. X must
 occur first and only once in every ledger expression mentioning X. Use
 imports in a separate theorem. The Python adapter is trusted to construct
 both obligations and keep the fresh head separate from user identifiers.
-The Form checker verifies both deductions. `examples/ledger.form` proves
+The Form checker verifies both deductions. Proof-only modules need no placeholder program.
+Run `scripts/native-build.py --check FormLang/Ledger.form` to check the module
+without emitting an executable. The module proves
 both directions of the append law and uses it to weaken a claim. This is
 a conjunction model, not a translation of Lean's list membership proof.
 Abstract propositions do not assert properties of the executable.

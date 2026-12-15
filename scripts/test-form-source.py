@@ -38,7 +38,22 @@ def main(tmp):
     run(sample.replace('7 by', '18446744073709551616 by'), 'unsigned 64-bit')
     run(sample.replace('preserved', 'double'), 'duplicate theorem')
     run(sample + 'F', 'expected Sys program')
-    run((ROOT/'examples/ledger.form').read_text())
+    def check(text, error=None):
+        source.write_text(text)
+        result = subprocess.run([sys.executable, ROOT/'scripts/native-build.py', '--check', source],
+                                capture_output=True, text=True, timeout=45)
+        if error:
+            assert result.returncode == 1 and error in result.stderr, result
+        else:
+            assert result.returncode == 0 and result.stdout.count('checked ') == text.count('theorem '), result
+
+    ledger = (ROOT/'FormLang/Ledger.form').read_text()
+    check(ledger)
+    check(sample)
+    check('F', 'no theorems')
+    check('theorem fake : out1 = in1 by affine', 'missing or incomplete')
+    check('theorem fake : P by logic exact 1', 'fake failed')
+    run(ledger, 'missing Form program')
     run('F\ntheorem hidden : Holds[X] by logic induction Y; split', 'absent')
     run('F\ntheorem twice : Holds[X,X] by logic induction X; split', 'repetitions')
     run('F\ntheorem middle : Holds[Y,X] by logic induction X; split', 'first ledger')

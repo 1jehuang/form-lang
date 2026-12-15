@@ -9,7 +9,7 @@ def register(digits):
     return int(digits)
 
 
-def parse(data):
+def parse(data, *, proof_only_allowed=False):
     # Transport the pinned bootstrap sources byte-for-byte.
     if re.fullmatch(rb'[SIWALPMRTF0-9\s]+', data) and data.strip():
         return data, {}
@@ -65,8 +65,8 @@ def parse(data):
             else:
                 raise ValueError('expected input register or unsigned 64-bit constant')
         claims[name] = (register(dest), terms)
-    if not body:
-        raise ValueError('missing Form program')
+    if not body and not (proof_only_allowed and claims):
+        raise ValueError('missing Form program (use --check for proof modules)')
     return b'\n'.join(body), claims
 
 
