@@ -1,0 +1,136 @@
+import LinuxBytes
+
+# The target is a byte-consuming interpreter fragment for one slot.
+# Parameters w, lim, p are modulus, R14 and file-relative instruction IP.
+# RAX and RDX are scratch graphs. The last index records the boundary:
+# 0 normal, 1 dispatch (call), 2 bad (exit). No rule executes padding.
+def LPath : Type2 := LBytes -> MSt -> Word -> Word -> Count -> MSt -> Count -> Prop
+def lBad : Count := addN l256 (addN l96 rv13)
+def lDispatch : Count := addN l256 l128
+def l36 : Count := addN rv32 w4
+def LRel : Count -> Count -> Count -> Count -> Prop := fun (p : Count) (u : Count) (v : Count) (q : Count) =>
+  EqN (addN p (addN rv20 u)) (addN q v)
+# SUB sets CF for unsigned borrow. SBB RDX,RDX produces -CF modulo w.
+# NOT of that word is (-1)-(-CF) = CF-1. AND uses only 0 and all ones.
+def LReadA : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (r : Count) (a : Count) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    LHome r a ->
+    R xs s (regs s r) dx q t ev ->
+    R (x48 (x8b (x45 (lByte a xs)))) s ax dx q t ev
+def LReadD : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (r : Count) (a : Count) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    LHome r a ->
+    R xs s ax (regs s r) q t ev ->
+    R (x48 (x8b (x55 (lByte a xs)))) s ax dx q t ev
+def LSave : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (r : Count) (a : Count) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    LHome r a ->
+    R xs (setReg s r ax) ax dx q t ev ->
+    R (x48 (x89 (x45 (lByte a xs)))) s ax dx q t ev
+def LImm : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (v : Count) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    RvWithin w v ->
+    R xs s (EqN v) dx q t ev ->
+    R (x90 (x90 (x90 (x90 (x90 (x90 (x48 (xb8 (lField w8 v zeroN (x90 (x90 (x90 (x90 xs))))))))))))) s ax dx q t ev
+def LPlus : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (x : Count) (y : Count) (n : Count) (g : Word) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    ResultW ax x -> ResultW dx y -> rvPlus w x y n -> ResultW g n ->
+    R xs s g dx q t ev ->
+    R (x48 (x01 (xd0 (x90 xs)))) s ax dx q t ev
+def LMinus : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (x : Count) (y : Count) (c : Count) (v : Count) (m : Count) (n : Count) (g : Word) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    ResultW ax x -> ResultW dx y -> rvLess x y c -> RvWrap w x y v ->
+    RvWrap w c w1 m -> rvMask w v m n -> ResultW g n ->
+    R xs s g (EqN m) q t ev ->
+    R (x48 (x29 (xd0 (x48 (x19 (xd2 (x48 (xf7 (xd2 (x48 (x21 (xd0 xs)))))))))))) s ax dx q t ev
+def LPad : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word)  (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    R xs s ax dx q t ev ->
+    R (x90 (x90 (x90 (x90 xs)))) s ax dx q t ev
+def LGuard : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (x : Count) (bad : Count) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    ResultW ax x -> LtN x lim -> EqN (addN w7 (lLength xs)) (addN w7 rv20) ->
+    R xs s ax dx q t ev ->
+    R (x4c (x39 (xf0 (x72 (x07 (x90 (x90 (xe9 (lField w4 zeroN bad xs))))))))) s ax dx q t ev
+def LTrap : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (x : Count) (bad : Count) (q : Count) (xs : LBytes),
+    ResultW ax x -> LeN lim x -> EqN (lLength xs) rv20 -> LRel p zeroN bad q ->
+    R (x4c (x39 (xf0 (x72 (x07 (x90 (x90 (xe9 (lField w4 zeroN bad xs))))))))) s ax dx q s w2
+def LFetch : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word)  (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    R xs s (bindW ax (mem s)) dx q t ev ->
+    R (x49 (x8b (x04 (xc7 xs)))) s ax dx q t ev
+def LPut : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word)  (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    R xs (setMem s ax dx) ax dx q t ev ->
+    R (x49 (x89 (x14 (xc7 xs)))) s ax dx q t ev
+def LQuiet : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (x : Count) (call : Count),
+    ResultW ax x -> (EqN x lPort -> VoidP) ->
+    R (x3d (x0f (x27 (x00 (x00 (x75 (x09 (xe8 (lField w4 zeroN call (x90 (x90 (x90 (x90 lNil))))))))))))) s ax dx (addN p l40) s zeroN
+def LCall : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (call : Count) (q : Count),
+    ResultW ax lPort -> EqN (addN p l36) (addN q call) ->
+    R (x3d (x0f (x27 (x00 (x00 (x75 (x09 (xe8 (lField w4 zeroN call (x90 (x90 (x90 (x90 lNil))))))))))))) s ax dx q s w1
+def LBarrier : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word)  (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    R xs s ax dx q t ev ->
+    R (x0f (xae (xf0 xs))) s ax dx q t ev
+def LShort : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (a : Count) (xs : LBytes),
+    EqN (lLength xs) a ->
+    R (xeb (lByte a xs)) s ax dx (addN p l40) s zeroN
+def LGo : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (u : Count) (v : Count) (q : Count) (xs : LBytes),
+    EqN (lLength xs) rv20 -> LRel p u v q ->
+    R (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (xe9 (lField w4 u v xs))))))))))))))))) s ax dx q s zeroN
+def LTaken : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (u : Count) (v : Count) (q : Count) (xs : LBytes),
+    ax zeroN -> EqN (lLength xs) rv20 -> LRel p u v q ->
+    R (x48 (x85 (xc0 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x0f (x84 (lField w4 u v xs))))))))))))) s ax dx q s zeroN
+def LMiss : Count -> Count -> Count -> LPath -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (R : LPath) =>
+  forall (s : MSt) (ax : Word) (dx : Word) (u : Count) (v : Count) (xs : LBytes) (q : Count) (t : MSt) (ev : Count),
+    (ax zeroN -> VoidP) ->
+    R xs s ax dx q t ev ->
+    R (x48 (x85 (xc0 (x90 (x90 (x90 (x90 (x90 (x90 (x90 (x0f (x84 (lField w4 u v xs))))))))))))) s ax dx q t ev
+
+# Initial scratch is arbitrary, not inherited from a source register.
+def LRun : Count -> Count -> Count -> LBytes -> MSt -> Count -> MSt -> Count -> Prop :=
+  fun (w : Count) (lim : Count) (p : Count) (bs : LBytes) (s : MSt) (q : Count) (t : MSt) (ev : Count) =>
+  forall (ax : Word) (dx : Word) (R : LPath),
+    LReadA w lim p R ->
+    LReadD w lim p R ->
+    LSave w lim p R ->
+    LImm w lim p R ->
+    LPlus w lim p R ->
+    LMinus w lim p R ->
+    LPad w lim p R ->
+    LGuard w lim p R ->
+    LTrap w lim p R ->
+    LFetch w lim p R ->
+    LPut w lim p R ->
+    LQuiet w lim p R ->
+    LCall w lim p R ->
+    LBarrier w lim p R ->
+    LShort w lim p R ->
+    LGo w lim p R ->
+    LTaken w lim p R ->
+    LMiss w lim p R -> R bs s ax dx q t ev
