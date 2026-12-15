@@ -17,18 +17,20 @@ private theorem load {a : XSt} (h : Ready a) (read : Dispatch.Low.Hit a.m (a.m.r
 private theorem tested {x : XSt} (h : Ready x) : Ready (exec1 (.test 0) x) :=
   ⟨h.sp,h.df,h.hit⟩
 
+private theorem reloadReady (c : Site) {z : XSt} (sp : z.r RSP = BootWrapped.stack true)
+    (df : (exec1 .ret z).df = false)
+    (hit : Dispatch.Low.Hit z.m (BootWrapped.stack true) true)
+    (read : Dispatch.Low.Hit z.m c.reload false) : Ready (reload c z) := by
+  let a := (exec1 .ret z).set 0 c.reload
+  have ha : Ready a := ⟨congrArg (· + 8) sp, df, hit⟩
+  exact tested (load ha read)
+
 private theorem afterReload {z : XSt} (sp : z.r RSP = BootWrapped.stack true)
     (df : (exec1 .ret z).df = false)
     (hit : Dispatch.Low.Hit z.m (BootWrapped.stack true) true)
     (read : Dispatch.Low.Hit z.m service.reload false) :
     Ready (ServicePlatformExitReset.output z) := by
-  let a := (exec1 .ret z).set 0 service.reload
-  apply tested
-  apply load (a := a)
-  · refine ⟨?_,df,hit⟩
-    change z.r RSP + 8 = _
-    rw [sp]
-  · exact read
+  exact reloadReady service sp df hit read
 
 theorem ready {ram : Bytes} {zr : XSt} {a : ServicePlatformIntRun.Event} {u : Sys.X86Trap.St}
     {s : XSt} {m : Bytes} {gf : Nat → Nat} {e : ServicePlatformIntRun.Event}
