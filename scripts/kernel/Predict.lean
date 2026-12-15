@@ -1,4 +1,4 @@
-import FormLang.Sys.KResident
+import FormLang.Sys.KResidentStreamStep
 
 /- Private streaming predictor. Each message is one *complete* header or
 batch (without ACKs), preceded by a u16 byte count for pipe delimiting.
@@ -27,16 +27,16 @@ private def emit (bs : Bytes) : IO Unit := do
   output.flush
 
 def main : IO UInt32 := do
-  let some (h, []) := readHeader (← message (10 + 16*16)) | return 1
+  let some h := Stream.header? (← message Stream.headerLimit) | return 1
   emit h.ready
   let mut s := h.start
   repeat
-    let bs ← message (2 + 16*270)
-    if bs == [0,0] then
+    match Stream.step? h s (← message Stream.batchLimit) with
+    | none => return 1
+    | some .stop =>
       emit (done s.count)
       return 0
-    let some (b, []) := readBatch h s bs | return 1
-    let t := play s b
-    emit (t.bytes h.nonce)
-    s := t.after
+    | some (.turn t) =>
+      emit (t.bytes h.nonce)
+      s := t.after
   return 1
