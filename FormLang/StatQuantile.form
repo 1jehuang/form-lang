@@ -1,0 +1,111 @@
+import StatFinite
+
+def StatDec : Prop -> Prop := fun (P : Prop) => forall (Z : Prop), (P -> Z) -> ((P -> VoidP) -> Z) -> Z
+def StatUp : (Count -> Prop) -> Prop := fun (P : Count -> Prop) =>
+  forall (a : Count) (b : Count), IsCount a -> IsCount b -> LeN a b -> P a -> P b
+def StatLeast : (Count -> Prop) -> Count -> Prop := fun (P : Count -> Prop) (q : Count) =>
+  forall (b : Count), IsCount b -> Both (LeN q b -> P b) (P b -> LeN q b)
+def StatFound : (Count -> Prop) -> Prop := fun (P : Count -> Prop) => forall (Z : Prop),
+  (forall (q : Count), IsCount q -> StatLeast P q -> Z) -> Z
+theorem stat_at_boundary : forall (P : Count -> Prop) (up : StatUp P) (q : Count) (hq : IsCount q) (ok : P q) (minimal : forall (b : Count), IsCount b -> P b -> LeN q b),
+    StatFound P
+  by term fun (P : Count -> Prop) (up : StatUp P) (q : Count) (hq : IsCount q) (ok : P q) (minimal : forall (b : Count), IsCount b -> P b -> LeN q b) =>
+    fun (Z : Prop) (k : forall (v : Count), IsCount v -> StatLeast P v -> Z) =>
+      k q hq (fun (b : Count) (hb : IsCount b) => both_intro (LeN q b -> P b) (P b -> LeN q b)
+        (fun (l : LeN q b) => up q b hq hb l ok) (minimal b hb))
+theorem stat_search : forall (P : Count -> Prop) (up : StatUp P) (dec : forall (n : Count), IsCount n -> StatDec (P n)),
+    forall (n : Count), IsCount n -> P n -> StatFound P
+  by term fun (P : Count -> Prop) (up : StatUp P) (dec : forall (n : Count), IsCount n -> StatDec (P n)) =>
+    count_ind (fun (n : Count) => P n -> StatFound P)
+      (fun (ok : P zeroN) => stat_at_boundary P up zeroN is_zero ok
+        (fun (b : Count) (hb : IsCount b) (pb : P b) => nat_zero_le b hb))
+      (fun (n : Count) (hn : IsCount n) (ih : P n -> StatFound P) (ok : P (succN n)) =>
+        dec n hn (StatFound P) ih (fun (bad : P n -> VoidP) =>
+          stat_at_boundary P up (succN n) (is_succ n hn) ok (fun (b : Count) (hb : IsCount b) (pb : P b) =>
+            cut_exists n hn (LeN (succN n) b) (fun (c : Count -> SelectN) (hc : Cut n c) =>
+              hc b hb (LeN (succN n) b) (fun (l : LtN n b) (y : YesN (c b)) => l)
+                (fun (l : LeN b n) (x : NoN (c b)) => bad (up b n hb hn l pb) (LeN (succN n) b))))))
+
+# Cleared denominator: u = total * numerator, r = denominator.
+def StatTail : forall (A : Type), Dist A -> Cost A -> Count -> Count -> Count -> Prop :=
+  fun (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (a : Count) =>
+    forall (c : Count -> SelectN), Cut a c -> LeN (mulN (mass A d (exceed A f c)) r) u
+theorem stat_tail_cut : forall (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) (a : Count) (c : Count -> SelectN) (hc : Cut a c) (ok : LeN (mulN (mass A d (exceed A f c)) r) u) (j : Count) (l : LeN a j),
+    StatTail A d f r u j
+  by term fun (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) (a : Count) (c : Count -> SelectN) (hc : Cut a c) (ok : LeN (mulN (mass A d (exceed A f c)) r) u) (j : Count) (l : LeN a j) =>
+    fun (k : Count -> SelectN) (hk : Cut j k) =>
+      nat_le_trans (mulN (mass A d (exceed A f k)) r) (mulN (mass A d (exceed A f c)) r) u
+        (nat_mul_le_mul_right (mass A d (exceed A f k)) (mass A d (exceed A f c)) r hr (excess_mono A d f a j c k hd hf hc hk l)) ok
+theorem stat_tail_up : forall (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r),
+    StatUp (StatTail A d f r u)
+  by term fun (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) =>
+    fun (a : Count) (j : Count) (ha : IsCount a) (hj : IsCount j) (l : LeN a j) (ok : StatTail A d f r u a) =>
+      cut_exists a ha (StatTail A d f r u j) (fun (c : Count -> SelectN) (hc : Cut a c) =>
+        stat_tail_cut A d f r u hd hf hr a c hc (ok c hc) j l)
+theorem stat_tail_dec : forall (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) (hu : IsCount u) (a : Count) (ha : IsCount a),
+    StatDec (StatTail A d f r u a)
+  by term fun (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) (hu : IsCount u) (a : Count) (ha : IsCount a) =>
+    fun (Z : Prop) (yes : StatTail A d f r u a -> Z) (no : (StatTail A d f r u a -> VoidP) -> Z) =>
+      cut_exists a ha Z (fun (c : Count -> SelectN) (hc : Cut a c) =>
+        cut_exists u hu Z (fun (k : Count -> SelectN) (hk : Cut u k) =>
+          hk (mulN (mass A d (exceed A f c)) r) (is_mul (mass A d (exceed A f c)) r (stat_mass_count A d (fun (x : A) => LtN a (f x))
+            (exceed A f c) hd (fun (x : A) => cut_decides a c hc (f x) (hf x))) hr) Z
+            (fun (bad : LtN u (mulN (mass A d (exceed A f c)) r)) (y : YesN (k (mulN (mass A d (exceed A f c)) r))) =>
+              no (fun (ok : StatTail A d f r u a) => nat_lt_irrefl u hu
+                (nat_le_trans (succN u) (mulN (mass A d (exceed A f c)) r) u bad (ok c hc))))
+            (fun (ok : LeN (mulN (mass A d (exceed A f c)) r) u) (x : NoN (k (mulN (mass A d (exceed A f c)) r))) =>
+              yes (stat_tail_cut A d f r u hd hf hr a c hc ok a (nat_le_refl a)))))
+
+def StatCeiling : forall (A : Type), Dist A -> Cost A -> Prop :=
+  fun (A : Type) (d : Dist A) (f : Cost A) => forall (Z : Prop),
+    (forall (b : Count), IsCount b -> (forall (j : Count) (c : Count -> SelectN),
+      Cut j c -> LeN b j -> EqN (mass A d (exceed A f c)) zeroN) -> Z) -> Z
+theorem stat_ceiling : forall (A : Type) (d : Dist A) (f : Cost A) (hd : IsDist A d) (hf : IsCost A f),
+    StatCeiling A d f
+  by term fun (A : Type) (d : Dist A) (f : Cost A) (hd : IsDist A d) (hf : IsCost A f) =>
+    hd (fun (s : Dist A) => StatCeiling A s f)
+      (fun (Z : Prop) (k : forall (b : Count), IsCount b -> (forall (j : Count) (c : Count -> SelectN),
+        Cut j c -> LeN b j -> EqN zeroN zeroN) -> Z) => k zeroN is_zero
+          (fun (j : Count) (c : Count -> SelectN) (hc : Cut j c) (l : LeN zeroN j) => nat_refl zeroN))
+      (fun (w : Count) (a : A) (s : Dist A) (hw : IsCount w) (ih : StatCeiling A s f)
+        (Z : Prop) (k : forall (b : Count), IsCount b -> (forall (j : Count) (c : Count -> SelectN),
+          Cut j c -> LeN b j -> EqN (addN (c (f a) w zeroN) (mass A s (exceed A f c))) zeroN) -> Z) =>
+        ih Z (fun (b : Count) (hb : IsCount b) (old : forall (j : Count) (c : Count -> SelectN),
+          Cut j c -> LeN b j -> EqN (mass A s (exceed A f c)) zeroN) =>
+          k (addN (f a) b) (is_add (f a) b (hf a) hb)
+            (fun (j : Count) (c : Count -> SelectN) (hc : Cut j c) (l : LeN (addN (f a) b) j) =>
+              hc (f a) (hf a) (EqN (addN (c (f a) w zeroN) (mass A s (exceed A f c))) zeroN)
+                (fun (bad : LtN j (f a)) (y : YesN (c (f a))) =>
+                  nat_not_lt_of_ge (f a) j (hf a) (nat_le_trans (f a) (addN (f a) b) j
+                    (nat_le_add_right (f a) b (hf a) hb) l) bad (EqN (addN (c (f a) w zeroN) (mass A s (exceed A f c))) zeroN))
+                (fun (le : LeN (f a) j) (n : NoN (c (f a))) => n w zeroN hw is_zero
+                  (fun (v : Count) => EqN (addN v (mass A s (exceed A f c))) zeroN)
+                  (nat_congr (addN zeroN) (mass A s (exceed A f c)) zeroN (old j c hc
+                    (nat_le_trans b (addN (f a) b) j (nat_le_add_left (f a) b (hf a) hb) l)))))))
+theorem stat_quantile : forall (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) (hu : IsCount u),
+    StatFound (StatTail A d f r u)
+  by term fun (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) (hu : IsCount u) =>
+    stat_ceiling A d f hd hf (StatFound (StatTail A d f r u)) (fun (b : Count) (hb : IsCount b)
+      (bound : forall (j : Count) (c : Count -> SelectN), Cut j c -> LeN b j -> EqN (mass A d (exceed A f c)) zeroN) =>
+      stat_search (StatTail A d f r u) (stat_tail_up A d f r u hd hf hr) (stat_tail_dec A d f r u hd hf hr hu) b hb
+        (fun (c : Count -> SelectN) (hc : Cut b c) =>
+          nat_symm (mass A d (exceed A f c)) zeroN (bound b c hc (nat_le_refl b))
+            (fun (v : Count) => LeN (mulN v r) u) (nat_zero_le u hu)))
+theorem stat_quantile_mono : forall (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) (g : Cost A) (hg : IsCost A g) (le : LeCost A f g) (x : Count) (y : Count) (hy : IsCount y) (qx : StatLeast (StatTail A d f r u) x) (qy : StatLeast (StatTail A d g r u) y),
+    LeN x y
+  by term fun (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) (g : Cost A) (hg : IsCost A g) (le : LeCost A f g) (x : Count) (y : Count) (hy : IsCount y) (qx : StatLeast (StatTail A d f r u) x) (qy : StatLeast (StatTail A d g r u) y) =>
+    both_right (LeN x y -> StatTail A d f r u y) (StatTail A d f r u y -> LeN x y) (qx y hy)
+      (fun (c : Count -> SelectN) (hc : Cut y c) =>
+        nat_le_trans (mulN (mass A d (exceed A f c)) r) (mulN (mass A d (exceed A g c)) r) u
+          (nat_mul_le_mul_right (mass A d (exceed A f c)) (mass A d (exceed A g c)) r hr
+            (mass_le A d (fun (a : A) => LtN y (f a)) (fun (a : A) => LtN y (g a))
+              (exceed A f c) (exceed A g c) hd
+              (fun (a : A) => cut_decides y c hc (f a) (hf a))
+              (fun (a : A) => cut_decides y c hc (g a) (hg a))
+              (fun (a : A) (l : LtN y (f a)) => nat_le_trans (succN y) (f a) (g a) l (le a))))
+          (both_left (LeN y y -> StatTail A d g r u y) (StatTail A d g r u y -> LeN y y) (qy y hy) (nat_le_refl y) c hc))
+theorem stat_quantile_exact : forall (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) (g : Cost A) (hg : IsCost A g) (le : LeCost A f g) (x : Count) (y : Count) (hy : IsCount y) (qx : StatLeast (StatTail A d f r u) x) (qy : StatLeast (StatTail A d g r u) y) (hx : IsCount x) (back : LeCost A g f),
+    EqN x y
+  by term fun (A : Type) (d : Dist A) (f : Cost A) (r : Count) (u : Count) (hd : IsDist A d) (hf : IsCost A f) (hr : IsCount r) (g : Cost A) (hg : IsCost A g) (le : LeCost A f g) (x : Count) (y : Count) (hy : IsCount y) (qx : StatLeast (StatTail A d f r u) x) (qy : StatLeast (StatTail A d g r u) y) (hx : IsCount x) (back : LeCost A g f) =>
+    nat_le_antisymm x y hx (stat_quantile_mono A d f r u hd hf hr g hg le x y hy qx qy)
+      (stat_quantile_mono A d g r u hd hg hr f hf back y x hx qy qx)
