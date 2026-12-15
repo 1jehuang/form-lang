@@ -562,6 +562,39 @@ accessed bits with stale TSS and changed saved state, not a cold boot.
 | Warm, every second read | 1027 / 1028 | 264 | 238 |
 | Cold, every read | 871 / 872 | 219 | 119 |
 
+### Paired settlement and dispatch through OUT
+
+**Proof.** Unlike `FinalAccounts.close` above, which connects separate ABI
+projections, [ServicePlatformPaid.first](../FormLang/Architecture/ServicePlatformPaid.lean)
+threads the executing CPUs through both exits. It assumes `Handoff`, `Started`,
+`Within B lsr`, `Console p j` and a schedule of length `k + 49`. In this warm
+word model, `Complete.exact` accepts exactly the four fuels `(60, n, 62, l)`.
+Here `n` and `l` count whole handlers through dispatch, not just serial rows.
+
+In `Complete.chain`, each [Sent](../FormLang/Architecture/ServicePlatformSettleDispatch.lean)
+continues past reset RET: 1024 SCAS iterations check the wiped words, then
+[finish and stale reserve](../FormLang/Architecture/ServicePlatformSettlePair.lean)
+both execute on the live ledger, returning 1 and 0 respectively. A's dispatch
+selects B. `Selected` and `Entered` carry that state into B's restoration
+and translated call without assuming a fresh ledger. B's dispatch selects
+no job and supplies the CPU for [DONE](../FormLang/Architecture/ServicePlatformDone.lean).
+`Complete.report` gives the wire and final OUT (`0xf4`, value 16), before HLT.
+
+Replies and nonreserved bytes match the device-only run. Both private regions
+are zero, both slots inactive and user tables intact. Both quota rows satisfy
+`Held … 1 true` and `NoReplay`. [ServicePlatformPaidKeep.kept](../FormLang/Architecture/ServicePlatformPaidKeep.lean)
+preserves these memory and quota properties at every successful DONE prefix
+even with a different polling oracle. It does not require that oracle to progress.
+
+**Observed fixture.** In the [staged witness](../scripts/proof-witness/Check.lean),
+only the cold, always-ready pair takes this path. From `0x100521`, `checkSettle`
+observed 1258 / 1259 steps (A / B), then `checkRetire` observed 31 / 30 more
+through dispatch. The fixture checks both quota rows after each dispatch and
+passes the resulting CPUs to B and DONE. These are modeled steps, not a
+continuous physical execution or a timing guarantee.
+
+### Separate loader and interrupt projections
+
 `ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
 yields. `ServiceAccounts.close` starts retirement from guest A's entry ledger,
 not a fresh initialization. Table indexing, translation-only cache preparation
