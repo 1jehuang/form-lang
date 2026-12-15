@@ -65,7 +65,7 @@ theorem live (h : ServicePlatform.Handoff initial ram)
     Live ram out.user (publish y) (afterStores m) := by
   have kept := ServicePlatformExitBytes.kept h start c r ret same
   have reg (a : Nat) (lo : 0x1010ae ≤ a) (hi : a < 0x1010b8) : afterStores m a = ram a :=
-    (kept a (.inr (.inl ⟨lo,hi⟩))).trans (ServicePlatformIntDescriptor.off _ _ _ (by omega))
+    (kept a (.inr (.inl ⟨by omega,hi⟩))).trans (ServicePlatformIntDescriptor.off _ _ _ (by omega))
   obtain ⟨idtr,desc,pc⟩ := ServicePlatformIntRead.exit_lookup h reg
     (fun a lo hi => kept a (.inr (.inr ⟨lo,hi⟩)))
   obtain ⟨root,other,md⟩ := ServicePlatformExitRecord.record h start c r ret same

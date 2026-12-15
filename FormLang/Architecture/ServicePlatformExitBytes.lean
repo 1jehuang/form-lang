@@ -16,7 +16,7 @@ open ServicePlatformInvokePost renaming post → afterStores
 open ServicePlatformInvoke (Pending)
 
 def Key (a : Nat) := (0x100000 ≤ a ∧ a < 0x101000) ∨
-  (0x1010ae ≤ a ∧ a < 0x1010b8) ∨ (0x102810 ≤ a ∧ a < 0x102820)
+  (0x101010 ≤ a ∧ a < 0x1010b8) ∨ (0x102810 ≤ a ∧ a < 0x102820)
 
 private theorem walk (a : Nat) (lo : a < 0x103000) (n : Bytes) (u : Tenant) :
     ServicePlatformUserTextWalk.post n u a = n a := by
