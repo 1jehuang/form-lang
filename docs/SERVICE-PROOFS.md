@@ -506,8 +506,10 @@ Given `Handoff` and a successful `ServicePlatformTerminalRun.run`,
 [ServicePlatformRouteCharge.paths](../FormLang/Architecture/ServicePlatformRouteCharge.lean)
 recovers both [Routed](../FormLang/Architecture/ServicePlatformRoute.lean)
 traces and the DONE path from that same run. B starts polling at A's actual
-read count. Each guard starts at [ServicePlatformRouteStep.beginAt](../FormLang/Architecture/ServicePlatformRouteStep.lean)
-(`0x100383`, after a projected CALL). It executes 11 decoded instructions
+read count.
+The 28 instructions from CLD through the receipt
+CALL deliver the guard state at `0x100383`. The [guard](../FormLang/Architecture/ServicePlatformRouteStep.lean)
+uses that state rather than sampling a new frame. It executes 11 decoded instructions
 to the formatter at `0x1003cc`, checking vector 129, status 1 and the value
 range. The row retains the incoming branch state, including the loaded
 result pointer and computed CF and ZF (both clear), rather than restoring
@@ -518,14 +520,36 @@ With a matching `ServicePlatformLaunch.Run`, `ServicePlatformRouteCharge.price`
 adds the two guards without changing row fuels or the prior totals:
 `subtotal k n l i = ServicePlatformFinal.total k n l + i + 2 * 11`
 `= k + 24482 + 3j`, between `k + 24839` and `25311 + 3j` inclusive.
-Both subtotals count projected instructions, not cycles or wall-clock time.
-Neither is a hardware release test.
+`charged` adds both 28-step entries. `setup` adds both 15-step return
+classifiers and call setups, giving
+`ServicePlatformRouteCharge.throughSetup k n l i = k + 24568 + 3j`. The original subtotal already includes both
+reset bodies and their RETs. These are projected instruction counts, not
+cycles, physical quota enforcement or a hardware release test.
 
-The [staged witness](../scripts/proof-witness/Check.lean) calls `enter` in
-`checkExitRow` and `checkShutdownB`, checks the formatter PC and flags and
-runs each row from that state. `checkRouteControls` rejects vectors 128 and
-130, status 2, value 256, status zero with a nonzero value, and six opcode
-mutations. The zero/zero pair reaches the formatter with CF clear and ZF set.
+### One normalized exit from CLD through reset RET
+
+[ServicePlatformHandler.execute](../FormLang/Architecture/ServicePlatformHandler.lean)
+requires both `Routed lsr m x t n i` and `ServicePlatformExitCuts.Input i m x (entry t) y`.
+For one handler it proves a single run from `start x` to `returned t y`:
+`count n = 28 + 11 + n + 15 + 11284`. After entry and guard, the `n`-step
+receipt row returns to `0x100295`. The classifier and setup execute two
+nested CALLs, saving `0x100307` then `0x100521`. Reset takes 11,283 steps
+plus RET, preserving the row's read cursor and log.
+
+`ServicePlatformHandler.cut` supplies a state for every prefix up to `count n`.
+Another oracle reaches that state if it agrees below the prefix's read count.
+The suffix reaches the same return state on the **original** oracle.
+[ServicePlatformHandlerStop.exact](../FormLang/Architecture/ServicePlatformHandlerStop.lean)
+makes this the unique fuel reaching `0x100521`. The next instruction is
+outside the runner's model, not a hardware halt. The [step function](../FormLang/Architecture/ServicePlatformHandlerStep.lean)
+uses a static delivery snapshot for non-reset caller code and a warm
+supervisor view. Only reset fetches instructions from live current words.
+
+The [staged witness](../scripts/proof-witness/Check.lean) uses `ServicePlatformRouteStep.handler`
+in `checkExitRow` and `checkShutdownB` and checks saved registers, stack,
+return PC, CR3 and DF. `checkResetCall` checks both jobs' nested frames.
+Controls cover bad stack, CS, root, vector, status, range and instruction
+bytes. The zero/zero pair reaches the formatter with CF clear and ZF set.
 
 The continuation uses the first A-root case and identity `gf` for B delivery. Cold means cleared low-walk
 accessed bits with stale TSS and changed saved state, not a cold boot.
