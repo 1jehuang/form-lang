@@ -4,10 +4,12 @@ from hashlib import sha256
 import importlib
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 native = importlib.import_module('native-build')
@@ -79,6 +81,67 @@ class NativeReplay(unittest.TestCase):
         self.assertEqual(stage3, expected)
         self.assertEqual(stage3, stage2)
         self.assertIn(f', {steps} steps', log)
+
+    def test_stage1_proof_subject(self):
+        # A different compiler could reproduce itself too. Reify the actual
+        # RV64-produced prefix words as a Stmt, then compare the entire tree
+        # with the subject of stage1_spec by definitional equality.
+        work = self.root/'proof'
+        work.mkdir()
+        for path in (BOOT.parent/'FormLang').glob('*.form'):
+            shutil.copyfile(path, work/path.name)
+        client = work/'ReplaySubject.form'
+
+        def check(data):
+            stream = iter(data)
+
+            def number(immediate=False):
+                n = next(stream)
+                if immediate and n in (oracle.IN, oracle.OUT):
+                    return 'src' if n == oracle.IN else 'dst'
+                self.assertLessEqual(n, 20)
+                return f'w{n}' if n else 'zeroN'
+
+            def statement():
+                tag = next(stream)
+                if tag == 1:
+                    return f'(sequence {statement()} {statement()})'
+                if tag == 2:
+                    return f'(ifz {number()} {statement()} {statement()})'
+                if tag == 3:
+                    return f'(whilenz {number()} {statement()})'
+                self.assertEqual(tag, 0)
+                op = next(stream)
+                name = ('li', 'addI', 'subI', 'ld', 'st')[op]
+                args = [number(), number(immediate=op == 0)]
+                if op in (1, 2):
+                    args.append(number())
+                else:
+                    self.assertEqual(next(stream), 0)
+                return f'(basic ({name} {" ".join(args)}))'
+
+            body = textwrap.indent(textwrap.fill(statement(), width=100), '  ')
+            self.assertIsNone(next(stream, None))
+            client.write_text(f'''import StageMain
+def replayInput : Count -> Count -> Stmt := fun (src : Count) (dst : Count) =>
+{body}
+theorem rowAgreement : forall (src : Count) (dst : Count) (P : Stmt -> Prop),
+  P (stage1 src dst) -> P (replayInput src dst)
+  by term fun (src : Count) (dst : Count) (P : Stmt -> Prop) (h : P (stage1 src dst)) => h
+''')
+            return subprocess.run([BOOT.parent/'form', '--check', client], cwd=BOOT.parent,
+                                  env={'PATH': ''}, capture_output=True, text=True, timeout=30)
+
+        data = [v for v, in struct.iter_unpack('<Q', self.serialized)]
+        self.assertEqual(data, oracle.serialize(self.stage1.decode('ascii')))
+        result = check(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('checked rowAgreement by term', result.stdout.splitlines())
+        self.assertEqual(data[8:13], [0, 0, 3, 1, 0])  # L 3 1
+        data[11] = 2
+        result = check(data)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.strip(), 'declaration rowAgreement failed type checking')
 
     def test_distinct_and_empty_outputs(self):
         for value in (41, 42, MAX):

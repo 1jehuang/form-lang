@@ -27,6 +27,23 @@ cost vector. It does not guarantee termination of arbitrary programs or
 identify their cost with compilation cost. These are modeled word fetches,
 not evidence of a physical loader, hardware timing or host executable run.
 
+## Which program was checked?
+
+`python3 scripts/test-replay-native.py -v` uses the RV64 compiler's actual
+serialized output for `bootstrap/stage1.form`. It checks all 2,172 words
+against an independent serialization of the 718 prefix rows, including
+padding and both branch arms. The test constructs a Form statement from
+those words, replacing only the ABI load immediates with `src` and `dst`.
+The Form checker accepts the identity function as a proof that any
+predicate of `stage1 src dst` holds of that reconstructed statement. The
+same proof fails at `rowAgreement` if the initial `L 3 1` becomes `L 3 2`.
+This tests agreement with the shipping fixture. The external test's
+translation from words to constructors is not a kernel theorem or a build
+dependency.
+
+[BootBuild](FORM-SELFHOST.md) constructs the initial memory and uses the
+self-built compiler for every admitted Sys text, not just this fixture.
+
 ## Checker evidence
 
 Run each endpoint independently from the repository root:
