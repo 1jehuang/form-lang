@@ -8,12 +8,14 @@ namespace FormLang.Architecture.BootRestore
 open Backend.X64 Backend.X64Trap BootInterrupt BootPair
 open Sys.X86Trap (St cpl canonical term run_pops)
 
-def execute (b : ByteArray) (s : St) : Option St := do
-  let code := b.extract 0x135c 0x1383
+def executeCode (code : ByteArray) (s : St) : Option St := do
   guard (code.extract 0 10 == ⟨#[0x31,0xc0,0x8e,0xd8,0x8e,0xc0,0x8e,0xe0,0x8e,0xe8]⟩)
   let post ← runBytes 15 (code.extract 10 33).data.toList s
   guard (code.extract 33 37 == ⟨#[0x48,0x83,0xc4,0x10]⟩)
   runBytes 1 (code.extract 37 39).data.toList {post with rsp := post.rsp + 2}
+
+def execute (b : ByteArray) (s : St) : Option St :=
+  executeCode (b.extract 0x135c 0x1383) s
 
 private theorem decoded {b : ByteArray} (cert : PairedImage.accept b = true) (s : St) :
     execute b s = (Sys.X86Trap.run (Sys.X86Trap.pops regs) s).bind
@@ -21,7 +23,7 @@ private theorem decoded {b : ByteArray} (cert : PairedImage.accept b = true) (s 
   have pops : runBytes 15 (bytes (restore bootRegs)) s =
       Sys.X86Trap.run (Sys.X86Trap.pops regs) s :=
     (bytes_execute (restore bootRegs) s).trans (run_restore bootRegs s)
-  unfold execute
+  unfold execute executeCode
   rw [PairedImage.restore_site cert]
   have popBytes : (PairedImage.restoreBytes.extract 10 33).data.toList =
       bytes (restore bootRegs) := by decide +kernel
@@ -91,6 +93,39 @@ private theorem Retained.word {i y z} (h : Retained i y z) (s : St) (k : Nat)
     (hk : k < 15 ∨ (17 ≤ k ∧ k < 22)) :
     (view z i s).mem ((view z i s).rsp+k) = (view y i s).mem ((view y i s).rsp+k) := by
   simp only [view,Nat.mul_add,aligned i,h k hk]
+
+open Sys.X86Trap (run Ins step upd) in
+private theorem transferAux (rs : List Nat) (s : St) (m : Nat → Nat) {u : St}
+    (agree : ∀ k, k < rs.length ∨ (rs.length + 2 ≤ k ∧ k < rs.length + 7) →
+      m (s.rsp+k) = s.mem (s.rsp+k))
+    (done : (run (rs.map Ins.pop) s).bind
+      (fun p => term .iretq {p with rsp := p.rsp+2}) = some u) :
+    (run (rs.map Ins.pop) {s with mem := m}).bind
+      (fun p => term .iretq {p with rsp := p.rsp+2}) = some {u with mem := m} := by
+  induction rs generalizing s with
+  | nil =>
+    simp only [List.map_nil,run,Option.bind_some,term,cpl,Nat.add_assoc] at done ⊢
+    rw [agree 2 (by decide),agree 3 (by decide),agree 4 (by decide),
+      agree 5 (by decide),agree 6 (by decide)]
+    split at done
+    · next h => rw [ite_eq_left h]; cases done; rfl
+    · contradiction
+  | cons a rs ih =>
+    simp only [List.map_cons,run,step,Option.bind_some] at done ⊢
+    have head : m s.rsp = s.mem s.rsp := agree 0 (by simp)
+    rw [head]
+    refine ih {s with gpr := upd s.gpr a (s.mem s.rsp), rsp := s.rsp+1} ?_ done
+    intro k hk
+    simp only [Nat.add_assoc]
+    exact agree (1+k) (by simp only [List.length_cons]; omega)
+
+/-- Changing memory outside the consumed words changes only the returned memory. -/
+theorem transfer {b : ByteArray} {i : Bool} {x y : XSt} {scratch u : St}
+    (ok : PairedImage.accept b = true) (r : Retained i x y)
+    (done : execute b (view x i scratch) = some u) :
+    execute b (view y i scratch) = some {u with mem := (view y i scratch).mem} := by
+  rw [decoded ok] at done ⊢
+  exact transferAux regs.reverse (view x i scratch) (view y i scratch).mem (r.word scratch) done
 
 /-- Return after interference, with no constraint on the current CPU registers
 or on memory outside the twenty restored slots. -/
