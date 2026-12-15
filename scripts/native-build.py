@@ -21,6 +21,8 @@ def address(word):
 
 
 def compile_bytes(data, compiler, kind, *, need_image=False):
+    if not 0 < len(data) <= MAX_TEXT or 0 in data:
+        raise ValueError('invalid compiler text span')
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='form.') as work:
         tmp = Path(work).resolve()
         snapshot = tmp/'text'
@@ -59,7 +61,7 @@ def compile_bytes(data, compiler, kind, *, need_image=False):
 def verify(image, claims, compiler):
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='proof.') as work:
         root = Path(work).resolve()
-        for i, (rule, name, frame) in enumerate(form_source.frames(image, claims)):
+        for i, (rule, names, frame) in enumerate(form_source.frames(image, claims)):
             checker = root/f'{rule}.elf'
             if not checker.exists():
                 kernel, declarations = form_source.parse((ROOT/f'bootstrap/{rule}.form').read_bytes())
@@ -77,8 +79,14 @@ def verify(image, claims, compiler):
             loaders = ['-device', f'loader,file={snapshot},addr={base},force-raw=on']
             with halted(checker, tmp, loaders, expected_input=(base, data)) as dump:
                 if dump(base, 8, 'verdict') != struct.pack('<Q', 1):
-                    raise ValueError(f'theorem {name} failed')
-            print(f'checked {name} by {rule}')
+                    if rule == 'term':
+                        index, = struct.unpack('<Q', dump(base-8, 8, 'failed-index'))
+                        if 1 <= index <= len(names):
+                            raise ValueError(f'declaration {names[index-1]} failed type checking')
+                        raise ValueError('invalid dependent proof module')
+                    raise ValueError(f'theorem {names[0]} failed')
+            for name in names:
+                print(f'checked {name} by {rule}')
 
 
 def build(source, output, compiler, kind, reference=None, check=False):

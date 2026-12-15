@@ -2,6 +2,9 @@
 import re
 import struct
 
+import form_registers
+import form_terms
+
 
 def register(digits):
     if len(digits) > 2 or int(digits) > 26:
@@ -14,12 +17,25 @@ def parse(data, *, proof_only_allowed=False):
     if re.fullmatch(rb'[SIWALPMRTF0-9\s]+', data) and data.strip():
         return data, {}
     body, claims, proved = [], {}, {}
+    module = form_terms.Module()
+    named = False
     for line in data.splitlines():
         line = line.partition(b'#')[0].strip()
         if not line:
             continue
+        if not body and not claims and line.split(None, 1)[0] == b'registers':
+            named = True
+        if named and not claims and line.split(None, 1)[0] not in (b'theorem', b'def'):
+            body.append(line)
+            continue
         if not claims and re.fullmatch(rb'[SIWALPMRTF0-9 \t]+', line):
             body.append(line)
+            continue
+        if line.split(None, 1)[0] == b'def' or re.search(rb'\bby\s+term\b', line):
+            name = module.add(line)
+            if name in claims:
+                raise ValueError('duplicate theorem name')
+            claims[name] = module
             continue
         logic = re.fullmatch(rb'theorem\s+(\w+)\s*:\s*(.+?)\s+by\s+logic\s+(.+)', line)
         if logic:
@@ -67,14 +83,18 @@ def parse(data, *, proof_only_allowed=False):
         claims[name] = (register(dest), terms)
     if not body and not (proof_only_allowed and claims):
         raise ValueError('missing Form program (use --check for proof modules)')
-    return b'\n'.join(body), claims
+    return form_registers.lower(body) if named else b'\n'.join(body), claims
 
 
 def frames(image, claims):
+    names = [n for n, claim in claims.items() if isinstance(claim, form_terms.Module)]
+    if names:
+        # All definitions and explicit proofs share one ordered native environment.
+        yield 'term', [n.decode() for n in names], claims[names[0]].frame()
     for name, claim in claims.items():
         if isinstance(claim, bytes):
-            yield 'logic', name.decode(), claim
-    affine = {k: v for k, v in claims.items() if not isinstance(v, bytes)}
+            yield 'logic', [name.decode()], claim
+    affine = {k: v for k, v in claims.items() if isinstance(v, tuple)}
     if not affine:
         return
     # Only these instructions are affine on the ring of RV64 words.
@@ -85,7 +105,7 @@ def frames(image, claims):
             raise ValueError('affine requires only RV64 register loads (L) and additions (P)')
     for name, (dest, terms) in affine.items():
         header = struct.pack('<3Q', len(image)//32, len(terms), dest)
-        yield 'affine', name.decode(), header + image + b''.join(struct.pack('<2Q', *t) for t in terms)
+        yield 'affine', [name.decode()], header + image + b''.join(struct.pack('<2Q', *t) for t in terms)
 
 
 def logical_frame(statement, proof, variable=None):

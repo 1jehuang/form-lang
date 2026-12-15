@@ -13,10 +13,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ('bootstrap.sh', 'form_source.py', 'native-build.py', 'native_artifact.py', 'rv64_guest.py',
-           'compile-image.sh', 'bootstrap-rebuild.py')
-INPUTS = ('logic.form', 'affine.form', 'native.form', 'native.elf', 'native.sha256', 'seed.elf', 'pipeline.form',
-          'stage1.form', 'compiler.sha256', 'stage2.sha256', 'replay.sha256')
+SCRIPTS = ('bootstrap.sh', 'form_source.py', 'form_registers.py', 'form_terms.py',
+           'native-build.py', 'native_artifact.py', 'rv64_guest.py', 'compile-image.sh',
+           'bootstrap-rebuild.py')
+INPUTS = ('logic.form', 'affine.form', 'term.form', 'native.form', 'native.elf',
+          'native.sha256', 'seed.elf', 'pipeline.form', 'stage1.form', 'compiler.sha256',
+          'stage2.sha256', 'replay.sha256')
 
 
 def main():
@@ -26,7 +28,7 @@ def main():
         kit = Path(tmp).resolve()
         for folder, names in [('bootstrap', INPUTS), ('scripts', SCRIPTS),
                               ('examples', ('double.form',)),
-                              ('FormLang', ('Ledger.form', 'BoundLedger.form'))]:
+                              ('FormLang', ('Ledger.form', 'BoundLedger.form', 'Equality.form'))]:
             (kit/folder).mkdir()
             for name in names:
                 shutil.copy2(ROOT/folder/name, kit/folder/name)
@@ -43,7 +45,8 @@ def main():
                        check=True, timeout=480)
         for args in (['examples/double.form', 'out/double.elf', 'out/native3.elf'],
                      ['--check', 'FormLang/Ledger.form'],
-                     ['--check', 'FormLang/BoundLedger.form']):
+                     ['--check', 'FormLang/BoundLedger.form'],
+                     ['--check', 'FormLang/Equality.form']):
             subprocess.run(['python3', 'scripts/native-build.py', *args], cwd=kit, env=env,
                            check=True, timeout=60)
         source = (kit/'bootstrap/native.elf').read_bytes()

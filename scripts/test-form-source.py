@@ -8,6 +8,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def declarations(text):
+    return sum(line.lstrip().startswith(('theorem ', 'def ')) for line in text.splitlines())
+
+
 def main(tmp):
     source, output = tmp/'test.form', tmp/'out'
 
@@ -21,7 +25,7 @@ def main(tmp):
             assert output.read_bytes() == b'prior'
         else:
             assert not result.returncode, result
-            assert result.stdout.count('checked ') == text.count('theorem '), result
+            assert result.stdout.count('checked ') == declarations(text), result
             return output.read_bytes()
 
     sample = (ROOT/'examples/double.form').read_text()
@@ -38,6 +42,7 @@ def main(tmp):
     run(sample.replace('7 by', '18446744073709551616 by'), 'unsigned 64-bit')
     run(sample.replace('preserved', 'double'), 'duplicate theorem')
     run(sample + 'F', 'expected Sys program')
+
     def check(text, error=None):
         source.write_text(text)
         result = subprocess.run([sys.executable, ROOT/'scripts/native-build.py', '--check', source],
@@ -45,7 +50,48 @@ def main(tmp):
         if error:
             assert result.returncode == 1 and error in result.stderr, result
         else:
-            assert result.returncode == 0 and result.stdout.count('checked ') == text.count('theorem '), result
+            assert result.returncode == 0 and result.stdout.count('checked ') == declarations(text), result
+
+    equality = (ROOT/'FormLang/Equality.form').read_text()
+    check(equality)
+    check('def Id : forall (A : Type), A -> A := fun (A : Type) (x : A) => x\n'
+          'theorem identity : forall (P : Prop), P -> P by term fun (P : Prop) (h : P) => h\n'
+          'theorem beta : forall (P : Prop), P -> P by term fun (P : Prop) => identity (Id Prop P)')
+    check('def U : Type30 := Type29')
+    check('def bad : Type := bad', 'unknown term name')
+    check('def bad : Type := later\ndef later : Type := Prop', 'unknown term name')
+    check('def x : Type := Prop\ntheorem x : P -> P by logic intro; exact 1', 'duplicate theorem')
+    for bad in (
+        'def bad : Type := Type',
+        'def bad : Type29 := Type29',
+        'def bad : Prop := Prop',
+        'def bad : Type := forall (A : Type), A',
+        'theorem bad : Type by term Prop',
+        'theorem bad : forall (P : Prop), P by term fun (P : Prop) => P',
+        'theorem bad : forall (P : Prop) (Q : Prop), P -> Q by term fun (P : Prop) (Q : Prop) (p : P) => p',
+        'theorem bad : forall (P : Prop) (p : P), p by term fun (P : Prop) (p : P) => p',
+        'def bad : Prop := (fun (A : Type) => Prop) Type',
+        'def bad : Prop := Prop Prop',
+        'def bad : Prop := fun (A : Prop) (x : A) (y : x) => y',
+        'theorem bad : forall (A : Type) (x : A) (y : A), Eq A x y by term '
+        'fun (A : Type) (x : A) (y : A) => refl A x',
+        # The first x must not be captured by the y binder during substitution.
+        'theorem bad : forall (A : Type) (x : A) (y : A), Eq A ((fun (z : A) (u : A) => z) x y) y '
+        'by term fun (A : Type) (x : A) (y : A) => refl A y',
+        'def bad : forall (A : Type) (B : A -> Type) (f : forall (a : A), B a) (x : A) (y : A), B y '
+        ':= fun (A : Type) (B : A -> Type) (f : forall (a : A), B a) (x : A) (y : A) => f x',
+    ):
+        check(equality + '\n' + bad, 'declaration bad failed type checking')
+    named = 'registers x y result\nresult = x + y\n'
+    combined = named + 'theorem add : out2 = in0 + in1 by affine\n' + equality
+    assert run(combined) == run('P 2 0 1')
+    for kind in ('elf', 'form', 'serialized'):
+        run(combined + '\ndef bad : Type := Type', 'declaration bad failed', kind)
+    run('registers x x\nx = 1', 'distinct register')
+    run('registers x\ngoto absent', 'unknown label')
+    run('registers x\nx = [x + 1', 'missing ]')
+    run('registers x\nx = unknown', 'expected register')
+    print('PASS: native dependent proofs, universes, capture avoidance and proof erasure')
 
     ledger = (ROOT/'FormLang/Ledger.form').read_text()
     check(ledger)

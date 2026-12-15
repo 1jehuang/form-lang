@@ -117,6 +117,44 @@ theorem commuted : out2 = in1 + in0 by affine
 `P` writes a sum, `L` loads a constant, and `S` sequences two statements.
 After the Sys program, write one theorem per line. `#` starts a comment.
 
+For a named program, list the registers in order, starting at register 0:
+
+```text
+registers x y result
+result = x + y
+theorem commuted : out2 = in1 + in0 by affine
+```
+
+In this notation `+` wraps, `-` saturates at zero, and expressions associate
+left. `[address]` loads a word or stores it on the left of `=`. Labels take
+the form `loop:`. Use `goto loop` or `if x != 0 goto loop`. Comparisons are
+unsigned. Unnamed registers above the declared list are compiler scratch.
+`bootstrap/term.form` is a complete example.
+
+### Dependent types and proof terms
+
+```text
+def Id : forall (A : Type), A -> A := fun (A : Type) (x : A) => x
+theorem keep : forall (P : Prop), P -> P by term fun (P : Prop) (h : P) => h
+```
+
+Run `scripts/native-build.py --check FormLang/Equality.form` for a complete
+definition of equality with reflexivity, symmetry, transitivity, congruence
+and a dependent function example. A `def` is a transparent, nonrecursive
+definition. A `theorem` needs a proposition as its target. Both can refer to
+earlier explicit declarations. `forall (x : A), B` is a dependent function
+type. `A -> B` is the nondependent case. Space applies a function, left to
+right. Use parentheses around arguments containing binders or applications.
+
+The Form kernel checks the declared types and witnesses, normalizes beta
+redexes with capture-avoiding substitution, and compares canonical terms.
+`Prop` is impredicative. `Type`, `Type1`, ..., `Type30` are successive
+universes, not silently interchangeable. There are no axioms, recursive
+definitions, implicit arguments, eta conversion or proof irrelevance in
+this fragment. Resource exhaustion rejects the module. Definitions and
+proofs are erased, not compiled into runtime functions. Only the `affine`
+rule below directly binds a claim to the accompanying machine instructions.
+
 ### Register equalities (`by affine`)
 
 `in0` through `in26` denote arbitrary initial register values. `outN` denotes
@@ -190,9 +228,11 @@ Abstract propositions do not assert properties of the executable.
 
 ### Trust boundary
 
-The build trusts the native compiler and lowering,
-the Form checker, QEMU and Python source framing, instruction admission and
-transport. It does not replace the existing Lean proofs or certify the checker.
+The build trusts the native compiler and lowering, the Form checkers, QEMU,
+and Python source framing, instruction admission and transport. The checker
+for explicit terms receives syntax, not inferred types or reduction answers.
+The Lean development remains a separate reference. These checks do not
+certify the proof kernel or the entire Lean library.
 
 ## Building without Lean (native self-hosting)
 
