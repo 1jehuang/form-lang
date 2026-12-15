@@ -26,6 +26,10 @@ def pull (t : Tenant) (pc n : Nat) (m : Bytes) (expected : ByteArray) :
   guard (code == expected)
   return (code, next)
 
+/-- The next fetch switches to the low walk of A only on a matching root. -/
+def underA (next : XSt) (m : Bytes) : Option (XSt × Bytes) :=
+  if next.m.cr3 == Sys.KBootPages.root .a * 4096 then some (next,m) else none
+
 /-- Execute MOV EAX, JMP, store current, load RCX from the live job,
 then MOV CR3. The second read sees the first read's page-table marks. -/
 def beginJob (t : Tenant) (x : XSt) (m : Bytes) : Option (XSt × Bytes) := do
@@ -34,8 +38,7 @@ def beginJob (t : Tenant) (x : XSt) (m : Bytes) : Option (XSt × Bytes) := do
   let (code, m₂) ← pull t (0x100125 + le gate 6 4) 15 m₁ before
   let published := put m₂ (le code 4 4) (selected.r 0)
   let next := switch selected (word published (selected.r 0 + le code 11 1))
-  guard (next.m.cr3 == Sys.KBootPages.root .a * 4096)
-  return (next, published)
+  underA next published
 
 /-- Under root A, load the kernel stack, store RSP0, then lower RSP
 onto the actual frame delivered to the slot-addressed restore. -/
