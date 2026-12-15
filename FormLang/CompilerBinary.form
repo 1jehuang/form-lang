@@ -1,0 +1,76 @@
+import Compiler
+import CompilerWire
+import IsaFetch
+import SelfHostData
+
+# A fetched instruction is witnessed only by four reads of the fixed
+# instruction memory and the decoder. The register/data state can change
+# arbitrarily during Steps. No machine code object is a parameter here.
+def ReadRecord : Regs -> Count -> Record -> Prop :=
+  fun (m : Regs) (a : Count) (w : Record) => forall (P : Prop),
+    (Reads m a (opcode w) -> Reads m (addN a w1) (argA w) ->
+      Reads m (addN a w2) (argB w) -> Reads m (addN a w3) (argC w) -> P) -> P
+def recordPC : Count -> Count -> Count := fun (base : Count) (p : Count) => addN base (timesI p w4)
+def fetchW : Regs -> Count -> Count -> Fetch :=
+  fun (m : Regs) (base : Count) (len : Count) (p : Count) (i : Instr) => forall (Z : Prop),
+    (forall (w : Record), Within len p -> ReadRecord m (recordPC base p) w ->
+      decodeRecord w (EqI i) -> Z) -> Z
+
+# Four independent address calculations. No correctness premise connecting
+# two fetchers is assumed, and the memory graph has no semantic metadata.
+def Placed : Regs -> Count -> Record -> Prop :=
+  fun (m : Regs) (a : Count) (w : Record) => forall (j : Count) (v : Count),
+    Field w j v -> Reads m (addN a j) v
+theorem read_record : forall (m : Regs) (a : Count) (w : Record),
+    Placed m a w -> ReadRecord m (pc a) w
+  by term fun (m : Regs) (a : Count) (w : Record) (h : Placed m a w) (P : Prop)
+    (k : Reads m (pc a) (opcode w) -> Reads m (addN a w1) (argA w) ->
+      Reads m (addN a w2) (argB w) -> Reads m (addN a w3) (argC w) -> P) =>
+    k (h zeroN (opcode w) (fun (R : Regs) (o : R zeroN (opcode w)) (x : R w1 (argA w))
+        (y : R w2 (argB w)) (z : R w3 (argC w)) => o))
+      (h w1 (argA w) (fun (R : Regs) (o : R zeroN (opcode w)) (x : R w1 (argA w))
+        (y : R w2 (argB w)) (z : R w3 (argC w)) => x))
+      (h w2 (argB w) (fun (R : Regs) (o : R zeroN (opcode w)) (x : R w1 (argA w))
+        (y : R w2 (argB w)) (z : R w3 (argC w)) => y))
+      (h w3 (argC w) (fun (R : Regs) (o : R zeroN (opcode w)) (x : R w1 (argA w))
+        (y : R w2 (argB w)) (z : R w3 (argC w)) => z))
+theorem read_assembled : forall (d : Code) (m : Regs) (base : Count), At m base (assemble d) ->
+    forall (p : Count) (i : Instr), Cell d p i -> ReadRecord m (recordPC base p) (encode i)
+  by term fun (d : Code) (m : Regs) (base : Count) (h : At m base (assemble d))
+    (p : Count) (i : Instr) (f : Cell d p i) =>
+    read_record m (recordPC base p) (encode i)
+      (fun (j : Count) (v : Count) (e : Field (encode i) j v) => h (addN (timesI p w4) j) v
+        (fun (P : Regs) (k : forall (q : Count) (n : Instr) (l : Count) (x : Count),
+          Cell d q n -> Field (encode n) l x -> P (addN (timesI q w4) l) x) => k p i j v f e))
+theorem decode_word : forall (i : Instr), WireInstr i -> decodeRecord (encode i) (EqI i)
+  by term fun (i : Instr) (h : WireInstr i) =>
+    symm Prop (decodeRecord (encode i) (EqI i)) (EqI i i) (decode1_encode i h (EqI i))
+      (fun (P : Prop) => P) (instr_refl i)
+theorem fetchW_at : forall (d : Code) (m : Regs) (base : Count), Packed d -> At m base (assemble d) ->
+    forall (p : Count) (i : Instr), Cell d p i -> fetchW m base (span d) p i
+  by term fun (d : Code) (m : Regs) (base : Count) (h : Packed d) (a : At m base (assemble d))
+    (p : Count) (i : Instr) (f : Cell d p i) (Z : Prop)
+    (k : forall (w : Record), Within (span d) p -> ReadRecord m (recordPC base p) w ->
+      decodeRecord w (EqI i) -> Z) =>
+    h Z (fun (hd : Image d) (hw : HasWire d) =>
+      k (encode i) (cell_bound d hd p i f) (read_assembled d m base a p i f) (decode_word i (hw p i f)))
+theorem loaded_codeAt : forall (d : Code) (m : Regs) (base : Count), Packed d -> At m base (assemble d) ->
+    CodeAt (fetchW m base (span d)) zeroN d
+  by term fun (d : Code) (m : Regs) (base : Count) (h : Packed d) (a : At m base (assemble d))
+    (p : Count) (i : Instr) (f : Cell d p i) =>
+    nat_symm (pc p) p (nat_zero_add p (both_left (IsCount p) (LtN p (span d))
+      (cell_bound d (both_left (Image d) (HasWire d) h) p i f)))
+      (fun (q : Count) => fetchW m base (span d) q i) (fetchW_at d m base h a p i f)
+
+# This uses the actual output memory. Unlike loadImg, it does not even
+# require a fresh copy or an initial shape for the memory outside the image.
+def BinaryRun : Regs -> Count -> Code -> MSt -> MSt -> Vec -> Prop :=
+  fun (m : Regs) (base : Count) (d : Code) (s : MSt) (t : MSt) (x : Vec) =>
+    Steps (fetchW m base (span d)) zeroN s (pc (span d)) t x
+theorem source_to_output : forall (a : Stmt), WireStmt a -> forall (m : Regs) (base : Count),
+    At m base (assemble (compileStmt a)) -> forall (s : MSt) (t : MSt) (x : Vec),
+    Eval a s t x -> BinaryRun m base (compileStmt a) s t x
+  by term fun (a : Stmt) (wa : WireStmt a) (m : Regs) (base : Count)
+    (out : At m base (assemble (compileStmt a))) (s : MSt) (t : MSt) (x : Vec) (h : Eval a s t x) =>
+    compile_correct a s t x h (fetchW m base (span (compileStmt a))) zeroN is_zero
+      (loaded_codeAt (compileStmt a) m base (compile_wire a wa) out)
