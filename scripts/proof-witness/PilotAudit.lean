@@ -10,6 +10,7 @@ import FormLang.Architecture.ServicePilotTokenStore
 import FormLang.Architecture.ServicePilotAckBoundary
 import FormLang.Architecture.ServicePilotStoppedCases
 import FormLang.Architecture.ServicePilotStoppedCapture
+import FormLang.Architecture.ServicePilotCutRegression
 
 /-! Development pilot only. Audit the entire imported pilot graph rather
 than a selection of end theorems. In particular, this includes private
