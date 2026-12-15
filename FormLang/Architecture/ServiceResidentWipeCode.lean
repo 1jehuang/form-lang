@@ -82,6 +82,9 @@ structure Plan where
 
 private def rep (c : ByteArray) (i : Nat) : Span := ⟨le c (i+1) 4, le c (i+6) 4⟩
 
+private def storeRuns (c : ByteArray) : List Span :=
+  [⟨le c 8 4,1⟩, ⟨le c 0x14 4,1⟩, ⟨le c 0x20 4,1⟩, rep c 0x28, rep c 0x35, rep c 0x42]
+
 private def zeroRegs (c : ByteArray) : List Nat :=
   ([0x8b,0x8d,0x8f,0x91,0x93,0x95].map fun i => le c i 1 % 8) ++
     ([0x98,0x9b,0x9e,0xa1,0xa4,0xa7,0xaa,0xad].map fun i => 8 + le c i 1 % 8)
@@ -97,8 +100,7 @@ def decode (b : ByteArray) : Plan :=
   let e := b.extract 0x1629 0x163d
   let c := b.extract 0x18000 0x180b3
   ⟨le r 2 1, le e 1 4, le e 11 4, le c 0x7f 4,
-   [⟨le c 8 4,1⟩, ⟨le c 0x14 4,1⟩, ⟨le c 0x20 4,1⟩, rep c 0x28, rep c 0x35, rep c 0x42],
-   [rep c 0x4f, rep c 0x5e, rep c 0x6d], le c 0x86 4,
+   storeRuns c, [rep c 0x4f, rep c 0x5e, rep c 0x6d], le c 0x86 4,
    zeroRegs c, le c 0xaf 1⟩
 
 def ranges : List Span := [⟨0x600000,512⟩, ⟨0x107000,3072⟩, ⟨0x111000,6656⟩]
@@ -107,9 +109,11 @@ def resident : Plan :=
   ⟨1,0x11,0x10,0x12,⟨0x101128,1⟩ :: ⟨0x101130,1⟩ :: ⟨0x1010c4,1⟩ :: ranges,
    ranges,0x11b020,[1,2,3,5,6,7,8,9,10,11,12,13,14,15],0xf4⟩
 
+private theorem storeRuns_eq : storeRuns wipeBytes = resident.stores := by decide +kernel
+
 theorem decoded (h : check b) : decode b = resident := by
   obtain ⟨r,e,c⟩ := checked h
-  simp only [decode,r,e,c,zeroRegs_eq]
+  simp only [decode,r,e,c,storeRuns_eq,zeroRegs_eq]
   decide +kernel
 
 end FormLang.Architecture.ServiceResidentWipe

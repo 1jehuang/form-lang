@@ -81,12 +81,15 @@ theorem cleared (h : check b) (m : Bytes) : Cleared (wipe b m) := by
     unfold Written Scanned
     first | omega | (cases ‹Tenant› <;> simp only [arena,job,root] at * <;> omega)
 
+private theorem table_off (t : Tenant) (a : Nat)
+    (lo : root t * 4096 ≤ a) (hi : a < (root t + 4)*4096) : ¬ Written a := by
+  cases t <;> simp only [root,Written,Scanned] at * <;> omega
+
 /-- Every byte of both four-level page-table blocks survives every prefix. -/
 theorem tables (h : check b) (m : Bytes) (n : Nat) (t : Tenant) (a : Nat)
     (lo : root t * 4096 ≤ a) (hi : a < (root t + 4)*4096) :
-    partialWipe b m n a = m a := by
-  apply (prefix_bounds h m n).2
-  cases t <;> simp only [root,Written,Scanned] at * <;> omega
+    partialWipe b m n a = m a :=
+  (prefix_bounds h m n).2 a (table_off t a lo hi)
 
 private theorem read_eq {m z : Bytes} (a k : Nat)
     (same : ∀ x, a ≤ x → x < a+k → z x = m x) : readLE z a k = readLE m a k := by
@@ -99,19 +102,23 @@ private theorem table_slot (f l i a : Nat) (hl : l < 4) (hi : i < 512)
     (lo : (f+l)*4096 + 8*i ≤ a) (up : a < (f+l)*4096 + 8*i + 8) :
     f*4096 ≤ a ∧ a < (f+4)*4096 := by omega
 
-/-- Preserve the checked live table view, including any earlier A/D bits. -/
-theorem ready_prefix (h : check b) {m : Bytes} (live : Ready b m) (n : Nat) :
-    Ready b (partialWipe b m n) := by
+/-- Any contents of all the wipe targets are compatible with the checked
+live table view, including any earlier A/D bits. -/
+theorem ready_frame {m z : Bytes} (live : Ready b m)
+    (frame : ∀ a, ¬ Written a → z a = m a) : Ready b z := by
   refine ⟨live.image,?_⟩
   intro t l hl i hi
   have eq := live.tables t l hl i hi
   rw [view _ _ i hi] at eq ⊢
   have same (a : Nat) (lo : (root t + l)*4096 + 8*i ≤ a)
-      (up : a < (root t + l)*4096 + 8*i + 8) : partialWipe b m n a = m a :=
+      (up : a < (root t + l)*4096 + 8*i + 8) : z a = m a :=
     let bounds := table_slot (root t) l i a hl hi lo up
-    tables h m n t a bounds.1 bounds.2
+    frame a (table_off t a bounds.1 bounds.2)
   rw [word,read_eq _ 8 same]
   exact eq
+
+theorem ready_prefix (h : check b) {m : Bytes} (live : Ready b m) (n : Nat) :
+    Ready b (partialWipe b m n) := ready_frame live (prefix_bounds h m n).2
 
 theorem ready (h : check b) {m : Bytes} (live : Ready b m) : Ready b (wipe b m) := by
   simpa only [partialWipe,List.take_length,wipe] using ready_prefix h live (writes b).length
