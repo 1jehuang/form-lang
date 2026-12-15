@@ -213,9 +213,7 @@ private theorem linked (ok : ServiceCapstone.check b = some uart) (exit : Exit.c
     (w : Within B lsr) (initial : BootRestore.execute b (view (state b ram) false scratch) = some u)
     (initA : Initial false u) (text : block (load b ram) 0x10035c 39 = PairedImage.restoreBytes.data.toList)
     (fetch : Shim.fetch (block (load b ram) 0x200000 80) u.rip = some (.int 128,2)) :
-    ∃ p : Pair b B lsr, Entries p ram scratch gf retire ∧ p.a.guest.gf = gf ∧ p.d.guest.gf = gf ∧
-      p.a.guest.n + p.d.guest.n + 2 ≤ 95*((ServiceCertificate.job b .a).code.length +
-        (ServiceCertificate.job b .b).code.length) + 152 := by
+    ∃ p : Pair b B lsr, Entries p ram scratch gf retire ∧ p.a.guest.gf = gf ∧ p.d.guest.gf = gf := by
   obtain ⟨cert,shim,_⟩ := ServicePolicy.admission_iff.mp (ServiceCapstone.accepted ok).1
   obtain ⟨paired,receipt⟩ := ServiceCertificate.gate cert
   have ready := initialReady cert ram
@@ -227,13 +225,13 @@ private theorem linked (ok : ServiceCapstone.check b = some uart) (exit : Exit.c
   have savedA : Retained false (save x) (reload service z') :=
     fun j hj => (d.peer j hj).trans (a.own j hj)
   obtain ⟨t,runA,pc,user,same,_⟩ := afterYield paired initA a.invoke a.entry savedA scratch
-  obtain ⟨p,init,fa,fd,cost⟩ := inheritRAM d.ready ok exit gf w
+  obtain ⟨p,init,fa,fd,_⟩ := inheritRAM d.ready ok exit gf w
   have savedB : Retained true (save x') p.a.guest.x := by rw [init]; exact d.own
   obtain ⟨r,run,ip,priv,eq,_⟩ := ServicePeerRestore.resume ok p.a initB d.invoke d.entry savedB
     (successor ok p.a p.initial).2.2 scratch
   refine ⟨p,⟨BootTSS.launched paired,text,u,x,y,z,v,x',y',z',t,r,initial,initA,fetch,a,runB,initB,
     ?_,d,runA,pc,user,init.trans (ServicePeerRestore.inherit_ram same _).symm,?_,run,ip,priv,
-    p.inherited.trans eq.symm⟩,fa,fd,cost⟩
+    p.inherited.trans eq.symm⟩,fa,fd⟩
   · rw [initB.pc]; exact (Shim.targets shim).1
   · rw [init]; rfl
 
@@ -265,27 +263,46 @@ structure Result (p : Pair staged B lsr) (ram : Bytes) (scratch : St)
   release : ServiceCertificate.released staged 33 wire = some (some 42,some 255)
   cost : p.counted + 44 ≤ 23019 + 2*rowBound B
 
-/-- No successful restore, dispatch, schedule, receipt, or memory contents
-are premises. Both initial yields are voluntary, without asynchronous events. -/
-theorem staged_execute (ram : Bytes) (scratch : St) (gf : Nat → Nat) (retire : Hook)
-    (w : Within B lsr) : ∃ p : Pair staged B lsr, Result p ram scratch gf retire := by
-  obtain ⟨u,run,init,text,fetch⟩ := staged_restore ram false scratch
-  obtain ⟨p,entries,a,d,cost⟩ := linked admission staged_exit (frames true) ram scratch gf retire
-    w run init text fetch
+private theorem guestBound (ok : ServiceCapstone.check b = some uart) (exit : Exit.check b)
+    (l : Lane b i B lsr) : l.guest.n + 1 ≤ 95 * (ServiceCertificate.job b (jobId i)).code.length + 76 := by
+  obtain ⟨y,z,n,shim,path,bound,_⟩ := ServiceHandoff.reaches_exit ok exit i l.guest.x l.guest.start
+  have eq := ServiceHandoff.deterministic shim l.guest.shim
+  subst y
+  obtain ⟨rfl,rfl⟩ := ret_det Low.Wrapper.terminal path l.guest.path
+  exact bound
+
+/-- Every linked voluntary pair with matching flags satisfies the staged contract. -/
+theorem staged_result {p : Pair staged B lsr} {ram : Bytes} {scratch : St} {gf : Nat → Nat}
+    {retire : Hook} (w : Within B lsr) (entries : Entries p ram scratch gf retire)
+    (flags : p.a.guest.gf = gf ∧ p.d.guest.gf = gf) : Result p ram scratch gf retire := by
   have post := outcome admission staged_exit p
   obtain ⟨j,out,le,decoded,release⟩ := ServiceFinish.result admission staged_exit w p
-  refine ⟨p,entries,⟨a,d⟩,⟨ServiceGuards.linked admission p.a,ServiceGuards.linked admission p.d⟩,
+  refine ⟨entries,flags,⟨ServiceGuards.linked admission p.a,ServiceGuards.linked admission p.d⟩,
     ServiceAccounts.checked admission p,post,⟨j,out,?_⟩,?_,?_,?_⟩
   · have ha := limit p.a
     have hd := limit p.d
     omega
   · rw [decoded,staged_answers.1]
   · rw [release,staged_answers.1]
-  · rw [lengths.1,lengths.2] at cost
+  · have ca := guestBound admission staged_exit p.a
+    have cd := guestBound admission staged_exit p.d
+    rw [show jobId false = .a by rfl] at ca
+    rw [show jobId true = .b by rfl] at cd
+    rw [lengths.1] at ca
+    rw [lengths.2] at cd
     rw [Pair.counted,post.dispatchA,post.dispatchB]
     have ha := p.a.bound
     have hd := p.d.bound
     omega
+
+/-- No successful restore, dispatch, schedule, receipt, or memory contents
+are premises. Both initial yields are voluntary, without asynchronous events. -/
+theorem staged_execute (ram : Bytes) (scratch : St) (gf : Nat → Nat) (retire : Hook)
+    (w : Within B lsr) : ∃ p : Pair staged B lsr, Result p ram scratch gf retire := by
+  obtain ⟨u,run,init,text,fetch⟩ := staged_restore ram false scratch
+  obtain ⟨p,entries,flags⟩ := linked admission staged_exit (frames true) ram scratch gf retire
+    w run init text fetch
+  exact ⟨p,staged_result w entries flags⟩
 
 /-- Concrete inhabited UART and hook, still with arbitrary initial RAM. -/
 theorem staged_ready (ram : Bytes) (scratch : St) (gf : Nat → Nat) :
