@@ -3,7 +3,7 @@ import FormLang.Architecture.ServicePlatformCall
 
 /-! Staged entry, programming and yield projections, using the same decoder
 input read back from PT_LOAD RAM. This does not join the projections by a
-continuous machine run or execute the callee of the startup CALL. -/
+continuous machine run. The startup callee has its own execution proof. -/
 namespace FormLang.Architecture.ServicePlatformSetup
 open Backend.X64 Backend.X64ShippedAccept Backend.X64ShippedPaired
 open ServicePlatform ServicePlatformSnapshot BootByteWalk
@@ -57,8 +57,9 @@ private theorem shim {m b : ByteArray}
 restore decodes, both yield gates and the second shim now use read-back bytes. -/
 theorem entries (h : Handoff initial ram) {B : Nat} {lsr : Nat → Nat}
     {p : ServiceRun.Pair staged B lsr} {scratch : Sys.X86Trap.St} {gf : Nat → Nat}
-    {retire : BootInterrupt.Hook} (old : ServiceLoaderTrace.Entries p ram scratch gf retire)
-    (pad : Bytes) : ServiceLoaderTrace.Entries p ram scratch gf retire (image ram pad) := by
+    {retire : BootInterrupt.Hook} {start : XSt}
+    (old : ServiceLoaderTrace.Entries p ram scratch gf retire staged start)
+    (pad : Bytes) : ServiceLoaderTrace.Entries p ram scratch gf retire (image ram pad) start := by
   obtain ⟨ok,roots⟩ := admitted h pad
   exact ServiceLoaderTrace.recode ok staged_paired roots
     (shim (window h pad 0x19000 0x19050 (by decide) (by decide))) old
