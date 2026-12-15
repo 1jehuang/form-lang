@@ -143,6 +143,8 @@ import FormLang.Tail
 import FormLang.Failure
 import FormLang.Security
 import FormLang.OnlineOpt
+import FormLang.Statistics
+import FormLang.Architecture.ServiceStatistics
 import FormLang.Concurrency
 import FormLang.Diff
 import FormLang.Erasure
