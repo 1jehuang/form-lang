@@ -22,6 +22,7 @@ cmp "$O/native2.elf" "$O/native3.elf"
 scripts/native-build.py --reference bootstrap/seed.elf bootstrap/pipeline.form "$O/pipeline.elf" "$O/native3.elf"
 cmp bootstrap/seed.elf "$O/pipeline.elf"
 echo 'RV64 compiler: seed == native2 == native3'
+python3 scripts/check-form-bootstrap.py "$O/native3.elf"
 scripts/compile-image.sh bootstrap/pipeline.form "$O/compiler2.bin" "$O/native3.elf"
 digest=$(cat bootstrap/compiler.sha256)
 [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo 'invalid compiler digest' >&2; exit 1; }

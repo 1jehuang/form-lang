@@ -4,9 +4,6 @@ import stat
 import struct
 from dataclasses import dataclass
 
-import form_registers
-
-
 MAX_TEXT = 131072
 
 
@@ -168,7 +165,7 @@ def parse(data, *, proof_only_allowed=False):
         claims[name] = (register(dest), terms)
     if not body and not (proof_only_allowed and claims):
         raise ValueError('missing Form program (use --check for proof modules)')
-    return form_registers.lower(body) if named else b'\n'.join(body), claims
+    return b'\n'.join(body), claims
 
 
 def frames(image, claims):

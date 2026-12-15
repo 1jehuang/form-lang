@@ -1,4 +1,4 @@
-"""Lower named Form registers, word expressions and labels to a Sys assembly block.
+"""Test-only reference lowering for bootstrap/registers.form.
 
 All arithmetic and comparisons are evaluated by the guest. Subtraction saturates.
 A short conditional skips a direct jump so branches can cross large blocks.

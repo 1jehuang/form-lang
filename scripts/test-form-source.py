@@ -102,10 +102,9 @@ def main(tmp):
     assert run(combined) == run('P 2 0 1')
     for kind in ('elf', 'form', 'serialized'):
         run(combined + '\ndef bad : Type := Type', 'declaration bad failed', kind)
-    run('registers x x\nx = 1', 'distinct register')
-    run('registers x\ngoto absent', 'unknown label')
-    run('registers x\nx = [x + 1', 'missing ]')
-    run('registers x\nx = unknown', 'expected register')
+    for invalid in ('registers x x\nx = 1', 'registers x\ngoto absent',
+                    'registers x\nx = [x + 1', 'registers x\nx = unknown'):
+        run(invalid, 'native assembler rejected')
     print('PASS: native dependent proofs, universes, capture avoidance and proof erasure')
 
     ledger = (ROOT/'FormLang/Ledger.form').read_text()

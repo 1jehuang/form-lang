@@ -63,13 +63,45 @@ def compile_bytes(data, compiler, kind, *, need_image=False):
         return result, image
 
 
+def stage(executable, payload, output, limit):
+    """Run a frontend. Only a checked, complete output span crosses stages."""
+    with tempfile.TemporaryDirectory(dir=executable.parent, prefix='stage.') as work:
+        tmp = Path(work)
+        snapshot = tmp/'source'
+        data = bytes(24) + payload
+        base = address(TXT-3)
+        snapshot.write_bytes(data)
+        loaders = ['-device', f'loader,file={snapshot},addr={base},force-raw=on']
+        with halted(executable, tmp, loaders, expected_input=(base, data)) as dump:
+            index, code, words = struct.unpack('<3Q', dump(base, 24, 'status'))
+            if words > limit:
+                raise ValueError(f'invalid {executable.stem} output length')
+            result = dump(address(output), words*8, 'frame') if words else b''
+    return index, code, result
+
+
+def assemble(text, assembler):
+    if not 0 < len(text) <= MAX_TEXT or 0 in text:
+        raise ValueError('invalid named source span')
+    _, _, words = stage(assembler, widen(text), SERIAL, MAX_TEXT)
+    if not words:
+        raise ValueError('native assembler rejected named program')
+    return bytes(w for w, in struct.iter_unpack('<Q', words))
+
+
+def lower(text, compiler, root):
+    if text.startswith(b'registers'):
+        return assemble(text, kernel('registers-seed', compiler, root))
+    return text
+
+
 def kernel(rule, compiler, root):
     executable = root/f'{rule}.elf'
     if not executable.exists():
         text, declarations = form_source.parse((ROOT/f'bootstrap/{rule}.form').read_bytes())
         if declarations:
             raise ValueError('unexpected checker declarations')
-        data, _ = compile_bytes(text, compiler, 'elf')
+        data, _ = compile_bytes(lower(text, compiler, root), compiler, 'elf')
         executable.write_bytes(data)
     return executable
 
@@ -78,22 +110,12 @@ def parse_terms(text, compiler, root, names):
     if not 0 < len(text) <= MAX_TEXT or 0 in text:
         raise ValueError('invalid proof source length')
     parser = kernel('parse', compiler, root)
-    tmp = Path(tempfile.mkdtemp(dir=root, prefix='parser.'))
-    snapshot = tmp/'source'
-    data = bytes(24) + widen(text)
-    base = address(TXT-3)
-    snapshot.write_bytes(data)
-    loaders = ['-device', f'loader,file={snapshot},addr={base},force-raw=on']
-    with halted(parser, tmp, loaders, expected_input=(base, data)) as dump:
-        index, code, words = struct.unpack('<3Q', dump(base, 24, 'status'))
-        if not words:
-            reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep'}
-            where = names[index-1] if 1 <= index <= len(names) else 'module'
-            raise ValueError(f"{reason.get(code, 'invalid term syntax')} in {where}")
-        if not 3 <= words <= 2*MAX_TEXT+1 or not words % 2:
-            raise ValueError('invalid native term parser output length')
-        frame = dump(address(SERIAL), words*8, 'terms')
-    if struct.unpack_from('<Q', frame)[0] != words//2:
+    index, code, frame = stage(parser, widen(text), SERIAL, 2*MAX_TEXT+1)
+    if not frame:
+        reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep'}
+        where = names[index-1] if 1 <= index <= len(names) else 'module'
+        raise ValueError(f"{reason.get(code, 'invalid term syntax')} in {where}")
+    if len(frame) < 24 or len(frame) % 16 != 8 or struct.unpack_from('<Q', frame)[0] != len(frame)//16:
         raise ValueError('invalid native term action count')
     return frame
 
@@ -141,6 +163,9 @@ def build(source, output, compiler, kind, reference=None, check=False):
         raise ValueError('no theorems to check')
     result, image = b'', b''
     if data:
+        if source.suffix == '.form' and data.startswith(b'registers'):
+            with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
+                data = lower(data, compiler, Path(work).resolve())
         result, image = compile_bytes(data, compiler, kind, need_image=bool(claims))
     if claims:
         verify(image, claims, compiler)
