@@ -1,0 +1,121 @@
+import ElfLiterals
+import ElfWords
+
+# A stream of 32-bit cells with a word projection for the writer and an
+# octet projection for serialization. elf_emit and elf_next are the only
+# building blocks. elf_header below proves these projections agree.
+def ElfPut : Type3 := Count -> HBytes -> HBytes -> HBytes
+def ElfPart : Type3 := ElfPut -> HBytes -> HBytes
+def elfEmit : Count -> HBytes -> ElfPart := fun (w : Count) (b : HBytes) (k : ElfPut) => k w b
+def elfLit : Count -> Count -> Count -> Count -> Count -> ElfPart :=
+  fun (r : Count) (a : Count) (b : Count) (c : Count) (d : Count) =>
+    elfEmit (hV4 r a b c d) (hFour a b c d)
+def elfNext : ElfPart -> ElfPart -> ElfPart := fun (a : ElfPart) (b : ElfPart) (k : ElfPut) (t : HBytes) => a k (b k t)
+def elfPutWord : ElfPut := fun (w : Count) (b : HBytes) => hCons w
+def elfPutBytes : ElfPut := fun (w : Count) (b : HBytes) => hCat b
+def ElfReady : Count -> ElfPart -> Prop := fun (r : Count) (p : ElfPart) =>
+  forall (w : HBytes) (b : HBytes), HPack32 r w b -> HPack32 r (p elfPutWord w) (p elfPutBytes b)
+theorem elf_emit : forall (r : Count) (w : Count) (b : HBytes), HQuad r b w -> ElfReady r (elfEmit w b)
+  by term fun (r : Count) (w : Count) (b : HBytes) (q : HQuad r b w) (v : HBytes) (t : HBytes) =>
+    hPackStep r b w v t q
+def ElfLit : Prop := forall (r : Count) (a : Count) (b : Count) (c : Count) (d : Count),
+    HByte r a -> HByte r b -> HByte r c -> HByte r d -> ElfReady r (elfLit r a b c d)
+theorem elf_lit : ElfLit
+  by term fun (r : Count) (a : Count) (b : Count) (c : Count) (d : Count)
+    (ha : HByte r a) (hb : HByte r b) (hc : HByte r c) (hd : HByte r d) =>
+    elf_emit r (hV4 r a b c d) (hFour a b c d) (elf_quad r a b c d ha hb hc hd)
+theorem elf_next : forall (r : Count) (a : ElfPart) (b : ElfPart),
+    ElfReady r a -> ElfReady r b -> ElfReady r (elfNext a b)
+  by term fun (r : Count) (a : ElfPart) (b : ElfPart) (ha : ElfReady r a) (hb : ElfReady r b)
+    (v : HBytes) (t : HBytes) (p : HPack32 r v t) => ha (b elfPutWord v) (b elfPutBytes t) (hb v t p)
+
+def elfRow : ElfPart -> ElfPart -> ElfPart -> ElfPart -> ElfPart :=
+  fun (a : ElfPart) (b : ElfPart) (c : ElfPart) (d : ElfPart) => elfNext (elfNext a b) (elfNext c d)
+theorem elf_row : forall (r : Count) (a : ElfPart) (b : ElfPart) (c : ElfPart) (d : ElfPart),
+    ElfReady r a -> ElfReady r b -> ElfReady r c -> ElfReady r d -> ElfReady r (elfRow a b c d)
+  by term fun (r : Count) (a : ElfPart) (b : ElfPart) (c : ElfPart) (d : ElfPart)
+    (ha : ElfReady r a) (hb : ElfReady r b) (hc : ElfReady r c) (hd : ElfReady r d) =>
+    elf_next r (elfNext a b) (elfNext c d) (elf_next r a b ha hb) (elf_next r c d hc hd)
+
+# Four-byte literals in file order. RAM is 0x80000000, p_offset and
+# p_align are 0x1000. Every omitted high half is an explicit zero cell.
+def elfZ : Count -> ElfPart := fun (r : Count) => elfLit r zeroN zeroN zeroN zeroN
+def elfOne : Count -> ElfPart := fun (r : Count) => elfLit r h1 zeroN zeroN zeroN
+def elfRam : Count -> ElfPart := fun (r : Count) => elfLit r zeroN zeroN zeroN ex80
+def elfOff : Count -> ElfPart := fun (r : Count) => elfLit r zeroN ex10 zeroN zeroN
+def elfMagic : Count -> ElfPart := fun (r : Count) => elfLit r ex7F ex45 ex4C ex46
+def elfInfo : Count -> ElfPart := fun (r : Count) => elfLit r ex02 h1 h1 zeroN
+def elfMachine : Count -> ElfPart := fun (r : Count) => elfLit r ex02 zeroN exF3 zeroN
+def elfPh : Count -> ElfPart := fun (r : Count) => elfLit r ex40 zeroN zeroN zeroN
+def elfWidths : Count -> ElfPart := fun (r : Count) => elfLit r ex40 zeroN ex38 zeroN
+def elfEntries : Count -> ElfPart := fun (r : Count) => elfLit r h1 zeroN ex40 zeroN
+def elfFlags : Count -> ElfPart := fun (r : Count) => elfLit r ex07 zeroN zeroN zeroN
+
+# 0..15: e_ident through e_shstrndx.
+def elfR0 : Count -> ElfPart := fun (r : Count) => elfRow (elfMagic r) (elfInfo r) (elfZ r) (elfZ r)
+def elfR4 : Count -> ElfPart := fun (r : Count) => elfRow (elfMachine r) (elfOne r) (elfRam r) (elfZ r)
+def elfR8 : Count -> ElfPart := fun (r : Count) => elfRow (elfPh r) (elfZ r) (elfZ r) (elfZ r)
+def elfR12 : Count -> ElfPart := fun (r : Count) => elfRow (elfZ r) (elfWidths r) (elfEntries r) (elfZ r)
+def elfEH : Count -> ElfPart := fun (r : Count) => elfRow (elfR0 r) (elfR4 r) (elfR8 r) (elfR12 r)
+# 16..29: PT_LOAD, RWX, offset, virtual and physical addresses, both
+# sizes in *bytes* and alignment. The same size cell occurs at 24 and 26.
+def elfR16 : Count -> ElfPart := fun (r : Count) => elfRow (elfOne r) (elfFlags r) (elfOff r) (elfZ r)
+def elfR20 : Count -> ElfPart := fun (r : Count) => elfRow (elfRam r) (elfZ r) (elfRam r) (elfZ r)
+def elfR24 : Count -> ElfPart -> ElfPart := fun (r : Count) (size : ElfPart) => elfRow size (elfZ r) size (elfZ r)
+def elfR28 : Count -> ElfPart := fun (r : Count) => elfNext (elfOff r) (elfZ r)
+def elfPH : Count -> ElfPart -> ElfPart := fun (r : Count) (size : ElfPart) =>
+  elfRow (elfR16 r) (elfR20 r) (elfR24 r size) (elfR28 r)
+def elfHead : Count -> Count -> HBytes -> ElfPart := fun (r : Count) (n : Count) (sz : HBytes) =>
+  elfNext (elfEH r) (elfPH r (elfEmit n sz))
+
+# Discharge the fixed literals once. The remaining hypotheses in the row
+# lemma are facts about single quads, not about a page, loader or payload.
+theorem elf_rows : forall (r : Count) (n : Count) (sz : HBytes),
+    ElfReady r (elfZ r) -> ElfReady r (elfOne r) -> ElfReady r (elfRam r) -> ElfReady r (elfOff r) ->
+    ElfReady r (elfMagic r) -> ElfReady r (elfInfo r) -> ElfReady r (elfMachine r) -> ElfReady r (elfPh r) ->
+    ElfReady r (elfWidths r) -> ElfReady r (elfEntries r) -> ElfReady r (elfFlags r) ->
+    ElfReady r (elfEmit n sz) -> ElfReady r (elfHead r n sz)
+  by term fun (r : Count) (n : Count) (sz : HBytes)
+    (z : ElfReady r (elfZ r)) (u : ElfReady r (elfOne r)) (ram : ElfReady r (elfRam r)) (off : ElfReady r (elfOff r))
+    (m : ElfReady r (elfMagic r)) (i : ElfReady r (elfInfo r)) (a : ElfReady r (elfMachine r))
+    (b : ElfReady r (elfPh r)) (c : ElfReady r (elfWidths r)) (d : ElfReady r (elfEntries r))
+    (f : ElfReady r (elfFlags r)) (s : ElfReady r (elfEmit n sz)) =>
+    elf_next r (elfEH r) (elfPH r (elfEmit n sz))
+      (elf_row r (elfR0 r) (elfR4 r) (elfR8 r) (elfR12 r)
+        (elf_row r (elfMagic r) (elfInfo r) (elfZ r) (elfZ r) m i z z)
+        (elf_row r (elfMachine r) (elfOne r) (elfRam r) (elfZ r) a u ram z)
+        (elf_row r (elfPh r) (elfZ r) (elfZ r) (elfZ r) b z z z)
+        (elf_row r (elfZ r) (elfWidths r) (elfEntries r) (elfZ r) z c d z))
+      (elf_row r (elfR16 r) (elfR20 r) (elfR24 r (elfEmit n sz)) (elfR28 r)
+        (elf_row r (elfOne r) (elfFlags r) (elfOff r) (elfZ r) u f off z)
+        (elf_row r (elfRam r) (elfZ r) (elfRam r) (elfZ r) ram z ram z)
+        (elf_row r (elfEmit n sz) (elfZ r) (elfEmit n sz) (elfZ r) s z s z)
+        (elf_next r (elfOff r) (elfZ r) off z))
+
+theorem elf_writer : forall (r : Count), EqN r h256 -> forall (Z : Prop), (ElfHex r -> ElfLit -> Z) -> Z
+  by term fun (r : Count) (e : EqN r h256) => nat_symm r h256 e
+    (fun (t : Count) => forall (Z : Prop), (ElfHex t -> ElfLit -> Z) -> Z)
+    (fun (Z : Prop) (k : ElfHex h256 -> ElfLit -> Z) =>
+      elf_hex h256 (nat_refl h256) Z (fun (hex : ElfHex h256) => k hex elf_lit))
+def ElfHeaders : Count -> Prop := fun (r : Count) =>
+  forall (n : Count) (sz : HBytes), HQuad r sz n -> ElfReady r (elfHead r n sz)
+theorem elf_header : forall (r : Count), EqN r h256 -> ElfHeaders r
+  by term fun (r : Count) (e : EqN r h256) =>
+    elf_writer r e (ElfHeaders r) (fun (hex : ElfHex r) (lit : ElfLit)
+      (n : Count) (sz : HBytes) (q : HQuad r sz n) =>
+    (fun (z : HByte r zeroN) (u : HByte r h1) (x : HByte r ex02) (v : HByte r ex40) =>
+      elf_rows r n sz
+        (lit r zeroN zeroN zeroN zeroN z z z z)
+        (lit r h1 zeroN zeroN zeroN u z z z)
+        (lit r zeroN zeroN zeroN ex80 z z z (hex h8 zeroN nib8 nib0))
+        (lit r zeroN ex10 zeroN zeroN z (hex h1 zeroN nib1 nib0) z z)
+        (lit r ex7F ex45 ex4C ex46 (hex ex7 exF nib7 nibF) (hex h4 ex5 nib4 nib5)
+          (hex h4 exC nib4 nibC) (hex h4 ex6 nib4 nib6))
+        (lit r ex02 h1 h1 zeroN x u u z)
+        (lit r ex02 zeroN exF3 zeroN x z (hex exF ex3 nibF nib3) z)
+        (lit r ex40 zeroN zeroN zeroN v z z z)
+        (lit r ex40 zeroN ex38 zeroN v z (hex ex3 h8 nib3 nib8) z)
+        (lit r h1 zeroN ex40 zeroN u z v z)
+        (lit r ex07 zeroN zeroN zeroN (hex zeroN ex7 nib0 nib7) z z z)
+        (elf_emit r n sz q))
+      (hex zeroN zeroN nib0 nib0) (hex zeroN h1 nib0 nib1) (hex zeroN h2 nib0 nib2) (hex h4 zeroN nib4 nib0))
