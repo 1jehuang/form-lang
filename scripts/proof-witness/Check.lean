@@ -173,6 +173,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
       let u := out.user
       unless word out.ram BootInterrupt.current == 0x109000 && out.cpu.m.cr3 == 0x103000 &&
           word out.ram 0x1010c4 == 0x10d000 && u.rsp0 == 0x10d000 / 8 &&
+          out.ram 0x101000 == 2 && out.ram 0x101008 == 2 &&
           u.cs == 0x23 && u.rip == 0x200000 && u.rsp == 0x205000 / 8 &&
           FormLang.Sys.X86Trap.cpl u == 3 do
         throw (IO.userError s!"wrong first return under root {root t}")

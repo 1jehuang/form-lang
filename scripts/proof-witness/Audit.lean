@@ -1,6 +1,7 @@
 import Lean
 import FormLang.Architecture.ServiceKernelBoundary
 import FormLang.Architecture.ServicePlatformConsole
+import FormLang.Architecture.ServicePlatformFirst
 import FormLang.Architecture.ServiceTickWitness
 import FormLang.Backend.X64StagedRun
 import FormLang.Architecture.ServiceLoader
@@ -155,6 +156,25 @@ run_meta do
     ``ServicePlatformStepLaunch.Connected.walk, ``ServicePlatformStepLaunch.Connected.walk_iff,
     ``ServicePlatformStepLaunch.Connected.length_iff, ``ServicePlatformStepLaunch.Connected.finish,
     ``ServicePlatformRun.Started.connected, ``ServicePlatformRun.connected_witness,
+    ``BootIret.canonB_iff, ``BootRestore.decoded, ``BootRestore.transfer,
+    ``ServicePlatformInitBytes.readback,
+    ``ServicePlatformFirstPC.exact_return, ``ServicePlatformFirstData.kept,
+    ``ServicePlatformFirstData.Kept.word, ``ServicePlatformFirstData.Kept.frame,
+    ``ServicePlatformFirstData.Kept.shim,
+    ``ServicePlatformFirstCode.live, ``ServicePlatformFirstCode.Text.transfer,
+    ``ServicePlatformFirstSplit.blocks, ``ServicePlatformFirstSplit.operands,
+    ``ServicePlatformFirstWrites.readback, ``ServicePlatformFirstWrites.off,
+    ``ServicePlatformFirstWrites.valid, ``ServicePlatformFirstWrites.stack,
+    ``ServicePlatformFirstSwitch.switched,
+    ``ServicePlatformFirstWalk.start, ``ServicePlatformFirstWalk.Live.pull,
+    ``ServicePlatformFirstWalk.Live.write, ``ServicePlatformFirstWalk.Live.root,
+    ``ServicePlatformFirstEffect.canonical, ``ServicePlatformFirstEffect.readback,
+    ``ServicePlatformFirstEffect.frame,
+    ``ServicePlatformFirstSetup.begin_job, ``ServicePlatformFirstSetup.arm_job,
+    ``ServicePlatformFirstSetup.fetch,
+    ``ServicePlatformFirstGDT.allowed, ``ServicePlatformFirstFrame.transfer,
+    ``ServicePlatformFirstFrame.invoke, ``ServicePlatformFirstEntry.enter,
+    ``ServicePlatformFirst.first, ``ServicePlatformFirst.exact_length, ``ServicePlatformFirst.witness,
     ``ServiceLoaderTrace.staged_from, ``ServiceLoaderTrace.Entries.quota, ``ServiceAccounts.close,
     ``ServicePlatformRun.started, ``ServicePlatformConsole.every,
     ``ServicePlatformCode.loaded, ``ServicePlatformCode.linked,

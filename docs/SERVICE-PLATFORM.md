@@ -156,7 +156,7 @@ or one continuous instruction trace through reset, firmware and interrupts.
    calls, the six successful checks and the outer RET. For every possible
    trace prefix, [Connected.cut](../FormLang/Architecture/ServicePlatformStepLaunch.lean)
    proves the remaining path to the **same** state at `0x10011b`. That PC
-   stops this slice. There is no assumption that its next instruction runs.
+   ends this slice. The first user return below starts at that exact boundary.
 
    The 254-byte wrapper survives these stores. The saved reservation bytes
    at `0x101000` and `0x101008` [change from 0 to 2](../FormLang/Architecture/ServicePlatformInitSlots.lean),
@@ -176,6 +176,27 @@ or one continuous instruction trace through reset, firmware and interrupts.
    exactly up to the return, and `Connected.finish` checks both updated
    reservation bytes on this memory. These choices are not physical CR3
    switches. Data operands still use the word machine, not this byte view.
+
+   [ServicePlatformFirst.first](../FormLang/Architecture/ServicePlatformFirst.lean)
+   continues on the returned machine and its walked byte memory. Given the
+   handoff and the same started pair, `exact_length` rejects both shorter and
+   longer schedules. Exactly `k + 49` root choices reach the first job gate.
+   The [first return](../FormLang/Architecture/ServicePlatformFirstResume.lean)
+   reads four live windows (10, 15, 22 and 39 bytes). Either low root works
+   for the first two. The code publishes job A at `0x101128`, loads CR3
+   `0x103000` from A's record and uses A for the last two windows. It writes
+   `0x10d000` to the unaligned TSS stack slot at `0x1010c4`. Both reservation
+   bytes remain 2. The restore consumes 15 registers, skips two slots, and
+   checks the five IRET fields against the live GDTR and descriptor bytes.
+
+   [Returned and Joined](../FormLang/Architecture/ServicePlatformFirstEntry.lean)
+   give CPL 3, RIP `0x200000` and byte RSP `0x205000`. The first projected
+   INT 128 uses that user state and the TSS stack readback, and reaches the
+   existing dispatch and guest pair for every choice of snapshot padding.
+   The shim is read at its physical address, not through a user translation.
+   `BootGate.prior` takes its memory from the launch supervisor word map, not
+   the final byte map. This assumes an installed TR, successful segment loads,
+   legal flat data accesses and no interference, not continuous trap execution.
 
    [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
    reindexes the supervisor tables in `[0x103000,0x106000)` because the
@@ -205,8 +226,9 @@ or one continuous instruction trace through reset, firmware and interrupts.
    44 startup instructions and five callee RETs as well gives `k+49 ≤ 878`
    for startup and `23897 + 2*rowBound B` (**25,733** for `B = 1`) overall.
    This second 44 is distinct from the two yield dispatches. The count
-   excludes retirement quota bodies, trap/restore glue, DONE, firmware and
-   host work. It counts instructions, not individual walks or cycles.
+   excludes the first switch and restore, retirement quota bodies, other
+   trap/restore code, DONE, firmware and host work. It counts instructions,
+   not individual walks or cycles.
    Form logical job memory is distinct from x86 byte memory.
 5. [ServicePortLog.read_cursor](../FormLang/Architecture/ServicePortLog.lean)
    derives the first-ready cursor from the decoded row instructions. Both
@@ -247,16 +269,20 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 10:43 UTC development check passed 873 SERVICE proof
-roots and audited 9,510 pilot declarations across 246 modules. The paired
+The December 15, 2026 11:14 UTC development check passed 908 SERVICE proof
+roots and audited 9,474 pilot declarations across 246 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
 in **782 steps** with both reservations set to 2. Gas 257 took the refusal
-branch and changing the live entry opcode blocked the first step. The full
-build passed. The separate TCG pilot matched four complete and six refused
-UART captures. This check did not repeat the paired KVM run or qualify the
-platform.
+branch and changing the live entry opcode blocked the first step. The
+[first-return witness](../scripts/proof-witness/Check.lean) marked both low
+chains on the returned state and ran the continuation from either warm root.
+It observed INT 128 and both saved reservation bytes, rejected 18 mutations
+and accepted changes in overwritten or skipped slots. This witness did not
+replay every byte walk of the 782 steps. The full build passed. The separate
+TCG pilot matched four complete and six refused UART captures. This check did
+not repeat the paired KVM run or qualify the platform.
 
 The only performance comparator is the [original three runs](../scripts/service-platform/xps388h-v1-samples.json)
 of the same two user-mode bodies on this reference. No optimality claim is
