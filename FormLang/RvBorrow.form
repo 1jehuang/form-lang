@@ -1,0 +1,92 @@
+import RvAlu
+
+# A word-sized negative difference is corrected by adding a single W.
+theorem rv_borrow : forall (w : Count) (u : Count) (b : Count) (v : Count), RvWithin w v ->
+    EqN (addN b v) (addN u w) -> RvWrap w u b v
+  by term fun (w : Count) (u : Count) (b : Count) (v : Count) (h : RvWithin w v) (e : EqN (addN b v) (addN u w))
+    (Z : Prop) (k : RvWithin w v -> forall (q : Count) (r : Count), IsCount q -> IsCount r ->
+      EqN (addN b (addN v (timesI q w))) (addN u (timesI r w)) -> Z) =>
+    k h zeroN rvI is_zero (is_succ zeroN is_zero) e
+
+def RvMaskResult : Count -> Count -> Count -> Prop := fun (w : Count) (x : Count) (y : Count) =>
+  forall (Z : Prop), (forall (c : Count) (v : Count) (m : Count) (n : Count), IsCount c ->
+    rvLess x y c -> RvWrap w x y v -> RvWrap w c rvI m -> rvMask w v m n -> ResultW (subW x y) n -> Z) -> Z
+theorem rv_mask_under : forall (w : Count) (x : Count) (y : Count), IsCount w -> IsCount x -> IsCount y ->
+    LtN y w -> LtN x y -> RvMaskResult w x y
+  by term fun (w : Count) (x : Count) (y : Count) (hw : IsCount w) (hx : IsCount x) (hy : IsCount y)
+    (ly : LtN y w) (lt : LtN x y) (Z : Prop)
+    (k : forall (c : Count) (v : Count) (m : Count) (n : Count), IsCount c ->
+      rvLess x y c -> RvWrap w x y v -> RvWrap w c rvI m -> rvMask w v m n -> ResultW (subW x y) n -> Z) =>
+    count_diff y (addN x w) hy (nat_le_trans y w (addN x w)
+      (nat_le_trans y (succN y) w (nat_le_step y y (nat_le_refl y)) ly) (nat_le_add_left x w hx hw)) Z
+      (fun (v : Count) (hv : IsCount v) (e : EqN (addN y v) (addN x w)) =>
+        k rvI v zeroN zeroN (is_succ zeroN is_zero)
+          (fun (P : Word) (yes : LtN x y -> P rvI) (no : LeN y x -> P zeroN) => yes lt)
+          (rv_borrow w x y v (both_intro (IsCount v) (LtN v w) hv (count_lt_cancel y v w hy hv hw
+            (nat_symm (addN y v) (addN x w) e (fun (z : Count) => LtN z (addN y w))
+              (nat_add_le_add_right (succN x) y w lt)))) e)
+          (rv_plain w rvI rvI zeroN (both_intro (IsCount zeroN) (LtN zeroN w) is_zero
+            (nat_lt_of_le_of_lt zeroN y w hy ly)) (nat_refl rvI))
+          (fun (P : Word) (z : EqN zeroN zeroN -> P zeroN) (a : EqN rvI w -> RvWithin w v -> P v) => z (nat_refl zeroN))
+          (sub_zero_result x y hy (nat_le_trans x (succN x) y (nat_le_step x x (nat_le_refl x)) lt)))
+theorem rv_mask_exact : forall (w : Count) (x : Count) (y : Count), IsCount w -> IsCount x -> IsCount y ->
+    LtN x w -> LeN y x -> RvMaskResult w x y
+  by term fun (w : Count) (x : Count) (y : Count) (hw : IsCount w) (hx : IsCount x) (hy : IsCount y)
+    (lx : LtN x w) (le : LeN y x) (Z : Prop)
+    (k : forall (c : Count) (v : Count) (m : Count) (n : Count), IsCount c ->
+      rvLess x y c -> RvWrap w x y v -> RvWrap w c rvI m -> rvMask w v m n -> ResultW (subW x y) n -> Z) =>
+    count_diff y x hy le Z (fun (v : Count) (hv : IsCount v) (e : EqN (addN y v) x) =>
+      count_diff rvI w (is_succ zeroN is_zero) (nat_lt_of_le_of_lt zeroN x w hx lx) Z
+        (fun (m : Count) (hm : IsCount m) (all : EqN (succN m) w) =>
+          (fun (fit : RvWithin w v) => k zeroN v m v is_zero
+            (fun (P : Word) (yes : LtN x y -> P rvI) (no : LeN y x -> P zeroN) => no le)
+            (rv_plain w x y v fit e)
+            (rv_borrow w zeroN rvI m (both_intro (IsCount m) (LtN m w) hm (all (LtN m) (nat_le_refl (succN m))))
+              (nat_congr pc (succN m) w all))
+            (fun (P : Word) (z : EqN m zeroN -> P zeroN) (a : EqN (succN m) w -> RvWithin w v -> P v) => a all fit)
+            (sub_diff_result x y v hy hv e))
+          (both_intro (IsCount v) (LtN v w) hv (nat_lt_of_le_of_lt v x w (e (LeN v) (nat_le_add_left y v hy hv)) lx))))
+theorem rv_mask_result : forall (w : Count) (x : Count) (y : Count), IsCount w -> RvWithin w x -> RvWithin w y ->
+    RvMaskResult w x y
+  by term fun (w : Count) (x : Count) (y : Count) (hw : IsCount w) (a : RvWithin w x) (b : RvWithin w y) =>
+    a (RvMaskResult w x y) (fun (hx : IsCount x) (lx : LtN x w) =>
+      b (RvMaskResult w x y) (fun (hy : IsCount y) (ly : LtN y w) =>
+        nat_le_total y hy x hx (RvMaskResult w x y) (rv_mask_exact w x y hw hx hy lx)
+          (fun (le : LeN x y) => nat_le_cases x y le (RvMaskResult w x y)
+            (fun (eq : EqN x y) => rv_mask_exact w x y hw hx hy lx
+              (eq (fun (n : Count) => LeN n x) (nat_le_refl x))) (rv_mask_under w x y hw hx hy ly))))
+
+# Transport the two small 11-bit quantities separately to numeric doubling.
+# The concrete successor equation is a conversion on 2048, never on W.
+def rvLowMinus : RvBits := rvLoI rvX31 rvI rvX31
+theorem rv_allw : RvWidth rv11 rvLowMinus by term rv_lo_i rvX31 rvI rvX31 rv_x31 rv_i rv_x31
+theorem rv_radix_exact : forall (d : Count -> Count), RvDouble d -> forall (n : Count) (s : RvBits),
+    RvWidth n s -> EqN (rvRadix rvTwice s) (rvRadix d s)
+  by term fun (d : Count -> Count) (hd : RvDouble d) (n : Count) (s : RvBits) (h : RvWidth n s) =>
+    h (fun (k : Count) (t : RvBits) => EqN (rvRadix rvTwice t) (rvRadix d t)) (nat_refl rvI)
+      (fun (k : Count) (t : RvBits) (b : Count) (hb : RvBit b) (ih : EqN (rvRadix rvTwice t) (rvRadix d t)) =>
+        nat_trans (rvTwice (rvRadix rvTwice t)) (rvTwice (rvRadix d t)) (d (rvRadix d t))
+          (nat_congr rvTwice (rvRadix rvTwice t) (rvRadix d t) ih) (hd (rvRadix d t)))
+theorem rv_minus_radix : EqN (succN (rvUnsigned rvTwice rvLowMinus)) (rvRadix rvTwice rvLowMinus)
+  by term nat_refl (rvRadix rvTwice rvLowMinus)
+theorem rv_ones : forall (d : Count -> Count), RvDouble d -> EqN (succN (rvUnsigned d rvLowMinus)) (rvRadix d rvLowMinus)
+  by term fun (d : Count -> Count) (hd : RvDouble d) => rv_value_exact d hd rv11 rvLowMinus rv_allw
+    (fun (x : Count) => EqN (succN x) (rvRadix d rvLowMinus))
+    (rv_radix_exact d hd rv11 rvLowMinus rv_allw (EqN (succN (rvUnsigned rvTwice rvLowMinus))) rv_minus_radix)
+theorem rv_minus_imm : forall (d : Count -> Count), RvDouble d -> forall (w : Count) (c : Count) (m : Count),
+    IsCount c -> RvWrap w c rvI m -> rvImm d (RvWrap w) rvI rvLowMinus c m
+  by term fun (d : Count -> Count) (hd : RvDouble d) (w : Count) (c : Count) (m : Count) (hc : IsCount c)
+    (h : RvWrap w c rvI m) (Z : Prop) (k : forall (u : Count) (b : Count), IsCount u -> IsCount b ->
+      EqN (addN b (rvUnsigned d rvLowMinus)) (addN u (rvDebt rvI (rvRadix d rvLowMinus))) ->
+      RvWrap w (addN c u) b m -> Z) =>
+    k zeroN rvI is_zero (is_succ zeroN is_zero)
+      (nat_congr pc (succN (rvUnsigned d rvLowMinus)) (rvRadix d rvLowMinus) (rv_ones d hd))
+      (nat_symm (pc c) c (nat_add_zero c hc) (fun (a : Count) => RvWrap w a rvI m) h)
+theorem rv_minus_one : forall (d : Count -> Count) (w : Count) (t : MSt) (c : Count) (m : Count),
+    RvDouble d -> IsCount c -> ResultW (regs t rv4) c -> RvWrap w c rvI m ->
+    RvLine d w (rvOneI rvMinusOne) t (setReg t rv4 (EqN m))
+  by term fun (d : Count -> Count) (w : Count) (t : MSt) (c : Count) (m : Count) (hd : RvDouble d)
+    (hc : IsCount c) (x : ResultW (regs t rv4) c) (h : RvWrap w c rvI m) =>
+    rv_line d w rvMinusOne t (setReg t rv4 (EqN m)) (fun (p : Count) =>
+      rv_unary_tick p t (rvImm d (RvWrap w) rvI rvLowMinus) rvX4 rvX4 rv4 rv4 c m
+        (nat_refl rv4) (nat_refl rv4) rv_pos_tp x (rv_minus_imm d hd w c m hc h))
