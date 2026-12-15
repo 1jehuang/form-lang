@@ -1,0 +1,58 @@
+import RvSigned
+
+# A PC and a fetchable successor are nonnegative. Writing the displacement
+# as v-debt avoids truncated subtraction: p + v = q + debt works in both
+# directions, even for the most negative offset.
+def RvTarget : (Count -> Count) -> Count -> RvBits -> Count -> Count -> Prop :=
+  fun (d : Count -> Count) (s : Count) (lo : RvBits) (p : Count) (q : Count) =>
+    EqN (addN p (rvUnsigned d lo)) (addN q (rvDebt s (rvRadix d lo)))
+def rvTwice : Count -> Count := fun (n : Count) => addN n n
+theorem rv_double_add : forall (a : Count) (b : Count), IsCount a -> IsCount b ->
+    EqN (rvTwice (addN a b)) (addN (rvTwice a) (rvTwice b))
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) =>
+    nat_add_shuffle a b a b hb ha
+theorem rv_four_add : forall (a : Count) (b : Count), IsCount a -> IsCount b ->
+    EqN (rvTimes4 (addN a b)) (addN (rvTimes4 a) (rvTimes4 b))
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) =>
+    nat_trans (rvTimes4 (addN a b)) (rvTwice (addN (rvTwice a) (rvTwice b))) (addN (rvTimes4 a) (rvTimes4 b))
+      (nat_congr rvTwice (rvTwice (addN a b)) (addN (rvTwice a) (rvTwice b)) (rv_double_add a b ha hb))
+      (rv_double_add (rvTwice a) (rvTwice b) (is_add a a ha ha) (is_add b b hb hb))
+theorem rv_scale_move : forall (p : Count) (q : Count) (u : Count) (v : Count),
+    IsCount p -> IsCount q -> IsCount u -> IsCount v -> EqN (addN p u) (addN q v) ->
+    EqN (addN (rvTimes4 p) (rvTimes4 u)) (addN (rvTimes4 q) (rvTimes4 v))
+  by term fun (p : Count) (q : Count) (u : Count) (v : Count)
+    (hp : IsCount p) (hq : IsCount q) (hu : IsCount u) (hv : IsCount v) (e : EqN (addN p u) (addN q v)) =>
+    rv_four_add p u hp hu (fun (x : Count) => EqN x (addN (rvTimes4 q) (rvTimes4 v)))
+      (nat_symm (addN p u) (addN q v) e (fun (x : Count) => EqN (rvTimes4 x) (addN (rvTimes4 q) (rvTimes4 v)))
+        (rv_four_add q v hq hv))
+theorem rv_debt_count : forall (s : Count) (p : Count), RvBit s -> IsCount p -> IsCount (rvDebt s p)
+  by term fun (s : Count) (p : Count) (hs : RvBit s) (hp : IsCount p) =>
+    hs (fun (b : Count) => IsCount (rvDebt b p)) is_zero (is_add zeroN p is_zero hp)
+theorem rv_scale_offset : forall (p : Count) (q : Count) (n : Count) (s : Count) (u : Count) (k : Count)
+    (x : Count) (y : Count), IsCount p -> IsCount q -> RvBit s -> RvBound n u k ->
+    EqN x (rvTimes4 u) -> EqN y (rvTimes4 (rvDebt s k)) -> EqN (addN p u) (addN q (rvDebt s k)) ->
+    EqN (addN (rvTimes4 p) x) (addN (rvTimes4 q) y)
+  by term fun (p : Count) (q : Count) (n : Count) (s : Count) (u : Count) (k : Count) (x : Count) (y : Count)
+    (hp : IsCount p) (hq : IsCount q) (hs : RvBit s) (h : RvBound n u k)
+    (ex : EqN x (rvTimes4 u)) (ey : EqN y (rvTimes4 (rvDebt s k))) (e : EqN (addN p u) (addN q (rvDebt s k))) =>
+    nat_symm x (rvTimes4 u) ex (fun (a : Count) => EqN (addN (rvTimes4 p) a) (addN (rvTimes4 q) y))
+      (nat_symm y (rvTimes4 (rvDebt s k)) ey (fun (b : Count) =>
+        EqN (addN (rvTimes4 p) (rvTimes4 u)) (addN (rvTimes4 q) b))
+        (rv_scale_move p q u (rvDebt s k) hp hq
+          (both_left (IsCount u) (LtN u k) (both_right (RvPow n k) (Both (IsCount u) (LtN u k)) h))
+          (rv_debt_count s k hs (rv_pow_count n k (both_left (RvPow n k) (Both (IsCount u) (LtN u k)) h))) e))
+# One equation for every taken BEQ and every J, not just forward transfers.
+theorem rv_target_bytes : forall (d : Count -> Count), RvDouble d ->
+    forall (n : Count) (s : Count) (lo : RvBits), RvOffset n s lo ->
+    forall (p : Count) (q : Count), IsCount p -> IsCount q -> RvTarget d s lo p q ->
+    RvTarget d s (rvBytes lo) (rvTimes4 p) (rvTimes4 q)
+  by term fun (d : Count -> Count) (hd : RvDouble d) (n : Count) (s : Count) (lo : RvBits) (off : RvOffset n s lo)
+    (p : Count) (q : Count) (hp : IsCount p) (hq : IsCount q) => off
+      (fun (x : RvBits) => RvTarget d s x p q -> RvTarget d s (rvBytes x) (rvTimes4 p) (rvTimes4 q))
+      (fun (x : RvBits) (hs : RvBit s) (hx : RvSigned n s x)
+        (hw : RvWidth (succN (succN n)) (rvBytes x)) (scaled : RvFourBytes s x) =>
+        scaled d hd (RvTarget d s x p q -> RvTarget d s (rvBytes x) (rvTimes4 p) (rvTimes4 q))
+          (rv_scale_offset p q n s (rvUnsigned d x) (rvRadix d x)
+            (rvUnsigned d (rvBytes x)) (rvDebt s (rvRadix d (rvBytes x))) hp hq hs
+            (both_left (RvBound n (rvUnsigned d x) (rvRadix d x))
+              (LeN (rvDebt s (rvRadix d x)) (rvRadix d x)) (hx d hd))))

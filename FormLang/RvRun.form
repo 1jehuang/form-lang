@@ -1,0 +1,90 @@
+import RvDecode
+
+# Programs are indexed fetch graphs. The map changes only the payload of
+# each cell, without requiring determinism, totality or a fixed code size.
+def RvCode : Type4 := Count -> RvInstr -> Prop
+def RvImage : Type3 := Count -> RvWord -> Prop
+def RvProgram : RvCode -> Prop := fun (c : RvCode) =>
+  forall (p : Count) (i : RvInstr), c p i -> RvEncodable i
+def rvWords : RvCode -> RvImage := fun (c : RvCode) (p : Count) (w : RvWord) =>
+  forall (Q : RvWord -> Prop), (forall (i : RvInstr), c p i -> Q (rvEncode i)) -> Q w
+theorem rv_cell : forall (c : RvCode) (p : Count) (i : RvInstr), c p i -> rvWords c p (rvEncode i)
+  by term fun (c : RvCode) (p : Count) (i : RvInstr) (h : c p i) (Q : RvWord -> Prop)
+    (k : forall (j : RvInstr), c p j -> Q (rvEncode j)) => k i h
+theorem rv_words_bound : forall (c : RvCode), RvProgram c -> forall (p : Count) (w : RvWord),
+    rvWords c p w -> RvFits rv32 (rvRaw w)
+  by term fun (c : RvCode) (h : RvProgram c) (p : Count) (w : RvWord) (hw : rvWords c p w) =>
+    hw (fun (x : RvWord) => RvFits rv32 (rvRaw x))
+      (fun (i : RvInstr) (hi : c p i) => rv_encode_bound i (h p i hi))
+
+# The data path and control-flow policy are arbitrary predicates on the
+# fetched instruction. Success requires an actual fetch and a successful
+# decode. The word path is not given the instruction graph at run time.
+def rvAtI : RvCode -> Count -> RvPost -> Prop := fun (c : RvCode) (p : Count) (P : RvPost) =>
+  forall (Z : Prop), (forall (i : RvInstr), c p i -> P i -> Z) -> Z
+def rvAtW : RvImage -> Count -> RvPost -> Prop := fun (w : RvImage) (p : Count) (P : RvPost) =>
+  forall (Z : Prop), (forall (x : RvWord), w p x -> rvDecode x P -> Z) -> Z
+theorem rv_fetch_encode : forall (c : RvCode), RvProgram c -> forall (p : Count) (P : RvPost),
+    rvAtI c p P -> rvAtW (rvWords c) p P
+  by term fun (c : RvCode) (hc : RvProgram c) (p : Count) (P : RvPost) (h : rvAtI c p P)
+    (Z : Prop) (k : forall (x : RvWord), rvWords c p x -> rvDecode x P -> Z) =>
+    h Z (fun (i : RvInstr) (hi : c p i) (pi : P i) => k (rvEncode i) (rv_cell c p i hi)
+      (rv_decode_encode i (hc p i hi) P (fun (Q : Prop) => Q -> rvDecode (rvEncode i) P)
+        (fun (q : rvDecode (rvEncode i) P) => q) pi))
+theorem rv_fetch_decode : forall (c : RvCode), RvProgram c -> forall (p : Count) (P : RvPost),
+    rvAtW (rvWords c) p P -> rvAtI c p P
+  by term fun (c : RvCode) (hc : RvProgram c) (p : Count) (P : RvPost) (h : rvAtW (rvWords c) p P)
+    (Z : Prop) (k : forall (i : RvInstr), c p i -> P i -> Z) =>
+    h Z (fun (x : RvWord) (hx : rvWords c p x) => hx (fun (y : RvWord) => rvDecode y P -> Z)
+      (fun (i : RvInstr) (hi : c p i) (pi : rvDecode (rvEncode i) P) =>
+        k i hi (rv_decode_encode i (hc p i hi) P (fun (Q : Prop) => Q) pi)))
+
+# Finite, state-threading paths with a separate retired-instruction index.
+# A jump may change the PC arbitrarily. Only successful steps add a retire.
+def RvEdge : Type2 -> Type2 := fun (S : Type2) => Count -> S -> Count -> S -> Prop
+def RvPath : Type2 -> Type2 := fun (S : Type2) => Count -> S -> Count -> S -> Count -> Prop
+def RvStay : forall (S : Type2), RvPath S -> Prop := fun (S : Type2) (P : RvPath S) =>
+  forall (p : Count) (x : S), P p x p x zeroN
+def RvMore : forall (S : Type2), RvEdge S -> RvPath S -> Prop :=
+  fun (S : Type2) (e : RvEdge S) (P : RvPath S) =>
+    forall (p : Count) (x : S) (q : Count) (y : S) (r : Count) (z : S) (n : Count),
+      e p x q y -> P q y r z n -> P p x r z (succN n)
+def rvRuns : forall (S : Type2), RvEdge S -> RvPath S := fun (S : Type2) (e : RvEdge S)
+  (p : Count) (x : S) (r : Count) (z : S) (n : Count) =>
+  forall (P : RvPath S), RvStay S P -> RvMore S e P -> P p x r z n
+theorem rv_stay : forall (S : Type2) (e : RvEdge S), RvStay S (rvRuns S e)
+  by term fun (S : Type2) (e : RvEdge S) (p : Count) (x : S)
+    (P : RvPath S) (h : RvStay S P) (k : RvMore S e P) => h p x
+theorem rv_more : forall (S : Type2) (e : RvEdge S), RvMore S e (rvRuns S e)
+  by term fun (S : Type2) (e : RvEdge S) (p : Count) (x : S) (q : Count) (y : S) (r : Count) (z : S)
+    (n : Count) (h : e p x q y) (run : rvRuns S e q y r z n) (P : RvPath S) (a : RvStay S P) (b : RvMore S e P) =>
+    b p x q y r z n h (run P a b)
+def RvSim : forall (S : Type2), RvEdge S -> RvEdge S -> Prop :=
+  fun (S : Type2) (e : RvEdge S) (f : RvEdge S) =>
+    forall (p : Count) (x : S) (r : Count) (z : S) (n : Count), rvRuns S e p x r z n -> rvRuns S f p x r z n
+theorem rv_lift_edges : forall (S : Type2) (e : RvEdge S) (f : RvEdge S),
+    (forall (p : Count) (x : S) (q : Count) (y : S), e p x q y -> f p x q y) -> RvSim S e f
+  by term fun (S : Type2) (e : RvEdge S) (f : RvEdge S)
+    (lift : forall (p : Count) (x : S) (q : Count) (y : S), e p x q y -> f p x q y)
+    (p : Count) (x : S) (r : Count) (z : S) (n : Count) (run : rvRuns S e p x r z n)
+    (P : RvPath S) (a : RvStay S P) (b : RvMore S f P) => run P a
+      (fun (i : Count) (s : S) (j : Count) (t : S) (k : Count) (u : S) (m : Count)
+        (h : e i s j t) => b i s j t k u m (lift i s j t h))
+
+def RvAction : Type2 -> Type4 := fun (S : Type2) => Count -> S -> Count -> S -> RvPost
+def rvStepI : forall (S : Type2), RvAction S -> RvCode -> RvEdge S :=
+  fun (S : Type2) (act : RvAction S) (c : RvCode) (p : Count) (x : S) (q : Count) (y : S) =>
+    rvAtI c p (act p x q y)
+def rvStepW : forall (S : Type2), RvAction S -> RvImage -> RvEdge S :=
+  fun (S : Type2) (act : RvAction S) (w : RvImage) (p : Count) (x : S) (q : Count) (y : S) =>
+    rvAtW w p (act p x q y)
+theorem rv_run_encode : forall (S : Type2) (act : RvAction S) (c : RvCode), RvProgram c ->
+    RvSim S (rvStepI S act c) (rvStepW S act (rvWords c))
+  by term fun (S : Type2) (act : RvAction S) (c : RvCode) (hc : RvProgram c) =>
+    rv_lift_edges S (rvStepI S act c) (rvStepW S act (rvWords c))
+      (fun (p : Count) (x : S) (q : Count) (y : S) => rv_fetch_encode c hc p (act p x q y))
+theorem rv_run_decode : forall (S : Type2) (act : RvAction S) (c : RvCode), RvProgram c ->
+    RvSim S (rvStepW S act (rvWords c)) (rvStepI S act c)
+  by term fun (S : Type2) (act : RvAction S) (c : RvCode) (hc : RvProgram c) =>
+    rv_lift_edges S (rvStepW S act (rvWords c)) (rvStepI S act c)
+      (fun (p : Count) (x : S) (q : Count) (y : S) => rv_fetch_decode c hc p (act p x q y))
