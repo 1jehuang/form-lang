@@ -316,10 +316,25 @@ private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) : IO Unit
 
 #print axioms checkReturnB
 
--- Modeled warm word execution only, not physical hardware or the quota hook.
+-- Modeled word execution only, not physical hardware or the quota hook.
 private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
-    (scratch : FormLang.Sys.X86Trap.St) : IO Unit := do
+    (scratch : FormLang.Sys.X86Trap.St) (warm : Bool) : IO Unit := do
   let some w := ServicePlatformExitReplay.run t | throw (IO.userError "A reset or dispatch refused")
+  -- Reset's fifth push saves R14 inside mutable stack scratch, not in the frame.
+  let entry := ServicePlatformExitReport.entry t
+  let some (pc, pre) := Carve.Low.run 4 Scrub.reset 0 entry | throw (IO.userError "reset saves refused")
+  let some (_, saved) := Carve.Low.run 1 Scrub.reset pc pre | throw (IO.userError "reset R14 save refused")
+  let old := BootByteWalk.word m 0x10cf10
+  unless entry.m.mem 0x10cf10 == old && pre.m.mem 0x10cf10 == old &&
+      pre.r RSP == 0x10cf18 && saved.r RSP == 0x10cf10 &&
+      saved.m.mem 0x10cf10 == entry.r 14 && w.m.mem 0x10cf10 == saved.m.mem 0x10cf10 do
+    throw (IO.userError "wrong reset R14 spill")
+  if warm then
+    unless w.m.mem 0x10cf10 == old do throw (IO.userError "warm reset changed scratch sample")
+  else
+    unless old == 0xa55a && entry.r 14 == 0x123456780000000f &&
+        w.m.mem 0x10cf00 == 0xcafe && w.m.mem 0x109028 == 0x5aa5 do
+      throw (IO.userError "wrong cold reset scratch or sentinels")
   unless w.m.cr3 == 0x103000 && w.r RSP == 0x10cf50 && w.m.mem 0x10cf48 == 0x100326 &&
       w.m.mem 0x109000 == 0 && w.m.mem 0x113000 == 0x113000 &&
       w.m.mem BootInterrupt.current == 0x109000 && w.m.mem 0x101130 == 0x113000 &&
@@ -328,11 +343,11 @@ private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
   for i in [:1024] do
     unless w.m.mem (0x107000 + 8*i) == 0 do throw (IO.userError s!"uncleared A word {i}")
   for (base,n) in [(0x111000,1), (0x111ff8,2), (0x112ff8,1),
-      (BootInterrupt.frame true,22), (0x109028,1), (0x10cf10,1)] do
+      (BootInterrupt.frame true,22), (0x109028,1), (0x10cf00,1)] do
     for i in [:n] do
       let a := base + 8*i
       unless w.m.mem a == BootByteWalk.word m a do throw (IO.userError s!"A reset changed {a}")
-  IO.println "PASS: modeled warm reset and dispatch, A wiped and dead, B selected, peer frame and sentinels intact"
+  IO.println "PASS: modeled reset and dispatch, A wiped and dead, B selected, peer frame and sentinels intact"
   checkReturnB w scratch
 
 #print axioms ServicePlatformExitReplay.replay
@@ -352,8 +367,8 @@ private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes)
     unless t.pc == outer.ra && t.reads == reads && t.log.length == reads + 52 &&
         ServicePortLog.writes t.log == Receipt.line 0x201000 1 42 do
       throw (IO.userError s!"wrong A row at {n} steps")
+    if controls || period == 1 then checkExitReplay t m scratch controls
     if controls then
-      checkExitReplay t m scratch
       for fuel in [n-1,n+1] do
         if (ServicePlatformExitFuel.attempt lsr m fuel s).isSome then throw (IO.userError s!"A row accepted {fuel}")
   if controls then
@@ -682,7 +697,7 @@ open ServicePlatformFirstWrites (put) in
 private def checkYield (input : ServicePlatformFirstResume.Output)
     (e : ServicePlatformIntRun.Event) (controls : Bool) : IO Unit := do
   let u := input.user
-  let marked := put (put e.ram 0x10cf10 0xa55a) 0x109028 0x5aa5
+  let marked := put (put (put e.ram 0x10cf10 0xa55a) 0x109028 0x5aa5) 0x10cf00 0xcafe
   -- The second event also starts B cold, with stale TSS and ignored vector/error words.
   let stale := put (put (put marked 0x1010c4 1) 0x116fc8 123) 0x116fd0 456
   let cold := fun a => if peerLow.contains a then stale a &&& 0xdf else stale a
