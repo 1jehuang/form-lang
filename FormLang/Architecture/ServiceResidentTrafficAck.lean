@@ -104,14 +104,23 @@ structure Refused (h : Header) (s : State) (b : Batch) (pre : List Entry) (e : E
   prefixHistory : ∃ t, History s.count (bank s.accounts) (pre ++ [e]) e.number t ∧
     e.post = t e.frame.owner
 
+/-- A debit is present as soon as the record is published in memory.
+It does not require a successful OUT, a ticket read or any following step. -/
+theorem publication_history {s b pre e post} (cut : (play s b).entries = pre ++ e::post) :
+    e.number = s.count + pre.length + 1 ∧
+      ∃ t, History s.count (bank s.accounts) (pre ++ [e]) e.number t ∧ e.post = t e.frame.owner := by
+  have tr := play_history s b
+  rw [cut] at tr
+  obtain ⟨t, initial, rest⟩ := tr.split
+  cases rest with
+  | cons step _ => exact ⟨rfl, _, initial.append (.cons step (.nil _ _)), rfl⟩
+
 theorem failed_ack {h s b pre e post wire} (ok : Batch.Valid h s b)
     (cut : (play s b).entries = pre ++ e::post)
     (bad : ∀ rest, wire ≠ e.ack h.nonce ++ rest) : Refused h s b pre e wire := by
   have fail (more) := (ack_refused more).mpr bad
-  have tr := play_history s b
-  rw [cut] at tr
-  obtain ⟨t, initial, rest⟩ := tr.split
-  refine ⟨fail, ?_, attempted_limit _ _ _, ?_, ?_, ?_⟩
+  obtain ⟨num, hist⟩ := publication_history cut
+  refine ⟨fail, ?_, attempted_limit _ _ _, ?_, num, hist⟩
   · rw [cut, publish_prefix, publish, ite_eq_left (fail _)]
     simp only [List.append_assoc]
   · intro rev k
@@ -120,9 +129,6 @@ theorem failed_ack {h s b pre e post wire} (ok : Batch.Valid h s b)
     rw [Turn.acks, cut, List.flatMap_append, List.flatMap_cons, List.append_assoc,
       List.append_assoc] at eq
     exact bad _ (List.append_cancel_left eq)
-  · cases rest; rfl
-  · cases rest with
-    | cons step _ => exact ⟨_, initial.append (.cons step (.nil _ _)), rfl⟩
 
 /-- The whole batch was already staged. The deficit is exactly the
 unread part of this ACK, later exchanges and the absent NEXT marker. -/
@@ -160,6 +166,7 @@ theorem wrong_echo {input output h rs es u e f} (run : Session input output h rs
   exact diff (congrArg (fun p => p.2.1) (Option.some.inj tickets))
 
 #print axioms publish_exact
+#print axioms publication_history
 #print axioms failed_ack
 #print axioms failed_ack_cost
 #print axioms wrong_echo

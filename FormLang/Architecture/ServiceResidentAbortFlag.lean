@@ -1,5 +1,7 @@
 import FormLang.Architecture.ServiceResidentAbortMask
+import FormLang.Architecture.ServiceResidentAbortSpill
 import FormLang.Architecture.ServiceResidentSweepCut
+import FormLang.Architecture.ServiceResidentLoop
 
 /-! R14D carries the result of the accepted mask test until the first
 failed echo. The next successful probe re-enters at 0x11e541: it does
@@ -43,6 +45,24 @@ theorem flag {ram f h s b x rest cs es w j m c n before after fs u e v k}
   rw [posted p d,unchanged path,initial ok]
   rfl
 
+/-- After the empty native probe the NEXT writer reloads ECX from its
+spill, not from an assumed failure flag. Neither marker loop decrements ECX. -/
+private theorem swept {ram f nonce last x cs es y log a k}
+    (run : Controller.Sweep ram f nonce last x cs es y log a k) (sp : y.r RSP = 0x11af90) :
+    y.m.mem 0x11af98 % 2^32 = x.r 14 % 2^32 := by
+  induction run with
+  | stop _ miss => exact spill miss (miss.call.frame.sp.symm.trans sp)
+  | step _ p _ d _ ih =>
+    rw [ih sp, Controller.complete, Scheduler.advance, set_r, ite_eq_right (by decide), posted p d]
+
+theorem reload {ram f h s x b r y k} (run : Controller.TurnRun ram f h s x b r y k) :
+    y.m.mem (y.r RSP + 8) % 2^32 = 0 := by
+  have sp := run.path.live.sp
+  rw [sp, show 0x11af90 + 8 = (0x11af98 : Nat) by decide, swept run.path.steps sp,
+    initial run.valid, zero run.valid]
+  rfl
+
+#print axioms reload
 #print axioms initial
 #print axioms flag
 end FormLang.Architecture.ServiceResident.Abort

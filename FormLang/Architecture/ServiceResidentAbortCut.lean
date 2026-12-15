@@ -40,8 +40,9 @@ structure Cut (ram : BootByteWalk.Bytes) (x : XSt) (f : Inputs) (h : Header)
   saved : Prologue.Saved x v
   selector : v.r 14 = seed h.enabled b.mask
 
-theorem cut (p : Online ram x f h input output bs rs es s y k) (ok : Batch.Valid h s b)
-    (atEntry : (play s b).entries = pre ++ e::post) (refused : Traffic.Refused h s b pre e bad) :
+/-- This state exists before even the first receipt byte can fail. -/
+theorem published (p : Online ram x f h input output bs rs es s y k) (ok : Batch.Valid h s b)
+    (atEntry : (play s b).entries = pre ++ e::post) :
     ∃ v, Cut ram x f h es y b pre e post v := by
   obtain ⟨_,_,_,run,_⟩ := p.extend ok
   obtain ⟨cs,c,_,w,u,z,m,n,before,after,j,l,_,_,_,_,len,prior,mp,pick,idx,d,_,_,_,_,ack,meter⟩ :=
@@ -55,7 +56,7 @@ theorem cut (p : Online ram x f h input output bs rs es s y k) (ok : Batch.Valid
   have table := pick.after
   rw [idx] at table
   have live := (d.atAck table pick.mask).1
-  obtain ⟨t,hist,balance⟩ := refused.prefixHistory
+  obtain ⟨t,hist,balance⟩ := (Traffic.publication_history atEntry).2
   have held := bankAt prior pick d loaded.held hist
   have start := intake run p.close.saved
   have saved := delivery d (picked pick (through prior start))
@@ -65,6 +66,10 @@ theorem cut (p : Online ram x f h input output bs rs es s y k) (ok : Batch.Valid
       balance⟩,?_,saved,flag ok prior pick d⟩
   rw [List.map_append,List.sum_append,List.map_singleton,List.sum_singleton,← price]
   exact (meter bound).pre count
+
+theorem cut (p : Online ram x f h input output bs rs es s y k) (ok : Batch.Valid h s b)
+    (atEntry : (play s b).entries = pre ++ e::post) (_refused : Traffic.Refused h s b pre e bad) :
+    ∃ v, Cut ram x f h es y b pre e post v := published p ok atEntry
 
 /-- Per-owner payment is visible in the physical row before erasure.
 The selected decision can also be a zero-charge rejection. -/
@@ -78,6 +83,7 @@ theorem Cut.rows (a : Cut ram x f h es y b pre e post v) (i : Nat) (hi : i < 16)
   rw [live.held i hi]
   exact hist.accounting i
 
+#print axioms published
 #print axioms cut
 #print axioms Cut.rows
 end FormLang.Architecture.ServiceResident.Abort
