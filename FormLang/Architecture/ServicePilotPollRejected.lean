@@ -62,6 +62,26 @@ private theorem last (ref : Refused 6 serial bs c) (wire : Stopped 6 serial bs c
       | true => exact False.elim (en ⟨c,log,unread,_,j,ref,wire,wait,eq,rx⟩)
   · exact ⟨_,_,eq,by rw [ite_eq_right wait]⟩
 
+theorem of_finished (ref : Refused 6 serial bs c) (wire : Stopped 6 serial bs c log unread)
+    (done : Finished s c.reason log j) :
+    Reached s bs c log unread c j ∧ (front s log).success := by
+  obtain ⟨i,eq,_⟩ := id done
+  change front s log = _ at eq
+  have ok : (front s log).success := by rw [eq]
+  refine ⟨⟨ref,wire,?_,List.prefix_refl _,?_,fun _ => ⟨rfl,done,?_⟩,?_⟩,ok⟩
+  · rw [eq]
+    change stop 6 serial (ServicePilotCutBytes.rxBytes (plan log)) = some c
+    rw [plan,ServicePilotCutBytes.rx_ops]
+    change stop 6 serial (received log) = some c
+    exact ServicePilotStopConverse.recover (ServicePilotCutStability.consumed wire)
+      (Nat.le_refl _) (Nat.le_refl _) (by decide)
+  · exact done.cap wire (Nat.le_refl _)
+  · rw [eq]
+    exact ServicePilotCutBytes.tx wire
+      (ServicePilotMailStop.realizes ref (Nat.le_refl _) (Nat.le_refl _) (by decide))
+  · intro fail
+    exact False.elim (Bool.noConfusion (fail.symm.trans ok))
+
 theorem reach (s : Status) (bad : loop 6 serial bs = none) (en : ¬ NeedsByte s bs) :
     ∃ c log unread a j, Reached s bs c log unread a j := by
   obtain ⟨c,cut⟩ := Option.isSome_iff_exists.mp ((ServicePilotWireStop.cutoff_iff
@@ -85,24 +105,9 @@ theorem reach (s : Status) (bad : loop 6 serial bs = none) (en : ¬ NeedsByte s 
       exact False.elim (Bool.noConfusion (ok.symm.trans nope))
   | true =>
     obtain ⟨j,done⟩ := last ref wire en ok
-    have moved : (front s log).moved = plan log := acct.exact.mp ok
-    refine ⟨c,log,unread,c,j,ref,wire,?_,List.prefix_refl _,?_,fun _ => ⟨rfl,done,?_⟩,?_⟩
-    · rw [moved,plan,ServicePilotCutBytes.rx_ops]
-      change stop 6 serial (received log) = some c
-      exact ServicePilotStopConverse.recover (ServicePilotCutStability.consumed wire)
-        (Nat.le_refl _) (Nat.le_refl _) (by decide)
-    · have attempts := wire.attempts
-      have same : ServicePilotWireCut.timeoutReads c.reason = (waits c.reason).toNat := by
-        cases c.reason <;> rfl
-      rw [same] at attempts
-      have := done.bound
-      omega
-    · rw [moved]
-      exact ServicePilotCutBytes.tx wire
-        (ServicePilotMailStop.realizes ref (Nat.le_refl _) (Nat.le_refl _) (by decide))
-    · intro nope
-      exact False.elim (Bool.noConfusion (ok.symm.trans nope))
+    exact ⟨c,log,unread,c,j,(of_finished ref wire done).1⟩
 
+#print axioms of_finished
 #print axioms enough
 #print axioms reach
 end FormLang.Architecture.ServicePilotPollRejected

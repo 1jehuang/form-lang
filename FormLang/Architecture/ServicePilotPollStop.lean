@@ -1,5 +1,5 @@
 import FormLang.Architecture.ServicePilotWirePoll
-import FormLang.Architecture.ServicePilotWireStop
+import FormLang.Architecture.ServicePilotWireCut
 
 /-! A buffered cutoff on a single status stream. The log contains only
 transferred bytes. For incomplete input or a missing echo the *next* RX
@@ -54,6 +54,17 @@ theorem Finished.bound (a : Finished s why log j) :
     rw [Nat.succ_mul]
     exact Nat.le_trans b (Nat.add_le_add_right hi 1000000)
 
+/-- Include the final unanswered receive in the six-exchange polling budget. -/
+theorem Finished.cap {n w bs} {c : ServicePilotWireStop.Cut} {log unread j s}
+    (poll : Finished s c.reason log j) (wire : ServicePilotWireCut.Stopped n w bs c log unread)
+    (six : n ≤ 6) : j ≤ 1649000000 := by
+  have attempts := wire.attempts
+  have same : ServicePilotWireCut.timeoutReads c.reason = (waits c.reason).toNat := by
+    cases c.reason <;> rfl
+  rw [same] at attempts
+  have budget := poll.bound
+  omega
+
 /-- Extending the input after an unanswered receive cannot create any
 further completed transfers on that stream. The candidate byte is arbitrary. -/
 theorem Finished.unanswered (a : Finished s why log j) (w : waits why)
@@ -107,6 +118,7 @@ theorem realize (why : Reason) (log : List Block) :
 
 #print axioms Finished.unique
 #print axioms Finished.bound
+#print axioms Finished.cap
 #print axioms Finished.unanswered
 #print axioms tx
 #print axioms realize

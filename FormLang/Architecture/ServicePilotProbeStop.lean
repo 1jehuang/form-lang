@@ -15,7 +15,7 @@ open ServicePilotWireWindow (Block Bytes Dialog)
 open ServicePilotWirePoll (Status console)
 open ServicePilotWireStop (Cut Refused stop)
 open ServicePilotWireCut (Stopped)
-open ServicePilotPollStop (Finished waits)
+open ServicePilotPollStop (Finished)
 open ServicePilotMailExamples (serial)
 open ServicePilotMailStop (events)
 open ServicePilotSession (exchange)
@@ -55,12 +55,7 @@ theorem stopped (h : Startup ram x p b) (f : Schedule) (plans : Plans)
     (poll : Finished s c.reason log j) :
     ∃ mid y n d o, Failed ram x p f plans b s c j mid y n d o := by
   apply finish h f plans s (ServicePilotMailStop.realizes refusal (Nat.le_refl _) (Nat.le_refl _) (by decide))
-  have attempts := wire.attempts
-  have same : ServicePilotWireCut.timeoutReads c.reason = (waits c.reason).toNat := by
-    cases c.reason <;> rfl
-  rw [same] at attempts
-  have := poll.bound
-  omega
+  exact poll.cap wire (Nat.le_refl _)
 
 theorem Failed.terminal {f : Schedule} {plans : Plans} {mid y : XSt} {n d : Nat} {o : Output}
     (r : Failed ram x p f plans b s c j mid y n d o) :

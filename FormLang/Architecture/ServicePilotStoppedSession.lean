@@ -51,12 +51,8 @@ theorem Halt.terminal (h : Halt ram x f s bs c log unread j w mid y k l o) :
 
 theorem Halt.bounded (h : Halt ram x f s bs c log unread j w mid y k l o) :
     j ≤ 1649000000 ∧ j + o.reads ≤ 1664000000 := by
-  have account := h.wire.attempts
-  have same : ServicePilotWireCut.timeoutReads c.reason = (waits c.reason).toNat := by
-    cases c.reason <;> rfl
-  rw [same] at account
-  have := h.poll.bound
-  have := h.tail.bounded
+  have cap := h.poll.cap h.wire (Nat.le_refl _)
+  have tail := h.tail.bounded
   omega
 
 /-- The exact admitted calls include any final invocation whose reply is
