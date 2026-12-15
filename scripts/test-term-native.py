@@ -22,16 +22,22 @@ def check(guest, data, index, verdict, *, poison=False, large=False):
         # Neither a missing status store nor a default-zero verdict can pass.
         base = native.address(native.TXT - 4)
         inputs = struct.pack('<QQ', 524288 if large else 131072, 0) + b'\xff'*16 + data
-        (tmp/'input').write_bytes(inputs)
-        loaders = ['-device', f'loader,file={tmp}/input,addr={base},force-raw=on']
+        spans = [(base, inputs)]
         if poison:
+            # Unlike all-ones, old lift-by-one entries can have the same
+            # indices as this invocation. The table must start cold.
+            memo = b''.join(struct.pack('<6Q', 2600000 + 6*i, 0, 0, 1, 2600000, 0)
+                            for i in range(16384))
             # Below word 262144 the guest maps RAM at DATA_PA, not BIG_PA.
-            for start, address, count in ((75000, 0x80100000 + 8*75000, 25000),
-                                          (16610000, native.address(16610000), 150000)):
-                file = tmp/str(start)
-                file.write_bytes(b'\xff' * (8*count))
-                loaders += ['-device', f'loader,file={file},addr={address},force-raw=on']
-        with halted(guest, tmp, loaders, expected_input=(base, inputs)) as dump:
+            spans += [(0x80100000 + 8*75000, b'\xff' * (8*25000)),
+                      (native.address(2500100), memo),
+                      (native.address(16610000), b'\xff' * (8*150000))]
+        loaders = []
+        for i, (address, contents) in enumerate(spans):
+            file = tmp/f'input{i}'
+            file.write_bytes(contents)
+            loaders += ['-device', f'loader,file={file},addr={address},force-raw=on']
+        with halted(guest, tmp, loaders, expected_spans=spans) as dump:
             status = struct.unpack('<QQ', dump(base + 16, 16, 'status'))
             assert status == (index, verdict), (data[:64], status, index, verdict)
             assert dump(base + 32, len(data), 'actions') == data
@@ -96,6 +102,38 @@ def test(root):
     check(guest, parse(k + first + second + b'y'), 3, 1)
     check(guest, parse(k + first + second + b'x'), 3, 0)
     print('PASS: exact bucket keys, sparse indices and capture-avoiding substitutions')
+
+    # The first node here is Prop. A stale lift-by-one entry for h's type
+    # would let a proof of P -> P masquerade as a proposition.
+    check(guest, parse(b'def bad : forall (P : Prop) (h : P -> P), Prop '
+                       b':= fun (P : Prop) (h : P -> P) => h'), 1, 0, poison=True)
+
+    def theorem(name, params, goal, proof):
+        return (b'theorem ' + name + b' : forall ' + params + b', ' + goal +
+                b' by term fun ' + params + b' => ' + proof)
+
+    # Same open body (Prop -> #2), different closed substitutions. Reusing
+    # Box T for Box F would prove false from a tautology.
+    box = (b'def Box : Prop -> Prop := fun (P : Prop) => Prop -> P\n'
+           b'def T : Prop := forall (P : Prop), P -> P\n'
+           b'def F : Prop := forall (P : Prop), P\n')
+    both = b'(t : Box T) (f : Box F)'
+    check(guest, parse(box + theorem(b'sub', both, b'Box F', b'f')), 4, 1)
+    check(guest, parse(box + theorem(b'sub', both, b'Box F', b't')), 4, 0)
+
+    # Reading h warms the rewrite of (#2 -> #5) at cut 0, lift 1. Under
+    # one more binder the cached (#3 -> #6) would mean S -> Q. Under the
+    # three nested binders #2 is bound, so shifting it would give Q -> P.
+    params = b'(P : Prop) (Q : Prop) (R : Prop) (S : Prop) (h : R -> P)'
+    warm = theorem(b'warm', params, b'R -> P', b'h') + b'\n'
+    nested = b'forall (Q : Prop) (R : Prop) (S : Prop), '
+    for args, right, wrong in (
+        (params + b' (X : Prop)', b'R -> P', b'S -> Q'),
+        (b'(P : Prop) (h : ' + nested + b'R -> P)', nested + b'R -> P', nested + b'Q -> P'),
+    ):
+        check(guest, parse(warm + theorem(b'again', args, right, b'h')), 2, 1)
+        check(guest, parse(warm + theorem(b'again', args, wrong, b'h')), 2, 0)
+    print('PASS: cold rewrite table and distinct substitution, lift and cutoff keys')
 
     # Replay the real stream twice. Absolute references in the second copy
     # still name the first copy's checked declarations. This crosses the
