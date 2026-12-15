@@ -36,21 +36,27 @@ private theorem saved_eq
   · exact reg 15 (by decide)
   · omega
 
+/-- The 22 overwritten stack words are exactly six ABI spills, one return
+address, then fifteen interrupt pushes. The hardware words lie above them. -/
+theorem stack_cases {p : Nat} (ha : p%8 = 0) (lo : 0x10cf18 ≤ p) (hi : p < 0x10cfc8) :
+    (∃ n < regs.length, p = 0x10cf48-8*(n+1)) ∨ p = 0x10cf48 ∨
+    (∃ k < BootInterrupt.regs.length, p = 0x10cfc8-8*(k+1)) := by
+  by_cases h : p < 0x10cf48
+  · exact .inl ⟨(0x10cf48-p)/8-1,by change _ < 6; omega,by omega⟩
+  by_cases r : p = 0x10cf48
+  · exact .inr (.inl r)
+  exact .inr (.inr ⟨(0x10cfc8-p)/8-1,by change _ < 15; omega,by omega⟩)
+
 private theorem stack_eq (i : Image o e w) (j : Image o' q v)
     (reg : ∀ r ∈ BootInterrupt.regs, (e.kernel o.cpu).r r = (q.kernel o'.cpu).r r)
     (p : Nat) (ha : p%8 = 0) (lo : 0x10cf18 ≤ p) (hi : p < 0x10cfc8) :
     w.m.mem p = v.m.mem p := by
-  by_cases h : p < 0x10cf48
-  · let n := (0x10cf48-p)/8-1
-    have hn : n < regs.length := by change n < 6; omega
-    rw [show p = 0x10cf48-8*(n+1) by omega, i.spills n hn, j.spills n hn]
+  rcases stack_cases ha lo hi with ⟨n,hn,rfl⟩ | rfl | ⟨k,hk,rfl⟩
+  · rw [i.spills n hn, j.spills n hn]
     exact saved_eq reg n hn
-  by_cases r : p = 0x10cf48
-  · rw [r, i.ra, j.ra]
-  let k := (0x10cfc8-p)/8-1
-  have hk : k < BootInterrupt.regs.length := by change k < 15; omega
-  rw [show p = 0x10cfc8-8*(k+1) by omega, i.pushed k hk, j.pushed k hk]
-  exact reg _ (List.getElem_mem hk)
+  · rw [i.ra,j.ra]
+  · rw [i.pushed k hk, j.pushed k hk]
+    exact reg _ (List.getElem_mem hk)
 
 theorem merge {o o' e q w v dev} (i : Image o e w) (j : Image o' q v)
     (reg : ∀ r ∈ BootInterrupt.regs, (e.kernel o.cpu).r r = (q.kernel o'.cpu).r r)
