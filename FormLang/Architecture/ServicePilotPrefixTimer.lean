@@ -232,6 +232,7 @@ structure Prefix (mem : Bytes) (u : St) (y : XSt) (pc k : Nat) : Prop where
   peer : y.m.mem (token false + 16) = token true
   expected : y.m.mem 0x117000 = 129
   budget : y.m.mem (token false + 40) = 3
+  job : y.m.cr3 = Sys.KBootPages.jobCR3 pilot .a
 
 /-- No supplied instruction list, stack bounds, saved control bits, or job
 record. Both the byte fetch and the lifted path come from the same trace. -/
@@ -255,7 +256,8 @@ theorem every_prefix (e : Execution pilot q x scratch (load pilot ram) gf u z ou
     e.start.selected, top _ _ _ _, init.cs, init.ss, restored e, retained init.flags _,
     (same _ (by decide) (root_off false)).trans (c.root.trans (keep.cr3.trans w.cr3).symm),
     (same _ (by decide) (peer_off false)).trans c.peer, (same _ (by decide) trace_off).trans c.vector,
-    (same _ (by decide) budget_off).trans (guest_budget e.start)⟩
+    (same _ (by decide) budget_off).trans (guest_budget e.start),
+    keep.cr3.trans (w.cr3.trans e.start.job)⟩
   change 8 * (y.r RSP / 8) = y.r RSP
   rw [sp]; exact exactSp
 
