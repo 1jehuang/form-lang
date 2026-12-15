@@ -1,0 +1,75 @@
+import RvCopyPayload
+import NamedLoad
+import NamedSyntax
+
+# The Form memory used below is built from the quoted rows themselves.
+# The old memory and load address can vary. No At or run premise.
+def CopyLoaded : Words -> Prop := fun (rows : Words) =>
+  forall (m : Regs) (p : Count), IsCount p -> forall (s : MSt),
+    Both (BinaryRun (loadImg m p rows) p (copyCode w1 zeroN w2) s (copyEnd w1 zeroN w2 s) copyCost)
+      (forall (t : MSt) (v : Vec), BinaryRun (loadImg m p rows) p (copyCode w1 zeroN w2) s t v ->
+        Same t v (copyEnd w1 zeroN w2 s) copyCost)
+theorem copy_loaded : CopyLoaded (copyRows w1 zeroN w2) by term named_binary w1 zeroN w2
+
+def CopyFacts : MSt -> Count -> MSt -> Vec -> Prop := fun (s : MSt) (x : Count) (t : MSt) (v : Vec) =>
+  Both (CopyPost s w1 w2 x t) (EqN (v instrR) w2)
+theorem copy_facts : forall (s : MSt) (x : Count), IsCount x -> Rg s zeroN x ->
+    CopyFacts s x (copyEnd w1 zeroN w2 s) copyCost
+  by term fun (s : MSt) (x : Count) (hx : IsCount x) (src : Rg s zeroN x) =>
+    both_intro (CopyPost s w1 w2 x (copyEnd w1 zeroN w2 s)) (EqN (copyCost instrR) w2)
+      (copy_frame w1 zeroN w2 s x
+        (fun (e : EqN w2 zeroN) => e NonzeroN (fun (h : VoidP) => h))
+        (fun (e : EqN w1 w2) => nat_lt_irrefl w1 (is_succ zeroN is_zero)
+          (nat_symm w1 w2 e (LtN w1) (nat_le_refl w2))) hx src)
+      copy_instructions
+
+# The same x is at Form slot 0 and x5. The caller supplies neither an
+# execution nor any output value. In particular, the last conjunct is a
+# unique Form read of the destination *at the RV64 result*, not a pair
+# of unconnected claims. The count is normal retirements, not cycles.
+def CopyAgreement : HBytes -> Prop := fun (bytes : HBytes) =>
+  forall (s : MSt) (r : RvRegs) (x : Count), IsCount x -> Rg s zeroN x -> EqN (rvReadReg r rvCopySrc) x ->
+    forall (Z : Prop), (Eval (namedCopy w1 zeroN w2) s (copyEnd w1 zeroN w2 s) copyCost ->
+      CopyFacts s x (copyEnd w1 zeroN w2 s) copyCost -> RvCopyMachine (rvPayload bytes) r x ->
+      Rg (copyEnd w1 zeroN w2 s) w1 (rvReadReg (rvCopyOut r) rvCopyDst) -> Z) -> Z
+theorem copy_equal_dst : forall (s : MSt) (r : RvRegs) (x : Count) (t : MSt),
+    CopyPost s w1 w2 x t -> RvCopyPost r x -> Rg t w1 (rvReadReg (rvCopyOut r) rvCopyDst)
+  by term fun (s : MSt) (r : RvRegs) (x : Count) (t : MSt) (f : CopyPost s w1 w2 x t) (a : RvCopyPost r x) =>
+    f (Rg t w1 (rvReadReg (rvCopyOut r) rvCopyDst))
+      (fun (dst : Rg t w1 x) (zero : Rg t w2 zeroN) (memOK : RM s t)
+        (other : forall (i : Count) (v : Count), Diff w2 i -> Diff w1 i -> Rg s i v -> Rg t i v) =>
+        rg_eq t w1 x (rvReadReg (rvCopyOut r) rvCopyDst)
+          (nat_symm (rvReadReg (rvCopyOut r) rvCopyDst) x (rv_copy_dst r x a)) dst)
+theorem copy_agreement : CopyAgreement rvCopyBytes
+  by term fun (s : MSt) (r : RvRegs) (x : Count) (hx : IsCount x) (src : Rg s zeroN x)
+    (a : EqN (rvReadReg r rvCopySrc) x) (Z : Prop)
+    (k : Eval (namedCopy w1 zeroN w2) s (copyEnd w1 zeroN w2 s) copyCost ->
+      CopyFacts s x (copyEnd w1 zeroN w2 s) copyCost -> RvCopyMachine (rvPayload rvCopyBytes) r x ->
+      Rg (copyEnd w1 zeroN w2 s) w1 (rvReadReg (rvCopyOut r) rvCopyDst) -> Z) =>
+    k (copy_eval w1 zeroN w2 s) (copy_facts s x hx src)
+      (rv_copy_machine (rvPayload rvCopyBytes) r x rv_copy_fetch a)
+      (copy_equal_dst s r x (copyEnd w1 zeroN w2 s)
+        (both_left (CopyPost s w1 w2 x (copyEnd w1 zeroN w2 s)) (EqN (copyCost instrR) w2)
+          (copy_facts s x hx src)) (rv_copy_post r x a))
+
+# One relation, parameterized by the three actual build snapshots. The
+# grammar determines the rows. A complete, separate octet specification
+# determines all the instruction reads and excludes trailing bytes.
+def CopyChain : HBytes -> Words -> HBytes -> Prop := fun (text : HBytes) (rows : Words) (bytes : HBytes) =>
+  forall (Z : Prop), (NamedRows text rows -> (forall (v : Words), NamedRows text v -> ExactRows rows v) ->
+    SameW rows (assemble (copyCode w1 zeroN w2)) -> CopyLoaded rows -> HEq rvCopyBytes bytes ->
+    RvCopyFetch (rvPayload bytes) -> RvPayloadStop bytes -> CopyAgreement bytes -> Z) -> Z
+theorem copy_chain : forall (text : HBytes) (rows : Words) (bytes : HBytes),
+    NamedRows text (copyRows w1 zeroN w2) -> NamedRows text rows -> HEq rvCopyBytes bytes ->
+    CopyChain text rows bytes
+  by term fun (text : HBytes) (rows : Words) (bytes : HBytes)
+    (parsed : NamedRows text (copyRows w1 zeroN w2)) (emitted : NamedRows text rows) (code : HEq rvCopyBytes bytes) =>
+    named_rows_unique text (copyRows w1 zeroN w2) rows parsed emitted (fun (w : Words) => CopyChain text w bytes)
+      (code (CopyChain text (copyRows w1 zeroN w2))
+        (fun (Z : Prop) (k : NamedRows text (copyRows w1 zeroN w2) ->
+          (forall (v : Words), NamedRows text v -> ExactRows (copyRows w1 zeroN w2) v) ->
+          SameW (copyRows w1 zeroN w2) (assemble (copyCode w1 zeroN w2)) -> CopyLoaded (copyRows w1 zeroN w2) ->
+          HEq rvCopyBytes rvCopyBytes -> RvCopyFetch (rvPayload rvCopyBytes) -> RvPayloadStop rvCopyBytes ->
+          CopyAgreement rvCopyBytes -> Z) =>
+          k parsed (fun (v : Words) => named_rows_unique text (copyRows w1 zeroN w2) v parsed)
+            (copy_rows w1 zeroN w2) copy_loaded (hRefl rvCopyBytes) rv_copy_fetch rv_payload_stop copy_agreement))

@@ -1,11 +1,31 @@
-import NamedCopy
+import CopyPublish
 import ImageWords
+import ByteFold
 
 registers src dst
 dst = src
 
-# Read the emitted instructions, not a second copy of the program.
+# Three immutable snapshots from this invocation. The source is the
+# normalized program only, and the payload spans file byte 0x5000 to EOF.
+def reflectedSource : HBytes := foldBytes @source
 def reflectedWords : Words := imageWords @image
+def reflectedPayload : HBytes := foldBytes @payload
+
+theorem reflected_source : HEq copyText reflectedSource by term hRefl copyText
+theorem reflected_syntax : NamedRows reflectedSource reflectedWords by term copy_text_rows
+theorem reflected_payload : HEq rvCopyBytes reflectedPayload by term hRefl rvCopyBytes
+
+# Includes the constructed load, agreement of destination reads, decoded
+# execution, counts, frame and terminal ECALL. No run or fetch premise.
+theorem reflected_chain : CopyChain reflectedSource reflectedWords reflectedPayload
+  by term copy_chain reflectedSource reflectedWords reflectedPayload copy_text_rows reflected_syntax reflected_payload
+
+# In the modeled staged-file protocol this same theorem holds on EVERY
+# successful suffix read at the fixed offset. Failures leave the old file.
+theorem reflected_publish : CopyPublish reflectedSource reflectedWords reflectedPayload
+  by term copy_publish reflectedSource reflectedWords reflectedPayload rv_copy_bytes reflected_chain
+theorem reflected_fresh : CopyFresh reflectedSource reflectedWords reflectedPayload
+  by term copy_fresh reflectedSource reflectedWords reflectedPayload rv_copy_bytes reflected_publish
 
 # Exact length and reads in both directions, including ignored padding.
 theorem reflected_rows : SameW reflectedWords (assemble (copyCode w1 zeroN w2))
@@ -23,8 +43,6 @@ theorem reflected_binary : forall (m : Regs) (base : Count), At m base reflected
 # every completed run, r1 receives that value, r2 is zero, previously
 # determined reads of other registers and data memory survive, and the
 # instruction count (not a cycle count) is exactly two.
-def CopyFacts : MSt -> Count -> MSt -> Vec -> Prop := fun (s : MSt) (x : Count) (t : MSt) (v : Vec) =>
-  Both (CopyPost s w1 w2 x t) (EqN (v instrR) w2)
 theorem reflected_copy : forall (m : Regs) (base : Count) (s : MSt) (x : Count) (t : MSt) (v : Vec),
     At m base reflectedWords -> IsCount x -> Rg s zeroN x ->
     BinaryRun m base (copyCode w1 zeroN w2) s t v -> CopyFacts s x t v
@@ -37,9 +55,4 @@ theorem reflected_copy : forall (m : Regs) (base : Count) (s : MSt) (x : Count) 
           Same u c (copyEnd w1 zeroN w2 s) copyCost) =>
         fixed t v run (fun (u : MSt) (c : Vec) => CopyFacts s x u c -> CopyFacts s x t v)
           (fun (h : CopyFacts s x t v) => h)
-          (both_intro (CopyPost s w1 w2 x (copyEnd w1 zeroN w2 s)) (EqN (copyCost instrR) w2)
-            (copy_frame w1 zeroN w2 s x
-              (fun (e : EqN w2 zeroN) => e NonzeroN (fun (h : VoidP) => h))
-              (fun (e : EqN w1 w2) => nat_lt_irrefl w1 (is_succ zeroN is_zero)
-                (nat_symm w1 w2 e (LtN w1) (nat_le_refl w2))) hx src)
-            copy_instructions))
+          (copy_facts s x hx src))
