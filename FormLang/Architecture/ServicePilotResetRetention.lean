@@ -17,6 +17,7 @@ structure Retained (b : ByteArray) (x out : XSt) : Prop where
   tables : Tables b out.m.mem
   root : out.m.mem (token false+8) = x.m.mem (token false+8)
   peer : out.m.mem (token false+16) = x.m.mem (token false+16)
+  idle : out.m.mem 0x113000 = x.m.mem 0x113000
   vector : out.m.mem 0x117000 = x.m.mem 0x117000
   counter : out.m.mem 0x117018 =
     if x.m.mem 0x117000 = 129 then (x.m.mem 0x117018 + 1) % W64 else x.m.mem 0x117018
@@ -304,14 +305,14 @@ private theorem finished (h : Ready x) (hits : ∀ k, k < 6 → Hit x.m (suspend
 
 /-- The surviving control words refer to the unprimed callee state. The
 conditional increment is the actual word-width operation, including wrap. -/
-theorem retained {b : ByteArray} {x : XSt} {q : Sys.KService.Request} {src z out : XSt}
+theorem retained_reset {b : ByteArray} {x w out : XSt} {target : Nat}
     (ok : ServicePilotRetirement.Checks b) (live : Live b .a x.m) (psc : PscSound x.m)
     (cpl : x.m.cpl = 0) (sp : x.r RSP = 0x10cf48) (room : 0x117020+64 ≤ suspended x)
     (limit : suspended x + 56 ≤ 0x11b020) (align : suspended x % 16 = 8)
-    (r : ServicePilotRetirement.Returned b q src x z out) : Retained b x out := by
+    (run : XSteps reset 0 (enter (prime x)) 28 w 11283)
+    (done : finish b w = some (target,out)) : Retained b x out := by
   have p := ServicePilotResetHits.preserved live psc
   obtain ⟨h,hits⟩ := ServicePilotResetHits.ready live psc cpl sp room limit align
-  obtain ⟨w,run,_,done⟩ := r.reset
   obtain ⟨ptr,st,good,frame⟩ := reset_frame ok.reset h ⟨p.live,p.psc⟩ run
   obtain ⟨mem,s,result⟩ := finished h hits ptr st good done
   obtain ⟨cr3,pkru⟩ := fills_control x (pages x)
@@ -320,8 +321,12 @@ theorem retained {b : ByteArray} {x : XSt} {q : Sys.KService.Request} {src z out
       frame a (by omega) (by omega),p.data a (by omega) (by omega)]
   have header (a : Nat) (lo : 0x117000 ≤ a) (hi : a < 0x117020) : w.m.mem a = x.m.mem a :=
     (frame a (by omega) hi).trans (p.stack a lo)
-  refine ⟨result.live.tables,field _ (by decide) (by decide),field _ (by decide) (by decide),?_,?_,
+  refine ⟨result.live.tables,field _ (by decide) (by decide),field _ (by decide) (by decide),?_,?_,?_,
     s.cr3.trans cr3,s.cpl.trans p.cpl,s.pkru.trans pkru,s.tlb,?_,result.psc⟩
+  · have off : OffTables 0x113000 := by
+      intro t; cases t <;> simp only [TableByte,Sys.KBootPages.root] <;> omega
+    rw [mem,cleanup,ite_eq_right (by omega),ite_eq_right (by omega),
+      frame _ (by decide) (by decide),p.off _ off]
   · simp [mem,cleanup,header 0x117000 (by decide) (by decide)]
   · simp [mem,cleanup,header 0x117000 (by decide) (by decide),header 0x117018 (by decide) (by decide)]
   · rw [s.tlb]
@@ -330,6 +335,17 @@ theorem retained {b : ByteArray} {x : XSt} {q : Sys.KService.Request} {src z out
     simp only [pages,List.mem_eraseDups,List.mem_cons,List.not_mem_nil,or_false,vpn] at ha
     omega
 
+/-- Specialize the reset frame to the execution witnessed by a service return. -/
+theorem retained {b : ByteArray} {x : XSt} {q : Sys.KService.Request} {src z out : XSt}
+    (ok : ServicePilotRetirement.Checks b) (live : Live b .a x.m) (psc : PscSound x.m)
+    (cpl : x.m.cpl = 0) (sp : x.r RSP = 0x10cf48) (room : 0x117020+64 ≤ suspended x)
+    (limit : suspended x + 56 ≤ 0x11b020) (align : suspended x % 16 = 8)
+    (r : ServicePilotRetirement.Returned b q src x z out) : Retained b x out := by
+  obtain ⟨w,run,_,done⟩ := r.reset
+  exact retained_reset ok live psc cpl sp room limit align run done
+
+#print axioms retained_reset
+#print axioms Retained.idle
 #print axioms retained
 #print axioms Retained.safe
 
