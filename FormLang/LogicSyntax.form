@@ -1,0 +1,109 @@
+import Nat
+
+# Body grammar has just the one bound slot. There is neither a nested
+# binder nor a free eigenconstant in it (logic_source.form: specialize).
+def LBody : Type3 := forall (X : Type2), (Count -> X) -> (Count -> X) -> (X -> X -> X) -> (X -> X -> X) -> X
+def lFixed : Count -> LBody := fun (p : Count) (X : Type2) (a : Count -> X) (v : Count -> X)
+    (f : X -> X -> X) (g : X -> X -> X) => a p
+def lBound : Count -> LBody := fun (p : Count) (X : Type2) (a : Count -> X) (v : Count -> X)
+    (f : X -> X -> X) (g : X -> X -> X) => v p
+def lArrow : LBody -> LBody -> LBody := fun (A : LBody) (B : LBody)
+    (X : Type2) (a : Count -> X) (v : Count -> X) (f : X -> X -> X) (g : X -> X -> X) =>
+    f (A X a v f g) (B X a v f g)
+def lProduct : LBody -> LBody -> LBody := fun (A : LBody) (B : LBody)
+    (X : Type2) (a : Count -> X) (v : Count -> X) (f : X -> X -> X) (g : X -> X -> X) =>
+    g (A X a v f g) (B X a v f g)
+def LGenerated : LBody -> Prop := fun (b : LBody) => forall (P : LBody -> Prop),
+    (forall (p : Count), P (lFixed p)) -> (forall (p : Count), P (lBound p)) ->
+    (forall (a : LBody) (c : LBody), P a -> P c -> P (lArrow a c)) ->
+    (forall (a : LBody) (c : LBody), P a -> P c -> P (lProduct a c)) -> P b
+
+def LF : Type3 := forall (X : Type2), (Count -> X) -> (X -> X -> X) -> (X -> X -> X) ->
+    (LBody -> X) -> (Count -> Count -> X) -> X
+def lAtom : Count -> LF := fun (p : Count) (X : Type2) (a : Count -> X) (f : X -> X -> X)
+    (g : X -> X -> X) (u : LBody -> X) (v : Count -> Count -> X) => a p
+def lImp : LF -> LF -> LF := fun (A : LF) (B : LF) (X : Type2) (a : Count -> X) (f : X -> X -> X)
+    (g : X -> X -> X) (u : LBody -> X) (v : Count -> Count -> X) => f (A X a f g u v) (B X a f g u v)
+def lAnd : LF -> LF -> LF := fun (A : LF) (B : LF) (X : Type2) (a : Count -> X) (f : X -> X -> X)
+    (g : X -> X -> X) (u : LBody -> X) (v : Count -> Count -> X) => g (A X a f g u v) (B X a f g u v)
+def lAll : LBody -> LF := fun (b : LBody) (X : Type2) (a : Count -> X) (f : X -> X -> X)
+    (g : X -> X -> X) (u : LBody -> X) (v : Count -> Count -> X) => u b
+def lPred : Count -> Count -> LF := fun (p : Count) (i : Count) (X : Type2) (a : Count -> X) (f : X -> X -> X)
+    (g : X -> X -> X) (u : LBody -> X) (v : Count -> Count -> X) => v p i
+# Exact table entry, not an arbitrary choice of an instance.
+def lInst : LBody -> Count -> LF := fun (b : LBody) (i : Count) (X : Type2) (a : Count -> X) (f : X -> X -> X)
+    (g : X -> X -> X) (u : LBody -> X) (v : Count -> Count -> X) => b X a (fun (p : Count) => v p i) f g
+
+def LS : Type2 := Count -> Prop
+def lOut : LS := fun (i : Count) => VoidP
+def lEnter : LS -> Count -> LS := fun (S : LS) (i : Count) (j : Count) =>
+    forall (P : LS), P i -> (forall (k : Count), S k -> P k) -> P j
+theorem l_here : forall (S : LS) (i : Count), lEnter S i i
+  by term fun (S : LS) (i : Count) (P : LS) (h : P i) (t : forall (k : Count), S k -> P k) => h
+
+def LJoin : (LS -> Prop) -> (LS -> Prop) -> LS -> Prop := fun (a : LS -> Prop) (b : LS -> Prop) (S : LS) => Both (a S) (b S)
+def LFree : LF -> LS -> Prop := fun (A : LF) => A (LS -> Prop)
+    (fun (p : Count) (S : LS) => VoidP -> VoidP) LJoin LJoin
+    (fun (b : LBody) (S : LS) => LGenerated b) (fun (p : Count) (i : Count) (S : LS) => S i)
+def LSub : LS -> LS -> Prop := fun (S : LS) (T : LS) => forall (i : Count), S i -> T i
+def LScoped : LS -> LF -> Prop := fun (S : LS) (A : LF) => forall (T : LS), LSub S T -> LFree A T
+theorem l_instantiate : forall (S : LS) (b : LBody) (i : Count), LGenerated b -> S i -> LScoped S (lInst b i)
+  by term fun (S : LS) (b : LBody) (i : Count) (gen : LGenerated b) (h : S i) (T : LS) (sub : LSub S T) =>
+    gen (fun (c : LBody) => LFree (lInst c i) T)
+      (fun (p : Count) (x : VoidP) => x) (fun (p : Count) => sub i h)
+      (fun (a : LBody) (c : LBody) => both_intro (LFree (lInst a i) T) (LFree (lInst c i) T))
+      (fun (a : LBody) (c : LBody) => both_intro (LFree (lInst a i) T) (LFree (lInst c i) T))
+
+theorem l_generated : forall (S : LS) (b : LBody), LScoped S (lAll b) -> LGenerated b
+  by term fun (S : LS) (b : LBody) (h : LScoped S (lAll b)) => h S (fun (i : Count) (x : S i) => x)
+theorem l_left : forall (S : LS) (A : LF) (B : LF),
+    (forall (T : LS), LSub S T -> Both (LFree A T) (LFree B T)) -> LScoped S A
+  by term fun (S : LS) (A : LF) (B : LF) (h : forall (T : LS), LSub S T -> Both (LFree A T) (LFree B T))
+    (T : LS) (sub : LSub S T) => both_left (LFree A T) (LFree B T) (h T sub)
+theorem l_right : forall (S : LS) (A : LF) (B : LF),
+    (forall (T : LS), LSub S T -> Both (LFree A T) (LFree B T)) -> LScoped S B
+  by term fun (S : LS) (A : LF) (B : LF) (h : forall (T : LS), LSub S T -> Both (LFree A T) (LFree B T))
+    (T : LS) (sub : LSub S T) => both_right (LFree A T) (LFree B T) (h T sub)
+
+# Absolute slots, numbered from one. Appending to depth d uses d+1.
+def LC : Type3 := Count -> LF -> Prop
+def lEmpty : LC := fun (i : Count) (A : LF) => VoidP
+def lAdd : LC -> Count -> LF -> LC := fun (C : LC) (d : Count) (A : LF) (i : Count) (B : LF) =>
+    forall (P : LC), P (succN d) A -> (forall (j : Count) (F : LF), C j F -> P j F) -> P i B
+theorem l_new : forall (C : LC) (d : Count) (A : LF), lAdd C d A (succN d) A
+  by term fun (C : LC) (d : Count) (A : LF) (P : LC) (a : P (succN d) A)
+    (old : forall (j : Count) (F : LF), C j F -> P j F) => a
+theorem l_old : forall (C : LC) (d : Count) (A : LF) (i : Count) (B : LF), C i B -> lAdd C d A i B
+  by term fun (C : LC) (d : Count) (A : LF) (i : Count) (B : LF) (h : C i B) (P : LC) (a : P (succN d) A)
+    (old : forall (j : Count) (F : LF), C j F -> P j F) => old i B h
+def LContext : LS -> LC -> Prop := fun (S : LS) (C : LC) => forall (j : Count) (F : LF), C j F -> LScoped S F
+theorem l_append : forall (S : LS) (C : LC) (d : Count) (A : LF),
+    LContext S C -> LScoped S A -> LContext S (lAdd C d A)
+  by term fun (S : LS) (C : LC) (d : Count) (A : LF) (c : LContext S C) (a : LScoped S A)
+    (i : Count) (B : LF) (h : lAdd C d A i B) => h (fun (j : Count) (F : LF) => LScoped S F) a c
+theorem l_weaken : forall (S : LS) (C : LC) (i : Count), LContext S C -> LContext (lEnter S i) C
+  by term fun (S : LS) (C : LC) (i : Count) (c : LContext S C) (j : Count) (F : LF) (h : C j F)
+    (T : LS) (sub : LSub (lEnter S i) T) => c j F h T (fun (k : Count) (x : S k) =>
+      sub k (fun (P : LS) (a : P i) (b : forall (r : Count), S r -> P r) => b k x))
+
+# Least natural deduction judgment. No wire, tactic, stack or counters.
+def LJ : Type3 := LS -> LC -> LF -> Prop
+def LAx : LJ -> Prop := fun (D : LJ) => forall (S : LS) (C : LC) (i : Count) (A : LF), C i A -> D S C A
+def LIntro : LJ -> Prop := fun (D : LJ) => forall (S : LS) (C : LC) (d : Count) (A : LF) (B : LF),
+    D S (lAdd C d A) B -> D S C (lImp A B)
+def LElim : LJ -> Prop := fun (D : LJ) => forall (S : LS) (C : LC) (A : LF) (B : LF),
+    D S C (lImp A B) -> D S C A -> D S C B
+def LPair : LJ -> Prop := fun (D : LJ) => forall (S : LS) (C : LC) (A : LF) (B : LF),
+    D S C A -> D S C B -> D S C (lAnd A B)
+def LFirst : LJ -> Prop := fun (D : LJ) => forall (S : LS) (C : LC) (A : LF) (B : LF),
+    D S C (lAnd A B) -> D S C A
+def LSecond : LJ -> Prop := fun (D : LJ) => forall (S : LS) (C : LC) (A : LF) (B : LF),
+    D S C (lAnd A B) -> D S C B
+def LCut : LJ -> Prop := fun (D : LJ) => forall (S : LS) (C : LC) (d : Count) (A : LF) (B : LF),
+    D S C A -> D S (lAdd C d A) B -> D S C B
+def LGen : LJ -> Prop := fun (D : LJ) => forall (S : LS) (C : LC) (b : LBody) (i : Count),
+    LGenerated b -> LContext S C -> (S i -> VoidP) -> D (lEnter S i) C (lInst b i) -> D S C (lAll b)
+def LUse : LJ -> Prop := fun (D : LJ) => forall (S : LS) (C : LC) (b : LBody) (i : Count),
+    LGenerated b -> S i -> D S C (lAll b) -> D S C (lInst b i)
+def LDerives : LJ := fun (S : LS) (C : LC) (A : LF) => forall (D : LJ),
+    LAx D -> LIntro D -> LElim D -> LPair D -> LFirst D -> LSecond D -> LCut D -> LGen D -> LUse D -> D S C A
