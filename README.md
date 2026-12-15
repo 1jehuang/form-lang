@@ -16,6 +16,15 @@ x86-64. They need no scripts, language runtime, Lean, QEMU or tools on `PATH`.
 See [the native toolchain](docs/FORM-HOST.md) for seed provenance, limits,
 and the difference between a checked proof and an observed fixed point.
 
+For a standalone copy, see the [development kit guide](docs/FORM-KIT.md).
+Run `scripts/package-form.sh form-linux-x86_64.tar.gz` on Linux x86-64 to
+package the current **commit**, not local edits. The packaging step needs
+Bash, Git, GNU coreutils, GNU tar and gzip. It extracts the archive, rebuilds
+the compiler and runs the proof audit with an empty `PATH` before publishing
+the file. Unpack it and run `./form` from `form-linux-x86_64/`. The kit
+contains no scripts, `.lean` files or proof caches. It is for development,
+not certified publication.
+
 See the [project completion checklist](docs/COMPLETION.md) for remaining work,
 [architecture coverage](docs/ARCHITECTURE-COVERAGE.md) for the paired kernel's
 proof bindings, and [acceptance record](docs/PRIORITY-ACCEPTANCE.md) for tested
