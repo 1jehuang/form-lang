@@ -81,4 +81,32 @@ theorem Session.window {input output h bs es u pre b post} {f : Frame}
       simpa [Batch.submitted, Function.comp_def] using sub.nodup List.nodup_range)
     simpa [Function.comp_def] using nd
 
+/-- A full mask attains the bound even with empty packet bodies. -/
+theorem Session.window_tight :
+    ∃ input output h b es u, Session input output h [b] es u ∧ b.packets.length = 16 ∧
+      ∃ e ∈ es, e.frame ∈ b.submitted ∧ e.number = 16 := by
+  let h : Header := ⟨1, 65535, (owners 65535).map fun i => (i, ⟨0,0⟩)⟩
+  let b : Batch := ⟨65535, (owners 65535).map fun i => (i, [])⟩
+  have valid : Header.Valid h := by
+    refine ⟨by decide, by decide, by decide, by decide, by simp [h, Function.comp_def], ?_⟩
+    intro p hp
+    obtain ⟨i, _, rfl⟩ := List.mem_map.mp hp
+    simp [fits]
+  have ok : Batch.Valid h h.start b := by
+    refine ⟨by decide, by decide, by decide, by simp [b, Function.comp_def], ?_, by decide⟩
+    intro p hp
+    obtain ⟨i, _, rfl⟩ := List.mem_map.mp hp
+    simp
+  have wire := Session.run valid (.turn ok (.stop _))
+  have width : b.packets.length = 16 := by decide
+  have len := ok.permutation.length_eq
+  simp only [Batch.submitted, List.length_map, width] at len
+  have last : 16 ∈ ((play h.start b).entries ++ []).map Entry.number := by
+    rw [wire.numbers.2.2, List.append_nil, len]
+    decide
+  obtain ⟨e, mem, num⟩ := List.mem_map.mp last
+  refine ⟨_, _, _, _, _, _, wire, width, e, mem, ?_, num⟩
+  rw [List.append_nil] at mem
+  exact ok.permutation.mem_iff.mp (List.mem_map_of_mem mem)
+
 end FormLang.Sys.KResident
