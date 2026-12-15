@@ -24,7 +24,7 @@ private theorem digit (ram : Bytes) (p n j : Nat) (lt : j < n) :
         Nat.div_eq_of_lt (ram p).toNat_lt, Nat.zero_add, ih _ _ (by omega),
         show p + 1 + j = p + j.succ by omega]
 
-private theorem readback (ram : Bytes) (t : XSt) (v : Nat)
+theorem readback (ram : Bytes) (t : XSt) (v : Nat)
     (eq : t.m.mem (v - v % 8) = word ram (v - v % 8)) : byte t v = ram v := by
   rw [byte, eq, word, digit ram _ _ _ (Nat.mod_lt _ (by decide)),
     show v - v % 8 + v % 8 = v by omega]
