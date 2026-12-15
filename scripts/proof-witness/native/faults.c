@@ -14,7 +14,7 @@ static const uint8_t packet[] = { [9] = 7, [10] = 1, [12] = 42 };
 static unsigned calls, resets;
 static int short_reset;
 
-/* Match the guest declarations in mailbox.c. */
+/* Match the guest declarations in formboot/dispatch.inc. */
 struct result { uint64_t ok, value; };
 static struct result reply;
 
