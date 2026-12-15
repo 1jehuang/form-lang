@@ -15,7 +15,7 @@ static const uint8_t committed[] = {1,2,2,3,3,4};
 static const uint8_t tags[] = {RESULT,RESULT,REJECTED,CANCELLED,REJECTED,CANCELLED};
 static unsigned pos, stop, reads, delay;
 static uint8_t error;
-static int wrong_ack;
+static int wrong_ack, blocked;
 
 static void zero(const void *ptr, size_t bytes) {
     const unsigned char *p = ptr;
@@ -23,20 +23,20 @@ static void zero(const void *ptr, size_t bytes) {
 }
 
 /* Publication must precede even the first reply byte. The slot remains
- * ready through the ACK read, then must be empty before the next header. */
+ * ready through the ACK read, then must be empty before the next header.
+ * A status poll (output == -1) exposes state but not data direction. */
 static uint8_t event(int output) {
     assert(pos < END);
-    if (pos < START) {
-        assert(output);
-        return (uint8_t)"MAIL\n"[pos];
-    }
-    unsigned i = (pos-START)/STRIDE, k = (pos-START)%STRIDE;
+    unsigned offset = pos < START ? 0 : pos-START;
+    unsigned i = offset/STRIDE, k = offset%STRIDE;
     unsigned n = i + (k >= 270);
     assert(d.global == 6-n && d.credit[0] == 6-n);
     assert(d.owner[0].epoch == (n ? committed[n-1] : 0));
     assert(d.owner[0].fuel == (n >= 2 ? 0 : 512-256*n));
     if (k < 270) {
-        assert(!output && d.slot[0].tag == EMPTY);
+        zero(&d.slot[0],sizeof d.slot[0]);
+        assert(output == -1 || output == (pos < START));
+        if (pos < START) return (uint8_t)"MAIL\n"[pos];
         if (k == 0) return 12; /* 268 little endian */
         if (k == 1 || k == 13 || k >= 14) return 1;
         if (k == 2) return epochs[i];
@@ -47,12 +47,13 @@ static uint8_t event(int output) {
     uint8_t reply[] = {tags[i], i < 2 ? 41 : 0, 5-i};
     assert(d.slot[0].tag == READY && d.slot[0].lo == 2 && !d.slot[0].hi);
     assert(!memcmp(d.slot[0].data,reply,2));
+    zero(d.slot[0].data+2,sizeof d.slot[0].data-2);
     if (k == 270) {
         zero(packet,sizeof packet);
         zero(d.arena,sizeof d.arena);
     }
-    assert(output == (k != 273));
-    if (output) return reply[k-270];
+    assert(output == -1 || output == (k != 273));
+    if (k != 273) return reply[k-270];
     return (int)i == wrong_ack ? (uint8_t)(6-i) : reply[2];
 }
 
@@ -60,7 +61,13 @@ static uint8_t read_port(uint16_t port) {
     if (port == 0x3fd) {
         assert(pos <= stop && pos < END);
         ++reads;
-        if (pos == stop) return error;
+        if (pos == stop) {
+            if (!blocked) {
+                (void)event(-1); /* before failure cleanup, once even on timeout */
+                blocked = 1;
+            }
+            return error;
+        }
         if (delay) { --delay; return 0; }
         return 0x21;
     }
@@ -77,11 +84,13 @@ static void write_port(uint16_t port, uint8_t value) {
 
 static void run(unsigned cutoff, uint8_t status, int bad, unsigned wait) {
     pos = reads = 0;
+    blocked = 0;
     stop = cutoff;
     error = status;
     wrong_ack = bad;
     delay = wait;
     int result = serial_cases();
+    assert(blocked == (stop < END));
     assert(result == (stop == END && bad < 0));
     assert(pos == (bad < 0 ? stop : START+(bad+1u)*STRIDE));
     assert(reads == pos + wait + (stop == END ? 0 : status ? 1 : 1000000));
