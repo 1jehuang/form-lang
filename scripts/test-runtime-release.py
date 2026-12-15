@@ -1,10 +1,16 @@
 """End-to-end release gate controls in a temporary, isolated fixture package."""
+import hashlib
+import json
+import os
 from pathlib import Path
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -12,11 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class ReleaseGate(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        temp = tempfile.TemporaryDirectory()
+        temp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
         cls.addClassCleanup(temp.cleanup)
         cls.repo = Path(temp.name)
         for file in ('lean-toolchain', 'FormLang/Runtime.lean', 'FormLang/RuntimeMemory.lean',
-                     'scripts/check-runtime-release.py', 'form'):
+                     'scripts/check-runtime-release.py', 'form', 'bootstrap/native.elf',
+                     'scripts/build.sh', 'scripts/release-runtime.py'):
             dest = cls.repo / file
             dest.parent.mkdir(exist_ok=True)
             shutil.copy2(ROOT / file, dest)
@@ -134,6 +141,96 @@ theorem bad : Released p [0,128,255] := hole
 theorem unfinished : Released p [0,128,255] := by sorry
 end FormLang.Fixture
 ''')
+
+    def test_certified_build(self):
+        # Never register a test policy in the real checkout. Reuse the exact
+        # all-world proof above at the byte length of one four-word record.
+        image = struct.pack('<4Q', 1, 2, 0, 1)
+        source = 'P 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n'
+        proof = (self.repo / 'FormLang/Fixture.lean').read_text().split('theorem alternateFinal')[0]
+        proof = re.sub(r'\b3\b', str(len(image)), proof).replace('[0,128,255]', str(list(image)))
+        module = self.repo / 'FormLang/BuildFixture.lean'
+        module.write_text(proof.replace('FormLang.Fixture', 'FormLang.BuildFixture') +
+                          'end FormLang.BuildFixture\n')
+        profile, cert = 'form-isa/fixture', 'FormLang.BuildFixture.good'
+        contract = dict(scope='test "only" { } \u03bb', metrics=['bytes'], assumptions=[],
+                        runtime=False, policy='FormLang.BuildFixture.p')
+        registry = self.repo / 'config/runtime-policies.json'
+        registry.parent.mkdir(exist_ok=True)
+        approved = json.dumps({'other/task': contract, profile: contract}, ensure_ascii=False)
+        registry.write_text(approved)
+        for args in (['init', '-q'], ['add', 'FormLang', 'lean-toolchain', 'config'],
+                     ['-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid',
+                      'commit', '--no-gpg-sign', '-qm', 'Trusted fixture']):
+            subprocess.run(['git', *args], cwd=self.repo, check=True)
+        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=self.repo, text=True).strip()
+        work = self.repo / 'outside checkout root'
+        work.mkdir()
+        src, candidate, bundle = (work / name for name in ('sum.form', 'sum.bin', 'release.zip'))
+        src.write_text(source)
+        candidate.write_bytes(image)
+        args = ['--profile', profile, '--certificate', cert]
+        build = ['./form', '--build', src, bundle, *args]
+        publish = ['./form', '--publish', candidate, bundle, *args]
+
+        def run(cmd, ok, cwd=self.repo):
+            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=90)
+            self.assertEqual(proc.returncode == 0, ok, proc.stdout + proc.stderr)
+            if not ok:
+                self.assertEqual(bundle.read_bytes(), original)
+            return proc
+
+        run(build, True)
+        original = bundle.read_bytes()
+        with zipfile.ZipFile(bundle) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.read('artifact.bin'), image)
+            self.assertEqual(archive.read('sources/FormLang/BuildFixture.lean'), module.read_bytes())
+            self.assertEqual(len(archive.namelist()), 6)  # policy + certificate share one module
+            manifest = json.loads(archive.read('manifest.json'))
+            self.assertEqual(manifest['contract'], contract)
+            self.assertEqual(manifest['git_revision'], revision)
+            self.assertEqual(manifest['sha256'], hashlib.sha256(image).hexdigest())
+            witness = work / 'Witness.lean'
+            witness.write_bytes(archive.read('Witness.lean'))
+        run(['lake', 'env', 'lean', witness], True)
+        run(publish, True)
+        self.assertEqual(bundle.read_bytes(), original)
+        for cmd in (['../scripts/build.sh', src.name, bundle.name, profile, cert, '../bootstrap/native.elf'],
+                    ['../scripts/release-runtime.py', candidate.name, bundle.name, *args]):
+            bundle.unlink()
+            run(cmd, True, work)
+            self.assertEqual(bundle.read_bytes(), original)
+
+        seed = bytearray((self.repo / 'bootstrap/native.elf').read_bytes())
+        seed[1] ^= 1  # outside the interpreted payload, inside the required pin
+        (work / 'wrong.elf').write_bytes(seed)
+        run([*build, '--rv64-seed', work / 'wrong.elf'], False)
+        run([*publish, '--rv64-seed', 'bootstrap/native.elf'], False)
+        run([*build[:-1], 'FormLang.BuildFixture.singleWorld'], False)
+        run(['./form', '--build', src, bundle, '--profile', 'other/task', '--certificate', cert], False)
+        src.write_text(source.replace('in0 + in1', 'in0 + in0'))
+        self.assertIn('sum', run(build, False).stderr)
+        src.write_text(source.replace('P 2 0 1', 'P 2 1 0'))  # valid proof, different bytes
+        run(build, False)
+        src.write_text(source)
+
+        for bad in (approved + 'x', approved[:-1], approved.replace('false', 'null'),
+                    approved.replace('false', 'truee'), approved.replace('"bytes"', '1'),
+                    approved.replace('"scope"', '"unknown"'), approved.replace('"scope"', '"metrics"'),
+                    approved.replace('"policy"', '"policy":"x", "policy"'),
+                    approved.replace('BuildFixture.p', r'BuildFixture.\u0070'),
+                    approved.replace('BuildFixture.p', 'BuildFixture.p;'),
+                    approved.replace('other/task', profile),
+                    '{"other/task":' + json.dumps(contract) + ',' + approved[1:]):
+            with self.subTest(registry=bad):
+                registry.write_text(bad)
+                run(build, False)
+        registry.write_bytes(approved.encode().replace('λ'.encode(), b'\xc0\x80'))
+        run(build, False)
+        registry.write_text(approved)
+        module.write_text(module.read_text() + '\n-- changed after commit\n')
+        self.assertIn('Git commit', run(build, False).stderr)
 
     def check(self, ok, data=b'\x00\x80\xff', policy='p', cert='good'):
         file = self.repo / 'artifact.bin'

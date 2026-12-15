@@ -4,17 +4,28 @@
 # word in [100000,6000000). No command port, file I/O or publication.
 # On success [8501] = 1, [8502] = byte length, one byte per word from
 # 6000000. On failure both status words are 0, ignore all output cells.
+# Host-only [8503] = 1: input ends at 7150000. Use the now idle guest
+# arena at 16777216 for up to 8 MiB, including decimal witness expansion.
 # Last descriptor ends at 8605. Scratch: 8620..8692, 7150000..7218155.
-registers entries index item name data size p q x y start out local state value dest c0 c1 c2 c3
+registers entries index item name data size p q x y start out local state value dest c0 c1 c2 c3 base cap bound
 
 [8501] = 0
 [8502] = 0
 entries = [8500]
 if entries < 1 goto halt
 if entries > 32 goto halt
+base = 6000000
+cap = 1048576
+bound = base
+if [8503] == 0 goto preflight
+if [8503] != 1 goto halt
+base = 16777216
+cap = 8388608
+bound = 7150000
 
-# Preflight the complete layout before emitting into the 1 MiB span.
+# Preflight the complete layout before emitting into the output span.
 # 22 bytes of end record, 30 local + 46 central + two names per file.
+preflight:
 out = 22
 index = 0
 item = 8510
@@ -23,17 +34,17 @@ name = [item]
 data = [item + 1]
 size = [item + 2]
 if name < 100000 goto halt
-if name >= 6000000 goto halt
+if name >= bound goto halt
 if data < 100000 goto halt
-if data >= 6000000 goto halt
-if size > 1048576 goto halt
-if data + size > 6000000 goto halt
+if data >= bound goto halt
+if size > cap goto halt
+if data + size > bound goto halt
 
 # Require printable, relative file paths without empty, . or .. segments.
 p = name
 start = name
 scan:
-if p >= 6000000 goto halt
+if p >= bound goto halt
 if p > name + 65535 goto halt
 x = [p]
 if x == 0 goto segment
@@ -58,7 +69,7 @@ measured:
 x = p - name
 [8620 + index] = x
 out = out + 76 + x + x + size
-if out > 1048576 goto halt
+if out > cap goto halt
 
 # No duplicate paths or file/child conflicts in either order.
 y = 8510
@@ -174,7 +185,7 @@ if x < 256 goto lookup
 
 # Local records. Version 2.0, no flags or extra fields, fixed DOS
 # timestamp 1980-01-01 00:00. Overwrite every byte on repeated calls.
-out = 6000000
+out = base
 item = 8510
 index = 0
 file:
@@ -270,7 +281,7 @@ no_attributes:
 q = q + 1
 if q < out + 42 goto no_attributes
 dest = q
-value = local - 6000000
+value = local - base
 state = 3
 goto little
 written_offset:
@@ -303,20 +314,20 @@ dest = out + 12
 state = 4
 goto little
 written_directory_size:
-value = start - 6000000
+value = start - base
 dest = out + 16
 state = 5
 goto little
 written_directory_offset:
 [out + 20] = 0
 [out + 21] = 0
-if out + 22 != 6000000 + [8692] goto halt
+if out + 22 != base + [8692] goto halt
 [8502] = [8692]
 [8501] = 1
 goto halt
 
-# Common little-endian field writer. Values are at most 1 MiB, so
-# the two loops together take at most 270 subtractions per field.
+# Common little-endian field writer. Values are at most 8 MiB, so
+# the two loops together take at most 383 subtractions per field.
 little:
 x = 0
 y = 0

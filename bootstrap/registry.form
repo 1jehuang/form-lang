@@ -1,0 +1,277 @@
+# Trusted runtime-policies.json reader for independently registered Lean
+# contracts. This module does not search config/review or accept a path.
+# It cannot override the sealed toy policy. Each value is an object with
+# policy, scope, assumptions, metrics and runtime, in any order. Preserve
+# the entire selected value, not a reconstructed subset. Reject duplicate
+# fields, escaped keys/names, incomplete input and ambiguous selection.
+# [7770..1] selected object and length, [135] policy, [7772] profile length.
+registers p end state ch token start left q selected found id field count index n key profiles low high
+[75] = 600
+[50000] = 2
+[50001] = [1178]
+[50002] = 7250000
+[50003] = 131072
+[50004] = 1
+[9999] = 20
+if [50005] != 1 goto halt
+p = 7250000
+end = p + [50006]
+found = 0
+profiles = 0
+state = 1
+# Tokenize strings and escapes before testing delimiters. Tokens for
+# strings and booleans are their opening byte. No NUL or raw controls.
+next:
+if p == end goto finish
+ch = [p]
+p = p + 1
+if ch == 32 goto next
+if ch == 9 goto next
+if ch == 10 goto next
+if ch == 13 goto next
+token = ch
+start = p
+if ch == 34 goto string
+q = [1606]
+if ch == 116 goto boolean
+q = [1607]
+if ch != 102 goto dispatch
+boolean:
+q = q + 1
+bool_tail:
+if [q] == 0 goto dispatch
+if p == end goto halt
+if [q] != [p] goto halt
+q = q + 1
+p = p + 1
+goto bool_tail
+string:
+if p == end goto halt
+ch = [p]
+p = p + 1
+if ch < 32 goto halt
+if ch >= 128 goto utf8
+if ch == 34 goto string_end
+if ch != 92 goto string
+if state == 2 goto halt
+if state == 5 goto halt
+if field == 601 goto halt
+if p == end goto halt
+ch = [p]
+p = p + 1
+if ch == 34 goto string
+if ch == 47 goto string
+if ch == 92 goto string
+if ch == 98 goto string
+if ch == 102 goto string
+if ch == 110 goto string
+if ch == 114 goto string
+if ch == 116 goto string
+if ch != 117 goto halt
+left = 4
+hex:
+if p == end goto halt
+ch = [p]
+p = p + 1
+if ch < 48 goto halt
+if ch <= 57 goto digit
+if ch < 65 goto halt
+if ch <= 70 goto digit
+if ch < 97 goto halt
+if ch > 102 goto halt
+digit:
+left = left - 1
+if left != 0 goto hex
+goto string
+# Preserve raw UTF-8 descriptions without allowing overlong sequences,
+# isolated continuation bytes, surrogate scalars or values above U+10FFFF.
+utf8:
+if ch < 194 goto halt
+if ch > 244 goto halt
+low = 128
+high = 191
+left = 1
+if ch < 224 goto continuation
+left = 2
+if ch != 224 goto surrogate
+low = 160
+surrogate:
+if ch != 237 goto four
+high = 159
+four:
+if ch < 240 goto continuation
+left = 3
+if ch != 240 goto maximum
+low = 144
+maximum:
+if ch != 244 goto continuation
+high = 143
+continuation:
+if p == end goto halt
+if [p] < low goto halt
+if [p] > high goto halt
+p = p + 1
+low = 128
+high = 191
+left = left - 1
+if left != 0 goto continuation
+goto string
+string_end:
+n = p - start - 1
+dispatch:
+if state == 1 goto root
+if state == 2 goto profile
+if state == 3 goto colon
+if state == 4 goto object
+if state == 5 goto member
+if state == 6 goto colon
+if state == 7 goto value
+if state == 8 goto array_start
+if state == 9 goto comma
+if state == 10 goto element
+if state == 11 goto object_end
+if state != 12 goto halt
+if token == 125 goto closed
+if token != 44 goto halt
+state = 2
+goto next
+closed:
+state = 13
+goto next
+root:
+if token != 123 goto halt
+state = 2
+goto next
+profile:
+if token != 34 goto halt
+if n == 0 goto halt
+if profiles >= 1024 goto halt
+# Unescaped keys: the next quote terminates each complete name. Reject
+# duplicates even if the selected profile is a different entry.
+id = 0
+prior:
+if id == profiles goto remember
+q = [40000 + id]
+index = 0
+same:
+if [start + index] != [q + index] goto distinct
+if index == n goto halt
+index = index + 1
+goto same
+distinct:
+id = id + 1
+goto prior
+remember:
+[40000 + profiles] = start
+profiles = profiles + 1
+selected = 0
+state = 3
+index = 0
+q = [132]
+match:
+if index == n goto matched
+ch = [start + index]
+if ch != [q + index] goto next
+index = index + 1
+goto match
+matched:
+if [q + n] != 0 goto next
+if found != 0 goto halt
+selected = 1
+found = 1
+[7772] = n
+goto next
+colon:
+if token != 58 goto halt
+state = state + 1
+goto next
+object:
+if token != 123 goto halt
+if selected == 0 goto clear
+[7770] = p - 1
+clear:
+count = 0
+id = 601
+reset:
+[6500 + id] = 0
+id = id + 1
+if id <= 605 goto reset
+state = 5
+goto next
+member:
+if token != 34 goto halt
+field = 601
+key_name:
+if field > 605 goto halt
+if [2000 + field] != n goto another
+index = 0
+key = [1000 + field]
+letter:
+if [start + index] != [key + index] goto another
+index = index + 1
+if index < n goto letter
+if [6500 + field] != 0 goto halt
+[6500 + field] = 1
+count = count + 1
+state = 6
+goto next
+another:
+field = field + 1
+goto key_name
+value:
+state = 11
+if field == 605 goto flag
+if field >= 603 goto array
+if token != 34 goto halt
+if n == 0 goto halt
+if field != 601 goto next
+if selected == 0 goto next
+# runtime.form separately checks the entire qualified identifier before
+# constructing build arguments, filenames or any Lean source text.
+if n >= 4096 goto halt
+[135] = 205000
+index = 0
+policy:
+[205000 + index] = [start + index]
+index = index + 1
+if index < n goto policy
+[205000 + n] = 0
+goto next
+flag:
+if token == 116 goto next
+if token == 102 goto next
+goto halt
+array:
+if token != 91 goto halt
+state = 8
+goto next
+array_start:
+if token == 93 goto array_end
+element:
+if token != 34 goto halt
+state = 9
+goto next
+comma:
+if token == 93 goto array_end
+if token != 44 goto halt
+state = 10
+goto next
+array_end:
+state = 11
+goto next
+object_end:
+if token == 125 goto complete
+if token != 44 goto halt
+state = 5
+goto next
+complete:
+if count != 5 goto halt
+state = 12
+if selected == 0 goto next
+[7771] = p - [7770]
+goto next
+finish:
+if state != 13 goto halt
+if found != 1 goto halt
+[75] = 0
+halt:
