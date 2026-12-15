@@ -20,38 +20,47 @@ theorem id_complete : forall (A : Type2) (S : Type) (C : Type) (le : C -> C -> P
         k q (fun (s : S) => refl S (post S C (run q) s)) (fun (s : S) => r (cost S C (run q) s)))
 
 # An indexed induction principle for finite towers, with the machine M,U
-# fixed. The top interface O,S,ops and the flattened fields abs,code vary
+# fixed. The top interpreter and the flattened fields abs,code vary
 # along the spine. Computing the fields in the constructor indices avoids
 # a projection from a proposition into data. No bound on depth is present.
 def TowerInv : Type -> Type -> Type -> Type2 :=
   fun (M : Type) (U : Type) (C : Type) => forall (O : Type) (S : Type),
-    (O -> Step S C) -> (U -> S) -> (O -> Prog M U) -> Prop
+    Run (Prog O S) S C -> (U -> S) -> (O -> Prog M U) -> Prop
 
-def TowerStep : forall (M : Type) (U : Type) (C : Type),
-    C -> (C -> C -> C) -> (C -> C -> Prop) -> TowerInv M U C -> Prop :=
-  fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
+# The motive uses program interpreters so a cons step need not unfold
+# every interpreter in every induction. The public tower_cons still takes
+# operation-level Exact, and derives Compiles via Refine.compile_sim.
+def TowerStep : forall (M : Type) (U : Type) (C : Type), (C -> C -> Prop) -> TowerInv M U C -> Prop :=
+  fun (M : Type) (U : Type) (C : Type) (le : C -> C -> Prop)
     (P : TowerInv M U C) => forall (O : Type) (S : Type) (L : Type) (T : Type)
-    (upper : O -> Step S C) (mid : L -> Step T C) (abs : T -> S) (code : O -> Prog L T)
+    (run : Run (Prog O S) S C) (mid : Run (Prog L T) T C) (abs : T -> S) (code : O -> Prog L T)
     (beta : U -> T) (next : L -> Prog M U),
-    (forall (o : O), FoldRel L T (code o)) -> Exact O S L T C abs code upper (exec L T C zero add mid) ->
-    CompleteExec O S L T C zero add le abs upper mid -> P L T mid beta next ->
-    P O S upper (fun (u : U) => abs (beta u)) (fun (o : O) => compile L T M U beta next (code o))
+    (forall (o : O), FoldRel L T (code o)) -> Compiles O S L T C abs (compile O S L T abs code) run mid ->
+    Complete (Prog O S) S (Prog L T) T C le abs run mid -> P L T mid beta next ->
+    P O S run (fun (u : U) => abs (beta u)) (fun (o : O) => compile L T M U beta next (code o))
 
 def Tower : forall (M : Type) (U : Type) (C : Type),
-    C -> (C -> C -> C) -> (C -> C -> Prop) -> (M -> Step U C) -> TowerInv M U C :=
+    C -> (C -> C -> C) -> (C -> C -> Prop) -> (M -> Step U C) -> forall (O : Type) (S : Type),
+    (O -> Step S C) -> (U -> S) -> (O -> Prog M U) -> Prop :=
   fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
     (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U) =>
-    forall (P : TowerInv M U C), P M U low (idAbs U) (op M U) -> TowerStep M U C zero add le P ->
-    P O S upper abs code
+    forall (P : TowerInv M U C), P M U (exec M U C zero add low) (idAbs U) (op M U) -> TowerStep M U C le P ->
+    P O S (exec O S C zero add upper) abs code
 
 theorem tower_base : forall (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (le : C -> C -> Prop) (low : M -> Step U C), Tower M U C zero add le low M U low (idAbs U) (op M U)
   by term fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
-    (low : M -> Step U C) (P : TowerInv M U C) (base : P M U low (idAbs U) (op M U))
-    (cons : TowerStep M U C zero add le P) => base
+    (low : M -> Step U C) (P : TowerInv M U C) (base : P M U (exec M U C zero add low) (idAbs U) (op M U))
+    (cons : TowerStep M U C le P) => base
 
 theorem tower_cons : forall (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C)
-    (le : C -> C -> Prop) (low : M -> Step U C), TowerStep M U C zero add le (Tower M U C zero add le low)
+    (le : C -> C -> Prop) (low : M -> Step U C) (O : Type) (S : Type) (L : Type) (T : Type)
+    (upper : O -> Step S C) (mid : L -> Step T C) (abs : T -> S) (code : O -> Prog L T)
+    (beta : U -> T) (next : L -> Prog M U),
+    (forall (o : O), FoldRel L T (code o)) -> Exact O S L T C abs code upper (exec L T C zero add mid) ->
+    CompleteExec O S L T C zero add le abs upper mid -> Tower M U C zero add le low L T mid beta next ->
+    Tower M U C zero add le low O S upper (fun (u : U) => abs (beta u))
+      (fun (o : O) => compile L T M U beta next (code o))
   by term fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
     (low : M -> Step U C) (O : Type) (S : Type) (L : Type) (T : Type)
     (upper : O -> Step S C) (mid : L -> Step T C) (abs : T -> S) (code : O -> Prog L T)
@@ -59,31 +68,36 @@ theorem tower_cons : forall (M : Type) (U : Type) (C : Type) (zero : C) (add : C
     (ex : Exact O S L T C abs code upper (exec L T C zero add mid))
     (hc : CompleteExec O S L T C zero add le abs upper mid)
     (rest : Tower M U C zero add le low L T mid beta next)
-    (P : TowerInv M U C) (base : P M U low (idAbs U) (op M U)) (cons : TowerStep M U C zero add le P) =>
-    cons O S L T upper mid abs code beta next built ex hc (rest P base cons)
+    (P : TowerInv M U C) (base : P M U (exec M U C zero add low) (idAbs U) (op M U)) (cons : TowerStep M U C le P) =>
+    cons O S L T (exec O S C zero add upper) (exec L T C zero add mid) abs code beta next built
+      (compile_sim O S L T C zero add abs code upper mid ex) hc (rest P base cons)
 
-# Flatten to an implementation. Its data are the final two Tower indices.
-# The proof field follows by induction, lifting the exact compiler for the
-# tail to each operation program in the first layer via Refine.impl_comp.
+# Flatten to an exact compiler. Its data are the final two Tower indices.
+# Two passes of compile reduce to the single pass using the composed code
+# and abstraction. Apply the tail simulation to the intermediate program,
+# using compile_fold_rel to derive its membership, then compose with sim_trans.
+# Specializing the result to op o recovers exactness on each operation.
 theorem flatten : forall (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (le : C -> C -> Prop) (low : M -> Step U C) (O : Type) (S : Type)
     (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U),
-    Tower M U C zero add le low O S upper abs code -> Exact O S M U C abs code upper (exec M U C zero add low)
+    Tower M U C zero add le low O S upper abs code ->
+    Compiles O S M U C abs (compile O S M U abs code) (exec O S C zero add upper) (exec M U C zero add low)
   by term fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
     (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U)
     (tower : Tower M U C zero add le low O S upper abs code) =>
-    tower (fun (I : Type) (V : Type) (ops : I -> Step V C) (a : U -> V) (body : I -> Prog M U) =>
-      Exact I V M U C a body ops (exec M U C zero add low))
-      (id_exact M U C zero add low)
+    tower (fun (I : Type) (V : Type) (ops : Run (Prog I V) V C) (a : U -> V) (body : I -> Prog M U) =>
+      Compiles I V M U C a (compile I V M U a body) ops (exec M U C zero add low))
+      (compile_sim M U M U C zero add (idAbs U) (op M U) low low (id_exact M U C zero add low))
       (fun (I : Type) (V : Type) (L : Type) (T : Type)
-        (ops : I -> Step V C) (mid : L -> Step T C) (a : T -> V) (body : I -> Prog L T)
+        (ops : Run (Prog I V) V C) (mid : Run (Prog L T) T C) (a : T -> V) (body : I -> Prog L T)
         (beta : U -> T) (next : L -> Prog M U) (built : forall (o : I), FoldRel L T (body o))
-        (ex : Exact I V L T C a body ops (exec L T C zero add mid))
-        (hc : CompleteExec I V L T C zero add le a ops mid)
-        (ih : Exact L T M U C beta next mid (exec M U C zero add low)) =>
-        impl_comp I V L T M U C a beta body (compile L T M U beta next) ops
-          (exec L T C zero add mid) (exec M U C zero add low) built ex
-          (compile_sim L T M U C zero add beta next mid low ih))
+        (ex : Compiles I V L T C a (compile I V L T a body) ops mid)
+        (hc : Complete (Prog I V) V (Prog L T) T C le a ops mid)
+        (ih : Compiles L T M U C beta (compile L T M U beta next) mid (exec M U C zero add low))
+        (p : Prog I V) (hp : FoldRel I V p) =>
+        sim_trans V T U C a beta (exec M U C zero add low (compile L T M U beta next (compile I V L T a body p)))
+          (mid (compile I V L T a body p)) (ops p)
+          (ih (compile I V L T a body p) (compile_fold_rel I V L T a body built p hp)) (ex p hp))
 
 theorem flatten_complete : forall (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C)
     (le : C -> C -> Prop) (low : M -> Step U C) (O : Type) (S : Type)
@@ -93,17 +107,17 @@ theorem flatten_complete : forall (M : Type) (U : Type) (C : Type) (zero : C) (a
   by term fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
     (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U)
     (r : ReflLE C le) (tr : TransLE C le) (tower : Tower M U C zero add le low O S upper abs code) =>
-    tower (fun (I : Type) (V : Type) (ops : I -> Step V C) (a : U -> V) (body : I -> Prog M U) =>
-      CompleteExec I V M U C zero add le a ops low)
+    tower (fun (I : Type) (V : Type) (ops : Run (Prog I V) V C) (a : U -> V) (body : I -> Prog M U) =>
+      Complete (Prog I V) V (Prog M U) U C le a ops (exec M U C zero add low))
       (id_complete (Prog M U) U C le (exec M U C zero add low) r)
       (fun (I : Type) (V : Type) (L : Type) (T : Type)
-        (ops : I -> Step V C) (mid : L -> Step T C) (a : T -> V) (body : I -> Prog L T)
+        (ops : Run (Prog I V) V C) (mid : Run (Prog L T) T C) (a : T -> V) (body : I -> Prog L T)
         (beta : U -> T) (next : L -> Prog M U) (built : forall (o : I), FoldRel L T (body o))
-        (ex : Exact I V L T C a body ops (exec L T C zero add mid))
-        (hc : CompleteExec I V L T C zero add le a ops mid)
-        (ih : CompleteExec L T M U C zero add le beta mid low) =>
+        (ex : Compiles I V L T C a (compile I V L T a body) ops mid)
+        (hc : Complete (Prog I V) V (Prog L T) T C le a ops mid)
+        (ih : Complete (Prog L T) T (Prog M U) U C le beta mid (exec M U C zero add low)) =>
         complete_comp (Prog I V) V (Prog L T) T (Prog M U) U C le a beta
-          (exec I V C zero add ops) (exec L T C zero add mid) (exec M U C zero add low) tr hc ih)
+          ops mid (exec M U C zero add low) tr hc ih)
 
 # The flattened operation bodies remain admissible inputs for another
 # compiler. The base case is the primitive operation constructor itself.
@@ -114,14 +128,14 @@ theorem flatten_fold_rel : forall (M : Type) (U : Type) (C : Type) (zero : C) (a
   by term fun (M : Type) (U : Type) (C : Type) (zero : C) (add : C -> C -> C) (le : C -> C -> Prop)
     (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U)
     (tower : Tower M U C zero add le low O S upper abs code) =>
-    tower (fun (I : Type) (V : Type) (ops : I -> Step V C) (a : U -> V) (body : I -> Prog M U) =>
+    tower (fun (I : Type) (V : Type) (ops : Run (Prog I V) V C) (a : U -> V) (body : I -> Prog M U) =>
       forall (i : I), FoldRel M U (body i))
       (fun (m : M) => fold_rel M U (op M U m) (built_op M U m))
       (fun (I : Type) (V : Type) (L : Type) (T : Type)
-        (ops : I -> Step V C) (mid : L -> Step T C) (a : T -> V) (body : I -> Prog L T)
+        (ops : Run (Prog I V) V C) (mid : Run (Prog L T) T C) (a : T -> V) (body : I -> Prog L T)
         (beta : U -> T) (next : L -> Prog M U) (built : forall (o : I), FoldRel L T (body o))
-        (ex : Exact I V L T C a body ops (exec L T C zero add mid))
-        (hc : CompleteExec I V L T C zero add le a ops mid)
+        (ex : Compiles I V L T C a (compile I V L T a body) ops mid)
+        (hc : Complete (Prog I V) V (Prog L T) T C le a ops mid)
         (ih : forall (l : L), FoldRel M U (next l)) (i : I) =>
         compile_fold_rel L T M U beta next ih (body i) (built i))
 
@@ -136,8 +150,7 @@ theorem tower_optimal_on_machine : forall (M : Type) (U : Type) (C : Type) (zero
     (r : ReflLE C le) (tr : TransLE C le) (tower : Tower M U C zero add le low O S upper abs code) =>
     optimal_compile O S M U C le abs (compile O S M U abs code)
       (exec O S C zero add upper) (exec M U C zero add low) tr
-      (compile_sim O S M U C zero add abs code upper low
-        (flatten M U C zero add le low O S upper abs code tower))
+      (flatten M U C zero add le low O S upper abs code tower)
       (flatten_complete M U C zero add le low O S upper abs code r tr tower)
 
 # Equality is in the original charge carrier, before any cost observation.
@@ -152,5 +165,4 @@ theorem cost_on_machine : forall (M : Type) (U : Type) (C : Type) (zero : C) (ad
     (low : M -> Step U C) (O : Type) (S : Type) (upper : O -> Step S C) (abs : U -> S) (code : O -> Prog M U)
     (tower : Tower M U C zero add le low O S upper abs code) (p : Prog O S) (hp : FoldRel O S p) =>
     sim_cost S U C abs (exec M U C zero add low (compile O S M U abs code p)) (exec O S C zero add upper p)
-      (compile_sim O S M U C zero add abs code upper low
-        (flatten M U C zero add le low O S upper abs code tower) p hp)
+      (flatten M U C zero add le low O S upper abs code tower p hp)
