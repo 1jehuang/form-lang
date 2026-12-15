@@ -326,4 +326,108 @@ theorem induction_sound (allowed : admissible x s = true)
       exact step
   simpa only [assign_self] using every (d x)
 
+/-! ## Ordered logical declarations
+
+`module.form` prefixes the earlier statements in `use` order, appending
+neither their dependencies nor their proofs. We also check the corresponding
+intro prefix in the packed script. `induction` must be the first directive
+in the logic job, so no `use` can accompany it.
+-/
+
+structure Job where
+  name : Nat
+  claim : Statement
+  frame : Frame
+  certificate : Certificate
+  uses : List Nat := []
+  inductOn : Option Nat := none
+
+abbrev Earlier := List (Nat × Statement)
+
+def addUses (earlier : Earlier) (claim : Statement) : List Nat → Option Statement
+  | [] => some claim
+  | a :: rest =>
+    match earlier.lookup a, addUses earlier claim rest with
+    | some premise, some goal => some (.imp premise goal)
+    | _, _ => none
+
+/-- One intro per import, followed by the declaration's own tactics. -/
+def introPrefix : Nat → List Tactic → Bool
+  | 0, _ :: _ => true
+  | n+1, .intro :: ts => introPrefix n ts
+  | _, _ => false
+
+def Job.check (earlier : Earlier) (j : Job) : Bool :=
+  (earlier.lookup j.name).isNone &&
+  match j.inductOn with
+  | some x => j.uses.isEmpty && admissible x j.claim &&
+    verify j.frame j.certificate (obligations x j.claim)
+  | none =>
+    match addUses earlier j.claim j.uses with
+    | none => false
+    | some goal => (script j.frame).any (introPrefix j.uses.length) &&
+      verify j.frame j.certificate (translate .original goal)
+
+private def checkFrom (earlier : Earlier) : List Job → Bool
+  | [] => true
+  | j :: rest => j.check earlier && checkFrom ((j.name,j.claim) :: earlier) rest
+
+def checkModule (jobs : List Job) : Bool := checkFrom [] jobs
+
+private def EarlierValid (M : Interpretation ι) (d : Assignment) (earlier : Earlier) : Prop :=
+  ∀ n claim, earlier.lookup n = some claim → denotes M d claim
+
+variable {earlier : Earlier} {j : Job} {jobs : List Job}
+
+private theorem EarlierValid.push (valid : EarlierValid M d earlier) (proved : denotes M d j.claim) :
+    EarlierValid M d ((j.name, j.claim) :: earlier) := by
+  intro n claim hit
+  rw [List.lookup_cons] at hit
+  split at hit
+  · cases hit
+    exact proved
+  · exact valid n claim hit
+
+private theorem discharge {goal : Statement} {uses : List Nat} (valid : EarlierValid M d earlier)
+    (expanded : addUses earlier s uses = some goal) (proved : denotes M d goal) : denotes M d s := by
+  induction uses generalizing goal with
+  | nil => cases expanded; exact proved
+  | cons a rest ih =>
+    rw [addUses] at expanded
+    split at expanded <;> try contradiction
+    rename_i premise next found tail
+    cases expanded
+    exact ih tail (proved (valid a premise found))
+
+private theorem job_sound (valid : EarlierValid M d earlier) (ok : j.check earlier = true) :
+    denotes M d j.claim := by
+  unfold Job.check at ok
+  obtain ⟨_,pass⟩ := Bool.and_eq_true_iff.mp ok
+  split at pass
+  · obtain ⟨guarded,proof⟩ := Bool.and_eq_true_iff.mp pass
+    exact induction_sound (Bool.and_eq_true_iff.mp guarded).2 proof M d
+  · split at pass <;> try contradiction
+    rename_i goal expanded
+    exact discharge valid expanded (direct_sound (Bool.and_eq_true_iff.mp pass).2 M d)
+
+private theorem checkFrom_sound (valid : EarlierValid M d earlier)
+    (ok : checkFrom earlier jobs = true) : ∀ j ∈ jobs, denotes M d j.claim := by
+  induction jobs generalizing earlier with
+  | nil => simp
+  | cons j jobs ih =>
+    obtain ⟨pass,rest⟩ := Bool.and_eq_true_iff.mp ok
+    have current := job_sound valid pass
+    intro k hk
+    rcases List.mem_cons.mp hk with rfl | later
+    · exact current
+    · exact ih (valid.push current) rest k later
+
+/-- Every logical declaration holds, for all interpretations (possibly
+empty index type) and all assignments of finite ledgers. There is no ambient
+assumption about imports: validity starts at the empty environment and
+grows only by checking the current job before any dependent job. -/
+theorem module_sound (ok : checkModule jobs = true) (M : Interpretation ι) (d : Assignment) :
+    ∀ j ∈ jobs, denotes M d j.claim :=
+  checkFrom_sound (earlier := []) (by simp [EarlierValid]) ok
+
 end FormLang.Stage2.LogicLedger
