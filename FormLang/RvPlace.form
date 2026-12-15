@@ -1,0 +1,125 @@
+import RvFlat
+
+# The actual indexed code graph contains the translated chunk at its start
+# address. No equality of functions or decidability for all Count is needed.
+def RvAt : RvCode -> Count -> RvChunk -> Prop := fun (C : RvCode) (p : Count) (a : RvChunk) =>
+  forall (k : Count) (i : RvInstr), rvCells a k i -> C (addN p k) i
+theorem rv_at_self : forall (a : RvChunk), RvFlat a -> RvAt (rvCells a) zeroN a
+  by term fun (a : RvChunk) (ha : RvFlat a) (k : Count) (i : RvInstr) (h : rvCells a k i) =>
+    nat_symm (pc k) k (nat_zero_add k (both_left (IsCount k) (LtN k (rvLength a)) (rv_flat_bound a ha k i h)))
+      (fun (q : Count) => rvCells a q i) h
+theorem rv_at_left : forall (C : RvCode) (p : Count) (a : RvChunk) (b : RvChunk),
+    RvAt C p (rvCat a b) -> RvAt C p a
+  by term fun (C : RvCode) (p : Count) (a : RvChunk) (b : RvChunk) (h : RvAt C p (rvCat a b))
+    (k : Count) (i : RvInstr) (f : rvCells a k i) =>
+    h k i (fun (Q : RvCode) (l : forall (q : Count) (j : RvInstr), rvCells a q j -> Q q j)
+      (r : forall (q : Count) (j : RvInstr), rvCells b q j -> Q (addN (rvLength a) q) j) => l k i f)
+theorem rv_at_right : forall (C : RvCode) (p : Count) (a : RvChunk) (b : RvChunk),
+    RvAt C p (rvCat a b) -> RvAt C (addN p (rvLength a)) b
+  by term fun (C : RvCode) (p : Count) (a : RvChunk) (b : RvChunk) (h : RvAt C p (rvCat a b))
+    (k : Count) (i : RvInstr) (f : rvCells b k i) =>
+    h (addN (rvLength a) k) i (fun (Q : RvCode) (l : forall (q : Count) (j : RvInstr), rvCells a q j -> Q q j)
+      (r : forall (q : Count) (j : RvInstr), rvCells b q j -> Q (addN (rvLength a) q) j) => r k i f)
+theorem rv_at_one : forall (C : RvCode) (p : Count) (i : RvInstr), IsCount p -> RvAt C p (rvOneI i) -> C p i
+  by term fun (C : RvCode) (p : Count) (i : RvInstr) (hp : IsCount p) (h : RvAt C p (rvOneI i)) =>
+    nat_add_zero p hp (fun (q : Count) => C q i) (h zeroN i (fun (Q : RvCode) (f : Q zeroN i) => f))
+theorem rv_advance : forall (p : Count), IsCount p -> EqN (addN p rvI) (succN p)
+  by term fun (p : Count) (hp : IsCount p) => nat_trans (addN p rvI) (succN (pc p)) (succN p)
+    (nat_add_succ p zeroN hp) (nat_congr succN (pc p) p (nat_add_zero p hp))
+
+# Source and target code use different PC units. Slot retains the start
+# table of *this* layout for branch resolution, including the next slot.
+def RvSlot : (Count -> Count) -> Count -> (Count -> Count) -> RvCode -> Fetch :=
+  fun (d : Count -> Count) (last : Count) (start : Count -> Count) (C : RvCode) (p : Count) (i : Instr) =>
+  forall (Z : Prop), (forall (a : RvChunk), IsCount (start p) -> RvLowerI d last start p i a ->
+    EqN (start (succN p)) (addN (start p) (rvLength a)) -> RvAt C (start p) a -> Z) -> Z
+def RvSlice : (Count -> Count) -> Count -> (Count -> Count) -> RvLayout :=
+  fun (d : Count -> Count) (last : Count) (start : Count -> Count) (p : Count) (src : Code) (body : RvChunk) =>
+  IsCount p -> IsCount (start p) -> forall (Z : Prop),
+    (IsCount (addN p (span src)) -> IsCount (start (addN p (span src))) ->
+      EqN (start (addN p (span src))) (addN (start p) (rvLength body)) ->
+      (forall (C : RvCode), RvAt C (start p) body -> CodeAt (RvSlot d last start C) p src) -> Z) -> Z
+theorem rv_slice_empty : forall (d : Count -> Count) (last : Count) (start : Count -> Count) (p : Count),
+    RvSlice d last start p emptyI rvEmpty
+  by term fun (d : Count -> Count) (last : Count) (start : Count -> Count) (p : Count)
+    (hp : IsCount p) (hx : IsCount (start p)) (Z : Prop)
+    (k : IsCount (pc p) -> IsCount (start (pc p)) -> EqN (start (pc p)) (pc (start p)) ->
+      (forall (C : RvCode), RvAt C (start p) rvEmpty -> CodeAt (RvSlot d last start C) p emptyI) -> Z) =>
+    k (is_add p zeroN hp is_zero) (nat_symm (pc p) p (nat_add_zero p hp) (fun (x : Count) => IsCount (start x)) hx)
+      (nat_trans (start (pc p)) (start p) (pc (start p)) (nat_congr start (pc p) p (nat_add_zero p hp))
+        (nat_symm (pc (start p)) (start p) (nat_add_zero (start p) hx)))
+      (fun (C : RvCode) (h : RvAt C (start p) rvEmpty) (n : Count) (i : Instr) (f : VoidP) =>
+        f (RvSlot d last start C (addN p n) i))
+theorem rv_slice_one : forall (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (i : Instr) (a : RvChunk), RvLowerI d last start p i a ->
+    EqN (start (succN p)) (addN (start p) (rvLength a)) -> RvSlice d last start p (oneI i) a
+  by term fun (d : Count -> Count) (last : Count) (start : Count -> Count) (p : Count) (i : Instr) (a : RvChunk)
+    (low : RvLowerI d last start p i a) (e : EqN (start (succN p)) (addN (start p) (rvLength a)))
+    (hp : IsCount p) (hx : IsCount (start p)) (Z : Prop)
+    (k : IsCount (addN p rvI) -> IsCount (start (addN p rvI)) ->
+      EqN (start (addN p rvI)) (addN (start p) (rvLength a)) ->
+      (forall (C : RvCode), RvAt C (start p) a -> CodeAt (RvSlot d last start C) p (oneI i)) -> Z) =>
+    (fun (size : EqN (start (addN p rvI)) (addN (start p) (rvLength a))) =>
+      k (is_add p rvI hp (is_succ zeroN is_zero))
+        (nat_symm (start (addN p rvI)) (addN (start p) (rvLength a)) size IsCount
+          (is_add (start p) (rvLength a) hx (rv_flat_length a (rv_lower_i_flat d last start p i a low)))) size
+        (fun (C : RvCode) (h : RvAt C (start p) a) (n : Count) (j : Instr) (f : Cell (oneI i) n j) =>
+          f (fun (x : Count) => RvSlot d last start C (addN p x))
+            (nat_symm (pc p) p (nat_add_zero p hp) (fun (x : Count) => RvSlot d last start C x i)
+              (fun (Y : Prop) (out : forall (b : RvChunk), IsCount (start p) -> RvLowerI d last start p i b ->
+                EqN (start (succN p)) (addN (start p) (rvLength b)) -> RvAt C (start p) b -> Y) =>
+                out a hx low e h))))
+    (nat_trans (start (addN p rvI)) (start (succN p)) (addN (start p) (rvLength a))
+      (nat_congr start (addN p rvI) (succN p) (rv_advance p hp)) e)
+theorem rv_slice_cat : forall (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (a : Code) (b : Code) (x : RvChunk) (y : RvChunk),
+    RvSlice d last start p a x -> RvSlice d last start (addN p (span a)) b y ->
+    RvSlice d last start p (joinI a b) (rvCat x y)
+  by term fun (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (a : Code) (b : Code) (x : RvChunk) (y : RvChunk)
+    (l : RvSlice d last start p a x) (r : RvSlice d last start (addN p (span a)) b y)
+    (hp : IsCount p) (hx : IsCount (start p)) (Z : Prop)
+    (k : IsCount (addN p (span (joinI a b))) -> IsCount (start (addN p (span (joinI a b)))) ->
+      EqN (start (addN p (span (joinI a b)))) (addN (start p) (rvLength (rvCat x y))) ->
+      (forall (C : RvCode), RvAt C (start p) (rvCat x y) -> CodeAt (RvSlot d last start C) p (joinI a b)) -> Z) =>
+    l hp hx Z (fun (hq : IsCount (addN p (span a))) (hy : IsCount (start (addN p (span a))))
+      (e : EqN (start (addN p (span a))) (addN (start p) (rvLength x)))
+      (left : forall (C : RvCode), RvAt C (start p) x -> CodeAt (RvSlot d last start C) p a) =>
+      r hq hy Z (fun (hs : IsCount (addN p (span (joinI a b)))) (hz : IsCount (start (addN p (span (joinI a b)))))
+        (f : EqN (start (addN p (span (joinI a b)))) (addN (start (addN p (span a))) (rvLength y)))
+        (right : forall (C : RvCode), RvAt C (start (addN p (span a))) y ->
+          CodeAt (RvSlot d last start C) (addN p (span a)) b) =>
+        k hs hz (e (fun (q : Count) => EqN (start (addN p (span (joinI a b)))) (addN q (rvLength y))) f)
+          (fun (C : RvCode) (h : RvAt C (start p) (rvCat x y)) (m : Count) (i : Instr) (v : Cell (joinI a b) m i) =>
+            v (fun (n : Count) => RvSlot d last start C (addN p n))
+              (left C (rv_at_left C (start p) x y h))
+              (right C (nat_symm (start (addN p (span a))) (addN (start p) (rvLength x)) e
+                (fun (q : Count) => RvAt C q y) (rv_at_right C (start p) x y h))))))
+theorem rv_slice : forall (d : Count -> Count) (last : Count) (start : Count -> Count)
+    (p : Count) (src : Code) (body : RvChunk), RvPlace d last start p src body -> RvSlice d last start p src body
+  by term fun (d : Count -> Count) (last : Count) (start : Count -> Count) (p : Count) (src : Code) (body : RvChunk)
+    (h : RvPlace d last start p src body) => h (RvSlice d last start)
+      (rv_slice_empty d last start) (rv_slice_one d last start) (rv_slice_cat d last start)
+
+# Every fetch in the source graph resolves to a real chunk of the complete
+# output, regardless of whether the PC will be reached in a particular run.
+def RvInstalled : (Count -> Count) -> Code -> (Count -> Count) -> RvCode -> Prop :=
+  fun (d : Count -> Count) (src : Code) (start : Count -> Count) (C : RvCode) =>
+    forall (p : Count) (i : Instr), fetch src p i -> RvSlot d (span src) start C p i
+theorem rv_install : forall (d : Count -> Count) (src : Code) (start : Count -> Count) (body : RvChunk),
+    EqN (start zeroN) zeroN -> RvPlace d (span src) start zeroN src body ->
+    RvInstalled d src start (rvCells (rvCat body (rvOneI rvEcall)))
+  by term fun (d : Count -> Count) (src : Code) (start : Count -> Count) (body : RvChunk)
+    (h : EqN (start zeroN) zeroN) (l : RvPlace d (span src) start zeroN src body)
+    (p : Count) (i : Instr) (v : fetch src p i) =>
+    v (RvSlot d (span src) start (rvCells (rvCat body (rvOneI rvEcall))))
+      (rv_slice d (span src) start zeroN src body l is_zero (nat_symm (start zeroN) zeroN h IsCount is_zero)
+        (CodeAt (RvSlot d (span src) start (rvCells (rvCat body (rvOneI rvEcall)))) zeroN src)
+        (fun (hs : IsCount (pc (span src))) (hz : IsCount (start (pc (span src))))
+          (e : EqN (start (pc (span src))) (addN (start zeroN) (rvLength body)))
+          (all : forall (C : RvCode), RvAt C (start zeroN) body -> CodeAt (RvSlot d (span src) start C) zeroN src) =>
+          all (rvCells (rvCat body (rvOneI rvEcall)))
+            (nat_symm (start zeroN) zeroN h (fun (q : Count) => RvAt (rvCells (rvCat body (rvOneI rvEcall))) q body)
+              (rv_at_left (rvCells (rvCat body (rvOneI rvEcall))) zeroN body (rvOneI rvEcall)
+                (rv_at_self (rvCat body (rvOneI rvEcall)) (rv_flat_cat body (rvOneI rvEcall)
+                  (rv_place_flat d (span src) start zeroN src body l) (rv_flat_one rvEcall rv_is_ecall)))))))
