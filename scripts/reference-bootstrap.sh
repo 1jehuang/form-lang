@@ -43,6 +43,7 @@ if $reference; then
   python3 scripts/check-rv64-kit.py
   python3 scripts/test-parse-native.py
   python3 scripts/test-term-native.py
+  python3 scripts/test-term-replay.py
   python3 scripts/test-form-source.py
   python3 scripts/test-reflected-copy.py "$O/native3.elf"
   python3 scripts/test-simd-native.py
