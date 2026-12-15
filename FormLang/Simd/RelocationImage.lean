@@ -133,27 +133,53 @@ private theorem row_length {fields : List Nat} (h : compactRow p i r = some fiel
       simp only [compactRow] at h
       obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
 
-/-- Exact compact cursor `[524285]`, in cells. -/
-theorem compact_size (ok : compact p = some image) :
-    image.length = p.length ∧ image.flatten.length = 4 * p.length := by
+theorem compact_width (ok : compact p = some image) : ∀ fields ∈ image, fields.length = 4 := by
   have len : image.length = p.length := by
     simpa using congrArg List.length (compact_iff.mp ok).symm
-  have width : ∀ fields ∈ image, fields.length = 4 := by
-    intro fields member
-    obtain ⟨i, lt, eq⟩ := List.getElem_of_mem member
-    obtain ⟨x, hx, row⟩ := compact_at ok (List.getElem?_eq_getElem (show i < p.length by omega))
-    rw [List.getElem?_eq_getElem lt, eq] at hx
-    cases hx
-    exact row_length row
-  refine ⟨len, ?_⟩
-  rw [← len]
-  clear ok len
+  intro fields member
+  obtain ⟨i, lt, eq⟩ := List.getElem_of_mem member
+  obtain ⟨x, hx, row⟩ := compact_at ok (List.getElem?_eq_getElem (show i < p.length by omega))
+  rw [List.getElem?_eq_getElem lt, eq] at hx
+  cases hx
+  exact row_length row
+
+private theorem image_length (width : ∀ fields ∈ image, fields.length = 4) :
+    image.flatten.length = 4 * image.length := by
   induction image with
   | nil => rfl
   | cons x xs ih =>
     rw [List.forall_mem_cons] at width
     rw [List.flatten_cons, List.length_append, width.1, ih width.2, List.length_cons]
     omega
+
+/-- Exact compact cursor `[524285]`, in cells. -/
+theorem compact_size (ok : compact p = some image) :
+    image.length = p.length ∧ image.flatten.length = 4 * p.length := by
+  have len : image.length = p.length := by
+    simpa using congrArg List.length (compact_iff.mp ok).symm
+  exact ⟨len, by rw [image_length (compact_width ok), len]⟩
+
+/-- `fetchW` still reads a scalar control from the actual loaded compact
+cells at `base + 4*i`. Neighbouring vector rows need not decode as scalars. -/
+theorem compact_fetch (ok : compact p = some image) {ins : Isa.Instr}
+    (hit : image[i]? = some (Isa.encode ins)) (mem : Nat → Nat) (base : Nat) :
+    Isa.fetchW (Isa.loadImg mem base image.flatten) base image.length i = some ins := by
+  have lt := (List.getElem?_eq_some_iff.mp hit).choose
+  have width := compact_width ok
+  have size := image_length width
+  have head : (image.take i).flatten.length = 4 * i := by
+    rw [image_length (fun x hx => width x (List.mem_of_mem_take hx)), List.length_take,
+      Nat.min_eq_left (Nat.le_of_lt lt)]
+  have read (k : Nat) (hk : k < 4) : Isa.loadImg mem base image.flatten (base + 4*i + k) =
+      (Isa.encode ins)[k]! := by
+    have slot := flat_slot id hit (j := k) (by simpa [Isa.encode_length] using hk)
+    rw [List.flatMap_id, List.flatMap_id, head, id_eq] at slot
+    rw [Isa.loadImg, ite_eq_left (by omega), show base + 4*i + k - base = 4*i + k by omega,
+      List.getElem!_eq_getElem?_getD, slot, List.getElem!_eq_getElem?_getD]
+  simp only [Isa.fetchW, Int.natCast_nonneg, Int.toNat_natCast, lt, and_self, ↓reduceIte]
+  have first := read 0 (by decide)
+  rw [Nat.add_zero] at first
+  rw [first, read 1 (by decide), read 2 (by decide), read 3 (by decide), Isa.decode1_encode]
 
 /-- Soundness at both encoded endpoints. `i` is the compact source, the
 scalar source is derived from the row, and `j` is recovered from the map.

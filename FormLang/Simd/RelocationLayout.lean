@@ -178,8 +178,8 @@ theorem reserve_words (p : List Row) : ((reserve p).map rvLen).sum = (p.map Row.
     rfl
 
 /-- Any position in a flattened row can be read using just its prefix
-length. Used both for the scalar image and the native patch stream. -/
-theorem flat_slot {α : Type} (f : Row → List α) (h : p[i]? = some r)
+length. Used for both ISA images and the native patch stream. -/
+theorem flat_slot {α β : Type} {p : List β} {r : β} (f : β → List α) (h : p[i]? = some r)
     (hj : j < (f r).length) :
     (p.flatMap f)[((p.take i).flatMap f).length + j]? = (f r)[j]? := by
   obtain ⟨lt, eq⟩ := List.getElem?_eq_some_iff.mp h
