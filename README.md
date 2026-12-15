@@ -9,13 +9,15 @@ x86-64. They need no scripts, language runtime, Lean, QEMU or tools on `PATH`.
 ./form examples/simd.form simd.elf                # four-lane RV64V development image
 ./form --kind form examples/double.form double.bin # Form ISA words
 ./form --check FormLang/ReflectedCopy.form         # proof about this program's words
-./form --check FormLang/SelfHostExact.form        # one proof closure
+./form --check FormLang/BootBuild.form            # self-built Stage1 compiles Sys text
+./form --check FormLang/ElfExec.form              # scalar execution after ELF reload
 ./form --audit                                   # all top-level Form roots
 ./form --bootstrap out                           # out must not exist
 ```
 
-See [the native toolchain](docs/FORM-HOST.md) for seed provenance, limits,
-and the difference between a checked proof and an observed fixed point.
+See [what Form hosts itself](docs/FORM-SELFHOST.md) for the proofs, the
+byte comparisons and what still requires trust. The [host guide](docs/FORM-HOST.md)
+lists seed provenance, file guarantees and resource limits.
 
 For a standalone copy, see the [development kit guide](docs/FORM-KIT.md).
 Run `scripts/package-form.sh form-linux-x86_64.tar.gz` on Linux x86-64 to
@@ -23,8 +25,9 @@ package the current **commit**, not local edits. The packaging step needs
 Bash, Git, GNU coreutils, GNU tar and gzip. It extracts the archive, rebuilds
 the compiler and runs the proof audit with an empty `PATH` before publishing
 the file. Unpack it and run `./form` from `form-linux-x86_64/`. The kit
-contains no scripts, `.lean` files or proof caches. It is for development,
-not certified publication.
+contains no scripts, `.lean` files or proof caches. It can also publish and
+recheck the registered **toy copy** certificate. That certificate does not
+authorize release of the compiler or an application built with it.
 
 See the [project completion checklist](docs/COMPLETION.md) for remaining work,
 [architecture coverage](docs/ARCHITECTURE-COVERAGE.md) for the paired kernel's
@@ -214,7 +217,7 @@ For module reuse, put `import Equality` at the beginning of a sibling
 read once, cycles are rejected and imported files must contain only explicit
 definitions, term proofs and their imports. All declarations share the same
 namespace. Individual sources are limited to 128 KiB. Checking and emitting
-an ordinary module both allow 512 KiB of source across its import closure.
+an ordinary module both allow 768 KiB of source across its import closure.
 
 `./form --check FormLang/Core.form` checks the equality
 library and state-threaded cost semantics, including the exact sequencing
@@ -331,7 +334,9 @@ python3 scripts/check-linux-seed.py     # independent RV64/QEMU seed reconstruct
 scripts/bootstrap.sh --check-reference  # full reference controls, including Lean
 ```
 
-`Stage2.NativeBootstrap.self_hosted` proves two complete generations from
+In Form, `boot_ready` constructs the Stage1 self-build and uses the resulting
+words to compile admitted Sys text on the Form word machine. The separate
+Lean theorem `Stage2.NativeBootstrap.self_hosted` proves two complete generations from
 the stage-zero ELF in the RV64 model without a runtime safety hypothesis.
 The OS and physical machine remain outside this result. See [proofs, checks and limits](docs/M1-FIXED-POINT.md).
 

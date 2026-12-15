@@ -66,19 +66,35 @@ in the stated machine model do not imply two cycles on a real processor.
 ./form --audit
 ./form --bootstrap build
 ./build/form3 --check examples/mixed.form
+./build/form3 --check FormLang/BootBuild.form
+./build/form3 --check FormLang/ElfExec.form
 ```
 
 Use a fresh name for `build`. Bootstrap requires procfs and permission to
 execute locally created files. It checks the pinned compiler against two
 rebuilt Linux generations, the register assembler and the RV64 and Form ISA
 fixed points. The audit checks every top-level `FormLang/*.form` root and
-its imports. Neither check proves the seed trustworthy, the kernel sound,
-or every reference theorem migrated. This is a **development kit**, not
-release authorization. The reference formalization and external validation
-tools live in the full repository, not in this archive. The portable
-`ReleaseWitness.demoLiteral` certificate applies only to the sealed toy
-model. Independent Lean witness checks and `--check-runtime` need the full
-repository and its reference toolchain.
+its imports. `BootBuild` proves that Stage1 can compile itself and that the
+result can compile admitted Sys text on the Form word machine. `ElfExec`
+proves a separate scalar execution result after ELF reload, subject to
+layout, capacity, arithmetic and initial-state conditions. Neither check
+proves the seed trustworthy, the kernel sound or every reference theorem
+migrated.
+
+## Try the registered toy certificate
+
+The first command creates the two-byte example. The second checks the
+sealed proof in Form and writes a replayable archive without external tools.
+
+```sh
+printf '\001\000' > toy.bin
+PATH='' ./form --publish toy.bin toy.zip --profile demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral
+```
+
+This certificate applies **only** to the toy model, not to development
+images or actual hardware. `--check-release` with `--evidence` records a
+check, not a certified publication. Independent Lean witnesses and
+`--check-runtime` need the full repository and its reference toolchain.
 
 See `REVISION` for the source commit and `LICENSE` for terms. A digest
 shipped alongside a binary is a consistency check, not authentication.
