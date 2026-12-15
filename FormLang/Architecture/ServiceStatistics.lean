@@ -1,6 +1,7 @@
 import FormLang.Architecture.ServiceKernelRun
 import FormLang.Statistics.Quantile
 import FormLang.Statistics.Evidence
+import FormLang.Statistics.Confidence
 
 /-! Distributional costs of the five compiled Form bodies. The workload may
 correlate inputs and machine states arbitrarily. Neither the physical latency
@@ -45,5 +46,31 @@ theorem disclosure (d : Law Sample) :
   · intro mix a ha
     have : a = workload d := List.mem_singleton.mp ha
     subst a; exact mix
+
+/-- Observing a job longer than 64 words is a failure for the sampling test.
+The product model is explicit. It is not inferred from a benchmark. -/
+def longRate (d : Law Sample) := d.probability fun s => decide (64 < length s)
+
+/-- Rejecting a true null: the procedure would assert the instruction p99
+bound after n short jobs even though the true modeled quantile is larger. -/
+def falsePass (d : Law Sample) (n : Nat) (xs : List Bool) : Bool :=
+  decide (2675 < d.quantile instructions onePercent) && Confidence.clean n xs
+
+theorem falsePass_bound (d : Law Sample) (n : Nat) (α : Risk)
+    (enough : Confidence.enough onePercent α n) :
+    (Confidence.iid (longRate d) n).AtMost (falsePass d n) α := by
+  apply Law.weaken (Confidence.coverage (longRate d) onePercent α (Nat.le_refl n) enough)
+  intro xs bad
+  obtain ⟨large,clean⟩ := Bool.and_eq_true_iff.mp bad
+  have exceeds : ¬ d.Tail length 64 onePercent := fun h =>
+    Nat.not_le_of_lt (of_decide_eq_true large) (p99 d h)
+  have ge : onePercent.num * (longRate d).den ≤ (longRate d).num * onePercent.den := by
+    rw [Nat.mul_comm _ onePercent.den]
+    exact Nat.le_of_lt (Nat.lt_of_not_ge exceeds)
+  rw [Confidence.falseClaim,ite_eq_left ge]; exact clean
+
+theorem clean299 (d : Law Sample) :
+    (Confidence.iid (longRate d) 299).AtMost (falsePass d 299) ⟨5,100,by decide,by decide⟩ :=
+  falsePass_bound d 299 _ Confidence.onePercent_cutoff.1
 
 end FormLang.Architecture.ServiceStatistics
