@@ -10,6 +10,7 @@ import FormLang.Architecture.ServicePlatformYieldRun
 import FormLang.Architecture.ServicePlatformYieldStep
 import FormLang.Architecture.ServicePlatformPeerResume
 import FormLang.Architecture.ServicePlatformRejoinFetch
+import FormLang.Architecture.ServicePlatformShimStep
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
@@ -24,6 +25,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformUserSeed FormLang.Architecture.ServicePlatformUserFetch
   lake build FormLang.Architecture.ServicePlatformYieldRun FormLang.Architecture.ServicePlatformYieldStep
   lake build FormLang.Architecture.ServicePlatformPeerResume FormLang.Architecture.ServicePlatformRejoinFetch
+  lake build FormLang.Architecture.ServicePlatformShimStep
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -181,7 +183,17 @@ private def originalRAM : {m // ServiceLoader.load staged (fun _ => 0) = m} := b
 
 private def peerLow := [0x10d000, 0x10e000, 0x10f000]
 
+-- Share only byte reads, never translations or the effects of subsequent writes.
+private def shareRange (m : BootByteWalk.Bytes) (a n : Nat) : {b // b = m} :=
+  let bs := Array.ofFn (fun i : Fin n => m (a + i.val))
+  ⟨fun j => if h : a ≤ j ∧ j - a < n then bs[j-a]'(by simp [bs]; omega) else m j, by
+    funext j
+    split
+    · simp [bs, Nat.add_sub_of_le (by omega : a ≤ j)]
+    · rfl⟩
+
 open ServicePlatformPeerResume in
+open ServicePlatformShimStep (finish beginAt step) in
 open ServicePlatformFirstWrites (put) in
 open BootByteWalk (word) in
 private def checkRejoin (back : XSt) (scratch : FormLang.Sys.X86Trap.St)
@@ -199,12 +211,37 @@ private def checkRejoin (back : XSt) (scratch : FormLang.Sys.X86Trap.St)
       throw (IO.userError s!"wrong rejoined A GPR {r}")
   let some (.load 7 0, 4, post) := ServicePlatformRejoinFetch.fetch out
     | throw (IO.userError "wrong A rejoin instruction")
+  let ranges := [(0x103000,8), (0x104000,8), (0x105008,8), (0x106000,40),
+    (0x107000,24), (0x200000,80)]
+  let post ← ranges.foldlM (fun m (a,n) => pure (shareRange m a n).val) post
+  let some (guest,ram) := finish out (.load 7 0) 4 post
+    | throw (IO.userError "A shim failed before guest entry")
+  unless guest.r 7 == 41 && guest.r 6 == Placement.cursor .a && guest.r 2 == 1 &&
+      guest.r 1 == 1 && guest.r RSP == 0x204ff8 && guest.r GP == 0 do
+    throw (IO.userError "wrong A guest registers")
+  unless word ram 0x108ff8 == 0x200039 && ram 0x108ff7 == post 0x108ff7 &&
+      word ram 0x106020 == (word post 0x106020 ||| 0x60) &&
+      word ram 0x106008 == (word post 0x106008 ||| 0x20) do
+    throw (IO.userError "wrong A CALL store or page marks")
   for i in [:22] do
     let a := 0x116f50 + 8*i
-    unless word post a == back.m.mem a do throw (IO.userError s!"A rejoin changed B word {i}")
+    unless word ram a == back.m.mem a do throw (IO.userError s!"A continuation changed B word {i}")
   for a in [0x101000, 0x101008] do
-    unless word post a == 2 do throw (IO.userError s!"A rejoin changed admission at {a}")
+    unless word ram a == 2 do throw (IO.userError s!"A continuation changed admission at {a}")
   if !controls then return
+  if (finish out (.load 7 0) 5 post).isSome then throw (IO.userError "A accepted wrong LOAD length")
+  let noData := fun a => if a == 0x106008 then post a &&& 0xfb else post a
+  if (beginAt out (.load 7 0) 4 noData).isSome then throw (IO.userError "A read supervisor data")
+  let some (pc,first,next) := beginAt out (.load 7 0) 4 (put post 0x107000 42)
+    | throw (IO.userError "A refused changed operand")
+  unless first.r 7 == 42 do throw (IO.userError "A ignored changed operand")
+  let broken := fun a => if a == 0x200006 then 0xff else next a
+  if (step pc first broken).isSome then throw (IO.userError "A accepted corrupt second opcode")
+  for mask in [0xfb, 0xfd] do
+    let blocked := fun a => if a == 0x106020 then next a &&& mask else next a
+    if (step 0x200034 first blocked).isSome then throw (IO.userError "A wrote protected stack")
+  if (finish out (.load 7 0) 4 (put post 0x107010 257)).isSome then
+    throw (IO.userError "A accepted gas 257")
   let m := ServicePlatformInitBytes.byte back
   for wrong in [back.set 0 0x113000, { back with m := { back.m with cr3 := 0x103000 } }] do
     if (beginJobAt false wrong m).isSome then throw (IO.userError "A accepted wrong job or incoming root")
@@ -212,6 +249,9 @@ private def checkRejoin (back : XSt) (scratch : FormLang.Sys.X86Trap.St)
     throw (IO.userError "A accepted wrong requested root")
   let some (x,n) := beginJobAt false back m | throw (IO.userError "A switch refused")
   let some (y,p) := armAt false x n | throw (IO.userError "A arm refused")
+  -- All restore controls reread this same instruction block and supervisor path.
+  let p ← [(0x10035c,39), (0x103000,8), (0x104000,8), (0x105000,8)].foldlM
+    (fun m (a,n) => pure (shareRange m a n).val) p
   for (a,v) in [(0x10cfd8,2^48), (0x10cfe0,0), (0x10cfe8,0), (0x10cff0,2^48), (0x10cff8,0)] do
     if (restoreAt false y (put p a v) scratch).isSome then
       throw (IO.userError s!"A accepted invalid return field at {a}")
@@ -224,6 +264,7 @@ private def checkRejoin (back : XSt) (scratch : FormLang.Sys.X86Trap.St)
     if (ServicePlatformRejoinFetch.fetch { out with ram := ram }).isSome then
       throw (IO.userError "A decoded denied text or corrupt opcode")
 
+#print axioms ServicePlatformShimStep.finish
 #print axioms checkRejoin
 #print axioms ServicePlatformRejoinFetch.instruction
 
@@ -370,8 +411,9 @@ private def checkYield (input : ServicePlatformFirstResume.Output)
   -- The second event also starts B cold, with stale TSS and ignored vector/error words.
   let stale := put (put (put marked 0x1010c4 1) 0x116fc8 123) 0x116fd0 456
   let cold := fun a => if peerLow.contains a then stale a &&& 0xdf else stale a
+  -- Vary saved registers without invalidating A’s data pointer or guest GP.
   let changed := { e with ram := cold, trap := { e.trap with
-    gpr := fun r => 0x1234567800000001 + r } }
+    gpr := fun r => if r == 12 || r == GP then e.trap.gpr r else 0x1234567800000001 + r } }
   for event in (if controls then [e, changed] else [e]), idx in [:2] do
     let some issued := ServicePlatformYieldRun.run input event
       | throw (IO.userError "yield CALL refused")
@@ -530,7 +572,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
   IO.println "PASS: both warm roots, first return, overwrite/skip, user INT 128, A bits, permission and vector controls"
   IO.println "PASS: yield CALL, saved frame, peer dispatch through reload/TEST and rejection controls"
   IO.println "PASS: B yield saves, paid ledger, intact A frame and warm dispatch selecting A"
-  IO.println "PASS: A rejoin, 15 saved GPRs, translated LOAD decode only and controls"
+  IO.println "PASS: A rejoin, 15 saved GPRs, 12 translated shim instructions, CALL store and controls"
   IO.println "PASS: warm and unmarked B restore, 15 GPRs, translated INT 128, saved A frame and peer controls"
   IO.println "PASS: INT common entry, seven frame words, GPRs, decision, vector, IDT, TSS and nine stub controls"
   IO.println "PASS: warm and cold B INT, A frame, ledger, B root, TSS, gate, low walk, stub and overwrite controls"
