@@ -118,16 +118,29 @@ TSS at `0x1010c4` (`0x10d000`), assuming an installed TR and legal data accesses
 
 [`ServicePlatformFirstEntry.Returned`](../FormLang/Architecture/ServicePlatformFirstEntry.lean)
 identifies INT 128 in the physical shim. [UserWalk.project](../FormLang/Architecture/ServicePlatformUserWalk.lean)
-starts the same interpreter on handoff bytes plus the CALL store. Every prefix
+starts on handoff bytes with [projected IDT stores](../FormLang/Architecture/ServicePlatformIntDescriptor.lean)
+and the CALL store. Every prefix
 preserves both byte-indexed table blocks modulo accessed and dirty bits.
 [UserFetch.first](../FormLang/Architecture/ServicePlatformUserFetch.lean)
 reads the two bytes by consecutive CPL 3 walks under the actual restored CR3.
 `ServicePlatformFirst.instruction_iff` makes the same exact-length requirement
 apply to this translated decode. These are fresh walks, not cache lookups.
-`Joined` uses the restored user state, but `BootGate.prior` replaces its memory
-with the launch supervisor's aligned word map, not the updated byte RAM.
-`ServicePlatformFirst.witness` retains the always-ready bound below without
-charging for the additional switch, restore or user fetch.
+
+[ServicePlatformInt.first](../FormLang/Architecture/ServicePlatformInt.lean)
+continues on the **post-fetch RAM**. The [live gate](../FormLang/Architecture/ServicePlatformIntLive.lean)
+selects the stub at `0x100229`. [Delivery](../FormLang/Architecture/ServicePlatformIntDelivery.lean)
+places the hardware frame, reads the nine stub bytes through root A and
+reaches `0x100239` at CPL 0. Only the seven frame words can change. Both
+admissions remain paid. `Agrees` links registers, DF, current job, the
+frame and the positive decision to the same `Joined` witness. The later
+handler still uses the projected machine, not this byte map.
+
+[ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
+extends the result to checked, sequential device batches through startup.
+At the label the reservation is byte-identical to quiet execution, with
+the exact device-only replies and exterior bytes. It assumes no bypass
+and no further interference after the last batch before the first job gate.
+The bound below excludes DMA, the extra switch, restore, fetch and interrupt.
 
 In [`ServicePlatformRun`](../FormLang/Architecture/ServicePlatformRun.lean),
 `Started.cost` bounds `p.counted + 44 + k` at **25,684 steps** for an

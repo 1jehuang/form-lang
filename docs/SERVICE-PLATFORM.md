@@ -90,8 +90,9 @@ or one continuous instruction trace through reset, firmware and interrupts.
    With the same requests and environments, memories equal outside the
    protected region give identical replies and remain equal outside it.
    `write_exclusion_insufficient` exhibits disclosure despite empty write
-   ownership. The modeled handoff covers the interval from ordered loading
-   until entry, not arbitrary device interference throughout execution.
+   ownership. The handoff covers the interval from ordered loading until
+   entry. The startup interleaver below adds specific batch boundaries, not
+   arbitrary device interference throughout execution.
 2. [ServicePlatform](../FormLang/Architecture/ServicePlatform.lean) starts with
    arbitrary initial RAM, applies the four staged `PT_LOAD` spans, and admits
    that traffic protecting `[0x100000,0x800000)`. Reapplying the loader is
@@ -178,8 +179,11 @@ or one continuous instruction trace through reset, firmware and interrupts.
    switches. Data operands still use the word machine, not this byte view.
 
    [UserWalk.project](../FormLang/Architecture/ServicePlatformUserWalk.lean)
-   runs this same interpreter on the incoming handoff bytes with only the
-   CALL return address written at `0x10cf48`. No tables are rebuilt at return.
+   runs this same interpreter on handoff bytes after the projected
+   [IDT stores](../FormLang/Architecture/ServicePlatformIntDescriptor.lean)
+   and the CALL store at `0x10cf48`. Setup writes only the low eight bytes
+   of each installed gate (vectors 0 through 32, 128 and 129). The upper
+   halves come from RAM. No tables are rebuilt at return.
    At every prefix both tenants' [4,096 entries](../FormLang/Architecture/ServicePlatformUserTables.lean)
    in total still match the checked layout modulo accessed and dirty bits.
    The projected word machine uses indexed table cells for data accesses.
@@ -205,11 +209,33 @@ or one continuous instruction trace through reset, firmware and interrupts.
    proves that this succeeds exactly at the same schedule length. No cache
    or asynchronous CPU behavior is modeled by these fresh four-level walks.
 
-   The projected INT 128 uses that user state and the TSS stack readback, and
-   reaches the same dispatch and guest pair for every snapshot padding.
-   `BootGate.prior` takes its memory from the launch supervisor word map, not
-   the final byte map. This assumes an installed TR, successful segment loads,
-   legal flat data accesses and no interference, not continuous trap execution.
+   [ServicePlatformInt.first](../FormLang/Architecture/ServicePlatformInt.lean)
+   delivers that INT using the post-fetch RAM. The stable LIDT operand and
+   full descriptor at `0x102800` select `0x100229`. The [gate executable](../FormLang/Architecture/ServicePlatformIntRun.lean)
+   reads RSP0 from the TSS, pushes five words including return PC `0x200002`,
+   then walks nine stub bytes under A and pushes zero and vector 128. It
+   reaches CPL 0 at `0x100239` with byte RSP `0x10cfc8`. Only the 56 bytes
+   in `[0x10cfc8,0x10d000)` can change from the post-fetch RAM. Both paid
+   admissions and the checked table layout survive.
+
+   This byte execution stops **before CLD**. For every snapshot padding,
+   [the comparison](../FormLang/Architecture/ServicePlatformIntObserve.lean)
+   with the same projected yield proves equality of GPRs, DF, current job
+   and all seven stack words, and both decisions continue. It does not
+   identify the two machines or run the later dispatcher on the byte map.
+   Assume successful gate installation and delivery, stable IDTR and TR,
+   no IST, successful segment loads, legal flat data accesses and no
+   interference during the return, interrupt or stub.
+
+   [ServicePlatformDma.paired](../FormLang/Architecture/ServicePlatformDma.lean)
+   permits sequential checked batches before every startup instruction
+   and one final batch before the first job gate. At the common label,
+   [ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
+   proves the entire reservation matches the quiet run with the same roots.
+   Exterior bytes and replies match the device requests run alone. The
+   witness keeps `0xa5` at `0x800000` through two denied operations and the
+   seven pushes. These results require complete mediation without bypass,
+   not a particular hardware IOMMU implementation.
 
    [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
    reindexes the supervisor tables in `[0x103000,0x106000)` because the
@@ -239,8 +265,9 @@ or one continuous instruction trace through reset, firmware and interrupts.
    44 startup instructions and five callee RETs as well gives `k+49 ≤ 878`
    for startup and `23897 + 2*rowBound B` (**25,733** for `B = 1`) overall.
    This second 44 is distinct from the two yield dispatches. The count
-   excludes the first switch and restore, retirement quota bodies, other
-   trap/restore code, DONE, firmware and host work. It counts instructions,
+   excludes the first switch, restore, user fetch and interrupt, device
+   batches, retirement quota bodies, other trap/restore code, DONE,
+   firmware and host work. It counts instructions,
    not individual walks or cycles.
    Form logical job memory is distinct from x86 byte memory.
 5. [ServicePortLog.read_cursor](../FormLang/Architecture/ServicePortLog.lean)
@@ -282,7 +309,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 11:28 UTC development check passed 928 SERVICE proof
+The December 15, 2026 11:56 UTC development check passed 997 SERVICE proof
 roots and audited 9,474 pilot declarations across 246 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
@@ -296,7 +323,10 @@ observed both saved bytes, rejected 18 restore mutations in total and accepted
 changes to overwritten or skipped slots. The translated fetch saw INT 128 and
 four accessed bits. It failed at CPL 0, with a missing PDE, and with a
 supervisor-only or non-executable PTE. Changing the second instruction byte
-to 0x81 yielded INT 129. The full build passed. The separate
+to 0x81 yielded INT 129, which the first-yield path refused. From both roots
+the witness checked the seven words over a poisoned frame, both adjacent
+bytes, registers and decision. It refused seven IDTR, gate and TSS changes
+and a mutation of each of the nine stub bytes. The full build passed. The separate
 TCG pilot matched four complete and six refused UART captures. This check did
 not repeat the paired KVM run or qualify the platform.
 

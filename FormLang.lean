@@ -95,6 +95,7 @@ import FormLang.Architecture.ServiceReuseChain
 import FormLang.Architecture.ServiceLoaderTrace
 import FormLang.Architecture.ServicePlatformConsole
 import FormLang.Architecture.ServicePlatformFirst
+import FormLang.Architecture.ServicePlatformIntDma
 import FormLang.Architecture.ServiceTickWitness
 import FormLang.Stage2.NativeReject
 import FormLang.Stage2.SysReloc
