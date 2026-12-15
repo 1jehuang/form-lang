@@ -96,6 +96,17 @@ structure Reset (ram : Bytes) (x w : XSt) : Prop where
   high : ∀ a, 0x11b020 ≤ a → w.m.mem a = word (load resident ram) a
   arena : ∀ a, 0x107000 ≤ a → a < 0x109000 → Low.byte w a = 0
 
+theorem Reset.low {ram x w} (r : Reset ram x w) (a : Nat) (ha : a < 0x101000) :
+    w.m.mem a = word (load resident ram) a := by
+  obtain ⟨out,run,_,_,rfl⟩ := r.execution
+  obtain ⟨p,h⟩ := prepared ram x
+  have off : ¬ Masked a := by unfold Masked; omega
+  have back := frame h run a (by omega) (by omega) (.inl (by omega))
+  exact (ServicePilotRestoreRaw.off (leave out).2 (loadedSt resident x ram).m.mem off).trans
+    (back.trans ((p.off a (fun _ ht => off (tableByte_masked ht))).trans (view_off off)))
+
+#print axioms Reset.low
+
 theorem boot (ram : Bytes) (x : XSt) : ∃ w, Reset ram x w := by
   let M := (loadedSt resident x ram).m.mem
   obtain ⟨p,h⟩ := prepared ram x
