@@ -3,13 +3,14 @@ import FormLang.Architecture.ServicePlatformInt
 namespace FormLang.Architecture.ServicePlatformYieldText
 open Backend.X64 Backend.X64ShippedAccept Backend.X64ShippedPaired BootByteWalk
 
+/-- Stop at the end of the first PT_LOAD, not at the next page. -/
 def Text (m : Bytes) : Prop :=
-  ∀ a, 0x100000 ≤ a → a < 0x101000 → m a = staged[a-0xff000]?.getD 0
+  ∀ a, 0x100000 ≤ a → a < 0x100db4 → m a = staged[a-0xff000]?.getD 0
 
 variable {m : Bytes}
 
 private theorem window (h : Text m) (off stop : Nat) {a n : Nat}
-    (start : a-0xff000 = off) (finish : off+n = stop) (lo : 0x100000 ≤ a) (hi : a+n ≤ 0x101000) :
+    (start : a-0xff000 = off) (finish : off+n = stop) (lo : 0x100000 ≤ a) (hi : a+n ≤ 0x100db4) :
     ServiceLoader.block m a n = (staged.extract off stop).data.toList := by
   have size : 0x191c2 ≤ staged.size := by
     have ok := staged_receipt
