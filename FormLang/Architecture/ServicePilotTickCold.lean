@@ -89,6 +89,7 @@ structure Cold (ram : Bytes) (y : XSt) (pc : Nat) (x : XSt) : Prop where
   budget : x.m.mem (BootPair.token false + 40) = 2
   idle : x.m.mem 0x113000 = 0
   privateEq : ∀ t a, privateByte t a → x.m.mem a = y.m.mem a
+  text : Text (load pilot ram) x
   fetch : ServicePilotOneLoad.Fetch (load pilot ram) x
   decode : decodeAt (bytes x) pc = decodeAt (bytes y) pc
   pending : ∃ i len, decodeAt (bytes x) pc = some (i,len) ∧
@@ -121,7 +122,7 @@ theorem after_tick (call : SafeCall ram s prev q next b u z out m)
     exact atPC.text a lo hi
   have eq := (text.decode_eq bound.timer.code.1).trans atPC.agree.symm
   obtain ⟨i, len, dec, -, pos, last, -⟩ := atPC.next
-  refine ⟨t, v, ld, rr, allowed, reg, ctx, empty, key, ?_, ?_, ?_,
+  refine ⟨t, v, ld, rr, allowed, reg, ctx, empty, key, ?_, ?_, ?_, text,
     ServicePilotOneLoad.fetch text (ServicePilotTextFetch.of_empty ctx empty), eq,
     i, len, eq.trans dec, pos, last, ?_⟩
   · rw [show (user t v).m.mem = _ from same]; exact r.budget
