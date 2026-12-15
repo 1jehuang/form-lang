@@ -16,10 +16,10 @@ class ReleaseGate(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         cls.repo = Path(temp.name)
         for file in ('lean-toolchain', 'FormLang/Runtime.lean', 'FormLang/RuntimeMemory.lean',
-                     'scripts/check-runtime-release.py'):
+                     'scripts/check-runtime-release.py', 'form'):
             dest = cls.repo / file
             dest.parent.mkdir(exist_ok=True)
-            shutil.copyfile(ROOT / file, dest)
+            shutil.copy2(ROOT / file, dest)
         (cls.repo / 'lakefile.toml').write_text('name = "fixture"\n[[lean_lib]]\nname = "FormLang"\n')
         (cls.repo / 'FormLang/Fixture.lean').write_text('''import FormLang.Runtime
 namespace FormLang.Fixture

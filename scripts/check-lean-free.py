@@ -103,6 +103,13 @@ def check(kit):
     if (kit/'out/rejected').exists():
         raise AssertionError('published with an invalid final declaration')
     (kit/'input').write_bytes(b'\x01\x00')
+    cert = ('--publish', 'input', 'out/checked.zip', '--profile', PROFILE,
+            '--certificate', 'ReleaseWitness.demoLiteral')
+    run(*cert, host='./out/form3')
+    checked = (kit/'out/checked.zip').read_bytes()
+    run(*cert)
+    if checked != (kit/'out/checked.zip').read_bytes():
+        raise AssertionError('rebuilt checker disagreed about the certificate')
     args = ('--check-release', 'input', '--profile', PROFILE, '--evidence', 'out/proof.zip')
     run(*args)
     archive = kit/'out/proof.zip'
@@ -114,6 +121,9 @@ def check(kit):
             raise AssertionError('incorrect evidence bundle')
     (kit/'input').write_bytes(b'\x02\x00')
     run(*args, ok=False)
+    run(*cert, ok=False)
+    if checked != (kit/'out/checked.zip').read_bytes():
+        raise AssertionError('rejected artifact replaced native certificate')
     if archive.read_bytes() != prior:
         raise AssertionError('failed admission replaced prior output')
     (kit/'bootstrap/form.sha256').write_bytes(b'0'*64 + b'  form\n')
@@ -121,7 +131,7 @@ def check(kit):
     if (kit/'bad').exists():
         raise AssertionError('published after a failed pin')
     print(f'PASS: empty PATH, no scripts or Lean sources, three identical hosts, '
-          f'RV64 and ISA fixed points, {len(roots)} proof roots and replay evidence')
+          f'RV64 and ISA fixed points, {len(roots)} proof roots, native certificate and replay evidence')
 
 
 if __name__ == '__main__':

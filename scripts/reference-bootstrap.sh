@@ -56,6 +56,7 @@ if $reference; then
   lake env lean scripts/NativeAudit.lean
   lake build +FormLang.Experiments.RuntimeReleaseDemo
   lake env lean scripts/ReleaseWitness.lean
+  python3 scripts/test-portable-release.py
   lake exe nativeSafeCheck "$O/native2.elf" "$O/native3.elf"
   lake env lean --run scripts/NativeSeed.lean "$ref"
   cmp "$ref/native.txt" bootstrap/native.form
