@@ -5,14 +5,17 @@
 .equ result,  0x80010000
 .equ path,    0x80011000
 .equ archive, 0x81000000
+.equ request, 0x81200000
 .equ textbuf, 0x82000000
 .equ codebuf, 0x83000000
 .equ host,    0x8f000000
 .equ guest,   0x97000000
 .equ top,     0x9f000000
+.equ device,  host+50000*8
 .equ arg,     host+9995*8
 .globl _start
 _start:
+    li s5, 0                 # global application kind, zero throughout birth
     li sp, archive
     lla a0, seed
     li a1, textbuf
@@ -43,6 +46,7 @@ _start:
     jal run
 fail:
     li t0, result
+    fence rw, rw
     li t1, 2
     sd t1, 0(t0)
 park:
@@ -55,6 +59,7 @@ birth: .asciz "bootstrap/zero/birth.form"
 # a0 exact name, a1 cell destination, a2 capacity -> a0 length.
 # Trusted packed name/body pairs. Both strings end in NUL, empty name ends list.
 file:
+    bnez s5, app_file
     li t0, 0xffefff
     bgtu a2, t0, fail
     slli t0, a2, 3
@@ -63,10 +68,14 @@ file:
     bgeu t0, t1, fail
     li a3, archive
     li a4, archive+1048576
+    j header
+app_file:
+    li a3, request+16
+    mv a4, s7
 header:
     bgeu a3, a4, fail
     lbu t0, 0(a3)
-    beqz t0, fail
+    beqz t0, missing
     mv t1, a0
     li t2, 0
 match:
@@ -94,14 +103,19 @@ copy:
     bgeu a3, a4, fail
     lb t0, 0(a3)
     bltz t0, fail
-    sd t0, 0(a1)
     beqz t0, copied
-    beq a0, a2, fail
+    beq a0, a2, missing
+    sd t0, 0(a1)
     addi a0, a0, 1
     addi a3, a3, 1
     addi a1, a1, 8
     j copy
 copied:
+    sd zero, 0(a1)
+    ret
+missing:
+    beqz s5, fail
+    li a0, 0
     ret
 
 # A block in a0 cells at a1 -> a0 words at codebuf.
@@ -169,7 +183,7 @@ clear:
     ret
 
 # a0 program word count, a1 records, a2 RAM. Save caller machine
-# across the only possible nesting (host requests one guest run).
+# across nested module calls. Every callee gets 27 fresh registers.
 run:
     addi sp, sp, -272
     sd ra, 216(sp)
@@ -207,6 +221,10 @@ fetch:
     ld a3, 24(t0)
     li t0, 7
     beq a0, t0, jump
+    beqz s5, 1f
+    li t0, 5
+    beq a0, t0, advance      # F (NOP) in production modules only
+1:
     li t1, 26
     bgtu a1, t1, fail
     slli a1, a1, 3
@@ -231,6 +249,7 @@ fetch:
     li t0, 1
     bne a0, t0, fail
     add a2, a2, a3
+    bnez s5, put            # application ADD wraps mod 2^64
     bltu a2, a3, fail
     j put
 minus:
@@ -286,6 +305,7 @@ store:
     jal clear
     j advance
 params:
+    bnez s5, command
     li t0, arg
     ld a1, 0(t0)
     ld a0, 8(t0)
@@ -307,6 +327,9 @@ input:
     li t1, path
     li t2, path+4096
     li t3, top
+    beqz s5, name_limit
+    li t3, guest
+name_limit:
     li t4, 127
 name:
     beq t1, t2, fail
@@ -317,6 +340,7 @@ name:
     addi a1, a1, 8
     addi t1, t1, 1
     bnez t5, name
+    bnez s5, read_app
     bgeu a0, s1, fail
     slli a1, a0, 3
     add a1, s0, a1
@@ -327,11 +351,190 @@ name:
     sd a0, 24(t0)
     j advance
 output:
+    li t0, request
+    ld s5, 0(t0)
+    bnez s5, application
     li t0, result
     sd a1, 8(t0)
     slli a0, a0, 3
     sd a0, 16(t0)
+publish:
     fence rw, rw
     li t1, 1
     sd t1, 0(t0)
     j park
+
+# Validate the complete second archive before any lookup. The transport
+# supplies unique sorted names. s7 is the exclusive bound for all reads.
+root: .asciz "Root.form"
+.balign 4
+application:
+    li t1, 4
+    bgtu s5, t1, fail
+    ld t1, 8(t0)
+    li t2, 2097152
+    bgtu t1, t2, fail
+    addi t0, t0, 16
+    add s7, t0, t1
+    li t2, 0                 # 0 name, 1 body
+string:
+    bgeu t0, s7, fail
+    lbu t1, 0(t0)
+    beqz t1, terminator
+ascii:
+    bgeu t0, s7, fail
+    lb t1, 0(t0)
+    bltz t1, fail
+    addi t0, t0, 1
+    bnez t1, ascii
+    xori t2, t2, 1
+    j string
+terminator:
+    bnez t2, fail
+    addi t0, t0, 1
+    bne t0, s7, fail
+
+    # The link frame and native witnesses stay in place. Only replace
+    # birth's path scratch and initialize the compile.form request cells.
+    li t0, host
+    li t1, 1000
+    sd t1, 70*8(t0)
+    sd s5, 71*8(t0)
+    li t1, 1
+    sd t1, 79*8(t0)
+    sd zero, 131*8(t0)
+    li t0, host+1000*8
+    li t1, 1004
+    sd t1, 13*8(t0)
+    lla t1, root
+1:
+    lbu t2, 0(t1)
+    sd t2, 0(t0)
+    addi t0, t0, 8
+    addi t1, t1, 1
+    bnez t2, 1b
+    li a2, 23
+    jal module
+
+    li t0, result
+    li t1, host
+    ld t2, 75*8(t1)
+    beqz t2, verdict
+    sd t2, 48(t0)
+    j fail
+verdict:
+    li t2, host+12004*8
+    ld a4, 0(t2)
+    ld a5, 8(t2)
+    li t2, 4
+    beqz a4, artifact
+    li t3, 1
+    bne a5, t3, fail
+    beq s5, t2, accepted
+artifact:
+    beq s5, t2, fail
+    ld a1, 72*8(t1)
+    ld a2, 73*8(t1)
+    ld a3, 74*8(t1)
+    beqz a2, fail
+    li t3, 2
+    beq a3, t2, extent
+    li t2, 8
+    bne a3, t2, fail
+    li t3, 3
+extent:
+    addi t2, a3, -1
+    and t2, t2, a2
+    bnez t2, fail
+    srl t2, a2, t3
+    li t3, 16777216
+    bgeu a1, t3, fail
+    sub t3, t3, a1
+    bgtu t2, t3, fail
+    slli a1, a1, 3
+    add a1, t1, a1
+    sd a1, 8(t0)
+    sd a2, 16(t0)
+    sd a3, 24(t0)
+accepted:
+    sd a4, 32(t0)
+    sd a5, 40(t0)
+    j publish
+
+# Only a host store reaches here. 23 is entered once, never recursively.
+command:
+    li t0, 20
+    beq a2, t0, regular
+    li t0, 21
+    beq a2, t0, dispatch
+    li t0, 37
+    beq a2, t0, dispatch
+    addi t0, a2, -7
+    li t1, 9
+    bgtu t0, t1, fail
+dispatch:
+    jal module
+    j advance
+
+# Walk birth's (slot, word count, ISA...) records. Tail-call run with
+# the reproduced compiler for slot 7, never the original or native ELF.
+module:
+    li a1, host+6000000*8
+    li t0, host+6524288*8
+record:
+    addi a1, a1, 16
+    bgtu a1, t0, fail
+    ld t1, -16(a1)
+    ld a0, -8(a1)
+    beqz t1, fail
+    sub t2, t0, a1
+    srli t2, t2, 3
+    bgtu a0, t2, fail
+    beq t1, a2, invoke
+    slli t2, a0, 3
+    add a1, a1, t2
+    j record
+invoke:
+    li t0, 7
+    bne a2, t0, 1f
+    li a1, host+7100000*8
+1:
+    li t0, 16
+    bgtu a2, t0, 2f
+    li a2, guest
+    j run
+2:
+    li a2, host
+    j run
+
+# Port 20: bounded regular ASCII file, no ambient filesystem or fallback.
+regular:
+    li t0, device
+    ld t1, 0(t0)
+    li t2, 2
+    bne t1, t2, fail
+    ld t1, 32(t0)
+    li t2, 1
+    bne t1, t2, fail
+    ld a1, 8(t0)
+    li t1, 16777216
+    bgeu a1, t1, fail
+    slli a1, a1, 3
+    add a1, s0, a1
+    j input
+read_app:
+    ld a1, 16(t0)
+    ld a2, 24(t0)
+    li t1, 16777216
+    bgeu a1, t1, fail
+    sub t1, t1, a1
+    bgeu a2, t1, fail        # leave space for trailing zero
+    slli a1, a1, 3
+    add a1, s0, a1
+    li a0, path
+    jal file
+    li t0, device
+    sd a0, 48(t0)
+    snez t1, a0
+    sd t1, 40(t0)
+    j advance
