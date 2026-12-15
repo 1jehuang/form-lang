@@ -1,5 +1,7 @@
 import Lean
 import FormLang.Architecture.ServiceKernelBoundary
+import FormLang.Architecture.ServicePlatformUart
+import FormLang.Architecture.ServiceTickWitness
 import FormLang.Backend.X64StagedRun
 import FormLang.Architecture.ServiceLoader
 import FormLang.Architecture.ServiceReuse
@@ -82,6 +84,24 @@ run_meta do
     ``ServiceKernel.lifecycle_refines, ``ServiceKernel.staged, ``ServiceKernel.admitted,
     ``ServiceKernel.no_replay, ``ServiceKernel.interrupt_start, ``ServiceKernel.interrupt_step,
     ``ServiceKernel.boot_schedule, ``ServiceKernel.reporting, ``ServiceKernel.observed,
+    ``Hardware.ServiceDma.preserved, ``Hardware.ServiceDma.load_eq,
+    ``Hardware.ServiceDma.run_agree, ``Hardware.ServiceDma.write_exclusion_insufficient,
+    ``Hardware.ServiceIrq.ticks_mono, ``Hardware.ServiceIrq.progress,
+    ``Hardware.ServiceIrq.count_bound, ``Hardware.ServiceIrq.bound,
+    ``Hardware.ServiceIrq.starvation, ``Hardware.ServiceIrq.fair_witness,
+    ``ServiceTickWindow.Accounting.ticks_le, ``ServiceTickWindow.Accounting.retirement,
+    ``ServiceTickWindow.six_tick_retirement, ``ServiceTickWitness.six_tick_witness,
+    ``ServiceModeSwitch.staged_bytes, ``ServiceModeSwitch.shipped_bytes,
+    ``ServiceModeSwitch.execute, ``ServiceModeSwitch.witness, ``ServiceModeSwitch.concrete,
+    ``ServiceLoader.block_eq, ``ServicePlatform.protected_private, ``ServicePlatform.dma_private,
+    ``ServicePlatform.reload, ``ServicePlatform.tables, ``ServicePlatform.coupled,
+    ``ServicePlatform.isolated, ``ServicePlatform.headers, ``ServicePlatform.target,
+    ``ServicePlatform.enter, ``ServicePlatformCode.loaded, ``ServicePlatformCode.linked,
+    ``ServicePlatformRun.request, ``ServicePlatformRun.three, ``ServicePlatformRun.timer,
+    ``ServicePlatformRun.native, ``ServicePlatformRun.release, ``ServicePlatformRun.response,
+    ``ServicePlatformRun.execute, ``ServicePlatformRun.witness,
+    ``ServicePlatformUart.putc_exact, ``ServicePlatformUart.attempts_exist,
+    ``ServicePlatformUart.attempts_exact, ``ServicePlatformUart.done_exact,
     ``ServicePilotSerial.error_first, ``ServicePilotSerial.timeout, ``ServicePilotSerial.budget,
     ``ServicePilotSerial.batch_bound, ``ServicePilotSerial.round_bound,
     ``ServicePilotSerial.window_bound, ``ServicePilotSerial.run_bound, ``ServicePilotSerial.combined,

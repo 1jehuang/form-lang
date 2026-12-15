@@ -93,6 +93,8 @@ import FormLang.Sys.KServiceSlotLayout
 import FormLang.Sys.KServiceSlotPublish
 import FormLang.Architecture.ServiceReuseChain
 import FormLang.Architecture.ServiceLoaderTrace
+import FormLang.Architecture.ServicePlatformUart
+import FormLang.Architecture.ServiceTickWitness
 import FormLang.Stage2.NativeReject
 import FormLang.Stage2.SysReloc
 import FormLang.Architecture.BootResumeMemory
