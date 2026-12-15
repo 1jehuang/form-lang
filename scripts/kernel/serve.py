@@ -7,6 +7,10 @@ and protect the service UID, paths and non-rollback anchors as in anchor.py.
 Only the connecting credential can select a provisioned UID.db. No bind,
 provisioning, automatic restart or alternate execution path here.
 
+At most 32 accepted clients, with floor(32 / slot count) per UID. Select at
+most one ready record per slot per turn. The 2 s selection timeout includes
+queueing and is checked between batches. Replies are best effort.
+
 Send one endpoint.py record (ASCII JSON, at most 1024 bytes), keeping the
 write side open. An extra record or EOF observed at the pre-submit check
 rejects the request. After that boundary abandonment can lose the reply but
