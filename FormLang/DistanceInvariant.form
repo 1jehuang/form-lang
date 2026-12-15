@@ -1,0 +1,127 @@
+import DistanceRow
+
+# Expected row: every observed value has a derivation at that suffix.
+def DTop : forall (A : Type), (A -> A -> SelectN) -> DList A -> DList A -> DRow -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) (r : DRow) =>
+    Both (IsCount (dHead r)) (DEdit A e xs ys (dHead r))
+def DRowLaw : forall (A : Type), (A -> A -> SelectN) -> DList A -> (DList A -> DRow -> Prop) -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (P : DList A -> DRow -> Prop) =>
+    forall (y : A) (ys : DList A) (r : DRow), DTop A e xs (dCons A y ys) r ->
+      DTop A e xs ys (dTail r) -> P ys (dTail r) -> P (dCons A y ys) r
+def DValid : forall (A : Type), (A -> A -> SelectN) -> DList A -> DList A -> DRow -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) (r : DRow) =>
+    forall (P : DList A -> DRow -> Prop),
+      (forall (t : DRow), IsCount (dHead t) -> EqN (dLen A xs) (dHead t) -> P (dNil A) t) ->
+      DRowLaw A e xs P -> P ys r
+theorem d_top : forall (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) (r : DRow),
+    DValid A e xs ys r -> DTop A e xs ys r
+  by term fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) (r : DRow) (h : DValid A e xs ys r) =>
+    h (DTop A e xs) (fun (t : DRow) (a : IsCount (dHead t)) (b : EqN (dLen A xs) (dHead t)) =>
+      both_intro (IsCount (dHead t)) (DEdit A e xs (dNil A) (dHead t)) a (b (DEdit A e xs (dNil A)) (d_right A e xs)))
+      (fun (y : A) (l : DList A) (s : DRow) (a : DTop A e xs (dCons A y l) s)
+        (b : DTop A e xs l (dTail s)) (c : DTop A e xs l (dTail s)) => a)
+theorem d_last : forall (A : Type) (e : A -> A -> SelectN) (xs : DList A) (r : DRow),
+    IsCount (dHead r) -> EqN (dLen A xs) (dHead r) -> DValid A e xs (dNil A) r
+  by term fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (r : DRow) (a : IsCount (dHead r))
+    (b : EqN (dLen A xs) (dHead r)) (P : DList A -> DRow -> Prop)
+    (z : forall (t : DRow), IsCount (dHead t) -> EqN (dLen A xs) (dHead t) -> P (dNil A) t)
+    (c : DRowLaw A e xs P) => z r a b
+theorem d_extend : forall (A : Type) (e : A -> A -> SelectN) (xs : DList A) (y : A) (ys : DList A) (r : DRow),
+    DTop A e xs (dCons A y ys) r -> DValid A e xs ys (dTail r) -> DValid A e xs (dCons A y ys) r
+  by term fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (y : A) (ys : DList A) (r : DRow)
+    (a : DTop A e xs (dCons A y ys) r) (b : DValid A e xs ys (dTail r)) (P : DList A -> DRow -> Prop)
+    (z : forall (t : DRow), IsCount (dHead t) -> EqN (dLen A xs) (dHead t) -> P (dNil A) t)
+    (c : DRowLaw A e xs P) => c y ys r a (d_top A e xs ys (dTail r) b) (b P z c)
+
+def DInitial : forall (A : Type), (A -> A -> SelectN) -> DList A -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (ys : DList A) => forall (Z : Prop),
+    (DSpine (dBase A ys) -> EqN (dLen A ys) (dHead (dBase A ys)) -> DValid A e (dNil A) ys (dBase A ys) -> Z) -> Z
+theorem d_initial : forall (A : Type) (e : A -> A -> SelectN) (ys : DList A), DGenerated A ys -> DInitial A e ys
+  by term fun (A : Type) (e : A -> A -> SelectN) (ys : DList A) (h : DGenerated A ys) =>
+    h (DInitial A e)
+      (fun (Z : Prop) (k : DSpine (dPush zeroN dEnd) -> EqN zeroN zeroN ->
+         DValid A e (dNil A) (dNil A) (dPush zeroN dEnd) -> Z) =>
+        k (d_push zeroN dEnd d_end) (nat_refl zeroN) (d_last A e (dNil A) (dPush zeroN dEnd) is_zero (nat_refl zeroN)))
+      (fun (y : A) (l : DList A) (ih : DInitial A e l) (Z : Prop)
+        (k : DSpine (dBase A (dCons A y l)) -> EqN (dLen A (dCons A y l)) (dHead (dBase A (dCons A y l))) ->
+          DValid A e (dNil A) (dCons A y l) (dBase A (dCons A y l)) -> Z) => ih Z
+        (fun (a : DSpine (dBase A l)) (b : EqN (dLen A l) (dHead (dBase A l))) (v : DValid A e (dNil A) l (dBase A l)) =>
+          k (d_push (succN (dHead (dBase A l))) (dBase A l) a) (nat_congr succN (dLen A l) (dHead (dBase A l)) b)
+            (d_extend A e (dNil A) y l (dBase A (dCons A y l))
+              (both_intro (IsCount (succN (dHead (dBase A l)))) (DEdit A e (dNil A) (dCons A y l) (succN (dHead (dBase A l))))
+                (is_succ (dHead (dBase A l)) (both_left (IsCount (dHead (dBase A l))) (DEdit A e (dNil A) l (dHead (dBase A l)))
+                  (d_top A e (dNil A) l (dBase A l) v)))
+                (b (fun (n : Count) => DEdit A e (dNil A) (dCons A y l) (succN n)) (d_left A e (dCons A y l))))
+              (a (succN (dHead (dBase A l))) (DValid A e (dNil A) l) v))))
+
+theorem d_min_count : forall (a : Count) (b : Count) (n : Count), IsCount a -> IsCount b -> DMin a b n -> IsCount n
+  by term fun (a : Count) (b : Count) (n : Count) (ha : IsCount a) (hb : IsCount b) (h : DMin a b n) =>
+    h (IsCount n) (fun (l : LeN a b) (p : EqN a n) => p IsCount ha) (fun (l : LeN b a) (p : EqN b n) => p IsCount hb)
+theorem d_cell_count : forall (E : Prop) (f : SelectN) (u : Count) (r : Count) (d : Count) (n : Count),
+    DecidesN E f -> IsCount u -> IsCount r -> IsCount d -> DCell f u r d n -> IsCount n
+  by term fun (E : Prop) (f : SelectN) (u : Count) (r : Count) (d : Count) (n : Count) (hf : DecidesN E f)
+    (hu : IsCount u) (hr : IsCount r) (hd : IsCount d) (h : DCell f u r d n) => h (IsCount n)
+    (fun (m : Count) (p : DMin (succN r) (f d (succN d)) m) (q : DMin (succN u) m n) =>
+      d_min_count (succN u) m n (is_succ u hu)
+        (d_min_count (succN r) (f d (succN d)) m (is_succ r hr)
+          (hf (IsCount (f d (succN d)))
+            (fun (a : E) (b : YesN f) => b d (succN d) hd (is_succ d hd) IsCount hd)
+            (fun (a : E -> VoidP) (b : NoN f) => b d (succN d) hd (is_succ d hd) IsCount (is_succ d hd))) p) q)
+
+theorem d_head_count : forall (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) (r : DRow),
+    DTop A e xs ys r -> IsCount (dHead r)
+  by term fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) (r : DRow) =>
+    both_left (IsCount (dHead r)) (DEdit A e xs ys (dHead r))
+theorem d_head_edit : forall (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) (r : DRow),
+    DTop A e xs ys r -> DEdit A e xs ys (dHead r)
+  by term fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) (r : DRow) =>
+    both_right (IsCount (dHead r)) (DEdit A e xs ys (dHead r))
+
+def DPreserve : forall (A : Type), (A -> A -> SelectN) -> A -> DList A -> DList A -> DRow -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (x : A) (xs : DList A) (ys : DList A) (r : DRow) =>
+    forall (s : DRow), DAdvance A e x ys r s -> DValid A e (dCons A x xs) ys s
+theorem d_advance : forall (A : Type) (e : A -> A -> SelectN) (x : A) (xs : DList A) (ys : DList A) (r : DRow),
+    DEq A e -> DValid A e xs ys r -> DPreserve A e x xs ys r
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (xs : DList A) (ys : DList A) (r : DRow)
+    (he : DEq A e) (h : DValid A e xs ys r) => h (DPreserve A e x xs)
+      (fun (t : DRow) (ht : IsCount (dHead t)) (b : EqN (dLen A xs) (dHead t)) (s : DRow)
+        (w : EqN (succN (dHead t)) (dHead s)) => d_last A e (dCons A x xs) s (w IsCount (is_succ (dHead t) ht))
+          (w (EqN (succN (dLen A xs))) (nat_congr succN (dLen A xs) (dHead t) b)))
+      (fun (y : A) (l : DList A) (t : DRow) (hu : DTop A e xs (dCons A y l) t) (hd : DTop A e xs l (dTail t))
+        (ih : DPreserve A e x xs l (dTail t)) (s : DRow) (w : DAdvance A e x (dCons A y l) t s) =>
+        w (DValid A e (dCons A x xs) (dCons A y l) s)
+          (fun (j : DAdvance A e x l (dTail t) (dTail s))
+            (c : DCell (e x y) (dHead t) (dHead (dTail s)) (dHead (dTail t)) (dHead s)) =>
+            d_extend A e (dCons A x xs) y l s
+              (both_intro (IsCount (dHead s)) (DEdit A e (dCons A x xs) (dCons A y l) (dHead s))
+                (d_cell_count (Eq A x y) (e x y) (dHead t) (dHead (dTail s)) (dHead (dTail t)) (dHead s) (he x y)
+                  (d_head_count A e xs (dCons A y l) t hu)
+                  (d_head_count A e (dCons A x xs) l (dTail s) (d_top A e (dCons A x xs) l (dTail s) (ih (dTail s) j)))
+                  (d_head_count A e xs l (dTail t) hd) c)
+                (d_law A e x xs y l (dHead t) (dHead (dTail s)) (dHead (dTail t)) (dHead s)
+                  (d_head_edit A e xs (dCons A y l) t hu)
+                  (d_head_edit A e (dCons A x xs) l (dTail s) (d_top A e (dCons A x xs) l (dTail s) (ih (dTail s) j)))
+                  (d_head_edit A e xs l (dTail t) hd) c)) (ih (dTail s) j)))
+
+# Produce genuine finite rows, not just a conditional preservation lemma.
+def DCanAdvance : forall (A : Type), (A -> A -> SelectN) -> A -> DList A -> DRow -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (x : A) (ys : DList A) (r : DRow) => forall (Z : Prop),
+    (forall (s : DRow), DSpine s -> IsCount (dHead s) -> DAdvance A e x ys r s -> Z) -> Z
+theorem d_can_advance : forall (A : Type) (e : A -> A -> SelectN) (x : A) (xs : DList A) (ys : DList A) (r : DRow),
+    DEq A e -> DValid A e xs ys r -> DCanAdvance A e x ys r
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (xs : DList A) (ys : DList A) (r : DRow)
+    (he : DEq A e) (h : DValid A e xs ys r) => h (DCanAdvance A e x)
+      (fun (t : DRow) (ht : IsCount (dHead t)) (b : EqN (dLen A xs) (dHead t)) (Z : Prop)
+        (k : forall (s : DRow), DSpine s -> IsCount (dHead s) -> DAdvance A e x (dNil A) t s -> Z) =>
+        k (dPush (succN (dHead t)) dEnd) (d_push (succN (dHead t)) dEnd d_end) (is_succ (dHead t) ht) (nat_refl (succN (dHead t))))
+      (fun (y : A) (l : DList A) (t : DRow) (hu : DTop A e xs (dCons A y l) t) (hd : DTop A e xs l (dTail t))
+        (ih : DCanAdvance A e x l (dTail t)) (Z : Prop)
+        (k : forall (s : DRow), DSpine s -> IsCount (dHead s) -> DAdvance A e x (dCons A y l) t s -> Z) => ih Z
+          (fun (s : DRow) (hs : DSpine s) (hr : IsCount (dHead s)) (j : DAdvance A e x l (dTail t) s) =>
+            d_cell (Eq A x y) (e x y) (dHead t) (dHead s) (dHead (dTail t)) (he x y)
+              (d_head_count A e xs (dCons A y l) t hu) hr (d_head_count A e xs l (dTail t) hd) Z
+              (fun (n : Count) (hn : IsCount n) (c : DCell (e x y) (dHead t) (dHead s) (dHead (dTail t)) n) =>
+                k (dPush n s) (d_push n s hs) hn
+                  (hs n (fun (v : DRow) => Both (DAdvance A e x l (dTail t) v)
+                    (DCell (e x y) (dHead t) (dHead v) (dHead (dTail t)) n))
+                    (both_intro (DAdvance A e x l (dTail t) s) (DCell (e x y) (dHead t) (dHead s) (dHead (dTail t)) n) j c)))))
