@@ -8,6 +8,7 @@ import FormLang.Architecture.ServicePlatformUserFetch
 import FormLang.Architecture.ServicePlatformIntRun
 import FormLang.Architecture.ServicePlatformYieldRun
 import FormLang.Architecture.ServicePlatformYieldStep
+import FormLang.Architecture.ServicePlatformPeerResume
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
@@ -21,6 +22,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformFirstResume FormLang.Architecture.ServicePlatformStepMarks
   lake build FormLang.Architecture.ServicePlatformUserSeed FormLang.Architecture.ServicePlatformUserFetch
   lake build FormLang.Architecture.ServicePlatformYieldRun FormLang.Architecture.ServicePlatformYieldStep
+  lake build FormLang.Architecture.ServicePlatformPeerResume
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -174,22 +176,87 @@ private def originalRAM : {m // ServiceLoader.load staged (fun _ => 0) = m} := b
 #print axioms ServicePlatformUserSeed.seed_eq
 #print axioms ServicePlatformUserFetch.first
 
--- Physical bytes stop at CALL. Replay CALL through dispatcher RET and
--- reload/TEST in the warm word projection, not the subsequent peer resume.
+#print axioms ServicePlatformPeerResume.run
+
+private def peerLow := [0x10d000, 0x10e000, 0x10f000]
+
+open BootByteWalk (word) in
+private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold : Bool) : IO Unit := do
+  let u := out.user
+  unless out.cpu.r 0 == 0x113000 && word out.ram BootInterrupt.current == 0x113000 &&
+      out.cpu.m.cr3 == 0x10d000 && out.cpu.r RSP == 0x116f50 &&
+      word out.ram 0x1010c4 == 0x117000 && 8*u.rsp0 == 0x117000 &&
+      u.rip == 0x200000 && u.cs == 0x23 && u.rflags == 0x202 &&
+      8*u.rsp == 0x205000 && u.ss == 0x1b && FormLang.Sys.X86Trap.cpl u == 3 do
+    throw (IO.userError "wrong peer publication, stack or user return")
+  for r in BootInterrupt.regs do
+    unless u.gpr r == (if r == 12 then Placement.dataVA .b else 0) do
+      throw (IO.userError s!"wrong B GPR {r}")
+  for a in peerLow do
+    let v := w.m.mem a
+    unless ((v &&& 32) == 0) == cold && word out.ram a == (v ||| 32) do
+      throw (IO.userError s!"wrong B supervisor accessed bit at {a}")
+  let some (.int 128, 2, post) := ServicePlatformUserFetch.fetch out
+    | throw (IO.userError "B user INT 128 refused")
+  for a in [0x10d000, 0x10e000, 0x10f008, 0x110000] do
+    unless post a == (out.ram a ||| 32) do
+      throw (IO.userError s!"wrong B user accessed bit at {a}")
+  for a in [0x101000, 0x101008] do
+    unless word post a == 2 do throw (IO.userError s!"changed ledger at {a}")
+  for i in [:22] do
+    let a := 0x10cf50 + 8*i
+    unless word post a == w.m.mem a do throw (IO.userError s!"changed A frame word {i}")
+
+open ServicePlatformPeerResume in
+open BootByteWalk (Bytes) in
+open ServicePlatformFirstWrites (put) in
+private def peerControls (w : XSt) (scratch : FormLang.Sys.X86Trap.St)
+    (out : ServicePlatformFirstResume.Output) : IO Unit := do
+  let m := ServicePlatformInitBytes.byte w
+  let flip := fun (ram : Bytes) a j => if j == a then ram j ^^^ 1 else ram j
+  for wrong in [w.set 0 0x109000, { w with m := { w.m with cr3 := 0x10d000 } }] do
+    if (run wrong scratch).isSome then throw (IO.userError "accepted wrong peer or incoming root")
+  for ram in [put m 0x113008 0x103000, flip m 0x100337] do
+    if (beginJob w ram).isSome then throw (IO.userError "accepted wrong B root or publication code")
+  let some (x,n) := beginJob w m | throw (IO.userError "B switch refused")
+  for a in [0x10d000, 0x100346] do
+    if (arm x (flip n a)).isSome then throw (IO.userError s!"B accepted low root or arm mutation at {a}")
+  let some (y,p) := arm x n | throw (IO.userError "B arm refused")
+  for ram in [flip p 0x10035c, put p 0x116fe0 0] do
+    if (restore y ram scratch).isSome then throw (IO.userError "B accepted restore opcode or invalid CS")
+  let denied := fun a => if a == 0x110000 then out.ram a &&& 0xfb else out.ram a
+  if (ServicePlatformUserFetch.fetch { out with ram := denied }).isSome then
+    throw (IO.userError "B fetched supervisor-only user text")
+
+#print axioms checkPeer
+#print axioms peerControls
+
+-- Replay CALL through dispatcher RET and reload/TEST in the warm word projection.
 open BootByteWalk (word) in
 open ServicePlatformFirstWrites (put) in
 private def checkYield (input : ServicePlatformFirstResume.Output)
     (e : ServicePlatformIntRun.Event) (controls : Bool) : IO Unit := do
   let u := input.user
   let marked := put (put e.ram 0x10cf10 0xa55a) 0x109028 0x5aa5
-  let changed := { e with ram := marked, trap := { e.trap with
+  -- The second event also starts B cold, with stale TSS and ignored vector/error words.
+  let stale := put (put (put marked 0x1010c4 1) 0x116fc8 123) 0x116fd0 456
+  let cold := fun a => if peerLow.contains a then stale a &&& 0xdf else stale a
+  let changed := { e with ram := cold, trap := { e.trap with
     gpr := fun r => 0x1234567800000001 + r } }
-  for event in (if controls then [e, changed] else [e]) do
+  for event in (if controls then [e, changed] else [e]), idx in [:2] do
     let some issued := ServicePlatformYieldRun.run input event
       | throw (IO.userError "yield CALL refused")
     let x := issued.args
     let some w := ServicePlatformYieldStep.run x
       | throw (IO.userError "yield peer dispatch refused")
+    if controls then
+      let some peer := ServicePlatformPeerResume.run w input.user
+        | throw (IO.userError s!"B resume refused for event {idx}")
+      checkPeer w peer (idx == 1)
+      if idx == 0 then peerControls w input.user peer
+      else unless word peer.ram 0x116fc8 == 123 && word peer.ram 0x116fd0 == 456 &&
+          word (ServicePlatformInitBytes.byte w) 0x1010c4 == 1 do
+        throw (IO.userError "B skip or stale TSS control lost")
     unless x.m.mem 0x10cf48 == 0x100295 && word issued.ram 0x10cf48 == 0x100326 &&
         w.m.mem 0x10cf48 == 0x100326 && x.r RSP == 0x10cf50 && w.r RSP == 0x10cf50 &&
         w.r 0 == 0x113000 && !w.zf && w.m.mem 0x101130 == 0x113000 &&
@@ -262,7 +329,8 @@ private def checkIntRun (out : ServicePlatformFirstResume.Output) (controls : Bo
     for a in [0x1010c4, BootInterrupt.current] do
       unless word e.ram a == word input.ram a do throw (IO.userError s!"INT changed {a}")
 
-    checkYield input e (controls && i == 1)
+    -- The poison sentinel at sp+56 corrupts B’s low root entry.
+    checkYield input e (controls && i == 0)
 
   -- Short IDTR, moved base, selector, DPL 0, target, high half and TSS.RSP0.
   let changes : List (Nat × UInt8) := [(0x1010af,8), (0x1010b0,1), (0x102802,1),
@@ -332,6 +400,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
         throw (IO.userError s!"accepted invalid first-return data at {a}")
   IO.println "PASS: both warm roots, first return, overwrite/skip, user INT 128, A bits, permission and vector controls"
   IO.println "PASS: yield CALL, saved frame, peer dispatch through reload/TEST and rejection controls"
+  IO.println "PASS: warm and unmarked B restore, 15 GPRs, translated INT 128, saved A frame and peer controls"
   IO.println "PASS: INT common entry, seven frame words, GPRs, decision, vector, IDT, TSS and nine stub controls"
 
 #print axioms checkFirstResume
