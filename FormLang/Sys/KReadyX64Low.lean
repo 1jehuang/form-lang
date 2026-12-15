@@ -245,6 +245,7 @@ structure Native (x y : XSt) (s : MSt) (c : Cost Res) (ticks : Nat) : Prop where
   ret : fetchX program 41 = some .ret
   stable : Stable x y
   sp : y.r RSP = x.r RSP
+  preserved : ∀ r ∈ saved, y.r r = x.r r
   readable : X86.xlate y.m (y.r RSP) false = (some (x.r RSP),y.m.tlb,0,y.m.mem)
   slot : y.m.mem (y.r RSP) = x.m.mem (x.r RSP)
   abi : ∀ rip, Hardware.SysVLeaf.entry (proj x rip) →
@@ -281,7 +282,7 @@ private theorem finish {x y N i s c ticks} (e : Entry x N i) (src : Ran (view x)
     change z.m.mem (addr CUR) = _
     rw [mem,h.cursor]
   have path := run.trans tail
-  refine ⟨z,src,(remapped src).1,path,rfl,ctx,sp,?_,?_,returned path sp regs,found,?_,ptr,cur,?_,frame⟩
+  refine ⟨z,src,(remapped src).1,path,rfl,ctx,sp,regs,?_,?_,returned path sp regs,found,?_,ptr,cur,?_,frame⟩
   · rw [sp]; exact Dispatch.Low.translate (ctx.hit e.ra)
   · rw [sp]; exact frame _ (.inr (Nat.le_refl _)) (by have := e.current.away; omega)
   · simp [proj,gnum,exec1,RSP,found]
