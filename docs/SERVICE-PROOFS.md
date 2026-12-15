@@ -9,9 +9,17 @@ scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
 The first command builds the proof dependencies and audits the transitive
-axioms of the named roots in `scripts/proof-witness/Audit.lean`. The command reports
-the checked count. Only `propext`, `Quot.sound` and `Classical.choice`
-are allowed. The optional second command reads an existing ELF, stages two
+axioms of the named roots in `scripts/proof-witness/Audit.lean`. It also runs
+`scripts/proof-witness/PilotAudit.lean` over **every declaration** in the
+`FormLang/Architecture/ServicePilot*.lean` modules, including private helpers.
+An unimported pilot source fails the gate. The two reports count different
+things and overlap. Only `propext`, `Quot.sound` and `Classical.choice` are
+allowed. A clean audit checks dependencies, not whether a theorem models all
+of a program or its assumptions hold on hardware. The separate
+[pilot boot test](SERVICE-PILOT.md) compares the linked pilot with its
+embedded ELF and exercises it under TCG.
+
+The optional second command reads an existing **paired** ELF, stages two
 one-byte requests in memory, compares both files byte for byte with the
 embedded template and staged terms, observes the expected receipts (42, 255),
 and checks mutations including both initial frames, the exit immediate and
