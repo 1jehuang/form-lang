@@ -49,6 +49,16 @@ def main(tmp):
 
     ledger = (ROOT/'FormLang/Ledger.form').read_text()
     check(ledger)
+    check((ROOT/'FormLang/BoundLedger.form').read_text())
+    check('theorem rename : (forall i. P[i]) -> forall j. P[j] by logic intro; exact 1')
+    check('theorem share : (forall i. P[i]) -> forall j. P[j] & P[j] by logic '
+          'intro; generalize a; split; at 1 a; exact 2; at 1 a; exact 2')
+    check('theorem indexed : forall i. P[i] -> P[i] by logic generalize a; intro; exact 1\n'
+          'theorem import_index : forall j. P[j] -> P[j] by logic use indexed; generalize b; at 1 b; exact 2')
+    check('theorem bad : forall i. P[j] by logic intro', 'bound predicate index')
+    check('theorem bad : forall i. P[i] by logic at 1 k', 'EARLIER_INDEX')
+    check('theorem bad : forall i. P[i] by logic generalize k; generalize k', 'fresh')
+    check('theorem bad : forall i. forall j. P[i] by logic intro', 'single index binder')
     check(sample)
     check('F', 'no theorems')
     check('theorem fake : out1 = in1 by affine', 'missing or incomplete')
@@ -64,6 +74,17 @@ def main(tmp):
     run(sample + 'theorem wrong : A by logic use double; exact 1', 'earlier logical theorem')
     run(sample + 'theorem identity : (A -> B) -> A -> B by logic intro; exact 1')
     for claim in (
+        '((forall x. P[x]) -> A) -> forall y. P[y] -> A by logic '
+        'intro; generalize a; intro; apply 1; generalize b; exact 2',
+        # The right goal has no index when the index type is empty.
+        '(forall i. A) -> (forall j. A) & A by logic '
+        'intro; split; generalize x; at 1 x; exact 2; at 1 x; exact 2',
+        'forall i. Holds[X] by logic induction X; split; generalize k; intro; exact 1; intro; exact 1',
+        '(forall i. P[i]) -> forall j. Q[j] by logic intro; exact 1',
+        'forall i. P -> P[i] by logic generalize k; intro; exact 1',
+        'forall i. P[i] -> Q[i] by logic generalize k; intro; exact 1',
+        'forall i. P[i] -> P[i] by logic generalize k; intro; at 1 k; exact 1',
+        'P -> P by logic generalize k; exact 1',
         'Holds[X] by logic induction X; split; intro; exact 1; intro; exact 1',
         'Holds[X] by logic induction X; split; intro; exact 1',
         'Head -> Holds[X] by logic induction X; split; intro; intro; exact 2; intro; intro; split; exact 2; apply 1; exact 2',

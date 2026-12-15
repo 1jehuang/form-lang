@@ -25,7 +25,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         kit = Path(tmp).resolve()
         for folder, names in [('bootstrap', INPUTS), ('scripts', SCRIPTS),
-                              ('examples', ('double.form',)), ('FormLang', ('Ledger.form',))]:
+                              ('examples', ('double.form',)),
+                              ('FormLang', ('Ledger.form', 'BoundLedger.form'))]:
             (kit/folder).mkdir()
             for name in names:
                 shutil.copy2(ROOT/folder/name, kit/folder/name)
@@ -41,7 +42,8 @@ def main():
         subprocess.run(['bash', 'scripts/bootstrap.sh', 'out'], cwd=kit, env=env,
                        check=True, timeout=480)
         for args in (['examples/double.form', 'out/double.elf', 'out/native3.elf'],
-                     ['--check', 'FormLang/Ledger.form']):
+                     ['--check', 'FormLang/Ledger.form'],
+                     ['--check', 'FormLang/BoundLedger.form']):
             subprocess.run(['python3', 'scripts/native-build.py', *args], cwd=kit, env=env,
                            check=True, timeout=60)
         source = (kit/'bootstrap/native.elf').read_bytes()

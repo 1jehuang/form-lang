@@ -90,8 +90,10 @@ def frames(image, claims):
 
 def logical_frame(statement, proof, variable=None):
     """Intern syntax only. The guest derives all goals and checks all scopes."""
-    ops = {b'intro': 0, b'split': 1, b'exact': 2, b'apply': 3, b'cases': 4, b'mp': 5}
+    ops = {b'intro': 0, b'split': 1, b'exact': 2, b'apply': 3, b'cases': 4, b'mp': 5,
+           b'generalize': 6, b'at': 7}
     steps = []
+    indices = {}
     for command in proof.split(b';'):
         parts = command.split()
         if not parts or parts[0] not in ops or len(steps) >= 8192:
@@ -99,6 +101,17 @@ def logical_frame(statement, proof, variable=None):
         op = ops[parts[0]]
         arity = 0 if op < 2 else 2 if op == 5 else 1
         args = parts[1:]
+        if op == 6 and len(args) == 1 and re.fullmatch(rb'[A-Za-z_]\w*', args[0]):
+            if args[0] in indices:
+                raise ValueError('index must be fresh')
+            indices[args[0]] = len(indices)+1
+            steps.append((op, 0, len(indices)))
+            continue
+        if op == 7 and len(args) == 2 and args[1] in indices and args[0].isdigit() and len(args[0]) <= 5:
+            steps.append((op, int(args[0]), indices[args[1]]))
+            continue
+        if op >= 6:
+            raise ValueError('expected generalize NAME or at N EARLIER_INDEX')
         if len(args) != arity or any(not a.isdigit() or len(a) > 5 for a in args):
             raise ValueError('invalid tactic arguments')
         steps.append((op, *map(int, args), *([0]*(2-arity))))
@@ -152,8 +165,27 @@ def logical_frame(statement, proof, variable=None):
             result = connective(2, intern(False, (0, 0, 0)), result)
         return result
 
+    # A binder's body is interned using index zero as a private placeholder.
+    # A table supplies its instances at the eigenvariables used by the proof.
+    binder = None
+    tables = []
+    instances = {}
+
+    def instantiate(ptr, index):
+        key = (ptr, index)
+        if key not in instances:
+            tag, a, b = nodes[(ptr-base)//3]
+            if tag == 4:
+                result = connective(4, a, index)
+            elif tag in (1, 2):
+                result = connective(tag, instantiate(a, index), instantiate(b, index))
+            else:
+                result = ptr
+            instances[key] = result
+        return instances[key]
+
     def formula(depth=0, precedence=0):
-        nonlocal look
+        nonlocal look, binder
         if depth > 128:
             raise ValueError('logic formula too deep')
         token, look = look, next(tokens, None)
@@ -162,10 +194,28 @@ def logical_frame(statement, proof, variable=None):
             if look != b')':
                 raise ValueError('expected closing parenthesis')
             look = next(tokens, None)
+        elif token == b'forall':
+            if binder or not look or not re.fullmatch(rb'[A-Za-z_]\w*', look):
+                raise ValueError('expected a single index binder')
+            binder = look
+            if next(tokens, None) != b'.':
+                raise ValueError('expected dot after index binder')
+            look = next(tokens, None)
+            body = formula(depth+1)
+            binder = None
+            key = (3, body)
+            if key not in addresses:
+                tables.append((len(nodes), body))
+            left = intern(key, (3, 0, 0))
         elif token == b'Holds' and look == b'[':
             left = holds()
         elif token and re.fullmatch(rb'[A-Za-z_]\w*', token):
             left = intern(token, (0, 0, 0))
+            if look == b'[':
+                if not binder or next(tokens, None) != binder or next(tokens, None) != b']':
+                    raise ValueError('expected bound predicate index')
+                look = next(tokens, None)
+                left = connective(4, left, 0)
         else:
             raise ValueError('expected proposition')
         while look in (b'->', b'&'):
@@ -196,6 +246,13 @@ def logical_frame(statement, proof, variable=None):
         if not found:
             raise ValueError('induction variable absent from ledger predicates')
         root = connective(2, empty, connective(1, root, successor))
+    if len(nodes) * (len(indices)+1) > 250000:
+        raise ValueError('excessive indexed proof size')
+    rows = [[instantiate(body, i+1) for i in range(len(indices))] for _, body in tables]
+    start = base + 3*len(nodes)
+    for i, (position, _) in enumerate(tables):
+        nodes[position] = (3, start + i*len(indices), len(indices))
     return (struct.pack('<2Q', len(steps), root)
             + b''.join(struct.pack('<3Q', *s) for s in steps)
-            + b''.join(struct.pack('<3Q', *n) for n in nodes))
+            + b''.join(struct.pack('<3Q', *n) for n in nodes)
+            + b''.join(struct.pack('<Q', v) for row in rows for v in row))

@@ -155,6 +155,23 @@ the imported proof and its consumer must pass the checker. All goals must be clo
 with no extra steps. Each proof is limited to 8192 steps and formula parsing
 to 128 nested levels.
 
+### Quantified predicates
+
+```text
+theorem map : (forall i. P[i] -> Q[i]) -> (forall i. P[i]) -> forall j. Q[j] by logic intro; intro; generalize x; at 1 x; at 2 x; apply 3; exact 4
+```
+
+`generalize x` introduces a fresh, arbitrary index for a `forall` goal.
+`at N x` specializes universal hypothesis N at that in-scope index and
+appends the result. A `split` shares the parent indices but not indices
+introduced in a sibling proof. In particular, an empty index type is valid.
+The adapter interns unary predicate applications and constructs substitution
+tables. The Form checker verifies the quantifier rules and scope. Only one
+index binder can be active in a formula. `Holds[...]` is reserved for ledgers.
+`FormLang/BoundLedger.form` uses these rules with competitor programs as the
+indices. Its predicates are abstract, not measurements or proofs of a
+particular program's cost.
+
 ### Finite ledger induction
 
 `Holds[X,Y]` means that every proposition in the concatenation of finite
