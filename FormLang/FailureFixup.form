@@ -1,0 +1,77 @@
+import Arithmetic
+
+# Project the fuel-indexed graph onto unhandled outcomes. Advance includes
+# op success, jump and either branch. Fault includes the instruction fetch
+# and faulting semantics. Table denotes the resolved first-match lookup.
+def Advance : Type2 -> Type2 := fun (S : Type2) => Count -> S -> Count -> S -> Prop
+def Fault : Type2 -> Type2 := fun (S : Type2) => Count -> S -> Count -> Prop
+def Table : Type2 := Count -> Count -> Prop
+def Missing : Table -> Count -> Prop := fun (table : Table) (pc : Count) =>
+  forall (landing : Count), table pc landing -> VoidP
+def Covers : forall (S : Type2), Fault S -> Table -> Prop :=
+  fun (S : Type2) (fault : Fault S) (table : Table) =>
+    forall (pc : Count) (s : S) (addr : Count), fault pc s addr -> Missing table pc -> VoidP
+
+def FaultPath : Type2 -> Type2 := fun (S : Type2) => Count -> Count -> S -> Prop
+def FaultRules : forall (S : Type2), Advance S -> Fault S -> Table -> Count -> Count -> FaultPath S -> Prop :=
+  fun (S : Type2) (step : Advance S) (fault : Fault S) (table : Table) (p : Count) (a : Count) (P : FaultPath S) =>
+    forall (Z : Prop),
+      ((forall (f : Count) (s : S), fault p s a -> Missing table p -> P (succN f) p s) ->
+       (forall (f : Count) (pc : Count) (s : S) (l : Count) (t : S), step pc s l t -> P f l t -> P (succN f) pc s) ->
+       (forall (f : Count) (pc : Count) (s : S) (b : Count) (l : Count), fault pc s b -> table pc l ->
+          P f l s -> P (succN f) pc s) -> Z) -> Z
+def Unhandled : forall (S : Type2), Advance S -> Fault S -> Table -> Count -> Count -> FaultPath S :=
+  fun (S : Type2) (step : Advance S) (fault : Fault S) (table : Table) (p : Count) (a : Count)
+    (f : Count) (pc : Count) (s : S) => forall (P : FaultPath S), FaultRules S step fault table p a P -> P f pc s
+
+theorem run_no_unhandled : forall (S : Type2) (step : Advance S) (fault : Fault S) (table : Table),
+    Covers S fault table -> forall (p : Count) (a : Count) (f : Count) (pc : Count) (s : S),
+    Unhandled S step fault table p a f pc s -> VoidP
+  by term fun (S : Type2) (step : Advance S) (fault : Fault S) (table : Table) (h : Covers S fault table)
+    (p : Count) (a : Count) (f : Count) (pc : Count) (s : S) (run : Unhandled S step fault table p a f pc s) =>
+    run (fun (fuel : Count) (i : Count) (u : S) => VoidP)
+      (fun (Z : Prop)
+        (k : (forall (n : Count) (u : S), fault p u a -> Missing table p -> VoidP) ->
+          (forall (n : Count) (i : Count) (u : S) (l : Count) (v : S), step i u l v -> VoidP -> VoidP) ->
+          (forall (n : Count) (i : Count) (u : S) (b : Count) (l : Count), fault i u b -> table i l -> VoidP -> VoidP) -> Z) =>
+        k (fun (n : Count) (u : S) => h p u a)
+          (fun (n : Count) (i : Count) (u : S) (l : Count) (v : S) (move : step i u l v) (ih : VoidP) => ih)
+          (fun (n : Count) (i : Count) (u : S) (b : Count) (l : Count) (x : fault i u b) (hit : table i l) (ih : VoidP) => ih))
+
+theorem run_unhandled : forall (S : Type2) (step : Advance S) (fault : Fault S) (table : Table)
+    (p : Count) (a : Count) (f : Count) (s : S), fault p s a -> Missing table p ->
+    Unhandled S step fault table p a (succN f) p s
+  by term fun (S : Type2) (step : Advance S) (fault : Fault S) (table : Table)
+    (p : Count) (a : Count) (f : Count) (s : S) (x : fault p s a) (miss : Missing table p)
+    (P : FaultPath S) (rules : FaultRules S step fault table p a P) => rules (P (succN f) p s)
+      (fun (stop : forall (n : Count) (u : S), fault p u a -> Missing table p -> P (succN n) p u)
+        (go : forall (n : Count) (i : Count) (u : S) (l : Count) (v : S), step i u l v -> P n l v -> P (succN n) i u)
+        (fix : forall (n : Count) (i : Count) (u : S) (b : Count) (l : Count), fault i u b -> table i l ->
+          P n l u -> P (succN n) i u) => stop f s x miss)
+
+# UserCopy: the load at 1 is the only faulting instruction. The current
+# index is all the state needed for the fault projection. The table sends
+# it to 4 (return remaining). No restrictions on the mapped addresses.
+def loadPC : Count := succN zeroN
+def returnPC : Count := succN (succN (succN loadPC))
+def ucTable : Table := fun (pc : Count) (l : Count) => Both (EqN pc loadPC) (EqN l returnPC)
+def ucFault : Count -> (Count -> Prop) -> Fault Count :=
+  fun (src : Count) (unmapped : Count -> Prop) (pc : Count) (i : Count) (a : Count) =>
+    Both (EqN pc loadPC) (Both (EqN a (addN src i)) (unmapped a))
+theorem uc_covers : forall (src : Count) (unmapped : Count -> Prop), Covers Count (ucFault src unmapped) ucTable
+  by term fun (src : Count) (unmapped : Count -> Prop) (pc : Count) (i : Count) (a : Count)
+    (x : ucFault src unmapped pc i a) (miss : Missing ucTable pc) =>
+    miss returnPC (both_intro (EqN pc loadPC) (EqN returnPC returnPC)
+      (both_left (EqN pc loadPC) (Both (EqN a (addN src i)) (unmapped a)) x) (nat_refl returnPC))
+
+theorem uc_fault_at : forall (step : Advance Count) (src : Count) (unmapped : Count -> Prop)
+    (i : Count) (fuel : Count), unmapped (addN src i) ->
+    Unhandled Count step (ucFault src unmapped) (fun (pc : Count) (l : Count) => VoidP)
+      loadPC (addN src i) (succN fuel) loadPC i
+  by term fun (step : Advance Count) (src : Count) (unmapped : Count -> Prop) (i : Count) (fuel : Count)
+    (h : unmapped (addN src i)) =>
+    run_unhandled Count step (ucFault src unmapped) (fun (pc : Count) (l : Count) => VoidP)
+      loadPC (addN src i) fuel i
+      (both_intro (EqN loadPC loadPC) (Both (EqN (addN src i) (addN src i)) (unmapped (addN src i)))
+        (nat_refl loadPC) (both_intro (EqN (addN src i) (addN src i)) (unmapped (addN src i)) (nat_refl (addN src i)) h))
+      (fun (l : Count) (x : VoidP) => x)
