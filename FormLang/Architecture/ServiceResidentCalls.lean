@@ -83,9 +83,7 @@ theorem boot (pages : ServiceResidentPages.check b) (ram : Bytes) (x : XSt) :
   · intro a cell
     have := ServicePilotTableRun.cell_range cell
     exact keep a (by omega)
-  · exact (keep _ (by decide)).trans ((ServiceResidentPages.cold_word pages ram
-      (token false+16) (by decide) (by decide)).trans
-        ((ServiceResidentPages.checked pages).2.2 .a).2.2.1)
+  · exact (keep _ (by decide)).trans (ServiceResidentPages.peer_word pages x ram)
 
 theorem stage (h : Live b ram x) (s : Setup) (small : q.code.length ≤ 256) :
     ServicePilotNormal.Input b q (input x q s) := by
