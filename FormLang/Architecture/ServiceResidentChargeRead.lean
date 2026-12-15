@@ -99,6 +99,80 @@ theorem stopped (ok : Batch.Valid h s b) (atEntry : (play s b).entries = pre ++ 
   | cons a pre ih =>
     simp only [List.cons_append,List.flatMap_cons,List.append_assoc,issued,consume_iff.mpr rfl,ih]
 
+private theorem consume_more {p w : Bytes} (got : consume p raw = some w) (tail : Bytes) :
+    consume p (raw ++ tail) = some (w ++ tail) :=
+  consume_iff.mpr (by rw [consume_iff.mp got, List.append_assoc])
+
+private theorem issued_prefix (nonce : Nat) (es : List Entry) (wire : Bytes) :
+    ∃ rest, es = issued nonce es wire ++ rest := by
+  induction es generalizing wire with
+  | nil => exact ⟨[], rfl⟩
+  | cons a es ih =>
+    rw [issued]
+    split
+    · exact ⟨es, rfl⟩
+    rename_i w _
+    obtain ⟨rest, eq⟩ := ih w
+    exact ⟨rest, congrArg (a :: ·) eq⟩
+
+private theorem issued_more (nonce : Nat) (es : List Entry) (wire tail : Bytes) :
+    ∃ rest, issued nonce es (wire ++ tail) = issued nonce es wire ++ rest := by
+  induction es generalizing wire with
+  | nil => exact ⟨[], rfl⟩
+  | cons a es ih =>
+    rw [issued, issued]
+    cases got : consume (a.ack nonce) wire with
+    | none => exact ⟨_, rfl⟩
+    | some w =>
+      rw [consume_more got tail]
+      obtain ⟨rest, eq⟩ := ih w
+      exact ⟨rest, congrArg (a :: ·) eq⟩
+
+private theorem scan_more (h : Header) (n : Nat) (s : State) (raw tail : Bytes) :
+    ∃ rest, scan h n s (raw ++ tail) = scan h n s raw ++ rest := by
+  induction n generalizing s raw with
+  | zero => exact ⟨[], rfl⟩
+  | succ n ih =>
+    rw [scan, scan]
+    cases read : readBatch h s raw with
+    | none => exact ⟨_, rfl⟩
+    | some pair =>
+      obtain ⟨b, wire⟩ := pair
+      obtain ⟨ok, bytes⟩ := readBatch_iff.mp read
+      have extended : readBatch h s (raw ++ tail) = some (b, wire ++ tail) :=
+        readBatch_iff.mpr ⟨ok, by rw [bytes, List.append_assoc]⟩
+      rw [extended]
+      dsimp only
+      cases got : consume ((play s b).acks h.nonce) wire with
+      | none =>
+        cases consume ((play s b).acks h.nonce) (wire ++ tail) with
+        | none => exact issued_more _ _ _ _
+        | some w =>
+          obtain ⟨rest, eq⟩ := issued_prefix h.nonce (play s b).entries wire
+          refine ⟨rest ++ scan h n (play s b).after w, ?_⟩
+          dsimp only
+          rw [← List.append_assoc, ← eq]
+      | some w =>
+        rw [consume_more got tail]
+        obtain ⟨rest, eq⟩ := ih (play s b).after w
+        exact ⟨rest, by dsimp only; rw [eq, List.append_assoc]⟩
+
+/-- Extending RX never retracts or reorders an already issued entry. -/
+theorem grows (rx tail : Bytes) : ∃ rest, ledger (rx ++ tail) = ledger rx ++ rest := by
+  unfold ledger
+  cases read : readHeader rx with
+  | none => exact ⟨_, rfl⟩
+  | some pair =>
+    obtain ⟨h, raw⟩ := pair
+    obtain ⟨ok, bytes⟩ := readHeader_iff.mp read
+    have extended : readHeader (rx ++ tail) = some (h, raw ++ tail) :=
+      readHeader_iff.mpr ⟨ok, by rw [bytes, List.append_assoc]⟩
+    rw [extended]
+    dsimp only [entries]
+    rw [stable h h.start raw _ (raw ++ tail).length (Nat.le_refl _) (by simp)]
+    exact scan_more _ _ _ _ _
+
+#print axioms grows
 #print axioms empty
 #print axioms whole
 #print axioms stopped
