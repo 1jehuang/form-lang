@@ -1,4 +1,4 @@
-import FormLang.Stage2.TermKernelGuards
+import FormLang.Stage2.TermKernelDepth
 
 /-!
 # Derivations and failure positions for the ordered term-action ABI
@@ -8,6 +8,7 @@ judgments for all commits. Here `no_forward_reference` links a raw global
 read to an *already committed* row in the very same input. `committed_at`
 identifies the target and witness on the stack at a selected commit, and
 `reject_iff` accounts for the first failing declaration on an exact frame.
+`hosted_of_small` preserves every row on increasing both profile bounds.
 
 This is a refinement of the executable, decoded action algorithm to typing,
 not a proof of consistency, completeness or execution of the guest. In
