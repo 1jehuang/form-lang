@@ -149,19 +149,22 @@ ordered fresh walks.
 
 [ServicePlatformYieldDispatch.dispatch](../FormLang/Architecture/ServicePlatformYieldDispatch.lean)
 proves 22 native dispatcher steps on the projected ABI. After RET, reload
-and TEST, the dispatcher selects B (`0x113000`) with root A still active. The physical byte
-projection recovers every aligned word. No cache execution is inferred.
+and TEST, the dispatcher selects B (`0x113000`) with root A still active.
+The physical byte projection recovers every aligned word. No cache execution
+is inferred.
 [ServicePlatformYieldImage.merge](../FormLang/Architecture/ServicePlatformYieldImage.lean)
 preserves the DMA merge on projected bytes given matching saved registers
 and the same merge relation on input RAM.
 
-Given handoff, live RAM and dispatch,
+[ServicePlatformPeer.first](../FormLang/Architecture/ServicePlatformPeer.lean)
+continues on that dispatcher's bytes at exactly `k + 49` startup entries.
 [ServicePlatformPeerSetup.setup](../FormLang/Architecture/ServicePlatformPeerSetup.lean)
 prepares B, switches from root A to B and reads the restore bytes through B.
 [ServicePlatformPeerFrame.transfer](../FormLang/Architecture/ServicePlatformPeerFrame.lean)
 uses retained frame slots to recover B's original continuation except for
-memory. With live TSS `RSP0 = 0x117000`, `invoke` preserves the original
-invocation result on the projected next gate.
+memory. [ServicePlatformPeerEntry.enter](../FormLang/Architecture/ServicePlatformPeerEntry.lean)
+uses the observed TSS `RSP0 = 0x117000` to recover the original invocation
+result on the projected next gate.
 [ServicePlatformUserFetch.instruction](../FormLang/Architecture/ServicePlatformUserFetch.lean)
 proves the two-byte `INT 128` fetch given the user entry, shim and tables.
 These lemmas do not establish continuous interrupt delivery for B.
@@ -177,10 +180,12 @@ the exact device-only replies and exterior bytes.
 [ServicePlatformYieldDma.first](../FormLang/Architecture/ServicePlatformYieldDma.lean)
 preserves this split through selection of B. Its `compare` proof derives
 the matching saved registers from the two restores and deliveries rather
-than assuming them. Both results require no bypass and no further
-interference after the last batch before the first job gate.
-The bound below excludes DMA and the first handoff, including the extra
-switch, restore, fetch and interrupt.
+than assuming them. [ServicePlatformPeerDma.first](../FormLang/Architecture/ServicePlatformPeerDma.lean)
+keeps the same split through B's restore and fetch. Its witness retains
+both denied operations and the subsequent successful readback. These
+results require no bypass or interference after the final checked batch
+before the first job gate. The bound below excludes the device batches,
+switches, restores, user fetches and interrupt wrappers.
 
 In [`ServicePlatformRun`](../FormLang/Architecture/ServicePlatformRun.lean),
 `Started.cost` bounds `p.counted + 44 + k` at **25,684 steps** for an

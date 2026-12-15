@@ -229,17 +229,18 @@ or one continuous instruction trace through reset, firmware and interrupts.
    Vector 128 returns immediately from trace with no PIC output or timer
    debit. The dispatch CALL replaces `0x100295` at `0x10cf48` with `0x100326`.
 
-   [YieldRead.exact_read](../FormLang/Architecture/ServicePlatformYieldRead.lean)
-   proves the block reader equals ordered root-A walks for every input,
-   including refusals. It reads directly only when the span ends at or
-   below `0x103000` and all three low entries match modulo accessed and
-   dirty bits with accessed already set. Otherwise it walks each byte.
+   [YieldRead.exact_block](../FormLang/Architecture/ServicePlatformYieldRead.lean)
+   proves the block reader equals ordered walks under either root for every
+   input, including refusals. When the span ends at or below `0x103000` and
+   all three low entries match modulo accessed and dirty bits, a nonempty
+   read applies the three accessed-bit updates once. The bits need not
+   already be set. An empty read leaves RAM alone. Other paths walk each byte.
 
    [YieldDispatch.dispatch](../FormLang/Architecture/ServicePlatformYieldDispatch.lean)
    uses a warm supervisor projection at the CALL, retaining the live
    registers, flags and data. After 22 dispatcher steps, RET, reload and
    TEST, RSP is `0x10cf50` and the branch to `0x100337` **selects B**
-   (`0x113000`). It does not resume B. Every aligned word reads back from
+   (`0x113000`) while A's root remains active. Every aligned word reads back from
    the projected bytes. Relative to the common label, only the six spills,
    return address and 15 saves in `[0x10cf18,0x10cfc8)` and the words at
    `0x109000` and `0x101130` can change. Both admissions remain paid.
@@ -247,9 +248,24 @@ or one continuous instruction trace through reset, firmware and interrupts.
    matches all 22 frame words, the published slot, branch, selection and
    aligned ledger to the dispatcher feeding the same projected continuation.
    This is not whole-machine equality or evidence of physical cache hits.
-   Assume successful gate installation and delivery, stable IDTR and TR,
-   no IST, successful segment loads, legal flat data accesses and no
-   interference through dispatch.
+
+   [ServicePlatformPeer.first](../FormLang/Architecture/ServicePlatformPeer.lean)
+   resumes B on those dispatcher bytes, without a second launch. The
+   [switch](../FormLang/Architecture/ServicePlatformPeerResume.lean) reads
+   15 bytes under A, publishes `0x113000` at `0x101128` and loads CR3
+   `0x10d000` from B's record. It reads the next 22 and 39 bytes under B,
+   writes and reads back RSP0 `0x117000` at `0x1010c4`, and restores the
+   frame at `0x116f50` with live descriptor checks. Two ordered CPL 3 walks
+   from RIP `0x200000` decode B's INT 128, length 2. Both admissions, the
+   aligned quota words and all 22 words of A's saved frame survive the fetch.
+
+   [PeerEntry.enter](../FormLang/Architecture/ServicePlatformPeerEntry.lean)
+   relates B's restored user fields and observed RSP0 to the **same** paired
+   continuation for every snapshot padding. The next gate uses that
+   continuation's supervisor, not a second delivery on the updated bytes.
+   These results assume successful gate installation and delivery for A,
+   stable IDTR and TR, no IST, successful segment loads, legal flat data
+   accesses and no interference through B's fetch.
 
    [ServicePlatformDma.paired](../FormLang/Architecture/ServicePlatformDma.lean)
    permits sequential checked batches before every startup instruction
@@ -257,13 +273,15 @@ or one continuous instruction trace through reset, firmware and interrupts.
    [ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
    proves the entire reservation matches the quiet run with the same roots.
    [ServicePlatformYieldDma.first](../FormLang/Architecture/ServicePlatformYieldDma.lean)
-   preserves that equality through selection of B on every projected byte
-   inside the reservation. Exterior bytes and replies match the device
-   requests run alone. The witness keeps `0xa5` at `0x800000` through two
-   denied operations and dispatch. Both quiet and device schedules still
-   require exactly `k + 49` startup entries. These results require complete
-   mediation without bypass and no later interference, not a particular
-   hardware IOMMU implementation.
+   preserves that equality through selection of B.
+   [ServicePlatformPeerDma.first](../FormLang/Architecture/ServicePlatformPeerDma.lean)
+   proves the same split on B's return and again after both instruction
+   bytes: the reservation matches quiet execution, while exterior bytes and
+   replies match the device requests run alone. The witness keeps `0xa5` at
+   `0x800000` through a denied write, a denied read and B's fetch. Both quiet
+   and device schedules require exactly `k + 49` startup entries. The proof
+   requires complete mediation without bypass and no later interference.
+   It does not verify a physical IOMMU.
 
    [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
    reindexes the supervisor tables in `[0x103000,0x106000)` because the
@@ -293,8 +311,8 @@ or one continuous instruction trace through reset, firmware and interrupts.
    44 startup instructions and five callee RETs as well gives `k+49 ≤ 878`
    for startup and `23897 + 2*rowBound B` (**25,733** for `B = 1`) overall.
    This second 44 is distinct from the two 22-step yield dispatches, which
-   are already counted. The bound excludes the first switch, restore, user
-   fetch, interrupt and handler wrappers, device batches, retirement quota
+   are already counted. The bound excludes both switches, restores and user
+   fetches, interrupt and handler wrappers, device batches, retirement quota
    bodies, other trap/restore code, DONE, firmware and host work. It counts
    instructions, not individual walks or cycles.
    Form logical job memory is distinct from x86 byte memory.
@@ -337,7 +355,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 12:26 UTC development check passed 1,045 SERVICE proof
+The December 15, 2026 12:52 UTC development check passed 1,081 SERVICE proof
 roots and audited 9,474 pilot declarations across 246 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
@@ -359,9 +377,17 @@ from both roots and poisoned frames, checking all 22 words, six spills,
 both return addresses, changed GPRs and preserved sentinel and quota words.
 It refused changes to handler, trace, CALL and dispatcher bytes, a cleared
 root-A present bit, invalid selectors, vector and continuation bounds, and
-an inactive peer. The full build passed. The separate TCG pilot matched
-four complete and six refused UART captures. This check did not repeat the
-paired KVM run or qualify the platform.
+an inactive peer.
+
+From the dispatch result the witness restored B with both marked and
+unmarked low tables. It checked all 15 GPRs, TSS replacement, two skipped
+slots, the four user-walk accessed bits, INT 128 and all 22 saved A words.
+It refused a wrong job, wrong incoming or selected root, a missing B root
+entry, mutations in each of the three code windows, invalid CS and
+supervisor-only user text. The full build passed. The separate TCG pilot
+matched four complete and six refused UART captures, including 385 output
+mutation controls. This check did not repeat the paired KVM run or qualify
+the platform.
 
 The only performance comparator is the [original three runs](../scripts/service-platform/xps388h-v1-samples.json)
 of the same two user-mode bodies on this reference. No optimality claim is
