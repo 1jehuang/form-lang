@@ -1,0 +1,110 @@
+import Arithmetic
+
+# TS parameterized by a state carrier and transition relation. Only generated
+# Count indices denote times. Nothing is required after the first done state.
+def TS : Type2 -> Type2 := fun (S : Type2) => S -> S -> Prop
+def Enabled : forall (S : Type2), TS S -> S -> Prop :=
+  fun (S : Type2) (next : TS S) (s : S) => forall (Z : Prop), (forall (t : S), next s t -> Z) -> Z
+def DeadlockFree : forall (S : Type2), TS S -> (S -> Prop) -> Prop :=
+  fun (S : Type2) (next : TS S) (done : S -> Prop) => forall (s : S), (done s -> VoidP) -> Enabled S next s
+theorem can_move : forall (S : Type2) (next : TS S) (done : S -> Prop), DeadlockFree S next done ->
+    forall (s : S), (done s -> VoidP) -> Enabled S next s
+  by term fun (S : Type2) (next : TS S) (done : S -> Prop) (h : DeadlockFree S next done) => h
+def Ranked : forall (S : Type2), TS S -> (S -> Prop) -> (S -> Count) -> Prop :=
+  fun (S : Type2) (next : TS S) (done : S -> Prop) (rank : S -> Count) =>
+    forall (s : S) (t : S), (done s -> VoidP) -> next s t -> LtN (rank t) (rank s)
+def Exec : forall (S : Type2), TS S -> (S -> Prop) -> (Count -> S) -> Prop :=
+  fun (S : Type2) (next : TS S) (done : S -> Prop) (f : Count -> S) =>
+    forall (i : Count), IsCount i -> (done (f i) -> VoidP) -> next (f i) (f (succN i))
+def Pending : (Count -> Prop) -> Count -> Prop := fun (d : Count -> Prop) (i : Count) =>
+  forall (j : Count), IsCount j -> LtN j i -> d j -> VoidP
+
+theorem rank_drop : forall (S : Type2) (next : TS S) (done : S -> Prop) (rank : S -> Count) (f : Count -> S),
+    Ranked S next done rank -> Exec S next done f -> (forall (i : Count), IsCount i -> IsCount (rank (f i))) ->
+    forall (i : Count), IsCount i -> Pending (fun (j : Count) => done (f j)) i ->
+    LeN (addN (rank (f i)) i) (rank (f zeroN))
+  by term fun (S : Type2) (next : TS S) (done : S -> Prop) (rank : S -> Count) (f : Count -> S)
+    (hr : Ranked S next done rank) (hf : Exec S next done f) (gen : forall (i : Count), IsCount i -> IsCount (rank (f i))) =>
+    count_ind (fun (i : Count) => Pending (fun (j : Count) => done (f j)) i -> LeN (addN (rank (f i)) i) (rank (f zeroN)))
+      (fun (p : Pending (fun (j : Count) => done (f j)) zeroN) =>
+        nat_add_zero (rank (f zeroN)) (gen zeroN is_zero) (LeN (addN (rank (f zeroN)) zeroN))
+          (nat_le_refl (addN (rank (f zeroN)) zeroN)))
+      (fun (i : Count) (hi : IsCount i)
+        (ih : Pending (fun (j : Count) => done (f j)) i -> LeN (addN (rank (f i)) i) (rank (f zeroN)))
+        (p : Pending (fun (j : Count) => done (f j)) (succN i)) =>
+        nat_le_trans (addN (rank (f (succN i))) (succN i)) (succN (addN (rank (f (succN i))) i)) (rank (f zeroN))
+          (nat_add_succ (rank (f (succN i))) i (gen (succN i) (is_succ i hi))
+            (LeN (addN (rank (f (succN i))) (succN i))) (nat_le_refl (addN (rank (f (succN i))) (succN i))))
+          (nat_le_trans (succN (addN (rank (f (succN i))) i)) (addN (rank (f i)) i) (rank (f zeroN))
+            (nat_add_le_add_right (succN (rank (f (succN i)))) (rank (f i)) i
+              (hr (f i) (f (succN i)) (p i hi (nat_le_refl (succN i))) (hf i hi (p i hi (nat_le_refl (succN i))))))
+            (ih (fun (j : Count) (hj : IsCount j) (lt : LtN j i) => p j hj (nat_le_step (succN j) i lt)))))
+
+def Within : (Count -> Prop) -> Count -> Prop := fun (d : Count -> Prop) (n : Count) =>
+  forall (Z : Prop), (forall (i : Count), IsCount i -> LeN i n -> d i -> Z) -> Z
+
+theorem done_within_nn : forall (S : Type2) (next : TS S) (done : S -> Prop) (rank : S -> Count) (f : Count -> S),
+    Ranked S next done rank -> Exec S next done f -> (forall (i : Count), IsCount i -> IsCount (rank (f i))) ->
+    (Within (fun (i : Count) => done (f i)) (rank (f zeroN)) -> VoidP) -> VoidP
+  by term fun (S : Type2) (next : TS S) (done : S -> Prop) (rank : S -> Count) (f : Count -> S)
+    (hr : Ranked S next done rank) (hf : Exec S next done f) (gen : forall (i : Count), IsCount i -> IsCount (rank (f i)))
+    (no : Within (fun (i : Count) => done (f i)) (rank (f zeroN)) -> VoidP) =>
+    nat_lt_irrefl (rank (f zeroN)) (gen zeroN is_zero)
+      (nat_le_trans (succN (rank (f zeroN))) (addN (rank (f (succN (rank (f zeroN))))) (succN (rank (f zeroN)))) (rank (f zeroN))
+        (nat_le_add_left (rank (f (succN (rank (f zeroN))))) (succN (rank (f zeroN)))
+          (gen (succN (rank (f zeroN))) (is_succ (rank (f zeroN)) (gen zeroN is_zero))) (is_succ (rank (f zeroN)) (gen zeroN is_zero)))
+        (rank_drop S next done rank f hr hf gen (succN (rank (f zeroN))) (is_succ (rank (f zeroN)) (gen zeroN is_zero))
+          (fun (i : Count) (hi : IsCount i) (lt : LtN i (succN (rank (f zeroN)))) (d : done (f i)) =>
+            no (fun (Z : Prop) (k : forall (j : Count), IsCount j -> LeN j (rank (f zeroN)) -> done (f j) -> Z) =>
+              k i hi (nat_le_of_succ_le_succ i (rank (f zeroN)) hi (gen zeroN is_zero) lt) d))))
+
+def DecP : Prop -> Prop := fun (P : Prop) => forall (Z : Prop), (P -> Z) -> ((P -> VoidP) -> Z) -> Z
+theorem within_dec : forall (d : Count -> Prop), (forall (i : Count), IsCount i -> DecP (d i)) ->
+    forall (n : Count), IsCount n -> DecP (Within d n)
+  by term fun (d : Count -> Prop) (dec : forall (i : Count), IsCount i -> DecP (d i)) =>
+    count_ind (fun (n : Count) => DecP (Within d n))
+      (fun (Z : Prop) (yes : Within d zeroN -> Z) (no : (Within d zeroN -> VoidP) -> Z) =>
+        dec zeroN is_zero Z (fun (x : d zeroN) => yes (fun (P : Prop)
+          (k : forall (i : Count), IsCount i -> LeN i zeroN -> d i -> P) => k zeroN is_zero (nat_le_refl zeroN) x))
+          (fun (x : d zeroN -> VoidP) => no (fun (w : Within d zeroN) => w VoidP
+            (fun (i : Count) (hi : IsCount i) (l : LeN i zeroN) (y : d i) => x (nat_eq_zero_of_le_zero i l d y)))))
+      (fun (n : Count) (hn : IsCount n) (ih : DecP (Within d n)) (Z : Prop)
+        (yes : Within d (succN n) -> Z) (no : (Within d (succN n) -> VoidP) -> Z) =>
+        ih Z (fun (w : Within d n) => yes (fun (P : Prop)
+          (k : forall (i : Count), IsCount i -> LeN i (succN n) -> d i -> P) => w P
+            (fun (i : Count) (hi : IsCount i) (l : LeN i n) => k i hi (nat_le_step i n l))))
+          (fun (prev : Within d n -> VoidP) => dec (succN n) (is_succ n hn) Z
+            (fun (x : d (succN n)) => yes (fun (P : Prop) (k : forall (i : Count), IsCount i -> LeN i (succN n) -> d i -> P) =>
+              k (succN n) (is_succ n hn) (nat_le_refl (succN n)) x))
+            (fun (last : d (succN n) -> VoidP) => no (fun (w : Within d (succN n)) => w VoidP
+              (fun (i : Count) (hi : IsCount i) (l : LeN i (succN n)) (x : d i) => nat_le_cases i (succN n) l VoidP
+                (fun (e : EqN i (succN n)) => last (e d x))
+                (fun (lt : LtN i (succN n)) => prev (fun (P : Prop) (k : forall (j : Count), IsCount j -> LeN j n -> d j -> P) =>
+                  k i hi (nat_le_of_succ_le_succ i n hi hn lt) x)))))))
+
+theorem done_within : forall (S : Type2) (next : TS S) (done : S -> Prop) (rank : S -> Count) (f : Count -> S),
+    Ranked S next done rank -> Exec S next done f -> (forall (i : Count), IsCount i -> IsCount (rank (f i))) ->
+    (forall (i : Count), IsCount i -> DecP (done (f i))) -> Within (fun (i : Count) => done (f i)) (rank (f zeroN))
+  by term fun (S : Type2) (next : TS S) (done : S -> Prop) (rank : S -> Count) (f : Count -> S)
+    (hr : Ranked S next done rank) (hf : Exec S next done f) (gen : forall (i : Count), IsCount i -> IsCount (rank (f i)))
+    (dec : forall (i : Count), IsCount i -> DecP (done (f i))) =>
+    within_dec (fun (i : Count) => done (f i)) dec (rank (f zeroN)) (gen zeroN is_zero)
+      (Within (fun (i : Count) => done (f i)) (rank (f zeroN)))
+      (fun (w : Within (fun (i : Count) => done (f i)) (rank (f zeroN))) => w)
+      (fun (no : Within (fun (i : Count) => done (f i)) (rank (f zeroN)) -> VoidP) =>
+        done_within_nn S next done rank f hr hf gen no (Within (fun (i : Count) => done (f i)) (rank (f zeroN))))
+
+# A server stream supplies actual transitions. This does not require all
+# enabled successors to coincide with the scheduler's choice.
+theorem served_within : forall (S : Type2) (next : TS S) (Q : Type2) (served : Q -> S -> Prop)
+    (rank : Q -> S -> Count) (f : Count -> S),
+    (forall (q : Q), Ranked S next (served q) (rank q)) ->
+    (forall (i : Count), IsCount i -> next (f i) (f (succN i))) ->
+    forall (q : Q), (forall (i : Count), IsCount i -> IsCount (rank q (f i))) ->
+    (forall (i : Count), IsCount i -> DecP (served q (f i))) ->
+    Within (fun (i : Count) => served q (f i)) (rank q (f zeroN))
+  by term fun (S : Type2) (next : TS S) (Q : Type2) (served : Q -> S -> Prop)
+    (rank : Q -> S -> Count) (f : Count -> S) (hr : forall (q : Q), Ranked S next (served q) (rank q))
+    (move : forall (i : Count), IsCount i -> next (f i) (f (succN i))) (q : Q) =>
+    done_within S next (served q) (rank q) f (hr q)
+      (fun (i : Count) (hi : IsCount i) (pending : served q (f i) -> VoidP) => move i hi)
