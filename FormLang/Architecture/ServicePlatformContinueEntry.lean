@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServicePlatformSelected
 import FormLang.Architecture.ServicePlatformExitOutcome
 import FormLang.Architecture.ServicePlatformContinueFrame
 import FormLang.Architecture.ServicePlatformContinueCode
@@ -36,6 +37,36 @@ variable {initial ram m : Bytes} {x v z y yr zr : XSt} {B k n : Nat} {lsr gf : N
 
 /-- B used its initial frame on the first switch. Now its saved PC is
 0x200002 and its GPRs are those observed by this same yield pair. -/
+theorem enter_at (h : ServicePlatform.Handoff initial ram)
+    (c : Called ram x scratch gf retire p o e w q d v out z)
+    (r : Pending p x v z y m)
+    (g : Delivered ram x v out.user (publish y) (afterStores m) gf a)
+    (done : ServicePlatformSelected.Selected v a zr) :
+    ∃ b, Returned (output zr) scratch b true ∧
+      ∀ mem, Guest.Shim.resume (BootSecondEntry.user staged mem) b.user =
+        {p.d.guest.x with m := {p.d.guest.x.m with mem := mem}} := by
+  let f := byte (output zr)
+  have s : ServicePlatformPeerSetup.Setup f (output zr) true :=
+    ServicePlatformPeerSetup.selected true
+      ⟨ServicePlatformSelected.tables g done,ServicePlatformContinueCode.code_at h g done,fun _ _ => rfl⟩
+      (ServicePlatformContinueRecord.root_at h c r g done) done.root
+      done.selected
+  obtain ⟨_,_,_,_,_,_,_,_,_,link,_,cmp,_⟩ := c.resumed.joined ram
+  have cert := (ServicePlatformSnapshot.admitted h ram).1
+  have tail := link.2.2.2.1
+  have run := tail.2.2.2.2.2.2.2.2.2.1
+  obtain ⟨ip,init⟩ := ServicePlatformRejoinFrame.resumed_at true cert tail.2.1 tail.2.2.2.1
+    (ServicePlatformContinueFrame.guest_hold link) run
+  have read := ServicePlatformContinueText.switched (ServicePlatformContinueText.text_at r g done)
+  have gd := ServicePlatformContinueCode.gdt_at g done
+  obtain ⟨b,ret,view⟩ := ServicePlatformRejoinEntry.restore true h cert s
+    (fun j lo hi => (s.live.kept.gdt j lo hi).trans (gd j lo hi))
+    (ServicePlatformContinueText.shim read) (ServicePlatformContinueFrame.retained_at link cmp done.saved)
+    run ip init
+  refine ⟨b,ret,?_⟩
+  rw [view]
+  exact ServicePlatformRejoinGuest.second_rebase link b.ram (BootRestore.view b.cpu true scratch).mem
+
 theorem enter (h : ServicePlatform.Handoff initial ram)
     (c : Called ram x scratch gf retire p o e w q d v out z)
     (r : Pending p x v z y m)
@@ -43,28 +74,8 @@ theorem enter (h : ServicePlatform.Handoff initial ram)
     (done : Done p x v (publish y) a row n yr zr) :
     ∃ b, Returned (output zr) scratch b true ∧
       ∀ mem, Guest.Shim.resume (BootSecondEntry.user staged mem) b.user =
-        {p.d.guest.x with m := {p.d.guest.x.m with mem := mem}} := by
-  let f := byte (output zr)
-  have s : ServicePlatformPeerSetup.Setup f (output zr) true :=
-    ServicePlatformPeerSetup.selected true
-      ⟨ServicePlatformExitFrame.tables g done,ServicePlatformContinueCode.code h g done,fun _ _ => rfl⟩
-      (ServicePlatformContinueRecord.root h c r g done) (ServicePlatformExitFrame.root g done)
-      done.retired.selected
-  obtain ⟨_,_,_,_,_,_,_,_,_,link,_,cmp,_⟩ := c.resumed.joined ram
-  have cert := (ServicePlatformSnapshot.admitted h ram).1
-  have tail := link.2.2.2.1
-  have run := tail.2.2.2.2.2.2.2.2.2.1
-  obtain ⟨ip,init⟩ := ServicePlatformRejoinFrame.resumed_at true cert tail.2.1 tail.2.2.2.1
-    (ServicePlatformContinueFrame.guest_hold link) run
-  have read := ServicePlatformContinueText.switched (ServicePlatformContinueText.text r g done)
-  have gd := ServicePlatformContinueCode.gdt g done
-  obtain ⟨b,ret,view⟩ := ServicePlatformRejoinEntry.restore true h cert s
-    (fun j lo hi => (s.live.kept.gdt j lo hi).trans (gd j lo hi))
-    (ServicePlatformContinueText.shim read) (ServicePlatformContinueFrame.retained link cmp done)
-    run ip init
-  refine ⟨b,ret,?_⟩
-  rw [view]
-  exact ServicePlatformRejoinGuest.second_rebase link b.ram (BootRestore.view b.cpu true scratch).mem
+        {p.d.guest.x with m := {p.d.guest.x.m with mem := mem}} :=
+  enter_at h c r g (ServicePlatformSelected.project g done)
 
 structure Resumed (p : ServiceRun.Pair staged B lsr) (v zr : XSt) (a : Event) (scratch : St)
     (b : Output) : Prop where
@@ -81,19 +92,19 @@ structure Resumed (p : ServiceRun.Pair staged B lsr) (v zr : XSt) (a : Event) (s
   page : ∀ j, j < 512 → word (afterB (byte (output zr))) (Placement.dataPA .b + 8*j) =
     Sys.KBootPages.entry staged (Sys.KBootPages.root .b + 4) j
 
-theorem resume (h : ServicePlatform.Handoff initial ram)
+theorem resume_at (h : ServicePlatform.Handoff initial ram)
     (c : Called ram x scratch gf retire p o e w q d v out z)
     (r : Pending p x v z y m)
     (g : Delivered ram x v out.user (publish y) (afterStores m) gf a)
-    (done : Done p x v (publish y) a row n yr zr) :
+    (done : ServicePlatformSelected.Selected v a zr) :
     ∃ b, Resumed p v zr a scratch b := by
-  obtain ⟨b,ret,regs⟩ := enter h c r g done
+  obtain ⟨b,ret,regs⟩ := enter_at h c r g done
   obtain ⟨read,tables⟩ := ServicePlatformRejoinFetch.instruction (o := b) .b ret.switched.root
     ret.fields.user ret.pc ret.shim ret.tables
-  obtain ⟨wiped,peer,ext⟩ := ServicePlatformContinuePaid.kept g done
-  have text := ServicePlatformContinueText.switched (ServicePlatformContinueText.text r g done)
+  obtain ⟨wiped,peer,ext⟩ := ServicePlatformContinuePaid.kept_at g done
+  have text := ServicePlatformContinueText.switched (ServicePlatformContinueText.text_at r g done)
   refine ⟨b,ret,regs,?_,?_,ServicePlatformContinueText.fetched text,
-    ServicePlatformContinuePaid.held g done,wiped,peer,ext,?_⟩
+    ServicePlatformContinuePaid.held_at g done,wiped,peer,ext,?_⟩
   · rw [afterB,← ret.bytes]; exact read
   · rw [afterB,← ret.bytes]; exact tables
   · intro j small
@@ -103,6 +114,16 @@ theorem resume (h : ServicePlatform.Handoff initial ram)
     simp only [Sys.KBootPages.privateByte,Sys.KBootPages.root,Placement.dataPA] at lo hi ⊢
     omega
 
+theorem resume (h : ServicePlatform.Handoff initial ram)
+    (c : Called ram x scratch gf retire p o e w q d v out z)
+    (r : Pending p x v z y m)
+    (g : Delivered ram x v out.user (publish y) (afterStores m) gf a)
+    (done : Done p x v (publish y) a row n yr zr) :
+    ∃ b, Resumed p v zr a scratch b :=
+  resume_at h c r g (ServicePlatformSelected.project g done)
+
+#print axioms enter_at
 #print axioms enter
+#print axioms resume_at
 #print axioms resume
 end FormLang.Architecture.ServicePlatformContinueEntry

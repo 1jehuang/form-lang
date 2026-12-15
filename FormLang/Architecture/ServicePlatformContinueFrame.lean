@@ -24,14 +24,16 @@ theorem guest_hold : BootRestore.Retained true (reload service z') p.a.out := by
   exact (ServicePeerRestore.retained Backend.X64StagedRun.admission p.a j hj).trans (congrFun mem _)
 
 include l in
-theorem retained {v s a t n y z} (cmp : Compared v z') (done : Done p x v s a t n y z) :
+theorem retained_at {v z} (cmp : Compared v z')
+    (saved : ∀ j, j < 22 → (output z).m.mem (BootInterrupt.frame true + 8*j) =
+      word (byte v) (BootInterrupt.frame true + 8*j)) :
     let b := output z
     BootRestore.Retained true p.a.out (replace (preparedAt true b) (finalRamAt true (byte b))) := by
   intro b j hj
   have lt : j < 22 := by omega
   change word (finalRamAt true (byte b)) (0x116f50 + 8*j) = _
   refine Eq.trans ?_ ((word_eq (by change (0x116f50 + 8*j) % 8 = 0; omega)
-    (done.retired.saved j lt)).trans ((cmp.frame j lt).trans (guest_hold l j hj).symm))
+    (saved j lt)).trans ((cmp.frame j lt).trans (guest_hold l j hj).symm))
   apply ServicePlatformYieldState.agree
   intro k lo hi
   apply frame_at true _ k _ (by omega) (by omega)
@@ -40,6 +42,13 @@ theorem retained {v s a t n y z} (cmp : Compared v z') (done : Done p x v s a t 
     cases tenant <;> decide
   omega
 
+include l in
+theorem retained {v s a t n y z} (cmp : Compared v z') (done : Done p x v s a t n y z) :
+    let b := output z
+    BootRestore.Retained true p.a.out (replace (preparedAt true b) (finalRamAt true (byte b))) :=
+  retained_at l cmp done.retired.saved
+
 #print axioms guest_hold
+#print axioms retained_at
 #print axioms retained
 end FormLang.Architecture.ServicePlatformContinueFrame
