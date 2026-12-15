@@ -36,11 +36,15 @@ def header : Stmt :=
   li 7 524288 ⨾ ldI 8 7 ⨾ addI 7 7 1 ⨾ ldI 9 7 ⨾ addI 7 7 1 ⨾
   ldI 10 7 ⨾ addI 7 7 1 ⨾ li 11 100
 
-def opBody : Stmt :=
+def opRead : Stmt :=
   subI 8 8 1 ⨾ ldI 12 7 ⨾ addI 7 7 1 ⨾ ldI 13 7 ⨾ addI 13 13 11 ⨾
-  addI 7 7 1 ⨾ ldI 14 7 ⨾ addI 7 7 1 ⨾ ldI 15 7 ⨾ addI 7 7 1 ⨾
+  addI 7 7 1 ⨾ ldI 14 7 ⨾ addI 7 7 1 ⨾ ldI 15 7 ⨾ addI 7 7 1
+
+def opWrite : Stmt :=
   .ifz 12 (stI 13 14)
     (addI 14 14 11 ⨾ addI 15 15 11 ⨾ ldI 14 14 ⨾ ldI 15 15 ⨾ addI 14 14 15 ⨾ stI 13 14)
+
+def opBody : Stmt := before opRead opWrite
 
 def termBody : Stmt :=
   subI 9 9 1 ⨾ ldI 12 7 ⨾ addI 7 7 1 ⨾ ldI 14 7 ⨾ addI 7 7 1 ⨾
