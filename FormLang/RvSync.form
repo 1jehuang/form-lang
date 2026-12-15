@@ -1,0 +1,123 @@
+import RvBank
+
+# Match all generated register and memory observations. In the middle of
+# a literal or SUB, one home may temporarily contain a partial result.
+def rvAll : Word := fun (k : Count) => VoidP -> VoidP
+def rvOther : Count -> Word := fun (r : Count) (k : Count) => EqN r k -> VoidP
+def RvGprs : Word -> MSt -> MSt -> Prop := fun (live : Word) (s : MSt) (t : MSt) =>
+  forall (k : Count), IsCount k -> live k -> RvSame (regs s k) (regs t (rvIndex k))
+def RvMemory : Count -> MSt -> MSt -> Prop := fun (gp : Count) (s : MSt) (t : MSt) =>
+  forall (a : Count), IsCount a -> RvSame (mem s a) (mem t (rvByte gp a))
+def RvTrack : Word -> Count -> MSt -> MSt -> Prop := fun (live : Word) (gp : Count) (s : MSt) (t : MSt) =>
+  forall (Z : Prop), (ResultW (regs t zeroN) zeroN -> ResultW (regs t rv3) gp ->
+    RvGprs live s t -> RvMemory gp s t -> Z) -> Z
+def RvSync : Count -> MSt -> MSt -> Prop := RvTrack rvAll
+theorem rv_live : forall (k : Count), rvAll k by term fun (k : Count) (h : VoidP) => h
+theorem rv_lookup : forall (gp : Count) (s : MSt) (t : MSt), RvSync gp s t ->
+    forall (k : Count), IsCount k -> RvSame (regs s k) (regs t (rvIndex k))
+  by term fun (gp : Count) (s : MSt) (t : MSt) (h : RvSync gp s t) (k : Count) (hk : IsCount k) =>
+    h (RvSame (regs s k) (regs t (rvIndex k))) (fun (z : ResultW (regs t zeroN) zeroN) (g : ResultW (regs t rv3) gp)
+      (r : RvGprs rvAll s t) (m : RvMemory gp s t) => r k hk (rv_live k))
+theorem rv_load_reg : forall (gp : Count) (s : MSt) (t : MSt), RvSync gp s t ->
+    forall (k : Count) (v : Count), IsCount k -> ResultW (regs s k) v -> ResultW (regs t (rvIndex k)) v
+  by term fun (gp : Count) (s : MSt) (t : MSt) (h : RvSync gp s t) (k : Count) (v : Count) (hk : IsCount k) =>
+    rv_same_result (regs s k) (regs t (rvIndex k)) v (rv_lookup gp s t h k hk)
+theorem rv_begin : forall (gp : Count) (s : MSt) (t : MSt) (r : Count), RvSync gp s t -> RvTrack (rvOther r) gp s t
+  by term fun (gp : Count) (s : MSt) (t : MSt) (r : Count) (h : RvSync gp s t) (Z : Prop)
+    (k : ResultW (regs t zeroN) zeroN -> ResultW (regs t rv3) gp -> RvGprs (rvOther r) s t -> RvMemory gp s t -> Z) =>
+    h Z (fun (z : ResultW (regs t zeroN) zeroN) (g : ResultW (regs t rv3) gp) (a : RvGprs rvAll s t) =>
+      k z g (fun (j : Count) (hj : IsCount j) (ne : rvOther r j) => a j hj (rv_live j)))
+
+theorem rv_eq_cases : forall (a : Count) (b : Count), IsCount a -> IsCount b ->
+    forall (Z : Prop), (EqN a b -> Z) -> ((EqN a b -> VoidP) -> Z) -> Z
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) (Z : Prop)
+    (y : EqN a b -> Z) (n : (EqN a b -> VoidP) -> Z) => nat_le_total a ha b hb Z
+      (fun (e : LeN a b) => nat_le_cases a b e Z y (fun (l : LtN a b) => n (fun (f : EqN a b) =>
+        nat_lt_irrefl b hb (f (fun (x : Count) => LtN x b) l))))
+      (fun (e : LeN b a) => nat_le_cases b a e Z (fun (f : EqN b a) => y (nat_symm b a f))
+        (fun (l : LtN b a) => n (fun (f : EqN a b) => nat_lt_irrefl b hb (f (LtN b) l))))
+theorem rv_not_high : forall (n : Count) (m : Count), IsCount n -> LtN n m -> EqN m n -> VoidP
+  by term fun (n : Count) (m : Count) (hn : IsCount n) (l : LtN n m) (e : EqN m n) =>
+    nat_lt_irrefl n hn (e (LtN n) l)
+theorem rv_c3 : IsCount rv3 by term is_succ rv2 (is_succ rvI (is_succ zeroN is_zero))
+theorem rv_c4 : IsCount rv4 by term is_succ rv3 rv_c3
+theorem rv_c5 : IsCount rv5 by term is_succ rv4 rv_c4
+theorem rv_home_high : forall (k : Count), IsCount k -> LtN rv4 (rvIndex k)
+  by term fun (k : Count) (hk : IsCount k) => nat_le_add_right rv5 k rv_c5 hk
+theorem rv_tp_distinct : forall (k : Count), IsCount k -> EqN rv4 (rvIndex k) -> VoidP
+  by term fun (k : Count) (hk : IsCount k) (e : EqN rv4 (rvIndex k)) =>
+    rv_not_high rv4 (rvIndex k) rv_c4 (rv_home_high k hk) (nat_symm rv4 (rvIndex k) e)
+theorem rv_track_write : forall (live : Word) (gp : Count) (s : MSt) (t : MSt) (r : Count) (v : Count),
+    RvTrack live gp s t -> LeN rv4 r -> (forall (k : Count), IsCount k -> live k -> EqN r (rvIndex k) -> VoidP) ->
+    RvTrack live gp s (setReg t r (EqN v))
+  by term fun (live : Word) (gp : Count) (s : MSt) (t : MSt) (r : Count) (v : Count) (h : RvTrack live gp s t)
+    (l : LeN rv4 r) (ne : forall (k : Count), IsCount k -> live k -> EqN r (rvIndex k) -> VoidP)
+    (Z : Prop) (out : ResultW (regs (setReg t r (EqN v)) zeroN) zeroN -> ResultW (regs (setReg t r (EqN v)) rv3) gp ->
+      RvGprs live s (setReg t r (EqN v)) -> RvMemory gp s (setReg t r (EqN v)) -> Z) =>
+    h Z (fun (z : ResultW (regs t zeroN) zeroN) (g : ResultW (regs t rv3) gp) (a : RvGprs live s t) =>
+      out (rv_reg_miss t r v zeroN zeroN (rv_not_high zeroN r is_zero
+             (nat_le_trans rvI rv4 r (nat_succ_le_succ zeroN rv3 rv_c3) l)) z)
+          (rv_reg_miss t r v rv3 gp (rv_not_high rv3 r rv_c3 l) g)
+          (fun (k : Count) (hk : IsCount k) (ok : live k) =>
+            rv_same_trans (regs s k) (regs t (rvIndex k)) (regs (setReg t r (EqN v)) (rvIndex k)) (a k hk ok)
+              (rv_miss (regs t) (EqN r) (EqN v) (rvIndex k) (ne k hk ok))))
+theorem rv_tp : forall (live : Word) (gp : Count) (s : MSt) (t : MSt) (v : Count), RvTrack live gp s t ->
+    RvTrack live gp s (setReg t rv4 (EqN v))
+  by term fun (live : Word) (gp : Count) (s : MSt) (t : MSt) (v : Count) (h : RvTrack live gp s t) =>
+    rv_track_write live gp s t rv4 v h (nat_le_refl rv4)
+      (fun (k : Count) (hk : IsCount k) (ok : live k) => rv_tp_distinct k hk)
+theorem rv_pending : forall (gp : Count) (s : MSt) (t : MSt) (r : Count) (v : Count), IsCount r ->
+    RvTrack (rvOther r) gp s t -> RvTrack (rvOther r) gp s (setReg t (rvIndex r) (EqN v))
+  by term fun (gp : Count) (s : MSt) (t : MSt) (r : Count) (v : Count) (hr : IsCount r) (h : RvTrack (rvOther r) gp s t) =>
+    rv_track_write (rvOther r) gp s t (rvIndex r) v h
+      (nat_le_trans rv4 rv5 (rvIndex r) (nat_le_step rv4 rv4 (nat_le_refl rv4)) (rv_home_high r hr))
+      (fun (k : Count) (hk : IsCount k) (ne : rvOther r k) (e : EqN (rvIndex r) (rvIndex k)) =>
+        ne (cancel_prefix rv5 rv_c5 r k hr hk e))
+
+theorem rv_same_rev : forall (u : Word) (v : Word), RvSame u v -> RvSame v u
+  by term fun (u : Word) (v : Word) (e : RvSame u v) (n : Count) (Z : Prop)
+    (f : (v n -> u n) -> (u n -> v n) -> Z) => e n Z (fun (a : u n -> v n) (b : v n -> u n) => f b a)
+theorem rv_finish : forall (gp : Count) (s : MSt) (t : MSt) (r : Count) (v : Word) (n : Count),
+    IsCount r -> RvTrack (rvOther r) gp s t -> ResultW v n -> ResultW (regs t (rvIndex r)) n ->
+    RvSync gp (setReg s r v) t
+  by term fun (gp : Count) (s : MSt) (t : MSt) (r : Count) (v : Word) (n : Count) (hr : IsCount r)
+    (h : RvTrack (rvOther r) gp s t) (hv : ResultW v n) (ht : ResultW (regs t (rvIndex r)) n)
+    (Z : Prop) (out : ResultW (regs t zeroN) zeroN -> ResultW (regs t rv3) gp ->
+      RvGprs rvAll (setReg s r v) t -> RvMemory gp (setReg s r v) t -> Z) =>
+    h Z (fun (z : ResultW (regs t zeroN) zeroN) (g : ResultW (regs t rv3) gp) (a : RvGprs (rvOther r) s t) =>
+      out z g (fun (k : Count) (hk : IsCount k) (ok : rvAll k) =>
+        rv_eq_cases r k hr hk (RvSame (regs (setReg s r v) k) (regs t (rvIndex k)))
+          (fun (e : EqN r k) => rv_result_same (regs (setReg s r v) k) (regs t (rvIndex k)) n
+            (rv_same_result v (regs (setReg s r v) k) n (rv_hit (regs s) (EqN r) v k e) hv)
+            (e (fun (j : Count) => ResultW (regs t (rvIndex j)) n) ht))
+          (fun (ne : EqN r k -> VoidP) => rv_same_trans (regs (setReg s r v) k) (regs s k) (regs t (rvIndex k))
+            (rv_same_rev (regs s k) (regs (setReg s r v) k) (rv_miss (regs s) (EqN r) v k ne)) (a k hk ne))))
+theorem rv_assign : forall (gp : Count) (s : MSt) (t : MSt) (r : Count) (v : Word) (n : Count),
+    IsCount r -> RvSync gp s t -> ResultW v n -> RvSync gp (setReg s r v) (setReg t (rvIndex r) (EqN n))
+  by term fun (gp : Count) (s : MSt) (t : MSt) (r : Count) (v : Word) (n : Count)
+    (hr : IsCount r) (h : RvSync gp s t) (hv : ResultW v n) =>
+    rv_finish gp s (setReg t (rvIndex r) (EqN n)) r v n hr (rv_pending gp s t r n hr (rv_begin gp s t r h)) hv
+      (rv_reg_hit t (rvIndex r) n)
+theorem rv_store_sync : forall (gp : Count) (s : MSt) (t : MSt) (addr : Word) (data : Word) (a : Count) (v : Count),
+    IsCount gp -> IsCount a -> RvSync gp s t -> ResultW addr a -> ResultW data v ->
+    RvSync gp (setMem s addr data) (setMem t (EqN (rvByte gp a)) (EqN v))
+  by term fun (gp : Count) (s : MSt) (t : MSt) (addr : Word) (data : Word) (a : Count) (v : Count)
+    (hg : IsCount gp) (ha : IsCount a) (h : RvSync gp s t) (ad : ResultW addr a) (val : ResultW data v)
+    (Z : Prop) (out : ResultW (regs t zeroN) zeroN -> ResultW (regs t rv3) gp -> RvGprs rvAll s t ->
+      RvMemory gp (setMem s addr data) (setMem t (EqN (rvByte gp a)) (EqN v)) -> Z) =>
+    h Z (fun (z : ResultW (regs t zeroN) zeroN) (g : ResultW (regs t rv3) gp) (r : RvGprs rvAll s t) (m : RvMemory gp s t) =>
+      out z g r (fun (k : Count) (hk : IsCount k) =>
+        rv_eq_cases a k ha hk (RvSame (updW (mem s) addr data k) (updW (mem t) (EqN (rvByte gp a)) (EqN v) (rvByte gp k)))
+          (fun (e : EqN a k) =>
+            rv_result_same (updW (mem s) addr data k) (updW (mem t) (EqN (rvByte gp a)) (EqN v) (rvByte gp k)) v
+              (rv_same_result data (updW (mem s) addr data k) v (rv_hit (mem s) addr data k
+                (e addr (both_left (addr a) (forall (j : Count), addr j -> EqN a j) ad))) val)
+              (rv_same_result (EqN v) (updW (mem t) (EqN (rvByte gp a)) (EqN v) (rvByte gp k)) v
+                (rv_hit (mem t) (EqN (rvByte gp a)) (EqN v) (rvByte gp k) (nat_congr (rvByte gp) a k e)) (result_single v)))
+          (fun (ne : EqN a k -> VoidP) =>
+            rv_same_trans (updW (mem s) addr data k) (mem s k) (updW (mem t) (EqN (rvByte gp a)) (EqN v) (rvByte gp k))
+              (rv_same_rev (mem s k) (updW (mem s) addr data k) (rv_miss (mem s) addr data k
+                (fun (x : addr k) => ne (both_right (addr a) (forall (j : Count), addr j -> EqN a j) ad k x))))
+              (rv_same_trans (mem s k) (mem t (rvByte gp k)) (updW (mem t) (EqN (rvByte gp a)) (EqN v) (rvByte gp k))
+                (m k hk) (rv_miss (mem t) (EqN (rvByte gp a)) (EqN v) (rvByte gp k)
+                  (fun (e : EqN (rvByte gp a) (rvByte gp k)) => ne (rv_byte_inj gp a k hg ha hk e)))))))

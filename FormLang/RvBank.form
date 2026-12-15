@@ -1,0 +1,79 @@
+import RvPlace
+import IsaSub
+import IsaQuotient
+
+# Ordinary target register numbers and byte addresses. Unfold concrete
+# doubling for the small register selector, never for a 64-bit data word.
+def rvName : RvReg -> Count := fun (x : RvReg) => rvUnsigned rvTwice (rvBits5 x)
+def rvIndex : Count -> Count := addN rv5
+def rvByte : Count -> Count -> Count := fun (gp : Count) (a : Count) => addN (timesI a rv8) gp
+theorem rv_value_exact : forall (d : Count -> Count), RvDouble d -> forall (n : Count) (s : RvBits),
+    RvWidth n s -> EqN (rvUnsigned rvTwice s) (rvUnsigned d s)
+  by term fun (d : Count -> Count) (hd : RvDouble d) (n : Count) (s : RvBits) (h : RvWidth n s) =>
+    h (fun (k : Count) (t : RvBits) => EqN (rvUnsigned rvTwice t) (rvUnsigned d t)) (nat_refl zeroN)
+      (fun (k : Count) (t : RvBits) (b : Count) (hb : RvBit b) (ih : EqN (rvUnsigned rvTwice t) (rvUnsigned d t)) =>
+        nat_congr (addN b) (rvTwice (rvUnsigned rvTwice t)) (d (rvUnsigned d t))
+          (nat_trans (rvTwice (rvUnsigned rvTwice t)) (rvTwice (rvUnsigned d t)) (d (rvUnsigned d t))
+            (nat_congr rvTwice (rvUnsigned rvTwice t) (rvUnsigned d t) ih) (hd (rvUnsigned d t))))
+theorem rv_name : forall (d : Count -> Count), RvDouble d -> forall (r : Count) (x : RvReg),
+    RvHome d r x -> EqN (rvName x) (rvIndex r)
+  by term fun (d : Count -> Count) (hd : RvDouble d) (r : Count) (x : RvReg) (h : RvHome d r x) =>
+    h (EqN (rvName x) (rvIndex r)) (fun (hr : IsCount r) (lt : LtN r (addN rv25 rv2)) (hx : RvFive x) =>
+      nat_trans (rvName x) (rvUnsigned d (rvBits5 x)) (rvIndex r) (rv_value_exact d hd rv5 (rvBits5 x) hx))
+theorem rv_home_count : forall (d : Count -> Count) (r : Count) (x : RvReg), RvHome d r x -> IsCount r
+  by term fun (d : Count -> Count) (r : Count) (x : RvReg) (h : RvHome d r x) =>
+    h (IsCount r) (fun (hr : IsCount r) (lt : LtN r (addN rv25 rv2)) (hx : RvFive x)
+      (e : EqN (rvUnsigned d (rvBits5 x)) (rvIndex r)) => hr)
+theorem rv_byte_inj : forall (gp : Count) (a : Count) (b : Count), IsCount gp -> IsCount a -> IsCount b ->
+    EqN (rvByte gp a) (rvByte gp b) -> EqN a b
+  by term fun (gp : Count) (a : Count) (b : Count) (hg : IsCount gp) (ha : IsCount a) (hb : IsCount b)
+    (e : EqN (rvByte gp a) (rvByte gp b)) =>
+    both_left (EqN a b) (EqN zeroN zeroN) (divrem_unique (timesI b rv8) rv8 a zeroN b zeroN count8I
+      (divrem_intro (timesI b rv8) rv8 a zeroN ha is_zero (nat_succ_le_succ zeroN rv7
+        (is_succ rv6 (is_succ rv5 (is_succ rv4 (is_succ rv3 (is_succ rv2 (is_succ rvI (is_succ zeroN is_zero))))))))
+        (cancel_suffix gp hg (timesI a rv8) (timesI b rv8) (is_times a rv8 ha count8I) (is_times b rv8 hb count8I) e))
+      (divrem_intro (timesI b rv8) rv8 b zeroN hb is_zero (nat_succ_le_succ zeroN rv7
+        (is_succ rv6 (is_succ rv5 (is_succ rv4 (is_succ rv3 (is_succ rv2 (is_succ rvI (is_succ zeroN is_zero))))))))
+        (nat_refl (timesI b rv8))))
+
+# Word graphs may have different implementations. Only observations matter.
+def RvSame : Word -> Word -> Prop := fun (v : Word) (w : Word) => forall (n : Count),
+  Both (v n -> w n) (w n -> v n)
+theorem rv_same_refl : forall (v : Word), RvSame v v
+  by term fun (v : Word) (n : Count) => both_intro (v n -> v n) (v n -> v n)
+    (fun (x : v n) => x) (fun (x : v n) => x)
+theorem rv_same_trans : forall (u : Word) (v : Word) (w : Word), RvSame u v -> RvSame v w -> RvSame u w
+  by term fun (u : Word) (v : Word) (w : Word) (a : RvSame u v) (b : RvSame v w) (n : Count)
+    (Z : Prop) (k : (u n -> w n) -> (w n -> u n) -> Z) =>
+    a n Z (fun (l : u n -> v n) (r : v n -> u n) => b n Z (fun (p : v n -> w n) (q : w n -> v n) =>
+      k (fun (h : u n) => p (l h)) (fun (h : w n) => r (q h))))
+theorem rv_same_result : forall (u : Word) (v : Word) (n : Count), RvSame u v -> ResultW u n -> ResultW v n
+  by term fun (u : Word) (v : Word) (n : Count) (e : RvSame u v) (h : ResultW u n) =>
+    h (ResultW v n) (fun (hu : u n) (uniq : forall (x : Count), u x -> EqN n x) =>
+      both_intro (v n) (forall (x : Count), v x -> EqN n x) (both_left (u n -> v n) (v n -> u n) (e n) hu)
+        (fun (x : Count) (hv : v x) => uniq x (both_right (u x -> v x) (v x -> u x) (e x) hv)))
+theorem rv_result_same : forall (u : Word) (v : Word) (n : Count), ResultW u n -> ResultW v n -> RvSame u v
+  by term fun (u : Word) (v : Word) (n : Count) (a : ResultW u n) (b : ResultW v n) (x : Count)
+    (Z : Prop) (k : (u x -> v x) -> (v x -> u x) -> Z) =>
+    a Z (fun (h : u n) (f : forall (y : Count), u y -> EqN n y) =>
+      b Z (fun (g : v n) (j : forall (y : Count), v y -> EqN n y) =>
+        k (fun (w : u x) => f x w v g) (fun (w : v x) => j x w u h)))
+theorem rv_hit : forall (m : Regs) (a : Word) (v : Word) (k : Count), a k -> RvSame v (updW m a v k)
+  by term fun (m : Regs) (a : Word) (v : Word) (k : Count) (h : a k) (n : Count)
+    (Z : Prop) (f : (v n -> updW m a v k n) -> (updW m a v k n -> v n) -> Z) =>
+    f (fun (x : v n) (Y : Prop) (l : a k -> v n -> Y) (r : (a k -> VoidP) -> m k n -> Y) => l h x)
+      (fun (x : updW m a v k n) => x (v n) (fun (y : a k) (z : v n) => z)
+        (fun (y : a k -> VoidP) (z : m k n) => y h (v n)))
+theorem rv_miss : forall (m : Regs) (a : Word) (v : Word) (k : Count), (a k -> VoidP) -> RvSame (m k) (updW m a v k)
+  by term fun (m : Regs) (a : Word) (v : Word) (k : Count) (h : a k -> VoidP) (n : Count)
+    (Z : Prop) (f : (m k n -> updW m a v k n) -> (updW m a v k n -> m k n) -> Z) =>
+    f (fun (x : m k n) (Y : Prop) (l : a k -> v n -> Y) (r : (a k -> VoidP) -> m k n -> Y) => r h x)
+      (fun (x : updW m a v k n) => x (m k n) (fun (y : a k) (z : v n) => h y (m k n))
+        (fun (y : a k -> VoidP) (z : m k n) => z))
+theorem rv_reg_hit : forall (s : MSt) (r : Count) (x : Count), ResultW (regs (setReg s r (EqN x)) r) x
+  by term fun (s : MSt) (r : Count) (x : Count) => rv_same_result (EqN x) (regs (setReg s r (EqN x)) r) x
+    (rv_hit (regs s) (EqN r) (EqN x) r (nat_refl r)) (result_single x)
+theorem rv_reg_miss : forall (s : MSt) (r : Count) (x : Count) (k : Count) (n : Count), (EqN r k -> VoidP) ->
+    ResultW (regs s k) n -> ResultW (regs (setReg s r (EqN x)) k) n
+  by term fun (s : MSt) (r : Count) (x : Count) (k : Count) (n : Count) (ne : EqN r k -> VoidP) =>
+    rv_same_result (regs s k) (regs (setReg s r (EqN x)) k) n (rv_miss (regs s) (EqN r) (EqN x) k ne)
