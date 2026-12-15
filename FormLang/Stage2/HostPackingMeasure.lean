@@ -150,6 +150,14 @@ theorem measure_exact {data size width : Nat} {s : Span} :
   · rename_i h
     exact iff_of_false (by simp) (fun c => h ⟨c.1, c.2.1, c.2.2.1, c.2.2.2.1⟩)
 
+/-- Never drop a partial source cell by rounding the count down. -/
+theorem measure_reject_partial {data size width : Nat} (rem : size % width ≠ 0) :
+    measure data size width = none := by
+  apply Option.eq_none_iff_forall_ne_some.mpr
+  intro _ ok
+  obtain ⟨_, _, _, _, _, whole, _⟩ := measure_exact.mp ok
+  exact rem (by rw [whole, Nat.mul_mod_right])
+
 /-- Both the overrun probe and the entire padding word fit in each private
 2,000,000-word scratch window. -/
 theorem measure_room {data size width : Nat} {s : Span} (ok : measure data size width = some s) :
