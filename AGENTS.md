@@ -5,6 +5,8 @@ When a design discussion yields a concrete claim, delegate the smallest useful p
 ## Balancing parallel work
 
 - On a handoff, check live workers, outstanding jobs, commits and dirty paths before assigning anything. Reuse finished results. Give each writable file one owner.
+- Serialize changes to the shared lane list, not the work. Seed ready lanes in one todo update or issue spawns one at a time. Check which assignments actually started before retrying a partial batch.
+- For writable handoffs, give each disjoint file set one claim path under a coordinator-created `mktemp -d` in `$JCODE_SCRATCH_DIR`. The worker must win `mkdir "$claim"` (no `-p`) before editing. On a duplicate wake, report the existing claim and stop. Keep it through integration. Reassign under a fresh claim only after the previous writer has stopped and its changes are reconciled.
 - Start the longest ready dependencies first. Size the pool by available CPU and memory, including each build's threads. Reserve capacity for integration. Keep dependent tasks queued until their inputs exist.
 - Reassess on a handoff or blocker. Give a free slot the next independent check or split a slow lane at a stable interface. Do not create extra work just to occupy slots.
 - Workers run scoped checks and report the API, evidence and remaining assumptions. The coordinator composes the results and runs shared builds, audit and emulator suites once per integrated change.
