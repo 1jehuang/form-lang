@@ -22,7 +22,7 @@ open ServicePilotLoadedRequest (place placed)
 open ServicePilotLoadedRun (loadedSt load)
 open ServicePilotFrameMachine (Source)
 open ServicePilotNormal (Execution guest)
-open ServicePilotRetirement (Checks callee)
+open ServicePilotRetirement (Checks callee Endpoint Completed)
 open ServicePilotRecurring (Cleared counter)
 open ServicePilotRestoreRaw (raw off)
 open Guest.Low.Wrapper (response)
@@ -127,14 +127,18 @@ theorem Round.placement (r : Round b ram s x q y n) :
 /-- Protection of the root, peer link and controller words through INT and
 handler retirement, before the reset and its counter update. -/
 private theorem control {u v : St} {mem : Bytes} {gf : Nat → Nat}
-    (e : Execution b q x u mem gf v z out n) (a : Nat)
+    (p : Endpoint b q (guest b x u) z)
+    (e : Completed b q (guest b x u) z v mem gf out) (a : Nat)
     (ok : a = token false + 8 ∨ a = token false + 16 ∨ 0x117000 ≤ a) :
-    (callee b mem v z gf).m.mem a = (guest b x v).m.mem a := by
+    (callee b mem v z gf).m.mem a = (guest b x u).m.mem a := by
   have tk : token false = 0x109000 := rfl
   have away : ServicePilotDeliveredAD.OffTables a := by
     intro t; cases t <;> simp only [ServicePilotDenied.TableByte,Sys.KBootPages.root] <;> omega
-  exact (e.exit.terminal.memory a away (by unfold BootInterrupt.current; omega) (by omega)).trans
-    (e.run.preserved a (by omega))
+  refine (e.terminal.memory a away (by unfold BootInterrupt.current; omega) (by omega)).trans ?_
+  rcases ok with rfl | rfl | hi
+  · exact p.root
+  · exact p.peer
+  · exact p.controller a hi
 
 private theorem erased (r : ServicePilotNormal.Result q x out) : Cleared (raw out x.m.mem) := by
   refine ⟨fun a lo hi => ?_,fun a lo hi => ?_,(off _ _ (by decide)).trans r.dead⟩
@@ -151,27 +155,37 @@ structure Reused (b : ByteArray) (q : Request) (x y : XSt) : Prop where
 
 /-- Does not depend on the particular staging function. This also applies
 to a controller that has made its own packet, ledger and caller stores. -/
-theorem reuse {scratch u : St} {mem : Bytes} {gf : Nat → Nat} (ok : Checks b)
-    (e : Execution b q x scratch mem gf u z out n) : Reused b q x (raw out x.m.mem) := by
-  have keep := ServicePilotRecurring.retained ok e
-  have c := e.start.context
-  have vec := (control e _ (.inr (.inr (by decide)))).trans c.vector
-  have clean := erased e.result
+theorem reuse_at {scratch u v : St} {mem : Bytes} {gf : Nat → Nat} (ok : Checks b)
+    (a : ServicePilotNormal.Started b q x scratch u) (p : Endpoint b q (guest b x u) z)
+    (e : Completed b q (guest b x u) z v mem gf out) : Reused b q x (raw out x.m.mem) := by
+  have result := (a.finish e).2
+  have keep := ServicePilotRecurring.retained_at ok a.context p e
+  have c := a.context
+  have vec := (control p e _ (.inr (.inr (by decide)))).trans c.vector
+  have clean := erased result
   refine ⟨⟨ServicePilotRestoreRaw.byteTables keep.tables _,?_⟩,?_,?_,clean,?_,
-    ⟨e.result.sp,e.result.regs,?_,e.result.canonical,e.result.answer,clean.arena,clean.frame,clean.token⟩⟩
-  · exact (off _ _ (by decide)).trans (keep.root.trans ((control e _ (.inl rfl)).trans
-      (c.root.trans e.start.job)))
-  · exact (off _ _ (by decide)).trans (keep.peer.trans ((control e _ (.inr (.inl rfl))).trans c.peer))
+    ⟨result.sp,result.regs,?_,result.canonical,result.answer,clean.arena,clean.frame,clean.token⟩⟩
+  · exact (off _ _ (by decide)).trans (keep.root.trans ((control p e _ (.inl rfl)).trans
+      (c.root.trans a.job)))
+  · exact (off _ _ (by decide)).trans (keep.peer.trans ((control p e _ (.inr (.inl rfl))).trans c.peer))
   · exact (off _ _ (by decide)).trans (keep.vector.trans vec)
   · have inc := keep.counter
     rw [ite_eq_left vec] at inc
-    have before := (control e 0x117018 (.inr (.inr (by decide)))).trans
-      ((e.start.prepared.controller _ (by decide)).trans e.start.saved.counter)
+    have before := (control p e 0x117018 (.inr (.inr (by decide)))).trans
+      ((a.prepared.controller _ (by decide)).trans a.saved.counter)
     exact (off _ _ (by decide)).trans (inc.trans (congrArg (fun v => (v+1)%W64) before))
-  · intro a ha
-    have := e.start.saved.room
-    have := e.start.saved.sp
-    exact (off _ _ (by unfold ServicePilotKeptMasked.Masked; omega)).trans (e.result.above a ha)
+  · intro addr ha
+    have := a.saved.room
+    have := a.saved.sp
+    exact (off _ _ (by unfold ServicePilotKeptMasked.Masked; omega)).trans (result.above addr ha)
+
+theorem endpoint (r : ServicePilotGuestDecode.Run b q x z n) : Endpoint b q x z :=
+  ⟨r.int, r.ready, r.stack, r.cr3, r.preserved _ (by decide), r.preserved _ (by decide),
+    fun a ha => r.preserved a (by omega), r.answer, r.canonical⟩
+
+theorem reuse {scratch u : St} {mem : Bytes} {gf : Nat → Nat} (ok : Checks b)
+    (e : Execution b q x scratch mem gf u z out n) : Reused b q x (raw out x.m.mem) :=
+  reuse_at ok e.start (endpoint e.run) e.exit
 
 structure Returned (b : ByteArray) (ram : Bytes) (s : Setup) (x : XSt) (q : Request)
     (y : XSt) (n : Nat) : Prop where
@@ -324,6 +338,7 @@ theorem loaded (pages : ServiceResidentPages.check b) (ok : Checks b)
   exact ⟨y,n,h,h.result ok⟩
 
 #print axioms boot
+#print axioms reuse_at
 #print axioms reuse
 #print axioms Round.witness
 #print axioms Round.returned

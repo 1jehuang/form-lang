@@ -28,10 +28,6 @@ private theorem supervisor {b t} (s : Supervisor b t)
   refine ⟨⟨s.live.certified,r.tables,?_⟩,r.psc,r.cpl.trans s.cpl⟩
   rw [X86.root,r.cr3]; exact s.live.activeRoot
 
-private theorem returned (e : Execution resident q c scratch mem gf u z out n) :
-    Supervisor resident out :=
-  supervisor e.exit.terminal.toSupervisor (ServicePilotRecurring.retained resident_checks e)
-
 /-- The stack may straddle a page. So does the 2 KiB staging area. -/
 def pages (sp : Nat) :=
   [vpn (sp-56), vpn (sp+47), vpn 0x11b900, vpn 0x11c0ff].eraseDups
@@ -58,18 +54,17 @@ private theorem translations (s : Supervisor resident out) (room : Stack out) :
 
 private theorem prepare (r : ServiceResidentStage.Ready x)
     (h : ServiceResidentStage.Handoff q x c) (start : x.r 9 = 0)
-    (e : Execution resident q c scratch mem gf u z out n) :
+    (sup : Supervisor resident out) (result : ServicePilotNormal.Result q c out) :
     Ready (prime out) ∧ Preserved resident out (prime out) ∧ (prime out).r RSP = x.r RSP := by
-  have sup := returned e
   have p : Preserved resident out (prime out) := fills_preserved sup.live sup.psc _
   have lo := r.lo
   have hi := r.hi
-  have ret : out.r RSP = x.r RSP := by rw [e.result.sp,h.sp]; omega
+  have ret : out.r RSP = x.r RSP := by rw [result.sp,h.sp]; omega
   have sp : (prime out).r RSP = x.r RSP := by rw [p.regs,ret]
   have st : Stack out := by constructor <;> rw [ret] <;> first | exact r.align | omega
   have stack : Stack (prime out) := by constructor <;> rw [sp] <;> first | exact r.align | omega
   have slot (d : Nat) : (prime out).m.mem ((prime out).r RSP + d) = c.m.mem (x.r RSP + d) := by
-    rw [sp,p.stack _ (by omega),e.result.above _ (by rw [h.sp]; omega)]
+    rw [sp,p.stack _ (by omega),result.above _ (by rw [h.sp]; omega)]
   refine ⟨⟨⟨stack,translations sup st,(slot 24).trans h.save10⟩,?_⟩,p,sp⟩
   rw [slot,h.save9,start]; rfl
 
@@ -92,6 +87,7 @@ structure Complete (q : Request) (x c out y : XSt) : Prop where
     (raw y c.m.mem).m.mem a = x.m.mem a
   reenter : ServiceResidentStage.Ready (raw y c.m.mem)
   count : counter (raw y c.m.mem) = (counter x + 1) % W64
+  idle : (raw y c.m.mem).m.mem 0x113000 = out.m.mem 0x113000
 
 private theorem retained (p : Preserved resident out (prime out))
     (post : Post (prime out) y) :
@@ -111,11 +107,11 @@ private theorem retained (p : Preserved resident out (prime out))
     exact range.elim (p.data _ low) (fun e => p.stack _ e.1)
 
 private theorem reuse (r : ServiceResidentStage.Ready x)
-    (h : ServiceResidentStage.Handoff q x c) (e : Execution resident q c scratch mem gf u z out n)
+    (h : ServiceResidentStage.Handoff q x c)
+    (g : ServiceResidentCalls.Reused resident q c (raw out c.m.mem))
     (p : Preserved resident out (prime out)) (post : Post (prime out) y) (sp : y.r RSP = x.r RSP) :
     ServiceResidentStage.Ready (raw y c.m.mem) ∧ Cleared (raw y c.m.mem) ∧
     counter (raw y c.m.mem) = (counter x + 1) % W64 := by
-  have g := ServiceResidentCalls.reuse resident_checks e
   obtain ⟨tables,keep⟩ := retained (c := c) p post
   have tk : token false = 0x109000 := rfl
   have rsp : (raw y c.m.mem).r RSP = x.r RSP := sp
@@ -138,37 +134,55 @@ private theorem reuse (r : ServiceResidentStage.Ready x)
     exact keep _ (by decide) (by decide)
 
 private theorem untouched (r : ServiceResidentStage.Ready x)
-    (h : ServiceResidentStage.Handoff q x c) (e : Execution resident q c scratch mem gf u z out n)
+    (h : ServiceResidentStage.Handoff q x c)
+    (result : ServicePilotNormal.Result q c out)
     (p : Preserved resident out (prime out)) (post : Post (prime out) y) (sp : (prime out).r RSP = x.r RSP)
     (a : Nat) (lo : 0x11b020 ≤ a) (away : a < 0x11b900 ∨ 0x11c100 ≤ a) :
     (raw y c.m.mem).m.mem a = x.m.mem a := by
   have hi := r.hi
   rw [off _ _ (by unfold ServicePilotKeptMasked.Masked; omega),
     post.frame _ (by unfold Written; omega),p.stack _ (by omega),
-    e.result.above _ (by rw [h.sp]; omega)]
+    result.above _ (by rw [h.sp]; omega)]
   exact h.frame _ lo away
+
+/-- Reset from the actual retirement, even when the restored trap state differs
+from the state used at entry. -/
+theorem at_endpoint {q x c out scratch u z v mem gf}
+    (r : ServiceResidentStage.Ready x)
+    (h : ServiceResidentStage.Handoff q x c) (start : x.r 9 = 0)
+    (a : ServicePilotNormal.Started resident q c scratch u)
+    (p : ServicePilotRetirement.Endpoint resident q (ServicePilotNormal.guest resident c u) z)
+    (e : ServicePilotRetirement.Completed resident q (ServicePilotNormal.guest resident c u) z v mem gf out) :
+    ∃ y, Complete q x c out y := by
+  have sup := supervisor e.terminal.toSupervisor (ServicePilotRecurring.retained_at resident_checks a.context p e)
+  have result := (a.finish e).2
+  have g := ServiceResidentCalls.reuse_at resident_checks a p e
+  obtain ⟨pre,p,sp⟩ := prepare r h start sup result
+  obtain ⟨y,t,post⟩ := execute resident_check pre
+  have rsp := post.sp.trans sp
+  obtain ⟨ready,erased,count⟩ := reuse r h g p post rsp
+  have frame := untouched r h result p post sp
+  have pair : y.r 0 = out.r 0 ∧ y.r 2 = out.r 2 := by rw [post.pair.1,post.pair.2,p.regs]; exact ⟨rfl,rfl⟩
+  refine ⟨y,t,pre,post,by rw [h.sp,h.ra],rsp,?_,pair,?_,?_,erased,?_,
+    protected_of_frame frame,frame,ready,count,?_⟩
+  · have lo := r.lo
+    rw [post.extra,sp,byte,p.stack _ (by unfold cell; omega),
+      result.above _ (by rw [h.sp]; unfold cell; omega)]
+    exact h.save8
+  · rw [Guest.Low.Wrapper.response,pair.1,pair.2]; exact result.answer
+  · rw [pair.1,pair.2]; exact result.canonical
+  · intro a lo hi
+    rw [ServicePilotRestoreRaw.private_byte _ _ _ (.inr (.inr (by omega)))]
+    exact post.clean.bytes _ lo hi
+  · refine (off _ _ (by decide)).trans ((post.frame _ ?_).trans (p.off _ ?_))
+    · intro w; have := (post.stack.ranges _ w).2.2; omega
+    · intro t; cases t <;> simp only [ServicePilotDenied.TableByte, Sys.KBootPages.root] <;> omega
 
 theorem normal (r : ServiceResidentStage.Ready x)
     (h : ServiceResidentStage.Handoff q x c) (start : x.r 9 = 0)
     (e : Execution resident q c scratch mem gf u z out n) :
-    ∃ y, Complete q x c out y := by
-  obtain ⟨pre,p,sp⟩ := prepare r h start e
-  obtain ⟨y,t,post⟩ := execute resident_check pre
-  have rsp := post.sp.trans sp
-  obtain ⟨ready,erased,count⟩ := reuse r h e p post rsp
-  have frame := untouched r h e p post sp
-  have pair : y.r 0 = out.r 0 ∧ y.r 2 = out.r 2 := by rw [post.pair.1,post.pair.2,p.regs]; exact ⟨rfl,rfl⟩
-  refine ⟨y,t,pre,post,by rw [h.sp,h.ra],rsp,?_,pair,?_,?_,erased,?_,
-    protected_of_frame frame,frame,ready,count⟩
-  · have lo := r.lo
-    rw [post.extra,sp,byte,p.stack _ (by unfold cell; omega),
-      e.result.above _ (by rw [h.sp]; unfold cell; omega)]
-    exact h.save8
-  · rw [Guest.Low.Wrapper.response,pair.1,pair.2]; exact e.result.answer
-  · rw [pair.1,pair.2]; exact e.result.canonical
-  · intro a lo hi
-    rw [ServicePilotRestoreRaw.private_byte _ _ _ (.inr (.inr (by omega)))]
-    exact post.clean.bytes _ lo hi
+    ∃ y, Complete q x c out y :=
+  at_endpoint r h start e.start (ServiceResidentCalls.endpoint e.run) e.exit
 
 /-- The guest input, resulting state and re-entry data belong to one
 path. R9 is the saved zero from the aligned-cursor test. -/
@@ -180,6 +194,7 @@ theorem invoke (h : ServiceResidentStage.Paid i q x) (r : ServiceResidentStage.R
   obtain ⟨y,result⟩ := normal r hand start e
   exact ⟨c,u,z,out,n,y,hand,e,result⟩
 
+#print axioms at_endpoint
 #print axioms normal
 #print axioms invoke
 end FormLang.Architecture.ServiceResidentReset
