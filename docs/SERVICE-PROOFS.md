@@ -90,6 +90,9 @@ ledger. Its 14-word reset and four reserve/dispatch bodies add at most 829
 steps. `ServicePlatformRun.Started.cost` therefore bounds the expanded slices
 at **25,684 steps** for an always-ready device. The startup wrapper, five
 callee RETs and retirement quota bodies are still outside the count.
+[`Started.instructions`](../FormLang/Architecture/ServicePlatformRun.lean)
+checks the live instruction bytes at every modeled prefix of those five
+bodies, including the pending RETs, without counting the RETs as executed.
 `ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
 yields. `ServiceAccounts.close` starts retirement from guest A's entry ledger,
 not a fresh initialization. Table indexing, translation-only cache preparation

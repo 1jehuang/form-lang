@@ -140,6 +140,24 @@ or one continuous instruction trace through reset, firmware and interrupts.
    `Run.reset_prefix` and `ServicePlatformInitLane.Decision.attempt` bound
    intermediate execution and data accesses, not just final states.
 
+   [ServicePlatformRun.Started.instructions](../FormLang/Architecture/ServicePlatformRun.lean)
+   uses that same launch. At every prefix of reset and the four quota calls,
+   including a pending RET, [Covered.at_cut](../FormLang/Architecture/ServicePlatformInitPrefix.lean)
+   reads the next instruction from the current machine's memory at its byte
+   PC. The decoder gets the same instruction and length for any trailing
+   bytes. When there is a successor, its byte PC agrees with the modeled
+   step. The remaining steps reach the original pre-RET state.
+
+   The 254-byte wrapper survives these stores. The saved reservation bytes
+   at `0x101000` and `0x101008` [change from 0 to 2](../FormLang/Architecture/ServicePlatformInitSlots.lean),
+   so the loaded image as a whole is **not** immutable. Starting at each
+   snapshot, [byte walks](../FormLang/Architecture/ServicePlatformInitFetch.lean)
+   through either root still read the staged bytes in `[0x100000,0x100db4)`,
+   `[0x117000,0x117c39)` and `[0x101010,0x10106b)` after any finite history
+   of low walks. These are supervisor-only fetches in the model. The walks
+   are not interleaved with execution, and no physical fetch is assumed to
+   have occurred.
+
    [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
    reindexes the supervisor tables in `[0x103000,0x106000)` because the
    model's walker uses entry indices rather than byte offsets. It performs

@@ -1,7 +1,7 @@
 import FormLang.Architecture.ServicePlatformCode
 import FormLang.Architecture.ServicePlatformFetch
 import FormLang.Architecture.ServicePlatformSetup
-import FormLang.Architecture.ServicePlatformLaunch
+import FormLang.Architecture.ServicePlatformInitPrefix
 import FormLang.Architecture.ServiceTickWindow
 
 /-! Tie the staged kernel's input and scheduler ledgers to physical bytes.
@@ -194,6 +194,14 @@ structure Started (ram : Bytes) (s : ServiceModeSwitch.Input) (scratch : Sys.X86
   closed : ∀ r, ServiceAccounts.Closed p r (ledger p.a.guest.x)
   cost : p.counted + 44 + k ≤ 23848 + 2*BootSerialReturn.rowBound B
 
+/-- The launch that supplies the guest pair also supplies the pending
+instruction and its byte reads at every reset and quota prefix. -/
+theorem Started.instructions {s scratch gf retire} {p : ServiceRun.Pair staged B lsr} {start k}
+    (run : Started ram s scratch gf retire p start k) (h : Handoff initial ram)
+    (pad : Bytes) (r : Sys.KAdmission.Mem) :
+    ServicePlatformInitPrefix.Coverage ram (ServicePlatformSnapshot.image ram pad) r start k :=
+  ServicePlatformInitPrefix.coverage h (run.launch pad r)
+
 theorem started {s : ServiceModeSwitch.Input} {scratch : Sys.X86Trap.St} {gf : Nat → Nat}
     {retire : BootInterrupt.Hook} {p : ServiceRun.Pair staged B lsr} {start : XSt} {k : Nat}
     (launch : ∀ pad r, ServicePlatformLaunch.Run ram (ServicePlatformSnapshot.image ram pad) r start k)
@@ -235,6 +243,7 @@ theorem witness (initial : Bytes) (scratch : Sys.X86Trap.St) (gf : Nat → Nat) 
     BootSerialReturn.within_ready
   exact ⟨p,start,k,r,r.cost⟩
 
+#print axioms Started.instructions
 #print axioms started
 #print axioms every
 #print axioms execute
