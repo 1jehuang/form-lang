@@ -14,9 +14,9 @@ private def Checked : List RInstr → RSt → Prop
   | [], _ => True
   | i :: xs, t => MappedOp i t ∧ (isSeq i = true ∨ xs = []) ∧ Checked xs (exec1 i t)
 
-private theorem checked_block {P pre xs post t endPC target}
+private theorem checked_block {P pre xs post t}
     (layout : P = pre ++ xs ++ post) (ok : Checked xs t) :
-    MappedRun P pre.length t endPC target xs.length := by
+    MappedRun P pre.length t xs.length := by
   induction xs generalizing pre t with
   | nil => intro _ _ _ _ _ lt; exact (Nat.not_lt_zero _ lt).elim
   | cons i xs ih =>
@@ -118,9 +118,9 @@ private theorem checked_lower {C pc i xs s t} (ok : lowerI C pc i = .ok xs)
 
 /-- A reachable prefix either ends in the first block, or deterministically
 passes through its simulated endpoint before reaching the following block. -/
-private theorem mapped_trans {P pc s q u n endPC t k}
-    (path : RSteps P pc s q u n) (front : MappedRun P pc s q u n)
-    (rest : MappedRun P q u endPC t k) : MappedRun P pc s endPC t (n+k) := by
+private theorem mapped_trans {P pc s q u n k}
+    (path : RSteps P pc s q u n) (front : MappedRun P pc s n)
+    (rest : MappedRun P q u k) : MappedRun P pc s (n+k) := by
   induction path with
   | refl => rw [Nat.zero_add]; exact rest
   | step hf hn _ ih =>
@@ -136,11 +136,11 @@ private theorem mapped_trans {P pc s q u n endPC t k}
 
 /-- Each source step covers at least one retirement, so induction on the
 target budget also covers loops and prefixes ending inside a block. -/
-private theorem mapped_path {C xs pc s t endPC target n}
+private theorem mapped_path {C xs pc s t n}
     (ok : lowerA C = .ok xs) (rel : Rel GP_VA Resource.memoryEnd s t)
     (lo : 0 ≤ pc) (hi : pc ≤ (C.length : Int)) (safe : ReachableSafe C Resource.memoryEnd pc s)
     (guard : ∀ {p v k i}, Steps C pc s p v k → fetch C p = some i → ramGuard i v = true) :
-    MappedRun xs (start C pc.toNat) t endPC target n := by
+    MappedRun xs (start C pc.toNat) t n := by
   induction n generalizing pc s t with
   | zero => intro _ _ _ _ _ lt; exact (Nat.not_lt_zero _ lt).elim
   | succ n ih =>
@@ -163,12 +163,12 @@ private theorem mapped_path {C xs pc s t endPC target n}
     obtain ⟨width,checked⟩ := checked_lower lower rel (safe .refl hf) (guard .refl hf)
     rw [lowerI_len lower] at width
     change pre.length = start C pc.toNat at len
-    have front : MappedRun xs (start C pc.toNat) t (start C q.toNat) t' (rvLen C[pc.toNat]) := by
+    have front : MappedRun xs (start C pc.toNat) t (rvLen C[pc.toNat]) := by
       rw [← len,← lowerI_len lower]
-      exact checked_block (endPC := start C q.toNat) (target := t') layout checked
-    have rest : MappedRun xs (start C q.toNat) t' endPC target n :=
+      exact checked_block layout checked
+    have rest : MappedRun xs (start C q.toNat) t' n :=
       ih rel' lo' hi' (fun p f => safe (.step hf hs p) f) (fun p f => guard (.step hf hs p) f)
-    exact mapped_trans (endPC := endPC) (t := target) steps front rest trace (by omega) read
+    exact mapped_trans steps front rest trace (by omega) read
 
 private theorem original_fetch {xs pc i} (read : fetchR (xs.map canonical) pc = some i) :
     ∃ j, fetchR xs pc = some j ∧ canonical j = i := by
@@ -190,13 +190,15 @@ private theorem original_steps {xs pc s q u k} (path : RSteps (xs.map canonical)
     rw [exec_canonical] at ih
     exact .step hj hn ih
 
-private theorem mapped_decoded {C xs s t endPC target n}
+/-- Mapping is a property of every finite prefix, including a prefix of a
+divergent program. It does not depend on any terminal state. -/
+theorem mapped_decoded {C xs s t n}
     (ok : lowerA C = .ok xs) (rel : Rel GP_VA Resource.memoryEnd s t)
     (safe : ReachableSafe C Resource.memoryEnd 0 s)
     (guard : ∀ {pc v k i}, Steps C 0 s pc v k → fetch C pc = some i → ramGuard i v = true) :
-    MappedRun (xs.map canonical) 0 t endPC target n := by
-  have mapped : MappedRun xs 0 t endPC target n :=
-    mapped_path (endPC := endPC) (target := target) ok rel (by decide : (0 : Int) ≤ 0)
+    MappedRun (xs.map canonical) 0 t n := by
+  have mapped : MappedRun xs 0 t n :=
+    mapped_path ok rel (by decide : (0 : Int) ≤ 0)
       (by omega) safe guard
   intro q v k i trace lt read
   obtain ⟨j,hj,rfl⟩ := original_fetch read
@@ -208,16 +210,16 @@ private theorem mapped_decoded {C xs s t endPC target n}
 /-- Dynamic Form safety supplies bounds, `ramGuard` excludes UART, and
 the ordinary RV64 state relation supplies the stored-word width. No
 target address or final-state premise is required. -/
-theorem lowering_mapped {C xs s t u c n target}
+theorem lowering_mapped {C xs s t u c n}
     (ok : lowerA C = .ok xs) (rel : Rel GP_VA Resource.memoryEnd s t)
     (path : SRun C Resource.memoryEnd 0 s C.length u c n)
     (guard : ∀ {pc v k i}, Steps C 0 s pc v k → fetch C pc = some i → ramGuard i v = true) :
-    MappedRun (xs.map canonical) 0 t (start C C.length) target n :=
-  mapped_decoded (endPC := start C C.length) (target := target) ok rel
+    MappedRun (xs.map canonical) 0 t n :=
+  mapped_decoded ok rel
     (safe_of_halted_run path (fetch_end C)) guard
 
 private theorem reflect_mapped {P pc s m endPC t b n}
-    (path : RamRun P pc s m endPC t b n) (mapped : MappedRun P pc s endPC t n)
+    (path : RamRun P pc s m endPC t b n) (mapped : MappedRun P pc s n)
     (init : Corresponds m s) : RSteps P pc s endPC t n ∧ Corresponds b t := by
   induction path with
   | refl => exact ⟨.refl,init⟩
@@ -236,6 +238,6 @@ theorem ram_reflect {C xs s t pc v n m m'}
     (guard : ∀ {pc v k i}, Steps C 0 s pc v k → fetch C pc = some i → ramGuard i v = true)
     (init : Corresponds m t) (path : RamRun (xs.map canonical) 0 t m pc v m' n) :
     RSteps (xs.map canonical) 0 t pc v n ∧ Corresponds m' v :=
-  reflect_mapped path (mapped_decoded (endPC := pc) (target := v) ok rel safe guard) init
+  reflect_mapped path (mapped_decoded ok rel safe guard) init
 
 end FormLang.Stage2.NativePhysical

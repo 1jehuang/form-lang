@@ -41,7 +41,7 @@ theorem physical_sound {p xs s t m u c} (ok : lowerA (compile p) = .ok xs)
         (start (compile p) (compile p).length) v b n := by
   obtain ⟨v, n, path, final, P, dec, run, halt⟩ := payload_sound ok size safe rel ev
   rw [decode_image ok size] at dec; cases dec
-  obtain ⟨b, ram, mem⟩ := realize run (lowering_mapped (target := v) ok rel path guard) init
+  obtain ⟨b, ram, mem⟩ := realize run (lowering_mapped ok rel path guard) init
   exact ⟨v, b, n, path, observes final mem, _, decode_image ok size, ram, halt⟩
 
 /-- Every physical halt, not just the witness chosen by the forward proof,

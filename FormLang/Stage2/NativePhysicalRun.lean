@@ -15,9 +15,8 @@ def MappedOp : RInstr → RSt → Prop
   | _, _ => True
 
 /-- A local condition on each reached operand before instruction `n`.
-The endpoint indices match `RSteps` but are not inspected: neither a run
-nor any property of the final state is required to establish this guard. -/
-def MappedRun (P : List RInstr) (pc : Int) (s : RSt) (_endPC : Int) (_t : RSt) (n : Nat) : Prop :=
+Neither a terminating run nor a final state is needed. -/
+def MappedRun (P : List RInstr) (pc : Int) (s : RSt) (n : Nat) : Prop :=
   ∀ {q u k i}, RSteps P pc s q u k → k < n → fetchR P q = some i → MappedOp i u
 
 /-- Physical data effects. `Access` checks translation of all eight bytes.
@@ -59,7 +58,7 @@ theorem realize_op {i s m} (safe : MappedOp i s) (init : Corresponds m s) :
 /-- Lift every retired instruction, preserving the exact count, control
 flow and registers and maintaining correspondence on all mapped cells. -/
 theorem realize {P pc s m endPC t n} (run : RSteps P pc s endPC t n)
-    (safe : MappedRun P pc s endPC t n) (init : Corresponds m s) :
+    (safe : MappedRun P pc s n) (init : Corresponds m s) :
     ∃ m', RamRun P pc s m endPC t m' n ∧ Corresponds m' t := by
   induction run generalizing m with
   | refl => exact ⟨m,.refl,init⟩
