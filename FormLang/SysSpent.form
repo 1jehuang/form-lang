@@ -1,0 +1,67 @@
+import SysProgress
+
+# Charge only the consumed prefix. The residual budget is not discarded
+# until EOF, so sequential calls cannot spend the same token twice.
+def SysSpent : Count -> Count -> Count -> Prop := fun (a : Count) (t : Count) (r : Count) =>
+  Both (IsCount a) (LeN (addN a r) t)
+theorem sys_cost : forall (a : Count) (t : Count) (r : Count), SysSpent a t r -> IsCount a
+  by term fun (a : Count) (t : Count) (r : Count) => both_left (IsCount a) (LeN (addN a r) t)
+theorem sys_paid : forall (a : Count) (t : Count) (r : Count), SysSpent a t r -> LeN (addN a r) t
+  by term fun (a : Count) (t : Count) (r : Count) => both_right (IsCount a) (LeN (addN a r) t)
+theorem sys_paid_all : forall (a : Count) (t : Count), SysSpent a t zeroN -> LeN a t
+  by term fun (a : Count) (t : Count) (h : SysSpent a t zeroN) =>
+    nat_add_zero a (sys_cost a t zeroN h) (fun (n : Count) => LeN n t) (sys_paid a t zeroN h)
+theorem sys_join : forall (a : Count) (b : Count) (t : Count) (u : Count) (r : Count),
+    SysSpent a t u -> SysSpent b u r -> SysSpent (addN a b) t r
+  by term fun (a : Count) (b : Count) (t : Count) (u : Count) (r : Count)
+    (x : SysSpent a t u) (y : SysSpent b u r) =>
+    both_intro (IsCount (addN a b)) (LeN (addN (addN a b) r) t)
+      (is_add a b (sys_cost a t u x) (sys_cost b u r y))
+      (nat_le_trans (addN a (addN b r)) (addN a u) t
+        (nat_add_le_add_left (addN b r) u a (sys_cost a t u x) (sys_paid b u r y)) (sys_paid a t u x))
+theorem sys_skip : forall (a : Count) (t : Count) (r : Count),
+    SysSpent a t r -> SysSpent a (succN t) r
+  by term fun (a : Count) (t : Count) (r : Count) (h : SysSpent a t r) =>
+    both_intro (IsCount a) (LeN (addN a r) (succN t)) (sys_cost a t r h)
+      (nat_le_step (addN a r) t (sys_paid a t r h))
+theorem sys_bill : forall (a : Count) (t : Count) (r : Count),
+    SysSpent a t r -> SysSpent (succN a) (succN t) r
+  by term fun (a : Count) (t : Count) (r : Count) (h : SysSpent a t r) =>
+    both_intro (IsCount (succN a)) (LeN (succN (addN a r)) (succN t))
+      (is_succ a (sys_cost a t r h)) (nat_succ_le_succ (addN a r) t (sys_paid a t r h))
+theorem sys_bill_two : forall (a : Count) (t : Count) (r : Count),
+    SysSpent a t r -> SysSpent (succN (succN a)) (succN (succN t)) r
+  by term fun (a : Count) (t : Count) (r : Count) (h : SysSpent a t r) =>
+    sys_bill (succN a) (succN t) r (sys_bill a t r h)
+
+# Scale by five words per token (the longest basic template, F).
+def sysFive : Count -> Count := fun (n : Count) => timesI n w5
+theorem sys_five_mono : forall (a : Count) (b : Count), LeN a b -> LeN (sysFive a) (sysFive b)
+  by term fun (a : Count) (b : Count) (h : LeN a b) =>
+    h (fun (m : Count) => LeN (sysFive a) (sysFive m)) (nat_le_refl (sysFive a))
+      (fun (m : Count) (p : LeN (sysFive a) (sysFive m)) =>
+        sys_keep_four (sysFive a) (succN (sysFive m)) (nat_le_step (sysFive a) (sysFive m) p))
+theorem sys_header : forall (a : Count) (t : Count) (r : Count),
+    SysSpent a t r -> SysSpent (succN a) (addN w5 t) r
+  by term fun (a : Count) (t : Count) (r : Count) (h : SysSpent a t r) =>
+    both_intro (IsCount (succN a)) (LeN (succN (addN a r)) (addN w5 t))
+      (is_succ a (sys_cost a t r h))
+      (sys_keep_four (succN (addN a r)) (succN t) (nat_succ_le_succ (addN a r) t (sys_paid a t r h)))
+theorem sys_header_two : forall (a : Count) (t : Count) (r : Count),
+    SysSpent a t r -> SysSpent (succN (succN a)) (addN w5 (addN w5 t)) r
+  by term fun (a : Count) (t : Count) (r : Count) (h : SysSpent a t r) =>
+    sys_header (succN a) (addN w5 t) r (sys_header a t r h)
+
+def sysBudget : SysTokens -> Count := fun (t : SysTokens) => pc (sysLen t)
+def sysWords : SysTokens -> Count := fun (t : SysTokens) => sysFive (sysLen t)
+theorem sys_one_leaf : forall (t : SysTokens) (b : Basic) (r : SysTokens),
+    SysLeaf t b r -> SysSpent w1 (sysBudget t) (sysBudget r)
+  by term fun (t : SysTokens) (b : Basic) (r : SysTokens) (h : SysLeaf t b r) =>
+    both_intro (IsCount w1) (LeN (succN (sysBudget r)) (sysBudget t)) (is_succ zeroN is_zero)
+      (nat_add_le_add_right (succN (sysLen r)) (sysLen t) zeroN (sys_leaf_progress t b r h))
+theorem sys_five_leaf : forall (t : SysTokens) (b : Basic) (r : SysTokens),
+    SysLeaf t b r -> SysSpent w5 (sysWords t) (sysWords r)
+  by term fun (t : SysTokens) (b : Basic) (r : SysTokens) (h : SysLeaf t b r) =>
+    both_intro (IsCount w5) (LeN (addN w5 (sysWords r)) (sysWords t))
+      (is_succ w4 (is_succ w3 (is_succ w2 (is_succ w1 (is_succ zeroN is_zero)))))
+      (sys_five_mono (succN (sysLen r)) (sysLen t) (sys_leaf_progress t b r h))

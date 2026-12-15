@@ -1,0 +1,149 @@
+import SysSpent
+import SelfHostData
+import CompilerCode
+
+# Stage1.Proof.sz counts pending jumps as well as statements. A basic
+# or assembly node costs one even for an empty raw block.
+def sysWork : Stmt -> Count := fun (s : Stmt) => s (Basic -> Count)
+  (fun (b : Basic) (x : Basic) => w1)
+  (fun (a : Basic -> Count) (b : Basic -> Count) (x : Basic) => succN (addN (a x) (b x)))
+  (fun (r : Count) (a : Basic -> Count) (b : Basic -> Count) (x : Basic) => succN (succN (addN (a x) (b x))))
+  (fun (r : Count) (a : Basic -> Count) (x : Basic) => succN (succN (a x)))
+  (fun (d : Code) (x : Basic) => w1) fence
+def sysInst : Stmt -> Count := fun (s : Stmt) => span (compileStmt s)
+def sysSer : Stmt -> Count := fun (s : Stmt) => wordLen (ser s)
+
+def SysWorking : SysParser := fun (t : SysTokens) (s : Stmt) (r : SysTokens) =>
+  SysSpent (sysWork s) (sysBudget t) (sysBudget r)
+theorem sys_work : forall (t : SysTokens) (s : Stmt) (r : SysTokens), SysParse t s r -> SysWorking t s r
+  by term fun (t : SysTokens) (s : Stmt) (r : SysTokens) (h : SysParse t s r) =>
+    h SysWorking sys_one_leaf
+      (fun (v : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (z : SysTokens)
+        (l : SysWorking v a u) (p : SysWorking u b z) =>
+        sys_bill (addN (sysWork a) (sysWork b)) (sysBudget v) (sysBudget z)
+          (sys_join (sysWork a) (sysWork b) (sysBudget v) (sysBudget u) (sysBudget z) l p))
+      (fun (x : Count) (v : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (z : SysTokens)
+        (l : SysWorking v a u) (p : SysWorking u b z) =>
+        sys_bill_two (addN (sysWork a) (sysWork b)) (sysBudget v) (sysBudget z)
+          (sys_join (sysWork a) (sysWork b) (sysBudget v) (sysBudget u) (sysBudget z) l p))
+      (fun (x : Count) (v : SysTokens) (a : Stmt) (z : SysTokens) =>
+        sys_bill_two (sysWork a) (sysBudget v) (sysBudget z))
+      (fun (k : Count) (v : SysTokens) (d : Code) (z : SysTokens) (raw : SysRaw k v d z) =>
+        sys_skip w1 (succN (sysBudget v)) (sysBudget z)
+          (sys_bill zeroN (sysBudget v) (sysBudget z)
+            (both_intro (IsCount zeroN) (LeN (sysBudget z) (sysBudget v)) is_zero
+              (nat_add_le_add_right (sysLen z) (sysLen v) zeroN (sys_raw_rest k v d z raw)))))
+
+# One raw instruction takes four tokens. Each of its four serialized
+# words is paid for individually, not from an unchecked header count.
+theorem sys_raw_code : forall (k : Count) (t : SysTokens) (d : Code) (r : SysTokens),
+    SysRaw k t d r -> SysSpent (span d) (sysBudget t) (sysBudget r)
+  by term fun (k : Count) (t : SysTokens) (d : Code) (r : SysTokens) (h : SysRaw k t d r) =>
+    h (fun (m : Count) (u : SysTokens) (e : Code) (v : SysTokens) =>
+        SysSpent (span e) (sysBudget u) (sysBudget v))
+      (fun (u : SysTokens) => both_intro (IsCount zeroN) (LeN (sysBudget u) (sysBudget u))
+        is_zero (nat_le_refl (sysBudget u)))
+      (fun (m : Count) (o : Count) (a : Count) (b : Count) (c : Count) (u : SysTokens)
+        (i : Instr) (e : Code) (v : SysTokens) (w : SysRound (record o a b c) i)
+        (ih : SysSpent (span e) (sysBudget u) (sysBudget v)) =>
+        sys_skip (succN (span e)) (succN (succN (succN (sysBudget u)))) (sysBudget v)
+          (sys_skip (succN (span e)) (succN (succN (sysBudget u))) (sysBudget v)
+            (sys_skip (succN (span e)) (succN (sysBudget u)) (sysBudget v)
+              (sys_bill (span e) (sysBudget u) (sysBudget v) ih))))
+theorem sys_raw_words : forall (k : Count) (t : SysTokens) (d : Code) (r : SysTokens),
+    SysRaw k t d r -> SysSpent (imageLen d) (sysWords t) (sysWords r)
+  by term fun (k : Count) (t : SysTokens) (d : Code) (r : SysTokens) (h : SysRaw k t d r) =>
+    h (fun (m : Count) (u : SysTokens) (e : Code) (v : SysTokens) =>
+        SysSpent (imageLen e) (sysWords u) (sysWords v))
+      (fun (u : SysTokens) => both_intro (IsCount zeroN) (LeN (sysWords u) (sysWords u))
+        is_zero (nat_le_refl (sysWords u)))
+      (fun (m : Count) (o : Count) (a : Count) (b : Count) (c : Count) (u : SysTokens)
+        (i : Instr) (e : Code) (v : SysTokens) (w : SysRound (record o a b c) i)
+        (ih : SysSpent (imageLen e) (sysWords u) (sysWords v)) =>
+        sys_header_two (succN (succN (imageLen e))) (addN w5 (addN w5 (sysWords u))) (sysWords v)
+          (sys_header_two (imageLen e) (sysWords u) (sysWords v) ih))
+
+# The actual compiler emits the nonzero arm first. Move the jump and
+# commute the two spans to match consumption in source order.
+theorem sys_if_cost : forall (x : Count) (a : Stmt) (b : Stmt), IsCount (sysInst a) -> IsCount (sysInst b) ->
+    EqN (sysInst (ifz x a b)) (succN (succN (addN (sysInst a) (sysInst b))))
+  by term fun (x : Count) (a : Stmt) (b : Stmt) (ha : IsCount (sysInst a)) (hb : IsCount (sysInst b)) =>
+    nat_add_comm (sysInst b) (sysInst a) hb ha
+      (fun (m : Count) => EqN (sysInst (ifz x a b)) (succN (succN m)))
+      (nat_congr succN (addN (sysInst b) (succN (sysInst a))) (succN (addN (sysInst b) (sysInst a)))
+        (nat_add_succ (sysInst b) (sysInst a) hb))
+
+def SysCoding : SysParser := fun (t : SysTokens) (s : Stmt) (r : SysTokens) =>
+  SysSpent (sysInst s) (sysBudget t) (sysBudget r)
+theorem sys_code : forall (t : SysTokens) (s : Stmt) (r : SysTokens), SysParse t s r -> SysCoding t s r
+  by term fun (t : SysTokens) (s : Stmt) (r : SysTokens) (h : SysParse t s r) =>
+    h SysCoding sys_one_leaf
+      (fun (v : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (z : SysTokens)
+        (l : SysCoding v a u) (p : SysCoding u b z) =>
+        sys_skip (addN (sysInst a) (sysInst b)) (sysBudget v) (sysBudget z)
+          (sys_join (sysInst a) (sysInst b) (sysBudget v) (sysBudget u) (sysBudget z) l p))
+      (fun (x : Count) (v : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (z : SysTokens)
+        (l : SysCoding v a u) (p : SysCoding u b z) =>
+        nat_symm (sysInst (ifz x a b)) (succN (succN (addN (sysInst a) (sysInst b))))
+          (sys_if_cost x a b (sys_cost (sysInst a) (sysBudget v) (sysBudget u) l)
+            (sys_cost (sysInst b) (sysBudget u) (sysBudget z) p))
+          (fun (m : Count) => SysSpent m (succN (succN (sysBudget v))) (sysBudget z))
+          (sys_bill_two (addN (sysInst a) (sysInst b)) (sysBudget v) (sysBudget z)
+            (sys_join (sysInst a) (sysInst b) (sysBudget v) (sysBudget u) (sysBudget z) l p)))
+      (fun (x : Count) (v : SysTokens) (a : Stmt) (z : SysTokens) (l : SysCoding v a z) =>
+        nat_symm (addN (sysInst a) w1) (succN (sysInst a))
+          (nat_add_succ (sysInst a) zeroN (sys_cost (sysInst a) (sysBudget v) (sysBudget z) l))
+          (fun (m : Count) => SysSpent (succN m) (succN (succN (sysBudget v))) (sysBudget z))
+          (sys_bill_two (sysInst a) (sysBudget v) (sysBudget z) l))
+      (fun (k : Count) (v : SysTokens) (d : Code) (z : SysTokens) (raw : SysRaw k v d z) =>
+        sys_skip (span d) (succN (sysBudget v)) (sysBudget z)
+          (sys_skip (span d) (sysBudget v) (sysBudget z) (sys_raw_code k v d z raw)))
+
+def SysSerial : SysParser := fun (t : SysTokens) (s : Stmt) (r : SysTokens) =>
+  SysSpent (sysSer s) (sysWords t) (sysWords r)
+theorem sys_serial : forall (t : SysTokens) (s : Stmt) (r : SysTokens), SysParse t s r -> SysSerial t s r
+  by term fun (t : SysTokens) (s : Stmt) (r : SysTokens) (h : SysParse t s r) =>
+    h SysSerial sys_five_leaf
+      (fun (v : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (z : SysTokens)
+        (l : SysSerial v a u) (p : SysSerial u b z) =>
+        sys_header (addN (sysSer a) (sysSer b)) (sysWords v) (sysWords z)
+          (sys_join (sysSer a) (sysSer b) (sysWords v) (sysWords u) (sysWords z) l p))
+      (fun (x : Count) (v : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (z : SysTokens)
+        (l : SysSerial v a u) (p : SysSerial u b z) =>
+        sys_header_two (addN (sysSer a) (sysSer b)) (sysWords v) (sysWords z)
+          (sys_join (sysSer a) (sysSer b) (sysWords v) (sysWords u) (sysWords z) l p))
+      (fun (x : Count) (v : SysTokens) (a : Stmt) (z : SysTokens) =>
+        sys_header_two (sysSer a) (sysWords v) (sysWords z))
+      (fun (k : Count) (v : SysTokens) (d : Code) (z : SysTokens) (raw : SysRaw k v d z) =>
+        sys_header_two (imageLen d) (sysWords v) (sysWords z) (sys_raw_words k v d z raw))
+
+# Resource.parseN_bounds, retaining the suffix term for all three charges.
+theorem sys_parse_bounds : forall (t : SysTokens) (s : Stmt) (r : SysTokens), SysStream t -> SysParse t s r ->
+    Both (LeN (addN (sysWork s) (sysLen r)) (sysLen t))
+      (Both (LeN (addN (span (compileStmt s)) (sysLen r)) (sysLen t))
+        (LeN (addN (wordLen (ser s)) (timesI (sysLen r) w5)) (timesI (sysLen t) w5)))
+  by term fun (t : SysTokens) (s : Stmt) (r : SysTokens) (ht : SysStream t) (h : SysParse t s r) =>
+    nat_add_zero (sysLen t) (sys_length t ht)
+      (fun (x : Count) => Both (LeN (addN (sysWork s) (sysLen r)) x)
+        (Both (LeN (addN (sysInst s) (sysLen r)) x) (LeN (addN (sysSer s) (sysWords r)) (sysWords t))))
+      (both_intro (LeN (addN (sysWork s) (sysLen r)) (sysBudget t))
+        (Both (LeN (addN (sysInst s) (sysLen r)) (sysBudget t))
+          (LeN (addN (sysSer s) (sysWords r)) (sysWords t)))
+        (sys_paid (sysWork s) (sysBudget t) (sysBudget r) (sys_work t s r h))
+        (both_intro (LeN (addN (sysInst s) (sysLen r)) (sysBudget t))
+          (LeN (addN (sysSer s) (sysWords r)) (sysWords t))
+          (sys_paid (sysInst s) (sysBudget t) (sysBudget r) (sys_code t s r h))
+          (sys_paid (sysSer s) (sysWords t) (sysWords r) (sys_serial t s r h))))
+
+def SysBounds : Stmt -> Count -> Prop := fun (s : Stmt) (n : Count) =>
+  Both (LeN (sysWork s) n) (Both (LeN (span (compileStmt s)) n) (LeN (wordLen (ser s)) (timesI n w5)))
+theorem sys_complete_bounds : forall (t : SysTokens) (s : Stmt), SysStream t -> SysParse t s sysNil ->
+    SysBounds s (sysLen t)
+  by term fun (t : SysTokens) (s : Stmt) (ht : SysStream t) (h : SysParse t s sysNil) =>
+    nat_add_zero (sysLen t) (sys_length t ht) (SysBounds s)
+      (both_intro (LeN (sysWork s) (sysBudget t))
+        (Both (LeN (sysInst s) (sysBudget t)) (LeN (sysSer s) (sysWords t)))
+        (sys_paid_all (sysWork s) (sysBudget t) (sys_work t s sysNil h))
+        (both_intro (LeN (sysInst s) (sysBudget t)) (LeN (sysSer s) (sysWords t))
+          (sys_paid_all (sysInst s) (sysBudget t) (sys_code t s sysNil h))
+          (sys_paid_all (sysSer s) (sysWords t) (sys_serial t s sysNil h))))

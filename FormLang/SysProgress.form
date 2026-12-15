@@ -1,0 +1,75 @@
+import SysParser
+
+# Exact header count and word consumption. pc eta-expands the left
+# endpoint, so no extensionality is needed even for arbitrary suffixes.
+def SysRawLength : SysBlocks := fun (k : Count) (t : SysTokens) (d : Code) (r : SysTokens) =>
+  Both (EqN (span d) k) (EqN (pc (sysLen t)) (addN (timesI k w4) (sysLen r)))
+theorem sys_raw_length : forall (k : Count) (t : SysTokens) (d : Code) (r : SysTokens),
+    SysRaw k t d r -> SysRawLength k t d r
+  by term fun (k : Count) (t : SysTokens) (d : Code) (r : SysTokens) (h : SysRaw k t d r) =>
+    h SysRawLength (fun (u : SysTokens) => both_intro (EqN zeroN zeroN)
+      (EqN (pc (sysLen u)) (pc (sysLen u))) (nat_refl zeroN) (nat_refl (pc (sysLen u))))
+      (fun (m : Count) (o : Count) (a : Count) (b : Count) (c : Count)
+        (u : SysTokens) (i : Instr) (e : Code) (v : SysTokens)
+        (w : SysRound (record o a b c) i) (ih : SysRawLength m u e v) =>
+        ih (SysRawLength (succN m) (sysFour o a b c u) (joinI (oneI i) e) v)
+          (fun (x : EqN (span e) m) (y : EqN (pc (sysLen u)) (addN (timesI m w4) (sysLen v))) =>
+            both_intro (EqN (succN (span e)) (succN m))
+              (EqN (pc (sysLen (sysFour o a b c u))) (addN (timesI (succN m) w4) (sysLen v)))
+              (nat_congr succN (span e) m x)
+              (nat_congr (addN w4) (pc (sysLen u)) (addN (timesI m w4) (sysLen v)) y)))
+
+theorem sys_keep_four : forall (a : Count) (b : Count), LeN a b -> LeN a (succN (succN (succN (succN b))))
+  by term fun (a : Count) (b : Count) (h : LeN a b) =>
+    nat_le_step a (succN (succN (succN b))) (nat_le_step a (succN (succN b))
+      (nat_le_step a (succN b) (nat_le_step a b h)))
+theorem sys_raw_rest : forall (k : Count) (t : SysTokens) (d : Code) (r : SysTokens),
+    SysRaw k t d r -> LeN (sysLen r) (sysLen t)
+  by term fun (k : Count) (t : SysTokens) (d : Code) (r : SysTokens) (h : SysRaw k t d r) =>
+    h (fun (m : Count) (u : SysTokens) (e : Code) (v : SysTokens) => LeN (sysLen v) (sysLen u))
+      (fun (u : SysTokens) => nat_le_refl (sysLen u))
+      (fun (m : Count) (o : Count) (a : Count) (b : Count) (c : Count) (u : SysTokens)
+        (i : Instr) (e : Code) (v : SysTokens) (w : SysRound (record o a b c) i) =>
+        sys_keep_four (sysLen v) (sysLen u))
+
+theorem sys_lt_three : forall (a : Count), LtN a (succN (succN (succN a)))
+  by term fun (a : Count) => nat_le_step (succN a) (succN (succN a))
+    (nat_le_step (succN a) (succN a) (nat_le_refl (succN a)))
+theorem sys_lt_four : forall (a : Count), LtN a (succN (succN (succN (succN a))))
+  by term fun (a : Count) => nat_le_step (succN a) (succN (succN (succN a))) (sys_lt_three a)
+theorem sys_leaf_progress : forall (t : SysTokens) (b : Basic) (r : SysTokens),
+    SysLeaf t b r -> LtN (sysLen r) (sysLen t)
+  by term fun (t : SysTokens) (b : Basic) (r : SysTokens) (h : SysLeaf t b r) =>
+    h (fun (u : SysTokens) (v : Basic) (x : SysTokens) => LtN (sysLen x) (sysLen u))
+      (fun (a : Count) (b : Count) (u : SysTokens) => sys_lt_three (sysLen u))
+      (fun (a : Count) (b : Count) (c : Count) (u : SysTokens) => sys_lt_four (sysLen u))
+      (fun (a : Count) (b : Count) (c : Count) (u : SysTokens) => sys_lt_four (sysLen u))
+      (fun (a : Count) (b : Count) (u : SysTokens) => sys_lt_three (sysLen u))
+      (fun (a : Count) (b : Count) (u : SysTokens) => sys_lt_three (sysLen u))
+      (fun (u : SysTokens) => nat_le_refl (succN (sysLen u)))
+
+theorem sys_relax : forall (a : Count) (b : Count), LtN a b -> LeN a b
+  by term fun (a : Count) (b : Count) =>
+    nat_le_trans a (succN a) b (nat_le_step a a (nat_le_refl a))
+theorem sys_children_progress : forall (a : Count) (b : Count) (c : Count),
+    LtN b c -> LtN a b -> LtN a (succN c)
+  by term fun (a : Count) (b : Count) (c : Count) (p : LtN b c) (q : LtN a b) =>
+    nat_le_step (succN a) c (nat_le_trans (succN a) b c q (sys_relax b c p))
+
+# Every successful call, even A 0, strictly reduces the remaining length.
+theorem sys_progress : forall (t : SysTokens) (s : Stmt) (r : SysTokens),
+    SysParse t s r -> LtN (sysLen r) (sysLen t)
+  by term fun (t : SysTokens) (s : Stmt) (r : SysTokens) (h : SysParse t s r) =>
+    h (fun (v : SysTokens) (x : Stmt) (z : SysTokens) => LtN (sysLen z) (sysLen v)) sys_leaf_progress
+      (fun (v : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (z : SysTokens) =>
+        sys_children_progress (sysLen z) (sysLen u) (sysLen v))
+      (fun (x : Count) (v : SysTokens) (a : Stmt) (u : SysTokens) (b : Stmt) (z : SysTokens)
+        (l : LtN (sysLen u) (sysLen v)) (p : LtN (sysLen z) (sysLen u)) =>
+        nat_le_step (succN (sysLen z)) (succN (sysLen v))
+          (sys_children_progress (sysLen z) (sysLen u) (sysLen v) l p))
+      (fun (x : Count) (v : SysTokens) (a : Stmt) (z : SysTokens)
+        (l : LtN (sysLen z) (sysLen v)) => nat_le_step (succN (sysLen z)) (succN (sysLen v))
+          (nat_le_step (succN (sysLen z)) (sysLen v) l))
+      (fun (k : Count) (v : SysTokens) (d : Code) (z : SysTokens) (raw : SysRaw k v d z) =>
+        nat_le_step (succN (sysLen z)) (succN (sysLen v))
+          (nat_succ_le_succ (sysLen z) (sysLen v) (sys_raw_rest k v d z raw)))
