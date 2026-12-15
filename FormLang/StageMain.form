@@ -1,0 +1,129 @@
+import CompilerStmt
+import IsaBasic
+
+# Stage1/Scan.lean and Stage1/Main.lean, same grouping and registers.
+# The two ABI addresses are parameters so no million-fold reduction is needed.
+def w10 : Count := succN w9
+def w11 : Count := succN w10
+def w12 : Count := succN w11
+def w13 : Count := succN w12
+def w14 : Count := succN w13
+def w15 : Count := succN w14
+def w16 : Count := succN w15
+def w17 : Count := succN w16
+def w18 : Count := succN w17
+def w19 : Count := succN w18
+def w20 : Count := succN w19
+
+# Scan: P=1, N=2, C=3, T=4, X=5, U=6. Tag dispatch decrements T.
+def sBasic : Stmt :=
+  sequence (basic (li w5 w5)) (sequence (basic (addI w1 w1 w5)) (sequence (basic (li w5 w1)) (sequence (basic
+  (addI w2 w2 w5)) (basic (subI w3 w3 w5)))))
+def sSeq : Stmt :=
+  sequence (basic (addI w1 w1 w5)) (basic (addI w3 w3 w5))
+def sIf : Stmt :=
+  sequence (basic (li w5 w2)) (sequence (basic (addI w1 w1 w5)) (sequence (basic (addI w2 w2 w5)) (sequence
+  (basic (li w5 w1)) (basic (addI w3 w3 w5)))))
+def sLoop : Stmt :=
+  sequence (basic (li w5 w2)) (sequence (basic (addI w1 w1 w5)) (basic (addI w2 w2 w5)))
+def sAsm : Stmt :=
+  sequence (basic (addI w4 w1 w5)) (sequence (basic (ld w4 w4)) (sequence (basic (addI w2 w2 w4)) (sequence
+  (basic (addI w6 w4 w4)) (sequence (basic (addI w6 w6 w6)) (sequence (basic (addI w1 w1 w6)) (sequence (basic
+  (li w5 w2)) (sequence (basic (addI w1 w1 w5)) (sequence (basic (li w5 w1)) (basic (subI w3 w3 w5))))))))))
+def sTag3 : Stmt :=
+  sequence (basic (subI w4 w4 w5)) (ifz w4 sLoop sAsm)
+def sTag2 : Stmt :=
+  sequence (basic (subI w4 w4 w5)) (ifz w4 sIf sTag3)
+def sTag1 : Stmt :=
+  sequence (basic (li w5 w1)) (sequence (basic (subI w4 w4 w5)) (ifz w4 sSeq sTag2))
+def scanBody : Stmt :=
+  sequence (basic (ld w4 w1)) (ifz w4 sBasic sTag1)
+def scanLoop : Stmt :=
+  whilenz w3 scanBody
+def scan : Stmt :=
+  sequence (basic (li w3 w1)) (sequence (basic (li w2 zeroN)) scanLoop)
+
+# Copy exactly C words from P to OP=9, low to high.
+def copyBody : Stmt :=
+  sequence (basic (ld w4 w1)) (sequence (basic (st w9 w4)) (sequence (basic (li w5 w1)) (sequence (basic (addI
+  w1 w1 w5)) (sequence (basic (addI w9 w9 w5)) (basic (subI w3 w3 w5))))))
+def copy : Stmt :=
+  whilenz w3 copyBody
+
+# Stack at SB=10, SP=8. Work register D=19 is SP minus SB.
+def emitW : Count -> Stmt :=
+  fun (r : Count) => sequence (basic (st w9 r)) (sequence (basic (li w5 w1)) (basic (addI w9 w9 w5)))
+def push : Count -> Count -> Count -> Stmt :=
+  fun (k : Count) (ra : Count) (rb : Count) => sequence (basic (li w6 k)) (sequence (basic (st w8 w6)) (sequence
+  (basic (li w5 w1)) (sequence (basic (addI w8 w8 w5)) (sequence (basic (st w8 ra)) (sequence (basic (addI w8 w8
+  w5)) (sequence (basic (st w8 rb)) (basic (addI w8 w8 w5))))))))
+def pop : Stmt :=
+  sequence (basic (li w5 w3)) (sequence (basic (subI w8 w8 w5)) (sequence (basic (ld w12 w8)) (sequence (basic
+  (li w5 w1)) (sequence (basic (addI w17 w8 w5)) (sequence (basic (ld w11 w17)) (sequence (basic (addI w17 w17
+  w5)) (basic (ld w13 w17))))))))
+
+# Dispatch at A=11. Scans leave all of 8..20 unchanged.
+def cBasicInit : Stmt :=
+  sequence (basic (li w5 w1)) (sequence (basic (addI w1 w11 w5)) (basic (li w3 w4)))
+def cBasic : Stmt :=
+  sequence cBasicInit copy
+def cSeqInit : Stmt :=
+  sequence (basic (li w5 w1)) (basic (addI w1 w11 w5))
+def cSeqPush : Stmt :=
+  sequence (push zeroN w1 w1) (sequence (basic (li w5 w1)) (sequence (basic (addI w14 w11 w5)) (push zeroN w14
+  w14)))
+def cSeq : Stmt :=
+  sequence cSeqInit (sequence scan cSeqPush)
+def cHead : Stmt :=
+  sequence (basic (li w5 w1)) (sequence (basic (addI w17 w11 w5)) (sequence (basic (ld w13 w17)) (sequence
+  (basic (li w5 w2)) (sequence (basic (addI w14 w11 w5)) (sequence (basic (li w4 zeroN)) (basic (addI w1 w14
+  w4)))))))
+def cSave : Stmt :=
+  sequence (basic (li w4 zeroN)) (sequence (basic (addI w15 w2 w4)) (basic (addI w16 w1 w4)))
+def cIfPush : Stmt :=
+  sequence (basic (li w4 w6)) (sequence (emitW w4) (sequence (emitW w13) (sequence (basic (li w4 zeroN))
+  (sequence (emitW w4) (sequence (basic (li w5 w2)) (sequence (basic (addI w4 w2 w5)) (sequence (emitW w4)
+  (sequence (push zeroN w14 w14) (sequence (basic (li w5 w1)) (sequence (basic (addI w15 w15 w5)) (sequence
+  (basic (li w4 zeroN)) (sequence (push w1 w4 w15) (push zeroN w16 w16)))))))))))))
+def cIfz : Stmt :=
+  sequence cHead (sequence scan (sequence cSave (sequence scan cIfPush)))
+def cLoopPush : Stmt :=
+  sequence (basic (li w4 w6)) (sequence (emitW w4) (sequence (emitW w13) (sequence (basic (li w4 zeroN))
+  (sequence (emitW w4) (sequence (basic (li w5 w2)) (sequence (basic (addI w4 w2 w5)) (sequence (emitW w4)
+  (sequence (basic (li w5 w1)) (sequence (basic (addI w15 w2 w5)) (sequence (basic (li w4 w1)) (sequence (push
+  w1 w4 w15) (push zeroN w14 w14))))))))))))
+def cWhile : Stmt :=
+  sequence cHead (sequence scan cLoopPush)
+def cAsmInit : Stmt :=
+  sequence (basic (li w5 w1)) (sequence (basic (addI w17 w11 w5)) (sequence (basic (ld w3 w17)) (sequence (basic
+  (addI w3 w3 w3)) (sequence (basic (addI w3 w3 w3)) (sequence (basic (li w5 w2)) (basic (addI w1 w11 w5)))))))
+def cAsm : Stmt :=
+  sequence cAsmInit copy
+def cTag3 : Stmt :=
+  sequence (basic (subI w4 w4 w5)) (ifz w4 cWhile cAsm)
+def cTag2 : Stmt :=
+  sequence (basic (subI w4 w4 w5)) (ifz w4 cIfz cTag3)
+def cTag1 : Stmt :=
+  sequence (basic (li w5 w1)) (sequence (basic (subI w4 w4 w5)) (ifz w4 cSeq cTag2))
+def cComp : Stmt :=
+  sequence (basic (ld w4 w11)) (ifz w4 cBasic cTag1)
+def cJmp : Stmt :=
+  sequence (basic (li w4 w7)) (sequence (emitW w4) (sequence (emitW w11) (sequence (emitW w13) (sequence (basic
+  (li w4 zeroN)) (emitW w4)))))
+def mainBody : Stmt :=
+  sequence pop (sequence (ifz w12 cComp cJmp) (basic (subI w19 w8 w10)))
+def mainLoop : Stmt :=
+  whilenz w19 mainBody
+
+# Place scratch above both input and output. B=20. Initialize a single task.
+def initCopy : Count -> Count -> Stmt :=
+  fun (src : Count) (dst : Count) => sequence (basic (li w5 dst)) (sequence (basic (addI w20 w1 w5)) (sequence
+  (basic (addI w6 w2 w2)) (sequence (basic (addI w6 w6 w6)) (sequence (basic (addI w20 w20 w6)) (sequence (basic
+  (li w5 src)) (sequence (basic (subI w3 w1 w5)) (sequence (basic (li w1 src)) (sequence (basic (li w4 zeroN))
+  (basic (addI w9 w20 w4))))))))))
+def initStack : Count -> Stmt :=
+  fun (dst : Count) => sequence (basic (li w4 zeroN)) (sequence (basic (addI w10 w9 w4)) (sequence (basic (addI
+  w8 w9 w4)) (sequence (push zeroN w20 w20) (sequence (basic (li w9 dst)) (basic (subI w19 w8 w10))))))
+def stage1 : Count -> Count -> Stmt :=
+  fun (src : Count) (dst : Count) => sequence (basic (li w1 src)) (sequence scan (sequence (initCopy src dst)
+  (sequence copy (sequence (initStack dst) mainLoop))))

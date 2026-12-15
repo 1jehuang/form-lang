@@ -1,0 +1,109 @@
+import SelfHostData
+import IsaFetch
+
+# A graph can have zero, one or many values. Every operand used in the
+# proofs below has a value and has no incompatible value. No totality of
+# either bank of the initial state is needed.
+def ExactW : Word -> Count -> Prop := fun (v : Word) (x : Count) =>
+  Both (v x) (forall (y : Count), v y -> EqN x y)
+def Rg : MSt -> Count -> Count -> Prop := fun (s : MSt) => Reads (regs s)
+theorem valueW : forall (v : Word) (x : Count), ExactW v x -> v x
+  by term fun (v : Word) (x : Count) => both_left (v x) (forall (y : Count), v y -> EqN x y)
+theorem uniqueW : forall (v : Word) (x : Count), ExactW v x -> forall (y : Count), v y -> EqN x y
+  by term fun (v : Word) (x : Count) => both_right (v x) (forall (y : Count), v y -> EqN x y)
+theorem exact_eq : forall (x : Count), ExactW (EqN x) x
+  by term fun (x : Count) => both_intro (EqN x x) (forall (y : Count), EqN x y -> EqN x y)
+    (nat_refl x) (fun (y : Count) (e : EqN x y) => e)
+theorem exact_bind : forall (v : Word) (f : Count -> Word) (x : Count) (y : Count),
+    ExactW v x -> ExactW (f x) y -> ExactW (bindW v f) y
+  by term fun (v : Word) (f : Count -> Word) (x : Count) (y : Count) (h : ExactW v x) (g : ExactW (f x) y) =>
+    both_intro (bindW v f y) (forall (z : Count), bindW v f z -> EqN y z)
+      (fun (Z : Prop) (k : forall (n : Count), v n -> f n y -> Z) => k x (valueW v x h) (valueW (f x) y g))
+      (fun (z : Count) (b : bindW v f z) => b (EqN y z)
+        (fun (n : Count) (w : v n) (u : f n z) =>
+          uniqueW (f n) y (uniqueW v x h n w (fun (a : Count) => ExactW (f a) y) g) z u))
+theorem exact_hit : forall (m : Regs) (a : Word) (v : Word) (p : Count) (x : Count),
+    ExactW a p -> ExactW v x -> Reads (updW m a v) p x
+  by term fun (m : Regs) (a : Word) (v : Word) (p : Count) (x : Count) (h : ExactW a p) (g : ExactW v x) =>
+    both_intro (updW m a v p x) (forall (y : Count), updW m a v p y -> EqN x y)
+      (fun (Z : Prop) (i : a p -> v x -> Z) (j : (a p -> VoidP) -> m p x -> Z) => i (valueW a p h) (valueW v x g))
+      (fun (y : Count) (b : updW m a v p y) => b (EqN x y)
+        (fun (e : a p) => uniqueW v x g y) (fun (e : a p -> VoidP) (f : m p y) => e (valueW a p h) (EqN x y)))
+def Diff : Count -> Count -> Prop := fun (p : Count) (q : Count) => EqN p q -> VoidP
+theorem exact_miss : forall (m : Regs) (a : Word) (v : Word) (p : Count), ExactW a p ->
+    forall (q : Count) (x : Count), Diff p q -> Reads m q x -> Reads (updW m a v) q x
+  by term fun (m : Regs) (a : Word) (v : Word) (p : Count) (h : ExactW a p)
+    (q : Count) (x : Count) (d : Diff p q) (g : Reads m q x) =>
+    both_intro (updW m a v q x) (forall (y : Count), updW m a v q y -> EqN x y)
+      (fun (Z : Prop) (i : a q -> v x -> Z) (j : (a q -> VoidP) -> m q x -> Z) =>
+        j (fun (e : a q) => d (uniqueW a p h q e)) (valueW (m q) x g))
+      (fun (y : Count) (b : updW m a v q y) => b (EqN x y)
+        (fun (e : a q) (f : v y) => d (uniqueW a p h q e) (EqN x y))
+        (fun (e : a q -> VoidP) => uniqueW (m q) x g y))
+
+# Only nonnegative subtractions are used, including subtraction to zero
+# where *both* constructors of subW apply and must agree.
+theorem exact_sub : forall (a : Count) (b : Count) (x : Count),
+    IsCount b -> IsCount x -> EqN (addN b x) a -> ExactW (subW a b) x
+  by term fun (a : Count) (b : Count) (x : Count) (hb : IsCount b) (hx : IsCount x) (e : EqN (addN b x) a) =>
+    both_intro (subW a b x) (forall (y : Count), subW a b y -> EqN x y)
+      (fun (P : Word) (l : LeN a b -> P zeroN)
+        (r : forall (d : Count), IsCount d -> EqN (addN b d) a -> P d) => r x hx e)
+      (fun (y : Count) (v : subW a b y) => v (EqN x)
+        (fun (h : LeN a b) => cancel_prefix b hb x zeroN hx is_zero
+          (nat_symm (pc b) b (nat_add_zero b hb) (EqN (addN b x))
+            (nat_le_antisymm (addN b x) b (is_add b x hb hx)
+              (nat_symm (addN b x) a e (fun (n : Count) => LeN n b) h)
+              (nat_le_add_right b x hb hx))))
+        (fun (d : Count) (hd : IsCount d) (v : EqN (addN b d) a) =>
+          cancel_prefix b hb x d hx hd (nat_symm (addN b d) a v (EqN (addN b x)) e)))
+theorem rg_eq : forall (s : MSt) (r : Count) (x : Count) (y : Count), EqN x y -> Rg s r x -> Rg s r y
+  by term fun (s : MSt) (r : Count) (x : Count) (y : Count) (e : EqN x y) => e (Rg s r)
+theorem rg_z : forall (s : MSt) (r : Count), Rg s r zeroN -> ZeroReg r s
+  by term fun (s : MSt) (r : Count) => valueW (regs s r) zeroN
+theorem rg_nz : forall (s : MSt) (r : Count) (x : Count), Rg s r (succN x) -> NZReg r s
+  by term fun (s : MSt) (r : Count) (x : Count) (h : Rg s r (succN x)) (z : ZeroReg r s) =>
+    uniqueW (regs s r) (succN x) h zeroN z NonzeroN (fun (f : VoidP) => f)
+
+# Runs is existential Eval with a postcondition. The cost and final state
+# are those of the original Stmt semantics, not of an auxiliary interpreter.
+def PostS : Type2 := MSt -> Prop
+def Runs : Stmt -> MSt -> PostS -> Prop := fun (a : Stmt) (s : MSt) (Q : PostS) =>
+  forall (Z : Prop), (forall (t : MSt) (x : Vec), Eval a s t x -> Q t -> Z) -> Z
+def NextS : Stmt -> PostS -> PostS := fun (a : Stmt) (Q : PostS) (s : MSt) => Runs a s Q
+theorem run_basic : forall (b : Basic) (s : MSt) (Q : PostS), Q (execB b s) -> Runs (basic b) s Q
+  by term fun (b : Basic) (s : MSt) (Q : PostS) (q : Q (execB b s)) (Z : Prop)
+    (k : forall (t : MSt) (x : Vec), Eval (basic b) s t x -> Q t -> Z) => k (execB b s) (bcost b) (eval_basic b s) q
+theorem run_seq : forall (a : Stmt) (b : Stmt) (s : MSt) (Q : PostS),
+    Runs a s (NextS b Q) -> Runs (sequence a b) s Q
+  by term fun (a : Stmt) (b : Stmt) (s : MSt) (Q : PostS) (h : Runs a s (NextS b Q)) (Z : Prop)
+    (k : forall (t : MSt) (x : Vec), Eval (sequence a b) s t x -> Q t -> Z) =>
+    h Z (fun (u : MSt) (x : Vec) (f : Eval a s u x) (j : Runs b u Q) =>
+      j Z (fun (t : MSt) (y : Vec) (g : Eval b u t y) => k t (addV x y) (eval_seq a b s u t x y f g)))
+theorem run_if_z : forall (r : Count) (a : Stmt) (b : Stmt) (s : MSt) (Q : PostS),
+    IsStmt b -> Rg s r zeroN -> Runs a s Q -> Runs (ifz r a b) s Q
+  by term fun (r : Count) (a : Stmt) (b : Stmt) (s : MSt) (Q : PostS)
+    (hb : IsStmt b) (z : Rg s r zeroN) (h : Runs a s Q) (Z : Prop)
+    (k : forall (t : MSt) (x : Vec), Eval (ifz r a b) s t x -> Q t -> Z) =>
+    h Z (fun (t : MSt) (x : Vec) (f : Eval a s t x) =>
+      k t (addV brC x) (eval_ifz_z r a b s t x hb (rg_z s r z) f))
+theorem run_if_nz : forall (r : Count) (a : Stmt) (b : Stmt) (s : MSt) (Q : PostS) (n : Count),
+    IsStmt a -> Rg s r (succN n) -> Runs b s Q -> Runs (ifz r a b) s Q
+  by term fun (r : Count) (a : Stmt) (b : Stmt) (s : MSt) (Q : PostS) (n : Count)
+    (ha : IsStmt a) (nz : Rg s r (succN n)) (h : Runs b s Q) (Z : Prop)
+    (k : forall (t : MSt) (x : Vec), Eval (ifz r a b) s t x -> Q t -> Z) =>
+    h Z (fun (t : MSt) (x : Vec) (f : Eval b s t x) =>
+      k t (addV (addV brC x) brC) (eval_ifz_nz r a b s t x ha (rg_nz s r n nz) f))
+theorem run_stop : forall (r : Count) (a : Stmt) (s : MSt) (Q : PostS),
+    IsStmt a -> Rg s r zeroN -> Q s -> Runs (whilenz r a) s Q
+  by term fun (r : Count) (a : Stmt) (s : MSt) (Q : PostS) (ha : IsStmt a) (z : Rg s r zeroN) (h : Q s)
+    (Z : Prop) (k : forall (t : MSt) (x : Vec), Eval (whilenz r a) s t x -> Q t -> Z) =>
+    k s brC (eval_w_z r a s ha (rg_z s r z)) h
+theorem run_more : forall (r : Count) (a : Stmt) (s : MSt) (Q : PostS),
+    NZReg r s -> Runs a s (NextS (whilenz r a) Q) -> Runs (whilenz r a) s Q
+  by term fun (r : Count) (a : Stmt) (s : MSt) (Q : PostS) (nz : NZReg r s)
+    (h : Runs a s (NextS (whilenz r a) Q)) (Z : Prop)
+    (k : forall (t : MSt) (x : Vec), Eval (whilenz r a) s t x -> Q t -> Z) =>
+    h Z (fun (u : MSt) (x : Vec) (f : Eval a s u x) (j : Runs (whilenz r a) u Q) =>
+      j Z (fun (t : MSt) (y : Vec) (v : Eval (whilenz r a) u t y) =>
+        k t (addV (addV (addV brC x) brC) y) (eval_w_nz r a s u t x y nz f v)))

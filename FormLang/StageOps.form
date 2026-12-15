@@ -1,0 +1,60 @@
+import StageRun
+
+# One instruction at a time, retaining both the value written and a
+# pointwise frame. This is enough even for aliased register operands.
+def Carries : Regs -> Regs -> Prop := fun (m : Regs) (n : Regs) =>
+  forall (i : Count) (x : Count), Reads m i x -> Reads n i x
+def Kept : Regs -> Regs -> Count -> Prop := fun (m : Regs) (n : Regs) (d : Count) =>
+  forall (i : Count) (x : Count), Diff d i -> Reads m i x -> Reads n i x
+def Spare : Count -> MSt -> MSt -> Prop := fun (d : Count) (s : MSt) (t : MSt) => Kept (regs s) (regs t) d
+def RM : MSt -> MSt -> Prop := fun (s : MSt) (t : MSt) => Carries (mem s) (mem t)
+def RR : MSt -> MSt -> Prop := fun (s : MSt) (t : MSt) => Carries (regs s) (regs t)
+theorem carry_id : forall (m : Regs), Carries m m
+  by term fun (m : Regs) (i : Count) (x : Count) (h : Reads m i x) => h
+theorem carry_seq : forall (a : Regs) (b : Regs) (c : Regs), Carries a b -> Carries b c -> Carries a c
+  by term fun (a : Regs) (b : Regs) (c : Regs) (f : Carries a b) (g : Carries b c)
+    (i : Count) (x : Count) (h : Reads a i x) => g i x (f i x h)
+theorem carry_at : forall (m : Regs) (n : Regs) (p : Count) (w : Words), Carries m n -> At m p w -> At n p w
+  by term fun (m : Regs) (n : Regs) (p : Count) (w : Words) (f : Carries m n) (h : At m p w)
+    (k : Count) (x : Count) (g : WordAt w k x) => f (addN p k) x (h k x g)
+def Assign : MSt -> Count -> Count -> PostS -> Prop :=
+  fun (s : MSt) (d : Count) (x : Count) (Q : PostS) => forall (t : MSt),
+    Rg t d x -> Spare d s t -> RM s t -> Q t
+theorem assign_reg : forall (s : MSt) (d : Count) (x : Count) (v : Word) (Q : PostS),
+    ExactW v x -> Assign s d x Q -> Q (setReg s d v)
+  by term fun (s : MSt) (d : Count) (x : Count) (v : Word) (Q : PostS) (g : ExactW v x) (k : Assign s d x Q) =>
+    k (setReg s d v) (exact_hit (regs s) (EqN d) v d x (exact_eq d) g)
+      (exact_miss (regs s) (EqN d) v d (exact_eq d)) (carry_id (mem s))
+theorem do_li : forall (s : MSt) (d : Count) (x : Count) (Q : PostS), Assign s d x Q -> Runs (basic (li d x)) s Q
+  by term fun (s : MSt) (d : Count) (x : Count) (Q : PostS) (k : Assign s d x Q) =>
+    run_basic (li d x) s Q (assign_reg s d x (EqN x) Q (exact_eq x) k)
+theorem do_ld : forall (s : MSt) (d : Count) (a : Count) (p : Count) (x : Count) (Q : PostS),
+    Rg s a p -> Reads (mem s) p x -> Assign s d x Q -> Runs (basic (ld d a)) s Q
+  by term fun (s : MSt) (d : Count) (a : Count) (p : Count) (x : Count) (Q : PostS)
+    (h : Rg s a p) (v : Reads (mem s) p x) (k : Assign s d x Q) =>
+    run_basic (ld d a) s Q (assign_reg s d x (bindW (regs s a) (mem s)) Q
+      (exact_bind (regs s a) (mem s) p x h v) k)
+theorem do_add : forall (s : MSt) (d : Count) (a : Count) (b : Count) (x : Count) (y : Count) (Q : PostS),
+    Rg s a x -> Rg s b y -> Assign s d (addN x y) Q -> Runs (basic (addI d a b)) s Q
+  by term fun (s : MSt) (d : Count) (a : Count) (b : Count) (x : Count) (y : Count) (Q : PostS)
+    (h : Rg s a x) (g : Rg s b y) (k : Assign s d (addN x y) Q) =>
+    run_basic (addI d a b) s Q (assign_reg s d (addN x y)
+      (bindW (regs s a) (fun (i : Count) => bindW (regs s b) (fun (j : Count) => EqN (addN i j)))) Q
+      (exact_bind (regs s a) (fun (i : Count) => bindW (regs s b) (fun (j : Count) => EqN (addN i j))) x (addN x y) h
+        (exact_bind (regs s b) (fun (j : Count) => EqN (addN x j)) y (addN x y) g (exact_eq (addN x y)))) k)
+theorem do_sub : forall (s : MSt) (d : Count) (a : Count) (b : Count) (x : Count) (y : Count) (z : Count) (Q : PostS),
+    Rg s a x -> Rg s b y -> IsCount y -> IsCount z -> EqN (addN y z) x -> Assign s d z Q -> Runs (basic (subI d a b)) s Q
+  by term fun (s : MSt) (d : Count) (a : Count) (b : Count) (x : Count) (y : Count) (z : Count) (Q : PostS)
+    (h : Rg s a x) (g : Rg s b y) (hy : IsCount y) (hz : IsCount z) (e : EqN (addN y z) x) (k : Assign s d z Q) =>
+    run_basic (subI d a b) s Q (assign_reg s d z (bindW (regs s a) (fun (i : Count) => bindW (regs s b) (subW i))) Q
+      (exact_bind (regs s a) (fun (i : Count) => bindW (regs s b) (subW i)) x z h
+        (exact_bind (regs s b) (subW x) y z g (exact_sub x y z hy hz e))) k)
+def Stored : MSt -> Count -> Count -> PostS -> Prop :=
+  fun (s : MSt) (p : Count) (x : Count) (Q : PostS) => forall (t : MSt),
+    RR s t -> Reads (mem t) p x -> Kept (mem s) (mem t) p -> Q t
+theorem do_st : forall (s : MSt) (a : Count) (b : Count) (p : Count) (x : Count) (Q : PostS),
+    Rg s a p -> Rg s b x -> Stored s p x Q -> Runs (basic (st a b)) s Q
+  by term fun (s : MSt) (a : Count) (b : Count) (p : Count) (x : Count) (Q : PostS)
+    (h : Rg s a p) (g : Rg s b x) (k : Stored s p x Q) =>
+    run_basic (st a b) s Q (k (setMem s (regs s a) (regs s b)) (carry_id (regs s))
+      (exact_hit (mem s) (regs s a) (regs s b) p x h g) (exact_miss (mem s) (regs s a) (regs s b) p h))
