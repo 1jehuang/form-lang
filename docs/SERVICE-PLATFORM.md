@@ -148,23 +148,44 @@ or one continuous instruction trace through reset, firmware and interrupts.
    bytes. When there is a successor, its byte PC agrees with the modeled
    step. The remaining steps reach the original pre-RET state.
 
+   [Started.connected](../FormLang/Architecture/ServicePlatformRun.lean)
+   executes the wrapper too. From the warmed entry at `0x10040d`, each
+   [step](../FormLang/Architecture/ServicePlatformStep.lean) reads the current
+   machine at the byte PC. It decodes a 15-byte window, then executes one
+   caller or lowered instruction. The path includes both sides of all five
+   calls, the six successful checks and the outer RET. For every possible
+   trace prefix, [Connected.cut](../FormLang/Architecture/ServicePlatformStepLaunch.lean)
+   proves the remaining path to the **same** state at `0x10011b`. That PC
+   stops this slice. There is no assumption that its next instruction runs.
+
    The 254-byte wrapper survives these stores. The saved reservation bytes
    at `0x101000` and `0x101008` [change from 0 to 2](../FormLang/Architecture/ServicePlatformInitSlots.lean),
    so the loaded image as a whole is **not** immutable. Starting at each
    snapshot, [byte walks](../FormLang/Architecture/ServicePlatformInitFetch.lean)
    through either root still read the staged bytes in `[0x100000,0x100db4)`,
    `[0x117000,0x117c39)` and `[0x101010,0x10106b)` after any finite history
-   of low walks. These are supervisor-only fetches in the model. The walks
-   are not interleaved with execution, and no physical fetch is assumed to
-   have occurred.
+   of low walks. These are supervisor-only fetches in the model.
+
+   [StepWalk.follow](../FormLang/Architecture/ServicePlatformStepWalk.lean)
+   also carries an auxiliary byte memory across the entire startup. Pick
+   either root per instruction. Each decoder window comes from 15 ordered
+   byte walks. Each walk updates the memory for the next, then the machine's
+   changed data bytes are applied without rolling back the accessed bits.
+   `Connected.walk_iff` characterizes every prefix by the same machine trace
+   plus the exact page-table marks. `Connected.length_iff` proves success
+   exactly up to the return, and `Connected.finish` checks both updated
+   reservation bytes on this memory. These choices are not physical CR3
+   switches. Data operands still use the word machine, not this byte view.
 
    [Cache preparation](../FormLang/Architecture/ServicePlatformInitWarm.lean)
    reindexes the supervisor tables in `[0x103000,0x106000)` because the
    model's walker uses entry indices rather than byte offsets. It performs
    two translation-only write requests at `0x600200` and `0x4001e0`, preserving
    memory outside those tables. This is not an unchanged byte view of all
-   RAM. Wrapper moves, guards and returns are projections, not a continuous
-   instruction trace. Legal operations and stable setup remain assumptions.
+   RAM. The caller projects absolute MOV operands to aligned flat words,
+   tracks CF and ZF for its arithmetic, and uses translated return targets.
+   Legal operations and stable setup remain assumptions. This does not prove
+   instruction-cache behavior, asynchronous events or physical execution.
 4. [ServicePlatformCode.linked](../FormLang/Architecture/ServicePlatformCode.lean)
    ties every paired Form action to its generated procedure and exact bytes at
    the loaded physical address. [ServicePlatformRun](../FormLang/Architecture/ServicePlatformRun.lean)
@@ -180,10 +201,13 @@ or one continuous instruction trace through reset, firmware and interrupts.
    `staged_result` bounds `p.counted + 44` including both yield dispatches by
    `23019 + 2*rowBound B` (24,855 steps for `B = 1`). `Started.cost` adds
    `k ≤ 829`: 173 reset steps and up to 164 per reserve or dispatch body.
-   The combined bound is `23848 + 2*rowBound B` (**25,684** for `B = 1`).
-   It excludes the startup wrapper and callee RETs, retirement quota bodies,
-   trap/restore glue, DONE, firmware and host work. These are modeled steps,
-   not cycles. Form logical job memory is distinct from x86 byte memory.
+   That bound is `23848 + 2*rowBound B` (25,684 for `B = 1`). Counting the
+   44 startup instructions and five callee RETs as well gives `k+49 ≤ 878`
+   for startup and `23897 + 2*rowBound B` (**25,733** for `B = 1`) overall.
+   This second 44 is distinct from the two yield dispatches. The count
+   excludes retirement quota bodies, trap/restore glue, DONE, firmware and
+   host work. It counts instructions, not individual walks or cycles.
+   Form logical job memory is distinct from x86 byte memory.
 5. [ServicePortLog.read_cursor](../FormLang/Architecture/ServicePortLog.lean)
    derives the first-ready cursor from the decoded row instructions. Both
    52-byte rows and the monitored 15-byte DONE suffix share one LSR stream.
@@ -223,14 +247,16 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 08:43 UTC development check passed 808 SERVICE proof
-roots and audited 9,375 pilot declarations across 228 modules. The static
-paired witness rejected 97 landing, port and CALL mutations and all 254
-one-byte changes to the startup wrapper, with adjacent and truncated inputs
-as controls. It checked five CALL targets, six branches, 16 boundary PCs and
-24 decoder refusals. The full build passed. The separate TCG pilot matched
-four complete and six refused UART captures. This check did not repeat the
-paired KVM run or qualify the platform.
+The December 15, 2026 10:43 UTC development check passed 873 SERVICE proof
+roots and audited 9,510 pilot declarations across 246 modules. The paired
+witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
+mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
+refusals. With zero initial RAM before loading, the projected startup returned
+in **782 steps** with both reservations set to 2. Gas 257 took the refusal
+branch and changing the live entry opcode blocked the first step. The full
+build passed. The separate TCG pilot matched four complete and six refused
+UART captures. This check did not repeat the paired KVM run or qualify the
+platform.
 
 The only performance comparator is the [original three runs](../scripts/service-platform/xps388h-v1-samples.json)
 of the same two user-mode bodies on this reference. No optimality claim is
