@@ -35,27 +35,42 @@ def postRam (m : Bytes) (t : Tenant) : Bytes :=
 
 private def post (b : ByteArray) (t : Tenant) := postRam (image b) t
 
+open X86.Ni in
+/-- Low walks tolerate arbitrary accessed and dirty bits in the three table words. -/
+theorem walk_same {m : Bytes} (t : Tenant) (v : Nat) (lo : v < 2^21)
+    (tab : ∀ l : Nat, l < 3 → X86.Ni.Same (word m (root t * 4096 + 4096*l)) (expected t l 0)) :
+    walkBytes v 3 (root t * 4096) true true false m =
+      (some ⟨v/4096*4096,true,false,false,root t * 4096+8192,false,0⟩,3,postRam m t) := by
+  have a : X86.Ni.Same (word m (base t)) (expected t 0 0) := by
+    simpa only [base,Nat.mul_zero,Nat.add_zero] using tab 0 (by decide)
+  have c : X86.Ni.Same (word (access m (base t)) (base t+4096)) (expected t 1 0) := by
+    rw [word,above _ _ _ _ (by omega)]; exact tab 1 (by decide)
+  have d : X86.Ni.Same (word (access (access m (base t)) (base t+4096)) (base t+8192)) 131 := by
+    rw [word,above _ _ _ _ (by omega),above _ _ _ _ (by omega)]; exact tab 2 (by decide)
+  have i3 : X86.idx v 3 = 0 := by unfold X86.idx; omega
+  have i2 : X86.idx v 2 = 0 := by unfold X86.idx; omega
+  have i1 : X86.idx v 1 = 0 := by unfold X86.idx; omega
+  have frame : word (access (access m (base t)) (base t+4096)) (base t+8192) % 2^52 /
+      2^(12+9*(0+1)) = 0 := (X86.Ni.same_big d 16384).trans (by decide)
+  change walkBytes v 3 (base t) _ _ _ _ = _
+  simp only [walkBytes,i3,i2,i1,Nat.mul_zero,Nat.add_zero,frame,
+    same_present a,same_w a,same_u a,same_xd a,same_nb a,
+    same_present c,same_w c,same_u c,same_xd c,same_nb c,same_ps c,
+    same_present d,same_w d,same_u d,same_xd d,same_ps d,same_pk d,same_g d,
+    show X86.nextBase (expected t 0 0) = base t+4096 by cases t <;> decide,
+    show X86.nextBase (expected t 1 0) = base t+8192 by cases t <;> decide,
+    Nat.mod_eq_of_lt lo,Nat.zero_mul,Nat.zero_add]
+  cases t <;> rfl
+
 /-- Only the three initial table words constrain RAM for a low address. -/
 theorem walk_ram {m : Bytes} (t : Tenant) (v : Nat) (lo : v < 2^21)
     (tab : ∀ l : Nat, l < 3 → word m (root t * 4096 + 4096*l) = expected t l 0) :
     walkBytes v 3 (root t * 4096) true true false m =
       (some ⟨v/4096*4096,true,false,false,root t * 4096+8192,false,0⟩,3,postRam m t) := by
-  have a : word m (base t) = expected t 0 0 := by
-    simpa only [base,Nat.mul_zero,Nat.add_zero] using tab 0 (by decide)
-  have c : word (access m (base t)) (base t+4096) = expected t 1 0 := by
-    rw [word,above _ _ _ _ (by omega)]; exact tab 1 (by decide)
-  have d : word (access (access m (base t)) (base t+4096)) (base t+8192) = 131 := by
-    rw [word,above _ _ _ _ (by omega),above _ _ _ _ (by omega)]; exact tab 2 (by decide)
-  have i3 : X86.idx v 3 = 0 := by unfold X86.idx; omega
-  have i2 : X86.idx v 2 = 0 := by unfold X86.idx; omega
-  have i1 : X86.idx v 1 = 0 := by unfold X86.idx; omega
-  change walkBytes v 3 (base t) _ _ _ _ = _
-  simp only [walkBytes,i3,i2,i1,Nat.mul_zero,Nat.add_zero,a,c,d,
-    show X86.nextBase (expected t 0 0) = base t+4096 by cases t <;> decide,
-    show X86.nextBase (expected t 1 0) = base t+8192 by cases t <;> decide,
-    show 131 % 2^52 / 2^(12+9*(0+1)) = 0 by decide,
-    Nat.mod_eq_of_lt lo,Nat.zero_mul,Nat.zero_add]
-  cases t <;> rfl
+  apply walk_same t v lo
+  intro l hl
+  rw [tab l hl]
+  exact X86.Ni.Same.refl _
 
 theorem walk {b : ByteArray} (ok : accept b) (t : Tenant) (v : Nat) (lo : v < 2^21) :
     walkBytes v 3 (jobCR3 b t) true true false (image b) =
