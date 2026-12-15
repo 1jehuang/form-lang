@@ -198,28 +198,6 @@ It links B's selection, published slot, 22 frame words and aligned quota
 ledger to the same pair's second dispatch. B selects A (`0x109000`).
 [ServicePlatformBackMerge.merge](../FormLang/Architecture/ServicePlatformBackMerge.lean)
 carries a DMA merge on B's delivered RAM to the projected output bytes.
-Given `Called` and intact wrapper text in post-CALL RAM,
-[ServicePlatformInvokeTrace.trace](../FormLang/Architecture/ServicePlatformInvokeTrace.lean)
-replays A from `0x200050`. `cut` covers every prefix of length 0 through 60,
-including the next fetch and a suffix to the same RET state. The warm `XSt`
-shadow tracks registers and cache annotations. Fresh user walks on live byte
-RAM supply instructions and operands without intervening external writes.
-[ServicePlatformInvokeStep.Live.fetch](../FormLang/Architecture/ServicePlatformInvokeStep.lean)
-uses [ServicePlatformInvokeFast.window_eq](../FormLang/Architecture/ServicePlatformInvokeFast.lean),
-which equates the two fetch windows for every root, PC, RAM and length.
-
-At every cut, `Keeps` preserves bytes outside `[0x108fc8, 0x108ff8)`.
-At RET, `Trace.slots` identifies all six saved words with A's original registers.
-[ServicePlatformInvokeLeave.ret](../FormLang/Architecture/ServicePlatformInvokeLeave.lean)
-reads the translated return slot and resumes at `0x200039`.
-[ServicePlatformInvokeExit.ordered](../FormLang/Architecture/ServicePlatformInvokeExit.lean)
-proves the status store, result store and fetch of `INT 129` at `0x200042`,
-stopping before delivery. For staged pages and `Keeps`,
-[ServicePlatformInvokeStatus.status](../FormLang/Architecture/ServicePlatformInvokeStatus.lean)
-gives `(41, 1) → (1, 1) → (1, 42)`. `ServicePlatformInvokeExit.agree`
-proves final agreement with projected publication at every aligned word
-except the data PTE at `0x106008`, where RAM records the dirty bit.
-
 The [staged witness](../scripts/proof-witness/Check.lean) checks live byte
 reads through B's yield CALL, then warm dispatch, both frames and the paid
 ledger. It rejects a wrong root, altered code or vector and inactive A.
