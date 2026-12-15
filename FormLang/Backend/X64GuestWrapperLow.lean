@@ -242,6 +242,12 @@ private theorem Pushed.ready {b t q x u} (p : Pushed t x u) (h : Input b t q) (e
     have := h.len
     unfold stackPA dataPA top pageVA; omega
 
+/-- Reuse the actual paired prologue, including its six saved words and
+cleared GP, when reasoning about loads inside an Invoke prefix. -/
+theorem Entry.body {b t q x} (e : Entry b t q x) (h : Input b t q) :
+    Low.Entry b t q (execL (pro 0) x) :=
+  (push e.stack e.rsp).ready h e
+
 private theorem stable_fixed {x y : XSt} (h : fixed y = fixed x) : Stable x y :=
   by
     have eq {α : Type} (f : X86.MSt → α) := congrArg f h
@@ -347,8 +353,7 @@ theorem execute {b t q x} (h : Input b t q) (e : Entry b t q x) :
 body and epilogue up to, but not including, the terminal RET. -/
 theorem paired_price {b t q x z n} (h : Input b t q) (e : Entry b t q x)
     (path : XSteps program 0 x exitPC z n) : n = 22 + meter q.input.toNat q.code := by
-  have p := push e.stack e.rsp
-  have a := p.ready h e
+  have a := e.body h
   obtain ⟨_,_,body,_⟩ := Low.execute h a
   have cost := Low.paired_price h a body
   have count := (ret_det terminal path (wrap body)).2
