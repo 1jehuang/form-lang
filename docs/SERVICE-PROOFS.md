@@ -634,6 +634,65 @@ passes the resulting CPUs to B and DONE. The witness matched the minimum
 These are modeled steps, not a
 continuous physical execution or a timing guarantee.
 
+### Live installation, synchronous stubs and four switches
+
+**Installation.** Given `ServicePlatform.Handoff` and a `Ready` mode input,
+[InstallMode.count](../FormLang/Architecture/ServicePlatformInstallMode.lean)
+counts 15 successful opcode guards in the 57-byte mode projection. `truncated`
+rejects 56 bytes. This is separate from the uninterrupted setup starting at
+`0x100049`. [InstallBoot.setup](../FormLang/Architecture/ServicePlatformInstallBoot.lean)
+runs five landing instructions (DS, ES and SS must be 16), seven task-register
+setup instructions through LTR, then the gate writer on the patched RAM.
+
+* [InstallCertificate.table](../FormLang/Architecture/ServicePlatformInstallCertificate.lean)
+  ties the live IDTR, both service selectors, busy byte `0x8b`, task base
+  `0x1010c0` and subsequent `issue` to one state. Starting at `0x10007d`
+  with SP `0x10cf50`, the gate loop and LIDT reach `0x1000c9` **iff**
+  the cut is 385 steps. [InstallFrame.other](../FormLang/Architecture/ServicePlatformInstallFrame.lean)
+  preserves the **patched** input outside `[0x10cf48,0x10cf50)` and the
+  low eight bytes of each 16-byte gate at `0x102000 + 16*v` for vectors
+  0–32, 128 and 129. Untouched high halves rely on the handoff image.
+* [InstallPorts.exact](../FormLang/Architecture/ServicePlatformInstallPorts.lean)
+  consumes 77 bytes in 36 steps. The 17 UART, PIT and PIC setup writes
+  are a separate log, not receipt bytes. One decoded CALL at `0x100116`
+  stores `0x10011b` at `0x10cf48` and targets `0x10040d`.
+* [ServicePlatformDma.startup](../FormLang/Architecture/ServicePlatformDmaLaunch.lean)
+  runs setup at the supplied landing PC (default `0x100049`) and passes
+  its returned PC, CPU and byte RAM to `run`. `InstallBoot.ready` and
+  `ServicePlatformDma.prepared` prove agreement with `input ram` and
+  `seed ram` at the default entry, not a replacement launch. Device batches
+  start at the CALL target, one per instruction plus a final batch at the cut.
+  `InstallBoot.words` uses handoff words, executed SP and return address on
+  a prepared, warmed abstract machine. This is not continuous hardware
+  execution, cache initialization or a proof against interruptions during setup.
+
+**Synchronous delivery.** [NormalizeWitness.yield_at and exit_at](../FormLang/Architecture/ServicePlatformNormalizeWitness.lean)
+recover the actual event from successful `runAt` and `deliverAt` respectively.
+After modeled hardware delivery the job's walk gathers the following windows:
+
+| Event | Selected PC | Bytes | Exact software cut |
+| --- | --- | --- | --- |
+| Two-byte INT 128 | `0x100229` | `6a 00 68 80 00 00 00 eb 07` | PUSH 0, PUSH 128, JMP (3) |
+| INT 129, saved IP `0x200044` | `0x100232` | `6a 00 68 81 00 00 00 fc` | PUSH 0, PUSH 129 (2), CLD checked but not executed |
+
+`execute` rejects every other fuel. Each successful inner `run` prefix
+reaches `0x100239` iff complete, preserves source GPRs and gate-transformed
+flags, and agrees with **post-walk** RAM outside `[8*rsp0-56,8*rsp0-40)`.
+This frame excludes both software slots and does not undo hardware stores.
+
+**Switch subtotal.** [SwitchChain.safe](../FormLang/Architecture/ServicePlatformSwitchChain.lean)
+requires the handoff, `ServicePlatformLaunch.Run` and successful
+`ServicePlatformPaidTerminal.run`. Its `Flow` links the startup return to A,
+then the two INT 128 handlers to B and A, then A's paid INT 129 handler to B.
+The four switch/IRET paths add `30 + 28*3` to the two yields and paid tail:
+`30 + 28*3 + (80 + 80 + n + l + i) = 27132 + 3*u.reads ≥ 27489`.
+This excludes everything through the startup RET, delivery, guest work and
+HLT. It is neither a launch price nor a hardware time bound.
+
+**Fixture, not a universal claim.** The [paired check](../scripts/proof-witness/Check.lean)
+(`a4706f6`) exercises the live launch, all 35 gates, both normalization
+windows and mutations. It does not qualify a physical platform for release.
+
 ### Separate loader and interrupt projections
 
 `ServiceLoaderTrace.Entries.quota` preserves the launched ledger through both
