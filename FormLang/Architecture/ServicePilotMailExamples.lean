@@ -5,8 +5,9 @@ import FormLang.Architecture.ServicePilotMailWindow
 # Bounded mailbox regressions
 
 The inputs follow `scripts/proof-witness/native/boot_cases.c` and the two
-six-packet cases in `scripts/proof-witness/serial_pilot.py`. These are
-logical event traces, not proofs of those programs or their compilation.
+six-packet cases in `scripts/proof-witness/serial_pilot.py`, plus a window
+with six invocations. These are logical event traces, not proofs of those
+programs or their compilation.
 -/
 namespace FormLang.Architecture.ServicePilotMailExamples
 open Sys.KService Sys.KServiceMailbox
@@ -59,6 +60,12 @@ private def full (epoch : UInt8) (cancel : Bool := false) :=
 
 /-- `MAX_CASES`: two full programs exhaust fuel, but cancellation remains possible. -/
 def maximum : List Packet := [full 0, full 1, full 2, full 2 true, full 2, full 3 true]
+
+/-- The two full programs spend all 512 bytes of fuel. At zero fuel each
+empty program still invokes the guest, returns its input unchanged and
+consumes one epoch and one slot of both global and channel credit. -/
+def allSix : List Packet :=
+  [full 0, full 1, packet 2 0 [], packet 3 255 [], packet 4 17 [], packet 5 42 []]
 
 /- For the 256-byte programs, avoid a fresh list traversal per indexed fetch.
 Only the answer needs this shortcut. Scheduling and retained words still
@@ -150,6 +157,12 @@ theorem maximum_receipts : committedReceipts ⟨serial,.empty,.empty⟩ (events 
   rw [receipts_eq]
   decide +kernel
 
+theorem allSix_receipts : committedReceipts ⟨serial,.empty,.empty⟩ (events serial allSix) =
+    [(0,.result 41), (0,.result 41), (0,.result 0), (0,.result 255), (0,.result 17),
+     (0,.result 42)] := by
+  rw [receipts_eq]
+  decide +kernel
+
 /- Project from the certified receipts rather than running the programs again. -/
 private theorem from_receipts (d : Device) (es : List Event) :
     replies d es = ((committedReceipts d es).map Prod.snd).filter ServicePilotMailAdmission.invoked := by
@@ -172,6 +185,10 @@ theorem maximum_replies : replies ⟨serial,.empty,.empty⟩ (events serial maxi
     [.result 41,.result 41] := by
   rw [from_receipts, maximum_receipts]; rfl
 
+theorem allSix_replies : replies ⟨serial,.empty,.empty⟩ (events serial allSix) =
+    [.result 41,.result 41,.result 0,.result 255,.result 17,.result 42] := by
+  rw [from_receipts, allSix_receipts]; rfl
+
 theorem embedded_calls : (calls boot embedded).length = 4 := by
   rw [count, embedded_replies]; rfl
 
@@ -181,14 +198,32 @@ theorem regular_calls : (calls ⟨serial,.empty,.empty⟩ (events serial regular
 theorem maximum_calls : (calls ⟨serial,.empty,.empty⟩ (events serial maximum)).length = 2 := by
   rw [count, maximum_replies]; rfl
 
+theorem allSix_calls : (calls ⟨serial,.empty,.empty⟩ (events serial allSix)).length = 6 := by
+  rw [count, allSix_replies]; rfl
+
+/-- The final echo clears the mailbox. Channel A reaches epoch six with
+no fuel or credits left, and channel B's account is unchanged. -/
+theorem allSix_final : (events serial allSix).foldl act ⟨serial,.empty,.empty⟩ =
+    ⟨⟨0,0,0,6,0,0,0,true⟩,.empty,.empty⟩ := by
+  have six : allSix.length ≤ 6 := by decide
+  have small : serial.aSlots.toNat ≤ 256 := by decide
+  obtain ⟨_,_,win,_⟩ := Sys.KServiceWindow.complete serial allSix six six small
+  have cleared := (ServicePilotMailWindow.realizes win six six small).1
+  refine cleared.trans (congrArg (fun w => Device.mk w .empty .empty) ?_)
+  exact (congrArg Device.words cleared).symm.trans (by decide +kernel)
+
 #print axioms embedded_receipts
 #print axioms regular_receipts
 #print axioms maximum_receipts
+#print axioms allSix_receipts
 #print axioms embedded_replies
 #print axioms regular_replies
 #print axioms maximum_replies
+#print axioms allSix_replies
 #print axioms embedded_calls
 #print axioms regular_calls
 #print axioms maximum_calls
+#print axioms allSix_calls
+#print axioms allSix_final
 
 end FormLang.Architecture.ServicePilotMailExamples
