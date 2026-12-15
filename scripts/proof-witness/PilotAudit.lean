@@ -4,11 +4,12 @@ import FormLang.Architecture.ServicePilotLoopTargets
 import FormLang.Architecture.ServicePilotMode
 import FormLang.Architecture.ServicePilotPairedSite
 import FormLang.Architecture.ServicePilotPitDeadline
-import FormLang.Architecture.ServicePilotPrefixTimer
 import FormLang.Architecture.ServicePilotRawDenied
 import FormLang.Architecture.ServicePilotTlbFill
 import FormLang.Architecture.ServicePilotTokenStore
-import FormLang.Architecture.ServicePilotCapture
+import FormLang.Architecture.ServicePilotAckBoundary
+import FormLang.Architecture.ServicePilotStoppedCases
+import FormLang.Architecture.ServicePilotStoppedCapture
 
 /-! Development pilot only. Audit the entire imported pilot graph rather
 than a selection of end theorems. In particular, this includes private

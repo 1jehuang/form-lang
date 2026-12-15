@@ -20,7 +20,8 @@ lake build FormLang.Backend.X64 FormLang.Sys.KGuest FormLang.Sys.KScrub FormLang
     FormLang.Architecture.ServicePilotMode \
     FormLang.Architecture.ServicePilotPorts \
     FormLang.Architecture.ServicePilotCode \
-    FormLang.Architecture.ServicePilotCapture >"$d/build.log" 2>&1 || { tail -25 "$d/build.log"; exit 1; }
+    FormLang.Architecture.ServicePilotStopExamples \
+    FormLang.Architecture.ServicePilotStoppedCapture >"$d/build.log" 2>&1 || { tail -25 "$d/build.log"; exit 1; }
 lake env lean --run scripts/serverless/emit.lean "$d"
 lake env lean --run scripts/formboot/Dispatch.lean "$d/dispatch.o" >"$d/dispatch.log"
 cd "$d"
