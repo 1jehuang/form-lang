@@ -147,6 +147,12 @@ the form `loop:`. Use `goto loop` or `if x != 0 goto loop`. Comparisons are
 unsigned. Unnamed registers above the declared list are compiler scratch.
 `bootstrap/term.form` is a complete example.
 
+The scalar compiler expands what you wrote. It keeps `x = x` and emits
+both literals and the add for `x = 3 + 4`. Write `x = 7` if that is the
+implementation you want, then check the properties that matter, including
+any observed scratch registers. See [scalar translation and its proof
+boundaries](docs/FORM-COMPILER.md#scalar-translation).
+
 ### Dependent types and proof terms
 
 ```text

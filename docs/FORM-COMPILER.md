@@ -6,10 +6,87 @@ the machine of `Isa.lean` (not `ISA.lean`), and the contracts of
 between the kernels. To check the proof roots and their imports locally:
 
 ```sh
-for m in CompilerLoadExact IsaWireBasic IsaByte SelfHost SelfHostExact; do
+for m in NamedCopy CompilerLoadExact IsaWireBasic IsaByte SelfHost SelfHostExact; do
   ./form --check "FormLang/$m.form" || exit 1
 done
 ```
+
+## Scalar translation
+
+The author or agent chooses the implementation. The development compiler
+does not search for a cheaper equivalent one. It checks the declarations
+you supply and emits the program without the proofs. A successful build
+alone does **not** establish optimality. Plain programs need no theorem.
+
+For example, save this as `copy.form`:
+
+```text
+registers x y
+x = x
+theorem kept : out0 = in0 by affine
+theorem cleared : out2 = 0 by affine
+```
+
+`./form --kind form copy.form copy.bin` checks both claims and emits
+these two records, each four little-endian 64-bit words:
+
+```text
+0 2 0 0    # load zero into r2, the first unnamed register
+1 0 0 2    # write r0 + r2 into r0
+```
+
+The self-copy used to disappear. Now it uses the ordinary copy rule, even
+as the only statement. The declared value stays the same, but the scratch
+write and the instruction cost are observable. Deleting a statement is a
+source change, and it is only valid if the specification permits it.
+
+1. `bootstrap/registers.form` numbers names in declaration order. A scalar
+   expression uses fixed slots above those names, starting over at each
+   statement. Each literal, load and arithmetic operator emits a record.
+   The last operation of a register assignment writes the destination
+   directly. A bare copy uses the two records above. Insufficient scratch
+   space rejects the program instead of adding spills. Labels name record
+   positions. The result is one Sys `A` block. Raw Sys skips this frontend.
+2. The Sys compiler lays out control flow and emits Form ISA records.
+   `--kind serialized` instead gives the prefix representation of the Sys
+   statement. Proof terms do not add runtime instructions. `by affine`
+   checks the actual Form ISA image for its supported instructions. An
+   unrelated `by term` theorem is not a certificate for that image.
+3. `./form copy.form copy.elf` emits a bootable RV64 ELF. Form register
+   `r` maps to `x(5+r)`. Here the payload is `addi x7,x0,0`, `add x5,x5,x7`,
+   then the terminal `ecall`. In general one record can take multiple RV64
+   words. For example saturating subtraction takes four. Jump displacements
+   use the expanded sizes, so a skipped instruction still occupies space.
+
+### Which checks support this?
+
+* **Form proof:** `NamedCopy.form` proves that the two literal rows and the
+  modeled assembly have the same eight words (`copy_rows`). `copy_binary`
+  constructs execution from those rows and fixes the result and cost of
+  every completed run. `copy_frame` allows source and destination to
+  coincide. Given a unique natural source value and a distinct scratch
+  slot, it proves the copy, zero scratch and preservation of other known
+  register and memory reads. The cost is two Form ISA instructions, not
+  two cycles. The general statement and binary theorems below start after
+  named syntax. [Optimality transfer](FORM-MATH.md) additionally needs a
+  source optimum and coverage of the allowed lower-level competitors.
+* **Lean proof:** `FormLang/Stage2/NativeTranslation.lean` proves
+  `compile_faithful` for the modeled scalar RV64 guest, assuming valid
+  input, parsing, word fit, successful lowering and image fit. Reading its
+  committed ELF back yields the prescribed expansion of each Form record
+  in order, one to eight 32-bit words apiece, followed by one `ecall`.
+  This is a layout theorem, not an execution-time bound.
+* **Integration checks:** `scripts/test-form-source.py` compares named
+  and explicit Sys outputs on the Linux CLI. `scripts/check-form-bootstrap.py`
+  checks independently specified records and RV64 bytes, including an
+  overwritten sum and a jump over a two-word literal. A reproducible
+  compiler could consistently make the same mistake on every rebuild.
+
+There is no single Form proof from arbitrary named text through the
+running [Linux host](FORM-HOST.md), kernel, file publication and physical
+hardware. In particular the copy theorem does not prove the parser always
+selects those rows. The [release contract](RUNTIME-RELEASE.md) is separate
+from development compilation.
 
 ## Source, machine and cost
 
