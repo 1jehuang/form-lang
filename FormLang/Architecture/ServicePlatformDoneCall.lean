@@ -8,6 +8,7 @@ open Backend.X64 BootSerialReturn ServicePlatformDoneStep ServicePlatformDoneLiv
 open ServicePlatformInitBytes (byte)
 open ServicePlatformFinalText (Linked)
 open ServicePortLog (writes)
+open ServicePlatformPortOrder (Ordered)
 
 variable {s t : S} {B : Nat} {lsr : Nat → Nat}
 
@@ -49,24 +50,34 @@ private theorem again (lsr : Nat → Nat) (h : Live s) (pc : s.pc = 0x101064) :
   rw [show act s 2 (.go (-12)) = {s with pc := 0x10105a} by simp only [act,pc]; rfl] at path
   exact path
 
-theorem send (w : Within B lsr) (h : Live s) (pc : s.pc = 0x10105f) :
+theorem send_ordered (w : Within B lsr) (h : Live s) (pc : s.pc = 0x10105f) :
     ∃ t n, Path lsr s t n ∧ t.pc = 0x10105a ∧ t.x.r 6 = s.x.r 6 ∧
       t.x.r 3 = s.x.r 3 ∧ Live t ∧ Off s t ∧ ServiceFinish.poll lsr s.reads B = some t.reads ∧
-      writes t.log = writes s.log ++ [UInt8.ofNat (al s.x)] ∧ n + 3*s.reads = 8 + 3*t.reads := by
+      writes t.log = writes s.log ++ [UInt8.ofNat (al s.x)] ∧ n + 3*s.reads = 8 + 3*t.reads ∧
+      (Ordered lsr s.reads s.log → Ordered lsr t.reads t.log) := by
   obtain ⟨t,enter,c⟩ := issue lsr h pc
   have text : Linked (byte t.x) := ServicePlatformDoneImage.call h.text c.frame
   have ut : Uart t := uart_keep h.uart c.log
-  obtain ⟨u,n,r,ret,frame,si,uart,poll,log,cost⟩ := ServicePlatformDonePutc.putc w c.pc ut
+  obtain ⟨u,n,r,ret,frame,si,uart,poll,log,cost,order⟩ := ServicePlatformDonePutc.putc_ordered w c.pc ut
   have path := ServicePlatformDoneLift.lift text c.pc c.ra r
   have off : Off s u := fun a ha => (congrFun frame.mem a).trans (c.frame a ha)
   have cont : Live u := h.transfer ⟨by rw [frame.sp,c.sp],frame.df.trans c.df,frame.stable.hit c.hit⟩ off uart
   have back := again lsr cont (ret.trans c.ra)
-  rw [c.reads] at poll cost
+  rw [c.reads] at poll cost order
+  rw [c.log] at order
   rw [c.log,c.value] at log
   refine ⟨_,_,(enter.append path).append back,rfl,si.trans c.si,frame.job.trans c.bx,
-    ⟨cont.ready,cont.text,cont.uart⟩,off,poll,log,?_⟩
+    ⟨cont.ready,cont.text,cont.uart⟩,off,poll,log,?_,order⟩
   change 1 + n + 1 + 3*s.reads = 8 + 3*u.reads
   omega
 
+theorem send (w : Within B lsr) (h : Live s) (pc : s.pc = 0x10105f) :
+    ∃ t n, Path lsr s t n ∧ t.pc = 0x10105a ∧ t.x.r 6 = s.x.r 6 ∧
+      t.x.r 3 = s.x.r 3 ∧ Live t ∧ Off s t ∧ ServiceFinish.poll lsr s.reads B = some t.reads ∧
+      writes t.log = writes s.log ++ [UInt8.ofNat (al s.x)] ∧ n + 3*s.reads = 8 + 3*t.reads := by
+  obtain ⟨t,n,a,b,c,d,e,f,g,j,k,_⟩ := send_ordered w h pc
+  exact ⟨t,n,a,b,c,d,e,f,g,j,k⟩
+
+#print axioms send_ordered
 #print axioms send
 end FormLang.Architecture.ServicePlatformDoneCall
