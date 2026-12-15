@@ -1,0 +1,78 @@
+import Backward
+import CompilerWireStmt
+import IsaWireBasic
+
+# A wire-valid statement whose first assembly block jumps beyond its own
+# end, past the following fence. The target completes in a single step.
+def escapeBlock : Code := oneI (jmp w2)
+def escapeStmt : Stmt := sequence (asm escapeBlock) (basic fence)
+theorem escape_wire : WireStmt escapeStmt
+  by term wire_stmt_seq (asm escapeBlock) (basic fence)
+    (wire_stmt_asm escapeBlock (packed_one (jmp w2) (wire_jmp w2))) (wire_stmt_basic fence wire_fence)
+theorem escape_machine : forall (s : MSt), MRun (compileStmt escapeStmt) s s brC
+  by term fun (s : MSt) => steps_single (fetch (compileStmt escapeStmt)) zeroN s (jmp w2) zeroN
+    is_zero always_yes is_zero (codeAt_one (fetch (compileStmt escapeStmt)) zeroN (jmp w2)
+      (codeAt_left (fetch (compileStmt escapeStmt)) zeroN escapeBlock (oneI (ibasic fence))
+        (codeAt_self (compileStmt escapeStmt))))
+theorem escape_loaded : forall (m : Regs) (b : Count), IsCount b -> forall (s : MSt),
+    BinaryRun (loadImg m b (assemble (compileStmt escapeStmt))) b (compileStmt escapeStmt) s s brC
+  by term fun (m : Regs) (b : Count) (hb : IsCount b) (s : MSt) =>
+    machine_to_binary (compileStmt escapeStmt) (loadImg m b (assemble (compileStmt escapeStmt))) b
+      (compile_wire escapeStmt escape_wire)
+      (load_at m b (compileStmt escapeStmt) hb (compile_image escapeStmt (wire_stmt_is escapeStmt escape_wire)))
+      s s brC (escape_machine s)
+
+# In isolation the same jump lands at 2, where no fetch can take it to 1.
+theorem halted_pc : forall (F : Fetch) (p : Count) (s : MSt) (q : Count) (t : MSt) (x : Vec),
+    Steps F p s q t x -> Halt F p -> EqN p q
+  by term fun (F : Fetch) (p : Count) (s : MSt) (q : Count) (t : MSt) (x : Vec) (h : Steps F p s q t x) =>
+    h (fun (a : Count) (u : MSt) (b : Count) (v : MSt) (y : Vec) => Halt F a -> EqN a b)
+      (fun (a : Count) (u : MSt) (stop : Halt F a) => nat_refl a)
+      (fun (a : Count) (u : MSt) (b : Count) (v : MSt) (y : Vec) (d : Count) (w : MSt) (z : Vec)
+        (g : Edge F a u b v y) (ih : Halt F b -> EqN b d) (stop : Halt F a) => edge_live F a u b v y g stop (EqN a d))
+theorem escape_isolated : forall (s : MSt), NoRun (MRun escapeBlock) s
+  by term fun (s : MSt) (t : MSt) (x : Vec) (h : MRun escapeBlock s t x) =>
+    steps_peel (fetch escapeBlock) (fetch_unique escapeBlock (image_one (jmp w2))) zeroN s w1 t x h w2 s brC
+      (fun (R : Path) (g : DoI (fetch escapeBlock) R) => g zeroN s (jmp w2) zeroN is_zero always_yes is_zero
+        (codeAt_one (fetch escapeBlock) zeroN (jmp w2) (codeAt_self escapeBlock)))
+      (fetch_end escapeBlock (image_one (jmp w2))) (fun (v : Vec) => VoidP)
+      (fun (y : Vec) (rest : Steps (fetch escapeBlock) w2 s w1 t y) => nat_lt_irrefl w1 (is_succ zeroN is_zero)
+        (halted_pc (fetch escapeBlock) w2 s w1 t y rest
+          (fun (i : Instr) (f : fetch escapeBlock w2 i) =>
+            nat_not_lt_of_ge w1 w2 (is_succ zeroN is_zero) (nat_le_step w1 w1 (nat_le_refl w1))
+              (both_right (IsCount w2) (LtN w2 w1) (cell_bound escapeBlock (image_one (jmp w2)) w2 i
+                (fetch_cell escapeBlock (image_one (jmp w2)) w2 i f))))
+          (LtN w1) (nat_le_refl w2)))
+
+# Eliminate Eval by following the left child of a sequence. If it starts
+# with assembly, that block must have a standalone run from the input.
+def firstAsm : Stmt -> Code := fun (a : Stmt) => a Code (fun (b : Basic) => emptyI)
+  (fun (x : Code) (y : Code) => x) (fun (r : Count) (x : Code) (y : Code) => emptyI)
+  (fun (r : Count) (x : Code) => emptyI) (fun (d : Code) => d)
+def HasMRun : Code -> MSt -> Prop := fun (d : Code) (s : MSt) =>
+  forall (Z : Prop), (forall (t : MSt) (x : Vec), MRun d s t x -> Z) -> Z
+theorem empty_has_run : forall (s : MSt), HasMRun emptyI s
+  by term fun (s : MSt) (Z : Prop) (k : forall (t : MSt) (x : Vec), MRun emptyI s t x -> Z) =>
+    k s nilV (steps_refl (fetch emptyI) zeroN s)
+theorem eval_first_asm : forall (a : Stmt) (s : MSt) (t : MSt) (x : Vec), Eval a s t x -> HasMRun (firstAsm a) s
+  by term fun (a : Stmt) (s : MSt) (t : MSt) (x : Vec) (h : Eval a s t x) =>
+    h (fun (b : Stmt) (u : MSt) (v : MSt) (y : Vec) => HasMRun (firstAsm b) u)
+      (fun (b : Basic) => empty_has_run)
+      (fun (b : Stmt) (d : Stmt) (u : MSt) (v : MSt) (w : MSt) (y : Vec) (z : Vec)
+        (l : HasMRun (firstAsm b) u) (r : HasMRun (firstAsm d) v) => l)
+      (fun (r : Count) (b : Stmt) (d : Stmt) (u : MSt) (v : MSt) (y : Vec)
+        (sd : IsStmt d) (g : ZeroReg r u) (l : HasMRun (firstAsm b) u) => empty_has_run u)
+      (fun (r : Count) (b : Stmt) (d : Stmt) (u : MSt) (v : MSt) (y : Vec)
+        (sb : IsStmt b) (g : NZReg r u) (l : HasMRun (firstAsm d) u) => empty_has_run u)
+      (fun (r : Count) (b : Stmt) (u : MSt) (sb : IsStmt b) (g : ZeroReg r u) => empty_has_run u)
+      (fun (r : Count) (b : Stmt) (u : MSt) (v : MSt) (w : MSt) (y : Vec) (z : Vec)
+        (g : NZReg r u) (l : HasMRun (firstAsm b) u) (q : HasMRun emptyI v) => empty_has_run u)
+      (fun (d : Code) (u : MSt) (v : MSt) (y : Vec) (im : Image d) (m : MRun d u v y)
+        (Z : Prop) (k : forall (w : MSt) (z : Vec), MRun d u w z -> Z) => k v y m)
+theorem escape_source : forall (s : MSt), NoRun (Eval escapeStmt) s
+  by term fun (s : MSt) (t : MSt) (x : Vec) (h : Eval escapeStmt s t x) =>
+    eval_first_asm escapeStmt s t x h VoidP (escape_isolated s)
+theorem escape_not_wf : AsmWF escapeStmt -> VoidP
+  by term fun (wf : AsmWF escapeStmt) =>
+    (fun (s : MSt) => diverge_preserved escapeStmt wf s (escape_source s) s brC (escape_machine s))
+      (mstate (bank (fun (r : Count) => zeroN)) (bank (fun (r : Count) => zeroN)))
