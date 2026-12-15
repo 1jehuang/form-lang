@@ -1,0 +1,85 @@
+import RamInternExtend
+
+# A pool names real nodes only. The search sentinel is added separately.
+def RIReach : (Count -> Prop) -> Count -> Prop := fun (D : Count -> Prop) (p : Count) =>
+  forall (P : Count -> Prop), P k0 -> (forall (i : Count), D i -> P i) -> P p
+def RIPool : RIHeap -> (Count -> Prop) -> Prop := fun (M : RIHeap) (D : Count -> Prop) =>
+  forall (p : Count), D p -> forall (Z : Prop),
+    (forall (t : KT), RIRep M p t -> RIReach D (riNext M p) -> Z) -> Z
+
+theorem ri_pool_chain : forall (M : RIHeap) (D : Count -> Prop), RIPool M D -> RIChain M (RIReach D)
+  by term fun (M : RIHeap) (D : Count -> Prop) (pool : RIPool M D) (p : Count) (h : RIReach D p) =>
+    h (fun (i : Count) => RINZ i -> Both (RICalc M (M i) (riA M i) (riB M i) (riFree M i)) (RIReach D (riNext M i)))
+      (fun (e : RINZ k0) => e (nat_refl k0)
+        (Both (RICalc M (M k0) (riA M k0) (riB M k0) (riFree M k0)) (RIReach D (riNext M k0))))
+      (fun (i : Count) (d : D i) (e : RINZ i) =>
+        pool i d (Both (RICalc M (M i) (riA M i) (riB M i) (riFree M i)) (RIReach D (riNext M i)))
+          (fun (t : KT) (r : RIRep M i t) (l : RIReach D (riNext M i)) =>
+            both_intro (RICalc M (M i) (riA M i) (riB M i) (riFree M i)) (RIReach D (riNext M i))
+              (ri_calc M i t r) l))
+
+def riEmpty : Count -> Prop := fun (p : Count) => VoidP
+theorem ri_empty_pool : forall (M : RIHeap), RIPool M riEmpty
+  by term fun (M : RIHeap) (p : Count) (h : riEmpty p) (Z : Prop)
+    (k : forall (t : KT), RIRep M p t -> RIReach riEmpty (riNext M p) -> Z) => h Z
+
+def riAdd : (Count -> Prop) -> Count -> Count -> Prop := fun (D : Count -> Prop) (p : Count) (j : Count) =>
+  forall (P : Count -> Prop), (forall (i : Count), D i -> P i) -> P p -> P j
+theorem ri_reach_add : forall (D : Count -> Prop) (p : Count) (i : Count), RIReach D i -> RIReach (riAdd D p) i
+  by term fun (D : Count -> Prop) (p : Count) (i : Count) (h : RIReach D i)
+    (P : Count -> Prop) (z : P k0) (k : forall (j : Count), riAdd D p j -> P j) =>
+    h P z (fun (j : Count) (d : D j) => k j
+      (fun (Q : Count -> Prop) (a : forall (v : Count), D v -> Q v) (b : Q p) => a j d))
+
+# +3 is protected as well as the data words. +4 can be an updated head.
+def RILinks : Count -> Count -> Count -> (Count -> Prop) -> Prop :=
+  fun (base : Count) (p : Count) (bucket : Count) (D : Count -> Prop) =>
+    forall (i : Count), D i -> RISafe base p bucket (succN (succN (succN i)))
+
+theorem ri_pool_add : forall (M : RIHeap) (N : RIHeap) (base : Count) (p : Count) (bucket : Count)
+    (D : Count -> Prop) (t : KT), RIPool M D -> RIReach D (M bucket) -> RILinks base p bucket D ->
+    RIFrame M N base p bucket -> RICopy M N D riId -> EqN (riNext N p) (M bucket) -> RIRep N p t ->
+    RIPool N (riAdd D p)
+  by term fun (M : RIHeap) (N : RIHeap) (base : Count) (p : Count) (bucket : Count)
+    (D : Count -> Prop) (t : KT) (pool : RIPool M D) (head : RIReach D (M bucket)) (links : RILinks base p bucket D)
+    (frame : RIFrame M N base p bucket) (cp : RICopy M N D riId) (link : EqN (riNext N p) (M bucket)) (new : RIRep N p t)
+    (j : Count) (h : riAdd D p j) =>
+    h (fun (i : Count) => forall (Z : Prop), (forall (u : KT), RIRep N i u -> RIReach (riAdd D p) (riNext N i) -> Z) -> Z)
+      (fun (i : Count) (d : D i) (Z : Prop) (k : forall (u : KT), RIRep N i u -> RIReach (riAdd D p) (riNext N i) -> Z) =>
+        pool i d Z (fun (u : KT) (r : RIRep M i u) (a : RIReach D (riNext M i)) =>
+          k u (ri_transport M N D riId cp i u r d)
+            (nat_symm (riNext N i) (riNext M i)
+              (links i d (EqN (riNext N i) (riNext M i)) (frame (succN (succN (succN i)))))
+              (RIReach (riAdd D p)) (ri_reach_add D p (riNext M i) a))))
+      (fun (Z : Prop) (k : forall (u : KT), RIRep N p u -> RIReach (riAdd D p) (riNext N p) -> Z) =>
+        k t new (nat_symm (riNext N p) (M bucket) link (RIReach (riAdd D p)) (ri_reach_add D p (M bucket) head)))
+
+# Supply membership only at the indexing boundary. Cached starts need not
+# match the key: search still has to test tag, a and b.
+def RIHeads : RIHeap -> (Count -> Prop) -> Count -> Count -> Count -> Count -> Count -> Prop :=
+  fun (M : RIHeap) (D : Count -> Prop) (base : Count) (split : Count) (delta : Count) (table : Count) (slots : Count) =>
+    forall (Z : Prop),
+      ((forall (tag : Count) (a : Count) (b : Count) (bucket : Count) (t : KT),
+        RIKey M tag a b t -> RIInputs D tag a b -> RIBucket base split delta tag a b bucket -> RIReach D (M bucket)) ->
+       (forall (a : Count), LtN a slots -> RIReach D (M (addN table a))) -> Z) -> Z
+
+theorem ri_lookup : forall (M : RIHeap) (D : Count -> Prop) (base : Count) (split : Count) (delta : Count)
+    (table : Count) (slots : Count) (tag : Count) (a : Count) (b : Count) (bucket : Count) (start : Count)
+    (q : Count) (cost : Count) (t : KT), RIPool M D -> RIHeads M D base split delta table slots ->
+    RIKey M tag a b t -> RIInputs D tag a b -> RIBucket base split delta tag a b bucket ->
+    RIStart M table slots tag a bucket start -> RIWalk M tag a b start q cost -> RIRep M q t
+  by term fun (M : RIHeap) (D : Count -> Prop) (base : Count) (split : Count) (delta : Count)
+    (table : Count) (slots : Count) (tag : Count) (a : Count) (b : Count) (bucket : Count) (start : Count)
+    (q : Count) (cost : Count) (t : KT) (pool : RIPool M D) (heads : RIHeads M D base split delta table slots)
+    (key : RIKey M tag a b t) (inputs : RIInputs D tag a b) (hash : RIBucket base split delta tag a b bucket)
+    (load : RIStart M table slots tag a bucket start) (w : RIWalk M tag a b start q cost) =>
+    ri_hit M tag a b start q cost (RIReach D) t (ri_pool_chain M D pool)
+      (heads (RIReach D start)
+        (fun (buckets : forall (j : Count) (u : Count) (v : Count) (i : Count) (x : KT),
+          RIKey M j u v x -> RIInputs D j u v -> RIBucket base split delta j u v i -> RIReach D (M i))
+          (cache : forall (u : Count), LtN u slots -> RIReach D (M (addN table u))) =>
+          load (RIReach D)
+            (fun (e : EqN tag k1 -> VoidP) => buckets tag a b bucket t key inputs hash)
+            (fun (e : EqN tag k1) (l : LeN slots a) => buckets tag a b bucket t key inputs hash)
+            (fun (e : EqN tag k1) (l : LtN a slots) (z : EqN (M (addN table a)) k0) => buckets tag a b bucket t key inputs hash)
+            (fun (e : EqN tag k1) (l : LtN a slots) (nz : RINZ (M (addN table a))) => cache a l))) w key
