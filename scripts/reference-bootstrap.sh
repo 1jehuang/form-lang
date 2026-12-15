@@ -43,7 +43,6 @@ if $reference; then
   python3 scripts/check-rv64-kit.py
   python3 scripts/test-parse-native.py
   python3 scripts/test-term-native.py
-  python3 scripts/test-term-replay.py
   python3 scripts/test-form-source.py
   python3 scripts/test-reflected-copy.py "$O/native3.elf"
   python3 scripts/test-simd-native.py
@@ -60,6 +59,9 @@ if $reference; then
   mapfile -t evidence < <(sed -n 's/^import \(FormLang\..*\)/\1/p' scripts/NativeAudit.lean)
   lake build "${evidence[@]}"
   lake env lean scripts/NativeAudit.lean
+  # The independent logic replay imports the just-audited LogicLedger module.
+  python3 scripts/test-term-replay.py
+  python3 scripts/test-logic-replay.py
   lake build +FormLang.Experiments.RuntimeReleaseDemo
   lake env lean scripts/ReleaseWitness.lean
   python3 scripts/test-portable-release.py
