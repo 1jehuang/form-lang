@@ -109,7 +109,7 @@ theorem of_run (h : ServicePlatform.Handoff initial ram) (ready : ServiceModeSwi
 theorem recover (h : ServicePlatform.Handoff initial ram) (ready : ServiceModeSwitch.Ready mode)
     (retire : BootInterrupt.Hook) (ok : run ram scratch gf lsr s last t f n g l i = some (u,rs))
     (regs : Sys.KAdmission.Mem) :
-    ∃ good, (∀ q, q < u.reads → good q = lsr q) ∧
+    ∃ good, (∀ q, q < u.reads → good q = lsr q) ∧ Within (u.reads+1) good ∧
       ∃ (p : ServiceRun.Pair staged (u.reads+1) good) (x : XSt) (k : Nat) (r : End),
         Started ram mode scratch gf retire p x k ∧ ServicePlatformConsole.Console p u.reads ∧
         Complete ram x scratch gf retire p u.reads s last t regs n l r u ∧
@@ -119,7 +119,7 @@ theorem recover (h : ServicePlatform.Handoff initial ram) (ready : ServiceModeSw
   obtain ⟨p,x,k,j,r,st,io,c,e,checks⟩ := of_run h ready retire w (transfer ok same) regs
   have eq := c.report.reads
   subst j
-  exact ⟨good,same,p,x,k,r,st,io,c,e,checks⟩
+  exact ⟨good,same,w,p,x,k,r,st,io,c,e,checks⟩
 
 #print axioms run
 #print axioms transfer
