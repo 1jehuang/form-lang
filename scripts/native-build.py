@@ -7,6 +7,7 @@ import stat
 import struct
 import sys
 import tempfile
+from typing import NamedTuple
 
 from native_artifact import publish_bytes
 from rv64_guest import halted
@@ -37,7 +38,7 @@ def compile_bytes(data, compiler, kind, *, need_image=False):
     return compile_snapshot(data, compiler, kind, need_image=need_image)[:2]
 
 
-def compile_snapshot(data, compiler, kind, *, need_image=False):
+def compile_snapshot(data, compiler, kind, *, need_image=False, relocations=None):
     """Return the chosen artifact, ISA and little-endian payload from one halt."""
     if not 0 < len(data) <= MAX_TEXT or 0 in data:
         raise ValueError('invalid compiler text span')
@@ -56,6 +57,10 @@ def compile_snapshot(data, compiler, kind, *, need_image=False):
             image = b''
             if words and (need_image or kind == 'form'):
                 image = dump(address(FORM), words*8, 'image')
+            if relocations is not None:
+                if not 0 < words <= 65536:
+                    raise ValueError('invalid SIMD image length')
+                relocations.extend(dump(address(0x400000), (words//4 + 1)*8, 'relocations'))
             elf = b''
             if kind == 'elf' or need_image:
                 count = cursor(ELF) - ELF
@@ -103,13 +108,41 @@ def stage(executable, payload, output, limit, *, large=False, start=TXT):
     return index, code, result
 
 
+class VectorProgram(NamedTuple):
+    scalar: bytes
+    plan: bytes
+
+
 def assemble(text, assembler):
     if not 0 < len(text) <= MAX_TEXT or 0 in text:
         raise ValueError('invalid named source span')
-    _, _, words = stage(assembler, widen(text), SERIAL, MAX_TEXT)
-    if not words:
+    prefix, code, words = stage(assembler, widen(text), SERIAL, MAX_TEXT + 65536)
+    if (code or prefix > 65536 or prefix % 4 or
+            not 0 < len(words) - 8 * prefix <= 8 * MAX_TEXT):
         raise ValueError('native assembler rejected named program')
-    return narrow(words)
+    scalar = narrow(words[8 * prefix:])
+    return VectorProgram(scalar, words[:8 * prefix]) if prefix else scalar
+
+
+def compile_simd(program, compiler, kind, root):
+    """Frame only. The Form guest owns RVV encoding and both relocations."""
+    table = bytearray()
+    elf, image, payload = compile_snapshot(program.scalar, compiler, 'elf', need_image=True, relocations=table)
+    header = struct.pack('<3Q', len(program.plan)//8, len(image)//8, len(payload)//4)
+    cells = b''.join(struct.pack('<Q', w) for w, in struct.iter_unpack('<I', payload))
+    lowerer = kernel('simd', compiler, root)
+    size, code, frame = stage(lowerer, header + program.plan + image + cells + table,
+                              9000000, 65536 + 241664, start=8500000)
+    if code or not 0 < size * 8 <= len(image) or size % 4 or len(frame) != size*8 + len(cells):
+        raise ValueError('invalid SIMD plan or RV64 vector lowering')
+    image = frame[:8*size]
+    payload = b''.join(struct.pack('<I', w) for w, in struct.iter_unpack('<Q', frame[8*size:]))
+    result = elf[:PAYLOAD_START] + payload
+    if kind == 'form':
+        result = image
+    elif kind == 'serialized':
+        result = struct.pack('<2Q', 4, size//4) + image
+    return result, image, payload
 
 
 def kernel(rule, compiler, root):
@@ -328,7 +361,9 @@ def build(source, output, compiler, kind, reference=None, check=False):
         if not data and not check:
             raise ValueError('missing Form program (use --check for proof modules)')
         result, image, payload = b'', b'', b''
-        if data:
+        if isinstance(data, VectorProgram):
+            result, image, payload = compile_simd(data, compiler, kind, root)
+        elif data:
             result, image, payload = compile_snapshot(data, compiler, kind, need_image=bool(jobs))
         verify(image, jobs, compiler, root, program=program, payload=payload)
     if check:

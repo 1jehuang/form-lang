@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ('reference-bootstrap.sh', 'check-form-bootstrap.py',
            'native-build.py', 'native_artifact.py', 'rv64_guest.py', 'compile-image.sh',
            'native-replay.py')
-INPUTS = ('registers-seed.form', 'registers.form', 'logic.form', 'logic_source.form',
+INPUTS = ('registers-seed.form', 'registers.form', 'simd.form', 'logic.form', 'logic_source.form',
           'imports.form', 'module.form', 'affine.form', 'affine_source.form',
           'parse.form', 'term.form', 'replay.form', 'native.form', 'native.elf',
           'native.sha256', 'seed.elf', 'pipeline.form', 'stage1.form', 'compiler.sha256',

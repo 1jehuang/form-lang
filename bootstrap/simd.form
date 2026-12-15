@@ -1,0 +1,292 @@
+# Four 64-bit lanes on RV64V 1.0. This pass runs unchanged as toolchain
+# module 37 and on the independent RV64 compiler. Input at 8500000:
+# three cell counts, then the vector plan, scalar ISA, payload (no ELF
+# header), and the scalar relocation table including the terminal entry.
+# Each group of reserved fences owns exactly one vector row.
+# The scalar compiler already relocated the payload, so never resize it.
+# Output at 9000000: compact ISA followed by the patched 32-bit words.
+# Return the ISA length in 524285 and publish the total in 524287 last.
+registers plan image body end rv src out pc row width op d a b n i j k val addr limit table
+
+[524285] = 0
+[524286] = 0
+[524287] = 0
+plan = 8500003
+if [8500000] < 4 goto halt
+if [8500000] > 65536 goto halt
+if [8500001] < 4 goto halt
+if [8500001] > 65536 goto halt
+if [8500002] < 2 goto halt
+if [8500002] > 241664 goto halt
+image = plan + [8500000]
+body = image + [8500001]
+end = body + [8500002] - 1
+table = end + 1
+if [end] != 115 goto halt
+if [plan] != 16 goto halt
+if [image] != 5 goto halt
+if [body] != 301990003 goto halt
+n = [plan + 1]
+if n == 0 goto halt
+if n > 16 goto halt
+
+# Each logical register is the even start of a two-register group.
+# Tables at 8950000 + {0,100,200,300} give vd, vs2, vs1, scalar rs1.
+i = 0
+val = 0
+j = 0
+k = 0
+fields:
+[8950000 + i] = val
+[8950100 + i] = j
+[8950200 + i] = k
+i = i + 1
+val = val + 256
+j = j + 2097152
+k = k + 65536
+if i < 16 goto fields
+i = 0
+val = 163840
+home:
+[8950300 + i] = val
+val = val + 32768
+i = i + 1
+if i < 27 goto home
+# funct6, unmasked bit, funct3 and OP-V opcode for each binary operation.
+[8950422] = 33554519     # vadd.vv
+[8950423] = 167772247    # vsub.vv
+[8950424] = 2516590679   # vmul.vv
+[8950425] = 637534295    # vand.vv
+[8950426] = 704643159    # vor.vv
+[8950427] = 771752023    # vxor.vv
+[8950428] = 2516582487   # vsll.vv
+[8950429] = 2717909079   # vsrl.vv
+
+src = image
+rv = body
+out = 9000000
+row = 0
+pc = 0
+record:
+# Nonzero map values are compact row index + 1. Never leave a branch
+# target in a removed reservation, even on a second call in this arena.
+[8900000 + pc] = row + 1
+if [table + pc] != 5248000 + rv - body goto halt
+if src == body goto finish
+if rv >= end goto halt
+if src + 4 > body goto halt
+op = [src]
+d = [src + 1]
+a = [src + 2]
+b = [src + 3]
+if op == 5 goto vector
+if op > 7 goto halt
+# Account for every scalar expansion before advancing to the next row.
+# The scalar compiler supplies the instruction meanings and literal sizes.
+width = [table + pc + 1] - [table + pc]
+if width == 0 goto halt
+if width > 8 goto halt
+if rv + width > end goto halt
+i = 0
+scalar_words:
+if [rv + i] == 301990003 goto halt
+i = i + 1
+if i < width goto scalar_words
+rv = rv + width
+if d > 26 goto halt
+if op == 0 goto literal
+if op == 2 goto subtract
+if op == 3 goto memory
+if op == 4 goto memory
+if width != 1 goto halt
+if op == 7 goto jump
+if op != 6 goto arithmetic
+if a != 0 goto halt
+if b > 16384 goto halt
+b = pc + b
+goto emit
+literal:
+if b != 0 goto halt
+goto emit
+subtract:
+if width != 4 goto halt
+arithmetic:
+if a > 26 goto halt
+if b > 26 goto halt
+goto emit
+memory:
+if width != 3 goto halt
+if a > 26 goto halt
+if b != 0 goto halt
+goto emit
+jump:
+if b != 0 goto halt
+if a > 16384 goto halt
+if d == 1 goto backward
+if d != 0 goto halt
+a = pc + a
+goto emit
+backward:
+if a > pc goto halt
+a = pc - a
+goto emit
+
+vector:
+if plan + 4 > image goto halt
+op = [plan]
+d = [plan + 1]
+a = [plan + 2]
+b = [plan + 3]
+plan = plan + 4
+width = 1
+if op == 16 goto init_width
+if op < 17 goto halt
+if op > 29 goto halt
+if d >= n goto halt
+if op >= 22 goto binary
+if b != 0 goto halt
+if op < 19 goto unary
+if a > 26 goto halt
+if op == 19 goto span
+width = 8
+goto span
+binary:
+if b >= n goto halt
+unary:
+if a >= n goto halt
+goto span
+init_width:
+if pc != 0 goto halt
+if a != 0 goto halt
+if b != 0 goto halt
+width = 10 + n
+span:
+if rv + width > end goto halt
+i = 0
+validate:
+if src + 4 > body goto halt
+if [src] != 5 goto halt
+if [src + 1] != 0 goto halt
+if [src + 2] != 0 goto halt
+if [src + 3] != 0 goto halt
+if [table + pc] != 5248000 + rv + i - body goto halt
+if [rv + i] != 301990003 goto halt
+i = i + 1
+if i == width goto patch
+src = src + 4
+pc = pc + 1
+[8900000 + pc] = 0
+goto validate
+patch:
+if op == 16 goto initialize
+val = [8950000 + d]
+if op == 17 goto move
+if op == 18 goto complement
+if op == 19 goto splat
+if op < 22 goto transfer
+[rv] = [8950400 + op] + val + [8950100 + a] + [8950200 + b]
+goto advance
+move:
+[rv] = 1577058391 + val + [8950200 + a]
+goto advance
+complement:
+[rv] = 772780119 + val + [8950100 + a]
+goto advance
+splat:
+[rv] = 1577074775 + val + [8950300 + a]
+goto advance
+initialize:
+# Enable sstatus.VS, request exactly four e64 lanes, LMUL=2. Trap if
+# the configuration was not admitted. Clear every declared group once.
+[rv] = 536871443          # li tp,512
+[rv + 1] = 268574835      # csrs sstatus,tp
+[rv + 2] = 3448926807     # vsetivli tp,4,e64,m2,ta,ma
+[rv + 3] = 4290904595     # addi tp,tp,-4
+[rv + 4] = 132195         # beqz tp,+8
+[rv + 5] = 1048691        # ebreak
+# x1 and x2 are outside the scalar bank (x5..x31). Keep the two
+# exclusive upper bounds in words, not bytes.
+[rv + 6] = 16777399       # lui x1,4096
+[rv + 7] = 4291854483     # addi x1,x1,-3
+[rv + 8] = 4407           # lui x2,1
+[rv + 9] = 4291887379     # addi x2,x2,-3
+i = 0
+zero:
+[rv + 10 + i] = 1577070679 + [8950000 + i]
+i = i + 1
+if i < n goto zero
+goto advance
+transfer:
+# Check the complete span before scaling, including huge wrapped scalar
+# results. Accept base < 4093 or 4608 <= base < 16777213. No UART access.
+addr = [8950300 + a]
+[rv] = 1079395 + addr          # bgeu rs,x1,+16
+[rv + 1] = 2123875 + addr      # bltu rs,x2,+16
+[rv + 2] = 3754951187 + addr   # addi tp,rs,-515
+[rv + 3] = 2258019             # bgeu tp,x2,+8
+[rv + 4] = 1048691             # ebreak
+[rv + 5] = 3150355 + addr      # slli tp,rs,3
+[rv + 6] = 3277363             # add tp,tp,gp
+[rv + 7] = 33714183 + val      # vle64.v
+if op == 20 goto advance
+[rv + 7] = 33714215 + val      # vse64.v
+advance:
+rv = rv + width
+emit:
+[out] = op
+[out + 1] = d
+[out + 2] = a
+[out + 3] = b
+out = out + 4
+row = row + 1
+src = src + 4
+pc = pc + 1
+goto record
+
+finish:
+if plan != image goto halt
+if row <= 1 goto halt
+if rv != end goto halt
+i = 0
+j = 9000000
+branch:
+if j == out goto payload
+if [j] == 6 goto conditional
+if [j] != 7 goto next
+k = [j + 2]
+goto resolve
+conditional:
+k = [j + 3]
+resolve:
+if k == 0 goto halt
+if k > pc goto halt
+k = [8900000 + k]
+if k == 0 goto halt
+k = k - 1
+if [j] == 6 goto forward
+if [j + 1] == 1 goto back
+if k < i goto halt
+[j + 2] = k - i
+goto next
+back:
+if k >= i goto halt
+[j + 2] = i - k
+goto next
+forward:
+if k < i goto halt
+[j + 3] = k - i
+next:
+i = i + 1
+j = j + 4
+goto branch
+payload:
+limit = out
+copy:
+if [body] > 4294967295 goto halt
+[limit] = [body]
+limit = limit + 1
+body = body + 1
+if body <= end goto copy
+[524285] = out - 9000000
+[524287] = limit - 9000000
+halt:

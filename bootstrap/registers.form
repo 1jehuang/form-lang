@@ -1,8 +1,10 @@
-# Assemble named Form source to one ASCII Sys A block. Check the whole raw
-# input at word 524288, including comments, up to the zero terminator.
-# Publish the length only after resolving all jumps and writing at 1048576.
+# Assemble named Form source to one ASCII Sys A block. When vectors are
+# declared, prefix it with four-word records for simd.form. The scalar
+# compiler relocates the entire program, reserving one fence per RV word.
+# 524285 = prefix length, 524287 = published total, both in words at 1048576.
 registers p cursor heap gap ch link name start val twice quad count pc tmp target mode cmp sp left op item dst field
 
+[524285] = 0
 [524287] = 0
 p = 524288
 span:
@@ -12,8 +14,7 @@ if [p] > 127 goto halt
 p = p + 1
 goto span
 
-# Intern "registers if goto" with the very same lexer as source names. The
-# first three tokens then identify keywords without reserving label names.
+# Intern "registers if goto vectors" with the very same lexer as source names.
 keywords:
 [5000] = 114
 [5001] = 101
@@ -32,14 +33,22 @@ keywords:
 [5014] = 111
 [5015] = 116
 [5016] = 111
-[5017] = 0
+[5017] = 32
+[5018] = 118
+[5019] = 101
+[5020] = 99
+[5021] = 116
+[5022] = 111
+[5023] = 114
+[5024] = 115
+[5025] = 0
 [5050] = 0
 heap = 2000000
 p = 5000
 cursor = 1500000
 gap = 0
 # First token slot of the current source line, initially after the keywords.
-start = 1500009
+start = 1500012
 
 # Tokens are triples (tag, preceding whitespace, literal value if tag 1).
 # Punctuation uses ASCII tags. A name's tag is its terminal trie node.
@@ -148,7 +157,7 @@ gap = 0
 goto scan
 
 end_text:
-if p != 5017 goto parse
+if p != 5025 goto parse
 p = 524288
 goto scan
 parse:
@@ -158,7 +167,7 @@ if cursor == start goto terminated
 cursor = cursor + 3
 terminated:
 [cursor] = 0
-p = 1500009
+p = 1500012
 if [p] != [1500000] goto halt
 if [p + 1] != 0 goto halt
 p = p + 3
@@ -181,8 +190,39 @@ goto register_list
 # row takes eight bytes, so 16384 instructions cannot fit. Check at each
 # statement and atom, leaving space for a bounded tail of loads and jumps.
 program:
-if count == 0 goto halt
 pc = 10000
+cursor = 1048576
+gap = pc
+# A contextual keyword: an existing scalar named vectors and a label
+# vectors: are both still legal. Vector homes are 33..48 in the trie.
+if [p + 3] != [1500009] goto scalar_only
+if [p + 6] == 61 goto scalar_only
+if [p + 6] == 58 goto scalar_only
+p = p + 6
+target = 0
+vector_list:
+name = [p]
+if name == 10 goto vector_init
+if name < 2000000 goto halt
+if name == [1500000] goto halt
+if name == [1500003] goto halt
+if name == [1500006] goto halt
+if [name + 3] != 0 goto halt
+if target >= 16 goto halt
+[name + 3] = 33 + target
+target = target + 1
+p = p + 3
+goto vector_list
+vector_init:
+if target == 0 goto halt
+# VINIT, vector count, 0, 0. Setup executes once, before all labels.
+op = 16
+left = 0
+item = 0
+link = 10 + target
+goto reserve
+scalar_only:
+if count == 0 goto halt
 next_line:
 if [p] != 10 goto halt
 p = p + 3
@@ -197,6 +237,7 @@ if [p + 3] == 58 goto label
 if name == [1500006] goto jump
 if name == [1500003] goto condition
 if [name + 3] == 0 goto halt
+if [name + 3] >= 33 goto vector_assignment
 target = [name + 3] - 1
 mode = 0
 p = p + 3
@@ -224,6 +265,7 @@ p = p + 3
 # operation and result slot. mode selects the caller, independent of depth:
 # register RHS, store address, store RHS, comparison LHS or comparison RHS.
 expression:
+start = p
 sp = 5200
 begin_expr:
 # The expression's slot is fixed on entry. Each statement starts at the
@@ -239,6 +281,7 @@ if item == 91 goto open
 if item == 1 goto constant
 if item < 2000000 goto halt
 if [item + 3] == 0 goto halt
+if [item + 3] >= 33 goto halt
 item = [item + 3] - 1
 goto combine
 open:
@@ -312,6 +355,8 @@ if mode == 1 goto address
 if mode == 2 goto store
 if mode == 3 goto comparison
 if mode == 4 goto test
+if mode == 5 goto vector_load
+if mode == 6 goto broadcast
 # A bare register assignment always emits load-zero and add, even x = x.
 if tmp >= 27 goto halt
 [pc] = 0
@@ -326,6 +371,11 @@ pc = pc + 8
 goto next_line
 address:
 if [p] != 93 goto halt
+if [p + 3] != 61 goto halt
+name = [p + 6]
+if name < 2000000 goto scalar_store
+if [name + 3] >= 33 goto vector_store
+scalar_store:
 p = p + 3
 target = left
 mode = 2
@@ -336,6 +386,117 @@ store:
 [pc + 2] = left
 [pc + 3] = 0
 pc = pc + 4
+goto next_line
+
+# A vector assignment is one vector operation. Scalar registers and
+# literals broadcast. Only addresses use the full scalar expression grammar.
+vector_assignment:
+target = [name + 3] - 33
+if [p + 3] != 61 goto halt
+p = p + 6
+name = [p]
+if name == 91 goto vector_address
+if name == 126 goto complement
+if name == 1 goto scalar_value
+if name < 2000000 goto halt
+if [name + 3] < 33 goto scalar_value
+left = [name + 3] - 33
+p = p + 3
+ch = [p]
+op = 17
+item = 0
+if ch == 10 goto single
+op = 22
+if ch == 43 goto vector_rhs
+op = 23
+if ch == 45 goto vector_rhs
+op = 24
+if ch == 42 goto vector_rhs
+op = 25
+if ch == 38 goto vector_rhs
+op = 26
+if ch == 124 goto vector_rhs
+op = 27
+if ch == 94 goto vector_rhs
+op = 28
+if ch == 60 goto shift
+op = 29
+if ch != 62 goto halt
+shift:
+p = p + 3
+if [p] != ch goto halt
+if [p + 1] != 0 goto halt
+vector_rhs:
+name = [p + 3]
+if name < 2000000 goto halt
+if [name + 3] < 33 goto halt
+item = [name + 3] - 33
+p = p + 6
+goto single
+complement:
+name = [p + 3]
+if name < 2000000 goto halt
+if [name + 3] < 33 goto halt
+left = [name + 3] - 33
+p = p + 6
+op = 18
+item = 0
+goto single
+scalar_value:
+if [p + 3] != 10 goto halt
+mode = 6
+goto expression
+broadcast:
+op = 19
+item = 0
+single:
+link = 1
+goto reserve
+vector_address:
+p = p + 3
+mode = 5
+goto expression
+vector_load:
+if [p] != 93 goto halt
+op = 20
+goto transfer
+vector_store:
+target = [name + 3] - 33
+op = 21
+transfer:
+# Reject invalid literal spans now. The native transfer checks the actual
+# address every time, including computed and register addresses.
+if p != start + 3 goto checked
+if [start] != 1 goto checked
+val = [start + 2]
+if val > 16777212 goto halt
+if val < 4093 goto checked
+if val < 4608 goto halt
+checked:
+p = p + 3
+if op == 20 goto memory_op
+p = p + 6
+memory_op:
+link = 8
+item = 0
+reserve:
+if [p] != 10 goto halt
+[cursor] = op
+[cursor + 1] = target
+[cursor + 2] = left
+[cursor + 3] = item
+cursor = cursor + 4
+slot:
+if pc >= 75536 goto halt
+[pc] = 5
+[pc + 1] = 0
+[pc + 2] = 0
+[pc + 3] = 0
+pc = pc + 4
+link = link - 1
+if link != 0 goto slot
+if op != 16 goto next_line
+gap = pc
 goto next_line
 
 # Comparison codes are the first ASCII byte plus 100 for an adjacent '='.
@@ -417,7 +578,7 @@ goto next_line
 # Number each row, including the end position for a final label. This
 # converts word pointers to instruction offsets without division.
 finish:
-if pc == 10000 goto halt
+if pc == gap goto halt
 p = 10000
 count = 0
 index:
@@ -440,7 +601,8 @@ val = quad + quad + twice
 link = link + 1
 goto power
 header:
-cursor = 1048576
+[524285] = cursor - 1048576
+start = cursor + 131072
 [cursor] = 65
 cursor = cursor + 1
 val = count
@@ -472,7 +634,7 @@ goto separate
 space:
 ch = 32
 separate:
-if cursor >= 1179648 goto halt
+if cursor >= start goto halt
 [cursor] = ch
 cursor = cursor + 1
 link = 5100
@@ -489,7 +651,7 @@ val = val - [link]
 ch = ch + 1
 goto quotient
 write:
-if cursor >= 1179648 goto halt
+if cursor >= start goto halt
 [cursor] = ch
 cursor = cursor + 1
 link = link - 1
