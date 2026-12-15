@@ -89,11 +89,16 @@ private def probes (b : ByteArray) (t : Tenant) : Bool := Id.run do
   for off in List.range 8192 do
     let q := (Sys.KBootPages.root (peer t)+4)*4096+off
     if s.mem q != before.mem q then return false
-  -- The direct map really bypasses user permissions in this model.
+  -- The same high address faults at user privilege and is a direct-map
+  -- store only for the supervisor. Exercise both audited contracts above.
   let peerPA := (Sys.KBootPages.root (peer t)+4)*4096
-  s := { s with reg := fun r => if r = 1 then KBASE+peerPA else if r = 2 then 12345 else s.reg r }
-  s := (step (.st 1 2) s).1
-  if s.mem peerPA != 12345 then return false
+  let old := s.mem peerPA
+  s := { s with reg := fun r => if r = 1 then KBASE+peerPA else if r = 2 then old+1 else s.reg r }
+  if s.cpl != 3 || (xlate s (KBASE+peerPA) true).1.isSome then return false
+  let user := (step (.st 1 2) s).1
+  if user.mem peerPA != old then return false
+  let supervisor := (step (.st 1 2) { s with cpl := 0 }).1
+  if supervisor.mem peerPA != old+1 then return false
   return true
 
 -- Same virtual stack page, separate physical bytes, including the last byte.
@@ -185,5 +190,5 @@ def main (args : List String) : IO UInt32 := do
       !FormLang.Architecture.BootCacheData.Regression.switchProbe b then
     IO.eprintln "FAIL: actual mixed load/store regression"
     return 1
-  IO.println "PASS: both tenants, actual mixed loads/stores over all 512 slots at both offsets, arbitrary payloads, clean/dirty hits, faults, exact peer bytes, table/PSC/TLB invariants, same-PCID switches, high-VA counterexample"
+  IO.println "PASS: both tenants, actual mixed loads/stores over all 512 slots at both offsets, arbitrary payloads, clean/dirty hits, faults, exact peer bytes, table/PSC/TLB invariants, same-PCID switches, user fault and supervisor direct-map store"
   return 0
