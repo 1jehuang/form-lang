@@ -426,7 +426,7 @@ private def resetSnapshot (i : Bool) (u : XSt) :
 
 -- Continue the live ledger, not the independent reset projection used below.
 private def checkRetire (job : Bool) (lsr : Nat → Nat) (m : BootByteWalk.Bytes)
-    (stop : BootSerialReturn.S) : IO Unit := do
+    (stop : BootSerialReturn.S) : IO BootSerialReturn.S := do
   let m := (shareRange m 0x100310 41).val
   let run := ServicePlatformSettleDispatchRun.run lsr m
   let own := if job then 0x113000 else 0x109000
@@ -464,12 +464,13 @@ private def checkRetire (job : Bool) (lsr : Nat → Nat) (m : BootByteWalk.Bytes
       (run 1 {issued with x := ServicePlatformStep.put issued.x issued.pc 0}).isSome then
     throw (IO.userError "accepted skipped CALL or broken dispatch target")
   IO.println s!"PASS: live retirement job {job.toNat}, {fuel} steps, ledger, selection, controls"
+  return out
 
 #print axioms checkRetire
 
 open ServicePlatformSettleABI in
 private def checkSettle (job : Bool) (lsr : Nat → Nat) (m : BootByteWalk.Bytes)
-    (t : BootSerialReturn.S) (entry : XSt) : IO (Option XSt) := do
+    (t : BootSerialReturn.S) (entry : XSt) : IO BootSerialReturn.S := do
   let (reset,projected) := (resetSnapshot job entry).val
   let some (28,y) := reset | throw (IO.userError "settlement reset refused")
   let some .ret := fetchX Scrub.reset 28 | throw (IO.userError "missing reset RET")
@@ -523,13 +524,17 @@ private def checkSettle (job : Bool) (lsr : Nat → Nat) (m : BootByteWalk.Bytes
       (run 1 {call with x := ServicePlatformStep.put call.x call.pc 0}).isSome then
     throw (IO.userError "accepted damaged scan or live finish opcode")
   IO.println s!"PASS: settlement job {job.toNat}, {1258+job.toNat} steps, scan, finish, stale reserve, RET, controls"
-  checkRetire job lsr m stop
-  return projected
+  if projected.isNone then throw (IO.userError "projected dispatch refused")
+  let out ← checkRetire job lsr m stop
+  for i in [false,true] do
+    let actual := (List.range 7).map (fun k => out.x.m.mem (row i + 8*k))
+    let expected := if i && !job then [257,2,0,2,0,0,0] else [257,0,1,0,0,0,0]
+    unless actual == expected do throw (IO.userError s!"after {job}, quota {i}: {actual}")
+  return out
 
 #print axioms checkSettle
 
--- Continue the same polling stream from the live interrupt. As for A,
--- reset and dispatch are word projections, not a replay of quota hooks.
+-- The cold ready fixture carries the actual dispatch CPUs through both settlements.
 private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
     (controls : Bool) (period : Nat) (rowA : BootSerialReturn.S) : IO Unit := do
   let x := ServicePlatformExitWarm.irqAt true (e.kernel cpu)
@@ -554,9 +559,10 @@ private def checkShutdownB (e : ServicePlatformIntRun.Event) (cpu : XSt)
   if controls && (ServicePlatformExitFuel.attempt (fun _ => 0) m n s).isSome then
     throw (IO.userError "busy B row returned")
   let entry ← checkResetCall true controls m t
-  let projected ← if controls && period == 1 then checkSettle true poll m t entry
+  let selected ← if controls && period == 1 then
+      pure (some (← checkSettle true poll m t entry).x)
     else pure (ServicePlatformExitReplay.linked true m t)
-  let some w := projected | throw (IO.userError "B reset or dispatch refused")
+  let some w := selected | throw (IO.userError "B reset or dispatch refused")
   unless w.m.cr3 == 0x10d000 && w.r RSP == 0x116f50 && w.m.mem 0x116f48 == 0x100326 &&
       w.m.mem 0x109000 == 0 && w.m.mem 0x113000 == 0 && w.m.mem BootInterrupt.current == 0x113000 &&
       w.m.mem 0x101130 == 0 && w.r 0 == 0 && w.zf && BootCallSite.service.donePC == 0x101044 do
@@ -690,7 +696,7 @@ private def checkTranslatedB (out : ServicePlatformFirstResume.Output) (post : B
 open ServicePlatformPeerResume in
 open BootByteWalk (word) in
 open ServicePlatformFirstWrites (put) in
-private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls : Bool) (period : Nat) (rowA : BootSerialReturn.S) : IO Unit := do
+private def checkContinue (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls : Bool) (period : Nat) (rowA : BootSerialReturn.S) : IO Unit := do
   let some out := runAt true w scratch | throw (IO.userError "delayed B refused")
   let u := out.user
   unless out.cpu.r 0 == 0x113000 && word out.ram BootInterrupt.current == 0x113000 &&
@@ -728,15 +734,16 @@ private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) (controls
       throw (IO.userError "B decoded denied text or corrupt opcode")
   IO.println "PASS: post-reset B delayed return, saved GPRs, translated LOAD, scrub, ledger and controls"
 
-#print axioms checkReturnB
+#print axioms checkContinue
 
 -- Modeled word execution only, not physical hardware or the quota hook.
 private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
     (scratch : FormLang.Sys.X86Trap.St) (warm : Bool) (period : Nat) : IO Unit := do
   let entry ← checkResetCall false warm m t
-  let projected ← if !warm && period == 1 then checkSettle false (fun _ => 0x20) m t entry
+  let selected ← if !warm && period == 1 then
+      pure (some (← checkSettle false (fun _ => 0x20) m t entry).x)
     else pure (ServicePlatformExitReplay.linked false m t)
-  let some w := projected | throw (IO.userError "A reset or dispatch refused")
+  let some w := selected | throw (IO.userError "A reset or dispatch refused")
   let w := (shareResetB w (!warm && period == 1)).val
   -- Reset's fifth push saves R14 inside mutable stack scratch, not in the frame.
   let some (pc, pre) := Carve.Low.run 4 Scrub.reset 0 entry | throw (IO.userError "reset saves refused")
@@ -765,7 +772,7 @@ private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
       let a := base + 8*i
       unless w.m.mem a == BootByteWalk.word m a do throw (IO.userError s!"A reset changed {a}")
   IO.println "PASS: modeled reset and dispatch, A wiped and dead, B selected, peer frame and sentinels intact"
-  checkReturnB w scratch (!warm) period t
+  checkContinue w scratch (!warm) period t
 
 #print axioms ServicePlatformExitReplay.replay
 #print axioms checkExitReplay
