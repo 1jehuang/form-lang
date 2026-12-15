@@ -161,7 +161,8 @@ private theorem report (h : Incoming x i) : AtService i x (reported x) := by
   apply Eq.trans (r.rest p ?_) (a.rest p hp)
   rw [a.sp]; unfold Outside at hp; omega
 
-private theorem dispatch (h : Incoming x i) (exit : x.m.mem (x.r RSP) = 129)
+/-- Classify an exit after any reporting path that preserves the service boundary. -/
+theorem classify_return (h : Incoming x i) (exit : x.m.mem (x.r RSP) = 129)
     (r : AtService i x y) : (classify y).r 2 = 0 ∧ AtService i x (classify y) := by
   have vector : y.m.mem (y.r RSP + 120) = 129 := by
     rw [r.sp,r.rest _ (.inr (Nat.le_refl _)),← h.sp,exit]
@@ -173,7 +174,7 @@ private theorem dispatch (h : Incoming x i) (exit : x.m.mem (x.r RSP) = 129)
 theorem classify_exit (h : Incoming x i) (exit : x.m.mem (x.r RSP) = 129) :
     route (save x) = .synchronous ∧ (classify (reported x)).r 2 = 0 ∧
     AtService i x (classify (reported x)) := by
-  refine ⟨?_,dispatch h exit (report h)⟩
+  refine ⟨?_,classify_return h exit (report h)⟩
   have s := save_correct h
   unfold route
   generalize save x = y at s ⊢

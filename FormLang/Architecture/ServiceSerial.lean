@@ -48,17 +48,9 @@ private theorem warmed {b i} {K v : XSt} (warm : Context K i) (data : DataHits K
   · rw [sup_mem]; exact other
   · unfold BootTraceSample.Metadata; rw [sup_mem]; exact md
 
-private theorem after_report {i x y} (h : Incoming x i) (vec : x.m.mem (x.r RSP) = 129)
-    (eff : Eff i (caller x) y) : Ready i x (setup (classify y)) := by
-  have r := BootSerialReturn.reported h eff
-  have vector : y.m.mem (y.r RSP + 120) = 129 := by
-    rw [r.sp,r.rest _ (.inr (Nat.le_refl _)),← h.sp,vec]
-  have service : AtService i x (classify y) := by
-    unfold classify charge
-    rw [vector]
-    exact ⟨r.sp,r.job,r.df,
-      ⟨r.stable.tlb,r.stable.cr3,r.stable.cpl,r.stable.smap,r.stable.ac,r.stable.pkru⟩,r.rest⟩
-  exact (footprint h service).2.2.2.2.2
+theorem after_report {i x y} (h : Incoming x i) (vec : x.m.mem (x.r RSP) = 129)
+    (eff : Eff i (caller x) y) : Ready i x (setup (classify y)) :=
+  (footprint h (classify_return h vec (BootSerialReturn.reported h eff)).2).2.2.2.2.2
 
 /-- Keep the supplied path and its exact IRQ through the bounded serial run
 and the reset CALL, using the identity-cached supervisor view. -/

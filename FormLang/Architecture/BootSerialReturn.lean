@@ -688,15 +688,6 @@ theorem reported (h : Incoming x i) (e : Eff i (caller x) y) : AtService i x y :
   apply Eq.trans (e.rest p ?_) (a.rest p hp)
   rw [a.sp]; unfold Outside at hp; omega
 
-private theorem dispatch (h : Incoming x i) (exit : x.m.mem (x.r RSP) = 129)
-    (r : AtService i x y) : (classify y).r 2 = 0 ∧ AtService i x (classify y) := by
-  have vector : y.m.mem (y.r RSP + 120) = 129 := by
-    rw [r.sp,r.rest _ (.inr (Nat.le_refl _)),← h.sp,exit]
-  unfold classify charge
-  rw [vector]
-  exact ⟨rfl,r.sp,r.job,r.df,
-    ⟨r.stable.tlb,r.stable.cr3,r.stable.cpl,r.stable.smap,r.stable.ac,r.stable.pkru⟩,r.rest⟩
-
 /-- `Call` depends only on the `Ready` fields shared by any two ready states. -/
 theorem ready_transfer {y' : XSt} (r : Ready i x y) (r' : Ready i x y')
     (c : Scrub.Low.Call (tenant i) y) : Scrub.Low.Call (tenant i) y' := by
@@ -729,7 +720,7 @@ theorem reaches_reset_serial {b uart} (ok : ServiceCapstone.check b = some uart)
   have receipt := (ServiceCertificate.gate
     (ServicePolicy.admission_iff.mp (ServiceCapstone.accepted ok).1).1).2
   obtain ⟨t,m,r,bm,pc,e,ut⟩ := trace (lsr := lsr) receipt w incoming rsi
-  have at' := (dispatch incoming vec (reported incoming e)).2
+  have at' := (classify_return incoming vec (reported incoming e)).2
   have ready' := (footprint incoming at').2.2.2.2.2
   exact ⟨y,z,n,irq,t,m,stage,path,bound,run,incoming,vec,route,r,bm,pc,ut,e,ready',
     ready_transfer ready ready' call⟩
