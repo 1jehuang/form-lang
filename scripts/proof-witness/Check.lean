@@ -11,6 +11,7 @@ import FormLang.Architecture.ServicePlatformYieldStep
 import FormLang.Architecture.ServicePlatformPeerResume
 import FormLang.Architecture.ServicePlatformRejoinFetch
 import FormLang.Architecture.ServicePlatformShimStep
+import FormLang.Architecture.ServicePlatformInvokeExit
 import FormLang.Architecture.ServicePlatformStepMarks
 import FormLang.Architecture.ServicePlatformStep
 import FormLang.Architecture.BootPortSetup
@@ -25,7 +26,7 @@ Static checks and projected execution only. From the repository root with the pa
   lake build FormLang.Architecture.ServicePlatformUserSeed FormLang.Architecture.ServicePlatformUserFetch
   lake build FormLang.Architecture.ServicePlatformYieldRun FormLang.Architecture.ServicePlatformYieldStep
   lake build FormLang.Architecture.ServicePlatformPeerResume FormLang.Architecture.ServicePlatformRejoinFetch
-  lake build FormLang.Architecture.ServicePlatformShimStep
+  lake build FormLang.Architecture.ServicePlatformShimStep FormLang.Architecture.ServicePlatformInvokeExit
   scripts/check-proof.py --profile scripts/proof-witness/Check.lean
 The Lean evaluator reads the ELF once as data. No file is patched on disk.
 -/
@@ -192,6 +193,57 @@ private def shareRange (m : BootByteWalk.Bytes) (a n : Nat) : {b // b = m} :=
     · simp [bs, Nat.add_sub_of_le (by omega : a ≤ j)]
     · rfl⟩
 
+open ServicePlatformInvokeStep (run leave fetch step) in
+open ServicePlatformInvokeExit (finish store) in
+open ServicePlatformFirstWrites (put) in
+open BootByteWalk (Bytes word) in
+private def checkInvoke (guest : XSt) (ram : Bytes) (controls : Bool) : IO Unit := do
+  -- Cache post-CALL bytes only. Each instruction still observes subsequent writes.
+  let ranges := [(0x200000,450+14), (0x107000,32), (0x108fc0,64),
+    (0x103000,8), (0x104000,8), (0x105008,8), (0x106000,40)]
+  let ram ← ranges.foldlM (fun m (a,n) => pure (shareRange m a n).val) ram
+  let some (pc,y,m) := run 60 0x200050 guest ram | throw (IO.userError "A wrapper refused")
+  unless pc == 0x2001c1 && y.r RSP == 0x204ff8 && word m 0x108ff8 == 0x200039 do
+    throw (IO.userError "wrong A RET cut")
+  for r in saved, i in [:6] do
+    unless word m (0x108ff0 - 8*i) == guest.r r && y.r r == guest.r r do
+      throw (IO.userError s!"wrong A saved slot or restored register {r}")
+  let some (pc2,z,b) := leave pc y m | throw (IO.userError "A RET refused")
+  unless pc2 == 0x200039 && z.r RSP == 0x205000 && z.r 0 == 1 && z.r 2 == 42 do
+    throw (IO.userError "wrong A return or result registers")
+  let some (next,_,out) := finish pc2 z b | throw (IO.userError "A exit refused")
+  unless next == 0x200044 && word out 0x107000 == 1 && word out 0x107008 == 42 &&
+      word out 0x106008 == (word ram 0x106008 ||| 0x40) do
+    throw (IO.userError "wrong A exit PC, result stores or dirty bit")
+  for (base,n) in [(0x101000,2), (0x4001e0,1), (0x600200,14), (0x10cf50,22),
+      (0x116f50,22), (0x108fc0,1), (0x108ff8,1), (0x111000,1), (0x10cf10,1), (0x109028,1)] do
+    for i in [:n] do
+      let a := base + 8*i
+      unless word out a == word ram a do throw (IO.userError s!"A exit changed protected word {a}")
+  IO.println "PASS: A wrapper saves, RET, ordered result and protected words"
+  if !controls then return
+  let kernel := { guest with m := { guest.m with cpl := 0 } }
+  let broken := fun a => if a == 0x200050 then 0xff else ram a
+  if (fetch 0x200050 kernel ram).isSome || (step 0x200050 guest broken).isSome then
+    throw (IO.userError "A accepted wrong CPL or wrapper opcode")
+  let denied := fun a => if a == 0x106020 then m a &&& 0xfb else m a
+  if (leave pc y denied).isSome then throw (IO.userError "A read supervisor return slot")
+  let some (alt,_,_) := leave pc y (put m 0x108ff8 0x200040)
+    | throw (IO.userError "A refused changed RET slot")
+  unless alt == 0x200040 do throw (IO.userError "A ignored changed RET slot")
+  let ro := fun a => if a == 0x106008 then b a &&& 0xfd else b a
+  if (store pc2 z ro).isSome then throw (IO.userError "A wrote read-only data")
+  let some (q,_,first) := store pc2 z b | throw (IO.userError "A first store refused")
+  unless q == 0x20003d && word b 0x107000 == 41 && word first 0x107000 == 1 &&
+      word first 0x107008 == word b 0x107008 && word first 0x107008 != 42 do
+    throw (IO.userError "A missing intermediate status-only store")
+  let wrong := fun a => if a == 0x200043 then 128 else b a
+  if (finish pc2 z wrong).isSome then throw (IO.userError "A accepted wrong exit vector")
+  IO.println "PASS: A CPL, opcode, permissions, changed RET, status-only store and vector controls"
+
+#print axioms checkInvoke
+#print axioms ServicePlatformInvokeFast.window_eq
+
 open ServicePlatformPeerResume in
 open ServicePlatformShimStep (finish beginAt step) in
 open ServicePlatformFirstWrites (put) in
@@ -228,6 +280,7 @@ private def checkRejoin (back : XSt) (scratch : FormLang.Sys.X86Trap.St)
     unless word ram a == back.m.mem a do throw (IO.userError s!"A continuation changed B word {i}")
   for a in [0x101000, 0x101008] do
     unless word ram a == 2 do throw (IO.userError s!"A continuation changed admission at {a}")
+  checkInvoke guest ram controls
   if !controls then return
   if (finish out (.load 7 0) 5 post).isSome then throw (IO.userError "A accepted wrong LOAD length")
   let noData := fun a => if a == 0x106008 then post a &&& 0xfb else post a
