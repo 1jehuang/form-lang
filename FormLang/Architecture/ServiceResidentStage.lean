@@ -23,6 +23,7 @@ structure Handoff (q : Request) (x c : XSt) : Prop where
   frame : ∀ a, 0x11b020 ≤ a → (a < 0x11b900 ∨ 0x11c100 ≤ a) → c.m.mem a = x.m.mem a
   counter : c.m.mem 0x117018 = x.m.mem 0x117018
   bound : cost q.code.length ≤ 1293
+  saved : ∀ a, x.r RSP + 48 ≤ a → a < 0x11b900 → c.m.mem a = x.m.mem a
 
 private def prepared (y : XSt) :=
   let a := Op.exec y 0x11e6ee (.imm32 10 0x11b900)
@@ -150,10 +151,12 @@ theorem handoff (h : Paid i q x) (r : Ready x) : ∃ c, Handoff q x c := by
   obtain ⟨ra,r9,ptr,r8⟩ := spills mem align
   have stack := (arguments h c).2.2.2.2
   refine ⟨issue y,path.trans (suffix_run y),abi h r c below (fun a ha => keep a (by omega)),
-    stack,ra,r9,ptr,r8,?_,below _ (by decide),?_⟩
+    stack,ra,r9,ptr,r8,?_,below _ (by decide),?_,?_⟩
   · intro a low off
     exact (keep _ (by omega)).trans (c.keep _ (by omega))
   · unfold cost copyCost; split <;> omega
+  · intro a low high
+    exact (keep a (.inr low)).trans (c.keep a (.inl high))
 
 /-- A normal guest run follows the exact linked call and returns to the
 next controller instruction. TSS context bytes are the caller's own. -/
