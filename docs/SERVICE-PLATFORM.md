@@ -108,6 +108,29 @@ or one continuous instruction trace through reset, firmware and interrupts.
    and transfer to `8:0x100049`. `ServicePlatform.enter` checks the actual
    descriptor words, target mapping and its first four bytes. Neither the
    identity of the loader nor the legality of every hardware transition is proved.
+
+   [ServicePlatformSnapshot](../FormLang/Architecture/ServicePlatformSnapshot.lean)
+   reads the four installed spans back from this post-traffic RAM. The paired
+   checks and both job roots hold for **any** padding in the missing file
+   headers and holes. [ServicePlatformFetch.coverage](../FormLang/Architecture/ServicePlatformFetch.lean)
+   threads the accessed-bit changes of any finite sequence of low (below
+   2 MiB) byte walks through either root. At the next low supervisor text or
+   serial byte the physical byte still agrees with the decoder input, with
+   identity translation and supervisor-only fetch permission. This sequence
+   models walks, not intervening stores or instruction execution.
+
+   [ServicePlatformSetup](../FormLang/Architecture/ServicePlatformSetup.lean)
+   checks the 15-byte landing, task and gate selection, all 17 UART/PIT/PIC
+   output writes, and the forward CALL to `0x10040d`. In the prepared supervisor
+   state [the push](../FormLang/Architecture/ServicePlatformCall.lean) saves
+   `0x10011b` while retaining both restore frames. For either job the projected
+   TSS stack write and readback give the same timer, yield and exit gate
+   behavior as the staged image. Both yield gates, all four restores and the
+   second shim fetch use the snapshot on the same pair. These projections
+   assume successful legal operations and stable setup. They do not execute
+   the quota callee, establish continuous control flow or predict device
+   responses. The staged witness tests 97 one-byte mutations, three truncated
+   inputs and four adjacent controls without changing the ELF on disk.
 4. [ServicePlatformCode.linked](../FormLang/Architecture/ServicePlatformCode.lean)
    ties every paired Form action to its generated procedure and exact bytes at
    the loaded physical address. [ServicePlatformRun](../FormLang/Architecture/ServicePlatformRun.lean)
