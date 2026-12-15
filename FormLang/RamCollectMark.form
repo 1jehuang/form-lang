@@ -1,0 +1,89 @@
+import RamCollectScan
+
+def RcNz : Count -> Prop := fun (v : Count) => EqN v zeroN -> VoidP
+def rcOne : Count := succN zeroN
+theorem rc_one : RcNz rcOne
+  by term fun (e : EqN rcOne zeroN) => nat_not_succ_le_zero zeroN (e (LeN rcOne) (nat_le_refl rcOne))
+
+# A raw store. Frame is an implication, not decidable equality on Church terms.
+def RcSet : RcRam -> RcRam -> Count -> Count -> Prop := fun (u : RcRam) (v : RcRam) (d : Count) (x : Count) =>
+  Both (EqN (v d) x) (forall (i : Count), (EqN i d -> VoidP) -> EqN (v i) (u i))
+def RcPaint : RcRam -> RcRam -> Count -> Prop := fun (u : RcRam) (v : RcRam) (a : Count) => RcSet u v (rc3 a) rcOne
+theorem rc_painted : forall (u : RcRam) (v : RcRam) (a : Count), RcPaint u v a -> RcNz (v (rc3 a))
+  by term fun (u : RcRam) (v : RcRam) (a : Count) (w : RcPaint u v a) (z : EqN (v (rc3 a)) zeroN) =>
+    w VoidP (fun (h : EqN (v (rc3 a)) rcOne) (f : forall (i : Count), (EqN i (rc3 a) -> VoidP) -> EqN (v i) (u i)) =>
+      rc_one (h (fun (j : Count) => EqN j zeroN) z))
+theorem rc_kept : forall (u : RcRam) (v : RcRam) (a : Count), RcPaint u v a ->
+    forall (i : Count), RcNz (u i) -> RcNz (v i)
+  by term fun (u : RcRam) (v : RcRam) (a : Count) (w : RcPaint u v a) (i : Count) (old : RcNz (u i)) (z : EqN (v i) zeroN) =>
+    w VoidP (fun (h : EqN (v (rc3 a)) rcOne) (f : forall (j : Count), (EqN j (rc3 a) -> VoidP) -> EqN (v j) (u j)) =>
+      old (f i (fun (e : EqN i (rc3 a)) => rc_painted u v a w (e (fun (j : Count) => EqN (v j) zeroN) z))
+        (fun (j : Count) => EqN j zeroN) z))
+
+# U reads the payload columns (unchanged by trace); T reads link words.
+def RcMarks : RcRam -> RcRun -> Count -> Count -> Prop := fun (A : RcRam) (T : RcRun) (k : Count) (i : Count) =>
+  RcNz (T k (rc3 (A i)))
+def RcStill : RcRam -> RcRam -> Prop := fun (u : RcRam) (v : RcRam) => forall (i : Count), EqN (v i) (u i)
+def RcTrace : RcRam -> RcRam -> RcRun -> Prop := fun (A : RcRam) (U : RcRam) (T : RcRun) =>
+  forall (p : Count) (Z : Prop),
+    (EqN (T (succN p) (rc3 (A p))) zeroN -> RcStill (T (succN p)) (T p) -> Z) ->
+    (HeapSmall (U (A p)) -> RcStill (T (succN p)) (T p) -> Z) ->
+    (HeapLive (RcMarks A T) p -> HeapBig (U (A p)) -> forall (v : RcRam),
+      RcPaint (T (succN p)) v (U (succN (A p))) -> RcPaint v (T p) (U (rc2 (A p))) -> Z) -> Z
+
+theorem rc_keep : forall (A : RcRam) (U : RcRam) (T : RcRun), RcTrace A U T -> HeapKeep (RcMarks A T)
+  by term fun (A : RcRam) (U : RcRam) (T : RcRun) (run : RcTrace A U T) (p : Count) (i : Count)
+    (old : RcMarks A T (succN p) i) => run p (RcMarks A T p i)
+      (fun (z : EqN (T (succN p) (rc3 (A p))) zeroN) (s : RcStill (T (succN p)) (T p)) =>
+        nat_symm (T p (rc3 (A i))) (T (succN p) (rc3 (A i))) (s (rc3 (A i))) RcNz old)
+      (fun (small : HeapSmall (U (A p))) (s : RcStill (T (succN p)) (T p)) =>
+        nat_symm (T p (rc3 (A i))) (T (succN p) (rc3 (A i))) (s (rc3 (A i))) RcNz old)
+      (fun (live : HeapLive (RcMarks A T) p) (big : HeapBig (U (A p))) (v : RcRam)
+        (l : RcPaint (T (succN p)) v (U (succN (A p)))) (r : RcPaint v (T p) (U (rc2 (A p)))) =>
+        rc_kept v (T p) (U (rc2 (A p))) r (rc3 (A i))
+          (rc_kept (T (succN p)) v (U (succN (A p))) l (rc3 (A i)) old))
+
+def RcTriple : RcRam -> Count -> Count -> Count -> Count -> Prop := fun (U : RcRam) (q : Count) (t : Count) (x : Count) (y : Count) =>
+  forall (Z : Prop), (EqN (U q) t -> EqN (U (succN q)) x -> EqN (U (rc2 q)) y -> Z) -> Z
+def RcRows : RcRam -> RcRam -> HeapRows := fun (A : RcRam) (U : RcRam) (p : Count) (t : Count) (a : Count) (b : Count) =>
+  Both (HeapSmall t -> RcTriple U (A p) t a b) (HeapBig t -> RcTriple U (A p) t (A a) (A b))
+theorem rc_children : forall (A : RcRam) (U : RcRam) (T : RcRun), RcTrace A U T ->
+    forall (p : Count) (t : Count) (a : Count) (b : Count), HeapLive (RcMarks A T) p -> HeapBig t -> RcRows A U p t a b ->
+    Both (RcMarks A T p a) (RcMarks A T p b)
+  by term fun (A : RcRam) (U : RcRam) (T : RcRun) (run : RcTrace A U T)
+    (p : Count) (t : Count) (a : Count) (b : Count) (live : HeapLive (RcMarks A T) p) (big : HeapBig t) (row : RcRows A U p t a b) =>
+    both_right (HeapSmall t -> RcTriple U (A p) t a b) (HeapBig t -> RcTriple U (A p) t (A a) (A b)) row big
+      (Both (RcMarks A T p a) (RcMarks A T p b))
+      (fun (tag : EqN (U (A p)) t) (x : EqN (U (succN (A p))) (A a)) (y : EqN (U (rc2 (A p))) (A b)) =>
+        run p (Both (RcMarks A T p a) (RcMarks A T p b))
+          (fun (z : EqN (T (succN p) (rc3 (A p))) zeroN) (s : RcStill (T (succN p)) (T p)) =>
+            live z (Both (RcMarks A T p a) (RcMarks A T p b)))
+          (fun (small : HeapSmall (U (A p))) (s : RcStill (T (succN p)) (T p)) =>
+            nat_lt_irrefl rcOne (is_succ zeroN is_zero) (nat_le_trans (succN rcOne) t rcOne big (tag HeapSmall small))
+              (Both (RcMarks A T p a) (RcMarks A T p b)))
+          (fun (h : HeapLive (RcMarks A T) p) (g : HeapBig (U (A p))) (v : RcRam)
+            (l : RcPaint (T (succN p)) v (U (succN (A p)))) (r : RcPaint v (T p) (U (rc2 (A p)))) =>
+            both_intro (RcMarks A T p a) (RcMarks A T p b)
+              (rc_kept v (T p) (U (rc2 (A p))) r (rc3 (A a))
+                (rc_painted (T (succN p)) v (A a) (x (RcPaint (T (succN p)) v) l)))
+              (rc_painted v (T p) (A b) (y (RcPaint v (T p)) r))))
+
+theorem rc_write : forall (A : RcRam) (U : RcRam) (T : RcRun), RcTrace A U T -> HeapWrite (RcMarks A T) (HeapEdge (RcRows A U))
+  by term fun (A : RcRam) (U : RcRam) (T : RcRun) (run : RcTrace A U T) (p : Count) (i : Count)
+    (live : HeapLive (RcMarks A T) p) (e : HeapEdge (RcRows A U) p i) => e (RcMarks A T p i)
+      (fun (t : Count) (b : Count) (g : HeapBig t) (h : RcRows A U p t i b) =>
+        both_left (RcMarks A T p i) (RcMarks A T p b) (rc_children A U T run p t i b live g h))
+      (fun (t : Count) (a : Count) (g : HeapBig t) (h : RcRows A U p t a i) =>
+        both_right (RcMarks A T p a) (RcMarks A T p i) (rc_children A U T run p t a i live g h))
+
+# G enumerates raw global word addresses, B their contents before relocation.
+def RcRoots : RcRam -> RcRam -> RcRun -> Count -> Prop := fun (G : RcRam) (B : RcRam) (S : RcRun) (m : Count) =>
+  forall (k : Count), IsCount k -> LtN k m -> RcPaint (S k) (S (succN k)) (B (G k))
+theorem rc_seed : forall (G : RcRam) (B : RcRam) (S : RcRun) (m : Count), RcRoots G B S m ->
+    forall (i : Count), IsCount i -> LtN i m -> RcNz (S m (rc3 (B (G i))))
+  by term fun (G : RcRam) (B : RcRam) (S : RcRun) (m : Count) (roots : RcRoots G B S m)
+    (i : Count) (hi : IsCount i) (li : LtN i m) =>
+    rc_after (fun (k : Count) => RcNz (S k (rc3 (B (G i))))) i m hi li
+      (rc_painted (S i) (S (succN i)) (B (G i)) (roots i hi li))
+      (fun (k : Count) (hk : IsCount k) (l : LtN i k) (u : LtN k m) (ih : RcNz (S k (rc3 (B (G i))))) =>
+        rc_kept (S k) (S (succN k)) (B (G k)) (roots k hk u) (rc3 (B (G i))) ih)
