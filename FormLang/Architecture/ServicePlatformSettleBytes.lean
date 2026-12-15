@@ -67,7 +67,7 @@ theorem kept {a : ServicePlatformIntRun.Event} (h : ServicePlatform.Handoff init
     s.delivered.outside j (by omega), ServicePlatformFirst.afterFetch, walk j lo, walk j lo,
     ret.bytes, ServicePlatformFirstEffect.frame _ _ j outside (by omega) (by omega),
     same j (by unfold ServicePlatform.reserved; omega),
-    ServicePlatformUserSeed.unchanged _ _ _ (by omega) (by omega), untouched _ _ _ outside]
+    ServicePlatformUserSeed.unchanged _ _ _ (by omega) (by omega) (by omega), untouched _ _ _ outside]
   have f := (start.connected h).1.returned.frame
   let q := j - j % 8
   refine ServicePlatformInitBytes.readback ram x j ((f q ?_).trans ?_)

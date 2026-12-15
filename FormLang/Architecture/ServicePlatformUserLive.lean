@@ -11,9 +11,9 @@ theorem live {ram m : Bytes} (a : ServicePlatformFirstWalk.Live ram m)
     ServicePlatformFirstWalk.Live ram (backing ram m) := by
   refine ⟨tab.valid, a.code.transfer ?_, ?_⟩
   · intro p lo
-    exact unchanged ram m p (by omega) (by omega)
+    exact unchanged ram m p (by omega) (by omega) (by omega)
   · intro p key
-    exact (unchanged ram m p (by omega) (by omega)).trans (a.kept p key)
+    exact (unchanged ram m p (by omega) (by omega) (by omega)).trans (a.kept p key)
 
 theorem slot (ram m : Bytes) (t : Tenant) (i : Bool) :
     let p := 8 * Sys.KBootQuota.saved i
@@ -23,7 +23,7 @@ theorem slot (ram m : Bytes) (t : Tenant) (i : Bool) :
     intro root l _
     cases root <;> simp only [Sys.KBootPages.root] <;> omega
   exact (ServicePlatformFirstEffect.frame t (backing ram m) _ off (by omega) (by omega)).trans
-    (unchanged ram m _ (by omega) (by omega))
+    (unchanged ram m _ (by omega) (by omega) (by omega))
 
 #print axioms live
 #print axioms slot

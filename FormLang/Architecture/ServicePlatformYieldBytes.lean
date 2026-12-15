@@ -30,7 +30,7 @@ private theorem preserved {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {
       (ServicePlatformStepMarks.marks ts (ServicePlatformInitBytes.byte x)) a)
     (d : ServicePlatformInt.Delivered ram x scratch gf retire p o e) (a : Nat)
     (key : ( ((0x100000 ≤ a ∧ a < 0x101000) ∨ (0x109000 ≤ a ∧ a < 0x10cf08) ∨
-      (0x113000 ≤ a ∧ a < 0x117000)) ∨ (0x101070 ≤ a ∧ a < 0x1010b0) ∨
+      (0x113000 ≤ a ∧ a < 0x117000)) ∨ (0x101070 ≤ a ∧ a < 0x1010b0 ∧ (a < 0x10109a ∨ 0x1010a0 ≤ a)) ∨
       (0x200000 ≤ a ∧ a < 0x2001c2)) ∨
       ((0x107000 ≤ a ∧ a < 0x108000) ∨ (0x111000 ≤ a ∧ a < 0x112000))) : e.ram a = ram a := by
   have outside : ServicePlatformStepMemory.Outside a := by
@@ -45,7 +45,7 @@ private theorem preserved {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {
   rw [d.outside a (by omega), ServicePlatformFirst.afterFetch, fetch, fetch, ret.bytes,
     ServicePlatformFirstEffect.frame _ _ _ outside (by omega) (by omega),
     same a (by unfold ServicePlatform.reserved; omega),
-    ServicePlatformUserSeed.unchanged _ _ _ (by omega) (by omega), untouched _ _ _ outside]
+    ServicePlatformUserSeed.unchanged _ _ _ (by omega) (by omega) (by omega), untouched _ _ _ outside]
   let q := a - a % 8
   refine ServicePlatformInitBytes.readback ram x a ((f q ?_).trans ?_)
   · unfold ServicePlatformInitABI.Keep q
@@ -64,7 +64,7 @@ theorem bounded {initial ram b : Bytes} {x : XSt} {ts : List Tenant} {t : Tenant
       (ServicePlatformStepMarks.marks ts (ServicePlatformInitBytes.byte x)) a)
     (d : ServicePlatformInt.Delivered ram x scratch gf retire p o e) (a : Nat)
     (key : ((0x100000 ≤ a ∧ a < 0x101000) ∨ (0x109000 ≤ a ∧ a < 0x10cf08) ∨
-      (0x113000 ≤ a ∧ a < 0x117000)) ∨ (0x101070 ≤ a ∧ a < 0x1010b0) ∨
+      (0x113000 ≤ a ∧ a < 0x117000)) ∨ (0x101070 ≤ a ∧ a < 0x1010b0 ∧ (a < 0x10109a ∨ 0x1010a0 ≤ a)) ∨
       (0x200000 ≤ a ∧ a < 0x200050)) : e.ram a = ram a :=
   preserved h f ret same d a (.inl (by omega))
 

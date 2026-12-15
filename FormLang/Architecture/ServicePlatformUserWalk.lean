@@ -22,8 +22,8 @@ private theorem access_eq (ram m : Bytes) (a : Nat) (align : a % 4096 = 0)
   funext j
   by_cases eq : j = a
   · subst j
-    rw [unchanged ram (access m a) _ (by omega) (by omega)]
-    simp only [access,mark,unchanged ram m a (by omega) (by omega)]
+    rw [unchanged ram (access m a) _ (by omega) (by omega) (by omega)]
+    simp only [access,mark,unchanged ram m a (by omega) (by omega) (by omega)]
   · rw [show access (backing ram m) a j = backing ram m j from ite_eq_right eq]
     exact local_eq ram _ _ j (ite_eq_right eq).symm
 
@@ -36,7 +36,7 @@ private theorem same_code (ram m : Bytes) (span : pc + 15 ≤ 0x101000 ∨ 0x117
     ServiceLoader.block (backing ram m) pc 15 = ServiceLoader.block m pc 15 := by
   apply congrArg List.ofFn
   funext j
-  exact unchanged ram m _ (by omega) (by omega)
+  exact unchanged ram m _ (by omega) (by omega) (by omega)
 
 private theorem advance_eq (a : Safe ram pc x) (op : step pc x = some (q,y))
     (next : Intact ram y) (ok : Agrees m x) (tab : Tables (backing ram m)) (t : Tenant) :
@@ -98,7 +98,7 @@ theorem project (h : ServicePlatform.Handoff initial ram) (c : Connected ram z k
         readLE (seed ram) a n = readLE ram a n := by
       induction n generalizing a with
       | zero => rfl
-      | succ n ih => rw [readLE, readLE.eq_2 ram a n,seed_off _ a (by omega) (by omega),
+      | succ n ih => rw [readLE, readLE.eq_2 ram a n,seed_off _ a (by omega) (by omega) (by omega),
           ih _ (by omega) (by omega)]
     rw [word,same _ _ (by omega) (by omega)]
     exact ServicePlatformUserTables.loaded h t l hl i hi

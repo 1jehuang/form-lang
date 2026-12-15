@@ -16,7 +16,7 @@ open ServicePlatformInvokePost renaming post → afterStores
 open ServicePlatformInvoke (Pending)
 
 def Key (a : Nat) := (0x100000 ≤ a ∧ a < 0x101000) ∨
-  (0x101010 ≤ a ∧ a < 0x1010b8) ∨ (0x102810 ≤ a ∧ a < 0x102820)
+  (0x101010 ≤ a ∧ a < 0x1010b8 ∧ (a < 0x10109a ∨ 0x1010a0 ≤ a)) ∨ (0x102810 ≤ a ∧ a < 0x102820)
 
 private theorem walk (a : Nat) (lo : a < 0x103000) (n : Bytes) (u : Tenant) :
     ServicePlatformUserTextWalk.post n u a = n a := by
@@ -55,7 +55,7 @@ theorem kept (h : ServicePlatform.Handoff initial ram)
     s.live.outside a (by unfold ServicePlatformYieldPaid.Outside; omega),
     s.delivered.outside a (by omega), ServicePlatformFirst.afterFetch, walk a lo, walk a lo,
     ret.bytes, ServicePlatformFirstEffect.frame _ _ a outside (by omega) (by omega),
-    same a (by unfold ServicePlatform.reserved; omega), ServicePlatformUserSeed.below _ _ a lo]
+    same a (by unfold ServicePlatform.reserved; omega), ServicePlatformUserSeed.below _ _ a lo (by omega)]
   exact ServicePlatformIntDescriptor.local_eq _ _ _ a
     (ServicePlatformIntFreeze.before h (start.connected h).1.returned.frame ts a lo (by omega))
 

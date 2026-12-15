@@ -53,7 +53,7 @@ theorem live (h : ServicePlatform.Handoff initial ram)
       (marks ts (byte x)) a := by
     unfold Key at key
     exact (same a (by unfold ServicePlatform.reserved; omega)).trans
-      (ServicePlatformUserSeed.below _ _ _ (by omega))
+      (ServicePlatformUserSeed.below _ _ _ (by omega) (by omega))
   have site (a : Nat) (key : Key a) : afterFetch o.ram a =
       ServicePlatformIntDescriptor.overlay ram ram a := by
     rw [kept _ _ (by unfold Key at key; omega),ret.bytes]

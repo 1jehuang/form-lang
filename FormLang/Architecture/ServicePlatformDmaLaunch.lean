@@ -40,7 +40,7 @@ private theorem seed_merge (ram : Bytes) : merge (seed ram) ram = seed ram := by
   by_cases ha : reserved a
   · exact inside _ _ a ha
   · unfold reserved at ha
-    exact (outside _ _ a ha).trans (seed_off ram a (by omega) (by omega)).symm
+    exact (outside _ _ a ha).trans (seed_off ram a (by omega) (by omega) (by omega)).symm
 
 @[simp] theorem roots_length (s : Schedule) : (roots s).length = s.length := List.length_map _
 

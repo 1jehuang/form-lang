@@ -14,7 +14,7 @@ theorem linked {initial ram m : Bytes} (h : ServicePlatform.Handoff initial ram)
     (keep : ∀ j, ServicePlatformExitBytes.Key j →
       m j = ServicePlatformIntDescriptor.overlay ram ram j) : Linked m := by
   have read (a n : Nat) (bs : Receipt.Bytes) (len : bs.length = n)
-      (range : (0x1000 ≤ a ∧ a+n ≤ 0x1db4) ∨ (0x2010 ≤ a ∧ a+n ≤ 0x20b8))
+      (range : (0x1000 ≤ a ∧ a+n ≤ 0x1db4) ∨ (0x2010 ≤ a ∧ a+n ≤ 0x20b8 ∧ (a+n ≤ 0x209a ∨ 0x20a0 ≤ a)))
       (mem : (a, bs) ∈ Receipt.spans) : ServiceLoader.block m (0xff000+a) n = bs := by
     rw [ServicePlatformExitSerial.slice h keep a n range, BootSerialAccess.span,
       ← len, Receipt.linked staged_receipt mem]

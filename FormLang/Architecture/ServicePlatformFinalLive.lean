@@ -56,7 +56,7 @@ theorem live_at (h : ServicePlatform.Handoff initial ram)
     (off j (by unfold ServicePlatformExitBytes.Key at key; omega)).trans
       (ServicePlatformResultBytes.kept_at g done j key)
   have reg (a : Nat) (lo : 0x1010ae ≤ a) (hi : a < 0x1010b8) : postAt .b m₂ a = ram a :=
-    (kept a (.inr (.inl ⟨by omega,hi⟩))).trans (ServicePlatformIntDescriptor.off _ _ _ (by omega))
+    (kept a (.inr (.inl ⟨by omega,hi,by omega⟩))).trans (ServicePlatformIntDescriptor.off _ _ _ (by omega))
   obtain ⟨idtr,desc,pc⟩ := ServicePlatformIntRead.exit_lookup h reg
     (fun a lo hi => kept a (.inr (.inr ⟨lo,hi⟩)))
   obtain ⟨root,other,md⟩ := ServicePlatformContinueGuard.record_at h c r g done

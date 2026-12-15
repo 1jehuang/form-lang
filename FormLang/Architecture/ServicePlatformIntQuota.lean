@@ -71,7 +71,7 @@ theorem held (h : ServicePlatform.Handoff initial ram)
     rw [ServicePlatformIntFrame.off _ r.top _ (by omega), ServicePlatformFirst.afterFetch,
       fetch, fetch, r.bytes, ServicePlatformFirstEffect.frame _ _ _ outside (by omega) (by omega),
       same j (by unfold ServicePlatform.reserved; omega),
-      ServicePlatformUserSeed.unchanged _ _ _ (by omega) (by omega), agree.outside j outside]
+      ServicePlatformUserSeed.unchanged _ _ _ (by omega) (by omega) (by omega), agree.outside j outside]
   refine ⟨words,fun i => (launch.held i).move ⟨?_,?_⟩⟩
   · exact words (8*Sys.KBootQuota.saved i) (by cases i <;> unfold QuotaKey <;> decide) (by omega)
   · intro j hj

@@ -14,7 +14,7 @@ variable {initial ram m : Bytes} (h : ServicePlatform.Handoff initial ram)
 include h keep
 
 private theorem byte (a : Nat)
-    (range : (0x100000 ≤ a ∧ a < 0x100db4) ∨ (0x101010 ≤ a ∧ a < 0x1010b8)) :
+    (range : (0x100000 ≤ a ∧ a < 0x100db4) ∨ (0x101010 ≤ a ∧ a < 0x1010b8 ∧ (a < 0x10109a ∨ 0x1010a0 ≤ a))) :
     m a = staged[a-0xff000]?.getD 0 := by
   have key : ServicePlatformExitBytes.Key a := by unfold ServicePlatformExitBytes.Key; omega
   rw [keep a key, ServicePlatformIntDescriptor.off _ _ a (by omega)]
@@ -30,7 +30,7 @@ theorem text : ServicePlatformYieldText.Text m :=
   fun a lo hi => byte h keep a (.inl ⟨lo,hi⟩)
 
 theorem slice (a n : Nat) (range : (0x1000 ≤ a ∧ a+n ≤ 0x1db4) ∨
-    (0x2010 ≤ a ∧ a+n ≤ 0x20b8)) :
+    (0x2010 ≤ a ∧ a+n ≤ 0x20b8 ∧ (a+n ≤ 0x209a ∨ 0x20a0 ≤ a))) :
     ServiceLoader.block m (0xff000+a) n = BootSerialAccess.span staged a n := by
   have size : 0x191c2 ≤ staged.size := by
     have ok := staged_receipt
