@@ -9,14 +9,13 @@ open ServicePlatformInitBytes (byte)
 open ServicePlatformExitReset (output)
 
 /-- All four metadata words of B survive terminal dispatch byte for byte. -/
-theorem kept {initial ram x scratch gf retire B lsr o e w q d v out z y m a t n yr zr}
-    {p : ServiceRun.Pair staged B lsr} (h : ServicePlatform.Handoff initial ram)
+theorem kept {ram x scratch gf retire B lsr o e w q d v out z y m a t n yr zr}
+    {p : ServiceRun.Pair staged B lsr}
     (c : ServicePlatformShim.Called ram x scratch gf retire p o e w q d v out z)
     (r : ServicePlatformInvoke.Pending p x v z y m)
     (g : ServicePlatformExitGate.Delivered ram x v out.user (publish y) (afterStores m) gf a)
     (done : ServicePlatformExitTail.Done p x v (publish y) a t n yr zr)
     (j : Nat) (lo : 0x113008 ≤ j) (hi : j < 0x113028) : byte (output zr) j = ram j := by
-  clear h -- Only decoding the preserved bytes in `record` requires the handoff.
   have back := c.resumed.selected
   have walk (n : Bytes) (u : Tenant) : ServicePlatformUserTextWalk.post n u j = n j := by
     apply ServicePlatformPeerFetch.off
@@ -51,7 +50,7 @@ theorem record {initial ram x scratch gf retire B lsr o e w q d v out z y m a t 
       word (byte (output zr)) a = Sys.KBootPages.le staged (8192 + (a - 0x101000)) 8 := by
     have eq := ServiceLoader.cold staged_receipt ram a (by omega) (by omega)
     rw [ServicePlatform.reload h] at eq
-    exact (ServicePlatformYieldState.agree (fun j _ _ => kept h c r g done j (by omega) (by omega))).trans eq
+    exact (ServicePlatformYieldState.agree (fun j _ _ => kept c r g done j (by omega) (by omega))).trans eq
   refine ⟨?_, ?_, Eq.trans ?_ (Receipt.jobs staged_receipt).2.symm⟩
   all_goals (repeat rw [read _ (by decide) (by decide), stagedView.le]) <;> decide +kernel
 
