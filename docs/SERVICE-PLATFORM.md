@@ -70,7 +70,29 @@ that particular UART, legacy timer routing or a debug exit device.
 
 ## Proved, conditional on the models
 
-Start at [ServicePlatformConsole.all_runs](../FormLang/Architecture/ServicePlatformConsole.lean).
+Start at [ServicePlatformTemplateRun.execute](../FormLang/Architecture/ServicePlatformTemplateRun.lean).
+The inputs are a candidate unpatched file, the initial state and device choices,
+and a finite poll limit. No handoff equality, successful launch, intermediate
+CPU state, wire or guest result is assumed. The runner accepts **exactly** the
+embedded template with admitted protected-mode entry, a 782-entry startup
+schedule, and at least 119 ready samples within the limit. It checks the full
+file before filling the two fixed request slots, including bytes it overwrites.
+The resulting host check accepts only the actual 119-byte UART output and
+status 33, returning 42 and 255. This is one executable chain of the modeled
+stages, not a proof of file provenance or physical x86 execution.
+
+[Boot.complete](../FormLang/Architecture/ServicePlatformBoot.lean) uses the same
+returned state and device replies. It charges 449 instructions through the
+startup CALL, 782 for startup, 114 for four switches, and 162 and 164 for
+the two user paths including voluntary handlers and interrupt stubs. Adding
+the two paid exit handlers and DONE gives **28,529 + 3 × j** through the
+debug OUT, where `j` is the first prefix length reaching 119 ready hits.
+The minimum is **28,886**. No progress after the last hit is required. The
+charge excludes file loading, DMA, privilege transitions, projection changes
+and a possible following HLT. It is not a cycle or deadline bound.
+
+The narrower [ServicePlatformConsole.all_runs](../FormLang/Architecture/ServicePlatformConsole.lean)
+starts from a handoff rather than the original template.
 Fix a bounded-ready UART stream. For **each** allowed post-DMA handoff and
 entry state, startup returns a supervisor state and instruction count. The
 theorem constructs a loaded pair and covers **every** completed voluntary
@@ -363,8 +385,9 @@ or one continuous instruction trace through reset, firmware and interrupts.
    instead runs the linked quota hooks after each reset, checks all 1,024
    cleared words, and uses each actual dispatch result for the next stage.
    Under the same handoff, [PaidSerial.execute](../FormLang/Architecture/ServicePlatformPaidSerial.lean)
-   fixes one launch with `k ≤ 829`. Acceptance by a finite poll limit requires
-   and suffices that the DMA schedule has length `k + 49` and the stream
+   fixes one launch with `k ≤ 829`. For this image [InstallPrice.price](../FormLang/Architecture/ServicePlatformInstallPrice.lean)
+   tightens that to `k = 733`. Acceptance by a finite poll limit requires
+   and suffices that the DMA schedule has length `k + 49 = 782` and the stream
    contains at least 119 ready samples within that limit. No later progress
    is required. [PaidSafety.safe](../FormLang/Architecture/ServicePlatformPaidSafety.lean)
    proves the replies, release of 42 and 255, both closed quota rows and the
@@ -466,7 +489,7 @@ and sentinel 255. Both refused a replay without another launch. This tests
 neither crash durability nor bare-metal boot. The checker, OS, toolchain,
 emulator and the trusted checkout are not independently verified by hashes.
 
-The December 15, 2026 19:46 UTC development check passed 2,065 SERVICE proof
+The December 15, 2026 20:50 UTC development check passed 2,186 SERVICE proof
 roots, 9,476 pilot declarations across 246 modules and 6,604 resident
 declarations across 123 modules. The paired
 witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
@@ -521,7 +544,26 @@ The final OUT was observed after 218 or 263 DONE steps with 119 or 238
 cumulative reads. On the cold, always-ready pair, the two paid handlers
 and DONE took 13,498 + 13,499 + 218 = 27,215 modeled instructions. Both
 rows read back as `[257,0,1,0,0,0,0]`. The production Lean build completed
-2,100 jobs.
+2,218 jobs.
+
+The [one-pass witness](../scripts/proof-witness/Run.lean) read the original
+105,836-byte file, ran both jobs with no DMA traffic and a ready UART, and
+observed 28,886 charged steps, 119 polls, 119 output bytes, status 33 and
+replies 42 and 255. It rejected a modified byte in the overwritten A input,
+781 startup entries, nonzero CPL, one poll too few and a stalled device. The
+host check also refused a changed status and truncated or extended output.
+
+For a separate instrumented paired TCG run, the staged digest matched the
+pinned image. With `one-insn-per-tb=on`, `-d exec,nochain` and `-dfilter
+0x100000..0x2001c1`, the trace contained 28,889 guest PC visits. Each REP
+loop showed one extra check (1,025 visits for 1,024 comparisons). Excluding
+those two checks and the HLT after OUT gave 28,886, including both 80-step
+yields, the 13,498 and 13,499 exit handlers, and 218 steps of DONE. The
+[offline checker](../scripts/proof-witness/Trace.py) accepts this log with
+or without that HLT: `python3 -B scripts/proof-witness/Trace.py TRACE_FILE`.
+These are emulator observations, not a proof of instruction retirement,
+I/O delivery or processor fidelity.
+
 The separate TCG pilot
 matched four complete and six refused UART captures, including 385 output
 mutation controls. This check did not repeat the paired KVM run or qualify

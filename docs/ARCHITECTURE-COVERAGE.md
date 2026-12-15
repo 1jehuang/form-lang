@@ -38,16 +38,16 @@ the role binding. `linked` ties each paired action to its emitted image slice.
   spec under the capstone's fuel, tick and yield premises. `reporting` covers
   finite frame lists. `observed` relates A's computed response to the paired
   release given completed console rows, exit bytes and UART readiness.
-* For the staged pair, `ServicePlatformCode.linked` extends the nine file
-  bindings to loaded physical bytes after confined DMA. The
-  [platform contract](SERVICE-PLATFORM.md) ties those bytes to the two jobs,
-  projected entry and the complete modeled COM1 queue. It also states the
-  additional delivery and accounting premises for retirement within a bounded
-  number of interrupt observations.
+* For the fixed paired template, [ServicePlatformTemplateRun.execute](../FormLang/Architecture/ServicePlatformTemplateRun.lean)
+  connects the original bytes, two request writes, loaded mode entry, startup,
+  four user returns, both software yields and both paid exits to debug OUT.
+  It derives both UART rows and DONE on one status stream, without supplying
+  a frame, intermediate state or reply. See the [platform contract](SERVICE-PLATFORM.md)
+  for exact entry conditions, permitted DMA, charge and projection boundaries.
 
-These are separate projections. The proofs do not construct the IRQ history
-or console rows from the five calls, prove `_start` executes them, or turn
-the paired ELF into an arbitrary-tenant executable. The mailbox pilot is
+The generic five-call contract does not construct an asynchronous IRQ history.
+The concrete paired execution uses synchronous software interrupts and does
+not turn the paired ELF into an arbitrary-tenant executable. The mailbox pilot is
 not admitted by these proofs. The production hardware gate remains closed.
 
 ## What counts as registered
@@ -125,10 +125,12 @@ symbols in this layout despite being control-flow targets.
 * **Lifecycle:** `serverless/lifecycle.inc` calls reset on 14 account words
   in `start_service`, then reserves and dispatches both lanes. `end_service`
   resets and scans 1024 words before finish and replay rejection. These are
-  source observations. Prove the actual call order, quota ownership, reset
-  ranges and failure exits across interruptions. `BootInterrupt.Hook` assumes
+  executed in order in the paired projection. Both paid handlers check the
+  scan and run finish and stale reserve on the actual ledger. Failure exits
+  across arbitrary interruptions are not covered. `BootInterrupt.Hook` assumes
   preservation of RSP, RBX, DF, translation context, slots, peer and selected
-  frame fields. It is not an execution proof of `trace` or `end_service`.
+  frame fields. This older hook is not an execution proof of `trace` or
+  `end_service` and is not used in place of the paid handlers.
 * **Guest and output:** `serverless/payload.inc` supplies `user_entry`,
   `bad_input` and `trace`. `BootFaultPolicy.checked_run` checks a projection
   on supplied frames. It does not generate the complete frame history or
@@ -155,6 +157,7 @@ rg -n 'Certified|Family Plan|impl :=|def linked' FormLang/Architecture{.lean,/}
 rg -n 'object |elfObj |admissionObject' scripts/{formboot,formrace,serverless,kadmission}/*.lean
 # Fresh paired development checks, then inspect global and local entries
 scripts/check-boot-refinement.sh
+scripts/check-service-proofs.sh .lake/serverless/paired.elf
 nm -g --defined-only .lake/serverless/{paired.elf,form.so}
 nm -n .lake/serverless/paired.elf
 ```

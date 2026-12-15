@@ -57,7 +57,7 @@ approval or evidence of physical execution.
 
 ```sh
 scripts/check-service-proofs.sh
-# Optional static witness: existing paired template, not executed or modified
+# File-specific Lean execution: template read as data, never booted or modified
 scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ```
 
@@ -82,6 +82,17 @@ the first byte of every registered procedure. It checks the startup CALL
 targets and six comparison branches at boundary values, and rejects a
 single-bit change at each of the 254 wrapper bytes. It then checks the paired
 symbol inventory and its negative controls using `readelf` and `objcopy`.
+
+The gate also [runs the complete projection](../scripts/proof-witness/Run.lean)
+on that original file. [Replay.exact](../FormLang/Architecture/ServicePlatformReplay.lean)
+proves the evaluator returns exactly the same state and DMA replies or the same
+refusal as `ServicePlatformTemplateRun.run` **for every world and poll limit**.
+It shares byte windows and uses the startup projection theorem, not expected
+receipts or precomputed intermediate states. The test checks the 28,886-step
+charge, 119 polls, wire, debug OUT and host release. It also checks refusal
+for a modified request byte that staging would erase, a short schedule, wrong
+CPL, one sample too few, a stuck UART, wrong status, and short or extended output.
+
 `scripts/check-serverless.sh` runs this gate on its freshly built template.
 See [native SERVICE lifecycle](ARCHITECTURE-COVERAGE.md#native-service-lifecycle)
 for the audited contracts, instruction bounds and remaining assumptions.
@@ -144,7 +155,9 @@ steps. [`Started.instructions`](../FormLang/Architecture/ServicePlatformRun.lean
 checks live instruction bytes through each pending RET. From the warmed
 projected entry, [`ServicePlatformStepLaunch.run`](../FormLang/Architecture/ServicePlatformStepLaunch.lean)
 connects those bodies with 44 caller instructions and five callee RETs:
-`0x10040d` to `0x10011b` in `k + 49 ≤ 878` steps.
+`0x10040d` to `0x10011b` in `k + 49 ≤ 878` steps. For the paired image
+[InstallPrice.price](../FormLang/Architecture/ServicePlatformInstallPrice.lean)
+proves `k = 733`, so this segment takes exactly 782 steps.
 
 The [image witness](../scripts/proof-witness/Check.lean) observes **782 projected
 steps**, including those 44 caller instructions and five RETs, with both slots
