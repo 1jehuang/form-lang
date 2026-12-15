@@ -34,7 +34,8 @@ structure Failed (ram : BootByteWalk.Bytes) (x : XSt) (p : Plan) (f : Schedule) 
 variable {ram : BootByteWalk.Bytes} {x b : XSt} {p : Plan} {s : Status} {c : Cut} {j : Nat}
   {bs unread : Bytes} {log : List Block} {ps : List Packet} {dlg : Dialog}
 
-private theorem finish (h : Startup ram x p b) (f : Schedule) (plans : Plans) (s : Status)
+/-- Charge a recovered refusal without assuming all candidate transfers completed. -/
+theorem finish (h : Startup ram x p b) (f : Schedule) (plans : Plans) (s : Status)
     (account : ServicePilotMailStop.Result 6 serial c) (cap : j ≤ 1649000000) :
     ∃ mid y n d o, Failed ram x p f plans b s c j mid y n d o := by
   obtain ⟨mid,y,n,d,r⟩ := h.run f plans (events serial c)
@@ -67,6 +68,7 @@ theorem Failed.terminal {f : Schedule} {plans : Plans} {mid y : XSt} {n d : Nat}
   rw [r.run.body.guard]
   exact r.tail.terminal
 
+#print axioms finish
 #print axioms interrupted
 #print axioms stopped
 #print axioms Failed.terminal
