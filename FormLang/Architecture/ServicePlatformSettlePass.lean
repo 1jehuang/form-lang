@@ -24,6 +24,7 @@ structure First (m : Bytes) (i : Bool) (x z : XSt) (t : S) : Prop where
   stable : Dispatch.Low.Stable x z
   job : z.r 3 = BootPair.token i
   df : z.df = false
+  off : ∀ a, a ≠ 0x4001e0 → z.m.mem a = x.m.mem a
 
 theorem first (h : AtRet m i x) (t : S) : ∃ z, First m i x z t := by
   obtain ⟨y,pre,c⟩ := ServicePlatformSettleScan.cut h.text h.job h.df h.base t
@@ -42,9 +43,12 @@ theorem first (h : AtRet m i x) (t : S) : ∃ z, First m i x z t := by
       (eq.symm ▸ h.fits) (eq.symm ▸ h.paid)
   have branch := ServicePlatformSettleBranch.branch h.text job c.zf t
   have call := ServicePlatformSettleCalls.finish h.text i t (tested y)
-  refine ⟨_,(pre.trans branch).trans call,state,?_,c.stable.trans ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,job,c.df⟩
-  intro a lo sep
-  exact (ServicePlatformSettleChoose.frame i (tested y) a lo sep).trans (congrFun c.mem a)
+  refine ⟨_,(pre.trans branch).trans call,state,?_,c.stable.trans ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,job,c.df,?_⟩
+  · intro a lo sep
+    exact (ServicePlatformSettleChoose.frame i (tested y) a lo sep).trans (congrFun c.mem a)
+  · intro a cur
+    refine Eq.trans ?_ (congrFun c.mem a)
+    exact ite_eq_right cur
 
 #print axioms first
 end FormLang.Architecture.ServicePlatformSettlePass
