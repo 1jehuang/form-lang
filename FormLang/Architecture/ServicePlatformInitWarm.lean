@@ -60,7 +60,7 @@ private theorem both (s : X86.MSt) (pc : pcid s = 0) (mode : s.cpl = 0)
     (st : ∀ a, a = 0x600200 ∨ a = 0x4001e0 → start s a = (1,0x105000,true,true,false))
     (e2 : s.mem 0x105002 = 2^63 + 0x400083) (e3 : s.mem 0x105003 = 2^63 + 0x600083) :
     (walks s).tlb = fill (fill s.tlb 0x600200) 0x4001e0 ∧
-    ∀ a, (a < 0x103000 ∨ 0x106000 ≤ a) → (walks s).mem a = s.mem a := by
+    ∀ a, ((a < 0x103000 ∨ 0x106000 ≤ a) ∨ a % 4096 = 0) → (walks s).mem a = s.mem a := by
   have first := request s 0x600200 (.inl rfl) pc mode acct (st _ (.inl rfl)) e3
   let t := BootCacheLive.translated s 0x600200 true
   have miss : look t.tlb 0 0x400 = none := by unfold t; rw [first]; exact cur
@@ -148,6 +148,9 @@ private theorem entries {initial ram : Bytes} (h : ServicePlatform.Handoff initi
     ite_eq_right (show 0x105018 ≠ BootWrapped.stack false by decide)]
   exact ⟨page 2 (by decide),page 3 (by decide)⟩
 
+private def Prepared (x : XSt) : Prop :=
+  Ready x (warm x) ∧ ∀ a, a % 4096 = 0 → (warm x).m.mem a = x.m.mem a
+
 private theorem prepareReady (x : XSt) (sp : x.r RSP - 8 = 0x10cf48)
     (hit : ∀ w, Dispatch.Low.Hit x.m 0x10cf48 w)
     (cr : x.m.cr3 = 0x103000) (cold : ∀ q k j, x.m.psc q k j = none)
@@ -156,7 +159,7 @@ private theorem prepareReady (x : XSt) (sp : x.r RSP - 8 = 0x10cf48)
     (r : x.m.mem 0x103000 = 0x104007) (u : x.m.mem 0x104000 = 0x105007)
     (ent : (cells (BootCallSite.call x 0x10011b).m).mem 0x105002 = 2^63 + 0x400083 ∧
       (cells (BootCallSite.call x 0x10011b).m).mem 0x105003 = 2^63 + 0x600083) :
-    Ready (BootCallSite.call x 0x10011b) (warm (BootCallSite.call x 0x10011b)) := by
+    Prepared (BootCallSite.call x 0x10011b) := by
   let y := BootCallSite.call x 0x10011b
   have step := BootCallSite.call_step x 0x10011b (by rw [sp]; exact hit true)
   have stable : Dispatch.Low.Stable x y := step.2.2.2.2
@@ -167,15 +170,20 @@ private theorem prepareReady (x : XSt) (sp : x.r RSP - 8 = 0x10cf48)
   obtain ⟨fillEq,frame⟩ := both (cells y.m) pc cpl cur acct pre ent.1 ent.2
   obtain ⟨hot,stk⟩ := result y pc cpl fillEq (fun w => stable.hit (hit w))
   have rsp : y.r RSP = 0x10cf48 := step.1.trans sp
-  refine ⟨hot,stk,?_,rsp,?_⟩
+  refine ⟨⟨hot,stk,?_,rsp,?_⟩,?_⟩
   · intro a ha
-    exact (frame a ha).trans (ite_eq_right (by omega))
+    exact (frame a (.inl ha)).trans (ite_eq_right (by omega))
   · intro _ q _
     change y.r q < W
     by_cases eq : q = RSP
     · rw [eq,rsp]; decide
     have reg : y.r q = 0 := (step.2.1 q eq).trans (zero q eq)
     rw [reg]; decide
+  · intro a ha
+    apply (frame a (.inr ha)).trans
+    simp only [cells,BootCacheWalk.tableWordView,show a / 4096 * 4096 + 8 * (a % 4096) = a by omega,
+      ite_self]
+    rfl
 
 private theorem transfer (x y : XSt) (mem : Nat → Nat) (w : Bool)
     (hit : Dispatch.Low.Hit x.m (BootWrapped.stack false) w) :
@@ -183,8 +191,8 @@ private theorem transfer (x y : XSt) (mem : Nat → Nat) (w : Bool)
     let t : XSt := {z with m := {z.m with mem}}
     Dispatch.Low.Hit (t.set RSP (BootInterrupt.frame false)).m 0x10cf48 w := hit
 
-theorem ready {initial ram : Bytes} (h : ServicePlatform.Handoff initial ram) :
-    Ready (after ram) (warm (after ram)) := by
+private theorem prepared {initial ram : Bytes} (h : ServicePlatform.Handoff initial ram) :
+    Prepared (after ram) := by
   obtain ⟨m,t,eq,cur,acct⟩ := BootImageEntry.projected Backend.X64ShippedPaired.staged_paired
   have mem : (before ram).m.mem = word ram := congrArg word (ServicePlatform.reload h)
   refine prepareReady (before ram) rfl ?_ ?_ ?_ ?_ ?_ ?_ ?_
@@ -197,5 +205,18 @@ theorem ready {initial ram : Bytes} (h : ServicePlatform.Handoff initial ram) :
   all_goals simp only [before,ServiceLoader.state,ServiceStart.kernel,ServiceExitGate.supervisor,
     XSt.r,XSt.set,eq,BootImageEntry.projection]
   all_goals first | exact cur | exact acct | rfl | intro q k j; trivial | intro q hq; exact ite_eq_right hq
+
+theorem ready {initial ram : Bytes} (h : ServicePlatform.Handoff initial ram) :
+    Ready (after ram) (warm (after ram)) := (prepared h).1
+
+/-- Index zero has the same address in the byte and table views. -/
+theorem first {initial ram : Bytes} (h : ServicePlatform.Handoff initial ram)
+    (t : Sys.KBootPages.Tenant) (l : Nat) (hl : l < 3) :
+    (warm (after ram)).m.mem (Sys.KBootPages.root t * 4096 + 4096*l) =
+      word ram (Sys.KBootPages.root t * 4096 + 4096*l) := by
+  clear hl -- Alignment alone suffices for the private frame.
+  rw [(prepared h).2 _ (by omega), (issued h).mem]
+  have stk : BootWrapped.stack false = 0x10cf48 := rfl
+  exact ite_eq_right (by omega)
 
 end FormLang.Architecture.ServicePlatformInitWarm
