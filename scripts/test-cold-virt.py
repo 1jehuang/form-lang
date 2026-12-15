@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import json
+import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -14,6 +16,10 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 RESULT = 0x80010000
 HOST_RAM = 0x8f000000
+# Kind, output buffer (word address), width and maximum element count
+# from bootstrap/compile.form. Check-only may publish no data at all.
+APP = {'elf': (1, 3700000, 4, 246784), 'form': (2, 2100000, 8, 524288),
+       'serialized': (3, 2800000, 8, 655360), 'check': (4, 0, 0, 0)}
 NATIVE_WORDS = 10675
 NATIVE_SHA256 = 'a8c632f7b0836f6eca21422a04bba9933cd98acd2027ab6b1fd52dd4dc8af1b4'
 SEED = 'bootstrap/registers-seed.form'
@@ -37,17 +43,17 @@ def sources():
     return files
 
 
-def pack(files):
+def pack(files, limit=1048576):
     blob = b''.join(name.encode('ascii') + b'\0' + data + b'\0'
                     for name, data in files.items()) + b'\0'
-    if len(blob) > 1048576:
-        raise ValueError('archive exceeds 1 MiB')
+    if len(blob) > limit:
+        raise ValueError(f'archive exceeds {limit} bytes')
     return blob
 
 
 def exported(files):
     # Give the exporter only the same texts. No executable goes into guest RAM.
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         root = Path(tmp)
         for name, body in files.items():
             target = root / name
@@ -72,8 +78,50 @@ def read_native(save):
     return native
 
 
-def boot(args, blob, negative=False):
-    with tempfile.TemporaryDirectory() as tmp:
+def app_request(kind, sources):
+    # Names are flat. The actual import resolver decides which files it needs.
+    if 'Root.form' not in sources:
+        raise ValueError('missing application root')
+    for name, data in sources.items():
+        if (not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]{0,249}\.form', name) or
+                not 0 < len(data) <= 131072 or not data.isascii() or b'\0' in data):
+            raise ValueError(f'invalid application source: {name}')
+    body = pack(dict(sorted(sources.items())), 2097152)
+    return struct.pack('<QQ', APP[kind][0], len(body)) + body
+
+
+def read_app(save, kind, reject=None):
+    report = struct.unpack('<7Q', save(RESULT, 56))
+    if reject is not None:
+        if report != (2, 0, 0, 0, 0, 0, reject):
+            raise RuntimeError(f'expected refusal {reject} without output, got {report}')
+        return
+    status, addr, size, width, count, verdict, code = report
+    if (status, verdict, code) != (1, 1, 0) or count > 131072:
+        raise RuntimeError(f'application failed or invalid result: {report}')
+    if kind == 'check':
+        if addr or size or width or not count:
+            raise RuntimeError(f'invalid check result: {report}')
+        return b'', count
+    _, start, unit, limit = APP[kind]
+    if (addr != HOST_RAM + start * 8 or width != unit or size % unit or
+            not 0 < size <= unit * limit):
+        raise RuntimeError(f'invalid application output span: {report}')
+    if (kind == 'elf' and size <= 0x5000) or (kind == 'form' and size % 32):
+        raise RuntimeError(f'invalid application framing: {report}')
+    cells = save(addr, 8 * (size // unit))
+    if len(cells) != 8 * (size // unit):
+        raise RuntimeError('short stopped output')
+    if unit == 8:
+        return cells, count
+    words = struct.unpack(f'<{size // 4}Q', cells)
+    if any(word > 0xffffffff for word in words):
+        raise RuntimeError('application word exceeds 32 bits')
+    return struct.pack(f'<{len(words)}I', *words), count
+
+
+def boot(args, blob, negative=False, *, kind=None, app=None, reject=None):
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         ram = Path(tmp)
         (ram / 'monitor').write_bytes(bytes.fromhex((ROOT / 'bootstrap/zero/virt.hex').read_text()))
         (ram / 'archive').write_bytes(blob)
@@ -82,6 +130,9 @@ def boot(args, blob, negative=False):
                '-device', 'loader,file=monitor,addr=0x80000000,force-raw=on',
                '-device', 'loader,file=archive,addr=0x81000000,force-raw=on',
                '-qmp', 'stdio']
+        if app is not None:
+            (ram / 'application').write_bytes(app_request(kind, app))
+            cmd += ['-device', 'loader,file=application,addr=0x81200000,force-raw=on']
         with subprocess.Popen(cmd, cwd=ram, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True) as vm:
             def request(command, **kwargs):
@@ -110,6 +161,11 @@ def boot(args, blob, negative=False):
                 request('stop')
                 if request('query-status')['running']:
                     raise RuntimeError('VM still running')
+                if app is not None:
+                    answer = read_app(save, kind, reject)
+                    if answer is not None:
+                        read_native(save)  # still the compiler built in this boot
+                    return answer
                 status, addr, size = struct.unpack('<QQQ', save(RESULT, 24))
                 if negative:
                     if (status, addr, size) != (2, 0, 0):
@@ -123,28 +179,102 @@ def boot(args, blob, negative=False):
                 vm.kill()
 
 
+def run_application(args, blob, kind):
+    files = {'Root.form': args.application.read_bytes()}
+    for module in args.include:
+        if module.name in files:
+            raise ValueError(f'duplicate application module {module.name}')
+        files[module.name] = module.read_bytes()
+    data, count = boot(args, blob, kind=kind, app=files)
+    if args.reference and data != args.reference.read_bytes():
+        raise RuntimeError(f'application output differs from {args.reference}')
+    if args.output:
+        with args.output.open('xb') as dest:
+            dest.write(data)
+    print(f'{kind}: {count} checked declarations, {len(data)} output bytes')
+    if data:
+        print(hashlib.sha256(data).hexdigest())
+
+
+def app_controls(args, blob):
+    # The differential oracle sees the exact same files once per fixture.
+    # No host output, frame or expected count is supplied to the VM.
+    mixed = Path('examples/mixed.form').read_bytes()
+    image = Path('examples/image.form').read_bytes()
+    simd = Path('examples/simd.form').read_bytes()
+    equality = Path('FormLang/Equality.form').read_bytes()
+    client = (b'import Equality\ntheorem id : forall (A : Type) (x : A), Eq A x x '
+              b'by term fun (A : Type) (x : A) => refl A x\n')
+    for name, kind, source, modules in [
+            ('mixed proofs', 'elf', mixed, {}),
+            ('reflected image', 'form', image, {}),
+            ('raw Sys', 'serialized', Path('examples/double.form').read_bytes(), {}),
+            ('SIMD', 'elf', simd, {}),
+            ('wrapping', 'form', b'L 26 0\ntheorem ring : out26 = 18446744073709551615 + 1 by affine\n', {}),
+            ('register assembler', 'elf', Path('bootstrap/registers.form').read_bytes(), {}),
+            ('self application', 'elf', Path('bootstrap/native.form').read_bytes(), {}),
+            ('import', 'check', client, {'Equality.form': equality})]:
+        app = {'Root.form': source, **modules}
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            root = Path(tmp)
+            for filename, data in app.items():
+                (root / filename).write_bytes(data)
+            cmd = ['--check', 'Root.form'] if kind == 'check' else ['--kind', kind, 'Root.form', 'out']
+            log = subprocess.check_output([Path('form').resolve(), *cmd], env={}, cwd=root)
+            answer = b'' if kind == 'check' else (root / 'out').read_bytes()
+            count = sum(line.startswith(b'checked ') for line in log.splitlines())
+            if name == 'self application' and hashlib.sha256(answer).hexdigest() != NATIVE_SHA256:
+                raise RuntimeError('self application did not produce the pinned compiler')
+            if boot(args, blob, kind=kind, app=app) != (answer, count):
+                raise RuntimeError(f'bare output or count differs: {name}')
+            print(f'PASS bare {name}: {len(answer)} {kind} bytes, {count} declarations', flush=True)
+    for name, source, kind, code in [
+            ('false affine', mixed.replace(b'in0 + in1', b'in0 + in0'), 'elf', 61),
+            ('false logic', mixed.replace(b'keep : P -> P', b'keep : P -> Q'), 'elf', 61),
+            ('false term', mixed.replace(b'P (first A x y)', b'P (first A y x)'), 'elf', 60),
+            # Swapping commutative operands preserves the affine sum. Only
+            # the exact reflected row should now fail.
+            ('stale reflection', image.replace(b'x + y', b'y + x'), 'form', 60),
+            ('missing import', client, 'check', 27),
+            ('empty proof set', simd, 'check', 33)]:
+        boot(args, blob, kind=kind, app={'Root.form': source}, reject=code)
+        print(f'rejected without output: {name} ({code})', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('archive', nargs='?', type=Path, help='use an existing export instead of running ./form')
     mode.add_argument('--source-only', action='store_true', help='pack checkout directly without running ./form')
-    parser.add_argument('--reference', type=Path, help='byte oracle (default: form unless saving outputs)')
+    parser.add_argument('--application', type=Path, help='cold compile a Form source instead of saving the host')
+    parser.add_argument('--include', type=Path, action='append', default=[], help='sibling module to send with the application')
+    parser.add_argument('--kind', choices=APP, help='application result (default: elf)')
+    parser.add_argument('--reference', type=Path, help='byte oracle (default: form only for a no-output host build)')
     parser.add_argument('--output', type=Path, help='save raw stopped bytes to a new file')
     parser.add_argument('--native-output', type=Path, help='save checked native ELF to a new file')
-    parser.add_argument('--qemu', default=shutil.which('qemu-system-riscv64') or
+    parser.add_argument('--qemu', default=os.getenv('QEMU') or shutil.which('qemu-system-riscv64') or
                         str(Path.home() / '.local/qemu-rv/usr/bin/qemu-system-riscv64'))
     parser.add_argument('--timeout', type=int, default=300, help='seconds per boot')
     parser.add_argument('--controls', action='store_true')
     args = parser.parse_args()
+    if args.application:
+        if args.controls or args.native_output:
+            parser.error('--application cannot be combined with --controls or --native-output')
+        if args.kind == 'check' and (args.reference or args.output):
+            parser.error('--kind check does not produce a file')
+    elif args.kind or args.include:
+        parser.error('--kind and --include require --application')
     files = sources()
     if args.archive:
         blob = args.archive.read_bytes()
-    elif args.source_only:
+    elif args.source_only or args.application:
         blob = pack(files)
     else:
         blob = exported(files)
     if blob != pack(files):
         raise ValueError('archive differs from current source texts or framing')
+    if args.application:
+        return run_application(args, blob, args.kind or 'elf')
     output, native = boot(args, blob)
     reference = args.reference or (None if args.output or args.native_output else Path('form'))
     digest = hashlib.sha256(output).hexdigest()
@@ -169,6 +299,8 @@ def main():
         ]:
             boot(args, pack(changed), negative=True)
             print(f'rejected: {label}', flush=True)
+        if not args.source_only and not args.archive:
+            app_controls(args, blob)
     if args.output:
         with args.output.open('xb') as dest:
             dest.write(output)

@@ -1,12 +1,12 @@
 # Building Form in bare RV64 RAM
 
-The artifacts are the **Linux x86-64** `form` executable and the **RV64**
+The default artifacts are the **Linux x86-64** `form` executable and the **RV64**
 `native.elf` compiler. A small RV64I monitor runs the
 same [cold builder](FORM-COLD.md), including the textual assembler seed,
 assembler self-check and `bootstrap/linux.form` emitter. The emitted bytes
 are data. No x86 instructions, guest OS, filesystem, firmware services,
 semihosting or host compiler participate in the running build. This is a
-reconstruction experiment, not another production host or a release gate.
+reconstruction and application runner, not a second compiler or release gate.
 
 ## Reproduce
 
@@ -43,7 +43,7 @@ output to equal `./form`. A positional path instead uses an existing export
 and never executes `form`. None of these routes passes an executable or
 precompiled module to the VM as a build input.
 
-To verify the checked-in 1,320-byte monitor encoding independently, with
+To verify the checked-in 2,084-byte monitor encoding independently, with
 Clang, LLD and `xxd`:
 
 ```sh
@@ -52,6 +52,22 @@ clang --target=riscv64 -march=rv64i -mabi=lp64 -nostdlib -fuse-ld=lld \
 xxd -r -p bootstrap/zero/virt.hex > "$d/decoded"
 cmp "$d/virt" "$d/decoded"
 ```
+
+## Compile or check a program with no guest OS
+
+```sh
+python3 scripts/test-cold-virt.py --application examples/mixed.form --output "$d/mixed.elf"
+python3 scripts/test-cold-virt.py --application bootstrap/native.form --output "$d/compiler.elf"
+python3 scripts/test-cold-virt.py --application FormLang/Equality.form --kind check
+```
+
+Application mode uses just the compiler texts by default. Pass each required
+sibling as `--include path/Name.form`. The root is mounted as `Root.form`.
+The only optional byte oracle is `--reference FILE`. Check-only has no byte
+output. The ROM uses the same `compile.form` as Linux, with in-memory reads
+and no access to any ambient files. The compiler runs in its newly generated
+**Form ISA** representation, not by executing its RV64 ELF. No application
+output is executed. The Python script and QEMU are an external test fixture.
 
 ## Transport contract
 
@@ -80,13 +96,29 @@ cmp "$d/virt" "$d/decoded"
   9995–9998 for arguments and results. Clear and run act on the guest.
   Read widens text into cells and appends zero. Publish gives a pointer
   into RAM instead of writing stdout. Guest stores do not trigger ports.
-* At `0x80010000` three little-endian 64-bit words report status, physical
+* An optional third loader at `0x81200000` holds two little-endian u64
+  values (kind and body size), then at most 2 MiB of framed application
+  texts as above. Kind 1 is ELF, 2 Form ISA, 3 serialized Sys, 4 check.
+  A zero kind keeps the ordinary cold build. Names are flat identifiers
+  up to 250 bytes with `.form` appended. Each source is 1 to 131,072
+  bytes. Ordinary import and aggregate checker bounds still apply.
+* On a request the monitor intercepts birth's publish and calls module 23
+  for `Root.form`. It implements read-only file service 20 and runs modules
+  7–16 in guest RAM (7 from the new ISA image), 21, 23 and 37 in host RAM.
+  Application ADD wraps and the single-hart fence is a no-op.
+* For host reconstruction at `0x80010000` three little-endian 64-bit words report status, physical
   output address and byte length. Status 0 means unfinished. Publish writes
   address and length before status 1. Failure sets status 2 without output.
   Both park in a `wfi` loop. The observer polls status with QMP `pmemsave`,
   issues `stop`, confirms the VM is not running, rereads the descriptor,
   checks bounds and saves the whole Linux span. No interactive input or memory
   writes after reset. A timeout is **not** an accepted failure control.
+* Application results occupy seven u64 cells there: status, address, byte
+  length, width, declaration count, verdict, diagnostic. Successful emit
+  has status and verdict 1, diagnostic 0 and one 4- or 8-byte word per
+  eight-byte cell. The observer checks the expected address, bounds and
+  narrowing. Check-only requires zero address/length/width and a positive
+  count. Status 2 carries no output and may report a compiler diagnostic.
 * Before linking, birth runs the Form native compiler on itself, checks
   the reproduced ISA and runs that ISA again. It requires both native ELF
   results to match. No new port is needed: after successful stop the
@@ -110,6 +142,11 @@ either executable, gave identical files by external `cmp`.
 `--controls` boots each mutation separately and requires `(2, 0, 0)`:
 missing birth, trailing LF on the seed, non-ASCII resource prefix, appending
 `[1] = 2` to `registers.form`, and empty `linux.form`.
+The default controls also compare the stopped output and declaration
+count to Linux for mixed proofs, reflection, Sys serialization, SIMD,
+wrapping addition, the assembler, compiler self-application and a sibling
+import. False affine, logic and term claims, stale reflection, missing
+imports and a check with no proofs must report failure with no payload.
 
 This is observed equality for concrete snapshots, not a proof of the
 interpreter, emulator, emitter or hardware. Trust reset and memory behavior,
@@ -117,4 +154,4 @@ the monitor bytes, QEMU, the external observer and the source snapshot.
 Assume well-formed tools and canonical decimal operands fitting unsigned
 64 bits, the cold builder's layouts and bounds, and termination. No claim
 of rejecting all malformed inputs, independence from shared source bugs,
-proof admission, cycle bounds or running the result on RV64 follows.
+kernel soundness, physical cycle bounds or executing the emitted ELF follows.
