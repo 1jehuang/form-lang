@@ -17,7 +17,10 @@ if [ -e "$out" ] || [ -L "$out" ]; then
     exit 1
 fi
 repo=$(cd "$(dirname "$0")/.." && pwd)
-commit=$(git -C "$repo" rev-parse --verify 'HEAD^{commit}')
+read_git() {
+    git --no-replace-objects -C "$repo" -c core.quotePath=true "$@"
+}
+commit=$(read_git rev-parse --verify 'HEAD^{commit}')
 work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-dist.XXXXXXXX")
 work=$(cd "$work" && pwd)
 trap 'rm -rf -- "$work"' EXIT
@@ -25,17 +28,23 @@ trap 'rm -rf -- "$work"' EXIT
 # working files. No checkout filters or archive generator in this path.
 mkdir -p "$work/tree/bootstrap/zero" "$work/tree/FormLang" "$work/tree/examples" \
     "$work/tree/config" "$work/tree/docs"
-git -C "$repo" ls-tree --name-only -r "$commit" -- form LICENSE docs/FORM-KIT.md \
+read_git ls-tree -r "$commit" -- form LICENSE docs/FORM-KIT.md \
     docs/FORM-COLD.md docs/FORM-MONITOR.md docs/FORM-BARE.md FormLang examples bootstrap \
     config/runtime-policies.json > "$work/files"
-while IFS= read -r path; do
+tab=$(printf '\t')
+while IFS="$tab" read -r object path; do
     case $path in
         bootstrap/zero/birth.form|bootstrap/zero/monitor.S|bootstrap/zero/monitor.hex|bootstrap/zero/virt.S|bootstrap/zero/virt.hex) ;;
         */*/*) continue ;;
+        \"FormLang/*.form\") echo "invalid proof name: $path" >&2; exit 1 ;;
         form|LICENSE|docs/*|FormLang/*.form|examples/*.form|bootstrap/*.form|bootstrap/*.sha256|bootstrap/host.txt|config/runtime-policies.json) ;;
         *) continue ;;
     esac
-    git -C "$repo" cat-file blob "$commit:$path" > "$work/tree/$path"
+    case $object in
+        '100644 blob '*|'100755 blob '*) ;;
+        *) echo "expected regular file: $path" >&2; exit 1 ;;
+    esac
+    read_git cat-file blob "${object##* }" > "$work/tree/$path"
 done < "$work/files"
 chmod 700 "$work/tree/form"
 (

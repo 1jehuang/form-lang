@@ -15,21 +15,29 @@ x86-64. They need no scripts, language runtime, Lean, QEMU or tools on `PATH`.
 ./form --check FormLang/ElfExec.form              # scalar execution after ELF reload
 ./form --audit                                   # all top-level Form roots
 ./form --bootstrap out                           # out must not exist
+./form --cold-input inputs.bin                    # source-only RAM archive
+./form --snapshot kit.sha256                      # review this file before packaging
+./form --package kit.sha256 form-linux-x86_64.tar.gz
 ```
 
 See [what Form hosts itself](docs/FORM-SELFHOST.md) for the proofs, the
 byte comparisons and what still requires trust. The [host guide](docs/FORM-HOST.md)
 lists seed provenance, file guarantees and resource limits.
 
-For a standalone copy, see the [development kit guide](docs/FORM-KIT.md).
-Run `scripts/package-form.sh form-linux-x86_64.tar.gz` on Linux x86-64 to
-package the current **commit**, not local edits. The packaging step needs
-Bash, Git, GNU coreutils, GNU tar and gzip. It extracts the archive, rebuilds
-the compiler and runs the proof audit with an empty `PATH` before publishing
-the file. Unpack it and run `./form` from `form-linux-x86_64/`. The kit
-contains no scripts, `.lean` files or proof caches. It can also publish and
-recheck the registered **toy copy** certificate. That certificate does not
-authorize release of the compiler or an application built with it.
+No previous Form executable is required for a [cold build](docs/FORM-COLD.md).
+A [bare RV64 alternative](docs/FORM-BARE.md) reconstructs both compilers
+in memory without an operating system. Both require trusted monitor bytes
+and readable Form sources. Matching outputs alone do not establish trust.
+
+The last two commands build a [development kit](docs/FORM-KIT.md) from the
+current files, including uncommitted top-level Form proofs. Choose fresh
+paths. Form checks the supplied manifest, encodes and reads back the archive,
+then rebuilds and audits the extracted copy before publishing. No external
+archiver or Git is needed. For exactly the current **commit** instead, use
+`scripts/package-form.sh NEW_ARCHIVE.tar.gz`. Unpack and run `./form` from
+`form-linux-x86_64/`. The kit includes no scripts, Lean sources, RV64 seed
+binaries or proof caches. Its certified publication example covers only
+the registered toy model, not the compiler or an application.
 
 See the [project completion checklist](docs/COMPLETION.md) for remaining work,
 [architecture coverage](docs/ARCHITECTURE-COVERAGE.md) for the paired kernel's

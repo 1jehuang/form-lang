@@ -2,7 +2,7 @@
 
 Run the examples from the unpacked directory on a trusted Linux machine.
 The static `form` executable, compiler sources, proof library, example
-programs and bootstrap seeds are included. There is no installation or
+programs and cold monitor sources are included. There is no installation or
 download step. These commands need no Lean, Python, system compiler,
 QEMU, package manager or Git checkout.
 
@@ -81,7 +81,12 @@ Use a fresh name for `build`. Bootstrap requires procfs and permission to
 execute locally created files. It checks the pinned compiler against two
 rebuilt Linux generations, the register assembler and the RV64 and Form ISA
 fixed points. The audit checks every top-level `FormLang/*.form` root and
-its imports. `BootBuild` proves that Stage1 can compile itself and that the
+its imports. The RV64 compiler and pipeline are generated from their pinned
+texts. Neither RV64 binary is an input in this kit. To start **without** the
+Linux executable, see `docs/FORM-COLD.md`. The same texts can build in
+bare RV64 RAM as described in `docs/FORM-BARE.md`. The external
+reference scripts mentioned in those guides live in the full repository,
+not in this kit. `BootBuild` proves that Stage1 can compile itself and that the
 result can compile admitted Sys text on the Form word machine. `ElfExec`
 proves a separate scalar execution result after ELF reload, subject to
 layout, capacity, arithmetic and initial-state conditions. `SysRetire`
@@ -106,5 +111,26 @@ images or actual hardware. `--check-release` with `--evidence` records a
 check, not a certified publication. Independent Lean witnesses and
 `--check-runtime` need the full repository and its reference toolchain.
 
-See `REVISION` for the source commit and `LICENSE` for terms. A digest
+## Inspect and reproduce the archive
+
+Run from the unpacked kit. Use fresh output names on an executable
+filesystem. The commands do not run Git, a shell, tar or gzip.
+
+```sh
+PATH='' ./form --snapshot ../inventory.sha256
+PATH='' ./form --package KIT.sha256 ../repacked.tar.gz
+PATH='' ./form --cold-input ../bare-inputs.bin
+```
+
+The first output should equal `KIT.sha256`. Review changes rather than
+automatically accepting a replacement manifest. The second command checks
+the packaged file set and byte contents against the original manifest,
+reads back the new archive, bootstraps its extracted contents, audits all
+proof roots and checks the mixed example. Unchanged inputs give the exact
+original archive again. The last command exports **only** compiler texts
+for the bare monitor, not a bootable binary.
+
+`KIT.sha256` lists the shipped files other than itself and `REVISION`.
+`REVISION` contains the SHA-256 of those exact manifest bytes and a newline,
+not a Git commit or an approval. See `LICENSE` for terms. A digest
 shipped alongside a binary is a consistency check, not authentication.

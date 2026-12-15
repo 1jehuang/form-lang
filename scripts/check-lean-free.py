@@ -34,6 +34,13 @@ def check(kit):
                           stdout=subprocess.PIPE, check=True, timeout=90).stdout
     if cold != (ROOT/'form').read_bytes():
         raise AssertionError('cold reconstruction differs from pinned host')
+    seed = kit/'bootstrap/registers-seed.form'
+    text = seed.read_bytes()
+    seed.write_bytes(text + b'\n')
+    changed = subprocess.run(['./monitor'], cwd=kit, env={}, capture_output=True, timeout=90)
+    if changed.returncode <= 0 or changed.stdout:
+        raise AssertionError('cold build did not reject a stale register assembler')
+    seed.write_bytes(text)
     monitor.unlink()
     (kit/'form').write_bytes(cold)
     (kit/'form').chmod(0o700)
@@ -67,6 +74,10 @@ def check(kit):
         data = [(kit/name).read_bytes() for name in names]
         if not data[0] or len(set(data)) != 1:
             raise AssertionError(names)
+    # Leave the rebuilt hosts only their original text inputs throughout
+    # the audit, evidence publication, and invalid-source controls.
+    for name in ['native.elf', 'seed.elf']:
+        (kit/'bootstrap'/name).unlink()
     for pin, name in [('compiler', 'compiler3.bin'), ('stage2', 'stage3.bin')]:
         if (kit/f'bootstrap/{pin}.sha256').read_text().strip() != sha256((kit/'out'/name).read_bytes()).hexdigest():
             raise AssertionError(name)
@@ -139,19 +150,19 @@ def check(kit):
     # Force multiple directory reads and verify the exact sorted inventory.
     for i in range(1200):
         (kit/'FormLang'/f'other{i}').touch()
-    if run('--audit').splitlines() != [*(f'checking {r}' for r in roots), 'Form proof audit passed']:
+    if run('--audit', host='./out/form3').splitlines() != [*(f'checking {r}' for r in roots), 'Form proof audit passed']:
         raise AssertionError('incorrect proof inventory')
     missing = kit/'FormLang/SelfHost.form'
     saved = missing.read_bytes()
     missing.unlink()
-    run('--audit', ok=False)
+    run('--audit', host='./out/form3', ok=False)
     missing.write_bytes(saved)
     extra = kit/'FormLang/A.form'
     extra.symlink_to('Equality.form')
-    run('--audit', ok=False)
+    run('--audit', host='./out/form3', ok=False)
     extra.unlink()
     extra.write_text('theorem broken : forall (P : Prop), P by term Prop')
-    run('--audit', ok=False)
+    run('--audit', host='./out/form3', ok=False)
     extra.unlink()
 
     # Exercise the large aggregate frame through the last action, not only

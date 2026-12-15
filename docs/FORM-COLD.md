@@ -47,11 +47,19 @@ The second checks one self-rebuild. Neither is a general correctness proof.
    statement-leading `#` lines in the layout used here. `S` concatenates,
    `L R T P M F` emit records and `A` copies records. Fence opcode 5 is
    data in the checker images, never a monitor instruction.
-3. For `I r yes no`, a zero branch skips `no` and a forward jump. The jump
+3. Before linking, run the lowered `native.form` on its own text. Check
+   the exact returned ISA length and all 13,560 words against the cold
+   lowering. Clear guest RAM, reload the text, and **run that generated
+   ISA**. Require the same ISA and compare all 10,675 ELF words to the
+   first generation, checking every word fits 32 bits. The first ISA is
+   saved at host word 7100000 and the ELF at 7000000 with length at 110.
+   The [bare RV64 monitor](FORM-BARE.md) exposes both compiler outputs to
+   an external observer. The Linux monitor writes only the linked host.
+4. For `I r yes no`, a zero branch skips `no` and a forward jump. The jump
    skips `yes`. Birth rotates the already lowered arms without changing
    their internal relative offsets. `W` exits over the body and back edge.
    Distances count instructions from the current instruction, not cells.
-4. As in `rebuild.form`, the frame is `(id, word count, ISA words)*`, zero,
+5. As in `rebuild.form`, the frame is `(id, word count, ISA words)*`, zero,
    resource byte count and one cell per resource byte. Birth clears guest
    RAM, stages this frame at guest 524288, runs the actual slot 17
    `linux.form` image and publishes 320 to 800000 packed words from guest
@@ -79,9 +87,15 @@ validate arbitrary inputs, sandbox paths, run proof admission or authorize
 release. A mutually compromised assembler and seed could agree. Reaching
 the end of birth without output is a failure, not a successful empty build.
 
-Observed controls in a scratch directory containing only the two initial
+Earlier controls (before the kit modules) in a scratch directory with the two initial
 Form files, resource and 33 listed modules: both complete comparisons passed.
 Separately appending `[1] = 2` to the assembler, appending a newline to the
 seed, replacing the first native `S` with `Q`, or emptying `linux.form`
 each gave nonzero exit and zero output bytes. These are regression examples,
 not claims of rejection for every malformed input.
+
+The expanded 40-text input at `6347f87` reproduced the same 1,499,736-byte
+Linux host via the Linux monitor, the bare RV64 monitor and the independent
+RV64 compiler build. See [the transport and hashes](FORM-BARE.md). Corrupting
+the saved ISA or ELF, changing the ELF end pointer or making a dword too
+wide in scratch copies caused the cold builder to fail without output.
