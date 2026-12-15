@@ -47,6 +47,24 @@ private theorem success {p s u c} (ev : Eval p s u c) {tail : Bool}
     | nil => obtain ⟨rfl, _⟩ := Eval.det ev (eval_skip s); rfl
     | cons => simp [shaped] at shape
 
+def bodyPrice (_ : Op) : Nat := 127
+
+private theorem successPrice {i op s u c}
+    (ev : Eval (gen (transition (idOf i) false op)) s u c) (bit : u.regs 16 = 1) :
+    (Branch.bill (gen (transition (idOf i) false op)) s).2 = bodyPrice op := by
+  have shape : shaped (gen (transition (idOf i) false op)) true = true := by
+    cases op <;> rfl
+  have cost : successCost (gen (transition (idOf i) false op)) = bodyPrice op := by
+    cases i <;> cases op <;> decide +kernel
+  exact (congrArg Prod.snd (success ev shape (fun _ => bit))).trans cost
+
+theorem launch {r m n i op} (call : Sys.KBootQuota.Call r i op m n 1) (scratch : Mem) :
+    (Branch.bill (gen (transition (idOf i) false op))
+      (args scratch (arena m) 0 (m (KBootQuota.saved i)))).2 = bodyPrice op := by
+  obtain ⟨u,c,ev,_⟩ := transition_spec (idOf i) false op
+    (args scratch (arena m) 0 (m (KBootQuota.saved i)))
+  exact successPrice ev (call.exact scratch ev).1
+
 theorem price {m i} (held : Held m i 1 false)
     (cur : m (base + Kernel.CUR) = Kernel.rec (idOf i).val) (scratch : Mem) :
     (Branch.bill (gen (transition (idOf i) false .finish))
@@ -62,8 +80,6 @@ theorem price {m i} (held : Held m i 1 false)
     · change m (addr i + 3) = m (KBootQuota.saved i); rw [held.1]; exact h.charge
   obtain ⟨u,c,ev,res⟩ := transition_spec (idOf i) false .finish s
   have bit := (res.resolve_right (fun bad => bad.1 allow)).2.1
-  have cost : successCost (gen (transition (idOf i) false .finish)) = 127 := by
-    cases i <;> decide +kernel
-  exact (congrArg Prod.snd (success ev (tail := true) rfl (fun _ => bit))).trans cost
+  exact successPrice ev bit
 
 end FormLang.Backend.X64.Quota.FinishPrice
