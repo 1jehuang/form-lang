@@ -1,0 +1,162 @@
+import Calibrate
+import Footprint
+
+# Security.lean, Share. Owned bytes are separate from the per-region
+# vector. The list is an enumeration, not a set: a repeated entry in rs
+# contributes again, but two components use one maximum at each entry.
+def Share : Type -> Type3 := fun (R : Type) => forall (X : Type2), (Count -> Cost R -> X) -> X
+def share : forall (R : Type), Count -> Cost R -> Share R :=
+  fun (R : Type) (x : Count) (f : Cost R) (X : Type2) (k : Count -> Cost R -> X) => k x f
+def owned : forall (R : Type), Share R -> Count :=
+  fun (R : Type) (a : Share R) => a Count (fun (x : Count) (f : Cost R) => x)
+def shared : forall (R : Type), Share R -> Cost R :=
+  fun (R : Type) (a : Share R) => a (Cost R) (fun (x : Count) (f : Cost R) => f)
+def sumOver : forall (R : Type), Cost R -> Resources R -> Count :=
+  fun (R : Type) (f : Cost R) (rs : Resources R) => rs Count (fun (r : R) => addN (f r)) zeroN
+def shareTotal : forall (R : Type), Share R -> Resources R -> Count :=
+  fun (R : Type) (a : Share R) (rs : Resources R) => addN (owned R a) (sumOver R (shared R a) rs)
+
+# A byte amount is specified by its graph. This lets each maximum use
+# Footprint's least upper bound without choosing a global function R -> Count.
+# AmountValue says there is a generated result and every result equals it.
+def ByteAmount : Type2 := Count -> Prop
+def AmountEq : ByteAmount -> Count -> Prop := fun (p : ByteAmount) (x : Count) =>
+  forall (n : Count), p n -> EqN n x
+def AmountValue : ByteAmount -> Prop := fun (p : ByteAmount) => forall (Z : Prop),
+  (forall (n : Count), IsCount n -> p n -> AmountEq p n -> Z) -> Z
+def SharedMax : Count -> Count -> ByteAmount := fun (x : Count) (y : Count) (n : Count) =>
+  forall (Z : Prop), (IsCount n -> LeN x n -> LeN y n -> LeastUpper x y n -> Z) -> Z
+def amountAdd : ByteAmount -> ByteAmount -> ByteAmount := fun (p : ByteAmount) (q : ByteAmount) (n : Count) =>
+  forall (Z : Prop), (forall (x : Count) (y : Count), p x -> q y -> EqN (addN x y) n -> Z) -> Z
+def sumOverMax : forall (R : Type), Cost R -> Cost R -> Resources R -> ByteAmount :=
+  fun (R : Type) (f : Cost R) (g : Cost R) (rs : Resources R) =>
+    rs ByteAmount (fun (r : R) => amountAdd (SharedMax (f r) (g r))) (EqN zeroN)
+def combineTotal : forall (R : Type), Share R -> Share R -> Resources R -> ByteAmount :=
+  fun (R : Type) (a : Share R) (b : Share R) (rs : Resources R) =>
+    amountAdd (EqN (addN (owned R a) (owned R b))) (sumOverMax R (shared R a) (shared R b) rs)
+
+theorem amount_eq : forall (x : Count), AmountEq (EqN x) x
+  by term fun (x : Count) (n : Count) => nat_symm x n
+theorem amount_add_eq : forall (p : ByteAmount) (q : ByteAmount) (x : Count) (y : Count),
+    AmountEq p x -> AmountEq q y -> AmountEq (amountAdd p q) (addN x y)
+  by term fun (p : ByteAmount) (q : ByteAmount) (x : Count) (y : Count) (a : AmountEq p x) (b : AmountEq q y)
+    (n : Count) (h : amountAdd p q n) => h (EqN n (addN x y))
+      (fun (u : Count) (v : Count) (l : p u) (r : q v) (e : EqN (addN u v) n) =>
+        e (fun (m : Count) => EqN m (addN x y)) (add_congr u v x y (a u l) (b v r)))
+theorem amount_value : forall (x : Count), IsCount x -> AmountValue (EqN x)
+  by term fun (x : Count) (hx : IsCount x) (Z : Prop)
+    (k : forall (n : Count), IsCount n -> EqN x n -> AmountEq (EqN x) n -> Z) =>
+    k x hx (nat_refl x) (amount_eq x)
+theorem amount_add_value : forall (p : ByteAmount) (q : ByteAmount),
+    AmountValue p -> AmountValue q -> AmountValue (amountAdd p q)
+  by term fun (p : ByteAmount) (q : ByteAmount) (a : AmountValue p) (b : AmountValue q) (Z : Prop)
+    (k : forall (n : Count), IsCount n -> amountAdd p q n -> AmountEq (amountAdd p q) n -> Z) =>
+    a Z (fun (x : Count) (hx : IsCount x) (l : p x) (u : AmountEq p x) =>
+      b Z (fun (y : Count) (hy : IsCount y) (r : q y) (v : AmountEq q y) =>
+        k (addN x y) (is_add x y hx hy)
+          (fun (W : Prop) (j : forall (s : Count) (t : Count), p s -> q t -> EqN (addN s t) (addN x y) -> W) =>
+            j x y l r (nat_refl (addN x y))) (amount_add_eq p q x y u v)))
+theorem shared_max_value : forall (x : Count) (y : Count), IsCount x -> IsCount y -> AmountValue (SharedMax x y)
+  by term fun (x : Count) (y : Count) (hx : IsCount x) (hy : IsCount y) (Z : Prop)
+    (k : forall (n : Count), IsCount n -> SharedMax x y n -> AmountEq (SharedMax x y) n -> Z) =>
+    peak_max x y hx hy Z (fun (n : Count) (hn : IsCount n) (l : LeN x n) (r : LeN y n) (u : LeastUpper x y n) =>
+      k n hn (fun (W : Prop) (j : IsCount n -> LeN x n -> LeN y n -> LeastUpper x y n -> W) => j hn l r u)
+        (fun (m : Count) (h : SharedMax x y m) => h (EqN m n)
+          (fun (hm : IsCount m) (s : LeN x m) (t : LeN y m) (v : LeastUpper x y m) =>
+            nat_le_antisymm m n hm (v n l r) (u m s t))))
+theorem sumOver_max_value : forall (R : Type) (f : Cost R) (g : Cost R) (rs : Resources R),
+    IsCost R f -> IsCost R g -> IsResources R rs -> AmountValue (sumOverMax R f g rs)
+  by term fun (R : Type) (f : Cost R) (g : Cost R) (rs : Resources R)
+    (hf : IsCost R f) (hg : IsCost R g) (h : IsResources R rs) =>
+    h (fun (t : Resources R) => AmountValue (sumOverMax R f g t)) (amount_value zeroN is_zero)
+      (fun (r : R) (t : Resources R) => amount_add_value (SharedMax (f r) (g r)) (sumOverMax R f g t)
+        (shared_max_value (f r) (g r) (hf r) (hg r)))
+theorem combine_total_value : forall (R : Type) (a : Share R) (b : Share R) (rs : Resources R),
+    IsCount (owned R a) -> IsCount (owned R b) -> IsCost R (shared R a) -> IsCost R (shared R b) ->
+    IsResources R rs -> AmountValue (combineTotal R a b rs)
+  by term fun (R : Type) (a : Share R) (b : Share R) (rs : Resources R)
+    (ha : IsCount (owned R a)) (hb : IsCount (owned R b)) (hf : IsCost R (shared R a))
+    (hg : IsCost R (shared R b)) (h : IsResources R rs) =>
+    amount_add_value (EqN (addN (owned R a) (owned R b))) (sumOverMax R (shared R a) (shared R b) rs)
+      (amount_value (addN (owned R a) (owned R b)) (is_add (owned R a) (owned R b) ha hb))
+      (sumOver_max_value R (shared R a) (shared R b) rs hf hg h)
+
+# No function equality is needed. Equal readings at this one region force
+# its maximum to be the first reading, even if the vectors differ elsewhere.
+theorem shared_max_idem : forall (x : Count) (y : Count), EqN y x -> AmountEq (SharedMax x y) x
+  by term fun (x : Count) (y : Count) (e : EqN y x) (n : Count) (h : SharedMax x y n) =>
+    h (EqN n x) (fun (hn : IsCount n) (l : LeN x n) (r : LeN y n) (u : LeastUpper x y n) =>
+      nat_le_antisymm n x hn (u x (nat_le_refl x) (e (LeN y) (nat_le_refl y))) l)
+theorem sumOver_max_idem : forall (R : Type) (f : Cost R) (g : Cost R) (rs : Resources R),
+    EqCost R g f -> IsResources R rs -> AmountEq (sumOverMax R f g rs) (sumOver R f rs)
+  by term fun (R : Type) (f : Cost R) (g : Cost R) (rs : Resources R) (e : EqCost R g f) (h : IsResources R rs) =>
+    h (fun (t : Resources R) => AmountEq (sumOverMax R f g t) (sumOver R f t)) (amount_eq zeroN)
+      (fun (r : R) (t : Resources R) =>
+        amount_add_eq (SharedMax (f r) (g r)) (sumOverMax R f g t) (f r) (sumOver R f t)
+          (shared_max_idem (f r) (g r) (e r)))
+theorem combine_shared_idem : forall (R : Type) (a : Share R) (b : Share R) (rs : Resources R),
+    EqCost R (shared R b) (shared R a) -> IsResources R rs ->
+    AmountEq (combineTotal R a b rs) (addN (addN (owned R a) (owned R b)) (sumOver R (shared R a) rs))
+  by term fun (R : Type) (a : Share R) (b : Share R) (rs : Resources R)
+    (e : EqCost R (shared R b) (shared R a)) (h : IsResources R rs) =>
+    amount_add_eq (EqN (addN (owned R a) (owned R b))) (sumOverMax R (shared R a) (shared R b) rs)
+      (addN (owned R a) (owned R b)) (sumOver R (shared R a) rs) (amount_eq (addN (owned R a) (owned R b)))
+      (sumOver_max_idem R (shared R a) (shared R b) rs e h)
+
+def AmountLe : ByteAmount -> Count -> Prop := fun (p : ByteAmount) (x : Count) =>
+  forall (n : Count), p n -> LeN n x
+theorem amount_le_self : forall (x : Count), AmountLe (EqN x) x
+  by term fun (x : Count) (n : Count) (e : EqN x n) => e (fun (m : Count) => LeN m x) (nat_le_refl x)
+theorem shared_max_le : forall (x : Count) (y : Count), IsCount x -> IsCount y ->
+    AmountLe (SharedMax x y) (addN x y)
+  by term fun (x : Count) (y : Count) (hx : IsCount x) (hy : IsCount y) (n : Count) (h : SharedMax x y n) =>
+    h (LeN n (addN x y)) (fun (hn : IsCount n) (l : LeN x n) (r : LeN y n) (u : LeastUpper x y n) =>
+      u (addN x y) (nat_le_add_right x y hx hy) (nat_le_add_left x y hx hy))
+
+# Keep the left tail sum generated so the right head can commute past it.
+# The same shuffle puts the two owned counts beside their respective sums.
+def ShareBound : ByteAmount -> Count -> Count -> Prop := fun (p : ByteAmount) (x : Count) (y : Count) =>
+  Both (IsCount x) (AmountLe p (addN x y))
+theorem share_bound_add : forall (p : ByteAmount) (q : ByteAmount) (a : Count) (b : Count) (c : Count) (d : Count),
+    IsCount a -> IsCount b -> AmountLe p (addN a b) -> ShareBound q c d ->
+    ShareBound (amountAdd p q) (addN a c) (addN b d)
+  by term fun (p : ByteAmount) (q : ByteAmount) (a : Count) (b : Count) (c : Count) (d : Count)
+    (ha : IsCount a) (hb : IsCount b) (l : AmountLe p (addN a b)) (tail : ShareBound q c d) =>
+    tail (ShareBound (amountAdd p q) (addN a c) (addN b d)) (fun (hc : IsCount c) (r : AmountLe q (addN c d)) =>
+      both_intro (IsCount (addN a c)) (AmountLe (amountAdd p q) (addN (addN a c) (addN b d)))
+        (is_add a c ha hc) (fun (n : Count) (h : amountAdd p q n) =>
+          h (LeN n (addN (addN a c) (addN b d)))
+            (fun (x : Count) (y : Count) (u : p x) (v : q y) (e : EqN (addN x y) n) =>
+              nat_add_shuffle a b c d hb hc (LeN n)
+                (e (fun (m : Count) => LeN m (addN (addN a b) (addN c d)))
+                  (nat_le_trans (addN x y) (addN (addN a b) y) (addN (addN a b) (addN c d))
+                    (nat_add_le_add_right x (addN a b) y (l x u))
+                    (nat_add_le_add_left y (addN c d) (addN a b) (is_add a b ha hb) (r y v)))))))
+theorem sumOver_max_bound : forall (R : Type) (f : Cost R) (g : Cost R) (rs : Resources R),
+    IsCost R f -> IsCost R g -> IsResources R rs ->
+    ShareBound (sumOverMax R f g rs) (sumOver R f rs) (sumOver R g rs)
+  by term fun (R : Type) (f : Cost R) (g : Cost R) (rs : Resources R)
+    (hf : IsCost R f) (hg : IsCost R g) (h : IsResources R rs) =>
+    h (fun (t : Resources R) => ShareBound (sumOverMax R f g t) (sumOver R f t) (sumOver R g t))
+      (both_intro (IsCount zeroN) (AmountLe (EqN zeroN) zeroN) is_zero (amount_le_self zeroN))
+      (fun (r : R) (t : Resources R) => share_bound_add (SharedMax (f r) (g r)) (sumOverMax R f g t)
+        (f r) (g r) (sumOver R f t) (sumOver R g t) (hf r) (hg r) (shared_max_le (f r) (g r) (hf r) (hg r)))
+theorem sumOver_max_le : forall (R : Type) (f : Cost R) (g : Cost R) (rs : Resources R),
+    IsCost R f -> IsCost R g -> IsResources R rs ->
+    AmountLe (sumOverMax R f g rs) (addN (sumOver R f rs) (sumOver R g rs))
+  by term fun (R : Type) (f : Cost R) (g : Cost R) (rs : Resources R)
+    (hf : IsCost R f) (hg : IsCost R g) (h : IsResources R rs) =>
+    both_right (IsCount (sumOver R f rs)) (AmountLe (sumOverMax R f g rs) (addN (sumOver R f rs) (sumOver R g rs)))
+      (sumOver_max_bound R f g rs hf hg h)
+theorem total_combine_le : forall (R : Type) (a : Share R) (b : Share R) (rs : Resources R),
+    IsCount (owned R a) -> IsCount (owned R b) -> IsCost R (shared R a) -> IsCost R (shared R b) ->
+    IsResources R rs -> AmountLe (combineTotal R a b rs) (addN (shareTotal R a rs) (shareTotal R b rs))
+  by term fun (R : Type) (a : Share R) (b : Share R) (rs : Resources R)
+    (ha : IsCount (owned R a)) (hb : IsCount (owned R b)) (hf : IsCost R (shared R a))
+    (hg : IsCost R (shared R b)) (h : IsResources R rs) =>
+    both_right (IsCount (shareTotal R a rs))
+      (AmountLe (combineTotal R a b rs) (addN (shareTotal R a rs) (shareTotal R b rs)))
+      (share_bound_add (EqN (addN (owned R a) (owned R b))) (sumOverMax R (shared R a) (shared R b) rs)
+        (owned R a) (owned R b) (sumOver R (shared R a) rs) (sumOver R (shared R b) rs) ha hb
+        (amount_le_self (addN (owned R a) (owned R b)))
+        (sumOver_max_bound R (shared R a) (shared R b) rs hf hg h))
