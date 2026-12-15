@@ -1,0 +1,95 @@
+import SysModes
+import SysCheck
+
+# Constructive totality. A negative result is a proof that acceptance
+# implies false, not a missing derivation or an exhausted fuel counter.
+theorem sys_dec_both : forall (P : Prop) (Q : Prop), SysDec P -> SysDec Q -> SysDec (Both P Q)
+  by term fun (P : Prop) (Q : Prop) (p : SysDec P) (q : SysDec Q) (Z : Prop)
+    (yes : Both P Q -> Z) (no : (Both P Q -> VoidP) -> Z) =>
+    p Z (fun (hp : P) => q Z (fun (hq : Q) => yes (both_intro P Q hp hq))
+      (fun (bad : Q -> VoidP) => no (fun (h : Both P Q) => bad (both_right P Q h))))
+      (fun (bad : P -> VoidP) => no (fun (h : Both P Q) => bad (both_left P Q h)))
+theorem sys_dec_only : forall (q : SysMode), SysState q -> forall (P : Prop),
+    SysDec P -> SysDec (sysOnly q P)
+  by term fun (q : SysMode) (hq : SysState q) (P : Prop) (h : SysDec P) =>
+    hq (fun (m : SysMode) => SysDec (sysOnly m P)) h
+      (sys_no VoidP) (sys_no VoidP) (sys_no VoidP) (sys_no VoidP)
+      (fun (k : Count) (hk : IsCount k) => sys_no VoidP)
+      (fun (k : Count) (o : Count) (hk : IsCount k) => sys_no VoidP)
+      (fun (k : Count) (o : Count) (a : Count) (hk : IsCount k) => sys_no VoidP)
+      (fun (k : Count) (o : Count) (a : Count) (b : Count) (hk : IsCount k) => sys_no VoidP)
+
+# Numeric fields held in registers 17..19 are constructor-generated too.
+def SysFields : SysMode -> Prop := fun (q : SysMode) =>
+  q SysPass SysPass SysPass SysPass SysPass (fun (k : Count) => SysPass)
+    (fun (k : Count) (o : Count) => IsCount o)
+    (fun (k : Count) (o : Count) (a : Count) => Both (IsCount o) (IsCount a))
+    (fun (k : Count) (o : Count) (a : Count) (b : Count) => Both (Both (IsCount o) (IsCount a)) (IsCount b))
+def SysTotal : SysAct -> Prop := fun (f : SysAct) => forall (n : Count), IsCount n ->
+  forall (q : SysMode), SysState q -> SysFields q -> SysDec (f n q)
+theorem sys_dec_end : SysTotal sysFinish
+  by term fun (n : Count) (hn : IsCount n) (q : SysMode) (hq : SysState q) (d : SysFields q) =>
+    sys_dec_only q hq (EqN n zeroN)
+      (sys_cases (fun (k : Count) => SysDec (EqN k zeroN))
+        (sys_yes (EqN zeroN zeroN) (EqN zeroN zeroN) (nat_refl zeroN))
+        (fun (k : Count) (hk : IsCount k) (Z : Prop) (yes : EqN (succN k) zeroN -> Z)
+          (no : (EqN (succN k) zeroN -> VoidP) -> Z) =>
+          no (fun (e : EqN (succN k) zeroN) => e NonzeroN sys_pass)) n hn)
+
+theorem sys_dec_open : forall (k : SysKey), SysKeyword k -> forall (f : SysAct), SysTotal f ->
+    forall (n : Count), IsCount n -> SysDec (sysOpen k f n)
+  by term fun (k : SysKey) (hk : SysKeyword k) (f : SysAct) (h : SysTotal f) (n : Count) (hn : IsCount n) =>
+    hk (fun (x : SysKey) => SysDec (sysOpen x f n))
+      (h (succN (succN n)) (is_succ (succN n) (is_succ n hn)) sysB sys_mode_B sys_pass)
+      (h (succN (succN n)) (is_succ (succN n) (is_succ n hn)) sysD1 sys_mode_D1 sys_pass)
+      (h (succN n) (is_succ n hn) sysD1 sys_mode_D1 sys_pass)
+      (h n hn sysH sys_mode_H sys_pass) (h n hn sysD2 sys_mode_D2 sys_pass)
+      (h n hn sysD3 sys_mode_D3 sys_pass) (h n hn sysD3 sys_mode_D3 sys_pass)
+      (h n hn sysD2 sys_mode_D2 sys_pass) (h n hn sysD2 sys_mode_D2 sys_pass) (h n hn sysB sys_mode_B sys_pass)
+theorem sys_dec_kw : forall (k : SysKey), SysKeyword k -> forall (f : SysAct),
+    SysTotal f -> SysTotal (sysKeyword k f)
+  by term fun (k : SysKey) (hk : SysKeyword k) (f : SysAct) (h : SysTotal f)
+    (n : Count) (hn : IsCount n) (q : SysMode) (hq : SysState q) (d : SysFields q) =>
+    sys_dec_only q hq (zeroTag n VoidP (sysOpen k f (predN n)))
+      (sys_cases (fun (m : Count) => SysDec (zeroTag m VoidP (sysOpen k f (predN m)))) (sys_no VoidP)
+        (fun (m : Count) (hm : IsCount m) => nat_symm (predN (succN m)) m (nat_pred_succ m hm)
+          (fun (u : Count) => SysDec (sysOpen k f u)) (sys_dec_open k hk f h m hm)) n hn)
+
+theorem sys_dec_begin : forall (f : SysAct), SysTotal f -> forall (n : Count), IsCount n ->
+    forall (k : Count), IsCount k -> SysDec (sysBegin f n k)
+  by term fun (f : SysAct) (h : SysTotal f) (n : Count) (hn : IsCount n) =>
+    sys_cases (fun (k : Count) => SysDec (sysBegin f n k)) (h n hn sysB sys_mode_B sys_pass)
+      (fun (k : Count) (hk : IsCount k) => nat_symm (predN (succN k)) k (nat_pred_succ k hk)
+        (fun (m : Count) => SysDec (f n (sysRaw m))) (h n hn (sysRaw k) (sys_mode_Raw k hk) sys_pass))
+theorem sys_dec_num : forall (v : Count), IsCount v -> forall (f : SysAct),
+    SysTotal f -> SysTotal (sysNumber v f)
+  by term fun (v : Count) (hv : IsCount v) (f : SysAct) (h : SysTotal f)
+    (n : Count) (hn : IsCount n) (q : SysMode) (hq : SysState q) =>
+    hq (fun (m : SysMode) => SysFields m -> SysDec (sysNumber v f n m))
+      (fun (d : SysPass) => sys_no VoidP)
+      (fun (d : SysPass) => h n hn sysB sys_mode_B sys_pass)
+      (fun (d : SysPass) => h n hn sysD1 sys_mode_D1 sys_pass)
+      (fun (d : SysPass) => h n hn sysD2 sys_mode_D2 sys_pass)
+      (fun (d : SysPass) => sys_dec_begin f h n hn v hv)
+      (fun (k : Count) (hk : IsCount k) (d : SysPass) => h n hn (sysOne k v) (sys_mode_One k v hk) hv)
+      (fun (k : Count) (o : Count) (hk : IsCount k) (ho : IsCount o) =>
+        h n hn (sysTwo k o v) (sys_mode_Two k o v hk) (both_intro (IsCount o) (IsCount v) ho hv))
+      (fun (k : Count) (o : Count) (a : Count) (hk : IsCount k) (d : Both (IsCount o) (IsCount a)) =>
+        h n hn (sysThree k o a v) (sys_mode_Three k o a v hk)
+          (both_intro (Both (IsCount o) (IsCount a)) (IsCount v) d hv))
+      (fun (k : Count) (o : Count) (a : Count) (b : Count) (hk : IsCount k)
+        (d : Both (Both (IsCount o) (IsCount a)) (IsCount b)) =>
+        d (SysDec (sysNumber v f n (sysThree k o a b)))
+          (fun (p : Both (IsCount o) (IsCount a)) (hb : IsCount b) =>
+            sys_dec_both (SysCanonical (record o a b v)) (sysBegin f n k)
+              (sys_dec_canonical o a b v (both_left (IsCount o) (IsCount a) p)
+                (both_right (IsCount o) (IsCount a) p) hb hv)
+              (sys_dec_begin f h n hn k hk)))
+
+theorem sys_dec_run : forall (t : SysTokens), SysStream t -> SysTotal (sysRun t)
+  by term fun (t : SysTokens) (ht : SysStream t) => ht (fun (u : SysTokens) => SysTotal (sysRun u))
+    sys_dec_end (fun (k : SysKey) (u : SysTokens) (hk : SysKeyword k) => sys_dec_kw k hk (sysRun u))
+      (fun (v : Count) (u : SysTokens) (hv : IsCount v) => sys_dec_num v hv (sysRun u))
+theorem sys_decide : forall (t : SysTokens), SysStream t -> SysDec (SysAccept t)
+  by term fun (t : SysTokens) (ht : SysStream t) =>
+    sys_dec_run t ht w1 (is_succ zeroN is_zero) sysB sys_mode_B sys_pass

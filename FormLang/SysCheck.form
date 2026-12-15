@@ -1,0 +1,145 @@
+import SysWire
+
+# A separate executable (by beta reduction) test for canonical records,
+# mirroring the comparisons in SysCanonical.check. All unmatched tags fail.
+def SysPass : Prop := VoidP -> VoidP
+theorem sys_pass : SysPass by term fun (v : VoidP) => v
+def sysPad : Count -> Prop -> Prop := fun (v : Count) (p : Prop) => zeroTag v p VoidP
+def sysSign : Count -> Count -> Prop := fun (s : Count) (m : Count) =>
+  zeroTag s SysPass (sysPad (predN s) (zeroTag m VoidP SysPass))
+def sysTest : Count -> Count -> Count -> Count -> Prop :=
+  fun (o : Count) (a : Count) (b : Count) (c : Count) => o Tags tagNext tag0 Prop
+    (sysPad c SysPass) SysPass SysPass (sysPad c SysPass) (sysPad c SysPass)
+    (sysPad a (sysPad b (sysPad c SysPass))) (sysSign b c) (sysPad c (sysSign a b))
+    (widthI c SysPass) (widthI c SysPass) VoidP
+def sysTestRecord : Record -> Prop := fun (w : Record) => sysTest (opcode w) (argA w) (argB w) (argC w)
+theorem sys_width_pass : forall (c : Count), SW c -> widthI c SysPass
+  by term fun (c : Count) (h : SW c) => h (fun (k : Count) => widthI k SysPass) sys_pass sys_pass sys_pass
+theorem sys_record_test : forall (w : Record), SysCanonical w -> sysTestRecord w
+  by term fun (w : Record) (h : SysCanonical w) => h sysTestRecord
+    (fun (a : Count) (b : Count) => sys_pass)
+    (fun (a : Count) (b : Count) (c : Count) => sys_pass)
+    (fun (a : Count) (b : Count) (c : Count) => sys_pass)
+    (fun (a : Count) (b : Count) => sys_pass) (fun (a : Count) (b : Count) => sys_pass) sys_pass
+    (fun (a : Count) (c : Count) => sys_pass) (fun (a : Count) (k : Count) (hk : IsCount k) => sys_pass)
+    (fun (b : Count) => sys_pass) (fun (k : Count) (hk : IsCount k) => sys_pass)
+    (fun (c : Count) (h : SW c) (a : Count) (b : Count) => sys_width_pass c h)
+    (fun (c : Count) (h : SW c) (a : Count) (b : Count) => sys_width_pass c h)
+
+# Success produces a witness of P. Failure refutes the independent test T.
+def SysSplit : Prop -> Prop -> Prop := fun (P : Prop) (T : Prop) =>
+  forall (Z : Prop), (P -> Z) -> ((T -> VoidP) -> Z) -> Z
+def SysDec : Prop -> Prop := fun (P : Prop) => SysSplit P P
+theorem sys_yes : forall (P : Prop) (T : Prop), P -> SysSplit P T
+  by term fun (P : Prop) (T : Prop) (h : P) (Z : Prop) (yes : P -> Z) (no : (T -> VoidP) -> Z) => yes h
+theorem sys_no : forall (P : Prop), SysSplit P VoidP
+  by term fun (P : Prop) (Z : Prop) (yes : P -> Z) (no : (VoidP -> VoidP) -> Z) => no sys_pass
+theorem sys_cases : forall (P : Count -> Prop), P zeroN ->
+    (forall (m : Count), IsCount m -> P (succN m)) -> forall (n : Count), IsCount n -> P n
+  by term fun (P : Count -> Prop) (z : P zeroN) (s : forall (m : Count), IsCount m -> P (succN m)) =>
+    count_ind P z (fun (m : Count) (hm : IsCount m) (ih : P m) => s m hm)
+theorem sys_guard : forall (P : Count -> Prop) (T : Prop), SysSplit (P zeroN) T ->
+    forall (v : Count), IsCount v -> SysSplit (P v) (sysPad v T)
+  by term fun (P : Count -> Prop) (T : Prop) (h : SysSplit (P zeroN) T) =>
+    sys_cases (fun (v : Count) => SysSplit (P v) (sysPad v T)) h
+      (fun (n : Count) (hn : IsCount n) => sys_no (P (succN n)))
+
+# For sign one dispatch on the magnitude. In particular (1,0) does
+# not fall through to an alternative spelling of the forward jump.
+theorem sys_sign_cases : forall (P : Count -> Count -> Prop),
+    (forall (m : Count), P zeroN m) -> (forall (k : Count), IsCount k -> P w1 (succN k)) ->
+    forall (s : Count) (m : Count), IsCount s -> IsCount m -> SysSplit (P s m) (sysSign s m)
+  by term fun (P : Count -> Count -> Prop) (pos : forall (m : Count), P zeroN m)
+    (neg : forall (k : Count), IsCount k -> P w1 (succN k))
+    (s : Count) (m : Count) (hs : IsCount s) (hm : IsCount m) =>
+    sys_cases (fun (v : Count) => SysSplit (P v m) (sysSign v m))
+      (sys_yes (P zeroN m) SysPass (pos m))
+      (sys_cases (fun (u : Count) => SysSplit (P (succN u) m) (sysSign (succN u) m))
+        (sys_cases (fun (x : Count) => SysSplit (P w1 x) (sysSign w1 x))
+          (sys_no (P w1 zeroN))
+          (fun (k : Count) (hk : IsCount k) => sys_yes (P w1 (succN k)) SysPass (neg k hk)) m hm)
+        (fun (k : Count) (hk : IsCount k) => sys_no (P (succN (succN k)) m))) s hs
+
+theorem sys_width_cases : forall (P : Count -> Prop), (forall (c : Count), SW c -> P c) ->
+    forall (c : Count), IsCount c -> SysSplit (P c) (widthI c SysPass)
+  by term fun (P : Count -> Prop) (good : forall (c : Count), SW c -> P c) =>
+    sys_cases (fun (c : Count) => SysSplit (P c) (widthI c SysPass))
+      (sys_yes (P zeroN) SysPass (good zeroN sw1))
+      (sys_cases (fun (c : Count) => SysSplit (P (succN c)) (widthI (succN c) SysPass))
+        (sys_yes (P w1) SysPass (good w1 sw2))
+        (sys_cases (fun (c : Count) => SysSplit (P (addN w2 c)) (widthI (addN w2 c) SysPass))
+          (sys_yes (P w2) SysPass (good w2 sw4))
+          (fun (k : Count) (hk : IsCount k) (Z : Prop) (yes : P (addN w3 k) -> Z)
+            (no : (widthI (addN w3 k) SysPass -> VoidP) -> Z) =>
+            no (hk (fun (m : Count) => widthI (addN w3 m) SysPass -> VoidP) sys_pass
+              (fun (m : Count) (ih : widthI (addN w3 m) SysPass -> VoidP) => ih)))))
+
+theorem sys_op_cases : forall (P : Count -> Prop),
+    P zeroN -> P w1 -> P w2 -> P w3 -> P w4 -> P w5 -> P w6 -> P w7 -> P w8 -> P w9 ->
+    (forall (k : Count), IsCount k -> P (addN (succN w9) k)) -> forall (o : Count), IsCount o -> P o
+  by term fun (P : Count -> Prop) (a : P zeroN) (b : P w1) (c : P w2) (d : P w3) (e : P w4)
+    (f : P w5) (g : P w6) (h : P w7) (i : P w8) (j : P w9)
+    (x : forall (k : Count), IsCount k -> P (addN (succN w9) k)) =>
+    sys_cases P a (sys_cases (fun (k : Count) => P (succN k)) b
+      (sys_cases (fun (k : Count) => P (addN w2 k)) c
+        (sys_cases (fun (k : Count) => P (addN w3 k)) d
+          (sys_cases (fun (k : Count) => P (addN w4 k)) e
+            (sys_cases (fun (k : Count) => P (addN w5 k)) f
+              (sys_cases (fun (k : Count) => P (addN w6 k)) g
+                (sys_cases (fun (k : Count) => P (addN w7 k)) h
+                  (sys_cases (fun (k : Count) => P (addN w8 k)) i
+                    (sys_cases (fun (k : Count) => P (addN w9 k)) j x)))))))))
+
+def SysRead : Count -> Count -> Count -> Count -> Prop :=
+  fun (o : Count) (a : Count) (b : Count) (c : Count) => SysDecoded (record o a b c)
+theorem sys_check_cases : forall (o : Count) (a : Count) (b : Count) (c : Count),
+    IsCount o -> IsCount a -> IsCount b -> IsCount c -> SysSplit (SysRead o a b c) (sysTest o a b c)
+  by term fun (o : Count) (a : Count) (b : Count) (c : Count)
+    (ho : IsCount o) (ha : IsCount a) (hb : IsCount b) (hc : IsCount c) =>
+    sys_op_cases (fun (v : Count) => SysSplit (SysRead v a b c) (sysTest v a b c))
+      (sys_guard (SysRead zeroN a b) SysPass
+        (sys_yes (SysRead zeroN a b zeroN) SysPass (sys_encode_basic (li a b) (wire_li a b))) c hc)
+      (sys_yes (SysRead w1 a b c) SysPass (sys_encode_basic (addI a b c) (wire_add a b c)))
+      (sys_yes (SysRead w2 a b c) SysPass (sys_encode_basic (subI a b c) (wire_sub a b c)))
+      (sys_guard (SysRead w3 a b) SysPass
+        (sys_yes (SysRead w3 a b zeroN) SysPass (sys_encode_basic (ld a b) (wire_ld a b))) c hc)
+      (sys_guard (SysRead w4 a b) SysPass
+        (sys_yes (SysRead w4 a b zeroN) SysPass (sys_encode_basic (st a b) (wire_st a b))) c hc)
+      (sys_guard (fun (x : Count) => SysRead w5 x b c) (sysPad b (sysPad c SysPass))
+        (sys_guard (fun (y : Count) => SysRead w5 zeroN y c) (sysPad c SysPass)
+          (sys_guard (SysRead w5 zeroN zeroN) SysPass
+            (sys_yes (SysRead w5 zeroN zeroN zeroN) SysPass (sys_encode_basic fence wire_fence)) c hc) b hb) a ha)
+      (sys_sign_cases (SysRead w6 a)
+        (fun (m : Count) => sys_encode_wire (bz a m) (wire_bz a m))
+        (fun (k : Count) (hk : IsCount k) => sys_encode_wire (bzBack a k) (wire_bz_back a k hk)) b c hb hc)
+      (sys_guard (SysRead w7 a b) (sysSign a b)
+        (sys_sign_cases (fun (s : Count) (m : Count) => SysRead w7 s m zeroN)
+          (fun (m : Count) => sys_encode_wire (jmp m) (wire_jmp m))
+          (fun (k : Count) (hk : IsCount k) => sys_encode_wire (back k) (wire_back k hk)) a b ha hb) c hc)
+      (sys_width_cases (SysRead w8 a b)
+        (fun (v : Count) (h : SW v) => sys_encode_basic (ldw v a b) (wire_ldw v h a b)) c hc)
+      (sys_width_cases (SysRead w9 a b)
+        (fun (v : Count) (h : SW v) => sys_encode_basic (stw v a b) (wire_stw v h a b)) c hc)
+      (fun (k : Count) (hk : IsCount k) (Z : Prop) (yes : SysRead (addN (succN w9) k) a b c -> Z)
+        (no : (sysTest (addN (succN w9) k) a b c -> VoidP) -> Z) =>
+        no (hk (fun (m : Count) => sysTest (addN (succN w9) m) a b c -> VoidP) sys_pass
+          (fun (m : Count) (ih : sysTest (addN (succN w9) m) a b c -> VoidP) => ih))) o ho
+
+theorem sys_read_canonical : forall (w : Record), SysDecoded w -> SysCanonical w
+  by term fun (w : Record) (h : SysDecoded w) => h (SysCanonical w) (sys_round_canonical w)
+theorem sys_test_canonical : forall (o : Count) (a : Count) (b : Count) (c : Count),
+    IsCount o -> IsCount a -> IsCount b -> IsCount c -> sysTest o a b c -> SysCanonical (record o a b c)
+  by term fun (o : Count) (a : Count) (b : Count) (c : Count)
+    (ho : IsCount o) (ha : IsCount a) (hb : IsCount b) (hc : IsCount c) (pass : sysTest o a b c) =>
+    sys_check_cases o a b c ho ha hb hc (SysCanonical (record o a b c))
+      (sys_read_canonical (record o a b c))
+      (fun (fail : sysTest o a b c -> VoidP) => fail pass (SysCanonical (record o a b c)))
+theorem sys_dec_canonical : forall (o : Count) (a : Count) (b : Count) (c : Count),
+    IsCount o -> IsCount a -> IsCount b -> IsCount c -> SysDec (SysCanonical (record o a b c))
+  by term fun (o : Count) (a : Count) (b : Count) (c : Count)
+    (ho : IsCount o) (ha : IsCount a) (hb : IsCount b) (hc : IsCount c) (Z : Prop)
+    (yes : SysCanonical (record o a b c) -> Z) (no : (SysCanonical (record o a b c) -> VoidP) -> Z) =>
+    sys_check_cases o a b c ho ha hb hc Z
+      (fun (p : SysRead o a b c) => yes (sys_read_canonical (record o a b c) p))
+      (fun (fail : sysTest o a b c -> VoidP) =>
+        no (fun (h : SysCanonical (record o a b c)) => fail (sys_record_test (record o a b c) h)))
