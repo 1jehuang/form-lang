@@ -254,12 +254,12 @@ theorem decoded (ok : ServicePilotHandler.check b) :
   decide +kernel
 
 /-- Only a checked retirement takes this edge. The decoded displacement
-selects the callee, and the decoded return address is pushed by `call`. -/
+selects the callee. After the timer-only DEC, `call` pushes the decoded return PC. -/
 def invokeEnd (b : ByteArray) (irq : XSt) : Option (Nat × XSt) := do
   let result ← ServicePilotHandler.handle b irq
   guard (result.dest = .retire)
   let c ← site b
-  return (c.target, BootCallSite.call (BootSerialAccess.caller irq) c.ra)
+  return (c.target, BootCallSite.call (charge (BootSerialAccess.caller irq)) c.ra)
 
 def endService (y : XSt) : XSt := BootCallSite.call (y.set 3 (y.m.mem current)) 0x100307
 
@@ -267,6 +267,16 @@ theorem Retired.issued (r : Retired b x u gf) :
     invokeEnd b (entry x u gf) = some (0x10051d, endService (save (entry x u gf))) := by
   unfold invokeEnd
   rw [r.handle, decoded r.checked]
+  have sp := r.saved.sp
+  have vec := r.frame.vector
+  unfold BootSerialAccess.caller
+  generalize save (entry x u gf) = y at sp vec ⊢
+  let a := y.set 3 (y.m.mem current)
+  change some (0x10051d, BootCallSite.call (charge a) 0x100307) = _
+  have v : a.m.mem (a.r RSP + 120) = 129 := by
+    change y.m.mem (y.r RSP + 120) = _
+    rw [sp]; exact vec
+  rw [charge, v, ite_eq_right (by decide : 129 ≠ 32)]
   rfl
 
 private theorem Supervisor.call (h : Supervisor b x) (ra : Nat)
@@ -342,5 +352,85 @@ theorem Retired.terminal (r : Retired b x u gf) (term : ServicePilotTerminal.che
         show 0x10cf50+88 = BootInterrupt.frame false+120 - 8*(3+1) by decide]
     exact ⟨results 0 (by decide), results 3 (by decide)⟩
   · rw [ServicePilotTerminal.destination term, ite_eq_left allowed]
+
+/-- Each push decrements RSP independently of the store translation. -/
+private theorem push_sp (rs : List Nat) (s : XSt) :
+    (execL (rs.map .push) s).r RSP = s.r RSP - 8 * rs.length := by
+  induction rs generalizing s with
+  | nil => simp [execL]
+  | cons q rs ih =>
+    have step : (exec1 (.push q) s).r RSP = s.r RSP - 8 := by
+      simp only [exec1, x86, XSt.r, X86.step]
+      split <;> simp [XSt.set, X86.upd]
+    change (execL (rs.map .push) (exec1 (.push q) s)).r RSP = _
+    rw [ih, step, List.length_cons]; omega
+
+/-- A charged timer retires A but cannot match the requested software exit. -/
+structure Expired (b : ByteArray) (irq z : XSt) : Prop where
+  issued : invokeEnd b irq = some (0x10051d, z)
+  sp : z.r RSP = 0x10cf48
+  df : z.df = false
+  ticks : z.m.mem (token false + 40) = 0
+  expected : z.m.mem 0x117000 = 129
+  vector : z.m.mem (z.r RSP + 128) = 32
+  refused : ¬ServicePilotTerminal.allowed z
+  branch : ServicePilotTerminal.branch b z = some 0x100629
+
+private theorem expired_saved {irq : XSt} (term : ServicePilotTerminal.check b)
+    (h : Saved irq y false) (timer : irq.m.mem (irq.r RSP) = 32)
+    (one : irq.m.mem (token false + 40) = 1) (wanted : irq.m.mem 0x117000 = 129)
+    (orig : irq.r RSP = frame false + 120)
+    (issue : invokeEnd b irq = some (0x10051d,
+      BootCallSite.call (charge (y.set 3 (y.m.mem current))) 0x100307)) :
+    ∃ z, Expired b irq z := by
+  let a := y.set 3 (y.m.mem current)
+  have sp : a.r RSP = frame false := h.sp
+  have vec : a.m.mem (frame false + 120) = 32 := (h.fields 0).trans timer
+  have exp : a.m.mem 0x117000 = 129 := by
+    have e := h.fields (0x117000 - (frame false + 120))
+    rw [orig] at e
+    exact e.trans wanted
+  have job : a.r 3 = token false := h.active
+  have budget : a.m.mem (token false + 40) = 1 := h.budget.trans one
+  let d := a.setM (token false + 40) 0
+  have charged : charge a = d := by
+    rw [charge, sp, vec, ite_eq_left rfl, job, budget, show dec 1 = 0 by decide]
+  have loc : d.r RSP - 8 = 0x10cf48 := by change a.r RSP - 8 = _; rw [sp]; rfl
+  have hit : Dispatch.Low.Hit d.m (d.r RSP - 8) true := by rw [loc]; exact h.stackPage true
+  obtain ⟨rsp, _, df, mem, _⟩ := BootCallSite.call_step d 0x100307 hit
+  rw [loc] at rsp mem
+  rw [charged] at issue
+  generalize BootCallSite.call d 0x100307 = z at issue rsp df mem
+  have keep (p : Nat) (ns : p ≠ 0x10cf48) (nt : p ≠ token false + 40) :
+      z.m.mem p = a.m.mem p := by
+    rw [mem, X86.upd, ite_eq_right ns]
+    change X86.upd a.m.mem (token false + 40) 0 p = _
+    rw [X86.upd, ite_eq_right nt]
+  have expected : z.m.mem 0x117000 = 129 :=
+    (keep _ (by decide) (by decide)).trans exp
+  have vector : z.m.mem (z.r RSP + 128) = 32 := by
+    rw [rsp, show 0x10cf48 + 128 = frame false + 120 by decide]
+    exact (keep _ (by decide) (by decide)).trans vec
+  have refused : ¬ServicePilotTerminal.allowed z := by
+    intro allow
+    exact (by decide : 32 ≠ 129) (vector.symm.trans (allow.1.trans expected))
+  refine ⟨z, issue, rsp, df.trans h.df, ?_, expected, vector, refused, ?_⟩
+  · rw [mem, X86.upd, ite_eq_right (by decide : token false + 40 ≠ 0x10cf48)]
+    rfl
+  · rw [ServicePilotTerminal.destination term, ite_eq_right refused]
+
+theorem expired {irq : XSt} (ok : ServicePilotHandler.check b) (term : ServicePilotTerminal.check b)
+    (h : Saved irq (save irq) false) (timer : irq.m.mem (irq.r RSP) = 32)
+    (one : irq.m.mem (token false + 40) = 1) (wanted : irq.m.mem 0x117000 = 129)
+    (r : ServicePilotHandler.handle b irq = some ⟨.retire, true, 0⟩) : ∃ z, Expired b irq z := by
+  have orig : irq.r RSP = frame false + 120 := by
+    have e := (push_sp regs (cld irq)).symm.trans h.sp
+    change irq.r RSP - 120 = frame false at e
+    rw [frame_val] at e ⊢; omega
+  have issue : invokeEnd b irq = some (0x10051d,
+      BootCallSite.call (charge ((save irq).set 3 ((save irq).m.mem current))) 0x100307) := by
+    unfold invokeEnd
+    rw [r, decoded ok]; rfl
+  exact expired_saved term h timer one wanted orig issue
 
 end FormLang.Architecture.ServicePilotExitBridge
