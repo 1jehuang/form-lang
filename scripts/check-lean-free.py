@@ -15,10 +15,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ('bootstrap.sh', 'form_source.py', 'check-form-bootstrap.py',
            'native-build.py', 'native_artifact.py', 'rv64_guest.py', 'compile-image.sh',
-           'bootstrap-rebuild.py')
+           'native-replay.py')
 INPUTS = ('registers-seed.form', 'registers.form', 'logic.form', 'logic_source.form',
           'affine.form', 'affine_source.form',
-          'parse.form', 'term.form', 'native.form', 'native.elf',
+          'parse.form', 'term.form', 'replay.form', 'native.form', 'native.elf',
           'native.sha256', 'seed.elf', 'pipeline.form', 'stage1.form', 'compiler.sha256',
           'stage2.sha256', 'replay.sha256')
 

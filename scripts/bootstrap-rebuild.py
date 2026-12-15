@@ -1,4 +1,4 @@
-"""Lean-free development harness for the shipped stage1 subset of Form ISA.
+"""Test-only reference interpreter for the shipped stage1 subset of Form ISA.
 
 The image is instruction memory, not a program to compare against here.
 See SelfHost.ser, Sys/Encode.lean and Isa.execB/stepI.

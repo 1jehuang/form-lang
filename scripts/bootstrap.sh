@@ -27,14 +27,14 @@ scripts/compile-image.sh bootstrap/pipeline.form "$O/compiler2.bin" "$O/native3.
 digest=$(cat bootstrap/compiler.sha256)
 [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo 'invalid compiler digest' >&2; exit 1; }
 (cd "$O" && printf '%s  compiler2.bin\n' "$digest" | sha256sum --check)
-python3 scripts/bootstrap-rebuild.py --replay "$O/compiler2.bin" bootstrap/pipeline.form "$O/compiler3.bin"
+python3 scripts/native-replay.py --replay "$O/compiler2.bin" bootstrap/pipeline.form "$O/compiler3.bin" "$O/native3.elf"
 cmp "$O/compiler2.bin" "$O/compiler3.bin"
-python3 scripts/bootstrap-rebuild.py --replay "$O/compiler3.bin" bootstrap/stage1.form "$O/stage2.bin"
+python3 scripts/native-replay.py --replay "$O/compiler3.bin" bootstrap/stage1.form "$O/stage2.bin" "$O/native3.elf"
 digest=$(cat bootstrap/stage2.sha256)
 [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "invalid stage2 digest" >&2; exit 1; }
 (cd "$O" && printf '%s  stage2.bin\n' "$digest" | sha256sum --check)
 scripts/native-build.py --kind serialized bootstrap/stage1.form "$O/stage1.ser" "$O/native3.elf"
-python3 scripts/bootstrap-rebuild.py --serialized "$O/stage2.bin" "$O/stage1.ser" "$O/stage3.bin"
+python3 scripts/native-replay.py --serialized "$O/stage2.bin" "$O/stage1.ser" "$O/stage3.bin" "$O/native3.elf"
 cmp "$O/stage2.bin" "$O/stage3.bin"
 if $reference; then
   python3 scripts/bootstrap-controls.py "$O/stage2.bin"
