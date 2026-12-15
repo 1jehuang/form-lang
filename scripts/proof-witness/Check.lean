@@ -1190,12 +1190,50 @@ private def checkPeer (w : XSt) (out : ServicePlatformFirstResume.Output) (cold 
   unless clean.ram (sp-1) == 0xa5 && clean.ram (sp+56) == 0x5a do
     throw (IO.userError "B INT overwrote adjacent sentinel")
 
+-- Replay linked bytes without the outer equality guards. Each window checks
+-- its own destination PC and must exhaust the bytes at exactly one fuel.
+open BootByteWalk (Bytes word) in
+private def checkSwitch (peer : Bool) (x : XSt) (m : Bytes)
+    (out : ServicePlatformFirstResume.Output) : IO Unit := do
+  let bytes := fun pc n => ByteArray.mk (ServiceLoader.block m pc n).toArray
+  let window := fun pc dst n (code : ByteArray) cpu ram => do
+    let run := fun k bs => ServicePlatformSwitchStep.window pc dst k bs cpu ram
+    if (run (n-1) code).isSome || (run (n+1) code).isSome then
+      throw (IO.userError s!"inexact setup fuel at {pc}")
+    -- Change the JMP displacement or MOV CR3 ModR/M, not the byte guard.
+    if pc != 0x100346 && (run n (code.set! (code.size-1) 0xff)).isSome then
+      throw (IO.userError s!"accepted setup mutation at {pc}")
+    let some result := run n code | throw (IO.userError s!"setup refused at {pc}")
+    pure result
+  let (selected,b) ← if peer then pure (x,m) else
+    window 0x10011b 0x100337 2 (bytes 0x10011b 10) x m
+  let (switched,c) ← window 0x100337 0x100346 3 (bytes 0x100337 15) selected b
+  let (ready,d) ← window 0x100346 0x10035c 3 (bytes 0x100346 22) switched c
+  unless selected.r 0 == BootPair.token peer && word c BootInterrupt.current == selected.r 0 &&
+      switched.m.cr3 == out.cpu.m.cr3 && ready.r RSP == BootInterrupt.frame peer &&
+      word d 0x1010c4 == 8*out.user.rsp0 do throw (IO.userError "wrong switch state")
+  let code := bytes 0x10035c 39
+  let s := ServicePlatformSwitchRegs.live out.cpu (BootRestore.view out.cpu peer FormLang.Sys.X86Trap.u0)
+  let run := fun bs n => ServicePlatformSwitchReturn.run bs s n
+  let some u := run code 22 | throw (IO.userError "22-step restore refused")
+  unless u.rip == out.user.rip && u.rsp == out.user.rsp && u.cs == out.user.cs &&
+      u.ss == out.user.ss && u.rflags == out.user.rflags &&
+      BootInterrupt.regs.all (fun r => u.gpr r == out.user.gpr r) do
+    throw (IO.userError "wrong decoded return")
+  if (run code 21).isSome || (run code 23).isSome then throw (IO.userError "inexact restore fuel")
+  -- MOV DS, POP R15, ADD immediate, IRETQ.
+  for j in [2,11,36,38] do
+    if (run (code.set! j 0xff) 22).isSome then throw (IO.userError s!"accepted restore mutation {j}")
+
+#print axioms checkSwitch
+
 open ServicePlatformPeerResume in
 open BootByteWalk (Bytes) in
 open ServicePlatformFirstWrites (put) in
 private def peerControls (w : XSt) (scratch : FormLang.Sys.X86Trap.St)
     (out : ServicePlatformFirstResume.Output) : IO Unit := do
   let m := ServicePlatformInitBytes.byte w
+  checkSwitch true w m out
   let flip := fun (ram : Bytes) a j => if j == a then ram j ^^^ 1 else ram j
   for wrong in [w.set 0 0x109000, { w with m := { w.m with cr3 := 0x10d000 } }] do
     if (run wrong scratch).isSome then throw (IO.userError "accepted wrong peer or incoming root")
@@ -1358,6 +1396,7 @@ private def checkFirstResume (y : XSt) : IO Unit := do
       let some out := run ram | throw (IO.userError s!"first return refused under root {root t}")
       let u := out.user
       -- Exercise every delivery. Run the extra mutations once on a poisoned frame.
+      if i == 0 && root t == root .a then checkSwitch false y ram out
       checkIntRun out (i == 0 && root t == root .a)
       unless word out.ram BootInterrupt.current == 0x109000 && out.cpu.m.cr3 == 0x103000 &&
           word out.ram 0x1010c4 == 0x10d000 && u.rsp0 == 0x10d000 / 8 &&
