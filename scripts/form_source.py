@@ -12,6 +12,11 @@ class Term:
     source: bytes
 
 
+@dataclass(frozen=True)
+class Affine:
+    source: bytes
+
+
 def declarations(data):
     """Join indented continuations only inside proof declarations."""
     pending = []
@@ -87,12 +92,6 @@ def resolve(source, data):
     return b'\n'.join(local[:boundary] + imported + local[boundary:])
 
 
-def register(digits):
-    if len(digits) > 2 or int(digits) > 26:
-        raise ValueError('expected register 0..26')
-    return int(digits)
-
-
 def parse(data, *, proof_only_allowed=False):
     # Transport the pinned bootstrap sources byte-for-byte.
     if re.fullmatch(rb'[SIWALPMRTF0-9\s]+', data) and data.strip():
@@ -147,28 +146,19 @@ def parse(data, *, proof_only_allowed=False):
                                          variable)
             proved[name] = statement
             continue
-        match = re.fullmatch(rb'theorem\s+(\w+)\s*:\s*out([0-9]+)\s*=\s*(.+?)\s+by\s+affine', line)
+        match = re.fullmatch(rb'theorem\s+(\w+)\s*:.*\s+by\s+affine', line)
         if not match:
             raise ValueError('expected Sys program followed by theorem NAME : outN = SUM by affine')
-        name, dest, expression = match.groups()
+        name = match[1]
         if name in claims:
             raise ValueError('duplicate theorem name')
-        terms = []
-        for term in expression.split(b'+'):
-            term = term.strip()
-            if re.fullmatch(rb'in[0-9]+', term):
-                terms.append((1, register(term[2:])))
-            elif term.isdigit() and len(term) <= 20 and int(term) < 2**64:
-                terms.append((0, int(term)))
-            else:
-                raise ValueError('expected input register or unsigned 64-bit constant')
-        claims[name] = (register(dest), terms)
+        claims[name] = Affine(line)
     if not body and not (proof_only_allowed and claims):
         raise ValueError('missing Form program (use --check for proof modules)')
     return b'\n'.join(body), claims
 
 
-def frames(image, claims):
+def frames(claims):
     names = [n for n, claim in claims.items() if isinstance(claim, Term)]
     if names:
         # All definitions and explicit proofs share one ordered native environment.
@@ -176,18 +166,9 @@ def frames(image, claims):
     for name, claim in claims.items():
         if isinstance(claim, bytes):
             yield 'logic', [name.decode()], claim
-    affine = {k: v for k, v in claims.items() if isinstance(v, tuple)}
-    if not affine:
-        return
-    # Only these instructions are affine on the ring of RV64 words.
-    if not image or len(image) % 32:
-        raise ValueError('missing or incomplete Form instructions')
-    for op, d, a, b in struct.iter_unpack('<4Q', image):
-        if d > 26 or not ((op == 0 and b == 0) or (op == 1 and max(a, b) <= 26)):
-            raise ValueError('affine requires only RV64 register loads (L) and additions (P)')
-    for name, (dest, terms) in affine.items():
-        header = struct.pack('<3Q', len(image)//32, len(terms), dest)
-        yield 'affine', [name.decode()], header + image + b''.join(struct.pack('<2Q', *t) for t in terms)
+    for name, claim in claims.items():
+        if isinstance(claim, Affine):
+            yield 'affine', [name.decode()], claim.source
 
 
 def logical_frame(statement, proof, variable=None):

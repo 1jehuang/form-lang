@@ -40,6 +40,10 @@ def main(tmp):
     run(sample.replace('P 2 2 2', 'M 2 2 2'), 'affine requires')
     run(sample.replace('in1', 'in27'), 'register 0..26')
     run(sample.replace('7 by', '18446744073709551616 by'), 'unsigned 64-bit')
+    run(sample.replace('out2', 'out027'), 'register 0..26')
+    run(sample.replace('7 by', '7 + by'), 'unsigned 64-bit')
+    run(sample.replace('out2 =', 'out2 =='), 'unsigned 64-bit')
+    run(sample.replace('out2 =', 'in2 ='), 'invalid affine syntax')
     run(sample.replace('preserved', 'double'), 'duplicate theorem')
     run(sample + 'F', 'expected Sys program')
 

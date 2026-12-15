@@ -120,12 +120,33 @@ def parse_terms(text, compiler, root, names):
     return frame
 
 
+def parse_affine(text, image, compiler, root):
+    if len(image) % 8 or len(image) > 32*MAX_TEXT or not 0 < len(text) <= MAX_TEXT or 0 in text:
+        raise ValueError('invalid affine input span')
+    words = len(image)//8
+    data = struct.pack('<Q', words) + image + widen(text)
+    parser = kernel('affine_source', compiler, root)
+    _, code, frame = stage(parser, data, FORM, 3 + words + 2*len(text))
+    if code or not frame:
+        reasons = {2: 'expected register 0..26', 3: 'expected input register or unsigned 64-bit constant',
+                   4: 'affine requires only RV64 register loads (L) and additions (P)',
+                   5: 'missing or incomplete Form instructions'}
+        raise ValueError(reasons.get(code, 'invalid affine syntax'))
+    instructions, terms, _ = struct.unpack_from('<3Q', frame)
+    if (4*instructions != words or not terms or len(frame) != 8*(3 + words + 2*terms)
+            or frame[24:24+len(image)] != image):
+        raise ValueError('invalid native affine frame')
+    return frame
+
+
 def verify(image, claims, compiler):
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='proof.') as work:
         root = Path(work).resolve()
-        for i, (rule, names, frame) in enumerate(form_source.frames(image, claims)):
+        for i, (rule, names, frame) in enumerate(form_source.frames(claims)):
             if rule == 'term':
                 frame = parse_terms(frame, compiler, root, names)
+            elif rule == 'affine':
+                frame = parse_affine(frame, image, compiler, root)
             checker = kernel(rule, compiler, root)
             tmp = root/str(i)
             tmp.mkdir()
