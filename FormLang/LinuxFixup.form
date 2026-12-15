@@ -1,0 +1,100 @@
+import LinuxArena
+
+# The bootstrap multiplies via repeated ADD, whereas lPc iterates 40
+# once per instruction. Relate the two orders without assuming that
+# arbitrary Church terms commute.
+theorem l_times_zero : forall (m : Count), IsCount m -> EqN (timesI m zeroN) zeroN
+  by term fun (m : Count) (hm : IsCount m) =>
+    hm (fun (k : Count) => EqN (timesI k zeroN) zeroN) (nat_refl zeroN)
+      (fun (k : Count) (ih : EqN (timesI k zeroN) zeroN) => ih)
+theorem l_times_next : forall (n : Count) (m : Count), IsCount n -> IsCount m ->
+    EqN (timesI n (succN m)) (addN n (timesI n m))
+  by term fun (n : Count) (m : Count) (hn : IsCount n) (hm : IsCount m) =>
+    count_ind (fun (k : Count) => EqN (timesI k (succN m)) (addN k (timesI k m))) (nat_refl zeroN)
+      (fun (k : Count) (hk : IsCount k) (ih : EqN (timesI k (succN m)) (addN k (timesI k m))) =>
+        nat_trans (timesI (succN k) (succN m)) (addN (succN m) (addN k (timesI k m)))
+          (addN (succN k) (timesI (succN k) m))
+          (nat_congr (addN (succN m)) (timesI k (succN m)) (addN k (timesI k m)) ih)
+          (nat_add_shuffle w1 m k (timesI k m) hm hk)) n hn
+theorem l_exchange : forall (m : Count) (n : Count), IsCount m -> IsCount n ->
+    EqN (timesI m n) (timesI n m)
+  by term fun (m : Count) (n : Count) (hm : IsCount m) (hn : IsCount n) =>
+    count_ind (fun (k : Count) => EqN (timesI m k) (timesI k m)) (l_times_zero m hm)
+      (fun (k : Count) (hk : IsCount k) (ih : EqN (timesI m k) (timesI k m)) =>
+        nat_trans (timesI m (succN k)) (addN m (timesI m k)) (timesI (succN k) m)
+          (l_times_next m k hm hk) (nat_congr (addN m) (timesI m k) (timesI k m) ih)) n hn
+
+def lX : Count -> Count := fun (m : Count) => addN (addN m m) (addN m m)
+def lY : Count -> Count := fun (m : Count) => addN (lX m) (lX m)
+def lDistance : Count -> Count := fun (m : Count) =>
+  addN (addN (addN (addN (lY m) (lY m)) (lY m)) (lY m)) (lY m)
+theorem linux_distance : forall (m : Count), IsCount m -> EqN (lDistance m) (timesI m l40)
+  by term fun (m : Count) (hm : IsCount m) => l_exchange l40 m l_is40 hm
+
+# Both bounds are inclusive: the RET immediately after the last slot is
+# a valid target. Cancel count from x+stop <= p+count, stop = begin+count.
+theorem l_cancel_right : forall (a : Count) (b : Count) (c : Count), IsCount a -> IsCount b -> IsCount c ->
+    LeN (addN a c) (addN b c) -> LeN a b
+  by term fun (a : Count) (b : Count) (c : Count) (ha : IsCount a) (hb : IsCount b) (hc : IsCount c)
+    (h : LeN (addN a c) (addN b c)) =>
+    nat_le_total a ha b hb (LeN a b) (fun (l : LeN a b) => l)
+      (fun (l : LeN b a) => nat_le_cases b a l (LeN a b)
+        (fun (e : EqN b a) => e (fun (z : Count) => LeN z b) (nat_le_refl b))
+        (fun (lt : LtN b a) => nat_not_lt_of_ge (addN a c) (addN b c) (is_add a c ha hc) h
+          (nat_add_le_add_right (succN b) a c lt) (LeN a b)))
+theorem l_is10 : IsCount rv10 by term is_succ w9 (is_succ w8 count8I)
+theorem l_is4 : IsCount w4 by term is_succ w3 (is_succ w2 (is_succ w1 (is_succ zeroN is_zero)))
+# Ten target bytes per input word, with addresses relative to the same
+# origin. On aligned cursors, 4 words land on exactly one slot.
+theorem linux_forward_bound : forall (p : Count) (stop : Count) (m : Count), IsCount p -> IsCount m ->
+    LeN (addN p (lX m)) stop -> LeN (addN (timesI p rv10) (timesI m l40)) (timesI stop rv10)
+  by term fun (p : Count) (stop : Count) (m : Count) (hp : IsCount p) (hm : IsCount m)
+    (h : LeN (addN p (lX m)) stop) =>
+    times_mono (addN p (timesI m w4)) stop rv10 (is_add p (timesI m w4) hp (is_times m w4 hm l_is4)) l_is10
+      (l_exchange w4 m l_is4 hm (fun (x : Count) => LeN (addN p x) stop) h)
+theorem linux_backward_bound : forall (p : Count) (begin : Count) (count : Count) (m : Count),
+    IsCount p -> IsCount begin -> IsCount count -> IsCount m ->
+    LeN (addN (lX m) (addN begin count)) (addN p count) ->
+    LeN (addN (timesI m l40) (timesI begin rv10)) (timesI p rv10)
+  by term fun (p : Count) (begin : Count) (count : Count) (m : Count)
+    (hp : IsCount p) (hb : IsCount begin) (hc : IsCount count) (hm : IsCount m)
+    (h : LeN (addN (lX m) (addN begin count)) (addN p count)) =>
+    (fun (ha : IsCount (addN (timesI m w4) begin)) =>
+      times_mono (addN (timesI m w4) begin) p rv10 ha l_is10
+        (l_cancel_right (addN (timesI m w4) begin) p count ha hp hc
+          (l_exchange w4 m l_is4 hm (fun (x : Count) => LeN (addN x (addN begin count)) (addN p count)) h)))
+      (is_add (timesI m w4) begin (is_times m w4 hm l_is4) hb)
+
+theorem linux_rel_bound : forall (cap : Count) (m : Count), IsCount m -> LeN m cap ->
+    LeN (addN rv20 (lDistance m)) (addN rv20 (timesI cap l40))
+  by term fun (cap : Count) (m : Count) (hm : IsCount m) (le : LeN m cap) =>
+    nat_symm (lDistance m) (timesI m l40) (linux_distance m hm)
+      (fun (d : Count) => LeN (addN rv20 d) (addN rv20 (timesI cap l40)))
+      (nat_add_le_add_left (timesI m l40) (timesI cap l40) rv20 l_is20 (times_mono m cap l40 hm l_is40 le))
+
+# The nonzero forward case executes off = distance - 20. In the other
+# case off = (2^32 - 20) - distance. M denotes the unsigned field radix.
+theorem linux_positive_patch : forall (n : Count), IsCount n ->
+    ResultW (subW (lDistance (succN n)) rv20) (lDelta n)
+  by term fun (n : Count) (hn : IsCount n) =>
+    sub_diff_result (lDistance (succN n)) rv20 (lDelta n) l_is20
+      (is_add rv20 (timesI n l40) l_is20 (is_times n l40 hn l_is40))
+      (nat_symm (lDistance (succN n)) (timesI (succN n) l40) (linux_distance (succN n) (is_succ n hn)))
+theorem linux_negative_patch : forall (M : Count) (n : Count), IsCount n ->
+    LtN (lDelta n) M -> forall (Z : Prop),
+    (forall (k : Count) (raw : Count), ResultW (subW M rv20) k ->
+      ResultW (subW k (lDistance n)) raw -> EqN (addN (lDelta n) raw) M -> Z) -> Z
+  by term fun (M : Count) (n : Count) (hn : IsCount n) (low : LtN (lDelta n) M) (Z : Prop)
+    (out : forall (k : Count) (raw : Count), ResultW (subW M rv20) k ->
+      ResultW (subW k (lDistance n)) raw -> EqN (addN (lDelta n) raw) M -> Z) =>
+    (fun (h : IsCount (timesI n l40)) =>
+      count_diff (lDelta n) M (is_add rv20 (timesI n l40) l_is20 h)
+        (nat_le_trans (lDelta n) (succN (lDelta n)) M (nat_le_step (lDelta n) (lDelta n) (nat_le_refl (lDelta n))) low)
+        Z (fun (raw : Count) (hr : IsCount raw) (e : EqN (addN (lDelta n) raw) M) =>
+          out (addN (timesI n l40) raw) raw
+            (sub_diff_result M rv20 (addN (timesI n l40) raw) l_is20 (is_add (timesI n l40) raw h hr) e)
+            (nat_symm (lDistance n) (timesI n l40) (linux_distance n hn)
+              (fun (x : Count) => ResultW (subW (addN (timesI n l40) raw) x) raw)
+              (sub_diff_result (addN (timesI n l40) raw) (timesI n l40) raw h hr
+                (nat_refl (addN (timesI n l40) raw)))) e))
+      (is_times n l40 hn l_is40)
