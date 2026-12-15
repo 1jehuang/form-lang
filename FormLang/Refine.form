@@ -1,0 +1,90 @@
+import Core
+
+# The two conjuncts of Refine.lean's Sim are encoded by their joint eliminator.
+# For each concrete t, g must give both the post-state predicted by f under abs
+# and exactly its cost. Neither an inequality nor a fixed input suffices.
+def SimAt : forall (S : Type) (T : Type) (C : Type),
+    (T -> S) -> Step T C -> Step S C -> T -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C) (t : T) =>
+    forall (P : Prop), (Eq S (abs (post T C g t)) (post S C f (abs t)) ->
+      Eq C (cost T C g t) (cost S C f (abs t)) -> P) -> P
+def Sim : forall (S : Type) (T : Type) (C : Type),
+    (T -> S) -> Step T C -> Step S C -> Prop :=
+  fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (g : Step T C) (f : Step S C) =>
+    forall (t : T), SimAt S T C abs g f t
+
+theorem sim_skip : forall (S : Type) (T : Type) (C : Type) (zero : C) (abs : T -> S),
+    Sim S T C abs (skipC T C zero) (skipC S C zero)
+  by term fun (S : Type) (T : Type) (C : Type) (zero : C) (abs : T -> S) (t : T)
+    (P : Prop) (k : Eq S (abs t) (abs t) -> Eq C zero zero -> P) =>
+    k (refl S (abs t)) (refl C zero)
+
+# Both charges are rewritten. This needs no assumptions on the addition law.
+theorem add_congr : forall (C : Type) (add : C -> C -> C) (x : C) (y : C) (u : C) (v : C),
+    Eq C x u -> Eq C y v -> Eq C (add x y) (add u v)
+  by term fun (C : Type) (add : C -> C -> C) (x : C) (y : C) (u : C) (v : C)
+    (hx : Eq C x u) (hy : Eq C y v) =>
+    hx (fun (z : C) => Eq C (add x y) (add z v)) (congr C C (add x) y v hy)
+
+# Evaluate h2 at g1's post-state. The state equality a1 transports both
+# the post-state and the cost of f2 to the input left by f1.
+theorem sim_seq : forall (S : Type) (T : Type) (C : Type) (add : C -> C -> C) (abs : T -> S)
+    (g1 : Step T C) (g2 : Step T C) (f1 : Step S C) (f2 : Step S C),
+    Sim S T C abs g1 f1 -> Sim S T C abs g2 f2 ->
+    Sim S T C abs (seqC T C add g1 g2) (seqC S C add f1 f2)
+  by term fun (S : Type) (T : Type) (C : Type) (add : C -> C -> C) (abs : T -> S)
+    (g1 : Step T C) (g2 : Step T C) (f1 : Step S C) (f2 : Step S C)
+    (h1 : Sim S T C abs g1 f1) (h2 : Sim S T C abs g2 f2) (t : T) (P : Prop)
+    (k : Eq S (abs (post T C g2 (post T C g1 t))) (post S C f2 (post S C f1 (abs t))) ->
+      Eq C (add (cost T C g1 t) (cost T C g2 (post T C g1 t)))
+        (add (cost S C f1 (abs t)) (cost S C f2 (post S C f1 (abs t)))) -> P) =>
+    h1 t P (fun (a1 : Eq S (abs (post T C g1 t)) (post S C f1 (abs t)))
+      (a2 : Eq C (cost T C g1 t) (cost S C f1 (abs t))) =>
+    h2 (post T C g1 t) P
+      (fun (b1 : Eq S (abs (post T C g2 (post T C g1 t))) (post S C f2 (abs (post T C g1 t))))
+        (b2 : Eq C (cost T C g2 (post T C g1 t)) (cost S C f2 (abs (post T C g1 t)))) =>
+      k (a1 (fun (s : S) => Eq S (abs (post T C g2 (post T C g1 t))) (post S C f2 s)) b1)
+        (add_congr C add (cost T C g1 t) (cost T C g2 (post T C g1 t))
+          (cost S C f1 (abs t)) (cost S C f2 (post S C f1 (abs t))) a2
+          (a1 (fun (s : S) => Eq C (cost T C g2 (post T C g1 t)) (cost S C f2 s)) b2))))
+
+# Stack two exact simulations, reusing the intermediate state beta u.
+theorem sim_trans : forall (S : Type) (T : Type) (U : Type) (C : Type)
+    (abs : T -> S) (beta : U -> T) (g : Step U C) (h : Step T C) (f : Step S C),
+    Sim T U C beta g h -> Sim S T C abs h f -> Sim S U C (fun (u : U) => abs (beta u)) g f
+  by term fun (S : Type) (T : Type) (U : Type) (C : Type)
+    (abs : T -> S) (beta : U -> T) (g : Step U C) (h : Step T C) (f : Step S C)
+    (hb : Sim T U C beta g h) (ha : Sim S T C abs h f) (u : U) (P : Prop)
+    (k : Eq S (abs (beta (post U C g u))) (post S C f (abs (beta u))) ->
+      Eq C (cost U C g u) (cost S C f (abs (beta u))) -> P) =>
+    hb u P (fun (b1 : Eq T (beta (post U C g u)) (post T C h (beta u)))
+      (b2 : Eq C (cost U C g u) (cost T C h (beta u))) =>
+    ha (beta u) P (fun (a1 : Eq S (abs (post T C h (beta u))) (post S C f (abs (beta u))))
+      (a2 : Eq C (cost T C h (beta u)) (cost S C f (abs (beta u)))) =>
+      k (a1 (Eq S (abs (beta (post U C g u))))
+          (congr T S abs (beta (post U C g u)) (post T C h (beta u)) b1))
+        (trans C (cost U C g u) (cost T C h (beta u)) (cost S C f (abs (beta u))) b2 a2)))
+
+# Cases on the common guard, evaluated on the abstract view of the state.
+theorem sim_ite : forall (S : Type) (T : Type) (C : Type) (abs : T -> S) (test : S -> Bool)
+    (g1 : Step T C) (g2 : Step T C) (f1 : Step S C) (f2 : Step S C),
+    (forall (s : S), IsBool (test s)) -> Sim S T C abs g1 f1 -> Sim S T C abs g2 f2 ->
+    Sim S T C abs (iteC T C (fun (t : T) => test (abs t)) g1 g2) (iteC S C test f1 f2)
+  by term fun (S : Type) (T : Type) (C : Type) (abs : T -> S) (test : S -> Bool)
+    (g1 : Step T C) (g2 : Step T C) (f1 : Step S C) (f2 : Step S C)
+    (ht : forall (s : S), IsBool (test s)) (h1 : Sim S T C abs g1 f1) (h2 : Sim S T C abs g2 f2)
+    (t : T) => ht (abs t) (fun (b : Bool) => SimAt S T C abs
+      (iteC T C (fun (u : T) => b) g1 g2) (iteC S C (fun (s : S) => b) f1 f2) t) (h1 t) (h2 t)
+
+# Induction for counts generated by zeroN and succN, not an induction axiom.
+theorem sim_iter : forall (S : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (abs : T -> S) (g : Step T C) (f : Step S C), Sim S T C abs g f ->
+    forall (n : Count), IsCount n ->
+    Sim S T C abs (iterC T C zero add n g) (iterC S C zero add n f)
+  by term fun (S : Type) (T : Type) (C : Type) (zero : C) (add : C -> C -> C)
+    (abs : T -> S) (g : Step T C) (f : Step S C) (h : Sim S T C abs g f)
+    (n : Count) (hn : IsCount n) =>
+    hn (fun (m : Count) => Sim S T C abs (iterC T C zero add m g) (iterC S C zero add m f))
+      (sim_skip S T C zero abs)
+      (fun (m : Count) (ih : Sim S T C abs (iterC T C zero add m g) (iterC S C zero add m f)) =>
+        sim_seq S T C add abs g (iterC T C zero add m g) f (iterC S C zero add m f) h ih)
