@@ -5,7 +5,7 @@ open Backend.X64 BootByteWalk ServicePlatformInitBytes
 
 /-- Physical bytes preserved across the call, initialization and instruction walks. -/
 def Kept (m ram : Bytes) : Prop := ∀ a,
-  (0x101070 ≤ a ∧ a < 0x1010b0) ∨ (0x109000 ≤ a ∧ a < 0x10cf08) ∨
+  (0x101070 ≤ a ∧ a < 0x1010b0 ∧ (a < 0x10109a ∨ 0x1010a0 ≤ a)) ∨ (0x109000 ≤ a ∧ a < 0x10cf08) ∨
   (0x10cf50 ≤ a ∧ a < 0x10d000) ∨ (0x200000 ≤ a ∧ a < 0x200050) → m a = ram a
 
 theorem kept {initial ram m z} (h : ServicePlatform.Handoff initial ram)
@@ -23,7 +23,7 @@ theorem kept {initial ram m z} (h : ServicePlatform.Handoff initial ram)
     exact eq.trans (ite_eq_right (by omega))
 
 theorem Kept.word {m ram} (h : Kept m ram) (a : Nat)
-    (r : (0x101070 ≤ a ∧ a+8 ≤ 0x1010b0) ∨ (0x109000 ≤ a ∧ a+8 ≤ 0x10cf08) ∨
+    (r : (0x101070 ≤ a ∧ a+8 ≤ 0x1010b0 ∧ (a+8 ≤ 0x10109a ∨ 0x1010a0 ≤ a)) ∨ (0x109000 ≤ a ∧ a+8 ≤ 0x10cf08) ∨
       (0x10cf50 ≤ a ∧ a+8 ≤ 0x10d000)) : BootByteWalk.word m a = BootByteWalk.word ram a := by
   have interval (v n : Nat) (lo : a ≤ v) (hi : v+n ≤ a+8) :
       readLE m v n = readLE ram v n := by

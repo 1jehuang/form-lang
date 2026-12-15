@@ -17,10 +17,11 @@ structure Allowed (m : Bytes) (u : Sys.X86Trap.St) : Prop where
   outcome : BootIret.iretOutcome (fields u) = (3,1,0)
 
 private theorem allowedOfCanonical {initial ram m} {u : Sys.X86Trap.St} (h : ServicePlatform.Handoff initial ram)
-    (same : ∀ a, 0x101070 ≤ a → a+8 ≤ 0x1010b0 → word m a = word ram a)
+    (same : ∀ a, 0x101070 ≤ a →
+      (a+8 ≤ 0x1010b0 ∧ (a+8 ≤ 0x10109a ∨ 0x1010a0 ≤ a)) → word m a = word ram a)
     (pc : BootIret.canonB u.rip = true) (cs : u.cs = 0x23) (flags : u.rflags = 0x202)
     (sp : 8*u.rsp = 0x205000) (ss : u.ss = 0x1b) : Allowed m u := by
-  have read (a : Nat) (lo : 0x101070 ≤ a) (hi : a+8 ≤ 0x1010b0) :
+  have read (a : Nat) (lo : 0x101070 ≤ a) (hi : a+8 ≤ 0x1010b0 ∧ (a+8 ≤ 0x10109a ∨ 0x1010a0 ≤ a)) :
       word m a = Sys.KBootPages.le staged (8192+(a-0x101000)) 8 := by
     have eq := ServiceLoader.cold staged_receipt ram a (by omega) (by omega)
     rw [ServicePlatform.reload h] at eq
@@ -41,18 +42,21 @@ private theorem allowedOfCanonical {initial ram m} {u : Sys.X86Trap.St} (h : Ser
     decide
 
 theorem allowed {initial ram m u} (h : ServicePlatform.Handoff initial ram)
-    (same : ∀ a, 0x101070 ≤ a → a+8 ≤ 0x1010b0 → word m a = word ram a)
+    (same : ∀ a, 0x101070 ≤ a →
+      (a+8 ≤ 0x1010b0 ∧ (a+8 ≤ 0x10109a ∨ 0x1010a0 ≤ a)) → word m a = word ram a)
     (init : ServiceStart.Initial false u) : Allowed m u := by
   exact allowedOfCanonical h same (by rw [init.pc]; decide) init.cs init.flags init.sp init.ss
 
 theorem returned_at (i : Bool) {initial ram m u} (h : ServicePlatform.Handoff initial ram)
-    (same : ∀ a, 0x101070 ≤ a → a+8 ≤ 0x1010b0 → word m a = word ram a)
+    (same : ∀ a, 0x101070 ≤ a →
+      (a+8 ≤ 0x1010b0 ∧ (a+8 ≤ 0x10109a ∨ 0x1010a0 ≤ a)) → word m a = word ram a)
     (init : ServiceStart.Initial i {u with rip := 0x200000})
     (pc : u.rip = 0x200002) : Allowed m u :=
   allowedOfCanonical h same (by rw [pc]; decide) init.cs init.flags init.sp init.ss
 
 theorem returned {initial ram m u} (h : ServicePlatform.Handoff initial ram)
-    (same : ∀ a, 0x101070 ≤ a → a+8 ≤ 0x1010b0 → word m a = word ram a)
+    (same : ∀ a, 0x101070 ≤ a →
+      (a+8 ≤ 0x1010b0 ∧ (a+8 ≤ 0x10109a ∨ 0x1010a0 ≤ a)) → word m a = word ram a)
     (init : ServiceStart.Initial false {u with rip := 0x200000})
     (pc : u.rip = 0x200002) : Allowed m u := returned_at false h same init pc
 

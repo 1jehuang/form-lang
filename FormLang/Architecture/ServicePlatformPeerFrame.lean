@@ -33,7 +33,8 @@ theorem invoke {code : ByteArray} {z x : XSt} {m : Bytes} {u v : St} {gf} {mem :
 /-- The two initial states differ in their register requirements, but the
 GDT check and IRET outcome depend only on the return frame. -/
 theorem allowed {initial ram m u} (h : ServicePlatform.Handoff initial ram)
-    (same : ∀ a, 0x101070 ≤ a → a+8 ≤ 0x1010b0 → word m a = word ram a)
+    (same : ∀ a, 0x101070 ≤ a →
+      (a+8 ≤ 0x1010b0 ∧ (a+8 ≤ 0x10109a ∨ 0x1010a0 ≤ a)) → word m a = word ram a)
     (init : ServiceStart.Initial true u) : ServicePlatformFirstGDT.Allowed m u := by
   let first := {u with gpr := fun r =>
     if r = 12 then Placement.dataVA (ServiceHandoff.jobId false) else 0}
