@@ -11,7 +11,7 @@ namespace FormLang.Architecture.ServicePlatformDma
 open Backend.X64 BootByteWalk Hardware
 open ServicePlatform (reserved)
 open Sys.KBootPages (Tenant root)
-open ServicePlatformInitBytes ServicePlatformInitPrefix
+open ServicePlatformInitBytes
 open ServicePlatformStep ServicePlatformStepMemory ServicePlatformStepMarks
 open ServicePlatformStepRead
 open ServiceSupervisor (postRam)
@@ -40,17 +40,18 @@ theorem Same.block (h : Same m n) {a k : Nat} (lo : 0x100000 ≤ a) (hi : a+k �
   funext i
   exact h _ (by unfold reserved; omega)
 
+theorem Same.bytes (h : Same m n) (a k : Nat) (lo : 0x100000 ≤ a) (hi : a+k ≤ 0x800000) :
+    readLE m a k = readLE n a k := by
+  induction k generalizing a with
+  | zero => rfl
+  | succ k ih =>
+    rw [readLE, readLE, h a ⟨lo,by omega⟩, ih (a+1) (by omega) (by omega)]
+
 theorem Same.valid (h : Same m n) (ok : ServicePlatformAccess.Valid n) :
     ServicePlatformAccess.Valid m := by
-  have bytes (a k : Nat) (lo : 0x100000 ≤ a) (hi : a+k ≤ 0x800000) :
-      readLE m a k = readLE n a k := by
-    induction k generalizing a with
-    | zero => rfl
-    | succ k ih =>
-      rw [readLE, readLE, h a ⟨lo,by omega⟩, ih (a+1) (by omega) (by omega)]
   intro t l hl
   have base : 0x103000 ≤ root t * 4096 ∧ root t * 4096 ≤ 0x110000 := by cases t <;> decide
-  rw [word,bytes _ 8 (by omega) (by omega)]
+  rw [word,h.bytes _ 8 (by omega) (by omega)]
   exact ok t l hl
 
 /-- DMA can be evaluated on the exterior alone, including its read replies
@@ -65,7 +66,7 @@ theorem traffic (rs : Batch) (m n : Bytes) : ServiceDma.run rs (merge m n) =
       ⟨rs,rfl⟩ a ha).trans ((inside m n a ha).trans (inside m _ a ha).symm)
   · exact (agree a ha).trans (outside m _ a ha).symm
 
-private theorem mark_merge (m n : Bytes) (a : Nat) (ha : reserved a) :
+theorem mark_merge (m n : Bytes) (a : Nat) (ha : reserved a) :
     access (merge m n) a = merge (access m a) n := by
   funext j
   by_cases eq : j = a
@@ -112,31 +113,22 @@ private theorem window (a : Safe ram pc x) : 0x100000 ≤ pc ∧ pc + 15 ≤ 0x8
 /-- The same PC, XSt and *all* reserved bytes as an uninterrupted step,
 with exactly the supplied exterior. The fetch and decoder are not replaced
 by a caller-supplied instruction. -/
-theorem one {prior : List Tenant} (a : Safe ram pc x) (op : step pc x = some (q,y))
-    (endp : Intact ram y) (fr : Framed x y) (ok : Agrees (marks prior (byte x)) x)
-    (t : Tenant) (n : Bytes) :
-    ServicePlatformStepWalk.advance t pc x (merge (marks prior (byte x)) n) =
-      some (q,y,merge (marks (prior ++ [t]) (byte y)) n) ∧
-    Agrees (marks (prior ++ [t]) (byte y)) y := by
-  let m := marks prior (byte x)
+theorem one {t : Tenant} {next : Bytes} (a : Safe ram pc x) (fr : Framed x y)
+    (ok : ServicePlatformAccess.Valid m)
+    (ref : ServicePlatformStepWalk.advance t pc x m = some (q,y,next)) (n : Bytes) :
+    ServicePlatformStepWalk.advance t pc x (merge m n) = some (q,y,merge next n) := by
   obtain ⟨lo,hi⟩ := window a
-  have read := (windowExact ((inside m n).valid ok.valid) t pc 15 a.span).1
-  have valid := (ServicePlatformStepWalk.one a op endp ok t).2
-  rw [overlay a.intact.frame endp.frame prior t] at valid
-  refine ⟨?_,valid⟩
-  have block : ServiceLoader.block m pc 15 = ServiceLoader.block (byte x) pc 15 := by
-    apply congrArg List.ofFn
-    funext j
-    apply ok.outside
-    intro u l hl
-    have span := a.span
-    cases u <;> simp only [root] <;> omega
-  rw [(inside m n).block lo hi,block] at read
-  dsimp only [m] at read
-  unfold step fetch at op
-  simp only [ServicePlatformStepWalk.advance,read,Option.bind_eq_bind,Option.bind_some,op,pure]
-  rw [← overlay a.intact.frame endp.frame prior t,repeated t _ 14,repeated t _ 14,
-    post_merge,store_merge fr]
+  have read := (windowExact ((inside m n).valid ok) t pc 15 a.span).1
+  have direct := (windowExact ok t pc 15 a.span).1
+  rw [(inside m n).block lo hi] at read
+  simp only [ServicePlatformStepWalk.advance,read,direct,Option.bind_eq_bind,Option.bind_some] at ref ⊢
+  cases d : applyDecoded pc x (decodeWindow pc (ServiceLoader.block m pc 15)) with
+  | none => simp [d] at ref
+  | some z =>
+    obtain ⟨r,s⟩ := z
+    simp only [d,Option.bind_some,pure,Option.some.injEq,Prod.mk.injEq] at ref
+    obtain ⟨rfl,rfl,rfl⟩ := ref
+    simp only [Option.bind_some,pure,repeated t _ 14,post_merge,store_merge fr]
 
 #print axioms traffic
 #print axioms one

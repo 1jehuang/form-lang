@@ -5,8 +5,7 @@ initial and final boundaries. Controllers can vary between requests. Each
 instruction is atomic only with respect to this sequential interleaving.
 There are no extra writes or unchecked reads between boundaries. -/
 namespace FormLang.Architecture.ServicePlatformDma
-open Backend.X64 BootByteWalk Hardware ServicePlatformInitBytes ServicePlatformInitPrefix
-open ServicePlatformStep ServicePlatformStepMemory ServicePlatformStepMarks
+open Backend.X64 BootByteWalk Hardware ServicePlatformStep
 open Sys.KBootPages (Tenant)
 
 abbrev Schedule := List (Tenant × Batch)
@@ -33,7 +32,7 @@ come from the device run. This is a specification, not the runner. -/
 def combine (d : Bytes × List ServiceDma.Reply) (v : Nat × XSt × Bytes) : Result :=
   (v.1,v.2.1,merge v.2.2 d.1,d.2)
 
-private theorem append (rs bs : Batch) (n : Bytes) : ServiceDma.run (rs ++ bs) n =
+theorem run_append (rs bs : Batch) (n : Bytes) : ServiceDma.run (rs ++ bs) n =
     let d := ServiceDma.run rs n
     let e := ServiceDma.run bs d.1
     (e.1,d.2 ++ e.2) := by
@@ -41,7 +40,7 @@ private theorem append (rs bs : Batch) (n : Bytes) : ServiceDma.run (rs ++ bs) n
   | nil => rfl
   | cons r rs ih => simp only [List.cons_append,ServiceDma.run,ih]
 
-variable {ram : Bytes} {pc q k : Nat} {x y z : XSt}
+variable {ram m : Bytes} {pc q k : Nat} {x y z : XSt}
 
 private theorem head (f : Local pc x 0x10011b z (k+1)) (op : step pc x = some (q,y)) :
     Framed x y ∧ Local q y 0x10011b z k := by
@@ -50,20 +49,39 @@ private theorem head (f : Local pc x 0x10011b z (k+1)) (op : step pc x = some (q
     obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (op.symm.trans h))
     exact ⟨keep h,tail⟩
 
-private theorem start (p : Path ram pc x 0x10011b z k) (endp : Intact ram z) : Intact ram x := by
-  cases p with
-  | refl => exact endp
-  | cons a _ _ => exact a.intact
+/-- Coverage of the uninterrupted physical runner, discharged for the
+actual CALL-store seed by `ServicePlatformUserWalk.prefix_run`. -/
+def Realizes (pc : Nat) (x : XSt) (m : Bytes) : Prop :=
+  ∀ ts q y, ServicePlatformStep.Trace pc x q y (List.length ts) → ∃ b,
+    ServicePlatformStepWalk.run ts pc x m = some (q,y,b) ∧ ServicePlatformAccess.Valid b
+
+private theorem Realizes.valid (r : Realizes pc x m) : ServicePlatformAccess.Valid m := by
+  obtain ⟨b,e,ok⟩ := r [] pc x .refl
+  have eq : m = b := (Prod.mk.inj (Prod.mk.inj (Option.some.inj e)).2).2
+  exact eq.symm ▸ ok
+
+private theorem Realizes.next (r : Realizes pc x m) (op : step pc x = some (q,y)) (t : Tenant) :
+    ∃ b, ServicePlatformStepWalk.advance t pc x m = some (q,y,b) ∧ Realizes q y b := by
+  obtain ⟨b,e,_⟩ := r [t] q y (.cons trivial op .refl)
+  have adv : ServicePlatformStepWalk.advance t pc x m = some (q,y,b) := by
+    cases h : ServicePlatformStepWalk.advance t pc x m with
+    | none => simp [ServicePlatformStepWalk.run,h] at e
+    | some v =>
+      obtain ⟨u,z,n⟩ := v
+      simpa [ServicePlatformStepWalk.run,h] using e
+  refine ⟨b,adv,?_⟩
+  intro ts u z path
+  obtain ⟨n,done,ok⟩ := r (t :: ts) u z (.cons trivial op path)
+  exact ⟨n,by simpa [ServicePlatformStepWalk.run,adv] using done,ok⟩
 
 /-- Factor the complete option-valued run, not just successful schedules.
 The induction retains the accumulated walk marks and the evolving exterior. -/
 theorem follow (p : Path ram pc x 0x10011b z k) (f : Local pc x 0x10011b z k)
-    (endp : Intact ram z) (s : Schedule) (last : Batch) (prior : List Tenant) (n : Bytes)
-    (ok : Agrees (marks prior (byte x)) x) :
-    run last s pc x (merge (marks prior (byte x)) n) =
-      (ServicePlatformStepWalk.run (roots s) pc x (marks prior (byte x))).map
+    (ok : Realizes pc x m) (s : Schedule) (last : Batch) (n : Bytes) :
+    run last s pc x (merge m n) =
+      (ServicePlatformStepWalk.run (roots s) pc x m).map
         (combine (ServiceDma.run (requests last s) n)) := by
-  induction s generalizing pc x k prior n with
+  induction s generalizing pc x k m n with
   | nil => simp only [run,requests,roots,List.map_nil,ServicePlatformStepWalk.run,traffic,
       Option.map_some,combine]
   | cons item s ih =>
@@ -72,15 +90,13 @@ theorem follow (p : Path ram pc x 0x10011b z k) (f : Local pc x 0x10011b z k)
     | refl => simp [run,roots,ServicePlatformStepWalk.run,ServicePlatformStepWalk.stop]
     | @cons pc x q y _ _ k safe op tail =>
       obtain ⟨fr,rest⟩ := head f op
-      have live := start tail endp
-      have a := one safe op live fr ok t (ServiceDma.run rs n).1
-      have b := (ServicePlatformStepWalk.one safe op live ok t).1
-      rw [overlay safe.intact.frame live.frame prior t] at b
-      have next := ih tail rest (prior ++ [t]) (ServiceDma.run rs n).1 a.2
+      obtain ⟨u,b,real⟩ := ok.next op t
+      have a := one safe fr ok.valid b (ServiceDma.run rs n).1
+      have next := ih tail rest real (ServiceDma.run rs n).1
       rw [show roots ((t,rs) :: s) = t :: roots s from rfl]
-      simp only [run,traffic,a.1,Option.bind_eq_bind,Option.bind_some,next,
-        ServicePlatformStepWalk.run,b,requests,append]
-      cases ServicePlatformStepWalk.run (roots s) q y (marks (prior ++ [t]) (byte y)) <;> rfl
+      simp only [run,traffic,a,Option.bind_eq_bind,Option.bind_some,next,
+        ServicePlatformStepWalk.run,b,requests,run_append]
+      cases ServicePlatformStepWalk.run (roots s) q y u <;> rfl
 
 #print axioms follow
 end FormLang.Architecture.ServicePlatformDma
