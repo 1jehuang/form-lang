@@ -1,0 +1,48 @@
+import RamCollectStores
+
+# The rank recurrence tests the CURRENT RAM mark, not the initial mark.
+# Counter is extended with skips past n; trace link view padded with zeros.
+def RcGuard : RcRam -> RcRun -> Count -> Count -> Prop := fun (A : RcRam) (R : RcRun) (n : Count) (i : Count) =>
+  Both (LtN i n) (RcNz (R i (rc3 (A i))))
+def RcEntry : RcRam -> RcRun -> RcRun -> Count -> Prop := fun (A : RcRam) (T : RcRun) (R : RcRun) (n : Count) =>
+  forall (i : Count), IsCount i -> Both (RcMarks A T zeroN i -> LtN i n)
+    (LtN i n -> EqN (R zeroN (rc3 (A i))) (T zeroN (rc3 (A i))))
+def RcMatch : (Count -> Prop) -> (Count -> Prop) -> Prop := fun (L : Count -> Prop) (M : Count -> Prop) =>
+  forall (i : Count), IsCount i -> Both (L i -> M i) (M i -> L i)
+
+theorem rc_guard : forall (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count), RcEntry A T R n ->
+    RcLinks A R (RcGuard A R n) F n -> RcMatch (RcGuard A R n) (RcMarks A T zeroN)
+  by term fun (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count) (start : RcEntry A T R n)
+    (w : RcLinks A R (RcGuard A R n) F n) (i : Count) (hi : IsCount i) =>
+    start i hi (Both (RcGuard A R n i -> RcMarks A T zeroN i) (RcMarks A T zeroN i -> RcGuard A R n i))
+      (fun (bound : RcMarks A T zeroN i -> LtN i n) (entry : LtN i n -> EqN (R zeroN (rc3 (A i))) (T zeroN (rc3 (A i)))) =>
+        (fun (read : LtN i n -> EqN (R i (rc3 (A i))) (T zeroN (rc3 (A i)))) =>
+          both_intro (RcGuard A R n i -> RcMarks A T zeroN i) (RcMarks A T zeroN i -> RcGuard A R n i)
+            (fun (g : RcGuard A R n i) => g (RcMarks A T zeroN i) (fun (l : LtN i n) => read l RcNz))
+            (fun (m : RcMarks A T zeroN i) => both_intro (LtN i n) (RcNz (R i (rc3 (A i)))) (bound m)
+              (nat_symm (R i (rc3 (A i))) (T zeroN (rc3 (A i))) (read (bound m)) RcNz m)))
+          (fun (l : LtN i n) => nat_trans (R i (rc3 (A i))) (R zeroN (rc3 (A i))) (T zeroN (rc3 (A i)))
+            (rc_mark_read A R (RcGuard A R n) F n w i hi l) (entry l)))
+
+theorem rc_rank_match : forall (L : Count -> Prop) (M : Count -> Prop) (F : RcRam),
+    RcMatch L M -> HeapRank L F -> HeapRank M F
+  by term fun (L : Count -> Prop) (M : Count -> Prop) (F : RcRam) (bridge : RcMatch L M) (s : HeapRank L F)
+    (i : Count) (hi : IsCount i) (Z : Prop) (skip : (M i -> VoidP) -> EqN (F (succN i)) (F i) -> Z)
+    (copy : M i -> EqN (F (succN i)) (succN (F i)) -> Z) =>
+    bridge i hi Z (fun (f : L i -> M i) (g : M i -> L i) => s i hi Z
+      (fun (no : L i -> VoidP) => skip (fun (m : M i) => no (g m))) (fun (yes : L i) => copy (f yes)))
+
+theorem rc_col_match : forall (L : Count -> Prop) (M : Count -> Prop) (C : RcRun) (D : RcRam) (V : RcRam) (n : Count),
+    RcMatch L M -> RcColumn C L D V n -> RcColumn C M D V n
+  by term fun (L : Count -> Prop) (M : Count -> Prop) (C : RcRun) (D : RcRam) (V : RcRam) (n : Count)
+    (bridge : RcMatch L M) (w : RcColumn C L D V n) (i : Count) (hi : IsCount i) (l : LtN i n) (Z : Prop)
+    (skip : (M i -> VoidP) -> RcSame (C i) (C (succN i)) -> Z)
+    (copy : M i -> RcPut (C i) (C (succN i)) (D i) (V i) -> Z) =>
+    bridge i hi Z (fun (f : L i -> M i) (g : M i -> L i) => w i hi l Z
+      (fun (no : L i -> VoidP) => skip (fun (m : M i) => no (g m))) (fun (yes : L i) => copy (f yes)))
+
+theorem rc_arg_match : forall (L : Count -> Prop) (M : Count -> Prop) (A : RcRam) (R : RcRun) (n : Count) (o : RcRam) (V : RcRam),
+    RcMatch L M -> RcArg A R L n o V -> RcArg A R M n o V
+  by term fun (L : Count -> Prop) (M : Count -> Prop) (A : RcRam) (R : RcRun) (n : Count) (o : RcRam) (V : RcRam)
+    (bridge : RcMatch L M) (arg : RcArg A R L n o V) (i : Count) (hi : IsCount i) (l : LtN i n) (m : M i) =>
+    arg i hi l (both_right (L i -> M i) (M i -> L i) (bridge i hi) m)
