@@ -3,17 +3,17 @@
 import argparse
 import os
 from pathlib import Path
+import stat
 import struct
 import sys
 import tempfile
 
-import form_source
 from native_artifact import publish_bytes
 from rv64_guest import halted
 
 ROOT = Path(__file__).resolve().parents[1]
 TXT, SERIAL, FORM, ELF = 0x80000, 0x100000, 0x200000, 0x500000
-MAX_TEXT = form_source.MAX_TEXT
+MAX_TEXT = 131072
 
 
 def address(word):
@@ -24,6 +24,11 @@ def widen(text):
     framed = bytearray(8 * (len(text) + 1))
     framed[:-8:8] = text
     return framed
+
+
+def narrow(frame):
+    # Reject non-byte cells rather than masking their high bits.
+    return bytes(w for w, in struct.iter_unpack('<Q', frame))
 
 
 def compile_bytes(data, compiler, kind, *, need_image=False):
@@ -64,7 +69,7 @@ def compile_bytes(data, compiler, kind, *, need_image=False):
 
 
 def stage(executable, payload, output, limit):
-    """Run a frontend. Only a checked, complete output span crosses stages."""
+    """Run a native stage. Clear and read back all status words before boot."""
     with tempfile.TemporaryDirectory(dir=executable.parent, prefix='stage.') as work:
         tmp = Path(work)
         snapshot = tmp/'source'
@@ -76,6 +81,8 @@ def stage(executable, payload, output, limit):
             index, code, words = struct.unpack('<3Q', dump(base, 24, 'status'))
             if words > limit:
                 raise ValueError(f'invalid {executable.stem} output length')
+            if output is None:
+                return index, code, words
             result = dump(address(output), words*8, 'frame') if words else b''
     return index, code, result
 
@@ -86,24 +93,110 @@ def assemble(text, assembler):
     _, _, words = stage(assembler, widen(text), SERIAL, MAX_TEXT)
     if not words:
         raise ValueError('native assembler rejected named program')
-    return bytes(w for w, in struct.iter_unpack('<Q', words))
-
-
-def lower(text, compiler, root):
-    if text.startswith(b'registers'):
-        return assemble(text, kernel('registers-seed', compiler, root))
-    return text
+    return narrow(words)
 
 
 def kernel(rule, compiler, root):
+    """Build each stage once per invocation, with no shared binary cache."""
     executable = root/f'{rule}.elf'
     if not executable.exists():
-        text, declarations = form_source.parse((ROOT/f'bootstrap/{rule}.form').read_bytes())
-        if declarations:
-            raise ValueError('unexpected checker declarations')
-        data, _ = compile_bytes(lower(text, compiler, root), compiler, 'elf')
+        path = ROOT/f'bootstrap/{rule}.form'
+        text = path.read_bytes()
+        # The seed is plain Sys. Its assembler accepts the two module passes
+        # directly, including comments. No module reader bootstraps itself.
+        if rule in ('imports', 'module'):
+            text = assemble(text, kernel('registers-seed', compiler, root))
+        elif rule != 'registers-seed':
+            text, jobs = module(path, text, compiler, root)
+            if jobs:
+                raise ValueError('unexpected checker declarations')
+        data, _ = compile_bytes(text, compiler, 'elf')
         executable.write_bytes(data)
     return executable
+
+
+def sibling(path, remaining):
+    # Never follow a link or block on a FIFO. Check the descriptor we read,
+    # not merely the path before opening it.
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError('expected a regular sibling module')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError('expected a regular sibling module')
+        body = stream.read(remaining + 1)
+    if not 0 < len(body) <= remaining or 0 in body:
+        raise ValueError('invalid import size or contents')
+    return body
+
+
+def resolve(source, data, compiler, root):
+    """Answer the guest's file requests. Never reread an accepted snapshot."""
+    reader = kernel('imports', compiler, root)
+    stem = os.fsencode(source.stem)
+    seen = {stem}
+    snapshot = bytearray(stem + b'\0' + data + b'\0')
+    remaining = MAX_TEXT - len(data)
+    while True:
+        if len(snapshot) >= 3*MAX_TEXT:
+            raise ValueError('invalid import snapshot length')
+        _, code, frame = stage(reader, widen(snapshot), SERIAL, 2*MAX_TEXT+2)
+        if not code and frame:
+            if len(frame) > 8*(MAX_TEXT+2) or frame[-8:] != bytes(8):
+                raise ValueError('invalid resolved module length')
+            return frame
+        if code != 1 or not frame:
+            errors = {2: 'expected import NAME at start of module', 3: 'cyclic import',
+                      4: 'import depth exceeded'}
+            raise ValueError(errors.get(code, 'invalid import snapshot'))
+        batch = narrow(frame)
+        if not batch.endswith(b'\0'):
+            raise ValueError('incomplete sibling request')
+        for name in batch[:-1].split(b'\0'):
+            if not name or name in seen or b'/' in name or b'.' in name or len(name) > 250:
+                raise ValueError('invalid sibling request')
+            seen.add(name)
+            body = sibling(source.with_name(os.fsdecode(name) + '.form'), remaining)
+            remaining -= len(body)
+            snapshot.extend(name + b'\0' + body + b'\0')
+
+
+def decode_jobs(count, frame):
+    """Decode the module guest's NUL-delimited output, not Form syntax."""
+    fields = narrow(frame).split(b'\0')
+    if len(fields) < 2 or fields[-1] or len(fields) % 2 or fields[0][:1] not in (b'\1', b'\2'):
+        raise ValueError('invalid module result')
+    jobs = []
+    rules = {3: 'term', 4: 'logic', 5: 'affine'}
+    remaining = count
+    for i in range(1, len(fields)-1, 2):
+        header, payload = fields[i:i+2]
+        if len(header) < 2 or header[0] not in rules or not payload:
+            raise ValueError('invalid module job')
+        rule = rules[header[0]]
+        names = header[1:].decode('ascii').split('\n')
+        if not all(names) or (rule != 'term' and len(names) != 1):
+            raise ValueError('invalid module job names')
+        remaining -= len(names)
+        jobs.append((rule, names, payload))
+    if remaining:
+        raise ValueError('incomplete module job list')
+    return fields[0][0], fields[0][1:], jobs
+
+
+def module(source, data, compiler, root):
+    resolved = resolve(source, data, compiler, root)
+    reader = kernel('module', compiler, root)
+    count, code, frame = stage(reader, resolved, SERIAL, 1048576)
+    if code or not frame:
+        errors = {1: 'expected Sys program or named registers followed by Form declarations',
+                  2: 'imports must contain only explicit term declarations',
+                  3: 'duplicate theorem name', 4: 'use requires an earlier logical theorem'}
+        raise ValueError(errors.get(code, 'invalid or excessive module source or proof expansion'))
+    kind, program, jobs = decode_jobs(count, frame)
+    if kind == 2:
+        program = assemble(program, kernel('registers-seed', compiler, root))
+    return program, jobs
 
 
 def parse_terms(text, compiler, root, names):
@@ -115,6 +208,8 @@ def parse_terms(text, compiler, root, names):
         reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep'}
         where = names[index-1] if 1 <= index <= len(names) else 'module'
         raise ValueError(f"{reason.get(code, 'invalid term syntax')} in {where}")
+    if code or not index or (names and index != len(names)):
+        raise ValueError('invalid native term declaration count')
     if len(frame) < 24 or len(frame) % 16 != 8 or struct.unpack_from('<Q', frame)[0] != len(frame)//16:
         raise ValueError('invalid native term action count')
     return frame
@@ -158,37 +253,26 @@ def parse_logic(text, compiler, root):
     return frame
 
 
-def verify(image, claims, compiler):
-    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='proof.') as work:
-        root = Path(work).resolve()
-        for i, (rule, names, frame) in enumerate(form_source.frames(claims)):
+def verify(image, jobs, compiler, root):
+    for rule, names, text in jobs:
+        if rule == 'term':
+            frame = parse_terms(text, compiler, root, names)
+        elif rule == 'affine':
+            frame = parse_affine(text, image, compiler, root)
+        elif rule == 'logic':
+            frame = parse_logic(text, compiler, root)
+        else:
+            raise ValueError('unknown proof rule')
+        checker = kernel(rule, compiler, root)
+        _, index, verdict = stage(checker, frame, None, 1)
+        if not verdict:
             if rule == 'term':
-                frame = parse_terms(frame, compiler, root, names)
-            elif rule == 'affine':
-                frame = parse_affine(frame, image, compiler, root)
-            elif rule == 'logic':
-                frame = parse_logic(frame, compiler, root)
-            else:
-                raise ValueError('unknown proof rule')
-            checker = kernel(rule, compiler, root)
-            tmp = root/str(i)
-            tmp.mkdir()
-            # Include a zero verdict in the read-back so a missing store fails closed.
-            base = address(TXT-1)
-            data = bytes(8) + frame
-            snapshot = tmp/'claim'
-            snapshot.write_bytes(data)
-            loaders = ['-device', f'loader,file={snapshot},addr={base},force-raw=on']
-            with halted(checker, tmp, loaders, expected_input=(base, data)) as dump:
-                if dump(base, 8, 'verdict') != struct.pack('<Q', 1):
-                    if rule == 'term':
-                        index, = struct.unpack('<Q', dump(base-8, 8, 'failed-index'))
-                        if 1 <= index <= len(names):
-                            raise ValueError(f'declaration {names[index-1]} failed type checking')
-                        raise ValueError('invalid dependent proof module')
-                    raise ValueError(f'theorem {names[0]} failed')
-            for name in names:
-                print(f'checked {name} by {rule}')
+                if 1 <= index <= len(names):
+                    raise ValueError(f'declaration {names[index-1]} failed type checking')
+                raise ValueError('invalid dependent proof module')
+            raise ValueError(f'theorem {names[0]} failed')
+        for name in names:
+            print(f'checked {name} by {rule}')
 
 
 def build(source, output, compiler, kind, reference=None, check=False):
@@ -200,19 +284,19 @@ def build(source, output, compiler, kind, reference=None, check=False):
         data = stream.read(MAX_TEXT + 1)
     if not 0 < len(data) <= MAX_TEXT or 0 in data:
         raise ValueError('invalid compiler text span')
-    claims = {}
-    if source.suffix == '.form':
-        data, claims = form_source.parse(form_source.resolve(source, data), proof_only_allowed=check)
-    if check and not claims:
-        raise ValueError('no theorems to check')
-    result, image = b'', b''
-    if data:
-        if source.suffix == '.form' and data.startswith(b'registers'):
-            with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
-                data = lower(data, compiler, Path(work).resolve())
-        result, image = compile_bytes(data, compiler, kind, need_image=bool(claims))
-    if claims:
-        verify(image, claims, compiler)
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'), prefix='build.') as work:
+        root = Path(work).resolve()
+        jobs = []
+        if source.suffix == '.form':
+            data, jobs = module(source, data, compiler, root)
+        if check and not jobs:
+            raise ValueError('no theorems to check')
+        if not data and not check:
+            raise ValueError('missing Form program (use --check for proof modules)')
+        result, image = b'', b''
+        if data:
+            result, image = compile_bytes(data, compiler, kind, need_image=bool(jobs))
+        verify(image, jobs, compiler, root)
     if check:
         return
     publish_bytes(result, output, reference.read_bytes() if reference is not None else None)

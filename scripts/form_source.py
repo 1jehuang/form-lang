@@ -1,4 +1,4 @@
-"""Frame .form proofs for native checking. Only affine claims refer to code."""
+"""Test-only reference for bootstrap/imports.form and bootstrap/module.form."""
 import re
 import stat
 from dataclasses import dataclass
