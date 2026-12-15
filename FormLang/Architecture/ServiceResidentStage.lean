@@ -24,6 +24,8 @@ structure Handoff (q : Request) (x c : XSt) : Prop where
   counter : c.m.mem 0x117018 = x.m.mem 0x117018
   bound : cost q.code.length ≤ 1293
   saved : ∀ a, x.r RSP + 48 ≤ a → a < 0x11b900 → c.m.mem a = x.m.mem a
+  pointer : c.r 6 = 0x11b900/8
+  below : ∀ a, a ≤ 0x117018 → c.m.mem a = x.m.mem a
 
 private def prepared (y : XSt) :=
   let a := Op.exec y 0x11e6ee (.imm32 10 0x11b900)
@@ -149,9 +151,9 @@ theorem handoff (h : Paid i q x) (r : Ready x) : ∃ c, Handoff q x c := by
   have below (a : Nat) (le : a ≤ 0x117018) : (issue y).m.mem a = x.m.mem a :=
     (keep a (by omega)).trans (c.keep _ (by omega))
   obtain ⟨ra,r9,ptr,r8⟩ := spills mem align
-  have stack := (arguments h c).2.2.2.2
+  obtain ⟨_,_,_,pointer,stack⟩ := arguments h c
   refine ⟨issue y,path.trans (suffix_run y),abi h r c below (fun a ha => keep a (by omega)),
-    stack,ra,r9,ptr,r8,?_,below _ (by decide),?_,?_⟩
+    stack,ra,r9,ptr,r8,?_,below _ (by decide),?_,?_,pointer,below⟩
   · intro a low off
     exact (keep _ (by omega)).trans (c.keep _ (by omega))
   · unfold cost copyCost; split <;> omega
