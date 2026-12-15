@@ -270,4 +270,223 @@ private theorem hyp_mem {ctx : List Nat} (hit : hyp ctx i = some p) : p ∈ ctx 
   | zero => contradiction
   | succ i => exact List.mem_of_getElem? (i := i) hit
 
+/-! ## Backwards invariant
+
+Each pending goal is a sequent, quantified over its own environments. Its
+assumptions and conclusion must be labeled and use only indices up to the
+global counter. A scoped index also needs an actual value. Quantifying over
+these premises lets a step push the bounds forward and pull truth back.
+-/
+
+private def Available (ρ : Env ι) (n : Nat) (scope : List Nat) : Prop :=
+  ∀ i ∈ scope, 0 < i ∧ i ≤ n ∧ ∃ x, ρ i = some x
+
+private def Fact (L : Labels) (M : Interpretation ι) (ρ : Env ι) (n p : Nat) : Prop :=
+  ∃ f, L p = some f ∧ f.level ≤ n ∧ f.holds M ρ
+
+private def Facts (L : Labels) (M : Interpretation ι) (ρ : Env ι) (n : Nat) (ctx : List Nat) : Prop :=
+  ∀ p ∈ ctx, Fact L M ρ n p
+
+private def Entails (L : Labels) (M : Interpretation ι) (n : Nat) (g : Goal) : Prop :=
+  ∀ ρ, Available ρ n g.scope → Facts L M ρ n g.ctx →
+    ∀ f, L g.target = some f → f.level ≤ n → f.holds M ρ
+
+private def Solved (L : Labels) (M : Interpretation ι) (n : Nat) : List Goal → Prop
+  | [] => True
+  | g :: gs => Entails L M n g ∧ Solved L M n gs
+
+variable {ctx scope : List Nat} {gs : List Goal}
+
+private theorem Fact.truth (fact : Fact L M ρ n p) (lab : L p = some f) : f.holds M ρ := by
+  obtain ⟨_, h, _, ok⟩ := fact
+  cases Option.some.inj (h.symm.trans lab)
+  exact ok
+
+private theorem Facts.add (hs : Facts L M ρ n ctx) (new : Fact L M ρ n p) :
+    Facts L M ρ n (ctx ++ [p]) := by
+  intro q hq
+  rcases List.mem_append.mp hq with h | h
+  · exact hs q h
+  · obtain rfl := List.mem_singleton.mp h
+    exact new
+
+private theorem Available.fresh (hs : Available ρ n scope) (x : ι) :
+    Available (extend ρ n x) (n+1) ((n+1) :: scope) := by
+  intro i hi
+  rcases List.mem_cons.mp hi with rfl | old
+  · exact ⟨Nat.succ_pos _, Nat.le_refl _, x, by simp [extend]⟩
+  · obtain ⟨pos, le, y, hit⟩ := hs i old
+    exact ⟨pos, Nat.le_succ_of_le le, y, by simp [extend, show i ≠ n+1 by omega, hit]⟩
+
+private theorem Facts.fresh (hs : Facts L M ρ n ctx) (x : ι) :
+    Facts L M (extend ρ n x) (n+1) ctx := by
+  intro p hp
+  obtain ⟨f, lab, bound, ok⟩ := hs p hp
+  exact ⟨f, lab, Nat.le_succ_of_le bound, (Formula.fresh M ρ x bound).mpr ok⟩
+
+/-- A waiting sibling keeps its original scope and context when the active
+branch consumes a globally fresh number. -/
+private theorem Solved.waiting (done : Solved L M (n+1) gs) : Solved L M n gs := by
+  induction gs with
+  | nil => trivial
+  | cons g gs ih =>
+    refine ⟨?_, ih done.2⟩
+    intro ρ avail hs f lab bound
+    refine done.1 ρ ?_ ?_ f lab (Nat.le_succ_of_le bound)
+    · intro i hi
+      obtain ⟨pos, le, hit⟩ := avail i hi
+      exact ⟨pos, Nat.le_succ_of_le le, hit⟩
+    · intro p hp
+      obtain ⟨φ, label, le, ok⟩ := hs p hp
+      exact ⟨φ, label, Nat.le_succ_of_le le, ok⟩
+
+private theorem step_sound {g : Goal} {t : Tactic} {k : Nat} {next : List Goal}
+    (R : Represents w L) (ok : step w n g gs t = some (k, next))
+    (done : Solved L M k next) : Solved L M n (g :: gs) := by
+  cases t with
+  | intro =>
+    rw [step] at ok
+    split at ok <;> try contradiction
+    rename_i a b read
+    cases ok
+    refine ⟨?_, done.2⟩
+    intro ρ avail hs f lab bound
+    obtain ⟨x,y,rfl,hx,hy⟩ := R.imp lab read
+    obtain ⟨bx,by'⟩ := Nat.max_le.mp bound
+    intro premise
+    exact done.1 ρ avail (hs.add ⟨x,hx,bx,premise⟩) y hy by'
+  | split =>
+    rw [step] at ok
+    split at ok <;> try contradiction
+    rename_i a b read
+    cases ok
+    refine ⟨?_, done.2.2⟩
+    intro ρ avail hs f lab bound
+    obtain ⟨x,y,rfl,hx,hy⟩ := R.conj lab read
+    obtain ⟨bx,by'⟩ := Nat.max_le.mp bound
+    exact ⟨done.1 ρ avail hs x hx bx, done.2.1 ρ avail hs y hy by'⟩
+  | exact h =>
+    rw [step] at ok
+    split at ok <;> try contradiction
+    rename_i hit
+    cases ok
+    exact ⟨fun _ _ hs _ lab _ => (hs _ (hyp_mem hit)).truth lab, done⟩
+  | apply h =>
+    rw [step] at ok
+    obtain ⟨p,hit,ok⟩ := Option.bind_eq_some_iff.mp ok
+    split at ok <;> try contradiction
+    rename_i a b read
+    split at ok <;> try contradiction
+    subst b
+    cases ok
+    refine ⟨?_, done.2⟩
+    intro ρ avail hs f lab _
+    obtain ⟨φ,label,le,impl⟩ := hs p (hyp_mem hit)
+    obtain ⟨x,y,rfl,hx,hy⟩ := R.imp label read
+    cases Option.some.inj (hy.symm.trans lab)
+    exact impl (done.1 ρ avail hs x hx (Nat.max_le.mp le).1)
+  | cases h =>
+    rw [step] at ok
+    obtain ⟨p,hit,ok⟩ := Option.bind_eq_some_iff.mp ok
+    split at ok <;> try contradiction
+    rename_i a b read
+    cases ok
+    refine ⟨?_, done.2⟩
+    intro ρ avail hs
+    obtain ⟨φ,label,le,both⟩ := hs p (hyp_mem hit)
+    obtain ⟨x,y,rfl,hx,hy⟩ := R.conj label read
+    obtain ⟨bx,by'⟩ := Nat.max_le.mp le
+    have added := (hs.add (p := a) ⟨x,hx,bx,both.1⟩).add (p := b) ⟨y,hy,by',both.2⟩
+    rw [List.append_assoc] at added
+    exact done.1 ρ avail added
+  | mp h j =>
+    rw [step] at ok
+    obtain ⟨p,hit,ok⟩ := Option.bind_eq_some_iff.mp ok
+    split at ok <;> try contradiction
+    rename_i a b read
+    split at ok <;> try contradiction
+    rename_i arg
+    cases ok
+    refine ⟨?_, done.2⟩
+    intro ρ avail hs
+    obtain ⟨φ,label,le,impl⟩ := hs p (hyp_mem hit)
+    obtain ⟨x,y,rfl,hx,hy⟩ := R.imp label read
+    have result := impl ((hs a (hyp_mem arg)).truth hx)
+    exact done.1 ρ avail (hs.add ⟨y,hy,(Nat.max_le.mp le).2,result⟩)
+  | generalize i =>
+    rw [step] at ok
+    obtain ⟨q,entry,ok⟩ := Option.bind_eq_some_iff.mp ok
+    split at ok <;> try contradiction
+    subst i
+    cases ok
+    refine ⟨?_, Solved.waiting done.2⟩
+    intro ρ avail hs f lab _
+    obtain ⟨body,rfl,inst⟩ := R.specialize lab entry
+    intro x
+    have val : extend ρ n x (n+1) = some x := by simp [extend]
+    exact (body.holds_specialize M val).mp
+      (done.1 _ (avail.fresh x) (hs.fresh x) _ inst (body.level_specialize (Nat.succ_pos _)))
+  | atIndex h i =>
+    rw [step] at ok
+    obtain ⟨p,hit,ok⟩ := Option.bind_eq_some_iff.mp ok
+    obtain ⟨q,entry,ok⟩ := Option.bind_eq_some_iff.mp ok
+    split at ok <;> try contradiction
+    rename_i member
+    cases ok
+    refine ⟨?_, done.2⟩
+    intro ρ avail hs
+    obtain ⟨pos,le,x,val⟩ := avail i member
+    obtain ⟨φ,label,_,univ⟩ := hs p (hyp_mem hit)
+    obtain ⟨body,rfl,inst⟩ := R.specialize label entry
+    have result := (body.holds_specialize M val).mpr (univ x)
+    exact done.1 ρ avail (hs.add ⟨_,inst,Nat.le_trans (body.level_specialize pos) le,result⟩)
+
+private theorem run_solved {ts : List Tactic} (R : Represents w L) (M : Interpretation ι)
+    (ok : run w ts n gs = true) : Solved L M n gs := by
+  induction ts generalizing n gs with
+  | nil => cases gs <;> first | trivial | contradiction
+  | cons t ts ih =>
+    cases gs with
+    | nil => contradiction
+    | cons g gs =>
+      rw [run] at ok
+      split at ok <;> try contradiction
+      rename_i k next transition
+      exact step_sound R transition (ih ok)
+
+/-- Any complete script starting at a single closed, represented goal is
+sound. No assumption of nonemptiness, including for vacuous quantifiers. -/
+theorem run_sound {ts : List Tactic} (R : Represents w L) (lab : L p = some f)
+    (closed : f.level = 0) (ok : run w ts 0 [⟨p, [], []⟩] = true)
+    (M : Interpretation ι) (ρ : Env ι) : f.holds M ρ := by
+  have done := run_solved R M ok
+  exact done.1 ρ (by simp [Available]) (by simp [Facts]) f lab (Nat.le_of_eq closed)
+
+/-- Soundness for the actual pointer comparisons and packed tactic triples
+of the model, conditional only on syntactic correspondence and closure. -/
+theorem check_sound (R : Represents w L) (root : w[1]?.bind L = some f)
+    (closed : f.level = 0) (ok : check w = true)
+    (M : Interpretation ι) (ρ : Env ι) : f.holds M ρ := by
+  obtain ⟨p,addr,lab⟩ := Option.bind_eq_some_iff.mp root
+  cases e : script w <;> simp only [check, addr, e, Bool.false_eq_true] at ok
+  exact run_sound R lab closed ok M ρ
+
+theorem verify_spec {c : Certificate} (ok : verify w c f = true) :
+    Represents w (labels c) ∧ w[1]?.bind (labels c) = some f ∧ f.level = 0 ∧ check w = true := by
+  simp only [verify, Bool.and_eq_true, decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨closed,root⟩,all⟩,pass⟩ := ok
+  refine ⟨?_,root,closed,pass⟩
+  intro p φ lab
+  have mem : (p,φ) ∈ c := by
+    obtain ⟨pre,post,rfl,_⟩ := List.lookup_eq_some_iff.mp lab
+    simp
+  exact List.all_eq_true.mp all _ mem
+
+/-- No assumptions on the packed frame, the syntax certificate or the
+interpretation. A successful `verify` implies the claimed formula holds. -/
+theorem verify_sound {c : Certificate} (ok : verify w c f = true)
+    (M : Interpretation ι) (ρ : Env ι) : f.holds M ρ := by
+  obtain ⟨R,root,closed,pass⟩ := verify_spec ok
+  exact check_sound R root closed pass M ρ
+
 end FormLang.Stage2.LogicCheck
