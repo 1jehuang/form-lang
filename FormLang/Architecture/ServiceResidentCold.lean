@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentBss
 import FormLang.Architecture.ServiceResidentWitnessImage
 import FormLang.Architecture.ServiceResidentPagesLoad
 import FormLang.Architecture.ServicePilotInitialArena
@@ -9,8 +10,8 @@ without discarding the translation fills' A/D updates. -/
 namespace FormLang.Architecture.ServiceResidentWitnessElf.Cold
 open Backend.X64 Backend.X64.Scrub
 open Dispatch.Low (Hit)
-open BootByteWalk (Bytes word readLE)
-open ServicePilotLoadedRun (load loadedSt installed)
+open BootByteWalk (Bytes word)
+open ServicePilotLoadedRun (load loadedSt)
 open ServicePilotKeptMasked (Masked tableByte_masked)
 open ServicePilotIretReady (view view_off)
 open ServicePilotRecurring (counter)
@@ -80,20 +81,6 @@ private theorem frame {s out : XSt} (h : Hits s)
   rw [r.frame a (.inl ha) (by intro i hi; omega), mem, X86.upd, ite_eq_right (by omega),
     X86.upd, ite_eq_right ne]
 
-private theorem bss {b : ByteArray} (h : ServiceResidentImage.check b) (ram : Bytes) (a k : Nat) (lo : 0x117000 ≤ a)
-    (hi : a+k ≤ 0x117020) : readLE (load b ram) a k = 0 := by
-  induction k generalizing a with
-  | zero => rfl
-  | succ k ih =>
-    have l := (ServiceResidentImage.parts h).2.1
-    simp only [ServiceResidentImage.layout,decide_eq_true_eq] at l
-    have clear : load b ram a = 0 := by
-      simp only [load,(ServiceResidentPages.decoded (ServiceResidentImage.parts h).1).1,
-        List.foldl_cons,List.foldl_nil,installed]
-      rw [ite_eq_right (by omega),ite_eq_right (by omega),ite_eq_left (by omega),ite_eq_right (by omega)]
-    rw [readLE,clear,ih _ (by omega) (by omega)]
-    rfl
-
 structure Reset (ram : Bytes) (x w : XSt) : Prop where
   execution : ∃ out, XSteps reset 0 (initialCall (prime ram x)) 28 out 11283 ∧
     fetchX reset 28 = some .ret ∧ (leave out).1 = 0x1003a7 ∧
@@ -133,8 +120,8 @@ theorem boot (ram : Bytes) (x : XSt) : ∃ w, Reset ram x w := by
       (keep _ (by decide)).trans (ServiceResidentPages.source resident_pages x ram).root⟩,
     (keep _ (by decide)).trans (ServiceResidentPages.peer_word resident_pages x ram),
     (ServicePilotRestoreRaw.off (leave out).2 M (a := 0x113000) (by decide)).trans tokenB,
-    (keep 0x117000 (by decide)).trans (bss resident_image ram 0x117000 8 (by decide) (by decide)),
-    (keep 0x117018 (by decide)).trans (bss resident_image ram 0x117018 8 (by decide) (by decide)),
+    (keep 0x117000 (by decide)).trans (ServiceResidentImage.bss resident_image ram 0x117000 8 (by decide) (by decide)),
+    (keep 0x117018 (by decide)).trans (ServiceResidentImage.bss resident_image ram 0x117018 8 (by decide) (by decide)),
     fun a lo => transfer a (by unfold Masked; omega) (upper a lo), ?_⟩⟩
   · change out.r RSP + 8 = _
     rw [sp]

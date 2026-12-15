@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentBss
 import FormLang.Architecture.ServiceResidentCalls
 import FormLang.Architecture.ServiceResidentImage
 import FormLang.Architecture.ServicePilotLiveDecode
@@ -11,7 +12,7 @@ translation queries start from the prefix state but do not interleave their
 poststates with the data execution. No instruction-cache or timing model. -/
 namespace FormLang.Architecture.ServiceResidentCalls
 open Backend.X64 Sys.KService
-open BootByteWalk (Bytes word readLE)
+open BootByteWalk (Bytes word)
 open ServiceResidentImage (check parts)
 open ServicePilotLoadedRun (load installed)
 open ServicePilotLoadedText (fileOff window ingress decodeAt)
@@ -25,23 +26,9 @@ open ServicePilotFetchResidue (xfetch fetchStep)
 
 variable {b : ByteArray} {ram : Bytes} {x y z : XSt} {q : Request} {n m : Nat}
 
-private theorem bss (h : check b) (ram : Bytes) (a k : Nat) (lo : 0x117000 ≤ a)
-    (hi : a+k ≤ 0x117020) : readLE (load b ram) a k = 0 := by
-  induction k generalizing a with
-  | zero => rfl
-  | succ k ih =>
-    have l := (parts h).2.1
-    simp only [ServiceResidentImage.layout,decide_eq_true_eq] at l
-    have clear : load b ram a = 0 := by
-      simp only [load,(ServiceResidentPages.decoded (parts h).1).1,
-        List.foldl_cons,List.foldl_nil,installed]
-      rw [ite_eq_right (by omega),ite_eq_right (by omega),ite_eq_left (by omega),ite_eq_right (by omega)]
-    rw [readLE,clear,ih _ (by omega) (by omega)]
-    rfl
-
 /-- No assumption about the call counter or any other initial RAM. -/
 theorem counter_zero (h : check b) (ram : Bytes) (x : XSt) : counter (initial b ram x) = 0 :=
-  bss h ram 0x117018 8 (by decide) (by decide)
+  ServiceResidentImage.bss h ram 0x117018 8 (by decide) (by decide)
 
 private theorem present {i : Nat} (fit : i < b.size) : b[i]? = some (b[i]?.getD 0) := by
   rw [getElem?_pos b i fit]
