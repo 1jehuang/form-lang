@@ -77,20 +77,27 @@ structure Setup (ram : Bytes) (w : XSt) (i : Bool := true) : Prop where
 
 theorem Setup.rootA (a : Setup ram w) : w.m.cr3 = 0x103000 := a.incoming
 
-theorem setup_at (i : Bool) (l : Live ram (byte w))
+theorem selected (i : Bool) (l : Live ram (byte w))
     (load : word (byte w) (token i + 8) = Sys.KBootPages.root (jobId i) * 4096)
-    (d : ServicePlatformYieldDispatch.Dispatched o e w (!i)) : Setup ram w i := by
-  have old := ServicePlatformPeerIncoming.root_at (!i) d
-  have job : w.r 0 = token i := by simpa only [Bool.not_not] using d.selected
+    (old : w.m.cr3 = Sys.KBootPages.root (jobId (!i)) * 4096)
+    (job : w.r 0 = token i) : Setup ram w i := by
   obtain ⟨call,n⟩ := begin_job l old job load
   obtain ⟨ready,r⟩ := arm_job n job
   obtain ⟨code,post⟩ := r.pull (jobId i) (by decide) (by decide) r.code.restore
   exact ⟨old,call,ready,code,switched_at i job,post⟩
 
+theorem setup_at (i : Bool) (l : Live ram (byte w))
+    (load : word (byte w) (token i + 8) = Sys.KBootPages.root (jobId i) * 4096)
+    (d : ServicePlatformYieldDispatch.Dispatched o e w (!i)) : Setup ram w i := by
+  have old := ServicePlatformPeerIncoming.root_at (!i) d
+  have job : w.r 0 = token i := by simpa only [Bool.not_not] using d.selected
+  exact selected i l load old job
+
 theorem setup (h : ServicePlatform.Handoff initial ram) (l : Live ram (byte w))
     (d : ServicePlatformYieldDispatch.Dispatched o e w) : Setup ram w :=
   setup_at true l (l.kept.root h) d
 
+#print axioms selected
 #print axioms setup_at
 #print axioms setup
 end FormLang.Architecture.ServicePlatformPeerSetup
