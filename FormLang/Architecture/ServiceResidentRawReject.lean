@@ -37,6 +37,7 @@ inductive Reason (ram : BootByteWalk.Bytes) (x : XSt) (f : Controller.Inputs)
       Reason ram x f h es s y k status i j xs ops false
   | duringEcho {b wire pre e post bad v : _} (ok : Batch.Valid h s b)
       (a : Abort.Failure ram x f h es s y k b wire pre e post bad v)
+      (len : 17 ≤ bad.length)
       (cut : ∃ m seen next left, Traffic.attempted h.nonce e bad = seen ++ next :: left ∧
         xs = Traffic.intake b ++ Traffic.exchange h.nonce pre ++ Traffic.send (e.bytes h.nonce) ++
           Traffic.receive seen ∧ Walk status i xs m true xs ∧
@@ -58,7 +59,7 @@ theorem Reason.closed (r : Reason ram x f h es s y k status i j xs ops pass) :
     refine ⟨⟨_,ret.rejected⟩,fun _ rest => ?_⟩
     rw [wide_rx,readTurn,bad.none]; rfl
   | interrupted _ _ loss => exact ⟨loss.rejected,by simp⟩
-  | duringEcho _ a _ => exact ⟨⟨_,a.finish.rejected⟩,by simp⟩
+  | duringEcho _ a _ _ => exact ⟨⟨_,a.finish.rejected⟩,by simp⟩
   | echo ok a len => exact ⟨⟨_,a.finish.rejected⟩,fun _ => noEcho ok a.trace len⟩
 
 def Lost (ram : BootByteWalk.Bytes) (x : XSt) (f : Controller.Inputs)

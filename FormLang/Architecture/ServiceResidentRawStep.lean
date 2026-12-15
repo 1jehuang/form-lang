@@ -51,7 +51,7 @@ theorem step (p : Online ram x f h input output bs rs es s y k)
     cases pass
     · rcases earlier p ok a m.run with loss | cut
       · exact .interrupted ok (.inr ⟨_,_,_,_,_,rfl,a.trace,len⟩) loss
-      · exact .duringEcho ok a cut
+      · exact .duringEcho ok a len cut
     · exact .echo ok a len
   | next ok =>
     rcases ResidentPoll.turn ok status i with idle | ⟨j,pass,xs,m⟩
