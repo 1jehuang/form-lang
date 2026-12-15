@@ -228,8 +228,52 @@ private def shareDispatch (x : XSt) : {y // y = x} := by
 section ExitRow
 open BootSerialReturn BootSerialAccess
 
+open ServicePlatformPeerResume in
+open BootByteWalk (word) in
+open ServicePlatformFirstWrites (put) in
+private def checkReturnB (w : XSt) (scratch : FormLang.Sys.X86Trap.St) : IO Unit := do
+  let w := (shareDispatch w).val
+  let some out := runAt true w scratch | throw (IO.userError "delayed B refused")
+  let u := out.user
+  unless out.cpu.r 0 == 0x113000 && word out.ram BootInterrupt.current == 0x113000 &&
+      out.cpu.m.cr3 == 0x10d000 && out.cpu.r RSP == 0x116f50 &&
+      word out.ram 0x1010c4 == 0x117000 && 8*u.rsp0 == 0x117000 &&
+      u.rip == 0x200002 && u.cs == 0x23 && u.rflags == 0x202 &&
+      8*u.rsp == 0x205000 && u.ss == 0x1b && FormLang.Sys.X86Trap.cpl u == 3 &&
+      u.gpr 12 == Placement.dataVA .b do
+    throw (IO.userError "wrong delayed B publication, stack or user return")
+  for r in BootInterrupt.regs.reverse, i in [:15] do
+    unless u.gpr r == w.m.mem (0x116f50 + 8*i) do
+      throw (IO.userError s!"wrong delayed B GPR {r}")
+  let some (.load 7 0, 4, post) := ServicePlatformRejoinFetch.fetch out
+    | throw (IO.userError "wrong delayed B instruction")
+  for i in [:1024] do
+    unless word post (0x107000 + 8*i) == 0 do throw (IO.userError s!"A word {i} revived")
+  for (base,n) in [(0x111000,1), (0x111ff8,2), (0x112ff8,1), (0x116f50,22),
+      (0x101000,2), (0x4001e0,1), (0x600200,14)] do
+    for i in [:n] do
+      let a := base + 8*i
+      unless word post a == w.m.mem a do throw (IO.userError s!"B return changed {a}")
+  unless word post 0x109000 == 0 && word post 0x101000 == 2 && word post 0x101008 == 2 do
+    throw (IO.userError "B return lost retirement or paid ledger")
+  let m := ServicePlatformInitBytes.byte w
+  if (beginJobAt true (w.set 0 0x109000) m).isSome ||
+      (beginJobAt true w (put m 0x113008 0x103000)).isSome then
+    throw (IO.userError "B accepted stale selection or root")
+  if (runAt true (ServicePlatformStep.put w 0x116fd8 (2^48)) scratch).isSome then
+    throw (IO.userError "B accepted noncanonical delayed RIP")
+  let denied := fun a => if a == 0x110000 then out.ram a &&& 0xfb else out.ram a
+  let corrupt := fun a => if a == 0x200002 then 0xff else out.ram a
+  for ram in [denied, corrupt] do
+    if (ServicePlatformRejoinFetch.fetch { out with ram := ram }).isSome then
+      throw (IO.userError "B decoded denied text or corrupt opcode")
+  IO.println "PASS: post-reset B delayed return, saved GPRs, translated LOAD, scrub, ledger and controls"
+
+#print axioms checkReturnB
+
 -- Modeled warm word execution only, not physical hardware or the quota hook.
-private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes) : IO Unit := do
+private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes)
+    (scratch : FormLang.Sys.X86Trap.St) : IO Unit := do
   let some w := ServicePlatformExitReplay.run t | throw (IO.userError "A reset or dispatch refused")
   unless w.m.cr3 == 0x103000 && w.r RSP == 0x10cf50 && w.m.mem 0x10cf48 == 0x100326 &&
       w.m.mem 0x109000 == 0 && w.m.mem 0x113000 == 0x113000 &&
@@ -244,12 +288,14 @@ private def checkExitReplay (t : BootSerialReturn.S) (m : BootByteWalk.Bytes) : 
       let a := base + 8*i
       unless w.m.mem a == BootByteWalk.word m a do throw (IO.userError s!"A reset changed {a}")
   IO.println "PASS: modeled warm reset and dispatch, A wiped and dead, B selected, peer frame and sentinels intact"
+  checkReturnB w scratch
 
 #print axioms ServicePlatformExitReplay.replay
 #print axioms checkExitReplay
 
 -- Sample the guard decision. Only the valid row and its callees are stepped.
-private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes) (controls : Bool) : IO Unit := do
+private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes)
+    (scratch : FormLang.Sys.X86Trap.St) (controls : Bool) : IO Unit := do
   let x := ServicePlatformExitWarm.irq k
   let .valid := Receipt.route (BootTraceSample.sample x outer.ra) Receipt.branches
     | throw (IO.userError "A exit sample did not select valid row")
@@ -262,7 +308,7 @@ private def checkExitRow (k : XSt) (m : BootByteWalk.Bytes) (controls : Bool) : 
         ServicePortLog.writes t.log == Receipt.line 0x201000 1 42 do
       throw (IO.userError s!"wrong A row at {n} steps")
     if controls then
-      if period == 1 then checkExitReplay t m
+      if period == 1 then checkExitReplay t m scratch
       for fuel in [n-1,n+1] do
         if (ServicePlatformExitFuel.attempt lsr m fuel s).isSome then throw (IO.userError s!"A row accepted {fuel}")
   if controls then
@@ -305,7 +351,7 @@ private def checkExitDelivery (u : FormLang.Sys.X86Trap.St) (s : XSt) (next : Na
     for i in [:n] do
       let a := base + 8*i
       unless word e.ram a == word out a do throw (IO.userError s!"A delivery changed {a}")
-  checkExitRow k e.ram controls
+  checkExitRow k e.ram e.trap controls
   IO.println "PASS: A exit INT 129, common entry, frame, decision, GPRs, token, quota, B and results"
   if !controls then return
   if (deliver u s (next+2) out id).isSome then throw (IO.userError "A exit advanced twice")
