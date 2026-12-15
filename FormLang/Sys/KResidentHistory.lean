@@ -144,12 +144,19 @@ private theorem purge {n s es m u} (tr : History n s es m u) (i : Nat) :
 /-- Other owners may differ arbitrarily, including their number of replies.
 The selected owner's own service frames and initial account fix every value,
 post-epoch and post-fuel observation, including malformed submissions. -/
+theorem History.noninterference {n s es m t n2 s2 fs m2 t2 i}
+    (a : History n s es m t) (b : History n2 s2 fs m2 t2)
+    (initial : s i = s2 i)
+    (visible : (owned i es).map Entry.frame = (owned i fs).map Entry.frame) :
+    observation i es t = observation i fs t2 := by
+  rw [purge a, purge b, initial, visible]
+
 theorem Session.noninterference {a b h rs es u c d k ss fs v i}
     (left : Session a b h rs es u) (right : Session c d k ss fs v)
     (initial : bank h.accounts i = bank k.accounts i)
     (visible : (owned i es).map Entry.frame = (owned i fs).map Entry.frame) :
-    observation i es (bank u.accounts) = observation i fs (bank v.accounts) := by
-  rw [purge left.history, purge right.history, initial, visible]
+    observation i es (bank u.accounts) = observation i fs (bank v.accounts) :=
+  left.history.noninterference right.history initial visible
 
 theorem History.split {n s xs ys m u} (tr : History n s (xs ++ ys) m u) :
     ∃ t, History n s xs (n + xs.length) t ∧ History (n + xs.length) t ys m u := by
@@ -237,4 +244,6 @@ theorem Session.bounded {input output h rounds es u} (run : Session input output
       obtain ⟨xs,ys,eq,_⟩ := List.lookup_eq_some_iff.mp found
       exact valid.balances (i,a) (by rw [eq]; simp)
 
+#print axioms History.noninterference
+#print axioms Session.noninterference
 end FormLang.Sys.KResident

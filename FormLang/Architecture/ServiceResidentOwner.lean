@@ -29,6 +29,17 @@ private theorem local_work {as bs : List Entry}
       rw [List.map_cons,List.map_cons,prices,List.filterMap_cons,List.filterMap_cons,jobs]
       simp only [billed,eq,and_self]
 
+/-- Projected effects only, including histories cut within a turn. -/
+theorem separate {n s es m t n2 s2 fs m2 t2 i}
+    (a : History n s es m t) (b : History n2 s2 fs m2 t2)
+    (initial : s i = s2 i)
+    (visible : (owned i es).map Entry.frame = (owned i fs).map Entry.frame) :
+    observation i es t = observation i fs t2 ∧ charges i es = charges i fs ∧
+    (owned i es).filterMap work = (owned i fs).filterMap work := by
+  have view := a.noninterference b initial visible
+  refine ⟨view, local_work visible ?_⟩
+  exact congrArg Prod.fst view
+
 /-- Global publication numbers and interleavings need not agree. -/
 theorem Execution.separate {ram' x' f' input' output' h' bs' es' u' rs' y' k' i}
     (a : Execution ram x f input output h bs es u rs y k)
@@ -42,10 +53,11 @@ theorem Execution.separate {ram' x' f' input' output' h' bs' es' u' rs' y' k' i}
     (owned i es).map (fun e => (e.response,e.post)) =
       (owned i es').map (fun e => (e.response,e.post)) ∧
     Admission.account Admission.bankLayout y i = Admission.account Admission.bankLayout y' i := by
-  have view := a.owner b hi initial same
-  rw [observation,observation,Prod.mk.injEq] at view
+  rw [a.booted.held _ hi,b.booted.held _ hi] at initial
   have frames := (a.wire.submitted.2 i).trans (same.trans (b.wire.submitted.2 i).symm)
-  obtain ⟨prices,jobs⟩ := local_work frames view.1
+  obtain ⟨view,prices,jobs⟩ := ServiceResident.separate a.wire.history b.wire.history initial frames
+  rw [observation,observation,Prod.mk.injEq] at view
+  rw [a.run.live.held _ hi,b.run.live.held _ hi]
   exact ⟨prices,jobs,view⟩
 
 /-- Prepending an entry contributes once exactly when its slot is present. -/
@@ -64,7 +76,7 @@ private theorem add_entry (e : Entry) (es : List Entry) {slots : List Nat}
       simp [charges,owned,absent,Nat.add_assoc]
     · simp [charges,owned,eq,Ne.symm eq,Nat.add_left_comm]
 
-private theorem split_price (valid : ∀ e ∈ es, e.frame.owner < 16) :
+theorem partition (valid : ∀ e ∈ es, e.frame.owner < 16) :
     ((es.filterMap work).map price).sum =
       ((List.range 16).map fun i => (charges i es).sum).sum := by
   induction es with
@@ -89,13 +101,13 @@ theorem Publication.partition {v} {e : Entry} {ops nonce}
     apply valid
     rw [cut,← List.singleton_append (x := e) (l := post),← List.append_assoc]
     exact List.mem_append_left _ ha
-  rw [billed_total,split_price ok] at bound meter
+  rw [billed_total,ServiceResident.partition ok] at bound meter
   exact ⟨pre,post,cut,bound,meter⟩
 
 /-- Exact partition of the same counted slices as `Execution.price_exact`. -/
 theorem Execution.partition (run : Execution ram x f input output h bs es u rs y k) :
     k = ((List.range 16).map fun i => (charges i es).sum).sum :=
-  run.price_exact.1.trans (split_price fun e he => (run.wire.channels e he).1)
+  run.price_exact.1.trans (ServiceResident.partition fun e he => (run.wire.channels e he).1)
 
 theorem Online.separate {ram' x' f' input' output' h' bs' es' u' rs' y' k' i}
     (a : Online ram x f h input output bs rs es u y k)
@@ -115,6 +127,8 @@ theorem Online.partition (p : Online ram x f h input output bs rs es u y k) :
     k = ((List.range 16).map fun i => (charges i es).sum).sum :=
   p.close.partition
 
+#print axioms separate
+#print axioms partition
 #print axioms Publication.partition
 #print axioms Execution.separate
 #print axioms Execution.partition
