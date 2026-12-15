@@ -1,0 +1,103 @@
+import StageOps
+import StageSpan
+import IsaWireBasic
+import CompilerOptimal
+import CompilerBinaryDet
+
+# The scalar assignment d = a in bootstrap/registers.form. z is the
+# first unnamed slot. No premise separates d from a. This models the
+# expansion, not the lexer, scratch allocation or RV64 encoding.
+def namedCopy : Count -> Count -> Count -> Stmt := fun (d : Count) (a : Count) (z : Count) =>
+  sequence (basic (li z zeroN)) (basic (addI d a z))
+def copyCode : Count -> Count -> Count -> Code := fun (d : Count) (a : Count) (z : Count) =>
+  compileStmt (namedCopy d a z)
+def copyRows : Count -> Count -> Count -> Words := fun (d : Count) (a : Count) (z : Count) =>
+  catW (quad zeroN z zeroN zeroN) (quad w1 d a z)
+def copyEnd : Count -> Count -> Count -> MSt -> MSt :=
+  fun (d : Count) (a : Count) (z : Count) (s : MSt) => execB (addI d a z) (execB (li z zeroN) s)
+def copyCost : Vec := addV aluC aluC
+theorem copy_instructions : EqN (copyCost instrR) w2 by term nat_refl w2
+theorem copy_words : forall (d : Count) (a : Count) (z : Count),
+    EqN (imageLen (compileStmt (namedCopy d a z))) w8
+  by term fun (d : Count) (a : Count) (z : Count) => nat_refl w8
+
+# The literal rows above are independent of encode. Check both directions
+# of the memory view, including padding, even if the two names coincide.
+theorem pair_input : forall (i : Instr) (j : Instr),
+    ViewW (catW (fields (encode i)) (fields (encode j))) (assemble (joinI (oneI i) (oneI j)))
+  by term fun (i : Instr) (j : Instr) (m : Regs) (p : Count)
+    (h : At m p (catW (fields (encode i)) (fields (encode j)))) =>
+    at_join (oneI i) (oneI j) m p (at_cat m p (assemble (oneI i)) (assemble (oneI j))
+      (at_single i m p (at_record (encode i) m p (at_left m p (fields (encode i)) (fields (encode j)) h)))
+      (at_single j m (addN p w4) (at_record (encode j) m (addN p w4)
+        (at_right m p (fields (encode i)) (fields (encode j)) h))))
+theorem single_fields : forall (i : Instr), ViewW (assemble (oneI i)) (fields (encode i))
+  by term fun (i : Instr) (m : Regs) (p : Count) (h : At m p (assemble (oneI i))) =>
+    at_fields (encode i) m p (image_at m p (oneI i) h zeroN i (fun (F : Fetch) (f : F zeroN i) => f))
+theorem pair_output : forall (i : Instr) (j : Instr),
+    ViewW (assemble (joinI (oneI i) (oneI j))) (catW (fields (encode i)) (fields (encode j)))
+  by term fun (i : Instr) (j : Instr) (m : Regs) (p : Count) (h : At m p (assemble (joinI (oneI i) (oneI j)))) =>
+    (fun (v : At m p (catW (assemble (oneI i)) (assemble (oneI j)))) =>
+      at_cat m p (fields (encode i)) (fields (encode j))
+        (single_fields i m p (at_left m p (assemble (oneI i)) (assemble (oneI j)) v))
+        (single_fields j m (addN p w4) (at_right m p (assemble (oneI i)) (assemble (oneI j)) v)))
+      (split_image (oneI i) (oneI j) m p h)
+theorem copy_rows : forall (d : Count) (a : Count) (z : Count),
+    SameW (copyRows d a z) (assemble (copyCode d a z))
+  by term fun (d : Count) (a : Count) (z : Count) (P : Prop)
+    (k : EqN w8 w8 -> ViewW (copyRows d a z) (assemble (copyCode d a z)) ->
+      ViewW (assemble (copyCode d a z)) (copyRows d a z) -> P) =>
+    k (nat_refl w8) (pair_input (ibasic (li z zeroN)) (ibasic (addI d a z)))
+      (pair_output (ibasic (li z zeroN)) (ibasic (addI d a z)))
+
+theorem copy_wire : forall (d : Count) (a : Count) (z : Count), WireStmt (namedCopy d a z)
+  by term fun (d : Count) (a : Count) (z : Count) =>
+    wire_stmt_seq (basic (li z zeroN)) (basic (addI d a z))
+      (wire_stmt_basic (li z zeroN) (wire_li z zeroN)) (wire_stmt_basic (addI d a z) (wire_add d a z))
+theorem copy_eval : forall (d : Count) (a : Count) (z : Count) (s : MSt),
+    Eval (namedCopy d a z) s (copyEnd d a z s) copyCost
+  by term fun (d : Count) (a : Count) (z : Count) (s : MSt) =>
+    eval_seq (basic (li z zeroN)) (basic (addI d a z)) s (execB (li z zeroN) s) (copyEnd d a z s)
+      (bcost (li z zeroN)) (bcost (addI d a z)) (eval_basic (li z zeroN) s)
+      (eval_basic (addI d a z) (execB (li z zeroN) s))
+
+# Preserve every previously determined read outside the two writes.
+def CopyPost : MSt -> Count -> Count -> Count -> PostS :=
+  fun (s : MSt) (d : Count) (z : Count) (x : Count) (t : MSt) => forall (P : Prop),
+    (Rg t d x -> Rg t z zeroN -> RM s t ->
+      (forall (i : Count) (v : Count), Diff z i -> Diff d i -> Rg s i v -> Rg t i v) -> P) -> P
+theorem copy_frame : forall (d : Count) (a : Count) (z : Count) (s : MSt) (x : Count),
+    Diff z a -> Diff d z -> IsCount x -> Rg s a x -> CopyPost s d z x (copyEnd d a z s)
+  by term fun (d : Count) (a : Count) (z : Count) (s : MSt) (x : Count)
+    (za : Diff z a) (dz : Diff d z) (hx : IsCount x) (src : Rg s a x) =>
+    run_seq (basic (li z zeroN)) (basic (addI d a z)) s (CopyPost s d z x)
+      (do_li s z zeroN (NextS (basic (addI d a z)) (CopyPost s d z x))
+        (fun (u : MSt) (zero : Rg u z zeroN) (keep : Spare z s u) (mu : RM s u) =>
+          do_add u d a z x zeroN (CopyPost s d z x) (keep a x za src) zero
+            (fun (t : MSt) (sum : Rg t d (addN x zeroN)) (rest : Spare d u t) (mt : RM u t) =>
+              fun (P : Prop) (k : Rg t d x -> Rg t z zeroN -> RM s t ->
+                (forall (i : Count) (v : Count), Diff z i -> Diff d i -> Rg s i v -> Rg t i v) -> P) =>
+                k (rg_eq t d (addN x zeroN) x (nat_add_zero x hx) sum) (rest z zeroN dz zero)
+                  (carry_seq (mem s) (mem u) (mem t) mu mt)
+                  (fun (i : Count) (v : Count) (zi : Diff z i) (di : Diff d i) (h : Rg s i v) =>
+                    rest i v di (keep i v zi h)))))
+      (CopyPost s d z x (copyEnd d a z s))
+      (fun (t : MSt) (c : Vec) (e : Eval (namedCopy d a z) s t c) =>
+        same_state t c (copyEnd d a z s) copyCost
+          (eval_det (namedCopy d a z) s t c e (copyEnd d a z s) copyCost (copy_eval d a z s))
+          (CopyPost s d z x))
+
+# From memory containing the pair, construct a run and pin every completed
+# run to the same state and full resource vector. Neither assumes a run.
+theorem copy_binary : forall (d : Count) (a : Count) (z : Count) (m : Regs) (base : Count),
+    At m base (copyRows d a z) -> forall (s : MSt),
+    Both (BinaryRun m base (copyCode d a z) s (copyEnd d a z s) copyCost)
+      (forall (t : MSt) (v : Vec), BinaryRun m base (copyCode d a z) s t v -> Same t v (copyEnd d a z s) copyCost)
+  by term fun (d : Count) (a : Count) (z : Count) (m : Regs) (base : Count)
+    (rows : At m base (copyRows d a z)) (s : MSt) =>
+    (fun (out : At m base (assemble (copyCode d a z))) =>
+      both_intro (BinaryRun m base (copyCode d a z) s (copyEnd d a z s) copyCost)
+        (forall (t : MSt) (v : Vec), BinaryRun m base (copyCode d a z) s t v -> Same t v (copyEnd d a z s) copyCost)
+        (source_to_output (namedCopy d a z) (copy_wire d a z) m base out s (copyEnd d a z s) copyCost (copy_eval d a z s))
+        (binary_eq_source (namedCopy d a z) (copy_wire d a z) m base out s (copyEnd d a z s) copyCost (copy_eval d a z s)))
+      (pair_input (ibasic (li z zeroN)) (ibasic (addI d a z)) m base rows)
