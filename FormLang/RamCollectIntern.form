@@ -1,0 +1,221 @@
+import RamCollect
+import RamInternMove
+
+# A pair's raw fields denote aligned, strictly older slots. No assumption
+# about tags being small or big is needed outside the represented tree.
+def RcAligned : RcRam -> RcRam -> Count -> Prop := fun (A : RcRam) (U : RcRam) (n : Count) =>
+  forall (i : Count), IsCount i -> LtN i n -> HeapBig (U (A i)) -> forall (Z : Prop),
+    (forall (a : Count) (b : Count), IsCount a -> IsCount b -> LtN a i -> LtN b i ->
+      EqN (riA U (A i)) (A a) -> EqN (riB U (A i)) (A b) -> Z) -> Z
+
+def RcDomain : RcRam -> RcRun -> Count -> Count -> Prop := fun (A : RcRam) (T : RcRun) (n : Count) (p : Count) =>
+  forall (P : Count -> Prop), (forall (i : Count), IsCount i -> LtN i n -> HeapLive (RcMarks A T) i -> P (A i)) -> P p
+
+def rcRaw : RcRam -> RcRam := fun (U : RcRam) (p : Count) => U (rc3 p)
+
+theorem rc_pair_input : forall (A : RcRam) (U : RcRam) (i : Count) (a : Count) (b : Count),
+    HeapBig (U (A i)) -> EqN (riA U (A i)) (A a) -> EqN (riB U (A i)) (A b) -> RcRows A U i (U (A i)) a b
+  by term fun (A : RcRam) (U : RcRam) (i : Count) (a : Count) (b : Count) (g : HeapBig (U (A i)))
+    (x : EqN (riA U (A i)) (A a)) (y : EqN (riB U (A i)) (A b)) =>
+    both_intro (HeapSmall (U (A i)) -> RcTriple U (A i) (U (A i)) a b)
+      (HeapBig (U (A i)) -> RcTriple U (A i) (U (A i)) (A a) (A b))
+      (fun (s : HeapSmall (U (A i))) => rc_absurd (U (A i)) s g (RcTriple U (A i) (U (A i)) a b))
+      (fun (h : HeapBig (U (A i))) => ri_fields U (A i) (U (A i)) (A a) (A b) (nat_refl (U (A i))) x y)
+
+theorem rc_live_pair : forall (A : RcRam) (U : RcRam) (T : RcRun) (n : Count),
+    RcAligned A U n -> RcTrace A U T -> forall (i : Count), IsCount i -> LtN i n -> HeapLive (RcMarks A T) i ->
+    HeapBig (U (A i)) -> forall (Z : Prop), (forall (a : Count) (b : Count), IsCount a -> IsCount b ->
+      LtN a i -> LtN b i -> HeapLive (RcMarks A T) a -> HeapLive (RcMarks A T) b ->
+      EqN (riA U (A i)) (A a) -> EqN (riB U (A i)) (A b) -> Z) -> Z
+  by term fun (A : RcRam) (U : RcRam) (T : RcRun) (n : Count) (aligned : RcAligned A U n) (run : RcTrace A U T)
+    (i : Count) (hi : IsCount i) (l : LtN i n) (live : HeapLive (RcMarks A T) i) (big : HeapBig (U (A i))) (Z : Prop)
+    (k : forall (a : Count) (b : Count), IsCount a -> IsCount b -> LtN a i -> LtN b i ->
+      HeapLive (RcMarks A T) a -> HeapLive (RcMarks A T) b ->
+      EqN (riA U (A i)) (A a) -> EqN (riB U (A i)) (A b) -> Z) =>
+    aligned i hi l big Z (fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) (la : LtN a i) (lb : LtN b i)
+      (x : EqN (riA U (A i)) (A a)) (y : EqN (riB U (A i)) (A b)) =>
+      rc_children A U T run i (U (A i)) a b live big (rc_pair_input A U i a b big x y) Z
+        (fun (ma : RcMarks A T i a) (mb : RcMarks A T i b) => k a b ha hb la lb
+          (heap_back (RcMarks A T) (rc_keep A U T run) a i la ma)
+          (heap_back (RcMarks A T) (rc_keep A U T run) b i lb mb) x y))
+
+theorem rc_in_domain : forall (A : RcRam) (T : RcRun) (n : Count) (i : Count), IsCount i -> LtN i n ->
+    HeapLive (RcMarks A T) i -> RcDomain A T n (A i)
+  by term fun (A : RcRam) (T : RcRun) (n : Count) (i : Count) (hi : IsCount i) (l : LtN i n)
+    (live : HeapLive (RcMarks A T) i) (P : Count -> Prop)
+    (k : forall (j : Count), IsCount j -> LtN j n -> HeapLive (RcMarks A T) j -> P (A j)) => k i hi l live
+
+theorem rc_closed : forall (A : RcRam) (U : RcRam) (T : RcRun) (n : Count),
+    RcAligned A U n -> RcTrace A U T -> RIClosed U (RcDomain A T n)
+  by term fun (A : RcRam) (U : RcRam) (T : RcRun) (n : Count) (aligned : RcAligned A U n) (run : RcTrace A U T)
+    (p : Count) (d : RcDomain A T n p) =>
+    d (fun (q : Count) => HeapBig (U q) -> Both (RcDomain A T n (riA U q)) (RcDomain A T n (riB U q)))
+      (fun (i : Count) (hi : IsCount i) (l : LtN i n) (live : HeapLive (RcMarks A T) i) (big : HeapBig (U (A i))) =>
+        rc_live_pair A U T n aligned run i hi l live big
+          (Both (RcDomain A T n (riA U (A i))) (RcDomain A T n (riB U (A i))))
+          (fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) (la : LtN a i) (lb : LtN b i)
+            (ma : HeapLive (RcMarks A T) a) (mb : HeapLive (RcMarks A T) b)
+            (x : EqN (riA U (A i)) (A a)) (y : EqN (riB U (A i)) (A b)) =>
+            (fun (u : LeN i n) => both_intro (RcDomain A T n (riA U (A i))) (RcDomain A T n (riB U (A i)))
+              (nat_symm (riA U (A i)) (A a) x (RcDomain A T n) (rc_in_domain A T n a ha (nat_le_trans (succN a) i n la u) ma))
+              (nat_symm (riB U (A i)) (A b) y (RcDomain A T n) (rc_in_domain A T n b hb (nat_le_trans (succN b) i n lb u) mb)))
+              (nat_le_trans i (succN i) n (nat_le_step i i (nat_le_refl i)) l)))
+theorem rc_domain_move : forall (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count),
+    RcTrace A (R zeroN) T ->
+    RcLinks A R (RcMarks A T zeroN) F n ->
+    forall (p : Count), (RcDomain A T n) p -> forall (P : Count -> Count -> Prop),
+    (forall (i : Count), IsCount i -> LtN i n -> HeapLive (RcMarks A T) i -> (RcMarks A T zeroN) i -> P (A i) (A (F i))) -> P p ((rcRaw (R n)) p)
+  by term fun (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count)
+    (run : RcTrace A (R zeroN) T)
+    (links : RcLinks A R (RcMarks A T zeroN) F n) =>
+    fun (p : Count) (d : (RcDomain A T n) p) (P : Count -> Count -> Prop)
+      (f : forall (i : Count), IsCount i -> LtN i n -> HeapLive (RcMarks A T) i -> (RcMarks A T zeroN) i -> P (A i) (A (F i))) =>
+    d (fun (q : Count) => P q ((rcRaw (R n)) q))
+      (fun (i : Count) (hi : IsCount i) (li : LtN i n) (live : HeapLive (RcMarks A T) i) =>
+        (fun (m : (RcMarks A T zeroN) i) => nat_symm ((rcRaw (R n)) (A i)) (A (F i)) (rc_forward A R (RcMarks A T zeroN) F n links i n hi m li (nat_le_refl n))
+          (P (A i)) (f i hi li live m)) (heap_final (RcMarks A T) (rc_keep A (R zeroN) T run) i hi live))
+
+theorem rc_raw_copy : forall (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count) (o : RcRam),
+    RcTrace A (R zeroN) T ->
+    RcLinks A R (RcMarks A T zeroN) F n ->
+    HeapRank (RcMarks A T zeroN) F ->
+    EqN (F zeroN) zeroN ->
+    RcField A R (RcMarks A T zeroN) F n o (rcRead A R o) ->
+    forall (p : Count), (RcDomain A T n) p -> EqN ((R n) (o ((rcRaw (R n)) p))) ((R zeroN) (o p))
+  by term fun (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count) (o : RcRam)
+    (run : RcTrace A (R zeroN) T)
+    (links : RcLinks A R (RcMarks A T zeroN) F n)
+    (s : HeapRank (RcMarks A T zeroN) F)
+    (z : EqN (F zeroN) zeroN)
+    (w : RcField A R (RcMarks A T zeroN) F n o (rcRead A R o)) =>
+    fun (p : Count) (d : (RcDomain A T n) p) => rc_domain_move A R T F n run links p d
+      (fun (q : Count) (x : Count) => EqN ((R n) (o x)) ((R zeroN) (o q)))
+      (fun (i : Count) (hi : IsCount i) (li : LtN i n) (live : HeapLive (RcMarks A T) i) (m : (RcMarks A T zeroN) i) =>
+        rc_copy A R (RcMarks A T zeroN) F n o s z w i hi li m)
+
+theorem rc_ri_atoms : forall (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count) (V : RcRam) (W : RcRam),
+    RcTrace A (R zeroN) T ->
+    RcLinks A R (RcMarks A T zeroN) F n ->
+    HeapRank (RcMarks A T zeroN) F ->
+    EqN (F zeroN) zeroN ->
+    RcField A R (RcMarks A T zeroN) F n rcId (rcRead A R rcId) ->
+    RcField A R (RcMarks A T zeroN) F n succN V ->
+    RcField A R (RcMarks A T zeroN) F n rc2 W ->
+    RcArg A R (RcMarks A T zeroN) n succN V ->
+    RcArg A R (RcMarks A T zeroN) n rc2 W ->
+    RIAtoms (R zeroN) (R n) (RcDomain A T n) (rcRaw (R n))
+  by term fun (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count) (V : RcRam) (W : RcRam)
+    (run : RcTrace A (R zeroN) T)
+    (links : RcLinks A R (RcMarks A T zeroN) F n)
+    (s : HeapRank (RcMarks A T zeroN) F)
+    (z : EqN (F zeroN) zeroN)
+    (tag : RcField A R (RcMarks A T zeroN) F n rcId (rcRead A R rcId))
+    (wa : RcField A R (RcMarks A T zeroN) F n succN V)
+    (wb : RcField A R (RcMarks A T zeroN) F n rc2 W)
+    (va : RcArg A R (RcMarks A T zeroN) n succN V)
+    (vb : RcArg A R (RcMarks A T zeroN) n rc2 W) =>
+    fun (p : Count) (t : Count) (a : Count) (b : Count) (d : (RcDomain A T n) p) (small : HeapSmall t) =>
+    rc_domain_move A R T F n run links p d
+      (fun (q : Count) (x : Count) => RIFields (R zeroN) q t a b -> RIFields (R n) x t a b)
+      (fun (i : Count) (hi : IsCount i) (li : LtN i n) (live : HeapLive (RcMarks A T) i) (m : (RcMarks A T zeroN) i) (row : RIFields (R zeroN) (A i) t a b) =>
+        both_left (HeapSmall t -> RIFields (R n) (A (F i)) t a b) (HeapBig t -> RIFields (R n) (A (F i)) t (A a) (A b))
+          (rc_atom_row A R (RcMarks A T zeroN) F n V W s z links tag wa wb va vb i t a b hi li m small
+            (both_intro (HeapSmall t -> RIFields (R zeroN) (A i) t a b) (HeapBig t -> RIFields (R zeroN) (A i) t (A a) (A b))
+              (fun (u : HeapSmall t) => row)
+              (fun (g : HeapBig t) => rc_absurd t small g (RIFields (R zeroN) (A i) t (A a) (A b))))) small)
+
+theorem rc_relabel : forall (J : RcRam) (K : RcRam) (p : Count) (q : Count) (t : Count) (x : Count) (y : Count)
+    (a : Count) (b : Count), RIFields J p t x y -> EqN (K (riA J p)) a -> EqN (K (riB J p)) b ->
+    forall (B : RcRam), RIFields B q (J p) a b -> RIFields B q t (K x) (K y)
+  by term fun (J : RcRam) (K : RcRam) (p : Count) (q : Count) (t : Count) (x : Count) (y : Count)
+    (a : Count) (b : Count) (row : RIFields J p t x y) (l : EqN (K (riA J p)) a) (r : EqN (K (riB J p)) b)
+    (B : RcRam) (moved : RIFields B q (J p) a b) => row (RIFields B q t (K x) (K y))
+      (fun (e : EqN (J p) t) (u : EqN (riA J p) x) (v : EqN (riB J p) y) =>
+        e (fun (j : Count) => RIFields B q j (K x) (K y))
+          (u (fun (j : Count) => RIFields B q (J p) (K j) (K y))
+            (v (fun (j : Count) => RIFields B q (J p) (K (riA J p)) (K j))
+              (nat_symm (K (riA J p)) a l (fun (j : Count) => RIFields B q (J p) j (K (riB J p)))
+                (nat_symm (K (riB J p)) b r (RIFields B q (J p) a) moved)))))
+
+theorem rc_ri_pairs : forall (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count) (V : RcRam) (W : RcRam),
+    RcTrace A (R zeroN) T ->
+    RcLinks A R (RcMarks A T zeroN) F n ->
+    HeapRank (RcMarks A T zeroN) F ->
+    EqN (F zeroN) zeroN ->
+    RcField A R (RcMarks A T zeroN) F n rcId (rcRead A R rcId) ->
+    RcField A R (RcMarks A T zeroN) F n succN V ->
+    RcField A R (RcMarks A T zeroN) F n rc2 W ->
+    RcArg A R (RcMarks A T zeroN) n succN V ->
+    RcArg A R (RcMarks A T zeroN) n rc2 W ->
+    RcAligned A (R zeroN) n ->
+    RIPairs (R zeroN) (R n) (RcDomain A T n) (rcRaw (R n))
+  by term fun (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count) (V : RcRam) (W : RcRam)
+    (run : RcTrace A (R zeroN) T)
+    (links : RcLinks A R (RcMarks A T zeroN) F n)
+    (s : HeapRank (RcMarks A T zeroN) F)
+    (z : EqN (F zeroN) zeroN)
+    (tag : RcField A R (RcMarks A T zeroN) F n rcId (rcRead A R rcId))
+    (wa : RcField A R (RcMarks A T zeroN) F n succN V)
+    (wb : RcField A R (RcMarks A T zeroN) F n rc2 W)
+    (va : RcArg A R (RcMarks A T zeroN) n succN V)
+    (vb : RcArg A R (RcMarks A T zeroN) n rc2 W)
+    (aligned : RcAligned A (R zeroN) n) =>
+    fun (p : Count) (t : Count) (x : Count) (y : Count) (d : (RcDomain A T n) p) (big : HeapBig t) =>
+    rc_domain_move A R T F n run links p d
+      (fun (q : Count) (j : Count) => RIFields (R zeroN) q t x y -> RIFields (R n) j t ((rcRaw (R n)) x) ((rcRaw (R n)) y))
+      (fun (i : Count) (hi : IsCount i) (li : LtN i n) (live : HeapLive (RcMarks A T) i) (m : (RcMarks A T zeroN) i) (row : RIFields (R zeroN) (A i) t x y) =>
+        (fun (g : HeapBig ((R zeroN) (A i))) =>
+          rc_live_pair A (R zeroN) T n aligned run i hi li live g (RIFields (R n) (A (F i)) t ((rcRaw (R n)) x) ((rcRaw (R n)) y))
+            (fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) (la : LtN a i) (lb : LtN b i)
+              (ma : HeapLive (RcMarks A T) a) (mb : HeapLive (RcMarks A T) b) (ea : EqN (riA (R zeroN) (A i)) (A a)) (eb : EqN (riB (R zeroN) (A i)) (A b)) =>
+              (fun (fa : (RcMarks A T zeroN) a) (fb : (RcMarks A T zeroN) b) (u : LeN i n) =>
+                rc_relabel (R zeroN) (rcRaw (R n)) (A i) (A (F i)) t x y (A (F a)) (A (F b)) row
+                  (rc_child_load A R (RcMarks A T zeroN) F n links a n (riA (R zeroN) (A i)) ha fa (nat_le_trans (succN a) i n la u) (nat_le_refl n) ea)
+                  (rc_child_load A R (RcMarks A T zeroN) F n links b n (riB (R zeroN) (A i)) hb fb (nat_le_trans (succN b) i n lb u) (nat_le_refl n) eb) (R n)
+                  (both_right (HeapSmall ((R zeroN) (A i)) -> RIFields (R n) (A (F i)) ((R zeroN) (A i)) (F a) (F b))
+                    (HeapBig ((R zeroN) (A i)) -> RIFields (R n) (A (F i)) ((R zeroN) (A i)) (A (F a)) (A (F b)))
+                    (rc_pair_row A R (RcMarks A T zeroN) F n V W s z links tag wa wb va vb i ((R zeroN) (A i)) a b hi li m g
+                      (rc_pair_input A (R zeroN) i a b g ea eb) ha la fa hb lb fb) g))
+                (heap_final (RcMarks A T) (rc_keep A (R zeroN) T run) a ha ma) (heap_final (RcMarks A T) (rc_keep A (R zeroN) T run) b hb mb)
+                (nat_le_trans i (succN i) n (nat_le_step i i (nat_le_refl i)) li)))
+          (row (HeapBig ((R zeroN) (A i))) (fun (e : EqN ((R zeroN) (A i)) t) (l : EqN (riA (R zeroN) (A i)) x) (r : EqN (riB (R zeroN) (A i)) y) =>
+            nat_symm ((R zeroN) (A i)) t e HeapBig big)))
+
+theorem ram_collect_intern : forall (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count) (V : RcRam) (W : RcRam),
+    RcTrace A (R zeroN) T ->
+    RcLinks A R (RcMarks A T zeroN) F n ->
+    HeapRank (RcMarks A T zeroN) F ->
+    EqN (F zeroN) zeroN ->
+    RcField A R (RcMarks A T zeroN) F n rcId (rcRead A R rcId) ->
+    RcField A R (RcMarks A T zeroN) F n succN V ->
+    RcField A R (RcMarks A T zeroN) F n rc2 W ->
+    RcArg A R (RcMarks A T zeroN) n succN V ->
+    RcArg A R (RcMarks A T zeroN) n rc2 W ->
+    RcAligned A (R zeroN) n ->
+    RcField A R (RcMarks A T zeroN) F n rc5 (rcRead A R rc5) ->
+    forall (r : Count) (t : KT), IsCount r -> LtN r n -> (RcMarks A T) n r -> RIRep (R zeroN) (A r) t -> RIRep (R n) (A (F r)) t
+  by term fun (A : RcRam) (R : RcRun) (T : RcRun) (F : RcRam) (n : Count) (V : RcRam) (W : RcRam)
+    (run : RcTrace A (R zeroN) T)
+    (links : RcLinks A R (RcMarks A T zeroN) F n)
+    (s : HeapRank (RcMarks A T zeroN) F)
+    (z : EqN (F zeroN) zeroN)
+    (tag : RcField A R (RcMarks A T zeroN) F n rcId (rcRead A R rcId))
+    (wa : RcField A R (RcMarks A T zeroN) F n succN V)
+    (wb : RcField A R (RcMarks A T zeroN) F n rc2 W)
+    (va : RcArg A R (RcMarks A T zeroN) n succN V)
+    (vb : RcArg A R (RcMarks A T zeroN) n rc2 W)
+    (aligned : RcAligned A (R zeroN) n)
+    (free : RcField A R (RcMarks A T zeroN) F n rc5 (rcRead A R rc5)) =>
+    fun (r : Count) (t : KT) (hr : IsCount r) (lr : LtN r n) (seed : (RcMarks A T) n r) (rep : RIRep (R zeroN) (A r) t) =>
+    (fun (live : HeapLive (RcMarks A T) r) =>
+      rc_forward A R (RcMarks A T zeroN) F n links r n hr (heap_final (RcMarks A T) (rc_keep A (R zeroN) T run) r hr live) lr (nat_le_refl n)
+        (fun (x : Count) => RIRep (R n) x t)
+        (ri_transport (R zeroN) (R n) (RcDomain A T n) (rcRaw (R n))
+          (fun (Z : Prop) (k : RIClosed (R zeroN) (RcDomain A T n) -> RITags (R zeroN) (R n) (RcDomain A T n) (rcRaw (R n)) -> RIFrees (R zeroN) (R n) (RcDomain A T n) (rcRaw (R n)) -> RIAtoms (R zeroN) (R n) (RcDomain A T n) (rcRaw (R n)) -> RIPairs (R zeroN) (R n) (RcDomain A T n) (rcRaw (R n)) -> Z) =>
+            k (rc_closed A (R zeroN) T n aligned run)
+              (rc_raw_copy A R T F n rcId run links s z tag)
+              (rc_raw_copy A R T F n rc5 run links s z free)
+              (rc_ri_atoms A R T F n V W run links s z tag wa wb va vb)
+              (rc_ri_pairs A R T F n V W run links s z tag wa wb va vb aligned))
+          (A r) t rep (rc_in_domain A T n r hr lr live)))
+      (heap_back (RcMarks A T) (rc_keep A (R zeroN) T run) r n lr seed)
