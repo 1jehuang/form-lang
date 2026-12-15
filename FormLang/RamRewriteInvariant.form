@@ -2,22 +2,33 @@ import RamRewriteMachine
 import RamRewriteSpec
 
 # This interpretation, not the numeric transitions, mentions the graphs.
-def rrGoal : RRDecode -> Count -> Count -> Count -> Count -> RRLive :=
-  fun (D : RRDecode) (t : Count) (s : Count) (c : Count) (n : Count) (u : Count) =>
-    rrSpec s (D s) c n (D t) (D u)
-def rrSafe : RRDecode -> RRMemo -> Prop := fun (D : RRDecode) (M : RRMemo) =>
+def rrHas : RIHeap -> Count -> (KT -> Prop) -> Prop :=
+  fun (H : RIHeap) (u : Count) (P : KT -> Prop) =>
+    forall (Z : Prop), (forall (v : KT), RIRep H u v -> P v -> Z) -> Z
+theorem rr_has : forall (H : RIHeap) (u : Count) (P : KT -> Prop) (v : KT),
+    RIRep H u v -> P v -> rrHas H u P
+  by term fun (H : RIHeap) (u : Count) (P : KT -> Prop) (v : KT) (h : RIRep H u v) (p : P v)
+    (Z : Prop) (k : forall (w : KT), RIRep H u w -> P w -> Z) => k v h p
+
+# No choice function on pointers: every caller supplies only its inputs.
+# The result pointer is proved to represent a witness, not assumed live.
+def rrGoal : RIHeap -> Count -> Count -> Count -> Count -> RRLive :=
+  fun (H : RIHeap) (t : Count) (s : Count) (c : Count) (n : Count) (u : Count) =>
+    forall (a : KT) (x : KT), RIRep H t a -> (NonzeroN s -> RIRep H s x) ->
+      rrHas H u (rrSpec s x c n a)
+def rrSafe : RIHeap -> RRMemo -> Prop := fun (H : RIHeap) (M : RRMemo) =>
   forall (p : Count) (t : Count) (s : Count) (c : Count) (n : Count) (u : Count),
-    M p t s c n u -> rrGoal D t s c n u
-theorem rr_cold : forall (D : RRDecode), rrSafe D rrCold
-  by term fun (D : RRDecode) (p : Count) (t : Count) (s : Count) (c : Count) (n : Count) (u : Count)
-    (v : VoidP) => v (rrGoal D t s c n u)
-theorem rr_store : forall (D : RRDecode) (M : RRMemo) (p : Count) (t : Count) (s : Count)
-    (c : Count) (n : Count) (u : Count), rrSafe D M -> rrGoal D t s c n u -> rrSafe D (rrPut M p t s c n u)
-  by term fun (D : RRDecode) (M : RRMemo) (p : Count) (t : Count) (s : Count)
-    (c : Count) (n : Count) (u : Count) (ok : rrSafe D M) (new : rrGoal D t s c n u)
+    M p t s c n u -> rrGoal H t s c n u
+theorem rr_cold : forall (H : RIHeap), rrSafe H rrCold
+  by term fun (H : RIHeap) (p : Count) (t : Count) (s : Count) (c : Count) (n : Count) (u : Count)
+    (v : VoidP) => v (rrGoal H t s c n u)
+theorem rr_store : forall (H : RIHeap) (M : RRMemo) (p : Count) (t : Count) (s : Count)
+    (c : Count) (n : Count) (u : Count), rrSafe H M -> rrGoal H t s c n u -> rrSafe H (rrPut M p t s c n u)
+  by term fun (H : RIHeap) (M : RRMemo) (p : Count) (t : Count) (s : Count)
+    (c : Count) (n : Count) (u : Count) (ok : rrSafe H M) (new : rrGoal H t s c n u)
     (i : Count) (a : Count) (b : Count) (j : Count) (m : Count) (v : Count)
     (h : rrPut M p t s c n u i a b j m v) =>
-    h (fun (q : Count) (w : Count) (x : Count) (y : Count) (z : Count) (r : Count) => rrGoal D w x y z r)
+    h (fun (q : Count) (w : Count) (x : Count) (y : Count) (z : Count) (r : Count) => rrGoal H w x y z r)
       (fun (q : Count) (w : Count) (x : Count) (y : Count) (z : Count) (r : Count)
         (ne : EqN q p -> VoidP) => ok q w x y z r) new
 
@@ -25,55 +36,41 @@ theorem rr_store : forall (D : RRDecode) (M : RRMemo) (p : Count) (t : Count) (s
 # accept *every* intern result, including a contracted application. A 5
 # additionally quantifies over every possible right result, using the
 # saved cutoff only for tag 4. A 7 demands the original key's graph too.
-def rrMade : RRDecode -> Count -> Count -> Count -> RRLive :=
-  fun (D : RRDecode) (g : Count) (a : Count) (b : Count) (u : Count) =>
-    kSelect g VoidP (KEq (kVar a) (D u)) (KEq (kPi (D a) (D b)) (D u))
-      (KEq (kLam (D a) (D b)) (D u)) (rwApply (D a) (D b) (D u)) VoidP VoidP VoidP VoidP
+def rrPair : RIHeap -> Count -> Count -> Count -> (KT -> KT -> KT) -> Prop :=
+  fun (H : RIHeap) (a : Count) (b : Count) (u : Count) (C : KT -> KT -> KT) =>
+    forall (x : KT) (y : KT), RIRep H a x -> RIRep H b y -> RIRep H u (C x y)
+def rrApp : RIHeap -> Count -> Count -> Count -> Prop :=
+  fun (H : RIHeap) (a : Count) (b : Count) (u : Count) =>
+    forall (x : KT) (y : KT), RIRep H a x -> RIRep H b y -> rrHas H u (rwApply x y)
+def rrMade : RIHeap -> Count -> Count -> Count -> RRLive :=
+  fun (H : RIHeap) (g : Count) (a : Count) (b : Count) (u : Count) =>
+    kSelect g VoidP (RIRep H u (kVar a)) (rrPair H a b u kPi)
+      (rrPair H a b u kLam) (rrApp H a b u) VoidP VoidP VoidP VoidP
 def rrThen : RRLive -> RRLive -> Prop := fun (A : RRLive) (B : RRLive) =>
   forall (u : Count), A u -> B u
-def rrRightK : RRDecode -> Count -> Count -> RRLive -> RRLive :=
-  fun (D : RRDecode) (g : Count) (d : Count) (Q : RRLive) (e : Count) => rrThen (rrMade D g d e) Q
-def rrLeftK : RRDecode -> Count -> Count -> Count -> Count -> Count -> RRLive -> RRLive :=
-  fun (D : RRDecode) (g : Count) (b : Count) (s : Count) (c : Count) (n : Count) (Q : RRLive) (d : Count) =>
-    rrThen (rrGoal D b s c n) (rrRightK D g d Q)
-def rrNote : RRDecode -> Count -> Count -> Count -> Count -> RRLive -> RRLive :=
-  fun (D : RRDecode) (t : Count) (s : Count) (c : Count) (n : Count) (Q : RRLive) (u : Count) =>
-    Both (rrGoal D t s c n u) (Q u)
-def rrFold6 : RRDecode -> RRSix RRLive := fun (D : RRDecode)
+def rrRightK : RIHeap -> Count -> Count -> RRLive -> RRLive :=
+  fun (H : RIHeap) (g : Count) (d : Count) (Q : RRLive) (e : Count) => rrThen (rrMade H g d e) Q
+def rrLeftK : RIHeap -> Count -> Count -> Count -> Count -> Count -> RRLive -> RRLive :=
+  fun (H : RIHeap) (g : Count) (b : Count) (s : Count) (c : Count) (n : Count) (Q : RRLive) (d : Count) =>
+    rrThen (rrGoal H b s c n) (rrRightK H g d Q)
+def rrNote : RIHeap -> Count -> Count -> Count -> Count -> RRLive -> RRLive :=
+  fun (H : RIHeap) (t : Count) (s : Count) (c : Count) (n : Count) (Q : RRLive) (u : Count) =>
+    Both (rrGoal H t s c n u) (Q u)
+def rrFold6 : RIHeap -> RRSix RRLive := fun (H : RIHeap)
     (a : Count) (b : Count) (s : Count) (c : Count) (n : Count) (p : Count) (Q : RRLive) (d : Count) =>
   kSelect p VoidP VoidP VoidP VoidP VoidP
-    (kSelect a VoidP VoidP (rrLeftK D k2 b s (succN c) n Q d) (rrLeftK D k3 b s (succN c) n Q d)
-      (rrLeftK D k4 b s c n Q d) VoidP VoidP VoidP VoidP)
-    VoidP (rrNote D a b s c Q d) VoidP
-def rrFold3 : RRDecode -> RRThree RRLive := fun (D : RRDecode)
+    (kSelect a VoidP VoidP (rrLeftK H k2 b s (succN c) n Q d) (rrLeftK H k3 b s (succN c) n Q d)
+      (rrLeftK H k4 b s c n Q d) VoidP VoidP VoidP VoidP)
+    VoidP (rrNote H a b s c Q d) VoidP
+def rrFold3 : RIHeap -> RRThree RRLive := fun (H : RIHeap)
     (g : Count) (d : Count) (p : Count) (Q : RRLive) (e : Count) =>
-  kSelect p VoidP VoidP VoidP VoidP VoidP VoidP (rrRightK D g d Q e) VoidP VoidP
-def rrK : RRDecode -> RRLive -> RRStack -> RRLive := fun (D : RRDecode) (Q : RRLive) (K : RRStack) =>
-  K RRLive Q (rrFold6 D) (rrFold3 D)
+  kSelect p VoidP VoidP VoidP VoidP VoidP VoidP (rrRightK H g d Q e) VoidP VoidP
+def rrK : RIHeap -> RRLive -> RRStack -> RRLive := fun (H : RIHeap) (Q : RRLive) (K : RRStack) =>
+  K RRLive Q (rrFold6 H) (rrFold3 H)
 
-def rrR : RRDecode -> RRLive -> RRAt := fun (D : RRDecode) (Q : RRLive) (M : RRMemo) (K : RRStack)
-    (t : Count) (s : Count) (c : Count) (n : Count) => Both (rrSafe D M) (rrThen (rrGoal D t s c n) (rrK D Q K))
-def rrI : RRDecode -> RRLive -> RRIn := fun (D : RRDecode) (Q : RRLive) (M : RRMemo) (K : RRStack)
-    (g : Count) (a : Count) (b : Count) => Both (rrSafe D M) (rrThen (rrMade D g a b) (rrK D Q K))
-def rrO : RRDecode -> RRLive -> RROut := fun (D : RRDecode) (Q : RRLive) (M : RRMemo) (K : RRStack)
-    (u : Count) => Both (rrSafe D M) (rrK D Q K u)
-
-# Relate field equality to decode equality, without pointer injectivity.
-theorem rr_fork : forall (H : RIHeap) (D : RRDecode) (u : Count) (C : KT -> KT -> KT)
-    (a : Count) (b : Count), RIFork H u (D u) C -> EqN (riA H u) a -> EqN (riB H u) b ->
-    rrResident H D a -> rrResident H D b -> KEq (C (D a) (D b)) (D u)
-  by term fun (H : RIHeap) (D : RRDecode) (u : Count) (C : KT -> KT -> KT) (a : Count) (b : Count)
-    (f : RIFork H u (D u) C) (ea : EqN (riA H u) a) (eb : EqN (riB H u) b)
-    (l : rrResident H D a) (r : rrResident H D b) =>
-    f (KEq (C (D a) (D b)) (D u)) (fun (x : KT) (y : KT)
-      (p : RIRep H (riA H u) x) (q : RIRep H (riB H u) y) (e : KEq (D u) (C x y)) =>
-      ri_equal H (riA H u) a x (D a) p l ea (fun (t : KT) => KEq (C t (D b)) (D u))
-        (ri_equal H (riB H u) b y (D b) q r eb (fun (v : KT) => KEq (C x v) (D u))
-          (ri_symm (D u) (C x y) e)))
-
-theorem rr_variable : forall (H : RIHeap) (D : RRDecode) (u : Count) (i : Count),
-    rrResident H D u -> EqN (H u) k1 -> EqN (riA H u) i -> KEq (kVar i) (D u)
-  by term fun (H : RIHeap) (D : RRDecode) (u : Count) (i : Count)
-    (l : rrResident H D u) (g : EqN (H u) k1) (e : EqN (riA H u) i) =>
-    e (fun (j : Count) => KEq (kVar j) (D u))
-      (ri_symm (D u) (kVar (riA H u)) (ri_invert H u (D u) k1 l g))
+def rrR : RIHeap -> RRLive -> RRAt := fun (H : RIHeap) (Q : RRLive) (M : RRMemo) (K : RRStack)
+    (t : Count) (s : Count) (c : Count) (n : Count) => Both (rrSafe H M) (rrThen (rrGoal H t s c n) (rrK H Q K))
+def rrI : RIHeap -> RRLive -> RRIn := fun (H : RIHeap) (Q : RRLive) (M : RRMemo) (K : RRStack)
+    (g : Count) (a : Count) (b : Count) => Both (rrSafe H M) (rrThen (rrMade H g a b) (rrK H Q K))
+def rrO : RIHeap -> RRLive -> RROut := fun (H : RIHeap) (Q : RRLive) (M : RRMemo) (K : RRStack)
+    (u : Count) => Both (rrSafe H M) (rrK H Q K u)
