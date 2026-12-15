@@ -1,0 +1,70 @@
+import RvCopyMachine
+import RvPayload
+import ElfLiterals
+import ElfWords
+
+# Independent low-to-high byte specification, not an assumed fetch graph.
+# 00000393 = addi x7,x0,0. 00728333 = add x6,x5,x7. 00000073 = ecall.
+def copyLiBytes : HBytes := hFour (elfHex ex9 ex3) ex3 zeroN zeroN
+def copyAddBytes : HBytes := hFour (elfHex ex3 ex3) (elfHex h8 ex3) (elfHex ex7 h2) zeroN
+def copyStopBytes : HBytes := hFour ex73 zeroN zeroN zeroN
+def rvCopyBytes : HBytes := hCat copyLiBytes (hCat copyAddBytes copyStopBytes)
+theorem rv_copy_length : EqN (hLen rvCopyBytes) rv12 by term nat_refl rv12
+
+# This separate octet proof lets the staged-file model consume the exact
+# list, without assuming that an arbitrary fold is a finite byte string.
+theorem copy_nib9 : HByte h16 ex9 by term elf_nib ex9 ex6 ex9_ok ex6_ok
+theorem copy_four : forall (r : Count) (a : Count) (b : Count) (c : Count) (d : Count) (s : HBytes),
+    HByte r a -> HByte r b -> HByte r c -> HByte r d -> HArtifact r s -> HArtifact r (hCat (hFour a b c d) s)
+  by term fun (r : Count) (a : Count) (b : Count) (c : Count) (d : Count) (s : HBytes)
+    (ha : HByte r a) (hb : HByte r b) (hc : HByte r c) (hd : HByte r d) =>
+    hQuadPush r (hFour a b c d) (hV4 r a b c d) s (elf_quad r a b c d ha hb hc hd)
+theorem copy_li_bytes : HArtifact h256 copyLiBytes
+  by term elf_hex h256 (nat_refl h256) (HArtifact h256 copyLiBytes)
+    (fun (hex : ElfHex h256) => copy_four h256 (elfHex ex9 ex3) ex3 zeroN zeroN hNil
+      (hex ex9 ex3 copy_nib9 nib3) (hex zeroN ex3 nib0 nib3) (hex zeroN zeroN nib0 nib0)
+      (hex zeroN zeroN nib0 nib0) (hEmpty (HByte h256)))
+theorem copy_add_bytes : HArtifact h256 copyAddBytes
+  by term elf_hex h256 (nat_refl h256) (HArtifact h256 copyAddBytes)
+    (fun (hex : ElfHex h256) => copy_four h256 (elfHex ex3 ex3) (elfHex h8 ex3) (elfHex ex7 h2) zeroN hNil
+      (hex ex3 ex3 nib3 nib3) (hex h8 ex3 nib8 nib3) (hex ex7 h2 nib7 nib2)
+      (hex zeroN zeroN nib0 nib0) (hEmpty (HByte h256)))
+theorem copy_stop_bytes : HArtifact h256 copyStopBytes
+  by term elf_hex h256 (nat_refl h256) (HArtifact h256 copyStopBytes)
+    (fun (hex : ElfHex h256) => copy_four h256 ex73 zeroN zeroN zeroN hNil
+      (hex ex7 ex3 nib7 nib3) (hex zeroN zeroN nib0 nib0) (hex zeroN zeroN nib0 nib0)
+      (hex zeroN zeroN nib0 nib0) (hEmpty (HByte h256)))
+theorem copy_tail_bytes : HArtifact h256 (hCat copyAddBytes copyStopBytes)
+  by term hPayloadCat h256 copyAddBytes copyStopBytes copy_add_bytes copy_stop_bytes
+theorem rv_copy_bytes : HArtifact h256 rvCopyBytes
+  by term hPayloadCat h256 copyLiBytes (hCat copyAddBytes copyStopBytes) copy_li_bytes copy_tail_bytes
+
+# Every position is obtained from four consecutive bytes, not supplied
+# by a loader premise. Also bound the final read, even though its three
+# high bytes would coincide with the zero default beyond the array.
+theorem rv_copy_li_read : rvPayload rvCopyBytes zeroN (rvEncode rvCopyZero)
+  by term rv_payload_read zeroN hNil rvCopyBytes (hEmpty (HByte h256)) rv_copy_bytes
+    (nat_refl zeroN) (nat_le_add_right h4 h8 hIs4 hIs8)
+theorem rv_copy_add_read : rvPayload rvCopyBytes rvI (rvEncode rvCopyAdd)
+  by term rv_payload_read rvI copyLiBytes (hCat copyAddBytes copyStopBytes) copy_li_bytes copy_tail_bytes
+    (nat_refl h4) (nat_le_add_right h4 h4 hIs4 hIs4)
+theorem rv_copy_end_read : rvPayload rvCopyBytes rv2 (rvEncode rvEcall)
+  by term rv_payload_read rv2 (hCat copyLiBytes copyAddBytes) copyStopBytes
+    (hPayloadCat h256 copyLiBytes copyAddBytes copy_li_bytes copy_add_bytes) copy_stop_bytes
+    (nat_refl h8) (nat_le_refl h4)
+theorem rv_copy_fetch : RvCopyFetch (rvPayload rvCopyBytes)
+  by term both_intro (rvPayload rvCopyBytes zeroN (rvEncode rvCopyZero))
+    (Both (rvPayload rvCopyBytes rvI (rvEncode rvCopyAdd)) (rvPayload rvCopyBytes rv2 (rvEncode rvEcall)))
+    rv_copy_li_read (both_intro (rvPayload rvCopyBytes rvI (rvEncode rvCopyAdd))
+      (rvPayload rvCopyBytes rv2 (rvEncode rvEcall)) rv_copy_add_read rv_copy_end_read)
+
+# No alternate word at the stop PC can yield a further normal step.
+def RvPayloadStop : HBytes -> Prop := fun (bs : HBytes) => forall (r : RvRegs) (q : Count) (t : RvRegs),
+  rvStepW RvRegs rvCopyAct (rvPayload bs) rv2 r q t -> VoidP
+theorem rv_payload_stop : RvPayloadStop rvCopyBytes
+  by term fun (r : RvRegs) (q : Count) (t : RvRegs)
+    (step : rvStepW RvRegs rvCopyAct (rvPayload rvCopyBytes) rv2 r q t) =>
+    step VoidP (fun (w : RvWord) (get : rvPayload rvCopyBytes rv2 w)
+      (act : rvDecode w (rvCopyAct rv2 r q t)) => rv_copy_halt r q t
+        (rv_payload_unique rvCopyBytes rv2 w rvCopyEcallWord get rv_copy_end_read
+          (fun (v : RvWord) => rvDecode v (rvCopyAct rv2 r q t)) act))

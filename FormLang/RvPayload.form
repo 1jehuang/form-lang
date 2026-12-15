@@ -1,0 +1,65 @@
+import PayloadPublish
+import RvRun
+
+# Concrete fetch from HBytes. The byte at 4*p is least significant. Keep
+# the 32 result bits separate: normalizing a full word as Count is costly.
+# For n iterations the pair starts at (0,0) and (a,b) goes to (b,a+1).
+# Its first component is floor(n/2). Swapping selectors computes n mod 2.
+def rvHalf : Count -> Count := fun (n : Count) (X : Type1) (f : X -> X) (z : X) =>
+  n (X -> X -> X) (fun (k : X -> X -> X) (a : X) (b : X) => k b (f a))
+    (fun (a : X) (b : X) => a) z z
+def rvParity : Count -> Count := fun (n : Count) (X : Type1) (f : X -> X) (z : X) =>
+  n (X -> X -> X) (fun (k : X -> X -> X) (a : X) (b : X) => k b a)
+    (fun (a : X) (b : X) => a) z (f z)
+def RvOctet : Type2 -> Type2 := fun (X : Type2) =>
+  Count -> Count -> Count -> Count -> Count -> Count -> Count -> Count -> X
+def rvOctet : forall (X : Type2), Count -> RvOctet X -> X :=
+  fun (X : Type2) (n : Count) (k : RvOctet X) =>
+    k (rvParity (rvHalf (rvHalf (rvHalf (rvHalf (rvHalf (rvHalf (rvHalf n))))))))
+      (rvParity (rvHalf (rvHalf (rvHalf (rvHalf (rvHalf (rvHalf n)))))))
+      (rvParity (rvHalf (rvHalf (rvHalf (rvHalf (rvHalf n))))))
+      (rvParity (rvHalf (rvHalf (rvHalf (rvHalf n)))))
+      (rvParity (rvHalf (rvHalf (rvHalf n)))) (rvParity (rvHalf (rvHalf n)))
+      (rvParity (rvHalf n)) (rvParity n)
+def rvLoadLE : Count -> Count -> Count -> Count -> RvWord :=
+  fun (a : Count) (b : Count) (c : Count) (d : Count) (X : Type2) (k : RvRaw X) =>
+    rvOctet X a (rvOctet (RvOctet X) b (rvOctet (RvOctet (RvOctet X)) c
+      (rvOctet (RvOctet (RvOctet (RvOctet X))) d k)))
+
+# Read the first four octets of a suffix. Existence of the suffix at
+# exactly 4*p and its length are checked separately: a missing high zero
+# cannot be synthesized by the default case of the projections.
+def rvReadLE : HBytes -> RvWord := fun (s : HBytes) =>
+  rvLoadLE (hHead s) (hHead (hTail s)) (hHead (hTail (hTail s))) (hHead (hTail (hTail (hTail s))))
+def RvWindow : HBytes -> Count -> HBytes -> Prop := fun (bs : HBytes) (p : Count) (s : HBytes) =>
+  Both (HReadPayload h256 (hMul p h4) (hPresent bs) s) (LeN h4 (hLen s))
+def rvPayload : HBytes -> RvImage := fun (bs : HBytes) (p : Count) (w : RvWord) =>
+  forall (P : RvWord -> Prop), (forall (s : HBytes), RvWindow bs p s -> P (rvReadLE s)) -> P w
+
+theorem rv_window_unique : forall (bs : HBytes) (p : Count) (s : HBytes) (t : HBytes),
+    RvWindow bs p s -> RvWindow bs p t -> HEq s t
+  by term fun (bs : HBytes) (p : Count) (s : HBytes) (t : HBytes)
+    (hs : RvWindow bs p s) (ht : RvWindow bs p t) =>
+    both_left (HReadPayload h256 (hMul p h4) (hPresent bs) s) (LeN h4 (hLen s)) hs (HEq s t)
+      (fun (a : HBytes) (ha : HArtifact h256 a) (ds : HArtifact h256 s)
+        (offset : EqN (hMul p h4) (hLen a)) (file : HFileEq (hPresent bs) (hPresent (hCat a s))) =>
+        hReadPayloadEq h256 a s ha ds t (file (fun (f : HFile) => HReadPayload h256 (hLen a) f t)
+          (offset (fun (n : Count) => HReadPayload h256 n (hPresent bs) t)
+            (both_left (HReadPayload h256 (hMul p h4) (hPresent bs) t) (LeN h4 (hLen t)) ht))))
+theorem rv_payload_unique : forall (bs : HBytes) (p : Count) (u : RvWord) (v : RvWord),
+    rvPayload bs p u -> rvPayload bs p v -> RvEqW u v
+  by term fun (bs : HBytes) (p : Count) (u : RvWord) (v : RvWord)
+    (a : rvPayload bs p u) (b : rvPayload bs p v) =>
+    a (fun (w : RvWord) => RvEqW w v) (fun (s : HBytes) (hs : RvWindow bs p s) =>
+      b (RvEqW (rvReadLE s)) (fun (t : HBytes) (ht : RvWindow bs p t) (P : RvWord -> Prop) =>
+        rv_window_unique bs p s t hs ht (fun (z : HBytes) => P (rvReadLE z))))
+theorem rv_payload_read : forall (p : Count) (a : HBytes) (s : HBytes),
+    HArtifact h256 a -> HArtifact h256 s -> EqN (hMul p h4) (hLen a) -> LeN h4 (hLen s) ->
+    rvPayload (hCat a s) p (rvReadLE s)
+  by term fun (p : Count) (a : HBytes) (s : HBytes) (ha : HArtifact h256 a) (hs : HArtifact h256 s)
+    (off : EqN (hMul p h4) (hLen a)) (room : LeN h4 (hLen s)) (P : RvWord -> Prop)
+    (k : forall (t : HBytes), RvWindow (hCat a s) p t -> P (rvReadLE t)) =>
+    k s (both_intro (HReadPayload h256 (hMul p h4) (hPresent (hCat a s)) s) (LeN h4 (hLen s))
+      (fun (Z : Prop) (use : forall (b : HBytes), HArtifact h256 b -> HArtifact h256 s ->
+        EqN (hMul p h4) (hLen b) -> HFileEq (hPresent (hCat a s)) (hPresent (hCat b s)) -> Z) =>
+        use a ha hs off (hFileRefl (hPresent (hCat a s)))) room)
