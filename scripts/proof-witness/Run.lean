@@ -11,6 +11,20 @@ open ServicePlatformOnline (meter run)
 #print axioms ServicePlatformOnline.ready
 #print axioms ServicePlatformTemplateRun.execute
 
+private def checkPortOrder (log : List BootSerialReturn.Event) : IO Unit := do
+  let expected : List BootSerialReturn.Event :=
+    (wire.flatMap fun b => [.rd 0x3fd, .wr 0x3f8 b.toNat]) ++ [.wr 0xf4 16]
+  unless decide (log = expected) do
+    throw (IO.userError "unexpected first-ready port order")
+  let rd :: wr :: rest := log | throw (IO.userError "missing initial port pair")
+  let swapped := wr :: rd :: rest
+  unless swapped.length == log.length && ServicePortLog.writes swapped == ServicePortLog.writes log &&
+      !decide (swapped = expected) do
+    throw (IO.userError "port order negative control failed")
+  IO.println "PASS: 119 first-ready RD/WR pairs then debug OUT, initial swap rejected with identical writes and length"
+
+#print axioms checkPortOrder
+
 private def check (template : ByteArray) : IO Unit := do
   let env := ServicePlatformBootReady.world (fun _ => 0) FormLang.Sys.X86Trap.u0 id (fun _ => 32)
   let w := {env with file := template}
@@ -21,6 +35,7 @@ private def check (template : ByteArray) : IO Unit := do
   unless left == 0 && s.pc == 0x10106a && status == 33 && s.reads == 119 && rs.isEmpty &&
       s.log.length == 239 && s.log.getLast? == some (.wr 0xf4 16) && uart == wire do
     throw (IO.userError "unexpected terminal state, traffic or wire")
+  checkPortOrder s.log
   -- Cross-check the charge independently, only after observing OUT.
   let some (j,n,l,i) := ServicePlatformPaidSerial.plan w.lsr 119
     | throw (IO.userError "no matching serial plan")
