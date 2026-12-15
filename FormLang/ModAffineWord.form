@@ -1,0 +1,48 @@
+import ModAffine
+import AffineClient
+
+# DivRem at a common translated total pins down both bounded residues.
+theorem ma_small : forall (m : Count) (a : Count) (b : Count), IsCount m -> IsCount a -> IsCount b ->
+    LtN a m -> LtN b m -> MaEq m a b -> EqN a b
+  by term fun (m : Count) (a : Count) (b : Count) (hm : IsCount m) (ha : IsCount a) (hb : IsCount b)
+    (la : LtN a m) (lb : LtN b m) (u : MaEq m a b) => u (EqN a b)
+    (fun (p : Count) (q : Count) (hp : IsCount p) (hq : IsCount q) (e : EqN (MaShift m p a) (MaShift m q b)) =>
+      both_right (EqN p q) (EqN a b) (divrem_unique (MaShift m q b) m p a q b hm
+        (divrem_intro (MaShift m q b) m p a hp ha la e)
+        (divrem_intro (MaShift m q b) m q b hq hb lb (nat_refl (MaShift m q b)))))
+def MaWidth : Count -> Prop := fun (m : Count) => Both (IsCount m) (LtN zeroN m)
+theorem ma_width : forall (m : Count), PowTwo sys64 m -> MaWidth m
+  by term fun (m : Count) (p : PowTwo sys64 m) => both_intro (IsCount m) (LtN zeroN m)
+    (af_word0 m p IsCount sys_nat1 is_succ) (af_word0 m p)
+theorem ma_nat : forall (m : Count), MaWidth m -> IsCount m
+  by term fun (m : Count) => both_left (IsCount m) (LtN zeroN m)
+
+# A total, single-valued simulated word, not a postulated modular oracle.
+def MaRep : Count -> Word -> Count -> Prop := fun (m : Count) (w : Word) (a : Count) =>
+  forall (Z : Prop), (forall (r : Count), IsCount r -> LtN r m -> MaEq m a r -> ResultW w r -> Z) -> Z
+def maReduce : Count -> Word -> Word := fun (m : Count) (w : Word) => bindW w (fun (n : Count) => modW n m)
+theorem ma_reduce : forall (m : Count) (w : Word) (a : Count), MaWidth m -> IsCount a -> ResultW w a -> MaRep m (maReduce m w) a
+  by term fun (m : Count) (w : Word) (a : Count) (h : MaWidth m) (ha : IsCount a) (v : ResultW w a) (Z : Prop)
+    (k : forall (r : Count), IsCount r -> LtN r m -> MaEq m a r -> ResultW (maReduce m w) r -> Z) =>
+    divrem_exists a m ha (ma_nat m h) (both_right (IsCount m) (LtN zeroN m) h) Z
+      (fun (q : Count) (r : Count) (d : DivRem a m q r) => divrem_elim a m q r d Z
+        (fun (hq : IsCount q) (hr : IsCount r) (l : LtN r m) (e : EqN (MaShift m q r) a) =>
+          k r hr l (fun (T : Prop) (out : forall (p : Count) (s : Count), IsCount p -> IsCount s -> EqN (MaShift m p a) (MaShift m s r) -> T) =>
+            out zeroN q is_zero hq (nat_trans (MaShift m zeroN a) a (MaShift m q r) (nat_zero_add a ha) (nat_symm (MaShift m q r) a e)))
+            (result_bind w (fun (n : Count) => modW n m) a r v (mod_result a m q r (ma_nat m h) d))))
+theorem ma_change : forall (m : Count) (w : Word) (a : Count) (b : Count), IsCount m -> IsCount a -> IsCount b ->
+    MaEq m a b -> MaRep m w b -> MaRep m w a
+  by term fun (m : Count) (w : Word) (a : Count) (b : Count) (hm : IsCount m) (ha : IsCount a) (hb : IsCount b)
+    (e : MaEq m a b) (v : MaRep m w b) (Z : Prop)
+    (k : forall (r : Count), IsCount r -> LtN r m -> MaEq m a r -> ResultW w r -> Z) =>
+    v Z (fun (r : Count) (hr : IsCount r) (l : LtN r m) (t : MaEq m b r) => k r hr l (ma_trans m a b r hm ha hb hr e t))
+def maSum : Count -> Word -> Word -> Word := fun (m : Count) (w : Word) (v : Word) => maReduce m (afSum w v)
+theorem ma_sum : forall (m : Count) (w : Word) (v : Word) (a : Count) (b : Count), MaWidth m -> IsCount a -> IsCount b ->
+    MaRep m w a -> MaRep m v b -> MaRep m (maSum m w v) (addN a b)
+  by term fun (m : Count) (w : Word) (v : Word) (a : Count) (b : Count) (h : MaWidth m) (ha : IsCount a) (hb : IsCount b)
+    (u : MaRep m w a) (t : MaRep m v b) =>
+    u (MaRep m (maSum m w v) (addN a b)) (fun (r : Count) (hr : IsCount r) (l : LtN r m) (e : MaEq m a r) (p : ResultW w r) =>
+    t (MaRep m (maSum m w v) (addN a b)) (fun (s : Count) (hs : IsCount s) (j : LtN s m) (f : MaEq m b s) (q : ResultW v s) =>
+      ma_change m (maSum m w v) (addN a b) (addN r s) (ma_nat m h) (is_add a b ha hb) (is_add r s hr hs)
+        (ma_pair m a b r s (ma_nat m h) ha hr e f)
+        (ma_reduce m (afSum w v) (addN r s) h (is_add r s hr hs) (af_sum w v r s p q))))

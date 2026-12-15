@@ -1,0 +1,69 @@
+import ModAffineWord
+
+# One unbounded affine function witnesses BOTH the real execB read
+# and the machine with reductions after every addition.
+def MaRead : Type2 := AfBank -> Word
+def MaTracks : Count -> MaRead -> AfVal -> Prop := fun (m : Count) (v : MaRead) (f : AfVal) =>
+  forall (x : AfBank), AfNat x -> MaRep m (v x) (f x)
+def MaCell : Count -> MaRead -> MaRead -> Prop := fun (m : Count) (w : MaRead) (v : MaRead) =>
+  forall (Z : Prop), (forall (f : AfVal), AfLinear f -> AfExact w f -> MaTracks m v f -> Z) -> Z
+def MaInv : Count -> AfState -> AfState -> Prop := fun (m : Count) (s : AfState) (t : AfState) =>
+  forall (i : Count), AfReg i -> MaCell m (afRead s i) (afRead t i)
+def maVal : Count -> AfVal -> MaRead := fun (m : Count) (f : AfVal) (x : AfBank) => maReduce m (EqN (f x))
+def maStart : Count -> AfState := fun (m : Count) (x : AfBank) =>
+  mstate (fun (i : Count) => maVal m (afX i) x) (bank afZero)
+def maPlus : Count -> MaRead -> MaRead -> MaRead := fun (m : Count) (u : MaRead) (v : MaRead) (x : AfBank) => maSum m (u x) (v x)
+def maAddI : Count -> AfState -> Count -> Count -> Count -> AfState :=
+  fun (m : Count) (t : AfState) (d : Count) (i : Count) (j : Count) =>
+    afWrite t d (maPlus m (afRead t i) (afRead t j))
+theorem ma_val : forall (m : Count) (f : AfVal), MaWidth m -> AfLinear f -> MaTracks m (maVal m f) f
+  by term fun (m : Count) (f : AfVal) (h : MaWidth m) (l : AfLinear f) (x : AfBank) (a : AfNat x) =>
+    ma_reduce m (EqN (f x)) (f x) h (both_left (AfNatural f) (AfLaw f) l x a) (result_single (f x))
+theorem ma_start : forall (m : Count), MaWidth m -> MaInv m afStart (maStart m)
+  by term fun (m : Count) (h : MaWidth m) (i : Count) (r : AfReg i) (Z : Prop)
+    (k : forall (f : AfVal), AfLinear f -> AfExact (afRead afStart i) f -> MaTracks m (afRead (maStart m) i) f -> Z) =>
+    k (afX i) (af_input i r) (fun (x : AfBank) (a : AfNat x) => result_single (x i)) (ma_val m (afX i) h (af_input i r))
+theorem ma_map : forall (m : Count) (v : MaRead) (w : MaRead) (f : AfVal), MaTracks m v f ->
+    (forall (x : AfBank) (n : Count), ResultW (v x) n -> ResultW (w x) n) -> MaTracks m w f
+  by term fun (m : Count) (v : MaRead) (w : MaRead) (f : AfVal) (u : MaTracks m v f)
+    (p : forall (x : AfBank) (n : Count), ResultW (v x) n -> ResultW (w x) n) (x : AfBank) (a : AfNat x) (Z : Prop)
+    (k : forall (r : Count), IsCount r -> LtN r m -> MaEq m (f x) r -> ResultW (w x) r -> Z) =>
+    u x a Z (fun (r : Count) (hr : IsCount r) (l : LtN r m) (e : MaEq m (f x) r) (b : ResultW (v x) r) => k r hr l e (p x r b))
+theorem ma_write : forall (m : Count) (s : AfState) (t : AfState) (d : Count) (w : MaRead) (v : MaRead),
+    MaInv m s t -> AfReg d -> MaCell m w v -> MaInv m (afWrite s d w) (afWrite t d v)
+  by term fun (m : Count) (s : AfState) (t : AfState) (d : Count) (w : MaRead) (v : MaRead)
+    (a : MaInv m s t) (r : AfReg d) (c : MaCell m w v) (i : Count) (b : AfReg i) (Z : Prop)
+    (k : forall (f : AfVal), AfLinear f -> AfExact (afRead (afWrite s d w) i) f -> MaTracks m (afRead (afWrite t d v) i) f -> Z) =>
+    af_dec d i (both_left (IsCount d) (LtN d af27) r) (both_left (IsCount i) (LtN i af27) b) Z
+      (fun (p : EqN d i) => c Z (fun (f : AfVal) (l : AfLinear f) (e : AfExact w f) (u : MaTracks m v f) =>
+        k f l (fun (x : AfBank) (h : AfNat x) => af_write_hit (regs (s x)) (w x) d i (f x) p (e x h))
+          (ma_map m v (afRead (afWrite t d v) i) f u (fun (x : AfBank) (n : Count) => af_write_hit (regs (t x)) (v x) d i n p))))
+      (fun (p : EqN d i -> VoidP) => a i b Z (fun (f : AfVal) (l : AfLinear f) (e : AfExact (afRead s i) f) (u : MaTracks m (afRead t i) f) =>
+        k f l (fun (x : AfBank) (h : AfNat x) => af_write_miss (regs (s x)) (w x) d i (f x) p (e x h))
+          (ma_map m (afRead t i) (afRead (afWrite t d v) i) f u (fun (x : AfBank) (n : Count) => af_write_miss (regs (t x)) (v x) d i n p))))
+theorem ma_li : forall (m : Count) (s : AfState) (t : AfState) (d : Count) (n : Count), PowTwo sys64 m ->
+    MaInv m s t -> AfReg d -> AfLiteral n -> MaInv m (afStep s (li d n)) (afStep t (li d n))
+  by term fun (m : Count) (s : AfState) (t : AfState) (d : Count) (n : Count) (h : PowTwo sys64 m)
+    (a : MaInv m s t) (r : AfReg d) (l : AfLiteral n) =>
+    ma_write m s t d (fun (x : AfBank) => EqN n) (fun (x : AfBank) => EqN n) a r
+      (fun (Z : Prop) (k : forall (f : AfVal), AfLinear f -> AfExact (fun (x : AfBank) => EqN n) f ->
+        MaTracks m (fun (x : AfBank) => EqN n) f -> Z) =>
+        k (afK n) (af_const n (both_left (IsCount n) (SysWord n) l)) (fun (x : AfBank) (b : AfNat x) => result_single n)
+          (fun (x : AfBank) (b : AfNat x) (T : Prop) (o : forall (u : Count), IsCount u -> LtN u m -> MaEq m n u -> ResultW (EqN n) u -> T) =>
+            o n (both_left (IsCount n) (SysWord n) l) (both_right (IsCount n) (SysWord n) l m h) (ma_refl m n) (result_single n)))
+theorem ma_plus : forall (m : Count) (u : MaRead) (v : MaRead) (f : AfVal) (g : AfVal), MaWidth m -> AfLinear f -> AfLinear g ->
+    MaTracks m u f -> MaTracks m v g -> MaTracks m (maPlus m u v) (afAdd f g)
+  by term fun (m : Count) (u : MaRead) (v : MaRead) (f : AfVal) (g : AfVal) (h : MaWidth m) (l : AfLinear f) (b : AfLinear g)
+    (p : MaTracks m u f) (q : MaTracks m v g) (x : AfBank) (a : AfNat x) =>
+    ma_sum m (u x) (v x) (f x) (g x) h (both_left (AfNatural f) (AfLaw f) l x a) (both_left (AfNatural g) (AfLaw g) b x a) (p x a) (q x a)
+theorem ma_addI : forall (m : Count) (s : AfState) (t : AfState) (d : Count) (i : Count) (j : Count), MaWidth m ->
+    MaInv m s t -> AfReg d -> AfReg i -> AfReg j -> MaInv m (afStep s (addI d i j)) (maAddI m t d i j)
+  by term fun (m : Count) (s : AfState) (t : AfState) (d : Count) (i : Count) (j : Count) (h : MaWidth m)
+    (a : MaInv m s t) (r : AfReg d) (b : AfReg i) (c : AfReg j) =>
+    ma_write m s t d (fun (x : AfBank) => afSum (afRead s i x) (afRead s j x)) (maPlus m (afRead t i) (afRead t j)) a r
+      (fun (Z : Prop) (k : forall (f : AfVal), AfLinear f -> AfExact (fun (x : AfBank) => afSum (afRead s i x) (afRead s j x)) f ->
+        MaTracks m (maPlus m (afRead t i) (afRead t j)) f -> Z) =>
+        a i b Z (fun (f : AfVal) (l : AfLinear f) (e : AfExact (afRead s i) f) (u : MaTracks m (afRead t i) f) =>
+        a j c Z (fun (g : AfVal) (o : AfLinear g) (p : AfExact (afRead s j) g) (v : MaTracks m (afRead t j) g) =>
+          k (afAdd f g) (af_add f g l o) (fun (x : AfBank) (y : AfNat x) => af_sum (afRead s i x) (afRead s j x) (f x) (g x) (e x y) (p x y))
+            (ma_plus m (afRead t i) (afRead t j) f g h l o u v))))
