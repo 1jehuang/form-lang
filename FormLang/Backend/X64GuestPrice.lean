@@ -1,3 +1,4 @@
+import FormLang.Backend.X64GuestMeter
 import FormLang.Backend.X64Bitset
 
 /-! Exact instruction count for the emitted guest on bounded bit vectors.
@@ -6,116 +7,30 @@ wrapper, and reset. It makes no claim about cycles or hardware timing. -/
 namespace FormLang.Backend.X64.Guest
 open Isa Sys KInvoke KService KBitset PairedService
 
--- A suffix certificate checks just the control path and its lowering weights.
--- No separate proof of safety is needed: we match it against an actual SRun.
-private inductive Walk : Int → MSt → Nat → Prop where
-  | done {s} : Walk 36 s 0
-  | step {pc s i pc' s' c k} : fetch guestCode pc = some i →
-      stepI i pc s = (pc',s',c) → Walk pc' s' k → Walk pc s (k + xLen i)
-
-private theorem Walk.exact {pc s k} (w : Walk pc s k) {E t c n}
-    (r : SRun guestCode E pc s guestCode.length t c n) : n = k := by
-  induction w generalizing c n with
-  | done =>
-    change SRun guestCode E 36 _ 36 _ _ _ at r
-    cases r with
-    | refl => rfl
-    | step hf => rw [show fetch guestCode 36 = none by rfl] at hf; contradiction
-  | step hf he _ ih =>
-    cases r with
-    | refl => rw [fetch_end] at hf; contradiction
-    | step hf' he' _ tail =>
-      rw [hf] at hf'; cases hf'
-      rw [he] at he'; cases he'
-      rw [ih tail,Nat.add_comm]
-
-private theorem basic {pc s k} (b : Basic) (hf : fetch guestCode pc = some (.basic b))
-    (w : Walk (pc+1) (execB b s) k) : Walk pc s (k + xLen (.basic b)) := .step hf rfl w
-
-private theorem taken {pc s k} (r : Nat) (d : Int) (hf : fetch guestCode pc = some (.bz r d))
-    (z : s.regs r = 0) (w : Walk (pc+d) s k) : Walk pc s (k+2) :=
-  .step (c := brC) hf (by simp [stepI,z]) w
-
-private theorem next {pc s k} (r : Nat) (d : Int) (hf : fetch guestCode pc = some (.bz r d))
-    (nz : s.regs r ≠ 0) (w : Walk (pc+1) s k) : Walk pc s (k+2) :=
-  .step (c := brC) hf (by simp [stepI,nz]) w
-
-private theorem jump {pc s k} (d : Int) (hf : fetch guestCode pc = some (.jmp d))
-    (w : Walk (pc+d) s k) : Walk pc s (k+1) := .step hf rfl w
-
-private structure Ready (s : MSt) (a p n : Nat) : Prop where
-  acc : s.regs 5 = a
-  ptr : s.regs 1 = p
-  len : s.regs 2 = n
-  gas : s.regs 3 = n
-  one : s.regs 16 = 1
-  top : s.regs 17 = 255
-
-private theorem zeroBit {s a p n k} (h : Ready s a p n) (op : s.regs 18 = 0)
-    (tail : ∀ u : MSt, Ready u a p n → u.mem = s.mem → Walk 5 u k) : Walk 11 s (k+4) :=
-  taken 18 20 rfl op (jump 4 rfl (jump (-30) rfl (tail s h rfl)))
-
-private theorem oneBit {s a p n k} (h : Ready s a p n) (op : s.regs 18 = 1) (room : a < 255)
-    (tail : ∀ u : MSt, Ready u (a+1) p n → u.mem = s.mem → Walk 5 u k) : Walk 11 s (k+21) := by
-  refine next 18 20 rfl (by omega) (basic (.sub 18 18 16) rfl (taken 18 12 rfl ?_
-    (basic (.sub 19 17 5) rfl (next 19 3 rfl ?_ (basic (.add 5 5 16) rfl
-      (jump 2 rfl (jump 1 rfl (jump 4 rfl (jump (-30) rfl (tail _ ?_ rfl))))))))))
-  · simp [execB,upd,h.one,op]
-  · simp [execB,upd,h.top,h.acc]; omega
-  · constructor <;> simp [execB,upd,h.one,h.acc,h.ptr,h.len,h.gas,h.top]
-
--- The length and gas tests, load, cursor bump and two decrements cost 17.
-private theorem readBit {s a p n k} (h : Ready s a p (n+1))
-    (tail : ∀ u : MSt, Ready u a (p+1) n → u.mem = s.mem → u.regs 18 = s.mem p →
-      Walk 11 u k) : Walk 5 s (k+17) := by
-  refine next 2 31 rfl (by rw [h.len]; omega) (next 3 26 rfl (by rw [h.gas]; omega)
-    (basic (.ld 18 1) rfl (basic (.add 1 1 16) rfl (basic (.sub 2 2 16) rfl
-    (basic (.sub 3 3 16) rfl (tail _ ?_ rfl ?_))))))
-  · constructor <;> simp [execB,upd,h.one,h.acc,h.ptr,h.len,h.gas,h.top]
-  · simp [execB,upd,h.ptr]
-
-private theorem loop (bits : List Bool) {s a p} (h : Ready s a p bits.length)
-    (fits : a + bits.length < 256)
-    (data : ∀ i, i < bits.length → s.mem (p+i) = loadCode (encode bits) i) :
-    Walk 5 s (2 + 21 * bits.length + 17 * bits.count true) := by
-  induction bits generalizing s a p with
-  | nil => exact taken 2 31 rfl h.len .done
+private theorem meter_encode (bits : List Bool) (a : Nat) (fits : a + bits.length < 256) :
+    meter a (encode bits) = 21 * bits.length + 17 * bits.count true := by
+  induction bits generalizing a with
+  | nil => rfl
   | cons b bits ih =>
-    have hd := data 0 (by simp)
-    rw [Nat.add_zero] at hd
-    have tl (i : Nat) (hi : i < bits.length) : s.mem (p+1+i) = loadCode (encode bits) i := by
-      rw [show p+1+i = p+(i+1) by omega]
-      simpa [loadCode,encode] using data (i+1) (by simp [hi])
-    simp only [List.length_cons] at fits
-    let k := 2 + 21 * bits.length + 17 * bits.count true
+    rw [List.length_cons] at fits
     cases b with
     | false =>
-      rw [show 2 + 21 * (false::bits).length + 17 * (false::bits).count true = k+4+17 by
-        simp [k]; omega]
-      refine readBit h fun u hu mem op => zeroBit hu (op.trans hd) fun v hv eq => ?_
-      exact ih hv (by omega) (by rw [eq,mem]; exact tl)
+      change meter a (0 :: encode bits) = _
+      simp [meter,ih a (by omega)]; omega
     | true =>
-      rw [show 2 + 21 * (true::bits).length + 17 * (true::bits).count true = k+21+17 by
-        simp [k]; omega]
-      refine readBit h fun u hu mem op => oneBit hu (op.trans hd) (by omega) fun v hv eq => ?_
-      exact ih hv (by omega) (by rw [eq,mem]; exact tl)
+      change meter a (1 :: encode bits) = _
+      have room : a ≠ 255 := by omega
+      simp [meter,room,ih (a+1) (by omega)]; omega
 
 /-- The same exact count on the lowering-weighted safe ISA execution. -/
 theorem bitset_srun {owner epoch bits p s E t c n}
     (loaded : Loaded (request owner epoch bits) p s) (fits : bits.length < 256)
     (run : SRun guestCode E 0 s guestCode.length t c n) :
     n = 7 + 21 * bits.length + 17 * bits.count true := by
-  have len : s.regs 2 = bits.length := by simpa [request,encode] using loaded.len
-  have gas : s.regs 3 = bits.length := by simpa [request,encode] using loaded.gas
-  have arg : s.regs 0 = 0 := loaded.arg
-  rw [show 7 + 21 * bits.length + 17 * bits.count true =
-    (2 + 21 * bits.length + 17 * bits.count true) + 5 by omega]
-  refine Walk.exact ?_ run
-  refine basic (.li 16 1) rfl (basic (.li 17 255) rfl (basic (.li 4 1) rfl
-    (basic (.li 5 0) rfl (basic (.add 5 0 5) rfl (loop bits (a := 0) (p := p) ?_
-      (by simpa using fits) ?_)))))
-  · exact ⟨arg,loaded.base,len,gas,rfl,rfl⟩
-  · exact fun i hi => loaded.own i (by simpa [request,encode] using hi)
+  rw [meter_srun loaded run]
+  change 7 + meter 0 (encode bits) = _
+  rw [meter_encode bits 0 (by omega)]
+  omega
 
 /-- Direct-map guest body. The price is fixed by length and population,
 not by bit order or by the surrounding machine state. -/
