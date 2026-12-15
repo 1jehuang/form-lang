@@ -1,0 +1,93 @@
+import RvAlu
+
+# An additional, purely numeric LI certificate. The layout grammar alone
+# permits over-wide rounded values. Here ADDIW must actually sign-extend
+# the low word, and every shift and add must have the stated residue.
+# Neither a target register bank nor an execution predicate is an input.
+def RvDigits : (Count -> Count) -> Count -> RvReg -> Count -> RvChunk -> Prop :=
+  fun (d : Count -> Count) (w : Count) (rd : RvReg) (n : Count) (c : RvChunk) =>
+  forall (P : Count -> RvChunk -> Prop),
+    (forall (s : Count) (g : RvReg) (j : Count) (b : RvReg) (v : Count),
+      rvImm d (RvWrap w) s (rvLoI g j b) zeroN v -> P v (rvOneI (rvAddi rd rvX0 s g j b))) ->
+    (forall (s : Count) (g : RvReg) (j : Count) (b : RvReg) (a : RvReg) (f : RvF3) (v : Count),
+      rvUpper d w s (rvLoU g j b a f) v -> P v (rvOneI (rvLui rd s g j b a f))) ->
+    (forall (x : Count) (u : RvChunk) (s : Count) (g : RvReg) (j : Count) (b : RvReg) (v : Count),
+      P x u -> rvImm d (RvSext w) s (rvLoI g j b) x v -> P v (rvCat u (rvOneI (rvAddiw rd rd s g j b)))) ->
+    (forall (x : Count) (u : RvChunk) (v : Count), P x u -> rvShl w rv12 x v -> P v (rvLiShift rd u)) ->
+    (forall (x : Count) (u : RvChunk) (s : Count) (g : RvReg) (j : Count) (b : RvReg) (v : Count),
+      P x u -> rvImm d (RvWrap w) s (rvLoI g j b) x v -> P v (rvCat u (rvOneI (rvAddi rd rd s g j b)))) -> P n c
+def RvMaterial : (Count -> Count) -> Count -> Count -> Count -> MSt -> MSt -> Count -> RvChunk -> Prop :=
+  fun (d : Count -> Count) (w : Count) (gp : Count) (r : Count) (s : MSt) (t : MSt) (n : Count) (c : RvChunk) =>
+    forall (Z : Prop), (forall (u : MSt), RvLine d w c t u -> RvTrack (rvOther r) gp s u ->
+      ResultW (regs u (rvIndex r)) n -> Z) -> Z
+theorem rv_material_first : forall (d : Count -> Count) (w : Count) (gp : Count) (r : Count) (s : MSt) (t : MSt),
+    IsCount r -> RvSync gp s t -> forall (v : Count) (i : RvInstr),
+    (forall (p : Count), rvMachine d w p t (addN p rvI) (setReg t (rvIndex r) (EqN v)) i) ->
+    RvMaterial d w gp r s t v (rvOneI i)
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (r : Count) (s : MSt) (t : MSt)
+    (hr : IsCount r) (h : RvSync gp s t) (v : Count) (i : RvInstr)
+    (step : forall (p : Count), rvMachine d w p t (addN p rvI) (setReg t (rvIndex r) (EqN v)) i)
+    (Z : Prop) (k : forall (u : MSt), RvLine d w (rvOneI i) t u -> RvTrack (rvOther r) gp s u ->
+      ResultW (regs u (rvIndex r)) v -> Z) =>
+    k (setReg t (rvIndex r) (EqN v)) (rv_line d w i t (setReg t (rvIndex r) (EqN v)) step)
+      (rv_pending gp s t r v hr (rv_begin gp s t r h)) (rv_reg_hit t (rvIndex r) v)
+theorem rv_material_more : forall (d : Count -> Count) (w : Count) (gp : Count) (r : Count) (s : MSt) (t : MSt),
+    IsCount r -> forall (x : Count) (a : RvChunk) (v : Count) (i : RvInstr), RvMaterial d w gp r s t x a ->
+    (forall (u : MSt) (p : Count), ResultW (regs u (rvIndex r)) x ->
+      rvMachine d w p u (addN p rvI) (setReg u (rvIndex r) (EqN v)) i) ->
+    RvMaterial d w gp r s t v (rvCat a (rvOneI i))
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (r : Count) (s : MSt) (t : MSt)
+    (hr : IsCount r) (x : Count) (a : RvChunk) (v : Count) (i : RvInstr) (h : RvMaterial d w gp r s t x a)
+    (step : forall (u : MSt) (p : Count), ResultW (regs u (rvIndex r)) x ->
+      rvMachine d w p u (addN p rvI) (setReg u (rvIndex r) (EqN v)) i)
+    (Z : Prop) (k : forall (u : MSt), RvLine d w (rvCat a (rvOneI i)) t u -> RvTrack (rvOther r) gp s u ->
+      ResultW (regs u (rvIndex r)) v -> Z) =>
+    h Z (fun (u : MSt) (run : RvLine d w a t u) (hu : RvTrack (rvOther r) gp s u) (hx : ResultW (regs u (rvIndex r)) x) =>
+      k (setReg u (rvIndex r) (EqN v))
+        (rv_chain d w a (rvOneI i) t u (setReg u (rvIndex r) (EqN v)) run
+          (rv_line d w i u (setReg u (rvIndex r) (EqN v)) (fun (p : Count) => step u p hx)))
+        (rv_pending gp s u r v hr hu) (rv_reg_hit u (rvIndex r) v))
+
+theorem rv_material : forall (d : Count -> Count) (w : Count) (gp : Count) (r : Count) (s : MSt) (t : MSt) (rd : RvReg),
+    IsCount r -> RvSync gp s t -> EqN (rvName rd) (rvIndex r) ->
+    forall (n : Count) (c : RvChunk), RvDigits d w rd n c -> RvMaterial d w gp r s t n c
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (r : Count) (s : MSt) (t : MSt) (rd : RvReg)
+    (hr : IsCount r) (h : RvSync gp s t) (er : EqN (rvName rd) (rvIndex r)) (n : Count) (c : RvChunk)
+    (l : RvDigits d w rd n c) => l (RvMaterial d w gp r s t)
+      (fun (sg : Count) (g : RvReg) (j : Count) (b : RvReg) (v : Count)
+        (e : rvImm d (RvWrap w) sg (rvLoI g j b) zeroN v) =>
+        rv_material_first d w gp r s t hr h v (rvAddi rd rvX0 sg g j b) (fun (p : Count) =>
+          rv_unary_tick p t (rvImm d (RvWrap w) sg (rvLoI g j b)) rd rvX0 (rvIndex r) zeroN zeroN v
+            er (nat_refl zeroN) (rv_pos_home r hr)
+            (h (ResultW (regs t zeroN) zeroN) (fun (z : ResultW (regs t zeroN) zeroN) (gpOk : ResultW (regs t rv3) gp)
+              (regOk : RvGprs rvAll s t) (memOk : RvMemory gp s t) => z)) e))
+      (fun (sg : Count) (g : RvReg) (j : Count) (b : RvReg) (a : RvReg) (f : RvF3) (v : Count)
+        (e : rvUpper d w sg (rvLoU g j b a f) v) =>
+        rv_material_first d w gp r s t hr h v (rvLui rd sg g j b a f) (fun (p : Count) =>
+          rv_tick p (RvPut t (rvName rd) (rvUpper d w sg (rvLoU g j b a f)) (setReg t (rvIndex r) (EqN v)))
+            (nat_symm (rvName rd) (rvIndex r) er (fun (q : Count) =>
+              RvPut t q (rvUpper d w sg (rvLoU g j b a f)) (setReg t (rvIndex r) (EqN v)))
+              (rv_put t (rvIndex r) (rvUpper d w sg (rvLoU g j b a f)) v (rv_pos_home r hr) e))))
+      (fun (x : Count) (a : RvChunk) (sg : Count) (g : RvReg) (j : Count) (b : RvReg) (v : Count)
+        (ih : RvMaterial d w gp r s t x a) (e : rvImm d (RvSext w) sg (rvLoI g j b) x v) =>
+        rv_material_more d w gp r s t hr x a v (rvAddiw rd rd sg g j b) ih (fun (u : MSt) (p : Count)
+          (hx : ResultW (regs u (rvIndex r)) x) => rv_unary_tick p u (rvImm d (RvSext w) sg (rvLoI g j b))
+            rd rd (rvIndex r) (rvIndex r) x v er er (rv_pos_home r hr) hx e))
+      (fun (x : Count) (a : RvChunk) (v : Count) (ih : RvMaterial d w gp r s t x a) (e : rvShl w rv12 x v) =>
+        rv_material_more d w gp r s t hr x a v (rvSlli rd rd rvO rvX12) ih (fun (u : MSt) (p : Count)
+          (hx : ResultW (regs u (rvIndex r)) x) => rv_unary_tick p u (rvShl w rv12)
+            rd rd (rvIndex r) (rvIndex r) x v er er (rv_pos_home r hr) hx e))
+      (fun (x : Count) (a : RvChunk) (sg : Count) (g : RvReg) (j : Count) (b : RvReg) (v : Count)
+        (ih : RvMaterial d w gp r s t x a) (e : rvImm d (RvWrap w) sg (rvLoI g j b) x v) =>
+        rv_material_more d w gp r s t hr x a v (rvAddi rd rd sg g j b) ih (fun (u : MSt) (p : Count)
+          (hx : ResultW (regs u (rvIndex r)) x) => rv_unary_tick p u (rvImm d (RvWrap w) sg (rvLoI g j b))
+            rd rd (rvIndex r) (rvIndex r) x v er er (rv_pos_home r hr) hx e))
+theorem rv_sim_li : forall (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt) (r : Count)
+    (rd : RvReg) (n : Count) (c : RvChunk), RvDouble d -> RvSync gp s t -> RvHome d r rd ->
+    RvDigits d w rd n c -> RvBasicStep d w gp c t (execB (li r n) s)
+  by term fun (d : Count -> Count) (w : Count) (gp : Count) (s : MSt) (t : MSt) (r : Count)
+    (rd : RvReg) (n : Count) (c : RvChunk) (hd : RvDouble d) (h : RvSync gp s t) (hr : RvHome d r rd)
+    (l : RvDigits d w rd n c) (Z : Prop) (k : forall (u : MSt), RvLine d w c t u -> RvSync gp (execB (li r n) s) u -> Z) =>
+    rv_material d w gp r s t rd (rv_home_count d r rd hr) h (rv_name d hd r rd hr) n c l Z
+      (fun (u : MSt) (run : RvLine d w c t u) (hu : RvTrack (rvOther r) gp s u) (hn : ResultW (regs u (rvIndex r)) n) =>
+        k u run (rv_finish gp s u r (EqN n) n (rv_home_count d r rd hr) hu (result_single n) hn))
