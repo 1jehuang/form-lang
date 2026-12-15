@@ -13,6 +13,7 @@ open ServiceResume (silent)
 structure Charged (irq w : XSt) (left : Nat := 2) : Prop where
   handle : ServicePilotHandler.handle pilot irq = some ⟨.dispatch, true, left⟩
   handler : ∀ trace service : Hook, BootInterrupt.handler trace service irq = some w
+  classified : w = classify (BootSerialAccess.caller irq)
   ready : BootCallSite.Ready w false true
   budget : w.m.mem (token false + 40) = left
   record : w.m.mem (token false + 8) = irq.m.cr3
@@ -79,7 +80,8 @@ private theorem continuing {x : XSt} {left : Nat} (inc : Incoming x false)
     rw [finish, ite_eq_right nz]
   have same := Option.some.inj ((runAll silent silent).symm.trans call)
   rw [← same] at ready alone
-  refine ⟨_, projected, runAll, ready, ?_, ?_, alone, ?_, ?_, ?_, ?_⟩
+  refine ⟨_, projected, runAll, ?_, ready, ?_, ?_, alone, ?_, ?_, ?_, ?_⟩
+  · rw [BootSerialAccess.caller, hy]
   · simp only [classify, set_mem, charge, vec, ite_true, XSt.setM, X86.upd, job]
     change BootInterrupt.dec (y.m.mem (token false + 40)) = left
     rw [saved.budget, debit]
