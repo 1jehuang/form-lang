@@ -48,7 +48,11 @@ def account(root, peer):
 
 
 def translate(packet):
-    req = json.loads(packet.decode('ascii'), object_pairs_hook=unique)
+    return translate_request(json.loads(packet.decode('ascii'), object_pairs_hook=unique))
+
+
+def translate_request(req):
+    """Expand a structured request to guest operations, never a host result."""
     if type(req) is not dict:
         raise ValueError('not an object')
     if set(req) == {'epoch', 'hamming'}:

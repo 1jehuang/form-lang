@@ -15,6 +15,7 @@ import sys
 
 import machine  # Establish the trusted scripts/serverless import root.
 from anchor import Anchor, check_private
+from endpoint import translate_request
 from ingress import MAX, _reserve, _state, unique
 
 
@@ -35,7 +36,11 @@ def _open(stack, path):
 
 
 def _packet(req):
-    if type(req) is not dict:
+    # Socket requests may already be expanded. An ordinary bytecode job
+    # passes through unchanged. A malformed job rejects just this slot.
+    try:
+        req = translate_request(req)
+    except ValueError:
         return None
     epoch = req.get('epoch')
     if type(epoch) is not int or not 0 <= epoch < MAX:

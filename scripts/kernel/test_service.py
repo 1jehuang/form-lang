@@ -3,9 +3,11 @@
 Run with python3 -B scripts/kernel/test_service.py after build.sh. SIGKILL
 models loss of this service process, not host power or guardian failure.
 """
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 import ctypes
 import fcntl
+import io
+import json
 import os
 from pathlib import Path
 import select
@@ -94,6 +96,31 @@ class Accounts(unittest.TestCase):
                              {i: RESULT if i == 8 else REJECT for i in owners})
             self.assertEqual(restart.vm.count, 1)
         self.settled(paths[7], 4, 1)
+
+    def test_structured_batch(self):
+        paths = self.create(2, 255)
+        bits = {'epoch': 0, 'bitset': '1' * 255}
+        distance = {'epoch': 0, 'hamming': ['00' * 31, 'ff' * 31]}
+        batches = [
+            [bits | {'bitset': '1' * 256}, distance | {'hamming': ['00', '']}],
+            [bits | {'bitset': '1012'}, distance | {'hamming': ['ff' * 32, '00' * 32]}],
+            [bits | {'owner': 0}, distance],
+            [bits, distance],
+            [{'epoch': 1, 'bitset': '0'}, {'epoch': 1, 'hamming': ['AA', 'aa']}],
+            [{'epoch': 1, 'hamming': ['', '']}, {'epoch': 1, 'bitset': '1010010'}],
+        ]
+        # Use the CLI parser in-process so --kvm exercises the same real service.
+        data = b''.join(json.dumps(row).encode('ascii') + b'\n' for row in batches)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            service.run(paths, io.BytesIO(data))
+        self.assertEqual([json.loads(row) for row in out.getvalue().splitlines()], [
+            [REJECT, REJECT], [REJECT, REJECT],
+            [REJECT, RESULT | {'value': 248}], [RESULT | {'value': 255}, REJECT],
+            [REJECT, REJECT], [RESULT | {'value': 0}, RESULT | {'value': 3}],
+        ])
+        for path in paths:
+            self.settled(path, 2, 0)
 
     def test_account_boundaries_and_locks(self):
         a, b = self.create(2)
