@@ -1,0 +1,125 @@
+import RewriteKernel
+
+# One direct-mapped table. Split sub into a zero/nonzero tag and payload
+# (unused canonical filler for zero). The lift register is in BOTH keys.
+def RWTable : Type3 := Count -> KT -> Count -> KT -> Count -> Count -> KT -> Prop
+def rwCold : RWTable := fun (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT) => VoidP
+
+# A completed return writes its saved key into whatever table is current.
+# No restriction on the slot function or on intervening collisions.
+def rwPut : RWTable -> Count -> KT -> Count -> KT -> Count -> Count -> KT -> RWTable :=
+  fun (M : RWTable) (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT)
+    (j : Count) (a : KT) (d : Count) (y : KT) (k : Count) (m : Count) (v : KT) =>
+    forall (P : RWTable),
+      (forall (i : Count) (w : KT) (g : Count) (z : KT) (l : Count) (p : Count) (r : KT),
+        (EqN i s -> VoidP) -> M i w g z l p r -> P i w g z l p r) ->
+      P s t b x c n u -> P j a d y k m v
+
+def rwTrace : RWTable -> Prop :=
+  fun (M : RWTable) =>
+    forall (R : RWTable -> Prop),
+      (R rwCold) ->
+      (forall (M : RWTable) (s : Count) (t : KT) (c : Count) (n : Count) (u : KT), R M -> rwMove n c t u -> R (rwPut M s t zeroN (kSort zeroN) c n u)) ->
+      (forall (M : RWTable) (s : Count) (t : KT) (x : KT) (c : Count) (n : Count) (u : KT), R M -> rwRun x c t u -> R (rwPut M s t (succN zeroN) x c n u)) -> R M
+theorem rwTrace_cold : rwTrace rwCold
+  by term fun
+
+    (R : RWTable -> Prop)
+    (rcold : R rwCold)
+    (rmove : forall (M : RWTable) (s : Count) (t : KT) (c : Count) (n : Count) (u : KT), R M -> rwMove n c t u -> R (rwPut M s t zeroN (kSort zeroN) c n u))
+    (rrun : forall (M : RWTable) (s : Count) (t : KT) (x : KT) (c : Count) (n : Count) (u : KT), R M -> rwRun x c t u -> R (rwPut M s t (succN zeroN) x c n u)) =>
+    rcold
+
+
+theorem rwTrace_move : forall (M : RWTable) (s : Count) (t : KT) (c : Count) (n : Count) (u : KT),
+    rwTrace M -> rwMove n c t u -> rwTrace (rwPut M s t zeroN (kSort zeroN) c n u)
+  by term fun (M : RWTable) (s : Count) (t : KT) (c : Count) (n : Count) (u : KT)
+    (h0 : rwTrace M) (h1 : rwMove n c t u)
+    (R : RWTable -> Prop)
+    (rcold : R rwCold)
+    (rmove : forall (M : RWTable) (s : Count) (t : KT) (c : Count) (n : Count) (u : KT), R M -> rwMove n c t u -> R (rwPut M s t zeroN (kSort zeroN) c n u))
+    (rrun : forall (M : RWTable) (s : Count) (t : KT) (x : KT) (c : Count) (n : Count) (u : KT), R M -> rwRun x c t u -> R (rwPut M s t (succN zeroN) x c n u)) =>
+    rmove M s t c n u
+      (h0 R rcold rmove rrun)
+      h1
+
+theorem rwTrace_run : forall (M : RWTable) (s : Count) (t : KT) (x : KT) (c : Count) (n : Count) (u : KT),
+    rwTrace M -> rwRun x c t u -> rwTrace (rwPut M s t (succN zeroN) x c n u)
+  by term fun (M : RWTable) (s : Count) (t : KT) (x : KT) (c : Count) (n : Count) (u : KT)
+    (h0 : rwTrace M) (h1 : rwRun x c t u)
+    (R : RWTable -> Prop)
+    (rcold : R rwCold)
+    (rmove : forall (M : RWTable) (s : Count) (t : KT) (c : Count) (n : Count) (u : KT), R M -> rwMove n c t u -> R (rwPut M s t zeroN (kSort zeroN) c n u))
+    (rrun : forall (M : RWTable) (s : Count) (t : KT) (x : KT) (c : Count) (n : Count) (u : KT), R M -> rwRun x c t u -> R (rwPut M s t (succN zeroN) x c n u)) =>
+    rrun M s t x c n u
+      (h0 R rcold rmove rrun)
+      h1
+
+# Every exact hit in any reachable state can be erased in favor of an
+# uncached derivation. This handles arbitrary hit depth: a hit can be used
+# as a child of any traversal rule and that result itself remembered.
+def rwValid : RWTable := fun (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT) =>
+  Both (LeN b zeroN -> rwMove n c t u) (NonzeroN b -> rwRun x c t u)
+def rwSafe : RWTable -> Prop := fun (M : RWTable) =>
+  forall (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT),
+    M s t b x c n u -> rwValid s t b x c n u
+theorem rw_store : forall (M : RWTable) (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT),
+    rwSafe M -> rwValid s t b x c n u -> rwSafe (rwPut M s t b x c n u)
+  by term fun (M : RWTable) (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT)
+    (H : rwSafe M) (N : rwValid s t b x c n u)
+    (j : Count) (a : KT) (d : Count) (y : KT) (k : Count) (m : Count) (v : KT)
+    (h : rwPut M s t b x c n u j a d y k m v) =>
+    h rwValid (fun (i : Count) (w : KT) (g : Count) (z : KT) (l : Count) (p : Count) (r : KT)
+      (e : EqN i s -> VoidP) => H i w g z l p r) N
+
+theorem rw_memo : forall (M : RWTable), rwTrace M -> rwSafe M
+  by term fun (M : RWTable) (h : rwTrace M) =>
+    h rwSafe
+      (fun (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT)
+        (v : VoidP) => v (rwValid s t b x c n u))
+      (fun (M : RWTable) (s : Count) (t : KT) (c : Count) (n : Count) (u : KT)
+        (H : rwSafe M) (m : rwMove n c t u) =>
+        rw_store M s t zeroN (kSort zeroN) c n u H
+          (both_intro (LeN zeroN zeroN -> rwMove n c t u) (NonzeroN zeroN -> rwRun (kSort zeroN) c t u)
+            (fun (l : LeN zeroN zeroN) => m)
+            (fun (v : VoidP) => v (rwRun (kSort zeroN) c t u))))
+      (fun (M : RWTable) (s : Count) (t : KT) (x : KT) (c : Count) (n : Count) (u : KT)
+        (H : rwSafe M) (m : rwRun x c t u) =>
+        rw_store M s t (succN zeroN) x c n u H
+          (both_intro (LeN (succN zeroN) zeroN -> rwMove n c t u) (NonzeroN (succN zeroN) -> rwRun x c t u)
+            (fun (l : LeN (succN zeroN) zeroN) => nat_not_succ_le_zero zeroN l (rwMove n c t u))
+            (fun (v : NonzeroN (succN zeroN)) => m)))
+
+theorem rw_hit_move : forall (M : RWTable) (s : Count) (t : KT) (c : Count) (n : Count) (u : KT),
+    rwTrace M -> M s t zeroN (kSort zeroN) c n u -> rwMove n c t u
+  by term fun (M : RWTable) (s : Count) (t : KT) (c : Count) (n : Count) (u : KT)
+    (h : rwTrace M) (e : M s t zeroN (kSort zeroN) c n u) =>
+    both_left (LeN zeroN zeroN -> rwMove n c t u) (NonzeroN zeroN -> rwRun (kSort zeroN) c t u)
+      (rw_memo M h s t zeroN (kSort zeroN) c n u e) (nat_le_refl zeroN)
+theorem rw_hit_run : forall (M : RWTable) (s : Count) (t : KT) (x : KT) (c : Count) (n : Count) (u : KT),
+    rwTrace M -> M s t (succN zeroN) x c n u -> rwRun x c t u
+  by term fun (M : RWTable) (s : Count) (t : KT) (x : KT) (c : Count) (n : Count) (u : KT)
+    (h : rwTrace M) (e : M s t (succN zeroN) x c n u) =>
+    both_right (LeN (succN zeroN) zeroN -> rwMove n c t u) (NonzeroN (succN zeroN) -> rwRun x c t u)
+      (rw_memo M h s t (succN zeroN) x c n u e) (fun (v : VoidP) => v)
+
+# Overwriting cannot leave a stale record at this slot. In particular it
+# cannot hit when the only field changed is the cutoff.
+theorem rw_put_here : forall (M : RWTable) (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT),
+    rwPut M s t b x c n u s t b x c n u
+  by term fun (M : RWTable) (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT)
+    (P : RWTable)
+    (old : forall (i : Count) (w : KT) (g : Count) (z : KT) (l : Count) (p : Count) (r : KT),
+      (EqN i s -> VoidP) -> M i w g z l p r -> P i w g z l p r)
+    (new : P s t b x c n u) => new
+
+theorem rw_wrong_cut : forall (M : RWTable) (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT)
+    (a : KT) (d : Count) (y : KT) (k : Count) (m : Count) (v : KT),
+    (EqN k c -> VoidP) -> rwPut M s t b x c n u s a d y k m v -> VoidP
+  by term fun (M : RWTable) (s : Count) (t : KT) (b : Count) (x : KT) (c : Count) (n : Count) (u : KT)
+    (a : KT) (d : Count) (y : KT) (k : Count) (m : Count) (v : KT)
+    (ne : EqN k c -> VoidP) (h : rwPut M s t b x c n u s a d y k m v) =>
+    ne (h (fun (i : Count) (w : KT) (g : Count) (z : KT) (l : Count) (p : Count) (r : KT) => EqN i s -> EqN l c)
+      (fun (i : Count) (w : KT) (g : Count) (z : KT) (l : Count) (p : Count) (r : KT)
+        (bad : EqN i s -> VoidP) (o : M i w g z l p r) (e : EqN i s) => bad e (EqN l c))
+      (fun (e : EqN s s) => nat_refl c) (nat_refl s))
