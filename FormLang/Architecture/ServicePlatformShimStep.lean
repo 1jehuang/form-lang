@@ -11,6 +11,7 @@ namespace FormLang.Architecture.ServicePlatformShimStep
 open Backend.X64 BootByteWalk
 open ServicePlatformFirstResume (Output)
 open ServicePlatformFirstData (replace)
+open Sys.KBootPages (Tenant)
 open Guest.Shim (Op)
 
 abbrev Result := Nat × XSt × Bytes
@@ -44,19 +45,25 @@ def run : Nat → Nat → XSt → Bytes → Option Result
 /-- Reuse the first decoded instruction, not a new fetch or a new guest.
 The root and CPL come from the checked return. The PKRU setting is the
 existing user projection's setting, not a hardware observation. -/
-def beginAt (out : Output) (op : Op) (len : Nat) (m : Bytes) : Option Result := do
+def beginJob (t : Tenant) (out : Output) (op : Op) (len : Nat) (m : Bytes) : Option Result := do
   guard (out.user.rip = 0x200002)
   guard (Sys.X86Trap.cpl out.user = 3)
   guard (op = .load 7 0 ∧ len = 4)
-  let x := ServicePlatformShimWarm.user out m
+  let x := ServicePlatformShimWarm.userAt t out m
   guard (out.cpu.m.cr3 = x.m.cr3)
   act (out.user.rip+len) x m op
 
-def finish (out : Output) (op : Op) (len : Nat) (m : Bytes) : Option (XSt × Bytes) := do
-  let (p,x,n) ← beginAt out op len m
+def finishJob (t : Tenant) (out : Output) (op : Op) (len : Nat) (m : Bytes) : Option (XSt × Bytes) := do
+  let (p,x,n) ← beginJob t out op len m
   let (q,y,b) ← run 11 p x n
   guard (q = 0x200050)
   return (y,b)
+
+def beginAt (out : Output) (op : Op) (len : Nat) (m : Bytes) : Option Result :=
+  beginJob .a out op len m
+
+def finish (out : Output) (op : Op) (len : Nat) (m : Bytes) : Option (XSt × Bytes) :=
+  finishJob .a out op len m
 
 /-- All PCs and states, not merely a fuel count. -/
 inductive Path : Nat → XSt → Bytes → Nat → XSt → Bytes → Nat → Prop where
