@@ -216,10 +216,29 @@ Under `Handoff` and `Started`, `first` connects both selected returns
 `instruction` success by `ts.length = k + 49`. Both dispatches use the warm
 ABI projection, not hardware execution. The cost exclusions below still apply.
 
-The [staged witness](../scripts/proof-witness/Check.lean) (`702d903`,
-`checkRejoin`) checks A's 15 saved registers, user return and load decode.
-Its controls reject wrong roots, invalid return fields, denied text and a
-corrupt opcode.
+Under the same `Handoff` and `Started`,
+[ServicePlatformShim.first](../FormLang/Architecture/ServicePlatformShim.lean)
+executes 12 translated instructions from `0x200002` to `0x200050`, counting
+the resumed load and CALL once each. `exact_length` still requires exactly
+`k + 49` labels. [ServicePlatformShimPrefix.before](../FormLang/Architecture/ServicePlatformShimPrefix.lean)
+preserves live data from just after the load until CALL.
+[ServicePlatformShimDma.first](../FormLang/Architecture/ServicePlatformShimDma.lean)
+extends the quiet/device memory split through CALL.
+
+From that entry, [ServicePlatformShimReturn.execute](../FormLang/Architecture/ServicePlatformShimReturn.lean)
+gives the warm wrapper path, return destination `0x200039` and projected
+output `(1, 42)`. [ServicePlatformShimPrice.price](../FormLang/Architecture/ServicePlatformShimPrice.lean)
+counts exactly 60 steps (7 prologue, 45 body, 8 epilogue), excluding RET
+and output stores. [ServicePlatformShimRetFrame.frame](../FormLang/Architecture/ServicePlatformShimRetFrame.lean) and `held`
+preserve both 22-word frames, aligned quota words and both `Held` proofs
+through projected publication. This is not physical wrapper execution or hardware
+interrupt delivery and does not cover `INT 129`.
+
+The [staged witness](../scripts/proof-witness/Check.lean) (`checkRejoin`,
+`702d903` extended by `c4999b5`) checks A's 15 saved registers, user return
+and translated shim through CALL on warm and cold peer paths. Warm-only controls observe
+a changed load operand and reject wrong roots, invalid return fields,
+corrupt opcodes, denied text, data or stack access and gas `257`.
 
 [ServicePlatformIntDma.first](../FormLang/Architecture/ServicePlatformIntDma.lean)
 extends the result to checked, sequential device batches through startup.
