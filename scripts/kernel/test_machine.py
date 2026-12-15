@@ -135,6 +135,28 @@ class Guest(unittest.TestCase):
                     machine._end(uart, end)
                 self.assertEqual(error.exception.status, b'35\n')
 
+    def test_serial_partial_timeouts(self):
+        header = struct.pack('<QHQQ', 93, 1, 0, 10)
+        packet = call(0, b'\x01\x02')
+        frame = struct.pack('<HH', 1, len(packet)) + packet
+        cases = [('header', k) for k in (0, 7, 8, 9, 10, 17, 18, 25)]
+        # Waiting for the first mask byte is idle, not a partial delivery.
+        cases.extend([('mask', 1), ('length', 3), ('payload', len(frame) - 1)])
+        for case, k in cases:
+            with self.subTest(case=case, k=k):
+                with self.assertRaises(machine.GuestExit) as error, machine.guest(()) as uart:
+                    end = time.monotonic() + machine.TIMEOUT
+                    self.assertEqual(machine._receive(uart, 7, end), b'FORM16\n')
+                    if case == 'header':
+                        if k:
+                            machine._send(uart, header[:k], end)
+                    else:
+                        machine._send(uart, header, end)
+                        self.assertEqual(machine._receive(uart, 13, end), b'READY' + header[:8])
+                        machine._send(uart, frame[:k], end)
+                    machine._end(uart, end)  # Keep input open until guest EOF.
+                self.assertEqual(error.exception.status, b'35\n')
+
     def test_second_batch_ack_refusal(self):
         header = struct.pack('<QH', 93, 7) + struct.pack('<QQ', 0, 10) * 3
 
