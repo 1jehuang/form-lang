@@ -60,8 +60,25 @@ private theorem tickResult {b : ByteArray} (l : ServiceResidentIdle.Linked b) (s
     (fun k => some ([(0x20,0x20)],k)) = _
   simp [Sys.X86Trap.term,deliver,Sys.X86Trap.cpl,Sys.X86Trap.KCS,frameMem,pc]
 
+private theorem cycleResult {s v : S} {b : ByteArray} {i k : St} {first : Option St}
+    (pc : v.pc = 0x11e484) (sp : v.sp = 8*(s.sp/8+1))
+    (intr : first = some i) (tick : handler b i = some ([(0x20,0x20)], k))
+    (mem : k.mem = saved s)
+    (run : (do
+      let j ← first
+      let (ports,r) ← handler b j
+      guard (ports == [(0x20,0x20)])
+      return Mask.restore s (gate ⟨0x102200,0x100223,0x8e00,0x100125,none⟩ (cli r))) = some v) :
+    v = resumed s (savedMem s) := by
+  simp only [intr, tick, Option.bind_eq_bind, Option.bind] at run
+  have e : Mask.restore s (gate ⟨0x102200,0x100223,0x8e00,0x100125,none⟩ (cli k)) = v :=
+    Option.some.inj run
+  subst v
+  unfold resumed savedMem
+  rw [← pc, ← sp, ← mem]
+  rfl
+
 -- Keep the image abstract while normalizing the two gates and IRQ return.
-set_option maxRecDepth 4096 in
 private theorem result {s v : S} {b : ByteArray} {d : Hardware.DeviceBoundary.Irq}
     (w : Wake b d (Mask.trap s)) (pc : v.pc = 0x11e484) (sp : v.sp = 8*(s.sp/8+1))
     (run : (do
@@ -88,11 +105,7 @@ private theorem result {s v : S} {b : ByteArray} {d : Hardware.DeviceBoundary.Ir
     have loc : (armed s).rip = 0x10060d := by simp [armed,gate,BootGate.push,upd]
     simp only [halted,loc]
     decide
-  simp only [intr, tickResult links _ canon, Option.bind_eq_bind, Option.bind] at run
-  cases run
-  unfold resumed
-  rw [← pc, ← sp]
-  rfl
+  exact cycleResult pc sp intr (tickResult links _ canon) rfl run
 
 private theorem resolved {s : S} (p : Mask.Parked s) {f : Mask.Supply}
     (h : Mask.Offered f (s.reads-1)) :
