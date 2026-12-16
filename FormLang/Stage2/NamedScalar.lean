@@ -56,8 +56,9 @@ private theorem Expr.admitted (e : Expr n b) (base dest sp : Nat) (start : n ≤
     simp only [expand, valid_append, valid_one]
     exact ⟨hd, ⟨left, right⟩, by cases op <;> exact ⟨hd, a, c⟩⟩
 
-private theorem Line.admitted (l : Line n) (homes : n ≤ 26) (space : n + l.need ≤ 27) :
-    Valid l.expand.code := by
+theorem Line.admitted (l : Line n) (homes : n ≤ 26) (space : n + l.need ≤ 27) :
+    ∀ i ∈ l.expand.code, NativePass.Admitted (.basic i) := by
+  change Valid l.expand.code
   cases l with
   | assign d e =>
     simp only [need] at space
