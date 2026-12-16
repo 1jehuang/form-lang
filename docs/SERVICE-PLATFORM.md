@@ -613,6 +613,13 @@ Checked device actions can now occur during the mask, reply, return and
 wipe. The first nonempty search receives the actual marked image. This is
 a sequential device model, not physical DMA qualification.
 
+At 09:24 UTC on December 16, 2026, the [first submitted batch](RESIDENT.md#first-submitted-batch)
+through `aa5899d7` passed all 61 resident development tests. The audit
+covered 17,342 declarations across 879 modules. All 105,928 ELF bytes
+matched. The sparse two-owner case reached the first scheduler entry in
+212 packet steps. The fixture moved a device write across the payload
+store. This is not full controller-loop or physical DMA validation.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

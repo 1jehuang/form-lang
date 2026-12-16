@@ -368,6 +368,45 @@ has the same wake condition. Its selected owner mask, remaining polls and
 prepared controller use the marked state at `0x11e4c0`, without a reset.
 The later batch body still uses projected controller effects.
 
+### First submitted batch
+
+[Grant.execute_submitted](../FormLang/Architecture/ServiceResidentSubmit.lean)
+extends a checked, stopped receipt with a nonempty first batch. It uses the
+same input suffix, status samples and interrupt supply as the mask proof.
+When the required wakes are available, [delivery](../FormLang/Architecture/ServiceResidentSubmitDelivery.lean)
+continues at `0x11e4c0` on the mixed image. The executable checks the PC at
+the split. It does not reload the ELF or reset the UART cursors.
+
+The [77 fetch sites](../FormLang/Architecture/ServiceResidentSubmitSites.lean)
+cover the scan of 16 slots, the two length bytes, payload, tag and pending
+flag, and the scheduler CALL. For each selected owner the payload has at
+most 268 bytes. The [loaded state](../FormLang/Architecture/ServiceResidentSubmitLoaded.lean)
+agrees with projected intake in **memory**, not by equality of machines.
+It has both the pre-argument cut and the live push of `0x11e550` at
+`0x11af88`, with PC `0x11ec40`. The [first pick](../FormLang/Architecture/ServiceResidentSubmitServed.lean)
+uses the scheduler's explicit warm translation and accounts for both cache
+updates made by the push. The first sweep uses the loaded rows once. The
+remaining turns use the controller relation, with guest charges, all 16
+account readbacks before wiping, and the mapped 20,524-step success cleanup.
+
+[Every mixed cut](../FormLang/Architecture/ServiceResidentSubmitSegment.lean)
+retains the ordered replies and the effect of the whole device history.
+[Equal CPU time](../FormLang/Architecture/ServiceResidentSubmitCompare.lean)
+preserves registers and protected bytes even for different requests. The
+pre-argument view used for the sweep is [normalized](../FormLang/Architecture/ServiceResidentSubmitRebase.lean)
+with the final device image. This does not move later device writes back in
+time. There are no device pulses inside a projected instruction.
+
+The [packet price](../FormLang/Architecture/ServiceResidentSubmitCost.lean)
+is 119 plus 34 per selected row, two more per nonempty payload, 15 per
+payload byte and eight per extra poll. From the initial CALL through the
+probe entry the [minimum](../FormLang/Architecture/ServiceResidentSubmitTotal.lean)
+is **2,115 + 234 per enrolled account + row and payload work**. It is
+[attained](../FormLang/Architecture/ServiceResidentSubmitAttain.lean) at
+status `0x21` for any IRQ supply and device-event order. These are projected
+steps, not cycles. The first mask can wait indefinitely. This theorem does
+not assert full instruction coverage for later turns or malformed input.
+
 ### Controller prefix isolation
 
 [Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
@@ -900,6 +939,13 @@ The same [fixture](../scripts/kernel/Check.lean) checks the bytes at
 `0xfffff` and `0x800000` and four marked page-table entries through
 projected intake, publication, slot clearing, return and wipe for slots
 0 and 15. It tests these RAM updates, not dispatch of the controller loop.
+
+The [packet fixture](../scripts/kernel/Check.lean) submits an empty payload
+for owner 0 and byte `0x73` for owner 15. With a single miss it takes 212
+projected steps, checking the pending byte, MOV, tag before flag, all skipped
+rows and pushed return address. Moving a device write across the MOV keeps
+the reply order and four page marks. A busy tag, line error and length 269
+reach refusal. Five opcode mutations block their respective steps.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the
