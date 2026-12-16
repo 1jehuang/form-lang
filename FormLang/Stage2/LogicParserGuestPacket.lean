@@ -28,7 +28,7 @@ private theorem line_split (nz : 0 ∉ text) :
     · exact .inl (extend single)
     · exact .inr ⟨c :: pre,post,rfl,extend line⟩
 
-private theorem split_unique {g sc : Bytes} (left : Slice g) (right : Slice sc)
+theorem Slice.split_unique {g sc : Bytes} (left : Slice g) (right : Slice sc)
     (eq : g ++ 10 :: sc = goal ++ 10 :: script) : g = goal ∧ sc = script := by
   induction g generalizing goal with
   | nil =>
@@ -116,7 +116,7 @@ theorem Success.lexer (ok : Success B.entry s u)
     ∃ t a gs ts, Lexed s t goal script a gs ts ∧ Success B.streams (reset t) u := by
   have cap : (goal ++ 10 :: script).length ≤ 262144 := by simp only [List.length_append,List.length_cons]; omega
   obtain ⟨g,sc,t,a,gs,ts,eq,left,right,out,rest⟩ := ok.packet data cap nz
-  obtain ⟨rfl,rfl⟩ := split_unique left right eq.symm
+  obtain ⟨rfl,rfl⟩ := left.split_unique right eq.symm
   exact ⟨t,a,gs,ts,out,rest⟩
 
 theorem packet_bounds {j : Job} {large : Bool} (kind : j.kind = 4) (ok : j.valid large = true) :

@@ -50,15 +50,21 @@ structure Fetched (bs : Artifact.Bytes) (h : RAM) (io : Ports) (j : Job)
     Isa.StepsF (Isa.fetchW (Isa.loadImg mem base (Isa.assemble code)) base code.length)
       0 s code.length t cost
 
+theorem Fetched.run {bs : Artifact.Bytes} {s t : Isa.MSt}
+    (call : Fetched bs h io j s t) (verified : LinuxSeed.verify bs = true)
+    (kind : j.kind = 4) :
+    At s.mem 524288 (j.text ++ [0]) ∧
+    Run B.entry (NamedScalar.view 23 s) B.halt (NamedScalar.view 23 t) := by
+  obtain ⟨code,mem,base,cost,get,trace⟩ := call.trace
+  rw [kind] at get
+  exact ⟨call.input.symm ▸ special_input.1 kind,cost,verified_path verified get trace⟩
+
 theorem Fetched.success {bs : Artifact.Bytes} {s t : Isa.MSt}
     (call : Fetched bs h io j s t) (verified : LinuxSeed.verify bs = true)
     (kind : j.kind = 4) (pre : precheck h io j = 0) :
     At s.mem 524288 (j.text ++ [0]) ∧
     Success B.entry (NamedScalar.view 23 s) (NamedScalar.view 23 t) := by
-  obtain ⟨code,mem,base,cost,get,trace⟩ := call.trace
-  rw [kind] at get
-  refine ⟨call.input.symm ▸ special_input.1 kind,verified_success verified get trace ?_⟩
-  rw [call.output]
-  exact (precheck_iff.mp pre).2.1
+  obtain ⟨input,path⟩ := call.run verified kind
+  exact ⟨input,path,show t.mem 524286 = 0 by rw [call.output]; exact (precheck_iff.mp pre).2.1⟩
 
 end FormLang.Stage2.LogicParserGuest
