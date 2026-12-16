@@ -54,6 +54,21 @@ def start (x : XSt) (h : Header) : XSt :=
   let mem := fun a => if a = 0x11b408 then h.nonce else rows y.m.mem h.accounts a
   { y with m := { y.m with mem := mem } }
 
+private theorem rows_congr {m n : Nat → Nat} (xs : Store) (a : Nat)
+    (eq : m a = n a) : rows m xs a = rows n xs a := by
+  induction xs with
+  | nil => exact eq
+  | cons p xs ih =>
+    obtain ⟨i,v⟩ := p
+    rw [rows,rows,ih]
+
+theorem start_congr {x y : XSt} (h : Header) (a : Nat) (eq : x.m.mem a = y.m.mem a) :
+    (start x h).m.mem a = (start y h).m.mem a := by
+  simp only [start]
+  split
+  · rfl
+  · exact rows_congr h.accounts a eq
+
 structure Entry (ram : Bytes) (x : XSt) (h : Header) (y : XSt) : Prop where
   sp : y.r RSP = 0x11af90
   ready : Ready y
@@ -67,7 +82,7 @@ structure Entry (ram : Bytes) (x : XSt) (h : Header) (y : XSt) : Prop where
   text : ServicePilotLiveDecode.Text (load resident ram) y
   scheduler : ∀ a, 0x600000 ≤ a → y.m.mem a = word (load resident ram) a
 
-private theorem project_frame {h : Header} (valid : h.Valid) (x : XSt)
+theorem project_frame {h : Header} (valid : h.Valid) (x : XSt)
     (a : Nat) (ne : a ≠ 0x11b408) (ha : a < 0x11b800 ∨ 0x11b900 ≤ a) :
     (start x h).m.mem a = x.m.mem a := by
   have bounded : ∀ i ∈ h.accounts.map Prod.fst, i < 16 := by
@@ -109,5 +124,7 @@ theorem boot {h : Header} {ram x} (valid : h.Valid) (armed : Startup.Armed ram x
     zero _ (by unfold cell Admission.start; omega) (by unfold cell Admission.start; omega)]
   simp [Isa.getB]
 
+#print axioms start_congr
+#print axioms project_frame
 #print axioms boot
 end FormLang.Architecture.ServiceResidentWitnessElf.BootBank
