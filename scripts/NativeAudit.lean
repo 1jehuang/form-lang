@@ -15,7 +15,12 @@ import FormLang.Stage2.NamedParse
 import FormLang.Stage2.NamedControlExamples
 import FormLang.Stage2.NativeReject
 import FormLang.Stage2.LinuxFileWrite
-import FormLang.Stage2.ProofReceipt
+import FormLang.Stage2.ProofVectorReceipt
+import FormLang.Stage2.ProofFile
+import FormLang.Stage2.ProofInboxExamples
+import FormLang.Stage2.ProofLogicGuestTests
+import FormLang.Stage2.LogicGuestTests
+import FormLang.Stage2.LinuxPack
 import FormLang.Stage2.ProofNamed
 import FormLang.Stage2.ProofAffine
 import FormLang.Simd.VectorPatch

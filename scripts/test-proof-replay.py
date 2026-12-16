@@ -22,7 +22,7 @@ def words(data):
     return [w for w, in struct.iter_unpack('<Q', data)]
 
 
-def capture(work, path, siblings=(), *, proof_only=False):
+def capture(work, path, siblings=(), *, proof_only=False, reservations=None):
     files = [[list(os.fsencode(f.stem)), list(f.read_bytes())] for f in (path, *siblings)]
     # No host text parser or generated proof syntax is passed to Lean.
     resolved = native.resolve(path, path.read_bytes(), COMPILER, work)
@@ -41,7 +41,18 @@ def capture(work, path, siblings=(), *, proof_only=False):
     else:
         sys = program if tag == 1 else native.assemble(
             program, native.kernel('registers-seed', COMPILER, work))
-        elf, image, payload = native.compile_snapshot(sys, COMPILER, 'elf', need_image=True)
+        if isinstance(sys, native.VectorProgram):
+            elf, image, payload = native.compile_simd(sys, COMPILER, 'elf', work)
+            if reservations is not None:
+                # These are real, well-formed scalar artifacts, not corrupted bytes.
+                # None may stand in for the final image verified by the host.
+                old, isa, raw_body = native.compile_snapshot(
+                    sys.scalar, COMPILER, 'elf', need_image=True)
+                assert old[:0x5000] == elf[:0x5000] and len(old) == len(elf)
+                assert old != elf and isa != image and raw_body != payload
+                reservations['elf'] = list(old)
+        else:
+            elf, image, payload = native.compile_snapshot(sys, COMPILER, 'elf', need_image=True)
         assert elf[0x5000:] == payload
         artifact = list(elf)
         out = work/f'{path.stem}.elf.out'
@@ -57,6 +68,12 @@ def capture(work, path, siblings=(), *, proof_only=False):
             frame = native.parse_terms(text, COMPILER, work, names, image, large=True,
                                        program=program, payload=payload)
             t['terms'] = words(frame)
+            if reservations is not None:
+                for label, rows, code in [('ISA', isa, payload), ('payload', image, raw_body)]:
+                    stale = native.parse_terms(text, COMPILER, work, names, rows, large=True,
+                                               program=program, payload=code)
+                    assert stale != frame
+                    reservations[label] = words(stale)
         elif rule == 'logic':
             frame = native.parse_logic(text, COMPILER, work)
             t['logic'].append(words(frame))
@@ -148,12 +165,14 @@ def check_denials(work):
     out = work/'kept.elf'
     out.write_bytes(b'previous\x00bytes')
     prior = out.stat()
-    for claim, diagnostic in [
-            (b'A -> B by logic intro; exact 1', b'theorem bad failed'),
-            (b'out2 = in0 by affine', b'theorem bad failed'),
-            (b'forall (P : Prop), P by term fun (P : Prop) => P',
-             b'declaration bad failed type checking')]:
-        bad.write_bytes(b'P 2 0 1\ntheorem ok : A -> A by logic intro; exact 1\n'
+    for program, claim, diagnostic in [
+            (b'P 2 0 1', b'A -> B by logic intro; exact 1', b'theorem bad failed'),
+            (b'P 2 0 1', b'out2 = in0 by affine', b'theorem bad failed'),
+            (b'P 2 0 1', b'forall (P : Prop), P by term fun (P : Prop) => P',
+             b'declaration bad failed type checking'),
+            (b'registers\nvectors a\na = a + a', b'out2 = in0 by affine',
+             b'affine requires only RV64 register loads')]:
+        bad.write_bytes(program + b'\ntheorem ok : A -> A by logic intro; exact 1\n'
                         b'theorem bad : ' + claim + b'\n')
         p = subprocess.run([ROOT/'form', bad, out], env={'PATH': ''}, timeout=60,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -190,6 +209,29 @@ def payload : ByteFold := @payload
     for f in ('Ledger', 'BoundLedger'):
         positive.append((f, capture(work, ROOT/f'FormLang/{f}.form', proof_only=True)))
     negative = list(mutations(mixed))
+    vector = work/'Vector.form'
+    vector.write_bytes(b'''registers
+vectors a
+a = a + a
+theorem sound : A -> A by logic intro; exact 1
+def ImageFold : Type4 := forall (W : Type2) (I : Type3),
+  (W -> W) -> (W -> W) -> W -> (W -> W -> W -> W -> I -> I) -> I -> I
+def compact : ImageFold := @image
+def ByteFold : Type4 := forall (B : Type2) (L : Type3),
+  (B -> B) -> (B -> B) -> B -> (B -> L -> L) -> L -> L
+def original : ByteFold := @source
+def patched : ByteFold := @payload
+''')
+    stale = {}
+    simd = capture(work, vector, reservations=stale)
+    positive.extend([('vector quotes', simd), ('mixed loop', capture(work, ROOT/'examples/simd.form'))])
+    for name in ('elf', 'ISA', 'payload'):
+        bad = deepcopy(simd)
+        if name == 'elf':
+            bad['elf'] = stale[name]
+        else:
+            bad['transcript']['terms'] = stale[name]
+        negative.append((f'unpatched {name}', bad))
     cases = positive + negative
     paths = []
     for i, (_, c) in enumerate(cases):
@@ -206,7 +248,7 @@ def payload : ByteFold := @payload
     if failures:
         raise AssertionError(failures)
     print(f'PASS: {len(positive)} complete proof replays including installed ELFs, '
-          f'{len(negative)} rejected mutations; 3 CLI failures preserved the prior file')
+          f'{len(negative)} rejected mutations; 4 CLI failures preserved the prior file')
 
 
 if __name__ == '__main__':

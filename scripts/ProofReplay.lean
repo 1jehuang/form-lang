@@ -1,4 +1,4 @@
-import FormLang.Stage2.ProofReceipt
+import FormLang.Stage2.ProofVectorReceipt
 import Lean.Elab.Deriving.FromToJson
 
 /-! Replay untrusted byte/word captures. This does not generate Lean source
@@ -27,7 +27,10 @@ def accept (c : Capture) : Bool := Id.run do
   let some files := ProofInbox.load (observation c.files) (ProofInbox.sibling [] stem) | return false
   if files != c.files then return false
   match c.elf with
-  | some bs => return bs.all (· < 256) && verify files c.transcript (bs.map Nat.toUInt8)
+  | some bs =>
+    if !bs.all (· < 256) then return false
+    let file := bs.map Nat.toUInt8
+    return verify files c.transcript file || ProofVector.verify files c.transcript file
   | none => return c.transcript.count > 0 && replay true files ⟨[],[],[]⟩ c.transcript
 
 end ProofReplay
