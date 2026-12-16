@@ -34,6 +34,14 @@ private def rhs {n} : Line n → Expr n true
 def statement (ns : Names) (l : Line ns.length) : Row :=
   expression ns (lhs l) ++ .sym 61 :: expression ns (rhs l)
 
+theorem statement_assign (ns : Names) (d : Fin ns.length) (e : Expr ns.length true) :
+    statement ns (.assign d e) = .name (ns.get d) :: .sym 61 :: expression ns e := rfl
+
+theorem statement_store (ns : Names) (a e : Expr ns.length true) :
+    statement ns (.store a e) =
+      .sym 91 :: (expression ns a ++ .sym 93 :: .sym 61 :: expression ns e) := by
+  simp [statement, lhs, rhs, expression]
+
 /-! `atom`, `operator`, `combine`, `open`. A stack entry records what to
 do with the completed load. Slots are assigned later by `Expr.expand`. -/
 
