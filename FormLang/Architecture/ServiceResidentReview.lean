@@ -1,6 +1,6 @@
 import FormLang.Architecture.ServiceResidentReviewPlan
 import FormLang.Architecture.ServiceResidentReviewReady
-import FormLang.Architecture.ServiceResidentNonce
+import FormLang.Architecture.ServiceResidentFront
 
 /-! One projected boot, checked stream and charged guest prefix. Checks of
 supplied snapshots cannot authenticate a principal, a clock or storage.
@@ -80,6 +80,20 @@ theorem execute_input (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : Serv
   rw [size] at lt
   exact unique (ready_receipt boot.armed v.run lt inputs tail)
 
+/-- The same boot gives an isolated byte image for every controller cut,
+not only successful requests. The bound ends at the first nonce handoff
+or refusal OUT and says nothing about how long the next input may wait. -/
+theorem execute_prefix (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
+    ∃ x, Startup.Run mem initialCPU plan x ∧ CheckedStream mem x ∧
+      (∀ st d ie, ∃ n v, Nonce.Timeline x ie st d n v ∧ 1632 ≤ n ∧ n ≤ 120022037) ∧
+      ∀ {ie st d k v}, Nonce.launch x ie st d k = some v → Nonce.Frame mem x ie st d v := by
+  obtain ⟨x,boot,_,_,stream,go,linked⟩ := execute_input mem initialCPU plan
+  refine ⟨x,boot,stream,?_,fun path => Nonce.frame boot path⟩
+  intro st d ie
+  -- A zero-turn receipt never invokes a scheduled device.
+  obtain ⟨_,_,_,r⟩ := go (fun _ => ⟨plan.scratch, plan.flags, fun _ => .quiet⟩) st d 0 (by decide)
+  exact (linked r).limit ie
+
 /-- Forget RX execution, retaining the old greeting interface. -/
 theorem execute_serial (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
     ∃ x, Startup.Run mem initialCPU plan x ∧ Prime.Setup x (Prime.finish (Prime.start x)) ∧
@@ -104,6 +118,7 @@ theorem execute_checked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : Se
 
 #print axioms reviewed
 #print axioms execute_input
+#print axioms execute_prefix
 #print axioms execute_serial
 #print axioms execute_linked
 #print axioms execute_checked
