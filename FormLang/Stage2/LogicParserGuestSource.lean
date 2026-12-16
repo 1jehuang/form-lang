@@ -1,4 +1,5 @@
 import FormLang.Stage2.LogicParserGuestRun
+import FormLang.Stage2.NamedControlEq
 import FormLang.Stage2.LinuxExecSeed
 
 /-!
@@ -9,15 +10,12 @@ against its resolved statements. Admission (including widths, labels and
 limits) follows from production verification, not a second pinned binary.
 -/
 namespace FormLang.Stage2.LogicParserGuest
-open NamedControl NamedScalar
+open NamedControl
 
 def source : LinuxSeed.Source :=
   ⟨12, "bootstrap/logic_source.form", include_str "../../bootstrap/logic_source.form", true⟩
 
 def program : Program := ⟨names, B.entry⟩
-
-section
-deriving instance DecidableEq for Op, Expr, Line, Test, Cmd, Program
 
 -- Resolve *all* names and branch targets against the shipped file. No
 -- dynamic path or guest input is evaluated by the kernel here.
@@ -28,10 +26,6 @@ theorem source_parse : parse source.raw = some program := by
   dsimp only
   rw [String.toList_ofList]
   decide +kernel
-
-attribute [-instance] instDecidableEqOp instDecidableEqExpr instDecidableEqLine
-  instDecidableEqTest instDecidableEqCmd instDecidableEqProgram
-end
 
 theorem listed : source ∈ LinuxSeed.sources :=
   List.getElem_mem (l := LinuxSeed.sources) (n := 5) (by decide)
@@ -49,7 +43,7 @@ theorem verified_guest (ok : LinuxSeed.verify bs = true) :
     Valid B.entry ∧ ∃ start, LinuxExec.Guest bs 12 start program.code :=
   ⟨(verified_code ok).1.valid, LinuxExec.verified_guest ok (verified_code ok).2 (by decide)⟩
 
-open Isa
+open Isa NamedScalar
 
 private theorem fetched_steps {code : List Instr} {m base i j s t c}
     (trace : StepsF (fetchW (loadImg m base (assemble code)) base code.length) i s j t c) :
