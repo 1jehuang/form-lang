@@ -1,0 +1,162 @@
+import FormLang.Stage2.LinuxMetadataSites
+import FormLang.Stage2.LinuxPackDigits
+
+/-! Each reached command starts at the dispatch PC and stops at the RET
+byte. `Returned` carries the actual final machine and its inherited TLB
+hit. A source-level branch reads its slot, never a presumed syscall
+verdict. The caller, kernel, CALL and RET are not instructions of this
+trace. In particular `Gap` allows the caller's intervening packing work
+without treating two snapshots with different path buffers as identical.
+As in LinuxFile, physical mappings of private words are supplied by the
+OS. The code image, their meaning and stability are external contracts. -/
+namespace FormLang.Stage2.LinuxMetadata
+open Backend.X64 LinuxPort
+open LinuxFile (Reply Outcome Outside)
+open NativeFileProtocol (Identity)
+
+structure Cursor where
+  frame : Nat
+  x : XSt
+  hit : Hit frame false x.m
+
+structure Returned (r : Reply) where
+  x : XSt
+  hit : Hit r.frame true x.m
+
+def Returned.next {r} (z : Returned r) : Cursor := ⟨r.frame, z.x, z.hit.read⟩
+
+def Returned.value {r} (z : Returned r) : Nat := word r.frame z.x 9987
+
+/-- An explicit source cut for commands 5/6. Those commands may change
+private data, caches and registers, but not the syscall argument bank.
+We do not infer the truth of a path name from this frame property. -/
+structure Gap (r : Reply) where
+  resume : Returned r → XSt
+  ready : ∀ z, Hit r.frame false (resume z).m
+  kept : ∀ z i, 9980 ≤ i → i ≤ 9987 → word r.frame (resume z) i = word r.frame z.x i
+
+def Gap.next {r} (g : Gap r) (z : Returned r) : Cursor := ⟨_, g.resume z, g.ready z⟩
+
+def Ran (x : Cursor) (s : Site) (r : Reply) (z : Returned r) : Prop :=
+  Steps 0x180 (prepare x.frame x.x s) 0x2ef z.x [(call (word x.frame x.x) s, r.x)] 16 ∧
+    fetch 0x2ef = some (.ret, 1)
+
+/-- All sites use the checked bytes and the actual register order, even
+when their trailing arguments still contain values from an earlier site. -/
+theorem enter (x : Cursor) (s : Site) :
+    ∃ u, Steps 0x180 (prepare x.frame x.x s) 0x2e9 u [] 14 ∧
+      fetch 0x2e9 = some (.syscall, 2) ∧ args u = call (word x.frame x.x) s ∧
+      u.r 3 = addr 9980 ∧ ∀ a, Outside x.frame a → u.m.mem a = x.x.m.mem a := by
+  obtain ⟨cmd, _, req⟩ := prepare_exact x.frame x.x s
+  obtain ⟨u, steps, sys, regs, ptr, mem, _⟩ := handoff cmd x.hit
+  refine ⟨u, steps, sys, regs.trans req, ptr, fun a other => ?_⟩
+  rw [mem, prepare_frame other]
+
+theorem run (x : Cursor) (s : Site) (r : Reply) :
+    ∃ z, Ran x s r z ∧ Outcome r.frame r.x z.x := by
+  obtain ⟨u, pre, _, regs, ptr, _⟩ := enter x s
+  obtain ⟨z, post, ret, mem, _, ready⟩ := return_store_ready ptr r.hit
+  rw [regs] at post
+  refine ⟨⟨z, ready⟩, ⟨pre.trans post, ret⟩, ?_, ?_, ready⟩
+  · change word r.frame z 9987 = _
+    rw [word, mem, X86.upd, ite_eq_left rfl]
+  · intro a ne
+    change z.m.mem a = _
+    rw [mem, X86.upd, ite_eq_right ne]
+
+theorem Ran.outcome {x s r z} (h : Ran x s r z) : Outcome r.frame r.x z.x := by
+  obtain ⟨_, trace, out⟩ := run x s r
+  exact (h.1.unique trace.1).2.symm ▸ out
+
+theorem Ran.value {x s r z} (h : Ran x s r z) : z.value = r.x.r 0 := h.outcome.result
+
+/-- Raw Linux error encodings fail the three different command guards.
+Only errno 2 can enter the absence branch of `entry_stat`. -/
+theorem Ran.errno {x s r z} (h : Ran x s r z) (e : Fin 4095)
+    (err : r.x.r 0 = LinuxFile.returned (some e) 0) :
+    z.value > 2147483647 ∧ z.value ≠ 16 ∧ z.value ≠ 0 ∧
+    (z.value = 18446744073709551614 ↔ e.val + 1 = 2) := by
+  rw [h.value, err, LinuxFile.returned]
+  omega
+
+/-- Reuse the existing transfer traces, including the result store. -/
+def Transfer (x : Cursor) (k : LinuxFile.Site) (fd size : Nat) (r : Reply) (z : Returned r) : Prop :=
+  LinuxFile.Ran x.frame x.x k fd size r.x z.x
+
+theorem transfer (x : Cursor) (k fd size) (r : Reply) : ∃ z, Transfer x k fd size r z := by
+  obtain ⟨z, trace, out⟩ := LinuxFile.run x.hit r.hit k fd size
+  exact ⟨⟨z, out.ready⟩, trace⟩
+
+/-- x86-64 stat words used by files.form. `phys` takes a virtual *byte*
+address. No alignment of the kernel's result frame with the entry frame
+or identity mapping of the stat buffer is needed. -/
+structure Stat where
+  reply : Reply
+  phys : Nat → Nat
+  apart : ∀ i, i ≤ 6 → Outside reply.frame (phys (addr (54000 + i)))
+  unpack : Gap reply
+
+structure Fields where
+  id : Identity
+  mode : Nat
+  size : Nat
+
+def Stat.cell (s : Stat) (x : XSt) (i : Nat) := x.m.mem (s.phys (addr (54000 + i)))
+
+/-- The mode occupies only the low four bytes of the third word after
+st_dev. In particular the high 32 bits (uid) are unconstrained. -/
+def Stat.raw (s : Stat) : Fields :=
+  let w := s.cell s.reply.x
+  ⟨(w 0, w 1), w 3 % 2^32, w 6⟩
+
+def Stat.fields (s : Stat) (z : Returned s.reply) : Fields :=
+  let w := s.cell z.x
+  let mode := (HostPacking.unpack 4 (Backend.Rv64.le (w 3) 4) 1).headD 0
+  ⟨(w 0, w 1), mode, w 6⟩
+
+/-- No unpack command is reached on a failed stat. -/
+def Stat.next (s : Stat) (z : Returned s.reply) : Cursor :=
+  if z.value = 0 then s.unpack.next z else z.next
+
+theorem mode_word (w : Nat) : HostPacking.unpack 4 (Backend.Rv64.le w 4) 1 = [w % 2^32] := by
+  have low : w % 256^4 < 256^4 := Nat.mod_lt _ (by decide)
+  have enc : HostPacking.pack 4 [w % 256^4] = some (Backend.Rv64.le w 4) :=
+    HostPacking.pack_exact.mpr ⟨by decide, by simpa using low, by
+      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, LinuxPack.le_low]⟩
+  exact HostPacking.unpack_pack enc
+
+/-- Recover the copied fields at RET by physical frame separation, not
+by assuming the Form caller saw the reply's bytes. Even failed stat calls
+have a frame theorem, but their stale fields cannot authorize publication. -/
+theorem Ran.fields {x k} {s : Stat} {z} (h : Ran x k s.reply z) : s.fields z = s.raw := by
+  have same (i) (hi : i ≤ 6) : s.cell z.x i = s.cell s.reply.x i :=
+    h.outcome.frame _ (s.apart i hi 9987 (by decide) (by decide))
+  simp only [Stat.fields, Stat.raw, same 0 (by decide), same 1 (by decide), same 3 (by decide),
+    same 6 (by decide), mode_word, List.headD_cons]
+
+def regular (rc : Nat) (v : Fields) : Bool :=
+  rc == 0 && decide (32768 ≤ v.mode) && decide (v.mode < 36864)
+
+/-- Distinguish stat errors and nonregular files (`none`) from ENOENT
+(`some none`). Neither packet supplies a regular descriptor identity. -/
+def lookup (rc : Nat) (v : Fields) : Option (Option Identity) :=
+  if regular rc v then some (some v.id)
+  else if rc = 18446744073709551614 then some none else none
+
+theorem lookup_absent (rc : Nat) (v : Fields) :
+    lookup rc v = some none ↔ rc = 18446744073709551614 := by
+  by_cases missing : rc = 18446744073709551614
+  · simp [lookup, regular, missing]
+  · simp [lookup, missing]
+
+theorem regular_iff (rc : Nat) (v : Fields) :
+    regular rc v = true ↔ rc = 0 ∧ 32768 ≤ v.mode ∧ v.mode < 36864 := by
+  simp [regular, and_assoc]
+
+/-- The source compares the device and inode separately. -/
+def identical (a b : Identity) := a.1 == b.1 && a.2 == b.2
+
+theorem identical_iff (a b : Identity) : identical a b = true ↔ a = b := by
+  simp only [identical, Bool.and_eq_true, beq_iff_eq, Prod.ext_iff]
+
+end FormLang.Stage2.LinuxMetadata
