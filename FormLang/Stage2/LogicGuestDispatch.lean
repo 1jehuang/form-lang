@@ -97,8 +97,10 @@ private theorem propositional_run (ins : j.Inspected op h k tag a b s)
     exact ⟨_,test.join (.nonzero (by omega) e),res⟩
 
 private theorem decoded_bound (code : decode (op,h,k) = some tac) : op ≤ 7 := by
-  unfold decode at code
-  split at code <;> simp_all
+  by_cases bound : op ≤ 7
+  · exact bound
+  · rw [show op = (op-8)+8 by omega] at code
+    contradiction
 
 private theorem dispatch_run (ins : j.Inspected op h k tag a b s)
     (code : decode (op,h,k) = some tac) :
