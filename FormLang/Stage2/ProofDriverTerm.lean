@@ -120,4 +120,53 @@ theorem Executed.term_result (calls : Executed bs h io) (verified : verify bs = 
     have size := (result _ (by decide)).trans (verifiedHeap.count.trans count)
     exact .inr ⟨bit,size,attempt_iff.mpr ⟨reached.2,bit,fun _ => size⟩,u,left,ds,result,verifiedHeap,count⟩
 
+/-- Keeping the observed call as data fixes the particular execution in
+which a residual carry would have to occur. No reading of skipped jobs. -/
+structure Invocation where
+  window : LinuxExec.Window
+  initial : LinuxExec.State
+  start : Nat
+  count : Nat
+  final : LinuxExec.State
+
+def NativeCalls (bs : Bytes) (h : RAM) (io : Ports) (record : ProofJobs.Job → Invocation) : Prop :=
+  ∀ j, Called h io j →
+    let r := record j
+    Entry r.window r.initial ∧ Same (view r.window r.initial).mem (restore h (frame h io j)) ∧
+    address bs (parser j.kind + 1) = some (imageBase + r.start) ∧
+    Steps bs r.window.env r.start r.initial returnIP r.final r.count ∧
+    Same (checked h io j) (view r.window r.final).mem
+
+def Carry (bs : Bytes) (h : RAM) (io : Ports) (record : ProofJobs.Job → Invocation) : Prop :=
+  ∃ j, Called h io j ∧ j.kind = 3 ∧
+    let r := record j
+    TermGuest.Wrapped bs r.window.env r.start r.initial r.count r.final
+
+variable {record : ProofJobs.Job → Invocation}
+
+/-- No arithmetic-safety, guest-bit, or parser-success hypothesis. The only
+alternative to discharging all checker obligations is an actual x86 ADD
+with carry, including its prefix and suffix within the reached slot 11. -/
+theorem NativeCalls.checked_or_wrapped (calls : NativeCalls bs h io record) :
+    CheckedCalls bs h io ∨ Carry bs h io record := by
+  by_cases bad : Carry bs h io record
+  · exact .inr bad
+  left
+  intro j reached
+  obtain ⟨entry,input,addr,steps,out⟩ := calls j reached
+  refine ⟨_,_,_,_,_,entry,input,?_,addr,steps,out⟩
+  intro term
+  rw [← Bool.not_eq_false]
+  exact fun fail => bad ⟨j,reached,term,TermGuest.wrap_of_check steps fail⟩
+
+theorem NativeCalls.authorize_or_wrapped {big : Bool} {files : ProofGate.Files} {p : ProofSource.Plan}
+    (calls : NativeCalls bs h io record) (verified : verify bs = true) (profile : large (h 12012) = big)
+    (src : ProofGate.From big files p) (input : Input h p.emit) :
+    (authorize h io p = true ↔ verdict h io = 1 ∧
+      ProofGate.replay big files (snapshot h) (transcript h io p.emit.language) = true) ∨
+      Carry bs h io record := by
+  rcases calls.checked_or_wrapped with checked | wrapped
+  · exact .inl (authorize_iff verified profile src input (checked.returned verified))
+  · exact .inr wrapped
+
 end FormLang.Stage2.ProofDriver
