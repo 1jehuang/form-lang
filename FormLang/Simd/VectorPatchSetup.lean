@@ -156,4 +156,15 @@ theorem execute_init_rejected {e : Env} (can : e.writableVS = true) {s : Machine
     omega
   rw [prefix_run can pc s bound, ite_eq_right bad, scan_stop, scan_stop]
 
+/-- If the CSR operation itself is unavailable the normal-completion
+model stops there. This is different from a *returned* rejected vtype. -/
+theorem execute_init_no_permission {e : Env} (denied : e.writableVS = false)
+    {n : Nat} (bound : n ≤ 16) (pc : Nat) (s : Machine) :
+    run e (Plan.init n).patch pc s = none := by
+  rw [run_patch _ _ _ _ (by rintro _ eq; cases eq; exact bound), expansion, scan_append]
+  have stop : scan e setup (some (.next pc 0 s)) = none := by
+    change scan e (.csrsStatus 4 :: setup.drop 2) (some (.next (pc+1) 0 (s.setX 4 512))) = none
+    rw [scan_cons, issue, ite_eq_right (by simp [denied]), scan_none]
+  rw [stop, scan_none]
+
 end FormLang.Simd.VectorPatch
