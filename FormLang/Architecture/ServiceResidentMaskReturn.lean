@@ -17,10 +17,10 @@ private theorem reload {a b : Nat} (h : a = b % W64) : a % 2^64 = b % W64 := by
   subst a
   exact Nat.mod_mod _ _
 
-theorem ret {x : XSt} {ax dx : Nat} {z f : Bool} (t : Text c.base.m.mem)
+theorem ret_code {x : XSt} {ax dx cx : Nat} {z f : Bool} (t : Text c.base.m.mem)
     (sp : c.sp = 0x11af90) (saved : Prologue.Saved x c.base) :
-    ∃ v, Trail st d 9 (point c 0x11e450 i ax 0 dx z f) v ∧
-      v.pc = 0x1003da ∧ v.sp = 0x11b020 ∧ v.ax = 0 ∧ v.base.m.mem = c.base.m.mem ∧
+    ∃ v, Trail st d 9 (point c 0x11e450 i ax cx dx z f) v ∧
+      v.pc = 0x1003da ∧ v.sp = 0x11b020 ∧ v.ax = cx % 2^32 ∧ v.base.m.mem = c.base.m.mem ∧
       v.reads = i ∧ v.rx = c.rx ∧ v.sent = c.sent ∧ ServiceResident.Callee x (machine v) := by
   obtain ⟨base, p, di, bp, si, r8, r9, r10, r11, rx, sent, bx, r12, r15⟩ := c
   change p = 0x11af90 at sp
@@ -39,7 +39,15 @@ theorem ret {x : XSt} {ax dx : Nat} {z f : Bool} (t : Text c.base.m.mem)
       rfl, reload saved.rbx, reload saved.rbp, reload saved.r12, reload saved.r13,
       reload saved.r14, reload saved.r15⟩
 
+theorem ret {x : XSt} {ax dx : Nat} {z f : Bool} (t : Text c.base.m.mem)
+    (sp : c.sp = 0x11af90) (saved : Prologue.Saved x c.base) :
+    ∃ v, Trail st d 9 (point c 0x11e450 i ax 0 dx z f) v ∧
+      v.pc = 0x1003da ∧ v.sp = 0x11b020 ∧ v.ax = 0 ∧ v.base.m.mem = c.base.m.mem ∧
+      v.reads = i ∧ v.rx = c.rx ∧ v.sent = c.sent ∧ ServiceResident.Callee x (machine v) := by
+  exact ret_code (cx := 0) t sp saved
+
 #print axioms clear
+#print axioms ret_code
 #print axioms ret
 
 end FormLang.Architecture.ServiceResidentWitnessElf.Mask
