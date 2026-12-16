@@ -73,9 +73,13 @@ def expect(account, packet):
     return 3, (value + code.count(1) - code.count(2)) % 256, epoch + 1, fuel - length
 
 
+def initial(ledger):
+    return {owner: (epoch, fuel, None) for owner, (epoch, fuel) in ledger.items()}
+
+
 def review_for(ledger):
     """Check raw fixture predictions against a private round-robin ledger."""
-    balances = ledger.copy()
+    balances = initial(ledger)
     cursor = 15
 
     def review(data, predicted):
@@ -94,16 +98,23 @@ def review_for(ledger):
             offset += 2
             if size > 268 or offset + size > len(data):
                 raise ValueError('invalid outer packet length')
-            expected[owner] = expect(balances[owner], data[offset:offset + size])
+            expected[owner] = expect(balances[owner][:2], data[offset:offset + size])
             offset += size
         if not mask or offset != len(data):
             raise ValueError('empty batch or trailing bytes')
         order = sorted(expected, key=lambda i: (i-cursor-1) % 16)
         if list(predicted) != order or predicted != expected:
             raise AssertionError(f'predicted {predicted}, expected {expected} in order {order}')
-        for owner, reply in expected.items():
-            balances[owner] = reply[2:]
+        rows = {}
+        for owner, (tag, _, epoch, fuel) in expected.items():
+            bucket = balances[owner][2]
+            if tag:
+                stamp = 0 if bucket is None else bucket[0] + 10**9
+                bucket = (stamp, 7 * 10**9)
+            rows[owner] = (epoch, fuel, bucket)
+        balances.update(rows)
         cursor = order[-1]
+        return data, rows
 
     return review
 
@@ -300,10 +311,11 @@ class Guest(unittest.TestCase):
         def framed(data):
             return struct.pack('<H', len(data)) + data
 
+        ready = framed(header) + framed(struct.pack('<QQB', 0, 1, 0))
         for message, n in [(b'\x01', 0), (framed(header)[:-1], 0), (framed(header+b'!'), 0),
-                           (struct.pack('<H', 267), 0), (framed(header)+struct.pack('<H', 4323), 20),
-                           (framed(header)+framed(b'\0\0\0'), 20),
-                           (framed(header)+framed(b'\x01\0\x01\0'), 20)]:
+                           (struct.pack('<H', 267), 0), (ready + struct.pack('<H', 4323), 20),
+                           (ready + framed(b'\0\0\0'), 20),
+                           (ready + framed(b'\x01\0\x01\0'), 20)]:
             out = subprocess.run([machine.CHECKER], capture_output=True, input=message, timeout=10,
                                  env=os.environ | {'LEAN_NUM_THREADS': '1'})
             self.assertNotEqual(out.returncode, 0)
@@ -316,7 +328,7 @@ class Guest(unittest.TestCase):
         packets = {i: call(0, b'\x02'*255 + b'\xff', 255) for i in ledger}
         with machine.guest(()) as uart, machine.predictor() as model:
             log = Capture(uart)
-            vm = machine.Machine(log, model, ledger, review_for(ledger))
+            vm = machine.Machine(log, model, initial(ledger), review_for(ledger))
             start = len(log.sent), len(log.received)
             replies = vm.batch(packets)
             self.assertEqual(list(replies), list(range(16)))
@@ -341,7 +353,7 @@ class Guest(unittest.TestCase):
         rng = random.Random(827)
         with machine.guest(()) as uart, machine.predictor() as model:
             log = Capture(uart)
-            vm = machine.Machine(log, model, ledger, review_for(ledger))
+            vm = machine.Machine(log, model, initial(ledger), review_for(ledger))
             cursor, count, rounds = 15, 0, 0
             tags = set()
             records = bytearray()

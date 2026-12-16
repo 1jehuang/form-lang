@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import machine
 import media
-from test_machine import review_for
+from test_machine import initial, review_for
 
 SEABIOS = Path('/usr/share/qemu/bios-256k.bin')
 CODE = Path('/usr/share/OVMF/x64/OVMF_CODE.4m.fd')
@@ -205,7 +205,7 @@ class ResidentMedia(unittest.TestCase):
         with _guest(self.image, uefi) as uart, machine.predictor() as model:
             wire = Wire(uart, uefi)
             ledger = {2: (0, 8), 11: (4, 5)}
-            vm = machine.Machine(wire, model, ledger, review_for(ledger))
+            vm = machine.Machine(wire, model, initial(ledger), review_for(ledger))
             for packets, expected in rounds:
                 self.assertEqual(list(vm.batch(packets).items()), expected)
             self.assertEqual(vm.count, 8)
