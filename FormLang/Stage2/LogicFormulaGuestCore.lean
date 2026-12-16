@@ -1,4 +1,4 @@
-import FormLang.Stage2.LogicRadixGuestFrame
+import FormLang.Stage2.LogicRadixGuestRows
 import FormLang.Stage2.LogicSourceGuards
 import FormLang.Stage2.LogicTacticGuestTape
 
@@ -70,6 +70,16 @@ theorem Hit.root (row : Hit f tag a b p) (inv : Inv addr s f) : Root addr s p :=
 
 theorem Hit.bound (row : Hit f tag a b p) (inv : Inv addr s f) : p < 1943216 :=
   row.found ▸ inv.bound _ _
+
+theorem Hit.public (row : Hit f tag a b p) (inv : Inv addr s f) (small : tag < 5) :
+    Public s p := row.found ▸ inv.public (row.found.symm ▸ row.live) small
+
+theorem Hit.privateRow (row : Hit f 5 a b p) (inv : Inv addr s f) : Private s p :=
+  row.found ▸ inv.privateRow (row.found.symm ▸ row.live)
+
+theorem Hit.physical (row : Hit f tag a b p) (inv : Inv addr s f) (small : tag < 8) :
+    s.mem (p+524288) = tag ∧ s.mem (p+524289) = a ∧ s.mem (p+524290) = b :=
+  ((inv.physical_iff small).mp ⟨row.found,row.live⟩).2
 
 end
 
