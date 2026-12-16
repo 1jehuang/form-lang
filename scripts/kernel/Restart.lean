@@ -1,4 +1,6 @@
 import FormLang.Architecture.ServiceResidentRestartWire
+import FormLang.Architecture.ServiceResidentReuseLedger
+import FormLang.Architecture.ServiceResidentReuseGap
 
 /-! Two live private predictor transcripts, captured before STOP. The test
 supervisor supplies the principal-to-slot mapping and frozen clock. -/
@@ -22,6 +24,13 @@ private def check (x y : Bytes) : IO Unit := do
     (b.run seed).any (same (snap 1 8 7)))
   require "reordered A and B" ((replay 42 seed [.boot a,.boot a']).any (same last) &&
     (replay 93 seed [.boot b,.boot b']).any (same (snap 2 7 6)))
+  -- Diagnostic forecasts only. The first boot lost its ACK, so these
+  -- predictor bytes do not establish actual approvals or deliveries.
+  let rows := fun ps => (Reuse.ledger ps).map fun es =>
+    es.map fun e => (e.frame.owner, e.charge, e.post.epoch)
+  require "rotated forecast ledgers" (
+    rows [.boot a,.boot a'] == some [(0,1,1),(1,2,2)] &&
+    rows [.boot b,.boot b'] == some [(1,0,1),(0,1,2)])
   require "slot or epoch reuse" ((replay 42 seed [.boot a,.boot b']).isNone &&
     (replay 42 seed [.boot a,.boot a]).isNone && (({a' with slot := 2} : Visit).run first).isNone)
   require "bucket continuity" ((a'.run {first with bucket := none}).isNone &&
@@ -36,6 +45,13 @@ private def check (x y : Bytes) : IO Unit := do
   -- physical observation. A durable but unpublished debit is still spent.
   let packet := FormLang.Sys.KService.Wire.encode ⟨0,0,41,[1],false⟩
   let cut := fun settled db => Part.gap ⟨packet,123,settled,db⟩
+  for settled in [false,true] do
+    let ps := [cut settled first,.boot a']
+    let lost := Reuse.abandoned 42 seed ps
+    require s!"synthetic gap (settled={settled})" (
+      (replay 42 seed ps).any (same last) && rows ps == some [(1,2,2)] &&
+      (lost.map fun j => (j.q.owner, FormLang.Sys.KServiceRecovery.price j.q, j.after.epoch)) ==
+        [(0,1,1)] && (omissions 42 seed ps).length == (if settled then 0 else 1))
   require "unpublished reservation" ((replay 42 seed [cut false first,.boot a']).any (same last) &&
     (replay 42 seed [cut false seed,.boot a]).any (same first) &&
     (replay 42 seed [cut true seed]).isNone &&
