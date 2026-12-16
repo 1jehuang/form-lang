@@ -27,35 +27,49 @@ private theorem slice (w : Cells) (k : Nat) (len : k ≤ w.length) :
   rw [words32,List.flatMap_append]
   exact List.drop_left' atStart
 
-theorem payload (candidate : HostFile.candidate m n = some file) :
-    words32 (view p m).payload = file.drop 0x5000 ∧
-    TermQuote.fields (view p m) 2 = Artifact.codes (file.drop 0x5000) ∧
-    read32 (file.drop 0x5000) = some (view p m).payload := by
+/-- Recover the actual guest payload cells independently of a proof plan,
+including on the reservation image sent to the SIMD stage. -/
+theorem candidate_payload (candidate : HostFile.candidate m n = some file) :
+    words32 ((NativePublication.words m).drop 5120) = file.drop 0x5000 ∧
+    read32 (file.drop 0x5000) = some ((NativePublication.words m).drop 5120) := by
   obtain ⟨_,elf,narrow,rfl⟩ := HostFile.candidate_exact.mp candidate
   have start : 5248000 < m 5242879 := elf.1
   have enough : 5120 ≤ (NativePublication.words m).length := by
     rw [NativePublication.words,List.length_map,List.length_range,NativePublication.count]
     change 5120 ≤ m 5242879 - 5242880
     omega
-  have eq : (output m).drop 0x5000 = words32 (view p m).payload := by
-    simp only [view,show output m = words32 (NativePublication.words m) from rfl]
+  have eq : (output m).drop 0x5000 = words32 ((NativePublication.words m).drop 5120) := by
+    simp only [show output m = words32 (NativePublication.words m) from rfl]
     exact slice (NativePublication.words m) 5120 enough
   rw [eq]
-  refine ⟨rfl,rfl,read_words ?_⟩
-  simp only [view]
+  refine ⟨rfl,read_words ?_⟩
   exact fun w hw => narrow w (List.drop_subset 5120 _ hw)
+
+theorem payload (candidate : HostFile.candidate m n = some file) :
+    words32 (view p m).payload = file.drop 0x5000 ∧
+    TermQuote.fields (view p m) 2 = Artifact.codes (file.drop 0x5000) ∧
+    read32 (file.drop 0x5000) = some (view p m).payload := by
+  obtain ⟨packed,read⟩ := candidate_payload candidate
+  have fields (s : Snapshot) : TermQuote.fields s 2 = Artifact.codes (words32 s.payload) := rfl
+  rw [fields]
+  simp only [view]
+  exact ⟨packed,congrArg Artifact.codes packed,read⟩
+
+theorem emitted_payload {code xs} (commit : Commit m n (compilerImage xs).data.toList)
+    (lower : lowerA code = .ok xs) (fits : xs.length * 4 ≤ 0xec000) :
+    (NativePublication.words m).drop 5120 = xs.map RInstr.encode := by
+  have exactWords := (candidate_payload (HostFile.candidate_exact.mpr commit.valid)).2
+  rw [payload_slice fits,read_words (by
+    intro w hw
+    obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hw
+    exact NativeWordBounds.lowerA_bound lower i hi)] at exactWords
+  exact (Option.some.inj exactWords).symm
 
 theorem emitted {code xs} (recorded : Recorded code m)
     (commit : Commit m n (compilerImage xs).data.toList)
     (lower : lowerA code = .ok xs) (fits : xs.length * 4 ≤ 0xec000) :
     view p m = ⟨assemble code,p.source.program,xs.map RInstr.encode⟩ := by
-  have exactWords := (payload (p := p) (HostFile.candidate_exact.mpr commit.valid)).2.2
-  rw [payload_slice fits,read_words (by
-    intro w hw
-    obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hw
-    exact NativeWordBounds.lowerA_bound lower i hi)] at exactWords
-  simp only [view,Option.some.injEq] at exactWords
-  rw [view,recorded.snapshot,←exactWords]
+  rw [view,recorded.snapshot,emitted_payload commit lower fits]
 
 def publish (large : Bool) (files : Files) (t : Transcript) (dir : Directory) (req : Request)
     (m : Nat → Nat) (n : Nat) : Bool × Directory :=
