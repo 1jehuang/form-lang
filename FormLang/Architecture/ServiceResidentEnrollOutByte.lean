@@ -25,7 +25,6 @@ private theorem finish (st d : Status) (i cx limit done loop : Nat) (f : Bool)
   simp only [show ∀ b : UInt8, b.toNat.toUInt8 = b by simp, beq_iff_eq]
   split <;> rfl
 
-set_option maxRecDepth 2048 in
 /-- Both transmit loops read live memory at the predecessor of the bumped R8. -/
 theorem tx_byte (t : Text c.base.m.mem) (q : Field) (tx : q.tx = true) (st d : Status)
     (i : Nat) (span : q.Span c n) (pos : 0 < n) :
@@ -45,6 +44,8 @@ theorem tx_byte (t : Text c.base.m.mem) (q : Field) (tx : q.tx = true) (st d : S
     change run st d 1 (point {c with r8 := p, sent := c.sent ++ [b.toNat.toUInt8]}
       0x11e3a7 i b.toNat cx 0x3f8 (p == 0x1007cd) f) = _
     refine fire (at_11e3a7 t) rfl (by decide) rfl ?_
+    dsimp only [act, point]
+    rw [show jump (0x11e3a7 + 6) true 140 = 0x11e321 by decide]
     exact finish (c := c) (n := n) st d i cx 0x1007cd 0x11e3ad 0x11e321 f (by decide) span.2 pos
   | echo =>
     refine fire (at_11e3dc t) rfl (by decide) rfl ?_
