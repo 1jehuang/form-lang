@@ -293,6 +293,12 @@ class Accounts(unittest.TestCase):
     def test_predicted_balance_before_send(self):
         self.corrupted_account_before_send(27)
 
+    def test_predicted_next_before_send(self):
+        self.corrupted_account_before_send(machine.RECORD.size + 4)
+
+    def test_predicted_owner_before_send(self):
+        self.corrupted_account_before_send(16)
+
     def test_unsettled_grant_before_send(self):
         path, = self.create(1)
         target = Anchor(path)
@@ -320,6 +326,10 @@ class Accounts(unittest.TestCase):
     def test_resettled_wrong_credit_before_send(self):
         path, = self.create(1)
         anchor = Anchor(path)
+        # Start below capacity so the extra unit stays within the legal
+        # range. Only the transition check can catch this discrepancy.
+        with patch('ingress.time.time_ns', return_value=123):
+            self.assertEqual(invoke(path, CANCEL), CANCELLED)
         with self.refused_before_send([path]) as session:
             batch = session.vm.batch
 
@@ -331,11 +341,12 @@ class Accounts(unittest.TestCase):
                 anchor.publish(digest, digest)
                 return batch(packets)
 
-            with patch.object(session.vm, 'batch', side_effect=extra_credit) as attempted:
-                with self.assertRaises(RuntimeError):
-                    session.submit({0: CALL})
+            with patch.object(session.vm, 'batch', side_effect=extra_credit) as attempted, \
+                    patch('ingress.time.time_ns', return_value=122):
+                with self.assertRaisesRegex(RuntimeError, 'incorrect settled rate'):
+                    session.submit({0: CALL | {'epoch': 1}})
                 attempted.assert_called_once()
-        self.settled(path, 1, 7)
+        self.settled(path, 2, 7)
 
     def test_disagreement_before_ack(self):
         paths = self.create(2)

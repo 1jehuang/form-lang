@@ -157,9 +157,10 @@ def _mask(slots):
 
 class Machine:
     """Trusted, synchronous driver, never exposed as a tenant API."""
-    def __init__(self, uart, model, accounts):
+    def __init__(self, uart, model, accounts, review):
         self.uart = uart
         self.model = model
+        self._review = review
         self.slots = frozenset(accounts)
         self.count = 0
         self.nonce = secrets.randbelow(MAX) + 1
@@ -198,18 +199,27 @@ class Machine:
             if type(packet) is not bytes or len(packet) > 268:
                 raise ValueError('invalid outer packet')
             data += struct.pack('<H', len(packet)) + packet
-        expected = self._predict(data, len(packets)*RECORD.size + 12, end)
-        self._send(data, end)
+        # Validate the entire prediction before releasing even the mask.
+        # The service also checks this exact immutable body against grants
+        # and the prediction against newly read, settled account snapshots.
+        n = len(packets)
+        expected = bytes(self._predict(data, n*RECORD.size + 12, end))
+        if (len(expected) != n*RECORD.size + 12 or
+                expected[-12:] != b'NEXT' + struct.pack('<Q', self.count + n)):
+            raise RuntimeError('incomplete resident prediction')
         replies = {}
-        for j in range(len(packets)):
-            off = RECORD.size * j
-            raw = self._match(expected[off:off+RECORD.size], end)
-            nonce, number, owner, tag, value, epoch, fuel = RECORD.unpack(raw)
-            if (nonce != self.nonce or number != self.count + 1 or owner not in packets
+        for j in range(n):
+            nonce, number, owner, tag, value, epoch, fuel = RECORD.unpack_from(expected, RECORD.size*j)
+            if (nonce != self.nonce or number != self.count + j + 1 or owner not in packets
                     or owner in replies or tag > 3 or tag != 3 and value):
                 raise RuntimeError('uncorrelated or noncanonical reply')
-            self.count = number
             replies[owner] = (tag, value, epoch, fuel)
+        self._review(data, replies.copy())
+        self._send(data, end)
+        for j in range(n):
+            off = RECORD.size * j
+            raw = self._match(expected[off:off+RECORD.size], end)
+            self.count += 1
             self._send(raw[:17], end)
         self._match(expected[-12:], end)
         self.ready = True
@@ -229,8 +239,8 @@ class Machine:
 
 
 @contextmanager
-def boot(accounts, locks):
+def boot(accounts, locks, review):
     with guest(locks) as uart, predictor() as model:
-        machine = Machine(uart, model, accounts)
+        machine = Machine(uart, model, accounts, review)
         yield machine
         machine.finish()

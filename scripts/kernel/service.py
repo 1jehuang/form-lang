@@ -7,6 +7,7 @@ next session starts from those *durable* balances, not a guest checkpoint.
 """
 from contextlib import ExitStack, closing
 import fcntl
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -16,7 +17,12 @@ import sys
 import machine  # Establish the trusted scripts/serverless import root.
 from anchor import Anchor, check_private
 from endpoint import translate_request
-from ingress import MAX, _reserve, _state, unique
+from ingress import BURST, MAX, PERIOD, _reserve, _state, unique
+
+
+def _valid_rate(row):
+    return (type(row[0]) is int and type(row[1]) is int and
+            0 <= row[1] <= (BURST - 1) * PERIOD)
 
 
 def _open(stack, path):
@@ -27,12 +33,38 @@ def _open(stack, path):
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
         state = _state(db)
         anchor.recover(anchor.digest(state))
-        _, ticket, balance, _ = state
+        _, ticket, balance, rate = state
         epoch, fuel = int(ticket), int(balance)
         if not (0 <= epoch <= MAX and 0 <= fuel <= MAX and
                 str(epoch) == ticket and str(fuel) == balance):
             raise ValueError('invalid account state')
-    return lock.fileno(), anchor, (epoch, fuel)
+        if rate is not None and not _valid_rate(rate):
+            raise ValueError('invalid rate state')
+    return lock.fileno(), anchor, state
+
+
+def _settled(path, anchor, before, epoch, fuel):
+    """Check the committed successor without repairing a pending anchor."""
+    check_private(path)
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        state = _state(db)
+    if state[:3] != (before[0], str(epoch), str(fuel)):
+        raise RuntimeError('reservation did not settle on this account')
+    rate = state[3]
+    if rate is None or not _valid_rate(rate):
+        raise RuntimeError('missing or invalid settled rate')
+    # Recheck at the stored high-water mark, not at a second clock sample.
+    # A backwards clock cannot give the account any extra credit.
+    updated, credit = rate
+    old, available = before[3] or (updated, BURST * PERIOD)
+    if updated < old or credit + PERIOD != min(BURST * PERIOD, available + updated - old):
+        raise RuntimeError('incorrect settled rate')
+    check_private(anchor.record)
+    pair = anchor.digest(state) * 2
+    with anchor.record.open('rb') as src:
+        if src.read(97) != pair + hashlib.sha256(pair).digest():
+            raise RuntimeError('unsettled reservation anchor')
+    return state
 
 
 def _packet(req):
@@ -67,6 +99,7 @@ class Session:
         self.paths = tuple(Path(path) for path in paths)
         if not 1 <= len(self.paths) <= 16:
             raise ValueError('expected 1 to 16 accounts')
+        self._pending = ()
         self.stack = None
         self.live = False
 
@@ -76,9 +109,10 @@ class Session:
         with ExitStack() as stack:
             opened = [_open(stack, path) for path in self.paths]
             self.anchors = [anchor for _, anchor, _ in opened]
-            self.accounts = {i: account for i, (_, _, account) in enumerate(opened)}
+            self._states = [state for _, _, state in opened]
+            self.accounts = {i: (int(s[1]), int(s[2])) for i, s in enumerate(self._states)}
             locks = tuple(fd for fd, _, _ in opened)
-            self.vm = stack.enter_context(machine.boot(self.accounts, locks))
+            self.vm = stack.enter_context(machine.boot(self.accounts, locks, self._review))
             self.stack = stack.pop_all()
             self.live = True
         return self
@@ -90,6 +124,23 @@ class Session:
             self.vm.ready = False
         self.live = False
         return self.stack.__exit__(*exc)
+
+    def _review(self, data, predicted):
+        # Consume the immutable, independently retained grants once. A failed
+        # check leaves the VM poisoned, even if the supervisor catches it.
+        grants, self._pending = self._pending, ()
+        if not grants or predicted.keys() != {i for i, _, _ in grants}:
+            raise RuntimeError('unreserved resident batch')
+        mask = sum(1 << i for i, _, _ in grants)
+        body = struct.pack('<H', mask) + b''.join(
+            struct.pack('<H', len(p)) + p for _, p, _ in grants)
+        if data != body:
+            raise RuntimeError('resident packet differs from reservation')
+        for i, _, expected in grants:
+            tag, _, epoch, fuel = predicted[i]
+            if tag == 0 or (epoch, fuel, int(tag == 1)) != expected:
+                raise RuntimeError('prediction disagrees with reservation')
+            self._states[i] = _settled(self.paths[i], self.anchors[i], self._states[i], epoch, fuel)
 
     def submit(self, requests):
         if not self.live:
@@ -117,7 +168,11 @@ class Session:
             packets[i] = packet
             expected[i] = (epoch + 1, fuel - cost, cancel)
         if packets:
-            for i, (tag, value, epoch, fuel) in self.vm.batch(packets).items():
+            self._pending = tuple((i, packets[i], expected[i]) for i in sorted(packets))
+            received = self.vm.batch(packets)
+            if self._pending:
+                raise RuntimeError('missing resident preflight')
+            for i, (tag, value, epoch, fuel) in received.items():
                 if tag == 0 or (epoch, fuel, int(tag == 1)) != expected[i]:
                     raise RuntimeError('guest disagrees with durable reservation')
                 self.accounts[i] = (epoch, fuel)
