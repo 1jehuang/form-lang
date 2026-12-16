@@ -37,6 +37,42 @@ theorem Report.resume {i k n ok ys u v h}
   have eq := agrees a.read a.fit full valid (tape d input)
   exact ⟨(a.word full).trans eq.symm, continued boot set a.read full valid eq⟩
 
+private theorem approved_cut {h m es y b bs t tail} (boot : Startup.Run ram cpu plan x)
+    (set : Prime.Setup x p) (a : Grant.Verified h m es y b bs t)
+    (live : Linked x p (fun _ => 0x21) (Grant.offered t.input tail) j xs tag) :
+    ∃ i u v, Result (Prime.arrive x p) u (fun _ => 0x21) (Grant.offered t.input tail) i 15 true 8 h.nonce v ∧
+      v.base.m.mem 0x11b408 = h.nonce ∧
+      Controller.start x h = Prime.resumed x {p with mem := v.base.m.mem}
+        {h with nonce := v.base.m.mem 0x11b408} ∧
+      ∀ ie, Timeline x ie (fun _ => 0x21) (Grant.offered t.input tail) 1632 (.intake p v) := by
+  rcases live with ⟨u,e,_⟩ | ⟨i,k,n,ok,ys,u,v,r⟩
+  · cases (e.walk.unique (now 0).1).2.1
+  · obtain ⟨rfl,_,_⟩ := r.greeting.walk.unique (now n).1
+    obtain ⟨rfl,rfl,rfl⟩ := r.walk.unique (now n).2
+    obtain ⟨valid,input⟩ := offer a tail
+    have agree := agrees r.read r.fit rfl valid (tape _ input)
+    have nz : n ≠ 0 := agree ▸ valid.nonce
+    have pc := (r.read.next rfl nz).1
+    have size : (Traffic.receive (putLE 8 n)).length = 8 := by simp [Traffic.receive,putLE_length]
+    refine ⟨7,u,v,?_,(r.word rfl).trans agree.symm,continued boot set r.read rfl valid agree,?_⟩
+    · rw [agree, ← size]
+      exact r.read
+    intro ie
+    have actual := r.all ie
+    rw [terminal,ite_eq_right (show v.pc ≠ 0x1003da by rw [pc]; decide),price,
+      ite_eq_left (And.intro rfl nz),size,cost,ite_eq_left rfl,ite_eq_right nz] at actual
+    rw [Traffic.send,List.length_map,Hello.length] at actual
+    exact actual
+
+/-- The certified eight-byte read and its intake timeline share the same endpoint. -/
+theorem approved_result {h m es y b bs t tail} (boot : Startup.Run ram cpu plan x)
+    (set : Prime.Setup x p) (a : Grant.Verified h m es y b bs t)
+    (live : Linked x p (fun _ => 0x21) (Grant.offered t.input tail) j xs tag) :
+    ∃ i u v, Result (Prime.arrive x p) u (fun _ => 0x21) (Grant.offered t.input tail) i 15 true 8 h.nonce v ∧
+      ∀ ie, Timeline x ie (fun _ => 0x21) (Grant.offered t.input tail) 1632 (.intake p v) := by
+  obtain ⟨i,u,v,read,_,_,path⟩ := approved_cut boot set a live
+  exact ⟨i,u,v,read,path⟩
+
 /-- Earliest accepted nonce cut for a checked offer. Applies even with
 no approved turns and does not need a sufficient horizon to reach STOP. -/
 theorem approved {h m es y b bs t tail} (boot : Startup.Run ram cpu plan x)
@@ -47,25 +83,12 @@ theorem approved {h m es y b bs t tail} (boot : Startup.Run ram cpu plan x)
       Controller.start x h = Prime.resumed x {p with mem := v.base.m.mem}
         {h with nonce := v.base.m.mem 0x11b408} ∧
       ∀ ie, Timeline x ie (fun _ => 0x21) (Grant.offered t.input tail) 1632 (.intake p v) := by
-  rcases live with ⟨u,e,_⟩ | ⟨i,k,n,ok,ys,u,v,r⟩
-  · cases (e.walk.unique (now 0).1).2.1
-  · obtain ⟨rfl,_,_⟩ := r.greeting.walk.unique (now n).1
-    obtain ⟨rfl,rfl,rfl⟩ := r.walk.unique (now n).2
-    obtain ⟨valid,input⟩ := offer a tail
-    have nz : n ≠ 0 := (agrees r.read r.fit rfl valid (tape _ input)) ▸ valid.nonce
-    obtain ⟨word,eq⟩ := r.resume boot set valid input rfl
-    obtain ⟨samples,count,sent⟩ := r.read.count
-    have pc := (r.read.next rfl nz).1
-    have size : (Traffic.receive (putLE 8 n)).length = 8 := by simp [Traffic.receive,putLE_length]
-    refine ⟨v,pc,samples,count.trans size,sent,word,eq,?_⟩
-    intro ie
-    have actual := r.all ie
-    rw [terminal,ite_eq_right (show v.pc ≠ 0x1003da by rw [pc]; decide),price,
-      ite_eq_left (And.intro rfl nz),size,cost,ite_eq_left rfl,ite_eq_right nz] at actual
-    rw [Traffic.send,List.length_map,Hello.length] at actual
-    exact actual
+  obtain ⟨_,_,v,read,word,eq,path⟩ := approved_cut boot set a live
+  obtain ⟨samples,count,sent⟩ := read.count
+  exact ⟨v,(read.next rfl (offer a tail).1.nonce).1,samples,count,sent,word,eq,path⟩
 
 #print axioms linked
 #print axioms Report.resume
+#print axioms approved_result
 #print axioms approved
 end FormLang.Architecture.ServiceResidentWitnessElf.Nonce
