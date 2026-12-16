@@ -204,7 +204,8 @@ private def paths : List (List Char) :=
     "[p] = 46", "p = p + 1", "parent_path:", "[p] = 0", "path = 60000", "pack_path:",
     "[9995] = 51000", "[9996] = path", "[9997] = p - path + 1", "[9998] = 1", "[9999] = 5",
     "", "", "parent = 18446744073709551516", "if mode > 2 goto measure", "[50007] = 4",
-    "state = 1"] ++ text input ++ literalRows ["goto entry_stat"]
+    "state = 1"] ++ text input ++ literalRows ["goto entry_stat", "", "", "", "input_entry:",
+    "dev = [54000]", "ino = [54001]", "[50007] = 5", "if [54006] > size goto halt", "size = [54006]"]
 
 private def opens : List (List Char) :=
   text openRead ++ literalRows ["if mode == 1 goto open_read"] ++ text noFollow ++
@@ -277,7 +278,7 @@ private def sharedStat : List (List Char) :=
 set_option maxRecDepth 20000 in
 theorem site_source :
     let r := lines LinuxFile.source 61 (460 - 61 + 1)
-    r.take 27 = paths ∧
+    r.take (96 - 61 + 1) = paths ∧
     (r.drop (134 - 61)).take 17 = opens ∧
     (r.drop (201 - 61)).take 95 = setup ++ opening ∧
     (r.drop (303 - 61)).take 31 = afterWrite ∧
