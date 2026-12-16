@@ -29,9 +29,11 @@ private theorem valid_one (i : Basic) : Valid [i] ↔ NativePass.Admitted (.basi
 
 -- If `base = 27` the expression can only be a name. That case returns
 -- its declared home, not a reference to the unavailable scratch register.
-private theorem Expr.admitted (e : Expr n b) (base dest sp : Nat) (start : n ≤ base)
+theorem Expr.admitted (e : Expr n b) (base dest sp : Nat) (start : n ≤ base)
     (space : base + e.need ≤ 27) (target : dest = base ∨ dest ≤ 26) :
-    (e.expand base dest sp).src ≤ 26 ∧ Valid (e.expand base dest sp).code := by
+    (e.expand base dest sp).src ≤ 26 ∧
+      ∀ i ∈ (e.expand base dest sp).code, NativePass.Admitted (.basic i) := by
+  change (e.expand base dest sp).src ≤ 26 ∧ Valid (e.expand base dest sp).code
   induction e generalizing base dest sp with
   | reg r =>
     change base + 0 ≤ 27 at space
