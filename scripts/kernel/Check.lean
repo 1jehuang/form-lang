@@ -397,6 +397,41 @@ private def checkSubmit (t : Enroll.S) : IO Unit := do
   mutate branch
   let _ ← refuse branch ready large 1 2 2
 
+  -- Row 0 publishes an empty record. Row 15 loses the high length byte
+  -- or the last of three payload bytes. Count from the same accepted mask.
+  let packet : Array UInt8 := #[0, 0, 3, 0, 0x73, 0x74, 0x75]
+  let data := fun (i : Nat) => packet[i-t.rx]?.getD 0xff
+  let high := 3 + (34+2+5) + 14*7 + 6 + 11
+  for (rx, poll) in [(3, high), (6, high+6+13+2*15+2)] do
+    let status := fun i => if i == t.reads+rx then (3 : UInt8) else 1
+    let some v := Submit.run status data (poll+5) t
+      | throw (IO.userError s!"submit partial {rx}")
+    let retained := fun (s : Enroll.S) =>
+      s.reads == t.reads+rx+1 && s.rx == t.rx+rx && s.sent == t.sent &&
+      s.base.m.mem 0x600400 == 1 && byte s 0x11c100 == 1 &&
+      byte s 0x11c101 == 0 && byte s 0x11c102 == 0 &&
+      s.base.m.mem flag == 0 && byte s last == 0 &&
+      (List.range 5).all fun j => byte s (last+1+j) ==
+        (if j+2 < rx then data (t.rx+2+j) else byte t (last+1+j))
+    require s!"submit partial stop {rx}" (v.pc == 0x11e450 && v.sp == t.sp &&
+      (Submit.run status data 1 v).isNone && retained v && byte t (last+5) != 0x75)
+    let some r := Mask.run status data 9 v | throw (IO.userError s!"submit RET {rx}")
+    require s!"submit partial RET {rx}" (r.pc == 0x1003da && r.sp == 0x11b020 &&
+      r.ax == 0 && retained r)
+    if rx == 6 then
+      let .scrub _ init := Done.hand false r | throw (IO.userError "submit scrub entry")
+      let m := byte r
+      let text := cacheWindow (cacheWindow m 0x1003da 26) 0x11e000 191
+      let code : Source := fun _ => text
+      let some mid := chunks code (live m) 10256 init | throw (IO.userError "submit wipe")
+      require "submit wipe stores" (mid.pc == 0x11e04f && mid.stores == three scalar)
+      let rd := share m mid.stores
+      require "submit erased rows" ([0x600400, 0x11c100, flag, last].all fun a =>
+        rd mid.stores a == some 0)
+      let some out := chunks code rd 10266 mid | throw (IO.userError "submit scan")
+      require "submit wipe probes" (out.stores == mid.stores && out.probes == three [])
+      checkOut code rd out 0x11
+
 #print axioms checkSubmit
 
 -- Continue from the IO-marked READY cut, including both absolute UART cursors.
