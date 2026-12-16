@@ -159,8 +159,11 @@ private def ports (sel : Nat) (test : Case) : Ports := fun j slot m =>
     | _ => check terms 2 1
   | _ => m
 
+-- `output_read` proves this is exactly the seven-cell readback for any
+-- old destination. Evaluate the guest scripts once, not once per cell.
 private def statusOf (sel : Nat) (test : Case) :=
-  read (output (mixed sel 4) (ports sel test) (fun _ => 1)) 12005 7
+  let h := mixed sel 4
+  status (h 12000) (run h (ports sel test))
 
 -- One verdict for all four names, including a two-name final term job.
 -- A checker that returns without writing anything cannot reuse a stale 1.

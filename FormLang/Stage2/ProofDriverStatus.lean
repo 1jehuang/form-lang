@@ -53,6 +53,13 @@ variable {h dst : RAM} {io : Ports} {m : Module} {j : Job} {f : Fault}
 
 theorem output_at : At (output h io dst) 12005 (status (h 12000) (run h io)) := write_at
 
+theorem output_read : read (output h io dst) 12005 7 = status (h 12000) (run h io) := by
+  have eq := read_eq (output_at (h := h) (io := io) (dst := dst))
+  have len : (status (h 12000) (run h io)).length = 7 := by
+    unfold status
+    split <;> rfl
+  rwa [len] at eq
+
 theorem output_flag : output h io dst 12005 = if (run h io).fault = none then 1 else 0 := by
   have here := output_at (h := h) (io := io) (dst := dst)
   cases eq : (run h io).fault <;> simp only [status,eq,SelfHost.Stage1.At_cons] at here ⊢
