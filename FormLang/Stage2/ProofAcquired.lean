@@ -42,39 +42,35 @@ theorem Acquired.agree (a : Acquired seed e world files cs) (t : Transcript) :
 /-- Sufficient conditions mention the regular closure and raw readiness,
 not a successful actual load, loaded compiler memory or a receipt. -/
 theorem acquire_x86 (h : e.Honest world) (maps : ReadEnv.Mappings e.env e.path)
-    (domain : Ordinary seed (observations e.env) e.path) (verified : LinuxSeed.verify seed = true)
+    (verified : LinuxSeed.verify seed = true)
     (ideal : load (regular world) e.path = some files) (ready : PacketsReady e world)
     (src : From true files p) (input : Selected p cs) (entry : LinuxExec.Entry w x) :
     ∃ y, Acquired seed e world files cs ∧ XResult seed (observations e.env) e.path files cs w x y := by
   have started := (acquire_iff h maps).mpr ⟨verified,ideal,ready,p,src,input⟩
-  obtain ⟨y,result⟩ := launch_x86 domain started entry
+  obtain ⟨y,result⟩ := launch_x86 started entry
   exact ⟨y,acquire h maps started,result⟩
 
-/-- Without any proposed files, plan or selected text. Ordinary lowering
-coverage may be discharged on the directory alone. Once dispatched the
-same return serves all transcripts and requests, even on frontend rejection. -/
+/-- No proposed files, plan, text or lowering. The same return serves every
+transcript and request, even on frontend or backend rejection. -/
 theorem dispatch_x86 (h : e.Honest world) (maps : ReadEnv.Mappings e.env e.path)
-    (domain : Ordinary seed (regular world) e.path) (entry : LinuxExec.Entry w x) :
+    (entry : LinuxExec.Entry w x) :
     Blocked seed e ∨ ∃ files cs y, Acquired seed e world files cs ∧
       XResult seed (observations e.env) e.path files cs w x y := by
   cases started : launch seed (observations e.env) e.path with
   | none => exact .inl (blocked started)
   | some job =>
     obtain ⟨fs,text⟩ := job
-    have actual : Ordinary seed (observations e.env) e.path := by
-      intro _ _ _ _ launched
-      exact domain (acquire h maps launched).regular_launch
-    obtain ⟨y,result⟩ := launch_x86 actual started entry
+    obtain ⟨y,result⟩ := launch_x86 started entry
     exact .inr ⟨fs,text,y,acquire h maps started,result⟩
 
-/-- An independently checked receipt supplies ordinary coverage. Neither
+/-- An independently checked receipt establishes dispatch. Neither
 the output bytes in RAM nor the compiler steps are a premise. -/
 theorem acquire_receipt_x86 (h : e.Honest world) (maps : ReadEnv.Mappings e.env e.path)
     (pass : receipt seed (observations e.env) e.path t bs = true) (entry : LinuxExec.Entry w x) :
     ∃ files cs y, Acquired seed e world files cs ∧
       XResult seed (observations e.env) e.path files cs w x y := by
   obtain ⟨files,cs,started,_⟩ := receipt_launch pass
-  obtain ⟨y,result⟩ := launch_x86 (receipt_domain pass) started entry
+  obtain ⟨y,result⟩ := launch_x86 started entry
   exact ⟨files,cs,y,acquire h maps started,result⟩
 
 /-- A regular-directory receipt plus readiness suffices to recover its

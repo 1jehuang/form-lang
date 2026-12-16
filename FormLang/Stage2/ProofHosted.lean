@@ -1,3 +1,4 @@
+import FormLang.Stage2.NativeDecision
 import FormLang.Stage2.ProofStable
 
 /-! A converse to the scalar receipt theorem. The checked host model does
@@ -188,25 +189,33 @@ theorem Exact.cleared (started : launch seed obs path = some (files,cs))
   exact ⟨fun _ _ _ _ => (attempted started).trans (ProofGate.cleared zero),
     fun _ _ _ _ yes => (reject_receipt started bad yes).elim⟩
 
-/-- The remaining compiler-side condition is *only* on raw Sys programs
-accepted at the scalar frontend. Raw Sys syntax errors, unrepresentable
-numerals, all named selections and failures before dispatch need no premise.
-No proof, publication, device result or compiler run is assumed. -/
-def Ordinary (seed : Artifact.Bytes) (obs : Observations) (path : Path) : Prop :=
-  ∀ ⦃files cs p ast⦄, launch seed obs path = some (files,cs) → From true files p →
-    p.source.language = 1 → Front.parse cs = some ast → Validated.WordsFit cs →
-    ∃ xs, lowerA (compile ast) = .ok xs ∧ xs.length * 4 ≤ 0xec000
+/-- Backend failure cannot be hidden by a stale transcript. A nonzero
+Form cursor alone cannot authorize a candidate. -/
+theorem receipt_build (started : launch seed obs path = some (files,cs))
+    (pass : receipt seed obs path t bytes = true) :
+    ∃ p ast xs, Verified files t bytes p cs ast xs ∧ Builds cs ast xs := by
+  obtain ⟨_,_,called,p,ast,xs,h⟩ := receipt_launch pass
+  cases Option.some.inj (started.symm.trans called)
+  exact ⟨p,ast,xs,h,h.parsed,h.fit,h.lower,h.size⟩
 
-theorem Ordinary.lowered (domain : Ordinary seed obs path)
-    (started : launch seed obs path = some (files,cs)) (src : From true files p)
-    (input : Selected p cs) (parsed : Front.parse cs = some ast) (fit : Validated.WordsFit cs) :
-    ∃ xs, lowerA (compile ast) = .ok xs ∧ xs.length * 4 ≤ 0xec000 := by
-  cases input with
-  | sys lang _ => exact domain started src lang parsed fit
-  | @named q code _ _ valid _ =>
-    cases Option.some.inj ((NamedScalar.parse_sysA code).symm.trans parsed)
-    obtain ⟨xs,lower,_,size⟩ := NamedControl.native_bound valid
-    exact ⟨xs,lower,size⟩
+theorem decision_exact (started : launch seed obs path = some (files,cs))
+    (done : Compilation cs cells) : Exact seed obs path cells := by
+  by_cases good : Compiles cs
+  · obtain ⟨_,_,p,src,input⟩ := launch_iff.mp started
+    obtain ⟨_,_,ok⟩ := good.build
+    obtain ⟨records,commit⟩ := done.result ok
+    exact Exact.compiled started src input ok.parsed ok.fit ok.lower ok.size
+      (fun _ _ _ => outcome src records commit ok.lower ok.size)
+  refine ⟨?_,?_⟩
+  · intro tr d r _
+    rw [attempted started]
+    unfold publish
+    split
+    · rfl
+    split <;> simp [HostFile.install,done.none good]
+  · intro tr d r bs pass
+    obtain ⟨_,_,_,_,build⟩ := receipt_build started pass
+    exact (good build.compiles).elim
 
 /-- The compiler is dispatched before the evidence and the output request
 are supplied. The two cursors are cleared on frontend rejection. -/
@@ -217,39 +226,27 @@ def Machine (seed : Artifact.Bytes) (hw : World) (counter : Nat) (cs : List Nat)
     Live hw (elf img).data.toList cs (snapshot (Artifact.framed data)) counter 5554 n v b final ∧
     cells = ramCells final ∧ (¬Admitted cs → cells LENW = 0 ∧ cells (NativeElf.base-1) = 0)
 
-/-- No accepted transcript or successful OS result is needed to run the
-compiler. The same physical result serves all subsequent attempted proofs
-and all directory states, including a denied proof after a successful one. -/
-theorem launch_exact {hw : World} (domain : Ordinary seed obs path)
-    (started : launch seed obs path = some (files,cs)) (counter : Nat) (allowed : Reliable hw) :
-    ∃ cells, Machine seed hw counter cs cells ∧ Exact seed obs path cells ∧
-      ∀ t bytes, receipt seed obs path t bytes = true →
-        NativeFileProtocol.extract cells cs.length = some bytes ∧
-        ∃ p ast xs, Verified files t bytes p cs ast xs ∧ Application ast bytes ∧ Runnable ast bytes ∧
-          ∀ d r, Outcome true files p ast xs cells cs.length t d r := by
-  obtain ⟨valid,_,p,src,input⟩ := launch_iff.mp started
-  have slot := (LinuxSeed.verified_programs valid).1
-  by_cases accepts : Admitted cs
-  · obtain ⟨ast,parsed⟩ := Option.isSome_iff_exists.mp accepts.1
-    obtain ⟨xs,lower,size⟩ := domain.lowered started src input parsed accepts.2
-    obtain ⟨data,img,v,n,b,final,codes,run,live,_,extracted,post⟩ :=
-      execute src input parsed accepts.2 lower size counter allowed
-    refine ⟨_,⟨data,img,v,n,b,final,slot,codes,run,live,rfl,fun no => (no accepts).elim⟩,
-      Exact.compiled started src input parsed accepts.2 lower size post,?_⟩
-    intro t bytes pass
-    obtain ⟨ok,rfl⟩ := (receipt_at started src input parsed accepts.2 lower size).mp pass
-    have app := application_correct lower size
-    exact ⟨extracted,p,ast,xs,⟨src,input,accepts.2,parsed,lower,size,ok,rfl⟩,app,
-      app.live (image_fits size),post t⟩
-  · obtain ⟨data,img,v,n,b,final,codes,run,live,zero,cleared,_⟩ := reject src input accepts counter allowed
-    refine ⟨_,⟨data,img,v,n,b,final,slot,codes,run,live,rfl,fun _ => ⟨zero,cleared⟩⟩,
-      Exact.cleared started accepts zero,?_⟩
-    exact fun _ _ pass => (reject_receipt started accepts pass).elim
+/-- Total for every selected scalar source. The full Option returned by
+physical extraction is determined before seeing *any* proof receipt. -/
+theorem launch_exact {hw : World} (started : launch seed obs path = some (files,cs))
+    (counter : Nat) (allowed : Reliable hw) :
+    ∃ cells, Machine seed hw counter cs cells ∧ Compilation cs cells ∧
+      HostFile.candidate cells cs.length = NativeFileProtocol.extract cells cs.length ∧
+      Exact seed obs path cells := by
+  obtain ⟨valid,_,_,src,input⟩ := launch_iff.mp started
+  obtain ⟨data,_,rfl,span⟩ := input.framed src
+  obtain ⟨img,v,n,run,post⟩ := compile_decision span
+  obtain ⟨b,final,live,related⟩ := run.live counter allowed
+  have result := post _ related
+  have denied (bad : ¬Admitted (Artifact.codes data)) :=
+    result.refused fun ok => by obtain ⟨_,_,build⟩ := ok.build; exact bad build.admitted
+  exact ⟨_,⟨data,img,v,n,b,final,(LinuxSeed.verified_programs valid).1,rfl,run,live,rfl,
+      fun no => ⟨result.cleared no,denied no⟩⟩,result,result.extraction,decision_exact started result⟩
 
 /-- A malformed seed, unresolvable input, absent executable, bad plan or
 failed scalar selection cannot trigger staging, even with arbitrary stale
 RAM. Otherwise we construct the one live compiler execution. -/
-theorem hosted {hw : World} (domain : Ordinary seed obs path) (counter : Nat) (allowed : Reliable hw) :
+theorem hosted {hw : World} (counter : Nat) (allowed : Reliable hw) :
     (launch seed obs path = none ∧ ∀ cells, Exact seed obs path cells) ∨
     ∃ fs cs cells, launch seed obs path = some (fs,cs) ∧ Machine seed hw counter cs cells ∧
       Exact seed obs path cells := by
@@ -257,7 +254,7 @@ theorem hosted {hw : World} (domain : Ordinary seed obs path) (counter : Nat) (a
   | none => exact .inl ⟨rfl,no_launch started⟩
   | some job =>
     obtain ⟨fs,cs⟩ := job
-    obtain ⟨cells,run,post,_⟩ := launch_exact domain started counter allowed
+    obtain ⟨cells,run,_,_,post⟩ := launch_exact started counter allowed
     exact .inr ⟨fs,cs,cells,rfl,run,post⟩
 
 end FormLang.Stage2.ProofGate

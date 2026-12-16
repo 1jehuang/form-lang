@@ -1,9 +1,9 @@
 import FormLang.Stage2.ProofHosted
-import FormLang.Stage2.LinuxExecCompiler
+import FormLang.Stage2.LinuxExecDecision
 import FormLang.Stage2.LinuxExecStage
 
-/-! Run compiler slot 7 from the checked Linux file. Both the ordinary
-build and the bad-frontend case return to the host. We compare *all*
+/-! Run compiler slot 7 from the checked Linux file. All selected inputs,
+including rejected raw ISA lowerings, return to the host. We compare *all*
 receipt and file-service effects with the independent live RV64 run,
 not every register or every scratch cell. The launcher and staged input
 stores remain caller cuts. Neither a proof verdict nor successful I/O is
@@ -57,9 +57,13 @@ structure XCompiler (seed : Bytes) (cs : List Nat) (w : Window) (x y : State) : 
   ran : ∃ start n state, LinuxSeed.address seed 7 = some (LinuxSeed.imageBase + start) ∧
     LinuxExec.Steps seed w.env start (setup w x cs) LinuxExec.returnIP y (n+1) ∧
     LinuxExec.Returned w (setup w x cs) state y start
-  cleared : ¬Admitted cs → (LinuxExec.view w y).mem LENW = 0 ∧
-    (LinuxExec.view w y).mem (NativeElf.base-1) = 0 ∧
-    HostFile.candidate (LinuxExec.view w y).mem cs.length = none
+  decision : Compilation cs (LinuxExec.view w y).mem
+
+theorem XCompiler.cleared (h : XCompiler seed cs w x y) (bad : ¬Admitted cs) :
+    (LinuxExec.view w y).mem LENW = 0 ∧ (LinuxExec.view w y).mem (NativeElf.base-1) = 0 ∧
+    HostFile.candidate (LinuxExec.view w y).mem cs.length = none := by
+  have no : ¬Compiles cs := fun ok => by obtain ⟨_,_,b⟩ := ok.build; exact bad b.admitted
+  exact ⟨h.decision.cleared bad,h.decision.refused no,h.decision.none no⟩
 
 /-- Up to the compiler return and the receipt gate, including the full
 proof of the candidate, relocation table, and application on every grant. -/
@@ -67,62 +71,45 @@ structure XResult (seed : Bytes) (obs : Observations) (path : Path) (files : Fil
     (cs : List Nat) (w : Window) (x y : State) : Prop where
   started : launch seed obs path = some (files,cs)
   machine : XCompiler seed cs w x y
-  effects : Exact seed obs path (LinuxExec.view w y).mem
-  compiled : ∀ t bs, receipt seed obs path t bs = true →
+
+theorem XResult.effects (h : XResult seed obs path files cs w x y) :
+    Exact seed obs path (LinuxExec.view w y).mem := decision_exact h.started h.machine.decision
+
+theorem XResult.compiled (h : XResult seed obs path files cs w x y) (tr : Transcript) (bs : Bytes)
+    (pass : receipt seed obs path tr bs = true) :
     let m := (LinuxExec.view w y).mem
     HostFile.candidate m cs.length = some bs ∧
-      ∃ p ast xs, Verified files t bs p cs ast xs ∧ Recorded (Isa.compile ast) m ∧
+      ∃ p ast xs, Verified files tr bs p cs ast xs ∧ Recorded (Isa.compile ast) m ∧
         Commit m cs.length bs ∧ Application ast bs ∧ Runnable ast bs ∧
-          ∀ d r, Outcome true files p ast xs m cs.length t d r
+          ∀ d r, Outcome true files p ast xs m cs.length tr d r := by
+  obtain ⟨p,ast,xs,src,b⟩ := receipt_build h.started pass
+  cases src.exact
+  obtain ⟨r,c⟩ := h.machine.decision.result b
+  have app := application_correct b.lower b.size
+  exact ⟨h.machine.decision.candidate b,p,ast,xs,src,r,c,app,app.live (image_fits b.size),
+    fun _ _ => outcome src.source r c b.lower b.size⟩
 
-theorem launch_x86 (domain : Ordinary seed obs path)
-    (started : launch seed obs path = some (files,cs)) (entry : LinuxExec.Entry w x) :
+theorem launch_x86 (started : launch seed obs path = some (files,cs)) (entry : LinuxExec.Entry w x) :
     ∃ y, XResult seed obs path files cs w x y := by
-  obtain ⟨verified,_,p,src,input⟩ := launch_iff.mp started
+  obtain ⟨verified,_,_,src,input⟩ := launch_iff.mp started
   obtain ⟨_,_,codes,span⟩ := input.framed src
   obtain ⟨atCall,loaded,fits⟩ := setup_input entry codes span
-  by_cases good : Admitted cs
-  · obtain ⟨ast,parsed⟩ := Option.isSome_iff_exists.mp good.1
-    obtain ⟨xs,lower,size⟩ := domain.lowered started src input parsed good.2
-    obtain ⟨start,n,z,u,addr,ran,ret,r,c,cand⟩ :=
-      LinuxExec.verified_compile verified atCall loaded fits parsed good.2 lower size
-    have post := fun t d req => outcome (t := t) (dir := d) (req := req) src r c lower size
-    refine ⟨z,started,⟨atCall,loaded,⟨start,n,u,addr,ran,ret⟩,fun no => (no good).elim⟩,
-      Exact.compiled started src input parsed good.2 lower size post,?_⟩
-    intro tr bs pass
-    obtain ⟨ok,rfl⟩ := (receipt_at started src input parsed good.2 lower size).mp pass
-    have app := application_correct lower size
-    exact ⟨cand,p,ast,xs,⟨src,input,good.2,parsed,lower,size,ok,rfl⟩,r,c,app,
-      app.live (image_fits size),post tr⟩
-  · obtain ⟨start,n,z,u,addr,ran,ret,zero,clear,no⟩ :=
-      LinuxExec.verified_reject verified atCall loaded fits good
-    exact ⟨z,started,⟨atCall,loaded,⟨start,n,u,addr,ran,ret⟩,fun _ => ⟨zero,clear,no⟩⟩,
-      Exact.cleared started good zero,fun _ _ h => (reject_receipt started good h).elim⟩
+  obtain ⟨start,n,z,u,addr,ran,ret,decision⟩ := LinuxExec.verified_decision verified atCall loaded fits
+  exact ⟨z,started,atCall,loaded,⟨start,n,u,addr,ran,ret⟩,decision⟩
 
-/-- The independently checked receipt fixes the one ordinary lowering.
-In particular the receipt-to-execution direction has no coverage premise. -/
-theorem receipt_domain (pass : receipt seed obs path t file = true) : Ordinary seed obs path := by
-  obtain ⟨_,_,started,_,_,xs,proof⟩ := receipt_launch pass
-  intro fs text p ast called _ _ parsed _
-  cases Option.some.inj (started.symm.trans called)
-  cases Option.some.inj (proof.parsed.symm.trans parsed)
-  exact ⟨_,proof.lower,proof.size⟩
-
-/-- One verified seed and one path. Exact agreement includes previously
-successful transcripts reused on other requests, stale proof data, failed
-references, short writes, and every cleanup result. -/
-theorem dual (domain : Ordinary seed obs path) (started : launch seed obs path = some (files,cs))
+/-- The returned Linux guest and the stopped decoded RV64 run agree even
+*before* checking any proof. Both reject on the same bad lowerings, and
+agree on the complete candidate even if no evidence ever authorizes it. -/
+theorem dual (started : launch seed obs path = some (files,cs))
     (entry : LinuxExec.Entry w x) (counter : Nat) (allowed : Reliable hw) :
     ∃ y cells, XResult seed obs path files cs w x y ∧ Machine seed hw counter cs cells ∧
-      Exact seed obs path cells ∧
-      (∀ t bs, receipt seed obs path t bs = true →
-        HostFile.candidate (LinuxExec.view w y).mem cs.length = some bs ∧
-        NativeFileProtocol.extract cells cs.length = some bs) ∧
+      Compilation cs cells ∧ Exact seed obs path cells ∧
+      HostFile.candidate (LinuxExec.view w y).mem cs.length = NativeFileProtocol.extract cells cs.length ∧
       ∀ t d r, attempt seed obs path (LinuxExec.view w y).mem t d r =
         attempt seed obs path cells t d r := by
-  obtain ⟨z,post⟩ := launch_x86 domain started entry
-  obtain ⟨v,rv,exactRV,extracted⟩ := launch_exact domain started counter allowed
-  exact ⟨z,v,post,rv,exactRV,fun tr bs ok =>
-    ⟨(post.compiled tr bs ok).1,(extracted tr bs ok).1⟩,fun _ _ _ => post.effects.agree exactRV⟩
+  obtain ⟨z,post⟩ := launch_x86 started entry
+  obtain ⟨v,rv,decision,extracted,exactRV⟩ := launch_exact started counter allowed
+  exact ⟨z,v,post,rv,decision,exactRV,(post.machine.decision.agree decision).trans extracted,
+    fun _ _ _ => post.effects.agree exactRV⟩
 
 end FormLang.Stage2.ProofGate
