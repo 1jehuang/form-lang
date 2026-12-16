@@ -1,4 +1,4 @@
-import FormLang.Stage2.TermParserGuestTrieLookup
+import FormLang.Stage2.TermParserGuestTrieHeap
 import FormLang.Stage2.TermParserGuestTrieKey
 
 /-! The actual `letter` loop. Its two pieces of state are intentionally
@@ -94,7 +94,8 @@ private theorem one (trie : Trie s.mem (s.regs R.heap) a) (room : s.regs R.heap 
     (live : a.addr pre ≠ 0) (val : s.regs R.val = a.addr pre)
     (key : s.regs R.key = radix pre % 2^64) (ch : s.regs R.ch = c) :
     ∃ t b, Run B.letter s (if letter (s.mem (s.regs R.pc+1)) then B.letter else B.classify) t ∧
-      t.regs R.ch = s.mem (s.regs R.pc+1) ∧ Walked s t a b (pre ++ [c]) 1 := by
+      t.regs R.ch = s.mem (s.regs R.pc+1) ∧ Walked s t a b (pre ++ [c]) 1 ∧
+      Footprint a b pre [c] s.mem t.mem (s.regs R.heap) (t.regs R.heap) := by
   subst c
   obtain ⟨t,b,find,done⟩ := lookup (s := grow s) trie room live val
   have pc : t.regs R.pc = s.regs R.pc := done.pc
@@ -102,9 +103,9 @@ private theorem one (trie : Trie s.mem (s.regs R.heap) a) (room : s.regs R.heap 
     rw [pc]; exact done.frame _ (.inl (by omega))
   have move := child t
   rw [read] at move
-  exact ⟨advance t,b,(letter_entry lt).trans (find.trans move),read,done.trie,done.ext,
+  exact ⟨advance t,b,(letter_entry lt).trans (find.trans move),read,⟨done.trie,done.ext,
     done.valid,done.slot,⟨done.saved.tok,done.saved.globals,done.saved.spaced,done.saved.budget⟩,
-    done.frame,congrArg (· + 1) pc,done.start,done.key.trans (grow_key key),done.heap⟩
+    done.frame,congrArg (· + 1) pc,done.start,done.key.trans (grow_key key),done.heap⟩,done.footprint⟩
 
 /-- Nonempty run, stopped by the first non-letter at `stop`. Neither the
 lookahead nor the heap beyond the fresh records is consumed. -/
@@ -115,7 +116,8 @@ theorem letters (trie : Trie s.mem (s.regs R.heap) a)
     (key : s.regs R.key = radix pre % 2^64) (ch : s.regs R.ch = c)
     (input : At s.mem (s.regs R.pc+1) (ds ++ [stop]))
     (all : ∀ x ∈ ds, letter x = true) (endRun : letter stop = false) :
-    ∃ t b, Run B.letter s B.classify t ∧ Walked s t a b (pre ++ c :: ds) (ds.length+1) := by
+    ∃ t b, Run B.letter s B.classify t ∧ Walked s t a b (pre ++ c :: ds) (ds.length+1) ∧
+      Footprint a b pre (c :: ds) s.mem t.mem (s.regs R.heap) (t.regs R.heap) := by
   induction ds generalizing s a pre c with
   | nil =>
     obtain ⟨t,b,path,_,done⟩ := one trie room cap hi live val key ch
@@ -123,7 +125,7 @@ theorem letters (trie : Trie s.mem (s.regs R.heap) a)
     exact ⟨t,b,path,done⟩
   | cons x xs ih =>
     rw [List.length_cons] at room hi
-    obtain ⟨t,b,path,read,done⟩ := one trie (by omega) cap (by omega) live val key ch
+    obtain ⟨t,b,path,read,done,cost⟩ := one trie (by omega) cap (by omega) live val key ch
     obtain ⟨head,tail⟩ := At_cons.mp input
     rw [head,ite_eq_left (all x (.head _))] at path
     have next := done.pc
@@ -133,10 +135,10 @@ theorem letters (trie : Trie s.mem (s.regs R.heap) a)
       rw [next]
       exact At_frame tail fun i _ high => done.frame i (.inl (by simp at high; omega))
     have := b.bounds done.valid
-    obtain ⟨u,d,rest,after⟩ := ih done.trie (by omega) (by omega) (by omega) (by omega)
+    obtain ⟨u,d,rest,after,tailCost⟩ := ih done.trie (by omega) (by omega) (by omega) (by omega)
       done.val done.key (read.trans head) more (fun _ h => all _ (.tail _ h))
     have total := done.trans after
     rw [List.append_assoc,List.singleton_append,Nat.add_comm 1] at total
-    exact ⟨u,d,path.trans rest,total⟩
+    exact ⟨u,d,path.trans rest,total,cost.cons tailCost⟩
 
 end FormLang.Stage2.TermParserGuest.Trie

@@ -74,6 +74,7 @@ structure Found (s t : St) (a b : Table) (v : Bytes) : Prop where
       t.mem = allocate s.mem (s.regs R.val) (s.regs R.heap) (s.regs R.ch)) ∨
     (a.addr v ≠ 0 ∧ b = a ∧ t.regs R.heap = s.regs R.heap ∧ t.mem = s.mem)
   frame : Outside s.mem t.mem
+  other : ∀ u, u ≠ v → b.addr u = a.addr u
 
 theorem Found.heap (x : Found s t a b w) :
     s.regs R.heap ≤ t.regs R.heap ∧ t.regs R.heap ≤ s.regs R.heap + 4 := by
@@ -88,16 +89,16 @@ theorem lookup (trie : Trie s.mem (s.regs R.heap) a) (room : s.regs R.heap + 4 �
   rw [← val] at path
   by_cases miss : a.addr (w ++ [s.regs R.ch]) = 0
   · rw [ite_eq_left miss,miss] at path
-    obtain ⟨b,next,ext,valid,addr⟩ := trie.insert room live miss
+    obtain ⟨b,next,ext,valid,addr,other⟩ := trie.insert room live miss
     rw [← val] at next
     refine ⟨fresh s,b,path.trans (new_child s),next,ext,valid,addr.symm,
-      ⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl,.inl ⟨miss,addr,rfl,rfl⟩,?_⟩
+      ⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl,.inl ⟨miss,addr,rfl,rfl⟩,?_,other⟩
     have := trie.node live
     intro i hi
     exact allocate.out (by omega) (by omega)
   rw [ite_eq_right miss] at path
   exact ⟨_,a,path,trie,Extends.refl,trie.valid miss,rfl,⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl,
-    .inr ⟨miss,rfl,rfl,rfl⟩,fun _ _ => rfl⟩
+    .inr ⟨miss,rfl,rfl,rfl⟩,fun _ _ => rfl,fun _ _ => rfl⟩
 
 end Trie
 end FormLang.Stage2.TermParserGuest

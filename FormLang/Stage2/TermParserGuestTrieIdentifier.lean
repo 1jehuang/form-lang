@@ -29,6 +29,8 @@ structure Identified (s t : St) (a b : Table) (c : Nat) (cs : Bytes) (out : Tag)
   trie : Trie t.mem (t.regs R.heap) b
   ext : Extends a b
   frame : ∀ i, i < 4700000 ∨ 8000000 ≤ i → t.mem i = s.mem i
+  interned : ∀ w, cs = w ++ rest → b.valid (c :: w) ∧
+    Trie.Footprint a b [] (c :: w) s.mem t.mem (s.regs R.heap) (t.regs R.heap)
 
 variable {s t u : St} {a b : Table} {c : Nat} {cs rest w : Bytes} {tag : Tag}
 
@@ -42,6 +44,18 @@ theorem Identified.identity {name : Bytes} (x : Identified s t a b c cs (.ident 
     {d : Table} (later : Extends b d) : d.valid name ∧ t.regs R.val = d.addr name := by
   obtain ⟨valid,addr⟩ := x.arg
   exact ⟨(later valid).1,addr.trans (later valid).2.symm⟩
+
+/-- In particular, a spelling already seen as a prefix of a longer name
+does not write any words when subsequently scanned on its own. -/
+theorem Identified.reused (x : Identified s t a b c cs tag rest)
+    (trie : Trie s.mem (s.regs R.heap) a) (split : cs = w ++ rest) (old : a.valid (c :: w)) :
+    t.regs R.heap = s.regs R.heap ∧ b = a ∧ t.mem = s.mem := by
+  have cost := (x.interned w split).2
+  have live : a.addr ([] ++ (c :: w)) ≠ 0 := by
+    have := a.bounds old; simp; omega
+  have same := cost.delta
+  rw [Trie.missing_zero trie live,Nat.mul_zero,Nat.add_zero] at same
+  exact ⟨same,cost.reuse same⟩
 
 private theorem maximal (cs : Bytes) : TermSource.Run (cs.takeWhile letter) (cs.dropWhile letter) := by
   refine ⟨List.all_eq_true.mp List.all_takeWhile,?_⟩
@@ -75,7 +89,7 @@ private theorem word_run (trie : Trie s.mem (s.regs R.heap) a)
   have root : a.addr [] ≠ 0 := by rw [trie.root]; decide
   have room : s.regs R.heap + 4*(w.length+1) ≤ 8000000 := by omega
   have enough : s.regs R.pc + (w.length+1) ≤ 524288 + s.regs R.budget := by omega
-  obtain ⟨x,b,path,done⟩ := Trie.letters (s := beginName s) trie room cap enough root
+  obtain ⟨x,b,path,done,cost⟩ := Trie.letters (s := beginName s) trie room cap enough root
     trie.root.symm rfl ch input word.all bound
   have pos : x.regs R.pc = s.regs R.pc + (w.length+1) := done.pc
   have origin : x.regs R.start = s.regs R.pc := done.start
@@ -106,12 +120,15 @@ private theorem word_run (trie : Trie s.mem (s.regs R.heap) a)
       done.heap
     have keep := done.saved.trans marked.saved
     refine .inr ⟨t,b,tag,init.trans (path.trans emit),.word start word eq,⟨w,rfl,word,eq⟩,
-      ?_,marked.code,marked.arg,keep.tok,keep.globals,keep.spaced,keep.budget,?_,?_,?_,done.ext,?_⟩
+      ?_,marked.code,marked.arg,keep.tok,keep.globals,keep.spaced,keep.budget,?_,?_,?_,done.ext,?_,?_⟩
     · rw [size,marked.pc,pos]
     · rw [marked.heap,marked.pc,pos]; omega
     · rw [size,marked.heap]; exact growth
     · rw [marked.mem,marked.heap]; exact done.trie
     · rw [marked.mem]; exact frame
+    · intro v split
+      rw [← List.append_inj_left' split rfl,marked.mem,marked.heap]
+      exact ⟨done.valid,cost⟩
 
 /-- Forward from the actual bytes, without a lexical correctness premise. -/
 theorem identifier_run (trie : Trie s.mem (s.regs R.heap) a)

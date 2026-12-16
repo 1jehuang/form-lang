@@ -103,14 +103,16 @@ including names that are prefixes of the inserted spelling. -/
 theorem insert (t : Trie m h a) (room : h+4 ≤ 8000000) (live : a.addr w ≠ 0)
     (miss : a.addr (w ++ [c]) = 0) :
     ∃ b, Trie (allocate m (a.addr w) h c) (h+4) b ∧ Extends a b ∧
-      b.valid (w ++ [c]) ∧ b.addr (w ++ [c]) = h := by
+      b.valid (w ++ [c]) ∧ b.addr (w ++ [c]) = h ∧
+      ∀ v, v ≠ w ++ [c] → b.addr v = a.addr v := by
   obtain ⟨b,ins⟩ := add t room miss
   have parent := t.node live
   have base := t.base
   have aligned := t.aligned
   have root : a.addr [] ≠ 0 := by rw [t.root]; decide
   refine ⟨b,⟨by omega,room,by omega,(ins.old miss root).trans t.root,?_,?_,?_,?_,
-    fun nz => relink t live miss ins nz⟩,ins.ext,(ins.valid _).mpr (.inl rfl),ins.fresh⟩
+    fun nz => relink t live miss ins nz⟩,ins.ext,(ins.valid _).mpr (.inl rfl),ins.fresh,
+    fun v ne => (ins.addr v).trans (ite_eq_right ne)⟩
   · intro v nz
     rw [ins.valid]
     by_cases eq : v = w ++ [c]
