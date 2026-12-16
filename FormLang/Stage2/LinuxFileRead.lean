@@ -99,7 +99,7 @@ not to a fabricated successful `HostFile.Read` with limit zero. -/
 theorem read_refines {f} {x : XSt} {fd o r c u z data maxSize width s err before after}
     (entry : Hit f false x.m) (steps : WithClose f x .input fd o.size r c u z)
     (os : ReadOS o fd s.last err r c u before after)
-    (admit : o.size ≤ maxSize) (cap : maxSize ≤ 8388608)
+    (within : o.size ≤ maxSize) (cap : maxSize ≤ 8388608)
     (span : HostPacking.measure data o.size width = some s)
     (same : o.descriptor = o.entry) (stable : o.contents.length = o.size) :
     inputResult r.frame c.frame fd o.size width s u z after =
@@ -108,7 +108,7 @@ theorem read_refines {f} {x : XSt} {fd o r c u z data maxSize width s err before
   have room := (HostPacking.measure_room span).2
   have closed : passes c.frame z .close fd o.size = o.closed := by
     rw [passes, cl.result, expected, Value.eval, os.closed]
-  have guard := rd.count_iff (Nat.le_trans admit cap) os.count .input rfl fd
+  have guard := rd.count_iff (Nat.le_trans within cap) os.count .input rfl fd
   have allowed : ¬(maxSize > 8388608 ∨ o.size > maxSize) := by omega
   have probed : o.contents.take (min (o.size + 1) o.limit) = probe o := rfl
   simp only [inputResult, Bool.and_eq_true, guard, closed, HostFile.read, allowed,
@@ -126,5 +126,26 @@ theorem read_refines {f} {x : XSt} {fd o r c u z data maxSize width s err before
         before.words_return room rd, ← Window.octets, bytes]
     · rfl
   · simp [ok]
+
+/-- The guarded, post-close caller cells repack to the *entire* descriptor
+snapshot exactly on the full, non-error path with a successful close. -/
+theorem input_packed {f} {x : XSt} {fd o r c u z data maxSize width s err before after}
+    (entry : Hit f false x.m) (steps : WithClose f x .input fd o.size r c u z)
+    (os : ReadOS o fd s.last err r c u before after)
+    (within : o.size ≤ maxSize) (cap : maxSize ≤ 8388608)
+    (span : HostPacking.measure data o.size width = some s)
+    (same : o.descriptor = o.entry) (stable : o.contents.length = o.size) :
+    (∃ cells, inputResult r.frame c.frame fd o.size width s u z after = some cells ∧
+      HostPacking.pack width cells = some o.contents) ↔
+      err = none ∧ o.size ≤ o.limit ∧ o.closed := by
+  rw [← input_exact (width := width) (s := s) (after := after) entry steps os.count os.closed
+    (Nat.le_trans within cap) stable]
+  cases h : inputResult r.frame c.frame fd o.size width s u z after with
+  | none => simp
+  | some cells =>
+    rw [read_refines entry steps os within cap span same stable] at h
+    split at h <;> try contradiction
+    obtain ⟨_, _, _, _, _, packed⟩ := HostFile.read_exact h
+    exact iff_of_true ⟨cells, rfl, packed⟩ rfl
 
 end FormLang.Stage2.LinuxFile
