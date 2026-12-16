@@ -63,7 +63,7 @@ theorem OrderedRun.atSource (job : OrderedRun large s p raw f table) {front tail
       (front.filter (fun d => d.rule == .term)).length d r entry target witness := by
   apply job.atIndex
   rw [job.order,cut,List.filter_append,List.getElem?_append_right (Nat.le_refl _),Nat.sub_self]
-  simp [List.filter_cons,rule]
+  simp [rule]
 
 /-- For the ordinary `Occurs` predicate, recover both the occurrence and
 its earlier and later siblings. `occurrence` also accepts a particular cut
