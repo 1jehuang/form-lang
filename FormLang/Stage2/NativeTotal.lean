@@ -11,15 +11,15 @@ Only the ELF cursor is needed to prevent publication of partial results. -/
 namespace FormLang.Stage2.NativeBootstrap
 open Isa SelfHost SafeLink Backend.Rv64
 
-def Fits (p : Stmt) := ∃ xs, lowerA (compile p) = .ok xs ∧ xs.length * 4 ≤ 0xec000
+def FittingLowering (p : Stmt) := ∃ xs, lowerA (compile p) = .ok xs ∧ xs.length * 4 ≤ 0xec000
 
 def Compiles (cs : List Nat) :=
-  ∃ p, Front.parse cs = some p ∧ Validated.WordsFit cs ∧ Fits p
+  ∃ p, Front.parse cs = some p ∧ Validated.WordsFit cs ∧ FittingLowering p
 
 variable {p : Stmt} {s : MSt} {cs : List Nat}
 
 theorem backend_reject (ready : Ready p s) (small : ∀ w ∈ assemble (compile p), w < 2^64)
-    (bad : ¬Fits p) : ∃ t, Block body s t ∧ t.mem (NativeElf.base-1) = 0 := by
+    (bad : ¬FittingLowering p) : ∃ t, Block body s t ∧ t.mem (NativeElf.base-1) = 0 := by
   by_cases fits : (compile p).length ≤ NativePass.maxRecords
   case neg => exact records_reject ready (Nat.lt_of_not_ge fits)
   cases lowered : lowerA (compile p) with
@@ -45,14 +45,14 @@ theorem backend_reject (ready : Ready p s) (small : ∀ w ∈ assemble (compile 
 
 /-- Safety, termination, and the negative result for the very same fetched
 seed, from arbitrary initial registers, RAM and stale publication slots. -/
-theorem failure (input : Loaded cs s) (small : ∀ c ∈ cs, c < 2^32) (bad : ¬Compiles cs) :
+theorem compile_failure (input : Loaded cs s) (small : ∀ c ∈ cs, c < 2^32) (bad : ¬Compiles cs) :
     Protected seedCode Resource.memoryEnd 0 s ∧
       ∃ t c, FetchRun s seedCode.length t c ∧ t.mem (NativeElf.base-1) = 0 ∧
         (¬Admitted cs → t.mem LENW = 0) := by
   by_cases front : Admitted cs
   · obtain ⟨p,parsed⟩ := Option.isSome_iff_exists.mp front.1
     have smallImage := Resource.image_words parsed front.2 input.2.1
-    have no : ¬Fits p := fun ok => bad ⟨p,parsed,front.2,ok⟩
+    have no : ¬FittingLowering p := fun ok => bad ⟨p,parsed,front.2,ok⟩
     obtain ⟨t,block,clear⟩ := guarded_program (Q := fun t => t.mem (NativeElf.base-1) = 0)
       input small parsed front.2 (fun _ ready => backend_reject ready smallImage no)
     obtain ⟨c,_,run⟩ := block.whole
@@ -68,7 +68,7 @@ theorem protected_all (input : Loaded cs s) (small : ∀ c ∈ cs, c < 2^32) :
   by_cases ok : Compiles cs
   · obtain ⟨_,parsed,fit,_,lower,size⟩ := ok
     exact admitted_protected NativeLiteral.emit_safe input small parsed fit lower size
-  exact (failure input small ok).1
+  exact (compile_failure input small ok).1
 
 theorem safe_all (input : Loaded cs s) (small : ∀ c ∈ cs, c < 2^32) :
     ReachableSafe seedCode Resource.memoryEnd 0 s := by

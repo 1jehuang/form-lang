@@ -1,6 +1,6 @@
 import FormLang.Stage2.HostElf
 import FormLang.Stage2.NativeApplication
-import FormLang.Stage2.NativeRejectSafe
+import FormLang.Stage2.NativeTotal
 
 /-! Composition for ordinary scalar Sys text. The input and output byte
 streams, ELF, descriptor observations and destination are linked to the
@@ -188,6 +188,28 @@ private theorem cleared_install {cells : Nat → Nat} (zero : cells LENW = 0) (s
     exact (by decide : ¬SelfHost.OUT ≤ 0) low
   rw [HostFile.install, no]
 
+/-- All rejected programs, not only frontend failures, reach the actual
+ECALL with the publication cursor cleared. -/
+theorem failure_delivered {data frame} (span : Artifact.input data = some frame)
+    (bad : ¬Compiles (Artifact.codes data)) :
+    ∃ img v n, CompilerRun img data v n ∧ targetMemory GP_VA v (NativeElf.base-1) = 0 ∧
+      (¬Admitted (Artifact.codes data) → targetMemory GP_VA v LENW = 0) := by
+  have loaded : Loaded (Artifact.codes data) (initialForm (Artifact.codes data)) :=
+    (load_text span ⟨fun _ => 0, fun _ => 0⟩).2
+  obtain ⟨high,u,_,trace,zero,form⟩ := compile_failure loaded byte_bound bad
+  have init := initial_rel (Artifact.codes data) (fun x h => Nat.lt_trans (byte_bound x h) (by decide))
+  obtain ⟨_,n,P,v,_,_,_,ok,_,run,rel,stop⟩ := seed_fetched_correct trace (protected_ram high).1 init
+  have normal (C : List Instr) (nz : usesZeroTemp C = false) : Reloc.program C = lowerA C := by
+    rw [Reloc.program_eq,lowerProgram,nz]; rfl
+  obtain ⟨xs,ox,len,words⟩ := seed_lowered
+  rw [normal _ seed_ordinary,ox] at ok
+  cases ok
+  have seed := NativeElf.image_eq _ _ words (by rw [List.length_map,len]; decide)
+  have obs : PayloadHalt (compilerImage P).data.toList (initialTarget (Artifact.codes data)) 5554 v n :=
+    ⟨_, decode_image ox (by rw [len]; decide), decoded_steps run, fetch_map_ecall stop⟩
+  exact ⟨_,v,n,compiler_run seed high obs,(rel.mem _ (by decide)).trans zero,
+    fun no => (rel.mem _ (by decide)).trans (form no)⟩
+
 /-- An ECALL from a rejected compilation is not a successful build. Neither
 an accepting proof callback nor arbitrary prior output can bypass the zero
 cursors. The branch returns before creating even a temporary sibling. -/
@@ -196,19 +218,11 @@ theorem reject_delivered {data frame} (span : Artifact.input data = some frame)
     ∃ img v n, CompilerRun img data v n ∧ targetMemory GP_VA v LENW = 0 ∧
       targetMemory GP_VA v (NativeElf.base - 1) = 0 ∧
       ∀ dir req, HostFile.install dir req (targetMemory GP_VA v) data.length = (false, dir) := by
-  obtain ⟨P, n, v, ok, run, stop, cleared, failed⟩ := cold_reject span bad
-  obtain ⟨xs, ox, len, words⟩ := seed_lowered
-  rw [ox] at ok
-  cases ok
-  have seed := NativeElf.image_eq _ _ words (by rw [List.length_map,len]; decide)
-  have loaded : Loaded (Artifact.codes data) (initialForm (Artifact.codes data)) :=
-    (load_text span ⟨fun _ => 0, fun _ => 0⟩).2
-  have high : SafeLink.Protected seedCode Resource.memoryEnd 0 (initialForm (Artifact.codes data)) :=
-    reject_protected loaded byte_bound bad (Nat.le_refl _)
-  have obs : PayloadHalt (compilerImage P).data.toList (initialTarget (Artifact.codes data)) 5554 v n :=
-    ⟨_, decode_image ox (by rw [len]; decide), decoded_steps run, fetch_map_ecall stop⟩
-  refine ⟨_, v, n, compiler_run seed high obs, cleared, failed, ?_⟩
-  exact cleared_install cleared data.length
+  have fail : ¬Compiles (Artifact.codes data) := by
+    rintro ⟨_,parsed,fit,_⟩
+    exact bad ⟨by rw [parsed]; rfl,fit⟩
+  obtain ⟨img,v,n,run,zero,form⟩ := failure_delivered span fail
+  exact ⟨img,v,n,run,form bad,zero,cleared_install (form bad) data.length⟩
 
 /-- The failure cursor is read back from physical memory. In particular an
 arbitrary directory, reference and proof callback cannot revive the old ELF. -/

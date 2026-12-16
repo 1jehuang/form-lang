@@ -56,6 +56,15 @@ theorem Commit.ram {u size file m} (h : Commit (targetMemory GP_VA u) size file)
   intro prior data r
   rw [transfer rel h.valid.2.1, h]
 
+/-- A failed native pass need only clear the ELF cursor. The decoder
+cannot recover a stale candidate, even if the Form cursor is current. -/
+theorem extract_cleared {m : NativePhysical.Bytes} (zero : ramCells m (NativeElf.base-1) = 0)
+    (size : Nat) : NativeFileProtocol.extract (ramCells m) size = none := by
+  rw [NativeFileProtocol.extract_refines (unsigned m),ite_eq_right]
+  rintro ⟨_,lo,_⟩
+  rw [zero] at lo
+  exact Nat.not_lt_zero _ lo
+
 theorem Commit.extract {m size file} (h : Commit (ramCells m) size file) :
     NativeFileProtocol.extract (ramCells m) size = some file := by
   obtain ⟨form, elf, narrow, out⟩ := h.valid
