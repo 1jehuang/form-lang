@@ -15,6 +15,10 @@ def Reaches (bs : Bytes) (w : Window) (initial : State) (ip : Nat) (x : State)
     (j : Nat) (t : Isa.MSt) (n : Nat) :=
   ∃ y, Steps bs w.env ip x j y n ∧ Rel w initial t y
 
+def Reject (bs : Bytes) (w : Window) (initial : State) (ip : Nat) (x : State)
+    (s : Isa.MSt) (n : Nat) :=
+  ∃ y, Steps bs w.env ip x 0x16d y n ∧ Rel w initial s y ∧ y.mem = x.mem
+
 variable {bs : Bytes} {w : Window} {initial x y : State} {s t : Isa.MSt}
   {ip j k n m : Nat} {rest : List Op} {a b c : Nat}
 
@@ -32,17 +36,18 @@ theorem Block.skip {d : UInt8} (code : Block bs ip (.jmp8 d :: rest)) (ok : d.to
 
 theorem Block.loadA (code : Block bs ip (.loadA (bankDisp a) :: rest))
     (rel : Rel w initial s x) (ha : a ≤ 26) :
-    ∃ y, Steps bs w.env ip x (ip+4) y 1 ∧ Rel w initial s y ∧ (y.reg .rax).toNat = s.regs a := by
-  refine ⟨_,code.one (tick_loadA (rel.read ha)),rel.setA _,?_⟩
+    ∃ y, Steps bs w.env ip x (ip+4) y 1 ∧ Rel w initial s y ∧
+      (y.reg .rax).toNat = s.regs a ∧ y.mem = x.mem := by
+  refine ⟨_,code.one (tick_loadA (rel.read ha)),rel.setA _,?_,rfl⟩
   exact Nat.mod_eq_of_lt (rel.word ha)
 
 theorem Block.pair (code : Block bs ip (.loadA (bankDisp a) :: .loadD (bankDisp b) :: rest))
     (rel : Rel w initial s x) (ha : a ≤ 26) (hb : b ≤ 26) :
     ∃ y, Steps bs w.env ip x (ip+8) y 2 ∧ Rel w initial s y ∧
-      (y.reg .rax).toNat = s.regs a ∧ (y.reg .rdx).toNat = s.regs b := by
-  obtain ⟨u,first,h,eq⟩ := code.loadA rel ha
+      (y.reg .rax).toNat = s.regs a ∧ (y.reg .rdx).toNat = s.regs b ∧ y.mem = x.mem := by
+  obtain ⟨u,first,h,eq,mem⟩ := code.loadA rel ha
   exact ⟨_,first.trans (code.tail.one (tick_loadD (h.read hb))),h.setD _,eq,
-    Nat.mod_eq_of_lt (h.word hb)⟩
+    Nat.mod_eq_of_lt (h.word hb),mem⟩
 
 theorem Block.save {d : UInt8} (code : Block bs ip (.saveA (bankDisp a) :: .jmp8 d :: rest))
     (rel : Rel w initial s x) (ha : a ≤ 26) (small : d.toNat < 128) :
@@ -71,7 +76,7 @@ theorem Block.add (code : Block bs ip (ops ip (.basic (.add a b c))))
     (rel : Rel w initial s x) (ha : a ≤ 26) (hb : b ≤ 26) (hc : c ≤ 26) :
     Reaches bs w initial ip x (ip+40) (act (.add a b c) s) 6 := by
   rw [ops] at code
-  obtain ⟨u, reads, h, ra, rd⟩ := code.pair rel hb hc
+  obtain ⟨u, reads, h, ra, rd, _⟩ := code.pair rel hb hc
   have math : Steps bs w.env (ip+8) u (ip+12) u.add 2 :=
     .step code.tail.tail.head rfl (.step code.tail.tail.tail.head rfl .refl)
   have hw : Rel w initial s u.add := h.scratch rfl rfl fun _ ne _ => ite_eq_right ne
@@ -83,7 +88,7 @@ theorem Block.sub (code : Block bs ip (ops ip (.basic (.sub a b c))))
     (rel : Rel w initial s x) (ha : a ≤ 26) (hb : b ≤ 26) (hc : c ≤ 26) :
     Reaches bs w initial ip x (ip+40) (act (.sub a b c) s) 8 := by
   rw [ops] at code
-  obtain ⟨u, reads, h, ra, rd⟩ := code.pair rel hb hc
+  obtain ⟨u, reads, h, ra, rd, _⟩ := code.pair rel hb hc
   have op := code.tail.tail
   have math : Steps bs w.env (ip+8) u (ip+20) u.sub.sbb.invert.mask 4 :=
     .step op.head rfl (.step op.tail.head rfl (.step op.tail.tail.head rfl
@@ -134,7 +139,7 @@ theorem Block.bz (code : Block bs (place start pc) (ops (place start pc) (.bz a 
   let base := place start pc
   change Block bs base (.loadA (bankDisp a) :: .testA ::
     (List.replicate 7 .nop ++ [.jz (branchDisp d),.jmp8 18])) at code
-  obtain ⟨u, load, h, ra⟩ := code.loadA rel ha
+  obtain ⟨u, load, h, ra, _⟩ := code.loadA rel ha
   have test : Steps bs w.env (base+4) u (base+7) u.test 1 := code.tail.one rfl
   have hw : Rel w initial s u.test := h.scratch rfl rfl fun _ _ _ => rfl
   obtain ⟨nops, branch⟩ := code.tail.tail.nops w.env u.test

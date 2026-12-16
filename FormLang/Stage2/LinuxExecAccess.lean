@@ -55,10 +55,10 @@ theorem Block.ld (code : Block bs ip (ops ip (.basic (.ld a b))))
     (lo : 2560 ≤ ip) (hi : ip < 6400000) (rel : Rel w initial s x) (ha : a ≤ 26) (hb : b ≤ 26) :
     if s.regs b < guestWords then
       Reaches bs w initial ip x (ip+40) (Isa.execB (.ld a b) s) 10
-    else Reaches bs w initial ip x 0x16d s 10 := by
+    else Reject bs w initial ip x s 10 := by
   change Block bs ip (.loadA (bankDisp b) :: (List.replicate 4 .nop ++
     (guardOps ip ++ [.loadAt, .saveA (bankDisp a), .jmp8 10]))) at code
-  obtain ⟨u,loadA,h,eq⟩ := code.loadA rel hb
+  obtain ⟨u,loadA,h,eq,mem⟩ := code.loadA rel hb
   obtain ⟨nops,check⟩ := code.tail.nops w.env u
   have before := loadA.trans nops
   split
@@ -74,17 +74,17 @@ theorem Block.ld (code : Block bs ip (ops ip (.basic (.ld a b))))
       Nat.mod_eq_of_lt (hw.mword ok)] at save
     exact save.pre ((before.trans tested).trans mov)
   · rename_i bad
-    exact ⟨_,before.trans (check.guard_bad lo hi h eq bad),cmp_rel h⟩
+    exact ⟨_,before.trans (check.guard_bad lo hi h eq bad),cmp_rel h,mem⟩
 
 /-- The guest ST executes no command-port test, even for word 9999. -/
 theorem Block.st (code : Block bs ip (ops ip (.basic (.st a b))))
     (lo : 2560 ≤ ip) (hi : ip < 6400000) (rel : Rel w initial s x) (ha : a ≤ 26) (hb : b ≤ 26) :
     if s.regs a < guestWords then
       Reaches bs w initial ip x (ip+40) (Isa.execB (.st a b) s) 6
-    else Reaches bs w initial ip x 0x16d s 7 := by
+    else Reject bs w initial ip x s 7 := by
   change Block bs ip (.loadA (bankDisp a) :: .loadD (bankDisp b) ::
     (guardOps ip ++ [.storeAt, .jmp8 14])) at code
-  obtain ⟨u,reads,h,eq,v⟩ := code.pair rel ha hb
+  obtain ⟨u,reads,h,eq,v,mem⟩ := code.pair rel ha hb
   have check := code.tail.tail
   split
   · rename_i ok
@@ -101,7 +101,7 @@ theorem Block.st (code : Block bs ip (ops ip (.basic (.st a b))))
     rw [v] at post ⊢
     exact post
   · rename_i bad
-    exact ⟨_,reads.trans (check.guard_bad lo hi h eq bad),cmp_rel h⟩
+    exact ⟨_,reads.trans (check.guard_bad lo hi h eq bad),cmp_rel h,mem⟩
 
 /-- Exit is observed *at* SYSCALL, not after an assumed OS action. -/
 def Exit125 (bs : Bytes) (x : State) : Prop :=
