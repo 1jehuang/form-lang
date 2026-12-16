@@ -8,9 +8,9 @@ open ServicePilotWirePoll (Status)
 open Enroll (S Core machine point)
 
 /-- The selected mask state inherits DONE inputs from the installed header. -/
-theorem input {ram cpu plan x ie st d q s rs h f n v}
+theorem input {ram cpu plan x ie opened data q s rs h st d f n v}
     (boot : Startup.Run ram cpu plan x)
-    (r : Enroll.Fabric.execute x ie st d q = some (.header s,rs))
+    (r : Enroll.Fabric.execute x ie opened data q = some (.header s,rs))
     (a : Enroll.Installed ram x h s) (p : Mask.Path st d f n s v)
     (good : Mask.Selected d s v) :
     Text v.base.m.mem ∧ Content v.base.m.mem 0 ∧ Mask.Text v.base.m.mem ∧
