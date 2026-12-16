@@ -1,6 +1,5 @@
 import Lean
-import FormLang.Architecture.ServiceResidentScrub
-import FormLang.Architecture.ServiceResidentDma
+import FormLang.Architecture.ServiceResidentBus
 import FormLang.Architecture.ServiceResidentExamples
 import FormLang.Architecture.ServiceResidentInvoice
 import FormLang.Architecture.ServiceResidentWorkload
