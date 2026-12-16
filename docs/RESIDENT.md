@@ -351,6 +351,27 @@ every checked restart. It does not interleave external events through the
 rounds, prove the remaining C code, authenticate inputs or implement
 physical DMA isolation.
 
+### One device history across a boot
+
+[Outer.execute](../FormLang/Architecture/ServiceResidentOuter.lean)
+compares the bytes outside `[0x100000, 0x800000)` and the ordered device
+replies with a device-only run starting from the original RAM. For a
+checked STOP receipt the [opening](../FormLang/Architecture/ServiceResidentOuterWindows.lean)
+passes the marked tables and external writes into the projected loop.
+[The terminal window](../FormLang/Architecture/ServiceResidentOuterPost.lean)
+continues from the actual return state. Its prefixes extend the opening
+history, including on the alternative timer refusal for a selected call.
+[Two such histories](../FormLang/Architecture/ServiceResidentOuterPair.lean)
+with the same ordered device requests and equal initial exterior bytes
+agree on the final exterior and replies. The page walks can differ.
+
+For [arbitrary receive receipts](../FormLang/Architecture/ServiceResidentOuterReceipt.lean),
+with no concurrent opening traffic, the exterior also survives a failed
+ACK after publication, partial input and an early rejection. A live wait
+is not a return and does not imply cleanup. These arguments frame the
+projected loop between the two mixed windows. They do not model device
+events inside that loop or prove a physical DMA filter.
+
 ### Arbitrary received bytes
 
 [`Raw.execute`](../FormLang/Architecture/ServiceResidentRaw.lean) (commit
@@ -493,6 +514,27 @@ prevents a true verdict for the entire next batch, even with a changed
 payload. [A recovery run](../FormLang/Architecture/ServiceResidentRestartSelected.lean)
 can finish exactly the selected jobs with their compiled responses, even
 when no replies are delivered.
+
+[Reuse.execute](../FormLang/Architecture/ServiceResidentReuse.lean) treats
+the case where every checked visit completes. The projected serial status
+is always `0x21` and cleanup reads are faithful. The first image is
+arbitrary. Each later boot takes the **actual byte map** left by the
+preceding wipe. A gap consumes no boot index, changes no RAM and produces
+no device reply. [Each boundary](../FormLang/Architecture/ServiceResidentReuseBoundary.lean)
+uses the same recovered snapshot for both the record and machine histories.
+[Every opening and cleanup prefix](../FormLang/Architecture/ServiceResidentReuseWindows.lean)
+inside any visit extends the original exterior trace. Equal initial
+exteriors and the same device requests give [equal exterior bytes and
+replies](../FormLang/Architecture/ServiceResidentReuseSeparate.lean) across
+reboots, even with different schedules.
+
+The [complete ledger](../FormLang/Architecture/ServiceResidentReuseLedger.lean)
+is fixed by the forecast before choosing any RAM or CPU inputs. A forecast
+alone does not approve a visit. [Full execution](../FormLang/Architecture/ServiceResidentReuseComplete.lean)
+requires the replay check as well. The epoch increase counts guest entries
+plus paid reservations abandoned in gaps. The fuel decrease is the sum of
+their prices, including committed debits that were never published. This
+is a statement about the model, not a claim that a guest actually ran.
 
 This is a consistency check on supplied evidence, not authentication.
 An operator must still ensure that the slot assignments are genuine,
@@ -723,7 +765,9 @@ other interrupts the first matched reply before ACK. After reboot, the
 predictor streams. With the clock fixed at 123, both accounts reach epoch
 two with six tokens, and their fuel balances are five and seven. The fixture
 also checks wrong-slot, replay, framing, retained-data and bucket controls.
-The unpublished reservation examples in that fixture are synthetic.
+The fixture checks that the forecast charges follow the new slots, while
+an abandoned job remains tagged with the durable principal. Its settled
+and unpublished gap examples are synthetic, not delivery observations.
 
 The [startup fixture](../scripts/kernel/Check.lean) seeds dirty words and
 checks every scheduler word after clearing and linking, the saved return
@@ -757,6 +801,11 @@ At the first epoch store it also checks the pending byte and dirty bank,
 four accessed bits, and equal replies with the device write before or
 after the MOV. A mutated MOV fails the scheduled tick. After the READY
 echo, an external write and read still succeed but another CPU tick fails.
+
+The same [fixture](../scripts/kernel/Check.lean) checks the bytes at
+`0xfffff` and `0x800000` and four marked page-table entries through
+projected intake, publication, slot clearing, return and wipe for slots
+0 and 15. It tests these RAM updates, not dispatch of the controller loop.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the

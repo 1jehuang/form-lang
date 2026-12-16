@@ -583,6 +583,15 @@ batch instruction or refusal OUT. It carries the actual marked memory
 into the projected loop on checked STOP receipts, not a continuous
 interleaving through all guest and controller instructions.
 
+At 06:34 UTC on December 16, 2026, the [exterior and reboot proofs](RESIDENT.md#one-device-history-across-a-boot)
+through `1d3477e` passed the audit of 13,799 declarations across 655
+modules. The regenerated ELF matched all 105,928 bytes. All 61 development
+tests passed across the initial run and a rerun from the service stage
+after `65e084c` corrected the fixture's expectation: an abandoned debit
+belongs to principal 42, not guest slot 0. For [completed visits](RESIDENT.md#checked-restarts)
+the modeled successor starts on the preceding terminal bytes. The separate
+checks on captured forecasts do not establish delivery or host durability.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
