@@ -129,6 +129,13 @@ private theorem split_exact (bs : Bytes) (s : Parts) :
           ite_eq_left rfl, fold_raw]; rfl
     rw [Parts.raw, List.foldl_append, throughDir, fold_no_slash _ name]; rfl
 
+/-- The same last-slash decomposition for a stable directory snapshot.
+This does not validate the length or permit a file operation. -/
+def parts (bs : Bytes) : Parts := bs.foldl advance ⟨[], []⟩
+
+theorem parts_exact {bs : Bytes} {s : Parts} : parts bs = s ↔ s.raw = bs ∧ s.Separated :=
+  split_exact bs s
+
 /-- The address comparison precedes the load. Fuel runs out exactly when
 `p = path + 4096`. The accumulator changes only for a non-NUL byte. -/
 private def scan (m : Memory) : Nat → Nat → Parts → Option Parts
