@@ -97,6 +97,17 @@ private theorem data_command (seed : LinuxSeed.verify file = true) (start : Laun
   rw [HostPacking.pack_length packed,LinuxPack.ramWords_length] at cursor
   exact cursor
 
+private theorem WritePack.source (h : WritePack file l f x s y z)
+    (measured : measure (ram l x 50002) (ram l x 50003) (ram l x 50004) = some span) :
+    ramWords l (clear l z (ram l x) span) (ram l x 50002) span.count =
+      HostPath.cells (ram l x) (ram l x 50002) span.count := by
+  obtain ⟨_,_,lo,_,room,_⟩ := HostPacking.measure_exact.mp measured
+  rw [← words_cells]
+  apply words_eq
+  intro j hj
+  rw [clear_keeps span (HostPath.request_exact.mp h.accepted).1 (by omega) (by omega),
+    h.keeps (by omega)]
+
 theorem WritePack.data_run (h : WritePack file l f x s y z) (seed : LinuxSeed.verify file = true)
     (ok : Admitted (ram l x) s src) (maps : DataAccess l x (ram l x)) :
     ∃ v, DataRun file l f z (ram l x) src v := by
@@ -105,13 +116,8 @@ theorem WritePack.data_run (h : WritePack file l f x s y z) (seed : LinuxSeed.ve
   let span : Span := ⟨count,m 50003 / 8⟩
   have measured : measure (m 50002) (m 50003) (m 50004) = some span :=
     HostPacking.measure_exact.mpr ⟨ok.header.2.2.1,ok.header.2.2.2,lo,hi,room,len,rfl⟩
-  have packed : HostPacking.pack (m 50004) (ramWords l (clear l z m span) (m 50002) count) = some src := by
-    have same : ramWords l (clear l z m span) (m 50002) count = ramWords l x (m 50002) count := by
-      apply words_eq
-      intro j hj
-      unfold m
-      rw [clear_keeps span ok.header (by omega) (by omega),h.keeps (by omega)]
-    rw [same,words_cells]
+  have packed : HostPacking.pack (m 50004) (ramWords l (clear l z m span) (m 50002) span.count) = some src := by
+    rw [h.source measured]
     exact HostPacking.pack_exact.mpr ⟨ok.header.2.2.2,fit⟩
   have ready : Launch l f (clear l z m span) := (((h.path.launch.copied ..).copied ..).copied ..).copied ..
   by_cases zero : span.count = 0
@@ -122,6 +128,15 @@ theorem WritePack.data_run (h : WritePack file l f x s y z) (seed : LinuxSeed.ve
     ⟨fun j hj => h.mapped source j hj,fun j hj => h.mapped dest j hj⟩ packed
   exact ⟨⟨f,copy l w 50007 [6],cmd.launch.page.read⟩,span,w,measured,packed,rfl,rfl,
     by rw [ite_eq_right zero]; exact cmd⟩
+
+theorem WritePack.prepared (h : WritePack file l f x s y z)
+    (run : DataRun file l f z (ram l x) src v) : HostPath.prepare (ram l x) = some (s,src) := by
+  obtain ⟨span,_,measured,packed,_⟩ := run
+  obtain ⟨head,valid⟩ := HostPath.request_exact.mp h.accepted
+  obtain ⟨_,_,lo,hi,room,len,_⟩ := HostPacking.measure_exact.mp measured
+  rw [h.source measured] at packed
+  exact HostPath.prepare_exact.mpr ⟨head,h.write,valid,span.count,lo,hi,room,len,
+    (HostPacking.pack_exact.mp packed).2⟩
 
 /-- Neither the clear effects nor the data patch comes close to either
 packed path slot or the saved `name` register's pointed-to word. -/
