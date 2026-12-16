@@ -42,7 +42,7 @@ private theorem act_effect (st d : Status) (op : Op) (w : Nat) (s : S) :
       rw [b s.rx (Nat.le_refl _) (Nat.lt_succ_self _)]
   all_goals exact ⟨Nat.le_refl _, Nat.le_refl _, rfl, fun _ _ _ _ => rfl⟩
 
-private theorem run_effect (h : run st d n s = some t) :
+theorem run_effect (h : run st d n s = some t) :
     s.reads ≤ t.reads ∧ s.rx ≤ t.rx ∧ t.sent = s.sent ∧
     ∀ alt data : Status,
       (∀ q, s.reads ≤ q → q < t.reads → alt q = st q) →
@@ -91,6 +91,7 @@ theorem «prefix» (h : run st d n s = some t) (stop : stopped t.pc) (k : Nat) (
     exact ⟨v, rfl, rest, fun lt done => Nat.ne_of_lt lt (first.mp ⟨v,hv,done⟩),
       a, b, (run_effect hv).2.2⟩
 
+#print axioms run_effect
 #print axioms «exact»
 #print axioms past
 #print axioms «prefix»

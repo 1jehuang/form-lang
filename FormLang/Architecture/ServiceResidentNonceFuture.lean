@@ -15,32 +15,14 @@ private theorem intakeStable {u v : S} (h : step st d u = some v) :
     u.reads ≤ v.reads ∧ u.rx ≤ v.rx ∧ ∀ alt data : Status,
       (∀ q, q < v.reads → alt q = st q) → (∀ q, q < v.rx → data q = d q) →
       step alt data u = some v := by
-  unfold step at *
-  split at h
-  · contradiction
-  rename_i go
-  simp only [ite_eq_right go]
-  cases hf : fetch u.base.m.mem u.pc with
-  | none => rw [hf] at h; contradiction
-  | some pair =>
-    obtain ⟨op,k⟩ := pair
-    rw [hf] at h
-    change (if port u op then some (act st d op k u) else none) = some v at h
-    change _ ∧ _ ∧ ∀ alt data : Status, _ → _ → (if port u op then some (act alt data op k u) else none) = some v
-    split at h
-    · rename_i ok
-      simp only [ok, ite_true]
-      cases h
-      cases op
-      case input =>
-        simp only [act]
-        split
-        · refine ⟨Nat.le_succ _, Nat.le_refl _, fun alt data a _ => ?_⟩
-          rw [a _ (Nat.lt_succ_self _)]
-        · refine ⟨Nat.le_refl _, Nat.le_succ _, fun alt data _ b => ?_⟩
-          rw [b _ (Nat.lt_succ_self _)]
-      all_goals exact ⟨Nat.le_refl _, Nat.le_refl _, fun _ _ _ _ => rfl⟩
-    · contradiction
+  have one (a b : Status) : run a b 1 u = step a b u := by
+    rw [run]
+    cases step a b u <;> rfl
+  rw [← one] at h
+  obtain ⟨l,r,_,rep⟩ := run_effect h
+  refine ⟨l,r,fun a b A B => ?_⟩
+  rw [← one]
+  exact rep a b (fun q _ => A q) (fun q _ => B q)
 
 private theorem stableStep (h : stepAt x ie st d s = some t) :
     reads s ≤ reads t ∧ cursor s ≤ cursor t ∧ ∀ alt data : Status,

@@ -15,10 +15,9 @@ theorem agrees {x u st d i j ok c n v} (r : Result x u st d i j ok c n v)
   rw [taken, getLE_putLE 8 _ _ valid.nonceFits] at read
   exact (Prod.mk.inj (Option.some.inj read)).1
 
-theorem tape {h : Header} (d : Nat → UInt8) (valid : h.Valid)
+theorem tape {h : Header} (d : Nat → UInt8)
     (eq : window d 0 h.bytes.length = h.bytes) : window d 0 8 = h.bytes.take 8 := by
   -- The fixed-width prefix exists even without header validity.
-  clear valid
   have len : 8 ≤ h.bytes.length := by
     simp only [Header.bytes, List.length_append, putLE_length]
     omega
