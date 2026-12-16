@@ -249,9 +249,16 @@ theorem reserve_iff {limit n final : Nat} (pos : 0 < width) (sizes : ∀ r ∈ r
     (fit : ∀ w ∈ rs.flatten, w < 2^64) :
     reserve limit n width rs = some final ↔
       final = n + (emit width rs).length / 2 ∧ final ≤ limit := by
-  rw [reserve_eq limit n width fit, emit_length pos sizes fit]
+  rw [reserve_eq limit n width fit, emit_length pos sizes fit,
+    Nat.mul_div_cancel_left _ (by decide : 0 < 2)]
   split
-  · rw [Option.some.injEq]; omega
-  · simp; omega
+  · rename_i room
+    constructor
+    · intro eq
+      cases eq
+      exact ⟨rfl, room⟩
+    · exact fun h => congrArg some h.1.symm
+  · rename_i full
+    exact iff_of_false (by nofun) fun ⟨eq,le⟩ => full (eq ▸ le)
 
 end FormLang.Stage2.TermQuote

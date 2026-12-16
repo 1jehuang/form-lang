@@ -175,4 +175,63 @@ theorem fields_expand (ok : expand snap i = some ws) :
   rw [decode_expand ok, Option.bind_some, quoted, recover_foldTerm, Option.map_some,
     (expand_iff.mp ok).1.rows_exact.1]
 
+/-! ## No two different spans have the same expansion at the same tag -/
+
+/-- The original cells, *before* unpacking any payload word. -/
+def Snapshot.span (s : Snapshot) : Nat → List Nat
+  | 0 => s.image
+  | 1 => s.source
+  | 2 => s.payload
+  | _ => []
+
+private def packBytes (bs : List Nat) : List Nat :=
+  (imageRows bs).map fun four => four.foldr (fun b acc => b + 256*acc) 0
+
+private theorem packBytes_exact (fits : ∀ w ∈ ws, w < 2^32) :
+    packBytes (payloadBytes ws) = ws := by
+  rw [payloadBytes_exact fits, packBytes]
+  induction ws with
+  | nil => rfl
+  | cons w ws ih =>
+    have ok := fits w (.head _)
+    have first : imageRows (unpackWord w ++ ws.flatMap unpackWord) =
+        unpackWord w :: imageRows (ws.flatMap unpackWord) := by
+      rw [unpackWord_eq ok]
+      exact imageRows_cons _ _ _ _ _
+    rw [List.flatMap_cons, first, List.map_cons, unpackWord_value ok,
+      ih (fun v h => fits v (.tail _ h))]
+
+/-- Projection on valid expansions only. The selector is supplied because
+both source and payload have the same byte-fold syntax. -/
+def recover (i : Nat) (code : List Nat) : Option (List Nat) :=
+  (((decode code).bind (interpret List.cons [])).map List.flatten).map fun bs =>
+    if i = 2 then packBytes bs else bs
+
+theorem recover_expand (ok : expand snap i = some ws) :
+    recover i ws = some (snap.span i) := by
+  rw [recover, fields_expand ok, Option.map_some]
+  match i with
+  | 0 | 1 | _+3 => rfl
+  | 2 =>
+    have pay := (ready_payload.mp (expand_iff.mp ok).1).2.2
+    exact congrArg some (packBytes_exact pay.2.2)
+
+theorem expand_eq_iff {other : Snapshot} (a : Ready snap i) (b : Ready other i) :
+    expand snap i = expand other i ↔ snap.span i = other.span i := by
+  have x := expand_iff.mpr (And.intro a rfl)
+  have y := expand_iff.mpr (And.intro b rfl)
+  constructor
+  · intro eq
+    have original := recover_expand x
+    rw [eq] at x
+    exact Option.some.inj (original.symm.trans (recover_expand x))
+  · intro eq
+    have same : rows snap i = rows other i := by
+      match i with
+      | 0 => exact congrArg imageRows eq
+      | 1 => exact congrArg byteRows eq
+      | 2 => exact congrArg byteRows (congrArg payloadBytes eq)
+      | _+3 => rfl
+    rw [x,y,quoted,quoted,same]
+
 end FormLang.Stage2.TermQuote

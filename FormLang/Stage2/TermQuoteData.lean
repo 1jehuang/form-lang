@@ -118,7 +118,22 @@ theorem double64 {v : Nat} (fits : v < 2^64) :
     (v+v) % 2^64 = if v < 2^63 then v+v else (v-2^63)+(v-2^63) := by
   split <;> omega
 
-def scanWord (w : Nat) := (scan (2^63) pushBit 64 w []).2
+private def bitLoop : Nat → Nat → List Bool → List Bool
+  | 0, _, stack => stack
+  | key+1, val, stack =>
+    bitLoop key ((val+val) % 2^64) (pushBit stack (decide (val ≥ 2^63)))
+
+private theorem bitLoop_exact (key val : Nat) (stack : List Bool) (fits : val < 2^64) :
+    bitLoop key val stack = (scan (2^63) pushBit key val stack).2 := by
+  induction key generalizing val stack with
+  | zero => rfl
+  | succ n ih =>
+    rw [bitLoop, ih _ _ (Nat.mod_lt _ (by decide)), scan, double64 fits]
+    by_cases lt : val < 2^63
+    · simp only [ite_eq_left lt, decide_eq_false (Nat.not_le.mpr lt)]
+    · simp only [ite_eq_right lt, decide_eq_true (Nat.le_of_not_lt lt)]
+
+def scanWord (w : Nat) := bitLoop 64 w []
 
 theorem scanWord_eq {w : Nat} (fits : w < 2^64) : scanWord w = bits w := by
   have zero (k : Nat) : pushBit (bits k) false = bits (k+k) := by
@@ -132,7 +147,7 @@ theorem scanWord_eq {w : Nat} (fits : w < 2^64) : scanWord w = bits w := by
     simp [pushBit, Nat.testBit_zero, show (k+k+1) % 2 = 1 by omega]
   obtain ⟨r,out,eq,lt,val⟩ := scan_exact (2^63) pushBit bits zero one 64 w 0 fits
   change scan (2^63) pushBit 64 w [] = _ at eq
-  rw [scanWord, eq, show out = w by omega]
+  rw [scanWord, bitLoop_exact _ _ _ fits, eq, show out = w by omega]
 
 theorem scanWord_bit {w i : Nat} (fits : w < 2^64) (hi : i < significant w) :
     (scanWord w)[i]? = some (w.testBit i) := by
