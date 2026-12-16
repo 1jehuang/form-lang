@@ -33,6 +33,50 @@ private theorem fill_data (m : Mem) (p : Nat) (xs : List Nat) : At (fill m p xs)
 def put (s : St) (xs : List Nat) : St :=
   setReg {s with mem := fill s.mem (s.regs R.out) xs} R.out (s.regs R.out + xs.length)
 
+private def addr (d : Nat) : NamedScalar.Expr 23 true :=
+  if d = 0 then .reg R.out else .bin (.reg R.out) .add (.lit (Fin.ofNat _ d))
+
+private theorem addr_eval (s : St) {d : Nat} (small : d < 2^64) :
+    (addr d).eval s = s.regs R.out + d := by
+  unfold addr
+  split
+  · subst d; rfl
+  · exact congrArg (s.regs R.out + ·) (Nat.mod_eq_of_lt small)
+
+/-- A compact description of the long straight-line table of literals.
+Offsets and word values must fit in the corresponding `Fin` operands. -/
+def literals (tail : Cursor) : Nat → List Nat → Cursor
+  | _, [] => tail
+  | d, x :: xs => .scalar (.store (addr d) (.lit (Fin.ofNat _ x))) :: literals tail (d+1) xs
+
+private theorem stores (tail : Cursor) (s : St) (d : Nat) (xs : List Nat)
+    (fits : ∀ x ∈ xs, x < 2^64) (endpos : d + xs.length < 2^64) :
+    Run (literals tail d xs) s tail {s with mem := fill s.mem (s.regs R.out+d) xs} := by
+  induction xs generalizing s d with
+  | nil => exact .refl
+  | cons x xs ih =>
+    rw [List.length_cons] at endpos
+    rw [literals,fill]
+    apply Run.store
+    rw [addr_eval s (by omega)]
+    change Run _ (store s _ (x % 2^64)) _ _
+    rw [Nat.mod_eq_of_lt (fits x (.head _)), Nat.add_assoc]
+    exact ih (store s (s.regs R.out+d) x) (d+1) (fun v h => fits v (.tail _ h)) (by omega)
+
+theorem put_literals (p : Cursor) (s : St) (xs : List Nat)
+    (fits : ∀ x ∈ xs, x < 2^64) (small : xs.length < 2^64) :
+    Run (literals (.scalar (.assign R.out (addr xs.length)) :: p) 0 xs) s p (put s xs) := by
+  apply (stores _ s 0 xs fits (by omega)).trans
+  apply Run.assign
+  have eq : (assigned {s with mem := fill s.mem (s.regs R.out+0) xs} R.out (addr xs.length)) =
+      put s xs := by
+    unfold assigned
+    rw [addr_eval _ small]
+    unfold addr
+    split <;> rfl
+  rw [eq]
+  exact .refl
+
 structure Keep (a s : St) : Prop where
   budget : s.regs R.budget = a.regs R.budget
   globals : s.regs R.globals = a.regs R.globals
