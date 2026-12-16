@@ -628,6 +628,14 @@ The projection proves 20,532 CPU steps to refusal OUT from that branch,
 including ordered DMA and page-walk observations. It does not verify the
 physical device, identity of a caller or later service turns.
 
+At 10:34 UTC on December 16, 2026, [continuous first dispatch](RESIDENT.md#continuous-first-dispatch)
+through `59673a8a` passed all 61 resident development tests. The audit
+covered 17,885 declarations in 959 source modules. All 105,928 ELF bytes
+matched. The same CPU and device runner reached the first scheduler probe
+at 2,698 projected ticks and, on an interrupted second payload, returned
+at 2,688 ticks before the first wipe store. These are fixture cuts, not
+cycle measurements or physical hardware guarantees.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
