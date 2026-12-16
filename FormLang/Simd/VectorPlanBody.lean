@@ -209,4 +209,125 @@ theorem checkBody_exact (payload : ScalarPayload p raw)
   simp only [checkBody, ite_eq_left (header_of_scalar payload tab ok space),
     patchRows_exact payload tab ok, bind, Option.bind_some, slices_terminal payload, small, ↓reduceIte]
 
+/-! ## Arbitrary native inputs, including rejected frames -/
+
+/-- The independently checkable conditions on one table span. The u32
+bound concerns the words *retained* by `copy`. It is automatic for the
+replacements and is required for every word of a scalar expansion. -/
+def SpanOK (p : List Row) (raw : List Nat) (s : Isa.MSt) (i : Nat) (r : Row) : Prop :=
+  let lo := s.mem (s.regs 11 + oldPC p i)
+  let hi := s.mem (s.regs 11 + oldPC p (i+1))
+  let base := lo - 5248000
+  (5248000 ≤ lo ∧ hi ≤ 5248000 + (raw.length - 1)) ∧
+    match r with
+    | .scalar ins => WidthOK ins (hi - lo) ∧ ∀ k < hi - lo,
+        ∃ w, raw[base + k]? = some w ∧ w ≠ 301990003 ∧ w < 2^32
+    | .vector v => hi - lo = v.width ∧ ∀ k < v.width,
+        s.mem (s.regs 11 + (oldPC p i + k)) = 5248000 + base + k ∧
+        raw[base + k]? = some 301990003
+
+private theorem scalarWords_iff (base width : Nat) :
+    (scalarWords raw base width = true ∧ ∀ w ∈ (raw.drop base).take width, w < 2^32) ↔
+    ∀ k < width, ∃ w, raw[base + k]? = some w ∧ w ≠ 301990003 ∧ w < 2^32 := by
+  simp only [scalarWords, List.all_eq_true, List.mem_range, Option.any_eq_true, bne_iff_ne]
+  constructor
+  · rintro ⟨read, bound⟩ k hk
+    obtain ⟨w, eq, ne⟩ := read k hk
+    refine ⟨w, eq, ne, bound w (List.mem_iff_getElem?.mpr ⟨k, ?_⟩)⟩
+    rw [List.getElem?_take_of_lt hk, List.getElem?_drop, eq]
+  · intro ok
+    constructor
+    · intro k hk
+      obtain ⟨w, eq, ne, _⟩ := ok k hk
+      exact ⟨w, eq, ne⟩
+    · intro w mem
+      obtain ⟨k, eq⟩ := List.mem_iff_getElem?.mp mem
+      have hk := (List.getElem?_eq_some_iff.mp eq).choose
+      rw [List.length_take] at hk
+      obtain ⟨x, hit, _, small⟩ := ok k (by omega)
+      rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop, hit] at eq
+      cases eq; exact small
+
+private def ChunkOK (part : Option (List Nat)) : Prop :=
+  ∃ chunk, part = some chunk ∧ ∀ w ∈ chunk, w < 2^32
+
+private theorem chunk_guard {test : Prop} [Decidable test] {chunk : List Nat} :
+    ChunkOK (if test then some chunk else none) ↔ test ∧ ∀ w ∈ chunk, w < 2^32 := by
+  split <;> simp [ChunkOK, *]
+
+private theorem patchRow_iff (ok : Valid p) (src : p[i]? = some r) :
+    ChunkOK (patchRow p raw s i r) ↔ SpanOK p raw s i r := by
+  dsimp only [patchRow, SpanOK]
+  split
+  · rename_i inside
+    rw [and_iff_right inside]
+    cases r with
+    | scalar ins =>
+      dsimp only
+      rw [chunk_guard, and_assoc, scalarWords_iff]
+    | vector v =>
+      dsimp only
+      have small : ∀ w ∈ v.patch, w < 2^32 := fun _ => v.patch_bound (ok.groups src)
+      rw [chunk_guard, and_iff_left small]
+      simp [validate, List.all_eq_true]
+  · rename_i outside
+    simp [outside, ChunkOK]
+
+private theorem collect_iff (parts : List (Option (List Nat))) :
+    (∃ chunks : List (List Nat), parts.mapM id = some chunks ∧
+      ∀ w ∈ chunks.flatten, w < 2^32) ↔ ∀ part ∈ parts, ChunkOK part := by
+  induction parts with
+  | nil => simp
+  | cons part parts ih =>
+    rw [List.forall_mem_cons, ← ih]
+    constructor
+    · rintro ⟨chunks, done, small⟩
+      rw [List.mapM_cons] at done
+      obtain ⟨x, eq, more⟩ := Option.bind_eq_some_iff.mp done
+      obtain ⟨xs, tail, cons⟩ := Option.bind_eq_some_iff.mp more
+      cases cons
+      rw [List.flatten_cons, List.forall_mem_append] at small
+      exact ⟨⟨x, eq, small.1⟩, xs, tail, small.2⟩
+    · rintro ⟨⟨x, rfl, head⟩, xs, tail, rest⟩
+      refine ⟨x :: xs, ?_, ?_⟩
+      · rw [List.mapM_cons, tail]; rfl
+      · rw [List.flatten_cons, List.forall_mem_append]; exact ⟨head, rest⟩
+
+private theorem copy_iff (parts : List (Option (List Nat))) :
+    (do
+      let chunks ← parts.mapM id
+      let out := chunks.flatten ++ [115]
+      if out.all (· < 2^32) then some out else none).isSome = true ↔
+    ∀ part ∈ parts, ChunkOK part := by
+  rw [← collect_iff, Option.isSome_iff_exists]
+  have small (xs : List Nat) : (xs ++ [115]).all (· < 2^32) = true ↔
+      ∀ w ∈ xs, w < 2^32 := by simp [List.all_eq_true]
+  constructor
+  · rintro ⟨out, hit⟩
+    obtain ⟨chunks, got, eq⟩ := Option.bind_eq_some_iff.mp hit
+    dsimp only at eq
+    split at eq <;> try contradiction
+    exact ⟨chunks, got, (small _).mp (by assumption)⟩
+  · rintro ⟨chunks, got, bound⟩
+    exact ⟨_, Option.bind_eq_some_iff.mpr ⟨chunks, got, ite_eq_left ((small _).mpr bound)⟩⟩
+
+/-- A malformed table, short reservation, stray fence sentinel, or wide
+retained word rejects independently of branch checks and scalar provenance. -/
+theorem checkBody_iff (ok : Valid p) : (checkBody p raw s).isSome = true ↔
+    Header p raw s ∧ ∀ i r, p[i]? = some r → SpanOK p raw s i r := by
+  unfold checkBody
+  split
+  · rename_i header
+    rw [and_iff_right header, copy_iff]
+    constructor
+    · intro all i r src
+      apply (patchRow_iff ok src).mp
+      exact all _ (List.mem_iff_getElem?.mpr ⟨i, by rw [List.getElem?_mapIdx, src]; rfl⟩)
+    · intro spans part mem
+      obtain ⟨i, slot⟩ := List.mem_iff_getElem?.mp mem
+      rw [List.getElem?_mapIdx] at slot
+      obtain ⟨r, src, rfl⟩ := Option.map_eq_some_iff.mp slot
+      exact (patchRow_iff ok src).mpr (spans _ _ src)
+  · rename_i bad; simp [bad]
+
 end FormLang.Simd.Relocation.VectorPlan
