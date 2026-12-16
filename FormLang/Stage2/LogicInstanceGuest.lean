@@ -52,7 +52,8 @@ theorem publication_or_reject (inv : Radix.Inv addr s f) (dict : Dictionary init
   · exact .inl bad
   · exact .inr ⟨t,ok,fr,L,d.first,b,d.width,rep,lab,foot⟩
 
-private theorem terminal_unique {p : Cursor} {t : St} (x : Run p s B.halt t)
+/-- Terminal uniqueness in the same resolved guest, via `Run.after`. -/
+theorem terminal_unique {p : Cursor} {t : St} (x : Run p s B.halt t)
     (y : Run p s B.halt u) : t = u := by
   obtain ⟨_,path⟩ := y.after x
   cases path with
