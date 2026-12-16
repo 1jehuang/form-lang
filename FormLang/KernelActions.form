@@ -1,0 +1,305 @@
+import KernelInterface
+import Arithmetic
+
+# Counts name action tags directly. Sizes here are in pairs and binders,
+# not RAM words. Fuel, sp watermark, PC limit and allocation may also stop
+# execution, but never justify a transition missing from this graph.
+def k0 : Count := zeroN
+def k1 : Count := succN k0
+def k2 : Count := succN k1
+def k3 : Count := succN k2
+def k4 : Count := succN k3
+def k5 : Count := succN k4
+def k6 : Count := succN k5
+def k7 : Count := succN k6
+def k8 : Count := succN k7
+def k16 : Count := addN k8 k8
+def k32 : Count := addN k16 k16
+def k64 : Count := addN k32 k32
+def k128 : Count := addN k64 k64
+def k256 : Count := addN k128 k128
+def k512 : Count := addN k256 k256
+def k1024 : Count := addN k512 k512
+def k2048 : Count := addN k1024 k1024
+def k4096 : Count := addN k2048 k2048
+def k8192 : Count := addN k4096 k4096
+def k16384 : Count := addN k8192 k8192
+
+# The current operand segment above floor. Each open freezes the entire
+# remaining segment, so neither application nor another open can pop it.
+def KS : Type4 := forall (X : Type3), X -> (KT -> KT -> X -> X) -> X
+def kNil : KS := fun (X : Type3) (z : X) (p : KT -> KT -> X -> X) => z
+def kPush : KT -> KT -> KS -> KS := fun (t : KT) (A : KT) (s : KS)
+    (X : Type3) (z : X) (p : KT -> KT -> X -> X) => p t A (s X z p)
+
+# Store the old lookup map as a ghost projection of the context prefix.
+def KF : Type5 := forall (X : Type4), X -> (KC -> KT -> Count -> KS -> X -> X) -> X
+def kRoot : KF := fun (X : Type4) (z : X) (p : KC -> KT -> Count -> KS -> X -> X) => z
+def kSave : KC -> KT -> Count -> KS -> KF -> KF := fun (C : KC) (A : KT) (u : Count) (s : KS) (f : KF)
+    (X : Type4) (z : X) (p : KC -> KT -> Count -> KS -> X -> X) => p C A u s (f X z p)
+
+# Prefixes are snoc lists of raw (op,arg), including ignored-looking zero
+# fields. No AST, scope certificate, inferred type or equality field.
+def KWire : Type3 := forall (X : Type2), X -> (X -> Count -> Count -> X) -> X
+def kStart : KWire := fun (X : Type2) (z : X) (p : X -> Count -> Count -> X) => z
+def kRead : KWire -> Count -> Count -> KWire := fun (w : KWire) (o : Count) (i : Count)
+    (X : Type2) (z : X) (p : X -> Count -> Count -> X) => p (w X z p) o i
+
+# Success graph, indexed by actual pair then before and after states.
+# State order: globals count, table, context depth, local domains,
+# frozen frames, active operands. A repeated metavariable is exact
+# normalized equality, never a universe inequality or subtyping check.
+def KEdges : Type5 := Count -> Count ->
+  Count -> KG -> Count -> KC -> KF -> KS ->
+  Count -> KG -> Count -> KC -> KF -> KS -> Prop
+
+def KDoSort : KEdges -> Prop :=
+  fun (e : KEdges) =>
+    forall (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (u : Count),
+      IsCount u -> LtN u k32 -> e k0 u
+        n G d C F s
+        n G d C F (kPush (kSort u) (kSort (succN u)) s)
+
+def KDoLocal : KLift -> KEdges -> Prop :=
+  fun (lift : KLift) (e : KEdges) =>
+    forall (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (i : Count) (A : KT) (T : KT),
+      IsCount i -> LtN k0 i -> LeN i k8192 -> LeN i d -> C i A -> lift A i T -> e k1 i
+        n G d C F s
+        n G d C F (kPush (kVar i) T s)
+
+def KDoGlobal : KEdges -> Prop :=
+  fun (e : KEdges) =>
+    forall (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (i : Count) (m : Count) (t : KT) (A : KT) (u : Count),
+      IsCount i -> LtN k0 i -> LeN i n -> G i m t A u -> e k2 i
+        n G d C F s
+        n G d C F (kPush t A s)
+
+def KDoOpen : KEdges -> Prop :=
+  fun (e : KEdges) =>
+    forall (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (A : KT) (u : Count),
+      LtN d k8192 -> e k3 k0
+        n G d C F (kPush A (kSort u) s)
+        n G (succN d) (kBind C A) (kSave C A u s F) kNil
+
+def KDoPi : KEdges -> Prop :=
+  fun (e : KEdges) =>
+    forall (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (A : KT) (T : KT) (u : Count) (v : Count) (w : Count),
+      KMax u v w -> e k4 k0
+        n G (succN d) (kBind C A) (kSave C A u s F) (kPush T (kSort v) kNil)
+        n G d C F (kPush (kPi A T) (kSort w) s)
+
+def KDoLam : KEdges -> Prop :=
+  fun (e : KEdges) =>
+    forall (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (A : KT) (t : KT) (T : KT) (u : Count),
+      e k5 k0
+        n G (succN d) (kBind C A) (kSave C A u s F) (kPush t T kNil)
+        n G d C F (kPush (kLam A t) (kPi A T) s)
+
+def KDoApp : KSub -> KSub -> KEdges -> Prop :=
+  fun (sub : KSub) (apply : KSub) (e : KEdges) =>
+    forall (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (f : KT) (A : KT) (T : KT) (x : KT) (y : KT) (W : KT),
+      apply f x y -> sub T x W -> e k6 k0
+        n G d C F (kPush x A (kPush f (kPi A T) s))
+        n G d C F (kPush y W s)
+
+def KDoDef : KEdges -> Prop :=
+  fun (e : KEdges) =>
+    forall (n : Count) (G : KG) (t : KT) (A : KT) (u : Count),
+      LtN n k16384 -> e k7 k0
+        n G k0 kEmpty kRoot (kPush t A (kPush A (kSort u) kNil))
+        (succN n) (kAdd G n k7 t A u) k0 kEmpty kRoot kNil
+
+def KDoThm : KEdges -> Prop :=
+  fun (e : KEdges) =>
+    forall (n : Count) (G : KG) (t : KT) (A : KT),
+      LtN n k16384 -> e k8 k0
+        n G k0 kEmpty kRoot (kPush t A (kPush A (kSort k0) kNil))
+        (succN n) (kAdd G n k8 t A k0) k0 kEmpty kRoot kNil
+
+def KStep : KLift -> KSub -> KSub -> KEdges :=
+  fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (o : Count) (i : Count) (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (m : Count) (H : KG) (j : Count) (U : KC) (V : KF) (q : KS) =>
+    forall (e : KEdges),
+      KDoSort e ->
+      KDoLocal lift e ->
+      KDoGlobal e ->
+      KDoOpen e ->
+      KDoPi e ->
+      KDoLam e ->
+      KDoApp sub apply e ->
+      KDoDef e ->
+      KDoThm e ->
+      e o i n G d C F s m H j U V q
+
+theorem k_do_sort : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KDoSort (KStep lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (u : Count)
+      (h0 : IsCount u) (h1 : LtN u k32) (e : KEdges)
+      (doSort : KDoSort e)
+      (doLocal : KDoLocal lift e)
+      (doGlobal : KDoGlobal e)
+      (doOpen : KDoOpen e)
+      (doPi : KDoPi e)
+      (doLam : KDoLam e)
+      (doApp : KDoApp sub apply e)
+      (doDef : KDoDef e)
+      (doThm : KDoThm e) =>
+      doSort n G d C F s u h0 h1
+
+theorem k_do_local : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KDoLocal lift (KStep lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (i : Count) (A : KT) (T : KT)
+      (h0 : IsCount i) (h1 : LtN k0 i) (h2 : LeN i k8192) (h3 : LeN i d) (h4 : C i A) (h5 : lift A i T) (e : KEdges)
+      (doSort : KDoSort e)
+      (doLocal : KDoLocal lift e)
+      (doGlobal : KDoGlobal e)
+      (doOpen : KDoOpen e)
+      (doPi : KDoPi e)
+      (doLam : KDoLam e)
+      (doApp : KDoApp sub apply e)
+      (doDef : KDoDef e)
+      (doThm : KDoThm e) =>
+      doLocal n G d C F s i A T h0 h1 h2 h3 h4 h5
+
+theorem k_do_global : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KDoGlobal (KStep lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (i : Count) (m : Count) (t : KT) (A : KT) (u : Count)
+      (h0 : IsCount i) (h1 : LtN k0 i) (h2 : LeN i n) (h3 : G i m t A u) (e : KEdges)
+      (doSort : KDoSort e)
+      (doLocal : KDoLocal lift e)
+      (doGlobal : KDoGlobal e)
+      (doOpen : KDoOpen e)
+      (doPi : KDoPi e)
+      (doLam : KDoLam e)
+      (doApp : KDoApp sub apply e)
+      (doDef : KDoDef e)
+      (doThm : KDoThm e) =>
+      doGlobal n G d C F s i m t A u h0 h1 h2 h3
+
+theorem k_do_open : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KDoOpen (KStep lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (A : KT) (u : Count)
+      (h0 : LtN d k8192) (e : KEdges)
+      (doSort : KDoSort e)
+      (doLocal : KDoLocal lift e)
+      (doGlobal : KDoGlobal e)
+      (doOpen : KDoOpen e)
+      (doPi : KDoPi e)
+      (doLam : KDoLam e)
+      (doApp : KDoApp sub apply e)
+      (doDef : KDoDef e)
+      (doThm : KDoThm e) =>
+      doOpen n G d C F s A u h0
+
+theorem k_do_pi : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KDoPi (KStep lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (A : KT) (T : KT) (u : Count) (v : Count) (w : Count)
+      (h0 : KMax u v w) (e : KEdges)
+      (doSort : KDoSort e)
+      (doLocal : KDoLocal lift e)
+      (doGlobal : KDoGlobal e)
+      (doOpen : KDoOpen e)
+      (doPi : KDoPi e)
+      (doLam : KDoLam e)
+      (doApp : KDoApp sub apply e)
+      (doDef : KDoDef e)
+      (doThm : KDoThm e) =>
+      doPi n G d C F s A T u v w h0
+
+theorem k_do_lam : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KDoLam (KStep lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (A : KT) (t : KT) (T : KT) (u : Count)
+      (e : KEdges)
+      (doSort : KDoSort e)
+      (doLocal : KDoLocal lift e)
+      (doGlobal : KDoGlobal e)
+      (doOpen : KDoOpen e)
+      (doPi : KDoPi e)
+      (doLam : KDoLam e)
+      (doApp : KDoApp sub apply e)
+      (doDef : KDoDef e)
+      (doThm : KDoThm e) =>
+      doLam n G d C F s A t T u
+
+theorem k_do_app : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KDoApp sub apply (KStep lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (f : KT) (A : KT) (T : KT) (x : KT) (y : KT) (W : KT)
+      (h0 : apply f x y) (h1 : sub T x W) (e : KEdges)
+      (doSort : KDoSort e)
+      (doLocal : KDoLocal lift e)
+      (doGlobal : KDoGlobal e)
+      (doOpen : KDoOpen e)
+      (doPi : KDoPi e)
+      (doLam : KDoLam e)
+      (doApp : KDoApp sub apply e)
+      (doDef : KDoDef e)
+      (doThm : KDoThm e) =>
+      doApp n G d C F s f A T x y W h0 h1
+
+theorem k_do_def : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KDoDef (KStep lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (n : Count) (G : KG) (t : KT) (A : KT) (u : Count)
+      (h0 : LtN n k16384) (e : KEdges)
+      (doSort : KDoSort e)
+      (doLocal : KDoLocal lift e)
+      (doGlobal : KDoGlobal e)
+      (doOpen : KDoOpen e)
+      (doPi : KDoPi e)
+      (doLam : KDoLam e)
+      (doApp : KDoApp sub apply e)
+      (doDef : KDoDef e)
+      (doThm : KDoThm e) =>
+      doDef n G t A u h0
+
+theorem k_do_thm : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KDoThm (KStep lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (n : Count) (G : KG) (t : KT) (A : KT)
+      (h0 : LtN n k16384) (e : KEdges)
+      (doSort : KDoSort e)
+      (doLocal : KDoLocal lift e)
+      (doGlobal : KDoGlobal e)
+      (doOpen : KDoOpen e)
+      (doPi : KDoPi e)
+      (doLam : KDoLam e)
+      (doApp : KDoApp sub apply e)
+      (doDef : KDoDef e)
+      (doThm : KDoThm e) =>
+      doThm n G t A h0
+
+# No initial declarations. Prefix closure is independent of typing.
+def KPrefixes : Type5 := KWire -> Count -> KG -> Count -> KC -> KF -> KS -> Prop
+def KInitial : KPrefixes -> Prop := fun (P : KPrefixes) => P kStart k0 kBlank k0 kEmpty kRoot kNil
+def KAdvance : KLift -> KSub -> KSub -> KPrefixes -> Prop :=
+  fun (lift : KLift) (sub : KSub) (apply : KSub) (P : KPrefixes) =>
+    forall (w : KWire) (o : Count) (i : Count) (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (m : Count) (H : KG) (j : Count) (U : KC) (V : KF) (q : KS),
+      P w n G d C F s ->
+      KStep lift sub apply o i n G d C F s m H j U V q ->
+      P (kRead w o i) m H j U V q
+def KRun : KLift -> KSub -> KSub -> KPrefixes :=
+  fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (w : KWire) (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) =>
+    forall (P : KPrefixes), KInitial P -> KAdvance lift sub apply P -> P w n G d C F s
+theorem k_initial : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KInitial (KRun lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (P : KPrefixes) (z : KInitial P) (a : KAdvance lift sub apply P) => z
+theorem k_advance : forall (lift : KLift) (sub : KSub) (apply : KSub),
+    KAdvance lift sub apply (KRun lift sub apply)
+  by term fun (lift : KLift) (sub : KSub) (apply : KSub) =>
+    fun (w : KWire) (o : Count) (i : Count) (n : Count) (G : KG) (d : Count) (C : KC) (F : KF) (s : KS) (m : Count) (H : KG) (j : Count) (U : KC) (V : KF) (q : KS)
+      (h : KRun lift sub apply w n G d C F s)
+      (e : KStep lift sub apply o i n G d C F s m H j U V q)
+      (P : KPrefixes) (z : KInitial P) (a : KAdvance lift sub apply P) =>
+      a w o i n G d C F s m H j U V q (h P z a) e
+def KFinish : KLift -> KSub -> KSub -> KWire -> Count -> KG -> Prop :=
+  fun (lift : KLift) (sub : KSub) (apply : KSub) (w : KWire) (n : Count) (G : KG) =>
+    Both (LtN k0 n) (KRun lift sub apply w n G k0 kEmpty kRoot kNil)

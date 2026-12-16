@@ -1,0 +1,198 @@
+import TenancyKernel
+
+# Compulsory reset before every admitted access. Metadata after an access
+# is dead at the next switch, so the state here is just the memory projection.
+# Addresses and tenant IDs are arbitrary. The issuer is determined by the
+# address, i.e. operations are well formed by construction. A read uses id,
+# a store uses a constant, and either returns the *old* word.
+
+def issuer : forall (A : Type2) (O : Type2) (addr : O -> A) (T : Type2) (owner : A -> T) (e : O),
+    T :=
+  fun (A : Type2) (O : Type2) (addr : O -> A) (T : Type2) (owner : A -> T) (e : O) =>
+    owner (addr e)
+
+def memRead : forall (A : Type2) (O : Type2) (addr : O -> A) (e : O) (m : A -> Count),
+    Count :=
+  fun (A : Type2) (O : Type2) (addr : O -> A) (e : O) (m : A -> Count) =>
+    m (addr e)
+
+def memStep : forall (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count) -> A
+      -> Count -> A -> Count) (e : O) (m : A -> Count),
+    A -> Count :=
+  fun (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count) -> A -> Count -> A
+      -> Count) (e : O) (m : A -> Count) =>
+    put m (addr e) (f e (m (addr e)))
+
+def sameMem : forall (A : Type2) (T : Type2) (owner : A -> T) (u : T) (m : A -> Count) (b : A -> Count),
+    Prop :=
+  fun (A : Type2) (T : Type2) (owner : A -> T) (u : T) (m : A -> Count) (b : A -> Count) =>
+    forall (a : A), TnSame T (owner a) u -> EqN (m a) (b a)
+
+# Generic slot simulation, also used for public action replay.
+def slotStep : forall (O : Type2) (A : Type2) (addr : O -> A) (V : Type2) (body : O -> V -> V) (wr : (A -> V) ->
+      A -> V -> A -> V) (e : O) (m : A -> V),
+    A -> V :=
+  fun (O : Type2) (A : Type2) (addr : O -> A) (V : Type2) (body : O -> V -> V) (wr : (A -> V) -> A -> V -> A ->
+      V) (e : O) (m : A -> V) =>
+    wr m (addr e) (body e (m (addr e)))
+
+def slotAgree : forall (A : Type2) (V : Type2) (T : Type2) (scope : A -> T) (u : T) (b : A -> V) (d : A -> V),
+    Prop :=
+  fun (A : Type2) (V : Type2) (T : Type2) (scope : A -> T) (u : T) (b : A -> V) (d : A -> V) =>
+    forall (x : A), TnSame T (scope x) u -> TnSame V (b x) (d x)
+
+theorem slot_same : forall (V : Type2) (x : V) (y : V) (z : V) (xy : TnSame V x y) (yz : TnSame V y z),
+    TnSame V x z
+  by term fun (V : Type2) (x : V) (y : V) (z : V) (xy : TnSame V x y) (yz : TnSame V y z) =>
+    yz (TnSame V x) xy
+
+theorem slot_congr : forall (V : Type2) (f : V -> V) (x : V) (y : V) (h : TnSame V x y),
+    TnSame V (f x) (f y)
+  by term fun (V : Type2) (f : V -> V) (x : V) (y : V) (h : TnSame V x y) =>
+    h (fun (z : V) => TnSame V (f x) (f z)) (same_id V (f x))
+
+theorem slot_invariant : forall (T : Type2) (O : Type2) (A : Type2) (addr : O -> A) (V : Type2) (body : O -> V
+      -> V) (wr : (A -> V) -> A -> V -> A -> V) (dec : forall (a : A) (x : A) (Z : Prop), (TnSame A a x -> Z) ->
+      ((TnSame A a x -> VoidP) -> Z) -> Z) (set : forall (m : A -> V) (a : A) (v : V), TnSame V (wr m a v a) v)
+      (frame : forall (m : A -> V) (a : A) (v : V) (x : A), (TnSame A a x -> VoidP) -> TnSame V (wr m a v x) (m
+      x)) (scope : A -> T) (m : A -> V) (u : T) (t : History O) (p : History O) (g : TnCut T O (issuer A O addr
+      T scope) u t p),
+    slotAgree A V T scope u (t (A -> V) (slotStep O A addr V body wr) m) (p (A -> V) (slotStep O A addr V body
+      wr) m)
+  by term fun (T : Type2) (O : Type2) (A : Type2) (addr : O -> A) (V : Type2) (body : O -> V -> V) (wr : (A ->
+      V) -> A -> V -> A -> V) (dec : forall (a : A) (x : A) (Z : Prop), (TnSame A a x -> Z) -> ((TnSame A a x ->
+      VoidP) -> Z) -> Z) (set : forall (m : A -> V) (a : A) (v : V), TnSame V (wr m a v a) v) (frame : forall (m
+      : A -> V) (a : A) (v : V) (x : A), (TnSame A a x -> VoidP) -> TnSame V (wr m a v x) (m x)) (scope : A ->
+      T) (m : A -> V) (u : T) (t : History O) (p : History O) (g : TnCut T O (issuer A O addr T scope) u t p) =>
+    purge_sim T O (issuer A O addr T scope) (A -> V) (slotStep O A addr V body wr) m
+      (A -> V) (slotStep O A addr V body wr) m u (slotAgree A V T scope u)
+      (fun (a : A) (h : TnSame T (scope a) u) => same_id V (m a))
+      (fun (e : O) (b : A -> V) (d : A -> V) (he : TnSame T (scope (addr e)) u)
+        (ih : slotAgree A V T scope u b d) (a : A) (ha : TnSame T (scope a) u) =>
+        dec (addr e) a (TnSame V (slotStep O A addr V body wr e b a) (slotStep O A addr V body wr e d a))
+          (fun (h : TnSame A (addr e) a) => h
+            (fun (x : A) => TnSame V (slotStep O A addr V body wr e b x) (slotStep O A addr V body wr e d x))
+            (slot_same V (slotStep O A addr V body wr e b (addr e)) (body e (b (addr e))) (slotStep O A addr V
+              body wr e d (addr e))
+              (set b (addr e) (body e (b (addr e))))
+              (slot_same V (body e (b (addr e))) (body e (d (addr e))) (slotStep O A addr V body wr e d (addr e))
+                (slot_congr V (body e) (b (addr e)) (d (addr e)) (ih (addr e) he))
+                (same_rev V (slotStep O A addr V body wr e d (addr e)) (body e (d (addr e))) (set d (addr e)
+                  (body e (d (addr e))))))))
+          (fun (h : TnSame A (addr e) a -> VoidP) =>
+            slot_same V (slotStep O A addr V body wr e b a) (b a) (slotStep O A addr V body wr e d a)
+              (frame b (addr e) (body e (b (addr e))) a h)
+              (slot_same V (b a) (d a) (slotStep O A addr V body wr e d a) (ih a ha)
+                (same_rev V (slotStep O A addr V body wr e d a) (d a) (frame d (addr e) (body e (d (addr e))) a
+                  h)))))
+      (fun (e : O) (b : A -> V) (d : A -> V) (he : TnSame T (scope (addr e)) u -> VoidP)
+        (ih : slotAgree A V T scope u b d) (a : A) (ha : TnSame T (scope a) u) =>
+        slot_same V (slotStep O A addr V body wr e b a) (b a) (d a)
+          (frame b (addr e) (body e (b (addr e))) a (fun (h : TnSame A (addr e) a) =>
+            he (same_rev A (addr e) a h (fun (x : A) => TnSame T (scope x) u) ha))) (ih a ha)) t p g
+
+theorem link_lrun : forall (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count)
+      -> A -> Count -> A -> Count) (T : Type2) (owner : A -> T) (m : A -> Count) (dec : forall (a : A) (x : A)
+      (Z : Prop), (TnSame A a x -> Z) -> ((TnSame A a x -> VoidP) -> Z) -> Z) (set : forall (m : A -> Count) (a
+      : A) (v : Count), EqN (put m a v a) v) (frame : forall (m : A -> Count) (a : A) (v : Count) (x : A),
+      (TnSame A a x -> VoidP) -> EqN (put m a v x) (m x)) (u : T) (t : History O) (p : History O) (g : TnCut T O
+      (issuer A O addr T owner) u t p),
+    sameMem A T owner u (t (A -> Count) (memStep A O addr f put) m) (p (A -> Count) (memStep A O addr f put) m)
+  by term fun (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count) -> A ->
+      Count -> A -> Count) (T : Type2) (owner : A -> T) (m : A -> Count) (dec : forall (a : A) (x : A) (Z :
+      Prop), (TnSame A a x -> Z) -> ((TnSame A a x -> VoidP) -> Z) -> Z) (set : forall (m : A -> Count) (a : A)
+      (v : Count), EqN (put m a v a) v) (frame : forall (m : A -> Count) (a : A) (v : Count) (x : A), (TnSame A
+      a x -> VoidP) -> EqN (put m a v x) (m x)) (u : T) (t : History O) (p : History O) (g : TnCut T O (issuer A
+      O addr T owner) u t p) =>
+    slot_invariant T O A addr Count f put dec set frame owner m u t p g
+
+theorem memory_ni : forall (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count)
+      -> A -> Count -> A -> Count) (T : Type2) (owner : A -> T) (m : A -> Count) (dec : forall (a : A) (x : A)
+      (Z : Prop), (TnSame A a x -> Z) -> ((TnSame A a x -> VoidP) -> Z) -> Z) (set : forall (m : A -> Count) (a
+      : A) (v : Count), EqN (put m a v a) v) (frame : forall (m : A -> Count) (a : A) (v : Count) (x : A),
+      (TnSame A a x -> VoidP) -> EqN (put m a v x) (m x)),
+    DataNI T O (issuer A O addr T owner) (A -> Count) (memStep A O addr f put) m (memRead A O addr)
+  by term fun (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count) -> A ->
+      Count -> A -> Count) (T : Type2) (owner : A -> T) (m : A -> Count) (dec : forall (a : A) (x : A) (Z :
+      Prop), (TnSame A a x -> Z) -> ((TnSame A a x -> VoidP) -> Z) -> Z) (set : forall (m : A -> Count) (a : A)
+      (v : Count), EqN (put m a v a) v) (frame : forall (m : A -> Count) (a : A) (v : Count) (x : A), (TnSame A
+      a x -> VoidP) -> EqN (put m a v x) (m x)) =>
+    fun (u : T) (t : History O) (p : History O) (g : TnCut T O (issuer A O addr T owner) u t p) (e : O) (he :
+      TnSame T ((issuer A O addr T owner) e) u) => link_lrun A O addr f put T owner m dec set frame u t p g
+      (addr e) he
+
+theorem hw_refines_kernel : forall (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A
+      -> Count) -> A -> Count -> A -> Count) (T : Type2) (owner : A -> T) (m : A -> Count) (dec : forall (a : A)
+      (x : A) (Z : Prop), (TnSame A a x -> Z) -> ((TnSame A a x -> VoidP) -> Z) -> Z) (set : forall (m : A ->
+      Count) (a : A) (v : Count), EqN (put m a v a) v) (frame : forall (m : A -> Count) (a : A) (v : Count) (x :
+      A), (TnSame A a x -> VoidP) -> EqN (put m a v x) (m x)) (write : (T -> (A -> Count)) -> T -> (A -> Count)
+      -> T -> (A -> Count)) (hit : forall (k : T -> (A -> Count)) (a : T) (b : (A -> Count)), TnSame (A ->
+      Count) (write k a b a) b) (miss : forall (k : T -> (A -> Count)) (a : T) (b : (A -> Count)) (u : T),
+      (TnSame T a u -> VoidP) -> TnSame (A -> Count) (write k a b u) (k u)) (u : T) (t : History O) (p : History
+      O) (g : TnCut T O (issuer A O addr T owner) u t p) (e : O) (he : TnSame T ((issuer A O addr T owner) e)
+      u),
+    EqN (t (A -> Count) (memStep A O addr f put) m (addr e)) (t (T -> A -> Count) (localStep T O (issuer A O
+      addr T owner) (A -> Count) (memStep A O addr f put) write) (fun (x : T) => m) (owner (addr e)) (addr e))
+  by term fun (A : Type2) (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count) -> A ->
+      Count -> A -> Count) (T : Type2) (owner : A -> T) (m : A -> Count) (dec : forall (a : A) (x : A) (Z :
+      Prop), (TnSame A a x -> Z) -> ((TnSame A a x -> VoidP) -> Z) -> Z) (set : forall (m : A -> Count) (a : A)
+      (v : Count), EqN (put m a v a) v) (frame : forall (m : A -> Count) (a : A) (v : Count) (x : A), (TnSame A
+      a x -> VoidP) -> EqN (put m a v x) (m x)) (write : (T -> (A -> Count)) -> T -> (A -> Count) -> T -> (A ->
+      Count)) (hit : forall (k : T -> (A -> Count)) (a : T) (b : (A -> Count)), TnSame (A -> Count) (write k a b
+      a) b) (miss : forall (k : T -> (A -> Count)) (a : T) (b : (A -> Count)) (u : T), (TnSame T a u -> VoidP)
+      -> TnSame (A -> Count) (write k a b u) (k u)) (u : T) (t : History O) (p : History O) (g : TnCut T O
+      (issuer A O addr T owner) u t p) (e : O) (he : TnSame T ((issuer A O addr T owner) e) u) =>
+    same_rev (A -> Count) (t (T -> A -> Count) (localStep T O (issuer A O addr T owner) (A -> Count) (memStep A
+      O addr f put) write) (fun (x : T) => m) (owner (addr e))) (p (A -> Count) (memStep A O addr f put) m)
+      (solo_final T O (issuer A O addr T owner) (A -> Count) (memStep A O addr f put) write hit miss (fun (x :
+        T) => m) (owner (addr e)) t p
+        (same_rev T (owner (addr e)) u he (fun (v : T) => TnCut T O (issuer A O addr T owner) v t p) g))
+      (fun (z : A -> Count) => EqN (t (A -> Count) (memStep A O addr f put) m (addr e)) (z (addr e)))
+      (memory_ni A O addr f put T owner m dec set frame u t p g e he)
+
+# Resource vectors are basis parameters, not measured cycle costs.
+# Price = two flush instructions, then one instruction missing in both tables.
+
+def coldBody : forall (R : Type) (ins : Cost R) (cache : Cost R) (tlb : Cost R),
+    Cost R :=
+  fun (R : Type) (ins : Cost R) (cache : Cost R) (tlb : Cost R) =>
+    addCost R ins (addCost R cache tlb)
+
+def twoFlush : forall (R : Type) (ins : Cost R) (flush : Cost R),
+    Cost R :=
+  fun (R : Type) (ins : Cost R) (flush : Cost R) =>
+    addCost R (addCost R ins flush) (addCost R ins flush)
+
+def switchAccess : forall (R : Type) (ins : Cost R) (cache : Cost R) (tlb : Cost R) (flush : Cost R),
+    Cost R :=
+  fun (R : Type) (ins : Cost R) (cache : Cost R) (tlb : Cost R) (flush : Cost R) =>
+    addCost R (twoFlush R ins flush) (coldBody R ins cache tlb)
+
+theorem flush_cost_exact : forall (R : Type) (ins : Cost R) (cache : Cost R) (tlb : Cost R) (flush : Cost R)
+      (genFee : IsCost R (twoFlush R ins flush)) (genBody : IsCost R (coldBody R ins cache tlb)),
+    EqCost R (switchAccess R ins cache tlb flush) (addCost R (coldBody R ins cache tlb) (twoFlush R ins flush))
+  by term fun (R : Type) (ins : Cost R) (cache : Cost R) (tlb : Cost R) (flush : Cost R) (genFee : IsCost R
+      (twoFlush R ins flush)) (genBody : IsCost R (coldBody R ins cache tlb)) =>
+    cost_add_comm R (twoFlush R ins flush) (coldBody R ins cache tlb) genFee genBody
+
+theorem flush_ni : forall (R : Type) (ins : Cost R) (cache : Cost R) (tlb : Cost R) (flush : Cost R) (A : Type2)
+      (O : Type2) (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count) -> A -> Count -> A -> Count) (T
+      : Type2) (owner : A -> T) (m : A -> Count) (dec : forall (a : A) (x : A) (Z : Prop), (TnSame A a x -> Z)
+      -> ((TnSame A a x -> VoidP) -> Z) -> Z) (set : forall (m : A -> Count) (a : A) (v : Count), EqN (put m a v
+      a) v) (frame : forall (m : A -> Count) (a : A) (v : Count) (x : A), (TnSame A a x -> VoidP) -> EqN (put m
+      a v x) (m x)),
+    IncludedNI R T O (issuer A O addr T owner) (A -> Count) (memStep A O addr f put) m (memRead A O addr) (fun
+      (e : O) (b : A -> Count) => switchAccess R ins cache tlb flush)
+  by term fun (R : Type) (ins : Cost R) (cache : Cost R) (tlb : Cost R) (flush : Cost R) (A : Type2) (O : Type2)
+      (addr : O -> A) (f : O -> Count -> Count) (put : (A -> Count) -> A -> Count -> A -> Count) (T : Type2)
+      (owner : A -> T) (m : A -> Count) (dec : forall (a : A) (x : A) (Z : Prop), (TnSame A a x -> Z) ->
+      ((TnSame A a x -> VoidP) -> Z) -> Z) (set : forall (m : A -> Count) (a : A) (v : Count), EqN (put m a v a)
+      v) (frame : forall (m : A -> Count) (a : A) (v : Count) (x : A), (TnSame A a x -> VoidP) -> EqN (put m a v
+      x) (m x)) =>
+    both_intro (DataNI T O (issuer A O addr T owner) (A -> Count) (memStep A O addr f put) m (memRead A O addr))
+      (TimeNI R T O (issuer A O addr T owner) (A -> Count) (memStep A O addr f put) m (fun (e : O) (b : A ->
+      Count) => switchAccess R ins cache tlb flush))
+      (memory_ni A O addr f put T owner m dec set frame)
+      (fun (u : T) (t : History O) (p : History O) (g : TnCut T O (issuer A O addr T owner) u t p) (e : O) (he :
+        TnSame T ((issuer A O addr T owner) e) u) (r : R) => nat_refl (switchAccess R ins cache tlb flush r))
+

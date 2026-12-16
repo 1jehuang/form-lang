@@ -1,0 +1,82 @@
+import RamInternMove
+
+# Restrict to the selected root's paths, not every marked word. HeapPath
+# enforces strict descent. HeapKeep/HeapWrite can stutter between records.
+def riEdges : RIHeap -> Count -> Count -> Prop := fun (M : RIHeap) => HeapEdge (RIFields M)
+def riTree : RIHeap -> Count -> Count -> Prop := fun (M : RIHeap) => HeapPath (riEdges M)
+def RIOrdered : RIHeap -> Count -> Prop := fun (M : RIHeap) (r : Count) =>
+  forall (p : Count), riTree M r p -> HeapBig (M p) -> Both (LtN (riA M p) p) (LtN (riB M p) p)
+
+theorem ri_read : forall (M : RIHeap) (p : Count), RIFields M p (M p) (riA M p) (riB M p)
+  by term fun (M : RIHeap) (p : Count) => ri_fields M p (M p) (riA M p) (riB M p)
+    (nat_refl (M p)) (nat_refl (riA M p)) (nat_refl (riB M p))
+theorem ri_path_step : forall (M : RIHeap) (r : Count) (p : Count) (i : Count),
+    riTree M r p -> riEdges M p i -> LtN i p -> riTree M r i
+  by term fun (M : RIHeap) (r : Count) (p : Count) (i : Count)
+    (h : riTree M r p) (e : riEdges M p i) (l : LtN i p)
+    (P : Count -> Prop) (z : P r) (k : forall (x : Count) (y : Count), P x -> riEdges M x y -> LtN y x -> P y) =>
+    k p i (h P z k) e l
+
+theorem ri_closed_tree : forall (M : RIHeap) (r : Count), RIOrdered M r -> RIClosed M (riTree M r)
+  by term fun (M : RIHeap) (r : Count) (h : RIOrdered M r) (p : Count) (path : riTree M r p) (big : HeapBig (M p)) =>
+    h p path big (Both (riTree M r (riA M p)) (riTree M r (riB M p)))
+      (fun (a : LtN (riA M p) p) (b : LtN (riB M p) p) =>
+        both_intro (riTree M r (riA M p)) (riTree M r (riB M p))
+          (ri_path_step M r p (riA M p) path
+            (heap_left (RIFields M) p (M p) (riA M p) (riB M p) big (ri_read M p)) a)
+          (ri_path_step M r p (riB M p) path
+            (heap_right (RIFields M) p (M p) (riA M p) (riB M p) big (ri_read M p)) b))
+
+theorem ri_fields_tag : forall (N : RIHeap) (p : Count) (tag : Count) (a : Count) (b : Count),
+    RIFields N p tag a b -> EqN (N p) tag
+  by term fun (N : RIHeap) (p : Count) (tag : Count) (a : Count) (b : Count) (h : RIFields N p tag a b) =>
+    h (EqN (N p) tag) (fun (e : EqN (N p) tag) (x : EqN (riA N p) a) (y : EqN (riB N p) b) => e)
+
+theorem ri_classify : forall (t : Count), IsCount t -> forall (Z : Prop), (HeapSmall t -> Z) -> (HeapBig t -> Z) -> Z
+  by term fun (t : Count) (n : IsCount t) (Z : Prop) (small : HeapSmall t -> Z) (big : HeapBig t -> Z) =>
+    nat_le_total t n k1 k_nat1 Z small (fun (l : LeN k1 t) => nat_le_cases k1 t l Z
+      (fun (e : EqN k1 t) => small (e HeapSmall (nat_le_refl k1))) big)
+
+theorem ri_move_tag : forall (M : RIHeap) (N : RIHeap) (L : Count -> Prop) (F : Count -> Count),
+    RIMoved M N L F -> forall (p : Count), L p -> IsCount (M p) -> EqN (N (F p)) (M p)
+  by term fun (M : RIHeap) (N : RIHeap) (L : Count -> Prop) (F : Count -> Count)
+    (rows : RIMoved M N L F) (p : Count) (d : L p) (n : IsCount (M p)) =>
+    ri_classify (M p) n (EqN (N (F p)) (M p))
+      (fun (small : HeapSmall (M p)) =>
+        ri_fields_tag N (F p) (M p) (riA M p) (riB M p)
+          (rows (F p) (M p) (riA M p) (riB M p)
+            (fun (G : HeapRows) (x : HeapCopyAtom (RIFields M) L F G) (y : HeapCopyPair (RIFields M) L F G) =>
+              x p (M p) (riA M p) (riB M p) d small (ri_read M p))))
+      (fun (big : HeapBig (M p)) =>
+        ri_fields_tag N (F p) (M p) (F (riA M p)) (F (riB M p))
+          (rows (F p) (M p) (F (riA M p)) (F (riB M p))
+            (fun (G : HeapRows) (x : HeapCopyAtom (RIFields M) L F G) (y : HeapCopyPair (RIFields M) L F G) =>
+              y p (M p) (riA M p) (riB M p) d big (ri_read M p))))
+
+theorem ri_restrict : forall (M : RIHeap) (N : RIHeap) (D : Count -> Prop) (L : Count -> Prop) (F : Count -> Count),
+    RIMoved M N L F -> (forall (p : Count), D p -> L p) -> RIMoved M N D F
+  by term fun (M : RIHeap) (N : RIHeap) (D : Count -> Prop) (L : Count -> Prop) (F : Count -> Count)
+    (rows : RIMoved M N L F) (sub : forall (p : Count), D p -> L p)
+    (p : Count) (t : Count) (a : Count) (b : Count) (h : HeapMoved (RIFields M) D F p t a b) =>
+    rows p t a b (fun (G : HeapRows) (x : HeapCopyAtom (RIFields M) L F G) (y : HeapCopyPair (RIFields M) L F G) =>
+      h G (fun (i : Count) (j : Count) (u : Count) (v : Count) (d : D i) => x i j u v (sub i d))
+        (fun (i : Count) (j : Count) (u : Count) (v : Count) (d : D i) => y i j u v (sub i d)))
+
+theorem ri_root : forall (M : RIHeap) (N : RIHeap) (marks : Count -> Count -> Prop) (F : Count -> Count)
+    (end : Count) (r : Count) (t : KT), HeapKeep marks -> HeapWrite marks (riEdges M) ->
+    LtN r end -> marks end r -> RIOrdered M r ->
+    (forall (i : Count), riTree M r i -> IsCount i) -> (forall (i : Count), riTree M r i -> IsCount (M i)) ->
+    RIMoved M N (marks k0) F -> RIFrees M N (marks k0) F -> RIRep M r t -> RIRep N (F r) t
+  by term fun (M : RIHeap) (N : RIHeap) (marks : Count -> Count -> Prop) (F : Count -> Count)
+    (end : Count) (r : Count) (t : KT) (keep : HeapKeep marks) (write : HeapWrite marks (riEdges M))
+    (below : LtN r end) (seed : marks end r) (ord : RIOrdered M r)
+    (nums : forall (i : Count), riTree M r i -> IsCount i) (tags : forall (i : Count), riTree M r i -> IsCount (M i))
+    (rows : RIMoved M N (marks k0) F) (free : RIFrees M N (marks k0) F) (rep : RIRep M r t) =>
+    (fun (live : forall (i : Count), riTree M r i -> marks k0 i) =>
+      ri_relocated M N (riTree M r) F (ri_closed_tree M r ord)
+        (fun (i : Count) (d : riTree M r i) => ri_move_tag M N (marks k0) F rows i (live i d) (tags i d))
+        (fun (i : Count) (d : riTree M r i) => free i (live i d))
+        (ri_restrict M N (riTree M r) (marks k0) F rows live) r t rep
+        (fun (P : Count -> Prop) (z : P r) (k : forall (i : Count) (j : Count), P i -> riEdges M i j -> LtN j i -> P j) => z))
+      (fun (i : Count) (d : riTree M r i) => both_right (HeapLive marks i) (marks k0 i)
+        (heap_mark marks (riEdges M) keep write end r i (nums i d) below seed d))

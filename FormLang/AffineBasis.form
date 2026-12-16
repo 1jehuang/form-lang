@@ -1,0 +1,112 @@
+import Affine
+
+# Witnesses are actual sampled banks. No need for a global decision
+# function on Church numerals, or for any law about out-of-range reads.
+def AfUnit : Count -> AfBank -> Prop := fun (k : Count) (e : AfBank) =>
+  forall (i : Count), AfReg i -> forall (Z : Prop),
+    (EqN i k -> EqN (e i) w1 -> Z) -> ((EqN i k -> VoidP) -> EqN (e i) zeroN -> Z) -> Z
+theorem af_unit_nat : forall (k : Count) (e : AfBank), AfUnit k e -> AfNat e
+  by term fun (k : Count) (e : AfBank) (u : AfUnit k e) (i : Count) (r : AfReg i) =>
+    u i r (IsCount (e i))
+      (fun (h : EqN i k) (p : EqN (e i) w1) => nat_symm (e i) w1 p IsCount sys_nat1)
+      (fun (h : EqN i k -> VoidP) (p : EqN (e i) zeroN) => nat_symm (e i) zeroN p IsCount is_zero)
+def AfPoints : (AfBank -> Prop) -> Prop := fun (P : AfBank -> Prop) =>
+  forall (k : Count), AfReg k -> forall (Z : Prop), (forall (e : AfBank), AfUnit k e -> P e -> Z) -> Z
+def afScale : Count -> AfBank -> AfBank := fun (n : Count) (e : AfBank) (i : Count) => timesI n (e i)
+theorem af_scale : forall (n : Count) (e : AfBank), IsCount n -> AfNat e -> AfNat (afScale n e)
+  by term fun (n : Count) (e : AfBank) (h : IsCount n) (u : AfNat e) (i : Count) (r : AfReg i) =>
+    is_times n (e i) h (u i r)
+theorem af_repeat : forall (P : AfBank -> Prop), P afZero -> AfClosed P -> forall (e : AfBank),
+    AfNat e -> P e -> forall (n : Count), IsCount n -> P (afScale n e)
+  by term fun (P : AfBank -> Prop) (z : P afZero) (c : AfClosed P) (e : AfBank) (u : AfNat e) (p : P e) =>
+    count_ind (fun (n : Count) => P (afScale n e)) z
+      (fun (n : Count) (h : IsCount n) (ih : P (afScale n e)) =>
+        c e (afScale n e) (afScale (succN n) e) u (af_scale n e h u) (af_scale (succN n) e (is_succ n h) u)
+          p ih (fun (i : Count) (r : AfReg i) => nat_refl (afScale (succN n) e i)))
+theorem af_mul_zero : forall (n : Count), IsCount n -> EqN (timesI n zeroN) zeroN
+  by term fun (n : Count) (h : IsCount n) => h (fun (m : Count) => EqN (timesI m zeroN) zeroN)
+    (nat_refl zeroN) (fun (m : Count) => nat_congr (addN zeroN) (timesI m zeroN) zeroN)
+
+# Build a bank equal to x below k and zero elsewhere.
+def AfLow : Count -> AfBank -> AfBank -> Prop := fun (k : Count) (x : AfBank) (y : AfBank) =>
+  forall (i : Count), AfReg i -> LtN i k -> EqN (y i) (x i)
+def AfHigh : Count -> AfBank -> Prop := fun (k : Count) (y : AfBank) =>
+  forall (i : Count), AfReg i -> LeN k i -> EqN (y i) zeroN
+def AfPrefix : (AfBank -> Prop) -> AfBank -> Count -> Prop := fun (P : AfBank -> Prop) (x : AfBank) (k : Count) =>
+  LeN k af27 -> forall (Z : Prop), (forall (y : AfBank), AfNat y -> P y -> AfLow k x y -> AfHigh k y -> Z) -> Z
+theorem af_miss : forall (k : Count) (e : AfBank) (n : Count) (y : AfBank), AfUnit k e -> IsCount n -> AfNat y ->
+    forall (i : Count), AfReg i -> (EqN i k -> VoidP) -> EqN (afPlus y (afScale n e) i) (y i)
+  by term fun (k : Count) (e : AfBank) (n : Count) (y : AfBank) (u : AfUnit k e) (h : IsCount n) (a : AfNat y)
+    (i : Count) (r : AfReg i) (d : EqN i k -> VoidP) =>
+    u i r (EqN (afPlus y (afScale n e) i) (y i))
+      (fun (v : EqN i k) (p : EqN (e i) w1) => d v (EqN (afPlus y (afScale n e) i) (y i)))
+      (fun (v : EqN i k -> VoidP) (p : EqN (e i) zeroN) =>
+        nat_symm (e i) zeroN p (fun (m : Count) => EqN (addN (y i) (timesI n m)) (y i))
+          (nat_symm (timesI n zeroN) zeroN (af_mul_zero n h) (fun (m : Count) => EqN (addN (y i) m) (y i))
+            (nat_add_zero (y i) (a i r))))
+theorem af_hit : forall (k : Count) (e : AfBank) (n : Count) (y : AfBank), AfReg k -> AfUnit k e -> IsCount n ->
+    AfHigh k y -> EqN (afPlus y (afScale n e) k) n
+  by term fun (k : Count) (e : AfBank) (n : Count) (y : AfBank) (r : AfReg k) (u : AfUnit k e) (h : IsCount n)
+    (b : AfHigh k y) => u k r (EqN (afPlus y (afScale n e) k) n)
+      (fun (v : EqN k k) (p : EqN (e k) w1) =>
+        nat_symm (e k) w1 p (fun (m : Count) => EqN (addN (y k) (timesI n m)) n)
+          (nat_symm (y k) zeroN (b k r (nat_le_refl k)) (fun (m : Count) => EqN (addN m (timesI n w1)) n)
+            (h (fun (m : Count) => EqN (addN zeroN (timesI m w1)) m) (nat_refl zeroN)
+              (fun (m : Count) => nat_congr succN (addN zeroN (timesI m w1)) m))))
+      (fun (v : EqN k k -> VoidP) (p : EqN (e k) zeroN) => v (nat_refl k) (EqN (afPlus y (afScale n e) k) n))
+theorem af_low : forall (k : Count) (e : AfBank) (x : AfBank) (y : AfBank), AfReg k -> AfUnit k e ->
+    AfNat x -> AfNat y -> AfLow k x y -> AfHigh k y -> AfLow (succN k) x (afPlus y (afScale (x k) e))
+  by term fun (k : Count) (e : AfBank) (x : AfBank) (y : AfBank) (r : AfReg k) (u : AfUnit k e)
+    (a : AfNat x) (b : AfNat y) (l : AfLow k x y) (h : AfHigh k y) (i : Count) (s : AfReg i) (t : LtN i (succN k)) =>
+    nat_le_cases i k (nat_le_of_succ_le_succ i k (both_left (IsCount i) (LtN i af27) s)
+      (both_left (IsCount k) (LtN k af27) r) t) (EqN (afPlus y (afScale (x k) e) i) (x i))
+      (fun (p : EqN i k) => nat_symm i k p (fun (j : Count) => EqN (afPlus y (afScale (x k) e) j) (x j))
+        (af_hit k e (x k) y r u (a k r) h))
+      (fun (p : LtN i k) => nat_trans (afPlus y (afScale (x k) e) i) (y i) (x i)
+        (af_miss k e (x k) y u (a k r) b i s (fun (d : EqN i k) =>
+          nat_lt_irrefl k (both_left (IsCount k) (LtN k af27) r) (d (fun (j : Count) => LtN j k) p))) (l i s p))
+theorem af_high : forall (k : Count) (e : AfBank) (n : Count) (y : AfBank), IsCount k -> AfUnit k e ->
+    IsCount n -> AfNat y -> AfHigh k y -> AfHigh (succN k) (afPlus y (afScale n e))
+  by term fun (k : Count) (e : AfBank) (n : Count) (y : AfBank) (a : IsCount k) (u : AfUnit k e)
+    (b : IsCount n) (c : AfNat y) (h : AfHigh k y) (i : Count) (r : AfReg i) (l : LeN (succN k) i) =>
+    nat_trans (afPlus y (afScale n e) i) (y i) zeroN
+      (af_miss k e n y u b c i r (fun (p : EqN i k) => nat_lt_irrefl k a (p (LtN k) l)))
+      (h i r (nat_le_trans k (succN k) i (nat_le_step k k (nat_le_refl k)) l))
+theorem af_prefix : forall (P : AfBank -> Prop), P afZero -> AfClosed P -> AfPoints P ->
+    forall (x : AfBank), AfNat x -> forall (k : Count), IsCount k -> AfPrefix P x k
+  by term fun (P : AfBank -> Prop) (z : P afZero) (c : AfClosed P) (p : AfPoints P) (x : AfBank) (a : AfNat x) =>
+    count_ind (AfPrefix P x)
+      (fun (t : LeN zeroN af27) (Z : Prop)
+        (out : forall (y : AfBank), AfNat y -> P y -> AfLow zeroN x y -> AfHigh zeroN y -> Z) =>
+        out afZero af_zero z
+          (fun (i : Count) (r : AfReg i) (l : LtN i zeroN) => nat_not_succ_le_zero i l (EqN zeroN (x i)))
+          (fun (i : Count) (r : AfReg i) (l : LeN zeroN i) => nat_refl zeroN))
+      (fun (k : Count) (hk : IsCount k) (ih : AfPrefix P x k) (t : LeN (succN k) af27) (Z : Prop)
+        (out : forall (y : AfBank), AfNat y -> P y -> AfLow (succN k) x y -> AfHigh (succN k) y -> Z) =>
+        ih (nat_le_trans k (succN k) af27 (nat_le_step k k (nat_le_refl k)) t) Z
+          (fun (y : AfBank) (b : AfNat y) (q : P y) (l : AfLow k x y) (h : AfHigh k y) =>
+          (fun (r : AfReg k) => p k r Z (fun (e : AfBank) (u : AfUnit k e) (v : P e) =>
+            (fun (m : AfNat (afScale (x k) e)) =>
+              out (afPlus y (afScale (x k) e)) (af_plus y (afScale (x k) e) b m)
+                (c y (afScale (x k) e) (afPlus y (afScale (x k) e)) b m (af_plus y (afScale (x k) e) b m) q
+                  (af_repeat P z c e (af_unit_nat k e u) v (x k) (a k r))
+                  (fun (i : Count) (s : AfReg i) => nat_refl (afPlus y (afScale (x k) e) i)))
+                (af_low k e x y r u a b l h) (af_high k e (x k) y hk u (a k r) b h))
+              (af_scale (x k) e (a k r) (af_unit_nat k e u))))
+            (both_intro (IsCount k) (LtN k af27) hk t)))
+theorem af_finish : forall (P : AfBank -> Prop), P afZero -> AfClosed P -> forall (x : AfBank), AfNat x -> AfPrefix P x af27 -> P x
+  by term fun (P : AfBank -> Prop) (z : P afZero) (c : AfClosed P) (x : AfBank) (a : AfNat x) (pr : AfPrefix P x af27) =>
+    pr (nat_le_refl af27) (P x)
+      (fun (y : AfBank) (b : AfNat y) (q : P y) (l : AfLow af27 x y) (h : AfHigh af27 y) =>
+        c y afZero x b af_zero a q z (fun (i : Count) (r : AfReg i) =>
+          nat_trans (addN (y i) zeroN) (y i) (x i) (nat_add_zero (y i) (b i r))
+            (l i r (both_right (IsCount i) (LtN i af27) r))))
+theorem af_span : forall (P : AfBank -> Prop), P afZero -> AfClosed P -> AfPoints P ->
+    IsCount af27 -> forall (x : AfBank), AfNat x -> P x
+  by term fun (P : AfBank -> Prop) (z : P afZero) (c : AfClosed P) (p : AfPoints P) (hh : IsCount af27) (x : AfBank) (a : AfNat x) =>
+    (fun (pr : forall (k : Count), IsCount k -> AfPrefix P x k) =>
+      af_finish P z c x a (pr af27 hh)) (af_prefix P z c p x a)
+theorem af_basis : forall (f : AfVal) (g : AfVal), AfLinear f -> AfLinear g ->
+    AfAgree f g afZero -> AfPoints (AfAgree f g) -> IsCount af27 -> forall (x : AfBank), AfNat x -> EqN (f x) (g x)
+  by term fun (f : AfVal) (g : AfVal) (a : AfLinear f) (b : AfLinear g) (z : AfAgree f g afZero) =>
+    af_span (AfAgree f g) z (af_closed f g a b z)

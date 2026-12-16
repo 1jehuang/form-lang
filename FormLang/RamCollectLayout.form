@@ -1,0 +1,86 @@
+import RamCollectMove
+
+def RcLayout : RcRam -> Prop := fun (A : RcRam) => forall (i : Count), IsCount i -> IsCount (A i)
+def RcInside : RcRam -> Prop := fun (o : RcRam) => forall (x : Count), Both (LeN x (o x)) (LeN (o x) (rc5 x))
+theorem rc_gap : forall (A : RcRam), RcSix A -> forall (i : Count) (j : Count),
+    IsCount i -> LtN i j -> LtN (rc5 (A i)) (A j)
+  by term fun (A : RcRam) (s : RcSix A) (i : Count) (j : Count) (hi : IsCount i) (l : LtN i j) =>
+    nat_le_cases (succN i) j l (LtN (rc5 (A i)) (A j))
+      (fun (e : EqN (succN i) j) => e (fun (k : Count) => LtN (rc5 (A i)) (A k))
+        (nat_symm (A (succN i)) (succN (rc5 (A i))) (s i hi) (LtN (rc5 (A i))) (nat_le_refl (succN (rc5 (A i))))))
+      (fun (h : LtN (succN i) j) => s i hi (fun (x : Count) => LeN x (A j))
+        (nat_le_trans (A (succN i)) (succN (A (succN i))) (A j)
+          (nat_le_step (A (succN i)) (A (succN i)) (nat_le_refl (A (succN i))))
+          (rc_order A s (succN i) j (is_succ i hi) h)))
+
+theorem rc_separate : forall (A : RcRam), RcSix A -> RcLayout A -> forall (o : RcRam) (v : RcRam),
+    RcInside o -> RcInside v -> forall (i : Count) (j : Count), IsCount i -> IsCount j -> LtN i j -> EqN (o (A i)) (v (A j)) -> VoidP
+  by term fun (A : RcRam) (s : RcSix A) (h : RcLayout A) (o : RcRam) (v : RcRam) (u : RcInside o) (w : RcInside v)
+    (i : Count) (j : Count) (hi : IsCount i) (hj : IsCount j) (l : LtN i j) (e : EqN (o (A i)) (v (A j))) =>
+    nat_not_lt_of_ge (A j) (rc5 (A i)) (h j hj)
+      (nat_le_trans (A j) (v (A j)) (rc5 (A i))
+        (both_left (LeN (A j) (v (A j))) (LeN (v (A j)) (rc5 (A j))) (w (A j)))
+        (e (fun (x : Count) => LeN x (rc5 (A i)))
+          (both_right (LeN (A i) (o (A i))) (LeN (o (A i)) (rc5 (A i))) (u (A i)))))
+      (rc_gap A s i j hi l)
+
+theorem rc_cases : forall (i : Count) (j : Count), IsCount i -> IsCount j -> forall (Z : Prop),
+    (EqN i j -> Z) -> (LtN i j -> Z) -> (LtN j i -> Z) -> Z
+  by term fun (i : Count) (j : Count) (hi : IsCount i) (hj : IsCount j) (Z : Prop)
+    (eq : EqN i j -> Z) (lt : LtN i j -> Z) (gt : LtN j i -> Z) =>
+    nat_le_total i hi j hj Z (fun (l : LeN i j) => nat_le_cases i j l Z eq lt)
+      (fun (l : LeN j i) => nat_le_cases j i l Z (fun (e : EqN j i) => eq (nat_symm j i e)) gt)
+
+theorem rc_disjoint : forall (A : RcRam), RcSix A -> RcLayout A -> forall (o : RcRam) (v : RcRam),
+    RcInside o -> RcInside v -> (forall (x : Count), IsCount x -> EqN (o x) (v x) -> VoidP) ->
+    forall (i : Count) (j : Count), IsCount i -> IsCount j -> EqN (o (A i)) (v (A j)) -> VoidP
+  by term fun (A : RcRam) (s : RcSix A) (h : RcLayout A) (o : RcRam) (v : RcRam) (u : RcInside o) (w : RcInside v)
+    (ne : forall (x : Count), IsCount x -> EqN (o x) (v x) -> VoidP)
+    (i : Count) (j : Count) (hi : IsCount i) (hj : IsCount j) (e : EqN (o (A i)) (v (A j))) =>
+    rc_cases i j hi hj VoidP
+      (fun (eq : EqN i j) => ne (A j) (h j hj) (eq (fun (k : Count) => EqN (o (A k)) (v (A j))) e))
+      (fun (lt : LtN i j) => rc_separate A s h o v u w i j hi hj lt e)
+      (fun (gt : LtN j i) => rc_separate A s h v o w u j i hj hi gt (nat_symm (o (A i)) (v (A j)) e))
+
+def rcView : RcRam -> RcRam -> RcRam -> RcRam := fun (A : RcRam) (o : RcRam) (U : RcRam) (i : Count) => U (o (A i))
+def RcSame : RcRam -> RcRam -> Prop := fun (u : RcRam) (v : RcRam) => forall (i : Count), IsCount i -> EqN (v i) (u i)
+theorem rc_set_view : forall (A : RcRam), RcSix A -> RcLayout A -> forall (o : RcRam), RcInside o ->
+    forall (u : RcRam) (v : RcRam) (d : Count) (x : Count), IsCount d -> RcSet u v (o (A d)) x ->
+    RcPut (rcView A o u) (rcView A o v) d x
+  by term fun (A : RcRam) (s : RcSix A) (h : RcLayout A) (o : RcRam) (w : RcInside o)
+    (u : RcRam) (v : RcRam) (d : Count) (x : Count) (hd : IsCount d) (put : RcSet u v (o (A d)) x)
+    (i : Count) (hi : IsCount i) (Z : Prop) (hit : EqN i d -> EqN (v (o (A i))) x -> Z)
+    (miss : (EqN i d -> VoidP) -> EqN (v (o (A i))) (u (o (A i))) -> Z) =>
+    put Z (fun (e : EqN (v (o (A d))) x) (f : forall (a : Count), (EqN a (o (A d)) -> VoidP) -> EqN (v a) (u a)) =>
+      rc_cases i d hi hd Z
+        (fun (eq : EqN i d) => hit eq (nat_symm i d eq (fun (j : Count) => EqN (v (o (A j))) x) e))
+        (fun (l : LtN i d) => miss (fun (eq : EqN i d) => nat_lt_irrefl i hi (nat_symm i d eq (LtN i) l))
+          (f (o (A i)) (rc_separate A s h o o w w i d hi hd l)))
+        (fun (l : LtN d i) => miss (fun (eq : EqN i d) => nat_lt_irrefl d hd (eq (LtN d) l))
+          (f (o (A i)) (fun (eq : EqN (o (A i)) (o (A d))) =>
+            rc_separate A s h o o w w d i hd hi l (nat_symm (o (A i)) (o (A d)) eq)))))
+
+theorem rc_set_other : forall (A : RcRam), RcSix A -> RcLayout A -> forall (o : RcRam) (v : RcRam),
+    RcInside o -> RcInside v -> (forall (x : Count), IsCount x -> EqN (o x) (v x) -> VoidP) ->
+    forall (U : RcRam) (V : RcRam) (d : Count) (x : Count), IsCount d -> RcSet U V (v (A d)) x ->
+    RcSame (rcView A o U) (rcView A o V)
+  by term fun (A : RcRam) (s : RcSix A) (h : RcLayout A) (o : RcRam) (v : RcRam) (u : RcInside o) (w : RcInside v)
+    (ne : forall (x : Count), IsCount x -> EqN (o x) (v x) -> VoidP)
+    (U : RcRam) (V : RcRam) (d : Count) (x : Count) (hd : IsCount d) (put : RcSet U V (v (A d)) x)
+    (i : Count) (hi : IsCount i) =>
+    both_right (EqN (V (v (A d))) x) (forall (a : Count), (EqN a (v (A d)) -> VoidP) -> EqN (V a) (U a)) put
+      (o (A i)) (rc_disjoint A s h o v u w ne i d hi hd)
+
+theorem rc_put_before : forall (u : RcRam) (v : RcRam) (w : RcRam) (d : Count) (x : Count),
+    RcSame u v -> RcPut v w d x -> RcPut u w d x
+  by term fun (u : RcRam) (v : RcRam) (w : RcRam) (d : Count) (x : Count) (same : RcSame u v) (put : RcPut v w d x)
+    (i : Count) (hi : IsCount i) (Z : Prop) (hit : EqN i d -> EqN (w i) x -> Z)
+    (miss : (EqN i d -> VoidP) -> EqN (w i) (u i) -> Z) => put i hi Z hit
+      (fun (ne : EqN i d -> VoidP) (e : EqN (w i) (v i)) => miss ne (nat_trans (w i) (v i) (u i) e (same i hi)))
+theorem rc_put_after : forall (u : RcRam) (v : RcRam) (w : RcRam) (d : Count) (x : Count),
+    RcPut u v d x -> RcSame v w -> RcPut u w d x
+  by term fun (u : RcRam) (v : RcRam) (w : RcRam) (d : Count) (x : Count) (put : RcPut u v d x) (same : RcSame v w)
+    (i : Count) (hi : IsCount i) (Z : Prop) (hit : EqN i d -> EqN (w i) x -> Z)
+    (miss : (EqN i d -> VoidP) -> EqN (w i) (u i) -> Z) => put i hi Z
+      (fun (eq : EqN i d) (e : EqN (v i) x) => hit eq (nat_trans (w i) (v i) x (same i hi) e))
+      (fun (ne : EqN i d -> VoidP) (e : EqN (v i) (u i)) => miss ne (nat_trans (w i) (v i) (u i) (same i hi) e))

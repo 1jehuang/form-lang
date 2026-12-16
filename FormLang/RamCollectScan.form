@@ -1,0 +1,106 @@
+import TermHeap
+
+# Flat word addresses. A is the base-address stream, not the slot number.
+def RcRam : Type2 := Count -> Count
+def RcRun : Type2 := Count -> RcRam
+def rc2 : RcRam := fun (i : Count) => succN (succN i)
+def rc3 : RcRam := fun (i : Count) => succN (rc2 i)
+def rc5 : RcRam := fun (i : Count) => rc2 (rc3 i)
+def RcSix : RcRam -> Prop := fun (A : RcRam) => forall (i : Count), IsCount i -> EqN (A (succN i)) (succN (rc5 (A i)))
+def RcOrder : RcRam -> Prop := fun (A : RcRam) => forall (i : Count) (j : Count), IsCount i -> LtN i j -> LtN (A i) (A j)
+theorem rc_order : forall (A : RcRam), RcSix A -> RcOrder A
+  by term fun (A : RcRam) (s : RcSix A) (i : Count) (j : Count) (hi : IsCount i) (lt : LtN i j) =>
+    both_right (IsCount j) (LtN (A i) (A j))
+    (lt (fun (k : Count) => Both (IsCount k) (LtN (A i) (A k)))
+      (both_intro (IsCount (succN i)) (LtN (A i) (A (succN i))) (is_succ i hi)
+        (nat_symm (A (succN i)) (succN (rc5 (A i))) (s i hi) (LtN (A i))
+          (nat_le_step (succN (A i)) (rc5 (A i)) (nat_le_step (succN (A i)) (succN (rc3 (A i)))
+            (nat_le_step (succN (A i)) (rc3 (A i)) (nat_le_step (succN (A i)) (rc2 (A i))
+              (nat_le_step (succN (A i)) (succN (A i)) (nat_le_refl (succN (A i))))))))))
+      (fun (k : Count) (ih : Both (IsCount k) (LtN (A i) (A k))) =>
+        ih (Both (IsCount (succN k)) (LtN (A i) (A (succN k))))
+          (fun (hk : IsCount k) (l : LtN (A i) (A k)) =>
+            both_intro (IsCount (succN k)) (LtN (A i) (A (succN k))) (is_succ k hk)
+              (nat_symm (A (succN k)) (succN (rc5 (A k))) (s k hk) (LtN (A i))
+                (nat_le_step (succN (A i)) (rc5 (A k)) (nat_le_step (succN (A i)) (succN (rc3 (A k)))
+                  (nat_le_step (succN (A i)) (rc3 (A k)) (nat_le_step (succN (A i)) (rc2 (A k))
+                    (nat_le_step (succN (A i)) (succN (A k)) (nat_le_step (succN (A i)) (A k) l))))))))))
+
+# Prefix and suffix induction expose only in-range transitions.
+theorem rc_before : forall (P : Count -> Prop) (i : Count), IsCount i -> P zeroN ->
+    (forall (k : Count), IsCount k -> LtN k i -> P k -> P (succN k)) -> P i
+  by term fun (P : Count -> Prop) (i : Count) (hi : IsCount i) (z : P zeroN)
+    (s : forall (k : Count), IsCount k -> LtN k i -> P k -> P (succN k)) =>
+    count_ind (fun (k : Count) => LeN k i -> P k) (fun (l : LeN zeroN i) => z)
+      (fun (k : Count) (hk : IsCount k) (ih : LeN k i -> P k) (l : LtN k i) =>
+        s k hk l (ih (nat_le_trans k (succN k) i (nat_le_step k k (nat_le_refl k)) l))) i hi (nat_le_refl i)
+
+theorem rc_after : forall (P : Count -> Prop) (i : Count) (n : Count), IsCount i -> LtN i n -> P (succN i) ->
+    (forall (k : Count), IsCount k -> LtN i k -> LtN k n -> P k -> P (succN k)) -> P n
+  by term fun (P : Count -> Prop) (i : Count) (n : Count) (hi : IsCount i) (lt : LtN i n) (z : P (succN i))
+    (s : forall (k : Count), IsCount k -> LtN i k -> LtN k n -> P k -> P (succN k)) =>
+    lt (fun (k : Count) => forall (Z : Prop), (IsCount k -> LtN i k -> (LeN k n -> P k) -> Z) -> Z)
+      (fun (Z : Prop) (f : IsCount (succN i) -> LtN i (succN i) -> (LeN (succN i) n -> P (succN i)) -> Z) =>
+        f (is_succ i hi) (nat_le_refl (succN i)) (fun (u : LeN (succN i) n) => z))
+      (fun (k : Count) (ih : forall (Y : Prop), (IsCount k -> LtN i k -> (LeN k n -> P k) -> Y) -> Y)
+        (Z : Prop) (f : IsCount (succN k) -> LtN i (succN k) -> (LeN (succN k) n -> P (succN k)) -> Z) =>
+        ih Z (fun (hk : IsCount k) (l : LtN i k) (p : LeN k n -> P k) =>
+          f (is_succ k hk) (nat_le_step (succN i) k l) (fun (u : LtN k n) => s k hk l u
+            (p (nat_le_trans k (succN k) n (nat_le_step k k (nat_le_refl k)) u)))))
+      (P n) (fun (h : IsCount n) (l : LtN i n) (p : LeN n n -> P n) => p (nat_le_refl n))
+
+# A column update is a pointwise set at d. No constraints on phantom indices.
+def RcPut : RcRam -> RcRam -> Count -> Count -> Prop := fun (u : RcRam) (v : RcRam) (d : Count) (x : Count) =>
+  forall (i : Count), IsCount i -> forall (Z : Prop), (EqN i d -> EqN (v i) x -> Z) ->
+    ((EqN i d -> VoidP) -> EqN (v i) (u i) -> Z) -> Z
+theorem rc_hit : forall (u : RcRam) (v : RcRam) (d : Count) (x : Count), RcPut u v d x -> IsCount d -> EqN (v d) x
+  by term fun (u : RcRam) (v : RcRam) (d : Count) (x : Count) (put : RcPut u v d x) (hd : IsCount d) =>
+    put d hd (EqN (v d) x) (fun (e : EqN d d) (h : EqN (v d) x) => h)
+      (fun (ne : EqN d d -> VoidP) (h : EqN (v d) (u d)) => ne (nat_refl d) (EqN (v d) x))
+theorem rc_miss : forall (u : RcRam) (v : RcRam) (d : Count) (x : Count), RcPut u v d x ->
+    forall (i : Count), IsCount i -> (EqN i d -> VoidP) -> EqN (v i) (u i)
+  by term fun (u : RcRam) (v : RcRam) (d : Count) (x : Count) (put : RcPut u v d x)
+    (i : Count) (hi : IsCount i) (ne : EqN i d -> VoidP) => put i hi (EqN (v i) (u i))
+      (fun (e : EqN i d) (h : EqN (v i) x) => ne e (EqN (v i) (u i)))
+      (fun (n : EqN i d -> VoidP) (h : EqN (v i) (u i)) => h)
+
+def RcColumn : RcRun -> (Count -> Prop) -> RcRam -> RcRam -> Count -> Prop :=
+  fun (C : RcRun) (L : Count -> Prop) (D : RcRam) (V : RcRam) (n : Count) =>
+    forall (k : Count), IsCount k -> LtN k n -> forall (Z : Prop),
+      ((L k -> VoidP) -> (forall (i : Count), IsCount i -> EqN (C (succN k) i) (C k i)) -> Z) ->
+      (L k -> RcPut (C k) (C (succN k)) (D k) (V k) -> Z) -> Z
+
+theorem rc_unread : forall (C : RcRun) (L : Count -> Prop) (D : RcRam) (V : RcRam) (n : Count),
+    RcColumn C L D V n -> (forall (k : Count), IsCount k -> LeN (D k) k) ->
+    forall (i : Count), IsCount i -> LtN i n -> EqN (C i i) (C zeroN i)
+  by term fun (C : RcRun) (L : Count -> Prop) (D : RcRam) (V : RcRam) (n : Count)
+    (col : RcColumn C L D V n) (bound : forall (k : Count), IsCount k -> LeN (D k) k)
+    (i : Count) (hi : IsCount i) (li : LtN i n) =>
+    rc_before (fun (k : Count) => EqN (C k i) (C zeroN i)) i hi (nat_refl (C zeroN i))
+      (fun (k : Count) (hk : IsCount k) (l : LtN k i) (ih : EqN (C k i) (C zeroN i)) =>
+        nat_trans (C (succN k) i) (C k i) (C zeroN i)
+          (col k hk (nat_le_trans (succN k) i n l (nat_le_trans i (succN i) n (nat_le_step i i (nat_le_refl i)) li))
+            (EqN (C (succN k) i) (C k i))
+            (fun (no : L k -> VoidP) (same : forall (j : Count), IsCount j -> EqN (C (succN k) j) (C k j)) => same i hi)
+            (fun (yes : L k) (put : RcPut (C k) (C (succN k)) (D k) (V k)) =>
+              rc_miss (C k) (C (succN k)) (D k) (V k) put i hi (fun (e : EqN i (D k)) =>
+                nat_not_lt_of_ge i k hi (nat_symm i (D k) e (fun (j : Count) => LeN j k) (bound k hk)) l))) ih)
+
+theorem rc_written : forall (C : RcRun) (L : Count -> Prop) (D : RcRam) (V : RcRam) (n : Count),
+    RcColumn C L D V n -> (forall (a : Count) (b : Count), IsCount a -> L a -> LtN a b -> LtN (D a) (D b)) ->
+    forall (i : Count) (j : Count), IsCount i -> IsCount (D i) -> L i -> LtN i j -> LeN j n -> EqN (C j (D i)) (V i)
+  by term fun (C : RcRun) (L : Count -> Prop) (D : RcRam) (V : RcRam) (n : Count)
+    (col : RcColumn C L D V n) (ord : (forall (a : Count) (b : Count), IsCount a -> L a -> LtN a b -> LtN (D a) (D b)))
+    (i : Count) (j : Count) (hi : IsCount i) (hd : IsCount (D i)) (yes : L i) (l : LtN i j) (u : LeN j n) =>
+    rc_after (fun (k : Count) => EqN (C k (D i)) (V i)) i j hi l
+      (col i hi (nat_le_trans (succN i) j n l u) (EqN (C (succN i) (D i)) (V i))
+        (fun (no : L i -> VoidP) (same : forall (a : Count), IsCount a -> EqN (C (succN i) a) (C i a)) =>
+          no yes (EqN (C (succN i) (D i)) (V i)))
+        (fun (h : L i) (put : RcPut (C i) (C (succN i)) (D i) (V i)) => rc_hit (C i) (C (succN i)) (D i) (V i) put hd))
+      (fun (k : Count) (hk : IsCount k) (ik : LtN i k) (kj : LtN k j) (ih : EqN (C k (D i)) (V i)) =>
+        nat_trans (C (succN k) (D i)) (C k (D i)) (V i)
+          (col k hk (nat_le_trans (succN k) j n kj u) (EqN (C (succN k) (D i)) (C k (D i)))
+            (fun (no : L k -> VoidP) (same : forall (a : Count), IsCount a -> EqN (C (succN k) a) (C k a)) => same (D i) hd)
+            (fun (h : L k) (put : RcPut (C k) (C (succN k)) (D k) (V k)) =>
+              rc_miss (C k) (C (succN k)) (D k) (V k) put (D i) hd (fun (e : EqN (D i) (D k)) =>
+                nat_lt_irrefl (D i) hd (nat_symm (D i) (D k) e (LtN (D i)) (ord i k hi yes ik))))) ih)

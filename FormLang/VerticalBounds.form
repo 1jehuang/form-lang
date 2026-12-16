@@ -1,0 +1,77 @@
+import VerticalWire
+
+# Shift the starting gate count across the tail, without eta conversion.
+theorem vAddZero : forall (n : RNum), RIsNum n -> REq RNum n (rAdd rZero n)
+  by term fun (n : RNum) (h : RIsNum n) => h (fun (i : RNum) => REq RNum i (rAdd rZero i)) (rRefl RNum rZero)
+    (fun (i : RNum) (e : REq RNum i (rAdd rZero i)) => rRefl RNum (rSucc i))
+theorem vZeroEnd : forall (n : RNum), RIsNum n -> REq RNum (rAdd n rZero) n
+  by term fun (n : RNum) (h : RIsNum n) => h (fun (i : RNum) => REq RNum (rAdd i rZero) i) (rRefl RNum rZero)
+    (fun (i : RNum) (e : REq RNum (rAdd i rZero) i) => e (fun (j : RNum) => REq RNum (rSucc (rAdd i rZero)) (rSucc j))
+        (rRefl RNum (rSucc (rAdd i rZero))))
+theorem vShiftCount : forall (k : RNum) (n : RNum), RIsNum n -> REq RNum (rAdd n (rSucc k)) (rAdd (rSucc n) k)
+  by term fun (k : RNum) (n : RNum) (hn : RIsNum n) => hn
+    (fun (i : RNum) => REq RNum (rAdd i (rSucc k)) (rAdd (rSucc i) k))
+    (rRefl RNum (rSucc k))
+    (fun (i : RNum) (e : REq RNum (rAdd i (rSucc k)) (rAdd (rSucc i) k)) => e
+      (fun (j : RNum) => REq RNum (rSucc (rAdd i (rSucc k))) (rSucc j)) (rRefl RNum (rSucc (rAdd i (rSucc k)))))
+def vWidth : RNum -> RBytes -> RNum := fun (n : RNum) (end : RBytes) => rAdd (rMul n rFour) (rLength end)
+theorem vLiftFour : forall (a : RNum) (b : RNum) (h : RLe a b), RLe (vFour a) (vFour b)
+  by term fun (a : RNum) (b : RNum) (h : RLe a b) => (rSuccMono (rSucc (rSucc (rSucc a))) (rSucc (rSucc (rSucc b)))
+      (rSuccMono (rSucc (rSucc a)) (rSucc (rSucc b)) (rSuccMono (rSucc a) (rSucc b) (rSuccMono a b h))))
+theorem vWidthMono : forall (end : RBytes) (n : RNum) (m : RNum) (h : RLe n m), RLe (vWidth n end) (vWidth m end)
+  by term fun (end : RBytes) (n : RNum) (m : RNum) (h : RLe n m) => fun (P : RNum -> Prop) (s : forall (a : RNum), P a
+      -> P (rSucc a)) =>
+    h (fun (i : RNum) => P (vWidth i end)) (fun (i : RNum) (x : P (vWidth i end)) =>
+      s (rSucc (rSucc (rSucc (vWidth i end)))) (s (rSucc (rSucc (vWidth i end))) (s (rSucc (vWidth i end)) (s (vWidth i
+          end) x))))
+theorem vWidthStep : forall (end : RBytes) (n : RNum) (bs : RBytes) (f : VPhase) (hf : VPhaseOK f), RLe (f (vWidth n
+    end)) (rLength bs) -> RLe (f (vWidth (rSucc n) end)) (vFour (rLength bs))
+  by term fun (end : RBytes) (n : RNum) (bs : RBytes) (f : VPhase) (hf : VPhaseOK f) => hf (fun (p : VPhase) => RLe (p
+      (vWidth n end)) (rLength bs) -> RLe (p (vWidth (rSucc n) end)) (vFour (rLength bs)))
+    (vLiftFour (vWidth n end) (rLength bs)) (vLiftFour (vFour (vWidth n end)) (rLength bs))
+def VAdvance : forall (n : RNum) (u : VRun) (v : VSave), Prop :=
+  fun (n : RNum) (u : VRun) (v : VSave) => forall (k : RNum) (t : VState) (w : VWord), RIsNum k -> VReach k t w ->
+      VReach (rAdd n k) (u t) (v t w)
+def VSummary : forall (end : RBytes) (f : VPhase) (bs : RBytes) (n : RNum) (u : VRun) (v : VSave), Prop :=
+  fun (end : RBytes) (f : VPhase) (bs : RBytes) (n : RNum) (u : VRun) (v : VSave) => forall (P : Prop), (RIsNum n -> RLe
+      (f (vWidth n end)) (rLength bs) -> VAdvance n u v -> P) -> P
+theorem vSummaryEnd : forall (end : RBytes), VEndRule end (VSummary end)
+  by term fun (end : RBytes) => fun (P : Prop) (k : RIsNum rZero -> RLe (vWidth rZero end) (rLength end) -> VAdvance
+      rZero vIdle vPass -> P) => k rIsZero (rLeRefl (rLength end))
+    (fun (i : RNum) (t : VState) (w : VWord) (hi : RIsNum i) (h : VReach i t w) => vAddZero i hi (fun (x : RNum) =>
+        VReach x t w) h)
+theorem vSummaryStore : forall (end : RBytes), VStoreRule end (VSummary end)
+  by term fun (end : RBytes) => fun (bs : RBytes) (n : RNum) (u : VRun) (v : VSave) (r : VReg) (hr : VR r) (ih :
+      VSummary end vDone bs n u v)
+    (P : Prop) (k : RIsNum n -> RLe (vFour (vWidth n end)) (rLength (vStore r bs)) -> VAdvance n u (vLatch r v) -> P) =>
+    ih P (fun (hn : RIsNum n) (size : RLe (vDone (vWidth n end)) (rLength bs)) (run : VAdvance n u v) =>
+      k hn (vLiftFour (vWidth n end) (rLength bs) size)
+        (fun (i : RNum) (t : VState) (w : VWord) (hi : RIsNum i) (h : VReach i t w) => run i t (t r) hi (vSnapshot i t w
+            r hr h)))
+theorem vSummaryTwo : forall (end : RBytes), VTwoRule end (VSummary end)
+  by term fun (end : RBytes) => fun (f : VPhase) (bs : RBytes) (n : RNum) (u : VRun) (v : VSave) (hf : VPhaseOK f) (g :
+      VGate) (d : VReg) (a : VReg) (b : VReg) (o : RNum) (hg : VOpcode g o) (hd : VR d) (ha : VR a) (hb : VR b) (low :
+      REq VFlag (vR3 b) vF) (ih : VSummary end f bs n u v)
+    (P : Prop) (k : RIsNum (rSucc n) -> RLe (f (vWidth (rSucc n) end)) (rLength (vTwo o d a b bs)) -> VAdvance (rSucc n)
+        (vThen (vStep g d a b) u) (vSample (vStep g d a b) v) -> P) =>
+    ih P (fun (hn : RIsNum n) (size : RLe (f (vWidth n end)) (rLength bs)) (run : VAdvance n u v) =>
+      k (rIsSucc n hn) (vWidthStep end n bs f hf size)
+        (fun (i : RNum) (t : VState) (m : VWord) (hi : RIsNum i) (h : VReach i t m) =>
+          vShiftCount i n hn (fun (j : RNum) => VReach j (u ((vStep g d a b) t)) (v ((vStep g d a b) t) m))
+            (run (rSucc i) ((vStep g d a b) t) m (rIsSucc i hi) (vProgress g d a b (vOpcodeGate g o hg) hd ha hb i t m h))))
+theorem vSummaryThree : forall (end : RBytes), VThreeRule end (VSummary end)
+  by term fun (end : RBytes) => fun (f : VPhase) (bs : RBytes) (n : RNum) (u : VRun) (v : VSave) (hf : VPhaseOK f) (g :
+      VGate) (d : VReg) (a : VReg) (b : VReg) (o : RNum) (hg : VOpcode g o) (hd : VR d) (ha : VR a) (hb : VR b) (x :
+      VFlag) (w : VFlag) (hx : VF x) (hw : VF w) (ih : VSummary end f bs n u v)
+    (P : Prop) (k : RIsNum (rSucc n) -> RLe (f (vWidth (rSucc n) end)) (rLength (vThree o d a b x w bs)) -> VAdvance
+        (rSucc n) (vThen (vStep g d a b) u) (vSample (vStep g d a b) v) -> P) =>
+    ih P (fun (hn : RIsNum n) (size : RLe (f (vWidth n end)) (rLength bs)) (run : VAdvance n u v) =>
+      k (rIsSucc n hn) (rLeTrans (f (vWidth (rSucc n) end)) (vFour (rLength bs)) (rSucc (vFour (rLength bs)))
+          (vWidthStep end n bs f hf size) (rLeSucc (vFour (rLength bs))))
+        (fun (i : RNum) (t : VState) (m : VWord) (hi : RIsNum i) (h : VReach i t m) =>
+          vShiftCount i n hn (fun (j : RNum) => VReach j (u ((vStep g d a b) t)) (v ((vStep g d a b) t) m))
+            (run (rSucc i) ((vStep g d a b) t) m (rIsSucc i hi) (vProgress g d a b (vOpcodeGate g o hg) hd ha hb i t m h))))
+theorem vSummarize : forall (end : RBytes) (f : VPhase) (bs : RBytes) (n : RNum) (u : VRun) (v : VSave) (p : VProgram
+    end f bs n u v), VSummary end f bs n u v
+  by term fun (end : RBytes) (f : VPhase) (bs : RBytes) (n : RNum) (u : VRun) (v : VSave) (p : VProgram end f bs n u v)
+      => p (VSummary end) (vSummaryEnd end) (vSummaryStore end) (vSummaryTwo end) (vSummaryThree end)

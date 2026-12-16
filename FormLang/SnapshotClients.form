@@ -1,0 +1,172 @@
+import SnapshotBound
+import SnapshotCaller
+
+# Every entry starts writable (0), cached as some 0 (encoded 1).
+def snapHot : MiState := miState miEmpty miEmpty (bank (fun (i : Count) => w1))
+theorem snap_hot_valid : MiValid snapHot
+  by term mi_valid miEmpty miEmpty (bank (fun (i : Count) => w1))
+    (fun (i : Count) (hi : IsCount i) => natural_single zeroN is_zero)
+    (fun (i : Count) (hi : IsCount i) => natural_single zeroN is_zero)
+    (fun (i : Count) (hi : IsCount i) => natural_single w1 is_one)
+theorem snap_hot_needed : forall (pt : Count) (p : Count), SnapNeeded pt p snapHot
+  by term fun (pt : Count) (p : Count) (Z : Prop)
+    (k : forall (v : Count), ResultW (miM snapHot (addN pt p)) v -> (EqN v w1 -> VoidP) ->
+      ResultW (miT snapHot p) (succN v) -> Z) =>
+    k zeroN (result_single zeroN) (fun (e : EqN zeroN w1) => mi_one_ne (nat_symm zeroN w1 e)) (result_single w1)
+
+# Store without fence leaves a stale hit, fence alone leaves RAM writable.
+theorem snap_stale : forall (pt : Count) (p : Count), IsCount pt -> IsCount p -> SnapMeets pt p (snapMark pt p) -> VoidP
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) (h : SnapMeets pt p (snapMark pt p)) =>
+    snap_needs_flush pt p snapHot (snapMarked pt p snapHot) hi (natural_single zeroN is_zero)
+      (natural_intro (miM (snapMarked pt p snapHot) (addN pt p)) w1 is_one (snap_written pt p snapHot))
+      (snap_hot_needed pt p)
+      (mi_out (snapMark pt p) snapHot (snapMarked pt p snapHot) (addV (addV aluC aluC) snapW)
+        (snap_mark pt p snapHot hp hi) (fun (t : MiState) (c : Vec) => SnapSpec pt p t) (h snapHot snap_hot_valid))
+      (mi_keep zeroN (miT snapHot))
+theorem snap_unwritten : forall (pt : Count) (p : Count), SnapMeets pt p miFence -> VoidP
+  by term fun (pt : Count) (p : Count) (h : SnapMeets pt p miFence) => mi_one_ne (nat_symm zeroN w1
+    (both_left (EqN zeroN w1) (SnapCoherent pt p (miState miEmpty miEmpty miEmpty)) (h snapHot snap_hot_valid)))
+
+# Skip on a coherent read-only hit is correct at this input and costs zero.
+def snapDone : MiState := miState miEmpty (bank (fun (i : Count) => w1)) (bank (fun (i : Count) => w2))
+theorem snap_done_valid : MiValid snapDone
+  by term mi_valid miEmpty (bank (fun (i : Count) => w1)) (bank (fun (i : Count) => w2))
+    (fun (i : Count) (hi : IsCount i) => natural_single zeroN is_zero)
+    (fun (i : Count) (hi : IsCount i) => natural_single w1 is_one)
+    (fun (i : Count) (hi : IsCount i) => natural_single w2 is_two)
+theorem snap_skip_done : forall (pt : Count) (p : Count),
+    miSkip snapDone (fun (s : MiState) (c : Vec) => Both (SnapSpec pt p s) (EqN (c miI) zeroN))
+  by term fun (pt : Count) (p : Count) => both_intro (SnapSpec pt p snapDone) (EqN zeroN zeroN)
+    (both_intro (EqN w1 w1) (SnapCoherent pt p snapDone) (nat_refl w1)
+      (fun (Z : Prop) (n : EqN w2 zeroN -> Z) (y : forall (v : Count), EqN w1 v -> EqN w2 (succN v) -> Z) =>
+        y w1 (nat_refl w1) (nat_refl w2))) (nat_refl zeroN)
+
+theorem snap_self_bound : forall (pt : Count) (p : Count), IsCount pt -> IsCount p -> SnapLe snapMin snapCost
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) =>
+    both_right (SnapLe nilV snapCost) (SnapNeeded pt p snapHot -> SnapLe snapMin snapCost)
+      (mi_out (snapshot pt p) snapHot (snapPost pt p snapHot) snapCost (snap_exact pt p snapHot hp hi)
+        (fun (t : MiState) (c : Vec) => SnapBound pt p snapHot c)
+        (snap_lower pt p (snapshot pt p) hp hi (snap_built pt p hp hi) (snap_meets pt p hp hi) snapHot snap_hot_valid))
+      (snap_hot_needed pt p)
+
+# An ordinary store at address zero below PT=1 must touch a line but not PT.
+theorem snap_low_store : MiExact (miStore w1 w1 w2) snapHot (miPut w1 w2 snapHot) (cv w1 w1 zeroN zeroN zeroN)
+  by term mi_no (fun (s : MiState) => MiHigh w1 (miX s w1)) (miStoreC w1 w2 w1) (miStoreC w1 w2 zeroN)
+    snapHot (miPut w1 w2 snapHot) (cv w1 w1 zeroN zeroN zeroN)
+    (fun (h : MiHigh w1 (miX snapHot w1)) => h VoidP (fun (x : Count) (l : LeN w1 x) (e : EqN zeroN x) =>
+      nat_not_succ_le_zero zeroN (nat_symm zeroN x e (LeN w1) l)))
+    (mi_ret (miPut w1 w2 snapHot) (cv w1 w1 zeroN zeroN zeroN))
+
+# Two iterations. The guard sees zero on the first iteration only. An
+# implementation reusing the original state for iteration two would pay 8.
+def vmZero : Count -> Prop := EqN zeroN
+def vmTry : VmProg := vmIf vmZero vmSnap vmSkip
+def vmTwice : Day := daySucc (daySucc dayZero)
+def vmClient : VmProg := vmRep vmTwice vmTry
+def miClient : Count -> Count -> MiProg := fun (pt : Count) (p : Count) =>
+  miRep vmTwice (miIf (vmRead (addN pt p) vmZero) (snapshot pt p) miSkip)
+theorem vm_client_built : forall (pt : Count) (p : Count), VmBuilt pt p vmClient (miClient pt p)
+  by term fun (pt : Count) (p : Count) (P : VmProg -> MiProg -> Prop) (opP : P vmSnap (snapshot pt p)) (z : P vmSkip miSkip)
+    (seqP : forall (a : VmProg) (b : VmProg) (m : MiProg) (n : MiProg), P a m -> P b n -> P (vmSeq a b) (miSeq m n))
+    (br : forall (g : Count -> Prop) (a : VmProg) (b : VmProg) (m : MiProg) (n : MiProg), VmGuard g -> P a m -> P b n ->
+      P (vmIf g a b) (miIf (vmRead (addN pt p) g) m n))
+    (loop : forall (d : Day) (a : VmProg) (m : MiProg), IsDay d -> P a m -> P (vmRep d a) (miRep d m)) =>
+    loop vmTwice vmTry (miIf (vmRead (addN pt p) vmZero) (snapshot pt p) miSkip)
+      (day_succ (daySucc dayZero) (day_succ dayZero day_zero))
+      (br vmZero vmSnap vmSkip (snapshot pt p) miSkip (fun (x : Count) (hx : IsCount x) => mi_eq zeroN x is_zero hx) opP z)
+theorem vm_client_once : VmExact vmClient zeroN w1 (addV snapCost (addV nilV nilV))
+  by term vm_seq vmTry (vmSeq vmTry vmSkip) zeroN w1 w1 snapCost (addV nilV nilV)
+    (vm_yes vmZero vmSnap vmSkip zeroN w1 snapCost (nat_refl zeroN) (vm_ret w1 snapCost))
+    (vm_seq vmTry vmSkip w1 w1 w1 nilV nilV
+      (vm_no vmZero vmSnap vmSkip w1 w1 nilV (fun (e : EqN zeroN w1) => mi_one_ne (nat_symm zeroN w1 e)) (vm_ret w1 nilV))
+      (vm_ret w1 nilV))
+theorem snap_client_once : forall (pt : Count) (p : Count), IsCount pt -> IsCount p ->
+    miClient pt p snapHot (fun (s : MiState) (c : Vec) => EqN (c miI) w4)
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) =>
+    snap_caller_cost pt p vmClient (miClient pt p) hp hi (vm_client_built pt p) snapHot zeroN is_zero (result_single zeroN)
+      (miClient pt p snapHot (fun (s : MiState) (c : Vec) => EqN (c miI) w4))
+      (fun (y : Count) (t : MiState) (c : Vec) (hy : IsCount y) (r : ResultW (miM t (addN pt p)) y)
+        (v : VmExact vmClient zeroN y c) (m : MiExact (miClient pt p) snapHot t c) =>
+        mi_in (miClient pt p) snapHot t c m (fun (s : MiState) (b : Vec) => EqN (b miI) w4)
+          (vm_out vmClient zeroN y c v (fun (x : Count) (b : Vec) => EqN (b miI) w4)
+            (vm_in vmClient zeroN w1 (addV snapCost (addV nilV nilV)) vm_client_once
+              (fun (x : Count) (b : Vec) => EqN (b miI) w4) (nat_refl w4))))
+
+# The instruction floor is reachable on some (not necessarily all) needed
+# inputs. A globally correct rival can use the prepared registers directly
+# and fall back to the ordinary snapshot everywhere else.
+def SnapPrepared : Count -> Count -> MiState -> Prop := fun (pt : Count) (p : Count) (s : MiState) =>
+  Both (miX s w1 (addN pt p)) (miX s w2 w1)
+def snapShort : Count -> MiProg := fun (pt : Count) => miSeq (miStore pt w1 w2) miFence
+def snapRival : Count -> Count -> MiProg := fun (pt : Count) (p : Count) =>
+  miIf (SnapPrepared pt p) (snapShort pt) (snapshot pt p)
+theorem snap_prepared_guard : forall (pt : Count) (p : Count), IsCount pt -> IsCount p -> MiGuard (SnapPrepared pt p)
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) (s : MiState) (hs : MiValid s)
+    (Z : Prop) (yes : SnapPrepared pt p s -> Z) (no : (SnapPrepared pt p s -> VoidP) -> Z) =>
+    hs Z (fun (x : MiBank (miX s)) (m : MiBank (miM s)) (t : MiBank (miT s)) =>
+      mi_read_dec (miX s w1) (addN pt p) (x w1 is_one) (is_add pt p hp hi) Z
+        (fun (a : miX s w1 (addN pt p)) => mi_read_dec (miX s w2) w1 (x w2 is_two) is_one Z
+          (fun (b : miX s w2 w1) => yes (both_intro (miX s w1 (addN pt p)) (miX s w2 w1) a b))
+          (fun (d : miX s w2 w1 -> VoidP) => no (fun (h : SnapPrepared pt p s) =>
+            d (both_right (miX s w1 (addN pt p)) (miX s w2 w1) h))))
+        (fun (d : miX s w1 (addN pt p) -> VoidP) => no (fun (h : SnapPrepared pt p s) =>
+          d (both_left (miX s w1 (addN pt p)) (miX s w2 w1) h))))
+theorem snap_rival_built : forall (pt : Count) (p : Count), IsCount pt -> IsCount p -> MiBuilt pt (snapRival pt p)
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) (P : MiProg -> Prop)
+    (ops : MiOps pt P) (z : P miSkip) (seqP : forall (a : MiProg) (b : MiProg), P a -> P b -> P (miSeq a b))
+    (br : forall (g : MiState -> Prop) (a : MiProg) (b : MiProg), MiGuard g -> P a -> P b -> P (miIf g a b))
+    (repP : forall (n : Day) (a : MiProg), IsDay n -> P a -> P (miRep n a)) =>
+    br (SnapPrepared pt p) (snapShort pt) (snapshot pt p) (snap_prepared_guard pt p hp hi)
+      (ops (P (snapShort pt))
+        (fun (imm : forall (r : Count) (v : Count), IsCount r -> IsCount v -> P (miLi r v))
+          (inc : forall (r : Count) (a : Count) (v : Count), IsCount r -> IsCount a -> IsCount v -> P (miAdd r a v))
+          (get : forall (r : Count) (a : Count), IsCount r -> IsCount a -> P (miLoad r a))
+          (put : forall (a : Count) (b : Count), IsCount a -> IsCount b -> P (miStore pt a b)) (flush : P miFence) =>
+          seqP (miStore pt w1 w2) miFence (put w1 w2 is_one is_two) flush))
+      (snap_built pt p hp hi P ops z seqP br repP)
+def snapShortPost : MiState -> MiState := fun (s : MiState) => miState (miX s) (miM (miPut w1 w2 s)) miEmpty
+theorem snap_short : forall (pt : Count) (p : Count) (s : MiState), IsCount pt -> IsCount p -> SnapPrepared pt p s ->
+    MiExact (snapShort pt) s (snapShortPost s) (addV snapW fenceC)
+  by term fun (pt : Count) (p : Count) (s : MiState) (hp : IsCount pt) (hi : IsCount p) (h : SnapPrepared pt p s) =>
+    mi_seq (miStore pt w1 w2) miFence s (miPut w1 w2 s) (snapShortPost s) snapW fenceC
+      (mi_yes (fun (t : MiState) => MiHigh pt (miX t w1)) (miStoreC w1 w2 w1) (miStoreC w1 w2 zeroN)
+        s (miPut w1 w2 s) snapW (fun (Z : Prop) (k : forall (i : Count), LeN pt i -> miX s w1 i -> Z) =>
+          k (addN pt p) (nat_le_add_right pt p hp hi) (both_left (miX s w1 (addN pt p)) (miX s w2 w1) h))
+        (mi_ret (miPut w1 w2 s) snapW)) (mi_ret (snapShortPost s) fenceC)
+theorem snap_rival_meets : forall (pt : Count) (p : Count), IsCount pt -> IsCount p -> SnapMeets pt p (snapRival pt p)
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) (s : MiState) (hs : MiValid s) =>
+    both_intro (SnapPrepared pt p s -> snapShort pt s (fun (t : MiState) (c : Vec) => SnapSpec pt p t))
+      ((SnapPrepared pt p s -> VoidP) -> snapshot pt p s (fun (t : MiState) (c : Vec) => SnapSpec pt p t))
+      (fun (h : SnapPrepared pt p s) => mi_in (snapShort pt) s (snapShortPost s) (addV snapW fenceC)
+        (snap_short pt p s hp hi h) (fun (t : MiState) (c : Vec) => SnapSpec pt p t)
+        (both_intro (miM (snapShortPost s) (addN pt p) w1) (SnapCoherent pt p (snapShortPost s))
+          (fun (Z : Prop) (y : miX s w1 (addN pt p) -> miX s w2 w1 -> Z)
+            (n : (miX s w1 (addN pt p) -> VoidP) -> miM s (addN pt p) w1 -> Z) => h Z y)
+          (fun (Z : Prop) (n : miEmpty p zeroN -> Z)
+            (y : forall (v : Count), miM (snapShortPost s) (addN pt p) v -> miEmpty p (succN v) -> Z) => n (nat_refl zeroN))))
+      (fun (d : SnapPrepared pt p s -> VoidP) => snap_meets pt p hp hi s hs)
+def snapPrimed : Count -> Count -> MiState := fun (pt : Count) (p : Count) => snapReady pt p snapHot
+theorem snap_primed : forall (pt : Count) (p : Count), IsCount pt -> IsCount p ->
+    Both (MiValid (snapPrimed pt p)) (SnapNeeded pt p (snapPrimed pt p))
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) =>
+    both_intro (MiValid (snapPrimed pt p)) (SnapNeeded pt p (snapPrimed pt p))
+      (mi_valid (miX (snapPrimed pt p)) miEmpty (miT snapHot)
+        (mi_update (miX (miSet snapHot w1 (EqN (addN pt p)))) (EqN w2) (EqN w1)
+          (mi_update miEmpty (EqN w1) (EqN (addN pt p)) (fun (i : Count) (h : IsCount i) => natural_single zeroN is_zero)
+            (natural_single w1 is_one) (natural_single (addN pt p) (is_add pt p hp hi)))
+          (natural_single w2 is_two) (natural_single w1 is_one))
+        (fun (i : Count) (h : IsCount i) => natural_single zeroN is_zero)
+        (fun (i : Count) (h : IsCount i) => natural_single w1 is_one)) (snap_hot_needed pt p)
+theorem snap_primed_regs : forall (pt : Count) (p : Count), SnapPrepared pt p (snapPrimed pt p)
+  by term fun (pt : Count) (p : Count) =>
+      (both_intro (miX (snapPrimed pt p) w1 (addN pt p)) (miX (snapPrimed pt p) w2 w1) (snap_addr pt p snapHot)
+        (mi_get (miX (snapPrimed pt p) w2) w1 (mi_hit (miX (miSet snapHot w1 (EqN (addN pt p)))) (EqN w2) (EqN w1)
+          w2 w1 (nat_refl w2) (result_single w1))))
+theorem snap_rival_exact : forall (pt : Count) (p : Count), IsCount pt -> IsCount p ->
+    MiExact (snapRival pt p) (snapPrimed pt p) (snapShortPost (snapPrimed pt p)) (addV snapW fenceC)
+  by term fun (pt : Count) (p : Count) (hp : IsCount pt) (hi : IsCount p) =>
+    mi_yes (SnapPrepared pt p) (snapShort pt) (snapshot pt p) (snapPrimed pt p) (snapShortPost (snapPrimed pt p)) (addV snapW fenceC)
+      (snap_primed_regs pt p) (snap_short pt p (snapPrimed pt p) hp hi (snap_primed_regs pt p))
+theorem snap_rival_tight : forall (r : Resource), MiRes r -> EqN (addV snapW fenceC r) (snapMin r)
+  by term fun (r : Resource) (h : MiRes r) => h (fun (i : Resource) => EqN (addV snapW fenceC i) (snapMin i))
+    (nat_refl w2) (nat_refl w1) (nat_refl zeroN) (nat_refl w1) (nat_refl w1)

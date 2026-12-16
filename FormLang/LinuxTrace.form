@@ -1,0 +1,53 @@
+import LinuxTransfer
+
+# No source instruction or PC in the native trace relation. Its only
+# transitions are silent executions of the installed x86 fields.
+def LRoute : Type2 := Count -> MSt -> Count -> MSt -> Prop
+def LStay : LRoute -> Prop := fun (R : LRoute) => forall (p : Count) (s : MSt), R p s p s
+def LMore : LRoute -> LRoute -> Prop := fun (E : LRoute) (R : LRoute) =>
+  forall (p : Count) (s : MSt) (q : Count) (u : MSt) (r : Count) (t : MSt),
+    E p s q u -> R q u r t -> R p s r t
+def LTrace : LRoute -> LRoute := fun (E : LRoute) (p : Count) (s : MSt) (q : Count) (t : MSt) =>
+  forall (R : LRoute), LStay R -> LMore E R -> R p s q t
+
+# Only prefixes that the source can reach from entry need value bounds.
+def LRegular : Count -> Count -> Count -> LImage -> Count -> Fetch -> MSt -> Prop :=
+  fun (w : Count) (lim : Count) (mode : Count) (T : LImage) (base : Count) (F : Fetch) (init : MSt) =>
+  forall (p : Count) (s : MSt) (x : Vec) (i : Instr), Steps F zeroN init p s x -> F p i ->
+    LReady w lim mode (T (lPc base p)) s i
+def LLive : Count -> LRoute -> Fetch -> MSt -> Path :=
+  fun (base : Count) (R : LRoute) (F : Fetch) (init : MSt) (p : Count) (s : MSt) (q : Count) (t : MSt) (cost : Vec) =>
+    forall (x : Vec), Steps F zeroN init p s x -> R (lPc base p) s (lPc base q) t
+
+theorem linux_edge : forall (w : Count) (lim : Count) (mode : Count) (T : LImage) (base : Count)
+    (F : Fetch) (init : MSt), LRegular w lim mode T base F init -> DoI F (LLive base (LTick w lim T) F init)
+  by term fun (w : Count) (lim : Count) (mode : Count) (T : LImage) (base : Count) (F : Fetch) (init : MSt)
+    (h : LRegular w lim mode T base F init)
+    (p : Count) (s : MSt) (i : Instr) (d : Count) (hp : IsCount p) (g : Decided (guardI i s) d)
+    (hd : IsCount (startI (stepI i s d))) (f : F (addN p (startI (stepI i s d))) i)
+    (x : Vec) (r : Steps F zeroN init (addN p (startI (stepI i s d))) s x) =>
+    linux_transfer w lim mode T base (T (lPc base (addN p (startI (stepI i s d))))) s i
+      (h (addN p (startI (stepI i s d))) s x i r f) p d g
+      (fun (bs : LBytes) (cell : T (lPc base (addN p (startI (stepI i s d)))) bs) => cell)
+
+theorem linux_trace : forall (w : Count) (lim : Count) (mode : Count) (T : LImage) (base : Count)
+    (F : Fetch) (init : MSt) (end : Count) (out : MSt) (cost : Vec), LRegular w lim mode T base F init ->
+    Steps F zeroN init end out cost -> LTrace (LTick w lim T) (lPc base zeroN) init (lPc base end) out
+  by term fun (w : Count) (lim : Count) (mode : Count) (T : LImage) (base : Count)
+    (F : Fetch) (init : MSt) (end : Count) (out : MSt) (cost : Vec) (h : LRegular w lim mode T base F init)
+    (run : Steps F zeroN init end out cost) (R : LRoute) (z : LStay R) (j : LMore (LTick w lim T) R) =>
+    run (LLive base R F init)
+      (fun (p : Count) (s : MSt) (x : Vec) (r : Steps F zeroN init p s x) => z (lPc base p) s)
+      (fun (p : Count) (s : MSt) (q : Count) (u : MSt) (y : Vec) (a : Count) (t : MSt) (c : Vec)
+        (e : Edge F p s q u y) (ih : LLive base R F init q u a t c) (x : Vec) (r : Steps F zeroN init p s x) =>
+        j (lPc base p) s (lPc base q) u (lPc base a) t
+          (e (LLive base (LTick w lim T) F init) (linux_edge w lim mode T base F init h) x r)
+          (ih (addV x (addV y nilV)) (steps_trans F zeroN init p s x r q u (addV y nilV)
+            (steps_step F p s q u y q u nilV e (steps_refl F q u))))) nilV (steps_refl F zeroN init)
+
+theorem linux_module : forall (w : Count) (lim : Count) (mode : Count) (T : LImage) (base : Count)
+    (c : Code) (init : MSt) (out : MSt) (cost : Vec), LRegular w lim mode T base (fetch c) init ->
+    MRun c init out cost -> LTrace (LTick w lim T) (lPc base zeroN) init (lPc base (span c)) out
+  by term fun (w : Count) (lim : Count) (mode : Count) (T : LImage) (base : Count)
+    (c : Code) (init : MSt) (out : MSt) (cost : Vec) =>
+    linux_trace w lim mode T base (fetch c) init (pc (span c)) out cost

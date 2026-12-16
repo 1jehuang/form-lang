@@ -1,0 +1,58 @@
+import EmitLinuxReady
+import SelfHostData
+
+# Four independent reads, expressed by elimination of Field.
+def ERead : Regs -> Count -> Count -> Record -> Prop :=
+  fun (m : Regs) (start : Count) (p : Count) (r : Record) =>
+    forall (j : Count) (v : Count), Field r j v -> Reads m (addN start (addN (timesI p w4) j)) v
+
+# The image depends only on raw instruction memory and placement, not
+# on a source instruction, witness run or user-supplied output table.
+def ETable : Type2 := (Count -> Count) -> Count -> Regs -> Count -> Count -> Count -> LImage
+def EInstall : ETable -> Prop := fun (T : ETable) =>
+  forall (R : Count -> Count) (mode : Count) (m : Regs) (start : Count) (len : Count) (base : Count)
+    (p : Count) (r : Record) (bs : LBytes), Within len p -> ERead m start p r ->
+      ESlot R mode (lPc base p) r bs -> T R mode m start len base (lPc base p) bs
+def eImage : ETable :=
+  fun (R : Count -> Count) (mode : Count) (m : Regs) (start : Count) (len : Count) (base : Count)
+    (ip : Count) (bs : LBytes) => forall (T : ETable), EInstall T -> T R mode m start len base ip bs
+
+theorem e_placed : forall (R : Count -> Count) (mode : Count) (m : Regs) (start : Count)
+    (base : Count) (c : Code), Image c -> At m start (assemble c) ->
+    forall (p : Count) (i : Instr), fetch c p i -> EPlace R mode (lPc base p)
+      (eImage R mode m start (span c) base (lPc base p)) i
+  by term fun (R : Count -> Count) (mode : Count) (m : Regs) (start : Count)
+    (base : Count) (c : Code) (im : Image c) (at : At m start (assemble c))
+    (p : Count) (i : Instr) (f : fetch c p i) (bs : LBytes) (h : ESlot R mode (lPc base p) (encode i) bs)
+    (T : ETable) (k : EInstall T) =>
+    k R mode m start (span c) base p (encode i) bs (cell_bound c im p i (fetch_cell c im p i f))
+      (fun (j : Count) (v : Count) (e : Field (encode i) j v) =>
+        at (addN (timesI p w4) j) v (fun (A : Regs) (a : forall (q : Count) (n : Instr) (l : Count) (x : Count),
+          Cell c q n -> Field (encode n) l x -> A (addN (timesI q w4) l) x) =>
+          a p i j v (fetch_cell c im p i f) e)) h
+
+def ELive : (Count -> Count) -> Count -> Count -> Count -> Code -> MSt -> Prop :=
+  fun (R : Count -> Count) (lim : Count) (mode : Count) (base : Count) (c : Code) (s : MSt) =>
+    forall (p : Count) (t : MSt) (x : Vec) (i : Instr), Steps (fetch c) zeroN s p t x -> fetch c p i ->
+      EAdmit R lim mode (lPc base p) t i
+
+theorem emit_linux_regular : forall (R : Count -> Count) (lim : Count) (mode : Count) (m : Regs)
+    (start : Count) (base : Count) (c : Code) (s : MSt), EScale R -> EIncr R -> Image c ->
+    At m start (assemble c) -> ELive R lim mode base c s ->
+    LRegular (eRad R w8) lim mode (eImage R mode m start (span c) base) base (fetch c) s
+  by term fun (R : Count -> Count) (lim : Count) (mode : Count) (m : Regs)
+    (start : Count) (base : Count) (c : Code) (s : MSt) (sc : EScale R) (inc : EIncr R) (im : Image c)
+    (at : At m start (assemble c)) (ok : ELive R lim mode base c s)
+    (p : Count) (t : MSt) (x : Vec) (i : Instr) (reach : Steps (fetch c) zeroN s p t x) (f : fetch c p i) =>
+    e_ready R lim mode (lPc base p) (eImage R mode m start (span c) base (lPc base p)) t i
+      sc (e_limits R inc) (ok p t x i reach f) (e_placed R mode m start base c im at p i f)
+
+theorem emit_linux_module : forall (R : Count -> Count) (lim : Count) (mode : Count) (m : Regs)
+    (start : Count) (base : Count) (c : Code) (s : MSt) (t : MSt) (x : Vec), EScale R -> EIncr R -> Image c ->
+    At m start (assemble c) -> ELive R lim mode base c s -> MRun c s t x ->
+    LTrace (LTick (eRad R w8) lim (eImage R mode m start (span c) base)) (lPc base zeroN) s (lPc base (span c)) t
+  by term fun (R : Count -> Count) (lim : Count) (mode : Count) (m : Regs)
+    (start : Count) (base : Count) (c : Code) (s : MSt) (t : MSt) (x : Vec) (sc : EScale R) (inc : EIncr R)
+    (im : Image c) (at : At m start (assemble c)) (ok : ELive R lim mode base c s) =>
+    linux_module (eRad R w8) lim mode (eImage R mode m start (span c) base) base c s t x
+      (emit_linux_regular R lim mode m start base c s sc inc im at ok)

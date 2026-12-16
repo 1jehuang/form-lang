@@ -1,0 +1,147 @@
+import TenancyLocal
+
+# The bare trace only needs the register projection of li and st.
+# li writes its operand. st reads the register and leaves it unchanged.
+# A is zero, B is one. It suffices to inject one rather than seven.
+
+def tnOne : Count := succN zeroN
+def tnTwo : Count := succN tnOne
+theorem one_not_zero : EqN tnOne zeroN -> VoidP
+  by term fun (h : EqN tnOne zeroN) => nat_not_succ_le_zero zeroN (h (LeN tnOne) (nat_le_refl tnOne))
+def tnId : Count -> Count := fun (a : Count) => a
+def bareReg : Count -> Count -> Count := fun (a : Count) (r : Count) => fun (X : Type1) (f : X -> X) (z : X) =>
+      a X (fun (w : X) => a X f z) (r X f z)
+
+theorem bare_leaks : forall (T : Type2) (O : Type2) (own : O -> T) (S : Type2) (n : O -> S -> S) (s : S) (y : O
+      -> S -> Count) (a : O) (b : O) (ab : TnSame T (own b) (own a) -> VoidP) (li_st : EqN (y a (n b s)) tnOne)
+      (st : EqN (y a s) zeroN) (sec : DataNI T O own S n s y),
+    VoidP
+  by term fun (T : Type2) (O : Type2) (own : O -> T) (S : Type2) (n : O -> S -> S) (s : S) (y : O -> S -> Count)
+      (a : O) (b : O) (ab : TnSame T (own b) (own a) -> VoidP) (li_st : EqN (y a (n b s)) tnOne) (st : EqN (y a
+      s) zeroN) (sec : DataNI T O own S n s y) =>
+    one_not_zero (nat_trans tnOne (y a (n b s)) zeroN (nat_symm (y a (n b s)) tnOne li_st)
+      (nat_trans (y a (n b s)) (y a s) zeroN
+        (sec (own a) (snocH O (startH O) b) (startH O) (cut_skip T O own (own a) (startH O) (startH O) b ab
+          (cut_nil T O own (own a))) a (same_id T (own a))) st))
+
+theorem register_leak : DataNI Count Count tnId Count bareReg zeroN bareReg -> VoidP
+  by term bare_leaks Count Count tnId Count bareReg zeroN bareReg zeroN tnOne one_not_zero (nat_refl tnOne)
+      (nat_refl zeroN)
+
+theorem toy_impossible : forall (R : Type) (charge : Count -> Count -> Cost R) (D : Type2) (who : D -> Count)
+      (tr : Count -> D) (X : Type2) (m : D -> X -> X) (x : X) (v : D -> X -> Count) (w : D -> X -> Cost R) (fee
+      : Cost R) (secure : DataNI Count D who X m x v) (hp : ProvidesBy R Count Count tnId Count bareReg zeroN
+      bareReg charge D who tr X m x v w fee),
+    VoidP
+  by term fun (R : Type) (charge : Count -> Count -> Cost R) (D : Type2) (who : D -> Count) (tr : Count -> D) (X
+      : Type2) (m : D -> X -> X) (x : X) (v : D -> X -> Count) (w : D -> X -> Cost R) (fee : Cost R) (secure :
+      DataNI Count D who X m x v) (hp : ProvidesBy R Count Count tnId Count bareReg zeroN bareReg charge D who
+      tr X m x v w fee) =>
+    no_secure_provides R Count Count tnId Count bareReg zeroN bareReg charge D who tr X m x v w fee
+      register_leak secure hp
+
+# Miss projection of instruction executions. Cold tag = zero, tag A = one,
+# tag B = two. li/st preserve the tag. fl clears it. ld hitting leaves
+# it unchanged. A missing load changes it and pays one. Any branch or
+# loop may choose any finite path. This over-approximates the competitors:
+# even a redundant charged fill of an already present tag is permitted.
+
+def TagPath : forall (i : Count) (j : Count) (misses : Count),
+    Prop :=
+  fun (i : Count) (j : Count) (misses : Count) =>
+    forall (P : Count -> Count -> Count -> Prop) (empty : forall (x : Count), P x x zeroN) (clear : forall (x :
+      Count) (y : Count) (m : Count), P x y m -> P x zeroN m) (fill : forall (x : Count) (y : Count) (m : Count)
+      (v : Count), P x y m -> P x v (succN m)), P i j misses
+
+theorem tag_idle : forall (i : Count),
+    TagPath i i zeroN
+  by term fun (i : Count) =>
+    fun (P : Count -> Count -> Count -> Prop) (empty : forall (x : Count), P x x zeroN) (clear : forall (x :
+      Count) (y : Count) (m : Count), P x y m -> P x zeroN m) (fill : forall (x : Count) (y : Count) (m : Count)
+      (v : Count), P x y m -> P x v (succN m)) => empty i
+
+theorem tag_flush : forall (i : Count) (j : Count) (misses : Count) (p : TagPath i j misses),
+    TagPath i zeroN misses
+  by term fun (i : Count) (j : Count) (misses : Count) (p : TagPath i j misses) =>
+    fun (P : Count -> Count -> Count -> Prop) (empty : forall (x : Count), P x x zeroN) (clear : forall (x :
+      Count) (y : Count) (m : Count), P x y m -> P x zeroN m) (fill : forall (x : Count) (y : Count) (m : Count)
+      (v : Count), P x y m -> P x v (succN m)) => clear i j misses (p P empty clear fill)
+
+theorem tag_fill : forall (i : Count) (j : Count) (misses : Count) (v : Count) (p : TagPath i j misses),
+    TagPath i v (succN misses)
+  by term fun (i : Count) (j : Count) (misses : Count) (v : Count) (p : TagPath i j misses) =>
+    fun (P : Count -> Count -> Count -> Prop) (empty : forall (x : Count), P x x zeroN) (clear : forall (x :
+      Count) (y : Count) (m : Count), P x y m -> P x zeroN m) (fill : forall (x : Count) (y : Count) (m : Count)
+      (v : Count), P x y m -> P x v (succN m)) => fill i j misses v (p P empty clear fill)
+
+theorem tag_append : forall (i : Count) (j : Count) (misses : Count) (gen : IsCount misses) (k : Count) (b :
+      Count) (p : TagPath i j misses) (q : TagPath j k b),
+    TagPath i k (addN b misses)
+  by term fun (i : Count) (j : Count) (misses : Count) (gen : IsCount misses) (k : Count) (b : Count) (p :
+      TagPath i j misses) (q : TagPath j k b) =>
+    q (fun (x : Count) (y : Count) (m : Count) => TagPath i x misses -> TagPath i y (addN m misses))
+      (fun (x : Count) (h : TagPath i x misses) => nat_symm (addN zeroN misses) misses (nat_zero_add misses gen)
+        (TagPath i x) h)
+      (fun (x : Count) (y : Count) (m : Count) (ih : TagPath i x misses -> TagPath i y (addN m misses))
+        (h : TagPath i x misses) => tag_flush i y (addN m misses) (ih h))
+      (fun (x : Count) (y : Count) (m : Count) (v : Count) (ih : TagPath i x misses -> TagPath i y (addN m
+        misses))
+        (h : TagPath i x misses) => tag_fill i y (addN m misses) v (ih h)) p
+
+theorem path_count : forall (i : Count) (j : Count) (misses : Count) (p : TagPath i j misses),
+    IsCount misses
+  by term fun (i : Count) (j : Count) (misses : Count) (p : TagPath i j misses) =>
+    p (fun (x : Count) (y : Count) (m : Count) => IsCount m) (fun (x : Count) => is_zero)
+      (fun (x : Count) (y : Count) (m : Count) (h : IsCount m) => h)
+      (fun (x : Count) (y : Count) (m : Count) (v : Count) => is_succ m)
+
+theorem needs_miss : forall (i : Count) (j : Count) (misses : Count) (target : Count) (cold : EqN zeroN target
+      -> VoidP) (p : TagPath i j misses) (other : EqN i target -> VoidP) (postTag : EqN j target),
+    LeN tnOne misses
+  by term fun (i : Count) (j : Count) (misses : Count) (target : Count) (cold : EqN zeroN target -> VoidP) (p :
+      TagPath i j misses) (other : EqN i target -> VoidP) (postTag : EqN j target) =>
+    both_right (IsCount misses) ((EqN i target -> VoidP) -> EqN j target -> LeN tnOne misses)
+      (p (fun (x : Count) (y : Count) (m : Count) => Both (IsCount m) ((EqN x target -> VoidP) -> EqN y target
+        -> LeN tnOne m))
+        (fun (x : Count) => both_intro (IsCount zeroN) ((EqN x target -> VoidP) -> EqN x target -> LeN tnOne
+          zeroN)
+          is_zero (fun (h : EqN x target -> VoidP) (e : EqN x target) => h e (LeN tnOne zeroN)))
+        (fun (x : Count) (y : Count) (m : Count) (ih : Both (IsCount m) ((EqN x target -> VoidP) -> EqN y target
+          -> LeN tnOne m)) =>
+          both_intro (IsCount m) ((EqN x target -> VoidP) -> EqN zeroN target -> LeN tnOne m)
+            (both_left (IsCount m) ((EqN x target -> VoidP) -> EqN y target -> LeN tnOne m) ih)
+            (fun (h : EqN x target -> VoidP) (e : EqN zeroN target) => cold e (LeN tnOne m)))
+        (fun (x : Count) (y : Count) (m : Count) (v : Count) (ih : Both (IsCount m) ((EqN x target -> VoidP) ->
+          EqN y target -> LeN tnOne m)) =>
+          both_intro (IsCount (succN m)) ((EqN x target -> VoidP) -> EqN v target -> LeN tnOne (succN m))
+            (is_succ m (both_left (IsCount m) ((EqN x target -> VoidP) -> EqN y target -> LeN tnOne m) ih))
+            (fun (h : EqN x target -> VoidP) (e : EqN v target) => nat_succ_le_succ zeroN m
+              (nat_zero_le m (both_left (IsCount m) ((EqN x target -> VoidP) -> EqN y target -> LeN tnOne m)
+                ih))))) other postTag
+
+theorem aba_time : forall (R : Type) (T : Type2) (O : Type2) (own : O -> T) (S : Type2) (n : O -> S -> S) (s :
+      S) (c : O -> S -> Cost R) (a : O) (b : O) (ab : TnSame T (own b) (own a) -> VoidP) (secure : TimeNI R T O
+      own S n s c) (r : R),
+    EqN (c a (n b (n a s)) r) (c a (n a s) r)
+  by term fun (R : Type) (T : Type2) (O : Type2) (own : O -> T) (S : Type2) (n : O -> S -> S) (s : S) (c : O ->
+      S -> Cost R) (a : O) (b : O) (ab : TnSame T (own b) (own a) -> VoidP) (secure : TimeNI R T O own S n s c)
+      (r : R) =>
+    secure (own a) (snocH O (snocH O (startH O) a) b) (snocH O (startH O) a) (cut_skip T O own (own a) (snocH O
+      (startH O) a) (snocH O (startH O) a) b ab (cut_keep T O own (own a) (startH O) (startH O) a (same_id T
+      (own a)) (cut_nil T O own (own a)))) a (same_id T (own a)) r
+
+theorem isolation_price_minimal : forall (R : Type) (T : Type2) (O : Type2) (own : O -> T) (S : Type2) (n : O ->
+      S -> S) (s : S) (c : O -> S -> Cost R) (a : O) (b : O) (ab : TnSame T (own b) (own a) -> VoidP) (secure :
+      TimeNI R T O own S n s c) (r : R) (tag : S -> Count) (target : Count) (cold : EqN zeroN target -> VoidP)
+      (ground : forall (z : S), TagPath (tag z) (tag (n a z)) (c a z r)) (getA : forall (z : S), EqN (tag (n a
+      z)) target) (getB : forall (z : S), EqN (tag (n b z)) target -> VoidP),
+    LeN tnOne (c a (n a s) r)
+  by term fun (R : Type) (T : Type2) (O : Type2) (own : O -> T) (S : Type2) (n : O -> S -> S) (s : S) (c : O ->
+      S -> Cost R) (a : O) (b : O) (ab : TnSame T (own b) (own a) -> VoidP) (secure : TimeNI R T O own S n s c)
+      (r : R) (tag : S -> Count) (target : Count) (cold : EqN zeroN target -> VoidP) (ground : forall (z : S),
+      TagPath (tag z) (tag (n a z)) (c a z r)) (getA : forall (z : S), EqN (tag (n a z)) target) (getB : forall
+      (z : S), EqN (tag (n b z)) target -> VoidP) =>
+    aba_time R T O own S n s c a b ab secure r (LeN tnOne)
+      (needs_miss (tag (n b (n a s))) (tag (n a (n b (n a s)))) (c a (n b (n a s)) r) target cold
+        (ground (n b (n a s))) (getB (n a s)) (getA (n b (n a s))))
+

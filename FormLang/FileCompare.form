@@ -1,0 +1,47 @@
+import FileRead
+
+# The two independent scratch windows need only decode back to their own
+# byte streams. No comparison or relationship between streams is assumed.
+def FWindow : (Count -> HBytes -> HBytes) -> Count -> HBytes -> HBytes -> Prop :=
+  fun (decode : Count -> HBytes -> HBytes) (last : Count) (words : HBytes) (stream : HBytes) =>
+    Both (EqN (hLen words) (succN last)) (HEq (decode (hLen stream) words) stream)
+theorem fileCompare : forall (decode : Count -> HBytes -> HBytes) (last : Count)
+    (left : HBytes) (right : HBytes) (buf : HBytes) (data : HBytes),
+    FWindow decode last left data -> FWindow decode last right buf ->
+    EqN (hLen buf) (hLen data) -> HScan left right -> HEq buf data
+  by term fun (decode : Count -> HBytes -> HBytes) (last : Count)
+    (left : HBytes) (right : HBytes) (buf : HBytes) (data : HBytes)
+    (l : FWindow decode last left data) (r : FWindow decode last right buf)
+    (size : EqN (hLen buf) (hLen data)) (cmp : HScan left right) =>
+    hTrans buf (decode (hLen buf) right) data
+      (hSym (decode (hLen buf) right) buf (both_right (EqN (hLen right) (succN last)) (HEq (decode (hLen buf) right) buf) r))
+      (nat_symm (hLen buf) (hLen data) size (fun (n : Count) => HEq (decode n right) data)
+        (hScanSound left right cmp (fun (w : HBytes) => HEq (decode (hLen data) w) data)
+          (both_right (EqN (hLen left) (succN last)) (HEq (decode (hLen data) left) data) l)))
+
+# A synchronized full-window compare plus a checked pread result constructs
+# HPread. cap is an effective transfer bound, not an assumed full read.
+theorem filePread : forall (r : Count) (decode : Count -> HBytes -> HBytes) (last : Count)
+    (left : HBytes) (right : HBytes) (buf : HBytes) (data : HBytes) (tmp : HBytes) (cap : Count),
+    HArtifact r data -> FWindow decode last left data -> FWindow decode last right buf ->
+    HTake tmp cap buf -> EqN (hLen buf) (hLen data) -> HScan left right -> HPread tmp cap data
+  by term fun (r : Count) (decode : Count -> HBytes -> HBytes) (last : Count)
+    (left : HBytes) (right : HBytes) (buf : HBytes) (data : HBytes) (tmp : HBytes) (cap : Count)
+    (hd : HArtifact r data) (l : FWindow decode last left data) (v : FWindow decode last right buf)
+    (read : HTake tmp cap buf) (size : EqN (hLen buf) (hLen data)) (cmp : HScan left right)
+    (Z : Prop) (k : forall (b : HBytes), HTake tmp cap b -> EqN (hLen b) (hLen data) -> HScan b data -> Z) =>
+    k buf read size (hFrom (HScan buf data) (HEq buf data) (hScanExact (HByte r) buf data hd)
+      (fileCompare decode last left right buf data l v size cmp))
+
+# The width-one and width-four branches run the same unsigned bound
+# loop. Width eight bypasses the loop on host words.
+def FFit : Count -> HBytes -> Prop := fun (limit : Count) => hEvery (fun (x : Count) => LtN x limit)
+theorem fileOctets : forall (r : Count) (ws : HBytes), HList IsCount ws -> FFit r ws -> HArtifact r ws
+  by term fun (r : Count) (ws : HBytes) (h : HList IsCount ws) =>
+    h (fun (v : HBytes) => FFit r v -> HArtifact r v) (fun (z : HTrue) => hEmpty (HByte r))
+      (fun (x : Count) (t : HBytes) (hx : IsCount x) (ih : FFit r t -> HArtifact r t)
+        (u : FFit r (hCons x t)) => u (HArtifact r (hCons x t)) (fun (lt : LtN x r) (rest : FFit r t) =>
+          hPush (HByte r) x t (both_intro (IsCount x) (LtN x r) hx lt) (ih rest)))
+theorem fileNarrow : forall (r : Count) (ws : HBytes) (dump : HBytes) (data : HBytes),
+    IsCount r -> HChunks r ws dump data -> HIff (FFit (hW32 r) ws) (HPack32 r ws data)
+  by term hNarrowExact

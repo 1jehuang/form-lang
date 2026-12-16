@@ -1,0 +1,123 @@
+import LogicSyntax
+
+# Decoded triples in source order (snoc). limit is the common table size.
+def l0 : Count := zeroN
+def l1 : Count := succN l0
+def l2 : Count := succN l1
+def l3 : Count := succN l2
+def l4 : Count := succN l3
+def l5 : Count := succN l4
+def l6 : Count := succN l5
+def l7 : Count := succN l6
+def LSlot : Count -> Count -> Prop := fun (d : Count) (i : Count) => Both (LtN l0 i) (LeN i d)
+def LWire : Type3 := forall (X : Type2), X -> (X -> Count -> Count -> Count -> X) -> X
+def lStart : LWire := fun (X : Type2) (z : X) (p : X -> Count -> Count -> Count -> X) => z
+def lRead : LWire -> Count -> Count -> Count -> LWire := fun (w : LWire) (op : Count) (i : Count) (j : Count)
+    (X : Type2) (z : X) (p : X -> Count -> Count -> Count -> X) => p (w X z p) op i j
+
+# Head first. The ghost C snapshots exactly the prefix at depth d.
+# S is membership in the saved ancestry. n is global, never restored.
+def LStack : Type4 := forall (X : Type3), X -> (LS -> Count -> LC -> LF -> X -> X) -> X
+def lNil : LStack := fun (X : Type3) (z : X) (p : LS -> Count -> LC -> LF -> X -> X) => z
+def lPush : LS -> Count -> LC -> LF -> LStack -> LStack := fun (S : LS) (d : Count) (C : LC) (A : LF) (K : LStack)
+    (X : Type3) (z : X) (p : LS -> Count -> LC -> LF -> X -> X) => p S d C A (K X z p)
+def lRoot : LF -> LStack := fun (R : LF) => lPush lOut l0 lEmpty R lNil
+
+def LStates : Type4 := LWire -> Count -> LStack -> Prop
+def LStepIntro : Count -> LStates -> Prop := fun (limit : Count) (P : LStates) =>
+  forall (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (A : LF) (B : LF),
+    P W n (lPush S d C (lImp A B) K) ->
+    P (lRead W l0 l0 l0) n (lPush S (succN d) (lAdd C d A) B K)
+def LStepSplit : Count -> LStates -> Prop := fun (limit : Count) (P : LStates) =>
+  forall (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (A : LF) (B : LF),
+    P W n (lPush S d C (lAnd A B) K) ->
+    P (lRead W l1 l0 l0) n (lPush S d C A (lPush S d C B K))
+def LStepExact : Count -> LStates -> Prop := fun (limit : Count) (P : LStates) =>
+  forall (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (G : LF) (i : Count),
+    P W n (lPush S d C G K) -> LSlot d i -> C i G ->
+    P (lRead W l2 i l0) n K
+def LStepApply : Count -> LStates -> Prop := fun (limit : Count) (P : LStates) =>
+  forall (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (A : LF) (G : LF) (i : Count),
+    P W n (lPush S d C G K) -> LSlot d i -> C i (lImp A G) ->
+    P (lRead W l3 i l0) n (lPush S d C A K)
+def LStepCases : Count -> LStates -> Prop := fun (limit : Count) (P : LStates) =>
+  forall (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (A : LF) (B : LF) (G : LF) (i : Count),
+    P W n (lPush S d C G K) -> LSlot d i -> C i (lAnd A B) ->
+    P (lRead W l4 i l0) n (lPush S (succN (succN d)) (lAdd (lAdd C d A) (succN d) B) G K)
+def LStepMp : Count -> LStates -> Prop := fun (limit : Count) (P : LStates) =>
+  forall (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (A : LF) (B : LF) (G : LF) (i : Count) (j : Count),
+    P W n (lPush S d C G K) -> LSlot d i -> C i (lImp A B) -> LSlot d j -> C j A ->
+    P (lRead W l5 i j) n (lPush S (succN d) (lAdd C d B) G K)
+def LStepGen : Count -> LStates -> Prop := fun (limit : Count) (P : LStates) =>
+  forall (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (b : LBody),
+    P W n (lPush S d C (lAll b) K) -> LSlot limit (succN n) ->
+    P (lRead W l6 l0 (succN n)) (succN n) (lPush (lEnter S (succN n)) d C (lInst b (succN n)) K)
+def LStepAt : Count -> LStates -> Prop := fun (limit : Count) (P : LStates) =>
+  forall (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (b : LBody) (G : LF) (i : Count) (j : Count),
+    P W n (lPush S d C G K) -> LSlot d i -> C i (lAll b) -> LSlot limit j -> S j ->
+    P (lRead W l7 i j) n (lPush S (succN d) (lAdd C d (lInst b j)) G K)
+
+# The least prefix graph. There is no move from the empty stack.
+def LTrace : Count -> LF -> LStates := fun (limit : Count) (R : LF) (W : LWire) (n : Count) (K : LStack) =>
+  forall (P : LStates), P lStart l0 (lRoot R) ->
+    LStepIntro limit P ->
+    LStepSplit limit P ->
+    LStepExact limit P ->
+    LStepApply limit P ->
+    LStepCases limit P ->
+    LStepMp limit P ->
+    LStepGen limit P ->
+    LStepAt limit P -> P W n K
+def LAccept : Count -> LF -> LWire -> Prop := fun (limit : Count) (R : LF) (W : LWire) =>
+  forall (Z : Prop), (forall (n : Count), LTrace limit R W n lNil -> Z) -> Z
+
+theorem l_start : forall (limit : Count) (R : LF), LTrace limit R lStart l0 (lRoot R)
+  by term fun (limit : Count) (R : LF) (P : LStates) (initial : P lStart l0 (lRoot R)) (onIntro : LStepIntro limit P) (onSplit : LStepSplit limit P) (onExact : LStepExact limit P) (onApply : LStepApply limit P) (onCases : LStepCases limit P) (onMp : LStepMp limit P) (onGen : LStepGen limit P) (onAt : LStepAt limit P) => initial
+theorem l_step_Intro : forall (limit : Count) (R : LF), LStepIntro limit (LTrace limit R)
+  by term fun (limit : Count) (R : LF)
+    (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (A : LF) (B : LF)
+    (prev : LTrace limit R W n (lPush S d C (lImp A B) K))
+    (P : LStates) (initial : P lStart l0 (lRoot R)) (onIntro : LStepIntro limit P) (onSplit : LStepSplit limit P) (onExact : LStepExact limit P) (onApply : LStepApply limit P) (onCases : LStepCases limit P) (onMp : LStepMp limit P) (onGen : LStepGen limit P) (onAt : LStepAt limit P) =>
+    onIntro W n S d C K A B (prev P initial onIntro onSplit onExact onApply onCases onMp onGen onAt)
+theorem l_step_Split : forall (limit : Count) (R : LF), LStepSplit limit (LTrace limit R)
+  by term fun (limit : Count) (R : LF)
+    (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (A : LF) (B : LF)
+    (prev : LTrace limit R W n (lPush S d C (lAnd A B) K))
+    (P : LStates) (initial : P lStart l0 (lRoot R)) (onIntro : LStepIntro limit P) (onSplit : LStepSplit limit P) (onExact : LStepExact limit P) (onApply : LStepApply limit P) (onCases : LStepCases limit P) (onMp : LStepMp limit P) (onGen : LStepGen limit P) (onAt : LStepAt limit P) =>
+    onSplit W n S d C K A B (prev P initial onIntro onSplit onExact onApply onCases onMp onGen onAt)
+theorem l_step_Exact : forall (limit : Count) (R : LF), LStepExact limit (LTrace limit R)
+  by term fun (limit : Count) (R : LF)
+    (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (G : LF) (i : Count)
+    (prev : LTrace limit R W n (lPush S d C G K)) (ix : LSlot d i) (hi : C i G)
+    (P : LStates) (initial : P lStart l0 (lRoot R)) (onIntro : LStepIntro limit P) (onSplit : LStepSplit limit P) (onExact : LStepExact limit P) (onApply : LStepApply limit P) (onCases : LStepCases limit P) (onMp : LStepMp limit P) (onGen : LStepGen limit P) (onAt : LStepAt limit P) =>
+    onExact W n S d C K G i (prev P initial onIntro onSplit onExact onApply onCases onMp onGen onAt) ix hi
+theorem l_step_Apply : forall (limit : Count) (R : LF), LStepApply limit (LTrace limit R)
+  by term fun (limit : Count) (R : LF)
+    (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (A : LF) (G : LF) (i : Count)
+    (prev : LTrace limit R W n (lPush S d C G K)) (ix : LSlot d i) (hi : C i (lImp A G))
+    (P : LStates) (initial : P lStart l0 (lRoot R)) (onIntro : LStepIntro limit P) (onSplit : LStepSplit limit P) (onExact : LStepExact limit P) (onApply : LStepApply limit P) (onCases : LStepCases limit P) (onMp : LStepMp limit P) (onGen : LStepGen limit P) (onAt : LStepAt limit P) =>
+    onApply W n S d C K A G i (prev P initial onIntro onSplit onExact onApply onCases onMp onGen onAt) ix hi
+theorem l_step_Cases : forall (limit : Count) (R : LF), LStepCases limit (LTrace limit R)
+  by term fun (limit : Count) (R : LF)
+    (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (A : LF) (B : LF) (G : LF) (i : Count)
+    (prev : LTrace limit R W n (lPush S d C G K)) (ix : LSlot d i) (hi : C i (lAnd A B))
+    (P : LStates) (initial : P lStart l0 (lRoot R)) (onIntro : LStepIntro limit P) (onSplit : LStepSplit limit P) (onExact : LStepExact limit P) (onApply : LStepApply limit P) (onCases : LStepCases limit P) (onMp : LStepMp limit P) (onGen : LStepGen limit P) (onAt : LStepAt limit P) =>
+    onCases W n S d C K A B G i (prev P initial onIntro onSplit onExact onApply onCases onMp onGen onAt) ix hi
+theorem l_step_Mp : forall (limit : Count) (R : LF), LStepMp limit (LTrace limit R)
+  by term fun (limit : Count) (R : LF)
+    (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (A : LF) (B : LF) (G : LF) (i : Count) (j : Count)
+    (prev : LTrace limit R W n (lPush S d C G K)) (ix : LSlot d i) (hi : C i (lImp A B)) (jx : LSlot d j) (hj : C j A)
+    (P : LStates) (initial : P lStart l0 (lRoot R)) (onIntro : LStepIntro limit P) (onSplit : LStepSplit limit P) (onExact : LStepExact limit P) (onApply : LStepApply limit P) (onCases : LStepCases limit P) (onMp : LStepMp limit P) (onGen : LStepGen limit P) (onAt : LStepAt limit P) =>
+    onMp W n S d C K A B G i j (prev P initial onIntro onSplit onExact onApply onCases onMp onGen onAt) ix hi jx hj
+theorem l_step_Gen : forall (limit : Count) (R : LF), LStepGen limit (LTrace limit R)
+  by term fun (limit : Count) (R : LF)
+    (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (b : LBody)
+    (prev : LTrace limit R W n (lPush S d C (lAll b) K)) (ok : LSlot limit (succN n))
+    (P : LStates) (initial : P lStart l0 (lRoot R)) (onIntro : LStepIntro limit P) (onSplit : LStepSplit limit P) (onExact : LStepExact limit P) (onApply : LStepApply limit P) (onCases : LStepCases limit P) (onMp : LStepMp limit P) (onGen : LStepGen limit P) (onAt : LStepAt limit P) =>
+    onGen W n S d C K b (prev P initial onIntro onSplit onExact onApply onCases onMp onGen onAt) ok
+theorem l_step_At : forall (limit : Count) (R : LF), LStepAt limit (LTrace limit R)
+  by term fun (limit : Count) (R : LF)
+    (W : LWire) (n : Count) (S : LS) (d : Count) (C : LC) (K : LStack) (b : LBody) (G : LF) (i : Count) (j : Count)
+    (prev : LTrace limit R W n (lPush S d C G K)) (ix : LSlot d i) (hi : C i (lAll b)) (ok : LSlot limit j) (live : S j)
+    (P : LStates) (initial : P lStart l0 (lRoot R)) (onIntro : LStepIntro limit P) (onSplit : LStepSplit limit P) (onExact : LStepExact limit P) (onApply : LStepApply limit P) (onCases : LStepCases limit P) (onMp : LStepMp limit P) (onGen : LStepGen limit P) (onAt : LStepAt limit P) =>
+    onAt W n S d C K b G i j (prev P initial onIntro onSplit onExact onApply onCases onMp onGen onAt) ix hi ok live

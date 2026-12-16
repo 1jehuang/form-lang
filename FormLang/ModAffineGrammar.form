@@ -1,0 +1,118 @@
+import ModAffineExec
+
+# Lockstep derivations index the encoded records, exact semantics and
+# modular semantics together. No test or bound on intermediate totals.
+
+def MaCodeP : Type3 := Words -> Count -> AfState -> AfState -> Prop
+def MaLoad : Count -> MaCodeP -> Prop := fun (m : Count) (P : MaCodeP) =>
+  forall (w : Words) (n : Count) (s : AfState) (t : AfState) (d : Count) (v : Count), P w n s t -> AfReg d -> AfLiteral v ->
+  P (afPush w (li d v)) (succN n) (afStep s (li d v)) (afStep t (li d v))
+def MaPlus : Count -> MaCodeP -> Prop := fun (m : Count) (P : MaCodeP) =>
+  forall (w : Words) (n : Count) (s : AfState) (t : AfState) (d : Count) (i : Count) (j : Count), P w n s t -> AfReg d -> AfReg i -> AfReg j ->
+  P (afPush w (addI d i j)) (succN n) (afStep s (addI d i j)) (maAddI m t d i j)
+def MaCode : Count -> MaCodeP := fun (m : Count) (w : Words) (n : Count) (s : AfState) (t : AfState) =>
+  forall (P : MaCodeP), P afNil zeroN afStart (maStart m) -> MaLoad m P -> MaPlus m P -> P w n s t
+theorem ma_empty_code : forall (m : Count), MaCode m afNil zeroN afStart (maStart m)
+  by term fun (m : Count) (P : MaCodeP) (z : P afNil zeroN afStart (maStart m)) (l : MaLoad m P) (a : MaPlus m P) => z
+theorem ma_push_load : forall (m : Count), MaLoad m (MaCode m)
+  by term fun (m : Count) (w : Words) (n : Count) (s : AfState) (t : AfState) (d : Count) (v : Count)
+    (c : MaCode m w n s t) (r0 : AfReg d) (r1 : AfLiteral v)
+    (P : MaCodeP) (z : P afNil zeroN afStart (maStart m)) (l : MaLoad m P) (a : MaPlus m P) =>
+    l w n s t d v (c P z l a) r0 r1
+theorem ma_push_plus : forall (m : Count), MaPlus m (MaCode m)
+  by term fun (m : Count) (w : Words) (n : Count) (s : AfState) (t : AfState) (d : Count) (i : Count) (j : Count)
+    (c : MaCode m w n s t) (r0 : AfReg d) (r1 : AfReg i) (r2 : AfReg j)
+    (P : MaCodeP) (z : P afNil zeroN afStart (maStart m)) (l : MaLoad m P) (a : MaPlus m P) =>
+    a w n s t d i j (c P z l a) r0 r1 r2
+theorem ma_code : forall (m : Count) (w : Words) (n : Count) (s : AfState) (t : AfState),
+    PowTwo sys64 m -> MaCode m w n s t -> MaInv m s t
+  by term fun (m : Count) (w : Words) (n : Count) (s : AfState) (t : AfState) (h : PowTwo sys64 m) (c : MaCode m w n s t) =>
+    c (fun (w : Words) (n : Count) (s : AfState) (t : AfState) => MaInv m s t) (ma_start m (ma_width m h))
+      (fun (w : Words) (n : Count) (s : AfState) (t : AfState) (d : Count) (v : Count) => ma_li m s t d v h)
+      (fun (w : Words) (n : Count) (s : AfState) (t : AfState) (d : Count) (i : Count) (j : Count) => ma_addI m s t d i j (ma_width m h))
+
+# Every original derivation has a simultaneous run, regardless of its safety history.
+def MaHasCode : Count -> AfCodeP := fun (m : Count) (w : Words) (n : Count) (s : AfState) (p : AfSafe) =>
+  forall (Z : Prop), (forall (t : AfState), MaCode m w n s t -> Z) -> Z
+theorem ma_cover_code : forall (m : Count) (w : Words) (n : Count) (s : AfState) (p : AfSafe),
+    AfCode w n s p -> MaHasCode m w n s p
+  by term fun (m : Count) (w : Words) (n : Count) (s : AfState) (p : AfSafe) (c : AfCode w n s p) =>
+    c (MaHasCode m)
+      (fun (Z : Prop) (k : forall (t : AfState), MaCode m afNil zeroN afStart t -> Z) => k (maStart m) (ma_empty_code m))
+      (fun (w : Words) (n : Count) (s : AfState) (p : AfSafe) (d : Count) (v : Count)
+        (ih : MaHasCode m w n s p) (r0 : AfReg d) (r1 : AfLiteral v)
+        (Z : Prop) (k : forall (t : AfState), MaCode m (afPush w (li d v)) (succN n) (afStep s (li d v)) t -> Z) =>
+        ih Z (fun (t : AfState) (b : MaCode m w n s t) =>
+          k (afStep t (li d v)) (ma_push_load m w n s t d v b r0 r1)))
+      (fun (w : Words) (n : Count) (s : AfState) (p : AfSafe) (d : Count) (i : Count) (j : Count)
+        (ih : MaHasCode m w n s p) (r0 : AfReg d) (r1 : AfReg i) (r2 : AfReg j)
+        (Z : Prop) (k : forall (t : AfState), MaCode m (afPush w (addI d i j)) (succN n) (afStep s (addI d i j)) t -> Z) =>
+        ih Z (fun (t : AfState) (b : MaCode m w n s t) =>
+          k (maAddI m t d i j) (ma_push_plus m w n s t d i j b r0 r1 r2)))
+
+# RHS terms read only the initial coordinates. Accumulate modulo m.
+def MaAccum : Count -> AfVal -> MaRead -> Prop := fun (m : Count) (f : AfVal) (u : MaRead) =>
+  Both (AfLinear f) (MaTracks m u f)
+theorem ma_zero : forall (m : Count), MaWidth m -> MaAccum m (afK zeroN) (maVal m (afK zeroN))
+  by term fun (m : Count) (h : MaWidth m) => both_intro (AfLinear (afK zeroN)) (MaTracks m (maVal m (afK zeroN)) (afK zeroN))
+    (af_const zeroN is_zero) (ma_val m (afK zeroN) h (af_const zeroN is_zero))
+theorem ma_append : forall (m : Count) (f : AfVal) (u : MaRead) (g : AfVal), MaWidth m -> MaAccum m f u -> AfLinear g ->
+    MaAccum m (afAdd f g) (maPlus m u (maVal m g))
+  by term fun (m : Count) (f : AfVal) (u : MaRead) (g : AfVal) (h : MaWidth m) (a : MaAccum m f u) (b : AfLinear g) =>
+    a (MaAccum m (afAdd f g) (maPlus m u (maVal m g))) (fun (l : AfLinear f) (p : MaTracks m u f) =>
+      both_intro (AfLinear (afAdd f g)) (MaTracks m (maPlus m u (maVal m g)) (afAdd f g))
+        (af_add f g l b) (ma_plus m u (maVal m g) f g h l b p (ma_val m g h b)))
+theorem ma_lit : forall (m : Count) (f : AfVal) (u : MaRead) (v : Count), MaWidth m -> MaAccum m f u -> AfLiteral v ->
+    MaAccum m (afAdd f (afK v)) (maPlus m u (maVal m (afK v)))
+  by term fun (m : Count) (f : AfVal) (u : MaRead) (v : Count) (h : MaWidth m) (a : MaAccum m f u) (b : AfLiteral v) =>
+    ma_append m f u (afK v) h a (af_const v (both_left (IsCount v) (SysWord v) b))
+theorem ma_var : forall (m : Count) (f : AfVal) (u : MaRead) (i : Count), MaWidth m -> MaAccum m f u -> AfReg i ->
+    MaAccum m (afAdd f (afX i)) (maPlus m u (maVal m (afX i)))
+  by term fun (m : Count) (f : AfVal) (u : MaRead) (i : Count) (h : MaWidth m) (a : MaAccum m f u) (b : AfReg i) =>
+    ma_append m f u (afX i) h a (af_input i b)
+def MaTermsP : Type3 := Words -> Count -> AfVal -> MaRead -> Prop
+def MaLit : Count -> MaTermsP -> Prop := fun (m : Count) (P : MaTermsP) =>
+  forall (w : Words) (n : Count) (f : AfVal) (u : MaRead) (v : Count), P w n f u -> AfLiteral v ->
+  P (afPair w zeroN v) (succN n) (afAdd f (afK v)) (maPlus m u (maVal m (afK v)))
+def MaVar : Count -> MaTermsP -> Prop := fun (m : Count) (P : MaTermsP) =>
+  forall (w : Words) (n : Count) (f : AfVal) (u : MaRead) (i : Count), P w n f u -> AfReg i ->
+  P (afPair w w1 i) (succN n) (afAdd f (afX i)) (maPlus m u (maVal m (afX i)))
+def MaTerms : Count -> MaTermsP := fun (m : Count) (w : Words) (n : Count) (f : AfVal) (u : MaRead) =>
+  forall (P : MaTermsP), P afNil zeroN (afK zeroN) (maVal m (afK zeroN)) -> MaLit m P -> MaVar m P -> P w n f u
+theorem ma_empty_terms : forall (m : Count), MaTerms m afNil zeroN (afK zeroN) (maVal m (afK zeroN))
+  by term fun (m : Count) (P : MaTermsP) (z : P afNil zeroN (afK zeroN) (maVal m (afK zeroN))) (l : MaLit m P) (a : MaVar m P) => z
+theorem ma_push_lit : forall (m : Count), MaLit m (MaTerms m)
+  by term fun (m : Count) (w : Words) (n : Count) (f : AfVal) (u : MaRead) (v : Count)
+    (c : MaTerms m w n f u) (r0 : AfLiteral v)
+    (P : MaTermsP) (z : P afNil zeroN (afK zeroN) (maVal m (afK zeroN))) (l : MaLit m P) (a : MaVar m P) =>
+    l w n f u v (c P z l a) r0
+theorem ma_push_var : forall (m : Count), MaVar m (MaTerms m)
+  by term fun (m : Count) (w : Words) (n : Count) (f : AfVal) (u : MaRead) (i : Count)
+    (c : MaTerms m w n f u) (r0 : AfReg i)
+    (P : MaTermsP) (z : P afNil zeroN (afK zeroN) (maVal m (afK zeroN))) (l : MaLit m P) (a : MaVar m P) =>
+    a w n f u i (c P z l a) r0
+theorem ma_terms : forall (m : Count) (w : Words) (n : Count) (f : AfVal) (u : MaRead),
+    PowTwo sys64 m -> MaTerms m w n f u -> MaAccum m f u
+  by term fun (m : Count) (w : Words) (n : Count) (f : AfVal) (u : MaRead) (h : PowTwo sys64 m) (c : MaTerms m w n f u) =>
+    c (fun (w : Words) (n : Count) (f : AfVal) (u : MaRead) => MaAccum m f u) (ma_zero m (ma_width m h))
+      (fun (w : Words) (n : Count) (f : AfVal) (u : MaRead) (v : Count) => ma_lit m f u v (ma_width m h))
+      (fun (w : Words) (n : Count) (f : AfVal) (u : MaRead) (i : Count) => ma_var m f u i (ma_width m h))
+
+# Every original derivation has a simultaneous run, regardless of its safety history.
+def MaHasTerms : Count -> AfTermsP := fun (m : Count) (w : Words) (n : Count) (f : AfVal) (p : AfSafe) =>
+  forall (Z : Prop), (forall (u : MaRead), MaTerms m w n f u -> Z) -> Z
+theorem ma_cover_terms : forall (m : Count) (w : Words) (n : Count) (f : AfVal) (p : AfSafe),
+    AfTerms w n f p -> MaHasTerms m w n f p
+  by term fun (m : Count) (w : Words) (n : Count) (f : AfVal) (p : AfSafe) (c : AfTerms w n f p) =>
+    c (MaHasTerms m)
+      (fun (Z : Prop) (k : forall (u : MaRead), MaTerms m afNil zeroN (afK zeroN) u -> Z) => k (maVal m (afK zeroN)) (ma_empty_terms m))
+      (fun (w : Words) (n : Count) (f : AfVal) (p : AfSafe) (v : Count)
+        (ih : MaHasTerms m w n f p) (r0 : AfLiteral v)
+        (Z : Prop) (k : forall (u : MaRead), MaTerms m (afPair w zeroN v) (succN n) (afAdd f (afK v)) u -> Z) =>
+        ih Z (fun (u : MaRead) (b : MaTerms m w n f u) =>
+          k (maPlus m u (maVal m (afK v))) (ma_push_lit m w n f u v b r0)))
+      (fun (w : Words) (n : Count) (f : AfVal) (p : AfSafe) (i : Count)
+        (ih : MaHasTerms m w n f p) (r0 : AfReg i)
+        (Z : Prop) (k : forall (u : MaRead), MaTerms m (afPair w w1 i) (succN n) (afAdd f (afX i)) u -> Z) =>
+        ih Z (fun (u : MaRead) (b : MaTerms m w n f u) =>
+          k (maPlus m u (maVal m (afX i))) (ma_push_var m w n f u i b r0)))

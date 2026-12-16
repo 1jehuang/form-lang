@@ -1,0 +1,125 @@
+import TenancyToy
+
+# The toy register is overwritten by every operation before being returned.
+# Keep memory and the shared tag. A get uses the identity on the word and
+# sets the tag. A put uses a constant and leaves the tag unchanged.
+
+def ToyState : forall (T : Type2),
+    Type2 :=
+  fun (T : Type2) =>
+    ((T -> Count) -> Count -> Count) -> Count
+
+def toyState : forall (T : Type2) (m : T -> Count) (tag : Count),
+    ToyState T :=
+  fun (T : Type2) (m : T -> Count) (tag : Count) =>
+    fun (k : (T -> Count) -> Count -> Count) => k m tag
+
+def toyWord : forall (T : Type2) (s : ToyState T) (u : T),
+    Count :=
+  fun (T : Type2) (s : ToyState T) (u : T) =>
+    s (fun (m : T -> Count) (tag : Count) => m u)
+
+def toyTag : forall (T : Type2) (s : ToyState T),
+    Count :=
+  fun (T : Type2) (s : ToyState T) =>
+    s (fun (m : T -> Count) (tag : Count) => tag)
+
+def toyResult : forall (T : Type2) (O : Type2) (own : O -> T) (word : O -> Count -> Count) (e : O) (s : ToyState
+      T),
+    Count :=
+  fun (T : Type2) (O : Type2) (own : O -> T) (word : O -> Count -> Count) (e : O) (s : ToyState T) =>
+    word e (toyWord T s (own e))
+
+def toyStep : forall (T : Type2) (O : Type2) (own : O -> T) (word : O -> Count -> Count) (tag : O -> Count ->
+      Count) (write : (T -> Count) -> T -> Count -> T -> Count) (e : O) (s : ToyState T),
+    ToyState T :=
+  fun (T : Type2) (O : Type2) (own : O -> T) (word : O -> Count -> Count) (tag : O -> Count -> Count) (write :
+      (T -> Count) -> T -> Count -> T -> Count) (e : O) (s : ToyState T) =>
+    toyState T (write (toyWord T s) (own e) (toyResult T O own word e s)) (tag e (toyTag T s))
+
+theorem kview : forall (T : Type2) (O : Type2) (own : O -> T) (word : O -> Count -> Count) (tag : O -> Count ->
+      Count) (write : (T -> Count) -> T -> Count -> T -> Count) (s : ToyState T) (hit : forall (k : T -> Count)
+      (a : T) (b : Count), TnSame Count (write k a b a) b) (miss : forall (k : T -> Count) (a : T) (b : Count)
+      (u : T), (TnSame T a u -> VoidP) -> TnSame Count (write k a b u) (k u)) (u : T) (t : History O) (p :
+      History O) (g : TnCut T O own u t p),
+    EqN (toyWord T (t (ToyState T) (toyStep T O own word tag write) s) u) (toyWord T (p (ToyState T) (toyStep T
+      O own word tag write) s) u)
+  by term fun (T : Type2) (O : Type2) (own : O -> T) (word : O -> Count -> Count) (tag : O -> Count -> Count)
+      (write : (T -> Count) -> T -> Count -> T -> Count) (s : ToyState T) (hit : forall (k : T -> Count) (a : T)
+      (b : Count), TnSame Count (write k a b a) b) (miss : forall (k : T -> Count) (a : T) (b : Count) (u : T),
+      (TnSame T a u -> VoidP) -> TnSame Count (write k a b u) (k u)) (u : T) (t : History O) (p : History O) (g
+      : TnCut T O own u t p) =>
+    purge_sim T O own (ToyState T) (toyStep T O own word tag write) s (ToyState T) (toyStep T O own word tag
+      write) s u
+      (fun (b : ToyState T) (d : ToyState T) => EqN (toyWord T b u) (toyWord T d u)) (nat_refl (toyWord T s u))
+      (fun (a : O) (b : ToyState T) (d : ToyState T) (h : TnSame T (own a) u) =>
+        h (fun (v : T) => EqN (toyWord T b v) (toyWord T d v) ->
+          EqN (toyWord T ((toyStep T O own word tag write) a b) v) (toyWord T ((toyStep T O own word tag write)
+            a d) v))
+          (fun (ih : EqN (toyWord T b (own a)) (toyWord T d (own a))) =>
+            nat_trans (toyWord T ((toyStep T O own word tag write) a b) (own a)) ((toyResult T O own word) a b)
+              (toyWord T ((toyStep T O own word tag write) a d) (own a))
+              (hit (toyWord T b) (own a) ((toyResult T O own word) a b))
+              (nat_trans ((toyResult T O own word) a b) ((toyResult T O own word) a d) (toyWord T ((toyStep T O
+                own word tag write) a d) (own a))
+                (nat_congr (word a) (toyWord T b (own a)) (toyWord T d (own a)) ih)
+                (nat_symm (toyWord T ((toyStep T O own word tag write) a d) (own a)) ((toyResult T O own word) a
+                  d) (hit (toyWord T d) (own a) ((toyResult T O own word) a d))))))
+      (fun (a : O) (b : ToyState T) (d : ToyState T) (h : TnSame T (own a) u -> VoidP)
+        (ih : EqN (toyWord T b u) (toyWord T d u)) =>
+        nat_trans (toyWord T ((toyStep T O own word tag write) a b) u) (toyWord T b u) (toyWord T d u)
+          (miss (toyWord T b) (own a) ((toyResult T O own word) a b) u h) ih) t p g
+
+theorem dataK_ni : forall (T : Type2) (O : Type2) (own : O -> T) (word : O -> Count -> Count) (tag : O -> Count
+      -> Count) (write : (T -> Count) -> T -> Count -> T -> Count) (s : ToyState T) (hit : forall (k : T ->
+      Count) (a : T) (b : Count), TnSame Count (write k a b a) b) (miss : forall (k : T -> Count) (a : T) (b :
+      Count) (u : T), (TnSame T a u -> VoidP) -> TnSame Count (write k a b u) (k u)),
+    DataNI T O own (ToyState T) (toyStep T O own word tag write) s (toyResult T O own word)
+  by term fun (T : Type2) (O : Type2) (own : O -> T) (word : O -> Count -> Count) (tag : O -> Count -> Count)
+      (write : (T -> Count) -> T -> Count -> T -> Count) (s : ToyState T) (hit : forall (k : T -> Count) (a : T)
+      (b : Count), TnSame Count (write k a b a) b) (miss : forall (k : T -> Count) (a : T) (b : Count) (u : T),
+      (TnSame T a u -> VoidP) -> TnSame Count (write k a b u) (k u)) =>
+    fun (u : T) (t : History O) (p : History O) (g : TnCut T O own u t p) (e : O) (he : TnSame T (own e) u) =>
+      nat_congr (word e)
+      (toyWord T (t (ToyState T) (toyStep T O own word tag write) s) (own e)) (toyWord T (p (ToyState T)
+        (toyStep T O own word tag write) s) (own e))
+      (kview T O own word tag write s hit miss (own e) t p
+        (same_rev T (own e) u he (fun (v : T) => TnCut T O own v t p) g))
+
+theorem secureK_ni : forall (R : Type) (T : Type2) (O : Type2) (own : O -> T) (word : O -> Count -> Count) (tag
+      : O -> Count -> Count) (write : (T -> Count) -> T -> Count -> T -> Count) (s : ToyState T) (hit : forall
+      (k : T -> Count) (a : T) (b : Count), TnSame Count (write k a b a) b) (miss : forall (k : T -> Count) (a :
+      T) (b : Count) (u : T), (TnSame T a u -> VoidP) -> TnSame Count (write k a b u) (k u)) (price : O -> Cost
+      R),
+    IncludedNI R T O own (ToyState T) (toyStep T O own word tag write) s (toyResult T O own word) (fun (e : O)
+      (b : ToyState T) => price e)
+  by term fun (R : Type) (T : Type2) (O : Type2) (own : O -> T) (word : O -> Count -> Count) (tag : O -> Count
+      -> Count) (write : (T -> Count) -> T -> Count -> T -> Count) (s : ToyState T) (hit : forall (k : T ->
+      Count) (a : T) (b : Count), TnSame Count (write k a b a) b) (miss : forall (k : T -> Count) (a : T) (b :
+      Count) (u : T), (TnSame T a u -> VoidP) -> TnSame Count (write k a b u) (k u)) (price : O -> Cost R) =>
+    both_intro (DataNI T O own (ToyState T) (toyStep T O own word tag write) s (toyResult T O own word)) (TimeNI
+      R T O own (ToyState T) (toyStep T O own word tag write) s (fun (e : O) (b : ToyState T) => price e))
+      (dataK_ni T O own word tag write s hit miss)
+      (fun (u : T) (t : History O) (p : History O) (g : TnCut T O own u t p) (e : O) (he : TnSame T (own e) u)
+        (r : R) => nat_refl (price e r))
+
+# Two get operations, initially B is cached. The miss coordinate for
+# A is one exactly when the shared tag is B. Use the involution 1-x for
+# B's miss on these two tags. This reachable example has no empty tag.
+
+def getTag : Count -> Count -> Count := fun (a : Count) (old : Count) => a
+def getBitMiss : Count -> Count -> Count := fun (a : Count) (old : Count) (X : Type1) (f : X -> X) (z : X) =>
+  a X (fun (w : X) => old X (fun (v : X) => z) (f z)) (old X f z)
+def getBitPrice : Count -> Count -> Cost Prop := fun (a : Count) (old : Count) (r : Prop) => getBitMiss a old
+def alwaysMiss : Count -> Count -> Cost Prop := fun (a : Count) (old : Count) (r : Prop) => tnOne
+
+theorem bare_warm_free : EqN (getBitMiss zeroN (getTag zeroN tnOne)) zeroN
+  by term nat_refl zeroN
+theorem secureK_miss : TimeNI Prop Count Count tnId Count getTag tnOne alwaysMiss
+  by term fun (u : Count) (t : History Count) (p : History Count) (g : TnCut Count Count tnId u t p)
+    (e : Count) (h : TnSame Count (tnId e) u) (r : Prop) => nat_refl tnOne
+theorem dataK_timing_leak : TimeNI Prop Count Count tnId Count getTag tnOne getBitPrice -> VoidP
+  by term fun (sec : TimeNI Prop Count Count tnId Count getTag tnOne getBitPrice) =>
+    one_not_zero (aba_time Prop Count Count tnId Count getTag tnOne getBitPrice zeroN tnOne one_not_zero sec
+      VoidP)
+

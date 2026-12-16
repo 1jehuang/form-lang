@@ -1,0 +1,92 @@
+import DistanceRun
+
+# Every finite Next-only trace reaching the port has this bill.
+def DBill : forall (A : Type), DList A -> DTrace A :=
+  fun (A : Type) (ys : DList A) (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count) =>
+    EqN c (mulN k (dLen A ys))
+theorem d_exact : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A)
+    (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count),
+    DRun A e src ys VoidP s k r n c -> EqN c (mulN k (dLen A ys))
+  by term fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A)
+    (s : DList A) (k : Count) (r : DRow) (n : Count) (c : Count) (h : DRun A e src ys VoidP s k r n c) =>
+    h (DBill A ys) (fun (t : DRow) => nat_refl zeroN)
+      (fun (t : DRow) (v : Count) (m : Count) (ih : DBill A ys src zeroN t v m) => ih)
+      (fun (x : A) (l : DList A) (i : Count) (p : DRow) (t : DRow) (v : Count) (m : Count)
+        (w : DAdvance A e x ys p t) (ih : DBill A ys (dCons A x l) i t v m) =>
+        nat_congr (addN (dLen A ys)) m (mulN i (dLen A ys)) ih)
+      (fun (l : DList A) (i : Count) (p : DRow) (v : Count) (m : Count) (u : VoidP) (g : DGap A src l i)
+        (ih : DBill A ys (dNil A) (dLen A src) (dBase A ys) v m) => u (DBill A ys l i p v m))
+
+# One shared result has a trace under every permission, in particular
+# with no Restart rule available. The witness is built by walking DGap.
+def DFinish : forall (A : Type), (A -> A -> SelectN) -> DList A -> DList A -> DList A -> Count -> DRow -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (s : DList A) (k : Count) (r : DRow) =>
+    forall (Z : Prop), (forall (n : Count), DEdit A e src ys n ->
+      (forall (permit : Prop), DRun A e src ys permit s k r n (mulN k (dLen A ys))) -> Z) -> Z
+def DReady : forall (A : Type), (A -> A -> SelectN) -> DList A -> DList A -> DList A -> Count -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (s : DList A) (k : Count) =>
+    forall (r : DRow), DValid A e s ys r -> DFinish A e src ys s k r
+theorem d_rows : forall (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (s : DList A) (k : Count),
+    DEq A e -> DGap A src s k -> DReady A e src ys s k
+  by term fun (A : Type) (e : A -> A -> SelectN) (src : DList A) (ys : DList A) (s : DList A) (k : Count)
+    (he : DEq A e) (g : DGap A src s k) => g (DReady A e src ys)
+      (fun (r : DRow) (a : DValid A e src ys r) (Z : Prop) (f : forall (n : Count), DEdit A e src ys n ->
+        (forall (permit : Prop), DRun A e src ys permit src zeroN r n zeroN) -> Z) =>
+        f (dHead r) (d_head_edit A e src ys r (d_top A e src ys r a))
+          (fun (permit : Prop) => d_run_read A e src ys permit r))
+      (fun (x : A) (l : DList A) (i : Count) (ih : DReady A e src ys (dCons A x l) i)
+        (r : DRow) (a : DValid A e l ys r) (Z : Prop) (f : forall (n : Count), DEdit A e src ys n ->
+          (forall (permit : Prop), DRun A e src ys permit l (succN i) r n (mulN (succN i) (dLen A ys))) -> Z) =>
+        d_can_advance A e x l ys r he a Z (fun (t : DRow) (j : DSpine t) (b : IsCount (dHead t)) (w : DAdvance A e x ys r t) =>
+          ih t (d_advance A e x l ys r he a t w) Z (fun (n : Count) (p : DEdit A e src ys n)
+            (h : forall (permit : Prop), DRun A e src ys permit (dCons A x l) i t n (mulN i (dLen A ys))) =>
+            f n p (fun (permit : Prop) => d_run_next A e src ys permit x l i r t n (mulN i (dLen A ys)) w (h permit)))))
+theorem d_fresh : forall (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A),
+    DEq A e -> DGenerated A xs -> DGenerated A ys -> DFinish A e xs ys (dNil A) (dLen A xs) (dBase A ys)
+  by term fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) (he : DEq A e)
+    (hx : DGenerated A xs) (hy : DGenerated A ys) => d_initial A e ys hy (DFinish A e xs ys (dNil A) (dLen A xs) (dBase A ys))
+      (fun (j : DSpine (dBase A ys)) (b : EqN (dLen A ys) (dHead (dBase A ys))) =>
+        d_rows A e xs ys (dNil A) (dLen A xs) he (d_gap_fresh A xs hx) (dBase A ys))
+
+# Audit the Next tariff against the actual cell premises. This second
+# observation counts one per DCell, zero for the final boundary, with
+# no length in the definition of the counter.
+def DMeter : Type3 := DRow -> DRow -> Count -> Prop
+def DMeterStep : SelectN -> DMeter -> DMeter := fun (f : SelectN) (q : DMeter) (r : DRow) (s : DRow) (n : Count) =>
+  forall (Z : Prop), (forall (m : Count), q (dTail r) (dTail s) m ->
+    DCell f (dHead r) (dHead (dTail s)) (dHead (dTail r)) (dHead s) -> EqN (succN m) n -> Z) -> Z
+def DMetered : forall (A : Type), (A -> A -> SelectN) -> A -> DList A -> DMeter :=
+  fun (A : Type) (e : A -> A -> SelectN) (x : A) (ys : DList A) =>
+    ys DMeter (fun (r : DRow) (s : DRow) (n : Count) => Both (EqN (succN (dHead r)) (dHead s)) (EqN zeroN n))
+      (fun (y : A) => DMeterStep (e x y))
+def DCharge : forall (A : Type), (A -> A -> SelectN) -> A -> DList A -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (x : A) (ys : DList A) =>
+    forall (r : DRow) (s : DRow), DAdvance A e x ys r s -> DMetered A e x ys r s (dLen A ys)
+theorem d_charge : forall (A : Type) (e : A -> A -> SelectN) (x : A) (ys : DList A),
+    DGenerated A ys -> DCharge A e x ys
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (ys : DList A) (h : DGenerated A ys) => h (DCharge A e x)
+    (fun (r : DRow) (s : DRow) (p : EqN (succN (dHead r)) (dHead s)) =>
+      both_intro (EqN (succN (dHead r)) (dHead s)) (EqN zeroN zeroN) p (nat_refl zeroN))
+    (fun (y : A) (t : DList A) (ih : DCharge A e x t) (r : DRow) (s : DRow) (p : DAdvance A e x (dCons A y t) r s)
+      (Z : Prop) (k : forall (m : Count), DMetered A e x t (dTail r) (dTail s) m ->
+        DCell (e x y) (dHead r) (dHead (dTail s)) (dHead (dTail r)) (dHead s) -> EqN (succN m) (succN (dLen A t)) -> Z) =>
+      p Z (fun (j : DAdvance A e x t (dTail r) (dTail s))
+        (w : DCell (e x y) (dHead r) (dHead (dTail s)) (dHead (dTail r)) (dHead s)) =>
+        k (dLen A t) (ih (dTail r) (dTail s) j) w (nat_refl (succN (dLen A t)))))
+def DChargeExact : forall (A : Type), (A -> A -> SelectN) -> A -> DList A -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (x : A) (ys : DList A) => forall (r : DRow) (s : DRow) (n : Count),
+    DMetered A e x ys r s n -> Both (DAdvance A e x ys r s) (EqN (dLen A ys) n)
+theorem d_charge_exact : forall (A : Type) (e : A -> A -> SelectN) (x : A) (ys : DList A),
+    DGenerated A ys -> DChargeExact A e x ys
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (ys : DList A) (h : DGenerated A ys) => h (DChargeExact A e x)
+    (fun (r : DRow) (s : DRow) (n : Count) (p : DMetered A e x (dNil A) r s n) => p)
+    (fun (y : A) (t : DList A) (ih : DChargeExact A e x t) (r : DRow) (s : DRow) (n : Count)
+      (p : DMetered A e x (dCons A y t) r s n) => p (Both (DAdvance A e x (dCons A y t) r s) (EqN (succN (dLen A t)) n))
+        (fun (m : Count) (j : DMetered A e x t (dTail r) (dTail s) m)
+          (w : DCell (e x y) (dHead r) (dHead (dTail s)) (dHead (dTail r)) (dHead s)) (b : EqN (succN m) n) =>
+          ih (dTail r) (dTail s) m j (Both (DAdvance A e x (dCons A y t) r s) (EqN (succN (dLen A t)) n))
+            (fun (q : DAdvance A e x t (dTail r) (dTail s)) (a : EqN (dLen A t) m) =>
+              both_intro (DAdvance A e x (dCons A y t) r s) (EqN (succN (dLen A t)) n)
+                (both_intro (DAdvance A e x t (dTail r) (dTail s))
+                  (DCell (e x y) (dHead r) (dHead (dTail s)) (dHead (dTail r)) (dHead s)) q w)
+                (b (EqN (succN (dLen A t))) (nat_congr succN (dLen A t) m a)))))

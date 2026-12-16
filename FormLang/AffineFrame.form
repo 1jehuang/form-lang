@@ -1,0 +1,98 @@
+import AffineGrammar
+
+# For the two M instructions, a zero result includes the saturation case.
+# Either comparison by itself would establish only an inequality.
+theorem af_le : forall (a : Count) (b : Count), IsCount b -> subW a b zeroN -> LeN a b
+  by term fun (a : Count) (b : Count) (h : IsCount b) (s : subW a b zeroN) =>
+    s (fun (n : Count) => EqN n zeroN -> LeN a b)
+      (fun (l : LeN a b) (p : EqN zeroN zeroN) => l)
+      (fun (n : Count) (u : IsCount n) (e : EqN (addN b n) a) (p : EqN n zeroN) =>
+        e (fun (j : Count) => LeN j b)
+          (nat_symm n zeroN p (fun (j : Count) => LeN (addN b j) b)
+            (nat_symm (addN b zeroN) b (nat_add_zero b h) (fun (j : Count) => LeN j b) (nat_le_refl b))))
+      (nat_refl zeroN)
+def AfTest : Word -> Count -> Prop := fun (w : Word) (b : Count) =>
+  forall (Z : Prop), (forall (a : Count), w a -> subW a b zeroN -> subW b a zeroN -> Z) -> Z
+theorem af_test : forall (w : Word) (a : Count) (b : Count), ResultW w a -> IsCount a -> IsCount b -> AfTest w b -> EqN a b
+  by term fun (w : Word) (a : Count) (b : Count) (r : ResultW w a) (ha : IsCount a) (hb : IsCount b) (t : AfTest w b) =>
+    t (EqN a b) (fun (k : Count) (u : w k) (l : subW k b zeroN) (h : subW b k zeroN) =>
+      (fun (e : EqN a k) => nat_trans a k b e
+        (nat_le_antisymm k b (e IsCount ha) (af_le k b hb l) (af_le b k (e IsCount ha) h)))
+        (both_right (w a) (forall (i : Count), w i -> EqN a i) r k u))
+def AfSample : (AfBank -> Word) -> AfVal -> AfSafe -> AfSafe -> AfSafe :=
+  fun (w : AfBank -> Word) (g : AfVal) (p : AfSafe) (q : AfSafe) (x : AfBank) =>
+    Both (Both (p x) (q x)) (AfTest (w x) (g x))
+def AfChecks : AfSafe -> Prop := fun (t : AfSafe) => Both (t afZero) (AfPoints t)
+theorem af_sample : forall (w : AfBank -> Word) (f : AfVal) (g : AfVal) (p : AfSafe) (q : AfSafe),
+    AfExact w f -> AfLinear f -> AfLinear g -> forall (x : AfBank), AfNat x -> AfSample w g p q x -> AfAgree f g x
+  by term fun (w : AfBank -> Word) (f : AfVal) (g : AfVal) (p : AfSafe) (q : AfSafe)
+    (r : AfExact w f) (a : AfLinear f) (b : AfLinear g) (x : AfBank) (h : AfNat x) (u : AfSample w g p q x) =>
+    af_test (w x) (f x) (g x) (r x h) (both_left (AfNatural f) (AfLaw f) a x h)
+      (both_left (AfNatural g) (AfLaw g) b x h) (both_right (Both (p x) (q x)) (AfTest (w x) (g x)) u)
+theorem af_samples : forall (t : AfSafe) (P : AfSafe), (forall (x : AfBank), AfNat x -> t x -> P x) ->
+    AfChecks t -> AfChecks P
+  by term fun (t : AfSafe) (P : AfSafe) (h : forall (x : AfBank), AfNat x -> t x -> P x) (u : AfChecks t) =>
+    u (AfChecks P) (fun (z : t afZero) (a : AfPoints t) => both_intro (P afZero) (AfPoints P)
+      (h afZero af_zero z) (fun (k : Count) (r : AfReg k) (Z : Prop) (out : forall (e : AfBank), AfUnit k e -> P e -> Z) =>
+        a k r Z (fun (e : AfBank) (l : AfUnit k e) (v : t e) => out e l (h e (af_unit_nat k e l) v))))
+theorem af_verify : forall (w : AfBank -> Word) (g : AfVal) (p : AfSafe) (q : AfSafe),
+    AfCell w -> AfLinear g -> AfChecks (AfSample w g p q) -> IsCount af27 -> AfExact w g
+  by term fun (w : AfBank -> Word) (g : AfVal) (p : AfSafe) (q : AfSafe) (v : AfCell w) (b : AfLinear g)
+    (t : AfChecks (AfSample w g p q)) (h : IsCount af27) =>
+    v (AfExact w g) (fun (f : AfVal) (a : AfLinear f) (r : AfExact w f) =>
+      af_samples (AfSample w g p q) (AfAgree f g) (af_sample w f g p q r a b) t (AfExact w g)
+        (fun (z : AfAgree f g afZero) (l : AfPoints (AfAgree f g)) (x : AfBank) (u : AfNat x) =>
+          af_basis f g a b z l h x u (ResultW (w x)) (r x u)))
+# Keep induction on the width symbolic. This witness follows directly
+# from the output bound, independently of any test or verdict.
+theorem af_width : forall (d : Count), AfReg d -> IsCount af27
+  by term fun (d : Count) (r : AfReg d) => r (IsCount af27) (fun (h : IsCount d) (l : LtN d af27) =>
+    l IsCount (is_succ d h) is_succ)
+
+# n instructions (4*n words), m pairs, d output. The count limits are
+# 2^17 instructions and at most one term per stripped source byte.
+def afHeader : Count -> Count -> Count -> Words := fun (n : Count) (m : Count) (d : Count) =>
+  catW (word n) (catW (word m) (word d))
+def afFrame : Words -> Words -> Count -> Count -> Count -> Words :=
+  fun (w : Words) (v : Words) (n : Count) (m : Count) (d : Count) => catW (afHeader n m d) (catW w v)
+def afBits : Count := succN sysSixteen
+def AfLimit : Count -> Count -> Count -> Prop := fun (n : Count) (m : Count) (bytes : Count) =>
+  forall (Z : Prop), (forall (cap : Count), PowTwo afBits cap -> LtN zeroN n -> LeN n cap ->
+    LtN zeroN m -> LeN m bytes -> LeN bytes cap -> Z) -> Z
+# The frame relation ties the wire data, program state, RHS and both
+# histories of representability checks to the very same derivations.
+def AfAccepted : Words -> Words -> Count -> Count -> Count -> AfState -> AfVal -> Prop :=
+  fun (frame : Words) (image : Words) (size : Count) (bytes : Count) (d : Count) (s : AfState) (g : AfVal) =>
+  forall (P : Words -> Prop),
+    (forall (v : Words) (n : Count) (m : Count) (p : AfSafe) (q : AfSafe),
+      AfCode image n s p -> AfTerms v m g q -> AfReg d -> AfLimit n m bytes ->
+      EqN size (timesI n w4) -> EqN (wordLen image) size -> EqN (wordLen v) (timesI m w2) ->
+      AfChecks (AfSample (afRead s d) g p q) -> P (afFrame image v n m d)) -> P frame
+theorem af_accepted : forall (frame : Words) (image : Words) (size : Count) (bytes : Count) (d : Count)
+    (s : AfState) (g : AfVal), AfAccepted frame image size bytes d s g ->
+    forall (x : AfBank), AfNat x -> ResultW (regs (s x) d) (g x)
+  by term fun (frame : Words) (image : Words) (size : Count) (bytes : Count) (d : Count)
+    (s : AfState) (g : AfVal) (h : AfAccepted frame image size bytes d s g) =>
+    h (fun (u : Words) => AfExact (afRead s d) g)
+      (fun (v : Words) (n : Count) (m : Count) (p : AfSafe) (q : AfSafe)
+        (c : AfCode image n s p) (e : AfTerms v m g q) (r : AfReg d) (a : AfLimit n m bytes)
+        (k : EqN size (timesI n w4)) (l : EqN (wordLen image) size) (j : EqN (wordLen v) (timesI m w2))
+        (t : AfChecks (AfSample (afRead s d) g p q)) =>
+        af_verify (afRead s d) g p q (af_code image n s p c d r) (af_terms v m g q e) t (af_width d r))
+
+# Pure mathematical version: unbounded sums even at the probes. The p,q
+# histories are computed but no fit evidence is required. The executable
+# version above instead requests fit at every sampled intermediate.
+theorem af_exact : forall (w : Words) (v : Words) (n : Count) (m : Count) (d : Count)
+    (s : AfState) (g : AfVal) (p : AfSafe) (q : AfSafe),
+    AfCode w n s p -> AfTerms v m g q -> AfReg d ->
+    AfChecks (fun (x : AfBank) => AfTest (afRead s d x) (g x)) -> AfExact (afRead s d) g
+  by term fun (w : Words) (v : Words) (n : Count) (m : Count) (d : Count)
+    (s : AfState) (g : AfVal) (p : AfSafe) (q : AfSafe)
+    (c : AfCode w n s p) (e : AfTerms v m g q) (r : AfReg d)
+    (u : AfChecks (fun (x : AfBank) => AfTest (afRead s d x) (g x))) =>
+    af_verify (afRead s d) g afAny afAny (af_code w n s p c d r) (af_terms v m g q e)
+      (af_samples (fun (x : AfBank) => AfTest (afRead s d x) (g x)) (AfSample (afRead s d) g afAny afAny)
+        (fun (x : AfBank) (a : AfNat x) (t : AfTest (afRead s d x) (g x)) =>
+          both_intro (Both (afAny x) (afAny x)) (AfTest (afRead s d x) (g x))
+            (both_intro (afAny x) (afAny x) (fun (j : VoidP) => j) (fun (j : VoidP) => j)) t) u) (af_width d r)

@@ -1,0 +1,121 @@
+import FileStage
+import Handoff
+
+# Extract an actual taken failure arm from the first-error trace.
+def FExit : FCode -> Prop := fun (p : FCode) => forall (f : Count -> Count -> Prop),
+  FFirst p f -> forall (X : Prop), (forall (e : Count) (a : Count), f e a -> X) -> X
+theorem fileExitEnd : FExit fEnd
+  by term fun (f : Count -> Count -> Prop) (bad : VoidP) (X : Prop) (k : forall (e : Count) (a : Count), f e a -> X)
+    => bad X
+theorem fileExitNext : forall (g : Prop) (e : Count) (a : Count) (t : FCode), FExit t -> FExit (fStep g e a t)
+  by term fun (g : Prop) (e : Count) (a : Count) (t : FCode) (ih : FExit t) (f : Count -> Count -> Prop)
+    (bad : FFirst (fStep g e a t) f) (X : Prop) (k : forall (x : Count) (y : Count), f x y -> X) =>
+    bad X (fun (yes : g) (u : FFirst t f) => ih f u X k) (fun (no : g -> VoidP) => k e a)
+
+# Action 3 alone unlinks without a recorded identity. 4 closes once then
+# enters state 8. 5 enters state 8 without retrying close. The independent
+# stat observation is local to cleanup, never the earlier state-6 stat.
+def FSend : Count -> Prop -> HSlot -> HSlot -> Prop :=
+  fun (a : Count) (inspect : Prop) (id : HSlot) (seen : HSlot) => forall (Z : Prop),
+    (EqN a f3 -> Z) -> (EqN a h4 -> inspect -> HMatch id seen -> Z) ->
+    (EqN a f5 -> inspect -> HMatch id seen -> Z) -> Z
+def FRaw : Count -> Prop := fun (a : Count) => EqN a f3 -> VoidP
+theorem fileCleanupIdentity : forall (a : Count) (inspect : Prop) (id : HSlot) (seen : HSlot),
+    FRaw a -> HInspected id -> HInspected seen -> FSend a inspect id seen -> Both inspect (HSlotEq id seen)
+  by term fun (a : Count) (inspect : Prop) (id : HSlot) (seen : HSlot) (known : FRaw a)
+    (hi : HInspected id) (hs : HInspected seen) (send : FSend a inspect id seen) =>
+    send (Both inspect (HSlotEq id seen)) (fun (raw : EqN a f3) => known raw (Both inspect (HSlotEq id seen)))
+      (fun (x : EqN a h4) (ok : inspect) (m : HMatch id seen) =>
+        both_intro inspect (HSlotEq id seen) ok (hMatchSound id seen hi hs m))
+      (fun (x : EqN a f5) (ok : inspect) (m : HMatch id seen) =>
+        both_intro inspect (HSlotEq id seen) ok (hMatchSound id seen hi hs m))
+theorem fileNoCreator : forall (inspect : Prop) (id : HSlot) (seen : HSlot), FSend h2 inspect id seen -> VoidP
+  by term fun (inspect : Prop) (id : HSlot) (seen : HSlot) (u : FSend h2 inspect id seen) =>
+    u VoidP (fun (e : EqN h2 f3) => nat_symm h2 f3 e (fun (n : Count) => NonzeroN (predN (predN n))) hTrue)
+      (fun (e : EqN h2 h4) (s : inspect) (m : HMatch id seen) =>
+        nat_symm h2 h4 e (fun (n : Count) => NonzeroN (predN (predN n))) hTrue)
+      (fun (e : EqN h2 f5) (s : inspect) (m : HMatch id seen) =>
+        nat_symm h2 f5 e (fun (n : Count) => NonzeroN (predN (predN n))) hTrue)
+
+# Syscall-level projection on ONE stable directory slot. No other writer,
+# path alias, or ambiguous remote rename. Successful unlink only removes
+# that slot if the addressed sibling is the destination itself.
+def FRemove : Prop -> Count -> HBytes -> HBytes -> HFile -> HFile -> Prop :=
+  fun (sent : Prop) (rc : Count) (stage : HBytes) (name : HBytes) (old : HFile) (out : HFile) =>
+    FBranch (Both sent (Both (EqN rc zeroN) (HEq stage name))) (HFileEq hAbsent out) (HFileEq old out)
+theorem fileRetain : forall (sent : Prop) (rc : Count) (stage : HBytes) (name : HBytes) (old : HFile) (out : HFile),
+    HSibling name stage -> FRemove sent rc stage name old out -> HFileEq old out
+  by term fun (sent : Prop) (rc : Count) (stage : HBytes) (name : HBytes) (old : HFile) (out : HFile)
+    (s : HSibling name stage) (rm : FRemove sent rc stage name old out) =>
+    rm (HFileEq old out)
+      (fun (v : Both sent (Both (EqN rc zeroN) (HEq stage name))) (gone : HFileEq hAbsent out) =>
+        hSiblingNe name stage s (both_right (EqN rc zeroN) (HEq stage name)
+          (both_right sent (Both (EqN rc zeroN) (HEq stage name)) v)) (HFileEq old out))
+      (fun (no : Both sent (Both (EqN rc zeroN) (HEq stage name)) -> VoidP) (same : HFileEq old out) => same)
+def FMove : Count -> HBytes -> HFile -> HFile -> Prop :=
+  fun (rc : Count) (tmp : HBytes) (old : HFile) (out : HFile) =>
+    FBranch (EqN rc zeroN) (HFileEq (hPresent tmp) out) (HFileEq old out)
+
+# Reply is the status/count/diagnostic mailbox and failure-action label.
+# A successful rename takes action 2 (release parent). Its close result,
+# like close on an abort path, cannot overwrite the reply.
+def FReply : Bool -> Count -> Count -> Count -> Bool -> Count -> Count -> Count -> Prop :=
+  fun (b : Bool) (n : Count) (e : Count) (a : Count) (ok : Bool) (size : Count) (err : Count) (act : Count) =>
+    forall (P : Bool -> Count -> Count -> Count -> Prop), P b n e a -> P ok size err act
+def FSuccess : Count -> Count -> HBytes -> HFile -> HFile -> Bool -> Count -> Count -> Count -> Prop :=
+  fun (n : Count) (move : Count) (tmp : HBytes) (old : HFile) (out : HFile)
+    (ok : Bool) (size : Count) (err : Count) (act : Count) =>
+    Both (FReply trueB n zeroN h2 ok size err act) (FMove move tmp old out)
+def FFault : (Count -> Prop) -> Count -> HBytes -> HBytes -> HFile -> HFile -> Bool -> Count -> Count -> Count ->
+  Count -> Count -> Prop :=
+  fun (send : Count -> Prop) (rc : Count) (stage : HBytes) (name : HBytes) (old : HFile) (out : HFile)
+    (ok : Bool) (size : Count) (err : Count) (act : Count) (e : Count) (a : Count) =>
+    Both (FReply falseB zeroN e a ok size err act) (FRemove (send a) rc stage name old out)
+# Compose the ordered branches with the two slot-level syscall contracts.
+def fileExec : FCode -> Count -> HBytes -> HBytes -> (Count -> Prop) -> Count -> HBytes -> HBytes -> HFile -> HFile ->
+  Bool -> Count -> Count -> Count -> Prop :=
+  fun (p : FCode) (move : Count) (tmp : HBytes) (data : HBytes) (send : Count -> Prop) (rc : Count) (stage : HBytes)
+    (name : HBytes) (prior : HFile) (out : HFile) (ok : Bool) (size : Count) (err : Count) (act : Count) => FRun p
+    (FSuccess (hLen data) move tmp prior out ok size err act) (FFault send rc stage name prior out ok size err act)
+def FGrant : Count -> HBytes -> HBytes -> (HBytes -> Prop) -> Prop :=
+  fun (move : Count) (tmp : HBytes) (data : HBytes) (Next : HBytes -> Prop) => forall (X : Prop), (EqN move zeroN ->
+    HEq tmp data -> Next data -> X) -> X
+theorem fileCommit : forall (p : FCode) (move : Count) (tmp : HBytes) (data : HBytes) (send : Count -> Prop) (rc :
+  Count) (stage : HBytes) (name : HBytes) (prior : HFile) (out : HFile) (ok : Bool) (size : Count) (err : Count) (act
+  : Count) (Next : HBytes -> Prop), FRule p -> FExit p -> HSibling name stage ->
+    (FAll p -> FGrant move tmp data Next) -> fileExec p move tmp data send rc stage name prior out ok size err act ->
+      Handoff (FAll p) data Next prior ok out
+  by term fun (p : FCode) (move : Count) (tmp : HBytes) (data : HBytes) (send : Count -> Prop) (rc : Count) (stage :
+    HBytes) (name : HBytes) (prior : HFile) (out : HFile) (ok : Bool) (size : Count) (err : Count) (act : Count) (Next
+    : HBytes -> Prop) (rule : FRule p) (exit : FExit p) (distinct : HSibling name stage)
+    (pass : FAll p -> FGrant move tmp data Next) (run : fileExec p move tmp data send rc stage name prior out ok size
+      err act) (P : Bool -> HFile -> Prop)
+    (yes : forall (file : HBytes), FAll p -> HEq file data -> Next file -> P trueB (hPresent file))
+    (no : (FAll p -> VoidP) -> P falseB prior) =>
+    rule (FSuccess (hLen data) move tmp prior out ok size err act) (FFault send rc stage name prior out ok size err
+      act) run (P ok out)
+      (fun (g : FAll p) (done : FSuccess (hLen data) move tmp prior out ok size err act) => pass g (P ok out)
+        (fun (zero : EqN move zeroN) (same : HEq tmp data) (next : Next data) => done (P ok out)
+          (fun (reply : FReply trueB (hLen data) zeroN h2 ok size err act) (mv : FMove move tmp prior out) =>
+            reply (fun (b : Bool) (n : Count) (e : Count) (a : Count) => P b out)
+              (mv (P trueB out) (fun (z : EqN move zeroN) (m : HFileEq (hPresent tmp) out) =>
+                m (P trueB) (yes tmp g same (hSym tmp data same Next next)))
+                (fun (bad : EqN move zeroN -> VoidP) (old : HFileEq prior out) => bad zero (P trueB out))))))
+      (fun (bad : FAll p -> VoidP) (first : FFirst p (FFault send rc stage name prior out ok size err act)) =>
+        exit (FFault send rc stage name prior out ok size err act) first (P ok out) (fun (e : Count) (a : Count)
+          (fault : FFault send rc stage name prior out ok size err act e a) =>
+          fault (P ok out) (fun (reply : FReply falseB zeroN e a ok size err act) (rm : FRemove (send a) rc stage name
+            prior out) =>
+            reply (fun (b : Bool) (n : Count) (x : Count) (y : Count) => P b out)
+              (fileRetain (send a) rc stage name prior out distinct rm (P falseB) (no bad)))))
+
+# The fresh path admits neither an existing target nor an entry that
+# appeared between the initial and final target inspections.
+theorem fileAbsent : forall (old : HSlot) (now : HSlot), HInspected old -> HInspected now ->
+    HMatch hMissing old -> HMatch old now -> Both (HSlotEq hMissing old) (HSlotEq hMissing now)
+  by term fun (old : HSlot) (now : HSlot) (ho : HInspected old) (hn : HInspected now)
+    (miss : HMatch hMissing old) (same : HMatch old now) =>
+    (fun (absent : HSlotEq hMissing old) => both_intro (HSlotEq hMissing old) (HSlotEq hMissing now) absent
+      (hMatchSound old now ho hn same (HSlotEq hMissing) absent))
+      (hMatchSound hMissing old (fun (P : HSlot -> Prop) (z : P hMissing)
+        (k : forall (d : Count) (i : Count), IsCount d -> IsCount i -> P (hFound d i)) => z) ho miss)

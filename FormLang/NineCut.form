@@ -1,0 +1,73 @@
+import NineDomain
+
+# One token per fresh emission. Remove exactly one occurrence of a
+# requested binding, preserving every binding behind a separating mask.
+def NineBagRule : Type5 := NineRows -> Count -> Prop
+def NinePush : NineBagRule -> Prop := fun (P : NineBagRule) =>
+  forall (t : NineRows) (q : Count) (i : NineIx) (j : NineIx) (x : Count),
+    P t q -> P (nineCons i j x t) (succN q)
+def NineBag : NineBagRule := fun (t : NineRows) (q : Count) =>
+  forall (P : NineBagRule), P nineNil nn0 -> NinePush P -> P t q
+theorem nine_empty : NineBag nineNil nn0
+  by term fun (P : NineBagRule) (z : P nineNil nn0) (c : NinePush P) => z
+theorem nine_push : NinePush NineBag
+  by term fun (t : NineRows) (q : Count) (i : NineIx) (j : NineIx) (x : Count) (b : NineBag t q)
+      (P : NineBagRule) (z : P nineNil nn0) (c : NinePush P) => c t q i j x (b P z c)
+theorem nine_bag : forall (t : NineRows) (q : Count) (r : Count) (u : Count), NineRun t q r u -> NineBag t q
+  by term fun (t : NineRows) (q : Count) (r : Count) (u : Count) (h : NineRun t q r u) =>
+    h (fun (w : NineRows) (a : Count) (b : Count) (c : Count) => NineBag w a) nine_empty
+      (fun (w : NineRows) (a : Count) (b : Count) (c : Count) (p : NineBag w a) => p)
+      (fun (w : NineRows) (a : Count) (b : Count) (c : Count) => nine_push w a)
+theorem nine_bag_count : forall (t : NineRows) (q : Count), NineBag t q -> IsCount q
+  by term fun (t : NineRows) (q : Count) (h : NineBag t q) =>
+    h (fun (w : NineRows) (a : Count) => IsCount a) is_zero
+      (fun (w : NineRows) (a : Count) (i : NineIx) (j : NineIx) (x : Count) => is_succ a)
+theorem nine_bag_length : forall (t : NineRows) (q : Count), NineBag t q -> EqN (nineLength t) q
+  by term fun (t : NineRows) (q : Count) (h : NineBag t q) =>
+    h (fun (w : NineRows) (a : Count) => EqN (nineLength w) a) (nat_refl nn0)
+      (fun (w : NineRows) (a : Count) (i : NineIx) (j : NineIx) (x : Count) => nat_congr succN (nineLength w) a)
+
+def NineKeep : NineScore -> NineKey -> NineRows -> NineRows -> Prop :=
+  fun (s : NineScore) (M : NineKey) (t : NineRows) (w : NineRows) =>
+    forall (a : NineIx) (b : NineIx), M a b -> NineHas s t a b -> NineHas s w a b
+theorem nine_drop : forall (s : NineScore) (M : NineKey) (t : NineRows) (i : NineIx) (j : NineIx) (x : Count),
+    (M i j -> VoidP) -> NineKeep s M (nineCons i j x t) t
+  by term fun (s : NineScore) (M : NineKey) (t : NineRows) (i : NineIx) (j : NineIx) (x : Count)
+      (no : M i j -> VoidP) (a : NineIx) (b : NineIx) (m : M a b) (h : NineHas s (nineCons i j x t) a b) =>
+    h (NineHas s t a b)
+      (fun (p : Both (NineSame i j a b) (EqN (s a b) x)) =>
+        both_left (NineSame i j a b) (EqN (s a b) x) p (fun (l : NineIx) (r : NineIx) => M l r -> VoidP) no m (NineHas s t a b))
+      (fun (y : NineHas s t a b) => y)
+theorem nine_restore : forall (s : NineScore) (M : NineKey) (t : NineRows) (w : NineRows)
+    (i : NineIx) (j : NineIx) (x : Count), NineKeep s M t w -> NineKeep s M (nineCons i j x t) (nineCons i j x w)
+  by term fun (s : NineScore) (M : NineKey) (t : NineRows) (w : NineRows) (i : NineIx) (j : NineIx) (x : Count)
+      (k : NineKeep s M t w) (a : NineIx) (b : NineIx) (m : M a b) (h : NineHas s (nineCons i j x t) a b) =>
+    h (NineHas s (nineCons i j x w) a b)
+      (nine_left (Both (NineSame i j a b) (EqN (s a b) x)) (NineHas s w a b))
+      (fun (y : NineHas s t a b) => nine_right (Both (NineSame i j a b) (EqN (s a b) x)) (NineHas s w a b) (k a b m y))
+
+def NineCut : NineBagRule := fun (t : NineRows) (q : Count) =>
+  forall (s : NineScore) (M : NineKey) (a : NineIx) (b : NineIx), (M a b -> VoidP) -> NineHas s t a b ->
+    forall (Z : Prop), (forall (w : NineRows) (n : Count), NineBag w n -> EqN (succN n) q -> NineKeep s M t w -> Z) -> Z
+def NineReady : NineBagRule := fun (t : NineRows) (q : Count) => Both (NineBag t q) (NineCut t q)
+theorem nine_cut_cons : NinePush NineReady
+  by term fun (t : NineRows) (q : Count) (i : NineIx) (j : NineIx) (x : Count) (ih : NineReady t q) =>
+    both_intro (NineBag (nineCons i j x t) (succN q)) (NineCut (nineCons i j x t) (succN q))
+      (nine_push t q i j x (both_left (NineBag t q) (NineCut t q) ih))
+      (fun (s : NineScore) (M : NineKey) (a : NineIx) (b : NineIx) (no : M a b -> VoidP)
+          (h : NineHas s (nineCons i j x t) a b) (Z : Prop)
+          (k : forall (w : NineRows) (n : Count), NineBag w n -> EqN (succN n) (succN q) -> NineKeep s M (nineCons i j x t) w -> Z) =>
+        h Z (fun (p : Both (NineSame i j a b) (EqN (s a b) x)) =>
+          k t q (both_left (NineBag t q) (NineCut t q) ih) (nat_refl (succN q))
+            (nine_drop s M t i j x (fun (m : M i j) => no (both_left (NineSame i j a b) (EqN (s a b) x) p M m))))
+          (fun (y : NineHas s t a b) => both_right (NineBag t q) (NineCut t q) ih s M a b no y Z
+            (fun (w : NineRows) (n : Count) (g : NineBag w n) (e : EqN (succN n) q) (l : NineKeep s M t w) =>
+              k (nineCons i j x w) (succN n) (nine_push w n i j x g) (nat_congr succN (succN n) q e)
+                (nine_restore s M t w i j x l))))
+theorem nine_cut : forall (t : NineRows) (q : Count), NineBag t q -> NineCut t q
+  by term fun (t : NineRows) (q : Count) (h : NineBag t q) =>
+    both_right (NineBag t q) (NineCut t q) (h NineReady
+      (both_intro (NineBag nineNil nn0) (NineCut nineNil nn0) nine_empty
+        (fun (s : NineScore) (M : NineKey) (a : NineIx) (b : NineIx) (no : M a b -> VoidP)
+          (m : NineHas s nineNil a b) => m (forall (Z : Prop),
+            (forall (w : NineRows) (n : Count), NineBag w n -> EqN (succN n) nn0 -> NineKeep s M nineNil w -> Z) -> Z))) nine_cut_cons)

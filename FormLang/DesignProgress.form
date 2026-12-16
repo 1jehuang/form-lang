@@ -1,0 +1,49 @@
+import CompilerOptimal
+
+# Guard decisions are needed only on the path taken. Propagate the
+# postcondition backwards through actual state updates, not costs or Eval.
+def DPost : Type2 := MSt -> Prop
+def DPre : Type2 := DPost -> DPost
+def dDone : DPost := fun (s : MSt) => VoidP -> VoidP
+def dBasic : Basic -> DPre := fun (b : Basic) (q : DPost) (s : MSt) => q (execB b s)
+def dSeq : DPre -> DPre -> DPre := fun (a : DPre) (b : DPre) (q : DPost) => a (b q)
+def dIf : Count -> DPre -> DPre -> DPre := fun (r : Count) (a : DPre) (b : DPre) (q : DPost) (s : MSt) =>
+  forall (Z : Prop), (ZeroReg r s -> a q s -> Z) -> (NZReg r s -> b q s -> Z) -> Z
+def readyD : Stmt -> DPre := fun (a : Stmt) => a (Basic -> DPre)
+  (fun (b : Basic) (u : Basic) => dBasic b)
+  (fun (f : Basic -> DPre) (g : Basic -> DPre) (u : Basic) => dSeq (f u) (g u))
+  (fun (r : Count) (f : Basic -> DPre) (g : Basic -> DPre) (u : Basic) => dIf r (f u) (g u))
+  (fun (r : Count) (b : Basic -> DPre) => b) (fun (d : Code) (u : Basic) (q : DPost) => q) fence
+def Structured : Stmt -> Prop := fun (a : Stmt) => forall (P : Stmt -> Prop),
+  (forall (b : Basic), P (basic b)) -> StmtSeq P -> StmtIf P -> P a
+def FinishesD : Stmt -> MSt -> DPost -> Prop := fun (a : Stmt) (s : MSt) (q : DPost) =>
+  forall (Z : Prop), (forall (t : MSt) (x : Vec), Eval a s t x -> q t -> Z) -> Z
+def RunsD : Stmt -> Prop := fun (a : Stmt) => forall (q : DPost) (s : MSt), readyD a q s -> FinishesD a s q
+def TotalD : Stmt -> Prop := fun (a : Stmt) => Both (IsStmt a) (RunsD a)
+theorem d_total_basic : forall (b : Basic), TotalD (basic b)
+  by term fun (b : Basic) => both_intro (IsStmt (basic b)) (RunsD (basic b)) (is_basic b)
+    (fun (q : DPost) (s : MSt) (h : q (execB b s)) (Z : Prop)
+      (k : forall (t : MSt) (x : Vec), Eval (basic b) s t x -> q t -> Z) =>
+      k (execB b s) (bcost b) (eval_basic b s) h)
+theorem d_total_seq : StmtSeq TotalD
+  by term fun (a : Stmt) (b : Stmt) (ha : TotalD a) (hb : TotalD b) => ha (TotalD (sequence a b))
+    (fun (ia : IsStmt a) (fa : RunsD a) => hb (TotalD (sequence a b)) (fun (ib : IsStmt b) (fb : RunsD b) =>
+      both_intro (IsStmt (sequence a b)) (RunsD (sequence a b)) (is_sequence a b ia ib)
+        (fun (q : DPost) (s : MSt) (h : readyD a (readyD b q) s) (Z : Prop)
+          (k : forall (t : MSt) (x : Vec), Eval (sequence a b) s t x -> q t -> Z) =>
+          fa (readyD b q) s h Z (fun (u : MSt) (x : Vec) (e : Eval a s u x) (v : readyD b q u) =>
+            fb q u v Z (fun (t : MSt) (y : Vec) (f : Eval b u t y) =>
+              k t (addV x y) (eval_seq a b s u t x y e f))))))
+theorem d_total_if : StmtIf TotalD
+  by term fun (r : Count) (a : Stmt) (b : Stmt) (ha : TotalD a) (hb : TotalD b) => ha (TotalD (ifz r a b))
+    (fun (ia : IsStmt a) (fa : RunsD a) => hb (TotalD (ifz r a b)) (fun (ib : IsStmt b) (fb : RunsD b) =>
+      both_intro (IsStmt (ifz r a b)) (RunsD (ifz r a b)) (is_ifz r a b ia ib)
+        (fun (q : DPost) (s : MSt) (h : readyD (ifz r a b) q s) (Z : Prop)
+          (k : forall (t : MSt) (x : Vec), Eval (ifz r a b) s t x -> q t -> Z) => h Z
+          (fun (z : ZeroReg r s) (v : readyD a q s) => fa q s v Z (fun (t : MSt) (x : Vec) (e : Eval a s t x) =>
+            k t (addV brC x) (eval_ifz_z r a b s t x ib z e)))
+          (fun (n : NZReg r s) (v : readyD b q s) => fb q s v Z (fun (t : MSt) (x : Vec) (e : Eval b s t x) =>
+            k t (addV (addV brC x) brC) (eval_ifz_nz r a b s t x ia n e))))))
+theorem progress : forall (a : Stmt), Structured a -> RunsD a
+  by term fun (a : Stmt) (h : Structured a) => both_right (IsStmt a) (RunsD a)
+    (h TotalD d_total_basic d_total_seq d_total_if)

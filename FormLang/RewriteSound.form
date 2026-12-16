@@ -1,0 +1,81 @@
+import RewriteRun
+
+# A postcondition independent of operational traversal. First perform an
+# ordinary raw substitution, then zero or more compatible beta reductions.
+def rwDone : KT -> Count -> KT -> KT -> Prop := fun (x : KT) (c : Count) (t : KT) (u : KT) =>
+  forall (Z : Prop), (forall (v : KT), rwMap (rwReplace x) c t v -> KRed rwSub v u -> rwNF u -> Z) -> Z
+def rwResult : KSub := fun (t : KT) (x : KT) => rwDone x zeroN t
+
+theorem rw_raw : forall (x : KT) (c : Count) (t : KT) (u : KT),
+    rwMap (rwReplace x) c t u -> rwNF u -> rwDone x c t u
+  by term fun (x : KT) (c : Count) (t : KT) (u : KT) (h : rwMap (rwReplace x) c t u) (N : rwNF u)
+    (Z : Prop) (z : forall (v : KT), rwMap (rwReplace x) c t v -> KRed rwSub v u -> rwNF u -> Z) =>
+    z u h (fun (P : KPairs) (r : forall (a : KT), P a a)
+      (s : forall (a : KT) (b : KT) (d : KT), P a b -> P b d -> P a d) (b : KBeta rwSub P)
+      (p : KCompatible kPi P) (l : KCompatible kLam P) (f : KCompatible kApp P) => r u) N
+
+theorem rw_insert : forall (x : KT) (c : Count) (u : KT), rwLift x c u -> rwNF u ->
+    rwDone x c (kVar (succN c)) u
+  by term fun (x : KT) (c : Count) (u : KT) (h : rwLift x c u) =>
+    rw_raw x c (kVar (succN c)) u
+      (rwMap_free (rwReplace x) c (succN c) u (nat_le_refl (succN c))
+        (fun (P : Count -> KT -> Prop) (i : forall (v : KT), rwLift x c v -> P (succN c) v)
+          (d : forall (j : Count), LtN c j -> P (succN j) (kVar j)) => i u h))
+
+theorem rw_sound : forall (x : KT) (c : Count) (t : KT) (u : KT), rwRun x c t u -> rwDone x c t u
+  by term fun (x : KT) (c : Count) (t : KT) (u : KT) (h : rwRun x c t u) =>
+    h rwDone
+      (fun (x : KT) (c : Count) (q : Count) (t : KT) (b : rwBound q t) (l : LeN q c) (N : rwNF t) =>
+        rw_raw x c t t (rw_skip (rwReplace x) q t b c l) N)
+      (fun (x : KT) (c : Count) (j : Count) (hj : IsCount j) (l : LtN c j) =>
+        rw_raw x c (kVar (succN j)) (kVar j)
+          (rwMap_free (rwReplace x) c (succN j) (kVar j) (nat_le_step (succN c) j l)
+            (fun (P : Count -> KT -> Prop) (i : forall (v : KT), rwLift x c v -> P (succN c) v)
+              (d : forall (m : Count), LtN c m -> P (succN m) (kVar m)) => d j l)) (rwNF_var j hj))
+      (fun (x : KT) (N : rwNF x) => rw_insert x zeroN x (rw_zero x N zeroN is_zero) N)
+      (fun (x : KT) (c : Count) (u : KT) (m : rwMove (succN c) zeroN x u) =>
+        rw_move_sound (succN c) zeroN x u m (rwDone x (succN c) (kVar (succN (succN c))) u)
+          (rw_insert x (succN c) u))
+      (fun (x : KT) (c : Count) (a : KT) (b : KT) (d : KT) (e : KT)
+        (L : rwDone x c a d) (H : rwDone x (succN c) b e)
+        (Z : Prop) (z : forall (v : KT), rwMap (rwReplace x) c (kPi a b) v -> KRed rwSub v (kPi d e) -> rwNF (kPi d e) -> Z) =>
+        L Z (fun (m : KT) (M : rwMap (rwReplace x) c a m) (U : KRed rwSub m d) (D : rwNF d) =>
+        H Z (fun (n : KT) (N : rwMap (rwReplace x) (succN c) b n) (V : KRed rwSub n e) (E : rwNF e) =>
+        z (kPi m n) (rwMap_pi (rwReplace x) c a b m n M N)
+          (fun (P : KPairs) (r : forall (i : KT), P i i)
+            (s : forall (i : KT) (j : KT) (k : KT), P i j -> P j k -> P i k) (B : KBeta rwSub P)
+            (p : KCompatible kPi P) (l : KCompatible kLam P) (f : KCompatible kApp P) =>
+            p m d n e (U P r s B p l f) (V P r s B p l f)) (rwNF_pi d e D E))))
+      (fun (x : KT) (c : Count) (a : KT) (b : KT) (d : KT) (e : KT)
+        (L : rwDone x c a d) (H : rwDone x (succN c) b e)
+        (Z : Prop) (z : forall (v : KT), rwMap (rwReplace x) c (kLam a b) v -> KRed rwSub v (kLam d e) -> rwNF (kLam d e) -> Z) =>
+        L Z (fun (m : KT) (M : rwMap (rwReplace x) c a m) (U : KRed rwSub m d) (D : rwNF d) =>
+        H Z (fun (n : KT) (N : rwMap (rwReplace x) (succN c) b n) (V : KRed rwSub n e) (E : rwNF e) =>
+        z (kLam m n) (rwMap_lam (rwReplace x) c a b m n M N)
+          (fun (P : KPairs) (r : forall (i : KT), P i i)
+            (s : forall (i : KT) (j : KT) (k : KT), P i j -> P j k -> P i k) (B : KBeta rwSub P)
+            (p : KCompatible kPi P) (l : KCompatible kLam P) (f : KCompatible kApp P) =>
+            l m d n e (U P r s B p l f) (V P r s B p l f)) (rwNF_lam d e D E))))
+      (fun (x : KT) (c : Count) (a : KT) (b : KT) (d : KT) (e : KT)
+        (L : rwDone x c a d) (H : rwDone x c b e) (g : rwNoLam d)
+        (Z : Prop) (z : forall (v : KT), rwMap (rwReplace x) c (kApp a b) v -> KRed rwSub v (kApp d e) -> rwNF (kApp d e) -> Z) =>
+        L Z (fun (m : KT) (M : rwMap (rwReplace x) c a m) (U : KRed rwSub m d) (D : rwNF d) =>
+        H Z (fun (n : KT) (N : rwMap (rwReplace x) c b n) (V : KRed rwSub n e) (E : rwNF e) =>
+        z (kApp m n) (rwMap_app (rwReplace x) c a b m n M N)
+          (fun (P : KPairs) (r : forall (i : KT), P i i)
+            (s : forall (i : KT) (j : KT) (k : KT), P i j -> P j k -> P i k) (B : KBeta rwSub P)
+            (p : KCompatible kPi P) (l : KCompatible kLam P) (f : KCompatible kApp P) =>
+            f m d n e (U P r s B p l f) (V P r s B p l f)) (rwNF_app d e D E g))))
+      (fun (x : KT) (c : Count) (a : KT) (b : KT) (A : KT) (t : KT) (e : KT) (u : KT)
+        (L : rwDone x c a (kLam A t)) (H : rwDone x c b e) (T : rwDone e zeroN t u)
+        (Z : Prop) (z : forall (v : KT), rwMap (rwReplace x) c (kApp a b) v -> KRed rwSub v u -> rwNF u -> Z) =>
+        L Z (fun (m : KT) (M : rwMap (rwReplace x) c a m) (U : KRed rwSub m (kLam A t)) (D : rwNF (kLam A t)) =>
+        H Z (fun (n : KT) (N : rwMap (rwReplace x) c b n) (V : KRed rwSub n e) (E : rwNF e) =>
+        T Z (fun (w : KT) (W : rwSub t e w) (Y : KRed rwSub w u) (F : rwNF u) =>
+        z (kApp m n) (rwMap_app (rwReplace x) c a b m n M N)
+          (fun (P : KPairs) (r : forall (i : KT), P i i)
+            (s : forall (i : KT) (j : KT) (k : KT), P i j -> P j k -> P i k) (B : KBeta rwSub P)
+            (p : KCompatible kPi P) (l : KCompatible kLam P) (f : KCompatible kApp P) =>
+            s (kApp m n) (kApp (kLam A t) e) u
+              (f m (kLam A t) n e (U P r s B p l f) (V P r s B p l f))
+              (s (kApp (kLam A t) e) w u (B A t e w W) (Y P r s B p l f))) F))))

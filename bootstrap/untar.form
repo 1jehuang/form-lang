@@ -1,0 +1,288 @@
+# Read back only tar.form's deterministic format. Caller supplies its validated
+# [8800] descriptors at 1000000 (sorted form-linux-x86_64/ paths, disjoint
+# from scratch). Gzip at 16777216, length [8802]. Ignore table on failure.
+# [8803] = 1 publishes data pointers into the fresh tar at 25165824.
+registers p q x y z a b c d stop out limit item count name size field end value sum base
+
+[8803] = 0
+count = [8800]
+if count < 1 goto halt
+if count > 4096 goto halt
+if [8802] < 1559 goto halt
+if [8802] > 8388608 goto halt
+p = 16777216
+stop = p + [8802] - 8
+if [p] != 31 goto halt
+if [p + 1] != 139 goto halt
+if [p + 2] != 8 goto halt
+if [p + 9] != 3 goto halt
+x = 3
+flags:
+if [p + x] != 0 goto halt
+x = x + 1
+if x < 9 goto flags
+
+# Build XOR rows from scratch by halving both operands, doubling the
+# previous answer and appending the parity difference. Row zero is identity.
+x = 0
+y = 0
+q = 15200000
+pairs:
+[15266000 + x] = q
+[15266001 + x] = q + 256
+[15266300 + x] = y
+[15266301 + x] = y
+[15266600 + x] = 0
+[15266601 + x] = 128
+[15200000 + x] = x
+[15200001 + x] = x + 1
+q = q + 512
+x = x + 2
+y = y + 1
+if x < 256 goto pairs
+x = 1
+row:
+q = [15266000 + [15266300 + x]]
+base = [15266000 + x]
+y = 0
+column:
+z = [q + y]
+z = z + z
+if [15266600 + x] == 0 goto even
+[base] = z + 1
+[base + 1] = z
+goto advance
+even:
+[base] = z
+[base + 1] = z + 1
+advance:
+base = base + 2
+y = y + 1
+if y < 128 goto column
+x = x + 1
+if x < 256 goto row
+
+# Compute each possible low byte's remainder independently by eight
+# reflected polynomial division steps. Store three XOR row addresses.
+x = 0
+remainder:
+a = x
+b = 0
+c = 0
+d = 0
+y = 8
+bit:
+z = [15266600 + a]
+a = [15266300 + a] + [15266600 + b]
+b = [15266300 + b] + [15266600 + c]
+c = [15266300 + c] + [15266600 + d]
+d = [15266300 + d]
+if z == 0 goto shifted
+a = [[15266000 + 32] + a]
+b = [[15266000 + 131] + b]
+c = [[15266000 + 184] + c]
+d = [[15266000 + 237] + d]
+shifted:
+y = y - 1
+if y != 0 goto bit
+[15267000 + x] = [15266000 + a]
+[15267300 + x] = [15266000 + b]
+[15267600 + x] = [15266000 + c]
+[15267900 + x] = d
+x = x + 1
+if x < 256 goto remainder
+
+p = p + 10
+out = 25165824
+a = 255
+b = 255
+c = 255
+d = 255
+# Infer BFINAL and exact LEN from remaining wire length, not the header.
+block:
+if p + 5 >= stop goto halt
+q = p + 5 + 65535
+if q >= stop goto last
+if [p] != 0 goto halt
+goto lengths
+last:
+if [p] != 1 goto halt
+q = stop
+lengths:
+x = [p + 1]
+y = [p + 2]
+if x > 255 goto halt
+if y > 255 goto halt
+if [p + 3] != 255 - x goto halt
+if [p + 4] != 255 - y goto halt
+p = p + 5
+units:
+if y == 0 goto check_length
+x = x + 256
+y = y - 1
+goto units
+check_length:
+if p + x != q goto halt
+stream:
+y = [p]
+if y > 255 goto halt
+[out] = y
+x = [[15266000 + a] + y]
+a = [[15267000 + x] + b]
+b = [[15267300 + x] + c]
+c = [[15267600 + x] + d]
+d = [15267900 + x]
+p = p + 1
+out = out + 1
+if p < q goto stream
+if p < stop goto block
+if [p] != 255 - a goto halt
+if [p + 1] != 255 - b goto halt
+if [p + 2] != 255 - c goto halt
+if [p + 3] != 255 - d goto halt
+if [p + 4] != 0 goto halt
+if [p + 7] != 0 goto halt
+x = [p + 5]
+y = [p + 6]
+if x > 255 goto halt
+if y > 127 goto halt
+z = 8
+decode_size:
+x = x + x
+y = y + y
+z = z - 1
+if z != 0 goto decode_size
+z = 8
+high:
+y = y + y
+z = z - 1
+if z != 0 goto high
+if x + y != out - 25165824 goto halt
+
+# Every header starts on a record boundary. Reserve the two end records
+# before reading even the first name. Compare the full NUL-padded field.
+base = 25165824
+item = 1000000
+header:
+if base + 1536 > out goto halt
+name = [item]
+size = [item + 2]
+p = base
+path:
+if p >= base + 100 goto halt
+x = [name]
+if [p] != x goto halt
+p = p + 1
+name = name + 1
+if x != 0 goto path
+fill:
+if p == base + 100 goto checksum
+if [p] != 0 goto halt
+p = p + 1
+goto fill
+checksum:
+sum = 256
+q = base
+add:
+if q == base + 148 goto skip
+sum = sum + [q]
+q = q + 1
+if q < base + 512 goto add
+goto fields
+skip:
+q = q + 8
+goto add
+
+# Decode every octal field at its exact width and require its NUL.
+fields:
+field = 0
+numeric:
+end = p + 7
+if field < 3 goto parse
+end = p + 11
+if field < 5 goto parse
+end = p + 6
+parse:
+value = 0
+digit:
+x = [p]
+if x < 48 goto halt
+if x > 55 goto halt
+value = value + value
+value = value + value
+value = value + value
+value = value + x - 48
+p = p + 1
+if p < end goto digit
+if [p] != 0 goto halt
+p = p + 1
+if field == 5 goto check_sum
+x = 0
+if field != 0 goto not_mode
+x = [item + 3]
+not_mode:
+if field != 3 goto compare
+x = size
+compare:
+if value != x goto halt
+field = field + 1
+goto numeric
+check_sum:
+if value != sum goto halt
+if [p] != 32 goto halt
+if [base + 156] != 48 goto halt
+p = base + 157
+link:
+if [p] != 0 goto halt
+p = p + 1
+if p < base + 257 goto link
+if [p] != 117 goto halt
+if [p + 1] != 115 goto halt
+if [p + 2] != 116 goto halt
+if [p + 3] != 97 goto halt
+if [p + 4] != 114 goto halt
+if [p + 5] != 0 goto halt
+if [p + 6] != 48 goto halt
+if [p + 7] != 48 goto halt
+p = p + 8
+reserved:
+if [p] != 0 goto halt
+p = p + 1
+if p < base + 512 goto reserved
+
+# The wire bound already limits decoded bytes to less than 8 MiB.
+# size was decoded from eleven octal digits, so rounding cannot wrap.
+end = p + size
+if end + 1024 > out goto halt
+limit = p
+round:
+if limit >= end goto contents
+limit = limit + 512
+goto round
+contents:
+if limit + 1024 > out goto halt
+q = [item + 1]
+[item + 1] = p
+payload:
+if p == end goto padding
+if [p] != [q] goto halt
+p = p + 1
+q = q + 1
+goto payload
+padding:
+if p == limit goto next
+if [p] != 0 goto halt
+p = p + 1
+goto padding
+next:
+base = limit
+item = item + 4
+count = count - 1
+if count != 0 goto header
+if base + 1024 != out goto halt
+terminal:
+if [base] != 0 goto halt
+base = base + 1
+if base < out goto terminal
+[8803] = 1
+halt:

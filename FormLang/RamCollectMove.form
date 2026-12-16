@@ -1,0 +1,113 @@
+import RamCollectMark
+
+# Each column is a projection of the SAME RAM history. In particular payload
+# writes target F k and the link write targets k, even when F k < k.
+def rcId : RcRam := fun (i : Count) => i
+def rcCol : RcRam -> RcRun -> RcRam -> RcRun := fun (A : RcRam) (R : RcRun) (off : RcRam) (k : Count) (i : Count) => R k (off (A i))
+def rcRead : RcRam -> RcRun -> RcRam -> RcRam := fun (A : RcRam) (R : RcRun) (off : RcRam) (k : Count) => R k (off (A k))
+def rcDest : RcRam -> RcRam -> RcRam := fun (A : RcRam) (F : RcRam) (k : Count) => A (F k)
+def RcLinks : RcRam -> RcRun -> (Count -> Prop) -> RcRam -> Count -> Prop :=
+  fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) =>
+    RcColumn (rcCol A R rc3) L rcId (rcDest A F) n
+
+theorem rc_mark_read : forall (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count),
+    RcLinks A R L F n -> forall (i : Count), IsCount i -> LtN i n -> EqN (R i (rc3 (A i))) (R zeroN (rc3 (A i)))
+  by term fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (w : RcLinks A R L F n) =>
+    rc_unread (rcCol A R rc3) L rcId (rcDest A F) n w (fun (k : Count) (h : IsCount k) => nat_le_refl k)
+
+theorem rc_forward : forall (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count),
+    RcLinks A R L F n -> forall (i : Count) (j : Count), IsCount i -> L i -> LtN i j -> LeN j n ->
+    EqN (R j (rc3 (A i))) (A (F i))
+  by term fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (w : RcLinks A R L F n)
+    (i : Count) (j : Count) (hi : IsCount i) =>
+    rc_written (rcCol A R rc3) L rcId (rcDest A F) n w
+      (fun (a : Count) (b : Count) (ha : IsCount a) (live : L a) (lt : LtN a b) => lt) i j hi hi
+
+# V is the word passed to a destination store. Branches use current RAM.
+def RcField : RcRam -> RcRun -> (Count -> Prop) -> RcRam -> Count -> RcRam -> RcRam -> Prop :=
+  fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam) (V : RcRam) =>
+    RcColumn (rcCol A R off) L F V n
+def RcArg : RcRam -> RcRun -> (Count -> Prop) -> Count -> RcRam -> RcRam -> Prop :=
+  fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (n : Count) (off : RcRam) (V : RcRam) =>
+    forall (k : Count), IsCount k -> LtN k n -> L k ->
+      Both (HeapSmall (R k (A k)) -> EqN (V k) (R k (off (A k))))
+           (HeapBig (R k (A k)) -> EqN (V k) (R k (rc3 (R k (off (A k))))))
+
+theorem rc_rank_count : forall (L : Count -> Prop) (F : RcRam), HeapRank L F -> EqN (F zeroN) zeroN ->
+    forall (i : Count), IsCount i -> IsCount (F i)
+  by term fun (L : Count -> Prop) (F : RcRam) (s : HeapRank L F) (z : EqN (F zeroN) zeroN) (i : Count) (hi : IsCount i) =>
+    both_left (IsCount (F i)) (LeN (F i) i) (heap_bound L F s z i hi)
+
+theorem rc_load : forall (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam) (V : RcRam),
+    HeapRank L F -> EqN (F zeroN) zeroN -> RcField A R L F n off V ->
+    forall (i : Count), IsCount i -> LtN i n -> EqN (R i (off (A i))) (R zeroN (off (A i)))
+  by term fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam) (V : RcRam)
+    (s : HeapRank L F) (z : EqN (F zeroN) zeroN) (w : RcField A R L F n off V) =>
+    rc_unread (rcCol A R off) L F V n w (fun (i : Count) (hi : IsCount i) =>
+      both_right (IsCount (F i)) (LeN (F i) i) (heap_bound L F s z i hi))
+
+theorem rc_store : forall (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam) (V : RcRam),
+    HeapRank L F -> EqN (F zeroN) zeroN -> RcField A R L F n off V ->
+    forall (i : Count), IsCount i -> LtN i n -> L i -> EqN (R n (off (A (F i)))) (V i)
+  by term fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam) (V : RcRam)
+    (s : HeapRank L F) (z : EqN (F zeroN) zeroN) (w : RcField A R L F n off V) (i : Count) (hi : IsCount i) (li : LtN i n) (m : L i) =>
+    rc_written (rcCol A R off) L F V n w (heap_strict L F s) i n hi (rc_rank_count L F s z i hi) m li (nat_le_refl n)
+
+theorem rc_copy : forall (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam),
+    HeapRank L F -> EqN (F zeroN) zeroN -> RcField A R L F n off (rcRead A R off) ->
+    forall (i : Count), IsCount i -> LtN i n -> L i -> EqN (R n (off (A (F i)))) (R zeroN (off (A i)))
+  by term fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam)
+    (s : HeapRank L F) (z : EqN (F zeroN) zeroN) (w : RcField A R L F n off (rcRead A R off))
+    (i : Count) (hi : IsCount i) (li : LtN i n) (m : L i) =>
+    nat_trans (R n (off (A (F i)))) (R i (off (A i))) (R zeroN (off (A i)))
+      (rc_store A R L F n off (rcRead A R off) s z w i hi li m) (rc_load A R L F n off (rcRead A R off) s z w i hi li)
+
+def RcRange : RcRam -> Count -> Count -> Prop := fun (A : RcRam) (end : Count) (q : Count) =>
+  Both (LeN (A zeroN) q) (LtN q (A end))
+theorem rc_range : forall (A : RcRam) (L : Count -> Prop) (F : RcRam), RcSix A -> HeapRank L F -> EqN (F zeroN) zeroN ->
+    forall (i : Count) (j : Count) (q : Count), IsCount i -> L i -> LtN i j -> EqN q (A (F i)) -> RcRange A (F j) q
+  by term fun (A : RcRam) (L : Count -> Prop) (F : RcRam) (six : RcSix A) (s : HeapRank L F) (z : EqN (F zeroN) zeroN)
+    (i : Count) (j : Count) (q : Count) (hi : IsCount i) (m : L i) (l : LtN i j) (e : EqN q (A (F i))) =>
+    nat_symm q (A (F i)) e (RcRange A (F j))
+      (both_intro (LeN (A zeroN) (A (F i))) (LtN (A (F i)) (A (F j)))
+        (nat_le_cases zeroN (F i) (nat_zero_le (F i) (rc_rank_count L F s z i hi)) (LeN (A zeroN) (A (F i)))
+          (fun (h : EqN zeroN (F i)) => h (fun (x : Count) => LeN (A zeroN) (A x)) (nat_le_refl (A zeroN)))
+          (fun (h : LtN zeroN (F i)) => nat_le_trans (A zeroN) (succN (A zeroN)) (A (F i))
+            (nat_le_step (A zeroN) (A zeroN) (nat_le_refl (A zeroN))) (rc_order A six zeroN (F i) is_zero h)))
+        (rc_order A six (F i) (F j) (rc_rank_count L F s z i hi) (heap_strict L F s i j hi m l)))
+
+theorem rc_child_load : forall (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count),
+    RcLinks A R L F n -> forall (a : Count) (i : Count) (raw : Count), IsCount a -> L a -> LtN a i -> LeN i n ->
+    EqN raw (A a) -> EqN (R i (rc3 raw)) (A (F a))
+  by term fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (links : RcLinks A R L F n)
+    (a : Count) (i : Count) (raw : Count) (ha : IsCount a) (ma : L a) (la : LtN a i) (u : LeN i n) (e : EqN raw (A a)) =>
+    nat_symm raw (A a) e (fun (x : Count) => EqN (R i (rc3 x)) (A (F a))) (rc_forward A R L F n links a i ha ma la u)
+
+theorem rc_scalar : forall (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam) (V : RcRam),
+    HeapRank L F -> EqN (F zeroN) zeroN -> RcField A R L F n off V -> RcArg A R L n off V ->
+    forall (i : Count) (x : Count), IsCount i -> LtN i n -> L i -> HeapSmall (R i (A i)) ->
+    EqN (R zeroN (off (A i))) x -> EqN (R n (off (A (F i)))) x
+  by term fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam) (V : RcRam)
+    (s : HeapRank L F) (z : EqN (F zeroN) zeroN) (w : RcField A R L F n off V) (arg : RcArg A R L n off V)
+    (i : Count) (x : Count) (hi : IsCount i) (li : LtN i n) (m : L i) (g : HeapSmall (R i (A i))) (e : EqN (R zeroN (off (A i))) x) =>
+    nat_trans (R n (off (A (F i)))) (V i) x (rc_store A R L F n off V s z w i hi li m)
+      (nat_trans (V i) (R i (off (A i))) x
+        (both_left (HeapSmall (R i (A i)) -> EqN (V i) (R i (off (A i))))
+          (HeapBig (R i (A i)) -> EqN (V i) (R i (rc3 (R i (off (A i)))))) (arg i hi li m) g)
+        (nat_trans (R i (off (A i))) (R zeroN (off (A i))) x (rc_load A R L F n off V s z w i hi li) e))
+
+theorem rc_pointer : forall (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam) (V : RcRam),
+    HeapRank L F -> EqN (F zeroN) zeroN -> RcLinks A R L F n -> RcField A R L F n off V -> RcArg A R L n off V ->
+    forall (i : Count) (a : Count), IsCount i -> LtN i n -> L i -> HeapBig (R i (A i)) ->
+    IsCount a -> LtN a i -> L a -> EqN (R zeroN (off (A i))) (A a) -> EqN (R n (off (A (F i)))) (A (F a))
+  by term fun (A : RcRam) (R : RcRun) (L : Count -> Prop) (F : RcRam) (n : Count) (off : RcRam) (V : RcRam)
+    (s : HeapRank L F) (z : EqN (F zeroN) zeroN) (links : RcLinks A R L F n) (w : RcField A R L F n off V) (arg : RcArg A R L n off V)
+    (i : Count) (a : Count) (hi : IsCount i) (li : LtN i n) (m : L i) (g : HeapBig (R i (A i)))
+    (ha : IsCount a) (la : LtN a i) (ma : L a) (e : EqN (R zeroN (off (A i))) (A a)) =>
+    nat_trans (R n (off (A (F i)))) (V i) (A (F a)) (rc_store A R L F n off V s z w i hi li m)
+      (nat_trans (V i) (R i (rc3 (R i (off (A i))))) (A (F a))
+        (both_right (HeapSmall (R i (A i)) -> EqN (V i) (R i (off (A i))))
+          (HeapBig (R i (A i)) -> EqN (V i) (R i (rc3 (R i (off (A i)))))) (arg i hi li m) g)
+        (rc_child_load A R L F n links a i (R i (off (A i))) ha ma la
+          (nat_le_trans i (succN i) n (nat_le_step i i (nat_le_refl i)) li)
+          (nat_trans (R i (off (A i))) (R zeroN (off (A i))) (A a) (rc_load A R L F n off V s z w i hi li) e)))

@@ -1,0 +1,47 @@
+import Distance
+
+# A frontier with k pending letters is a decomposition proof. Read the
+# constructors from the outside in for the required order of prepends.
+def DGapStep : forall (A : Type), (DList A -> Count -> Prop) -> Prop :=
+  fun (A : Type) (P : DList A -> Count -> Prop) => forall (x : A) (s : DList A) (k : Count),
+    P (dCons A x s) k -> P s (succN k)
+def DGap : forall (A : Type), DList A -> DList A -> Count -> Prop :=
+  fun (A : Type) (src : DList A) (done : DList A) (k : Count) => forall (P : DList A -> Count -> Prop),
+    P src zeroN -> DGapStep A P -> P done k
+theorem d_gap_end : forall (A : Type) (src : DList A), DGap A src src zeroN
+  by term fun (A : Type) (src : DList A) (P : DList A -> Count -> Prop) (z : P src zeroN) (c : DGapStep A P) => z
+theorem d_gap_step : forall (A : Type) (src : DList A), DGapStep A (DGap A src)
+  by term fun (A : Type) (src : DList A) (x : A) (s : DList A) (k : Count) (h : DGap A src (dCons A x s) k)
+    (P : DList A -> Count -> Prop) (z : P src zeroN) (c : DGapStep A P) => c x s k (h P z c)
+theorem d_gap_more : forall (A : Type) (x : A) (src : DList A) (s : DList A) (k : Count),
+    DGap A src s k -> DGap A (dCons A x src) s (succN k)
+  by term fun (A : Type) (x : A) (src : DList A) (s : DList A) (k : Count) (h : DGap A src s k) =>
+    h (fun (t : DList A) (n : Count) => DGap A (dCons A x src) t (succN n))
+      (d_gap_step A (dCons A x src) x src zeroN (d_gap_end A (dCons A x src)))
+      (fun (y : A) (t : DList A) (n : Count) => d_gap_step A (dCons A x src) y t (succN n))
+theorem d_gap_fresh : forall (A : Type) (src : DList A), DGenerated A src -> DGap A src (dNil A) (dLen A src)
+  by term fun (A : Type) (src : DList A) (h : DGenerated A src) =>
+    h (fun (t : DList A) => DGap A t (dNil A) (dLen A t)) (d_gap_end A (dNil A))
+      (fun (x : A) (t : DList A) => d_gap_more A x t (dNil A) (dLen A t))
+
+# Shape accounting, including partially completed requests. Quantify over
+# any generated done length before stepping under the induction.
+def DShape : forall (A : Type), DList A -> DList A -> Count -> Prop :=
+  fun (A : Type) (src : DList A) (s : DList A) (k : Count) =>
+    Both (IsCount k) (IsCount (dLen A s) -> EqN (addN k (dLen A s)) (dLen A src))
+theorem d_shape : forall (A : Type) (src : DList A) (s : DList A) (k : Count),
+    DGap A src s k -> DShape A src s k
+  by term fun (A : Type) (src : DList A) (s : DList A) (k : Count) (h : DGap A src s k) => h (DShape A src)
+    (both_intro (IsCount zeroN) (IsCount (dLen A src) -> EqN (addN zeroN (dLen A src)) (dLen A src))
+      is_zero (nat_zero_add (dLen A src)))
+    (fun (x : A) (t : DList A) (n : Count) (ih : DShape A src (dCons A x t) n) => ih (DShape A src t (succN n))
+      (fun (hn : IsCount n) (p : IsCount (succN (dLen A t)) -> EqN (addN n (succN (dLen A t))) (dLen A src)) =>
+        both_intro (IsCount (succN n)) (IsCount (dLen A t) -> EqN (addN (succN n) (dLen A t)) (dLen A src))
+          (is_succ n hn) (fun (ht : IsCount (dLen A t)) => nat_add_succ n (dLen A t) hn
+            (fun (m : Count) => EqN m (dLen A src)) (p (is_succ (dLen A t) ht)))))
+theorem d_gap_le : forall (A : Type) (src : DList A) (s : DList A) (k : Count),
+    DGap A src s k -> DGenerated A s -> LeN k (dLen A src)
+  by term fun (A : Type) (src : DList A) (s : DList A) (k : Count) (h : DGap A src s k) (hs : DGenerated A s) =>
+    d_shape A src s k h (LeN k (dLen A src))
+      (fun (hk : IsCount k) (p : IsCount (dLen A s) -> EqN (addN k (dLen A s)) (dLen A src)) =>
+        p (d_length A s hs) (LeN k) (nat_le_add_right k (dLen A s) hk (d_length A s hs)))

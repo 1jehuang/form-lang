@@ -1,0 +1,111 @@
+import RewriteKernel
+import KernelGuards
+
+# The sub register is a pointer, not a Boolean. A substitution ignores
+# stale lift, although the memo key must still retain that word.
+def rrSpec : Count -> KT -> Count -> Count -> KT -> KT -> Prop :=
+  fun (s : Count) (x : KT) (c : Count) (n : Count) (a : KT) (b : KT) =>
+  Both (LeN s k0 -> rwMove n c a b) (NonzeroN s -> rwRun x c a b)
+
+theorem rr_move : forall (x : KT) (c : Count) (n : Count) (a : KT) (b : KT),
+    rwMove n c a b -> rrSpec k0 x c n a b
+  by term fun (x : KT) (c : Count) (n : Count) (a : KT) (b : KT) (h : rwMove n c a b) =>
+    both_intro (LeN k0 k0 -> rwMove n c a b) (NonzeroN k0 -> rwRun x c a b)
+      (fun (z : LeN k0 k0) => h) (fun (v : VoidP) => v (rwRun x c a b))
+theorem rr_run : forall (s : Count) (x : KT) (c : Count) (n : Count) (a : KT) (b : KT),
+    NonzeroN s -> rwRun x c a b -> rrSpec s x c n a b
+  by term fun (s : Count) (x : KT) (c : Count) (n : Count) (a : KT) (b : KT)
+    (p : NonzeroN s) (h : rwRun x c a b) =>
+    both_intro (LeN s k0 -> rwMove n c a b) (NonzeroN s -> rwRun x c a b)
+      (fun (z : LeN s k0) => nat_eq_zero_of_le_zero s z NonzeroN p (rwMove n c a b))
+      (fun (w : NonzeroN s) => h)
+
+theorem rr_get_move : forall (s : Count) (x : KT) (c : Count) (n : Count) (a : KT) (b : KT),
+    rrSpec s x c n a b -> LeN s k0 -> rwMove n c a b
+  by term fun (s : Count) (x : KT) (c : Count) (n : Count) (a : KT) (b : KT) =>
+    both_left (LeN s k0 -> rwMove n c a b) (NonzeroN s -> rwRun x c a b)
+theorem rr_get_run : forall (s : Count) (x : KT) (c : Count) (n : Count) (a : KT) (b : KT),
+    rrSpec s x c n a b -> NonzeroN s -> rwRun x c a b
+  by term fun (s : Count) (x : KT) (c : Count) (n : Count) (a : KT) (b : KT) =>
+    both_right (LeN s k0 -> rwMove n c a b) (NonzeroN s -> rwRun x c a b)
+
+# In particular we cannot just assume the rebuilt left tag is non-lambda
+# when interning a lifted application. Only substitution can expose beta.
+theorem rr_move_head : forall (n : Count) (c : Count) (a : KT) (b : KT),
+    rwMove n c a b -> rwNoLam a -> rwNoLam b
+  by term fun (n : Count) (c : Count) (a : KT) (b : KT) (m : rwMove n c a b) =>
+    m (fun (j : Count) (t : KT) (u : KT) => rwNoLam t -> rwNoLam u)
+      (fun (j : Count) (q : Count) (t : KT) (h : rwBound q t) (l : LeN q j) (f : rwNF t)
+        (v : rwNoLam t) => v)
+      (fun (j : Count) (i : Count) (hi : IsCount i) (hn : IsCount n) (l : LtN j i)
+        (v : rwNoLam (kVar i)) => nat_le_refl k0)
+      (fun (j : Count) (t : KT) (u : KT) (d : KT) (e : KT)
+        (l : rwNoLam t -> rwNoLam d) (r : rwNoLam u -> rwNoLam e)
+        (v : rwNoLam (kPi t u)) => v)
+      (fun (j : Count) (t : KT) (u : KT) (d : KT) (e : KT)
+        (l : rwNoLam t -> rwNoLam d) (r : rwNoLam u -> rwNoLam e)
+        (v : rwNoLam (kLam t u)) => v)
+      (fun (j : Count) (t : KT) (u : KT) (d : KT) (e : KT)
+        (l : rwNoLam t -> rwNoLam d) (r : rwNoLam u -> rwNoLam e) (g : rwNoLam d)
+        (v : rwNoLam (kApp t u)) => v)
+
+theorem rr_apply_move : forall (n : Count) (c : Count) (a : KT) (b : KT) (d : KT) (e : KT) (u : KT),
+    rwNoLam a -> rwApply d e u -> rwMove n c a d -> rwMove n c b e -> rwMove n c (kApp a b) u
+  by term fun (n : Count) (c : Count) (a : KT) (b : KT) (d : KT) (e : KT) (u : KT)
+    (g : rwNoLam a) (f : rwApply d e u) =>
+    f (fun (i : KT) (j : KT) (v : KT) => rwMove n c a i -> rwMove n c b j -> rwMove n c (kApp a b) v)
+      (fun (i : KT) (j : KT) (h : rwNoLam i) (l : rwMove n c a i) (r : rwMove n c b j) =>
+        rwMove_app n c a b i j l r h)
+      (fun (A : KT) (t : KT) (x : KT) (v : KT) (s : rwRun x k0 t v)
+        (l : rwMove n c a (kLam A t)) (r : rwMove n c b x) =>
+        rw_no_lambda A t (rr_move_head n c a (kLam A t) l g) (rwMove n c (kApp a b) v))
+
+theorem rr_apply_run : forall (x : KT) (c : Count) (a : KT) (b : KT) (d : KT) (e : KT) (u : KT),
+    rwApply d e u -> rwRun x c a d -> rwRun x c b e -> rwRun x c (kApp a b) u
+  by term fun (x : KT) (c : Count) (a : KT) (b : KT) (d : KT) (e : KT) (u : KT)
+    (f : rwApply d e u) =>
+    f (fun (i : KT) (j : KT) (v : KT) => rwRun x c a i -> rwRun x c b j -> rwRun x c (kApp a b) v)
+      (fun (i : KT) (j : KT) (h : rwNoLam i) (l : rwRun x c a i) (r : rwRun x c b j) =>
+        rwRun_app x c a b i j l r h)
+      (fun (A : KT) (t : KT) (y : KT) (v : KT) (s : rwRun y k0 t v)
+        (l : rwRun x c a (kLam A t)) (r : rwRun x c b y) =>
+        rwRun_beta x c a b A t y v l r s)
+
+theorem rr_join_pi : forall (s : Count) (x : KT) (c : Count) (n : Count)
+    (a : KT) (b : KT) (d : KT) (e : KT),
+    rrSpec s x c n a d -> rrSpec s x (succN c) n b e -> rrSpec s x c n (kPi a b) (kPi d e)
+  by term fun (s : Count) (x : KT) (c : Count) (n : Count)
+    (a : KT) (b : KT) (d : KT) (e : KT)
+    (l : rrSpec s x c n a d) (r : rrSpec s x (succN c) n b e) =>
+    both_intro (LeN s k0 -> rwMove n c (kPi a b) (kPi d e))
+      (NonzeroN s -> rwRun x c (kPi a b) (kPi d e))
+      (fun (z : LeN s k0) => rwMove_pi n c a b d e
+        (rr_get_move s x c n a d l z) (rr_get_move s x (succN c) n b e r z))
+      (fun (p : NonzeroN s) => rwRun_pi x c a b d e
+        (rr_get_run s x c n a d l p) (rr_get_run s x (succN c) n b e r p))
+
+theorem rr_join_lam : forall (s : Count) (x : KT) (c : Count) (n : Count)
+    (a : KT) (b : KT) (d : KT) (e : KT),
+    rrSpec s x c n a d -> rrSpec s x (succN c) n b e -> rrSpec s x c n (kLam a b) (kLam d e)
+  by term fun (s : Count) (x : KT) (c : Count) (n : Count)
+    (a : KT) (b : KT) (d : KT) (e : KT)
+    (l : rrSpec s x c n a d) (r : rrSpec s x (succN c) n b e) =>
+    both_intro (LeN s k0 -> rwMove n c (kLam a b) (kLam d e))
+      (NonzeroN s -> rwRun x c (kLam a b) (kLam d e))
+      (fun (z : LeN s k0) => rwMove_lam n c a b d e
+        (rr_get_move s x c n a d l z) (rr_get_move s x (succN c) n b e r z))
+      (fun (p : NonzeroN s) => rwRun_lam x c a b d e
+        (rr_get_run s x c n a d l p) (rr_get_run s x (succN c) n b e r p))
+
+theorem rr_join_app : forall (s : Count) (x : KT) (c : Count) (n : Count)
+    (a : KT) (b : KT) (d : KT) (e : KT) (u : KT), rwNoLam a -> rwApply d e u ->
+    rrSpec s x c n a d -> rrSpec s x c n b e -> rrSpec s x c n (kApp a b) u
+  by term fun (s : Count) (x : KT) (c : Count) (n : Count)
+    (a : KT) (b : KT) (d : KT) (e : KT) (u : KT) (g : rwNoLam a) (f : rwApply d e u)
+    (l : rrSpec s x c n a d) (r : rrSpec s x c n b e) =>
+    both_intro (LeN s k0 -> rwMove n c (kApp a b) u)
+      (NonzeroN s -> rwRun x c (kApp a b) u)
+      (fun (z : LeN s k0) => rr_apply_move n c a b d e u g f
+        (rr_get_move s x c n a d l z) (rr_get_move s x c n b e r z))
+      (fun (p : NonzeroN s) => rr_apply_run x c a b d e u f
+        (rr_get_run s x c n a d l p) (rr_get_run s x c n b e r p))

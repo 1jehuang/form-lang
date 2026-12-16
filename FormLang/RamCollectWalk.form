@@ -1,0 +1,54 @@
+import RamCollectGuard
+
+# Ascending raw word scan. Used for unmark, root updates and clear_memo.
+def RcWalk : RcRam -> RcRun -> Count -> RcRam -> Prop := fun (G : RcRam) (B : RcRun) (m : Count) (V : RcRam) =>
+  forall (k : Count), IsCount k -> LtN k m -> RcSet (B k) (B (succN k)) (G k) (V k)
+theorem rc_walk_col : forall (G : RcRam) (B : RcRun) (m : Count) (V : RcRam), RcLayout G -> RcOrder G ->
+    RcWalk G B m V -> RcColumn (rcCol G B rcId) IsCount rcId V m
+  by term fun (G : RcRam) (B : RcRun) (m : Count) (V : RcRam) (layout : RcLayout G) (ord : RcOrder G)
+    (walk : RcWalk G B m V) (k : Count) (hk : IsCount k) (lk : LtN k m) (Z : Prop)
+    (skip : (IsCount k -> VoidP) -> RcSame (rcCol G B rcId k) (rcCol G B rcId (succN k)) -> Z)
+    (copy : IsCount k -> RcPut (rcCol G B rcId k) (rcCol G B rcId (succN k)) k (V k) -> Z) =>
+    copy hk (fun (i : Count) (hi : IsCount i) (Y : Prop) (hit : EqN i k -> EqN (B (succN k) (G i)) (V k) -> Y)
+      (miss : (EqN i k -> VoidP) -> EqN (B (succN k) (G i)) (B k (G i)) -> Y) =>
+      walk k hk lk Y (fun (e : EqN (B (succN k) (G k)) (V k))
+        (f : forall (a : Count), (EqN a (G k) -> VoidP) -> EqN (B (succN k) a) (B k a)) =>
+        rc_cases i k hi hk Y
+          (fun (eq : EqN i k) => hit eq (nat_symm i k eq (fun (j : Count) => EqN (B (succN k) (G j)) (V k)) e))
+          (fun (l : LtN i k) => miss (fun (eq : EqN i k) => nat_lt_irrefl i hi (nat_symm i k eq (LtN i) l))
+            (f (G i) (fun (eq : EqN (G i) (G k)) => nat_lt_irrefl (G i) (layout i hi)
+              (nat_symm (G i) (G k) eq (LtN (G i)) (ord i k hi l)))))
+          (fun (l : LtN k i) => miss (fun (eq : EqN i k) => nat_lt_irrefl k hk (eq (LtN k) l))
+            (f (G i) (fun (eq : EqN (G i) (G k)) => nat_lt_irrefl (G k) (layout k hk) (eq (LtN (G k)) (ord k i hk l)))))))
+
+theorem rc_walk_read : forall (G : RcRam) (B : RcRun) (m : Count) (V : RcRam), RcLayout G -> RcOrder G ->
+    RcWalk G B m V -> forall (i : Count), IsCount i -> LtN i m -> EqN (B i (G i)) (B zeroN (G i))
+  by term fun (G : RcRam) (B : RcRun) (m : Count) (V : RcRam) (layout : RcLayout G) (ord : RcOrder G)
+    (walk : RcWalk G B m V) => rc_unread (rcCol G B rcId) IsCount rcId V m (rc_walk_col G B m V layout ord walk)
+      (fun (k : Count) (h : IsCount k) => nat_le_refl k)
+theorem rc_walk_write : forall (G : RcRam) (B : RcRun) (m : Count) (V : RcRam), RcLayout G -> RcOrder G ->
+    RcWalk G B m V -> forall (i : Count), IsCount i -> LtN i m -> EqN (B m (G i)) (V i)
+  by term fun (G : RcRam) (B : RcRun) (m : Count) (V : RcRam) (layout : RcLayout G) (ord : RcOrder G)
+    (walk : RcWalk G B m V) (i : Count) (hi : IsCount i) (li : LtN i m) =>
+    rc_written (rcCol G B rcId) IsCount rcId V m (rc_walk_col G B m V layout ord walk)
+      (fun (a : Count) (b : Count) (h : IsCount a) (live : IsCount a) (l : LtN a b) => l) i m hi hi hi li (nat_le_refl m)
+
+def rcZero : RcRam := fun (i : Count) => zeroN
+def rcMarkAddr : RcRam -> RcRam := fun (A : RcRam) (i : Count) => rc3 (A i)
+theorem rc_unmark : forall (A : RcRam) (B : RcRun) (n : Count), RcLayout A -> RcSix A ->
+    RcWalk (rcMarkAddr A) B n rcZero -> forall (i : Count), IsCount i -> LtN i n -> EqN (B n (rc3 (A i))) zeroN
+  by term fun (A : RcRam) (B : RcRun) (n : Count) (layout : RcLayout A) (six : RcSix A) =>
+    rc_walk_write (rcMarkAddr A) B n rcZero
+      (fun (i : Count) (hi : IsCount i) => is_succ (rc2 (A i)) (is_succ (succN (A i)) (is_succ (A i) (layout i hi))))
+      (fun (i : Count) (j : Count) (hi : IsCount i) (l : LtN i j) =>
+        nat_succ_le_succ (succN (rc2 (A i))) (rc2 (A j)) (nat_succ_le_succ (succN (succN (A i))) (succN (A j))
+          (nat_succ_le_succ (succN (A i)) (A j) (rc_order A six i j hi l))))
+
+# First key mismatch forces miss regardless of the stale remaining five words.
+theorem rc_cold : forall (G : RcRam) (B : RcRun) (m : Count), RcLayout G -> RcSix G ->
+    RcWalk G B m rcZero -> forall (i : Count) (node : Count), IsCount i -> LtN i m -> RcNz node ->
+    EqN (B m (G i)) node -> VoidP
+  by term fun (G : RcRam) (B : RcRun) (m : Count) (layout : RcLayout G) (six : RcSix G)
+    (walk : RcWalk G B m rcZero) (i : Count) (node : Count) (hi : IsCount i) (li : LtN i m)
+    (nz : RcNz node) (hit : EqN (B m (G i)) node) => nz (hit (fun (x : Count) => EqN x zeroN)
+      (rc_walk_write G B m rcZero layout (rc_order G six) walk i hi li))

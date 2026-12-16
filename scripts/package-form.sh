@@ -1,50 +1,56 @@
-#!/usr/bin/env bash
-# Maintainer packaging only. The resulting kit runs with an empty PATH.
-set -euo pipefail
-export LC_ALL=C
-umask 022
-if (( $# != 1 )) || [[ $1 == -* || -z $1 ]]; then
+#!/bin/sh
+# Compatibility adapter for callers requesting exactly HEAD. Git-free use:
+# ./form --snapshot LIST
+# ./form --package LIST NEW_ARCHIVE
+set -eu
+if [ "$#" != 1 ] || [ -z "$1" ]; then
     echo 'usage: scripts/package-form.sh NEW-ARCHIVE.tar.gz' >&2
     exit 2
 fi
-out=$1
-if [[ -e $out || -L $out ]]; then
-    echo "refusing to replace $out" >&2
+case $1 in
+    -*) echo 'expected a new archive path' >&2; exit 2 ;;
+    /*) out=$1 ;;
+    *) out=$PWD/$1 ;;
+esac
+if [ -e "$out" ] || [ -L "$out" ]; then
+    echo 'expected a new archive path' >&2
     exit 1
 fi
-repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
-commit=$(git -C "$repo" rev-parse --verify 'HEAD^{commit}')
-stamp=$(git -C "$repo" show -s --format=%ct "$commit")
+repo=$(cd "$(dirname "$0")/.." && pwd)
+read_git() {
+    git --no-replace-objects -C "$repo" -c core.quotePath=true "$@"
+}
+commit=$(read_git rev-parse --verify 'HEAD^{commit}')
 work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-dist.XXXXXXXX")
-archive=''
-trap 'rm -rf -- "$work"; if [[ -n $archive ]]; then rm -f -- "$archive"; fi' EXIT
-kit=form-linux-x86_64
-mkdir "$work/$kit"
-# Read one immutable tree. Never ship local drafts, caches or reference tools.
-git -C "$repo" -c tar.umask=0022 archive --format=tar "$commit" -- form LICENSE docs/FORM-KIT.md \
-    ':(glob)FormLang/*.form' ':(glob)examples/*.form' ':(glob)bootstrap/*.form' \
-    ':(glob)bootstrap/*.sha256' bootstrap/{host.txt,native.elf,seed.elf} \
-    config/runtime-policies.json | tar -xf - -C "$work/$kit"
+work=$(cd "$work" && pwd)
+trap 'rm -rf -- "$work"' EXIT
+# Read the selected committed blobs directly, never the user's index or
+# working files. No checkout filters or archive generator in this path.
+mkdir -p "$work/tree/bootstrap/zero" "$work/tree/FormLang" "$work/tree/examples" \
+    "$work/tree/config" "$work/tree/docs"
+read_git ls-tree -r "$commit" -- form LICENSE docs/FORM-KIT.md \
+    docs/FORM-COLD.md docs/FORM-MONITOR.md docs/FORM-BARE.md FormLang examples bootstrap \
+    config/runtime-policies.json > "$work/files"
+tab=$(printf '\t')
+while IFS="$tab" read -r object path; do
+    case $path in
+        bootstrap/zero/birth.form|bootstrap/zero/monitor.S|bootstrap/zero/monitor.hex|bootstrap/zero/virt.S|bootstrap/zero/virt.hex) ;;
+        */*/*) continue ;;
+        \"FormLang/*.form\") echo "invalid proof name: $path" >&2; exit 1 ;;
+        form|LICENSE|docs/*|FormLang/*.form|examples/*.form|bootstrap/*.form|bootstrap/*.sha256|bootstrap/host.txt|config/runtime-policies.json) ;;
+        *) continue ;;
+    esac
+    case $object in
+        '100644 blob '*|'100755 blob '*) ;;
+        *) echo "expected regular file: $path" >&2; exit 1 ;;
+    esac
+    read_git cat-file blob "${object##* }" > "$work/tree/$path"
+done < "$work/files"
+chmod 700 "$work/tree/form"
 (
-    cd "$work/$kit"
-    mv docs/FORM-KIT.md README.md
-    rmdir docs
-    printf '%s\n' "$commit" > REVISION
+    cd "$work/tree"
+    PATH='' ./form --snapshot ../reviewed
+    PATH='' ./form --package ../reviewed "$out"
 )
-archive=$(mktemp -- "$(dirname -- "$out")/.form-kit.XXXXXXXX")
-tar -C "$work" --format=ustar --sort=name --mtime="@$stamp" --owner=0 --group=0 \
-    --numeric-owner -cf - "$kit" | gzip -n > "$archive"
-# Test the archive itself, not the checkout used to produce it.
-mkdir "$work/test"
-tar -xzf "$archive" -C "$work/test"
-(
-    cd "$work/test/$kit"
-    PATH='' ./form --bootstrap ../out
-    PATH='' ../out/form3 --audit
-    PATH='' ../out/form3 --check examples/mixed.form
-)
-# Link a complete archive into place only if the destination is still free.
-chmod 644 "$archive"
-ln -T -- "$archive" "$out"
 printf 'Form development kit from %s\n' "$commit"
 sha256sum -- "$out"

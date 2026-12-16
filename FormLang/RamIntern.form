@@ -1,0 +1,210 @@
+import RewriteRun
+import KernelGuards
+
+# Addresses are word indices. +3 and +4 do not participate in decoding.
+def RIHeap : Type2 := Count -> Count
+def riA : RIHeap -> Count -> Count := fun (M : RIHeap) (p : Count) => M (succN p)
+def riB : RIHeap -> Count -> Count := fun (M : RIHeap) (p : Count) => M (succN (succN p))
+def riNext : RIHeap -> Count -> Count := fun (M : RIHeap) (p : Count) => M (succN (succN (succN p)))
+def riHead : RIHeap -> Count -> Count := fun (M : RIHeap) (p : Count) => M (succN (succN (succN (succN p))))
+def riFree : RIHeap -> Count -> Count := fun (M : RIHeap) (p : Count) => M (succN (succN (succN (succN (succN p)))))
+def riStep : Count -> Count := fun (p : Count) => (succN (succN (succN (succN (succN (succN p))))))
+
+# q := j; if q < i then q := i. Both branches imply both bounds.
+def RIMax : Count -> Count -> Count -> Prop := fun (i : Count) (j : Count) (q : Count) =>
+  forall (P : Count -> Prop), (LeN i j -> P j) -> (LtN j i -> P i) -> P q
+theorem ri_max_left : forall (i : Count) (j : Count) (q : Count), RIMax i j q -> LeN i q
+  by term fun (i : Count) (j : Count) (q : Count) (h : RIMax i j q) =>
+    h (LeN i) (fun (e : LeN i j) => e) (fun (e : LtN j i) => nat_le_refl i)
+theorem ri_max_right : forall (i : Count) (j : Count) (q : Count), RIMax i j q -> LeN j q
+  by term fun (i : Count) (j : Count) (q : Count) (h : RIMax i j q) =>
+    h (LeN j) (fun (e : LeN i j) => nat_le_refl j)
+      (fun (e : LtN j i) => nat_le_trans j (succN j) i (nat_le_step j j (nat_le_refl j)) e)
+
+def RIRel : Type3 := Count -> KT -> Prop
+def riSortRule : RIHeap -> RIRel -> Prop := fun (M : RIHeap) (R : RIRel) =>
+  forall (p : Count) (e : EqN (M p) k0) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) k0), R p (kSort (riA M p))
+def riVarRule : RIHeap -> RIRel -> Prop := fun (M : RIHeap) (R : RIRel) =>
+  forall (p : Count) (e : EqN (M p) k1) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) (riA M p)), R p (kVar (riA M p))
+def riPiRule : RIHeap -> RIRel -> Prop := fun (M : RIHeap) (R : RIRel) =>
+  forall (p : Count) (e : EqN (M p) k2) (a : KT) (b : KT) (x : R (riA M p) a) (y : R (riB M p) b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)), R p (kPi a b)
+def riLamRule : RIHeap -> RIRel -> Prop := fun (M : RIHeap) (R : RIRel) =>
+  forall (p : Count) (e : EqN (M p) k3) (a : KT) (b : KT) (x : R (riA M p) a) (y : R (riB M p) b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)), R p (kLam a b)
+def riAppRule : RIHeap -> RIRel -> Prop := fun (M : RIHeap) (R : RIRel) =>
+  forall (p : Count) (e : EqN (M p) k4) (a : KT) (b : KT) (x : R (riA M p) a) (y : R (riB M p) b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (riFree M (riB M p)) (riFree M p)) (g : EqN (M (riA M p)) k3 -> VoidP), R p (kApp a b)
+
+# Least derivation from field reads. In particular a cycle alone cannot decode.
+def RIRep : RIHeap -> RIRel := fun (M : RIHeap) (p : Count) (t : KT) =>
+  forall (R : RIRel) (rsort : (riSortRule M R)) (rvar : (riVarRule M R)) (rpi : (riPiRule M R)) (rlam : (riLamRule M R)) (rapp : (riAppRule M R)), R p t
+theorem ri_sort : forall (M : RIHeap), (riSortRule M (RIRep M))
+  by term fun (M : RIHeap) (p : Count) (e : EqN (M p) k0) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) k0)
+    (R : RIRel) (rsort : (riSortRule M R)) (rvar : (riVarRule M R)) (rpi : (riPiRule M R)) (rlam : (riLamRule M R)) (rapp : (riAppRule M R)) =>
+    rsort p e z n f
+theorem ri_var : forall (M : RIHeap), (riVarRule M (RIRep M))
+  by term fun (M : RIHeap) (p : Count) (e : EqN (M p) k1) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) (riA M p))
+    (R : RIRel) (rsort : (riSortRule M R)) (rvar : (riVarRule M R)) (rpi : (riPiRule M R)) (rlam : (riLamRule M R)) (rapp : (riAppRule M R)) =>
+    rvar p e z n f
+theorem ri_pi : forall (M : RIHeap), (riPiRule M (RIRep M))
+  by term fun (M : RIHeap) (p : Count) (e : EqN (M p) k2) (a : KT) (b : KT) (x : RIRep M (riA M p) a) (y : RIRep M (riB M p) b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p))
+    (R : RIRel) (rsort : (riSortRule M R)) (rvar : (riVarRule M R)) (rpi : (riPiRule M R)) (rlam : (riLamRule M R)) (rapp : (riAppRule M R)) =>
+    rpi p e a b (x R rsort rvar rpi rlam rapp) (y R rsort rvar rpi rlam rapp) n f
+theorem ri_lam : forall (M : RIHeap), (riLamRule M (RIRep M))
+  by term fun (M : RIHeap) (p : Count) (e : EqN (M p) k3) (a : KT) (b : KT) (x : RIRep M (riA M p) a) (y : RIRep M (riB M p) b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p))
+    (R : RIRel) (rsort : (riSortRule M R)) (rvar : (riVarRule M R)) (rpi : (riPiRule M R)) (rlam : (riLamRule M R)) (rapp : (riAppRule M R)) =>
+    rlam p e a b (x R rsort rvar rpi rlam rapp) (y R rsort rvar rpi rlam rapp) n f
+theorem ri_app : forall (M : RIHeap), (riAppRule M (RIRep M))
+  by term fun (M : RIHeap) (p : Count) (e : EqN (M p) k4) (a : KT) (b : KT) (x : RIRep M (riA M p) a) (y : RIRep M (riB M p) b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (riFree M (riB M p)) (riFree M p)) (g : EqN (M (riA M p)) k3 -> VoidP)
+    (R : RIRel) (rsort : (riSortRule M R)) (rvar : (riVarRule M R)) (rpi : (riPiRule M R)) (rlam : (riLamRule M R)) (rapp : (riAppRule M R)) =>
+    rapp p e a b (x R rsort rvar rpi rlam rapp) (y R rsort rvar rpi rlam rapp) n f g
+
+theorem ri_no_lam : forall (M : RIHeap) (p : Count) (t : KT), RIRep M p t -> (EqN (M p) k3 -> VoidP) -> rwNoLam t
+  by term fun (M : RIHeap) (r : Count) (u : KT) (h : RIRep M r u) =>
+    h (fun (p : Count) (t : KT) => (EqN (M p) k3 -> VoidP) -> rwNoLam t)
+      (fun (p : Count) (e : EqN (M p) k0) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) k0) =>
+        fun (d : EqN (M p) k3 -> VoidP) => nat_le_refl k0)
+      (fun (p : Count) (e : EqN (M p) k1) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) (riA M p)) =>
+        fun (d : EqN (M p) k3 -> VoidP) => nat_le_refl k0)
+      (fun (p : Count) (e : EqN (M p) k2) (a : KT) (b : KT) (x : (EqN (M (riA M p)) k3 -> VoidP) -> rwNoLam a) (y : (EqN (M (riB M p)) k3 -> VoidP) -> rwNoLam b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)) =>
+        fun (d : EqN (M p) k3 -> VoidP) => nat_le_refl k0)
+      (fun (p : Count) (e : EqN (M p) k3) (a : KT) (b : KT) (x : (EqN (M (riA M p)) k3 -> VoidP) -> rwNoLam a) (y : (EqN (M (riB M p)) k3 -> VoidP) -> rwNoLam b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)) =>
+        fun (d : EqN (M p) k3 -> VoidP) => (d e) (rwNoLam (kLam a b)))
+      (fun (p : Count) (e : EqN (M p) k4) (a : KT) (b : KT) (x : (EqN (M (riA M p)) k3 -> VoidP) -> rwNoLam a) (y : (EqN (M (riB M p)) k3 -> VoidP) -> rwNoLam b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (riFree M (riB M p)) (riFree M p)) (g : EqN (M (riA M p)) k3 -> VoidP) =>
+        fun (d : EqN (M p) k3 -> VoidP) => nat_le_refl k0)
+
+theorem ri_normal_pair : forall (M : RIHeap) (p : Count) (t : KT), RIRep M p t -> Both (RIRep M p t) (rwNF t)
+  by term fun (M : RIHeap) (r : Count) (u : KT) (h : RIRep M r u) =>
+    h (fun (p : Count) (t : KT) => Both (RIRep M p t) (rwNF t))
+      (fun (p : Count) (e : EqN (M p) k0) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) k0) =>
+        both_intro (RIRep M p (kSort (riA M p))) (rwNF (kSort (riA M p)))
+          (ri_sort M p e z n f)
+          (rwNF_sort (riA M p)))
+      (fun (p : Count) (e : EqN (M p) k1) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) (riA M p)) =>
+        both_intro (RIRep M p (kVar (riA M p))) (rwNF (kVar (riA M p)))
+          (ri_var M p e z n f)
+          (rwNF_var (riA M p) n))
+      (fun (p : Count) (e : EqN (M p) k2) (a : KT) (b : KT) (x : Both (RIRep M (riA M p) a) (rwNF a)) (y : Both (RIRep M (riB M p) b) (rwNF b)) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)) =>
+        both_intro (RIRep M p (kPi a b)) (rwNF (kPi a b))
+          (ri_pi M p e a b (both_left (RIRep M (riA M p) a) (rwNF a) x) (both_left (RIRep M (riB M p) b) (rwNF b) y) n f)
+          (rwNF_pi a b (both_right (RIRep M (riA M p) a) (rwNF a) x) (both_right (RIRep M (riB M p) b) (rwNF b) y)))
+      (fun (p : Count) (e : EqN (M p) k3) (a : KT) (b : KT) (x : Both (RIRep M (riA M p) a) (rwNF a)) (y : Both (RIRep M (riB M p) b) (rwNF b)) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)) =>
+        both_intro (RIRep M p (kLam a b)) (rwNF (kLam a b))
+          (ri_lam M p e a b (both_left (RIRep M (riA M p) a) (rwNF a) x) (both_left (RIRep M (riB M p) b) (rwNF b) y) n f)
+          (rwNF_lam a b (both_right (RIRep M (riA M p) a) (rwNF a) x) (both_right (RIRep M (riB M p) b) (rwNF b) y)))
+      (fun (p : Count) (e : EqN (M p) k4) (a : KT) (b : KT) (x : Both (RIRep M (riA M p) a) (rwNF a)) (y : Both (RIRep M (riB M p) b) (rwNF b)) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (riFree M (riB M p)) (riFree M p)) (g : EqN (M (riA M p)) k3 -> VoidP) =>
+        both_intro (RIRep M p (kApp a b)) (rwNF (kApp a b))
+          (ri_app M p e a b (both_left (RIRep M (riA M p) a) (rwNF a) x) (both_left (RIRep M (riB M p) b) (rwNF b) y) n f g)
+          (rwNF_app a b (both_right (RIRep M (riA M p) a) (rwNF a) x) (both_right (RIRep M (riB M p) b) (rwNF b) y) (ri_no_lam M (riA M p) a (both_left (RIRep M (riA M p) a) (rwNF a) x) g)))
+
+theorem ri_normal : forall (M : RIHeap) (p : Count) (t : KT), RIRep M p t -> rwNF t
+  by term fun (M : RIHeap) (p : Count) (t : KT) (h : RIRep M p t) =>
+    both_right (RIRep M p t) (rwNF t) (ri_normal_pair M p t h)
+
+theorem ri_bound : forall (M : RIHeap) (p : Count) (t : KT), RIRep M p t -> rwBound (riFree M p) t
+  by term fun (M : RIHeap) (r : Count) (u : KT) (h : RIRep M r u) =>
+    h (fun (p : Count) (t : KT) => rwBound (riFree M p) t)
+      (fun (p : Count) (e : EqN (M p) k0) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) k0) =>
+        nat_symm (riFree M p) k0 f (fun (v : Count) => rwBound v (kSort (riA M p))) (rwBound_sort (riA M p)))
+      (fun (p : Count) (e : EqN (M p) k1) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) (riA M p)) =>
+        nat_symm (riFree M p) (riA M p) f (fun (v : Count) => rwBound v (kVar (riA M p))) (rwBound_var (riA M p)))
+      (fun (p : Count) (e : EqN (M p) k2) (a : KT) (b : KT) (x : rwBound (riFree M (riA M p)) a) (y : rwBound (riFree M (riB M p)) b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)) =>
+        rwBound_pi (riFree M p) (riFree M (riA M p)) (riFree M (riB M p)) a b x y
+          (ri_max_left (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p) f) (rw_pred_bound (riFree M (riB M p)) n (riFree M p) (ri_max_right (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p) f)))
+      (fun (p : Count) (e : EqN (M p) k3) (a : KT) (b : KT) (x : rwBound (riFree M (riA M p)) a) (y : rwBound (riFree M (riB M p)) b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)) =>
+        rwBound_lam (riFree M p) (riFree M (riA M p)) (riFree M (riB M p)) a b x y
+          (ri_max_left (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p) f) (rw_pred_bound (riFree M (riB M p)) n (riFree M p) (ri_max_right (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p) f)))
+      (fun (p : Count) (e : EqN (M p) k4) (a : KT) (b : KT) (x : rwBound (riFree M (riA M p)) a) (y : rwBound (riFree M (riB M p)) b) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (riFree M (riB M p)) (riFree M p)) (g : EqN (M (riA M p)) k3 -> VoidP) =>
+        rwBound_app (riFree M p) (riFree M (riA M p)) (riFree M (riB M p)) a b x y
+          (ri_max_left (riFree M (riA M p)) (riFree M (riB M p)) (riFree M p) f) (ri_max_right (riFree M (riA M p)) (riFree M (riB M p)) (riFree M p) f))
+
+# Inversion uses the actual tag, not an assumed unique row labeling.
+def RIFork : RIHeap -> Count -> KT -> (KT -> KT -> KT) -> Prop :=
+  fun (M : RIHeap) (p : Count) (t : KT) (C : KT -> KT -> KT) =>
+    forall (Z : Prop), (forall (a : KT) (b : KT), RIRep M (riA M p) a -> RIRep M (riB M p) b -> KEq t (C a b) -> Z) -> Z
+def RIView : RIHeap -> Count -> KT -> Count -> Prop :=
+  fun (M : RIHeap) (p : Count) (t : KT) (tag : Count) => kSelect tag
+    (KEq t (kSort (riA M p))) (KEq t (kVar (riA M p)))
+    (RIFork M p t kPi) (RIFork M p t kLam) (RIFork M p t kApp) VoidP VoidP VoidP VoidP
+
+theorem ri_view_pair : forall (M : RIHeap) (p : Count) (t : KT), RIRep M p t -> Both (RIRep M p t) (RIView M p t (M p))
+  by term fun (M : RIHeap) (r : Count) (u : KT) (h : RIRep M r u) =>
+    h (fun (p : Count) (t : KT) => Both (RIRep M p t) (RIView M p t (M p)))
+      (fun (p : Count) (e : EqN (M p) k0) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) k0) =>
+        both_intro (RIRep M p (kSort (riA M p))) (RIView M p (kSort (riA M p)) (M p))
+          (ri_sort M p e z n f)
+          (nat_symm (M p) k0 e (RIView M p (kSort (riA M p))) (k_equal (kSort (riA M p)))))
+      (fun (p : Count) (e : EqN (M p) k1) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) (riA M p)) =>
+        both_intro (RIRep M p (kVar (riA M p))) (RIView M p (kVar (riA M p)) (M p))
+          (ri_var M p e z n f)
+          (nat_symm (M p) k1 e (RIView M p (kVar (riA M p))) (k_equal (kVar (riA M p)))))
+      (fun (p : Count) (e : EqN (M p) k2) (a : KT) (b : KT) (x : Both (RIRep M (riA M p) a) (RIView M (riA M p) a (M (riA M p)))) (y : Both (RIRep M (riB M p) b) (RIView M (riB M p) b (M (riB M p)))) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)) =>
+        both_intro (RIRep M p (kPi a b)) (RIView M p (kPi a b) (M p))
+          (ri_pi M p e a b (both_left (RIRep M (riA M p) a) (RIView M (riA M p) a (M (riA M p))) x) (both_left (RIRep M (riB M p) b) (RIView M (riB M p) b (M (riB M p))) y) n f)
+          (nat_symm (M p) k2 e (RIView M p (kPi a b)) (fun (Z : Prop) (k : forall (d : KT) (w : KT), RIRep M (riA M p) d -> RIRep M (riB M p) w -> KEq (kPi a b) (kPi d w) -> Z) => k a b (both_left (RIRep M (riA M p) a) (RIView M (riA M p) a (M (riA M p))) x) (both_left (RIRep M (riB M p) b) (RIView M (riB M p) b (M (riB M p))) y) (k_equal (kPi a b)))))
+      (fun (p : Count) (e : EqN (M p) k3) (a : KT) (b : KT) (x : Both (RIRep M (riA M p) a) (RIView M (riA M p) a (M (riA M p)))) (y : Both (RIRep M (riB M p) b) (RIView M (riB M p) b (M (riB M p)))) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)) =>
+        both_intro (RIRep M p (kLam a b)) (RIView M p (kLam a b) (M p))
+          (ri_lam M p e a b (both_left (RIRep M (riA M p) a) (RIView M (riA M p) a (M (riA M p))) x) (both_left (RIRep M (riB M p) b) (RIView M (riB M p) b (M (riB M p))) y) n f)
+          (nat_symm (M p) k3 e (RIView M p (kLam a b)) (fun (Z : Prop) (k : forall (d : KT) (w : KT), RIRep M (riA M p) d -> RIRep M (riB M p) w -> KEq (kLam a b) (kLam d w) -> Z) => k a b (both_left (RIRep M (riA M p) a) (RIView M (riA M p) a (M (riA M p))) x) (both_left (RIRep M (riB M p) b) (RIView M (riB M p) b (M (riB M p))) y) (k_equal (kLam a b)))))
+      (fun (p : Count) (e : EqN (M p) k4) (a : KT) (b : KT) (x : Both (RIRep M (riA M p) a) (RIView M (riA M p) a (M (riA M p)))) (y : Both (RIRep M (riB M p) b) (RIView M (riB M p) b (M (riB M p)))) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (riFree M (riB M p)) (riFree M p)) (g : EqN (M (riA M p)) k3 -> VoidP) =>
+        both_intro (RIRep M p (kApp a b)) (RIView M p (kApp a b) (M p))
+          (ri_app M p e a b (both_left (RIRep M (riA M p) a) (RIView M (riA M p) a (M (riA M p))) x) (both_left (RIRep M (riB M p) b) (RIView M (riB M p) b (M (riB M p))) y) n f g)
+          (nat_symm (M p) k4 e (RIView M p (kApp a b)) (fun (Z : Prop) (k : forall (d : KT) (w : KT), RIRep M (riA M p) d -> RIRep M (riB M p) w -> KEq (kApp a b) (kApp d w) -> Z) => k a b (both_left (RIRep M (riA M p) a) (RIView M (riA M p) a (M (riA M p))) x) (both_left (RIRep M (riB M p) b) (RIView M (riB M p) b (M (riB M p))) y) (k_equal (kApp a b)))))
+
+theorem ri_view : forall (M : RIHeap) (p : Count) (t : KT), RIRep M p t -> RIView M p t (M p)
+  by term fun (M : RIHeap) (p : Count) (t : KT) (h : RIRep M p t) =>
+    both_right (RIRep M p t) (RIView M p t (M p)) (ri_view_pair M p t h)
+
+theorem ri_invert : forall (M : RIHeap) (p : Count) (t : KT) (tag : Count),
+    RIRep M p t -> EqN (M p) tag -> RIView M p t tag
+  by term fun (M : RIHeap) (p : Count) (t : KT) (tag : Count) (h : RIRep M p t) (e : EqN (M p) tag) =>
+    e (RIView M p t) (ri_view M p t h)
+theorem ri_symm : forall (a : KT) (b : KT), KEq a b -> KEq b a
+  by term fun (a : KT) (b : KT) (e : KEq a b) => e (fun (t : KT) => KEq t a) (k_equal a)
+
+theorem ri_unique : forall (M : RIHeap) (p : Count) (t : KT), RIRep M p t -> forall (v : KT), RIRep M p v -> KEq t v
+  by term fun (M : RIHeap) (r : Count) (u : KT) (h : RIRep M r u) =>
+    h (fun (p : Count) (t : KT) => forall (v : KT), RIRep M p v -> KEq t v)
+      (fun (p : Count) (e : EqN (M p) k0) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) k0) =>
+        fun (v : KT) (w : RIRep M p v) =>
+          ri_symm v (kSort (riA M p)) (ri_invert M p v k0 w e))
+      (fun (p : Count) (e : EqN (M p) k1) (z : EqN (riB M p) k0) (n : IsCount (riA M p)) (f : EqN (riFree M p) (riA M p)) =>
+        fun (v : KT) (w : RIRep M p v) =>
+          ri_symm v (kVar (riA M p)) (ri_invert M p v k1 w e))
+      (fun (p : Count) (e : EqN (M p) k2) (a : KT) (b : KT) (x : forall (v : KT), RIRep M (riA M p) v -> KEq a v) (y : forall (v : KT), RIRep M (riB M p) v -> KEq b v) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)) =>
+        fun (v : KT) (w : RIRep M p v) =>
+          (ri_invert M p v k2 w e) (KEq (kPi a b) v)
+            (fun (l : KT) (r : KT) (hl : RIRep M (riA M p) l) (hr : RIRep M (riB M p) r) (eq : KEq v (kPi l r)) =>
+              ri_symm v (kPi l r) eq (KEq (kPi a b))
+                (y r hr (fun (j : KT) => KEq (kPi a b) (kPi l j))
+                  (x l hl (fun (j : KT) => KEq (kPi a b) (kPi j b)) (k_equal (kPi a b))))))
+      (fun (p : Count) (e : EqN (M p) k3) (a : KT) (b : KT) (x : forall (v : KT), RIRep M (riA M p) v -> KEq a v) (y : forall (v : KT), RIRep M (riB M p) v -> KEq b v) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (predN (riFree M (riB M p))) (riFree M p)) =>
+        fun (v : KT) (w : RIRep M p v) =>
+          (ri_invert M p v k3 w e) (KEq (kLam a b) v)
+            (fun (l : KT) (r : KT) (hl : RIRep M (riA M p) l) (hr : RIRep M (riB M p) r) (eq : KEq v (kLam l r)) =>
+              ri_symm v (kLam l r) eq (KEq (kLam a b))
+                (y r hr (fun (j : KT) => KEq (kLam a b) (kLam l j))
+                  (x l hl (fun (j : KT) => KEq (kLam a b) (kLam j b)) (k_equal (kLam a b))))))
+      (fun (p : Count) (e : EqN (M p) k4) (a : KT) (b : KT) (x : forall (v : KT), RIRep M (riA M p) v -> KEq a v) (y : forall (v : KT), RIRep M (riB M p) v -> KEq b v) (n : IsCount (riFree M (riB M p))) (f : RIMax (riFree M (riA M p)) (riFree M (riB M p)) (riFree M p)) (g : EqN (M (riA M p)) k3 -> VoidP) =>
+        fun (v : KT) (w : RIRep M p v) =>
+          (ri_invert M p v k4 w e) (KEq (kApp a b) v)
+            (fun (l : KT) (r : KT) (hl : RIRep M (riA M p) l) (hr : RIRep M (riB M p) r) (eq : KEq v (kApp l r)) =>
+              ri_symm v (kApp l r) eq (KEq (kApp a b))
+                (y r hr (fun (j : KT) => KEq (kApp a b) (kApp l j))
+                  (x l hl (fun (j : KT) => KEq (kApp a b) (kApp j b)) (k_equal (kApp a b))))))
+
+theorem ri_equal : forall (M : RIHeap) (p : Count) (q : Count) (t : KT) (u : KT),
+    RIRep M p t -> RIRep M q u -> EqN p q -> KEq t u
+  by term fun (M : RIHeap) (p : Count) (q : Count) (t : KT) (u : KT)
+    (x : RIRep M p t) (y : RIRep M q u) (e : EqN p q) =>
+    ri_unique M q t (e (fun (i : Count) => RIRep M i t) x) u y
+
+theorem ri_skip_move : forall (M : RIHeap) (p : Count) (t : KT) (m : Count) (c : Count),
+    RIRep M p t -> LeN (riFree M p) c -> rwMove m c t t
+  by term fun (M : RIHeap) (p : Count) (t : KT) (m : Count) (c : Count)
+    (h : RIRep M p t) (l : LeN (riFree M p) c) =>
+    rwMove_skip m c (riFree M p) t (ri_bound M p t h) l (ri_normal M p t h)
+
+theorem ri_skip_run : forall (M : RIHeap) (p : Count) (t : KT) (v : KT) (c : Count),
+    RIRep M p t -> LeN (riFree M p) c -> rwRun v c t t
+  by term fun (M : RIHeap) (p : Count) (t : KT) (v : KT) (c : Count)
+    (h : RIRep M p t) (l : LeN (riFree M p) c) =>
+    rwRun_skip v c (riFree M p) t (ri_bound M p t h) l (ri_normal M p t h)

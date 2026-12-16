@@ -1,0 +1,279 @@
+import MemoryIsa
+
+# Equality of read graphs at each address, in both directions.
+def MiKeep : Count -> Regs -> Regs -> Prop := fun (pt : Count) (m : Regs) (n : Regs) =>
+  forall (k : Count), LeN pt k -> forall (v : Count), Both (m k v -> n k v) (n k v -> m k v)
+theorem mi_keep : forall (pt : Count) (m : Regs), MiKeep pt m m
+  by term fun (pt : Count) (m : Regs) (k : Count) (h : LeN pt k) (v : Count) =>
+    both_intro (m k v -> m k v) (m k v -> m k v) (fun (e : m k v) => e) (fun (e : m k v) => e)
+theorem mi_kept : forall (pt : Count) (m : Regs) (n : Regs) (o : Regs), MiKeep pt m n -> MiKeep pt n o -> MiKeep pt m o
+  by term fun (pt : Count) (m : Regs) (n : Regs) (o : Regs) (a : MiKeep pt m n) (b : MiKeep pt n o)
+    (k : Count) (h : LeN pt k) (v : Count) => both_intro (m k v -> o k v) (o k v -> m k v)
+      (fun (x : m k v) => both_left (n k v -> o k v) (o k v -> n k v) (b k h v)
+        (both_left (m k v -> n k v) (n k v -> m k v) (a k h v) x))
+      (fun (x : o k v) => both_right (m k v -> n k v) (n k v -> m k v) (a k h v)
+        (both_right (n k v -> o k v) (o k v -> n k v) (b k h v) x))
+theorem mi_low : forall (pt : Count) (m : Regs) (a : Word) (b : Word),
+    (MiHigh pt a -> VoidP) -> MiKeep pt m (updW m a b)
+  by term fun (pt : Count) (m : Regs) (a : Word) (b : Word) (d : MiHigh pt a -> VoidP)
+    (k : Count) (h : LeN pt k) (v : Count) => both_intro (m k v -> updW m a b k v) (updW m a b k v -> m k v)
+      (fun (x : m k v) (Z : Prop) (y : a k -> b v -> Z) (n : (a k -> VoidP) -> m k v -> Z) => n
+        (fun (e : a k) => d (fun (R : Prop) (j : forall (i : Count), LeN pt i -> a i -> R) => j k h e)) x)
+      (fun (x : updW m a b k v) => x (m k v)
+        (fun (e : a k) (u : b v) => d (fun (R : Prop) (j : forall (i : Count), LeN pt i -> a i -> R) => j k h e) (m k v))
+        (fun (e : a k -> VoidP) (u : m k v) => u))
+theorem mi_high_dec : forall (pt : Count) (a : Word), IsCount pt -> NaturalW a -> MiDec (MiHigh pt a)
+  by term fun (pt : Count) (a : Word) (hp : IsCount pt) (ha : NaturalW a) (Z : Prop)
+    (y : MiHigh pt a -> Z) (n : (MiHigh pt a -> VoidP) -> Z) => ha Z (fun (v : Count) (hv : IsCount v) (r : ResultW a v) =>
+      nat_le_total pt hp v hv Z
+        (fun (h : LeN pt v) => y (fun (R : Prop) (j : forall (i : Count), LeN pt i -> a i -> R) => j v h (mi_get a v r)))
+        (fun (l : LeN v pt) => nat_le_cases v pt l Z
+          (fun (e : EqN v pt) => y (fun (R : Prop) (j : forall (i : Count), LeN pt i -> a i -> R) =>
+            j pt (nat_le_refl pt) (e a (mi_get a v r))))
+          (fun (lt : LtN v pt) => n (fun (g : MiHigh pt a) => g VoidP (fun (i : Count) (h : LeN pt i) (u : a i) =>
+            nat_not_lt_of_ge pt v hp (nat_symm v i (mi_unique a v r i u) (LeN pt) h) lt)))))
+theorem mi_one_ne : EqN w1 zeroN -> VoidP
+  by term fun (e : EqN w1 zeroN) => nat_not_succ_le_zero zeroN (e (LeN w1) (nat_le_refl w1))
+
+def MiLaws : Count -> MiState -> MiState -> Vec -> Prop := fun (pt : Count) (s : MiState) (t : MiState) (c : Vec) =>
+  forall (Z : Prop), ((IsCount (c miI)) ->
+    (IsCount (c miL)) ->
+    (IsCount (c miD)) ->
+    (IsCount (c miW)) ->
+    (IsCount (c miF)) ->
+    (LeN (c miW) (c miL)) ->
+    (LeN (addN (c miF) (c miW)) (c miI)) ->
+    (EqN (c miF) zeroN -> MiKeep zeroN (miT s) (miT t)) ->
+    (EqN (c miW) zeroN -> MiKeep pt (miM s) (miM t)) -> Z) -> Z
+theorem mi_join : forall (pt : Count) (s : MiState) (t : MiState) (u : MiState) (a : Vec) (b : Vec),
+    MiLaws pt s t a -> MiLaws pt t u b -> MiLaws pt s u (addV a b)
+  by term fun (pt : Count) (s : MiState) (t : MiState) (u : MiState) (a : Vec) (b : Vec)
+    (x : MiLaws pt s t a) (y : MiLaws pt t u b) (Z : Prop) (k : (IsCount (addV a b miI)) ->
+    (IsCount (addV a b miL)) ->
+    (IsCount (addV a b miD)) ->
+    (IsCount (addV a b miW)) ->
+    (IsCount (addV a b miF)) ->
+    (LeN (addV a b miW) (addV a b miL)) ->
+    (LeN (addN (addV a b miF) (addV a b miW)) (addV a b miI)) ->
+    (EqN (addV a b miF) zeroN -> MiKeep zeroN (miT s) (miT u)) ->
+    (EqN (addV a b miW) zeroN -> MiKeep pt (miM s) (miM u)) -> Z) =>
+    x Z (fun (aI : IsCount (a miI))
+      (aL : IsCount (a miL))
+      (aD : IsCount (a miD))
+      (aW : IsCount (a miW))
+      (aF : IsCount (a miF))
+      (ar : LeN (a miW) (a miL))
+      (asum : LeN (addN (a miF) (a miW)) (a miI))
+      (af : EqN (a miF) zeroN -> MiKeep zeroN (miT s) (miT t))
+      (at : EqN (a miW) zeroN -> MiKeep pt (miM s) (miM t))=>
+    y Z (fun (bI : IsCount (b miI))
+      (bL : IsCount (b miL))
+      (bD : IsCount (b miD))
+      (bW : IsCount (b miW))
+      (bF : IsCount (b miF))
+      (br : LeN (b miW) (b miL))
+      (bsum : LeN (addN (b miF) (b miW)) (b miI))
+      (bf : EqN (b miF) zeroN -> MiKeep zeroN (miT t) (miT u))
+      (bt : EqN (b miW) zeroN -> MiKeep pt (miM t) (miM u)) => k
+      (is_add (a miI) (b miI) aI bI)
+      (is_add (a miL) (b miL) aL bL)
+      (is_add (a miD) (b miD) aD bD)
+      (is_add (a miW) (b miW) aW bW)
+      (is_add (a miF) (b miF) aF bF)
+      (nat_add_le_add (a miW) (b miW) (a miL) (b miL) aW ar br)
+      (nat_add_shuffle (a miF) (a miW) (b miF) (b miW) aW bF (fun (n : Count) => LeN n (addV a b miI))
+        (nat_add_le_add (addN (a miF) (a miW)) (addN (b miF) (b miW)) (a miI) (b miI)
+          (is_add (a miF) (a miW) aF aW) asum bsum))
+      (fun (h : EqN (addV a b miF) zeroN) => nat_add_eq_zero (a miF) (b miF) aF bF h
+        (MiKeep zeroN (miT s) (miT u)) (fun (l : EqN (a miF) zeroN) (r : EqN (b miF) zeroN) =>
+          mi_kept zeroN (miT s) (miT t) (miT u) (af l) (bf r)))
+      (fun (h : EqN (addV a b miW) zeroN) => nat_add_eq_zero (a miW) (b miW) aW bW h
+        (MiKeep pt (miM s) (miM u)) (fun (l : EqN (a miW) zeroN) (r : EqN (b miW) zeroN) =>
+          mi_kept pt (miM s) (miM t) (miM u) (at l) (bt r)))
+    ))
+theorem mi_law_skip : forall (pt : Count) (s : MiState), MiLaws pt s s nilV
+  by term fun (pt : Count) (s : MiState) (Z : Prop) (k : (IsCount (nilV miI)) ->
+    (IsCount (nilV miL)) ->
+    (IsCount (nilV miD)) ->
+    (IsCount (nilV miW)) ->
+    (IsCount (nilV miF)) ->
+    (LeN (nilV miW) (nilV miL)) ->
+    (LeN (addN (nilV miF) (nilV miW)) (nilV miI)) ->
+    (EqN (nilV miF) zeroN -> MiKeep zeroN (miT s) (miT s)) ->
+    (EqN (nilV miW) zeroN -> MiKeep pt (miM s) (miM s)) -> Z) =>
+    k is_zero is_zero is_zero is_zero is_zero
+      is_zero
+      is_zero
+      (fun (e : EqN zeroN zeroN) => mi_keep zeroN (miT s))
+      (fun (e : EqN zeroN zeroN) => mi_keep pt (miM s))
+theorem mi_law_alu : forall (pt : Count) (s : MiState) (r : Count) (v : Word), MiLaws pt s (miSet s r v) aluC
+  by term fun (pt : Count) (s : MiState) (r : Count) (v : Word) (Z : Prop) (k : (IsCount (aluC miI)) ->
+    (IsCount (aluC miL)) ->
+    (IsCount (aluC miD)) ->
+    (IsCount (aluC miW)) ->
+    (IsCount (aluC miF)) ->
+    (LeN (aluC miW) (aluC miL)) ->
+    (LeN (addN (aluC miF) (aluC miW)) (aluC miI)) ->
+    (EqN (aluC miF) zeroN -> MiKeep zeroN (miT s) (miT (miSet s r v))) ->
+    (EqN (aluC miW) zeroN -> MiKeep pt (miM s) (miM (miSet s r v))) -> Z) =>
+    k is_one is_zero is_zero is_zero is_zero
+      is_zero
+      is_one
+      (fun (e : EqN zeroN zeroN) => mi_keep zeroN (miT s))
+      (fun (e : EqN zeroN zeroN) => mi_keep pt (miM s))
+theorem mi_law_load : forall (pt : Count) (s : MiState) (r : Count) (v : Word), MiLaws pt s (miSet s r v) (cv w1 w1 w1 zeroN zeroN)
+  by term fun (pt : Count) (s : MiState) (r : Count) (v : Word) (Z : Prop) (k : (IsCount ((cv w1 w1 w1 zeroN zeroN) miI)) ->
+    (IsCount ((cv w1 w1 w1 zeroN zeroN) miL)) ->
+    (IsCount ((cv w1 w1 w1 zeroN zeroN) miD)) ->
+    (IsCount ((cv w1 w1 w1 zeroN zeroN) miW)) ->
+    (IsCount ((cv w1 w1 w1 zeroN zeroN) miF)) ->
+    (LeN ((cv w1 w1 w1 zeroN zeroN) miW) ((cv w1 w1 w1 zeroN zeroN) miL)) ->
+    (LeN (addN ((cv w1 w1 w1 zeroN zeroN) miF) ((cv w1 w1 w1 zeroN zeroN) miW)) ((cv w1 w1 w1 zeroN zeroN) miI)) ->
+    (EqN ((cv w1 w1 w1 zeroN zeroN) miF) zeroN -> MiKeep zeroN (miT s) (miT (miSet s r v))) ->
+    (EqN ((cv w1 w1 w1 zeroN zeroN) miW) zeroN -> MiKeep pt (miM s) (miM (miSet s r v))) -> Z) =>
+    k is_one is_one is_one is_zero is_zero
+      is_one
+      is_one
+      (fun (e : EqN zeroN zeroN) => mi_keep zeroN (miT s))
+      (fun (e : EqN zeroN zeroN) => mi_keep pt (miM s))
+theorem mi_law_fence : forall (pt : Count) (s : MiState), MiLaws pt s (miState (miX s) (miM s) miEmpty) fenceC
+  by term fun (pt : Count) (s : MiState) (Z : Prop) (k : (IsCount (fenceC miI)) ->
+    (IsCount (fenceC miL)) ->
+    (IsCount (fenceC miD)) ->
+    (IsCount (fenceC miW)) ->
+    (IsCount (fenceC miF)) ->
+    (LeN (fenceC miW) (fenceC miL)) ->
+    (LeN (addN (fenceC miF) (fenceC miW)) (fenceC miI)) ->
+    (EqN (fenceC miF) zeroN -> MiKeep zeroN (miT s) (miT (miState (miX s) (miM s) miEmpty))) ->
+    (EqN (fenceC miW) zeroN -> MiKeep pt (miM s) (miM (miState (miX s) (miM s) miEmpty))) -> Z) =>
+    k is_one is_zero is_zero is_zero is_one
+      is_zero
+      (nat_le_refl w1)
+      (fun (e : EqN w1 zeroN) => mi_one_ne e (MiKeep zeroN (miT s) (miT (miState (miX s) (miM s) miEmpty))))
+      (fun (e : EqN zeroN zeroN) => mi_keep pt (miM s))
+theorem mi_law_high : forall (pt : Count) (s : MiState) (a : Count) (b : Count), MiLaws pt s (miPut a b s) (cv w1 w1 zeroN w1 zeroN)
+  by term fun (pt : Count) (s : MiState) (a : Count) (b : Count) (Z : Prop) (k : (IsCount ((cv w1 w1 zeroN w1 zeroN) miI)) ->
+    (IsCount ((cv w1 w1 zeroN w1 zeroN) miL)) ->
+    (IsCount ((cv w1 w1 zeroN w1 zeroN) miD)) ->
+    (IsCount ((cv w1 w1 zeroN w1 zeroN) miW)) ->
+    (IsCount ((cv w1 w1 zeroN w1 zeroN) miF)) ->
+    (LeN ((cv w1 w1 zeroN w1 zeroN) miW) ((cv w1 w1 zeroN w1 zeroN) miL)) ->
+    (LeN (addN ((cv w1 w1 zeroN w1 zeroN) miF) ((cv w1 w1 zeroN w1 zeroN) miW)) ((cv w1 w1 zeroN w1 zeroN) miI)) ->
+    (EqN ((cv w1 w1 zeroN w1 zeroN) miF) zeroN -> MiKeep zeroN (miT s) (miT (miPut a b s))) ->
+    (EqN ((cv w1 w1 zeroN w1 zeroN) miW) zeroN -> MiKeep pt (miM s) (miM (miPut a b s))) -> Z) =>
+    k is_one is_one is_zero is_one is_zero
+      (nat_le_refl w1)
+      (nat_le_refl w1)
+      (fun (e : EqN zeroN zeroN) => mi_keep zeroN (miT s))
+      (fun (e : EqN w1 zeroN) => mi_one_ne e (MiKeep pt (miM s) (miM (miPut a b s))))
+theorem mi_law_low : forall (pt : Count) (s : MiState) (a : Count) (b : Count) (d : MiHigh pt (miX s a) -> VoidP), MiLaws pt s (miPut a b s) (cv w1 w1 zeroN zeroN zeroN)
+  by term fun (pt : Count) (s : MiState) (a : Count) (b : Count) (d : MiHigh pt (miX s a) -> VoidP) (Z : Prop) (k : (IsCount ((cv w1 w1 zeroN zeroN zeroN) miI)) ->
+    (IsCount ((cv w1 w1 zeroN zeroN zeroN) miL)) ->
+    (IsCount ((cv w1 w1 zeroN zeroN zeroN) miD)) ->
+    (IsCount ((cv w1 w1 zeroN zeroN zeroN) miW)) ->
+    (IsCount ((cv w1 w1 zeroN zeroN zeroN) miF)) ->
+    (LeN ((cv w1 w1 zeroN zeroN zeroN) miW) ((cv w1 w1 zeroN zeroN zeroN) miL)) ->
+    (LeN (addN ((cv w1 w1 zeroN zeroN zeroN) miF) ((cv w1 w1 zeroN zeroN zeroN) miW)) ((cv w1 w1 zeroN zeroN zeroN) miI)) ->
+    (EqN ((cv w1 w1 zeroN zeroN zeroN) miF) zeroN -> MiKeep zeroN (miT s) (miT (miPut a b s))) ->
+    (EqN ((cv w1 w1 zeroN zeroN zeroN) miW) zeroN -> MiKeep pt (miM s) (miM (miPut a b s))) -> Z) =>
+    k is_one is_one is_zero is_zero is_zero
+      is_one
+      is_one
+      (fun (e : EqN zeroN zeroN) => mi_keep zeroN (miT s))
+      (fun (e : EqN zeroN zeroN) => mi_low pt (miM s) (miX s a) (miX s b) d)
+
+# An exact witness for every input, carrying the invariant through loops.
+def MiSound : Count -> MiProg -> Prop := fun (pt : Count) (p : MiProg) => forall (s : MiState), MiValid s ->
+  forall (Z : Prop), (forall (t : MiState) (c : Vec), MiExact p s t c -> MiValid t -> MiLaws pt s t c -> Z) -> Z
+theorem mi_sound_seq : forall (pt : Count) (p : MiProg) (q : MiProg),
+    MiSound pt p -> MiSound pt q -> MiSound pt (miSeq p q)
+  by term fun (pt : Count) (p : MiProg) (q : MiProg) (hp : MiSound pt p) (hq : MiSound pt q)
+    (s : MiState) (hs : MiValid s) (Z : Prop)
+    (k : forall (u : MiState) (c : Vec), MiExact (miSeq p q) s u c -> MiValid u -> MiLaws pt s u c -> Z) =>
+    hp s hs Z (fun (t : MiState) (a : Vec) (x : MiExact p s t a) (ht : MiValid t) (l : MiLaws pt s t a) =>
+    hq t ht Z (fun (u : MiState) (b : Vec) (y : MiExact q t u b) (hu : MiValid u) (r : MiLaws pt t u b) =>
+      k u (addV a b) (mi_seq p q s t u a b x y) hu (mi_join pt s t u a b l r)))
+theorem mi_sound_if : forall (pt : Count) (g : MiState -> Prop) (p : MiProg) (q : MiProg),
+    MiGuard g -> MiSound pt p -> MiSound pt q -> MiSound pt (miIf g p q)
+  by term fun (pt : Count) (g : MiState -> Prop) (p : MiProg) (q : MiProg) (hg : MiGuard g)
+    (hp : MiSound pt p) (hq : MiSound pt q) (s : MiState) (hs : MiValid s) (Z : Prop)
+    (k : forall (t : MiState) (c : Vec), MiExact (miIf g p q) s t c -> MiValid t -> MiLaws pt s t c -> Z) =>
+    hg s hs Z
+      (fun (h : g s) => hp s hs Z (fun (t : MiState) (c : Vec) (x : MiExact p s t c) => k t c (mi_yes g p q s t c h x)))
+      (fun (h : g s -> VoidP) => hq s hs Z (fun (t : MiState) (c : Vec) (x : MiExact q s t c) => k t c (mi_no g p q s t c h x)))
+theorem mi_sound_skip : forall (pt : Count)  , MiSound pt miSkip
+  by term fun (pt : Count)   (s : MiState) (hs : MiValid s) (Z : Prop)
+    (k : forall (t : MiState) (c : Vec), MiExact miSkip s t c -> MiValid t -> MiLaws pt s t c -> Z) =>
+    k s nilV (mi_ret s nilV) hs (mi_law_skip pt s)
+theorem mi_sound_li : forall (pt : Count) (r : Count) (v : Count) (hr : IsCount r) (hv : IsCount v), MiSound pt (miLi r v)
+  by term fun (pt : Count) (r : Count) (v : Count) (hr : IsCount r) (hv : IsCount v) (s : MiState) (hs : MiValid s) (Z : Prop)
+    (k : forall (t : MiState) (c : Vec), MiExact (miLi r v) s t c -> MiValid t -> MiLaws pt s t c -> Z) =>
+    hs Z (fun (hx : MiBank (miX s)) (hm : MiBank (miM s)) (ht : MiBank (miT s)) =>
+      k (miSet s r (EqN v)) aluC (mi_ret (miSet s r (EqN v)) aluC)
+        (mi_valid (updW (miX s) (EqN r) (EqN v)) (miM s) (miT s)
+        (mi_update (miX s) (EqN r) (EqN v) hx (natural_single r hr) (natural_single v hv)) hm ht)
+        (mi_law_alu pt s r (EqN v)))
+theorem mi_sound_add : forall (pt : Count) (r : Count) (a : Count) (v : Count) (hr : IsCount r) (ha : IsCount a) (hv : IsCount v), MiSound pt (miAdd r a v)
+  by term fun (pt : Count) (r : Count) (a : Count) (v : Count) (hr : IsCount r) (ha : IsCount a) (hv : IsCount v) (s : MiState) (hs : MiValid s) (Z : Prop)
+    (k : forall (t : MiState) (c : Vec), MiExact (miAdd r a v) s t c -> MiValid t -> MiLaws pt s t c -> Z) =>
+    hs Z (fun (hx : MiBank (miX s)) (hm : MiBank (miM s)) (ht : MiBank (miT s)) =>
+      k (miSet s r (bindW (miX s a) (fun (n : Count) => EqN (addN n v)))) aluC (mi_ret (miSet s r (bindW (miX s a) (fun (n : Count) => EqN (addN n v)))) aluC)
+        (mi_valid (updW (miX s) (EqN r) (bindW (miX s a) (fun (n : Count) => EqN (addN n v)))) (miM s) (miT s)
+        (mi_update (miX s) (EqN r) (bindW (miX s a) (fun (n : Count) => EqN (addN n v))) hx (natural_single r hr) (natural_bind (miX s a) (fun (n : Count) => EqN (addN n v)) (hx a ha)
+          (fun (n : Count) (hn : IsCount n) => natural_single (addN n v) (is_add n v hn hv)))) hm ht)
+        (mi_law_alu pt s r (bindW (miX s a) (fun (n : Count) => EqN (addN n v)))))
+theorem mi_sound_load : forall (pt : Count) (r : Count) (a : Count) (hr : IsCount r) (ha : IsCount a), MiSound pt (miLoad r a)
+  by term fun (pt : Count) (r : Count) (a : Count) (hr : IsCount r) (ha : IsCount a) (s : MiState) (hs : MiValid s) (Z : Prop)
+    (k : forall (t : MiState) (c : Vec), MiExact (miLoad r a) s t c -> MiValid t -> MiLaws pt s t c -> Z) =>
+    hs Z (fun (hx : MiBank (miX s)) (hm : MiBank (miM s)) (ht : MiBank (miT s)) =>
+      k (miSet s r (bindW (miX s a) (miM s))) (cv w1 w1 w1 zeroN zeroN) (mi_ret (miSet s r (bindW (miX s a) (miM s))) (cv w1 w1 w1 zeroN zeroN))
+        (mi_valid (updW (miX s) (EqN r) (bindW (miX s a) (miM s))) (miM s) (miT s)
+        (mi_update (miX s) (EqN r) (bindW (miX s a) (miM s)) hx (natural_single r hr) (natural_bind (miX s a) (miM s) (hx a ha) hm)) hm ht)
+        (mi_law_load pt s r (bindW (miX s a) (miM s))))
+theorem mi_sound_store : forall (pt : Count) (hp : IsCount pt) (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b), MiSound pt (miStore pt a b)
+  by term fun (pt : Count) (hp : IsCount pt) (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) (s : MiState) (hs : MiValid s) (Z : Prop)
+    (k : forall (t : MiState) (c : Vec), MiExact (miStore pt a b) s t c -> MiValid t -> MiLaws pt s t c -> Z) =>
+    hs Z (fun (hx : MiBank (miX s)) (hm : MiBank (miM s)) (ht : MiBank (miT s)) =>
+      mi_high_dec pt (miX s a) hp (hx a ha) Z
+        (fun (d : MiHigh pt (miX s a)) => k (miPut a b s) (cv w1 w1 zeroN w1 zeroN)
+          (mi_yes (fun (u : MiState) => MiHigh pt (miX u a)) (miStoreC a b w1) (miStoreC a b zeroN)
+            s (miPut a b s) (cv w1 w1 zeroN w1 zeroN) d (mi_ret (miPut a b s) (cv w1 w1 zeroN w1 zeroN)))
+          (mi_valid (miX s) (updW (miM s) (miX s a) (miX s b)) (miT s) hx
+            (mi_update (miM s) (miX s a) (miX s b) hm (hx a ha) (hx b hb)) ht)
+          (mi_law_high pt s a b))
+        (fun (d : MiHigh pt (miX s a) -> VoidP) => k (miPut a b s) (cv w1 w1 zeroN zeroN zeroN)
+          (mi_no (fun (u : MiState) => MiHigh pt (miX u a)) (miStoreC a b w1) (miStoreC a b zeroN)
+            s (miPut a b s) (cv w1 w1 zeroN zeroN zeroN) d (mi_ret (miPut a b s) (cv w1 w1 zeroN zeroN zeroN)))
+          (mi_valid (miX s) (updW (miM s) (miX s a) (miX s b)) (miT s) hx
+            (mi_update (miM s) (miX s a) (miX s b) hm (hx a ha) (hx b hb)) ht)
+          (mi_law_low pt s a b d))
+    )
+theorem mi_sound_fence : forall (pt : Count)  , MiSound pt miFence
+  by term fun (pt : Count)   (s : MiState) (hs : MiValid s) (Z : Prop)
+    (k : forall (t : MiState) (c : Vec), MiExact miFence s t c -> MiValid t -> MiLaws pt s t c -> Z) =>
+    hs Z (fun (hx : MiBank (miX s)) (hm : MiBank (miM s)) (ht : MiBank (miT s)) =>
+      k (miState (miX s) (miM s) miEmpty) fenceC (mi_ret (miState (miX s) (miM s) miEmpty) fenceC)
+        (mi_valid (miX s) (miM s) miEmpty hx hm (fun (i : Count) (hi : IsCount i) => natural_single zeroN is_zero))
+        (mi_law_fence pt s))
+theorem mi_sound_ops : forall (pt : Count), IsCount pt -> MiOps pt (MiSound pt)
+  by term fun (pt : Count) (hp : IsCount pt) (Z : Prop) (k : (forall (r : Count) (v : Count), IsCount r -> IsCount v -> MiSound pt (miLi r v)) ->
+    (forall (r : Count) (a : Count) (v : Count), IsCount r -> IsCount a -> IsCount v -> MiSound pt (miAdd r a v)) ->
+    (forall (r : Count) (a : Count), IsCount r -> IsCount a -> MiSound pt (miLoad r a)) ->
+    (forall (a : Count) (b : Count), IsCount a -> IsCount b -> MiSound pt (miStore pt a b)) ->
+    MiSound pt miFence -> Z) =>
+    k (mi_sound_li pt) (mi_sound_add pt) (mi_sound_load pt) (mi_sound_store pt hp) (mi_sound_fence pt)
+theorem mi_sound : forall (pt : Count) (p : MiProg), IsCount pt -> MiBuilt pt p -> MiSound pt p
+  by term fun (pt : Count) (p : MiProg) (hp : IsCount pt) (h : MiBuilt pt p) =>
+    h (MiSound pt) (mi_sound_ops pt hp) (mi_sound_skip pt) (mi_sound_seq pt) (mi_sound_if pt)
+      (fun (n : Day) (a : MiProg) (hn : IsDay n) (ha : MiSound pt a) =>
+        hn (fun (i : Day) => MiSound pt (miRep i a)) (mi_sound_skip pt)
+          (fun (i : Day) => mi_sound_seq pt a (miRep i a) ha))
+
+# Project the standalone ISA.lean inequality from the stronger joint law.
+theorem mi_flush_le_insn : forall (pt : Count) (s : MiState) (t : MiState) (c : Vec),
+    MiLaws pt s t c -> LeN (c miF) (c miI)
+  by term fun (pt : Count) (s : MiState) (t : MiState) (c : Vec) (law : MiLaws pt s t c) =>
+    law (LeN (c miF) (c miI)) (fun (ci : IsCount (c miI)) (cl : IsCount (c miL)) (cd : IsCount (c miD))
+      (cw : IsCount (c miW)) (cf : IsCount (c miF)) (l : LeN (c miW) (c miL)) (i : LeN (addN (c miF) (c miW)) (c miI))
+      (f : EqN (c miF) zeroN -> MiKeep zeroN (miT s) (miT t)) (w : EqN (c miW) zeroN -> MiKeep pt (miM s) (miM t)) =>
+      nat_le_trans (c miF) (addN (c miF) (c miW)) (c miI) (nat_le_add_right (c miF) (c miW) cf cw) i)

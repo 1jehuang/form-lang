@@ -9,6 +9,7 @@ PATH='' ./form --bootstrap build
 PATH='' ./build/form3 --check FormLang/BootBuild.form
 PATH='' ./build/form3 --check FormLang/ElfExec.form
 PATH='' ./build/form3 --check FormLang/SysRetire.form
+PATH='' ./build/form3 --check FormLang/RamKernelLinked.form
 PATH='' ./build/form3 --audit
 ```
 
@@ -17,7 +18,11 @@ resource table. It starts a byte-checked second generation, which produces
 the third. It also checks the register assembler, two RV64 compiler images,
 the textual compiler and the serialized Stage1 compiler. A changed pin or
 a mismatched generation is a failure. The [host guide](FORM-HOST.md) lists
-the exact comparisons and the Linux facilities required.
+the exact comparisons and the Linux facilities required. This installed
+path derives the raw assembler and both historical RV64 images from source.
+It can omit `bootstrap/registers-seed.form`, `bootstrap/native.elf` and
+`bootstrap/seed.elf`. Each must match exactly if present. A symlink or read
+failure does not count as an absent witness.
 
 The audit checks each top-level Form library source with its own transitive
 imports, without a proof cache. It requires the integration roots listed in
@@ -26,26 +31,63 @@ Checking one module does not substitute for the audit. Rebuilding the
 compiler itself needs only the trusted `form` and `bootstrap/`, not even
 `FormLang/`. The library is required for checking proofs that import it.
 
+## Starting without a Form executable
+
+The [Linux cold start](FORM-COLD.md) runs a 1,240-byte monitor on the
+compiler texts. The [bare RV64 start](FORM-BARE.md) uses a 2,084-byte
+monitor and the same texts in RAM, without a guest OS or filesystem.
+Neither takes an existing compiler executable or ELF template. **Both**
+start with a trusted textual assembler: 1,831 instruction records in
+`bootstrap/registers-seed.form`. The named source must reproduce that
+text exactly. The monitors themselves are machine code, not Form.
+
+The bare monitor can also run the newly built compiler in its Form ISA
+representation to check or compile one application. An installed host can
+prepare both memory inputs without external tools. Use fresh filenames:
+
+```sh
+PATH='' ./build/form3 --cold-input tools.bin
+PATH='' ./build/form3 --bare-request --kind check FormLang/RamKernelLinked.form checker.bin
+```
+
+The second command exports the source and its imports, **not** a proof
+verdict. To observe the target checking them in QEMU, run
+`python3 scripts/test-cold-virt.py tools.bin --request checker.bin --timeout 1800`
+in a checkout. The observer can also pack the texts independently.
+
+For a [native development kit](FORM-PACKAGE.md), run
+`PATH='' ./form --snapshot kit.sha256`. Review the sorted file names and
+hashes, including any local changes, before running
+`PATH='' ./form --package kit.sha256 form-linux-x86_64.tar.gz`.
+Form reads its archive back, boots and audits the extracted snapshot in an
+empty environment, then publishes to a **new** path only. This packages a
+tested development tree, not a certified hardware release.
+
 ## Reproduction record
 
-For the toolchain at `0f6c24e`, the three Linux executables were identical
-(1,315,104 bytes, SHA-256
-`e64b4f83099ae1d15c814ab1e3629c57031d852477eeb257f4693c21b5048911`).
-An independent RV64 build in QEMU produced those same bytes. The minimal
-two-entry checkout also reproduced the host and target images with an
-empty `PATH`. Its third-generation compiler emitted the kit's addition
-example, then rejected a changed operand without replacing the prior ELF.
+Observed at `c4ea851`, not assumed by the proofs:
 
-The standalone archive from `609e2a8` passed the same bootstrap, all 302
-proof roots present in that archive, and byte-identical replay of the
-[native toy certificate](FORM-RELEASE.md). These are observations for a
-specific snapshot, not a fixed root count or a trust anchor.
+* The cold inputs were 40 texts (315,598 bytes packed). Both monitors
+  reconstructed the same 1,521,840-byte Linux host, SHA-256
+  `394505da49ef2062fc79faa3a84e4aaabf779c80ba1c8b16d74162508d9e4a99`.
+  The bare build also reproduced the 42,700-byte RV64 compiler. An
+  independent RV64 compiler build in QEMU agreed on the Linux bytes.
+* With the three historical witnesses removed and `PATH` empty, the
+  installed host reproduced three identical generations, the target
+  fixed points and the toy certificate evidence. All 522 native proof
+  roots passed. The independent Lean check replayed 8,999 distinct explicit
+  declarations (4,761 theorems) across 520 modules. It checked the 13
+  non-term claims in two other modules separately.
+* The bare target in QEMU checked all 670 declarations in the import
+  closure of `RamKernelLinked.form` from a 345,049-byte application request.
+  Eight smaller applications agreed with Linux. False affine, logic and
+  term proofs, stale reflection, a missing import and an empty proof set
+  failed without output.
 
-At `4e94a54` the empty-PATH kit check passed all 311 roots and reproduced
-the three hosts, target fixed points and certificate evidence. It rejected
-an extra retirement in the live ADD proof without replacing the prior ELF.
-The [scalar tests](FORM-RETIRE.md#independent-observations-and-negative-controls)
-also compared both hosts' files and observed the two programs in QEMU.
+At `5535f66` the 586-file standalone kit reproduced itself byte for byte
+in an empty environment (6,353,911 bytes, SHA-256
+`45d2abbe5c9fdf7f642324d6bfd66cf682518f7e26b6075d7eabe2fd26485dbf`).
+These digests identify the tested files, not their origin or authority.
 
 ## What is proved by the Form terms
 
@@ -109,29 +151,64 @@ scanner's 64-bit threshold for this execution and its retirement count.
 `ReflectedSys.form` additionally checks the real compiler's three
 observations for a concrete ADD and constructs the placement and tally.
 
-### Additional native proofs
+### Proof checking and host execution
+
+* The [term kernel](FORM-KERNEL.md) and [rewrite rules](FORM-REWRITE.md)
+  give typing and reduction contracts. The [RAM rules](FORM-RAM-KERNEL.md)
+  and [linked result](FORM-RAM-LINK.md) derive typed rows and input
+  consumption from a layout and a successful numeric block trace.
+  `ram_kernel_linked` uses the [numeric rewrite paths](FORM-RAM-REWRITE.md),
+  not a callback soundness assumption. See also [interning](FORM-RAM-INTERN.md),
+  [heap compaction](FORM-TERM-HEAP.md) and [relocation](FORM-RAM-COLLECT.md).
+  An executable reporting success is **not** enough to supply that trace.
+* [Affine checking](FORM-AFFINE.md) covers wrapping LI/ADD operations,
+  including aliasing. The unbounded interpretation needs sample-fit
+  evidence. [Logic checking](FORM-LOGIC.md) proves soundness for decoded
+  tactic traces, not parser correctness.
+* [Linux lowering](FORM-LINUX.md) and [packed emission](FORM-EMIT-LINUX.md)
+  relate admitted modules to a restricted trace under explicit arithmetic
+  and memory conditions. They do not verify the entire emitter loop or
+  native x86 execution. [File publication](FORM-FILES.md) proves read,
+  staging and handoff properties under syscall and stable-path contracts.
+
+### Library and release proofs
 
 * [Costs, refinement, optimality and assumption ledgers](FORM-MATH.md),
-  [resource bounds, competitive analysis and tradeoffs](FORM-RESOURCES.md).
-* [Failure, budgets and ranked progress](FORM-PROGRESS.md) and
-  [first-fault copy and return contracts](FORM-USERCOPY.md).
-* [Term-heap compaction](FORM-TERM-HEAP.md) proves the graph properties,
-  not machine correctness of the trusted checker.
-* [Toy certificate](FORM-RELEASE.md) for the sole approved model. It does
-  not authorize releasing a compiler, an OS or a real CPU profile.
+  [resource bounds and tradeoffs](FORM-RESOURCES.md), [design](FORM-DESIGN.md)
+  and [finite statistics](FORM-STATISTICS.md).
+* [Failure and ranked progress](FORM-PROGRESS.md), [first-fault copy](FORM-USERCOPY.md),
+  [tenancy](FORM-TENANCY.md) and [snapshot costs](FORM-SNAPSHOT.md).
+* [Rolling-row distance](FORM-DISTANCE.md) and [nine-word materialization](FORM-NINE.md):
+  36 queries and nine rounds are optimal under the stated fresh-binding
+  protocol. These are not processor cycles.
+* The only approved [native release profile](FORM-RELEASE.md) is
+  `demo-copy/toy-v6/exact-scope` for bytes `01 00`. The [AVX2 review](FORM-VERTICAL.md)
+  and [proposed policy](FORM-VPOLICY.md) prove `vpLeaf` against `Released`
+  for a five-instruction, 17-byte leaf in a static model. The full reverse
+  scanner-to-grammar argument is open. The proof neither registers the
+  profile nor promises a hardware timing bound.
 
 ## What remains external
 
-The initial seed and its provenance, parser and kernel implementation,
-Linux backend, OS, filesystem and hardware are trusted. Matching complete
-files is an observation, not a proof of origin or soundness. The in-process
-RV64 interpreter replays the bounded payload after boot. The independent
-[Lean theorem](M1-FIXED-POINT.md) about two full modeled cold generations
-remains a distinct result. The Form proof library is not a translation of
-every Lean research module, nor are the two proof kernels proved equivalent.
+Trust the starting texts and monitor or installed executable, the loaded
+memory and hardware, and, on Linux, the OS and filesystem. The parser and
+the links from actual execution to the numeric proof histories are not
+fully verified. Matching complete files does not prove consistency of the
+calculus or provenance of the inputs. The in-process RV64 interpreter
+replays a bounded payload after boot. The independent [Lean result](M1-FIXED-POINT.md)
+about two modeled cold generations remains distinct. Not every Lean
+research module has a Form counterpart, and the two kernels are not proved
+equivalent.
 
-Use `scripts/bootstrap.sh --check-reference` for independent QEMU and Lean
-checks, or `python3 scripts/check-lean-free.py` for an external test of the
-script-free kit. Git and Lake are required when explicitly requesting a
-live Lean certificate. Those commands cannot silently substitute a native
-certificate. See [publication and replay](RUNTIME-RELEASE.md).
+Independent checks in the checkout, not development-kit dependencies:
+
+* `python3 scripts/test-cold-sources.py` reconstructs the text witness
+  and monitor encodings with independent tools.
+* `python3 scripts/test-cold-virt.py --controls` tests bare construction,
+  application results and rejection in QEMU.
+* `python3 scripts/check-lean-free.py` tests a script-free installation.
+  `python3 scripts/test-native-kit.py` compares a committed snapshot and
+  its standalone republication, including refusal controls.
+* `scripts/bootstrap.sh --check-reference` runs the QEMU and Lean checks.
+  Explicit live Lean certification still needs Git and Lake and cannot
+  silently substitute a native proof. See [publication and replay](RUNTIME-RELEASE.md).

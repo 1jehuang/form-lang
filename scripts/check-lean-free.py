@@ -23,15 +23,52 @@ def check(kit):
             raise AssertionError((args, result.returncode, result.stdout[-500:], result.stderr))
         return result.stdout
 
-    shutil.copy2(ROOT/'form', kit/'form')
-    shutil.copytree(ROOT/'bootstrap', kit/'bootstrap')
+    # Cold start with no Form executable, previously built ISA image or
+    # RV64 ELF in the tree. Hex decoding is transport, not authentication.
+    shutil.copytree(ROOT/'bootstrap', kit/'bootstrap',
+                    ignore=shutil.ignore_patterns('*.elf'))
+    monitor = kit/'monitor'
+    monitor.write_bytes(bytes.fromhex((kit/'bootstrap/zero/monitor.hex').read_text()))
+    monitor.chmod(0o700)
+    cold = subprocess.run(['./monitor'], cwd=kit, env={'PATH': ''},
+                          stdout=subprocess.PIPE, check=True, timeout=90).stdout
+    if cold != (ROOT/'form').read_bytes():
+        raise AssertionError('cold reconstruction differs from pinned host')
+    seed = kit/'bootstrap/registers-seed.form'
+    text = seed.read_bytes()
+    seed.write_bytes(text + b'\n')
+    changed = subprocess.run(['./monitor'], cwd=kit, env={}, capture_output=True, timeout=90)
+    if changed.returncode <= 0 or changed.stdout:
+        raise AssertionError('cold build did not reject a stale register assembler')
+    # The host no longer needs even the raw assembler text. Its ordinary
+    # bootstrap must derive that witness as well as both RV64 witnesses.
+    seed.unlink()
+    monitor.unlink()
+    (kit/'form').write_bytes(cold)
+    (kit/'form').chmod(0o700)
+    run('--bootstrap', 'out')
+    for name in ['native.elf', 'seed.elf', 'registers-seed.form']:
+        path = kit/'bootstrap'/name
+        fixture = (ROOT/'bootstrap'/name).read_bytes()
+        path.write_bytes(fixture[:-1] + bytes([fixture[-1] ^ 1]))
+        run('--bootstrap', 'stale', ok=False)
+        path.unlink()
+        path.symlink_to('absent')
+        run('--bootstrap', 'stale', ok=False)
+        path.unlink()
+        if (kit/'stale').exists():
+            raise AssertionError('invalid optional witness allowed publication')
+        path.write_bytes(fixture)
     for folder, pattern in [('FormLang', '*.form'), ('examples', '*.form'),
                             ('config', 'runtime-policies.json')]:
         (kit/folder).mkdir()
         for path in (ROOT/folder).glob(pattern):
             shutil.copy2(path, kit/folder/path.name)
-    run('--bootstrap', 'out')
+    run('--bootstrap', 'reference')
     run('--bootstrap', 'out', ok=False)
+    if ({p.name: p.read_bytes() for p in (kit/'out').iterdir()} !=
+            {p.name: p.read_bytes() for p in (kit/'reference').iterdir()}):
+        raise AssertionError('bootstrap changed when historical witnesses were present')
     for names in [('form', 'out/form2', 'out/form3'),
                   ('bootstrap/native.elf', 'out/native2.elf', 'out/native3.elf'),
                   ('bootstrap/seed.elf', 'out/pipeline.elf'),
@@ -39,6 +76,10 @@ def check(kit):
         data = [(kit/name).read_bytes() for name in names]
         if not data[0] or len(set(data)) != 1:
             raise AssertionError(names)
+    # Leave the rebuilt hosts only their original text inputs throughout
+    # the audit, evidence publication, and invalid-source controls.
+    for name in ['native.elf', 'seed.elf', 'registers-seed.form']:
+        (kit/'bootstrap'/name).unlink()
     for pin, name in [('compiler', 'compiler3.bin'), ('stage2', 'stage3.bin')]:
         if (kit/f'bootstrap/{pin}.sha256').read_text().strip() != sha256((kit/'out'/name).read_bytes()).hexdigest():
             raise AssertionError(name)
@@ -50,6 +91,38 @@ def check(kit):
     if (kit/'out/simd.bin').read_bytes()[:32] != struct.pack('<4Q', 16, 3, 0, 0):
         raise AssertionError('rebuilt host omitted the SIMD initialization record')
     run('--check', 'examples/image.form', host='./out/form3')
+    # No script or PATH lookup may be needed to prepare a freestanding
+    # application. Include only reachable sources and preserve spelling.
+    client = kit/'Job.form'
+    sibling = kit/'AA.form'
+    root = kit/'Root.form'
+    sibling.write_bytes(b'import A\n# an imported comment\n')
+    (kit/'A.form').write_bytes(b'# leaf\n')
+    client.write_bytes(b'import AA\nimport A\nL 1 42\n')
+    root.write_bytes(b'# unrelated sibling\n')
+    body = b''.join(name + b'\0' + data + b'\0' for name, data in [
+        (b'A.form', (kit/'A.form').read_bytes()), (b'AA.form', sibling.read_bytes()),
+        (b'Root.form', client.read_bytes())]) + b'\0'
+    request = kit/'req'
+    run('--bare-request', 'Job.form', 'req', host='./out/form3')
+    expected = struct.pack('<QQ', 1, len(body)) + body
+    if request.read_bytes() != expected:
+        raise AssertionError('bare request did not capture the exact sibling closure')
+    prior = request.stat()
+    run('--bare-request', 'Job.form', 'req', ok=False)
+    if not os.path.samestat(request.stat(), prior) or request.read_bytes() != expected:
+        raise AssertionError('request export replaced a prior file')
+    run('--kind', 'check', 'Job.form', 'badreq', ok=False)
+    run('--bare-request', '--reference', 'req', 'Job.form', 'badreq', ok=False)
+    for source in [b'import Root\n', b'import Missing\n', b'import Job\n',
+                   b'', b'#\x00', b'#\xff', b' ' * 131073]:
+        client.write_bytes(source)
+        run('--bare-request', 'Job.form', 'badreq', ok=False)
+    client.unlink()
+    client.symlink_to('A.form')
+    run('--bare-request', 'Job.form', 'badreq', ok=False)
+    if (kit/'badreq').exists():
+        raise AssertionError('invalid request published')
     # More than 128 KiB of imported proof source. Check and emission use
     # the same closure, even when referring to the real instruction image.
     copy = kit/'FormLang/ReflectedCopy.form'
@@ -111,19 +184,19 @@ def check(kit):
     # Force multiple directory reads and verify the exact sorted inventory.
     for i in range(1200):
         (kit/'FormLang'/f'other{i}').touch()
-    if run('--audit').splitlines() != [*(f'checking {r}' for r in roots), 'Form proof audit passed']:
+    if run('--audit', host='./out/form3').splitlines() != [*(f'checking {r}' for r in roots), 'Form proof audit passed']:
         raise AssertionError('incorrect proof inventory')
     missing = kit/'FormLang/SelfHost.form'
     saved = missing.read_bytes()
     missing.unlink()
-    run('--audit', ok=False)
+    run('--audit', host='./out/form3', ok=False)
     missing.write_bytes(saved)
     extra = kit/'FormLang/A.form'
     extra.symlink_to('Equality.form')
-    run('--audit', ok=False)
+    run('--audit', host='./out/form3', ok=False)
     extra.unlink()
     extra.write_text('theorem broken : forall (P : Prop), P by term Prop')
-    run('--audit', ok=False)
+    run('--audit', host='./out/form3', ok=False)
     extra.unlink()
 
     # Exercise the large aggregate frame through the last action, not only
@@ -179,7 +252,7 @@ def check(kit):
     run('--bootstrap', 'bad', ok=False)
     if (kit/'bad').exists():
         raise AssertionError('published after a failed pin')
-    print(f'PASS: empty PATH, no scripts or Lean sources, three identical hosts, '
+    print(f'PASS: cold start, empty PATH, bare requests, witness-free bootstrap, three identical hosts, '
           f'RV64 and ISA fixed points, {len(roots)} proof roots, native certificate and replay evidence')
 
 

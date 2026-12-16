@@ -1,0 +1,155 @@
+import IsaWord
+import TailCut
+
+# ISA.lean, not Isa.lean. Reuse only numeral, bank and tuple encodings.
+# Resource selectors here are instructions, lines, loads, PT writes, flushes.
+def miI : Resource := fun (i : Count) (l : Count) (d : Count) (w : Count) (f : Count) => i
+def miL : Resource := fun (i : Count) (l : Count) (d : Count) (w : Count) (f : Count) => l
+def miD : Resource := fun (i : Count) (l : Count) (d : Count) (w : Count) (f : Count) => d
+def miW : Resource := fun (i : Count) (l : Count) (d : Count) (w : Count) (f : Count) => w
+def miF : Resource := fun (i : Count) (l : Count) (d : Count) (w : Count) (f : Count) => f
+def MiRes : Resource -> Prop := fun (r : Resource) => forall (P : Resource -> Prop),
+  P miI -> P miL -> P miD -> P miW -> P miF -> P r
+def MiPT : Word := PowTwo (timesI w4 w5)
+theorem mi_power : forall (n : Count), IsCount n -> NaturalW (PowTwo n)
+  by term fun (n : Count) (h : IsCount n) => natural_intro (PowTwo n) (powI n) (pow_count n h) (pow_result n h)
+
+# The fixed PT is the output of the 20-doubling graph. Keep the exponent
+# abstract inside the large unary computation, not in the graph's index.
+theorem mi_twenty : IsCount (timesI w4 w5)
+  by term is_times w4 w5 (is_succ w3 (is_succ w2 is_two)) (is_succ w4 (is_succ w3 (is_succ w2 is_two)))
+theorem mi_pt_graph : forall (n : Count), EqN (timesI w4 w5) n -> NaturalW MiPT
+  by term fun (n : Count) (e : EqN (timesI w4 w5) n) => nat_symm (timesI w4 w5) n e
+    (fun (i : Count) => NaturalW (PowTwo i)) (mi_power n (e IsCount mi_twenty))
+
+theorem mi_pt_count : forall (pt : Count), MiPT pt -> IsCount pt
+  by term fun (pt : Count) (h : MiPT pt) => h (fun (n : Count) (v : Count) => IsCount v) is_one
+    (fun (n : Count) (v : Count) (hv : IsCount v) => is_add v v hv hv)
+
+def MiState : Type2 := (Regs -> Regs -> Regs -> Regs) -> Regs
+def miState : Regs -> Regs -> Regs -> MiState := fun (x : Regs) (m : Regs) (t : Regs)
+  (k : Regs -> Regs -> Regs -> Regs) => k x m t
+def miX : MiState -> Regs := fun (s : MiState) => s (fun (x : Regs) (m : Regs) (t : Regs) => x)
+def miM : MiState -> Regs := fun (s : MiState) => s (fun (x : Regs) (m : Regs) (t : Regs) => m)
+def miT : MiState -> Regs := fun (s : MiState) => s (fun (x : Regs) (m : Regs) (t : Regs) => t)
+# Option encoded as zero for none and successor for some.
+def miEmpty : Regs := bank (fun (p : Count) => zeroN)
+def MiBank : Regs -> Prop := fun (b : Regs) => forall (a : Count), IsCount a -> NaturalW (b a)
+def MiValid : MiState -> Prop := fun (s : MiState) => forall (Z : Prop),
+  (MiBank (miX s) -> MiBank (miM s) -> MiBank (miT s) -> Z) -> Z
+theorem mi_valid : forall (x : Regs) (m : Regs) (t : Regs), MiBank x -> MiBank m -> MiBank t -> MiValid (miState x m t)
+  by term fun (x : Regs) (m : Regs) (t : Regs) (hx : MiBank x) (hm : MiBank m) (ht : MiBank t)
+    (Z : Prop) (k : MiBank x -> MiBank m -> MiBank t -> Z) => k hx hm ht
+theorem mi_get : forall (v : Word) (a : Count), ResultW v a -> v a
+  by term fun (v : Word) (a : Count) => both_left (v a) (forall (b : Count), v b -> EqN a b)
+theorem mi_unique : forall (v : Word) (a : Count), ResultW v a -> forall (b : Count), v b -> EqN a b
+  by term fun (v : Word) (a : Count) => both_right (v a) (forall (b : Count), v b -> EqN a b)
+def MiDec : Prop -> Prop := fun (G : Prop) => forall (Z : Prop), (G -> Z) -> ((G -> VoidP) -> Z) -> Z
+theorem mi_eq : forall (a : Count) (b : Count), IsCount a -> IsCount b -> MiDec (EqN a b)
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) (Z : Prop)
+    (y : EqN a b -> Z) (n : (EqN a b -> VoidP) -> Z) => nat_le_total a ha b hb Z
+      (fun (l : LeN a b) => nat_le_cases a b l Z y (fun (h : LtN a b) => n (fun (e : EqN a b) =>
+        nat_lt_irrefl b hb (e (fun (v : Count) => LtN v b) h))))
+      (fun (l : LeN b a) => nat_le_cases b a l Z (fun (e : EqN b a) => y (nat_symm b a e))
+        (fun (h : LtN b a) => n (fun (e : EqN a b) => nat_lt_irrefl b hb (e (LtN b) h))))
+theorem mi_read_dec : forall (v : Word) (a : Count), NaturalW v -> IsCount a -> MiDec (v a)
+  by term fun (v : Word) (a : Count) (hv : NaturalW v) (ha : IsCount a) (Z : Prop)
+    (y : v a -> Z) (n : (v a -> VoidP) -> Z) => hv Z (fun (b : Count) (hb : IsCount b) (r : ResultW v b) =>
+      mi_eq b a hb ha Z (fun (e : EqN b a) => y (e v (mi_get v b r)))
+        (fun (d : EqN b a -> VoidP) => n (fun (h : v a) => d (mi_unique v b r a h))))
+theorem mi_hit : forall (m : Regs) (a : Word) (v : Word) (k : Count) (x : Count),
+    a k -> ResultW v x -> ResultW (updW m a v k) x
+  by term fun (m : Regs) (a : Word) (v : Word) (k : Count) (x : Count) (h : a k) (r : ResultW v x) =>
+    both_intro (updW m a v k x) (forall (b : Count), updW m a v k b -> EqN x b)
+      (fun (Z : Prop) (y : a k -> v x -> Z) (n : (a k -> VoidP) -> m k x -> Z) => y h (mi_get v x r))
+      (fun (b : Count) (j : updW m a v k b) => j (EqN x b)
+        (fun (g : a k) => mi_unique v x r b) (fun (d : a k -> VoidP) (u : m k b) => d h (EqN x b)))
+theorem mi_miss : forall (m : Regs) (a : Word) (v : Word) (k : Count) (x : Count),
+    (a k -> VoidP) -> ResultW (m k) x -> ResultW (updW m a v k) x
+  by term fun (m : Regs) (a : Word) (v : Word) (k : Count) (x : Count) (h : a k -> VoidP) (r : ResultW (m k) x) =>
+    both_intro (updW m a v k x) (forall (b : Count), updW m a v k b -> EqN x b)
+      (fun (Z : Prop) (y : a k -> v x -> Z) (n : (a k -> VoidP) -> m k x -> Z) => n h (mi_get (m k) x r))
+      (fun (b : Count) (j : updW m a v k b) => j (EqN x b)
+        (fun (g : a k) (u : v b) => h g (EqN x b)) (fun (d : a k -> VoidP) => mi_unique (m k) x r b))
+theorem mi_update : forall (m : Regs) (a : Word) (v : Word), MiBank m -> NaturalW a -> NaturalW v -> MiBank (updW m a v)
+  by term fun (m : Regs) (a : Word) (v : Word) (hm : MiBank m) (ha : NaturalW a) (hv : NaturalW v)
+    (k : Count) (hk : IsCount k) (Z : Prop) (j : forall (x : Count), IsCount x -> ResultW (updW m a v k) x -> Z) =>
+    mi_read_dec a k ha hk Z
+      (fun (h : a k) => hv Z (fun (x : Count) (hx : IsCount x) (r : ResultW v x) => j x hx (mi_hit m a v k x h r)))
+      (fun (h : a k -> VoidP) => hm k hk Z (fun (x : Count) (hx : IsCount x) (r : ResultW (m k) x) => j x hx (mi_miss m a v k x h r)))
+
+# Continuations observe the actual post-state and the entire charge. A
+# decidable case split needs no choice operator into the Count universe.
+def MiObs : Type2 := MiState -> Vec -> Prop
+def MiProg : Type2 := MiState -> MiObs -> Prop
+def miReturn : MiState -> Vec -> MiObs -> Prop := fun (s : MiState) (c : Vec) (k : MiObs) => k s c
+def miSkip : MiProg := fun (s : MiState) => miReturn s nilV
+def miSeq : MiProg -> MiProg -> MiProg := fun (p : MiProg) (q : MiProg) (s : MiState) (k : MiObs) =>
+  p s (fun (t : MiState) (a : Vec) => q t (fun (u : MiState) (b : Vec) => k u (addV a b)))
+def miIf : (MiState -> Prop) -> MiProg -> MiProg -> MiProg := fun (g : MiState -> Prop) (p : MiProg) (q : MiProg)
+  (s : MiState) (k : MiObs) => Both (g s -> p s k) ((g s -> VoidP) -> q s k)
+def miRep : Day -> MiProg -> MiProg := fun (n : Day) (p : MiProg) => n MiProg (miSeq p) miSkip
+def miSet : MiState -> Count -> Word -> MiState := fun (s : MiState) (r : Count) (v : Word) =>
+  miState (updW (miX s) (EqN r) v) (miM s) (miT s)
+def miLi : Count -> Count -> MiProg := fun (r : Count) (v : Count) (s : MiState) => miReturn (miSet s r (EqN v)) aluC
+def miAdd : Count -> Count -> Count -> MiProg := fun (r : Count) (a : Count) (v : Count) (s : MiState) =>
+  miReturn (miSet s r (bindW (miX s a) (fun (n : Count) => EqN (addN n v)))) aluC
+def miLoad : Count -> Count -> MiProg := fun (r : Count) (a : Count) (s : MiState) =>
+  miReturn (miSet s r (bindW (miX s a) (miM s))) (cv w1 w1 w1 zeroN zeroN)
+def miPut : Count -> Count -> MiState -> MiState := fun (a : Count) (b : Count) (s : MiState) =>
+  miState (miX s) (updW (miM s) (miX s a) (miX s b)) (miT s)
+def MiHigh : Count -> Word -> Prop := fun (miPT : Count) (v : Word) => forall (Z : Prop), (forall (k : Count), LeN miPT k -> v k -> Z) -> Z
+def miStoreC : Count -> Count -> Count -> MiProg := fun (a : Count) (b : Count) (w : Count) (s : MiState) =>
+  miReturn (miPut a b s) (cv w1 w1 zeroN w zeroN)
+def miStore : Count -> Count -> Count -> MiProg := fun (pt : Count) (a : Count) (b : Count) =>
+  miIf (fun (s : MiState) => MiHigh pt (miX s a)) (miStoreC a b w1) (miStoreC a b zeroN)
+def miFence : MiProg := fun (s : MiState) => miReturn (miState (miX s) (miM s) miEmpty) fenceC
+
+def MiGuard : (MiState -> Prop) -> Prop := fun (g : MiState -> Prop) => forall (s : MiState), MiValid s -> MiDec (g s)
+def MiOps : Count -> (MiProg -> Prop) -> Prop := fun (pt : Count) (P : MiProg -> Prop) =>
+  forall (Z : Prop), ((forall (r : Count) (v : Count), IsCount r -> IsCount v -> P (miLi r v)) ->
+    (forall (r : Count) (a : Count) (v : Count), IsCount r -> IsCount a -> IsCount v -> P (miAdd r a v)) ->
+    (forall (r : Count) (a : Count), IsCount r -> IsCount a -> P (miLoad r a)) ->
+    (forall (a : Count) (b : Count), IsCount a -> IsCount b -> P (miStore pt a b)) -> P miFence -> Z) -> Z
+def MiBuilt : Count -> MiProg -> Prop := fun (pt : Count) (p : MiProg) => forall (P : MiProg -> Prop),
+  MiOps pt P -> P miSkip -> (forall (a : MiProg) (b : MiProg), P a -> P b -> P (miSeq a b)) ->
+  (forall (g : MiState -> Prop) (a : MiProg) (b : MiProg), MiGuard g -> P a -> P b -> P (miIf g a b)) ->
+  (forall (n : Day) (a : MiProg), IsDay n -> P a -> P (miRep n a)) -> P p
+
+# Exact characterization, not merely an implication on successful runs.
+def MiExact : MiProg -> MiState -> MiState -> Vec -> Prop := fun (p : MiProg) (s : MiState) (t : MiState) (c : Vec) =>
+  forall (k : MiObs), Both (p s k -> k t c) (k t c -> p s k)
+theorem mi_out : forall (p : MiProg) (s : MiState) (t : MiState) (c : Vec), MiExact p s t c ->
+    forall (k : MiObs), p s k -> k t c
+  by term fun (p : MiProg) (s : MiState) (t : MiState) (c : Vec) (h : MiExact p s t c) (k : MiObs) =>
+    both_left (p s k -> k t c) (k t c -> p s k) (h k)
+theorem mi_in : forall (p : MiProg) (s : MiState) (t : MiState) (c : Vec), MiExact p s t c ->
+    forall (k : MiObs), k t c -> p s k
+  by term fun (p : MiProg) (s : MiState) (t : MiState) (c : Vec) (h : MiExact p s t c) (k : MiObs) =>
+    both_right (p s k -> k t c) (k t c -> p s k) (h k)
+theorem mi_ret : forall (t : MiState) (c : Vec) (k : MiObs), Both (k t c -> k t c) (k t c -> k t c)
+  by term fun (t : MiState) (c : Vec) (k : MiObs) => both_intro (k t c -> k t c) (k t c -> k t c)
+    (fun (h : k t c) => h) (fun (h : k t c) => h)
+theorem mi_seq : forall (p : MiProg) (q : MiProg) (s : MiState) (t : MiState) (u : MiState) (a : Vec) (b : Vec),
+    MiExact p s t a -> MiExact q t u b -> MiExact (miSeq p q) s u (addV a b)
+  by term fun (p : MiProg) (q : MiProg) (s : MiState) (t : MiState) (u : MiState) (a : Vec) (b : Vec)
+    (x : MiExact p s t a) (y : MiExact q t u b) (k : MiObs) =>
+    both_intro (miSeq p q s k -> k u (addV a b)) (k u (addV a b) -> miSeq p q s k)
+      (fun (h : miSeq p q s k) => mi_out q t u b y (fun (v : MiState) (d : Vec) => k v (addV a d))
+        (mi_out p s t a x (fun (v : MiState) (d : Vec) => q v (fun (w : MiState) (e : Vec) => k w (addV d e))) h))
+      (fun (h : k u (addV a b)) => mi_in p s t a x (fun (v : MiState) (d : Vec) => q v (fun (w : MiState) (e : Vec) => k w (addV d e)))
+        (mi_in q t u b y (fun (v : MiState) (d : Vec) => k v (addV a d)) h))
+theorem mi_yes : forall (g : MiState -> Prop) (p : MiProg) (q : MiProg) (s : MiState) (t : MiState) (c : Vec),
+    g s -> MiExact p s t c -> MiExact (miIf g p q) s t c
+  by term fun (g : MiState -> Prop) (p : MiProg) (q : MiProg) (s : MiState) (t : MiState) (c : Vec)
+    (h : g s) (e : MiExact p s t c) (k : MiObs) => both_intro (miIf g p q s k -> k t c) (k t c -> miIf g p q s k)
+      (fun (x : miIf g p q s k) => mi_out p s t c e k (both_left (g s -> p s k) ((g s -> VoidP) -> q s k) x h))
+      (fun (x : k t c) => both_intro (g s -> p s k) ((g s -> VoidP) -> q s k)
+        (fun (y : g s) => mi_in p s t c e k x) (fun (n : g s -> VoidP) => n h (q s k)))
+theorem mi_no : forall (g : MiState -> Prop) (p : MiProg) (q : MiProg) (s : MiState) (t : MiState) (c : Vec),
+    (g s -> VoidP) -> MiExact q s t c -> MiExact (miIf g p q) s t c
+  by term fun (g : MiState -> Prop) (p : MiProg) (q : MiProg) (s : MiState) (t : MiState) (c : Vec)
+    (h : g s -> VoidP) (e : MiExact q s t c) (k : MiObs) => both_intro (miIf g p q s k -> k t c) (k t c -> miIf g p q s k)
+      (fun (x : miIf g p q s k) => mi_out q s t c e k (both_right (g s -> p s k) ((g s -> VoidP) -> q s k) x h))
+      (fun (x : k t c) => both_intro (g s -> p s k) ((g s -> VoidP) -> q s k)
+        (fun (y : g s) => h y (p s k)) (fun (n : g s -> VoidP) => mi_in q s t c e k x))

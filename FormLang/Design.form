@@ -1,0 +1,70 @@
+import DesignProgress
+
+# A syntax-directed certificate. Check both arms and the body once.
+def DTest : Type3 := Basic -> Prop
+def dPair : DTest -> DTest -> DTest := fun (f : DTest) (g : DTest) (u : Basic) => Both (f u) (g u)
+def dCheck : DTest -> (Code -> Prop) -> Stmt -> Prop := fun (B : DTest) (A : Code -> Prop) (a : Stmt) =>
+  a DTest (fun (b : Basic) (u : Basic) => B b) dPair (fun (r : Count) => dPair)
+    (fun (r : Count) (f : DTest) => f) (fun (d : Code) (u : Basic) => A d) fence
+def DLaw : Type2 := Vec -> Prop
+def DAdd : DLaw -> Prop := fun (P : DLaw) => forall (x : Vec) (y : Vec), P x -> P y -> P (addV x y)
+def DSound : DTest -> (Code -> Prop) -> DLaw -> Judgment :=
+  fun (B : DTest) (A : Code -> Prop) (P : DLaw) (a : Stmt) (s : MSt) (t : MSt) (x : Vec) => dCheck B A a -> P x
+def DAsm : (Code -> Prop) -> DLaw -> Prop := fun (A : Code -> Prop) (P : DLaw) =>
+  forall (d : Code) (s : MSt) (t : MSt) (x : Vec), Image d -> MRun d s t x -> A d -> P x
+theorem d_sound : forall (B : DTest) (A : Code -> Prop) (P : DLaw),
+    (forall (b : Basic), B b -> P (bcost b)) -> DAsm A P -> P brC -> DAdd P ->
+    forall (a : Stmt) (s : MSt) (t : MSt) (x : Vec), Eval a s t x -> DSound B A P a s t x
+  by term fun (B : DTest) (A : Code -> Prop) (P : DLaw) (leaf : forall (b : Basic), B b -> P (bcost b))
+    (raw : DAsm A P) (br : P brC) (plus : DAdd P) (a : Stmt) (s : MSt) (t : MSt) (x : Vec)
+    (ev : Eval a s t x) => ev (DSound B A P)
+      (fun (b : Basic) (u : MSt) => leaf b)
+      (fun (b : Stmt) (c : Stmt) (i : MSt) (u : MSt) (o : MSt) (v : Vec) (w : Vec)
+        (f : dCheck B A b -> P v) (g : dCheck B A c -> P w) (h : dCheck B A (sequence b c)) =>
+        h (P (addV v w)) (fun (l : dCheck B A b) (r : dCheck B A c) => plus v w (f l) (g r)))
+      (fun (r : Count) (b : Stmt) (c : Stmt) (i : MSt) (o : MSt) (v : Vec) (ic : IsStmt c) (z : ZeroReg r i)
+        (f : dCheck B A b -> P v) (h : dCheck B A (ifz r b c)) =>
+        plus brC v br (f (both_left (dCheck B A b) (dCheck B A c) h)))
+      (fun (r : Count) (b : Stmt) (c : Stmt) (i : MSt) (o : MSt) (v : Vec) (ib : IsStmt b) (n : NZReg r i)
+        (f : dCheck B A c -> P v) (h : dCheck B A (ifz r b c)) =>
+        plus (addV brC v) brC (plus brC v br (f (both_right (dCheck B A b) (dCheck B A c) h))) br)
+      (fun (r : Count) (b : Stmt) (i : MSt) (ib : IsStmt b) (z : ZeroReg r i) (h : dCheck B A b) => br)
+      (fun (r : Count) (b : Stmt) (i : MSt) (u : MSt) (o : MSt) (v : Vec) (w : Vec) (n : NZReg r i)
+        (f : dCheck B A b -> P v) (g : dCheck B A b -> P w) (h : dCheck B A b) =>
+        plus (addV (addV brC v) brC) w (plus (addV brC v) brC (plus brC v br (f h)) br) (g h)) raw
+
+theorem basic_instr : forall (b : Basic), WireBasic b -> EqN (bcost b instrR) w1
+  by term fun (b : Basic) (h : WireBasic b) => h (fun (c : Basic) => EqN (bcost c instrR) w1)
+    (fun (a : Count) (v : Count) => nat_refl w1)
+    (fun (a : Count) (v : Count) (w : Count) => nat_refl w1)
+    (fun (a : Count) (v : Count) (w : Count) => nat_refl w1)
+    (fun (a : Count) (v : Count) => nat_refl w1)
+    (fun (a : Count) (v : Count) => nat_refl w1) (nat_refl w1)
+    (fun (k : Count) (hk : SW k) (a : Count) (v : Count) => nat_refl w1)
+    (fun (k : Count) (hk : SW k) (a : Count) (v : Count) => nat_refl w1)
+theorem stepI_instr : forall (i : Instr), WireInstr i -> forall (s : MSt) (d : Count),
+    EqN (costI (stepI i s d) instrR) w1
+  by term fun (i : Instr) (h : WireInstr i) (s : MSt) (d : Count) =>
+    h (fun (j : Instr) => EqN (costI (stepI j s d) instrR) w1)
+      (fun (b : Basic) (w : WireBasic b) => basic_instr b w)
+      (fun (r : Count) (m : Count) => nat_refl w1)
+      (fun (r : Count) (n : Count) (hn : IsCount n) => nat_refl w1)
+      (fun (m : Count) => nat_refl w1) (fun (n : Count) (hn : IsCount n) => nat_refl w1)
+
+def AsmFree : Stmt -> Prop := dCheck WireBasic (fun (d : Code) => VoidP)
+def PaidD : DLaw := fun (v : Vec) => Both (IsCount (v instrR)) (LtN zeroN (v instrR))
+theorem d_paid : PaidD brC
+  by term both_intro (IsCount w1) (LeN w1 w1) (is_succ zeroN is_zero) (nat_le_refl w1)
+theorem d_add_paid : DAdd PaidD
+  by term fun (x : Vec) (y : Vec) (a : PaidD x) (b : PaidD y) => a (PaidD (addV x y))
+    (fun (hx : IsCount (x instrR)) (lx : LeN w1 (x instrR)) => b (PaidD (addV x y))
+      (fun (hy : IsCount (y instrR)) (ly : LeN w1 (y instrR)) =>
+        both_intro (IsCount (addN (x instrR) (y instrR))) (LeN w1 (addN (x instrR) (y instrR)))
+          (is_add (x instrR) (y instrR) hx hy)
+          (nat_le_trans w1 (x instrR) (addN (x instrR) (y instrR)) lx (nat_le_add_right (x instrR) (y instrR) hx hy))))
+theorem no_free_lunch : forall (a : Stmt) (s : MSt) (t : MSt) (x : Vec), Eval a s t x -> AsmFree a -> PaidD x
+  by term d_sound WireBasic (fun (d : Code) => VoidP) PaidD
+    (fun (b : Basic) (w : WireBasic b) => nat_symm (bcost b instrR) w1 (basic_instr b w)
+      (fun (n : Count) => Both (IsCount n) (LtN zeroN n)) d_paid)
+    (fun (d : Code) (s : MSt) (t : MSt) (x : Vec) (h : Image d) (e : MRun d s t x) (z : VoidP) => z (PaidD x))
+    d_paid d_add_paid

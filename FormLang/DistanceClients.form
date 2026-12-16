@@ -1,0 +1,101 @@
+import DistanceUnique
+import DistanceGrid
+
+# Explicit one-letter witnesses. The old row is [1,0], new [n,1].
+def dLetter : forall (A : Type), A -> DList A := fun (A : Type) (x : A) => dCons A x (dNil A)
+theorem d_letter : forall (A : Type) (x : A), DGenerated A (dLetter A x)
+  by term fun (A : Type) (x : A) => d_cons A x (dNil A) (d_nil A)
+def dPair : Count -> DRow := fun (n : Count) => dPush n (dPush oneN dEnd)
+theorem d_pick : forall (a : Count) (b : Count), LeN b a -> DMin a b b
+  by term fun (a : Count) (b : Count) (h : LeN b a) (Z : Prop) (l : LeN a b -> EqN a b -> Z)
+    (r : LeN b a -> EqN b b -> Z) => r h (nat_refl b)
+theorem d_single_cell : forall (f : SelectN) (n : Count), EqN n (f zeroN oneN) -> LeN n twoN -> DCell f oneN oneN zeroN n
+  by term fun (f : SelectN) (n : Count) (h : EqN n (f zeroN oneN)) (l : LeN n twoN) (Z : Prop)
+    (k : forall (m : Count), DMin twoN (f zeroN oneN) m -> DMin twoN m n -> Z) =>
+    k n (h (fun (v : Count) => DMin twoN v n) (d_pick twoN n l)) (d_pick twoN n l)
+theorem d_single_move : forall (A : Type) (e : A -> A -> SelectN) (x : A) (y : A) (n : Count),
+    DCell (e x y) oneN oneN zeroN n -> DAdvance A e x (dLetter A y) (dBase A (dLetter A y)) (dPair n)
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (y : A) (n : Count) =>
+    both_intro (EqN oneN oneN) (DCell (e x y) oneN oneN zeroN n) (nat_refl oneN)
+theorem d_single_edit : forall (A : Type) (e : A -> A -> SelectN) (x : A) (y : A) (n : Count),
+    DCell (e x y) oneN oneN zeroN n -> DEdit A e (dLetter A x) (dLetter A y) n
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (y : A) (n : Count) =>
+    d_law A e x (dNil A) y (dNil A) oneN oneN zeroN n (d_left A e (dLetter A y) (d_letter A y))
+      (d_right A e (dLetter A x) (d_letter A x)) (d_left A e (dNil A) (d_nil A))
+theorem d_single_score : forall (A : Type) (e : A -> A -> SelectN) (x : A) (y : A) (n : Count),
+    DCell (e x y) oneN oneN zeroN n -> dScore A e (dLetter A x) (dLetter A y) n
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (y : A) (n : Count) (h : DCell (e x y) oneN oneN zeroN n)
+    (Z : Prop) (k : forall (r : DRow), DRoll A e (dLetter A x) (dLetter A y) r -> EqN (dHead r) n -> Z) =>
+    k (dPair n) (fun (W : Prop) (j : forall (r : DRow), DRoll A e (dNil A) (dLetter A y) r ->
+        DAdvance A e x (dLetter A y) r (dPair n) -> W) =>
+      j (dBase A (dLetter A y)) (fun (P : DRow -> Prop) (a : P (dBase A (dLetter A y))) => a)
+        (d_single_move A e x y n h)) (nat_refl n)
+theorem d_match_cell : forall (A : Type) (e : A -> A -> SelectN) (x : A), DEq A e -> DCell (e x x) oneN oneN zeroN zeroN
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (he : DEq A e) =>
+    d_single_cell (e x x) zeroN (he x x (EqN zeroN (e x x zeroN oneN))
+      (fun (p : Eq A x x) (q : YesN (e x x)) => q zeroN oneN is_zero is_one)
+      (fun (p : Eq A x x -> VoidP) (q : NoN (e x x)) => p (refl A x) (EqN zeroN (e x x zeroN oneN)))) is_two
+theorem d_substitute : forall (A : Type) (e : A -> A -> SelectN) (x : A) (y : A),
+    DEq A e -> (Eq A x y -> VoidP) -> dScore A e (dLetter A x) (dLetter A y) oneN
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (y : A) (he : DEq A e) (ne : Eq A x y -> VoidP) =>
+    d_single_score A e x y oneN (d_single_cell (e x y) oneN (he x y (EqN oneN (e x y zeroN oneN))
+      (fun (p : Eq A x y) (q : YesN (e x y)) => ne p (EqN oneN (e x y zeroN oneN)))
+      (fun (p : Eq A x y -> VoidP) (q : NoN (e x y)) => q zeroN oneN is_zero is_one))
+      (nat_le_step oneN oneN (nat_le_refl oneN)))
+
+# General negative controls, over all score witnesses and all schedules.
+theorem d_one_not_zero : EqN oneN zeroN -> VoidP
+  by term fun (h : EqN oneN zeroN) => nat_not_succ_le_zero zeroN (h (LeN oneN) (nat_le_refl oneN))
+theorem d_wrong_score : forall (A : Type) (e : A -> A -> SelectN) (x : A),
+    DEq A e -> dScore A e (dLetter A x) (dLetter A x) oneN -> VoidP
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (he : DEq A e) (h : dScore A e (dLetter A x) (dLetter A x) oneN) =>
+    d_one_not_zero (nat_symm zeroN oneN (d_equal A e (dLetter A x) (dLetter A x) zeroN oneN he
+      (d_single_edit A e x x zeroN (d_match_cell A e x he)) h))
+theorem d_free_rejected : forall (A : Type) (e : A -> A -> SelectN) (x : A) (y : A) (n : Count) (permit : Prop),
+    DRun A e (dLetter A x) (dLetter A y) permit (dNil A) oneN (dBase A (dLetter A y)) n zeroN -> VoidP
+  by term fun (A : Type) (e : A -> A -> SelectN) (x : A) (y : A) (n : Count) (permit : Prop)
+    (h : DRun A e (dLetter A x) (dLetter A y) permit (dNil A) oneN (dBase A (dLetter A y)) n zeroN) =>
+    nat_not_succ_le_zero zeroN (d_lower A e (dLetter A x) (dLetter A y) permit (dNil A) oneN
+      (dBase A (dLetter A y)) n zeroN (d_letter A y) h (d_nil A))
+
+# Closed tests exercise a local equality decision on the one pair read.
+# These selectors are NOT offered as global equality on all propositions.
+def dSame : Prop -> Prop -> SelectN := fun (x : Prop) (y : Prop) (a : Count) (b : Count) => a
+def dDiff : Prop -> Prop -> SelectN := fun (x : Prop) (y : Prop) (a : Count) (b : Count) => b
+def dTrue : Prop := VoidP -> VoidP
+theorem d_local_yes : DecidesN (Eq Prop VoidP VoidP) (dSame VoidP VoidP)
+  by term fun (Z : Prop) (k : Eq Prop VoidP VoidP -> YesN (dSame VoidP VoidP) -> Z)
+    (l : (Eq Prop VoidP VoidP -> VoidP) -> NoN (dSame VoidP VoidP) -> Z) =>
+    k (refl Prop VoidP) (fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) => nat_refl a)
+theorem d_local_no : DecidesN (Eq Prop dTrue VoidP) (dDiff dTrue VoidP)
+  by term fun (Z : Prop) (k : Eq Prop dTrue VoidP -> YesN (dDiff dTrue VoidP) -> Z)
+    (l : (Eq Prop dTrue VoidP -> VoidP) -> NoN (dDiff dTrue VoidP) -> Z) =>
+    l (fun (h : Eq Prop dTrue VoidP) => h (fun (p : Prop) => p) (fun (v : VoidP) => v))
+      (fun (a : Count) (b : Count) (ha : IsCount a) (hb : IsCount b) => nat_refl b)
+def dX : DList Prop := dLetter Prop VoidP
+def dY : DList Prop := dLetter Prop dTrue
+theorem d_same_cell : DCell (dSame VoidP VoidP) oneN oneN zeroN zeroN
+  by term d_single_cell (dSame VoidP VoidP) zeroN (nat_refl zeroN) is_two
+theorem d_same_score : dScore Prop dSame dX dX zeroN
+  by term d_single_score Prop dSame VoidP VoidP zeroN d_same_cell
+theorem d_diff_score : dScore Prop dDiff dY dX oneN
+  by term d_single_score Prop dDiff dTrue VoidP oneN
+    (d_single_cell (dDiff dTrue VoidP) oneN (nat_refl oneN) (nat_le_step oneN oneN (nat_le_refl oneN)))
+theorem d_wrong_row : DAdvance Prop dSame VoidP dX (dBase Prop dX) (dPair oneN) -> VoidP
+  by term fun (h : DAdvance Prop dSame VoidP dX (dBase Prop dX) (dPair oneN)) =>
+    d_one_not_zero (d_cell_unique (dSame VoidP VoidP) oneN oneN zeroN oneN zeroN is_one is_one
+      (both_right (EqN oneN oneN) (DCell (dSame VoidP VoidP) oneN oneN zeroN oneN) h) d_same_cell)
+theorem d_wrong_boundary : DAdvance Prop dSame VoidP dX (dBase Prop dX) (dPush zeroN (dPush zeroN dEnd)) -> VoidP
+  by term fun (h : DAdvance Prop dSame VoidP dX (dBase Prop dX) (dPush zeroN (dPush zeroN dEnd))) =>
+    d_one_not_zero (both_left (EqN oneN zeroN) (DCell (dSame VoidP VoidP) oneN zeroN zeroN zeroN) h)
+
+# Read after one update, or throw the completed work away and repeat.
+theorem d_once : forall (permit : Prop), DRun Prop dSame dX dX permit (dNil Prop) oneN (dBase Prop dX) zeroN oneN
+  by term fun (permit : Prop) => d_run_next Prop dSame dX dX permit VoidP (dNil Prop) zeroN
+    (dBase Prop dX) (dPair zeroN) zeroN zeroN (d_single_move Prop dSame VoidP VoidP zeroN d_same_cell)
+    (d_run_idle Prop dSame dX dX permit (dPair zeroN) zeroN zeroN (d_run_read Prop dSame dX dX permit (dPair zeroN)))
+theorem d_twice : DRun Prop dSame dX dX dTrue (dNil Prop) oneN (dBase Prop dX) zeroN twoN
+  by term d_run_next Prop dSame dX dX dTrue VoidP (dNil Prop) zeroN (dBase Prop dX) (dPair zeroN) zeroN oneN
+    (d_single_move Prop dSame VoidP VoidP zeroN d_same_cell)
+    (d_run_restart Prop dSame dX dX dTrue dX zeroN (dPair zeroN) zeroN oneN (fun (v : VoidP) => v)
+      (d_gap_end Prop dX) (d_once dTrue))

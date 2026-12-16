@@ -1,0 +1,60 @@
+import Design
+import Backward
+
+# A bank is a graph. Equality of all observations needs neither totality
+# nor decidability, not even uniqueness of the old value.
+def BankSub : Regs -> Regs -> Prop := fun (a : Regs) (b : Regs) =>
+  forall (k : Count) (x : Count), a k x -> b k x
+def BankSame : Regs -> Regs -> Prop := fun (a : Regs) (b : Regs) => Both (BankSub a b) (BankSub b a)
+def StateSame : MSt -> MSt -> Prop := fun (s : MSt) (t : MSt) =>
+  Both (BankSame (regs s) (regs t)) (BankSame (mem s) (mem t))
+theorem bank_id : forall (a : Regs), BankSame a a
+  by term fun (a : Regs) => both_intro (BankSub a a) (BankSub a a)
+    (fun (k : Count) (x : Count) (h : a k x) => h) (fun (k : Count) (x : Count) (h : a k x) => h)
+theorem upd_upd : forall (m : Regs) (a : Word) (v : Word) (w : Word),
+    BankSame (updW m a w) (updW (updW m a v) a w)
+  by term fun (m : Regs) (a : Word) (v : Word) (w : Word) =>
+    both_intro (BankSub (updW m a w) (updW (updW m a v) a w)) (BankSub (updW (updW m a v) a w) (updW m a w))
+      (fun (k : Count) (x : Count) (h : updW m a w k x) (Z : Prop) (hit : a k -> w x -> Z)
+        (miss : (a k -> VoidP) -> updW m a v k x -> Z) => h Z hit
+          (fun (n : a k -> VoidP) (u : m k x) => miss n (fun (Q : Prop) (i : a k -> v x -> Q)
+            (j : (a k -> VoidP) -> m k x -> Q) => j n u)))
+      (fun (k : Count) (x : Count) (h : updW (updW m a v) a w k x) (Z : Prop) (hit : a k -> w x -> Z)
+        (miss : (a k -> VoidP) -> m k x -> Z) => h Z hit
+          (fun (n : a k -> VoidP) (u : updW m a v k x) => u Z (fun (p : a k) (y : v x) => n p Z) miss))
+
+def assignCost : Vec := charge aluC
+def assignD : Count -> Count -> Stmt := fun (r : Count) (m : Count) => basic (li r m)
+def twiceD : Count -> Count -> Count -> Stmt := fun (r : Count) (n : Count) (m : Count) =>
+  sequence (assignD r n) (assignD r m)
+def putD : MSt -> Count -> Count -> MSt := fun (s : MSt) (r : Count) (m : Count) => setReg s r (EqN m)
+theorem twice_run : forall (s : MSt) (r : Count) (n : Count) (m : Count),
+    Eval (twiceD r n m) s (putD (putD s r n) r m) (addV assignCost assignCost)
+  by term fun (s : MSt) (r : Count) (n : Count) (m : Count) =>
+    eval_seq (assignD r n) (assignD r m) s (putD s r n) (putD (putD s r n) r m) assignCost assignCost
+      (eval_basic (li r n) s) (eval_basic (li r m) (putD s r n))
+theorem twice_le : LeV assignCost (addV assignCost assignCost)
+  by term fun (Z : Prop) (k : LeN w1 w2 -> LeN zeroN zeroN -> LeN zeroN zeroN -> LeN zeroN zeroN -> LeN zeroN zeroN -> Z) =>
+    k (nat_le_step w1 w1 (nat_le_refl w1)) (nat_le_refl zeroN) (nat_le_refl zeroN) (nat_le_refl zeroN) (nat_le_refl zeroN)
+
+# Compare any two observed runs. The two witnesses always exist by
+# eval_basic and twice_run. Transport both with actual determinism.
+def SavesOne : MSt -> Vec -> MSt -> Vec -> Prop := fun (t : MSt) (x : Vec) (u : MSt) (y : Vec) =>
+  Both (StateSame t u) (Both (LeV x y) (EqN (succN (x instrR)) (y instrR)))
+theorem dse : forall (r : Count) (n : Count) (m : Count) (s : MSt) (t : MSt) (x : Vec) (u : MSt) (y : Vec),
+    Eval (assignD r m) s t x -> Eval (twiceD r n m) s u y -> SavesOne t x u y
+  by term fun (r : Count) (n : Count) (m : Count) (s : MSt) (t : MSt) (x : Vec) (u : MSt) (y : Vec)
+    (e : Eval (assignD r m) s t x) (f : Eval (twiceD r n m) s u y) =>
+    eval_det (twiceD r n m) s (putD (putD s r n) r m) (addV assignCost assignCost) (twice_run s r n m) u y f (SavesOne t x)
+      (eval_det (assignD r m) s (putD s r m) assignCost (eval_basic (li r m) s) t x e
+        (fun (o : MSt) (v : Vec) => SavesOne o v (putD (putD s r n) r m) (addV assignCost assignCost))
+        (both_intro (StateSame (putD s r m) (putD (putD s r n) r m)) (Both (LeV assignCost (addV assignCost assignCost)) (EqN w2 w2))
+          (both_intro (BankSame (regs (putD s r m)) (regs (putD (putD s r n) r m))) (BankSame (mem s) (mem s))
+            (upd_upd (regs s) (EqN r) (EqN n) (EqN m)) (bank_id (mem s)))
+          (both_intro (LeV assignCost (addV assignCost assignCost)) (EqN w2 w2) twice_le (nat_refl w2))))
+theorem machine_dse : forall (r : Count) (n : Count) (m : Count) (s : MSt) (t : MSt) (x : Vec) (u : MSt) (y : Vec),
+    MRun (compileStmt (assignD r m)) s t x -> MRun (compileStmt (twiceD r n m)) s u y -> SavesOne t x u y
+  by term fun (r : Count) (n : Count) (m : Count) (s : MSt) (t : MSt) (x : Vec) (u : MSt) (y : Vec)
+    (e : MRun (compileStmt (assignD r m)) s t x) (f : MRun (compileStmt (twiceD r n m)) s u y) =>
+    dse r n m s t x u y (compile_complete (assignD r m) (wf_basic (li r m)) s t x e)
+      (compile_complete (twiceD r n m) (wf_seq (assignD r n) (assignD r m) (wf_basic (li r n)) (wf_basic (li r m))) s u y f)

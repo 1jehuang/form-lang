@@ -1,0 +1,105 @@
+import NineMin
+import Arithmetic
+import ReleaseData
+
+def nineSlots : Count -> Count := fun (r : Count) (X : Type1) (f : X -> X) (z : X) =>
+  r X (fun (x : X) => f (f (f (f x)))) z
+theorem nine_slots_mono : forall (r : Count) (s : Count), LeN r s -> LeN (nineSlots r) (nineSlots s)
+  by term fun (r : Count) (s : Count) (h : LeN r s) =>
+    h (fun (k : Count) => LeN (nineSlots r) (nineSlots k)) (nat_le_refl (nineSlots r))
+      (fun (k : Count) (l : LeN (nineSlots r) (nineSlots k)) =>
+        nat_le_step (nineSlots r) (succN (succN (succN (nineSlots k))))
+          (nat_le_step (nineSlots r) (succN (succN (nineSlots k)))
+            (nat_le_step (nineSlots r) (succN (nineSlots k)) (nat_le_step (nineSlots r) (nineSlots k) l))))
+
+# Observe the spare slots as a predicate on smaller numerals. Testing
+# n+1 against succ u reduces to testing n against u. Only the *test*
+# needs generation, never an inverse to succ on arbitrary Church data.
+def nineSmall : Count -> RNum := fun (n : Count) => n RNum rSucc rZero
+def ninePrev : RNum -> RNum := fun (n : RNum) (X : Type) (f : X -> X) (z : X) =>
+  n ((X -> X -> X) -> X)
+    (fun (p : (X -> X -> X) -> X) (k : X -> X -> X) =>
+      k (p (fun (a : X) (b : X) => b)) (f (p (fun (a : X) (b : X) => b))))
+    (fun (k : X -> X -> X) => k z z) (fun (a : X) (b : X) => a)
+theorem nine_prev : forall (n : Count), IsCount n -> REq RNum (ninePrev (nineSmall (succN n))) (nineSmall n)
+  by term fun (n : Count) (h : IsCount n) =>
+    h (fun (a : Count) => REq RNum (ninePrev (nineSmall (succN a))) (nineSmall a)) (rRefl RNum rZero)
+      (fun (a : Count) (e : REq RNum (ninePrev (nineSmall (succN a))) (nineSmall a)) =>
+        e (fun (x : RNum) => REq RNum (rSucc (ninePrev (nineSmall (succN a)))) (rSucc x))
+          (rRefl RNum (rSucc (ninePrev (nineSmall (succN a))))))
+def NineTest : Count -> RNum -> Prop := fun (u : Count) =>
+  u (RNum -> Prop) (fun (p : RNum -> Prop) (x : RNum) => p (ninePrev x))
+    (fun (x : RNum) => x Prop (fun (p : Prop) => VoidP) NineTrue)
+def NineFit : Count -> Prop := fun (u : Count) => forall (n : Count), IsCount n -> NineTest u (nineSmall n) -> LeN n u
+theorem nine_fit0 : NineFit nn0
+  by term fun (n : Count) (h : IsCount n) =>
+    h (fun (a : Count) => NineTest nn0 (nineSmall a) -> LeN a nn0)
+      (fun (x : NineTrue) => nat_le_refl nn0)
+      (fun (a : Count) (ih : NineTest nn0 (nineSmall a) -> LeN a nn0) (v : VoidP) => v (LeN (succN a) nn0))
+theorem nine_fit_next : forall (u : Count), IsCount u -> NineFit u -> NineFit (succN u)
+  by term fun (u : Count) (hu : IsCount u) (f : NineFit u) =>
+    count_ind (fun (a : Count) => NineTest (succN u) (nineSmall a) -> LeN a (succN u))
+      (fun (p : NineTest (succN u) rZero) => nat_zero_le (succN u) (is_succ u hu))
+      (fun (a : Count) (ha : IsCount a) (ih : NineTest (succN u) (nineSmall a) -> LeN a (succN u))
+        (p : NineTest (succN u) (nineSmall (succN a))) =>
+        nat_succ_le_succ a u (f a ha (nine_prev a ha (NineTest u) p)))
+theorem nine_fit : forall (u : Count), IsCount u -> NineFit u
+  by term count_ind NineFit nine_fit0 nine_fit_next
+theorem nine_four : IsCount nn4 by term is_succ nn3 (is_succ nn2 (is_succ nn1 (is_succ nn0 is_zero)))
+def NineCap : Count -> Count -> Count -> Prop := fun (q : Count) (r : Count) (u : Count) =>
+  forall (n : Count), IsCount n -> NineTest u (nineSmall n) -> LeN (addN n q) (nineSlots r)
+def NineWidth : NineRule := fun (t : NineRows) (q : Count) (r : Count) (u : Count) =>
+  Both (NineTest u rZero) (NineCap q r u)
+theorem nine_base : NineWidth nineNil nn0 nn0 nn0
+  by term both_intro (NineTest nn0 rZero) (NineCap nn0 nn0 nn0) nine_trivial
+    (fun (n : Count) (hn : IsCount n) (l : NineTest nn0 (nineSmall n)) =>
+      nat_add_le_add_right n nn0 nn0 (nine_fit0 n hn l))
+theorem nine_open : NineOpen NineWidth
+  by term fun (t : NineRows) (q : Count) (r : Count) (u : Count) (h : NineWidth t q r u) =>
+    both_intro (NineTest nn4 rZero) (NineCap q (succN r) nn4) nine_trivial
+      (fun (n : Count) (hn : IsCount n) (l : NineTest nn4 (nineSmall n)) =>
+        nat_le_trans (addN n q) (addN nn4 q) (nineSlots (succN r)) (nat_add_le_add_right n nn4 q (nine_fit nn4 nine_four n hn l))
+          (nat_add_le_add_left (addN nn0 q) (nineSlots r) nn4 nine_four
+            (both_right (NineTest u rZero) (NineCap q r u) h nn0 is_zero (both_left (NineTest u rZero) (NineCap q r u) h))))
+theorem nine_emit : NineEmit NineWidth
+  by term fun (t : NineRows) (q : Count) (r : Count) (u : Count) (i : NineIx) (j : NineIx) (x : Count)
+      (h : NineWidth t q r (succN u)) =>
+    both_intro (NineTest u rZero) (NineCap (succN q) r u)
+      (both_left (NineTest (succN u) rZero) (NineCap q r (succN u)) h)
+      (fun (n : Count) (hn : IsCount n) (l : NineTest u (nineSmall n)) =>
+        nat_symm (addN n (succN q)) (succN (addN n q)) (nat_add_succ n q hn)
+          (fun (a : Count) => LeN a (nineSlots r))
+          (both_right (NineTest (succN u) rZero) (NineCap q r (succN u)) h (succN n) (is_succ n hn)
+            (rSymm RNum (ninePrev (nineSmall (succN n))) (nineSmall n) (nine_prev n hn) (NineTest u) l)))
+theorem nine_width : forall (t : NineRows) (q : Count) (r : Count) (u : Count), NineRun t q r u -> LeN q (nineSlots r)
+  by term fun (t : NineRows) (q : Count) (r : Count) (u : Count) (h : NineRun t q r u) =>
+    nat_zero_add q (nine_bag_count t q (nine_bag t q r u h)) (fun (a : Count) => LeN a (nineSlots r))
+      (h NineWidth nine_base nine_open nine_emit (LeN (addN nn0 q) (nineSlots r))
+        (fun (z : NineTest u rZero) (c : NineCap q r u) => c nn0 is_zero z))
+theorem nine_round_count : forall (t : NineRows) (q : Count) (r : Count) (u : Count), NineRun t q r u -> IsCount r
+  by term fun (t : NineRows) (q : Count) (r : Count) (u : Count) (h : NineRun t q r u) =>
+    h (fun (w : NineRows) (a : Count) (b : Count) (c : Count) => IsCount b) is_zero
+      (fun (w : NineRows) (a : Count) (b : Count) (c : Count) => is_succ b)
+      (fun (w : NineRows) (a : Count) (b : Count) (c : Count) (i : NineIx) (j : NineIx) (x : Count) (p : IsCount b) => p)
+theorem nine_eight : IsCount nn8 by term is_succ nn7 (is_succ nn6 (is_succ nn5 (is_succ nn4 nine_four)))
+theorem nine_32 : IsCount nn32
+  by term is_add nn8 nn24 nine_eight (is_add nn8 nn16 nine_eight (is_add nn8 nn8 nine_eight nine_eight))
+theorem nine_short : forall (r : Count), LeN nn36 (nineSlots r) -> LeN r nn8 -> VoidP
+  by term fun (r : Count) (l : LeN nn36 (nineSlots r)) (k : LeN r nn8) =>
+    nat_not_lt_of_ge nn32 nn32 nine_32 (nat_le_refl nn32)
+      (nat_le_trans nn33 nn36 nn32 (nat_le_step nn33 nn35 (nat_le_step nn33 nn34 (nat_le_step nn33 nn33 (nat_le_refl nn33))))
+        (nat_le_trans nn36 (nineSlots r) nn32 l (nine_slots_mono r nn8 k)))
+theorem nine_rounds : forall (r : Count), IsCount r -> LeN nn36 (nineSlots r) -> LeN nn9 r
+  by term fun (r : Count) (hr : IsCount r) (l : LeN nn36 (nineSlots r)) =>
+    nat_le_total r hr nn8 nine_eight (LeN nn9 r)
+      (fun (k : LeN r nn8) => nine_short r l k (LeN nn9 r))
+      (fun (k : LeN nn8 r) => nat_le_cases nn8 r k (LeN nn9 r)
+        (fun (e : EqN nn8 r) => nine_short r l (e (fun (a : Count) => LeN a nn8) (nat_le_refl nn8)) (LeN nn9 r))
+        (fun (y : LtN nn8 r) => y))
+def NineLower : Count -> Count -> Prop := fun (q : Count) (r : Count) => Both (LeN nn36 q) (LeN nn9 r)
+theorem nine_lower : forall (s : NineScore) (t : NineRows) (q : Count) (r : Count) (u : Count),
+    NineRun t q r u -> NineFull s t -> NineLower q r
+  by term fun (s : NineScore) (t : NineRows) (q : Count) (r : Count) (u : Count) (h : NineRun t q r u) (f : NineFull s t) =>
+    both_intro (LeN nn36 q) (LeN nn9 r) (nine_queries s t q (nine_bag t q r u h) f)
+      (nine_rounds r (nine_round_count t q r u h)
+        (nat_le_trans nn36 q (nineSlots r) (nine_queries s t q (nine_bag t q r u h) f) (nine_width t q r u h)))

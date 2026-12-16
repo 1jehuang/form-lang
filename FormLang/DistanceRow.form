@@ -1,0 +1,37 @@
+import DistanceData
+
+# An ordinary finite row of Counts. Rebuild the prefix-free tail using a
+# pair fold. The tail equation requires generation, not extensionality.
+def DRow : Type3 := forall (X : Type2), X -> (Count -> X -> X) -> X
+def dEnd : DRow := fun (X : Type2) (z : X) (c : Count -> X -> X) => z
+def dPush : Count -> DRow -> DRow := fun (a : Count) (r : DRow) (X : Type2) (z : X) (c : Count -> X -> X) => c a (r X z c)
+def dHead : DRow -> Count := fun (r : DRow) => r Count zeroN (fun (a : Count) (b : Count) => a)
+def dTail : DRow -> DRow := fun (r : DRow) (X : Type2) (z : X) (c : Count -> X -> X) =>
+  r ((X -> X -> X) -> X) (fun (k : X -> X -> X) => k z z)
+    (fun (a : Count) (p : (X -> X -> X) -> X) (k : X -> X -> X) =>
+      k (p (fun (u : X) (v : X) => v)) (c a (p (fun (u : X) (v : X) => v)))) (fun (u : X) (v : X) => u)
+def DSpine : DRow -> Prop := fun (r : DRow) => forall (a : Count) (P : DRow -> Prop), P r -> P (dTail (dPush a r))
+theorem d_end : DSpine dEnd by term fun (a : Count) (P : DRow -> Prop) (h : P dEnd) => h
+theorem d_push : forall (n : Count) (r : DRow), DSpine r -> DSpine (dPush n r)
+  by term fun (n : Count) (r : DRow) (h : DSpine r) (a : Count) (P : DRow -> Prop) =>
+    h n (fun (s : DRow) => P (dPush n s))
+
+# Boundary and advancement are folds over the target. Nothing here
+# mentions the edit relation. One recursive advance per interior cell.
+def dBase : forall (A : Type), DList A -> DRow := fun (A : Type) (ys : DList A) =>
+  ys DRow (dPush zeroN dEnd) (fun (y : A) (r : DRow) => dPush (succN (dHead r)) r)
+def DMove : Type3 := DRow -> DRow -> Prop
+def DUpdate : SelectN -> DMove -> DMove := fun (f : SelectN) (t : DMove) (r : DRow) (s : DRow) =>
+  Both (t (dTail r) (dTail s)) (DCell f (dHead r) (dHead (dTail s)) (dHead (dTail r)) (dHead s))
+def DAdvance : forall (A : Type), (A -> A -> SelectN) -> A -> DList A -> DMove :=
+  fun (A : Type) (e : A -> A -> SelectN) (x : A) (ys : DList A) =>
+    ys DMove (fun (r : DRow) (s : DRow) => EqN (succN (dHead r)) (dHead s))
+      (fun (y : A) => DUpdate (e x y))
+def DRoll : forall (A : Type), (A -> A -> SelectN) -> DList A -> DList A -> DRow -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) =>
+    xs (DRow -> Prop) (fun (r : DRow) => forall (P : DRow -> Prop), P (dBase A ys) -> P r)
+      (fun (x : A) (prev : DRow -> Prop) (s : DRow) => forall (Z : Prop),
+        (forall (r : DRow), prev r -> DAdvance A e x ys r s -> Z) -> Z)
+def dScore : forall (A : Type), (A -> A -> SelectN) -> DList A -> DList A -> Count -> Prop :=
+  fun (A : Type) (e : A -> A -> SelectN) (xs : DList A) (ys : DList A) (n : Count) =>
+    forall (Z : Prop), (forall (r : DRow), DRoll A e xs ys r -> EqN (dHead r) n -> Z) -> Z

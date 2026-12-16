@@ -1,0 +1,222 @@
+import KernelSyntax
+
+# Signatures of two partial graphs, not total functions on untyped syntax.
+# Lift by i at cutoff 0. Substitute x for variable 1 and normalize.
+def KLift : Type3 := KT -> Count -> KT -> Prop
+def KSub : Type3 := KT -> KT -> KT -> Prop
+
+# C i A records the domain as it was BEFORE binder i was opened.
+def KC : Type3 := Count -> KT -> Prop
+def kEmpty : KC := fun (i : Count) (A : KT) => VoidP
+def kBind : KC -> KT -> KC := fun (C : KC) (A : KT) (i : Count) (T : KT) =>
+  forall (P : KC), P (succN zeroN) A ->
+    (forall (j : Count) (D : KT), C j D -> P (succN j) D) -> P i T
+
+def KMax : Count -> Count -> Count -> Prop := fun (u : Count) (v : Count) (w : Count) =>
+  forall (P : Count -> Count -> Prop), P zeroN zeroN ->
+    (forall (n : Count), LeN u (succN n) -> P (succN n) (succN n)) ->
+    (forall (n : Count), LtN (succN n) u -> P (succN n) u) -> P v w
+
+# Forward beta reduction (including compatible closure). Never expand a
+# witness by conversion: an erased argument need not even be typable.
+def KPairs : Type3 := KT -> KT -> Prop
+def KCompatible : (KT -> KT -> KT) -> KPairs -> Prop :=
+  fun (f : KT -> KT -> KT) (P : KPairs) => forall (a : KT) (b : KT) (c : KT) (d : KT),
+    P a b -> P c d -> P (f a c) (f b d)
+def KBeta : KSub -> KPairs -> Prop := fun (B : KSub) (P : KPairs) =>
+  forall (A : KT) (b : KT) (x : KT) (y : KT), B b x y -> P (kApp (kLam A b) x) y
+def KRed : KSub -> KPairs := fun (B : KSub) (a : KT) (b : KT) =>
+  forall (P : KPairs), (forall (x : KT), P x x) ->
+    (forall (x : KT) (y : KT) (z : KT), P x y -> P y z -> P x z) -> KBeta B P ->
+    KCompatible kPi P -> KCompatible kLam P -> KCompatible kApp P -> P a b
+def KConv : KSub -> KPairs := fun (B : KSub) (a : KT) (b : KT) =>
+  forall (P : KPairs), (forall (x : KT) (y : KT), KRed B x y -> P x y) ->
+    (forall (x : KT) (y : KT), P x y -> P y x) ->
+    (forall (x : KT) (y : KT) (z : KT), P x y -> P y z -> P x z) -> P a b
+
+# Least declarative typing relation. Transparent references are already
+# unfolded, so only closed weakening is needed, never a constant axiom.
+def KJudgment : Type3 := KC -> KT -> KT -> Prop
+def KRuleSort : KJudgment -> Prop :=
+  fun (J : KJudgment) =>
+    forall (C : KC) (u : Count),
+      IsCount u -> J C (kSort u) (kSort (succN u))
+def KRuleLocal : KLift -> KJudgment -> Prop :=
+  fun (L : KLift) (J : KJudgment) =>
+    forall (C : KC) (i : Count) (A : KT) (T : KT),
+      C i A -> L A i T -> J C (kVar i) T
+def KRuleClosed : KJudgment -> Prop :=
+  fun (J : KJudgment) =>
+    forall (C : KC) (t : KT) (A : KT),
+      J kEmpty t A -> J C t A
+def KRulePi : KJudgment -> Prop :=
+  fun (J : KJudgment) =>
+    forall (C : KC) (A : KT) (D : KT) (u : Count) (v : Count) (w : Count),
+      J C A (kSort u) -> J (kBind C A) D (kSort v) -> KMax u v w -> J C (kPi A D) (kSort w)
+def KRuleLam : KJudgment -> Prop :=
+  fun (J : KJudgment) =>
+    forall (C : KC) (A : KT) (t : KT) (D : KT) (u : Count),
+      J C A (kSort u) -> J (kBind C A) t D -> J C (kLam A t) (kPi A D)
+def KRuleApp : KSub -> KJudgment -> Prop :=
+  fun (B : KSub) (J : KJudgment) =>
+    forall (C : KC) (A : KT) (D : KT) (f : KT) (x : KT) (T : KT),
+      J C f (kPi A D) -> J C x A -> B D x T -> J C (kApp f x) T
+def KRuleReduce : KSub -> KJudgment -> Prop :=
+  fun (B : KSub) (J : KJudgment) =>
+    forall (C : KC) (t : KT) (A : KT) (r : KT),
+      J C t A -> KRed B t r -> J C r A
+def KRuleConvert : KSub -> KJudgment -> Prop :=
+  fun (B : KSub) (J : KJudgment) =>
+    forall (C : KC) (t : KT) (A : KT) (D : KT) (u : Count),
+      J C t A -> J C D (kSort u) -> KConv B A D -> J C t D
+def KTy : KLift -> KSub -> KJudgment :=
+  fun (L : KLift) (B : KSub) =>
+    fun (C : KC) (t : KT) (A : KT) =>
+    forall (J : KJudgment),
+      KRuleSort J ->
+      KRuleLocal L J ->
+      KRuleClosed J ->
+      KRulePi J ->
+      KRuleLam J ->
+      KRuleApp B J ->
+      KRuleReduce B J ->
+      KRuleConvert B J -> J C t A
+
+theorem k_ty_sort : forall (L : KLift) (B : KSub),
+    KRuleSort (KTy L B)
+  by term fun (L : KLift) (B : KSub) =>
+    fun (C : KC) (u : Count) (h0 : IsCount u) (J : KJudgment)
+      (rSort : KRuleSort J)
+      (rLocal : KRuleLocal L J)
+      (rClosed : KRuleClosed J)
+      (rPi : KRulePi J)
+      (rLam : KRuleLam J)
+      (rApp : KRuleApp B J)
+      (rReduce : KRuleReduce B J)
+      (rConvert : KRuleConvert B J) =>
+      rSort C u
+        h0
+
+theorem k_ty_local : forall (L : KLift) (B : KSub),
+    KRuleLocal L (KTy L B)
+  by term fun (L : KLift) (B : KSub) =>
+    fun (C : KC) (i : Count) (A : KT) (T : KT) (h0 : C i A) (h1 : L A i T) (J : KJudgment)
+      (rSort : KRuleSort J)
+      (rLocal : KRuleLocal L J)
+      (rClosed : KRuleClosed J)
+      (rPi : KRulePi J)
+      (rLam : KRuleLam J)
+      (rApp : KRuleApp B J)
+      (rReduce : KRuleReduce B J)
+      (rConvert : KRuleConvert B J) =>
+      rLocal C i A T
+        h0
+        h1
+
+theorem k_ty_closed : forall (L : KLift) (B : KSub),
+    KRuleClosed (KTy L B)
+  by term fun (L : KLift) (B : KSub) =>
+    fun (C : KC) (t : KT) (A : KT) (h0 : KTy L B kEmpty t A) (J : KJudgment)
+      (rSort : KRuleSort J)
+      (rLocal : KRuleLocal L J)
+      (rClosed : KRuleClosed J)
+      (rPi : KRulePi J)
+      (rLam : KRuleLam J)
+      (rApp : KRuleApp B J)
+      (rReduce : KRuleReduce B J)
+      (rConvert : KRuleConvert B J) =>
+      rClosed C t A
+        (h0 J rSort rLocal rClosed rPi rLam rApp rReduce rConvert)
+
+theorem k_ty_pi : forall (L : KLift) (B : KSub),
+    KRulePi (KTy L B)
+  by term fun (L : KLift) (B : KSub) =>
+    fun (C : KC) (A : KT) (D : KT) (u : Count) (v : Count) (w : Count) (h0 : KTy L B C A (kSort u)) (h1 : KTy L B (kBind C A) D (kSort v)) (h2 : KMax u v w) (J : KJudgment)
+      (rSort : KRuleSort J)
+      (rLocal : KRuleLocal L J)
+      (rClosed : KRuleClosed J)
+      (rPi : KRulePi J)
+      (rLam : KRuleLam J)
+      (rApp : KRuleApp B J)
+      (rReduce : KRuleReduce B J)
+      (rConvert : KRuleConvert B J) =>
+      rPi C A D u v w
+        (h0 J rSort rLocal rClosed rPi rLam rApp rReduce rConvert)
+        (h1 J rSort rLocal rClosed rPi rLam rApp rReduce rConvert)
+        h2
+
+theorem k_ty_lam : forall (L : KLift) (B : KSub),
+    KRuleLam (KTy L B)
+  by term fun (L : KLift) (B : KSub) =>
+    fun (C : KC) (A : KT) (t : KT) (D : KT) (u : Count) (h0 : KTy L B C A (kSort u)) (h1 : KTy L B (kBind C A) t D) (J : KJudgment)
+      (rSort : KRuleSort J)
+      (rLocal : KRuleLocal L J)
+      (rClosed : KRuleClosed J)
+      (rPi : KRulePi J)
+      (rLam : KRuleLam J)
+      (rApp : KRuleApp B J)
+      (rReduce : KRuleReduce B J)
+      (rConvert : KRuleConvert B J) =>
+      rLam C A t D u
+        (h0 J rSort rLocal rClosed rPi rLam rApp rReduce rConvert)
+        (h1 J rSort rLocal rClosed rPi rLam rApp rReduce rConvert)
+
+theorem k_ty_app : forall (L : KLift) (B : KSub),
+    KRuleApp B (KTy L B)
+  by term fun (L : KLift) (B : KSub) =>
+    fun (C : KC) (A : KT) (D : KT) (f : KT) (x : KT) (T : KT) (h0 : KTy L B C f (kPi A D)) (h1 : KTy L B C x A) (h2 : B D x T) (J : KJudgment)
+      (rSort : KRuleSort J)
+      (rLocal : KRuleLocal L J)
+      (rClosed : KRuleClosed J)
+      (rPi : KRulePi J)
+      (rLam : KRuleLam J)
+      (rApp : KRuleApp B J)
+      (rReduce : KRuleReduce B J)
+      (rConvert : KRuleConvert B J) =>
+      rApp C A D f x T
+        (h0 J rSort rLocal rClosed rPi rLam rApp rReduce rConvert)
+        (h1 J rSort rLocal rClosed rPi rLam rApp rReduce rConvert)
+        h2
+
+theorem k_ty_reduce : forall (L : KLift) (B : KSub),
+    KRuleReduce B (KTy L B)
+  by term fun (L : KLift) (B : KSub) =>
+    fun (C : KC) (t : KT) (A : KT) (r : KT) (h0 : KTy L B C t A) (h1 : KRed B t r) (J : KJudgment)
+      (rSort : KRuleSort J)
+      (rLocal : KRuleLocal L J)
+      (rClosed : KRuleClosed J)
+      (rPi : KRulePi J)
+      (rLam : KRuleLam J)
+      (rApp : KRuleApp B J)
+      (rReduce : KRuleReduce B J)
+      (rConvert : KRuleConvert B J) =>
+      rReduce C t A r
+        (h0 J rSort rLocal rClosed rPi rLam rApp rReduce rConvert)
+        h1
+
+theorem k_ty_convert : forall (L : KLift) (B : KSub),
+    KRuleConvert B (KTy L B)
+  by term fun (L : KLift) (B : KSub) =>
+    fun (C : KC) (t : KT) (A : KT) (D : KT) (u : Count) (h0 : KTy L B C t A) (h1 : KTy L B C D (kSort u)) (h2 : KConv B A D) (J : KJudgment)
+      (rSort : KRuleSort J)
+      (rLocal : KRuleLocal L J)
+      (rClosed : KRuleClosed J)
+      (rPi : KRulePi J)
+      (rLam : KRuleLam J)
+      (rApp : KRuleApp B J)
+      (rReduce : KRuleReduce B J)
+      (rConvert : KRuleConvert B J) =>
+      rConvert C t A D u
+        (h0 J rSort rLocal rClosed rPi rLam rApp rReduce rConvert)
+        (h1 J rSort rLocal rClosed rPi rLam rApp rReduce rConvert)
+        h2
+
+# Global rows retain opcode and inferred universe as ghost fields. The
+# physical table only needs the two terms. The new slot is one based.
+def KG : Type3 := Count -> Count -> KT -> KT -> Count -> Prop
+def kBlank : KG := fun (i : Count) (opn : Count) (t : KT) (A : KT) (u : Count) => VoidP
+def kAdd : KG -> Count -> Count -> KT -> KT -> Count -> KG :=
+  fun (G : KG) (n : Count) (opn : Count) (t : KT) (A : KT) (u : Count)
+    (i : Count) (m : Count) (x : KT) (T : KT) (v : Count) =>
+    forall (P : KG), (forall (j : Count) (o : Count) (y : KT) (D : KT) (w : Count),
+      G j o y D w -> P j o y D w) -> P (succN n) opn t A u -> P i m x T v

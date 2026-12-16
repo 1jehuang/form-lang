@@ -1,0 +1,122 @@
+import LinuxAlu
+import LinuxMemory
+import LinuxBranch
+
+# A table of fields at native file offsets, independent of the source fetch.
+def LImage : Type2 := Count -> LBytes -> Prop
+def LSlot : Type2 := LBytes -> Prop
+def LTick : Count -> Count -> LImage -> Count -> MSt -> Count -> MSt -> Prop :=
+  fun (w : Count) (lim : Count) (T : LImage) (p : Count) (s : MSt) (q : Count) (t : MSt) =>
+    forall (Z : Prop), (forall (bs : LBytes), T p bs -> LRun w lim p bs s q t zeroN -> Z) -> Z
+theorem l_tick : forall (w : Count) (lim : Count) (T : LImage) (p : Count) (s : MSt) (q : Count) (t : MSt)
+    (bs : LBytes), T p bs -> LRun w lim p bs s q t zeroN -> LTick w lim T p s q t
+  by term fun (w : Count) (lim : Count) (T : LImage) (p : Count) (s : MSt) (q : Count) (t : MSt)
+    (bs : LBytes) (at : T p bs) (h : LRun w lim p bs s q t zeroN)
+    (Z : Prop) (k : forall (b : LBytes), T p b -> LRun w lim p b s q t zeroN -> Z) => k bs at h
+
+# Admissible records require the actual installed fields, stack homes and
+# live arithmetic/address side conditions. No execution premise. mode = 0
+# for guest, 1 for host. Dispatch itself is not a silent ISA edge.
+def LReady : Count -> Count -> Count -> LSlot -> MSt -> Instr -> Prop :=
+  fun (w : Count) (lim : Count) (mode : Count) (S : LSlot) (s : MSt) (ins : Instr) =>
+  forall (P : Instr -> Prop),
+    (forall (r : Count) (a : Count) (v : Count), LHome r a -> RvWithin w v -> S (lLi a v) -> P (ibasic (li r v))) ->
+    (forall (r : Count) (i : Count) (j : Count) (a : Count) (b : Count) (c : Count) (x : Count) (y : Count), LHome r a -> LHome i b -> LHome j c -> ResultW (regs s i) x -> ResultW (regs s j) y -> RvWithin w (addN x y) -> S (lAdd a b c) -> P (ibasic (addI r i j))) ->
+    (forall (r : Count) (i : Count) (j : Count) (a : Count) (b : Count) (c : Count) (x : Count) (y : Count), LHome r a -> LHome i b -> LHome j c -> ResultW (regs s i) x -> ResultW (regs s j) y -> IsCount w -> RvWithin w x -> RvWithin w y -> S (lSub a b c) -> P (ibasic (subI r i j))) ->
+    (forall (r : Count) (i : Count) (a : Count) (b : Count) (bad : Count) (x : Count), LHome r a -> LHome i b -> ResultW (regs s i) x -> LtN x lim -> S (lLoad a b bad) -> P (ibasic (ld r i))) ->
+    (forall (i : Count) (j : Count) (a : Count) (b : Count) (bad : Count) (x : Count), LHome i a -> LHome j b -> ResultW (regs s i) x -> LtN x lim -> EqN mode zeroN -> S (lStore a b bad) -> P (ibasic (st i j))) ->
+    (forall (i : Count) (j : Count) (a : Count) (b : Count) (bad : Count) (call : Count) (x : Count), LHome i a -> LHome j b -> ResultW (regs s i) x -> LtN x lim -> (EqN x lPort -> VoidP) -> EqN mode w1 -> S (lHost a b bad call) -> P (ibasic (st i j))) ->
+    (S (lFence ) -> P (ibasic fence)) ->
+    (S (lJmp zeroN rv20) -> P (jmp zeroN)) ->
+    (forall (n : Count), IsCount n -> S (lJmp (lDelta n) zeroN) -> P (jmp (succN n))) ->
+    (forall (n : Count), IsCount n -> S (lJmp zeroN (lDelta (succN n))) -> P (back n)) ->
+    (forall (i : Count) (a : Count), LHome i a -> S (lBz a zeroN rv20) -> P (bz i zeroN)) ->
+    (forall (i : Count) (a : Count) (n : Count), LHome i a -> IsCount n -> S (lBz a (lDelta n) zeroN) -> P (bz i (succN n))) ->
+    (forall (i : Count) (a : Count) (n : Count), LHome i a -> IsCount n -> S (lBz a zeroN (lDelta (succN n))) -> P (bzBack i n)) ->
+    P ins
+
+def LSupply : LImage -> Count -> LSlot -> Count -> Prop :=
+  fun (T : LImage) (base : Count) (S : LSlot) (p : Count) => forall (b : LBytes), S b -> T (lPc base p) b
+def LAtStep : Count -> Count -> LImage -> Count -> LSlot -> Count -> MSt -> Instr -> Count -> Prop :=
+  fun (w : Count) (lim : Count) (T : LImage) (base : Count) (S : LSlot) (p : Count) (s : MSt) (i : Instr) (d : Count) =>
+    LSupply T base S (addN p (startI (stepI i s d))) ->
+    LTick w lim T (lPc base (addN p (startI (stepI i s d)))) s
+      (lPc base (addN p (endI (stepI i s d)))) (nextI (stepI i s d))
+def LTransfer : Count -> Count -> LImage -> Count -> LSlot -> MSt -> Instr -> Prop :=
+  fun (w : Count) (lim : Count) (T : LImage) (base : Count) (S : LSlot) (s : MSt) (i : Instr) =>
+    forall (p : Count) (d : Count), Decided (guardI i s) d -> LAtStep w lim T base S p s i d
+theorem linux_transfer : forall (w : Count) (lim : Count) (mode : Count) (T : LImage) (base : Count)
+    (S : LSlot) (s : MSt) (ins : Instr), LReady w lim mode S s ins -> LTransfer w lim T base S s ins
+  by term fun (w : Count) (lim : Count) (mode : Count) (T : LImage) (base : Count)
+    (S : LSlot) (s : MSt) (ins : Instr) (h : LReady w lim mode S s ins) =>
+    h (LTransfer w lim T base S s)
+      (fun (r : Count) (a : Count) (v : Count) (h0 : LHome r a) (h1 : RvWithin w v) (cell : S (lLi a v))
+        (p : Count) (d : Count) (guard : Decided (guardI (ibasic (li r v)) s) d) (install : LSupply T base S p) =>
+        l_tick w lim T (lPc base p) s (lPc base (addN p w1)) (execB (li r v) s)
+        (lLi a v) (install (lLi a v) cell) (linux_li w lim (lPc base p) s r a v h0 h1))
+      (fun (r : Count) (i : Count) (j : Count) (a : Count) (b : Count) (c : Count) (x : Count) (y : Count) (h0 : LHome r a) (h1 : LHome i b) (h2 : LHome j c) (h3 : ResultW (regs s i) x) (h4 : ResultW (regs s j) y) (h5 : RvWithin w (addN x y)) (cell : S (lAdd a b c))
+        (p : Count) (d : Count) (guard : Decided (guardI (ibasic (addI r i j)) s) d) (install : LSupply T base S p) =>
+        l_tick w lim T (lPc base p) s (lPc base (addN p w1)) (execB (addI r i j) s)
+        (lAdd a b c) (install (lAdd a b c) cell) (linux_add w lim (lPc base p) s r i j a b c x y h0 h1 h2 h3 h4 h5))
+      (fun (r : Count) (i : Count) (j : Count) (a : Count) (b : Count) (c : Count) (x : Count) (y : Count) (h0 : LHome r a) (h1 : LHome i b) (h2 : LHome j c) (h3 : ResultW (regs s i) x) (h4 : ResultW (regs s j) y) (h5 : IsCount w) (h6 : RvWithin w x) (h7 : RvWithin w y) (cell : S (lSub a b c))
+        (p : Count) (d : Count) (guard : Decided (guardI (ibasic (subI r i j)) s) d) (install : LSupply T base S p) =>
+        l_tick w lim T (lPc base p) s (lPc base (addN p w1)) (execB (subI r i j) s)
+        (lSub a b c) (install (lSub a b c) cell) (linux_sub w lim (lPc base p) s r i j a b c x y h0 h1 h2 h3 h4 h5 h6 h7))
+      (fun (r : Count) (i : Count) (a : Count) (b : Count) (bad : Count) (x : Count) (h0 : LHome r a) (h1 : LHome i b) (h2 : ResultW (regs s i) x) (h3 : LtN x lim) (cell : S (lLoad a b bad))
+        (p : Count) (d : Count) (guard : Decided (guardI (ibasic (ld r i)) s) d) (install : LSupply T base S p) =>
+        l_tick w lim T (lPc base p) s (lPc base (addN p w1)) (execB (ld r i) s)
+        (lLoad a b bad) (install (lLoad a b bad) cell) (linux_load w lim (lPc base p) s r i a b bad x h0 h1 h2 h3))
+      (fun (i : Count) (j : Count) (a : Count) (b : Count) (bad : Count) (x : Count) (h0 : LHome i a) (h1 : LHome j b) (h2 : ResultW (regs s i) x) (h3 : LtN x lim) (h4 : EqN mode zeroN) (cell : S (lStore a b bad))
+        (p : Count) (d : Count) (guard : Decided (guardI (ibasic (st i j)) s) d) (install : LSupply T base S p) =>
+        l_tick w lim T (lPc base p) s (lPc base (addN p w1)) (execB (st i j) s)
+        (lStore a b bad) (install (lStore a b bad) cell) (linux_store w lim (lPc base p) s i j a b bad x h0 h1 h2 h3))
+      (fun (i : Count) (j : Count) (a : Count) (b : Count) (bad : Count) (call : Count) (x : Count) (h0 : LHome i a) (h1 : LHome j b) (h2 : ResultW (regs s i) x) (h3 : LtN x lim) (h4 : (EqN x lPort -> VoidP)) (h5 : EqN mode w1) (cell : S (lHost a b bad call))
+        (p : Count) (d : Count) (guard : Decided (guardI (ibasic (st i j)) s) d) (install : LSupply T base S p) =>
+        l_tick w lim T (lPc base p) s (lPc base (addN p w1)) (execB (st i j) s)
+        (lHost a b bad call) (install (lHost a b bad call) cell) (linux_host w lim (lPc base p) s i j a b bad call x h0 h1 h2 h3 h4))
+      (fun  (cell : S (lFence ))
+        (p : Count) (d : Count) (guard : Decided (guardI (ibasic fence) s) d) (install : LSupply T base S p) =>
+        l_tick w lim T (lPc base p) s (lPc base (addN p w1)) (execB fence s)
+        (lFence ) (install (lFence ) cell) (linux_fence w lim (lPc base p) s  ))
+      (fun  (cell : S (lJmp zeroN rv20))
+        (p : Count) (d : Count) (guard : Decided (guardI (jmp zeroN) s) d) (install : LSupply T base S p) =>
+        l_tick w lim T (lPc base (addN p zeroN)) s (lPc base (addN p zeroN)) s
+        (lJmp zeroN rv20) (install (lJmp zeroN rv20) cell)
+        (linux_jmp w lim (lPc base (addN p zeroN)) s zeroN rv20 (lPc base (addN p zeroN)) (linux_self base p)))
+      (fun (n : Count) (h0 : IsCount n) (cell : S (lJmp (lDelta n) zeroN))
+        (p : Count) (d : Count) (guard : Decided (guardI (jmp (succN n)) s) d) (install : LSupply T base S p) =>
+        l_tick w lim T (lPc base (addN p zeroN)) s (lPc base (addN p (succN n))) s
+        (lJmp (lDelta n) zeroN) (install (lJmp (lDelta n) zeroN) cell)
+        (linux_jmp w lim (lPc base (addN p zeroN)) s (lDelta n) zeroN (lPc base (addN p (succN n))) (linux_forward base p n)))
+      (fun (n : Count) (h0 : IsCount n) (cell : S (lJmp zeroN (lDelta (succN n))))
+        (p : Count) (d : Count) (guard : Decided (guardI (back n) s) d) (install : LSupply T base S (addN p (succN n))) =>
+        l_tick w lim T (lPc base (addN p (succN n))) s (lPc base (addN p zeroN)) s
+        (lJmp zeroN (lDelta (succN n))) (install (lJmp zeroN (lDelta (succN n))) cell)
+        (linux_jmp w lim (lPc base (addN p (succN n))) s zeroN (lDelta (succN n)) (lPc base (addN p zeroN)) (linux_backward base p n h0)))
+      (fun (i : Count) (a : Count) (h0 : LHome i a) (cell : S (lBz a zeroN rv20))
+        (p : Count) (d : Count) (guard : Decided (guardI (bz i zeroN) s) d)  =>
+        guard (fun (d0 : Count) => LAtStep w lim T base S p s (bz i zeroN) d0)
+        (fun (z : ZeroReg i s) (install : LSupply T base S (addN p zeroN)) => l_tick w lim T (lPc base (addN p zeroN)) s (lPc base (addN p zeroN)) s
+        (lBz a zeroN rv20) (install (lBz a zeroN rv20) cell)
+        (linux_bz w lim (lPc base (addN p zeroN)) s i a zeroN rv20 (lPc base (addN p zeroN)) h0 z (linux_self base p)))
+        (fun (nz : NZReg i s) (install : LSupply T base S p) =>
+          l_tick w lim T (lPc base p) s (lPc base (addN p w1)) s (lBz a zeroN rv20) (install (lBz a zeroN rv20) cell)
+            (linux_fall w lim (lPc base p) s i a zeroN rv20 h0 nz)))
+      (fun (i : Count) (a : Count) (n : Count) (h0 : LHome i a) (h1 : IsCount n) (cell : S (lBz a (lDelta n) zeroN))
+        (p : Count) (d : Count) (guard : Decided (guardI (bz i (succN n)) s) d)  =>
+        guard (fun (d0 : Count) => LAtStep w lim T base S p s (bz i (succN n)) d0)
+        (fun (z : ZeroReg i s) (install : LSupply T base S (addN p zeroN)) => l_tick w lim T (lPc base (addN p zeroN)) s (lPc base (addN p (succN n))) s
+        (lBz a (lDelta n) zeroN) (install (lBz a (lDelta n) zeroN) cell)
+        (linux_bz w lim (lPc base (addN p zeroN)) s i a (lDelta n) zeroN (lPc base (addN p (succN n))) h0 z (linux_forward base p n)))
+        (fun (nz : NZReg i s) (install : LSupply T base S p) =>
+          l_tick w lim T (lPc base p) s (lPc base (addN p w1)) s (lBz a (lDelta n) zeroN) (install (lBz a (lDelta n) zeroN) cell)
+            (linux_fall w lim (lPc base p) s i a (lDelta n) zeroN h0 nz)))
+      (fun (i : Count) (a : Count) (n : Count) (h0 : LHome i a) (h1 : IsCount n) (cell : S (lBz a zeroN (lDelta (succN n))))
+        (p : Count) (d : Count) (guard : Decided (guardI (bzBack i n) s) d)  =>
+        guard (fun (d0 : Count) => LAtStep w lim T base S p s (bzBack i n) d0)
+        (fun (z : ZeroReg i s) (install : LSupply T base S (addN p (succN n))) => l_tick w lim T (lPc base (addN p (succN n))) s (lPc base (addN p zeroN)) s
+        (lBz a zeroN (lDelta (succN n))) (install (lBz a zeroN (lDelta (succN n))) cell)
+        (linux_bz w lim (lPc base (addN p (succN n))) s i a zeroN (lDelta (succN n)) (lPc base (addN p zeroN)) h0 z (linux_backward base p n h1)))
+        (fun (nz : NZReg i s) (install : LSupply T base S p) =>
+          l_tick w lim T (lPc base p) s (lPc base (addN p w1)) s (lBz a zeroN (lDelta (succN n))) (install (lBz a zeroN (lDelta (succN n))) cell)
+            (linux_fall w lim (lPc base p) s i a zeroN (lDelta (succN n)) h0 nz)))
