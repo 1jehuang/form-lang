@@ -17,14 +17,28 @@ open Charge (ledger)
 
 /-- The endpoint producing the bank readback is also the start of cleanup
 when the controller returns. A malformed or interrupted header needs no bank. -/
-def Confirmed (mem : BootByteWalk.Bytes) (x : XSt) (f : Controller.Inputs)
+def ConfirmedFor (post : Post) (mem : BootByteWalk.Bytes) (x : XSt) (f : Controller.Inputs)
     (status : Status) (j : Nat) (xs : List Op) (tag : Raw.Tag) : Prop :=
   let rx := Traffic.stream false xs
   (tag = .rejected ∧ Raw.Head x status j xs ∧ ledger rx = [] ∧
-    ∃ w, Abort.Rejected x w ∧ Mapped w 0x1003da false 20523) ∨
+    ∃ w, Abort.Rejected x w ∧ post w 0x1003da false 20523) ∨
   ∃ h tail v w, readHeader rx = some (h,tail) ∧ Charge.At mem x f h (ledger rx) v ∧
     Charge.Endpoint mem x status j xs v w tag ∧ Charge.Readback h (ledger rx) w ∧
-    Finish mem w tag ∧ ∀ e ∈ ledger rx, Timed mem f h.nonce e
+    FinishFor post mem w tag ∧ ∀ e ∈ ledger rx, TimedFor post mem f h.nonce e
+
+def Confirmed (mem : BootByteWalk.Bytes) (x : XSt) (f : Controller.Inputs)
+    (status : Status) (j : Nat) (xs : List Op) (tag : Raw.Tag) : Prop :=
+  ConfirmedFor Mapped mem x f status j xs tag
+
+/-- Strengthen all terminal paths without obtaining a second boot, readback,
+controller history, or paid call. -/
+theorem Confirmed.lift {mem x f status j xs tag} (h : Confirmed mem x f status j xs tag)
+    {post : Post} (push : ∀ {w pc c k}, Mapped w pc c k → post w pc c k) :
+    ConfirmedFor post mem x f status j xs tag := by
+  rcases h with ⟨bad,head,nil,w,rej,m⟩ | ⟨a,tail,v,w,header,path,last,bank,done,ticks⟩
+  · exact .inl ⟨bad,head,nil,w,rej,push m⟩
+  · exact .inr ⟨a,tail,v,w,header,path,last,bank,Finish.lift done push,
+      fun e he => Timed.lift (ticks e he) push⟩
 
 theorem confirm {mem initialCPU plan x f status j xs tag}
     (boot : Startup.Run mem initialCPU plan x) (paid : Charge.Statement mem x f status j xs tag) :
@@ -51,6 +65,7 @@ theorem execute (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePil
   obtain ⟨j,xs,tag,r,bound,paid,unique⟩ := run f status d limit fits
   exact ⟨j,xs,tag,r,bound,confirm boot paid,unique⟩
 
+#print axioms Confirmed.lift
 #print axioms confirm
 #print axioms execute
 end FormLang.Architecture.ServiceResident.Cleanup
