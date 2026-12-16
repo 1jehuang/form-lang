@@ -1,9 +1,10 @@
-import FormLang.Sys.KResidentStreamStep
+import FormLang.Sys.KResidentReview
 
-/- Private streaming predictor. Each message is one *complete* header or
-batch (without ACKs), preceded by a u16 byte count for pipe delimiting.
-The VM driver checks each returned record before echoing its ticket.
-This transport is not used by the guest or exposed on a tenant socket. -/
+/- Every input to this private checker carries its own u16 length prefix.
+The header is followed by the initial account book. A proposed batch gets
+provisional predictions, not permission to transmit. Its retained copy and
+post-settlement rows are checked before the verdict and next iteration.
+Only the original header, batch, ACKs and stop mask ever reach the guest. -/
 open FormLang.Sys.KResident
 
 private def exact (n : Nat) : IO ByteArray := do
@@ -27,16 +28,25 @@ private def emit (bs : Bytes) : IO Unit := do
   output.flush
 
 def main : IO UInt32 := do
-  let some h := Stream.header? (← message Stream.headerLimit) | return 1
+  let hdr ← message Stream.headerLimit
+  let initial ← message Review.limit
+  let some (h, m) := Review.start? hdr initial | return 1
   emit h.ready
+  let mut book := m
   let mut s := h.start
   repeat
-    match Stream.step? h s (← message Stream.batchLimit) with
+    let data ← message Stream.batchLimit
+    match Stream.step? h s data with
     | none => return 1
     | some .stop =>
       emit (done s.count)
       return 0
     | some (.turn t) =>
       emit (t.bytes h.nonce)
+      let retained ← message Stream.batchLimit
+      let rows ← message Review.limit
+      let some (next, paid) := Review.confirm? h s book data retained rows | return 1
+      emit [if paid then 1 else 0]
+      book := next
       s := t.after
   return 1

@@ -155,6 +155,24 @@ def _mask(slots):
     return sum(1 << i for i in slots)
 
 
+def _framed(data):
+    return struct.pack('<H', len(data)) + data
+
+
+def _book(accounts):
+    """Private checker rows only, in the order specified by the mask."""
+    data = bytearray()
+    for i in sorted(accounts):
+        epoch, fuel, bucket = accounts[i]
+        data += struct.pack('<QQ', epoch, fuel)
+        if bucket is None:
+            data.append(0)
+        else:
+            stamp, credit = bucket
+            data += struct.pack('<BQQ', 1, stamp + 2**63, credit)
+    return bytes(data)
+
+
 class Machine:
     """Trusted, synchronous driver, never exposed as a tenant API."""
     def __init__(self, uart, model, accounts, review):
@@ -165,16 +183,17 @@ class Machine:
         self.count = 0
         self.nonce = secrets.randbelow(MAX) + 1
         header = struct.pack('<QH', self.nonce, _mask(accounts))
-        header += b''.join(struct.pack('<QQ', *accounts[i]) for i in sorted(accounts))
+        header += b''.join(struct.pack('<QQ', *accounts[i][:2]) for i in sorted(accounts))
         end = time.monotonic() + TIMEOUT
-        expected = self._predict(header, 20, end)
+        _send(self.model, _framed(header), end)
+        expected = self._predict(_book(accounts), 20, end)
         self._match(expected[:7], end)
         self._send(header, end)
         self._match(expected[7:], end)
         self.ready = True
 
     def _predict(self, data, n, end):
-        _send(self.model, struct.pack('<H', len(data)) + data, end)
+        _send(self.model, _framed(data), end)
         return _receive(self.model, n, end)
 
     def _send(self, data, end):
@@ -214,7 +233,16 @@ class Machine:
                     or owner in replies or tag > 3 or tag != 3 and value):
                 raise RuntimeError('uncorrelated or noncanonical reply')
             replies[owner] = (tag, value, epoch, fuel)
-        self._review(data, replies.copy())
+        # The independent copy comes from the granted requests. Neither it
+        # nor the settled book goes to the guest. A raw diagnostic can
+        # contain unchanged refusals. Session._review forbids those.
+        approved, settled = self._review(data, replies.copy())
+        if type(approved) is not bytes or settled.keys() != replies.keys():
+            raise RuntimeError('missing resident readback')
+        _send(self.model, _framed(approved) + _framed(_book(settled)), end)
+        paid = all(tag != 0 for tag, *_ in replies.values())
+        if _receive(self.model, 1, end) != bytes([paid]):
+            raise RuntimeError('resident settlement verdict disagrees')
         self._send(data, end)
         for j in range(n):
             off = RECORD.size * j

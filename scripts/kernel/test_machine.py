@@ -311,8 +311,9 @@ class Guest(unittest.TestCase):
         def framed(data):
             return struct.pack('<H', len(data)) + data
 
-        ready = framed(header) + framed(struct.pack('<QQB', 0, 1, 0))
-        for message, n in [(b'\x01', 0), (framed(header)[:-1], 0), (framed(header+b'!'), 0),
+        book = framed(struct.pack('<QQB', 0, 1, 0))
+        ready = framed(header) + book
+        for message, n in [(b'\x01', 0), (framed(header)[:-1], 0), (framed(header+b'!') + book, 0),
                            (struct.pack('<H', 267), 0), (ready + struct.pack('<H', 4323), 20),
                            (ready + framed(b'\0\0\0'), 20),
                            (ready + framed(b'\x01\0\x01\0'), 20)]:

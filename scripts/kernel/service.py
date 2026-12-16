@@ -112,7 +112,8 @@ class Session:
             self._states = [state for _, _, state in opened]
             self.accounts = {i: (int(s[1]), int(s[2])) for i, s in enumerate(self._states)}
             locks = tuple(fd for fd, _, _ in opened)
-            self.vm = stack.enter_context(machine.boot(self.accounts, locks, self._review))
+            initial = {i: (*a, self._states[i][3]) for i, a in self.accounts.items()}
+            self.vm = stack.enter_context(machine.boot(initial, locks, self._review))
             self.stack = stack.pop_all()
             self.live = True
         return self
@@ -136,11 +137,15 @@ class Session:
             struct.pack('<H', len(p)) + p for _, p, _ in grants)
         if data != body:
             raise RuntimeError('resident packet differs from reservation')
+        settled = {}
         for i, _, expected in grants:
             tag, _, epoch, fuel = predicted[i]
             if tag == 0 or (epoch, fuel, int(tag == 1)) != expected:
                 raise RuntimeError('prediction disagrees with reservation')
-            self._states[i] = _settled(self.paths[i], self.anchors[i], self._states[i], epoch, fuel)
+            row = _settled(self.paths[i], self.anchors[i], self._states[i], epoch, fuel)
+            self._states[i] = row
+            settled[i] = (int(row[1]), int(row[2]), row[3])
+        return body, settled
 
     def submit(self, requests):
         if not self.live:
