@@ -17,6 +17,7 @@ import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
 import FormLang.Architecture.ServiceResidentSubmitMixed
 import FormLang.Architecture.ServiceResidentGateRun
+import FormLang.Architecture.ServiceResidentPacketRun
 import FormLang.Architecture.ServiceResidentRelayDefs
 import FormLang.Architecture.ServiceResidentRelayLatch
 open FormLang.Architecture
@@ -765,6 +766,41 @@ private def checkRelay (x : FormLang.Backend.X64.XSt) : IO Unit := do
 
 #print axioms checkRelay
 
+-- Fixed 64-bit projection only. Keep the reached gate registers and cleared flag.
+private def checkPacket (base : FormLang.Backend.X64.XSt) (owner : Nat) : IO Unit := do
+  let p := 0x11c100 + 271*owner
+  let store := ServiceResidentPacked.store
+  let seed := store (store (base.setM 0x11b400 42) (p-1) 0xa5) (p+271) 0x5a
+  let put16 := fun x a (v : Nat) => store (store x a v.toUInt8) (a+1) (v/256).toUInt8
+  let packet := fun total body mode =>
+    store (put16 (put16 (store seed p 1) (p+1) total) (p+13) body) (p+11) mode
+  let cut := fun (x : FormLang.Backend.X64.XSt) (n pc : Nat) => do
+    let some t := Packet.run n (Packet.entry x) | throw (IO.userError s!"packet run {n}")
+    let y := t.cpu
+    require s!"packet exit {owner} at {n}" (t.pc == pc && (Packet.step t).isNone)
+    require s!"packet memory {owner} at {n}" (y.m.mem 0x11b400 == x.m.mem 0x11b400 &&
+      y.m.mem (0x600400 + 32*owner) == 0 && Prime.image y.m.mem (p-1) == 0xa5 &&
+      Prime.image y.m.mem (p+271) == 0x5a)
+    for i in [(p-1)/8 : (p+14)/8+1] do
+      require s!"packet header {i}" (y.m.mem (8*i) == x.m.mem (8*i))
+    pure y
+  let good := packet 268 256 1
+  let _ ← cut (good.setM 0x11b400 (2^64-1)) 2 0x11e77c
+  for (n, bad) in [(7, store good p 2), (15, packet 11 0 0), (15, packet 269 257 1),
+      (24, packet 268 255 1), (27, packet 268 256 2)] do
+    let _ ← cut bad n 0x11e805
+  for body in [0, 256] do
+    for mode in [0, 1] do
+      let y ← cut (packet (12+body) body mode.toUInt8) 27 0x11e63a
+      require s!"packet accepted {owner} {body} {mode}" (y.r 1 == p+3 &&
+        y.r 10 == body && y.r 11 == body && y.r 8 == mode)
+  for (n, pc) in [(1, 0x11e5ad), (5, 0x11e5c4), (8, 0x11e5d5), (17, 0x11e601),
+      (25, 0x11e62b)] do
+    let bad := store good pc 0xff
+    require s!"packet mutation {pc}" (Packet.run n (Packet.entry bad)).isNone
+
+#print axioms checkPacket
+
 -- Development guest projection only. Prepare post-RET inputs over loaded text,
 -- without assuming that the native scheduler can produce these returns.
 private def checkGate (base : FormLang.Backend.X64.XSt) : IO Unit := do
@@ -788,6 +824,7 @@ private def checkGate (base : FormLang.Backend.X64.XSt) : IO Unit := do
       let y ← cut x n pc
       require s!"gate owner {owner} at {n}" (y.r 5 == owner && y.r 0 == row &&
         y.r 2 == row+64 && y.r 9 == 0 && y.m.mem flag == 17-n)
+      if n == 17 then checkPacket y owner
     for (n, bad) in [(2, x.set 0 0), (6, x.setM 0x6001e0 63), (6, x.setM 0x6001e0 128),
         (9, x.setM 0x6001e0 (row+1)), (13, x.set 13 (mask - 2^owner + 2^(15-owner))),
         (16, x.setM flag 2)] do
