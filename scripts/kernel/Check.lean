@@ -16,6 +16,8 @@ import FormLang.Architecture.ServiceResidentEnrollRun
 import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
 import FormLang.Architecture.ServiceResidentSubmitMixed
+import FormLang.Architecture.ServiceResidentRelayDefs
+import FormLang.Architecture.ServiceResidentRelayLatch
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -309,6 +311,8 @@ private def checkDone (stopped : Enroll.S) (ready data : Nat → UInt8) : IO Uni
 
 #print axioms checkDone
 
+private def relayPacket : Array UInt8 := #[0, 0, 3, 0, 0x73, 0x74, 0x75]
+
 -- Continue the selected mask in place. Split one successful trace at live stores.
 private def checkSubmit (t : Enroll.S) : IO Unit := do
   let last := 0x11c100 + 15*271
@@ -359,7 +363,7 @@ private def checkSubmit (t : Enroll.S) : IO Unit := do
   let some (pending, [.written]) := mixed [.io wr] input
     | throw (IO.userError "submit pending DMA")
   require "submit pending latch" (pending.pc == mov.pc && pending.ax == mov.ax &&
-    pending.r11 == last+4 && byte pending (last+3) == byte mov (last+3) &&
+    Relay.latch (.active pending) == some 0x73 && pending.r11 == last+4 && byte pending (last+3) == byte mov (last+3) &&
     byte pending 0xfffff == 0x5a)
   for before in [true, false] do
     let q : List ServiceResidentBus.Pulse := if before then [.io wr, .cpu, .io rd]
@@ -399,7 +403,7 @@ private def checkSubmit (t : Enroll.S) : IO Unit := do
 
   -- Row 0 publishes an empty record. Row 15 loses the high length byte
   -- or the last of three payload bytes. Count from the same accepted mask.
-  let packet : Array UInt8 := #[0, 0, 3, 0, 0x73, 0x74, 0x75]
+  let packet := relayPacket
   let data := fun (i : Nat) => packet[i-t.rx]?.getD 0xff
   let high := 3 + (34+2+5) + 14*7 + 6 + 11
   for (rx, poll) in [(3, high), (6, high+6+13+2*15+2)] do
@@ -498,6 +502,9 @@ private def checkMask (stopped : Enroll.S) : IO Unit := do
   mutate (← atCut quiet d 10 1 0 old) 0x11e47f
   let idle ← atCut quiet d 11 1 0 old
   terminal idle 0x1005f9
+  -- Reuse the reached first idle CALL instead of replaying startup a third time.
+  require "relay unavailable IRQ"
+    ((Relay.step stopped.base false quiet d (fun _ => none) (.active idle)).isNone)
   require "mask idle CALL" (idle.sp == 0x11af88 && idle.base.m.mem idle.sp == 0x11e484)
 
 #print axioms checkMask
@@ -708,6 +715,55 @@ private def checkHello (x : FormLang.Backend.X64.XSt) (e : Prime.S) : IO Unit :=
   require "hello mutated greeting" (changed.pc == 0x11e21d && changed.reads == 7 &&
     changed.sent == "GORM16\n".toUTF8.toList)
 
+-- One pulse stream per outcome. The exterior write precedes mask acceptance,
+-- and the matching read follows the scheduler CALL or the refusal RET.
+open ServiceResidentBus in
+private def checkRelay (x : FormLang.Backend.X64.XSt) : IO Unit := do
+  let [wr, _, _, _, _, rd] := ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "relay events")
+  let nonce := (List.range 8).map fun i => (i+1).toUInt8
+  let sent := "FORM16\nREADY".toUTF8.toList ++ nonce
+  let data := fun i : Nat =>
+    if i < 8 then nonce[i]!
+    else if i == 8 || i == 42 then 1
+    else if i == 9 || i == 43 then 0x80
+    else if i < 42 then i.toUInt8 else relayPacket[i-44]?.getD 0xff
+  let header := 1419 + 98 + 115 + (328 + 234*2)
+  let mask := 36
+  let packet := 119 + 34*2 + 2 + 15*3
+  let finalPoll := 3 + (34+2+5) + 14*7 + 6 + 11 + 6 + 13 + 2*15 + 2
+  let last := 0x11c100 + 15*271
+  let flag := 0x600400 + 15*32
+  let absent : Mask.Supply := fun _ => none
+  for accept in [true, false] do
+    let status := fun i : Nat => if !accept && i == 70 then (0x23 : UInt8) else 0x21
+    let tail := if accept then packet else finalPoll + 5 + 9
+    let q : List Pulse := List.replicate header .cpu ++ [.io wr] ++
+      List.replicate (mask+tail) .cpu ++ [.io rd]
+    require s!"relay ticks {accept}" (ticks q == if accept then 2698 else 2688)
+    let some (v, [.written, .read (.ok 0x5a)]) := Relay.execute x false status data absent q
+      | throw (IO.userError s!"relay execution {accept}")
+    let t ← match v with
+      | .active t => do
+        require "relay probe" (accept && t.pc == 0x11ec40 && t.sp == 0x11af88 &&
+          t.base.m.mem t.sp == 0x11e550 && (Relay.step x false status data absent v).isNone)
+        pure t
+      | .scrub t w => do
+        require "relay RET" (!accept && t.pc == 0x1003da && w.pc == t.pc &&
+          t.sp == 0x11b020 && t.ax == 0 && w.stores.isEmpty && w.probes.isEmpty)
+        pure t
+      | _ => throw (IO.userError "relay before handoff")
+    let m := t.base.m.mem
+    let byte := Prime.image m
+    require s!"relay UART {accept}" (t.reads == 71 && t.rx == (if accept then 51 else 50) &&
+      t.sent == sent && (Relay.latch v).isNone)
+    require s!"relay rows {accept}" (m 0x600400 == 1 && byte 0x11c100 == 1 &&
+      m flag == (if accept then 1 else 0) && byte last == (if accept then 1 else 0) &&
+      byte (last+1) == 3 && byte (last+2) == 0 && byte (last+3) == 0x73 &&
+      byte (last+4) == 0x74 && byte (last+5) == (if accept then 0x75 else Prime.image x.m.mem (last+5)))
+
+#print axioms checkRelay
+
 private def checkPrime (b : ByteArray) : IO Unit := do
   let ram := busLoad b (fun _ => 0xa5)
   let mem := fun a =>
@@ -720,6 +776,7 @@ private def checkPrime (b : ByteArray) : IO Unit := do
   let x : FormLang.Backend.X64.XSt := {m := {
     reg, mem, cr3 := 0,
     tlb := fun _ _ => none, btb := fun _ => none, specCtrl := 0}}
+  checkRelay x
   let s := Prime.start x
   let [_, walk, _, _, _, _] := ServiceResidentDma.boundaryEvents
     | throw (IO.userError "CALL events")
