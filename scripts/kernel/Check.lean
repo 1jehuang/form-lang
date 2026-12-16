@@ -15,7 +15,7 @@ import FormLang.Architecture.ServiceResidentSharedRun
 import FormLang.Architecture.ServiceResidentEnrollRun
 import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
-import FormLang.Architecture.ServiceResidentDoneDrive
+import FormLang.Architecture.ServiceResidentInterleaveDefs
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -276,6 +276,36 @@ private def checkDone (stopped : Enroll.S) (ready data : Nat → UInt8) : IO Uni
     let a := pc-pc%8
     let bad := patch a (m.mem a ^^^ (0xff * 256^(pc%8)))
     require s!"DONE mutation {pc}" (run ready (36+181) bad).isNone
+
+  -- Stop at scrub entry on both paths. Cache only the existing exterior words.
+  let [wr, walk, _, _, _, rd] := ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "DONE events")
+  let stopped := { stopped with base := { stopped.base with m := { m with mem := cacheOuter m.mem } } }
+  let bus := Done.Bus.run (Enroll.machine stopped) false ready data (fun _ => none)
+  let ticks := fun n => List.replicate n ServiceResidentBus.Pulse.cpu
+  -- Write between IN and MOV, walk between the final count load and OUT.
+  let some (.active loaded, [.written]) := bus
+      (ticks 9 ++ [.io wr] ++ ticks (203-9)) (.active stopped)
+    | throw (IO.userError "DONE mixed mask and TX")
+  require "DONE pending OUT" (loaded.pc == 0x11ec01 && loaded.ax.toUInt8 == 0 &&
+    loaded.sent == stopped.sent ++ payload.take 11)
+  let some (.scrub t w, [.read (.ok 0x5a)]) := bus
+      ([.io walk] ++ ticks 13 ++ [.io rd, .cpu]) (.active loaded)
+    | throw (IO.userError "DONE mixed RET")
+  let ram := Done.Bus.memory (.scrub t w)
+  require "DONE mixed handoff" (t.pc == 0x1003da && t.sp == 0x11b020 && t.ax == 1 &&
+    t.sent == stopped.sent ++ payload && t.rx == stopped.rx+2 && t.reads == tx+12 &&
+    ram 0xfffff == 0x5a && ram 0x800000 == 0xa5 &&
+    [0x103000, 0x104000, 0x105008, 0x106008].all fun a => ram a == 0x27)
+  let bad := patch 0x11e490 (m.mem 0x11e490 ^^^ (0xff * 256^7))
+  require "DONE mixed MOV mutation" (bus (ticks 9 ++ [.io wr, .cpu]) (.active bad)).isNone
+  let fail := Done.Bus.run (Enroll.machine stopped) false
+    (fun i => if i == tx then 0x23 else ready i) data (fun _ => none)
+  let some (.scrub u _, [.written, .read (.ok 0x5a)]) := fail
+      (ticks 36 ++ [.io wr] ++ ticks 16 ++ [.io rd, .cpu]) (.active stopped)
+    | throw (IO.userError "DONE mixed refusal")
+  require "DONE mixed refusal handoff" (u.pc == 0x1003da && u.sp == 0x11b020 && u.ax == 0 &&
+    u.sent == stopped.sent && u.reads == tx+1 && u.rx == stopped.rx+2)
 
 #print axioms checkDone
 
