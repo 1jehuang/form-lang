@@ -18,6 +18,7 @@ import FormLang.Architecture.ServiceResidentMaskRun
 import FormLang.Architecture.ServiceResidentSubmitMixed
 import FormLang.Architecture.ServiceResidentGateRun
 import FormLang.Architecture.ServiceResidentPacketChain
+import FormLang.Architecture.ServiceResidentIssueRun
 import FormLang.Architecture.ServiceResidentRelayDefs
 import FormLang.Architecture.ServiceResidentRelayLatch
 open FormLang.Architecture
@@ -801,6 +802,51 @@ private def checkPacket (base : FormLang.Backend.X64.XSt) (owner : Nat) : IO Uni
 
 #print axioms checkPacket
 
+-- Extend the pre-guard packet (sequence 42) with a three-byte purchase.
+-- All input changes precede Gate.entry, including the two poisoned spills.
+private def checkIssue (ready : FormLang.Backend.X64.XSt) (owner : Nat) : IO Unit := do
+  let put := ServiceResidentPacked.store
+  let p := 0x11c100 + 271*owner
+  let bank := 0x11b800 + 16*owner
+  let other := 0x11b800 + 16*(15-owner)
+  let epoch := 0xfedcba9887e5c3a1
+  let seed := ((ready.set 4 0x11af90).setM 0x11af98 0xaaaa).setM 0x11afa0 0xbbbb
+  let seed := put (put (put seed (p+1) 15) (p+13) 3) (p+11) 0
+  let ticket := fun (v : Nat) => (List.range 8).foldl (fun x i =>
+    put x (p+3+i) (v >>> (8*i)).toUInt8) seed
+  let paid := ticket epoch
+  let low := paid.setM (bank+8) 2
+  let check := fun (x : FormLang.Backend.X64.XSt) (initial n next fuel status : Nat) => do
+    let some s := Packet.drive 44 (Gate.entry (x.setM bank initial))
+      | throw (IO.userError s!"issue packet {owner}/{n}")
+    let some r := Issue.run 69 s | throw (IO.userError "issue restore")
+    let z := r.cpu
+    require s!"issue restored {owner}/{n}" (s.pc == 0x11e63a && r.pc == 0x11e682 &&
+      z.r 1 == p+3 && z.r 2 == owner && z.r 4 == 0x11af90 && z.r 6 == 1 &&
+      z.r 8 == s.cpu.r 8 && z.r 9 == 0 && z.r 11 == 3 && z.r 13 == x.r 13 &&
+      z.m.mem 0x11af98 == 0 && z.m.mem 0x11afa0 == owner)
+    let some u := Issue.run ((min n 82)-69) r | throw (IO.userError s!"issue run {n}")
+    let some t := Issue.run (n-82) u | throw (IO.userError "issue final store")
+    let y := t.cpu
+    require s!"issue result {owner}/{n}" (t.pc == (if n == 83 then 0x11e6cb else 0x11e80a) &&
+      (Issue.step t).isNone && y.r 6 == status && y.r 8 == 0 &&
+      y.m.mem bank == next && y.m.mem (bank+8) == fuel &&
+      y.m.mem other == x.m.mem other && y.m.mem (other+8) == x.m.mem (other+8))
+    if n == 83 then
+      require "issue epoch before debit" (u.pc == 0x11e6c4 && u.cpu.m.mem bank == next &&
+        u.cpu.m.mem (bank+8) == 17 && y.r 0 == next)
+  check (paid.setM (bank+8) 17) epoch 83 (epoch+1) 14 14
+  check (put low (p+11) 1) epoch 80 (epoch+1) 2 1
+  check low (epoch+1) 76 (epoch+1) 2 0
+  check ((ticket (2^64-1)).setM (bank+8) 17) (2^64-1) 73 (2^64-1) 17 0
+  check low epoch 81 epoch 2 0
+  -- Corrupt the OR opcode, loop displacement, bank compare and final store.
+  for (pc, offset) in [(0x11e663,1), (0x11e66a,1), (0x11e690,1), (0x11e6c4,1)] do
+    let bad := put paid (pc+offset) 0xff
+    require s!"issue mutation {pc}" (Issue.fetch bad.m.mem pc).isNone
+
+#print axioms checkIssue
+
 -- Development guest projection only. Prepare post-RET inputs over loaded text,
 -- without assuming that the native scheduler can produce these returns.
 private def checkGate (base : FormLang.Backend.X64.XSt) : IO Unit := do
@@ -831,6 +877,7 @@ private def checkGate (base : FormLang.Backend.X64.XSt) : IO Unit := do
     let p := 0x11c100 + 271*owner
     let ready := put (put (put (put (put (put (x.setM 0x11b400 42) p 1) (p+1) 12)
       (p+2) 0) (p+11) 1) (p+13) 0) (p+14) 0
+    checkIssue ready owner
     for (n, pc) in [(16, 0x11e5a1), (17, 0x11e5ad), (19, 0x11e5bb), (44, 0x11e63a)] do
       let some t := Packet.drive n (Gate.entry ready) | throw (IO.userError s!"linked packet {n}")
       require s!"linked packet {n} at {owner}" (t.pc == pc && t.cpu.r 5 == owner &&
