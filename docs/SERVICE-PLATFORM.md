@@ -545,6 +545,13 @@ status reaches the next header field after 1,632 projected instructions
 from the CALL. Failed reads and zero nonces return through refusal cleanup.
 Recognizing this word neither authenticates the sender nor accepts the batch.
 
+At 03:07 UTC on December 16, 2026, [controller prefix isolation](RESIDENT.md#controller-prefix-isolation)
+through `f08a912` audited 10,766 declarations across 430 modules. All 59 tests
+passed and all 105,928 resident bytes matched. The fixture checked both sides
+of all eight nonce stores, including a pending byte and a dirty suffix.
+The proof separates exterior replies for traffic starting at any cut, not
+physical DMA interleaving or later controller instructions.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

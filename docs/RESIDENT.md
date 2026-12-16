@@ -250,6 +250,30 @@ any suffix. The [live word](../FormLang/Architecture/ServiceResidentNonceHandoff
 can feed the existing controller continuation without reinstalling the
 nonce. These are projected instruction counts, not hardware time bounds.
 
+### Controller prefix isolation
+
+[Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
+uses the same boot state for every pair of status and data streams. Without
+assuming readiness, the first stop is the next header field or refusal OUT,
+after **1,632 to 120,022,037** projected instructions from the CALL.
+
+At any [intermediate instruction](../FormLang/Architecture/ServiceResidentFrontFrame.lean),
+each byte is zero if the cleanup so far erased it. Otherwise a committed
+nonce byte comes from the RX stream and all other bytes retain their value
+from the current CALL and scheduler setup. During [intake](../FormLang/Architecture/ServiceResidentFront.lean),
+the ring and saved return word stay intact. The cursor counts stored bytes
+plus at most [one pending byte](../FormLang/Architecture/ServiceResidentFrontPending.lean)
+in AL. After IN but before MOV the destination still holds its old byte,
+even if it was nonzero.
+
+[Checked traffic starting at any such cut](../FormLang/Architecture/ServiceResidentFrontObserver.lean)
+preserves the controller write regions. Two cuts with equal **pre-load** RAM
+outside the reserved region and the same ordered device requests produce
+equal exterior RAM and replies, even with different page walks. Fresh walks
+under either root still give writable supervisor identity mappings below
+2 MiB and in the scheduler page. This comparison starts traffic at the cut.
+It does not by itself move events across CPU steps or model a physical TLB.
+
 ### Arbitrary received bytes
 
 [`Raw.execute`](../FormLang/Architecture/ServiceResidentRaw.lean) (commit
@@ -595,7 +619,9 @@ first byte has been read but not stored. At 13 the MOV has committed it.
 It checks the 114, 115 and 116 cuts around success, zero rejection at 117,
 one missed poll at 123, and an error overriding readiness after three
 bytes at 52 with the remaining bytes intact. Independent store-displacement
-and comparison-opcode mutations block the expected run.
+and comparison-opcode mutations block the expected run. At all 16 IN and
+MOV cuts it also checks the cursor, pending byte, dirty suffix, ring and
+return-slot samples, and the effect of changing unread input.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the
