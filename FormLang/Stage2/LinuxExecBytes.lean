@@ -23,6 +23,7 @@ inductive Op where
   | jz (d : UInt32) | jmp (d : UInt32)
   | movEdi (n : UInt32) | movEax (n : UInt32)
   | ret | syscall
+  | cmpEax (v : UInt32) | jne (d : UInt8)        -- host store trailer
   deriving DecidableEq, Repr
 
 private def imm32 : List Nat → Option UInt32
@@ -47,6 +48,8 @@ def decodeOp : List Nat → Option Op
   | 0x48 :: 0x85 :: 0xc0 :: _ => some .testA
   | 0x49 :: 0x8b :: 0x04 :: 0xc7 :: _ => some .loadAt
   | 0x49 :: 0x89 :: 0x14 :: 0xc7 :: _ => some .storeAt
+  | 0x3d :: t => (imm32 t).map .cmpEax
+  | 0x75 :: d :: _ => some (.jne d.toUInt8)
   | 0x72 :: d :: _ => some (.jb d.toUInt8)
   | 0xeb :: d :: _ => some (.jmp8 d.toUInt8)
   | 0x0f :: 0x84 :: t => (imm32 t).map .jz
@@ -61,9 +64,9 @@ def fetch (bs : Bytes) (ip : Nat) := decodeOp (((bs.drop ip).take 10).map UInt8.
 
 def Op.len : Op → Nat
   | .nop | .ret => 1
-  | .jb _ | .jmp8 _ | .syscall => 2
+  | .jb _ | .jne _ | .jmp8 _ | .syscall => 2
   | .loadA _ | .loadD _ | .saveA _ | .loadAt | .storeAt => 4
-  | .jmp _ | .movEdi _ | .movEax _ => 5
+  | .jmp _ | .movEdi _ | .movEax _ | .cmpEax _ => 5
   | .jz _ => 6
   | .movabs _ => 10
   | _ => 3
@@ -88,6 +91,8 @@ def Op.enc : Op → List Nat
   | .testA => [0x48,0x85,0xc0]
   | .loadAt => [0x49,0x8b,0x04,0xc7]
   | .storeAt => [0x49,0x89,0x14,0xc7]
+  | .cmpEax v => 0x3d :: digits v.toNat 4
+  | .jne d => [0x75,d.toNat]
   | .jb d => [0x72,d.toNat]
   | .jmp8 d => [0xeb,d.toNat]
   | .jz d => 0x0f :: 0x84 :: digits d.toNat 4
@@ -115,6 +120,8 @@ theorem Op.decoded (op : Op) (tail : List Nat) :
   | loadA d => exact congrArg (some ∘ Op.loadA) (@UInt8.ofNat_toNat d)
   | loadD d => exact congrArg (some ∘ Op.loadD) (@UInt8.ofNat_toNat d)
   | saveA d => exact congrArg (some ∘ Op.saveA) (@UInt8.ofNat_toNat d)
+  | cmpEax v => exact congrArg (some ∘ Op.cmpEax) (dword v)
+  | jne d => exact congrArg (some ∘ Op.jne) (@UInt8.ofNat_toNat d)
   | jb d => exact congrArg (some ∘ Op.jb) (@UInt8.ofNat_toNat d)
   | jmp8 d => exact congrArg (some ∘ Op.jmp8) (@UInt8.ofNat_toNat d)
   | _ => rfl

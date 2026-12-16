@@ -58,6 +58,11 @@ def mask (x : State) :=
 def cmp (x : State) :=
   x.setFlags ((x.reg .rax).toNat < (x.reg .r14).toNat) (x.reg .rax == x.reg .r14)
 
+/-- CMP EAX,imm32 reads only the low 32 bits and does not write RAX. -/
+def cmpEax (x : State) (v : UInt32) :=
+  let a := (x.reg .rax).toNat % 2^32
+  x.setFlags (a < v.toNat) (a == v.toNat)
+
 def test (x : State) := x.setFlags false ((x.reg .rax &&& x.reg .rax) == 0)
 
 def bp (x : State) (d : UInt8) := (((x.reg .rbp).toNat + signed8 d) % (2^64 : Int)).toNat
@@ -118,10 +123,12 @@ def tick (e : Env) (ip : Nat) (x : State) (op : Op) : Option (Nat × State) :=
   | .notD => some (fall,x.invert)
   | .andAD => some (fall,x.mask)
   | .cmpALimit => some (fall,x.cmp)
+  | .cmpEax v => some (fall,x.cmpEax v)
   | .testA => some (fall,x.test)
   | .loadAt => read e x fall .rax x.sib
   | .storeAt => write e x fall x.sib (x.reg .rdx)
   | .jb d => if IntegerControl.taken flags .below then jump fall (signed8 d) x else some (fall,x)
+  | .jne d => if IntegerControl.taken flags .zero then some (fall,x) else jump fall (signed8 d) x
   | .jz d => if IntegerControl.taken flags .zero then jump fall (signed32 d) x else some (fall,x)
   | .jmp8 d => jump fall (signed8 d) x
   | .jmp d => jump fall (signed32 d) x
