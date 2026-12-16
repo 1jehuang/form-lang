@@ -85,10 +85,20 @@ private theorem variable_frame {m : Mem} {slots : Nat} (tr p) (small : slots ≤
   · rfl
   · exact ite_eq_right (by omega)
 
-private theorem slots_bound (s tr) : (linked s tr).2 ≤ 25000 := by
-  unfold linked install addr
-  dsimp only
-  split <;> simp only <;> omega
+/-- `World` stores a row count rather than separate heap and slot registers.
+Both decode to the actual updated cursors, including at the split point.
+The `found` branch leaves the count and both cursors unchanged. -/
+theorem allocate_cursors (s tr) : addr (allocate s tr).len = addr s.len + 6 ∧
+    (linked s tr).2 = min (allocate s tr).len 25000 := by
+  change addr (s.len+1) = _ ∧ _ = min (s.len+1) 25000
+  constructor
+  · unfold addr; omega
+  · unfold linked install addr
+    dsimp only
+    split <;> simp only <;> omega
+
+theorem slots_bound (s tr) : (linked s tr).2 ≤ 25000 := by
+  rw [(allocate_cursors s tr).2]; exact Nat.min_le_right _ _
 
 /-- Writes to a child bucket may alias a row's `+4`, never its payload. -/
 private theorem linked_frame (args : Admissible s.len (.intern tr)) (room : s.len < capacity)

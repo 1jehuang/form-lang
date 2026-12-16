@@ -150,10 +150,8 @@ theorem allocate_low (args : Admissible s.len (.intern tr)) (cap : s.len ≤ cap
     LowSame s (allocate s tr) := by
   intro a ha
   have b := args.bank.bounds cap
-  have small : (linked s tr).2 ≤ 25000 := by
-    unfold linked install addr; dsimp only; split <;> simp only <;> omega
   unfold allocate; dsimp only
-  rw [variable_low ha small]
+  rw [variable_low ha (slots_bound s tr)]
   unfold Low at ha
   have low : a < 1600000 := by omega
   have diff : a ≠ bucketOf tr := by omega
