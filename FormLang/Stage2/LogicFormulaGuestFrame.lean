@@ -29,7 +29,8 @@ theorem Frame.refl : Frame s s f f :=
   ⟨fun _ => rfl,rfl,rfl,rfl,rfl,rfl,rfl,fun _ _ _ => rfl,fun _ _ _ => rfl⟩
 
 theorem Frame.trans (st : Frame s t f g) (tu : Frame t u g h) : Frame s u f h :=
-  ⟨Extends.trans (f := f) (g := g) (h := h) st.grow tu.grow,tu.mode.trans st.mode,tu.variableId.trans st.variableId,
+  ⟨Extends.trans (f := f) (g := g) (h := h) st.grow tu.grow,tu.mode.trans st.mode,
+    tu.variableId.trans st.variableId,
     tu.indices.trans st.indices,tu.first.trans st.first,tu.orig.trans st.orig,tu.nil.trans st.nil,
     fun i lo hi => (tu.script i lo (by rwa [st.first])).trans (st.script i lo hi),
     fun i lo hi => (tu.tokens i lo hi).trans (st.tokens i lo hi)⟩
@@ -62,6 +63,16 @@ theorem returned_saved (ret : Returns s t f g) (i : Nat) (lo : 5004 ≤ i) (hi :
 
 theorem returned_hit (ret : Returns s t f g) :
     Hit g (s.regs R.tag) (s.regs R.a) (s.regs R.b) (t.regs R.node) := ⟨ret.found,ret.live⟩
+
+theorem returned_other (ret : Returns s t f g) (small : s.regs R.tag ≤ 5)
+    (other : s.regs R.tag ≠ 3) (a b : Nat) : g a (8*b + 3) = f a (8*b + 3) := by
+  rcases ret.outcome with old | fresh
+  · rw [old.1]
+  have ne : 8*b + 3 ≠ Radix.key s := by unfold Radix.key; omega
+  rw [fresh.update, enter]
+  split
+  · subst a; exact ite_eq_right ne
+  · rfl
 
 theorem returned_ready (C : Context addr) (ready : Ready addr s f) (inv : Inv addr t g)
     (ret : Returns s t f g) : Ready addr t g := by

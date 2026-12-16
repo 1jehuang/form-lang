@@ -145,6 +145,7 @@ structure LedgerReturn (addr : Names) (s t : St) (f g : Table) (pick : Option By
   guard : ∀ w, pick = some w → ident w ∉ (ws.map ident).tail ∧
     (t.mem 5004 ≠ 0 ↔ s.mem 5004 ≠ 0 ∨ ident w ∈ ws.map ident)
   value : LedgerValue addr g (s.regs R.mode) (s.regs R.variableId) ws (t.regs R.node)
+  binders : ∀ a b, g a (8*b + 3) = f a (8*b + 3)
 
 /-- Dictionary facts about the original lexer state and about the words
 which remain unchanged after eigenvariable assignment are kept separate. -/
