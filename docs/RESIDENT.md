@@ -169,7 +169,7 @@ and specified interfaces, not statistical properties of the tests.
 | Structured jobs | [`Online.workloads`](../FormLang/Architecture/ServiceResidentWorkload.lean) starts with the canonical packet on a valid turn. With the right epoch and enough fuel the live guest returns the set-bit count or number of differing bit positions without wrapping. A refusal preserves that account and invokes no guest. This does not prove the host JSON parser or UID mapping. |
 | Before ACK and at NEXT | [`Publication.sanitized`](../FormLang/Architecture/ServiceResidentAt.lean) clears the selected packet, guest arena and staging buffer while retaining unserved packets. [`Online.vacant`](../FormLang/Architecture/ServiceResidentBoundary.lean) gives clean staging, a fresh arena and all 16 rows empty before the next batch. This concerns modeled RAM, not the entire stack, registers or physical remnants. |
 | Isolation and failure | `Execution.at_paid` covers the selected job, live guest instruction and attempted operand boundaries, zero, one or two modeled timer interruptions and return. A third delivered tick can instead retire it before publication with its debit intact **until** the terminal wipe. This is not a refund or a continuation after fatal failure. |
-| Memory | Checked pages confine permitted user walks. The separate DMA result assumes complete sequential effective requests, no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
+| Memory | Checked pages confine permitted user walks. [Shared cleanup](#checked-traffic-during-cleanup) admits complete sequential effective requests and walks between terminal CPU steps, with no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
 | Shutdown | Under the stated serial supply, `Execution.shutdown` links the last sampled status to the last byte, saved frame, return and clean wipe. The terminal plan has 10,243 qword stores and 10,240 readback probes. Three scalar clears are not read back. The erasure lower bounds assume bounded contiguous transfers, all-dirty memory or fresh residue detection, not physical remanence. |
 
 ### Arbitrary received bytes
@@ -347,6 +347,45 @@ residue. The [instruction model](../FormLang/Architecture/ServiceResidentScrubSt
 stops at OUT. It assumes coherent RAM and uninterrupted cleanup, not
 execution of every instruction in the controller or a physical halt.
 
+### Checked traffic during cleanup
+
+[ServiceResidentBus.execute](../FormLang/Architecture/ServiceResidentBus.lean)
+strengthens the same boot receipt at every mapped cleanup entry above.
+The [runner](../FormLang/Architecture/ServiceResidentBusRun.lean) uses one
+byte memory. Each pulse executes a CPU instruction (one qword per REP
+iteration), a complete page walk from either job root, or a checked device
+request. Fetch and SCAS read the current RAM. The CPU commits only that
+instruction’s stores. Faulting walks keep their actual table updates.
+
+[factor](../FormLang/Architecture/ServiceResidentBusProgress.lean) proves
+that the CPU result, including refusal, equals the original run at the
+number of CPU pulses. On success, applying just the logged stores to the
+traffic-only result gives the **exact joint RAM**. Moving external events
+between CPU steps without changing their order or the number of CPU
+pulses preserves the whole result. This is true even for a deterministic
+sensor that returns an incorrect value or no value for a given address
+and current qword. The [first blocked CPU pulse](../FormLang/Architecture/ServiceResidentBusFirst.lean)
+has a successful preceding cut. A failed schedule does not roll back the
+observations at earlier cuts. With [faithful reads](../FormLang/Architecture/ServiceResidentBusFaithful.lean),
+the table above gives the exact CPU counts for OUT. Extra device pulses
+may follow OUT, but another CPU pulse is refused.
+
+At [every successful cut](../FormLang/Architecture/ServiceResidentBusFrame.lean)
+the mappings and code survive. All protected bytes match the CPU stores
+and walks alone. All other bytes and the ordered device replies match the
+device requests alone. [Two runs](../FormLang/Architecture/ServiceResidentBusSeparate.lean)
+with equal starting exterior bytes and the same requests agree on that
+exterior and on replies even if the walks and CPU progress differ.
+[Final RAM and register agreement](../FormLang/Architecture/ServiceResidentBusAgree.lean)
+requires the same external event list, equal emitted status and equal
+starting bytes outside the wipe.
+
+This covers only the enumerated sequential actors during cleanup. The
+[device model](../FormLang/Hardware/ServiceDma.lean) requires effective
+read and write exclusion for every reserved byte. This does not establish
+physical enforcement, race freedom, interrupt or cache behavior, progress,
+timing privacy, or independence of how a device chooses its requests.
+
 ### Costs and calibration
 
 A full turn needs at most 17 selector invocations including the miss, 32 flag
@@ -407,7 +446,11 @@ complete intake from one byte short. Flipping a balance byte was rejected.
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the
 OUT cut, missing and nonzero samples at indices 0, 5,120 and 10,239, and a
-mutated OUT opcode. These are Lean executions, not injected hardware faults.
+mutated OUT opcode. Two schedules placed four device requests and two walks
+at different points within the first 22 CPU steps of the failure entry.
+Both gave the expected success and fault replies, all 15 stores, the same
+registers and the untouched next qword. Replacing the REP STOS prefix with
+HLT blocked that cut. These are Lean executions, not injected hardware faults.
 
 The [offline export](../scripts/kernel/PACKAGE.md) runs the
 same service from a read-only tree. Virtual BIOS and UEFI boots test load

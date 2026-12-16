@@ -508,6 +508,13 @@ resident tests passed. The rebuilt ELF matched all 105,928 pinned bytes.
 The step bounds and reader faults are for the terminal instruction model,
 not physical retirement or machine-fault injection.
 
+At 00:38 UTC on the same date, the [shared cleanup check](RESIDENT.md#checked-traffic-during-cleanup)
+through `10c0290` audited 8,547 declarations across 287 modules. Both
+placements of four checked requests and two walks during 22 cleanup CPU
+steps passed, as did the changed STOS refusal and all 41 resident tests.
+The rebuilt ELF was identical. This adds modeled interference during
+terminal instructions only, not a hardware DMA qualification.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
