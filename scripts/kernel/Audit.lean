@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.ServiceResidentBus
+import FormLang.Architecture.ServiceResidentGrant
 import FormLang.Architecture.ServiceResidentExamples
 import FormLang.Architecture.ServiceResidentInvoice
 import FormLang.Architecture.ServiceResidentWorkload
