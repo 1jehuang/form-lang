@@ -130,7 +130,7 @@ theorem atom (reflect : Reflect) (sub : TermsAt c u (ks.length+1)) (h : Inv c ks
     exact ⟨_,_,_,t,.reflect,.reflect r.expanded,post,done,r.tmp,r.peak,r.app,
       Nat.le_trans (h.budget ▸ r.bound : t.regs R.n ≤ c.e.mode.limit) (Nat.le_max_right _ _)⟩
   have id : s.mem (s.regs R.tok) = 1 := by
-    apply Classical.byContradiction
+    apply Decidable.byContradiction
     intro bad
     exact (ok.after (q := B.invalid) (.no (decide_eq_false lp) (.no (decide_eq_false sort)
       (.no (decide_eq_false quote) (.yes (decide_eq_true bad) .refl))))).invalid h.dirty
