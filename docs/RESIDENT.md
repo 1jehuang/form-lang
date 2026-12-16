@@ -294,6 +294,59 @@ the reader changes local words in `[0x11af60,0x11afe8)` while preserving RSP,
 R14 and memory outside that range. [This frame](../FormLang/Architecture/ServiceResidentAbortLocals.lean)
 is a projection of the reader, not a proof of arbitrary controller failures.
 
+### Linked terminal cleanup
+
+[`Cleanup.execute`](../FormLang/Architecture/ServiceResidentScrub.lean)
+starts with one resident load and both boot probes. It retains the unique
+receipt for arbitrary input and status streams at a count-safe horizon
+(`16 * limit < 2^64`). For a return it uses the **same CPU and RAM** as
+the [account readback](#charges-from-received-bytes), not a second boot or
+an assumed intact copy of the cleanup program. An early header failure
+has no ledger. Online and waiting cuts have not returned and do not imply
+terminal erasure.
+
+| Entry to cleanup | Steps through the last store | Steps through debug OUT on ordinary RAM | Byte |
+| --- | ---: | ---: | ---: |
+| Successful return at `0x1003da` | 10,257 | 20,524 | `0x10` |
+| Refused return at `0x1003da` | 10,256 | 20,523 | `0x11` |
+| Third-tick failure at `0x100629` | 10,254 | 20,521 | `0x11` |
+
+The [history proof](../FormLang/Architecture/ServiceResidentScrubChain.lean)
+preserves the linked instruction bytes through full sweeps and through a
+publication without a completed ACK. For each paid occurrence the
+[third-tick path](../FormLang/Architecture/ServiceResidentScrubTimer.lean)
+branches from its own staged call **instead of** a successful completion.
+It retains the debit until cleanup. This requires modeled IRQ delivery at
+an eligible boundary. The mapping result uses the restored byte-table
+view, not an equality between indexed and byte-addressed page tables.
+
+Each repeated qword operation costs one projected step. The 10,243 zero
+stores finish before any of the 10,240 comparisons. The [footprint](../FormLang/Architecture/ServiceResidentWipeMemory.lean)
+includes three scalar stores not read back. [`Mapped.every`](../FormLang/Architecture/ServiceResidentScrubLinked.lean)
+frames each executed prefix, including faulted scans. The stores and reads
+are exact prefixes of their schedules, the code and page-table observations
+are retained, and the writes do not change bytes outside the footprint.
+Page walks are fresh queries, not modeled CPU fetch or cache ordering.
+
+For the [first failed probe](../FormLang/Architecture/ServiceResidentScrubReport.lean)
+with zero-based index `j`, the number of steps after the last store and
+before that probe is `j + 2`, `j + 5` or `j + 8`, changing at 512 and 3,584.
+A missing word ends the projection there without an OUT. It does not imply
+register clearing. A nonzero word takes 20 further steps including the
+comparison and emits `0x12`. These paths never exceed the ordinary bound.
+[`Linked.clean_iff`](../FormLang/Architecture/ServiceResidentScrubLinked.lean)
+requires both a successful return and every scheduled answer equal to zero.
+This is a condition on observations, not a guarantee that a reader is honest.
+
+At OUT to port `0xf4` the projected RAX is the status, RSP is `0x11b020`,
+the other 14 GPRs are zero, ZF is set, and DF and IF are clear.
+`Linked.agree` proves equality of these observations, PC and final RAM for
+runs with equal output and equal incoming bytes outside the wipe. It does
+not identify their read histories, costs, other CPU state or physical
+residue. The [instruction model](../FormLang/Architecture/ServiceResidentScrubStep.lean)
+stops at OUT. It assumes coherent RAM and uninterrupted cleanup, not
+execution of every instruction in the controller or a physical halt.
+
 ### Costs and calibration
 
 A full turn needs at most 17 selector invocations including the miss, 32 flag
@@ -350,6 +403,11 @@ reply or marker. The [RX ledger checker](../scripts/kernel/Charges.lean)
 matched all 800 live records and the three records in each of the eight
 second-batch ACK failures. Two additional cuts of a capture distinguish
 complete intake from one byte short. Flipping a balance byte was rejected.
+
+The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
+routes on dirty data with poisoned registers. It checked both sides of the
+OUT cut, missing and nonzero samples at indices 0, 5,120 and 10,239, and a
+mutated OUT opcode. These are Lean executions, not injected hardware faults.
 
 The [offline export](../scripts/kernel/PACKAGE.md) runs the
 same service from a read-only tree. Virtual BIOS and UEFI boots test load

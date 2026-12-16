@@ -502,6 +502,12 @@ including 23 startup, intake and second-batch refusal cases. Replaying
 the captured RX matched all 800 records in the 99-round TCG session.
 All 105,928 resident ELF bytes were unchanged.
 
+On December 16, 2026 at 00:18 UTC the [linked cleanup check](RESIDENT.md#linked-terminal-cleanup)
+through `d775c37` audited 8,358 declarations across 268 modules. All 41
+resident tests passed. The rebuilt ELF matched all 105,928 pinned bytes.
+The step bounds and reader faults are for the terminal instruction model,
+not physical retirement or machine-fault injection.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
