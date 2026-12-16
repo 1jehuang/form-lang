@@ -10,7 +10,7 @@ import FormLang.Architecture.ServiceResidentDma
 import FormLang.Architecture.ServiceResidentPrimeRun
 import FormLang.Architecture.ServiceResidentPrimeHandoff
 import FormLang.Architecture.ServiceResidentHelloRun
-import FormLang.Architecture.ServiceResidentNonceRun
+import FormLang.Architecture.ServiceResidentFrontView
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -164,19 +164,42 @@ private def checkNonce (x : FormLang.Backend.X64.XSt) (e : Prime.S) (done : Hell
   let accepted := fun t : Nonce.S => t.pc == 0x11e265 && t.rx == 8 &&
     word t == 0x0807060504030201 && t.sp == 0x11b018 && t.base.m.mem t.sp == 0x1003da
   let returned := fun t : Nonce.S => t.pc == 0x1003da && t.sp == 0x11b020 && t.ax == 0
-  let some input := Nonce.run ready data 12 s | throw (IO.userError "nonce IN")
-  require "nonce 12" (input.pc == 0x11e24f && input.ax.toUInt8 == 1 && input.rx == 1 &&
-    input.reads == 8 && word input == prior)
-  let some stored := Nonce.run ready data 1 input | throw (IO.userError "nonce store")
-  require "nonce 13" (stored.pc == 0x11e252 && stored.rx == 1 && stored.reads == 8 &&
-    word stored == prior - prior%256 + 1)
-  -- Independently corrupt the store displacement and the following CMP opcode.
-  for (t,a) in [(input,0x11e251),(stored,0x11e252)] do
-    let m := t.base.m
-    let mem := fun p => if p == a - a%8 then m.mem p ^^^ (256^(a%8)) else m.mem p
-    let bad := {t with base := {t.base with m := {m with mem}}}
-    require s!"nonce mutation {a}" (Nonce.run ready data 1 bad).isNone
-  let some early := Nonce.run ready data (114-13) stored | throw (IO.userError "nonce 114")
+  require "dirty nonce seed" (prior == 0xdeadbeefcafebabe)
+  let cut := fun (v : Nonce.S) (i : Nat) (pending : Bool) => do
+    let view := Nonce.State.intake e v
+    let n := if pending then i else i+1
+    require s!"nonce cut {i} pending={pending}" (Nonce.cursor view == i+1 &&
+      v.reads == 8+i && view.written == n &&
+      view.latch == (if pending then some (data i) else none) &&
+      v.pc == (if pending then 0x11e24f else 0x11e252))
+    for j in [:8] do
+      let expected := if j < n then data j else (prior / 256^j).toUInt8
+      require s!"nonce byte {j} after {n} stores" (view.memory (0x11b408+j) == expected)
+    for a in [0x6001e0, 0x600218, 0x6003f8, 0x11b018, 0x11b019, 0x11b01a] do
+      require s!"nonce frame {a}" (view.memory a == Prime.image e.mem a)
+  let mut current := s
+  for i in [:8] do
+    -- First IN at 12, then one 14-step iteration between successive INs.
+    let some input := Nonce.run ready data (if i == 0 then 12 else 13) current
+      | throw (IO.userError s!"nonce IN {i}")
+    cut input i true
+    let some stored := Nonce.run ready data 1 input | throw (IO.userError s!"nonce MOV {i}")
+    cut stored i false
+    if i == 0 then
+      -- Independently corrupt the store displacement and the following CMP opcode.
+      for (t,a) in [(input,0x11e251),(stored,0x11e252)] do
+        let m := t.base.m
+        let mem := fun p => if p == a - a%8 then m.mem p ^^^ (256^(a%8)) else m.mem p
+        let bad := {t with base := {t.base with m := {m with mem}}}
+        require s!"nonce mutation {a}" (Nonce.run ready data 1 bad).isNone
+    if i == 3 then
+      -- Replay only the nonce prefix through MOV 4 with a different unread tail.
+      let changed := fun j => if j < 4 then data j else 0xff
+      let some alt := Nonce.run ready changed (13+3*14) s | throw (IO.userError "nonce tail")
+      cut alt i false
+      require "nonce unread tail" (word alt == word stored)
+    current := stored
+  let some early := Nonce.run ready data (114-111) current | throw (IO.userError "nonce 114")
   require "nonce before endpoint" (early.pc == 0x11e263 && !early.zf)
   let some ok := Nonce.run ready data 1 early | throw (IO.userError "nonce 115")
   require "nonce ready" (accepted ok && ok.reads == 15)
