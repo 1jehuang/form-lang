@@ -86,19 +86,43 @@ theorem checkAdds_iff (ok : verify bs = true) : checkAdds bs e n ip x = true ↔
     exact ⟨⟨z,steps⟩,clean⟩
   · rintro ⟨⟨z,steps⟩,clean⟩; exact ⟨z,(replay_iff ok).mpr ⟨steps,clean⟩⟩
 
+/-- Pinpoint the overflowing ADD, including the exact suffix of the
+*same* observed call after that instruction. -/
+def Wrapped (bs : Artifact.Bytes) (e : Env) (ip : Nat) (x : State) (n : Nat) (y : State) :=
+  ∃ j z k rest, k+1+rest = n ∧ Steps bs e ip x j z k ∧ fetch bs j = some .addAD ∧
+    z.add.cf = true ∧ Steps bs e (j+3) z.add returnIP y rest
+
+private theorem wrap_before {stop : Nat} (run : Steps bs e ip x stop y n)
+    (last : stop = returnIP) (bad : replay bs e n ip x = none) : Wrapped bs e ip x n y := by
+  induction run with
+  | refl => simp [replay,last] at bad
+  | @step ip x op j u dst v m f t path ih =>
+    by_cases wraps : op = .addAD ∧ x.add.cf = true
+    · obtain ⟨rfl,carry⟩ := wraps
+      change some (ip+3,x.add) = some (j,u) at t
+      cases Option.some.inj t
+      subst dst
+      exact ⟨ip,x,0,m,by omega,.refl,f,carry,path⟩
+    · simp only [replay,f,Option.bind_eq_bind,Option.bind_some,ite_eq_right wraps,t] at bad
+      obtain ⟨q,z,k,rest,eq,pre,read,carry,tail⟩ := ih last bad
+      exact ⟨q,z,k+1,rest,by omega,.step f t pre,read,carry,tail⟩
+
+theorem wrap_of_check (run : Steps bs e ip x returnIP y n)
+    (bad : checkAdds bs e n ip x = false) : Wrapped bs e ip x n y :=
+  wrap_before run rfl (by simpa [checkAdds] using bad)
+
 /-- When an actual completed call is available, failure pinpoints a
 fetched native ADD with carry, not a property of any guessed Form trace. -/
 theorem checkAdds_failure (ok : verify bs = true) (run : Steps bs e ip x returnIP y n) :
     checkAdds bs e n ip x = false ↔
       ∃ j z k, Steps bs e ip x j z k ∧ fetch bs j = some .addAD ∧ z.add.cf = true := by
-  rw [Bool.eq_false_iff,ne_eq,checkAdds_iff ok]
   constructor
   · intro bad
-    apply Classical.byContradiction
-    intro none
-    exact bad ⟨⟨y,run⟩,fun j z k steps op => Bool.eq_false_iff.mpr
-      (fun set => none ⟨j,z,k,steps,op,set⟩)⟩
-  · rintro ⟨_,_,_,steps,add,set⟩ ⟨_,clear⟩
-    exact Bool.noConfusion ((clear steps add).symm.trans set)
+    obtain ⟨j,z,k,_,_,pre,read,carry,_⟩ := wrap_of_check run bad
+    exact ⟨j,z,k,pre,read,carry⟩
+  · rintro ⟨_,_,_,steps,add,set⟩
+    rw [Bool.eq_false_iff,ne_eq,checkAdds_iff ok]
+    intro good
+    exact Bool.noConfusion ((good.2 steps add).symm.trans set)
 
 end FormLang.Stage2.TermGuest
