@@ -25,10 +25,6 @@ def entry (x : XSt) : S := ⟨0x11e550,x⟩
 
 def exit (pc : Nat) := pc = 0x11e77c ∨ pc = 0x11e5ad
 
-def row (x : XSt) := (view x).mem CUR
-
-def flag (x : XSt) := addr (row x + 64)
-
 /-- Only the words whose values are compared need be representable.
 In particular we need no bound on initial register or memory contents elsewhere. -/
 structure Fits (x : XSt) : Prop where

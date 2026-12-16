@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServiceResidentRingEnter
+import FormLang.Architecture.ServiceResidentGatePost
 import FormLang.Architecture.ServiceResidentRingCost
 import FormLang.Architecture.ServicePilotRecurring
 
@@ -27,8 +27,6 @@ private theorem table_return (t : Table x p m) (r : Returned s x y m c)
     unfold flag; rw [keep _ (by unfold Sys.Kernel.rec TT; omega) (by unfold Sys.Kernel.rec TT; omega)]
     exact t.flags k hk
 
-def owner (x : XSt) := ((view x).mem CUR - 64) / 4
-
 /-- Conditions at the linked CMP/BT and indexed STORE. -/
 structure Guard (x : XSt) : Prop where
   found : x.r 0 = 1
@@ -38,8 +36,11 @@ structure Guard (x : XSt) : Prop where
   bit : (x.r 13).testBit (owner x) = true
   set : (view x).mem ((view x).mem CUR + 64) = 1
 
-def takeFlag (x : XSt) :=
-  (x.set 5 (owner x)).setM (addr ((view x).mem CUR + 64)) 0
+/-- Poststate after the caller's checks through the flag clear. In addition
+to the selected RBP and cleared word, retain the cursor and scaled index,
+clobbered scratch registers, comparison flags, and the three cache touches.
+The linked guard proof derives this state from the actual post-RET bytes. -/
+def takeFlag (x : XSt) := Gate.taken x
 
 private theorem take_at (t : Table x (rec j) m) : owner x = j := by
   rw [owner,t.cursor]; unfold Sys.Kernel.rec TT; omega
@@ -49,8 +50,9 @@ private theorem take_table (t : Table x (rec j) m) (hi : j < 16) :
   have cell (k : Nat) : (view (takeFlag x)).mem k =
       if k = rec j+64 then 0 else (view x).mem k := by
     have eq : addr k = addr (rec j+64) ↔ k = rec j+64 := by unfold addr; omega
-    unfold takeFlag; rw [t.cursor]
-    simp only [view,XSt.setM,XSt.set,X86.upd,eq]
+    change X86.upd x.m.mem (addr ((view x).mem CUR+64)) 0 (addr k) = _
+    rw [t.cursor]
+    simp only [view,X86.upd,eq]
   refine ⟨t.index,unmark_bound t.small j,?_,?_,?_⟩
   · rw [cell,ite_eq_right (by unfold CUR Sys.Kernel.rec TT; omega),t.cursor]
   · intro k hk

@@ -12,9 +12,6 @@ block matter. Instruction fetch translation is outside this projection. -/
 def lookup (x : XSt) := (0x600200 + 8 * x.r 0) % 2^64
 def target (x : XSt) := (0x600000 + 8 * x.r 2) % 2^64
 
-def cmp (x : XSt) (a b : Nat) : XSt :=
-  { x with cf := decide (a < b), zf := decide (a = b) }
-
 def act (op : Op) (k : Nat) (s : S) : S :=
   let x := s.cpu
   let p := s.pc + k

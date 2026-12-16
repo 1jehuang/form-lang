@@ -6,8 +6,6 @@ open Dispatch.Low (Hit Stable touch)
 open Sys.KReady.X64 (addr view)
 open Sys.Kernel (CUR)
 
-def offset (r : Nat) := (r + 2^64 - 64) % 2^64
-
 private theorem offset_eq {r : Nat} (a : 64 ≤ r) (h : r < 2^64) : offset r = r - 64 := by
   unfold offset
   rw [show r + 2^64 - 64 = r - 64 + 2^64 by omega, Nat.add_mod_right,

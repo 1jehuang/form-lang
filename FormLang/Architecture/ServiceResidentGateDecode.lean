@@ -7,7 +7,7 @@ open Sys.KReady.X64 (addr view)
 open Sys.Kernel (CUR)
 /-- Only the linked encodings. Branch operands are displacements from the
 next PC. Success includes a witness that all instruction bytes were read. -/
-private def checked : (bs : List UInt8) → Option (Op × {k : Nat // 1 ≤ k ∧ k ≤ 12 ∧ k ≤ bs.length})
+private def decodeChecked : (bs : List UInt8) → Option (Op × {k : Nat // 1 ≤ k ∧ k ≤ 12 ∧ k ≤ bs.length})
   | 0x48::0x83::0xf8::0x01::_ => some (.found, ⟨4, by decide, by decide, Nat.le_add_left 4 _⟩)
   | 0x0f::0x85::0x22::0x02::0x00::0x00::_ => some (.jne 546, ⟨6, by decide, by decide, Nat.le_add_left 6 _⟩)
   | 0x48::0x8b::0x04::0x25::0xe0::0x01::0x60::0x00::_ => some (.cursor, ⟨8, by decide, by decide, Nat.le_add_left 8 _⟩)
@@ -28,7 +28,7 @@ private def checked : (bs : List UInt8) → Option (Op × {k : Nat // 1 ≤ k �
   | _ => none
 
 def decode (bs : List UInt8) : Option (Op × Nat) :=
-  (checked bs).map fun (op, k) => (op, k.val)
+  (decodeChecked bs).map fun (op, k) => (op, k.val)
 
 theorem decode_width {bs op k} (p : decode bs = some (op,k)) :
     1 ≤ k ∧ k ≤ 12 ∧ k ≤ bs.length := by
