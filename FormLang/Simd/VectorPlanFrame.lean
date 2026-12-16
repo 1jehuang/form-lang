@@ -62,6 +62,89 @@ def status : Option Output → Nat × Nat × Nat
   | none => (0, 0, 0)
   | some (rows, body) => (rows.flatten.length, 0, rows.flatten.length + body.length)
 
+private theorem patchRow_step {i : Nat} {r : Row} {chunk : List Nat}
+    (hit : patchRow p raw s i r = some chunk) :
+    s.mem (s.regs 11 + oldPC p (i+1)) = s.mem (s.regs 11 + oldPC p i) + chunk.length := by
+  dsimp only [patchRow] at hit
+  split at hit <;> try contradiction
+  cases r with
+  | scalar ins =>
+    dsimp only at hit
+    split at hit <;> try contradiction
+    rename_i ok
+    have pos := ok.1.1
+    cases hit
+    rw [List.length_take, List.length_drop]; omega
+  | vector v =>
+    dsimp only at hit
+    split at hit <;> try contradiction
+    rename_i ok
+    have width := ok.1
+    have := v.width_pos
+    cases hit
+    rw [v.patch_length]; omega
+
+private theorem steps_length (chunks : List (List Nat)) (t : Nat → Nat)
+    (step : ∀ i c, chunks[i]? = some c → t (i+1) = t i + c.length) :
+    t chunks.length = t 0 + chunks.flatten.length := by
+  induction chunks generalizing t with
+  | nil => rfl
+  | cons c rest ih =>
+    have next := ih (fun i => t (i+1)) (fun i v src => step (i+1) v src)
+    rw [List.length_cons, List.flatten_cons, List.length_append, ← Nat.add_assoc, ← step 0 c rfl]
+    exact next
+
+private theorem collected {parts : List (Option (List Nat))} {chunks : List (List Nat)}
+    (hit : parts.mapM id = some chunks) : parts = chunks.map some := by
+  induction parts generalizing chunks with
+  | nil => cases hit; rfl
+  | cons part parts ih =>
+    rw [List.mapM_cons] at hit
+    obtain ⟨x, eq, more⟩ := Option.bind_eq_some_iff.mp hit
+    obtain ⟨xs, tail, cons⟩ := Option.bind_eq_some_iff.mp more
+    cases cons
+    rw [show part = some x from eq, ih tail]; rfl
+
+/-- This does not require the literal widths to match `rvLen`. The raw
+table is sufficient, because each span starts at its predecessor's end. -/
+theorem checkBody_size {body : List Nat} (hit : checkBody p raw s = some body) :
+    Header p raw s ∧ body.length = raw.length := by
+  unfold checkBody at hit
+  split at hit <;> try contradiction
+  rename_i header
+  obtain ⟨chunks, got, done⟩ := Option.bind_eq_some_iff.mp hit
+  dsimp only at done
+  split at done <;> try contradiction
+  cases done
+  have eq := collected got
+  have size : chunks.length = p.length := by simpa using congrArg List.length eq.symm
+  have sum := steps_length chunks (fun i => s.mem (s.regs 11 + oldPC p i)) (by
+    intro i c src
+    have slot := congrArg (fun xs => xs[i]?) eq
+    simp only [List.getElem?_mapIdx, List.getElem?_map, src, Option.map_some] at slot
+    obtain ⟨r, _, checked⟩ := Option.map_eq_some_iff.mp slot
+    exact patchRow_step checked)
+  rw [size, oldPC_terminal, oldPC_zero, Nat.add_zero, header.2.2.2.2.1, header.2.2.2.2.2] at sum
+  refine ⟨header, ?_⟩
+  have := header.1
+  rw [List.length_append, List.length_singleton]; omega
+
+/-- The host may split the output at the first status word and install
+the entire second span without resizing or truncating the original ELF. -/
+theorem run_size {rows : List (List Nat)} {body : List Nat}
+    (hit : run ws isa raw s = some (rows, body)) :
+    8 ≤ rows.flatten.length ∧ rows.flatten.length ≤ isa.length ∧ rows.flatten.length % 4 = 0 ∧
+    body.length = raw.length ∧ (rows.flatten ++ body).length ≤ 65536 + 241664 := by
+  obtain ⟨p, admitted, more⟩ := Option.bind_eq_some_iff.mp hit
+  obtain ⟨_, checked, rest⟩ := Option.bind_eq_some_iff.mp more
+  obtain ⟨_, compacted, done⟩ := Option.bind_eq_some_iff.mp rest
+  cases done
+  obtain ⟨ok, _, _, rfl, space⟩ := admit_iff.mp admitted
+  obtain ⟨_, _, lower, upper, _⟩ := ok.capacities space
+  obtain ⟨header, len⟩ := checkBody_size checked
+  have := header.2.1
+  rw [List.length_append, (compact_size compacted).2, len]; omega
+
 /-- Present the table's first cell as the base of the scalar `Table` view. -/
 def tableState (table : List Nat) : Isa.MSt :=
   ⟨fun _ => 0, fun k => table[k]?.getD 0⟩
