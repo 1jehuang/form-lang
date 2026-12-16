@@ -10,7 +10,8 @@ range `[0, length]`. In particular each image word fits a host u64 cell.
 -/
 namespace FormLang.Stage2.NamedControl
 open Isa
-open NamedScalar (Line sysA view State)
+open NamedScalar (Line sysA)
+open NamedParse (Bytes)
 
 variable {n : Nat} {p : List (Cmd n)} {code : List Instr} {last k : Nat}
 
@@ -24,7 +25,7 @@ def Bounds (last k : Nat) : List Instr → Prop
   | [] => True
   | i :: tail => RowOK last k tail i ∧ Bounds last (k+1) tail
 
-private theorem Bounds.append {xs ys : List Instr} (first : Bounds last k xs)
+theorem Bounds.append {xs ys : List Instr} (first : Bounds last k xs)
     (rest : Bounds last (k + xs.length) ys) : Bounds last k (xs ++ ys) := by
   induction xs generalizing k with
   | nil => exact rest
@@ -53,23 +54,13 @@ theorem Bounds.get (h : Bounds last k code) (i : Nat) (atRow : i < code.length) 
 
 private def BasicOK (bs : List Basic) := ∀ b ∈ bs, NativePass.Admitted (.basic b)
 
-private theorem basic_bounds (bs : List Basic) (ok : BasicOK bs) :
+theorem basic_bounds (bs : List Basic) (ok : ∀ b ∈ bs, NativePass.Admitted (.basic b)) :
     Bounds last k (bs.map Instr.basic) := by
   induction bs generalizing k with
   | nil => trivial
   | cons b bs ih =>
     have both := List.forall_mem_cons.mp ok
     exact ⟨both.1, ih both.2⟩
-
-private theorem ordinary (ok : Valid p) (l : Line n)
-    (limits : n + l.need ≤ 27 ∧ l.depth ≤ 16) : BasicOK l.expand.code := by
-  have simple : NamedScalar.lower [l] = some (l.expand.code.map Instr.basic) :=
-    NamedScalar.lower_iff.mpr ⟨ok.nonempty, ok.homes, by simp,
-      List.forall_mem_singleton.mpr limits, by simp⟩
-  intro b mem
-  obtain ⟨_, eq, yes⟩ := NamedScalar.record_bounds simple _
-    (List.mem_map_of_mem (f := Instr.basic) mem)
-  cases eq; exact yes
 
 private theorem arith_bounds (c : Cmp) (k i j : Nat) (room : k + c.slots ≤ 27)
     (x : i < k) (y : j < k) : BasicOK (c.calc k i j) := by
@@ -92,15 +83,15 @@ private theorem arith_bounds (c : Cmp) (k i j : Nat) (room : k + c.slots ≤ 27)
   · rw [ite_eq_left swapped]; exact operands j i (by omega) (by omega)
   · rw [ite_eq_right swapped]; exact operands i j (by omega) (by omega)
 
-private theorem test_bounds (ok : Valid p) (a : Test n)
+private theorem test_bounds (homes : n ≤ 26) (a : Test n)
     (limits : n + a.need ≤ 27 ∧ a.depth ≤ 16) :
     a.tmp ≤ 26 ∧ BasicOK (a.operands ++ a.arith) := by
   have available : a.tmp + a.cmp.slots ≤ 27 := by
     rw [a.tmp_eq]; unfold Test.need at limits; omega
   have nonzero : 0 < a.cmp.slots := by cases a.cmp <;> decide
   have operands : BasicOK a.operands := by
-    have pair := ordinary ok (.store a.lhs a.rhs) ⟨by
-      simp only [Test.need] at limits; simp only [Line.need]; omega, limits.2⟩
+    have pair := (Line.store a.lhs a.rhs).admitted homes (by
+      simp only [Test.need] at limits; simp only [Line.need]; omega)
     exact (List.forall_mem_append.mp pair).1
   exact ⟨by omega, List.forall_mem_append.mpr
     ⟨operands, arith_bounds _ _ _ _ available a.live.2.1 a.live.2.2⟩⟩
@@ -110,20 +101,23 @@ private theorem gate_bounds (inv : Bool) {r k dest : Nat} (reg : r ≤ 26) (endp
     Bounds last k (gate inv r ++ [edge (k + (gate inv r).length) dest]) := by
   cases inv <;> simp [Bounds, gate, RowOK, edge, reg] at room ⊢ <;> omega
 
-private theorem line_bounds (ok : Valid p) (l : Cmd n) (mem : l ∈ p) (room : k + l.width ≤ size p) :
-    Bounds (size p) k (l.emit (target p) k) := by
+/-- A single statement in an arbitrary layout. Unlike scalar file admission,
+this works even with zero register declarations. -/
+theorem emit_bounds (homes : n ≤ 26) (l : Cmd n) (limits : n + l.need ≤ 27 ∧ l.depth ≤ 16)
+    (addr : Bytes → Nat) (within : ∀ x, addr x ≤ last) (room : k + l.width ≤ last) :
+    Bounds last k (l.emit addr k) := by
   cases l with
   | label => trivial
   | jump x =>
-    have := target_bound p x
+    have := within x
     simp [Cmd.emit, Cmd.fixed, Cmd.uses, Bounds, RowOK, edge]; omega
-  | scalar l => exact basic_bounds _ (ordinary ok l (ok.limits _ mem))
+  | scalar l => exact basic_bounds _ (l.admitted homes limits.1)
   | branch a x =>
-    obtain ⟨reg, good⟩ := test_bounds ok a (ok.limits _ mem)
-    change Bounds _ _ (a.fixed ++ [edge (k + a.fixed.length) (target p x)])
+    obtain ⟨reg, good⟩ := test_bounds homes a limits
+    change Bounds _ _ (a.fixed ++ [edge (k + a.fixed.length) (addr x)])
     rw [Test.fixed, List.append_assoc, List.length_append, ← Nat.add_assoc]
     apply (basic_bounds _ good).append
-    apply gate_bounds _ reg (target_bound p x)
+    apply gate_bounds _ reg (within x)
     simp only [Cmd.width, Cmd.fixed, Cmd.uses, Option.isSome_some, ↓reduceIte,
       Test.fixed, List.length_append] at room
     omega
@@ -136,7 +130,7 @@ private theorem all_bounds (ok : Valid p) (q : List (Cmd n)) (inside : ∀ l ∈
     rw [List.forall_mem_cons] at inside
     rw [size] at room
     rw [emitFrom]
-    apply (line_bounds ok l inside.1 (by omega)).append
+    apply (emit_bounds ok.homes l (ok.limits _ inside.1) (target p) (target_bound p) (by omega)).append
     rw [Cmd.length_emit]; exact ih inside.2 (by omega)
 
 theorem record_bounds (ok : lower p = some code) :
