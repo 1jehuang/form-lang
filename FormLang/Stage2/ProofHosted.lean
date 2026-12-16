@@ -144,7 +144,8 @@ theorem receipt_at (started : launch seed obs path = some (files,cs))
     exact checks.mpr ⟨valid,files,reads,verify_iff.mpr
       ⟨p,cs,ast,xs,src,input,fit,parsed,lower,size,ok,rfl⟩⟩
 
-private theorem compiled (started : launch seed obs path = some (files,cs))
+/-- The cut after a successful compile is independent of the CPU that executed it. -/
+theorem Exact.compiled (started : launch seed obs path = some (files,cs))
     (src : From true files p) (input : Selected p cs) (parsed : Front.parse cs = some ast)
     (fit : Validated.WordsFit cs) (lower : lowerA (compile ast) = .ok xs)
     (size : xs.length * 4 ≤ 0xec000)
@@ -170,6 +171,23 @@ theorem reject_receipt (started : launch seed obs path = some (files,cs))
   cases Option.some.inj (started.symm.trans called)
   exact bad ⟨by rw [ok.parsed]; rfl,ok.fit⟩
 
+/-- Identical receipts imply identical effects on *all* names, not only
+when the service succeeds. Post-monitor RAM contents may otherwise differ. -/
+theorem Exact.agree {other} (a : Exact seed obs path cells) (b : Exact seed obs path other) :
+    attempt seed obs path cells t dir req = attempt seed obs path other t dir req := by
+  by_cases existsReceipt : ∃ file, receipt seed obs path t file = true
+  · obtain ⟨file,yes⟩ := existsReceipt
+    rw [a.granted _ _ _ _ yes,b.granted _ _ _ _ yes]
+  · have no := not_exists.mp existsReceipt
+    rw [a.denied _ _ _ no,b.denied _ _ _ no]
+
+/-- Any returning frontend rejection that cleared the form cursor must
+also reject stale transcripts, even if a different backend last wrote RAM. -/
+theorem Exact.cleared (started : launch seed obs path = some (files,cs))
+    (bad : ¬Admitted cs) (zero : cells LENW = 0) : Exact seed obs path cells := by
+  exact ⟨fun _ _ _ _ => (attempted started).trans (ProofGate.cleared zero),
+    fun _ _ _ _ yes => (reject_receipt started bad yes).elim⟩
+
 /-- The remaining compiler-side condition is *only* on raw Sys programs
 accepted at the scalar frontend. Raw Sys syntax errors, unrepresentable
 numerals, all named selections and failures before dispatch need no premise.
@@ -179,7 +197,7 @@ def Ordinary (seed : Artifact.Bytes) (obs : Observations) (path : Path) : Prop :
     p.source.language = 1 → Front.parse cs = some ast → Validated.WordsFit cs →
     ∃ xs, lowerA (compile ast) = .ok xs ∧ xs.length * 4 ≤ 0xec000
 
-private theorem lowered (domain : Ordinary seed obs path)
+theorem Ordinary.lowered (domain : Ordinary seed obs path)
     (started : launch seed obs path = some (files,cs)) (src : From true files p)
     (input : Selected p cs) (parsed : Front.parse cs = some ast) (fit : Validated.WordsFit cs) :
     ∃ xs, lowerA (compile ast) = .ok xs ∧ xs.length * 4 ≤ 0xec000 := by
@@ -213,21 +231,20 @@ theorem launch_exact {hw : World} (domain : Ordinary seed obs path)
   have slot := (LinuxSeed.verified_programs valid).1
   by_cases accepts : Admitted cs
   · obtain ⟨ast,parsed⟩ := Option.isSome_iff_exists.mp accepts.1
-    obtain ⟨xs,lower,size⟩ := lowered domain started src input parsed accepts.2
+    obtain ⟨xs,lower,size⟩ := domain.lowered started src input parsed accepts.2
     obtain ⟨data,img,v,n,b,final,codes,run,live,_,extracted,post⟩ :=
       execute src input parsed accepts.2 lower size counter allowed
     refine ⟨_,⟨data,img,v,n,b,final,slot,codes,run,live,rfl,fun no => (no accepts).elim⟩,
-      compiled started src input parsed accepts.2 lower size post,?_⟩
+      Exact.compiled started src input parsed accepts.2 lower size post,?_⟩
     intro t bytes pass
     obtain ⟨ok,rfl⟩ := (receipt_at started src input parsed accepts.2 lower size).mp pass
     have app := application_correct lower size
     exact ⟨extracted,p,ast,xs,⟨src,input,accepts.2,parsed,lower,size,ok,rfl⟩,app,
       app.live (image_fits size),post t⟩
-  · obtain ⟨data,img,v,n,b,final,codes,run,live,zero,cleared,denied⟩ := reject src input accepts counter allowed
+  · obtain ⟨data,img,v,n,b,final,codes,run,live,zero,cleared,_⟩ := reject src input accepts counter allowed
     refine ⟨_,⟨data,img,v,n,b,final,slot,codes,run,live,rfl,fun _ => ⟨zero,cleared⟩⟩,
-      ⟨fun t d r _ => (attempted started).trans (denied t d r),?_⟩,?_⟩
-    · exact fun _ _ _ _ pass => (reject_receipt started accepts pass).elim
-    · exact fun _ _ pass => (reject_receipt started accepts pass).elim
+      Exact.cleared started accepts zero,?_⟩
+    exact fun _ _ pass => (reject_receipt started accepts pass).elim
 
 /-- A malformed seed, unresolvable input, absent executable, bad plan or
 failed scalar selection cannot trigger staging, even with arbitrary stale
