@@ -31,7 +31,7 @@ theorem issue_frame (bank : Bank l f) (away : i < 9995 ∨ 9999 < i) :
     rw [← bank j (by omega) hi]; exact distinct (by omega)
   simp [ram,issue,XSt.set,X86.upd,ne]
 
-theorem Launch.entry (h : Launch l f x) (bounds : q.Bounds) (width : q.width = 1) :
+theorem Launch.entry_width (h : Launch l f x) (bounds : q.Bounds) (width : HostPacking.Width q.width) :
     Entry f q (issue f x q) ∧ word f (issue f x q) 9999 = q.dir.id := by
   have cmd : word f (issue f x q) 9999 = q.dir.id := by simp [word,issue,XSt.set,X86.upd]
   refine ⟨⟨h.page.read,h.df,?_,h.limit,h.base,?_,?_,?_,?_,?_⟩,cmd⟩
@@ -40,7 +40,13 @@ theorem Launch.entry (h : Launch l f x) (bounds : q.Bounds) (width : q.width = 1
   · simp [word,issue,XSt.set,X86.upd,slot,addr]
   · simp [word,issue,XSt.set,X86.upd,slot,addr]
   · simp [word,issue,XSt.set,X86.upd,slot,addr]
-  · unfold Request.Bounds LinuxSeed.hostWords at bounds; omega
+  · unfold Request.Bounds LinuxSeed.hostWords at bounds
+    unfold HostPacking.Width at width
+    omega
+
+theorem Launch.entry (h : Launch l f x) (bounds : q.Bounds) (width : q.width = 1) :
+    Entry f q (issue f x q) ∧ word f (issue f x q) 9999 = q.dir.id :=
+  h.entry_width bounds (.inl width)
 
 /-- Output evidence from the launcher, not the caller's predicted writes.
 The byte frame of `patch` also covers the unused lanes of the last word. -/
