@@ -61,7 +61,9 @@ def linkFrom (t : Table) (last k : Nat) : List (Cmd n) → Option (List Instr)
   | l :: ls => (l.link t last k).bind fun head =>
       (linkFrom t last (k + l.width) ls).map (head ++ ·)
 
-private theorem link_iff (l : Cmd n) (k : Nat) (room : k + l.width ≤ size p) :
+/-- A command's register table need not be the one used for computing
+layout. Linking uses only the row count and label fields of that layout. -/
+theorem link_iff {m : Nat} (l : Cmd m) (k : Nat) (room : k + l.width ≤ size p) :
     l.link (fields p) (size p) k = some code ↔
       (∀ x, l.uses = some x → x ∈ labels p) ∧ code = l.emit (target p) k := by
   unfold Cmd.link Cmd.emit

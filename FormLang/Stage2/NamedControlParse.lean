@@ -47,7 +47,7 @@ private theorem long {a : Test ns.length} (h : IfForm ns ts a x) : short ns.leng
 
 /-- The three dispatches cannot steal a scalar statement. In particular,
 `vectors` may be a scalar register, but `if` and `goto` may not. -/
-private theorem scalar_only (decl : Declared ns) {l : Line ns.length}
+private theorem scalar_only (decl : Table ns) {l : Line ns.length}
     (spell : erase ts = statement ns l) : short ns.length ts = none ∧ readIf ns ts = none := by
   have noColon : Token.sym 58 ∉ erase ts := by
     rw [spell]
@@ -56,7 +56,7 @@ private theorem scalar_only (decl : Declared ns) {l : Line ns.length}
     simp [ExprToken] at this
   have name (k : Bytes) (mem : Token.name k ∈ erase ts) : Register k := by
     rw [spell] at mem
-    exact decl.2.2.2 k ((statement_tokens ns l _ mem).resolve_left (by simp))
+    exact decl.2.2 k ((statement_tokens ns l _ mem).resolve_left (by simp))
   constructor
   · apply Option.eq_none_iff_forall_ne_some.mpr
     intro c ok
@@ -65,7 +65,7 @@ private theorem scalar_only (decl : Declared ns) {l : Line ns.length}
     · exact (name gotoKey (by simp [erase])).2.2.2 rfl
   · apply Option.eq_none_iff_forall_ne_some.mpr
     rintro ⟨a, x⟩ ok
-    obtain ⟨body, rfl, _⟩ := (readIf_iff decl.2.1 a x).mp ok
+    obtain ⟨body, rfl, _⟩ := (readIf_iff decl.1 a x).mp ok
     exact (name ifKey (by simp [erase])).2.2.1 rfl
 
 def readCmd (ns : Names) (ts : MarkedRow) : Option (Cmd ns.length) :=
@@ -75,7 +75,9 @@ def readCmd (ns : Names) (ts : MarkedRow) : Option (Cmd ns.length) :=
     | some (a, x) => some (.branch a x)
     | none => if gap ts then none else (readLine ns (erase ts)).map Cmd.scalar
 
-theorem readCmd_iff (decl : Declared ns) (c : Cmd ns.length) :
+/-- The line parser itself needs no positive scalar-count hypothesis.
+That separate check belongs to the scalar-only header. -/
+theorem readCmd_table_iff (decl : Table ns) (c : Cmd ns.length) :
     readCmd ns ts = some c ↔ Form ns ts c := by
   constructor
   · intro ok
@@ -84,22 +86,25 @@ theorem readCmd_iff (decl : Declared ns) (c : Cmd ns.length) :
     · rename_i h; cases ok
       rcases short_cases h with ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;> rfl
     · split at ok
-      · rename_i h; cases ok; exact (readIf_iff decl.2.1 _ _).mp h
+      · rename_i h; cases ok; exact (readIf_iff decl.1 _ _).mp h
       · split at ok
         · contradiction
         · rename_i h
           obtain ⟨l, read, rfl⟩ := Option.map_eq_some_iff.mp ok
-          exact ⟨Bool.eq_false_iff.mpr h, (readLine_iff decl.2.1 _ _).mp read⟩
+          exact ⟨Bool.eq_false_iff.mpr h, (readLine_iff decl.1 _ _).mp read⟩
   · cases c with
     | label x => rintro rfl; rfl
     | jump x => rintro rfl; rfl
     | branch a x =>
       intro form
-      rw [readCmd, long form, (readIf_iff decl.2.1 a x).mpr form]
+      rw [readCmd, long form, (readIf_iff decl.1 a x).mpr form]
     | scalar l =>
       rintro ⟨g, spell⟩
       obtain ⟨pair, control⟩ := scalar_only decl spell
-      rw [readCmd, pair, control, g, (readLine_iff decl.2.1 _ _).mpr spell]; rfl
+      rw [readCmd, pair, control, g, (readLine_iff decl.1 _ _).mpr spell]; rfl
+
+theorem readCmd_iff (decl : Declared ns) (c : Cmd ns.length) :
+    readCmd ns ts = some c ↔ Form ns ts c := readCmd_table_iff decl.2 c
 
 /-- Every nonempty line must be accounted for, and no line can expand
 to more than one command. -/
