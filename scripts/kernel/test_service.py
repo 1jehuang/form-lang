@@ -3,7 +3,7 @@
 Run with python3 -B scripts/kernel/test_service.py after build.sh. SIGKILL
 models loss of this service process, not host power or guardian failure.
 """
-from contextlib import closing, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 import ctypes
 import fcntl
 import io
@@ -214,6 +214,128 @@ class Accounts(unittest.TestCase):
 
     def test_interrupted_after_commit(self):
         self.interrupted_payment(True)
+
+    @contextmanager
+    def refused_before_send(self, paths):
+        with self.assertRaisesRegex(RuntimeError, 'incomplete resident transaction'):
+            with service.Session(paths) as session:
+                with patch.object(session.vm, '_send', wraps=session.vm._send) as tx:
+                    yield session
+                    tx.assert_not_called()
+                    self.assertFalse(session.live)
+                    # Retry after removing the fault, before closing this VM.
+                    with self.assertRaisesRegex(RuntimeError, 'not active'):
+                        session.submit({0: CALL})
+                    tx.assert_not_called()
+
+    def test_unpaid_grant_before_send(self):
+        paths = self.create(1)
+        with self.refused_before_send(paths) as session:
+            with patch.object(service, '_reserve', return_value=True) as reserve:
+                with self.assertRaises(RuntimeError):
+                    session.submit({0: CALL})
+                reserve.assert_called_once()
+        self.settled(paths[0], 0, 8)
+
+    def test_unpaid_second_grant_before_send(self):
+        a, b = self.create(2)
+        reserve = service._reserve
+
+        def skip_second(path, anchor, epoch, cost):
+            if path == b:
+                self.settled(a, 1, 7)
+                return True
+            return reserve(path, anchor, epoch, cost)
+
+        with self.refused_before_send([a, b]) as session:
+            with patch.object(service, '_reserve', side_effect=skip_second) as calls:
+                with self.assertRaises(RuntimeError):
+                    session.submit({0: CALL, 1: CALL})
+                self.assertEqual(calls.call_count, 2)
+        self.settled(a, 1, 7)
+        self.settled(b, 0, 8)
+
+    def test_equal_cost_substitution_before_send(self):
+        paths = self.create(1)
+        with self.refused_before_send(paths) as session:
+            batch = session.vm.batch
+
+            def substitute(packets):
+                altered = bytearray(packets[0])
+                altered[9] ^= 1  # Input only, same epoch, program and cost.
+                return batch({0: bytes(altered)})
+
+            with patch.object(session.vm, 'batch', side_effect=substitute) as attempted:
+                with self.assertRaises(RuntimeError):
+                    session.submit({0: CALL})
+                attempted.assert_called_once()
+        self.settled(paths[0], 1, 7)
+
+    def corrupted_account_before_send(self, offset):
+        paths = self.create(1)
+        with self.refused_before_send(paths) as session:
+            predict = session.vm._predict
+
+            def different(data, n, end):
+                reply = bytearray(predict(data, n, end))
+                reply[offset] ^= 1
+                return bytes(reply)
+
+            with patch.object(session.vm, '_predict', side_effect=different) as attempted:
+                with self.assertRaises(RuntimeError):
+                    session.submit({0: CALL})
+                attempted.assert_called_once()
+        self.settled(paths[0], 1, 7)
+
+    def test_predicted_epoch_before_send(self):
+        self.corrupted_account_before_send(19)
+
+    def test_predicted_balance_before_send(self):
+        self.corrupted_account_before_send(27)
+
+    def test_unsettled_grant_before_send(self):
+        path, = self.create(1)
+        target = Anchor(path)
+        initial = target.record.read_bytes()[:32]
+        publish = Anchor.publish
+        skipped = []
+
+        def omit_settlement(anchor, old, new):
+            if anchor.key == target.key and old == new:
+                skipped.append(new)
+                return
+            publish(anchor, old, new)
+
+        with self.refused_before_send([path]) as session:
+            with patch.object(Anchor, 'publish', omit_settlement):
+                with self.assertRaises(RuntimeError):
+                    session.submit({0: CALL})
+            self.assertEqual(len(skipped), 1)
+        with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True)) as db:
+            state = _state(db)
+        self.assertEqual(state[1:3], ('1', '7'))
+        self.assertEqual(skipped[0], target.digest(state))
+        self.assertEqual(target.record.read_bytes()[:64], initial + skipped[0])
+
+    def test_resettled_wrong_credit_before_send(self):
+        path, = self.create(1)
+        anchor = Anchor(path)
+        with self.refused_before_send([path]) as session:
+            batch = session.vm.batch
+
+            def extra_credit(packets):
+                # Keep the account and digest consistent, but refund one rate unit.
+                with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True)) as db, db:
+                    db.execute('UPDATE rate SET credit=credit+1 WHERE id=1')
+                    digest = anchor.digest(_state(db))
+                anchor.publish(digest, digest)
+                return batch(packets)
+
+            with patch.object(session.vm, 'batch', side_effect=extra_credit) as attempted:
+                with self.assertRaises(RuntimeError):
+                    session.submit({0: CALL})
+                attempted.assert_called_once()
+        self.settled(path, 1, 7)
 
     def test_disagreement_before_ack(self):
         paths = self.create(2)
