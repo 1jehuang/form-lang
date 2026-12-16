@@ -22,7 +22,7 @@ private theorem paid (b : Account) (q : Request) :
   simp only [charge, cost, Admission.decideRow, bankLayout]
   by_cases t : q.epoch = 2^64-1
   · simp [t]
-  simp only [t, false_or, if_false]
+  simp only [t, false_or, ite_false]
   repeat' split
   all_goals simp
 
