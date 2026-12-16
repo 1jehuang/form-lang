@@ -15,6 +15,7 @@ import FormLang.Architecture.ServiceResidentSharedRun
 import FormLang.Architecture.ServiceResidentEnrollRun
 import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
+import FormLang.Architecture.ServiceResidentDoneDrive
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -243,11 +244,47 @@ private def checkOuter (stopped : Enroll.S) (header : List UInt8) : IO Unit := d
 
 #print axioms checkOuter
 
+private def checkDone (stopped : Enroll.S) (ready data : Nat → UInt8) : IO Unit := do
+  let run := fun st => Done.drive st data (fun _ => none)
+  let m := stopped.base.m
+  let patch := fun (a v : Nat) =>
+    let mem := fun b => if b == a then v else m.mem b
+    { stopped with base := { stopped.base with m := { m with mem := mem } } }
+  let banner := "DONE".toUTF8.toList
+  let payload := banner ++ List.replicate 8 (0 : UInt8)
+  let finish := fun (s : Enroll.S) (st : Nat → UInt8) (n polls ax : Nat) (out : List UInt8) => do
+    let some t := run st (36+n) s | throw (IO.userError s!"DONE drive {n}")
+    let ram := t.base.m.mem
+    require s!"DONE return {n}" (t.pc == 0x1003da && t.ax == ax && t.sp == 0x11b020 &&
+      t.reads == stopped.reads+2+polls && t.rx == stopped.rx+2 && t.sent == stopped.sent ++ out &&
+      ram 0x11b400 == s.base.m.mem 0x11b400 && Prime.image ram 0xfffff == 0x5a)
+    for (r,j) in [3,5,12,13,14,15].zipIdx do
+      require s!"DONE restore {r}" ((Enroll.machine t).r r == Mask.slot s (0x58+8*j))
+    require s!"DONE terminal {n}" (run st 1 t).isNone
+  require "DONE initial count" (m.mem 0x11b400 == 0)
+  finish stopped ready 181 12 1 payload
+  let some early := run ready (36+180) stopped | throw (IO.userError "DONE short")
+  require "DONE before RET" (early.pc == 0x11e47a && early.sp == 0x11b018)
+  let tx := stopped.reads+2
+  finish stopped (fun i => if i == tx then 0x01 else ready i) (181+8) 13 1 payload
+  for (k,n) in [(0,17),(4,74),(5,88)] do
+    finish stopped (fun i => if i == tx+k then 0x23 else ready i) n (k+1) 0 (payload.take k)
+  -- Synthetic live word distinguishes all eight loads from a constant zero reply.
+  finish (patch 0x11b400 0x0807060504030201) ready 181 12 1 (banner ++ [1,2,3,4,5,6,7,8])
+  -- IN, load and OUT in each loop, success status, shared RET.
+  for pc in [0x11e9ae,0x11eb6d,0x11eb71,0x11eba2,0x11ebfd,0x11ec01,0x11ec0f,0x11e47a] do
+    let a := pc-pc%8
+    let bad := patch a (m.mem a ^^^ (0xff * 256^(pc%8)))
+    require s!"DONE mutation {pc}" (run ready (36+181) bad).isNone
+
+#print axioms checkDone
+
 -- Continue from the IO-marked READY cut, including both absolute UART cursors.
 private def checkMask (stopped : Enroll.S) : IO Unit := do
   let ready := fun i : Nat => if i >= stopped.reads then (0x21 : UInt8) else 0x23
   let bytes := fun (w i : Nat) => if i == stopped.rx then w.toUInt8
     else if i == stopped.rx+1 then (w/256).toUInt8 else 0xa5
+  checkDone stopped ready (bytes 0)
   let d := bytes 0x8001
   let mem := stopped.base.m.mem
   let old := mem 0x11afc8
