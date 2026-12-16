@@ -145,15 +145,31 @@ structure Packed (g : Buffer) (seed : Bytes) (m : Nat → Nat) (bs : Bytes) (z :
   run : Returns (image seed) (g.prepare m (bs.length/8)) z
   stable : Stable (g.prepare m (bs.length/8)) z
   padded : g.scratch.Padded z (bs.length/8) bs
+  patch : Patch g.layout (g.prepare m (bs.length/8)) z (addr 10000000) bs
 
 theorem run (verified : LinuxSeed.verify seed = true) (cand : HostFile.candidate m n = some bs)
     (h : g.Access m bs.length) : ∃ z, g.Packed seed m bs z := by
   obtain ⟨span,packed,_⟩ := candidate_span cand
   have copied := h.copied cand
   rw [←copied] at packed
-  obtain ⟨z,run,stable,pad⟩ := pack_window verified span (h.site cand) packed
+  have site := h.site cand
+  obtain ⟨z,run,stable,_,patch⟩ := pack verified site.entry rfl (measured_bounds span).1
+    (site.buffers span) packed
+  have pad := patch.padded rfl site.layout site.fits site.zero
   have narrow := (narrowOK_iff m).mp (HostFile.candidate_exact.mp cand).2.2.1
-  exact ⟨z,narrow,copied,run,stable,pad⟩
+  exact ⟨z,narrow,copied,run,stable,pad,patch⟩
+
+/-- The other inclusive last word is cleared before packing. It is outside
+both the command slots and all destination cells written by the command. -/
+theorem Packed.zero {z} (done : g.Packed seed m bs z) (short : bs.length ≤ 8388608)
+    (apart : Outside g.frame (g.atWord (12000000+bs.length/8))) :
+    z.m.mem (g.atWord (12000000+bs.length/8)) = 0 := by
+  rw [done.patch.frame,prepare_frame apart,clear,X86.upd,ite_eq_left rfl]
+  intro b lo hi eq
+  have clash := g.layout.distinct (a := addr (12000000+bs.length/8)) (b := b)
+    (by rw [addr_cell]; exact eq)
+  unfold addr Backend.X64.cell at *
+  omega
 
 end Buffer
 end FormLang.Stage2.ProofGate
