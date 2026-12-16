@@ -52,7 +52,7 @@ theorem consume_iff {pre bs rest : Bytes} : consume pre bs = some rest ↔ bs = 
     | nil => simp [consume]
     | cons y ys => by_cases e : x = y <;> simp [consume, ih, e, Ne.symm]
 
-private theorem fields_iff {read : Bytes → Option (α × Bytes)} {put : α → Bytes}
+theorem fields_iff {read : Bytes → Option (α × Bytes)} {put : α → Bytes}
     {fits : α → Prop} (field : ∀ {bs x tail}, read bs = some (x, tail) ↔ fits x ∧ bs = put x ++ tail)
     {is : List Nat} {xs : List (Nat × α)} {bs rest : Bytes} :
     readFields read is bs = some (xs, rest) ↔ xs.map Prod.fst = is ∧
@@ -83,7 +83,7 @@ def fits (a : Account) := a.epoch < 2^64 ∧ a.fuel < 2^64
 
 def putAccount (a : Account) := putLE 8 a.epoch ++ putLE 8 a.fuel
 
-private theorem account_iff {bs a rest} :
+theorem account_iff {bs a rest} :
     readAccount bs = some (a, rest) ↔ fits a ∧ bs = putAccount a ++ rest := by
   constructor
   · intro ok
