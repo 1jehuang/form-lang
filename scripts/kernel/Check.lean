@@ -13,6 +13,7 @@ import FormLang.Architecture.ServiceResidentHelloRun
 import FormLang.Architecture.ServiceResidentFrontView
 import FormLang.Architecture.ServiceResidentSharedRun
 import FormLang.Architecture.ServiceResidentEnrollRun
+import FormLang.Architecture.ServiceResidentFabricPrefix
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -158,7 +159,7 @@ private def primeMutation (s : Prime.S) (pc n : Nat) : IO Unit := do
   require s!"prime mutation at {pc}" (Prime.run n {s with mem := m}).isNone
 
 -- Continue the development guest projection on the accepted nonce's live RAM.
-private def checkEnroll (ok : Nonce.S) : IO Unit := do
+private def checkEnroll (x : FormLang.Backend.X64.XSt) (ok : Nonce.S) : IO Unit := do
   let start := Enroll.start ok
   let ready := fun _ : Nat => (0x21 : UInt8)
   let data := fun (mask i : Nat) => if i < 10 then (mask / 256^(i-8)).toUInt8 else i.toUInt8
@@ -173,17 +174,43 @@ private def checkEnroll (ok : Nonce.S) : IO Unit := do
   let advance := fun (n : Nat) (t : Enroll.S) => do
     let some u := Enroll.run ready d n t | throw (IO.userError s!"enroll {t.pc}+{n}")
     pure u
+  let [wr, walk, _, _, _, rd] := ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "enroll events")
+  let run := Enroll.Fabric.run x false ready d
   let mutate := fun (t : Enroll.S) (a : Nat) => do
     let m := t.base.m
     let mem := fun p => if p == a - a%8 then m.mem p ^^^ (256^(a%8)) else m.mem p
     let bad := {t with base := {t.base with m := {m with mem}}}
     require s!"enroll mutation {a}" (t.pc == a && (Enroll.run ready d 1 bad).isNone)
+    if a == 0x11e34f then
+      require "fabric mutated MOV" (run [.io wr, .cpu] (.header bad)).isNone
   let failAt := fun (t : Enroll.S) (n : Nat) => do
     let some u := Enroll.run (fun _ => 0x23) d n t | throw (IO.userError "enroll error")
     require "enroll error RET" (returned u && u.rx == t.rx && u.reads == t.reads+1 &&
       u.sent == t.sent && u.base.m.mem 0x11b808 == t.base.m.mem 0x11b808)
   let key ← advance 52 start
   mutate key 0x11e34f
+  let checkCut := fun (v : Enroll.S) (pending : Bool) => do
+    let state := Enroll.State.header v
+    let ram := Enroll.Fabric.memory state
+    require s!"fabric key pending={pending}" (Enroll.cursor state == 11 && v.reads == key.reads &&
+      v.pc == (if pending then 0x11e34f else 0x11e353) &&
+      Enroll.Fabric.latch state == (if pending then some (d 10) else none) &&
+      ram 0xfffff == 0x5a && ram 0x11b800 == (if pending then 0xbe else d 10))
+    for a in [0x11b801, 0x11b807, 0x11b808, 0x11b810, 0x11b8ff] do
+      require s!"fabric dirty bank {a}" (ram a == Prime.image ok.base.m.mem a)
+  let some (.header pending, [.written]) := run [.io wr, .io walk] (.header key)
+    | throw (IO.userError "fabric pending walk")
+  checkCut pending true
+  for a in [0x103000, 0x104000, 0x105008, 0x106008] do
+    require s!"fabric accessed {a}" (Enroll.Fabric.memory (.header key) a == 7 &&
+      Enroll.Fabric.memory (.header pending) a == 0x27)
+  for before in [true, false] do
+    let q : List ServiceResidentBus.Pulse := if before then [.io wr, .cpu, .io rd]
+      else [.cpu, .io wr, .io rd]
+    let some (.header v, [.written, .read (.ok 0x5a)]) := run q (.header key)
+      | throw (IO.userError s!"fabric MOV replies {before}")
+    checkCut v false
   let fuel ← advance (173-52) key
   mutate fuel 0x11e304
   -- Three fuel bytes committed. A line error must not consume a fourth.
@@ -206,6 +233,10 @@ private def checkEnroll (ok : Nonce.S) : IO Unit := do
   require "enroll handoff" (t.pc == 0x11e428 && t.cx == 1 && t.sp == 0x11af90 &&
     t.r15 == mask && t.rx == 10+16*owners.length && t.reads == ok.reads+15+16*owners.length &&
     t.sent == ok.sent ++ "READY".toUTF8.toList ++ nonce && (Enroll.run ready d 1 t).isNone)
+  let some (.header stopped, [.written, .read (.ok 0x5a)]) := run [.io wr, .io rd] (.header t)
+    | throw (IO.userError "fabric handoff IO")
+  require "fabric handoff stop" (stopped.pc == 0x11e428 && stopped.rx == t.rx &&
+    Enroll.Fabric.memory (.header stopped) 0xfffff == 0x5a && (run [.cpu] (.header stopped)).isNone)
   for (i,r) in [3,5,12,13,14,15].zipIdx do
     require s!"enroll spill {i}" (mem (t.sp+0x58+8*r) == ok.base.r i % 2^64)
   for a in [0x11b7f8,0x11b900,0x11b408,0x11b018] do
@@ -287,7 +318,7 @@ private def checkNonce (x : FormLang.Backend.X64.XSt) (e : Prime.S) (done : Hell
   require "nonce before endpoint" (early.pc == 0x11e263 && !early.zf)
   let some ok := Nonce.run ready data 1 early | throw (IO.userError "nonce 115")
   require "nonce ready" (accepted ok && ok.reads == 15)
-  checkEnroll ok
+  checkEnroll x ok
   require "nonce 116" (Nonce.run ready data 1 ok).isNone
   let some zero := Nonce.run ready (fun _ => 0) 117 s | throw (IO.userError "nonce 117")
   require "nonce zero" (returned zero && zero.reads == 15 && zero.rx == 8 && word zero == 0)
@@ -334,7 +365,7 @@ private def checkHello (x : FormLang.Backend.X64.XSt) (e : Prime.S) : IO Unit :=
 private def checkPrime (b : ByteArray) : IO Unit := do
   let ram := busLoad b (fun _ => 0xa5)
   let mem := fun a =>
-    if a == 0x11b408 then 0xdeadbeefcafebabe
+    if a == 0x11b408 || (0x11b800 ≤ a && a < 0x11b900) then 0xdeadbeefcafebabe
     else if (0x5ffff8 ≤ a ∧ a ≤ 0x601000) ∨ (0x11b010 ≤ a ∧ a ≤ 0x11b020) then
       0xdeadbeef00000000 + a
     else BootByteWalk.readLE ram a 8
