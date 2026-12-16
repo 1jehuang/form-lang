@@ -183,4 +183,23 @@ theorem Call.returns (path : Call k s j u r c) (ready : Ready s d)
     have i := intern q.ready build (by omega) (by omega)
     exact returned_miss ok go miss room l q i
 
+/-- The queried key really is present after a `hit` or `remember`. No
+non-collision premise for any nested call. Only the outer dispatch is
+required to take the memo branch rather than skip or visit a variable. -/
+theorem Returned.remembered (post : Returned k s (.rewrite x) u r d)
+    (memo : Sound Done s) (go : route s.mem lift (.rewrite x) = .memo) :
+    lookup u.mem x = some r := by
+  cases post.path with
+  | ret _ via _ | tail _ via _ =>
+    have impossible := go.symm.trans via
+    contradiction
+  | hit _ _ eq => exact eq
+  | @miss k s t u v x _ a b r valid _ _ room left right join =>
+    have l := left.erase (memo.other done_stable (Other.save room _ _))
+    have q := right.erase (l.cache.other done_stable (Other.left room _ _))
+    have i := join.erase q.cache
+    obtain ⟨_,_,_,_,_,writes⟩ := nested_return b r room valid.node l.keeps q.keeps i.keeps
+    rw [finish,writes]
+    simp only [lookup_publish valid.node valid.node,ite_true]
+
 end FormLang.Stage2.TermHeap

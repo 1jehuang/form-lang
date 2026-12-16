@@ -37,7 +37,7 @@ theorem IndexWord.range (h : IndexWord n a) :
   · unfold Heads addr at e; omega
   · unfold link addr at e; omega
 
-private theorem IndexWord.apart (h : IndexWord n a) (hi : i < capacity) (d : Nat)
+theorem IndexWord.apart (h : IndexWord n a) (hi : i < capacity) (d : Nat)
     (hd : d ≤ 2 ∨ d = 5) : a ≠ addr i+d := by
   rcases h with bank|⟨j,_,e⟩
   · exact bank.separate hi (by omega)
