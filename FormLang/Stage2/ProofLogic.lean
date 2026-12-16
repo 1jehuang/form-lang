@@ -12,7 +12,7 @@ open ProofSource LogicCheck LogicLedger
 -- Guess labels by walking the expected syntax and the published addresses
 -- together. The checker, not this walk, validates tags, sharing and indices.
 -- In particular, specialize every row from the *claimed* binder body.
-private def children (w : Frame) (p : Nat) (f : Formula) : Certificate :=
+def children (w : Frame) (p : Nat) (f : Formula) : Certificate :=
   match triple w p, f with
   | some (_,a,b), .imp x y | some (_,a,b), .conj x y => [(a,x), (b,y)]
   | some (_,a,_), .indexed name _ => [(a,.atom name)]
@@ -24,7 +24,7 @@ private def children (w : Frame) (p : Nat) (f : Formula) : Certificate :=
 -- At most two edges per visited triple plus one per published table cell.
 -- Keep just the first label at a shared address. An inconsistent later use
 -- will fail nodeOK at its parent.
-private def collect (w : Frame) : Nat → Certificate → Certificate → Certificate
+def collect (w : Frame) : Nat → Certificate → Certificate → Certificate
   | _, [], done => done
   | 0, _, _ => []
   | fuel+1, (p,f) :: rest, done =>

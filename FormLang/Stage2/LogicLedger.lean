@@ -50,7 +50,7 @@ that can appear when dropping X. This makes the private head distinct from
 all user names and ledger keys, without assuming any freshness of the input.
 -/
 
-private inductive Key where
+inductive Key where
   | unit | head | user (p : Nat) | ledger (path : List Nat)
   deriving DecidableEq
 
@@ -65,9 +65,9 @@ private def Expr.keys (more : α → List Key) : Expr α → List Key
   | .imp a b | .conj a b => a.keys more ++ b.keys more
 
 private def binderKeys : Binder → List Key := Expr.keys (fun p => [.user p])
-private def keys : Statement → List Key := Expr.keys binderKeys
+def keys : Statement → List Key := Expr.keys binderKeys
 private def pool (ks : List Key) := Key.unit :: Key.head :: (ks ++ ks.map Key.tail)
-private def intern (ks : List Key) (k : Key) := (pool ks).idxOf k
+def intern (ks : List Key) (k : Key) := (pool ks).idxOf k
 private def readKey (ks : List Key) (i : Nat) := (pool ks)[i]?.getD .unit
 
 private theorem read_intern {ks : List Key} {k : Key} (mem : k ∈ pool ks) :
@@ -101,31 +101,31 @@ with X and never repeats it. This includes occurrences below `forall`. -/
 def admissible (x : Nat) (s : Statement) : Bool :=
   (keys s).any (Key.mentions x) && (keys s).all (Pass.allowed (.nil x))
 
-private structure Ops (β : Type) where
+structure Ops (β : Type) where
   atom : Nat → β
   imp : β → β → β
   conj : β → β → β
 
-private def Ops.base (o : Ops β) (ks : List Key) : List Nat → β
+def Ops.base (o : Ops β) (ks : List Key) : List Nat → β
   | [] => let u := o.atom (intern ks .unit); o.imp u u
   | y :: ys => o.atom (intern ks (.ledger (y :: ys)))
 
-private def Ops.expand (o : Ops β) (ks : List Key) (m : Pass) (path : List Nat) : β :=
+def Ops.expand (o : Ops β) (ks : List Key) (m : Pass) (path : List Nat) : β :=
   match m, path with
   | .nil x, y :: ys => if y = x then o.base ks ys else o.base ks path
   | .cons x, y :: _ =>
     if y = x then o.conj (o.atom (intern ks .head)) (o.base ks path) else o.base ks path
   | _, _ => o.base ks path
 
-private def Expr.lower (o : Ops β) (ks : List Key) (m : Pass) (more : α → β) : Expr α → β
+def Expr.lower (o : Ops β) (ks : List Key) (m : Pass) (more : α → β) : Expr α → β
   | .name p => o.atom (intern ks (.user p))
   | .ledger path => o.expand ks m path
   | .extra a => more a
   | .imp a b => o.imp (a.lower o ks m more) (b.lower o ks m more)
   | .conj a b => o.conj (a.lower o ks m more) (b.lower o ks m more)
 
-private def formulaOps : Ops Formula := ⟨.atom, .imp, .conj⟩
-private def bodyOps : Ops Body := ⟨.atom, .imp, .conj⟩
+def formulaOps : Ops Formula := ⟨.atom, .imp, .conj⟩
+def bodyOps : Ops Body := ⟨.atom, .imp, .conj⟩
 
 def translate (m : Pass) (s : Statement) : Formula :=
   let ks := keys s
