@@ -167,6 +167,22 @@ def Stat.fields (s : Stat) (z : Returned s.reply) : Fields :=
 def Stat.next (s : Stat) (z : Returned s.reply) : Cursor :=
   if z.value = 0 then s.unpack.next z else z.next
 
+/-- The modeled stat unpack writes only its argument slots and the single
+mode destination, even if the 32-bit field is malformed. -/
+theorem Stat.unpack_frame (s : Stat) (z : Returned s.reply) {i : Nat}
+    (sep : Outside s.reply.frame i) (dst : i ≠ s.phys (addr 55000)) :
+    (s.unpack.next z).x.m.mem i = z.x.m.mem i := by
+  simp only [Gap.next, Stat.unpack, mode_patch, X86.upd, ite_eq_right dst]
+  exact modeSlots_keep (fun j lo hi => sep j (by omega) hi) _
+
+theorem Stat.next_frame (s : Stat) (z : Returned s.reply) {i : Nat}
+    (sep : Outside s.reply.frame i) (dst : i ≠ s.phys (addr 55000)) :
+    (s.next z).x.m.mem i = z.x.m.mem i := by
+  unfold next
+  split
+  · exact s.unpack_frame z sep dst
+  · rfl
+
 theorem mode_word (w : Nat) : HostPacking.unpack 4 (Backend.Rv64.le w 4) 1 = [w % 2^32] := by
   have low : w % 256^4 < 256^4 := Nat.mod_lt _ (by decide)
   have enc : HostPacking.pack 4 [w % 256^4] = some (Backend.Rv64.le w 4) :=
