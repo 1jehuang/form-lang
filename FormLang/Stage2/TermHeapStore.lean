@@ -20,15 +20,15 @@ open TermMemo TermCompact Isa
 
 variable {s : World} {tr : Triple} {a i n k p lift : Nat}
 
-private def put3 (m : Mem) (p : Nat) (tr : Triple) :=
+def put3 (m : Mem) (p : Nat) (tr : Triple) :=
   upd (upd (upd m p tr.tag) (p+1) tr.a) (p+2) tr.b
 
-private def bucketOf (tr : Triple) := bucket ⟨tr.tag,tr.a,tr.b,0⟩
+def bucketOf (tr : Triple) := bucket ⟨tr.tag,tr.a,tr.b,0⟩
 
-private def linked (s : World) (tr : Triple) :=
+def linked (s : World) (tr : Triple) :=
   install (put3 s.mem (addr s.len) tr) s.len (bucketOf tr) (min s.len 25000)
 
-private def variableSlot (m : Mem) (slots : Nat) (tr : Triple) (p : Nat) : Mem :=
+def variableSlot (m : Mem) (slots : Nat) (tr : Triple) (p : Nat) : Mem :=
   if tr.tag ≠ 1 then m else
   if tr.a ≥ slots then m else upd m (75000+tr.a) p
 
@@ -61,7 +61,7 @@ private theorem Protected.other {u : World} (top : k ≤ 2500100) (grow : s.len 
   rintro _ ⟨i,hi,_,rfl⟩ d hd
   exact frame _ (.inr ⟨i,hi,d,hd,rfl⟩)
 
-private theorem bank (args : Admissible n (.intern tr)) : Bank n (bucketOf tr) := by
+theorem Admissible.bank (args : Admissible n (.intern tr)) : Bank n (bucketOf tr) := by
   have bound := args.1
   unfold bucketOf bucket
   dsimp only
@@ -97,8 +97,8 @@ private theorem linked_frame (args : Admissible s.len (.intern tr)) (room : s.le
   have range := h.range
   have apart : a ≠ bucketOf tr := by
     rcases h with small | ⟨i,hi,d,hd,rfl⟩
-    · have := (bank args).bounds (Nat.le_of_lt room); omega
-    · exact (bank args).separate (by omega) (by omega) |>.symm
+    · have := args.bank.bounds (Nat.le_of_lt room); omega
+    · exact args.bank.separate (by omega) (by omega) |>.symm
   have excluded : a ≠ link s.len ∧ a ≠ addr s.len+4 := by
     rcases h with small | ⟨i,hi,d,hd,rfl⟩ <;> unfold link addr <;> omega
   unfold link at excluded
