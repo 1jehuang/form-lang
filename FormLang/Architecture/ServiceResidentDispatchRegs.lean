@@ -58,21 +58,31 @@ private theorem issued (x : XSt) (i : Nat) :
   unfold issue
   cases choose x i <;> exact ⟨rfl,rfl,rfl,rfl⟩
 
+/-- A completed invocation restores the caller registers from the handoff input. -/
+theorem invoke_regs {ram q x c device u z out n y}
+    (hand : ServiceResidentStage.Handoff q x c)
+    (e : Preemption.Invocation ram q c device u z out n)
+    (result : ServiceResidentReset.Complete q x c out y) :
+    let v := ServicePilotRestoreRaw.raw y c.m.mem
+    v.r RSP = x.r RSP ∧ v.r 13 = x.r 13 ∧ v.r 5 = x.r 5 ∧ v.r 14 = x.r 14 := by
+  obtain ⟨a,b,h⟩ := stageRegs hand.path .test
+  have m : out.r 13 = c.r 13 := e.result.regs 2 (by decide)
+  have o : out.r 5 = c.r 5 := e.result.regs 5 (by decide)
+  have saved : out.r 14 = c.r 14 := e.result.regs 1 (by decide)
+  have prime : (ServiceResidentReset.prime out).r = out.r := fillRegs out _
+  change y.r RSP = _ ∧ y.r 13 = _ ∧ y.r 5 = _ ∧ y.r 14 = _
+  rw [result.sp,result.post.regs 13 (by decide),result.post.regs 5 (by decide),
+    result.post.regs 14 (by decide),prime,m,o,saved,a,b,h]
+  exact ⟨rfl,rfl,rfl,rfl⟩
+
 private theorem runRegs {ram x i device d r y k} (path : Run ram x i device d r y k) :
     y.r RSP = x.r RSP ∧ y.r 13 = x.r 13 ∧ y.r 5 = x.r 5 ∧ y.r 14 = x.r 14 := by
   cases path with
   | reject | cancel => exact issued x i
-  | @invoke q c u z out n y hand e result =>
+  | invoke hand e result =>
     obtain ⟨sp,mask,owner,failure⟩ := issued x i
-    obtain ⟨a,b,h⟩ := stageRegs hand.path .test
-    have m : out.r 13 = c.r 13 := e.result.regs 2 (by decide)
-    have o : out.r 5 = c.r 5 := e.result.regs 5 (by decide)
-    have saved : out.r 14 = c.r 14 := e.result.regs 1 (by decide)
-    have prime : (ServiceResidentReset.prime out).r = out.r := fillRegs out _
-    change y.r RSP = _ ∧ y.r 13 = _ ∧ y.r 5 = _ ∧ y.r 14 = _
-    rw [result.sp,result.post.regs 13 (by decide),result.post.regs 5 (by decide),
-      result.post.regs 14 (by decide),prime,m,o,saved,a,b,h]
-    exact ⟨sp,mask,owner,failure⟩
+    obtain ⟨a,b,g,h⟩ := invoke_regs hand e result
+    exact ⟨a.trans sp,b.trans mask,g.trans owner,h.trans failure⟩
 
 /-- The projected service preserves the controller stack pointer, live mask
 and owner index exactly, without range assumptions on the incoming registers. -/
@@ -85,6 +95,7 @@ theorem Run.caller {ram x i device d r y k} (path : Run ram x i device d r y k) 
 theorem Run.failureReg {ram x i device d r y k} (path : Run ram x i device d r y k) :
     y.r 14 = x.r 14 := (runRegs path).2.2.2
 
+#print axioms invoke_regs
 #print axioms Run.caller
 #print axioms Run.failureReg
 end FormLang.Architecture.ServiceResidentWitnessElf.Admission
