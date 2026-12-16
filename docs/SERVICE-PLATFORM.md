@@ -531,6 +531,13 @@ initialization take exactly 1,419 steps up to the first greeting instruction.
 The proof passes the resulting memory to both resident continuations. This
 is not a physical time bound or a proof of the entire controller.
 
+At 02:19 UTC on December 16, 2026, the [linked greeting](RESIDENT.md#linked-greeting)
+through `97e3a41` audited 9,899 declarations across 381 modules. All 59 tests
+passed and all 105,928 resident bytes matched. The projected trace now runs
+from the same CALL to the first nonce instruction, or through RET and the
+refusal debug OUT if the greeting fails. This adds no hardware timing or
+whole-controller guarantee.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

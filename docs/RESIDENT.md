@@ -194,6 +194,30 @@ feeds that same RAM to early header handling or the valid header and callee
 spills. Neither branch needs another CALL or ring installation. These are
 projected state equalities, not execution of every later C instruction.
 
+### Linked greeting
+
+[Grant.execute_serial](../FormLang/Architecture/ServiceResidentReview.lean)
+uses that same boot for every controller input, status stream and receive
+tape. It guarantees a receipt for each supported turn horizon. For **every**
+receipt, [Hello.linked](../FormLang/Architecture/ServiceResidentHello.lean)
+runs the UART greeting from the installed ring and actual return slot.
+The status reads start at sample zero. A line error takes priority over a
+ready bit. One million consecutive misses on any byte also cause refusal.
+
+* Success writes exactly `FORM16\n`, then reaches nonce intake at `0x11e21d`.
+  Counting from the controller CALL, this takes **1,517 to 56,001,461**
+  modeled instructions, including scheduler setup.
+* Failure accounts for the entire receipt: a strict prefix of the greeting,
+  no RX bytes and no later samples. The near RET enters the [refusal cleanup](#linked-terminal-cleanup)
+  and reaches its first debug OUT in **21,950 to 56,021,982** instructions
+  from the same CALL, including 20,523 cleanup steps.
+
+[Both upper bounds are attained](../FormLang/Architecture/ServiceResidentHello.lean)
+with seven million status samples. Every [instruction cut](../FormLang/Architecture/ServiceResidentHelloTimeline.lean)
+resumes without reinitializing state, and changing samples not yet read
+cannot change that cut. These are fixed-model instruction counts, not
+elapsed time, a delivery guarantee or execution of the rest of the controller.
+
 ### Arbitrary received bytes
 
 [`Raw.execute`](../FormLang/Architecture/ServiceResidentRaw.lean) (commit
@@ -528,7 +552,11 @@ The [startup fixture](../scripts/kernel/Check.lean) seeds dirty words and
 checks every scheduler word after clearing and linking, the saved return
 address, four sentinels and the cuts at 1,418, 1,419 and 1,420. Separate
 mutations of the CALL, clear-loop branch and link store block the expected
-execution. This tests the decoder and projection on the pinned ELF.
+execution. The greeting starts from that fixture's actual endpoint. It
+checks 97, 98 and 99 steps with an always-ready port, 106 with one miss,
+and a line error on sample three that returns after sending only `FO`.
+Changing the IN opcode blocks the run. Changing the first data byte changes
+the transmitted greeting. These are tests of the pinned ELF projection.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the
