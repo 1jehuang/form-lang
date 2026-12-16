@@ -92,4 +92,28 @@ theorem file_sound {data : Artifact.Bytes} (ok : translate (Artifact.codes data)
   intro mem
   exact Nat.lt_irrefl 0 (bytes _ (List.mem_map_of_mem (f := UInt8.toNat) mem)).1
 
+/-! ## RV64 guest controls
+
+These are the two complete prefix/text pairs and two count pairs read
+from the deployed `registers-seed` guest. The forward jump lands at the
+terminal label after the eight slots, not one compact instruction later.
+-/
+namespace Cases
+
+private def bytes (s : String) := s.toList.map Char.toNat
+private def fences (count : Nat) := (List.replicate count (bytes "\n5 0 0 0")).flatten
+
+theorem vector_only : translate (bytes "registers\nvectors a\na=a+a") =
+    some ([16,1,0,0, 22,0,0,0], bytes "A 12" ++ fences 12) := by decide +kernel
+
+theorem crossing_load : translate (bytes "registers x\nvectors a\ngoto e\na=[x]\ne:") =
+    some ([16,1,0,0, 20,0,0,0], bytes "A 20" ++ fences 11 ++ bytes "\n7 0 9 0" ++ fences 8) := by
+  decide +kernel
+
+theorem split_shift : status (bytes "registers x\nvectors a\na=a< <a") = (0, 0) := by decide +kernel
+
+theorem undefined_label : status (bytes "registers x\nvectors a\na=1\ngoto absent") = (8, 0) := by
+  decide +kernel
+
+end Cases
 end FormLang.Stage2.NamedVector
