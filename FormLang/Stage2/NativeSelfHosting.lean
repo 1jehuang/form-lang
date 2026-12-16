@@ -56,7 +56,8 @@ theorem compile_recorded {data file : Artifact.Bytes} (span : Artifact.input dat
   refine ⟨_,_,n,v,img,decode_image lower (by rw [len]; decide),decoded_steps exec,
     fetch_map_ecall halt,form.transfer ?_,(output_eq rel (Nat.le_refl _) bound).2.trans pub.2,?_⟩
   · intro i _ hi
-    exact rel.mem i (Nat.lt_trans hi (by decide : NativePass.table < Resource.memoryEnd))
+    have top := Nat.lt_of_le_of_lt hi form.table_lt_elf
+    exact rel.mem i (Nat.lt_trans top (by decide : NativeElf.base - 1 < Resource.memoryEnd))
   have length : data.length = cs.length := by simp [cs,Artifact.codes]
   intro prior stage r
   rw [NativePublication.finish_target rel (Nat.le_refl _) bound,length,commit prior stage r]

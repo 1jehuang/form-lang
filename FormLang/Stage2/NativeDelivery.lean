@@ -132,8 +132,9 @@ theorem Recorded.ram {C b v} (r : Recorded C (targetMemory GP_VA v)) (rel : Corr
   apply r.transfer
   intro i lo hi
   have low : 0x1200 ≤ LENW := by decide
-  have high : NativePass.table < 0x1000000 := by decide
-  exact rel i ⟨by omega, .inr (by omega)⟩
+  have top := Nat.lt_of_le_of_lt hi r.table_lt_elf
+  have high : NativeElf.base - 1 < 0x1000000 := by decide
+  exact rel i ⟨Nat.lt_trans top high, .inr (Nat.le_trans low lo)⟩
 
 /-- The hosted quotation omits 5120 words. This coincides with the loader's
 one-page ELF header and four pages of monitor and page tables. -/

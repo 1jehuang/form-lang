@@ -149,22 +149,30 @@ def PackageRun (xs : List RInstr) (t : MSt) :=
     let code := compile (Sys.gen NativeElf.package alloc)
     Steps code 0 s code.length t c
 
-/-- The final image at the host's ISA port has both the exact cursor and
-every original record. The bound allows transfer across memory views. -/
+/-- The final image retains the ISA cursor and records and the first pass's
+absolute slot addresses, including the address of the terminal ECALL. -/
 structure Recorded (C : List Instr) (m : Nat → Nat) : Prop where
   cursor : m LENW = OUT + 4*C.length
   words : At m OUT (assemble C)
   fits : C.length ≤ NativePass.maxRecords
+  layout : ∀ k, k ≤ C.length → m (NativePass.table + k) = NativePass.payload + start C k
+
+theorem Recorded.table_lt_elf {C m} (h : Recorded C m) :
+    NativePass.table + C.length < NativeElf.base - 1 :=
+  Nat.lt_of_le_of_lt (Nat.add_le_add_left h.fits _) NativePass.layout.2.1
 
 theorem Recorded.transfer {C m v} (h : Recorded C m)
-    (same : ∀ i, LENW ≤ i → i < NativePass.table → v i = m i) : Recorded C v := by
-  refine ⟨(same LENW (Nat.le_refl _) (by decide)).trans h.cursor, ?_, h.fits⟩
-  intro i hi
-  rw [assemble_length] at hi
-  have room := h.fits
-  have cap : OUT + 4 * NativePass.maxRecords ≤ NativePass.table := by decide
+    (same : ∀ i, LENW ≤ i → i ≤ NativePass.table + C.length → v i = m i) : Recorded C v := by
   have lo : LENW ≤ OUT := by decide
-  exact (same _ (by omega) (by omega)).trans (h.words _ (by rwa [assemble_length]))
+  have cap := NativePass.layout.1
+  refine ⟨(same LENW (Nat.le_refl _) (by omega)).trans h.cursor, ?_, h.fits, ?_⟩
+  · intro i hi
+    have room := h.fits
+    have word := h.words i hi
+    rw [assemble_length] at hi
+    exact (same _ (by omega) (by omega)).trans word
+  · intro k hk
+    exact (same _ (by omega) (Nat.add_le_add_left hk _)).trans (h.layout k hk)
 
 /-- The native passes retain the original Form ISA even after the compiler
 has installed the complete ELF in the other buffer. -/
@@ -195,12 +203,12 @@ theorem body_recorded {p : Stmt} {xs : List RInstr} (ok : lowerA (compile p) = .
     rw [ite_eq_left valid] at keep
     have saved : Recorded (compile p) a.mem := ⟨by
       rw [mem,NativePass.image_frame _ _ _ _ _ (.inl (by decide)) (.inl (by decide))]
-      exact len, prepared.input, fits⟩
+      exact len, prepared.input, fits, prepared.lookup⟩
     apply saved.transfer
     intro i _ hi
-    have top : NativePass.table < NativeElf.base-1 := by decide
-    have sep : NativePass.table < NativePass.payload := by decide
-    rw [keep.2 i (.inl (by omega)), frame _ (.inl (by omega))]
+    have top := Nat.lt_of_le_of_lt hi saved.table_lt_elf
+    have sep : NativeElf.base - 1 < NativePass.payload := by decide
+    rw [keep.2 i (.inl top), frame _ (.inl (Nat.lt_trans top sep))]
   · rw [payload_layout.2.1] at cursor image
     exact ⟨b,_,_,cursor,by rw [List.length_map]; omega,
       by rw [List.length_map]; unfold NativeElf.maxWords; omega,image,last⟩
