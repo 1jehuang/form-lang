@@ -12,6 +12,7 @@ import FormLang.Architecture.ServiceResidentPrimeHandoff
 import FormLang.Architecture.ServiceResidentHelloRun
 import FormLang.Architecture.ServiceResidentFrontView
 import FormLang.Architecture.ServiceResidentSharedRun
+import FormLang.Architecture.ServiceResidentEnrollRun
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -156,6 +157,71 @@ private def primeMutation (s : Prime.S) (pc n : Nat) : IO Unit := do
   let m := fun a => if a == pc - pc%8 then s.mem a ^^^ (256^(pc%8)) else s.mem a
   require s!"prime mutation at {pc}" (Prime.run n {s with mem := m}).isNone
 
+-- Continue the development guest projection on the accepted nonce's live RAM.
+private def checkEnroll (ok : Nonce.S) : IO Unit := do
+  let start := Enroll.start ok
+  let ready := fun _ : Nat => (0x21 : UInt8)
+  let data := fun (mask i : Nat) => if i < 10 then (mask / 256^(i-8)).toUInt8 else i.toUInt8
+  let returned := fun t : Enroll.S => t.pc == 0x1003da && t.sp == 0x11b020 &&
+    t.ax == 0 && t.bp == start.bp && (Enroll.run ready (data 0) 1 t).isNone
+  let some zero := Enroll.run ready (data 0) 44 start | throw (IO.userError "empty mask")
+  require "empty mask RET" (returned zero && zero.rx == 10 && zero.sent == ok.sent)
+  let nonce := (List.range 8).map fun i => Prime.image ok.base.m.mem (0x11b408+i)
+  let mask := 0x8001
+  let owners : List Nat := [0,15]
+  let d := data mask
+  let advance := fun (n : Nat) (t : Enroll.S) => do
+    let some u := Enroll.run ready d n t | throw (IO.userError s!"enroll {t.pc}+{n}")
+    pure u
+  let mutate := fun (t : Enroll.S) (a : Nat) => do
+    let m := t.base.m
+    let mem := fun p => if p == a - a%8 then m.mem p ^^^ (256^(a%8)) else m.mem p
+    let bad := {t with base := {t.base with m := {m with mem}}}
+    require s!"enroll mutation {a}" (t.pc == a && (Enroll.run ready d 1 bad).isNone)
+  let failAt := fun (t : Enroll.S) (n : Nat) => do
+    let some u := Enroll.run (fun _ => 0x23) d n t | throw (IO.userError "enroll error")
+    require "enroll error RET" (returned u && u.rx == t.rx && u.reads == t.reads+1 &&
+      u.sent == t.sent && u.base.m.mem 0x11b808 == t.base.m.mem 0x11b808)
+  let key ← advance 52 start
+  mutate key 0x11e34f
+  let fuel ← advance (173-52) key
+  mutate fuel 0x11e304
+  -- Three fuel bytes committed. A line error must not consume a fourth.
+  let partialRow ← advance (204-173) fuel
+  require "partial fuel" (partialRow.rx == 21 && partialRow.pc == 0x11e363 &&
+    partialRow.base.m.mem 0x11b800 == 0x11100f0e0d0c0b0a &&
+    partialRow.base.m.mem 0x11b808 == ok.base.m.mem 0x11b808 / 2^24 * 2^24 + 0x141312)
+  failAt partialRow 12
+  let n := 328 + 234*owners.length
+  let tx ← advance (n-193-204) partialRow
+  failAt tx 13
+  let out ← advance 11 tx
+  mutate out 0x11e39f
+  let echo ← advance 71 out
+  mutate echo 0x11e3ea
+  let early ← advance (193-11-71-1) echo
+  require "enroll one short" (early.pc == 0x11e423 && early.cx == 1000000)
+  let t ← advance 1 early
+  let mem := t.base.m.mem
+  require "enroll handoff" (t.pc == 0x11e428 && t.cx == 1 && t.sp == 0x11af90 &&
+    t.r15 == mask && t.rx == 10+16*owners.length && t.reads == ok.reads+15+16*owners.length &&
+    t.sent == ok.sent ++ "READY".toUTF8.toList ++ nonce && (Enroll.run ready d 1 t).isNone)
+  for (i,r) in [3,5,12,13,14,15].zipIdx do
+    require s!"enroll spill {i}" (mem (t.sp+0x58+8*r) == ok.base.r i % 2^64)
+  for a in [0x11b7f8,0x11b900,0x11b408,0x11b018] do
+    require s!"enroll preserved {a}" (mem a == ok.base.m.mem a)
+  let mut cursor := 10
+  for owner in [:16] do
+    for j in [:2] do
+      let a := 0x11b800+16*owner+8*j
+      let expected := if owners.contains owner then
+          (List.range 8).foldr (fun k w => (d (cursor+k)).toNat + 256*w) 0
+        else ok.base.m.mem a
+      require s!"enroll bank {a}" (mem a == expected)
+      if owners.contains owner then cursor := cursor+8
+
+#print axioms checkEnroll
+
 private def checkNonce (x : FormLang.Backend.X64.XSt) (e : Prime.S) (done : Hello.S) : IO Unit := do
   let s := Nonce.start (Prime.arrive x e) done
   let ready := fun _ : Nat => (0x21 : UInt8)
@@ -221,6 +287,7 @@ private def checkNonce (x : FormLang.Backend.X64.XSt) (e : Prime.S) (done : Hell
   require "nonce before endpoint" (early.pc == 0x11e263 && !early.zf)
   let some ok := Nonce.run ready data 1 early | throw (IO.userError "nonce 115")
   require "nonce ready" (accepted ok && ok.reads == 15)
+  checkEnroll ok
   require "nonce 116" (Nonce.run ready data 1 ok).isNone
   let some zero := Nonce.run ready (fun _ => 0) 117 s | throw (IO.userError "nonce 117")
   require "nonce zero" (returned zero && zero.reads == 15 && zero.rx == 8 && word zero == 0)
