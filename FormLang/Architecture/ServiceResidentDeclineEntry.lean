@@ -8,6 +8,7 @@ open Enroll (S Core machine point)
 open ServiceResidentPacked (store write base place)
 
 open Traffic (Walk Poll receive)
+open ServiceResident.Raw (Follows Oversize)
 
 /-- Recover the mask and operands at the fixed resident search entry. -/
 theorem selected {ram x h p st d f k s} (a : Enroll.Started ram x st d h p)
