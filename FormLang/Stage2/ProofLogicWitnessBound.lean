@@ -29,22 +29,23 @@ on any other labelling are exactly the pairs emitted by `children`. In
 particular `filterMap` cannot lose any required row of a valid binder. -/
 theorem nodeOK_iff_children (ok : nodeOK w L p f = true) (L' : Labels) :
     nodeOK w L' p f = true ↔ ∀ e ∈ children w p f, L' e.1 = some e.2 := by
-  unfold nodeOK at ok
+  unfold nodeOK at ok ⊢
+  unfold children
   split at ok <;> try contradiction
   · rename_i read
-    simp [nodeOK, children, read]
+    simp [read]
   · rename_i read
-    simp [nodeOK, children, read]
+    simp [read]
   · rename_i read
-    simp [nodeOK, children, read]
+    simp [read]
   · rename_i read
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at ok
-    simp only [nodeOK, children, read, Bool.and_eq_true, decide_eq_true_eq,
+    simp only [read, Bool.and_eq_true, decide_eq_true_eq,
       ok.1, true_and, List.all_eq_true, Nat.min_eq_left ok.1]
     exact table_children ok.2 L'
   · rename_i read
     obtain ⟨rfl,_⟩ := of_decide_eq_true ok
-    simp [nodeOK, children, read]
+    simp [read]
 
 -- Charge a binary or indexed edge to its pointer field in the triple, and
 -- a binder edge to its row cell. This is a proof device, not another walker.
@@ -58,25 +59,26 @@ private theorem slot_cases {a : Nat} (ok : nodeOK w L p f = true) (mem : a ∈ s
     (p+1 ≤ a ∧ a < p+3) ∨
     ∃ t k, triple w p = some (3,t,k) ∧ t ≤ a ∧ a < t+k := by
   unfold nodeOK at ok
+  unfold slots children at mem
   split at ok <;> try contradiction
   · rename_i read
-    simp [slots, children, read] at mem
+    simp [read] at mem
   · rename_i read
     left
-    simpa [slots, children, read] using mem
+    simpa [read] using mem
   · rename_i read
     left
-    simpa [slots, children, read] using mem
+    simpa [read] using mem
   · rename_i t k body read
     refine .inr ⟨t,k,read,?_⟩
-    simp only [slots, children, read, List.mem_range'_1] at mem
+    simp only [read, List.mem_range'_1] at mem
     have bound := List.length_filterMap_le (fun i =>
       (word w (t+i)).map fun q => (q,body.specialize (i+1))) (List.range (min k w.length))
     rw [List.length_range] at bound
     omega
   · rename_i read
     left
-    simp only [slots, children, read, List.mem_range'_1] at mem
+    simp only [read, List.mem_range'_1] at mem
     exact ⟨mem.1, Nat.lt_succ_of_lt mem.2⟩
 
 private theorem slot_owner {q a : Nat} {g : Formula} (R : Represents w L)
