@@ -606,6 +606,13 @@ matched. The first empty-session STOP now uses live count loads and the
 actual return for both cleanup paths. This does not extend the instruction
 proof through the nonempty search loop or establish a cycle bound.
 
+At 08:21 UTC on December 16, 2026, [device schedules through STOP](RESIDENT.md#device-schedules-through-stop)
+through `76364c77` passed all 61 resident development tests. The audit covered
+16,056 declarations across 808 modules and all 105,928 ELF bytes matched.
+Checked device actions can now occur during the mask, reply, return and
+wipe. The first nonempty search receives the actual marked image. This is
+a sequential device model, not physical DMA qualification.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

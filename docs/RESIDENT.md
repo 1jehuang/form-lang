@@ -345,6 +345,29 @@ for N enrolled accounts. These are projected steps, not hardware cycles.
 The first nonempty mask still ends this instruction proof at `0x11e4c0`.
 No external operation is interleaved after READY in this proof.
 
+### Device schedules through STOP
+
+[Grant.execute_interleaved](../FormLang/Architecture/ServiceResidentInterleave.lean)
+lets checked requests and page walks occur from CALL through the first
+mask and either cleanup path. A pulse advances one CPU step or one
+external action. An interrupt excursion, request or walk is indivisible
+here. The [factorization](../FormLang/Architecture/ServiceResidentInterleaveFactor.lean)
+keeps the actual marked RAM and ordered replies. At equal CPU counts,
+[even different requests](../FormLang/Architecture/ServiceResidentInterleaveSeparate.lean)
+preserve the reserved bytes, pending byte, serial cursors, output and
+partial erase log. This does not assert hardware DMA isolation.
+
+[Every raw tape](../FormLang/Architecture/ServiceResidentInterleavePaths.lean)
+allows unlimited nonterminal CPU prefixes, parks at a last defined tick,
+or has a unique completion tick. Only external actions can continue past
+completion. For a [checked empty session](../FormLang/Architecture/ServiceResidentInterleaveStopped.lean),
+a terminating schedule exists exactly when the required IRQ wakes are
+supplied. At the exact cost every schedule gives the full reply and the
+wipe of its own device image. A [nonempty first mask](../FormLang/Architecture/ServiceResidentInterleaveSearch.lean)
+has the same wake condition. Its selected owner mask, remaining polls and
+prepared controller use the marked state at `0x11e4c0`, without a reset.
+The later batch body still uses projected controller effects.
+
 ### Controller prefix isolation
 
 [Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
@@ -859,7 +882,11 @@ and selected masks and four opcode mutations on post-enrollment RAM.
 The DONE fixture checks the cut before RET, six restored registers, a
 delayed poll and error prefixes of zero, four and five bytes. It replaces
 the count with eight distinct bytes and tests eight instruction mutations
-across both transmit loops and the common return.
+across both transmit loops and the common return. The mixed STOP control writes
+between mask IN and MOV and walks between the last count load and OUT.
+At scrub entry it checks ordered replies, exterior bytes and page marks.
+A second run refuses the first TX poll without output. A mutated MOV
+blocks its CPU step even after the intervening device write.
 
 The shared fixture interleaves a page walk with CALL and a device write
 with the greeting handoff. It checks accessed bits and two orderings of
