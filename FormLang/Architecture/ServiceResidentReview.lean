@@ -1,6 +1,6 @@
 import FormLang.Architecture.ServiceResidentReviewPlan
 import FormLang.Architecture.ServiceResidentReviewReady
-import FormLang.Architecture.ServiceResidentPrime
+import FormLang.Architecture.ServiceResidentHello
 
 /-! One projected boot, checked stream and charged guest prefix. Checks of
 supplied snapshots cannot authenticate a principal, a clock or storage.
@@ -55,11 +55,19 @@ abbrev CheckedStream (mem : BootByteWalk.Bytes) (x : XSt) : Prop :=
 /-- Arbitrary approved prefixes, including the empty one. A sufficient turn
 horizon and a first-ready UART give a concrete completion of this same run.
 All other status streams retain the prefix, sample and cleanup guarantees. -/
-theorem execute_linked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
+theorem execute_serial (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
     ∃ x, Startup.Run mem initialCPU plan x ∧ Prime.Setup x (Prime.finish (Prime.start x)) ∧
-      Raw.Guards (Traffic.read resident) ∧ CheckedStream mem x := by
+      Raw.Guards (Traffic.read resident) ∧ CheckedStream mem x ∧
+      (∀ f st d limit, 16*limit < 2^64 → ∃ j xs tag, Raw.Receipt mem x f st d limit j xs tag) ∧
+      ∀ {f st d limit j xs tag}, Raw.Receipt mem x f st d limit j xs tag →
+        Hello.Linked x (Prime.finish (Prime.start x)) st j xs tag := by
   obtain ⟨x,boot,guards,go⟩ := ServiceResidentBus.execute mem initialCPU plan
-  refine ⟨x,boot,Prime.setup boot,guards,?_⟩
+  have set := Prime.setup boot
+  refine ⟨x,boot,set,guards,?_,?_,fun r => Hello.linked boot set r⟩
+  case refine_2 =>
+    intro f st d limit fits
+    obtain ⟨j,xs,tag,r,_⟩ := go f st d limit fits
+    exact ⟨j,xs,tag,r⟩
   intro hdr initial h m xs u n start ok
   obtain ⟨bs,t,v⟩ := verify start ok
   refine ⟨bs,t,v,?_⟩
@@ -72,6 +80,12 @@ theorem execute_linked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : Ser
   rw [size] at lt
   exact unique (ready_receipt boot.armed v.run lt inputs tail)
 
+theorem execute_linked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
+    ∃ x, Startup.Run mem initialCPU plan x ∧ Prime.Setup x (Prime.finish (Prime.start x)) ∧
+      Raw.Guards (Traffic.read resident) ∧ CheckedStream mem x := by
+  obtain ⟨x,boot,set,guards,go,_⟩ := execute_serial mem initialCPU plan
+  exact ⟨x,boot,set,guards,go⟩
+
 /-- The original checked grant contract, forgetting only the linked setup evidence. -/
 theorem execute_checked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
     ∃ x, Startup.Run mem initialCPU plan x ∧ Raw.Guards (Traffic.read resident) ∧ CheckedStream mem x := by
@@ -79,6 +93,7 @@ theorem execute_checked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : Se
   exact ⟨x,boot,guards,go⟩
 
 #print axioms reviewed
+#print axioms execute_serial
 #print axioms execute_linked
 #print axioms execute_checked
 end FormLang.Architecture.ServiceResident.Grant
