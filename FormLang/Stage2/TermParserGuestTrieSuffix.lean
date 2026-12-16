@@ -85,7 +85,7 @@ private theorem plain (valid : a.valid w) (val : s.regs R.val = a.addr w)
     (path : Run B.type_suffix s B.emit_token t) (keep : Inspected s t) :
     Verdict B.type_suffix s a (classify w) := by
   rw [TermSource.classify_ident_iff.mpr ⟨other,key,rfl⟩]
-  exact ⟨t,path,keep.toQuiet,keep.tag.trans tag,valid,keep.val.trans val⟩
+  exact ⟨t,path,keep.toQuiet,keep.tag.trans tag,⟨valid,keep.val.trans val⟩,keep.val⟩
 
 /-- The fallback after all eight immediate keyword checks. -/
 theorem type_suffix (valid : a.valid w) (val : s.regs R.val = a.addr w) (tag : s.regs R.tag = 1)
@@ -124,7 +124,8 @@ theorem type_suffix (valid : a.valid w) (val : s.regs R.val = a.addr w) (tag : s
       rw [ite_eq_left ok] at run
       have all := List.all_eq_true.mp ok
       rw [TermSource.classify_type _ all]
-      refine Verdict.prepend (path.trans run) keep.toQuiet (type_number a ?_ (keep.n.trans n) all)
+      refine Verdict.prepend (path.trans run) keep.toQuiet (by rw [keep.val])
+        (type_number a ?_ (keep.n.trans n) all)
       rw [keep.mem,keep.start]; exact tail
 
 end FormLang.Stage2.TermParserGuest.Trie

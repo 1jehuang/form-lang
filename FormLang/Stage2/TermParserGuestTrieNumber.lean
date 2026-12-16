@@ -13,9 +13,16 @@ structure Quiet (s t : St) : Prop where
   heap : t.regs R.heap = s.regs R.heap
   pc : t.regs R.pc = s.regs R.pc
 
+/-- The grammar ignores the value cell of non-sort keywords. The guest
+nevertheless leaves their full spelling's trie pointer in that cell. -/
+def operand (addr : Nat) : Tag → Nat
+  | .sort n => n
+  | _ => addr
+
 structure Marked (s t : St) (a : Table) (tag : Tag) : Prop extends Quiet s t where
   code : t.regs R.tag = tagCode tag
   arg : Arg a tag (t.regs R.val)
+  payload : t.regs R.val = operand (s.regs R.val) tag
 
 /-- Both classifier outcomes, including the rejection path. -/
 def Verdict (p : Cursor) (s : St) (a : Table) : Option Tag → Prop
@@ -29,7 +36,8 @@ theorem Quiet.refl : Quiet s s := ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl⟩
 theorem Quiet.trans (l : Quiet s t) (k : Quiet t u) : Quiet s u :=
   ⟨l.saved.trans k.saved,k.mem.trans l.mem,k.heap.trans l.heap,k.pc.trans l.pc⟩
 
-theorem Verdict.prepend (path : Run p s q t) (keep : Quiet s t) (tail : Verdict q t a r) :
+theorem Verdict.prepend (path : Run p s q t) (keep : Quiet s t)
+    (same : r.map (operand (t.regs R.val)) = r.map (operand (s.regs R.val))) (tail : Verdict q t a r) :
     Verdict p s a r := by
   cases r with
   | none =>
@@ -37,12 +45,13 @@ theorem Verdict.prepend (path : Run p s q t) (keep : Quiet s t) (tail : Verdict 
     exact ⟨v,path.trans run,mem.trans keep.mem⟩
   | some tag =>
     obtain ⟨v,run,done⟩ := tail
-    exact ⟨v,path.trans run,keep.trans done.toQuiet,done.code,done.arg⟩
+    exact ⟨v,path.trans run,keep.trans done.toQuiet,done.code,done.arg,
+      done.payload.trans (Option.some.inj same)⟩
 
 private def raised (s : St) := setReg (setReg s R.val (s.regs R.val + 1)) R.tag 2
 
 private theorem level (s : St) (a : Table) : Verdict B.level s a (some (.sort (s.regs R.val + 1))) :=
-  ⟨raised s,.assign (.assign (.jump .refl)),⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl⟩,rfl,rfl⟩
+  ⟨raised s,.assign (.assign (.jump .refl)),⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl⟩,rfl,rfl,rfl⟩
 
 private def tens (s : St) :=
   let x := setReg s R.tmp (s.regs R.val + s.regs R.val)
@@ -60,13 +69,13 @@ private theorem twoDigits (a : Table) (n : s.regs R.n = 6) (first : s.regs R.val
     simp only [tens,setReg,↓reduceIte,second,first,suffixValue,List.foldl_cons,List.foldl_nil]
     omega
   have keep : Quiet s (tens s) := ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl⟩
-  refine Verdict.prepend step keep ?_
+  refine Verdict.prepend step keep (by split <;> rfl) ?_
   rw [← val]
   split
   · rename_i good
     have path : Run (B.type_number.drop 8) (tens s) B.level (tens s) :=
       .no (decide_eq_false (Nat.not_lt.mpr good)) (.label .refl)
-    exact Verdict.prepend path .refl (level _ _)
+    exact Verdict.prepend path .refl rfl (level _ _)
   · rename_i bad
     exact ⟨tens s,.yes (decide_eq_true (Nat.lt_of_not_ge bad)) .refl,rfl⟩
 
@@ -87,7 +96,13 @@ theorem type_number (a : Table) (data : At s.mem (s.regs R.start+4) (d :: ds))
     .no (decide_eq_false long) (.no (decide_eq_false (show s.mem (s.regs R.start+4) ≠ 48 by
       rw [read]; exact zero)) (.assign .refl))
   have first : x.regs R.val = d-48 := congrArg (·-48) read
-  refine Verdict.prepend start ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl⟩ ?_
+  refine Verdict.prepend start ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl⟩ ?_ ?_
+  · unfold typeLevel
+    split
+    · rfl
+    split
+    · dsimp only; split <;> rfl
+    · rfl
   cases ds with
   | nil =>
     have ok := digits d (.head _)
@@ -96,7 +111,7 @@ theorem type_number (a : Table) (data : At s.mem (s.regs R.start+4) (d :: ds))
       simp [typeLevel,zero,suffixValue,show d-48 ≤ 30 by omega]
     rw [eq,← first]
     have path : Run (B.type_number.drop 3) x B.level x := .yes (decide_eq_true n) .refl
-    exact Verdict.prepend path .refl (level _ _)
+    exact Verdict.prepend path .refl rfl (level _ _)
   | cons e es =>
     have last : es = [] := List.eq_nil_of_length_eq_zero (by simp at n; omega)
     subst es

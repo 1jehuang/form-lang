@@ -18,7 +18,7 @@ private theorem Fast.prepend {p q : Cursor} {r : Option Tag}
     (run : Run p s q s) (tail : Fast q s a r) : Fast p s a r := by
   cases r with
   | none => exact run.trans tail
-  | some tag => exact Verdict.prepend (a := a) (r := some tag) run .refl tail
+  | some tag => exact Verdict.prepend (a := a) (r := some tag) run .refl rfl tail
 
 private theorem Fast.test {p : Cursor} {l : Label} {k : Fin (2^64)} {tag : Tag} {r : Option Tag}
     (hit : Verdict l.cursor s a (some tag)) (rest : Fast p s a r) :
@@ -39,14 +39,14 @@ private theorem sort (s : St) (v : Nat) : Quiet s (setReg (setReg s R.tag 2) R.v
 private theorem tests (s : St) (a : Table) :
     Fast (B.classify.drop 3) s a (dispatchKey (s.regs R.key)) := by
   unfold dispatchKey
-  refine Fast.test ⟨_,.assign (.jump .refl),code s 7,rfl,trivial⟩ ?_
-  refine Fast.test ⟨_,.assign (.jump .refl),code s 8,rfl,trivial⟩ ?_
-  refine Fast.test ⟨_,.assign (.jump .refl),code s 9,rfl,trivial⟩ ?_
-  refine Fast.test ⟨_,.assign (.jump .refl),code s 11,rfl,trivial⟩ ?_
-  refine Fast.test ⟨_,.assign (.jump .refl),code s 4,rfl,trivial⟩ ?_
-  refine Fast.test ⟨_,.assign (.jump .refl),code s 5,rfl,trivial⟩ ?_
-  refine Fast.test ⟨_,.assign (.assign (.jump .refl)),sort s 0,rfl,rfl⟩ ?_
-  refine Fast.test ⟨_,.assign (.assign (.jump .refl)),sort s 1,rfl,rfl⟩ ?_
+  refine Fast.test ⟨_,.assign (.jump .refl),code s 7,rfl,trivial,rfl⟩ ?_
+  refine Fast.test ⟨_,.assign (.jump .refl),code s 8,rfl,trivial,rfl⟩ ?_
+  refine Fast.test ⟨_,.assign (.jump .refl),code s 9,rfl,trivial,rfl⟩ ?_
+  refine Fast.test ⟨_,.assign (.jump .refl),code s 11,rfl,trivial,rfl⟩ ?_
+  refine Fast.test ⟨_,.assign (.jump .refl),code s 4,rfl,trivial,rfl⟩ ?_
+  refine Fast.test ⟨_,.assign (.jump .refl),code s 5,rfl,trivial,rfl⟩ ?_
+  refine Fast.test ⟨_,.assign (.assign (.jump .refl)),sort s 0,rfl,rfl,rfl⟩ ?_
+  refine Fast.test ⟨_,.assign (.assign (.jump .refl)),sort s 1,rfl,rfl,rfl⟩ ?_
   exact Run.label .refl
 
 private theorem guarded_tests (a : Table) (n : s.regs R.n = w.length)
@@ -67,13 +67,13 @@ theorem classify_run (valid : a.valid w) (val : s.regs R.val = a.addr w)
   let x := setReg (setReg s R.tag 1) R.n (s.regs R.pc - s.regs R.start)
   have start : Run B.classify s (B.classify.drop 2) x := .assign (.assign .refl)
   have n : x.regs R.n = w.length := by change s.regs R.pc - s.regs R.start = _; omega
-  refine Verdict.prepend start ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl⟩ ?_
+  refine Verdict.prepend start ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,rfl⟩ rfl ?_
   have path := guarded_tests a n key
   have spec := dispatchKey_spec all
   cases eq : dispatchKey (guarded w) with
   | none =>
     rw [eq] at path spec
-    exact Verdict.prepend path .refl (type_suffix valid val rfl n pc data spec.1 spec.2)
+    exact Verdict.prepend path .refl rfl (type_suffix valid val rfl n pc data spec.1 spec.2)
   | some tag =>
     rw [eq] at path spec
     rw [show classify w = some tag from spec]

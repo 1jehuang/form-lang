@@ -31,6 +31,7 @@ structure Identified (s t : St) (a b : Table) (c : Nat) (cs : Bytes) (out : Tag)
   frame : ∀ i, i < 4700000 ∨ 8000000 ≤ i → t.mem i = s.mem i
   interned : ∀ w, cs = w ++ rest → b.valid (c :: w) ∧
     Trie.Footprint a b [] (c :: w) s.mem t.mem (s.regs R.heap) (t.regs R.heap)
+  payload : ∀ w, cs = w ++ rest → t.regs R.val = Trie.operand (b.addr (c :: w)) out
 
 variable {s t u : St} {a b : Table} {c : Nat} {cs rest w : Bytes} {tag : Tag}
 
@@ -120,7 +121,7 @@ private theorem word_run (trie : Trie s.mem (s.regs R.heap) a)
       done.heap
     have keep := done.saved.trans marked.saved
     refine .inr ⟨t,b,tag,init.trans (path.trans emit),.word start word eq,⟨w,rfl,word,eq⟩,
-      ?_,marked.code,marked.arg,keep.tok,keep.globals,keep.spaced,keep.budget,?_,?_,?_,done.ext,?_,?_⟩
+      ?_,marked.code,marked.arg,keep.tok,keep.globals,keep.spaced,keep.budget,?_,?_,?_,done.ext,?_,?_,?_⟩
     · rw [size,marked.pc,pos]
     · rw [marked.heap,marked.pc,pos]; omega
     · rw [size,marked.heap]; exact growth
@@ -129,6 +130,9 @@ private theorem word_run (trie : Trie s.mem (s.regs R.heap) a)
     · intro v split
       rw [← List.append_inj_left' split rfl,marked.mem,marked.heap]
       exact ⟨done.valid,cost⟩
+    · intro v split
+      rw [← List.append_inj_left' split rfl,marked.payload,done.val]
+      rfl
 
 /-- Forward from the actual bytes, without a lexical correctness premise. -/
 theorem identifier_run (trie : Trie s.mem (s.regs R.heap) a)
