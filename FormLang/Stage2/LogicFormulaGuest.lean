@@ -99,6 +99,28 @@ theorem Tactics.Prepared.formula_or_reject (pre : Prepared old addr s ts ind ste
   · exact .inl fail
   exact .inr (pre.formula streams fail)
 
+/-- An unused mark or the deferred bad-number sentinel forces an actual
+halt, even if an otherwise valid formula precedes it. -/
+theorem Tactics.Prepared.reject_bad_goal (pre : Prepared old addr s ts ind steps)
+    (streams : Streams old addr gs (ts.map Raw.good)) {v} (bad : Raw.bad v ∈ gs) :
+    Rejected B.begin_frame s := by
+  rcases pre.formula_or_reject streams with fail | ⟨goal,_,_,_,_,strict,_⟩
+  · exact fail
+  rw [strict] at bad
+  obtain ⟨_,_,impossible⟩ := List.mem_map.mp bad
+  contradiction
+
+/-- The grammar's depth, scope and full-consumption checks are necessary
+even when the goal has only strict tokens. -/
+theorem Tactics.Prepared.reject_statement (pre : Prepared old addr s ts ind steps) {goal : Tokens}
+    (streams : Streams old addr (goal.map Raw.good) (ts.map Raw.good))
+    (bad : LogicSource.statement goal = none) : Rejected B.begin_frame s := by
+  rcases pre.formula_or_reject streams with fail | ⟨xs,_,_,_,_,strict,parsed,_⟩
+  · exact fail
+  have eq := (List.map_inj_right (f := Raw.good) fun _ _ => Raw.good.inj).mp strict
+  rw [eq,LogicSource.statement_iff.mpr parsed] at bad
+  contradiction
+
 /-- Semantic inversion on the actual success path, leaving its unexecuted
 suffix at `parsed` with the very same final state. -/
 theorem Tactics.Prepared.formula_success (pre : Prepared old addr s ts ind steps)
