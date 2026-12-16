@@ -1,4 +1,5 @@
 import FormLang.Stage2.TermSourceGrammar
+import FormLang.Stage2.TermKernelGuards
 
 /-!
 From surface syntax to the postfix action stream of `bootstrap/parse.form`.
@@ -77,10 +78,6 @@ structure ExpansionOK (expand : Expand) : Prop where
 
 def closeOp (lambda : Bool) : Nat := if lambda then 5 else 4
 
-def commitOp : Kind → Nat
-  | .defn => 7
-  | .thm => 8
-
 /-- Grammar-directed action construction. The domain is outside the new
 binder. Both application operands and both declaration terms have the same
 incoming scope. Parentheses affect depth and grouping but emit no actions. -/
@@ -97,7 +94,7 @@ inductive Emits (expand : Expand) (globals : Globals) : Scope → Expr → List 
 
 inductive Declares (expand : Expand) (globals : Globals) (row : Row) : List Nat → Prop where
   | mk {a b} : Emits expand globals [] row.target a → Emits expand globals [] row.witness b →
-      Declares expand globals row (a ++ b ++ [commitOp row.kind,0])
+      Declares expand globals row (a ++ b ++ [row.kind.opcode,0])
 
 variable {g : Globals} {s : Scope} {ws : List Nat}
 variable {expand : Expand} {e : Expr} {row : Row}
@@ -174,7 +171,7 @@ def emit (expand : Expand) (g : Globals) : Scope → Expr → Writer
       emit expand g (name :: s) b >>>> send [closeOp k,0]
 
 def declare (expand : Expand) (g : Globals) (r : Row) : Writer :=
-  emit expand g [] r.target >>>> emit expand g [] r.witness >>>> send [commitOp r.kind,0]
+  emit expand g [] r.target >>>> emit expand g [] r.witness >>>> send [r.kind.opcode,0]
 
 /-- The same writer must work for every initial buffer, with no dropped
 prefix, and exactly when there is room for all the words. -/
@@ -247,7 +244,7 @@ theorem emit_exact (expand : Expand) (g : Globals) (s : Scope) (e : Expr) :
 theorem declare_exact (expand : Expand) (g : Globals) (r : Row) :
     Writes (declare expand g r) (Declares expand g r) := by
   apply (((emit_exact expand g [] r.target).chain (emit_exact expand g [] r.witness)).chain
-    (send_exact [commitOp r.kind,0])).convert
+    (send_exact [r.kind.opcode,0])).convert
   intro ws
   constructor
   · rintro ⟨_, _, ⟨_, _, a, b, rfl⟩, rfl, rfl⟩; exact .mk a b

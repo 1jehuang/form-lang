@@ -203,6 +203,12 @@ theorem Piece.reflect {c cs i rest} (h : Piece c cs (.reflect i) rest) :
   | word _ _ tag => exact (classify_no_reflect tag).elim
   | mark _ _ hp => simp [punctuation, ite_some_iff] at hp
 
+theorem Piece.decl {c cs k rest} (h : Piece c cs (.decl k) rest) :
+    ∃ w, cs = w ++ rest ∧ initial c = true ∧ Run w rest ∧ classify (c :: w) = some (.decl k) := by
+  cases h with
+  | word start run tag => exact ⟨_, rfl, start, run, tag⟩
+  | mark _ _ hp => simp [punctuation, ite_some_iff] at hp
+
 /-- Exact spelling, including the first byte and every continuation byte.
 No keyword, out-of-range reserved sort, or prefix of a longer name qualifies. -/
 theorem Piece.ident {c cs n rest} (h : Piece c cs (.ident n) rest) :

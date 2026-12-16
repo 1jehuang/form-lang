@@ -30,23 +30,19 @@ private theorem initial_letter {c : Nat} (h : initial c = true) : letter c = tru
 private theorem afterKeyword {c cs k rest n g ts}
     (piece : Piece c cs (.decl k) rest) (tail : Tokens false rest (⟨.ident n,g⟩ :: ts)) :
     (c :: cs).dropWhile (!ProofSource.space ·) = rest := by
-  cases piece with
-  | mark _ _ mark =>
-    unfold punctuation at mark
-    repeat' first | split at mark | cases mark
-  | @word _ w _ _ start run _ =>
-    have chars : ∀ a ∈ w, (!ProofSource.space a) = true := fun a mem => by
-      simp [producerLetter (run.all a mem)]
-    rw [List.dropWhile_cons_of_pos (by simp [producerLetter (initial_letter start)]),
-      List.dropWhile_append_of_pos chars]
-    have bound := run.boundary
-    cases tail with
-    | skip space _ => simp [producerSpace space]
-    | @emit _ next _ _ _ _ _ ident _ =>
-      obtain ⟨_,_,_,first,_⟩ := ident.ident
-      change letter next = false at bound
-      rw [initial_letter first] at bound
-      contradiction
+  obtain ⟨w,rfl,start,run,_⟩ := piece.decl
+  have chars : ∀ a ∈ w, (!ProofSource.space a) = true := fun a mem => by
+    simp [producerLetter (run.all a mem)]
+  rw [List.dropWhile_cons_of_pos (by simp [producerLetter (initial_letter start)]),
+    List.dropWhile_append_of_pos chars]
+  have bound := run.boundary
+  cases tail with
+  | skip space _ => simp [producerSpace space]
+  | @emit _ next _ _ _ _ _ ident _ =>
+    obtain ⟨_,_,_,first,_⟩ := ident.ident
+    change letter next = false at bound
+    rw [initial_letter first] at bound
+    contradiction
 
 private theorem headerName {bytes gap n g ts} (h : Tokens gap bytes (⟨.ident n,g⟩ :: ts)) :
     (ProofSource.strip bytes).takeWhile ProofSource.identChar = n := by
