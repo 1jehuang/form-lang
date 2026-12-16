@@ -1,6 +1,6 @@
 import FormLang.Architecture.ServiceResidentReviewPlan
 import FormLang.Architecture.ServiceResidentReviewReady
-import FormLang.Architecture.ServiceResidentFront
+import FormLang.Architecture.ServiceResidentShared
 
 /-! One projected boot, checked stream and charged guest prefix. Checks of
 supplied snapshots cannot authenticate a principal, a clock or storage.
@@ -80,6 +80,17 @@ theorem execute_input (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : Serv
   rw [size] at lt
   exact unique (ready_receipt boot.armed v.run lt inputs tail)
 
+/-- Schedule the actual CALL, scheduler setup, TX, nonce RX, and refusal
+cleanup with checked DMA and page walks between arbitrary instructions. -/
+theorem execute_shared (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
+    ∃ x, Startup.Run mem initialCPU plan x ∧ CheckedStream mem x ∧ Nonce.Shared.Contract mem x := by
+  obtain ⟨x,boot,set,_,stream,go,linked⟩ := execute_input mem initialCPU plan
+  refine ⟨x,boot,stream,Nonce.Shared.contract boot set ?_⟩
+  intro st d
+  -- A zero-turn receipt never invokes a scheduled device.
+  obtain ⟨j,xs,tag,r⟩ := go (fun _ => ⟨plan.scratch, plan.flags, fun _ => .quiet⟩) st d 0 (by decide)
+  exact ⟨j,xs,tag,linked r⟩
+
 /-- The same boot gives an isolated byte image for every controller cut,
 not only successful requests. The bound ends at the first nonce handoff
 or refusal OUT and says nothing about how long the next input may wait. -/
@@ -87,12 +98,11 @@ theorem execute_prefix (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : Ser
     ∃ x, Startup.Run mem initialCPU plan x ∧ CheckedStream mem x ∧
       (∀ st d ie, ∃ n v, Nonce.Timeline x ie st d n v ∧ 1632 ≤ n ∧ n ≤ 120022037) ∧
       ∀ {ie st d k v}, Nonce.launch x ie st d k = some v → Nonce.Frame mem x ie st d v := by
-  obtain ⟨x,boot,_,_,stream,go,linked⟩ := execute_input mem initialCPU plan
+  obtain ⟨x,boot,stream,mixed⟩ := execute_shared mem initialCPU plan
   refine ⟨x,boot,stream,?_,fun path => Nonce.frame boot path⟩
   intro st d ie
-  -- A zero-turn receipt never invokes a scheduled device.
-  obtain ⟨_,_,_,r⟩ := go (fun _ => ⟨plan.scratch, plan.flags, fun _ => .quiet⟩) st d 0 (by decide)
-  exact (linked r).limit ie
+  obtain ⟨n,v,h,lo,hi⟩ := mixed.ticksToStop st d ie
+  exact ⟨n,v,h.trace,lo,hi⟩
 
 /-- Forget RX execution, retaining the old greeting interface. -/
 theorem execute_serial (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
@@ -118,6 +128,7 @@ theorem execute_checked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : Se
 
 #print axioms reviewed
 #print axioms execute_input
+#print axioms execute_shared
 #print axioms execute_prefix
 #print axioms execute_serial
 #print axioms execute_linked
