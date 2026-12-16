@@ -45,6 +45,12 @@ def Hit (frame : Nat) (write : Bool) (m : X86.MSt) : Prop :=
     (!write || X86.dBit f) = true ∧
     X86.allowed m write (X86.wBit f) (X86.uBit f) (X86.pkOf f) = true ∧ X86.fr f = frame
 
+theorem Hit.read {frame m} (h : Hit frame true m) : Hit frame false m := by
+  obtain ⟨user, f, look, _, ok, fr⟩ := h
+  refine ⟨user, f, look, rfl, ?_, fr⟩
+  simp [X86.allowed, user] at ok ⊢
+  exact ⟨ok.1.2, ok.2.imp_right And.left⟩
+
 theorem translate {m frame i w} (hit : Hit frame w m) (range : 9980 ≤ i ∧ i ≤ 9999) :
     X86.xlate m (addr i) w = (some (slot frame i), m.tlb, 0, m.mem) := by
   obtain ⟨_, f, look, dirty, ok, fr⟩ := hit
@@ -113,11 +119,35 @@ private theorem load_hit {frame x i} (h : Hit frame false (XSt.m x)) (r : 9980 �
   rfl
 
 private theorem store_hit {frame x i} (h : Hit frame true (XSt.m x)) (r : 9980 ≤ i ∧ i ≤ 9999) :
-    (store x 0 (addr i)).m.mem = X86.upd x.m.mem (slot frame i) (x.r 0) := by
+    (store x 0 (addr i)).m.mem = X86.upd x.m.mem (slot frame i) (x.r 0) ∧
+    Hit frame true (store x 0 (addr i)).m := by
   have eq : (x.set 16 (addr i)).m.reg 16 = addr i := by change (x.set ..).r 16 = _; simp
   have tr := translate (m := (x.set 16 (addr i)).m) h r
   simp only [store, exec1, x86, X86.step, eq, tr]
-  rfl
+  exact ⟨rfl, h⟩
+
+/-- The syscall answers are the only external choices in this fragment. -/
+theorem Steps.unique {pc x a y b z events n} (first : Steps pc x a y events n)
+    (second : Steps pc x b z events n) : a = b ∧ y = z := by
+  induction first generalizing b z with
+  | refl => cases second; exact ⟨rfl, rfl⟩
+  | step atPC hop _ ih =>
+    cases second with
+    | step atPC' hop' tail =>
+      cases Option.some.inj (atPC.symm.trans atPC')
+      cases Option.some.inj (hop.symm.trans hop')
+      exact ih tail
+    | syscall atPC' _ =>
+      cases Option.some.inj (atPC.symm.trans atPC')
+      contradiction
+  | syscall atPC _ ih =>
+    cases second with
+    | step atPC' hop _ =>
+      cases Option.some.inj (atPC.symm.trans atPC')
+      contradiction
+    | syscall atPC' tail =>
+      cases Option.some.inj (atPC.symm.trans atPC')
+      exact ih tail
 
 theorem Steps.trans {a b c x y z e f k n} (first : Steps a x b y e k)
     (last : Steps b y c z f n) : Steps a x c z (e ++ f) (k + n) := by
@@ -183,19 +213,30 @@ theorem handoff {f x} (cmd : XSt.r x 2 = 4) (hit : Hit f false x.m) :
   · unfold args XSt.r; rw [h.registers]; rfl
   all_goals unfold XSt.r; rw [h.registers]; rfl
 
+/-- The write hit survives the return store. This lets the next command
+reuse the post-syscall mapping rather than assume a fresh hit. -/
+theorem return_store_ready {u reply : XSt} {g : Nat} (ptr : u.r 3 = addr 9980)
+    (hit : Hit g true reply.m) :
+    ∃ z, Steps 0x2e9 u 0x2ef z [(args u, reply)] 2 ∧ fetch 0x2ef = some (.ret, 1) ∧
+      z.m.mem = X86.upd reply.m.mem (slot g 9987) (reply.r 0) ∧
+      z.m.reg = (resume u reply).m.reg ∧ Hit g true z.m := by
+  let y := resume u reply
+  have base : y.r 3 = addr 9980 := ptr
+  have post := store_hit (i := 9987) (x := y) hit (by decide)
+  refine ⟨store y 0 (addr 9987), .syscall (len := 2) (fetched rfl) ?_, fetched rfl,
+    post.1, rfl, post.2⟩
+  refine .step (op := .store 3 56 0) (len := 4) (fetched rfl) ?_ .refl
+  change tick _ _ y = _
+  rw [tick, base]; rfl
+
 /-- Effect of the real `48 89 43 38` after `0f 05`, up to `c3`. -/
 theorem return_store {u reply : XSt} {g : Nat} (ptr : u.r 3 = addr 9980)
     (hit : Hit g true reply.m) :
     ∃ z, Steps 0x2e9 u 0x2ef z [(args u, reply)] 2 ∧ fetch 0x2ef = some (.ret, 1) ∧
       z.m.mem = X86.upd reply.m.mem (slot g 9987) (reply.r 0) ∧
       z.m.reg = (resume u reply).m.reg := by
-  let y := resume u reply
-  have base : y.r 3 = addr 9980 := ptr
-  refine ⟨store y 0 (addr 9987), .syscall (len := 2) (fetched rfl) ?_, fetched rfl, ?_, rfl⟩
-  · refine .step (op := .store 3 56 0) (len := 4) (fetched rfl) ?_ .refl
-    change tick _ _ y = _
-    rw [tick, base]; rfl
-  · exact store_hit (x := y) hit (by decide)
+  obtain ⟨z, post, ret, mem, regs, _⟩ := return_store_ready ptr hit
+  exact ⟨z, post, ret, mem, regs⟩
 
 /-- One returning command 4 takes 16 steps to RET and emits exactly one
 syscall with the numbers in RAM[9980..9986]. Even on failure the Linux
