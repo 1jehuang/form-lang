@@ -43,8 +43,11 @@ open Backend.Rv64
 checks succeed and its relocation path emits these same encodings. -/
 theorem emitted : ∃ P, lowerA (compile program) = .ok P ∧
     Reloc.words (compile program) = .ok (P.map RInstr.encode) := by
-  have valid : (lowerA (compile program)).toOption.isSome = true := by decide +kernel
+  -- Evaluate the actual two-pass emitter, which shares the prefix widths.
+  -- Evaluating lowerA directly recomputes both prefixes at every branch.
+  have valid : (Reloc.program (compile program)).toOption.isSome = true := by decide +kernel
   have mode : usesZeroTemp (compile program) = false := by decide +kernel
+  rw [Reloc.program_eq, lowerProgram, mode, ite_eq_right Bool.false_ne_true] at valid
   cases h : lowerA (compile program) with
   | error e => rw [h] at valid; contradiction
   | ok P =>

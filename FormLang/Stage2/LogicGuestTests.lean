@@ -52,6 +52,14 @@ private theorem all_eight : Returns indexedFrame 1 := by
 private theorem global_counter : Returns (siblings 2) 1 ∧ Returns (siblings 1) 0 := by
   constructor <;> apply returns [524320,524323,524326,524329,524332,524335] <;> decide +kernel
 
+-- (∀ x. A) → ((∀ y. A) → B) → ∀ z. B. After applying the second
+-- hypothesis and generalizing again, `at 1 1` must follow link 2 → 1.
+private theorem ancestor : Returns
+    [7,524329, 0,0,0, 0,0,0, 6,0,1, 3,2,0, 6,0,2, 7,1,1, 2,3,0,
+     0,0,0, 0,0,0, 3,524332,2, 1,524317,524314, 3,524334,2, 1,524320,524323,
+     1,524317,524326, 524311,524311,524314,524314] 1 := by
+  apply returns [524311,524314,524317,524320,524323,524326,524329] <;> decide +kernel
+
 -- The first child pushes an index. The second must not see it.
 private theorem sibling_escape : Returns
     [7,524320, 0,0,0, 1,0,0, 6,0,1, 7,1,1, 2,2,0, 7,1,1, 2,2,0,
