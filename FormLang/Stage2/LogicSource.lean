@@ -1,5 +1,6 @@
 import FormLang.Stage2.LogicSourceGuards
 import FormLang.Stage2.LogicSourceTactics
+import FormLang.Stage2.LogicSourceWords
 
 /-!
 The single logical job of `bootstrap/logic_source.form`. Inputs are the two
@@ -71,6 +72,13 @@ theorem parse_iff : parse goal script = some (s, ind, raw) ↔
       tactics_iff.mpr ⟨proof, count⟩, statement_iff.mpr claim, guard_iff.mpr (allowed_iff.mpr legal),
       Bind.bind, Option.bind]
     rfl
+
+theorem parse_transport (ok : parse goal script = some (s, ind, raw)) :
+    Stripped goal ∧ Stripped script ∧ goal.length + 1 + script.length ≤ 262144 := by
+  obtain ⟨_, parsed, _⟩ := parse_iff.mp ok
+  obtain ⟨_, g, _⟩ := parsed.claim
+  obtain ⟨_, t, _⟩ := parsed.proof
+  exact ⟨g.stripped, t.stripped, parsed.size⟩
 
 theorem parse_count (ok : parse goal script = some (s, ind, raw)) :
     raw.length % 3 = 0 ∧ 0 < raw.length / 3 ∧ raw.length / 3 ≤ 8192 := by
