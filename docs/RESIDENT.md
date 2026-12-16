@@ -404,8 +404,39 @@ probe entry the [minimum](../FormLang/Architecture/ServiceResidentSubmitTotal.le
 is **2,115 + 234 per enrolled account + row and payload work**. It is
 [attained](../FormLang/Architecture/ServiceResidentSubmitAttain.lean) at
 status `0x21` for any IRQ supply and device-event order. These are projected
-steps, not cycles. The first mask can wait indefinitely. This theorem does
-not assert full instruction coverage for later turns or malformed input.
+steps, not cycles. The first mask can wait indefinitely. Later turns still
+use projected controller effects rather than full instruction coverage.
+
+### Interrupted first batch
+
+[Grant.execute_received](../FormLang/Architecture/ServiceResidentDecline.lean)
+adds an [all-input contract](../FormLang/Architecture/ServiceResidentDeclineContract.lean)
+to the same machine as the checked stream. At any mixed cut reaching the
+nonempty branch it recovers the header and actual mask. It classifies the
+packet bytes and status samples without assuming the remaining bytes arrive.
+Completing a well-formed batch reaches the scheduler CALL. Packet validity
+alone is **not** evidence of authorization or a completed job.
+
+A [failure](../FormLang/Architecture/ServiceResidentDeclineFault.lean)
+is a line error or timeout reading either length byte or the payload, or a
+length above 268. [Earlier selected rows](../FormLang/Architecture/ServiceResidentDeclineTags.lean)
+are already published. The failed row has tag zero. Its observed prefix
+of at most 269 bytes is written starting after the tag, with the unread
+suffix unchanged. [Replay](../FormLang/Architecture/ServiceResidentDeclineCausal.lean)
+only requires the status samples and bytes read through that point and IRQ
+agreement through the mask decision.
+
+[Refusal](../FormLang/Architecture/ServiceResidentDeclineRefused.lean)
+starts only at the exact intake stop at `0x11e450`. The zero return takes nine
+steps and the mapped failure cleanup takes 20,523 more. The first and only
+terminal CPU cut is **20,532 steps after the branch**. Each
+[intermediate cut](../FormLang/Architecture/ServiceResidentDeclineExposure.lean)
+has the exact wipe prefix on its current RAM and the ordered device replies.
+The run can continue from that state. At OUT the reserved ranges are cleared
+on the final device image. Only external events can continue after OUT.
+The [bound](../FormLang/Architecture/ServiceResidentDeclineClock.lean) from
+CALL is 34,560,094,060 plus eight times the status count at search entry.
+This counts projected steps and does not bound an indefinitely idle mask.
 
 ### Controller prefix isolation
 
@@ -946,6 +977,9 @@ projected steps, checking the pending byte, MOV, tag before flag, all skipped
 rows and pushed return address. Moving a device write across the MOV keeps
 the reply order and four page marks. A busy tag, line error and length 269
 reach refusal. Five opcode mutations block their respective steps.
+Two more cases interrupt the second row before its high length byte or last
+payload byte. Both check the published first row and unchanged tail across
+RET. The latter continues through the mapped failure wipe.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the

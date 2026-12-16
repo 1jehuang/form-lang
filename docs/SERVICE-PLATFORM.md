@@ -620,6 +620,14 @@ matched. The sparse two-owner case reached the first scheduler entry in
 212 packet steps. The fixture moved a device write across the payload
 store. This is not full controller-loop or physical DMA validation.
 
+At 10:10 UTC on December 16, 2026, [interrupted first batch](RESIDENT.md#interrupted-first-batch)
+through `bf524f62` passed all 61 resident development tests. The audit covered
+17,615 declarations across 922 modules and the 105,928 ELF bytes matched.
+Two controls interrupted the second row after publication of the first.
+The projection proves 20,532 CPU steps to refusal OUT from that branch,
+including ordered DMA and page-walk observations. It does not verify the
+physical device, identity of a caller or later service turns.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
