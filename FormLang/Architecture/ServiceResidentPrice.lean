@@ -77,16 +77,19 @@ private theorem sweep_price {last cs ops a} (run : Sweep ram f nonce last x cs e
     rw [cons,List.map_append,List.sum_append,cost,total]
     exact ⟨rfl,fun q h => (List.mem_append.mp h).elim (fits q) (small q)⟩
 
+private theorem Priced.append {tail j} (front : Priced es j) (back : Priced tail k) :
+    Priced (es ++ tail) (j+k) := by
+  obtain ⟨c,p⟩ := front
+  obtain ⟨d,q⟩ := back
+  unfold Priced
+  rw [List.filterMap_append,List.map_append,List.sum_append,c,d]
+  exact ⟨rfl,fun r h => (List.mem_append.mp h).elim (p r) (q r)⟩
+
 private theorem loop_price {s ops a} (run : Loop ram f h s x bs rs es y ops a k) :
     Priced es k := by
   induction run with
   | stop => simp [Priced]
-  | turn t _ ih =>
-    obtain ⟨c,p⟩ := sweep_price t.path.steps
-    obtain ⟨d,q⟩ := ih
-    unfold Priced
-    rw [List.filterMap_append,List.map_append,List.sum_append,c,d]
-    exact ⟨rfl,fun r h => (List.mem_append.mp h).elim (p r) (q r)⟩
+  | turn t _ ih => exact (sweep_price t.path.steps).append ih
 
 theorem subtotal_bounds (qs : List Request) (small : ∀ q ∈ qs, q.code.length ≤ 256) :
     let k := (qs.map price).sum
@@ -112,6 +115,24 @@ theorem turn_price {s b r} (a : Controller.TurnRun ram f h s x b r y k) :
     List.length_filterMap_le _ _
   exact ⟨eq, by rw [eq]; omega⟩
 
+private theorem Priced.bounds (paid : Priced es k) (count : counter y = (es.filterMap work).length) :
+    k = ((es.filterMap work).map price).sum ∧
+    4163*counter y ≤ k ∧ k ≤ 4164*counter y + 50*(es.map Entry.charge).sum ∧
+    k ≤ 16960*counter y := by
+  obtain ⟨eq,small⟩ := paid
+  rw [eq,count,← ServiceResidentCalls.charged es]
+  exact ⟨rfl,subtotal_bounds _ small⟩
+
+/-- Price the first live sweep together with the remaining loop. -/
+theorem swept_price {last cs ops a mid j k tail state ops' a'}
+    (front : Sweep ram f h.nonce last x cs es mid ops a j)
+    (back : Loop ram f h state mid bs rs tail y ops' a' k)
+    (count : counter y = ((es ++ tail).filterMap work).length) :
+    j+k = (((es ++ tail).filterMap work).map price).sum ∧
+    4163*counter y ≤ j+k ∧ j+k ≤ 4164*counter y + 50*((es ++ tail).map Entry.charge).sum ∧
+    j+k ≤ 16960*counter y :=
+  ((sweep_price front).append (loop_price back)).bounds count
+
 /-- Paid offers determine the price from any drained run starting at counter zero. -/
 theorem drained_price {w : Backend.X64.XSt}
     (run : Controller.Drained ram f h h.start w bs rs es u y k) (zero : counter w = 0) :
@@ -120,10 +141,7 @@ theorem drained_price {w : Backend.X64.XSt}
     k ≤ 16960*counter y := by
   have count := run.measure.count
   rw [zero,Nat.zero_add] at count
-  obtain ⟨eq,small⟩ := loop_price run.steps
-  have bound := subtotal_bounds _ small
-  rw [eq,count,← ServiceResidentCalls.charged es]
-  exact ⟨rfl,bound⟩
+  exact (loop_price run.steps).bounds count
 
 /-- The cost is determined by the paid offers, including on the resumed
 paths. Skips contribute no guest cost. A zero-byte invocation is not a skip. -/
@@ -136,6 +154,7 @@ theorem Execution.price_exact (run : Execution ram x f input output h bs es u rs
   rw [run.invoked] at count
   omega
 
+#print axioms swept_price
 #print axioms drained_price
 #print axioms subtotal_bounds
 #print axioms Execution.price_exact
