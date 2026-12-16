@@ -2,6 +2,7 @@ import FormLang.Architecture.ServiceResidentEnrollInstall
 import FormLang.Architecture.ServiceResidentEnrollReturned
 import FormLang.Architecture.ServiceResidentEnrollBanked
 import FormLang.Architecture.ServiceResidentEnrollBase
+import FormLang.Architecture.ServiceResidentEnrollProtected
 
 namespace FormLang.Architecture.ServiceResidentWitnessElf.Enroll
 open Backend.X64 Sys.KResident
@@ -17,6 +18,8 @@ structure Installed (ram : BootByteWalk.Bytes) (x : XSt) (h : Header) (v : S) : 
   ring : Scheduler.Table (machine v) (Sys.Kernel.rec 15) 0
   zero : ServicePilotRecurring.counter (machine v) = 0
   saved : Prologue.Saved x (machine v)
+  safe : ServiceResidentWipe.Scrub.Text (ServicePilotLiveDecode.bytes (machine v)) ∧
+    Controller.CleanStage (machine v)
 
 structure Refused (x : XSt) (p : Prime.S) (v : S) : Prop where
   pc : v.pc = 0x1003da
@@ -85,7 +88,7 @@ private theorem accepted {cpu plan} (boot : Startup.Run ram cpu plan x) (set : P
   case refine_3 =>
     intro _ _
     refine ⟨valid,rfl,by rw [eq]; unfold overhead; omega,rfl,⟨rfl,rfl,rfl,rfl⟩,?_,live.1,
-      live.2.1,live.2.2.1,live.2.2.2⟩
+      live.2.1,live.2.2.1,live.2.2.2,a.active.protected boot set j ax 1 dx z b⟩
     change u.si % 2^32 = h.enabled
     have cap := valid.maskFits
     rw [a.selected,Nat.mod_eq_of_lt (by omega)]
