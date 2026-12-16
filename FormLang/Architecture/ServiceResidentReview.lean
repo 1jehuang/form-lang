@@ -1,5 +1,6 @@
 import FormLang.Architecture.ServiceResidentReviewPlan
 import FormLang.Architecture.ServiceResidentReviewReady
+import FormLang.Architecture.ServiceResidentPrime
 
 /-! One projected boot, checked stream and charged guest prefix. Checks of
 supplied snapshots cannot authenticate a principal, a clock or storage.
@@ -42,20 +43,23 @@ theorem reviewed {mem x f status d limit j ops tag h m xs u n bs t}
   obtain ⟨_,l,a,frames⟩ := v.paid i
   exact (comp hi l).2.2.2 stopped a.no_loss frames
 
+abbrev CheckedStream (mem : BootByteWalk.Bytes) (x : XSt) : Prop :=
+  ∀ {hdr initial h m xs u n}, start? hdr initial = some (h,m) → Approved h h.start m xs u n →
+    ∃ bs t, Verified h m xs u n bs t ∧
+      ∀ inputs status tail (limit : Nat), 16*limit < 2^64 →
+        ∃ j ops tag, Raw.Receipt mem x inputs status (offered t.input tail) limit j ops tag ∧
+          Raw.Samples status limit j ops tag ∧ Observed mem x inputs status j ops tag h bs t m n ∧
+          (status = (fun _ => 0x21) → xs.length < limit →
+            j = t.input.length + t.output.length ∧ ops = Traffic.schedule h bs ∧ tag = .stopped)
+
 /-- Arbitrary approved prefixes, including the empty one. A sufficient turn
 horizon and a first-ready UART give a concrete completion of this same run.
 All other status streams retain the prefix, sample and cleanup guarantees. -/
-theorem execute_checked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
-    ∃ x, Startup.Run mem initialCPU plan x ∧ Raw.Guards (Traffic.read resident) ∧
-      ∀ {hdr initial h m xs u n}, start? hdr initial = some (h,m) → Approved h h.start m xs u n →
-        ∃ bs t, Verified h m xs u n bs t ∧
-          ∀ inputs status tail (limit : Nat), 16*limit < 2^64 →
-            ∃ j ops tag, Raw.Receipt mem x inputs status (offered t.input tail) limit j ops tag ∧
-              Raw.Samples status limit j ops tag ∧ Observed mem x inputs status j ops tag h bs t m n ∧
-              (status = (fun _ => 0x21) → xs.length < limit →
-                j = t.input.length + t.output.length ∧ ops = Traffic.schedule h bs ∧ tag = .stopped) := by
+theorem execute_linked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
+    ∃ x, Startup.Run mem initialCPU plan x ∧ Prime.Setup x (Prime.finish (Prime.start x)) ∧
+      Raw.Guards (Traffic.read resident) ∧ CheckedStream mem x := by
   obtain ⟨x,boot,guards,go⟩ := ServiceResidentBus.execute mem initialCPU plan
-  refine ⟨x,boot,guards,?_⟩
+  refine ⟨x,boot,Prime.setup boot,guards,?_⟩
   intro hdr initial h m xs u n start ok
   obtain ⟨bs,t,v⟩ := verify start ok
   refine ⟨bs,t,v,?_⟩
@@ -68,6 +72,13 @@ theorem execute_checked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : Se
   rw [size] at lt
   exact unique (ready_receipt boot.armed v.run lt inputs tail)
 
+/-- The original checked grant contract, forgetting only the linked setup evidence. -/
+theorem execute_checked (mem : BootByteWalk.Bytes) (initialCPU : XSt) (plan : ServicePilotProbeBoot.Plan) :
+    ∃ x, Startup.Run mem initialCPU plan x ∧ Raw.Guards (Traffic.read resident) ∧ CheckedStream mem x := by
+  obtain ⟨x,boot,_,guards,go⟩ := execute_linked mem initialCPU plan
+  exact ⟨x,boot,guards,go⟩
+
 #print axioms reviewed
+#print axioms execute_linked
 #print axioms execute_checked
 end FormLang.Architecture.ServiceResident.Grant

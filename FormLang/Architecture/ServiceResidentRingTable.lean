@@ -102,9 +102,47 @@ private def flagSlot (i : Nat) := rec i + 64
 private def selected (m i : Nat) : Option Nat :=
   if maskFlag m i = 0 then none else some 1
 
+/-- Expose just the two induction interfaces for the live startup proof. -/
+def clearMem (x : XSt) (n : Nat) := sweep x id (fun _ => some 0) n
+
+def linkMem (x : XSt) (n : Nat) :=
+  sweep x linkSlot (fun i => some (rec ((i+1)%16))) n
+
+theorem clearMem_zero (x : XSt) : clearMem x 0 = x := rfl
+theorem linkMem_zero (x : XSt) : linkMem x 0 = x := rfl
+
+theorem clearMem_step (x : XSt) (k : Nat) :
+    clearMem x (k+1) = (clearMem x k).setM (addr k) 0 := rfl
+
+theorem linkMem_step (x : XSt) (k : Nat) :
+    linkMem x (k+1) = (linkMem x k).setM (addr (rec k + 3)) (rec ((k+1)%16)) := rfl
+
 def install (x : XSt) :=
   sweep ((sweep x id (fun _ => some 0) 512).setM (addr CUR) (rec 15))
     linkSlot (fun i => some (rec ((i+1)%16))) 16
+
+private theorem sweep_form (x : XSt) (slot : Nat → Nat) (value : Nat → Option Nat)
+    (n : Nat) : ∃ mem, sweep x slot value n = {x with m := {x.m with mem := mem}} := by
+  induction n with
+  | zero => exact ⟨_, rfl⟩
+  | succ n ih =>
+    obtain ⟨mem, e⟩ := ih
+    rw [sweep, e]
+    cases value n <;> exact ⟨_, rfl⟩
+
+/-- A caller with the actual memory result need not replay either table pass. -/
+theorem install_form (x : XSt) (mem : Nat → Nat) (eq : (install x).m.mem = mem) :
+    install x = {x with m := {x.m with mem := mem}} := by
+  obtain ⟨m, z⟩ := sweep_form x id (fun _ => some 0) 512
+  obtain ⟨l, r⟩ := sweep_form (({x with m := {x.m with mem := m}} : XSt).setM (addr CUR) (rec 15))
+    linkSlot (fun i => some (rec ((i+1)%16))) 16
+  unfold install at eq ⊢
+  rw [z, r] at eq ⊢
+  change l = mem at eq
+  subst mem
+  rfl
+
+#print axioms install_form
 
 def mark (x : XSt) (m : Nat) := sweep x flagSlot (selected m) 16
 
