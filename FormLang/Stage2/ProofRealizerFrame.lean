@@ -35,8 +35,8 @@ theorem preflight_some_iff : preflight large s ds (some w) = true ↔
   · rintro ⟨ne,f,parsed,same⟩; exact ⟨f,ne,parsed,same⟩
   · rintro ⟨f,ne,parsed,same⟩; exact ⟨ne,f,parsed,same⟩
 
-/-- Exact factorization. All verification, including the profile-dependent
-budget, remains in the second conjunct. No job means no frame at all. -/
+/-- Exact factorization. Kernel verification, including the rewrite depth,
+remains in the second conjunct. No job means no frame at all. -/
 theorem check_split : check large s ds raw = true ↔ preflight large s ds raw = true ∧
     ∀ w ∈ raw, ∃ table, verifyWith (mode large) w = .ok table := by
   rw [check_iff]
