@@ -438,6 +438,39 @@ The [bound](../FormLang/Architecture/ServiceResidentDeclineClock.lean) from
 CALL is 34,560,094,060 plus eight times the status count at search entry.
 This counts projected steps and does not bound an indefinitely idle mask.
 
+### Continuous first dispatch
+
+[Grant.execute_continuous](../FormLang/Architecture/ServiceResidentRelay.lean)
+uses one [pulse list](../FormLang/Architecture/ServiceResidentRelayDefs.lean)
+from the initial CALL. The current PC determines when to read the packet or
+start returning. The caller supplies neither a schedule split nor an
+intermediate machine. There is no extra tick at a handoff.
+
+For arbitrary UART and interrupt tapes the
+[trajectory](../FormLang/Architecture/ServiceResidentRelayPaths.lean)
+either stays nonterminal for every finite prefix, blocks awaiting a missing
+wake, or has an exact final CPU tick. The [last state](../FormLang/Architecture/ServiceResidentRelayContract.lean)
+is a cleanup OUT with the reserved RAM wiped on the current device image,
+or a loaded first scheduler probe at `0x11ec40`. Neither waiting nor a
+successful packet parse implies service. Only device pulses can run past
+these endpoints in this projection.
+
+At [each cut](../FormLang/Architecture/ServiceResidentRelayFactor.lean)
+the proof tracks pending input, sent bytes, partial erasure and ordered
+device replies. With the same CPU count and device event sequence, moving
+an event across CPU steps gives the same result. With different events,
+[comparison](../FormLang/Architecture/ServiceResidentRelayCompare.lean)
+preserves controller observations and reserved bytes, not exterior memory
+or replies. A [continuation](../FormLang/Architecture/ServiceResidentRelayLimit.lean)
+starts from the actual reached state.
+
+For a reviewed stopped receipt, [empty STOP](../FormLang/Architecture/ServiceResidentRelayStopped.lean)
+and [nonempty dispatch](../FormLang/Architecture/ServiceResidentRelayDelivery.lean)
+reach their endpoints exactly when the required mask wakes are supplied.
+The latter recovers the charge and projected sweep for the observed machine.
+This is not instruction coverage of the remaining controller or a model of
+concurrent activity within one CPU, interrupt or device step.
+
 ### Controller prefix isolation
 
 [Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
