@@ -100,7 +100,8 @@ private theorem compare (s : St) (p f : Nat) (nz : p ≠ 0) :
 /-- `search` can succeed at zero fuel, but `next` cannot. The unsuccessful
 case ends at the actual `reject` cursor with the last mismatched node. -/
 theorem search (s : St) (p f : Nat) :
-    (∃ q, Run B.search (scan s p f) B.reject (scan s q 0)) ∨
+    (∃ q, Run B.search (scan s p f) B.reject (scan s q 0) ∧
+      q ≠ 0 ∧ read s.mem q ≠ inputs s) ∨
     ∃ r c k, Run B.search (scan s p f) (destination r) (scan s r k) ∧
       Search s.mem (inputs s) p r c ∧ k+c = f := by
   by_cases empty : p = 0
@@ -110,26 +111,27 @@ theorem search (s : St) (p f : Nat) :
   · refine .inr ⟨p, 0, f, ?_, .matchRow empty eq, rfl⟩
     rw [destination, ite_eq_right empty]; exact path
   cases f with
-  | zero => exact .inl ⟨p, path.trans (.yes (decide_eq_true rfl) .refl)⟩
+  | zero => exact .inl ⟨p, path.trans (.yes (decide_eq_true rfl) .refl), empty, ne⟩
   | succ f =>
     have step := path.trans (scan_next s p f)
-    rcases search s (s.mem (p+3)) f with ⟨q, reject⟩ | ⟨r, c, k, run, tail, cost⟩
-    · exact .inl ⟨q, step.trans reject⟩
+    rcases search s (s.mem (p+3)) f with ⟨q, reject, miss⟩ | ⟨r, c, k, run, tail, cost⟩
+    · exact .inl ⟨q, step.trans reject, miss⟩
     · exact .inr ⟨r, c+1, k, step.trans run, .next empty ne tail, congrArg Nat.succ cost⟩
 termination_by f
 
 /-- The comparison trace starts at the actual initialized slot or bucket
 load. A zero result is the `allocate` edge, not a candidate match. -/
 theorem lookup (loaded : Loaded s w) (op : s.regs R.op ≠ 9) :
-    (∃ q, Run B.bucket s B.reject (scan (head s) q 0)) ∨
+    (∃ q, Run B.bucket s B.reject (scan (head s) q 0) ∧
+      q ≠ 0 ∧ read s.mem q ≠ inputs s) ∨
     ∃ r c k, Run B.bucket s (destination r) (scan (head s) r k) ∧
       Search w.mem (inputs s) (first w (inputs s)) r c ∧ k+c = s.regs R.fuel := by
   have start : Run B.bucket s B.search (scan (head s) (first w (inputs s)) (s.regs R.fuel)) := by
     rw [show s.regs R.fuel = (head s).regs R.fuel from rfl, scan_start]
     exact bucket_search loaded op
   rcases search (head s) (first w (inputs s)) (s.regs R.fuel) with
-    ⟨q, reject⟩ | ⟨r, c, k, run, trace, cost⟩
-  · exact .inl ⟨q, start.trans reject⟩
+    ⟨q, reject, miss⟩ | ⟨r, c, k, run, trace, cost⟩
+  · exact .inl ⟨q, start.trans reject, miss⟩
   · refine .inr ⟨r, c, k, start.trans run, ?_, cost⟩
     rw [← loaded.mem]; exact trace
 
