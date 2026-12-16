@@ -18,7 +18,9 @@ open Backend.Rv64 (RInstr rvLen lowerI lowerUsing tgt reg start start_succ fits 
 
 variable {n : Nat} {p : List (Cmd n)} {code : List Instr} {k : Nat}
 
-private theorem row_width (ok : lower p = some code) (atRow : k < code.length) :
+namespace Certified
+
+private theorem row_width (ok : Certified code) (atRow : k < code.length) :
     rvLen code[k] ≤ 8 := by
   have good := row_ok ok k atRow
   cases h : code[k] with
@@ -28,7 +30,7 @@ private theorem row_width (ok : lower p = some code) (atRow : k < code.length) :
     simp [rvLen, block, len]
   | bz | jmp => simp [rvLen]
 
-theorem start_bound (ok : lower p = some code) (atPos : k ≤ code.length) :
+theorem start_bound (ok : Certified code) (atPos : k ≤ code.length) :
     start code k ≤ 8 * k := by
   induction k with
   | zero => exact Nat.le_refl _
@@ -40,7 +42,7 @@ theorem start_bound (ok : lower p = some code) (atPos : k ≤ code.length) :
 
 /-- Skip exactly one native jump. The instruction following the `bz`
 could be the fixed skip or the symbolic jump, but cannot be a long literal. -/
-theorem native_gate (ok : lower p = some code) (atRow : k < code.length) {r : Nat} {d : Int}
+theorem native_gate (ok : Certified code) (atRow : k < code.length) {r : Nat} {d : Int}
     (bz : code[k] = .bz r d) :
     d = 2 ∧ start code (k+2) = start code k + 2 ∧
     lowerI code k (.bz r d) = .ok [.beq (5+r) 0 2] := by
@@ -59,7 +61,7 @@ theorem native_gate (ok : lower p = some code) (atRow : k < code.length) {r : Na
 
 /-- The RV64 J displacement is relative to the jump itself, after variable
 width lowering. The target may be row 0, the terminal `ecall`, or this row. -/
-theorem native_jump (ok : lower p = some code) (atRow : k < code.length) {d : Int}
+theorem native_jump (ok : Certified code) (atRow : k < code.length) {d : Int}
     (jmp : code[k] = .jmp d) :
     let i := ((k : Int) + d).toNat
     let off := (start code i : Int) - start code k
@@ -74,14 +76,14 @@ theorem native_jump (ok : lower p = some code) (atRow : k < code.length) {d : In
     apply (NativeBranch.jump_guard _ _).mp
     have := start_bound ok within
     have := start_bound ok (Nat.le_of_lt atRow)
-    have := (record_bounds ok).1
+    have := ok.1
     unfold NativeBranch.inRange
     split <;> omega
   have resolved : tgt code k d = .ok off := by rw [tgt, ite_eq_right (by omega)]
   exact ⟨good.1, within, fit, by
     simp [lowerI, lowerUsing, resolved, fit, bind, Except.bind, pure, Except.pure]; rfl⟩
 
-private theorem lower_row (ok : lower p = some code) (atRow : k < code.length) :
+private theorem lower_row (ok : Certified code) (atRow : k < code.length) :
     ∃ xs, lowerI code k code[k] = .ok xs ∧ xs.length ≤ 8 := by
   cases eq : code[k] with
   | basic b =>
@@ -106,12 +108,33 @@ private theorem lower_block (k : Nat) (tail : List Instr)
     refine ⟨xs ++ ys, ?_, by rw [List.length_append, List.length_cons]; omega⟩
     simp [lowerFrom, first, rest, bind, Except.bind, pure, Except.pure]
 
-theorem native_bound (ok : lower p = some code) :
+theorem native_bound (ok : Certified code) :
     ∃ xs, lowerA code = .ok xs ∧ xs.length ≤ 8 * code.length + 1 ∧ xs.length * 4 ≤ 0xec000 := by
   obtain ⟨xs, native, bound⟩ := lower_block (code := code) 0 code (by
     intro i hi; rw [Nat.zero_add]; exact lower_row ok hi)
-  have := (record_bounds ok).1
+  have := ok.1
   exact ⟨xs, native, bound, by omega⟩
+
+end Certified
+
+theorem start_bound (ok : lower p = some code) (atPos : k ≤ code.length) :
+    start code k ≤ 8 * k := (record_bounds ok).start_bound atPos
+
+theorem native_gate (ok : lower p = some code) (atRow : k < code.length) {r : Nat} {d : Int}
+    (bz : code[k] = .bz r d) :
+    d = 2 ∧ start code (k+2) = start code k + 2 ∧
+    lowerI code k (.bz r d) = .ok [.beq (5+r) 0 2] := (record_bounds ok).native_gate atRow bz
+
+theorem native_jump (ok : lower p = some code) (atRow : k < code.length) {d : Int}
+    (jmp : code[k] = .jmp d) :
+    let i := ((k : Int) + d).toNat
+    let off := (start code i : Int) - start code k
+    0 ≤ (k : Int) + d ∧ i ≤ code.length ∧ fits (4 * off) 21 = true ∧
+      lowerI code k (.jmp d) = .ok [.j off] := (record_bounds ok).native_jump atRow jmp
+
+theorem native_bound (ok : lower p = some code) :
+    ∃ xs, lowerA code = .ok xs ∧ xs.length ≤ 8 * code.length + 1 ∧ xs.length * 4 ≤ 0xec000 :=
+  (record_bounds ok).native_bound
 
 /-- The decoded compiler, initialized with the specific decimal assembly
 bytes, reaches its own final ECALL with the expected committed payload. -/
@@ -121,17 +144,20 @@ def NativeOutput (code : List Instr) : Prop :=
     let bytes := output (targetMemory GP_VA v)
     FaithfulTranslation code bytes ∧ Commit (targetMemory GP_VA v) (sysA code).length bytes
 
-theorem sysA_faithful (ok : lower p = some code) (fit : (sysA code).length ≤ Resource.maxText) :
+theorem Certified.sysA_faithful (ok : Certified code) (fit : (sysA code).length ≤ Resource.maxText) :
     NativeOutput code := by
   obtain ⟨data, file, codes, span⟩ := NamedScalar.framed fit
-  obtain ⟨xs, native, _, bound⟩ := native_bound ok
+  obtain ⟨xs, native, _, bound⟩ := ok.native_bound
   have parsed : Front.parse (Artifact.codes data) = some (.asm code) := by
     rw [codes]; exact NamedScalar.parse_sysA code
-  have words : Validated.WordsFit (Artifact.codes data) := by rw [codes]; exact sysA_words ok
+  have words : Validated.WordsFit (Artifact.codes data) := by rw [codes]; exact ok.sysA_words
   have result := compile_faithful (xs := xs) span parsed words native bound
   have len : data.length = (sysA code).length := by rw [← codes, Artifact.codes, List.length_map]
   rw [codes, len] at result
   exact result
+
+theorem sysA_faithful (ok : lower p = some code) (fit : (sysA code).length ≤ Resource.maxText) :
+    NativeOutput code := (record_bounds ok).sysA_faithful fit
 
 /-- The published Form bytes, fetched with separate instruction memory,
 realize exactly the source terminating runs and their costs. -/

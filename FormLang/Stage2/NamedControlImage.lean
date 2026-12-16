@@ -133,15 +133,21 @@ private theorem all_bounds (ok : Valid p) (q : List (Cmd n)) (inside : ∀ l ∈
     apply (emit_bounds ok.homes l (ok.limits _ inside.1) (target p) (target_bound p) (by omega)).append
     rw [Cmd.length_emit]; exact ih inside.2 (by omega)
 
-theorem record_bounds (ok : lower p = some code) :
-    code.length < 16384 ∧ Bounds code.length 0 code := by
+/-- The downstream relocation checks consume only the whole-image row
+bound and the individual row checks. This also permits fence placeholders. -/
+def Certified (code : List Instr) : Prop := code.length < 16384 ∧ Bounds code.length 0 code
+
+theorem record_bounds (ok : lower p = some code) : Certified code := by
   obtain ⟨valid, rfl⟩ := lower_iff.mp ok
-  rw [length_render]
+  rw [Certified, length_render]
   exact ⟨valid.room, all_bounds valid p (fun _ h => h) (by simp)⟩
 
-theorem row_ok (ok : lower p = some code) (i : Nat) (atRow : i < code.length) :
+theorem Certified.row_ok (ok : Certified code) (i : Nat) (atRow : i < code.length) :
     RowOK code.length i (code.drop (i+1)) code[i] := by
-  simpa only [Nat.zero_add] using (record_bounds ok).2.get i atRow
+  simpa only [Nat.zero_add] using ok.2.get i atRow
+
+theorem row_ok (ok : lower p = some code) (i : Nat) (atRow : i < code.length) :
+    RowOK code.length i (code.drop (i+1)) code[i] := (record_bounds ok).row_ok i atRow
 
 private theorem row_words {i : Instr} (atRow : k < code.length) (small : code.length < 16384)
     (good : RowOK code.length k (code.drop (k+1)) i) : ∀ w ∈ encode i, w < 2^64 := by
@@ -156,17 +162,23 @@ private theorem row_words {i : Instr} (atRow : k < code.length) (small : code.le
     simp only [RowOK] at good
     simp [encode, encInt] at hw; split at hw <;> omega
 
-theorem image_words (ok : lower p = some code) : ∀ w ∈ assemble code, w < 2^64 := by
+theorem Certified.image_words (ok : Certified code) : ∀ w ∈ assemble code, w < 2^64 := by
   intro w hw
   obtain ⟨i, hi, field⟩ := List.mem_flatMap.mp hw
   obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp hi
-  exact row_words hk (record_bounds ok).1 (row_ok ok k hk) w field
+  exact row_words hk ok.1 (ok.row_ok k hk) w field
 
-theorem sysA_words (ok : lower p = some code) : Validated.WordsFit (sysA code) := by
+theorem Certified.sysA_words (ok : Certified code) : Validated.WordsFit (sysA code) := by
   intro w hw
   simp [NamedScalar.lex_sysA] at hw
   rcases hw with rfl | mem
-  · have := (record_bounds ok).1; omega
-  · exact image_words ok w mem
+  · have := ok.1; omega
+  · exact ok.image_words w mem
+
+theorem image_words (ok : lower p = some code) : ∀ w ∈ assemble code, w < 2^64 :=
+  (record_bounds ok).image_words
+
+theorem sysA_words (ok : lower p = some code) : Validated.WordsFit (sysA code) :=
+  (record_bounds ok).sysA_words
 
 end FormLang.Stage2.NamedControl
