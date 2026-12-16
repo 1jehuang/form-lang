@@ -181,3 +181,46 @@ theorem emit (ok : Valid p) (fields : ∀ ins ∈ reserve p, operands ins = true
   · rw [payload.size.1, Nat.add_sub_cancel, payload.terminal.2]
 
 end FormLang.Simd.Relocation.VectorPlan
+
+/-! ## Raw stage controls
+
+The snapshots below use 64-bit cells read back at the independent RV64
+guest interface. They exercise the decoder and the two output partitions,
+not just the field encoder. They are not used by the general theorems.
+-/
+namespace FormLang.Simd.Relocation.VectorPlan.Cases
+
+private def reserved (n : Nat) := (List.replicate n [5,0,0,0]).flatten
+
+private def table := (List.range 12).map (5248000 + ·)
+
+private def addFrame (tail : List Nat) := frame ([16,1,0,0] ++ tail) (reserved 12)
+  (List.replicate 12 301990003 ++ [115]) (table ++ [5248012])
+
+/-- `registers` / `vectors a` / `a = a + a`, also matching `./form`
+at ELF offset 0x5000 and its `--kind form` output. -/
+theorem one_add : runWords (addFrame [22,0,0,0]) = some
+    ([[16,1,0,0], [22,0,0,0]],
+     [0x20000213, 0x10022073, 0xcd927257, 0xffc20213, 0x20463, 0x100073,
+      0x10000b7, 0xffd08093, 0x1137, 0xffd10113, 0x5e003057, 0x2000057, 0x73]) := by decide
+
+/-- Missing, truncated, out-of-bank, surplus and repeated setup records. -/
+theorem bad_plan : runWords (addFrame []) = none ∧ runWords (addFrame [17,0,0]) = none ∧
+    runWords (addFrame [22,0,0,1]) = none ∧ runWords (addFrame [17,0,0,0,17,0,0,0]) = none ∧
+    runWords (addFrame [16,1,0,0]) = none := by decide
+
+private def scalar (row words : List Nat) := runWords (frame [16,1,0,0] (reserved 11 ++ row)
+  (List.replicate 11 301990003 ++ words ++ [115]) (table ++ [5248011 + words.length]))
+
+/-- A one-row plan can have a nonempty scalar body. The stage really
+accepts an eight-word *noncanonical* expansion of literal 1. Validation
+is not a proof that the supplied words implement that scalar instruction. -/
+theorem literal_width : status (scalar [0,0,1,0] (List.replicate 8 1)) = (8,0,28) ∧
+    scalar [0,0,1,0] (List.replicate 9 1) = none ∧ scalar [0,0,1,0] [2^32] = none ∧
+    scalar [0,0,1,0] [1,301990003,2] = none := by decide
+
+/-- Same decoded instruction but only the forward self jump survives. -/
+theorem negative_zero : status (scalar [7,0,0,0] [0x100293]) = (8,0,21) ∧
+    status (scalar [7,1,0,0] [0x100293]) = (0,0,0) := by decide
+
+end FormLang.Simd.Relocation.VectorPlan.Cases
