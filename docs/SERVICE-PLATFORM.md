@@ -592,6 +592,13 @@ belongs to principal 42, not guest slot 0. For [completed visits](RESIDENT.md#ch
 the modeled successor starts on the preceding terminal bytes. The separate
 checks on captured forecasts do not establish delivery or host durability.
 
+At 07:15 UTC on December 16, 2026, the [linked first batch mask](RESIDENT.md#linked-first-batch-mask)
+through `3b6c800` passed all 61 resident development tests in a single run.
+The audit covered 14,944 declarations across 712 modules and all 105,928
+ELF bytes matched. The checked mask uses the actual post-enrollment state.
+IRQ0 delivery and later UART progress remain separate conditions. This
+is neither physical qualification nor whole-controller instruction coverage.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

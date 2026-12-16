@@ -286,6 +286,36 @@ applies to [each checked restart](../FormLang/Architecture/ServiceResidentRestar
 including delayed successful walks. The loop is still an effects model,
 not a proof that all remaining C instructions execute.
 
+### Linked first batch mask
+
+[Grant.execute_masked](../FormLang/Architecture/ServiceResidentMask.lean)
+starts the first two-byte batch mask at the actual post-READY machine,
+including any page marks and permitted device writes made during enrollment.
+The [53 instruction sites](../FormLang/Architecture/ServiceResidentMaskSites.lean)
+cover 152 bytes starting at `0x11e428`. The two INs and their subsequent
+stores are distinct cuts. [Every reached cut](../FormLang/Architecture/ServiceResidentMaskContract.lean)
+keeps the controller frame outside the scratch word and idle stack.
+
+A quiet low byte calls the idle routine. The model uses the pushed return
+address, the interrupt entry and the restored register file, not a fresh
+controller. It [distinguishes](../FormLang/Architecture/ServiceResidentMaskTotal.lean)
+an indefinitely quiet UART with repeated wakes from a parked CPU missing
+an enabled IRQ0. [Timer supply](../FormLang/Architecture/ServiceResidentMaskTime.lean)
+requires separate input and fairness conditions. It does not imply a byte
+will arrive. A line error, a high-byte timeout after 1,000,000 samples or
+a disabled lane returns to the refusal path with a certificate for the
+20,523-step cleanup on that memory.
+
+For a stopped checked receipt, [one pair of poll boundaries](../FormLang/Architecture/ServiceResidentMaskChecked.lean)
+works across every enrollment schedule at the header clock. With IRQ0 at
+each low-byte miss, the selected mask is the requested mask. Zero starts
+DONE at `0x11e989` and a nonempty subset starts lane selection at `0x11e4c0`.
+The price for L low and H high samples is `36 + 8*(L-1) + 8*(H-1)` plus
+4 when L exceeds one and 3 when H exceeds one. A whole idle excursion
+counts as one projected tick. This is not a cycle bound. The remaining
+loop uses projected effects from that state. Device interleaving in this
+proof ends at READY.
+
 ### Controller prefix isolation
 
 [Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
@@ -793,6 +823,10 @@ enabled. It checks the one-short and exact cuts, both selected rows, the
 untouched cells, six saved registers and READY echo. It checks a zero mask,
 a line error after three fuel bytes, a TX error and four independent opcode
 mutations. These are modeled executions on the pinned ELF.
+
+The first batch fixture checks the low and high IN and store cuts, the
+idle CALL and return slot, delayed input, error priority, empty, disabled
+and selected masks and four opcode mutations on post-enrollment RAM.
 
 The shared fixture interleaves a page walk with CALL and a device write
 with the greeting handoff. It checks accessed bits and two orderings of
