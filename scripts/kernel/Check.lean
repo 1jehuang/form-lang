@@ -14,6 +14,7 @@ import FormLang.Architecture.ServiceResidentFrontView
 import FormLang.Architecture.ServiceResidentSharedRun
 import FormLang.Architecture.ServiceResidentEnrollRun
 import FormLang.Architecture.ServiceResidentFabricPrefix
+import FormLang.Architecture.ServiceResidentMaskRun
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -242,6 +243,72 @@ private def checkOuter (stopped : Enroll.S) (header : List UInt8) : IO Unit := d
 
 #print axioms checkOuter
 
+-- Continue from the IO-marked READY cut, including both absolute UART cursors.
+private def checkMask (stopped : Enroll.S) : IO Unit := do
+  let ready := fun i : Nat => if i >= stopped.reads then (0x21 : UInt8) else 0x23
+  let bytes := fun (w i : Nat) => if i == stopped.rx then w.toUInt8
+    else if i == stopped.rx+1 then (w/256).toUInt8 else 0xa5
+  let d := bytes 0x8001
+  let mem := stopped.base.m.mem
+  let old := mem 0x11afc8
+  let low := old % 2^48 + 2^48 + old / 2^56 * 2^56
+  let full := fun w : Nat => old % 2^48 + w * 2^48
+  let atCut := fun (st data : Nat → UInt8) (n reads rx scratch : Nat) => do
+    let some t := Mask.run st data n stopped | throw (IO.userError s!"mask run {n}")
+    let ram := t.base.m.mem
+    require s!"mask cut {n}" (t.reads == stopped.reads+reads && t.rx == stopped.rx+rx &&
+      (rx != 2 || data t.rx == 0xa5) && t.sent == stopped.sent &&
+      ram 0x11afc8 == scratch && ram 0x11afd0 == mem 0x11afd0 && Prime.image ram 0xfffff == 0x5a)
+    pure t
+  let mutate := fun (t : Enroll.S) (pc : Nat) => do
+    let m := t.base.m
+    let badMem := fun a => if a == pc-pc%8 then m.mem a ^^^ (0xff * 256^(pc%8)) else m.mem a
+    let bad := {t with base := {t.base with m := {m with mem := badMem}}}
+    require s!"mask mutation {pc}" (t.pc == pc && (Mask.run ready d 1 t).isSome &&
+      (Mask.run ready d 1 bad).isNone)
+  let terminal := fun (t : Enroll.S) (pc : Nat) => do
+    require s!"mask stop {pc}" (t.pc == pc && (Mask.run ready d 1 t).isNone)
+    for j in [:7] do
+      let a := stopped.sp+0x58+8*j
+      require s!"mask slot {j}" (t.base.m.mem a == mem a)
+  mutate (← atCut ready d 8 1 0 old) 0x11e496
+  let lo ← atCut ready d 9 1 1 old
+  require "mask low IN" (lo.ax.toUInt8 == 1 && lo.bp == 0x11afcf && d lo.rx == 0x80)
+  mutate lo 0x11e497
+  let stored ← atCut ready d 10 1 1 low
+  require "mask low MOV" (stored.pc == 0x11e49a && d stored.rx == 0x80)
+  let hi ← atCut ready d 23 2 2 low
+  require "mask high IN" (hi.pc == 0x11e497 && hi.ax.toUInt8 == 0x80 && hi.bp == 0x11afd0)
+  let packed ← atCut ready d 24 2 2 (full 0x8001)
+  require "mask high MOV" (packed.pc == 0x11e49a)
+  mutate (← atCut ready d 28 2 2 (full 0x8001)) 0x11e4a6
+  -- The first quiet high takes the setup and decrement path. Each retry adds eight.
+  for (w,q) in [(0,0),(0x8001,0),(0x8001,1),(0x8001,2)] do
+    let st := fun i => if stopped.reads < i && i <= stopped.reads+q then 0x20 else ready i
+    let n := 36 + (if q == 0 then 0 else 11+8*(q-1))
+    let cut := fun k => atCut st (bytes w) k (2+q) 2 (full w)
+    let early ← cut (n-1)
+    require s!"mask short {q}" (early.pc == 0x11e4ba)
+    let t ← cut n
+    terminal t (if w == 0 then 0x11e989 else 0x11e4c0)
+    require s!"mask accepted {w}/{q}" (t.bp == w && t.base.r 13 == w && t.sp == stopped.sp &&
+      t.r15 == 0x8001 && (q == 0 || t.si == 1000000-q))
+  for (n,reads,rx,scratch) in [(15,1,0,old),(29,2,1,low),(45,2,2,full 2)] do
+    let st := fun i => if rx < 2 && i == stopped.reads+rx then 0x23 else ready i
+    let data := if rx == 2 then bytes 2 else d
+    let t ← atCut st data n reads rx scratch
+    terminal t 0x1003da
+    require s!"mask refusal {n}" (t.sp == 0x11b020 && t.ax == 0)
+    for (r,j) in [3,5,12,13,14,15].zipIdx do
+      require s!"mask restore {r}" ((Enroll.machine t).r r == Mask.slot stopped (0x58+8*j))
+  let quiet := fun i => if i == stopped.reads then 0x20 else ready i
+  mutate (← atCut quiet d 10 1 0 old) 0x11e47f
+  let idle ← atCut quiet d 11 1 0 old
+  terminal idle 0x1005f9
+  require "mask idle CALL" (idle.sp == 0x11af88 && idle.base.m.mem idle.sp == 0x11e484)
+
+#print axioms checkMask
+
 -- Continue the development guest projection on the accepted nonce's live RAM.
 private def checkEnroll (x : FormLang.Backend.X64.XSt) (ok : Nonce.S) : IO Unit := do
   let start := Enroll.start ok
@@ -321,6 +388,7 @@ private def checkEnroll (x : FormLang.Backend.X64.XSt) (ok : Nonce.S) : IO Unit 
     | throw (IO.userError "fabric handoff IO")
   require "fabric handoff stop" (stopped.pc == 0x11e428 && stopped.rx == t.rx &&
     Enroll.Fabric.memory (.header stopped) 0xfffff == 0x5a && (run [.cpu] (.header stopped)).isNone)
+  checkMask stopped
   checkOuter stopped (nonce ++ (List.range (stopped.rx-8)).map fun i => d (8+i))
   for (i,r) in [3,5,12,13,14,15].zipIdx do
     require s!"enroll spill {i}" (mem (t.sp+0x58+8*r) == ok.base.r i % 2^64)
