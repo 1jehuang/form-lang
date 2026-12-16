@@ -644,6 +644,15 @@ before and after the store, all five failing checks and four mutated sites.
 The proof connects successful returns to the ordered projected sweeps, not
 to unmodeled hardware or elapsed time.
 
+At 11:47 UTC on December 16, 2026, the [live packet checks](RESIDENT.md#live-packet-checks)
+through `3c3dbc19` passed all 61 development tests. The audit covered 18,950
+declarations in 1,032 source modules. All 105,928 ELF bytes matched. For
+owners 0 and 15, the PC-driven fixture started with the packet in memory
+before the guard. It distinguished steps 16 and 17, reached a short refusal
+at 32 and a valid mode at 44, and rejected a changed first parser opcode.
+Separate parser controls checked sequence exhaustion, bad tag, length limits,
+mode, and five mutations. This does not establish C or hardware reachability.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

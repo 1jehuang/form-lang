@@ -501,6 +501,38 @@ projected service and publication steps, and later batch intakes remain
 explicit boundaries. The fixture uses prepared return states, not an
 observation of scheduler reachability on physical hardware.
 
+### Live packet checks
+
+[`Grant.execute_packets`](../FormLang/Architecture/ServiceResidentPacket.lean)
+continues from the same reviewed scheduler return. The [joined runner](../FormLang/Architecture/ServiceResidentPacketChain.lean)
+uses the current PC to fetch each instruction. It does not take a transition
+tick or reload the packet after the flag clear. Before step 17 memory is
+unchanged. [From step 17](../FormLang/Architecture/ServiceResidentPacketCut.lean)
+the only change is the selected ready word. Every [defined cut](../FormLang/Architecture/ServiceResidentPacketExact.lean)
+can resume for exactly the remaining steps to the first exit. The seven
+[operand addresses](../FormLang/Architecture/ServiceResidentPacketIsolation.lean)
+are the sequence counter or bytes in the selected 271-byte slot. This is
+an address property, not a statement about adjacent words or cache lines.
+
+The [general parser](../FormLang/Architecture/ServiceResidentPacketRoute.lean)
+can exit after 2 instructions on an exhausted sequence or after 7 on a bad
+tag. A [scheduled frame](../FormLang/Architecture/ServiceResidentPacketChecked.lean)
+has room in the sequence and the packet tag. A short packet takes 15
+instructions, inconsistent embedded length takes 24 and testing the mode
+takes 27, including a bad mode. Malformed input reaches `0x11e805`. The
+[corresponding delivery](../FormLang/Architecture/ServiceResidentPacketReject.lean)
+rejects it without work or a bank change. On decode success the PC is
+`0x11e63a` and the [actual operands](../FormLang/Architecture/ServiceResidentPacketDecoded.lean)
+identify the request, not yet a grant to run it.
+
+[Every entry](../FormLang/Architecture/ServiceResidentPacketHistory.lean) is
+paired in order with its own post-clear CPU, even for repeated owners.
+The parser preserves the live controller invariant and projected decision.
+The first selector, RET, guard and parser take `56 + 16*i` plus the frame's
+15, 24 or 27 steps. This excludes the selector CALL. The proof does not
+execute the rest of admission, service, publication or later intake as one
+continuous instruction stream.
+
 ### Controller prefix isolation
 
 [Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
@@ -914,8 +946,10 @@ probes and 886 native selector instructions before RET. Including all
 selector RETs and every successful 17-instruction guard gives a
 [sharp upper bound of 1,175](../FormLang/Architecture/ServiceResidentGateTotal.lean)
 per batch and a lower bound of 335. This replaces the selector-only slice,
-not an extra charge on top of 886. It excludes other caller instructions,
-serial waits, application work and wall time. Per paid program the
+not an extra charge on top of 886. Adding the [packet checks](#live-packet-checks)
+for the same hits gives [350 to 1,607 per batch](../FormLang/Architecture/ServiceResidentPacketAggregate.lean).
+These bounds exclude other caller instructions, serial waits, application
+work and wall time. Per paid program the
 other counted slices are staging, guest invocation including CALL/RET/INT and
 staging reset with readback. Their exact sum is 4,163 to 16,960. Skips cost
 zero **in these service slices**. `Execution.price_exact` and `turn_price`
