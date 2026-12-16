@@ -11,7 +11,7 @@ import tempfile
 
 import machine
 import service
-from test_machine import Capture
+from test_machine import Capture, review_for
 
 
 def check(label, actual, expected):
@@ -73,7 +73,8 @@ def exercise(uart, batches, fuel):
     wire = Capture(uart)
     cursor, paid = 15, 0
     with machine.predictor() as model:
-        vm = machine.Machine(wire, model, {i: (0, fuel) for i in range(16)})
+        ledger = {i: (0, fuel) for i in range(16)}
+        vm = machine.Machine(wire, model, ledger, review_for(ledger))
         check('boot bytes', wire.sizes, (266, 20))
         for name, packets, tags in batches:
             tx, rx = wire.sizes

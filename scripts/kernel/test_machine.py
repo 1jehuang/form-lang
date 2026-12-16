@@ -73,6 +73,41 @@ def expect(account, packet):
     return 3, (value + code.count(1) - code.count(2)) % 256, epoch + 1, fuel - length
 
 
+def review_for(ledger):
+    """Check raw fixture predictions against a private round-robin ledger."""
+    balances = ledger.copy()
+    cursor = 15
+
+    def review(data, predicted):
+        nonlocal cursor
+        if len(data) < 2:
+            raise ValueError('missing batch mask')
+        mask, = struct.unpack_from('<H', data)
+        offset = 2
+        expected = {}
+        for owner in range(16):
+            if not mask & (1 << owner):
+                continue
+            if owner not in balances or offset + 2 > len(data):
+                raise ValueError('unknown owner or missing packet length')
+            size, = struct.unpack_from('<H', data, offset)
+            offset += 2
+            if size > 268 or offset + size > len(data):
+                raise ValueError('invalid outer packet length')
+            expected[owner] = expect(balances[owner], data[offset:offset + size])
+            offset += size
+        if not mask or offset != len(data):
+            raise ValueError('empty batch or trailing bytes')
+        order = sorted(expected, key=lambda i: (i-cursor-1) % 16)
+        if list(predicted) != order or predicted != expected:
+            raise AssertionError(f'predicted {predicted}, expected {expected} in order {order}')
+        for owner, reply in expected.items():
+            balances[owner] = reply[2:]
+        cursor = order[-1]
+
+    return review
+
+
 class Guest(unittest.TestCase):
     def test_identity_and_seals(self):
         with tempfile.TemporaryDirectory() as d:
@@ -281,7 +316,7 @@ class Guest(unittest.TestCase):
         packets = {i: call(0, b'\x02'*255 + b'\xff', 255) for i in ledger}
         with machine.guest(()) as uart, machine.predictor() as model:
             log = Capture(uart)
-            vm = machine.Machine(log, model, ledger)
+            vm = machine.Machine(log, model, ledger, review_for(ledger))
             start = len(log.sent), len(log.received)
             replies = vm.batch(packets)
             self.assertEqual(list(replies), list(range(16)))
@@ -306,7 +341,7 @@ class Guest(unittest.TestCase):
         rng = random.Random(827)
         with machine.guest(()) as uart, machine.predictor() as model:
             log = Capture(uart)
-            vm = machine.Machine(log, model, ledger)
+            vm = machine.Machine(log, model, ledger, review_for(ledger))
             cursor, count, rounds = 15, 0, 0
             tags = set()
             records = bytearray()
