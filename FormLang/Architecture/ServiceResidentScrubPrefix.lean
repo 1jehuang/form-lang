@@ -24,11 +24,15 @@ structure Prefix (b : ByteArray) (m : Bytes) (k : Nat) (u : S) : Prop where
     ∃ L : X86.Leaf, (ServiceResidentPages.walk b (ram m u.stores) tenant a).1 = some L ∧
       L.w ∧ L.u = false ∧ L.frame + a % 4096 = a
 
-theorem frame (h : check b) {rd k j} (m : Bytes) {u : S}
-    (before : Path rd s u k) (after : Path rd u (final b r c) j)
-    (fresh : s.stores = [] ∧ s.probes = []) : Prefix b m k u := by
-  obtain ⟨w,p,_⟩ := after.histories
-  simp only [final,result] at w p
+theorem frame_of {b s t u rd k j} (h : check b) (m : Bytes)
+    (before : Path rd s u k) (after : Path rd u t j)
+    (fresh : s.stores = [] ∧ s.probes = []) (done : t.stores = (writes b).reverse)
+    (part : ∃ xs, (reads b).reverse = xs ++ t.probes) : Prefix b m k u := by
+  obtain ⟨w,⟨ys,probes⟩,_⟩ := after.histories
+  rw [done] at w
+  obtain ⟨xs,rest⟩ := part
+  have p : ∃ zs, (reads b).reverse = zs ++ u.probes := by
+    exact ⟨xs ++ ys, by rw [rest,probes,List.append_assoc]⟩
   have cap := before.histories.2.2
   simp only [fresh.1,fresh.2,List.length_nil,Nat.zero_add] at cap
   have mem : ram m u.stores = partialWipe b m u.stores.length := by
@@ -38,6 +42,15 @@ theorem frame (h : check b) {rd k j} (m : Bytes) {u : S}
   · rw [mem]; exact (prefix_bounds h m _).2
   · intro a inRange
     rw [ram,erase_exact,ite_eq_left inRange]
+
+theorem frame (h : check b) {rd k j} (m : Bytes) {u : S}
+    (before : Path rd s u k) (after : Path rd u (final b r c) j)
+    (fresh : s.stores = [] ∧ s.probes = []) : Prefix b m k u := by
+  have fields (regs : Regs) (ws ps : List Nat) :
+      (result b regs ws ps).stores = ws ∧ (∃ xs, ps = xs ++ (result b regs ws ps).probes) :=
+    ⟨rfl, ⟨[],rfl⟩⟩
+  have f := fields (endRegs (stage r (codeFor c))) (writes b).reverse (reads b).reverse
+  exact frame_of h m before after fresh f.1 f.2
 
 /-- After the last store executes there are no more stores. The first probe
 therefore cannot observe a partially cleared RAM. -/
@@ -66,6 +79,7 @@ theorem serial {rd v k j} (before : Path rd s v k) (after : Path rd v t j)
     rw [Nat.sub_eq_zero_of_le small,run] at h
     exact (congrArg S.probes (Option.some.inj h)).symm.trans p
 
+#print axioms frame_of
 #print axioms frame
 #print axioms serial
 end FormLang.Architecture.ServiceResidentWipe.Scrub
