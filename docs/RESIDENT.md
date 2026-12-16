@@ -471,6 +471,36 @@ The latter recovers the charge and projected sweep for the observed machine.
 This is not instruction coverage of the remaining controller or a model of
 concurrent activity within one CPU, interrupt or device step.
 
+### Live scheduler return
+
+[`Grant.execute_guarded`](../FormLang/Architecture/ServiceResidentGate.lean)
+uses the observed first scheduler CALL from the same reviewed nonempty
+stream. The [first delivery](../FormLang/Architecture/ServiceResidentGateFirst.lean)
+starts at the CPU reached after native selection, RET to `0x11e550` and the
+linked guard. This includes the cache effects of the stack push, cursor
+and ready-flag accesses. From initial cursor 15, the first owner `i` needs
+`i+1` probes. The native leaf, RET and guard together take exactly
+`56 + 16*i` projected steps, from 56 to 296.
+
+The [17 instructions](../FormLang/Architecture/ServiceResidentGateExact.lean)
+test the found result, cursor range, alignment, membership in the outstanding
+mask and the selected ready flag. With linked text, representable compared
+words and the specified translations, failure reaches `0x11e77c` after 2,
+6, 9, 13 or 16 steps. [Every earlier cut](../FormLang/Architecture/ServiceResidentGateSpec.lean)
+leaves memory unchanged, including the rejecting cut. Success reaches
+`0x11e5ad` by clearing just the ready word at `0x600400 + 32*i` from 1 to
+0. The [poststate](../FormLang/Architecture/ServiceResidentGateTrace.lean)
+retains the mask and puts the owner in RBP.
+
+[Later hits](../FormLang/Architecture/ServiceResidentGateRounds.lean) use the
+same instruction proof and preserve the code through projected delivery,
+publication and later intake. The separate idle miss does not take this
+guard. This is a refinement of the ordered sweep, **not** a continuous
+CPU and device execution of the remaining controller. The warm translations,
+projected service and publication steps, and later batch intakes remain
+explicit boundaries. The fixture uses prepared return states, not an
+observation of scheduler reachability on physical hardware.
+
 ### Controller prefix isolation
 
 [Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
@@ -880,7 +910,12 @@ timing privacy, or independence of how a device chooses its requests.
 ### Costs and calibration
 
 A full turn needs at most 17 selector invocations including the miss, 32 flag
-probes and 886 native selector instructions before RET. Per paid program the
+probes and 886 native selector instructions before RET. Including all
+selector RETs and every successful 17-instruction guard gives a
+[sharp upper bound of 1,175](../FormLang/Architecture/ServiceResidentGateTotal.lean)
+per batch and a lower bound of 335. This replaces the selector-only slice,
+not an extra charge on top of 886. It excludes other caller instructions,
+serial waits, application work and wall time. Per paid program the
 other counted slices are staging, guest invocation including CALL/RET/INT and
 staging reset with readback. Their exact sum is 4,163 to 16,960. Skips cost
 zero **in these service slices**. `Execution.price_exact` and `turn_price`

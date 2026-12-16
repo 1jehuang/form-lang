@@ -636,6 +636,14 @@ at 2,698 projected ticks and, on an interrupted second payload, returned
 at 2,688 ticks before the first wipe store. These are fixture cuts, not
 cycle measurements or physical hardware guarantees.
 
+At 11:08 UTC on December 16, 2026, the [live scheduler return](RESIDENT.md#live-scheduler-return)
+through `3fa3d840` passed all 61 development tests. The audit covered 18,338
+declarations in 992 source modules. The same 105,928 bytes matched. For
+prepared return states with owners 0 and 15, the fixture checked the table
+before and after the store, all five failing checks and four mutated sites.
+The proof connects successful returns to the ordered projected sweeps, not
+to unmodeled hardware or elapsed time.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
