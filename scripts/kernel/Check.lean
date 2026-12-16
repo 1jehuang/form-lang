@@ -8,7 +8,9 @@ import FormLang.Architecture.ServiceResidentScrubCached
 import FormLang.Architecture.ServiceResidentBusRun
 import FormLang.Architecture.ServiceResidentDma
 import FormLang.Architecture.ServiceResidentPrimeRun
+import FormLang.Architecture.ServiceResidentPrimeHandoff
 import FormLang.Architecture.ServiceResidentHelloRun
+import FormLang.Architecture.ServiceResidentNonceRun
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -153,7 +155,43 @@ private def primeMutation (s : Prime.S) (pc n : Nat) : IO Unit := do
   let m := fun a => if a == pc - pc%8 then s.mem a ^^^ (256^(pc%8)) else s.mem a
   require s!"prime mutation at {pc}" (Prime.run n {s with mem := m}).isNone
 
-private def checkHello (e : Prime.S) : IO Unit := do
+private def checkNonce (x : FormLang.Backend.X64.XSt) (e : Prime.S) (done : Hello.S) : IO Unit := do
+  let s := Nonce.start (Prime.arrive x e) done
+  let ready := fun _ : Nat => (0x21 : UInt8)
+  let data := fun i : Nat => UInt8.ofNat (i+1)
+  let word := fun t : Nonce.S => t.base.m.mem 0x11b408
+  let prior := word s
+  let accepted := fun t : Nonce.S => t.pc == 0x11e265 && t.rx == 8 &&
+    word t == 0x0807060504030201 && t.sp == 0x11b018 && t.base.m.mem t.sp == 0x1003da
+  let returned := fun t : Nonce.S => t.pc == 0x1003da && t.sp == 0x11b020 && t.ax == 0
+  let some input := Nonce.run ready data 12 s | throw (IO.userError "nonce IN")
+  require "nonce 12" (input.pc == 0x11e24f && input.ax.toUInt8 == 1 && input.rx == 1 &&
+    input.reads == 8 && word input == prior)
+  let some stored := Nonce.run ready data 1 input | throw (IO.userError "nonce store")
+  require "nonce 13" (stored.pc == 0x11e252 && stored.rx == 1 && stored.reads == 8 &&
+    word stored == prior - prior%256 + 1)
+  -- Independently corrupt the store displacement and the following CMP opcode.
+  for (t,a) in [(input,0x11e251),(stored,0x11e252)] do
+    let m := t.base.m
+    let mem := fun p => if p == a - a%8 then m.mem p ^^^ (256^(a%8)) else m.mem p
+    let bad := {t with base := {t.base with m := {m with mem}}}
+    require s!"nonce mutation {a}" (Nonce.run ready data 1 bad).isNone
+  let some early := Nonce.run ready data (114-13) stored | throw (IO.userError "nonce 114")
+  require "nonce before endpoint" (early.pc == 0x11e263 && !early.zf)
+  let some ok := Nonce.run ready data 1 early | throw (IO.userError "nonce 115")
+  require "nonce ready" (accepted ok && ok.reads == 15)
+  require "nonce 116" (Nonce.run ready data 1 ok).isNone
+  let some zero := Nonce.run ready (fun _ => 0) 117 s | throw (IO.userError "nonce 117")
+  require "nonce zero" (returned zero && zero.reads == 15 && zero.rx == 8 && word zero == 0)
+  let some err := Nonce.run (fun i => if i == 10 then 0x23 else 0x21) data 52 s
+    | throw (IO.userError "nonce 52")
+  require "nonce partial" (returned err && err.reads == 11 && err.rx == 3 &&
+    word err == prior - prior%0x1000000 + 0x030201)
+  let some late := Nonce.run (fun i => if i == 7 then 0x20 else 0x21) data 123 s
+    | throw (IO.userError "nonce 123")
+  require "nonce delayed" (accepted late && late.reads == 16)
+
+private def checkHello (x : FormLang.Backend.X64.XSt) (e : Prime.S) : IO Unit := do
   let s := Hello.start e
   let ready := fun _ : Nat => (0x21 : UInt8)
   let greeting := "FORM16\n".toUTF8.toList
@@ -161,6 +199,7 @@ private def checkHello (e : Prime.S) : IO Unit := do
   require "hello before endpoint" (!decide (Hello.stopped early.pc))
   let some done := Hello.run e.mem ready 98 s | throw (IO.userError "hello 98")
   require "hello ready" (done.pc == 0x11e21d && done.reads == 7 && done.sent == greeting)
+  checkNonce x e done
   require "hello 99" (Hello.run e.mem ready 99 s).isNone
   let some late := Hello.run e.mem (fun i => if i == 0 then 0 else 0x21) 106 s
     | throw (IO.userError "hello 106")
@@ -180,10 +219,16 @@ private def checkHello (e : Prime.S) : IO Unit := do
 private def checkPrime (b : ByteArray) : IO Unit := do
   let ram := busLoad b (fun _ => 0xa5)
   let mem := fun a =>
-    if (0x5ffff8 ≤ a ∧ a ≤ 0x601000) ∨ (0x11b010 ≤ a ∧ a ≤ 0x11b020) then
+    if a == 0x11b408 then 0xdeadbeefcafebabe
+    else if (0x5ffff8 ≤ a ∧ a ≤ 0x601000) ∨ (0x11b010 ≤ a ∧ a ≤ 0x11b020) then
       0xdeadbeef00000000 + a
     else BootByteWalk.readLE ram a 8
-  let s : Prime.S := ⟨0x1003d5, mem, 0x11b020, 37, 41, 43, 47, false⟩
+  let reg := fun q : Nat => match q with
+    | 0 => 37 | 1 => 41 | 2 => 43 | 4 => 0x11b020 | 7 => 47 | _ => 0
+  let x : FormLang.Backend.X64.XSt := {m := {
+    reg, mem, cr3 := 0,
+    tlb := fun _ _ => none, btb := fun _ => none, specCtrl := 0}}
+  let s := Prime.start x
   primeMutation s 0x1003d5 1
   let some a := Prime.run 5 s | throw (IO.userError "prime CALL")
   require "prime entry" (a.pc == 0x11e180 && a.ax == 0x600000 && !a.zf &&
@@ -209,7 +254,7 @@ private def checkPrime (b : ByteArray) : IO Unit := do
         if i == 127 then 64 else i+1
       else 0
     require s!"prime GP {i}" (cleared.mem p == 0 && e.mem p == expected)
-  checkHello e
+  checkHello x e
 
 -- Gaps count CPU instructions (one iteration per REP pulse). Shift each
 -- request and walk one pulse later without changing the 22-pulse cut.
@@ -251,6 +296,7 @@ private def checkBus (b : ByteArray) : IO Unit := do
 
 #print axioms busLoad_eq
 #print axioms checkBus
+#print axioms checkNonce
 #print axioms checkHello
 #print axioms checkPrime
 #print axioms cacheWindow_eq
