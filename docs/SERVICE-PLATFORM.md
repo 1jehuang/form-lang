@@ -559,6 +559,13 @@ replies and exterior RAM across CPU ticks, checked requests and whole page
 walks through nonce intake or refusal OUT. It does not establish physical
 arbitration, fairness or execution of the remaining header.
 
+At 04:07 UTC on December 16, 2026, the [checked restart](RESIDENT.md#checked-restarts)
+suite through `3741153` audited 11,375 declarations across 482 modules.
+All 61 tests passed and the pinned resident ELF stayed byte-identical.
+Two guest tests rotated slots after an interrupted commit and a lost
+acknowledgement. The proof binds reordered visits to one supplied
+principal and exact snapshot history, not to authenticated persistent media.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

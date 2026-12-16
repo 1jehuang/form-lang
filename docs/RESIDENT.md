@@ -423,6 +423,40 @@ arbitrary remaining stream. These proofs check relations between supplied
 bytes. They do not establish the origin of the retained bytes, authenticate
 the snapshots or clock, or verify the host processes or storage.
 
+### Checked restarts
+
+Suppose a debit was committed but the machine stopped before its first
+reply was acknowledged. Restarting in a different slot must not restore
+the spent ticket, fuel or rate credit. [Restart.execute](../FormLang/Architecture/ServiceResidentRestart.lean)
+checks a sequence for one principal, identified by a **supplied** slot
+on each boot. [Each visit](../FormLang/Architecture/ServiceResidentRestartWire.lean)
+uses the private header and initial book followed by exactly the stated
+number of batch, retained-copy and settlement triples, without STOP.
+A later visit must start with the complete preceding snapshot. A missing
+slot is not an empty account. A [gap](../FormLang/Architecture/ServiceResidentRestartGap.lean)
+models a reservation without a checked guest batch. Before settlement,
+recovery may return the original row or the committed successor. After
+settlement only the successor is accepted.
+
+[The record sequence](../FormLang/Architecture/ServiceResidentRestartIssued.lean)
+is fixed before choosing any guest input cuts. A change of slot rewrites
+only the owner tag. [Each boot](../FormLang/Architecture/ServiceResidentRestartLive.lean)
+may start with unrelated RAM, CPU inputs and status samples. Paid epochs
+are consecutive, including silent debits. Guest charges form an ordered
+subsequence. The difference in fuel is exactly the cost of skipped paid
+jobs. A [stale packet](../FormLang/Architecture/ServiceResidentRestartBridge.lean)
+prevents a true verdict for the entire next batch, even with a changed
+payload. [A recovery run](../FormLang/Architecture/ServiceResidentRestartSelected.lean)
+can finish exactly the selected jobs with their compiled responses, even
+when no replies are delivered.
+
+This is a consistency check on supplied evidence, not authentication.
+An operator must still ensure that the slot assignments are genuine,
+that the serialized history starts at the right snapshot and is not
+truncated or forked, and that storage and clock samples are trustworthy.
+The model does not certify the host crash protocol or provide exactly-once
+delivery.
+
 ### First failed port or indefinite wait
 
 [`ResidentPoll.execute`](../FormLang/Architecture/ServiceResidentPoll.lean)
@@ -636,6 +670,16 @@ check refusal before any guest batch send, including corruption of settled
 credit **after** the Python review and reversal of a valid checker verdict.
 Both leave the debit in place and prevent session reuse. These are local
 development tests, not evidence of authenticated storage.
+
+Two [recovery cases](../scripts/kernel/test_service.py) rotate the slot
+assignment. One interrupts the second commit of three before any guest
+submission. Only the untouched principal can spend epoch zero again. The
+other interrupts the first matched reply before ACK. After reboot, the
+[Lean fixture](../scripts/kernel/Restart.lean) reads both captured private
+predictor streams. With the clock fixed at 123, both accounts reach epoch
+two with six tokens, and their fuel balances are five and seven. The fixture
+also checks wrong-slot, replay, framing, retained-data and bucket controls.
+The unpublished reservation examples in that fixture are synthetic.
 
 The [startup fixture](../scripts/kernel/Check.lean) seeds dirty words and
 checks every scheduler word after clearing and linking, the saved return
