@@ -6,7 +6,28 @@ open ServicePilotWirePoll (Status)
 
 variable {c : Core}
 
-set_option maxRecDepth 2048 in
+private theorem branchAt (q : Field) (st d : Status) (i ax v : Nat) (z f : Bool)
+    {pc w n : Nat} {back : Bool}
+    (site : fetch c.base.m.mem pc = some (.je back n, w))
+    (here : q.decPC + 3 = pc) (go : ¬stopped pc)
+    (taken : jump (pc+w) back n = q.timeoutPC) (next : pc+w = q.sense) :
+    run st d 1 (point c (q.decPC+3) i ax v 0x3fd z f) =
+      some (point c (if z then q.timeoutPC else q.sense) i ax v 0x3fd z f) := by
+  rw [here, ← taken, ← next]
+  refine fire site rfl go rfl ?_
+  cases z <;> rfl
+
+private theorem counterBranch (t : Text c.base.m.mem) (q : Field) (st d : Status)
+    (i ax v : Nat) (z f : Bool) :
+    run st d 1 (point c (q.decPC+3) i ax v 0x3fd z f) =
+      some (point c (if z then q.timeoutPC else q.sense) i ax v 0x3fd z f) := by
+  cases q
+  case mask => exact branchAt _ st d i ax v z f (at_11e287 t) rfl (by decide) (by decide) rfl
+  case epoch => exact branchAt _ st d i ax v z f (at_11e2e7 t) rfl (by decide) (by decide) rfl
+  case fuel => exact branchAt _ st d i ax v z f (at_11e377 t) rfl (by decide) (by decide) rfl
+  case ready => exact branchAt _ st d i ax v z f (at_11e337 t) rfl (by decide) (by decide) rfl
+  case echo => exact branchAt _ st d i ax v z f (at_11e3c7 t) rfl (by decide) (by decide) rfl
+
 private theorem counter (t : Text c.base.m.mem) (q : Field) (st d : Status)
     (i ax k : Nat) (f : Bool) :
     let v := (k+2^32-1)%2^32
@@ -21,15 +42,7 @@ private theorem counter (t : Text c.base.m.mem) (q : Field) (st d : Status)
     | ready => exact at_11e334 t
     | echo => exact at_11e3c4 t
   refine fire site rfl (by cases q <;> decide) rfl ?_
-  change run st d 1 (point c (q.decPC+3) i ax ((k+2^32-1)%2^32) 0x3fd
-    (((k+2^32-1)%2^32) == 0) f) = _
-  generalize (((k+2^32-1)%2^32) == 0) = z
-  cases q
-  case mask => refine fire (at_11e287 t) rfl (by decide) rfl ?_ <;> cases z <;> rfl
-  case epoch => refine fire (at_11e2e7 t) rfl (by decide) rfl ?_ <;> cases z <;> rfl
-  case fuel => refine fire (at_11e377 t) rfl (by decide) rfl ?_ <;> cases z <;> rfl
-  case ready => refine fire (at_11e337 t) rfl (by decide) rfl ?_ <;> cases z <;> rfl
-  case echo => refine fire (at_11e3c7 t) rfl (by decide) rfl ?_ <;> cases z <;> rfl
+  exact counterBranch t q st d i ax ((k+2^32-1)%2^32) (((k+2^32-1)%2^32) == 0) f
 
 theorem dec (t : Text c.base.m.mem) (q : Field) (st d : Status) (i ax k : Nat) (f : Bool)
     (lo : 1 < k) (hi : k ≤ 1000000) :
