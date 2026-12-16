@@ -5,6 +5,8 @@ import FormLang.Architecture.ServiceResidentAdmissionCode
 import FormLang.Architecture.ServiceResidentPrologue
 import FormLang.Architecture.ServiceResidentResetCode
 import FormLang.Architecture.ServiceResidentScrubCached
+import FormLang.Architecture.ServiceResidentBusRun
+import FormLang.Architecture.ServiceResidentDma
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -107,6 +109,67 @@ private def checkScrub (b : ByteArray) : IO Unit := do
       let mutated := ServicePilotLoadedRun.load (b.set! 0x180ae 0xf4) dirty
       require "mutated OUT" (run (fun _ => mutated) rd 1 ready).isNone
 
+-- Evaluate the loader by segment bounds instead of walking a chain of
+-- individual byte writes for each fetch, page walk and RAM sample.
+open ServicePilotLoadedRun in
+private def busLoad (b : ByteArray) (ram : BootByteWalk.Bytes) : BootByteWalk.Bytes :=
+  (segments b).foldl (fun m s a =>
+    if s.pa ≤ a ∧ a < s.pa + s.memsz then
+      if a - s.pa < s.filesz then b[s.off + (a - s.pa)]?.getD 0 else 0
+    else m a) ram
+
+open ServicePilotLoadedRun in
+private theorem busLoad_eq (b : ByteArray) (ram : BootByteWalk.Bytes) :
+    busLoad b ram = load b ram := by
+  have h : install b = fun m s a =>
+      if s.pa ≤ a ∧ a < s.pa + s.memsz then
+        if a - s.pa < s.filesz then b[s.off + (a - s.pa)]?.getD 0 else 0
+      else m a := by
+    funext m s a
+    exact installed b m s a
+  rw [load, h]
+  rfl
+
+-- Gaps count CPU instructions (one iteration per REP pulse). Shift each
+-- request and walk one pulse later without changing the 22-pulse cut.
+private def busSchedule (shift : Nat) : List ServiceResidentBus.Pulse :=
+  let cpu := fun n => List.replicate n ServiceResidentBus.Pulse.cpu
+  let gaps := [5 + shift, 1, 1, 4, 4, 5]
+  (gaps.zip ServiceResidentDma.boundaryEvents).flatMap (fun (n,e) => cpu n ++ [.io e]) ++
+    cpu (2 - shift)
+
+private def checkBus (b : ByteArray) : IO Unit := do
+  let init := start 0x100629 (fun q => 0xdeadbeef00000001 + q) false true true
+  let load := fun image => busLoad image (fun _ => 0xa5)
+  let loaded := load b
+  let stores := spanRev 0x600000 12 scalar
+  let word := BootByteWalk.word
+  let next := word loaded 0x600060
+  require "bus dirty REP range" (next != 0 && (stores.take 12).all (fun a => word loaded a != 0))
+  let execute := ServiceResidentBus.run b ServiceResidentBus.faithful
+  let some (s,m,rs) := execute (busSchedule 0) init loaded
+    | throw (IO.userError "missing bus cut")
+  require "bus cut" (s.pc == 0x11e032 && s.r 1 == 500 && s.r 7 == 0x600060 &&
+    s.stores == stores && s.probes.isEmpty && s.out.isNone)
+  for shift in [0,1] do
+    let some (t,n,replies) := (if shift == 0 then some (s,m,rs) else execute (busSchedule shift) init loaded)
+      | throw (IO.userError "missing shifted bus cut")
+    require s!"bus replies {shift}" (match replies with
+      | [.written, .writeFault (.fault .permission 1), .read (.error (.fault .permission 1)),
+         .read (.ok 0x5a)] => true
+      | _ => false)
+    require s!"bus RAM {shift}" (n 0xfffff == 0x5a && word n 0x600060 == next &&
+      stores.all (fun a => word n a == 0))
+    require s!"bus CPU {shift}" (t.pc == s.pc && t.zf == s.zf && t.df == s.df && t.ie == s.ie &&
+      t.stores == s.stores && t.probes == s.probes && t.out == s.out &&
+      (List.range 16).all (fun q => t.r q == s.r q))
+  -- Replace the REP STOS prefix with HLT in the linked image only for this run.
+  let bad := b.set! 0x18032 0xf4
+  require "bus mutated STOS" (ServiceResidentBus.run bad ServiceResidentBus.faithful
+    (busSchedule 0) init (load bad)).isNone
+
+#print axioms busLoad_eq
+#print axioms checkBus
 #print axioms cacheWindow_eq
 #print axioms chunks_eq
 #print axioms share_eq
@@ -151,5 +214,6 @@ def main (args : List String) : IO Unit := do
     for (a,z) in ranges do
       for i in [a:z] do
         require s!"{name} mutation at offset {i}" (!test (b.set! i (b[i]! ^^^ 1)))
+  checkBus b
   checkScrub b
   IO.println s!"PASS: all {b.size} resident bytes match Lean, checked roots, guest, scheduler, idle and terminal controls"
