@@ -83,6 +83,14 @@ private theorem raw_piece (part : Piece c cs t rest) : RawPiece c cs (.good t) r
     unfold punctuation at found
     split at found <;> cases found <;> apply RawPiece.mark <;> decide
 
+theorem RawPiece.suffix_lex (part : RawPiece c cs x rest) (ns : space c = false)
+    (strict : Lex (c :: cs) ts) : ∃ us, Lex rest us := by
+  cases strict with
+  | space sp => rw [sp] at ns; contradiction
+  | token _ head tail =>
+    have eq := (Prod.mk.inj (part.next.symm.trans (raw_piece head).next)).2
+    rw [eq]; exact ⟨_,tail⟩
+
 private theorem delimiter_of_tail (tail : Lex rest ts)
     (sep : nextByte rest 0 = 59 ∨ nextByte rest 0 ≤ 32) : delimiter rest = true := by
   cases tail with
