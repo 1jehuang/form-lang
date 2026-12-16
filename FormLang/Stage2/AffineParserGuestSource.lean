@@ -1,5 +1,6 @@
 import FormLang.Stage2.AffineParserGuestCode
 import FormLang.Stage2.LinuxExecSeed
+import FormLang.Stage2.NamedControlEq
 
 /-!
 # Slot 14 in the verified Linux seed
@@ -16,9 +17,6 @@ def source : LinuxSeed.Source :=
 
 def program : Program := ⟨names, B.entry⟩
 
-section
-deriving instance DecidableEq for Op, Expr, Line, Test, Cmd, Program
-
 -- Resolve *all* names and branch targets against the shipped file. No
 -- dynamic path or guest input is evaluated by the kernel here.
 set_option maxHeartbeats 2000000 in
@@ -28,10 +26,6 @@ theorem source_parse : parse source.raw = some program := by
   dsimp only
   rw [String.toList_ofList]
   decide +kernel
-
-attribute [-instance] instDecidableEqOp instDecidableEqExpr instDecidableEqLine
-  instDecidableEqTest instDecidableEqCmd instDecidableEqProgram
-end
 
 theorem listed : source ∈ LinuxSeed.sources :=
   List.getElem_mem (l := LinuxSeed.sources) (n := 7) (by decide)
