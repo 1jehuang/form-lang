@@ -57,6 +57,41 @@ theorem Guest.failure (g : Guest bs id start code) (h : Reject bs w initial ip x
   · rw [mem]; exact rel.frame
   · exact fun r a d i => (keep r a i).trans (rel.keep r a d)
 
+/-- The two observable ends of a guest call. The caller resumes with an
+ADD RSP,imm32 outside the guest projection. An exit request stops before
+the OS takes control. Neither end has a further *guest* instruction. -/
+def Boundary (ip : Nat) : Prop := ip = returnIP ∨ ip = 0x177
+
+private theorem boundary_stuck {b op e j y} (file : decode bs = some b) (atEnd : Boundary ip)
+    (read : fetch bs ip = some op) (step : tick e ip x op = some (j,y)) : False := by
+  rcases atEnd with rfl | rfl
+  · have done : fetch bs returnIP = none := by
+      change decodeOp ((slice bs (0x100+0x23c) 10).map UInt8.toNat) = none
+      rw [← slice_slice bs 0x100 624 0x23c 10 (by decide), (sections file).launcher]
+      decide +kernel
+    rw [done] at read; contradiction
+  · cases Option.some.inj (read.symm.trans (exit_block file).tail.tail.head)
+    contradiction
+
+/-- No different run to either endpoint, even with a different count.
+In particular a completed checker verdict cannot depend on the fuel. -/
+theorem Steps.boundary_unique {b e j y k z m} (file : decode bs = some b)
+    (h : Steps bs e ip x j y n) (stop : Boundary j)
+    (other : Steps bs e ip x k z m) (last : Boundary k) : j = k ∧ y = z ∧ n = m := by
+  induction h generalizing k z m with
+  | refl =>
+    cases other with
+    | refl => exact ⟨rfl,rfl,rfl⟩
+    | step f t _ => exact (boundary_stuck file stop f t).elim
+  | step f t _ ih =>
+    cases other with
+    | refl => exact (boundary_stuck file last f t).elim
+    | step f' t' rest =>
+      cases Option.some.inj (f.symm.trans f')
+      cases Option.some.inj (t.symm.trans t')
+      obtain ⟨rfl,rfl,rfl⟩ := ih stop rest last
+      exact ⟨rfl,rfl,rfl⟩
+
 inductive Stop where
   | paused (pc : Int)
   | returned
