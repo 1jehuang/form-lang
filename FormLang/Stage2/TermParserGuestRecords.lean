@@ -45,7 +45,8 @@ theorem Records.finish (h : Records code code.length s code.length t k) : s = t 
 
 variable {bs : Artifact.Bytes} {id start n : Nat} {w : Window} {initial x y : State}
 
-private theorem after_native {ip stop m : Nat} {z : State} {b}
+/-- Cancel an arbitrary fetched prefix of a complete return. -/
+theorem after_native {ip stop m : Nat} {z : State} {b}
     (file : decode bs = some b)
     (first : Steps bs w.env ip x stop z m) (whole : Steps bs w.env ip x returnIP y n) :
     ∃ k, Steps bs w.env stop z returnIP y k ∧ n = m+k := by
