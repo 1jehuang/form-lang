@@ -1,4 +1,4 @@
-import FormLang.Stage2.ProofDriverBinding
+import FormLang.Stage2.ProofDriverCoverage
 import FormLang.Stage2.ProofDriverPrepare
 import FormLang.Stage2.ProofDriverSource
 
