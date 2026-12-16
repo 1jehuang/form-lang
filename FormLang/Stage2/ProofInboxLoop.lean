@@ -173,4 +173,27 @@ theorem load_directory {world} (stable : Stable obs world) (h : load obs path = 
   obtain ⟨o,got,ok⟩ := read
   rw [stable _ _ got ok.same,ok.bytes]; rfl
 
+/-- Projecting the descriptor contents in the recorded stem order recovers
+the exact list, without any external filesystem hypothesis or second read. -/
+theorem load_reconstruct (h : load obs path = some files) :
+    ∃ r, Root.Valid path r ∧ (stems files).mapM (fun n =>
+      (obs (sibling r.dir n)).map (fun o => (n,codes o.contents))) = some files := by
+  have stable : Stable obs (fun p => (obs p).map HostFile.Read.contents) := by
+    intro p o found _
+    simp only [found,Option.map_some]
+  obtain ⟨r,src,more,valid,eq,reads⟩ := load_directory stable h
+  refine ⟨r,valid,?_⟩
+  clear h eq
+  induction files with
+  | nil => rfl
+  | cons f fs ih =>
+    obtain ⟨head,tail⟩ := List.forall_mem_cons.mp reads
+    have rest := ih tail
+    cases found : obs (sibling r.dir f.1) with
+    | none => simp [found] at head
+    | some o =>
+      simp only [found,Option.map_some,Option.some.injEq] at head
+      rw [show stems (f :: fs) = f.1 :: stems fs by rfl,List.mapM_cons,found]
+      simp [rest,head]
+
 end FormLang.Stage2.ProofInbox

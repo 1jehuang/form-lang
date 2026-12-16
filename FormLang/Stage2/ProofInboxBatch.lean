@@ -84,6 +84,42 @@ theorem Batch.progress (h : Batch obs dir fs more) :
   rw [raw_append] at total
   simp only [cursor,raw_append]; omega
 
+/-- Locate any field within a successful batch. The serial NUL is strictly
+before `last`, the pathname NUL fits the window at 200000, and the body
+uses space left by *all* preceding reads, including earlier batches. -/
+theorem Batch.position {before after : List File} {f : File}
+    (h : Batch obs dir fs (before ++ f :: after)) :
+    let serial := 16777216 + 1048576
+    let payload := wire (stems (before ++ f :: after))
+    let start := serial + (wire (stems before)).length
+    let last := serial + payload.length
+    let s := cursor (fs ++ before)
+    let t := cursor (fs ++ before ++ [f])
+    payload.drop (start - serial) = f.1 ++ 0 :: wire (stems after) ∧
+    start + f.1.length < last ∧ last < 16777216 + 1850000 ∧
+    200000 + dir.length + f.1.length + 5 < 204096 ∧
+    readNext obs dir s f.1 = some t ∧ 0 < f.2.length ∧ f.2.length ≤ limit s f.1 ∧
+    t.free = data s f.1 + f.2.length + 1 ∧ t.left + f.2.length = s.left := by
+  have split : wire (stems (before ++ f :: after)) =
+      wire (stems before) ++ (f.1 ++ 0 :: wire (stems after)) := by simp [wire,stems]
+  have width := h.width
+  have read := h.allowed f (List.mem_append_right before (.head _))
+  have path := read.request.short
+  simp only [sibling,List.length_append,List.length_map,show suffix.length = 5 from rfl] at path
+  have fits : Fits (fs ++ before ++ [f]) := by
+    apply Fits.prefix (more := after)
+    simpa [List.append_assoc] using h.fits
+  have room := fits.prefix.push_iff.mp fits
+  have pos := read.observed.valid.1
+  have size := read.size
+  dsimp only
+  refine ⟨?_,?_,by omega,by omega,(readNext_iff fits.prefix).mpr ⟨f.2,read,fits,rfl⟩,
+    pos,by unfold limit; omega,?_,?_⟩
+  · rw [Nat.add_sub_cancel_left,split,List.drop_left]
+  · rw [split,List.length_append,List.length_append,List.length_cons]; omega
+  · rw [←push_cursor]; rfl
+  · rw [←push_cursor]; exact Nat.sub_add_cancel room.1
+
 /-- Admission is preserved *before* calling the resolver again. In
 particular no successful response can create a duplicate indexed stem. -/
 theorem Batch.snapshot (h : Batch obs dir fs more) : Snapshot true (fs ++ more) := by
