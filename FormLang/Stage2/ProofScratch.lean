@@ -29,17 +29,23 @@ def ToWrite (g : Buffer) (z : XSt) (x : Cursor) {p : Plan} (a : Opened p) (size 
   ∀ i ≤ size / 8, p.packed.phys (addr (10000000+i)) = g.atWord (10000000+i) ∧
     Through g z x a (10000000+i)
 
-theorem ToWrite.padded (h : g.ToWrite z x a bs.length) (ready : g.Access m bs.length)
-    (packed : g.Packed seed m bs z) (ran : Opening x p .regular (some a)) :
+theorem ToWrite.from_cursor (h : g.ToWrite z x a bs.length)
+    (same : ∀ i ≤ bs.length/8, g.scratch.phys (addr (10000000+i)) = g.atWord (10000000+i))
+    (packed : g.scratch.Padded z (bs.length/8) bs) (ran : Opening x p .regular (some a)) :
     p.packed.Padded a.start.x (bs.length/8) bs := by
   have eq : p.packed.words a.start.x (bs.length/8) = g.scratch.words z (bs.length/8) := by
     apply List.map_congr_left
     intro i hi
     have le := Nat.le_of_lt_succ (List.mem_range.mp hi)
-    obtain ⟨same,frame⟩ := h i le
-    rw [Window.cell, Window.cell, same, ready.same i le, frame.keeps ran]
+    obtain ⟨link,frame⟩ := h i le
+    rw [Window.cell, Window.cell, link, same i le, frame.keeps ran]
   rw [Window.Padded,eq]
-  exact packed.padded
+  exact packed
+
+theorem ToWrite.padded (h : g.ToWrite z x a bs.length) (ready : g.Access m bs.length)
+    (packed : g.Packed seed m bs z) (ran : Opening x p .regular (some a)) :
+    p.packed.Padded a.start.x (bs.length/8) bs := by
+  exact h.from_cursor ready.same packed.padded ran
 
 private theorem suffix (u v : Bytes) {k : Nat} (h : u.length ≤ k) :
     (u ++ v).drop k = v.drop (k-u.length) := by
@@ -62,19 +68,28 @@ theorem zero_tail {f b : Nat} (w : Window f b) (u : XSt) (k : Nat)
 last readback word, independent of their values. The offset-zero syscall
 writes a prefix, not necessarily all the intended bytes or even the same
 bytes. The raw replies are not presumed successful. -/
-structure Readback (g : Buffer) (z : XSt) (x : Cursor) {p : Plan} (a : Opened p) (y : Cursor)
-    (size : Nat) (o : HostFile.Write) (pe : Option (Fin 4095)) : Prop where
+structure ReadOS (g : Buffer) {p : Plan} (a : Opened p) (y : Cursor)
+    (size : Nat) (o : HostFile.Write) (pe : Option (Fin 4095)) (early : Prop) : Prop where
   keep : ∀ i ≤ size/8, p.left.phys (addr (10000000+i)) = g.atWord (10000000+i) ∧
     PreFrame (g.atWord (10000000+i)) a y .regular size ∧
     Quiet (g.atWord (10000000+i)) y.frame (LinuxFile.prepare y.frame y.x .pread a.fd size) p.r
   tail : let i := 12000000 + size/8
          p.right.phys (addr i) = g.atWord i ∧ Outside g.frame (g.atWord i) ∧
-           g.Through z x a i ∧ PreFrame (g.atWord i) a y .regular size ∧ Outside y.frame (g.atWord i)
+           early ∧ PreFrame (g.atWord i) a y .regular size ∧ Outside y.frame (g.atWord i)
   count : p.r.x.r 0 = returned pe (readback o size).length
   copy : pe = none → ∀ u, Steps 0x180 (LinuxFile.prepare y.frame y.x .pread a.fd size) 0x2e9 u [] 14 →
     p.right.octets p.r.x (size/8) = readback o size ++ (p.right.octets u (size/8)).drop (readback o size).length
   fits : pe = none → ∀ v ∈ p.right.words p.r.x (size/8), v < 2^64
   close : (p.c.x.r 0 == 0) = o.closed
+
+abbrev Readback (g : Buffer) (z : XSt) (x : Cursor) {p : Plan} (a : Opened p) (y : Cursor)
+    (size : Nat) (o : HostFile.Write) (pe : Option (Fin 4095)) :=
+  g.ReadOS a y size o pe (g.Through z x a (12000000+size/8))
+
+theorem ReadOS.map {u v : Prop} (h : g.ReadOS a y size o pe u) (f : u → v) :
+    g.ReadOS a y size o pe v := by
+  obtain ⟨same,sep,early,frame,late⟩ := h.tail
+  exact ⟨h.keep,⟨same,sep,f early,frame,late⟩,h.count,h.copy,h.fits,h.close⟩
 
 theorem Readback.source (h : g.Readback z x a y size o pe) (pack : g.ToWrite z x a size)
     (reach : Reached a y .regular size) (room : size/8 < 2000000) :

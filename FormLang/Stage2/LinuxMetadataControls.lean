@@ -26,7 +26,7 @@ def Plan.transport (p : Plan) (h : Handles) (mode : Mode) (size last : Nat) : Pr
 variable {p : Plan} {a : Opened p} {x y : Cursor} {mode : Mode} {size last : Nat}
   {success checked : Bool} {reached : Option (Opened p × Cursor)}
 
-private theorem compared_iff {u v} (room : last < 2000000)
+theorem compared_iff {u v} (room : last < 2000000)
     (pair : WithClose y.frame y.x .pread a.fd size p.r p.c u v) :
     preadResult p.c.frame a.fd size last u v p.left p.right = true ↔ p.compared size last := by
   obtain ⟨rd, cl⟩ := pair.outcomes y.hit
@@ -49,7 +49,7 @@ private theorem Finish.raw (room : last < 2000000) (h : Finish a y mode size las
   · rename_i bad
     simp [bad, rest.2]
 
-private theorem Check.attributes (h : Check a x y mode size checked) :
+theorem Check.attributes (h : Check a x y mode size checked) :
     checked = true ↔ p.attributes a.toHandles mode size := by
   obtain ⟨same, lo, hi⟩ := permission_exact mode
   simp only [h.raw, readback, Bool.and_eq_true, regular_iff, identical_iff, beq_iff_eq,
