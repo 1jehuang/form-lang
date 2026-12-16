@@ -68,7 +68,7 @@ private theorem scan_step (r : Ready s a) (small : stop ≤ 32) (nz : c ≠ 0) (
   obtain ⟨l,choice,path⟩ := dispatch (by omega) read nz notLF
   cases choice with
   | invalid range =>
-    refine .inl ⟨⟨_,path,?_⟩,?_⟩
+    refine .inl ⟨⟨_,path,?_,r.status.2⟩,?_⟩
     · change s.mem 524286 ≠ 0; rw [r.status.1]; decide
     · intro _ strict; have := strict.stripped c (.head _); omega
   | space sp =>

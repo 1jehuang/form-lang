@@ -88,13 +88,14 @@ theorem Moved.trans (l : Moved s t a b n xs) (r : Moved t u b d k ys)
       r.out⟩
 
 /-- A malformed character or missing marker branches directly to the
-real halt label, rather than making the scanner relation partial. -/
-def Failed (p : Cursor) (s : St) := ∃ t, Run p s B.halt t ∧ t.mem 524286 ≠ 0
+real halt label, leaving the published length at zero. -/
+def Failed (p : Cursor) (s : St) :=
+  ∃ t, Run p s B.halt t ∧ t.mem 524286 ≠ 0 ∧ t.mem 524287 = 0
 
 theorem Failed.before {p q} (bad : Failed q t) (first : Run p s q t) : Failed p s := by
   obtain ⟨u,last,status⟩ := bad; exact ⟨u,first.trans last,status⟩
 
 theorem Success.not_failed {p} (ok : Success p s u) : ¬ Failed p s := by
-  rintro ⟨t,path,status⟩; exact ok.reject path status
+  rintro ⟨t,path,status,_⟩; exact ok.reject path status
 
 end FormLang.Stage2.LogicParserGuest

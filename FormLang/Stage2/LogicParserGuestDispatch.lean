@@ -127,7 +127,7 @@ theorem arrow_run (r : Ready s a) (le : s.regs R.pc ≤ 786432) (ch : s.regs R.c
   · change Isa.upd s.mem (s.regs R.tok) (s.regs R.ch) = _; rw [ch]; rfl
 
 theorem bad_arrow (r : Ready s a) (ne : s.mem (s.regs R.pc + 1) ≠ 62) : Failed B.arrow s :=
-  ⟨s,.yes (decide_eq_true ne) .refl,by rw [r.status.1]; decide⟩
+  ⟨s,.yes (decide_eq_true ne) .refl,by rw [r.status.1]; decide,r.status.2⟩
 
 theorem dispatch_lf (le : s.regs R.pc < 786432) (read : s.mem (s.regs R.pc) = 10) :
     Run B.lex s B.separator (fetched s) := by

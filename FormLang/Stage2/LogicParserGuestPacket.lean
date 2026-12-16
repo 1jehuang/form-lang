@@ -78,27 +78,35 @@ private theorem Half.second_lf {pre post : Bytes} (h : Half s goal (pre ++ 10 ::
     exact (At_cons.mp (At_append.mp input).2).1
   · rw [d.frame _ (by decide) (by omega),h.between.saved]; omega
 
+/-- Total on arbitrary bounded, NUL-free packets. Rejecting paths include
+malformed bytes and missing or repeated LF, with publication length zero. -/
+theorem packet_outcome (data : At s.mem 524288 (text ++ [0]))
+    (cap : text.length ≤ 262144) (nz : 0 ∉ text) :
+    Failed B.entry s ∨ ∃ goal script t a gs ts, text = goal ++ 10 :: script ∧
+      Slice goal ∧ Slice script ∧ Lexed s t goal script a gs ts := by
+  obtain ⟨r,start,h⟩ := entry data
+  rcases line_split nz with line | ⟨goal,script,rfl,g⟩
+  · exact .inl ((h.no_lf line cap).before start)
+  rw [List.length_append,List.length_cons] at cap
+  have bound : goal.length + 1 + script.length ≤ 262144 := by omega
+  rcases h.first g bound with ⟨bad,_⟩ | ⟨t,a,gs,run,half⟩
+  · exact .inl (bad.before start)
+  have clean : 0 ∉ script := fun hit => nz (List.mem_append_right _ (.tail _ hit))
+  rcases line_split clean with sc | ⟨pre,post,rfl,again⟩
+  · rcases half.second (start.trans run) sc bound with ⟨bad,_⟩ | ⟨v,b,ts,out⟩
+    · exact .inl bad
+    · exact .inr ⟨goal,script,v,b,gs,ts,rfl,g,sc,out⟩
+  · exact .inl ((half.second_lf again bound).before (start.trans run))
+
 /-- Sound for *every* terminating successful path, not just an exhibited
 execution on already lexable input. The actual parser suffix is retained. -/
 theorem Success.packet (ok : Success B.entry s u) (data : At s.mem 524288 (text ++ [0]))
     (cap : text.length ≤ 262144) (nz : 0 ∉ text) :
     ∃ goal script t a gs ts, text = goal ++ 10 :: script ∧ Slice goal ∧ Slice script ∧
       Lexed s t goal script a gs ts ∧ Success B.streams (reset t) u := by
-  obtain ⟨r,start,h⟩ := entry data
-  have initial := ok.after start
-  rcases line_split nz with line | ⟨goal,script,rfl,g⟩
-  · exact (initial.not_failed (h.no_lf line cap)).elim
-  rw [List.length_append,List.length_cons] at cap
-  have bound : goal.length + 1 + script.length ≤ 262144 := by omega
-  rcases h.first g bound with ⟨bad,_⟩ | ⟨t,a,gs,run,half⟩
-  · exact (initial.not_failed bad).elim
-  have more := initial.after run
-  have clean : 0 ∉ script := fun hit => nz (List.mem_append_right _ (.tail _ hit))
-  rcases line_split clean with sc | ⟨pre,post,rfl,again⟩
-  · rcases half.second (start.trans run) sc bound with ⟨bad,_⟩ | ⟨v,b,ts,out⟩
-    · exact (ok.not_failed bad).elim
-    · exact ⟨goal,script,v,b,gs,ts,rfl,g,sc,out,ok.after out.run⟩
-  · exact (more.not_failed (half.second_lf again bound)).elim
+  obtain ⟨goal,script,v,b,gs,ts,layout,g,sc,out⟩ :=
+    (packet_outcome data cap nz).resolve_left ok.not_failed
+  exact ⟨goal,script,v,b,gs,ts,layout,g,sc,out,ok.after out.run⟩
 
 /-- With a designated LF, the two recovered slices are the designated ones.
 In particular no extracted script can be a proper suffix after another LF. -/

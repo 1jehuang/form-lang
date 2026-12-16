@@ -48,7 +48,7 @@ theorem separator (r : Ready s a) (lt : s.regs R.pc < 786432) (lf : s.mem (s.reg
 
 theorem duplicate_lf (r : Ready s a) (lt : s.regs R.pc < 786432) (lf : s.mem (s.regs R.pc) = 10)
     (already : s.mem 5001 ≠ 0) : Failed B.lex s := by
-  refine ⟨fetched s,(dispatch_lf lt lf).trans (.yes (decide_eq_true already) .refl),?_⟩
+  refine ⟨fetched s,(dispatch_lf lt lf).trans (.yes (decide_eq_true already) .refl),?_,r.status.2⟩
   change s.mem 524286 ≠ 0; rw [r.status.1]; decide
 
 theorem missing_lf (r : Ready s a) (le : s.regs R.pc ≤ 786432) (nul : s.mem (s.regs R.pc) = 0)
@@ -57,9 +57,12 @@ theorem missing_lf (r : Ready s a) (le : s.regs R.pc ≤ 786432) (nul : s.mem (s
   have zero : (reset (fetched s)).regs R.tok = 0 := by
     change Isa.upd s.mem (s.regs R.tok) 0 5001 = 0
     rw [Isa.upd,ite_eq_right (by omega),none]
-  refine ⟨_,(dispatch_nul le nul).trans ((reset_run _).trans (.yes (decide_eq_true zero) .refl)),?_⟩
-  change Isa.upd s.mem (s.regs R.tok) 0 524286 ≠ 0
-  rw [Isa.upd,ite_eq_right (by omega),r.status.1]; decide
+  have pending : Tactics.Pending (reset (fetched s)) := by
+    change Isa.upd s.mem (s.regs R.tok) 0 524286 = 1 ∧ Isa.upd s.mem (s.regs R.tok) 0 524287 = 0
+    simp only [Isa.upd,ite_eq_right (show 524286 ≠ s.regs R.tok by omega),
+      ite_eq_right (show 524287 ≠ s.regs R.tok by omega)]
+    exact r.status
+  exact (Tactics.missing_separator zero pending).before (dispatch_nul le nul)
 
 structure Between (s : St) (a : Names) (gs : List Raw) : Prop where
   ready : Ready s a
