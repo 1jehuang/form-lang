@@ -12,6 +12,8 @@ import FormLang.Simd.VectorMixedPath
 * `Correct.halt` transports every successful terminal path, without a
   separate safety premise. `Correct.reflect` and `Correct.halt_iff` work
   backwards without assuming source termination, under `ScalarRAM`.
+* `Correct.unbounded` and `Correct.unbounded_iff` do the same for infinite
+  executions, expressed by arbitrarily long deterministic prefixes.
 * `Correct.fault_after` classifies failure after any normal prefix. An
   invalid vector span reaches EBREAK, a missing word the actual memory
   instruction. An *unguarded* scalar address outside RAM (including UART
@@ -118,5 +120,50 @@ theorem Correct.fault_after (h : Correct p image body) (entry : Entry e 0 s)
   obtain ⟨r, row, k, t, op, fail, stuck⟩ := h.fault ready lt addr stop
   obtain ⟨m, tail⟩ := stuck.path
   exact ⟨r, k, t, op, _, row, fail, run.trans tail, stuck.instruction, stuck.stuck, stuck.same⟩
+
+/-- Arbitrarily long finite prefixes of the same deterministic execution. -/
+def Unbounded {α : Type} (f : Nat → α → Option (Nat × α)) (i : Nat) (x : α) : Prop :=
+  ∀ k, ∃ j y n, k ≤ n ∧ Path f i x j y n
+
+theorem Unbounded.continues {α : Type} {f : Nat → α → Option (Nat × α)} {x y : α} {j : Nat}
+    (inf : Unbounded f i x) (path : Path f i x j y n) : f j y ≠ none := by
+  intro stop
+  obtain ⟨_, _, _, large, longer⟩ := inf (n+1)
+  obtain ⟨_, eq, _⟩ := path.factor stop longer
+  omega
+
+private theorem unbounded_of_progress {α : Type} {f : Nat → α → Option (Nat × α)} {x : α}
+    (next : ∀ j y n, Path f i x j y n → f j y ≠ none) : Unbounded f i x := by
+  intro k
+  induction k with
+  | zero => exact ⟨_, _, _, Nat.le_refl _, .refl⟩
+  | succ k ih =>
+    obtain ⟨j, y, n, le, path⟩ := ih
+    cases act : f j y with
+    | none => exact False.elim (next _ _ _ path act)
+    | some pair =>
+      obtain ⟨q, z⟩ := pair
+      exact ⟨q, z, n+1, Nat.succ_le_succ le, path.trans (.step act .refl)⟩
+
+theorem Correct.unbounded (h : Correct p image body) (entry : Entry e 0 s)
+    (inf : Unbounded (source (unpack 8 image)) 0 (observe s)) :
+    Unbounded (native e (unpack 4 body)) 0 s := by
+  intro k
+  obtain ⟨_, _, _, le, path⟩ := inf k
+  obtain ⟨_, _, _, _, count, run, _⟩ := h.simulate (Nat.zero_le _) entry path
+  exact ⟨_, _, _, Nat.le_trans le count, run⟩
+
+theorem Correct.unbounded_iff (h : Correct p image body) (entry : Entry e 0 s)
+    (mem : ScalarRAM (unpack 8 image) 0 (observe s)) :
+    Unbounded (source (unpack 8 image)) 0 (observe s) ↔ Unbounded (native e (unpack 4 body)) 0 s := by
+  refine ⟨h.unbounded entry, fun inf => unbounded_of_progress ?_⟩
+  intro j y k path stop
+  have bound := (h.simulate (Nat.zero_le _) entry path).1
+  rcases Nat.eq_or_lt_of_le bound with rfl | lt
+  · obtain ⟨_, _, _, run, last, _⟩ := h.halt entry path
+    exact inf.continues run (by rw [native, last]; rfl)
+  · obtain ⟨_, _, _, _, _, _, _, run, _, stuck, _⟩ :=
+      h.fault_after entry path lt (mem _ _ _ path) stop
+    exact inf.continues run stuck
 
 end FormLang.Simd.VectorMixed
