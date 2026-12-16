@@ -25,16 +25,18 @@ private theorem sweep {last nonce cs} (run : Sweep ram f nonce last x cs es y op
   | step _ pick _ d _ ih =>
     exact ih (Abort.moved (Scheduler.advance_frame _) (Abort.delivery d (Abort.picked pick saved)))
 
-private theorem loop (run : Loop ram f h s x bs rs es y ops a k)
+theorem loop_saved (run : Loop ram f h s x bs rs es y ops a k)
     (saved : Saved z x) : Saved z y := by
   induction run with
   | stop => exact saved
   | turn t _ ih => exact ih (sweep t.path.steps (Abort.intake t saved))
 
-theorem Execution.saved (run : Execution ram x f input output h bs es u rs y k) : Saved x y := by
-  apply loop run.run.steps
+private theorem start_saved : Saved x (Controller.start x h) := by
   have frame := (Prologue.installed x h).2.2.2.2
   exact frame.transport fun a lo hi => Scheduler.install_frame _ _ (by unfold Scheduler.GP; omega)
+
+theorem Execution.saved (run : Execution ram x f input output h bs es u rs y k) : Saved x y :=
+  loop_saved run.run.steps start_saved
 
 structure Callee (x w : XSt) : Prop where
   sp : w.r RSP = 0x11b020
@@ -72,15 +74,22 @@ structure Shutdown (x y : XSt) (ops : List Traffic.Op) (status : Status) (j : Na
     observe resident (route resident (UInt32.ofNat (w.r 0))) (memory (wipe resident (bytes w))) = some 0x10
   ready : ServiceResidentPages.Ready resident (wipe resident (bytes (afterRet (returnState y (status (j-1))))))
 
-theorem Execution.shutdown {status B D j} (run : Execution ram x f input output h bs es u rs y k)
+theorem shutdown_of_drain {w : XSt} {status B D j}
+    (wire : Session input output h bs es u)
+    (run : Controller.Drained ram f h h.start w bs rs es u y k) (saved : Saved x w)
     (cap : B ≤ 1000000) (env : Traffic.Supply status B D 0 (Traffic.schedule h bs) j) :
     Traffic.Completion status B D j h bs input output ∧ Shutdown x y (Traffic.schedule h bs) status j := by
-  obtain ⟨pos,ready,pre,eq,i,path,poll⟩ := Return.last_poll run.wire cap env run.run.live.seq
-  have saved : Saved x (sample y (status (j-1))) := run.saved.transport (fun _ _ _ => rfl)
-  obtain ⟨out,ret⟩ := Return.done (x := sample y (status (j-1))) run.run.live.sp saved.ra ready
-  refine ⟨Traffic.session_progress run.wire cap env,pos,⟨pre,i,eq,path,poll⟩,
+  obtain ⟨pos,ready,pre,eq,i,path,poll⟩ := Return.last_poll wire cap env run.live.seq
+  have saved : Saved x (sample y (status (j-1))) := (loop_saved run.steps saved).transport (fun _ _ _ => rfl)
+  obtain ⟨out,ret⟩ := Return.done (x := sample y (status (j-1))) run.live.sp saved.ra ready
+  refine ⟨Traffic.session_progress wire cap env,pos,⟨pre,i,eq,path,poll⟩,
     out,ret,Callee.reload saved ret,ret.success.mpr rfl,?_⟩
-  rw [returnState,ret.same]; exact run.run.terminal.after
+  rw [returnState,ret.same]; exact run.terminal.after
+
+theorem Execution.shutdown {status B D j} (run : Execution ram x f input output h bs es u rs y k)
+    (cap : B ≤ 1000000) (env : Traffic.Supply status B D 0 (Traffic.schedule h bs) j) :
+    Traffic.Completion status B D j h bs input output ∧ Shutdown x y (Traffic.schedule h bs) status j :=
+  shutdown_of_drain run.wire run.run start_saved cap env
 
 /-- At the XOR failure site with the same surviving frame, a failed
 controller cannot report clean success. This is a cut, not a claim that
@@ -93,18 +102,28 @@ theorem Execution.failed (run : Execution ram x f input output h bs es u rs y k)
 
 /-- Nonvacuity for every accepted transcript. A concrete, immediately
 ready port uses exactly one LSR sample per data byte, including DONE. -/
-theorem Execution.immediate (run : Execution ram x f input output h bs es u rs y k) :
+theorem immediate_of_drain {w : XSt}
+    (wire : Session input output h bs es u)
+    (run : Controller.Drained ram f h h.start w bs rs es u y k) (saved : Saved x w) :
     Shutdown x y (Traffic.schedule h bs) (fun _ => 0x21) (input.length + output.length) := by
   obtain ⟨j,env⟩ := Traffic.uniform (ServicePilotWirePoll.immediate 0) 0 (Traffic.schedule h bs)
-  obtain ⟨c,finish⟩ := run.shutdown (by decide) env
+  obtain ⟨c,finish⟩ := shutdown_of_drain wire run saved (by decide) env
   have le : Traffic.idles (Traffic.schedule h bs) ≤ (Traffic.schedule h bs).length :=
     List.filter_sublist.length_le
-  rw [run.traffic.idle,run.traffic.data] at le
+  have traffic := Traffic.ordered wire
+  rw [traffic.idle,traffic.data] at le
   have low := c.min
   have high := c.max
   unfold Traffic.pollLimit at high
   rwa [show input.length + output.length = j by omega]
 
+theorem Execution.immediate (run : Execution ram x f input output h bs es u rs y k) :
+    Shutdown x y (Traffic.schedule h bs) (fun _ => 0x21) (input.length + output.length) :=
+  immediate_of_drain run.wire run.run start_saved
+
+#print axioms loop_saved
+#print axioms shutdown_of_drain
+#print axioms immediate_of_drain
 #print axioms Callee.reload
 #print axioms Execution.immediate
 #print axioms Execution.saved
