@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Architecture.ServiceResidentRestart
+import FormLang.Architecture.ServiceResidentReuse
 import FormLang.Architecture.ServiceResidentExamples
 import FormLang.Architecture.ServiceResidentInvoice
 import FormLang.Architecture.ServiceResidentWorkload
