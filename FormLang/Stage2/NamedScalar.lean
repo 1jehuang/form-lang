@@ -214,7 +214,7 @@ private theorem sysA_bytes (code : List Instr) : ∀ c ∈ sysA code, 0 < c ∧ 
   simp only [row, encoded, List.forall_mem_cons, List.forall_mem_append]
   exact ⟨by decide, decimal _, by decide, decimal _, by decide, decimal _, by decide, decimal _⟩
 
-private theorem framed (fit : (sysA code).length ≤ Resource.maxText) :
+theorem framed (fit : (sysA code).length ≤ Resource.maxText) :
     ∃ data file, Artifact.codes data = sysA code ∧ Artifact.input data = some file := by
   let data := (sysA code).map Nat.toUInt8
   have codes : Artifact.codes data = sysA code := by
@@ -266,7 +266,7 @@ theorem sysA_form (ok : lower p = some code) (fit : (sysA code).length ≤ Resou
     assemble_length]
   exact ⟨len, app⟩
 
-private theorem chunk {b : Basic} (ok : NativePass.Admitted (.basic b)) :
+theorem chunk {b : Basic} (ok : NativePass.Admitted (.basic b)) :
     ∃ xs, lowerB b = .ok xs ∧ xs.length ≤ 8 := by
   cases b with
   | li d k =>
