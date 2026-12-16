@@ -42,15 +42,28 @@ theorem Failure.frame (h : Failure s w t) :
 abbrev Fixed (r : Fin 21) := r ≠ R.node ∧ r ≠ R.heap ∧ r ≠ R.slots ∧
   r ≠ R.fuel ∧ r ≠ R.p ∧ r ≠ R.q
 
-/-- `Loaded` covers all RAM, `heap` and `slots`. `Call` identifies the
-actual result in `node`; the rest of the registers are accounted for here. -/
+/-- `Loaded` covers all RAM, `heap` and `slots`. The search identifies the
+actual hit or allocation, the pre-publication memory and every charge. -/
 structure Returned (s t : St) (w u : World) (c : Nat) : Prop where
   loaded : Loaded t u
-  call : Call (s.regs R.k) w (.intern (inputs s)) u (t.regs R.node) c
+  go : route w.mem (s.regs R.lift) (.intern (inputs s)) = .store
+  search : ∃ p d, Search w.mem (inputs s) (first w (inputs s)) p d ∧ c = d+1 ∧
+    ((p ≠ 0 ∧ u = TermHeap.found w (inputs s) p ∧ t.regs R.node = p) ∨
+     (p = 0 ∧ addr w.len < 16600000 ∧ u = TermHeap.allocate w (inputs s) ∧
+       t.regs R.node = addr w.len))
   fuel : t.regs R.fuel + c = s.regs R.fuel
   p : t.regs R.p = bucketOf (inputs s)
   q : t.regs R.q = if u.len = w.len then s.regs R.q else freeWord (linked w (inputs s)).1 (inputs s)
   frame : ∀ r, Fixed r → t.regs r = s.regs r
+
+/-- Derive the two heap call constructors from the observed lookup and
+publication rather than assuming a heap action in the path contract. -/
+theorem Returned.call (post : Returned s t w u c) :
+    Call (s.regs R.k) w (.intern (inputs s)) u (t.regs R.node) c := by
+  obtain ⟨p, d, trace, rfl, result⟩ := post.search
+  rcases result with ⟨nz, rfl, node⟩ | ⟨rfl, room, rfl, node⟩
+  · rw [node]; exact .found post.go trace nz
+  · rw [node]; exact .allocate post.go trace room
 
 theorem Returned.saved (post : Returned s t w u c) : CallSaved s t := by
   refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
@@ -69,16 +82,16 @@ private theorem hit (loaded : Loaded s w) (go : route w.mem (s.regs R.lift) (.in
     (trace : Search w.mem (inputs s) (first w (inputs s)) r c) (nz : r ≠ 0)
     (cost : k+(c+1) = s.regs R.fuel) :
     Returned s (cached (candidate s r k)) w (TermHeap.found w (inputs s) r) (c+1) := by
-  refine ⟨found_loaded (candidate_loaded loaded r k), .found go trace nz, cost, rfl,
-    ?_, candidate_frame s r k⟩
+  refine ⟨found_loaded (candidate_loaded loaded r k), go,
+    ⟨r, c, trace, rfl, .inl ⟨nz, rfl, rfl⟩⟩, cost, rfl, ?_, candidate_frame s r k⟩
   rw [ite_eq_left (show (TermHeap.found w (inputs s) r).len = w.len from rfl)]; rfl
 
 private theorem allocated (go : route w.mem (s.regs R.lift) (.intern (inputs s)) = .store)
     (trace : Search w.mem (inputs s) (first w (inputs s)) 0 c) (space : addr w.len < 16600000)
     (cost : k+(c+1) = s.regs R.fuel) (built : Built (candidate s 0 k) t w) :
     Returned s t w (TermHeap.allocate w (inputs s)) (c+1) := by
-  refine ⟨built.loaded, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [built.node]; exact .allocate go trace space
+  refine ⟨built.loaded, go, ⟨0, c, trace, rfl, .inr ⟨rfl, space, rfl, built.node⟩⟩,
+    ?_, ?_, ?_, ?_⟩
   · rw [built.frame _ (by decide) (by decide) (by decide) (by decide)]; exact cost
   · exact built.frame _ (by decide) (by decide) (by decide) (by decide)
   · have grown : (TermHeap.allocate w (inputs s)).len ≠ w.len := Nat.succ_ne_self w.len
