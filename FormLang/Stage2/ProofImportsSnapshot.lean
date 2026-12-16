@@ -55,6 +55,37 @@ theorem check_iff {large files} : check large files = true ↔ Snapshot large fi
   · intro ok
     exact ⟨⟨⟨⟨ok.nonempty,ok.span,ok.total,ok.unique⟩,ok.sizes⟩,ok.bytes⟩,ok.siblings⟩
 
+theorem Bytes.no_nul {xs} (ok : Bytes xs) : 0 ∉ xs := fun h => Nat.not_succ_le_zero 0 (ok 0 h).1
+
+/-- Splitting the word image recovers every input field in order. The last
+two empty fields account for the last source terminator and the sentinel. -/
+theorem split_frame {files : List File} (ok : ∀ f ∈ files, Bytes f.1 ∧ Bytes f.2) :
+    (frame files).splitOn 0 = files.flatMap (fun f => [f.1,f.2]) ++ [[],[]] := by
+  induction files with
+  | nil => rfl
+  | cons f fs ih =>
+    obtain ⟨⟨name,src⟩,tail⟩ := List.forall_mem_cons.mp ok
+    have eq : frame (f :: fs) = f.1 ++ 0 :: (f.2 ++ 0 :: frame fs) := by
+      simp [frame]
+    rw [eq,List.splitOn_append_cons_self_of_not_mem name.no_nul,
+      List.splitOn_append_cons_self_of_not_mem src.no_nul, ih tail]
+    rfl
+
+theorem Snapshot.frame_injective {large other files more} (ok : Snapshot large files)
+    (ok' : Snapshot other more) (same : frame files = frame more) : files = more := by
+  have h := split_frame ok.bytes
+  rw [same,split_frame ok'.bytes] at h
+  have eq := List.append_cancel_right h
+  clear ok ok' same h
+  induction files generalizing more with
+  | nil => cases more <;> simp_all
+  | cons f fs ih =>
+    cases more with
+    | nil => contradiction
+    | cons g gs =>
+      simp only [List.flatMap_cons,List.cons_append,List.nil_append,List.cons.injEq] at eq
+      rw [show f = g from Prod.ext eq.1.symm eq.2.1.symm, ih eq.2.2]
+
 /-- The DFS stack stores newest first. Empty sections contribute neither
 lines nor separators. No trailing NUL is included here. -/
 def emit (post : List File) :=

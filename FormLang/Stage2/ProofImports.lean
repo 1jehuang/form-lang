@@ -28,7 +28,7 @@ def run (large : Bool) : List File → Except Stop (Cells × Cells)
 /-- Status and published cells, including terminators. Only success and a
 batch of missing names publish a nonempty frame. -/
 def publish : Except Stop (Cells × Cells) → Nat × Cells
-  | .ok (imports,root) => (0,imports ++ 0 :: root ++ [0])
+  | .ok (imports,root) => (0,imports ++ 0 :: (root ++ [0]))
   | .error (.batch names) => (1,names.flatMap (· ++ [0]))
   | .error .badImport => (2,[])
   | .error .cycle => (3,[])
@@ -135,5 +135,59 @@ theorem resolve_bounds {large files imports root}
     (∀ c ∈ imports, 1 ≤ c ∧ c ≤ 255) ∧ (∀ c ∈ root, 1 ≤ c ∧ c ≤ 255) := by
   have done := resolve_iff.mp h
   exact ⟨Nat.le_trans done.bounds.1 done.snapshot.total,done.bounds.2⟩
+
+/-- The host's code-zero width and framing checks, including empty sections.
+There is no possibility of a third section or an internal terminator. -/
+theorem resolve_frame (h : resolve large files = some (imports,root)) :
+    let result := publish (run large files)
+    result.1 = 0 ∧ result.2.splitOn 0 = [imports,root,[]] ∧
+      2 ≤ result.2.length ∧ result.2.length ≤ budget large + 2 := by
+  have ok := resolve_iff.mp h
+  obtain ⟨size,left,right⟩ := ok.bounds
+  have cap := ok.snapshot.total
+  rw [run_iff.mpr ok]
+  simp only [publish,List.splitOn_append_cons_self_of_not_mem left.no_nul,
+    List.splitOn_append_cons_self_of_not_mem right.no_nul,List.splitOn_nil,
+    List.length_append,List.length_cons,List.length_nil,true_and]
+  exact ⟨by omega,by omega⟩
+
+theorem publish_iff : resolve large files = some (imports,root) ↔
+    (publish (run large files)).1 = 0 ∧
+    (publish (run large files)).2.splitOn 0 = [imports,root,[]] := by
+  constructor
+  · intro h
+    exact ⟨(resolve_frame h).1,(resolve_frame h).2.1⟩
+  · rintro ⟨code,fields⟩
+    cases found : run large files with
+    | error e => rw [found] at code; cases e <;> contradiction
+    | ok result =>
+      obtain ⟨i,r⟩ := result
+      have h := resolve_iff.mpr (run_iff.mp found)
+      rw [(resolve_frame h).2.1] at fields
+      simp only [List.cons.injEq] at fields
+      rwa [←fields.1,←fields.2.1]
+
+namespace Cases
+open ProofSource (ascii)
+
+private def file (name src : String) : File := (ascii name, ascii src)
+
+theorem shared : resolve false
+    [file "R" "import A\r\nimport B\nimport A\n r", file "B" "import _\nb",
+     file "_" "def d # c\r  x", file "A" "import _\n  a"] =
+    some (ascii "def d x\na\nb",ascii "r") := by decide +kernel
+
+theorem bypass_and_empty :
+    resolve true [file "R-1" " F\r\n"] = some ([],ascii " F\r\n") ∧
+    resolve true [file "R" "import A", file "A" "#"] = some ([],[]) := by decide +kernel
+
+theorem stops :
+    publish (run false [file "R" "import A\nimport B\nimport A"]) = (1,[65,0,66,0]) ∧
+    publish (run false [file "R" "def a\n  import X"]) = (2,[]) ∧
+    publish (run false [file "R" "import R\nimport -"]) = (3,[]) ∧
+    publish (run false [file "R" "F", file "1X" "F"]) = (5,[]) ∧
+    resolve true [([82],[70,0])] = none ∧ resolve true [([82],[256])] = none := by decide +kernel
+
+end Cases
 
 end FormLang.Stage2.ProofImports
