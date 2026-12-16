@@ -1,12 +1,13 @@
 import FormLang.Stage2.LinuxExecVerified
 import FormLang.Stage2.LinuxExecStage
 
-/-! Standalone regression on `./form`, not an execution axiom or a CPU test.
+/-! Standalone regression on `./form`, not part of the proof or a CPU test.
 Run `lake env lean --run FormLang/Stage2/LinuxExecCheck.lean`. The test
 walks every no-port record, then compares actual decoded `tick` sequences
 with `run` on dirty, noncontiguous byte RAM, including both guard outcomes. -/
 open FormLang Stage2 LinuxExec LinuxSeed
 open Hardware.MemoryAccess (Env)
+open Hardware.SysVLeaf (Gpr)
 open Staging (env window stack)
 
 private def word (x : State) (a : Nat) := window.word x.mem a
@@ -15,13 +16,32 @@ private def initial (regs data : List (Nat × Nat)) : State :=
   let m := regs.foldl (fun m (i,v) => window.put m (bank stack i) v) (fun _ => 0xa5)
   Staging.initial (data.foldl (fun m (a,v) => window.put m (arena a) v) m)
 
--- Index the image by byte offset to avoid repeatedly traversing a long list.
-private def drive (rom : Array UInt8) (e : Env) : Nat → Nat → State → Option (Nat × State)
-  | 0, pc, x => some (pc,x)
-  | n+1, pc, x => do
-    let op ← fetch (rom.extract pc (pc+10)).toList 0
-    let (j,y) ← tick e pc x op
-    drive rom e n j y
+private def registers : List Gpr := [.rax,.rcx,.rdx,.rbx,.rsp,.rbp,.rsi,.rdi,
+  .r8,.r9,.r10,.r11,.r12,.r13,.r14,.r15]
+
+-- Index by byte offset. After each store, materialize the registers and
+-- changed physical bytes from tick's result so the 28-pass regression
+-- does not repeatedly traverse a history of tens of thousands of writes.
+private def drive (rom : Array UInt8) (e : Env) (fuel pc : Nat) (start : State) :=
+  go fuel pc start {}
+where
+  go : Nat → Nat → State → Std.HashMap Nat UInt8 → Option (Nat × State)
+  | 0, ip, x, _ => some (ip,x)
+  | n+1, ip, x, cache => do
+    let op ← fetch (rom.extract ip (ip+10)).toList 0
+    let (j,y) ← tick e ip x op
+    let written := match op with
+      | .saveA d => some (x.bp d)
+      | .storeAt => some x.sib
+      | _ => none
+    match written with
+    | none => go n j y cache
+    | some a =>
+      let ps ← (Hardware.MemoryAccess.resolve e .write a 8).toOption
+      let bytes := ps.foldl (fun m p => m.insert p (y.mem p)) cache
+      let vals := registers.map fun r => (r,y.reg r)
+      let mem (p : Nat) := match bytes[p]? with | some v => v | none => start.mem p
+      go n j {y with reg := fun r => (vals.lookup r).getD 0, mem} bytes
 
 private def probe (rom : Array UInt8) (start : Nat) (code : List Isa.Instr)
     (pc fuel : Nat) (x : State) (want : Stop) (cells : List (Nat × Nat)) : IO State := do
@@ -73,6 +93,11 @@ private def calls (rom : Array UInt8) (m : LinuxSeed.Module) (start : Nat) : IO 
   | 15 =>
     -- Enter the first iteration and cross the backwards JMP to the test.
     let _ ← test 16 (initial [] []) (.paused 7) [(126,0),(226,0)]
+    -- One instruction: LI r0,42. Compare to a true and a false constant.
+    for (claim,v) in [(42,1),(43,0)] do
+      let ws := [1,1,0,0,0,42,0,0,claim]
+      let x := stage window (Staging.initial (fun _ => 0xa5)) 524288 ws
+      let _ ← test 12000 x .returned ((524287,v)::staged ws)
   | 19 =>
     guards rom start m.code
     let _ ← test 0 (initial [] []) (.paused 0) []
@@ -108,4 +133,4 @@ def main : IO Unit := do
     calls rom m start
   let changed := bs.set (2560+3) 0
   if verify changed || (decode changed).isSome then throw (IO.userError "changed opcode accepted")
-  IO.println s!"PASS live Linux guests: {records} records, {insns} ops, guarded memory, arithmetic, prefixes, calls, mutation"
+  IO.println s!"PASS live Linux guests: {records} records, {insns} ops, guards, arithmetic, prefixes, calls 7/13/15/19, mutation"
