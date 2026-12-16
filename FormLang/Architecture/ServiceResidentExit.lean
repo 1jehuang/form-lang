@@ -18,7 +18,7 @@ variable {ram : BootByteWalk.Bytes} {f : Inputs} {x y z : XSt} {h : Header}
   {es : List Entry} {bs : List Batch} {rs : List Round}
   {s u : State} {ops : List Traffic.Op} {k a : Nat} {input output : Bytes}
 
-private theorem sweep {last nonce cs} (run : Sweep ram f nonce last x cs es y ops a k)
+theorem sweep_saved {last nonce cs} (run : Sweep ram f nonce last x cs es y ops a k)
     (saved : Saved z x) : Saved z y := by
   induction run with
   | stop _ miss => exact Abort.moved miss.call.frame saved
@@ -29,7 +29,7 @@ theorem loop_saved (run : Loop ram f h s x bs rs es y ops a k)
     (saved : Saved z x) : Saved z y := by
   induction run with
   | stop => exact saved
-  | turn t _ ih => exact ih (sweep t.path.steps (Abort.intake t saved))
+  | turn t _ ih => exact ih (sweep_saved t.path.steps (Abort.intake t saved))
 
 private theorem start_saved : Saved x (Controller.start x h) := by
   have frame := (Prologue.installed x h).2.2.2.2
@@ -74,17 +74,25 @@ structure Shutdown (x y : XSt) (ops : List Traffic.Op) (status : Status) (j : Na
     observe resident (route resident (UInt32.ofNat (w.r 0))) (memory (wipe resident (bytes w))) = some 0x10
   ready : ServiceResidentPages.Ready resident (wipe resident (bytes (afterRet (returnState y (status (j-1))))))
 
+theorem shutdown_of_live {status B D j}
+    (wire : Session input output h bs es u)
+    (live : Controller.Live ram h.nonce u.count (bank u.accounts) [] y)
+    (terminal : Controller.Terminal y) (saved : Prologue.Saved x y)
+    (cap : B ≤ 1000000) (env : Traffic.Supply status B D 0 (Traffic.schedule h bs) j) :
+    Traffic.Completion status B D j h bs input output ∧ Shutdown x y (Traffic.schedule h bs) status j := by
+  obtain ⟨pos,ready,pre,eq,i,path,poll⟩ := Return.last_poll wire cap env live.seq
+  have saved : Saved x (sample y (status (j-1))) := saved.transport (fun _ _ _ => rfl)
+  obtain ⟨out,ret⟩ := Return.done (x := sample y (status (j-1))) live.sp saved.ra ready
+  refine ⟨Traffic.session_progress wire cap env,pos,⟨pre,i,eq,path,poll⟩,
+    out,ret,Callee.reload saved ret,ret.success.mpr rfl,?_⟩
+  rw [returnState,ret.same]; exact terminal.after
+
 theorem shutdown_of_drain {w : XSt} {status B D j}
     (wire : Session input output h bs es u)
     (run : Controller.Drained ram f h h.start w bs rs es u y k) (saved : Saved x w)
     (cap : B ≤ 1000000) (env : Traffic.Supply status B D 0 (Traffic.schedule h bs) j) :
-    Traffic.Completion status B D j h bs input output ∧ Shutdown x y (Traffic.schedule h bs) status j := by
-  obtain ⟨pos,ready,pre,eq,i,path,poll⟩ := Return.last_poll wire cap env run.live.seq
-  have saved : Saved x (sample y (status (j-1))) := (loop_saved run.steps saved).transport (fun _ _ _ => rfl)
-  obtain ⟨out,ret⟩ := Return.done (x := sample y (status (j-1))) run.live.sp saved.ra ready
-  refine ⟨Traffic.session_progress wire cap env,pos,⟨pre,i,eq,path,poll⟩,
-    out,ret,Callee.reload saved ret,ret.success.mpr rfl,?_⟩
-  rw [returnState,ret.same]; exact run.terminal.after
+    Traffic.Completion status B D j h bs input output ∧ Shutdown x y (Traffic.schedule h bs) status j :=
+  shutdown_of_live wire run.live run.terminal (loop_saved run.steps saved) cap env
 
 theorem Execution.shutdown {status B D j} (run : Execution ram x f input output h bs es u rs y k)
     (cap : B ≤ 1000000) (env : Traffic.Supply status B D 0 (Traffic.schedule h bs) j) :
@@ -121,7 +129,9 @@ theorem Execution.immediate (run : Execution ram x f input output h bs es u rs y
     Shutdown x y (Traffic.schedule h bs) (fun _ => 0x21) (input.length + output.length) :=
   immediate_of_drain run.wire run.run start_saved
 
+#print axioms sweep_saved
 #print axioms loop_saved
+#print axioms shutdown_of_live
 #print axioms shutdown_of_drain
 #print axioms immediate_of_drain
 #print axioms Callee.reload
