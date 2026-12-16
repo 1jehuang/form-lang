@@ -67,7 +67,7 @@ trie entry, the private unit, or the private head. -/
 theorem Key.scope (key : Key addr f (w :: ws) p) (inv : Inv addr s f) :
     Private s p ∧ 2 < p ∧ (∀ q, Public s q → q + 3 ≤ p) ∧
       ∀ u, addr u ≠ 0 → p + 3 ≤ addr u := by
-  have priv := (Key.physical_iff inv |>.mp key).1
+  have priv := ((Key.physical_iff inv).mp key).1
   have := priv.1
   have := priv.2.1
   have := inv.layout.lists.2.1
@@ -154,10 +154,11 @@ theorem ledger_words_or_reject (C : Context addr) (ready : Ready addr s f)
     {pick : Option Bytes} (dir : Directive addr s pick) {stop : Nat} {xs : List Raw}
     (tape : Tape s.mem addr (s.regs R.tok) stop (.good .openList :: xs)) :
     Rejected B.holds s ∨ ∃ t g ws ys, Run B.holds s B.suffix t ∧ Ready addr t g ∧
-      Tape t.mem addr (t.regs R.tok) stop ys ∧ LedgerReturn addr s t f g pick xs ys ws ∧
+      Tape t.mem addr (t.regs R.tok) stop ys ∧ Ledger.Consumed xs ys ws ∧
+      LedgerReturn addr s t f g pick xs ys ws ∧
       Ledger.Words t (s.regs R.mode) (s.regs R.variableId) (ws.map addr) (t.regs R.node) := by
-  rcases ledger_or_reject C ready dir tape with bad | ⟨t, g, ws, ys, run, post, tail, ret⟩
+  rcases ledger_prefix_or_reject C ready dir tape with bad | ⟨t, g, ws, ys, run, post, tail, read, ret⟩
   · exact .inl bad
-  exact .inr ⟨t, g, ws, ys, run, post, tail, ret, (LedgerValue.physical_iff post.inv).mp ret.value⟩
+  exact .inr ⟨t, g, ws, ys, run, post, tail, read, ret, (LedgerValue.physical_iff post.inv).mp ret.value⟩
 
 end FormLang.Stage2.LogicParserGuest.Climb

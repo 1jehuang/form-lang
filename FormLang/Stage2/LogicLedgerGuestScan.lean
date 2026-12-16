@@ -73,14 +73,20 @@ private theorem comma_run (comma : s.mem (s.regs R.tok + 1) = 44) :
   rw [← move s (s.regs R.tok + 1)]
   exact .assign (.no (decide_eq_false (fun ne => ne comma)) (.assign (.jump .refl)))
 
+/-- The source grammar consumes exactly the indicated prefix on *every*
+continuation. In particular the witness does not require `ys` to be clean. -/
+def Consumed (xs ys : List Raw) (ws : List Bytes) : Prop :=
+  ∃ front : Tokens, xs = front.map Raw.good ++ ys ∧
+    ∀ rest, LogicSource.Path (front ++ rest) ws rest
+
 private structure Scanned (addr : Names) (s : St) (stop j : Nat)
     (xs ys : List Raw) (ws : List Bytes) : Prop where
   run : Run B.next_name s B.list_end (setReg s R.tok j)
   tape : Tape s.mem addr j stop (.good .closeList :: ys)
   span : Span addr s.mem (s.regs R.tok) j ws
   legal : ∀ w ∈ ws.tail, addr w ≠ s.regs R.variableId
-  parse : ∀ rest : Tokens, ys = rest.map Raw.good →
-    ∃ ts, xs = ts.map Raw.good ∧ LogicSource.Names ts ws rest
+  names : ∃ front : Tokens, xs = front.map Raw.good ++ ys ∧
+    ∀ rest, LogicSource.Names (front ++ rest) ws rest
 
 private theorem scan (d : Dictionary initial addr) (pending : Pending s)
     (tape : Tape s.mem addr (s.regs R.tok) stop (.good (.name w) :: xs))
@@ -109,16 +115,15 @@ private theorem scan (d : Dictionary initial addr) (pending : Pending s)
         rcases List.mem_cons.mp hu with rfl | mem
         · exact fun eq => other (tailTape.head.trans eq)
         · exact h.legal u mem
-      · intro after clean
-        obtain ⟨ts, eq, parsed⟩ := h.parse after clean
-        exact ⟨.name w :: .comma :: ts, by rw [List.map_cons, List.map_cons, ← eq], .more parsed⟩
+      · obtain ⟨ts, eq, parsed⟩ := h.names
+        refine ⟨.name w :: .comma :: ts, ?_, fun rest => .more (parsed rest)⟩
+        exact congrArg (fun more => Raw.good (.name w) :: .good .comma :: more) eq
     · have run : Run B.next_name s B.list_end (shift s) :=
         .assign (.yes (decide_eq_true comma) .refl)
       have eq := close_guard (s := shift s) pending (noReject pass run)
       obtain ⟨ys, rfl⟩ := tape.tail.mark d (t := .closeList) rfl eq
       refine ⟨_, ys, [], run, tape.tail, .last (cell tape), by simp, ?_⟩
-      rintro rest rfl
-      exact ⟨.name w :: .closeList :: rest, rfl, .last⟩
+      exact ⟨[.name w, .closeList], rfl, fun _ => .last⟩
 
 abbrev opened (s : St) := setReg (shift s) R.start (s.regs R.tok + 1)
 
@@ -169,10 +174,14 @@ structure ReadPath (addr : Names) (s : St) (stop j : Nat) (xs ys : List Raw)
   tape : Tape (scanned s j).mem addr j stop (.good .closeList :: ys)
   range : (ws = [] ∧ j = s.regs R.tok + 1) ∨
     Span addr (scanned s j).mem (s.regs R.tok + 1) j ws
-  parse : ∀ rest : Tokens, ys = rest.map Raw.good →
-    ∃ ts, xs = ts.map Raw.good ∧ LogicSource.Path ts ws rest
+  consumed : Consumed xs ys ws
   guard : ∀ x, Directive addr s (some x) → ident x ∉ (ws.map ident).tail ∧
     ((scanned s j).mem 5004 ≠ 0 ↔ s.mem 5004 ≠ 0 ∨ ident x ∈ ws.map ident)
+
+theorem ReadPath.parse (path : ReadPath addr s stop j xs ys ws) (rest : Tokens)
+    (clean : ys = rest.map Raw.good) : ∃ ts, xs = ts.map Raw.good ∧ LogicSource.Path ts ws rest := by
+  obtain ⟨front, eq, parsed⟩ := path.consumed
+  exact ⟨front ++ rest, by rw [List.map_append, ← clean, ← eq], parsed rest⟩
 
 private theorem empty_scanned (close : word (opened s) = 93) (ne : 93 ≠ s.regs R.variableId) :
     scanned s (s.regs R.tok + 1) = opened s := by
@@ -202,7 +211,7 @@ theorem readPath (d : Dictionary initial addr) (pending : Pending s)
     refine ⟨_, ys, [], ?_, ?_, .inl ⟨rfl, rfl⟩, ?_, ?_⟩
     · rw [eq]; exact .assign (.assign (.yes (decide_eq_true close) .refl))
     · rw [eq]; exact tape.tail
-    · rintro rest rfl; exact ⟨.closeList :: rest, rfl, .empty⟩
+    · exact ⟨[.closeList], rfl, fun _ => .empty⟩
     · rw [eq]; simp [opened, shift, setReg]
   have pre : Run B.holds s B.ledger_name (opened s) :=
     .assign (.assign (.no (decide_eq_false close) (.label .refl)))
@@ -215,9 +224,8 @@ theorem readPath (d : Dictionary initial addr) (pending : Pending s)
   obtain ⟨j, ys, ws, h⟩ := scan d saved (tape.tail.frame fun k lo _ => keep k (by omega))
     (Nat.le_refl _) (noReject pass step)
   refine ⟨j, ys, w :: ws, step.trans h.run, h.tape, .inr h.span, ?_, ?_⟩
-  · intro rest eq
-    obtain ⟨ts, clean, names⟩ := h.parse rest eq
-    exact ⟨ts, clean, .names names⟩
+  · obtain ⟨ts, clean, names⟩ := h.names
+    exact ⟨ts, clean, fun rest => .names (names rest)⟩
   · intro x hx
     have no := forbidden d hx (ws := ws) (fun y hy => h.span.live y (.tail _ hy)) h.legal
     refine ⟨no, ?_⟩

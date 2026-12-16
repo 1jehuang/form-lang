@@ -23,15 +23,22 @@ private theorem scanned_frame : Frame s (staged (scanned s j)) f f := by
   exact ⟨fun _ => rfl, rfl, rfl, rfl, keep _ (by decide), keep _ (by decide), keep _ (by decide),
     fun i lo _ => keep i (by omega), fun i lo _ => keep i (by omega)⟩
 
-/-- The ledger cut used by the precedence climber. In addition to preserving
-binder and stack, this packet proves that every tag-3 entry was unchanged. -/
-theorem ledger (C : Context addr) : LedgerCut C := by
-  intro s f pick stop xs ready dir tape pass
+/-- Recover the exact clean path prefix independently of the unconsumed raw
+suffix. The latter may still contain malformed tokens. -/
+theorem ledger_prefix_or_reject (C : Context addr) (ready : Ready addr s f)
+    (dir : Directive addr s pick)
+    (tape : Tape s.mem addr (s.regs R.tok) stop (.good .openList :: xs)) :
+    Rejected B.holds s ∨ ∃ t g ws ys, Run B.holds s B.suffix t ∧ Ready addr t g ∧
+      Tape t.mem addr (t.regs R.tok) stop ys ∧ Consumed xs ys ws ∧
+      LedgerReturn addr s t f g pick xs ys ws := by
+  by_cases pass : Rejected B.holds s
+  · exact .inl pass
   obtain ⟨j, ys, ws, path⟩ := readPath C.dict ready.inv.pending dir tape pass
   have pre := path.run.trans (prepare (s := scanned s j) path.tape.head)
   obtain ⟨t, g, run, value⟩ := build C (scanned_ready (j := j) ready) tape.tail.lo path.range
     (noReject pass pre)
-  refine ⟨t, g, ws, ys, pre.trans run.run, run.ready, ?_,
+  right
+  refine ⟨t, g, ws, ys, pre.trans run.run, run.ready, ?_, path.consumed,
     scanned_frame.trans run.toFrame, run.stack, run.binder, ?_, path.parse, ?_, ?_, value, run.binders⟩
   · rw [run.tok]
     exact path.tape.tail.frame run.tokens
@@ -52,8 +59,14 @@ theorem ledger_or_reject (C : Context addr) (ready : Ready addr s f) (dir : Dire
     (tape : Tape s.mem addr (s.regs R.tok) stop (.good .openList :: xs)) :
     Rejected B.holds s ∨ ∃ t g ws ys, Run B.holds s B.suffix t ∧ Ready addr t g ∧
       Tape t.mem addr (t.regs R.tok) stop ys ∧ LedgerReturn addr s t f g pick xs ys ws := by
-  by_cases rejected : Rejected B.holds s
-  · exact .inl rejected
-  exact .inr (ledger C ready dir tape rejected)
+  rcases ledger_prefix_or_reject C ready dir tape with bad | ⟨t, g, ws, ys, run, post, tail, _, ret⟩
+  · exact .inl bad
+  exact .inr ⟨t, g, ws, ys, run, post, tail, ret⟩
+
+/-- The ledger cut used by the precedence climber. In addition to preserving
+binder and stack, this packet proves that every tag-3 entry was unchanged. -/
+theorem ledger (C : Context addr) : LedgerCut C := by
+  intro s f pick stop xs ready dir tape pass
+  exact (ledger_or_reject C ready dir tape).resolve_left pass
 
 end FormLang.Stage2.LogicParserGuest.Climb
