@@ -17,7 +17,7 @@ import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
 import FormLang.Architecture.ServiceResidentSubmitMixed
 import FormLang.Architecture.ServiceResidentGateRun
-import FormLang.Architecture.ServiceResidentPacketRun
+import FormLang.Architecture.ServiceResidentPacketChain
 import FormLang.Architecture.ServiceResidentRelayDefs
 import FormLang.Architecture.ServiceResidentRelayLatch
 open FormLang.Architecture
@@ -825,6 +825,25 @@ private def checkGate (base : FormLang.Backend.X64.XSt) : IO Unit := do
       require s!"gate owner {owner} at {n}" (y.r 5 == owner && y.r 0 == row &&
         y.r 2 == row+64 && y.r 9 == 0 && y.m.mem flag == 17-n)
       if n == 17 then checkPacket y owner
+    -- Load the packet *before* the scheduler return and drive solely by PC.
+    -- Tick 17 must commit the clear and immediately enable the packet fetch.
+    let put := ServiceResidentPacked.store
+    let p := 0x11c100 + 271*owner
+    let ready := put (put (put (put (put (put (x.setM 0x11b400 42) p 1) (p+1) 12)
+      (p+2) 0) (p+11) 1) (p+13) 0) (p+14) 0
+    for (n, pc) in [(16, 0x11e5a1), (17, 0x11e5ad), (19, 0x11e5bb), (44, 0x11e63a)] do
+      let some t := Packet.drive n (Gate.entry ready) | throw (IO.userError s!"linked packet {n}")
+      require s!"linked packet {n} at {owner}" (t.pc == pc && t.cpu.r 5 == owner &&
+        t.cpu.m.mem flag == (if n < 17 then 1 else 0) && t.cpu.m.mem 0x11b400 == 42 &&
+        (n != 44 || (t.cpu.r 1 == p+3 && t.cpu.r 8 == 1 && t.cpu.r 11 == 0)))
+    require "linked packet end" (Packet.drive 45 (Gate.entry ready)).isNone
+    let short := put ready (p+1) 11
+    let some bad := Packet.drive 32 (Gate.entry short) | throw (IO.userError "short packet")
+    require "linked packet rejection" (bad.pc == 0x11e805 && bad.cpu.m.mem flag == 0 &&
+      (Packet.advance bad).isNone)
+    let changed := put ready 0x11e5ad 0xff
+    require "linked packet mutation at handoff" ((Packet.drive 17 (Gate.entry changed)).isSome &&
+      (Packet.drive 18 (Gate.entry changed)).isNone)
     for (n, bad) in [(2, x.set 0 0), (6, x.setM 0x6001e0 63), (6, x.setM 0x6001e0 128),
         (9, x.setM 0x6001e0 (row+1)), (13, x.set 13 (mask - 2^owner + 2^(15-owner))),
         (16, x.setM flag 2)] do
