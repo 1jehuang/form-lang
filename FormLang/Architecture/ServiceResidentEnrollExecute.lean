@@ -32,7 +32,7 @@ structure Refused (x : XSt) (p : Prime.S) (v : S) : Prop where
 completed zero mask is a failure of the guard, not of the RX walk. -/
 structure Result (ram : BootByteWalk.Bytes) (x : XSt) (p : Prime.S) (st d : Status)
     (r : Nonce.S) (h : Header) (j : Nat) (ok : Bool) (ys : List Traffic.Op) (k : Nat) (v : S) : Prop where
-  path : run st d k (start r) = some v
+  trace : Trail st d k (start r) v
   count : v.reads = j ∧ v.rx = 8+(Traffic.stream false ys).length ∧
     v.sent = Hello.bytes ++ Traffic.stream true ys
   success : ok = true → h.enabled ≠ 0 → h.Valid ∧ ys = payload h ∧
@@ -42,6 +42,9 @@ structure Result (ram : BootByteWalk.Bytes) (x : XSt) (p : Prime.S) (st d : Stat
 
 variable {ram : BootByteWalk.Bytes} {x : XSt} {p : Prime.S} {st d : Status} {r : Nonce.S}
   {h : Header} {i j : Nat} {ys : List Traffic.Op} {ok : Bool}
+
+theorem Result.path {ok ys k v} (a : Result ram x p st d r h j ok ys k v) :
+    run st d k (start r) = some v := a.trace.run
 
 private theorem at_entry (pc : r.pc = 0x11e265) (eq : r.reads = i) :
     start r = point (start r).toCore 0x11e265 i r.ax r.cx r.dx r.zf false := by
@@ -53,7 +56,7 @@ private theorem failed {cpu plan} (boot : Startup.Run ram cpu plan x) (set : Pri
     (bad : ok = false ∨ h.enabled = 0) :
     ∃ k v, Result ram x p st d r h j ok ys k v := by
   obtain ⟨k,v,run,le,endAt,reads,incoming,outgoing,ax,caller,ready,frame⟩ :=
-    path.returned boot set r.ax r.cx r.dx r.zf false
+    path.logged boot set r.ax r.cx r.dx r.zf false
   change v.rx = r.rx + _ at incoming
   change v.sent = r.sent ++ _ at outgoing
   rw [rx] at incoming
@@ -78,7 +81,7 @@ private theorem accepted {cpu plan} (boot : Startup.Run ram cpu plan x) (set : P
   have live := banked boot.armed set valid a.active a.pack
     (fun k lo hi => (a.frame k (by omega)).trans (empty k lo hi))
     ((a.frame _ (by decide)).trans word) j ax 1 dx z b
-  have actual := join path (finish a.active.text st d j ax cx dx z b a.active.sp)
+  have actual := Trail.join path (finish_trail a.active.text st d j ax cx dx z b a.active.sp)
   refine ⟨8*(j-i)+overhead h+10,point (spill u) 0x11e428 j ax 1 dx z b,?_,?_,?_,?_⟩
   case refine_1 => rw [at_entry pc eq]; exact actual
   case refine_2 =>
@@ -115,6 +118,7 @@ theorem execute {cpu plan u l} (boot : Startup.Run ram cpu plan x) (set : Prime.
   · have path := zero_mask (c := (start r).toCore) a sp bp off nil w src
     exact failed boot set pc reads rx tx (path.raise (by unfold overhead; omega)) (.inr off)
 
+#print axioms Result.path
 #print axioms execute
 
 end FormLang.Architecture.ServiceResidentWitnessElf.Enroll

@@ -59,7 +59,7 @@ theorem zero_mask {st d i j ok ys}
   | false => exact Failed.raise done (by decide)
   | true =>
     obtain ⟨v,f,b,_,_⟩ := done
-    have last := restore b.text .epoch st d j false
+    have last := restore b.text .epoch st d j false b.sp
     exact ⟨_,_,f.path.then last,b.toActive.back (q := .epoch) (by decide),f.monotone,
       by change 8*(j-i)+22+2 ≤ 8*(j-i)+24; omega, f.read,f.out⟩
 

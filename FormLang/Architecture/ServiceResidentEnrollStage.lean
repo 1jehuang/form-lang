@@ -19,7 +19,10 @@ theorem Field.segment (t : Text c.base.m.mem) (ne : bs ≠ []) (span : q.Span c 
   cases ok with
   | true => exact ⟨_,passed t ne span path input src,rfl⟩
   | false =>
-    have w := q.walk t bs ne span path input src
+    have w := q.walk t bs ne span path input src (by
+      intro _
+      have sp := (back [] (Nat.zero_le _)).sp
+      cases q <;> exact sp)
     obtain ⟨ij,_,price,read,out⟩ := short path c
     exact ⟨_,_,w,back _ (by rw [List.length_take]; exact Nat.min_le_right _ _),ij,price,read,out⟩
 

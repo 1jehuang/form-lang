@@ -20,7 +20,7 @@ theorem Field.passed (t : Text c.base.m.mem) (ne : bs ≠ []) (span : q.Span c b
     (w : Traffic.Walk st i (q.ops bs) j true ys) (src : ServiceResident.Raw.Follows d c.rx ys)
     (tx : q.Source c bs) :
     Flow st d c q.beginAt i (q.copies c bs) q.done j ys (q.length * bs.length) := by
-  have path := q.walk t bs ne span w src tx
+  have path := q.walk t bs ne span w src tx (by simp)
   have len : ys.length = bs.length := by
     rw [q.complete w, ops]
     split <;> simp [Traffic.send, Traffic.receive]

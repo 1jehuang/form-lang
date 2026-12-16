@@ -68,7 +68,8 @@ private theorem price {st : Status} {i j k ok b ys bs}
 first error, including the last permitted sample of a finite wait. -/
 theorem walk {st d : Status} {i j ok ys} (q : Field) (t : Text c.base.m.mem) (bs : Bytes)
     (ne : bs ≠ []) (span : q.Span c bs.length) (p : Traffic.Walk st i (q.ops bs) j ok ys)
-    (src : Follows d c.rx ys) (tx : q.Source c bs) :
+    (src : Follows d c.rx ys) (tx : q.Source c bs)
+    (saved : ok = false → c.sp = 0x11af90) :
     Path st d (q.meter st i j ok ys.length) c q.beginAt i
       (q.endAt (q.copies c (bs.take ys.length)) ok) (q.target ok) j := by
   induction bs generalizing c i ys with
@@ -79,7 +80,7 @@ theorem walk {st d : Status} {i j ok ys} (q : Field) (t : Text c.base.m.mem) (bs
     cases p with
     | stop fail =>
       simpa only [meter, Bool.false_eq_true, ite_false, List.length_nil, Nat.mul_zero, Nat.add_zero,
-        List.take_zero, copies, endAt, target] using Enroll.refused t q d fixed way fail
+        List.take_zero, copies, endAt, target] using Enroll.refused t q d fixed way fail (saved rfl)
     | @move _ k _ _ _ _ zs hit rest =>
       have r := poll t q d fixed way hit
       have ⟨eq,follow,more⟩ := consume src tx
@@ -98,7 +99,8 @@ theorem walk {st d : Status} {i j ok ys} (q : Field) (t : Text c.base.m.mem) (bs
         have ⟨post,tail⟩ := remains t span b
         have back : q.after (b::x::xs).length = q.beginAt := by simp [after]
         rw [back] at one
-        exact one.then (ih post (by simp) tail rest follow more)
+        exact one.then (ih post (by simp) tail rest follow more (by
+          intro e; cases q <;> exact saved e))
 
 end Field
 
