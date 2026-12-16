@@ -42,12 +42,11 @@ theorem backend_safe (lit : NativePass.LiteralSafe) {p : Stmt} {xs : List RInstr
   rw [body_eq]
   exact ⟨t,linked_blocks pass NativeBranch.codegen NativeElf.package first prepared.status second flag last⟩
 
-/-- The complete accepted path, including the long branch in the native
-pass, executes only above UART. No condition on unused memory or registers. -/
-theorem admitted_protected (lit : NativePass.LiteralSafe) {cs s p xs} (input : Loaded cs s)
-    (small : ∀ v ∈ cs, v < 2^32) (hp : Front.parse cs = some p) (fit : Validated.WordsFit cs)
-    (ok : lowerA (compile p) = .ok xs) (size : xs.length * 4 ≤ 0xec000) :
-    Protected seedCode Resource.memoryEnd 0 s := by
+/-- Run the common safe prefix once. The backend may reject after producing
+partial output. Require only its proved postcondition on a ready input. -/
+theorem guarded_program {cs s p} (input : Loaded cs s) (small : ∀ v ∈ cs, v < 2^32)
+    (hp : Front.parse cs = some p) (fit : Validated.WordsFit cs) {Q : MSt → Prop}
+    (back : ∀ u, Ready p u → ∃ t, Block body u t ∧ Q t) : ∃ t, Block program s t ∧ Q t := by
   obtain ⟨v, check, mem, status⟩ := Validated.safe_check cs input.1 small input.2.1 s input.2.2
   obtain ⟨a, scan, data, endPos⟩ := FrontSafe.front_safe hp fit input.1 small input.2.1 v
     (by rw [mem]; exact input.2.2)
@@ -63,13 +62,23 @@ theorem admitted_protected (lit : NativePass.LiteralSafe) {cs s p xs} (input : L
   have span := input.2.1
   unfold Resource.maxText at span
   have ready := guard_ready words stop (by unfold OUT NativePass.elf; omega)
-  obtain ⟨t, backend⟩ := backend_safe lit ok size _ ready.1
+  obtain ⟨t, backend, post⟩ := back _ ready.1
   have whole : Block program s t := by
     rw [split_program]
     refine Block.seq check.block (Block.seq (Block.ifz_z (status.mpr ⟨by rw [hp]; rfl,fit⟩) pipe.block) ?_)
     exact guard_enter (by rw [stop]; unfold OUT; omega) backend
-  intro q u c i path read
-  exact whole.protected path read
+  exact ⟨_,whole,post⟩
+
+/-- The complete accepted path, including the long branch in the native
+pass, executes only above UART. No condition on unused memory or registers. -/
+theorem admitted_protected (lit : NativePass.LiteralSafe) {cs s p xs} (input : Loaded cs s)
+    (small : ∀ v ∈ cs, v < 2^32) (hp : Front.parse cs = some p) (fit : Validated.WordsFit cs)
+    (ok : lowerA (compile p) = .ok xs) (size : xs.length * 4 ≤ 0xec000) :
+    Protected seedCode Resource.memoryEnd 0 s := by
+  obtain ⟨_,whole,_⟩ := guarded_program (Q := fun _ => True) input small hp fit fun u ready => by
+    obtain ⟨t,h⟩ := backend_safe lit ok size u ready
+    exact ⟨t,h,trivial⟩
+  exact whole.protected
 
 /-- A successful fitting ordinary program needs no dynamic precondition. -/
 theorem admitted_safe (lit : NativePass.LiteralSafe) {cs s p xs} (input : Loaded cs s)
