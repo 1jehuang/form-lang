@@ -54,9 +54,11 @@ def Input.triples (a : Input) (own : List Nat) :=
   a.premises.flatMap (fun _ => LogicSource.encode .intro) ++ own
 
 /-- At the actual staging bounds. Pointer offsets are in guest words.
-All unused fields of tactic triples must also match the source parser. -/
+All unused fields of tactic triples must also match the source parser.
+Even unreachable cells must be transportable as unsigned RV64 words. -/
 def Framed (w tactics : List Nat) : Prop :=
-  8 ≤ w.length ∧ w.length ≤ 1024578 ∧ 0 < w[0]?.getD 0 ∧ w[0]?.getD 0 ≤ 8192 ∧
+  (∀ x ∈ w, x < 2^64) ∧ 8 ≤ w.length ∧ w.length ≤ 1024578 ∧
+  0 < w[0]?.getD 0 ∧ w[0]?.getD 0 ≤ 8192 ∧
   base + 2 + tactics.length ≤ w[1]?.getD 0 ∧ w[1]?.getD 0 + 3 ≤ base + w.length ∧
   tactics.length = 3 * w[0]?.getD 0 ∧ (w.drop 2).take tactics.length = tactics
 
