@@ -55,7 +55,8 @@ structure Started (ram : BootByteWalk.Bytes) (x : XSt) (st d : Status)
 def Linked (ram : BootByteWalk.Bytes) (x : XSt) (st d : Status) (j : Nat)
     (xs : List Traffic.Op) (tag : Tag) :=
   (∃ n t, Failure x st d j xs tag n t) ∨
-  ∃ h v rest, Started ram x st d h v ∧ v.reads ≤ j ∧ xs = opening h ++ rest
+  ∃ h v rest, Started ram x st d h v ∧ v.reads ≤ j ∧ xs = opening h ++ rest ∧
+    Traffic.Walk st 0 (opening h) v.reads true (opening h)
 
 #print axioms Linked
 
