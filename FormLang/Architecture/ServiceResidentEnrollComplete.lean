@@ -34,7 +34,7 @@ structure Complete (ram : BootByteWalk.Bytes) (x : XSt) (f : Controller.Inputs)
     (Return.afterRet (returnState y (st (j-1)))) i = (view n i).account
   terminal : ServiceResidentBus.Certified (Return.afterRet (returnState y (st (j-1)))) 0x1003da true 20524
 
-theorem complete {ram x h m xs u n bs t v st j} (a : Installed ram x h v)
+theorem Prepared.complete {ram x h m xs u n bs t v st j} (a : Prepared ram x h v)
     (verified : Grant.Verified h m xs u n bs t) (f : Controller.Inputs)
     (w : Traffic.Walk st 0 (Traffic.schedule h bs) j true (Traffic.schedule h bs)) :
     ∃ rs y k, Complete ram x f h bs t u n st j v rs y k := by
@@ -48,6 +48,14 @@ theorem complete {ram x h m xs u n bs t v st j} (a : Installed ram x h v)
   intro i hi
   have row := run.live.held i hi
   exact row.trans (verified.balance i).symm
+
+#print axioms Prepared.complete
+
+theorem complete {ram x h m xs u n bs t v st j} (a : Installed ram x h v)
+    (verified : Grant.Verified h m xs u n bs t) (f : Controller.Inputs)
+    (w : Traffic.Walk st 0 (Traffic.schedule h bs) j true (Traffic.schedule h bs)) :
+    ∃ rs y k, Complete ram x f h bs t u n st j v rs y k :=
+  a.prepared.complete verified f w
 
 #print axioms complete
 
