@@ -223,6 +223,8 @@ class Accounts(unittest.TestCase):
                     yield session
                     tx.assert_not_called()
                     self.assertFalse(session.live)
+                    self.assertFalse(session.vm.ready)
+                    self.assertEqual(session.vm.count, 0)
                     # Retry after removing the fault, before closing this VM.
                     with self.assertRaisesRegex(RuntimeError, 'not active'):
                         session.submit({0: CALL})
@@ -347,6 +349,44 @@ class Accounts(unittest.TestCase):
                     session.submit({0: CALL | {'epoch': 1}})
                 attempted.assert_called_once()
         self.settled(path, 2, 7)
+
+    def test_corrupt_review_credit_before_send(self):
+        path, = self.create(1)
+        with self.refused_before_send([path]) as session:
+            review = session.vm._review
+
+            def corrupt(data, replies):
+                approved, settled = review(data, replies)
+                epoch, fuel, (updated, credit) = settled[0]
+                # The first payment leaves maximum legal credit. Stay in range.
+                self.assertGreater(credit, 0)
+                settled[0] = (epoch, fuel, (updated, credit - 1))
+                return approved, settled
+
+            with patch.object(session.vm, '_review', side_effect=corrupt) as attempted:
+                with self.assertRaisesRegex(RuntimeError, 'incomplete resident exchange'):
+                    session.submit({0: CALL})
+                attempted.assert_called_once()
+        self.settled(path, 1, 7)
+
+    def test_flipped_verdict_before_send(self):
+        path, = self.create(1)
+        with self.refused_before_send([path]) as session:
+            receive = machine._receive
+            verdicts = []
+
+            def flip(stream, n, end):
+                raw = receive(stream, n, end)
+                if stream is session.vm.model and n == 1:
+                    verdicts.append(raw)
+                    return bytes([raw[0] ^ 1])
+                return raw
+
+            with patch.object(machine, '_receive', flip):
+                with self.assertRaisesRegex(RuntimeError, 'resident settlement verdict disagrees'):
+                    session.submit({0: CALL})
+            self.assertEqual(verdicts, [b'\x01'])
+        self.settled(path, 1, 7)
 
     def test_disagreement_before_ack(self):
         paths = self.create(2)
