@@ -158,6 +158,40 @@ private def primeMutation (s : Prime.S) (pc n : Nat) : IO Unit := do
   let m := fun a => if a == pc - pc%8 then s.mem a ^^^ (256^(pc%8)) else s.mem a
   require s!"prime mutation at {pc}" (Prime.run n {s with mem := m}).isNone
 
+-- Project only the RAM cuts, not dispatch or execution of the controller loop.
+open FormLang.Sys.KResident in
+private def checkOuter (stopped : Enroll.S) (header : List UInt8) : IO Unit := do
+  let some (h, []) := readHeader header | throw (IO.userError "outer header")
+  let x := Enroll.machine stopped
+  let packets := h.accounts.map fun (i, a) =>
+    (i, FormLang.Sys.KService.Wire.encode ⟨i, a.epoch, i.toUInt8, [], true⟩)
+  let offered : Batch := ⟨h.enabled, packets⟩
+  let some (b, []) := readBatch h h.start offered.bytes | throw (IO.userError "outer batch")
+  let intact := fun m : BootByteWalk.Bytes => m 0xfffff == 0x5a && m 0x800000 == 0xa5 &&
+    [0x103000, 0x104000, 0x105008, 0x106008].all fun a => m a == 0x27
+  let loaded := Controller.intake x b
+  require "outer intake" (intact (Prime.image x.m.mem) && intact (Prime.image loaded.m.mem) &&
+    loaded.r 13 == 0x8001 && loaded.m.mem 0x11b400 == 0)
+  let mut y := loaded
+  for (i, packet) in packets do
+    let p := Admission.start i
+    let record := ServiceResidentPacked.record packet
+    require s!"outer placed {i}" (Admission.read x p record.length == List.replicate record.length 0 &&
+      Admission.read y p record.length == record &&
+      (match Admission.choose y i with | .cancel => true | _ => false))
+    y := Controller.complete (y.set 5 i) i
+    require s!"outer published {i}" (intact (Prime.image y.m.mem) &&
+      Admission.read y p 271 == List.replicate 271 0 &&
+      y.m.mem 0x11b400 == (if i == 0 then 1 else 2) && y.r 13 == (if i == 0 then 0x8000 else 0))
+  let ret := Return.afterRet y
+  let before := Prime.image ret.m.mem
+  let after := wipe ServiceResidentWitnessElf.resident before
+  require "outer return and wipe" (ret.r 4 == 0x11b020 && intact before && intact after &&
+    before 0x11b400 == 2 && before 0x11b800 == 10 && before 0x11b8f0 == 26 &&
+    after 0x11b400 == 0 && after 0x11b800 == 0 && after 0x11b8f0 == 0)
+
+#print axioms checkOuter
+
 -- Continue the development guest projection on the accepted nonce's live RAM.
 private def checkEnroll (x : FormLang.Backend.X64.XSt) (ok : Nonce.S) : IO Unit := do
   let start := Enroll.start ok
@@ -233,10 +267,11 @@ private def checkEnroll (x : FormLang.Backend.X64.XSt) (ok : Nonce.S) : IO Unit 
   require "enroll handoff" (t.pc == 0x11e428 && t.cx == 1 && t.sp == 0x11af90 &&
     t.r15 == mask && t.rx == 10+16*owners.length && t.reads == ok.reads+15+16*owners.length &&
     t.sent == ok.sent ++ "READY".toUTF8.toList ++ nonce && (Enroll.run ready d 1 t).isNone)
-  let some (.header stopped, [.written, .read (.ok 0x5a)]) := run [.io wr, .io rd] (.header t)
+  let some (.header stopped, [.written, .read (.ok 0x5a)]) := run [.io wr, .io walk, .io rd] (.header t)
     | throw (IO.userError "fabric handoff IO")
   require "fabric handoff stop" (stopped.pc == 0x11e428 && stopped.rx == t.rx &&
     Enroll.Fabric.memory (.header stopped) 0xfffff == 0x5a && (run [.cpu] (.header stopped)).isNone)
+  checkOuter stopped (nonce ++ (List.range (stopped.rx-8)).map fun i => d (8+i))
   for (i,r) in [3,5,12,13,14,15].zipIdx do
     require s!"enroll spill {i}" (mem (t.sp+0x58+8*r) == ok.base.r i % 2^64)
   for a in [0x11b7f8,0x11b900,0x11b408,0x11b018] do
