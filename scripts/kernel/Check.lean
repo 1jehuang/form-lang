@@ -7,6 +7,7 @@ import FormLang.Architecture.ServiceResidentResetCode
 import FormLang.Architecture.ServiceResidentScrubCached
 import FormLang.Architecture.ServiceResidentBusRun
 import FormLang.Architecture.ServiceResidentDma
+import FormLang.Architecture.ServiceResidentPrimeRun
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -130,6 +131,60 @@ private theorem busLoad_eq (b : ByteArray) (ram : BootByteWalk.Bytes) :
   rw [load, h]
   rfl
 
+-- The shared checkpoints cover both adjacent fuels without replaying the loops.
+private theorem primeCuts {s a b c d e : Prime.S}
+    (ha : Prime.run 5 s = some a) (hb : Prime.run 1280 a = some b)
+    (hc : Prime.run 5 b = some c) (hd : Prime.run 128 c = some d)
+    (he : Prime.run 1 d = some e) (hf : Prime.run 1 e = none) :
+    Prime.run 1418 s = some d ∧ Prime.run 1419 s = some e ∧ Prime.run 1420 s = none := by
+  have join {n k : Nat} {x y : Prime.S} {z : Option Prime.S}
+      (l : Prime.run n x = some y) (r : Prime.run k y = z) : Prime.run (n+k) x = z := by
+    rw [Prime.run_add, l]
+    exact r
+  have cut := join (join (join ha hb) hc) hd
+  have last := join cut he
+  exact ⟨cut, last, join last hf⟩
+
+#print axioms primeCuts
+
+-- Flip a bit in the current instruction stream, retaining every prior write.
+private def primeMutation (s : Prime.S) (pc n : Nat) : IO Unit := do
+  let m := fun a => if a == pc - pc%8 then s.mem a ^^^ (256^(pc%8)) else s.mem a
+  require s!"prime mutation at {pc}" (Prime.run n {s with mem := m}).isNone
+
+private def checkPrime (b : ByteArray) : IO Unit := do
+  let ram := busLoad b (fun _ => 0xa5)
+  let mem := fun a =>
+    if (0x5ffff8 ≤ a ∧ a ≤ 0x601000) ∨ (0x11b010 ≤ a ∧ a ≤ 0x11b020) then
+      0xdeadbeef00000000 + a
+    else BootByteWalk.readLE ram a 8
+  let s : Prime.S := ⟨0x1003d5, mem, 0x11b020, 37, 41, 43, 47, false⟩
+  primeMutation s 0x1003d5 1
+  let some a := Prime.run 5 s | throw (IO.userError "prime CALL")
+  require "prime entry" (a.pc == 0x11e180 && a.ax == 0x600000 && !a.zf &&
+    a.sp == 0x11b018 && a.mem a.sp == 0x1003da)
+  primeMutation a 0x11e199 5
+  let some cleared := Prime.run 1280 a | throw (IO.userError "prime clear")
+  require "prime cleared" (cleared.pc == 0x11e19b && cleared.ax == 0x601000 && cleared.zf)
+  let some c := Prime.run 5 cleared | throw (IO.userError "prime cursor")
+  require "prime cursor" (c.pc == 0x11e1c0 && c.ax == 0 && c.dx == 0x600218 &&
+    c.zf && c.mem 0x6001e0 == 124)
+  primeMutation c 0x11e1d4 6
+  let some d := Prime.run 128 c | throw (IO.userError "prime links")
+  require "prime 1418" (d.pc == 0x11e1dd && d.di == s.di && d.zf)
+  let some e := Prime.run 1 d | throw (IO.userError "prime greeting")
+  require "prime 1419" (e.pc == 0x11e1e2 && e.di == 0x1007c0 && e.ax == 16 &&
+    e.cx == 64 && e.dx == 0x600418 && e.zf && e.sp == 0x11b018 && e.mem e.sp == 0x1003da)
+  require "prime 1420" (Prime.run 1 e).isNone
+  for p in [0x5ffff8, 0x601000, 0x11b010, 0x11b020] do
+    require s!"prime sentinel {p}" (e.mem p == mem p)
+  for i in [:512] do
+    let p := 0x600000 + 8*i
+    let expected := if i == 60 then 124 else if 64 ≤ i ∧ i < 128 ∧ i%4 = 3 then
+        if i == 127 then 64 else i+1
+      else 0
+    require s!"prime GP {i}" (cleared.mem p == 0 && e.mem p == expected)
+
 -- Gaps count CPU instructions (one iteration per REP pulse). Shift each
 -- request and walk one pulse later without changing the 22-pulse cut.
 private def busSchedule (shift : Nat) : List ServiceResidentBus.Pulse :=
@@ -170,6 +225,7 @@ private def checkBus (b : ByteArray) : IO Unit := do
 
 #print axioms busLoad_eq
 #print axioms checkBus
+#print axioms checkPrime
 #print axioms cacheWindow_eq
 #print axioms chunks_eq
 #print axioms share_eq
@@ -214,6 +270,7 @@ def main (args : List String) : IO Unit := do
     for (a,z) in ranges do
       for i in [a:z] do
         require s!"{name} mutation at offset {i}" (!test (b.set! i (b[i]! ^^^ 1)))
+  checkPrime b
   checkBus b
   checkScrub b
   IO.println s!"PASS: all {b.size} resident bytes match Lean, checked roots, guest, scheduler, idle and terminal controls"
