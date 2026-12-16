@@ -23,13 +23,15 @@ theorem checked : code resident := by
 
 def top (x : XSt) := x.set RSP 0x11b020
 
-def save (x : XSt) : XSt :=
+def spills (x : XSt) : XSt :=
   let w := fun reg => x.r reg % W64
   let sp := x.r RSP
-  let y := {x with m := {x.m with mem := Return.callMem (top x)}}
-  let y := (y.setM (sp+0x60) (w 5)).setM (sp+0x70) (w 13)
+  let y := (x.setM (sp+0x60) (w 5)).setM (sp+0x70) (w 13)
   let y := (y.setM (sp+0x78) (w 14)).setM (sp+0x58) (w 3)
   (y.setM (sp+0x68) (w 12)).setM (sp+0x80) (w 15)
+
+def save (x : XSt) : XSt :=
+  spills {x with m := {x.m with mem := Return.callMem (top x)}}
 
 structure Saved (x y : XSt) : Prop where
   ra : y.m.mem 0x11b018 = 0x1003da
@@ -47,15 +49,25 @@ theorem Saved.transport {x y z : XSt} (s : Saved x y)
    (eq _ (by decide) (by decide)).trans s.r13,(eq _ (by decide) (by decide)).trans s.r14,
    (eq _ (by decide) (by decide)).trans s.r15⟩
 
-theorem frame {x : XSt} (sp : x.r RSP = 0x11af90) (a : Nat)
-    (away : a < 0x11afe8 ∨ 0x11b018 < a) : (save x).m.mem a = x.m.mem a := by
-  have call := Return.call (x := top x) rfl
+theorem spills_frame {x : XSt} (sp : x.r RSP = 0x11af90) (a : Nat)
+    (ha : a < 0x11afe8 ∨ 0x11b010 < a) : (spills x).m.mem a = x.m.mem a := by
   have off (d : Nat) (lo : 0x58 ≤ d) (hi : d ≤ 0x80) (m : Nat → Nat) (w : Nat) :
       X86.upd m (0x11af90+d) w a = m a := ite_eq_right (by omega)
-  simp only [save,setM_mem,sp]
+  simp only [spills,setM_mem,sp]
   rw [off _ (by decide) (by decide), off _ (by decide) (by decide),
     off _ (by decide) (by decide), off _ (by decide) (by decide),
     off _ (by decide) (by decide), off _ (by decide) (by decide)]
+
+theorem spills_congr {x y : XSt} (regs : x.r = y.r) (a : Nat)
+    (ha : x.m.mem a = y.m.mem a) : (spills x).m.mem a = (spills y).m.mem a := by
+  simp only [spills,setM_mem,X86.upd,regs,ha]
+
+theorem frame {x : XSt} (sp : x.r RSP = 0x11af90) (a : Nat)
+    (away : a < 0x11afe8 ∨ 0x11b018 < a) : (save x).m.mem a = x.m.mem a := by
+  have call := Return.call (x := top x) rfl
+  unfold save
+  refine (spills_frame ?_ a (by omega)).trans ?_
+  · exact sp
   exact call.2.2.2 a (by omega)
 
 theorem installed (x : XSt) (h : Sys.KResident.Header) :
@@ -64,8 +76,15 @@ theorem installed (x : XSt) (h : Sys.KResident.Header) :
     Saved x (save (BootBank.start x h)) := by
   have call := Return.call (x := top (BootBank.start x h)) rfl
   refine ⟨checked,call.1,call.2.1,Scheduler.linked.stack,?_⟩
-  have sp : (BootBank.start x h).r RSP = 0x11af90 := rfl
-  constructor <;> simp only [save,setM_mem,sp] <;> first | exact call.2.2.1 | rfl
+  suffices ∀ y : XSt, y.r RSP = 0x11af90 → y.m.mem 0x11b018 = 0x1003da →
+      y.r = (BootBank.start x h).r → Saved x (spills y) from
+    this {BootBank.start x h with m := {(BootBank.start x h).m with
+      mem := Return.callMem (top (BootBank.start x h))}} rfl call.2.2.1 rfl
+  intro y sp ra regs
+  constructor <;> simp only [spills,setM_mem,sp,regs] <;> first | exact ra | rfl
 
+#print axioms spills_frame
+#print axioms spills_congr
+#print axioms frame
 #print axioms installed
 end FormLang.Architecture.ServiceResidentWitnessElf.Prologue
