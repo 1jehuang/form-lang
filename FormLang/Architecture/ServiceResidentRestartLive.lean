@@ -1,5 +1,5 @@
 import FormLang.Architecture.ServiceResidentRestartIssued
-import FormLang.Architecture.ServiceResidentEnroll
+import FormLang.Architecture.ServiceResidentFabric
 
 namespace FormLang.Architecture.ServiceResident.Grant.Restart
 open Sys.KResident Sys.KResident.Review
@@ -26,15 +26,16 @@ structure Conditions where
 
 /-- Each visit keeps its own linked header trace and, on STOP, the actual
 post-header machine used for all charged slices, pre-wipe rows and RET.
-The earlier interleaving contract reaches the nonce cut. -/
+Each checked device history reaches the same header clock or refusal. -/
 def Visit.Played (b : Visit) (w : Conditions) (rx : Bytes) : Prop :=
   ∃ x h m u n bs t j ops tag, Startup.Run w.mem w.cpu w.plan x ∧
-    Nonce.Shared.Contract w.mem x ∧ start? b.header b.initial = some (h,m) ∧
+    Nonce.Shared.Contract w.mem x ∧ Enroll.Fabric.Contract w.mem x ∧
+    start? b.header b.initial = some (h,m) ∧
     Approved h h.start m b.turns u n ∧ Verified h m b.turns u n bs t ∧
     Raw.Receipt w.mem x w.inputs w.status (offered t.input w.tail) w.limit j ops tag ∧
     Raw.Samples w.status w.limit j ops tag ∧
     Observed w.mem x w.inputs w.status j ops tag h bs t m n ∧
-    Enrolled w.mem x w.inputs w.status (offered t.input w.tail) j ops tag h bs t u n ∧
+    Scheduled w.mem x w.inputs w.status (offered t.input w.tail) j ops tag h bs t u n ∧
     (w.status = (fun _ => 0x21) → b.turns.length < w.limit →
       j = t.input.length + t.output.length ∧ ops = Traffic.schedule h bs ∧ tag = .stopped) ∧
     rx = Traffic.stream false ops
@@ -42,13 +43,13 @@ def Visit.Played (b : Visit) (w : Conditions) (rx : Bytes) : Prop :=
 theorem Visit.play {b : Visit} {a z} (ok : b.run a = some z) (w : Conditions) :
     ∃ rx, b.Played w rx := by
   obtain ⟨h,m,u,n,start,_,approved,_⟩ := Visit.run_iff.mp ok
-  obtain ⟨x,boot,stream,bus⟩ := execute_shared w.mem w.cpu w.plan
+  obtain ⟨x,boot,bus,fabric,stream⟩ := execute_fabric w.mem w.cpu w.plan
   obtain ⟨bs,t,v,run⟩ := stream start approved
-  obtain ⟨j,ops,tag,r,samples,obs,done⟩ := run w.inputs w.status w.tail w.limit w.fits
-  exact ⟨_,x,h,m,u,n,bs,t,j,ops,tag,boot,bus,start,approved,v,r,samples,obs,enrolled boot v r obs,done,rfl⟩
+  obtain ⟨j,ops,tag,r,samples,obs,paid,done⟩ := run w.inputs w.status w.tail w.limit w.fits
+  exact ⟨_,x,h,m,u,n,bs,t,j,ops,tag,boot,bus,fabric,start,approved,v,r,samples,obs,paid,done,rfl⟩
 
 theorem Visit.Played.received {b : Visit} {w rx} (r : b.Played w rx) : b.received rx := by
-  obtain ⟨_,_,_,_,_,_,t,_,_,_,_,_,start,_,v,_,_,obs,_,_,rfl⟩ := r
+  obtain ⟨_,_,_,_,_,_,t,_,_,_,_,_,_,start,_,v,_,_,obs,_,_,rfl⟩ := r
   obtain ⟨rest,eq⟩ := obs.rx
   exact ⟨t,rest,by rw [(start_iff.mp start).2.1, v.forecast],eq⟩
 
