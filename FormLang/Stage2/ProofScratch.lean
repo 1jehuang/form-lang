@@ -89,20 +89,25 @@ theorem Readback.source (h : g.Readback z x a y size o pe) (pack : g.ToWrite z x
   rw [Window.cell,Window.cell,LinuxFile.prepare_frame (f := a.start.frame) sep,same,(pack i le).1,q.kernel u steps,
     kept _ q.before,reach.keeps frame]
 
-theorem Readback.pread (h : g.Readback z x a y bs.length o pe) (reach : Reached a y .regular bs.length)
-    (openRun : Opening x p .regular (some a)) (packed : g.Packed seed m bs z)
-    (cap : bs.length ≤ 8388608) : PreadOS o bs.length (bs.length/8) pe p.r p.c p.right := by
+theorem Readback.pread_zero (h : g.Readback z x a y bs.length o pe) (reach : Reached a y .regular bs.length)
+    (openRun : Opening x p .regular (some a))
+    (zero : z.m.mem (g.atWord (12000000+bs.length/8)) = 0) : PreadOS o bs.length (bs.length/8) pe p.r p.c p.right := by
   obtain ⟨u,steps,_,_,_,kept⟩ := LinuxFile.enter y.hit .pread a.fd bs.length
   refine ⟨h.count,?_,?_,h.fits,h.close⟩
   · intro good
     rw [h.copy good u steps,List.take_left]
   intro good
-  obtain ⟨same,sep,early,frame,late⟩ := h.tail
+  obtain ⟨same,_,early,frame,late⟩ := h.tail
   have zero : p.right.cell u (bs.length/8) = 0 := by
-    rw [Window.cell,same,kept _ late,reach.keeps frame,early.keeps openRun,packed.zero cap sep]
+    rw [Window.cell,same,kept _ late,reach.keeps frame,early.keeps openRun,zero]
   have len : (readback o bs.length).length ≤ bs.length := by
     rw [readback,List.length_take]; omega
   rw [h.copy good u steps,suffix _ _ len,List.drop_drop,Nat.add_sub_of_le len,zero_tail _ _ _ zero]
+
+theorem Readback.pread (h : g.Readback z x a y bs.length o pe) (reach : Reached a y .regular bs.length)
+    (openRun : Opening x p .regular (some a)) (packed : g.Packed seed m bs z)
+    (cap : bs.length ≤ 8388608) : PreadOS o bs.length (bs.length/8) pe p.r p.c p.right := by
+  exact h.pread_zero reach openRun (packed.zero cap h.tail.2.1)
 
 /-- This contract mentions only external replies and the pinned footprints
 of reached calls. The post-write branches need no assumptions about pread
@@ -115,8 +120,9 @@ structure Service (g : Buffer) (z : XSt) (x : Cursor) {p : Plan} (a : Opened p) 
   read : Reached a y .regular size → ∀ success,
     LinuxMetadata.Finish a y .regular size (size/8) success → g.Readback z x a y size o pe
 
-theorem Service.stage (os : g.Service z x a y bs.length o we pe) (cand : HostFile.candidate m n = some bs)
-    (packed : g.Packed seed m bs z) (openRun : Opening x p .regular (some a))
+theorem Service.stage_zero (os : g.Service z x a y bs.length o we pe) (cand : HostFile.candidate m n = some bs)
+    (zero : Outside g.frame (g.atWord (12000000+bs.length/8)) →
+      z.m.mem (g.atWord (12000000+bs.length/8)) = 0) (openRun : Opening x p .regular (some a))
     (run : StageTrace a y .regular bs.length (bs.length/8) ok) :
     StageOS (a.ports y) (a.observe o) .regular bs.length (bs.length/8) we pe := by
   refine ⟨os.count,?_⟩
@@ -125,9 +131,15 @@ theorem Service.stage (os : g.Service z x a y bs.length o we pe) (cand : HostFil
     rw [os.count,success,returned]; exact count
   obtain ⟨reach,last⟩ := run.reached (a.observed o os.stat) full valid
   have read := os.read reach ok last
-  obtain ⟨span,_,_,_,room⟩ := candidate_span cand
-  have cap := (HostPacking.measure_exact.mp span).1
-  have back := read.pread reach openRun packed cap
+  have room := (candidate_span cand).2.2.2.2
+  have back := read.pread_zero reach openRun (zero read.tail.2.1)
   exact ⟨⟨back.count,back.copied,back.tail,back.fits,back.closed⟩,read.source os.pack reach room⟩
+
+theorem Service.stage (os : g.Service z x a y bs.length o we pe) (cand : HostFile.candidate m n = some bs)
+    (packed : g.Packed seed m bs z) (openRun : Opening x p .regular (some a))
+    (run : StageTrace a y .regular bs.length (bs.length/8) ok) :
+    StageOS (a.ports y) (a.observe o) .regular bs.length (bs.length/8) we pe := by
+  have cap := (HostPacking.measure_exact.mp (candidate_span cand).1).1
+  exact os.stage_zero cand (packed.zero cap) openRun run
 
 end FormLang.Stage2.ProofGate.Buffer

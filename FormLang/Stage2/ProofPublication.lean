@@ -76,19 +76,21 @@ structure Published (p : LinuxMetadata.Plan) (bs : Bytes) (d : Directory) (r : R
 /-- The *same* trace supplies the kernel-visible payload and the caller's
 metadata and comparison guards. No assumed prepacked bytes or equality
 between the pread source and the candidate. -/
-theorem stage_result (check : r.check bs = true) (ref : HostFile.referenceOK r.ref bs = true)
-    (cand : HostFile.candidate m n = some bs) (access : g.Access m bs.length)
-    (pack : g.Packed seed m bs z) (opened : Opening x p .regular (some a))
+theorem reached_result (check : r.check bs = true) (ref : HostFile.referenceOK r.ref bs = true)
+    (cand : HostFile.candidate m n = some bs) (opened : Opening x p .regular (some a))
     (run : StageTrace a y .regular bs.length (bs.length/8) ok)
-    (pin : Pinned p d r.name r.suffix) (os : g.Service z x a y bs.length o we pe) :
+    (pin : Pinned p d r.name r.suffix)
+    (pad : p.packed.Padded a.start.x (bs.length/8) bs)
+    (stat : LinuxMetadata.regular (p.after.reply.x.r 0) p.after.raw →
+      o.stage.contents.length = p.after.raw.size)
+    (os : LinuxFile.StageOS (a.ports y) (a.observe o) .regular bs.length (bs.length/8) we pe) :
     WriteSite (a.ports y) bs ∧
       Published p bs d r o (stage d (reported r (a.observe o) we pe) bs) ok := by
-  have data := a.observed o os.stat
+  have data := a.observed o stat
   have fresh := (opened.pinned pin data).1
-  have pad := os.pack.padded access pack opened
   obtain ⟨guard,trace,accept⟩ := LinuxMetadata.stage_trace data run
   have result := stage_write (p := a.ports y) (o := a.observe o) (we := we) (pe := pe)
-    check ref fresh cand pad (os.stage cand pack opened run) trace
+    check ref fresh cand pad os trace
   have same := Bool.eq_iff_iff.mpr (result.success.trans accept.symm)
   refine ⟨write_site (p := a.ports y) cand pad,same,?_,result.frame,?_,result.reference,?_⟩
   · rw [result.entry,same]
@@ -96,6 +98,16 @@ theorem stage_result (check : r.check bs = true) (ref : HostFile.referenceOK r.r
     exact all.raw (candidate_span cand).2.2.2.2
   · intro yes
     exact ⟨result.readback ((accept.mp yes).1),rename_issued opened (yes ▸ run)⟩
+
+theorem stage_result (check : r.check bs = true) (ref : HostFile.referenceOK r.ref bs = true)
+    (cand : HostFile.candidate m n = some bs) (access : g.Access m bs.length)
+    (pack : g.Packed seed m bs z) (opened : Opening x p .regular (some a))
+    (run : StageTrace a y .regular bs.length (bs.length/8) ok)
+    (pin : Pinned p d r.name r.suffix) (os : g.Service z x a y bs.length o we pe) :
+    WriteSite (a.ports y) bs ∧
+      Published p bs d r o (stage d (reported r (a.observe o) we pe) bs) ok := by
+  exact reached_result check ref cand opened run pin (os.pack.padded access pack opened)
+    os.stat (os.stage cand pack opened run)
 
 /-- Environment at the caller cuts. No service premise is needed for an
 unreached open. In particular this does not require enough permissions to
