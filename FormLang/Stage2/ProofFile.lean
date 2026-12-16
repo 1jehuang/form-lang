@@ -145,19 +145,21 @@ structure FileResult (out : Bool × Directory) (d : Directory) (r : Request)
   reference : ∀ a, r.ref = .supplied a → a.contents = bs
   readback : ok = true → o.stage.contents = bs
 
-theorem Exact.write (h : Exact seed obs path m) (a : Authorized seed obs path t d r bs)
+/-- The bytes may come from either the scalar or patched-vector cursor.
+The checked service only needs agreement on the candidate and policy. -/
+theorem stage_write (check : r.check bs = true) (ref : HostFile.referenceOK r.ref bs = true)
+    (fresh : d (HostFile.sibling r.name r.suffix) = none)
     (cand : HostFile.candidate m n = some bs) (packed : p.packed.Padded p.x (bs.length / 8) bs)
     (os : StageOS p o .regular bs.length (bs.length / 8) we pe)
     (trace : p.Trace o .regular bs.length (bs.length / 8) ok) :
-    FileResult (attempt seed obs path m t d (reported r o we pe)) d r o bs ok := by
+    FileResult (stage d (reported r o we pe) bs) d r o bs ok := by
   have guard := command_guard cand packed os trace
-  rw [h.granted _ _ _ _ a.valid]
   refine ⟨?_,stage_entry (req := reported r o we pe),fun name ne tmp =>
     stage_frame (r := reported r o we pe) ne tmp,?_,?_⟩
-  · rw [service _ _ _ _ a.check a.ref guard, and_iff_right a.fresh]
+  · rw [service _ _ _ _ check ref guard, and_iff_right fresh]
   · intro q e
     apply HostFile.reference_exact (candidate_span cand).2.2.2.1
-    rw [← e]; exact a.ref
+    rw [← e]; exact ref
   · intro yes
     have valid := ((verify_refines (candidate_span cand).1 packed os trace).mp yes).2.2
     have st := ((HostFile.verify_exact ..).mp valid).2
@@ -165,6 +167,14 @@ theorem Exact.write (h : Exact seed obs path m) (a : Authorized seed obs path t 
     split at st
     · exact Option.some.inj st
     · contradiction
+
+theorem Exact.write (h : Exact seed obs path m) (a : Authorized seed obs path t d r bs)
+    (cand : HostFile.candidate m n = some bs) (packed : p.packed.Padded p.x (bs.length / 8) bs)
+    (os : StageOS p o .regular bs.length (bs.length / 8) we pe)
+    (trace : p.Trace o .regular bs.length (bs.length / 8) ok) :
+    FileResult (attempt seed obs path m t d (reported r o we pe)) d r o bs ok := by
+  rw [h.granted _ _ _ _ a.valid]
+  exact stage_write a.check a.ref a.fresh cand packed os trace
 
 /-- The result of this *particular* returning command sequence. Includes
 short transfers, encoded errors, mismatch, failed close and failed rename.

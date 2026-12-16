@@ -76,19 +76,19 @@ structure Published (p : LinuxMetadata.Plan) (bs : Bytes) (d : Directory) (r : R
 /-- The *same* trace supplies the kernel-visible payload and the caller's
 metadata and comparison guards. No assumed prepacked bytes or equality
 between the pread source and the candidate. -/
-theorem Exact.stage_result (h : Exact seed obs path m) (permit : Permit seed obs path tr r bs)
+theorem stage_result (check : r.check bs = true) (ref : HostFile.referenceOK r.ref bs = true)
     (cand : HostFile.candidate m n = some bs) (access : g.Access m bs.length)
     (pack : g.Packed seed m bs z) (opened : Opening x p .regular (some a))
     (run : StageTrace a y .regular bs.length (bs.length/8) ok)
     (pin : Pinned p d r.name r.suffix) (os : g.Service z x a y bs.length o we pe) :
     WriteSite (a.ports y) bs ∧
-      Published p bs d r o (attempt seed obs path m tr d (reported r (a.observe o) we pe)) ok := by
+      Published p bs d r o (stage d (reported r (a.observe o) we pe) bs) ok := by
   have data := a.observed o os.stat
-  have auth : Authorized seed obs path tr d r bs :=
-    ⟨permit.proof,permit.check,permit.ref,(opened.pinned pin data).1⟩
+  have fresh := (opened.pinned pin data).1
   have pad := os.pack.padded access pack opened
   obtain ⟨guard,trace,accept⟩ := LinuxMetadata.stage_trace data run
-  have result := h.write (p := a.ports y) (o := a.observe o) (we := we) (pe := pe) auth cand pad (os.stage cand pack opened run) trace
+  have result := stage_write (p := a.ports y) (o := a.observe o) (we := we) (pe := pe)
+    check ref fresh cand pad (os.stage cand pack opened run) trace
   have same := Bool.eq_iff_iff.mpr (result.success.trans accept.symm)
   refine ⟨write_site (p := a.ports y) cand pad,same,?_,result.frame,?_,result.reference,?_⟩
   · rw [result.entry,same]
@@ -114,50 +114,78 @@ variable {next : XSt → Cursor}
 /-- A single linked run, including all post-packing control outcomes. The
 source of the staged bytes is the physical RAM of *this* compiler return.
 The initial caller RAM may contain unrelated old files or arbitrary tails. -/
-structure Publication (seed : Bytes) (obs : Observations) (path : Path) (m : Nat → Nat)
-    (tr : Transcript) (d : Directory) (r : Request) (bs : Bytes)
+structure Transfer (seed : Bytes) (m : Nat → Nat) (d : Directory) (r : Request) (bs : Bytes)
     (g : Buffer) (next : XSt → Cursor) (p : LinuxMetadata.Plan)
     (o : HostFile.Write) (we pe : Option (Fin 4095)) (z : XSt)
-    (atWrite : Option (Opened p × Cursor)) (ok : Bool) : Prop where
+    (atWrite : Option (Opened p × Cursor)) (ok : Bool) (out : Bool × Directory) : Prop where
   ports : LinuxSeed.portImage seed = some LinuxPort.code
   packed : g.Packed seed m bs z
   calls : Trace (next z) p .regular bs.length (bs.length/8) atWrite ok
   wrote : ∀ a y, atWrite = some (a,y) → WriteSite (a.ports y) bs
-  result : Published p bs d r o (attempt seed obs path m tr d (project r atWrite o we pe)) ok
+  result : Published p bs d r o out ok
 
 /-- Uniform in the opening, the returning call packets, and both physical
 terminations. Covers the metadata bypass on a short write as well as a
 wrong identity, changed target entry, failed close or failed rename. -/
-theorem Exact.publication (h : Exact seed obs path m) (permit : Permit seed obs path tr r bs)
+theorem transfer (valid : LinuxSeed.verify seed = true) (check : r.check bs = true)
+    (ref : HostFile.referenceOK r.ref bs = true)
     (cand : HostFile.candidate m n = some bs) (io : Service g seed m bs next p d r o we pe)
     (packed : g.Packed seed m bs z)
     (calls : Trace (next z) p .regular bs.length (bs.length/8) atWrite ok) :
-    Publication seed obs path m tr d r bs g next p o we pe z atWrite ok := by
-  have valid := (checks.mp permit.proof).1
+    Transfer seed m d r bs g next p o we pe z atWrite ok
+      (stage d (project r atWrite o we pe) bs) := by
   obtain ⟨_,_,decoded⟩ := LinuxSeed.verify_iff.mp valid
   have port := (LinuxSeed.verified_slots valid decoded).2.2.1.port
   cases atWrite with
   | none =>
-    have result : attempt seed obs path m tr d (project r (p := p) none o we pe) = (false,d) :=
-      h.notCreated rfl
+    have result : stage d (project r (p := p) none o we pe) bs = (false,d) := by
+      simp [stage,project,HostFile.publish]
     have fail : ok = false := calls.2
     refine ⟨port,packed,calls,by simp,?_⟩
     rw [result]
     refine ⟨fail.symm,by simp [fail],fun _ _ _ => rfl,calls.raw (candidate_span cand).2.2.2.2,?_,?_⟩
     · intro q eq
       apply HostFile.reference_exact (candidate_span cand).2.2.2.1
-      rw [← eq]; exact permit.ref
+      rw [← eq]; exact ref
     · simp [fail]
   | some pair =>
     obtain ⟨a,y⟩ := pair
     have opened : Opening (next z) p .regular (some a) := calls.1
     have stage : StageTrace a y .regular bs.length (bs.length/8) ok := calls.2
     obtain ⟨pin,os⟩ := io.calls z packed.run a y opened ok stage
-    obtain ⟨wrote,post⟩ := h.stage_result permit cand io.access packed opened stage pin os
+    obtain ⟨wrote,post⟩ := stage_result check ref cand io.access packed opened stage pin os
     refine ⟨port,packed,calls,?_,post⟩
     intro b u eq
     cases Option.some.inj eq
     exact wrote
+
+/-- Kernel-visible publication after either the raw scalar compiler or a
+length-preserving vector patch. No semantic property of the program, no
+assumed payload bytes, and no successful I/O are needed for this step. -/
+theorem transfer_run (valid : LinuxSeed.verify seed = true) (check : r.check bs = true)
+    (ref : HostFile.referenceOK r.ref bs = true) (cand : HostFile.candidate m n = some bs)
+    (io : Service g seed m bs next p d r o we pe) :
+    ∃ z atWrite ok, Transfer seed m d r bs g next p o we pe z atWrite ok
+      (stage d (project r atWrite o we pe) bs) := by
+  obtain ⟨z,pack⟩ := Buffer.run valid cand io.access
+  obtain ⟨atWrite,ok,calls⟩ := LinuxMetadata.trace_run (next z) p .regular bs.length (bs.length/8)
+  exact ⟨z,atWrite,ok,transfer valid check ref cand io pack calls⟩
+
+abbrev Publication (seed : Bytes) (obs : Observations) (path : Path) (m : Nat → Nat)
+    (tr : Transcript) (d : Directory) (r : Request) (bs : Bytes)
+    (g : Buffer) (next : XSt → Cursor) (p : LinuxMetadata.Plan)
+    (o : HostFile.Write) (we pe : Option (Fin 4095)) (z : XSt)
+    (atWrite : Option (Opened p × Cursor)) (ok : Bool) : Prop :=
+  Transfer seed m d r bs g next p o we pe z atWrite ok
+    (attempt seed obs path m tr d (project r atWrite o we pe))
+
+theorem Exact.publication (h : Exact seed obs path m) (permit : Permit seed obs path tr r bs)
+    (cand : HostFile.candidate m n = some bs) (io : Service g seed m bs next p d r o we pe)
+    (packed : g.Packed seed m bs z)
+    (calls : Trace (next z) p .regular bs.length (bs.length/8) atWrite ok) :
+    Publication seed obs path m tr d r bs g next p o we pe z atWrite ok := by
+  rw [Publication,h.granted _ _ _ _ permit.proof]
+  exact transfer (checks.mp permit.proof).1 permit.check permit.ref cand io packed calls
 
 theorem Exact.serve (h : Exact seed obs path m) (permit : Permit seed obs path tr r bs)
     (cand : HostFile.candidate m n = some bs) (io : Service g seed m bs next p d r o we pe) :
