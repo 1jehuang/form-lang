@@ -237,6 +237,57 @@ These are **guest** decisions. The supervisor can have prepaid a row that
 was never served. The guest ledger is neither a refund instruction nor
 an authenticated or durable record.
 
+### Checked grants before transmission
+
+The guest does not receive a database snapshot, a host clock or a new
+command. On the normal path [Session](../scripts/kernel/service.py) keeps
+an immutable copy of each granted request. Before sending the **first**
+batch byte, it compares the proposed bytes with those requests, checks the
+predicted owners, epochs, balances and cancellation flags, then rereads each
+locked database and its settled anchor. This includes checking the token
+charge at the stored high-water timestamp, not sampling the clock again.
+An uncertain result closes the session. It does not refund a settled debit.
+
+[The private Lean predictor](../scripts/kernel/Predict.lean) independently
+checks the supplied evidence. Its input messages have little-endian u16
+lengths. The [start check](../FormLang/Sys/KResidentReview.lean) takes the
+ordinary header (up to 266 bytes) and a book matching its account rows.
+[A book](../FormLang/Sys/KResidentReviewRows.lean) lists the owners selected
+by the mask in ascending order. Each row has u64 epoch and fuel, then a
+zero byte for no bucket, or one and two u64s for the signed timestamp
+biased by 2^63 and remaining credit. The maximum is 528 bytes. The checker
+requires exact consumption of each body.
+
+For each nonzero batch (up to 4,322 bytes), the predictor emits **provisional**
+replies. It next requires the retained body and settled rows for exactly the
+selected owners. A verdict of one means the bodies match and each
+[account and rate debit](../FormLang/Sys/KResidentReviewDebit.lean) checks
+against the previous book. Zero is for a diagnostic batch containing an
+ineligible request with unchanged state. The service rejects those requests
+before transmission. Invalid evidence produces no verdict. The
+[driver](../scripts/kernel/machine.py) checks the verdict before transmitting
+and still checks each actual reply before ACK. The private messages and
+verdict never go on the guest wire. The zero stop mask needs no debit.
+
+[Grant.execute](../FormLang/Architecture/ServiceResidentGrant.lean) relates
+completed guest reads to a plan when their common bytes agree. It needs
+separate payment histories to bound those reads. For a prefix of true
+verdicts, [Grant.verify](../FormLang/Architecture/ServiceResidentReviewPlan.lean)
+**derives** those histories, including exact frame order per owner.
+[Grant.execute_checked](../FormLang/Architecture/ServiceResidentReview.lean)
+uses one projected boot and the resulting input plan followed by any suffix.
+For any status stream and turn limit with `16 × limit < 2^64`, issued work
+is a prefix of paid work per owner. A completed stop gives equality of all
+16 guest epoch and fuel rows with the checked book before erasure. With
+constant status 0x21 and a limit larger than the approved batch count, the
+same run reaches that stop after one poll per input and output byte.
+The appended stop is a forecast, **not** a promise that the driver sent it.
+
+The [framing proof](../FormLang/Sys/KResidentReviewFramed.lean) permits an
+arbitrary remaining stream. These proofs check relations between supplied
+bytes. They do not establish the origin of the retained bytes, authenticate
+the snapshots or clock, or verify the host processes or storage.
+
 ### First failed port or indefinite wait
 
 [`ResidentPoll.execute`](../FormLang/Architecture/ServiceResidentPoll.lean)
@@ -442,6 +493,14 @@ reply or marker. The [RX ledger checker](../scripts/kernel/Charges.lean)
 matched all 800 live records and the three records in each of the eight
 second-batch ACK failures. Two additional cuts of a capture distinguish
 complete intake from one byte short. Flipping a balance byte was rejected.
+
+The [private checker tests](../scripts/kernel/test_review.py) cover maximum
+rows, both signed timestamp limits, replay, owner order, retained bytes and
+partial frames. Eleven [service controls](../scripts/kernel/test_service.py)
+check refusal before any guest batch send, including corruption of settled
+credit **after** the Python review and reversal of a valid checker verdict.
+Both leave the debit in place and prevent session reuse. These are local
+development tests, not evidence of authenticated storage.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the

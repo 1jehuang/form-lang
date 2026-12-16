@@ -515,6 +515,15 @@ steps passed, as did the changed STOS refusal and all 41 resident tests.
 The rebuilt ELF was identical. This adds modeled interference during
 terminal instructions only, not a hardware DMA qualification.
 
+At 01:10 UTC on December 16, 2026, the resident grant check through
+`b5f6496` audited 8,694 declarations across 313 modules and passed 50 tests.
+At 01:35 UTC the [checked-grant run](RESIDENT.md#checked-grants-before-transmission)
+through `ac70401` audited 8,931 declarations across 335 modules and passed
+59 tests, including seven native predictor tests and two more live service
+refusals before any batch send. Both runs reproduced every pinned ELF byte.
+The new proof derives paid histories from validated evidence. It does not
+prove the host supplied authentic evidence or that a physical guest ran.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
