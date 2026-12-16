@@ -11,6 +11,7 @@ import FormLang.Architecture.ServiceResidentPrimeRun
 import FormLang.Architecture.ServiceResidentPrimeHandoff
 import FormLang.Architecture.ServiceResidentHelloRun
 import FormLang.Architecture.ServiceResidentFrontView
+import FormLang.Architecture.ServiceResidentSharedRun
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -186,12 +187,29 @@ private def checkNonce (x : FormLang.Backend.X64.XSt) (e : Prime.S) (done : Hell
     let some stored := Nonce.run ready data 1 input | throw (IO.userError s!"nonce MOV {i}")
     cut stored i false
     if i == 0 then
+      let [wr, _, _, _, _, rd] := ServiceResidentDma.boundaryEvents
+        | throw (IO.userError "boundary events")
+      let run := Nonce.Shared.run x false ready data
+      -- Inspect the pending latch after DMA, then move the write across MOV.
+      let some (.intake p pending, [.written]) := run [.io wr] (.intake e input)
+        | throw (IO.userError "shared pending write")
+      cut pending i true
+      require "shared pending RAM" ((Nonce.State.intake p pending).memory 0xfffff == 0x5a)
+      for before in [true, false] do
+        let q : List ServiceResidentBus.Pulse := if before then [.io wr, .cpu, .io rd]
+          else [.cpu, .io wr, .io rd]
+        let some (.intake p v, [.written, .read (.ok 0x5a)]) := run q (.intake e input)
+          | throw (IO.userError s!"shared MOV replies {before}")
+        cut v i false
+        require s!"shared MOV RAM {before}" ((Nonce.State.intake p v).memory 0xfffff == 0x5a)
       -- Independently corrupt the store displacement and the following CMP opcode.
       for (t,a) in [(input,0x11e251),(stored,0x11e252)] do
         let m := t.base.m
         let mem := fun p => if p == a - a%8 then m.mem p ^^^ (256^(a%8)) else m.mem p
         let bad := {t with base := {t.base with m := {m with mem}}}
         require s!"nonce mutation {a}" (Nonce.run ready data 1 bad).isNone
+        if a == 0x11e251 then
+          require "shared mutated MOV" (run [.io wr, .cpu] (.intake e bad)).isNone
     if i == 3 then
       -- Replay only the nonce prefix through MOV 4 with a different unread tail.
       let changed := fun j => if j < 4 then data j else 0xff
@@ -222,6 +240,13 @@ private def checkHello (x : FormLang.Backend.X64.XSt) (e : Prime.S) : IO Unit :=
   require "hello before endpoint" (!decide (Hello.stopped early.pc))
   let some done := Hello.run e.mem ready 98 s | throw (IO.userError "hello 98")
   require "hello ready" (done.pc == 0x11e21d && done.reads == 7 && done.sent == greeting)
+  let [wr, _, _, _, _, _] := ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "greeting events")
+  let some (.intake p v, [.written]) := Nonce.Shared.run x false ready ready
+      [.io wr, .cpu] (.prior (.serial e early)) | throw (IO.userError "shared greeting")
+  let view := Nonce.State.intake p v
+  require "shared greeting handoff" (v.pc == done.pc && v.reads == 7 && v.rx == 0 &&
+    view.latch == none && view.memory 0xfffff == 0x5a && view.memory 0x11b408 == 0xbe)
   checkNonce x e done
   require "hello 99" (Hello.run e.mem ready 99 s).isNone
   let some late := Hello.run e.mem (fun i => if i == 0 then 0 else 0x21) 106 s
@@ -252,6 +277,15 @@ private def checkPrime (b : ByteArray) : IO Unit := do
     reg, mem, cr3 := 0,
     tlb := fun _ _ => none, btb := fun _ => none, specCtrl := 0}}
   let s := Prime.start x
+  let [_, walk, _, _, _, _] := ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "CALL events")
+  let some (.prior (.setup called), []) := Nonce.Shared.execute x false (fun _ => 0x21)
+      (fun _ => 0) [.io walk, .cpu] | throw (IO.userError "shared CALL")
+  let live := (Nonce.State.prior (.setup called)).memory
+  require "shared CALL" (called.pc == 0x11e160 && called.sp == 0x11b018 &&
+    called.mem called.sp == 0x1003da && live 0x11b018 == 0xda)
+  for a in [0x103000, 0x104000, 0x105008, 0x106008] do
+    require s!"shared accessed {a}" (ram a == 7 && live a == 0x27)
   primeMutation s 0x1003d5 1
   let some a := Prime.run 5 s | throw (IO.userError "prime CALL")
   require "prime entry" (a.pc == 0x11e180 && a.ax == 0x600000 && !a.zf &&
