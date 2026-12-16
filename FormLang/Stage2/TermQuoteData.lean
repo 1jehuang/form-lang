@@ -136,7 +136,7 @@ theorem scanWord_eq {w : Nat} (fits : w < 2^64) : scanWord w = bits w := by
 
 theorem scanWord_bit {w i : Nat} (fits : w < 2^64) (hi : i < significant w) :
     (scanWord w)[i]? = some (w.testBit i) := by
-  simp [scanWord_eq fits, bits, List.getElem?_eq_getElem, hi]
+  simp [scanWord_eq fits, bits, hi]
 
 private def addBit (k : Nat) (b : Bool) := k+k+b.toNat
 
@@ -166,11 +166,14 @@ theorem unpackWord_eq {w : Nat} (fits : w < 2^32) :
   rcases h1 : octet u with ⟨t,c1⟩
   rcases h0 : octet t with ⟨r,c0⟩
   obtain ⟨lv,e3⟩ := octet_exact fits h3
+  have top : c3 = w / 16777216 % 256 := by omega
   obtain ⟨lu,e2⟩ := octet_exact lv h2
+  have second : c2 = w / 65536 % 256 := by clear top; omega
   obtain ⟨lt,e1⟩ := octet_exact lu h1
+  have third : c1 = w / 256 % 256 := by clear top second; omega
   obtain ⟨lr,e0⟩ := octet_exact lt h0
-  simp [h2,h1,h0]
-  omega
+  have low : c0 = w % 256 := by clear top second third; omega
+  simp [h2,h1,h0,low,third,second,top]
 
 theorem unpackWord_value {w : Nat} (fits : w < 2^32) :
     (unpackWord w).foldr (fun b acc => b + 256*acc) 0 = w := by
