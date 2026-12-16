@@ -1,4 +1,5 @@
 import FormLang.Architecture.ServiceResidentRestartIssued
+import FormLang.Architecture.ServiceResidentEnroll
 
 namespace FormLang.Architecture.ServiceResident.Grant.Restart
 open Sys.KResident Sys.KResident.Review
@@ -23,8 +24,9 @@ structure Conditions where
   limit : Nat
   fits : 16 * limit < 2^64
 
-/-- Keep the raw receipt, interleaving contract, pre-wipe balances on
-success and prefix accounting on failure from the very same execution. -/
+/-- Each visit keeps its own linked header trace and, on STOP, the actual
+post-header machine used for all charged slices, pre-wipe rows and RET.
+The earlier interleaving contract reaches the nonce cut. -/
 def Visit.Played (b : Visit) (w : Conditions) (rx : Bytes) : Prop :=
   ∃ x h m u n bs t j ops tag, Startup.Run w.mem w.cpu w.plan x ∧
     Nonce.Shared.Contract w.mem x ∧ start? b.header b.initial = some (h,m) ∧
@@ -32,6 +34,7 @@ def Visit.Played (b : Visit) (w : Conditions) (rx : Bytes) : Prop :=
     Raw.Receipt w.mem x w.inputs w.status (offered t.input w.tail) w.limit j ops tag ∧
     Raw.Samples w.status w.limit j ops tag ∧
     Observed w.mem x w.inputs w.status j ops tag h bs t m n ∧
+    Enrolled w.mem x w.inputs w.status (offered t.input w.tail) j ops tag h bs t u n ∧
     (w.status = (fun _ => 0x21) → b.turns.length < w.limit →
       j = t.input.length + t.output.length ∧ ops = Traffic.schedule h bs ∧ tag = .stopped) ∧
     rx = Traffic.stream false ops
@@ -42,10 +45,10 @@ theorem Visit.play {b : Visit} {a z} (ok : b.run a = some z) (w : Conditions) :
   obtain ⟨x,boot,stream,bus⟩ := execute_shared w.mem w.cpu w.plan
   obtain ⟨bs,t,v,run⟩ := stream start approved
   obtain ⟨j,ops,tag,r,samples,obs,done⟩ := run w.inputs w.status w.tail w.limit w.fits
-  exact ⟨_,x,h,m,u,n,bs,t,j,ops,tag,boot,bus,start,approved,v,r,samples,obs,done,rfl⟩
+  exact ⟨_,x,h,m,u,n,bs,t,j,ops,tag,boot,bus,start,approved,v,r,samples,obs,enrolled boot v r obs,done,rfl⟩
 
 theorem Visit.Played.received {b : Visit} {w rx} (r : b.Played w rx) : b.received rx := by
-  obtain ⟨_,_,_,_,_,_,t,_,_,_,_,_,start,_,v,_,_,obs,_,rfl⟩ := r
+  obtain ⟨_,_,_,_,_,_,t,_,_,_,_,_,start,_,v,_,_,obs,_,_,rfl⟩ := r
   obtain ⟨rest,eq⟩ := obs.rx
   exact ⟨t,rest,by rw [(start_iff.mp start).2.1, v.forecast],eq⟩
 
