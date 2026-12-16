@@ -37,17 +37,21 @@ private theorem fits (b : ByteArray) (a n : Nat) : Sys.KBootPages.le b a n < 256
     omega
 
 /-- A/D differences preserve the high bits, so packing cannot truncate a live entry. -/
-theorem source_ready {x : XSt} (h : ServicePilotFrameMachine.Source resident x) :
+theorem table_ready {x : XSt} (h : ServicePilotTableBridge.ByteTables resident x.m.mem) :
     ServiceResidentPages.Ready resident (bytes x) := by
   refine ⟨resident_pages, ?_⟩
   intro t l hl i hi
   rw [BootCacheWalk.tableWordView_interprets _ t l hl i hi, packed _ _ (by omega)]
-  have eq := h.entries t l hl i hi
+  have eq := h t l hl i hi
   rw [Nat.mod_eq_of_lt]
   · exact eq
   · have high := eq.1
     have bound : entry resident (root t + l) i < 256^8 := fits _ _ _
     omega
+
+theorem source_ready {x : XSt} (h : ServicePilotFrameMachine.Source resident x) :
+    ServiceResidentPages.Ready resident (bytes x) :=
+  table_ready h.entries
 
 structure Terminal (x : XSt) : Prop where
   post : ∀ clean, ServiceResidentWipe.Post resident clean (bytes x)
@@ -71,6 +75,7 @@ theorem Terminal.private_zero {x : XSt} (h : Terminal x) (t : Tenant) (a : Nat)
     (by unfold privateByte at inside; unfold ServiceResidentPages.arena; omega)
   rwa [ServiceResidentPages.arena, Nat.add_sub_of_le inside.1] at zero
 
+#print axioms table_ready
 #print axioms source_ready
 #print axioms Live.terminal
 #print axioms Terminal.private_zero
