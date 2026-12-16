@@ -124,7 +124,8 @@ theorem Trace.reject (room : last < 2000000) (h : Trace x p mode size last reach
     (Trace.raw room h).mp ok
   simp [w, perm, sync, stat, sz, md, rd, same, closed, target, rename] at fault
 
-private theorem StageTrace.commit (h : StageTrace a y mode size last true) :
+/-- Successful terminal paths necessarily reached the actual entry recheck. -/
+theorem StageTrace.commit (h : StageTrace a y mode size last true) :
     ∃ z : Returned p.c, Commit a z.next mode true := by
   obtain ⟨w, _, rest⟩ := h
   split at rest
