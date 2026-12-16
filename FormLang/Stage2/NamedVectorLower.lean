@@ -74,46 +74,61 @@ theorem second_pass (p : Program) (homes : n ≤ 26) (groups : m ≤ 16)
       exact ⟨_, (link_iff p homes groups s k (by omega)).mpr ⟨one, rfl⟩,
         Option.map_eq_some_iff.mpr ⟨_, (ih _ (by omega)).mpr ⟨others, rfl⟩, rfl⟩⟩
 
-structure Checked (p : Program) : Prop where
+structure Ready (p : Program) : Prop where
   body : ¬ ∀ s ∈ p.body, ∃ x, s = .control (.label x)
   limits : ∀ s ∈ p.body, s.Safe
   distinct : (labels p.body).Nodup
+
+structure Checked (p : Program) : Prop extends Ready p where
   bound : ∀ x ∈ references p.body, x ∈ labels p.body
 
 /-- `gap` is now the PC *after* the entire setup. The final `next_line`
 check is strict even when the last input was a label or a reservation. -/
-def lower (p : Program) : Option (List Row) :=
+def prepare (p : Program) : Option Table :=
   if (ptr p.count ≠ ptr p.entry ∧ ptr p.count < 75536) ∧ p.body.all Stmt.ok then
-    (NamedControl.mark (fun _ => 0) 0 p.layout).bind fun t =>
-      (linkFrom p.declared.scalars.2.1 p.declared.bank.2.1 t p.count p.entry p.body).map
-        (.vector (.init p.groups.length) :: ·)
+    NamedControl.mark (fun _ => 0) 0 p.layout
   else none
+
+def lower (p : Program) : Option (List Row) :=
+  (prepare p).bind fun t =>
+    (linkFrom p.declared.scalars.2.1 p.declared.bank.2.1 t p.count p.entry p.body).map
+      (.vector (.init p.groups.length) :: ·)
 
 private theorem pc_guard (p : Program) : ptr p.count ≠ ptr p.entry ∧ ptr p.count < 75536 ↔
     (¬ ∀ s ∈ p.body, ∃ x, s = .control (.label x)) ∧ p.count < 16384 := by
   rw [← zero_size]; unfold ptr Program.count; omega
 
-theorem lower_iff : lower p = some image ↔ Checked p ∧ p.count < 16384 ∧ image = p.image := by
+theorem prepare_iff {t : Table} : prepare p = some t ↔
+    Ready p ∧ p.count < 16384 ∧ t = NamedControl.fields p.layout := by
   have limits : p.body.all Stmt.ok = true ↔ ∀ s ∈ p.body, s.Safe := by
     simp only [List.all_eq_true, Stmt.ok_iff _ p.declared.scalars.2.1]
-  have room : p.entry + size p.body ≤ p.count := Nat.le_refl _
-  rw [lower]
+  rw [prepare]
   constructor
   · intro h
     split at h
     · rename_i guard
       obtain ⟨body, bound⟩ := (pc_guard _).mp guard.1
-      obtain ⟨t, marked, more⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨nd, rfl⟩ := (NamedControl.first_pass _ _).mp marked
-      obtain ⟨tail, linked, rfl⟩ := Option.map_eq_some_iff.mp more
-      obtain ⟨refs, rfl⟩ := (second_pass p _ _ _ _ room).mp linked
+      obtain ⟨nd, rfl⟩ := (NamedControl.first_pass _ _).mp h
       rw [p.labels_layout] at nd
-      exact ⟨⟨body, limits.mp guard.2, nd, refs⟩, bound, rfl⟩
+      exact ⟨⟨body, limits.mp guard.2, nd⟩, bound, rfl⟩
     · contradiction
   · rintro ⟨checked, bound, rfl⟩
     have nd : (NamedControl.labels p.layout).Nodup := by rw [p.labels_layout]; exact checked.distinct
-    rw [ite_eq_left ⟨(pc_guard p).mpr ⟨checked.body, bound⟩, limits.mpr checked.limits⟩,
-      (NamedControl.first_pass _ _).mpr ⟨nd, rfl⟩, Option.bind_some,
+    rw [ite_eq_left ⟨(pc_guard p).mpr ⟨checked.body, bound⟩, limits.mpr checked.limits⟩]
+    exact (NamedControl.first_pass _ _).mpr ⟨nd, rfl⟩
+
+theorem lower_iff : lower p = some image ↔ Checked p ∧ p.count < 16384 ∧ image = p.image := by
+  have room : p.entry + size p.body ≤ p.count := Nat.le_refl _
+  rw [lower]
+  constructor
+  · intro h
+    obtain ⟨t, marked, more⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨ready, bound, rfl⟩ := prepare_iff.mp marked
+    obtain ⟨tail, linked, rfl⟩ := Option.map_eq_some_iff.mp more
+    obtain ⟨refs, rfl⟩ := (second_pass p _ _ _ _ room).mp linked
+    exact ⟨⟨ready, refs⟩, bound, rfl⟩
+  · rintro ⟨checked, bound, rfl⟩
+    rw [prepare_iff.mpr ⟨checked.toReady, bound, rfl⟩, Option.bind_some,
       (second_pass p _ _ _ _ room).mpr ⟨checked.bound, rfl⟩]; rfl
 
 theorem lower_reject : lower p = none ↔ ¬ (Checked p ∧ p.count < 16384) := by
