@@ -8,6 +8,7 @@ import FormLang.Architecture.ServiceResidentScrubCached
 import FormLang.Architecture.ServiceResidentBusRun
 import FormLang.Architecture.ServiceResidentDma
 import FormLang.Architecture.ServiceResidentPrimeRun
+import FormLang.Architecture.ServiceResidentHelloRun
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -152,6 +153,30 @@ private def primeMutation (s : Prime.S) (pc n : Nat) : IO Unit := do
   let m := fun a => if a == pc - pc%8 then s.mem a ^^^ (256^(pc%8)) else s.mem a
   require s!"prime mutation at {pc}" (Prime.run n {s with mem := m}).isNone
 
+private def checkHello (e : Prime.S) : IO Unit := do
+  let s := Hello.start e
+  let ready := fun _ : Nat => (0x21 : UInt8)
+  let greeting := "FORM16\n".toUTF8.toList
+  let some early := Hello.run e.mem ready 97 s | throw (IO.userError "hello 97")
+  require "hello before endpoint" (!decide (Hello.stopped early.pc))
+  let some done := Hello.run e.mem ready 98 s | throw (IO.userError "hello 98")
+  require "hello ready" (done.pc == 0x11e21d && done.reads == 7 && done.sent == greeting)
+  require "hello 99" (Hello.run e.mem ready 99 s).isNone
+  let some late := Hello.run e.mem (fun i => if i == 0 then 0 else 0x21) 106 s
+    | throw (IO.userError "hello 106")
+  require "hello delayed" (late.pc == 0x11e21d && late.reads == 8 && late.sent == greeting)
+  let some err := Hello.run e.mem (fun i => if i == 2 then 0x23 else 0x21) 36 s
+    | throw (IO.userError "hello 36")
+  require "hello error overrides ready" (err.pc == 0x1003da && err.sp == 0x11b020 &&
+    err.ax == 0 && err.reads == 3 && err.sent == greeting.take 2)
+  -- Flip bit zero of IN at 0x11e1fe, then independently of the first data byte.
+  let badCode := fun a => if a == 0x11e1f8 then e.mem a ^^^ (256^6) else e.mem a
+  require "hello mutated IN" (Hello.run badCode ready 4 s).isNone
+  let badData := fun a => if a == 0x1007c0 then e.mem a ^^^ 1 else e.mem a
+  let some changed := Hello.run badData ready 98 s | throw (IO.userError "hello data")
+  require "hello mutated greeting" (changed.pc == 0x11e21d && changed.reads == 7 &&
+    changed.sent == "GORM16\n".toUTF8.toList)
+
 private def checkPrime (b : ByteArray) : IO Unit := do
   let ram := busLoad b (fun _ => 0xa5)
   let mem := fun a =>
@@ -184,6 +209,7 @@ private def checkPrime (b : ByteArray) : IO Unit := do
         if i == 127 then 64 else i+1
       else 0
     require s!"prime GP {i}" (cleared.mem p == 0 && e.mem p == expected)
+  checkHello e
 
 -- Gaps count CPU instructions (one iteration per REP pulse). Shift each
 -- request and walk one pulse later without changing the 22-pulse cut.
@@ -225,6 +251,7 @@ private def checkBus (b : ByteArray) : IO Unit := do
 
 #print axioms busLoad_eq
 #print axioms checkBus
+#print axioms checkHello
 #print axioms checkPrime
 #print axioms cacheWindow_eq
 #print axioms chunks_eq
