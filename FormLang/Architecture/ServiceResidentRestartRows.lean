@@ -8,16 +8,21 @@ open Sys.KServiceSession (Frame)
 open Sys.KServiceRecovery (Job price)
 open Sys.KResident.Rate (Snapshot Record)
 
+private theorem mapped {xs} (p : Nat) (ok : AllPaid xs) : AllPaid (xs.map (record p)) := by
+  induction ok with
+  | nil => exact .nil
+  | cons _ ih => exact .cons ih
+
 /-- Join the projected charge prefix to the *same* approvals regardless
 of whether any of the replies or ACKs made it back to the host. -/
-theorem rows {h m ts u n bs t} (v : Verified h m ts u n bs t) (p i : Nat) :
-    ∃ log, Rate.Trace p (view m i) log (view n i) ∧
+theorem paid_rows {h m ts u n bs t} (v : Verified h m ts u n bs t) (p i : Nat) :
+    ∃ log, Rate.Trace p (view m i) log (view n i) ∧ AllPaid log ∧
       (log.filterMap granted).map Job.f =
         (((bs.flatMap Batch.submitted).filter fun f => i == f.owner).map (frame p)) ∧
       ∀ es, (∃ more, t.entries = es ++ more) →
         ∃ js rest, log.filterMap granted = js ++ rest ∧ Rows p (owned i es) js := by
-  obtain ⟨log,l,_,frames⟩ := v.paid i
-  refine ⟨log.map (record p), relabel l.steps p, ?_, ?_⟩
+  obtain ⟨log,l,all,frames⟩ := v.paid i
+  refine ⟨log.map (record p), relabel l.steps p, mapped p all, ?_, ?_⟩
   · rw [approvals, ← frames, List.map_map, List.map_map]
     rfl
   intro es cut
@@ -42,6 +47,16 @@ theorem rows {h m ts u n bs t} (v : Verified h m ts u n bs t) (p i : Nat) :
   · rw [List.map_map]; exact posts
   · rw [List.map_map]; exact cost
 
+theorem rows {h m ts u n bs t} (v : Verified h m ts u n bs t) (p i : Nat) :
+    ∃ log, Rate.Trace p (view m i) log (view n i) ∧
+      (log.filterMap granted).map Job.f =
+        (((bs.flatMap Batch.submitted).filter fun f => i == f.owner).map (frame p)) ∧
+      ∀ es, (∃ more, t.entries = es ++ more) →
+        ∃ js rest, log.filterMap granted = js ++ rest ∧ Rows p (owned i es) js := by
+  obtain ⟨log,tr,_,packets,cuts⟩ := paid_rows v p i
+  exact ⟨log,tr,packets,cuts⟩
+
+#print axioms paid_rows
 #print axioms rows
 
 end FormLang.Architecture.ServiceResident.Grant.Restart
