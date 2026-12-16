@@ -58,7 +58,8 @@ private theorem select_safe (lit : LiteralSafe) (basic : BasicSafe) (i : Instr) 
     | _ => apply basic_safe basic _ s hr ok room base <;> simp [hr.1, encode]
   | bz | jmp => apply reserve_safe s room <;> simp [hr.1, encode]
 
-private theorem body_safe (lit : LiteralSafe) (basic : BasicSafe) (read : ReadSafe)
+/-- Safety of one admitted record, also usable before a later rejecting record. -/
+theorem body_safe (lit : LiteralSafe) (basic : BasicSafe) (read : ReadSafe)
     (i : Instr) (ok : Admitted i) (s : MSt)
     (h : HasRecord i (upd s.mem (s.regs 26) (s.regs 2)) (s.regs 1))
     (src : 0x1200 ≤ s.regs 1 ∧ s.regs 1 + 4 ≤ Resource.memoryEnd)
