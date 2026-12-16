@@ -48,10 +48,14 @@ private def check (x y : Bytes) : IO Unit := do
   for settled in [false,true] do
     let ps := [cut settled first,.boot a']
     let lost := Reuse.abandoned 42 seed ps
-    require s!"synthetic gap (settled={settled})" (
-      (replay 42 seed ps).any (same last) && rows ps == some [(1,2,2)] &&
+    require s!"synthetic gap replay (settled={settled})" ((replay 42 seed ps).any (same last))
+    -- The forecast names the new slot. Lost.action decodes the unsent job
+    -- under the durable principal, not either of the guest slot numbers.
+    require "gap forecast" (rows ps == some [(1,2,2)])
+    require "gap principal debit" (
       (lost.map fun j => (j.q.owner, FormLang.Sys.KServiceRecovery.price j.q, j.after.epoch)) ==
-        [(0,1,1)] && (omissions 42 seed ps).length == (if settled then 0 else 1))
+        [(42,1,1)])
+    require "gap publication" ((omissions 42 seed ps).length == (if settled then 0 else 1))
   require "unpublished reservation" ((replay 42 seed [cut false first,.boot a']).any (same last) &&
     (replay 42 seed [cut false seed,.boot a]).any (same first) &&
     (replay 42 seed [cut true seed]).isNone &&
