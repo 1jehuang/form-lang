@@ -112,17 +112,31 @@ theorem turn_price {s b r} (a : Controller.TurnRun ram f h s x b r y k) :
     List.length_filterMap_le _ _
   exact ⟨eq, by rw [eq]; omega⟩
 
+/-- Paid offers determine the price from any drained run starting at counter zero. -/
+theorem drained_price {w : Backend.X64.XSt}
+    (run : Controller.Drained ram f h h.start w bs rs es u y k) (zero : counter w = 0) :
+    k = ((es.filterMap work).map price).sum ∧
+    4163*counter y ≤ k ∧ k ≤ 4164*counter y + 50*(es.map Entry.charge).sum ∧
+    k ≤ 16960*counter y := by
+  have count := run.measure.count
+  rw [zero,Nat.zero_add] at count
+  obtain ⟨eq,small⟩ := loop_price run.steps
+  have bound := subtotal_bounds _ small
+  rw [eq,count,← ServiceResidentCalls.charged es]
+  exact ⟨rfl,bound⟩
+
 /-- The cost is determined by the paid offers, including on the resumed
 paths. Skips contribute no guest cost. A zero-byte invocation is not a skip. -/
 theorem Execution.price_exact (run : Execution ram x f input output h bs es u rs y k) :
     k = ((es.filterMap work).map price).sum ∧
     4163*counter y ≤ k ∧ k ≤ 4164*counter y + 50*(es.map Entry.charge).sum ∧
     k ≤ 16960*counter y := by
-  obtain ⟨eq,small⟩ := loop_price run.run.steps
-  have bound := subtotal_bounds _ small
-  rw [eq,run.invoked,← ServiceResidentCalls.charged es]
-  exact ⟨rfl,bound⟩
+  apply drained_price run.run
+  have count := run.run.measure.count
+  rw [run.invoked] at count
+  omega
 
+#print axioms drained_price
 #print axioms subtotal_bounds
 #print axioms Execution.price_exact
 end FormLang.Architecture.ServiceResident
