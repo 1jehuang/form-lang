@@ -111,7 +111,7 @@ theorem prepare_decode (dirty : RAM) (decoded : decode (large sel) expected raw 
     unfold prepare
     rw [guard,ite_eq_left guards,bytes]
     simp [guard,tag,split,h]
-    rw [if_pos (And.intro src255 jobs127)]
+    rw [ite_eq_left (And.intro src255 jobs127)]
     rfl
   · rw [header,a,b,c,d,s,t,decide_eq_true_eq]
     omega
