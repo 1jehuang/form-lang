@@ -93,4 +93,29 @@ theorem classify_iff (accepted : (∃ s, NamedControl.Admitted xs s) ∨ ∃ v, 
   · rw [vector_mode hv.parsed]
     exact ⟨iff_of_false (by simp) (fun ⟨_, hs⟩ => admitted_disjoint hs hv), iff_of_true rfl ⟨v, hv⟩⟩
 
+namespace Cases
+
+private def bytes (s : String) : Bytes := s.toList.map Char.toNat
+
+theorem vectors_register :
+    let xs := bytes "registers vectors\r\n# comment\r\nvectors = 1"
+    classify xs = some .scalar ∧ NamedControl.translate xs = some (bytes "A 1\n0 0 1 0") ∧
+      (NamedVector.parse xs).isNone = true := by decide +kernel
+
+theorem vectors_label :
+    let xs := bytes "registers x\nvectors:\ngoto vectors"
+    classify xs = some .scalar ∧ NamedControl.translate xs = some (bytes "A 1\n7 0 0 0") ∧
+      (NamedVector.parse xs).isNone = true := by decide +kernel
+
+theorem vectors_header :
+    let xs := bytes "registers vectors\nvectors a\na=a+a"
+    classify xs = some .vector ∧ (NamedVector.translate xs).isSome = true ∧
+      (NamedControl.parse xs).isNone = true := by decide +kernel
+
+theorem empty_header :
+    let xs := bytes "registers vectors\nvectors"
+    classify xs = some .vector ∧ (NamedVector.parse xs).isNone = true ∧
+      (NamedControl.parse xs).isNone = true := by decide +kernel
+
+end Cases
 end FormLang.Stage2.NamedMode
