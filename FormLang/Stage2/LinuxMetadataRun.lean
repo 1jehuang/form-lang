@@ -135,7 +135,7 @@ theorem stage_exact (span : HostPacking.measure data src.length width = some s)
     (trace : StageTrace a y mode src.length s.last success) :
     success = true ↔ we = none ∧ pe = none ∧ HostFile.verify src o mode ∧ o.renameOK := by
   obtain ⟨ok, trace, agree⟩ := stage_trace obs trace
-  rw [agree, LinuxFile.verify_refines span packed os trace, and_assoc, and_assoc]
+  rw [agree, LinuxFile.verify_refines (p := a.ports y) span packed os trace, and_assoc, and_assoc]
 
 /-- Directory semantics for the *reached* open. The O_EXCL descriptor can
 only have been allocated for a fresh private name. A no-follow ENOENT for
@@ -183,7 +183,8 @@ theorem publish_exact (span : HostPacking.measure data src.length width = some s
     have opened : Opening x p mode (some a) := trace.1
     obtain ⟨fresh, absent⟩ := opened.pinned pin obs
     obtain ⟨ok, steps, agree⟩ := stage_trace obs (show StageTrace a y mode src.length s.last success from trace.2)
-    obtain ⟨accept, target⟩ := LinuxFile.publish_refines span packed service steps d name suffix
+    obtain ⟨accept, target⟩ :=
+      LinuxFile.publish_refines (p := a.ports y) span packed service steps d name suffix
     rw [and_iff_right fresh, and_iff_right absent, ← agree] at accept
     have same := Bool.eq_iff_iff.mpr accept
     rw [same] at target

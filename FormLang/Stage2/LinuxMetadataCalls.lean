@@ -94,7 +94,8 @@ structure Stat where
   reply : Reply
   phys : Nat → Nat
   apart : ∀ i, i ≤ 6 → Outside reply.frame (phys (addr (54000 + i)))
-  unpack : Gap reply
+  destination : Outside reply.frame (phys (addr 55000))
+  disjoint : ∀ i, i ≤ 6 → phys (addr (54000 + i)) ≠ phys (addr 55000)
 
 structure Fields where
   id : Identity
@@ -109,10 +110,58 @@ def Stat.raw (s : Stat) : Fields :=
   let w := s.cell s.reply.x
   ⟨(w 0, w 1), w 3 % 2^32, w 6⟩
 
+/-- Source stores at `regular`. Model the command-6 effect by its existing
+one-cell little-endian specification, not by executing its machine loop. -/
+private def modeSlots (f : Nat) (m : Nat → Nat) :=
+  let m := X86.upd m (slot f 9995) 55000
+  let m := X86.upd m (slot f 9996) 54003
+  let m := X86.upd m (slot f 9997) 1
+  let m := X86.upd m (slot f 9998) 4
+  X86.upd m (slot f 9999) 6
+
+private theorem modeSlots_keep {a f} (apart : ∀ i, 9995 ≤ i → i ≤ 9999 → a ≠ slot f i) (m) :
+    modeSlots f m a = m a := by simp [modeSlots, X86.upd, apart]
+
+private theorem modeSlots_exact (f m) :
+    let arg i := modeSlots f m (slot f i)
+    arg 9995 = 55000 ∧ arg 9996 = 54003 ∧ arg 9997 = 1 ∧ arg 9998 = 4 ∧ arg 9999 = 6 := by
+  simp [modeSlots, X86.upd, slot, addr]
+
+private def modeMemory (s : Stat) (z : Returned s.reply) : Nat → Nat :=
+  let m := modeSlots s.reply.frame z.x.m.mem
+  let arg i := m (slot s.reply.frame i)
+  let src := m (s.phys (addr (arg 9996)))
+  let mode := (HostPacking.unpack (arg 9998) (Backend.Rv64.le src (arg 9998)) (arg 9997)).headD 0
+  if arg 9999 = 6 then X86.upd m (s.phys (addr (arg 9995))) mode else m
+
+private def unpackMode (s : Stat) (z : Returned s.reply) : XSt :=
+  { z.x with m := { z.x.m with mem := modeMemory s z } }
+
+private theorem mode_patch (s : Stat) (z : Returned s.reply) :
+    let m := modeSlots s.reply.frame z.x.m.mem
+    let mode := (HostPacking.unpack 4 (Backend.Rv64.le (m (s.phys (addr 54003))) 4) 1).headD 0
+    (unpackMode s z).m.mem = X86.upd m (s.phys (addr 55000)) mode := by
+  obtain ⟨dst, src, n, k, cmd⟩ := modeSlots_exact s.reply.frame z.x.m.mem
+  simp only [unpackMode, modeMemory, dst, src, n, k, cmd, ite_true]
+
+private theorem hit_mem {r} (z : Returned r) (mem : Nat → Nat) :
+    Hit r.frame false { z.x.m with mem } := z.hit.read
+
+def Stat.unpack (s : Stat) : Gap s.reply where
+  resume := unpackMode s
+  ready z := hit_mem z (modeMemory s z)
+  kept z i lo hi := by
+    have dst := (s.destination i lo (by omega)).symm
+    simp only [word, mode_patch, X86.upd, ite_eq_right dst]
+    apply modeSlots_keep
+    intro j hj hj'
+    unfold slot addr
+    omega
+
 def Stat.fields (s : Stat) (z : Returned s.reply) : Fields :=
-  let w := s.cell z.x
-  let mode := (HostPacking.unpack 4 (Backend.Rv64.le (w 3) 4) 1).headD 0
-  ⟨(w 0, w 1), mode, w 6⟩
+  let x := s.unpack.resume z
+  let w := s.cell x
+  ⟨(w 0, w 1), x.m.mem (s.phys (addr 55000)), w 6⟩
 
 /-- No unpack command is reached on a failed stat. -/
 def Stat.next (s : Stat) (z : Returned s.reply) : Cursor :=
@@ -125,14 +174,23 @@ theorem mode_word (w : Nat) : HostPacking.unpack 4 (Backend.Rv64.le w 4) 1 = [w 
       simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, LinuxPack.le_low]⟩
   exact HostPacking.unpack_pack enc
 
-/-- Recover the copied fields at RET by physical frame separation, not
-by assuming the Form caller saw the reply's bytes. Even failed stat calls
-have a frame theorem, but their stale fields cannot authorize publication. -/
+/-- Recover the copied fields across RET and the modeled unpack by physical
+frame separation. The resulting [55000] is not supplied by the caller.
+This equality also holds for a hypothetical unpack of stale data, but a
+failed stat neither executes that unpack nor authorizes publication. -/
 theorem Ran.fields {x k} {s : Stat} {z} (h : Ran x k s.reply z) : s.fields z = s.raw := by
-  have same (i) (hi : i ≤ 6) : s.cell z.x i = s.cell s.reply.x i :=
-    h.outcome.frame _ (s.apart i hi 9987 (by decide) (by decide))
-  simp only [Stat.fields, Stat.raw, same 0 (by decide), same 1 (by decide), same 3 (by decide),
-    same 6 (by decide), mode_word, List.headD_cons]
+  have kept (i) (hi : i ≤ 6) :
+      modeSlots s.reply.frame z.x.m.mem (s.phys (addr (54000+i))) = s.cell s.reply.x i := by
+    have apart := s.apart i hi
+    rw [modeSlots_keep (fun j lo hi => apart j (by omega) hi)]
+    exact h.outcome.frame _ (apart 9987 (by decide) (by decide))
+  have same (i) (hi : i ≤ 6) : s.cell (s.unpack.resume z) i = s.cell s.reply.x i := by
+    simp only [Stat.cell, Stat.unpack, mode_patch, X86.upd, ite_eq_right (s.disjoint i hi)]
+    exact kept i hi
+  have low : (s.unpack.resume z).m.mem (s.phys (addr 55000)) = s.cell s.reply.x 3 % 2^32 := by
+    simp only [Stat.unpack, mode_patch, X86.upd, ite_true, mode_word, List.headD_cons]
+    exact congrArg (· % 2^32) (kept 3 (by decide))
+  simp only [Stat.fields, Stat.raw, same 0 (by decide), same 1 (by decide), same 6 (by decide), low]
 
 def regular (rc : Nat) (v : Fields) : Bool :=
   rc == 0 && decide (32768 ≤ v.mode) && decide (v.mode < 36864)
