@@ -8,6 +8,18 @@ open SelfHost SelfHost.Stage1
 
 variable {s : St}
 
+/-- Fetch a whole ISA record, retaining the otherwise unused fields. -/
+theorem encoded {m base C j ins} (data : At m base (Isa.assemble C)) (hit : C[j]? = some ins) :
+    At m (base + 4 * j) (Isa.encode ins) := by
+  intro k hk
+  have lt := (List.getElem?_eq_some_iff.mp hit).choose
+  have slot := Simd.Relocation.flat_slot Isa.encode hit hk
+  change (Isa.assemble C)[(Isa.assemble (C.take j)).length + k]? = _ at slot
+  rw [Isa.assemble_length, List.length_take_of_le (Nat.le_of_lt lt),
+    List.getElem?_eq_getElem hk] at slot
+  obtain ⟨bound, eq⟩ := List.getElem?_eq_some_iff.mp slot
+  rw [Nat.add_assoc, data _ bound, eq]
+
 def mark (s : St) : St := store s (8900000 + s.regs R.pc) (s.regs R.row + 1)
 
 theorem mark_run (table : (mark s).mem (s.regs R.table + s.regs R.pc) =
