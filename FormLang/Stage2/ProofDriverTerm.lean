@@ -1,5 +1,5 @@
 import FormLang.Stage2.ProofDriver
-import FormLang.Stage2.TermGuest
+import FormLang.Stage2.TermGuestCarry
 
 /-! Bridge from actual Linux checker calls (including slot 11) to slot 21.
 Even without knowing whether the module or this term job will succeed,
@@ -19,7 +19,26 @@ def Executed (bs : Bytes) (h : RAM) (io : Ports) : Prop :=
     address bs (parser j.kind + 1) = some (imageBase + start) ∧
     Steps bs w.env start x returnIP y n ∧ Same (checked h io j) (view w y).mem
 
+/-- The native alternative checks the ADD carry flags over the same `n`
+primitive instructions from the same entry. Only slot 11 requires this
+extra check. There is no abstract Form address-safety premise here. -/
+def CheckedCalls (bs : Bytes) (h : RAM) (io : Ports) : Prop :=
+  ∀ j, Called h io j → ∃ w x start n y,
+    Entry w x ∧ Same (view w x).mem (restore h (frame h io j)) ∧
+    (j.kind = 3 → TermGuest.checkAdds bs w.env n start x = true) ∧
+    address bs (parser j.kind + 1) = some (imageBase + start) ∧
+    Steps bs w.env start x returnIP y n ∧ Same (checked h io j) (view w y).mem
+
 variable {bs : Bytes} {h : RAM} {io : Ports} {j : ProofJobs.Job}
+
+theorem CheckedCalls.executed (calls : CheckedCalls bs h io) (verified : verify bs = true) :
+    Executed bs h io := by
+  intro j reached
+  obtain ⟨w,x,start,n,y,entry,same,adds,addr,steps,out⟩ := calls j reached
+  refine ⟨w,x,start,n,y,entry,same,?_,addr,steps,out⟩
+  intro term
+  rw [term] at addr
+  exact TermGuest.safe_of_check verified entry addr steps (adds term)
 
 /-- The address is read from the parser/checker pair in the actual job.
 Even a shorter successful commit prefix cannot change the RAM that the
@@ -36,6 +55,9 @@ theorem Executed.returned (calls : Executed bs h io) (verified : verify bs = tru
     obtain ⟨u,left,path,_,agrees⟩ := TermGuest.accept_of_return verified entry (safe term) addr steps
       ((out _ (by decide)).symm.trans flag)
     exact ⟨_,u,left,same,path,fun a hi => (out a hi).trans (agrees a hi)⟩
+
+theorem CheckedCalls.returned (calls : CheckedCalls bs h io) (verified : verify bs = true) :
+    Returned bs h io := (calls.executed verified).returned verified
 
 private theorem counted_words {m : RAM} {w : ProofJobs.Cells} (here : SelfHost.At m 524288 w)
     (len : w[0]?.getD 0 + w[0]?.getD 0 + 1 = w.length) : TermHeap.words m = w := by
