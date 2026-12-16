@@ -566,6 +566,15 @@ Two guest tests rotated slots after an interrupted commit and a lost
 acknowledgement. The proof binds reordered visits to one supplied
 principal and exact snapshot history, not to authenticated persistent media.
 
+At 05:05 UTC on December 16, 2026, [linked account enrollment](RESIDENT.md#linked-account-enrollment)
+through `316409e` passed all 61 resident tests. The audit covered 13,249
+declarations across 566 source modules, and all 105,928 ELF bytes matched.
+The fixture used owners 0 and 15 and checked partial fuel, zero mask, TX
+failure and four instruction mutations. The proof continues from the
+actual post-READY state through projected charged rounds and the final
+poll on successful checked offers. It does not verify the remaining C
+instructions, physical I/O or the host.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

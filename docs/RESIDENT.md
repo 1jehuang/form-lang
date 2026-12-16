@@ -250,6 +250,42 @@ any suffix. The [live word](../FormLang/Architecture/ServiceResidentNonceHandoff
 can feed the existing controller continuation without reinstalling the
 nonce. These are projected instruction counts, not hardware time bounds.
 
+### Linked account enrollment
+
+[Grant.execute_enrolled](../FormLang/Architecture/ServiceResidentEnroll.lean)
+continues from the CALL to the first batch instruction at `0x11e428` or through
+refusal cleanup to the debug OUT. The [125 fetch sites](../FormLang/Architecture/ServiceResidentEnrollSites.lean)
+after the nonce include both error returns. The projected CPU reads the
+mask, rejects zero, receives epoch and fuel for selected accounts, sends
+READY and echoes the nonce. It saves the caller registers in live memory.
+[Every cut](../FormLang/Architecture/ServiceResidentEnrollTimeline.lean) of
+this run resumes in the same state and survives changes to unread status
+and input. No readiness premise is needed to reach one of these endpoints.
+
+For `N` selected accounts and `j` status reads from the CALL, success takes
+**1,720 + 8j + 106N** projected instructions. The [minimum](../FormLang/Architecture/ServiceResidentEnrollLatency.lean)
+is **1,960 + 234N**, attained exactly at `j = 30 + 16N`. Each extra sample
+costs eight instructions. The full successful prefix costs at most
+2,288,003,416 instructions. The [refusal bound](../FormLang/Architecture/ServiceResidentEnrollOutcome.lean)
+is 2,288,023,933 including the 20,523-step cleanup. It also covers greeting
+and nonce failures. [A failed prefix](../FormLang/Architecture/ServiceResidentEnrollLast.lean)
+ends with cleared modeled RAM and status `0x11` at port `0xf4`, never a live
+batch entry on the same tapes. These are not hardware time guarantees.
+
+The [installed state](../FormLang/Architecture/ServiceResidentEnrollExecute.lean)
+has the scheduler ring, the bank, all six saved registers, the return slot,
+an empty staging area and the cleanup program. It retains the mask scratch
+word and actual volatile registers. It is **not** replaced by a fresh
+`Controller.start`. A later receipt may still wait for input or reject a
+batch. On a [completed checked offer](../FormLang/Architecture/ServiceResidentEnrollDelayed.lean),
+the remaining serial walk starts at the exact header cursor. The
+[projected controller loop](../FormLang/Architecture/ServiceResidentEnrollComplete.lean)
+uses that machine for the charged slices, all 16 final account rows,
+last poll, RET and mapped 20,524-step cleanup entry. The same result
+applies to [each checked restart](../FormLang/Architecture/ServiceResidentRestartLive.lean),
+including delayed successful walks. The loop is still an effects model,
+not a proof that all remaining C instructions execute.
+
 ### Controller prefix isolation
 
 [Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
@@ -699,6 +735,12 @@ bytes at 52 with the remaining bytes intact. Independent store-displacement
 and comparison-opcode mutations block the expected run. At all 16 IN and
 MOV cuts it also checks the cursor, pending byte, dirty suffix, ring and
 return-slot samples, and the effect of changing unread input.
+
+The enrollment fixture continues from this nonce with only lanes 0 and 15
+enabled. It checks the one-short and exact cuts, both selected rows, the
+untouched cells, six saved registers and READY echo. It checks a zero mask,
+a line error after three fuel bytes, a TX error and four independent opcode
+mutations. These are modeled executions on the pinned ELF.
 
 The shared fixture interleaves a page walk with CALL and a device write
 with the greeting handoff. It checks accessed bits and two orderings of
