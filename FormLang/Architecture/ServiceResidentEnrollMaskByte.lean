@@ -21,20 +21,29 @@ theorem mask_byte (t : Text c.base.m.mem) (st d : Status) (i : Nat)
     omega
   intro ax cx dx z f
   refine ⟨0x11afce,cx,0x3f8,n == 1,f,?_⟩
-  refine fire (at_11e29f t) rfl (by decide) rfl ?_
-  refine fire (at_11e2a3 t) rfl (by decide) rfl ?_
-  refine fire (at_11e2a8 t) rfl (by decide) rfl ?_
-  refine fire (at_11e2a9 t) rfl (by decide) rfl ?_
-  change run st d 3 (point {c with
+  refine logStep (at_11e29f t) rfl (by decide) rfl trivial ?_
+  refine logStep (at_11e2a3 t) rfl (by decide) rfl trivial ?_
+  refine logStep (at_11e2a8 t) rfl (by decide) rfl trivial ?_
+  refine logStep (at_11e2a9 t) rfl (by decide) rfl ?_ ?_
+  · change 0x11afcc ≤ prev ((c.di+1)%2^64) ∧ prev ((c.di+1)%2^64) < 0x11afce
+    rw [bump, addr]
+    omega
+  change Trail st d 3 (point {c with
     di := (c.di+1)%2^64, rx := c.rx+1,
     base := ServiceResidentPacked.store c.base (prev ((c.di+1)%2^64))
       (Hello.sampled ax (d c.rx)).toUInt8} 0x11e2ac i (Hello.sampled ax (d c.rx)) cx
-      0x3f8 ((c.di+1)%2^64 == 0) f) = _
+      0x3f8 ((c.di+1)%2^64 == 0) f) _
   rw [bump, addr, Hello.low]
-  refine fire (at_11e2ac live) rfl (by decide) rfl ?_
-  refine fire (at_11e2b1 live) rfl (by decide) rfl ?_
-  refine fire (at_11e2b4 live) rfl (by decide) rfl ?_
-  simp only [run, act, point, limit, cmp, beq_iff_eq, Field.after]
+  refine logStep (at_11e2ac live) rfl (by decide) rfl trivial ?_
+  refine logStep (at_11e2b1 live) rfl (by decide) rfl trivial ?_
+  refine logStep (at_11e2b4 live) rfl (by decide) rfl trivial ?_
+  let bound := (c.sp+0x3e)%2^64
+  let out := fun pc a z => point (Field.mask.move c (d c.rx)) pc i a cx 0x3f8 z f
+  change (if c.di+1 == bound then out 0x11e2b6 bound (c.di+1 == bound)
+    else out (jump 0x11e2b6 true 69) bound (c.di+1 == bound)) =
+      out (Field.mask.after n) 0x11afce (n == 1)
+  unfold bound
+  simp only [limit, cmp, beq_iff_eq, Field.after]
   split <;> rfl
 
 #print axioms mask_byte
