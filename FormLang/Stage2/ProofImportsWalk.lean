@@ -206,4 +206,70 @@ theorem Walk.weaken (w : Walk files path prev refs post) {more : List File}
   | add outside fresh space file good _ _ child rest =>
     exact .add outside fresh space (sub file) good child rest
 
+/-- The guest requests only new, distinct identifiers. The host can impose
+additional restrictions, e.g. available room for a `.form` suffix. -/
+def Requests (files : List File) (names : List Cells) : Prop :=
+  names.Nodup ∧ ∀ name ∈ names, identifier name = true ∧ name ∉ stems files
+
+/-- Possible diagnostics after snapshot admission. -/
+def Stop.valid (files : List File) : Stop → Prop
+  | .badSnapshot => False
+  | .batch names => names ≠ [] ∧ Requests files names
+  | _ => True
+
+theorem Requests.batch {names} (req : Requests files names) (ne : ¬ names.isEmpty = true) :
+    Stop.valid files (.batch names.reverse) := by
+  exact ⟨List.reverse_ne_nil_iff.mpr (by simpa using ne),
+    (List.reverse_perm names).symm.nodup req.1,by simpa using req.2⟩
+
+def Pending (files : List File) : Except Stop State → Prop
+  | .ok s => Requests files s.missing
+  | .error e => e.valid files
+
+private theorem Pending.bind {result : Except Stop State} {next : State → Except Stop State}
+    (ok : Pending files result) (step : ∀ s, Requests files s.missing → Pending files (next s)) :
+    Pending files (result >>= next) := by
+  cases result with
+  | error => exact ok
+  | ok s => exact step s ok
+
+theorem walk_pending {rooms s} (bytes : ∀ f ∈ files, Bytes f.2)
+    (names : ∀ x ∈ refs, identifier x = true) (req : Requests files s.missing) :
+    Pending files (walk files rooms path s refs) := by
+  unfold walk
+  induction rooms using Nat.strongRecOn generalizing path s refs with
+  | ind rooms child =>
+    induction refs generalizing s with
+    | nil => exact req
+    | cons name refs next =>
+      obtain ⟨head,tail⟩ := List.forall_mem_cons.mp names
+      rw [List.foldlM_cons]
+      refine Pending.bind ?_ (fun _ ok => next tail ok)
+      rw [visit.eq_def]
+      split
+      · exact trivial
+      split
+      · exact req
+      rename_i fresh
+      split
+      · split
+        · exact trivial
+        · exact req.batch (by assumption)
+      rename_i n
+      split
+      · rename_i miss
+        have absent : name ∉ stems files := by
+          intro h
+          obtain ⟨f,hf,eq⟩ := List.mem_map.mp h
+          exact (bne_iff_ne.mp (List.lookup_eq_none_iff.mp miss f hf)) eq.symm
+        exact ⟨List.nodup_cons.mpr ⟨fun h => fresh (.inr h),req.1⟩,
+          List.forall_mem_cons.mpr ⟨⟨head,absent⟩,req.2⟩⟩
+      rename_i src found
+      have sub := (parse_clean (bytes _ (lookup_mem found))).2
+      refine Pending.bind (child n (by omega) sub req) ?_
+      intro t ht
+      split
+      · exact trivial
+      · exact ht
+
 end FormLang.Stage2.ProofImports

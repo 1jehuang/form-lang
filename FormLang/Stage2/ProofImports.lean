@@ -98,6 +98,45 @@ theorem resolve_none_iff : resolve large files = none ↔
   | none => simp
   | some pair => cases pair; simp
 
+private theorem checked_error {e} (ok : Snapshot large files)
+    (h : run large files = .error e) : e.valid files := by
+  cases files with
+  | nil => exact (ok.nonempty rfl).elim
+  | cons f fs =>
+    have valid := walk_pending (rooms := 63) (path := [f.1]) (s := {})
+      (files := f :: fs) (fun g hg => (ok.bytes g hg).2)
+      (parse_clean (ok.bytes f (.head _)).2).2 (by simp [Requests])
+    rw [run,ite_eq_left (check_iff.mpr ok)] at h
+    split at h <;> try contradiction
+    dsimp only at h
+    split at h
+    · rename_i reason found
+      rw [found] at valid
+      cases h; exact valid
+    · rename_i s found
+      rw [found] at valid
+      change Requests _ s.missing at valid
+      split at h
+      · cases h; exact trivial
+      split at h <;> try contradiction
+      cases h; exact valid.batch (by assumption)
+
+theorem bad_snapshot_iff : run large files = .error .badSnapshot ↔ ¬ Snapshot large files := by
+  constructor
+  · exact fun h ok => checked_error ok h
+  · intro h
+    cases files with
+    | nil => rfl
+    | cons f fs => rw [run,ite_eq_right (fun pass => h (check_iff.mp pass))]
+
+/-- Also covers batches returned early when a depth check must be retried. -/
+theorem run_batch {names} (h : run large files = .error (.batch names)) :
+    Snapshot large files ∧ names ≠ [] ∧ names.Nodup ∧
+    ∀ name ∈ names, identifier name = true ∧ name ∉ stems files := by
+  by_cases ok : Snapshot large files
+  · exact ⟨ok,checked_error ok h⟩
+  · rw [bad_snapshot_iff.mpr ok] at h; cases h
+
 theorem Resolved.snapshot (h : Resolved large files imports root) : Snapshot large files := by
   cases h with
   | sys ok _ | dfs ok _ _ _ => exact ok
