@@ -81,8 +81,12 @@ theorem emit_run (s : St) : Run B.emit s B.record (emit s) := by
 theorem emit_here (s : St) : At (emit s).mem (s.regs R.out) (fields s) := by
   simp [emit, setReg, store, fields, At_cons]
 
-theorem emit_below {a : Nat} (lt : a < s.regs R.out) : (emit s).mem a = s.mem a := by
+theorem emit_frame {a : Nat} (outside : a < s.regs R.out ∨ s.regs R.out + 4 ≤ a) :
+    (emit s).mem a = s.mem a := by
   simp only [emit, setReg, store, upd_apply]
   repeat' first | rfl | split | omega
+
+theorem emit_below {a : Nat} (lt : a < s.regs R.out) : (emit s).mem a = s.mem a :=
+  emit_frame (.inl lt)
 
 end FormLang.Stage2.SimdGuest.Record

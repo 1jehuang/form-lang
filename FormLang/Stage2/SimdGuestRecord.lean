@@ -63,7 +63,8 @@ private theorem loaded {ins : Isa.Instr} (data : At s.mem (s.regs R.src) (Isa.en
   rfl
 
 theorem Inv.read (h : Inv p raw i s) (input : Input p raw) (src : p[i]? = some r) :
-    ∃ u, Run B.record s (if u.regs R.op = 5 then B.vector else B.scalar) u ∧ Reading p raw i u := by
+    ∃ u, Run B.record s (if u.regs R.op = 5 then B.vector else B.scalar) u ∧
+      Reading p raw i u ∧ Framed p raw s.mem u.mem := by
   obtain ⟨entry, mem⟩ := h.check input
   have room : s.regs R.src + 4 ≤ s.regs R.body := by
     have old := oldPC_lt (List.getElem?_eq_some_iff.mp src).choose
@@ -77,9 +78,9 @@ theorem Inv.read (h : Inv p raw i s) (input : Input p raw) (src : p[i]? = some r
     omega
   rw [ite_eq_right (show s.regs R.src ≠ s.regs R.body by omega)] at entry
   refine ⟨load (mark s), entry.trans (load_run live room),
-    ⟨mem.kept.plans, mem.kept.isa, mem.unread.tail, mem.kept.entries, mem.kept.tables,
+    ⟨⟨mem.kept.plans, mem.kept.isa, mem.unread.tail, mem.kept.entries, mem.kept.tables,
       h.plan, h.image, h.body, h.stop, h.table, h.src, h.rv, h.pc, h.n⟩,
-    mem, h.out, h.row, ?_⟩
+    mem, h.out, h.row, ?_⟩, Framed.marker h.pc h.bound⟩
   intro ins slot
   apply loaded
   change At (mark s).mem (s.regs R.src) _
@@ -100,19 +101,20 @@ private theorem not_fence {ins : Isa.Instr} (input : Input p raw)
 theorem Reading.handle (h : Reading p raw i s) (vector : VectorCut) (scalar : ScalarCut)
     (input : Input p raw) (src : p[i]? = some r) :
     ∃ t, Run (if s.regs R.op = 5 then B.vector else B.scalar) s B.emit t ∧ Emit r s t ∧
-      Memory p raw (i+1) (oldPC p (i+1)) i t.mem := by
+      Memory p raw (i+1) (oldPC p (i+1)) i t.mem ∧ Framed p raw s.mem t.mem := by
   cases r with
   | vector v =>
     have read := h.values (reserve_fence src v.width_pos)
     have op : s.regs R.op = 5 := (List.cons.inj read).1
     rw [ite_eq_left op]
     obtain ⟨t, run, ready, replaced⟩ := vector input src h.dispatch
-    exact ⟨t, run, ready, h.memory.vector input src h.dispatch replaced⟩
+    exact ⟨t, run, ready, h.memory.vector input src h.dispatch replaced,
+      .patch input src h.dispatch replaced⟩
   | scalar ins =>
     have read := h.values (reserve_scalar src)
     rw [ite_eq_right (not_fence input src read)]
     obtain ⟨t, run, ready, same⟩ := scalar input src h.dispatch read
-    exact ⟨t, run, ready, h.memory.scalar input src same⟩
+    exact ⟨t, run, ready, h.memory.scalar input src same, fun a _ _ _ => congrFun same a⟩
 
 /-- One store group appends the row with its old absolute branch target.
 The `-1` in the subpath contract counts only interior reservation slots. -/
@@ -146,21 +148,23 @@ theorem Reading.resume (h : Reading p raw i s) (input : Input p raw) (src : p[i]
 
 theorem Inv.step (h : Inv p raw i s) (vector : VectorCut) (scalar : ScalarCut)
     (input : Input p raw) (src : p[i]? = some r) :
-    ∃ u, Run B.record s B.record u ∧ Inv p raw (i+1) u := by
-  obtain ⟨u, first, read⟩ := h.read input src
-  obtain ⟨t, middle, ready, mem⟩ := read.handle vector scalar input src
-  exact ⟨emit t, first.trans (middle.trans (emit_run t)), read.resume input src ready mem⟩
+    ∃ u, Run B.record s B.record u ∧ Inv p raw (i+1) u ∧ Framed p raw s.mem u.mem := by
+  obtain ⟨u, first, read, marked⟩ := h.read input src
+  obtain ⟨t, middle, ready, mem, body⟩ := read.handle vector scalar input src
+  have limit := (List.getElem?_eq_some_iff.mp src).choose
+  exact ⟨emit t, first.trans (middle.trans (emit_run t)), read.resume input src ready mem,
+    marked.trans (body.trans (.output (ready.out.trans read.out) limit))⟩
 
 theorem traverse (vector : VectorCut) (scalar : ScalarCut) (input : Input p raw)
     (start : Started p raw s) (bound : i ≤ p.length) :
-    ∃ t, Run B.record s B.record t ∧ Inv p raw i t := by
+    ∃ t, Run B.record s B.record t ∧ Inv p raw i t ∧ Framed p raw s.mem t.mem := by
   induction i with
-  | zero => exact ⟨s, .refl, .start start⟩
+  | zero => exact ⟨s, .refl, .start start, fun _ _ _ _ => rfl⟩
   | succ i ih =>
     have lt : i < p.length := bound
-    obtain ⟨u, run, inv⟩ := ih (Nat.le_of_lt lt)
-    obtain ⟨t, step, next⟩ := inv.step vector scalar input (List.getElem?_eq_getElem lt)
-    exact ⟨t, run.trans step, next⟩
+    obtain ⟨u, run, inv, before⟩ := ih (Nat.le_of_lt lt)
+    obtain ⟨t, step, next, after⟩ := inv.step vector scalar input (List.getElem?_eq_getElem lt)
+    exact ⟨t, run.trans step, next, before.trans after⟩
 
 theorem Inv.finish (h : Inv p raw p.length s) (input : Input p raw) :
     Run B.record s B.finish (mark s) ∧ Finished p raw (mark s) := by
@@ -179,12 +183,20 @@ theorem Inv.finish (h : Inv p raw p.length s) (input : Input p raw) :
 
 end Record
 
+/-- In addition to recovering all three streams, preserve every address
+outside their exact bounds, even in a reused arena. -/
+theorem records_frame (vector : VectorCut) (scalar : ScalarCut) {p raw s}
+    (input : Input p raw) (start : Started p raw s) :
+    ∃ t, Run B.record s B.finish t ∧ Finished p raw t ∧ Record.Framed p raw s.mem t.mem := by
+  obtain ⟨t, run, inv, frame⟩ := Record.traverse vector scalar input start (Nat.le_refl p.length)
+  obtain ⟨last, done⟩ := inv.finish input
+  exact ⟨_, run.trans last, done, frame.trans (.marker inv.pc inv.bound)⟩
+
 /-- The shipped record loop always reaches `finish` on this input class.
 Neither a return nor an output from the guest is a hypothesis. -/
 theorem records (vector : VectorCut) (scalar : ScalarCut) : RecordCut := by
   intro p raw s input start
-  obtain ⟨t, run, inv⟩ := Record.traverse vector scalar input start (Nat.le_refl p.length)
-  obtain ⟨last, done⟩ := inv.finish input
-  exact ⟨_, run.trans last, done⟩
+  obtain ⟨t, run, done, _⟩ := records_frame vector scalar input start
+  exact ⟨t, run, done⟩
 
 end FormLang.Stage2.SimdGuest

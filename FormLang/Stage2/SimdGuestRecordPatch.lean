@@ -100,4 +100,42 @@ theorem Memory.full (h : Memory p raw p.length (oldPC p p.length + 1) p.length m
     rw [last, input.scalar.terminal.1] at eq
     rw [last, input.scalar.terminal.2, eq]
 
+/-- Together with `Finished` this describes the final value of *every*
+cell, including the arena beyond all three streams. Even the payload's
+last word falls outside the region open to replacement. -/
+def Framed (p : List Row) (raw : List Nat) (m m' : Nat → Nat) : Prop :=
+  ∀ a, (a < bodyBase p ∨ tableBase p raw - 1 ≤ a) →
+    (a < 8900000 ∨ 8900000 + (reserve p).length < a) →
+    (a < 9000000 ∨ 9000000 + 4 * p.length ≤ a) → m' a = m a
+
+theorem Framed.trans {m'' : Nat → Nat} (left : Framed p raw m m') (right : Framed p raw m' m'') :
+    Framed p raw m m'' := fun a b k o => (right a b k o).trans (left a b k o)
+
+theorem Framed.marker (pc : s.regs R.pc = oldPC p i) (bound : i ≤ p.length) :
+    Framed p raw s.mem (mark s).mem := by
+  intro a _ outside _
+  have limit := oldPC_le bound
+  simp only [mark, store, Stage1.upd_apply, pc,
+    ite_eq_right (show a ≠ 8900000 + oldPC p i by omega)]
+
+theorem Framed.output (out : s.regs R.out = 9000000 + 4 * i) (bound : i < p.length) :
+    Framed p raw s.mem (emit s).mem := by
+  intro a _ _ outside
+  exact emit_frame (by omega)
+
+theorem Framed.patch (input : Input p raw) {v : Plan} (src : p[i]? = some (.vector v))
+    (atRow : Dispatch p raw i s) (replace : Replaced v s t) : Framed p raw s.mem t.mem := by
+  intro a payload marker _
+  apply replace.same
+  · have fit := input.offset_le (i+1)
+    rw [offset_succ src, Row.words, v.patch_length] at fit
+    rw [atRow.rv]
+    unfold tableBase at payload
+    omega
+  · have bound : oldPC p (i+1) ≤ (reserve p).length :=
+      oldPC_le (List.getElem?_eq_some_iff.mp src).choose
+    rw [oldPC_succ src, Row.old, List.length_replicate] at bound
+    rw [atRow.pc]
+    omega
+
 end FormLang.Stage2.SimdGuest.Record
