@@ -16,6 +16,7 @@ import FormLang.Architecture.ServiceResidentEnrollRun
 import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
 import FormLang.Architecture.ServiceResidentSubmitMixed
+import FormLang.Architecture.ServiceResidentGateRun
 import FormLang.Architecture.ServiceResidentRelayDefs
 import FormLang.Architecture.ServiceResidentRelayLatch
 open FormLang.Architecture
@@ -764,6 +765,39 @@ private def checkRelay (x : FormLang.Backend.X64.XSt) : IO Unit := do
 
 #print axioms checkRelay
 
+-- Development guest projection only. Prepare post-RET inputs over loaded text,
+-- without assuming that the native scheduler can produce these returns.
+private def checkGate (base : FormLang.Backend.X64.XSt) : IO Unit := do
+  let cut := fun (x : FormLang.Backend.X64.XSt) (n pc : Nat) => do
+    let some t := Gate.run n (Gate.entry x) | throw (IO.userError s!"gate run {n}")
+    require s!"gate cut {n}" (t.pc == pc && t.cpu.r 13 == x.r 13)
+    if pc != 0x11e5a1 then
+      require s!"gate exit {pc}" (Gate.step t).isNone
+    -- Compare the full ready table plus one word on either side.
+    for i in [0:66] do
+      let a := 0x6003f8 + 8*i
+      let expected := if n == 17 && a == 0x600200 + 8*x.m.mem 0x6001e0 then 0 else x.m.mem a
+      require s!"gate memory {n} at {a}" (t.cpu.m.mem a == expected)
+    pure t.cpu
+  for owner in [0, 15] do
+    let row := 64 + 4*owner
+    let flag := 0x600400 + 32*owner
+    let mask := 0xdeadbeef0000 + 2^owner
+    let x := (((base.set 0 1).set 13 mask).setM 0x6001e0 row).setM flag 1
+    for (n, pc) in [(16, 0x11e5a1), (17, 0x11e5ad)] do
+      let y ← cut x n pc
+      require s!"gate owner {owner} at {n}" (y.r 5 == owner && y.r 0 == row &&
+        y.r 2 == row+64 && y.r 9 == 0 && y.m.mem flag == 17-n)
+    for (n, bad) in [(2, x.set 0 0), (6, x.setM 0x6001e0 63), (6, x.setM 0x6001e0 128),
+        (9, x.setM 0x6001e0 (row+1)), (13, x.set 13 (mask - 2^owner + 2^(15-owner))),
+        (16, x.setM flag 2)] do
+      let _ ← cut bad n 0x11e77c
+    for (n, pc) in [(2, 0x11e554), (3, 0x11e55a), (15, 0x11e592), (17, 0x11e5a1)] do
+      let bad := ServiceResidentPacked.store x pc 0xff
+      require s!"gate mutation {pc}" (Gate.run n (Gate.entry bad)).isNone
+
+#print axioms checkGate
+
 private def checkPrime (b : ByteArray) : IO Unit := do
   let ram := busLoad b (fun _ => 0xa5)
   let mem := fun a =>
@@ -776,6 +810,7 @@ private def checkPrime (b : ByteArray) : IO Unit := do
   let x : FormLang.Backend.X64.XSt := {m := {
     reg, mem, cr3 := 0,
     tlb := fun _ _ => none, btb := fun _ => none, specCtrl := 0}}
+  checkGate x
   checkRelay x
   let s := Prime.start x
   let [_, walk, _, _, _, _] := ServiceResidentDma.boundaryEvents
