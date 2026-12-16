@@ -15,8 +15,7 @@ import FormLang.Architecture.ServiceResidentSharedRun
 import FormLang.Architecture.ServiceResidentEnrollRun
 import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
-import FormLang.Architecture.ServiceResidentSubmitRun
-import FormLang.Architecture.ServiceResidentInterleaveDefs
+import FormLang.Architecture.ServiceResidentSubmitMixed
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -350,6 +349,36 @@ private def checkSubmit (t : Enroll.S) : IO Unit := do
     u.base.m.mem flag == 1)
   for j in [1:15] do
     require s!"submit skipped {j}" (byte u (0x11c100+j*271) == 0 && u.base.m.mem (0x600400+j*32) == 0)
+  -- Move the same exterior write across the live payload store.
+  let [wr, walk, _, _, _, rd] := ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "submit events")
+  let mixed := Submit.mixed st d
+  let cache := fun (v : Enroll.S) => {v with base := {v.base with m :=
+    {v.base.m with mem := cacheOuter v.base.m.mem}}}
+  let input := cache mov
+  let some (pending, [.written]) := mixed [.io wr] input
+    | throw (IO.userError "submit pending DMA")
+  require "submit pending latch" (pending.pc == mov.pc && pending.ax == mov.ax &&
+    pending.r11 == last+4 && byte pending (last+3) == byte mov (last+3) &&
+    byte pending 0xfffff == 0x5a)
+  for before in [true, false] do
+    let q : List ServiceResidentBus.Pulse := if before then [.io wr, .cpu, .io rd]
+      else [.cpu, .io wr, .io rd]
+    let some (stored, [.written, .read (.ok 0x5a)]) := mixed q input
+      | throw (IO.userError s!"submit MOV replies {before}")
+    require s!"submit mixed payload {before}" (stored.pc == 0x11e511 && stored.ax == mov.ax &&
+      byte stored (last+3) == 0x73 && byte stored last == 0 && stored.base.m.mem flag == 0)
+    let some (probe, []) := mixed (.io walk :: List.replicate 14 .cpu) (cache stored)
+      | throw (IO.userError s!"submit mixed accept {before}")
+    require s!"submit mixed probe {before}" (probe.pc == 0x11ec40 && probe.sp == u.sp &&
+      probe.base.m.mem probe.sp == 0x11e550 && probe.reads == u.reads && probe.rx == u.rx &&
+      probe.sent == u.sent && byte probe 0x11c100 == 1 && probe.base.m.mem 0x600400 == 1 &&
+      byte probe last == 1 && probe.base.m.mem flag == 1 && byte probe (last+3) == 0x73 &&
+      byte probe 0xfffff == 0x5a && byte probe 0x800000 == 0xa5 &&
+      [0x103000, 0x104000, 0x105008, 0x106008].all fun a => byte probe a == 0x27)
+    let some (idle, [.read (.ok 0x5a)]) := mixed [.io rd] probe
+      | throw (IO.userError "submit probe I/O suffix")
+    require "submit probe dispatch" (idle.pc == probe.pc && (mixed [.cpu] idle).isNone)
   let refuse := fun (s : Enroll.S) (status data : Nat → UInt8) (n reads rx : Nat) => do
     let some v := Submit.run status data n s | throw (IO.userError "submit refusal")
     require s!"submit refusal {reads}" (v.pc == 0x11e450 && (Submit.run status data 1 v).isNone &&
