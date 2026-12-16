@@ -75,10 +75,20 @@ theorem record_ok (inv : Inv addr s f) (root : Root addr s (s.regs R.a))
     exact (emit_frame _ _ _ _ _ _ j outside nr ns).trans (book.frame j other)
 
 theorem finish_run (inv : Inv addr s f) (root : Root addr s (s.regs R.a)) (hole : Hole s w l) :
-    Stopped B.allocate w ∨ ∃ t, Run B.allocate w B.result t ∧ Recorded s w t := by
+    (Stopped B.allocate w ∧ ¬Affordable s) ∨ ∃ t, Run B.allocate w B.result t ∧ Recorded s w t := by
   rcases allocate_run inv hole with bad | ⟨u,path,book⟩
   · exact .inl bad
   · exact .inr ⟨_,path.trans (record_run u),record_ok inv root hole book⟩
+
+theorem Recorded.afford (rec : Recorded s w t) : Affordable s := by
+  have h := rec.counts
+  by_cases eq : s.regs R.tag = 5
+  · rw [Counts,ite_eq_left eq] at h
+    rw [Affordable,ite_eq_left eq]
+    have := rec.cap; omega
+  · rw [Counts,ite_eq_right eq] at h
+    rw [Affordable,ite_eq_right eq,← h.2.2.1]
+    exact rec.budget
 
 theorem Recorded.writes (rec : Recorded s w t) (hole : Hole s w l) (j : Nat) (other : j ≠ 5003)
     (outside : j < t.regs R.node+524288 ∨ t.regs R.node+524291 ≤ j)

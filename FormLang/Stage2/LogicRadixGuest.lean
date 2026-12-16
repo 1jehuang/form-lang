@@ -40,32 +40,66 @@ theorem reuse_run (inv : Inv addr s f) (tag : s.regs R.tag ≤ 5) (right : s.reg
     exact ⟨t,path,post,ret,found.symm,intact.mem⟩
   · exact False.elim (old miss.1)
 
-/-- Both branches are constructive. In particular rejection is an executed
-path to the unique halt with status still nonzero and length still zero. -/
-theorem total (addr : Names) : TotalCut addr := by
-  intro s f inv root tag right
+/-- Space is needed only on a miss. A vacant root does not consume a branch. -/
+def Space (s : St) := Affordable s ∧ (s.mem (rootWord s) = 0 ∨ s.regs R.heap < 11600000)
+
+private theorem nonempty {m owner row : RAM} {h a n lo p : Nat}
+    (tree : Tree m owner h a row n lo p) : p ≠ 0 := by
+  induction tree with
+  | tip pos => exact Nat.ne_of_gt pos
+  | skip _ _ ih => exact ih
+  | fork br => have := br.start; omega
+
+/-- On a miss, exactly the private or public charge and (if necessary)
+the branch guard separate a fresh publication from an executed halt. -/
+theorem outcome (inv : Inv addr s f) (root : Root addr s (s.regs R.a))
+    (tag : s.regs R.tag ≤ 5) (right : s.regs R.b < 1943216) :
+    (Stopped B.intern s ∧ f (s.regs R.a) (key s) = 0 ∧ ¬Space s) ∨
+    ((f (s.regs R.a) (key s) ≠ 0 ∨ Space s) ∧
+      ∃ t g, Run B.intern s B.result t ∧ Inv addr t g ∧ Returns s t f g) := by
   have bound := key_band tag right
   obtain ⟨owner,all⟩ := inv.forest
   rcases all _ root with ⟨vacant,empty⟩ | tree
   · obtain ⟨w,path,keep,slot⟩ := empty_run (s := s) vacant
     have hole := Hole.empty inv keep slot
     rcases finish_run inv root hole with fail | ⟨t,tail,rec⟩
-    · exact .inl (fail.before path)
+    · exact .inl ⟨fail.1.before path,empty _,fun room => fail.2 room.1⟩
     · have forest := rec.vacant inv hole root all bound empty slot
-      exact .inr ⟨t,extend s t f,path.trans tail,rec.inv inv hole root tag right (empty _) forest,
+      exact .inr ⟨.inr ⟨rec.afford,.inl vacant⟩,t,extend s t f,path.trans tail,
+        rec.inv inv hole root tag right (empty _) forest,
         rec.returns inv hole (empty _)⟩
   rcases lookup inv (tree.search (s := rootWord s) rfl bound) with
     ⟨t,path,keep,found,live⟩ | ⟨zero,t,l,i,c,path,atFork,edit⟩
-  · exact .inr ⟨t,f,path,keep.hit inv found live⟩
+  · exact .inr ⟨.inl (fun eq => live (found.symm.trans eq)),t,f,path,keep.hit inv found live⟩
   have slot := edit.below.slot (.inl rfl)
   rcases fork_run inv root slot atFork with fail | ⟨w,branch,fork⟩
-  · exact .inl (fail.before path)
+  · exact .inl ⟨fail.1.before path,zero,fun room =>
+      (Nat.not_lt.mpr fail.2) (room.2.resolve_left (nonempty tree))⟩
   have prefixPath := path.trans branch
   rcases finish_run inv root fork.toHole with fail | ⟨v,tail,rec⟩
-  · exact .inl (fail.before prefixPath)
+  · exact .inl ⟨fail.1.before prefixPath,zero,fun room => fail.2 room.1⟩
   · have forest := rec.branched inv fork root all edit
-    exact .inr ⟨v,extend s v f,prefixPath.trans tail,
+    have room : s.regs R.heap < 11600000 := by have := fork.bound; have := fork.bump; omega
+    exact .inr ⟨.inr ⟨rec.afford,.inr room⟩,v,extend s v f,prefixPath.trans tail,
       rec.inv inv fork.toHole root tag right zero forest,rec.returns inv fork.toHole zero⟩
+
+theorem fresh_run (inv : Inv addr s f) (root : Root addr s (s.regs R.a))
+    (tag : s.regs R.tag ≤ 5) (right : s.regs R.b < 1943216)
+    (miss : f (s.regs R.a) (key s) = 0) (space : Space s) :
+    ∃ t g, Run B.intern s B.result t ∧ Inv addr t g ∧ Returns s t f g ∧ Added s t f g := by
+  obtain ⟨_,t,g,path,post,ret⟩ := (outcome inv root tag right).resolve_left (fun r => r.2.2 space)
+  exact ⟨t,g,path,post,ret,ret.fresh miss⟩
+
+theorem exhausted (inv : Inv addr s f) (root : Root addr s (s.regs R.a))
+    (tag : s.regs R.tag ≤ 5) (right : s.regs R.b < 1943216)
+    (miss : f (s.regs R.a) (key s) = 0) (full : ¬Space s) : Stopped B.intern s :=
+  ((outcome inv root tag right).resolve_right fun r => full (r.1.resolve_left (not_not_intro miss))).1
+
+/-- Both branches are constructive. In particular rejection is an executed
+path to the unique halt with status still nonzero and length still zero. -/
+theorem total (addr : Names) : TotalCut addr := by
+  intro s f inv root tag right
+  exact (outcome inv root tag right).imp And.left And.right
 
 /-- The compositional form for an already reached successful parser path. -/
 theorem intern (inv : Inv addr s f) (root : Root addr s (s.regs R.a)) (tag : s.regs R.tag ≤ 5)

@@ -116,10 +116,12 @@ private theorem plant_run (inv : Inv addr s f) (sl : Slot (s.regs R.heap) (s.reg
 
 theorem fork_run (inv : Inv addr s f) (root : Root addr s (s.regs R.a))
     (sl : Slot (s.regs R.heap) (s.regs R.a) l) (fork : ForkAt s t l i c) :
-    Stopped B.fork t ∨ ∃ w, Run B.fork t B.allocate w ∧ Forked s w l i c := by
+    (Stopped B.fork t ∧ 11600000 ≤ s.regs R.heap) ∨
+      ∃ w, Run B.fork t B.allocate w ∧ Forked s w l i c := by
   by_cases room : t.regs R.heap < 11600000
   · exact .inr (plant_run inv sl (sl.high inv root) fork room)
-  · refine .inl ⟨t,.yes (decide_eq_true (Nat.le_of_not_gt room)) .refl,?_⟩
+  · refine .inl ⟨⟨t,.yes (decide_eq_true (Nat.le_of_not_gt room)) .refl,?_⟩,
+      by rw [← fork.heap]; exact Nat.le_of_not_gt room⟩
     rw [fork.mem,inv.pending.1]; exact ⟨by decide,inv.pending.2⟩
 
 end FormLang.Stage2.LogicParserGuest.Radix

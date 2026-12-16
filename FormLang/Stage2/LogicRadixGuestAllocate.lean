@@ -64,19 +64,26 @@ private theorem reserve_public (inv : Inv addr s f) (hole : Hole s w l)
     rw [hole.n,hole.regs R.indices (by decide)]
   · change w.mem 5003 ≤ _; rw [lo]; exact inv.layout.lists.2.1
 
+def Affordable (s : St) := if s.regs R.tag = 5 then s.mem 5003 < 1943216
+  else s.regs R.n + s.regs R.indices + 1 ≤ 250000
+
 theorem allocate_run (inv : Inv addr s f) (hole : Hole s w l) :
-    Stopped B.allocate w ∨ ∃ t, Run B.allocate w B.record t ∧ Reserved s w t := by
+    (Stopped B.allocate w ∧ ¬Affordable s) ∨ ∃ t, Run B.allocate w B.record t ∧ Reserved s w t := by
   have tag := hole.regs R.tag (by decide)
   by_cases list : w.regs R.tag = 5
   · by_cases room : w.mem 5003 < 1943216
     · exact .inr ⟨privateRow w,.yes (decide_eq_true list) (.assign
         (.no (decide_eq_false (Nat.not_le.mpr room)) (.store (.label .refl)))),
         reserve_private inv hole (tag.symm.trans list) room⟩
-    · exact .inl (rejected (t := setReg w R.node (w.mem 5003)) inv hole (.yes (decide_eq_true list)
-        (.assign (.yes (decide_eq_true (Nat.le_of_not_gt room)) .refl))) rfl)
+    · refine .inl ⟨rejected (t := setReg w R.node (w.mem 5003)) inv hole (.yes (decide_eq_true list)
+        (.assign (.yes (decide_eq_true (Nat.le_of_not_gt room)) .refl))) rfl,?_⟩
+      rw [Affordable,← tag,ite_eq_left list,← hole.low inv (j := 5003) (by decide)]
+      exact room
   · by_cases room : w.regs R.n + w.regs R.indices + 1 > 250000
-    · exact .inl (rejected (t := setReg w R.n (w.regs R.n + w.regs R.indices + 1)) inv hole
-        (.no (decide_eq_false list) (.assign (.yes (decide_eq_true room) .refl))) rfl)
+    · refine .inl ⟨rejected (t := setReg w R.n (w.regs R.n + w.regs R.indices + 1)) inv hole
+        (.no (decide_eq_false list) (.assign (.yes (decide_eq_true room) .refl))) rfl,?_⟩
+      rw [Affordable,← tag,ite_eq_right list,← hole.n,← hole.regs R.indices (by decide)]
+      exact Nat.not_le.mpr room
     · exact .inr ⟨publicRow w,.no (decide_eq_false list) (.assign (.no (decide_eq_false room)
         (.assign (.assign (.jump .refl))))),reserve_public inv hole (by rwa [← tag])
           (Nat.le_of_not_gt room)⟩
