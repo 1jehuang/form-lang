@@ -15,6 +15,7 @@ import FormLang.Architecture.ServiceResidentSharedRun
 import FormLang.Architecture.ServiceResidentEnrollRun
 import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
+import FormLang.Architecture.ServiceResidentSubmitRun
 import FormLang.Architecture.ServiceResidentInterleaveDefs
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
@@ -309,6 +310,66 @@ private def checkDone (stopped : Enroll.S) (ready data : Nat → UInt8) : IO Uni
 
 #print axioms checkDone
 
+-- Continue the selected mask in place. Split one successful trace at live stores.
+private def checkSubmit (t : Enroll.S) : IO Unit := do
+  let last := 0x11c100 + 15*271
+  let flag := 0x600400 + 15*32
+  let byte := fun (s : Enroll.S) => Prime.image s.base.m.mem
+  let st := fun i : Nat => if i == t.reads then (0 : UInt8) else 1
+  let d := fun i : Nat => if i == t.rx+2 then (1 : UInt8) else if i == t.rx+4 then 0x73 else 0
+  let cut := fun (s : Enroll.S) (n pc reads rx : Nat) => do
+    let some u := Submit.run st d n s | throw (IO.userError s!"submit run to {pc}")
+    require s!"submit cut {pc}" (u.pc == pc && u.reads == t.reads+reads &&
+      u.rx == t.rx+rx && u.sent == t.sent)
+    pure u
+  let mutate := fun (s : Enroll.S) => do
+    let bad := {s with base := ServiceResidentPacked.store s.base s.pc 0xff}
+    require s!"submit mutation {s.pc}" ((Submit.run st d 1 bad).isNone)
+  let clock := 119 + 34*2 + 2 + 15 + 8
+  let mov ← cut t (clock-15) 0x11e50d 6 5
+  require "submit before payload MOV" (mov.ax.toUInt8 == 0x73 && mov.r11 == last+4 &&
+    byte mov (last+3) == byte t (last+3) && byte mov (last+3) != 0x73 &&
+    byte mov last == 0 && mov.base.m.mem flag == 0)
+  mutate mov
+  let tag ← cut mov 4 0x11e51e 6 5
+  require "submit payload stored" (byte tag (last+3) == 0x73 && byte tag last == 0)
+  mutate tag
+  let gp ← cut tag 1 0x11e522 6 5
+  require "submit tag before flag" (byte gp last == 1 && gp.base.m.mem flag == 0)
+  mutate gp
+  let call ← cut gp 9 0x11e54b 6 5
+  require "submit before CALL" (call.sp == t.sp && call.base.m.mem flag == 1)
+  mutate call
+  let u ← cut call 1 0x11ec40 6 5
+  require "submit scheduler" (u.sp == 0x11af88 && u.base.m.mem u.sp == 0x11e550 &&
+    u.di == 16 && u.si == 64 && u.base.r 14 == t.cx%2^32 && u.bp == 0x8001 &&
+    u.r9 == 16 && u.r10 == 0x600600 && (Submit.run st d 1 u).isNone)
+  require "submit rows" (u.base.m.mem 0x600400 == 1 && byte u 0x11c100 == 1 &&
+    byte u 0x11c101 == 0 && byte u 0x11c102 == 0 && byte u last == 1 &&
+    byte u (last+1) == 1 && byte u (last+2) == 0 && byte u (last+3) == 0x73 &&
+    u.base.m.mem flag == 1)
+  for j in [1:15] do
+    require s!"submit skipped {j}" (byte u (0x11c100+j*271) == 0 && u.base.m.mem (0x600400+j*32) == 0)
+  let refuse := fun (s : Enroll.S) (status data : Nat → UInt8) (n reads rx : Nat) => do
+    let some v := Submit.run status data n s | throw (IO.userError "submit refusal")
+    require s!"submit refusal {reads}" (v.pc == 0x11e450 && (Submit.run status data 1 v).isNone &&
+      v.reads == t.reads+reads && v.rx == t.rx+rx && v.sent == t.sent && v.sp == t.sp &&
+      byte v 0x11c100 == byte s 0x11c100 && byte v 0x11c103 == byte t 0x11c103 &&
+      v.base.m.mem 0x600400 == 0 && byte v last == 0 && v.base.m.mem flag == 0)
+    pure v
+  let busy := {t with base := ServiceResidentPacked.store t.base 0x11c100 1}
+  let _ ← refuse busy st d 7 0 0
+  let _ ← refuse t (fun _ => 3) d 14 1 0
+  let ready := fun _ : Nat => (1 : UInt8)
+  let large := fun i => if i == t.rx then (13 : UInt8) else 1
+  let some branch := Submit.run ready large 34 t | throw (IO.userError "submit length")
+  require "submit oversized length" (branch.pc == 0x11e7c9 && branch.ax == 269 &&
+    byte branch 0x11c101 == 13 && byte branch 0x11c102 == 1)
+  mutate branch
+  let _ ← refuse branch ready large 1 2 2
+
+#print axioms checkSubmit
+
 -- Continue from the IO-marked READY cut, including both absolute UART cursors.
 private def checkMask (stopped : Enroll.S) : IO Unit := do
   let ready := fun i : Nat => if i >= stopped.reads then (0x21 : UInt8) else 0x23
@@ -360,6 +421,7 @@ private def checkMask (stopped : Enroll.S) : IO Unit := do
     terminal t (if w == 0 then 0x11e989 else 0x11e4c0)
     require s!"mask accepted {w}/{q}" (t.bp == w && t.base.r 13 == w && t.sp == stopped.sp &&
       t.r15 == 0x8001 && (q == 0 || t.si == 1000000-q))
+    if w == 0x8001 && q == 0 then checkSubmit t
   for (n,reads,rx,scratch) in [(15,1,0,old),(29,2,1,low),(45,2,2,full 2)] do
     let st := fun i => if rx < 2 && i == stopped.reads+rx then 0x23 else ready i
     let data := if rx == 2 then bytes 2 else d
