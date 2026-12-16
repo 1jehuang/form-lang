@@ -1,3 +1,4 @@
+import FormLang.Stage2.NamedControlEq
 import FormLang.Stage2.TermGuestCode
 import FormLang.Stage2.LinuxExecSeed
 
@@ -9,15 +10,12 @@ against its resolved statements. Admission (including widths, labels and
 limits) follows from production verification, not a second pinned binary.
 -/
 namespace FormLang.Stage2.TermGuest
-open NamedControl NamedScalar
+open NamedControl
 
 def source : LinuxSeed.Source :=
   ⟨11, "bootstrap/term.form", include_str "../../bootstrap/term.form", true⟩
 
 def program : Program := ⟨names, B.entry⟩
-
-section
-deriving instance DecidableEq for Op, Expr, Line, Test, Cmd, Program
 
 -- Resolve *all* names and branch targets against the shipped file. No
 -- dynamic path or guest input is evaluated by the kernel here.
@@ -28,10 +26,6 @@ theorem source_parse : parse source.raw = some program := by
   dsimp only
   rw [String.toList_ofList]
   decide +kernel
-
-attribute [-instance] instDecidableEqOp instDecidableEqExpr instDecidableEqLine
-  instDecidableEqTest instDecidableEqCmd instDecidableEqProgram
-end
 
 theorem listed : source ∈ LinuxSeed.sources :=
   List.getElem_mem (l := LinuxSeed.sources) (n := 4) (by decide)
