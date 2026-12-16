@@ -142,4 +142,61 @@ theorem AffineExecution.reflect_trace {xs file f n route text m counter pc k v b
   rw [trace.frame a (.inr (Nat.le_trans (by decide) lo)), bytes]
   exact place_outside trace.fits (.inr (Nat.le_trans (by decide) lo))
 
+/-- All affine declarations, not just a selected passing job, describe
+this one ISA and this one file. The frame comes from the actual replay. -/
+def AffineClaims (p : Plan) (ast : Stmt) (xs : List RInstr) (t : Transcript)
+    (file : Artifact.Bytes) : Prop :=
+  ∀ d ∈ p.source.decls, d.rule = .affine → ∃ f n,
+    AffineSource.Source d.line (assemble (compile ast)) f ∧ f.words ∈ t.affine ∧
+    compile ast = f.code.map Op.instr ∧ AffineExecution xs file f n
+
+variable {large : Bool} {files : Files} {p : Plan} {ast : Stmt} {xs : List RInstr} {t : Transcript}
+
+/-- The verifier's own payload span suffices for the ELF bound. Parsing
+uniqueness identifies the frame used in the proof with the supplied one. -/
+theorem Passed.affine_claims (pass : Passed large p (expected p ast xs) t)
+    (lower : lowerA (compile ast) = .ok xs) :
+    AffineClaims p ast xs t (compilerImage xs).data.toList := by
+  have cap : (xs.map RInstr.encode).length ≤ 241664 := pass.spans.2.2
+  rw [List.length_map] at cap
+  intro d mem rule
+  obtain ⟨accepted, g, parsed, frame⟩ := pass.equation mem rule
+  obtain ⟨f, n, source, code, law⟩ := affine_execution accepted lower (by omega)
+  have same : f = g := Option.some.inj (((AffineSource.parse_iff ..).mpr source).symm.trans
+    ((AffineSource.parse_iff ..).mpr parsed))
+  exact ⟨f, n, source, same.symm ▸ frame, code, law⟩
+
+/-- Select the file at the requested name, even if the old directory
+already contained another file there. No successful replay is assumed. -/
+theorem Outcome.affine {m size dir req} (post : Outcome large files p ast xs m size t dir req)
+    (lower : lowerA (compile ast) = .ok xs) (yes : (publish large files t dir req m size).1 = true) :
+    ∃ file, (publish large files t dir req m size).2 req.name = some file ∧
+      file = (compilerImage xs).data.toList ∧ HostFile.Accepted dir req file ∧
+      payloadWords file = some (view p m).payload ∧ AffineClaims p ast xs t file := by
+  obtain ⟨pass, service⟩ := post.success.mp yes
+  obtain ⟨file, entry, rfl, _, payload, _⟩ := post.consume yes
+  exact ⟨_, entry, rfl, service, payload, pass.affine_claims lower⟩
+
+/-- One compiler run, independent of the transcript and host requests.
+After its monitor, every successful publication carries the affine laws
+for the very bytes installed. Application counters, data RAM and reliable
+worlds in `AffineExecution.cold` remain independent of this compiler. -/
+theorem execute_affine {cs world} (src : From large files p) (input : Selected p cs)
+    (parse : Front.parse cs = some ast) (fit : Validated.WordsFit cs)
+    (lower : lowerA (compile ast) = .ok xs) (fits : xs.length * 4 ≤ 0xec000)
+    (counter : Nat) (hw : Reliable world) :
+    ∃ data img v n b final, Artifact.codes data = cs ∧ CompilerRun img data v n ∧
+      Live world (elf img).data.toList cs (snapshot (Artifact.framed data))
+        counter 5554 n v b final ∧ Corresponds final v ∧
+      NativeFileProtocol.extract (ramCells final) cs.length = some (compilerImage xs).data.toList ∧
+      ∀ t dir req, Outcome large files p ast xs (ramCells final) cs.length t dir req ∧
+        let result := publish large files t dir req (ramCells final) cs.length
+        result.1 = true → ∃ file, result.2 req.name = some file ∧
+          file = (compilerImage xs).data.toList ∧ HostFile.Accepted dir req file ∧
+          payloadWords file = some (view p (ramCells final)).payload ∧ AffineClaims p ast xs t file := by
+  obtain ⟨data, img, v, n, b, final, codes, run, live, rel, extract, post⟩ :=
+    execute src input parse fit lower fits counter hw
+  exact ⟨data, img, v, n, b, final, codes, run, live, rel, extract,
+    fun t dir req => ⟨post t dir req, (post t dir req).affine lower⟩⟩
+
 end FormLang.Stage2.ProofGate
