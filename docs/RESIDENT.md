@@ -218,6 +218,38 @@ resumes without reinitializing state, and changing samples not yet read
 cannot change that cut. These are fixed-model instruction counts, not
 elapsed time, a delivery guarantee or execution of the rest of the controller.
 
+### Linked nonce intake
+
+[Grant.execute_input](../FormLang/Architecture/ServiceResidentReview.lean)
+continues from the same CALL, not a fresh UART or memory image. If the
+greeting succeeds, the [linked execution](../FormLang/Architecture/ServiceResidentNonceChain.lean)
+reads the eight-byte nonce. Status reads advance the status cursor. Only
+a data IN advances the RX cursor, and the following MOV commits that byte
+to the word at `0x11b408`. The comparison reads the resulting word from RAM.
+
+The [receipt report](../FormLang/Architecture/ServiceResidentNonceReport.lean)
+relates only the bytes actually received to the input tape. There are at
+most 15 million status samples through the greeting and nonce together.
+
+* A complete nonzero word reaches `0x11e265` in **1,632 to 120,001,512**
+  modeled instructions from the CALL. This is before the rest of the
+  header frame is allocated. It does not authenticate the sender or
+  establish that the rest of the header or any batch is accepted.
+* A line error, a million consecutive misses on one byte, or a zero word
+  ends the receipt without consuming later input. The actual stores agree
+  with the rejected header's memory. RET and the 20,523-step refusal
+  cleanup reach the first debug OUT in **22,050 to 120,022,037** instructions
+  from the CALL. A failed greeting still consumes no RX bytes.
+
+[Every cut](../FormLang/Architecture/ServiceResidentNonceTimeline.lean)
+resumes from its own state. Changes to unread status samples or data cannot
+alter that cut. For a checked offer and constant status `0x21`,
+[Nonce.approved](../FormLang/Architecture/ServiceResidentNonce.lean)
+proves exactly **1,632** steps, 15 status reads and eight data reads, with
+any suffix. The [live word](../FormLang/Architecture/ServiceResidentNonceHandoff.lean)
+can feed the existing controller continuation without reinstalling the
+nonce. These are projected instruction counts, not hardware time bounds.
+
 ### Arbitrary received bytes
 
 [`Raw.execute`](../FormLang/Architecture/ServiceResidentRaw.lean) (commit
@@ -557,6 +589,13 @@ checks 97, 98 and 99 steps with an always-ready port, 106 with one miss,
 and a line error on sample three that returns after sending only `FO`.
 Changing the IN opcode blocks the run. Changing the first data byte changes
 the transmitted greeting. These are tests of the pinned ELF projection.
+
+The nonce fixture continues from the successful greeting. At step 12 the
+first byte has been read but not stored. At 13 the MOV has committed it.
+It checks the 114, 115 and 116 cuts around success, zero rejection at 117,
+one missed poll at 123, and an error overriding readiness after three
+bytes at 52 with the remaining bytes intact. Independent store-displacement
+and comparison-opcode mutations block the expected run.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the

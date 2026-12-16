@@ -538,6 +538,13 @@ from the same CALL to the first nonce instruction, or through RET and the
 refusal debug OUT if the greeting fails. This adds no hardware timing or
 whole-controller guarantee.
 
+At 02:42 UTC on December 16, 2026, [linked nonce intake](RESIDENT.md#linked-nonce-intake)
+through `289c0bd` audited 10,461 declarations across 412 modules. All 59 tests
+passed and all 105,928 resident bytes matched. A checked offer with first-ready
+status reaches the next header field after 1,632 projected instructions
+from the CALL. Failed reads and zero nonces return through refusal cleanup.
+Recognizing this word neither authenticates the sender nor accepts the batch.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
