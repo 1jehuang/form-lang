@@ -158,6 +158,56 @@ private def primeMutation (s : Prime.S) (pc n : Nat) : IO Unit := do
   let m := fun a => if a == pc - pc%8 then s.mem a ^^^ (256^(pc%8)) else s.mem a
   require s!"prime mutation at {pc}" (Prime.run n {s with mem := m}).isNone
 
+-- Share the actual aligned words across byte reconstruction and Outer cuts.
+@[macro_inline] private def cacheOuter (m : Prime.Mem) : Prime.Mem :=
+  let lo := m 0xffff8
+  let hi := m 0x800000
+  let a := m 0x103000
+  let b := m 0x104000
+  let c := m 0x105008
+  let d := m 0x106008
+  fun p => if p = 0xffff8 then lo else if p = 0x800000 then hi else
+    if p = 0x103000 then a else if p = 0x104000 then b else
+    if p = 0x105008 then c else if p = 0x106008 then d else m p
+
+private theorem cacheOuter_eq (m : Prime.Mem) : cacheOuter m = m := by
+  funext p
+  unfold cacheOuter
+  repeat' first | rfl | split | subst p
+
+section
+open ServiceResidentDma (Event)
+
+private def cacheHeader : Enroll.State → Enroll.State
+  | .header t => .header {t with base := {t.base with m :=
+      {t.base.m with mem := cacheOuter t.base.m.mem}}}
+  | v => v
+
+private theorem cacheHeader_eq (v : Enroll.State) : cacheHeader v = v := by
+  cases v <;> simp [cacheHeader, cacheOuter_eq]
+
+variable (x : FormLang.Backend.X64.XSt) (st d : ServicePilotWirePoll.Status)
+
+private def runOuter : List Event → Enroll.State → Option Enroll.Fabric.Outcome
+  | [], v => some (v, [])
+  | e :: es, v => do
+    let (u, l) ← Enroll.Fabric.run x false st d [.io e] v
+    let (w, k) ← runOuter es (cacheHeader u)
+    pure (w, l ++ k)
+
+-- Singleton IO join, including failure and reply order.
+private theorem runOuter_eq (es : List Event) (v : Enroll.State) :
+    runOuter x st d es v = Enroll.Fabric.run x false st d (es.map ServiceResidentBus.Pulse.io) v := by
+  induction es generalizing v with
+  | nil => rfl
+  | cons e es ih =>
+    simp only [runOuter, cacheHeader_eq, ih, List.map_cons, Enroll.Fabric.run,
+      bind, Option.bind, pure, List.append_nil]
+
+#print axioms cacheOuter_eq
+#print axioms runOuter_eq
+end
+
 -- Project only the RAM cuts, not dispatch or execution of the controller loop.
 open FormLang.Sys.KResident in
 private def checkOuter (stopped : Enroll.S) (header : List UInt8) : IO Unit := do
@@ -267,7 +317,7 @@ private def checkEnroll (x : FormLang.Backend.X64.XSt) (ok : Nonce.S) : IO Unit 
   require "enroll handoff" (t.pc == 0x11e428 && t.cx == 1 && t.sp == 0x11af90 &&
     t.r15 == mask && t.rx == 10+16*owners.length && t.reads == ok.reads+15+16*owners.length &&
     t.sent == ok.sent ++ "READY".toUTF8.toList ++ nonce && (Enroll.run ready d 1 t).isNone)
-  let some (.header stopped, [.written, .read (.ok 0x5a)]) := run [.io wr, .io walk, .io rd] (.header t)
+  let some (.header stopped, [.written, .read (.ok 0x5a)]) := runOuter x ready d [wr, walk, rd] (.header t)
     | throw (IO.userError "fabric handoff IO")
   require "fabric handoff stop" (stopped.pc == 0x11e428 && stopped.rx == t.rx &&
     Enroll.Fabric.memory (.header stopped) 0xfffff == 0x5a && (run [.cpu] (.header stopped)).isNone)
