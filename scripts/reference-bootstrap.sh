@@ -59,9 +59,10 @@ if $reference; then
   mapfile -t evidence < <(sed -n 's/^import \(FormLang\..*\)/\1/p' scripts/NativeAudit.lean)
   lake build "${evidence[@]}"
   lake env lean scripts/NativeAudit.lean
-  # The independent logic replay imports the just-audited LogicLedger module.
+  # Independent replays use the just-audited source, proof and receipt modules.
   python3 scripts/test-term-replay.py
   python3 scripts/test-logic-replay.py
+  python3 scripts/test-proof-replay.py
   lake build +FormLang.Experiments.RuntimeReleaseDemo
   lake env lean scripts/ReleaseWitness.lean
   python3 scripts/test-portable-release.py

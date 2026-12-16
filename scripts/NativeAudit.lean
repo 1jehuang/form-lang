@@ -7,6 +7,20 @@ import FormLang.Stage2.HostPath
 import FormLang.Stage2.AffineGuest
 import FormLang.Stage2.LogicLedger
 import FormLang.Stage2.NamedScalar
+import FormLang.Stage2.AffineSourceTests
+import FormLang.Stage2.LogicSourceTests
+import FormLang.Stage2.TermSourceExamples
+import FormLang.Stage2.TermCompact
+import FormLang.Stage2.NamedParse
+import FormLang.Stage2.NamedControlExamples
+import FormLang.Stage2.NativeReject
+import FormLang.Stage2.LinuxFileWrite
+import FormLang.Stage2.ProofReceipt
+import FormLang.Stage2.ProofNamed
+import FormLang.Stage2.ProofAffine
+import FormLang.Simd.VectorPatch
+import FormLang.Simd.VectorPlanBody
+import FormLang.Simd.VectorPlanControl
 import FormLang.Simd
 import FormLang.Simd.Rvv
 import FormLang.Simd.Relocation
@@ -72,3 +86,44 @@ example (first second : Nat) : TwoGenerations first second := self_hosted first 
 #print axioms FormLang.Simd.Rvv.roundtrip
 #print axioms FormLang.Simd.Rvv.rvword_lane
 #print axioms FormLang.Simd.Rvv.word_guard_iff_mapped
+#print axioms FormLang.Simd.Relocation.VectorPlan.compact_iff_edges
+#print axioms FormLang.Simd.VectorPatch.packed_execution
+#print axioms FormLang.Simd.VectorPatch.execute_initialized_block
+
+-- Source-bound receipts, publication and the installed consumer. Keep these
+-- names explicit as well as checking all private helpers in the import cone.
+#print axioms FormLang.Stage2.ProofInbox.load_world
+#print axioms FormLang.Stage2.ProofImports.resolve_iff
+#print axioms FormLang.Stage2.ProofSource.Planned.required
+#print axioms FormLang.Stage2.ProofSource.Planned.use_before
+#print axioms FormLang.Stage2.ProofGate.Passed.wire
+#print axioms FormLang.Stage2.ProofGate.Passed.logical
+#print axioms FormLang.Stage2.ProofGate.Passed.equation
+#print axioms FormLang.Stage2.ProofGate.Passed.term
+#print axioms FormLang.Stage2.ProofGate.Passed.elaborated
+#print axioms FormLang.Stage2.TermSource.Parsed.quoted
+#print axioms FormLang.Stage2.TermKernel.verifyWith_consistent
+#print axioms FormLang.Stage2.TermMemo.Run.erase
+#print axioms FormLang.Stage2.TermCompact.collect_spec
+#print axioms FormLang.Stage2.TermCompact.History.hit
+#print axioms FormLang.Stage2.AffineSource.accepted_rv64
+#print axioms FormLang.Stage2.NamedParse.compile_rv64
+#print axioms FormLang.Stage2.ProofGate.replay_iff
+#print axioms FormLang.Stage2.ProofGate.before_stage
+#print axioms FormLang.Stage2.ProofGate.execute
+#print axioms FormLang.Stage2.ProofGate.reject
+#print axioms FormLang.Stage2.ProofGate.execute_affine
+#print axioms FormLang.Stage2.ProofGate.named_build
+#print axioms FormLang.Stage2.ProofGate.named_correct
+#print axioms FormLang.Stage2.ProofGate.verify_iff
+#print axioms FormLang.Stage2.ProofGate.receipt_iff
+#print axioms FormLang.Stage2.ProofGate.receipt_unique
+#print axioms FormLang.Stage2.ProofGate.receipt_live
+#print axioms FormLang.Stage2.NativeBootstrap.read_build_live
+#print axioms FormLang.Stage2.NativeBootstrap.Application.reflect_trace
+#print axioms FormLang.Stage2.LinuxSeed.verified_extract
+#print axioms FormLang.Stage2.LinuxSeed.verified_source
+#print axioms FormLang.Stage2.LinuxSeed.verified_programs
+#print axioms FormLang.Stage2.LinuxPort.execute
+#print axioms FormLang.Stage2.LinuxFile.read_refines
+#print axioms FormLang.Stage2.LinuxFile.publish_refines
