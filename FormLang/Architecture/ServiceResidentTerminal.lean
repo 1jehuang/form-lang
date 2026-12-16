@@ -12,7 +12,7 @@ theorem resident_wipe : ServiceResidentWipe.check resident := by
   simp only [ServiceResidentWipe.check, Bool.and_eq_true, checked_slice]
   decide +kernel
 
-private theorem packed (x : XSt) (a : Nat) (aligned : a % 8 = 0) :
+theorem packed (x : XSt) (a : Nat) (aligned : a % 8 = 0) :
     word (bytes x) a = x.m.mem a % 256^8 := by
   have chunk (k j : Nat) (le : j+k ≤ 8) :
       readLE (bytes x) (a+j) k = x.m.mem a / 256^j % 256^k := by
@@ -27,7 +27,7 @@ private theorem packed (x : XSt) (a : Nat) (aligned : a % 8 = 0) :
       exact Nat.mod_mul.symm
   simpa [word] using chunk 8 0 (by decide)
 
-private theorem fits (b : ByteArray) (a n : Nat) : Sys.KBootPages.le b a n < 256^n := by
+theorem fits (b : ByteArray) (a n : Nat) : Sys.KBootPages.le b a n < 256^n := by
   induction n generalizing a with
   | zero => simp [Sys.KBootPages.le]
   | succ n ih =>
@@ -75,6 +75,8 @@ theorem Terminal.private_zero {x : XSt} (h : Terminal x) (t : Tenant) (a : Nat)
     (by unfold privateByte at inside; unfold ServiceResidentPages.arena; omega)
   rwa [ServiceResidentPages.arena, Nat.add_sub_of_le inside.1] at zero
 
+#print axioms packed
+#print axioms fits
 #print axioms table_ready
 #print axioms source_ready
 #print axioms Live.terminal
