@@ -524,6 +524,13 @@ refusals before any batch send. Both runs reproduced every pinned ELF byte.
 The new proof derives paid histories from validated evidence. It does not
 prove the host supplied authentic evidence or that a physical guest ran.
 
+At 01:59 UTC on December 16, 2026, the [linked scheduler setup](RESIDENT.md#linked-scheduler-setup)
+through `b67d8b4` audited 9,402 declarations across 353 modules, passed all
+59 tests and reproduced the pinned resident ELF. The projected CALL and
+initialization take exactly 1,419 steps up to the first greeting instruction.
+The proof passes the resulting memory to both resident continuations. This
+is not a physical time bound or a proof of the entire controller.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

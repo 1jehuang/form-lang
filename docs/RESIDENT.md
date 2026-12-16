@@ -172,6 +172,28 @@ and specified interfaces, not statistical properties of the tests.
 | Memory | Checked pages confine permitted user walks. [Shared cleanup](#checked-traffic-during-cleanup) admits complete sequential effective requests and walks between terminal CPU steps, with no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
 | Shutdown | Under the stated serial supply, `Execution.shutdown` links the last sampled status to the last byte, saved frame, return and clean wipe. The terminal plan has 10,243 qword stores and 10,240 readback probes. Three scalar clears are not read back. The erasure lower bounds assume bounded contiguous transfers, all-dirty memory or fresh residue detection, not physical remanence. |
 
+### Linked scheduler setup
+
+[Grant.execute_linked](../FormLang/Architecture/ServiceResidentReview.lean)
+returns the checked stream and [Prime.setup](../FormLang/Architecture/ServiceResidentPrime.lean)
+from **one** post-probe state. Starting at the CALL at `0x1003d5`, the
+[projected path](../FormLang/Architecture/ServiceResidentPrimePath.lean)
+fetches the linked instructions from the evolving RAM. It pushes the return
+address, clears all 512 scheduler words, sets the cursor to record 15,
+links all 16 owners including the wrap to zero, and sets the greeting pointer.
+The first greeting instruction at `0x11e1e2` is reached after exactly
+**1,419 projected steps**. This is a window endpoint, not a processor halt.
+
+Every [cut](../FormLang/Architecture/ServiceResidentPrimeBound.lean) resumes
+from its actual RAM. Writes are confined to the return slot and aligned
+scheduler words. For equal fuel, PC and stack pointer agree across arbitrary
+starting data. The [page checks](../FormLang/Architecture/ServiceResidentPrimeWalk.lean)
+use separate fresh supervisor walks under both roots. They do not assert
+a physical TLB state or model intervening DMA. The [handoff](../FormLang/Architecture/ServiceResidentPrimeHandoff.lean)
+feeds that same RAM to early header handling or the valid header and callee
+spills. Neither branch needs another CALL or ring installation. These are
+projected state equalities, not execution of every later C instruction.
+
 ### Arbitrary received bytes
 
 [`Raw.execute`](../FormLang/Architecture/ServiceResidentRaw.lean) (commit
@@ -501,6 +523,12 @@ check refusal before any guest batch send, including corruption of settled
 credit **after** the Python review and reversal of a valid checker verdict.
 Both leave the debit in place and prevent session reuse. These are local
 development tests, not evidence of authenticated storage.
+
+The [startup fixture](../scripts/kernel/Check.lean) seeds dirty words and
+checks every scheduler word after clearing and linking, the saved return
+address, four sentinels and the cuts at 1,418, 1,419 and 1,420. Separate
+mutations of the CALL, clear-loop branch and link store block the expected
+execution. This tests the decoder and projection on the pinned ELF.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the
