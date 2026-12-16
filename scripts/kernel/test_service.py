@@ -215,6 +215,65 @@ class Accounts(unittest.TestCase):
     def test_interrupted_after_commit(self):
         self.interrupted_payment(True)
 
+    @patch('ingress.time.time_ns', return_value=123)
+    def test_interrupted_rotated_restart(self, _clock):
+        a, b, c = self.create(3)
+        second = Anchor(b)
+        publish = Anchor.publish
+
+        def cut(anchor, old, new):
+            if anchor.key == second.key and old == new:
+                raise OSError('lost after second commit')
+            publish(anchor, old, new)
+
+        with self.assertRaisesRegex(RuntimeError, 'incomplete resident transaction'):
+            with service.Session([a, b, c]) as session:
+                with patch.object(session.vm, 'batch') as send:
+                    with patch.object(Anchor, 'publish', cut), self.assertRaisesRegex(
+                            OSError, 'lost after second commit'):
+                        session.submit({0: CALL | {'program': '0001'},
+                                        1: CALL | {'program': '000001'}, 2: CALL})
+                    self.assertFalse(session.live)
+                    with self.assertRaisesRegex(RuntimeError, 'not active'):
+                        session.submit({2: CALL})
+                    send.assert_not_called()
+                    self.assertEqual(session.vm.count, 0)
+        self.settled(a, 1, 6)
+        self.settled(c, 0, 8)
+        with closing(sqlite3.connect(b.as_uri() + '?mode=ro', uri=True)) as db:
+            state = _state(db)
+        self.assertEqual(state[1:3], ('1', '5'))
+        pair = second.record.read_bytes()[:64]
+        self.assertNotEqual(pair[:32], pair[32:])
+        self.assertEqual(pair[32:], second.digest(state))
+
+        paths = [c, a, b]
+        owners = range(3)
+        with service.Session(paths) as restart:
+            self.settled(b, 1, 5)
+            # Only c can execute a changed epoch-zero payload in its new slot.
+            changed = {i: CALL | {'input': 10 + i} for i in owners}
+            self.assertEqual(restart.submit(changed),
+                             {0: RESULT | {'value': 11}, 1: REJECT, 2: REJECT})
+            self.assertEqual(restart.vm.count, 1)
+            ceilings = [7, 6, 5]
+            for path, fuel in zip(paths, ceilings):
+                self.settled(path, 1, fuel)
+            for extra, reply in [(1, REJECT), (0, RESULT)]:
+                calls = {i: CALL | {'epoch': 1, 'program': '00' * (fuel + extra - 1) + '01'}
+                         for i, fuel in enumerate(ceilings)}
+                self.assertEqual(restart.submit(calls), {i: reply for i in owners})
+
+            # Silent debits cost one token each, just like c's visible call.
+            # Cancel needs no fuel, so only the frozen bucket can stop it.
+            for epoch in range(2, BURST + 1):
+                reply = CANCELLED if epoch < BURST else REJECT
+                self.assertEqual(restart.submit({i: CANCEL | {'epoch': epoch} for i in owners}),
+                                 {i: reply for i in owners})
+            self.assertEqual(restart.vm.count, 3 * BURST - 2)
+        for path in paths:
+            self.settled(path, BURST, 0)
+
     @contextmanager
     def refused_before_send(self, paths):
         with self.assertRaisesRegex(RuntimeError, 'incomplete resident transaction'):
