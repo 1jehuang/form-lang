@@ -575,6 +575,14 @@ actual post-READY state through projected charged rounds and the final
 poll on successful checked offers. It does not verify the remaining C
 instructions, physical I/O or the host.
 
+At 05:53 UTC on December 16, 2026, [interleaved enrollment](RESIDENT.md#interleaved-controller-traffic)
+through `2ea3a88` passed all 61 resident tests. The audit covered 13,497
+declarations across 607 source modules. All 105,928 ELF bytes matched.
+The proof permits checked requests and whole page walks up to the first
+batch instruction or refusal OUT. It carries the actual marked memory
+into the projected loop on checked STOP receipts, not a continuous
+interleaving through all guest and controller instructions.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

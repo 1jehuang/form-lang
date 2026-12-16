@@ -169,7 +169,7 @@ and specified interfaces, not statistical properties of the tests.
 | Structured jobs | [`Online.workloads`](../FormLang/Architecture/ServiceResidentWorkload.lean) starts with the canonical packet on a valid turn. With the right epoch and enough fuel the live guest returns the set-bit count or number of differing bit positions without wrapping. A refusal preserves that account and invokes no guest. This does not prove the host JSON parser or UID mapping. |
 | Before ACK and at NEXT | [`Publication.sanitized`](../FormLang/Architecture/ServiceResidentAt.lean) clears the selected packet, guest arena and staging buffer while retaining unserved packets. [`Online.vacant`](../FormLang/Architecture/ServiceResidentBoundary.lean) gives clean staging, a fresh arena and all 16 rows empty before the next batch. This concerns modeled RAM, not the entire stack, registers or physical remnants. |
 | Isolation and failure | `Execution.at_paid` covers the selected job, live guest instruction and attempted operand boundaries, zero, one or two modeled timer interruptions and return. A third delivered tick can instead retire it before publication with its debit intact **until** the terminal wipe. This is not a refund or a continuation after fatal failure. |
-| Memory | Checked pages confine permitted user walks. [Controller entry and intake](#interleaved-controller-traffic) and [shared cleanup](#checked-traffic-during-cleanup) admit complete sequential effective requests and walks between modeled CPU steps, with no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
+| Memory | Checked pages confine permitted user walks. [Controller entry through READY echo](#interleaved-controller-traffic) and [shared cleanup](#checked-traffic-during-cleanup) admit complete sequential effective requests and walks between modeled CPU steps, with no bypass or races and protection of [0x100000, 0x800000). It is not an IOMMU implementation or a claim about arbitrary DMA during every service step. |
 | Shutdown | Under the stated serial supply, `Execution.shutdown` links the last sampled status to the last byte, saved frame, return and clean wipe. The terminal plan has 10,243 qword stores and 10,240 readback probes. Three scalar clears are not read back. The erasure lower bounds assume bounded contiguous transfers, all-dirty memory or fresh residue detection, not physical remanence. |
 
 ### Linked scheduler setup
@@ -312,36 +312,44 @@ It does not by itself move events across CPU steps or model a physical TLB.
 
 ### Interleaved controller traffic
 
-[Grant.execute_shared](../FormLang/Architecture/ServiceResidentReview.lean)
-uses one boot for all UART tapes and schedules. The [interpreter](../FormLang/Architecture/ServiceResidentSharedRun.lean)
-executes a controller tick, a complete checked device request, or a whole
-page walk on the current RAM. Each REP iteration costs one tick. A walk
-can leave accessed bits set even on a fault. Device requests cannot access
-any byte in the reserved interval, including holes. Events cannot race a
-memory access, bypass the check, or interrupt a walk.
+[Grant.execute_fabric](../FormLang/Architecture/ServiceResidentFabric.lean)
+uses one boot for all UART tapes and schedules. From the controller CALL
+until the first batch instruction or refusal OUT, the
+[interpreter](../FormLang/Architecture/ServiceResidentFabricDefs.lean)
+executes one CPU tick, one complete checked device request or a whole page
+walk on the current RAM. Each REP iteration costs one tick. Walks can set
+accessed bits even on a fault. Device requests cannot access any byte in
+the reserved interval, including holes. Events cannot race an access,
+bypass the check or interrupt a walk.
 
-[Factoring the run](../FormLang/Architecture/ServiceResidentSharedFactor.lean)
-preserves refusal as well as success. At [every cut](../FormLang/Architecture/ServiceResidentSharedCut.lean),
-the active RAM and ordered replies agree with running the events on the
-CPU result. Every further event writes its actual result back. For two
-runs with the same exterior RAM before loading and the same ordered device
-requests, [exterior memory and replies](../FormLang/Architecture/ServiceResidentSharedObserve.lean)
-match even when CPU histories, UARTs and intervening walks differ. Changing
-only [unread samples](../FormLang/Architecture/ServiceResidentSharedCausal.lean)
-does not change a completed prefix.
+[Every reachable header step](../FormLang/Architecture/ServiceResidentFabricReached.lean)
+satisfies its instruction and operand bounds. These are proved invariants,
+not checks added to the interpreter. [Factoring the run](../FormLang/Architecture/ServiceResidentFabricFactor.lean)
+preserves failure as well as success. At [every cut](../FormLang/Architecture/ServiceResidentFabricCut.lean),
+the actual RAM and ordered replies agree with running the events on the
+CPU result. Equal pre-load exterior RAM and ordered device requests imply
+[equal exterior RAM and replies](../FormLang/Architecture/ServiceResidentFabricObserve.lean)
+even if the guests, tapes and walks differ. Conversely, fixing only the
+CPU tick count and already read samples for the same launch preserves the
+[protected bytes, pending byte and UART observations](../FormLang/Architecture/ServiceResidentFabricCleanHeader.lean)
+even with different external requests.
 
-The [first stop](../FormLang/Architecture/ServiceResidentSharedLimit.lean)
+The [first stop](../FormLang/Architecture/ServiceResidentFabricLimit.lean)
 depends on the tapes, not the schedule. A prefix runs exactly when its
-tick count does not exceed this bound. At equality, further events are
-allowed but another tick is not. Starvation is possible. There is no
-elapsed-time bound. The [outcome](../FormLang/Architecture/ServiceResidentSharedOutcome.lean)
-is either the next field at `0x11e265` with a nonzero packed nonce, or
-refusal OUT with cleared RAM and the traffic effects retained. For a
-[checked offer](../FormLang/Architecture/ServiceResidentSharedReady.lean)
-with constant status `0x21`, the handoff takes 1,632 ticks, 15 status
-samples and eight data reads. It preserves the updated exterior slots in
-the projected continuation. This does not execute the rest of the header,
-authenticate the sender or prove physical DMA isolation.
+tick count does not exceed the bound. At equality, [only external events](../FormLang/Architecture/ServiceResidentFabricSuffixIO.lean)
+can continue in this interpreter. Starvation is possible. The
+[success cost](../FormLang/Architecture/ServiceResidentFabricPrice.lean)
+counts CPU ticks only, not elapsed time or competing traffic.
+
+[Refusal](../FormLang/Architecture/ServiceResidentFabricOutcome.lean) leaves
+exactly the wipe of the external history, not a reset of the exterior.
+A successful opening preserves the [live bank, ring and return frame](../FormLang/Architecture/ServiceResidentFabricInstall.lean)
+with the walker-updated tables. When a checked receipt reaches STOP,
+[the projected rounds](../FormLang/Architecture/ServiceResidentFabricPaid.lean)
+start from that same device-modified machine at `0x11e428`. This applies to
+every checked restart. It does not interleave external events through the
+rounds, prove the remaining C code, authenticate inputs or implement
+physical DMA isolation.
 
 ### Arbitrary received bytes
 
@@ -745,7 +753,10 @@ mutations. These are modeled executions on the pinned ELF.
 The shared fixture interleaves a page walk with CALL and a device write
 with the greeting handoff. It checks accessed bits and two orderings of
 traffic around the pending RX byte and MOV, including ordered replies.
-A mutated MOV fails the scheduled tick.
+At the first epoch store it also checks the pending byte and dirty bank,
+four accessed bits, and equal replies with the device write before or
+after the MOV. A mutated MOV fails the scheduled tick. After the READY
+echo, an external write and read still succeed but another CPU tick fails.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the
