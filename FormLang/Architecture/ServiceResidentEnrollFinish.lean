@@ -30,12 +30,16 @@ theorem finish {c : Core} (t : Text c.base.m.mem) (st d : Status) (i ax cx dx : 
   have w := v.spill (p := 0x11b010) (by decide) (by decide) (r15 % 2^64)
   apply fire (at_11e3f4 t) rfl (by decide) rfl
   apply fire (at_11e3f9 a) rfl (by decide) rfl
+  dsimp only [act, save, point]
   apply fire (at_11e3fe b) rfl (by decide) rfl
   apply fire (at_11e403 u) rfl (by decide) rfl
+  dsimp only [act, save, point]
   apply fire (at_11e408 u) rfl (by decide) rfl
   apply fire (at_11e40d v) rfl (by decide) rfl
+  dsimp only [act, save, point]
   apply fire (at_11e413 v) rfl (by decide) rfl
   apply fire (at_11e41b w) rfl (by decide) rfl
+  dsimp only [act, save, point]
   apply fire (at_11e41e w) rfl (by decide) rfl
   apply fire (at_11e423 w) rfl (by decide) rfl
   rfl
