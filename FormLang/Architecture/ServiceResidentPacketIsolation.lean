@@ -23,7 +23,7 @@ theorem Result.read {x y i} (p : Result x y i) (hi : i < 16) {k v}
       (a = start i ∨ a = start i + 1 ∨ a = start i + 2 ∨ a = start i + 11 ∨
        a = start i + 13 ∨ a = start i + 14))) ∧
     ∀ j, i ≠ j → ¬(start j ≤ a ∧ a < start j + 271) := by
-  clear hi -- Slot separation holds even without the resident owner bound.
+  have _owner := hi -- Slot separation itself holds without the resident owner bound.
   have h := confined (p.safe runV more) f rd
   refine ⟨h, ?_⟩
   intro j ne
