@@ -599,6 +599,13 @@ ELF bytes matched. The checked mask uses the actual post-enrollment state.
 IRQ0 delivery and later UART progress remain separate conditions. This
 is neither physical qualification nor whole-controller instruction coverage.
 
+At 07:56 UTC on December 16, 2026, [linked STOP and DONE](RESIDENT.md#linked-stop-and-done)
+through `225b92db` passed all 61 resident development tests. The audit
+covered 15,789 declarations in 771 modules and all 105,928 ELF bytes
+matched. The first empty-session STOP now uses live count loads and the
+actual return for both cleanup paths. This does not extend the instruction
+proof through the nonempty search loop or establish a cycle bound.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned

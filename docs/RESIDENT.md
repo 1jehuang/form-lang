@@ -312,9 +312,38 @@ each low-byte miss, the selected mask is the requested mask. Zero starts
 DONE at `0x11e989` and a nonempty subset starts lane selection at `0x11e4c0`.
 The price for L low and H high samples is `36 + 8*(L-1) + 8*(H-1)` plus
 4 when L exceeds one and 3 when H exceeds one. A whole idle excursion
-counts as one projected tick. This is not a cycle bound. The remaining
+counts as one projected tick. This is not a cycle bound. The nonempty
 loop uses projected effects from that state. Device interleaving in this
 proof ends at READY.
+
+### Linked STOP and DONE
+
+[Grant.execute_done](../FormLang/Architecture/ServiceResidentDone.lean)
+connects the original CALL, READY, first mask and both transmit loops to
+the shared return and mapped cleanup. In this fixed 64-bit projection, a
+zero first mask sends `DONE` and the eight little-endian bytes of the live
+accepted count at `0x11b400`. The count is zero before any batch. The
+[response proof](../FormLang/Architecture/ServiceResidentDoneReply.lean)
+retains the exact prefix sent on a line error or timeout. Success restores
+the saved registers before the 20,524-step cleanup. A mask refusal or
+short reply takes the 20,523-step failure cleanup. Both use the returned
+RAM and prove the [final registers, memory and OUT](../FormLang/Architecture/ServiceResidentDoneEnd.lean).
+
+For a stopped checked receipt with no batches, [termination is equivalent](../FormLang/Architecture/ServiceResidentDonePaid.lean)
+to supplying each IRQ0 wake needed before the low mask byte. The same poll
+positions, transmitted bytes and return cost hold after any permitted
+enrollment interleaving. For arbitrary tapes, a missing wake leaves a last
+defined cut. A perpetually quiet UART with continued wakes has arbitrarily
+long prefixes. Neither is a completed STOP. [Finite exits](../FormLang/Architecture/ServiceResidentDoneClassify.lean)
+have a unique clock and [every prefix replays](../FormLang/Architecture/ServiceResidentDoneReplay.lean)
+when its consumed inputs are unchanged, including the stated IRQ boundary.
+
+With every sample ready, the first STOP takes 36 ticks to reach DONE,
+181 for the reply and return, then 20,524 for cleanup. From CALL this is
+[22,701 + 234 × N](../FormLang/Architecture/ServiceResidentDoneFast.lean)
+for N enrolled accounts. These are projected steps, not hardware cycles.
+The first nonempty mask still ends this instruction proof at `0x11e4c0`.
+No external operation is interleaved after READY in this proof.
 
 ### Controller prefix isolation
 
@@ -827,6 +856,10 @@ mutations. These are modeled executions on the pinned ELF.
 The first batch fixture checks the low and high IN and store cuts, the
 idle CALL and return slot, delayed input, error priority, empty, disabled
 and selected masks and four opcode mutations on post-enrollment RAM.
+The DONE fixture checks the cut before RET, six restored registers, a
+delayed poll and error prefixes of zero, four and five bytes. It replaces
+the count with eight distinct bytes and tests eight instruction mutations
+across both transmit loops and the common return.
 
 The shared fixture interleaves a page walk with CALL and a device write
 with the greeting handoff. It checks accessed bits and two orderings of
