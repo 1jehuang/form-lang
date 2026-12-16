@@ -61,13 +61,16 @@ def DataRun (file : Bytes) (l : Layout) (f : Nat) (z : XSt) (m : Memory) (src : 
 variable {file src : Bytes} {l : Layout} {m : Memory} {s : Parts} {f i : Nat} {x y z : XSt}
   {span : Span} {v : Cursor}
 
-private theorem clear_keeps (span : Span) (head : HostPath.Header m) (lo : 51000 ≤ i)
+/-- The bounded powers table and both tail clears leave path slots and
+caller data untouched. -/
+theorem clear_keeps (span : Span) (head : HostPath.Header m) (lo : 51000 ≤ i)
     (hi : i < 10000000) : ram l (clear l z m span) i = ram l z i := by
   have bound := HostPacking.powers_bound head.2.2.1 head.2.2.2
   rw [clear,copy_frame _ (.inl (by omega)),copy_frame _ (.inl (by omega)),
     copy_frame _ (.inr (by omega)),copy_frame _ (.inr (by simp; omega))]
 
-private theorem WritePack.mapped {a n wr} (h : WritePack file l f x s y z)
+/-- The two serialized path commands retain all preexisting data hits. -/
+theorem WritePack.mapped {a n wr} (h : WritePack file l f x s y z)
     (src : Mapped l x a n wr) : Mapped l z a n wr := by
   have read : Mapped l (scanned l x s) a n wr := fun j hj => src j hj
   have keep := h.target.mapped read
@@ -97,7 +100,9 @@ private theorem data_command (seed : LinuxSeed.verify file = true) (start : Laun
   rw [HostPacking.pack_length packed,LinuxPack.ramWords_length] at cursor
   exact cursor
 
-private theorem WritePack.source (h : WritePack file l f x s y z)
+/-- The measured source after all path and scratch stores is exactly the
+caller's original data span. -/
+theorem WritePack.source (h : WritePack file l f x s y z)
     (measured : measure (ram l x 50002) (ram l x 50003) (ram l x 50004) = some span) :
     ramWords l (clear l z (ram l x) span) (ram l x 50002) span.count =
       HostPath.cells (ram l x) (ram l x 50002) span.count := by
