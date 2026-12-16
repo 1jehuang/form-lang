@@ -87,6 +87,28 @@ theorem PathCall.ran (h : PathCall l v k r t a bs) : Ran v k r t := by
   obtain ⟨_,sys,_⟩ := h
   exact sys.ran
 
+/-- Recover *every* bit of the returned prefix from the sibling slot.
+The reply is observed at the actual argument in RDI. The equivalence
+does not require the OS to supply a proposed byte list, still less the
+desired output name. Nothing beyond the returned count is inspected. -/
+theorem RandomCall.prefix (h : RandomCall v r t) (full : t.value = 16)
+    (stage : StagePack file l r.frame t.x ptr target y z) :
+    ∃ u, AtSys v .random r t u ∧ u.r 7 = addr 55000 ∧ u.r 6 = 16 ∧ r.x.r 0 = u.r 6 ∧
+      LinuxPack.ramWords l y 55100 16 = Artifact.codes (random l r.x) ∧
+      ∀ candidate : Bytes, candidate.length = r.x.r 0 →
+        (LinuxPack.Holds l r.x (u.r 7) candidate ↔
+          CString l z (addr 53000) (stageName target candidate)) := by
+  obtain ⟨u,sys,_,dest,count,_⟩ := h
+  have returned := sys.ran.value.symm.trans full
+  have same := random_reply sys.ran stage.expanded.command.start.bank
+  refine ⟨u,sys,dest,count,returned.trans count.symm,?_,?_⟩
+  · rw [stage.expanded.words,same]
+  intro candidate len
+  rw [dest,stage.sibling.exact,HostPath.stageName_inj,same]
+  constructor
+  · exact fun bytes => (random_exact bytes (len.trans returned)).symm
+  · intro eq; rw [eq]; exact LinuxPack.holds_ramWords _ _ _ _
+
 /-- Any execution of this prefix, not just the witness chosen during
 construction. Missing NULs, truncation and all other path values are
 excluded at the pointer in RSI, even on a syscall returning an error. -/
