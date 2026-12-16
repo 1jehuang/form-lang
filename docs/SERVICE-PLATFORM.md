@@ -552,6 +552,13 @@ of all eight nonce stores, including a pending byte and a dirty suffix.
 The proof separates exterior replies for traffic starting at any cut, not
 physical DMA interleaving or later controller instructions.
 
+At 03:32 UTC on December 16, 2026, [interleaved controller traffic](RESIDENT.md#interleaved-controller-traffic)
+through `cf0176a` audited 11,045 declarations across 456 modules. All 59 tests
+passed and all 105,928 resident bytes matched. The model preserves ordered
+replies and exterior RAM across CPU ticks, checked requests and whole page
+walks through nonce intake or refusal OUT. It does not establish physical
+arbitration, fairness or execution of the remaining header.
+
 The paired witness checked 97 landing, port and CALL mutations, all 254 wrapper byte
 mutations, five CALL targets, six branches, 16 boundary PCs and 24 decoder
 refusals. With zero initial RAM before loading, the projected startup returned
