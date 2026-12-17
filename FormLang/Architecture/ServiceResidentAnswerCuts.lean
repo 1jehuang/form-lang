@@ -9,7 +9,6 @@ open Scrub.Low (byte)
 open ServiceResidentPacked (store base write clear)
 open Sys.KService (Response)
 open Sys.KResident (Entry)
-open Sys.KResident (Entry)
 
 theorem Trail.cut {i} {s t : S} {n k : Nat} (a : Trail i n s t) (le : k ≤ n) :
     ∃ v, Trail i k s v ∧ Trail i (n-k) v t := by
