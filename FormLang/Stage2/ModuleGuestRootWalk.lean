@@ -20,14 +20,14 @@ private theorem any_cons (line : Cells) (body : List Cells) :
   | nil => simp
   | cons b bs => simp [List.intercalate_cons_cons,show opcode 10 = false by decide]
 
-private theorem chars_cons (ok : SysChars ([10].intercalate (line :: body))) :
+theorem chars_cons : SysChars ([10].intercalate (line :: body)) ↔
     SysChars line ∧ SysChars ([10].intercalate body) := by
   cases body with
-  | nil => exact ⟨by simpa using ok,by simp [SysChars]⟩
+  | nil => simp [SysChars]
   | cons b bs =>
-    rw [List.intercalate_cons_cons,List.append_assoc,List.singleton_append] at ok
-    obtain ⟨hd,tl⟩ := List.forall_mem_append.mp ok
-    exact ⟨hd,(List.forall_mem_cons.mp tl).2⟩
+    rw [List.intercalate_cons_cons,List.append_assoc,List.singleton_append]
+    simp only [SysChars,List.forall_mem_append,List.forall_mem_cons,show space 10 = true by decide,
+      true_or,true_and]
 
 structure Walk (body suffix : List Cells) (k : Nat) (s t : St) : Prop where
   run : Run B.row s (if suffix = [] then B.section_done else B.row) t
@@ -35,7 +35,7 @@ structure Walk (body suffix : List Cells) (k : Nat) (s t : St) : Prop where
   linePtr : t.regs R.line + ([10].intercalate suffix).length =
     s.regs R.line + ([10].intercalate (body ++ suffix)).length
   kind : t.regs R.kind = k
-  seen : s.mem 5001 ≠ 0 ∨ k = 2 ∨ ([10].intercalate body).any opcode = true → t.mem 5001 ≠ 0
+  seen : t.mem 5001 ≠ 0 ↔ s.mem 5001 ≠ 0 ∨ k = 2 ∨ ([10].intercalate body).any opcode = true
 
 private theorem empty_choice (lang : select s [] = k) : s.regs R.kind = k := by
   have no : token [] ≠ ascii "registers" := by decide
@@ -48,7 +48,7 @@ private theorem last (data : At s.mem (s.regs R.line) (line ++ [0])) (ok : Clean
   by_cases empty : line = []
   · subst line
     have kind := empty_choice lang
-    refine ⟨s,.yes (decide_eq_true (At_cons.mp data).1) .refl,.refl,rfl,kind,?_⟩
+    refine ⟨s,.yes (decide_eq_true (At_cons.mp data).1) .refl,.refl,rfl,kind,.inl,?_⟩
     intro h
     rcases h with a|b|c
     · exact a
@@ -63,12 +63,12 @@ private theorem last (data : At s.mem (s.regs R.line) (line ++ [0])) (ok : Clean
   · simpa [u,setReg] using out.stop
   · simpa [u,setReg] using out.seen
 
-private theorem more (data : At s.mem (s.regs R.line) (line ++ 10 :: ([10].intercalate suffix ++ [0])))
+theorem advanceBody (data : At s.mem (s.regs R.line) (line ++ 10 :: ([10].intercalate suffix ++ [0])))
     (ok : Clean line) (ord : ordinary line = true) (lo : 5001 < s.regs R.line) (mode : s.regs R.mode = 0)
     (seen : s.regs R.kind = 2 → s.mem 5001 ≠ 0) (lang : select s line = k)
     (valid : k ≠ 2 → SysChars line) :
     ∃ t, Run B.row s B.row t ∧ Stable s t ∧ t.regs R.line = s.regs R.line + line.length + 1 ∧
-      t.regs R.kind = k ∧ (s.mem 5001 ≠ 0 ∨ k = 2 ∨ line.any opcode = true → t.mem 5001 ≠ 0) ∧
+      t.regs R.kind = k ∧ (t.mem 5001 ≠ 0 ↔ s.mem 5001 ≠ 0 ∨ k = 2 ∨ line.any opcode = true) ∧
       At t.mem (t.regs R.line) ([10].intercalate suffix ++ [0]) := by
   obtain ⟨bytes,rest⟩ := At_append.mp data
   obtain ⟨hd,tl⟩ := At_cons.mp rest
@@ -93,7 +93,7 @@ theorem walk (data : At s.mem (s.regs R.line) ([10].intercalate (body ++ suffix)
   induction body generalizing s with
   | nil =>
     have kind := empty_choice lang
-    refine ⟨s,?_,.refl,rfl,kind,?_⟩
+    refine ⟨s,?_,.refl,rfl,kind,.inl,?_⟩
     · split
       · rename_i nil; subst suffix
         exact .yes (decide_eq_true (At_cons.mp data).1) .refl
@@ -105,7 +105,7 @@ theorem walk (data : At s.mem (s.regs R.line) ([10].intercalate (body ++ suffix)
   | cons line body ih =>
     obtain ⟨clean,rest⟩ := List.forall_mem_cons.mp ok
     obtain ⟨row,rows⟩ := List.forall_mem_cons.mp ord
-    have first := fun h => (chars_cons (valid h)).1
+    have first := fun h => (chars_cons.mp (valid h)).1
     by_cases empty : body ++ suffix = []
     · obtain ⟨rfl,rfl⟩ := List.append_eq_nil_iff.mp empty
       exact last (by simpa using data) clean row lo mode seen lang first
@@ -113,17 +113,14 @@ theorem walk (data : At s.mem (s.regs R.line) ([10].intercalate (body ++ suffix)
         line ++ 10 :: [10].intercalate (body ++ suffix) := by
       rw [List.cons_append,List.intercalate_cons_of_ne_nil empty,List.append_assoc]; rfl
     rw [eq,List.append_assoc,List.cons_append] at data
-    obtain ⟨u,path,frame,pos,kind,found,tail⟩ := more data clean row lo mode seen lang first
+    obtain ⟨u,path,frame,pos,kind,found,tail⟩ := advanceBody data clean row lo mode seen lang first
     have behind : u.regs R.root < u.regs R.line := by rw [frame.root,pos]; omega
     obtain ⟨t,out⟩ := ih tail rest rows (by omega) (Nat.le_of_lt behind) (frame.mode.trans mode)
-      (fun e => found (.inr (.inl (kind.symm.trans e))))
-      (by simp [select,Ne.symm (Nat.ne_of_lt behind),kind]) (fun h => (chars_cons (valid h)).2)
+      (fun e => found.mpr (.inr (.inl (kind.symm.trans e))))
+      (by simp [select,Ne.symm (Nat.ne_of_lt behind),kind]) (fun h => (chars_cons.mp (valid h)).2)
     refine ⟨t,path.trans out.run,frame.trans out.stable,?_,out.kind,?_⟩
     · rw [out.linePtr,pos,eq,List.length_append,List.length_cons]; omega
-    · rw [any_cons]; rintro (prev|named|op|op)
-      · exact out.seen (.inl (found (.inl prev)))
-      · exact out.seen (.inr (.inl named))
-      · exact out.seen (.inl (found (.inr (.inr op))))
-      · exact out.seen (.inr (.inr op))
+    · rw [out.seen,found,any_cons]
+      simp only [or_assoc,or_left_comm,or_comm,or_self_left]
 
 end FormLang.Stage2.ModuleGuest.Root

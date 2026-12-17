@@ -32,7 +32,7 @@ private theorem sourceWalk (ok : Parsed true imp root src) (input : RootInput im
     · exact fun c h => Bool.or_eq_true_iff.mp (List.all_eq_true.mp all c h)
   obtain ⟨t,out⟩ := walk data clean ok.ordinaryRows (by rw [input.line]; unfold rootBase; omega)
     (by rw [input.rootPtr,input.line]; exact Nat.le_refl _) input.mode (by rw [input.kind]; simp) lang valid
-  refine ⟨t,out,fun ne => out.seen (.inr ?_)⟩
+  refine ⟨t,out,fun ne => out.seen.mpr (.inr ?_)⟩
   rcases good with (named|nil)|⟨op,_⟩
   · exact .inl named
   · contradiction

@@ -38,17 +38,17 @@ theorem Row.kind (r : Row line s t) : t.regs R.kind = s.regs R.kind :=
 def select (s : St) (line : Cells) :=
   if s.regs R.line = s.regs R.root ∧ token line = ascii "registers" then 2 else s.regs R.kind
 
-private structure Routed (line : Cells) (k : Nat) (s t : St) : Prop where
+structure BodyRoute (line : Cells) (k : Nat) (s t : St) : Prop where
   run : Run B.row s B.body t
   stable : Stable s t
   linePtr : t.regs R.line = s.regs R.line
   stop : t.regs R.stop = s.regs R.line + line.length
   kind : t.regs R.kind = k
-  seen : s.mem 5001 ≠ 0 ∨ k = 2 → t.mem 5001 ≠ 0
+  seen : t.mem 5001 ≠ 0 ↔ s.mem 5001 ≠ 0 ∨ k = 2
 
-private theorem route (r : Row line s t) (ord : ordinary line = true) (mode : s.regs R.mode = 0)
+theorem routeBody (r : Row line s t) (ord : ordinary line = true) (mode : s.regs R.mode = 0)
     (seen : s.regs R.kind = 2 → s.mem 5001 ≠ 0) (lang : select s line = k) :
-    ∃ u, Routed line k s u := by
+    ∃ u, BodyRoute line k s u := by
   have notDecl : token line ≠ ascii "def" ∧ token line ≠ ascii "theorem" := by
     simpa [ordinary,declaration] using ord
   have zero := r.stable.mode.trans mode
@@ -69,7 +69,7 @@ private theorem route (r : Row line s t) (ord : ordinary line = true) (mode : s.
         (.no (decide_eq_false (not_not_intro (r.named.mpr hit.2))) (.assign (.store (.label .refl))))
     exact ⟨v,r.run.trans (tests.trans path),r.stable.trans
       ⟨rfl,rfl,rfl,rfl,rfl,rfl,fun _ h => ite_eq_right h⟩,r.linePtr,r.stop,lang,
-      fun _ => Nat.one_ne_zero⟩
+      fun _ => .inr lang.symm,fun _ => Nat.one_ne_zero⟩
   · rename_i miss
     have path : Run (B.dispatch.drop 5) t B.body t := by
       by_cases h : t.regs R.line = t.regs R.root
@@ -77,14 +77,14 @@ private theorem route (r : Row line s t) (ord : ordinary line = true) (mode : s.
         exact .no (decide_eq_false (not_not_intro h)) (.yes (decide_eq_true diff) .refl)
       · exact .yes (decide_eq_true h) .refl
     refine ⟨t,r.run.trans (tests.trans path),r.stable,r.linePtr,r.stop,r.kind.trans lang,?_⟩
-    rw [r.mem]; exact fun h => h.elim id (fun e => seen (lang.trans e))
+    rw [r.mem]; exact ⟨.inl,fun h => h.elim id (fun e => seen (lang.trans e))⟩
 
 structure BodyRow (line : Cells) (k : Nat) (s t : St) : Prop where
   run : Run B.row s B.next t
   stable : Stable s t
   stop : t.regs R.stop = s.regs R.line + line.length
   kind : t.regs R.kind = k
-  seen : s.mem 5001 ≠ 0 ∨ k = 2 ∨ line.any opcode = true → t.mem 5001 ≠ 0
+  seen : t.mem 5001 ≠ 0 ↔ s.mem 5001 ≠ 0 ∨ k = 2 ∨ line.any opcode = true
 
 theorem bodyRow (ok : Clean line) (ord : ordinary line = true) (endCh : sep = 10 ∨ sep = 0)
     (live : line ≠ [] ∨ sep = 10) (data : At s.mem (s.regs R.line) (line ++ [sep]))
@@ -92,10 +92,10 @@ theorem bodyRow (ok : Clean line) (ord : ordinary line = true) (endCh : sep = 10
     (seen : s.regs R.kind = 2 → s.mem 5001 ≠ 0) (lang : select s line = k)
     (valid : k ≠ 2 → SysChars line) : ∃ t, BodyRow line k s t := by
   obtain ⟨t,r⟩ := row ok endCh live data
-  obtain ⟨u,body⟩ := route r ord mode seen lang
+  obtain ⟨u,body⟩ := routeBody r ord mode seen lang
   by_cases named : k = 2
   · exact ⟨u,body.run.trans (.yes (decide_eq_true (body.kind.trans named)) .refl),
-      body.stable,body.stop,body.kind,fun _ => body.seen (.inr named)⟩
+      body.stable,body.stop,body.kind,fun _ => .inr (.inl named),fun _ => body.seen.mpr (.inr named)⟩
   · have bytes : At u.mem (u.regs R.line) line := by
       rw [body.linePtr]
       exact At_frame (At_append.mp data).1 fun a ha _ => body.stable.frame a (by omega)
@@ -109,6 +109,6 @@ theorem bodyRow (ok : Clean line) (ord : ordinary line = true) (endCh : sep = 10
       (.assign (.label out.run))),body.stable.trans frame,
       (out.regs _ (by decide) (by decide)).trans body.stop,
       (out.regs _ (by decide) (by decide)).trans body.kind,?_⟩
-    rw [←or_assoc]; exact fun h => out.seen (h.imp_left body.seen)
+    rw [out.seen,←or_assoc]; exact or_congr body.seen Iff.rfl
 
 end FormLang.Stage2.ModuleGuest.Root
