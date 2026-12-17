@@ -1139,6 +1139,40 @@ publication and ACK cuts, flips header, mask, packet and ACK bytes, and
 checks shifted, truncated and unread suffix cases. This exercises byte
 comparison; it does not present the synthetic packets as paid approvals.
 
+### When does a reviewed conversation actually finish?
+
+[Fulfill.execute](../FormLang/Architecture/ServiceResidentFulfill.lean)
+starts with the same boot witness and private approval as Conform. It
+fixes the forecast before the controller inputs. Offer its input bytes
+followed by any suffix. On constant clean, ready status (0x21), any IRQ
+tape works and the exact status count is the sum of the forecast input
+and output lengths. No guest outcome or successful return is a premise.
+
+For a delayed device, the [supply](../FormLang/Architecture/ServiceResidentFulfillSupply.lean)
+is one successful poll walk through the scheduled operations, with an
+enabled wake at the clean idle misses before each low mask byte. No
+global fairness, future wake or uniform latency bound is assumed.
+[Replacing unsampled status and later interrupts](../FormLang/Architecture/ServiceResidentFulfillFinite.lean)
+preserves delivery. A failed poll, missing wake or changed consumed byte
+need not satisfy this contract.
+
+The [relay proof](../FormLang/Architecture/ServiceResidentFulfillExecute.lean)
+handles every exterior pulse list at the exact handoff tick. An empty
+schedule of batches sends DONE and exits directly. Otherwise the actual
+first CALL continues through all batches, ACKs and NEXT markers without
+reinstalling the CPU or resetting either tape. Every final run has a
+[receipt](../FormLang/Architecture/ServiceResidentFulfillResult.lean):
+exact publications, output and input length, per-occurrence review
+evidence, the 16 final accounts at return, and a separate successful
+scrubbed OUT. The accounts are not read back from cleared RAM.
+
+The executable control checks one paid review, rejects altered initial
+credit, a forged row and a changed retained copy, and checks predicted
+ACK, STOP, DONE and unread-suffix boundaries. This is a development
+check, not a hardware guest trace. Exterior traffic is joined through
+the first handoff only. Later service uses the fixed 64-bit projection;
+this is not an authentication, physical timing or C reachability claim.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final

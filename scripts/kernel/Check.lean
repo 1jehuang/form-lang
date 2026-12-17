@@ -880,6 +880,40 @@ private def checkRelay (x : FormLang.Backend.X64.XSt) : IO Unit := do
 
 #print axioms checkRelay
 
+open FormLang.Sys.KResident in
+private def checkFulfill : IO Unit := do
+  -- test_review.py FIRST: owner zero, epoch zero, increment 8, one fuel.
+  let word := putLE 8
+  let account := word 0 ++ word 3
+  let header := word 93 ++ [1, 0] ++ account
+  let initial := account ++ [0]
+  let some (h, book) := Review.start? header initial
+    | throw (IO.userError "fulfill declaration")
+  require "fulfill forged declaration" (Review.start? header (initial.set 8 4)).isNone
+  let batch : List UInt8 := [1, 0, 13, 0] ++ word 0 ++ [0, 8, 1, 0, 1]
+  let retained : List UInt8 := [1, 0, 13, 0] ++ List.replicate 8 0 ++ [0, 8, 1, 0, 1]
+  let post := word 1 ++ word 2
+  let row := post ++ [1] ++ word (2^63 - 9) ++ word 7000000000
+  let confirm := Review.confirm? h h.start book batch
+  let some (_, true) := confirm retained row | throw (IO.userError "fulfill payment")
+  require "fulfill forged credit" (confirm retained (row.set 25 1)).isNone
+  require "fulfill altered copy" (confirm (retained.set 13 9) row).isNone
+  let some plan := Stream.predict? header [batch] [0, 0]
+    | throw (IO.userError "fulfill prediction")
+  let ack := word 93 ++ word 1 ++ [0]
+  let input := header ++ batch ++ ack ++ [0, 0]
+  let output := "FORM16\nREADY".toUTF8.toList ++ word 93 ++ ack ++ [3, 9] ++ post ++
+    "NEXT".toUTF8.toList ++ word 1 ++ "DONE".toUTF8.toList ++ word 1
+  require "fulfill ACK STOP DONE" (plan.entries.length == 1 && plan.input == input &&
+    plan.output == output)
+  let agrees := fun (tape : List UInt8) =>
+    Conform.overlap (fun i => tape[i]?.getD 0xff) 0 input.length plan.input
+  require "fulfill changed ACK" (!agrees (input.set (header.length + batch.length) 92))
+  require "fulfill changed STOP" (!agrees (input.set (input.length - 1) 1))
+  require "fulfill unread suffix" (agrees (input ++ [0xaa, 0xbb]))
+
+#print axioms checkFulfill
+
 -- Fixed 64-bit projection only. Keep the reached gate registers and cleared flag.
 private def checkPacket (base : FormLang.Backend.X64.XSt) (owner : Nat) : IO Unit := do
   let p := 0x11c100 + 271*owner
@@ -1844,6 +1878,7 @@ private def checkPrime (b : ByteArray) : IO Unit := do
   checkReclaim x
   checkAnswer x
   checkRelay x
+  checkFulfill
   let s := Prime.start x
   let [_, walk, _, _, _, _] := ServiceResidentDma.boundaryEvents
     | throw (IO.userError "CALL events")
