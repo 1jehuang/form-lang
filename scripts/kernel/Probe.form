@@ -1,0 +1,200 @@
+system
+# Static guest. Run with argv[0] naming this executable in a private writable cwd.
+space scratch 256
+string tmpPath ".form-probe-7c12ec9a.tmp"
+string success "FORM PROBE PASS"
+string abiFail "FORM PROBE FAIL errno/TLS"
+string execFail "FORM PROBE FAIL exec argv"
+string fileFail "FORM PROBE FAIL file"
+string eventFail "FORM PROBE FAIL eventfd/poll"
+string mapFail "FORM PROBE FAIL mapping"
+string boundaryFail "FORM PROBE FAIL buffer boundary"
+string forkFail "FORM PROBE FAIL fork/wait/pipe"
+
+machine .text
+machine .globl _start
+machine _start:
+machine mov 8(%rsp), %rdi
+machine call fk_1_probe
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Number followed by up to four arguments, last two syscall slots zero.
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine xor %r8d, %r8d
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+proc report msg status
+local n p b r
+n = 0
+scan:
+p = msg + n
+b = load8 p
+if b == 0 goto emit
+n = n + 1
+goto scan
+emit:
+r = call raw 1 1 msg n 0
+if r != n goto bad
+p = addr scratch
+store8 p 10
+r = call raw 1 1 p 1 0
+if r != 1 goto bad
+return status
+bad:
+return 1
+end
+
+proc fileTest p
+local path fd r cwd
+path = addr tmpPath
+cwd = 0 -% 100
+# O_RDWR | O_CREAT | O_EXCL, mode 0600
+fd = call raw 257 cwd path 194 384
+if fd > 0x7fffffff goto bad
+store64 p 0x12345678
+r = call raw 1 fd p 8 0
+if r != 8 goto cleanup
+r = call raw 8 fd 0 0 0
+if r != 0 goto cleanup
+store64 p 0
+r = call raw 0 fd p 8 0
+if r != 8 goto cleanup
+r = load64 p
+if r != 0x12345678 goto cleanup
+store64 p 0 48
+r = call raw 5 fd p 0 0
+if r != 0 goto cleanup
+r = load64 p 48
+if r != 8 goto cleanup
+r = call raw 3 fd 0 0 0
+if r != 0 goto remove
+r = call raw 87 path 0 0 0
+if r != 0 goto bad
+return 1
+cleanup:
+call raw 3 fd 0 0 0
+remove:
+call raw 87 path 0 0 0
+bad:
+return 0
+end
+
+proc probe selfPath
+local p stage r expected fd base second edge reader writer pid status
+p = addr scratch
+stage = addr abiFail
+r = call raw 999999 0 0 0 0
+expected = 0 -% 38
+if r != expected goto fail
+store64 p expected
+r = call raw 158 0x1003 p 0 0
+if r != 0 goto fail
+r = load64 p
+if r >= 0x800000000000 goto fail
+stage = addr execFail
+expected = 0 -% 14
+r = call raw 59 selfPath 1 0 0
+if r != expected goto fail
+stage = addr fileFail
+r = call fileTest p
+if r != 1 goto fail
+stage = addr eventFail
+# Nonblocking eventfd, initially empty.
+fd = call raw 290 0 2048 0 0
+if fd > 0x7fffffff goto fail
+store32 p fd
+store16 p 1 4
+store16 p 0 6
+r = call raw 7 p 1 0 0
+if r != 0 goto fail
+status = p + 16
+store64 status 17
+r = call raw 1 fd status 8 0
+if r != 8 goto fail
+r = call raw 7 p 1 0 0
+if r != 1 goto fail
+r = load16 p 6
+if r != 1 goto fail
+store64 status 0
+r = call raw 0 fd status 8 0
+if r != 8 goto fail
+r = load64 status
+if r != 17 goto fail
+stage = addr mapFail
+base = call raw 9 0 8192 3 34
+if base >= 0x800000000000 goto fail
+second = base + 4096
+edge = second - 4
+store64 edge 0x100000017
+r = call raw 10 second 4096 1 0
+if r != 0 goto fail
+# Fixed-width eventfd transfers avoid ambiguous partial regular-file I/O.
+stage = addr boundaryFail
+r = call raw 1 fd edge 8 0
+if r != 8 goto fail
+r = call raw 0 fd edge 8 0
+if r != expected goto fail
+r = call raw 11 second 4096 0 0
+if r != 0 goto fail
+r = call raw 1 fd edge 8 0
+if r != expected goto fail
+r = call raw 3 fd 0 0 0
+if r != 0 goto fail
+stage = addr mapFail
+# Single-threaded, no intervening allocator. Replace only our original span.
+r = call raw 9 base 8192 3 50
+if r != base goto fail
+r = load64 edge
+if r != 0 goto fail
+store64 base 41
+stage = addr forkFail
+r = call raw 22 p 0 0 0
+if r != 0 goto fail
+reader = load32 p
+writer = load32 p 4
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto fail
+r = call raw 3 writer 0 0 0
+if r != 0 goto fail
+store32 status 1
+r = call raw 61 pid status 0 0
+if r != pid goto fail
+r = load32 status
+if r != 0 goto fail
+r = load64 base
+if r != 41 goto fail
+r = call raw 0 reader status 8 0
+if r != 8 goto fail
+r = load64 status
+if r != 42 goto fail
+r = call raw 3 reader 0 0 0
+if r != 0 goto fail
+r = call raw 11 base 8192 0 0
+if r != 0 goto fail
+stage = addr success
+r = call report stage 0
+return r
+child:
+store64 base 42
+r = call raw 3 reader 0 0 0
+if r != 0 goto childBad
+r = call raw 1 writer base 8 0
+if r != 8 goto childBad
+return 0
+childBad:
+return 2
+fail:
+r = call report stage 1
+return r
+end
