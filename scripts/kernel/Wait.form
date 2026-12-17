@@ -1,0 +1,156 @@
+system
+# Serialized by the syscall gate. Only process leaders can become zombies.
+proc waitCall frame
+local nr target kind opts out usage mask parent i child state pid seen raw result ticks seconds micros code value
+nr = load64 frame 112
+if nr == 247 goto waitid
+if nr != 61 goto unknown
+target = load32 frame 72
+out = load64 frame 80
+opts = load32 frame 88
+usage = load64 frame 40
+mask = opts & 0xfffffff4
+if mask != 0 goto invalid
+opts = opts | 4
+if target == 0xffffffff goto any
+if target == 0x80000000 goto range
+# pid zero selects our group. No groups other than 1 exist.
+if target > 0x7fffffff goto absent
+goto scan
+waitid:
+kind = load32 frame 72
+target = load32 frame 80
+out = load64 frame 88
+opts = load32 frame 40
+usage = load64 frame 56
+mask = opts & 0xfefffff0
+if mask != 0 goto invalid
+mask = opts & 14
+if mask == 0 goto invalid
+if kind == 0 goto any
+if kind == 3 goto unsupported
+if kind > 2 goto invalid
+if target > 0x7fffffff goto invalid
+if kind == 2 goto group
+if target == 0 goto invalid
+goto scan
+group:
+if target > 1 goto absent
+any:
+target = 0
+scan:
+parent = call taskPid
+i = 0
+seen = 0
+next:
+if i >= 64 goto exhausted
+child = call taskAt i
+i = i + 1
+state = load64 child
+if state == 0 goto next
+mask = load64 child 16
+if mask != child goto next
+mask = load64 child 32
+if mask != parent goto next
+pid = load64 child 8
+if pid == parent goto next
+if target == 0 goto matched
+if target != pid goto next
+matched:
+if state != 4 goto live
+mask = opts & 4
+if mask != 0 goto ready
+goto next
+live:
+seen = 1
+goto next
+exhausted:
+if seen == 0 goto absent
+mask = opts & 1
+if mask == 0 goto retry
+if nr == 61 goto none
+if out == 0 goto none
+mask = call userOk out 128 1
+if mask == 0 goto fault
+call kZero out 128
+none:
+return 0
+ready:
+# Check every output before publishing any data or releasing the slot.
+if usage == 0 goto checkOut
+mask = call userOk usage 144 1
+if mask == 0 goto fault
+checkOut:
+if out == 0 goto publish
+value = 4
+if nr == 61 goto checkSize
+value = 128
+checkSize:
+mask = call userOk out value 1
+if mask == 0 goto fault
+publish:
+raw = load64 child 40
+ticks = load64 child 1080
+if usage == 0 goto status
+# 100 Hz group clock. All sampled CPU time is charged as user time.
+seconds = ticks / 100
+micros = ticks % 100
+micros = micros * 10000
+call kZero usage 144
+store64 usage seconds
+store64 usage micros 8
+status:
+result = pid
+if nr == 247 goto info
+if out == 0 goto consume
+store32 out raw
+goto consume
+info:
+result = 0
+if out == 0 goto consume
+call kZero out 128
+store32 out 17
+store32 out pid 16
+store32 out 1000 20
+store64 out ticks 32
+value = raw & 127
+if value != 0 goto killed
+code = 1
+value = raw >> 8
+value = value & 255
+goto report
+killed:
+code = 2
+mask = raw & 128
+if mask == 0 goto report
+code = 3
+report:
+store32 out code 8
+store32 out value 24
+consume:
+mask = opts & 0x1000000
+if mask != 0 goto done
+store64 child 0
+done:
+return result
+retry:
+return 0xfffffffffffff000
+fault:
+result = 0 -% 14
+return result
+absent:
+result = 0 -% 10
+return result
+invalid:
+result = 0 -% 22
+return result
+range:
+result = 0 -% 3
+return result
+unsupported:
+result = 0 -% 95
+return result
+unknown:
+result = 0 -% 38
+return result
+end
