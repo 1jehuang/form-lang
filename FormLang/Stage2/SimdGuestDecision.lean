@@ -114,6 +114,39 @@ theorem of_invocation (ok : LinuxSeed.verify bs = true) (call : Invocation bs w 
   obtain ⟨_, _, _, _, addr, _, steps, _⟩ := call.execution
   exact verified_return ok call.entry addr steps
 
+/-- The decision can use a caller-side representative of the mapped
+window. There is no constraint on its values outside that window. -/
+theorem observed_same (ok : LinuxSeed.verify bs = true) (call : Invocation bs w x y)
+    (same : ProofDriver.Same (view w x).mem m) : Observed (view w y).mem (check m) := by
+  let s := {(view w x) with mem := m}
+  have link : Host.Rel w x s x := ⟨call.entry, call.entry.rel.regs, same,
+    call.entry.rel.keep, call.entry.rel.frame⟩
+  have lower : NamedControl.lower B.entry = some program.code := (verified_code ok).1.lowered
+  have safe : Backend.Rv64.ReachableSafe program.code LinuxSeed.guestWords 0 s :=
+    Safety.reachable (s := s) lower
+      ⟨fun i => link.word (r := i.val) (by omega), fun _ ha => link.mword ha⟩
+  obtain ⟨t, _, path, obs⟩ := isa_path lower s
+  obtain ⟨base, guest⟩ := Host.installed ok
+  obtain ⟨_, ⟨_, run, rel⟩, _⟩ := guest.isa path safe (Address.initial _) link
+  cases call.unique ok guest.address (run.trans (Host.ret guest.ret rel.toEntry))
+  exact obs.same (rel.returned base).ram
+
+theorem verified_same (ok : LinuxSeed.verify bs = true) (entry : Entry w x)
+    (same : ProofDriver.Same (view w x).mem m) :
+    ∃ y, Invocation bs w x y ∧ Observed (view w y).mem (check m) := by
+  obtain ⟨y, call, _⟩ := verified ok entry
+  exact ⟨y, call, observed_same ok call same⟩
+
+/-- Counted writes on arbitrary dirty RAM, not a proof that the caller
+executed a copy loop. The list need not contain a valid reservation. -/
+theorem verified_install (ok : LinuxSeed.verify bs = true) (entry : Entry w x) {ws : List Nat}
+    (room : 8500000 + ws.length ≤ LinuxSeed.guestWords) (fits : ∀ v ∈ ws, v < 2^64) :
+    let u := Host.install w x 8500000 ws
+    Entry w u ∧ ∃ y, Invocation bs w u y ∧
+      Observed (view w y).mem (check (ProofDriver.write (view w x).mem 8500000 ws)) := by
+  have placed := entry.rel.install room fits
+  exact ⟨placed.toEntry, verified_same ok placed.toEntry placed.ram⟩
+
 /-- A bidirectional criterion for a status-clearing refusal, including
 failure after a prefix of the output has already been overwritten. -/
 theorem refused_iff (ok : LinuxSeed.verify bs = true) (entry : Entry w x) :
