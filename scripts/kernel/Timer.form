@@ -1,0 +1,212 @@
+import Frame
+
+system
+# Live marker, first unread deadline (zero disarmed), period. Nanoseconds
+# preserve sub-tick phase even though observations happen at 100 Hz.
+space timerRecords 6144
+const timerMax 0x7fffffffffffffff
+const timerSecond 1000000000
+
+proc timerCreate flags
+local fd p stop r d
+fd = call fdFree 0
+if fd > 255 goto full
+p = addr timerRecords
+stop = p + 6144
+scan:
+r = load64 p
+if r == 0 goto found
+p = p + 24
+if p < stop goto scan
+fd = 0 -% 23
+full:
+return fd
+found:
+flags = flags | 2
+r = call fdInstall fd 0 flags 10
+if r > 255 goto done
+d = call fdEntry fd
+store64 d p 8
+store64 p 1
+store64 p 0 8
+store64 p 0 16
+done:
+return r
+end
+
+proc timerClose desc
+local p
+p = load64 desc 8
+store64 p 0
+return 0
+end
+
+proc timerNow
+local ticks ns
+ticks = call kTicks
+if ticks > 922337203685 goto cap
+ns = ticks * 10000000
+return ns
+cap:
+return timerMax
+end
+
+proc timerReady desc
+local p due now
+p = load64 desc 8
+due = load64 p 8
+if due == 0 goto no
+now = call timerNow
+if due > now goto no
+return 1
+no:
+return 0
+end
+
+proc timerIO desc buf count writing
+local p due period now delta n next r
+if writing != 0 goto invalid
+if count < 8 goto invalid
+p = load64 desc 8
+due = load64 p 8
+if due == 0 goto wait
+now = call timerNow
+if due > now goto wait
+r = call userOk buf 8 1
+if r == 0 goto fault
+period = load64 p 16
+n = 1
+next = 0
+if period == 0 goto deliver
+# Advance by at most now + period, bounded by twice timerMax.
+delta = now - due
+n = delta / period
+n = n + 1
+next = n * period
+next = due + next
+deliver:
+store64 buf n
+store64 p next 8
+return 8
+wait:
+r = load64 desc 16
+r = r & 0x800
+if r == 0 goto retry
+r = 0 -% 11
+return r
+retry:
+return 0xfffffffffffff000
+fault:
+r = 0 -% 14
+return r
+invalid:
+r = 0 -% 22
+return r
+end
+
+# Caller validates both timespecs. Saturate positive values like signed ktime.
+proc timerParse ptr
+local sec ns
+sec = load64 ptr
+ns = load64 ptr 8
+if sec > timerMax goto bad
+if ns >= timerSecond goto bad
+if sec > 9223372036 goto cap
+sec = sec * timerSecond
+ns = sec + ns
+if ns > timerMax goto cap
+return ns
+cap:
+return timerMax
+bad:
+return 0xffffffffffffffff
+end
+
+proc timerSnapshot p now out
+local due period left sec ns
+due = load64 p 8
+period = load64 p 16
+left = due - now
+if due == 0 goto emit
+if due > now goto emit
+if period == 0 goto emit
+# Report the next period without consuming any pending expirations.
+left = now - due
+left = left % period
+left = period - left
+emit:
+sec = period / timerSecond
+ns = period % timerSecond
+store64 out sec
+store64 out ns 8
+sec = left / timerSecond
+ns = left % timerSecond
+store64 out sec 16
+store64 out ns 24
+return 0
+end
+
+proc timerCall frame
+local op a b flags d p now src out period due r
+op = load64 frame Frame_rax
+a = load32 frame Frame_rdi
+b = load64 frame Frame_rsi
+flags = b & 0xffffffff
+if op == 283 goto create
+if op == 286 goto lookup
+if op == 287 goto lookup
+r = 0 -% 38
+return r
+create:
+if a != 1 goto invalid
+r = flags & 0xfff7f7ff
+if r != 0 goto invalid
+r = call timerCreate flags
+return r
+lookup:
+d = call fdEntry a
+if d == 0 goto badfd
+r = load64 d 24
+if r != 10 goto invalid
+p = load64 d 8
+now = call timerNow
+if op == 287 goto get
+if flags > 1 goto invalid
+src = load64 frame Frame_rdx
+out = load64 frame Frame_r10
+r = call userOk src 32 0
+if r == 0 goto fault
+period = call timerParse src
+src = src + 16
+due = call timerParse src
+if period > timerMax goto invalid
+if due > timerMax goto invalid
+if flags == 1 goto snapshot
+if due == 0 goto snapshot
+due = due + now
+if due <= timerMax goto snapshot
+due = timerMax
+snapshot:
+if out == 0 goto arm
+r = call userOk out 32 1
+if r == 0 goto fault
+call timerSnapshot p now out
+arm:
+store64 p due 8
+store64 p period 16
+return 0
+get:
+r = call userOk b 32 1
+if r == 0 goto fault
+call timerSnapshot p now b
+return 0
+badfd:
+r = 0 -% 9
+return r
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+end
