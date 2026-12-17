@@ -660,14 +660,817 @@ zero and the account bank, nonce and guest freshness are preserved.
 The [sequence word](../FormLang/Architecture/ServiceResidentAnswerPrefix.lean)
 changes only at tick 681, modulo 2^64. The reached CPU at `0x11e848`
 contains the [35-byte reply and its 17-byte ticket](../FormLang/Architecture/ServiceResidentAnswerAtWire.lean)
-in live registers and memory. This establishes neither transmission nor
-receipt of the ticket.
+in live registers and memory.
 
 [Answer accounting](../FormLang/Architecture/ServiceResidentAnswerRate.lean)
 adds 681, 687 or 690 instructions per entry. The counted scheduler, gate,
 packet, admission and answer work totals 1,033–13,975 projected instructions
 per batch, plus the existing service bill once. This excludes UART traffic,
 startup and shutdown, and does not bound elapsed time.
+
+### Sending the 35-byte reply
+
+Given startup and an approved nonempty dispatch whose relay reached the
+scheduler CALL, [Dispatch.transmitted](../FormLang/Architecture/ServiceResidentTransmit.lean)
+pairs each issued CPU with its [chronological slot](../FormLang/Architecture/ServiceResidentTransmitIndex.lean),
+not just its owner. This works for repeat owners. Both UART ports come from
+the preceding trace. From `0x11e848` the code sends nonce, sequence, owner,
+tag, value, post-epoch and fuel in order, with little-endian words.
+
+For any status stream, the [first exit](../FormLang/Architecture/ServiceResidentTransmitOutcome.lean)
+reaches ACK setup at `0x11ea31` with all 35 bytes, or the failure epilogue
+at `0x11e77c` with a strict prefix. [Success costs](../FormLang/Architecture/ServiceResidentTransmitLimits.lean)
+`8 × status reads + 209` projected steps (489–280000209); failure costs
+8–280000205. A first-poll error beats ready in 8 steps. A million quiet
+polls on the first byte take 8000003. Neither needs a fairness assumption.
+Every [cut](../FormLang/Architecture/ServiceResidentTransmitReplay.lean) resumes with
+exactly the remaining steps. Replay needs only the statuses already read.
+[Memory, sanitized slots, accounts and the ticket](../FormLang/Architecture/ServiceResidentTransmitSent.lean)
+are preserved throughout. [Controls](../scripts/kernel/Check.lean) cover owners
+0 and 15, resumption, port changes and faults.
+
+### Checking the 17-byte ACK
+
+[Dispatch.acknowledged](../FormLang/Architecture/ServiceResidentEcho.lean)
+starts each ACK on the CPU reached by the corresponding send. It uses the
+same status cursor and the receive tape offered at launch. The
+[intervals](../FormLang/Architecture/ServiceResidentEchoSeparate.lean) for
+different occurrences do not overlap, even when an owner repeats. The
+reader compares the eight-byte nonce, eight-byte sequence and one-byte
+owner in order. A short read or the [first mismatched field](../FormLang/Architecture/ServiceResidentEchoCases.lean)
+ends the attempt at `0x11e77c` without clearing the owner bit.
+
+On success the [penultimate instruction](../FormLang/Architecture/ServiceResidentEchoVisibility.lean)
+clears the bit. The final branch goes to `0x11e541` if another owner remains,
+otherwise to `0x11eb05`. [Every prefix](../FormLang/Architecture/ServiceResidentEchoAlternative.lean)
+preserves the sanitized slots, accounts and bytes already sent. Replaying
+[the reply and an ACK prefix](../FormLang/Architecture/ServiceResidentEchoDuplex.lean)
+requires agreement only on the statuses and data already consumed.
+These are per-occurrence instruction paths, not proof of physical delivery
+or continuous execution of the controller between occurrences.
+
+[Success](../FormLang/Architecture/ServiceResidentEchoClock.lean) costs
+`8 × polls + 148 + 3 × delayed helper bytes` (284–136000175 instructions).
+At most nine bytes use the helper. [Refusal](../FormLang/Architecture/ServiceResidentEchoReject.lean)
+costs 9–136000169. A first-poll line error costs 9; silence on the first
+byte costs 8000004. [Both extremes](../FormLang/Architecture/ServiceResidentEchoSharp.lean)
+have symbolic execution witnesses, including a wrong last byte after
+17 million polls.
+
+### A reply through release or cleanup
+
+[Dispatch.dialogue](../FormLang/Architecture/ServiceResidentRefusal.lean)
+uses the same issued schedule. For [each occurrence](../FormLang/Architecture/ServiceResidentRefusalSeries.lean),
+start at its published CPU, status and receive cursors, and prior output.
+The [runner](../FormLang/Architecture/ServiceResidentRefusalRun.lean) counts
+one instruction at a time, with no extra step between TX and ACK.
+[Release](../FormLang/Architecture/ServiceResidentRefusalMatch.lean) occurs
+exactly when the send completes and the reader consumes a matching ticket
+on that same status stream. This is a byte comparison, not authentication.
+
+Either failure takes two instructions starting at `0x11e77c`, nine through RET,
+then 20,523 through the [mapped wipe and failure OUT](../FormLang/Architecture/ServiceResidentRefusalEnd.lean).
+The return preserves the RAM at the failure, not a reset copy. At
+[any cut](../FormLang/Architecture/ServiceResidentRefusalPrefix.lean),
+replay needs only the consumed status and receive intervals. The original
+suffix resumes on the same state. At most 52 million statuses and 17 input
+bytes have been read, and the new output is a prefix of the 35-byte reply.
+During cleanup the [frozen RET state](../FormLang/Architecture/ServiceResidentRefusalView.lean)
+is the input to the wipe. The store history gives the **current** RAM;
+all 10,243 clears precede the first probe.
+
+| From reply entry | Minimum projected instructions | Maximum |
+| --- | ---: | ---: |
+| ACK and release | 773 | 416,000,384 |
+| Refusal through OUT | 20,542 | 416,020,912 |
+
+The [bounds](../FormLang/Architecture/ServiceResidentRefusalClock.lean) need
+no fairness assumption. A [first line error](../FormLang/Architecture/ServiceResidentRefusalMinimum.lean)
+attains the refusal minimum; first-byte silence costs 8,020,537.
+[Both maxima](../FormLang/Architecture/ServiceResidentRefusalSharp.lean)
+use one status stream with every byte ready on its millionth poll. A wrong
+last owner byte triggers the longer cleanup path. These are local input
+choices after publication, not boot reachability or wall-clock bounds.
+
+### Selecting again from the acknowledged CPU
+
+[Dispatch.successors](../FormLang/Architecture/ServiceResidentAdvance.lean)
+pairs every issued reply with its next scheduler call **within that batch**.
+[Look up by position](../FormLang/Architecture/ServiceResidentAdvanceAligned.lean),
+not by owner: the same owner can appear in later batches. The
+[clock](../FormLang/Architecture/ServiceResidentAdvanceClock.lean) starts at
+publication. The final ACK branch enters selection without an extra tick;
+a failed send or ACK instead takes the return and wipe above.
+
+The [caller](../FormLang/Architecture/ServiceResidentAdvanceRun.lean) checks
+the 175 linked selector bytes at CALL, applies the scheduler's explicit
+cache and translation preparation, and takes the RET address from the
+stack. The [leaf proof](../FormLang/Architecture/ServiceResidentAdvanceLeaf.lean)
+confines writes to six save cells and the ring cursor.
+
+* With another request pending, [the next owner](../FormLang/Architecture/ServiceResidentAdvancePosition.lean)
+  lies 1–15 probes ahead modulo 16. Its flag stays set until the last
+  guard instruction. Reaching `0x11e5ad` costs `43 + 16 × probes` steps
+  after ACK. [Admission](../FormLang/Architecture/ServiceResidentAdvanceNext.lean)
+  can resume from that CPU using the live accounts.
+* A [drained batch](../FormLang/Architecture/ServiceResidentAdvanceDrained.lean)
+  takes 16 probes and 286 steps, preserving the cursor. At `0x11eb26`
+  the payload is `NEXT` followed by the eight-byte little-endian sequence.
+  The clock stops before sending it.
+
+[Every cut](../FormLang/Architecture/ServiceResidentAdvancePrefix.lean)
+resumes with exactly the remaining steps. Selection preserves the wire
+cursors, output, cleared slot and account words. Replay needs only the
+input consumed so far. The [bounds](../FormLang/Architecture/ServiceResidentAdvanceBounds.lean)
+from publication are 832–416,000,667 steps to another guard or
+1,059–416,000,670 to the NEXT writer. These are per-occurrence projected
+instructions, not elapsed time or a continuous session trace. The selector
+and guard overlap existing control charges; do not add them twice.
+
+### Sending NEXT after the last acknowledgment
+
+[Dispatch.notified](../FormLang/Architecture/ServiceResidentNotify.lean)
+uses the same schedule for the reply, ACK and any NEXT. The
+[indexed row](../FormLang/Architecture/ServiceResidentNotifySeries.lean)
+keeps the original probe, receipt and successor. With work pending, the
+[extended clock](../FormLang/Architecture/ServiceResidentNotifyClock.lean)
+still ends at the next guard. When the selector finds no work, this clock
+continues from its returned CPU without another tick or a fresh tape.
+
+On the [approved path](../FormLang/Architecture/ServiceResidentNotifyScheduled.lean)
+the writer loads the four linked marker bytes and the live eight-byte
+sequence, then reaches the mask reader at `0x11e428`. It preserves the
+receive cursor. A failed write keeps the emitted prefix, jumps directly
+to the nine-step epilogue and takes the 20,523-step
+[refusal wipe](../FormLang/Architecture/ServiceResidentNotifyErase.lean).
+[Every prefix](../FormLang/Architecture/ServiceResidentNotifyAll.lean)
+resumes with its exact remaining budget. Replay requires agreement only
+on consumed samples. During the wipe the CPU view is the frozen input;
+the ordered store history describes the changing RAM.
+
+[From publication](../FormLang/Architecture/ServiceResidentNotifyBounds.lean),
+a drained success takes 1,232–512,000,747 projected instructions.
+The [longest refusal](../FormLang/Architecture/ServiceResidentNotifyMaximum.lean)
+takes 512,021,272, including cleanup: the last NEXT byte times out after
+11 were emitted. These local extrema preserve earlier tape history. They
+are not hardware timings or a proof of one continuous run across batches.
+
+### Reading the next mask and closing a session
+
+[Dispatch.renewed](../FormLang/Architecture/ServiceResidentRenew.lean)
+indexes the replies and their returned CPUs on one approved schedule.
+After a complete NEXT, the projection reads the next mask from the same
+input cursor. A permitted nonzero mask reaches the
+[search loop](../FormLang/Architecture/ServiceResidentRenewSearch.lean)
+with the live account bank, scheduler cursor and clean staging area.
+Authorization here is relative to the live allowed mask. This result
+stops at search, before intake of the next batch.
+
+On the [last indexed reply](../FormLang/Architecture/ServiceResidentRenewSession.lean),
+the approved suffix contains STOP and a 12-byte DONE with the total
+number of entries, even when owners repeat. The projected terminal state
+exists **if and only if** the idle reader gets a wake for each quiet
+low-byte poll. At that state the input, output and final status cursor
+match the original schedule, and the successful wipe has reached OUT.
+From this publication through OUT, [the minimum](../FormLang/Architecture/ServiceResidentRenewCharge.lean)
+is 21,973 instructions, exactly when there are 78 status reads. With `p`
+reads, successful shutdown costs at most `8p + 21383` instructions.
+A projected wake does not bound physical interrupt latency.
+
+[Every defined prefix](../FormLang/Architecture/ServiceResidentRenewPrefix.lean)
+on arbitrary tapes has a replayable view, including a missing wake or
+indefinite silence. Neither case implies cleanup. A terminal refusal or
+success has [erased RAM and registers](../FormLang/Architecture/ServiceResidentRenewErase.lean)
+within the cleanup scope below. These are results from each publication,
+not a continuous execution from boot across multiple batches.
+
+### Which owners may start another batch?
+
+[Dispatch.permitted](../FormLang/Architecture/ServiceResidentPermit.lean)
+tracks the header's enabled mask through every indexed service, including
+repeated owners. The same value reaches R15 after ACK and NEXT. This
+checks permissions relative to the loaded header; it does not establish
+who supplied it.
+
+Starting at a drained publication, [packet search](../FormLang/Architecture/ServiceResidentPermitSearch.lean)
+is reachable exactly when the response, ACK and NEXT complete, both mask
+bytes are read with the required wakes, and the requested set is a
+nonempty subset of the enabled owners. The two bytes come immediately
+after that ACK. One unapproved bit excludes search at every clock, even
+when other requested bits are allowed. If both bytes arrive, that
+[refusal](../FormLang/Architecture/ServiceResidentPermitFail.lean)
+costs nine more instructions than the accepting mask path and 20,523
+for cleanup. The approved [last row](../FormLang/Architecture/ServiceResidentPermitClosing.lean)
+requests zero, so it cannot start another batch.
+
+The [earliest search](../FormLang/Architecture/ServiceResidentPermitPrice.lean)
+is 1,268 projected instructions from publication, exactly at 66 status
+reads. It retains the [registers](../FormLang/Architecture/ServiceResidentPermitRegisters.lean),
+[account bank and cursors](../FormLang/Architecture/ServiceResidentPermitState.lean)
+needed for intake. This is not a physical latency bound.
+
+### Refilling the next batch without a reset
+
+For a drained [dispatch occurrence](../FormLang/Architecture/ServiceResidentRefill.lean),
+the live publication clock now continues to the next scheduler CALL or
+through teardown. [Reaching the CALL](../FormLang/Architecture/ServiceResidentRefillOffer.lean)
+is equivalent to finishing NEXT, reading an authorized nonzero mask and
+accepting its packet frames at the original tape offsets. STOP cannot
+enter the packet reader. The [first selection](../FormLang/Architecture/ServiceResidentRefillPick.lean)
+starts after the last served owner and wraps within 16 probes. The bank,
+sequence, timer and scheduler position come from the returned CPU, not a
+new installation. Framing alone does not guarantee that a request will
+be funded or that its successor sequence will fit.
+
+[Every defined cut](../FormLang/Architecture/ServiceResidentRefillPrefix.lean)
+can be replayed on tapes that agree only over the consumed intervals.
+Intake may overwrite previous packet slots; it keeps the execution stage
+clear and the accounts intact. A scrub snapshot denotes its frozen input,
+with ordered stores describing the live RAM. On the packet side of the
+permission check, at most 4,320 data bytes and 4,320,000,000 status samples
+are read. [Within 34,560,090,532 projected instructions](../FormLang/Architecture/ServiceResidentRefillBound.lean)
+the reader reaches the CALL or finishes failure cleanup. That bound starts
+**after** the mask check, not at publication: the low byte may still wait
+forever. From publication, a successful CALL takes at least [1,421 steps](../FormLang/Architecture/ServiceResidentRefillTime.lean).
+These are fixed 64-bit projection results, not hardware times or a proof
+of continuous execution across arbitrary batches.
+
+### Selecting from a refilled batch
+
+[Repeat.atIndex](../FormLang/Architecture/ServiceResidentRepeat.lean) starts
+at the reply publication that drained a scheduled round. On the same clock,
+[the next admission decision](../FormLang/Architecture/ServiceResidentRepeatService.lean)
+is reachable exactly when the stream completes NEXT, supplies an allowed
+nonzero mask and its frames, and the next sequence number fits. This is a
+decision, **not** a promise to run the guest: malformed, canceled and
+unfunded requests can all end here. The low mask byte can still wait
+forever, or stop making progress for lack of a wake.
+
+From the returned CALL state, selection takes `40 + 16 × probes` steps with
+1–16 probes. The two argument loads and CALL are already paid for. With
+sequence space, [selection and admission](../FormLang/Architecture/ServiceResidentRepeatSpan.lean)
+take 73–406 steps in total. At the maximum count the compare refuses
+before admission. The extra 20,536 steps after selection include the
+compare, failure edge, return and 20,523-step mapped wipe through failure
+OUT. [Each defined prefix](../FormLang/Architecture/ServiceResidentRepeatCuts.lean)
+protects the other accounts and can be replayed using only consumed input.
+After CALL, the remaining projected steps need no further device inputs.
+During cleanup the snapshot is the input to the wipe, not its current RAM.
+
+The separate [batch replay](../FormLang/Architecture/ServiceResidentRepeatReplay.lean)
+settles [exactly](../FormLang/Architecture/ServiceResidentRepeatVolume.lean)
+`min(submitted, 2^64 − 1 − count)` entries in cyclic order. It charges no
+service for an unrepresentable entry. This uses the controller's modeled
+publication and completion between slots. It does not put all those slots,
+subsequent guest runs or replies on the joined clock. The proof is about
+the fixed 64-bit projection, not C reachability, hardware timing or
+physical cache isolation.
+
+### Publishing after the refill
+
+[Resume.atIndex](../FormLang/Architecture/ServiceResidentResume.lean) uses
+the boot and intake that produced the original dispatch. At a round-ending
+reply it classifies every subsequent tape: early return and wipe, a new
+reply attempt, or an unbounded or blocked first-mask wait. The new attempt
+requires exactly the same successful refill and available sequence number
+as the decision above. It does **not** require a successful ACK or enough
+sequence numbers to finish the new batch.
+
+[Controller execution](../FormLang/Architecture/ServiceResidentResumeDelivery.lean)
+continues from the selected CPU. A refusal or cancellation goes straight
+to the 681-step writer. A paid call stops at guest entry. Only a matching
+[invocation and return](../FormLang/Architecture/ServiceResidentResumeJump.lean)
+connect it to the second segment. This uses the projected guest charge
+`steps + 3`, the reset entry view and the caller's raw table view after
+4126 reset steps. The guest is not a single controller tick. The proof
+checks the [first segment](../FormLang/Architecture/ServiceResidentResumePrefix.lean),
+[return segment](../FormLang/Architecture/ServiceResidentResumeObserve.lean) and
+[wire prefixes](../FormLang/Architecture/ServiceResidentResumeWireCut.lean)
+separately, including word-by-word clearing and preservation of other accounts.
+
+From the refill CALL target through [publication](../FormLang/Architecture/ServiceResidentResumePrice.lean)
+the reference cost is 754–30913. A bypass costs at most 1086 and a paid
+call at least 4994. Including the [wire attempt](../FormLang/Architecture/ServiceResidentResumeAccount.lean)
+it is 1527–416051825, at most 416031297 on a good ACK. These bounds exclude
+the preceding mask wait and intake. A [good ACK](../FormLang/Architecture/ServiceResidentResumeAck.lean)
+requires the actual reply and ACK polls and matching bytes at the retained
+cursor. It preserves the timer credit, settled accounts and pending tail.
+Otherwise [failure OUT](../FormLang/Architecture/ServiceResidentResumeOutcome.lean)
+follows cleanup. The tests use synthetic guest-entry and return inputs;
+neither they nor these projected costs establish C reachability, physical
+memory isolation or a deadline in seconds.
+
+### Running the rest of a refilled batch
+
+[Circulate.atIndex](../FormLang/Architecture/ServiceResidentCirculate.lean)
+starts with the same boot and dispatch evidence as Resume. Once the live
+mask and packet reads reach CALL, [batch](../FormLang/Architecture/ServiceResidentCirculateBatch.lean)
+covers every scheduled reply until the first refusal, sequence exhaustion
+or the entry to the NEXT writer. It needs neither a successful ACK nor
+enough sequence numbers for the whole batch. Only a successful ACK
+[passes the CPU, bank and cursors](../FormLang/Architecture/ServiceResidentCirculateLink.lean)
+to another selection. No register or account table is reinstalled.
+
+[Reaching NEXT](../FormLang/Architecture/ServiceResidentCirculateComplete.lean)
+is equivalent to all of the following: the count plus the submitted
+length fits in 64 bits, the reply and ACK polls succeed, and the 17 ACK
+bytes for each entry match at the actual read cursor. The check says
+nothing about unread bytes or who sent them. A failed exchange retains
+the [published debit](../FormLang/Architecture/ServiceResidentCirculateDebit.lean);
+a failed sequence comparison produces no new reply or debit. Both failures
+lead to a scrubbed error OUT. The [per-owner result](../FormLang/Architecture/ServiceResidentCirculateIsolate.lean)
+compares responses and balances at arbitrary publication prefixes given
+equal starting credit and equal frames for that owner. It does not hide
+the global sequence, schedule, timing or traffic.
+
+[Every bill cut](../FormLang/Architecture/ServiceResidentCirculateAll.lean)
+identifies the relevant selector, admission, service, response, wire or
+terminal interval. Guest units are offsets within a certified reference
+invocation. During teardown the view retains the scrub input; the store
+trace describes the changing RAM. With `N` published rows, the
+[projected charge](../FormLang/Architecture/ServiceResidentCirculatePrice.lean)
+from CALL is at most `416031300 * N + 20835`. This counts at most one
+terminal allowance. Including packet intake, the [16-slot bound](../FormLang/Architecture/ServiceResidentCirculateBudget.lean)
+is 41,216,552,090. Neither bound includes the preceding mask wait or the
+NEXT writer. The linked two-owner test continues from slot 15 to slot 0
+and checks publication, clearing, matching and mismatched ACKs, a changed
+instruction and the final selector miss. These are checks of the fixed
+64-bit projection, not a hardware deadline or a C reachability result.
+
+### Reusing the same resident across batches
+
+[Roundtrip.atIndex](../FormLang/Architecture/ServiceResidentRoundtrip.lean)
+starts at a drained occurrence of the dispatch above. If its exchange
+fails, the machine takes the scrubbed error exit. Otherwise the returned
+selector CPU enters NEXT. The continuation may use arbitrary inputs at the
+absolute offsets of that publication. Once chosen, the status, data and
+interrupt streams are shared across [every turn](../FormLang/Architecture/ServiceResidentRoundtripTurn.lean).
+A turn sends NEXT, reads the new mask, and either stops, waits, or reads
+packets and runs the next batch. Only another successful drain can start
+another turn. No header, account, counter or CPU is reinstalled.
+
+[One history](../FormLang/Architecture/ServiceResidentRoundtripHistory.lean)
+covers all published rows, including a final failed exchange. Reconstructing
+a bank at a batch boundary requires equality only on the 16 addressable slots.
+[Fuel and epochs](../FormLang/Architecture/ServiceResidentRoundtripAccount.lean)
+are checked against actual RAM at the two live endpoints. On every publication
+prefix, [owner isolation](../FormLang/Architecture/ServiceResidentRoundtripIsolate.lean)
+compares responses and balances for equal initial credit and equal frames
+of that owner. It does not hide traffic, authenticate the caller, or protect
+against rollback of this volatile state. On success the [output](../FormLang/Architecture/ServiceResidentRoundtripTraffic.lean)
+ends in DONE with the cumulative serial, not the initial batch length.
+
+The [finite horizon](../FormLang/Architecture/ServiceResidentRoundtripHorizon.lean)
+follows from strict serial growth. From count `n`, at most `2^64 - n` turns
+are possible including a final attempt. This is not a time bound: permanent
+silence and a [missing wake](../FormLang/Architecture/ServiceResidentRoundtripIdle.lean)
+are distinct non-exit cases. Each turn charges at most 41,312,552,167
+projected units **outside** the variable mask and DONE clock. The
+[cut theorem](../FormLang/Architecture/ServiceResidentRoundtripCut.lean)
+locates each billed offset; guest units remain reference charges. The
+linked regression continues the two-owner trace through NEXT, then checks
+both STOP through RET and another packet CALL from the same reader, along
+with a changed-opcode control. These are fixed 64-bit projection results,
+not hardware timing, real-device erasure or C reachability guarantees.
+
+### From the first byte to the last publication
+
+[Bootstrap.execute](../FormLang/Architecture/ServiceResidentBootstrap.lean)
+starts with the armed boot witness instead of an approved dispatch. The
+initial pulse machine may wait indefinitely, park on a missing wake, or
+reach a first stopping point. At that point it has either issued OUT with
+[cleared CPU and RAM](../FormLang/Architecture/ServiceResidentBootstrapRelease.lean)
+or reached the first scheduler CALL. The latter supplies the actual CPU,
+stack, exterior overlay and absolute I/O cursors to the entire session.
+The [consumed bytes](../FormLang/Architecture/ServiceResidentBootstrapInput.lean)
+are precisely the header and first batch. Parsing this prefix does not
+depend on later data and does not authenticate its sender.
+
+The initial selector starts at cursor 15 with serial zero. For each
+[publication position](../FormLang/Architecture/ServiceResidentBootstrapLocated.lean),
+the selector input and the selected CPU hold the 16 balances obtained by
+replaying **all** preceding entries from the header. A publication with a
+failed ACK counts; an exhausted serial check does not. The same history
+establishes [per-owner isolation](../FormLang/Architecture/ServiceResidentBootstrapIsolate.lean)
+at every publication prefix, not secrecy of timing or wire traffic. On a
+successful stop the [transcript](../FormLang/Architecture/ServiceResidentBootstrapTranscript.lean)
+includes the banner, nonce, replies, NEXT messages and final cumulative DONE.
+
+[Every billed offset](../FormLang/Architecture/ServiceResidentBootstrapCut.lean)
+is covered without paying for the initial CALL twice. The
+[bound](../FormLang/Architecture/ServiceResidentBootstrapBudget.lean) is
+43,504,555,506 units plus 41,312,552,167 per later turn, **plus** the
+initial mask and subsequent mask/stop costs. There are fewer than `2^64`
+later turns; this does not bound the wait for a mask byte. Guest work is
+charged at reference cost. Interleaved exterior pulses are modeled through
+the initial CALL, not throughout later service. The ELF regression follows
+a mixed pulse trace through that CALL, an owner-0 bypass, publication and
+ACK with unchanged balances and owner 15 still pending. Separate fixtures
+exercise subsequent batches and STOP. These are fixed 64-bit projection
+checks, not hardware or C reachability claims.
+
+### When does the resident reach OUT?
+
+[Responsive.execute](../FormLang/Architecture/ServiceResidentResponsive.lean)
+adds a conditional progress result to the unconditional classification.
+It needs two properties of the status and interrupt tapes:
+
+- Starting at every status offset, a sample eventually indicates RX data
+  or a line error. There is no fixed limit on this delay.
+- At each clean RX miss the interrupt supply offers enabled vector 32.
+  No offer is required at other offsets.
+
+A line error counts as a response, **not** a successful request. The
+[first boundary](../FormLang/Architecture/ServiceResidentResponsiveStart.lean)
+is finite. Every [executed pulse prefix](../FormLang/Architecture/ServiceResidentResponsiveTail.lean)
+can continue from its live CPU with the remaining CPU ticks and any ordered
+exterior events in that suffix. Both early failure and later service reach
+[OUT with cleared RAM, flags and registers](../FormLang/Architecture/ServiceResidentResponsiveExit.lean)
+as specified by the fixed projection. This is not a promise that an
+external scheduler will provide those ticks.
+
+If at most `C` successive status samples are clean RX misses, put
+`P = 8*C + 8,000,035`. With `m` later turns, [the full service charge](../FormLang/Architecture/ServiceResidentResponsiveLedger.lean)
+is at most `43,504,555,506 + 41,312,552,167*m + (m+1)*P + 96,000,085`.
+Only the last turn can pay for DONE. Substituting `2^64-1` for `m` also
+covers early exits. These are projected units, not elapsed hardware time.
+
+[Counterexamples](../FormLang/Architecture/ServiceResidentResponsiveMissing.lean)
+show why both conditions matter: even one clean miss can park without a
+wake, and IRQ offers cannot fix permanent UART silence. Even responsive
+inputs admit [arbitrarily long finite waits](../FormLang/Architecture/ServiceResidentResponsiveNoDeadline.lean).
+The linked fixture tests two clean misses, selection at step 56, a line
+error returning at 35, and a missing, disabled or wrong-vector second
+wake blocking at step 19, all relative to entry into the mask reader.
+
+### Which reviewed job paid for an actual publication?
+
+[Conform.execute](../FormLang/Architecture/ServiceResidentConform.lean)
+checks a private starting snapshot and an approved exchange schedule.
+The resulting forecast is fixed **before** choosing the device tapes and
+controller inputs. For a run that reaches the first scheduler CALL,
+[compare](../FormLang/Architecture/ServiceResidentConformCheck.lean)
+the forecast input with the actual receive data up to the smaller of the
+forecast length and the absolute RX cursor. Status polls do not advance
+that cursor. A failed comparison has a [first differing byte](../FormLang/Architecture/ServiceResidentConformMismatch.lean).
+A passing comparison makes no assertion about unread bytes.
+
+The [report](../FormLang/Architecture/ServiceResidentConformReport.lean)
+recovers the header and the exact issued prefix of the forecast, including
+response, serial and post-debit account. This covers a final publication
+even if its transmission or ACK fails. It does not count unissued jobs.
+[Each row](../FormLang/Architecture/ServiceResidentConformAuthorization.lean)
+uses the grant at its owner's occurrence number, so repeated submissions
+need no unique owner or unique payload. The same job fixes the selected
+account, charged and published RAM values, price, ticket and cancellation
+or guest reclaim. All 16 [pre-dispatch balances](../FormLang/Architecture/ServiceResidentConformPrefixes.lean)
+reflect just the issued prefix; [other slots](../FormLang/Architecture/ServiceResidentConformForeign.lean)
+are unchanged at publication.
+
+A successful exit gives equality of the complete received bytes, sent
+bytes and publication history. All 16 reviewed final balances are read
+**before** scrub. Both exit statuses retain the CPU and RAM erasure result.
+Approval alone neither guarantees successful delivery nor authenticates a
+caller, a clock, a counter or durable storage. The proof is for the fixed
+64-bit projection, not C or hardware reachability.
+
+The linked mixed-owner fixture checks the stream predictor against actual
+publication and ACK cuts, flips header, mask, packet and ACK bytes, and
+checks shifted, truncated and unread suffix cases. This exercises byte
+comparison; it does not present the synthetic packets as paid approvals.
+
+### When does a reviewed conversation actually finish?
+
+[Fulfill.execute](../FormLang/Architecture/ServiceResidentFulfill.lean)
+starts with the same boot witness and private approval as Conform. It
+fixes the forecast before the controller inputs. Offer its input bytes
+followed by any suffix. On constant clean, ready status (0x21), any IRQ
+tape works and the exact status count is the sum of the forecast input
+and output lengths. No guest outcome or successful return is a premise.
+
+For a delayed device, the [supply](../FormLang/Architecture/ServiceResidentFulfillSupply.lean)
+is one successful poll walk through the scheduled operations, with an
+enabled wake at the clean idle misses before each low mask byte. No
+global fairness, future wake or uniform latency bound is assumed.
+[Replacing unsampled status and later interrupts](../FormLang/Architecture/ServiceResidentFulfillFinite.lean)
+preserves delivery. A failed poll, missing wake or changed consumed byte
+need not satisfy this contract.
+
+The [relay proof](../FormLang/Architecture/ServiceResidentFulfillExecute.lean)
+handles every exterior pulse list at the exact handoff tick. An empty
+schedule of batches sends DONE and exits directly. Otherwise the actual
+first CALL continues through all batches, ACKs and NEXT markers without
+reinstalling the CPU or resetting either tape. Every final run has a
+[receipt](../FormLang/Architecture/ServiceResidentFulfillResult.lean):
+exact publications, output and input length, per-occurrence review
+evidence, the 16 final accounts at return, and a separate successful
+scrubbed OUT. The accounts are not read back from cleared RAM.
+
+The executable control checks one paid review, rejects altered initial
+credit, a forged row and a changed retained copy, and checks predicted
+ACK, STOP, DONE and unread-suffix boundaries. This is a development
+check, not a hardware guest trace. Exterior traffic is joined through
+the first handoff only. Later service uses the fixed 64-bit projection;
+this is not an authentication, physical timing or C reachability claim.
+
+### What can a checked device observe after the scheduler CALL?
+
+[Fence.execute](../FormLang/Architecture/ServiceResidentFence.lean)
+uses the same boot, input and service witnesses as Fulfill. Take the
+ordered list of checked requests from the original pulse stream. Run
+just those requests on the **incoming RAM**, without loading the ELF.
+This is the reference for every exterior byte (outside the half-open
+range [0x100000, 0x800000)) and every device reply. Page operations and
+CPU ticks need not be present in that reference.
+
+Through the first CALL or an early exit the device pulses are live.
+After that handoff, [the cut relation](../FormLang/Architecture/ServiceResidentFenceCut.lean)
+exposes the selector, admission, staging, reset, publication, reply,
+NEXT, mask reader, resubmission and final selector paths. It uses the
+actual acknowledged CPU for the next selection. A refused reply still
+counts as a publication but cannot start another selection. During a
+wipe the byte image includes the stores already issued, not just the
+frozen input. A silent or parked reader is not a scrubbed exit.
+
+At any of these cuts append a finite burst of checked reads and
+writes. [Probes](../FormLang/Architecture/ServiceResidentFenceDeviceRun.lean)
+proves that every reply and exterior byte matches the reference with
+that burst appended, and every reserved byte keeps its value at the
+cut. This permits comparing different service runs with the same
+external requests and initial exterior, without equating private RAM.
+On a successful or failed OUT the burst preserves all 13 fields of
+[Cleared](../FormLang/Architecture/ServiceResidentWipeMemory.lean).
+
+The executable control follows the 0x5a handoff byte through selection,
+publication and ACK. It checks a denied straddling write, a denied read,
+and a permitted exterior write whose 0x39 readback changes the comparison.
+These are observations of the fixed model. They do not resume later CPU
+work on the mutated snapshot, assign a machine state to each unit of a
+guest reference charge, or establish physical device isolation.
+
+### Which CPU executes each guest charge?
+
+[Interrupt.execute](../FormLang/Architecture/ServiceResidentInterrupt.lean)
+indexes the publications of that same boot by position, not owner. Even
+a refused final reply has a position. A bypass has exactly zero service
+charge. For a paid request [Charge](../FormLang/Architecture/ServiceResidentInterruptCharge.lean)
+has a PC and CPU at offset k **iff** k is strictly below the billed
+service. This covers staging, CALL, the live Invoke instructions, RET,
+INT 129 and the 4,126-step reset. The total is between 4,163 and 16,960
+reference units and at most 4,164 + 50 times the code length. It does
+not count interrupt handlers, device latency or wall time.
+
+[Visit](../FormLang/Architecture/ServiceResidentInterruptVisit.lean)
+retains the selected device's actual zero, one or two continuing ticks.
+A cut after k Invoke instructions includes all ticks at k, even two at
+the same offset or at the pending RET. The token's remaining credit
+plus the number already taken is three. The resumed CPU has live text,
+private operand checks and inactive translation protections. On both
+sides of each switch, at every charge and at the return,
+[Observed](../FormLang/Architecture/ServiceResidentInterruptObservation.lean)
+compares checked device bursts to the same incoming exterior as Fence.
+This is a snapshot comparison, not continued execution after a device
+write. A quiet continuation is possible, not a promise of future ticks.
+
+The linked-byte control starts with synthetic post-shim registers and a
+warm stack translation. Six steps, a zero cut and sixteen more agree with
+22 direct steps on registers, stack slots, PC and an exterior sentinel.
+It rejects continuing Invoke past the pending RET and catches a changed
+second opcode. This checks the fixed 64-bit projection, not a physical
+interrupt handler, C reachability or a guarantee of timer delivery.
+
+### What if a timer expires before the next guest instruction?
+
+[Expiration.execute](../FormLang/Architecture/ServiceResidentExpiration.lean)
+keeps the actual paid row and both earlier switches. At a charged guest
+cut, a raised timer retires instead of dispatching **iff** the plan has
+already taken two deliveries. The first such cut is the second delivery's
+offset, including coincident deliveries and the pending RET. This is an
+alternative to the recorded suffix. The proof does not assert that a
+timed-out invocation also returns, publishes or gets an ACK.
+
+With a matching review, [Terms](../FormLang/Architecture/ServiceResidentExpirationTerms.lean)
+identifies the reservation by its owner's position in the log. A cancel
+skips the guest and uses 107 decision and 681 local answer steps. It
+advances the epoch without spending fuel. Before erasure, a timeout
+retains the paid debit, unrelated balances and the **previous** serial.
+The 110 decision steps are separate from the bound of 33,353 for staging,
+CALL, the interrupted guest prefix and failure cleanup. These are
+reference counts, excluding handler cycles, scheduling and I/O latency.
+
+Only the restored page-table view carries the mapped cleanup proof.
+[Snapshot](../FormLang/Architecture/ServiceResidentExpirationSnapshot.lean)
+compares live partial RAM and checked device replies with the same
+incoming memory. The clearing stores finish after 10,254 CPU steps.
+With faithful readback [cleanup can resume](../FormLang/Architecture/ServiceResidentExpirationResumption.lean)
+from any defined prefix and reaches failure OUT at step 20,521. Arbitrary
+readback may block after clearing or signal a scan fault instead. Any
+OUT on this path has status 0x11 or 0x12 and a sanitized register file.
+
+The linked-byte control supplies synthetic supervisor entries at credits
+3, 2 and 1. It checks dispatch, retirement, remaining credit and interrupt
+acknowledgement, and rejects wrong saved CS, a wrong root or a changed
+opcode. This does not establish physical IRQ delivery or reachability of
+the entry from C or the IDT.
+
+### Can the guest keep executing after a device write?
+
+[Burst.execute](../FormLang/Architecture/ServiceResidentBurst.lean)
+starts at a live Invoke mark of the same paid visit, including either
+side of a recorded timer return. [The runner](../FormLang/Architecture/ServiceResidentBurstRun.lean)
+interleaves individual Invoke instructions with checked reads and writes.
+It decodes and translates from the changed machine. At a split, the next
+step uses the RAM left by the prefix, not a fresh copy of the ELF.
+
+[Each prefix](../FormLang/Architecture/ServiceResidentBurstRegion.lean)
+through the next recorded switch has the same PC, registers, flags,
+caches and reserved bytes as the corresponding device-free span. This
+includes the accessed and dirty bits written during translation. Live
+instruction fetch, private operands and remaining timer credit still
+check. Only CPU steps spend the remaining Invoke budget. A continuation
+with no further switches blocks exactly when asked to go past the pending
+RET. At the final RET the translated stack word still selects 0x200005,
+and the live bytes there decode as INT 129.
+
+[Two runs](../FormLang/Architecture/ServiceResidentBurstCompare.lean)
+with the same initial exterior and same ordered checked requests have
+identical device replies and exterior bytes, even if the guests or the
+placements of the requests differ. This compares completed prefixes,
+not timing or the existence of a reply from an arbitrary device.
+
+The linked-byte control interleaves four requests with 22 Invoke steps.
+It reads 0xa5, writes 0x5a at 0xfffff, rejects a straddling write and
+reads back 0x5a. It also rejects an extra step at RET and a changed opcode.
+The proof is for the fixed sequential projection. A burst does not carry
+changed RAM through a later interrupt handler or controller loop. It
+assumes checked device access, not physical filtering or C reachability.
+
+### What if a timer fires after a device write?
+
+[Weave.execute](../FormLang/Architecture/ServiceResidentWeave.lean)
+uses the staged CPU of each paid publication, even when its later reply
+is refused. A script can mix individual Invoke instructions, checked
+device requests and timer deliveries. The first two deliveries can save
+and resume the live machine. Each switch uses the current RAM and the
+last restored user state. Devices cannot interleave *inside* a switch.
+
+[Paid.resolve](../FormLang/Architecture/ServiceResidentWeaveResolve.lean)
+proves that a pure scan of the script gives exactly the maximal continuing
+prefix. It stops before stepping past the pending RET or delivering a
+third timer, whichever comes first. Devices spend neither budget. Even a
+denied access contributes its reply. Moving device actions without changing
+the control sequence cannot change which control action stops first.
+
+* [Normal exit](../FormLang/Architecture/ServiceResidentWeaveSuccess.lean):
+  at RET the same CPU can return through INT 129 and the 11,283-step
+  caller reset. The return address, reply registers and charged account
+  agree with the original visit. Exterior writes survive. The adjusted
+  comparison frame is a proof witness, not a memory rollback.
+* [Expiration](../FormLang/Architecture/ServiceResidentWeaveClearing.lean):
+  the third timer, even at RET, can instead retire that CPU. On the
+  restored table path, faithful readback and 20,521 scrub CPU steps give
+  status 0x11, clean registers and cleared memory. Further checked device
+  requests preserve clearing. [Observation comparison](../FormLang/Architecture/ServiceResidentWeaveOutcomes.lean)
+  also covers a partial scrub: the same initial exterior and ordered
+  requests give the same device replies, not necessarily the same timing.
+
+The linked-byte test starts with synthetic supervisor frames at credits
+3, 2 and 1. It checks a write of 0x5a at 0xfffff, a denied crossing,
+readback, EOI and dispatch versus retirement. Bad CS, root and opcode
+are rejected. This fixed sequential projection does not show physical
+interrupt delivery, DMA enforcement, C reachability or the later outer
+reset and publication on changed RAM.
+
+### Can the scheduler reuse the actual machine after that return?
+
+[Rejoin.execute](../FormLang/Architecture/ServiceResidentRejoin.lean)
+starts at a paid publication in the booted run. A replacement script
+reaches the ordinary return and finishes the wire exchange exactly when
+it executes the guest's instruction count and delivers fewer than three
+timers. Device requests consume neither budget. Finishing the exchange
+does **not** imply that its ACK succeeded.
+
+* [Reset and publication](../FormLang/Architecture/ServiceResidentRejoinArrival.lean)
+  take 4,813 or 4,816 modeled steps from the software return. Only the
+  caller's page-table representation is restored, not a stale RAM image.
+  [Every cut](../FormLang/Architecture/ServiceResidentRejoinObserved.lean)
+  preserves the exterior writes and ordered device replies. All 271 bytes
+  of the selected slot are cleared before the serial advances.
+* [The exchange](../FormLang/Architecture/ServiceResidentRejoinReceipt.lean)
+  starts from the new publication. On the original tapes its ACK decision
+  agrees with the recorded one. The success branch retains both absolute
+  cursors and the sent bytes. A short send or rejected ACK runs through
+  the error OUT, including the actual scrub stores.
+* [The remaining batch](../FormLang/Architecture/ServiceResidentRejoinResult.lean)
+  runs from that ACK without supplying another schedule or bank. There
+  are at most 15 more publications. No later selection or publication in
+  **this batch** charges that owner again. The endpoint is ready for NEXT
+  with a ledger history, or is a scrubbed error OUT, including on serial
+  exhaustion. The 5,586–416,025,728 step bound covers reset through the
+  current exchange only, not later work, waiting or hardware time.
+
+The linked-byte regression starts at a synthetic post-call state, not
+a proved hardware entry. It checks an exterior write and denied crossing,
+distinguishes a stale snapshot, and follows owner 15 through restoration,
+slot clearing and publication. These results cover a single substituted
+visit in the fixed 64-bit projection, not reboot replay protection,
+caller authentication, C execution or physical device enforcement.
+
+### What happens to a charge if the ACK is lost or the VM reboots?
+
+A publication counts **before** the first ACK byte. For a boot whose
+consumed input agrees with a checked forecast on their common prefix,
+[Live.at_row](../FormLang/Architecture/ServiceResidentCustodyRead.lean)
+decodes the actual receive window up to that publication's absolute
+cursor. Its ledger is exactly the published prefix, including the current
+row. Neither successful transmission nor a future ACK is assumed.
+[Live.account](../FormLang/Architecture/ServiceResidentCustodyAccount.lean)
+reads the corresponding epoch and fuel in the projected publication RAM.
+[Live.service](../FormLang/Architecture/ServiceResidentCustodyGate.lean)
+ties that occurrence to its approved cancellation or guest work.
+
+[Custody.execute](../FormLang/Architecture/ServiceResidentCustody.lean)
+starts from a successful replay check for one principal. It supplies a
+complete publication history, realizable with immediate UART readiness
+on independently initialized projected boots. For arbitrary observed
+prefixes, the debit is the sum of three amounts:
+
+1. the principal's observed charges, in order across slot changes;
+2. approved boot publications absent from those prefixes;
+3. jobs debited on abandoned paths, including settlement before guest issue.
+
+The same partition counts epoch advances, even for zero-fuel jobs.
+At a restart boundary the preceding endpoint and the following starting
+snapshot must agree. With that snapshot, [the next review rejects a
+copied packet](../FormLang/Architecture/ServiceResidentCustodyStale.lean)
+even if the principal moves to another slot.
+
+**The guest alone cannot enforce this across reboots.** Two fresh
+[volatile runs](../FormLang/Architecture/ServiceResidentCustodyRepeat.lean)
+can repeat the same paid transcript. The separate replay checker rejects
+the duplicate visit when that principal has a charge.
+
+The [restart test](../scripts/kernel/test_service.py) stops a disposable
+service after its first paid reply, before sending any ACK. Feeding only
+that public header and batch to a fresh sealed TCG guest reproduced all
+55 output bytes, including result 42, epoch 1 and fuel 7. Without an ACK
+that guest issued no second reply and exited with status 35. In contrast,
+the service reopened the two settled accounts in reverse order and
+rejected both stale requests **before** sending a batch. At epoch 1 it
+accepted new requests, one returning 42 and one charged as invalid.
+[The Lean fixture](../scripts/kernel/Restart.lean) compares the captured
+UART with both private visits and checks the issued records from RX
+alone: one before the lost ACK and two on recovery through DONE.
+
+This is not authentication, durable storage or a proof that the host
+supplied the latest checkpoint. The supervisor and protected anchor
+remain trusted.
+
+### Can a restart record tell us who owns a slot?
+
+**No, not in general.** On the first captured boot, principals 42 and 93
+start with identical checkpoints. Interchanging their labels passes the
+same checks but moves the one-unit debit to the other principal. On the
+second boot their checkpoints differ, and retaining the old slot order
+fails. [Roster.ambiguous](../FormLang/Architecture/ServiceResidentRosterAmbiguity.lean)
+proves the general limitation: even given the starting directory, slot,
+turn count, private bytes and a common publication prefix, a deterministic
+choice of principal can be wrong when two checkpoints agree. Conversely,
+[distinct checkpoints](../FormLang/Architecture/ServiceResidentRosterDistinct.lean)
+force a unique assignment for the same header and initial book. This is
+not a way to authenticate either input.
+
+[Boot.apply?](../FormLang/Architecture/ServiceResidentRosterDefs.lean)
+checks all enabled slots together against an externally supplied assignment
+in slot order. A duplicate principal, absent or extra slot, unknown account,
+wrong checkpoint or failed batch review rejects the whole boot. `Roster.run`
+also accepts checked reservations abandoned between boots. It preserves
+accounts outside the history and carries a single directory through each
+[restart boundary](../FormLang/Architecture/ServiceResidentRoster.lean).
+
+[Roster.execute](../FormLang/Architecture/ServiceResidentRosterJoint.lean)
+fixes one complete forecast per checked boot. A cut chooses **one prefix
+per boot for everyone**, not a different history for each account. For a
+[projected publication](../FormLang/Architecture/ServiceResidentRosterPublication.lean)
+the consumed bytes and RAM balance refer to the same checked payer.
+`Joint.conserve` counts each participating principal once across all slot
+changes. Starting fuel equals final fuel plus observed charges, omitted
+forecast charges and debits on abandoned paths. Epoch growth counts the
+same three kinds of work, including zero-fuel cancellations.
+
+The [restart fixture](../scripts/kernel/Restart.lean) checks both accounts
+against the same two UART captures. It separately tests a synthetic
+abandoned debit for a third account not seated in either boot. These are
+development checks of the fixed 64-bit projection. No directory, clock,
+external identity or rollback protection is established by this checker.
+
+Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
+the same components for `R` successful batches cost between `1522R` and
+`min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
+status cursor. Including [ACK execution](../FormLang/Architecture/ServiceResidentEchoInvoice.lean)
+raises these bounds to `1806R` and `min(6656020119R, 20119R + 8j)` plus
+service once. TX and ACK share the same `8j` allowance. Other UART work,
+startup and shutdown are excluded.
 
 ### Controller prefix isolation
 

@@ -1,3 +1,14 @@
+import FormLang.Architecture.ServiceResidentBurstRun
+import FormLang.Architecture.ServiceResidentInterruptDecode
+import FormLang.Architecture.ServiceResidentConformCheck
+import FormLang.Architecture.ServiceResidentResumeDelivery
+import FormLang.Architecture.ServiceResidentRepeatClock
+import FormLang.Architecture.ServiceResidentRefillClock
+import FormLang.Architecture.ServiceResidentNotifyClock
+import FormLang.Architecture.ServiceResidentAdvanceClock
+import FormLang.Architecture.ServiceResidentRefusalRun
+import FormLang.Architecture.ServiceResidentEchoRun
+import FormLang.Architecture.ServiceResidentTransmitRun
 import FormLang.Architecture.ServiceResidentWitnessImage
 import FormLang.Architecture.ServiceResidentIdle
 import FormLang.Architecture.ServiceResidentWipeCode
@@ -17,6 +28,7 @@ import FormLang.Architecture.ServiceResidentEnrollRun
 import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
 import FormLang.Architecture.ServiceResidentSubmitMixed
+import FormLang.Architecture.ServiceResidentSubmitNative
 import FormLang.Architecture.ServiceResidentGateRun
 import FormLang.Architecture.ServiceResidentPacketChain
 import FormLang.Architecture.ServiceResidentIssueRun
@@ -24,6 +36,8 @@ import FormLang.Architecture.ServiceResidentTransferDrive
 import FormLang.Architecture.ServiceResidentRelayDefs
 import FormLang.Architecture.ServiceResidentRelayLatch
 import FormLang.Architecture.ServiceResidentAnswerRun
+import FormLang.Architecture.ServiceResidentRestart
+import FormLang.Architecture.ServiceResidentChargeRead
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -445,12 +459,51 @@ private def checkSubmit (t : Enroll.S) : IO Unit := do
 #print axioms checkSubmit
 
 -- Continue from the IO-marked READY cut, including both absolute UART cursors.
+open ServicePilotWirePoll (Status) in
+private def checkResponsive (stopped : Enroll.S) (d : Status) : IO Unit := do
+  let first := stopped.reads
+  let misses := fun i => i == first || i == first+1
+  let status : Status := fun i => if misses i then 0x20 else 0x21
+  let irq : FormLang.Hardware.DeviceBoundary.Irq := ⟨true, fun v => v == 32⟩
+  let supply : Mask.Supply := fun i => if misses i then some irq else none
+  let old := stopped.base.m.mem 0x11afc8
+  -- First CALL at 11, wake at 12, second CALL seven instructions later.
+  let some idle := Mask.follow status d supply 19 stopped
+    | throw (IO.userError "responsive second CALL")
+  require "responsive parked" (idle.pc == 0x1005f9 && idle.reads == first+2 &&
+    idle.rx == stopped.rx && idle.sent == stopped.sent && idle.base.m.mem 0x11afc8 == old)
+  for second in [none, some {irq with enabled := false}, some {irq with pending := fun v => v == 33}] do
+    let bad : Mask.Supply := fun i => if i == first+1 then second else supply i
+    require "responsive blocked at 19" ((Mask.follow status d bad 19 stopped).isSome &&
+      (Mask.follow status d bad 20 stopped).isNone)
+  let some retry := Mask.advance status d supply idle
+    | throw (IO.userError "responsive second wake")
+  require "responsive retry at 20" (retry.pc == 0x11e484 && retry.reads == first+2 &&
+    retry.rx == stopped.rx && retry.sent == stopped.sent && retry.base.m.mem 0x11afc8 == old)
+  for accept in [true, false] do
+    let st : Status := fun i => if !accept && i == first+2 then 0x23 else status i
+    let n := if accept then 36 else 15
+    let some t := Mask.follow st d supply n retry
+      | throw (IO.userError s!"responsive clock {20+n}")
+    require s!"responsive exit {20+n}" ((Mask.advance st d supply t).isNone &&
+      t.sent == stopped.sent && Prime.image t.base.m.mem 0xfffff == 0x5a)
+    if accept then
+      require "responsive selection" (t.pc == 0x11e4c0 && t.sp == stopped.sp &&
+        t.reads == first+4 && t.rx == stopped.rx+2 && d t.rx == 0xa5 &&
+        t.bp == 0x8001 && t.base.r 13 == 0x8001 && t.base.m.mem 0x11afc8 / 2^48 == 0x8001)
+    else
+      require "responsive error RET" (t.pc == 0x1003da && t.sp == 0x11b020 && t.ax == 0 &&
+        t.reads == first+3 && t.rx == stopped.rx && t.base.m.mem 0x11afc8 == old)
+
+#print axioms checkResponsive
+
 private def checkMask (stopped : Enroll.S) : IO Unit := do
   let ready := fun i : Nat => if i >= stopped.reads then (0x21 : UInt8) else 0x23
   let bytes := fun (w i : Nat) => if i == stopped.rx then w.toUInt8
     else if i == stopped.rx+1 then (w/256).toUInt8 else 0xa5
   checkDone stopped ready (bytes 0)
   let d := bytes 0x8001
+  checkResponsive stopped d
   let mem := stopped.base.m.mem
   let old := mem 0x11afc8
   let low := old % 2^48 + 2^48 + old / 2^56 * 2^56
@@ -721,6 +774,94 @@ private def checkHello (x : FormLang.Backend.X64.XSt) (e : Prime.S) : IO Unit :=
   require "hello mutated greeting" (changed.pc == 0x11e21d && changed.reads == 7 &&
     changed.sent == "GORM16\n".toUTF8.toList)
 
+open ServicePilotWirePoll (Status) in
+private def checkConform (data ack : Status) (rx doneRx : Nat) (record : List UInt8) : IO Unit := do
+  let nonce := (List.range 8).map fun i => (i+1).toUInt8
+  let header := nonce ++ [1, 0x80] ++ (List.range 32).map fun i => (10+i).toUInt8
+  -- Owners 0 and 15, with an empty packet followed by "stu".
+  let batch : List UInt8 := [1, 0x80, 0, 0, 3, 0, 0x73, 0x74, 0x75]
+  let some plan := FormLang.Sys.KResident.Stream.predict? header [batch] [0, 0]
+    | throw (IO.userError "conform prediction")
+  let input := plan.input
+  require "conform publication" (plan.entries.length == 2 &&
+    (plan.output.drop ("FORM16\nREADY".utf8ByteSize + nonce.length)).take 35 == record)
+  require "conform prefixes" (rx == header.length + batch.length && doneRx == rx + 17 &&
+    Conform.overlap data 0 rx input && Conform.overlap ack 0 doneRx input)
+  let change := fun (i : Nat) => input.set i (input[i]?.getD 0 ^^^ 1)
+  for i in [0, 10, 42, 44, 50] do
+    require s!"conform mismatch {i}" (!Conform.overlap data 0 rx (change i))
+  require "conform ACK boundary" (Conform.overlap data 0 rx (change rx) &&
+    !Conform.overlap ack 0 doneRx (change rx) &&
+    !Conform.overlap ack 0 doneRx (change (doneRx-1)) &&
+    Conform.overlap ack 0 doneRx (change doneRx))
+  require "conform shifted and truncated" (Conform.overlap ack rx doneRx (input.drop rx) &&
+    !Conform.overlap ack (rx+1) doneRx (input.drop rx) &&
+    Conform.overlap ack 0 doneRx (input.take rx))
+
+#print axioms checkConform
+
+private def checkResidentFence (stage : String) (handoff cpu : FormLang.Backend.X64.XSt) : IO Unit := do
+  let before := Prime.image handoff.m.mem
+  let live := Prime.image cpu.m.mem
+  let exterior := fun (m : BootByteWalk.Bytes) =>
+    [0, 0xff000, 0xffff7, 0xffff8, 0xffffe, 0xfffff, 0x800000, 0x800007, 0x801000].all
+      fun p => m p == before p
+  require s!"{stage} exterior" (live 0xfffff == 0x5a && exterior live)
+  let [.write dev _ _ _ _, cross, denied, rd] :=
+      ServiceResidentDma.requests ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "fence device requests")
+  -- Read before writing so a missing handoff byte cannot be masked by the probe.
+  let probe := FormLang.Hardware.ServiceDma.run
+    [rd, cross, denied, rd, .write dev 0 0 1 0x39, rd]
+  for m in [before, live] do
+    let (changed, replies) := probe m
+    require s!"{stage} checked DMA" (match replies with
+      | [.read (.ok 0x5a), .writeFault (.fault .permission 1),
+         .read (.error (.fault .permission 1)), .read (.ok 0x5a), .written, .read (.ok 0x39)] => true
+      | _ => false)
+    require s!"{stage} exterior control" (!exterior changed && changed 0xfffff == 0x39 &&
+      changed 0x800000 == m 0x800000 &&
+      [0x100000, 0x11b400, 0x11c100, 0x600400, 0x7fffff].all fun p => changed p == m p)
+
+#print axioms checkResidentFence
+
+open ServicePilotWirePoll (Status) in
+private def checkBootstrap (x : FormLang.Backend.X64.XSt) (t : Enroll.S)
+    (status data : Status) (absent : Mask.Supply) : IO Unit := do
+  let drive := Resume.drive x false status data absent
+  let same := fun (c : Repeat.Channels) => c.reads == t.reads && c.rx == t.rx && c.sent == t.sent
+  let serial := t.base.m.mem 0x11b400
+  let some (.answer c a) := drive (56+15+2) (Resume.latch (Repeat.enter t))
+    | throw (IO.userError "bootstrap bypass")
+  checkResidentFence "selection" t.base a.cpu
+  let bad := {a with cpu := ServiceResidentPacked.store a.cpu a.pc 0xff}
+  require "bootstrap malformed" (same c && a.pc == 0x11e80a && a.cpu.r 5 == 0 &&
+    Packet.count a.cpu 0 == 0 && a.cpu.r 6 == 0 && a.cpu.r 8 == 0 &&
+    a.cpu.m.mem 0x11b400 == serial && (drive 1 (.answer c bad)).isNone)
+  let some (.answer e z) := drive 681 (.answer c a)
+    | throw (IO.userError "bootstrap publication")
+  let stable := fun (u : FormLang.Backend.X64.XSt) => u.m.mem 0x11b400 == serial+1 &&
+    u.m.mem 0x600400 == 0 && u.m.mem 0x6005e0 == 1 &&
+    (List.range 32).all fun i => u.m.mem (0x11b800+8*i) == t.base.m.mem (0x11b800+8*i)
+  checkResidentFence "publication" t.base z.cpu
+  require "bootstrap published" (same e && z.pc == 0x11e848 && stable z.cpu)
+  let byte := Prime.image z.cpu.m.mem
+  let last := ServiceResidentPacked.base 15
+  for i in [:271] do
+    require "bootstrap rows" (byte (0x11c100+i) == 0 &&
+      byte (last+i) == Prime.image t.base.m.mem (last+i))
+  let ticket := Answer.ticket z.cpu
+  let ack : Status := fun i => if i < e.rx then data i else ticket[i-e.rx]?.getD 0xff
+  let some (.ack done) := Resume.wire x false status ack absent 773 (.answer e z)
+    | throw (IO.userError "bootstrap ACK")
+  checkResidentFence "ACK" t.base (Echo.machine done)
+  require "bootstrap reply" (ticket.length == 17 && done.reads == t.reads+52 &&
+    done.rx == t.rx+17 && done.sent == t.sent ++ Answer.record z.cpu &&
+    done.pc == 0x11e541 && stable (Echo.machine done))
+  checkConform data ack t.rx done.rx (Answer.record z.cpu)
+
+#print axioms checkBootstrap
+
 -- One pulse stream per outcome. The exterior write precedes mask acceptance,
 -- and the matching read follows the scheduler CALL or the refusal RET.
 open ServiceResidentBus in
@@ -753,6 +894,7 @@ private def checkRelay (x : FormLang.Backend.X64.XSt) : IO Unit := do
       | .active t => do
         require "relay probe" (accept && t.pc == 0x11ec40 && t.sp == 0x11af88 &&
           t.base.m.mem t.sp == 0x11e550 && (Relay.step x false status data absent v).isNone)
+        checkBootstrap x t status data absent
         pure t
       | .scrub t w => do
         require "relay RET" (!accept && t.pc == 0x1003da && w.pc == t.pc &&
@@ -769,6 +911,59 @@ private def checkRelay (x : FormLang.Backend.X64.XSt) : IO Unit := do
       byte (last+4) == 0x74 && byte (last+5) == (if accept then 0x75 else Prime.image x.m.mem (last+5)))
 
 #print axioms checkRelay
+
+open FormLang.Sys.KResident in
+open ServiceResident.Grant.Restart in
+private def checkFulfill : IO Unit := do
+  -- test_review.py FIRST: owner zero, epoch zero, increment 8, one fuel.
+  let word := putLE 8
+  let account := word 0 ++ word 3
+  let header := word 93 ++ [1, 0] ++ account
+  let initial := account ++ [0]
+  let some (h, book) := Review.start? header initial
+    | throw (IO.userError "fulfill declaration")
+  require "fulfill forged declaration" (Review.start? header (initial.set 8 4)).isNone
+  let batch : List UInt8 := [1, 0, 13, 0] ++ word 0 ++ [0, 8, 1, 0, 1]
+  let retained : List UInt8 := [1, 0, 13, 0] ++ List.replicate 8 0 ++ [0, 8, 1, 0, 1]
+  let post := word 1 ++ word 2
+  let row := post ++ [1] ++ word (2^63 - 9) ++ word 7000000000
+  let confirm := Review.confirm? h h.start book batch
+  let some (_, true) := confirm retained row | throw (IO.userError "fulfill payment")
+  require "fulfill forged credit" (confirm retained (row.set 25 1)).isNone
+  require "fulfill altered copy" (confirm (retained.set 13 9) row).isNone
+  let some plan := Stream.predict? header [batch] [0, 0]
+    | throw (IO.userError "fulfill prediction")
+  let ack := word 93 ++ word 1 ++ [0]
+  let input := header ++ batch ++ ack ++ [0, 0]
+  let output := "FORM16\nREADY".toUTF8.toList ++ word 93 ++ ack ++ [3, 9] ++ post ++
+    "NEXT".toUTF8.toList ++ word 1 ++ "DONE".toUTF8.toList ++ word 1
+  require "fulfill ACK STOP DONE" (plan.entries.length == 1 && plan.input == input &&
+    plan.output == output)
+  -- Fresh forecasts repeat. Neither forecast witnesses an actual boot.
+  let some fresh := Stream.predict? header [batch] [0, 0]
+    | throw (IO.userError "fulfill fresh prediction")
+  require "repeat forecast" (fresh.input == plan.input && fresh.output == plan.output)
+  -- The supervisor supplies slot zero and the serialized starting snapshot.
+  let seed : Rate.Snapshot := ⟨⟨0,3⟩,none⟩
+  let spent : Rate.Snapshot := ⟨⟨1,2⟩,some ⟨-9,7000000000⟩⟩
+  let v : Visit := ⟨0,header,initial,[⟨batch,retained,row⟩]⟩
+  require "paid restart" ((replay 93 seed [.boot v]).any (same spent))
+  require "restart rollback" ((replay 93 seed [.boot v,.boot v]).isNone &&
+    (replay 93 spent [.boot v]).isNone)
+  require "restart absent slot" (replay 93 seed [.boot {v with slot := 1}]).isNone
+  let next : Visit := ⟨0,word 94 ++ [1,0] ++ post,row,[]⟩
+  require "restart preserves paid snapshot" ((replay 93 seed [.boot v,.boot next]).any (same spent))
+  -- Synthetic receive cuts: losing the ACK does not undo an issued charge.
+  for rx in [input, header ++ batch] do
+    require "paid receive ledger" ((ServiceResident.Charge.ledger rx).map
+      (fun e => (e.frame.owner, e.charge, e.post.epoch, e.post.fuel)) == [(0,1,1,2)])
+  let agrees := fun (tape : List UInt8) =>
+    Conform.overlap (fun i => tape[i]?.getD 0xff) 0 input.length plan.input
+  require "fulfill changed ACK" (!agrees (input.set (header.length + batch.length) 92))
+  require "fulfill changed STOP" (!agrees (input.set (input.length - 1) 1))
+  require "fulfill unread suffix" (agrees (input ++ [0xaa, 0xbb]))
+
+#print axioms checkFulfill
 
 -- Fixed 64-bit projection only. Keep the reached gate registers and cleared flag.
 private def checkPacket (base : FormLang.Backend.X64.XSt) (owner : Nat) : IO Unit := do
@@ -991,9 +1186,26 @@ private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
   let x := ((x.setM (sp+24) (data/8)).setM (sp+40) 0).set 9 17
   let x := ServiceResidentPacked.store x (sp+39) 0x5a
   let x := (x.setM (data-8) 0xfeed).setM (data+2048) 0xbeef
-  let start : Gate.S := ⟨0x11e713, ServiceResidentReset.prime x⟩
+  -- Synthetic post-call cut only, with a dirty last owner byte.
+  let owner := ServiceResidentPacked.base 15
+  let x := ServiceResidentPacked.store (x.set 5 15) (owner+270) 0xa5
+  let [wr, cross, _, rd] := ServiceResidentDma.requests ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "reclaim boundary requests")
+  let some (pc, live, replies) := Burst.run [.io wr, .io cross, .io rd] 0x11e713 x
+    | throw (IO.userError "reclaim burst")
+  require "reclaim replies" (match replies with
+    | [.written, .writeFault (.fault .permission 1), .read (.ok 0x5a)] => true
+    | _ => false)
+  let fresh := fun (y : FormLang.Backend.X64.XSt) => ServicePilotLiveDecode.bytes y 0xfffff == 0x5a
+  let regs := fun (y : FormLang.Backend.X64.XSt) => (List.range 16).map y.m.reg
+  let slots := [sp+24,sp+32,sp+40,data,data+2040,0x100000,0x103001,0x11b400]
+  require "reclaim live not stale" (!fresh x && fresh live && pc == 0x11e713 &&
+    live.m.cpl == x.m.cpl && live.m.cr3 == x.m.cr3 && regs live == regs x &&
+    slots.map live.m.mem == slots.map x.m.mem)
+  let start : Gate.S := ⟨pc, ServiceResidentReset.prime live⟩
   let cut := fun (s : Gate.S) (n pc : Nat) => do
     let some t := Reclaim.drive n s | throw (IO.userError s!"reclaim {s.pc} + {n}")
+    require s!"reclaim exterior {t.pc}" (fresh t.cpu)
     require s!"reclaim expected {pc}, got {t.pc}" (t.pc == pc)
     pure t
   let mutate := fun (s : Gate.S) (next : Nat) => do
@@ -1035,6 +1247,34 @@ private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
   let some join := Answer.run 9 done | throw (IO.userError "reset to answer")
   require "reloaded answer" (join.pc == 0x11e80a && join.cpu.r 6 == 3 &&
     join.cpu.r 8 == 0x42 && join.cpu.r 5 == done.cpu.r 5)
+  -- Synthetic caller sentinel at an unaligned table key, not a guest trace.
+  let old := (base.setM 0x103001 poison).m.mem
+  let drive := Resume.drive base false (fun _ => 0) (fun _ => 0) (fun _ => none)
+  let some (.answer c entry) := drive 1 (.reset ⟨7,23,[0xaa]⟩ old pending)
+    | throw (IO.userError "resume reset exit")
+  require "resume stale caller rejected" (!fresh {entry.cpu with m := {entry.cpu.m with mem := old}})
+  require "resume raw caller" (entry.pc == 0x11ea01 && fresh entry.cpu &&
+    old 0xffff8 != entry.cpu.m.mem 0xffff8 && regs entry.cpu == regs done.cpu && done.cpu.m.mem 0x103001 != poison &&
+    entry.cpu.m.mem 0x103001 == poison && entry.cpu.m.mem 0x103008 == done.cpu.m.mem 0x103001 &&
+    entry.cpu.m.mem (data+2040) == 0)
+  let some (.answer io next) := drive 9 (.answer c entry)
+    | throw (IO.userError "resume reset response")
+  require "resume reset answer" (next.pc == join.pc && next.cpu.r 6 == 3 && next.cpu.r 8 == 0x42 &&
+    next.cpu.m.mem 0x103001 == poison && io.reads == 7 && io.rx == 23 && io.sent == [0xaa])
+  require "resume live join" (fresh next.cpu && regs next.cpu == regs join.cpu && next.cpu.r 5 == 15)
+  let some (.answer d pre) := drive 680 (.answer io next)
+    | throw (IO.userError "resume reset scrub")
+  let serial := x.m.mem 0x11b400
+  require "resume reset pending" (pre.pc == 0x11e840 && fresh pre.cpu && pre.cpu.m.mem 0x11b400 == serial &&
+    ServicePilotLiveDecode.bytes next.cpu (owner+270) == 0xa5)
+  let some (.answer e pub) := drive 1 (.answer d pre)
+    | throw (IO.userError "resume reset publication")
+  require "resume reset published" (pub.pc == 0x11e848 && fresh pub.cpu &&
+    pub.cpu.m.mem 0x11b400 == (serial+1)%2^64 && pub.cpu.r 5 == 15 &&
+    pub.cpu.r 6 == 3 && pub.cpu.r 8 == 0x42 && pub.cpu.m.mem 0x103001 == poison &&
+    e.reads == 7 && e.rx == 23 && e.sent == [0xaa] && (drive 1 (.answer e pub)).isNone)
+  for i in [:271] do
+    require "resume reset owner" (ServicePilotLiveDecode.bytes pub.cpu (owner+i) == 0)
   -- Fault injections at scan entry only, not claimed reachable from the guest.
   for i in [0, 127, 255] do
     let dirty := {scan with cpu := scan.cpu.setM (data+8*i) (2^63)}
@@ -1044,6 +1284,605 @@ private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
       (Reclaim.advance refused).isNone)
 
 #print axioms checkReclaim
+
+-- Fixed 64-bit sequential projection only, not hardware timing or C reachability.
+open ServicePilotWirePoll (Status) in
+private def checkEcho (t : Transmit.S) : IO Unit := do
+  let rx := 23
+  let start := Echo.initial (Transmit.machine t) t.reads rx t.sent
+  let owner := start.bp
+  let ack := (t.sent.drop 2).take 17
+  let data : Status := fun i => if i < rx then 0xff else ack[i-rx]?.getD 0xff
+  let ready : Status := fun i => if i < t.reads then 3 else 1
+  let cut := fun st d n (s : Echo.S) => do
+    let some u := Echo.run st d n s | throw (IO.userError s!"ACK stopped from {s.pc} +{n}")
+    pure u
+  let terminal := fun (s : Echo.S) pc polls bytes => do
+    require s!"ACK {pc}/{polls}/{bytes} got {s.pc}/{s.reads}/{s.rx}" (s.pc == pc &&
+      s.reads == t.reads + polls && s.rx == rx + bytes && s.sent == t.sent &&
+      (pc != 0x11e77c || s.mask == start.mask) &&
+      s.sp == 0x11af90 && s.bp == owner && s.r12 == 0x3f8 && (Echo.step ready data s).isNone)
+  let success := fun (s : Echo.S) quiet => do
+    terminal s (if owner == 0 then 0x11eb05 else 0x11e541) (17+quiet) 17
+    let m := s.base.m.mem
+    require "ACK mask and spills" (s.mask == (if owner == 0 then 0 else 2) &&
+      m 0x11af88 == 0x11eadd && m 0x11af70 == owner && m 0x11af78 == 0x3f8)
+    require "ACK packed fields" (m 0x11afd0 == start.base.m.mem 0x11b408 &&
+      m 0x11afd8 == start.base.m.mem 0x11b400 &&
+      m 0x11afc8 == 0xa5a5a5a500a5a5a5 + owner*2^24)
+  -- Resume inside the first call with its actual return address on the stack.
+  let called ← cut ready data 120 start
+  require "ACK call" (called.pc == 0x11e0c0 && called.sp == 0x11af88 &&
+    called.base.m.mem 0x11af88 == 0x11eab2)
+  success (← cut ready data 164 called) 0
+  -- One quiet inline poll, two on the first helper byte and one on the owner.
+  let delayed : Status := fun i => if [0,9,10,19].contains (i-t.reads) then 0 else ready i
+  success (← cut delayed data (284+4*8+2*3) start) 4
+  for (offset,n,bytes) in [(0,117,8),(8,243,16),(16,278,17)] do
+    let wrong := fun i => if i == rx+offset then data i ^^^ 1 else data i
+    terminal (← cut ready wrong n start) 0x11e77c bytes bytes
+  for (bytes,n) in [(0,5),(8,129),(16,256)] do
+    let poll ← cut ready data n start
+    for err in [2,0x11] do
+      terminal (← cut (fun _ => err) data (if bytes == 0 then 4 else 10) poll)
+        0x11e77c (bytes+1) bytes
+    -- Reach DEC through the quiet path, then substitute the last remaining try.
+    let dec ← cut (fun _ => 0) data (if bytes == 0 then 5 else 8) poll
+    terminal (← cut ready data (if bytes == 0 then 2 else 9) {dec with cx := 1})
+      0x11e77c (bytes+1) bytes
+  let mut s := start
+  for n in [0:284] do
+    require s!"ACK permit at {n}" (s.mask ==
+      (if n < 283 then start.mask else if owner == 0 then 0 else 2))
+    if [0,5,15,115,119,120,129,137,237,241,246,276,282,283].contains n then
+      let bad := ServiceResidentPacked.store s.base s.pc 0xff
+      require s!"ACK mutation {s.pc}" (Echo.step ready data {s with base := bad}).isNone
+    s ← cut ready data 1 s
+  success s 0
+
+#print axioms checkEcho
+
+-- Fixed 64-bit synthetic projection from the drained caller, not C or hardware reachability.
+private def checkNotify (u : FormLang.Backend.X64.XSt) (reads rx : Nat) (sent : List UInt8) : IO Unit := do
+  let s := Notify.entry u reads rx sent
+  let count := u.m.mem 0x11b400
+  let bytes := "NEXT".toUTF8.toList ++ FormLang.Sys.KResident.putLE 8 count
+  let ready : ServicePilotWirePoll.Status := fun _ => 0x21
+  let cut := fun st n (v : Enroll.S) => do
+    let some t := Notify.run st n v | throw (IO.userError s!"NEXT stopped {v.pc}+{n}")
+    pure t
+  let finish := fun st n polls (v : Enroll.S) (out : List UInt8) => do
+    let t ← cut st n v
+    require s!"NEXT success {n}" (t.pc == 0x11e428 && t.cx == 1 && t.bp == 0x11afce &&
+      t.reads == reads+polls && t.rx == rx && t.sent == sent ++ out && (Notify.step st t).isNone)
+    pure t
+  let t ← finish ready 173 12 s bytes
+  let some low := Mask.run ready (fun i => if i == rx then 1 else 0xff) 9 t
+    | throw (IO.userError "NEXT mask resume")
+  require "NEXT mask IN" (low.pc == 0x11e497 && low.ax.toUInt8 == 1 && low.rx == rx+1 &&
+    low.reads == reads+13 && low.sent == t.sent)
+  for i in [0,7] do
+    let inject := fun b j => if j == reads+i then b else ready j
+    let _ ← finish (inject 0) 181 13 s bytes
+    let poll ← cut ready (3+14*i+(if i == 0 then 0 else 1)) s
+    require "NEXT poll" (poll.pc == (if i == 0 then 0x11eb45 else 0x11ebe5) && poll.di == 1000000)
+    let refused ← cut (inject 0x23) 5 poll
+    let exhausted ← cut (fun _ => 0) 8 {poll with di := 1}
+    for v in [refused,exhausted] do
+      require s!"NEXT refusal {i}" (v.pc == 0x11e450 && v.cx == 0 && v.reads == reads+i+1 &&
+        v.rx == rx && v.sent == sent ++ bytes.take i && (Notify.step ready v).isNone)
+  for bad in [{s with bx := 0}, {s with r12 := 0},
+      {s with base := ServiceResidentPacked.store u 0x11ebe5 0xff}] do
+    require "NEXT opcode/port" (Notify.run ready 173 bad).isNone
+  let changed := ServiceResidentPacked.store u 0x1007d3 0x21
+  let _ ← finish ready 173 12 {s with base := changed} (0x21 :: bytes.drop 1)
+
+#print axioms checkNotify
+
+private def checkAdvance (z : Echo.S) (start : Advance.State)
+    (drive : Nat → Advance.Phase → Option Advance.Phase) : IO Unit := do
+  let idle := z.bp == 0
+  let calls := if idle then 4 else 3
+  let ret := if idle then 0x11eb19 else 0x11e550
+  let probes := if idle then 16 else 2
+  let cut := fun n (s : Advance.State) => do
+    let some (.scan a t) := drive n (.scan z s) | throw (IO.userError s!"advance stopped +{n}")
+    require "advance retained ACK" (a.reads == z.reads && a.rx == z.rx && a.sent == z.sent)
+    pure t
+  let entry ← cut calls start
+  let .native 0 x := entry | throw (IO.userError "advance CALL")
+  require "advance frame" (x.r 4 == 0x11af88 && x.m.mem (x.r 4) == ret &&
+    x.r 13 == z.mask && x.r 14 == 0 && x.r 6 == 64 && x.r 7 == 16)
+  let pending ← cut (22+16*probes) entry
+  let .native _ y := pending | throw (IO.userError "advance RET pending")
+  require "advance stack" (y.r 4 == x.r 4 && y.m.mem (y.r 4) == ret)
+  let resumed ← cut 1 pending
+  require "advance RET" (resumed.cpu.r 4 == z.sp && match resumed with
+    | .caller s => idle && s.pc == ret
+    | .gate s => !idle && s.pc == ret && s.cpu.m.mem 0x600420 == 1
+    | _ => false)
+  let elapsed := 773 + calls + (22+16*probes) + 1
+  let total := if idle then 1059 else 848
+  let mut before := resumed
+  for _ in [elapsed:total-1] do
+    before ← cut 1 before
+    require "advance not final" (match before with
+      | .caller s => idle && s.pc != 0x11eb26
+      | .gate s => !idle && s.pc != 0x11e5ad && s.cpu.m.mem 0x600420 == 1
+      | _ => false)
+  let done ← cut 1 before
+  let u := done.cpu
+  require "advance terminal" ((drive 1 (.scan z done)).isNone && (Advance.run 1 done).isNone && u.r 4 == z.sp &&
+    u.r 13 == z.mask && u.m.mem 0x11af98 == (if idle then 0xabcdef1200000000 else 0xabcdef12ffffffff) &&
+    u.m.mem 0x11b400 == start.cpu.m.mem 0x11b400 && match done with
+    | .caller s => idle && s.pc == 0x11eb26 && u.r 1 == 0 && u.r 0 == 0 && u.zf
+    | .gate s => !idle && s.pc == 0x11e5ad && u.r 5 == 1 && u.m.mem 0x6001e0 == 68 &&
+        u.m.mem 0x600420 == 0
+    | _ => false)
+  if idle then checkNotify u z.reads z.rx z.sent
+  for pc in [z.pc, ret-5, 0x11ec40, if idle then ret+4 else ret] do
+    let bad := ServiceResidentPacked.store z.base pc 0xff
+    require s!"advance mutation {pc}" (Advance.run (if idle then 286 else 75)
+      (Advance.start {z with base := bad})).isNone
+
+#print axioms checkAdvance
+
+-- Synthetic fixed 64-bit projection. Continue the live reader without resetting its frame.
+open ServicePilotWirePoll (Status) in
+private def checkRenew (v : FormLang.Backend.X64.XSt) (ready data : Status) (t : Enroll.S) : IO Unit := do
+  let bytes := fun (mask i : Nat) => if i == 40 then mask.toUInt8 else
+    if i == 41 then (mask/256).toUInt8 else data i
+  let run := fun st mask => Renew.drive v false st (bytes mask) (fun _ => none)
+  let start := Notify.post (.active t)
+  let count := v.m.mem 0x11b400
+  let some (.shared (.wire (.post (.active pre)))) := run ready 0 216 start
+    | throw (IO.userError "renew DONE")
+  require "renew before RET" (count != 0 && pre.pc == 0x11e47a && pre.sp == 0x11b018)
+  let finish := fun st mask n s reads rx ax out => do
+    let some (.shared (.wire (.post (.scrub r w)))) := run st mask n s
+      | throw (IO.userError "renew RET")
+    require "renew result" (r.pc == 0x1003da && w.pc == r.pc && r.sp == 0x11b020 &&
+      r.ax == ax && r.reads == reads && r.rx == rx && r.sent == t.sent ++ out &&
+      r.base.m.mem 0x11b400 == count)
+  finish ready 0 1 (Notify.post (.active pre)) 85 42 1 (FormLang.Sys.KResident.done count)
+  -- Authorization uses the original enabled mask, not just the low byte.
+  require "renew live permissions" (t.r15 == v.r 15 && t.r15 == 0x8001)
+  let late := fun i => if i == 72 then 0x20 else ready i
+  for (mask,delay) in [(1,false),(0x8001,false),(0x8001,true)] do
+    let take := run (if delay then late else ready) mask
+    let some (.shared (.wire (.post (.active pre)))) := take (if delay then 46 else 35) start
+      | throw (IO.userError "renew permit cut")
+    let some (.shared (.wire (.post (.active q)))) := take 1 (Notify.post (.active pre))
+      | throw (IO.userError "renew permit resume")
+    require s!"renew permit {mask}/{delay}" (pre.pc == 0x11e4ba && q.pc == 0x11e4c0 &&
+      q.cx == 0 && q.bx == 0x3fd && q.r12 == 0x3f8 && q.sp == t.sp && q.r15 == t.r15 &&
+      q.bp == mask && q.base.r 13 == mask && q.base.m.mem 0x11b400 == count &&
+      q.reads == (if delay then 74 else 73) && q.rx == 42 && q.sent == t.sent &&
+      (take 1 (Notify.post (.active q))).isNone)
+  -- One forbidden owner refuses the entire set, even after a retry.
+  for mask in [2,0x8003,0xc001,0xffff] do
+    finish ready mask 45 start 73 42 0 []
+  finish late 0xc001 56 start 74 42 0 []
+  finish (fun i => if i == 72 then 0x23 else ready i) 0 29 start 73 41 0 []
+  let quiet := run (fun i => if i == 71 then 0x20 else ready i) 0
+  require "renew missing IRQ" ((quiet 11 start).isSome && (quiet 12 start).isNone)
+  let bad := {t with base := ServiceResidentPacked.store t.base t.pc 0xff}
+  require "renew fetch" (run ready 0 1 (Notify.post (.active bad))).isNone
+  let some (.shared (.wire (.post (.active u)))) := run ready 0x8000 36 start
+    | throw (IO.userError "renew selection")
+  let some z := Submit.run ready (bytes 0x8000) (3+15*7) u | throw (IO.userError "renew search")
+  require "renew row 15" (u.pc == 0x11e4c0 && u.bp == 0x8000 && z.pc == 0x11e4ce &&
+    z.r9 == 15 && z.reads == 73 && z.rx == 42 && z.sent == t.sent)
+
+#print axioms checkRenew
+
+private def checkJoined (call v : Enroll.S)
+    (drive : Nat → Repeat.Phase → Option Repeat.Phase) : IO Unit := do
+  let same := fun (c : Repeat.Channels) => c.reads == v.reads && c.rx == v.rx && c.sent == v.sent
+  let some (.scan c (.native 0 x)) := drive 1 (Repeat.latch (.read (.active call)))
+    | throw (IO.userError "joined CALL")
+  require "joined entry" (same c && x.r 4 == v.sp && x.m.mem v.sp == 0x11e550)
+  let bad := {call with base := ServiceResidentPacked.store call.base call.pc 0xff}
+  require "joined CALL fetch" (drive 1 (Repeat.latch (.read (.active bad)))).isNone
+  let charge := Packet.charge ⟨15,[0x73]⟩
+  let some (.issue io t) := drive (280 + charge + 2) (Repeat.enter v)
+    | throw (IO.userError "joined issue")
+  require "joined short packet" (charge == 15 && same io && t.pc == 0x11e80a &&
+    t.cpu.r 5 == 15 && t.cpu.r 6 == 0 && t.cpu.r 8 == 0 &&
+    (drive 1 (.issue io t)).isNone)
+  -- Synthetic exhaustion: change only the serial before the scan.
+  let full := {v with base := v.base.setM 0x11b400 (2^64-1)}
+  let some (.failed (.fault i r out g)) := drive 282 (Repeat.enter full)
+    | throw (IO.userError "joined fault")
+  require "joined no guest" (same ⟨i,r,out⟩ && g.pc == 0x11e77c && g.cpu.r 5 == 15 &&
+    g.cpu.m.mem 0x11b400 == 2^64-1 &&
+    [0x11b8f0,0x11b8f8].all fun a => g.cpu.m.mem a == v.base.m.mem a)
+  let broken := {g with cpu := ServiceResidentPacked.store g.cpu g.pc 0xff}
+  require "joined fault target fetch" (drive 1 (.failed (.fault i r out broken))).isNone
+  let some (.failed (.post (.scrub s w))) := drive 11 (.failed (.fault i r out g))
+    | throw (IO.userError "joined RET")
+  require "joined failure return" (s.pc == 0x1003da && w.pc == s.pc && s.ax == 0 &&
+    s.sp == 0x11b020 && same ⟨s.reads,s.rx,s.sent⟩)
+
+#print axioms checkJoined
+
+-- Fixed projection from the actual refill CALL, not a new scheduler installation.
+private def checkRepeat (y v : Enroll.S) : IO Unit := do
+  let x := Submit.translated (Enroll.machine y) (Enroll.machine v)
+  let flag := 0x600400 + 32*15
+  let probes := 15
+  let ticks := 40 + 16*probes
+  require "repeat input" (x.m.mem 0x6001e0 == 64 && x.m.mem flag == 1 && x.m.mem 0x600400 == 1)
+  let some (.gate pre) := Advance.run (ticks-1) (.native 0 x)
+    | throw (IO.userError "repeat before clear")
+  require "repeat pending" (pre.pc == 0x11e5a1 && pre.cpu.m.mem flag == 1)
+  let some (.gate guardState) := Advance.run 1 (.gate pre)
+    | throw (IO.userError "repeat clear")
+  let u := guardState.cpu
+  require "repeat selection" (guardState.pc == 0x11e5ad && u.r 5 == 15 && u.r 4 == y.sp &&
+    u.m.mem 0x6001e0 == 124 && u.m.mem flag == 0 && u.m.mem 0x600400 == 1 &&
+    (Advance.run 1 (.gate guardState)).isNone)
+  -- Native fetch uses the fixed program. Its byte check is at the CALL boundary.
+  let unlinked := ServiceResidentPacked.store (Enroll.machine y) 0x11ec40 0xff
+  require "repeat link mutation" (Advance.run 3 (.caller ⟨y.pc,unlinked⟩)).isNone
+  let badClear := ServiceResidentPacked.store x 0x11e5a1 0xff
+  require "repeat clear mutation" (Advance.run ticks (.native 0 badClear)).isNone
+  for exhausted in [false,true] do
+    let start := if exhausted then u.setM 0x11b400 (2^64-1) else u
+    let some t := Packet.run 2 (Packet.entry start) | throw (IO.userError "repeat sequence")
+    require "repeat branch" (t.pc == (if exhausted then 0x11e77c else 0x11e5bb) &&
+      t.cpu.m.mem 0x11b400 == start.m.mem 0x11b400 && t.cpu.r 4 == y.sp)
+    for pc in [0x11e5ad,0x11e5b5] do
+      let bad := ServiceResidentPacked.store start pc 0xff
+      require s!"repeat guard mutation {pc}" (Packet.run 2 (Packet.entry bad)).isNone
+    for a in [0x11b400,0x11b408,0x117018,0x11af88,0x11af90,0x11b018] ++
+        (List.range 32).map (fun i => 0x11b800+8*i) ++
+        (List.range 542).map (fun i => 0x11c100+8*i) do
+      require s!"repeat RAM {a}" (u.m.mem a == x.m.mem a && t.cpu.m.mem a == start.m.mem a)
+
+#print axioms checkRepeat
+
+-- Synthetic continuation only. Fork the reached reader, not the writer or the ACK.
+open ServicePilotWirePoll (Status) in
+private def checkRoundtrip (origin cpu : FormLang.Backend.X64.XSt) (ready data : Status)
+    (reads rx : Nat) (sent : List UInt8) : IO Unit := do
+  let count := cpu.m.mem 0x11b400
+  let out := sent ++ Notify.payload count
+  let retained := fun (s : Enroll.S) => s.base.m.mem 0x11b400 == count &&
+    (List.range 32).all fun i => s.base.m.mem (0x11b800+8*i) == cpu.m.mem (0x11b800+8*i)
+  let tape := fun (tail : List UInt8) (i : Nat) =>
+    if i < rx then data i else tail[i-rx]?.getD 0xff
+  let stop := Renew.drive origin false ready (tape [0,0]) (fun _ => none)
+  let b := Notify.entry cpu reads rx sent
+  let bad := {b with base := ServiceResidentPacked.store b.base b.pc 0xff}
+  require "roundtrip NEXT fetch" (stop 1 (.send bad)).isNone
+  let some (.shared (.wire (.post (.active t)))) := stop 173 (.send b)
+    | throw (IO.userError "roundtrip NEXT")
+  require "roundtrip reader" (t.pc == 0x11e428 && t.reads == reads+12 && t.rx == rx &&
+    t.sent == out && t.r15 == 0x8001 && retained t)
+  let start := Notify.post (.active t)
+  let some (.shared (.wire (.post (.active pre)))) := stop 216 start
+    | throw (IO.userError "roundtrip DONE")
+  require "roundtrip before RET" (pre.pc == 0x11e47a && pre.sp == 0x11b018)
+  let some (.shared (.wire (.post (.scrub r w)))) := stop 1 (Notify.post (.active pre))
+    | throw (IO.userError "roundtrip RET")
+  require "roundtrip STOP" (r.pc == 0x1003da && w.pc == r.pc && r.sp == 0x11b020 &&
+    r.ax == 1 && r.reads == reads+26 && r.rx == rx+2 && retained r &&
+    r.sent == out ++ FormLang.Sys.KResident.done count)
+  let refill := Refill.drive origin false ready (tape [1,128,0,0,1,0,0x73]) (fun _ => none)
+  let some (.read (.active q)) := refill 36 (Refill.latch start)
+    | throw (IO.userError "roundtrip permission")
+  require "roundtrip enabled" (q.pc == 0x11e4c0 && q.bp == t.r15 && q.rx == rx+2 &&
+    q.reads == reads+14 && q.sent == out)
+  let some (.read (.active u)) := refill 204 (.read (.active q))
+    | throw (IO.userError "roundtrip packet")
+  let byte := Prime.image u.base.m.mem
+  let last := ServiceResidentPacked.base 15
+  require "roundtrip CALL" (u.pc == 0x11ec40 && u.sp == 0x11af88 &&
+    u.base.m.mem u.sp == 0x11e550 && u.di == 16 && u.si == 64 && u.bp == t.r15 &&
+    u.reads == reads+19 && u.rx == rx+7 && u.sent == out && retained u &&
+    byte 0x11c100 == 1 && u.base.m.mem 0x600400 == 1 && u.base.m.mem 0x6005e0 == 1 &&
+    byte last == 1 && byte (last+1) == 1 && byte (last+2) == 0 && byte (last+3) == 0x73)
+
+#print axioms checkRoundtrip
+
+-- Fixed two-owner projection. Continue the accepted machine, including its live stack.
+open ServicePilotWirePoll (Status) in
+private def checkCirculate (origin : FormLang.Backend.X64.XSt) (v : Enroll.S)
+    (accepted : Echo.S) (ready ack : Status) : IO Unit := do
+  let some (.gate g) := Advance.run 59 (Advance.start accepted)
+    | throw (IO.userError "circulate scan")
+  let io : Repeat.Channels := ⟨accepted.reads,accepted.rx,accepted.sent⟩
+  let drive := Resume.drive origin false ready ack (fun _ => none)
+  let bad := {g with cpu := ServiceResidentPacked.store g.cpu g.pc 0xff}
+  require "circulate owner" (g.pc == 0x11e5ad && g.cpu.r 5 == 0 && Packet.count g.cpu 0 == 0 &&
+    (drive 1 (.prior (.issue io bad))).isNone)
+  let some (.answer c a) := drive 17 (.prior (.issue io g))
+    | throw (IO.userError "circulate bypass")
+  let serial := v.base.m.mem 0x11b400
+  require "circulate reject" (a.pc == 0x11e80a && a.cpu.r 5 == 0 && a.cpu.m.mem 0x11b400 == serial+1)
+  let some (.answer e z) := drive 681 (.answer c a)
+    | throw (IO.userError "circulate publish")
+  let stable := fun (x : FormLang.Backend.X64.XSt) => x.m.mem 0x11b400 == serial+2 &&
+    x.m.mem 0x600400 == 0 && x.m.mem 0x6005e0 == 0 &&
+    (List.range 32).all fun i => x.m.mem (0x11b800+8*i) == v.base.m.mem (0x11b800+8*i)
+  require "circulate published" (z.pc == 0x11e848 && stable z.cpu && e.reads == io.reads &&
+    e.rx == io.rx && e.sent == io.sent)
+  for owner in [0,15] do
+    let p := ServiceResidentPacked.base owner
+    for i in [:271] do
+      require "circulate sanitized" (Prime.image z.cpu.m.mem (p+i) == 0)
+  let ticket := Answer.ticket z.cpu
+  let data : Status := fun i => if i < e.rx then ack i else ticket[i-e.rx]?.getD 0xff
+  let wire := fun d n => Resume.wire origin false ready d (fun _ => none) n (.answer e z)
+  let out := io.sent ++ Answer.record z.cpu
+  let some (.ack done) := wire data 773 | throw (IO.userError "circulate ACK")
+  require "circulate reply" (done.pc == 0x11eb05 && done.reads == io.reads+52 &&
+    done.rx == io.rx+17 && done.sent == out)
+  let some (.caller next) := Advance.run 286 (Advance.start done)
+    | throw (IO.userError "circulate miss")
+  require "circulate NEXT" (next.pc == 0x11eb26 && next.cpu.zf && stable next.cpu)
+  checkRoundtrip origin next.cpu ready data done.reads done.rx done.sent
+  let wrong := fun i => if i == e.rx+16 then data i ^^^ 1 else data i
+  let some (.fault reads rx sent f) := wire wrong (489+278)
+    | throw (IO.userError "circulate wrong ACK")
+  require "circulate refusal without NEXT" (f.pc == 0x11e77c && reads == done.reads &&
+    rx == done.rx && sent == out && stable f.cpu)
+
+#print axioms checkCirculate
+
+open ServicePilotWirePoll (Status) in
+private def checkResume (origin : FormLang.Backend.X64.XSt) (v : Enroll.S)
+    (drive : Nat → Resume.Phase → Option Resume.Phase) : IO Unit := do
+  let same := fun (c : Repeat.Channels) => c.reads == v.reads && c.rx == v.rx && c.sent == v.sent
+  let put := ServiceResidentPacked.store
+  let corrupt := fun (s : Gate.S) => {s with cpu := put s.cpu s.pc 0xff}
+  let p := ServiceResidentPacked.base 15
+  let serial := v.base.m.mem 0x11b400
+  let some (.answer c a) := drive (280+15+2) (Resume.latch (Repeat.enter v))
+    | throw (IO.userError "resume short")
+  require "resume reject" (same c && a.pc == 0x11e80a && a.cpu.r 5 == 15 &&
+    a.cpu.r 6 == 0 && a.cpu.r 8 == 0 && a.cpu.m.mem 0x11b400 == serial &&
+    (drive 1 (.answer c (corrupt a))).isNone)
+  let some (.answer d b) := drive 680 (.answer c a) | throw (IO.userError "resume scrub")
+  require "resume before publish" (same d && b.cpu.m.mem 0x11b400 == serial &&
+    (drive 1 (.answer d (corrupt b))).isNone)
+  let some (.answer e z) := drive 1 (.answer d b) | throw (IO.userError "resume publish")
+  let byte := Prime.image z.cpu.m.mem
+  require "resume published" (same e && z.pc == 0x11e848 && z.cpu.m.mem 0x11b400 == serial+1 &&
+    (drive 1 (.answer e z)).isNone && z.cpu.m.mem 0x600400 == 1 && z.cpu.m.mem 0x6005e0 == 0 &&
+    [p-1,p+271,0x11c100,0x11c101,0x11c102].all fun i => byte i == Prime.image v.base.m.mem i)
+  for i in [:271] do
+    require "resume owner clear" (byte (p+i) == 0)
+  let ticket := Answer.ticket z.cpu
+  let ready : Status := fun i => if i < e.reads then 0x22 else 0x21
+  let ack : Status := fun i => if i < e.rx then 0xff else ticket[i-e.rx]?.getD 0xff
+  let wire := fun st => Resume.wire origin false st ack (fun _ => none)
+  require "resume not published" ((wire ready 0 (.answer d b)).isNone)
+  let some (.ack accepted) := wire ready 773 (.answer e z)
+    | throw (IO.userError "resume ACK")
+  require "resume reply" (ticket.length == 17 && accepted.reads == e.reads+52 &&
+    accepted.rx == e.rx+17 && accepted.sent == e.sent ++ Answer.record z.cpu &&
+    (accepted.pc == 0x11eb05 || accepted.pc == 0x11e541))
+  if v.reads == 78 then checkCirculate origin v accepted ready ack
+  let some (.fault reads rx sent g) := wire (fun _ => 0x22) 8 (.answer e z)
+    | throw (IO.userError "resume line error")
+  require "resume TX fault" (g.pc == 0x11e77c && reads == e.reads+1 && rx == e.rx && sent == e.sent)
+  -- Synthetic ticket, three-byte body and credit before the same scan. Stop at guest entry.
+  let frame : List UInt8 := [15,0,7,0,0,0,0,0,0,0,0,0xe5,3,0,0xff,0x82,5]
+  let mut x := (v.base.setM 0x11b8f0 7).setM 0x11b8f8 17
+  for i in [:frame.length] do
+    x := put x (p+1+i) frame[i]!
+  let enter := fun base => Resume.latch (Repeat.enter {v with base})
+  let some (.answer h cancel) := drive (280+27+80) (enter (put x (p+11) 1))
+    | throw (IO.userError "resume cancel")
+  require "resume cancelled" (same h && cancel.pc == 0x11e80a && cancel.cpu.r 6 == 1 &&
+    cancel.cpu.m.mem 0x11b8f0 == 8 && cancel.cpu.m.mem 0x11b8f8 == 17)
+  let some (.stage f call) := drive (280+27+83+27) (enter x)
+    | throw (IO.userError "resume paid")
+  require "resume CALL" (same f && call.pc == 0x11e70e && (drive 1 (.stage f (corrupt call))).isNone)
+  let some (.stage g t) := drive 1 (.stage f call) | throw (IO.userError "resume guest")
+  let y := t.cpu
+  require "resume guest entry" (same g && t.pc == 0x10040f && (drive 1 (.stage g t)).isNone &&
+    y.r 4 == 0x11af88 && y.m.mem 0x11af88 == 0x11e713 && y.r 7 == 0xe5 &&
+    y.r 6 == 0x11b900/8 && y.r 1 == 3 && y.r 2 == 3 && y.m.mem 0x11afa8 == 0x11b900/8 &&
+    y.m.mem 0x11afb0 == x.m.mem 0x11afb0 % 2^56 && y.m.mem 0x11afb8 == 0 &&
+    y.m.mem 0x11b8f0 == 8 && y.m.mem 0x11b8f8 == 14 && y.m.mem 0x11b400 == serial &&
+    y.m.mem 0x11c100 == x.m.mem 0x11c100)
+  for i in [:3] do
+    require "resume staged payload" (y.m.mem (0x11b900+8*i) == payload i)
+
+#print axioms checkResume
+
+-- Synthetic linked frame only. Row 15 still has the dirty fixture sentinel.
+open ServicePilotWirePoll (Status) in
+private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (prior : List UInt8) : IO Unit := do
+  -- Answer cleared only row 0. Mark row 15 free before starting the reply clock.
+  let v := ServiceResidentPacked.store v (0x11c100 + 15*271) 0
+  let tail : List UInt8 := [1,128,0,0,1,0,0x73]
+  let d : Status := fun i => if i < 40 then data i else tail[i-40]?.getD 0xff
+  let drive := fun st => Refill.drive v false st d (fun _ => none)
+  let some (.read (.active t)) := drive ready 1268 (Refill.latch (Notify.beginAt v 7 23 prior))
+    | throw (IO.userError "refill latch")
+  let sent := prior ++ (List.range 35).map (fun i => data (23+i)) ++ Notify.payload (v.m.mem 0x11b400)
+  let retained := fun (s : Enroll.S) => s.sent == sent && s.r15 == v.r 15 &&
+    [0x11b800,0x11b808,0x11b400,0x6001e0,0x117018].all fun a => s.base.m.mem a == v.m.mem a
+  require "refill permission" (t.pc == 0x11e4c0 && t.bp == 0x8001 && t.r15 == 0x8001 &&
+    t.reads == 73 && t.rx == 42 && retained t)
+  let last := 0x11c100 + 15*271
+  let flag := 0x600400 + 15*32
+  let byte := fun (s : Enroll.S) => Prime.image s.base.m.mem
+  let empty := fun (s : Enroll.S) => byte s 0x11c100 == 1 && byte s 0x11c101 == 0 &&
+    byte s 0x11c102 == 0 && s.base.m.mem 0x600400 == 1
+  let pending := fun (s : Enroll.S) => byte s last == 0 && s.base.m.mem flag == 0
+  for delay in [0,1] do
+    let st : Status := fun i => if delay == 1 && i == t.reads then 0x20 else ready i
+    let run := drive st
+    let cut := fun (s : Enroll.S) (n pc : Nat) => do
+      let some (.read (.active u)) := run n (.read (.active s)) | throw (IO.userError s!"refill to {pc}")
+      require s!"refill cut {pc}/{delay}" (u.pc == pc && retained u && empty u &&
+        u.reads == 78+delay && u.rx == 47)
+      pure u
+    let mov ← cut t (189+8*delay) 0x11e50d
+    require "refill before MOV" (pending mov && mov.ax.toUInt8 == 0x73 && byte mov (last+3) == 0xa5)
+    let bad := {mov with base := ServiceResidentPacked.store mov.base mov.pc 0xff}
+    require "refill fetch" (run 1 (.read (.active bad))).isNone
+    let tag ← cut mov 4 0x11e51e
+    require "refill payload" (pending tag && byte tag (last+3) == 0x73)
+    let gp ← cut tag 1 0x11e522
+    require "refill tag" (byte gp last == 1 && gp.base.m.mem flag == 0)
+    let y ← cut gp 7 0x11e541
+    let call ← cut y 2 0x11e54b
+    require "refill flag" (call.sp == t.sp && call.base.m.mem flag == 1)
+    let u ← cut call 1 0x11ec40
+    require "refill CALL" (u.sp == 0x11af88 && u.base.m.mem u.sp == 0x11e550 &&
+      u.di == 16 && u.si == 64 && u.base.r 14 == 0 && u.bp == 0x8001 &&
+      byte u last == 1 && byte u (last+1) == 1 && byte u (last+2) == 0 &&
+      byte u (last+3) == 0x73 && u.base.m.mem flag == 1 && (run 1 (.read (.active u))).isNone)
+    checkResume v u (Resume.drive v false st d (fun _ => none))
+    checkRepeat y u
+    checkJoined call u (Repeat.drive v false st d (fun _ => none))
+  -- Error polling the high length byte of row 15, after publishing row 0.
+  let fail := drive (fun i => if i == 76 then 0x23 else ready i)
+  let intact := fun (s : Enroll.S) => empty s && pending s && s.reads == 77 && s.rx == 45 &&
+    s.sent == sent && byte s (last+1) == 1 && byte s (last+2) == 0xa5
+  let some (.read (.active r)) := fail (3+41+14*7+6+11+5) (.read (.active t))
+    | throw (IO.userError "refill late error")
+  require "refill failed read" (r.pc == 0x11e450 && retained r && intact r)
+  let some (.read (.scrub z w)) := fail 9 (.read (.active r)) | throw (IO.userError "refill return")
+  require "refill scrub entry" (z.pc == 0x1003da && w.pc == z.pc && z.sp == 0x11b020 &&
+    z.ax == 0 && intact z)
+
+#print axioms checkRefill
+
+-- Synthetic caller frame, fixed 64-bit sequential projection only. No reachability claim.
+open ServicePilotWirePoll (Status) in
+private def checkRefusal (v : FormLang.Backend.X64.XSt) (prior reply : List UInt8) : IO Unit := do
+  let v := (v.set 14 0).setM 0x11b018 0x1003da
+  let owner := v.r 5
+  let v := if owner == 0 then v.set 15 0x8001 else v
+  let mut v := (v.setM 0x6001e0 (64+4*owner)).setM 0x11af98 0xabcdef12ffffffff
+  for i in [0:16] do
+    v := v.setM (0x600218+32*i) (64+4*((i+1)%16))
+    v := v.setM (0x600400+32*i) (if owner == 15 && i == 1 then 1 else 0)
+  let start := Advance.beginAt v 7 23 prior
+  let ready : Status := fun _ => 0x21
+  let data : Status := fun i => if i < 23 then 0xff else reply[i-23]?.getD 0xff
+  let run := fun st d => Refusal.run v false st d (fun _ => none)
+  let drive := fun st d => Advance.drive v false st d (fun _ => none)
+  let some (.wire pre) := drive ready data 772 start | throw (IO.userError "early scan")
+  let some (.scan a entry) := drive ready data 1 (.wire pre) | throw (IO.userError "refusal ACK")
+  require "refusal ACK terminal" (a.pc == (if owner == 0 then 0x11eb05 else 0x11e541) &&
+    a.mask == (if owner == 0 then 0 else 2) && a.reads == 59 && a.rx == 40 &&
+    a.sent == prior ++ reply && (run ready data 1 (.ack a)).isNone)
+  checkAdvance a entry (drive ready data)
+  -- One clock starting before the reply. No reinstallation of the ACK
+  -- CPU, selector arguments or poll cursors at the writer boundary.
+  let cycle := fun st => Notify.drive v false st data (fun _ => none)
+  let beginAt := Notify.beginAt v 7 23 prior
+  if owner == 0 then
+    let renew := Renew.drive v false ready data (fun _ => none)
+    let some (.send b) := renew 1059 beginAt | throw (IO.userError "NEXT handoff")
+    require "NEXT cursor" (b.pc == 0x11eb26 && b.reads == 59 && b.rx == 40 && b.sent == prior ++ reply)
+    let some (.shared (.wire (.post (.active t)))) := renew 173 (.send b) | throw (IO.userError "NEXT joined")
+    require "NEXT reader" (t.pc == 0x11e428 && t.reads == 71 && t.rx == b.rx &&
+      t.sent == b.sent ++ Notify.payload (v.m.mem 0x11b400) && (cycle ready 1 (.send t)).isNone)
+    checkRenew v ready data t
+    checkRefill v ready data prior
+    for i in [0,11] do
+      let fail : Status := fun q => if q == 59+i then 0x23 else ready q
+      let steps := 8 + 14*i + (if i < 4 then 0 else 1)
+      let some (.shared (.wire (.post (.active r)))) := cycle fail steps (.send b)
+        | throw (IO.userError "NEXT error edge")
+      require "NEXT direct return" (r.pc == 0x11e450 && r.cx == 0 && r.reads == 60+i &&
+        r.rx == 40 && r.sent == b.sent ++ (Notify.payload (v.m.mem 0x11b400)).take i)
+      let some (.shared (.wire (.post (.scrub s w)))) := cycle ready 9 (Notify.post (.active r))
+        | throw (IO.userError "NEXT recovery")
+      require "NEXT retained through RET" (s.pc == 0x1003da && s.pc == w.pc && s.ax == 0 &&
+        s.sp == 0x11b020 && s.reads == r.reads && s.rx == r.rx && s.sent == r.sent)
+  else
+    let some (.shared (.scan z (.gate g))) := cycle ready 848 beginAt
+      | throw (IO.userError "NEXT must skip a pending batch")
+    require "NEXT skipped" (g.pc == 0x11e5ad && z.reads == 59 && z.rx == 40 && z.sent == prior ++ reply)
+  for late in [false,true] do
+    let st := fun i => if !late && i == 7 then 0x22 else ready i
+    let d := fun i => if late && i == 39 then data i ^^^ 1 else data i
+    let cut := fun n s => drive st d n (.wire s)
+    let some (.wire (.fault i r out g)) := drive st d (if late then 489+278 else 8) start
+      | throw (IO.userError "refusal fault")
+    require "refusal prefix" (g.pc == 0x11e77c && g.cpu.r 13 == v.r 13 &&
+      i == (if late then 59 else 8) && r == (if late then 40 else 23) &&
+      out == (if late then prior ++ reply else prior))
+    let some (.wire (.fault j q sent h)) := cut 1 (.fault i r out g)
+      | throw (IO.userError "refusal MOV")
+    require "refusal MOV" (h.pc == 0x11e77f && h.cpu.r 1 == 0 && j == i && q == r && sent == out)
+    for t in [g,h] do
+      let bad := ServiceResidentPacked.store t.cpu t.pc 0xff
+      require s!"refusal mutation {t.pc}" (cut 1 (.fault i r out {t with cpu := bad})).isNone
+    let some (.wire (.post (.active b))) := cut 1 (.fault j q sent h)
+      | throw (IO.userError "refusal JMP")
+    require "refusal JMP" (b.pc == 0x11e450 && b.sp == 0x11af90 && b.cx == 0)
+    let some (.wire (.post (.active t))) := cut 8 (.post (.active b))
+      | throw (IO.userError "refusal epilogue")
+    require "refusal RET pending" (t.pc == 0x11e47a && t.sp == 0x11b018)
+    for u in [b,t] do
+      let bad := ServiceResidentPacked.store u.base u.pc 0xff
+      require s!"refusal mutation {u.pc}" (cut 1 (.post (.active {u with base := bad}))).isNone
+    let some (.wire (.post (.scrub s w))) := cut 1 (.post (.active t))
+      | throw (IO.userError "refusal RET")
+    require "refusal RET" (s.pc == 0x1003da && w.pc == s.pc && s.ax == 0 &&
+      s.sp == 0x11b020 && s.reads == i && s.rx == r && s.sent == out)
+    for addr in [0x11b018,0x11b400,0x11b408,0x11b800+16*owner,0x11b808+16*owner] do
+      require s!"refusal RAM {addr}" (s.base.m.mem addr == v.m.mem addr)
+
+#print axioms checkRefusal
+
+open Transmit in
+private def checkTransmit (v : FormLang.Backend.X64.XSt) : IO Unit := do
+  let prior : List UInt8 := [0xaa,0xbb]
+  let owner := v.r 5
+  let reply : List UInt8 := [1,2,3,4,5,6,7,8, if owner == 0 then 38 else 0,
+    0,0,0,0,0,0,0,owner.toUInt8,3,255,17,18,19,20,21,22,23,24,33,34,35,36,37,38,39,40]
+  let v := ((v.set 4 0x11af90).set 13 (if owner == 0 then 1 else 0x8002)).setM
+    0x11afc8 0xa5a5a5a5a5a5a5a5
+  checkRefusal v prior reply
+  let start := initial v 7 prior
+  let ready : ServicePilotWirePoll.Status := fun i => if i < 7 then 0x22 else 0x20
+  let cut := fun st n (s : Transmit.S) => do
+    let some t := Transmit.run st n s | throw (IO.userError s!"TX stopped from {s.pc} +{n}")
+    pure t
+  let terminal := fun (s : Transmit.S) pc reads count => do
+    require s!"TX terminal {pc}/{count}" (s.pc == pc && s.reads == reads &&
+      s.sent == prior ++ reply.take count && (Transmit.step ready s).isNone)
+    for a in [0x11b400,0x11b408,0x11b800+16*owner,0x11b808+16*owner] do
+      require s!"TX RAM {a}" (s.base.m.mem a == v.m.mem a)
+  let done ← cut ready 489 start
+  terminal done 0x11ea31 42 35
+  checkEcho done
+  let mid ← cut ready 13 start
+  require "TX resume" (mid.reads == 8 && mid.sent == prior ++ [1])
+  terminal (← cut ready 476 mid) 0x11ea31 42 35
+  terminal (← cut (fun i => if i == 7 then 0 else ready i) 497 start) 0x11ea31 43 35
+  let mut s := start
+  for _ in [0:489] do
+    if s.pc == 0x11e867 then
+      terminal (← cut (fun _ => 0) 7 {s with cx := 1}) 0x11e77c (s.reads+1) (s.reads-7)
+    if s.pc == 0x11e97f then
+      terminal (← cut (fun _ => 0) 7 {s with di := 1}) 0x11e77c (s.reads+1) (s.reads-7)
+    if [0x11e86a,0x11e878,0x11e87c].contains s.pc then
+      let bad := ServiceResidentPacked.store s.base s.pc 0
+      require s!"TX mutation {s.pc}" (Transmit.step ready {s with base := bad}).isNone
+    let t ← cut ready 1 s
+    if t.reads != s.reads then
+      let k := s.reads-7
+      if [0,8,16,19,27,34].contains k then
+        terminal (← cut (fun i => if i == 7+k then 0x22 else ready i) 4 s) 0x11e77c (8+k) k
+    s := t
+  for (r,n) in [(3,4),(12,12)] do
+    let bad ← cut ready n (initial (v.set r 0) 7 prior)
+    require s!"TX port {r}" (Transmit.step ready bad).isNone
+
+#print axioms checkTransmit
 
 -- Synthetic register cuts on loaded text, not a reachability check.
 private def checkAnswer (base : FormLang.Backend.X64.XSt) : IO Unit := do
@@ -1062,6 +1901,9 @@ private def checkAnswer (base : FormLang.Backend.X64.XSt) : IO Unit := do
     let first := ServiceResidentPacked.base owner
     let serial := if owner == 0 then 37 else 2^64-1
     let x := ((loaded.set 5 owner).setM 0x11b400 serial).set 8 0
+    let x := ((x.set 3 0x3fd).set 12 0x3f8).setM 0x11b408 0x0807060504030201
+    let x := (x.setM (0x11b800+16*owner) 0x1817161514131211).setM
+      (0x11b808+16*owner) 0x2827262524232221
     let paid := fun ax dx => Gate.S.mk 0x11ea01 (((x.set 0 ax).set 2 dx).set 6 99)
     for (ax,dx,n) in [(0,1,4),(2,0,4),(1,256,6)] do
       let refused ← cut n (paid ax dx)
@@ -1100,6 +1942,7 @@ private def checkAnswer (base : FormLang.Backend.X64.XSt) : IO Unit := do
         let a := 0x11c100+d
         require s!"{label} packed byte {d}" (FormLang.Backend.X64.Scrub.Low.byte s.cpu a ==
           (if first ≤ a && a < first+271 then 0 else 0xa5))
+      if tag == 3 then checkTransmit s.cpu
 
 #print axioms checkAnswer
 
@@ -1119,6 +1962,7 @@ private def checkPrime (b : ByteArray) : IO Unit := do
   checkReclaim x
   checkAnswer x
   checkRelay x
+  checkFulfill
   let s := Prime.start x
   let [_, walk, _, _, _, _] := ServiceResidentDma.boundaryEvents
     | throw (IO.userError "CALL events")
@@ -1204,6 +2048,93 @@ private def checkBus (b : ByteArray) : IO Unit := do
 #print axioms share_eq
 #print axioms checkScrub
 
+-- Synthetic post-shim registers, zero length (RDX). No handler or admission modeled.
+private def checkInterrupt (b : ByteArray) : IO Unit := do
+  let start := fun image =>
+    let ram := busLoad image (fun _ => 0xa5)
+    let text := Array.ofFn (fun i : Fin 53 => BootByteWalk.word ram (0x200000 + 8*i.val))
+    let mem := fun a =>
+      if a == 0x300000 then 0xfeed
+      else if 0x200000 ≤ a ∧ a < 0x2001a8 ∧ a % 8 = 0 then text[(a-0x200000)/8]!
+      else BootByteWalk.word ram a
+    let reg := fun i : Nat => if i == 4 then 0x204ff8 else if i == 2 then 0 else i+100
+    -- Warm writable stack translation for the six PUSHes and POPs.
+    let tlb := fun (_ v : Nat) => if v == 0x204 then some 0x108067 else none
+    ({m := {reg, mem, cr3 := 0, cpl := 3, tlb, btb := fun _ => none,
+            specCtrl := 0}} : FormLang.Backend.X64.XSt)
+  let x := start b
+  let some (pc, cut) := Interrupt.drive 6 0x200030 x | throw (IO.userError "Invoke pushes")
+  let slots := [0x108ff0,0x108fe8,0x108fe0,0x108fd8,0x108fd0,0x108fc8]
+  require "Invoke saved stack" (pc == 0x20003a && cut.m.reg 4 == 0x204fc8 &&
+    slots.map cut.m.mem == [103,105,112,113,114,115] && cut.m.mem 0x300000 == 0xfeed)
+  let view := fun (s : FormLang.Backend.X64.XSt) =>
+    ((List.range 16).map s.m.reg, slots.map s.m.mem, s.m.mem 0x300000)
+  let some (q, still) := Interrupt.drive 0 pc cut | throw (IO.userError "Invoke zero")
+  require "Invoke zero cut" (q == pc && view still == view cut)
+  let some (r, resumed) := Interrupt.drive 16 q still | throw (IO.userError "Invoke resume")
+  let some (p, whole) := Interrupt.drive 22 0x200030 x | throw (IO.userError "Invoke direct")
+  require "Invoke composition" (r == p && p == 0x2001a1 && view resumed == view whole &&
+    whole.m.reg 4 == 0x204ff8 && whole.m.mem 0x300000 == 0xfeed)
+  require "Invoke pending RET" ((Interrupt.drive 1 p whole).isNone)
+  let bad := start (b.set! 0x19031 0xcc)
+  require "Invoke second opcode" ((Interrupt.drive 1 0x200030 bad).isSome &&
+    (Interrupt.drive 2 0x200030 bad).isNone)
+  let [wr, cross, _, rd] := ServiceResidentDma.requests ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "Invoke boundary requests")
+  let pushes : List Burst.Action := [.cpu, .io rd] ++ List.replicate 5 .cpu
+  let mixed := pushes ++ [.io wr, .cpu, .io cross, .cpu, .io rd] ++ List.replicate 14 .cpu
+  let some (endPC, live, replies) := Burst.run mixed 0x200030 x
+    | throw (IO.userError "Invoke mixed")
+  require "Invoke checked replies" (match replies with
+    | [.read (.ok 0xa5), .written, .writeFault (.fault .permission 1), .read (.ok 0x5a)] => true
+    | _ => false)
+  require "Invoke mixed state" (endPC == p && view live == view whole &&
+    ServicePilotLiveDecode.bytes live 0xfffff == 0x5a)
+  require "Invoke mixed pending RET" (Burst.run [.cpu] endPC live).isNone
+  require "Invoke mixed second opcode" (Burst.run pushes 0x200030 bad).isNone
+
+#print axioms checkInterrupt
+
+-- Synthetic supervisor entries only. No IDT entry or handler reachability claimed.
+private def checkExpiration (b : ByteArray) : IO Unit := do
+  let incoming := fun (credits : Nat) =>
+    let job := BootPair.token false
+    let mem := fun a => if a == job+8 then 0x102000 else if a == job+16 then
+      BootPair.token true else if a == job+40 then credits else 0
+    let tlb := fun (_ v : Nat) => if [0x101,0x109,0x10c,0x113].contains v then
+      some (4096*v + 0x63) else none
+    let reg := fun i : Nat => i+100
+    let s : FormLang.Backend.X64.XSt :=
+      {m := {reg, mem, cr3 := 0x102000, cpl := 0,
+             tlb, btb := fun _ => none, specCtrl := 0}}
+    BootInterrupt.install s false ⟨32,0,0x200030,0x202,0x204ff8,0x1b,reg,false⟩
+  let [wr, cross, _, rd] := ServiceResidentDma.requests ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "timer boundary requests")
+  for n in [3,2,1] do
+    let start := incoming n
+    let some (pc, x, replies) := Burst.run [.io wr, .io cross, .io rd] 0x101246 start
+      | throw (IO.userError s!"timer burst {n}")
+    require s!"timer replies {n}" (match replies with
+      | [.written, .writeFault (.fault .permission 1), .read (.ok 0x5a)] => true
+      | _ => false)
+    let job := BootPair.token false
+    require s!"timer state {n}" (pc == 0x101246 &&
+      ServicePilotLiveDecode.bytes start 0xfffff != 0x5a &&
+      ServicePilotLiveDecode.bytes x 0xfffff == 0x5a &&
+      x.m.mem BootInterrupt.current == job && x.m.cr3 == 0x102000 &&
+      x.m.mem (job+8) == x.m.cr3 && x.m.mem (job+40) == n)
+    let some r := ServicePilotHandler.handle b x | throw (IO.userError s!"timer {n}")
+    require s!"timer {n}" (r.eoi && r.remaining == n-1 &&
+      decide (r.dest = if n == 1 then .retire else .dispatch))
+    if n == 1 then
+      let badCS := {x with m := {x.m with mem := fun a =>
+        if a == (x.m.reg 4 + 24) then 8 else x.m.mem a}}
+      require "timer saved CS" (ServicePilotHandler.handle b badCS).isNone
+      require "timer root" (ServicePilotHandler.handle b {x with m := {x.m with cr3 := 0x103000}}).isNone
+      require "timer opcode" (ServicePilotHandler.handle (b.set! 0x1246 0xcc) x).isNone
+
+#print axioms checkExpiration
+
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "usage: Check.lean resident.elf")
   let b ← IO.FS.readBinFile path
@@ -1243,6 +2174,8 @@ def main (args : List String) : IO Unit := do
     for (a,z) in ranges do
       for i in [a:z] do
         require s!"{name} mutation at offset {i}" (!test (b.set! i (b[i]! ^^^ 1)))
+  checkInterrupt b
+  checkExpiration b
   checkPrime b
   checkBus b
   checkScrub b

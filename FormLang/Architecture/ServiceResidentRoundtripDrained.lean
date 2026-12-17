@@ -1,0 +1,35 @@
+import FormLang.Architecture.ServiceResidentRoundtripPort
+
+namespace FormLang.Architecture.ServiceResidentWitnessElf.Roundtrip
+open Backend.X64
+open ServicePilotWirePoll (Status)
+open Enroll (S machine)
+open Packet (Code)
+open Sys.KService (Bank)
+open Sys.KResident (Header Batch Entry State play Store History play_history)
+open Sys.KReady.Progress (Call Round Drain Fragment Invocation drain_play maskFlag)
+open ServicePilotRecurring (counter)
+open ServicePilotLiveDecode (bytes)
+open Sys.KService (Request)
+open Sys.KServiceSession (Frame)
+open Repeat (Channels)
+open Resume (Work Report)
+open Circulate (Boundary Credit BatchRun Row End invoice)
+
+variable {ram : BootByteWalk.Bytes} {origin : XSt} {h : Header} {f : Controller.Inputs}
+variable {p q : Port} {s t y v : S} {u w : Status} {irq : Mask.Supply}
+variable {i j k m n lo : Nat} {b : Batch} {bank : Bank} {ops : List Traffic.Op}
+variable {rows : List Row} {out : End}
+
+theorem drained {idx cpu dst} (r : BatchRun ram origin h f i n bank s u w b j y v rows out)
+    (endAt : out = .next idx cpu dst) :
+    ∃ t : Bank, History n (Sys.KResident.bank (Repeat.snapshot i n bank).accounts)
+      (rows.map Row.entry) (n + rows.length) t ∧
+      Ready ram origin h ⟨idx, n + rows.length, t, cpu, dst⟩ := by
+  obtain ⟨t, hist, next⟩ := r.path.debits
+  obtain ⟨boundary, bound, table⟩ := next idx cpu dst endAt
+  exact ⟨t, hist, boundary, table, bound, (r.path.ready endAt).1⟩
+
+#print axioms drained
+
+end FormLang.Architecture.ServiceResidentWitnessElf.Roundtrip
