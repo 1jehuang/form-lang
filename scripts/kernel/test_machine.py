@@ -452,6 +452,7 @@ class FormKernel(unittest.TestCase):
                             ('ReserveProbe', 'RESERVE'),
                             ('StorageProbe', 'STORAGE'),
                             ('ClockProbe', 'CLOCK'),
+                            ('SessionProbe', 'SESSION'),
                             ('ByteLockProbe', 'LOCK'),
                             ('PacketProbe', 'PACKET'),
                             ('LoopProbe', 'LOOP'),
@@ -717,6 +718,42 @@ cat next third Build form-kernel.elf
                             f'guest {path.name} differs at stream segment {offset}')
             offset += len(expected)
         self.assertEqual(len(result.stdout), offset)
+
+    def test_git(self):
+        """Commit the input, verify the object database, rebuild from HEAD, and run."""
+        self.args.remove('--report')
+        self.args.append('--stdin')
+        for path in ['/bin/sh', '/usr/bin/git', '/usr/bin/mkdir', '/usr/bin/cat',
+                     '/usr/bin/as', '/usr/bin/ld']:
+            self.elf(path)
+        self.data('/usr/bin/form', machine.ROOT / 'form')
+        for setting in ['GIT_CONFIG_NOSYSTEM=1', 'GIT_CONFIG_GLOBAL=/dev/null',
+                        'GIT_AUTHOR_NAME=Builder', 'GIT_AUTHOR_EMAIL=offline@example.invalid',
+                        'GIT_COMMITTER_NAME=Builder', 'GIT_COMMITTER_EMAIL=offline@example.invalid']:
+            self.args.extend(['--env', setting])
+        script = '''
+mkdir /tmp/src
+cd /tmp/src
+git init -q --template= --initial-branch=main
+cat > example.form
+git add example.form
+git commit -q -m initial
+git fsck --no-progress
+git status --porcelain
+git log --format=%s --max-count=1
+printf broken >example.form
+git show HEAD:example.form >/tmp/main.form
+form --assembly /tmp/main.form /tmp/a.s >/tmp/build.log
+as -o /tmp/a.o /tmp/a.s
+ld -o /tmp/app /tmp/a.o
+/tmp/app
+'''
+        source = (machine.ROOT / 'scripts/kernel/Probe.form').read_bytes()
+        result = subprocess.run([*self.args, '--', '/bin/sh', '-ec', script], input=source,
+                                cwd=self.cwd, env={'PATH': '/usr/bin:/bin'},
+                                capture_output=True, timeout=30)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, b'initial\nFORM PROBE PASS\n', b''))
 
     def test_gcc(self):
         lib, gcc = self.toolchain()

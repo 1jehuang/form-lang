@@ -3,7 +3,8 @@ import Samples
 system
 # Serialized by the syscall gate. Only process leaders can become zombies.
 proc waitCall frame
-local nr target kind opts out usage mask parent i child state pid seen raw result ticks seconds micros code value
+local nr target kind opts out usage mask parent i child state pid seen raw result ticks seconds micros code value pgid
+pgid = 0
 nr = load64 frame Frame_rax
 if nr == 247 goto waitid
 if nr != 61 goto unknown
@@ -18,9 +19,11 @@ if mask != 0 goto invalid
 opts = opts | 4
 if target == 0xffffffff goto any
 if target == 0x80000000 goto range
-# pid zero selects our group. No groups other than 1 exist.
-if target > 0x7fffffff goto absent
-goto scan
+# A negative argument other than -1 selects the negated process group.
+if target == 0 goto ownGroup
+if target < 0x80000000 goto scan
+target = 0x100000000 - target
+goto group
 waitid:
 kind = load64 frame Frame_rdi
 kind = kind & 0xffffffff
@@ -42,7 +45,13 @@ if kind == 2 goto group
 if target == 0 goto invalid
 goto scan
 group:
-if target > 1 goto absent
+if target == 0 goto ownGroup
+pgid = target
+goto any
+ownGroup:
+parent = call taskSelf
+parent = load64 parent 16
+pgid = load64 parent Job_pgid
 any:
 target = 0
 scan:
@@ -61,8 +70,11 @@ mask = load64 child 32
 if mask != parent goto next
 pid = load64 child 8
 if pid == parent goto next
-if target == 0 goto matched
-if target != pid goto next
+if target == pid goto matched
+if target != 0 goto next
+if pgid == 0 goto matched
+value = load64 child Job_pgid
+if value != pgid goto next
 matched:
 if state != 4 goto live
 mask = opts & 4
