@@ -157,11 +157,12 @@ private theorem tableStep (s : St) (dest : s.regs R.dst = dst) (width : s.regs R
 
 /-- The inclusive `p <= w` test copies exactly `w / 4 + 1` entries,
 including for a width that is not a multiple of four. -/
-theorem stageTable (s : St) (dest : s.regs R.dst = dst) (width : s.regs R.w ≤ 65536)
-    (off : 9999 < dst) (room : dst + (s.regs R.w / 4 + 1) ≤ 9000000)
-    (data : At m 20971520 xs) (len : xs.length = s.regs R.w / 4 + 1) :
+theorem stageTable (s : St) (dest : s.regs R.dst = dst) (count : s.regs R.w = n) (width : n ≤ 65536)
+    (off : 9999 < dst) (room : dst + (n / 4 + 1) ≤ 9000000)
+    (data : At m 20971520 xs) (len : xs.length = n / 4 + 1) :
     Run B.stage_table (tableCounter s m 0) B.before_393
-      (tableCounter s (write m dst xs) (s.regs R.w / 4 + 1)) [] :=
-  copy (tableStep s dest width off room) (Nat.succ_pos _) (.inl (by omega)) data len
+      (tableCounter s (write m dst xs) (n / 4 + 1)) [] := by
+  subst n
+  exact copy (tableStep s dest width off room) (Nat.succ_pos _) (.inl (by omega)) data len
 
 end FormLang.Stage2.HostedCompile.Simd
