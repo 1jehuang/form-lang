@@ -1,0 +1,200 @@
+system
+# Single thread: blocked, pending, stack_t, padding, 64 kernel sigactions.
+space sigState 2112
+const SIG_MASKABLE 0xfffffffffffbfeff
+
+proc sigInit
+local s
+s = addr sigState
+call kZero s 2112
+store64 s 2 24
+return 0
+end
+
+proc sigExec
+local s p n h
+s = addr sigState
+store64 s 0 16
+store64 s 2 24
+store64 s 0 32
+p = s + 64
+n = 64
+again:
+h = load64 p
+if h == 1 goto ignored
+store64 p 0
+ignored:
+store64 p 0 8
+store64 p 0 16
+store64 p 0 24
+p = p + 32
+n = n - 1
+if n != 0 goto again
+return 0
+end
+
+# Snapshot inputs before writing even partially overlapping output buffers.
+# Handler and restorer are opaque guest values, never kernel call targets.
+proc signalCall frame
+local s nr a b c size ok err p h flags rest mask old bit tmp pending
+local sp base len status mode top
+s = addr sigState
+nr = load64 frame 112
+a = load64 frame 72
+b = load64 frame 80
+c = load64 frame 88
+if nr == 127 goto pendingSet
+if nr == 131 goto stack
+if nr == 13 goto sized
+if nr == 14 goto sized
+err = 0 -% 38
+return err
+sized:
+size = load64 frame 40
+if size != 8 goto invalid
+a = a & 0xffffffff
+if nr == 14 goto block
+if a == 0 goto invalid
+if a > 64 goto invalid
+tmp = a - 1
+p = tmp * 32
+p = p + 64
+p = s + p
+if b == 0 goto getAction
+if a == 9 goto invalid
+if a == 19 goto invalid
+ok = call userOk b 32 0
+if ok == 0 goto fault
+h = load64 b
+flags = load64 b 8
+# x86 SA_NOCLDSTOP/WAIT, SIGINFO, RESTORER, ONSTACK, RESTART, NODEFER, RESETHAND.
+flags = flags & 0xdc000007
+rest = load64 b 16
+mask = load64 b 24
+mask = mask & SIG_MASKABLE
+getAction:
+if c == 0 goto setAction
+ok = call userOk c 32 1
+if ok == 0 goto fault
+call kCopy c p 32
+setAction:
+if b == 0 goto done
+store64 p h
+store64 p flags 8
+store64 p rest 16
+store64 p mask 24
+if h == 1 goto discard
+if h != 0 goto done
+# Default ignored SIGCHLD, SIGCONT, SIGURG, SIGWINCH.
+if a == 17 goto discard
+if a == 18 goto discard
+if a == 23 goto discard
+if a != 28 goto done
+discard:
+tmp = a - 1
+bit = 1 << tmp
+pending = load64 s 8
+tmp = pending & bit
+pending = pending ^ tmp
+store64 s pending 8
+return 0
+block:
+old = load64 s
+mask = old
+if b == 0 goto getMask
+ok = call userOk b 8 0
+if ok == 0 goto fault
+mask = load64 b
+mask = mask & SIG_MASKABLE
+if a == 2 goto getMask
+if a == 1 goto unblock
+if a != 0 goto invalid
+mask = old | mask
+goto getMask
+unblock:
+mask = old & mask
+mask = old ^ mask
+getMask:
+if c == 0 goto setMask
+ok = call userOk c 8 1
+if ok == 0 goto fault
+store64 c old
+setMask:
+store64 s mask
+return 0
+pendingSet:
+# Linux permits a short sigset for rt_sigpending.
+if b > 8 goto invalid
+if b == 0 goto done
+ok = call userOk a b 1
+if ok == 0 goto fault
+pending = load64 s 8
+mask = load64 s
+pending = pending & mask
+copyByte:
+store8 a pending
+pending = pending >> 8
+a = a + 1
+b = b - 1
+if b != 0 goto copyByte
+return 0
+stack:
+base = load64 s 16
+status = load32 s 24
+len = load64 s 32
+sp = load64 frame 160
+if status != 0 goto readStack
+if sp <= base goto readStack
+tmp = sp - base
+if tmp > len goto readStack
+status = 1
+readStack:
+if a == 0 goto getStack
+ok = call userOk a 24 0
+if ok == 0 goto fault
+if status == 1 goto busy
+p = load64 a
+flags = load32 a 8
+size = load64 a 16
+mode = flags & 0x7fffffff
+if mode == 2 goto disable
+if mode > 1 goto invalid
+if size < 2048 goto small
+if p < 0x400000 goto fault
+if p >= 0x800000000000 goto fault
+top = 0x800000000000 - p
+if size > top goto fault
+# Mapping can change before delivery. Revalidate actual frame at delivery.
+flags = flags & 0x80000000
+goto getStack
+disable:
+p = 0
+size = 0
+flags = 2
+getStack:
+if b == 0 goto setStack
+ok = call userOk b 24 1
+if ok == 0 goto fault
+store64 b base
+store64 b status 8
+store64 b len 16
+setStack:
+if a == 0 goto done
+store64 s p 16
+store64 s flags 24
+store64 s size 32
+done:
+return 0
+busy:
+err = 0 -% 1
+return err
+small:
+err = 0 -% 12
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+end
