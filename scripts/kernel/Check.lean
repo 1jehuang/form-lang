@@ -36,6 +36,8 @@ import FormLang.Architecture.ServiceResidentTransferDrive
 import FormLang.Architecture.ServiceResidentRelayDefs
 import FormLang.Architecture.ServiceResidentRelayLatch
 import FormLang.Architecture.ServiceResidentAnswerRun
+import FormLang.Architecture.ServiceResidentRestart
+import FormLang.Architecture.ServiceResidentChargeRead
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -911,6 +913,7 @@ private def checkRelay (x : FormLang.Backend.X64.XSt) : IO Unit := do
 #print axioms checkRelay
 
 open FormLang.Sys.KResident in
+open ServiceResident.Grant.Restart in
 private def checkFulfill : IO Unit := do
   -- test_review.py FIRST: owner zero, epoch zero, increment 8, one fuel.
   let word := putLE 8
@@ -936,6 +939,24 @@ private def checkFulfill : IO Unit := do
     "NEXT".toUTF8.toList ++ word 1 ++ "DONE".toUTF8.toList ++ word 1
   require "fulfill ACK STOP DONE" (plan.entries.length == 1 && plan.input == input &&
     plan.output == output)
+  -- Fresh forecasts repeat. Neither forecast witnesses an actual boot.
+  let some fresh := Stream.predict? header [batch] [0, 0]
+    | throw (IO.userError "fulfill fresh prediction")
+  require "repeat forecast" (fresh.input == plan.input && fresh.output == plan.output)
+  -- The supervisor supplies slot zero and the serialized starting snapshot.
+  let seed : Rate.Snapshot := ⟨⟨0,3⟩,none⟩
+  let spent : Rate.Snapshot := ⟨⟨1,2⟩,some ⟨-9,7000000000⟩⟩
+  let v : Visit := ⟨0,header,initial,[⟨batch,retained,row⟩]⟩
+  require "paid restart" ((replay 93 seed [.boot v]).any (same spent))
+  require "restart rollback" ((replay 93 seed [.boot v,.boot v]).isNone &&
+    (replay 93 spent [.boot v]).isNone)
+  require "restart absent slot" (replay 93 seed [.boot {v with slot := 1}]).isNone
+  let next : Visit := ⟨0,word 94 ++ [1,0] ++ post,row,[]⟩
+  require "restart preserves paid snapshot" ((replay 93 seed [.boot v,.boot next]).any (same spent))
+  -- Synthetic receive cuts: losing the ACK does not undo an issued charge.
+  for rx in [input, header ++ batch] do
+    require "paid receive ledger" ((ServiceResident.Charge.ledger rx).map
+      (fun e => (e.frame.owner, e.charge, e.post.epoch, e.post.fuel)) == [(0,1,1,2)])
   let agrees := fun (tape : List UInt8) =>
     Conform.overlap (fun i => tape[i]?.getD 0xff) 0 input.length plan.input
   require "fulfill changed ACK" (!agrees (input.set (header.length + batch.length) 92))
