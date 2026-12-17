@@ -123,11 +123,13 @@ theorem unique (h : A.Decode G a X) (k : A.Decode G a Y) : X = Y := by
 
 end Decode
 
-/-- Only an *inversion* principle for products already present in the base.
-The domain can use any level, and no formation closure is assumed here. -/
+/-- Inversion of a reserved product. The base may certify a family just on
+probes, so the conclusion about all its fibers is needed only when every
+actual fiber decodes. No common bound or formation closure is assumed. -/
 def Inverts (A : SeparatedAlgebra D) (G : Graph D) : Prop :=
-  ∀ {a b Z}, G (A.prod a b) Z → ∃ X, ∃ Y : D → D → Prop, A.Decode G a X ∧
-    (∀ x, X x → G (A.app b x) (Y x)) ∧ Z = A.sections X Y
+  ∀ {a b Z}, G (A.prod a b) Z → ∃ X, A.Decode G a X ∧
+    ((∀ x, X x → carrier (A.Decode G) (A.app b x)) →
+      ∃ Y : D → D → Prop, (∀ x, X x → G (A.app b x) (Y x)) ∧ Z = A.sections X Y)
 
 /-- Restore the unrestricted product rule at every positive level. -/
 theorem level_pi (sep : A.Separated G) (inv : A.Inverts G)
@@ -136,8 +138,9 @@ theorem level_pi (sep : A.Separated G) (inv : A.Inverts G)
     A.level G (n+1) (A.prod a b) (A.sections P Q) := by
   by_cases reserved : carrier G (A.prod a b)
   · obtain ⟨Z, hz⟩ := reserved
-    obtain ⟨X, Y, hX, hY, rfl⟩ := inv hz
+    obtain ⟨X, hX, fibers⟩ := inv hz
     cases Decode.unique sep (decode_level dom) hX
+    obtain ⟨Y, hY, rfl⟩ := fibers fun x hx => ⟨_, decode_level (family x hx)⟩
     have same (x) (hx : P x) : Q x = Y x :=
       Decode.ground_inv sep (decode_level (family x hx)) (hY x hx)
     have eq : A.sections P Q = A.sections P Y := funext fun f => propext ⟨
