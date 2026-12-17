@@ -78,6 +78,7 @@ structure Bounds (l : Layout) : Prop where
   high : l.stop < 8900000
   capacity : l.stop + 1 ≤ l.body + 241664
   groups : 0 < l.n ∧ l.n ≤ 16
+  separate : l.table + 16384 < 8900000
 
 structure Fixed (l : Layout) (s : St) : Prop where
   image : s.regs R.image = l.image
@@ -136,7 +137,8 @@ theorem bounds {m : Memory} (good : header m = none) : Bounds (layout m) := by
   obtain ⟨valid, _, _, _, _, n⟩ := header_ok.mp good
   obtain ⟨_, plans, _, isa, lo, hi⟩ := counts_ok.mp valid
   exact ⟨Nat.le_add_right _ _, Nat.le_add_right _ _, Nat.add_le_add_left isa _,
-    by simp only [layout]; omega, by simp only [layout]; omega, by simp only [layout]; omega, n⟩
+    by simp only [layout]; omega, by simp only [layout]; omega, by simp only [layout]; omega, n,
+    by simp only [Layout.table, layout]; omega⟩
 
 def clear (m : Memory) := Isa.upd (Isa.upd (Isa.upd m 524285 0) 524286 0) 524287 0
 
