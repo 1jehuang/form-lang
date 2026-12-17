@@ -218,14 +218,129 @@ p = p + 1
 goto separator
 punctuation:
 if arg != 0 goto dependency
-if [p] != 58 goto invalid
 name = node
 if [name + 3] != 0 goto duplicate
 [name + 3] = 1
 [5003] = start
 [5004] = link
 [524285] = [524285] + 1
-if kind == 3 goto term
+# Save the expanded telescope once in [10000,403216). Reuse for both
+# product and abstraction, bounded independently of the input length.
+[5010] = 10000
+[5011] = 0
+group_space:
+if p >= stop goto invalid
+if [p] == 58 goto result_type
+if [p] == 40 goto group_open
+if [p] > 32 goto invalid
+p = p + 1
+goto group_space
+group_open:
+p = p + 1
+arg = p
+group_colon:
+if p >= stop goto invalid
+if [p] == 58 goto domain_open
+if [p] == 41 goto invalid
+p = p + 1
+goto group_colon
+domain_open:
+link = p
+uses = 1
+domain_scan:
+p = p + 1
+if p >= stop goto invalid
+if [p] != 40 goto domain_close
+uses = uses + 1
+goto domain_scan
+domain_close:
+if [p] != 41 goto domain_scan
+uses = uses - 1
+if uses != 0 goto domain_scan
+node = p + 1
+group_name:
+if arg >= link goto invalid
+if [arg] > 32 goto group_word
+arg = arg + 1
+goto group_name
+group_word:
+start = arg
+word_scan:
+if arg == link goto word_end
+ch = [arg]
+if ch <= 32 goto word_end
+if ch == 95 goto word_next
+if ch < 48 goto invalid
+if ch <= 57 goto word_next
+if ch < 65 goto invalid
+if ch <= 90 goto word_next
+if ch < 97 goto invalid
+if ch > 122 goto invalid
+word_next:
+arg = arg + 1
+goto word_scan
+word_end:
+[5011] = [5011] + 1
+if [5011] > 128 goto bounds
+uses = [5010]
+if uses + arg - start + node - link + 1 > 403216 goto bounds
+[uses] = 40
+uses = uses + 1
+p = start
+save_word:
+[uses] = [p]
+uses = uses + 1
+p = p + 1
+if p < arg goto save_word
+skip_gap:
+if arg == link goto save_domain
+if [arg] > 32 goto capture_check
+arg = arg + 1
+goto skip_gap
+# Repeating a simultaneous domain must not capture an earlier name.
+# Reject even locally bound matches rather than guessing their scope.
+capture_check:
+p = link
+key = start
+capture_scan:
+p = p + 1
+if p == node goto save_domain
+ch = [p]
+if ch == 95 goto compare_letter
+if ch < 48 goto delimiter
+if ch <= 57 goto compare_letter
+if ch < 65 goto delimiter
+if ch <= 90 goto compare_letter
+if ch < 97 goto delimiter
+if ch > 122 goto delimiter
+compare_letter:
+if key == 0 goto capture_scan
+if [key] != ch goto mismatch
+key = key + 1
+goto capture_scan
+mismatch:
+key = 0
+goto capture_scan
+delimiter:
+if key == 0 goto reset_word
+if [key] <= 32 goto invalid
+reset_word:
+key = start
+goto capture_scan
+save_domain:
+p = link
+save_byte:
+[uses] = [p]
+uses = uses + 1
+p = p + 1
+if p < node goto save_byte
+[5010] = uses
+if arg < link goto group_name
+goto group_space
+result_type:
+if kind != 3 goto result_start
+if [5011] == 0 goto term
+result_start:
 p = p + 1
 statement_space:
 if p >= stop goto invalid
@@ -239,7 +354,14 @@ statement:
 target = p
 by:
 p = p + 1
-if p + 3 >= stop goto invalid
+if p + 2 >= stop goto invalid
+if [p] != 58 goto check_by
+if [p + 1] != 61 goto by
+split = p
+p = p + 2
+goto term
+check_by:
+if kind == 3 goto by
 if [p] != 98 goto by
 if [p + 1] != 121 goto by
 if [p + 2] > 32 goto by
@@ -255,11 +377,22 @@ if [p] <= 32 goto rule_space
 goto keyword
 rule:
 if key == 244939117 goto term
+if [5011] != 0 goto invalid
 if key == 3360490682213 goto affine
 if key == 29225514211 goto logic
 p = split
 goto by
 term:
+# Reserve both copies and punctuation before writing.
+if terms + stop - line + [5010] - 10000 + [5010] - 10000 + 40 > 3686432 goto bounds
+[5012] = p
+if mode != 1 goto append_name
+p = line
+check_image:
+if [p] == 64 goto bad_import
+p = p + 1
+if p < stop goto check_image
+append_name:
 if names == 2100000 goto term_name
 [names] = 10
 names = names + 1
@@ -273,16 +406,112 @@ names = names + 1
 p = p + 1
 if p < [5004] goto copy_name
 p = line
-copy_term:
-# @image denotes the root program. A library may consume a reflected
-# value as a parameter but cannot silently refer to its importer's code.
-if mode != 1 goto copy_char
-if [p] == 64 goto bad_import
+if kind != 3 goto term_prefix
+if [5011] == 0 goto copy_char
+term_prefix:
+[terms] = [p]
+terms = terms + 1
+p = p + 1
+if p < [5004] goto term_prefix
+[terms] = 32
+terms = terms + 1
+[terms] = 58
+terms = terms + 1
+[terms] = 32
+terms = terms + 1
+if [5011] == 0 goto copy_result
+[terms] = 102
+terms = terms + 1
+[terms] = 111
+terms = terms + 1
+[terms] = 114
+terms = terms + 1
+[terms] = 97
+terms = terms + 1
+[terms] = 108
+terms = terms + 1
+[terms] = 108
+terms = terms + 1
+[terms] = 32
+terms = terms + 1
+p = 10000
+product_group:
+[terms] = [p]
+terms = terms + 1
+p = p + 1
+if p < [5010] goto product_group
+[terms] = 44
+terms = terms + 1
+[terms] = 32
+terms = terms + 1
+copy_result:
+p = target
+result_byte:
+[terms] = [p]
+terms = terms + 1
+p = p + 1
+if p < split goto result_byte
+if kind == 3 goto assignment
+[terms] = 32
+terms = terms + 1
+[terms] = 98
+terms = terms + 1
+[terms] = 121
+terms = terms + 1
+[terms] = 32
+terms = terms + 1
+[terms] = 116
+terms = terms + 1
+[terms] = 101
+terms = terms + 1
+[terms] = 114
+terms = terms + 1
+[terms] = 109
+terms = terms + 1
+[terms] = 32
+terms = terms + 1
+goto abstraction
+assignment:
+[terms] = 32
+terms = terms + 1
+[terms] = 58
+terms = terms + 1
+[terms] = 61
+terms = terms + 1
+[terms] = 32
+terms = terms + 1
+abstraction:
+if [5011] == 0 goto witness
+[terms] = 102
+terms = terms + 1
+[terms] = 117
+terms = terms + 1
+[terms] = 110
+terms = terms + 1
+[terms] = 32
+terms = terms + 1
+p = 10000
+lambda_group:
+[terms] = [p]
+terms = terms + 1
+p = p + 1
+if p < [5010] goto lambda_group
+[terms] = 32
+terms = terms + 1
+[terms] = 61
+terms = terms + 1
+[terms] = 62
+terms = terms + 1
+[terms] = 32
+terms = terms + 1
+witness:
+p = [5012]
+if p >= stop goto invalid
 copy_char:
 [terms] = [p]
 terms = terms + 1
 p = p + 1
-if p < stop goto copy_term
+if p < stop goto copy_char
 goto next
 
 # Non-term records are output directly. Limit the total expanded job stream
@@ -403,7 +632,7 @@ if p < stop goto payload
 out = out + 1
 goto next
 
-# Joined term text and names each fit the original input span. A single
+# Expanded term text and names each fit the aggregate parser budget. A single
 # checker call shares one ordered environment across all explicit proofs.
 finish:
 if names == 2100000 goto publish
