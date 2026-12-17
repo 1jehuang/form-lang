@@ -119,11 +119,32 @@ theorem pass (P Q : Prop) (f : P -> Q) : P -> Q := by
 
 An outer `:= by` builds a term. Use typed `intro`, `have` or `let`
 (`let a : P := h`), and `apply f` to supply the remaining proof as the
-last argument of `f`. Finish with `exact` and a term. Local assertions
-expand to typed lambda applications, not definitional substitutions.
+last argument of `f`. Finish with `exact` and a term. Both local bindings check the value even if unused.
+`have` leaves the name opaque while checking the body. `let` makes its
+value available for conversion under later binders. For example, `h` has
+type `P y` below because `y` reduces to `x`. Changing `let y` to `have y`
+fails.
+
+```text
+theorem alias (A : Type) (x : A) (P : A -> Prop) (h : P x) : P x :=
+  let y : A := x; have hy : P y := h; hy
+```
+
 `theorem keepLast (P : Prop) (h : P) : P := by assumption` uses the final
-header binder with matching atomic goal, not a search. No `rfl` or inferred
-intro types. These declarations are checked but add no runtime instructions.
+header binder with matching atomic goal, not a search. Native `intro` needs a type.
+
+With the Leibniz `Eq` from `Equality`, use a complete outer script:
+
+```text
+theorem via (A : Type) (x y z : A) (h : Eq A x y) (k : Eq A y z) :
+  Eq A x z := by rw [h, k]
+```
+
+`rw` chains 1–64 simple names forward, transporting the same predicate
+from the left endpoint to the right. It neither reverses equations nor
+rewrites subterms. `by rfl` checks convertible endpoints for `Eq A x y`,
+`EqN x y` or `At x y`. Only `Eq` supports `rw`. Use atoms or parenthesized
+terms as arguments, avoid `ZZ` in these declarations and append no commands.
 
 ### Structures and inductive propositions
 
@@ -144,12 +165,38 @@ application, parentheses and arrows. Later types may use earlier parameters,
 never fields. The result is `Prop` or `Type1` through `Type9` (not bare
 `Type`), with a selector returning into `Prop` or the preceding universe.
 
-An inductive ends in `Prop`, not `Type`. Give up to 26 index types (names
-or `Type`) and 1–26 cases. Binder domains are flat applications. Recursive
-occurrences must head a fully applied domain with one atom per index.
+For a family ending in `Prop`, use the indexed form above. Give up to 26 index types (names
+or `Type`) and 1–26 cases. Binder domains allow applications of names, `Prop` and
+`Type` with up to 32 nested parenthesis groups. Each index takes one atom
+or group, so `Reach (F (G P))` works with suitable `F` and `G`. Recursive
+occurrences must head a fully applied domain, never hide inside an index.
 Later types and indices cannot use recursive evidence. To consume `r : Reach P`,
 apply `r` to a proposition-valued motive and one handler per case in order.
 The `bind` handler receives the induction hypothesis instead of `x`.
+
+### Church data in Type1
+
+```text
+inductive Box (A : Type) : Type1 where
+  | empty : Box A
+  | put (item : A) (rest : Box A) : Box A
+theorem extend (A : Type) (x : A) (r : Box A) (hr : Box_valid A r) :
+  Box_valid A (Box_put A x r) := Box_valid_put A x r hr
+```
+
+Use up to 16 `Type` parameters and 1–26 constructors. Fields have atomic
+types or exactly the family applied to its unchanged parameters. There are
+no varying indices, nested recursive types or recursive function fields.
+`Box_fold A r B z f` returns a `B : Type`. It replaces `Box_empty A` by
+`z` and each `Box_put A x rest` by `f x` applied to the folded tail.
+
+The fold needs no guard, but structural induction does. Start with
+`Box_valid_empty A` and pass evidence for each recursive field after the
+constructor arguments, as in `extend`. Apply `hr` to a predicate on boxes,
+a base proof and a step taking the item, original tail and induction
+hypothesis. To prove a fold invariant, choose the predicate
+`fun (t : Box A) => Q (Box_fold A t B z f)`. An arbitrary Church value
+comes with no validity proof. This encoding adds no runtime datatype.
 
 ### Porting explicit terms
 
@@ -162,8 +209,36 @@ theorem keep (P : Prop) (h : P) : P := by exact h
 ```
 
 `by exact h` becomes `h`. Use explicit binders, applications, `forall`,
-arrows and `fun`. This is not Lean elaboration: imports, axioms, implicit
-binders and even `by assumption` are outside the port subset.
+arrows and `fun`. The bridge can also translate these standalone declarations:
+
+```text
+theorem go (P Q : Prop) (f : P -> Q) : P -> Q := by
+  intro x; apply f; assumption
+theorem reflSelf (A : Type) (x : A) : x = x := by rfl
+theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k]
+```
+
+`go` builds `fun (x : P) => f x`. Untyped `intro` reads an outer arrow or
+single same-name `forall` from the result, not a goal inferred after `apply`
+or a typed introduction. `intro (x : P)` supplies the annotation directly.
+Terminal `assumption` uses an introduced name, not a search of the header.
+For `x = y`, use named variables of the same explicit carrier `A : Type`.
+The bridge supplies one Leibniz `Eq` definition and translates reflexivity
+or a forward chain. It rejects reversed chains and mixed carriers. This is
+not Lean elaboration. Imports, axioms and implicit binders remain outside it.
+
+### Exporting a term frame
+
+Run `./form --proof-frame Keep.form Keep.bin` after porting. Use
+`./form --proof-frame --reference Keep.bin Keep.form Again.bin` to require
+byte equality. Export checks the module and its imports before writing the
+complete term action stream (8 MiB limit). Program code is checked but not
+included. Non-term proof claims prevent export rather than being skipped.
+
+The little-endian 64-bit count precedes that many pairs of 64-bit words,
+including the final `(8, 0)` action. Independent replay checks the encoded
+terms, not source translation, program behavior or the compiler. Comparing
+reference bytes is not independent proof checking.
 
 ### Emitted instructions
 
