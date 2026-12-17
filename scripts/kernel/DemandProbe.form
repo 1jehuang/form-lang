@@ -1,0 +1,153 @@
+system
+# Linux x86-64, 4 KiB pages. Only a few pages of the reservation are used.
+const SIZE 536870912
+const PRIVATE_ANON_NORESERVE 0x4022
+const EFAULT_NEG 0xfffffffffffffff2
+space scratch 32
+string passed "FORM DEMAND PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Four arguments plus fd=-1 and offset=0 for anonymous mmap.
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine mov $-1, %r8
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+proc copies base reader writer buf
+local src dst guard r
+src = base + 8188
+dst = base + 24572
+guard = base + 65536
+# Kernel reads two fresh pages. Poison the receiving buffer first.
+store64 buf 123
+r = call raw 1 writer src 8 0
+if r != 8 goto fail
+r = call raw 0 reader buf 8 0
+if r != 8 goto fail
+r = load64 buf
+if r != 0 goto fail
+# Kernel writes both halves of a nonzero word into two other fresh pages.
+store64 buf 0x123456789abcdef0
+r = call raw 1 writer buf 8 0
+if r != 8 goto fail
+r = call raw 0 reader dst 8 0
+if r != 8 goto fail
+r = load64 dst
+if r != 0x123456789abcdef0 goto fail
+r = call raw 10 guard 4096 0 0
+if r != 0 goto fail
+r = call raw 1 writer guard 8 0
+if r != EFAULT_NEG goto fail
+r = call raw 10 guard 4096 3 0
+if r != 0 goto fail
+store64 guard 91
+r = call raw 1 writer guard 8 0
+if r != 8 goto fail
+r = call raw 0 reader buf 8 0
+if r != 8 goto fail
+r = load64 buf
+if r != 91 goto fail
+return 0
+fail:
+return 1
+end
+
+# Check distinct sentinels even after all writes, to catch aliased pages.
+proc sparse base expected replacement
+local i offset p value r
+i = 0
+next:
+offset = i * 67108864
+if i != 8 goto visit
+offset = SIZE - 1
+visit:
+p = base + offset
+value = expected
+if expected == 0 goto check
+value = expected + i
+check:
+r = load8 p
+if r != value goto fail
+if replacement == 0 goto advance
+value = replacement + i
+store8 p value
+advance:
+i = i + 1
+if i <= 8 goto next
+return 0
+fail:
+return 1
+end
+
+proc probe
+local base p buf reader writer r rc pid fresh msg
+base = call raw 9 0 SIZE 3 PRIVATE_ANON_NORESERVE
+if base >= 0xfffffffffffff001 goto fail
+r = call sparse base 0 11
+if r != 0 goto fail
+p = addr scratch
+buf = p + 8
+r = call raw 22 p 0 0 0
+if r != 0 goto fail
+reader = load32 p
+writer = load32 p 4
+rc = call copies base reader writer buf
+r = call raw 3 writer 0 0 0
+if r != 0 goto fail
+r = call raw 3 reader 0 0 0
+if r != 0 goto fail
+if rc != 0 goto fail
+fresh = base + 500000000
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto fail
+store32 p 1
+r = call raw 61 pid p 0 0
+if r != pid goto fail
+r = load32 p
+if r != 0 goto fail
+r = call sparse base 11 0
+if r != 0 goto fail
+r = load64 fresh
+if r != 0 goto fail
+r = call raw 11 base SIZE 0 0
+if r != 0 goto fail
+msg = addr passed
+r = load64 msg
+store64 p r
+r = load64 msg 8
+store64 p r 8
+store8 p 10 16
+r = call raw 1 1 p 17 0
+if r != 17 goto fail
+return 0
+child:
+r = call sparse base 11 101
+if r != 0 goto fail
+r = load64 fresh
+if r != 0 goto fail
+store64 fresh 77
+r = call sparse base 101 0
+if r != 0 goto fail
+r = load64 fresh
+if r != 77 goto fail
+r = call raw 11 base SIZE 0 0
+if r != 0 goto fail
+return 0
+fail:
+return 1
+end
