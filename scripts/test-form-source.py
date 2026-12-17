@@ -174,6 +174,9 @@ theorem build (A : Type) (l r : Tree A) (hl : Tree_valid A l) (hr : Tree_valid A
 theorem invariant (A : Type) (v : Tree A) (h : Tree_valid A v) (B : Type) (g : A -> B) (f : B -> B -> B) (Q : B -> Prop) (base : forall (x : A), Q (g x)) (step : forall (x y : B), Q x -> Q y -> Q (f x y)) : Q (Tree_fold A v B g f) by term h (fun (t : Tree A) => Q (Tree_fold A t B g f)) base (fun (l r : Tree A) => step (Tree_fold A l B g f) (Tree_fold A r B g f))
 """
     check(tree, imported=7)
+    grouped = tree.replace('(l : Tree A) (r : Tree A)', '(l r : Tree A)')
+    check(grouped, imported=7)
+    check(grouped.replace('| pair (l r', '| pair (l l'), 'type constructor declaration')
     check(tree.replace('l r hl hr', 'l r hr hl'), 'build failed type checking')
     check(tree.replace('t B g f)) base', 't B g f)) step'), 'invariant failed type checking')
     grow = """def State : Type := Prop
@@ -184,6 +187,10 @@ inductive Grow : State -> Prop where
 theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P p)
 """
     check(grow, imported=3)
+    paired = grow.replace('(h : Grow P)', '(h k : Grow P)').replace(
+        'P (Grow_start P p)', 'P (Grow_start P p) (Grow_start P p)')
+    check(paired, imported=3)
+    check(paired.replace('h k : Grow P', 'h k : Grow h'), 'indexed proposition')
     check(grow.replace('Growable P', 'Growable (Grow P)'), 'indexed proposition')
 
     rewrite = (equality + '\ntheorem sameX (A : Type) (x : A) : Eq A x x := by rfl\n'
@@ -307,6 +314,14 @@ theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k
     eq_body = native(equations, '--port').decode()
     assert eq_body.count('def Eq ') == 1 and 'fwd' in eq_body
     check(eq_body)
+    scoped = ('namespace Kernel.Frame\nsection Fields\n/-- endpoint equality -/\n'
+              'private theorem same (Carrier : Type) (registerNumber : Carrier) : '
+              'registerNumber = registerNumber := rfl\nend Fields\nend Kernel.Frame\n')
+    converted = native(scoped, '--port').decode()
+    check(converted)
+    for bad in (scoped.replace('end Fields', 'end Field'), scoped.replace('end Kernel.Frame', ''),
+                scoped + 'end Stray\n', 'import Init\n' + scoped):
+        native(bad, '--port', error='explicit Lean declarations')
     native(equations.replace('x = z', 'z = x'), '--port', error='explicit Lean declarations')
     native(equations.replace('(x : A)', '(x : A) (y : Prop)').replace('x = x', 'x = y'),
            '--port', error='explicit Lean declarations')
