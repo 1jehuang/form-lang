@@ -1,0 +1,295 @@
+import Frame
+system
+# Linux x86-64 rt_sigframe: pretcode, 304-byte kernel ucontext,
+# 128-byte siginfo, then separately aligned legacy FP state.
+space deliveryFx 512
+const DeliveryMask 0xfffffffffffbfeff
+const UserCeiling 0x800000000000
+
+# IF off throughout. Never issue an FP instruction on a user address.
+proc deliveryClean fx
+local p v stop
+store8 fx 0 5
+v = load16 fx 6
+v = v & 0x7ff
+store16 fx v 6
+v = load32 fx 24
+v = v & 0xffbf
+store32 fx v 24
+store32 fx 0xffbf 28
+p = fx + 32
+stop = fx + 160
+again:
+store32 p 0 10
+store16 p 0 14
+p = p + 16
+if p < stop goto again
+p = fx + 416
+call kZero p 96
+return 0
+end
+
+proc deliveryInit fx
+call kZero fx 512
+store16 fx 0x37f
+store32 fx 0x1f80 24
+return 0
+end
+
+proc deliverFrame frame sig code detail sender
+local s action flags handler rest idx t sp top base status size floor fp start uc mc info fx mask v
+if sig < 1 goto bad
+if sig > 64 goto bad
+s = addr sigState
+idx = sig - 1
+action = idx * 32
+action = action + 64
+action = s + action
+flags = load64 action 8
+t = flags & 0x04000000
+if t == 0 goto bad
+handler = load64 action
+rest = load64 action 16
+t = call userOk handler 1 0
+if t == 0 goto bad
+t = call userOk rest 1 0
+if t == 0 goto bad
+sp = load64 frame Frame_sp
+top = sp - 128
+floor = 0
+base = load64 s 16
+status = load32 s 24
+size = load64 s 32
+if status == 2 goto layoutFrame
+if sp <= base goto outside
+t = sp - base
+if t > size goto outside
+floor = base
+status = status | 1
+goto layoutFrame
+outside:
+t = flags & 0x08000000
+if t == 0 goto layoutFrame
+top = base + size
+floor = base
+layoutFrame:
+if top > UserCeiling goto bad
+fp = top - 512
+fp = fp & 0xffffffffffffffc0
+start = fp - 440
+if start < floor goto bad
+t = call userOk start 952 1
+if t == 0 goto bad
+call kZero start 440
+store64 start rest
+uc = start + 8
+mc = start + 48
+info = start + 312
+store64 uc 6
+store64 uc base 16
+store32 uc status 24
+store64 uc size 32
+mask = load64 s
+store64 uc mask 296
+store64 mc mask 168
+store64 mc fp 184
+v = load64 frame Frame_r8
+store64 mc v 0
+v = load64 frame Frame_r9
+store64 mc v 8
+v = load64 frame Frame_r10
+store64 mc v 16
+v = load64 frame Frame_r11
+store64 mc v 24
+v = load64 frame Frame_r12
+store64 mc v 32
+v = load64 frame Frame_r13
+store64 mc v 40
+v = load64 frame Frame_r14
+store64 mc v 48
+v = load64 frame Frame_r15
+store64 mc v 56
+v = load64 frame Frame_rdi
+store64 mc v 64
+v = load64 frame Frame_rsi
+store64 mc v 72
+v = load64 frame Frame_rbp
+store64 mc v 80
+v = load64 frame Frame_rbx
+store64 mc v 88
+v = load64 frame Frame_rdx
+store64 mc v 96
+v = load64 frame Frame_rax
+store64 mc v 104
+v = load64 frame Frame_rcx
+store64 mc v 112
+v = load64 frame Frame_sp
+store64 mc v 120
+v = load64 frame Frame_ip
+store64 mc v 128
+v = load64 frame Frame_flags
+store64 mc v 136
+v = load16 frame Frame_cs
+store16 mc v 144
+v = load16 frame Frame_ss
+store16 mc v 150
+store32 info sig
+store32 info code 8
+if code == 0 goto sent
+if code > 0x7fffffff goto sent
+if sig == 17 goto sent
+store64 info detail 16
+v = load64 frame Frame_vector
+if v >= 32 goto saved
+store64 mc v 160
+if v != 14 goto errorCode
+store64 mc detail 176
+errorCode:
+v = load64 frame Frame_error
+store64 mc v 152
+goto saved
+sent:
+store32 info sender 16
+store32 info 1000 20
+if sig != 17 goto saved
+store32 info detail 24
+saved:
+fx = addr deliveryFx
+call kZero fx 512
+call kSaveFP fx
+call deliveryClean fx
+call kCopy fp fx 512
+call deliveryInit fx
+call kLoadFP fx
+v = load64 action 24
+mask = mask | v
+t = flags & 0x40000000
+if t != 0 goto setMask
+t = 1 << idx
+mask = mask | t
+setMask:
+mask = mask & DeliveryMask
+store64 s mask
+t = flags & 0x80000000
+if t == 0 goto disarm
+store64 action 0
+disarm:
+t = status & 0x80000000
+if t == 0 goto dispatch
+store64 s 0 16
+store64 s 2 24
+store64 s 0 32
+dispatch:
+store64 frame handler Frame_ip
+store64 frame start Frame_sp
+store64 frame sig Frame_rdi
+store64 frame info Frame_rsi
+store64 frame uc Frame_rdx
+store64 frame 0 Frame_rax
+v = load64 frame Frame_flags
+v = v & 0x2008d5
+v = v | 0x202
+store64 frame v Frame_flags
+return 1
+bad:
+return 0
+end
+
+# RET consumed pretcode. Validate everything before changing live state.
+proc signalReturn frame
+local uc mc s v base size status mode fp fx mask
+uc = load64 frame Frame_sp
+v = call userOk uc 304 0
+if v == 0 goto bad
+mc = uc + 40
+v = load64 mc 128
+if v < 0x400000 goto bad
+if v >= UserCeiling goto bad
+v = load64 mc 120
+if v < 0x400000 goto bad
+if v >= UserCeiling goto bad
+v = load16 mc 144
+mode = load16 frame Frame_cs
+if v != mode goto bad
+v = load16 mc 150
+mode = load16 frame Frame_ss
+if v != mode goto bad
+status = load32 uc 24
+mode = status & 0x7fffffff
+if mode == 2 goto disabled
+if mode > 1 goto bad
+status = status & 0x80000000
+base = load64 uc 16
+size = load64 uc 32
+if size < 2048 goto bad
+if base < 0x400000 goto bad
+v = UserCeiling - base
+if size > v goto bad
+goto checkFp
+disabled:
+status = 2
+base = 0
+size = 0
+checkFp:
+fx = addr deliveryFx
+fp = load64 mc 184
+if fp == 0 goto initial
+v = call userOk fp 512 0
+if v == 0 goto bad
+call kCopy fx fp 512
+call deliveryClean fx
+goto restore
+initial:
+call deliveryInit fx
+restore:
+s = addr sigState
+mask = load64 uc 296
+mask = mask & DeliveryMask
+store64 s mask
+store64 s base 16
+store64 s status 24
+store64 s size 32
+v = load64 mc 0
+store64 frame v Frame_r8
+v = load64 mc 8
+store64 frame v Frame_r9
+v = load64 mc 16
+store64 frame v Frame_r10
+v = load64 mc 24
+store64 frame v Frame_r11
+v = load64 mc 32
+store64 frame v Frame_r12
+v = load64 mc 40
+store64 frame v Frame_r13
+v = load64 mc 48
+store64 frame v Frame_r14
+v = load64 mc 56
+store64 frame v Frame_r15
+v = load64 mc 64
+store64 frame v Frame_rdi
+v = load64 mc 72
+store64 frame v Frame_rsi
+v = load64 mc 80
+store64 frame v Frame_rbp
+v = load64 mc 88
+store64 frame v Frame_rbx
+v = load64 mc 96
+store64 frame v Frame_rdx
+v = load64 mc 104
+store64 frame v Frame_rax
+v = load64 mc 112
+store64 frame v Frame_rcx
+v = load64 mc 120
+store64 frame v Frame_sp
+v = load64 mc 128
+store64 frame v Frame_ip
+# Arithmetic, TF, DF, RF, AC and ID only. Force IF and fixed bit 1.
+v = load64 mc 136
+v = v & 0x250dd5
+v = v | 0x202
+store64 frame v Frame_flags
+call kLoadFP fx
+return 1
+bad:
+return 0
+end
