@@ -200,6 +200,23 @@ Successor increments each component and `max` combines them componentwise.
 The baseline is zero exactly when the level is zero throughout the region,
 so it decides the branch of `imax`. Conversion compares all 16 normalized rows.
 
+```text
+def assoc (A : Sort{imax(u,imax(v,w))}) : Sort{imax(max(u,v),w)} := A
+```
+
+Both levels are zero when `w = 0` and otherwise equal `max(u,max(v,w))`.
+Form accepts this conversion. In the [replay regression](../scripts/test-term-replay.py),
+Lean 4.36.0 rejected the corresponding kernel term: the levels were not
+definitionally equal there. This one observation establishes neither
+equivalence nor a superset relationship between the checkers.
+
+Run `./form --check scripts/LevelLaw.form` for a separate proof by Leibniz
+equality. [LevelLaw.form](../scripts/LevelLaw.form) proves `imax_assoc` for
+an abstract join. It assumes `imax x zero = zero`, and for positive `y`,
+`imax x y = join x y` and positivity of `join x y`. Join associativity is
+required only for a positive final operand. Only `w` needs a proof that it
+is zero or positive. This proves the conditional law, not the checker implementation.
+
 ### Explicit scripts
 
 ```text
@@ -360,6 +377,26 @@ at column zero and indent continuations. For example:
 ```text
 theorem keep (P : Prop) (h : P) : P := by exact h
 ```
+
+For symbolic levels, start the file with one `universe` line listing
+distinct names from `u`, `v`, `w`, `z`. For example:
+
+```text
+universe u v
+def big (A : Type (max u (v+1))) : Type (max u (v+1)) := A
+def prod (A : Sort u) (B : Sort v) : Sort (imax u v) := A → B
+def num : Sort 2 := Type 0
+```
+
+The header disappears. The output uses `Type{max(u,succ(v))}`,
+`Sort{imax(u,v)}` and `Sort{2} := Type{0}`. After `Sort` or `Type`, use a
+declared name, a literal `0` through `31` without leading zeros, or a
+parenthesized level such as `(a+1)`, `(max a b)` or `(imax a b)` with
+level expressions in place of `a` and `b`. Keep each level on one line
+within the parser's 20-frame nesting and finite storage limits. Undeclared
+levels and malformed expressions fail translation. The resulting terms
+must still type-check with [shared parameters](#symbolic-universes-in-dependent-terms),
+not fresh universe instances at each call.
 
 For logical terms, write `True`, `False`, `¬`, `∧`, `∨`, `→` and `↔`
 and supply the proposition arguments explicitly. For example, port this
