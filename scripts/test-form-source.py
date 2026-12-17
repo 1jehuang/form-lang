@@ -152,12 +152,28 @@ theorem putLaw (A : Type) (x z : A) (f : A -> A -> A) (P : A -> Prop) (h : P (f 
   P (Box_fold A (Box_put A x (Box_empty A)) A z f) by term h
 theorem bitLaw (A : Type) (x z : A) (P : A -> Prop) (h : P z) : P (Bit_fold Bit_one A x z) by term h
 """
-    check(data, imported=8)  # two families, four constructors and two folds
+    check(data, imported=14)  # families, constructors, folds, validity and closure proofs
     check(data.replace('Bit_one', 'Bit_zero'), 'bitLaw failed type checking')
     check(data.replace('f x z', 'f z x'), 'putLaw failed type checking')
     check(data.replace('rest : Box A', 'rest : Box A -> A'), 'type constructor declaration')
     (tmp/'Rules.form').write_text(rules)
-    check(proof + data, imported=9 + 8)
+    check(proof + data, imported=9 + 14)
+    tree = """inductive Tree (A : Type) : Type1 where | leaf (x : A) : Tree A | pair (l : Tree A) (r : Tree A) : Tree A
+theorem build (A : Type) (l r : Tree A) (hl : Tree_valid A l) (hr : Tree_valid A r) : Tree_valid A (Tree_pair A l r) by term Tree_valid_pair A l r hl hr
+theorem invariant (A : Type) (v : Tree A) (h : Tree_valid A v) (B : Type) (g : A -> B) (f : B -> B -> B) (Q : B -> Prop) (base : forall (x : A), Q (g x)) (step : forall (x y : B), Q x -> Q y -> Q (f x y)) : Q (Tree_fold A v B g f) by term h (fun (t : Tree A) => Q (Tree_fold A t B g f)) base (fun (l r : Tree A) => step (Tree_fold A l B g f) (Tree_fold A r B g f))
+"""
+    check(tree, imported=7)
+    check(tree.replace('l r hl hr', 'l r hr hl'), 'build failed type checking')
+    check(tree.replace('t B g f)) base', 't B g f)) step'), 'invariant failed type checking')
+    grow = """def State : Type := Prop
+def Growable (P : State) : State := P -> P
+inductive Grow : State -> Prop where
+  | start (P : State) (p : P) : Grow P
+  | more (P : State) (h : Grow P) : Grow (Growable P)
+theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P p)
+"""
+    check(grow, imported=3)
+    check(grow.replace('Growable P', 'Growable (Grow P)'), 'indexed proposition')
 
     rewrite = (equality + '\ntheorem sameX (A : Type) (x : A) : Eq A x x := by rfl\n'
                'theorem via (A : Type) (x y z : A) (h : Eq A x y) (k : Eq A y z) : '
@@ -262,6 +278,15 @@ theorem bitLaw (A : Type) (x z : A) (P : A -> Prop) (h : P z) : P (Bit_fold Bit_
     translated = native(lean, '--port').decode()
     assert translated.strip() == 'theorem keep ( P : Prop ) ( h : P ) : P := h', translated
     check(translated)
+    equations = """theorem reflSelf (A : Type) (x : A) : x = x := by rfl
+theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k]
+"""
+    eq_body = native(equations, '--port').decode()
+    assert eq_body.count('def Eq ') == 1 and 'fwd' in eq_body
+    check(eq_body)
+    native(equations.replace('x = z', 'z = x'), '--port', error='explicit Lean declarations')
+    native(equations.replace('(x : A)', '(x : A) (y : Prop)').replace('x = x', 'x = y'),
+           '--port', error='explicit Lean declarations')
     for bad in (lean + 'axiom fake : Prop', lean.replace('exact h', 'assumption')):
         native(bad, '--port', error='explicit Lean declarations')
 
