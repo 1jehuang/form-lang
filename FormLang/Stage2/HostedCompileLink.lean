@@ -76,17 +76,17 @@ theorem Invoked.endpoint (h : Invoked seed fuel d call ip x y es z) :
   obtain ⟨_,_,_,run,_⟩ := h.ran
   exact run.endpoint
 
-theorem Transaction.invoke
-    (h : Transaction seed fuel e world r files p ⟨fun _ => 0,call.before⟩ z es ev snap file)
+theorem Services.invoke (h : Services seed fuel es)
+    (path : Run B.entry ⟨fun _ => 0,call.before⟩ B.halt z es)
     (cmd : call.command = 23) (reply : call.after = z.mem) (req : Request seed w call ip x)
     (ok : verify seed = true) (stack : Stack w) (all : Deep w (256+(256+131072)))
     (iso : Isolated w) (d : Deep w 256) :
-    ∃ y, Invoked seed fuel d call ip x y (es ++ [ev]) z := by
+    ∃ y, Invoked seed fuel d call ip x y es z := by
   obtain ⟨start,a,launch⟩ := req.host_start ok d (by omega) (by omega)
   have source := verified_code ok
   rw [← cmd] at source
-  have provide := h.services.provide ok launch.stack (d.host_deep all) (iso.host d)
-  obtain ⟨b,path,ret⟩ := launch.named_realized source h.path h.services.contract provide
+  have provide := h.provide ok launch.stack (d.host_deep all) (iso.host d)
+  obtain ⟨b,path,ret⟩ := launch.named_realized source path h.contract provide
   obtain ⟨y,run⟩ := launch.at_event stack iso path ret (fun _ _ => congrFun reply _)
   exact ⟨y,start,a,b,run,ret⟩
 
