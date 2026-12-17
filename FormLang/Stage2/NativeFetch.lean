@@ -25,9 +25,12 @@ def coldStart (text : List Nat) (m : Bytes) (counter : Nat) : Option State :=
   NativeBootStub.run ((List.range (boot (RAM + 0x800)).length).map fun i =>
     readLE m (RAM + 4*i) 4) (reset (cold text) counter)
 
-theorem cold_start {file m} (image : Resident file m)
+/-- Readback gives exactly the boot computation used by the trap interface,
+so a caller may keep an already chosen boot witness. -/
+theorem cold_start_eq {file m} (image : Resident file m)
     (bootRead : bootWords file = some (boot (RAM + 0x800))) (text : List Nat) (counter : Nat) :
-    ∃ t, coldStart text m counter = some t ∧ NativeBootStub.Ready (cold text) t := by
+    coldStart text m counter = NativeBootStub.run (boot (RAM + 0x800))
+      (reset (cold text) counter) := by
   have words : ((List.range (boot (RAM + 0x800)).length).map fun i =>
       readLE m (RAM + 4*i) 4) = boot (RAM + 0x800) := by
     apply List.ext_getElem
@@ -35,8 +38,12 @@ theorem cold_start {file m} (image : Resident file m)
     · intro i _ hi
       rw [List.getElem_map, List.getElem_range]
       exact image.boot_word bootRead (List.getElem?_eq_getElem hi)
-  unfold coldStart
-  rw [words]
+  rw [coldStart, words]
+
+theorem cold_start {file m} (image : Resident file m)
+    (bootRead : bootWords file = some (boot (RAM + 0x800))) (text : List Nat) (counter : Nat) :
+    ∃ t, coldStart text m counter = some t ∧ NativeBootStub.Ready (cold text) t := by
+  rw [cold_start_eq image bootRead]
   exact boot_correct _ _
 
 /-- All four translations and the exact encoding are available at the end
