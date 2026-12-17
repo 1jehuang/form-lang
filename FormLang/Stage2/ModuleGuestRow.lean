@@ -17,7 +17,7 @@ structure Processed (trie : TrieAPI) (src : Source) (xs : List Bound) (x : Bound
 
 variable {s t u : St} {trie : TrieAPI} {x : Bound} {xs : List Bound} {src : Source}
 
-private theorem term_row (start : Stage trie src xs s) (spec : RowSpec src xs x)
+theorem term_row (start : Stage trie src xs s) (spec : RowSpec src xs x)
     (head : Routed trie (previous xs) x.decl s t) (term : x.decl.rule = .term)
     (imported : s.regs R.mode = 1 → 64 ∉ x.decl.line) :
     ∃ u, Processed trie src xs x s u := by
@@ -80,7 +80,7 @@ theorem process (root : RootAPI) (rules : RuleAPI) (api : LogicAPI trie)
     (start : Stage trie src xs s) (spec : RowSpec src xs x) (loc : LineAt x.decl s)
     (imported : s.regs R.mode = 1 → x.decl.rule = .term ∧ 64 ∉ x.decl.line) :
     ∃ t, Processed trie src xs x s t := by
-  obtain ⟨t,head⟩ := route root rules spec loc start.live
+  obtain ⟨t,head⟩ := route root rules spec.opening loc start.live
   by_cases term : x.decl.rule = .term
   · exact term_row start spec head term (fun h => (imported h).2)
   · exact special_row api start spec head term (fun h => term (imported h).1)

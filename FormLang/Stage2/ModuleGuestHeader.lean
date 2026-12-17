@@ -33,9 +33,20 @@ theorem LineAt.data (h : LineAt d s) : At s.mem (s.regs R.line) d.line := by
   obtain ⟨_,_,data⟩ := h.words
   exact (At_append.mp data).1
 
+/-- Facts used before rule-specific processing. In particular opening a
+name does not require that dependency resolution will later succeed. -/
+structure Opening (prior : List Decl) (d : Decl) : Prop where
+  parsed : read d.line = some d
+  clean : ∀ c ∈ d.line, c ≠ 0 ∧ c ≠ 10 ∧ c ≤ 127
+  fresh : d.name ∉ prior.map Decl.name
+  heap : nameSize prior + d.name.length ≤ 786432
+
+theorem RowSpec.opening (spec : RowSpec src xs x) : Opening (previous xs) x.decl :=
+  ⟨spec.parsed,spec.clean,spec.fresh,spec.heap⟩
+
 namespace HeaderPath
 
-private theorem start (h : Header d.line s t) : ∃ u, Begun d s u := by
+theorem start (h : Header d.line s t) : ∃ u, Begun d s u := by
   have line : t.regs R.line = s.regs R.line := h.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)
   have mode : t.regs R.mode = s.regs R.mode := h.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)
   have heap : t.regs R.heap = s.regs R.heap := h.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)
@@ -127,21 +138,21 @@ structure Claimed (trie : TrieAPI) (prior : List Decl) (d : Decl) (body : Cells)
   text : At t.mem (t.regs R.p + 1) body
   stop : t.regs R.p + 1 + body.length = t.regs R.stop
 
-theorem run (root : RootAPI) (spec : RowSpec src xs x) (loc : LineAt x.decl s)
-    (live : trie.Live (previous xs) s)
-    (read : readName (x.decl.line.dropWhile (!space ·)) 58 = some (x.decl.name,body)) :
-    ∃ t, Claimed trie (previous xs) x.decl body s t := by
+theorem run (root : RootAPI) (spec : Opening prior d) (loc : LineAt d s)
+    (live : trie.Live prior s)
+    (read : readName (d.line.dropWhile (!space ·)) 58 = some (d.name,body)) :
+    ∃ t, Claimed trie prior d body s t := by
   obtain ⟨sep,last,data⟩ := loc.words
   obtain ⟨_,head⟩ := root.header spec.parsed spec.clean last data loc.mode
-  obtain ⟨t,b⟩ := start (d := x.decl) head
+  obtain ⟨t,b⟩ := start (d := d) head
   have line := loc.data
-  have eq := line_split x.decl
+  have eq := line_split d
   rw [←eq] at line
-  have raw : At t.mem (t.regs R.p) (x.decl.line.dropWhile (!space ·)) := by
+  have raw : At t.mem (t.regs R.p) (d.line.dropWhile (!space ·)) := by
     rw [b.mem,b.p]; exact (At_append.mp line).2
   have len := congrArg List.length eq
   rw [List.length_append] at len
-  have active : trie.Live (previous xs) t := trie.live_frame live (.of_eq b.mem b.heap)
+  have active : trie.Live prior t := trie.live_frame live (.of_eq b.mem b.heap)
   obtain ⟨u,f,mark⟩ := trie.fresh active spec.fresh spec.heap read
     (by rw [b.p]; have := loc.low; omega) (by rw [b.p,b.stop]; omega)
     (by rw [b.stop]; exact loc.high) raw

@@ -12,8 +12,7 @@ structure Routed (trie : TrieAPI) (prior : List Decl) (d : Decl) (s t : St) : Pr
   affine : d.rule = .affine → t.regs R.kind = 5
   logic : ∀ p, d.rule = .logic p → t.regs R.kind = 4 ∧ LogicSlice p t
 
-variable {trie : TrieAPI} {s t : St} {d : Decl} {x : Bound} {xs : List Bound}
-  {src : Source} {body : Cells} {prior : List Decl}
+variable {trie : TrieAPI} {s t : St} {d : Decl} {body : Cells} {prior : List Decl}
 
 private theorem body_data (clean : ∀ c ∈ d.line, c ≠ 0 ∧ c ≠ 10 ∧ c ≤ 127)
     (read : readName (d.line.dropWhile (!space ·)) 58 = some (d.name,body)) :
@@ -45,12 +44,12 @@ private theorem via_rule (rules : RuleAPI) (claim : HeaderPath.Claimed trie prio
     intro i notP _ _ _ _ _ _ _; simp [v,setReg,notP])
   exact ⟨u,claim.run.trans (step.trans out.run),reg.move out.mem out.regs,out.affine,out.logic⟩
 
-theorem route (root : RootAPI) (rules : RuleAPI) (spec : RowSpec src xs x)
-    (loc : LineAt x.decl s) (live : trie.Live (previous xs) s) :
-    ∃ t, Routed trie (previous xs) x.decl s t := by
+theorem route (root : RootAPI) (rules : RuleAPI) (spec : Opening prior d)
+    (loc : LineAt d s) (live : trie.Live prior s) :
+    ∃ t, Routed trie prior d s t := by
   obtain ⟨_,_,_,body,read,parsed⟩ := read_exact spec.parsed
   obtain ⟨t,claim⟩ := HeaderPath.run root spec loc live read
-  by_cases defn : token x.decl.line = ascii "def"
+  by_cases defn : token d.line = ascii "def"
   · rw [ite_eq_left defn] at parsed
     have tag := (Option.some.inj parsed).symm
     have direct : Run B.classify t B.term t := .yes (decide_eq_true (claim.kind.mpr defn)) .refl
