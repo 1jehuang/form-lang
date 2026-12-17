@@ -1,0 +1,388 @@
+system
+string statExe "/proc/self/exe"
+string statDot "."
+string statUp ".."
+const STAT_CWD 0xffffff9c
+
+# Trusted kernel strings only.
+proc statLen p
+local n q c
+n = 0
+scan:
+q = p + n
+c = load8 q
+if c == 0 goto done
+n = n + 1
+goto scan
+done:
+return n
+end
+
+# Return the basename only for an immediate child of dir.
+proc statChild dir path
+local a b name
+prefix:
+a = load8 dir
+if a == 0 goto boundary
+b = load8 path
+if a != b goto miss
+dir = dir + 1
+path = path + 1
+goto prefix
+boundary:
+dir = dir - 1
+a = load8 dir
+if a == 47 goto start
+b = load8 path
+if b != 47 goto miss
+path = path + 1
+start:
+name = path
+scan:
+b = load8 path
+if b == 47 goto miss
+if b == 0 goto done
+path = path + 1
+goto scan
+done:
+if name == path goto miss
+return name
+miss:
+return 0
+end
+
+proc statParent node path
+local i candidate p child
+i = 0
+scan:
+candidate = call fsAt i
+if candidate == 0 goto root
+i = i + 1
+p = load64 candidate
+if p == 0 goto scan
+child = call statChild p path
+if child == 0 goto scan
+return candidate
+root:
+return node
+end
+
+# Cookies 0 and 1 select dot entries. Subsequent cookies index fsAt.
+proc statDents fd buf count
+local entry dir path mode pos used node p name idx n size dst ok ino kind next err
+entry = call fdEntry fd
+if entry == 0 goto badfd
+dir = load64 entry
+if dir == 0 goto notdir
+mode = load64 dir 32
+mode = mode & 0xf000
+if mode != 0x4000 goto notdir
+path = load64 dir
+if path == 0 goto missing
+pos = load64 entry 8
+count = count & 0xffffffff
+used = 0
+loop:
+if pos == 0 goto dot
+if pos == 1 goto up
+if pos > 0x7fffffffffffffff goto invalid
+idx = pos - 2
+node = call fsAt idx
+if node == 0 goto done
+p = load64 node
+if p == 0 goto skip
+name = call statChild path p
+if name != 0 goto emit
+skip:
+pos = pos + 1
+goto loop
+dot:
+node = dir
+name = addr statDot
+goto emit
+up:
+node = call statParent dir path
+name = addr statUp
+emit:
+n = call statLen name
+if n > 4095 goto invalid
+size = n + 27
+size = size & 0xfff8
+if size > count goto invalid
+dst = buf + used
+if dst < buf goto fault
+ok = call userOk dst size 1
+if ok == 0 goto fault
+next = pos + 1
+ino = load64 node 40
+kind = load64 node 32
+kind = kind >> 12
+call kZero dst size
+store64 dst ino
+store64 dst next 8
+store16 dst size 16
+store8 dst kind 18
+dst = dst + 19
+call kCopy dst name n
+pos = next
+store64 entry pos 8
+used = used + size
+count = count - size
+goto loop
+invalid:
+err = 0 -% 22
+goto partial
+fault:
+err = 0 -% 14
+partial:
+if used != 0 goto done
+return err
+done:
+return used
+badfd:
+err = 0 -% 9
+return err
+notdir:
+err = 0 -% 20
+return err
+missing:
+err = 0 -% 2
+return err
+end
+
+# x86-64 stat and statx. Fixed epoch, one virtual device (0:1).
+proc statWrite dst extended mode ino bytes rdev
+local ok blocks links kind err
+blocks = bytes / 512
+kind = bytes % 512
+if kind == 0 goto aligned
+blocks = blocks + 1
+aligned:
+links = 1
+kind = mode & 0xf000
+if kind != 0x4000 goto layout
+links = 2
+layout:
+if extended == 332 goto wide
+ok = call userOk dst 144 1
+if ok == 0 goto fault
+call kZero dst 144
+store64 dst 1
+store64 dst ino 8
+store64 dst links 16
+store32 dst mode 24
+store32 dst 1000 28
+store32 dst 1000 32
+store64 dst rdev 40
+store64 dst bytes 48
+store64 dst 4096 56
+store64 dst blocks 64
+return 0
+wide:
+ok = call userOk dst 256 1
+if ok == 0 goto fault
+call kZero dst 256
+store32 dst 0x7ff
+store32 dst 4096 4
+store32 dst links 16
+store32 dst 1000 20
+store32 dst 1000 24
+store16 dst mode 28
+store64 dst ino 32
+store64 dst bytes 40
+store64 dst blocks 48
+kind = rdev >> 8
+store32 dst kind 128
+kind = rdev & 255
+store32 dst kind 132
+store32 dst 1 140
+return 0
+fault:
+err = 0 -% 14
+return err
+end
+
+proc statCall frame
+local nr fd src dst flags mask allowed accessMode linkSize path node entry target tmp ok mode ino bytes rdev err i ptr
+nr = load64 frame 112
+fd = load64 frame 72
+src = load64 frame 80
+dst = load64 frame 88
+flags = 0
+allowed = 0
+accessMode = 0
+linkSize = 0
+rdev = 0
+node = 0
+if nr == 4 goto plain
+if nr == 5 goto byfd
+if nr == 6 goto plain
+if nr == 21 goto plain
+if nr == 89 goto plain
+fd = fd & 0xffffffff
+if nr == 217 goto dents
+if nr == 262 goto atstat
+if nr == 267 goto atlink
+if nr == 269 goto accessCheck
+if nr == 332 goto wide
+if nr == 439 goto ataccess
+err = 0 -% 38
+return err
+dents:
+tmp = call statDents fd src dst
+return tmp
+byfd:
+fd = fd & 0xffffffff
+dst = src
+goto descriptor
+plain:
+linkSize = dst
+dst = src
+src = fd
+fd = STAT_CWD
+if nr == 21 goto accessCheck
+if nr == 89 goto linkCheck
+if nr != 6 goto lookup
+flags = 0x100
+goto lookup
+atlink:
+linkSize = load64 frame 40
+linkCheck:
+linkSize = linkSize & 0xffffffff
+if linkSize == 0 goto invalid
+if linkSize > 0x7fffffff goto invalid
+goto lookup
+atstat:
+flags = load32 frame 40
+allowed = 0x1900
+goto validate
+wide:
+flags = dst & 0xffffffff
+mask = load32 frame 40
+dst = load64 frame 56
+if mask >= 0x80000000 goto invalid
+tmp = flags & 0x6000
+if tmp == 0x6000 goto invalid
+allowed = 0x7900
+goto validate
+ataccess:
+flags = load32 frame 40
+allowed = 0x1300
+accessCheck:
+accessMode = dst & 0xffffffff
+if accessMode > 7 goto invalid
+validate:
+tmp = flags & allowed
+if tmp != flags goto invalid
+lookup:
+if src == 0 goto nullPath
+# Validate through NUL before passing the name to canonicalization.
+i = 0
+scan:
+if i == 4096 goto longName
+ptr = src + i
+if ptr < src goto fault
+ok = call userOk ptr 1 0
+if ok == 0 goto fault
+tmp = load8 ptr
+if tmp == 0 goto scanned
+i = i + 1
+goto scan
+scanned:
+if i == 0 goto empty
+path = call fsPath fd src 0
+if path == 0 goto missing
+tmp = addr statExe
+ok = call kStrEq path tmp
+if ok == 0 goto resolve
+target = call execPath
+if target == 0 goto missing
+if nr == 89 goto readTarget
+if nr == 267 goto readTarget
+tmp = flags & 0x100
+if tmp != 0 goto symlink
+path = target
+resolve:
+node = call fsNode path
+if node == 0 goto missing
+if nr == 89 goto invalid
+if nr == 267 goto invalid
+goto vnode
+readTarget:
+bytes = call statLen target
+if bytes <= linkSize goto copyTarget
+bytes = linkSize
+copyTarget:
+ok = call userOk dst bytes 1
+if ok == 0 goto fault
+call kCopy dst target bytes
+return bytes
+symlink:
+mode = 0xa1ff
+ino = 0x7ffffffffffffff0
+bytes = call statLen target
+goto finish
+nullPath:
+tmp = flags & 0x1000
+if tmp == 0 goto fault
+if nr == 439 goto fault
+empty:
+tmp = flags & 0x1000
+if tmp == 0 goto missing
+if fd != STAT_CWD goto descriptor
+path = call fsCwd
+goto resolve
+descriptor:
+entry = call fdEntry fd
+if entry == 0 goto badfd
+node = load64 entry
+if node != 0 goto vnode
+tmp = load64 entry 24
+ino = tmp + 0x7ffffffffffffff0
+mode = 0x21b6
+rdev = 0x501
+bytes = 0
+goto finish
+vnode:
+mode = load64 node 32
+ino = load64 node 40
+bytes = load64 node 16
+finish:
+if nr == 21 goto permissions
+if nr == 269 goto permissions
+if nr == 439 goto permissions
+tmp = call statWrite dst nr mode ino bytes rdev
+return tmp
+permissions:
+# All virtual nodes owned by the sole guest uid.
+tmp = mode >> 6
+tmp = tmp & accessMode
+if tmp != accessMode goto denied
+# Regular files with no backing capacity are immutable image entries.
+tmp = accessMode & 2
+if tmp == 0 goto allowedMode
+tmp = mode & 0xf000
+if tmp != 0x8000 goto allowedMode
+tmp = load64 node 24
+if tmp == 0 goto denied
+allowedMode:
+return 0
+denied:
+err = 0 -% 13
+return err
+invalid:
+err = 0 -% 22
+return err
+badfd:
+err = 0 -% 9
+return err
+missing:
+err = 0 -% 2
+return err
+fault:
+err = 0 -% 14
+return err
+longName:
+err = 0 -% 36
+return err
+end
