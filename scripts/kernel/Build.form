@@ -1,0 +1,258 @@
+system
+# Build /absolute/form /absolute/kernel-sources in a private working directory.
+# Inputs and native tools are trusted. Image admission belongs to the caller.
+string modules "Entry Supervisor Linux Archive Exec Stack Pages Memory Names Stat Fd Platform Local Wall AddressSpace Arguments Signals Event Poll Pipe Replace Futex Wait Task Clone Locks Robust Delivery Pending Links RecordLocks Identity Timer Storage Loop Flow SockOpts Move Script Rights"
+string sourceSuffix ".form"
+string asmSuffix ".s"
+string objSuffix ".o"
+string assembly "--assembly"
+string assembler "/usr/bin/as"
+string mode64 "--64"
+string output "-o"
+string linker "/usr/bin/ld"
+string emulation "-m"
+string target "elf_x86_64"
+string textAt "-Ttext"
+string origin "0x100000"
+string entry "-e"
+string startName "_start"
+string policy "-z"
+string pageSize "max-page-size=4096"
+string stackMode "noexecstack"
+string ro "--defsym=__fk_ro=ADDR(.rodata)"
+string rw "--defsym=__fk_rw=ADDR(.data)"
+string kernel "kernel"
+string objcopy "/usr/bin/objcopy"
+string format "-O"
+string elf32 "elf32-i386"
+string image "form-kernel.elf"
+string pathEnv "PATH=/usr/bin:/bin"
+string locale "LC_ALL=C"
+space environment 24
+space statusWord 4
+space args 48
+# 15 fixed linker arguments, up to 64 objects and a null pointer.
+space linkArgs 640
+space objects 2048
+space sourcePath 4096
+space asmName 32
+const Interrupted 0xfffffffffffffffc
+
+machine .text
+machine .globl _start
+machine _start:
+machine mov %rsp, %rdi
+machine call fk_1_build
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+proc run argv
+local path env status pid result
+path = load64 argv
+env = addr environment
+status = addr statusWord
+spawn:
+pid = call raw 57 0 0 0 0
+if pid == Interrupted goto spawn
+if pid == 0 goto child
+if pid > 0x7fffffff goto failed
+waitChild:
+result = call raw 61 pid status 0 0
+if result == Interrupted goto waitChild
+if result != pid goto failed
+result = load32 status
+if result != 0 goto failed
+return 0
+child:
+result = call raw 59 path argv env 0
+if result == Interrupted goto child
+# Exec failure unwinds directly to exit(1) in the child.
+failed:
+return 1
+end
+
+proc absolute path
+local c n p
+c = load8 path
+if c != 47 goto invalid
+n = 0
+scan:
+p = path + n
+c = load8 p
+if c == 0 goto done
+n = n + 1
+if n < 4096 goto scan
+invalid:
+return 0
+done:
+return n
+end
+
+# Copy one module stem and a NUL-terminated suffix into a 32-byte slot.
+proc filename dest stem suffix
+local n c
+n = 0
+copyStem:
+c = load8 stem
+if c == 0 goto append
+if c == 32 goto append
+if n == 26 goto invalid
+store8 dest c
+dest = dest + 1
+stem = stem + 1
+n = n + 1
+goto copyStem
+append:
+if n == 0 goto invalid
+copySuffix:
+c = load8 suffix
+store8 dest c
+dest = dest + 1
+suffix = suffix + 1
+if c != 0 goto copySuffix
+return stem
+invalid:
+return 0
+end
+
+proc assemble compiler source asmFile object
+local argv p result
+argv = addr args
+store64 argv compiler
+p = addr assembly
+store64 argv p 8
+store64 argv source 16
+store64 argv asmFile 24
+store64 argv 0 32
+result = call run argv
+if result != 0 goto failed
+p = addr assembler
+store64 argv p
+p = addr mode64
+store64 argv p 8
+p = addr output
+store64 argv p 16
+store64 argv object 24
+store64 argv asmFile 32
+store64 argv 0 40
+result = call run argv
+return result
+failed:
+return 1
+end
+
+proc build stack
+local compiler dir n source dest c link p slot object asmFile stem suffix stop result count
+n = load64 stack
+if n != 3 goto invalid
+compiler = load64 stack 16
+dir = load64 stack 24
+n = call absolute compiler
+if n == 0 goto invalid
+n = call absolute dir
+if n == 0 goto invalid
+# Reserve a slash and a full filename slot.
+if n > 4063 goto invalid
+source = addr sourcePath
+dest = source
+copyDir:
+c = load8 dir
+store8 dest c
+dir = dir + 1
+dest = dest + 1
+n = n - 1
+if n != 0 goto copyDir
+store8 dest 47
+dest = dest + 1
+p = addr environment
+c = addr pathEnv
+store64 p c
+c = addr locale
+store64 p c 8
+link = addr linkArgs
+p = addr linker
+store64 link p 0
+p = addr emulation
+store64 link p 8
+p = addr target
+store64 link p 16
+p = addr textAt
+store64 link p 24
+p = addr origin
+store64 link p 32
+p = addr entry
+store64 link p 40
+p = addr startName
+store64 link p 48
+p = addr policy
+store64 link p 56
+p = addr pageSize
+store64 link p 64
+p = addr policy
+store64 link p 72
+p = addr stackMode
+store64 link p 80
+p = addr ro
+store64 link p 88
+p = addr rw
+store64 link p 96
+p = addr output
+store64 link p 104
+p = addr kernel
+store64 link p 112
+slot = link + 120
+object = addr objects
+asmFile = addr asmName
+stem = addr modules
+count = 0
+nextModule:
+if count == 64 goto failed
+suffix = addr sourceSuffix
+stop = call filename dest stem suffix
+if stop == 0 goto failed
+suffix = addr asmSuffix
+call filename asmFile stem suffix
+suffix = addr objSuffix
+call filename object stem suffix
+result = call assemble compiler source asmFile object
+if result != 0 goto failed
+store64 slot object
+slot = slot + 8
+object = object + 32
+count = count + 1
+c = load8 stop
+stem = stop + 1
+if c != 0 goto nextModule
+store64 slot 0
+result = call run link
+if result != 0 goto failed
+slot = addr args
+p = addr objcopy
+store64 slot p
+p = addr format
+store64 slot p 8
+p = addr elf32
+store64 slot p 16
+p = addr kernel
+store64 slot p 24
+p = addr image
+store64 slot p 32
+store64 slot 0 40
+result = call run slot
+return result
+invalid:
+return 2
+failed:
+return 1
+end
