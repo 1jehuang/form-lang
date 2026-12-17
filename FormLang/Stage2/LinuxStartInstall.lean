@@ -1,4 +1,6 @@
 import FormLang.Stage2.LinuxStartResult
+import FormLang.Stage2.NativeLiveCold
+import FormLang.Stage2.ProofVectorBoot
 
 /-!
 # Reading the destination of a real normal command
@@ -33,15 +35,24 @@ open ProofInbox (regular)
 
 abbrev transcript (j : Build) (ev : Event) := evidence j.plan ev.before (ports j.seed j.fuel)
 
-/-- Distinguish the scalar cold-boot theorem from mixed payload-entry
-semantics. In both cases verify the same ABI transcript and ELF, including
-all unexecuted records. No safety of arbitrary payload programs is implied. -/
+open Simd.VectorMixed (ScalarRAM unpack)
+
+/-- In both cases consume the submitted ELF from reset, using the same ABI
+transcript and every record including unexecuted code. The scalar proof
+covers live fetch and data walks. The vector projection uses static mapped
+RAM, and classifies failed setup as well as execution. No safety or
+termination of arbitrary payload programs is implied. -/
 def Cold (j : Build) (ev : Event) (file : Bytes) : Prop :=
   (∃ cs ast xs, ProofGate.Verified j.files (transcript j ev) file j.plan cs ast xs ∧
-    NativeBootstrap.Application ast file ∧ NativeTrapRun.Runnable ast file) ∨
+    NativeBootstrap.Application ast file ∧ NativeTrapRun.Runnable ast file ∧
+    NativeLive.Consumer ast file ∧ ProofGate.AffineClaims j.plan ast xs (transcript j ev) file ∧
+    (j.plan.source.language = 2 → ∃ q, NamedControl.Admitted j.plan.source.program q ∧
+      cs = NamedScalar.sysA q.code ∧ ast = .asm q.code ∧ ProofGate.NamedApplication q file)) ∨
   (∃ p m rows packet image body,
     ProofVector.Verified j.files (transcript j ev) file j.plan p m rows packet image body ∧
-    Simd.VectorMixed.Correct p.image image (file.drop 0x5000))
+    Simd.VectorMixed.Correct p.image image (file.drop 0x5000) ∧
+    ∀ d, ∃ t, ProofVector.Boot.Launch p image file d t ∧
+      ∀ env, ScalarRAM (unpack 8 image) 0 d.source → ProofVector.Boot.Behavior p image file d t env)
 
 theorem cold (o : Origin j) (checked : verifyAny j.files (transcript j ev) file = true) :
     Cold j ev file := by
@@ -49,10 +60,21 @@ theorem cold (o : Origin j) (checked : verifyAny j.files (transcript j ev) file 
   · obtain ⟨q,cs,ast,xs,_,_,_,_,_,_,ok,_,_,_,_,_,app,run,_⟩ :=
       ProofGate.verify_live scalar 0 NativeTrapRun.reliable
     cases o.source.unique ok.source
-    exact .inl ⟨cs,ast,xs,ok,app,run⟩
-  obtain ⟨q,p,m,rows,packet,image,body,_,ok⟩ := ProofVector.verify_live vector 0 NativeTrapRun.reliable
+    refine .inl ⟨cs,ast,xs,ok,app,run,run.live_data,?_,?_⟩
+    · rw [← ok.exact]
+      exact ok.passed.affine_claims ok.lower
+    intro lang
+    obtain ⟨q,named,text⟩ := ok.input.named_source lang
+    have parsed := ok.parsed
+    rw [text,NamedScalar.parse_sysA] at parsed
+    cases Option.some.inj parsed
+    exact ⟨q,named,text,rfl,ProofGate.named_correct named app run⟩
+  obtain ⟨q,p,m,rows,packet,image,body,ok,boot⟩ := ProofVector.verify_boot vector
   cases o.source.unique ok.source.source
-  exact .inr ⟨p,m,rows,packet,image,body,ok,ok.correct⟩
+  refine .inr ⟨p,m,rows,packet,image,body,ok,ok.correct,?_⟩
+  intro d
+  obtain ⟨_,launch⟩ := boot d
+  exact ⟨_,launch,launch.consume⟩
 
 /-- The gate is tied to the final occurrence of command 21; the proof
 result, mandatory jobs and heap are not supplied to the process. -/
