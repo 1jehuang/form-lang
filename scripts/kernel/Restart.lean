@@ -2,29 +2,28 @@ import FormLang.Architecture.ServiceResidentRestartWire
 import FormLang.Architecture.ServiceResidentReuseLedger
 import FormLang.Architecture.ServiceResidentReuseGap
 
-/-! Two live private predictor transcripts, captured before STOP. The test
-supervisor supplies the principal-to-slot mapping and frozen clock. -/
+/-! Two private predictor visits, captured before STOP, paired with the
+public UART through the lost ACK and the completed restart respectively.
+The test supervisor supplies the principal-to-slot mapping and frozen clock. -/
 open FormLang.Sys.KResident
+open FormLang.Architecture.ServiceResident
 open FormLang.Architecture.ServiceResident.Grant.Restart
 
 private def require (label : String) (ok : Bool) : IO Unit := do
   unless ok do throw (IO.userError label)
 
-open FormLang.Architecture.ServiceResident
-
 private def wire (v : Visit) (complete : Bool) (rx tx : Bytes) : Bool := Id.run do
   let [t] := v.turns | return false
   let some h := Stream.header? v.header | return false
   let some tr := Stream.predict? v.header [t.data] [0,0] | return false
-  let greeting := FormLang.Architecture.ServiceResidentWitnessElf.Hello.bytes
   let n := if complete then 2 else 1
-  let start := greeting ++ h.ready
+  -- Header.ready already includes the FORM16 greeting.
   let expected := if complete then tr.input else v.header ++ t.data
   let output := if complete then tr.output else tr.output.take (h.ready.length + 35)
-  unless rx == expected && tx == greeting ++ output do return false
+  unless rx == expected && tx == output do return false
   let issued := Charge.ledger rx
   return tr.entries.length == 2 && issued.map (·.frame.owner) == [0,1].take n &&
-    issued.flatMap (Entry.bytes h.nonce) == (tx.drop start.length).take (35*n)
+    issued.flatMap (Entry.bytes h.nonce) == (tx.drop h.ready.length).take (35*n)
 
 private def check (x y firstRx firstTx secondRx secondTx : Bytes) : IO Unit := do
   let some a := visit? 0 1 x | throw (IO.userError "A: first boot")
@@ -43,7 +42,10 @@ private def check (x y firstRx firstTx secondRx secondTx : Bytes) : IO Unit := d
   for (v,complete,rx,tx) in [(a,false,firstRx,firstTx),(a',true,secondRx,secondTx)] do
     require s!"public restart wire (complete={complete})" (wire v complete rx tx)
     require "public truncation" (!wire v complete rx.dropLast tx && !wire v complete rx tx.dropLast)
-    require "public mutation" (!wire v complete rx (tx.map (· ^^^ 1)))
+    -- First argument after mask, length, epoch and flag; first balance
+    -- after the 20-byte greeting/READY and 27-byte record prefix.
+    require "public argument mutation" (!wire v complete (rx.modify (v.header.length+13) (· ^^^ 1)) tx)
+    require "public fuel mutation" (!wire v complete rx (tx.modify (20+27) (· ^^^ 1)))
   -- Diagnostic forecasts only. The first boot lost its ACK, so these
   -- predictor bytes do not establish actual approvals or deliveries.
   let rows := fun ps => (Reuse.ledger ps).map fun es =>
@@ -81,7 +83,7 @@ private def check (x y firstRx firstTx secondRx secondTx : Bytes) : IO Unit := d
     (replay 42 seed [cut true seed]).isNone &&
     (replay 42 seed [cut false (snap 1 6 7)]).isNone &&
     (replay 42 seed [cut false (snap 1 7 8)]).isNone)
-  IO.println "PASS: reordered restart, exact balances, replay, slot, bucket, framing and loss controls"
+  IO.println "PASS: pre-ACK and recovered UART ledgers, reordered restart, exact balances, replay, slot, bucket, framing and loss controls"
 
 #print axioms check
 

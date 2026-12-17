@@ -967,11 +967,23 @@ even if the principal moves to another slot.
 **The guest alone cannot enforce this across reboots.** Two fresh
 [volatile runs](../FormLang/Architecture/ServiceResidentCustodyRepeat.lean)
 can repeat the same paid transcript. The separate replay checker rejects
-the duplicate visit when that principal has a charge. The regression
-compares synthetic forecasts, a lost ACK, an absent slot, rollback and a
-valid successor. This is not authentication, durable storage or a proof
-that the host supplied the latest checkpoint. The supervisor and protected
-anchor remain trusted.
+the duplicate visit when that principal has a charge.
+
+The [restart test](../scripts/kernel/test_service.py) stops a disposable
+service after its first paid reply, before sending any ACK. Feeding only
+that public header and batch to a fresh sealed TCG guest reproduced all
+55 output bytes, including result 42, epoch 1 and fuel 7. Without an ACK
+that guest issued no second reply and exited with status 35. In contrast,
+the service reopened the two settled accounts in reverse order and
+rejected both stale requests **before** sending a batch. At epoch 1 it
+accepted new requests, one returning 42 and one charged as invalid.
+[The Lean fixture](../scripts/kernel/Restart.lean) compares the captured
+UART with both private visits and checks the issued records from RX
+alone: one before the lost ACK and two on recovery through DONE.
+
+This is not authentication, durable storage or a proof that the host
+supplied the latest checkpoint. The supervisor and protected anchor
+remain trusted.
 
 ## Cleanup and isolation
 
