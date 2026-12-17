@@ -1,0 +1,132 @@
+system
+# Serialized, trusted Pages.form trees: each nonzero user PTE owns
+# one frame even when nonpresent. Only the identity leaves are huge.
+const spBase 0xffff800000000000
+const spMask 0xffffffffff000
+
+proc spPut page
+local pool head
+pool = addr pgPool
+head = load64 pool
+store64 page head
+store64 pool page
+return 0
+end
+
+# dst zero consumes src postorder. Otherwise link each allocation
+# before descending, so even a partial copy is a droppable tree.
+# low indicates the unique path containing virtual address zero.
+proc spWalk src dst level low fresh
+local off limit slot bits child copy flags nextLevel nextLow ok
+limit = 4096
+if level != 4 goto bounds
+limit = 2048
+bounds:
+if fresh == 0 goto start
+limit = 8
+if level != 2 goto start
+limit = 16
+start:
+off = 0
+loop:
+if off >= limit goto done
+slot = src + off
+bits = load64 slot
+if bits == 0 goto advance
+if low == 0 goto owned
+if level != 2 goto owned
+if off >= 16 goto owned
+if dst == 0 goto advance
+slot = dst + off
+store64 slot bits
+goto advance
+owned:
+child = bits & spMask
+child = child + spBase
+copy = 0
+if dst == 0 goto visit
+copy = call pgTake
+if copy == 0 goto fail
+flags = bits & 0xfff0000000000fff
+if fresh == 0 goto link
+flags = 7
+link:
+bits = copy - spBase
+bits = bits | flags
+slot = dst + off
+store64 slot bits
+visit:
+if level == 1 goto leaf
+nextLow = 0
+if off != 0 goto descend
+nextLow = low
+descend:
+nextLevel = level - 1
+ok = call spWalk child copy nextLevel nextLow fresh
+if ok == 0 goto fail
+goto advance
+leaf:
+if dst == 0 goto release
+call kCopy copy child 4096
+goto advance
+release:
+call spPut child
+advance:
+off = off + 8
+goto loop
+done:
+if dst != 0 goto success
+call spPut src
+success:
+return 1
+fail:
+return 0
+end
+
+proc spaceDrop physRoot
+local active root rem
+if physRoot == 0 goto bad
+if physRoot >= 0xc0000000 goto bad
+rem = physRoot & 4095
+if rem != 0 goto bad
+active = call kRoot
+active = active & spMask
+if active == physRoot goto bad
+root = spBase + physRoot
+call spWalk root 0 4 1 0
+return 1
+bad:
+return 0
+end
+
+proc spBuild fresh
+local src dst high ok phys
+src = call kRoot
+src = src & spMask
+src = src + spBase
+dst = call pgTake
+if dst == 0 goto bad
+# Entry.form enforces NX at the shared direct map's huge leaves.
+high = load64 src 2048
+store64 dst high 2048
+phys = dst - spBase
+ok = call spWalk src dst 4 1 fresh
+if ok != 0 goto success
+call spaceDrop phys
+bad:
+return 0
+success:
+return phys
+end
+
+proc spaceNew
+local root
+root = call spBuild 1
+return root
+end
+
+proc spaceClone
+local root
+root = call spBuild 0
+return root
+end
