@@ -844,6 +844,31 @@ success has [erased RAM and registers](../FormLang/Architecture/ServiceResidentR
 within the cleanup scope below. These are results from each publication,
 not a continuous execution from boot across multiple batches.
 
+### Which owners may start another batch?
+
+[Dispatch.permitted](../FormLang/Architecture/ServiceResidentPermit.lean)
+tracks the header's enabled mask through every indexed service, including
+repeated owners. The same value reaches R15 after ACK and NEXT. This
+checks permissions relative to the loaded header; it does not establish
+who supplied it.
+
+Starting at a drained publication, [packet search](../FormLang/Architecture/ServiceResidentPermitSearch.lean)
+is reachable exactly when the response, ACK and NEXT complete, both mask
+bytes are read with the required wakes, and the requested set is a
+nonempty subset of the enabled owners. The two bytes come immediately
+after that ACK. One unapproved bit excludes search at every clock, even
+when other requested bits are allowed. If both bytes arrive, that
+[refusal](../FormLang/Architecture/ServiceResidentPermitFail.lean)
+costs nine more instructions than the accepting mask path and 20,523
+for cleanup. The approved [last row](../FormLang/Architecture/ServiceResidentPermitClosing.lean)
+requests zero, so it cannot start another batch.
+
+The [earliest search](../FormLang/Architecture/ServiceResidentPermitPrice.lean)
+is 1,268 projected instructions from publication, exactly at 66 status
+reads. It retains the [registers](../FormLang/Architecture/ServiceResidentPermitRegisters.lean),
+[account bank and cursors](../FormLang/Architecture/ServiceResidentPermitState.lean)
+needed for intake. This is not a physical latency bound.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final

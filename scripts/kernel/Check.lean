@@ -1211,7 +1211,24 @@ private def checkRenew (v : FormLang.Backend.X64.XSt) (ready data : Status) (t :
       r.ax == ax && r.reads == reads && r.rx == rx && r.sent == t.sent ++ out &&
       r.base.m.mem 0x11b400 == count)
   finish ready 0 1 (Notify.post (.active pre)) 85 42 1 (FormLang.Sys.KResident.done count)
-  finish ready 2 45 start 73 42 0 []
+  -- Authorization uses the original enabled mask, not just the low byte.
+  require "renew live permissions" (t.r15 == v.r 15 && t.r15 == 0x8001)
+  let late := fun i => if i == 72 then 0x20 else ready i
+  for (mask,delay) in [(1,false),(0x8001,false),(0x8001,true)] do
+    let take := run (if delay then late else ready) mask
+    let some (.shared (.wire (.post (.active pre)))) := take (if delay then 46 else 35) start
+      | throw (IO.userError "renew permit cut")
+    let some (.shared (.wire (.post (.active q)))) := take 1 (Notify.post (.active pre))
+      | throw (IO.userError "renew permit resume")
+    require s!"renew permit {mask}/{delay}" (pre.pc == 0x11e4ba && q.pc == 0x11e4c0 &&
+      q.cx == 0 && q.bx == 0x3fd && q.r12 == 0x3f8 && q.sp == t.sp && q.r15 == t.r15 &&
+      q.bp == mask && q.base.r 13 == mask && q.base.m.mem 0x11b400 == count &&
+      q.reads == (if delay then 74 else 73) && q.rx == 42 && q.sent == t.sent &&
+      (take 1 (Notify.post (.active q))).isNone)
+  -- One forbidden owner refuses the entire set, even after a retry.
+  for mask in [2,0x8003,0xc001,0xffff] do
+    finish ready mask 45 start 73 42 0 []
+  finish late 0xc001 56 start 74 42 0 []
   finish (fun i => if i == 72 then 0x23 else ready i) 0 29 start 73 41 0 []
   let quiet := run (fun i => if i == 71 then 0x20 else ready i) 0
   require "renew missing IRQ" ((quiet 11 start).isSome && (quiet 12 start).isNone)
