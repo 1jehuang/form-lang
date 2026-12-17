@@ -195,9 +195,9 @@ proof slots, this call requires no parser or checker verdict. The actual
 launch clears the register homes and supplies the guest's word bounds. -/
 private theorem measured_guest (run : HostPort.Invoke.Run seed d ev site a b v)
     (cmd : ev.command = 16) (staged : Same (view v.window v.initial).mem (Normalize.input imp root))
-    (eval : Budget.invoke seed limit 16 (Normalize.input imp root) = some r)
-    (nz : (view r.window r.final).mem 524286 ≠ 0) :
-    ModuleMeasuredGuest seed imp root limit r v := by
+    (eval : Budget.invoke seed limit 16 (Normalize.input imp root) = some r) :
+    Same (view v.window v.final).mem (view r.window r.final).mem ∧
+      v.count = r.count ∧ v.count ≤ limit := by
   have ok := run.launched.verified
   have canon := (Budget.invoke_iff ok).mp eval
   have slot := run.nested.slot
@@ -220,8 +220,7 @@ private theorem measured_guest (run : HostPort.Invoke.Run seed d ev site a b v)
   have reply : Same (view v.window v.final).mem (view r.window r.final).mem := by
     rw [canon.bank]
     exact fun i hi => (out i hi).symm
-  exact ⟨eval,reply,count,Nat.le_trans (Nat.le_of_eq count) canon.count,
-    fun zero => nz ((reply 524286 (by decide)).symm.trans zero)⟩
+  exact ⟨reply,count,Nat.le_trans (Nat.le_of_eq count) canon.count⟩
 
 private theorem measured_only (h : Execution seed w fuel e world ev site a exit b)
     (cmd : ev.command = 16) :
@@ -234,6 +233,40 @@ private theorem measured_only (h : Execution seed w fuel e world ev site a exit 
   | read h | bad h | malformed h => have := h.command; omega
   | vector h => have := h.command; omega
   | proof h => omega
+
+/-- Cut the supplied thread at this dispatch, whether it succeeds or not.
+The event overlay and the sparse return each agree with the actual guest
+on its mapped words. The suffix starts at this action's own continuation. -/
+theorem Normalize.occurrence {g : RAM} {tail : List Event}
+    (call : HostedProof.Dispatch 16 (input imp root) g ev)
+    (bound : (span imp root).length ≤ 786434)
+    (eval : Budget.invoke seed limit 16 (input imp root) = some r)
+    (path : thread seed w fuel e world [] start x dst y (pre ++ ev :: tail)) :
+    ∃ site caller a b post, ∃ d : Deep w 248, ∃ v : Invocation,
+      HostedProof.Dispatch 16 (input imp root) (view v.window v.final).mem ev ∧
+      thread seed w fuel e world [] start x (site+31) caller pre ∧
+      Action seed w (fun _ => Service seed fuel e world) pre ev site caller a 0x348 b post ∧
+      HostPort.Invoke.Run seed d ev site a b v ∧ b.mem = v.final.mem ∧
+      thread seed w fuel e world (pre ++ [ev]) (site+40) post dst y tail ∧
+      Same (view v.window v.initial).mem (input imp root) ∧
+      ModuleGuest.Input imp root (ModuleGuest.named v.window v.initial) ∧
+      Same g (view v.window v.final).mem ∧
+      Same (view v.window v.final).mem (view r.window r.final).mem ∧
+      v.count = r.count ∧ v.count ≤ limit := by
+  obtain ⟨site,caller,a,_,b,post,before,act,body,after⟩ := path.at_event
+  obtain ⟨rfl,d,v,run⟩ := measured_only body call.command
+  have staged : Same (view v.window v.initial).mem (input imp root) :=
+    fun i hi => (run.nested.input i hi).symm.trans (call.input i hi)
+  have overlay : HostedProof.Guest ev.after g := by
+    rw [call.after]; exact HostedProof.guest_overlay _ _
+  have actual : Same g (view v.window v.final).mem :=
+    fun i hi => (overlay i hi).symm.trans (run.nested.output i hi)
+  obtain ⟨large,data⟩ := fields imp root
+  have loaded : ModuleGuest.Input imp root (ModuleGuest.named v.window v.initial) :=
+    ⟨(staged 524284 (by decide)).trans large,SelfHost.Stage1.At_frame data
+      fun i _ hi => staged i (Nat.lt_trans hi (room bound))⟩
+  exact ⟨site,caller,a,b,post,d,v,dispatch_same call actual,before,act,run,run.memory,
+    after,staged,loaded,actual,measured_guest run call.command staged eval⟩
 
 /-- The final action is this occurrence in the supplied thread. The
 service RET reads the real guest's final bytes and the actual continuation
@@ -259,18 +292,9 @@ theorem Resolve.ModuleMeasured.physical (h : Resolve.ModuleMeasured seed imp roo
   obtain ⟨reset,ev,split,rst,call⟩ := h.dispatch
   rw [split,← show (pre ++ [reset]) ++ [ev] = pre ++ [reset,ev] from
     List.append_assoc pre [reset] [ev]] at path
-  obtain ⟨site,caller,a,_,b,post,before,act,body,after⟩ := path.at_event
-  obtain ⟨rfl,d,v,run⟩ := measured_only body call.command
-  have staged : Same (view v.window v.initial).mem (Normalize.input imp root) :=
-    fun i hi => (run.nested.input i hi).symm.trans (call.input i hi)
-  have result := measured_guest run call.command staged h.eval h.nonzero
-  have actual := dispatch_same (g' := (view v.window v.final).mem) call
-    (fun i hi => (result.output i hi).symm)
-  obtain ⟨large,data⟩ := Normalize.fields imp root
-  have loaded : ModuleGuest.Input imp root (ModuleGuest.named v.window v.initial) :=
-    ⟨(staged 524284 (by decide)).trans large,SelfHost.Stage1.At_frame data
-      fun i _ hi => staged i (Nat.lt_trans hi (Normalize.room h.span_bound))⟩
-  exact ⟨reset,ev,site,caller,a,b,post,d,v,split,rst,actual,before,act,run,run.memory,
-    after,staged,loaded,result⟩
+  obtain ⟨site,caller,a,b,post,d,v,actual,before,act,run,mem,after,staged,loaded,_,out,n,cap⟩ :=
+    Normalize.occurrence call h.span_bound h.eval path
+  exact ⟨reset,ev,site,caller,a,b,post,d,v,split,rst,actual,before,act,run,mem,
+    after,staged,loaded,h.eval,out,n,cap,fun zero => h.nonzero ((out 524286 (by decide)).symm.trans zero)⟩
 
 end FormLang.Stage2.HostedCompile
