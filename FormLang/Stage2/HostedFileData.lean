@@ -35,11 +35,11 @@ private theorem begin_mark (s : St) : Mark s (initial s) [] false := by
   intro i _ err _ _ _
   exact .silent (ite_eq_right err)
 
-private theorem Mark.advance {synced : Bool} (h : Mark s t es synced)
-    (next : Part p t q u fs ops) : Mark s u (es ++ fs) synced := by
-  have diag := next.keeps (i := 50007) (by decide) (by decide) (by decide) (by decide)
+private theorem Mark.advance {synced reads : Bool} (h : Mark s t es synced)
+    (next : Part p t q u fs ops reads) : Mark s u (es ++ fs) synced := by
+  have diag := next.keeps (i := 50007) (by decide) (by decide) (by decide) (fun _ => by decide)
   exact ⟨fun i a b => (next.regs i a b).trans (h.regs i a b), diag.frame.trans h.error,
-    fun a b c d e => (h.keeps a b c d e).trans (next.keeps a c d e)⟩
+    fun a b c d e => (h.keeps a b c d e).trans (next.keeps a c d (fun _ => e))⟩
 
 private theorem Mark.synced (h : Mark s t es false) : Mark s (retest t) es true := by
   refine ⟨?_,rfl,?_⟩
@@ -79,9 +79,11 @@ private theorem stat_part (h : Mark s t es true) (r : Reply) :
   rw [Stat.target_five t r state] at path
   have records := Stat.descriptor_records t r
   rw [h.fd] at records
-  refine ⟨path, records, fun i _ _ => congrFun (Stat.regs .descriptor t r) i, ?_⟩
-  intro i slots stat md _
-  exact Open.stat_keeps .descriptor t r (by omega) slots stat md
+  have kept (i : Nat) := Open.stat_keeps .descriptor t r (by omega) (i := i)
+  refine ⟨path, records, fun i _ _ => congrFun (Stat.regs .descriptor t r) i,
+    fun {i} slots stat md _ => kept i slots stat md, ?_⟩
+  intro i
+  exact (kept (12000000+i) (by omega) (by omega) (by omega)).before
 
 private theorem info_eq (h : Mark s t es true) (o : DataReplies) (reg : o.after.regular = true) :
     info (Stat.out .descriptor t o.after) = checked s o := by
@@ -123,7 +125,7 @@ private theorem actions_eq (s : St) (o : DataReplies) :
 
 private theorem readback_phase (h : Mark s t es true) (o : DataReplies)
     (written : wrote s o = true) (room : s.regs R.last < 2000000) :
-    ∃ u fs, Part B.descriptor_stat t (target s o) u fs (late s o) := by
+    ∃ u fs, Part B.descriptor_stat t (target s o) u fs (late s o) (checked s o) := by
   obtain ⟨a,check⟩ := inspect h o
   simp only [target,ok_iff,written,true_and,late]
   by_cases valid : checked s o = true
@@ -133,7 +135,8 @@ private theorem readback_phase (h : Mark s t es true) (o : DataReplies)
     rw [live.compare o room,live.size,live.fd] at read
     exact ⟨u,_,check.trans read⟩
   · rw [ite_eq_right valid] at check
-    rw [ite_eq_right (fun h => valid h.1), ite_eq_right valid, List.append_nil]
+    rw [ite_eq_right (fun h => valid h.1), ite_eq_right valid, List.append_nil,
+      Bool.eq_false_iff.mpr valid]
     exact ⟨a,_,check⟩
 
 private theorem mode_number (n : Nat) (writing : 2 < n) (mode : n ≤ 5) :
@@ -146,10 +149,11 @@ private theorem mode_number (n : Nat) (writing : 2 < n) (mode : n ≤ 5) :
   · change 5 = n; omega
 
 private theorem Mark.post {o : DataReplies} (h : Mark s t es (wrote s o))
-    (writing : 2 < s.regs R.mode) (mode : s.regs R.mode ≤ 5) (span : Measured s) :
+    (writing : 2 < s.regs R.mode) (mode : s.regs R.mode ≤ 5) (span : Measured s)
+    (readback : ∀ i, ∀ e ∈ es, e.before (12000000+i) = s.mem (12000000+i)) :
     Post s o t es := by
   refine ⟨mode_number _ writing mode, ?_, ?_, ?_, ?_, ?_, h.error, h.keeps,
-    fun hit => match_bytes span (ok_iff.mp hit).2.2.2⟩
+    fun hit => match_bytes span (ok_iff.mp hit).2.2.2, readback⟩
   · intro i p q state created dev ino
     rw [h.regs i p q]
     split <;> simp [retest,initial,store,setReg,state,created,dev,ino]
@@ -168,17 +172,25 @@ theorem run (s : St) (o : DataReplies) (writing : 2 < s.regs R.mode)
   change Part B.write (initial s) (if wrote s o then B.synced else B.abort_stage) t es (early s o) at first
   have mark : Mark s t es false := (begin_mark s).advance first
   have path := (initial_run s).trans first.run
+  have buffer (i : Nat) : Keeps s t es (12000000+i) := by
+    have start : (initial s).mem (12000000+i) = s.mem (12000000+i) := ite_eq_right (by omega)
+    exact (Keeps.silent start).trans (first.buffer i)
   rw [actions_eq]
   by_cases written : wrote s o = true
   · rw [ite_eq_left written] at path ⊢
     obtain ⟨u,fs,rest⟩ := readback_phase mark.synced o written (HostPacking.measure_room span).2
     refine ⟨u,es ++ fs,(path.thenSilent (retest_run t)).trans rest.run,
-      first.records.append rest.records, Mark.post ?_ writing mode span⟩
-    rw [written]
-    exact mark.synced.advance rest
+      first.records.append rest.records, Mark.post ?_ writing mode span ?_⟩
+    · rw [written]
+      exact mark.synced.advance rest
+    · intro i e he
+      rcases List.mem_append.mp he with before | after
+      · exact (buffer i).before e before
+      · have reset : (retest t).mem (12000000+i) = t.mem (12000000+i) := ite_eq_right (by omega)
+        exact (rest.readback i e after).trans (reset.trans (buffer i).frame)
   · rw [ite_eq_right written] at path ⊢
     rw [List.append_nil,target,ite_eq_right (fun hit => written (ok_iff.mp hit).1)]
-    refine ⟨t,es,path,first.records,Mark.post ?_ writing mode span⟩
+    refine ⟨t,es,path,first.records,Mark.post ?_ writing mode span (fun i => (buffer i).before)⟩
     rw [Bool.eq_false_iff.mpr written]
     exact mark
 

@@ -12,34 +12,43 @@ words or the saved descriptor identity.
 namespace FormLang.Stage2.HostedFile.Data.Stage
 open HostPort
 
-/-- Between the two explicit diagnostic stores only p and q are scratch
-registers. The frame includes the diagnostic itself at every event. -/
+/-- Only the last packet may read back. Even then its *input* still sees
+the original readback window, irrespective of the reply or return code. -/
 structure Part (p : Cursor) (s : St) (q : Cursor) (t : St)
-    (es : List Event) (ops : List Action) : Prop where
+    (es : List Event) (ops : List Action) (reads : Bool := false) : Prop where
   run : Run p s q t es
   records : Records es ops
   regs : ∀ i, i ≠ R.p → i ≠ R.q → t.regs i = s.regs i
   keeps : ∀ {i}, (i < 9980 ∨ 9999 < i) → (i < 54000 ∨ 54017 < i) →
-    i ≠ 55000 → (i < 12000000 ∨ 14000000 ≤ i) → Keeps s t es i
+    i ≠ 55000 → (reads = true → i < 12000000 ∨ 14000000 ≤ i) → Keeps s t es i
+  readback : ∀ i, ∀ e ∈ es, e.before (12000000+i) = s.mem (12000000+i)
 
-variable {p q v : Cursor} {s t u : St} {es fs : List Event} {ops more : List Action}
+variable {p q v : Cursor} {s t u : St} {es fs : List Event} {ops more : List Action} {reads : Bool}
 
-theorem Part.trans (h : Part p s q t es ops) (k : Part q t v u fs more) :
-    Part p s v u (es ++ fs) (ops ++ more) :=
-  ⟨h.run.trans k.run, h.records.append k.records,
+theorem Part.buffer (h : Part p s q t es ops) (i : Nat) : Keeps s t es (12000000+i) :=
+  h.keeps (by omega) (by omega) (by omega) (by simp)
+
+theorem Part.trans (h : Part p s q t es ops) (k : Part q t v u fs more reads) :
+    Part p s v u (es ++ fs) (ops ++ more) reads := by
+  refine ⟨h.run.trans k.run, h.records.append k.records,
     fun i a b => (k.regs i a b).trans (h.regs i a b),
-    fun a b c d => (h.keeps a b c d).trans (k.keeps a b c d)⟩
+    fun a b c d => (h.keeps a b c (by simp)).trans (k.keeps a b c d), ?_⟩
+  intro i e he
+  rcases List.mem_append.mp he with before | after
+  · exact h.readback i e before
+  · exact (k.readback i e after).trans (h.buffer i).frame
 
 theorem Part.silent (h : Part p s q t es ops) (path : Run q t v u []) (mem : u.mem = t.mem)
     (regs : ∀ i, i ≠ R.q → u.regs i = t.regs i) : Part p s v u es ops := by
-  refine ⟨h.run.thenSilent path, h.records, fun i a b => (regs i b).trans (h.regs i a b), ?_⟩
+  refine ⟨h.run.thenSilent path, h.records, fun i a b => (regs i b).trans (h.regs i a b), ?_,
+    h.readback⟩
   intro i a b c d
   have prior := h.keeps a b c d
   exact ⟨(congrFun mem i).trans prior.frame, prior.before⟩
 
 private theorem sys_off {a : St} {i : Nat} (r : Reply)
     (op : a.mem 9980 = 1 ∨ a.mem 9980 = 91 ∨ a.mem 9980 = 74 ∨ a.mem 9980 = 17)
-    (slots : i < 9980 ∨ 9999 < i) (away : i < 12000000 ∨ 14000000 ≤ i) :
+    (slots : i < 9980 ∨ 9999 < i) (away : a.mem 9980 = 17 → i < 12000000 ∨ 14000000 ≤ i) :
     (sys a r).after i = (sys a r).before i := by
   change (if i = 9987 then r.rc else kernel (sys a r).before r i) = _
   rw [ite_eq_right (by omega),kernel,show (sys a r).before 9980 = a.mem 9980 from rfl,
@@ -52,13 +61,17 @@ private theorem packet {a : St} {r : Reply} {act : Action}
     (path : Run p s q t [sys a r]) (record : Recorded (sys a r) act)
     (unchanged : ∀ i, i ≠ R.p → t.regs i = s.regs i) (mem : t.mem = (sys a r).after)
     (op : a.mem 9980 = 1 ∨ a.mem 9980 = 91 ∨ a.mem 9980 = 74 ∨ a.mem 9980 = 17)
-    (args : ∀ {i}, (i < 9980 ∨ 9999 < i) → a.mem i = s.mem i) : Part p s q t [sys a r] [act] := by
-  refine ⟨path, .single record, fun i hi _ => unchanged i hi, ?_⟩
-  intro i slots _ _ away
-  have before : (sys a r).before i = s.mem i :=
+    (args : ∀ {i}, (i < 9980 ∨ 9999 < i) → a.mem i = s.mem i) :
+    Part p s q t [sys a r] [act] (decide (a.mem 9980 = 17)) := by
+  have before {i : Nat} (slots : i < 9980 ∨ 9999 < i) : (sys a r).before i = s.mem i :=
     (ite_eq_right (by omega : i ≠ 9999)).trans (args slots)
-  refine ⟨(congrFun mem i).trans ((sys_off r op slots away).trans before), fun e he => ?_⟩
-  rw [List.mem_singleton.mp he]; exact before
+  refine ⟨path, .single record, fun i hi _ => unchanged i hi, ?_, ?_⟩
+  · intro i slots _ _ away
+    rw [decide_eq_true_eq] at away
+    refine ⟨(congrFun mem i).trans ((sys_off r op slots away).trans (before slots)), fun e he => ?_⟩
+    rw [List.mem_singleton.mp he]; exact before slots
+  · intro i e he
+    rw [List.mem_singleton.mp he]; exact before (by omega)
 
 private def answer (a : St) (r : Reply) := serve a (sys a r).after
 
@@ -158,7 +171,7 @@ private theorem agree_reply (s : St) (o : DataReplies) (room : s.regs R.last < 2
 an exact read count, cleanliness, or agreement of any individual byte. -/
 theorem pread_phase (s : St) (o : DataReplies) (room : s.regs R.last < 2000000) :
     ∃ t, Part B.pread s (if o.pread.rc = s.regs R.size ∧ same s o then B.close_stage else B.abort_stage)
-      t [sys (preadArgs s) o.pread] [.io .pread (s.regs R.fd) (s.regs R.size) o.pread] := by
+      t [sys (preadArgs s) o.pread] [.io .pread (s.regs R.fd) (s.regs R.size) o.pread] true := by
   obtain ⟨t,path,mem,regs⟩ := pread_run s (sys (preadArgs s) o.pread).after room
   have agrees := agree_reply s o room
   unfold answer at agrees

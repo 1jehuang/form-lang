@@ -112,6 +112,9 @@ structure Post (s : St) (o : DataReplies) (t : St) (es : List Event) : Prop wher
     i ≠ 55000 → (i < 12000000 ∨ 14000000 ≤ i) → Keeps s t es i
   matchBytes : ok s o = true →
     bytes o.pread.words 12000000 (s.regs R.size) = bytes s.mem 10000000 (s.regs R.size)
+  /-- Input to every data command, including a short or failed `pread`.
+  The readback reply can replace the entire window afterwards. -/
+  readback : ∀ i, ∀ e ∈ es, e.before (12000000+i) = s.mem (12000000+i)
 
 theorem Post.frame (h : Post s o t es) {i : Nat} (slots : i < 9980 ∨ 9999 < i)
     (err : i ≠ 50007) (stat : i < 54000 ∨ 54017 < i) (md : i ≠ 55000)
