@@ -47,15 +47,16 @@ build_abi() (
   assemble Pack
   assemble Run
   assemble Bind
+  assemble Watch
   ld -z noexecstack -o pack Pack.o
   objcopy --redefine-sym _start=packStart Pack.o PackLib.o
-  ld -z noexecstack -o form-kernel Run.o Bind.o PackLib.o
-  for name in Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe Bench; do
+  ld -z noexecstack -o form-kernel Run.o Bind.o Watch.o PackLib.o
+  for name in Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe Bench; do
     assemble "$name"
     ld -z noexecstack -o "$name" "$name.o"
   done
   # Publish only complete, linked files; use the launcher from this build.
-  for name in pack Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe Bench form-kernel.elf form-kernel; do
+  for name in pack Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe Bench form-kernel.elf form-kernel; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )

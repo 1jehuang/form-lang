@@ -11,13 +11,14 @@ machine syscall
 machine ud2
 
 # syscall number last, four arguments (including wait4 and rt_sigaction).
+machine .globl fk_5_runSys
 machine fk_5_runSys:
 machine mov %rcx, %r10
 machine mov %r8, %rax
 machine syscall
 machine ret
 
-string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] -- /guest/exe [args...]"
+string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--wall-ms N] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] -- /guest/exe [args...]"
 string runError "form-kernel: cannot prepare or launch QEMU"
 string runBad "form-kernel: invalid arguments or bindings (see --help)"
 string runHelp "--help"
@@ -26,6 +27,7 @@ string runDir "--dir"
 string runFile "--file"
 string runElf "--elf"
 string runTicks "--ticks"
+string runWall "--wall-ms"
 string runTrace "--trace"
 string runMemory "--memory"
 string runEnv "--env"
@@ -51,7 +53,6 @@ space runBindings 131072
 space runPack 147496
 space runCommand 256
 space runSignals 32
-space runStatus 8
 
 # Write a decimal suffix backwards into 32 bytes. Optional trailing M.
 proc runNumber base n mib
@@ -199,7 +200,7 @@ return 0
 end
 
 proc runMain count args
-local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base n exe seen
+local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base n exe seen wall
 slot = args + 8
 if count != 2 goto init
 opt = load64 slot
@@ -211,6 +212,7 @@ call complain key
 return 0
 init:
 ticks = addr runDefault
+wall = 60000
 trace = addr runZero
 memory = 2048
 accel = 0
@@ -249,6 +251,9 @@ a = load64 slot
 key = addr runTicks
 rc = call sameName opt key
 if rc != 0 goto budget
+key = addr runWall
+rc = call sameName opt key
+if rc != 0 goto deadline
 key = addr runMemory
 rc = call sameName opt key
 if rc != 0 goto ram
@@ -302,6 +307,14 @@ if rc == 0 goto bad
 if rc > 360000 goto bad
 ticks = a
 goto single
+deadline:
+rc = seen & 4
+if rc != 0 goto bad
+seen = seen | 4
+wall = call decimalArg slot
+if wall == 0 goto bad
+if wall > 3600000 goto bad
+goto single
 ram:
 rc = seen & 2
 if rc != 0 goto bad
@@ -353,7 +366,7 @@ count = table - base
 count = count / 8
 n = n * 2
 count = count + n
-rc = call runLaunch count base accel memory
+rc = call runLaunch count base accel memory wall
 return rc
 bad:
 key = addr runBad
@@ -448,8 +461,8 @@ store64 cmd 0 192
 return cmd
 end
 
-proc runLaunch count base accel memory
-local kernel fd saved rc result p cmd pid status code signals
+proc runLaunch count base accel memory wall
+local kernel fd saved rc result p cmd pid owner signals
 kernel = call runSibling
 if kernel == 0 goto fail
 # close_range: do not carry unrelated descriptors into the emulator.
@@ -471,25 +484,21 @@ if result != 0 goto failedPack
 rc = call runSys fd 0 0 0 8
 if rc != 0 goto fail
 cmd = call runBuild accel memory kernel fd
+# Inherited SIG_IGN on SIGCHLD would let the kernel auto-reap our child.
+# Install the default before fork. No unrelated waiters, threads or pids.
+signals = addr runSignals
+rc = call runSys 17 signals 0 8 13
+if rc != 0 goto fail
+owner = call runSys 0 0 0 0 39
+if owner > 2147483647 goto fail
 pid = call runSys 0 0 0 0 57
 if pid == 0 goto child
 if pid > 2147483647 goto fail
-status = addr runStatus
-wait:
-rc = call runSys pid status 0 0 61
-if rc == 0xfffffffffffffffc goto wait
-if rc != pid goto fail
-code = load32 status
-rc = code & 255
-if rc != 0 goto fail
-code = code >> 8
-if code < 3 goto fail
-rc = code & 1
-if rc == 0 goto fail
-code = code - 3
-code = code / 2
-return code
+rc = call runWait pid wall
+return rc
 child:
+rc = call runGuard owner
+if rc != 1 goto childFail
 # Reset ignored SIGPIPE and clear the signal mask including Pack's block.
 signals = addr runSignals
 rc = call runSys 13 signals 0 8 13

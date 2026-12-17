@@ -451,7 +451,8 @@ class FormKernel(unittest.TestCase):
                             ('PacketProbe', 'PACKET'),
                             ('LoopProbe', 'LOOP'),
                             ('MoveProbe', 'MOVE'),
-                            ('ReturnProbe', 'RETURN')]:
+                            ('ReturnProbe', 'RETURN'),
+                            ('GuardProbe', 'GUARD')]:
             with self.subTest(name=name):
                 path = self.artifacts / name
                 native = self.execute(path)
@@ -491,6 +492,10 @@ class FormKernel(unittest.TestCase):
             bad = Path(tmp) / 'bad'
             for name, data, options in [
                 ('invalid', b'not ELF', []), ('wx', wx, []), ('loop', image, ['--ticks', '10']),
+                ('wall', image, ['--ticks', '360000', '--wall-ms', '120']),
+                ('zero', image, ['--wall-ms', '0']),
+                ('huge', image, ['--wall-ms', '3600001']),
+                ('twice', image, ['--wall-ms', '1000', '--wall-ms', '120']),
                 ('missing', Path('/usr/bin/echo').read_bytes(), []),
                 ('duplicate', probe.read_bytes(), ['--file', '/probe', probe]),
                 ('wrong', probe.read_bytes(), ['--file', '/../bad', probe]),
@@ -499,7 +504,11 @@ class FormKernel(unittest.TestCase):
                     bad.write_bytes(data)
                     result = self.execute(self.artifacts / 'form-kernel', '--tcg', '--memory', '128',
                                           *options, '--file', '/probe', bad, '--', '/probe')
-                    if name in ('duplicate', 'wrong'):
+                    if name == 'wall':
+                        self.assertEqual(result.returncode, 124, result)
+                        self.assertNotIn(b'tick limit', result.stdout)
+                        continue
+                    if name in ('duplicate', 'wrong', 'zero', 'huge', 'twice'):
                         expected = (1, b'', b'form-kernel: invalid arguments or bindings (see --help)\n')
                     elif name == 'loop':
                         expected = (124, self.banner + b'Form Kernel: tick limit\n', b'')
