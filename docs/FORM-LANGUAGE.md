@@ -54,6 +54,22 @@ are 0, 8, 16 and `Packet_size` is 24. Each field aligns to its width
 reserving `size`. [Frame.form](../scripts/kernel/Frame.form) checks offsets
 against expected numbers, not that a pointer actually addresses such a frame.
 
+In a procedure, using a layout field as a load or store offset automatically
+checks the access width. `load32 p Packet_value` fails because `value` is
+8 bytes. For a hand-written offset, use `const NAME OFFSET WIDTH` after
+`system`, with width in bytes (1, 2, 4 or 8). For example, `const Slot 8 8`
+allows `x = load64 p Slot`. A bare `const Slot 8` supplies only the offset.
+This checks the named operand, not runtime alignment, bounds or memory safety.
+
+Read a saved 64-bit SysV register at its full width, then mask explicitly
+for a narrower argument. For example, [Wait.form](../scripts/kernel/Wait.form)
+reads the low 32 bits of the saved RDI slot for the wait target:
+
+```text
+target = load64 frame Frame_rdi
+target = target & 0xffffffff
+```
+
 `layout Slice at 432 where ticks : 8` starts alignment at byte 432.
 `Slice_size` is the aligned end offset (440), not the span (8). Use decimal
 origins 0–8191 and keep the end at most 8192. See [Samples.form](../scripts/kernel/Samples.form).
@@ -113,7 +129,8 @@ def Id : forall (A : Type), A -> A := fun (A : Type) (x : A) => x
 theorem keep : forall (P : Prop), P -> P by term fun (P : Prop) (h : P) => h
 ```
 
-A `def` is transparent and nonrecursive. A theorem needs a proposition.
+A `def` is transparent and nonrecursive. Use `def` for a function returning data in `Type`.
+A theorem needs a proposition in `Prop`, even when its inputs include types.
 `forall (x : A), B` binds `x` in `B`. `A -> B` is nondependent. Application
 by whitespace groups left. Parenthesize compound arguments. `Prop` is
 impredicative. `Type` through `Type30` are distinct levels. The kernel
@@ -168,7 +185,16 @@ theorem alias (A : Type) (x : A) (P : A -> Prop) (h : P x) : P x :=
 ```
 
 `theorem keepLast (P : Prop) (h : P) : P := by assumption` uses the final
-header binder with matching atomic goal, not a search. Native `intro` needs a type.
+header binder with matching atomic goal, not a search. For a leading
+sequence of arrows and explicit `forall` binders, one plain `intro` can
+read the domains from the stated goal:
+
+```text
+theorem keep : forall (P : Prop), P -> P := by intro P h; exact h
+```
+
+Reuse the `forall` name (`P`) and choose a fresh name for the arrow (`h`).
+Write both names in one command, not `intro P; intro h`.
 
 With `Logic` as a sibling, finish a constructive propositional proof with
 `tauto`. It can split conjunctions, reason by cases on disjunctions and
@@ -231,8 +257,10 @@ Use distinct names that do not capture the shared domain. `Lease_mk P Q p q` bui
 a pair. Structure parameters and independent fields can also share a type:
 `access paid : P` expands to `access : P; paid : P` and takes two proofs
 in that order. Count names after expansion: up to 16 parameters and 1–16
-fields. Types use
-application, parentheses and arrows. Later types may use earlier parameters,
+fields. Types use application, parentheses and arrows. Field types can
+apply a family to numeral indices. In [WireLaws.form](../scripts/kernel/WireLaws.form),
+`live : o -> ExactTicks 0 e` and `done : Not o -> ExactTicks 1 e` index
+proofs by zero and one, not byte offsets. Later types may use earlier parameters,
 never fields. The result is `Prop` or `Type1` through `Type9` (not bare
 `Type`), with a selector returning into `Prop` or the preceding universe.
 
@@ -309,6 +337,21 @@ theorem both (P Q : Prop) (f : P → Q) (g : Q → P) : P ↔ Q := @Iff.intro P 
 The bridge supplies Form definitions. Other explicit heads include
 `@True.intro`, `@False.elim`, `@And.intro`, `@And.left`, `@And.right`,
 `@Or.inr`, `@Iff.mp` and `@Iff.mpr`. Do not rely on implicit inference.
+
+For a constructive existential, give one typed witness binder per `∃` and
+pass the carrier and predicate explicitly to the proof heads. Port these
+together as a standalone file:
+
+```text
+theorem witness (A : Type) (P : A -> Prop) (x : A) (h : P x) : ∃ y : A, P y := @Exists.intro A P x h
+theorem eliminate (A : Type) (P : A -> Prop) (R : Prop) (h : ∃ (x : A), P x) (k : ∀ (x : A), P x -> R) : R := @Exists.elim A P R h k
+```
+
+Use a simple carrier name such as `A : Type`, not a grouped binder or an
+inferred domain. The bridge supplies `Exists`, `Exists_intro` and
+`Exists_elim`. Introduction packages `x` with `h : P x`. Elimination
+requires a continuation for every witness and proves `R : Prop`. It does
+not extract data into `Type`.
 
 `by exact h` becomes `h`. Use explicit binders, applications, `forall`,
 arrows and `fun`. The bridge can also translate these standalone declarations:
