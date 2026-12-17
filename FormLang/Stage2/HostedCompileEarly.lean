@@ -42,7 +42,6 @@ open ProofJobs (Cells)
 
 variable {before : List File} {name imp root : Cells} {later : List Cells} {code count : Nat}
 
-
 def admission (e : Inputs) := (load (observations e.env) e.path).bind (ProofGate.plan true)
 
 theorem admitted (loaded : load (observations e.env) e.path = some files) (src : From true files p) :
@@ -121,47 +120,73 @@ variable (ok : verify seed = true) (page : Ingress.Page) (wr : HostedFile.WriteR
   (mount : Mounted e world) (initial : Initial e r s)
 include page wr mount initial
 
-theorem earlyRoot (failed : ProofInbox.source (observations e.env) e.path 3500000 131072 = none) :
+theorem earlyRootExact (failed : ProofInbox.source (observations e.env) e.path 3500000 131072 = none) :
     ∃ z ev, Early seed e world s z [ev] ∧ BadRead e world e.path ev ∧
-      z.mem 75 = if ev.after 50005 = 1 then 21 else 64 := by
-  obtain ⟨z,ev,path,args,bad,_,result⟩ := Resolve.rootFailureExact page wr mount initial failed
+      RootCopy.Failed ev.after ∧ z.mem = Isa.upd ev.after 75 (if ev.after 50005 = 1 then 21 else 64) := by
+  obtain ⟨z,ev,path,args,bad,why,result⟩ := Resolve.rootFailureExact page wr mount initial failed
   have status : z.mem 75 = if ev.after 50005 = 1 then 21 else 64 := by rw [result]; rfl
-  refine ⟨z,ev,⟨path,args,?_,?_,[],[],[ev],.nil,rfl,Or.inr ⟨ev,rfl,Or.inl ⟨_,bad⟩⟩⟩,bad,status⟩
+  refine ⟨z,ev,⟨path,args,?_,?_,[],[],[ev],.nil,rfl,Or.inr ⟨ev,rfl,Or.inl ⟨_,bad⟩⟩⟩,bad,why,result⟩
   · split at status <;> omega
   simp [admission,ProofInbox.load,ProofInbox.readRoot,ProofInbox.rootName_iff.mpr initial.valid,failed]
 
+theorem earlyRoot (failed : ProofInbox.source (observations e.env) e.path 3500000 131072 = none) :
+    ∃ z ev, Early seed e world s z [ev] ∧ BadRead e world e.path ev ∧
+      z.mem 75 = if ev.after 50005 = 1 then 21 else 64 := by
+  obtain ⟨z,ev,run,bad,_,mem⟩ := earlyRootExact (seed := seed) (wr := wr) page mount initial failed
+  exact ⟨z,ev,run,bad,by rw [mem]; rfl⟩
+
 include ok
 
-theorem earlyRounds (bad : RoundFailure (observations e.env) e.path r files) :
-    ∃ z es, Early seed e world s z es ∧ z.mem 75 = 21 + (Resolve.answer files).1 := by
+theorem earlyRoundsExact (bad : RoundFailure (observations e.env) e.path r files) :
+    ∃ z es, Early seed e world s z es ∧ Resolve.RoundRejected seed e world r files s z es := by
   obtain ⟨z,es,h⟩ := Resolve.rejectRounds ok page wr mount initial bad
   have := h.range
   exact ⟨z,es,⟨h.path,h.args,by omega,by rw [admission,bad.load_none]; rfl,
-    _,es,[],h.calls,(List.append_nil _).symm,.inl rfl⟩,h.diag⟩
+    _,es,[],h.calls,(List.append_nil _).symm,.inl rfl⟩,h⟩
 
-theorem earlySibling (rounds : ReadRounds (observations e.env) e.path r files)
+theorem earlySiblingExact (rounds : ReadRounds (observations e.env) e.path r files)
     (bad : FailedSibling e r files before name later) :
-    ∃ z es ev, Early seed e world s z (es ++ [ev]) ∧ BadRead e world (ProofInbox.sibling r.dir name) ev ∧
-      z.mem 75 = if ev.after 50005 = 1 then 22 else 27 := by
+    ∃ z u pre mid ev, Early seed e world s z ((pre ++ mid) ++ [ev]) ∧
+      Resolve.ReachedRounds seed e world r files s u pre ∧
+      Resolve.SiblingStopped seed e world r before name u z mid ev := by
   obtain ⟨u,pre,h⟩ := Resolve.reachRounds ok page wr mount initial rounds
   obtain ⟨z,mid,ev,c⟩ := Resolve.failSibling ok page wr mount rounds bad h.toHeld
   have := c.status
-  refine ⟨z,pre ++ mid,ev,⟨?_,h.args.trans c.args,by omega,?_,_,_,_,h.calls.append c.calls,
-    rfl,.inr ⟨ev,rfl,.inl ⟨_,c.last⟩⟩⟩,c.last,c.diag⟩
+  refine ⟨z,u,pre,mid,ev,⟨?_,h.args.trans c.args,by omega,?_,_,_,_,h.calls.append c.calls,
+    rfl,.inr ⟨ev,rfl,.inl ⟨_,c.last⟩⟩⟩,h,c⟩
   · rw [List.append_assoc]; exact h.path.trans c.path
   rw [admission,Resolve.load_none_of_step rounds bad.step_none]; rfl
 
-theorem earlyModule (loaded : load (observations e.env) e.path = some files)
+theorem earlyModuleExact (loaded : load (observations e.env) e.path = some files)
     (res : Resolved true files imp root) (bad : ModuleGuest.Rejected imp root code count) :
-    ∃ z es, Early seed e world s z es ∧ z.mem 75 = 27 + code ∧
-      z.mem (16777216 + 524286) = code ∧ z.mem (16777216 + 524285) = count := by
+    ∃ z u pre mid, Early seed e world s z (pre ++ mid) ∧
+      Resolve.Acquired seed e world r files s u pre imp root ∧ Resolve.ModuleFailure seed code count u z mid := by
   obtain ⟨u,pre,h⟩ := Resolve.acquire ok page wr mount initial loaded res
   obtain ⟨z,mid,c⟩ := Resolve.module_failure ok h.ready res bad
   have := c.bound
   have silent : Schedule seed e world [] mid := by
     simpa using (Schedule.prepend (e := e) (world := world) c.localCalls .nil)
-  exact ⟨z,_,⟨h.path.trans c.path,h.args.trans c.args,by omega,
+  exact ⟨z,u,pre,mid,⟨h.path.trans c.path,h.args.trans c.args,by omega,
     by rw [admission,loaded,Option.bind_some,bad.no_gate_plan res],_,_,[],h.calls.append silent,
-    (List.append_nil _).symm,.inl rfl⟩,c.diagnostic,c.status,c.count⟩
+    (List.append_nil _).symm,.inl rfl⟩,h,c⟩
+
+theorem earlyRounds (bad : RoundFailure (observations e.env) e.path r files) :
+    ∃ z es, Early seed e world s z es ∧ z.mem 75 = 21 + (Resolve.answer files).1 := by
+  obtain ⟨z,es,run,h⟩ := earlyRoundsExact (wr := wr) ok page mount initial bad
+  exact ⟨z,es,run,h.diag⟩
+
+theorem earlySibling (rounds : ReadRounds (observations e.env) e.path r files)
+    (bad : FailedSibling e r files before name later) :
+    ∃ z es ev, Early seed e world s z (es ++ [ev]) ∧ BadRead e world (ProofInbox.sibling r.dir name) ev ∧
+      z.mem 75 = if ev.after 50005 = 1 then 22 else 27 := by
+  obtain ⟨z,_,_,_,_,run,_,c⟩ := earlySiblingExact (wr := wr) ok page mount initial rounds bad
+  exact ⟨z,_,_,run,c.last,c.diag⟩
+
+theorem earlyModule (loaded : load (observations e.env) e.path = some files)
+    (res : Resolved true files imp root) (bad : ModuleGuest.Rejected imp root code count) :
+    ∃ z es, Early seed e world s z es ∧ z.mem 75 = 27 + code ∧
+      z.mem (16777216 + 524286) = code ∧ z.mem (16777216 + 524285) = count := by
+  obtain ⟨z,_,_,_,run,_,c⟩ := earlyModuleExact (wr := wr) ok page mount initial loaded res bad
+  exact ⟨z,_,run,c.diagnostic,c.status,c.count⟩
 
 end FormLang.Stage2.HostedCompile
