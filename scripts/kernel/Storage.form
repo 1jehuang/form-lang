@@ -1,0 +1,180 @@
+import Frame
+
+system
+# The scratch volume shares the physical allocator. Namespace slots are
+# consumed even by unlinked nodes (Names.nsAdd).
+proc storageCall frame
+local op arg buf ns path node desc value free err
+op = load64 frame Frame_rax
+if op == 326 goto copy
+arg = load64 frame Frame_rdi
+buf = load64 frame Frame_rsi
+ns = addr nsState
+if op == 138 goto byfd
+err = 38
+if op != 137 goto fail
+path = call fsPath 0xffffff9c arg 0
+err = load64 ns 64
+if path == 0 goto fail
+node = call fsNode path
+err = 2
+if node == 0 goto fail
+goto report
+byfd:
+arg = arg & 0xffffffff
+desc = call fdEntry arg
+err = 9
+if desc == 0 goto fail
+node = load64 desc
+err = 38
+if node == 0 goto fail
+report:
+value = call userOk buf 120 1
+err = 14
+if value == 0 goto fail
+call kZero buf 120
+store64 buf 0x01021994
+store64 buf 4096 8
+value = call kMemory
+value = value >> 12
+store64 buf value 16
+free = call kAvailable
+free = free >> 12
+store64 buf free 24
+store64 buf free 32
+store64 buf 65536 40
+value = load64 ns 8
+free = 65536 - value
+store64 buf free 48
+store64 buf 1 56
+store64 buf 255 64
+store64 buf 4096 72
+store64 buf 32 80
+return 0
+copy:
+value = call storageCopy frame
+return value
+fail:
+err = 0 -% err
+return err
+end
+
+# Return a trusted position slot or a checked in/out user loff_t.
+proc storageSlot desc ptr
+local ok
+if ptr == 0 goto implicit
+ok = call userOk ptr 8 0
+if ok == 0 goto bad
+ok = call userOk ptr 8 1
+if ok == 0 goto bad
+return ptr
+implicit:
+ptr = desc + 8
+return ptr
+bad:
+return 0
+end
+
+proc storageCopy frame
+local a b src dst x y p q n flags tmp err size limit finish
+flags = load32 frame Frame_r9
+err = 22
+if flags != 0 goto fail
+a = load32 frame Frame_rdi
+b = load32 frame Frame_rdx
+a = call fdEntry a
+b = call fdEntry b
+err = 9
+if a == 0 goto fail
+if b == 0 goto fail
+flags = load64 a 16
+tmp = flags & 0x200003
+if tmp == 1 goto fail
+if tmp > 2 goto fail
+flags = load64 b 16
+tmp = flags & 0x200403
+if tmp == 0 goto fail
+if tmp > 2 goto fail
+err = 22
+tmp = load64 a 24
+if tmp != 0 goto fail
+tmp = load64 b 24
+if tmp != 0 goto fail
+src = load64 a
+dst = load64 b
+if src == 0 goto fail
+if dst == 0 goto fail
+x = load64 src 32
+x = x & 0xf000
+y = load64 dst 32
+y = y & 0xf000
+err = 21
+if x == 0x4000 goto fail
+if y == 0x4000 goto fail
+err = 22
+if x != 0x8000 goto fail
+if y != 0x8000 goto fail
+tmp = load64 dst 24
+err = 30
+if tmp == 0 goto fail
+p = load64 frame Frame_rsi
+q = load64 frame Frame_r10
+p = call storageSlot a p
+q = call storageSlot b q
+err = 14
+if p == 0 goto fail
+if q == 0 goto fail
+x = load64 p
+y = load64 q
+n = load64 frame Frame_r8
+err = 22
+if x > 0x7fffffffffffffff goto fail
+if y > 0x7fffffffffffffff goto fail
+if n > 0x7fffffffffffffff goto fail
+size = load64 src 16
+limit = size - x
+if n <= limit goto bounded
+n = limit
+bounded:
+if n == 0 goto eof
+# Match FD_LIMIT. Check overlap before the per-call scheduling cap.
+limit = 67108864 - y
+err = 27
+if limit == 0 goto fail
+if n <= limit goto overlap
+n = limit
+overlap:
+if src != dst goto chunk
+err = 22
+tmp = x + n
+if tmp <= y goto chunk
+tmp = y + n
+if tmp > x goto fail
+chunk:
+if n <= 1048576 goto grow
+n = 1048576
+grow:
+size = load64 dst 16
+finish = y + n
+if finish <= size goto transfer
+tmp = call fdResize dst finish
+if tmp != 0 goto resizeError
+transfer:
+# Growth can relocate both buffers for a same-node copy.
+src = load64 src 8
+dst = load64 dst 8
+src = src + x
+dst = dst + y
+call kCopy dst src n
+x = x + n
+store64 p x
+store64 q finish
+return n
+resizeError:
+return tmp
+eof:
+return 0
+fail:
+err = 0 -% err
+return err
+end
