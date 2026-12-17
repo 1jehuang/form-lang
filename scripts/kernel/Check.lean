@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentNotifyRun
 import FormLang.Architecture.ServiceResidentAdvanceClock
 import FormLang.Architecture.ServiceResidentRefusalRun
 import FormLang.Architecture.ServiceResidentEchoRun
@@ -1106,6 +1107,45 @@ private def checkEcho (t : Transmit.S) : IO Unit := do
 
 #print axioms checkEcho
 
+-- Fixed 64-bit synthetic projection from the drained caller, not C or hardware reachability.
+private def checkNotify (u : FormLang.Backend.X64.XSt) (reads rx : Nat) (sent : List UInt8) : IO Unit := do
+  let r := u.r
+  let s : Enroll.S := ⟨⟨u,r 4,r 7,r 5,r 6,r 8,r 9,r 10,r 11,rx,sent,r 3,r 12,r 15⟩,
+    0x11eb26,r 0,r 1,r 2,u.zf,false,reads⟩
+  let count := u.m.mem 0x11b400
+  let bytes := "NEXT".toUTF8.toList ++ FormLang.Sys.KResident.putLE 8 count
+  let ready : ServicePilotWirePoll.Status := fun _ => 0x21
+  let cut := fun st n (v : Enroll.S) => do
+    let some t := Notify.run st n v | throw (IO.userError s!"NEXT stopped {v.pc}+{n}")
+    pure t
+  let finish := fun st n polls (v : Enroll.S) (out : List UInt8) => do
+    let t ← cut st n v
+    require s!"NEXT success {n}" (t.pc == 0x11e428 && t.cx == 1 && t.bp == 0x11afce &&
+      t.reads == reads+polls && t.rx == rx && t.sent == sent ++ out && (Notify.step st t).isNone)
+    pure t
+  let t ← finish ready 173 12 s bytes
+  let some low := Mask.run ready (fun i => if i == rx then 1 else 0xff) 9 t
+    | throw (IO.userError "NEXT mask resume")
+  require "NEXT mask IN" (low.pc == 0x11e497 && low.ax.toUInt8 == 1 && low.rx == rx+1 &&
+    low.reads == reads+13 && low.sent == t.sent)
+  for i in [0,7] do
+    let inject := fun b j => if j == reads+i then b else ready j
+    let _ ← finish (inject 0) 181 13 s bytes
+    let poll ← cut ready (3+14*i+(if i == 0 then 0 else 1)) s
+    require "NEXT poll" (poll.pc == (if i == 0 then 0x11eb45 else 0x11ebe5) && poll.di == 1000000)
+    let refused ← cut (inject 0x23) 5 poll
+    let exhausted ← cut (fun _ => 0) 8 {poll with di := 1}
+    for v in [refused,exhausted] do
+      require s!"NEXT refusal {i}" (v.pc == 0x11e450 && v.cx == 0 && v.reads == reads+i+1 &&
+        v.rx == rx && v.sent == sent ++ bytes.take i && (Notify.step ready v).isNone)
+  for bad in [{s with bx := 0}, {s with r12 := 0},
+      {s with base := ServiceResidentPacked.store u 0x11ebe5 0xff}] do
+    require "NEXT opcode/port" (Notify.run ready 173 bad).isNone
+  let changed := ServiceResidentPacked.store u 0x1007d3 0x21
+  let _ ← finish ready 173 12 {s with base := changed} (0x21 :: bytes.drop 1)
+
+#print axioms checkNotify
+
 private def checkAdvance (z : Echo.S) (start : Advance.State)
     (drive : Nat → Advance.Phase → Option Advance.Phase) : IO Unit := do
   let idle := z.bp == 0
@@ -1146,6 +1186,7 @@ private def checkAdvance (z : Echo.S) (start : Advance.State)
     | .gate s => !idle && s.pc == 0x11e5ad && u.r 5 == 1 && u.m.mem 0x6001e0 == 68 &&
         u.m.mem 0x600420 == 0
     | _ => false)
+  if idle then checkNotify u z.reads z.rx z.sent
   for pc in [z.pc, ret-5, 0x11ec40, if idle then ret+4 else ret] do
     let bad := ServiceResidentPacked.store z.base pc 0xff
     require s!"advance mutation {pc}" (Advance.run (if idle then 286 else 75)
