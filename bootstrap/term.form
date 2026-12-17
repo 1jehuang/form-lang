@@ -35,6 +35,11 @@ heap = 2600000
 # across declarations, including every collision and substitution traversal.
 # Heap, continuation stack and source limits remain independent fail-stops.
 k = 1600000
+[9911] = 0
+[9912] = 0
+[9913] = 0
+[9914] = 0
+[9915] = 16760144
 [9900] = 0
 [9901] = 0
 slots = 0
@@ -163,7 +168,7 @@ if p < arg goto relocate
 
 # Rebuild all indices using the same bucket function as allocation. A
 # node's bucket is in a strictly older child, initialized on its own turn.
-# Internal op 9 cannot enter from the input (read rejects every op > 8).
+# Internal op 9 cannot enter from the input (both readers reject it).
 [9900] = 0
 [9901] = 0
 slots = 0
@@ -179,12 +184,227 @@ node = node + 6
 if node < heap goto reindex
 goto cold
 
+# No rewrite is active (k is empty in read). Reuse sub/cut for left and
+# right levels, lift as the level stack cursor; clear lift at Sort emission.
+# Symbolic sorts. A contiguous postfix run builds one level, then emits
+# Sort of it. The four independent natural variables u,v,w,z are shared
+# across this frame, including uses of globals. No substitution of a level
+# can be smuggled into the sort operand, a binder, or an open expression.
+#
+# Exact normal form, NOT testing a finite set of levels: partition all
+# assignments by which variables are positive (16 rows). On each part write
+# a positive variable as 1 + t_i, t_i arbitrary natural. A row (b,c0..c3)
+# denotes max(b, c_i+t_i for nonzero c_i). b is the value at t=0. Addition
+# of one shifts b and every present arm. Max takes pointwise maxima. Since
+# b dominates all c_i, the RHS of imax is identically zero iff b=0 on that
+# part. In particular an arbitrary Sort{u} is NOT known to be Prop.
+#
+# Use only the tail after the last bucket. The level stack is 64 words,
+# followed by an 80-word temporary and 212 interned rows-of-rows. Common
+# concrete levels are immediate, disjoint from all interned pointers. The
+# pool is append-only even across term GC; no input can select a pointer.
+levels:
+lift = 16760000
+[9910] = 256
+level_step:
+if [9910] == 0 goto reject
+[9910] = [9910] - 1
+# Decode only consecutive Sort actions; the extended arguments are
+# disjoint from legacy numeric sorts and cannot name internal pointers.
+if op != 0 goto reject
+if arg < 1024 goto reject
+if arg < 1056 goto level_nat
+if arg < 1060 goto level_var
+if arg > 1063 goto reject
+op = arg - 1048
+if lift <= 16760000 goto reject
+lift = lift - 1
+cut = [lift]
+if op == 15 goto level_sort
+if op == 12 goto level_succ
+if op > 14 goto reject
+if lift <= 16760000 goto reject
+lift = lift - 1
+sub = [lift]
+goto level_join
+level_nat:
+arg = arg - 1024
+goto level_keep
+level_var:
+op = 11
+arg = arg - 1056
+p = [9911 + arg]
+if p != 0 goto level_answer
+cut = 1
+tag = arg
+level_period:
+if tag == 0 goto level_rows
+cut = cut + cut
+tag = tag - 1
+goto level_period
+level_rows:
+sub = cut
+q = 0
+p = 16760064
+level_mask:
+[p] = q
+[p + 1] = 0
+[p + 2] = 0
+[p + 3] = 0
+[p + 4] = 0
+[p + 1 + arg] = q
+p = p + 5
+if p == 16760144 goto level_intern
+sub = sub - 1
+if sub != 0 goto level_mask
+sub = cut
+q = 1 - q
+goto level_mask
+
+level_sort:
+if lift != 16760000 goto reject
+lift = 0
+a = cut
+level_succ:
+# One operand run adds at most 255 successors to a literal <=31, and
+# Sort formation adds one more. No carry into the symbolic address range.
+if cut >= 16760144 goto level_lift
+arg = cut + 1
+goto level_return
+level_lift:
+q = 0
+level_lift_row:
+[16760064 + q] = [cut + q] + 1
+q = q + 1
+p = q + 4
+level_lift_arm:
+node = [cut + q]
+if node == 0 goto level_no_arm
+node = node + 1
+level_no_arm:
+[16760064 + q] = node
+q = q + 1
+if q < p goto level_lift_arm
+if q < 80 goto level_lift_row
+goto level_intern
+
+# Binary level operations and the inferred sort of a dependent function.
+# For op 4 preserve a and b, the actual domain and codomain terms.
+pi_level:
+sub = [ctx + 2]
+cut = arg
+level_join:
+arg = cut
+if cut != 0 goto level_nonzero
+if op != 13 goto level_return
+arg = sub
+goto level_return
+level_nonzero:
+if sub == 0 goto level_return
+if sub == cut goto level_return
+if sub >= 16760144 goto level_symbolic
+if cut >= 16760144 goto level_symbolic
+if sub <= cut goto level_return
+arg = sub
+goto level_return
+level_symbolic:
+q = 0
+level_join_row:
+node = cut
+if cut < 16760144 goto level_rhs
+node = [cut + q]
+level_rhs:
+if op == 13 goto level_max
+if node == 0 goto level_zero
+level_max:
+tag = sub
+if sub < 16760144 goto level_base
+tag = [sub + q]
+level_base:
+if node >= tag goto level_save_base
+node = tag
+level_save_base:
+[16760064 + q] = node
+q = q + 1
+p = q + 4
+level_join_arm:
+node = 0
+if sub < 16760144 goto level_right_arm
+node = [sub + q]
+level_right_arm:
+if cut < 16760144 goto level_save_arm
+if [cut + q] <= node goto level_save_arm
+node = [cut + q]
+level_save_arm:
+[16760064 + q] = node
+q = q + 1
+if q < p goto level_join_arm
+goto level_more
+level_zero:
+p = 16760064 + q
+[p] = 0
+[p + 1] = 0
+[p + 2] = 0
+[p + 3] = 0
+[p + 4] = 0
+q = q + 5
+level_more:
+if q < 80 goto level_join_row
+
+# A symbolic expression here always has a live arm in the all-positive
+# row: the only operation that can discard it is imax with concrete 0,
+# already handled above. Equal levels share one pointer by exact content.
+level_intern:
+if fuel < 80 goto reject
+fuel = fuel - 80
+p = 16760144
+level_lookup:
+if p == [9915] goto level_new
+q = 0
+level_equal:
+if fuel == 0 goto reject
+fuel = fuel - 1
+if [p + q] != [16760064 + q] goto level_next
+q = q + 1
+if q < 80 goto level_equal
+goto level_answer
+level_next:
+p = p + 80
+goto level_lookup
+level_new:
+if p > 16777136 goto reject
+q = 0
+level_copy:
+[p + q] = [16760064 + q]
+q = q + 1
+if q < 80 goto level_copy
+[9915] = p + 80
+level_answer:
+if op != 11 goto level_value
+[9911 + arg] = p
+level_value:
+arg = p
+level_return:
+if op == 4 goto pi
+if op == 15 goto sort_term
+level_keep:
+if lift >= 16760064 goto reject
+[lift] = arg
+lift = lift + 1
+if pc == end goto reject
+op = [pc]
+arg = [pc + 1]
+pc = pc + 2
+goto level_step
+
 universe:
+if arg >= 1024 goto levels
 if arg > 31 goto reject
-tag = 0
 a = arg
-b = 0
 arg = arg + 1
+sort_term:
+tag = 0
+b = 0
 [k] = 1
 k = k + 1
 goto intern
@@ -261,6 +481,8 @@ p = [sp + 1]
 if [p] != 0 goto reject
 arg = [p + 1]
 if arg == 0 goto pi
+if arg >= 16760144 goto pi_level
+if [ctx + 2] >= 16760144 goto pi_level
 if arg >= [ctx + 2] goto pi
 arg = [ctx + 2]
 pi:

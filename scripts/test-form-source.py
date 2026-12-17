@@ -365,10 +365,10 @@ def Bound (A : Sort{31}) : Sort{31} := A
     assert native(imported, '--proof-frame', '--reference', reference) == symbolic
     actions = list(struct.iter_unpack('<QQ', symbolic[8:]))
     assert len(actions) == struct.unpack_from('<Q', symbolic)[0]
-    for level in ([(10, 31)], [(11, 0), (12, 0)], [(11, 3)],
-                  [(11, 0), (11, 1), (14, 0)], [(11, 0), (11, 1), (13, 0), (12, 0)],
-                  [(11, 0), (11, 1), (13, 0), (11, 2), (13, 0)]):
-        assert any(actions[i:i+len(level)+1] == level + [(15, 0)] for i in range(len(actions)))
+    for level in ([1055], [1056, 1060], [1059], [1056, 1057, 1062],
+                  [1056, 1057, 1061, 1060], [1056, 1057, 1061, 1058, 1061]):
+        expected = [(0, n) for n in (*level, 1063)]
+        assert any(actions[i:i+len(expected)] == expected for i in range(len(actions)))
     for bad in (
         'def bad (A : Sort{u}) (B : Sort{v}) : Sort{max(u,v)} := A -> B',
         'def bad (A : Sort{u}) : Type{u} := A',
