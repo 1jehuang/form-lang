@@ -473,33 +473,39 @@ class Accounts(unittest.TestCase):
     def test_approved_restart_replay(self, _clock):
         a, b = self.create(2, fuel=8)
         first, second = self.base / 'first.bin', self.base / 'second.bin'
-        predictor, send = machine.predictor, machine._send
+        predictor, send, receive = machine.predictor, machine._send, machine._receive
 
         @contextmanager
         def capture(paths, target):
-            messages = []
+            messages, to_guest, from_guest = [], [], bytearray()
 
             @contextmanager
             def traced():
                 with predictor() as model:
                     def record(stream, data, end):
                         send(stream, data, end)
-                        if stream is model:
-                            messages.append(bytes(data))
+                        (messages if stream is model else to_guest).append(bytes(data))
 
-                    with patch.object(machine, '_send', record):
+                    def observe(stream, n, end):
+                        data = receive(stream, n, end)
+                        if stream is not model:
+                            from_guest.extend(data)
+                        return data
+
+                    with patch.object(machine, '_send', record), patch.object(machine, '_receive', observe):
                         yield model
 
             with patch.object(machine, 'predictor', traced), service.Session(paths) as session:
                 try:
-                    yield session
+                    yield session, to_guest, from_guest
                 finally:
-                    # Snapshot before Session.__exit__ can send STOP. The last
-                    # write carries both the retained frames and settled rows.
+                    # The private visit stops at settlement. Continue observing
+                    # the public UART through Session.__exit__ (STOP and DONE).
                     self.assertEqual(len(messages), 4)
                     target.write_bytes(b''.join(messages))
 
-        with self.assertRaisesRegex(IOError, 'lost before ACK'), capture([a, b], first) as session:
+        with self.assertRaisesRegex(IOError, 'lost before ACK'), capture([a, b], first) as boot:
+            session, first_rx, first_tx = boot
             match = session.vm._match
 
             def cut(expected, end):
@@ -516,8 +522,30 @@ class Accounts(unittest.TestCase):
         self.settled(a, 1, 7)
         self.settled(b, 1, 8)
 
-        with capture([b, a], second) as restart:
+        # Only the public bytes from the disposable session. With the same
+        # initial balances, even the nonce and the paid reply repeat. There
+        # is no private book, predictor or account store in this fresh boot.
+        header, batch = first_rx
+        nonce = int.from_bytes(header[:8], 'little')
+        self.assertEqual(machine.RECORD.unpack(first_tx[20:]), (nonce, 1, 0, 3, 42, 1, 7))
+        with self.assertRaises(machine.GuestExit) as error, machine.guest(()) as uart:
+            end = time.monotonic() + machine.TIMEOUT
+            replay = machine._receive(uart, 7, end)
+            machine._send(uart, header, end)
+            replay += machine._receive(uart, 13, end)
+            machine._send(uart, batch, end)
+            replay += machine._receive(uart, machine.RECORD.size, end)
+            self.assertEqual(replay, first_tx)
+            machine._end(uart, end)  # No ACK: no second record, NEXT or DONE.
+        self.assertEqual(error.exception.status, b'35\n')
+
+        with capture([b, a], second) as boot:
+            restart, second_rx, second_tx = boot
+            # First replay the same requests for the same principals in
+            # their new slots, then retry the old slot order. Neither is sent.
+            self.assertEqual(restart.submit({0: CANCEL, 1: CALL}), {0: REJECT, 1: REJECT})
             self.assertEqual(restart.submit({0: CALL, 1: CANCEL}), {0: REJECT, 1: REJECT})
+            self.assertEqual(len(second_rx), 1)  # Header only.
             self.assertEqual(restart.vm.count, 0)
             self.assertEqual(restart.submit({0: CALL | {'epoch': 1},
                                              1: CALL | {'epoch': 1, 'program': 'ff01'}}),
@@ -525,8 +553,14 @@ class Accounts(unittest.TestCase):
             self.assertEqual(restart.vm.count, 2)
         self.settled(b, 2, 7)
         self.settled(a, 2, 5)
-        subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/kernel/Restart.lean',
-                        str(first), str(second)], cwd=Path(__file__).resolve().parents[2], check=True)
+        captures = [first, second]
+        for name, rx, tx in ((first, first_rx, first_tx), (second, second_rx, second_tx)):
+            incoming, outgoing = name.with_suffix('.rx'), name.with_suffix('.tx')
+            incoming.write_bytes(b''.join(rx))
+            outgoing.write_bytes(tx)
+            captures.extend((incoming, outgoing))
+        subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/kernel/Restart.lean', *captures],
+                       cwd=machine.ROOT, check=True, timeout=45)
 
     def test_process_loss_before_ack(self):
         paths = self.create(2)
