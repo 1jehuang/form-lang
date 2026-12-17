@@ -8,6 +8,18 @@ open ProofJobs ProofSource SelfHost SelfHost.Stage1
 
 variable {s t : St} {line : Cells} {body suffix : List Cells} {k sep : Nat}
 
+/-- A physical row ends at a real LF when there is a suffix, even an
+empty final row. Only the final row sees the section's NUL. -/
+theorem firstData {m : Nat → Nat} {p : Nat}
+    (data : At m p ([10].intercalate (line :: suffix) ++ [0])) :
+    ∃ sep, (sep = 10 ∨ sep = 0) ∧ At m p (line ++ [sep]) := by
+  cases suffix with
+  | nil => exact ⟨0,.inr rfl,by simpa using data⟩
+  | cons l ls =>
+    simp only [List.intercalate_cons_cons,List.append_assoc,List.cons_append] at data
+    obtain ⟨bytes,rest⟩ := At_append.mp data
+    exact ⟨10,.inl rfl,At_append.mpr ⟨bytes,At_cons.mpr ⟨(At_cons.mp rest).1,At_nil _ _⟩⟩⟩
+
 private theorem delimiter (out : BodyRow line k s t) (lo : 5001 < s.regs R.line)
     (data : At s.mem (s.regs R.line) (line ++ [sep])) : t.mem (t.regs R.stop) = sep := by
   rw [out.stop,out.stable.frame _ (by omega)]

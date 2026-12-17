@@ -57,15 +57,8 @@ private theorem localEdge {d : Decl} {ds : List Decl} (mode : s.regs R.mode = 0)
     (rd : read d.line = some d) (clean : Clean d.line)
     (data : At s.mem (s.regs R.line) (lines (d :: ds) ++ [0])) :
     ∃ t, Edge B.row (if s.regs R.line = s.regs R.root then s.regs R.line else s.regs R.line - 1) s t := by
-  have head : ∃ sep, (sep = 10 ∨ sep = 0) ∧ At s.mem (s.regs R.line) (d.line ++ [sep]) := by
-    cases ds with
-    | nil => exact ⟨0,.inr rfl,by simpa [lines] using data⟩
-    | cons e ds =>
-      simp only [lines,List.map_cons,List.intercalate_cons_cons,List.append_assoc,
-        List.cons_append] at data
-      obtain ⟨bytes,suffix⟩ := At_append.mp data
-      exact ⟨10,.inl rfl,At_append.mpr ⟨bytes,At_cons.mpr ⟨(At_cons.mp suffix).1,At_nil _ _⟩⟩⟩
-  obtain ⟨sep,sepOk,bytes⟩ := head
+  rw [lines,List.map_cons] at data
+  obtain ⟨sep,sepOk,bytes⟩ := firstData data
   obtain ⟨u,r,run,_⟩ := declRow rd clean sepOk bytes
   have zero := r.stable.mode.trans mode
   let v := setReg u R.cut (u.regs R.line)
