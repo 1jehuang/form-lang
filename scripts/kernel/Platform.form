@@ -1,4 +1,4 @@
-import Frame
+import Samples
 
 system
 # x86-64 compatibility identity. Release describes the ABI, not provenance.
@@ -93,13 +93,43 @@ store64 d value
 store64 d value 8
 return 0
 usage:
-# No task accounting yet. Do not charge boot or idle ticks as process time.
-if id == 0 goto unsupported
-if id == 1 goto unsupported
-if id == 0xffffffff goto unsupported
-goto invalid
+# The fixed 100 Hz sampler observes user execution only. Do not count
+# blocked or idle time, infer a system/user split, or fabricate faults.
+value = call taskSelf
+if id == 1 goto taskUsage
+value = load64 value 16
+if id == 0 goto selfUsage
+if id != 0xffffffff goto invalid
+ticks = load64 value Group_children
+goto copyUsage
+selfUsage:
+ticks = load64 value Group_ticks
+goto copyUsage
+taskUsage:
+ticks = load64 value Slice_ticks
+copyUsage:
+ok = call userOk b 144 1
+if ok == 0 goto fault
+seconds = ticks / 100
+fraction = ticks % 100
+fraction = fraction * 10000
+call kZero b 144
+store64 b seconds
+store64 b fraction 8
+return 0
 times:
-if a != 0 goto unsupported
+if a == 0 goto elapsed
+ok = call userOk a 32 1
+if ok == 0 goto fault
+value = call taskSelf
+value = load64 value 16
+ticks = load64 value Group_ticks
+store64 a ticks
+store64 a 0 8
+ticks = load64 value Group_children
+store64 a ticks 16
+store64 a 0 24
+elapsed:
 ticks = call kTicks
 return ticks
 info:
@@ -164,6 +194,7 @@ clock:
 if id == 0 goto monotonic
 if id == 5 goto monotonic
 if id == 2 goto monotonic
+if id == 3 goto monotonic
 if id == 1 goto monotonic
 if id == 4 goto monotonic
 if id == 6 goto monotonic
@@ -178,10 +209,15 @@ ticks = 1
 goto stamp
 sample:
 ticks = call kTicks
+if id == 3 goto threadTime
 if id != 2 goto stamp
 value = call taskSelf
 value = load64 value 16
-ticks = load64 value 1080
+ticks = load64 value Group_ticks
+goto stamp
+threadTime:
+value = call taskSelf
+ticks = load64 value Slice_ticks
 stamp:
 ok = call userOk b 16 1
 if ok == 0 goto fault
