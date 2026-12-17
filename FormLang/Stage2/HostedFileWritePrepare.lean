@@ -25,6 +25,7 @@ structure Entry (m : Mem) (a : Parts) (bs : Bytes) (s : St) : Prop where
   base : bytes s.mem 52000 (a.name.length+1) = a.name ++ [0]
   payload : bytes s.mem 10000000 bs.length = bs
   padded : ∀ i ≤ bs.length/8, s.mem (10000000+i) = HostPacking.paddedWord bs i
+  cleared : s.mem (12000000 + bs.length/8) = 0
 
 inductive Preparation (s : St) (a : Parts) : Prop where
   | bad {t : St} {es : List Event} (reject : HostPath.prepare s.mem = none)
@@ -102,7 +103,7 @@ private theorem entry (h : Header.Entry s a u pre) (div : Measure.Post u v)
   have name := ready.path.legal.2.1
   have last := (HostPacking.measure_exact.mp measured).2.2.2.2.2.2
   refine ⟨prep,(reg _ (.inl (by decide))).trans h.mode,?_,?_,(reg _ (.inr (by decide))).trans h.cwd,
-    ?_,?_,?_,(narrow_status n).trans (measured_status h div),?_,?_,?_,?_⟩
+    ?_,?_,?_,(narrow_status n).trans (measured_status h div),?_,?_,?_,?_,?_⟩
   · exact (n.regs _ (by decide) (by decide)).trans size.symm
   · rw [Measured,n.regs R.data (by decide) (by decide),n.regs R.size (by decide) (by decide),
       n.regs R.width (by decide) (by decide),n.regs R.count (by decide) (by decide),
@@ -122,6 +123,7 @@ private theorem entry (h : Header.Entry s a u pre) (div : Measure.Post u v)
     intro i hi; exact kept _ (by omega) (by omega)
   · rw [size]; exact n.content _ hit
   · rw [size,←last]; exact n.padded _ hit
+  · rw [size,←last]; exact n.zero
 
 /-- A rejection in the data phase has exactly the earlier pathname
 commands, no kernel requests, and no data transfer. -/

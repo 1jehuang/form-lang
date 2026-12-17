@@ -14,7 +14,8 @@ abbrev Late (i : Nat) : Prop :=
 
 def Finished (p : Cursor) (s : St) (ops : List Action) (r : Report) : Prop :=
   ∃ t es, Run p s B.halt t es ∧ Records es ops ∧ report t.mem = r ∧
-    ∀ i, Late i → Keeps s t es i
+    (∀ i, Late i → Keeps s t es i) ∧
+    ∀ i, ∀ e ∈ es, e.command = 4 → e.before 9980 = 17 → e.before (12000000+i) = s.mem (12000000+i)
 
 structure Live (mode : Nat) (bs : Bytes) (o : OpenReplies) (s : St) : Prop where
   lo : 2 < mode
@@ -41,7 +42,37 @@ theorem late_away {i : Nat} (h : Late i) : Clean.Away i ∧ (i < 12000000 ∨ 14
 
 theorem finished (h : Clean.Done p s ops r) : Finished p s ops r := by
   obtain ⟨t,es,run,rec,frame,status⟩ := h
-  exact ⟨_,_,run,rec,status,fun i hi => frame _ (late_away hi).1⟩
+  refine ⟨_,_,run,rec,status,fun i hi => frame _ (late_away hi).1,?_⟩
+  intro i e he _ _
+  exact (frame _ (by unfold Clean.Away; omega)).before e he
+
+private theorem mem_if (x : Action) (p : Prop) [Decidable p] (ys zs : List Action) :
+    x ∈ (if p then ys else zs) ↔ (if p then x ∈ ys else x ∈ zs) := by split <;> rfl
+
+private theorem afterData_no_pread (fd size : Nat) (r : Reply) :
+    Action.io .pread fd size r ∉ afterData mode bs w := by
+  simp [afterData,Commit.actions,Commit.siblingOps,Commit.targetOps,Commit.renameOps,
+    Commit.cleanup,Clean.abortOps,Clean.closeOps,Clean.cleanupOps,Clean.unlinkOps,
+    Clean.releaseOps,statActions,mem_if]
+
+/-- The data reply may overwrite the readback buffer. No later syscall
+can be a second `pread`; a mode unpack can have stale syscall slots. -/
+private theorem afterData_not_read {e : Event} (rec : Records es (afterData mode bs w))
+    (he : e ∈ es) (cmd : e.command = 4) (nr : e.before 9980 = 17) : False := by
+  obtain ⟨op,found,issued⟩ := rec.action he
+  cases issued with
+  | pack => exact (show (5 : Nat) ≠ 4 by decide) cmd
+  | unpack => exact (show (6 : Nat) ≠ 4 by decide) cmd
+  | «meta» s r site args =>
+    have bad : (LinuxMetadata.call s.mem site).number = 17 :=
+      (congrArg LinuxPort.Call.number args).symm.trans nr
+    cases site <;> simp [LinuxMetadata.call] at bad
+    split at bad <;> simp at bad
+  | io s r site fd size args =>
+    have call : (ioCall s.mem fd size site).number = 17 :=
+      (congrArg LinuxPort.Call.number args).symm.trans nr
+    cases site <;> simp [ioCall] at call
+    exact afterData_no_pread fd size r found
 
 namespace Live
 variable (h : Live mode bs w.opening s)
@@ -110,13 +141,17 @@ theorem tail (post : Data.Post s w.data t es) : Clean.Done (Data.target s w.data
 theorem run (startedOk : started mode w.opening = true) :
     Finished B.stage_fd s (afterOpen mode bs w) (result mode bs w) := by
   obtain ⟨t,es,steps,record,post⟩ := Data.run s w.data (h.op.symm ▸ h.lo) (h.op.symm ▸ h.hi) h.measured
-  obtain ⟨u,fs,tail,rec,status,frame⟩ := finished (h.tail post)
+  obtain ⟨u,fs,tail,rec,frame,status⟩ := h.tail post
   rw [h.actions_eq] at record
   rw [afterOpen,ite_eq_left startedOk,result,ite_eq_left startedOk]
-  refine ⟨_,_,steps.trans tail,record.append rec,status,?_⟩
-  intro i off
-  obtain ⟨⟨slots,diag,stat,md⟩,away⟩ := late_away off
-  exact (post.keeps slots (by omega) stat md away).trans (frame i off)
+  refine ⟨_,_,steps.trans tail,record.append rec,status,?_,?_⟩
+  · intro i off
+    obtain ⟨⟨slots,diag,stat,md⟩,away⟩ := late_away off
+    exact (post.keeps slots (by omega) stat md away).trans (frame i ⟨slots,diag,stat,md⟩)
+  · intro i e he cmd nr
+    rcases List.mem_append.mp he with during | after
+    · exact post.readback i e during
+    · exact False.elim (afterData_not_read rec after cmd nr)
 
 end Live
 end FormLang.Stage2.HostedFile.Write

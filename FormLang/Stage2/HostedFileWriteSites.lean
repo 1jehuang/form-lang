@@ -152,12 +152,17 @@ theorem directory (w : WriteReplies) :
       report t.mem = result (m 50000) bs w ∧ (∀ i, Caller i → Keeps s t es i) ∧
       ∀ e ∈ es, e.command = 4 → Paths m a e ∧ Contents a bs w e := by
   obtain ⟨u,es,head,rec,post⟩ := Open.run s w.opening h.writing h.upper h.cwd h.lo h.hi
-  obtain ⟨t,fs,tail,record,status,kept⟩ := h.continuation post
+  obtain ⟨t,fs,tail,record,status,kept,readback⟩ := h.continuation post
   rw [h.open_actions] at rec
   have frame := stable post kept
   refine ⟨_,_,head.trans tail,rec.append record,status,fun i off => frame _ (.inl off),?_⟩
   intro e he cmd
-  exact ⟨h.at_paths he frame,h.at_payload he frame,h.at_stage post rec record kept _ he cmd⟩
+  refine ⟨h.at_paths he frame,h.at_payload he frame,h.at_stage post rec record kept _ he cmd,?_⟩
+  intro nr
+  have window := post.keeps (i := 12000000 + bs.length/8) (by omega) (by omega) (by omega)
+  rcases List.mem_append.mp he with before | after
+  · exact (window.before e before).trans h.cleared
+  · exact (readback _ e after cmd nr).trans (window.frame.trans h.cleared)
 
 end Entry
 end FormLang.Stage2.HostedFile.Write

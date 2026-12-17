@@ -87,5 +87,8 @@ def StageBytes (a : Parts) (o : OpenReplies) (m : Mem) : Prop :=
 structure Contents (a : Parts) (bs : Bytes) (w : WriteReplies) (e : Event) : Prop where
   payload : bytes e.before 10000000 bs.length = bs
   sibling : UsesStage e → StageBytes a w.opening e.before
+  /-- The inclusive final word is zero on entry to `pread64`, not a
+  promise about the returned bytes or the success of the read. -/
+  cleared : e.before 9980 = 17 → e.before (12000000 + bs.length/8) = 0
 
 end FormLang.Stage2.HostedFile.Write
