@@ -1,0 +1,390 @@
+import Frame
+
+system
+# Serialized under IF=0. Pool base, ephemeral cursor, sockaddr scratch.
+space loopMeta 32
+const LOOP_IP 0x0100007f
+
+proc loopNew
+local m p lim v ring
+m = addr loopMeta
+p = load64 m
+if p != 0 goto scan
+p = call kAlloc 131072
+if p == 0 goto full
+store64 m p
+store64 m 49152 8
+scan:
+lim = p + 131072
+again:
+v = load64 p
+if v == 0 goto found
+p = p + 256
+if p < lim goto again
+full:
+return 0
+found:
+ring = load64 p 48
+call kZero p 256
+store64 p ring 48
+store64 p 1
+return p
+end
+
+proc loopClose desc
+local s p nxt
+s = load64 desc 8
+p = load64 s 80
+drain:
+if p == 0 goto release
+nxt = load64 p 112
+call flowGone p
+store64 p 0
+p = nxt
+goto drain
+release:
+call flowGone s
+store64 s 0
+return 0
+end
+
+# Any live local port reserves the binding. Only listeners receive connects.
+proc loopFind port listening
+local m p lim state v
+m = addr loopMeta
+p = load64 m
+lim = p + 131072
+scan:
+state = load64 p
+if state == 0 goto skip
+if listening == 0 goto compare
+if state != 2 goto skip
+compare:
+v = load64 p 16
+if v == port goto found
+skip:
+p = p + 256
+if p < lim goto scan
+return 0
+found:
+return p
+end
+
+# At most 512 occupied ports in a range of 16384.
+proc loopPort
+local m port nxt used
+m = addr loopMeta
+again:
+port = load64 m 8
+nxt = port + 1
+if nxt < 65536 goto advance
+nxt = 49152
+advance:
+store64 m nxt 8
+used = call loopFind port 0
+if used != 0 goto again
+return port
+end
+
+proc loopInstall s flags
+local num d
+num = call fdFree 0
+if num > 255 goto done
+flags = flags | 2
+num = call fdInstall num 0 flags 11
+if num > 255 goto done
+d = call fdEntry num
+store64 d s 8
+done:
+return num
+end
+
+proc loopConnect s port nb
+local server n cap p src tail gen err
+server = call loopFind port 1
+if server == 0 goto refused
+n = load64 server 96
+cap = load64 server 104
+if n >= cap goto busy
+p = call loopNew
+if p == 0 goto exhausted
+src = load64 s 16
+if src != 0 goto attach
+src = call loopPort
+store64 s src 16
+attach:
+store64 s 3
+store64 s p 8
+store64 s port 24
+store64 s LOOP_IP 120
+gen = load64 s 40
+gen = gen + 1
+store64 s gen 40
+store64 p 3
+store64 p s 8
+store64 p port 16
+store64 p src 24
+store64 p 1 40
+store64 p LOOP_IP 120
+tail = load64 server 88
+if tail == 0 goto first
+store64 tail p 112
+goto enqueue
+first:
+store64 server p 80
+enqueue:
+store64 server p 88
+n = n + 1
+store64 server n 96
+gen = load64 server 32
+gen = gen + 1
+store64 server gen 32
+if nb == 0 goto ok
+err = 0 -% 115
+return err
+ok:
+return 0
+busy:
+if nb != 0 goto again
+return 0xfffffffffffff000
+again:
+err = 0 -% 11
+return err
+refused:
+err = 0 -% 111
+return err
+exhausted:
+err = 0 -% 105
+return err
+end
+
+# Validate and snapshot socklen before installing an accepted descriptor.
+# No fallible operations after installation. A null accept address skips both.
+proc loopOutput s op buf lenp flags nb
+local p port ip n ok tmp v result nxt count bad
+p = s
+result = 0
+n = 0
+if op == 51 goto own
+if op == 52 goto remote
+bad = flags & 0xfff7f7ff
+if bad != 0 goto invalid
+p = load64 s 80
+if p == 0 goto empty
+if buf == 0 goto install
+remote:
+port = load64 p 24
+ip = LOOP_IP
+goto validate
+own:
+port = load64 p 16
+ip = load64 p 120
+validate:
+ok = call userOk lenp 4 0
+if ok == 0 goto fault
+ok = call userOk lenp 4 1
+if ok == 0 goto fault
+n = load32 lenp
+if n >= 0x80000000 goto invalid
+if n <= 16 goto bounded
+n = 16
+bounded:
+if n == 0 goto pack
+ok = call userOk buf n 1
+if ok == 0 goto fault
+pack:
+tmp = addr loopMeta
+tmp = tmp + 16
+store16 tmp 2
+v = port >> 8
+store8 tmp v 2
+store8 tmp port 3
+store32 tmp ip 4
+store64 tmp 0 8
+if p == s goto emit
+install:
+result = call loopInstall p flags
+if result > 255 goto done
+nxt = load64 p 112
+store64 p 0 112
+store64 s nxt 80
+count = load64 s 96
+count = count - 1
+store64 s count 96
+if nxt != 0 goto check
+store64 s 0 88
+check:
+if buf == 0 goto done
+emit:
+if n == 0 goto size
+tmp = addr loopMeta
+tmp = tmp + 16
+call kCopy buf tmp n
+size:
+store32 lenp 16
+done:
+return result
+empty:
+if nb != 0 goto again
+return 0xfffffffffffff000
+again:
+result = 0 -% 11
+return result
+fault:
+result = 0 -% 14
+return result
+invalid:
+result = 0 -% 22
+return result
+end
+
+proc loopCall frame
+local op a b c flags d s state nb port ip v r
+op = load64 frame Frame_rax
+a = load32 frame Frame_rdi
+b = load64 frame Frame_rsi
+c = load64 frame Frame_rdx
+if op == 41 goto create
+if op == 42 goto lookup
+if op == 43 goto lookup
+if op == 288 goto lookup
+if op < 49 goto unknown
+if op > 52 goto unknown
+lookup:
+d = call fdEntry a
+if d == 0 goto badfd
+v = load64 d 24
+if v != 11 goto nonsock
+s = load64 d 8
+state = load64 s
+nb = load64 d 16
+nb = nb & 2048
+flags = 0
+if op == 51 goto output
+if op == 52 goto peer
+if op == 288 goto acceptflags
+if op == 43 goto accepting
+port = load64 s 16
+if op == 50 goto listening
+if op == 42 goto connecting
+if state != 1 goto invalid
+if port != 0 goto invalid
+goto input
+connecting:
+if state == 3 goto connected
+if state != 1 goto connected
+input:
+c = c & 0xffffffff
+if c < 16 goto invalid
+if c > 128 goto invalid
+v = call userOk b c 0
+if v == 0 goto fault
+v = load16 b
+if v != 2 goto family
+port = load8 b 2
+port = port << 8
+v = load8 b 3
+port = port + v
+ip = load32 b 4
+if op == 42 goto dial
+if ip == 0 goto bindable
+if ip != LOOP_IP goto unavailable
+bindable:
+if port == 0 goto ephemeral
+v = call loopFind port 0
+if v != 0 goto conflict
+goto bindnow
+ephemeral:
+port = call loopPort
+bindnow:
+store64 s port 16
+store64 s ip 120
+return 0
+dial:
+if ip != LOOP_IP goto unreachable
+r = call loopConnect s port nb
+return r
+listening:
+if state == 3 goto invalid
+if port != 0 goto backlog
+port = call loopPort
+store64 s port 16
+backlog:
+b = b & 0xffffffff
+if b <= 512 goto minimum
+b = 512
+minimum:
+if b != 0 goto activate
+b = 1
+activate:
+store64 s b 104
+store64 s 2
+return 0
+peer:
+if state != 3 goto detached
+goto output
+acceptflags:
+flags = load32 frame Frame_r10
+accepting:
+if state != 2 goto invalid
+output:
+r = call loopOutput s op b c flags nb
+return r
+create:
+if a != 2 goto family
+v = b & 0xfff7f7ff
+if v != 1 goto typecheck
+c = c & 0xffffffff
+if c == 0 goto allocate
+if c != 6 goto protocol
+allocate:
+s = call loopNew
+if s == 0 goto exhausted
+flags = b & 0x80800
+r = call loopInstall s flags
+if r <= 255 goto done
+store64 s 0
+done:
+return r
+typecheck:
+if v > 15 goto invalid
+protocol:
+r = 0 -% 93
+return r
+family:
+r = 0 -% 97
+return r
+badfd:
+r = 0 -% 9
+return r
+nonsock:
+r = 0 -% 88
+return r
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+conflict:
+r = 0 -% 98
+return r
+unavailable:
+r = 0 -% 99
+return r
+unreachable:
+r = 0 -% 101
+return r
+connected:
+r = 0 -% 106
+return r
+detached:
+r = 0 -% 107
+return r
+exhausted:
+r = 0 -% 105
+return r
+unknown:
+r = 0 -% 38
+return r
+end
