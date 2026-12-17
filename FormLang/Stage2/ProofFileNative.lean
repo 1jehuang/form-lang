@@ -1,4 +1,4 @@
-import FormLang.Stage2.HostPortVerified
+import FormLang.Stage2.ProofFileBodies
 import FormLang.Stage2.HostPortSyscall
 import FormLang.Stage2.HostedFileInput
 import FormLang.Stage2.HostedFileService
@@ -6,8 +6,8 @@ import FormLang.Stage2.HostedFileService
 /-! Physical observables of the shipped slot-20 file service. All four
 report cells are read from the actual translated RAM after the outer RET.
 The physical caller can have arbitrary register homes and scratch. Service
-bodies use the returning Linux packet semantics, not a prediction of which
-branch succeeded. -/
+bodies run on this very caller state. Only the raw system-call packet
+remains external. -/
 namespace FormLang.Stage2.ProofGate.FileSlot
 open Artifact (Bytes)
 open HostPort (Window Stack Mapped Steps Entry Event)
@@ -30,8 +30,8 @@ structure Native (seed : Bytes) (w : Window) (x : State) (m : Mem) (rd : ReadRep
   start : Mapped w x.mem m
   program : HostedFile.Run HostedFile.B.entry (beginState w x m) HostedFile.B.halt s es
   post : Post m rd wr s es
-  trace : ∃ pc, address seed 20 = some (imageBase + pc) ∧
-    Steps seed w service [] pc x returnIP y es
+  implemented : ∃ pc, address seed 20 = some (imageBase + pc) ∧
+    HostPort.Realized seed w service (impl seed w) [] pc x returnIP y es
   ret : HostPort.Returned w x s y
 
 theorem fits (entry : Entry w x) (input : Mapped w x.mem m) : HostPort.Fits (beginState w x m) :=
@@ -41,11 +41,17 @@ theorem lift (ok : LinuxSeed.verify seed = true) (stack : Stack w) (entry : Entr
     (input : Mapped w x.mem m)
     (prog : HostedFile.Run HostedFile.B.entry (beginState w x m) HostedFile.B.halt s es)
     (post : Post m rd wr s es) : ∃ y, Native seed w x m rd wr s es y := by
-  obtain ⟨pc,y,slot,path,ret⟩ := HostPort.verified_file_of_mapped ok stack entry input prog post.contract
+  obtain ⟨pc,y,slot,path,ret⟩ := HostPort.verified_realized ok (by decide : 20 ≤ 20)
+    (HostedFile.verified_code ok) stack entry input prog post.contract (provide ok stack post.returned)
   exact ⟨y,ok,input,prog,post,⟨pc,slot,path⟩,ret⟩
 
 variable (r : Native seed w x m rd wr s es y)
 include r
+
+theorem Native.trace : ∃ pc, address seed 20 = some (imageBase + pc) ∧
+    Steps seed w service [] pc x returnIP y es := by
+  obtain ⟨pc,slot,path⟩ := r.implemented
+  exact ⟨pc,slot,path.steps⟩
 
 theorem Native.pass : mem w y 50005 = s.mem 50005 := r.ret.ram _ (by decide)
 

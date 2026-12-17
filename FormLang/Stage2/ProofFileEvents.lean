@@ -1,9 +1,9 @@
 import FormLang.Stage2.ProofFileNative
 
 /-! Physical execution at a selected occurrence in the slot 20 dialogue,
-not an arbitrary call with the same syscall number. The projections of
-command 4 require cached translations of the command page, independently
-for entry and return. They retain the exact raw kernel packet. -/
+not an arbitrary call with the same syscall number. The native kernel
+projection uses translated bytes directly. A separate adapter to the
+word-cached model assumes translation hits at entry and return. -/
 namespace FormLang.Stage2.ProofGate.FileSlot
 open Artifact (Bytes)
 open HostPort (Window Stack Mapped Steps Entry Event)
@@ -51,19 +51,77 @@ theorem Native.operation (hit : HostedFile.actions m rd wr = front ++ op :: back
     ∃ pre e rest pc ip caller u exit v post,
       es = pre ++ e :: rest ∧ Records pre front ∧ Recorded e op ∧ Records rest back ∧
       address seed 20 = some (imageBase+pc) ∧
-      Steps seed w service [] pc x (ip+31) caller pre ∧
+      HostPort.Realized seed w service (impl seed w) [] pc x (ip+31) caller pre ∧
       HostPort.Action seed w service pre e ip caller u exit v post ∧
-      Steps seed w service (pre ++ [e]) (ip+40) post returnIP y rest ∧
+      Body seed w e ip u exit v ∧
+      HostPort.Realized seed w service (impl seed w) (pre ++ [e]) (ip+40) post returnIP y rest ∧
       (∀ i, Caller i → i < LinuxSeed.hostWords → mem w u i = mem w x i) := by
   obtain ⟨pre,e,rest,eq,prior,obs,later⟩ := split run.post.records hit
-  obtain ⟨pc,addr,trace⟩ := run.trace
+  obtain ⟨pc,addr,trace⟩ := run.implemented
   rw [eq] at trace
-  obtain ⟨ip,caller,u,exit,v,post,prefixTrace,action,suffixTrace⟩ := trace.at_event
+  obtain ⟨ip,caller,u,exit,v,post,prefixTrace,action,physical,suffixTrace⟩ := trace.at_event
   rw [List.nil_append] at action suffixTrace
-  refine ⟨_,_,_,_,_,_,_,_,_,_,eq,prior,obs,later,addr,prefixTrace,action,suffixTrace,?_⟩
+  refine ⟨_,_,_,_,_,_,_,_,_,_,eq,prior,obs,later,addr,prefixTrace,action,physical,suffixTrace,?_⟩
   intro i hi bound
   have atPort := run.post.before i hi e (by rw [eq]; simp)
   exact (action.request.ram _ bound).trans (atPort.trans (run.start _ bound).symm)
+
+/-- The kernel operation's return code on the reached logical branch. -/
+def status : Action → Nat
+  | .meta _ r | .io _ _ _ r => r.rc
+  | _ => 0
+
+omit run in
+private theorem recorded_status {e : Event} (obs : Recorded e op) (k : Kernel op) :
+    e.after 9987 = status op := by
+  cases obs with
+  | «meta» | io => rfl
+  | pack | unpack => contradiction
+
+/-- No artificial page-hit hypotheses. The syscall and result store are
+those of this action, and every subsequent operation starts from its RET. -/
+theorem Native.kernel (hit : HostedFile.actions m rd wr = front ++ op :: back)
+    (kernel : Kernel op) :
+    ∃ t r pre rest pc ip caller u reply v post,
+      es = pre ++ HostedFile.sys t r :: rest ∧ Records pre front ∧
+      Recorded (HostedFile.sys t r) op ∧ Records rest back ∧
+      address seed 20 = some (imageBase+pc) ∧
+      HostPort.Realized seed w service (impl seed w) [] pc x (ip+31) caller pre ∧
+      HostPort.Action seed w service pre (HostedFile.sys t r) ip caller u 0x2ef v post ∧
+      HostPort.Raw.Run seed w t r ip u reply v ∧
+      (reply.reg .rax).toNat = status op ∧ mem w v 9987 = status op ∧
+      HostPort.Realized seed w service (impl seed w) (pre ++ [HostedFile.sys t r])
+        (ip+40) post returnIP y rest := by
+  obtain ⟨pre,e,rest,pc,ip,caller,u,exit,v,post,eq,prior,obs,later,addr,before,act,ran,after,_⟩ :=
+    run.operation hit
+  cases ran with
+  | transfer cmd => have := fourth obs kernel; omega
+  | syscall raw =>
+    have value := recorded_status obs kernel
+    exact ⟨_,_,_,_,_,_,_,_,_,_,_,eq,prior,obs,later,addr,before,act,raw,
+      raw.packet.rc.trans value,raw.result.2.1.trans value,after⟩
+
+/-- Including the empty-prefix and partial-word cases, commands five and
+six use actual byte transfers, never an opaque syscall response. -/
+theorem Native.transfer (hit : HostedFile.actions m rd wr = front ++ op :: back)
+    (copy : ¬Kernel op) :
+    ∃ pre e rest pc ip caller u exit v post,
+      es = pre ++ e :: rest ∧ Records pre front ∧ Recorded e op ∧ Records rest back ∧
+      address seed 20 = some (imageBase+pc) ∧
+      HostPort.Realized seed w service (impl seed w) [] pc x (ip+31) caller pre ∧
+      HostPort.Action seed w service pre e ip caller u exit v post ∧
+      HostPort.Pack.Run seed w e ip u exit v ∧
+      HostPort.Realized seed w service (impl seed w) (pre ++ [e]) (ip+40) post returnIP y rest := by
+  obtain ⟨pre,e,rest,pc,ip,caller,u,exit,v,post,eq,prior,obs,later,addr,before,act,ran,after,_⟩ :=
+    run.operation hit
+  have cmd : e.command = 5 ∨ e.command = 6 := by
+    cases obs with
+    | «meta» | io => exact (copy trivial).elim
+    | pack => exact .inl rfl
+    | unpack => exact .inr rfl
+  cases ran with
+  | syscall => change 4 = 5 ∨ 4 = 6 at cmd; omega
+  | transfer _ body => exact ⟨_,_,_,_,_,_,_,_,_,_,eq,prior,obs,later,addr,before,act,body,after⟩
 
 /-- Identify a metadata or data syscall by its logical occurrence. The
 arguments are built from the actual pre-command words, including unused
