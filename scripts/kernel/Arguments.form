@@ -1,0 +1,115 @@
+system
+# Valid only after success and until the next call. Single CPU, IF clear.
+space argInfo 40
+space argArena 8
+
+# userText conflates faults and exhaustion. On failure check readability
+# of the entire attempted span to distinguish them without reading past it.
+proc argString src dst cap tooLong
+local n ok err
+if cap == 0 goto exhausted
+n = call userText src dst cap
+if n != 0 goto done
+ok = call userOk src cap 0
+if ok == 1 goto exhausted
+err = 0 -% 14
+return err
+exhausted:
+err = 0 -% tooLong
+return err
+done:
+return n
+end
+
+# Arena header holds the shared cursor. Each vector has 1025 slots.
+proc execVector src slots arena limit requireArg
+local count text ok item room n err
+count = 0
+text = load64 arena
+if src == 0 goto finish
+nextSlot:
+ok = call userOk src 8 0
+if ok != 1 goto fault
+item = load64 src
+if item == 0 goto finish
+if count >= 1024 goto excessive
+room = limit - text
+n = call argString item text room 7
+if n > room goto failed
+store64 slots text
+text = text + n
+slots = slots + 8
+src = src + 8
+count = count + 1
+goto nextSlot
+finish:
+if requireArg == 0 goto publish
+if count != 0 goto publish
+if text >= limit goto excessive
+store8 text 0
+store64 slots text
+slots = slots + 8
+text = text + 1
+count = 1
+publish:
+store64 slots 0
+store64 arena text
+return count
+fault:
+err = 0 -% 14
+return err
+excessive:
+err = 0 -% 7
+return err
+failed:
+return n
+end
+
+proc execArgs userPath userArgv userEnv
+local info cache arena path argv env text limit n dir canonical argc envc err
+info = addr argInfo
+call kZero info 40
+cache = addr argArena
+arena = load64 cache
+if arena != 0 goto ready
+# Cursor + path + two terminated vectors + 128 KiB shared string space.
+arena = call kAlloc 151576
+if arena == 0 goto noMemory
+store64 cache arena
+ready:
+path = arena + 8
+argv = path + 4096
+env = argv + 8200
+text = env + 8200
+limit = text + 131072
+store64 arena text
+n = call argString userPath path 4096 36
+if n > 4096 goto badPath
+if n == 1 goto missing
+dir = 0 -% 100
+canonical = call fsPath dir userPath 0
+if canonical == 0 goto missing
+call kCopy path canonical 4096
+argc = call execVector userArgv argv arena limit 1
+if argc > 1024 goto badArgs
+envc = call execVector userEnv env arena limit 0
+if envc > 1024 goto badEnv
+store64 info path
+store64 info argv 8
+store64 info argc 16
+store64 info env 24
+store64 info envc 32
+return 0
+badPath:
+return n
+badArgs:
+return argc
+badEnv:
+return envc
+missing:
+err = 0 -% 2
+return err
+noMemory:
+err = 0 -% 12
+return err
+end
