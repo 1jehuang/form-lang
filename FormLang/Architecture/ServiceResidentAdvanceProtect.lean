@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServiceResidentAdvancePath
+import FormLang.Architecture.ServiceResidentAdvanceExterior
 
 namespace FormLang.Architecture.ServiceResidentWitnessElf.Advance
 open Backend.X64
@@ -20,15 +20,7 @@ theorem Passage.clean (q : Passage origin x e c gs z y)
     Controller.Sanitized ram e fs u.cpu ∧ Admission.Holds bank u.cpu ∧ Code u.cpu.m.mem ∧
     u.cpu.m.mem 0x11b400 = e.number ∧ u.cpu.m.mem 0x11b408 = nonce ∧
     Intake.Pending u.cpu (gs.map Entry.frame) := by
-  have bound := (first q.route.path (terminal gs y) k).1.mp (by rw [r]; exact nofun)
-  have mem : ∀ b, ¬Scheduler.Private b → ¬Scheduler.GP b →
-      u.cpu.m.mem b = (Echo.machine z).m.mem b := by
-    intro b off gp
-    rcases Nat.lt_or_eq_of_le bound with lt | eq
-    · exact (q.route.before lt r).1 b off (by rintro rfl; exact gp (by unfold Scheduler.GP; decide))
-    · rw [eq, q.route.path] at r
-      rw [← Option.some.inj r, cpu]
-      exact q.frame.keep b gp off
+  have mem := q.exterior r
   obtain ⟨s,h,num,session,_,code,_⟩ := p.final
   obtain ⟨s',h',code',num',session'⟩ := preserved s h code q.source.owner mem
   exact ⟨s', h', code', num'.trans num, session'.trans session,

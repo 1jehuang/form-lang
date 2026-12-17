@@ -27,9 +27,8 @@ theorem probe {x : XSt} (code : Code x.m.mem) (sp : x.r RSP = 0x11af90) :
   have last : Span 1 (.caller ⟨0x11e54b,b⟩) (.native 0 (Scheduler.enter .probe x)) := by
     refine Span.one sp ?_ (fun p h _ => (Scheduler.entered .probe sp).keep p h)
     have c : Code b.m.mem := code
-    simp only [step, ite_eq_right (by decide : ¬ exit 0x11e54b), at_11e54b c, Option.bind_eq_bind, Option.bind]
-    dsimp only [act]
-    apply Eq.trans (ite_eq_left (show 0x11e54b+5+0x6f0 = 0x11ec40 ∧ linked b.m.mem = true from ⟨rfl,(selector c).1⟩))
+    simp only [step, ite_eq_right (by decide : ¬ exit 0x11e54b), at_11e54b c,
+      Option.bind_eq_bind, Option.bind, act, true_and, (selector c).1, ite_true]
     rfl
   exact (first.join second).join last
 
