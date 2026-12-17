@@ -10,7 +10,23 @@ open FormLang.Architecture.ServiceResident.Grant.Restart
 private def require (label : String) (ok : Bool) : IO Unit := do
   unless ok do throw (IO.userError label)
 
-private def check (x y : Bytes) : IO Unit := do
+open FormLang.Architecture.ServiceResident
+
+private def wire (v : Visit) (complete : Bool) (rx tx : Bytes) : Bool := Id.run do
+  let [t] := v.turns | return false
+  let some h := Stream.header? v.header | return false
+  let some tr := Stream.predict? v.header [t.data] [0,0] | return false
+  let greeting := FormLang.Architecture.ServiceResidentWitnessElf.Hello.bytes
+  let n := if complete then 2 else 1
+  let start := greeting ++ h.ready
+  let expected := if complete then tr.input else v.header ++ t.data
+  let output := if complete then tr.output else tr.output.take (h.ready.length + 35)
+  unless rx == expected && tx == greeting ++ output do return false
+  let issued := Charge.ledger rx
+  return tr.entries.length == 2 && issued.map (·.frame.owner) == [0,1].take n &&
+    issued.flatMap (Entry.bytes h.nonce) == (tx.drop start.length).take (35*n)
+
+private def check (x y firstRx firstTx secondRx secondTx : Bytes) : IO Unit := do
   let some a := visit? 0 1 x | throw (IO.userError "A: first boot")
   let some b := visit? 1 1 x | throw (IO.userError "B: first boot")
   let some a' := visit? 1 1 y | throw (IO.userError "A: second boot")
@@ -24,6 +40,10 @@ private def check (x y : Bytes) : IO Unit := do
     (b.run seed).any (same (snap 1 8 7)))
   require "reordered A and B" ((replay 42 seed [.boot a,.boot a']).any (same last) &&
     (replay 93 seed [.boot b,.boot b']).any (same (snap 2 7 6)))
+  for (v,complete,rx,tx) in [(a,false,firstRx,firstTx),(a',true,secondRx,secondTx)] do
+    require s!"public restart wire (complete={complete})" (wire v complete rx tx)
+    require "public truncation" (!wire v complete rx.dropLast tx && !wire v complete rx tx.dropLast)
+    require "public mutation" (!wire v complete rx (tx.map (· ^^^ 1)))
   -- Diagnostic forecasts only. The first boot lost its ACK, so these
   -- predictor bytes do not establish actual approvals or deliveries.
   let rows := fun ps => (Reuse.ledger ps).map fun es =>
@@ -66,5 +86,8 @@ private def check (x y : Bytes) : IO Unit := do
 #print axioms check
 
 def main (args : List String) : IO Unit := do
-  let [left,right] := args | throw (IO.userError "expected two predictor captures")
-  check (← IO.FS.readBinFile left).data.toList (← IO.FS.readBinFile right).data.toList
+  let [left,right,firstRx,firstTx,secondRx,secondTx] := args
+    | throw (IO.userError "expected left right firstRx firstTx secondRx secondTx")
+  let read := fun path => return (← IO.FS.readBinFile path).data.toList
+  check (← read left) (← read right) (← read firstRx) (← read firstTx)
+    (← read secondRx) (← read secondTx)
