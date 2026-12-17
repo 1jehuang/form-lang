@@ -97,6 +97,17 @@ private theorem batch_within (h : run true files = .error (.batch names))
       cases h
       exact fun n hn => inside n (List.mem_reverse.mp hn)
 
+/-- Even a depth-retry batch only names imports present in the current
+snapshot. No hypothesis about the next read or the final closure is needed. -/
+theorem batch_refs (h : run true files = .error (.batch names)) :
+    names ⊆ files.flatMap (fun f => (parse f.2).refs) := by
+  let P := fun n => n ∈ stems files ∨ n ∈ files.flatMap (fun f => (parse f.2).refs)
+  have closed : Follows files P := fun f hf _ n hn =>
+    .inr (List.mem_flatMap.mpr ⟨f,hf,hn⟩)
+  have inside := batch_within h closed (fun f hf => .inl (List.mem_map.mpr ⟨f,hf,rfl⟩))
+  intro n hn
+  exact (inside n hn).resolve_left ((run_batch h).2.2.2 n hn).2
+
 variable {obs : Observations} {dir path : Path} {out : Option (List File)} {f : File}
 
 private theorem trace_least (h : Trace obs dir fs out) (eq : out = some files)

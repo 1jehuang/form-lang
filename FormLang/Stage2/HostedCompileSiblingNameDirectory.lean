@@ -103,20 +103,27 @@ private theorem copyDir (words : At m p xs) (stop : p + xs.length = s.regs R.nam
 def found (s : St) (r : Root) : St :=
   moving s (write (Isa.upd s.mem 75 26) 200000 (codes r.dir)) (s.regs R.name) (200000 + r.dir.length)
 
-theorem directory (h : Input s q r fs name) : Run B.request s B.copy_name (found s r) [] := by
-  have root := (through_at.mp h.root.words).2
-  rw [h.valid.raw,codes,List.map_append,List.append_assoc] at root
-  have lo := h.root.low
+/-- The directory copy precedes every sibling check. Only the *root*
+pathname must be in range at this point, not the new sibling path. -/
+theorem directoryFrom (valid : r.Valid q) (placed : Entry.Placed s.mem (s.regs R.path) q)
+    (away : Apart (s.regs R.path) q) (namePtr : s.regs R.name = s.regs R.path + r.dir.length) :
+    Run B.request s B.copy_name (found s r) [] := by
+  have root := (through_at.mp placed.words).2
+  rw [valid.raw,codes,List.map_append,List.append_assoc] at root
+  have lo := placed.low
   have words : At (Isa.upd s.mem 75 26) (s.regs R.path) (codes r.dir) :=
     At_upd_out (At_append.mp root).1 (.inl (by omega))
   have length : (codes r.dir).length = r.dir.length := List.length_map _
-  have stop : s.regs R.path + (codes r.dir).length = s.regs R.name := by rw [length,h.namePtr]
-  have span : r.dir.length ≤ q.length := by rw [h.valid.raw,List.length_append]; omega
-  have hi := h.root.high
-  have apart := h.rootApart.path
-  have room := h.short
+  have stop : s.regs R.path + (codes r.dir).length = s.regs R.name := by rw [length,namePtr]
+  have span : r.dir.length ≤ q.length := by rw [valid.raw,List.length_append]; omega
+  have hi := placed.high
+  have apart := away.path
+  have room := valid.short
   have path := copyDir words stop (by omega) (Nat.le_refl _) (by omega) (by omega)
   rw [length] at path
   exact Run.slot (Run.assign trivial (Run.assign trivial (Run.label path)))
+
+theorem directory (h : Input s q r fs name) : Run B.request s B.copy_name (found s r) [] :=
+  directoryFrom h.valid h.root h.rootApart h.namePtr
 
 end FormLang.Stage2.HostedCompile.SiblingName

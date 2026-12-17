@@ -78,7 +78,8 @@ private theorem counters (s : St) (m : RAM) (a f dst c : Nat) :
   · subst i; rfl
   simp only [copying,setReg,HostPort.setReg,ite_eq_right hq,ite_eq_right ha,ite_eq_right hf]
 
-private def afterLoad := B.letter.drop 2
+/-- The loaded word is tested for NUL before enforcing the length cap. -/
+def afterLoad := B.letter.drop 2
 
 private theorem load (s : St) (m : RAM) (f dst c : Nat) (more : a < s.regs R.last)
     (hi : s.regs R.last ≤ 17825792 + 786432) :
@@ -116,7 +117,7 @@ private theorem validate (s : St) (ok : Legal (s.regs R.stem) (s.regs R.start) (
 
 private theorem doubleStore (s : St) (m : RAM) (c : Nat) (hi : a < 17825792 + 786432)
     (lo : 400000 ≤ f) (room : f < 2497152 - 2) (bound : s.regs R.bound = 2497152)
-    (base : 200000 ≤ dst) (path : dst < 204096) :
+    (base : 200000 ≤ dst) (path : dst < 204346) :
     Run B.valid (copying s m a f dst c) B.letter
       (copying s (Isa.upd (Isa.upd m dst c) f c) (a+1) (f+1) (dst+1) c) [] := by
   have space : ¬ f ≥ s.regs R.bound - 2 := by omega
@@ -149,21 +150,19 @@ private theorem commute (m : RAM) (c : Nat) (sep : dst + xs.length ≤ f) :
     rw [write,write,swap]
     exact ih _ (by omega)
 
-private theorem loop (s : St) (c : Nat) (stream : At m a (xs ++ [0]))
+private theorem loop (s : St) (c : Nat) {next : Nat} (stream : At m a (xs ++ [next]))
     (ok : Letters (s.regs R.stem) a xs) (low : 17825792 ≤ a)
     (stop : a + xs.length + 1 ≤ s.regs R.last) (hi : s.regs R.last ≤ 17825792 + 786432)
     (past : s.regs R.stem ≤ a) (size : a + xs.length ≤ s.regs R.stem + 250)
     (lo : 400000 ≤ f) (room : f + xs.length ≤ 2497152 - 2) (bound : s.regs R.bound = 2497152)
-    (base : 200000 ≤ dst) (path : dst + xs.length < 204096) :
-    Run B.letter (copying s m a f dst c) B.extension
-      (copying s (write (write m dst xs) f xs) (a + xs.length) (f + xs.length) (dst + xs.length) 0) [] := by
+    (base : 200000 ≤ dst) (path : dst + xs.length < 204346) :
+    Run B.letter (copying s m a f dst c) afterLoad
+      (copying s (write (write m dst xs) f xs) (a + xs.length) (f + xs.length) (dst + xs.length) next) [] := by
   induction xs generalizing m a f dst c with
   | nil =>
-    have zero := (At_cons.mp stream).1
     have first := load s m f dst c (show a < s.regs R.last from stop) hi
-    rw [zero] at first
-    exact first.thenSilent (Run.yes (l := .extension) (decide_eq_true (rfl : 0 = 0))
-      trivial trivial Run.refl)
+    rw [(At_cons.mp stream).1] at first
+    exact first
   | cons x xs ih =>
     obtain ⟨head,tail⟩ := At_cons.mp stream
     rw [List.length_cons] at stop size room path ⊢
@@ -187,26 +186,50 @@ def identified (s : St) (r : Root) (fs : List File) (name : Cells) : St :=
   copying (setReg t R.stem (s.regs R.start)) m (s.regs R.start + name.length)
     ((cursor fs).free + name.length) (200000 + r.dir.length + name.length) 0
 
-theorem identify (h : Input s q r fs name) :
-    Run B.request s B.extension (identified s r fs name) [] := by
+/-- Copy a validated prefix and fetch just one more word. No pathname
+length check is inserted here: the loop can extend 250 words beyond the
+directory, even when the resulting pathname will fail at the file slot. -/
+theorem inspectLetters {next : Nat} (valid : r.Valid q)
+    (root : Entry.Placed s.mem (s.regs R.path) q) (away : Apart (s.regs R.path) q)
+    (ptr : s.regs R.name = s.regs R.path + r.dir.length)
+    (stream : At s.mem (s.regs R.start) (name ++ [next])) (low : 17825792 ≤ s.regs R.start)
+    (stop : s.regs R.start + name.length + 1 ≤ s.regs R.last)
+    (high : s.regs R.last ≤ 17825792 + 786432) (free : s.regs R.free = (cursor fs).free)
+    (bound : s.regs R.bound = 2497152) (id : identifier name = true) (count : name.length ≤ 250)
+    (room : (cursor fs).free + name.length ≤ 2497152 - 2) :
+    Run B.request s afterLoad (setReg (identified s r fs name) R.ch next) [] := by
   let t := setReg (found s r) R.stem (s.regs R.start)
-  have low := h.low
-  have size := h.short
-  have stream : At t.mem (s.regs R.start) (name ++ [0]) := by
-    refine write_preserves (At_upd_out h.stream (.inl (by omega))) (.inr ?_)
+  have size : r.dir.length < 4096 := by
+    have := valid.short
+    rw [valid.raw,List.length_append] at this; omega
+  have unread : At t.mem (s.regs R.start) (name ++ [next]) := by
+    refine write_preserves (At_upd_out stream (.inl (by omega))) (.inr ?_)
     rw [codes,List.length_map]; omega
-  have count := h.request.size
-  have room := (guards_iff.mp h.guards).2.2.2
-  unfold ProofInbox.data at room
   have lo : 400000 ≤ (cursor fs).free := Nat.le_add_right _ _
-  have run := loop t (s.regs R.ch) stream (letters _ h.request.id) h.low h.end_le h.high
+  have run := loop t (s.regs R.ch) unread (letters _ id) low stop high
     (Nat.le_refl _) (show s.regs R.start + name.length ≤ s.regs R.start + 250 by omega)
-    lo (by omega) h.bound (show 200000 ≤ 200000 + r.dir.length by omega) (by omega)
+    lo room bound (show 200000 ≤ 200000 + r.dir.length by omega) (by omega)
   have init : copying t t.mem (s.regs R.start) (cursor fs).free (200000 + r.dir.length)
       (s.regs R.ch) = t := by
-    rw [← h.free]
+    rw [← free]
     exact copying_self t
   rw [init] at run
-  exact (directory h).thenSilent (Run.assign trivial (Run.label run))
+  unfold identified
+  rw [loadChar]
+  exact (directoryFrom valid root away ptr).thenSilent (Run.assign trivial (Run.label run))
+
+theorem nameTerminator : Run afterLoad (setReg (identified s r fs name) R.ch 0)
+    B.extension (identified s r fs name) [] := by
+  unfold identified
+  rw [loadChar]
+  exact Run.yes (l := .extension) (decide_eq_true (rfl : 0 = 0)) trivial trivial Run.refl
+
+theorem identify (h : Input s q r fs name) :
+    Run B.request s B.extension (identified s r fs name) [] := by
+  have room := (guards_iff.mp h.guards).2.2.2
+  unfold ProofInbox.data at room
+  have run := inspectLetters h.valid h.root h.rootApart h.namePtr h.stream h.low h.end_le h.high
+    h.free h.bound h.request.id h.request.size (by omega)
+  exact run.thenSilent nameTerminator
 
 end FormLang.Stage2.HostedCompile.SiblingName
