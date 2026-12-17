@@ -1,0 +1,178 @@
+system
+# QEMU PC, UTC, 2000..2099. Single CPU, IF clear, NMI enabled,
+# no competing CMOS access. Only the register selector is written.
+machine .text
+machine fk_1_wallRead:
+machine mov %edi,%eax
+machine outb %al,$0x70
+machine inb $0x71,%al
+machine ret
+
+# Epoch, starting PIT tick, eight-byte sample scratch.
+space wallState 24
+
+proc wallSample p
+local x mode budget
+budget = 4096
+waitReady:
+x = call wallRead 10
+if x < 128 goto ready
+budget = budget - 1
+if budget != 0 goto waitReady
+goto bad
+ready:
+x = call wallRead 13
+if x < 128 goto bad
+mode = call wallRead 11
+if mode >= 128 goto bad
+store8 p mode 6
+store8 p 1 7
+x = call wallRead 0
+store8 p x
+x = call wallRead 2
+store8 p x 1
+x = call wallRead 4
+store8 p x 2
+x = call wallRead 7
+store8 p x 3
+x = call wallRead 8
+store8 p x 4
+x = call wallRead 9
+store8 p x 5
+x = call wallRead 11
+if x != mode goto bad
+x = call wallRead 10
+if x >= 128 goto bad
+x = load64 p
+return x
+bad:
+return 0
+end
+
+# Invalid BCD yields a sentinel larger than every valid field.
+proc wallNumber x binary
+local tens ones
+if binary != 0 goto done
+tens = x >> 4
+ones = x & 15
+if tens > 9 goto bad
+if ones > 9 goto bad
+x = tens * 10
+x = x + ones
+done:
+return x
+bad:
+return 255
+end
+
+proc wallEpoch p
+local mode binary full pm sec minute hour day month year days m width t
+mode = load8 p 6
+binary = mode & 4
+full = mode & 2
+sec = load8 p
+sec = call wallNumber sec binary
+if sec > 59 goto bad
+minute = load8 p 1
+minute = call wallNumber minute binary
+if minute > 59 goto bad
+hour = load8 p 2
+pm = hour & 128
+hour = hour & 127
+hour = call wallNumber hour binary
+if full == 0 goto twelve
+if pm != 0 goto bad
+if hour > 23 goto bad
+goto date
+twelve:
+if hour == 0 goto bad
+if hour > 12 goto bad
+hour = hour % 12
+if pm == 0 goto date
+hour = hour + 12
+date:
+day = load8 p 3
+day = call wallNumber day binary
+if day == 0 goto bad
+month = load8 p 4
+month = call wallNumber month binary
+if month == 0 goto bad
+if month > 12 goto bad
+year = load8 p 5
+year = call wallNumber year binary
+if year > 99 goto bad
+# Year zero (2000) is leap. Count leap days in completed years.
+days = year * 365
+t = year + 3
+t = t / 4
+days = days + t
+m = 1
+nextMonth:
+width = 30
+if m == 4 goto check
+if m == 6 goto check
+if m == 9 goto check
+if m == 11 goto check
+width = 31
+if m != 2 goto check
+width = 28
+t = year % 4
+if t != 0 goto check
+width = 29
+check:
+if m == month goto finish
+days = days + width
+m = m + 1
+goto nextMonth
+finish:
+if day > width goto bad
+days = days + day
+days = days - 1
+t = days * 24
+t = t + hour
+t = t * 60
+t = t + minute
+t = t * 60
+t = t + sec
+t = t + 946684800
+return t
+bad:
+return 0
+end
+
+proc wallInit
+local state p tries a b epoch ticks
+state = addr wallState
+store64 state 0
+p = state + 16
+tries = 4
+again:
+a = call wallSample p
+if a == 0 goto retry
+b = call wallSample p
+if a != b goto retry
+epoch = call wallEpoch p
+if epoch == 0 goto retry
+ticks = call kTicks
+store64 state ticks 8
+store64 state epoch
+return 1
+retry:
+tries = tries - 1
+if tries != 0 goto again
+return 0
+end
+
+proc wallSeconds
+local state epoch start ticks
+state = addr wallState
+epoch = load64 state
+if epoch == 0 goto done
+start = load64 state 8
+ticks = call kTicks
+ticks = ticks -% start
+ticks = ticks / 100
+epoch = epoch + ticks
+done:
+return epoch
+end
