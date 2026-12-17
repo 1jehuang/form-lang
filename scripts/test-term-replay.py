@@ -22,7 +22,7 @@ COMPILER = native.ROOT/'bootstrap/native.elf'
 LIBRARY = native.ROOT/'FormLang'
 FORM = native.ROOT/'form'
 SYSTEM = native.ROOT/'scripts/kernel'
-HOSTED = {'KernelDispatch', 'KernelInvoke', 'KernelLifecycle', 'KernelRanges',
+HOSTED = {'KernelDispatch', 'KernelExec', 'KernelInvoke', 'KernelLifecycle', 'KernelRanges',
           'KernelReady', 'KernelReset', 'KernelThreads'}
 
 

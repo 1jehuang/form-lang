@@ -146,6 +146,17 @@ def first : forall (A : Type) (x y : A), A := fun (A : Type) (x y : A) => x
     check(count + '1' + twice, 'iter failed type checking')
     check(count + '65536', 'invalid term syntax')
     check(count + '2x', 'invalid term syntax')
+    alias = ('theorem alias (A : Type) (x z : A) (P : A -> Prop) (h : P x) : P x := '
+             'let y : A := x; have hy : P y := h; hy')
+    check(alias)
+    check(alias.replace('let y', 'have y'), 'alias failed type checking')
+    check(alias.replace('y : A := x', 'y : A := z'), 'alias failed type checking')
+    check(alias.replace('have hy', 'let ignored : A := P; have hy'), 'alias failed type checking')
+    check(alias.replace('have hy : P y := h; hy',
+                        '(fun (x w : A) => let v : P y := h; v) z z'))
+    check(alias.replace('have hy : P y := h; hy',
+                        '(fun (x w : A) => let v : P y := h; v) z z').replace('P x := let', 'P z := let'),
+          'alias failed type checking')
     data = """inductive Box (A : Type) : Type1 where | empty : Box A | put (item : A) (rest : Box A) : Box A
 inductive Bit : Type1 where | zero : Bit | one : Bit
 theorem putLaw (A : Type) (x z : A) (f : A -> A -> A) (P : A -> Prop) (h : P (f x z)) :
@@ -278,6 +289,18 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
     translated = native(lean, '--port').decode()
     assert translated.strip() == 'theorem keep ( P : Prop ) ( h : P ) : P := h', translated
     check(translated)
+    # The wire contains no inferred types or verdicts, just the ordered
+    # action count and pairs. A failed proof may not publish even a prefix.
+    frame = native(translated, '--proof-frame')
+    n, = struct.unpack_from('<Q', frame)
+    assert n and len(frame) == 8 + 16*n and struct.unpack_from('<QQ', frame, -16) == (8, 0)
+    (tmp/'replay.bin').write_bytes(frame)
+    assert native(translated, '--proof-frame', '--reference', tmp/'replay.bin') == frame
+    native(equality, '--proof-frame', '--reference', tmp/'replay.bin', error='differs from bootstrap reference')
+    native(translated + '\ntheorem bad (P Q : Prop) (x : P) : Q := x', '--proof-frame',
+           error='bad failed type checking')
+    native(translated + '\ntheorem logicOk : A -> A by logic intro; exact 1',
+           '--proof-frame', error='term-only proof closure')
     equations = """theorem reflSelf (A : Type) (x : A) : x = x := by rfl
 theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k]
 """
@@ -308,6 +331,9 @@ theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k
     reference = tmp/'expected.s'
     reference.write_bytes(assembly)
     check(system + translated)
+    assert native(system + translated, '--proof-frame') == frame
+    native(system.replace('return z', 'return bad') + translated, '--proof-frame',
+           error='invalid statement')
     assert native(system + translated, '--assembly', '--reference', reference) == assembly
     native(system.replace(' - ', ' -% '), '--assembly', '--reference', reference,
            error='differs from bootstrap reference')
