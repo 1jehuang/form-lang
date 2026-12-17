@@ -54,8 +54,24 @@ are 0, 8, 16 and `Packet_size` is 24. Each field aligns to its width
 reserving `size`. [Frame.form](../scripts/kernel/Frame.form) checks offsets
 against expected numbers, not that a pointer actually addresses such a frame.
 
+`layout Slice at 432 where ticks : 8` starts alignment at byte 432.
+`Slice_size` is the aligned end offset (440), not the span (8). Use decimal
+origins 0–8191 and keep the end at most 8192. See [Samples.form](../scripts/kernel/Samples.form).
+In `machine` assembly, `@{constant}` inserts a system constant's literal
+without an immediate prefix, as in `machine mov @{Frame_vector}(%rsp),%r12`
+in [Entry.form](../scripts/kernel/Entry.form). This does not verify the assembly.
+
+`policy PageAllowed where 0; 1; 2; 3; 4; 5` takes 1–16 strictly increasing
+keys in 0–63. It generates `PageAllowed_Key`, a membership proposition
+`PageAllowed n`, witnesses such as `PageAllowed_0`, and a system procedure
+`x = call PageAllowed n` returning 1 for members and 0 otherwise, including
+inputs ≥64. [Permissions.form](../scripts/kernel/Permissions.form) proves
+members cannot request both write and execute, and the converse below eight.
+
 Pass up to six arguments (`x = call readValue p`). Declare locals before
-statements, with at most 120 slots including arguments. Labels are local to
+statements, with at most 120 slots including arguments. The native frame
+reserves exactly 8 bytes per slot rounded up in total to a multiple of 16,
+excluding the saved frame pointer and return address. Labels are local to
 a procedure. Every path from entry to a local read must assign it first:
 `if p == 0 goto done` before the load and `done:` before the return would
 fail. So would replacing the load with `x = x + 1`. Arguments start assigned.
@@ -101,8 +117,24 @@ A `def` is transparent and nonrecursive. A theorem needs a proposition.
 `forall (x : A), B` binds `x` in `B`. `A -> B` is nondependent. Application
 by whitespace groups left. Parenthesize compound arguments. `Prop` is
 impredicative. `Type` through `Type30` are distinct levels. The kernel
-normalizes by capture-avoiding substitution. The fragment has no axioms, implicit arguments,
-eta conversion or proof irrelevance. Terms and proofs are erased.
+normalizes by capture-avoiding substitution. Type conversion also contracts
+`fun (x : A) => f x` to `f` when `x` is not free in `f`, even for dependent
+results. When comparing applications of the same function, it can ignore
+arguments already checked as proofs of the same proposition. It does not
+ignore propositions or data indices, identify logically equivalent types,
+or discard arguments during substitution. No axioms or implicit arguments
+are needed. Terms and proofs are erased.
+
+In dependent terms, precedence from tightest to loosest is application,
+`~` (`Not`), `/\` (`And`), `\/` (`Or`), `->`, `<->` (`Iff`). Binary
+operators associate right. Each named head must be an earlier, unshadowed
+global, not a built-in connective. With [Logic.form](../scripts/kernel/Logic.form)
+as a sibling:
+
+```text
+import Logic
+def Rule (P Q R : Prop) : Prop := ~ P /\ Q \/ R -> P <-> Q
+```
 
 Start a sibling module with `import Equality` to use [Equality.form](../FormLang/Equality.form).
 Libraries may import siblings and use declarations that expand to definitions
@@ -136,14 +168,14 @@ header binder with matching atomic goal, not a search. Native `intro` needs a ty
 With the Leibniz `Eq` from `Equality`, use a complete outer script:
 
 ```text
-theorem via (A : Type) (x y z : A) (h : Eq A x y) (k : Eq A y z) :
-  Eq A x z := by rw [h, k]
+theorem via (A : Type) (x y z : A) (h : Eq A x y) (k : Eq A z y) :
+  Eq A x z := by rw [h, <- k]
 ```
 
-`rw` chains 1–64 simple names forward, transporting the same predicate
-from the left endpoint to the right. It neither reverses equations nor
-rewrites subterms. `by rfl` checks convertible endpoints for `Eq A x y`,
-`EqN x y` or `At x y`. Only `Eq` supports `rw`. Use atoms or parenthesized
+`rw` chains 1–64 simple names for `Eq` or [EqN](../FormLang/Nat.form).
+Prefix any step with `<-` to reverse it. The directed endpoints must line
+up from start to finish. This transports one predicate, not subterms. `by rfl` checks convertible endpoints for `Eq A x y`,
+`EqN x y` or `At x y`. Use atoms or parenthesized
 terms as arguments, avoid `ZZ` in these declarations and append no commands.
 
 ### Structures and inductive propositions
@@ -159,7 +191,9 @@ theorem start (P Q : Prop) (h : Lease P Q) : Reach Q :=
   Reach_pure Q (Lease_paid P Q h)
 ```
 
-Both expand to functions, not runtime storage. `Lease_mk P Q p q` builds
+Both expand to functions, not runtime storage. Constructor binders can
+group names: `(P Q : State)` expands to `(P : State) (Q : State)`.
+Use distinct names that do not capture the shared domain. `Lease_mk P Q p q` builds
 a pair. Structures allow up to 16 parameters and 1–16 fields. Types use
 application, parentheses and arrows. Later types may use earlier parameters,
 never fields. The result is `Prop` or `Type1` through `Type9` (not bare
@@ -189,6 +223,12 @@ types or exactly the family applied to its unchanged parameters. There are
 no varying indices, nested recursive types or recursive function fields.
 `Box_fold A r B z f` returns a `B : Type`. It replaces `Box_empty A` by
 `z` and each `Box_put A x rest` by `f x` applied to the folded tail.
+For example, append this fold into `A` (not `Type1`):
+
+```text
+def first (A : Type) (r : Box A) (fallback : A) : A :=
+  Box_fold A r A fallback (fun (x tail : A) => x)
+```
 
 The fold needs no guard, but structural induction does. Start with
 `Box_valid_empty A` and pass evidence for each recursive field after the
@@ -224,8 +264,26 @@ or a typed introduction. `intro (x : P)` supplies the annotation directly.
 Terminal `assumption` uses an introduced name, not a search of the header.
 For `x = y`, use named variables of the same explicit carrier `A : Type`.
 The bridge supplies one Leibniz `Eq` definition and translates reflexivity
-or a forward chain. It rejects reversed chains and mixed carriers. This is
-not Lean elaboration. Imports, axioms and implicit binders remain outside it.
+or a chain with matching directed endpoints and carrier. Use Lean `←` for
+a reverse step. For example, port this as a separate file:
+
+```text
+namespace Demo
+section
+variable (A : Type) (x y z : A)
+private theorem chain (h : x = y) (k : z = y) : x = z := by rw [h, ← k]
+end
+end Demo
+```
+
+`chain` gets all active `variable` groups as explicit leading binders.
+Use simple, binder-free signatures and use every prefix name, including
+through later domains. Put equality hypotheses on the declaration itself.
+`end` restores the previous variables. Open namespaces before declarations
+and close them at the end. Sections scope variables, but namespaces and
+`private` do not qualify or hide output names. Choose distinct names.
+This is not Lean elaboration. Imports, axioms and implicit binders remain
+outside the bridge.
 
 ### Exporting a term frame
 
