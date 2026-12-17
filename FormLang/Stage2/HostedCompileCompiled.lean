@@ -55,14 +55,15 @@ structure Compilation (seed : Artifact.Bytes) (p : Plan) (s : St) (ws cs : List 
   calls : Locals seed es
   commands : es.map HostPort.Event.command = beforeRaw p ++ [1,7]
   result : Compiled p ws cs t g
+  args : Resolve.Arguments s t
 
 theorem ModuleReady.compile (pre : ModuleReady p s) (ok : verify seed = true)
     (src : From true files p) (yes : supply p = some (ws,cs)) :
     ∃ t g es, Compilation seed p s ws cs t g es := by
-  obtain ⟨_,_,path,calls,order,h⟩ := pre.select ok src yes
-  obtain ⟨_,_,last,more,cmds,report⟩ := Raw.run ok h.input h.text h.internal
+  obtain ⟨u,_,path,calls,order,args,h⟩ := pre.select_framed ok src yes
+  obtain ⟨g,_,last,more,cmds,report⟩ := Raw.run ok h.input h.text h.internal
   exact ⟨_,_,_,yes,Run.trans path last,calls.append more,by rw [List.map_append,order,cmds],
-    h.finish src report⟩
+    h.finish src report,args.trans (fun i lo hi => Raw.keep u cs g i (by omega) (by omega))⟩
 
 theorem Compilation.fits (c : Compilation seed p s ws cs t g es) (fit : HostPort.Fits s) :
     HostPort.Fits t := c.path.fits fit c.calls.replies

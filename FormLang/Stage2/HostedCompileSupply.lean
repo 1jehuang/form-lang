@@ -1,6 +1,7 @@
 import FormLang.Stage2.HostedCompileTranslate
 import FormLang.Stage2.HostedCompilePacket
 import FormLang.Stage2.HostedCompileJobs
+import FormLang.Stage2.HostedCompileInvariant
 
 /-!
 # From the returned module to the single Sys input
@@ -59,15 +60,18 @@ theorem Jobs.Copied.assembly (copy : Jobs.Copied p s t)
   exact ⟨copy.base,copy.serial,flag.trans ((Jobs.bounds src).language.resolve_left lang),
     copy.text,copy.n,List.length_pos_iff.mpr more,(Jobs.bounds src).program⟩
 
-theorem ModuleReady.select (pre : ModuleReady p s) (ok : verify seed = true)
+theorem ModuleReady.select_framed (pre : ModuleReady p s) (ok : verify seed = true)
     (src : From true files p) (yes : supply p = some (ws,cs)) :
     ∃ u es, Run B.after_242 s B.raw u es ∧ Locals seed es ∧ es.map HostPort.Event.command = beforeRaw p ∧
-      Supplied p u ws cs := by
+      Resolve.Arguments s u ∧ Supplied p u ws cs := by
   unfold supply at yes
   split at yes
   · cases yes
   rename_i more
   obtain ⟨t,path,copy⟩ := Jobs.language src pre.toInput more
+  have args : Resolve.Arguments s t := by
+    intro i lo hi
+    exact copy.low (by omega) (by omega) (by omega) (by omega) (by omega) (by omega)
   have pending := copy.pending pre.mode
   have ctrl : t.mem 131 = 0 :=
     (copy.low (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)).trans pre.internal
@@ -79,7 +83,7 @@ theorem ModuleReady.select (pre : ModuleReady p s) (ok : verify seed = true)
     have flag := copy.language.trans lang
     rw [copy.serial] at flag
     have bypass := Assemble.raw t copy.serial flag
-    exact ⟨t,[],path.thenSilent bypass,(fun _ h => nomatch h),by simp [beforeRaw,lang],
+    exact ⟨t,[],path.thenSilent bypass,(fun _ h => nomatch h),by simp [beforeRaw,lang],args,
       ⟨copy.base,copy.text,copy.n,List.length_pos_iff.mpr more,(Jobs.bounds src).program⟩,
       text,ctrl,copy.kind,copy.image.trans pre.image,ext,pending,by decide,
       (copy.high src (by decide)).trans pre.clear,At_nil _ _⟩
@@ -88,13 +92,21 @@ theorem ModuleReady.select (pre : ModuleReady p s) (ok : verify seed = true)
   obtain ⟨u,es,step,calls,order,ready,bytes⟩ := Assemble.accept ok (copy.assembly src more lang)
     (fun c hit => Nat.lt_trans (text.fits c hit) (by decide)) (by rwa [text.visible])
     (ws := ws) (code := code)
+  have low (i : Nat) (lo : 12000 ≤ i) (hi : i < 2100000) : u.mem i = t.mem i :=
+    ready.low i (by omega) (by omega) (by omega)
   refine ⟨_,_,Run.silentThen path step,calls,by rwa [beforeRaw,ite_eq_right lang],
+    args.trans (fun i lo hi => low i (by omega) (by omega)),
     ⟨ready.base.trans copy.base,ready.text,ready.n,ready.pos,ready.bound⟩,bytes,
     (ready.low _ (by decide) (by decide) (by decide)).trans ctrl,ready.kind.trans copy.kind,
-    ready.image.trans (copy.image.trans pre.image),?_,pending.keep src ?_,ready.planBound,ready.split,ready.plan⟩
-  · rwa [ready.ext]
-  intro i lo hi
-  exact ready.low i (by omega) (by omega) (by omega)
+    ready.image.trans (copy.image.trans pre.image),?_,pending.keep src low,ready.planBound,ready.split,ready.plan⟩
+  rwa [ready.ext]
+
+theorem ModuleReady.select (pre : ModuleReady p s) (ok : verify seed = true)
+    (src : From true files p) (yes : supply p = some (ws,cs)) :
+    ∃ u es, Run B.after_242 s B.raw u es ∧ Locals seed es ∧ es.map HostPort.Event.command = beforeRaw p ∧
+      Supplied p u ws cs := by
+  obtain ⟨_,_,path,calls,order,_,input⟩ := pre.select_framed ok src yes
+  exact ⟨_,_,path,calls,order,input⟩
 
 theorem ModuleReady.denied (pre : ModuleReady p s) (ok : verify seed = true)
     (src : From true files p) (no : supply p = none) :
