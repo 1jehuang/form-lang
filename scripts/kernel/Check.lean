@@ -1259,9 +1259,11 @@ private def checkRepeat (y v : Enroll.S) : IO Unit := do
   require "repeat selection" (guardState.pc == 0x11e5ad && u.r 5 == 15 && u.r 4 == y.sp &&
     u.m.mem 0x6001e0 == 124 && u.m.mem flag == 0 && u.m.mem 0x600400 == 1 &&
     (Advance.run 1 (.gate guardState)).isNone)
-  for pc in [0x11ec40,0x11e5a1] do
-    let bad := ServiceResidentPacked.store x pc 0xff
-    require s!"repeat selector mutation {pc}" (Advance.run ticks (.native 0 bad)).isNone
+  -- Native fetch uses the fixed program. Its byte check is at the CALL boundary.
+  let unlinked := ServiceResidentPacked.store (Enroll.machine y) 0x11ec40 0xff
+  require "repeat link mutation" (Advance.run 3 (.caller ⟨y.pc,unlinked⟩)).isNone
+  let badClear := ServiceResidentPacked.store x 0x11e5a1 0xff
+  require "repeat clear mutation" (Advance.run ticks (.native 0 badClear)).isNone
   for exhausted in [false,true] do
     let start := if exhausted then u.setM 0x11b400 (2^64-1) else u
     let some t := Packet.run 2 (Packet.entry start) | throw (IO.userError "repeat sequence")
