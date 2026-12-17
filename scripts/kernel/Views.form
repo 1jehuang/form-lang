@@ -1,0 +1,52 @@
+import Deferred
+policy ViewRights where 0; 1; 4; 5
+
+theorem ViewAllowed (n : PageAllowed_Key) (h : ViewRights n) : PageAllowed n :=
+  h PageAllowed PageAllowed_0 PageAllowed_1 PageAllowed_4 PageAllowed_5
+def ViewReadOnly (n : PageAllowed_Key) : Prop := Not (PermWrite n)
+theorem ViewNoWrite (n : PageAllowed_Key) (h : ViewRights n) : ViewReadOnly n :=
+  h ViewReadOnly (fun (w : PermWrite 0) => w) (fun (w : PermWrite 1) => w)
+    (fun (w : PermWrite 4) => w) (fun (w : PermWrite 5) => w)
+def ViewAdmit (n : PageAllowed_Key) : Prop := ViewReadOnly n -> ViewRights n
+theorem ViewComplete (n : PageAllowed_Key) (ok : PageAllowed n) : ViewAdmit n :=
+  ok ViewAdmit (fun (r : ViewReadOnly 0) => ViewRights_0) (fun (r : ViewReadOnly 1) => ViewRights_1)
+    (fun (r : ViewReadOnly 2) => r PermSet (ViewRights 2)) (fun (r : ViewReadOnly 3) => r PermSet (ViewRights 3))
+    (fun (r : ViewReadOnly 4) => ViewRights_4) (fun (r : ViewReadOnly 5) => ViewRights_5)
+
+# One arbitrary cell of a full immutable archive page. Indices: original,
+# archive now, mapped (or stale), rights, live, borrowed. Follow either
+# fork branch assuming faithful copies and distinct user-owned frames.
+# Replacement rebinds the same source. Release never writes back.
+def ViewZero : PageAllowed_Key := 0
+inductive ViewLife : PageAllowed_Key -> PageAllowed_Key -> PageAllowed_Key -> PageAllowed_Key -> SlotFlag -> SlotFlag -> Prop where
+  | empty (o x : PageAllowed_Key) : ViewLife o o x ViewZero False False
+  | replace (o a v n m : PageAllowed_Key) (l b : SlotFlag) (r : ViewRights m) (p : ViewLife o a v n l b) : ViewLife o a a m True True
+  | fork (o a v n : PageAllowed_Key) (l b : SlotFlag) (p : ViewLife o a v n l b) : ViewLife o a v n l b
+  | protect (o a v n m : PageAllowed_Key) (r : ViewRights m) (p : ViewLife o a v n True True) : ViewLife o a v m True True
+  | detach (o a v n m : PageAllowed_Key) (b : SlotFlag) (ok : PageAllowed m) (p : ViewLife o a v n True b) : ViewLife o a v m True False
+  | edit (o a v n x : PageAllowed_Key) (w : PermWrite n) (p : ViewLife o a v n True False) : ViewLife o a x n True False
+  | release (o a v n x : PageAllowed_Key) (b : SlotFlag) (p : ViewLife o a v n True b) : ViewLife o a x ViewZero False False
+
+def ViewEq (o v : PageAllowed_Key) : Prop := forall (P : PageAllowed_Key -> Prop), P o -> P v
+structure ViewGood (o : PageAllowed_Key) (a : PageAllowed_Key) (v : PageAllowed_Key) (n : PageAllowed_Key) (l : SlotFlag) (b : SlotFlag) : Prop where
+  archive : ViewEq o a; allowed : PageAllowed n; clean : b -> ViewEq o v; safe : b -> ViewReadOnly n
+
+theorem ViewUnlent (o a v n : PageAllowed_Key) (l : SlotFlag) (e : ViewEq o a) (ok : PageAllowed n) : ViewGood o a v n l False :=
+  ViewGood_mk o a v n l False e ok (False_elim (ViewEq o v)) (False_elim (ViewReadOnly n))
+theorem ViewLent (o a v n : PageAllowed_Key) (e : ViewEq o a) (c : ViewEq o v) (r : ViewRights n) : ViewGood o a v n True True :=
+  ViewGood_mk o a v n True True e (ViewAllowed n r) (fun (t : True) => c) (fun (t : True) => ViewNoWrite n r)
+
+theorem ViewInvariant (i j k d : PageAllowed_Key) (s t : SlotFlag) (h : ViewLife i j k d s t) : ViewGood i j k d s t :=
+  h ViewGood
+    (fun (o x : PageAllowed_Key) => ViewUnlent o o x 0 False (fun (P : PageAllowed_Key -> Prop) (z : P o) => z) PageAllowed_0)
+    (fun (o a v n m : PageAllowed_Key) (l b : SlotFlag) (r : ViewRights m) (ih : ViewGood o a v n l b) =>
+      ViewLent o a a m (ViewGood_archive o a v n l b ih) (ViewGood_archive o a v n l b ih) r)
+    (fun (o a v n : PageAllowed_Key) (l b : SlotFlag) (ih : ViewGood o a v n l b) => ih)
+    (fun (o a v n m : PageAllowed_Key) (r : ViewRights m) (ih : ViewGood o a v n True True) =>
+      ViewLent o a v m (ViewGood_archive o a v n True True ih) (ViewGood_clean o a v n True True ih True_intro) r)
+    (fun (o a v n m : PageAllowed_Key) (b : SlotFlag) (ok : PageAllowed m) (ih : ViewGood o a v n True b) =>
+      ViewUnlent o a v m True (ViewGood_archive o a v n True b ih) ok)
+    (fun (o a v n x : PageAllowed_Key) (w : PermWrite n) (ih : ViewGood o a v n True False) =>
+      ViewUnlent o a x n True (ViewGood_archive o a v n True False ih) (ViewGood_allowed o a v n True False ih))
+    (fun (o a v n x : PageAllowed_Key) (b : SlotFlag) (ih : ViewGood o a v n True b) =>
+      ViewUnlent o a x 0 False (ViewGood_archive o a v n True b ih) PageAllowed_0)
