@@ -7,6 +7,10 @@ registers p end start ch next depth line out key tag phase parens block n src go
 # Borrow the driver's not-yet-written snapshot area. Module flag,
 # declaration flag, domain, left, right, first rewrite, current endpoint.
 [400005] = 0
+# 64 (kind, source, length) frames after the equality table.
+[401556] = 401560
+[401557] = 0
+[401558] = 0
 if [14700] == 0 goto halt
 if [14700] > 131072 goto halt
 p = 3500000
@@ -256,11 +260,11 @@ if key == 26803206643 goto halt
 # instance
 if key == 59597512939123173 goto halt
 # namespace
-if key == 7981424378163786213 goto halt
+if key == 7981424378163786213 goto namespace_open
 # section
-if key == 509272502466542 goto halt
+if key == 509272502466542 goto section_open
 # end
-if key == 1668964 goto halt
+if key == 1668964 goto scope_end
 # open
 if key == 234631918 goto halt
 # export
@@ -282,7 +286,7 @@ if key == 29464525167 goto halt
 # notation
 if key == 62416690051971054 goto halt
 # private
-if key == 496526654208613 goto halt
+if key == 496526654208613 goto visibility
 # protected
 if key == 8135119023151854308 goto halt
 # noncomp
@@ -434,8 +438,45 @@ goto ordinary
 
 # Each declaration begins at column zero. All continuation lines must
 # be indented. Keep parentheses, including those around the whole term.
-declaration:
+# Erase visibility only within this closed translation. Require the
+# immediately following token on the same line to introduce a declaration.
+visibility:
 if start != line goto halt
+if [401558] != 0 goto halt
+[401558] = 1
+private_space:
+if p == end goto halt
+if [p] == 32 goto private_more
+if [p] == 9 goto private_more
+if [p] == 100 goto scan
+if [p] == 116 goto scan
+goto halt
+private_more:
+p = p + 1
+goto private_space
+namespace_open:
+# No namespace transition after the first declaration except closing
+# frames at EOF. Sections do not change the resolution environment.
+if out != 6000000 goto halt
+tag = 1
+goto directive
+section_open:
+tag = 2
+goto directive
+scope_end:
+tag = 3
+directive:
+if start != line goto halt
+[401559] = tag
+goto boundary
+declaration:
+if [401557] != 0 goto halt
+if [401558] != 0 goto visible
+if start != line goto halt
+visible:
+[401558] = 0
+[401559] = 0
+boundary:
 if parens != 0 goto halt
 if phase == 0 goto first
 if phase == 12 goto complete_line
@@ -453,6 +494,89 @@ emit_line:
 out = out + 1
 if start == end goto publish
 first:
+if [401559] == 0 goto begin_decl
+phase = 0
+scope_space:
+if p == end goto scope_empty
+if [p] == 32 goto scope_more
+if [p] == 9 goto scope_more
+start = p
+if [p] == 10 goto scope_done
+if [p] == 13 goto scope_done
+if [p] == 45 goto scope_done
+goto component
+scope_more:
+p = p + 1
+goto scope_space
+scope_empty:
+start = p
+goto scope_done
+component:
+if p == end goto halt
+ch = [p]
+if ch < 65 goto halt
+if ch <= 90 goto scope_char
+if ch < 97 goto halt
+if ch > 122 goto halt
+scope_char:
+p = p + 1
+if p == end goto scope_done
+ch = [p]
+if ch == 46 goto dotted
+if ch == 95 goto scope_char
+if ch < 48 goto scope_done
+if ch <= 57 goto scope_char
+if ch < 65 goto scope_done
+if ch <= 90 goto scope_char
+if ch < 97 goto scope_done
+if ch <= 122 goto scope_char
+goto scope_done
+dotted:
+p = p + 1
+goto component
+scope_done:
+n = p - start
+i = [401556]
+if [401559] == 3 goto pop_scope
+if i >= 401752 goto halt
+if [401559] == 2 goto push_scope
+if n == 0 goto halt
+push_scope:
+[i] = [401559]
+[i + 1] = start
+[i + 2] = n
+[401556] = i + 3
+goto scope_tail
+pop_scope:
+if i == 401560 goto halt
+i = i - 3
+[401556] = i
+if [i] != 1 goto match_scope
+if out == 6000000 goto match_scope
+[401557] = 1
+match_scope:
+if n == 0 goto scope_tail
+if n != [i + 2] goto halt
+src = [i + 1]
+match_byte:
+if [src] != [start] goto halt
+src = src + 1
+start = start + 1
+if start < p goto match_byte
+scope_tail:
+if p == end goto scan
+if [p] == 10 goto scan
+if [p] == 13 goto scan
+if [p] == 32 goto tail_more
+if [p] == 9 goto tail_more
+if [p] != 45 goto halt
+if p + 1 >= end goto halt
+if [p + 1] != 45 goto halt
+goto scan
+tail_more:
+p = p + 1
+goto scope_tail
+begin_decl:
 [400013] = 0
 last = 400020
 [400006] = 0
@@ -465,6 +589,7 @@ raw:
 src = start
 n = p - start
 ordinary:
+if [401558] != 0 goto halt
 if phase == 0 goto halt
 if start == line goto halt
 # Recognize a strict signature in parallel with the old lexical bridge.
@@ -491,7 +616,8 @@ if tag != 4 goto unsupported
 # collide with any generated name.
 if n <= 9 goto small_name
 if [400013] == 0 goto named
-goto unsupported
+if n > 64 goto unsupported
+goto lookup
 small_name:
 # Reserve generated predicate and witness, and non-variable atoms.
 if key == 30299437648 goto unsupported
@@ -508,7 +634,17 @@ lookup:
 i = 400020
 lookup_loop:
 if i == last goto missing
-if [i] == key goto resolved
+if [i] != key goto lookup_next
+if [i + 2] != n goto lookup_next
+ch = [i + 1]
+next = start
+lookup_compare:
+if [ch] != [next] goto lookup_next
+ch = ch + 1
+next = next + 1
+if next < p goto lookup_compare
+goto resolved
+lookup_next:
 i = i + 6
 goto lookup_loop
 missing:
@@ -557,9 +693,9 @@ if [i + 3] <= 1 goto halt
 [400006] = 1
 [400005] = 1
 [400013] = 5
-# Replace the just-emitted left atom by Eq A x. At most 3+9+1+9 bytes.
+# Replace the just-emitted left atom by Eq A x. At most 3+64+1+64 bytes.
 out = out - [i + 2]
-if out + 22 > 6131072 goto halt
+if out + 132 > 6131072 goto halt
 [out + 0] = 69
 [out + 1] = 113
 [out + 2] = 32
@@ -621,11 +757,21 @@ if [400013] == 7 goto list_open
 if [400013] == 9 goto delimiter
 if [400013] == 11 goto list_end
 if tag != 4 goto halt
-if n > 9 goto halt
+if n > 64 goto halt
 i = 400020
 edge_lookup:
 if i == [400014] goto halt
-if [i] == key goto edge
+if [i] != key goto edge_next
+if [i + 2] != n goto edge_next
+ch = [i + 1]
+next = start
+edge_compare:
+if [ch] != [next] goto edge_next
+ch = ch + 1
+next = next + 1
+if next < p goto edge_compare
+goto edge
+edge_next:
 i = i + 6
 goto edge_lookup
 edge:
@@ -662,7 +808,7 @@ goto scan
 list_end:
 if [start] != 93 goto halt
 if [400011] != [400009] goto halt
-if out + 50 > 6131072 goto halt
+if out + 270 > 6131072 goto halt
 [out + 0] = 32
 out = out + 1
 if [400013] == 9 goto single_edge
@@ -717,7 +863,7 @@ if phase == 3 goto reflexive
 if phase != 4 goto halt
 reflexive:
 if [400008] != [400009] goto halt
-if out + 80 > 6131072 goto halt
+if out + 180 > 6131072 goto halt
 # fun (portP : A -> Prop) (portX : portP x) => portX
 [out + 0] = 32
 [out + 1] = 102
@@ -1005,9 +1151,13 @@ n = n - 1
 if n != 0 goto byte
 goto scan
 finish:
+if [401556] != 401560 goto halt
+if [401558] != 0 goto halt
+if out == 6000000 goto halt
 start = end
 if depth != 0 goto halt
 if parens != 0 goto halt
+if phase == 0 goto publish
 if phase == 12 goto complete_line
 if phase != 6 goto halt
 goto complete_line
