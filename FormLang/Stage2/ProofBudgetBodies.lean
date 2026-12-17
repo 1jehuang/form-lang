@@ -45,12 +45,16 @@ inductive Body (seed : Bytes) (w : Window) (fuel : Nat) (e : Event) (ip : Nat) (
 abbrev impl (seed : Bytes) (w : Window) (fuel : Nat) : HostPort.Implementation :=
   fun _ => Body seed w fuel
 
-theorem Visit.provide (v : Visit h (ports seed fuel) registers s es)
+/-- Only the prefix needs simulations. The enclosing visit identifies its
+operations and the exact log data, even when the suffix cannot return. -/
+theorem Visit.provide_simulated {pre : List Event} (v : Visit h (ports seed fuel) registers s es)
     (ok : LinuxSeed.verify seed = true) (src : From true files p) (input : ProofDriver.Input h p.emit)
-    (fit : HostPort.Fits (n := 22) ⟨registers,h⟩) (tests : audit seed fuel h = true)
-    (stack : Stack w) (deep : Deep w 131072) : Provides seed w (impl seed w fuel) [] es := by
-  intro pre ev rest eq site state req
-  have hit : ev ∈ es := eq.symm ▸ List.mem_append_right _ (.head _)
+    (stack : Stack w) (deep : Deep w 131072) (part : List.IsPrefix pre es)
+    (sim : ∀ a ∈ pre, GuestCommand a → ∃ r, Simulated seed fuel a r) :
+    Provides seed w (impl seed w fuel) [] pre := by
+  intro earlier ev rest eq site state req
+  have mem : ev ∈ pre := eq.symm ▸ List.mem_append_right _ (.head _)
+  have hit : ev ∈ es := part.subset mem
   cases v.done.ordered.ops ev hit with
   | reset cmd =>
     obtain ⟨reply,watch,ran⟩ := req.reset_possible ok stack cmd
@@ -60,15 +64,26 @@ theorem Visit.provide (v : Visit h (ports seed fuel) registers s es)
     obtain ⟨_,ran⟩ := req.log_possible ok stack cmd bounds (deep.shorten bounds.cap)
     exact ⟨_,_,.print cmd ran,ran.endpoint⟩
   | invoke cmd kept =>
-    obtain ⟨_,old⟩ := ProofDriver.Budget.simulate ok tests fit v hit cmd
+    obtain ⟨_,old⟩ := sim ev mem cmd
     obtain ⟨_,_,ran,count,transfer⟩ := req.replay ok stack (deep.shorten (by decide)) cmd kept old.call old.fresh
     exact ⟨_,_,.invoke cmd ran (by rw [count]; exact old.limit) (transfer old.monitored),ran.endpoint⟩
 
+theorem Visit.provide (v : Visit h (ports seed fuel) registers s es)
+    (ok : LinuxSeed.verify seed = true) (src : From true files p) (input : ProofDriver.Input h p.emit)
+    (fit : HostPort.Fits (n := 22) ⟨registers,h⟩) (tests : audit seed fuel h = true)
+    (stack : Stack w) (deep : Deep w 131072) : Provides seed w (impl seed w fuel) [] es :=
+  v.provide_simulated ok src input stack deep (List.prefix_refl _)
+    (fun _ hit => ProofDriver.Budget.simulate ok tests fit v hit)
+
+theorem recorded_of_simulated (sim : ∀ a ∈ es, GuestCommand a → ∃ r, Simulated seed fuel a r) :
+    Recorded seed es := by
+  intro ev hit cmd
+  obtain ⟨r,old⟩ := sim ev hit cmd
+  exact ⟨r,old.call,old.monitored⟩
+
 theorem Visit.recorded (v : Visit h (ports seed fuel) registers s es)
     (ok : LinuxSeed.verify seed = true) (fit : HostPort.Fits (n := 22) ⟨registers,h⟩)
-    (tests : audit seed fuel h = true) : Recorded seed es := by
-  intro ev hit cmd
-  obtain ⟨r,sim⟩ := ProofDriver.Budget.simulate ok tests fit v hit cmd
-  exact ⟨r,sim.call,sim.monitored⟩
+    (tests : audit seed fuel h = true) : Recorded seed es :=
+  recorded_of_simulated (fun _ hit => ProofDriver.Budget.simulate ok tests fit v hit)
 
 end FormLang.Stage2.ProofGate.Port
