@@ -1,4 +1,5 @@
 import FormLang.Architecture.ServiceResidentRestartWire
+import FormLang.Architecture.ServiceResidentRosterDefs
 import FormLang.Architecture.ServiceResidentReuseLedger
 import FormLang.Architecture.ServiceResidentReuseGap
 
@@ -25,6 +26,28 @@ private def wire (v : Visit) (complete : Bool) (rx tx : Bytes) : Bool := Id.run 
   return tr.entries.length == 2 && issued.map (·.frame.owner) == [0,1].take n &&
     issued.flatMap (Entry.bytes h.nonce) == (tx.drop h.ready.length).take (35*n)
 
+private def checkRoster (x y : Bytes) (seed first other last finalB : Rate.Snapshot) : IO Unit := do
+  let seats := [(0,42),(1,93)]
+  let rotated := [(0,93),(1,42)]
+  let some b := Roster.read? seats 1 x | throw (IO.userError "first roster capture")
+  let some c := Roster.read? rotated 1 y | throw (IO.userError "second roster capture")
+  let a : Roster.Directory := fun p => if p = 42 ∨ p = 93 then some seed else none
+  let balances := fun (d : Roster.Directory) l r =>
+    (d 42).any (same l) && (d 93).any (same r)
+  let some seen := b.apply? a | throw (IO.userError "first roster approval")
+  require "first roster balances" (balances seen first other)
+  require "joint roster replay" ((Roster.run a [.boot b,.boot c]).any fun d => balances d last finalB)
+  -- Equal seeds cannot authenticate supplied labels: swapping them swaps the fuel debit.
+  let relabel := fun s => ({b with seats := s} : Roster.Boot).apply? a
+  require "ambiguous first assignment" ((relabel rotated).any fun d => balances d other first)
+  require "wrong second assignment" ((({c with seats := seats} : Roster.Boot).apply? seen).isNone)
+  require "duplicate principal" (relabel [(0,42),(1,42)]).isNone
+  require "missing slot" (relabel [(0,42)]).isNone
+  require "unknown payer" (relabel [(0,42),(1,94)]).isNone
+  require "stale roster" (b.apply? seen).isNone
+
+#print axioms checkRoster
+
 private def check (x y firstRx firstTx secondRx secondTx : Bytes) : IO Unit := do
   let some a := visit? 0 1 x | throw (IO.userError "A: first boot")
   let some b := visit? 1 1 x | throw (IO.userError "B: first boot")
@@ -35,6 +58,7 @@ private def check (x y firstRx firstTx secondRx secondTx : Bytes) : IO Unit := d
     (⟨⟨epoch,fuel⟩,some ⟨123,tokens * Rate.period⟩⟩ : Rate.Snapshot)
   let first := snap 1 7 7
   let last := snap 2 5 6
+  checkRoster x y seed first (snap 1 8 7) last (snap 2 7 6)
   require "first approved balances" ((a.run seed).any (same first) &&
     (b.run seed).any (same (snap 1 8 7)))
   require "reordered A and B" ((replay 42 seed [.boot a,.boot a']).any (same last) &&
