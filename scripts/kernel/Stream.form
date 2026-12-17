@@ -1,0 +1,133 @@
+system
+# Single non-reentrant decoder. Only wireSet starts a fresh VM stream.
+# State: live byte, report byte, then u64 remaining budget at 8 and
+# buffered byte count at 16. Keep the terminal record buffered until end.
+space wireState 24
+space wireRecord 16387
+const wireExit 4
+const wireDiagnostic 3
+const wireInterrupted 0xfffffffffffffffc
+
+proc wireSet report limit
+local s
+s = addr wireState
+store8 s 0
+if report > 1 goto bad
+if limit == 0 goto bad
+if limit > 1073741824 goto bad
+store8 s report 1
+store64 s limit 8
+store64 s 0 16
+store8 s 1
+return 1
+bad:
+return 0
+end
+
+proc wireWrite fd p n
+local sent
+again:
+sent = call runSys fd p n 0 1
+if sent == wireInterrupted goto again
+if sent == 0 goto bad
+if sent > n goto bad
+p = p + sent
+n = n - sent
+if n != 0 goto again
+return 1
+bad:
+return 0
+end
+
+proc wireFeed p bytes
+local s record used tag len budget report dst value need fd ok
+s = addr wireState
+ok = load8 s
+if ok == 0 goto bad
+if bytes > 1048576 goto bad
+record = addr wireRecord
+report = load8 s 1
+budget = load64 s 8
+used = load64 s 16
+next:
+if bytes == 0 goto save
+if used >= 3 goto payload
+dst = record + used
+value = load8 p
+store8 dst value
+p = p + 1
+bytes = bytes - 1
+used = used + 1
+tag = load8 record
+if tag == 0 goto bad
+if tag > wireExit goto bad
+if used < 3 goto next
+len = load16 record 1
+if len == 0 goto bad
+if len > 16384 goto bad
+if tag >= wireDiagnostic goto control
+# Charge once on header completion, before any output from this record.
+if len > budget goto bad
+budget = budget - len
+goto next
+control:
+if len != 1 goto bad
+goto next
+payload:
+len = load16 record 1
+need = len + 3
+# A complete retained exit record forbids even one additional byte.
+if used >= need goto bad
+copy:
+dst = record + used
+value = load8 p
+store8 dst value
+p = p + 1
+bytes = bytes - 1
+used = used + 1
+if used == need goto complete
+if bytes != 0 goto copy
+goto save
+complete:
+tag = load8 record
+if tag == wireExit goto next
+used = 0
+fd = 1
+if report == 1 goto emit
+if tag == wireDiagnostic goto next
+fd = tag
+emit:
+dst = record + 3
+ok = call wireWrite fd dst len
+if ok == 0 goto bad
+goto next
+save:
+store64 s budget 8
+store64 s used 16
+return 1
+bad:
+store8 s 0
+return 0
+end
+
+proc wireEnd word
+local s record live used tag status expected
+s = addr wireState
+live = load8 s
+store8 s 0
+if live == 0 goto bad
+used = load64 s 16
+if used != 4 goto bad
+record = addr wireRecord
+tag = load8 record
+if tag != wireExit goto bad
+status = load8 record 3
+expected = status + 1
+if expected <= 127 goto check
+expected = 127
+check:
+if word != expected goto bad
+return status
+bad:
+return 256
+end
