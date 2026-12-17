@@ -1,0 +1,41 @@
+import WireLaws
+
+# Left folds, in arrival order. No parametricity or associativity of step required.
+def Burst (S : Sort{u}) (V : Type{v}) : Sort{imax(imax(succ(v),imax(u,u)),imax(u,u))} := (V -> S -> S) -> S -> S
+def burstOne (S : Sort{u}) (V : Type{v}) (x : V) : Burst S V :=
+  fun (step : V -> S -> S) (s : S) => step x s
+def burstJoin (S : Sort{u}) (V : Type{v}) (left right : Burst S V) : Burst S V :=
+  fun (step : V -> S -> S) (s : S) => right step (left step s)
+def BurstEq (S : Sort{u}) (x y : S) : Prop := forall (P : S -> Prop), P x -> P y
+theorem burstFold (S : Sort{u}) (V : Type{v}) (left right : Burst S V) (step : V -> S -> S) (s : S) :
+    BurstEq S (burstJoin S V left right step s) (right step (left step s)) :=
+  fun (P : S -> Prop) (h : P (burstJoin S V left right step s)) => h
+
+# One value per decoded payload, not one per transport read. As in WireLaws,
+# valid lengths and byte ranges are external. The consumer chooses its view.
+def wireBurst (S : Sort{u}) (V : Type{v}) (view : Count -> Count -> WireBytes -> V)
+    (i l : Count) (x : WireBytes) (j m : Count) (y : WireBytes) : Burst S V :=
+  burstJoin S V (burstOne S V (view i l x)) (burstOne S V (view j m y))
+
+theorem burstDelivery (S : Sort{u}) (V : Type{v}) (view : Count -> Count -> WireBytes -> V)
+    (step : V -> S -> S) (s : S) (b a r k e i l : Count) (x : WireBytes) (j m : Count) (y : WireBytes)
+    (hi : PayloadChannel i) (hj : PayloadChannel j)
+    (p : WirePrefix b a (plusTicks l (plusTicks m r)) k e True) :
+    And (WireSafe b (plusTicks (plusTicks a l) m) r j e True)
+      (BurstEq S (wireBurst S V view i l x j m y step s) (step (view j m y) (step (view i l x) s))) :=
+  And_intro (WireSafe b (plusTicks (plusTicks a l) m) r j e True)
+    (BurstEq S (wireBurst S V view i l x j m y step s) (step (view j m y) (step (view i l x) s)))
+    (wireInvariant b (plusTicks (plusTicks a l) m) r j e True
+      (WirePrefix_data b (plusTicks a l) r i e j m y hj
+        (WirePrefix_data b a (plusTicks m r) k e i l x hi p)))
+    (burstFold S V (burstOne S V (view i l x)) (burstOne S V (view j m y)) step s)
+
+# Same status-like byte on both data channels. Neither is an exit.
+def burstFour : WireBytes := fun (i : Count) => 4
+theorem burstTags (S : Sort{u}) (V : Type{v}) (view : Count -> Count -> WireBytes -> V)
+    (step : V -> S -> S) (s : S) :
+    And (WireSafe 2 2 0 2 0 True)
+      (BurstEq S (wireBurst S V view 1 1 burstFour 2 1 burstFour step s)
+        (step (view 2 1 burstFour) (step (view 1 1 burstFour) s))) :=
+  burstDelivery S V view step s 2 0 0 0 0 1 1 burstFour 2 1 burstFour
+    PayloadChannel_1 PayloadChannel_2 (WirePrefix_start 2)
