@@ -90,6 +90,12 @@ private theorem pack (a : Prepared p snap dirty h) : Pack p snap dirty h := by
     exact Nat.lt_of_le_of_lt (ProofDriver.wire_ascii all n mem) (by decide)
 
 
+/-- The exact six writes. A caller that already contains these spans can
+use its current RAM as the dirty base and avoid any re-installation. -/
+theorem installed (a : Prepared p snap dirty h) :
+    h = install dirty 524288 p.n p.emit.program (wire p.emit.jobs) snap.image snap.payload :=
+  (pack a).eq
+
 /-- Any initialized host state, with any physically representable dirty
 memory, suffices. No test for a passing check is required. -/
 theorem staged (a : Prepared p snap dirty h) (fit : Fits snap) (entry : Entry w x)
