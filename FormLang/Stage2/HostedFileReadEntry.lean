@@ -131,16 +131,16 @@ private theorem measured (s : St) (o : ReadReplies) (reading : s.regs R.mode ≤
     rw [limit, seen, Stat.size]; exact small
   have start := first.thenSilent (within _ fit) (fun h => ite_eq_right h.diag)
   obtain ⟨t, steps, post⟩ := Measure.run u (size ▸ Nat.le_trans small cap) (wid ▸ width)
-  have admit : accepted s o = (span s o).isSome := by simp [accepted, reg, small]
-  rw [Measure.target, window, md, ite_eq_right (Nat.not_lt.mpr reading), ← admit] at steps
+  have eligibility : accepted s o = (span s o).isSome := by simp [accepted, reg, small]
+  rw [Measure.target, window, md, ite_eq_right (Nat.not_lt.mpr reading), ← eligibility] at steps
   refine ⟨t, _, start.thenSilent steps (fun h => post.frame _ h.diag h.stack), ?_, ?_, ?_⟩
   · rw [post.frame _ (by decide) (by decide)]
     exact first_missing s o zero
   · intro fail
-    rw [post.error, error, ite_eq_left reg, ite_eq_right (Nat.not_lt.mpr small), ← admit,
+    rw [post.error, error, ite_eq_left reg, ite_eq_right (Nat.not_lt.mpr small), ← eligibility,
       fail, ite_eq_right (by decide)]
   · intro ok
-    obtain ⟨a, eq⟩ := Option.isSome_iff_exists.mp (admit ▸ ok : (span s o).isSome = true)
+    obtain ⟨a, eq⟩ := Option.isSome_iff_exists.mp (eligibility ▸ ok : (span s o).isSome = true)
     have count_eq : count s o = a.count := by rw [count, eq]; rfl
     exact ⟨(post.regs _ (.inl (by decide))).trans md,
       (post.regs _ (.inr (by decide))).trans ((congrFun saved R.parent).trans cwd),
@@ -166,13 +166,15 @@ theorem entry (s : St) (o : ReadReplies) (reading : s.regs R.mode ≤ 2)
       congrFun (Stat.regs .entry (request s) o.entry) R.size
     have large : (seen s o).mem 54006 > (seen s o).regs R.size := by
       rw [limit, seen, Stat.size]; exact Nat.lt_of_not_ge small
-    refine ⟨marked (seen s o), Stat.events .entry (request s) o.entry, ?_, first_missing s o zero, ?_, by simp [reject]⟩
+    refine ⟨marked (seen s o), Stat.events .entry (request s) o.entry, ?_,
+      first_missing s o zero, ?_, by simp [reject]⟩
     · rw [reject, ite_eq_right (by decide)]
       exact first.thenSilent (over _ large) (fun h => ite_eq_right h.diag)
     · intro _; rw [error, ite_eq_left reg, ite_eq_left (Nat.lt_of_not_ge small)]; rfl
   · rw [ite_eq_right reg] at first
     have reject : accepted s o = false := by simp [accepted, Bool.eq_false_iff.mpr reg]
-    refine ⟨seen s o, Stat.events .entry (request s) o.entry, ?_, first_missing s o zero, ?_, by simp [reject]⟩
+    refine ⟨seen s o, Stat.events .entry (request s) o.entry, ?_,
+      first_missing s o zero, ?_, by simp [reject]⟩
     · rw [reject, ite_eq_right (by decide)]; exact first
     · intro _; rw [error, ite_eq_right reg, seen]
       exact Stat.frame _ _ _ (by decide) (by decide) (by decide) (by decide)

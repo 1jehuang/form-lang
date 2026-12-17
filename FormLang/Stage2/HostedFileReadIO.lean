@@ -15,10 +15,10 @@ open Clean (reply closeArgs)
 
 variable {s : St} {o : ReadReplies}
 
-theorem bounds (admit : accepted s o = true) : o.entry.fields.size ≤ 8388608 ∧
+theorem bounds (hAccept : accepted s o = true) : o.entry.fields.size ≤ 8388608 ∧
     HostPacking.Width (s.regs R.width) ∧ 100000 ≤ s.regs R.data ∧
     s.regs R.data + count s o ≤ 10000000 ∧ o.entry.fields.size = s.regs R.width * count s o := by
-  obtain ⟨a, eq⟩ := Option.isSome_iff_exists.mp (accepted_iff.mp admit).2.2
+  obtain ⟨a, eq⟩ := Option.isSome_iff_exists.mp (accepted_iff.mp hAccept).2.2
   obtain ⟨cap, width, lo, _, hi, size, _⟩ := HostPacking.measure_exact.mp eq
   rw [count, eq]; exact ⟨cap, width, lo, hi, size⟩
 
@@ -100,7 +100,7 @@ private theorem close_run (v : St) (r : Reply) :
 def finish (s : St) (o : ReadReplies) : Cursor :=
   if ok s o then if count s o = 0 then B.success else B.unpack_data else B.halt
 
-private theorem close (s v : St) (o : ReadReplies) (admit : accepted s o = true)
+private theorem close (s v : St) (o : ReadReplies) (hAccept : accepted s o = true)
     (valid : o.openRead.rc ≤ 2147483647) (h : Ready s o v) (fd : v.regs R.fd = o.openRead.rc) :
     Block (if Full o then B.read_close else B.read_error) v (finish s o) (reply (closeArgs v) o.close)
       [sys (closeArgs v) o.close] [.io .close o.openRead.rc o.entry.fields.size o.close] := by
@@ -108,7 +108,7 @@ private theorem close (s v : St) (o : ReadReplies) (admit : accepted s o = true)
   rw [fd, h.size] at log
   refine ⟨?_, log, fun p => close_keeps v _ p.slots⟩
   have guard : ok s o = true ↔ Full o ∧ o.close.rc = 0 := by
-    simp only [ok, reached, admit, valid, Bool.and_eq_true, decide_eq_true_eq, true_and, Full]
+    simp only [ok, reached, hAccept, valid, Bool.and_eq_true, decide_eq_true_eq, true_and, Full]
   by_cases full : Full o
   · rw [ite_eq_left full]
     simp only [finish, guard, and_iff_right full]
@@ -117,15 +117,15 @@ private theorem close (s v : St) (o : ReadReplies) (admit : accepted s o = true)
   · rw [ite_eq_right full, finish, ite_eq_right (fun hit => full (guard.mp hit).1)]
     exact .slot (.slot (.sys _ (.jump .refl)))
 
-private theorem io (s u : St) (o : ReadReplies) (admit : accepted s o = true)
+private theorem io (s u : St) (o : ReadReplies) (hAccept : accepted s o = true)
     (valid : o.openRead.rc ≤ 2147483647) (h : Ready s o u) (fd : u.regs R.fd = o.openRead.rc) :
     ∃ t es, Block (ioStart o) u (finish s o) t es (ioActions o) ∧ Ready s o t ∧
       t.mem 50007 = u.mem 50007 ∧ t.mem 50008 = u.mem 50008 ∧
       (ok s o = true → bytes t.mem 10000000 o.entry.fields.size =
         bytes o.input.words 10000000 o.entry.fields.size) := by
-  obtain ⟨v, es, step, regs, diag, bit, payload⟩ := probe s u o h fd (bounds admit).1
+  obtain ⟨v, es, step, regs, diag, bit, payload⟩ := probe s u o h fd (bounds hAccept).1
   have ready : Ready s o v := h.copy (fun i _ _ => congrFun regs i)
-  have tail := close s v o admit valid ready ((congrFun regs R.fd).trans fd)
+  have tail := close s v o hAccept valid ready ((congrFun regs R.fd).trans fd)
   have kept := Clean.close_report v o.close
   refine ⟨_, _, step.trans tail, ready.copy (fun _ _ _ => rfl),
     (congrArg Report.error kept).trans diag, (congrArg Report.missing kept).trans bit, ?_⟩
@@ -146,13 +146,13 @@ structure Prefix (s : St) (o : ReadReplies) (t : St) (es : List Event) : Prop wh
     bytes o.input.words 10000000 o.entry.fields.size
 
 private theorem afterEntry {u : St} {es : List Event} (start : Entry s o u es)
-    (admit : accepted s o = true) : ∃ t fs, Prefix s o t fs := by
-  obtain ⟨v, fs, opened⟩ := openRead s u o (start.ready admit)
+    (hAccept : accepted s o = true) : ∃ t fs, Prefix s o t fs := by
+  obtain ⟨v, fs, opened⟩ := openRead s u o (start.ready hAccept)
   have a := start.block
   have b := opened.block
-  rw [ite_eq_left admit] at a
+  rw [ite_eq_left hAccept] at a
   have err (fail : ok s o = false) : v.mem 50007 = error s o := by
-    obtain ⟨regular, small, fit⟩ := accepted_iff.mp admit
+    obtain ⟨regular, small, fit⟩ := accepted_iff.mp hAccept
     rw [opened.error, error, ite_eq_left regular, ite_eq_right (Nat.not_lt.mpr small),
       ite_eq_left fit, fail, ite_eq_right (show ¬ false = true by decide)]
   have flag := opened.missing.trans start.missing
@@ -160,24 +160,24 @@ private theorem afterEntry {u : St} {es : List Event} (start : Entry s o u es)
   · have reject : ok s o = false := by simp [ok, reached, Nat.not_le.mpr bad]
     rw [ite_eq_left bad] at b
     refine ⟨v, es ++ fs, ?_, flag, err, by simp [reject], by simp [reject]⟩
-    simp only [finish, reject, Bool.false_eq_true, ite_false, prefixActions, admit, ite_true,
+    simp only [finish, reject, Bool.false_eq_true, ite_false, prefixActions, hAccept, ite_true,
       ite_eq_left bad, List.append_nil]
     exact a.trans b
   obtain ⟨t, gs, c, ready, diag, bit, payload⟩ :=
-    io s v o admit (Nat.le_of_not_gt bad) opened.ready opened.fd
+    io s v o hAccept (Nat.le_of_not_gt bad) opened.ready opened.fd
   rw [ite_eq_right bad] at b
   refine ⟨t, es ++ (fs ++ gs), ?_, bit.trans flag, fun fail => diag.trans (err fail), fun _ => ready, payload⟩
-  rw [prefixActions, ite_eq_left admit, ite_eq_right bad]
+  rw [prefixActions, ite_eq_left hAccept, ite_eq_right bad]
   exact a.trans (b.trans c)
 
 theorem Entry.toPrefix {u : St} {es : List Event} (start : Entry s o u es) : ∃ t fs, Prefix s o t fs := by
-  cases admit : accepted s o with
-  | true => exact afterEntry start admit
+  cases hAccept : accepted s o with
+  | true => exact afterEntry start hAccept
   | false =>
-    have reject : ok s o = false := by simp [ok, reached, admit]
-    refine ⟨u, es, ?_, start.missing, fun _ => start.failed admit, by simp [reject], by simp [reject]⟩
+    have reject : ok s o = false := by simp [ok, reached, hAccept]
+    refine ⟨u, es, ?_, start.missing, fun _ => start.failed hAccept, by simp [reject], by simp [reject]⟩
     have a := start.block
-    simp only [finish, prefixActions, reject, admit, Bool.false_eq_true, ite_false, List.append_nil] at a ⊢
+    simp only [finish, prefixActions, reject, hAccept, Bool.false_eq_true, ite_false, List.append_nil] at a ⊢
     exact a
 
 end FormLang.Stage2.HostedFile.Read
