@@ -48,6 +48,14 @@ structure VectorCall (seed : Bytes) (e : Event) : Prop where
 theorem VectorCall.port (run : VectorCall seed e) : e.after 9999 = e.before 9999 :=
   run.frame 9999 (by decide) (.inl (by decide))
 
+/-- The caller stages and installs outside argv. The mapped slot 37
+execution preserves the same cells between those two copies. -/
+theorem VectorCall.arguments (run : VectorCall seed (Simd.event s m)) :
+    Resolve.Arguments s (Simd.installed s m) := by
+  intro i lo hi
+  exact (Simd.installed_low s m i (by omega)).trans
+    ((run.frame i (by omega) (.inl (by omega))).trans (Simd.request_low s i (by omega) (by omega)))
+
 theorem VectorCall.bounded (run : VectorCall seed e) : HostPort.Bounded e.after := by
   obtain ⟨_,y,_,_,eq⟩ := run.invocation
   rw [eq]

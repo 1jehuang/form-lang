@@ -38,6 +38,7 @@ structure Built (seed : Bytes) (files : Files) (p : Plan) (s t : St) (es : List 
     Run B.compiled u B.final_image t rest ∧ es = pre ++ rest
   product : Product p t snap file
   replay : Agrees files p snap file
+  args : Resolve.Arguments s t
 
 namespace Built
 variable (b : Built seed files p s t es snap file)
@@ -78,7 +79,7 @@ theorem ModuleReady.build (pre : ModuleReady p s) (ok : LinuxSeed.verify seed = 
       · obtain ⟨_,_,build⟩ := good.build
         obtain ⟨last,product⟩ := c.result.scalar src rfl build
         exact .inr ⟨_,es,_,_,⟨_,_,_,_,_,_,c,.scalar,last,(List.append_nil es).symm⟩,
-          product,Agrees.scalar src sel build⟩
+          product,Agrees.scalar src sel build,c.args.trans (fun i lo _ => Simd.scalar_frame t i (by omega))⟩
       obtain ⟨_,path,bad⟩ := c.result.failure good
       refine .inl ⟨_,_,Run.thenSilent c.path path,c.calls,?_,denied_scalar src sel good⟩
       simp only [List.mem_cons,List.not_mem_nil,or_false]
@@ -87,6 +88,6 @@ theorem ModuleReady.build (pre : ModuleReady p s) (ok : LinuxSeed.verify seed = 
       obtain ⟨_,_,_,lower,_,hit,raw,call,handoff,product⟩ :=
         c.result.vector ok src source.admitted (c.fits fit)
       exact .inr ⟨_,_,_,_,⟨_,_,_,_,_,_,c,.vector call,handoff.path,rfl⟩,
-        product,Agrees.vector source lower hit raw⟩
+        product,Agrees.vector source lower hit raw,c.args.trans call.arguments⟩
 
 end FormLang.Stage2.HostedCompile
