@@ -17,6 +17,8 @@ pc = 524288
 tok = 2300000
 heap = 4700004
 [4700000] = 0
+[4994] = 0
+[4995] = 0
 [4999] = 0
 [4998] = 0
 [4997] = 0
@@ -38,6 +40,7 @@ if ch == 10 goto punctuation
 if ch == 40 goto punctuation
 if ch == 41 goto punctuation
 if ch == 44 goto punctuation
+if ch == 59 goto punctuation
 if ch == 58 goto colon
 if ch == 45 goto arrow
 if ch == 61 goto maps
@@ -90,6 +93,15 @@ classify:
 tag = 1
 n = pc - start
 if n > 7 goto type_suffix
+# Contextual keywords retain their ordinary identifier tokens.
+if key != 1782516 goto check_have
+[4994] = val
+goto emit_token
+check_have:
+if key != 219708261 goto reserved
+[4995] = val
+goto emit_token
+reserved:
 # def, theorem, by, term, forall, fun, Prop, Type respectively.
 if key == 1651430 goto definition
 if key == 513774154724077 goto theorem_kw
@@ -312,11 +324,89 @@ tok = tok + 9
 [stack] = 1
 stack = stack + 4
 term_start:
+if n >= budget goto invalid
 if stack > 10516 goto deep
 if [tok] == 4 goto binder
 if [tok] == 5 goto binder
+if [tok] != 1 goto ordinary
+if [tok + 1] == [4994] goto local_prefix
+if [tok + 1] != [4995] goto ordinary
+local_prefix:
+if [tok + 3] != 1 goto ordinary
+if [tok + 6] != 58 goto ordinary
+[stack] = 6
+[stack + 2] = [tok + 4]
+stack = stack + 4
+tok = tok + 9
+goto term_start
+ordinary:
 app = 0
 goto atom
+
+# Parse A and v in the outer scope. Save v's action interval separately
+# per frame, then open the lambda only for b. At close rotate v behind
+# the lambda suffix, yielding exactly A OPEN b LAMBDA v APPLY.
+local_type:
+if [tok] != 61 goto invalid
+[stack] = 7
+[stack + 1] = peak
+[stack + 3] = out
+stack = stack + 4
+goto body
+local_value:
+if [tok] != 59 goto invalid
+[scope] = [stack + 2]
+scope = scope + 1
+[stack] = 8
+[stack + 2] = peak
+# Parallel stack at 11000..11516 stores the value end for local frames.
+[stack + 1000] = out
+stack = stack + 4
+[out] = 3
+[out + 1] = 0
+out = out + 2
+n = n + 1
+goto body
+local_body:
+scope = scope - 1
+if peak >= [stack + 1] goto local_wrap
+peak = [stack + 1]
+local_wrap:
+peak = peak + 1
+if peak >= [stack + 2] goto local_close
+peak = [stack + 2]
+local_close:
+if n + 2 > budget goto invalid
+[out] = 5
+[out + 1] = 0
+out = out + 2
+# Three word reversals exchange adjacent intervals without extra storage.
+start = [stack + 3]
+slot = [stack + 1000]
+key = 1
+reverse_span:
+if start + 1 >= slot goto reversed
+slot = slot - 1
+tmp = [start]
+[start] = [slot]
+[slot] = tmp
+start = start + 1
+goto reverse_span
+reversed:
+if key == 3 goto local_apply
+start = [stack + 1000]
+if key == 1 goto reverse_next
+start = [stack + 3]
+reverse_next:
+slot = out
+key = key + 1
+goto reverse_span
+local_apply:
+[out] = 6
+[out + 1] = 0
+out = out + 2
+n = n + 2
+goto wrap
 
 binder:
 tag = [tok]
@@ -390,6 +480,7 @@ goto suffix
 first:
 peak = tmp
 suffix:
+if n > budget goto invalid
 if peak > 128 goto deep
 if [tok] == 45 goto anonymous
 if [tok + 2] == 0 goto returned
@@ -451,6 +542,9 @@ tag = [stack]
 if tag == 5 goto body_done
 if tag == 4 goto paren_done
 if tag == 3 goto domain_done
+if tag == 6 goto local_type
+if tag == 7 goto local_value
+if tag == 8 goto local_body
 if scope != 20000 goto invalid
 if tag == 2 goto witness_done
 if decl == 7 goto def_value
