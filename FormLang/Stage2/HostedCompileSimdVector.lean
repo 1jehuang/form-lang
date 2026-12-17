@@ -73,18 +73,26 @@ theorem payload_eq (guest : Guest s.mem g) (bound : limit s ≤ 241664) :
     fun _ hi => (ProofVector.raw_at hi).symm
   rw [payload,eq,limit_raw guest,read_eq actual]
 
-theorem table_eq (guest : Guest s.mem g) (bound : width s ≤ 65536) : table s = ProofVector.table g := by
+theorem table_eq (guest : Guest s.mem g) (bound : width s ≤ 524288) : table s = ProofVector.table g := by
   have eq : read s.mem 20971520 (entries s) = read g NativePass.table (entries s) :=
     guest_read guest NativePass.table _ (by rw [show NativePass.table = 4194304 by decide]; unfold entries; omega)
   rw [table,eq,entries,width_eq guest]
   rfl
 
-theorem packet_eq (h : Ready s) (guest : Guest s.mem g) (count : s.mem 8500000 = ws.length)
-    (data : At s.mem 8500003 ws) : packetWords s = ProofVector.packet ws g := by
-  have source : plan s = ws := by rw [plan,count,read_eq data]
-  rw [packetWords,source,count,rows_eq guest (Nat.le_trans h.small (by decide)),
-    payload_eq guest h.size.2,table_eq guest h.small,width_isa guest,limit_raw guest]
+theorem plan_at (source : plan s = ws) : At s.mem 8500003 ws := by
+  rw [← source]
+  exact read_at
+
+theorem packet_of_plan (guest : Guest s.mem g) (source : plan s = ws)
+    (w : width s ≤ 524288) (size : limit s ≤ 241664) : packetWords s = ProofVector.packet ws g := by
+  have count : s.mem 8500000 = ws.length := by rw [← source,plan,read_length]
+  rw [packetWords,source,count,rows_eq guest w,payload_eq guest size,table_eq guest w,
+    width_isa guest,limit_raw guest]
   rfl
+
+theorem packet_eq (h : Ready s) (guest : Guest s.mem g) (count : s.mem 8500000 = ws.length)
+    (data : At s.mem 8500003 ws) : packetWords s = ProofVector.packet ws g :=
+  packet_of_plan guest (by rw [plan,count,read_eq data]) (Nat.le_trans h.small (by decide)) h.size.2
 
 theorem request_packet (h : Ready s) (guest : Guest s.mem g) (count : s.mem 8500000 = ws.length)
     (data : At s.mem 8500003 ws) : At (request s) 8500000 (ProofVector.packet ws g) := by
@@ -98,10 +106,9 @@ private theorem packet_end (s : St) : 8500000 + (packetWords s).length = tableAd
 
 /-- Whole-RAM equality, not just a prefix or room argument. The only
 non-packet changes are the diagnostic and actual command store. -/
-theorem request_stage (h : Ready s) (guest : Guest s.mem g) (count : s.mem 8500000 = ws.length)
-    (data : At s.mem 8500003 ws) :
+theorem request_stage_of_eq (packet : packetWords s = ProofVector.packet ws g) :
     request s = SimdGuest.stage (Isa.upd (Isa.upd s.mem 75 99) 9999 37) ws g := by
-  rw [SimdGuest.stage,← packet_eq h guest count data]
+  rw [SimdGuest.stage,← packet]
   funext a
   by_cases inside : 8500000 ≤ a ∧ a < 8500000 + (packetWords s).length
   · have lt : a - 8500000 < (packetWords s).length := by omega
@@ -119,6 +126,10 @@ theorem request_stage (h : Ready s) (guest : Guest s.mem g) (count : s.mem 85000
   have hi : rowsAddr s ≤ tableAddr s := by unfold tableAddr payloadAddr; omega
   rw [Isa.upd,ite_eq_right port,Isa.upd,ite_eq_right status]
   exact request_frame s a status port (by omega) (by omega) (by omega)
+
+theorem request_stage (h : Ready s) (guest : Guest s.mem g) (source : plan s = ws) :
+    request s = SimdGuest.stage (Isa.upd (Isa.upd s.mem 75 99) 9999 37) ws g :=
+  request_stage_of_eq (packet_of_plan guest source (Nat.le_trans h.small (by decide)) h.size.2)
 
 theorem scalar_guest (guest : Guest s.mem g) : Guest (scalar s).mem g := guest.low (by decide) 36
 
