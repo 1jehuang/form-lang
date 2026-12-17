@@ -61,6 +61,12 @@ theorem store (off : addr.eval s ≠ 9999)
     (safe : SafeExpr addr s ∧ SafeExpr e s ∧ addr.eval s < 33554432 := by hostedFileStaticSite) :
     Run (.scalar (.store addr e) :: p) s q t es := store' off safe tail
 
+theorem slot {k : Fin (2^64)} (tail : Run p (HostPort.store s k.val (e.eval s)) q t es)
+    (off : k.val ≠ 9999 := by exact of_decide_eq_true rfl)
+    (fits : k.val < 33554432 := by exact of_decide_eq_true rfl)
+    (safe : SafeExpr e s := by exact True.intro) :
+    Run (.scalar (.store (.lit k) e) :: p) s q t es := store' off ⟨trivial,safe,fits⟩ tail
+
 theorem port {cmd : Fin (2^64)} (after : Mem) (tail : Run p (serve s after) q t es) :
     Run (.scalar (.store (.lit 9999) (.lit cmd)) :: p) s q t
       (⟨cmd.val, Isa.upd s.mem 9999 cmd.val, after⟩ :: es) :=
