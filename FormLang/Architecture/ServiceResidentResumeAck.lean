@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServiceResidentResumeTotal
+import FormLang.Architecture.ServiceResidentResumeExposure
 
 namespace FormLang.Architecture.ServiceResidentWitnessElf.Resume
 open Backend.X64
@@ -32,15 +32,9 @@ theorem Delivery.matches (dly : Delivery (h := h) r u w irq m v o rep billIO las
 theorem Delivery.sent (dly : Delivery (h := h) r u w irq m v o rep billIO last) {s}
     (eq : last = .ack s) :
     s.sent = v.sent ++ o.entry.bytes h.nonce ∧ s.rx = v.rx + 17 ∧ s.bp = o.entry.frame.owner := by
-  have src := dly.served.work.source
-  have ex := dly.exchange
-  rw [eq] at ex
-  cases ex with
-  | accepted tx rx =>
-    refine ⟨rx.path.frame.1.trans ?_, rx.rx.trans rx.plan.time.1,
-      rx.owner.trans (src.preserves tx.path).2.2.2.2.1⟩
-    rw [← src.record]
-    exact tx.result.2.2.1.mpr rfl
+  subst last
+  obtain ⟨_,_,sent,rx,owner,_⟩ := dly.served.work.observed dly.exchange
+  exact ⟨sent,rx,owner⟩
 
 #print axioms Delivery.matches
 #print axioms Delivery.sent
