@@ -3,10 +3,14 @@ and independent owner-order, balance, tag and bytecode computations."""
 import argparse
 from contextlib import nullcontext
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import random
+import re
+import shutil
+import statistics
 import struct
 import subprocess
 import tempfile
@@ -762,10 +766,88 @@ print('GUEST PYTHON PASS')
         self.assertIn('Form loopback: form:42', out.splitlines())
 
 
+def benchmark_rows(result, workload, kvm):
+    tick = rb'([1-9][0-9]*)'
+    if workload == 'Bench':
+        pattern = b''.join(b'BENCH %d 100000 ' % i + b' '.join([tick]*3) + b'\n'
+                           for i in range(1, 10))
+        width, divisor = 3, 100000
+    else:
+        passed = b'FORM PROBE PASS\n'
+        pattern = passed + b''.join(passed + b'BUILD %d ' % i + tick + b'\n'
+                                    for i in range(7))
+        width, divisor = 1, 1
+    if kvm:
+        pattern = FormKernel.banner + pattern + b'\nForm Kernel: exit 0x0 \n'
+    match = re.fullmatch(pattern, result.stdout)
+    if result.returncode or result.stderr or not match:
+        raise RuntimeError(f'invalid {workload} run: {result!r}')
+    values = [int(v) / divisor for v in match.groups()]
+    return [values[i:i+width] for i in range(0, len(values), width)]
+
+
+def summarize(label, samples):
+    quartiles = statistics.quantiles(samples, n=4, method='inclusive')
+    print(label, 'n', len(samples), 'p25/median/p75', *(round(q, 4) for q in quartiles))
+
+
+def benchmark(pairs, cwd):
+    print(os.uname(), 'CPU affinity', sorted(os.sched_getaffinity(0)), 'pairs', pairs)
+    env = {'PATH': '/usr/bin:/bin', 'LANG': 'C', 'LC_ALL': 'C'}
+    tools = ['/bin/sh', '/usr/bin/as', '/usr/bin/ld', '/usr/bin/make']
+    inputs = {name: FormKernel.artifacts / name for name in
+              ('Bench', 'BuildBench', 'form-kernel', 'form-kernel.elf')}
+    inputs['form'] = machine.ROOT / 'form'
+    inputs['prog.form'] = machine.ROOT / 'scripts/kernel/Probe.form'
+    for name, source in inputs.items():
+        shutil.copy(source, cwd / name)
+    for name in [*inputs, *tools]:
+        print('sha256', hashlib.sha256((cwd / name).read_bytes()).hexdigest(), name)
+
+    monitor = ['./form-kernel', '--kvm', '--memory']
+    bench = monitor + ['128', '--file', '/bench', 'Bench', '--', '/bench']
+    build = monitor + ['1024', '--wall-ms', '20000']
+    for name in ('form', 'prog.form', 'BuildBench'):
+        build.extend(['--file', '/' + name, name])
+    for path in tools:
+        build.extend(['--elf', path, path])
+    for key, value in env.items():
+        build.extend(['--env', f'{key}={value}'])
+    recipe = ('--eval=build:;@./form --assembly prog.form app.s >build.log && '
+              'as -o app.o app.s && ld -o app app.o && ./app')
+    make = ['/usr/bin/make', recipe, 'build']
+    for workload, commands, labels, timeout in (
+            ('Bench', (['./Bench'], bench), ('counter', 'getpid', 'mix'), 15),
+            ('BuildBench', (['./BuildBench', *make], build + ['--', '/BuildBench', *make]),
+             ('build',), 25)):
+        rows, wall = ([], []), ([], [])
+        for pair in range(pairs):
+            for kvm in (pair % 2, 1 - pair % 2):
+                start = time.perf_counter()
+                result = subprocess.run(commands[kvm], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                        capture_output=True, timeout=timeout)
+                wall[kvm].append((time.perf_counter() - start) * 1000)
+                rows[kvm].extend(benchmark_rows(result, workload, kvm))
+        for kvm, platform in enumerate(('Linux', 'Form KVM')):
+            print(workload, platform)
+            for label, column in zip(labels, zip(*rows[kvm])):
+                summarize(f'warm TSC ticks/{label} iteration', column)
+            summarize('complete including launch (ms)', wall[kvm])
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--kvm', action='store_true', help='require KVM, never fall back')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--benchmark', type=int, metavar='PAIRS',
+                      help='compare Linux and direct KVM (2..100 alternating pairs)')
+    mode.add_argument('--kvm', action='store_true', help='require KVM, never fall back')
     args = parser.parse_args()
+    if args.benchmark is not None:
+        if not 2 <= args.benchmark <= 100:
+            parser.error('--benchmark requires 2..100 pairs')
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            benchmark(args.benchmark, Path(tmp))
+        raise SystemExit(0)
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Guest)
     if not args.kvm:
         suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(FormKernel))
