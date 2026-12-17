@@ -2027,6 +2027,32 @@ private def checkInterrupt (b : ByteArray) : IO Unit := do
 
 #print axioms checkInterrupt
 
+-- Synthetic supervisor entries only. No IDT entry or handler reachability claimed.
+private def checkExpiration (b : ByteArray) : IO Unit := do
+  let incoming := fun (credits : Nat) =>
+    let job := BootPair.token false
+    let mem := fun a => if a == job+8 then 0x102000 else if a == job+16 then
+      BootPair.token true else if a == job+40 then credits else 0
+    let tlb := fun (_ v : Nat) => if [0x101,0x109,0x10c,0x113].contains v then
+      some (4096*v + 0x63) else none
+    let reg := fun i : Nat => i+100
+    let s : FormLang.Backend.X64.XSt :=
+      {m := {reg, mem, cr3 := 0x102000, cpl := 0,
+             tlb, btb := fun _ => none, specCtrl := 0}}
+    BootInterrupt.install s false ⟨32,0,0x200030,0x202,0x204ff8,0x1b,reg,false⟩
+  for n in [3,2,1] do
+    let some r := ServicePilotHandler.handle b (incoming n) | throw (IO.userError s!"timer {n}")
+    require s!"timer {n}" (r.eoi && r.remaining == n-1 &&
+      decide (r.dest = if n == 1 then .retire else .dispatch))
+  let x := incoming 1
+  let badCS := {x with m := {x.m with mem := fun a =>
+    if a == (x.m.reg 4 + 24) then 8 else x.m.mem a}}
+  require "timer saved CS" (ServicePilotHandler.handle b badCS).isNone
+  require "timer root" (ServicePilotHandler.handle b {x with m := {x.m with cr3 := 0x103000}}).isNone
+  require "timer opcode" (ServicePilotHandler.handle (b.set! 0x1246 0xcc) x).isNone
+
+#print axioms checkExpiration
+
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "usage: Check.lean resident.elf")
   let b ← IO.FS.readBinFile path
@@ -2067,6 +2093,7 @@ def main (args : List String) : IO Unit := do
       for i in [a:z] do
         require s!"{name} mutation at offset {i}" (!test (b.set! i (b[i]! ^^^ 1)))
   checkInterrupt b
+  checkExpiration b
   checkPrime b
   checkBus b
   checkScrub b
