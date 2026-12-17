@@ -11,8 +11,8 @@ open NamedControl (Test Cmp)
 its lowering. The remaining obligations are linear arithmetic. -/
 scoped macro "simd_bounds" : tactic => `(tactic| (
   simp (config := { decide := true }) only [Bounded, Expr.eval, Op.eval, Test.holds,
-    Cmp.holds, setReg, SimdGuest.store, LinuxSeed.guestWords, Fin.val_ofNat,
-    Nat.reducePow, Nat.reduceMod, Nat.add_eq, Nat.sub_eq, true_and, and_true,
+    Cmp.holds, setReg, SimdGuest.store, LinuxSeed.guestWords,
+    Nat.reducePow, Nat.add_eq, Nat.sub_eq, true_and, and_true,
     decide_eq_true_eq, decide_eq_false_iff_not, ite_true, ite_false] <;> omega))
 
 variable {s : St}
