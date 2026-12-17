@@ -45,6 +45,14 @@ theorem Layout.output (l : Layout s h) : read h (h 72) (h 73 / h 74) = elf s := 
   rw [l.base,l.bytes,l.width,Nat.mul_div_cancel_left _ (by decide)]
   exact read_eq l.candidate
 
+/-- Any list satisfying the physical output descriptor is the same ELF.
+Preservation across the proof call is a separate service obligation. -/
+theorem Layout.unique (l : Layout s h) {xs : List Nat} (data : At h (h 72) xs)
+    (bytes : h 73 = h 74 * xs.length) : xs = elf s := by
+  have eq := l.output
+  rw [bytes,Nat.mul_div_cancel_left _ (by rw [l.width]; decide),read_eq data] at eq
+  exact eq
+
 theorem Layout.projections (l : Layout s h) (ok : Valid s) :
     read h (h 12002) (h 12003) = image s ∧ read h 3705120 (h 12014) = payload s := by
   rw [l.pointer,l.words,l.quoted]
