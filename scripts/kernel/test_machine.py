@@ -427,6 +427,7 @@ class Guest(unittest.TestCase):
 
 
 class FormKernel(unittest.TestCase):
+    backend = '--tcg'
     artifacts = machine.ROOT / '.lake/serverless'
     banner = b'Form Kernel: x86_64\n'
 
@@ -436,7 +437,7 @@ class FormKernel(unittest.TestCase):
                                   capture_output=True, timeout=45)
 
     def guest(self, *args, memory=128, output=b'', status=0):
-        result = self.execute(self.artifacts / 'form-kernel', '--tcg', '--memory',
+        result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory',
                               str(memory), *args)
         expected = self.banner + output + f'\nForm Kernel: exit {status:#x} \n'.encode()
         self.assertEqual((result.returncode, result.stdout), (status, expected), result.stderr)
@@ -549,7 +550,7 @@ class FormKernel(unittest.TestCase):
             ]:
                 with self.subTest(name=name):
                     bad.write_bytes(data)
-                    result = self.execute(self.artifacts / 'form-kernel', '--tcg', '--memory', '128',
+                    result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory', '128',
                                           *options, '--file', '/probe', bad, '--', '/probe')
                     if name == 'wall':
                         self.assertEqual(result.returncode, 124, result)
@@ -562,6 +563,29 @@ class FormKernel(unittest.TestCase):
                     else:
                         expected = (126, self.banner + b'Form Kernel: executable refused\n', b'')
                     self.assertEqual((result.returncode, result.stdout, result.stderr), expected)
+
+
+class FormDirect(FormKernel):
+    """No QEMU or fallback: the same supervisor and ABI on a direct KVM child."""
+    backend = '--kvm'
+
+    def test_direct_seal(self):
+        # The host must recheck the profile at launch. These aren't guest
+        # programs: every image is refused before entering any vCPU.
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            root = Path(tmp)
+            binary = root/'form-kernel'
+            binary.write_bytes((self.artifacts/'form-kernel').read_bytes())
+            binary.chmod(0o700)
+            supervisor = root/'form-kernel.elf'
+            image = bytearray((self.artifacts/'form-kernel.elf').read_bytes())
+            wx = image.copy()
+            struct.pack_into('<I', wx, 52+32+24, 7)
+            for bad in [b'', image[:-1], wx]:
+                supervisor.write_bytes(bad)
+                result = self.execute(binary, '--kvm', '--memory', '128', '--', '/usr/bin/true')
+                self.assertEqual((result.returncode, result.stdout), (126, b''), result)
+                self.assertIn(b'invalid supervisor', result.stderr)
 
 
 class FormApplications(unittest.TestCase):
@@ -747,6 +771,7 @@ if __name__ == '__main__':
         suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(FormKernel))
     profile = nullcontext()
     if args.kvm:
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(FormDirect))
         from kvm_accept import command
         profile = patch.object(machine, 'command', command)
         # The process-loss child runs in the default TCG service suite.

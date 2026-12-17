@@ -1,0 +1,205 @@
+import Virtual
+
+system
+# A disposable VM per guarded child; all mappings and descriptors die
+# with that process. No guest-provided pathname, host service call, disk,
+# or packet channel. The only exits serviced here are the entry code's
+# single-value serial/RTC I/O and the terminal debug-exit word.
+# Reference: Linux KVM API v12, x86-64 <linux/kvm.h> and <asm/kvm.h>.
+string vmPath "/dev/kvm"
+string vmUnsupported "form-kernel: KVM, vCPU or timer setup failed"
+string vmRejected "form-kernel: invalid supervisor or archive"
+string vmUnexpected "form-kernel: unexpected VM exit or console I/O failure"
+const vmErr 0xfffffffffffff001
+const vmEintr 0xfffffffffffffffc
+const vmAgain 0xfffffffffffffff5
+const vmTop 0xc0000000
+const vmLow 0x400000
+space vmSlot 32
+space vmIdentity 8
+space vmTimer 64
+space vmApic 1024
+
+# mmap(NULL, length, PROT_READ|PROT_WRITE, flags, fd, 0)
+machine fk_3_vmMapHost:
+machine mov %rdx,%r8
+machine mov %rsi,%r10
+machine mov %rdi,%rsi
+machine xor %edi,%edi
+machine mov $3,%edx
+machine xor %r9d,%r9d
+machine mov $9,%eax
+machine syscall
+machine ret
+
+proc vmDevice
+local path fd
+path = addr vmPath
+fd = call runSys path 0x80002 0 0 2
+return fd
+end
+
+proc vmAvailable
+local fd
+fd = call vmDevice
+if fd > 2147483647 goto absent
+call runSys fd 0 0 0 3
+return 1
+absent:
+return 0
+end
+
+proc vmRegister vm number gpa size userspace flags
+local slot t
+if gpa >= vmTop goto bad
+if size == 0 goto bad
+t = vmTop - gpa
+if size > t goto bad
+t = gpa | userspace
+t = t | size
+t = t & 4095
+if t != 0 goto bad
+slot = addr vmSlot
+store32 slot number Region_slot
+store32 slot flags Region_flags
+store64 slot gpa Region_gpa
+store64 slot size Region_bytes
+store64 slot userspace Region_host
+t = call runSys vm 0x4020ae46 slot 0 16
+if t != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# One non-overlapping RAM region on each side of a read-only module.
+# The packed bytes live in an isolated page-aligned 1 GiB BSS object;
+# the final partial page is zero beyond size. No other host memory is
+# visible in the VM. The guest receives the unrounded module length.
+proc vmLayout vm kernel top size
+local ram rounded modLimit p limit n t archivePtr
+if size < 64 goto bad
+if size > 1073741824 goto bad
+rounded = size + 4095
+rounded = rounded & 0xfffffffffffff000
+limit = vmLow + rounded
+if limit >= top goto bad
+ram = call vmMapHost top 0x22 0xffffffffffffffff
+if ram >= vmErr goto bad
+if ram == 0 goto bad
+t = call vmLoad kernel ram
+if t != 1 goto bad
+p = ram + 0x9000
+n = top >> 10
+n = n - 1024
+store32 p 9 Mbi_flags
+store32 p 640 Mbi_lower
+store32 p n Mbi_upper
+store32 p 1 Mbi_count
+store32 p 0x9100 Mbi_list
+p = ram + 0x9100
+modLimit = vmLow + size
+store32 p vmLow Initial_start
+store32 p modLimit Initial_limit
+t = call vmRegister vm 0 0 vmLow ram 0
+if t == 0 goto bad
+archivePtr = addr archive
+t = call vmRegister vm 1 vmLow rounded archivePtr 2
+if t == 0 goto bad
+p = ram + limit
+n = top - limit
+t = call vmRegister vm 2 limit n p 0
+return t
+bad:
+return 0
+end
+
+# Intel identity-map and TSS reservations are outside guest RAM. In-
+# kernel PIC and PIT service IRQ0. Keep all other devices disconnected.
+proc vmPlatform vm
+local p rc
+p = addr vmIdentity
+store64 p 0xfffbc000
+rc = call runSys vm 0x4008ae48 p 0 16
+if rc != 0 goto bad
+rc = call runSys vm 0xae47 0xfffbd000 0 16
+if rc != 0 goto bad
+rc = call runSys vm 0xae60 0 0 16
+if rc != 0 goto bad
+p = addr vmTimer
+rc = call runSys vm 0x4040ae77 p 0 16
+if rc != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc vmPic vcpu
+local p t
+p = addr vmApic
+t = call runSys vcpu 0x8400ae8e p 0 16
+if t != 0 goto bad
+# LAPIC LINT0 delivery=ExtINT; LINT1 masked. No guest NMI source.
+store32 p 0x700 0x350
+store32 p 0x10000 0x360
+t = call runSys vcpu 0x4400ae8f p 0 16
+if t != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc vmBoot kernel memory count args
+local kvm vm cpu length p rc size top msg
+msg = addr vmRejected
+if memory < 128 goto fail
+if memory > 3072 goto fail
+top = memory << 20
+size = call packImage count args
+if size == 0 goto fail
+msg = addr vmUnsupported
+kvm = call vmDevice
+if kvm > 2147483647 goto fail
+rc = call runSys kvm 0xae00 0 0 16
+if rc != 12 goto fail
+rc = call runSys kvm 0xae03 81 0 16
+if rc != 1 goto fail
+length = call runSys kvm 0xae04 0 0 16
+if length < 8192 goto fail
+if length > 1048576 goto fail
+vm = call runSys kvm 0xae01 0 0 16
+if vm > 2147483647 goto fail
+rc = call vmPlatform vm
+if rc == 0 goto fail
+msg = addr vmRejected
+rc = call vmLayout vm kernel top size
+if rc == 0 goto fail
+msg = addr vmUnsupported
+cpu = call runSys vm 0xae41 0 0 16
+if cpu > 2147483647 goto fail
+rc = call vmRegisters kvm cpu
+if rc == 0 goto fail
+rc = call vmPic cpu
+if rc == 0 goto fail
+p = call vmMapHost length 1 cpu
+if p >= vmErr goto fail
+if p == 0 goto fail
+msg = addr vmUnexpected
+resume:
+rc = call runSys cpu 0xae80 0 0 16
+if rc == vmEintr goto resume
+if rc == vmAgain goto resume
+if rc != 0 goto fail
+rc = load32 p ExitHeader_reason
+if rc == 10 goto resume
+if rc != 2 goto fail
+rc = call vmIo p length
+if rc == 0 goto resume
+if rc == 126 goto fail
+# The terminal OUT is an observed request, not a migratable completed
+# instruction. Tear down this whole child without resuming any vCPU.
+return rc
+fail:
+call complain msg
+return 126
+end

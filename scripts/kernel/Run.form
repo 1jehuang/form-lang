@@ -6,7 +6,9 @@ machine mov (%rsp), %rdi
 machine lea 8(%rsp), %rsi
 machine call runMain
 machine mov %rax, %rdi
-machine mov $60, %eax
+# The in-kernel PIT may have a worker in this process. Terminate the
+# entire launcher child, not just its controlling thread.
+machine mov $231, %eax
 machine syscall
 machine ud2
 
@@ -19,7 +21,7 @@ machine syscall
 machine ret
 
 string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--wall-ms N] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] -- /guest/exe [args...]"
-string runError "form-kernel: cannot prepare or launch QEMU"
+string runError "form-kernel: cannot prepare or launch guest"
 string runBad "form-kernel: invalid arguments or bindings (see --help)"
 string runHelp "--help"
 string runEnd "--"
@@ -376,8 +378,6 @@ end
 
 string runSoft "tcg"
 string runMax "max"
-string runHard "kvm"
-string runHost "host"
 string runQ0 "/usr/bin/qemu-system-x86_64"
 string runQ1 "-no-user-config"
 string runQ2 "-nodefaults"
@@ -396,14 +396,10 @@ string runQ19 "isa-debug-exit,iobase=0xf4,iosize=4"
 string runQ20 "-kernel"
 string runQ22 "-initrd"
 
-proc runBuild accel memory kernel fd
+proc runBuild memory kernel fd
 local cmd p acc cpu mem initrd digits
 acc = addr runSoft
 cpu = addr runMax
-if accel != 2 goto build
-acc = addr runHard
-cpu = addr runHost
-build:
 digits = addr runNumbers
 digits = digits + 64
 mem = call runNumber digits memory 1
@@ -468,6 +464,14 @@ if kernel == 0 goto fail
 # close_range: do not carry unrelated descriptors into the emulator.
 rc = call runSys 3 4294967295 0 0 436
 if rc != 0 goto fail
+# Default to a direct hardware VM when available. Explicit --kvm never
+# silently changes emulator or retries a failed job. One child, one boot.
+cmd = 0
+if accel == 2 goto supervise
+if accel == 1 goto emulate
+rc = call vmAvailable
+if rc != 0 goto supervise
+emulate:
 saved = call runSys 1 0 0 0 32
 if saved != 3 goto fail
 p = addr runRam
@@ -483,7 +487,8 @@ if rc != 0 goto fail
 if result != 0 goto failedPack
 rc = call runSys fd 0 0 0 8
 if rc != 0 goto fail
-cmd = call runBuild accel memory kernel fd
+cmd = call runBuild memory kernel fd
+supervise:
 # Inherited SIG_IGN on SIGCHLD would let the kernel auto-reap our child.
 # Install the default before fork. No unrelated waiters, threads or pids.
 signals = addr runSignals
@@ -505,8 +510,13 @@ rc = call runSys 13 signals 0 8 13
 if rc != 0 goto childFail
 rc = call runSys 2 signals 0 8 14
 if rc != 0 goto childFail
+if cmd == 0 goto direct
 p = load64 cmd
 call runSys p cmd 0 0 59
+goto childFail
+direct:
+rc = call vmBoot kernel memory count base
+return rc
 childFail:
 # Even failure status, never a debug-exit encoding.
 return 126

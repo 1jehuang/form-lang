@@ -274,7 +274,7 @@ def migrated(work):
 
 def hosted(work, modules):
     importers = [p for p in sorted(SYSTEM.glob('*.form'))
-                 if re.search(rb'(?m)^[ \t]*import[ \t]+(?:Frame|Permissions|Samples|Deferred|Views)[ \t]*(?:#.*)?\r?$',
+                 if re.search(rb'(?m)^[ \t]*import[ \t]+(?:Frame|Permissions|Samples|Deferred|Views|Virtual)[ \t]*(?:#.*)?\r?$',
                               native.sibling(p, native.MAX_TEXT))]
     if not importers:
         raise ValueError('missing system Frame importers')
