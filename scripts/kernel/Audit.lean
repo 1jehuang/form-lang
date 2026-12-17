@@ -1,6 +1,6 @@
 import Lean
 import FormLang.Architecture.ServiceResidentReuse
-import FormLang.Architecture.ServiceResidentEcho
+import FormLang.Architecture.ServiceResidentRefusal
 import FormLang.Architecture.ServiceResidentExamples
 import FormLang.Architecture.ServiceResidentInvoice
 import FormLang.Architecture.ServiceResidentWorkload
