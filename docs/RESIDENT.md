@@ -752,6 +752,41 @@ use one status stream with every byte ready on its millionth poll. A wrong
 last owner byte triggers the longer cleanup path. These are local input
 choices after publication, not boot reachability or wall-clock bounds.
 
+### Selecting again from the acknowledged CPU
+
+[Dispatch.successors](../FormLang/Architecture/ServiceResidentAdvance.lean)
+pairs every issued reply with its next scheduler call **within that batch**.
+[Look up by position](../FormLang/Architecture/ServiceResidentAdvanceAligned.lean),
+not by owner: the same owner can appear in later batches. The
+[clock](../FormLang/Architecture/ServiceResidentAdvanceClock.lean) starts at
+publication. The final ACK branch enters selection without an extra tick;
+a failed send or ACK instead takes the return and wipe above.
+
+The [caller](../FormLang/Architecture/ServiceResidentAdvanceRun.lean) checks
+the 175 linked selector bytes at CALL, applies the scheduler's explicit
+cache and translation preparation, and takes the RET address from the
+stack. The [leaf proof](../FormLang/Architecture/ServiceResidentAdvanceLeaf.lean)
+confines writes to six save cells and the ring cursor.
+
+* With another request pending, [the next owner](../FormLang/Architecture/ServiceResidentAdvancePosition.lean)
+  lies 1–15 probes ahead modulo 16. Its flag stays set until the last
+  guard instruction. Reaching `0x11e5ad` costs `43 + 16 × probes` steps
+  after ACK. [Admission](../FormLang/Architecture/ServiceResidentAdvanceNext.lean)
+  can resume from that CPU using the live accounts.
+* A [drained batch](../FormLang/Architecture/ServiceResidentAdvanceDrained.lean)
+  takes 16 probes and 286 steps, preserving the cursor. At `0x11eb26`
+  the payload is `NEXT` followed by the eight-byte little-endian sequence.
+  The clock stops before sending it.
+
+[Every cut](../FormLang/Architecture/ServiceResidentAdvancePrefix.lean)
+resumes with exactly the remaining steps. Selection preserves the wire
+cursors, output, cleared slot and account words. Replay needs only the
+input consumed so far. The [bounds](../FormLang/Architecture/ServiceResidentAdvanceBounds.lean)
+from publication are 832–416,000,667 steps to another guard or
+1,059–416,000,670 to the NEXT writer. These are per-occurrence projected
+instructions, not elapsed time or a continuous session trace. The selector
+and guard overlap existing control charges; do not add them twice.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
