@@ -1,0 +1,169 @@
+system
+# Strip only SETTLS, PARENT_SETTID, CHILD_CLEARTID and CHILD_SETTID.
+# Match the entire remaining sharing policy, including the exit signal.
+const cloneOptions 0x1380000
+const cloneFork 17
+const cloneVfork 0x4111
+const cloneThread 0x10f00
+const clonePthread 0x50f00
+
+proc cloneCall frame
+local nr flags policy stack tls pt ct parent leader child tid root old x src dst err
+nr = load64 frame 112
+flags = cloneFork
+stack = 0
+tls = 0
+pt = 0
+ct = 0
+if nr == 57 goto decode
+flags = cloneVfork
+if nr == 58 goto decode
+if nr != 56 goto unsupported
+flags = load64 frame 72
+stack = load64 frame 80
+decode:
+x = flags & cloneOptions
+policy = flags ^ x
+parent = call taskSelf
+leader = load64 parent 16
+if policy == cloneFork goto validate
+x = load64 leader 48
+if x != 0 goto invalid
+if policy == cloneVfork goto solo
+# SYSVSEM has no undo state in this kernel.
+if policy == clonePthread goto thread
+if policy != cloneThread goto invalid
+thread:
+if stack == 0 goto invalid
+goto validate
+solo:
+x = call taskSolo leader
+if x == 0 goto invalid
+validate:
+if stack == 0 goto checkTLS
+if stack >= 0x800000000000 goto fault
+x = stack - 1
+x = call userOk x 1 1
+if x == 0 goto fault
+checkTLS:
+x = flags & 0x80000
+if x == 0 goto checkParent
+tls = load64 frame 56
+if tls >= 0x800000000000 goto invalid
+checkParent:
+x = flags & 0x100000
+if x == 0 goto checkChild
+pt = load64 frame 88
+x = call userOk pt 4 1
+if x == 0 goto fault
+checkChild:
+x = flags & 0x1200000
+if x == 0 goto reserve
+ct = load64 frame 40
+x = call userOk ct 4 1
+if x == 0 goto fault
+reserve:
+child = call taskVacant
+if child == 0 goto again
+old = load64 leader 24
+root = old
+if policy != cloneFork goto assign
+root = call spaceClone
+if root == 0 goto nomem
+# Check the actual destination before consuming a tid or publishing refs.
+x = flags & 0x1000000
+if x == 0 goto assign
+call kSwitch root
+x = call userOk ct 4 1
+call kSwitch old
+if x != 0 goto assign
+call spaceDrop root
+goto fault
+assign:
+tid = call taskNext
+if tid != 0 goto snapshot
+if policy != cloneFork goto again
+call spaceDrop root
+goto again
+snapshot:
+# No more fallible operations. IF=0 keeps both mappings stable.
+call taskSave parent frame
+call kZero child 8192
+store64 child tid 8
+src = parent + 80
+dst = child + 80
+call kCopy dst src 16
+src = parent + 128
+dst = child + 128
+call kCopy dst src 896
+store64 child 0 128
+store64 child 0 136
+store64 child 0 200
+store64 child 0 368
+if stack == 0 goto setTLS
+store64 child stack 416
+setTLS:
+x = flags & 0x80000
+if x == 0 goto clearTid
+store64 child tls 80
+clearTid:
+x = flags & 0x200000
+if x == 0 goto group
+store64 child ct 128
+group:
+if policy == cloneFork goto process
+if policy == cloneVfork goto process
+store64 child leader 16
+store64 child 0 208
+store64 child 2 216
+store64 child 0 224
+goto publish
+process:
+store64 child child 16
+store64 child root 24
+x = load64 leader 8
+store64 child x 32
+src = leader + 1024
+dst = child + 1024
+call kCopy dst src 7168
+dst = child + 4096
+call fdInherit dst
+publish:
+x = flags & 0x1000000
+if x == 0 goto parentTid
+if root == old goto sharedWrite
+call kSwitch root
+store32 ct tid
+call kSwitch old
+goto parentTid
+sharedWrite:
+store32 ct tid
+parentTid:
+if pt == 0 goto runnable
+store32 pt tid
+runnable:
+store64 child 1
+if policy != cloneVfork goto done
+store64 child parent 48
+store64 frame tid 112
+store64 parent tid 368
+store64 parent 6
+return 0xffffffffffffefff
+done:
+return tid
+again:
+err = 0 -% 11
+return err
+nomem:
+err = 0 -% 12
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+unsupported:
+err = 0 -% 38
+return err
+end
