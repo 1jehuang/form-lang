@@ -23,6 +23,20 @@ import FormLang.Stage2.LogicGuestTests
 import FormLang.Stage2.LinuxPack
 import FormLang.Stage2.ProofNamed
 import FormLang.Stage2.ProofAffine
+import FormLang.Stage2.ProofHostResult
+import FormLang.Stage2.HostPortSyscall
+import FormLang.Stage2.ProofUnified
+import FormLang.Stage2.ProofDriverExamples
+import FormLang.Stage2.ProofRealizerExamples
+import FormLang.Stage2.LogicPreflightTests
+import FormLang.Stage2.LogicRadixGuestSemantics
+import FormLang.Stage2.LogicTacticGuestFetched
+import FormLang.Stage2.TermModelExamples
+import FormLang.Stage2.TermHeapBeta
+import FormLang.Stage2.TermHeapGCExamples
+import FormLang.Stage2.TermAlgebraOrdered
+import FormLang.Simd.VectorMixedCases
+import FormLang.Stage2.SysRecords
 import FormLang.Simd.VectorPatch
 import FormLang.Simd.VectorPlanBody
 import FormLang.Simd.VectorPlanControl
@@ -61,6 +75,18 @@ run_meta do
 -- Fail if a future statement change reintroduces a checked-trace premise.
 open FormLang.Stage2.NativeBootstrap in
 example (first second : Nat) : TwoGenerations first second := self_hosted first second
+
+-- No successful compilation, checker bit, transcript or installed file
+-- may be assumed at the artifact boundary. Keep machine and OS contracts
+-- separate from acceptance, including on the vector branch.
+open FormLang.Stage2 FormLang.Stage2.ProofGate FormLang.Stage2.ProofGate.Toolchain in
+example (b : Scalar.Host) (v : HostPort.Window) (boot : Vector.Boot b v)
+    (calls : Toolchain.Services b v) (target : Target b v) :
+    Survey b.seed b.reads ∧ ∃ after, Toolchain.Outcome b v after ∧
+      (after.1 = false → ∀ s, Scalar.Argument b s → b.read after s = b.read b.unchanged s) ∧
+      (after.1 = true → ∃ s file d c, Toolchain.Installed b v after s file d c ∧
+        Claims.{0} true d.files d.plan d.snapshot (d.evidence b) ∧ Cold.{0} b d file) :=
+  Toolchain.end_to_end boot calls target
 
 #print axioms FormLang.Stage2.NativeBootstrap.self_hosted
 #print axioms FormLang.Stage2.NativeBootstrap.compile_file
@@ -108,6 +134,7 @@ example (first second : Nat) : TwoGenerations first second := self_hosted first 
 #print axioms FormLang.Stage2.ProofGate.Passed.elaborated
 #print axioms FormLang.Stage2.TermSource.Parsed.quoted
 #print axioms FormLang.Stage2.TermKernel.verifyWith_consistent
+#print axioms FormLang.Stage2.TermKernel.verifyWith_semantic
 #print axioms FormLang.Stage2.TermMemo.Run.erase
 #print axioms FormLang.Stage2.TermCompact.collect_spec
 #print axioms FormLang.Stage2.TermCompact.History.hit
@@ -132,3 +159,9 @@ example (first second : Nat) : TwoGenerations first second := self_hosted first 
 #print axioms FormLang.Stage2.LinuxPort.execute
 #print axioms FormLang.Stage2.LinuxFile.read_refines
 #print axioms FormLang.Stage2.LinuxFile.publish_refines
+#print axioms FormLang.Stage2.ProofGate.Prepared.decide
+#print axioms FormLang.Stage2.HostedProof.execute
+#print axioms FormLang.Stage2.ProofGate.Port.Native.coverage
+#print axioms FormLang.Stage2.ProofGate.Toolchain.Checked.failure
+#print axioms FormLang.Stage2.ProofGate.Toolchain.Outcome.consumed
+#print axioms FormLang.Stage2.ProofGate.Toolchain.end_to_end
