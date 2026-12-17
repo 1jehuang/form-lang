@@ -1,0 +1,315 @@
+system
+# Standalone Linux x86-64 pack TICKS TRACE ARGC ENVC argv... env... (guest host)+
+machine .globl _start
+machine _start:
+machine mov (%rsp), %rdi
+machine lea 8(%rsp), %rsi
+machine call packMain
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Block SIGPIPE so broken output returns status 1.
+machine fk_0_blockPipe:
+machine push $4096
+machine mov %rsp, %rsi
+machine xor %edi, %edi
+machine xor %edx, %edx
+machine mov $8, %r10d
+machine mov $14, %eax
+machine syscall
+machine pop %rcx
+machine ret
+machine fk_2_pathStat:
+machine mov $4, %eax
+machine syscall
+machine ret
+machine fk_2_fileStat:
+machine mov $5, %eax
+machine syscall
+machine ret
+# O_RDONLY | O_NONBLOCK | O_NOCTTY
+machine fk_1_openInput:
+machine mov $2304, %esi
+machine mov $2, %eax
+machine syscall
+machine ret
+machine fk_1_finishFd:
+machine mov $3, %eax
+machine syscall
+machine ret
+machine fk_3_readInput:
+machine xor %eax, %eax
+machine syscall
+machine ret
+machine fk_3_writeOutput:
+machine mov $1, %eax
+machine syscall
+machine ret
+
+# Host-only sparse BSS. Reserved fields start zero. No output until all inputs fit.
+const CAP 1073741824
+space archive 1073741824
+space metadata 144
+space probe 1
+string invalid "pack: invalid arguments or input file"
+string failed "pack: output failed"
+
+proc complain msg
+local p c n
+p = msg
+scan:
+c = load8 p
+if c == 0 goto report
+p = p + 1
+goto scan
+report:
+n = p - msg
+call writeOutput 2 msg n
+p = addr probe
+store8 p 10
+call writeOutput 2 p 1
+return 1
+end
+
+# All numeric switches are at most 360000. Return an out-of-range sentinel.
+proc decimalArg slot
+local p c n
+p = load64 slot
+n = 0
+digit:
+c = load8 p
+if c < 48 goto bad
+if c > 57 goto bad
+c = c - 48
+n = n * 10
+n = n + c
+if n > 360000 goto bad
+p = p + 1
+c = load8 p
+if c != 0 goto digit
+return n
+bad:
+return 360001
+end
+
+proc validPath p
+local c first len
+c = load8 p
+if c != 47 goto bad
+segment:
+p = p + 1
+first = p
+scan:
+c = load8 p
+if c == 0 goto checkPart
+if c == 47 goto checkPart
+p = p + 1
+goto scan
+checkPart:
+len = p - first
+if len == 0 goto bad
+if len > 2 goto nextPart
+len = load8 first
+if len != 46 goto nextPart
+first = first + 1
+if first == p goto bad
+len = load8 first
+if len == 46 goto bad
+nextPart:
+if c != 0 goto segment
+return 1
+bad:
+return 0
+end
+
+proc sameName a b
+local x y
+compare:
+x = load8 a
+y = load8 b
+if x != y goto different
+if x == 0 goto equal
+a = a + 1
+b = b + 1
+goto compare
+equal:
+return 1
+different:
+return 0
+end
+
+proc appendZ p pos budget
+local base dst c
+base = addr archive
+copyByte:
+if pos >= CAP goto bad
+if budget == 0 goto bad
+budget = budget - 1
+dst = base + pos
+c = load8 p
+store8 dst c
+pos = pos + 1
+p = p + 1
+if c != 0 goto copyByte
+return pos
+bad:
+return 0
+end
+
+proc regular meta
+local mode
+mode = load32 meta 24
+mode = mode & 0xf000
+if mode != 0x8000 goto bad
+return 1
+bad:
+return 0
+end
+
+# Follow host symlinks, check type before open and again on the descriptor.
+proc appendFile host pos
+local meta fd rc size room dst left n
+meta = addr metadata
+rc = call pathStat host meta
+if rc != 0 goto bad
+rc = call regular meta
+if rc == 0 goto bad
+fd = call openInput host
+if fd > 2147483647 goto bad
+rc = call fileStat fd meta
+if rc != 0 goto abort
+rc = call regular meta
+if rc == 0 goto abort
+size = load64 meta 48
+room = CAP - pos
+if size > room goto abort
+left = size
+dst = addr archive
+dst = dst + pos
+readMore:
+if left == 0 goto eofCheck
+n = call readInput fd dst left
+if n == 0 goto abort
+if n > left goto abort
+left = left - n
+dst = dst + n
+goto readMore
+eofCheck:
+dst = addr probe
+n = call readInput fd dst 1
+if n != 0 goto abort
+rc = call finishFd fd
+if rc != 0 goto bad
+pos = pos + size
+return pos
+abort:
+call finishFd fd
+bad:
+return 0
+end
+
+proc packMain count args
+local ticks trace argc envc vectors pairs files slot base table records pos limit budget p rc prior name host after size left n msg
+rc = call blockPipe
+if rc != 0 goto outputError
+if count < 8 goto bad
+slot = args + 8
+ticks = call decimalArg slot
+if ticks == 0 goto bad
+if ticks > 360000 goto bad
+slot = slot + 8
+trace = call decimalArg slot
+if trace > 1 goto bad
+slot = slot + 8
+argc = call decimalArg slot
+if argc == 0 goto bad
+if argc > 1024 goto bad
+slot = slot + 8
+envc = call decimalArg slot
+if envc > 1024 goto bad
+slot = slot + 8
+vectors = argc + envc
+pairs = count - 5
+pairs = pairs - vectors
+if pairs == 0 goto bad
+rc = pairs & 1
+if rc != 0 goto bad
+files = pairs / 2
+if files > 8192 goto bad
+base = addr archive
+store64 base 0x314942414d524f46
+store64 base files 16
+store64 base argc 24
+store64 base envc 32
+store64 base ticks 40
+store64 base trace 48
+table = base + 64
+records = vectors * 8
+records = records + table
+pos = files * 32
+pos = pos + records
+pos = pos - base
+limit = pos + 131072
+vectorLoop:
+if table == records goto fileLoop
+store64 table pos
+p = load64 slot
+budget = limit - pos
+pos = call appendZ p pos budget
+if pos == 0 goto bad
+slot = slot + 8
+table = table + 8
+goto vectorLoop
+fileLoop:
+if files == 0 goto emit
+name = load64 slot
+host = load64 slot 8
+rc = call validPath name
+if rc == 0 goto bad
+prior = records
+uniqueLoop:
+if prior == table goto bindFile
+p = load64 prior
+p = p + base
+rc = call sameName name p
+if rc != 0 goto bad
+prior = prior + 32
+goto uniqueLoop
+bindFile:
+store64 table pos
+pos = call appendZ name pos 4096
+if pos == 0 goto bad
+store64 table pos 8
+after = call appendFile host pos
+if after == 0 goto bad
+size = after - pos
+store64 table size 16
+pos = after
+slot = slot + 16
+table = table + 32
+files = files - 1
+goto fileLoop
+emit:
+store64 base pos 8
+left = pos
+writeMore:
+n = call writeOutput 1 base left
+if n == 0 goto outputError
+if n > left goto outputError
+base = base + n
+left = left - n
+if left != 0 goto writeMore
+rc = call finishFd 1
+if rc != 0 goto outputError
+return 0
+outputError:
+msg = addr failed
+rc = call complain msg
+return rc
+bad:
+msg = addr invalid
+rc = call complain msg
+return rc
+end
