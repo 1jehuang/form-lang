@@ -1,0 +1,510 @@
+system
+# Linux AMD64 launcher. The guest vectors only enter Pack, never execve.
+machine .globl _start
+machine _start:
+machine mov (%rsp), %rdi
+machine lea 8(%rsp), %rsi
+machine call runMain
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# syscall number last, four arguments (including wait4 and rt_sigaction).
+machine fk_5_runSys:
+machine mov %rcx, %r10
+machine mov %r8, %rax
+machine syscall
+machine ret
+
+string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] -- /guest/exe [args...]"
+string runError "form-kernel: cannot prepare or launch QEMU"
+string runBad "form-kernel: invalid arguments or bindings (see --help)"
+string runHelp "--help"
+string runEnd "--"
+string runDir "--dir"
+string runFile "--file"
+string runElf "--elf"
+string runTicks "--ticks"
+string runTrace "--trace"
+string runMemory "--memory"
+string runEnv "--env"
+string runTcg "--tcg"
+string runKvm "--kvm"
+string runPath "PATH=/usr/bin:/bin"
+string runLang "LANG=C"
+string runHome "HOME=/tmp"
+string runDefault "3000"
+string runZero "0"
+string runOne "1"
+string runSelf "/proc/self/exe"
+string runImage "form-kernel.elf"
+string runRam "form-initrd"
+string runFdPrefix "/proc/self/fd/"
+space runKernel 4128
+space runFd 48
+space runNumbers 128
+space runEnvironment 8192
+# 8192 explicit bindings, each a pointer into argv plus an ELF flag.
+space runBindings 131072
+# 5 header words, 2048 vector entries and 8192 pairs.
+space runPack 147496
+space runCommand 256
+space runSignals 32
+space runStatus 8
+
+# Write a decimal suffix backwards into 32 bytes. Optional trailing M.
+proc runNumber base n mib
+local p d
+p = base + 31
+store8 p 0
+if mib == 0 goto digit
+p = p - 1
+store8 p 77
+digit:
+d = n % 10
+d = d + 48
+p = p - 1
+store8 p d
+n = n / 10
+if n != 0 goto digit
+return p
+end
+
+proc runCopy dst src
+local c
+loop:
+c = load8 src
+store8 dst c
+if c == 0 goto done
+src = src + 1
+dst = dst + 1
+goto loop
+done:
+return dst
+end
+
+proc runSibling
+local path self n p last c image
+path = addr runKernel
+self = addr runSelf
+n = call runSys self path 4096 0 89
+if n >= 4096 goto bad
+c = load8 path
+if c != 47 goto bad
+last = path
+p = path
+loop:
+if n == 0 goto done
+c = load8 p
+p = p + 1
+n = n - 1
+if c != 47 goto loop
+last = p
+goto loop
+done:
+image = addr runImage
+call runCopy last image
+p = path
+scan:
+c = load8 p
+if c == 44 goto bad
+if c == 0 goto ok
+p = p + 1
+goto scan
+ok:
+return path
+bad:
+return 0
+end
+
+# Validate a shell-style identifier, then replace an existing key in place.
+proc runPutEnv count item
+local p c slot i a b
+p = item
+check:
+c = load8 p
+if c == 61 goto equals
+if c == 95 goto next
+if c < 48 goto bad
+if c > 57 goto letter
+if p == item goto bad
+goto next
+letter:
+c = c | 32
+if c < 97 goto bad
+if c > 122 goto bad
+next:
+p = p + 1
+goto check
+equals:
+if p == item goto bad
+slot = addr runEnvironment
+i = 0
+find:
+if i == count goto append
+a = load64 slot
+b = item
+compare:
+c = load8 a
+p = load8 b
+if c != p goto advance
+if c == 61 goto put
+a = a + 1
+b = b + 1
+goto compare
+advance:
+i = i + 1
+slot = slot + 8
+goto find
+append:
+if count >= 1024 goto bad
+count = count + 1
+put:
+store64 slot item
+return count
+bad:
+return 0
+end
+
+proc runResolve exe count table
+local p guest host elf found rc
+rc = call validPath exe
+if rc == 0 goto bad
+found = 0
+p = addr runBindings
+loop:
+if count == 0 goto auto
+host = load64 p
+elf = load64 p 8
+guest = load64 host
+host = load64 host 8
+rc = call bindFile guest host elf
+if rc == 0 goto bad
+rc = call sameName guest exe
+found = found | rc
+p = p + 16
+count = count - 1
+goto loop
+auto:
+if found != 0 goto finish
+rc = call bindFile exe exe 1
+if rc == 0 goto bad
+finish:
+rc = call bindFinish table
+if rc > 8192 goto bad
+return rc
+bad:
+return 0
+end
+
+proc runMain count args
+local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base n exe seen
+slot = args + 8
+if count != 2 goto init
+opt = load64 slot
+key = addr runHelp
+rc = call sameName opt key
+if rc == 0 goto bad
+key = addr runUsage
+call complain key
+return 0
+init:
+ticks = addr runDefault
+trace = addr runZero
+memory = 2048
+accel = 0
+seen = 0
+bindings = 0
+p = addr runEnvironment
+a = addr runPath
+store64 p a
+a = addr runLang
+store64 p a 8
+a = addr runHome
+store64 p a 16
+envc = 3
+count = count - 1
+parse:
+if count == 0 goto bad
+opt = load64 slot
+slot = slot + 8
+count = count - 1
+key = addr runEnd
+rc = call sameName opt key
+if rc != 0 goto program
+key = addr runTrace
+rc = call sameName opt key
+if rc != 0 goto tracing
+key = addr runTcg
+rc = call sameName opt key
+mode = 1
+if rc != 0 goto select
+key = addr runKvm
+rc = call sameName opt key
+mode = 2
+if rc != 0 goto select
+if count == 0 goto bad
+a = load64 slot
+key = addr runTicks
+rc = call sameName opt key
+if rc != 0 goto budget
+key = addr runMemory
+rc = call sameName opt key
+if rc != 0 goto ram
+key = addr runEnv
+rc = call sameName opt key
+if rc != 0 goto environment
+if count < 2 goto bad
+b = load64 slot 8
+rc = load8 a
+if rc == 0 goto bad
+rc = load8 b
+if rc == 0 goto bad
+key = addr runDir
+rc = call sameName opt key
+if rc != 0 goto directory
+key = addr runElf
+elf = call sameName opt key
+if elf != 0 goto file
+key = addr runFile
+rc = call sameName opt key
+if rc == 0 goto bad
+file:
+if bindings >= 8192 goto bad
+p = bindings * 16
+key = addr runBindings
+p = key + p
+store64 p slot
+store64 p elf 8
+bindings = bindings + 1
+goto pair
+directory:
+rc = call bindDir a b
+if rc == 0 goto bad
+pair:
+slot = slot + 8
+count = count - 1
+goto single
+tracing:
+trace = addr runOne
+goto parse
+select:
+if accel != 0 goto bad
+accel = mode
+goto parse
+budget:
+rc = seen & 1
+if rc != 0 goto bad
+seen = seen | 1
+rc = call decimalArg slot
+if rc == 0 goto bad
+if rc > 360000 goto bad
+ticks = a
+goto single
+ram:
+rc = seen & 2
+if rc != 0 goto bad
+seen = seen | 2
+memory = call decimalArg slot
+if memory < 128 goto bad
+if memory > 3072 goto bad
+goto single
+environment:
+envc = call runPutEnv envc a
+if envc == 0 goto bad
+single:
+slot = slot + 8
+count = count - 1
+goto parse
+program:
+if count == 0 goto bad
+if count > 1024 goto bad
+exe = load64 slot
+base = addr runPack
+store64 base ticks 8
+store64 base trace 16
+numbers = addr runNumbers
+p = call runNumber numbers count 0
+store64 base p 24
+numbers = numbers + 32
+p = call runNumber numbers envc 0
+store64 base p 32
+table = base + 40
+argsLeft = count
+copyArgs:
+p = load64 slot
+store64 table p
+slot = slot + 8
+table = table + 8
+argsLeft = argsLeft - 1
+if argsLeft != 0 goto copyArgs
+slot = addr runEnvironment
+copyEnv:
+p = load64 slot
+store64 table p
+slot = slot + 8
+table = table + 8
+envc = envc - 1
+if envc != 0 goto copyEnv
+n = call runResolve exe bindings table
+if n == 0 goto bad
+count = table - base
+count = count / 8
+n = n * 2
+count = count + n
+rc = call runLaunch count base accel memory
+return rc
+bad:
+key = addr runBad
+rc = call complain key
+return rc
+end
+
+string runSoft "tcg"
+string runMax "max"
+string runHard "kvm"
+string runHost "host"
+string runQ0 "/usr/bin/qemu-system-x86_64"
+string runQ1 "-no-user-config"
+string runQ2 "-nodefaults"
+string runQ3 "-accel"
+string runQ5 "-cpu"
+string runQ7 "-m"
+string runQ9 "-display"
+string runQ10 "none"
+string runQ11 "-serial"
+string runQ12 "stdio"
+string runQ13 "-monitor"
+string runQ15 "-net"
+string runQ17 "-no-reboot"
+string runQ18 "-device"
+string runQ19 "isa-debug-exit,iobase=0xf4,iosize=4"
+string runQ20 "-kernel"
+string runQ22 "-initrd"
+
+proc runBuild accel memory kernel fd
+local cmd p acc cpu mem initrd digits
+acc = addr runSoft
+cpu = addr runMax
+if accel != 2 goto build
+acc = addr runHard
+cpu = addr runHost
+build:
+digits = addr runNumbers
+digits = digits + 64
+mem = call runNumber digits memory 1
+digits = digits + 32
+digits = call runNumber digits fd 0
+initrd = addr runFd
+p = addr runFdPrefix
+p = call runCopy initrd p
+call runCopy p digits
+cmd = addr runCommand
+p = addr runQ0
+store64 cmd p 0
+p = addr runQ1
+store64 cmd p 8
+p = addr runQ2
+store64 cmd p 16
+p = addr runQ3
+store64 cmd p 24
+store64 cmd acc 32
+p = addr runQ5
+store64 cmd p 40
+store64 cmd cpu 48
+p = addr runQ7
+store64 cmd p 56
+store64 cmd mem 64
+p = addr runQ9
+store64 cmd p 72
+p = addr runQ10
+store64 cmd p 80
+p = addr runQ11
+store64 cmd p 88
+p = addr runQ12
+store64 cmd p 96
+p = addr runQ13
+store64 cmd p 104
+p = addr runQ10
+store64 cmd p 112
+p = addr runQ15
+store64 cmd p 120
+p = addr runQ10
+store64 cmd p 128
+p = addr runQ17
+store64 cmd p 136
+p = addr runQ18
+store64 cmd p 144
+p = addr runQ19
+store64 cmd p 152
+p = addr runQ20
+store64 cmd p 160
+store64 cmd kernel 168
+p = addr runQ22
+store64 cmd p 176
+store64 cmd initrd 184
+store64 cmd 0 192
+return cmd
+end
+
+proc runLaunch count base accel memory
+local kernel fd saved rc result p cmd pid status code signals
+kernel = call runSibling
+if kernel == 0 goto fail
+# close_range: do not carry unrelated descriptors into the emulator.
+rc = call runSys 3 4294967295 0 0 436
+if rc != 0 goto fail
+saved = call runSys 1 0 0 0 32
+if saved != 3 goto fail
+p = addr runRam
+fd = call runSys p 0 0 0 319
+if fd != 4 goto fail
+rc = call runSys fd 1 0 0 33
+if rc != 1 goto fail
+result = call packMain count base
+rc = call runSys saved 1 0 0 33
+if rc != 1 goto fail
+rc = call runSys saved 0 0 0 3
+if rc != 0 goto fail
+if result != 0 goto failedPack
+rc = call runSys fd 0 0 0 8
+if rc != 0 goto fail
+cmd = call runBuild accel memory kernel fd
+pid = call runSys 0 0 0 0 57
+if pid == 0 goto child
+if pid > 2147483647 goto fail
+status = addr runStatus
+wait:
+rc = call runSys pid status 0 0 61
+if rc == 0xfffffffffffffffc goto wait
+if rc != pid goto fail
+code = load32 status
+rc = code & 255
+if rc != 0 goto fail
+code = code >> 8
+if code < 3 goto fail
+rc = code & 1
+if rc == 0 goto fail
+code = code - 3
+code = code / 2
+return code
+child:
+# Reset ignored SIGPIPE and clear the signal mask including Pack's block.
+signals = addr runSignals
+rc = call runSys 13 signals 0 8 13
+if rc != 0 goto childFail
+rc = call runSys 2 signals 0 8 14
+if rc != 0 goto childFail
+p = load64 cmd
+call runSys p cmd 0 0 59
+childFail:
+# Even failure status, never a debug-exit encoding.
+return 126
+failedPack:
+return 1
+fail:
+p = addr runError
+rc = call complain p
+return rc
+end
