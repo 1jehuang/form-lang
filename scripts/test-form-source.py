@@ -255,6 +255,55 @@ def first : forall (A : Type) (x y : A), A := fun (A : Type) (x y : A) => x
                 'proc f\na:\nreturn 1\nend\nproc g\ngoto a\nend'):
         native(system + bad + '\n', '--assembly', error='invalid system')
 
+    for keyword in ('layout', 'structure', 'inductive'):
+        check(f'theorem foo (P : Prop) ({keyword} : P -> P) (h : P) : P :=\n  {keyword} h')
+
+    chain = ('theorem chain (P Q R : Prop) (f : Q -> R) (g : P -> Q) : Q -> P -> R := by\n'
+             '  intro (q : Q); intro (x : P); apply f; apply g;\n'
+             '  let y : P := x; have h : P := y; exact h\n')
+    check(chain)
+    check(chain.replace(':= y', ':= f'), 'chain failed type checking')
+    script_error = 'invalid or excessive structured proof script'
+    check(chain + '  ; exact x', script_error)
+    identity = 'theorem keep (P Q : Prop) (h : P) : P := by assumption'
+    check(identity)
+    check(identity.replace(': P :=', ': Q :='), script_error)
+
+    # Independent byte expectations include internal padding and tail rounding.
+    layout = 'layout Packet where tag : 1; data : 8; tail : 2\n'
+    offsets = ('def Offset : Type2 := forall (X : Type1), (X -> X) -> X -> X\n'
+               'def At (a b : Offset) : Prop := forall (P : Offset -> Prop), P b -> P a\n'
+               'theorem same (o : Offset) : At o o := by intro (P : Offset -> Prop); intro (h : P o); exact h\n'
+               'theorem dataAt : At Packet_data 8 := same 8\n'
+               'theorem sizeAt : At Packet_size 24 := same 24\n')
+    (tmp/'Packet.form').write_text(layout)
+    check('import Packet\n' + offsets, imported=4)  # three fields and size
+    check(layout + offsets.replace('Packet_data 8', 'Packet_data 1'), 'dataAt failed')
+    access = ('system\nproc touch p\nlocal z\nz = load64 p Packet_data\n'
+              'store16 p z Packet_tail\nreturn z\nend\n')
+    asm = native('import Packet\n' + access + offsets, '--assembly')
+    assert asm == native(access + layout + offsets, '--assembly')
+    assert b'movq 8(%rax),%rax\n' in asm and b'movw %cx,16(%rax)\n' in asm, asm
+
+    def flow(body, error=None):
+        native('system\nproc path x\nlocal z\n' + body + 'return z\nend\n',
+               '--assembly', error=error)
+
+    missing = 'system local may be read before assignment'
+    join = 'if x == 0 goto right\nz = 1\ngoto done\nright:\nz = 2\ndone:\n'
+    flow(join)
+    for assignment in ('z = 1\n', 'z = 2\n'):
+        flow(join.replace(assignment, ''), 'return z\n' + missing)
+    loop = 'loop:\nif x == 0 goto done\nz = x\nx = x - 1\ngoto loop\ndone:\n'
+    flow('z = 0\n' + loop)
+    flow(loop, missing)  # zero iterations
+    flow('z = z + 1\n', missing)
+    flow('goto done\nz = 1\ndone:\n', missing)
+    boundary = 'invalid system declaration, label or procedure boundary'
+    flow('goto missing\nz = 1\n', boundary)
+    native(system + 'return z\n', '--assembly', error=boundary)
+    print('PASS: structured scripts, imported layout proofs and SysV offsets, CFG initialization')
+
     obj = ('--object', 'leaf', '--return', '26')
     leaf = 'L 26 7\n'
     direct = native(leaf, *obj)
