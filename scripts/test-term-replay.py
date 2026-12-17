@@ -274,7 +274,7 @@ def migrated(work):
 
 def hosted(work, modules):
     importers = [p for p in sorted(SYSTEM.glob('*.form'))
-                 if re.search(rb'(?m)^[ \t]*import[ \t]+(?:Frame|Permissions|Samples|Deferred|Views|Virtual|WireTags|WireLaws)[ \t]*(?:#.*)?\r?$',
+                 if re.search(rb'(?m)^[ \t]*import[ \t]+(?:Frame|Permissions|Samples|Deferred|Views|Virtual|WireTags|WireLaws|BurstLaw)[ \t]*(?:#.*)?\r?$',
                               native.sibling(p, native.MAX_TEXT))]
     if not importers:
         raise ValueError('missing system Frame importers')
@@ -373,7 +373,71 @@ def check(work, cases, exit_code):
         raise AssertionError(f'expected exit {exit_code}, got {result.returncode}')
 
 
+def level_controls(work):
+    """Bypass the surface parser; compare the RV64 checker and a fresh Lean kernel."""
+    checker = native.kernel('term', COMPILER, work)
+    u, v, w, z = [(0, i) for i in range(1056, 1060)]
+    succ, join, imax, sort = [(0, i) for i in range(1060, 1064)]
+    op, pi, lam, commit = (3, 0), (4, 0), (5, 0), (7, 0)
+    one = (1, 1)
+
+    # (A : Sort u) (B : Sort v) : Sort (imax u v) := A -> B.  Replacing
+    # imax by max disagrees when v=0 and u>0, despite agreeing for all v>0.
+    def arrow(level):
+        return raw(u, sort, op, v, sort, op, u, v, level, sort, pi, pi,
+                   u, sort, op, v, sort, op, (1, 2), op, (1, 2), pi, lam, lam, commit)
+
+    def lift(left, right):
+        return raw(*left, sort, op, *right, sort, pi, *left, sort, op, one, lam, commit)
+
+    # Requiring all levels to be <=31, or testing only small instantiations,
+    # would accept the last incorrect conversion (u can exceed 31).
+    positive = [arrow(imax), lift([u, v, join, succ], [v, succ, u, succ, join]),
+                lift([u, v, w, join, join], [u, v, join, w, join]),
+                lift([z, (0, 1024), imax], [(0, 1024)]),
+                lift([u]*64 + [join]*63, [u]), lift([u]+[u, join]*127, [u]),
+                lift([u]+[succ]*211, [u]+[succ]*211)]
+    ill_typed = [arrow(join), lift([u, v, imax], [v, u, imax]),
+                 lift([w, z, join], [w]), lift([u, (0, 1055), join], [(0, 1055)])]
+    good = [(data, 'ok 1 0', []) for data in positive]
+    bad = [(data, 'reject 1 kernel', []) for data in ill_typed]
+    # Start with a valid definition. Malformed level groups cannot cross an
+    # instruction boundary, retain a stale level, or publish another declaration.
+    unit = [(0, 1), (0, 0), commit]
+    for reason, tail in [('sort', [sort]), ('sort', [w, z, sort]),
+                         ('level successor', [succ]), ('binary level', [v, imax]),
+                         ('binary level', [join]), ('unfinished level', [u]),
+                         ('interrupted level', [u, one]), ('interrupted level', [u, (0, 0)]),
+                         ('level stack', [z]*65), ('level size', [u] + [succ]*255 + [sort]),
+                         ('opcode', [(10, 0)]), ('universe', [(0, 1064)])]:
+        bad.append((raw(*unit, *tail), f'reject 2 {reason}', []))
+    for i, (frame, expected, _) in enumerate(good + bad):
+        _, index, verdict = native.stage(checker, frame, None, 1, large=True)
+        if (index, verdict) != (int(expected.split()[1]), int(expected.startswith('ok'))):
+            raise AssertionError(('RV64 level control', i, expected, index, verdict))
+    # A 214th distinct symbolic row table exceeds the native arena.  Keep
+    # this resource limit separate from conversion in the reference kernel.
+    for count in (212, 254):
+        levels = [u] + [succ]*count
+        _, index, verdict = native.stage(checker, lift(levels, levels), None, 1, large=True)
+        if (index, verdict) != (1, 0):
+            raise AssertionError(('unbounded native universe interning', count))
+    # A genuine conversion difference, not a successful Lean replay. For
+    # w=0 both sides are zero; otherwise both are max(u,v,w). The pinned
+    # kernel does not identify these two nested imax expressions.
+    nested = lift([u, v, w, imax, imax], [u, v, join, w, imax])
+    _, index, verdict = native.stage(checker, nested, None, 1, large=True)
+    if (index, verdict) != (1, 1):
+        raise AssertionError('lost nested imax normalization')
+    check(work, good, 0)
+    check(work, bad, 1)
+    check(work, [(nested, 'reject 1 kernel', [])], 1)
+    print('DIFFERENCE: nested imax reassociation accepted by Form, not definitional in Lean')
+    print(f'PASS: {len(good)} raw universe conversions and {len(bad)} rejections on RV64 and Lean')
+
+
 def test(work):
+    level_controls(work)
     modules = inventory()
     hosted(work, modules)
     cases, covered = [], set()
