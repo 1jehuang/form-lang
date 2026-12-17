@@ -137,6 +137,11 @@ if key == 3534730327660 goto product
 if key == 1686254 goto abstraction
 if key == 169654256 goto prop
 if key == 178157669 goto type_kw
+# Sort remains an identifier unless immediately followed by an opening brace.
+if key != 175896948 goto type_suffix
+if ch != 123 goto emit_token
+width = 0
+goto universe
 type_suffix:
 if n < 5 goto emit_token
 if [start] != 84 goto emit_token
@@ -186,9 +191,120 @@ tag = 2
 val = 0
 goto emit_token
 type_kw:
+if ch == 123 goto universe_type
 tag = 2
 val = 1
 goto emit_token
+# Lex a whole level directly into postfix token triples (action + 10,
+# argument, spacing). Each triple consumes at least one source byte,
+# including the implicit Type successor and the closing Sort action.
+# Reuse the later reflection bit bank for pending operators. A negative
+# phase is unnecessary: 13/14 await a comma, 23/24 await a close.
+universe_type:
+width = 1
+universe:
+pc = pc + 1
+slot = 5000
+base = 0
+n = 0
+level_read:
+if pc >= 524288 + budget goto invalid
+ch = [pc]
+pc = pc + 1
+if ch == 115 goto level_succ
+if ch == 105 goto level_imax
+if ch == 109 goto level_max
+tag = 11
+val = ch - 117
+if ch == 117 goto level_leaf
+if ch == 118 goto level_leaf
+if ch == 119 goto level_leaf
+val = 3
+if ch == 122 goto level_leaf
+if ch < 48 goto invalid
+if ch > 57 goto invalid
+tag = 10
+val = ch - 48
+ch = [pc]
+if ch < 48 goto level_leaf
+if ch > 57 goto level_leaf
+if val == 0 goto invalid
+tmp = val + val
+tmp = tmp + tmp
+tmp = tmp + tmp
+val = tmp + val + val + ch - 48
+if val > 31 goto invalid
+pc = pc + 1
+level_leaf:
+base = base + 1
+if base > 64 goto invalid
+goto level_write
+level_succ:
+if pc + 4 > 524288 + budget goto invalid
+if [pc] != 117 goto invalid
+if [pc + 1] != 99 goto invalid
+if [pc + 2] != 99 goto invalid
+pc = pc + 3
+tag = 12
+goto level_open
+level_imax:
+if pc >= 524288 + budget goto invalid
+if [pc] != 109 goto invalid
+pc = pc + 1
+tag = 14
+goto level_ax
+level_max:
+tag = 13
+level_ax:
+if pc + 3 > 524288 + budget goto invalid
+if [pc] != 97 goto invalid
+if [pc + 1] != 120 goto invalid
+pc = pc + 2
+level_open:
+if [pc] != 40 goto invalid
+if slot >= 5064 goto invalid
+[slot] = tag
+slot = slot + 1
+pc = pc + 1
+goto level_read
+level_operator:
+val = 0
+level_write:
+n = n + 1
+if n >= 256 goto invalid
+[tok] = tag + 10
+[tok + 1] = val
+[tok + 2] = spaced
+spaced = 0
+tok = tok + 3
+if pc >= 524288 + budget goto invalid
+if slot == 5000 goto level_end
+tag = [slot - 1]
+if tag == 12 goto level_close
+if tag > 14 goto level_binary
+if [pc] != 44 goto invalid
+[slot - 1] = tag + 10
+pc = pc + 1
+goto level_read
+level_binary:
+tag = tag - 10
+base = base - 1
+level_close:
+if [pc] != 41 goto invalid
+pc = pc + 1
+slot = slot - 1
+goto level_operator
+level_end:
+if [pc] != 125 goto invalid
+if base != 1 goto invalid
+if width == 0 goto level_sort
+width = 0
+tag = 12
+goto level_operator
+level_sort:
+tag = 25
+val = 0
+goto punctuation
 # Decimal Count. Bound each prefix before reading another digit.
 decimal:
 if pc >= 524288 + budget goto invalid
@@ -522,6 +638,8 @@ atom:
 if n >= budget goto invalid
 if [tok] == 13 goto count_atom
 if [tok] == 40 goto paren
+if [tok] == 20 goto symbolic
+if [tok] == 21 goto symbolic
 if [tok] == 2 goto sort
 if [tok] == 12 goto reflect
 if [tok] != 1 goto invalid
@@ -545,6 +663,18 @@ tag = 2
 val = [val + 3]
 if val == 0 goto unknown
 goto write_atom
+# Only the level lexer creates these runs. Replay lifts op 1 alone.
+symbolic:
+if n >= budget goto invalid
+tag = [tok] - 10
+[out] = tag
+[out + 1] = [tok + 1]
+out = out + 2
+n = n + 1
+tok = tok + 3
+if tag != 15 goto symbolic
+tmp = 0
+goto after_atom
 sort:
 tag = 0
 val = [tok + 1]
@@ -589,6 +719,8 @@ if n > budget goto invalid
 if peak > 1536 goto deep
 if [tok + 2] == 0 goto returned
 if [tok] == 1 goto another
+if [tok] == 20 goto another
+if [tok] == 21 goto another
 if [tok] == 2 goto another
 if [tok] == 12 goto another
 if [tok] == 13 goto another
