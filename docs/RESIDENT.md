@@ -662,6 +662,42 @@ The linked fixture tests two clean misses, selection at step 56, a line
 error returning at 35, and a missing, disabled or wrong-vector second
 wake blocking at step 19, all relative to entry into the mask reader.
 
+### Which reviewed job paid for an actual publication?
+
+[Conform.execute](../FormLang/Architecture/ServiceResidentConform.lean)
+checks a private starting snapshot and an approved exchange schedule.
+The resulting forecast is fixed **before** choosing the device tapes and
+controller inputs. For a run that reaches the first scheduler CALL,
+[compare](../FormLang/Architecture/ServiceResidentConformCheck.lean)
+the forecast input with the actual receive data up to the smaller of the
+forecast length and the absolute RX cursor. Status polls do not advance
+that cursor. A failed comparison has a [first differing byte](../FormLang/Architecture/ServiceResidentConformMismatch.lean).
+A passing comparison makes no assertion about unread bytes.
+
+The [report](../FormLang/Architecture/ServiceResidentConformReport.lean)
+recovers the header and the exact issued prefix of the forecast, including
+response, serial and post-debit account. This covers a final publication
+even if its transmission or ACK fails. It does not count unissued jobs.
+[Each row](../FormLang/Architecture/ServiceResidentConformAuthorization.lean)
+uses the grant at its owner's occurrence number, so repeated submissions
+need no unique owner or unique payload. The same job fixes the selected
+account, charged and published RAM values, price, ticket and cancellation
+or guest reclaim. All 16 [pre-dispatch balances](../FormLang/Architecture/ServiceResidentConformPrefixes.lean)
+reflect just the issued prefix; [other slots](../FormLang/Architecture/ServiceResidentConformForeign.lean)
+are unchanged at publication.
+
+A successful exit gives equality of the complete received bytes, sent
+bytes and publication history. All 16 reviewed final balances are read
+**before** scrub. Both exit statuses retain the CPU and RAM erasure result.
+Approval alone neither guarantees successful delivery nor authenticates a
+caller, a clock, a counter or durable storage. The proof is for the fixed
+64-bit projection, not C or hardware reachability.
+
+The linked mixed-owner fixture checks the stream predictor against actual
+publication and ACK cuts, flips header, mask, packet and ACK bytes, and
+checks shifted, truncated and unread suffix cases. This exercises byte
+comparison; it does not present the synthetic packets as paid approvals.
+
 ## Cleanup and isolation
 
 [Linked cleanup](../FormLang/Architecture/ServiceResidentScrub.lean) uses
