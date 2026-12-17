@@ -869,6 +869,32 @@ reads. It retains the [registers](../FormLang/Architecture/ServiceResidentPermit
 [account bank and cursors](../FormLang/Architecture/ServiceResidentPermitState.lean)
 needed for intake. This is not a physical latency bound.
 
+### Refilling the next batch without a reset
+
+For a drained [dispatch occurrence](../FormLang/Architecture/ServiceResidentRefill.lean),
+the live publication clock now continues to the next scheduler CALL or
+through teardown. [Reaching the CALL](../FormLang/Architecture/ServiceResidentRefillOffer.lean)
+is equivalent to finishing NEXT, reading an authorized nonzero mask and
+accepting its packet frames at the original tape offsets. STOP cannot
+enter the packet reader. The [first selection](../FormLang/Architecture/ServiceResidentRefillPick.lean)
+starts after the last served owner and wraps within 16 probes. The bank,
+sequence, timer and scheduler position come from the returned CPU, not a
+new installation. Framing alone does not guarantee that a request will
+be funded or that its successor sequence will fit.
+
+[Every defined cut](../FormLang/Architecture/ServiceResidentRefillPrefix.lean)
+can be replayed on tapes that agree only over the consumed intervals.
+Intake may overwrite previous packet slots; it keeps the execution stage
+clear and the accounts intact. A scrub snapshot denotes its frozen input,
+with ordered stores describing the live RAM. On the packet side of the
+permission check, at most 4,320 data bytes and 4,320,000,000 status samples
+are read. [Within 34,560,090,532 projected instructions](../FormLang/Architecture/ServiceResidentRefillBound.lean)
+the reader reaches the CALL or finishes failure cleanup. That bound starts
+**after** the mask check, not at publication: the low byte may still wait
+forever. From publication, a successful CALL takes at least [1,421 steps](../FormLang/Architecture/ServiceResidentRefillTime.lean).
+These are fixed 64-bit projection results, not hardware times or a proof
+of continuous execution across arbitrary batches.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final

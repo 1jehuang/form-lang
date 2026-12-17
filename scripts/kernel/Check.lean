@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServiceResidentRenewClock
+import FormLang.Architecture.ServiceResidentRefillClock
 import FormLang.Architecture.ServiceResidentNotifyClock
 import FormLang.Architecture.ServiceResidentAdvanceClock
 import FormLang.Architecture.ServiceResidentRefusalRun
@@ -1242,6 +1242,62 @@ private def checkRenew (v : FormLang.Backend.X64.XSt) (ready data : Status) (t :
 
 #print axioms checkRenew
 
+-- Synthetic linked frame only. Row 15 still has the dirty fixture sentinel.
+open ServicePilotWirePoll (Status) in
+private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (prior : List UInt8) : IO Unit := do
+  -- Answer cleared only row 0. Mark row 15 free before starting the reply clock.
+  let v := ServiceResidentPacked.store v (0x11c100 + 15*271) 0
+  let tail : List UInt8 := [1,128,0,0,1,0,0x73]
+  let d : Status := fun i => if i < 40 then data i else tail[i-40]?.getD 0xff
+  let drive := fun st => Refill.drive v false st d (fun _ => none)
+  let some (.read (.active t)) := drive ready 1268 (Refill.latch (Notify.beginAt v 7 23 prior))
+    | throw (IO.userError "refill latch")
+  let sent := prior ++ (List.range 35).map (fun i => data (23+i)) ++ Notify.payload (v.m.mem 0x11b400)
+  let retained := fun (s : Enroll.S) => s.sent == sent && s.r15 == v.r 15 &&
+    [0x11b800,0x11b808,0x11b400,0x6001e0,0x117018].all fun a => s.base.m.mem a == v.m.mem a
+  require "refill permission" (t.pc == 0x11e4c0 && t.bp == 0x8001 && t.r15 == 0x8001 &&
+    t.reads == 73 && t.rx == 42 && retained t)
+  let last := 0x11c100 + 15*271
+  let flag := 0x600400 + 15*32
+  let byte := fun (s : Enroll.S) => Prime.image s.base.m.mem
+  let empty := fun (s : Enroll.S) => byte s 0x11c100 == 1 && byte s 0x11c101 == 0 &&
+    byte s 0x11c102 == 0 && s.base.m.mem 0x600400 == 1
+  let pending := fun (s : Enroll.S) => byte s last == 0 && s.base.m.mem flag == 0
+  for delay in [0,1] do
+    let run := drive (fun i => if delay == 1 && i == t.reads then 0x20 else ready i)
+    let cut := fun (s : Enroll.S) (n pc : Nat) => do
+      let some (.read (.active u)) := run n (.read (.active s)) | throw (IO.userError s!"refill to {pc}")
+      require s!"refill cut {pc}/{delay}" (u.pc == pc && retained u && empty u &&
+        u.reads == 78+delay && u.rx == 47)
+      pure u
+    let mov ← cut t (189+8*delay) 0x11e50d
+    require "refill before MOV" (pending mov && mov.ax.toUInt8 == 0x73 && byte mov (last+3) == 0xa5)
+    let bad := {mov with base := ServiceResidentPacked.store mov.base mov.pc 0xff}
+    require "refill fetch" (run 1 (.read (.active bad))).isNone
+    let tag ← cut mov 4 0x11e51e
+    require "refill payload" (pending tag && byte tag (last+3) == 0x73)
+    let gp ← cut tag 1 0x11e522
+    require "refill tag" (byte gp last == 1 && gp.base.m.mem flag == 0)
+    let call ← cut gp 9 0x11e54b
+    require "refill flag" (call.sp == t.sp && call.base.m.mem flag == 1)
+    let u ← cut call 1 0x11ec40
+    require "refill CALL" (u.sp == 0x11af88 && u.base.m.mem u.sp == 0x11e550 &&
+      u.di == 16 && u.si == 64 && u.base.r 14 == 0 && u.bp == 0x8001 &&
+      byte u last == 1 && byte u (last+1) == 1 && byte u (last+2) == 0 &&
+      byte u (last+3) == 0x73 && u.base.m.mem flag == 1 && (run 1 (.read (.active u))).isNone)
+  -- Error polling the high length byte of row 15, after publishing row 0.
+  let fail := drive (fun i => if i == 76 then 0x23 else ready i)
+  let intact := fun (s : Enroll.S) => empty s && pending s && s.reads == 77 && s.rx == 45 &&
+    s.sent == sent && byte s (last+1) == 1 && byte s (last+2) == 0xa5
+  let some (.read (.active r)) := fail (3+41+14*7+6+11+5) (.read (.active t))
+    | throw (IO.userError "refill late error")
+  require "refill failed read" (r.pc == 0x11e450 && retained r && intact r)
+  let some (.read (.scrub z w)) := fail 9 (.read (.active r)) | throw (IO.userError "refill return")
+  require "refill scrub entry" (z.pc == 0x1003da && w.pc == z.pc && z.sp == 0x11b020 &&
+    z.ax == 0 && intact z)
+
+#print axioms checkRefill
+
 -- Synthetic caller frame, fixed 64-bit sequential projection only. No reachability claim.
 open ServicePilotWirePoll (Status) in
 private def checkRefusal (v : FormLang.Backend.X64.XSt) (prior reply : List UInt8) : IO Unit := do
@@ -1275,6 +1331,7 @@ private def checkRefusal (v : FormLang.Backend.X64.XSt) (prior reply : List UInt
     require "NEXT reader" (t.pc == 0x11e428 && t.reads == 71 && t.rx == b.rx &&
       t.sent == b.sent ++ Notify.payload (v.m.mem 0x11b400) && (cycle ready 1 (.send t)).isNone)
     checkRenew v ready data t
+    checkRefill v ready data prior
     for i in [0,11] do
       let fail : Status := fun q => if q == 59+i then 0x23 else ready q
       let steps := 8 + 14*i + (if i < 4 then 0 else 1)
