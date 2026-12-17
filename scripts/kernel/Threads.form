@@ -1,0 +1,167 @@
+system
+# Standalone static guest. TLS blocks contain their own base at FS:0.
+space parentTLS 16
+space childTLS 16
+space childStack 32768
+space tidWord 4
+space gate 8
+space interval 16
+string passed "FORM THREADS PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call parentMain
+machine mov %rax, %rdi
+machine mov $231, %eax
+machine syscall
+machine ud2
+
+# Raw syscall with up to five arguments. Only clone returns on a new stack.
+machine fk_6_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine mov %r9, %r8
+machine cmp $56, %eax
+machine je spawnThread
+machine syscall
+machine ret
+machine spawnThread:
+machine syscall
+machine test %rax, %rax
+machine jz childStart
+machine ret
+machine childStart:
+machine call childMain
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Keep distinct per-thread integer and SSE values live over sched_yield.
+machine fk_1_checkYield:
+machine push %r12
+machine mov %rdi, %r12
+machine cvtsi2sdq %rdi, %xmm7
+machine mov $24, %eax
+machine syscall
+machine test %rax, %rax
+machine jne badState
+machine cmp %rdi, %r12
+machine jne badState
+# cmpq %fs:0, %rdi (segment colon not accepted in machine statements)
+machine .byte 0x64,0x48,0x3b,0x3c,0x25,0,0,0,0
+machine jne badState
+machine cvttsd2siq %xmm7, %rax
+machine cmp %rdi, %rax
+machine jne badState
+machine mov $1, %eax
+machine pop %r12
+machine ret
+machine badState:
+machine xor %eax, %eax
+machine pop %r12
+machine ret
+
+proc exercise tls
+local n ok
+n = 32
+again:
+ok = call checkYield tls
+if ok != 1 goto fail
+n = n - 1
+if n != 0 goto again
+return 1
+fail:
+return 0
+end
+
+proc childMain
+local tls word tid p timeout r
+tls = addr childTLS
+word = addr tidWord
+tid = call raw 186 0 0 0 0 0
+r = load32 word
+if r != tid goto fail
+r = call exercise tls
+if r != 1 goto fail
+p = addr gate
+timeout = addr interval
+r = call raw 202 p 0 0 timeout 0
+if r != 0 goto fail
+r = call checkYield tls
+if r != 1 goto fail
+store32 p tid 4
+return 0
+fail:
+return 1
+end
+
+proc parentMain
+local tls other stack word timeout tid p r n againErr
+tls = addr parentTLS
+other = addr childTLS
+store64 tls tls
+store64 other other
+r = call raw 158 0x1002 tls 0 0 0
+if r != 0 goto fail
+timeout = addr interval
+store64 timeout 2
+stack = addr childStack
+stack = stack + 32768
+word = addr tidWord
+# PARENT_SETTID and CHILD_CLEARTID share one word as in pthreads.
+tid = call raw 56 0x3d0f00 stack word word other
+if tid == 0 goto fail
+if tid > 0x7fffffff goto fail
+r = load32 word
+if r != tid goto fail
+r = call exercise tls
+if r != 1 goto fail
+# Require a real waiter. Retry early wakes without changing the predicate.
+p = addr gate
+n = 65536
+wakeLoop:
+r = call raw 202 p 1 1 0 0
+if r == 1 goto join
+if r != 0 goto fail
+r = load32 word
+if r != tid goto fail
+r = call checkYield tls
+if r != 1 goto fail
+n = n - 1
+if n != 0 goto wakeLoop
+goto fail
+join:
+# Shared FUTEX_WAIT, not PRIVATE. Exit can race the compare (EAGAIN).
+againErr = 0 -% 11
+n = 16
+retry:
+r = call raw 202 word 0 tid timeout 0
+if r == againErr goto inspect
+if r != 0 goto fail
+inspect:
+r = load32 word
+if r == 0 goto done
+if r != tid goto fail
+n = n - 1
+if n != 0 goto retry
+goto fail
+done:
+r = load32 p 4
+if r != tid goto fail
+r = call checkYield tls
+if r != 1 goto fail
+p = addr passed
+r = call raw 1 1 p 17 0 0
+if r != 17 goto fail
+store8 tls 10
+r = call raw 1 1 tls 1 0 0
+if r != 1 goto fail
+return 0
+fail:
+return 1
+end
