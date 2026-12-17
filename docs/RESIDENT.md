@@ -960,6 +960,43 @@ follows cleanup. The tests use synthetic guest-entry and return inputs;
 neither they nor these projected costs establish C reachability, physical
 memory isolation or a deadline in seconds.
 
+### Running the rest of a refilled batch
+
+[Circulate.atIndex](../FormLang/Architecture/ServiceResidentCirculate.lean)
+starts with the same boot and dispatch evidence as Resume. Once the live
+mask and packet reads reach CALL, [batch](../FormLang/Architecture/ServiceResidentCirculateBatch.lean)
+covers every scheduled reply until the first refusal, sequence exhaustion
+or the entry to the NEXT writer. It needs neither a successful ACK nor
+enough sequence numbers for the whole batch. Only a successful ACK
+[passes the CPU, bank and cursors](../FormLang/Architecture/ServiceResidentCirculateLink.lean)
+to another selection. No register or account table is reinstalled.
+
+[Reaching NEXT](../FormLang/Architecture/ServiceResidentCirculateComplete.lean)
+is equivalent to all of the following: the count plus the submitted
+length fits in 64 bits, the reply and ACK polls succeed, and the 17 ACK
+bytes for each entry match at the actual read cursor. The check says
+nothing about unread bytes or who sent them. A failed exchange retains
+the [published debit](../FormLang/Architecture/ServiceResidentCirculateDebit.lean);
+a failed sequence comparison produces no new reply or debit. Both failures
+lead to a scrubbed error OUT. The [per-owner result](../FormLang/Architecture/ServiceResidentCirculateIsolate.lean)
+compares responses and balances at arbitrary publication prefixes given
+equal starting credit and equal frames for that owner. It does not hide
+the global sequence, schedule, timing or traffic.
+
+[Every bill cut](../FormLang/Architecture/ServiceResidentCirculateAll.lean)
+identifies the relevant selector, admission, service, response, wire or
+terminal interval. Guest units are offsets within a certified reference
+invocation. During teardown the view retains the scrub input; the store
+trace describes the changing RAM. With `N` published rows, the
+[projected charge](../FormLang/Architecture/ServiceResidentCirculatePrice.lean)
+from CALL is at most `416031300 * N + 20835`. This counts at most one
+terminal allowance. Including packet intake, the [16-slot bound](../FormLang/Architecture/ServiceResidentCirculateBudget.lean)
+is 41,216,552,090. Neither bound includes the preceding mask wait or the
+NEXT writer. The linked two-owner test continues from slot 15 to slot 0
+and checks publication, clearing, matching and mismatched ACKs, a changed
+instruction and the final selector miss. These are checks of the fixed
+64-bit projection, not a hardware deadline or a C reachability result.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
