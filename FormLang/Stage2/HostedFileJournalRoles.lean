@@ -339,4 +339,102 @@ theorem random_order (post : Post m rd wr t es) (prep : HostPath.prepare m = som
     · rw [random.bytes_eq]; rfl
     · rw [random.bytes_eq]; exact stored
 
+variable {left right : List Event} {fd : Nat}
+
+/-- Creation, if attempted, is the first mutation. No later part of the
+journal can supply another create even when all return words coincide. -/
+theorem create_first (post : Post m rd wr t es) (prep : HostPath.prepare m = some (a,bs))
+    (mode : m 50000 = 3) (pos : es = left ++ e :: right) (hit : packet e = some (.create p fd)) :
+    creating wr.opening = true ∧ p = wr.opening.directory.rc ∧ fd = wr.opening.create.rc ∧
+      left.filterMap packet = [] := by
+  have mem : e ∈ es := pos.symm ▸ List.mem_append_right _ (.head _)
+  have tried := List.mem_filterMap.mpr ⟨_,mem,hit⟩
+  have hist := (packets post.records).trans (script_eq prep mode)
+  simp [hist,script] at tried
+  obtain ⟨created,rfl,rfl⟩ := tried
+  refine ⟨created,rfl,rfl,?_⟩
+  cases earlier : left.filterMap packet with
+  | nil => rfl
+  | cons x xs =>
+    simp only [pos,List.filterMap_append,earlier,List.filterMap_cons,hit,List.cons_append,
+      script,created,ite_true,List.nil_append] at hist
+    have later : Mutation.create wr.opening.directory.rc wr.opening.create.rc ∈ xs ++
+        .create wr.opening.directory.rc wr.opening.create.rc :: right.filterMap packet :=
+      List.mem_append_right _ (.head _)
+    rw [(List.cons.inj hist).2] at later
+    simp at later
+
+theorem create_unique {left' right' : List Event} {e' : Event} {p' fd' : Nat}
+    (post : Post m rd wr t es) (prep : HostPath.prepare m = some (a,bs)) (mode : m 50000 = 3)
+    (pos : es = left ++ e :: right) (hit : packet e = some (.create p fd))
+    (pos' : es = left' ++ e' :: right') (hit' : packet e' = some (.create p' fd')) :
+    left = left' ∧ e = e' ∧ right = right' := by
+  have eq := pos.symm.trans pos'
+  suffices same : left = left' by
+    rw [same] at eq
+    exact ⟨same,List.cons.inj (List.append_cancel_left eq)⟩
+  rcases List.append_eq_append_iff.mp eq with ⟨xs,h,k⟩ | ⟨xs,h,k⟩
+  · cases xs with
+    | nil => simp [h]
+    | cons _ _ =>
+      have early : e ∈ left' := by rw [h,(List.cons.inj k).1]; simp
+      have bad := List.mem_filterMap.mpr ⟨_,early,hit⟩
+      rw [(create_first post prep mode pos' hit').2.2.2] at bad
+      contradiction
+  · cases xs with
+    | nil => simp [h]
+    | cons _ _ =>
+      have early : e' ∈ left := by rw [h,(List.cons.inj k).1]; simp
+      have bad := List.mem_filterMap.mpr ⟨_,early,hit'⟩
+      rw [(create_first post prep mode pos hit).2.2.2] at bad
+      contradiction
+
+/-- At this very create occurrence, recover the parent and prior lookup,
+then the full getrandom response and the two transfers immediately before
+the create. The create may fail, and its reply is not needed to name it. -/
+theorem random_before_create (post : Post m rd wr t es) (prep : HostPath.prepare m = some (a,bs))
+    (mode : m 50000 = 3) (pos : es = left ++ e :: right) (hit : packet e = some (.create p fd)) :
+    ∃ pre dir prior gap rnd unpack pack, left = pre ++ dir :: prior :: (gap ++ [rnd,unpack,pack]) ∧
+      NamingAt wr.opening pre dir prior gap rnd ∧ StageNameAt a wr.opening rnd unpack pack e ∧
+      dir.after 9987 = p ∧ e.after 9987 = fd := by
+  obtain ⟨created,rfl,rfl,_⟩ := create_first post prep mode pos hit
+  obtain ⟨named,full⟩ := Bool.and_eq_true_iff.mp created
+  obtain ⟨pre,dir,prior,gap,rnd,_,layout,naming,_,reach⟩ := random_order post prep mode named
+  obtain ⟨unpack,pack,other,rest,rfl,name⟩ := reach (naming.random.result.trans (beq_iff_eq.mp full))
+  have split : es = (pre ++ dir :: prior :: (gap ++ [rnd,unpack,pack])) ++ other :: rest := by
+    simpa only [List.append_assoc,List.cons_append,List.nil_append] using layout
+  obtain ⟨same,rfl,_⟩ := create_unique post prep mode pos hit split name.create.packet
+  exact ⟨pre,dir,prior,gap,rnd,unpack,pack,same,naming,name,naming.directory.result,name.create.result⟩
+
+/-- The sibling's 32 lowercase hex digits retain all sixteen observed bytes,
+including leading zeros. Nothing here promises a fresh or unoccupied name. -/
+theorem StageNameAt.suffix {o : OpenReplies} {rnd unpack pack : Event}
+    (h : StageNameAt a o rnd unpack pack e) :
+    let seed := bytes rnd.after 55000 16
+    let suffix := HostPath.hex seed
+    HostPath.key (Write.stage a o) = HostFile.sibling (HostPath.key a.name) (HostPath.key suffix) ∧
+      suffix.length = 32 ∧ (∀ b ∈ suffix, HostPath.LowerHex b) ∧ HostPath.unhex suffix = seed := by
+  rw [h.stage]
+  exact ⟨HostPath.key_stageName ..,(HostPath.hex_exact (bytes_length ..)).2⟩
+
+/-- The two intervening commands unpack the sixteen-byte window and pack
+the sibling. The observed pack output and create input agree on the entire
+name, including the terminator. No general inter-event RAM frame is used. -/
+theorem StageNameAt.transfers {o : OpenReplies} {rnd unpack pack : Event}
+    (h : StageNameAt a o rnd unpack pack e) :
+    unpack.command = 6 ∧ unpack.before 9995 = 55100 ∧ unpack.before 9996 = 55000 ∧
+    unpack.before 9997 = 16 ∧ unpack.before 9998 = 1 ∧ pack.command = 5 ∧ pack.before 9995 = 53000 ∧
+    bytes pack.after 53000 ((Write.stage a o).length + 1) =
+      bytes e.before 53000 ((Write.stage a o).length + 1) := by
+  rw [h.stage,h.name]
+  cases h.unpacked with
+  | unpack u _ =>
+    cases h.packed with
+    | @pack s _ _ _ _ _ args data _ =>
+      refine ⟨rfl,u.dst_eq,u.src_eq,u.count_eq,u.width_eq,rfl,args.dst_eq,?_⟩
+      rw [args.pack_after (by split <;> decide) data]
+      have stored := bytes_putBytes (Isa.upd s.mem 9999 5) 53000
+        (HostPath.stageName a.name (bytes rnd.after 55000 16) ++ [0])
+      rwa [List.length_append,List.length_singleton] at stored
+
 end FormLang.Stage2.HostedFile.Journal
