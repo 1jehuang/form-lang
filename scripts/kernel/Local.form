@@ -3,7 +3,7 @@ import Frame
 system
 # Each pool slot retains two endpoint headers followed by their receive rings.
 # Header: peer, head, used, shutdown bits (read=1/write=2), read/write
-# generations, live description flag, ring base. Only recycle after both drops.
+# generations, live socket type (0 when closed), ring base. Only recycle after both drops.
 space localPool 2048
 const LOCAL_CAP 65536
 
@@ -12,8 +12,10 @@ local flags a b slot n p q r x y err
 if domain != 1 goto family
 if protocol != 0 goto proto
 flags = style & 0x80800
-x = flags | 1
-if x != style goto invalid
+style = style ^ flags
+if style == 1 goto supported
+if style != 5 goto invalid
+supported:
 flags = flags | 2
 x = call userOk out 8 1
 if x == 0 goto fault
@@ -52,12 +54,12 @@ err = call fdInstall a 0 flags 9
 if err != a goto failed
 x = call fdEntry a
 store64 x p 8
-store64 p 1 48
+store64 p style 48
 err = call fdInstall b 0 flags 9
 if err != b goto rollback
 y = call fdEntry b
 store64 y q 8
-store64 q 1 48
+store64 q style 48
 store32 out a
 store32 out b 4
 return 0
@@ -157,9 +159,181 @@ store64 p 0 48
 return 0
 end
 
+# SOCK_SEQPACKET: one aligned 32-bit length and a padded payload. Padding
+# is never exposed; an empty message is still distinct from an empty queue.
+# vec is a supervisor snapshot so a readv can overlap its original iovec.
+space localScalar 16
+proc localPacket desc vec slots writing opts
+local p q state bit used head base pos len span ptr count i total copied part first rest from to n gen err
+p = load64 desc 8
+q = load64 p
+state = load64 p 24
+total = 0
+i = 0
+length:
+if i == slots goto checked
+ptr = i * 16
+ptr = ptr + vec
+count = load64 ptr 8
+if count >= 0x8000000000000000 goto invalid
+if total >= LOCAL_CAP goto skipCount
+total = total + count
+skipCount:
+i = i + 1
+goto length
+checked:
+if writing == 0 goto receive
+bit = state & 2
+if bit != 0 goto broken
+if total > 65532 goto large
+len = total
+used = load64 q 16
+head = load64 q 8
+head = head + used
+head = head % LOCAL_CAP
+base = load64 q 56
+goto preflight
+receive:
+used = load64 p 16
+if used != 0 goto pending
+bit = state & 1
+if bit == 0 goto waitIO
+return 0
+pending:
+head = load64 p 8
+base = load64 p 56
+ptr = base + head
+len = load32 ptr
+preflight:
+span = len + 7
+span = span & 0x1fffc
+if writing == 0 goto ready
+n = used + span
+if n > LOCAL_CAP goto waitIO
+ready:
+if total <= len goto start
+total = len
+start:
+pos = head + 4
+pos = pos % LOCAL_CAP
+copied = 0
+i = 0
+walk:
+if copied == total goto finish
+ptr = i * 16
+ptr = ptr + vec
+count = load64 ptr 8
+ptr = load64 ptr
+i = i + 1
+if count == 0 goto walk
+part = total - copied
+if count >= part goto validate
+part = count
+validate:
+bit = writing ^ 1
+bit = call userOk ptr part bit
+if bit == 0 goto fault
+first = LOCAL_CAP - pos
+if first <= part goto copy
+first = part
+copy:
+rest = part - first
+from = ptr
+to = base + pos
+if writing != 0 goto append
+call kCopy from to first
+if rest == 0 goto advance
+from = from + first
+call kCopy from base rest
+goto advance
+append:
+call kCopy to from first
+if rest == 0 goto advance
+from = from + first
+call kCopy base from rest
+advance:
+copied = copied + part
+pos = pos + part
+pos = pos % LOCAL_CAP
+goto walk
+finish:
+# Only commit a write after checking/copying every source span.
+if writing == 0 goto drain
+ptr = base + head
+store32 ptr len
+n = used + span
+store64 q n 16
+if used != 0 goto done
+gen = load64 q 32
+gen = gen + 1
+store64 q gen 32
+return total
+drain:
+bit = opts & 32
+if bit == 0 goto peek
+total = len
+peek:
+bit = opts & 2
+if bit != 0 goto done
+head = head + span
+head = head % LOCAL_CAP
+store64 p head 8
+n = used - span
+store64 p n 16
+gen = load64 q 40
+gen = gen + 1
+store64 q gen 40
+done:
+return total
+waitIO:
+bit = opts & 64
+if bit != 0 goto again
+bit = load64 desc 16
+bit = bit & 0x800
+if bit != 0 goto again
+return 0xfffffffffffff000
+again:
+err = 0 -% 11
+return err
+broken:
+err = 0 -% 32
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+large:
+err = 0 -% 90
+return err
+end
+
+proc localQueued p
+local n head
+n = load64 p 16
+if n == 0 goto done
+head = load64 p 48
+if head == 1 goto done
+head = load64 p 8
+n = load64 p 56
+head = head + n
+n = load32 head
+done:
+return n
+end
+
 proc localTransfer desc buf count writing opts
 local p q state bit head used room pos n base first rest ptr next gen err
 p = load64 desc 8
+bit = load64 p 48
+if bit == 1 goto stream
+ptr = addr localScalar
+store64 ptr buf
+store64 ptr count 8
+err = call localPacket desc ptr 1 writing opts
+return err
+stream:
 q = load64 p
 state = load64 p 24
 if writing == 0 goto receive
@@ -218,6 +392,8 @@ call kCopy buf ptr first
 if rest == 0 goto consume
 call kCopy next base rest
 consume:
+bit = opts & 2
+if bit != 0 goto done
 head = pos + n
 head = head % LOCAL_CAP
 store64 p head 8
@@ -281,6 +457,15 @@ if kind != 9 goto notsocket
 if nr == 48 goto shutdownSide
 d = d & 0xffffffff
 x = d & 0x4040
+if nr != 45 goto flags
+x = load64 desc 8
+x = load64 x 48
+if x == 1 goto streamFlags
+x = d & 0x4062
+goto flags
+streamFlags:
+x = d & 0x4042
+flags:
 if x != d goto unsupported
 e = load64 frame Frame_r8
 f = load64 frame Frame_r9

@@ -28,7 +28,7 @@ build_abi() (
   objects=()
   for name in Entry Supervisor Linux Archive Exec Stack Pages Memory Names Stat Fd Platform \
               Local Wall AddressSpace Arguments Signals Event Poll Pipe Replace Futex Wait \
-              Task Clone Locks Robust Delivery Pending; do
+              Task Clone Locks Robust Delivery Pending Links RecordLocks Identity Timer Storage; do
     assemble "$name"
     objects+=("$name.o")
   done
@@ -50,12 +50,12 @@ build_abi() (
   ld -z noexecstack -o pack Pack.o
   objcopy --redefine-sym _start=packStart Pack.o PackLib.o
   ld -z noexecstack -o form-kernel Run.o Bind.o PackLib.o
-  for name in Probe Threads SignalProbe SweepProbe ReserveProbe Bench; do
+  for name in Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe Bench; do
     assemble "$name"
     ld -z noexecstack -o "$name" "$name.o"
   done
   # Publish only complete, linked files; use the launcher from this build.
-  for name in pack Probe Threads SignalProbe SweepProbe ReserveProbe Bench form-kernel.elf form-kernel; do
+  for name in pack Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe Bench form-kernel.elf form-kernel; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )

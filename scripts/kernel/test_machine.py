@@ -443,7 +443,11 @@ class FormKernel(unittest.TestCase):
     def test_static(self):
         for name, label in [('Probe', 'PROBE'), ('Threads', 'THREADS'),
                             ('SignalProbe', 'SIGNAL'), ('SweepProbe', 'SWEEP'),
-                            ('ReserveProbe', 'RESERVE')]:
+                            ('ReserveProbe', 'RESERVE'),
+                            ('StorageProbe', 'STORAGE'),
+                            ('ClockProbe', 'CLOCK'),
+                            ('ByteLockProbe', 'LOCK'),
+                            ('PacketProbe', 'PACKET')]:
             with self.subTest(name=name):
                 path = self.artifacts / name
                 native = self.execute(path)

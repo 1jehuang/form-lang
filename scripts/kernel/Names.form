@@ -9,6 +9,7 @@ string nsRoot "/"
 string nsTmp "/tmp"
 string nsProc "/proc"
 string nsSelf "/proc/self"
+string nsDev "/dev"
 const NS_CWD 0xffffff9c
 
 proc fsAt i
@@ -175,6 +176,17 @@ store64 s v 24
 p = addr nsTmp
 v = call nsDir p 0x43ff
 if v == 0 goto bad
+# These names are genuine immutable character devices, not missing
+# paths silently special-cased after component lookup.
+p = addr nsDev
+v = call nsDir p 0x416d
+if v == 0 goto bad
+p = addr fdNullPath
+v = call nsAdd p 0x21b6 p 0 0
+if v == 0 goto bad
+p = addr fdRandomPath
+v = call nsAdd p 0x2124 p 0 0
+if v == 0 goto bad
 p = addr nsProc
 v = call nsDir p 0x416d
 if v == 0 goto bad
@@ -246,19 +258,43 @@ p = call nsResolve fd src which 0
 return p
 end
 
-# kind 1 allows mkdir's missing final directory with trailing slashes.
-# Mutation kinds reject final dot and dot-dot instead of modifying their targets.
+proc fsNoFollow fd src which
+local p
+p = call nsResolve fd src which 3
+return p
+end
+
+# Called after copying both user strings into distinct bounded buffers.
+proc fsLinkNode path target length
+local p v
+p = call nsSave target
+if p == 0 goto bad
+v = call nsAdd path 0xa1ff p length 1
+return v
+bad:
+return 0
+end
+
+# One non-reentrant walk. Keep the input right-aligned in a work page. A
+# symlink replaces itself, not the suffix: process '..' only after walking
+# its predecessor, and share one 40-link budget across all components.
+# kind 0: lookup; 1: mkdir; 2: unlink/rename; 3: lstat/no-follow lookup.
 proc nsResolve fd src which kind
-local s buf p n c q v data base first len total err slash
+local s buf p n c q v data base first len total err slash endpart hops work prev
 s = addr nsState
 err = 14
 if which > 1 goto bad
+hops = 0
 buf = addr nsBuffers
-p = buf + 8192
-n = call userText src p 4096
+q = buf + 8192
+n = call userText src q 4096
 if n == 0 goto bad
 err = 2
 if n == 1 goto bad
+work = addr linkScratch
+p = work + 4096
+p = p - n
+call kCopy p q n
 which = which * 4096
 buf = buf + which
 c = load8 p
@@ -300,6 +336,7 @@ c = load8 p
 if c == 0 goto boundary
 if c != 47 goto scan
 boundary:
+endpart = p
 slash = c
 len = p - first
 skip:
@@ -317,35 +354,66 @@ if q != 46 goto append
 n = call nsUp buf n
 dot:
 if kind == 0 goto component
+if kind == 3 goto component
 if c != 0 goto component
 err = 22
 goto bad
 append:
+err = 36
+if len > 255 goto bad
+prev = n
 q = buf + n
 if n == 1 goto copyPart
 store8 q 47
 n = n + 1
 q = q + 1
 copyPart:
-err = 36
 total = n + len
 if total >= 4096 goto bad
 call kCopy q first len
 n = total
-if slash == 0 goto done
+if slash != 0 goto lookup
+if kind != 0 goto done
+lookup:
 q = buf + n
 store8 q 0
 v = call fsNode buf
-if v != 0 goto checkDir
-if c != 0 goto missing
-if kind == 1 goto done
-missing:
+if v != 0 goto found
+if slash == 0 goto done
 err = 2
+if c != 0 goto bad
+if kind == 1 goto done
 goto bad
-checkDir:
+found:
+data = load64 v 32
+data = data & 0xf000
+if data != 0xa000 goto requireDir
+if c != 0 goto expand
+if kind == 0 goto expand
+if kind == 3 goto expand
+# In particular unlink or rename of a trailing slash must never operate
+# on the target of a symlink in place of the link itself.
 err = 20
-data = load64 v 8
-if data != 0 goto bad
+goto bad
+expand:
+err = 40
+if hops >= 40 goto bad
+hops = hops + 1
+first = load64 v 8
+len = load64 v 16
+err = 36
+total = endpart - work
+if len > total goto bad
+p = endpart - len
+call kCopy p first len
+n = prev
+c = load8 p
+if c == 47 goto absolute
+goto component
+requireDir:
+if slash == 0 goto done
+err = 20
+if data != 0x4000 goto bad
 goto component
 done:
 q = buf + n
@@ -421,60 +489,121 @@ yes:
 return 1
 end
 
-# Limit rename to scratch regular files. Reuse one destination page per
-# renamed inode, indexed separately so reserved vnode words remain untouched.
-space nsRenamePages 8
+# Does path equal dir or have dir as an entire prefix? Neither is root.
+proc nsInside dir path
+local a b
+loop:
+a = load8 dir
+b = load8 path
+if a == 0 goto boundary
+if a != b goto no
+dir = dir + 1
+path = path + 1
+goto loop
+boundary:
+if b == 0 goto yes
+if b == 47 goto yes
+no:
+return 0
+yes:
+return 1
+end
+
+# Rename a mutable tree atomically. Preflight every resulting name and
+# allocate the complete new string pool before publishing anything. No
+# fallible work or rescheduling after detach. Stable old path snapshots
+# remain valid for execPath and the inode itself follows any live dirfd.
 proc nsMove v dest flags
-local s slot oldSlot p target ino limit data pages cell saved n err
+local s old target limit d data ino err p q n len base stem x i row bytes save slot oldSlot
 s = addr nsState
+old = load64 v
 data = load64 v 8
-err = 38
-if data == 0 goto bad
-slot = call nsSlot dest
-err = 28
-if slot == 0 goto bad
-target = load64 slot
-if target <= 1 goto prepare
+limit = load64 s 40
+target = call fsNode dest
+if target == 0 goto prepare
 err = 17
 if flags != 0 goto bad
 if target == v goto done
 ino = load64 target 40
-limit = load64 s 40
 err = 30
 if ino <= limit goto bad
-data = load64 target 8
+d = load64 target 8
+if data == 0 goto overDir
 err = 21
-if data == 0 goto bad
+if d == 0 goto bad
+goto prepare
+overDir:
+err = 20
+if d != 0 goto bad
+err = 39
+x = call nsEmpty dest
+if x == 0 goto bad
 prepare:
+if data == 0 goto tree
+save = call nsSave dest
 err = 12
-p = addr nsRenamePages
-pages = load64 p
-if pages != 0 goto ready
-pages = call kAlloc 524288
-if pages == 0 goto bad
-store64 p pages
-ready:
-ino = load64 v 40
-ino = ino - 1
-cell = ino * 8
-cell = pages + cell
-saved = load64 cell
-if saved != 0 goto publish
-saved = call kAlloc 4096
-if saved == 0 goto bad
-store64 cell saved
-publish:
-p = load64 v
-oldSlot = call nsSlot p
-n = call nsLen dest
-n = n + 1
-call kCopy saved dest n
+if save == 0 goto bad
+oldSlot = call nsSlot old
+slot = call nsSlot dest
 store64 oldSlot 1
-if target <= 1 goto linkNew
-store64 target 0
-linkNew:
-store64 v saved
+store64 v save
 store64 slot v
+if target == 0 goto done
+store64 target 0
+goto done
+tree:
+x = call nsInside old dest
+err = 22
+if x != 0 goto bad
+stem = call nsLen old
+base = call nsLen dest
+save = 0
+bytes = 0
+restart:
+i = 0
+scan:
+row = call fsAt i
+if row == 0 goto phase
+i = i + 1
+p = load64 row
+if p == 0 goto scan
+x = call nsInside old p
+if x == 0 goto scan
+n = call nsLen p
+len = n - stem
+len = len + 1
+if save != 0 goto publish
+err = 30
+if i <= limit goto bad
+x = base + len
+err = 36
+if x > 4096 goto bad
+bytes = bytes + x
+goto scan
+phase:
+if save != 0 goto done
+save = call kAlloc bytes
+err = 12
+if save == 0 goto bad
+if target == 0 goto start
+slot = call nsSlot dest
+store64 slot 1
+store64 target 0
+start:
+goto restart
+publish:
+oldSlot = call nsSlot p
+store64 oldSlot 1
+call kCopy save dest base
+p = p + stem
+q = save + base
+call kCopy q p len
+# At most 65536 nodes occupy 131072 slots. Destination subtree is empty.
+slot = call nsSlot save
+store64 row save
+store64 slot row
+save = q + len
+goto scan
 done:
 return 0
 bad:
@@ -598,6 +727,8 @@ store64 s v 24
 return 0
 getcwd:
 path = call fsCwd
+err = 2
+if path == 0 goto bad
 n = call nsLen path
 n = n + 1
 err = 34

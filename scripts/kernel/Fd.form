@@ -80,9 +80,13 @@ call flockDrop desc
 call eventForget desc
 kind = load64 desc 24
 if kind < 5 goto done
+if kind == 10 goto clock
 if kind == 9 goto stream
 if kind >= 7 goto event
 call pipeClose desc
+return 0
+clock:
+call timerClose desc
 return 0
 stream:
 call localClose desc
@@ -135,6 +139,8 @@ refs = refs + 1
 store64 desc refs 32
 drop:
 if old == 0 goto install
+# Byte locks belong to the process, not the shared description.
+call recordClose old
 call fdDrop old
 install:
 store64 p desc
@@ -225,14 +231,22 @@ flags = flags & 0xffffffff
 access = flags & 3
 if access == 3 goto invalid
 # access, create/excl/noctty/trunc, append/nonblock, dsync/largefile,
-# directory/nofollow, cloexec, sync. No symlinks in this VFS.
+# directory/nofollow, cloexec, sync.
 bits = flags & 0xffe4603c
 if bits != 0 goto invalid
 bits = flags & 0x10040
 if bits == 0x10040 goto invalid
 num = call fdFree 0
 if num >= FD_MAX goto full
+bits = flags & 0xc0
+if bits == 0xc0 goto nofollow
+bits = flags & 0x20000
+if bits != 0 goto nofollow
 canon = call fsPath dir path 0
+goto lookup
+nofollow:
+canon = call fsNoFollow dir path 0
+lookup:
 if canon == 0 goto lookupError
 node = call fsNode canon
 kind = 3
@@ -260,6 +274,9 @@ existing:
 bits = flags & 0xc0
 if bits == 0xc0 goto exists
 if kind != 0 goto install
+bits = load64 node 32
+bits = bits & 0xf000
+if bits == 0xa000 goto looped
 bits = load64 node 8
 if bits != 0 goto regular
 bits = flags & 0x243
@@ -282,6 +299,9 @@ done:
 return err
 invalid:
 err = 0 -% 22
+return err
+looped:
+err = 0 -% 40
 return err
 lookupError:
 err = addr nsState
@@ -368,6 +388,7 @@ store64 desc next 8
 done:
 return count
 device:
+if kind == 10 goto clock
 if kind == 9 goto stream
 if kind >= 7 goto eventIO
 if kind >= 5 goto pipeIO
@@ -393,6 +414,9 @@ buf = buf + 1
 idx = idx + 1
 if idx < count goto console
 return count
+clock:
+err = call timerIO desc buf count writing
+return err
 stream:
 err = call localIO desc buf count writing
 return err
@@ -466,6 +490,13 @@ if tmp == 0 goto fault
 vec = addr fdStore
 vec = vec + 14336
 call kCopy vec buf len
+if kind != 9 goto continueVec
+tmp = load64 desc 8
+tmp = load64 tmp 48
+if tmp == 1 goto continueVec
+result = call localPacket desc vec count writing 0
+return result
+continueVec:
 base = vec
 len = vec + len
 check:
@@ -521,7 +552,10 @@ if arg == 1 goto getfd
 if arg == 2 goto setfd
 if arg == 3 goto getfl
 if arg == 4 goto setfl
-goto invalid
+if arg < 5 goto invalid
+if arg > 7 goto invalid
+err = call recordLock desc arg value
+return err
 getfd:
 bits = load64 slot 8
 return bits
@@ -738,7 +772,7 @@ if kind == 5 goto buffered
 if kind == 6 goto buffered
 if kind != 9 goto notty
 tmp = load64 desc 8
-result = load64 tmp 16
+result = call localQueued tmp
 goto count
 buffered:
 tmp = load64 desc 8
