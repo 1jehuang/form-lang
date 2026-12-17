@@ -1,0 +1,191 @@
+system
+# Standalone guest in a private writable cwd. All paths stay under this root.
+string rootPath ".form-store-c92f"
+string oldPath ".form-store-c92f/a"
+string childPath ".form-store-c92f/a/d"
+string newPath ".form-store-c92f/b"
+string movedChild ".form-store-c92f/b/d"
+string movedFile ".form-store-c92f/b/d/data"
+string insidePath ".form-store-c92f/b/d/sub"
+string otherPath ".form-store-c92f/c"
+string copyPath ".form-store-c92f/c/copy"
+string linkPath ".form-store-c92f/b/d/link"
+string oldLink ".form-store-c92f/a/d/link"
+string loopPath ".form-store-c92f/b/d/loop"
+string loopName "loop"
+string missingPath ".form-store-c92f/b/d/absent/../data"
+string badPath ".form-store-c92f/b/d/data/../data"
+string leaf "data"
+string passed "FORM STORAGE PASS"
+space buf 256
+const WORD 0x4142434445464748
+const MAXFD 0x7fffffff
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Sixth syscall argument (copy_file_range flags) always zero.
+machine fk_6_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine mov %r9, %r8
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+proc checkData fd
+local p r
+if fd > MAXFD goto fail
+p = addr buf
+store64 p 0
+r = call raw 0 fd p 9 0 0
+if r != 8 goto fail
+r = load64 p
+if r != WORD goto fail
+r = call raw 3 fd 0 0 0 0
+return r
+fail:
+return 1
+end
+
+proc probe
+local root old child moved other copy name link loop file dir src dst p r q err
+root = addr rootPath
+old = addr oldPath
+child = addr childPath
+moved = addr newPath
+other = addr otherPath
+copy = addr copyPath
+name = addr leaf
+p = addr buf
+r = call raw 83 root 448 0 0 0
+if r != 0 goto fail
+r = call raw 83 old 448 0 0 0
+if r != 0 goto fail
+r = call raw 83 child 448 0 0 0
+if r != 0 goto fail
+dir = call raw 2 child 65536 0 0 0
+if dir > MAXFD goto fail
+src = call raw 257 dir name 194 384 0
+if src > MAXFD goto fail
+store64 p WORD
+r = call raw 1 src p 8 0 0
+if r != 8 goto fail
+r = call raw 3 src 0 0 0 0
+if r != 0 goto fail
+link = addr oldLink
+r = call raw 88 name link 0 0 0
+if r != 0 goto fail
+r = call raw 82 old moved 0 0 0
+if r != 0 goto fail
+err = 0 -% 2
+r = call raw 6 old p 0 0 0
+if r != err goto fail
+src = call raw 257 dir name 0 0 0
+r = call checkData src
+if r != 0 goto fail
+r = call raw 3 dir 0 0 0 0
+if r != 0 goto fail
+child = addr movedChild
+file = addr movedFile
+link = addr linkPath
+src = call raw 2 link 0 0 0 0
+r = call checkData src
+if r != 0 goto fail
+r = call raw 89 link p 32 0 0
+if r != 4 goto fail
+r = load32 p
+q = load32 name
+if r != q goto fail
+r = call raw 6 link p 0 0 0
+if r != 0 goto fail
+r = load32 p 24
+r = r & 0xf000
+if r != 0xa000 goto fail
+err = 0 -% 40
+r = call raw 2 link 131072 0 0 0
+if r != err goto fail
+loop = addr loopPath
+q = addr loopName
+r = call raw 88 q loop 0 0 0
+if r != 0 goto fail
+r = call raw 2 loop 0 0 0 0
+if r != err goto fail
+q = addr missingPath
+err = 0 -% 2
+r = call raw 2 q 0 0 0 0
+if r != err goto fail
+q = addr badPath
+err = 0 -% 20
+r = call raw 2 q 0 0 0 0
+if r != err goto fail
+q = addr insidePath
+err = 0 -% 22
+r = call raw 82 moved q 0 0 0
+if r != err goto fail
+r = call raw 83 other 448 0 0 0
+if r != 0 goto fail
+dst = call raw 2 copy 194 384 0 0
+if dst > MAXFD goto fail
+# Linux permits ENOTEMPTY or EEXIST for a populated target.
+r = call raw 82 moved other 0 0 0
+err = 0 -% 39
+if r == err goto rejected
+err = 0 -% 17
+if r != err goto fail
+rejected:
+src = call raw 2 file 0 0 0 0
+if src > MAXFD goto fail
+r = call raw 326 src 0 dst 0 8
+if r != 8 goto fail
+r = call raw 3 src 0 0 0 0
+if r != 0 goto fail
+r = call raw 3 dst 0 0 0 0
+if r != 0 goto fail
+dst = call raw 2 copy 0 0 0 0
+r = call checkData dst
+if r != 0 goto fail
+store64 p 0 8
+r = call raw 137 copy p 0 0 0
+if r != 0 goto fail
+r = load64 p 8
+if r == 0 goto fail
+r = call raw 87 copy 0 0 0 0
+if r != 0 goto fail
+r = call raw 84 other 0 0 0 0
+if r != 0 goto fail
+r = call raw 87 loop 0 0 0 0
+if r != 0 goto fail
+r = call raw 87 link 0 0 0 0
+if r != 0 goto fail
+r = call raw 87 file 0 0 0 0
+if r != 0 goto fail
+r = call raw 84 child 0 0 0 0
+if r != 0 goto fail
+r = call raw 84 moved 0 0 0 0
+if r != 0 goto fail
+r = call raw 84 root 0 0 0 0
+if r != 0 goto fail
+q = addr passed
+r = load64 q
+store64 p r
+r = load64 q 8
+store64 p r 8
+r = load8 q 16
+store8 p r 16
+store8 p 10 17
+r = call raw 1 1 p 18 0 0
+if r != 18 goto fail
+return 0
+fail:
+return 1
+end
