@@ -45,7 +45,8 @@ private theorem start (buf : Joined ds s) (sep : s.regs R.names < s.regs R.terms
       .no (decide_eq_false more) (.store (.assign (.store (.assign (.label (.assign (.label .refl)))))))
     exact ⟨t,path,(pad_added sep).setP _,rfl⟩
 
-private theorem copy_name (buf : Joined ds s) (data : SourceData d s)
+/-- Common prefix before the first term byte is checked, even for a refused import. -/
+theorem copy_name (buf : Joined ds s) (data : SourceData d s)
     (ns : (namesText (ds ++ [d])).length ≤ 786432) (ts : (lines (ds ++ [d])).length ≤ 786432) :
     ∃ t, Run B.term s B.copy_term t ∧ Added s t (extra ds d.name) (delimiter ds) ∧
       t.regs R.p = t.regs R.line := by
