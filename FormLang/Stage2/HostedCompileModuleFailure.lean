@@ -63,11 +63,19 @@ theorem ModuleFailure.nonzero (h : ModuleFailure seed code n s t es) : t.mem 75 
   have := h.bound
   omega
 
+/-- Keep the actual reset and the dispatch on the two staged sections.
+The command list alone would not identify the input at slot 16. -/
+structure ModuleFailureExact (seed : Artifact.Bytes) (imp root : Cells) (code n : Nat)
+    (s t : St) (es : List Event) : Prop extends ModuleFailure seed code n s t es where
+  span_bound : (Normalize.span imp root).length ≤ 786434
+  dispatch : ∃ reset ev g, es = [reset,ev] ∧ HostedProof.Reset reset ∧
+    HostedProof.Dispatch 16 (Normalize.input imp root) g ev
+
 /-- Reset, dispatch 16, then silently stop. No jobs are copied and all
 driver words, including the indexed resource table, survive the refusal. -/
-theorem module_failure (ok : LinuxSeed.verify seed = true) (h : Closed s imp root)
+theorem module_failure_exact (ok : LinuxSeed.verify seed = true) (h : Closed s imp root)
     (res : Resolved true files imp root) (bad : ModuleGuest.Rejected imp root code n) :
-    ∃ t es, ModuleFailure seed code n s t es := by
+    ∃ t es, ModuleFailureExact seed imp root code n s t es := by
   obtain ⟨y,back,done⟩ := Normalize.rejected ok res bad
   let g := (view window y).mem
   obtain ⟨a,b,path,rst,dispatch⟩ := Normalize.invoke h.toInput g
@@ -78,9 +86,9 @@ theorem module_failure (ok : LinuxSeed.verify seed = true) (h : Closed s imp roo
     have := bad.range
     unfold Jobs.diagnostic
     split <;> omega
-  refine ⟨_,[a,b],path.thenSilent stop,?_,?_,?_,diag,bad.range,status,
+  refine ⟨_,[a,b],⟨path.thenSilent stop,?_,?_,?_,diag,bad.range,status,
     (frame.guest 524287 (by decide)).trans done.size,
-    (frame.guest 524285 (by decide)).trans done.count⟩
+    (frame.guest 524285 (by decide)).trans done.count⟩,h.bound,a,b,g,rfl,rst,dispatch⟩
   · intro ev hit
     simp only [List.mem_cons,List.not_mem_nil,or_false] at hit
     rcases hit with rfl | rfl
@@ -92,6 +100,12 @@ theorem module_failure (ok : LinuxSeed.verify seed = true) (h : Closed s imp roo
     change Isa.upd (Normalize.returned s imp root g).mem 75 (Jobs.diagnostic code) i = _
     rw [Isa.upd,ite_eq_right (by omega)]
     exact Normalize.low s imp root g (by omega) (by omega) (.inl (by omega))
+
+theorem module_failure (ok : LinuxSeed.verify seed = true) (h : Closed s imp root)
+    (res : Resolved true files imp root) (bad : ModuleGuest.Rejected imp root code n) :
+    ∃ t es, ModuleFailure seed code n s t es := by
+  obtain ⟨t,es,failed⟩ := module_failure_exact ok h res bad
+  exact ⟨t,es,failed.toModuleFailure⟩
 
 end Resolve
 end FormLang.Stage2.HostedCompile
