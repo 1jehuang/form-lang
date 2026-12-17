@@ -2,6 +2,7 @@ import FormLang.Stage2.HostedCompileCompiled
 import FormLang.Stage2.HostedCompileSimdVector
 import FormLang.Stage2.HostedCompileSimdPending
 import FormLang.Stage2.HostedCompileCandidate
+import FormLang.Stage2.HostedCompileCandidateLayout
 import FormLang.Stage2.ProofExecution
 
 /-!
@@ -68,7 +69,7 @@ theorem frontend (bad : ¬ NativeBootstrap.Admitted cs) :
     (Simd.stopped_status s).trans (ite_eq_left (.inl (by omega)))⟩
 
 private theorem skew (good : Simd.FormOK s) (align : ¬ 4 ∣ Simd.width s) :
-    ∃ t, Run B.final_image (Simd.scalar s) B.halt t [] ∧ t.mem 75 = 36 := by
+    ∃ t, Run B.final_image (Simd.scalar s) B.halt t [] ∧ Resolve.Arguments s t ∧ t.mem 75 = 36 := by
   have base : (Simd.scalar s).regs R.image = 18874368 :=
     (Simd.scalar_regs s _ (by decide)).trans c.input.image
   have bound : (Simd.scalar s).regs R.w ≤ 524288 := by
@@ -76,10 +77,15 @@ private theorem skew (good : Simd.FormOK s) (align : ¬ 4 ∣ Simd.width s) :
     have := good.bound; have := c.input.bound; omega
   obtain ⟨k,_,_,_,run⟩ := Candidate.unaligned (.inl base) bound (by rwa [Simd.scalar_width])
   have frame := Candidate.isa_frame (Simd.scalar s) k 75 (by decide) (.inl (by decide))
-  exact ⟨_,run,frame.trans (show (Simd.scalar s).mem 75 = 36 from rfl)⟩
+  refine ⟨_,run,?_,frame.trans (show (Simd.scalar s).mem 75 = 36 from rfl)⟩
+  intro i cell
+  unfold Resolve.DriverWord at cell
+  exact (Candidate.isa_frame (Simd.scalar s) k i (by omega) (.inl (by omega))).trans
+    (Simd.scalar_frame s i (by omega))
 
-theorem failure (bad : ¬ NativeBootstrap.Compiles cs) :
-    ∃ t, Run B.compiled s B.halt t [] ∧ (t.mem 75 = 36 ∨ t.mem 75 = 37 ∨ t.mem 75 = 99) := by
+theorem failure_framed (bad : ¬ NativeBootstrap.Compiles cs) :
+    ∃ t, Run B.compiled s B.halt t [] ∧ Resolve.Arguments s t ∧
+      (t.mem 75 = 36 ∨ t.mem 75 = 37 ∨ t.mem 75 = 99) := by
   have zero : s.mem 22020095 = 0 := (c.guest 5242879 (by decide)).trans (c.decision.refused bad)
   have off : ¬ Simd.Ready s := fun h => (by have := h.elf; omega)
   by_cases raw : Simd.FormOK s ∧ s.mem 8500000 = 0
@@ -88,14 +94,25 @@ theorem failure (bad : ¬ NativeBootstrap.Compiles cs) :
     · have input := Simd.scalar_input c.input raw.1 c.ext align
       have endEq := (Simd.scalar_frame s 22020095 (by decide)).trans zero
       obtain ⟨_,run,stop⟩ := Candidate.failure input (fun ok => by have := ok.1; omega)
-      exact ⟨_,Run.thenSilent path run,.inr (.inl stop.status)⟩
-    obtain ⟨_,run,status⟩ := c.skew raw.1 align
-    exact ⟨_,Run.thenSilent path run,.inl status⟩
-  refine ⟨_,Simd.rejected c.input off raw,?_⟩
+      refine ⟨_,Run.thenSilent path run,?_,.inr (.inl stop.status)⟩
+      intro i cell
+      unfold Resolve.DriverWord at cell
+      exact (stop.low (by omega) (by omega) (by omega)).trans (Simd.scalar_frame s i (by omega))
+    obtain ⟨_,run,keep,status⟩ := c.skew raw.1 align
+    exact ⟨_,Run.thenSilent path run,keep,.inl status⟩
+  refine ⟨_,Simd.rejected c.input off raw,?_,?_⟩
+  · intro i cell
+    unfold Resolve.DriverWord at cell
+    exact Simd.stopped_frame s i (by omega) (by omega)
   rw [Simd.stopped_status]
   split
   · exact .inl rfl
   · exact .inr (.inr rfl)
+
+theorem failure (bad : ¬ NativeBootstrap.Compiles cs) :
+    ∃ t, Run B.compiled s B.halt t [] ∧ (t.mem 75 = 36 ∨ t.mem 75 = 37 ∨ t.mem 75 = 99) := by
+  obtain ⟨t,path,_,status⟩ := c.failure_framed bad
+  exact ⟨t,path,status⟩
 
 end Compiled
 end FormLang.Stage2.HostedCompile

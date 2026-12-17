@@ -61,14 +61,15 @@ structure Stopped (seed : Bytes) (files : Files) (s t : St) (es : List Event) : 
   calls : Locals seed es
   status : t.mem 75 ∈ [34,35,36,37,99]
   denied : Denied files
+  args : Resolve.Arguments s t
 
 theorem ModuleReady.build (pre : ModuleReady p s) (ok : LinuxSeed.verify seed = true)
     (src : From true files p) (fit : Fits s) :
     (∃ t es, Stopped seed files s t es) ∨ ∃ t es snap file, Built seed files p s t es snap file := by
   cases select : supply p with
   | none =>
-    obtain ⟨t,_,path,calls,exit⟩ := pre.denied ok src select
-    refine .inl ⟨_,_,path,calls,?_,denied_input src select⟩
+    obtain ⟨t,_,path,calls,keep,exit⟩ := pre.denied_framed ok src select
+    refine .inl ⟨_,_,path,calls,?_,denied_input src select,keep⟩
     split at exit <;> simp [exit.2]
   | some arg =>
     obtain ⟨ws,cs⟩ := arg
@@ -81,8 +82,8 @@ theorem ModuleReady.build (pre : ModuleReady p s) (ok : LinuxSeed.verify seed = 
         exact .inr ⟨_,es,_,_,⟨_,_,_,_,_,_,c,.scalar,last,(List.append_nil es).symm⟩,
           product,Agrees.scalar src sel build,c.args.trans (fun i cell =>
             Simd.scalar_frame t i (by unfold Resolve.DriverWord at cell; omega))⟩
-      obtain ⟨_,path,bad⟩ := c.result.failure good
-      refine .inl ⟨_,_,Run.thenSilent c.path path,c.calls,?_,denied_scalar src sel good⟩
+      obtain ⟨_,path,keep,bad⟩ := c.result.failure_framed good
+      refine .inl ⟨_,_,Run.thenSilent c.path path,c.calls,?_,denied_scalar src sel good,c.args.trans keep⟩
       simp only [List.mem_cons,List.not_mem_nil,or_false]
       exact .inr (.inr bad)
     | vector source =>
