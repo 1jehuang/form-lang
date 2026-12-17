@@ -1,0 +1,113 @@
+system
+# Single launcher, one outstanding wait. timespec, pollfd, wait status.
+space watchData 32
+const watchIntr 0xfffffffffffffffc
+
+proc runGuard parentPid
+local rc
+if parentPid == 0 goto fail
+# PR_SET_PDEATHSIG, then close the fork-to-prctl race.
+rc = call runSys 1 9 0 0 157
+if rc != 0 goto fail
+rc = call runSys 0 0 0 0 110
+if rc != parentPid goto fail
+return 1
+fail:
+return 0
+end
+
+proc watchNow buf
+local rc sec ns
+rc = call runSys 1 buf 0 0 228
+if rc != 0 goto fail
+sec = load64 buf
+ns = load64 buf 8
+sec = sec * 1000000000
+ns = sec + ns
+return ns
+fail:
+return 0xffffffffffffffff
+end
+
+proc watchDecode status
+local code bits
+code = load32 status
+bits = code & 255
+if bits != 0 goto fail
+code = code >> 8
+if code < 3 goto fail
+bits = code & 1
+if bits == 0 goto fail
+code = code - 3
+code = code / 2
+return code
+fail:
+return 126
+end
+
+# SIGCHLD default, no other reaper, ordinary fork child. Positive wait4
+# WNOHANG target checks ownership before any kill. Until reap, even a
+# concurrent exit leaves the PID reserved. Requires permission to SIGKILL.
+proc runWait pid millis
+local buf pollfd status fd now deadline left rc result
+if pid == 0 goto fail
+if pid > 2147483647 goto fail
+buf = addr watchData
+pollfd = buf + 16
+status = buf + 24
+result = 126
+if millis == 0 goto cleanup
+if millis > 3600000 goto cleanup
+now = call watchNow buf
+if now == 0xffffffffffffffff goto cleanup
+left = millis * 1000000
+deadline = now + left
+if deadline < now goto cleanup
+fd = call runSys pid 0 0 0 434
+if fd > 2147483647 goto cleanup
+store32 pollfd fd
+store16 pollfd 1 4
+again:
+now = call watchNow buf
+if now == 0xffffffffffffffff goto closeError
+if now >= deadline goto expired
+left = deadline - now
+left = left + 999999
+left = left / 1000000
+rc = call runSys pollfd 1 left 0 7
+if rc == watchIntr goto again
+if rc == 0 goto again
+if rc != 1 goto closeError
+rc = load16 pollfd 6
+rc = rc & 1
+if rc == 0 goto closeError
+call runSys fd 0 0 0 3
+normal:
+rc = call runSys pid status 0 0 61
+if rc == watchIntr goto normal
+if rc != pid goto fail
+result = call watchDecode status
+return result
+expired:
+result = 124
+closeError:
+call runSys fd 0 0 0 3
+cleanup:
+rc = call runSys pid status 1 0 61
+if rc == watchIntr goto cleanup
+if rc == pid goto done
+if rc != 0 goto fail
+killChild:
+rc = call runSys pid 9 0 0 62
+if rc == watchIntr goto killChild
+if rc == 0 goto reap
+result = 126
+reap:
+rc = call runSys pid status 0 0 61
+if rc == watchIntr goto reap
+if rc != pid goto fail
+done:
+return result
+fail:
+return 126
+end
