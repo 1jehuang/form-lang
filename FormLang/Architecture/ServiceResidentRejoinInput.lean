@@ -31,7 +31,7 @@ theorem input (m : Bytes) (r : ServiceResidentStage.Handoff q x c) :
     ServicePilotNormal.Input resident q (put m c) := by
   have h := r.input
   refine ⟨source m h.loaded, (word m c (by unfold reserved; decide)).trans h.peer,
-    (word m c (by unfold reserved; decide)).trans h.vector, 
+    (word m c (by unfold reserved; decide)).trans h.vector,
     ⟨h.stack.room, h.stack.limit, h.stack.align⟩, h.small, h.arg, h.len, h.gas,
     h.source, ?_⟩
   intro j hj

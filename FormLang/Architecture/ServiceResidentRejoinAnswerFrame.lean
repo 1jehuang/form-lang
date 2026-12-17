@@ -32,13 +32,12 @@ theorem Link.answer_frame (l : Link (f := f) (i := i) (rep := rep) pulses answer
     exact (a.stable cut).2.2 p (by omega) (by omega)
   exact ⟨ext, l.exit.probes.also ext.byte⟩
 
-theorem Link.table (l : Link (f := f) (i := i) (rep := rep) pulses answers nonce x item ref job h y)
-    (r : Reset rep q h y t) (a : Answer.Publication (resumed rep t) item pub) :
+theorem table (a : Answer.Publication (resumed rep t) item pub) :
     ∀ p, p < 0x11b020 → pub.m.mem p = (resumed rep t).m.mem p := by
   intro p hp
   exact (a.stable a.path.run).2.2 p (by omega) (by omega)
 
 #print axioms Link.answer_frame
-#print axioms Link.table
+#print axioms table
 
 end FormLang.Architecture.ServiceResidentWitnessElf.Rejoin

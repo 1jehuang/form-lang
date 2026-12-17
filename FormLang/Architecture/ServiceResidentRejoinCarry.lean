@@ -2,7 +2,6 @@ import FormLang.Architecture.ServiceResidentRejoinPorts
 import FormLang.Architecture.ServiceResidentRejoinIsolated
 import FormLang.Architecture.ServiceResidentRejoinPost
 
-
 namespace FormLang.Architecture.ServiceResidentWitnessElf.Rejoin
 open Backend.X64
 open Sys.KService (Bank Request)
@@ -52,7 +51,7 @@ theorem Link.accepted (l : Link (f := f) (i := i) (rep := rep) pulses answers no
       (keep _ (by unfold Echo.Scratch; decide)).trans session, san.fresh⟩
     apply (clean r).1.transport (sp.trans caller.symm)
     intro p hp
-    exact (keep p (by unfold Echo.Scratch; omega)).trans 
+    exact (keep p (by unfold Echo.Scratch; omega)).trans
       ((a.stable a.path.run).2.2 p (by omega) (by omega))
 
 #print axioms Link.accepted
