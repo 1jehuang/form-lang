@@ -346,6 +346,44 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
            error='bad failed type checking')
     native(translated + '\ntheorem logicOk : A -> A by logic intro; exact 1',
            '--proof-frame', error='term-only proof closure')
+    universal = '''def U (A : Sort{u}) (x : A) : A := x
+def Higher (A : Type{u}) : Sort{succ(u)} := A
+def Product (A : Sort{u}) (B : Sort{v}) : Sort{imax(u,v)} := A -> B
+def Big (A : Type{u}) (B : Type{v}) : Type{max(u,v)} := A -> B
+def Both (A : Sort{max(max(u,v),w)}) : Sort{max(w,max(v,u))} := A
+def Whole : Sort{succ(z)} := Sort{z}
+def Small (A : Sort{0}) : Prop := A
+def Bound (A : Sort{31}) : Sort{31} := A
+'''
+    use = 'theorem T (A : Sort{u}) (x : A) (P : A -> Prop) (h : P x) : P (U A x) := h\n'
+    (tmp/'Universal.form').write_text(universal)
+    imported = 'import Universal\n' + use
+    check(imported, imported=declarations(universal))
+    symbolic = native(universal + use, '--proof-frame')
+    reference = tmp/'universal.bin'
+    reference.write_bytes(symbolic)
+    assert native(imported, '--proof-frame', '--reference', reference) == symbolic
+    actions = list(struct.iter_unpack('<QQ', symbolic[8:]))
+    assert len(actions) == struct.unpack_from('<Q', symbolic)[0]
+    for level in ([(10, 31)], [(11, 0), (12, 0)], [(11, 3)],
+                  [(11, 0), (11, 1), (14, 0)], [(11, 0), (11, 1), (13, 0), (12, 0)],
+                  [(11, 0), (11, 1), (13, 0), (11, 2), (13, 0)]):
+        assert any(actions[i:i+len(level)+1] == level + [(15, 0)] for i in range(len(actions)))
+    for bad in (
+        'def bad (A : Sort{u}) (B : Sort{v}) : Sort{max(u,v)} := A -> B',
+        'def bad (A : Sort{u}) : Type{u} := A',
+        'def bad (A : Sort{u}) : Sort{v} := A',
+        'theorem bad (A : Sort{u}) (F : A -> Prop) (a b : A) (h : F a) : F b := h',
+    ):
+        native(universal + bad, '--proof-frame', error='bad failed type checking')
+    for level in ('', '32', '01', 'x', 'u ', 'succ()', 'max(u)', 'imax(u, v)', 'max(u,v,w)',
+                  'succ(' * 65 + 'u' + ')' * 65):
+        native(universal + f'def bad (A : Sort{{{level}}}) : Sort{{u}} := A',
+               '--proof-frame', error='invalid term syntax')
+    assert run('F\n' + universal + use) == run('F\n' + translated)
+    run('F\n' + universal + 'def bad : Type{u} := Type{u}', 'bad failed type checking')
+    print('PASS: universal levels, imported replay, proof erasure and rejection controls')
+
     equations = """theorem reflSelf (A : Type) (x : A) : x = x := by rfl
 theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k]
 """
