@@ -767,6 +767,37 @@ These are observations of the fixed model. They do not resume later CPU
 work on the mutated snapshot, assign a machine state to each unit of a
 guest reference charge, or establish physical device isolation.
 
+### Which CPU executes each guest charge?
+
+[Interrupt.execute](../FormLang/Architecture/ServiceResidentInterrupt.lean)
+indexes the publications of that same boot by position, not owner. Even
+a refused final reply has a position. A bypass has exactly zero service
+charge. For a paid request [Charge](../FormLang/Architecture/ServiceResidentInterruptCharge.lean)
+has a PC and CPU at offset k **iff** k is strictly below the billed
+service. This covers staging, CALL, the live Invoke instructions, RET,
+INT 129 and the 4,126-step reset. The total is between 4,163 and 16,960
+reference units and at most 4,164 + 50 times the code length. It does
+not count interrupt handlers, device latency or wall time.
+
+[Visit](../FormLang/Architecture/ServiceResidentInterruptVisit.lean)
+retains the selected device's actual zero, one or two continuing ticks.
+A cut after k Invoke instructions includes all ticks at k, even two at
+the same offset or at the pending RET. The token's remaining credit
+plus the number already taken is three. The resumed CPU has live text,
+private operand checks and inactive translation protections. On both
+sides of each switch, at every charge and at the return,
+[Observed](../FormLang/Architecture/ServiceResidentInterruptObservation.lean)
+compares checked device bursts to the same incoming exterior as Fence.
+This is a snapshot comparison, not continued execution after a device
+write. A quiet continuation is possible, not a promise of future ticks.
+
+The linked-byte control starts with synthetic post-shim registers and a
+warm stack translation. Six steps, a zero cut and sixteen more agree with
+22 direct steps on registers, stack slots, PC and an exterior sentinel.
+It rejects continuing Invoke past the pending RET and catches a changed
+second opcode. This checks the fixed 64-bit projection, not a physical
+interrupt handler, C reachability or a guarantee of timer delivery.
+
 ## Cleanup and isolation
 
 [Linked cleanup](../FormLang/Architecture/ServiceResidentScrub.lean) uses
