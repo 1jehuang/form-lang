@@ -1,6 +1,6 @@
 import FormLang.Stage2.LinuxStartResult
 import FormLang.Stage2.NativeLiveCold
-import FormLang.Stage2.ProofVectorBoot
+import FormLang.Stage2.ProofVectorLive
 
 /-!
 # Reading the destination of a real normal command
@@ -35,12 +35,10 @@ open ProofInbox (regular)
 
 abbrev transcript (j : Build) (ev : Event) := evidence j.plan ev.before (ports j.seed j.fuel)
 
-open Simd.VectorMixed (ScalarRAM unpack)
-
 /-- In both cases consume the submitted ELF from reset, using the same ABI
-transcript and every record including unexecuted code. The scalar proof
-covers live fetch and data walks. The vector projection uses static mapped
-RAM, and classifies failed setup as well as execution. No safety or
+transcript and every record including unexecuted code. Both branches cover
+live instruction fetch and data walks. The vector branch also relates the
+same launch to the static projection and classifies failed setup. No safety or
 termination of arbitrary payload programs is implied. -/
 def Cold (j : Build) (ev : Event) (file : Bytes) : Prop :=
   (∃ cs ast xs, ProofGate.Verified j.files (transcript j ev) file j.plan cs ast xs ∧
@@ -51,8 +49,7 @@ def Cold (j : Build) (ev : Event) (file : Bytes) : Prop :=
   (∃ p m rows packet image body,
     ProofVector.Verified j.files (transcript j ev) file j.plan p m rows packet image body ∧
     Simd.VectorMixed.Correct p.image image (file.drop 0x5000) ∧
-    ∀ d, ∃ t, ProofVector.Boot.Launch p image file d t ∧
-      ∀ env, ScalarRAM (unpack 8 image) 0 d.source → ProofVector.Boot.Behavior p image file d t env)
+    ProofVector.Live.Consumer p image file)
 
 theorem cold (o : Origin j) (checked : verifyAny j.files (transcript j ev) file = true) :
     Cold j ev file := by
@@ -71,10 +68,7 @@ theorem cold (o : Origin j) (checked : verifyAny j.files (transcript j ev) file 
     exact ⟨q,named,text,rfl,ProofGate.named_correct named app run⟩
   obtain ⟨q,p,m,rows,packet,image,body,ok,boot⟩ := ProofVector.verify_boot vector
   cases o.source.unique ok.source.source
-  refine .inr ⟨p,m,rows,packet,image,body,ok,ok.correct,?_⟩
-  intro d
-  obtain ⟨_,launch⟩ := boot d
-  exact ⟨_,launch,launch.consume⟩
+  exact .inr ⟨p,m,rows,packet,image,body,ok,ok.correct,ProofVector.Live.consumer boot⟩
 
 /-- The gate is tied to the final occurrence of command 21; the proof
 result, mandatory jobs and heap are not supplied to the process. -/
