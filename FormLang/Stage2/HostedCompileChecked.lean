@@ -11,8 +11,9 @@ import FormLang.Stage2.ProofBudgetStability
 
 Use the command event itself as the pre-state of the proof service. There
 is no intervening installation, reconstructed transcript, or supplied flag.
-Resume the caller with the measured post-RET arena. The split between host
-modules still abstracts the private host-to-host dispatch prologue.
+Resume the caller with the measured post-RET arena. Retain the exact
+arithmetic and instruction audit used to construct this driver. The
+shared-stack dispatch is proved separately in HostedCompileNestedProof.
 -/
 namespace FormLang.Stage2.HostedCompile
 open SelfHost SelfHost.Stage1
@@ -38,6 +39,7 @@ so that the same source dialogue can run at a nested host entry. Guest
 invocations use the driver's mapping and its return supplies the reply. -/
 structure Driver (seed : Bytes) (fuel : Nat) (e : Event) : Prop where
   command : e.command = 21
+  measured : audit seed fuel e.before = true
   execution : ∃ x s es tr y, HostPort.Entry window x ∧ HostPort.Mapped window x.mem e.before ∧
     Port.regs window x = (fun _ => 0) ∧ Port.Direct seed window fuel x e.before s es tr y ∧
     e.after = (HostPort.view window y).mem
@@ -129,7 +131,7 @@ theorem judge (ok : LinuxSeed.verify seed = true) (src : From true files p)
   obtain ⟨state,es,tr,y,run⟩ := Port.execute_direct ok src packetReady tests frame.stack
     (HostPort.Witness.deep (Nat.le_refl _)) frame.entry frame.mapped
   let ev : Event := ⟨21,sent t,(HostPort.view window y).mem⟩
-  have driver : Driver seed fuel ev := ⟨rfl,x,state,es,tr,y,frame.entry,frame.mapped,fresh,run,rfl⟩
+  have driver : Driver seed fuel ev := ⟨rfl,tests,x,state,es,tr,y,frame.entry,frame.mapped,fresh,run,rfl⟩
   obtain ⟨z,finish,final,_⟩ := Gate.run t ev.after
   exact ⟨z,ev,pre,copy.valid,copy.request,packetReady,path.silentThen finish,driver,final⟩
 
