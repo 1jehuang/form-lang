@@ -93,6 +93,7 @@ structure Layout (s : St) (h : RAM) : Prop where
     h a = s.mem a
 
 structure Copied (s t : St) : Prop extends Layout s t.mem where
+  valid : Valid s
   port : t.mem 9999 = s.mem 9999
   start : t.regs R.start = 22020096
   w : t.regs R.w = elfLen s
