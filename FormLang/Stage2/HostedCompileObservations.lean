@@ -160,6 +160,7 @@ theorem Execution.read_only (h : Execution seed w fuel e world ev ip x exit y) (
     obtain ⟨_,_,_,_,request,_⟩ := matched.request
     cases eq request.accepted
     exact ⟨rfl,request.reading,_,_,_,run⟩
+  | malformed bad => rw [bad.rejected] at name; contradiction
   | vector call => have := call.command; omega
   | proof eq => omega
 

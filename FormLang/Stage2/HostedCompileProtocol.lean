@@ -1,6 +1,7 @@
 import FormLang.Stage2.HostedCompileFrontend
 import FormLang.Stage2.HostedCompileDecision
 import FormLang.Stage2.HostedCompileRootFailureRead
+import FormLang.Stage2.HostedCompileGuardFailureLongRead
 
 /-!
 # Compiler services through the proof gate
@@ -36,6 +37,8 @@ inductive Service (seed : Bytes) (fuel : Nat) (e : Inputs) (world : Directory) :
   | fresh {ev : Event} : Local seed ev → Service seed fuel e world ev
   | read {q : Path} {src : List Nat} {ev : Event} : Resolve.Read e world q src ev → Service seed fuel e world ev
   | bad {q : Path} {ev : Event} : Resolve.BadRead e world q ev → Service seed fuel e world ev
+  | malformed {ev : Event} (rd : HostedFile.ReadReplies) (wr : HostedFile.WriteReplies) :
+      Resolve.LongRead ev → Service seed fuel e world ev
   | vector {ev : Event} : VectorCall seed ev → Service seed fuel e world ev
   | proof {files : Files} {p : Plan} {s t : St} {ev : Event} : From true files p → Judged seed fuel p s t ev → Service seed fuel e world ev
 
@@ -44,7 +47,7 @@ abbrev Services (seed : Bytes) (fuel : Nat) (e : Inputs) (world : Directory) (es
 theorem Service.command (service : Service seed fuel e world ev) : Command ev := by
   cases service with
   | fresh call => exact call.command
-  | read h | bad h => have := h.command; exact ⟨by omega,by omega,fun _ => by omega⟩
+  | read h | bad h | malformed _ _ h => have := h.command; exact ⟨by omega,by omega,fun _ => by omega⟩
   | vector h => have := h.command; exact ⟨by omega,by omega,fun _ => by omega⟩
   | proof _ j => have := j.driver.command; exact ⟨by omega,by omega,fun _ => by omega⟩
 
@@ -54,6 +57,7 @@ theorem Service.bound (service : Service seed fuel e world ev) (fit : HostPort.B
   | fresh call => exact call.bounded fit
   | read h => exact h.bound fit
   | bad h => obtain ⟨_,_,_,file⟩ := h.nested; exact file.bounded fit
+  | malformed rd wr h => obtain ⟨_,file⟩ := h.nested rd wr; exact file.bounded fit
   | vector h => exact h.bounded
   | proof _ j => exact j.driver.bounded
 
@@ -65,6 +69,7 @@ theorem Service.no_write (service : Service seed fuel e world ev) (isFile : ev.c
     | reset h => have := h.command; omega
     | guest lo hi => omega
   | read h | bad h => obtain ⟨_,_,_,_,req,_⟩ := h.request; exact req.reading
+  | malformed _ _ h => exact Nat.le_of_eq h.reading
   | vector h => have := h.command; omega
   | proof _ j => have := j.driver.command; omega
 

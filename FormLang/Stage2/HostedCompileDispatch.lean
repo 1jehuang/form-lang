@@ -54,6 +54,9 @@ inductive Execution (seed : Bytes) (w : Window) (fuel : Nat) (e : Inputs) (world
       Resolve.BadRead e world q ev →
       FileRun seed d ev ip x v (HostedFile.Ingress.canonical (e.packet q)) wr f es →
       Execution seed w fuel e world ev ip x 0x348 v
+  | malformed {d : Deep w 256} {rd : HostedFile.ReadReplies} {wr : HostedFile.WriteReplies}
+      {f : HostedFile.St} {v} : Resolve.LongRead ev → FileRun seed d ev ip x v rd wr f [] →
+      Execution seed w fuel e world ev ip x 0x348 v
   | vector {d : Deep w 256} {start : Nat} {a b v : State} : VectorCall seed ev →
       HostPort.Nested.Run seed d ev ip x v (fun _ _ => False) (fun _ _ _ _ _ _ => False) [] start a b →
       Execution seed w fuel e world ev ip x 0x348 v
@@ -73,7 +76,7 @@ theorem Execution.proof_only (h : Execution seed w fuel e world ev ip x exit y) 
     cases call with
     | reset r => have := r.command; omega
     | guest lo hi => omega
-  | read h | bad h => have := h.command; omega
+  | read h | bad h | malformed h => have := h.command; omega
   | vector h => have := h.command; omega
   | proof _ ran => exact ⟨rfl,ran⟩
 
@@ -94,6 +97,10 @@ theorem Service.realize (h : Service seed fuel e world ev) (ok : verify seed = t
     obtain ⟨_,_,_,call⟩ := r.nested
     obtain ⟨y,run⟩ := call.nested req ok stack d iso
     exact ⟨_,y,.bad r run,run.endpoint⟩
+  | malformed rd wr h =>
+    obtain ⟨_,call⟩ := h.nested rd wr
+    obtain ⟨y,run⟩ := call.nested req ok stack d iso
+    exact ⟨_,y,.malformed h run,run.endpoint⟩
   | vector call =>
     obtain ⟨y,_,_,_,run⟩ := call.nestedWith req ok stack d iso (fun _ _ => False) (fun _ _ _ _ _ _ => False)
     exact ⟨_,y,.vector call run,run.endpoint⟩
