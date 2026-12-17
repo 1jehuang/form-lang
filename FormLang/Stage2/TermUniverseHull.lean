@@ -162,6 +162,9 @@ def model : Model Nat where
     rw [H.map_ap, H.map_ap, H.map_prod, H.map_sort]
     exact ⟨level, fun f => (test _).trans (H.sections a b f).symm⟩
 
+theorem K : H.d H.model.K = M.K := H.map_K
+theorem S : H.d H.model.S = M.S := H.map_S
+theorem prodCode : H.d H.model.prodCode = M.prodCode := H.map_prod
 theorem app (f x : Nat) : H.d (H.model.app f x) = M.app (H.d f) (H.d x) := H.map_ap f x
 theorem univ (i : Nat) : H.d (H.model.univ i) = M.univ i := H.map_sort i
 theorem mem (x a : Nat) : H.model.mem x a ↔ M.mem (H.d x) (H.d a) := Iff.rfl
