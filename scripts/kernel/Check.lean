@@ -796,6 +796,31 @@ private def checkConform (data ack : Status) (rx doneRx : Nat) (record : List UI
 
 #print axioms checkConform
 
+private def checkResidentFence (stage : String) (handoff cpu : FormLang.Backend.X64.XSt) : IO Unit := do
+  let before := Prime.image handoff.m.mem
+  let live := Prime.image cpu.m.mem
+  let exterior := fun (m : BootByteWalk.Bytes) =>
+    [0, 0xff000, 0xffff7, 0xffff8, 0xffffe, 0xfffff, 0x800000, 0x800007, 0x801000].all
+      fun p => m p == before p
+  require s!"{stage} exterior" (live 0xfffff == 0x5a && exterior live)
+  let [.write dev _ _ _ _, cross, denied, rd] :=
+      ServiceResidentDma.requests ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "fence device requests")
+  -- Read before writing so a missing handoff byte cannot be masked by the probe.
+  let probe := FormLang.Hardware.ServiceDma.run
+    [rd, cross, denied, rd, .write dev 0 0 1 0x39, rd]
+  for m in [before, live] do
+    let (changed, replies) := probe m
+    require s!"{stage} checked DMA" (match replies with
+      | [.read (.ok 0x5a), .writeFault (.fault .permission 1),
+         .read (.error (.fault .permission 1)), .read (.ok 0x5a), .written, .read (.ok 0x39)] => true
+      | _ => false)
+    require s!"{stage} exterior control" (!exterior changed && changed 0xfffff == 0x39 &&
+      changed 0x800000 == m 0x800000 &&
+      [0x100000, 0x11b400, 0x11c100, 0x600400, 0x7fffff].all fun p => changed p == m p)
+
+#print axioms checkResidentFence
+
 open ServicePilotWirePoll (Status) in
 private def checkBootstrap (x : FormLang.Backend.X64.XSt) (t : Enroll.S)
     (status data : Status) (absent : Mask.Supply) : IO Unit := do
@@ -804,6 +829,7 @@ private def checkBootstrap (x : FormLang.Backend.X64.XSt) (t : Enroll.S)
   let serial := t.base.m.mem 0x11b400
   let some (.answer c a) := drive (56+15+2) (Resume.latch (Repeat.enter t))
     | throw (IO.userError "bootstrap bypass")
+  checkResidentFence "selection" t.base a.cpu
   let bad := {a with cpu := ServiceResidentPacked.store a.cpu a.pc 0xff}
   require "bootstrap malformed" (same c && a.pc == 0x11e80a && a.cpu.r 5 == 0 &&
     Packet.count a.cpu 0 == 0 && a.cpu.r 6 == 0 && a.cpu.r 8 == 0 &&
@@ -813,6 +839,7 @@ private def checkBootstrap (x : FormLang.Backend.X64.XSt) (t : Enroll.S)
   let stable := fun (u : FormLang.Backend.X64.XSt) => u.m.mem 0x11b400 == serial+1 &&
     u.m.mem 0x600400 == 0 && u.m.mem 0x6005e0 == 1 &&
     (List.range 32).all fun i => u.m.mem (0x11b800+8*i) == t.base.m.mem (0x11b800+8*i)
+  checkResidentFence "publication" t.base z.cpu
   require "bootstrap published" (same e && z.pc == 0x11e848 && stable z.cpu)
   let byte := Prime.image z.cpu.m.mem
   let last := ServiceResidentPacked.base 15
@@ -823,6 +850,7 @@ private def checkBootstrap (x : FormLang.Backend.X64.XSt) (t : Enroll.S)
   let ack : Status := fun i => if i < e.rx then data i else ticket[i-e.rx]?.getD 0xff
   let some (.ack done) := Resume.wire x false status ack absent 773 (.answer e z)
     | throw (IO.userError "bootstrap ACK")
+  checkResidentFence "ACK" t.base (Echo.machine done)
   require "bootstrap reply" (ticket.length == 17 && done.reads == t.reads+52 &&
     done.rx == t.rx+17 && done.sent == t.sent ++ Answer.record z.cpu &&
     done.pc == 0x11e541 && stable (Echo.machine done))
