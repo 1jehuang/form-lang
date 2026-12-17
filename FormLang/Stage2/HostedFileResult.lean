@@ -53,6 +53,9 @@ structure Post (m : Mem) (rd : ReadReplies) (wr : WriteReplies) (t : St) (es : L
     m 50002 + Read.count (input m) rd ≤ i) → t.mem i = m i
   paths : ∀ a, HostPath.request m = some a → ∀ e ∈ es, e.command = 4 → Paths m a e
   written : ∀ a bs, HostPath.prepare m = some (a,bs) → ∀ e ∈ es, e.command = 4 → Write.Contents a bs wr e
+  readCut : ∀ a, HostPath.request m = some a → m 50000 ≤ 2 →
+    ∃ s u pre fs, s.mem = m ∧ es = pre ++ fs ∧ Header.Entry s a u pre ∧
+      Run B.entry s B.input u pre ∧ Run B.input u B.halt t fs ∧ Read.Post u rd t fs
   cells : m 50000 ≤ 2 → t.mem 50005 = 1 →
     HostPath.cells t.mem (m 50002) (Read.count (input m) rd) =
       HostPacking.unpack (m 50004) (bytes rd.input.words 10000000 rd.entry.fields.size) (Read.count (input m) rd)
