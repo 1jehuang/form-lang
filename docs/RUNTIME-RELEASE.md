@@ -1,84 +1,89 @@
-# Certified release: what the bundle proves
+# What release certification means
 
-The authority pins a versioned key from `config/runtime-policies.json`, not a candidate-supplied cost function. Review must fix the task, target, inputs and initial conditions, observable behavior, effects and termination/progress, competitors, metrics and external assumptions. A checker cannot discover that a reviewed model omitted an instruction, an interface or a physical assumption. Protect the registry, Form seed, checkout and publication directory. For live Lean checks also protect the reference toolchain, environment and caches. This is not a sandbox for untrusted Lean code.
+Only `demo-copy/toy-v6/exact-scope` is approved in the
+[registry](../config/runtime-policies.json). It admits exactly `01 00` in a
+toy copy-and-halt model. **No Form ISA or physical CPU profile is approved.**
+A checked program, reproducible kit or passing benchmark is not a release.
 
-`Released c bytes` in `FormLang/Runtime.lean` requires all of the following in every permitted hardware world and starting case:
+## Publish and replay the toy
 
-* Scoped hardware exactness (`hardwareExact`): both directions of correspondence between the reviewed reference worlds and the model’s permitted worlds, including the whole profile, behavior, metrics and boundary accounting for all bytes, not just the candidate. A reference can permit many values for unknown details. This does not establish that the reference exhausts physical silicon: source fidelity and scope remain review obligations. An exploratory hardware description alone is not eligible for certification.
-* Global task correctness plus the specified case behavior for the exact artifact. Worlds, cases and resource types cannot be empty.
-* **Mandatory memory safety:** for each permitted world and case, every read, write or free attempted at any reachable prefix must satisfy `Runtime.Memory.Valid` in its pre-access state. This includes failed attempts, nonterminating executions and wrapper/foreign code in scope, not merely the final state. The independently reviewed reference fixes the access relation and address limit for every candidate and competitor. An optimizer can delete, reorder or introduce accesses provided the resulting bytes still satisfy the behavior contract and all their accesses are valid. No ownership syntax or single proof strategy is prescribed.
-* **Review boundary:** the reference must faithfully derive all attempts, live allocations, instance identity across address reuse, permissions, width, alignment and initialized bytes from actual execution. An empty inventory is sound only for code with no such attempts. The release theorem cannot repair an incomplete reference. This sequential access predicate is not by itself a data-race, leak-freedom, or physical hardware guarantee.
-* All reviewed boundary preconditions/effects are discharged (`boundaryOK`), and whole-artifact cost equals body plus boundary overhead, for every declared resource. A modular proof should compose caller and callee evidence, including wrappers, allocation and copies. Unresolved external assumptions belong in the contract, not private axioms.
-* No globally correct competing byte string weakly improves every declared metric and strictly improves one on that case. The claim is relative to the reviewed model, not universal physical optimality.
-* **Safety is zero cost** (`safetyFree`, `ReleaseContract.SafetyZeroCost`): in every permitted world, every functionally correct byte string (correct task behavior, memory-safe or not) has a memory-safe correct byte string that is no worse on every case, every declared metric and modeled cycles. Bug prevention therefore never forces a slower program: `Released.paretoFunctional` and `Released.runtimeFunctional` extend the optimality claims to all functionally correct competitors, including unsafe ones. `rejectsCostlySafety`: if an unsafe correct program beats every safe one on some metric, the contract cannot release anything; fix the contract or the safety requirement, not the proof.
-* If the contract requests minimum runtime, also prove no globally correct competitor takes fewer modeled cycles on that case. Measurement does not discharge this obligation. A direct proof and a proof via a cost-complete compiler stack are both accepted if they establish the same proposition about the final bytes.
-
-## Publish the registered example
-
-Only `demo-copy/toy-v6/exact-scope` is approved. No physical CPU or Form
-ISA profile is approved. The toy model includes arbitrary common per-case
-timing overhead and certifies both byte size and modeled cycles. The only
-admitted artifact is the complete two-byte sequence `01 00`.
+In a trusted checkout or kit on Linux x86-64, use fresh names:
 
 ```sh
 printf '\001\000' > candidate.bin
 PATH='' ./form --publish candidate.bin copy.zip --profile demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral
 ```
 
-The certificate name selects the requested proof, not a different policy:
+The [publisher](../bootstrap/publish.form) checks the full candidate snapshot,
+registry, proof sources, comparator and checker pin. The ZIP contains
+`artifact.bin`, `manifest.json`, eight Form proof sources, comparator,
+registry and checker digest. It records the reviewed proof-input revision,
+not live HEAD. It is neither a signature nor a copy of the checker. To replay,
+unpack a trusted bundle into a fresh directory, rerun with the matching
+trusted `form`, `artifact.bin` and a new ZIP name, then compare whole ZIPs.
 
-* `ReleaseWitness.demoLiteral` checks the [native Form witness](FORM-RELEASE.md),
-  complete candidate, reviewed registry, comparator, proof sources and
-  checker pin. Its reproducible ZIP records the approved proof-input
-  revision, not a live checkout claim. It needs no Git, Lean or scripts.
-* `FormLang.Experiments.RuntimeReleaseDemo.fullCert` additionally requires a
-  trusted Git checkout and [live Lake checks](FORM-PROCESS.md). The host
-  compares the relevant files against one Git revision and checks the
-  pinned `scripts/ReleaseWitness.lean` in Lean. It requires the exact named
-  theorem, both directions of admission for every byte string, and a
-  transitive axiom audit allowing only `propext`, `Classical.choice` and
-  `Quot.sound`. A missing or failed live check cannot fall back to Form.
+The artifact and the **whole ZIP** each have a 1 MiB ceiling. A fitting input
+may not fit the archive. Publication checks staged bytes before one rename.
+Refusal preserves the destination under the [file assumptions](FORM-PROCESS.md#file-publication-and-reboot).
 
-The [publisher](FORM-HOST.md) snapshots a regular file and binds the proof to
-those bytes, not to a later read of the pathname. It writes a ZIP proof bundle,
-not an executable or a cryptographic signature. Both the general artifact
-limit and the **whole ZIP** limit are 1 MiB, so not every otherwise fitting
-artifact can be archived. The host verifies the staged file before one
-same-directory rename. On refusal the previous destination is preserved,
-assuming stable private inputs and directory entries, a trusted parent
-and unambiguous local rename. This is not a crash-durability guarantee.
+| Other interface | Scope |
+| --- | --- |
+| `--publish` with `FormLang.Experiments.RuntimeReleaseDemo.fullCert` | Also requires Git and [live Lake checks](FORM-PROCESS.md#git-and-lake-calls) of the pinned [witness](../scripts/ReleaseWitness.lean) against one revision. Exact theorem and admission equivalence, only `propext`, `Classical.choice` and `Quot.sound` transitively. No fallback. |
+| `--check-release CANDIDATE --profile KEY [--evidence ZIP]` | Sealed Form check. Evidence is not publication. |
+| `--check-runtime CANDIDATE --policy MODULE.policy --certificate MODULE.proof` | Live Lean diagnostic only. |
+| `--build SOURCE ZIP --profile form-isa/KEY --certificate MODULE.proof [--rv64-seed ELF]` | Requires approval. Passes the packed image to the named witness. A supplied seed must match the 42700-byte pin. `config/review/` cannot authorize this. |
 
-## Other commands
+Trust the seed, checkout, registry and publication directory. Live checks
+also trust the toolchain, environment and caches. Never run untrusted Lean.
 
-* `./form --check-release CANDIDATE --profile KEY [--evidence ZIP]` checks
-  the sealed Form proof. An evidence ZIP is not certified publication.
-* `./form --check-runtime CANDIDATE --policy MODULE.policy --certificate MODULE.proof`
-  checks a named Lean obligation in the trusted checkout. This diagnostic
-  grants no approval and publishes nothing.
-* `./form --build SOURCE ZIP --profile form-isa/KEY --certificate MODULE.proof [--rv64-seed ELF]`
-  requires an approved registry entry. It checks source declarations and
-  passes the packed image in memory to the named Lean witness and publisher.
-  An optional seed path must supply the same pinned 42,700-byte compiler.
-  Test profiles under `config/review/` cannot authorize this command.
-* `./form --kind form SOURCE IMAGE` emits a development image only.
-  `scripts/release-runtime.py`, `scripts/build.sh` and
-  `scripts/check-runtime-release.py` are compatibility launchers for the
-  Form driver, not independent publishers.
+## Review obligations
 
-Use `python3 scripts/test-portable-release.py` for sealed replay and refusal
-controls, and `python3 scripts/test-runtime-release.py` and
-`python3 scripts/test-runtime-publish.py` for the live reference paths.
-Cycle-only, source-only or benchmark evidence is insufficient.
+Fix the task, inputs, initial state, effects, progress, allowed worlds,
+competitors, metrics and external assumptions **before** comparing bytes.
+[Runtime.Released](../FormLang/Runtime.lean) and its [Form encoding](../FormLang/Release.form)
+require nonempty worlds, cases and metrics. For every allowed world:
 
-## Scoped production examples
+1. **Exact scope.** The reviewed reference and permitted views correspond
+   both ways, including behavior, costs, boundaries and attempted accesses
+   for *all* artifacts. This cannot repair an incomplete physical reference.
+2. **Correctness and memory safety.** Meet the whole task and specified case
+   behavior. Every attempted read, write or free at every reachable prefix
+   must be valid in its pre-state, including failed attempts, nontermination
+   and in-scope foreign code. Check live allocation and instance identity,
+   address limits, span, alignment, permissions, initialized reads and base
+   address for free. An empty inventory requires no attempts. This is not
+   a data-race or leak-freedom guarantee.
+3. **Boundaries.** Discharge `boundaryOK`. Each metric equals body plus
+   crossing costs, including wrappers, allocation and copies.
+4. **Optimality.** No globally correct rival may improve one metric without
+   worsening another on that case. If requested, prove minimum modeled
+   cycles too. Measurements do not suffice.
+5. **Zero-cost safety.** Each functional competitor, even unsafe, must have
+   one safe correct replacement no worse across *all* cases, metrics and
+   cycles. `paretoFunctional` and `runtimeFunctional` then apply even to
+   unsafe rivals. `rejectsCostlySafety` rules out release if this fails.
 
-[Levenshtein function and fragment contracts](LEVENSHTEIN-RELEASE.md) use
-`Fn.full` at three interfaces and `Runtime.Released` for both an inline
-AVX2 update and a [callable SysV leaf](LEVENSHTEIN-RELEASE.md#callable-avx2-leaf).
-The latter includes an unaligned output store and the return-address read.
-`python3 scripts/test-vertical-release.py` rehearses the proposed profile
-in disposable checkouts. The publisher reads only the approved registry,
-not `config/review/`. The [technical review](AVX2-VERTICAL-REVIEW.md)
-records the source checks and the coordinated reseal needed to preserve
-the toy profile. Neither example is an approved publication profile, a
-whole-executable certificate or a cycle claim.
+## Why only one program passes
+
+[ReleaseToy](../FormLang/ReleaseToy.form) has two legal terminating copies.
+Every executed copy reads initialized byte 0 and writes byte 1. `dAttemptsValid`
+covers all artifacts, including prefixes without halt. [Local costs](../FormLang/ReleaseToyCost.form)
+are 2/4 cycles (short/long) for `01 00` and 4/8 for `02 00`, both two bytes.
+Arbitrary common per-case overhead preserves the ordering. The second is
+correct but dominated. [dAdmission](../FormLang/ReleaseDemo.form) proves
+release iff the complete generated byte list matches. [ReleaseWitness](../FormLang/ReleaseWitness.form)
+binds `demoLiteral` and `demoComparator` to this result.
+
+[The guest](../bootstrap/release.form) takes length in word 524288 and one
+zero-extended byte per word from 524289. It clears verdict 524287 and sets
+it only for length two and words 1, 0. It never executes the candidate.
+The caller owes a complete immutable frame. The logical comparison does not
+prove that the compiled guest implements it or that the shared model
+primitives represent physical hardware.
+
+Run `python3 scripts/test-portable-release.py` for pin, replay and refusal
+controls, `python3 scripts/test-release-form.py` for proof mutations and
+QEMU, and `python3 scripts/test-runtime-release.py` plus
+`python3 scripts/test-runtime-publish.py` for live Lean checks. The
+[AVX2 example](LEVENSHTEIN-RELEASE.md#technical-review) is a proposed
+static profile, not a whole-executable or cycle certificate.

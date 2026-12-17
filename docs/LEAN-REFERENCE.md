@@ -1,187 +1,132 @@
 # Lean reference proofs
 
-This is a map of selected results in [the Lean 4 reference library](../FormLang.lean),
-not a list of theorems already ported to Form. For the native proofs and
-their assumptions, see [what Form hosts itself](FORM-SELFHOST.md).
-
-[Costs](#costs-and-refinement) · [Compiler](#machines-and-compilation) · [Tenancy](#tenant-isolation) · [x86](#x86-models) · [Claims](#secure-cost-completeness) · [Sys](#sys-code-generation)
+Use [FormLang](../FormLang.lean) to check the reference models. A Lean result
+is not automatically a [native Form proof](FORM-HOST.md#follow-a-proof), a claim about
+physical hardware or [permission to publish](RUNTIME-RELEASE.md).
 
 ## Building and checking proofs
 
-From the repository root with the Lean toolchain installed:
+From the repository root with [the pinned Lean toolchain](../lean-toolchain):
 
 ```sh
 lake build
 lake env lean Audit.lean
+scripts/check-proof.py FormLang/Sys/Tso.lean
 ```
 
-[Audit.lean](../Audit.lean) checks key declarations for `sorry` and custom
-axioms. For the independent QEMU and Lean cross-check of the development
-compiler, run `scripts/bootstrap.sh --check-reference`. See the
-[fixed-point proof](M1-FIXED-POINT.md) for the difference between the
-modeled RV64 generations and the actual host.
+[Audit.lean](../Audit.lean) **prints** axiom dependencies of selected results.
+Inspect them for `sorryAx` and anything beyond `propext`, `Classical.choice`
+and `Quot.sound`. It enforces that allowlist for the two statistics namespaces.
+[Levenshtein](../FormLang/Levenshtein.lean) enforces it on its listed roots
+during the build. Neither check validates the models' premises.
 
-After building imports, check edited proofs with
-`scripts/check-proof.py FormLang/Sys/Tso.lean`. The checker times theorem
-commands synchronously so waits for earlier proofs do not inflate the
-numbers. It warns at 500 ms, highlights proofs above 2 s, and shows
-100–499 ms timings with `--profile`. These are advisory wall times, not
-evidence of exhaustive search. Plain `lake build` stays parallel.
+After building imports, substitute your edited files in the last command.
+It times proof commands synchronously, warns at 500 ms and flags times over
+2 s. `--profile` also reports 100 to 499 ms proofs. These are checker times, not program
+costs. Build experiments explicitly, outside the normal import graph.
 
-The models specify subsets of the hardware. They do not in themselves
-establish fidelity to physical processors, CI calibration, independent
-certificate checker correctness or a complete Rust-like front end.
+For reproducible comparisons see [RV64 IPC](../pilot/ipc-roundtrip/README.md),
+[x86 leaves and timing](../pilot/x86/README.md), [instruction fusion](../pilot/x86/README.md#instruction-fusion),
+[UTF-8](../experiments/utf8/README.md) and [edit distance](../experiments/levenshtein/README.md).
+Keep measurements separate from proved bounds.
 
 ## Costs and refinement
 
-| File | Result |
-|---|---|
-| [`Cost.lean`](../FormLang/Cost.lean) | Resource vectors: pointwise sum and order over any resource type |
-| [`Core.lean`](../FormLang/Core.lean) | Core calculus with exact state-threaded cost `step : Op → St → St × Cost R`; `cost_seq`: costs compose exactly |
-| [`Refine.lean`](../FormLang/Refine.lean) | Layers (`Impl`) with exact cost refinement; `compile_sim`: compiled programs cost exactly what the upper model says; `Impl.comp`: layers stack |
-| [`Optimal.lean`](../FormLang/Optimal.lean) | `Optimal`, cost-complete (ε = 0) interfaces; `optimal_transfer`, `Complete.comp`, `optimal_on_machine`; `exec_mono`, `bound_preserved`: improvements below never break bounds above |
-| [`Stack.lean`](../FormLang/Stack.lean) | `Tower`: stacks of any depth; `Tower.optimal_on_machine`, `Tower.cost_on_machine` |
-| [`Gap.lean`](../FormLang/Gap.lean) | `LowerBound`, `WithinGap`; `optimal_of_gap_zero`; lower bounds and gaps transfer down through layers |
-| [`Tactics.lean`](../FormLang/Tactics.lean) | `complete_of_ops` (per-operation ε = 0 check); `potential_bound` (generic lower-bound technique) |
-| [`Ledger.lean`](../FormLang/Ledger.lean) | Assumption ledger, ledgered `Claim`s, foreign `Contract`s whose exactness is an assumption |
-| [`BoundLedger.lean`](../FormLang/BoundLedger.lean) | [Assumption audits](ASSUMPTION-AUDITS.md) for claims and performance bounds. Unreviewed rules stay visible. Deletion and necessity require proof. |
-| [`Example.lean`](../FormLang/Example.lean) | Bulk copy: exact cost, lower bound over all programs, optimal at its layer and on the machine, zero assumptions |
-| [`Footprint.lean`](../FormLang/Footprint.lean) | Peak and retained memory; `peak_covers`, `peak_seq_le` (budgets compose), `no_leak` |
-| [`Calibrate.lean`](../FormLang/Calibrate.lean) | Counts to time/energy via measured unit costs; linear, monotone, `time_compile` |
-| [`Online.lean`](../FormLang/Online.lean) | Competitive ratios; optimal ⇒ 1-competitive; ratios transfer down layers |
-| [`Interference.lean`](../FormLang/Interference.lean) | Interference as an explicit stream; worst case over all streams; `isolated_cost` |
-| [`Properties.lean`](../FormLang/Properties.lean) | Termination, determinism, no failure outcome in the core |
-| [`Pareto.lean`](../FormLang/Pareto.lean) | Instance optimality, Pareto optimality (transfers down layers), optimality within a design class, optimality conditional on a ledgered conjecture |
-| [`Tail.lean`](../FormLang/Tail.lean) | Proven worst case per path, tail bounds over weighted distributions (a p99 is a theorem), sensitivity (no cliffs) |
-| [`Statistics/`](STATISTICS.md) | Finite probability, inference, experiment choice, and workload assumptions behind kernel instruction percentiles |
-| [`Failure.lean`](../FormLang/Failure.lean) | Failures as specified outcomes; `exec_allowed`: no unspecified failure in any program; out-of-memory as an outcome, budgets never exceeded |
-| [`Security.lean`](../FormLang/Security.lean) | `post_indep_cost`: safety never depends on the cost model; `ct_exec`: constant time; tenant work bounds; owned vs shared memory never double counted |
-| [`OnlineOpt.lean`](../FormLang/OnlineOpt.lean) | Best-possible online via adversary bounds; optimal under a recorded workload model (ledgered); ski rental: break-even is 2-competitive and no deterministic policy beats it |
-| [`Concurrency.lean`](../FormLang/Concurrency.lean) | Deadlock freedom, ranked progress: every schedule finishes within a bound (no livelock, starvation, unbounded waits); per-request progress for servers that run forever; two-thread lock example |
-| [`Diff.lean`](../FormLang/Diff.lean) | Cost over recorded traces, exact build cost diffs, improvements give non-positive diffs, closed-form scaling |
-| [`Erasure.lean`](../FormLang/Erasure.lean) | Ghost state erased with exactly unchanged behaviour and cost; proven invariants remove runtime checks |
-| [`Separation.lean`](../FormLang/Separation.lean) | Heaps, footprints, locality; frame rule including exact cost |
-| [`Chain.lean`](../FormLang/Chain.lean) | Properties such as tenant isolation survive every refinement step down to the machine; one ledgered machine theorem |
-| [`Surface.lean`](../FormLang/Surface.lean) | `Fn I .full` requires exact cost equal to a valid lower bound on every resource; `Fn I .pareto` requires a proof that no correct competitor dominates it. `FnEvidence` alone is not a certified function. |
-| [`Levenshtein.lean`](../FormLang/Levenshtein.lean) | [Distance and AVX2 contracts](LEVENSHTEIN-RELEASE.md): rolling-row distance, nine-word materialization, a 12-byte inline update and a [callable 17-byte SysV leaf](LEVENSHTEIN-RELEASE.md#callable-avx2-leaf) with a native example. Static bounds only, not whole-program timing. |
-| [`Lemmas.lean`](../FormLang/Lemmas.lean) | Generic lower-bound lemmas: zero use of a resource preserves what only that resource can change; additive resource dominance |
+Start with the interface, preconditions, observation and competitors.
+[Core](../FormLang/Core.lean) threads state through operations and adds
+resource vectors pointwise (`cost_seq`). `Impl.compile_sim` preserves the
+abstract result and exact cost. That alone does **not** transfer optimality.
+[Impl.Complete](../FormLang/Optimal.lean) requires every abstract state to
+be represented and every lower program to have an upper counterpart with
+the same visible effect at no greater cost. `Impl.optimal_transfer` and
+`Tower.optimal_on_machine` use this extra hypothesis. Hiding a useful choice
+can break it, as in [Tradeoff](../FormLang/Tradeoff.lean).
 
-## Machines and compilation
+For a [certified function](../FormLang/Surface.lean), prove correctness and
+exact cost, then show either that the cost attains a valid lower bound on
+every resource (`Fn I .full`) or that no correct rival dominates it
+(`.pareto`). `FnEvidence` alone is insufficient. Try `potential_bound` for
+a floor or `WithinGap` for a residual gap. Include crossing costs and pass
+hypotheses before using [shipped_optimal](../FormLang/Boundary.lean).
+[Distance and AVX2](LEVENSHTEIN-RELEASE.md) illustrate why floors on distinct
+interfaces do not add up to a whole-program minimum.
 
-| File | Result |
-|---|---|
-| [`ISA.lean`](../FormLang/ISA.lean) | Formal RISC-V subset (li, addi, ld, sd, sfence.vma) with registers, memory, page table in memory, TLB, and per-resource costs |
-| [`Snapshot.lean`](../FormLang/Snapshot.lean) | The spec's `snapshot` on the ISA: meets spec, exact cost (4 insns, 1 line, 0 loads, 1 PT write, 1 flush, independent of workspace size), lower bound over all machine programs, optimal on flushes, PT writes, lines, loads; gap is 2 instructions; VM layer with exact caller costs |
-| [`Boundary.lean`](../FormLang/Boundary.lean) | Boundary glue as explicit cost: `withGlue` (crossings cost exactly their declared price), `fused_exact` (fused boundaries add zero), `fused_le_called` (merging never worse); compiler passes proven no worse, `shipped_spec`/`shipped_exact`/`shipped_optimal`: shipped code costs at most (exactly, with exact passes) the stated source cost and stays optimal; call/ret example |
-| [`Tradeoff.lean`](../FormLang/Tradeoff.lean) | Trade-offs across layers: a layer exposing a speed/memory knob is cost-complete and Pareto optimality transfers to the machine; hiding the knob breaks cost-completeness, the program looks optimal at its layer but provably is not on the machine, and the price of hiding is an exact gap |
-| [`Isa.lean`](../FormLang/Isa.lean) | Small ISA (registers, memory, loads, stores, branches, relative jumps) with exact per-instruction costs; linking (`Steps.shift`) and determinism (`Steps.det`) |
-| [`Compiler.lean`](../FormLang/Compiler.lean) | Source language (basic ops, seq, `ifz`, `while`, `asm`) with a cost semantics that charges control flow; `compile_correct`: compiled code has the same final state and exactly the same cost vector, anywhere in any image; source determinism; separate compilation (`link`) |
-| [`Backward.lean`](../FormLang/Backward.lean) | Backward simulation: every completed machine run is a source run with the same state and cost (`compile_complete`); source and machine semantics coincide exactly (`compile_iff`); divergence is preserved |
-| [`Sys/Encode.lean`](../FormLang/Sys/Encode.lean) | Verified assembler and loader: `decode_assemble` (decoding the image gives back the program), `fetchW_load`, `source_to_binary`: source runs are runs of the machine fetching the binary from memory, same state, exactly the same cost |
-| [`Sys/Opt.lean`](../FormLang/Sys/Opt.lean) | Verified optimizer: `opt_sound` (same final state, cost pointwise no larger), `opt_isa` end to end, strict improvement where it fires |
-| [`Sys/Alloc.lean`](../FormLang/Sys/Alloc.lean) | Bump allocator in `Sys`: exact O(1) cost, `alloc_spec`, `two_allocs_disjoint`; no GC, no hidden allocation |
-| [`Sys/Mmio.lean`](../FormLang/Sys/Mmio.lean) | MMIO: `compile_straight` (instructions kept 1:1 in order, so device writes are never reordered or merged), device-visible traces, UART `putc` with a ledgered device contract |
-| [`Sys/Lower.lean`](../FormLang/Sys/Lower.lean) | `eval_writes` (changed words ≤ stores, every program incl. assembly), `copy_store_lb`, `bulkCopy_store_optimal`: `Sys` bulk copy is store-optimal over all programs |
-| [`SelfHost.lean`](../FormLang/SelfHost.lean) | Self-hosting obligation `CompilerSpec`; `self_hosted_correct`, `self_hosted_optimal`, `bootstrap_fixpoint`, `self_hosted_cost`: a stage-1 compiler meeting the spec inherits every guarantee |
-| [`Design.lean`](../FormLang/Design.lean) | Progress (no stuck states); no free lunch; `language_complete`: every machine program is expressible at identical cost; `optimal_on_isa`: optimal in the language ⇒ optimal against all machine code; certified checkers (store-freedom); certified rewrites (dead-store elimination, congruence) |
+## Assumption audits
 
-## Tenant isolation
+Use [Bound.audit](../FormLang/BoundLedger.lean) on a restricted lower bound
+and `Claim.audit` on a logical implication. They check supplied evidence
+per occurrence, including repeated names. Without evidence the status is
+`unresolved`.
 
-| File | Result |
-|---|---|
-| [`Tenancy.lean`](../FormLang/Tenancy.lean) | Multi-tenant noninterference defined independently (purge style; timing included or excluded as a parameter); `Provides`/cost-completeness relative to a design; `ni_transfer`, `no_secure_provides`; partitioned designs are noninterfering; the two-tier kernel (Linux tier + side door): `kernel_ni`, `linux_zero_cost`, `union_complete`, `universal_included`/`secure_cost_complete` (every operation of every secure design on the same machine at exactly its cost + isolation price π); invariants `cap_tenant_scoped`, `share_public_only`, `cross_tenant_flush_unskippable`, `fork_reseeds`, `restore_owner_only`; `unaware_linux_only`; `quota_bounds_aware` |
-| [`TenancyToy.lean`](../FormLang/TenancyToy.lean) | Two tenants on a shared machine (register + cache tag): `toy_impossible` (no design is both noninterfering and cost-complete vs the bare machine, at any price), toy kernels noninterfering, price exact, `isolation_price_minimal` (every timing-noninterfering design pays the miss the kernel pays) |
-| [`TenancyIsa.lean`](../FormLang/TenancyIsa.lean) | Kernel on the RISC-V subset: `sidedoor_snapshot_o1`, `sidedoor_flush_scoped` (deferred flush saves the caller's flush, never the world-switch flush), `mprotect_zero_cost`, `caller_cost_e2e` (through the snapshot VM tower to the machine), `deferred_invisible`, combined `end_to_end` |
-| [`TenancyHw.lean`](../FormLang/TenancyHw.lean) | Shared memory + cache tag + TLB entry: `kernel_implements` (flush kernel = cold private partitions + π), `hw_kernel_ni`; `miss_necessary` (all NI designs); `cache_/tlb_flush_necessary`, `kernel_price_minimal` (memory-free switches); `reset_necessary` (flush or access, all switches); `evict_implements`/`evict_ni`, `isolation_price` (price = cheaper of flush and eviction) |
-| [`TenancyMixed.lean`](../FormLang/TenancyMixed.lean) | Aware + unaware threads in one address space: `naive_deferral_breaks`, `mixed_unaware_linux` (lazy shootdown), `aware_only_no_shootdown` |
-| [`TenancySet.lean`](../FormLang/TenancySet.lean) | n-set cache, PCID-tagged set TLB: `flush_ni`, `flush_cost_exact`, `pcid_not_enough`, `cache_/tlb_flush_necessary` (shared sets), `colored_ni`, `colored_price_zero` (page coloring: price 0) |
-| [`TenancyLink.lean`](../FormLang/TenancyLink.lean) | `Link.kp` (KParams over the cold-partition VM): `link_lrun`, `hw_refines_kernel`, `set_end_to_end` (Linux ld/st tier only) |
-| [`TenancySetMin.lean`](../FormLang/TenancySetMin.lean) | `cache_reset_per_set` (every NI switch flushes or touches each shared set), `cache_price_lower`, eviction design `evict_set_ni` with exact cost `estep` |
-| [`TenancySetTlb.lean`](../FormLang/TenancySetTlb.lean) | PCID TLB: `dom_other`, `dom_run`, `tlb_reset_per_set` (every NI switch flushes the TLB or retags each shared TLB set), `tlb_price_lower` |
-| [`TenancySetEvict.lean`](../FormLang/TenancySetEvict.lean) | TLB eviction without flush: `tlb_evict_leaks` (under the tenant's PCID the switch's own TLB misses leak), `kevict_ni` (under a dedicated kernel PCID, no flush at all is NI), exact cost `kstep` (n+1 instr, 2 cache misses, 2 TLB misses, 0 flushes) |
-| [`TenancyLru.lean`](../FormLang/TenancyLru.lean) | w-way LRU set: `flush_ni`, `lru_leaks` (associativity alone leaks), `lru_flush_necessary` (any w), `waypart_ni` (way partitioning: price 0) |
-| [`TenancyCores.lean`](../FormLang/TenancyCores.lean) | Cores with private L1 + shared LLC: `shared_llc_leaks` (cross-core, per-core flushes can't help), `core_sharing_leaks`, `pinned_colored_ni` (core scheduling + LLC coloring: price 0), `gang_ni` |
-| [`TenancyCoresMin.lean`](../FormLang/TenancyCoresMin.lean) | For all ownership maps and pinnings: `coloring_necessary` (with per-core L1 flushes, NI forces different tenants into different LLC sets), `core_sched_necessary` (without flushes, NI forces different tenants onto different cores) |
-| [`TenancyConc.lean`](../FormLang/TenancyConc.lean) | Lock-step concurrent cores, write-invalidate coherence, shared bus: `contention_leaks` (core scheduling + coloring still leak via bus contention), `coherence_leaks` (shared lines leak via invalidations, even with TDMA), `tdma_ni` (core scheduling + coloring + TDMA bus + no shared lines: NI incl. timing; price is bandwidth, not instructions) |
-| [`TenancySpec.lean`](../FormLang/TenancySpec.lean) | Speculation (Spectre-v1 gadget in a bounds-checked side-door call, colored caches): `spec_leaks` (no barrier), `fence_ni` (timing included), `fence_price` (exactly +1 instr per call) |
-| [`TenancySpecMit.lean`](../FormLang/TenancySpecMit.lean) | All transient-load mitigation designs: `mit_ni` (transient loads in own memory suffice), `mit_necessary` (any foreign transient load leaks), `fence_ni'`, `mask_ni` (index masking), `unmitigated_leaks`, `mask_cheaper` |
-| [`TenancySpecV2.lean`](../FormLang/TenancySpecV2.lean) | Spectre v2/v4. BTB: `btb_leaks` (shared BTB), `ibpb_ni` (price cI+1/branch), `retp_ni` (price r/branch), `tagged_ni` (per-tenant tags, ≤1), `btb_cheapest`. Store bypass: `ssb_leaks` (stale scratch value reaches next caller's cache), `ssbd_ni` (+sd stall/call), `perbuf_ni` (per-tenant scratch buffer, no stall) |
-| [`TenancyCapstone.lean`](../FormLang/TenancyCapstone.lean) | `capstone`: one statement for the chosen design (colored whole-kernel refinement + NI + cost-completeness, kernel-PCID eviction, v1 masking, tagged BTB, per-tenant scratch, pinning+coloring+TDMA). A conjunction over separate channel models, not one composed machine |
-| [`TenancyPareto.lean`](../FormLang/TenancyPareto.lean) | `pareto`: per channel the chosen mitigation is no costlier than each secure alternative (v1 mask vs fence, v2 tagged vs IBPB/retpoline, v4 per-tenant buffer vs SSBD, kernel-PCID eviction vs `epre`), with exact conditions |
-| [`TenancyCompose.lean`](../FormLang/TenancyCompose.lean) | Channel composition with disjoint state: `sum_ni` (interleaved: each op to one channel), `prod_ni` (synchronous: each op drives both, owners agree) |
-| [`TenancyMachine.lean`](../FormLang/TenancyMachine.lean) | One composed machine (nested `sum` of kernel, eviction, v1, BTB, SSB, cores channels): `machine_ni`, and `machine_theorem` = machine NI + Link2 refinement + kernel `CostComplete`; projections `kernel_of_machine`, `side_of_machine` via `sum_ni_left/right`. Channels have disjoint state; cross-channel interaction not modeled |
-| [`TenancyJoint.lean`](../FormLang/TenancyJoint.lean) | Generic synchronous design product `dprod`: `dprod_ni`, `dprod_provides` (price π₁ + π₂), `toD_sim` |
-| [`TenancyJointMachine.lean`](../FormLang/TenancyJointMachine.lean) | All six channels driven by one op per step: `joint_theorem` (NI + CostComplete vs `JE`), price = sum of channel prices |
-| [`TenancyShared.lean`](../FormLang/TenancyShared.lean) | One shared state: TLB-miss page walks load PTEs through the cache, transient loads fill cache and TLB, shared-line CAS with L1 coherence. Counterexamples `cas_leaks`, `pt_leaks`; fix (colored data + page tables, uncolored shared sets, masked transients, CAS sequence declassified): `shared_ni`, `strict_ni`; `shared_exact`/`shared_cost_complete` (identical costs to a dedicated machine per tenant, price 0) |
-| [`TenancyJointShared.lean`](../FormLang/TenancyJointShared.lean) | The coupled shared-state machine as a seventh synchronous component of `JM` (CAS-free ops; `dsh_ni`, `dsh_provides` at price 0); `jms_theorem`: NI with timing included and cost-complete vs `JE` plus a dedicated coupled machine per tenant |
-
-## x86 models
-
-| File | Result |
-|---|---|
-| [`X86.lean`](../FormLang/X86.lean) | x86-64 subset replacing the RISC-V stand-in: 4-level walk, CR3/PCID (no-flush bit 63), PCID-tagged TLB, INVLPG, INVPCID 0-3, LFENCE, WRMSR PRED_CMD (IBPB) / SPEC_CTRL; drop-in lower-bound facts; `snapshot` re-proved (`Snapshot.cost_exact`, `lowerBound`, `optimal_resources`) |
-| [`TenancyX86.lean`](../FormLang/TenancyX86.lean) | `TenancyIsa` ported to x86: two-tier kernel on `X86.Machine`, `end_to_end` (NI, Provides at π, unaware tenants see Linux, snapshot O(1), deferred INVLPG scoped), `caller_cost_e2e` |
-| [`X86Ni.lean`](../FormLang/X86Ni.lean) | Tenant isolation on the x86 model itself: per-tenant page tables and PCIDs, world switches without TLB or paging-structure-cache flush, a physically indexed direct-mapped data cache made safe by page coloring (`Cfg.colored`); `x86_ni`: each tenant's per-instruction x86 costs and registers equal its solo run under any schedule; `global_leaks`: a global leaf breaks it; bounded per-PCID TLB/paging-structure caches with eviction (`evict`), `shared_evict_leaks`: unpartitioned eviction leaks |
-| [`TenancyLinkX86.lean`](../FormLang/TenancyLinkX86.lean) | The whole two-tier kernel (Linux tier, side-door programs, snapshot/fork/restore, share) on one shared x86 machine without flushes; `x86_refines_kernel`: every tenant's results and full x86 costs equal its kernel view; `x86_end_to_end`: plus NI and cost-completeness at price `swc` |
-| [`X86Restore.lean`](../FormLang/X86Restore.lean) | `restore` as a concrete x86 instruction sequence (`invpcid` of the tenant's PCID, then direct-map stores): `rseq_spec` (implements `rmixF`), `rseq_cost` (timing independent of secrets), `rmixF_inv`/`_other`/`_own`, `rmixF_rmix` (agrees with the model `rmix` except the tenant's own TLB/PSC/cache slices) |
-| [`X86Stlb.lean`](../FormLang/X86Stlb.lean) | Shared second-level TLB, set associative with LRU: `stlb_leaks` (shared ways leak, timing included); way partitioning `DPart`: `part_ni` (NI, timing included), `part_cost_complete` (price 0 vs a dedicated `w u`-way STLB per tenant); `lru_hit_again`, `lru_len` |
-| [`X86CoreSched.lean`](../FormLang/X86CoreSched.lean) | Per-core shared LRU STLB under core scheduling: `pinned_ni` (dedicated cores, NI for all traces), `flush_ni` (flush on every switch + no SMT sharing, NI for well-formed traces), `pcid_switch_leaks` (PCID switch alone leaks across slices), `smt_leaks` (SMT siblings leak even with flush) |
-| [`X86Plru.lean`](../FormLang/X86Plru.lean) | The core-scheduling results for **any** replacement policy (`Pol`): `pinned_NI`, `flush_ni`; 4-way tree pseudo-LRU `plru4` (`plru_hit_again`) with its residuals `plru_pcid_switch_leaks`, `plru_smt_leaks` |
-| [`X86RestoreHw.lean`](../FormLang/X86RestoreHw.lean) | The whole hardware kernel with the **real** restore program `rseq` (`hstepF`): exact public price `restore_price` (`swc + rcost`), refills charged to later instructions; NI timing included proved directly on the hardware (`hobsF_ni`, `x86F_ni`, `x86F_ni_start`) |
-| [`X86StlbLink.lean`](../FormLang/X86StlbLink.lean) | Per-core STLB (any policy `Pol`) wired into the x86 machine (`VM2`, `tacc` on every `ld`/`st`): dedicated cores refine the kernel with STLB costs (`x86s_refines_kernel`, `x86s_end_to_end`: NI + cost-complete at `swc`); shared cores with flush on entry are NI on the hardware (`x86fl_ni`) |
-| [`X86XFlush.lean`](../FormLang/X86XFlush.lean) | Flushing only on cross-tenant switches (price padded) still leaks via `u`'s next STLB hit/miss (`xflush_leaks`): shared cores need the unconditional flush |
-| [`TenancyDeclass.lean`](../FormLang/TenancyDeclass.lean) | Declassified NI (`NID`: own plus public operations); `dprod_nid`; the coupled shared machine with CAS (`dshc_nid`, `dshc_provides`); `jmsc_theorem`: seven components with CAS, declassified NI with timing included and cost-complete at price 0 |
-| [`TenancyMerged.lean`](../FormLang/TenancyMerged.lean) | The seven components with CAS as one design: one record state (`St7`), one instruction (`Ins7`), one step (`M7`); `m7_run` (equal log to the nested product), generic transfers `nid_of_run`/`provides_of_run`; `merged_theorem` |
-| [`TenancyLink2.lean`](../FormLang/TenancyLink2.lean) | Whole kernel on shared set hardware: Linux tier, side-door programs (seq/branch on own state/loops), share, snap/fork/restore: `sim_prog`, `frame`, `hw_refines_kernel2`, `full_end_to_end` (NI + Provides at π) |
-| [`TenancyLink2Color.lean`](../FormLang/TenancyLink2Color.lean) | Colored hardware, no switch code: `colored_refines_kernel`, `colored_end_to_end` (NI + CostComplete, price 0); restore excluded |
-
-## Secure cost-completeness
-
-These claims refer to the corresponding models. See the [kernel theorem](THEOREM.md)
-for the assumptions behind the results. Matching Kani names do not establish
-refinement of the Rust implementation.
-
-| Plain-language claim | Theorem(s) | Kani name (rust-kernel) |
+| Status | Removing one competitor rule | Removing one claim premise |
 |---|---|---|
-| Linux syscalls cost exactly their HAL code, no hidden surcharge beyond the isolation price π | `KParams.linux_zero_cost`, `Isa.mprotect_zero_cost` | `linux_zero_cost` |
-| Linux tier + side door is cost-complete up to π: any machine program on your own partition is one operation | `KParams.union_complete`, `KParams.linux_in_side` | |
-| "Secure" is noninterference, defined without reference to any kernel; timing is a parameter (ledger entry `timingLedger` when excluded) | `NI`, `Timing`, `NI.weaken` | |
-| The kernel is noninterfering, timing included | `KParams.kernel_ni`, `Toy.secureK_ni` | |
-| Everything any secure design on the same machine offers a tenant, the kernel offers at exactly that cost + π | `KParams.universal_included`, `KParams.secure_cost_complete`, `KParams.universal_excluded` (timing excluded: vs solo cost) | |
-| The price π is minimal among secure designs (toy: the miss) | `Toy.isolation_price_minimal`, `Toy.secureK_price`, `Toy.dataK_exact` (price 0 on results only) | |
-| Impossible: no design is both cost-complete vs the bare machine and noninterfering | `no_secure_provides`, `Toy.toy_impossible`, `Toy.toy_not_complete` | |
-| Capabilities scoped to own tenant | `KParams.cap_tenant_scoped` | `cap_tenant_scoped` |
-| Cross-tenant sharing only of public content, O(1) | `KParams.share_public_only` | `share_public_only` |
-| Kernel flushes protecting others cannot be skipped | `KParams.cross_tenant_flush_unskippable`, `Isa.sidedoor_flush_scoped` | `cross_tenant_flush_unskippable` |
-| Snapshot is O(1) | `Isa.sidedoor_snapshot_o1` | `sidedoor_snapshot_o1` |
-| Fork/restore reseed the CSPRNG | `KParams.fork_reseeds`, `KParams.fresh_step` | `sidedoor_snapshot_o1` (covers) |
-| Restore only by owner | `KParams.restore_owner_only` | `sidedoor_snapshot_o1` (covers) |
-| Unaware programs see a Linux trace under any mix of aware programs (deferred flush, fork/snapshot, CoW shares hidden) | `KParams.unaware_linux_only`, `Isa.deferred_invisible` | `unaware_linux_only` |
-| Quotas bound aware programs' effect on unaware ones | `Local.quota_bounds_aware` | `quota_bounds_aware` |
-| End to end on the ISA model | `Isa.end_to_end`, `Isa.caller_cost_e2e` | |
+| `necessary` | A correct rival obeys the other rules and beats the floor in some state and resource | The others hold but the conclusion fails |
+| `unnecessary` | The floor still holds | The others imply the conclusion |
+| `environmental` | Every correct program satisfies the rule | The premise holds |
 
-### Model boundaries
+A nonempty environmental source label records provenance, not fidelity.
+`Bound.claim` asks about the **unrestricted** floor under universal admission,
+not the necessity of a restriction. `FnEvidence.audit` can dismiss extra
+rules given an unrestricted bound, not limits built into the interface.
+Use `Reviewer.reduce` rather than deleting all redundant rules together.
+It rechecks after each deletion and returns `none` for unresolved evidence.
+`Reduced.irredundant` means inclusion-minimal, not fewest rules.
 
-* `Tenancy.lean` virtualizes per tenant. `TenancyHw`/`TenancySet` discharge this on shared-hardware models (one memory, set-indexed direct-mapped cache, PCID set TLB, single core): flush kernel and colored kernel are NI with timing included at exact prices. LRU associativity (`TenancyLru`, single set) and multi-core with a shared LLC (`TenancyCores`, loads only, sequential interleaving) are modeled. Not modeled: other replacement policies, prefetchers, coherence traffic; speculation only as one bounds-check-bypass gadget per call (`TenancySpec`; `TenancySpecMit` characterizes NI over all designs that choose a transient load address per call, but not other speculative channels such as branch-target or store-bypass); `TenancyLink` links only the Linux ld/st tier to `Tenancy.KParams`; `TenancyLink2` links the whole kernel (side door, snapshots, sharing as identity map) under well-formedness (own addresses, branches on own state); `TenancyLink2Color` links the colored price-0 kernel without `restore` (warm caches cannot reproduce a snapshot's cache view).
-* Universality covers designs built on the same machine model (`Grounded`); designs with other primitives are out of scope. With timing excluded, the kernel is compared with each design's solo cost, not its (possibly luckier) shared cost.
-* Minimality: misses necessary for all NI designs; flushes necessary among memory-free switches when tenants share a set; with memory-touching switches, a flush or an access per resource is necessary and eviction is an NI alternative (`isolation_price`); that no access mix beats both under every weighting is not proven. Under page coloring the price is 0.
-* Mixed aware/unaware threads are modeled for one page's permissions only (`TenancyMixed`). Linux semantics is the reference syscall-code semantics, not a model of Linux.
-* `sidedoor_cas_map_zero_copy` and `sidedoor_batch_map_exact` are not formalized here (the CoW public map is `share`).
-* Not yet connected: the framekernel Rust code (Kani contracts in rust-kernel share names only, no refinement proof links them), a real x86 model (the ISA here is a RISC-V subset stand-in), real TLB/cache timing, and hardware page-table partitioning.
+Run the [review examples](../scripts/BoundLedger.lean) and
+[benchmark audit](../experiments/levenshtein/gap/README.md#assumption-ledger):
+
+```sh
+lake build FormLang FormLang.Experiments.MyersLedger
+scripts/check-proof.py scripts/BoundLedger.lean FormLang/Experiments/MyersLedger.lean
+lake env lean --run experiments/levenshtein/gap/Assumptions.lean
+```
 
 ## Sys code generation
 
-Lean runs at compile time; only the emitted `Stmt` runs on the machine. A
-`Sys` program is a code generator, so its meaning *is* `Eval` of the code it
-emits and `compile_correct` carries behaviour and exact cost to the ISA with
-no extra trusted translation.
+[Sys](../FormLang/Sys/Core.lean) runs Lean at compile time. `Eval` describes
+the emitted `Stmt`, not the generator. Use `simp_cost` or the
+[Std.Do bridge](../FormLang/Sys/Wp.lean) `sys_of_do` on straight-line code.
+For a loop with `n` iterations and fixed body cost `c`, `while_exact` charges
+`n * (brC + c + brC) + brC` given a decreasing invariant.
+`sys_correct` uses `compile_correct` to preserve final state
+and exact cost on the small `Isa`. [compile_iff](../FormLang/Backward.lean)
+needs `AsmWF` for the reverse implication. [source_to_binary](../FormLang/Sys/Encode.lean)
+uses a separate instruction image, not self-modifying code.
 
-| File | Result |
-|---|---|
-| [`Sys/Exec.lean`](../FormLang/Sys/Exec.lean) | Fuel interpreter `exec` with `exec_sound`; straight-line code cost `scost` is state independent (`straight_eval`); exact loop rule `while_exact` (cost `n·(brC+body+brC)+brC`); cost-exact Hoare triples (`Triple.seq/ifz/whilenz/straight/conseq`) and `Triple.isa` |
-| [`Sys/Core.lean`](../FormLang/Sys/Core.lean) | `Exp` (runtime word in a register), `Sys` builder: `imm add sub load store fence`, mutable updates, `ifZero`, `whileNz`, compile-time `unroll`, inline `asm`; `sys_correct`, `sys_straight`; `simp_cost` tactic |
-| [`Sys/Layout.lean`](../FormLang/Sys/Layout.lean) | Struct layouts with compile-time offsets (offset 0 emits nothing); `offset_size_le`: every field is in bounds |
-| [`Sys/Examples.lean`](../FormLang/Sys/Examples.lean) | `copyN` (unrolled, cost by `simp_cost`); `bulkCopy` runtime loop: for every `n`, disjoint buffers, terminates, copies exactly, costs exactly `6+7n` instr, `n` loads, `n` stores, `2n+1` branches on the ISA; `snapshot` via `Workspace` layout: COW mark, 0 data copied, exactly 4 instr / 1 load / 1 store / 1 flush |
+For disjoint buffers [bulkCopy_isa](../FormLang/Sys/Examples.lean) charges
+`6 + 7n` instructions, `n` loads, `n` stores and `2n + 1` branches.
+[bulkCopy_store_optimal](../FormLang/Sys/Lower.lean) proves the store floor
+on hard inputs, not every input. The Sys snapshot's four instructions include
+one load, store and flush each. The separate [ISA.Snapshot](../FormLang/Snapshot.lean)
+uses a page table and TLB. `optimal_resources` excludes instructions and
+requires `Needed`. Do not mix these models or infer
+[tenant isolation](THEOREM.md) from compilation alone.
 
-The ISA includes a `fence` instruction and a `flush` resource. See the
-[Sys roadmap](SYS.md) and [native Sys proofs](FORM-SYS.md).
+For the independent Lean and QEMU RV64 development compiler cross-check,
+run `scripts/bootstrap.sh --check-reference` with the
+[reference prerequisites](M1-IO.md#reproduce-from-the-checkout-root). Reproducing a
+[native fixed point](M1-IO.md#native-fixed-point) is not a proof about
+every host.
+
+## Workload evidence
+
+`import FormLang.Statistics` gives exact rational risk comparisons on finite
+weighted laws with positive total weight. The caller justifies the population,
+independence and provenance. Union bounds do not require independence.
+[Qualified.guarantee](../FormLang/Statistics/Admission.lean) needs an existing
+`Released` proof, fresh applicable evidence and a link to the objective
+in every allowed world. It installs no monitor.
+
+In [ServiceStatistics](../FormLang/Architecture/ServiceStatistics.lean),
+`cost_bound` charges at most `19 * code.length + 1459` modeled instructions
+for five compiled bodies given readiness and execution. `p99` and `disclosure`
+bound the 99th percentile at 2,675 if at most 1% of the weight is on jobs
+longer than 64 code words. This is the sole workload premise in the ledger.
+Separately, `clean299` bounds the chance of a false
+announcement at 5% for a rule that requires 299 short jobs in 299 independent
+draws at the modeled rate. For this test 298 do not suffice. This is not posterior
+confidence, a license for arbitrary stopping or a wall-time bound.
+
+```sh
+scripts/check-proof.py FormLang/Statistics/*.lean FormLang/Architecture/ServiceStatistics.lean
+```

@@ -1,34 +1,128 @@
-# Constructing and reloading a native ELF in Form
+# RV64 payloads and retirement counts
 
-Check `./form --check FormLang/ElfReference.form` and `./form --check FormLang/ElfGuard.form` from the repository root. For checked publication see [FORM-HANDOFF](FORM-HANDOFF.md).
+## Checked Sys ADD
 
-`elf_reference` takes `EqN r h256`, a lowering witness `RvLowerA d src c`, and `LeN (rvLength c) (elfMax r)`. It supplies a boot region with both `ElfReference` (structure) and `ElfFixed` (bounded words and length), plus `ElfNative` for that same region and chunk. The caller supplies neither an image nor a reload witness.
+From a trusted checkout on Linux x86-64, check the general result and
+build [ReflectedSys.form](../FormLang/ReflectedSys.form) to fresh paths:
+
+```sh
+./form --check FormLang/SysRetire.form
+./form FormLang/ReflectedSys.form add.elf
+./form --kind form FormLang/ReflectedSys.form add.bin
+```
+
+The program doubles r0 into r1. Before publication it checks three
+[live quotations](FORM-COMPILER.md#image-reflection):
+
+```text
+@source   P 1 0 0                    (seven bytes)
+@image    (1, 1, 0, 0)               (one Form row)
+@payload  33 83 52 00  73 00 00 00   (ADD x6,x5,x5 then ECALL)
+```
+
+`add_retire` checks the parse, row and both little-endian reads.
+[RvTwice](../FormLang/RvTwice.form) constructs placement, capacity,
+evaluation and a matching stopped run with **one retirement**. Form r0
+maps to x5, not x0. Besides radix 256, `SysThreshold`, `RvDouble`,
+a natural base and synchronized states, `RvAddOk` requires defined reads
+and a sum below 2^64. The largest such input is `2^63 - 1`.
+
+With Python 3 and QEMU RISC-V system emulation, run
+`python3 scripts/test-reflected-copy.py`. It compares both compilers'
+ELFs, checks all five prefix pages and observes loaded bytes and registers
+for ADD and copy. Replacing ADD with an equally long shift giving the same
+result must fail at `add_bytes` and preserve the destination.
 
 ## Layout
 
-A cell is four little-endian bytes. For `n = rvLength c` the file has `5120 + n` cells. The single load segment starts at file offset 4096, with entry and load address `0x80000000`. Both segment sizes are `4 * (4096 + n)` bytes, excluding the header page.
+One little-endian cell is four bytes. For `n` payload cells the file is
+`0x5000 + 4*n` bytes. The single load segment skips the first page, has
+file and memory size `0x4000 + 4*n` and loads at entry `0x80000000`.
 
-| File byte offset | Cells | Contents |
-| ---: | ---: | --- |
-| 0 | 1024 | 30 header cells, then 994 zero cells |
-| 4096 | 512 | 60 boot instructions, 452 zeros |
-| 6144 | 512 | 200 handler instructions, 312 zeros |
-| 8192 | 1024 | Root table, nonzero entries 1 and 2 |
-| 12288 | 1024 | Middle table, pointer at 0 and 63 large pages |
-| 16384 | 1024 | Leaf table, UART at 8, data sequence resumes at 9 |
-| 20480 | n | Lowered words including the final ECALL |
+| File byte offset | Contents |
+|---|---|
+| `0x0000` | 30 ELF header cells, zero padded to one page |
+| `0x1000` | 60 boot instructions, zero padded to half a page |
+| `0x1800` | 200 handler instructions, zero padded to half a page |
+| `0x2000` | Root table, nonzero entries 1 and 2 |
+| `0x3000` | Middle table, pointer at 0 and 63 large pages |
+| `0x4000` | Leaf table, UART at 8, data resumes at 9 |
+| `0x5000` | Lowered payload through final ECALL (`73 00 00 00`) |
 
-`elf_guard_exact` proves that the two saturating subtractions sum to zero exactly for `1 <= n <= 241664` at radix 256 and natural `n`. `elf_empty_reject`, `elf_full_accept` and `elf_excess_reject` cover the endpoints. The lowering already gives a terminal cell, hence positivity.
+At byte radix 256, `elf_guard_exact` accepts exactly `1 <= n <= 241664`,
+**including** ECALL. Given `RvLowerA d src c` and the upper bound,
+[elf_reference](../FormLang/ElfReference.form) constructs the boot region
+and native image. `ElfReload` covers byte packing, sizes, alignment and
+readback. `ElfRvFetch` equates reads at cell `5120 + p` with the encoded
+word graph at payload slot `p` in both directions.
 
-`ElfReload` includes the pack relation, byte validity, size guard, aligned decoding back to the entire cell sequence, payload placement in both units and exclusive ends. `ElfRvFetch` equates lookup at decoded cell `5120 + p` with the numerical RV word graph at each natural `p`, in both directions. `ElfLast` locates `0x00000073` at the last payload cell. This is a byte and fetch result, not execution of the monitor, page translation, or validation of an arbitrary input ELF.
+## Scalar RV64
 
-## Observed image checks
+[rv_compile_execute](../FormLang/RvExecute.form) starts with `Eval a s v x`.
+For an `Image` and terminating `MRun`, use `rv_execute` directly. Supply:
 
-A scratch comparison evaluated the header rows with the observed segment size, decoded the stub nibble arguments in concatenation order, filled the gaps and expanded the PTE starts and strides. Against committed Git blobs, all 20,480 prefix bytes matched in each case. Both ended in `73 00 00 00`.
+* `RvAdmission`: exact doubling (`RvDouble`), natural `gp` and modulus `w`
+  (`2^64` for RV64). `RvPlace` maps register indices 0 through 26 to x5
+  through x31 and resolves control targets in range using the same start
+  table from zero to `rvLength body`.
+* `RvSafeAt` within admission: [numeric safety](../FormLang/RvSafe.form)
+  at every reachable prefix for each installed expansion. Check immediate
+  digits and sign extension, in-range operands, nonoverflowing addition,
+  load/store values and scaled addresses below `w`.
+* `RvSync gp s t`: x0 is zero, x3 is `gp`, register reads agree and
+  Form word `i` corresponds to memory at `gp + 8*i`.
 
-| Image | Blob prefix | File bytes | Payload cells |
-| --- | --- | ---: | ---: |
-| `bootstrap/native.elf` | `92c2631541ba` | 42700 | 5555 |
-| `bootstrap/seed.elf` | `ae819c9af25c` | 25708 | 1307 |
+The run fetches encoded words from slot zero to `rvLength body` and
+returns a synchronized state and exact retirement tally.
 
-This comparison does not establish a lowering witness for either payload. In scratch copies the checker rejected independent edits to a boot nibble, ELF magic, UART entry, lower guard bound and decoded fetch offset. These controls test the existing proof terms, not the impossibility of proving a different format.
+Lean's separate [compile_faithful](../FormLang/Stage2/NativeTranslation.lean)
+proves layout for the modeled scalar guest given valid input, parsing,
+word fit, lowering and space. Each record occupies one to eight RV64 words
+in order, even when skipped. Saturating subtraction takes four. This does
+not cover [SIMD patches](FORM-COMPILER.md#integer-simd) or count execution.
+
+## Execution after reload
+
+[elf_compile_execute](../FormLang/ElfExec.form) adds radix 256 and the cap
+on `rvText body`, constructing a reference file from the same placement.
+The checked [handoff](../FormLang/HandoffReboot.form) uses recorded
+metadata and modeled staging effects. Success gives the pinned bytes and
+reload. Failure preserves the prior file without claiming it runs.
+
+The same final state and count work for the reference and **every**
+`HandoffElf` reload of that boot and text. `elfExecStep` reads four bytes
+from the consumer's file, decodes and applies `rvMachine`. At `rvLength body`
+the only emitted interpretation is ECALL and no step is possible. This
+proves existence of a matching run, not deterministic decoding elsewhere.
+
+## Retirement counts
+
+[sys_retire](../FormLang/SysRetire.form) takes radix 256, `SysThreshold q`,
+`SysCodes s` and [SysChecked](FORM-COMPILER.md#checked-sys). It returns a
+complete parse, numeral fit and `ElfRetire` with modulus `sysLimit q = 2^64`.
+Parsing **does not** supply termination, admission, synchronization or capacity.
+
+`RvTally` retains the Form cost vector and charges each executed expansion
+its installed width on each visit. Skipped cells cost nothing. Count from
+payload word PC 0. **ECALL is fetched, not retired.**
+
+[rv_observed_iff](../FormLang/RvRealize.form) equates stopped runs with
+finite stopped observations at the same PC, state and normal retirement
+count. Every implementation can realize that result, even with hidden
+state and arbitrary delays, provided:
+
+1. `RvSilent`: idle steps preserve PC and observed state.
+2. `RvProjects`: every retirement follows an architectural edge.
+3. `RvResponds`: each architectural successor has a finite realization
+   with one retirement and the same next PC and observation.
+
+Stopping means **no finite extension** can retire again. There is no
+fairness, cycle or optimality guarantee. These Form proofs do not verify
+[host](FORM-HOST.md) quotation or filesystem operations, arbitrary ELFs,
+boot execution, physical mapping, trap delivery or processor conformance.
+
+```sh
+for m in Rv64 RvExecute ElfGuard ElfReference ElfExec ElfRetire; do
+  ./form --check "FormLang/$m.form" || exit 1
+done
+```

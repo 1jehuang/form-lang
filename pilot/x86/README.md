@@ -1,37 +1,157 @@
-# x86-64 assembly authoring pilot
+# x86-64 leaves, Rust comparisons and timing
 
-This is a user-space Linux SysV experiment, not a kernel deployment or the portable `asm!` macro. The default sum and copy now execute bytes emitted from proof-carrying FormLang declarations. Only byte search remains handwritten GAS (`native/src/leaf.S`). All are measured beside optimized Rust in the same release executable. Run `pilot/x86/run.sh` from the repo (Linux x86-64, `justrust`, `lake` on PATH, Python 3, taskset). Hosted builds can return executables for local timing. `CPU=...` selects a logical processor. `python3 pilot/x86/check_bytes.py --self-test` additionally tests trailing-symbol rejection.
+Run from the checkout on Linux x86-64 with the project Lean/Lake toolchain, `justrust`,
+Python 3, cc, binutils and `taskset`. Set `CPU` to an allowed logical processor for
+local timing. Use a checkout authorized for hosted builds: `strict/run.sh` explicitly
+requests a remote build.
 
-## What passed, and what is not proved
+```sh
+export PATH="$HOME/.elan/bin:$PATH"
+python3 pilot/x86/check_bytes.py --self-test
+pilot/x86/run.sh
+pilot/x86/strict/run.sh
+pilot/x86/race/run.sh  # requires AVX2
+```
 
-* Wrapping u64 sum, first-byte search (length when absent), and disjoint 4096-byte copy: reference and boundary comparisons for both implementations. Copy varies both offsets and checks padded neighboring bytes. A deliberate 4097-byte build must fail the canary without accessing unmapped memory.
-* The initial pilot certified only the copy. Its low-level check remains available: extract the **entire linked function** `form_copy` and check it in Lean against `FormLang/FramePilot.lean`. The theorem describes every destination byte and every address outside the destination. The 4097-byte linked function also fails this certificate. The grammar recognizes the exact eight-byte `mov ecx,4096; rep movsb; ret` routine, not arbitrary equivalent implementations.
-* Assumptions: valid disjoint non-wrapping spans, clear DF, ordinary stable memory, no interference or faults, valid return stack. The proof models the data-memory projection, not a full ISA, fault handler or ABI verifier. No proof of minimal latency or instruction count. Search and the Rust comparator are tested, not formally certified. The new sum/copy contract gate is described below.
+These are user-space SysV experiments. The checks compare complete linked symbols with
+Lean declarations before timing. Trust the ELF reader, restricted instruction
+interpretations, ABI, clear DF, valid stack and stable, nonfaulting, nonwrapping memory.
+Neither native execution nor elapsed-time optimality follows. Rust and handwritten byte
+search are test controls.
 
-## Native timing
+## Compare the contracts
 
-12 measured rounds, 8192 calls per implementation per round after warm-up, alternating order. Same inputs and ABI; hot data. Host Intel Core Ultra X9 388H. On one pinned release run (CPU 0), Rust sum of 512 words took 112.41 ns/call vs 440.47 for assembly. Disassembly of `rust_sum` shows SIMD `paddq`; `form_sum` is scalar. The 4096-byte copy took 28.12 vs 28.45 ns/call. First/middle/last/absent byte search was 3.69/510.64/1024.76/1013.11 ns for Rust vs 3.77/510.86/1032.52/1023.96 for assembly. These are observed medians, not guarantees. No cold-cache workload, feature sweep, kernel transition, or confidence intervals. A Rust copy may use hosted libc: this is not a freestanding-kernel comparison.
+* **Wrapping `u64` sum.** [Scalar and SSE2](../../FormLang/Experiments/SimdPairSum.lean)
+  consume exactly `n` cursor words. Pair loads plus an odd tail need `n/2 + n%2` input
+  loads, minimal only with at most two words per load. At 512 words: 512 vs 256 loads. A
+  widened oracle checks every prefix through 1024 at both alignment phases.
+* **Disjoint 4096-byte copy.** [FramePilot](../../FormLang/FramePilot.lean) recognizes
+  the exact eight-byte `mov ecx,4096; rep movsb; ret` and specifies all memory. Expect
+  rejection of a trailing instruction and of 4097 (also fails padded canaries).
+  `FnEvidence` proves 4096 writes, but its prefix-copy lower bound is zero unless the
+  last byte differs. The full-grade gate **must reject** it.
+* **Two-register add.** [StrictX86Sum](../../FormLang/Experiments/StrictX86Sum.lean)
+  needs one computation excluding RET. MOV then ADD is correct but not optimal. Both
+  accepted Form and Rust linked as `48 8d 04 37 c3` (LEA then RET), median 0.735 ns/call
+  over 20 alternating rounds of five million dependent calls.
 
-## Agent authoring pilot
+On a Core Ultra X9 388H, CPU 0, 12 rotating hot rounds × 8192 calls, sum medians were
+482.20 ns scalar, 263.22 SSE2, 123.09 optimized Rust for 512 words. A separate Rust/assembly
+comparison measured copy at 28.12/28.45 ns and first-byte search at 3.69/3.77 ns for a
+first-position hit versus 1013.11/1023.96 ns absent (returns length). Hosted copy may
+use libc.
 
-The timed task was narrower than the native benchmark: author a fixed-size copy against a shared ABI and memory contract, without a proof. The first pair of fresh same-model sessions produced frozen submissions in **12.18 s (Rust)** and **12.97 s (assembly)** from task delivery to first write. Each passed the same independent 75-case oracle without repair. The time includes tool overhead, excludes coordinator testing and proof time, and is not a productivity ranking. Two overlapping dispatches also produced candidates, retained and tested separately; don't count them as independent timing replicates. `trials/` builds all four variants. The original pair is selected by the `first` feature.
+[Author trials](trials/) timed first write without proofs: Rust 12.18 s, assembly 12.97
+s, both passing 75 cases. `first` selects that pair. Overlapping submissions are not
+replicates or a productivity ranking.
 
-Next experiment: randomized, separate sessions and output locations; repeat across tasks and agents; timestamp task delivery, first passing test and first accepted proof separately. Compare implementations at the **same proof obligation** before claiming a language advantage.
+## Instruction fusion
 
-## FormLang contract-enforced run
+Triple a wrapping 64-bit value from the checkout root:
 
-`run.sh` rebuilds the Lean declarations, verifies that their emitted assembly bytes match the build input, checks each complete linked sum/copy symbol and audits the applicable declarations for nonstandard axioms **before timing**. The byte-search routine is still a raw control. The opcode interpretation, ELF reader, ABI and valid nonfaulting memory are trust boundaries; these are fragment models, not a general x86 verifier.
+```sh
+scripts/check-proof.py FormLang/Experiments/X86TripleFusion.lean
+obj=$(mktemp)
+as --64 experiments/x86-triple/triple.s -o "$obj"
+objdump -d -Mintel "$obj"
+rm -- "$obj"
+```
 
-* `FormLang/Experiments/X86SliceSumFn.lean`: the sum is authored in `x86sum!`, decoded by a restricted recognizer, and packaged as a `Fn iface .full`. The function returns the wrapping sum and consumes the entire input. Cost and lower bound are both `n` input words read in the modeled cursor interface. This is **not an optimality claim about elapsed time, or about unrestricted x86 or SIMD**. For 512 words one pinned run measured 134.15 ns for checked scalar assembly and 36.75 ns for vectorized Rust. The generated instructions deliberately match the old scalar loop.
-* `FormLang/Experiments/X86CopyFn.lean`: an evidence-only `FnEvidence` declaration proves behavior and 4096 destination-byte writes. Within the prefix-copy model the lower bound is 4096 when the last byte differs, and 0 otherwise. No all-input zero-gap claim: the strict contract gate must reject this copy; the benchmark keeps it only as a correctness control.
-* `pilot/x86/strict/run.sh`: a separate two-register wrapping sum must meet its lower bound of one register computation (return excluded). `MOV; ADD; RET` is proved correct **and not optimal** in this fragment. The accepted `LEA; RET` and optimized Rust have identical linked bytes. See `strict/README.md`.
+[The model](../../FormLang/Experiments/X86TripleFusion.lean) proves equal
+System V AMD64 RAX results for every RDI input, including overflow.
+**Use the fused LEA only when arithmetic flags are dead**: ADD writes them,
+LEA preserves them. In [triple.s](../../experiments/x86-triple/triple.s), including RET, the separate
+sequence is `48 8d 04 3f 48 01 f8 c3` (3 instructions, 8 bytes), the fused
+one `48 8d 04 7f c3` (2, 5). This checks neither binary decoding nor latency
+or global optimality.
 
-## Scalar versus SSE2, same wrapping sum
+## AVX2 race
 
-`run.sh` checks both linked sum symbols before timing Rust, scalar assembly and a two-lane SSE2 implementation in a single ELF. The SIMD loop loads unaligned pairs, adds lanes modulo 2^64, combines them and consumes a scalar odd tail. Tests use an independent u128 oracle for every prefix through 1024 words and both 8-byte alignment phases. Native time is a hot-buffer observation, not a theorem.
+Only length 512 gets the specialized Form slice path, otherwise scalar. Eight
+accumulators break the dependency chain. When not 32-byte aligned, four edge words leave
+127 aligned vector loads. Lean proves
+[fixed arithmetic and cursor cost](../../FormLang/Experiments/AvxRaceSemantics.lean) and
+[peeled coverage](../../FormLang/Experiments/AlignedSumRace.lean). Tests include 8200
+slice cases, 2048 one-hot checks and `objdump` AVX2 checks for tuned Rust.
 
-`SimdPairSum.lean` proves both consume exactly `n` words under the same full-grade cursor-and-sum contract. In the input-load trace model, the scalar uses `n` load instructions and the pair loop uses `n/2 + n%2`, minimal among traces covering the slice with at most two words per load. At 512 words that is **512 vs 256 input loads**, not total instructions or cycles. `X86PairSum.lean` pins the full linked symbol to a reviewed whole-routine interpretation, not a proof from a general x86 ISA semantics; wider-vector competitors are outside the load lower bound.
+[Recorded](race/results/) hot ns/call including overhead, same CPU, median of three
+processes each interleaving eight variants for 24 measured rounds × 16,384 calls. Both
+dispatchers specialize length 512. Offset is bytes from a 64-byte boundary.
 
-Observed on a Core Ultra X9 388H (Linux CPU 0, 512 hot words, 12 rotating-order rounds × 8192 calls): median ns/call **scalar 482.20, SSE2 263.22, optimized Rust 123.09**. SIMD was about 1.83× faster than our scalar code; Rust was faster than both. Timing varies with clock and system load. No new axioms or production instructions were introduced.
+| Offset | Default Rust | AVX2 Rust dynamic | AVX2 Rust dispatch | Form slice |
+|---:|---:|---:|---:|---:|
+| 0 | 32.847 | 15.147 | 12.635 | 13.316 |
+| 8 | 32.839 | 19.759 | 19.776 | 13.476 |
+| 16 | 32.868 | 19.986 | 19.778 | 13.533 |
+| 24 | 32.816 | 19.653 | 19.671 | 13.531 |
 
-For the subsequent FormLang-generated AVX2 implementation, same-ISA Rust controls, and raw timing results, see `race/README.md`.
+Rust dispatch won aligned, Form won at the other offsets. Neither result authorizes release.
+
+## Replay the timing experiments
+
+The race profile predicts repeated calls on 512 hot words by
+ELF digest, routine and alignment. It is a lookup table for one Core Ultra X9 388H
+(6/204/2, microcode `0x11c`, Linux 7.2.11-arch1-1, CPU 0, powersave), not a simulator.
+Picoseconds are rounded median units, not clock resolution.
+
+```sh
+cd pilot/x86/timing &&
+python3 profile.py score results/test*.txt &&
+python3 score_unseen.py results/unseen*.csv &&
+python3 cores.py score &&
+python3 -m unittest test_decision &&
+python3 recommend.py --cpu 0 --words 512 --offset 8 --workload race-dispatch \
+  --cache hot --microcode 0x11c --artifact ff842f2955a4ce5baeed6ec3c4a951d1f951a319478ddef561860b7d8eb47dcd
+```
+
+`profile.py fit` uses three runs of six leaves. Wrappers inherit predictions without
+fitted overhead. Earlier wrapper data were visible but excluded. For fresh runs first
+match the ELF against [profile.json](timing/profile.json), then save
+`taskset -c 0 ../race/target/release/form-sum-race` output and score it.
+
+* Three test processes, 96 repeated cases: constant/leaf/leaf+alignment mean absolute
+  errors **4222/1038/25 ps**. Alignment got all 12 wrapper winners, wrapper MAE 43 ps.
+  From repo root
+  `lake build FormLang.Experiments.TimingError && python3 pilot/x86/timing/certify.py`
+  checks lower total error and the observed 346 ps ceiling in Lean, not measurement
+  fidelity.
+* With a prospective ±500 ps radius, pick only strictly disjoint intervals. Reversing
+  add order in two unseen schedules gave 9/9 correct calls and 3 abstentions, worst
+  error 253.5 ps. Across 16 cores, leaf-to-wrapper transfer got 36/36 calls with 28
+  abstentions but missed the tolerance on seven cores (worst 1537 ps). `recommend.py`
+  excludes those cores and untested conditions. It cannot attest the host or bound
+  future errors. Identical inputs with differing times force at least half their spread
+  as worst error for any point prediction.
+
+## Cycles, throughput and dependent loads
+
+Still in `pilot/x86/timing`, use Linux headers, cc, binutils and `taskset` for fresh
+probes:
+
+```sh
+python3 machine/collect.py
+(cd throughput && python3 query.py --cpu 0 --chains 7 --workload hot-register-vpaddq-ymm-120 &&
+ python3 interpolation.py score && python3 -m unittest test_model)
+(cd memory && ./run.sh rerun && python3 summarize.py rerun/raw.csv > rerun/summary.csv)
+```
+
+* [Inventory](timing/machine/observed.json) counted user cycles on CPUs 0..3 (`cpu_core`) and
+  4..15 (`cpu_atom`) with equal running/enabled times. Use the applicable PMU, not TSC
+  or converted ns. [Cycle batches](timing/results/) on CPUs 0,4,12 include calls and loops. For
+  scalar vs SSE2 on this hybrid host, from root
+  `lake build FormLang.Experiments.ScalarSimdRelease` then
+  `python3 pilot/x86/timing/scalar-sse2/check.py /new/path.csv`. CPU 0, four offsets, 15
+  paired rounds × 16,384 calls. Excluding scalar conditionally still needs global
+  correctness and justified common-case bounds. Samples cannot certify SSE2.
+* [Register throughput](timing/throughput/) measures 120 AVX2 adds per iteration, no loads,
+  nine warmed samples per case. Fit chains 1 and 15 only: `max(serial/chains,saturated)`
+  failed the predeclared 5% worst-error limit on eight held-out counts for CPUs 0/4/12
+  (24.08/30.98/30.41%). Mean model errors were 10.40/8.04/8.03%, versus LLVM
+  18.75/36.24/36.29% without loop bookkeeping. Separate frozen interpolation at
+  7,9,11,13,14 missed by at most 0.827/0.006/0.116% near saturation, not necessarily
+  near transitions.
+* [Pointer chase](timing/memory/observed/) needs CPU 12, 64-byte lines, 4 KiB pages and a new
+  output directory. Seven rotated sweeps of warmed shuffled cycles measured 1.641/6.845
+  ns per dependent load at 32/64 KiB and 10.610/52.683/160.756 at 2/4/128 MiB. Reported
+  L1D is 32 KiB, shared L2 4 MiB. Timings include translation, contention and
+  descheduling, not isolated DRAM cost or streaming bandwidth.

@@ -1,177 +1,185 @@
-# M5.1: Architecture-to-binary coverage
+# M5 and M6: architecture to binary
 
-**All nine generated procedure symbols in the paired SERVICE image now have
-`Architecture.Certified` bindings.** At inventory `873996e` only the dispatcher
-was registered. `583d9eb` added the other eight and made the registry the source
-of generated entries for `PairedImage.accept`. `_start` is a tenth global text
-symbol written in assembly. These counts concern `scripts/serverless.sh`, not
-the allocator fixture, every Sys definition or a release approval.
+Use this inventory for the paired SERVICE image, not the allocator boot
+fixture, mailbox pilot, [resident kernel](RESIDENT.md) or a release decision.
+For every proposed change, identify the observable contract, allowed worlds,
+competitors, metrics and evidence for both safety and progress.
 
-## Native SERVICE lifecycle
+## Reproduce and inspect
 
-`ServiceKernel.certified` is a single `Architecture.Certified` family over
-`Action n`, with `n ≤ 65536` from `KAdmission.Tenant`. `ServiceLane.index`
-embeds zero-based lanes in disjoint seven-word rows. Public SERVICE owners
-are numbered from one. The paired specialization uses the existing generators,
-not reimplementations. `paired_source` and `covered` check both directions of
-the role binding. `linked` ties each paired action to its emitted image slice.
+From the root with the [Linux and QEMU prerequisites](SERVERLESS.md):
 
-* `ServiceKernel.history` covers arbitrary finite sequences of compiled calls
-  sharing memory, with ABI registers supplied at each boundary. Enabled calls
-  preserve quota validity and the rows of all non-targeted tenants. Dispatcher
-  writes and scrub ranges must be separate from the protected rows. The
-  dispatcher still selects between two supplied slots, not an N-way scheduler.
-* `ServiceKernel.lifecycle` specifies an already staged job. `total` and
-  `retire` cover reservation, accounting dispatch, guest, reset and finish in
-  that order. All five use one memory. The result matches the interpreter,
-  all 256 arena words are cleared, the reservation is released and the epoch
-  advances. `no_replay` rejects the old epoch without changing memory.
-  `staged` constructs a fresh logical state per lane, not a shared physical
-  boot. The one-unit example reservation is not a measure of runtime.
-* `metered` bounds each accounting call, including rejection, at 54 Form ISA
-  instructions by checking a longest path through the emitted statement.
-  For length L, the five bodies cost at most `3*54 + (19*L + 12) + 1285`
-  instructions. This excludes staging, register setup, interrupts, the
-  separate scheduling dispatcher and I/O. It is not a hardware cycle bound.
-* `ServiceKernel.admitted` supplies both lane witnesses from a checked image.
-  `boot_schedule` refines supplied interrupt histories to the `scheduling`
-  spec under the capstone's fuel, tick and yield premises. `reporting` covers
-  finite frame lists. `observed` relates A's computed response to the paired
-  release given completed console rows, exit bytes and UART readiness.
-* For the fixed paired template, [ServicePlatformOnline.execute](../FormLang/Architecture/ServicePlatformOnline.lean)
-  connects the original bytes, two request writes, loaded mode entry, startup,
-  four user returns, both software yields and both paid exits to debug OUT.
-  It derives both UART rows and DONE on one status stream, without supplying
-  a frame, intermediate state, reply or poll plan. The first matching OUT costs
-  exactly 28,529 plus three instructions per UART poll in this projection.
-  The [terminal observer](SERVICE-OBSERVERS.md#what-the-paired-terminal-log-reveals)
-  also identifies exactly which readiness bits the order of reads and writes
-  reveals. See the [platform contract](SERVICE-PLATFORM.md) for entry conditions,
-  permitted DMA, charge and projection boundaries.
-
-The generic five-call contract does not construct an asynchronous IRQ history.
-The concrete paired execution uses synchronous software interrupts and does
-not turn the paired ELF into an arbitrary-tenant executable. The mailbox pilot is
-not admitted by these proofs. The production hardware gate remains closed.
-
-## What counts as registered
-
-`FormLang/Architecture.lean` packages a particular `program : A → Sys Unit`
-with `checked : Implements D view program`. In `Architecture/Core.lean`,
-`Implements.total` gives a completed Form ISA run for each safe, enabled
-input. `refines` covers any such completed run and `trace` composes enabled
-calls from initialization. `Synthesis.Family.build` also returns a `Certified`
-program. `PairedProcedures.certified` binds each named role to its own generator and
-contract. `complete` and `unique` prove exhaustive roles and distinct offsets.
-`PairedImage.registered` proves successful admission means every role has the
-actual ABI-lowered bytes in the image, an enabled terminating Form ISA run,
-and a postcondition for every completed Form ISA run. The implementation
-requires separated dispatcher slots, a byte input for invoke and valid accounts
-for lifecycle calls. The reset contract specifies its exact write footprint
-and cost. Invocation includes output semantics, memory equality and resource
-bounds. Accounting includes success/rejection, the exact memory transition,
-quota validity and the other-row frame property. It does not claim an exact
-cost for those transitions.
-
-`scripts/kpages/inventory.py` compares global and weak symbols, RX mappings,
-file offsets and sizes with the emitted registry and a fixed assembly/data
-allowlist. It rejects a removed, renamed or extra function. This build check
-uses `readelf`; it is not an in-kernel reachability analysis. The source/bytes
-contract does not imply execution under every machine state, discharge ABI
-preconditions, or prove that deployed control flow reaches only registered code.
-
-| Binding in `FormLang/Architecture*` | Scope and endpoint |
-| --- | --- |
-| `Example.implementation`, `Snapshot.implementation` | Counter and reserved-word snapshot examples. The snapshot root must differ from the reserved word. Neither selects a SERVICE symbol. |
-| `Synthesis.Lookup.build`, `Synthesis.Scheduler.build`, `Synthesis.Dispatch.certified` | Table scaling, two-tenant ring step, and tick/peek controller under their readiness invariants. The latter is **not** the boot dispatcher. |
-| `BootDispatch.family`, `BootPair.system`, `BootPair.linked` | `unique` selects `.forward` over `.reload` for both peer cases. `dispatch_exact` and `dispatch_isa` require distinct current and peer slots. `BootPair.compatible`, `decision` and `no_resurrection` concern the two-slot protocol. |
-| `BootCarve.family` | `unique` selects `.guarded` over `.eager` across fit/miss cases. `allocator_exact` requires `Separate`. `Sys/KCarveX64.lean` ties `carveCode` to this generator and proves `selected_code`, `encoded`, `decoded` and `exactObject`. `scripts/formrace/emit.lean` exports `form_carve` for `scripts/form-boot-x64.sh`, **not** SERVICE. `Backend/X64CarveLow.lean` checks `execute_contract` for its staged fixture. |
-
-A different certificate, `KernelCompiler.Handler`, checks the translating
-`kcall2` handler on the immutable Form word machine. `sameBytes` checks
-alignment and exact decoded words. `source_to_isolation` depends on a valid
-compiler image, parsed source and layout premises. `scripts/check-kernel-compiler.sh`
-exercises this path, not the paired ELF loader.
-
-## Paired binary inventory
-
-`scripts/serverless.sh` assembles `scripts/formboot/boot.S` with `SERVICE=1`,
-links via `kernel.ld`, then converts the kernel to `paired.elf`. The host
-`form.so` contains only the invoke/reset pair. The table uses **file offsets**
-from `FormLang/Architecture/PairedImage.lean`, not runtime addresses.
-`PairedImage.accept` requires `KBootPages.accept`, `BootPair.check` and all
-23 `blocks` matches. `linked` gives byte equality for a listed block, not a
-proof that the CPU reaches it. `initialization` and `confinement` concern the
-checked initial layout.
-
-| Generated entry, emitter under `scripts/` | File offset | Evidence and boundary |
-| --- | --- | --- |
-| `form_dispatch`, `formboot/Dispatch.lean` | `0x1640` | Registered. `BootCallSite.linked` decodes the call site at `0x1310` targeting VA `0x100640`. `execute` requires `Ready`. `BootNativeExecution.call_agrees` identifies output memory under low-address entry assumptions. `BootWrapped.Calls.refines` includes save/restore through the RET boundary. |
-| `form_invoke`, `serverless/emit.lean` | `0x19050` | Registered. This is `KGuest.guest` with a custom two-register result tail, not a direct export of `KInvoke`. `guest_isa` requires byte input. `Backend/X64GuestWrapperLow.lean` proves `every_return` under `Input` and `Entry`, not arbitrary guest resumption. |
-| `form_reset`, `serverless/emit.lean` | `0x1cb0` | Registered. `KScrub.scrub_isa`, `full_clear` and `Backend/X64ResetLow.lean` (`Scrub.Low.wrapped`) cover the scrub and the supported native call. `BootRestore.reset_retains` preserves suspended frames for that call. This does not establish all caller arguments or order. |
-| `kadmission_{0,1}_0_dispatch`, `kadmission/emit.lean` | `0x1690`, `0x19a0` | Registered. `KAdmission.transition_spec`, `machine_safe` and `reject` concern `transition`. `KAdmissionX64.lean` checks `arena_bounds` and `transition_homed`. |
-| `kadmission_{0,1}_0_finish`, same emitter | `0x18000`, `0x18620` | Registered. Same transition family, with finish semantics. A checked routine alone does not establish the retiring job's ownership. |
-| `kadmission_{0,1}_0_reserve`, same emitter | `0x18310`, `0x18930` | Registered. Same family, also used for stale-epoch replay. The emitter produces both slot bits, but only `kadmission_*_0_*.o` is linked. |
-
-### Assembly roots and outstanding assumptions
-
-These labels are not Sys registrations. Inspect local symbols too: `hex`,
-`putc`, `done`, `failed` and `finish` from `console.inc` appear as **data**
-symbols in this layout despite being control-flow targets.
-
-* **Boot and traps:** `_start`, `long_mode`, `gate`, `trap0` through
-  `trap31`, `timer_gate`, `yield_gate`, `exit_gate`, `interrupt`, `resume`.
-  `PairedImage.idt_sites`, `task_sites`, `interrupt_site` and `restore_site`
-  check selected slices. `BootInterrupt.save_correct`, `dispatch` and
-  `BootRestore.timer_return` use modeled entry states. Derive these states
-  from actual loading, permissions, trap delivery and instruction fetch,
-  including faults, before treating the slices as a continuous execution.
-* **Lifecycle:** `serverless/lifecycle.inc` calls reset on 14 account words
-  in `start_service`, then reserves and dispatches both lanes. `end_service`
-  resets and scans 1024 words before finish and replay rejection. These are
-  executed in order in the paired projection. Both paid handlers check the
-  scan and run finish and stale reserve on the actual ledger. Failure exits
-  across arbitrary interruptions are not covered. `BootInterrupt.Hook` assumes
-  preservation of RSP, RBX, DF, translation context, slots, peer and selected
-  frame fields. This older hook is not an execution proof of `trace` or
-  `end_service` and is not used in place of the paid handlers.
-* **Guest and output:** `serverless/payload.inc` supplies `user_entry`,
-  `bad_input` and `trace`. `BootFaultPolicy.checked_run` checks a projection
-  on supplied frames. It does not generate the complete frame history or
-  prove UART readiness, delivery or eventual exit through `finish`.
-  `BootPauseChain.Chain.timer` uses a resumed hit and preserved payload for
-  tenant A. `BootResumeMemory.round_spec` derives both facts for either
-  tenant in the checked explicit switch/refill policy. Connecting the policy
-  to the complete interrupt path and hardware timing remains open.
-* **Composition and progress:** `BootRestore.Interval.retained` covers the
-  finite interference constructors in `BootInterference.lean`, not arbitrary
-  shared writes. `BootNativeStop.lean` drives finite histories from live
-  slots, initial translation, fuel and external keep choices. Neither proves
-  hardware fairness or bounded service time. `Concurrent.Observer.progress`
-  needs local progress and recurring visibility. `Interleave.serialize` needs
-  movers under SC. `Counterexample.shortest` is relative to the supplied
-  transition system, not a deployed TSO replay. Instruction counts are not
-  cycle guarantees.
-
-## Recheck and extend
-
-```sh
-# Source bindings and generators, including indirect family construction
-rg -n 'Certified|Family Plan|impl :=|def linked' FormLang/Architecture{.lean,/}
-rg -n 'object |elfObj |admissionObject' scripts/{formboot,formrace,serverless,kadmission}/*.lean
-# Fresh paired development checks, then inspect global and local entries
+```bash
+set -e
+lake build FormLang FormLang.Architecture.Dispatch FormLang.Backend.X64DispatchPlans
+for test in Interleave ArchitectureProgress BootProgress BootExecution BootNativeExecution; do
+  lake env lean "scripts/$test.lean"
+done
+lake env lean --run scripts/Synthesis.lean
+scripts/formboot/test.sh
 scripts/check-boot-refinement.sh
 scripts/check-service-proofs.sh .lake/serverless/paired.elf
+lake env lean --run scripts/PairedInventory.lean
 nm -g --defined-only .lake/serverless/{paired.elf,form.so}
 nm -n .lake/serverless/paired.elf
 ```
 
-Keep separate harness exports out of the paired count. For example,
-`scripts/kowned/Emit.lean` emits `issueN`/`revokeN`, `scripts/kproc/Emit.lean`
-emits `kp_{stage,finish,leave,reap,ready}N` for N = 0..3 plus two broken
-controls, and `scripts/kscrub/emit.lean` emits `form_scrub`. None is a
-registered paired entry. Symbol inspection can miss stripped, indirect and
-inlined paths. Release still needs a fail-closed check mapping every reachable
-entry, edge and external assumption to the exact final artifact and audited
-proof roots. See [M5 acceptance](M5-ACCEPTANCE.md), [native execution](M5-NATIVE-EXECUTION.md)
-and [release requirements](RUNTIME-RELEASE.md).
+`check-boot-refinement.sh` rebuilds the pair with `scripts/serverless.sh`.
+The latter assembles `boot.S` with `SERVICE=1`, links via `kernel.ld` and
+converts to `paired.elf`. Only invoke and reset go into the host `form.so`.
+Pass the ELF explicitly to `check-service-proofs.sh`: omitting it checks
+symbolic and embedded witnesses only. That proof gate does not boot a VM.
+
+## Register and audit a procedure
+
+Specify initialization, enabled actions, allowed steps and cost, safety and
+its inductive proofs in `Architecture.Spec`. Supply a projection and construct
+[`Certified`](../FormLang/Architecture.lean) for the **exact** Sys generator.
+`Implements.total` gives a completed Form ISA run from every safe enabled
+input. `refines` covers every such completion. `trace` composes enabled calls
+from initialization. `Example.rejected` rules out a same-cost wrong increment.
+`Snapshot.implementation` requires the root to differ from the reserved word.
+Neither example registers a binary entry.
+
+For the pair, update [PairedProcedures](../FormLang/Architecture/PairedProcedures.lean)
+including `requires`, `ensures`, ABI, emitter and expected bytes. Keep roles
+exhaustive and offsets distinct. `PairedImage.accept` checks `KBootPages.accept`,
+`BootPair.check`, generated blocks and explicit assembly/data slices.
+`PairedImage.registered` proves each role's source contract and exact linked
+bytes. It does **not** prove every call reaches them with the right state.
+
+| Generated symbol | File offset, not VA | Generator and contract |
+|---|---|---|
+| `form_dispatch` | `0x1640` | `BootDispatch.dispatch`: separated current and peer slots, ordered writes, exact price |
+| `form_invoke` | `0x19050` | `KGuest.guest`: byte input, guest result and memory frame, custom two-register result tail |
+| `form_reset` | `0x1cb0` | `KScrub.scrub`: exact cleared range, frame and cost |
+| `kadmission_{0,1}_0_dispatch` | `0x1690`, `0x19a0` | `KAdmission.transition`: valid ledger, exact success or refusal, preservation of other rows |
+| `kadmission_{0,1}_0_finish` | `0x18000`, `0x18620` | Same family, finish |
+| `kadmission_{0,1}_0_reserve` | `0x18310`, `0x18930` | Same family, reserve including stale epoch checks |
+
+The emitters are `scripts/formboot/Dispatch.lean`, `scripts/serverless/emit.lean`
+and `scripts/kadmission/emit.lean`. Only slot bit zero is linked for accounts,
+with the arena in argument three. `scripts/kpages/inventory.py` checks global
+and weak symbols, sizes, file offsets and RX mappings against Lean plus fixed
+`_start`, `stackA/B` and `dataA/B`. It rejects added, removed and renamed
+exports using GNU tools. Inspect local assembly too: boot, long-mode entry,
+trap stubs, interrupt/resume, `start_service`, `end_service`, `user_entry`,
+`bad_input` and `trace` are not Sys registrations. Console targets such as
+`putc`, `done`, `failed` and `finish` can have data symbols.
+
+`form_carve`, `form_scrub`, ownership and process harness exports are separate.
+`scripts/check-kernel-compiler.sh` checks `KernelCompiler.Handler` for `kcall2`
+on immutable Form words, requiring the compiler, parse and layout premises.
+Release still needs every reachable path, including indirect, inlined and
+stripped code, tied to the exact final artifact, assumptions and audited roots.
+
+## Native SERVICE lifecycle
+
+`ServiceKernel.certified` supports up to 65,536 logical lanes. Owners are
+one-based, lane indices zero-based, with disjoint seven-word rows. `history`
+composes enabled compiled calls in shared memory with ABI registers supplied
+at boundaries. Keep dispatcher writes and scrub ranges outside protected rows.
+The dispatcher still chooses between **two** supplied slots.
+
+For a staged, authorized live job, `total` and `retire` cover reserve,
+accounting dispatch, guest, reset and finish in order. The result matches the
+interpreter, all 256 arena words clear, quota is released and epoch advances.
+`no_replay` rejects the old epoch without modifying memory. `metered` bounds
+accounting by 54 Form instructions per call including rejection. The five
+bodies cost at most `19*length + 1459`, excluding staging, ABI setup, scheduling,
+interrupts and I/O. A reservation is not a timing measurement. `staged` uses
+fresh logical states, not a shared physical boot. `boot_schedule` takes IRQ
+histories and budgets. `reporting` takes frames.
+
+For the **fixed** pair, [ServicePlatformOnline.execute](../FormLang/Architecture/ServicePlatformOnline.lean)
+starts with exact shipped bytes and patches both requests. Its projection
+connects loaded entry, startup, four user returns, synchronous yields and paid
+exits, account updates, reset scans, stale reserve refusals, both UART rows
+and DONE to the first debug OUT. Require ready mode, 782 DMA schedule entries
+and at least 119 readiness hits in the poll prefix. The cost is `28529 + 3*reads`
+projected instructions, not elapsed time. See the [platform assumptions](SERVICE-PLATFORM.md)
+and [execution and observer proofs](SERVICE-PROOFS.md). This does not cover
+arbitrary tenants, interrupted failures, physical fetch or asynchronous IRQs.
+
+## Trace a dispatcher failure
+
+1. **Call and stop.** RDI/RSI/RDX/RCX hold current and peer word indices,
+   opaque resume token (zero retires) and result index. Save the token, then
+   write the nonzero peer token or fall back to resume. Ordered updates matter
+   if the result aliases a slot. `BootPair` uses a separate result. `BootExecution`
+   supplies arguments without changing memory and follows the actual result.
+   `BootNativeExecution.call_agrees` relates native body memory to that evaluator,
+   not scratch registers. `drive` starts from live slots, translation permissions,
+   external keep decisions and fuel. The second retirement ends the prefix.
+   Zero means both slots are empty. No retired job returns. Exhausting fuel
+   alone does not imply completion. The regression follows A, B, A, A and
+   rejects a fifth call after zero.
+2. **Entry and wrapper.** Body entry needs R15 zero and permitted low identity
+   hits, dirty for stores. `BootWrapped.Calls.refines` adds six pushes, GP setup
+   and six pops to RET. Require stack and argument separation, DF clear and
+   slot preservation between calls, not unchanged unrelated memory. `BootImageEntry.histories`
+   constructs a cold supervisor witness with five write translations, not proof
+   startup performs them. `BootCallSite.execute` checks the slice at file
+   `0x1310`, shifted arguments, CALL to VA `0x100640`, reload, TEST and JZ.
+3. **Delivery.** `BootTSS` projects successful installation and RSP0 readback.
+   `BootIDT` selects 32, 128 and 129. Ring-3 software INT 32 is rejected.
+   `BootGate` normalizes the frame with aligned user RSP. `BootInterrupt`
+   saves 15 registers and checks CS, stack, CR3 and continuation. Require a
+   positive timer budget before decrement. The generic `Hook` assumes frame,
+   slots, translation and register preservation. Byte pins alone do not prove
+   the hook, EOI, faulting pushes or descriptor behavior.
+4. **Restore.** `BootRestore` checks POPs, metadata skip and IRETQ at
+   `[0x135c,0x1383)`, assuming successful segment loads. `Interval.retained`
+   preserves the 20 consumed words across specified calls, resets, other-job
+   saves, register changes and disjoint writes. `BootGuestReturn` and
+   `BootPeerPause` cover live registers, CF/ZF and linked guest PCs, not the
+   standalone sentinel RET. [Resumed memory](M2-CACHE.md#literal-bytes-and-resumption)
+   and eventual rescheduling are separate.
+
+## Progress and races
+
+`Concurrent.Observer.progress` requires compatible enabled steps, local
+`leadsTo` and visible events on **every suffix**. Hidden calls preserve the
+view but may cost time. Remaining enabled forever does not prevent starvation.
+`Interleave.serialize` uses two PCs sharing all registers and memory under SC.
+Each right-then-left pair must commute preserving state, PCs and both costs.
+Both calls must finish. `search_iff` covers bad **final** states within a
+combined retirement budget. `L L R L R R` is a shortest lost update for the
+compiled increments, not evidence about deadlock, transient faults or native
+[TSO](M4-RUST-ATOMICS.md).
+
+`BootProgress.Execution.tight_wait` attains the one-dispatch lower bound for
+two live jobs and one selection per dispatch **if the next dispatch occurs**.
+With initial entry permissions, continuing timer/yield budgets T/Y and at
+least `T+Y+2` fuel, `paired_lifecycle` proves termination within that many
+calls. `History.exact_cost` counts `8*n+b` native body instructions for `n`
+calls with `b` live-peer cases, not wrappers, delivery or service latency.
+
+## Compare designs
+
+1. Give every `Synthesis.Family` member the same spec and view, with exact
+   action prices (`Family.compiled`). `mix` chooses per action at generation.
+   Require `EnabledWorkload` after every allowed outcome.
+2. `Grammar.solve` recombines observed choices independently on the workload,
+   using a fallback elsewhere. Seeds are additional candidates, so restrict
+   them too. It cannot invent primitives. Prune only by strict dominance of
+   a componentwise lower bound by an allowed seed. `solve_exact` preserves
+   exhaustive winner membership including ties, not ordering or multiplicity.
+3. `solve_compiled` supplies a safe run at the summed price. `mem_frontier`
+   compares instructions, loads, stores, branches and flushes in a finite pool.
+   Claim family-wide optimality only with coverage or an attained lower bound.
+   Lookup assumes a prepared table. The two-record tick/peek `Dispatch` example
+   is not the boot scheduler. `fair_ticks` requires consecutive dispatches.
+
+`BootDispatch.unique` selects forwarding over reload in both peer cases:
+
+| Plan | Form instructions, empty/live | Loads | x64 bytes | Wrapped instructions before RET, empty/live |
+|---|---:|---:|---:|---:|
+| Reload | 5/6 | 2 | 87 | 23/24 |
+| Forward | 4/5 | 1 | 73 | 21/22 |
+
+Both use two stores, one/two branches and no flush. `Dispatch.Low.native_dominates`
+uses the same low-VA state and SysV wrapper, excluding RET and caller.
+Only forwarding is linked. Like the [allocator comparison](M2-CACHE.md#allocator-and-traps),
+this compares two implementations of one policy, not architectures, cycles
+or a [production release](RUNTIME-RELEASE.md).

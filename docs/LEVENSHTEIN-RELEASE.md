@@ -1,83 +1,160 @@
-# Levenshtein: function, inline and callable contracts
+# Levenshtein proofs and AVX2 review
 
-`import FormLang` exposes `FormLang.Levenshtein` without importing experiments.
-`lake build` checks the `Fn … .full` declarations and `Runtime.Program`
-artifacts below. It audits their transitive axioms against `propext`,
-`Classical.choice` and `Quot.sound`. No benchmark output, GPU search,
-`native_decide` certificate or new postulate is needed to build them.
+**Not approved for publication.** Only `demo-copy/toy-v6/exact-scope` is
+[registered](../config/runtime-policies.json). Neither `Released` proofs nor
+technical review authorize the [proposed AVX2 profile](../config/review/vertical-avx2-v1.json).
+See [release rules](RUNTIME-RELEASE.md).
 
-| Public declaration | Behavior | Exact cost and matching lower bound | Competitors |
-|---|---|---|---|
-| `distanceFn m n` | Unit-cost Levenshtein on byte lists, via `Grid.advance` on one rolling row | `remainingRows * n` interior cells, `m*n` from a fresh request | Any Form program on the specified row device, including free guards, next-row and restart. The result port is valid only after the last row. This is **not** a quadratic lower bound against other algorithms. |
-| `Schedule.schedule` | Preserves previous output, appends a fresh keyed table of every unordered distance among nine words. Each score executes `runDistance`. | 36 queries, 9 logical rounds | Any Form program on the materializing interface. A round emits at most four keyed results. Arbitrary order, repeats and free guards are allowed. Internal DP cost is separate. |
-| `Vertical.generator layout` | Append a straight-line code block implementing the vertical difference transfer for all valid future YMM inputs | 3 register instructions, 12 encoded bytes | Every Form generator emitting the four logical register operations below. Guards may inspect the existing emitted prefix but not the future runtime inputs. |
+Use `lake build` and `import FormLang` for [FormLang.Levenshtein](../FormLang/Levenshtein.lean).
+The `Fn … .full` results `distance_optimal`, `schedule_optimal` and
+`vertical_optimal` have **different competitors and units**. Their costs do
+not add up to a whole-program minimum. The parallel native Form proofs are
+constructive relations in `Prop`, not extracted Lean functions.
 
-```lean
-import FormLang
-open FormLang.Levenshtein
-#eval runDistance "kitten".toUTF8.data.toList "sitting".toUTF8.data.toList  -- 3
-#eval (Schedule.runNine (fun i => List.replicate i.val 255)).length        -- 36
-#check distance_optimal
-#check schedule_optimal
-#check vertical_optimal
-#check verticalBlock
-#check verticalCall
-#check VerticalCall.certificate
+## Rolling rows
+
+[runDistance_eq](../FormLang/Levenshtein/Distance.lean) equates byte-list
+rolling rows with the independent unit-cost edit recurrence. `distanceFn m n`
+attains `pending rows * n` interior cells, `m*n` on a fresh request. The
+result port opens only after the last row. Productive advances cost one
+width each. Guards, terminal stutters and restarting the same input are free,
+but restart discards progress. This is a floor for the row interface, **not**
+a quadratic lower bound on edit distance. Storage and control are not priced.
+
+In [native Form](../FormLang/Distance.form), supply `DGenerated` for both
+finite words and `DEq` for every alphabet pair. `d_total` constructs a
+rolling score, `d_correct` converts it to scalar `DEdit`, and `d_equal`
+and `d_unique` give agreement. `DValid` observes all target suffixes, not
+unused row tails. [d_rows and d_fresh](../FormLang/DistanceGrid.form)
+attain the floor. `d_exact` covers Next-only traces, `d_lower` every finite
+read even with permitted restarts, and `d_observed` needs a valid row.
+`DistanceClients` rejects wrong cells and free reads.
+
+## Nine-word tables
+
+[Schedule.runNine_spec](../FormLang/Levenshtein/Schedule.lean) requires
+preserving prior output and appending a **fresh** suffix containing exactly
+the keyed distances `i < j` for nine words. Equal words and repeated scores
+are allowed. Order and duplicate entries do not change membership, but every
+emission costs a query. No existing table earns credit. Four slots per round
+force **36 queries and nine rounds** on every input. Pairing each word with
+its four cyclic predecessors attains both bounds using `runDistance`.
+[MyersOracle.nine](../FormLang/Levenshtein/Oracle.lean) is a separate
+worst-case result for opaque inputs.
+
+In Form, [nine_schedule](../FormLang/NineSchedule.form) constructs scores
+from rolling witnesses for nine generated words with `DEq`.
+[nine_optimal](../FormLang/NineOptimal.form) uses the same `NinePost` but
+allows rivals arbitrary choices of keys and values. The proof charges one
+emission per distinct required key and `queries ≤ 4 * rounds`. `NineReject`
+and `NinePrior` test missing keys, wrong scores and prior credit. Check
+files separately to keep each proof within the native checker budget:
+
+```sh
+./form --check FormLang/DistanceClients.form
+for file in FormLang/Nine*.form; do ./form --check "$file" || exit 1; done
 ```
-
-`runDistance_eq` and `Schedule.runNine_spec` state the functional theorems.
-The recurrence in `FormLang/Levenshtein/Unary.lean` is the specification,
-not a recursive call in the runtime row implementation. The distinct,
-opaque-input *worst-case* result `MyersOracle.nine` is separate from the
-pointwise materialization theorem. No sum of these three model costs is
-an end-to-end optimum. Importing a program through `Fn` requires supplying
-lower-bound and correctness evidence; it cannot create that evidence.
 
 ## Inline AVX2 block
 
-`Hardware.Avx2Logic` decodes VEX2 and VEX3 register-only VPAND, VPANDN,
-VPOR and VPXOR in 256-bit mode. `Hardware.LogicBlock.parse` consumes the
-entire supplied sequence, including noncanonical longer encodings. Unsupported
-and malformed input is rejected before any execution. The model assumes a
-mapped immutable code block entered at its start in ordinary 64-bit user mode,
-legal AVX2/XMM/YMM state and normal completion. No memory operand, implicit
-stack access, call, return or wrapper is in the grammar. Data access attempts
-are empty for that reason. Fetch and continuation belong to the surrounding
-host. The artifact is an **inline block**, not independently callable code.
+Given `A = ~PH`, `B = MH`, `X = Eq | Mv` with `B & A = B`, compute
+`M = X & ~A` and `P = ~(X | ~A) | B` bitwise. [Vertical.generator](../FormLang/Levenshtein/Vertical.lean)
+can inspect the existing prefix but not future inputs. YMM6,5,3 hold A,B,X.
+It writes fresh `(P,M)` destinations and preserves all other projected
+registers. The four tested pairs are `(0,1)`, `(9,10)`, `(11,12)`, `(7,8)`.
+`verticalBlock` packages a **3-instruction, 12-byte** update. It has no data
+access, stack or return. Do not call it as a function.
 
-`Hardware.IntelSDM.PackedLogic` defines the per-bit relation and register
-frame independently of the execution function. The reference and model
-share the decoder and instruction framing. `VerticalRelease.view_exact`
-proves their observations coincide for all bytes in every admitted world.
-This checks the scoped transcription, not its independent approval or silicon
-conformance. The model permits every timing function. `no_runtime_upgrade`
-proves a runtime-minimum demand cannot pass just by changing the flag.
+Competitors use bare VEX2/VEX3 register-only 256-bit VPAND, VPANDN, VPOR
+or VPXOR. The decoder must consume the entire stream before entry. Failure
+means no modeled execution, not that an unchecked prefix is safe. Assume
+the same enabled vector state, immutable code and normal completion as
+for the leaf below.
 
-The input registers are YMM6 = A = !PH, YMM5 = B = MH and YMM3 = X.
-For each bit B implies A. The block writes M = !A & X and
-P = !(X | !A) | B, preserving other projected registers. `Vertical.cell_bit`
-connects the result to the edit cell given the caller's merged-match and
-horizontal encoding premises. Stream destination pairs (P,M) are (0,1),
-(9,10), (11,12), (7,8). The proof covers arbitrary fresh destinations.
-
-**Why three?** On one legal input, all six valid bit combinations occur in
-one lane. The initial columns are 15, 3, 42 and 0. The two outputs must be
-32 and 7. Even granting 32 for free, no single permitted binary operation
-on those five columns produces 7. Two instructions would need to write both
-outputs with no temporary, a contradiction. The finite one-gate lemma is
-kernel-reduced. Every admitted instruction consumes at least four bytes.
-Three VPANDNs attain both bounds. Extra harmless instructions are legal
-competitors but fail optimality (`VerticalRelease.reject_padding`).
+**Why three?** One legal input contains all six valid bit triples in one
+lane. Its initial columns are 15, 3, 42 and 0. Neither output is present.
+Even granting M = 32 for free, no single gate makes P = 7 from these five
+columns. Two gates cannot produce both observations. Each costs at least
+four bytes. Three VPANDNs attain both minima.
 
 ## Callable AVX2 leaf
 
-`FormLang.Levenshtein.verticalCall` packages a separate **5-instruction,
-17-byte function**. `VerticalCall.certificate` proves `Runtime.Released`
-for the exact bytes from entry through `RET`. It does not cover the caller's
-`CALL`, the surrounding ELF, the distance loop or elapsed time.
+[VerticalCall.certificate](../FormLang/Levenshtein/VerticalCall.lean)
+proves `Runtime.Released` for `verticalCall` from entry through near `RET`,
+**5 instructions, 17 bytes**:
 
-On x86-64 Linux with AVX2 enabled, the pinned Lean toolchain, GCC, GNU
-binutils and Python 3.10+, build into a **new** directory:
+```text
+c5 fd df da  c5 f5 df ca  c5 f5 df c0  c5 fe 7f 1f  c3
+```
+
+SysV AMD64 LP64 passes A,B,X in YMM0,1,2. The leaf stores M at RDI and
+returns P in YMM0. Other vector registers may be clobbered. `masks_valid`
+and `masks_preserved` connect disjoint masks to the call. `cell_bit` needs
+the caller's horizontal and merged-match encoding premises.
+
+**Caller obligations:**
+
+* 64-bit user mode, AVX and AVX2, OSXSAVE, XMM/YMM enabled and CR0.TS
+  clear. Immutable executable code entered at byte zero, normal completion,
+  no pending landing requirement, shadow stack, asynchronous transfer or
+  interference. Only the low 256 bits of 16 vector registers are modeled.
+* Fixed ordinary RAM mappings and distinct live allocations: exclusive
+  32-byte writable output at RDI, any alignment, and an initialized readable
+  8-byte return slot at RSP. No reuse or free. Require disjoint virtual spans
+  and distinct physical bytes within and across spans, not physical contiguity.
+  Mapping is not allocation authority. Another alias can see output changes.
+* DF clear, `RSP mod 16 = 8`, `RDI + 32 ≤ 2^47`, `RSP + 8 < 2^47` and
+  original executable return target `< 2^47`. The strict post-pop bound
+  excludes the last aligned slot below the limit.
+
+[attempts_exact and invoke_ok](../FormLang/Hardware/Avx2Call.lean) cover the
+store attempt, then the implicit stack read after successful writing. They
+establish output by RAM readback, preserve other physical bytes and non-RSP
+GPRs, advance RSP by eight and return to the original target with DF clear.
+
+This grammar adds exactly one canonical VEX2 `VMOVDQU [RDI],ymmN` anywhere
+between logic operations, including either end, and final `C3`.
+`Vertical.callable_minimum` allows overwriting the store source afterward.
+`VerticalCall.lower` adds two instructions and five bytes for store and
+return to the actual logic costs. All admitted competitors are safe on
+valid frames, so each is its own zero-cost safe replacement. A different 17-byte solution ties but cannot use this
+proof. An 18-byte VEX3 equivalent is dominated. Unrestricted clocks can
+favor the longer program (`no_runtime_upgrade`).
+
+## Native Form policy
+
+```sh
+./form --check FormLang/VerticalReview.form
+./form --check FormLang/VPolicy.form
+./form --check FormLang/VPolicyAccess.form
+./form --check FormLang/VPolicyReject.form
+./form --check FormLang/VPolicyClients.form
+```
+
+[vVerticalAVX2](../FormLang/VerticalReview.form) checks the whole literal
+`vCallBytes` against `VReview`, not an external file or digest. `VProgram`
+indexes bytes, gate count, store phase and latched value. `vAllLower` bounds
+every functional rival. The inline native client covers stream 0 only.
+`VCaller`, `VPlaced` and `VInput` supply valid spans, physical bit labels
+with inverse output placement, and register premises. The caller must relate
+them to actual mappings, permissions, RAM and registers.
+
+[vpLeaf](../FormLang/VPolicy.form) proves the native `Released` obligation
+for every `VLimit47` witness (41 doublings from 64) with runtime minimum
+**off** (`RFalse`). `vpCoverage` uses canonical views with proved agreement
+on results, return and access. `vpCountNat` is total on artifacts and
+`vpPriceExact` fixes the charge of every admitted parse. Scanner failure
+excludes admission and bills two instructions plus the separate actual
+length metric. Store plus RET alone also costs two but parses successfully.
+The converse from every scanner success to `VProgram` is open. The grammar,
+not scanner success alone, determines competitors. No identity with the
+Lean decoder, publisher comparator or physical CPU is proved.
+
+## Build and check
+
+Use a trusted Git checkout, [pinned Lean](../lean-toolchain), Python 3.10+,
+GNU binutils and GCC on x86-64 Linux. Executing the example or native tests
+requires AVX2. The builder needs a new output directory:
 
 ```sh
 d=$(mktemp -d)
@@ -86,109 +163,11 @@ python3 scripts/build-vertical.py "$d/build"
 objdump -Mintel --disassemble=form_vertical "$d/build/distance"
 ```
 
-The builder emits `vertical.bin` from Lean, runs the Form host's
-`--check-runtime` via `check-runtime-release.py`, then compares the
-`form_vertical` symbol in both `vertical.o` and
-`distance` to the checked bytes. The [C example](../examples/levenshtein/distance.c)
-uses one 64-bit lane for Myers distance on two command-line byte strings.
-The shorter string must fit in 64 bytes. To use all four lanes, include
-[`vertical.h`](../examples/levenshtein/vertical.h), compile with `-mavx2`
-and link `vertical.o`.
-
-```text
-c5 fd df da   vpandn  ymm3, ymm0, ymm2
-c5 f5 df ca   vpandn  ymm1, ymm1, ymm2
-c5 f5 df c0   vpandn  ymm0, ymm1, ymm0
-c5 fe 7f 1f   vmovdqu [rdi], ymm3
-c3            ret
-```
-
-**Call contract.** YMM0, YMM1 and YMM2 hold `A = ~PH`, `B = MH` and
-`X = Eq | Mv`, with `B & A = B`. The function writes `X & ~A` to the 32
-bytes at RDI (any alignment) and returns `~(X | ~A) | B` in YMM0. Other
-vector registers may be clobbered. `VerticalCall.masks_valid` and
-`masks_preserved` show how the caller's shifted masks meet the precondition
-from disjoint `Pv` and `Mv` and why the returned masks are again disjoint.
-`cell_bit` connects each output bit to the edit recurrence given the input
-encoding premises. These lemmas are not a proof of the C implementation.
-
-**Memory and return.** `Hardware.Avx2Leaf.Frame` requires a live writable
-output and a separate initialized 8-byte return slot at RSP. Their mappings
-must resolve to distinct ordinary RAM bytes, not necessarily contiguous in
-physical memory. On entry `RSP mod 16 = 8` and DF is clear. `attempts_exact`
-accounts for the store and the implicit stack read, including the attempt
-before the store succeeds. `invoke_ok` proves the output by reading back RAM,
-preserves other physical data bytes and non-RSP GPRs, advances RSP by eight and returns
-to the original address with DF clear. All admitted competitors are safe
-under the same frame assumptions, so safety adds no cost.
-
-**What is minimal?** The decoder accepts bare register-only VEX2/VEX3 logic
-as above, exactly one canonical VEX2 `VMOVDQU [RDI],ymmN` anywhere between
-instructions (including first or last before `RET`), and a final `C3`.
-`Vertical.callable_minimum` allows destructive updates even to the stored
-register after the store. It still takes three logic instructions to produce
-the two observations. `VerticalCall.lower` adds four bytes for the store and
-one for `RET`. Longer encodings count at their actual size. `reject_larger`
-rules out releasing any longer alternative, even if functionally correct.
-This is not a minimum over arbitrary x86 code. `no_runtime_upgrade` shows
-why unrestricted timings cannot justify a cycle minimum.
-
-**Review boundary.** `VerticalCall.view_exact` relates the model for every
-byte string to a per-bit reference that samples the store source before
-the suffix. Both share instruction framing, the decoder and prices. Review
-the [proposed profile](../config/review/vertical-avx2-v1.json) against Intel
-SDM 325383-086US, vol. 2 (packed logic, MOVDQU and RET) and SysV AMD64 psABI
-1.0 §§3.2.1–3.2.3. It assumes immutable executable code, enabled vector
-state, fixed low user mappings, a valid continuation, normal completion,
-no shadow stack and no interference. Fetch and continuation execution are
-external. The model does not establish these conditions on a host. See the
-[technical review](AVX2-VERTICAL-REVIEW.md) for exact address bounds,
-counterexamples, specification references and the approval handoff.
-
-## Checks and publication boundary
-
-```sh
-lake build
-python3 scripts/test-levenshtein-release.py
-python3 scripts/test-vertical-decode.py
-python3 scripts/test-vertical-native.py
-python3 scripts/test-vertical-release.py
-python3 scripts/test-runtime-release.py
-python3 scripts/test-runtime-publish.py
-```
-
-The first script runs function smoke tests and assembles the three benchmark
-surfaces with GNU binutils. At disassembly boundaries, it checks 72 sites per
-surface (ordinary, narrow and overlapping-window loops), requiring one copy
-per stream and stage. Four distinct byte strings go through the normal
-`scripts/check-runtime-release.py` using `VerticalRelease.policy` and
-`certificate` or the corresponding suffix `1`, `2`, `3`. It also requires
-rejection for a wrong destination pair, truncation, trailing byte, memory
-operand and changed opcode. It does not execute the native binary or claim
-that its calling context established each precondition. Fused kernels have a
-different register schedule and are not counted. This integration test
-imports the experimental emitters **only in the test**, never from the library.
-
-`test-vertical-decode.py` compares 73,745 instruction encodings with GNU
-objdump without executing them. `test-vertical-native.py` checks 133,312
-calls across all 32 alignments, 70 guarded page-boundary and ABI calls,
-and 280 CLI results against scalar DP. These observations are not axioms.
-
-`test-vertical-release.py` uses disposable clones at committed `HEAD` and
-requires no AVX2 execution. It checks the gate bound and GNU assembler
-output, verifies refusal without registration and exercises the ordinary
-publisher with the proposed entry **only in a clone**. It replays the
-witness and entire ZIP. Nine alternate images and the inline certificate
-cannot replace the bundle. It also checks the sealed toy contract in both
-registry orders. All trial commits and bundles are discarded.
-
-Neither proof authorizes publication. The key
-`x86-64-sysv/levenshtein-vertical/avx2-v1` has a technical review but is
-not enabled in `config/runtime-policies.json`. Only the authority
-can approve a profile under the [release rules](RUNTIME-RELEASE.md). With
-the development build above, the normal command below must refuse to create
-the ZIP until that approval is in place. Its input is the raw function, not
-the object file or the CLI.
+It checks the Lean-emitted `vertical.bin` via `--check-runtime` and compares
+the symbol in `vertical.o` and the final ELF. The [C example](../examples/levenshtein/distance.c)
+uses one lane and requires the shorter argument to fit in 64 bytes. For four
+lanes include [vertical.h](../examples/levenshtein/vertical.h), compile with
+`-mavx2` and link `vertical.o`. This publication attempt must **refuse**:
 
 ```sh
 ./form --publish "$d/build/vertical.bin" "$d/vertical.zip" \
@@ -196,18 +175,54 @@ the object file or the CLI.
   --certificate FormLang.Levenshtein.VerticalCall.certificate
 ```
 
-## Still required for the benchmark executable
+## Technical review
 
-1. Prove the all-pairs driver, repeated-byte path, batch selection, lane packing,
-   carry and final-score invariants refine `MyersUnary.distance` on the full
-   permitted input domain. The row algorithm is not a refinement proof of Myers.
-2. Extend the decoder and semantics through actual loads, stores, shifts,
-   arithmetic, loops, fused kernels, ABI and wrapper code. Connect memory
-   attempts at every prefix to allocation identity, initialization and mapping.
-   `WindowMemory.read_resolves` covers the 32-byte profile read *given* an
-   active key, live profile and mapping. It does not derive these premises from
-   the executable. `reject_full_row` catches reading uninitialized padding.
-3. Supply independently reviewed competitor and cost models, including boundary
-   accounting and safety-zero-cost evidence, for the complete artifact. Physical
-   time additionally needs a justified silicon timing model. The existing XPS
-   inventory alone permits opposite timings for distinct artifacts.
+The 2026-12-15 technical review found no discrepancy in scope. It did not
+grant approval. Review inputs at
+`ab692562b8c9e8459ca179626ea2a9ddedfd6874` (not the current host):
+
+| Input | SHA-256 |
+|---|---|
+| [Proposed entry](../config/review/vertical-avx2-v1.json) | `2528f6dd33fb6dd20be6d1d4e91b629a9b7b44849dfd08da170830d287f9a89e` |
+| Raw leaf | `579f4eb22b28185e9dbd7cdb162f69c6b2f48a7e993885287f3dfa51f9c9f631` |
+| Rebuilt Form host | `c31432fa1995930ecf87417dcc8f6d5b2090eadcd13b9922060ce5d1231495a9` |
+| [AMD64 psABI 1.0 source](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/e1ce098331da5dbd66e1ffc74162380bcc213236/x86-64-ABI/low-level-sys-info.tex), 2025-03-12, §§3.2.1 to 3.2.3, Fig. 3.4 | `2d42f2ab76b99a3b8456e6bc07e18314e85991119f72db90ca1175328e27b705` |
+
+Check [Intel SDM 325383-086US](INTEL-SDM-COVERAGE.md#check-the-transcription),
+Vol. 2A pp. 2-6 to 2-19 and 3-4 for VEX fields, 2B pp. 4-227 to 4-232,
+4-409 to 4-411 and 4-528 to 4-530 for logic (VPANDN complements `vvvv`),
+4-72 to 4-79, 4-397 and 4-566 to 4-567 for VMOVDQU, POP and RET. Feature
+and state premises: 2A pp. 2-29, 3-226, 3-251 and 2D p. 6-70.
+`VerticalRelease.view_exact` and `VerticalCall.view_exact` compare per-bit
+traces in both directions, including the intermediate store for calls.
+Decoding, framing, task, prices and world assumptions are shared.
+
+```sh
+python3 scripts/test-levenshtein-release.py
+python3 scripts/test-vertical-decode.py
+python3 scripts/test-vertical-native.py
+python3 scripts/test-vertical-release.py -v
+python3 scripts/test-runtime-release.py
+python3 scripts/test-runtime-publish.py
+python3 scripts/test-portable-release.py
+python3 scripts/check-linux-seed.py  # independent RV64/QEMU reconstruction
+```
+
+The inline test checks assembled sites and rejects changed streams, not
+fused schedules or caller premises. GNU objdump 2.47 agreed on 73,745
+encodings. On an Intel Core Ultra X9 388H the review observed 133,312 calls
+across all alignments, 70 guarded boundary/ABI cases and 280 CLI comparisons
+against scalar DP. These observations are not proofs. The release rehearsal
+uses disposable commits at `HEAD` to check refusal, fixture ZIP replay and
+rejection of alternate bytes or proof. Adding a registry key breaks the toy
+seal. Any authorized change must coordinate the registry digest and proof
+revision (`bootstrap/host.txt` keys 188 and 577), portable provenance, host
+rebuild and rechecking both profiles.
+
+The caller's CALL, fetch, continuation, toolchain, ELF and Myers driver are
+outside the leaf. Certifying the benchmark still needs end-to-end batch,
+lane, carry and score invariants, complete decoding, access checks at every
+prefix and reviewed whole-artifact competitors and costs.
+[WindowMemory.read_resolves](../FormLang/Levenshtein/WindowMemory.lean)
+requires an active key, live profile and mapping for a 32-byte read. A
+64-byte read would include uninitialized padding. No cycle claim follows.

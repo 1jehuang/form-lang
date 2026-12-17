@@ -1,79 +1,103 @@
-# Linux process calls from trusted Form code
+# Linux implementation boundaries
 
-`bootstrap/process.form` is Linux x86-64 host module 31. A trusted release
-checker calls it with `[9999] = 31` for fixed Git and Lake checks. It adds no
-command-line interface. Guest programs cannot use the host command port.
-Success reports a process result, not a proof or permission to publish.
+For commands see [the host guide](FORM-HOST.md). The following contracts
+concern individual layers, not execution of the entire Linux binary.
 
-## Caller contract
+## Emitting a module
 
-Addresses are host **word indices**. Strings and byte spans use one word per
-byte, each in `0..255`. Every input byte, including each string terminator,
-must be in `[100000, 6000000)`.
+`./form --check FormLang/EmitLinuxModule.form` checks the construction.
+[emit_linux_module](../FormLang/EmitLinuxModule.form) combines assembly
+placement, `Image`, `ELive` and arithmetic assumptions with a source `MRun`.
+It derives `LRegular` on a **constructed** field image and applies
+[linux_module](../FormLang/LinuxTrace.form). A silent trace reaches the
+return slot with the source result, **before** RET. This is forward simulation,
+not a cycle bound, divergence reflection or unique inverse decoder.
 
-| Word | Meaning |
+- `EEmit` maps canonical four-word records to five packed words. `EUnpack`
+  recovers fields including padding. Use `EPow` (`e_powers`) for binary
+  weights, not just the scaling and increment properties. Register `r < 27`
+  lives at signed displacement `8*r - 96` within a 216-byte bank. Branch
+  patches use the target minus next RIP at byte 20 of a 40-byte slot.
+  A self-jump is `-20`, not zero. The emitter cap of 131072 slots fits rel32.
+- `EAdmit` covers supported instructions, live singleton values, safe
+  arithmetic, in-range addresses, quiet stores and signed reach at reachable
+  prefixes. For the physical interpretation use modulus 2^64, correct base
+  and arena registers and immutable code. Natural ADD needs a bound.
+  SUB uses a borrow mask to saturate. MFENCE is sequential here.
+- Slots 7–19 use guest memory `[0x18000000,0x20000000)`. Host slots from
+  20 also see that memory, starting their arena at `0x10000000`.
+  [Events](../FormLang/EmitLinuxEvents.form) distinguish a bad address
+  (offset 365, no access) from host store 9999 (writes then dispatches at
+  offset 384). Guest stores never request host commands.
+
+The model consumes fields, not physical x86 fetches. It does not derive the
+actual [emitter](../bootstrap/linux.form) loop, decimal parsing, all slot
+validation, final ELF writes, loading, entry, stack, RET, handlers or syscalls.
+See [LinuxExample](../FormLang/LinuxExample.form) for a constructed client.
+
+## File publication and reboot
+
+[Module 20](../bootstrap/files.form) uses host cells 50000–50004 for mode,
+path, buffer, byte limit or exact length, and width (1, 4 or 8). Cells
+50005–50007 return success, count and diagnostic. Limit: 8 MiB, NUL within
+4096 path bytes, basename 1–255 bytes. Inputs must be regular files.
+
+| Mode | Operation |
 | --- | --- |
-| `7600` | Argument count, `1..20`, including the command |
-| `7610 + i` | Pointer to argument `i`, NUL-terminated within 131072 bytes including the NUL |
-| `7601`, `7602` | Stdin pointer and byte count, up to 131072 when capturing stdout or 4500000 when inheriting it. At zero length the pointer is ignored. |
-| `7603` | `1` capture stdout, `0` inherit stdout. Stderr is always inherited. |
-| `7604` | Result: `1` on success, `0` on failure |
-| `7605` | Captured byte count, `0..1048576`. Zero on failure or when inheriting stdout. |
-| `8000000 + i` | Byte `i` of a successful capture. No added terminator. |
+| 1 / 2 | Read, following / not following the final symlink. Cell 50008 flags initial ENOENT only, still a failed read. |
+| 3 / 4 | Publish 0600 data / 0700 executable by same-directory `renameat`. |
+| 5 | Create 0644 file only if absent, `renameat2(RENAME_NOREPLACE)` only. |
 
-Check `7604` before using the capture. Only the returned prefix is valid.
-The module does not clear old output on failure. It preserves the request
-and uses the syscall and packing ports plus scratch in `[7630, 8100)`,
-`[65000, 99000)` and `[10000000, 15000000)`. Word `65` is different from
-the caller's pointers: the Linux entry stub saves the **native byte address**
-of the original `envp` vector there for `execve`.
+[FileRead](../FormLang/FileRead.form) requires matching identity, exact
+length and successful close before delivery. [FileFlow](../FormLang/FileFlow.form)
+models the first failed guard, not a made-up result for a later syscall.
+Diagnostics 1–3 concern request/path/span, 4–5 input, 6 parent/target, 7
+exclusive staging, 8 write/mode/fsync, 9 readback/close, 10 changed entries,
+11 rename. The stage must match device, inode, size, mode and every byte.
+Comparison includes the final partial or padding word. A write count alone
+cannot establish equality.
 
-## Execution and trust boundary
+[FileHandoff](../FormLang/FileHandoff.form) derives the result from ordered
+observations, call and representation contracts, a distinct sibling and the
+next-stage implication. [FileImage](../FormLang/FileImage.form) adds the
+four-byte chunk and cursor assumptions. [handoff_reboot](../FormLang/HandoffReboot.form)
+fixes the [ELF reference](FORM-ELF.md) **before** seeing the candidate. Supply
+byte radix 256, lowering, successful capacity guard, inspected metadata and
+modeled effects. Success identifies candidate, stage, pin and installed
+bytes and transfers a generation claim proved of those bytes. Failure keeps
+the old entry, including absence. It says nothing about booting an old file.
 
-* Argument zero must be exactly `git` or `lake`. **The caller owns command
-  policy**, including all options, revisions, paths and Lean input. Never
-  construct a command or executable source from an untrusted candidate.
-  A name check does not make arbitrary Git or Lake arguments safe.
-* The module reads `/proc/self/environ` to EOF, not by stat size. The limit
-  is 1048576 bytes including NULs. It requires a final NUL and exactly one
-  `PATH=` record. Every colon-separated component must be nonempty and
-  absolute, even after the first match. Each directory plus `/`, command
-  and NUL must fit 4096 bytes. Set `PATH` to include the trusted Lake
-  installation, for example `$HOME/.elan/bin`, before starting Form.
-* The child tries `execve` in PATH order, continuing only on `ENOENT` or
-  `ENOTDIR`. There is no shell fallback. It passes the original argv strings
-  and the full initial environment. Kernel argument and environment limits
-  still apply. Trust the environment, PATH entries and their stable targets,
-  the checkout, tool configuration, toolchains and any helpers they invoke.
-  This is neither executable authentication nor a sandbox.
-* Stdin is a private `memfd_create` file, filled and rewound before `fork`.
-  The child never consumes the parent's stdin. For capture the parent drains
-  a `pipe2` pipe before waiting. An extra byte beyond the cap rejects the
-  whole result. Private descriptors are close-on-exec, apart from the
-  child's `dup2` destinations. The parent closes its copies on every path.
-* Reads and writes handle short transfers. Reads, writes and `wait4` retry
-  `EINTR`. The parent requires error-free setup, I/O and close, the exact
-  child PID, and raw wait status zero. A failed redirect or `execve` exits
-  the child with status 127. Nonzero exits and signals fail even if stdout
-  looks valid. Only after success are captured bytes copied to the caller.
-* The parent uses a 180-second monotonic deadline per invocation. It polls
-  a captured pipe for up to 100 ms before each read, including the EOF
-  probe, and checks for the child with nonblocking `wait4` and 10 ms sleeps.
-  On timeout it refuses the result and attempts to kill and reap the exact
-  child, not its descendants. This is not a real-time bound on blocking
-  system calls or cleanup.
+Use private stable paths, a trusted parent, nonaliasing scratch and
+unambiguous local rename. Cleanup may fail. If initial stage stat fails
+after exclusive creation, cleanup relies on stable paths rather than an
+identity check. This does not prove real syscall delivery, packing, randomness,
+termination, power-loss safety or a transaction over multiple files.
+See [positive cases](../FormLang/FileClients.form), [refusals](../FormLang/FileReject.form)
+and the [reference adapter](M1-IO.md).
 
-This assumes the single-threaded host, Linux procfs, open standard descriptors
-and no unintended inheritable descriptors. Inherited output and other external
-effects cannot be rolled back.
+## Git and Lake calls
 
-## Scoped checks
+[Module 31](../bootstrap/process.form) is a trusted host service for
+[live proofs](RUNTIME-RELEASE.md), not a CLI. Write 31 to cell 9999. Inputs
+occupy host word indices `[100000,6000000)`, one byte per word.
 
-A scratch rebuild with module 31 and the `envp` entry stub reproduced its
-own image byte-for-byte. Fixed-argument test drivers compared `git rev-parse`
-and binary `git show` output with Git, and ran `lake env lean --stdin` with
-valid and invalid input. Controlled fixtures exercised the exact stdin,
-argument, environment and capture limits, an extra byte, malformed frames,
-unusable PATH entries, unsuccessful exec, signal termination, failed wait
-and repeated calls under a low descriptor limit. These are execution checks,
-not a machine-checked proof of the Linux interface.
+| Cells | Contract |
+| --- | --- |
+| 7600, 7610+i | 1–20 arguments including `git` or `lake`, pointers to strings ≤131072 bytes including NUL. |
+| 7601, 7602 | Stdin pointer and size. Ignore pointer at size zero. Maximum 131072 bytes with capture, 4500000 otherwise. |
+| 7603 | 1 captures stdout, 0 inherits it. Always inherit stderr. |
+| 7604, 7605 | Success bit and captured length ≤1 MiB. Only on success use that prefix at 8000000, without NUL. Old data may remain. |
+
+The caller fixes **all** options, revisions, paths and Lean inputs. The
+single-threaded host needs open standard descriptors and no unintended
+inheritable ones. Cell 65 saves the original native `envp` byte address.
+`/proc/self/environ` must end in NUL within 1 MiB and have exactly one
+`PATH`. Every component must be absolute, nonempty and fit 4096 bytes with
+slash, command and NUL. `execve` inherits the environment and tries the next
+entry only on ENOENT or ENOTDIR. There is no shell fallback or sandbox.
+
+The child receives a rewound private memfd. The parent drains captured
+stdout before waiting, handles short I/O and retries interruptions. Setup,
+I/O, close, exact PID and zero wait status must all succeed. A 180-second
+monotonic deadline triggers refusal and attempted kill/reap of that child,
+not descendants. It cannot bound blocking syscalls or roll back effects.

@@ -1,97 +1,191 @@
-# M1: one host artifact
+# M1: compiler, file and execution evidence
 
-The development command now uses `bootstrap/files.form` directly. See
-[Form host](FORM-HOST.md) for its bounds and Linux assumptions. This page
-records the independent QEMU adapter and the modeled publication contract.
+Use the [Form host](FORM-HOST.md) for development. The reference checks the compiler against
+Lean and RV64/QEMU. Matching bytes alone proves neither correctness nor origin.
 
-**Contract.** On a normal return from `scripts/native_artifact.py`'s `publish_bytes`,
-the chosen directory entry names a regular file containing exactly the source
-bytes. On a synchronous publication failure the entry is unchanged, including
-absence. The commit point is one successful same-directory rename. Existing
-open handles and hard links to an old file still refer to its original inode.
-This is a byte contract, not preservation of permissions or other metadata.
+## Reproduce from the checkout root
 
-**Proved in Lean:** `FormLang.Stage2.Artifact.preserve` and `.publication`
-characterize failure and success of [`Artifact.publish`](../FormLang/Stage2/Artifact.lean).
-[`NativePublication.finish_exact`](../FormLang/Stage2/NativePublication.lean)
-adds both cursor checks and lossless narrowing for ELF.
-`NativeFileProtocol.run_refines` proves that the modeled byte extraction,
-descriptor checks and rename decision implement that contract. `machine_file`
-connects this to a stopped physical snapshot corresponding to the modeled
-compiler state. `machine_extract` recovers the exact candidate from any such
-snapshot. For the bootstrap's pinned ELF builds, `NativeFileProtocol.checked_exact`
-proves rejection preserves the destination even for arbitrary candidate bytes.
-`NativeBootstrap.checked_reboot` proves that a successful checked publication
-against the modeled seed supplies a bootable next generation without requiring
-a faithful dump. This is an integrity guarantee, not proof that a matching
-candidate was computed by the guest. **Reviewed and tested,
-not mechanized:** the correspondence below from Python and OS operations to
-those arguments. This does not verify the interpreter, kernel, guest monitor
-or transfer from guest RAM.
+Start with the [native prerequisites](FORM-HOST.md#reproduce-a-checkout).
+For independent checks add Bash, Python 3, GNU coreutils, `cmp`, the pinned
+Lean/Lake and `qemu-system-riscv64` (`QEMU` can name it). Use private, fresh
+outputs. Do not refresh a pin just to make a changed seed pass.
 
-## Correspondence
+```bash
+set -eu
+d=$(mktemp -d)
+sha256sum -c bootstrap/native.sha256
+python3 scripts/check-lean-free.py
+scripts/bootstrap.sh --check-reference "$d/reference"
+cmp bootstrap/native.elf "$d/reference/native2.elf"
+cmp "$d/reference/native2.elf" "$d/reference/native3.elf"
+scripts/check-native-compiler.sh "$d/encoder"
+```
 
-Before starting the compiler, the adapter reads back the entire framed input
-from physical address `0x82400000`, including padding and the terminator.
-`NativePhysical.input_entry` proves that exact readback of an admitted frame
-and zero-filled mapped data RAM outside it establish the initial target memory
-relation. The adapter checks the frame, not the rest of RAM. QMP read fidelity,
-initial clearing and preservation until payload entry remain assumptions.
+- `check-lean-free.py` reconstructs the Linux host from the cold monitor and
+  texts, tests the script-free kit with empty `PATH` and rejects stale witnesses.
+- [Reference bootstrap](../scripts/reference-bootstrap.sh) boots the pinned ELF
+  on `bootstrap/native.form`, then boots its output on the same text. Generation
+  three rebuilds `bootstrap/seed.elf` from `pipeline.form`. Compare **whole**
+  files, both `compiler{2,3}.bin` and `stage{2,3}.bin` Form pairs and `stage1.ser`.
+  The gate also independently reconstructs the Linux host, regenerates Lean
+  artifacts, exercises malformed input, proof replays and file faults, and runs
+  `nativeSafeCheck`. [NativeAudit](../scripts/NativeAudit.lean) checks transitive
+  dependencies of declarations in its imported FormLang modules, including
+  private helpers, against `propext`, `Classical.choice`, `Quot.sound`. This is
+  not a whole-repository audit. The reference run at `9024131` reproduced the
+  seed identified by [native.sha256](../bootstrap/native.sha256).
+- `check-native-compiler.sh` is a separate straight-line encoder diagnostic
+  with a host-built monitor/ELF shell. `NativeRuntime.total` covers up to 2,048
+  complete four-word records, short literals, add, truncated subtract, word
+  memory and fence. Check framing and nonoverlap before entry. Never run or
+  publish a rejected prefix, even if earlier records succeeded.
 
-`scripts/rv64_guest.py` waits for QMP shutdown with the CPU stopped and checks
-the final UART report including a complete unsigned 64-bit decimal counter.
-It does not force a stop on a partial report. `scripts/native-build.py` passes
-the immutable packed bytes directly to the publisher. There is no intermediate
-packed file or child publisher. `scripts/bootstrap.sh` requires byte equality
-against the pinned ELF before opening the destination directory for either
-self-build and for the pipeline ELF. The later `cmp` checks remain independent.
-The reference must be trustworthy and stable. Ordinary builds without a
-reference still rely on faithful extraction. The standalone `native-artifact.py`
-CLI retains the file reader below, defaulting to the observed input length.
+## Native fixed point
 
-| Host step (POSIX operation, not a particular kernel ABI) | Abstract observation |
-| --- | --- |
-| Standalone only: binary open, read up to `expected + 1` bytes, close. Reject negative counts and wrong lengths before opening the parent. | `source = some data` on exact input. Rejection or read error gives `source = none`. Zero bytes are valid for count zero. |
-| Open the parent once with `O_DIRECTORY`. Inspect the basename via `os.stat(dir_fd=..., follow_symlinks=False)` (`fstatat` without following the last symlink). | `prior` denotes absence or the bytes of the original regular file, not its inode number. Nonregular targets are rejected without mutation, outside the byte model. |
-| Create a distinct sibling via `openat` with `O_CREAT`, `O_EXCL`, `O_RDWR` and mode `0600`. Check `fstat`, full `write`, `fsync`, exact size and `pread` at offset zero on that same descriptor. Require successful `close` and recheck both entry identities without following links. | Parent, setup, I/O or identity failure gives `stage = none`. A mismatching readback fails the equality guard. An accepted `stage = some data` means every byte matched, including an empty file. |
-| `os.replace` with the same parent fd for source and destination (`renameat`). | `renameOK` is the result of this call. Before it, `renameOK` is immaterial on any rejecting branch. |
+Names below refer to `FormLang.Stage2`, principally `NativeBootstrap`.
+`self_reference` proves that the fetched Form compiler produces the reference
+ELF from its printed Sys source. `two_native_generations` concerns instruction
+lists. The stronger [self_hosted](../FormLang/Stage2/NativeSelfHosting.lean)
+starts from ELF bytes and boots the first result again with fresh state.
+Only the initial retirement counters are arguments. No supplied safety test
+or execution trace is required. The modeled boot stub, monitor report and
+poweroff request are not evidence of physical delivery.
 
-Until rename, writes affect only the newly created inode. Even for an absent
-target the stage name differs in its first character. A failed exclusive create
-never authorizes cleanup. Cleanup after other failures only attempts `unlinkat`
-on the stage and may leave a sibling if cleanup itself fails. Thus a rejection
-or failed rename yields `(false, prior)`. With accepted bytes and a successful
-rename, the new entry refers to the verified inode, yielding `(true, some data)`.
-Releasing the parent fd is not another commit check: a close error there does
-not turn success into failure.
+[BootstrapAudit](../scripts/BootstrapAudit.lean) also covers the earlier
+Form word machine. `ValidationSys.frontend_gen` and `SysCodegen.codegen_gen`
+identify actual Sys constructions with the streaming and worklist programs.
+`stage1_spec` covers every serialized statement. `pipeline_with_length` adds
+the cursor. `two_generations` fetches the first result with separate fresh
+data, not finite hardware RAM. For underlying calls, tags, arenas and `mvcgen`
+see `Sys.Call.BSteps.bounded`, `tri_peak`, `Sys.Data.Triple.matchT`,
+`Sys.Arena.alloc_arena` and `Sys.WpCtl.Triple.of_D`. The tight `2*n+1` stack
+example for `tri` is not a universal inferred depth budget.
 
-## Assumptions and limits
+To isolate frontend, guard and codegen regressions or build later Linux and
+vector proofs not guaranteed by the bootstrap audit:
 
-* Use a trusted parent path at open, a stable private source and no concurrent
-  changes to either entry or its contents. The target is relative to the opened
-  directory, even if an ancestor is renamed. To interpret it by the original
-  path, keep that path stable. Device/inode checks catch some substitutions,
-  not inode reuse, in-place edits or a race between the last check and rename.
-* Require local regular-file semantics, coherent reads and atomic rename with
-  unambiguous failure leaving the target unchanged. Exclude ambiguous I/O
-  outcomes, including remote retries and a rename that takes effect but reports
-  failure. `fsync` on the stage is not a directory sync or a crash guarantee.
-* No claim about process death, asynchronous exceptions, later errors in the
-  caller (including logging or temporary directory cleanup), multiple outputs,
-  or a result inferred solely from a parent process exit code.
+```bash
+set -e
+lake build FormLang.Stage2.{ValidationSys,SysValidate,SysCodegen,ProofInstalled,SimdGuestCall}
+for test in M1Validation SysValidate SysCodegen; do
+  lake env lean --run "scripts/$test.lean"
+done
+```
 
-## Controls
+## Toolchain acceptance
 
-```sh
+Checks below apply to the stated semantics. The open [M1 rows](COMPLETION.md#m1-self-hosting)
+include making the real host and devices meet those semantics.
+
+### Compiler
+
+- [x] **C1.** `load_text`, `Validated.check_spec` and `agreement` cover framed
+  Sys input, `Front.parse`, raw records and 64-bit numeral checks. Validation
+  must precede streaming: `0 5 0 0 0` collides with `F` after serialization.
+  `SysValidate.guard_spec` detects a suffix such as `F F`, not invalid opcodes.
+- [x] **C2.** `compile_file` and `compile_faithful` give exact ordinary scalar
+  ELF output, including unexecuted records. `Reloc.words_eq` covers two-pass
+  layout including errors. `NativePass`, `NativeReloc` and `NativeElf` handle
+  literals, branch patching and packaging. Require registers 0 to 26, supported
+  word operations, encodable branches and at most `0xec000` payload bytes
+  including ECALL. [compile_decision](../FormLang/Stage2/NativeDecision.lean)
+  handles failure too. Frontend rejection clears both cursors. Backend failure
+  clears the ELF cursor but may leave valid Form output. `protected_all` and
+  `protected_ram` prove finite-word and UART safety even on rejected frames.
+- [x] **C3.** [physical_halts_iff](../FormLang/Stage2/NativeApplication.lean)
+  relates source evaluation to decoded RV64 ECALL in both directions without
+  assuming termination. Require fitting lowering, related initial registers
+  and byte RAM, `ReachableSafe`, `AvoidsUART` and confined assembly (`AsmWF` for
+  reverse transfer). Observations cover homed registers and mapped data.
+- [ ] **C4.** Transfer `NamedParse` and `NamedControl` to the complete running
+  assembler, including labels, scratch, proof erasure, malformed input and limits.
+- [ ] **C5.** Verify all production transformations through RVV execution,
+  relocation, wrapping, aliasing, faults and refusal. `SimdGuest.verified_legal`
+  reaches Linux slot 37 RET with a legal staged packet and `Safe`, not arbitrary
+  vector programs. See the [compiler](FORM-COMPILER.md).
+
+### Proof checking
+
+- [x] **K1.** `AffineCheck.checkFrame_rv64` and `AffineSource.accepted_rv64`
+  relate checked LI/ADD and claim words to the lowered result for every input
+  bank modulo 2^64, including constants and aliases. `AffineGuest.run_rv64`
+  requires a bounded frame, not an arbitrary exit code.
+- [x] **K2.** `LogicCheck.verify_sound` and `LogicLedger.module_sound` cover
+  decoded tactics and resolved jobs, including empty index domains, hypothesis
+  scope, specialization, ledger induction and ordered `use`.
+- [ ] **K3.** `TermKernel.verifyWith_sound` derives typing. `verifyWith_consistent`
+  excludes targets convertible to `∀ P : Prop, P`. Prove mathematical soundness
+  relative to a stated foundation, not just this syntactic exclusion. Retain
+  independent witness replay. See the [kernel boundary](FORM-KERNEL.md).
+- [ ] **K4.** `ProofGate.replay_iff` binds claims to sources and one snapshot.
+  Complete actual input-to-verdict transfer across imports, parsing, elaboration,
+  frames, memoization and collection. Prove all mandatory checks bind the same
+  ISA and payload and that a failing check always blocks publication.
+
+### I/O and execution
+
+- [x] **F1 (M1.4).** `HostFile.read_exact`, `HostPacking.pack_exact`,
+  `compare_packed` and `LinuxPack.command_exact` cover stable snapshots,
+  bounded transfers, narrowing and readback at the model and command boundaries.
+  Widths are 1, 4 and 8 bytes. Reject partial cells, but compare even the
+  final padded scratch word for empty or unaligned byte lengths.
+- [ ] **F2 (M1.4).** `HostFile.install_exact`, `LinuxFile.read_refines` and
+  `publish_refines` use descriptor, memory and OS contracts. Verify the complete
+  caller, path identity, short transfers, close, readback and rename failure
+  handling on the normal `bootstrap/files.form` path.
+- [x] **E1 (M1.5).** [read_build_live](../FormLang/Stage2/NativeTrapRun.lean)
+  connects the same read, compiler halt, installed scalar bytes and fresh cold
+  consumer under C3's safety conditions and `Reliable`. `Application.reflect_trace`
+  recovers evaluation. The [Form ELF](FORM-ELF.md) proof is separate.
+- [ ] **E2 (M1.5).** `RamHalt` uses byte RAM throughout the payload, with
+  immutable decoded code and static mapping. Justify actual reset, PMP/Sv39,
+  coherent fetch, live translation, absence of interference, uninterrupted trap
+  routing and responsive devices. `ignored_shutdown` shows why a retired
+  store cannot imply poweroff.
+- [ ] **E3.** [Scalar.Setup.end_to_end](../FormLang/Stage2/ProofInstalled.lean)
+  and `Installed.cold` link the audited scalar algorithm to the installed file
+  under mounted storage, ABI, hardware and checked-call hypotheses. Derive
+  those premises and inter-command control from Linux execution. Authenticate
+  the initial checkout and seed separately.
+
+## Independent QEMU adapter
+
+Without an explicit RV64 seed, `scripts/native-build.py` delegates to `form`.
+To exercise the independent adapter, use a private output and the pinned seed:
+
+```bash
+d=$(mktemp -d)
+scripts/native-build.py --reference bootstrap/native.elf bootstrap/native.form "$d/compiler.elf" bootstrap/native.elf
+cmp bootstrap/native.elf "$d/compiler.elf"
 python3 scripts/native-artifact.py --test
 python3 scripts/test-native-io.py -v
 python3 scripts/test-compile-image.py
 ```
 
-The first checks binary and empty replacement, hard links and input errors.
-The second injects synchronous faults and namespace changes into the production
-publisher, including a renamed parent, collisions, changed entries, a trailing
-suffix, and failures closing the stage versus the directory. The third runs
-the adapter against a simulated guest. For a real guest, build
-`bootstrap/native.form` with `scripts/native-build.py` to a fresh scratch path
-and compare it byte-for-byte with `bootstrap/native.elf`.
+`Artifact.input` accepts 1 to 131,072 non-NUL bytes. The adapter widens each
+byte to a little-endian word and appends zero at the end of the frame starting
+at word `0x80000` (physical `0x82400000`). It checks the entire frame before
+execution, then requires stopped QMP shutdown and a complete UART counter.
+QMP fidelity, cleared surrounding RAM and preservation until entry remain
+trusted. Form, relocation and ELF areas start at words `0x200000`, `0x400000`
+and `0x500000`. Each output's preceding word holds its exclusive end. Zero
+rejects. End equal to Form base allows `A 0`. The adapter checks bounds and
+alignment and rejects non-u32 ELF cells rather than truncating them.
+
+### Publish one file
+
+[`publish_bytes`](../scripts/native_artifact.py) compares any reference before
+opening the parent once. It rejects nonregular destinations without following
+links, exclusively creates a distinct `0600` sibling and checks one full write,
+`fsync`, size, offset-zero `pread`, close and both entry identities. A single
+same-directory `os.replace` commits. On synchronous failure the prior bytes or
+absence survive. Cleanup is best effort and a parent close error cannot undo
+rename. Old open handles and hard links still name the old inode.
+
+`NativeFileProtocol.run_refines` models this protocol. `machine_extract` needs
+corresponding RAM. `checked_exact` and `checked_reboot` compare even arbitrary
+candidates to a trusted reference: integrity, not proof of guest computation.
+Trust Python, the private source and parent, no competing changes, coherent
+local reads and atomic rename with unambiguous failure. Identity checks are not
+locks. No metadata preservation, multi-file atomicity, asynchronous failure or
+crash durability guarantee follows.

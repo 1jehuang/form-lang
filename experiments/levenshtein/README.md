@@ -1,386 +1,265 @@
-# Form Levenshtein: scalar and SIMD surfaces
+# Benchmark byte Levenshtein distance
 
-From the checkout root on x86-64 Linux with AVX2, POPCNT, Lean/Lake, GCC and binutils:
+[Local leaderboard](matrix/ALL-RUNS.md) · [Matrix, practice and multicore runs](matrix/README.md) · [Resource bounds and traces](gap/README.md)
 
-```sh
+These are unrestricted implementation comparisons, not language rankings or
+submissions under the upstream Wagner-Fischer and allocation rules. Neither
+fixture is confirmed as the original chart input. For shipped interfaces and
+native proof scope see [Levenshtein release](../../docs/LEVENSHTEIN-RELEASE.md)
+and the [Lean reference](../../docs/LEAN-REFERENCE.md).
+
+## Run and check
+
+From the checkout root use Bash on x86-64 Linux with AVX2, POPCNT, Lean/Lake,
+GCC (C++20), GNU binutils, Python 3.10+, Git, curl and taskset. Choose an allowed
+CPU and unused fixture paths. The normal benchmark needs no GPU.
+
+```bash
+p=experiments/levenshtein
 rev=48fce55eef1aab3d88cbc969ae0824d6fca31fcc
-for file in levenshtein-words.txt input.txt; do
-  curl -fsSL "https://raw.githubusercontent.com/bddicken/languages/$rev/levenshtein/$file" -o "$file"
-  taskset -c 3 experiments/levenshtein/run.sh "$file"
+files=(levenshtein-words.txt input.txt)
+for file in "${files[@]}"; do
+  curl -fsSL "https://raw.githubusercontent.com/bddicken/languages/$rev/levenshtein/$file" -o "$file" || break
+  taskset -c 3 "$p/run.sh" "$file" || break
 done
+python3 "$p/lev_history.py"
 ```
 
-Pick an available core instead of 3 as necessary. The runner also accepts a
-custom file with at least two whitespace-separated byte strings. Use benchmark-sized
-inputs (lengths and distances fit `int`, pair lists and scratch fit in memory).
+[run.sh](run.sh) accepts at least two whitespace-separated byte strings.
+Keep lengths and scores within `int` and pair lists and scratch within RAM.
+Stable length sort precedes timing. Each unordered pair is computed once:
+72 words give 2,556 pairs summing to 554,324, legacy 88 give 3,828 summing
+to 1,454,164. [bench.cpp](bench.cpp) times planning, profiles, allocation,
+shortcuts and full triangular output. It checks every pair outside the timer
+against scalar DP, including startup cases for binary data, duplicates,
+empty strings and block boundaries. After warmup, medians use five calls
+per scalar row, 31 for C++ AVX2 and 33 rotating calls per Form AVX2 surface.
 
-These are **local unrestricted** comparisons. Neither fixture is confirmed to be
-the social-media chart input. The pinned upstream `levenshtein/README.md`
-requires Wagner-Fischer and prescribes allocation behavior. The Myers entries
-are not submissions under those rules. We treat the legacy `input.txt` as 88
-words and compute each unordered pair once, not two ordered calls.
+Native, matrix and search runs append to [history.jsonl](history.jsonl).
+Set `LEV_HISTORY` to an absolute scratch file for disposable runs and
+`LEV_NOTE` to label them. The log stores sorted input digests, not words.
+`*` marks dirty sources. Savings compare previous and first matching CPU,
+affinity, digest, protocol, implementation, sample count, variant and phase.
+Negative means regression. Proof labels are not fresh checks.
 
-## Resource gaps
-
-Run `taskset -c 3 experiments/levenshtein/run.sh FILE --gap` for a Markdown
-[resource report](gap/REPORT.md) with per-kernel dispatch accounting, Lean
-capacity bounds and separate timings. See the [assumptions](gap/README.md)
-before interpreting the gap. It does not bound wall-clock savings.
-
-## Interleaving unequal lengths
-
-[Staggered sweeps](stagger/README.md) run the common prefixes of four texts
-together, then stop each stream at its own length. Use `--stagger` for a
-matched comparison. [Substitution-budget probes](budget/README.md) were
-slower and are kept outside the main driver.
-
-## Same Myers kernel through three surfaces
-
-The normal run keeps both scalar rows and benchmarks three separately linked
-Myers implementations. `Sys AVX2 Myers` stages typed operations using `Sys.fresh`
-and a vector instruction buffer. `asm! simd` specifies vector registers explicitly.
-Both use the experimental four-lane `UInt64` ISA in
-`FormLang/Experiments/MyersSimd.lean`, including wrapping addition, bitwise ops,
-logical shifts, table lookups and carry I/O. It has its own interpreter and
-AVX2 lowering. This does not change the semantics or instruction set of the
-production scalar ISA. `x86!` still emits Intel syntax independently.
-
-`same_vector_code` proves the two portable loops identical for every combination
-of paired, first and last. `run.sh` checks both assembled `.text` sections against
-`x86!` with `objcopy` and `cmp` before linking. The shared C++ driver rotates
-which kernel runs first across 33 rounds and checks every pair after every call.
-Timing differences between the three are not evidence of surface overhead.
-This is not an end-to-end proof of the algorithm or of the assembly backend.
-
-```sh
+```bash
 lake build FormLang.Experiments.MyersFused
-scripts/check-proof.py FormLang/Experiments/MyersSimd.lean
-lake env lean --run experiments/levenshtein/CheckSimd.lean
+scripts/check-proof.py FormLang/Experiments/Myers{Simd,Fused}.lean
+lake env lean --run "$p/CheckSimd.lean"
+"$p/stagger/check.sh"
+"$p/left_boundary/check.sh"
+"$p/frontier/witness.sh"
 ```
 
-See the [full comparison](matrix/ALL-RUNS.md) for the current timed session.
+`same_code` checks Sys and `asm!` scalar row instructions. In the experimental
+[four-UInt64 ISA](../../FormLang/Experiments/MyersSimd.lean), `same_vector_code`
+checks Sys against `asm! simd` for paired, first and last flags. `x86!` emits
+Intel syntax independently. The runner compares all three assembled AVX2
+`.text` sections before linking distinct functions. Timing differences do
+not establish surface overhead. Interpreter checks exclude narrow lanes and
+larger stream expansions. Guard pages test staggered reads, Clang ASan/UBSan
+instrument C++ only, and the witness deliberately shortens a scratch build's
+right edge. No end-to-end proof of the driver or machine code follows.
 
-### Sliding left boundary
+## Compare matched controls
 
-[The mirrored cut](left_boundary/README.md) reuses the raw carry bits from
-columns being dropped. The driver can safely advance the left edge up to four
-times per block. `--slide` isolates this change; the gap trace also reports the
-additional scan traffic outside the assembly kernels.
+Pass one option, e.g. `taskset -c 3 "$p/run.sh" input.txt --slide`.
+Illustrative Core Ultra X9 388H observations below are medians of 51-call
+group medians in ms. IDs are prefixes in the history, in fixture order.
+Read **within each cell**: revisions, load and clocks differ. These effects
+cannot be added. The first five controls use three ABBA blocks (three
+forward/reverse triples for `--hybrid`), the rest four ABBA blocks.
 
-### Score-driven frontier
+| Option and change at measurement | 72 words | 88 words | CPU, sessions |
+|---|---:|---:|---|
+| `--batches` fixed four to planned hybrid | 0.3425 → 0.1977 | | 3, `14e9ec22` |
+| `--lanes` 64-bit to adaptive | 0.5623 → 0.4930 | 2.0992 → 1.9474 | 1, `f9157e80` `ad051b43` |
+| `--streams` two to three | 0.6159 → 0.5361 | 2.5444 → 2.1932 | 1, `56bdb782` `a73bd94a` |
+| `--hybrid` Myers to repeated-byte counting | 0.4747 → 0.4103 | 2.1187 → 1.9774 | 1, `0f2f617d` `cf60df52` |
+| `--quads` three to four hybrid streams | 0.4631 → 0.4377 | 1.9071 → 1.7627 | 1, `188459ed` `788061fe` |
+| `--fusion` single-text register handoff | 0.2836 → 0.2742 | 1.4695 → 1.5031 | 1, `3c50386a` `e81302bd` |
+| `--windows` triangular to overlapping | 0.3376 → 0.2964 | | 3, `63ea9ddb` |
+| `--profiles` scatter to movemask | 0.3258 → 0.3177 | | 3, `4d4ded05` |
+| `--corridor` full to fixed half-width (historical) | 0.2833 → 0.2616 | 1.6777 → 1.4491 | 3, `bd610c60` `ca593722` |
+| `--alphabet` wildcard scan | 0.4649 → 0.4557 | 1.7865 → 1.8010 | 3, `8b6e887b` `50be3c75` |
+| `--frontier` fixed to score-driven right edge | 0.3148 → 0.3050 | 1.4018 → 1.2939 | 3, `79f69ee3` `c3e070fc` |
+| `--stagger` equal to mixed streams | 0.2411 → 0.2331 | 1.9137 → 1.9509 | 3, `1bddc5d7` `6c7fdc61` |
+| `--slide` right only to both edges | 0.3222 → 0.3167 | 1.0536 → 1.0192 | 3, `92b207b0` `92df63bf` |
 
-On the long equal-length groups, the driver uses completed block scores
-as a lower bound for subsequent off-diagonal exits. See the [proof and
-measurements](frontier/README.md). Use `--frontier` for a matched control.
+`--corridor` now toggles clipping including adaptive and skewed paths.
+`--batches` and `--quads` can also change which specializations are eligible.
+Use `--gap` for [work accounting](gap/README.md), not estimated speedups.
+The pre-log run at `15c468f6` (CPU 3, fixed order, 5 scalar/31 SIMD calls)
+measured C++ scalar 102.96/512.37 ms, Sys 171.99/874.88, `asm!` 167.39/795.02,
+C++ AVX2 1.67/7.01 and two-stream `x86!` 1.19/4.77 on 72/88 words.
 
-### Exact diagonal corridor
+## Follow the shared driver
 
-[Mixed-length batches](skew/README.md) use separate provably safe left and right margins.
+1. For `a` repeated `m` times against `s`, return
+   `max(m,len(s)) - min(m,count(a,s))` by [MyersUnary](../../FormLang/Levenshtein/Unary.lean).
+   Histograms resolve 1,521/1,937 pairs on the two inputs. `--hybrid` also
+   tests a pure subsequence shortcut (all lanes must succeed), with no
+   reliable extra gain. The C++ intrinsics control uses neither shortcut.
+2. Minimize full-grid vector byte-steps over contiguous pattern batches.
+   Groups of 9–16 require ≤16-byte patterns, 5–8 require ≤32 bytes, smaller
+   groups use 64-bit blocks. Final scores widen to `int`. Interleave up to
+   four equal-length texts. Single-block unequal quads can stagger when
+   longest ≤ twice shortest and the next equal run stays intact. Each stream
+   stops at its own end. [MyersFused](../../FormLang/Experiments/MyersFused.lean)
+   checks phase arithmetic and fold resumption. Fuse 2–5 blocks of **one**
+   text in registers, not concurrent streams.
+3. For 16-bit lanes and ≥4 equal-length suffix texts of length `n` at least
+   24 times the longest pattern, [certify](weighted/certificate.hpp) the
+   whole suffix or fall back to Myers. If `c` pattern positions lie in the
+   group's min/max byte interval, distance is ≥`n-c`. Greedily matching the
+   pattern as a subsequence with out-of-range bytes as paid wildcards attains
+   it on success ([MyersAlphabet](../../FormLang/Experiments/MyersAlphabet.lean)).
+4. At a batch boundary, equal-length suffixes ≥512 bytes per word can change
+   schedule. For [nine words](packing/packing.hpp), each text meets its four
+   cyclic predecessors. Three triples use overlapping windows at offsets
+   0/8/16 into six lanes, nine logical sweeps instead of twelve. Compare and
+   movemask profiles apply to byte ranges spanning ≤33 values, otherwise
+   scatter. For [25 or 33](symmetry/cyclic.hpp), rotate by `s=(n-1)/8`,
+   patterns `0,s,2s,3s` against texts `3s+1..4s`, retaining three lanes.
+   [MyersCover](../../FormLang/Experiments/MyersCover.lean) checks 9/75/132
+   sweeps, optimal only for explicit four-pair coverage. The
+   [forced ring](symmetry/measurements.txt) lost stream parallelism on nine words.
 
-The [corridor](band/README.md) escapes the full-sweep assumption. Equal-length
-suffixes use a [checked trial radius](adaptive/README.md) and fall back to the
-fixed safe interval if needed. On the 72-word input this cuts the nine-word
-work from 81,000 to 60,480 vector steps. The old
-full-sweep lower bound is not a bound on this algorithm. Use `--corridor` for
-the paired comparison and `--gap` for the two separately traced paths.
+## Prune without guessing answers
 
-### Alphabet-based exact shortcut
+[Clipping](band/interval.hpp) omits only diagonal edges. For equal length `n`,
+leaving radius `r` and returning costs ≥`2r+2`. Use a trial `r=floor(0.46n)`
+on long suffixes. Accept only if **every** restricted score ≤`T=2r+1`.
+Otherwise replay that rotation at `floor(n/2)` and keep the safe radius for
+all remaining rotations. Newly exposed right carries are two zeros (+1),
+left boundaries start with +1 deletions. Reset both edges on rotation or retry.
 
-[The new certificate](weighted/README.md) replaces some short-pattern sweeps
-with a greedy SIMD scan. It treats out-of-alphabet bytes as paid substitutions
-and accepts only complete alignments that attain a proven lower bound. See
-`--alphabet` for the matched control. This skips 6,750 Myers steps on 72 words.
+* At row `p`, the minimum restricted excess `e = D(p,n)+p-n` across lanes
+  bounds future right exits. Keep through `min(n,max(previous_hi,p+64+R))`,
+  `R=floor(max(T-e,0)/2)`. Initialize from the actual previous edge.
+* On triples, [slide](left_boundary/slide.hpp) by accumulating a lower bound
+  on `D(p,j)+j-p` over **already discarded** columns. Raw high bits
+  `A=!PH, B=MH` contribute `2-A-B`. Use the minimum across lanes as `e`
+  in the same formula to stop at `p-R`. Up to four scans per block, never
+  extrapolating. Equality to the budget is not enough to omit an edge.
+* For complete nonfused mixed batches of ≥3 blocks with text length `n` ≥
+  twice the longest pattern, use left `floor(longest/2)` and right
+  `n-ceil(shortest/2)` without replay. A checked 35% trial cost 22% more
+  cycles on disjoint alphabets despite winning both tuning inputs.
 
-### Overlapping profile windows
+[MyersBarrier](../../FormLang/Experiments/MyersBarrier.lean) proves the exact
+unrounded, fixed, no-retry radius threshold `floor((n-1)/2)` for positive
+lengths. Skipping validation at radius 345 on the 750-byte witness gives
+750 instead of 749. [MyersFrontierLimit](../../FormLang/Experiments/MyersFrontierLimit.lean)
+exhibits a **false accept** from shaving even one marker column. An extra
+LCS scan can certify score `U` if `U+LCS ≤ n+r+1`, but [lost about 37%](match_budget/results.csv).
 
-For a long nine-word suffix, three parallel texts each read a different
-four-lane window into the same six pattern lanes. This covers every pair
-once in nine vector sweeps per block instead of twelve. The shared driver
-selects a SIMD profile builder for compact alphabets. See [packing controls](packing/README.md)
-and [register, carry and scheduling trials](tuning/README.md). The cover is
-used by all three Form surfaces, not the independent language baselines.
+## Search the recurrence
 
-### Cascaded carry search
+OpenCL GPU and driver required for screening. `uv` provides NumPy and
+PyOpenCL. Edit distances still run on CPU. From the root with `p` and
+`files` as above:
 
-[Final-block carry parity](cascade/README.md) saves one vector operation in
-nonfused final blocks on all three surfaces. The alternative deferred second
-scan did not improve measured cycles. Earlier leaderboard numbers predate this change.
-
-### Counter-guided register fusion
-
-The shared [fused lowering](../../FormLang/Experiments/MyersFused.lean) keeps
-2–5 consecutive pattern blocks of one text in registers, with a direct
-carry handoff. See [measured counter and scheduling trials](tuning/README.md),
-[the fusion controls](fusion/README.md) and [byte lanes and layout](layout/README.md).
-The 32-lane byte kernel helped synthetic short words but neither target fixture
-had enough short words to use it. We kept the existing profile layout.
-
-### GPU-discovered asymmetric state encoding
-
-The [representation search](discovery/README.md) found that the two edge
-orientations can use different two-bit codes. This is now the default for
-Form. It reduced matched CPU 1 times by 9.6% and 8.5%. The joint update below
-is the previous control, not the current horizontal encoding.
-
-### Optimization sweep: what helped
-
-* **Joint update (previous default).** [The two horizontal masks](joint/README.md)
-  reuse `Eq & Pv` and the lane sum instead of materializing `Xh`. This keeps
-  eight operations but shortens both dependency chains. [Lean checks the
-  Boolean identity](../../FormLang/Experiments/MyersJoint.lean) for arbitrary
-  256-bit vectors, not assembly execution or cycle counts. The old mask
-  sweep below predates this change. The symmetric control uses pair `(4,4)`, but
-  its first mask now takes `Pv | Eq`, the sum, and `Mv` as inputs.
-* **Symmetry.** [Cyclic profile reuse](symmetry/README.md) saved about 5% on
-  88 words but cost about 21% on 72. The smaller group loses four-stream
-  parallelism. The driver now selects the ring only for long suffixes of
-  25 or 33 equal-length words. See the [exact bounds](symmetry/README.md#optimality-certificates).
-* **Alternative representation.** [Memoized tiles](representation/README.md)
-  were exact, but more than 80% of the 8×8 lookups missed. These are work
-  counts rather than an elapsed-time comparison.
-* **Cross-pair reuse.** `python3 experiments/levenshtein/reuse.py levenshtein-words.txt input.txt`
-  counts text transitions after the repeated-byte shortcut. Even choosing
-  between forward and reversed tries per batch, with all unmatchable bytes
-  collapsed, saves just 468/211,613 (0.22%) and 705/1,015,613 (0.07%)
-  transitions before charging for indexing or restoring states.
-* **[Multicore](parallel/README.md)** uses its own warmed OpenMP scheduler and
-  separate controls. Its timings never enter the single-thread rankings.
-
-### Hybrid: count repeated bytes before batching
-
-For `n` copies of byte `a` and any byte string `s`, the exact distance is
-`max(n, len(s)) - min(n, count(a, s))`. For example, `aaaa` against `aba`
-costs two edits: substitute once and delete once. The byte-count formula
-and symmetry are proved by induction from the unit-cost edit recurrence in
-[MyersUnary.lean](../../FormLang/Experiments/MyersUnary.lean). The proof
-does not cover the C++ implementation, dispatch or machine instructions.
-
-The shared C++ driver extracts repeated-byte words, builds a histogram once
-per remaining word, and handles pairs of repeated-byte words directly. It
-packs the other words into Form SIMD batches and scatters their results back
-into the original triangle. Detection, counting, copying and output assembly
-are timed. This avoids 1,521 of 2,556 pair computations on the 72-word input
-and 1,937 of 3,828 on the 88-word input. The skipped pairs are relatively
-cheap, so the runtime savings are smaller than the fraction of pairs removed.
-The C++ and LLVM comparison rows do not use this shortcut.
-
-`taskset -c 1 experiments/levenshtein/run.sh FILE --hybrid` runs the three
-methods in forward and reverse order three times. Median of six 51-call
-medians in the final CPU 1 comparison, in milliseconds:
-
-| Words | Myers | Count + Myers | Count + subsequence + Myers | Count savings vs Myers |
-|---|---:|---:|---:|---:|
-| 72 | 0.4747 | 0.4103 | 0.4106 | 13.6% |
-| 88 | 2.1187 | 1.9774 | 2.0380 | 6.7% |
-
-The third method probes narrow batches when the text is at least 24 times
-the longest pattern length. Only if **all** required patterns are subsequences
-can the whole vector be skipped and each answer replaced by the length
-difference (also proved in `MyersUnary.lean`). This did not reliably improve
-on counting alone, so only `--hybrid` uses that probe. The separate `--lanes`
-and `--streams` controls still isolate their original Myers-only comparisons.
-
-Run `scripts/check-proof.py FormLang/Experiments/MyersUnary.lean` to check
-the mathematical results.
-
-### Four simultaneous text streams
-
-The fourth text uses YMM7/8 for its live state. All four streams store raw
-YMM6/5 masks and extract their high bits after loading the next block.
-All surfaces share this final lowering and fall back to three, two or one
-stream when fewer equal-length texts remain. `--quads` compares the three-
-and four-stream limits with the same hybrid shortcut and planner, in three
-ABBA blocks of 51-call medians. CPU 1 median of the six medians per side:
-
-| Words | Three streams | Four streams | Time saved |
-|---|---:|---:|---:|
-| 72 | 0.4631 ms | 0.4377 ms | 5.5% |
-| 88 | 1.9071 ms | 1.7627 ms | 7.6% |
-
-The CPU 3 paired test saved 3.4%, but the full CPU 3 matrix did not beat
-the prior 0.4347 ms record. Compare within a session. Packing the carries
-into one vector did not consistently improve both inputs, so the full
-two-vector representation remains in use.
-
-### Three simultaneous text streams
-
-For three consecutive texts of equal length, the Form driver interleaves
-three independent Myers states per pattern vector. The third state occupies
-YMM11/12. Carry slots alternate in text order, including on the last block.
-Two or one text left in a length group use the prior paired or single loops.
-All three surfaces share this final assembly expansion. The portable interpreter
-and `same_vector_code` do not model the expansion. Differential tests and
-byte comparisons check it, not an end-to-end proof.
-
-`taskset -c 1 experiments/levenshtein/run.sh FILE --streams` compares up to
-two versus up to three streams in ABBA order, three repetitions. Median of
-six 51-call medians on CPU 1 (ms):
-
-| Words | Two streams | Three streams | Time saved |
-|---|---:|---:|---:|
-| 72 | 0.6159 | 0.5361 | 13.0% |
-| 88 | 2.5444 | 2.1932 | 13.8% |
-
-A separate 72-word retest measured 0.6824 vs 0.5939 ms. Compare within a
-run, not across CPU frequencies. The first adaptive-lane report used x86!
-short functions for all surfaces despite byte-identical assembly. Starting
-with `0a1cfa5` each surface calls its own short functions. A compile-time
-check now rejects shared function pointers in corresponding dispatch slots.
-
-### Adaptive lanes and search throughput
-
-The Form planner now considers up to 16 patterns per vector. For groups of
-9–16 the longest must fit 16 bits, and for 5–8 it must fit 32 bits. These
-single-block specializations change the packed adds and the shift that seeds
-one in every lane. Four or fewer patterns retain the original 64-bit code,
-including carry propagation across blocks. The shared driver widens final
-scores to `int`, even for long texts. The C++ intrinsics control keeps its
-four-lane planner. The narrow lowering is tested against scalar DP and by
-comparing all three text sections, not covered by the `UInt64` interpreter.
-
-`taskset -c 1 experiments/levenshtein/run.sh FILE --lanes` alternates the
-64-bit planner and adaptive planner in ABBA order three times. Median of six
-51-call medians per configuration, with the same aligned buffers:
-
-| Words | 64-bit only | Adaptive | Time saved |
-|---:|---:|---:|---:|
-| 72 | 0.5623 ms | 0.4930 ms | 12.3% |
-| 88 | 2.0992 ms | 1.9474 ms | 7.2% |
-
-The mask search now assembles all 64 kernels into one executable. One worker
-computes the scalar reference once, checks every candidate on edge cases,
-then checks every measured output against the reference. It still times 51
-calls per group, with 64 sweep groups and 18 retests. CPU 1 wall time for
-the entire `uv run --script` command on 72 words was 46.526 s before, 8.169 s
-after batching, and 8.506 s with adaptive lanes and expanded tests. These are
-single observations including preparation, not GPU kernel times or a speedup
-of the edit-distance algorithm itself.
-
-## Historical scalar and native medians in ms
-
-Core Ultra X9 388H, CPU 3, g++ -O3 -mavx2 -mpopcnt, one thread:
-
-| Kernel | 72 words | 88 words |
-|---|---:|---:|
-| C++ scalar DP | 102.96 | 512.37 |
-| Sys | 171.99 | 874.88 |
-| asm! | 167.39 | 795.02 |
-| C++ AVX2 Myers | 1.67 | 7.01 |
-| x86! AVX2 Myers | 1.19 | 4.77 |
-
-One warmup per implementation, then 5 scalar or 31 vector samples in fixed
-order. Input parsing and stable length sorting are outside timing. Each timed
-call constructs the full triangular output, including scratch allocation,
-pattern conversion or profile construction, and pair traversal in C++. Every
-output is compared outside timing with the scalar DP reference, not just the
-sum (2,556 pairs sum to 554,324 and 3,828 sum to 1,454,164). Startup tests also
-exercise empty, duplicate, binary and multi-block inputs and partial batches.
-
-`FormLang/Experiments/Levenshtein.lean` emits the hot loops. `same_code` proves
-that Sys and asm! produce identical portable row instructions. Both go through
-`Backend.X64.object`. Timing differences between them are not evidence of a
-surface overhead. Neither algorithm correctness nor native equivalence is proved.
-
-The experimental `x86!` macro renders Intel syntax directly for the assembler,
-not the portable ISA. The native and C++ intrinsics variants both run Myers on
-four patterns per vector, carrying horizontal differences across 64-bit blocks.
-The native version additionally interleaves two equal-length texts when possible
-so the processor can overlap independent chains. This compares implementations,
-not language speed. The C++ baseline is local, not the chart's source.
-
-## Mask superoptimization (after the timings above)
-
-```sh
-scripts/check-proof.py FormLang/Experiments/MyersOpt.lean
-taskset -c 1 uv run --script experiments/levenshtein/search.py levenshtein-words.txt
+```bash
+taskset -c 1 uv run --script "$p/search.py" "${files[0]}"
+uv run --script "$p/xh.py"
+uv run --script "$p/discovery/discover.py" --benchmark
+taskset -c 1 uv run --script "$p/discovery/retest.py" "${files[@]}"
+taskset -c 3 uv run --script "$p/joint/retest.py" "${files[@]}"
+python3 "$p/joint/depth.py"
+python3 "$p/cascade/search.py"
 ```
 
-The search requires an OpenCL GPU and its installed driver. `uv` supplies
-PyOpenCL and NumPy. `masks.cl` screens 62,500 three-gate chains in parallel
-(100 first gates × 25 accumulator choices twice). No CPU fallback. On an
-Intel Arc B390, the kernel took 23.3 µs in one run. A separate parity check
-returned the same eight survivors in the same order as the previous Python
-search. Including OpenCL setup, that check took 279 ms versus 4.8 ms for
-Python alone. This small search is startup limited. Only candidate screening
-runs on GPU. CPU execution is necessary to rank actual AVX2 code, and the
-normal benchmark has no GPU dependency. Current timings include batch planning,
-unlike the historical fixed-width mask comparison below.
+* `search.py` reconstructs the **old symmetric** joint control. Of 62,500
+  chains, eight compute `c OR NOT(a OR b)`. It tests all 64 pairs and
+  retests original `(0,0)`, control `(4,4)` and sweep winner. `MyersOpt`
+  proves three gates minimal for this isolated expression with AND, OR, XOR,
+  ANDNOT, free constants and reuse. `MyersXh` needs four for
+  `(((e & p) + p) ^ p) | e` with wrapping ADD/SUB also allowed but no
+  constants. Only the original survived 18,788,136 GPU encodings.
+* The symmetric joint control reuses `U=E & P` and `S=P+U` instead of materializing
+  Xh. `MyersJoint` proves the identity, `MyersGates` the six Boolean gates
+  after that fixed prefix with sum treated as independent. The depth script
+  finds depth four, not four cycles.
+* Discovery derives transfers from local DP, screening 576 ordered two-bit
+  encoding pairs. `--benchmark` cross-checks against CPU breadth-first search.
+  [MyersEncoding](../../FormLang/Experiments/MyersEncoding.lean) checks packed
+  identities and gate bounds with merged match supplied. Vertical `(1,0,2)`
+  and horizontal `(3,1,0)` cost 3+3 isolated gates versus ≥4+4 for a common
+  code. CPU 1 paired runs `3c2191e8`/`55cebd4b` saved 9.6%/8.5% against
+  symmetric controls. Nonfused final blocks recover carry by `S XOR P XOR U`
+  (`MyersCascade`), saving an operation. Earlier blocks need the outgoing bit.
+* Arc B390 only: `uv run --script "$p/xe_masks.py"` uses `ocloc` for the
+  shell and Form Xe3 for the SIMD16 body. A shell or metadata hash mismatch
+  requires ABI review (tested with runtime 26.40.40196.8-1 and IGC
+  1:2.42.6-1). `--tune` screens 96 variants. All 62,500 bytes are
+  checked per launch. At `4cefbab`, five 100-sample kernel-event medians
+  gave 4.375 µs tuned vs 4.895 OpenCL C and 5.208 packed Form. Setup and
+  readback excluded. No GPU semantics proof or end-to-end speedup follows.
 
-At two sites `stepBlock` needs `c | ~(a | b)`. Lean excludes every two-gate
-straight-line solution from AND, OR, XOR and ANDNOT with arbitrary operand
-reuse, inputs a/b/c and free zero/ones. It checks eight three-gate witnesses
-on 256-bit vectors. This is a tight bound **per isolated expression** with
-independent operands, not for shared intermediates, other opcodes, the whole
-algorithm, machine code or execution time.
+## Recheck alternatives
 
-The search enumerates nonredundant three-step accumulator chains modulo
-commutative operand order and tests all 8 × 8 combinations against scalar DP.
-The old `(0,0)` waited for b before OR and NOT. `(4,4)` computes NOT a
-independently, then ANDNOT b with that result, then OR c. Both take three
-instructions, but the new chain has only two operations dependent on b.
+Build the relevant [experiment modules](../../FormLang/Experiments/) explicitly.
+For example, after `--gap` has built the corridor imports:
 
-The preliminary sweep on a busy CPU 3 selected `(0,4)`. Retesting on CPU 1
-with the pinned 72-word input, in order baseline/current/selected then reverse,
-three times, gave median-of-six medians (51 calls each) of 1.181/1.012/1.034 ms.
-We use `(4,4)`. Expect timing noise, especially between the two contenders.
-The normal run on CPU 1 measured 1.037 ms vs 1.648 ms for local C++ AVX2.
+```bash
+lake build FormLang.Experiments.Myers{Barrier,TwoColumn,Reads}
+scripts/check-proof.py FormLang/Experiments/Myers{FrontierLimit,LeftEdge,MatchBudget,Scan,Encoding,Opt,Xh,Joint,Gates,Cascade,Cover}.lean
+python3 "$p/symmetry/cover.py"
+python3 "$p/reuse.py" "${files[@]}"
+taskset -c 5 "$p/strips/run.sh" "${files[@]}"
+d=$(mktemp -d)
+g++ -std=c++17 -O3 "$p/representation/tiles.cpp" -o "$d/tiles"
+"$d/tiles" "${files[@]}"
+lake env lean --run "$p/Emit.lean" "$d"
+taskset -c 2 "$p/symmetry/run.sh" "$d" "${files[@]}"
+taskset -c 3 "$p/carry/run.sh" "${files[@]}"
+```
 
-## Native Form Xe3 mask experiment
+* `MyersReads` needs 2n worst-case adaptive byte queries for two n-byte
+  strings. `MyersState` requires 8n fixed state bits if the first string
+  cannot be revisited. Neither bounds CPU time. Trie reuse saved only
+  0.22%/0.07% of transitions. Over 80% of 8×8 tile lookups missed a 4 MiB
+  memo table. These are work counts, not hardware cache measurements.
+* Width-five scalar strips were about 41× slower on 750-byte subsets at
+  `326f2c7`. `MyersScan` rules out independent pointwise carry updates
+  `g OR (p AND carry)` with a common decoder: repeated symbols stabilize
+  after one step but `aaa` against `xy` requires 0,0,1. Dependent scans,
+  permutations and final-score-only algorithms remain open.
 
-Run `uv run --script experiments/levenshtein/xe_masks.py` from the repository
-root on the Arc B390 (tested with intel-compute-runtime 26.40.40196.8-1 and
-intel-graphics-compiler 1:2.42.6-1). This is a separate comparison, not a
-replacement for the portable OpenCL screening in `search.py`.
+For historical probes use full Git history, tar and one idle, pinned core
+with user perf access. [Raw events](tuning/events.hpp) require an Intel 06_CC
+P-core and uninterrupted counting. PMU passes can include validation and
+output destruction, unlike wall timers. Do not bypass layout or CPU guards.
 
-`FormLang/Experiments/XeMasks.lean` generates Intel SIMD16 assembly for ID
-decoding, truth-table selection, three Boolean operations and canonicalization.
-`xe!` names native arithmetic instructions and physical registers. Intel's
-`ocloc` still provides entry, global IDs, the byte store and exit from
-`xe_shell.cl`. Its placeholder calculation is removed before assembly. The
-runner checks the disassembled shell and metadata hashes first: a different
-compiler layout requires ABI review. PyOpenCL loads the resulting device
-binary, with no embedded intermediate representation. Xh remains OpenCL C.
+```bash
+taskset -c 1 uv run --script "$p/tuning/tune.py" "${files[@]}"
+taskset -c 3 uv run --script "$p/tuning/registers.py" "$d" "${files[@]}"
+taskset -c 3 "$p/stagger/check.sh" --cycles "${files[@]}"
+taskset -c 3 "$p/weighted/run.sh" "${files[@]}"
+taskset -c 3 python3 "$p/cascade/race.py" --retest "${files[@]}"
+for probe in adaptive/probe skew/race budget/probe frontier/probe left_boundary/probe; do
+  taskset -c 3 python3 "$p/$probe.py" "${files[@]}"
+done
+taskset -c 3 python3 "$p/match_budget/probe.py" "${files[0]}" "${files[0]}"
+```
 
-After ten warmups, each of 100 alternating trials per version checks all
-62,500 bytes against the expected eight hits, with a fresh sentinel fill.
-Kernel-only event medians on this device (µs), excluding setup and readback:
-
-| Trial | OpenCL C | Form Xe3 |
-|---|---:|---:|
-| Conditional lookup, 102 body instructions | 5.364 | 5.937 |
-| Packed lookup, 84 body instructions | 5.104 | 5.416 |
-
-The timings are short and clock-sensitive. The packed pass reduced instruction
-count but did not beat its paired OpenCL control. Output parity is tested,
-not a proof of Xe3 instruction semantics or a Levenshtein benchmark timing.
-
-### Superoptimizing the Xe3 evaluator
-
-Append `--tune` to the command above for the 96-way search. Each label encodes
-`predicated-fused-reverse-schedule-stride`. Try predicated Boolean arithmetic
-versus selects, a fused multiply-add versus separate remainder operations,
-forward versus backward gate choices, three lookup orders (serial, grouped
-shifts, reversed), and four register strides modulo 32 (1, 3, 5, 15). All
-variants omit the unreachable fifth operation of the first gate. They do not
-change the shell, work size or the 62,500 candidate encodings.
-
-The runner shuffles the order, reverses it on alternate trials, and checks
-every output byte on every launch. After ten warmups, it ranks 30 event
-samples per kernel and retests the top four against both controls with 200
-fresh samples each. The selected `true-true-false-1-5` tied two others in
-the first retest. Rankings among close variants changed on another sweep.
-
-Without `--tune`, five separate blocks compare the selected kernel to both
-controls (ten warmups and 100 measurements per kernel per block). Median of
-block medians in the independent run at `4cefbab`:
-
-| Mask evaluator | Body instructions | Kernel µs |
-|---|---:|---:|
-| Form Xe3 tuned | 65 | 4.375 |
-| OpenCL C | not counted | 4.895 |
-| Form Xe3 packed | 84 | 5.208 |
-
-The tuned kernel took 10.6% less time than OpenCL and 16.0% less than packed
-Form in that run. These are GPU event times, not end-to-end search savings.
-The native shell build alone costs more than a single screening launch, so
-`search.py` retains its portable path. See [the log](history.jsonl) for samples.
+* [Right-edge](frontier/screen.csv) and [left-edge](left_boundary/screen.csv)
+  screens support per-block refresh and four full scans. [Stagger cycles](stagger/cycles.txt)
+  fell on both inputs despite mixed wall results. The weighted planner tied,
+  reversing groups lost cycles despite fewer steps, and substitution-budget
+  probes lost to the alphabet certificate. For the earlier left-edge
+  sampling control pass `--left` to `frontier/probe.py`.
+* The tuner also needs OpenCL. Neither register permutations nor tail
+  regrouping consistently won. Keep greedy grouping without clearing scratch
+  already overwritten by first blocks. [Fusion trials](fusion/results.txt)
+  favored single streams only. [Packed carries](carry/generate.py) at 32 or
+  16 bytes lost to 64. Only high bits cross blocks, now extracted on load.
+  [Byte lanes](layout/run.py) helped synthetic short words but never ran on
+  these fixtures.
+* Historical assembly rewriters require matching emitters. Use `Emit.lean`
+  from `04a5b08` in a fresh `$d` for `"$p/packing/run.sh" "$d" "${files[@]}"`. For
+  `"$p/fusion/run.sh"` put `a46a1e3` emissions in
+  `$JCODE_SCRATCH_DIR/levopt/profile` and fixtures in `levopt/{words,legacy}`.
+  `python3 "$p/layout/run.py" "$d" "${files[@]}"` needs `a46a1e3` native
+  assembly. Old compressed strides are incompatible with clipping.

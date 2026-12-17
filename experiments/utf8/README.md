@@ -1,109 +1,99 @@
-# UTF-8 validation: Form x86! vs simdutf
+# Validate UTF-8 with Form x86! and simdutf
 
-Run `CPU=3 experiments/utf8/run.sh` on x86-64 Linux with AVX2, Lake,
-GCC (C++20), curl and taskset. Pick an allowed logical CPU. First run downloads
-SHA-256 pinned simdutf v9.5.1 amalgamated sources into `.lake/utf8`.
-`experiments/utf8/run.sh --search` measures 20 combinations of ASCII group
-count (2,3,4,6,8) and vector unrolling (1,2,4,8), then runs the selected default.
-Each candidate is checked before timing. This is CPU schedule search, not GPU
-synthesis. The default uses three 128-byte ASCII groups and four 32-byte steps.
+From the checkout root on x86-64 Linux with AVX2, Bash, Lean/Lake, GCC
+(C++20), Python 3, curl, sha256sum and taskset, choose an allowed CPU:
 
-All three functions return a boolean for the same byte slice. The Form emitter
-aligns the ASCII scan after testing the first vector. It uses the three-nibble
-lookup method from simdutf's `check_special_cases`, with reordered error bits.
-Instead of building previous-byte vectors with cross-lane shuffles, four
-overlapping loads provide the current byte and three predecessors. The code
-uses a saturating subtraction and a rounded average for continuation obligations and
-reduces errors with bitwise operations. The first window uses register shifts, and
-partial tails can use zero-padded System V red-zone storage. Short inputs
-use bounded loads. Dense iterations check for errors before continuing.
-On the measured host both Form variants use GFNI for high nibbles. The
-emitter falls back to shifts and masks on plain AVX2. The trailing zero detects unfinished sequences.
+```bash
+CPU=3 experiments/utf8/run.sh
+CPU=3 experiments/utf8/run.sh --search
+lake build FormLang.Experiments.Utf8{Affine,Resources,Split,State}
+```
 
-## Observed performance
+The runner downloads simdutf v9.5.1 into `.lake/utf8` on cache miss and
+checks both source hashes. [emit.sh](emit.sh) selects GFNI only when the
+native target supports it. `--search` tests 20 CPU schedules and finishes
+with the default. Tuned scans three 128-byte ASCII groups and unrolls four
+32-byte Unicode steps. Standard (Base) uses the same generator with one
+of each, not the [earlier prototype](standard.txt).
 
-Core Ultra X9 388H, logical CPU 3, GCC 16, simdutf haswell. Five fresh processes
-after tuning. The same process times all three on identical buffers. Base is
-the **same generator** with one 128-byte ASCII group and one dense block per
-iteration. Tuned uses three groups and four blocks. Both use the shared
-192-byte sparse path. The old prototype (dd0da76, timings in standard.txt)
-iterated scalar checks for E0/ED/F0/F4 and is no longer a race competitor.
+## Read the results
 
-Medians of five process medians in decimal GB/s. The last column is the
-fraction of Base latency saved by Tuned, `1 - Base/Tuned` at fixed size.
-It is an observed comparison, **not** the unknown CPU optimality gap.
+[bench.cpp](bench.cpp) checks each validator against a scalar decoder on
+byte pairs, mutations, sparse boundaries and guard pages. For each warm
+1 MiB buffer, it rotates all six orders over 18 batches of 64 calls.
+[Captured medians](results.txt) across five processes at `1617e007`, Core
+Ultra X9 388H CPU 3, GCC 16, GFNI, simdutf haswell, decimal GB/s:
 
-| 1 MiB fixture | Tuned | simdutf | Base | Base time saved |
-|---|---:|---:|---:|---:|
-| ASCII | 124.48 | 97.62 | 101.15 | 18.7% |
-| Latin | 25.78 | 19.63 | 23.80 | 7.7% |
-| CJK | 25.65 | 20.02 | 23.83 | 7.1% |
-| Emoji | 26.51 | 20.25 | 24.39 | 8.0% |
-| Mixed | 25.88 | 19.85 | 23.84 | 7.9% |
-| Sparse | 109.95 | 100.99 | 110.07 | -0.1% |
-| Invalid-last | 26.61 | 20.51 | 24.35 | 8.5% |
+| Input | Tuned | simdutf | Base |
+|---|---:|---:|---:|
+| ASCII | 124.48 | 97.62 | 101.15 |
+| Latin | 25.78 | 19.63 | 23.80 |
+| CJK | 25.65 | 20.02 | 23.83 |
+| Emoji | 26.51 | 20.25 | 24.39 |
+| Mixed | 25.88 | 19.85 | 23.84 |
+| Sparse (é per 4096 bytes) | 109.95 | 100.99 | 110.07 |
+| Mixed ending in FF | 26.61 | 20.51 | 24.35 |
 
-See [results.txt](results.txt). Each process checks all three against a scalar
-decoder on byte pairs at eight offsets, mutations, sparse boundaries and guard
-pages (730,601 checks before timing). Each median uses 18 batches of 64 calls,
-rotating through all six orders. Sparse has one é per 4096 bytes. Invalid-last
-replaces the final byte of Mixed with FF. Warm synthetic fixtures also used in
-tuning do not predict streaming, short-message or early-error performance.
+These synthetic tuning inputs do not predict streaming or early rejection.
+`python3 experiments/utf8/video.py race.mp4` renders the capture at 1/18,000
+speed with Pillow, fontconfig, Liberation Mono and FFmpeg/libx264.
 
-An earlier prototype stayed in dense mode after a non-ASCII prefix. A screening
-run saw 34.89 GB/s on Sparse versus 135.73 for simdutf. After checking the
-first block we can resume ASCII scanning when the previous four bytes and
-next 28 are ASCII and the error accumulator is zero. Failed sparse groups run
-all six vector steps. If the final four bytes may carry obligations, process
-the next group without skipping it. The new sparse control flow is tested,
-not part of the Lean proof.
+## Check the model
 
-## What Lean checks
+The [emitter](../../FormLang/Experiments/Utf8.lean) uses simdutf's
+three-nibble classification method with reordered bits. Interior steps load
+four overlapping windows. The first synthesizes history with shifts, short
+inputs use bounded reads, and the padded System V red-zone tail supplies a
+zero to catch unfinished sequences. The 192-byte sparse loop must not skip
+pending continuations or accumulated errors.
 
-Run `lake build FormLang.Experiments.Utf8{Affine,Resources,Split,State}`.
-Theorems live under `FormLang/Experiments/Utf8*.lean`.
+* [Utf8Lane](../../FormLang/Experiments/Utf8Lane.lean) proves the sentinel
+  fold accepts exactly the RFC 3629 grammar. The accumulator needs four
+  AND/OR/XOR/ANDNOT gates given three table outputs, carry mask and old
+  error, with free zero/ones and reuse. AND-combined tables preserving
+  nonzero and the dedicated continuation bit need eight bits. A fixed
+  lookup-only schedule needs all three nibble sources. `Utf8Affine` checks
+  GFNI extraction and rounded-average carry. `Utf8State` needs nine
+  deterministic streaming states including rejection.
+* [Utf8Resources](../../FormLang/Experiments/Utf8Resources.lean): every
+  valid input forces all `n` byte queries without advice, hence at least
+  `ceil(n/32)` loads of width ≤32. Four loads per block are necessary only
+  in the direct-window tree model with resident constants, fixed carry and
+  merge, no shared subtrees and only the error accumulator across blocks.
+  There the minimum is 20 instructions at depth 8 (GFNI: 18 at 7), three
+  shuffles and 128 operand bytes over 35 positions. With addresses ready,
+  serializing only the final OR gives depth `N+7` for `N>0` plain blocks.
+  Four steps plus six controls require 16 loads, 12 shuffles and 86
+  instructions (78 GFNI). Divide demands by **assumed** aggregate capacities
+  and take the maximum, not the sum. These are not micro-ops or CPU timings.
 
-* `Lookup.valid_iff`: for arbitrary byte lists, the lane error fold with a
-  zero sentinel accepts exactly the RFC 3629 byte grammar. Uses the same
-  packed lookup constants as the emitter, with the saturating sign mask.
-* `Utf8Min.minimum` and `attainable`: eight bits are necessary and sufficient
-  for three AND-combined nibble tables preserving nonzero and the dedicated
-  two-continuations bit. Eight mutually incompatible witnesses force this.
-* `Utf8Min.lookup_minimum`: all three nibble sources must be read by a fixed
-  schedule with no other input access, even for the nonzero decision.
-* `Lookup.no_three` and `four`: the exact accumulator update from three table
-  outputs, a carry mask and prior error byte takes four binary Boolean gates
-  among AND/OR/XOR/ANDNOT with free zero/ones and arbitrary reuse. The finite
-  certificate checks all three-gate wirings against seven separating inputs.
-* `Reads.covers`, `lower`, `tight`: every valid n-byte input requires inspecting
-  n distinct bytes in the adaptive byte-query model. A separate witness reads
-  each once. Overlapping native loads do not minimize total bytes transferred.
+Lean does not verify the assembler, ABI, memory accesses or native control
+flow. See the [Lean reference](../../docs/LEAN-REFERENCE.md).
 
-* `Utf8Affine` checks high-nibble extraction and the rounded-average carry
-  against the mathematical lane. [Resource bounds](resources.md) give the
-  assumptions for the 18-instruction step.
-* `Utf8State` establishes exactly nine deterministic streaming states including
-  rejection. `Split.shards_iff` proves the [parallel](parallel/) split rule.
+## Replay tuning or split one buffer
 
-These optima are not additive. The assembler, ABI, memory accesses, vector
-loop and correspondence of machine code to the mathematical fold are tested,
-not proved. No minimum whole-program instruction or cycle count is claimed.
+```sh
+CPU=3 experiments/utf8/tuning/run.sh
+CPU=3 experiments/utf8/tuning/run.sh --search
+uv run --script experiments/utf8/discovery/search.py
+uv run --script experiments/utf8/discovery/check.py
+experiments/utf8/parallel/run.sh --bench
+```
 
-## Second tuning pass and ball race
-
-A further local screen covered 50 Unicode schedules (unaligned or four
-alignment targets, unroll 2–6, overlapping loads vs cross-lane reconstruction)
-and 66 ASCII combinations of batch size, accumulator count and reduction order.
-The 384-byte ASCII batches led the screen. Two ABBA blocks confirmed that
-realigning the Unicode loop improved mixed throughput relative to the paired
-simdutf control (about 1.15x to 1.25x). The first vector is checked before
-re-entering at an already checked suffix. Rechecking the same local windows
-cannot clear errors. Keep four bytes of readable history for the tail, skipping
-realignment if the required overlap exceeds 28 bytes. These are empirical
-choices, not an exhaustive search over algorithms or machine code.
-
-`python3 experiments/utf8/video.py ~/Videos/Form-UTF8-Balls.mp4` requires
-Pillow, fontconfig, Liberation Mono and ffmpeg. The race reads all lanes from `results.txt`.
-Ball periods are 1 MiB divided by median throughput, slowed by 18,000.
-
-See [whole-loop tuning](tuning/) for GPU search, paired short-input results and replay.
+* Tuning needs Git history at `16390c5`. [Paired times](tuning/latency.txt)
+  are batch ns/call, not dependent latency. `--search` adds GFNI, uv and
+  an OpenCL GPU for [CPU replay](tuning/search.txt) and [GPU scheduling](tuning/schedules.txt).
+  No sampled reorder consistently won.
+* Discovery also needs an OpenCL GPU. Two independent byte transforms and
+  a merge yielded 420 masked hits and no exact hits in 382,205,952 programs.
+  `check.py` verifies the [saved hits](discovery/results.txt), not search
+  completeness. For predecessors two and three bytes back, saturated
+  subtract by 96 and rounded average with 15, OR then mask with 128,
+  detect `q ≥ 224` or `r ≥ 240`.
+* Parallel needs OpenMP and eight available cores. Omit `--bench` for checks.
+  Start at the later of each nominal and previous cut, skip continuation
+  bytes to the next boundary, then AND shard verdicts. Malformed runs can
+  require linear serial work. [Split.shards_iff](../../FormLang/Experiments/Utf8Split.lean)
+  proves the grammar rule. [Ten alternating 64 MiB batches](parallel/results.txt)
+  include partition and dispatch on warmed teams. Eight workers reached
+  72.28 vs 46.45 GB/s on 32 MiB Mixed but lost on 1 MiB ASCII and Mixed.

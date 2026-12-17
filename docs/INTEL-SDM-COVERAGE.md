@@ -1,20 +1,97 @@
-# Intel SDM conformance ledger
+# Intel SDM coverage and hardware models
 
-**Status: mechanically checked against a transcription; independent specification review pending.** This ledger concerns architecture documentation, not inspection of a laptop or silicon certification. It is not a registered release policy.
+Lean checks consequences of a transcription, **not** Intel conformance or
+silicon behavior. Independent review of the packed-add transcription is
+pending. Record the document digests, theorem names, scope and reviewed
+revision before broadening the claim. No CPU profile is approved under the
+[release rules](RUNTIME-RELEASE.md).
 
-Reference: Intel 64 and IA-32 Architectures Software Developer’s Manual, Volume 1, December 2024, order 253665-086US. Obtain the PDF from `https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf`, save as `intel-v1-dec24.pdf`, then run `sha256sum -c /path/to/config/intel-sdm/volume1.sha256` in its directory. Build the proof with `lake build FormLang.Hardware.IntelSDM.PackedAdd`.
+## Check the transcription
 
-| Scope | Source and translation | Mechanically checked result |
+Use the December 2024 Intel 64 and IA-32 Architectures Software Developer's
+Manual. Save [Volume 1, 253665-086US](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf)
+as `intel-v1-dec24.pdf` and [Volume 2, 325383-086US](https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf)
+as `intel-v2-dec24.pdf`. From the repository root with the
+[pinned Lean toolchain](LEAN-REFERENCE.md#building-and-checking-proofs), set
+`PDF_DIR` to their directory and run:
+
+```sh
+root=$PWD
+(cd "$PDF_DIR" && sha256sum -c "$root/config/intel-sdm/volume1.sha256" "$root/config/intel-sdm/volume2.sha256")
+lake build FormLang.Hardware.IntelSDM.PackedAdd FormLang.Hardware.PackedExecution
+```
+
+Compare Vol. 1 §§9.3, 11.4.2 and Table 14-18 with Vol. 2B pp. 4-207 to
+4-214. [PackedAdd](../FormLang/Hardware/IntelSDM/PackedAdd.lean) specifies
+independent quadword sums modulo `2^64`. `legacy_exact`, `avx128_exact` and
+`avx2_exact` cover active destination lanes for arbitrary decoded register
+operands, including aliases. `bytes_exact` proves both directions for the
+whole low-256-bit projection of 16 registers, preserving non-destinations,
+for **only** these enabled instructions under normal completion:
+
+| Bytes | Instruction | Effect on bits 255:128 |
 |---|---|---|
-| Active destination quadwords, legacy register-register 128-bit PADDQ | §11.4.2 describes packed quadword addition; §9.3 explains truncating wraparound. Transcription: add corresponding input lanes modulo 2^64. | `legacy_exact`: for arbitrary pre-state, register choices and proposed active destination, the reference accepts it iff it equals the implementation’s result. |
-| Active destination quadwords, VEX.256 register-register VPADDQ | Table 14-18 identifies 256-bit promotion under AVX2. Apply the same arithmetic independently to four quadwords. | `avx2_exact`: the same iff for all four destination lanes, including aliased register choices. |
+| `66 0f d4 c1` | SSE2 PADDQ xmm0,xmm1 | Preserve, legacy destination is also an input |
+| `c5 f1 d4 c2` | AVX VPADDQ xmm0,xmm1,xmm2 | Clear |
+| `c5 f5 d4 c2` | AVX2 VPADDQ ymm0,ymm1,ymm2 | Compute two more sums |
 
-Assumptions: decoded legal register operands, enabled feature and OS state, normal completion. This scope does not specify decoding, faults, flags, upper bits outside the active destination, memory, instruction scheduling or timing. Other FormLang modules may address some of those subjects; this ledger does not certify them. Reviewers should check the opcode-specific operation and overflow clauses against the corresponding pinned Volume 2 entry before approving a broader instruction claim. Independent reviewers should record document digests, scope, theorem names and review revision; until then this remains a checked transcription, not independently approved conformance.
+Both VEX forms require AVX, OSXSAVE and XMM/YMM state. Feature flags
+are inputs. [PackedExecution.all_encodings](../FormLang/Hardware/PackedExecution.lean)
+separately checks execution or feature refusal for generated legacy no-REX
+and two-byte VEX register forms. Unsupported bytes do not imply illegal
+hardware instructions. Neither proof covers memory operands, higher ZMM
+bits, general fetch, fault priority or timing. For VEX logic, the intermediate
+store and SysV return, see the [AVX2 review](LEVENSHTEIN-RELEASE.md#technical-review).
 
-### Opcode-specific cross-check and complete vector projection
+## XPS 388H
 
-Volume 2, combined manual 325383-086US, December 2024, Vol. 2B pp. 4-207 through 4-214, packed integer add entry. The exact PDF is `https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf`; verify with `config/intel-sdm/volume2.sha256` as above. The opcode table identifies the legacy 66/0F/D4 and VEX.256/66/0F/D4 forms. The description and operation confirm independent wrapping quadword sums, destructive legacy destination, preserved legacy upper bits, and distinct VEX sources. The exceptions section refers non-EVEX forms to Type 4 conditions: normal completion is a premise, not a conclusion that faults never happen.
+On the Dell XPS 14 DA14260 with Intel Core Ultra X9 388H (SKU 245526),
+run `python3 scripts/check-xps388h.py` unprivileged on Linux. It checks
+DMI, online CPUs 0 to 15, required flags and sysfs cache reports against
+[Xps388H](../FormLang/Hardware/Xps388H.lean). Revalidate if topology,
+numbering or virtualization changes. An omitted cache or flag is unknown.
 
-`bytes_exact` connects byte admission, actual modeled execution and the reference relation in both directions. It covers exactly `66 0f d4 c1`, `c5 f5 d4 c2`, and `c5 f1 d4 c2`, with enabled features, over arbitrary prestates and proposed poststates of the entire 16-register **low-256-bit** vector projection. This includes every non-destination register. No claim is made for other encodings, exception priority, higher ZMM bits or elapsed time. Verification: `lake build FormLang.Hardware.IntelSDM.PackedAdd`. Axiom inspection finds only `propext` and `Quot.sound`. This source cross-check was performed by the implementer, not an independent sign-off.
+`footprint_exact` counts distinct 64-byte line numbers touched by a byte
+interval. `footprint64` accepts empty intervals and rejects wraparound.
+It does not establish program accesses, resolve aliases across address
+spaces or count misses, fills or transactions. `lake build FormLang.Experiments.XpsSumFootprint`
+checks `linked_lines` for the recognized SSE2 pair-sum symbol, including
+unaligned odd tails, under its sequential input-load interpretation.
+Residency and cycles remain open. [no_inventory_ranking](../FormLang/Hardware/TimingBoundary.lean)
+permits opposite time orderings for any two distinct binaries.
 
-The third encoding is VEX.128 VPADDQ xmm0,xmm1,xmm2 (Volume 2B, same entry). It requires AVX, not AVX2, with the modeled OS state enabled. Unlike legacy PADDQ, it clears bits 255:128 of the destination in this projection. `avx128_exact` covers arbitrary register operands after decoding; `bytes_exact` covers this concrete encoding including unchanged non-destination registers. Decoder controls check admission without AVX2 and rejection when YMM state is disabled.
+## Model boundaries
+
+Use `lake build` for the main library. Choose a model by observation, not
+by its processor name:
+
+* [MemoryAccess](../FormLang/Hardware/MemoryAccess.lean) resolves each byte
+  with fixed permissions and reports the first failure. `PagedRam.resolve_ok_iff_xlate`
+  connects this to a frozen walk below `KBASE` with a TLB miss at every byte,
+  not evolving translations, concurrent atomicity or exception delivery.
+* [X86](../FormLang/X86.lean) models word memory, four-level paging, large
+  pages, PCIDs, targeted invalidation and accessed/dirty updates separate
+  from software writes. Page-table writes do not refresh cached translations.
+  The kernel direct map bypasses walks. XD and SMEP are permission predicates,
+  not fetched instructions. A failed walk is not a modeled exception handler.
+  See [isolation assumptions](THEOREM.md#x86-models).
+* [irq_bytes_roundtrip](../FormLang/Backend/X64Trap.lean) covers a modeled
+  interrupt envelope with a total `KBody`, not the boot stub. The
+  [trap link](../FormLang/Architecture/X86TrapRefine.lean) relates CPL to
+  `cs`, not all state. XSAVE round trips assume layout laws. `Sys.X86Spec`
+  models v1, v2 and MDS with explicit barrier effects (`MD_CLEAR` required
+  for buffer clearing), not cycles.
+* Port/MMIO, CPUID, XGETBV and random instructions depend on supplied device
+  or oracle contracts. `Dma.isolated` assumes confined translations.
+  Single-CPU publication tests and [paired SERVICE](SERVICE-PLATFORM.md)
+  do not prove real controller, IOMMU, timer or wire behavior.
+
+Build the FIFO store buffer and locked compare-exchange experiments
+separately. Ticket-lock progress assumes fair scheduling of steps and
+flushes. One-word writeback needs drained buffers at shootdown acknowledgment.
+Neither is a general result about mixed-size concurrent byte accesses:
+
+```sh
+lake build FormLang.Experiments.StoreBufferLitmus FormLang.Experiments.X86Locked \
+  FormLang.Experiments.TsoTicket FormLang.Experiments.TsoWriteback
+```
