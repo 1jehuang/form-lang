@@ -1,0 +1,153 @@
+system
+space pair 8
+space vectors 32
+space payload 24001
+space received 24001
+string passed "FORM PACKET PASS"
+const AGAIN 0xfffffffffffffff5
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# recvfrom uses null source address and length.
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine xor %r8d, %r8d
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+# Generate independently on send and receive, varying by packet and offset.
+proc large fd writing seed
+local buf i p x n
+buf = addr payload
+if writing != 0 goto begin
+buf = addr received
+n = call raw 0 fd buf 24001 0
+if n != 24001 goto fail
+begin:
+i = 0
+loop:
+p = buf + i
+seed = seed * 1664525
+seed = seed + 1013904223
+x = seed >> 24
+x = x & 255
+if writing == 0 goto check
+store8 p x
+goto next
+check:
+n = load8 p
+if n != x goto fail
+next:
+i = i + 1
+if i < 24001 goto loop
+if writing == 0 goto done
+n = call raw 1 fd buf 24001 0
+if n != 24001 goto fail
+done:
+return 0
+fail:
+return 1
+end
+
+proc probe
+local f tx rx v a b p n x
+f = addr pair
+n = call raw 53 1 0x80805 0 f
+if n != 0 goto fail
+tx = load32 f
+rx = load32 f 4
+v = addr vectors
+a = addr payload
+b = addr received
+# Gather AB + CDEF, then enqueue a separate GH.
+store64 a 0x4847464544434241
+store64 v a
+store64 v 2 8
+p = a + 2
+store64 v p 16
+store64 v 4 24
+n = call raw 20 tx v 2 0
+if n != 6 goto fail
+p = a + 6
+n = call raw 1 tx p 2 0
+if n != 2 goto fail
+# Scatter into nonadjacent regions with room for both packets.
+store64 v b
+store64 v 3 8
+p = b + 8
+store64 v p 16
+store64 v 8 24
+n = call raw 19 rx v 2 0
+if n != 6 goto fail
+x = load64 b
+if x != 0x434241 goto fail
+x = load64 p
+if x != 0x464544 goto fail
+n = call raw 0 rx b 8 0
+if n != 2 goto fail
+x = load16 b
+if x != 0x4847 goto fail
+# Peek a prefix with MSG_TRUNC, then consume a short prefix without it.
+n = call raw 1 tx a 8 0
+if n != 8 goto fail
+n = call raw 1 tx a 4 0
+if n != 4 goto fail
+store64 b 0
+n = call raw 45 rx b 2 0x22
+if n != 8 goto fail
+x = load64 b
+if x != 0x4241 goto fail
+store64 b 0
+n = call raw 0 rx b 3 0
+if n != 3 goto fail
+x = load64 b
+if x != 0x434241 goto fail
+n = call raw 0 rx b 8 0
+if n != 4 goto fail
+x = load32 b
+if x != 0x44434241 goto fail
+# Keep packet two queued while packet three spans the 64 KiB ring end.
+n = call large tx 1 1
+if n != 0 goto fail
+n = call large tx 1 2
+if n != 0 goto fail
+n = call large rx 0 1
+if n != 0 goto fail
+n = call large tx 1 3
+if n != 0 goto fail
+n = call large rx 0 2
+if n != 0 goto fail
+n = call large rx 0 3
+if n != 0 goto fail
+n = call raw 0 rx b 8 0
+if n != AGAIN goto fail
+n = call raw 3 tx 0 0 0
+if n != 0 goto fail
+n = call raw 0 rx b 8 0
+if n != 0 goto fail
+n = call raw 3 rx 0 0 0
+if n != 0 goto fail
+p = addr passed
+x = load64 p
+store64 b x
+x = load64 p 8
+store64 b x 8
+store8 b 10 16
+n = call raw 1 1 b 17 0
+if n != 17 goto fail
+return 0
+fail:
+return 1
+end
