@@ -832,6 +832,38 @@ acknowledgement, and rejects wrong saved CS, a wrong root or a changed
 opcode. This does not establish physical IRQ delivery or reachability of
 the entry from C or the IDT.
 
+### Can the guest keep executing after a device write?
+
+[Burst.execute](../FormLang/Architecture/ServiceResidentBurst.lean)
+starts at a live Invoke mark of the same paid visit, including either
+side of a recorded timer return. [The runner](../FormLang/Architecture/ServiceResidentBurstRun.lean)
+interleaves individual Invoke instructions with checked reads and writes.
+It decodes and translates from the changed machine. At a split, the next
+step uses the RAM left by the prefix, not a fresh copy of the ELF.
+
+[Each prefix](../FormLang/Architecture/ServiceResidentBurstRegion.lean)
+through the next recorded switch has the same PC, registers, flags,
+caches and reserved bytes as the corresponding device-free span. This
+includes the accessed and dirty bits written during translation. Live
+instruction fetch, private operands and remaining timer credit still
+check. Only CPU steps spend the remaining Invoke budget. A continuation
+with no further switches blocks exactly when asked to go past the pending
+RET. At the final RET the translated stack word still selects 0x200005,
+and the live bytes there decode as INT 129.
+
+[Two runs](../FormLang/Architecture/ServiceResidentBurstCompare.lean)
+with the same initial exterior and same ordered checked requests have
+identical device replies and exterior bytes, even if the guests or the
+placements of the requests differ. This compares completed prefixes,
+not timing or the existence of a reply from an arbitrary device.
+
+The linked-byte control interleaves four requests with 22 Invoke steps.
+It reads 0xa5, writes 0x5a at 0xfffff, rejects a straddling write and
+reads back 0x5a. It also rejects an extra step at RET and a changed opcode.
+The proof is for the fixed sequential projection. A burst does not carry
+changed RAM through a later interrupt handler or controller loop. It
+assumes checked device access, not physical filtering or C reachability.
+
 ## Cleanup and isolation
 
 [Linked cleanup](../FormLang/Architecture/ServiceResidentScrub.lean) uses
