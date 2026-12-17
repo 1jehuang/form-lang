@@ -179,6 +179,14 @@ dst = t + 256
 call kCopy dst frame Frame_size
 dst = t + 512
 call kSaveFP dst
+call taskPublish g
+return 0
+end
+
+# A non-last exit need not save dead registers, but must still publish
+# any changes to the shared file table, cwd, heap and dispositions.
+proc taskPublish g
+local dst src tmp
 dst = g + 1024
 src = addr memState
 call kCopy dst src 24
@@ -282,8 +290,13 @@ proc taskComplete frame result
 local t
 t = call taskSelf
 if result == K_SCHEDULE goto switch
+if result == 0xffffffffffffeffe goto restored
 if result == K_WAIT goto wait
+if result != 0xffffffffffffffe0 goto report
+call signalPipe frame
+report:
 store64 frame result Frame_rax
+restored:
 store64 t TASK_RUN
 store64 t 0 56
 return 0
@@ -301,6 +314,7 @@ t = call taskSelf
 g = load64 t 16
 pid = load64 g 8
 if groupExit != 0 goto group
+call robustExit
 ptr = addr tlsState
 ptr = load64 ptr
 if ptr == 0 goto alone
@@ -311,6 +325,7 @@ call futexWake g ptr 1 0xffffffff
 alone:
 ok = call taskAlone g
 if ok != 0 goto group
+call taskPublish g
 if g == t goto draining
 store64 t 0
 return K_SCHEDULE
@@ -332,6 +347,7 @@ detached:
 store64 g 0 24
 store64 g status 40
 store64 g TASK_ZOMBIE
+call signalChild g status
 i = 0
 scan:
 other = call taskAt i
@@ -386,8 +402,8 @@ i = i + 1
 i = i & 63
 t = call taskAt i
 state = load64 t
-if state == TASK_RUN goto restore
-if state == TASK_RETRY goto restore
+if state == TASK_RUN goto active
+if state == TASK_RETRY goto active
 if state != TASK_FUTEX goto skip
 when = load64 t 56
 if when == 0 goto skip
@@ -397,6 +413,10 @@ store64 t state
 store64 t 0 56
 value = 0 -% 110
 store64 t value 368
+active:
+p = load64 t 16
+p = load64 p 1088
+if p != 0 goto skip
 restore:
 call taskRestore t frame
 if state == TASK_RUN goto done

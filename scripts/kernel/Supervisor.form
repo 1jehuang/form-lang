@@ -316,6 +316,12 @@ if result == 0 goto complete
 switch:
 call taskSchedule frame
 complete:
+p = addr sigState
+arg = load64 p 8
+if arg == 0 goto user
+result = call signalDispatch frame
+if result != 0 goto switch
+user:
 return 0
 tick:
 ticks = load64 p 32
@@ -329,30 +335,53 @@ ticks = ticks + 1
 store64 t ticks 1080
 goto switch
 failed:
+error = load64 frame Frame_error
+ip = load64 frame Frame_ip
+fault = call readFault
+if cs != 0x23 goto fatal
+# Use the faulting instruction address except for page faults. The
+# hardware supplies a precise CR2 and protection/not-present status.
+arg = 11
+error = 1
+if vector == 14 goto page
+fault = ip
+if vector == 6 goto illegal
+if vector == 0 goto divide
+if vector == 1 goto debug
+if vector == 3 goto debug
+if vector == 17 goto bus
+error = 128
+fault = 0
+goto deliver
+page:
+error = load64 frame Frame_error
+error = error & 1
+error = error + 1
+goto deliver
+illegal:
+arg = 4
+error = 2
+goto deliver
+debug:
+arg = 5
+goto deliver
+divide:
+arg = 8
+goto deliver
+bus:
+arg = 7
+deliver:
+result = call signalFault frame arg error fault
+if result != 0 goto switch
+return 0
+fatal:
 msg = addr faultText
 call kPuts msg
 call kHex vector
-error = load64 frame Frame_error
 call kHex error
-ip = load64 frame Frame_ip
 call kHex ip
-fault = call readFault
 call kHex fault
 call putByte 10
-if cs != 0x23 goto fatal
-t = call taskPid
-if t == 1 goto fatal
-arg = 11
-if vector == 6 goto illegal
-if vector != 0 goto die
-arg = 8
-goto die
-illegal:
-arg = 4
-die:
-call taskRetire arg 1
-goto switch
-fatal:
 call kHalt 125
 return 0
 end

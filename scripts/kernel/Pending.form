@@ -1,0 +1,315 @@
+import Frame
+
+system
+# One queue per live tid. The mask is part of the task snapshot, so old
+# metadata is invisible on slot reuse. Standard signals coalesce. A second
+# live real-time item at the same number returns EAGAIN, never false success.
+space signalRecords 98304
+const sigMax 0xffffffffffffffff
+const sigRestored 0xffffffffffffeffe
+const sigSchedule 0xffffffffffffefff
+
+proc signalRecord t sig
+local first slot base
+first = call taskAt 0
+slot = t - first
+slot = slot / 8192
+slot = slot * 64
+slot = slot + sig
+slot = slot - 1
+slot = slot * 24
+base = addr signalRecords
+slot = base + slot
+return slot
+end
+
+proc signalState t
+local current p
+current = call taskSelf
+if t == current goto active
+p = t + 192
+return p
+active:
+p = addr sigState
+return p
+end
+
+proc signalAction g sig
+local current p offset
+current = call taskSelf
+current = load64 current 16
+if current == g goto active
+p = g + 2048
+goto index
+active:
+p = addr sigState
+p = p + 64
+index:
+offset = sig - 1
+offset = offset * 32
+p = p + offset
+return p
+end
+
+proc signalIgnored handler sig
+if handler == 1 goto yes
+if handler != 0 goto no
+if sig == 17 goto yes
+if sig == 18 goto yes
+if sig == 23 goto yes
+if sig == 28 goto yes
+no:
+return 0
+yes:
+return 1
+end
+
+# Process-directed delivery chooses one unmasked live member if possible.
+# Here and for tgkill, all guest identities belong to the single guest uid.
+proc signalTarget pid tid sig
+local i t g state id backup bit s mask
+backup = 0
+bit = sig - 1
+bit = 1 << bit
+i = 0
+scan:
+t = call taskAt i
+state = load64 t
+if state == 0 goto next
+if state == 4 goto next
+if state == 5 goto next
+g = load64 t 16
+if pid == 0 goto thread
+id = load64 g 8
+if pid != id goto next
+thread:
+if tid == 0 goto process
+id = load64 t 8
+if tid == id goto found
+goto next
+process:
+if backup != 0 goto available
+backup = t
+available:
+s = call signalState t
+mask = load64 s
+mask = mask & bit
+if mask == 0 goto found
+next:
+i = i + 1
+if i < 64 goto scan
+return backup
+found:
+return t
+end
+
+# The last three words are siginfo fields, never user pointers to follow.
+proc signalSend t sig code detail sender
+local g action handler ignored s flags bit old mask ptr current state value
+if sig == 0 goto done
+g = load64 t 16
+if sig == 9 goto resume
+if sig != 18 goto disposition
+resume:
+store64 g 0 1088
+disposition:
+action = call signalAction g sig
+handler = load64 action
+ignored = call signalIgnored handler sig
+s = call signalState t
+bit = sig - 1
+bit = 1 << bit
+mask = load64 s
+mask = mask & bit
+if ignored == 0 goto enqueue
+if mask == 0 goto done
+enqueue:
+flags = load64 s 8
+old = flags & bit
+if old == 0 goto record
+if sig < 32 goto wake
+value = 0 -% 11
+return value
+record:
+ptr = call signalRecord t sig
+store64 ptr code
+store64 ptr detail 8
+store64 ptr sender 16
+flags = flags | bit
+store64 s flags 8
+wake:
+if mask != 0 goto done
+current = call taskSelf
+if t == current goto done
+state = load64 t
+if state == 2 goto interrupt
+if state != 3 goto done
+interrupt:
+# A sleeping call has no committed partial transfer. We interrupt rather
+# than re-execute a potentially changed instruction at an old user RIP.
+value = 0 -% 4
+store64 t value 368
+store64 t 0 56
+store64 t 1
+done:
+return 0
+end
+
+proc signalChild g status
+local parent child reason t info
+parent = load64 g 32
+if parent == 0 goto done
+child = load64 g 8
+t = call signalTarget parent 0 17
+if t == 0 goto done
+reason = 2
+info = status & 127
+if info != 0 goto notify
+reason = 1
+info = status >> 8
+notify:
+call signalSend t 17 reason info child
+done:
+return 0
+end
+
+proc signalPipe frame
+local flags nr t pid
+nr = load64 frame Frame_rax
+if nr != 44 goto send
+flags = load64 frame Frame_r10
+flags = flags & 0x4000
+if flags != 0 goto done
+send:
+t = call taskSelf
+pid = call taskPid
+call signalSend t 13 0 0 pid
+done:
+return 0
+end
+
+proc signalRequest frame
+local nr pid tid sig t code sender rc
+nr = load64 frame Frame_rax
+if nr == 15 goto restore
+pid = load64 frame Frame_rdi
+pid = pid & 0xffffffff
+sig = load64 frame Frame_rsi
+tid = 0
+code = 0
+if nr == 62 goto process
+code = 0 -% 6
+if nr == 200 goto single
+if pid >= 0x80000000 goto invalid
+if pid == 0 goto invalid
+tid = sig & 0xffffffff
+sig = load64 frame Frame_rdx
+goto thread
+single:
+tid = pid
+pid = 0
+thread:
+if tid >= 0x80000000 goto invalid
+if tid == 0 goto invalid
+goto send
+process:
+# No host or foreign namespace targets. Group broadcasts are unsupported.
+if pid >= 0x80000000 goto unsupported
+if pid == 0 goto unsupported
+send:
+sig = sig & 0xffffffff
+if sig > 64 goto invalid
+t = call signalTarget pid tid sig
+if t == 0 goto missing
+sender = call taskPid
+rc = call signalSend t sig code 0 sender
+return rc
+restore:
+rc = call signalReturn frame
+if rc != 0 goto ok
+rc = call taskRetire 11 1
+return rc
+ok:
+# The restored RAX is arbitrary, including our private scheduling values.
+return sigRestored
+invalid:
+rc = 0 -% 22
+return rc
+missing:
+rc = 0 -% 3
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+end
+
+# Return 1 if a task was retired or stopped, 0 to enter ring 3. Masks
+# cannot postpone synchronous CPU faults into the next instruction.
+proc signalFault frame sig code detail
+local t g s idx bit value action h ok
+t = call taskSelf
+g = load64 t 16
+action = call signalAction g sig
+h = load64 action
+if h <= 1 goto fatal
+s = addr sigState
+idx = sig - 1
+bit = 1 << idx
+value = load64 s
+value = value & bit
+if value != 0 goto fatal
+ok = call deliverFrame frame sig code detail 0
+if ok != 0 goto done
+sig = 11
+fatal:
+call taskRetire sig 1
+return 1
+done:
+return 0
+end
+
+proc signalDispatch frame
+local t g s pending mask active bit sig ptr code detail sender action h ignored ok
+t = call taskSelf
+g = load64 t 16
+s = addr sigState
+scan:
+pending = load64 s 8
+mask = load64 s
+mask = mask ^ sigMax
+active = mask & pending
+if active == 0 goto done
+bit = 1
+sig = 1
+rank:
+mask = bit & active
+if mask != 0 goto select
+sig = sig + 1
+bit = bit << 1
+goto rank
+select:
+pending = pending ^ bit
+store64 s pending 8
+action = call signalAction g sig
+h = load64 action
+ignored = call signalIgnored h sig
+if ignored != 0 goto scan
+if h != 0 goto caught
+if sig < 19 goto die
+if sig > 22 goto die
+store64 g sig 1088
+return 1
+caught:
+ptr = call signalRecord t sig
+code = load64 ptr
+detail = load64 ptr 8
+sender = load64 ptr 16
+ok = call deliverFrame frame sig code detail sender
+if ok != 0 goto done
+sig = 11
+die:
+call taskRetire sig 1
+return 1
+done:
+return 0
+end
