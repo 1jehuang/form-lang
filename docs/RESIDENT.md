@@ -276,6 +276,41 @@ byte costs 8000004. [Both extremes](../FormLang/Architecture/ServiceResidentEcho
 have symbolic execution witnesses, including a wrong last byte after
 17 million polls.
 
+### A reply through release or cleanup
+
+[Dispatch.dialogue](../FormLang/Architecture/ServiceResidentRefusal.lean)
+uses the same issued schedule. For [each occurrence](../FormLang/Architecture/ServiceResidentRefusalSeries.lean),
+start at its published CPU, status and receive cursors, and prior output.
+The [runner](../FormLang/Architecture/ServiceResidentRefusalRun.lean) counts
+one instruction at a time, with no extra step between TX and ACK.
+[Release](../FormLang/Architecture/ServiceResidentRefusalMatch.lean) occurs
+exactly when the send completes and the reader consumes a matching ticket
+on that same status stream. This is a byte comparison, not authentication.
+
+Either failure takes two instructions starting at `0x11e77c`, nine through RET,
+then 20,523 through the [mapped wipe and failure OUT](../FormLang/Architecture/ServiceResidentRefusalEnd.lean).
+The return preserves the RAM at the failure, not a reset copy. At
+[any cut](../FormLang/Architecture/ServiceResidentRefusalPrefix.lean),
+replay needs only the consumed status and receive intervals. The original
+suffix resumes on the same state. At most 52 million statuses and 17 input
+bytes have been read, and the new output is a prefix of the 35-byte reply.
+During cleanup the [frozen RET state](../FormLang/Architecture/ServiceResidentRefusalView.lean)
+is the input to the wipe. The store history gives the **current** RAM;
+all 10,243 clears precede the first probe.
+
+| From reply entry | Minimum projected instructions | Maximum |
+| --- | ---: | ---: |
+| ACK and release | 773 | 416,000,384 |
+| Refusal through OUT | 20,542 | 416,020,912 |
+
+The [bounds](../FormLang/Architecture/ServiceResidentRefusalClock.lean) need
+no fairness assumption. A [first line error](../FormLang/Architecture/ServiceResidentRefusalMinimum.lean)
+attains the refusal minimum; first-byte silence costs 8,020,537.
+[Both maxima](../FormLang/Architecture/ServiceResidentRefusalSharp.lean)
+use one status stream with every byte ready on its millionth poll. A wrong
+last owner byte triggers the longer cleanup path. These are local input
+choices after publication, not boot reachability or wall-clock bounds.
+
 ## Cleanup and isolation
 
 [Linked cleanup](../FormLang/Architecture/ServiceResidentScrub.lean) uses
