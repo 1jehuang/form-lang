@@ -1,6 +1,6 @@
 import Lean
 import FormLang.Architecture.ServiceResidentReuse
-import FormLang.Architecture.ServiceResidentBurst
+import FormLang.Architecture.ServiceResidentWeave
 import FormLang.Architecture.ServiceResidentExamples
 import FormLang.Architecture.ServiceResidentInvoice
 import FormLang.Architecture.ServiceResidentWorkload

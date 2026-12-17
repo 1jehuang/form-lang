@@ -1305,6 +1305,42 @@ The proof is for the fixed sequential projection. A burst does not carry
 changed RAM through a later interrupt handler or controller loop. It
 assumes checked device access, not physical filtering or C reachability.
 
+### What if a timer fires after a device write?
+
+[Weave.execute](../FormLang/Architecture/ServiceResidentWeave.lean)
+uses the staged CPU of each paid publication, even when its later reply
+is refused. A script can mix individual Invoke instructions, checked
+device requests and timer deliveries. The first two deliveries can save
+and resume the live machine. Each switch uses the current RAM and the
+last restored user state. Devices cannot interleave *inside* a switch.
+
+[Paid.resolve](../FormLang/Architecture/ServiceResidentWeaveResolve.lean)
+proves that a pure scan of the script gives exactly the maximal continuing
+prefix. It stops before stepping past the pending RET or delivering a
+third timer, whichever comes first. Devices spend neither budget. Even a
+denied access contributes its reply. Moving device actions without changing
+the control sequence cannot change which control action stops first.
+
+* [Normal exit](../FormLang/Architecture/ServiceResidentWeaveSuccess.lean):
+  at RET the same CPU can return through INT 129 and the 11,283-step
+  caller reset. The return address, reply registers and charged account
+  agree with the original visit. Exterior writes survive. The adjusted
+  comparison frame is a proof witness, not a memory rollback.
+* [Expiration](../FormLang/Architecture/ServiceResidentWeaveClearing.lean):
+  the third timer, even at RET, can instead retire that CPU. On the
+  restored table path, faithful readback and 20,521 scrub CPU steps give
+  status 0x11, clean registers and cleared memory. Further checked device
+  requests preserve clearing. [Observation comparison](../FormLang/Architecture/ServiceResidentWeaveOutcomes.lean)
+  also covers a partial scrub: the same initial exterior and ordered
+  requests give the same device replies, not necessarily the same timing.
+
+The linked-byte test starts with synthetic supervisor frames at credits
+3, 2 and 1. It checks a write of 0x5a at 0xfffff, a denied crossing,
+readback, EOI and dispatch versus retirement. Bad CS, root and opcode
+are rejected. This fixed sequential projection does not show physical
+interrupt delivery, DMA enforcement, C reachability or the later outer
+reset and publication on changed RAM.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
