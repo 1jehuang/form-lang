@@ -114,4 +114,4 @@ Bootstrap compares three generations byte for byte. The audit checks every top-l
 
 Form is experimental and [source-available](LICENSE). [Release certification](docs/RUNTIME-RELEASE.md) is separate from proof checking.
 
-[Examples](examples/) · [CLI and kit](docs/FORM-HOST.md) · [Lean reference](docs/LEAN-REFERENCE.md) · [Kernel demos](docs/SERVERLESS.md) · [Roadmap](docs/COMPLETION.md)
+[Examples](examples/) · [CLI and kit](docs/FORM-HOST.md) · [Lean reference](docs/LEAN-REFERENCE.md) · [Form Kernel](docs/RESIDENT.md) · [Paired demo](docs/SERVERLESS.md) · [Roadmap](docs/COMPLETION.md)

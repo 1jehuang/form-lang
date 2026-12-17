@@ -9,7 +9,7 @@ image on physical hardware. Even passing evidence leaves `ready: false`.
 | --- | --- | --- |
 | `paired.elf` | Two preloaded jobs. Public ingress pairs one request with a fixed sentinel, not another client. | Linux authenticates, reserves, stages, launches and accepts the result. |
 | [Mailbox pilot](SERVICE-PROOFS.md#volatile-mailbox-pilot) | Startup probes, embedded calls and a six-frame serial window on one reused arena. | A trusted peer, volatile state only. No release command uses this fixture. |
-| [Resident kernel](RESIDENT.md) | New batches on one fixed ELF, with slot reuse and shutdown. | Host authentication and durable reservations. See [kernel operations](RESIDENT.md#package-and-media). |
+| [Form Kernel](RESIDENT.md) | New batches on one fixed ELF, with slot reuse and shutdown. | Host authentication and durable reservations. See [kernel operations](RESIDENT.md#package-and-media). |
 
 ## Standalone boundary
 

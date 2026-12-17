@@ -1,10 +1,15 @@
-# Resident Form kernel
+# Form Kernel
 
 **Development with public test inputs only.** One fixed x86-64 guest takes
 new batches after boot. Up to 16 logical accounts share one CPU and a reused
 CPL3 worker arena. The workload is a bounded byte accumulator, not arbitrary
 native code or a POSIX host. The [paired service](SERVERLESS.md) instead
 preloads two jobs. Neither guest authenticates clients or persists balances.
+
+Form Kernel is the resident OS, distinct from the [Form proof checker](FORM-KERNEL.md).
+The `resident` commands and formats keep their names. Running Linux-compatible
+native serverless programs is a goal for Form and Form Kernel. Performance
+remains to be measured on matched workloads and [specific hardware](INTEL-SDM-COVERAGE.md#machine-targets).
 
 ## Reproduce
 

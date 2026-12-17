@@ -1,7 +1,7 @@
 # M5 and M6: architecture to binary
 
 Use this inventory for the paired SERVICE image, not the allocator boot
-fixture, mailbox pilot, [resident kernel](RESIDENT.md) or a release decision.
+fixture, mailbox pilot, [Form Kernel](RESIDENT.md) or a release decision.
 For every proposed change, identify the observable contract, allowed worlds,
 competitors, metrics and evidence for both safety and progress.
 

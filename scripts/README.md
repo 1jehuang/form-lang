@@ -5,7 +5,7 @@ Bash, GNU binutils and coreutils, cc and Python 3.11+. VM checks use
 `qemu-system-x86_64`. [Serverless](../docs/SERVERLESS.md) covers the full gate.
 Individual tests below do **not** add syscalls to that service. See also
 [allocator boot](#allocator-boot), [scrub](kscrub/README.md),
-[socket rehearsal](../docs/SERVERLESS.md#socket-activation) and [resident tests](../docs/RESIDENT.md#package-and-media).
+[socket rehearsal](../docs/SERVERLESS.md#socket-activation) and [Form Kernel tests](../docs/RESIDENT.md#package-and-media).
 
 Most native checks compare emitted SysV objects against independent whole-arena oracles,
 including guarded pages and deliberately wrong variants. These test loading and

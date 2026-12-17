@@ -6,6 +6,16 @@ pending. Record the document digests, theorem names, scope and reviewed
 revision before broadening the claim. No CPU profile is approved under the
 [release rules](RUNTIME-RELEASE.md).
 
+## Machine targets
+
+Prefer formalizing the local Dell XPS 14 DA14260 (Intel Core Ultra X9 388H).
+Local `lscpu` and glibc loader diagnostics agree on CPUID family 6, model
+204 (0xCC), stepping 2. Alternatively, target a specific AWS EC2 bare-metal
+host already in use, not AWS in general. Neither requires a purchase.
+For either, record the exact CPU features, microcode, firmware and devices
+and tie assumptions to versioned specifications. RV64 compiler portability
+is a separate goal.
+
 ## Check the transcription
 
 Use the December 2024 Intel 64 and IA-32 Architectures Software Developer's

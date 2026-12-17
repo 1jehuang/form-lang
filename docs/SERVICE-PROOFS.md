@@ -2,7 +2,7 @@
 
 Use [SERVERLESS](SERVERLESS.md) to run the service. The [paired image](SERVICE-PLATFORM.md#standalone-boundary)
 has one preloaded pair per boot. The [mailbox pilot](#volatile-mailbox-pilot)
-tests post-boot intake separately. Neither establishes the [resident kernel](RESIDENT.md)
+tests post-boot intake separately. Neither establishes the [Form Kernel](RESIDENT.md)
 contract or authorizes deployment.
 
 ## Development gate

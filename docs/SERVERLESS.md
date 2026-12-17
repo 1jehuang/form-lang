@@ -3,7 +3,7 @@
 **Development only. Do not deploy or use customer data.** This x86-64 QEMU image boots
 two preloaded bytecode jobs, not arbitrary executables. Public ingress uses one job plus
 a fixed sentinel. For repeated batches on one reused CPL3 arena and up to 16 accounts,
-see [Resident](RESIDENT.md).
+see [Form Kernel](RESIDENT.md).
 
 ## Run a local pair
 
@@ -171,7 +171,7 @@ or external verifier are included.
 
 * `scripts/check-serverless.sh` includes the kernel race,
   [fixtures](../scripts/README.md), file-specific proofs,
-  [resident package and media](RESIDENT.md#package-and-media), recovery, sockets, soak and
+  [Form Kernel package and media](RESIDENT.md#package-and-media), recovery, sockets, soak and
   [review archive](#socket-activation). Add RV64 system QEMU, GRUB,
   xorriso, mtools, SeaBIOS and OVMF. For focused checks use
   `env -u FORM_ANCHOR_ROOT python3 -m unittest discover -s scripts/serverless -p test_endpoint.py -v`
