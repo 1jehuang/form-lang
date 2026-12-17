@@ -3,7 +3,12 @@ import FormLang.Stage2.NativeCheckedHandoff
 import FormLang.Stage2.NativeInputHandoff
 import FormLang.Stage2.NativeTranslation
 import FormLang.Stage2.NativeDelivery
-import FormLang.Stage2.LinuxStartProcess
+import FormLang.Stage2.LinuxStartToolchain
+import FormLang.Stage2.LinuxExecVerified
+import FormLang.Stage2.LinuxStartThreshold
+import FormLang.Stage2.ProofVectorLiveFrame
+import FormLang.Stage2.ModuleGuestDecideWireLimit
+import FormLang.Stage2.NativePayloadRejectCheck
 import FormLang.Stage2.NativeLiveCold
 import FormLang.Stage2.ProofBudgetPipeline
 import FormLang.Stage2.SimdGuestDecisionCases
@@ -111,6 +116,56 @@ example {j : HostedDriver.Build} {w : HostPort.Window} {prog : Artifact.Bytes}
     {x : LinuxExec.State} (boot : Setup j w prog x) : Incomplete j w prog x ∨
     ∃ final k logs, Completed.{0} j w prog x final k logs := boot.process
 
+-- Neither a successful load nor a parsed plan may enter the production
+-- statement. The file and plan indices are chosen by the computation.
+open FormLang.Stage2 FormLang.Stage2.LinuxStart in
+example {j : HostedDriver.Build} {w : HostPort.Window} {prog : Artifact.Bytes}
+    {x : LinuxExec.State} (boot : Machine j w prog x) :
+    (HostedCompile.admission j.input = none ∧ ∃ final k logs,
+      FailureHistory j w prog x final k logs ∧ EarlyReport j w prog x final k logs) ∨
+    ∃ files p, HostedCompile.admission j.input = some p ∧ Setup (indexed j files p) w prog x ∧
+      Audited.{0} (indexed j files p) w prog x := boot.toolchain
+
+-- In particular the observed exit/rename equivalence requires no OS
+-- premise. Interpreting the bytes of a write needs the storage contract.
+open FormLang.Stage2 FormLang.Stage2.LinuxStart FormLang.Stage2.HostedFile.Journal in
+example {j w d e prog x final k logs pre ev snap file rs}
+    (run : @Issued.{0} j w d e prog x final k logs pre ev snap file rs) :
+    ((final.reg .rdi).toNat = 0 ↔ renamed (exchanges rs) = true) ∧
+      Delivery j e.host final ev snap file rs := ⟨run.success,run.delivery⟩
+
+#print axioms FormLang.Stage2.LinuxExec.verified_stage
+#print axioms FormLang.Stage2.LinuxExec.verified_self
+#print axioms FormLang.Stage2.LinuxStart.ordinary_process
+#print axioms FormLang.Stage2.LinuxStart.Machine.toolchain
+#print axioms FormLang.Stage2.LinuxStart.Machine.same_measurement
+#print axioms FormLang.Stage2.LinuxStart.Incomplete.interrupted
+#print axioms FormLang.Stage2.ProofGate.Port.FirstCall.diagnosis
+#print axioms FormLang.Stage2.ProofGate.Port.Direct.overrun
+#print axioms FormLang.Stage2.LinuxStart.Decided.rebudget
+#print axioms FormLang.Stage2.LinuxStart.Setup.threshold
+#print axioms FormLang.Stage2.LinuxStart.Threshold.canComplete_iff
+#print axioms FormLang.Stage2.LinuxStart.Threshold.positive
+#print axioms FormLang.Stage2.ModuleGuest.Wire.separator_limit
+#print axioms FormLang.Stage2.LinuxStart.Reads.occurrence
+#print axioms FormLang.Stage2.HostedCompile.EarlyFiles.traces
+#print axioms FormLang.Stage2.HostedCompile.SourceAt.body
+#print axioms FormLang.Stage2.HostedCompile.InputTrace.probed
+#print axioms FormLang.Stage2.HostedFile.Journal.Publication.create_origin
+#print axioms FormLang.Stage2.HostedFile.Journal.Publication.storage
+#print axioms FormLang.Stage2.HostedFile.Journal.Publication.write_at
+#print axioms FormLang.Stage2.HostedFile.Journal.Publication.success_effects
+#print axioms FormLang.Stage2.LinuxStart.Completed.journal
+#print axioms FormLang.Stage2.LinuxStart.Issued.inputs
+#print axioms FormLang.Stage2.LinuxStart.Issued.at_prefix
+#print axioms FormLang.Stage2.LinuxStart.Issued.final_state
+#print axioms FormLang.Stage2.LinuxStart.Issued.consume
+#print axioms FormLang.Stage2.LinuxStart.Issued.delivery
+#print axioms FormLang.Stage2.LinuxStart.Issued.truth
+#print axioms FormLang.Stage2.LinuxStart.installed_truth_of_bounds
+#print axioms FormLang.Stage2.TermKernel.CardinalCuts.sizes_iff
+#print axioms FormLang.Stage2.ProofVector.Live.prefix_frame
+#print axioms FormLang.Stage2.ProofVector.Live.halt_iff
 #print axioms FormLang.Stage2.LinuxStart.Setup.process
 #print axioms FormLang.Stage2.LinuxStart.Incomplete.request
 #print axioms FormLang.Stage2.LinuxStart.Incomplete.reads
