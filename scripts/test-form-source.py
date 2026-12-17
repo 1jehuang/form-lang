@@ -56,6 +56,20 @@ def main(tmp):
         else:
             assert result.returncode == 0 and result.stdout.count('checked ') == imported + declarations(text), result
 
+    check((ROOT/'examples/conversion.form').read_text())
+    # Occurrence tests must look inside applications, nested bodies and domains.
+    for bad in [
+        'theorem bad (A : Type) (P : (A -> A) -> Prop) (g : A -> A -> A) (y : A) (h : P (g y)) : P (fun (x : A) => g x x) := h',
+        'theorem bad (A : Type) (P : (A -> A) -> Prop) (f : A -> A) (g : A -> A) (h : P f) : P (fun (x : A) => g x) := h',
+        'theorem bad (A : Type) (P : (A -> A -> A) -> Prop) (g : A -> A -> A) (h : P g) : P (fun (x y : A) => g y x) := h',
+        'theorem bad (A : Type) (P : (A -> A) -> Prop) (g : (A -> A) -> A -> A) (y : A) (h : P (g (fun (z : A) => y))) : P (fun (x : A) => g (fun (z : A) => x) x) := h',
+        'theorem bad (A : Type) (P : (A -> A) -> Prop) (B : A -> Type) (y : A) (g : Type -> A -> A) (h : P (g (B y -> A))) : P (fun (x : A) => g (B x -> A) x) := h',
+        'theorem bad (A : Type) (P : (A -> A) -> Prop) (f : A -> A) (g : A -> A) (Q : Prop) (q : P f -> Q) (h : P (fun (x : A) => g x)) : Q := q h',
+        'theorem bad (P Q : Prop) (h : P) : Q := h',
+    ]:
+        check(bad, 'bad failed type checking')
+    print('PASS: dependent eta at application and commit; reject capture and false conversion')
+
     equality = (ROOT/'FormLang/Equality.form').read_text()
     check(equality)
     (tmp/'Equality.form').write_text(equality)

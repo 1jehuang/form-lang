@@ -75,7 +75,11 @@ if [p] != 0 goto reject
 if op == 7 goto compare
 if [p + 1] != 0 goto reject
 compare:
-if [sp - 4] != [sp - 1] goto reject
+if [sp - 4] == [sp - 1] goto checked
+node = [sp - 4]
+[9903] = [sp - 1]
+goto convert
+checked:
 p = 10000 + globals + globals
 [p] = [sp - 2]
 [p + 1] = [sp - 4]
@@ -284,7 +288,11 @@ if sp < floor + 4 goto reject
 sp = sp - 4
 p = [sp + 1]
 if [p] != 2 goto reject
-if [p + 1] != [sp + 3] goto reject
+if [p + 1] == [sp + 3] goto applied
+node = [p + 1]
+[9903] = [sp + 3]
+goto convert
+applied:
 tag = 4
 a = [sp]
 b = [sp + 2]
@@ -406,6 +414,76 @@ if a >= slots goto result
 [75000 + a] = node
 goto result
 
+# Type conversion only. The hot path still compares identical canonical
+# beta normals. On a mismatch, contract function eta on *both* normals,
+# without replacing the checked terms or feeding guessed types to apply.
+# All traversal and interning shares the fuel, continuation and heap caps.
+# Scratch 9903..9905 is outside the sort and variable buckets (9900..1).
+convert:
+[k] = 8
+k = k + 1
+goto eta
+converted_left:
+[9904] = node
+node = [9903]
+[k] = 9
+k = k + 1
+goto eta
+converted_right:
+if [9904] != node goto reject
+if op == 6 goto applied
+goto checked
+
+# sub=2: eta postorder, under domains and bodies as well as applications.
+# sub=1: attempt to drop binder 1. Neither is a possible heap pointer.
+# These operations use distinct keys in the same checked rewrite cache.
+eta:
+sub = 2
+cut = 0
+lift = 0
+goto rewrite
+eta_left:
+p = [k - 1]
+[k - 1] = node
+node = p
+[k] = 11
+k = k + 1
+goto eta
+eta_right:
+k = k - 2
+tag = [k]
+a = [k + 1]
+b = node
+if tag != 3 goto intern
+if [b] != 4 goto intern
+p = [b + 2]
+if [p] != 1 goto intern
+if [p + 1] != 1 goto intern
+# Candidate fun x => f x. Traverse f, not just its head. Decrement all
+# higher indices; if x occurs free even in a nested domain, KEEP the
+# lambda. Dropping a binder never changes the shape of a neutral head.
+node = [b + 1]
+[9905] = k
+[k] = a
+[k + 1] = b
+[k + 2] = 12
+k = k + 3
+sub = 1
+cut = 0
+lift = 0
+goto rewrite
+eta_keep:
+# Only completed subtrees may have reached remember. Abandon the rest
+# of this single lowering attempt without memoizing its partial result.
+k = [9905]
+a = [k]
+b = [k + 1]
+tag = 3
+goto intern
+eta_drop:
+k = k - 2
+goto result
+
 # Capture-avoiding de Bruijn rewriting. With sub=0, lift free indices by
 # lift. Otherwise substitute for index cut+1 and remove that binder. Nested
 # binders raise cut in the body but not the domain. Arguments are lifted on
@@ -413,9 +491,14 @@ goto result
 rewrite:
 if fuel == 0 goto reject
 fuel = fuel - 1
-if [node + 5] <= cut goto result
 tag = [node]
+if sub == 2 goto eta_visit
+if [node + 5] <= cut goto result
 if tag == 1 goto variable
+goto memo
+eta_visit:
+if tag < 2 goto result
+memo:
 # A normal form is a DAG. Rewriting an open shared subtree from scratch
 # at every occurrence can exhaust fuel even on a small final proof.
 # Index by node number modulo 16384. Addresses are 2600000 + 6*i, so
@@ -468,6 +551,7 @@ if k >= 2499994 goto reject
 k = k + 6
 [k] = tag
 [k + 1] = [node + 2]
+if sub == 2 goto eta_children
 [k + 2] = sub
 [k + 3] = cut
 [k + 4] = lift
@@ -475,6 +559,12 @@ k = k + 6
 k = k + 6
 node = [node + 1]
 goto rewrite
+
+eta_children:
+[k + 2] = 10
+k = k + 3
+node = [node + 1]
+goto eta
 
 variable:
 a = [node + 1]
@@ -487,6 +577,7 @@ if a == cut + 1 goto insert
 a = a - 1
 goto intern
 insert:
+if sub == 1 goto eta_keep
 node = sub
 if cut == 0 goto result
 lift = cut
@@ -525,6 +616,11 @@ if p == 4 goto with_result_type
 if p == 5 goto left_done
 if p == 6 goto right_done
 if p == 7 goto remember
+if p == 8 goto converted_left
+if p == 9 goto converted_right
+if p == 10 goto eta_left
+if p == 11 goto eta_right
+if p == 12 goto eta_drop
 if p != 0 goto reject
 [sp] = node
 sp = sp + 1

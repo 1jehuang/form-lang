@@ -206,7 +206,7 @@ def hosted(work, modules):
     if not importers:
         raise ValueError('missing system Frame importers')
     roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
-             SYSTEM/'Frame.form', *importers]
+             native.ROOT/'examples/conversion.form', SYSTEM/'Frame.form', *importers]
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         results = [emitted(path, Path(tmp)/f'raw{i}') for i, path in enumerate(roots)]
     eq = modules['Equality'].terms
