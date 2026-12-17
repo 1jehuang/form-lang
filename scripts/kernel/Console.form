@@ -1,0 +1,134 @@
+system
+# One host thread, one VM. Pending length, DLAB, CMOS selector.
+space vmConsoleState 10
+space vmConsoleBytes 4096
+
+proc vmConsoleFlush
+local state remaining cursor written
+state = addr vmConsoleState
+remaining = load64 state
+cursor = addr vmConsoleBytes
+again:
+if remaining == 0 goto done
+written = call runSys 1 cursor remaining 0 1
+if written == 0xfffffffffffffffc goto again
+if written == 0 goto fail
+if written > remaining goto fail
+cursor = cursor + written
+remaining = remaining - written
+goto again
+done:
+store64 state 0
+return 0
+fail:
+# Fatal, never retry a partially delivered record.
+return 126
+end
+
+proc vmConsoleTx state value
+local count dst rc
+count = load64 state
+if count >= 4096 goto fail
+dst = addr vmConsoleBytes
+dst = dst + count
+store8 dst value
+count = count + 1
+store64 state count
+if count == 4096 goto flush
+if value == 10 goto flush
+return 0
+flush:
+rc = call vmConsoleFlush
+return rc
+fail:
+return 126
+end
+
+# Linux x86-64 kvm_run. Check the mapping before reading the IO union,
+# then bound the entire transfer by subtraction before forming its pointer.
+proc vmIo p length
+local limit reason flags direction width port count offset available data
+local state value dlab rc
+if length < 4096 goto fail
+limit = p + length
+if limit < p goto fail
+reason = load32 p 8
+if reason != 2 goto fail
+flags = load16 p 14
+if flags != 0 goto fail
+direction = load8 p 32
+width = load8 p 33
+port = load16 p 34
+count = load32 p 36
+offset = load64 p 40
+if count != 1 goto fail
+if offset < 4096 goto fail
+if offset >= length goto fail
+available = length - offset
+if width > available goto fail
+data = p + offset
+state = addr vmConsoleState
+if direction == 1 goto output
+if direction != 0 goto fail
+if width != 1 goto fail
+if port == 0x3fd goto ready
+if port != 0x71 goto fail
+value = load8 state 9
+value = call vmRtc value
+if value > 255 goto fail
+store8 data value
+return 0
+ready:
+store8 data 0x60
+return 0
+output:
+if port == 0xf4 goto terminal
+if width != 1 goto fail
+value = load8 data
+if port == 0x70 goto select
+if port == 0x3fb goto line
+# Entry.form polling profile: interrupts disabled, FIFO reset, DTR/RTS/OUT2.
+if port == 0x3f9 goto high
+if port == 0x3fa goto fifo
+if port == 0x3fc goto modem
+if port != 0x3f8 goto fail
+dlab = load8 state 8
+if dlab != 0 goto low
+rc = call vmConsoleTx state value
+return rc
+low:
+if value != 1 goto fail
+return 0
+high:
+if value != 0 goto fail
+return 0
+fifo:
+if value != 199 goto fail
+return 0
+modem:
+if value != 11 goto fail
+return 0
+line:
+if value == 128 goto latch
+if value != 3 goto fail
+latch:
+dlab = value & 128
+store8 state dlab 8
+return 0
+select:
+if value > 127 goto fail
+store8 state value 9
+return 0
+terminal:
+if width != 4 goto fail
+value = load32 data
+if value == 0 goto fail
+if value > 127 goto fail
+rc = call vmConsoleFlush
+if rc != 0 goto fail
+rc = value * 2
+rc = rc + 1
+return rc
+fail:
+return 126
+end
