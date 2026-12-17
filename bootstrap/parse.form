@@ -17,6 +17,10 @@ pc = 524288
 tok = 2300000
 heap = 4700004
 [4700000] = 0
+[4914] = 0
+[4916] = 0
+[4917] = 0
+[4918] = 0
 [4994] = 0
 [4995] = 0
 [4999] = 0
@@ -42,6 +46,10 @@ if ch == 41 goto punctuation
 if ch == 44 goto punctuation
 if ch == 59 goto punctuation
 if ch == 58 goto colon
+if ch == 47 goto conjunction
+if ch == 92 goto disjunction
+if ch == 60 goto equivalence
+if ch == 126 goto negation
 if ch == 45 goto arrow
 if ch == 61 goto maps
 if ch == 95 goto identifier
@@ -96,8 +104,24 @@ tag = 1
 n = pc - start
 if n > 7 goto type_suffix
 # Contextual keywords retain their ordinary identifier tokens.
+if key == 1209190 goto iff_name
+if key == 10226 goto or_name
+if key == 1079140 goto and_name
+if key == 1292276 goto not_name
 if key != 1782516 goto check_have
 [4994] = val
+goto emit_token
+iff_name:
+[4914] = val
+goto emit_token
+or_name:
+[4916] = val
+goto emit_token
+and_name:
+[4917] = val
+goto emit_token
+not_name:
+[4918] = val
 goto emit_token
 check_have:
 if key != 219708261 goto reserved
@@ -242,6 +266,27 @@ if [pc + 1] != 61 goto punctuation
 tag = 61
 pc = pc + 1
 goto punctuation
+conjunction:
+if pc + 2 > 524288 + budget goto invalid
+if [pc + 1] != 92 goto invalid
+tag = 17
+pc = pc + 1
+goto punctuation
+disjunction:
+if pc + 2 > 524288 + budget goto invalid
+if [pc + 1] != 47 goto invalid
+tag = 16
+pc = pc + 1
+goto punctuation
+equivalence:
+if pc + 3 > 524288 + budget goto invalid
+if [pc + 1] != 45 goto invalid
+tag = 14
+pc = pc + 1
+goto arrow
+negation:
+tag = 18
+goto punctuation
 maps:
 tag = 62
 arrow:
@@ -349,6 +394,9 @@ stack = stack + 4
 term_start:
 if n >= budget goto invalid
 if stack > 10516 goto deep
+# Start of this operand, independent of grouped-domain replay cursors.
+[stack + 4000] = out
+if [tok] == 18 goto connective
 if [tok] == 4 goto binder
 if [tok] == 5 goto binder
 if [tok] != 1 goto ordinary
@@ -531,7 +579,6 @@ peak = tmp
 suffix:
 if n > budget goto invalid
 if peak > 128 goto deep
-if [tok] == 45 goto anonymous
 if [tok + 2] == 0 goto returned
 if [tok] == 1 goto another
 if [tok] == 2 goto another
@@ -543,11 +590,63 @@ another:
 app = 1
 goto atom
 
+# Frame priorities: Iff 14, arrow 15, Or 16, And 17, Not 18.
+# Emit the ordinary global head only if no binder hides its declaration.
+connective:
+tag = [tok]
+val = [4900 + tag]
+if val == 0 goto unknown
+slot = scope
+check_shadow:
+if slot == 20000 goto resolve_head
+slot = slot - 1
+if [slot] == val goto invalid
+goto check_shadow
+resolve_head:
+val = [val + 3]
+if val == 0 goto unknown
+[stack] = tag
+[stack + 1] = 0
+if tag == 18 goto emit_head
+# Insert before just the left operand. Equal priorities nest on the
+# right, so each action shifts at most once per binary connective level.
+if n + 2 > budget goto invalid
+[stack + 1] = peak + 1
+if [stack + 1] > 128 goto deep
+slot = out
+shift_left_operand:
+if slot == [stack + 4000] goto first_apply
+slot = slot - 2
+[slot + 2] = [slot]
+[slot + 3] = [slot + 1]
+goto shift_left_operand
+first_apply:
+[out + 2] = 6
+[out + 3] = 0
+out = out + 2
+n = n + 1
+emit_head:
+slot = [stack + 4000]
+[slot] = 2
+[slot + 1] = val
+out = out + 2
+n = n + 1
+stack = stack + 4
+goto body
+connective_done:
+if n >= budget goto invalid
+[out] = 6
+[out + 1] = 0
+out = out + 2
+n = n + 1
+if peak >= [stack + 1] goto wrap
+peak = [stack + 1]
+goto wrap
 anonymous:
 [stack + 2] = 0
 [stack + 3] = 4
 # Both the domain and codomain move under the newly constructed Pi node.
-[stack] = 5
+[stack] = 15
 goto open
 domain_done:
 if [tok] != 41 goto invalid
@@ -634,8 +733,24 @@ peak = peak + 1
 returned:
 if n > budget goto invalid
 if peak > 128 goto deep
+# Reduce only tighter pending operators. Delimiters flush the chain.
+tag = [tok]
+if tag == 45 goto arrow_priority
+if tag == 14 goto compare_priority
+if tag == 16 goto compare_priority
+if tag == 17 goto compare_priority
+goto pop_frame
+arrow_priority:
+tag = 15
+compare_priority:
+if [stack - 4] > tag goto pop_frame
+if tag == 15 goto anonymous
+goto connective
+pop_frame:
 stack = stack - 4
 tag = [stack]
+if tag == 15 goto body_done
+if tag >= 14 goto connective_done
 if tag == 5 goto body_done
 if tag == 4 goto paren_done
 if tag == 3 goto domain_done
