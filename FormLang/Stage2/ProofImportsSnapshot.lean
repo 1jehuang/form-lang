@@ -93,22 +93,25 @@ def emit (post : List File) :=
 
 private def charge (fs : List File) := (fs.map fun f => (parse f.2).body.length + 1).sum
 
--- Count a separator even for empty files and the first emitted file.
+-- Charge one separator per file but spend at most one *between* successive
+-- nonempty files. Save the remaining cell to join imports with local terms.
 private theorem emit_aux {fs : List File} (bytes : ∀ f ∈ fs, Bytes f.2) :
     let out := [10].intercalate ((fs.map fun f => (parse f.2).body).filter (!·.isEmpty))
-    out.length ≤ charge fs ∧ Bytes out := by
+    out.length + (if fs = [] then 0 else 1) ≤ charge fs ∧ Bytes out := by
   induction fs with
   | nil => simp [charge, Bytes]
   | cons f fs ih =>
     obtain ⟨head,tail⟩ := List.forall_mem_cons.mp bytes
     have good := (parse_clean head).1
     have rest := ih tail
-    simp only [charge,List.map_cons,List.filter_cons,List.sum_cons] at rest ⊢
+    simp only [charge,List.map_cons,List.filter_cons,List.sum_cons,List.cons_ne_nil,ite_false] at rest ⊢
     split
-    · generalize (List.map (fun g : File => (parse g.2).body) fs).filter (!·.isEmpty) = ls at rest ⊢
+    · generalize eq : (List.map (fun g : File => (parse g.2).body) fs).filter (!·.isEmpty) = ls at rest ⊢
       cases ls with
       | nil => rw [List.intercalate_singleton]; exact ⟨by omega,good⟩
       | cons d ds =>
+        have ne : fs ≠ [] := by rintro rfl; contradiction
+        rw [ite_eq_right ne] at rest
         rw [List.intercalate_cons_cons]
         refine ⟨?_,List.forall_mem_append.mpr ⟨List.forall_mem_append.mpr
           ⟨good,by simp⟩,rest.2⟩⟩
@@ -117,9 +120,9 @@ private theorem emit_aux {fs : List File} (bytes : ∀ f ∈ fs, Bytes f.2) :
     · exact ⟨by omega,rest.2⟩
 
 private theorem emit_bounds {fs : List File} (bytes : ∀ f ∈ fs, Bytes f.2) :
-    (emit fs).length ≤ charge fs ∧ Bytes (emit fs) := by
+    (emit fs).length + (if fs = [] then 0 else 1) ≤ charge fs ∧ Bytes (emit fs) := by
   have h := emit_aux (fs := fs.reverse) (by simpa using bytes)
-  simpa only [emit,charge,List.map_reverse,List.sum_reverse] using h
+  simpa only [emit,charge,List.map_reverse,List.sum_reverse,List.reverse_eq_nil_iff] using h
 
 -- Subtraction-free accounting so the potential also works for a nonempty
 -- initial stack. Each fresh visit can spend the slot of its incoming edge.
@@ -154,9 +157,9 @@ private theorem raw_subset {fs files : List File} (uniq : (stems fs).Nodup)
 /-- The resulting sections fit in the *actual* raw span. In particular
 neither padding up to the snapshot capacity nor unused files are needed
 as a source of LF separators. -/
-theorem Walk.bounds {large f fs post} (ok : Snapshot large (f :: fs))
+theorem Walk.charged {large f fs post} (ok : Snapshot large (f :: fs))
     (w : Walk (f :: fs) [f.1] [] (parse f.2).refs post) :
-    (emit post).length + (parse f.2).body.length ≤ raw (f :: fs) ∧
+    (emit post).length + (parse f.2).body.length + (if post = [] then 0 else 1) ≤ raw (f :: fs) ∧
     Bytes (emit post) ∧ Bytes (parse f.2).body := by
   obtain ⟨order,disjoint,_,_⟩ := w.ordered trivial (by simp [stems])
   obtain ⟨sub,uniq⟩ := order.members
@@ -171,5 +174,12 @@ theorem Walk.bounds {large f fs post} (ok : Snapshot large (f :: fs))
   change charge post + 0 ≤ raw post + 0 + (parse f.2).refs.length at cost
   change f.2.length + raw post ≤ raw (f :: fs) at total
   omega
+
+theorem Walk.bounds {large f fs post} (ok : Snapshot large (f :: fs))
+    (w : Walk (f :: fs) [f.1] [] (parse f.2).refs post) :
+    (emit post).length + (parse f.2).body.length ≤ raw (f :: fs) ∧
+    Bytes (emit post) ∧ Bytes (parse f.2).body := by
+  obtain ⟨cap,bytes⟩ := w.charged ok
+  exact ⟨by omega,bytes⟩
 
 end FormLang.Stage2.ProofImports
