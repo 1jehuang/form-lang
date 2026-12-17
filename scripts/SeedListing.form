@@ -1,0 +1,920 @@
+system
+# SeedListing: cat mapping bootstrap/parse.form | seed-listing > listing.lean
+# Mapping: first line Cursor (or Code), then one `label RAW ALIAS` per
+# source label and optional `cut N NAME` lines, followed by the registers
+# declaration and program. Use plain ASCII identifiers, quoted on output.
+# Cuts precede zero-based row N (including labels); coincident cuts alias
+# the same suffix (label wins, otherwise first cut). Supply a newline between files. Blank lines and # comments OK.
+# Subset: decimal u64, registers, loads/stores, left associative + and -,
+# goto and if comparisons. Limits: <1 MiB stdin, 65535 rows, 256 tokens/line,
+# 4094 user names, <16 MiB output. Failure exits 1 before writing on parse errors.
+space input 1048576
+space pool 3145728
+space output 16777216
+space used 8
+space rows 524288
+space cuts 524288
+space labels 524288
+space names 131072
+space regs 8
+string kwLabel "label"
+string kwCut "cut"
+string kwRegs "registers"
+string kwIf "if"
+string kwGoto "goto"
+string cursorType "Cursor"
+string codeType "Code"
+string entryName "entry"
+string str_bin ".bin "
+string str_sub " .sub "
+string str_add " .add "
+string str_lit ".lit "
+string str_reg ".reg R."
+string str_load ".load "
+string str_eq ", .eq, "
+string str_ne ", .ne, "
+string str_lt ", .lt, "
+string str_le ", .le, "
+string str_gt ", .gt, "
+string str_ge ", .ge, "
+string str_indent "  "
+string str_assign ".scalar (.assign R."
+string str_store ".scalar (.store "
+string str_branch ".branch "
+string str_jump ".jump "
+string str_label ".label "
+string str_labelRef "Label."
+string str_bytes ".bytes"
+string str_cons " ::"
+string str_indexHeader "def Label.index : Label "
+string str_inductive "inductive Label where"
+string str_bytesHeader "def Label.bytes : Label "
+string str_cursorHeader "def Label.cursor : Label "
+string str_nat "Nat"
+string str_byteType "NamedParse.Bytes"
+string str_case "  | "
+string str_arrow " => "
+string str_octets "octets% "
+string str_blockRef "B."
+string str_namespace "namespace B"
+string str_def "def "
+string str_colon " : "
+string str_define " :="
+string str_nil "[]"
+string str_abbrev "abbrev "
+string str_equal " := "
+string str_end "end B"
+
+machine .text
+machine .globl _start
+machine _start:
+machine cmpq $1, (%rsp)
+machine jne reject
+machine call generate
+machine xor %edi, %edi
+machine jmp quit
+machine reject:
+machine mov $1, %edi
+machine quit:
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine fk_0_fail:
+machine jmp reject
+machine fk_3_transfer:
+machine mov %rdi, %rax
+machine syscall
+machine ret
+
+proc putByte c
+local p n q
+p = addr used
+n = load64 p
+if n >= 16777215 goto bad
+q = addr output
+q = q + n
+store8 q c
+n = n + 1
+store64 p n
+return 0
+bad:
+call fail
+return 0
+end
+
+proc put p
+local c
+loop:
+c = load8 p
+if c == 0 goto done
+call putByte c
+p = p + 1
+goto loop
+done:
+return 0
+end
+
+proc quoted p
+call putByte 194
+call putByte 171
+call put p
+call putByte 194
+call putByte 187
+return 0
+end
+
+proc number n
+local d
+d = n / 10
+if d == 0 goto digit
+call number d
+digit:
+d = n % 10
+d = d + 48
+call putByte d
+return 0
+end
+
+proc same a b
+local c d
+loop:
+c = load8 a
+d = load8 b
+if c != d goto no
+if c == 0 goto yes
+a = a + 1
+b = b + 1
+goto loop
+no:
+return 0
+yes:
+return 1
+end
+
+proc decimal p
+local c n
+n = 0
+loop:
+c = load8 p
+if c < 48 goto bad
+if c > 57 goto bad
+if n > 1844674407370955161 goto bad
+if n < 1844674407370955161 goto add
+if c > 53 goto bad
+add:
+n = n * 10
+c = c - 48
+n = n + c
+p = p + 1
+c = load8 p
+if c != 0 goto loop
+return n
+bad:
+call fail
+return 0
+end
+
+# Word characters. Punctuation is tokenized separately.
+proc word c
+if c == 95 goto yes
+if c < 48 goto no
+if c <= 57 goto yes
+c = c | 32
+if c < 97 goto no
+if c > 122 goto no
+yes:
+return 1
+no:
+return 0
+end
+
+proc identifier p
+local c ok
+c = load8 p
+ok = call word c
+if ok == 0 goto bad
+if c < 65 goto bad
+if c != 95 goto done
+c = load8 p 1
+if c == 0 goto bad
+done:
+return 0
+bad:
+call fail
+return 0
+end
+
+# Store tokens as NUL terminated strings, with an extra NUL per row.
+proc scan
+local p q n c d ok skip count
+p = addr input
+n = 0
+read:
+d = 1048576 - n
+c = call transfer 0 p d
+if c == 0 goto ready
+if c >= d goto bad
+p = p + c
+n = n + c
+goto read
+ready:
+p = addr input
+q = addr pool
+skip = 0
+count = 0
+loop:
+if n == 0 goto finish
+c = load8 p
+if c == 0 goto bad
+p = p + 1
+n = n - 1
+if c == 10 goto newline
+if c == 35 goto comment
+if skip != 0 goto loop
+if c == 32 goto loop
+if c == 9 goto loop
+count = count + 1
+if count > 256 goto bad
+store8 q c
+q = q + 1
+ok = call word c
+if ok != 0 goto more
+if c == 33 goto compare
+if c >= 60 goto possible
+goto tokenEnd
+possible:
+if c > 62 goto tokenEnd
+compare:
+d = load8 p
+if d != 61 goto tokenEnd
+store8 q d
+q = q + 1
+p = p + 1
+n = n - 1
+goto tokenEnd
+more:
+d = load8 p
+ok = call word d
+if ok == 0 goto tokenEnd
+store8 q d
+q = q + 1
+p = p + 1
+n = n - 1
+goto more
+tokenEnd:
+store8 q 0
+q = q + 1
+goto loop
+comment:
+skip = 1
+goto loop
+newline:
+skip = 0
+if count == 0 goto loop
+count = 0
+store8 q 0
+q = q + 1
+goto loop
+finish:
+return 0
+bad:
+call fail
+return 0
+end
+
+proc advance p
+local c
+loop:
+c = load8 p
+p = p + 1
+if c != 0 goto loop
+return p
+end
+
+proc expect p ch
+local c
+c = load8 p
+if c != ch goto bad
+if ch == 0 goto done
+c = load8 p 1
+if c != 0 goto bad
+done:
+return 0
+bad:
+call fail
+return 0
+end
+
+proc slot base n
+local i
+i = n * 8
+i = base + i
+return i
+end
+
+# Name records: alias, optional raw label, suffix index + 1, next at cut.
+proc lookup raw
+local p a b ok
+p = addr names
+loop:
+a = load64 p
+if a == 0 goto bad
+b = load64 p 8
+if b == 0 goto next
+ok = call same raw b
+if ok != 0 goto done
+next:
+p = p + 32
+goto loop
+bad:
+call fail
+done:
+return p
+end
+
+proc bind rec n
+local p a
+p = addr cuts
+p = call slot p n
+a = load64 p
+if a == 0 goto primary
+p = load64 rec 8
+if p != 0 goto labelPrimary
+p = load64 a 24
+store64 rec p 24
+store64 a rec 24
+goto saved
+labelPrimary:
+p = addr cuts
+p = call slot p n
+primary:
+store64 rec a 24
+store64 p rec
+saved:
+a = n + 1
+store64 rec a 16
+return 0
+end
+
+proc mapping p
+local limit rec key alias raw n ok a b
+limit = addr names
+alias = addr entryName
+store64 limit alias
+call bind limit 0
+limit = limit + 32
+loop:
+a = addr kwRegs
+ok = call same a p
+if ok != 0 goto registersLine
+a = addr names
+b = limit - a
+if b >= 131040 goto bad
+key = call advance p
+call identifier p
+alias = call advance key
+call identifier alias
+b = call advance alias
+call expect b 0
+raw = 0
+a = addr kwLabel
+ok = call same p a
+if ok == 0 goto cut
+call identifier key
+raw = key
+goto unique
+cut:
+a = addr kwCut
+ok = call same p a
+if ok == 0 goto bad
+n = call decimal key
+if n >= 65536 goto bad
+call bind limit n
+unique:
+rec = addr names
+check:
+if rec == limit goto save
+a = load64 rec
+ok = call same alias a
+if ok != 0 goto bad
+if raw == 0 goto next
+a = load64 rec 8
+if a == 0 goto next
+ok = call same raw a
+if ok != 0 goto bad
+next:
+rec = rec + 32
+goto check
+save:
+store64 limit alias
+store64 limit raw 8
+limit = limit + 32
+p = b + 1
+goto loop
+registersLine:
+p = call advance p
+a = addr regs
+store64 a p
+key = p
+regLoop:
+call identifier p
+rec = key
+checkReg:
+if rec == p goto more
+ok = call same rec p
+if ok != 0 goto bad
+rec = call advance rec
+goto checkReg
+more:
+p = call advance p
+a = load8 p
+if a != 0 goto regLoop
+p = p + 1
+return p
+bad:
+call fail
+return 0
+end
+
+proc indexRows p
+local n q a rec c total
+n = 0
+total = 0
+loop:
+c = load8 p
+if c == 0 goto check
+if n >= 65535 goto bad
+a = addr rows
+a = call slot a n
+store64 a p
+q = call advance p
+c = load8 q
+if c != 58 goto more
+call expect q 58
+a = q + 2
+call expect a 0
+rec = call lookup p
+a = load64 rec 16
+if a != 0 goto bad
+a = addr labels
+a = call slot a total
+store64 a rec
+total = total + 1
+a = n + 1
+call bind rec a
+more:
+c = load8 q
+if c == 0 goto next
+q = call advance q
+goto more
+next:
+p = q + 1
+n = n + 1
+goto loop
+check:
+if total == 0 goto bad
+rec = addr names
+validate:
+a = load64 rec
+if a == 0 goto done
+a = load64 rec 16
+if a == 0 goto bad
+a = a - 1
+if a > n goto bad
+rec = rec + 32
+goto validate
+done:
+return n
+bad:
+call fail
+return 0
+end
+
+proc registerName p
+local a c ok
+a = addr regs
+a = load64 a
+loop:
+c = load8 a
+if c == 0 goto bad
+ok = call same p a
+if ok != 0 goto done
+a = call advance a
+goto loop
+bad:
+call fail
+done:
+call put p
+return 0
+end
+
+# Split at the rightmost top-level sign to preserve left association.
+proc expression p stop wrap
+local s q depth sign c last
+if p >= stop goto bad
+if wrap == 0 goto start
+call putByte 40
+start:
+q = p
+depth = 0
+sign = 0
+last = p
+loop:
+if q == stop goto split
+if q > stop goto bad
+last = q
+c = load8 q
+if c == 0 goto bad
+if c == 91 goto open
+if c == 93 goto close
+if depth != 0 goto next
+if c == 43 goto found
+if c != 45 goto next
+found:
+sign = q
+goto next
+open:
+depth = depth + 1
+goto next
+close:
+if depth == 0 goto bad
+depth = depth - 1
+next:
+q = call advance q
+goto loop
+split:
+if depth != 0 goto bad
+if sign == 0 goto atom
+s = addr str_bin
+call put s
+call expression p sign 1
+c = load8 sign
+if c == 43 goto add
+s = addr str_sub
+call put s
+goto right
+add:
+s = addr str_add
+call put s
+right:
+q = call advance sign
+call expression q stop 1
+goto done
+atom:
+c = load8 p
+if c == 91 goto load
+if last != p goto bad
+if c < 48 goto reg
+if c > 57 goto reg
+s = addr str_lit
+call put s
+c = call decimal p
+call number c
+goto done
+reg:
+s = addr str_reg
+call put s
+call registerName p
+goto done
+load:
+call expect last 93
+s = addr str_load
+call put s
+q = call advance p
+call expression q last 1
+done:
+if wrap == 0 goto finish
+call putByte 41
+finish:
+return 0
+bad:
+call fail
+return 0
+end
+
+proc comparison p
+local s c d
+c = load8 p
+d = load8 p 1
+if c == 60 goto lt
+if c == 62 goto gt
+if d != 61 goto bad
+if c == 33 goto ne
+if c != 61 goto bad
+s = addr str_eq
+call put s
+return 0
+ne:
+s = addr str_ne
+call put s
+return 0
+lt:
+if d == 61 goto le
+s = addr str_lt
+call put s
+return 0
+le:
+s = addr str_le
+call put s
+return 0
+gt:
+if d == 61 goto ge
+s = addr str_gt
+call put s
+return 0
+ge:
+s = addr str_ge
+call put s
+return 0
+bad:
+call fail
+return 0
+end
+
+proc statement p
+local s q a c ok stop op target
+s = addr str_indent
+call put s
+q = call advance p
+c = load8 q
+if c == 58 goto labelRow
+a = addr kwGoto
+ok = call same p a
+if ok != 0 goto jump
+stop = q
+op = 0
+scanLine:
+c = load8 stop
+if c == 0 goto dispatch
+if c == 33 goto found
+if c < 60 goto next
+if c > 62 goto next
+found:
+if op != 0 goto bad
+op = stop
+next:
+stop = call advance stop
+goto scanLine
+dispatch:
+if op == 0 goto bad
+a = addr kwIf
+ok = call same p a
+if ok != 0 goto branch
+call expect op 61
+c = load8 p
+if c == 91 goto store
+if q != op goto bad
+s = addr str_assign
+call put s
+call registerName p
+goto rhs
+store:
+s = addr str_store
+call put s
+a = op - 2
+call expect a 93
+call expression q a 1
+rhs:
+call putByte 32
+a = call advance op
+call expression a stop 1
+call putByte 41
+goto done
+branch:
+s = addr str_branch
+call put s
+call putByte 226
+call putByte 159
+call putByte 168
+call expression q op 0
+call comparison op
+a = call advance op
+q = a
+seek:
+if q >= stop goto bad
+s = addr kwGoto
+ok = call same s q
+if ok != 0 goto predicate
+q = call advance q
+goto seek
+predicate:
+call expression a q 0
+call putByte 226
+call putByte 159
+call putByte 169
+call putByte 32
+q = call advance q
+goto destination
+jump:
+s = addr str_jump
+call put s
+destination:
+call identifier q
+a = call advance q
+call expect a 0
+target = q
+goto labelRef
+labelRow:
+s = addr str_label
+call put s
+target = p
+labelRef:
+s = addr str_labelRef
+call put s
+a = call lookup target
+a = load64 a
+call quoted a
+s = addr str_bytes
+call put s
+done:
+s = addr str_cons
+call put s
+call putByte 10
+return 0
+bad:
+call fail
+return 0
+end
+
+proc table mode ty
+local s p rec alias raw n
+if mode == 0 goto constructors
+if mode == 1 goto bytes
+if mode == 2 goto cursor
+s = addr str_indexHeader
+call put s
+goto arrow
+constructors:
+s = addr str_inductive
+call put s
+goto begin
+bytes:
+s = addr str_bytesHeader
+call put s
+goto arrow
+cursor:
+s = addr str_cursorHeader
+call put s
+arrow:
+call putByte 226
+call putByte 134
+call putByte 146
+call putByte 32
+if mode == 1 goto byteType
+if mode == 2 goto listType
+s = addr str_nat
+call put s
+goto begin
+byteType:
+s = addr str_byteType
+call put s
+goto begin
+listType:
+call put ty
+begin:
+p = addr labels
+loop:
+call putByte 10
+rec = load64 p
+if rec == 0 goto done
+alias = load64 rec
+s = addr str_case
+call put s
+if mode == 0 goto bare
+call putByte 46
+call quoted alias
+s = addr str_arrow
+call put s
+if mode == 1 goto literal
+if mode == 2 goto ref
+n = load64 rec 16
+n = n - 2
+call number n
+goto next
+literal:
+s = addr str_octets
+call put s
+call putByte 34
+raw = load64 rec 8
+call put raw
+call putByte 34
+goto next
+ref:
+s = addr str_blockRef
+call put s
+bare:
+call quoted alias
+next:
+p = p + 8
+goto loop
+done:
+call putByte 10
+return 0
+end
+
+# Reverse suffix order makes all tail references backward Lean references.
+proc blocks n ty
+local s hi tail rec alias i a extra
+s = addr str_namespace
+call put s
+call putByte 10
+hi = n
+tail = 0
+loop:
+a = addr cuts
+a = call slot a n
+rec = load64 a
+if rec == 0 goto next
+alias = load64 rec
+call putByte 10
+s = addr str_def
+call put s
+call quoted alias
+s = addr str_colon
+call put s
+call put ty
+s = addr str_define
+call put s
+call putByte 10
+i = n
+body:
+if i == hi goto suffix
+a = addr rows
+a = call slot a i
+a = load64 a
+call statement a
+i = i + 1
+goto body
+suffix:
+s = addr str_indent
+call put s
+if tail == 0 goto nil
+call quoted tail
+goto aliases
+nil:
+s = addr str_nil
+call put s
+aliases:
+call putByte 10
+rec = load64 rec 24
+if rec == 0 goto saved
+extra = load64 rec
+s = addr str_abbrev
+call put s
+call quoted extra
+s = addr str_equal
+call put s
+call quoted alias
+goto aliases
+saved:
+tail = alias
+hi = n
+next:
+if n == 0 goto done
+n = n - 1
+goto loop
+done:
+call putByte 10
+s = addr str_end
+call put s
+call putByte 10
+call putByte 10
+return 0
+end
+
+proc generate
+local ty a ok p n d
+call scan
+ty = addr pool
+a = addr cursorType
+ok = call same ty a
+if ok != 0 goto valid
+a = addr codeType
+ok = call same ty a
+if ok == 0 goto bad
+valid:
+p = call advance ty
+call expect p 0
+p = p + 1
+p = call mapping p
+n = call indexRows p
+call table 0 ty
+call table 1 ty
+call blocks n ty
+call table 2 ty
+call table 3 ty
+p = addr output
+a = addr used
+n = load64 a
+write:
+d = call transfer 1 p n
+if d == 0 goto bad
+if d > n goto bad
+n = n - d
+p = p + d
+if n != 0 goto write
+return 0
+bad:
+call fail
+return 0
+end
