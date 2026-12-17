@@ -111,14 +111,19 @@ structure Clearing {w : Window} (d : Deep w 248) (x : State) (start : Nat) (z : 
   di : (z.reg .rdi).toNat = bank (w.sp-256) i
   cleared : ∀ r, r < i → d.window.word z.mem (bank (w.sp-256) r) = 0
 
-theorem prologue (req : Request bs w ev ip x) (d : Deep w 248)
-    (g : Installed bs ev.command start code) (hi : ev.command ≤ 43) :
-    ∃ z, Invoke.Steps bs w.env 0x2f0 (route x) 0x337 z 15 ∧ Clearing d x start z 0 := by
-  let a := ((route x).set .rbx (UInt64.ofNat (imageBase+start))).setFlags false false
-  have path : Invoke.Steps bs w.env 0x2f0 (route x) 0x30b a 5 :=
-    lookup (x := route x) g hi req.rdx w
-  obtain ⟨y,pushes,top,keep,dir,saved⟩ := Invoke.save (x := a) g.verified d req.sp
-  have cmd : (y.reg .rdx).toNat = ev.command := by rw [keep .rdx (by decide)]; exact req.rdx
+/-- Both the process entry and the command-port route arrive at the same
+host prologue. Neither comparison flags, the port address in RAX, nor a
+previous service request are needed for its first fifteen instructions. -/
+theorem launch_prologue (d : Deep w 248) (g : Installed bs id start code) (hi : id ≤ 43)
+    (cmdId : (x.reg .rdx).toNat = id) (sp : (x.reg .rsp).toNat = w.sp-8)
+    (base : (x.reg .r15).toNat = hostBase) (limit : (x.reg .r14).toNat = hostWords)
+    (df : x.df = false) :
+    ∃ z, Invoke.Steps bs w.env 0x2f0 x 0x337 z 15 ∧ Clearing d x start z 0 := by
+  let a := (x.set .rbx (UInt64.ofNat (imageBase+start))).setFlags false false
+  have path : Invoke.Steps bs w.env 0x2f0 x 0x30b a 5 :=
+    lookup (x := x) g hi cmdId w
+  obtain ⟨y,pushes,top,keep,dir,saved⟩ := Invoke.save (x := a) g.verified d sp
+  have cmd : (y.reg .rdx).toNat = id := by rw [keep .rdx (by decide)]; exact cmdId
   have taken := branch (x := y) g.verified w (by rw [cmd]; exact g.host) (by rw [cmd]; exact hi)
   have room := d.space
   have bankSP : (y.reg .rsp - 216).toNat = w.sp-256+8 := by
@@ -130,10 +135,17 @@ theorem prologue (req : Request bs w ev ip x) (d : Deep w 248)
     have := w.canonical
     exact Nat.mod_eq_of_lt (by omega : w.sp-256+8+96 < 2^64)
   refine ⟨_,path.trans (pushes.trans (taken.trans (prime g.verified _ w))),bankSP,bp,?_,?_,
-    dir.trans req.df,?_,keep .r12 (by decide),keep .r13 (by decide),
+    dir.trans df,?_,keep .r12 (by decide),keep .r13 (by decide),
     ⟨saved.frame,saved.bp,saved.base,saved.limit⟩,rfl,rfl,bankSP,fun _ h => (Nat.not_lt_zero _ h).elim⟩
-  · exact (congrArg UInt64.toNat (keep .r15 (by decide))).trans req.base
-  · exact (congrArg UInt64.toNat (keep .r14 (by decide))).trans req.limit
+  · exact (congrArg UInt64.toNat (keep .r15 (by decide))).trans base
+  · exact (congrArg UInt64.toNat (keep .r14 (by decide))).trans limit
   · exact (congrArg UInt64.toNat (keep .rbx (by decide))).trans (Nat.mod_eq_of_lt (fits g))
+
+theorem prologue (req : Request bs w ev ip x) (d : Deep w 248)
+    (g : Installed bs ev.command start code) (hi : ev.command ≤ 43) :
+    ∃ z, Invoke.Steps bs w.env 0x2f0 (route x) 0x337 z 15 ∧ Clearing d x start z 0 := by
+  obtain ⟨z,path,c⟩ := launch_prologue (x := route x) d g hi req.rdx req.sp req.base req.limit req.df
+  exact ⟨z,path,c.sp,c.bp,c.base,c.limit,c.df,c.addr,c.keep12,c.keep13,
+    ⟨c.saved.frame,c.saved.bp,c.saved.base,c.saved.limit⟩,c.zero,c.count,c.di,c.cleared⟩
 
 end FormLang.Stage2.HostPort.Nested
