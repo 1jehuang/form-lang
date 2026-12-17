@@ -660,14 +660,40 @@ zero and the account bank, nonce and guest freshness are preserved.
 The [sequence word](../FormLang/Architecture/ServiceResidentAnswerPrefix.lean)
 changes only at tick 681, modulo 2^64. The reached CPU at `0x11e848`
 contains the [35-byte reply and its 17-byte ticket](../FormLang/Architecture/ServiceResidentAnswerAtWire.lean)
-in live registers and memory. This establishes neither transmission nor
-receipt of the ticket.
+in live registers and memory.
 
 [Answer accounting](../FormLang/Architecture/ServiceResidentAnswerRate.lean)
 adds 681, 687 or 690 instructions per entry. The counted scheduler, gate,
 packet, admission and answer work totals 1,033–13,975 projected instructions
 per batch, plus the existing service bill once. This excludes UART traffic,
 startup and shutdown, and does not bound elapsed time.
+
+### Sending the 35-byte reply
+
+Given startup and an approved nonempty dispatch whose relay reached the
+scheduler CALL, [Dispatch.transmitted](../FormLang/Architecture/ServiceResidentTransmit.lean)
+pairs each issued CPU with its [chronological slot](../FormLang/Architecture/ServiceResidentTransmitIndex.lean),
+not just its owner. This works for repeat owners. Both UART ports come from
+the preceding trace. From `0x11e848` the code sends nonce, sequence, owner,
+tag, value, post-epoch and fuel in order, with little-endian words.
+
+For any status stream, the [first exit](../FormLang/Architecture/ServiceResidentTransmitOutcome.lean)
+reaches ACK setup at `0x11ea31` with all 35 bytes, or the failure epilogue
+at `0x11e77c` with a strict prefix. [Success costs](../FormLang/Architecture/ServiceResidentTransmitLimits.lean)
+`8 × status reads + 209` projected steps (489–280000209); failure costs
+8–280000205. A first-poll error beats ready in 8 steps. A million quiet
+polls on the first byte take 8000003. Neither needs a fairness assumption.
+Every [cut](../FormLang/Architecture/ServiceResidentTransmitReplay.lean) resumes with
+exactly the remaining steps. Replay needs only the statuses already read.
+[Memory, sanitized slots, accounts and the ticket](../FormLang/Architecture/ServiceResidentTransmitSent.lean)
+are preserved throughout. [Controls](../scripts/kernel/Check.lean) cover owners
+0 and 15, resumption, port changes and faults. The following receipt is still
+a device walk, not a proof of ACK execution or physical delivery.
+
+Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
+the same components for `R` successful batches cost between `1522R` and
+`min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
+status cursor. This still excludes other UART work, startup and shutdown.
 
 ### Controller prefix isolation
 

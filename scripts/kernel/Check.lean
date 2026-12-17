@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentTransmitRun
 import FormLang.Architecture.ServiceResidentWitnessImage
 import FormLang.Architecture.ServiceResidentIdle
 import FormLang.Architecture.ServiceResidentWipeCode
@@ -1045,6 +1046,49 @@ private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
 
 #print axioms checkReclaim
 
+-- Fixed 64-bit sequential projection only, not hardware timing or C reachability.
+open Transmit in
+private def checkTransmit (v : FormLang.Backend.X64.XSt) : IO Unit := do
+  let prior : List UInt8 := [0xaa,0xbb]
+  let owner := v.r 5
+  let reply : List UInt8 := [1,2,3,4,5,6,7,8, if owner == 0 then 38 else 0,
+    0,0,0,0,0,0,0,owner.toUInt8,3,255,17,18,19,20,21,22,23,24,33,34,35,36,37,38,39,40]
+  let start := initial v 7 prior
+  let ready : ServicePilotWirePoll.Status := fun i => if i < 7 then 0x22 else 0x20
+  let cut := fun st n (s : Transmit.S) => do
+    let some t := Transmit.run st n s | throw (IO.userError s!"TX stopped from {s.pc} +{n}")
+    pure t
+  let terminal := fun (s : Transmit.S) pc reads count => do
+    require s!"TX terminal {pc}/{count}" (s.pc == pc && s.reads == reads &&
+      s.sent == prior ++ reply.take count && (Transmit.step ready s).isNone)
+    for a in [0x11b400,0x11b408,0x11b800+16*owner,0x11b808+16*owner] do
+      require s!"TX RAM {a}" (s.base.m.mem a == v.m.mem a)
+  terminal (← cut ready 489 start) 0x11ea31 42 35
+  let mid ← cut ready 13 start
+  require "TX resume" (mid.reads == 8 && mid.sent == prior ++ [1])
+  terminal (← cut ready 476 mid) 0x11ea31 42 35
+  terminal (← cut (fun i => if i == 7 then 0 else ready i) 497 start) 0x11ea31 43 35
+  let mut s := start
+  for _ in [0:489] do
+    if s.pc == 0x11e867 then
+      terminal (← cut (fun _ => 0) 7 {s with cx := 1}) 0x11e77c (s.reads+1) (s.reads-7)
+    if s.pc == 0x11e97f then
+      terminal (← cut (fun _ => 0) 7 {s with di := 1}) 0x11e77c (s.reads+1) (s.reads-7)
+    if [0x11e86a,0x11e878,0x11e87c].contains s.pc then
+      let bad := ServiceResidentPacked.store s.base s.pc 0
+      require s!"TX mutation {s.pc}" (Transmit.step ready {s with base := bad}).isNone
+    let t ← cut ready 1 s
+    if t.reads != s.reads then
+      let k := s.reads-7
+      if [0,8,16,19,27,34].contains k then
+        terminal (← cut (fun i => if i == 7+k then 0x22 else ready i) 4 s) 0x11e77c (8+k) k
+    s := t
+  for (r,n) in [(3,4),(12,12)] do
+    let bad ← cut ready n (initial (v.set r 0) 7 prior)
+    require s!"TX port {r}" (Transmit.step ready bad).isNone
+
+#print axioms checkTransmit
+
 -- Synthetic register cuts on loaded text, not a reachability check.
 private def checkAnswer (base : FormLang.Backend.X64.XSt) : IO Unit := do
   let hot := Array.ofFn (fun i : Fin 16 => base.m.mem (0x11e808+8*i.val))
@@ -1062,6 +1106,9 @@ private def checkAnswer (base : FormLang.Backend.X64.XSt) : IO Unit := do
     let first := ServiceResidentPacked.base owner
     let serial := if owner == 0 then 37 else 2^64-1
     let x := ((loaded.set 5 owner).setM 0x11b400 serial).set 8 0
+    let x := ((x.set 3 0x3fd).set 12 0x3f8).setM 0x11b408 0x0807060504030201
+    let x := (x.setM (0x11b800+16*owner) 0x1817161514131211).setM
+      (0x11b808+16*owner) 0x2827262524232221
     let paid := fun ax dx => Gate.S.mk 0x11ea01 (((x.set 0 ax).set 2 dx).set 6 99)
     for (ax,dx,n) in [(0,1,4),(2,0,4),(1,256,6)] do
       let refused ← cut n (paid ax dx)
@@ -1100,6 +1147,7 @@ private def checkAnswer (base : FormLang.Backend.X64.XSt) : IO Unit := do
         let a := 0x11c100+d
         require s!"{label} packed byte {d}" (FormLang.Backend.X64.Scrub.Low.byte s.cpu a ==
           (if first ≤ a && a < first+271 then 0 else 0xa5))
+      if tag == 3 then checkTransmit s.cpu
 
 #print axioms checkAnswer
 
