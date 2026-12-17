@@ -1,0 +1,142 @@
+system
+# Linux x86-64, private anonymous mappings, 4 KiB pages.
+space status 4
+space line 16
+string passText "FORM FAULT PASS"
+const NONE 0
+const RO 1
+const RW 3
+const PAGE 4096
+const SEGV 11
+const ERR 0xfffffffffffff001
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Four syscall arguments plus zero fd and offset for MAP_ANONYMOUS.
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine xor %r8d, %r8d
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+# A successful access always returns normally, even in a forbidden case.
+# Thus a missing fault cannot pass by exiting with the signal number.
+proc trial p writing expected initial
+local pid s r value
+pid = call raw 57 0 0 0 0
+if pid >= ERR goto fail
+if pid == 0 goto child
+s = addr status
+store32 s 0xffffffff
+r = call raw 61 pid s 0 0
+if r != pid goto fail
+r = load32 s
+if r == expected goto ok
+# Only the core-dump flag may differ for a fatal signal.
+if expected != SEGV goto fail
+if r != 139 goto fail
+ok:
+return 0
+child:
+if writing == 0 goto read
+store8 p 91
+if expected != 0 goto childFail
+initial = 91
+read:
+value = load8 p
+if value == initial goto childOk
+childFail:
+call raw 60 1 0 0 0
+goto fail
+childOk:
+call raw 60 0 0 0 0
+fail:
+return 1
+end
+
+proc probe
+local p mid r src dst
+p = call raw 9 0 PAGE NONE 34
+if p >= ERR goto fail
+r = call trial p 0 SEGV 0
+if r != 0 goto fail
+r = call trial p 1 SEGV 0
+if r != 0 goto fail
+r = call raw 11 p PAGE 0 0
+if r != 0 goto fail
+
+p = call raw 9 0 PAGE RO 34
+if p >= ERR goto fail
+r = call trial p 1 SEGV 0
+if r != 0 goto fail
+r = load8 p
+if r != 0 goto fail
+r = call trial p 1 SEGV 0
+if r != 0 goto fail
+r = call trial p 0 0 0
+if r != 0 goto fail
+r = call raw 11 p PAGE 0 0
+if r != 0 goto fail
+
+# Fresh read and first-store faults must resume. Child writes stay private.
+p = call raw 9 0 12288 RW 34
+if p >= ERR goto fail
+mid = p + PAGE
+r = call trial mid 0 0 0
+if r != 0 goto fail
+r = call trial mid 1 0 0
+if r != 0 goto fail
+r = load8 mid
+if r != 0 goto fail
+store8 mid 42
+r = call raw 10 mid PAGE RO 0
+if r != 0 goto fail
+r = call trial mid 1 SEGV 42
+if r != 0 goto fail
+r = call raw 10 mid PAGE NONE 0
+if r != 0 goto fail
+r = call trial mid 0 SEGV 42
+if r != 0 goto fail
+r = call trial mid 1 SEGV 42
+if r != 0 goto fail
+r = call raw 10 mid PAGE RW 0
+if r != 0 goto fail
+r = call trial mid 0 0 42
+if r != 0 goto fail
+r = call trial mid 1 0 42
+if r != 0 goto fail
+r = call raw 11 mid PAGE 0 0
+if r != 0 goto fail
+r = call trial mid 0 SEGV 42
+if r != 0 goto fail
+r = call trial p 1 0 0
+if r != 0 goto fail
+p = p + 8192
+r = call trial p 1 0 0
+if r != 0 goto fail
+
+src = addr passText
+dst = addr line
+r = load64 src
+store64 dst r
+r = load64 src 8
+store64 dst r 8
+store8 dst 10 15
+r = call raw 1 1 dst 16 0
+if r != 16 goto fail
+return 0
+fail:
+return 1
+end
