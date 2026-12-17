@@ -1,0 +1,237 @@
+system
+const ELF_PAGE_MASK 0xfffffffffffff000
+const ELF_SPAN 0x40000000
+const ELF_LD 0x600000000000
+
+# File span already checked. Require exactly one terminating NUL.
+proc elfPath ptr count
+local ch
+if count < 2 goto bad
+if count > 4096 goto bad
+ch = load8 ptr
+if ch != 47 goto bad
+scan:
+ptr = ptr + 1
+count = count - 1
+ch = load8 ptr
+if count == 1 goto last
+if ch == 0 goto bad
+goto scan
+last:
+if ch != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Immutable kernel image. Map only after validating the entire object's table.
+# The caller discards the address space and context on any failure.
+proc elfObject path ctx loader
+local img size kind tmp bias ceiling entry off num tableBytes tableEnd
+local hdr idx tag flags pos va files mem align mask limit interp declared
+local first high finish phaddr runnable phase ok src page prefix prot tail
+img = call imageFile path
+size = call imageSize path
+if img == 0 goto bad
+if size < 64 goto bad
+tmp = img + size
+if tmp < img goto bad
+tmp = load64 img
+if tmp == 0x00010102464c457f goto abi
+if tmp != 0x03010102464c457f goto bad
+abi:
+tmp = load8 img 8
+if tmp != 0 goto bad
+tmp = load16 img 18
+if tmp != 62 goto bad
+tmp = load32 img 20
+if tmp != 1 goto bad
+tmp = load32 img 48
+if tmp != 0 goto bad
+tmp = load16 img 52
+if tmp != 64 goto bad
+tmp = load16 img 54
+if tmp != 56 goto bad
+num = load16 img 56
+if num == 0 goto bad
+if num > 1024 goto bad
+off = load64 img 32
+if off < 64 goto bad
+if off > size goto bad
+tableBytes = num * 56
+tmp = size - off
+if tableBytes > tmp goto bad
+tableEnd = off + tableBytes
+kind = load16 img 16
+bias = 0
+ceiling = 0xfffff000
+if loader != 0 goto dynamicLinker
+if kind == 2 goto placement
+if kind != 3 goto bad
+bias = 0x40000000
+goto placement
+dynamicLinker:
+if kind != 3 goto bad
+bias = ELF_LD
+ceiling = bias + ELF_SPAN
+placement:
+limit = ceiling - bias
+entry = load64 img 24
+if entry >= limit goto bad
+entry = entry + bias
+interp = 0
+declared = 0
+phaddr = 0
+runnable = 0
+phase = 0
+pass:
+first = 0
+high = 0
+idx = 0
+hdr = img + off
+walk:
+if idx == num goto done
+tag = load32 hdr
+if tag == 0 goto advance
+pos = load64 hdr 8
+files = load64 hdr 32
+if pos > size goto bad
+tmp = size - pos
+if files > tmp goto bad
+va = load64 hdr 16
+mem = load64 hdr 40
+tmp = va + mem
+if tmp < va goto bad
+if tag == 1 goto segment
+if phase != 0 goto advance
+if tag == 3 goto interpreter
+if tag != 6 goto advance
+# PT_PHDR must describe the actual mapped program header table.
+if declared != 0 goto bad
+if pos != off goto bad
+if files != tableBytes goto bad
+if mem != tableBytes goto bad
+if va >= limit goto bad
+declared = va + bias
+if declared == 0 goto bad
+goto advance
+interpreter:
+if loader != 0 goto bad
+if interp != 0 goto bad
+interp = img + pos
+ok = call elfPath interp files
+if ok != 1 goto bad
+goto advance
+segment:
+if files > mem goto bad
+if va >= limit goto bad
+tmp = limit - va
+if mem > tmp goto bad
+va = va + bias
+if va < 0x400000 goto bad
+flags = load32 hdr 4
+tmp = flags & 3
+if tmp == 3 goto bad
+align = load64 hdr 48
+mask = align - 1
+tmp = align & mask
+if tmp != 0 goto bad
+mask = mask | 4095
+tmp = va ^ pos
+tmp = tmp & mask
+if tmp != 0 goto bad
+if mem == 0 goto advance
+# Sorted logical ranges may share rounded pages. Never overwrite earlier bytes.
+if va < high goto bad
+page = va & ELF_PAGE_MASK
+if first != 0 goto span
+first = page
+span:
+finish = va + mem
+tmp = finish - first
+if tmp > ELF_SPAN goto bad
+if phase != 0 goto populate
+tmp = flags & 1
+if tmp == 0 goto headers
+if entry < va goto headers
+tmp = va + files
+if entry >= tmp goto headers
+runnable = 1
+headers:
+tmp = flags & 4
+if tmp == 0 goto record
+if pos > off goto record
+tmp = pos + files
+if tmp < tableEnd goto record
+if phaddr != 0 goto record
+tmp = off - pos
+phaddr = va + tmp
+goto record
+populate:
+prot = flags & 2
+tmp = flags & 1
+tmp = tmp << 2
+prot = prot | tmp
+tmp = flags & 4
+tmp = tmp >> 2
+prot = prot | tmp
+tmp = finish - page
+ok = call vmMap page tmp prot 2
+if ok != 1 goto bad
+if files == 0 goto bss
+if page >= high goto copyPrefix
+page = high
+copyPrefix:
+prefix = va - page
+src = pos - prefix
+src = img + src
+tmp = files + prefix
+ok = call vmCopy page src tmp
+if ok != 1 goto bad
+bss:
+if mem == files goto record
+tail = va + files
+tmp = mem - files
+ok = call vmZero tail tmp
+if ok != 1 goto bad
+record:
+high = finish
+advance:
+hdr = hdr + 56
+idx = idx + 1
+goto walk
+done:
+if phase != 0 goto publish
+if runnable == 0 goto bad
+if phaddr == 0 goto bad
+if declared == 0 goto validated
+if declared != phaddr goto bad
+validated:
+phase = 1
+goto pass
+publish:
+store64 ctx entry
+if loader != 0 goto linked
+store64 ctx phaddr 8
+store64 ctx num 16
+store64 ctx entry 24
+store64 ctx 0 32
+high = high + 4095
+high = high & ELF_PAGE_MASK
+store64 ctx high 40
+if interp == 0 goto success
+ok = call elfObject interp ctx 1
+return ok
+linked:
+store64 ctx bias 32
+success:
+return 1
+bad:
+return 0
+end
+
+proc loadExec path ctx
+local result
+result = call elfObject path ctx 0
+return result
+end
