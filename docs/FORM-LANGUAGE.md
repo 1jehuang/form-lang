@@ -27,6 +27,39 @@ The same sum in [Sys prefix notation](FORM-COMPILER.md#checked-sys) is
 [double.form](../examples/double.form). Put declarations after the program,
 one per line. Indent continuations. `#` starts a comment.
 
+## System procedures and byte offsets
+
+For x86-64 assembly, save these two siblings as `Packet.form` and `Read.form`:
+
+```text
+layout Packet where tag : 1; value : 8; flags : 2
+```
+
+```text
+import Packet
+system
+proc readValue p
+local x
+x = load64 p Packet_value
+return x
+end
+```
+
+Run `./form --assembly Read.form Read.s`. Unlike register word addresses,
+these offsets count bytes. `store64 p x Packet_value` writes the same slot.
+A `const` can also name an offset. A layout gives both checked numeral
+terms and system constants: `Packet_tag`, `Packet_value`, `Packet_flags`
+are 0, 8, 16 and `Packet_size` is 24. Each field aligns to its width
+(1, 2, 4 or 8), the total to the widest field. Use 1–64 distinct fields,
+reserving `size`. [Frame.form](../scripts/kernel/Frame.form) checks offsets
+against expected numbers, not that a pointer actually addresses such a frame.
+
+Pass up to six arguments (`x = call readValue p`). Declare locals before
+statements, with at most 120 slots including arguments. Labels are local to
+a procedure. Every path from entry to a local read must assign it first:
+`if p == 0 goto done` before the load and `done:` before the return would
+fail. So would replacing the load with `x = x + 1`. Arguments start assigned.
+
 ## Four-lane integer SIMD
 
 Declare vectors just after registers. Each operation acts on four unsigned
@@ -72,9 +105,65 @@ normalizes by capture-avoiding substitution. The fragment has no axioms, implici
 eta conversion or proof irrelevance. Terms and proofs are erased.
 
 Start a sibling module with `import Equality` to use [Equality.form](../FormLang/Equality.form).
-Imports contain only other imports, explicit definitions and term proofs.
+Libraries may import siblings and use declarations that expand to definitions
+and term proofs, but cannot supply program statements.
 Each is read once per closure. Cycles, forward references and duplicate names
 fail. Run `./form --check FormLang/Core.form` for a client.
+
+### Explicit scripts
+
+```text
+theorem pass (P Q : Prop) (f : P -> Q) : P -> Q := by
+  intro (h : P); have a : P := h; apply f; exact a
+```
+
+An outer `:= by` builds a term. Use typed `intro`, `have` or `let`
+(`let a : P := h`), and `apply f` to supply the remaining proof as the
+last argument of `f`. Finish with `exact` and a term. Local assertions
+expand to typed lambda applications, not definitional substitutions.
+`theorem keepLast (P : Prop) (h : P) : P := by assumption` uses the final
+header binder with matching atomic goal, not a search. No `rfl` or inferred
+intro types. These declarations are checked but add no runtime instructions.
+
+### Structures and inductive propositions
+
+```text
+structure Lease (P : Prop) (Q : Prop) : Prop where
+  access : P; paid : Q
+def State : Type := Prop
+inductive Reach : State -> Prop where
+  | pure (P : State) (x : P) : Reach P
+  | bind (P : State) (x : Reach P) : Reach P
+theorem start (P Q : Prop) (h : Lease P Q) : Reach Q :=
+  Reach_pure Q (Lease_paid P Q h)
+```
+
+Both expand to functions, not runtime storage. `Lease_mk P Q p q` builds
+a pair. Structures allow up to 16 parameters and 1–16 fields. Types use
+application, parentheses and arrows. Later types may use earlier parameters,
+never fields. The result is `Prop` or `Type1` through `Type9` (not bare
+`Type`), with a selector returning into `Prop` or the preceding universe.
+
+An inductive ends in `Prop`, not `Type`. Give up to 26 index types (names
+or `Type`) and 1–26 cases. Binder domains are flat applications. Recursive
+occurrences must head a fully applied domain with one atom per index.
+Later types and indices cannot use recursive evidence. To consume `r : Reach P`,
+apply `r` to a proposition-valued motive and one handler per case in order.
+The `bind` handler receives the induction hypothesis instead of `x`.
+
+### Porting explicit terms
+
+`./form --port Keep.lean Keep.form` translates a standalone file of explicit
+`def` and `theorem` declarations and checks the result as Form. Start each
+at column zero and indent continuations. For example:
+
+```text
+theorem keep (P : Prop) (h : P) : P := by exact h
+```
+
+`by exact h` becomes `h`. Use explicit binders, applications, `forall`,
+arrows and `fun`. This is not Lean elaboration: imports, axioms, implicit
+binders and even `by assumption` are outside the port subset.
 
 ### Emitted instructions
 
