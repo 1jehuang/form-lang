@@ -1323,6 +1323,50 @@ private def checkRepeat (y v : Enroll.S) : IO Unit := do
 
 #print axioms checkRepeat
 
+-- Synthetic continuation only. Fork the reached reader, not the writer or the ACK.
+open ServicePilotWirePoll (Status) in
+private def checkRoundtrip (origin cpu : FormLang.Backend.X64.XSt) (ready data : Status)
+    (reads rx : Nat) (sent : List UInt8) : IO Unit := do
+  let count := cpu.m.mem 0x11b400
+  let out := sent ++ Notify.payload count
+  let retained := fun (s : Enroll.S) => s.base.m.mem 0x11b400 == count &&
+    (List.range 32).all fun i => s.base.m.mem (0x11b800+8*i) == cpu.m.mem (0x11b800+8*i)
+  let tape := fun (tail : List UInt8) (i : Nat) =>
+    if i < rx then data i else tail[i-rx]?.getD 0xff
+  let stop := Renew.drive origin false ready (tape [0,0]) (fun _ => none)
+  let b := Notify.entry cpu reads rx sent
+  let bad := {b with base := ServiceResidentPacked.store b.base b.pc 0xff}
+  require "roundtrip NEXT fetch" (stop 1 (.send bad)).isNone
+  let some (.shared (.wire (.post (.active t)))) := stop 173 (.send b)
+    | throw (IO.userError "roundtrip NEXT")
+  require "roundtrip reader" (t.pc == 0x11e428 && t.reads == reads+12 && t.rx == rx &&
+    t.sent == out && t.r15 == 0x8001 && retained t)
+  let start := Notify.post (.active t)
+  let some (.shared (.wire (.post (.active pre)))) := stop 216 start
+    | throw (IO.userError "roundtrip DONE")
+  require "roundtrip before RET" (pre.pc == 0x11e47a && pre.sp == 0x11b018)
+  let some (.shared (.wire (.post (.scrub r w)))) := stop 1 (Notify.post (.active pre))
+    | throw (IO.userError "roundtrip RET")
+  require "roundtrip STOP" (r.pc == 0x1003da && w.pc == r.pc && r.sp == 0x11b020 &&
+    r.ax == 1 && r.reads == reads+26 && r.rx == rx+2 && retained r &&
+    r.sent == out ++ FormLang.Sys.KResident.done count)
+  let refill := Refill.drive origin false ready (tape [1,128,0,0,1,0,0x73]) (fun _ => none)
+  let some (.read (.active q)) := refill 36 (Refill.latch start)
+    | throw (IO.userError "roundtrip permission")
+  require "roundtrip enabled" (q.pc == 0x11e4c0 && q.bp == t.r15 && q.rx == rx+2 &&
+    q.reads == reads+14 && q.sent == out)
+  let some (.read (.active u)) := refill 204 (.read (.active q))
+    | throw (IO.userError "roundtrip packet")
+  let byte := Prime.image u.base.m.mem
+  let last := ServiceResidentPacked.base 15
+  require "roundtrip CALL" (u.pc == 0x11ec40 && u.sp == 0x11af88 &&
+    u.base.m.mem u.sp == 0x11e550 && u.di == 16 && u.si == 64 && u.bp == t.r15 &&
+    u.reads == reads+19 && u.rx == rx+7 && u.sent == out && retained u &&
+    byte 0x11c100 == 1 && u.base.m.mem 0x600400 == 1 && u.base.m.mem 0x6005e0 == 1 &&
+    byte last == 1 && byte (last+1) == 1 && byte (last+2) == 0 && byte (last+3) == 0x73)
+
+#print axioms checkRoundtrip
+
 -- Fixed two-owner projection. Continue the accepted machine, including its live stack.
 open ServicePilotWirePoll (Status) in
 private def checkCirculate (origin : FormLang.Backend.X64.XSt) (v : Enroll.S)
@@ -1359,6 +1403,7 @@ private def checkCirculate (origin : FormLang.Backend.X64.XSt) (v : Enroll.S)
   let some (.caller next) := Advance.run 286 (Advance.start done)
     | throw (IO.userError "circulate miss")
   require "circulate NEXT" (next.pc == 0x11eb26 && next.cpu.zf && stable next.cpu)
+  checkRoundtrip origin next.cpu ready data done.reads done.rx done.sent
   let wrong := fun i => if i == e.rx+16 then data i ^^^ 1 else data i
   let some (.fault reads rx sent f) := wire wrong (489+278)
     | throw (IO.userError "circulate wrong ACK")
