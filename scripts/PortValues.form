@@ -1,0 +1,563 @@
+system
+# Selected ASCII declarations only. Buffered emission, no proof oracle.
+# 128 KiB source, 4096 declarations, 60-byte names, unary counts <= 4096.
+space input 131080
+space cursor 8
+space symbols 262144
+space output 16777216
+space used 8
+machine .text
+machine .globl _start
+machine _start:
+machine cmpq $1, (%rsp)
+machine jne reject
+machine call generate
+machine xor %edi, %edi
+machine jmp quit
+machine reject:
+machine mov $1, %edi
+machine quit:
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine fk_0_fail:
+machine jmp reject
+machine fk_3_transfer:
+machine mov %rdi, %rax
+machine syscall
+machine ret
+
+proc putByte c
+local p n q
+p = addr used
+n = load64 p
+if n >= 16777215 goto bad
+q = addr output
+q = q + n
+store8 q c
+n = n + 1
+store64 p n
+return 0
+bad:
+call fail
+return 0
+end
+
+proc put p
+local c
+loop:
+c = load8 p
+if c == 0 goto done
+call putByte c
+p = p + 1
+goto loop
+done:
+return 0
+end
+
+proc skip
+local a p c
+a = addr cursor
+p = load64 a
+loop:
+c = load8 p
+if c == 32 goto step
+if c == 9 goto step
+if c == 10 goto step
+if c == 13 goto step
+store64 a p
+return p
+step:
+p = p + 1
+goto loop
+end
+
+proc ident c
+if c == 95 goto yes
+if c < 48 goto no
+if c <= 57 goto yes
+c = c | 32
+if c < 97 goto no
+if c > 122 goto no
+yes:
+return 1
+no:
+return 0
+end
+
+# Match literal tokens without consuming prefixes of identifiers.
+proc take s
+local p c d a last
+p = call skip
+last = 0
+loop:
+c = load8 s
+d = load8 p
+if c == 0 goto boundary
+if c != d goto no
+last = c
+s = s + 1
+p = p + 1
+goto loop
+boundary:
+c = call ident last
+if c == 0 goto ok
+c = call ident d
+if c != 0 goto no
+ok:
+a = addr cursor
+store64 a p
+return 1
+no:
+return 0
+end
+
+proc need s
+local ok
+ok = call take s
+if ok == 0 goto bad
+return 0
+bad:
+call fail
+return 0
+end
+
+# Entries contain width (0 for theorem), then a NUL terminated name.
+proc symbol limit fresh
+local p n c ok r i q a
+p = call skip
+c = load8 p
+if c < 65 goto bad
+n = 0
+scan:
+q = p + n
+c = load8 q
+ok = call ident c
+if ok == 0 goto lookup
+n = n + 1
+if n > 60 goto bad
+goto scan
+lookup:
+if n == 0 goto bad
+if n != 1 goto start
+c = load8 p
+if c == 95 goto bad
+start:
+a = addr cursor
+store64 a q
+r = addr symbols
+find:
+if r == limit goto missing
+i = 0
+compare:
+q = r + i
+c = load8 q 1
+if i == n goto match
+q = p + i
+ok = load8 q
+if ok != c goto next
+i = i + 1
+goto compare
+match:
+if c != 0 goto next
+if fresh != 0 goto bad
+c = load8 r
+if c == 0 goto bad
+return r
+next:
+r = r + 64
+goto find
+missing:
+if fresh == 0 goto bad
+copy:
+n = n - 1
+q = p + n
+c = load8 q
+q = r + n
+store8 q c 1
+if n != 0 goto copy
+return r
+bad:
+call fail
+return 0
+end
+
+proc nameV r
+call putByte 86
+call putByte 95
+r = r + 1
+call put r
+return 0
+end
+
+proc number cap
+local p base c x begin a bound
+p = call skip
+base = 10
+c = load8 p
+if c != 48 goto start
+c = load8 p 1
+if c != 120 goto start
+base = 16
+p = p + 2
+start:
+begin = p
+x = 0
+loop:
+c = load8 p
+if c < 48 goto done
+if c <= 57 goto decimal
+c = c | 32
+if c < 97 goto done
+if c > 102 goto done
+c = c - 87
+goto digit
+decimal:
+c = c - 48
+digit:
+if c >= base goto bad
+bound = cap - c
+bound = bound / base
+if x > bound goto bad
+x = x * base
+x = x + c
+p = p + 1
+goto loop
+done:
+if p == begin goto bad
+a = addr cursor
+store64 a p
+return x
+bad:
+call fail
+return 0
+end
+
+string consV "c (fun (B : Type) (z : B -> B) (o : B -> B) (e : B) => "
+string zeroV "z ("
+string pairV "pairV B "
+string zArg "z "
+string oArg "o "
+string pairDef "def pairV : forall (B : Type), (B -> B) -> (B -> B) -> B -> B := fun (B : Type) (f : B -> B) (g : B -> B) (x : B) => f (g x)"
+string oneV "o ("
+string listV "(fun (X : Type1) (c : WV -> X -> X) (x : X) => "
+string tailV ") ("
+proc closeV n
+loop:
+if n == 0 goto done
+call putByte 41
+n = n - 1
+goto loop
+done:
+return 0
+end
+
+# Least significant bit outermost. Zero has no bits.
+proc wordV x
+local n s bit
+s = addr consV
+call put s
+n = 0
+loop:
+if x == 0 goto done
+# Pair adjacent bits to stay within the native parser depth for u64.
+if x < 2 goto single
+s = addr pairV
+call put s
+bit = x & 1
+s = addr zArg
+if bit == 0 goto first
+s = addr oArg
+first:
+call put s
+x = x >> 1
+single:
+bit = x & 1
+s = addr zeroV
+if bit == 0 goto emit
+s = addr oneV
+emit:
+call put s
+n = n + 1
+x = x >> 1
+goto loop
+done:
+call putByte 101
+call closeV n
+s = addr tailV
+call put s
+return 0
+end
+
+string leftV "["
+string rightV "]"
+string commaV ","
+string utfV ".toUTF8.toList.length"
+proc sequence width
+local s n p x a ok cap
+s = addr listV
+call put s
+n = 1
+if width == 0 goto ascii
+cap = 18446744073709551615
+if width != 8 goto begin
+cap = 255
+begin:
+s = addr leftV
+call need s
+item:
+s = addr rightV
+ok = call take s
+if ok != 0 goto done
+x = call number cap
+call wordV x
+n = n + 1
+s = addr commaV
+ok = call take s
+if ok != 0 goto item
+s = addr rightV
+call need s
+goto done
+ascii:
+p = call skip
+x = load8 p
+if x != 34 goto bad
+byte:
+p = p + 1
+x = load8 p
+if x == 34 goto suffix
+if x < 32 goto bad
+if x > 126 goto bad
+if x != 92 goto emit
+p = p + 1
+x = load8 p
+if x != 110 goto bad
+x = 10
+emit:
+call wordV x
+n = n + 1
+goto byte
+suffix:
+p = p + 1
+a = addr cursor
+store64 a p
+s = addr utfV
+call need s
+done:
+call putByte 120
+call closeV n
+return 0
+bad:
+call fail
+return 0
+end
+string header1 "def WV : Type1 := forall (B : Type), (B -> B) -> (B -> B) -> B -> B"
+string header2 "def SeqV : Type2 := forall (X : Type1), (WV -> X -> X) -> X -> X"
+string header3 "def CountV : Type2 := forall (X : Type1), (X -> X) -> X -> X"
+string header4 "def sizeV : SeqV -> CountV := fun (s : SeqV) (X : Type1) (f : X -> X) (x : X) => s X (fun (w : WV) (a : X) => f a) x"
+string priv "private"
+string defK "def"
+string thmK "theorem"
+string colonK ":"
+string assignK ":="
+string domainK "List"
+string byteK "UInt8"
+string natK "Nat"
+string wideK "UInt64"
+string lengthK ".length"
+string equalK "="
+string reflK "rfl"
+string byK "by"
+string decideK "decide"
+string kernelK "+kernel"
+string defOut "def "
+string declOut " : SeqV := "
+string theoremOut "theorem "
+string eqSeq " : forall (P : SeqV -> Prop), P ("
+string eqCount " : forall (P : CountV -> Prop), P ("
+string sizeOut "sizeV "
+string rhsOut ") -> P "
+string unaryOut "(fun (X : Type1) (f : X -> X) (x : X) => "
+string succOut "f ("
+string proofSeq " := fun (P : SeqV -> Prop) (h : P ("
+string proofCount " := fun (P : CountV -> Prop) (h : P ("
+string proofEnd ")) => h"
+
+proc declaration slot
+local s ok defn width r ref p c length count a start stop
+s = addr priv
+call take s
+s = addr defK
+defn = call take s
+if defn != 0 goto named
+s = addr thmK
+call need s
+named:
+r = call symbol slot 1
+s = addr colonK
+call need s
+if defn == 0 goto theoremV
+s = addr domainK
+call need s
+width = 8
+s = addr byteK
+ok = call take s
+if ok != 0 goto domain
+width = 64
+s = addr wideK
+ok = call take s
+if ok != 0 goto domain
+s = addr natK
+call need s
+domain:
+store8 r width
+s = addr assignK
+call need s
+s = addr defOut
+call put s
+call nameV r
+s = addr declOut
+call put s
+call sequence width
+goto done
+theoremV:
+s = addr theoremOut
+call put s
+call nameV r
+p = call skip
+c = load8 p
+ref = 0
+length = 1
+width = 0
+if c == 34 goto predicate
+ref = call symbol slot 0
+width = load8 ref
+s = addr lengthK
+length = call take s
+predicate:
+s = addr eqCount
+if length != 0 goto lhs
+s = addr eqSeq
+lhs:
+call put s
+a = addr used
+start = load64 a
+if length == 0 goto reference
+s = addr sizeOut
+call put s
+if width != 0 goto reference
+call sequence 0
+goto rhs
+reference:
+call nameV ref
+rhs:
+stop = load64 a
+s = addr equalK
+call need s
+s = addr rhsOut
+call put s
+if length == 0 goto literal
+count = call number 4096
+s = addr unaryOut
+call put s
+c = count
+s = addr succOut
+loop:
+if c == 0 goto base
+call put s
+c = c - 1
+goto loop
+base:
+call putByte 120
+count = count + 1
+call closeV count
+s = addr proofCount
+goto proof
+literal:
+call sequence width
+s = addr proofSeq
+proof:
+call put s
+# Repeat only the LHS in the identity proof. Conversion checks the RHS.
+p = addr output
+copy:
+c = p + start
+c = load8 c
+call putByte c
+start = start + 1
+if start < stop goto copy
+s = addr proofEnd
+call put s
+s = addr assignK
+call need s
+s = addr reflK
+ok = call take s
+if ok != 0 goto done
+s = addr byK
+call need s
+s = addr decideK
+call need s
+s = addr kernelK
+call take s
+done:
+call putByte 10
+return 0
+end
+
+proc generate
+local p n d limit a s slot c
+p = addr input
+n = 131073
+readMore:
+d = call transfer 0 p n
+if d == 18446744073709551612 goto readMore
+if d >= n goto bad
+if d == 0 goto parse
+p = p + d
+n = n - d
+goto readMore
+parse:
+limit = p
+a = addr cursor
+p = addr input
+store64 a p
+s = addr header1
+call put s
+call putByte 10
+s = addr header2
+call put s
+call putByte 10
+s = addr header3
+call put s
+call putByte 10
+s = addr header4
+call put s
+call putByte 10
+s = addr pairDef
+call put s
+call putByte 10
+slot = addr symbols
+n = 4096
+next:
+if n == 0 goto bad
+call declaration slot
+slot = slot + 64
+n = n - 1
+p = call skip
+if p != limit goto next
+p = addr output
+a = addr used
+n = load64 a
+writeMore:
+d = call transfer 1 p n
+if d == 18446744073709551612 goto writeMore
+if d == 0 goto bad
+if d > n goto bad
+n = n - d
+p = p + d
+if n != 0 goto writeMore
+return 0
+bad:
+call fail
+return 0
+end
