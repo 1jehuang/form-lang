@@ -108,6 +108,46 @@ form_leaf Reset
 form_leaf Dispatch
 form_leaf Invoke --return 4,5
 form_leaf Ready --base 6291456 --return 20
+
+# Port only the uniquely selected closed Stmt witness for each migrated
+# routine, never its theorem proof. Reattach the independent Form row claim
+# and require the whole object to agree with BOTH production and Lean.
+mkdir "$d/ported"
+cp FormLang/*.form "$d/ported/"
+./form --assembly scripts/PortCode.form "$d/port.s" >"$d/port.log"
+as --64 -o "$d/port.o" "$d/port.s"
+ld -z noexecstack -o "$d/port" "$d/port.o"
+port_leaf() {
+  local src=$1 fn=$2 stem=$3 name=${3,,}
+  shift 3
+  {
+    if [[ $fn == schedule ]]; then
+      awk '/^def CUR : Nat := [0-9]+$/ {print "const CUR " $6; n++}
+           END {if (n != 1) exit 1}' FormLang/Sys/Kernel.lean || return 1
+    fi
+    awk -v fn="$fn" '
+      /^private def setup : Stmt :=$/ {n++; on=1}
+      on {print}
+      /^private theorem code : gen .* := rfl$/ && $6 == fn && on {on=0; m++}
+      END {if (n != 1 || m != 1 || on) exit 1}' "FormLang/Sys/$src.lean"
+  } >"$d/$name.stmt"
+  {
+    echo 'import ImageWords'
+    "$d/port" <"$d/$name.stmt"
+    sed -n '/^def /,$p' "FormLang/Kernel$stem.form"
+  } >"$d/ported/$stem.form"
+  ./form --object "form_$name" "$@" --reference "$d/$name.o" \
+    "$d/ported/$stem.form" "$d/ported/$name.o" >"$d/$name.port.log" || {
+    tail -10 "$d/$name.port.log"; return 1;
+  }
+  cmp "$d/reference/$name.o" "$d/ported/$name.o"
+}
+port_leaf KScrub scrub Reset
+port_leaf KReady schedule Ready --base 6291456 --return 20
+# A truncated or unsupported block must never emit a partial program.
+if { cat "$d/reset.stmt"; echo '.unexpected'; } | "$d/port" >"$d/invalid"; then exit 1; fi
+[[ ! -s $d/invalid ]]
+echo 'PASS: selected scrub and ready witnesses ported to independently checked, byte-identical ELF objects'
 (
   cd "$d"
   cp "$src/fixture.inc" "$src/console.inc" .

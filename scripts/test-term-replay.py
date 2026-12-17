@@ -199,6 +199,79 @@ def emitted(path, output):
     return data, f'ok {len(names)} {proofs}', names
 
 
+def migrated(work):
+    """Select real closed declarations; do not silently discard unsupported fields."""
+    tool = work/'values'
+    for cmd in ([FORM, '--assembly', native.ROOT/'scripts/PortValues.form', work/'values.s'],
+                ['as', '--64', '-o', work/'values.o', work/'values.s'],
+                ['ld', '-z', 'noexecstack', '-o', tool, work/'values.o']):
+        subprocess.run(cmd, cwd=native.ROOT, check=True, stdout=subprocess.DEVNULL, timeout=30)
+
+    def select(file, *names):
+        source = (LIBRARY/f'{file}.lean').read_text()
+        parts = []
+        for name in names:
+            chunks = re.findall(rf'^(?:private )?(?:def|theorem) {name} [^\n]*(?:\n[ \t]+[^\n]*)*',
+                                source, re.MULTILINE)
+            if len(chunks) != 1:
+                raise ValueError((file, name, len(chunks)))
+            parts.append(chunks[0] + '\n')
+        return ''.join(parts)
+
+    def arch(file, *names):
+        return select('Architecture/Service'+file, *names)
+
+    selections = {
+        'Admission': arch('ResidentPrimeDefs', 'callBytes') + arch('ResidentScrubCore', 'scalar')
+                     + arch('PilotEarlyPath', 'pushL') + arch('ResidentAbortHeaderShape', 'greeting_length'),
+        'Setup': select('Backend/X64SetupCheck', 'expected', 'expected_length'),
+        'Greeting': arch('ResidentHelloDefs', 'bytes') + arch('ResidentHelloByte', 'length'),
+        'Abort': arch('PilotFailureTail', 'failureBytes', 'length'),
+        'Launcher': 'namespace LinuxPort\n' + select('Stage2/LinuxPortBytes', 'dispatchWords', 'systemWords')
+                    + 'end LinuxPort\n' + select('Stage2/LinuxSeedHeader', 'launcher', 'launcher_length'),
+    }
+
+    def emit(source, status=0):
+        r = subprocess.run([tool], input=source.encode(), capture_output=True, timeout=15)
+        if r.returncode != status or bool(r.stdout) != (status == 0):
+            raise AssertionError((source[:80], r.returncode, r.stdout[:100]))
+        return r.stdout
+
+    # Extra controls are not counted as ports from existing Lean sources.
+    extra = ('namespace Other\ndef words : List UInt8 := [0xe8, 134]\nend Other\n'
+             'def octets : List UInt8 := Other.words ++ [221, 1, 0]\n'
+             'theorem exact_bytes : octets = [232,134,221,1,0] := rfl\n')
+    for bad in [extra.replace('Other.words', 'words'), extra.replace('Other.words', 'Foreign.words'),
+                extra.replace('end Other', 'end X'), extra.replace('221, 1', '256, 1'),
+                extra.replace('octets : List UInt8', 'octets : List Nat'), extra+'unrecognized',
+                extra+'\0', 'def huge : List Nat := [18446744073709551616]',
+                'theorem claim : missing.length = 7 := by decide']:
+        emit(bad, 1)
+    for i, false in enumerate([extra.replace('232,134', '231,134'),
+                               selections['Launcher'].replace('= 78 :=', '= 77 :='),
+                               selections['Abort'].replace('= 15 :=', '= 14 :=')]):
+        path = work/f'Invalid{i}.form'
+        path.write_bytes(emit(false))
+        r = subprocess.run([FORM, '--check', path], capture_output=True, cwd=native.ROOT, timeout=30)
+        if r.returncode != 1 or b'failed type checking' not in r.stderr:
+            raise AssertionError((path, r.returncode, r.stderr))
+    n = 0
+    for name, source in selections.items():
+        path = work/f'Port{name}.form'
+        out = emit(source)
+        expected = re.findall(r'^(?:private )?(?:def|theorem) (\w+) ', source, re.MULTILINE)
+        if re.findall(rb'^(?:def|theorem) [QV]_(\w+) ', out, re.MULTILINE) != [s.encode() for s in expected]:
+            raise AssertionError((name, expected))
+        path.write_bytes(out)
+        n += len(expected)
+        yield path
+    path = work/'PortControl.form'
+    path.write_bytes(emit(extra))
+    yield path
+    print(f'PASS: translated {n} selected Lean declarations in {len(selections)} closed groups; '
+          '9 malformed inputs and 3 false equations rejected')
+
+
 def hosted(work, modules):
     importers = [p for p in sorted(SYSTEM.glob('*.form'))
                  if re.search(rb'(?m)^[ \t]*import[ \t]+Frame[ \t]*(?:#.*)?\r?$',
@@ -206,7 +279,7 @@ def hosted(work, modules):
     if not importers:
         raise ValueError('missing system Frame importers')
     roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
-             native.ROOT/'examples/conversion.form', SYSTEM/'Frame.form', *importers]
+             native.ROOT/'examples/conversion.form', SYSTEM/'Frame.form', *importers, *migrated(work)]
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         results = [emitted(path, Path(tmp)/f'raw{i}') for i, path in enumerate(roots)]
     eq = modules['Equality'].terms

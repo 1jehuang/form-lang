@@ -1,8 +1,8 @@
 system
 # Selected ASCII declarations only. Buffered emission, no proof oracle.
 # 128 KiB source, 4096 declarations, 60-byte names, unary counts <= 4096.
-# Select dispatchWords/systemWords inside namespace LinuxPort ... end LinuxPort.
-# Outside that block references require LinuxPort. Names remain globally unique.
+# At most one namespace of definitions. References to its members from
+# outside must be qualified. Simple names remain globally unique.
 # Width tags: theorem 0, Nat 1 (bounded u64), UInt8 8, UInt64 64.
 space input 131080
 space cursor 8
@@ -185,7 +185,7 @@ call fail
 return 0
 end
 
-# Byte 62 records membership in the explicit LinuxPort block.
+# Byte 62 records membership in the selected namespace.
 proc nameV r
 local scope
 scope = load8 r 62
@@ -306,7 +306,43 @@ string commaV ","
 string utfV ".toUTF8.toList"
 string dataV ".toUTF8.data.toList"
 string plusV "++"
-string prefixV "LinuxPort."
+# A NUL-terminated name and its dotted prefix occupy separate halves.
+space prefixV 128
+proc readScope
+local p name n c a dst
+name = addr prefixV
+c = load8 name
+if c != 0 goto bad
+p = call skip
+c = load8 p
+if c < 65 goto bad
+n = 0
+copyName:
+c = load8 p
+a = call ident c
+if a == 0 goto closeName
+if n == 60 goto bad
+dst = name + n
+store8 dst c
+store8 dst c 64
+n = n + 1
+p = p + 1
+goto copyName
+closeName:
+if n == 0 goto bad
+if n != 1 goto finishName
+c = load8 name
+if c == 95 goto bad
+finishName:
+dst = name + n
+store8 dst 46
+a = addr cursor
+store64 a p
+return 0
+bad:
+call fail
+return 0
+end
 string applyV " X c ("
 proc finishChunk chunk
 local s
@@ -336,6 +372,8 @@ ok = call take s
 if ok != 0 goto item
 if slot == 0 goto bad
 s = addr prefixV
+x = load8 s
+if x == 0 goto unqualified
 qualified = call take s
 if qualified == 0 goto unqualified
 p = call skip
@@ -460,10 +498,7 @@ string proofCount " := fun (P : CountV -> Prop) (h : P ("
 string proofEnd ")) => h"
 
 string namespaceV "namespace"
-string portV "LinuxPort"
 string endV "end"
-string dispatchV "dispatchWords"
-string systemV "systemWords"
 proc declaration slot scope
 local s ok defn width r ref p c length count a start stop
 s = addr priv
@@ -476,15 +511,6 @@ call need s
 named:
 if scope == 0 goto declare
 if defn == 0 goto bad
-p = call skip
-s = addr dispatchV
-ok = call take s
-if ok != 0 goto rewind
-s = addr systemV
-call need s
-rewind:
-a = addr cursor
-store64 a p
 declare:
 r = call symbol slot 1
 store8 r scope 62
@@ -665,8 +691,7 @@ if c == 0 goto checkEnd
 if scope != 0 goto bad
 scope = 1
 first = slot
-s = addr portV
-call need s
+call readScope
 goto next
 checkEnd:
 s = addr endV
@@ -675,7 +700,8 @@ if c == 0 goto decl
 if scope == 0 goto bad
 if slot == first goto bad
 scope = 0
-s = addr portV
+s = addr prefixV
+s = s + 64
 call need s
 goto tail
 decl:
