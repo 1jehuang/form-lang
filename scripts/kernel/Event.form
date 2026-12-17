@@ -1,0 +1,377 @@
+system
+# Reusable records: kind, count or scan cursor, semaphore, watch storage,
+# read and write generations. Watch arrays survive close but are cleared on reuse.
+space evRecords 12288
+const evMax 0xfffffffffffffffe
+const evInf 0xffffffffffffffff
+
+proc evCreate kind initial flags
+local p stop fd r d sem table
+sem = flags & 1
+flags = flags & 0xfffffffe
+flags = flags | 2
+fd = call fdFree 0
+if fd > 255 goto full
+p = addr evRecords
+stop = p + 12288
+seek:
+r = load64 p
+if r == 0 goto found
+p = p + 48
+if p < stop goto seek
+r = 0 -% 23
+return r
+found:
+if kind == 7 goto install
+table = load64 p 24
+if table != 0 goto clear
+table = call kAlloc 12288
+if table == 0 goto oom
+store64 p table 24
+goto install
+clear:
+call kZero table 12288
+install:
+r = call fdInstall fd 0 flags kind
+if r > 255 goto failed
+d = call fdEntry fd
+store64 d p 8
+store64 p kind
+store64 p initial 8
+store64 p sem 16
+store64 p 0 32
+store64 p 0 40
+return fd
+full:
+return fd
+oom:
+r = 0 -% 12
+failed:
+return r
+end
+
+proc eventClose desc
+local p
+p = load64 desc 8
+store64 p 0
+return 0
+end
+
+# A watch is keyed by description AND registration fd, including across dup.
+# Fields: description, fd, interest, opaque data, last read/write generations.
+proc eventForget desc
+local p stop w limit d
+p = addr evRecords
+stop = p + 12288
+records:
+d = load64 p
+if d != 8 goto next
+w = load64 p 24
+limit = w + 12288
+watches:
+d = load64 w
+if d != desc goto skip
+store64 w 0
+skip:
+w = w + 48
+if w < limit goto watches
+next:
+p = p + 48
+if p < stop goto records
+return 0
+end
+
+proc eventIO desc buf count writing
+local p n v r g
+r = load64 desc 24
+if r != 7 goto invalid
+if count < 8 goto invalid
+p = load64 desc 8
+n = load64 p 8
+if writing != 0 goto put
+if n == 0 goto block
+r = call userOk buf 8 1
+if r == 0 goto fault
+v = n
+r = load64 p 16
+if r == 0 goto take
+v = 1
+take:
+store64 buf v
+n = n - v
+g = load64 p 40
+g = g + 1
+store64 p g 40
+goto done
+put:
+r = call userOk buf 8 0
+if r == 0 goto fault
+v = load64 buf
+if v == evInf goto invalid
+r = evMax - n
+if v > r goto block
+n = n + v
+g = load64 p 32
+g = g + 1
+store64 p g 32
+done:
+store64 p n 8
+return 8
+block:
+r = load64 desc 16
+r = r & 2048
+if r == 0 goto retry
+r = 0 -% 11
+return r
+retry:
+return 0xfffffffffffff000
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+end
+
+proc evCtl p op fd arg
+local d kind w limit freeSlot r mask data q gen
+d = call fdEntry fd
+if d == 0 goto badfd
+kind = load64 d 24
+if kind == 8 goto invalid
+if kind == 0 goto denied
+if op < 1 goto invalid
+if op > 3 goto invalid
+freeSlot = 0
+w = load64 p 24
+limit = w + 12288
+loop:
+r = load64 w
+if r != 0 goto occupied
+freeSlot = w
+goto next
+occupied:
+if r != d goto next
+r = load64 w 8
+if r == fd goto found
+next:
+w = w + 48
+if w < limit goto loop
+if op != 1 goto missing
+if freeSlot == 0 goto full
+w = freeSlot
+goto setup
+found:
+if op == 1 goto exists
+if op == 3 goto setup
+store64 w 0
+return 0
+setup:
+r = call userOk arg 12 0
+if r == 0 goto fault
+mask = load32 arg
+data = load64 arg 4
+r = mask & 0x3fffdfc0
+if r != 0 goto invalid
+r = mask & 0x80000000
+if r == 0 goto save
+if kind != 7 goto invalid
+q = load64 d 8
+gen = load64 q 32
+gen = gen -% 1
+store64 w gen 32
+gen = load64 q 40
+gen = gen -% 1
+store64 w gen 40
+save:
+mask = mask | 24
+store64 w d
+store64 w fd 8
+store64 w mask 16
+store64 w data 24
+return 0
+missing:
+r = 0 -% 2
+return r
+exists:
+r = 0 -% 17
+return r
+full:
+r = 0 -% 28
+return r
+denied:
+r = 0 -% 1
+return r
+badfd:
+r = 0 -% 9
+return r
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+end
+
+# maxout zero is a non-consuming readiness probe. Rotate after delivery.
+proc evScan p out maxout
+local i left base w d mask bits r q rg wg n
+i = load64 p 8
+base = load64 p 24
+left = 256
+n = 0
+loop:
+w = i * 48
+w = base + w
+i = i + 1
+i = i & 255
+d = load64 w
+if d == 0 goto next
+mask = load64 w 16
+if mask == 0 goto next
+bits = call fdReady d
+bits = bits & mask
+if bits == 0 goto next
+r = mask & 0x80000000
+if r == 0 goto deliver
+q = load64 d 8
+rg = load64 q 32
+wg = load64 q 40
+r = bits & 1
+if r == 0 goto writable
+r = load64 w 32
+if r != rg goto deliver
+writable:
+r = bits & 4
+if r == 0 goto next
+r = load64 w 40
+if r == wg goto next
+deliver:
+if maxout == 0 goto ready
+r = call userOk out 12 1
+if r == 0 goto fault
+store32 out bits
+r = load64 w 24
+store64 out r 4
+r = mask & 0x80000000
+if r == 0 goto once
+store64 w rg 32
+store64 w wg 40
+once:
+r = mask & 0x40000000
+if r == 0 goto advance
+store64 w 0 16
+advance:
+store64 p i 8
+out = out + 12
+n = n + 1
+if n == maxout goto done
+next:
+left = left - 1
+if left != 0 goto loop
+done:
+return n
+ready:
+return 1
+fault:
+if n != 0 goto done
+r = 0 -% 14
+return r
+end
+
+proc eventReady desc
+local p n
+p = load64 desc 8
+n = load64 desc 24
+if n == 8 goto poll
+n = load64 p 8
+if n == 0 goto empty
+if n == evMax goto full
+return 5
+empty:
+return 4
+full:
+return 1
+poll:
+n = call evScan p 0 0
+return n
+end
+
+proc eventCall frame
+local nr a b c t d p r flags sig
+nr = load64 frame 112
+a = load32 frame 72
+b = load64 frame 80
+if nr == 284 goto legacy
+if nr == 290 goto counter
+if nr == 213 goto oldpoll
+if nr == 291 goto newpoll
+if nr == 232 goto lookup
+if nr == 233 goto lookup
+if nr != 281 goto unsupported
+sig = load64 frame 56
+if sig == 0 goto lookup
+r = load64 frame 48
+if r != 8 goto invalid
+r = call userOk sig 8 0
+if r == 0 goto fault
+goto unsupported
+lookup:
+d = call fdEntry a
+if d == 0 goto badfd
+r = load64 d 24
+if r != 8 goto invalid
+p = load64 d 8
+c = load32 frame 88
+t = load64 frame 40
+if nr == 233 goto ctl
+if c == 0 goto invalid
+if c > 178956970 goto invalid
+r = call evScan p b c
+if r != 0 goto done
+t = t & 0xffffffff
+if t == 0 goto done
+if t >= 0x80000000 goto forever
+t = t + 9
+t = t / 10
+goto sleep
+forever:
+t = evInf
+sleep:
+r = call kSleep t
+return r
+ctl:
+b = b & 0xffffffff
+r = call evCtl p b c t
+return r
+oldpoll:
+if a == 0 goto invalid
+if a >= 0x80000000 goto invalid
+a = 0
+newpoll:
+r = a & 0xfff7ffff
+if r != 0 goto invalid
+r = call evCreate 8 0 a
+return r
+legacy:
+b = 0
+counter:
+flags = b & 0xffffffff
+r = flags & 0xfff7f7fe
+if r != 0 goto invalid
+r = call evCreate 7 a flags
+done:
+return r
+badfd:
+r = 0 -% 9
+return r
+invalid:
+r = 0 -% 22
+return r
+fault:
+r = 0 -% 14
+return r
+unsupported:
+r = 0 -% 38
+return r
+end
