@@ -1,0 +1,51 @@
+# One process lifetime, exact natural samples, no overflow. The environment
+# supplies a valid child group and its already reaped descendants exactly
+# once per consumed leader. No PID, eligibility or machine refinement claim.
+def Count : Type2 := forall (X : Type1), (X -> X) -> X -> X
+def nilTicks : Count := fun (X : Type1) (f : X -> X) (z : X) => z
+def tick (n : Count) : Count := fun (X : Type1) (f : X -> X) (z : X) => f (n X f z)
+def plusTicks (a b : Count) : Count := fun (X : Type1) (f : X -> X) (z : X) => a X f (b X f z)
+
+# Constructive sum by interleaving unit increments, not a commutation
+# principle for arbitrary inhabitants of Count.
+inductive TickSum : Count -> Count -> Count -> Prop where
+  | empty : TickSum nilTicks nilTicks nilTicks
+  | left (a b g : Count) (p : TickSum a b g) : TickSum (tick a) b (tick g)
+  | right (a b g : Count) (p : TickSum a b g) : TickSum a (tick b) (tick g)
+
+# Leader, cumulative other (even after exit), group, child counter,
+# ghost fold of consumed samples. Exit without charge is idle. WNOWAIT
+# observes but does not consume, regardless of the available sample.
+inductive Charges : Count -> Count -> Count -> Count -> Count -> Prop where
+  | start : Charges nilTicks nilTicks nilTicks nilTicks nilTicks
+  | leader (a b g c r : Count) (p : Charges a b g c r) : Charges (tick a) b (tick g) c r
+  | other (a b g c r : Count) (p : Charges a b g c r) : Charges a (tick b) (tick g) c r
+  | idle (a b g c r : Count) (p : Charges a b g c r) : Charges a b g c r
+  | nowait (a b g c r : Count) (p : Charges a b g c r) : Charges a b g c r
+  | reap (a b g c r x y : Count) (p : Charges a b g c r) :
+      Charges a b g (plusTicks c (plusTicks x y)) (plusTicks (plusTicks r x) y)
+
+def ExactTicks (c r : Count) : Prop := forall (P : Count -> Prop), P c -> P r
+structure Accurate (a : Count) (b : Count) (g : Count) (c : Count) (r : Count) : Prop where
+  own : TickSum a b g; children : ExactTicks c r
+
+theorem everyPrefix (l w t d s : Count) (h : Charges l w t d s) : Accurate l w t d s :=
+  h Accurate
+    (Accurate_mk 0 0 0 0 0 TickSum_empty (fun (P : Count -> Prop) (u : P 0) => u))
+    (fun (a b g c r : Count) (ih : Accurate a b g c r) =>
+      Accurate_mk (tick a) b (tick g) c r (TickSum_left a b g (Accurate_own a b g c r ih)) (Accurate_children a b g c r ih))
+    (fun (a b g c r : Count) (ih : Accurate a b g c r) =>
+      Accurate_mk a (tick b) (tick g) c r (TickSum_right a b g (Accurate_own a b g c r ih)) (Accurate_children a b g c r ih))
+    (fun (a b g c r : Count) (ih : Accurate a b g c r) => ih)
+    (fun (a b g c r : Count) (ih : Accurate a b g c r) => ih)
+    (fun (a b g c r x y : Count) (ih : Accurate a b g c r) =>
+      Accurate_mk a b g (plusTicks c (plusTicks x y)) (plusTicks (plusTicks r x) y)
+        (Accurate_own a b g c r ih)
+        (fun (P : Count -> Prop) => Accurate_children a b g c r ih (fun (n : Count) => P (plusTicks n (plusTicks x y)))))
+
+def firstReap : Charges 1 1 2 3 3 :=
+  Charges_reap 1 1 2 0 0 1 2 (Charges_nowait 1 1 2 0 0 (Charges_idle 1 1 2 0 0
+    (Charges_other 1 0 1 0 0 (Charges_leader 0 0 0 0 0 Charges_start))))
+def retained : Charges 1 1 2 6 6 :=
+  Charges_reap 1 1 2 3 3 2 1 (Charges_nowait 1 1 2 3 3 firstReap)
+theorem exampleCharges : Accurate 1 1 2 6 6 := everyPrefix 1 1 2 6 6 retained
