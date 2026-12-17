@@ -23,6 +23,7 @@ import FormLang.Architecture.ServiceResidentEnrollRun
 import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
 import FormLang.Architecture.ServiceResidentSubmitMixed
+import FormLang.Architecture.ServiceResidentSubmitNative
 import FormLang.Architecture.ServiceResidentGateRun
 import FormLang.Architecture.ServiceResidentPacketChain
 import FormLang.Architecture.ServiceResidentIssueRun
@@ -1242,6 +1243,40 @@ private def checkRenew (v : FormLang.Backend.X64.XSt) (ready data : Status) (t :
 
 #print axioms checkRenew
 
+-- Fixed projection from the actual refill CALL, not a new scheduler installation.
+private def checkRepeat (y v : Enroll.S) : IO Unit := do
+  let x := Submit.translated (Enroll.machine y) (Enroll.machine v)
+  let flag := 0x600400 + 32*15
+  let probes := 15
+  let ticks := 40 + 16*probes
+  require "repeat input" (x.m.mem 0x6001e0 == 64 && x.m.mem flag == 1 && x.m.mem 0x600400 == 1)
+  let some (.gate pre) := Advance.run (ticks-1) (.native 0 x)
+    | throw (IO.userError "repeat before clear")
+  require "repeat pending" (pre.pc == 0x11e5a1 && pre.cpu.m.mem flag == 1)
+  let some (.gate guardState) := Advance.run 1 (.gate pre)
+    | throw (IO.userError "repeat clear")
+  let u := guardState.cpu
+  require "repeat selection" (guardState.pc == 0x11e5ad && u.r 5 == 15 && u.r 4 == y.sp &&
+    u.m.mem 0x6001e0 == 124 && u.m.mem flag == 0 && u.m.mem 0x600400 == 1 &&
+    (Advance.run 1 (.gate guardState)).isNone)
+  for pc in [0x11ec40,0x11e5a1] do
+    let bad := ServiceResidentPacked.store x pc 0xff
+    require s!"repeat selector mutation {pc}" (Advance.run ticks (.native 0 bad)).isNone
+  for exhausted in [false,true] do
+    let start := if exhausted then u.setM 0x11b400 (2^64-1) else u
+    let some t := Packet.run 2 (Packet.entry start) | throw (IO.userError "repeat sequence")
+    require "repeat branch" (t.pc == (if exhausted then 0x11e77c else 0x11e5bb) &&
+      t.cpu.m.mem 0x11b400 == start.m.mem 0x11b400 && t.cpu.r 4 == y.sp)
+    for pc in [0x11e5ad,0x11e5b5] do
+      let bad := ServiceResidentPacked.store start pc 0xff
+      require s!"repeat guard mutation {pc}" (Packet.run 2 (Packet.entry bad)).isNone
+    for a in [0x11b400,0x11b408,0x117018,0x11af88,0x11af90,0x11b018] ++
+        (List.range 32).map (fun i => 0x11b800+8*i) ++
+        (List.range 542).map (fun i => 0x11c100+8*i) do
+      require s!"repeat RAM {a}" (u.m.mem a == x.m.mem a && t.cpu.m.mem a == start.m.mem a)
+
+#print axioms checkRepeat
+
 -- Synthetic linked frame only. Row 15 still has the dirty fixture sentinel.
 open ServicePilotWirePoll (Status) in
 private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (prior : List UInt8) : IO Unit := do
@@ -1278,13 +1313,15 @@ private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (pr
     require "refill payload" (pending tag && byte tag (last+3) == 0x73)
     let gp ← cut tag 1 0x11e522
     require "refill tag" (byte gp last == 1 && gp.base.m.mem flag == 0)
-    let call ← cut gp 9 0x11e54b
+    let y ← cut gp 7 0x11e541
+    let call ← cut y 2 0x11e54b
     require "refill flag" (call.sp == t.sp && call.base.m.mem flag == 1)
     let u ← cut call 1 0x11ec40
     require "refill CALL" (u.sp == 0x11af88 && u.base.m.mem u.sp == 0x11e550 &&
       u.di == 16 && u.si == 64 && u.base.r 14 == 0 && u.bp == 0x8001 &&
       byte u last == 1 && byte u (last+1) == 1 && byte u (last+2) == 0 &&
       byte u (last+3) == 0x73 && u.base.m.mem flag == 1 && (run 1 (.read (.active u))).isNone)
+    checkRepeat y u
   -- Error polling the high length byte of row 15, after publishing row 0.
   let fail := drive (fun i => if i == 76 then 0x23 else ready i)
   let intact := fun (s : Enroll.S) => empty s && pending s && s.reads == 77 && s.rx == 45 &&
