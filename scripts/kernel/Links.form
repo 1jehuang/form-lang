@@ -1,0 +1,171 @@
+import Frame
+system
+
+# Single CPU, non-reentrant. Two independent answers and one shared work page.
+space linkScratch 12288
+space linkPayload 4096
+
+# Keep unread bytes right-aligned. Prepend each target to the unread suffix
+# so nested links are expanded before processing a subsequent .. component.
+proc linkResolve path follow which
+local base out todo limit p q c n start size prev node mode target hops
+if which > 1 goto fail
+if follow > 1 goto fail
+if path == 0 goto fail
+c = load8 path
+if c != 47 goto fail
+base = addr linkScratch
+out = which * 4096
+out = base + out
+todo = base + 8192
+limit = todo + 4096
+size = 0
+measure:
+if size >= 4096 goto fail
+p = path + size
+c = load8 p
+if c == 0 goto init
+size = size + 1
+goto measure
+init:
+p = limit - size
+call kCopy p path size
+store8 out 47
+n = 1
+hops = 0
+next:
+if p == limit goto done
+c = load8 p
+if c != 47 goto component
+p = p + 1
+goto next
+component:
+start = p
+scan:
+p = p + 1
+if p == limit goto classify
+c = load8 p
+if c != 47 goto scan
+classify:
+size = p - start
+c = load8 start
+if c != 46 goto append
+if size == 1 goto next
+if size != 2 goto append
+c = load8 start 1
+if c != 46 goto append
+pop:
+if n == 1 goto next
+n = n - 1
+q = out + n
+c = load8 q
+if c != 47 goto pop
+goto next
+append:
+prev = n
+if n == 1 goto copyPart
+q = out + n
+store8 q 47
+n = n + 1
+copyPart:
+q = out + n
+n = n + size
+if n >= 4096 goto fail
+call kCopy q start size
+if p != limit goto lookup
+if follow == 0 goto done
+lookup:
+q = out + n
+store8 q 0
+node = call fsNode out
+if node == 0 goto next
+mode = load64 node 32
+mode = mode & 0xf000
+if mode != 0xa000 goto next
+if hops >= 40 goto fail
+hops = hops + 1
+target = load64 node 8
+size = load64 node 16
+if size == 0 goto fail
+if size >= 4096 goto fail
+p = p - size
+if p <= todo goto fail
+call kCopy p target size
+n = prev
+c = load8 p
+if c != 47 goto next
+n = 1
+goto next
+done:
+q = out + n
+store8 q 0
+return out
+fail:
+return 0
+end
+
+proc linkRead node userbuf len
+local mode target size ok err
+len = len & 0xffffffff
+if len == 0 goto invalid
+if len > 0x7fffffff goto invalid
+if node == 0 goto absent
+mode = load64 node 32
+mode = mode & 0xf000
+if mode != 0xa000 goto invalid
+target = load64 node 8
+size = load64 node 16
+if size <= len goto check
+size = len
+check:
+ok = call userOk userbuf size 1
+if ok == 0 goto fault
+call kCopy userbuf target size
+return size
+invalid:
+err = 0 -% 22
+return err
+absent:
+err = 0 -% 2
+return err
+fault:
+err = 0 -% 14
+return err
+end
+
+proc linkCall frame
+local nr src name dirfd path target size node err
+nr = load64 frame Frame_rax
+src = load64 frame Frame_rdi
+name = load64 frame Frame_rsi
+dirfd = 0xffffff9c
+if nr == 88 goto create
+if nr != 266 goto unsupported
+dirfd = name & 0xffffffff
+name = load64 frame Frame_rdx
+create:
+path = call fsNoFollow dirfd name 0
+if path == 0 goto absent
+target = addr linkPayload
+size = call userText src target 4096
+if size == 0 goto fault
+if size == 1 goto absent
+size = size - 1
+node = call fsNode path
+if node != 0 goto exists
+node = call fsLinkNode path target size
+if node == 0 goto absent
+return 0
+exists:
+err = 0 -% 17
+return err
+absent:
+err = 0 -% 2
+return err
+fault:
+err = 0 -% 14
+return err
+unsupported:
+err = 0 -% 38
+return err
+end
