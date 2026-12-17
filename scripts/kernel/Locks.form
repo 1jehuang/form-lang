@@ -1,0 +1,90 @@
+import Frame
+
+system
+# One (description, mode) per live description at most, matching fdInstall's
+# global 256-entry pool. Stable vnode identity survives rename and unlink.
+space flockOwners 4096
+
+# Called on final fdDrop before reuse, or explicitly by LOCK_UN/conversion.
+proc flockDrop desc
+local p stop owner
+p = addr flockOwners
+stop = p + 4096
+scan:
+owner = load64 p
+if owner == desc goto clear
+p = p + 16
+if p < stop goto scan
+return 0
+clear:
+store64 p 0
+return 0
+end
+
+proc flockCall frame
+local num desc op mode nb node tmp p stop vacant owner err
+num = load32 frame Frame_rdi
+op = load32 frame Frame_rsi
+nb = op & 4
+mode = op & 0xfffffffb
+if mode == 1 goto lookup
+if mode == 2 goto lookup
+if mode != 8 goto invalid
+lookup:
+desc = call fdEntry num
+if desc == 0 goto badfd
+tmp = load64 desc 16
+tmp = tmp & 0x200000
+if tmp != 0 goto badfd
+tmp = load64 desc 24
+if tmp != 0 goto unsupported
+node = load64 desc
+if node == 0 goto unsupported
+tmp = load64 node 32
+tmp = tmp & 0xf000
+if tmp != 0x8000 goto unsupported
+# Conversion releases the prior lock even if an upgrade would block.
+# With IF clear no other syscall observes a gap on uncontended success.
+call flockDrop desc
+if mode == 8 goto done
+vacant = 0
+p = addr flockOwners
+stop = p + 4096
+scan:
+owner = load64 p
+if owner != 0 goto occupied
+vacant = p
+goto next
+occupied:
+tmp = load64 owner
+if tmp != node goto next
+if mode == 2 goto conflict
+tmp = load64 p 8
+if tmp == 2 goto conflict
+next:
+p = p + 16
+if p < stop goto scan
+if vacant == 0 goto full
+store64 vacant desc
+store64 vacant mode 8
+done:
+return 0
+conflict:
+if nb == 0 goto retry
+err = 0 -% 11
+return err
+retry:
+return 0xfffffffffffff000
+full:
+err = 0 -% 37
+return err
+invalid:
+err = 0 -% 22
+return err
+badfd:
+err = 0 -% 9
+return err
+unsupported:
+err = 0 -% 95
+return err
+end
