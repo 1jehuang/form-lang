@@ -1,4 +1,4 @@
-import Deferred
+import Views
 
 system
 # Single CPU, serialized edits. Low boot ancestors must be private to
@@ -9,6 +9,9 @@ const pgMask 0xffffffffff000
 const pgNX 0x8000000000000000
 # PTE bit 52 is ignored by the four-level walker, outside pgMask.
 const pgFile 0x10000000000000
+# Bit 53 marks an immutable full boot-module page, never on pgPool.
+# Ignored high bits 52 and 53, no protection keys, current CR3 only.
+const pgBorrow 0x20000000000000
 # Nonpresent, user-owned virtual reservation with NO physical frame.
 # Distinct from both zero (a hole) and a protected backed leaf: all
 # allocatable frames are at or above 4 MiB. Never follow this as PA 0.
@@ -231,12 +234,143 @@ bad:
 return 0
 end
 
+# Full aligned frames of the immutable boot module can be exposed in
+# read-only mappings. Unaligned, mutable and writable requests instead
+# use the ordinary per-process snapshot path (result 2). Callers prove
+# that [src,src+count) is inside one authorized file. Recheck containment
+# in the pinned module, never borrow a frame containing other bytes, and
+# copy any partial last page into a private zero-initialized frame.
+# As with pgEdit, a failed prepare cannot publish a partial replacement.
+proc vmView start length perms replace src count
+local base size room limit ok phys bits last n va slot bound i pool prior flag frame stop
+if count < 4096 goto fallback
+if count > length goto bad
+if replace > 1 goto bad
+ok = length - count
+if ok >= 4096 goto fallback
+ok = start | length
+ok = ok & 4095
+if ok != 0 goto bad
+ok = src & 4095
+if ok != 0 goto fallback
+ok = call ViewRights perms
+if ok == 0 goto fallback
+base = addr archiveState
+base = load64 base
+if base == 0 goto fallback
+if src < base goto fallback
+size = load64 base 8
+room = src - base
+if room > size goto fallback
+room = size - room
+if count > room goto fallback
+limit = call pgLimit start length
+if limit == 0 goto bad
+va = start
+# Create only empty page tables now. All backing entries still belong
+# to the caller until every span has passed its conflict check.
+check:
+slot = call pgWalk va 1
+if slot < pgBase goto bad
+i = va & 0x1fffff
+n = 0x200000 - i
+room = limit - va
+if n <= room goto fit
+n = room
+fit:
+va = va + n
+n = n >> 12
+if replace != 0 goto inspect
+ok = call kVacant slot n
+if ok == 0 goto bad
+goto checked
+inspect:
+prior = load64 slot
+if prior == 0 goto pass
+ok = prior & 4
+if ok == 0 goto bad
+pass:
+slot = slot + 8
+n = n - 1
+if n != 0 goto inspect
+checked:
+if va < limit goto check
+phys = src - pgBase
+bits = call pgEntry phys perms
+bits = bits | pgFile
+bits = bits | pgBorrow
+stop = limit
+last = 0
+n = count & 4095
+if n == 0 goto ready
+stop = stop - 4096
+frame = call pgTake
+if frame == 0 goto bad
+src = src + count
+src = src - n
+call kCopy frame src n
+phys = frame - pgBase
+last = call pgEntry phys perms
+last = last | pgFile
+ready:
+va = start
+pool = 0
+span:
+slot = call pgWalk va 0
+bound = va | 0x1fffff
+bound = bound + 1
+if bound <= limit goto emit
+bound = limit
+emit:
+prior = load64 slot
+if prior < 4096 goto put
+flag = prior & pgBorrow
+if flag != 0 goto put
+frame = prior & pgMask
+frame = frame + pgBase
+store64 frame pool
+pool = frame
+put:
+if va != stop goto full
+bits = last
+full:
+store64 slot bits
+bits = bits + 4096
+slot = slot + 8
+va = va + 4096
+if va < bound goto emit
+if va < limit goto span
+call pgRetire pool
+return 1
+fallback:
+return 2
+bad:
+return 0
+end
+
+# Publish retired or unused private frames only after invalidation.
+proc pgRetire pool
+local head link tmp
+call kFlush
+head = addr pgPool
+recycle:
+if pool == 0 goto done
+link = load64 pool
+tmp = load64 head
+store64 pool tmp
+store64 head pool
+pool = link
+goto recycle
+done:
+return 0
+end
+
 # Modes 0..2 map, 3 protect, 4 release, 5 probe vacant, 6 replace
 # with a new deferred reservation (including PROT_NONE).
 # First pass checks conflicts without editing. Second pass reserves
 # all data before changing leaves. Empty intermediate tables persist.
 proc pgEdit start count perms mode
-local limit va slot bits tmp prior pool frame link head phys merged phase
+local limit va slot bits tmp prior pool frame phys merged phase need
 limit = call pgLimit start count
 if limit == 0 goto bad
 tmp = start & 4095
@@ -245,7 +379,7 @@ if tmp != 0 goto bad
 # to the same finite policy as the checked no-WX proposition.
 tmp = call PageAllowed perms
 if tmp == 0 goto bad
-head = addr pgPool
+need = 0
 pool = 0
 phase = 0
 restart:
@@ -272,6 +406,26 @@ tmp = call PageAllowed tmp
 if tmp == 0 goto abort
 goto allocate
 owned:
+# A replacement needs a new zero frame. An ELF union or a write
+# upgrade needs a private copy before permitting any further edits.
+# Allocate the entire batch before detaching any borrowed view.
+tmp = bits & pgBorrow
+if tmp == 0 goto private
+if mode == 4 goto next
+if mode == 1 goto allocate
+if mode == 2 goto unionView
+tmp = perms & 2
+if tmp == 0 goto next
+need = 1
+goto allocate
+unionView:
+prior = bits >> 9
+prior = prior & 7
+tmp = prior | perms
+tmp = call PageAllowed tmp
+if tmp == 0 goto abort
+goto allocate
+private:
 # Reserved beyond-file leaves are nonpresent and remain so through
 # mprotect. Only full replacement or unmap can reclaim them.
 if mode == 1 goto next
@@ -306,7 +460,9 @@ goto scan
 finish:
 if mode == 5 goto ok
 if mode == 4 goto commit
-if mode == 3 goto commit
+if mode != 3 goto prepare
+if need == 0 goto commit
+prepare:
 if phase == 1 goto commit
 phase = 1
 goto restart
@@ -329,6 +485,24 @@ prior = bits >> 9
 merged = perms | prior
 goto install
 backed:
+tmp = bits & pgBorrow
+if tmp == 0 goto material
+if mode == 1 goto install
+if mode == 2 goto detach
+tmp = perms & 2
+if tmp != 0 goto detach
+bits = call pgEntry phys perms
+bits = bits | pgFile
+bits = bits | pgBorrow
+store64 slot bits
+goto advance
+detach:
+frame = pool
+pool = load64 frame
+tmp = pgBase + phys
+call kCopy frame tmp 4096
+phys = frame - pgBase
+material:
 if mode == 1 goto clear
 tmp = bits & 256
 if tmp != 0 goto advance
@@ -364,6 +538,8 @@ remove:
 store64 slot 0
 oldFrame:
 if bits < 4096 goto advance
+tmp = bits & pgBorrow
+if tmp != 0 goto advance
 frame = pgBase + phys
 store64 frame pool
 pool = frame
@@ -379,17 +555,7 @@ abort:
 if phase == 0 goto bad
 phase = 2
 flush:
-call kFlush
-# Publish retired or unused frames only after invalidation.
-recycle:
-if pool == 0 goto result
-link = load64 pool
-tmp = load64 head
-store64 pool tmp
-store64 head pool
-pool = link
-goto recycle
-result:
+call pgRetire pool
 if phase == 2 goto bad
 ok:
 return 1
@@ -464,7 +630,7 @@ end
 # MADV_DONTNEED for private anonymous pages. Before changing
 # any byte classify every leaf, including PROT_NONE and beyond-EOF pages.
 proc vmDiscard va count
-local limit pos slot bits flags ok err head pool frame
+local limit pos slot bits flags err pool frame
 if count == 0 goto done
 limit = call pgLimit va count
 if limit == 0 goto gap
@@ -499,15 +665,7 @@ skip:
 va = va + 4096
 if va < limit goto release
 if pool == 0 goto done
-call kFlush
-head = addr pgPool
-recycle:
-frame = load64 pool
-ok = load64 head
-store64 pool ok
-store64 head pool
-pool = frame
-if pool != 0 goto recycle
+call pgRetire pool
 done:
 return 0
 file:
@@ -560,6 +718,11 @@ flags = call pgFill pos slot bits flags
 if flags == 0 goto bad
 bits = load64 slot
 rights:
+# A supervisor copy or zero must never touch the pinned archive.
+if mode < 2 goto ordinary
+flags = bits & pgBorrow
+if flags != 0 goto bad
+ordinary:
 flags = bits & mask
 if flags != mask goto bad
 pos = pos + 4096

@@ -169,7 +169,7 @@ return 0
 end
 
 # Follow host symlinks, check type before open and again on the descriptor.
-proc appendFile host pos
+proc appendFile host pos table
 local meta fd rc size room dst left n
 meta = addr metadata
 rc = call pathStat host meta
@@ -185,6 +185,17 @@ if rc == 0 goto abort
 size = load64 meta 48
 room = CAP - pos
 if size > room goto abort
+# Align each payload with complete pages when space permits. The zeroed
+# archive is single use. Alignment bytes do not belong to either file.
+if size < 4096 goto exact
+n = pos + 4095
+n = n & 0xfffffffffffff000
+room = CAP - n
+if size > room goto exact
+pos = n
+exact:
+store64 table pos 8
+store64 table size 16
 left = size
 dst = addr archive
 dst = dst + pos
@@ -211,7 +222,7 @@ return 0
 end
 
 proc packMain count args
-local ticks trace argc envc vectors pairs files slot base table records pos limit budget p rc prior name host after size left n msg
+local ticks trace argc envc vectors pairs files slot base table records pos limit budget p rc prior name host after left n msg
 rc = call blockPipe
 if rc != 0 goto outputError
 if count < 8 goto bad
@@ -281,11 +292,8 @@ bindFile:
 store64 table pos
 pos = call appendZ name pos 4096
 if pos == 0 goto bad
-store64 table pos 8
-after = call appendFile host pos
+after = call appendFile host pos table
 if after == 0 goto bad
-size = after - pos
-store64 table size 16
 pos = after
 slot = slot + 16
 table = table + 32

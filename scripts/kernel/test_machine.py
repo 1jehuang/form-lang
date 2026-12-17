@@ -458,7 +458,9 @@ class FormKernel(unittest.TestCase):
                             ('CloseProbe', 'CLOSE'),
                             ('AccountProbe', 'ACCOUNT'),
                             ('DemandProbe', 'DEMAND'),
-                            ('FaultProbe', 'FAULT')]:
+                            ('FaultProbe', 'FAULT'),
+                            ('PrivateProbe', 'PRIVATE'),
+                            ('EofProbe', 'EOF')]:
             with self.subTest(name=name):
                 path = self.artifacts / name
                 native = self.execute(path)
