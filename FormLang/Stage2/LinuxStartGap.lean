@@ -25,7 +25,7 @@ variable {bs : Bytes} {w : Window} {cmd ip target : Nat} {m : Nat → Nat}
   {caller entered : State} {d : Deep w 256}
 
 theorem HostCall.abi (h : HostCall bs d cmd m ip caller target entered) :
-    (push w ip caller |>.reg .rax).toNat = 9999 ∧ (push w ip caller |>.reg .rdx).toNat = cmd ∧
+    ((push w ip caller).reg .rax).toNat = 9999 ∧ ((push w ip caller).reg .rdx).toNat = cmd ∧
     Mapped w (push w ip caller).mem m ∧ Mapped d.host entered.mem m := by
   have a := h.start m
   exact ⟨a.request.rax,a.request.rdx,a.request.ram,a.mapped⟩
@@ -74,5 +74,78 @@ theorem Driver.Start.compiler (run : Start j.seed d z pc a) (launch : Launch j (
     (es := []) src.1.valid (run.install src.2) run.stack e run.rel path empty none (by decide) (by decide)
   cases before with
   | silent steps => exact ⟨ip,caller,start,b,_,steps,call⟩
+
+/-- Start at this compiler CALL, including its selected address and actual
+zeroed register bank. The calls before the audit are realized in order.
+The last command's payload is exactly the RAM with the missing audit. -/
+theorem HostCall.audit (compile : HostCall j.seed d 23 (requestState s).mem ip caller start b)
+    (pending : HostedCompile.PendingAudit j.seed j.fuel j.input j.world j.root j.files j.plan
+      (requestState s) u es) (deep : Deep w HostedDriver.depth) (iso : HostPort.Nested.Isolated w) :
+    ProofDriver.Budget.Incomplete j.seed j.fuel (HostedCompile.sent u) ∧
+    ∃ f : Deep d.host 256, ∃ site sender target entered,
+      HostedCompile.thread j.seed d.host j.fuel [] start b (site+31) sender es ∧
+      HostCall j.seed f 21 (HostedCompile.sent u) site sender target entered := by
+  obtain ⟨path,services,problem⟩ := pending.cut
+  have entry := compile.start (fun _ => 0)
+  have src := HostedCompile.verified_code entry.verified
+  have room : Deep d.host (256+131072) := d.host_deep deep
+  have provide := services.provide entry.verified entry.stack room (iso.host d)
+  obtain ⟨_,gate,_⟩ := HostedCompile.Gate.run u (fun _ => 0)
+  have f : Deep d.host 256 := room.shorten (by decide)
+  exact ⟨problem,f,issue (cmd := 21) (m := HostedCompile.sent u) src.1.valid (entry.install src.2)
+    entry.stack f entry.rel (path.trans gate) services.contract.fragment provide (by decide) (by decide)⟩
+
+/-- One physical prefix from the Linux driver's launch through entry to
+the proof service. Both intermediate PCs and CPUs are shared, not just
+their views of the ABI. -/
+structure PhysicalGap (j : Build) (w : Window) (z : State) (s : HostedDriver.St)
+    (u : HostedCompile.St) (es : List Event) : Prop where
+  chain : ∃ d : Deep w 256, ∃ e : Deep d.host 256, ∃ f : Deep e.host 256,
+    ∃ pc a ip caller start b n site sender target entered,
+      Driver.Start j.seed d z pc a ∧
+      LinuxExec.Steps j.seed d.host.env pc a (ip+31) caller n ∧
+      HostCall j.seed e 23 (requestState s).mem ip caller start b ∧
+      HostedCompile.thread j.seed e.host j.fuel [] start b (site+31) sender es ∧
+      HostCall j.seed f 21 (HostedCompile.sent u) site sender target entered
+
+/-- Missing measurement, not an observed rejection or a returned status. -/
+structure Incomplete (j : Build) (w : Window) (prog : Bytes) (x : State) : Prop where
+  cut : ∃ y z s u es, Loaded j w prog x y z ∧ Launch j (initial w z) s ∧
+    HostedCompile.PendingAudit j.seed j.fuel j.input j.world j.root j.files j.plan
+      (requestState s) u es ∧
+    ProofDriver.Budget.Incomplete j.seed j.fuel (HostedCompile.sent u) ∧
+    PhysicalGap j w z s u es
+
+theorem Loaded.incomplete (l : Loaded j w prog x y z) (h : Setup j w prog x)
+    (gap : HostedDriver.Gap j (initial w z)) : Incomplete j w prog x := by
+  obtain ⟨s,u,es,launch,pending⟩ := gap
+  have d : Deep w 256 := h.deep.shorten (by decide)
+  have deep : Deep d.host HostedDriver.depth := d.host_deep h.deep
+  have e : Deep d.host 256 := deep.shorten (by decide)
+  obtain ⟨pc,a,run⟩ := l.enter h d
+  obtain ⟨ip,caller,start,b,n,before,compile⟩ := run.compiler launch e
+  obtain ⟨problem,f,site,sender,target,entered,thread,call⟩ :=
+    compile.audit pending deep (h.isolated.host d)
+  exact ⟨y,z,s,u,es,l,launch,pending,problem,d,e,f,pc,a,ip,caller,start,b,n,site,sender,target,entered,
+    run,before,compile,thread,call⟩
+
+/-- Even in the original process's translation, every mapped word at
+dispatch and at proof entry agrees with the request whose audit failed. -/
+theorem Incomplete.request (h : Incomplete j w prog x) :
+    ∃ u, ∃ d : Deep w 256, ∃ e : Deep d.host 256, ∃ f : Deep e.host 256,
+    ∃ site sender target entered,
+      HostCall j.seed f 21 (HostedCompile.sent u) site sender target entered ∧
+      ProofDriver.Budget.audit j.seed j.fuel (HostedCompile.sent u) = false ∧
+      ((push e.host site sender).reg .rax).toNat = 9999 ∧
+      ((push e.host site sender).reg .rdx).toNat = 21 ∧
+      Mapped w (push e.host site sender).mem (HostedCompile.sent u) ∧
+      Mapped w entered.mem (HostedCompile.sent u) := by
+  obtain ⟨_,_,_,u,_,_,_,_,problem,physical⟩ := h.cut
+  obtain ⟨d,e,f,_,_,_,_,_,_,_,site,sender,target,entered,run,_,_,_,call⟩ := physical.chain
+  obtain ⟨rax,rdx,dispatch,entry⟩ := call.abi
+  exact ⟨u,d,e,f,site,sender,target,entered,call,
+    (ProofDriver.Budget.incomplete_iff run.verified).mp problem,rax,rdx,
+    d.host_mapped.mp (e.host_mapped.mp dispatch),
+    d.host_mapped.mp (e.host_mapped.mp (f.host_mapped.mp entry))⟩
 
 end FormLang.Stage2.LinuxStart
