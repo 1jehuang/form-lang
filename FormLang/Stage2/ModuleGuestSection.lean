@@ -47,15 +47,27 @@ private theorem carry_char (done : Processed trie src xs x s t) {sep : Nat} {tai
   rw [done.stop]
   exact At_cons.mp (At_frame (At_append.mp data).2 (fun _ h _ => done.frame.high done.stage (by omega)))
 
-private theorem last (info : SectionData [x.decl] s) (done : Processed trie src xs x s t) :
+theorem Processed.last (done : Processed trie src xs x s t)
+    (data : At s.mem (s.regs R.line) (x.decl.line ++ [0])) (lo : 8500000 ≤ s.regs R.line) :
     ∃ u, Run B.row s B.section_done u ∧ Stage trie src (xs ++ [x]) u ∧
       u.regs R.mode = s.regs R.mode ∧ RowFrame s u := by
-  have data : At s.mem (s.regs R.line) (x.decl.line ++ 0 :: []) := by simpa [lines] using info.data
-  have ch := (carry_char done data info.low).1
+  have ch := (carry_char done data lo).1
   let u := setReg t R.line (t.regs R.stop)
   have step : Run B.next t B.section_done u := .assign (.yes (decide_eq_true ch) .refl)
   exact ⟨u,done.run.trans step,done.stage.move rfl rfl rfl rfl rfl,done.mode,
     done.frame.trans (.same rfl rfl rfl (fun _ _ => rfl))⟩
+
+theorem Processed.more (done : Processed trie src xs x s t) {rest : Cells}
+    (data : At s.mem (s.regs R.line) (x.decl.line ++ 10 :: rest)) (lo : 8500000 ≤ s.regs R.line) :
+    ∃ u, Run B.row s B.row u ∧ Stage trie src (xs ++ [x]) u ∧
+      u.regs R.mode = s.regs R.mode ∧ RowFrame s u ∧
+      u.regs R.line = s.regs R.line + x.decl.line.length + 1 ∧ At u.mem (u.regs R.line) rest := by
+  obtain ⟨ch,tail⟩ := carry_char done data lo
+  let u := setReg (setReg t R.line (t.regs R.stop)) R.line (t.regs R.stop + 1)
+  have miss : t.mem (t.regs R.stop) ≠ 0 := by rw [ch]; decide
+  have step : Run B.next t B.row u := .assign (.no (decide_eq_false miss) (.assign (.jump .refl)))
+  exact ⟨u,done.run.trans step,done.stage.move rfl rfl rfl rfl rfl,done.mode,
+    done.frame.trans (.same rfl rfl rfl (fun _ _ => rfl)),congrArg (· + 1) done.stop,tail⟩
 
 private theorem next (info : SectionData (x.decl :: ds) s) (done : Processed trie src xs x s t)
     (ne : ds ≠ []) :
@@ -63,20 +75,12 @@ private theorem next (info : SectionData (x.decl :: ds) s) (done : Processed tri
       u.regs R.mode = s.regs R.mode ∧ RowFrame s u := by
   have data := info.data
   rw [more_lines _ _ ne] at data
-  obtain ⟨ch,tail⟩ := carry_char done data info.low
-  let u := setReg (setReg t R.line (t.regs R.stop)) R.line (t.regs R.stop + 1)
-  have miss : t.mem (t.regs R.stop) ≠ 0 := by rw [ch]; decide
-  have step : Run B.next t B.row u := .assign (.no (decide_eq_false miss) (.assign (.jump .refl)))
+  obtain ⟨u,run,stage,mode,frame,line,tail⟩ := done.more data info.low
   have len := congrArg List.length (more_lines x.decl ds ne)
   simp only [List.length_append,List.length_cons,List.length_nil] at len
-  have hi := info.high; have lo := info.low; have stop := done.stop
-  have cont : SectionData ds u :=
-    ⟨by change 8500000 ≤ t.regs R.stop + 1; omega,
-     by change t.regs R.stop + 1 + (lines ds).length ≤ 9286433; omega,
-     tail,fun eq => info.mode (done.mode.symm.trans eq),
-     fun eq d h => info.imports (done.mode.symm.trans eq) d (.tail _ h)⟩
-  exact ⟨u,done.run.trans step,done.stage.move rfl rfl rfl rfl rfl,cont,done.mode,
-    done.frame.trans (.same rfl rfl rfl (fun _ _ => rfl))⟩
+  have hi := info.high; have lo := info.low
+  exact ⟨u,run,stage,⟨by omega,by omega,tail,fun eq => info.mode (mode.symm.trans eq),
+    fun eq d h => info.imports (mode.symm.trans eq) d (.tail _ h)⟩,mode,frame⟩
 
 theorem section_run (r : RootAPI) (rules : RuleAPI) (api : LogicAPI trie)
     (ok : Planned true imp root p) (pos : p.assigned = xs ++ ys)
@@ -100,7 +104,7 @@ theorem section_run (r : RootAPI) (rules : RuleAPI) (api : LogicAPI trie)
         rw [previous_snoc]; exact tl
       by_cases empty : ds = []
       · subst ds
-        obtain ⟨u,path,stage,mode,frame⟩ := last info done
+        obtain ⟨u,path,stage,mode,frame⟩ := done.last (by simpa [lines] using info.data) info.low
         exact ⟨u,path,mode,frame,_,_,pos',stage,nextScope⟩
       obtain ⟨u,path,stage,more,mode,frame⟩ := next info done empty
       obtain ⟨v,out⟩ := ih pos' stage more nextScope
