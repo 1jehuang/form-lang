@@ -1323,6 +1323,50 @@ private def checkRepeat (y v : Enroll.S) : IO Unit := do
 
 #print axioms checkRepeat
 
+-- Fixed two-owner projection. Continue the accepted machine, including its live stack.
+open ServicePilotWirePoll (Status) in
+private def checkCirculate (origin : FormLang.Backend.X64.XSt) (v : Enroll.S)
+    (accepted : Echo.S) (ready ack : Status) : IO Unit := do
+  let some (.gate g) := Advance.run 59 (Advance.start accepted)
+    | throw (IO.userError "circulate scan")
+  let io : Repeat.Channels := ⟨accepted.reads,accepted.rx,accepted.sent⟩
+  let drive := Resume.drive origin false ready ack (fun _ => none)
+  let bad := {g with cpu := ServiceResidentPacked.store g.cpu g.pc 0xff}
+  require "circulate owner" (g.pc == 0x11e5ad && g.cpu.r 5 == 0 && Packet.count g.cpu 0 == 0 &&
+    (drive 1 (.prior (.issue io bad))).isNone)
+  let some (.answer c a) := drive 17 (.prior (.issue io g))
+    | throw (IO.userError "circulate bypass")
+  let serial := v.base.m.mem 0x11b400
+  require "circulate reject" (a.pc == 0x11e80a && a.cpu.r 5 == 0 && a.cpu.m.mem 0x11b400 == serial+1)
+  let some (.answer e z) := drive 681 (.answer c a)
+    | throw (IO.userError "circulate publish")
+  let stable := fun (x : FormLang.Backend.X64.XSt) => x.m.mem 0x11b400 == serial+2 &&
+    x.m.mem 0x600400 == 0 && x.m.mem 0x6005e0 == 0 &&
+    (List.range 32).all fun i => x.m.mem (0x11b800+8*i) == v.base.m.mem (0x11b800+8*i)
+  require "circulate published" (z.pc == 0x11e848 && stable z.cpu && e.reads == io.reads &&
+    e.rx == io.rx && e.sent == io.sent)
+  for owner in [0,15] do
+    let p := ServiceResidentPacked.base owner
+    for i in [:271] do
+      require "circulate sanitized" (Prime.image z.cpu.m.mem (p+i) == 0)
+  let ticket := Answer.ticket z.cpu
+  let data : Status := fun i => if i < e.rx then ack i else ticket[i-e.rx]?.getD 0xff
+  let wire := fun d n => Resume.wire origin false ready d (fun _ => none) n (.answer e z)
+  let out := io.sent ++ Answer.record z.cpu
+  let some (.ack done) := wire data 773 | throw (IO.userError "circulate ACK")
+  require "circulate reply" (done.pc == 0x11eb05 && done.reads == io.reads+52 &&
+    done.rx == io.rx+17 && done.sent == out)
+  let some (.caller next) := Advance.run 286 (Advance.start done)
+    | throw (IO.userError "circulate miss")
+  require "circulate NEXT" (next.pc == 0x11eb26 && next.cpu.zf && stable next.cpu)
+  let wrong := fun i => if i == e.rx+16 then data i ^^^ 1 else data i
+  let some (.fault reads rx sent f) := wire wrong (489+278)
+    | throw (IO.userError "circulate wrong ACK")
+  require "circulate refusal without NEXT" (f.pc == 0x11e77c && reads == done.reads &&
+    rx == done.rx && sent == out && stable f.cpu)
+
+#print axioms checkCirculate
+
 open ServicePilotWirePoll (Status) in
 private def checkResume (origin : FormLang.Backend.X64.XSt) (v : Enroll.S)
     (drive : Nat → Resume.Phase → Option Resume.Phase) : IO Unit := do
@@ -1356,6 +1400,7 @@ private def checkResume (origin : FormLang.Backend.X64.XSt) (v : Enroll.S)
   require "resume reply" (ticket.length == 17 && accepted.reads == e.reads+52 &&
     accepted.rx == e.rx+17 && accepted.sent == e.sent ++ Answer.record z.cpu &&
     (accepted.pc == 0x11eb05 || accepted.pc == 0x11e541))
+  if v.reads == 78 then checkCirculate origin v accepted ready ack
   let some (.fault reads rx sent g) := wire (fun _ => 0x22) 8 (.answer e z)
     | throw (IO.userError "resume line error")
   require "resume TX fault" (g.pc == 0x11e77c && reads == e.reads+1 && rx == e.rx && sent == e.sent)
