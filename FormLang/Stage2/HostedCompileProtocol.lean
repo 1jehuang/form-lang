@@ -1,6 +1,6 @@
 import FormLang.Stage2.HostedCompileFrontend
 import FormLang.Stage2.HostedCompileDecision
-import FormLang.Stage2.HostedCompileNestedFile
+import FormLang.Stage2.HostedCompileRootFailureRead
 
 /-!
 # Compiler services through the proof gate
@@ -35,6 +35,7 @@ variable {e : Inputs} {world : Directory} {files : Files} {p : Plan} {r : Root} 
 inductive Service (seed : Bytes) (fuel : Nat) (e : Inputs) (world : Directory) : Event → Prop where
   | fresh {ev : Event} : Local seed ev → Service seed fuel e world ev
   | read {q : Path} {src : List Nat} {ev : Event} : Resolve.Read e world q src ev → Service seed fuel e world ev
+  | bad {q : Path} {ev : Event} : Resolve.BadRead e world q ev → Service seed fuel e world ev
   | vector {ev : Event} : VectorCall seed ev → Service seed fuel e world ev
   | proof {files : Files} {p : Plan} {s t : St} {ev : Event} : From true files p → Judged seed fuel p s t ev → Service seed fuel e world ev
 
@@ -43,7 +44,7 @@ abbrev Services (seed : Bytes) (fuel : Nat) (e : Inputs) (world : Directory) (es
 theorem Service.command (service : Service seed fuel e world ev) : Command ev := by
   cases service with
   | fresh call => exact call.command
-  | read h => have := h.command; exact ⟨by omega,by omega,fun _ => by omega⟩
+  | read h | bad h => have := h.command; exact ⟨by omega,by omega,fun _ => by omega⟩
   | vector h => have := h.command; exact ⟨by omega,by omega,fun _ => by omega⟩
   | proof _ j => have := j.driver.command; exact ⟨by omega,by omega,fun _ => by omega⟩
 
@@ -52,6 +53,7 @@ theorem Service.bound (service : Service seed fuel e world ev) (fit : HostPort.B
   cases service with
   | fresh call => exact call.bounded fit
   | read h => exact h.bound fit
+  | bad h => obtain ⟨_,_,_,file⟩ := h.nested; exact file.bounded fit
   | vector h => exact h.bounded
   | proof _ j => exact j.driver.bounded
 
@@ -62,7 +64,7 @@ theorem Service.no_write (service : Service seed fuel e world ev) (isFile : ev.c
     cases call with
     | reset h => have := h.command; omega
     | guest lo hi => omega
-  | read h => obtain ⟨_,_,_,_,req,_⟩ := h.request; exact req.reading
+  | read h | bad h => obtain ⟨_,_,_,_,req,_⟩ := h.request; exact req.reading
   | vector h => have := h.command; omega
   | proof _ j => have := j.driver.command; omega
 

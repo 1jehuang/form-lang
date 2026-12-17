@@ -84,22 +84,101 @@ theorem Finished.observations (h : Finished seed fuel e world r files p s z es) 
 
 variable {d : Deep w 256} {exit : Nat}
 
-theorem Execution.read_only (h : Execution seed w fuel e world ev ip x exit y) (cmd : ev.command = 20) :
-    exit = 0x348 ∧ ∃ q src wr f packets, Resolve.Read e world q src ev ∧
+/-- For a returning or interrupted *planned* compilation these are all
+successful source reads. This uses the actual schedule, not the command
+number: a failed read also uses command 20. -/
+def Sources (e : Inputs) (world : Directory) (es : List Event) :=
+  ∀ ev ∈ es, ev.command = 20 → ∃ q src, Resolve.Read e world q src ev
+
+theorem Resolve.Schedule.sources {jobs} (h : Schedule seed e world jobs es) : Sources e world es := by
+  induction h with
+  | nil => intro _ hit; cases hit
+  | silent a _ ih =>
+    intro ev hit cmd
+    rcases List.mem_cons.mp hit with rfl | hit
+    · cases a with
+      | reset r => have := r.command; omega
+      | guest lo hi => omega
+    exact ih _ hit cmd
+  | file a _ ih =>
+    intro ev hit cmd
+    rcases List.mem_cons.mp hit with rfl | hit
+    · exact ⟨_,_,a⟩
+    exact ih _ hit cmd
+
+theorem Sources.extend (h : Sources e world es) (silent : ∀ ev ∈ fs, ev.command ≠ 20) :
+    Sources e world (es ++ fs) := by
+  intro ev hit cmd
+  rcases List.mem_append.mp hit with left | right
+  · exact h _ left cmd
+  exact (silent _ right cmd).elim
+
+theorem Locals.no_file (calls : Locals seed es) : ∀ ev ∈ es, ev.command ≠ 20 := by
+  intro ev hit
+  cases calls _ hit with
+  | reset r => have := r.command; omega
+  | guest lo hi => omega
+
+theorem Built.no_file (h : Built seed files p s t es snap file) : ∀ ev ∈ es, ev.command ≠ 20 := by
+  obtain ⟨_,_,_,_,_,_,c,tail,_,rfl⟩ := h.chain
+  refine List.forall_mem_append.mpr ⟨c.calls.no_file,?_⟩
+  cases tail with
+  | scalar => simp
+  | vector call => simp [call.command]
+
+theorem Finished.sources (h : Finished seed fuel e world r files p s z es) : Sources e world es := by
+  cases h with
+  | stopped front stop => exact front.calls.sources.extend stop.calls.no_file
+  | judged t =>
+    obtain ⟨_,_,_,front,⟨_,built,_⟩,split⟩ := t.chain
+    rw [split]
+    exact (front.calls.sources.extend built.no_file).extend (by simp [t.last])
+
+theorem PendingAudit.sources (h : PendingAudit seed fuel e world r files p s z es) :
+    Sources e world es := by
+  obtain ⟨_,_,_,_,_,front,post,rfl⟩ := h.chain
+  obtain ⟨_,built,_⟩ := post.chain
+  exact front.calls.sources.extend built.no_file
+
+variable {q : Path}
+
+/-- The raw pathname is determined by the *physical* request even when
+its descriptor, size or contents were rejected. -/
+theorem Execution.read_only (h : Execution seed w fuel e world ev ip x exit y) (cmd : ev.command = 20)
+    (name : HostPath.request ev.before = some (HostPath.parts q)) :
+    exit = 0x348 ∧ ev.before 50000 ≤ 2 ∧ ∃ wr f packets,
       FileRun seed d ev ip x y (HostedFile.Ingress.canonical (e.packet q)) wr f packets := by
+  have eq {q' : Path} (a : HostPath.request ev.before = some (HostPath.parts q')) : q' = q := by
+    have raw (p : Path) : (HostPath.parts p).raw = p := (HostPath.parts_exact.mp rfl).1
+    simpa only [raw] using congrArg HostPath.Parts.raw (Option.some.inj (a.symm.trans name))
   cases h with
   | fresh call =>
     cases call with
     | reset r => have := r.command; omega
     | guest lo hi => omega
-  | read matched run => exact ⟨rfl,_,_,_,_,_,matched,run⟩
+  | read matched run | bad matched run =>
+    obtain ⟨_,_,_,_,request,_⟩ := matched.request
+    cases eq request.accepted
+    exact ⟨rfl,request.reading,_,_,_,run⟩
   | vector call => have := call.command; omega
   | proof eq => omega
+
+theorem file_call {stop : Nat} (run : thread seed w fuel e world [] start a stop b (es ++ ev :: fs))
+    (cmd : ev.command = 20) (name : HostPath.request ev.before = some (HostPath.parts q))
+    (d : Deep w 256) :
+    ∃ ip caller u v post wr f packets,
+      thread seed w fuel e world [] start a (ip+31) caller es ∧
+      Action seed w (fun _ => Service seed fuel e world) es ev ip caller u 0x348 v post ∧
+      FileRun seed d ev ip u v (HostedFile.Ingress.canonical (e.packet q)) wr f packets ∧
+      thread seed w fuel e world (es ++ [ev]) (ip+40) post stop b fs ∧ ev.before 50000 ≤ 2 := by
+  obtain ⟨_,_,_,_,_,_,before,act,body,after⟩ := run.at_event
+  obtain ⟨rfl,reading,_,_,_,call⟩ := Execution.read_only (d := d) body cmd name
+  exact ⟨_,_,_,_,_,_,_,_,before,act,call,after,reading⟩
 
 /-- The observed bytes are supplied by *this* nested file run on the
 shared host window. No unframed continuation or read is assumed. -/
 theorem file_at {stop : Nat} (run : thread seed w fuel e world [] start a stop b (es ++ ev :: fs))
-    (cmd : ev.command = 20) (d : Deep w 256) :
+    (success : Sources e world (es ++ ev :: fs)) (cmd : ev.command = 20) (d : Deep w 256) :
     ∃ q src ip caller u v post wr f packets,
       thread seed w fuel e world [] start a (ip+31) caller es ∧
       Action seed w (fun _ => Service seed fuel e world) es ev ip caller u 0x348 v post ∧
@@ -107,10 +186,10 @@ theorem file_at {stop : Nat} (run : thread seed w fuel e world [] start a stop b
       thread seed w fuel e world (es ++ [ev]) (ip+40) post stop b fs ∧
       ev.before 50000 ≤ 2 ∧ fetch ev = some (q,src) ∧
       world q = some (e.packet q).body ∧ src = Artifact.codes (e.packet q).body := by
-  obtain ⟨_,_,_,_,_,_,before,act,body,after⟩ := run.at_event
-  obtain ⟨rfl,q,src,_,_,_,matched,call⟩ := Execution.read_only (d := d) body cmd
+  obtain ⟨q,src,matched⟩ := success ev (List.mem_append_right _ (.head _)) cmd
   obtain ⟨_,_,_,_,req,_⟩ := matched.request
-  exact ⟨q,src,_,_,_,_,_,_,_,_,before,act,call,after,req.reading,matched.fetch_eq,
+  obtain ⟨_,_,_,_,_,_,_,_,before,act,call,after,reading⟩ := file_call run cmd req.accepted d
+  exact ⟨q,src,_,_,_,_,_,_,_,_,before,act,call,after,reading,matched.fetch_eq,
     matched.exact.1,matched.exact.2.1⟩
 
 end FormLang.Stage2.HostedCompile

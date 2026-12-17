@@ -47,13 +47,14 @@ structure Reads (j : Build) (w : Window) (start : Nat) (a : State) (stop : Nat) 
       j.world q = some (j.input.packet q).body ∧ src = Artifact.codes (j.input.packet q).body
 
 theorem reads {start stop : Nat} {calls : List Event} (deep : Deep w 256)
+    (success : HostedCompile.Sources j.input j.world calls)
     (ordered : calls.filterMap fetch = names j.input.path j.root.dir j.files)
     (path : HostedCompile.thread j.seed w j.fuel j.input j.world [] start a stop b calls) :
     Reads j w start a stop b calls := by
   refine ⟨ordered,?_⟩
   intro pre ev after split cmd
-  rw [split] at path
-  exact ⟨deep,HostedCompile.file_at path cmd deep⟩
+  rw [split] at path success
+  exact ⟨deep,HostedCompile.file_at path success cmd deep⟩
 
 /-- The returned processor and the proof verdict belong to the same
 compiler call. The exact split allows repeated equal packets. -/
@@ -83,7 +84,8 @@ theorem Command.history (run : Command j w prog x final k logs) (setup : Setup j
   obtain ⟨_,_,_,_,_,before,act,compiled,after⟩ := m.compiler e
   obtain ⟨_,_,_,call,ret⟩ := compiled.ran
   refine ⟨d,e,_,_,_,_,_,_,_,_,_,_,_,_,_,_,load,c,path,before,act,after,
-    call,ret,reads (e.host_deep (room.shorten (by decide))) c.hand.compiled.observations call.interior,?_⟩
+    call,ret,reads (e.host_deep (room.shorten (by decide))) c.hand.compiled.sources
+      c.hand.compiled.observations call.interior,?_⟩
   intro pre ev snap file checked
   have interior := call.interior
   rw [checked.calls] at interior
@@ -106,6 +108,6 @@ theorem Incomplete.reads (gap : Incomplete j w prog x) :
         ProofDriver.Budget.Incomplete j.seed j.fuel (HostedCompile.sent u) := by
   obtain ⟨_,_,_,_,_,_,_,pending,problem,h⟩ := gap.cut
   obtain ⟨d,e,f,_,_,_,_,_,_,_,_,_,_,_,_,_,_,path,call⟩ := h.chain
-  exact ⟨_,_,d,e,f,_,_,_,_,_,_,LinuxStart.reads f (pending_observations pending) path,call,problem⟩
+  exact ⟨_,_,d,e,f,_,_,_,_,_,_,LinuxStart.reads f pending.sources (pending_observations pending) path,call,problem⟩
 
 end FormLang.Stage2.LinuxStart

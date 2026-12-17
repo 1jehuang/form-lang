@@ -37,7 +37,7 @@ theorem failureFrame : ∀ i, DriverWord i → k.final.mem i = header k.caller i
   simp only [Transfer.final,finish,yes,ite_false]
   exact h.compileFrame
 
-theorem errorText {id : Nat} (sel : (34 ≤ id ∧ id ≤ 97) ∨ id = 99 ∨ id = 140) :
+theorem errorText {id : Nat} (sel : (21 ≤ id ∧ id ≤ 97) ∨ id = 99 ∨ id = 140) :
     LogLiteral k.final.mem id := by
   obtain ⟨t,idx,parsed⟩ := h.launch.indexed
   apply (idx.error sel).transfer (by omega)
