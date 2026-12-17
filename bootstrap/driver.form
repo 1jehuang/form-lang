@@ -11,6 +11,7 @@
 # 40 ustar/gzip, 41 kit, 42 exact readback, 43 extracted kit runner.
 # 44 scalar ISA checking and allocation, 45 x86-64 text, 46 ELF64 object.
 # 47 indexed propositions, 48 structures (checked term expansions).
+# 49 spilled x86 leaves, 50 closed term import, 51..55 system procedures.
 registers p q id ch argc arg pos req kind src out ref mode err ptr stop n width log last
 
 # Index embedded strings by stable three-digit id. Each row ends with LF.
@@ -96,6 +97,7 @@ if id <= stop goto match
 if stop == 624 goto cold_option
 if stop == 639 goto request_option
 if stop == 644 goto object_options
+if stop == 722 goto systems_options
 if stop == 12 goto check_kind
 if stop == 139 goto kit_options
 if stop != 9 goto usage
@@ -109,6 +111,10 @@ goto match
 object_options:
 id = 720
 stop = 722
+goto match
+systems_options:
+id = 725
+stop = 726
 goto match
 check_kind:
 id = 645
@@ -135,6 +141,7 @@ if req == 1 goto set_kind
 if id == 2 goto expect_kind
 if id == 3 goto expect_ref
 if id == 8 goto positional
+if id >= 725 goto command
 if id >= 720 goto release_option
 if id < 131 goto command
 if id <= 135 goto release_option
@@ -196,6 +203,8 @@ if mode == 9 goto release
 if [132] != 0 goto usage
 if [133] != 0 goto usage
 if mode == 0 goto normal
+if mode == 725 goto port
+if mode == 726 goto assembly
 if mode == 644 goto request
 if mode >= 623 goto kit
 if out != 0 goto usage
@@ -226,6 +235,74 @@ if out == 0 goto usage
 if kind != 0 goto compile
 kind = 1
 goto compile
+
+assembly:
+if out == 0 goto usage
+if kind != 0 goto usage
+kind = 10
+goto compile
+
+# Migrate an explicit Lean term file. Never publish merely lexed text:
+# recheck the entire result as a sealed declaration-only snapshot.
+port:
+if out == 0 goto usage
+if kind != 0 goto usage
+p = out
+ptr = p
+file_end:
+if [p] == 0 goto file_ext
+if [p] != 47 goto more_path
+ptr = p + 1
+more_path:
+p = p + 1
+goto file_end
+file_ext:
+if p <= ptr + 5 goto usage
+q = [1013]
+file_suffix:
+if [p - 5] != [q] goto usage
+p = p + 1
+q = q + 1
+if [q] != 0 goto file_suffix
+[50000] = 2
+[50001] = src
+[50002] = 3500000
+[50003] = 131072
+[50004] = 1
+[9999] = 20
+err = 64
+if [50005] != 1 goto fail
+[14700] = [50006]
+[9999] = 50
+err = [75]
+if err != 0 goto fail
+err = 719
+n = [14701]
+if n == 0 goto fail
+if n > 131072 goto fail
+[400000] = 80
+[400001] = 111
+[400002] = 114
+[400003] = 116
+[400004] = 0
+p = 0
+port_snapshot:
+if [6000000 + p] == 0 goto fail
+[400005 + p] = [6000000 + p]
+p = p + 1
+if p < n goto port_snapshot
+[400005 + n] = 0
+[78] = 400006 + n
+[70] = src
+[71] = 5
+[9999] = 23
+err = [75]
+if err != 0 goto fail
+[72] = 6000000
+[73] = n
+[74] = 1
+kind = 11
+goto artifact
 
 # A single SysV leaf. The ABI is separate from the ISA: home assignment
 # never changes the rows consumed by @image or the proof checkers.
@@ -308,8 +385,13 @@ if kind == 4 goto success
 if [720] == 0 goto artifact
 [9999] = 44
 err = [75]
+if err == 711 goto spill
 if err != 0 goto fail
 [9999] = 45
+goto leaf
+spill:
+[9999] = 49
+leaf:
 err = [75]
 if err != 0 goto fail
 [9999] = 46
@@ -423,6 +505,10 @@ if q > 3030 goto decimal
 [9996] = 3010
 [9997] = p - 3010 + 1
 [9999] = 2
+id = 727
+if kind == 10 goto report_kind
+id = 728
+if kind == 11 goto report_kind
 id = 9 + kind
 if [720] == 0 goto report_kind
 id = 723
@@ -577,6 +663,23 @@ stop = 15
 goto line_out
 fail:
 log = 3
+if err < 732 goto usual
+if err > 734 goto usual
+p = [15001]
+if p < 3500000 goto usual
+if [15002] > 3631072 goto usual
+if p >= [15002] goto usual
+[9996] = p
+n = [15002] - p
+if n <= 160 goto line_error
+n = 160
+line_error:
+[9997] = n
+[9999] = 3
+[9996] = 3000
+[9997] = 1
+[9999] = 3
+usual:
 if err == 60 goto term_error
 if err != 61 goto single
 id = 140
@@ -607,6 +710,7 @@ line_out:
 [9999] = log
 err = err + 1
 if err <= stop goto line_out
+if stop == 724 goto systems_usage
 if stop == 646 goto object_usage
 if stop == 640 goto request_usage
 if stop == 626 goto cold_usage
@@ -620,12 +724,17 @@ audit_usage:
 err = 196
 stop = 199
 goto line_out
+systems_usage:
+err = 729
+stop = 730
+goto line_out
 request_usage:
 err = 646
 goto single
 object_usage:
 err = 724
-goto single
+stop = 724
+goto line_out
 cold_usage:
 err = 640
 goto single
