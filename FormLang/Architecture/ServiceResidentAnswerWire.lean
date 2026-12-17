@@ -8,6 +8,7 @@ open Packet (Code)
 open Scrub.Low (byte)
 open ServiceResidentPacked (store base write clear)
 open Sys.KService (Response)
+open Sys.KResident (Entry)
 
 def ticket (v : XSt) := Publish.ack v (v.r 5)
 
