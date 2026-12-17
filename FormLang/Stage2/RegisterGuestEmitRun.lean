@@ -70,10 +70,7 @@ def requested (tab addr : NamedControl.Table) (rs : List Row) :=
 
 theorem requested_eq (complete : Wire.Complete tab rs) (addr : NamedControl.Table) :
     requested tab addr rs = NamedScalar.sysA (Wire.render addr 0 rs) := by
-  have len (k : Nat) : (Wire.render addr k rs).length = rs.length := by
-    clear complete
-    induction rs generalizing k <;> simp [Wire.render, *]
-  rw [requested,complete.linked_eq,sysA_eq,len]
+  rw [requested,complete.linked_eq,sysA_eq,Wire.length_render]
 
 /-- The sole early rejection from this cut performs no writes. -/
 theorem noBody (h : Wire.Ready d tab rs entry ws s) (eq : rs.length = entry) :

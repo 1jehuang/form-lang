@@ -72,6 +72,10 @@ theorem Complete.linked_eq (h : Complete tab rs) (addr : NamedControl.Table) (k 
     obtain ⟨hit,tail⟩ := complete_cons.mp h
     rw [linked,ite_eq_left hit,render,ih tail]
 
+theorem length_render (addr : NamedControl.Table) (k : Nat) (rs : List Row) :
+    (render addr k rs).length = rs.length := by
+  induction rs generalizing k <;> simp [render, *]
+
 theorem render_append (addr : NamedControl.Table) (k : Nat) (rs ts : List Row) :
     render addr k (rs ++ ts) = render addr k rs ++ render addr (k+rs.length) ts := by
   induction rs generalizing k with
