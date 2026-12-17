@@ -1,0 +1,122 @@
+system
+# Static x86-64 Linux guest, 4096-byte pages.
+string passed "FORM MOVE PASS"
+space line 15
+const EINVAL_RESULT 0xffffffffffffffea
+const ENOMEM_RESULT 0xfffffffffffffff4
+const MAYMOVE 1
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# mmap(NULL, 16384, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
+machine fk_0_reserve:
+machine mov $9, %eax
+machine xor %edi, %edi
+machine mov $16384, %esi
+machine mov $3, %edx
+machine mov $34, %r10d
+machine mov $-1, %r8
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine xor %r8d, %r8d
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+# Distinct nonzero words across the source and both blocking pages.
+proc matches base offset size
+local i p expected actual
+i = 0
+loop:
+p = base + i
+actual = load64 p
+expected = offset + i
+if actual != expected goto fail
+i = i + 8
+if i < size goto loop
+return 1
+fail:
+return 0
+end
+
+proc probe
+local base blocker i p r moved out msg
+base = call reserve
+if base >= 0xfffffffffffff001 goto fail
+blocker = base + 8192
+i = 0
+fill:
+p = base + i
+r = i + 1
+store64 p r
+i = i + 8
+if i < 16384 goto fill
+
+# Invalid flags, unaligned source, then blocked growth without MAYMOVE.
+r = call raw 25 base 8192 12288 0x80000000
+if r != EINVAL_RESULT goto fail
+p = base + 1
+r = call raw 25 p 8192 12288 MAYMOVE
+if r != EINVAL_RESULT goto fail
+r = call raw 25 base 8192 12288 0
+if r != ENOMEM_RESULT goto fail
+r = call matches base 1 16384
+if r != 1 goto fail
+
+moved = call raw 25 base 8192 12288 MAYMOVE
+if moved >= 0xfffffffffffff001 goto fail
+if moved == base goto fail
+r = moved & 4095
+if r != 0 goto fail
+r = call matches moved 1 8192
+if r != 1 goto fail
+i = 8192
+extension:
+p = moved + i
+r = load64 p
+if r != 0 goto fail
+i = i + 8
+if i < 12288 goto extension
+store64 moved 42 12280
+r = call matches blocker 8193 8192
+if r != 1 goto fail
+
+r = call raw 25 moved 12288 4096 0
+if r != moved goto fail
+r = call matches moved 1 4096
+if r != 1 goto fail
+r = call raw 11 moved 4096 0 0
+if r != 0 goto fail
+r = call matches blocker 8193 8192
+if r != 1 goto fail
+r = call raw 11 blocker 8192 0 0
+if r != 0 goto fail
+
+msg = addr passed
+out = addr line
+r = load64 msg
+store64 out r
+r = load64 msg 6
+store64 out r 6
+store8 out 10 14
+r = call raw 1 1 out 15 0
+if r != 15 goto fail
+return 0
+fail:
+return 1
+end
