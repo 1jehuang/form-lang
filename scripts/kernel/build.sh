@@ -63,17 +63,19 @@ build_abi() (
   assemble Monitor
   assemble Rtc
   assemble Console
+  assemble Stream
+  assemble Relay
   assemble Vcpu
   objcopy --redefine-sym _start=sealStart Seal.o SealLib.o
   ld -z noexecstack -o pack Pack.o
   objcopy --redefine-sym _start=packStart Pack.o PackLib.o
-  ld -z noexecstack -o form-kernel Run.o Bind.o Watch.o Monitor.o Rtc.o Console.o Vcpu.o SealLib.o PackLib.o
-  for name in Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RollbackProbe CloseProbe AccountProbe DemandProbe FaultProbe PrivateProbe EofProbe Bench BuildBench; do
+  ld -z noexecstack -o form-kernel Run.o Bind.o Watch.o Monitor.o Rtc.o Console.o Stream.o Relay.o Vcpu.o SealLib.o PackLib.o
+  for name in Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RollbackProbe CloseProbe AccountProbe DemandProbe FaultProbe PrivateProbe EofProbe StreamProbe Bench BuildBench; do
     assemble "$name"
     ld -z noexecstack -o "$name" "$name.o"
   done
   # Publish only complete, linked files; use the launcher from this build.
-  for name in seal pack Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RollbackProbe CloseProbe AccountProbe DemandProbe FaultProbe PrivateProbe EofProbe Bench BuildBench form-kernel.elf form-kernel; do
+  for name in seal pack Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RollbackProbe CloseProbe AccountProbe DemandProbe FaultProbe PrivateProbe EofProbe StreamProbe Bench BuildBench form-kernel.elf form-kernel; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )

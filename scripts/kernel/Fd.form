@@ -1,4 +1,5 @@
 import Frame
+import WireTags
 
 system
 # 256 slots (description, CLOEXEC), then 256 descriptions with private refs,
@@ -184,6 +185,11 @@ call kZero p 30720
 call fdInstall 0 0 0 1
 call fdInstall 1 0 1 2
 call fdInstall 2 0 1 2
+# Keep the channel on the open description, not the descriptor number.
+p = call fdEntry 1
+store64 p 1 8
+p = call fdEntry 2
+store64 p 2 8
 return 1
 end
 
@@ -336,7 +342,7 @@ end
 
 # pos == UINT64_MAX denotes sequential I/O. Caller rejects negative offsets.
 proc fdTransfer desc buf count writing pos
-local kind node off data size next tmp err flags byte idx
+local kind node off data size next tmp err flags
 kind = load64 desc 24
 node = load64 desc
 off = pos
@@ -354,6 +360,7 @@ if data == 0 goto isdir
 if count == 0 goto eof
 size = load64 node 16
 if writing != 0 goto output
+source:
 if off >= size goto eof
 tmp = size - off
 if count <= tmp goto input
@@ -399,6 +406,7 @@ if kind >= 7 goto eventIO
 if kind >= 5 goto pipeIO
 if count == 0 goto eof
 if writing != 0 goto send
+if kind == 1 goto stdin
 if kind != 4 goto eof
 tmp = call userOk buf count 1
 if tmp == 0 goto fault
@@ -406,18 +414,19 @@ tmp = call getEntropy buf count
 if tmp != 0 goto done
 err = 0 -% 5
 return err
+stdin:
+size = call imageInputSize
+data = call imageInput
+goto source
 send:
 tmp = call userOk buf count 0
 if tmp == 0 goto fault
 if kind == 3 goto done
-if kind == 4 goto unsupported
-idx = 0
-console:
-byte = load8 buf
-call putByte byte
-buf = buf + 1
-idx = idx + 1
-if idx < count goto console
+if kind != 2 goto unsupported
+if count > 16384 goto unsupported
+tmp = call PayloadChannel off
+if tmp == 0 goto unsupported
+call emitBytes off buf count
 return count
 loopback:
 err = call flowIO desc buf count writing
@@ -822,7 +831,8 @@ if b == 0x5421 goto nonblocking
 if b == 0x5450 goto closeOnExec
 if b == 0x5451 goto closeOnExec
 if b != 0x541b goto notty
-# FIONREAD: byte count, not the readiness mask. Console is output-only.
+# FIONREAD: remaining snapshot bytes share one cursor across dup and fork.
+if kind == 1 goto queuedInput
 if kind == 0 goto available
 if kind == 5 goto buffered
 if kind == 6 goto buffered
@@ -834,10 +844,14 @@ buffered:
 tmp = load64 desc 8
 result = load64 tmp 8
 goto count
+queuedInput:
+result = call imageInputSize
+goto remainder
 available:
 tmp = load64 node 8
 if tmp == 0 goto notty
 result = load64 node 16
+remainder:
 tmp = load64 desc 8
 result = result - tmp
 count:

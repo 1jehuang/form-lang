@@ -441,7 +441,7 @@ class FormKernel(unittest.TestCase):
                                   capture_output=True, timeout=45)
 
     def guest(self, *args, memory=128, output=b'', status=0):
-        result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory',
+        result = self.execute(self.artifacts / 'form-kernel', self.backend, '--report', '--memory',
                               str(memory), *args)
         expected = self.banner + output + f'\nForm Kernel: exit {status:#x} \n'.encode()
         self.assertEqual((result.returncode, result.stdout), (status, expected), result.stderr)
@@ -473,6 +473,52 @@ class FormKernel(unittest.TestCase):
                 self.assertEqual(native.stdout, f'FORM {label} PASS\n'.encode())
                 args = ('legacy',) if name == 'ReturnProbe' else ()
                 self.guest('--file', '/probe', path, '--', '/probe', *args, output=native.stdout)
+
+    def test_binary_channels(self):
+        cli = [self.artifacts/'form-kernel', self.backend, '--memory', '128']
+        data = bytes((71*i+17) & 255 for i in range(65539))
+        err = bytes(range(255, -1, -1))
+        cap = len(data) + len(err)
+        probe = self.artifacts/'StreamProbe'
+        args = ['--file', '/probe', probe, '--', '/probe']
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            def run(command, payload=data):
+                return subprocess.run(command, input=payload, cwd=tmp, capture_output=True, timeout=45)
+
+            for command in [[probe], [*cli, '--stdin', '--output-bytes', str(cap), *args]]:
+                with self.subTest(runner=command[0]):
+                    result = run(command)
+                    self.assertEqual(result.returncode, 211, result.stderr[:512])
+                    self.assertEqual(result.stdout, data)
+                    self.assertEqual(result.stderr, err)
+            # Even a byte-for-byte terminal record in fd 1 is just data.
+            terminal = b'\x04\x01\x00\xff\nForm Kernel: exit 0x0 \n'
+            for options, expected in [([], b''), (['--stdin'], terminal)]:
+                r = run([*cli, *options, '--', '/usr/bin/cat'], terminal)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, expected, b''))
+            r = run([*cli, '--', '/bin/sh', '-c', 'printf X; printf Y >&2; exit 255'], b'')
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (255, b'X', b'Y'))
+            r = run([*cli, '--stdin', '--output-bytes', str(cap-1), *args])
+            self.assertEqual(r.returncode, 126)
+            self.assertLessEqual(len(r.stdout), len(data))
+            self.assertNotEqual((r.stdout, r.stderr), (data, err))
+            r = run([*cli, '--stdin', '--', '/usr/bin/true'], bytes(16777217))
+            self.assertEqual((r.returncode, r.stdout), (126, b''))
+            # A pipe with a live writer must not leave packing outside the deadline.
+            with subprocess.Popen([*cli, '--stdin', '--wall-ms', '150', '--', '/usr/bin/cat'],
+                                  cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL) as child:
+                try:
+                    self.assertEqual(child.wait(timeout=8), 124)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+            for flags in [['--stdin']*2, ['--report']*2, ['--trace']*2,
+                          ['--output-bytes', '0'], ['--output-bytes', '1073741825'],
+                          ['--output-bytes', 'x'], ['--output-bytes', '1']*2]:
+                r = run([*cli, *flags, '--', '/usr/bin/true'], b'')
+                self.assertEqual((r.returncode, r.stdout), (1, b''), flags)
+                self.assertIn(b'invalid arguments', r.stderr)
 
     def test_supervisor(self):
         path = self.artifacts/'form-kernel.elf'
@@ -554,7 +600,7 @@ class FormKernel(unittest.TestCase):
             ]:
                 with self.subTest(name=name):
                     bad.write_bytes(data)
-                    result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory', '128',
+                    result = self.execute(self.artifacts / 'form-kernel', self.backend, '--report', '--memory', '128',
                                           *options, '--file', '/probe', bad, '--', '/probe')
                     if name == 'wall':
                         self.assertEqual(result.returncode, 124, result)
@@ -599,7 +645,7 @@ class FormApplications(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
         self.addCleanup(tmp.cleanup)
         self.cwd = Path(tmp.name)
-        self.args = [FormKernel.artifacts / 'form-kernel', '--kvm', '--memory', '3072']
+        self.args = [FormKernel.artifacts / 'form-kernel', '--kvm', '--report', '--memory', '3072']
 
     def elf(self, guest, host=None):
         self.args.extend(['--elf', guest, host or guest])
@@ -766,7 +812,7 @@ print('GUEST PYTHON PASS')
         self.assertIn('Form loopback: form:42', out.splitlines())
 
 
-def benchmark_rows(result, workload, kvm):
+def benchmark_rows(result, workload):
     tick = rb'([1-9][0-9]*)'
     if workload == 'Bench':
         pattern = b''.join(b'BENCH %d 100000 ' % i + b' '.join([tick]*3) + b'\n'
@@ -777,8 +823,6 @@ def benchmark_rows(result, workload, kvm):
         pattern = passed + b''.join(passed + b'BUILD %d ' % i + tick + b'\n'
                                     for i in range(7))
         width, divisor = 1, 1
-    if kvm:
-        pattern = FormKernel.banner + pattern + b'\nForm Kernel: exit 0x0 \n'
     match = re.fullmatch(pattern, result.stdout)
     if result.returncode or result.stderr or not match:
         raise RuntimeError(f'invalid {workload} run: {result!r}')
@@ -827,7 +871,7 @@ def benchmark(pairs, cwd):
                 result = subprocess.run(commands[kvm], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                         capture_output=True, timeout=timeout)
                 wall[kvm].append((time.perf_counter() - start) * 1000)
-                rows[kvm].extend(benchmark_rows(result, workload, kvm))
+                rows[kvm].extend(benchmark_rows(result, workload))
         for kvm, platform in enumerate(('Linux', 'Form KVM')):
             print(workload, platform)
             for label, column in zip(labels, zip(*rows[kvm])):

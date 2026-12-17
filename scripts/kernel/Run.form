@@ -20,7 +20,7 @@ machine mov %r8, %rax
 machine syscall
 machine ret
 
-string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--wall-ms N] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] -- /guest/exe [args...]"
+string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--wall-ms N] [--stdin] [--output-bytes N] [--report] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] -- /guest/exe [args...]"
 string runError "form-kernel: cannot prepare or launch guest"
 string runBad "form-kernel: invalid arguments or bindings (see --help)"
 string runHelp "--help"
@@ -31,6 +31,9 @@ string runElf "--elf"
 string runTicks "--ticks"
 string runWall "--wall-ms"
 string runTrace "--trace"
+string runInput "--stdin"
+string runOutput "--output-bytes"
+string runReport "--report"
 string runMemory "--memory"
 string runEnv "--env"
 string runTcg "--tcg"
@@ -202,7 +205,7 @@ return 0
 end
 
 proc runMain count args
-local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base n exe seen wall
+local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base n exe seen wall report cap
 slot = args + 8
 if count != 2 goto init
 opt = load64 slot
@@ -215,6 +218,8 @@ return 0
 init:
 ticks = addr runDefault
 wall = 60000
+report = 0
+cap = 67108864
 trace = addr runZero
 memory = 2048
 accel = 0
@@ -237,6 +242,12 @@ count = count - 1
 key = addr runEnd
 rc = call sameName opt key
 if rc != 0 goto program
+key = addr runReport
+rc = call sameName opt key
+if rc != 0 goto reporting
+key = addr runInput
+rc = call sameName opt key
+if rc != 0 goto input
 key = addr runTrace
 rc = call sameName opt key
 if rc != 0 goto tracing
@@ -259,6 +270,9 @@ if rc != 0 goto deadline
 key = addr runMemory
 rc = call sameName opt key
 if rc != 0 goto ram
+key = addr runOutput
+rc = call sameName opt key
+if rc != 0 goto output
 key = addr runEnv
 rc = call sameName opt key
 if rc != 0 goto environment
@@ -294,8 +308,33 @@ slot = slot + 8
 count = count - 1
 goto single
 tracing:
+rc = seen & 64
+if rc != 0 goto bad
+seen = seen | 64
 trace = addr runOne
+report = 1
 goto parse
+reporting:
+rc = seen & 8
+if rc != 0 goto bad
+seen = seen | 8
+report = 1
+goto parse
+input:
+rc = seen & 16
+if rc != 0 goto bad
+seen = seen | 16
+p = addr packStdin
+store64 p 1
+goto parse
+output:
+rc = seen & 32
+if rc != 0 goto bad
+seen = seen | 32
+cap = call decimalArg slot
+if cap == 0 goto bad
+if cap > 1073741824 goto bad
+goto single
 select:
 if accel != 0 goto bad
 accel = mode
@@ -335,6 +374,8 @@ goto parse
 program:
 if count == 0 goto bad
 if count > 1024 goto bad
+rc = call wireSet report cap
+if rc != 1 goto bad
 exe = load64 slot
 base = addr runPack
 store64 base ticks 8
@@ -386,7 +427,7 @@ string runQ5 "-cpu"
 string runQ7 "-m"
 string runQ9 "-display"
 string runQ10 "none"
-string runQ11 "-serial"
+string runQ11 "-debugcon"
 string runQ12 "stdio"
 string runQ13 "-monitor"
 string runQ15 "-net"
@@ -464,31 +505,7 @@ if kernel == 0 goto fail
 # close_range: do not carry unrelated descriptors into the emulator.
 rc = call runSys 3 4294967295 0 0 436
 if rc != 0 goto fail
-# Default to a direct hardware VM when available. Explicit --kvm never
-# silently changes emulator or retries a failed job. One child, one boot.
-cmd = 0
-if accel == 2 goto supervise
-if accel == 1 goto emulate
-rc = call vmAvailable
-if rc != 0 goto supervise
-emulate:
-saved = call runSys 1 0 0 0 32
-if saved != 3 goto fail
-p = addr runRam
-fd = call runSys p 0 0 0 319
-if fd != 4 goto fail
-rc = call runSys fd 1 0 0 33
-if rc != 1 goto fail
-result = call packMain count base
-rc = call runSys saved 1 0 0 33
-if rc != 1 goto fail
-rc = call runSys saved 0 0 0 3
-if rc != 0 goto fail
-if result != 0 goto failedPack
-rc = call runSys fd 0 0 0 8
-if rc != 0 goto fail
-cmd = call runBuild memory kernel fd
-supervise:
+# Both packing (including blocked input) and execution are guarded.
 # Inherited SIG_IGN on SIGCHLD would let the kernel auto-reap our child.
 # Install the default before fork. No unrelated waiters, threads or pids.
 signals = addr runSignals
@@ -504,24 +521,45 @@ return rc
 child:
 rc = call runGuard owner
 if rc != 1 goto childFail
-# Reset ignored SIGPIPE and clear the signal mask including Pack's block.
+# Reset inherited SIGPIPE and the signal mask before taking input.
 signals = addr runSignals
 rc = call runSys 13 signals 0 8 13
 if rc != 0 goto childFail
 rc = call runSys 2 signals 0 8 14
 if rc != 0 goto childFail
-if cmd == 0 goto direct
-p = load64 cmd
-call runSys p cmd 0 0 59
-goto childFail
+# Default to a direct hardware VM when available. Explicit --kvm never
+# silently changes emulator or retries a failed job. One child, one boot.
+if accel == 2 goto direct
+if accel == 1 goto emulate
+rc = call vmAvailable
+if rc != 0 goto direct
+emulate:
+saved = call runSys 1 0 0 0 32
+if saved != 3 goto childFail
+p = addr runRam
+fd = call runSys p 0 0 0 319
+if fd != 4 goto childFail
+rc = call runSys fd 1 0 0 33
+if rc != 1 goto childFail
+result = call packMain count base
+rc = call runSys saved 1 0 0 33
+if rc != 1 goto childFail
+rc = call runSys saved 0 0 0 3
+if rc != 0 goto childFail
+if result != 0 goto childFail
+rc = call runSys fd 0 0 0 8
+if rc != 0 goto childFail
+cmd = call runBuild memory kernel fd
+# Pack blocks SIGPIPE; restore the empty mask before the emulator fork.
+rc = call runSys 2 signals 0 8 14
+if rc != 0 goto childFail
+rc = call relayStart cmd
+return rc
 direct:
 rc = call vmBoot kernel memory count base
 return rc
 childFail:
-# Even failure status, never a debug-exit encoding.
 return 126
-failedPack:
-return 1
 fail:
 p = addr runError
 rc = call complain p
