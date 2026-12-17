@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentAdvanceRun
 import FormLang.Architecture.ServiceResidentRefusalRun
 import FormLang.Architecture.ServiceResidentEchoRun
 import FormLang.Architecture.ServiceResidentTransmitRun
@@ -1105,11 +1106,52 @@ private def checkEcho (t : Transmit.S) : IO Unit := do
 
 #print axioms checkEcho
 
+private def checkAdvance (z : Echo.S) : IO Unit := do
+  let idle := z.bp == 0
+  let calls := if idle then 4 else 3
+  let ret := if idle then 0x11eb19 else 0x11e550
+  let probes := if idle then 16 else 2
+  let start := Advance.start z
+  let cut := fun n (s : Advance.State) => do
+    let some t := Advance.run n s | throw (IO.userError s!"advance stopped +{n}")
+    pure t
+  let entry ← cut calls start
+  let .native 0 x := entry | throw (IO.userError "advance CALL")
+  require "advance frame" (x.r 4 == 0x11af88 && x.m.mem (x.r 4) == ret &&
+    x.r 13 == z.mask && x.r 14 == 0 && x.r 6 == 64 && x.r 7 == 16)
+  let pending ← cut (22+16*probes) entry
+  let .native _ y := pending | throw (IO.userError "advance RET pending")
+  require "advance stack" (y.r 4 == x.r 4 && y.m.mem (y.r 4) == ret)
+  let resumed ← cut 1 pending
+  require "advance RET" (resumed.cpu.r 4 == z.sp && match resumed with
+    | .caller s => idle && s.pc == ret
+    | .gate s => !idle && s.pc == ret && s.cpu.m.mem 0x600420 == 1
+    | _ => false)
+  let done ← cut (if idle then 3 else 17) resumed
+  let u := done.cpu
+  require "advance terminal" ((Advance.run 1 done).isNone && u.r 4 == z.sp &&
+    u.r 13 == z.mask && u.m.mem 0x11af98 == (if idle then 0xabcdef1200000000 else 0xabcdef12ffffffff) &&
+    u.m.mem 0x11b400 == start.cpu.m.mem 0x11b400 && match done with
+    | .caller s => idle && s.pc == 0x11eb26 && u.r 1 == 0 && u.r 0 == 0 && u.zf
+    | .gate s => !idle && s.pc == 0x11e5ad && u.r 5 == 1 && u.m.mem 0x6001e0 == 68 &&
+        u.m.mem 0x600420 == 0
+    | _ => false)
+  for pc in [z.pc, ret-5, 0x11ec40, if idle then ret+4 else ret] do
+    let bad := ServiceResidentPacked.store z.base pc 0xff
+    require s!"advance mutation {pc}" (Advance.run (if idle then 286 else 75)
+      (Advance.start {z with base := bad})).isNone
+
+#print axioms checkAdvance
+
 -- Synthetic caller frame, fixed 64-bit sequential projection only. No reachability claim.
 open ServicePilotWirePoll (Status) in
 private def checkRefusal (v : FormLang.Backend.X64.XSt) (prior reply : List UInt8) : IO Unit := do
   let v := (v.set 14 0).setM 0x11b018 0x1003da
   let owner := v.r 5
+  let mut v := (v.setM 0x6001e0 (64+4*owner)).setM 0x11af98 0xabcdef12ffffffff
+  for i in [0:16] do
+    v := v.setM (0x600218+32*i) (64+4*((i+1)%16))
+    v := v.setM (0x600400+32*i) (if owner == 15 && i == 1 then 1 else 0)
   let start := Refusal.start v 7 23 prior
   let ready : Status := fun _ => 0x21
   let data : Status := fun i => if i < 23 then 0xff else reply[i-23]?.getD 0xff
@@ -1118,6 +1160,7 @@ private def checkRefusal (v : FormLang.Backend.X64.XSt) (prior reply : List UInt
   require "refusal ACK terminal" (a.pc == (if owner == 0 then 0x11eb05 else 0x11e541) &&
     a.mask == (if owner == 0 then 0 else 2) && a.reads == 59 && a.rx == 40 &&
     a.sent == prior ++ reply && (run ready data 1 (.ack a)).isNone)
+  checkAdvance a
   for late in [false,true] do
     let st := fun i => if !late && i == 7 then 0x22 else ready i
     let d := fun i => if late && i == 39 then data i ^^^ 1 else data i
