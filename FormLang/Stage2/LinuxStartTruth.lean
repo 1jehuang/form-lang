@@ -86,19 +86,25 @@ structure InstalledTruth (H : Sizes V) (N : Model Nat) (j : Build) (k : Transfer
     result.1 = true ∧ result.2 (HostPath.key j.target.name) = some file ∧ device.contents = file ∧
     TermQuote.fields snap 2 = Artifact.codes (device.contents.drop 0x5000)
 
-theorem Completed.installed_truth (run : Completed.{v} j w prog x final k logs)
-    (exit : (final.reg .rdi).toNat = 0) (H : Sizes V) :
-    ∃ pre ev snap file, InstalledTruth H H.natModel j k pre ev snap file := by
-  obtain ⟨pre,ev,snap,file,sub,installed⟩ := run.installed exit
+/-- Fix the submission first: clients with a physical file journal must
+not have to pick a second command or an independently chosen snapshot. -/
+theorem Submission.installed_truth (sub : Submission.{v} j k pre ev snap file)
+    (run : Command j w prog x final k logs) (exit : (final.reg .rdi).toNat = 0) (H : Sizes V) :
+    InstalledTruth H H.natModel j k pre ev snap file := by
   have quoted := sub.proof.quoted
-  refine ⟨pre,ev,snap,file,sub,sub.receipt.prepared,quoted,
+  refine ⟨sub,sub.receipt.prepared,quoted,
     ProofGate.replay_iff.mpr ⟨j.plan,sub.claims.source,sub.claims.checked⟩,
     fun occurs kind => sub.truth_at H occurs kind,?_⟩
   intro dir device os
-  obtain ⟨entry,contents,_⟩ := installed os
-  refine ⟨(sub.projection run.command os).1.mpr exit,entry,contents,?_⟩
-  rw [contents]
-  exact quoted.2.1
+  obtain ⟨status,entry,_,bytes⟩ := sub.projection run os
+  exact ⟨status.mpr exit,entry.trans (ite_eq_left exit),bytes exit,
+    by rw [bytes exit]; exact quoted.2.1⟩
+
+theorem Completed.installed_truth (run : Completed.{v} j w prog x final k logs)
+    (exit : (final.reg .rdi).toNat = 0) (H : Sizes V) :
+    ∃ pre ev snap file, InstalledTruth H H.natModel j k pre ev snap file := by
+  obtain ⟨pre,ev,snap,file,sub,_⟩ := run.installed exit
+  exact ⟨pre,ev,snap,file,sub.installed_truth run.command exit H⟩
 
 open TermKernel.CardinalCuts in
 /-- The model is selected before any command or installation. No hierarchy

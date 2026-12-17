@@ -67,14 +67,7 @@ submission. This same snapshot and file appear in Delivery above. -/
 theorem Issued.truth {V : Type v} (h : Issued.{v} j d e prog x final k logs pre ev snap file rs)
     (exit : (final.reg .rdi).toNat = 0) (H : Sizes V) :
     InstalledTruth H H.natModel j k pre ev snap file := by
-  have sub := h.submission
-  refine ⟨sub,sub.receipt.prepared,sub.proof.quoted,
-    ProofGate.replay_iff.mpr ⟨j.plan,sub.claims.source,sub.claims.checked⟩,
-    fun pos kind => sub.truth_at H pos kind,?_⟩
-  intro dir dev os
-  obtain ⟨status,entry,_,bytes⟩ := sub.projection h.command os
-  exact ⟨status.mpr exit,entry.trans (ite_eq_left exit),bytes exit,
-    by rw [bytes exit]; exact sub.proof.quoted.2.1⟩
+  exact h.submission.installed_truth h.command exit H
 
 /-- All planned outcomes. The normalizer exists at the incomplete cut,
 which is inside the proof driver. Compiler refusal issues no publisher.
