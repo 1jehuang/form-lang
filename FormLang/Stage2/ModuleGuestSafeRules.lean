@@ -119,6 +119,7 @@ scoped macro "mod_bounds" : tactic => `(tactic| (
 scoped macro "mod_test" h:ident : tactic => `(tactic| (
   simp (config := { decide := true }) only [Expr.eval, NamedScalar.Op.eval, Test.holds,
     Cmp.holds, setReg, ModuleGuest.store, Nat.add_eq, Nat.sub_eq,
-    decide_eq_true_eq, decide_eq_false_iff_not, ite_true, ite_false] at $h:ident))
+    ite_true, ite_false] at $h:ident
+  first | replace $h:ident := of_decide_eq_false $h | replace $h:ident := of_decide_eq_true $h))
 
 end FormLang.Stage2.ModuleGuest.Safety
