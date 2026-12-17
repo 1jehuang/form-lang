@@ -798,6 +798,40 @@ It rejects continuing Invoke past the pending RET and catches a changed
 second opcode. This checks the fixed 64-bit projection, not a physical
 interrupt handler, C reachability or a guarantee of timer delivery.
 
+### What if a timer expires before the next guest instruction?
+
+[Expiration.execute](../FormLang/Architecture/ServiceResidentExpiration.lean)
+keeps the actual paid row and both earlier switches. At a charged guest
+cut, a raised timer retires instead of dispatching **iff** the plan has
+already taken two deliveries. The first such cut is the second delivery's
+offset, including coincident deliveries and the pending RET. This is an
+alternative to the recorded suffix. The proof does not assert that a
+timed-out invocation also returns, publishes or gets an ACK.
+
+With a matching review, [Terms](../FormLang/Architecture/ServiceResidentExpirationTerms.lean)
+identifies the reservation by its owner's position in the log. A cancel
+skips the guest and uses 107 decision and 681 local answer steps. It
+advances the epoch without spending fuel. Before erasure, a timeout
+retains the paid debit, unrelated balances and the **previous** serial.
+The 110 decision steps are separate from the bound of 33,353 for staging,
+CALL, the interrupted guest prefix and failure cleanup. These are
+reference counts, excluding handler cycles, scheduling and I/O latency.
+
+Only the restored page-table view carries the mapped cleanup proof.
+[Snapshot](../FormLang/Architecture/ServiceResidentExpirationSnapshot.lean)
+compares live partial RAM and checked device replies with the same
+incoming memory. The clearing stores finish after 10,254 CPU steps.
+With faithful readback [cleanup can resume](../FormLang/Architecture/ServiceResidentExpirationResumption.lean)
+from any defined prefix and reaches failure OUT at step 20,521. Arbitrary
+readback may block after clearing or signal a scan fault instead. Any
+OUT on this path has status 0x11 or 0x12 and a sanitized register file.
+
+The linked-byte control supplies synthetic supervisor entries at credits
+3, 2 and 1. It checks dispatch, retirement, remaining credit and interrupt
+acknowledgement, and rejects wrong saved CS, a wrong root or a changed
+opcode. This does not establish physical IRQ delivery or reachability of
+the entry from C or the IDT.
+
 ## Cleanup and isolation
 
 [Linked cleanup](../FormLang/Architecture/ServiceResidentScrub.lean) uses
