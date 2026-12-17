@@ -38,6 +38,33 @@ theorem Window.tail (w : Window (xs ++ rest) s) (step : Segment d e s t xs.lengt
   · rw [step.cursor]; omega
   · rw [step.cursor]; omega
 
+/-- The source window discharges the separation and lookahead checks for
+each maximal name, irrespective of whether later tokens are admissible. -/
+theorem Window.readName {c : Nat} {cs : Bytes} (w : Window (c :: (cs ++ rest)) s)
+    (site : Site q (c :: (cs ++ rest))) (trie : TrieCut Inv) (inv : Inv d (s.regs R.heap) s.mem)
+    (flags : Flags dirty g s) (id : Identifier (c :: cs)) (stop : Stops Part rest) :
+    q = B.scan ∧ ∃ e t, Atom Inv d e s t (c :: cs).length (.name (c :: cs),g) := by
+  have hd := id.1
+  unfold Initial at hd
+  refine ⟨site.normal (by unfold Nonbreak; omega),?_⟩
+  have hi := w.hi
+  have lo := w.lo
+  simp only [List.length_append,List.length_cons] at hi
+  have data := before (xs := c :: cs) (rest := rest) w.data
+  exact name trie inv id (endByte_not stop (by unfold Part Initial Digit; omega)) data
+    (.inr ⟨by omega,by rw [List.length_cons]; omega⟩) w.floor w.slot flags.gap
+
+theorem Window.readLit {c v : Nat} {cs : Bytes} (w : Window (c :: (cs ++ rest)) s)
+    (site : Site q (c :: (cs ++ rest))) (trie : TrieCut Inv) (inv : Inv d (s.regs R.heap) s.mem)
+    (flags : Flags dirty g s) (valid : Decimal (c :: cs) v) (stop : Stops Digit rest) :
+    q = B.scan ∧ ∃ t, Atom Inv d d s t (c :: cs).length (.lit v,g) := by
+  have hd := valid.2.2.1 c (.head _)
+  unfold Digit at hd
+  refine ⟨site.normal (by unfold Nonbreak; omega),?_⟩
+  have data := before (xs := c :: cs) (rest := rest) w.data
+  exact literal trie inv valid (endByte_not stop (by unfold Digit; omega)) data
+    w.floor w.slot flags.gap
+
 /-- The last NUL has been read. `p` points at it, rather than after it. -/
 def Complete (Inv : Invariant) (d : Dict) (q : Cursor) (s : St) (n : Nat)
     (ts : MarkedRow) (dirty : Bool) : Prop :=
@@ -62,24 +89,11 @@ theorem stream (trie : TrieCut Inv) (track : Tracks dirty g xs ts) (site : Site 
   | done =>
     exact ⟨d,site.finish (At_cons.mp w.data).1 inv flags.line w.floor⟩
   | @name dirty g c cs rest ts id stop _ ih =>
-    have hd := id.1
-    unfold Initial at hd
-    rw [site.normal (by unfold Nonbreak; omega)]
-    have hi := w.hi
-    have lo := w.lo
-    simp only [List.length_append,List.length_cons] at hi
-    have data := before (xs := c :: cs) (rest := rest) w.data
-    obtain ⟨e,t,a⟩ := name trie inv id (endByte_not stop (by unfold Part Initial Digit; omega)) data
-      (.inr ⟨by omega,by rw [List.length_cons]; omega⟩) w.floor w.slot flags.gap
+    obtain ⟨rfl,e,t,a⟩ := w.readName site trie inv flags id stop
     exact follow (xs := c :: cs) (rest := rest) (us := emitted true ts) w a.run a.toSegment
       (fun next => ih .scan a.inv (flags.token a) next)
   | @lit dirty g c cs rest ts v valid stop _ ih =>
-    have hd := valid.2.2.1 c (.head _)
-    unfold Digit at hd
-    rw [site.normal (by unfold Nonbreak; omega)]
-    have data := before (xs := c :: cs) (rest := rest) w.data
-    obtain ⟨t,a⟩ := literal trie inv valid (endByte_not stop (by unfold Digit; omega)) data
-      w.floor w.slot flags.gap
+    obtain ⟨rfl,t,a⟩ := w.readLit site trie inv flags valid stop
     exact follow (xs := c :: cs) (rest := rest) (us := emitted true ts) w a.run a.toSegment
       (fun next => ih .scan a.inv (flags.token a) next)
   | @sym dirty g c rest ts sym _ ih =>
