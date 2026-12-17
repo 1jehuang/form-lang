@@ -84,9 +84,14 @@ private def decode (pc : Nat) : List Nat → Option (Op × Nat)
   | 0xe8::a::b::c::d::_ => some (.call (relative (pc+5) (little a b c d) (2^32)), pc+5)
   | _ => none
 
+/-- The linked trace and the live controller use one decoder. The longest
+staging instruction, the scaled qword store, occupies eight bytes. -/
+def decodeWindow (pc : Nat) (window : List UInt8) : Option (Op × Nat) :=
+  decode pc (window.map UInt8.toNat)
+
 def fetch (pc : Nat) : Option (Op × Nat) :=
   if 0x11e6cb ≤ pc then
-    decode pc (((resident.extract 0x186cb 0x18713).data.toList.drop (pc-0x11e6cb)).map UInt8.toNat)
+    decodeWindow pc (((resident.extract 0x186cb 0x18713).data.toList.drop (pc-0x11e6cb)).take 8)
   else none
 
 structure Sites : Prop where
