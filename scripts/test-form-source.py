@@ -221,6 +221,13 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
                'theorem via (A : Type) (x y z : A) (h : Eq A x y) (k : Eq A y z) : '
                'Eq A x z := by rw [h, k]')
     check(rewrite)
+    backwards = rewrite.replace('via (A : Type) (x y z : A) (h : Eq A x y)',
+                                'via (A : Type) (x y z : A) (h : Eq A y x)').replace('[h, k]', '[<-h, k]')
+    check(backwards)
+    check(backwards.replace('<-h', '<- h'))
+    check(backwards.replace('<-h', 'h'), 'via failed type checking')
+    check(backwards.replace('<-h', '<-k'), 'via failed type checking')
+    check(backwards.replace('<-h', '<- missing'), 'equality proof script')
     check(rewrite.replace('[h, k]', '[k, h]'), 'via failed type checking')
     check(rewrite.replace('[h, k]', '[h, x]'), 'via failed type checking')
     check(rewrite.replace('via (A', 'via (ZZp : Prop) (A'), 'equality proof script')
@@ -232,7 +239,14 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
                f'theorem fixed : {relation} 2 2 := by rfl')
         check(law)
         check(law.replace('2 2', '2 3'), 'fixed failed type checking')
-        check(law.replace('rfl', 'rw [fixed]'), 'equality proof script')
+        if relation == 'At':
+            check(law.replace('rfl', 'rw [fixed]'), 'equality proof script')
+        else:
+            check(law.replace('rfl', 'rw [fixed]'), 'unknown term name')
+            via = law + ('\ntheorem via (a b c : Count) (h : EqN b a) (k : EqN b c) : '
+                         'EqN a c := by rw [<- h, k]')
+            check(via)
+            check(via.replace('<- h', 'h'), 'via failed type checking')
     print('PASS: constructor folds, indexed compatibility and checked equality scripts')
     print('PASS: imported indexed folds, records, grouped binders, local proofs and Count')
 
@@ -387,7 +401,7 @@ theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k
                 'proc f\na:\nreturn 1\nend\nproc g\ngoto a\nend'):
         native(system + bad + '\n', '--assembly', error='invalid system')
 
-    for keyword in ('layout', 'structure', 'inductive'):
+    for keyword in ('layout', 'policy', 'structure', 'inductive'):
         check(f'theorem foo (P : Prop) ({keyword} : P -> P) (h : P) : P :=\n  {keyword} h')
 
     chain = ('theorem chain (P Q R : Prop) (f : Q -> R) (g : P -> Q) : Q -> P -> R := by\n'
@@ -416,6 +430,24 @@ theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k
     asm = native('import Packet\n' + access + offsets, '--assembly')
     assert asm == native(access + layout + offsets, '--assembly')
     assert b'movq 8(%rax),%rax\n' in asm and b'movw %cx,16(%rax)\n' in asm, asm
+
+    # Finite policies: one ordered key set produces a checked eliminator,
+    # typed membership evidence and a range-guarded executable predicate.
+    pol = 'policy Modes where 0; 3; 63\n'
+    (tmp/'Modes.form').write_text(pol)
+    check('import Modes\ntheorem top : Modes 63 := Modes_63', imported=5)
+    check(pol + 'theorem miss : Modes 62 := Modes_63', 'miss failed type checking')
+    for keys in ('3; 2', '0; 0', '1;', '01', '64', '2; 3x', ';', '1;;2',
+                 ';'.join(map(str, range(17)))):
+        native(f'policy Modes where {keys}\n' + access, '--assembly',
+               error='invalid or excessive native byte layout')
+    proc = ('system\nproc callMode n\nlocal policy layout\npolicy = call Modes n\n'
+            'layout\t= policy\nreturn layout\nend\n')
+    compiled = native('import Modes\n' + proc, '--assembly')
+    assert compiled == native(proc + pol, '--assembly')
+    assert b'0x8000000000000009' in compiled and b'fk_1_Modes:' in compiled
+    assert b'call fk_1_Modes\n' in compiled
+    print('PASS: finite permission witnesses, guarded high-bit membership and keyword assignments')
 
     # Privileged assembly can use the exact same checked offsets, without
     # mirroring numbers in .set directives or trusting symbol resolution.
