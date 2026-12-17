@@ -47,18 +47,8 @@ theorem expr_refuse (e : Expr ns.length true) (base dest : Nat) (sym : Symbols d
   have ctx : Context (entryState s) true base 0 := ⟨tmp,rfl,fun _ => ⟨rfl,tmp⟩⟩
   obtain ⟨t,k,part,path,le,pre,out,cap⟩ := reject ns e env ctx text bad
   rw [length_eq spell] at le
-  refine ⟨_,(entry_run _).trans path,out.start,⟨k,le,out.p⟩,⟨part,pre,out.pc,out.code⟩,cap,out.same,?_⟩
-  intro r free
-  have hr : Free r := by
-    simp only [Free,List.mem_cons,List.not_mem_nil,or_false] at free ⊢
-    exact fun h => free (h.imp_right Or.inr)
-  have start : r ≠ R.start := fun eq => free (by rw [eq]; decide)
-  have sp : r ≠ R.sp := fun eq => hr (by rw [eq]; decide)
-  have dst : r ≠ R.dst := fun eq => hr (by rw [eq]; decide)
-  have l : r ≠ R.left := fun eq => hr (by rw [eq]; decide)
-  have op : r ≠ R.op := fun eq => hr (by rw [eq]; decide)
-  rw [out.regs _ hr]
-  simp [entryState,init,setReg,start,sp,dst,l,op]
+  exact ⟨_,(entry_run _).trans path,out.start,⟨k,le,out.p⟩,⟨part,pre,out.pc,out.code⟩,
+    cap,out.same,outer_regs out⟩
 
 /-- Resource version. The endpoint `base = 27` still admits a bare
 register, and the sixteenth frame is usable but cannot push another. -/

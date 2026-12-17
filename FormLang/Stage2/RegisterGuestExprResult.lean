@@ -33,12 +33,11 @@ theorem at_entry (e : Expr ns.length true) (env : Env d ns vs s)
   obtain ⟨t,path,out⟩ := reduce ns e entryEnv ctx text room sel ok
   exact ⟨_,(entry_run _).trans path,out⟩
 
-theorem post (out : Delta (entryState s) t 5200 ts.length bs) (sp : t.regs R.sp = 5200) :
-    ExprPost s t ts bs := by
-  refine ⟨out.p, out.start, sp, out.pc, out.code, out.same, ?_⟩
+theorem outer_regs (out : Delta (entryState s) t 5200 n bs) :
+    ∀ r, r ∉ [R.p,R.start,R.pc,R.tmp,R.sp,R.left,R.op,R.item,R.dst] → t.regs r = s.regs r := by
   intro r free
   have hr : Free r := by
-    simp only [Free,List.mem_cons,List.not_mem_nil,or_false] at *
+    simp only [Free,List.mem_cons,List.not_mem_nil,or_false] at free ⊢
     exact fun h => free (h.imp_right Or.inr)
   have start : r ≠ R.start := fun eq => free (by rw [eq]; decide)
   have sp' : r ≠ R.sp := fun eq => hr (by rw [eq]; decide)
@@ -47,6 +46,10 @@ theorem post (out : Delta (entryState s) t 5200 ts.length bs) (sp : t.regs R.sp 
   have op : r ≠ R.op := fun eq => hr (by rw [eq]; decide)
   rw [out.regs _ hr]
   simp [entryState,init,setReg,start,sp',dst,l,op]
+
+theorem post (out : Delta (entryState s) t 5200 ts.length bs) (sp : t.regs R.sp = 5200) :
+    ExprPost s t ts bs :=
+  ⟨out.p, out.start, sp, out.pc, out.code, out.same, outer_regs out⟩
 
 theorem minus_delta (s : St) : Delta s (minus s) 5200 0 [] := by
   refine Delta.plain rfl rfl ?_ rfl

@@ -51,16 +51,16 @@ private theorem handles_load {e : Expr ns.length true} (child : Handles ns e) :
     Handles ns (.load (b := b) e) := by
   intro d vs s base dest depth bind env ctx text room sel ok
   simp only [Expr.expand, Bool.and_eq_true, decide_eq_true_eq] at ok
-  obtain ⟨⟨stack, admit⟩, space⟩ := ok
+  obtain ⟨⟨stack, childOK⟩, space⟩ := ok
   rw [exprLast] at room
   rw [expression] at text
   obtain ⟨t, run, push, env', ctx', tape⟩ := load_push env ctx text (by omega) stack
   obtain ⟨input, tail⟩ := Text.append.mp tape
   have room' : t.regs R.pc + 4*exprLast e < 75536 := by rw [push.pc]; exact room
   have inner : t.regs R.sp ≠ 5200 := by rw [ctx'.sp]; omega
-  obtain ⟨u, path, out⟩ := child env' ctx' input room' (.internal (.inl inner)) admit
+  obtain ⟨u, path, out⟩ := child env' ctx' input room' (.internal (.inl inner)) childOK
   rw [internalEnd] at path
-  have cap : u.regs R.pc < 75672 := out.pc ▸ expr_end_bound room' admit
+  have cap : u.regs R.pc < 75672 := out.pc ▸ expr_end_bound room' childOK
   have close : u.mem (u.regs R.p) = 93 := (out.look env'.lo cap).trans tail.1
   rw [load_count] at sel ⊢
   exact load_run push out run path (by rw [ctx.sp]; omega) env.lo env.pc cap close ctx.tmp space sel
