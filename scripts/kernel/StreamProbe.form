@@ -1,0 +1,113 @@
+system
+# Static Linux x86-64 guest. Requires blocking standard streams.
+const SIZE 65539
+const READV 19
+const WRITEV 20
+const DUP 32
+const DUP2 33
+space payload 65539
+space descending 256
+space vectors 32
+
+machine .text
+machine .globl _start
+machine _start:
+machine mov (%rsp), %rdi
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+# Repartition the untransferred suffix after every short readv or writev.
+proc transfer op fd
+local v p left first second next n
+v = addr vectors
+p = addr payload
+left = SIZE
+again:
+first = left >> 1
+second = left - first
+next = p + first
+store64 v p
+store64 v first 8
+store64 v next 16
+store64 v second 24
+n = call raw op fd v 2 0
+if n == 0 goto fail
+if n > left goto fail
+p = p + n
+left = left - n
+if left != 0 goto again
+return 0
+fail:
+return 1
+end
+
+proc probe argc
+local input saved err r p i expected actual left
+if argc != 1 goto fail
+input = call raw DUP 0 0 0 0
+if input > 0x7fffffff goto fail
+r = call transfer READV 0
+if r != 0 goto fail
+p = addr descending
+r = call raw 0 input p 1 0
+if r != 0 goto fail
+p = addr payload
+i = 0
+validate:
+expected = i * 71
+expected = expected + 17
+expected = expected & 255
+actual = load8 p
+if actual != expected goto fail
+p = p + 1
+i = i + 1
+if i < SIZE goto validate
+
+# Block SIGPIPE so a broken output pipe yields a checked write error.
+p = addr descending
+store64 p 4096
+r = call raw 14 0 p 0 8
+if r != 0 goto fail
+i = 255
+fill:
+store8 p i
+if i == 0 goto redirect
+i = i - 1
+p = p + 1
+goto fill
+redirect:
+saved = call raw DUP 1 0 0 0
+if saved > 0x7fffffff goto fail
+err = call raw DUP 2 0 0 0
+if err > 0x7fffffff goto fail
+r = call raw DUP2 err 1 0 0
+if r != 1 goto fail
+p = addr descending
+left = 256
+send:
+r = call raw 1 1 p left 0
+if r == 0 goto fail
+if r > left goto fail
+p = p + r
+left = left - r
+if left != 0 goto send
+r = call raw DUP2 saved 1 0 0
+if r != 1 goto fail
+r = call transfer WRITEV 1
+if r != 0 goto fail
+return 211
+fail:
+return 1
+end
