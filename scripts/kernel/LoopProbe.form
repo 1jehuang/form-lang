@@ -1,0 +1,164 @@
+system
+# Linux x86-64. Only connect to our live listener's assigned loopback port.
+space endpoint 16
+space sizeWord 4
+space data 32
+space vectors 32
+space pollfd 8
+string passed "FORM LOOP PASS"
+const AGAIN 0xfffffffffffffff5
+const LOOPBACK 0x0100007f
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Zero the sixth argument for connected recvfrom.
+machine fk_6_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine mov %r9, %r8
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+proc readable fd timeout
+local p r
+p = addr pollfd
+store32 p fd
+store32 p 1 4
+r = call raw 7 p 1 timeout 0 0
+if r == 0 goto idle
+if r != 1 goto bad
+r = load16 p 6
+r = r & 1
+if r == 0 goto bad
+return 1
+idle:
+return 0
+bad:
+return 2
+end
+
+# Check one byte at a time: TCP need not preserve writev boundaries.
+proc expect fd byte
+local b r
+b = addr data
+r = call readable fd 500
+if r != 1 goto bad
+store8 b 0
+r = call raw 0 fd b 1 0 0
+if r != 1 goto bad
+r = load8 b
+if r != byte goto bad
+return 1
+bad:
+return 0
+end
+
+proc probe
+local s c a p n b v r next
+p = addr endpoint
+n = addr sizeWord
+b = addr data
+s = call raw 41 2 2049 0 0 0
+if s > 2147483647 goto fail
+# SOL_SOCKET / SO_REUSEADDR round trip.
+store32 b 1
+r = call raw 54 s 1 2 b 4
+if r != 0 goto fail
+store32 b 0
+store32 n 4
+r = call raw 55 s 1 2 b n
+if r != 0 goto fail
+r = load32 n
+if r != 4 goto fail
+r = load32 b
+if r != 1 goto fail
+store32 p 2
+store32 p LOOPBACK 4
+r = call raw 49 s p 16 0 0
+if r != 0 goto fail
+store64 p 0
+store32 n 16
+r = call raw 51 s p n 0 0
+if r != 0 goto fail
+r = load32 n
+if r != 16 goto fail
+r = load16 p
+if r != 2 goto fail
+r = load16 p 2
+if r == 0 goto fail
+r = load32 p 4
+if r != LOOPBACK goto fail
+r = call raw 50 s 1 0 0 0
+if r != 0 goto fail
+r = call raw 43 s 0 0 0 0
+if r != AGAIN goto fail
+r = call readable s 0
+if r != 0 goto fail
+c = call raw 41 2 1 0 0 0
+if c > 2147483647 goto fail
+r = call raw 42 c p 16 0 0
+if r != 0 goto fail
+r = call readable s 500
+if r != 1 goto fail
+a = call raw 288 s 0 0 2048 0
+if a > 2147483647 goto fail
+r = call readable s 0
+if r != 0 goto fail
+r = call raw 0 a b 1 0 0
+if r != AGAIN goto fail
+# Write A then B from distinct slices, peek A without consuming it.
+v = addr vectors
+next = b + 8
+store8 b 65
+store8 next 66
+store64 v b
+store64 v 1 8
+store64 v next 16
+store64 v 1 24
+r = call raw 20 c v 2 0 0
+if r != 2 goto fail
+r = call readable a 500
+if r != 1 goto fail
+store8 b 0
+r = call raw 45 a b 1 66 0
+if r != 1 goto fail
+r = load8 b
+if r != 65 goto fail
+r = call expect a 65
+if r != 1 goto fail
+r = call expect a 66
+if r != 1 goto fail
+# SHUT_WR delivers EOF but leaves the reply direction open.
+r = call raw 48 c 1 0 0 0
+if r != 0 goto fail
+r = call readable a 500
+if r != 1 goto fail
+r = call raw 0 a b 1 0 0
+if r != 0 goto fail
+store8 b 67
+r = call raw 1 a b 1 0 0
+if r != 1 goto fail
+r = call expect c 67
+if r != 1 goto fail
+p = addr passed
+store8 b 10
+store64 v p
+store64 v 14 8
+store64 v b 16
+r = call raw 20 1 v 2 0 0
+if r != 15 goto fail
+return 0
+fail:
+return 1
+end
