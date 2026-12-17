@@ -35,9 +35,9 @@ private theorem rsp (s : S) (op : Op) (k : Nat) :
   all_goals exact .inr rfl
 
 private theorem retain (s : S) (op : Op) (k : Nat) (ok : Permit s.cpu op)
-    (h : Stack s.cpu) (a : Nat) (away : ¬ Written (s.cpu.r RSP) a) :
+    (a : Nat) (away : a ≠ s.cpu.r RSP + 16 ∧ a ≠ s.cpu.r RSP + 8 ∧ a ≠ s.cpu.r RSP - 8) :
     (act op k s).cpu.m.mem a = s.cpu.m.mem a := by
-  obtain ⟨ax,dx,ne⟩ := off _ _ h.lo away
+  obtain ⟨ax,dx,ne⟩ := away
   cases op
   case saveAX =>
     have e := spill s.cpu a (s.cpu.r RSP + 16) (s.cpu.r 0) ax
@@ -50,8 +50,9 @@ private theorem retain (s : S) (op : Op) (k : Nat) (ok : Permit s.cpu op)
 
 /-- Only CALL moves RSP. Require that each such transfer leaves the wrapper
 projection, so subsequent spills cannot be relative to a shifted stack. -/
-theorem Trail.keep {n s t} (p : Trail n s t) (h : Stack s.cpu)
-    (a : Nat) (away : ¬ Written (s.cpu.r RSP) a) : t.cpu.m.mem a = s.cpu.m.mem a := by
+theorem Trail.outside {n s t} (p : Trail n s t) (a : Nat)
+    (away : a ≠ s.cpu.r RSP + 16 ∧ a ≠ s.cpu.r RSP + 8 ∧ a ≠ s.cpu.r RSP - 8) :
+    t.cpu.m.mem a = s.cpu.m.mem a := by
   induction n generalizing s with
   | zero => rw [show s = t from p]
   | succ n ih =>
@@ -64,7 +65,7 @@ theorem Trail.keep {n s t} (p : Trail n s t) (h : Stack s.cpu)
       obtain ⟨op,k⟩ := pair
       rw [site] at eq
       have hu : act op k s = u := Option.some.inj eq
-      have frame := retain s op k (safe.permit site) h a away
+      have frame := retain s op k (safe.permit site) a away
       have reg := rsp s op k
       rw [hu] at frame reg
       refine Eq.trans ?_ frame
@@ -73,9 +74,19 @@ theorem Trail.keep {n s t} (p : Trail n s t) (h : Stack s.cpu)
         cases n with
         | zero => rw [show u = t from tail]
         | succ n => exact False.elim (tail.1.inside ex)
-      · have stack : Stack u.cpu := by
-          constructor <;> rw [sp] <;> first | exact h.lo | exact h.hi | exact h.align
-        exact ih tail stack (by rw [sp]; exact away)
+      · exact ih tail (by rw [sp]; exact away)
 
+theorem Trail.keep {n s t} (p : Trail n s t) (h : Stack s.cpu)
+    (a : Nat) (away : ¬ Written (s.cpu.r RSP) a) : t.cpu.m.mem a = s.cpu.m.mem a :=
+  p.outside a (off _ _ h.lo away)
+
+/-- In particular, wrapper phases cannot overwrite any staging word. -/
+theorem Trail.staging {n s t} (p : Trail n s t) (h : Stack s.cpu) (i : Nat) :
+    t.cpu.m.mem (address i) = s.cpu.m.mem (address i) := by
+  have := h.hi
+  exact p.outside _ (by unfold address; omega)
+
+#print axioms Trail.outside
+#print axioms Trail.staging
 #print axioms Trail.keep
 end FormLang.Architecture.ServiceResidentWitnessElf.Reclaim

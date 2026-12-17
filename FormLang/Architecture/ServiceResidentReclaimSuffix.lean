@@ -15,7 +15,7 @@ open ServicePlatformInitPC (rip)
 /-- Use the executed prefix to justify the live fetch, translation and
 operand footprint at the next instruction. The inductive tail itself
 needs no independent hypothesis on RAM or permissions. -/
-private theorem follow {x : XSt} {p t q u k j} (pre : Ready x) (obj : Object x.m.mem)
+theorem follow {x : XSt} {p t q u k j} (pre : Ready x) (obj : Object x.m.mem)
     (head : XSteps reset 0 (enter x) p t j) (tail : XSteps reset p t q u k) :
     Path x k ⟨rip 0x1006c0 reset p,t⟩ ⟨rip 0x1006c0 reset q,u⟩ := by
   induction tail generalizing j with
@@ -36,6 +36,7 @@ theorem body {x w} (pre : Ready x) (obj : Object x.m.mem) (r : AtRet x w) :
   rw [retPC] at p
   exact p
 
+#print axioms follow
 #print axioms body
 
 end FormLang.Architecture.ServiceResidentWitnessElf.Reclaim
