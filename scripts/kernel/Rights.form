@@ -1,0 +1,104 @@
+system
+# Walk the active tables through the trusted, addressable direct map.
+const rightsBase 0xffff800000000000
+const rightsStable 0xffffffffffffff9f
+const rightsRW 0x8000000000000003
+
+# Strip only A/D and the required flags. Any unexpected low bits fail
+# alignment, any unexpected high bits fail the physical range check.
+proc rightsTable entry flags limit
+local page bits floor
+page = entry & rightsStable
+page = page ^ flags
+bits = page & 4095
+if bits != 0 goto bad
+floor = addr __fk_rw
+if page < floor goto bad
+if page >= limit goto bad
+page = rightsBase + page
+return page
+bad:
+return 0
+end
+
+proc kRights
+local root low dir high map leaves entry expected ro rw phys ptr next limit
+ro = addr __fk_ro
+rw = addr __fk_rw
+root = call kRoot
+root = root & 0xfffffffffffff000
+limit = 0x400000
+if root < limit goto walk
+limit = 0xc0000000
+walk:
+root = call rightsTable root 0 limit
+if root == 0 goto bad
+entry = load64 root
+low = call rightsTable entry 7 limit
+if low == 0 goto bad
+entry = load64 low
+dir = call rightsTable entry 7 limit
+if dir == 0 goto bad
+entry = load64 root 2048
+high = call rightsTable entry 3 0x400000
+if high == 0 goto bad
+entry = load64 high
+map = call rightsTable entry 3 0x400000
+if map == 0 goto bad
+entry = load64 high 8
+next = call rightsTable entry 3 0x400000
+expected = map + 4096
+if next != expected goto bad
+entry = load64 high 16
+next = call rightsTable entry 3 0x400000
+expected = map + 8192
+if next != expected goto bad
+
+# Both aliases must share the same consecutive PTs. Only the high
+# directory forces NX over the entire image, including kernel text.
+entry = load64 dir
+leaves = call rightsTable entry 3 0x400000
+if leaves == 0 goto bad
+entry = load64 dir 8
+next = call rightsTable entry 3 0x400000
+expected = leaves + 4096
+if next != expected goto bad
+entry = load64 map
+next = call rightsTable entry rightsRW 0x400000
+if next != leaves goto bad
+entry = load64 map 8
+next = call rightsTable entry rightsRW 0x400000
+if next != expected goto bad
+
+phys = 0
+ptr = leaves
+small:
+expected = phys | 0x8000000000000001
+if phys < 0x100000 goto compare
+if phys >= rw goto writable
+if phys >= ro goto compare
+expected = phys | 1
+goto compare
+writable:
+expected = phys | rightsRW
+compare:
+entry = load64 ptr
+entry = entry & rightsStable
+if entry != expected goto bad
+ptr = ptr + 8
+phys = phys + 4096
+if phys < 0x400000 goto small
+
+ptr = map + 16
+huge:
+expected = phys | 0x8000000000000083
+entry = load64 ptr
+entry = entry & rightsStable
+if entry != expected goto bad
+ptr = ptr + 8
+phys = phys + 0x200000
+if phys < 0xc0000000 goto huge
+return 1
+bad:
+return 0
+end
