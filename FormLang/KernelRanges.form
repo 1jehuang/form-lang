@@ -1,0 +1,84 @@
+import Arithmetic
+
+# Pages.form pgLimit, mathematical addresses only. The supervisor interval
+# is [0,lo), the user interval [lo,top). No claim about translations or code.
+def krDouble : Count -> Count := fun (x : Count) => addN x x
+def krShift5 : Count -> Count := fun (x : Count) =>
+  krDouble (krDouble (krDouble (krDouble (krDouble x))))
+# Stage the layout through named powers to avoid normalizing unary literals.
+# 2^22 = 0x400000 and 2^47 = 0x800000000000.
+def KrLayout : Count -> Count -> Count -> Count -> Count -> Count -> Count -> Count -> Count -> Prop :=
+  fun (a : Count) (b : Count) (c : Count) (lo : Count) (d : Count) (e : Count) (f : Count) (g : Count) (top : Count) =>
+    Both (EqN (krShift5 (krDouble (krDouble (succN zeroN)))) a)
+    (Both (EqN (krShift5 a) b) (Both (EqN (krShift5 b) c) (Both (EqN (krShift5 c) lo)
+    (Both (EqN (krShift5 lo) d) (Both (EqN (krShift5 d) e) (Both (EqN (krShift5 e) f)
+    (Both (EqN (krShift5 f) g) (EqN (krShift5 g) top))))))))
+
+# Residual bound allows the exhausted cursor. Positive length is required
+# separately at admission. room witnesses exact checked subtraction top-p.
+def KrBound : Count -> Count -> Count -> Count -> Prop :=
+  fun (lo : Count) (top : Count) (p : Count) (n : Count) =>
+    Both (LeN lo p) (LeN (addN p n) top)
+theorem kr_checked : forall (lo : Count) (top : Count) (p : Count) (n : Count) (room : Count),
+    IsCount p -> LeN lo p -> EqN (addN p room) top -> LeN n room -> KrBound lo top p n
+  by term fun (lo : Count) (top : Count) (p : Count) (n : Count) (room : Count)
+    (hp : IsCount p) (low : LeN lo p) (e : EqN (addN p room) top) (h : LeN n room) =>
+    both_intro (LeN lo p) (LeN (addN p n) top) low
+      (e (LeN (addN p n)) (nat_add_le_add_left n room p hp h))
+
+# Every decomposition n = consumed + remaining preserves the same end.
+theorem kr_suffix : forall (lo : Count) (top : Count) (p : Count) (i : Count) (r : Count),
+    IsCount p -> IsCount i -> KrBound lo top p (addN i r) -> KrBound lo top (addN p i) r
+  by term fun (lo : Count) (top : Count) (p : Count) (i : Count) (r : Count)
+    (hp : IsCount p) (hi : IsCount i) (h : KrBound lo top p (addN i r)) =>
+    h (KrBound lo top (addN p i) r) (fun (l : LeN lo p) (u : LeN (addN p (addN i r)) top) =>
+      both_intro (LeN lo (addN p i)) (LeN (addN (addN p i) r) top)
+        (nat_le_trans lo p (addN p i) l (nat_le_add_right p i hp hi)) u)
+
+theorem kr_byte : forall (lo : Count) (top : Count) (p : Count) (n : Count) (i : Count),
+    IsCount p -> IsCount i -> KrBound lo top p n -> LtN i n ->
+    Both (LeN lo (addN p i)) (LtN (addN p i) top)
+  by term fun (lo : Count) (top : Count) (p : Count) (n : Count) (i : Count)
+    (hp : IsCount p) (hi : IsCount i) (h : KrBound lo top p n) (inside : LtN i n) =>
+    h (Both (LeN lo (addN p i)) (LtN (addN p i) top))
+      (fun (l : LeN lo p) (u : LeN (addN p n) top) =>
+        both_intro (LeN lo (addN p i)) (LtN (addN p i) top)
+          (nat_le_trans lo p (addN p i) l (nat_le_add_right p i hp hi))
+          (nat_add_succ p i hp (fun (x : Count) => LeN x top)
+            (nat_le_trans (addN p (succN i)) (addN p n) top
+              (nat_add_le_add_left (succN i) n p hp inside) u)))
+
+theorem kr_positive : forall (lo : Count) (top : Count) (p : Count) (n : Count),
+    IsCount p -> KrBound lo top p n -> LtN zeroN n -> LtN p top
+  by term fun (lo : Count) (top : Count) (p : Count) (n : Count)
+    (hp : IsCount p) (h : KrBound lo top p n) (pos : LtN zeroN n) =>
+    nat_add_zero p hp (fun (x : Count) => LtN x top)
+      (both_right (LeN lo (addN p zeroN)) (LtN (addN p zeroN) top)
+        (kr_byte lo top p n zeroN hp is_zero h pos))
+
+# Uniform in the endpoints, so in particular applies to every KrLayout.
+theorem kr_disjoint : forall (lo : Count) (top : Count) (p : Count) (n : Count) (i : Count),
+    IsCount lo -> IsCount p -> IsCount i -> KrBound lo top p n -> LtN i n ->
+    LtN (addN p i) lo -> VoidP
+  by term fun (lo : Count) (top : Count) (p : Count) (n : Count) (i : Count)
+    (hl : IsCount lo) (hp : IsCount p) (hi : IsCount i) (h : KrBound lo top p n) (inside : LtN i n) =>
+    nat_not_lt_of_ge lo (addN p i) hl
+      (both_left (LeN lo (addN p i)) (LtN (addN p i) top) (kr_byte lo top p n i hp hi h inside))
+
+# Last byte fits exactly with one unit of room, then the cursor may equal top.
+theorem kr_last : forall (lo : Count) (p : Count), IsCount p -> LeN lo p ->
+    KrBound lo (succN p) p (succN zeroN)
+  by term fun (lo : Count) (p : Count) (hp : IsCount p) (l : LeN lo p) =>
+    kr_checked lo (succN p) p (succN zeroN) (succN zeroN) hp l
+      (nat_trans (addN p (succN zeroN)) (succN (addN p zeroN)) (succN p)
+        (nat_add_succ p zeroN hp) (nat_congr succN (addN p zeroN) p (nat_add_zero p hp)))
+      (nat_le_refl (succN zeroN))
+theorem kr_empty : forall (lo : Count) (top : Count), IsCount top -> LeN lo top -> KrBound lo top top zeroN
+  by term fun (lo : Count) (top : Count) (ht : IsCount top) (l : LeN lo top) =>
+    kr_checked lo top top zeroN zeroN ht l (nat_add_zero top ht) (nat_le_refl zeroN)
+theorem kr_only_empty : forall (lo : Count) (top : Count) (n : Count),
+    IsCount top -> IsCount n -> KrBound lo top top n -> EqN n zeroN
+  by term fun (lo : Count) (top : Count) (n : Count) (ht : IsCount top) (hn : IsCount n)
+    (h : KrBound lo top top n) =>
+    nat_le_cases zeroN n (nat_zero_le n hn) (EqN n zeroN) (nat_symm zeroN n)
+      (fun (pos : LtN zeroN n) => nat_lt_irrefl top ht (kr_positive lo top top n ht h pos) (EqN n zeroN))
