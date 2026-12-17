@@ -346,11 +346,32 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
            error='bad failed type checking')
     native(translated + '\ntheorem logicOk : A -> A by logic intro; exact 1',
            '--proof-frame', error='term-only proof closure')
+    levels = """universe u v w
+def uid (A : Sort u) (x : A) : A := x
+def comp (A : Sort u) (B : Sort v) (C : Sort w) (f : B → C) (g : A → B) (x : A) : C := f (g x)
+def big (A : Type (max u (v+1))) : Type (max u (v+1)) := A
+def prod (A : Sort u) (B : Sort v) : Sort (imax u v) := A → B
+def num : Sort 2 := Type 0
+"""
+    published = native(levels, '--port').decode()
+    assert published.strip() == """def uid ( A : Sort{u} ) ( x : A ) : A := x
+def comp ( A : Sort{u} ) ( B : Sort{v} ) ( C : Sort{w} ) ( f : B -> C ) ( g : A -> B ) ( x : A ) : C := f ( g x )
+def big ( A : Type{max(u,succ(v))} ) : Type{max(u,succ(v))} := A
+def prod ( A : Sort{u} ) ( B : Sort{v} ) : Sort{imax(u,v)} := A -> B
+def num : Sort{2} := Type{0}""", published
+    check(published)
+    for level in ('(max u)', '(v+)', 'z'):
+        native(levels + f'def bad (A : Sort u) : Sort {level} := A\n', '--port',
+               error='explicit Lean declarations')
+    native(levels + 'def bad (A : Sort u) : Sort v := A\n', '--port',
+           error='bad failed type checking')
+
     universal = '''def U (A : Sort{u}) (x : A) : A := x
 def Higher (A : Type{u}) : Sort{succ(u)} := A
 def Product (A : Sort{u}) (B : Sort{v}) : Sort{imax(u,v)} := A -> B
 def Big (A : Type{u}) (B : Type{v}) : Type{max(u,v)} := A -> B
 def Both (A : Sort{max(max(u,v),w)}) : Sort{max(w,max(v,u))} := A
+def assoc (A : Sort{imax(u,imax(v,w))}) : Sort{imax(max(u,v),w)} := A
 def Whole : Sort{succ(z)} := Sort{z}
 def Small (A : Sort{0}) : Prop := A
 def Bound (A : Sort{31}) : Sort{31} := A
@@ -370,6 +391,7 @@ def Bound (A : Sort{31}) : Sort{31} := A
         expected = [(0, n) for n in (*level, 1063)]
         assert any(actions[i:i+len(expected)] == expected for i in range(len(actions)))
     for bad in (
+        'def bad (A : Sort{imax(u,imax(v,w))}) : Sort{imax(max(u,v),v)} := A',
         'def bad (A : Sort{u}) (B : Sort{v}) : Sort{max(u,v)} := A -> B',
         'def bad (A : Sort{u}) : Type{u} := A',
         'def bad (A : Sort{u}) : Sort{v} := A',
