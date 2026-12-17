@@ -380,6 +380,18 @@ theorem take (P Q : Prop) (p : P) (q : Q) : Q := Pair_last P Q (Pair_mk P Q p p 
     ):
         native(record.replace(old, new, 1), '--proof-frame', error='invalid or excessive structure')
 
+    indexed = count.splitlines()[0] + """
+structure Bounds (P : Count -> Prop) (lo : P 0) : Prop where first : P 0; last : P 12
+theorem low (P : Count -> Prop) (a : P 0) (b : P 12) : P 0 := Bounds_first P a (Bounds_mk P a a b)
+theorem high (P : Count -> Prop) (a : P 0) (b : P 12) : P 12 := Bounds_last P a (Bounds_mk P a a b)
+"""
+    check(indexed, imported=4)
+    check(indexed.replace('Bounds_last', 'Bounds_first'), 'high failed type checking')
+    for site in ('lo : P 0', 'last : P 12'):
+        for bad in ('0x', '65536', '18446744073709551616'):
+            native(indexed.replace(site, site.split(' P ')[0] + ' P ' + bad), '--proof-frame',
+                   error='invalid or excessive structure')
+
     steps = count.splitlines()[0] + """
 inductive Steps : Count -> Prop where
   | start : Steps 0
@@ -424,6 +436,23 @@ theorem both (P Q : Prop) (f : P → Q) (g : Q → P) : P ↔ Q := @Iff.intro P 
     check(converted)
     native(connectives.replace('@And.right', '@And.left'), '--port', error='swap failed type checking')
     native(connectives.replace('P ∨ Q', 'P ∨'), '--port', error='invalid term syntax')
+
+    witness = ('theorem witness (A : Type) (P : A -> Prop) (x : A) (h : P x) : '
+               '∃ y : A, P y := @Exists.intro A P x h\n')
+    eliminate = ('theorem eliminate (A : Type) (P : A -> Prop) (R : Prop) (h : ∃ (x : A), P x) '
+                 '(k : ∀ (x : A), P x -> R) : R := @Exists.elim A P R h k\n')
+    converted = native(witness + eliminate, '--port').decode()
+    for name in ('def Exists', 'theorem Exists_intro', 'theorem Exists_elim',
+                 'theorem witness', 'theorem eliminate'):
+        assert converted.count(name + ' ') == 1, converted
+    check(converted)
+    for bad in (witness.replace('intro', 'introX'), eliminate.replace('elim A', 'elim_ A'),
+                witness.replace('witness', 'Exists_intro'), eliminate.replace('eliminate', 'Exists_elim'),
+                witness.replace('y : A,', '(y z : A),'), witness.replace('y : A,', 'True : A,')):
+        native(bad, '--port', error='explicit Lean declarations')
+    for bad in (witness.replace('x h', 'x x'), witness.replace('y : A, P y', 'P : A, P P')):
+        native(bad, '--port', error='witness failed type checking')
+    native(eliminate.replace('R h k', 'R k h'), '--port', error='eliminate failed type checking')
 
     (tmp/'Logic.form').write_text(logic)
     live = r"""import Logic
@@ -512,6 +541,15 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
     check(chain)
     check(chain.replace(':= y', ':= f'), 'chain failed type checking')
     script_error = 'invalid or excessive structured proof script'
+    check('theorem arrows (P Q : Prop) : (P -> Q) -> P -> Q := by intro f x; apply f; exact x')
+    grouped = 'theorem grouped : forall (A B : Prop) (x : A), A := by intro A B x; exact x'
+    check(grouped)
+    for bad in (grouped.replace('intro A B', 'intro B A'),
+                'theorem clash (P : Prop) : P -> P := by intro P; exact P',
+                'theorem repeat (P : Prop) : P -> P -> P := by intro x x; exact x',
+                'theorem capture (P : Prop) : P -> forall (h : P), P := by intro h; exact fun (x : P) => x'):
+        native(bad, '--proof-frame', error=script_error)
+
     check(chain + '  ; exact x', script_error)
     identity = 'theorem keep (P Q : Prop) (h : P) : P := by assumption'
     check(identity)
@@ -532,6 +570,38 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
     asm = native('import Packet\n' + access + offsets, '--assembly')
     assert asm == native(access + layout + offsets, '--assembly')
     assert b'movq 8(%rax),%rax\n' in asm and b'movw %cx,16(%rax)\n' in asm, asm
+
+    # Compare both sources of width metadata against the same untyped offset.
+    (tmp/'Widths.form').write_text('layout Cell where a : 1; b : 2; c : 4; d : 8\n')
+    def touch(offset, load, store):
+        return (f'proc touch p\nlocal z\nz = load{load} p {offset}\n'
+                f'store{store} p z {offset}\nreturn z\nend\n')
+
+    for field, width, offset, read, write in (
+        ('a', 1, 0, 'movzbq {addr},%rax', 'movb %cl,{addr}'),
+        ('b', 2, 2, 'movzwq {addr},%rax', 'movw %cx,{addr}'),
+        ('c', 4, 4, 'movl {addr},%eax', 'movl %ecx,{addr}'),
+        ('d', 8, 8, 'movq {addr},%rax', 'movq %rcx,{addr}'),
+    ):
+        bits = width * 8
+        expected = native(f'system\nconst Off {offset}\n' + touch('Off', bits, bits), '--assembly')
+        for instruction in (read, write):
+            assert instruction.format(addr=f'{offset}(%rax)').encode() in expected.splitlines(), expected
+        for header, name in (('import Widths\nsystem\n', 'Cell_' + field),
+                             (f'system\nconst Off {offset} {width}\n', 'Off')):
+            assert native(header + touch(name, bits, bits), '--assembly') == expected
+            # Error 733 reports the offending statement, not a declaration failure.
+            for wrong in (8, 16, 32, 64):
+                if wrong != bits:
+                    for load, store, line in ((wrong, bits, 2), (bits, wrong, 3)):
+                        body = touch(name, load, store)
+                        native(header + body, '--assembly',
+                               error=body.splitlines()[line] + '\ninvalid statement')
+        assert native('import Widths\nsystem\n' + touch('Cell_size', bits, bits), '--assembly') == native(
+            'system\n' + touch('16', bits, bits), '--assembly')
+    for annotation in ('0', '3', '16', '01', 'x', '1 2', '18446744073709551617'):
+        native(f'system\nconst Off 12 {annotation}\n' + touch('Off', 8, 8), '--assembly',
+               error='invalid system declaration')
 
     emit = 'system\nmachine mov $@{Block_tag},%rax\nmachine mov $@{Block_size},%rcx\n'
     for origin in (0, 432, 1080, 8191):
