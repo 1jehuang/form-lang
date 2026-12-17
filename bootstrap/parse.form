@@ -373,8 +373,14 @@ action_limit:
 # flag, closing action). Names in scope are trie addresses. An anonymous
 # arrow introduces a zero slot so outer de Bruijn indices shift too.
 tok = 2300000
+# Declaration plus 1536 frames and a candidate at 16148 fit each
+# 7000-word bank (main, let, cursor, domain, operand), ending below 45000.
+# Scope banks at 50000/52000/54000 hold names, let links and shadowed
+# IDs. Trie IDs 1..16384 are globals, live scope addresses are locals.
+# Install before descending and restore on pop. A failed parse stops;
+# the next lex initializes every allocated node, including its ID.
 stack = 10000
-scope = 20000
+scope = 50000
 out = 1048577
 n = 0
 peak = 0
@@ -393,9 +399,9 @@ tok = tok + 9
 stack = stack + 4
 term_start:
 if n >= budget goto invalid
-if stack > 10516 goto deep
+if stack > 16148 goto deep
 # Start of this operand, independent of grouped-domain replay cursors.
-[stack + 4000] = out
+[stack + 28000] = out
 if [tok] == 18 goto connective
 if [tok] == 4 goto binder
 if [tok] == 5 goto binder
@@ -405,7 +411,7 @@ if [tok + 1] != [4995] goto ordinary
 local_prefix:
 if [tok + 3] != 1 goto ordinary
 if [tok + 6] != 58 goto ordinary
-[stack + 1001] = [tok + 1]
+[stack + 7001] = [tok + 1]
 [stack] = 6
 [stack + 2] = [tok + 4]
 stack = stack + 4
@@ -430,16 +436,19 @@ if [tok] != 59 goto invalid
 if n >= budget goto invalid
 # Parallel scope slots point only to live let frames. Their value spans
 # precede every nested rotation and stay fixed until the body closes.
-[scope + 1000] = 0
-if [stack + 1001] != [4994] goto opaque_local
-[scope + 1000] = stack
+[scope + 2000] = 0
+if [stack + 7001] != [4994] goto opaque_local
+[scope + 2000] = stack
 opaque_local:
-[scope] = [stack + 2]
+slot = [stack + 2]
+[scope] = slot
+[scope + 4000] = [slot + 3]
+[slot + 3] = scope
 scope = scope + 1
 [stack] = 8
 [stack + 2] = peak
-# Parallel stack at 11000..11516 stores the value end for local frames.
-[stack + 1000] = out
+# Parallel stack starting at 17000 stores the value end for local frames.
+[stack + 7000] = out
 stack = stack + 4
 [out] = 3
 [out + 1] = 0
@@ -448,6 +457,8 @@ n = n + 1
 goto body
 local_body:
 scope = scope - 1
+slot = [scope]
+[slot + 3] = [scope + 4000]
 if peak >= [stack + 1] goto local_wrap
 peak = [stack + 1]
 local_wrap:
@@ -461,7 +472,7 @@ if n + 2 > budget goto invalid
 out = out + 2
 # Three word reversals exchange adjacent intervals without extra storage.
 start = [stack + 3]
-slot = [stack + 1000]
+slot = [stack + 7000]
 key = 1
 reverse_span:
 if start + 1 >= slot goto reversed
@@ -473,7 +484,7 @@ start = start + 1
 goto reverse_span
 reversed:
 if key == 3 goto local_apply
-start = [stack + 1000]
+start = [stack + 7000]
 if key == 1 goto reverse_next
 start = [stack + 3]
 reverse_next:
@@ -494,8 +505,8 @@ domain:
 if [tok] != 40 goto invalid
 if [tok + 3] != 1 goto invalid
 # Keep the name cursor and first domain action across nested parses.
-[stack + 2000] = tok + 3
-[stack + 3000] = out
+[stack + 14000] = tok + 3
+[stack + 21000] = out
 [stack] = 3
 [stack + 2] = [tok + 4]
 [stack + 3] = tag
@@ -515,21 +526,18 @@ if [tok] == 2 goto sort
 if [tok] == 12 goto reflect
 if [tok] != 1 goto invalid
 val = [tok + 1]
-slot = scope
-lookup:
-if slot == 20000 goto global
-slot = slot - 1
-if [slot] != val goto lookup
-if [slot + 1000] != 0 goto expand_local
+slot = [val + 3]
+if slot < 50000 goto global
+if [slot + 2000] != 0 goto expand_local
 tag = 1
 val = scope - slot
 goto write_atom
 expand_local:
 # Lift past the let itself and every intervening binder.
 pc = scope - slot
-slot = [slot + 1000]
+slot = [slot + 2000]
 start = [slot + 3]
-base = [slot + 1000]
+base = [slot + 7000]
 width = 0
 goto replay
 global:
@@ -578,7 +586,7 @@ first:
 peak = tmp
 suffix:
 if n > budget goto invalid
-if peak > 128 goto deep
+if peak > 1536 goto deep
 if [tok + 2] == 0 goto returned
 if [tok] == 1 goto another
 if [tok] == 2 goto another
@@ -596,13 +604,7 @@ connective:
 tag = [tok]
 val = [4900 + tag]
 if val == 0 goto unknown
-slot = scope
-check_shadow:
-if slot == 20000 goto resolve_head
-slot = slot - 1
-if [slot] == val goto invalid
-goto check_shadow
-resolve_head:
+if [val + 3] >= 50000 goto invalid
 val = [val + 3]
 if val == 0 goto unknown
 [stack] = tag
@@ -612,10 +614,10 @@ if tag == 18 goto emit_head
 # right, so each action shifts at most once per binary connective level.
 if n + 2 > budget goto invalid
 [stack + 1] = peak + 1
-if [stack + 1] > 128 goto deep
+if [stack + 1] > 1536 goto deep
 slot = out
 shift_left_operand:
-if slot == [stack + 4000] goto first_apply
+if slot == [stack + 28000] goto first_apply
 slot = slot - 2
 [slot + 2] = [slot]
 [slot + 3] = [slot + 1]
@@ -626,7 +628,7 @@ first_apply:
 out = out + 2
 n = n + 1
 emit_head:
-slot = [stack + 4000]
+slot = [stack + 28000]
 [slot] = 2
 [slot + 1] = val
 out = out + 2
@@ -653,8 +655,13 @@ if [tok] != 41 goto invalid
 [stack] = 5
 open:
 if n >= budget goto invalid
-[scope + 1000] = 0
-[scope] = [stack + 2]
+[scope + 2000] = 0
+slot = [stack + 2]
+[scope] = slot
+if slot == 0 goto anonymous_scope
+[scope + 4000] = [slot + 3]
+[slot + 3] = scope
+anonymous_scope:
 scope = scope + 1
 [out] = 3
 [out + 1] = 0
@@ -663,18 +670,18 @@ n = n + 1
 [stack + 1] = peak
 tag = [stack + 3]
 stack = stack + 4
-if stack > 10516 goto deep
+if stack > 16148 goto deep
 if [tok] == 45 goto body
-slot = [stack + 1996] + 3
+slot = [stack + 13996] + 3
 if [slot] == 58 goto group_done
 # Replay the preceding domain under one more binder. OPEN and closes
 # track internal depth, so only free local references shift by one.
-[stack + 2000] = slot
+[stack + 14000] = slot
 [stack + 2] = [slot + 1]
 [stack + 3] = tag
 [stack] = 5
-start = [stack + 2996]
-[stack + 3000] = out
+start = [stack + 20996]
+[stack + 21000] = out
 slot = 0
 pc = 1
 base = out - 2
@@ -722,6 +729,10 @@ goto term_start
 body_done:
 if n >= budget goto invalid
 scope = scope - 1
+slot = [scope]
+if slot == 0 goto closed_scope
+[slot + 3] = [scope + 4000]
+closed_scope:
 [out] = [stack + 3]
 [out + 1] = 0
 out = out + 2
@@ -732,7 +743,7 @@ wrap:
 peak = peak + 1
 returned:
 if n > budget goto invalid
-if peak > 128 goto deep
+if peak > 1536 goto deep
 # Reduce only tighter pending operators. Delimiters flush the chain.
 tag = [tok]
 if tag == 45 goto arrow_priority
@@ -757,7 +768,7 @@ if tag == 3 goto domain_done
 if tag == 6 goto local_type
 if tag == 7 goto local_value
 if tag == 8 goto local_body
-if scope != 20000 goto invalid
+if scope != 50000 goto invalid
 if tag == 2 goto witness_done
 if decl == 7 goto def_value
 if [tok] != 9 goto invalid
