@@ -1,10 +1,11 @@
 # Module 60. Outer := by rfl (Eq A x y, EqN x y, At x y), or
 # := by rw [h, k, ...] (Eq or EqN, optional <-, 1..64 simple names).
-# No suffix commands. Arguments are atoms or balanced parenthesized terms.
+# A single local Eq step may end in ; exact name. Abstract whole atomic
+# endpoints in binder-free goals. Route 0: legacy, 1: exact, 2: congruence.
 # Reserve ZZ throughout handled lines for fresh ZZp, ZZx, ZZv and ZZi. As with apply,
 # the core checker resolves names and checks every application, including
 # conversion at the endpoints. At transports backwards, so only rfl.
-registers p end out depth ch goal split bad rw sp a b x y n start i j mode count
+registers p end out depth ch goal split bad rw sp a b x y n start i j mode count route limit backward
 [75] = 739
 [14504] = 1
 p = [14500]
@@ -71,6 +72,7 @@ word:
 if [p] != 114 goto skip
 sp = 2100000
 count = 0
+route = 0
 rw = 0
 if [p + 1] == 119 goto rewrite
 if [p + 1] != 102 goto skip
@@ -107,10 +109,10 @@ goto leading
 identifier:
 start = p
 letter:
-if p >= end goto halt
+if p == end goto delimiter
 ch = [p]
 if ch != 90 goto simple
-if p + 1 >= end goto halt
+if p + 1 >= end goto more
 if [p + 1] == 90 goto halt
 simple:
 if ch == 95 goto more
@@ -128,6 +130,7 @@ if p == start goto halt
 goto more
 delimiter:
 if p == start goto halt
+if route == 1 goto witness
 # Descending spans mark reverse without enlarging the stack.
 if mode == 0 goto forward
 [sp] = p
@@ -148,6 +151,35 @@ p = p + 1
 goto separator
 close:
 p = p + 1
+suffix:
+if p == end goto target
+if [p] == 59 goto exact
+if [p] != 32 goto halt
+p = p + 1
+goto suffix
+exact:
+if count != 1 goto halt
+route = 1
+exactspace:
+p = p + 1
+if p + 6 >= end goto halt
+if [p] == 32 goto exactspace
+if [p] != 101 goto halt
+if [p + 1] != 120 goto halt
+if [p + 2] != 97 goto halt
+if [p + 3] != 99 goto halt
+if [p + 4] != 116 goto halt
+if [p + 5] != 32 goto halt
+p = p + 5
+proofspace:
+p = p + 1
+if p >= end goto halt
+if [p] == 32 goto proofspace
+goto identifier
+witness:
+# Single-step paths reuse unused chain slots, never beyond slot 6.
+[sp + 3] = start
+[sp + 4] = p
 tail:
 if p == end goto target
 if [p] != 32 goto halt
@@ -156,14 +188,20 @@ goto tail
 target:
 if bad != 0 goto halt
 if goal == 0 goto halt
+if route == 1 goto local
 mode = 0
 p = goal
 head:
-if p + 3 > split goto halt
+if p + 3 > split goto fallback
 if [p] != 32 goto relation
 p = p + 1
 goto head
 relation:
+if route != 2 goto known
+if [p] != 69 goto fallback
+if [p + 1] != 113 goto fallback
+if [p + 2] != 32 goto fallback
+known:
 a = 0
 n = 2
 if [p] == 65 goto offset
@@ -245,6 +283,13 @@ if out >= [14503] goto halt
 out = out + 1
 i = i + 1
 if i < j goto copy
+if mode == 9 goto rule
+if mode == 10 goto reverse
+if mode == 11 goto motive
+if mode == 12 goto ident
+if mode == 13 goto consume
+if mode == 14 goto done
+if mode == 15 goto token
 if mode == 1 goto predicate
 if mode == 2 goto body
 if mode == 3 goto apply
@@ -339,6 +384,15 @@ sp = sp - 2
 i = [sp]
 j = [sp + 1]
 if i > j goto lookup
+if count != 1 goto direct
+if [x] != 40 goto direct
+# Lift a single forward local rule through the left application.
+route = 2
+backward = 0
+[sp + 2] = x
+[sp + 3] = y
+goto resolve
+direct:
 mode = 3
 goto copy
 apply:
@@ -353,10 +407,28 @@ if out + 6 > [14503] goto halt
 out = out + 6
 goto chain
 # Search only complete names before the colon of outer header binders.
+local:
+backward = mode
+sp = sp - 2
+[sp + 2] = goal
+[sp + 3] = split
+if [sp] > [sp + 1] goto lookup
+resolve:
+# Normalize to descending spans for the existing local binder search.
+i = [sp]
+[sp] = [sp + 1]
+[sp + 1] = i
+goto lookup
+fallback:
+if route != 2 goto halt
+i = [sp + 1]
+j = [sp]
+route = 0
+goto direct
 lookup:
 p = [14500]
 seek:
-if p >= goal goto halt
+if p >= goal goto fallback
 if [p] == 40 goto binder
 p = p + 1
 goto seek
@@ -415,12 +487,62 @@ if start != 0 goto source
 p = p + 1
 goto seek
 source:
+if route == 0 goto parse
+[sp + 4] = split
+parse:
 # Reuse goal argument checks bounded by the binder's closing parenthesis.
 split = p
 p = start
 mode = 4
 goto head
 evidence:
+if route == 0 goto inverse
+if a == 0 goto fallback
+if backward == 0 goto endpoint
+x = start
+y = p
+trim:
+i = y - 1
+if [i] != 32 goto endpoint
+y = y - 1
+goto trim
+endpoint:
+if [x] == 40 goto fallback
+if route != 2 goto statement
+# Only lift through binder-free application goals. Other syntax retains
+# the old direct equality proof, with no abstraction or new scope.
+p = goal
+safe:
+if p == [sp + 4] goto checked
+ch = [p]
+if ch == 32 goto safechar
+if ch == 40 goto safechar
+if ch == 41 goto safechar
+if ch == 95 goto safechar
+if ch < 48 goto fallback
+if ch <= 57 goto safechar
+if ch < 65 goto fallback
+if ch <= 90 goto safechar
+if ch < 97 goto fallback
+if ch > 122 goto fallback
+safechar:
+p = p + 1
+goto safe
+checked:
+[sp + 4] = out
+goto rule
+statement:
+i = [14500]
+j = [sp + 4]
+j = j + 2
+mode = 9
+goto copy
+rule:
+i = [sp + 1]
+j = [sp]
+mode = 10
+goto copy
+inverse:
 i = [sp + 1]
 j = [sp]
 mode = 5
@@ -445,6 +567,7 @@ if out + 13 > [14503] goto halt
 [out + 12] = 32
 out = out + 13
 mode = 6
+if route != 0 goto abstract
 if a == 0 goto count_type
 i = a
 j = b
@@ -540,4 +663,161 @@ goto halt
 skip:
 [14504] = 0
 [75] = 0
+goto halt
+# Reverse exact: h (fun v => G[v]) hx.
+# Forward exact: h (fun v => G[v] -> G[x]) (fun i : G[x] => i) hy.
+# Congruence under the existing rfl binders: h (fun v => ZZp (f v)) ZZx.
+abstract:
+i = a
+j = b
+mode = 11
+goto copy
+motive:
+# ") => "
+if out + 5 > [14503] goto halt
+[out + 0] = 41
+[out + 1] = 32
+[out + 2] = 61
+[out + 3] = 62
+[out + 4] = 32
+out = out + 5
+if route != 2 goto scangoal
+# "ZZp "
+if out + 4 > [14503] goto halt
+[out + 0] = 90
+[out + 1] = 90
+[out + 2] = 112
+[out + 3] = 32
+out = out + 4
+scangoal:
+p = [sp + 2]
+limit = [sp + 3]
+# Reuse the validated header flag as the occurrence bit.
+bad = 0
+token:
+if p == limit goto complete
+ch = [p]
+if ch == 32 goto punctuation
+if ch == 40 goto punctuation
+if ch == 41 goto punctuation
+start = p
+wordend:
+if p == limit goto test
+ch = [p]
+if ch == 32 goto test
+if ch == 40 goto test
+if ch == 41 goto test
+if ch == 95 goto valid
+if ch < 48 goto halt
+if ch <= 57 goto valid
+if ch < 65 goto halt
+if ch <= 90 goto valid
+if ch < 97 goto halt
+if ch > 122 goto halt
+valid:
+p = p + 1
+goto wordend
+punctuation:
+if out >= [14503] goto halt
+[out] = ch
+out = out + 1
+p = p + 1
+goto token
+test:
+i = start
+j = x
+same:
+if i == p goto length
+if j == y goto original
+if [i] != [j] goto original
+i = i + 1
+j = j + 1
+goto same
+length:
+if j != y goto original
+bad = 1
+# "ZZv"
+if out + 3 > [14503] goto halt
+[out + 0] = 90
+[out + 1] = 90
+[out + 2] = 118
+out = out + 3
+goto token
+original:
+i = start
+j = p
+mode = 15
+goto copy
+complete:
+if bad != 0 goto occurs
+if route != 2 goto halt
+out = [sp + 4]
+goto fallback
+occurs:
+if route == 2 goto lifted
+if backward != 0 goto consume
+# " -> "
+if out + 4 > [14503] goto halt
+[out + 0] = 32
+[out + 1] = 45
+[out + 2] = 62
+[out + 3] = 32
+out = out + 4
+i = goal
+j = limit
+mode = 12
+goto copy
+ident:
+# ") (fun (ZZi : "
+if out + 14 > [14503] goto halt
+[out + 0] = 41
+[out + 1] = 32
+[out + 2] = 40
+[out + 3] = 102
+[out + 4] = 117
+[out + 5] = 110
+[out + 6] = 32
+[out + 7] = 40
+[out + 8] = 90
+[out + 9] = 90
+[out + 10] = 105
+[out + 11] = 32
+[out + 12] = 58
+[out + 13] = 32
+out = out + 14
+i = goal
+j = limit
+mode = 13
+goto copy
+consume:
+if backward != 0 goto closerule
+# ") => ZZi"
+if out + 8 > [14503] goto halt
+[out + 0] = 41
+[out + 1] = 32
+[out + 2] = 61
+[out + 3] = 62
+[out + 4] = 32
+[out + 5] = 90
+[out + 6] = 90
+[out + 7] = 105
+out = out + 8
+closerule:
+# ") "
+if out + 2 > [14503] goto halt
+[out + 0] = 41
+[out + 1] = 32
+out = out + 2
+i = [sp + 5]
+j = [sp + 6]
+mode = 14
+goto copy
+lifted:
+# ") ("
+if out + 3 > [14503] goto halt
+[out + 0] = 41
+[out + 1] = 32
+[out + 2] = 40
+out = out + 3
+goto base
 halt:
