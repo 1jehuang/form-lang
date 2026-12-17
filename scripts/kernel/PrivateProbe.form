@@ -1,0 +1,174 @@
+system
+# argv[0] names the immutable static executable.
+const span 12288
+space original 12288
+space buffer 12288
+space status 4
+string passed "FORM PRIVATE PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine mov 8(%rsp), %rdi
+machine call probe
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+# mmap with offset zero.
+machine fk_5_map:
+machine mov %rcx, %r10
+machine xor %r9d, %r9d
+machine mov $9, %eax
+machine syscall
+machine ret
+
+# Compare all three pages including the entire ELF header.
+proc unchanged p
+local q stop a b
+q = addr original
+stop = q + span
+loop:
+a = load64 p
+b = load64 q
+if a != b goto bad
+p = p + 8
+q = q + 8
+if q < stop goto loop
+return 1
+bad:
+return 0
+end
+
+proc checkFile fd
+local p r
+p = addr buffer
+r = call raw 0 fd p span 0
+if r != span goto bad
+r = call unchanged p
+return r
+bad:
+return 0
+end
+
+proc probe path
+local fd fresh p q a b r pid wait marker before
+fd = call raw 2 path 0 0 0
+if fd > 0x7fffffff goto fail
+p = addr original
+r = call raw 0 fd p span 0
+if r != span goto fail
+r = load32 p
+if r != 0x464c457f goto fail
+r = call raw 8 fd 0 0 0
+if r != 0 goto fail
+a = call map 0 span 1 2 fd
+if a >= 0xfffffffffffff001 goto fail
+b = call map 0 span 1 2 fd
+if b >= 0xfffffffffffff001 goto fail
+if a == b goto fail
+r = call unchanged a
+if r != 1 goto fail
+r = call unchanged b
+if r != 1 goto fail
+r = call raw 10 b span 0 0
+if r != 0 goto fail
+r = call unchanged a
+if r != 1 goto fail
+r = call raw 10 b span 1 0
+if r != 0 goto fail
+r = call unchanged b
+if r != 1 goto fail
+before = load64 p 4096
+marker = before ^ 0xffffffffffffffff
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto fail
+wait = addr status
+store32 wait 1
+r = call raw 61 pid wait 0 0
+if r != pid goto fail
+r = load32 wait
+if r != 0 goto fail
+r = call unchanged a
+if r != 1 goto fail
+r = call unchanged b
+if r != 1 goto fail
+r = call checkFile fd
+if r != 1 goto fail
+
+# MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE over our second alias only.
+r = call map b span 3 0x32 0xffffffffffffffff
+if r != b goto fail
+q = b
+p = b + span
+zeros:
+r = load64 q
+if r != 0 goto fail
+q = q + 8
+if q < p goto zeros
+store64 b 42
+r = load64 b
+if r != 42 goto fail
+r = call unchanged a
+if r != 1 goto fail
+r = call raw 11 b span 0 0
+if r != 0 goto fail
+r = call raw 10 a span 3 0
+if r != 0 goto fail
+store64 a 43
+r = load64 a
+if r != 43 goto fail
+fresh = call raw 2 path 0 0 0
+if fresh > 0x7fffffff goto fail
+r = call checkFile fresh
+if r != 1 goto fail
+r = load64 a
+if r != 43 goto fail
+r = call raw 3 fresh 0 0 0
+if r != 0 goto fail
+r = call raw 11 a span 0 0
+if r != 0 goto fail
+r = call raw 3 fd 0 0 0
+if r != 0 goto fail
+p = addr passed
+q = addr buffer
+r = load64 p
+store64 q r
+r = load64 p 8
+store64 q r 8
+r = load8 p 16
+store8 q r 16
+store8 q 10 17
+r = call raw 1 1 q 18 0
+if r != 18 goto fail
+return 0
+child:
+q = b + 4096
+r = call raw 10 q 4096 3 0
+if r != 0 goto fail
+r = load64 q
+if r != before goto fail
+store64 q marker
+r = call unchanged a
+if r != 1 goto fail
+r = load64 q
+if r != marker goto fail
+return 0
+fail:
+return 1
+end
+
+machine .text
+machine .balign 16384, 0
+machine .byte 0
