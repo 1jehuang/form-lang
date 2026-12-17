@@ -23,6 +23,8 @@ def run : Nat → S → Option S
 access independently. The interpreter itself does not test these invariants. -/
 structure Safe (s : S) : Prop where
   inside : ¬exit s.pc
+  range : 0x11e713 ≤ s.pc ∧ s.pc < 0x11e784
+  leaves : ∀ {k}, fetch s.cpu.m.mem s.pc = some (.call,k) → exit (s.pc+k-0x1e06c)
   permit : ∀ {op k}, fetch s.cpu.m.mem s.pc = some (op,k) → Permit s.cpu op
 
 def Trail : Nat → S → S → Prop
@@ -57,9 +59,15 @@ theorem Trail.join (a : Trail n s t) (b : Trail k t u) : Trail (n+k) s u := by
     exact ⟨ok,v,hv,ih r⟩
 
 theorem fire {x : XSt} {pc op k} (site : fetch x.m.mem pc = some (op,k))
-    (live : ¬exit pc) (ok : Permit x op) :
+    (live : ¬exit pc ∧ (0x11e713 ≤ pc ∧ pc < 0x11e784) ∧
+      (op = .call → exit (pc+k-0x1e06c))) (ok : Permit x op) :
     Trail 1 ⟨pc,x⟩ (act op k ⟨pc,x⟩) := by
-  refine ⟨⟨live,?_⟩,_,?_,rfl⟩
+  obtain ⟨live,range,leaves⟩ := live
+  refine ⟨⟨live,range,?_,?_⟩,_,?_,rfl⟩
+  · intro w h
+    rw [site] at h
+    cases h
+    exact leaves rfl
   · intro i w h
     rw [site] at h
     cases h
