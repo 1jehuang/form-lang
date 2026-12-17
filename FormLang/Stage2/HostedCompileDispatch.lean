@@ -41,27 +41,27 @@ structure ProofRun (seed : Bytes) (fuel : Nat) {w : Window} (d : Deep w 256)
     (Port.impl seed d.host fuel) es start a b ∧
     ∃ state tr, Port.Direct seed d.host fuel a ev.before state es tr b
 
-inductive Execution (seed : Bytes) (w : Window) (fuel : Nat) (ev : Event) (ip : Nat) (x : State) :
+inductive Execution (seed : Bytes) (w : Window) (fuel : Nat) (e : Inputs) (world : Directory) (ev : Event) (ip : Nat) (x : State) :
     Nat → State → Prop where
-  | fresh {pc v} : Local seed ev → Body seed w ev ip x pc v → Execution seed w fuel ev ip x pc v
-  | read {d : Deep w 256} {e : Inputs} {world : Directory} {q : Path} {src : List Nat}
+  | fresh {pc v} : Local seed ev → Body seed w ev ip x pc v → Execution seed w fuel e world ev ip x pc v
+  | read {d : Deep w 256} {q : Path} {src : List Nat}
       {wr : HostedFile.WriteReplies} {f : HostedFile.St} {es : List Event} {v} :
       Resolve.Read e world q src ev →
       FileRun seed d ev ip x v (HostedFile.Ingress.canonical (e.packet q)) wr f es →
-      Execution seed w fuel ev ip x 0x348 v
+      Execution seed w fuel e world ev ip x 0x348 v
   | vector {d : Deep w 256} {start : Nat} {a b v : State} : VectorCall seed ev →
       HostPort.Nested.Run seed d ev ip x v (fun _ _ => False) (fun _ _ _ _ _ _ => False) [] start a b →
-      Execution seed w fuel ev ip x 0x348 v
+      Execution seed w fuel e world ev ip x 0x348 v
   | proof {d : Deep w 256} {v} : ev.command = 21 → ProofRun seed fuel d ev ip x v →
-      Execution seed w fuel ev ip x 0x348 v
+      Execution seed w fuel e world ev ip x 0x348 v
 
-abbrev implementation (seed : Bytes) (w : Window) (fuel : Nat) : HostPort.Implementation :=
-  fun _ => Execution seed w fuel
+abbrev implementation (seed : Bytes) (w : Window) (fuel : Nat) (e : Inputs) (world : Directory) : HostPort.Implementation :=
+  fun _ => Execution seed w fuel e world
 
-abbrev thread (seed : Bytes) (w : Window) (fuel : Nat) :=
-  Realized seed w (fun _ => Service seed fuel) (implementation seed w fuel)
+abbrev thread (seed : Bytes) (w : Window) (fuel : Nat) (e : Inputs) (world : Directory) :=
+  Realized seed w (fun _ => Service seed fuel e world) (implementation seed w fuel e world)
 
-theorem Execution.proof_only (h : Execution seed w fuel ev ip x exit y) (cmd : ev.command = 21) :
+theorem Execution.proof_only (h : Execution seed w fuel e world ev ip x exit y) (cmd : ev.command = 21) :
     exit = 0x348 ∧ ProofRun seed fuel d ev ip x y := by
   cases h with
   | fresh call =>
@@ -72,9 +72,9 @@ theorem Execution.proof_only (h : Execution seed w fuel ev ip x exit y) (cmd : e
   | vector h => have := h.command; omega
   | proof _ ran => exact ⟨rfl,ran⟩
 
-theorem Service.realize (h : Service seed fuel ev) (ok : verify seed = true)
+theorem Service.realize (h : Service seed fuel e world ev) (ok : verify seed = true)
     (stack : Stack w) (deep : Deep w (256+131072)) (iso : Isolated w) (req : Request seed w ev ip x) :
-    ∃ exit y, Execution seed w fuel ev ip x exit y ∧ Endpoint seed w ev ip x exit y := by
+    ∃ exit y, Execution seed w fuel e world ev ip x exit y ∧ Endpoint seed w ev ip x exit y := by
   have d : Deep w 256 := deep.shorten (by decide)
   cases h with
   | fresh call =>
@@ -92,9 +92,9 @@ theorem Service.realize (h : Service seed fuel ev) (ok : verify seed = true)
     obtain ⟨y,es,start,a,b,run,direct⟩ := j.nested src req ok stack deep iso d
     exact ⟨_,y,.proof (d := d) j.driver.command ⟨es,start,a,b,run,direct⟩,run.endpoint⟩
 
-theorem Services.provide (h : Services seed fuel es) (ok : verify seed = true) (stack : Stack w)
+theorem Services.provide (h : Services seed fuel e world es) (ok : verify seed = true) (stack : Stack w)
     (deep : Deep w (256+131072)) (iso : Isolated w) :
-    Provides seed w (implementation seed w fuel) [] es := by
+    Provides seed w (implementation seed w fuel e world) [] es := by
   intro pre ev rest eq ip x req
   exact (h ev (eq.symm ▸ List.mem_append_right _ (.head _))).realize ok stack deep iso req
 

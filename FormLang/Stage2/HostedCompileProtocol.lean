@@ -32,22 +32,22 @@ open ProofDriver.Budget (ports)
 variable {e : Inputs} {world : Directory} {files : Files} {p : Plan} {r : Root} {src : List Nat}
   {file : Bytes} {snap : TermQuote.Snapshot} {s t u z : St} {fs gs : List Event} {fuel : Nat}
 
-inductive Service (seed : Bytes) (fuel : Nat) : Event → Prop where
-  | fresh {ev : Event} : Local seed ev → Service seed fuel ev
-  | read {e : Inputs} {world : Directory} {q : Path} {src : List Nat} {ev : Event} : Resolve.Read e world q src ev → Service seed fuel ev
-  | vector {ev : Event} : VectorCall seed ev → Service seed fuel ev
-  | proof {files : Files} {p : Plan} {s t : St} {ev : Event} : From true files p → Judged seed fuel p s t ev → Service seed fuel ev
+inductive Service (seed : Bytes) (fuel : Nat) (e : Inputs) (world : Directory) : Event → Prop where
+  | fresh {ev : Event} : Local seed ev → Service seed fuel e world ev
+  | read {q : Path} {src : List Nat} {ev : Event} : Resolve.Read e world q src ev → Service seed fuel e world ev
+  | vector {ev : Event} : VectorCall seed ev → Service seed fuel e world ev
+  | proof {files : Files} {p : Plan} {s t : St} {ev : Event} : From true files p → Judged seed fuel p s t ev → Service seed fuel e world ev
 
-abbrev Services (seed : Bytes) (fuel : Nat) (es : List Event) := ∀ ev ∈ es, Service seed fuel ev
+abbrev Services (seed : Bytes) (fuel : Nat) (e : Inputs) (world : Directory) (es : List Event) := ∀ ev ∈ es, Service seed fuel e world ev
 
-theorem Service.command (service : Service seed fuel ev) : Command ev := by
+theorem Service.command (service : Service seed fuel e world ev) : Command ev := by
   cases service with
   | fresh call => exact call.command
   | read h => have := h.command; exact ⟨by omega,by omega,fun _ => by omega⟩
   | vector h => have := h.command; exact ⟨by omega,by omega,fun _ => by omega⟩
   | proof _ j => have := j.driver.command; exact ⟨by omega,by omega,fun _ => by omega⟩
 
-theorem Service.bound (service : Service seed fuel ev) (fit : HostPort.Bounded ev.before) :
+theorem Service.bound (service : Service seed fuel e world ev) (fit : HostPort.Bounded ev.before) :
     HostPort.Bounded ev.after := by
   cases service with
   | fresh call => exact call.bounded fit
@@ -55,7 +55,7 @@ theorem Service.bound (service : Service seed fuel ev) (fit : HostPort.Bounded e
   | vector h => exact h.bounded
   | proof _ j => exact j.driver.bounded
 
-theorem Service.no_write (service : Service seed fuel ev) (isFile : ev.command = 20) :
+theorem Service.no_write (service : Service seed fuel e world ev) (isFile : ev.command = 20) :
     ev.before 50000 ≤ 2 := by
   cases service with
   | fresh call =>
@@ -68,14 +68,14 @@ theorem Service.no_write (service : Service seed fuel ev) (isFile : ev.command =
 
 namespace Services
 
-theorem append (first : Services seed fuel es) (last : Services seed fuel fs) :
-    Services seed fuel (es ++ fs) := List.forall_mem_append.mpr ⟨first,last⟩
+theorem append (first : Services seed fuel e world es) (last : Services seed fuel e world fs) :
+    Services seed fuel e world (es ++ fs) := List.forall_mem_append.mpr ⟨first,last⟩
 
-theorem replies (h : Services seed fuel es) : Replies es := fun _ hit => (h _ hit).bound
+theorem replies (h : Services seed fuel e world es) : Replies es := fun _ hit => (h _ hit).bound
 
-theorem contract (h : Services seed fuel es) : HostPort.Contract (fun _ => Service seed fuel) es := by
+theorem contract (h : Services seed fuel e world es) : HostPort.Contract (fun _ => Service seed fuel e world) es := by
   refine ⟨?_,fun _ hit => (h _ hit).command,h.replies⟩
-  suffices ∀ history, HostPort.Dialogue (fun _ => Service seed fuel) history es from this []
+  suffices ∀ history, HostPort.Dialogue (fun _ => Service seed fuel e world) history es from this []
   induction es with
   | nil => exact fun _ => .nil
   | cons ev es ih => exact fun _ => .cons (h _ (.head _)) (ih (fun _ hit => h _ (.tail _ hit)) _)
@@ -83,13 +83,13 @@ theorem contract (h : Services seed fuel es) : HostPort.Contract (fun _ => Servi
 end Services
 
 theorem Resolve.Schedule.services {jobs} (h : Schedule seed e world jobs es) :
-    Services seed fuel es := by
+    Services seed fuel e world es := by
   induction h with
   | nil => intro _ hit; cases hit
   | file ok _ ih => exact List.forall_mem_cons.mpr ⟨.read ok,ih⟩
   | silent ok _ ih => exact List.forall_mem_cons.mpr ⟨.fresh ok,ih⟩
 
-theorem Built.services (h : Built seed files p s t es snap file) : Services seed fuel es := by
+theorem Built.services (h : Built seed files p s t es snap file) : Services seed fuel e world es := by
   obtain ⟨_,_,_,_,_,_,c,tail,_,rfl⟩ := h.chain
   apply Services.append (fun _ hit => .fresh (c.calls _ hit))
   cases tail with
@@ -97,7 +97,7 @@ theorem Built.services (h : Built seed files p s t es snap file) : Services seed
   | vector call => intro _ hit; cases List.mem_singleton.mp hit; exact .vector call
 
 theorem Checked.services (h : Checked seed fuel files p s t es ev snap file) (origin : From true files p) :
-    Services seed fuel (es ++ [ev]) := by
+    Services seed fuel e world (es ++ [ev]) := by
   obtain ⟨_,b,j⟩ := h.chain
   apply b.services.append
   intro _ hit
@@ -121,7 +121,7 @@ theorem path : Run B.entry s B.halt z (es ++ [ev]) := by
   rw [List.append_assoc]
   exact pre.path.trans post.path
 
-theorem services : Services seed fuel (es ++ [ev]) := by
+theorem services : Services seed fuel e world (es ++ [ev]) := by
   obtain ⟨_,_,_,pre,post,rfl⟩ := h.chain
   rw [List.append_assoc]
   exact pre.calls.services.append (post.services pre.source)

@@ -47,7 +47,7 @@ structure PendingAudit (seed : Bytes) (fuel : Nat) (e : Inputs) (world : Directo
     Unmeasured seed fuel files p t z last snap file ∧ es = first ++ last
 
 theorem PendingAudit.cut (h : PendingAudit seed fuel e world r files p s z es) :
-    Run B.entry s B.before_487 z es ∧ Services seed fuel es ∧ Incomplete seed fuel (sent z) := by
+    Run B.entry s B.before_487 z es ∧ Services seed fuel e world es ∧ Incomplete seed fuel (sent z) := by
   obtain ⟨_,_,_,_,_,pre,post,rfl⟩ := h.chain
   obtain ⟨_,built,_⟩ := post.chain
   exact ⟨pre.path.trans post.path,pre.calls.services.append built.services,post.problem⟩
@@ -87,7 +87,7 @@ theorem path : Run B.entry s B.halt z es := by
   | stopped a b => exact a.path.trans b.path
   | judged t => exact t.path
 
-theorem services : Services seed fuel es := by
+theorem services : Services seed fuel e world es := by
   cases h with
   | stopped a b => exact a.calls.services.append (fun _ hit => .fresh (b.calls _ hit))
   | judged t => exact t.services

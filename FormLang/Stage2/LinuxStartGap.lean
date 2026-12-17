@@ -83,7 +83,7 @@ theorem HostCall.audit (compile : HostCall j.seed d 23 (requestState s).mem ip c
       (requestState s) u es) (deep : Deep w HostedDriver.depth) (iso : HostPort.Nested.Isolated w) :
     ProofDriver.Budget.Incomplete j.seed j.fuel (HostedCompile.sent u) ∧
     ∃ f : Deep d.host 256, ∃ site sender target entered,
-      HostedCompile.thread j.seed d.host j.fuel [] start b (site+31) sender es ∧
+      HostedCompile.thread j.seed d.host j.fuel j.input j.world [] start b (site+31) sender es ∧
       HostCall j.seed f 21 (HostedCompile.sent u) site sender target entered := by
   obtain ⟨path,services,problem⟩ := pending.cut
   have entry := compile.start (fun _ => 0)
@@ -105,7 +105,7 @@ structure PhysicalGap (j : Build) (w : Window) (z : State) (s : HostedDriver.St)
       Driver.Start j.seed d z pc a ∧
       LinuxExec.Steps j.seed d.host.env pc a (ip+31) caller n ∧
       HostCall j.seed e 23 (requestState s).mem ip caller start b ∧
-      HostedCompile.thread j.seed e.host j.fuel [] start b (site+31) sender es ∧
+      HostedCompile.thread j.seed e.host j.fuel j.input j.world [] start b (site+31) sender es ∧
       HostCall j.seed f 21 (HostedCompile.sent u) site sender target entered
 
 /-- Missing measurement, not an observed rejection or a returned status. -/

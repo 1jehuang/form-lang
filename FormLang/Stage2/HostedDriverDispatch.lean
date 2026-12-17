@@ -50,7 +50,7 @@ theorem Allowed.command (h : Allowed k ev) : HostPort.Command ev := by
 inductive Body (j : Build) (k : Transfer) (w : Window) (ev : Event) (ip : Nat) (a : State) :
     Nat → State → Prop where
   | compiler {d : Deep w 256} {v : State} : ev = k.compile →
-      Invoked j.seed j.fuel d ev ip a v k.calls k.compiler → Body j k w ev ip a 0x348 v
+      Invoked j.seed j.fuel j.input j.world d ev ip a v k.calls k.compiler → Body j k w ev ip a 0x348 v
   | file {d : Deep w 256} {v : State} : ev = k.publish → k.result 75 = 0 →
       FileRun j.seed d ev ip a v j.rd j.wr k.output k.packets → Body j k w ev ip a 0x348 v
   | stdout {v : State} : ev.command = 2 → HostPort.Log.Service j.seed w ev ip a (text ev) v →

@@ -33,7 +33,7 @@ variable (body : Body j k w ev ip a exit v)
 include body
 
 theorem compiler_only (cmd : ev.command = 23) :
-    exit = 0x348 ∧ Invoked j.seed j.fuel d ev ip a v k.calls k.compiler := by
+    exit = 0x348 ∧ Invoked j.seed j.fuel j.input j.world d ev ip a v k.calls k.compiler := by
   cases body with
   | compiler _ run => exact ⟨rfl,run⟩
   | file eq => rw [eq] at cmd; exact False.elim ((by decide : 20 ≠ 23) cmd)
@@ -80,7 +80,7 @@ include m
 theorem compiler (d : Deep w 256) :
     ∃ ip caller u v post, Thread j k w [] start a (ip+31) caller [] ∧
       Action j.seed w (service k) [] k.compile ip caller u 0x348 v post ∧
-      Invoked j.seed j.fuel d k.compile ip u v k.calls k.compiler ∧
+      Invoked j.seed j.fuel j.input j.world d k.compile ip u v k.calls k.compiler ∧
       Thread j k w [k.compile] (ip+40) post returnIP b (k.rest es) := by
   have h := m.inside
   have split : k.issued ++ es = [] ++ k.compile :: k.rest es := by

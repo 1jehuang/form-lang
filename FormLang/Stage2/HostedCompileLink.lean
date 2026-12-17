@@ -33,12 +33,12 @@ variable {e : Inputs} {world : Directory} {files : Files} {p : Plan} {r : Root} 
 variable {d : Deep w 256} {call : Event} {initial final : State}
 universe v
 
-structure Link (seed : Bytes) (w : Window) (fuel : Nat) (files : Files) (p : Plan)
+structure Link (seed : Bytes) (w : Window) (fuel : Nat) (e : Inputs) (world : Directory) (files : Files) (p : Plan)
     (snap : TermQuote.Snapshot) (start : Nat) (initial final : State) (es : List Event)
     (ev : Event) (z : St) : Prop where
-  cut : ∃ ip caller x y post, thread seed w fuel [] start initial (ip+31) caller es ∧
-    Action seed w (fun _ => Service seed fuel) es ev ip caller x 0x348 y post ∧
-    thread seed w fuel (es ++ [ev]) (ip+40) post returnIP final [] ∧
+  cut : ∃ ip caller x y post, thread seed w fuel e world [] start initial (ip+31) caller es ∧
+    Action seed w (fun _ => Service seed fuel e world) es ev ip caller x 0x348 y post ∧
+    thread seed w fuel e world (es ++ [ev]) (ip+40) post returnIP final [] ∧
     ∃ d : Deep w 256, ∃ inner target a b state tr,
       HostPort.Nested.Run seed d ev ip x y (Port.service seed) (Port.impl seed d.host fuel)
         inner target a b ∧
@@ -48,8 +48,8 @@ structure Link (seed : Bytes) (w : Window) (fuel : Nat) (files : Files) (p : Pla
       (z.mem 75 = 0 ↔ state.mem 12005 = 1)
 
 theorem Transaction.link (h : Transaction seed fuel e world r files p s z es ev snap file)
-    (deep : Deep w 256) (path : thread seed w fuel [] start initial returnIP final (es ++ [ev])) :
-    Link.{v} seed w fuel files p snap start initial final es ev z := by
+    (deep : Deep w 256) (path : thread seed w fuel e world [] start initial returnIP final (es ++ [ev])) :
+    Link.{v} seed w fuel e world files p snap start initial final es ev z := by
   obtain ⟨ip,caller,x,exit,y,post,before,action,body,after⟩ := path.at_event
   obtain ⟨rfl,found⟩ := Execution.proof_only (d := deep) body h.last
   obtain ⟨inner,target,a,b,run,state,tr,direct⟩ := found.ran
@@ -66,22 +66,22 @@ theorem Transaction.link (h : Transaction seed fuel e world r files p s z es ev 
 
 /-- This is a real invocation of the compiler, from the command dispatched
 by the driver to the final return into the same driver frame. -/
-structure Invoked (seed : Bytes) (fuel : Nat) {w : Window} (d : Deep w 256)
+structure Invoked (seed : Bytes) (fuel : Nat) (e : Inputs) (world : Directory) {w : Window} (d : Deep w 256)
     (call : Event) (ip : Nat) (x y : State) (es : List Event) (z : St) : Prop where
-  ran : ∃ start a b, HostPort.Nested.Run seed d call ip x y (fun _ => Service seed fuel)
-      (implementation seed d.host fuel) es start a b ∧ HostPort.Returned d.host a z b
+  ran : ∃ start a b, HostPort.Nested.Run seed d call ip x y (fun _ => Service seed fuel e world)
+      (implementation seed d.host fuel e world) es start a b ∧ HostPort.Returned d.host a z b
 
-theorem Invoked.endpoint (h : Invoked seed fuel d call ip x y es z) :
+theorem Invoked.endpoint (h : Invoked seed fuel e world d call ip x y es z) :
     Endpoint seed w call ip x 0x348 y := by
   obtain ⟨_,_,_,run,_⟩ := h.ran
   exact run.endpoint
 
-theorem Services.invoke (h : Services seed fuel es)
+theorem Services.invoke (h : Services seed fuel e world es)
     (path : Run B.entry ⟨fun _ => 0,call.before⟩ B.halt z es)
     (cmd : call.command = 23) (reply : call.after = z.mem) (req : Request seed w call ip x)
     (ok : verify seed = true) (stack : Stack w) (all : Deep w (256+(256+131072)))
     (iso : Isolated w) (d : Deep w 256) :
-    ∃ y, Invoked seed fuel d call ip x y es z := by
+    ∃ y, Invoked seed fuel e world d call ip x y es z := by
   obtain ⟨start,a,launch⟩ := req.host_start ok d (by omega) (by omega)
   have source := verified_code ok
   rw [← cmd] at source
@@ -90,12 +90,12 @@ theorem Services.invoke (h : Services seed fuel es)
   obtain ⟨y,run⟩ := launch.at_event stack iso path ret (fun _ _ => congrFun reply _)
   exact ⟨y,start,a,b,run,ret⟩
 
-theorem Invoked.link (h : Invoked seed fuel d call ip x y (es ++ [ev]) z)
+theorem Invoked.link (h : Invoked seed fuel e world d call ip x y (es ++ [ev]) z)
     (c : Transaction seed fuel e world r files p s z es ev snap file)
     (all : Deep w (256+256)) :
-    ∃ start a b, HostPort.Nested.Run seed d call ip x y (fun _ => Service seed fuel)
-      (implementation seed d.host fuel) (es ++ [ev]) start a b ∧
-      HostPort.Returned d.host a z b ∧ Link.{v} seed d.host fuel files p snap start a b es ev z := by
+    ∃ start a b, HostPort.Nested.Run seed d call ip x y (fun _ => Service seed fuel e world)
+      (implementation seed d.host fuel e world) (es ++ [ev]) start a b ∧
+      HostPort.Returned d.host a z b ∧ Link.{v} seed d.host fuel e world files p snap start a b es ev z := by
   obtain ⟨_,_,_,run,ret⟩ := h.ran
   exact ⟨_,_,_,run,ret,c.link (d.host_deep all) run.interior⟩
 
