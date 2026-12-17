@@ -17,11 +17,11 @@ flags (U clear), no high extensions or reserved bits, and gigapage alignment.
 `none` means unsupported by this model, not necessarily a hardware fault. -/
 def translate (t : State) (m : Bytes) (va : Nat) : Option Nat :=
   if t.supervisor = true ∧ t.csr CSR_SATP / 2^60 = 8 ∧
-      t.csr CSR_PMPADDR0 = 0x3fffffffffffff ∧ t.csr CSR_PMPCFG0 = 0x1f ∧ va < 2^38 then
+      t.csr CSR_PMPADDR0 = 0x3fffffffffffff ∧ t.csr CSR_PMPCFG0 = 0x1f ∧ va < 2^38 then do
     let vpn := va / 0x40000000 % 512
-    let pte := readLE m (NativeLive.root (t.csr CSR_SATP) + 8*vpn) 8
-    let frame := pte / 1024 * 4096
-    if pte < 2^54 ∧ pte % 1024 = 0xcf ∧ frame % 0x40000000 = 0 then
+    let pte ← NativeLive.entry m (NativeLive.root (t.csr CSR_SATP)) vpn
+    let frame := NativeLive.frame pte
+    if pte % 1024 = 0xcf ∧ frame % 0x40000000 = 0 then
       some (frame + va % 0x40000000)
     else none
   else none
@@ -50,14 +50,15 @@ theorem identity {s t file m va} (ready : NativeBootStub.Ready s t) (image : Res
     (lo : RAM ≤ va) (hi : va < RAM + 0x40000000) : translate t m va = some va := by
   unfold RAM at lo hi
   have vpn : va / 0x40000000 % 512 = 2 := by omega
-  have valid : pteLeafRWX RAM < 2^54 ∧ pteLeafRWX RAM % 1024 = 0xcf ∧
-      pteLeafRWX RAM / 1024 * 4096 % 0x40000000 = 0 := by decide
+  have code : NativeLive.entry m ROOT 2 = some (pteLeafRWX RAM) := by
+    rw [NativeLive.entry, NativeLive.code_pte image tables]; decide
+  have valid : pteLeafRWX RAM % 1024 = 0xcf ∧
+      NativeLive.frame (pteLeafRWX RAM) % 0x40000000 = 0 := by decide
   unfold translate
   rw [ite_eq_left ⟨ready.supervisor, NativeLive.boot_mode ready, ready.pmpAddr, ready.pmpCfg,
     by omega⟩]
-  dsimp only
-  rw [vpn, NativeLive.boot_root ready, NativeLive.code_pte image tables, ite_eq_left valid,
-    show pteLeafRWX RAM / 1024 * 4096 = RAM by decide]
+  simp only [vpn, NativeLive.boot_root ready, code, Option.bind_eq_bind, Option.bind_some]
+  rw [ite_eq_left valid, show NativeLive.frame (pteLeafRWX RAM) = RAM by decide]
   unfold RAM
   exact congrArg some (by omega)
 
