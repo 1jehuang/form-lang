@@ -18,10 +18,19 @@ open Artifact (Bytes)
 variable {seed : Bytes} {e : Inputs} {world : Directory} {r : Root} {s : St}
   {files before prior todo more : List File} {name unused : Cells} {later : List Cells}
 
+/-- Width is not a caller assumption. A real slot 9 entry supplies the
+stronger batch bound even though its general reply bound is 786434. -/
+theorem batchWireWidth {names : List Cells}
+    (asked : ProofImports.run true files = .error (.batch names)) :
+    (wire names).length ≤ 786432 := by
+  have snap := (ProofImports.run_batch asked).1
+  obtain ⟨_,_,reply⟩ := ImportsGuest.execute snap (fresh snap)
+  rw [asked] at reply
+  exact reply.batchBound rfl
+
 structure FailedSibling (e : Inputs) (r : Root) (files before : List File)
     (name : Cells) (later : List Cells) : Prop where
   asked : ProofImports.run true files = .error (.batch (stems before ++ name :: later))
-  width : (wire (stems before ++ name :: later)).length ≤ 786432
   prefixRead : (stems before).foldlM (readNext (observations e.env) r.dir) (cursor files) =
     some (cursor (files ++ before))
   guard : guards r.dir (cursor (files ++ before)) name = true
@@ -35,12 +44,11 @@ private theorem fits (rounds : ReadRounds (observations e.env) e.path r files) :
   | first first => exact first.fits
   | retry _ batch => exact batch.fits
 
-/-- Recover the files of the successful prefix from precisely the inputs
-of `ReadCall.next`, plus the terminal observation. -/
+/-- Recover the files of the successful prefix, without presupposing
+the wire bound needed by `ReadCall.next`. -/
 theorem of_prefix {earlier : List Cells} {atRead : ProofInbox.Cursor}
     (rounds : ReadRounds (observations e.env) e.path r files)
     (asked : ProofImports.run true files = .error (.batch (earlier ++ name :: later)))
-    (width : (wire (earlier ++ name :: later)).length ≤ 786432)
     (prefixRead : earlier.foldlM (readNext (observations e.env) r.dir) (cursor files) = some atRead)
     (guard : guards r.dir atRead name = true)
     (failed : ProofInbox.source (observations e.env) (sibling r.dir name)
@@ -48,10 +56,27 @@ theorem of_prefix {earlier : List Cells} {atRead : ProofInbox.Cursor}
     ∃ before, stems before = earlier ∧ atRead = cursor (files ++ before) ∧
       FailedSibling e r files before name later := by
   obtain ⟨before,rfl,_,_,rfl⟩ := (ProofInbox.fill_iff (fits rounds)).mp prefixRead
-  exact ⟨before,rfl,rfl,asked,width,prefixRead,guard,failed⟩
+  exact ⟨before,rfl,rfl,asked,prefixRead,guard,failed⟩
+
+/-- A failed reached non-root read determines all the raw inputs of the
+failure path, including its exact destination and cursor-dependent limit. -/
+theorem of_call {q : ProofInbox.Path} {d n : Nat}
+    (call : ReadCall (observations e.env) e.path q d n) (nonroot : d ≠ 3500000)
+    (failed : ProofInbox.source (observations e.env) q d n = none) :
+    ∃ r files before name later, ReadRounds (observations e.env) e.path r files ∧
+      FailedSibling e r files before name later ∧ q = sibling r.dir name ∧
+      d = data (cursor (files ++ before)) name ∧ n = limit (cursor (files ++ before)) name := by
+  cases call with
+  | root => exact (nonroot rfl).elim
+  | next rounds asked _ prefixRead guard =>
+    obtain ⟨before,_,rfl,bad⟩ := of_prefix rounds asked prefixRead guard failed
+    exact ⟨_,_,before,_,_,rounds,bad,rfl,rfl,rfl⟩
 
 variable (bad : FailedSibling e r files before name later)
 include bad
+
+theorem width : (wire (stems before ++ name :: later)).length ≤ 786432 :=
+  batchWireWidth bad.asked
 
 /-- Independent of a seed, a mount, or any caller memory. -/
 theorem step_none : ProofInbox.step (observations e.env) r.dir (cursor files) = none := by
