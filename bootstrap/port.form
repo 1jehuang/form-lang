@@ -1,7 +1,7 @@
 # Host 50. Translate only explicit declarations. This is a lexical bridge,
 # not elaboration: the driver must check the entire resulting Form module.
 # Publish length only after EOF. No sentinel or clean scratch assumed.
-registers p end start ch next depth line out key tag phase parens block n src
+registers p end start ch next depth line out key tag phase parens block n src goal limit last size wraps prev i script
 [75] = 719
 [14701] = 0
 if [14700] == 0 goto halt
@@ -14,6 +14,8 @@ block = 0
 depth = 0
 parens = 0
 phase = 0
+wraps = 0
+prev = line
 # Scratch spellings for Unicode tokens.
 [14800] = 102
 [14801] = 111
@@ -84,6 +86,7 @@ if ch <= 90 goto word
 if ch < 97 goto halt
 if ch > 122 goto halt
 word:
+tag = 4
 key = 0
 letter:
 key = key + key
@@ -193,8 +196,13 @@ if [start + 4] != 115 goto long_8
 if [start + 5] != 116 goto long_8
 if key == 7342414951180040174 goto halt
 long_8:
+if n != 10 goto raw
+if [start] != 97 goto raw
+if key == 8351880905968220142 goto assume
 goto raw
 short:
+if key == 28418324847 goto introduce
+if key == 26274969209 goto application
 # def
 if key == 1651430 goto declaration
 # theorem
@@ -348,6 +356,15 @@ local:
 # Do not confuse a type-local assignment with the declaration split.
 if phase < 3 goto halt
 goto raw
+introduce:
+tag = 5
+goto raw
+application:
+tag = 6
+goto raw
+assume:
+tag = 7
+goto raw
 tactic:
 tag = 2
 goto raw
@@ -366,6 +383,7 @@ if next == 61 goto assign
 if parens != 0 goto raw
 if phase != 1 goto raw
 phase = 2
+goal = out + 3
 goto raw
 assign:
 p = p + 1
@@ -405,11 +423,23 @@ declaration:
 if start != line goto halt
 if parens != 0 goto halt
 if phase == 0 goto first
+if phase == 12 goto complete_line
 if phase != 6 goto halt
-if out >= 6131072 goto halt
+complete_line:
+if out + wraps >= 6131072 goto halt
+if wraps == 0 goto emit_line
+unwind:
+[out] = 41
+out = out + 1
+wraps = wraps - 1
+if wraps != 0 goto unwind
+emit_line:
 [out] = 10
 out = out + 1
+if start == end goto publish
 first:
+last = 0
+script = 0
 phase = 1
 src = start
 n = p - start
@@ -420,7 +450,15 @@ n = p - start
 ordinary:
 if phase == 0 goto halt
 if start == line goto halt
-if phase == 4 goto require_exact
+if phase == 4 goto command
+if phase >= 7 goto prefix
+if script == 0 goto simple
+if [start] == 59 goto halt
+if phase != 6 goto simple
+if parens != 0 goto simple
+if [start] == 41 goto simple
+if prev != line goto halt
+simple:
 if tag == 3 goto halt
 if tag == 2 goto require_by
 if tag == 1 goto split
@@ -430,21 +468,189 @@ body:
 phase = 6
 goto space
 split:
+limit = out
 phase = 3
 goto space
 require_by:
 if phase != 3 goto halt
 phase = 4
 goto scan
-require_exact:
-if tag != 3 goto halt
+# Prefix commands emit ordinary proof terms. Only an introduced name
+# can supply assumption. The checker validates it at the actual goal.
+command:
+if tag == 3 goto terminal
+script = 1
+if tag == 5 goto intro
+if tag == 6 goto apply
+if tag != 7 goto halt
+if last == 0 goto halt
+phase = 12
+src = last
+n = size
+goto space
+terminal:
 phase = 5
+goto scan
+intro:
+phase = 7
+src = 14806
+n = 3
+goto space
+apply:
+phase = 10
+goal = limit
+goto scan
+prefix:
+if phase == 13 goto annotation
+if phase == 12 goto halt
+if phase == 10 goto function
+if phase == 8 goto typed
+if phase == 7 goto binder
+if [start] == 59 goto separate
+if prev != line goto separate
+if phase == 11 goto halt
+binder:
+if tag == 4 goto infer
+if [start] != 40 goto halt
+# Explicit annotations are checked directly. No later goal inference
+# after an explicit binder (its arity need not be one).
+goal = limit
+last = 0
+phase = 8
+goto space
+typed:
+if [start] == 59 goto halt
+if last != 0 goto typed_more
+if tag != 4 goto halt
+last = start
+size = n
+phase = 13
+goto space
+annotation:
+if [start] != 58 goto halt
+if n != 1 goto halt
+phase = 8
+goto space
+typed_more:
+if parens != 0 goto space
+phase = 9
+goto space
+function:
+if tag != 4 goto halt
+phase = 11
+goto space
+separate:
+if out + 4 > 6131072 goto halt
+[out] = 32
+out = out + 1
+if phase == 11 goto argument
+[out] = 61
+[out + 1] = 62
+out = out + 2
+goto separator
+argument:
+[out] = 40
+out = out + 1
+wraps = wraps + 1
+separator:
+phase = 4
+if [start] == 59 goto scan
+goto command
+
+# Read only the normalized result type, never a declaration parameter.
+# Peel a top-level arrow or a single same-name forall binder. Never
+# substitute names or infer through an application of a proof tactic.
+infer:
+if goal >= limit goto halt
+last = start
+size = n
+i = goal
+ch = 0
+if goal + 9 >= limit goto domain
+if [goal] != 102 goto domain
+if [goal + 1] != 111 goto domain
+if [goal + 2] != 114 goto domain
+if [goal + 3] != 97 goto domain
+if [goal + 4] != 108 goto domain
+if [goal + 5] != 108 goto domain
+if [goal + 6] != 32 goto domain
+if [goal + 7] != 40 goto halt
+ch = 1
+i = goal + 9
+if i + size + 3 >= limit goto halt
+key = start
+same:
+if [i] != [key] goto halt
+i = i + 1
+key = key + 1
+if key < p goto same
+if [i] != 32 goto halt
+if [i + 1] != 58 goto halt
+i = i + 3
+domain:
+next = 0
+walk:
+if i >= limit goto halt
+if [i] == 40 goto deeper
+if [i] == 41 goto shallower
+if next != 0 goto step
+if [i] == 44 goto halt
+if [i] != 45 goto step
+if ch == 1 goto step
+goto found
+deeper:
+next = next + 1
+goto step
+shallower:
+if next == 0 goto quantified
+next = next - 1
+step:
+i = i + 1
+goto walk
+quantified:
+if ch != 1 goto halt
+if i + 4 >= limit goto halt
+if [i + 2] != 44 goto halt
+src = goal + 7
+n = i + 1 - src
+goal = i + 4
+phase = 9
+goto space
+found:
+if i <= goal + 1 goto halt
+if i + 3 >= limit goto halt
+if out + size + i - goal + 9 > 6131072 goto halt
+[out] = 32
+[out + 1] = 40
+[out + 2] = 32
+out = out + 3
+key = start
+name_copy:
+[out] = [key]
+out = out + 1
+key = key + 1
+if key < p goto name_copy
+[out] = 32
+[out + 1] = 58
+[out + 2] = 32
+out = out + 3
+type_copy:
+[out] = [goal]
+out = out + 1
+goal = goal + 1
+if goal < i goto type_copy
+[out] = 41
+out = out + 1
+goal = i + 3
+phase = 9
+prev = line
 goto scan
 space:
 if out >= 6131072 goto halt
 [out] = 32
 out = out + 1
 copy:
+prev = line
 if out + n > 6131072 goto halt
 byte:
 [out] = [src]
@@ -454,11 +660,13 @@ n = n - 1
 if n != 0 goto byte
 goto scan
 finish:
+start = end
 if depth != 0 goto halt
 if parens != 0 goto halt
+if phase == 12 goto complete_line
 if phase != 6 goto halt
-if out >= 6131072 goto halt
-[out] = 10
-[14701] = out + 1 - 6000000
+goto complete_line
+publish:
+[14701] = out - 6000000
 [75] = 0
 halt:
