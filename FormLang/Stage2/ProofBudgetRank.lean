@@ -77,6 +77,32 @@ private theorem cons_at {cmd : Nat} {m : RAM} {q : Prop} [Decidable q]
       rfl
   rw [ite_eq_right pass,ite_eq_right pass]
 
+private theorem after_parse (ok : LinuxSeed.verify bs = true) (le : fuel ≤ more) (j : Job)
+    (xs ys : List (Nat × RAM))
+    (parse : clear bs fuel (parser j.kind) (parserInput h j) = true)
+    (early : Before bs fuel i (if precheck h (ports bs fuel) j = 0 then
+        (parser j.kind+1,restore h (frame h (ports bs fuel) j)) ::
+          (if attempt h (ports bs fuel) j = none then xs else []) else []))
+    (later : ∀ k, Before bs fuel k xs → ys[k]? = xs[k]?) :
+    (if precheck h (ports bs more) j = 0 then
+        (parser j.kind+1,restore h (frame h (ports bs more) j)) ::
+          (if attempt h (ports bs more) j = none then ys else []) else [])[i]? =
+    (if precheck h (ports bs fuel) j = 0 then
+        (parser j.kind+1,restore h (frame h (ports bs fuel) j)) ::
+          (if attempt h (ports bs fuel) j = none then xs else []) else [])[i]? := by
+  obtain ⟨pre,fr⟩ := parser_stable ok le j parse
+  rw [pre,fr]
+  exact cons_at early (fun _ check =>
+    (Tested.increase (show Tested bs fuel h j from ⟨parse,fun _ => check⟩) ok le).1) later
+
+private theorem pair_at {xs ys : List (Nat × RAM)}
+    (early : Before bs fuel i ((cmd,g) :: xs))
+    (later : ∀ k, clear bs fuel cmd g = true → Before bs fuel k xs → ys[k]? = xs[k]?) :
+    ((cmd,g) :: ys)[i]? = ((cmd,g) :: xs)[i]? := by
+  cases i with
+  | zero => rfl
+  | succ k => exact later k early.cons.1 early.cons.2
+
 private theorem walk_at (ok : LinuxSeed.verify bs = true) (le : fuel ≤ more) (total : Nat)
     (jobs : List Job) (early : Before bs fuel i (walkSlots bs fuel h total jobs)) :
     (walkSlots bs more h total jobs)[i]? = (walkSlots bs fuel h total jobs)[i]? := by
@@ -85,16 +111,7 @@ private theorem walk_at (ok : LinuxSeed.verify bs = true) (le : fuel ≤ more) (
   | cons j js ih =>
     rw [walk_cons] at early
     rw [walk_cons,walk_cons]
-    cases i with
-    | zero => rfl
-    | succ i =>
-      obtain ⟨parse,rest⟩ := early.cons
-      obtain ⟨pre,fr⟩ := parser_stable ok le j parse
-      rw [pre,fr]
-      apply List.getElem?_cons_succ .. |>.trans
-      exact Eq.trans (cons_at rest (fun _ check =>
-        (Tested.increase (show Tested bs fuel h j from ⟨parse,fun _ => check⟩) ok le).1)
-        (fun k => ih _ (i := k))) (List.getElem?_cons_succ ..).symm
+    exact pair_at early (fun _ parse prior => after_parse ok le j _ _ parse prior (fun _ => ih _))
 
 theorem reached_at (ok : LinuxSeed.verify bs = true) (input : Input h p) (le : fuel ≤ more)
     (early : Before bs fuel i (reachedSlots bs fuel h)) :
