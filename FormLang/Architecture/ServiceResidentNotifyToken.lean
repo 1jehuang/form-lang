@@ -69,9 +69,8 @@ private theorem active_cut {ram c plan x ie st d f n v} (boot : Startup.Run ram 
         | failure _ tr _ => exact returning tr (ih e) j
 
 /-- In the fixed 64-bit resident projection, the same served CPU has a clear token. -/
-theorem inactive {ram cpu plan x inputs st d j h b bs t u n p lo hi ie irq q v rs y last cost}
+theorem inactive {ram cpu plan x inputs st d j h b bs t u n ie irq q v rs y last cost}
     (boot : Startup.Run ram cpu plan x)
-    (a : Packet.Dispatch ram x inputs st d j h b bs t u n p lo hi)
     (actual : Relay.execute x ie st d irq q = some (.active v,rs))
     (served : Submit.Served ram x inputs h b bs t u n st j y v last cost) :
     (machine y).m.mem 0x109000 = 0 := by

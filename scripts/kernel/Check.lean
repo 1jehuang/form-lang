@@ -1,4 +1,4 @@
-import FormLang.Architecture.ServiceResidentNotifyRun
+import FormLang.Architecture.ServiceResidentNotifyClock
 import FormLang.Architecture.ServiceResidentAdvanceClock
 import FormLang.Architecture.ServiceResidentRefusalRun
 import FormLang.Architecture.ServiceResidentEchoRun
@@ -1109,9 +1109,7 @@ private def checkEcho (t : Transmit.S) : IO Unit := do
 
 -- Fixed 64-bit synthetic projection from the drained caller, not C or hardware reachability.
 private def checkNotify (u : FormLang.Backend.X64.XSt) (reads rx : Nat) (sent : List UInt8) : IO Unit := do
-  let r := u.r
-  let s : Enroll.S := ⟨⟨u,r 4,r 7,r 5,r 6,r 8,r 9,r 10,r 11,rx,sent,r 3,r 12,r 15⟩,
-    0x11eb26,r 0,r 1,r 2,u.zf,false,reads⟩
+  let s := Notify.entry u reads rx sent
   let count := u.m.mem 0x11b400
   let bytes := "NEXT".toUTF8.toList ++ FormLang.Sys.KResident.putLE 8 count
   let ready : ServicePilotWirePoll.Status := fun _ => 0x21
@@ -1214,6 +1212,31 @@ private def checkRefusal (v : FormLang.Backend.X64.XSt) (prior reply : List UInt
     a.mask == (if owner == 0 then 0 else 2) && a.reads == 59 && a.rx == 40 &&
     a.sent == prior ++ reply && (run ready data 1 (.ack a)).isNone)
   checkAdvance a entry (drive ready data)
+  -- One clock starting before the reply. No reinstallation of the ACK
+  -- CPU, selector arguments or poll cursors at the writer boundary.
+  let cycle := fun st => Notify.drive v false st data (fun _ => none)
+  let beginAt := Notify.beginAt v 7 23 prior
+  if owner == 0 then
+    let some (.send b) := cycle ready 1059 beginAt | throw (IO.userError "NEXT handoff")
+    require "NEXT cursor" (b.pc == 0x11eb26 && b.reads == 59 && b.rx == 40 && b.sent == prior ++ reply)
+    let some (.send t) := cycle ready 173 (.send b) | throw (IO.userError "NEXT joined")
+    require "NEXT reader" (t.pc == 0x11e428 && t.reads == 71 && t.rx == b.rx &&
+      t.sent == b.sent ++ Notify.payload (v.m.mem 0x11b400) && (cycle ready 1 (.send t)).isNone)
+    for i in [0,11] do
+      let fail : Status := fun q => if q == 59+i then 0x23 else ready q
+      let steps := 8 + 14*i + (if i < 4 then 0 else 1)
+      let some (.shared (.wire (.post (.active r)))) := cycle fail steps (.send b)
+        | throw (IO.userError "NEXT error edge")
+      require "NEXT direct return" (r.pc == 0x11e450 && r.cx == 0 && r.reads == 60+i &&
+        r.rx == 40 && r.sent == b.sent ++ (Notify.payload (v.m.mem 0x11b400)).take i)
+      let some (.shared (.wire (.post (.scrub s w)))) := cycle ready 9 (Notify.post (.active r))
+        | throw (IO.userError "NEXT recovery")
+      require "NEXT retained through RET" (s.pc == 0x1003da && s.pc == w.pc && s.ax == 0 &&
+        s.sp == 0x11b020 && s.reads == r.reads && s.rx == r.rx && s.sent == r.sent)
+  else
+    let some (.shared (.scan z (.gate g))) := cycle ready 848 beginAt
+      | throw (IO.userError "NEXT must skip a pending batch")
+    require "NEXT skipped" (g.pc == 0x11e5ad && z.reads == 59 && z.rx == 40 && z.sent == prior ++ reply)
   for late in [false,true] do
     let st := fun i => if !late && i == 7 then 0x22 else ready i
     let d := fun i => if late && i == 39 then data i ^^^ 1 else data i

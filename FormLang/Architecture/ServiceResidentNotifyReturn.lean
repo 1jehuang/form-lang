@@ -18,6 +18,8 @@ structure Recovery (origin : XSt) (st d : Status) (s v : S) : Prop where
   rx : v.rx = s.rx
   sent : v.sent = s.sent
   map : ServiceResidentBus.Certified (machine v) 0x1003da false 20523
+  text : Mask.Text s.base.m.mem
+  pc : s.pc = 0x11e450
 
 theorem recover {origin : XSt} {s : S} (a : Refusal.Armed origin s.base)
     (sp : s.sp = 0x11af90) (pc : s.pc = 0x11e450) (cx : s.cx = 0) (st d : Status) :
@@ -28,7 +30,8 @@ theorem recover {origin : XSt} {s : S} (a : Refusal.Armed origin s.base)
     Mask.ret (st := st) (d := d) (c := s.toCore) (i := s.reads) (ax := s.ax) (dx := s.dx)
       (z := s.zf) (f := s.cf) (Refusal.mask_text a.code) sp a.saved
   rw [compat] at path
-  refine ⟨v,path,⟨retpc,stack,ax,regs⟩,mem,reads,rx,sent,ServiceResidentBus.certify ?_⟩
+  refine ⟨v,path,⟨retpc,stack,ax,regs⟩,mem,reads,rx,sent,ServiceResidentBus.certify ?_,
+    Refusal.mask_text a.code,pc⟩
   refine ⟨Scrub.ret_link (w := machine v) (clean := false) ?_ ax, ?_⟩
   · exact a.text.move (fun p _ => congrFun mem p)
   · change ServiceResidentPages.Ready resident (Prime.image v.base.m.mem)
