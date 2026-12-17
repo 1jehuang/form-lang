@@ -1,0 +1,84 @@
+import Charges
+import Permissions
+import Logic
+
+policy WireChannel where 1; 2; 3; 4
+policy PayloadChannel where 1; 2
+
+theorem wireCases (n : Count) (h : WireChannel n) (P : Count -> Prop) : P 1 -> P 2 -> P 3 -> P 4 -> P n := h P
+theorem payloadCases (n : Count) (h : PayloadChannel n) (P : Count -> Prop) : P 1 -> P 2 -> P n := h P
+theorem payloadWire (n : Count) (h : PayloadChannel n) : WireChannel n := h WireChannel WireChannel_1 WireChannel_2
+# Low bits suffice to separate the four admitted tags, not to admit tags.
+def wireDataBit (n : Count) : Prop := PermLow n Prop False True True False False False False False
+theorem payloadBit (n : Count) (h : PayloadChannel n) : wireDataBit n := h wireDataBit True_intro True_intro
+theorem reportFree : Not (PayloadChannel 3) := payloadBit 3
+theorem statusFree : Not (PayloadChannel 4) := payloadBit 4
+
+# Assume decoded record boundaries, lengths 1..16384 and singleton control
+# bytes. Contents are arbitrary byte functions on offsets below length.
+# Natural counters, not machine refinement or a transport/liveness proof.
+# Indices: initial, used, remaining, last channel (0 initially), exits, open.
+def WireOpen : Type := Prop
+def WireBytes : Type2 := Count -> Count
+inductive WirePrefix : Count -> Count -> Count -> Count -> Count -> WireOpen -> Prop where
+  | start (b : Count) : WirePrefix b 0 b 0 0 True
+  | data (b u r k e n l : Count) (bytes : WireBytes) (ok : PayloadChannel n)
+      (p : WirePrefix b u (plusTicks l r) k e True) : WirePrefix b (plusTicks u l) r n e True
+  | report (b u r k e v : Count) (p : WirePrefix b u r k e True) : WirePrefix b u r 3 e True
+  | status (b u r k e v : Count) (p : WirePrefix b u r k e True) : WirePrefix b u r 4 (tick e) False
+
+structure WireFacts (A B C D : Prop) : Prop where
+  balance : A; live : B; done : C; payloadLive : D
+
+def WireSafe (b u r k e : Count) (o : WireOpen) : Prop :=
+  WireFacts (ExactTicks (plusTicks u r) b) (o -> ExactTicks 0 e) (Not o -> ExactTicks 1 e) (PayloadChannel k -> o)
+def WireSafe_mk (b u r k e : Count) (o : WireOpen) :
+  (ExactTicks (plusTicks u r) b) -> (o -> ExactTicks 0 e) -> (Not o -> ExactTicks 1 e) -> (PayloadChannel k -> o) -> WireSafe b u r k e o :=
+  WireFacts_mk (ExactTicks (plusTicks u r) b) (o -> ExactTicks 0 e) (Not o -> ExactTicks 1 e) (PayloadChannel k -> o)
+def WireSafe_balance (b u r k e : Count) (o : WireOpen) :
+  WireSafe b u r k e o -> ExactTicks (plusTicks u r) b :=
+  WireFacts_balance (ExactTicks (plusTicks u r) b) (o -> ExactTicks 0 e) (Not o -> ExactTicks 1 e) (PayloadChannel k -> o)
+def WireSafe_live (b u r k e : Count) (o : WireOpen) :
+  WireSafe b u r k e o -> o -> ExactTicks 0 e :=
+  WireFacts_live (ExactTicks (plusTicks u r) b) (o -> ExactTicks 0 e) (Not o -> ExactTicks 1 e) (PayloadChannel k -> o)
+def WireSafe_done (b u r k e : Count) (o : WireOpen) :
+  WireSafe b u r k e o -> Not o -> ExactTicks 1 e :=
+  WireFacts_done (ExactTicks (plusTicks u r) b) (o -> ExactTicks 0 e) (Not o -> ExactTicks 1 e) (PayloadChannel k -> o)
+def WireSafe_payloadLive (b u r k e : Count) (o : WireOpen) :
+  WireSafe b u r k e o -> PayloadChannel k -> o :=
+  WireFacts_payloadLive (ExactTicks (plusTicks u r) b) (o -> ExactTicks 0 e) (Not o -> ExactTicks 1 e) (PayloadChannel k -> o)
+
+theorem wireInvariant (a c d j x : Count) (s : WireOpen) (h : WirePrefix a c d j x s) : WireSafe a c d j x s :=
+  h WireSafe
+    (fun (b : Count) => WireSafe_mk b 0 b 0 0 True
+      (fun (P : Count -> Prop) (z : P b) => z)
+      (fun (t : True) (P : Count -> Prop) (z : P 0) => z)
+      (fun (f : Not True) => f True_intro (ExactTicks 1 0))
+      (fun (p : PayloadChannel 0) => True_intro))
+    (fun (b u r k e n l : Count) (bytes : WireBytes) (ok : PayloadChannel n)
+      (ih : WireSafe b u (plusTicks l r) k e True) => WireSafe_mk b (plusTicks u l) r n e True
+      (WireSafe_balance b u (plusTicks l r) k e True ih)
+      (WireSafe_live b u (plusTicks l r) k e True ih)
+      (WireSafe_done b u (plusTicks l r) k e True ih)
+      (fun (p : PayloadChannel n) => True_intro))
+    (fun (b u r k e v : Count) (ih : WireSafe b u r k e True) => WireSafe_mk b u r 3 e True
+      (WireSafe_balance b u r k e True ih) (WireSafe_live b u r k e True ih)
+      (WireSafe_done b u r k e True ih) (fun (p : PayloadChannel 3) => True_intro))
+    (fun (b u r k e v : Count) (ih : WireSafe b u r k e True) => WireSafe_mk b u r 4 (tick e) False
+      (WireSafe_balance b u r k e True ih)
+      (fun (f : False) => f (ExactTicks 0 (tick e)))
+      (fun (t : Not False) (P : Count -> Prop) => WireSafe_live b u r k e True ih True_intro (fun (m : Count) => P (tick m)))
+      statusFree)
+
+def statusLike : WirePrefix 2 2 0 4 1 False :=
+  WirePrefix_status 2 2 0 2 0 4 (WirePrefix_data 2 1 0 1 0 2 1 (fun (i : Count) => 4) PayloadChannel_2
+    (WirePrefix_data 2 0 1 0 0 1 1 (fun (i : Count) => 4) PayloadChannel_1 (WirePrefix_start 2)))
+
+theorem payloadNotFinal (b u r k e : Count) (p : WirePrefix b u r k e False) : Not (PayloadChannel k) :=
+  WireSafe_payloadLive b u r k e False (wireInvariant b u r k e False p)
+
+def notTwoBit (n : Count) : Prop := PermLow n Prop True True False False False False False False
+theorem noTwoExits (b u r k : Count) (o : WireOpen) (p : WirePrefix b u r k 2 o) : False :=
+  WireSafe_done b u r k 2 o (wireInvariant b u r k 2 o p)
+    (fun (t : o) => WireSafe_live b u r k 2 o (wireInvariant b u r k 2 o p) t notTwoBit True_intro)
+    notTwoBit True_intro
