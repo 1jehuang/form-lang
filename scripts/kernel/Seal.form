@@ -101,20 +101,100 @@ bad:
  return 0
 end
 
-proc seal argc
-local base size p left n x count tableEnd shoff i kind off va pa files mem flags align fileEnd limit prevFile prevMem ro rw roOff roEnd dataEnd
-if argc != 1 goto bad
+machine fk_3_sealSys:
+machine mov %rdx, %rax
+machine syscall
+machine ret
+machine fk_3_sealCopy:
+machine mov %rdx, %rcx
+machine rep movsb
+machine ret
+space sealStat 144
+space sealRanges 24
+
+proc sealRead fd
+local base size p left n
 base = addr image
 size = 0
 readMore:
 p = base + size
 left = 8388609 - size
-n = call fetch 0 p left
+n = call fetch fd p left
 if n == INTERRUPTED goto readMore
 if n > left goto bad
 size = size + n
 if size > 8388608 goto bad
 if n != 0 goto readMore
+return size
+bad:
+return 0
+end
+
+proc seal argc
+local base size ok p ro rw limit
+if argc != 1 goto bad
+base = addr image
+size = call sealRead 0
+ok = call sealProfile base size
+if ok == 0 goto bad
+p = addr sealRanges
+ro = load64 p
+rw = load64 p 8
+limit = load64 p 16
+ok = call report ro rw limit
+return ok
+bad:
+return 1
+end
+
+# Linux AMD64 open: RDONLY | NONBLOCK | NOCTTY | NOFOLLOW | CLOEXEC.
+# Trusted sibling directory. Never retry close, even on EINTR.
+proc vmLoad path ram
+local fd stat rc mode expected size base p src dst len count
+openFile:
+fd = call sealSys path 0xa0900 2
+if fd == INTERRUPTED goto openFile
+if fd > 0x7fffffff goto bad
+stat = addr sealStat
+inspect:
+rc = call sealSys fd stat 5
+if rc == INTERRUPTED goto inspect
+if rc != 0 goto reject
+mode = load32 stat 24
+mode = mode & 0xf000
+if mode != 0x8000 goto reject
+expected = load64 stat 48
+if expected < 4109 goto reject
+if expected > 8388608 goto reject
+size = call sealRead fd
+rc = call sealSys fd 0 3
+if rc != 0 goto bad
+if size != expected goto bad
+base = addr image
+rc = call sealProfile base size
+if rc == 0 goto bad
+# First four headers are now validated PT_LOADs within separate zeroed RAM.
+p = base + 52
+count = 4
+copy:
+src = load32 p 4
+src = base + src
+dst = load32 p 12
+dst = ram + dst
+len = load32 p 16
+call sealCopy dst src len
+p = p + 32
+count = count - 1
+if count != 0 goto copy
+return 1
+reject:
+call sealSys fd 0 3
+bad:
+return 0
+end
+
+proc sealProfile base size
+local p x count tableEnd shoff i kind off va pa files mem flags align fileEnd limit prevFile prevMem ro rw roOff roEnd dataEnd
 if size < 4109 goto bad
 # ELF32 little endian System V, ET_EXEC / EM_386.
 x = load64 base
@@ -244,8 +324,11 @@ if off != 0 goto bad
 if mem != 0 goto bad
 x = call sections base size dataEnd prevMem
 if x == 0 goto bad
-x = call report ro rw prevMem
-return x
-bad:
+p = addr sealRanges
+store64 p ro
+store64 p rw 8
+store64 p prevMem 16
 return 1
+bad:
+return 0
 end
