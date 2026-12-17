@@ -22,6 +22,15 @@ open HostedDriver (Build Origin Transfer St Conclusion HandOff Blame Motion serv
 variable {j : Build} {w : Window} {prog : Bytes} {x y z a b final : State}
   {t : St} {k : Transfer} {pc : Nat} {logs : List Event} {d : Deep w 256}
 
+structure Machine (j : Build) (w : Window) (prog : Bytes) (x : State) : Prop where
+  verified : LinuxSeed.verify j.seed = true
+  mount : HostedCompile.Resolve.Mounted j.input j.world
+  stack : Stack w
+  deep : Deep w (256+depth)
+  isolated : Isolated w
+  args : Args.Initial w x prog j.input.path j.target.raw
+  paths : Args.Paths j.input j.root j.target
+
 structure Setup (j : Build) (w : Window) (prog : Bytes) (x : State) : Prop where
   origin : Origin j
   stack : Stack w
@@ -30,16 +39,21 @@ structure Setup (j : Build) (w : Window) (prog : Bytes) (x : State) : Prop where
   args : Args.Initial w x prog j.input.path j.target.raw
   paths : Args.Paths j.input j.root j.target
 
+theorem Setup.machine (h : Setup j w prog x) : Machine j w prog x :=
+  ⟨h.origin.verified,h.origin.mount,h.stack,h.deep,h.isolated,h.args,h.paths⟩
+
 structure Loaded (j : Build) (w : Window) (prog : Bytes) (x y z : State) : Prop where
   argv : Args.Result j.seed w x prog j.input.path j.target.raw y
   table : Text.Result j.seed w y z
 
 def initial (w : Window) (z : State) : St := ⟨fun _ => 0,(view w z).mem⟩
 
-theorem Setup.load (h : Setup j w prog x) : ∃ y z, Loaded j w prog x y z := by
-  obtain ⟨y,args⟩ := Args.start h.origin.verified h.stack h.args
-  obtain ⟨z,init⟩ := Text.start h.origin.verified h.stack args.sp args.base args.limit args.r8 args.df
+theorem Machine.load (h : Machine j w prog x) : ∃ y z, Loaded j w prog x y z := by
+  obtain ⟨y,args⟩ := Args.start h.verified h.stack h.args
+  obtain ⟨z,init⟩ := Text.start h.verified h.stack args.sp args.base args.limit args.r8 args.df
   exact ⟨y,z,args,init⟩
+
+theorem Setup.load (h : Setup j w prog x) : ∃ y z, Loaded j w prog x y z := h.machine.load
 
 private theorem terminated {m : Nat → Nat} {words : List Nat}
     (copy : SelfHost.At m 300000 words) (last : m (300000 + words.length) = 0) :
@@ -56,17 +70,20 @@ theorem Loaded.input (l : Loaded j w prog x y z) (paths : Args.Paths j.input j.r
   · rw [show HostedDriver.Table.codes = LinuxSeed.resourceWords LinuxSeed.hostText from rfl]
     exact terminated l.table.resources (l.table.sentinel l.argv.layout.sentinel)
 
-theorem Loaded.enter (l : Loaded j w prog x y z) (h : Setup j w prog x) (d : Deep w 256) :
+theorem Loaded.launch (l : Loaded j w prog x y z) (h : Machine j w prog x) (d : Deep w 256) :
     ∃ pc a, Driver.Start j.seed d z pc a :=
-  Driver.start h.origin.verified h.stack d l.table.sp l.table.base l.table.limit l.table.df
+  Driver.start h.verified h.stack d l.table.sp l.table.base l.table.limit l.table.df
 
-theorem Driver.Start.execute (launch : Start j.seed d z pc a) (o : Origin j)
-    (deep : Deep w (256+depth)) (iso : Isolated w) (c : Conclusion j (initial w z) k t logs)
-    (blame : Blame k) : ∃ b, Motion j k d.host pc a b t logs := by
-  have source := HostedDriver.verified_code o.verified
-  have calls := c.contract blame
-  have provide := c.provide blame o launch.stack (d.host_deep deep) (iso.host d)
-  have path := c.path
+theorem Loaded.enter (l : Loaded j w prog x y z) (h : Setup j w prog x) (d : Deep w 256) :
+    ∃ pc a, Driver.Start j.seed d z pc a := l.launch h.machine d
+
+/-- This common path is used even when acquisition or planning fails. -/
+theorem Driver.Start.dispatch (launch : Start j.seed d z pc a)
+    (path : HostedDriver.Run HostedDriver.B.entry (initial w z) HostedDriver.B.halt t (k.issued ++ logs))
+    (calls : HostPort.Contract (service k) (k.issued ++ logs))
+    (provide : HostPort.Provides j.seed d.host (implementation j k d.host) [] (k.issued ++ logs)) :
+    ∃ b, Motion j k d.host pc a b t logs := by
+  have source := HostedDriver.verified_code launch.verified
   change HostPort.SafePath HostedDriver.program.body HostedDriver.program.body
     (NamedScalar.view HostedDriver.program.names.length (⟨fun _ => 0,(view w z).mem⟩ : Isa.MSt)) [] t _ at path
   have homes := source.1.valid.homes
@@ -74,6 +91,11 @@ theorem Driver.Start.execute (launch : Start j.seed d z pc a) (o : Origin j)
   obtain ⟨b,inside,ret⟩ := (launch.install source.2).return_realized launch.stack launch.entry
     launch.rel trace calls provide homes out
   exact ⟨b,inside,ret⟩
+
+theorem Driver.Start.execute (launch : Start j.seed d z pc a) (o : Origin j)
+    (deep : Deep w (256+depth)) (iso : Isolated w) (c : Conclusion j (initial w z) k t logs)
+    (blame : Blame k) : ∃ b, Motion j k d.host pc a b t logs :=
+  launch.dispatch c.path (c.contract blame) (c.provide blame o launch.stack (d.host_deep deep) (iso.host d))
 
 /-- All intermediate registers, responses, action sites and status are
 witnesses, not inputs to the process construction. -/

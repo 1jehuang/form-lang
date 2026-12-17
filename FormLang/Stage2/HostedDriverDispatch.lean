@@ -64,25 +64,58 @@ abbrev implementation (j : Build) (k : Transfer) (w : Window) : HostPort.Impleme
 abbrev Thread (j : Build) (k : Transfer) (w : Window) :=
   Realized j.seed w (service k) (implementation j k w)
 
-theorem HandOff.realize (h : HandOff j x k) (o : Origin j) (stack : Stack w) (deep : Deep w depth)
+/-- The part of a returning compiler invocation required to dispatch the
+actual driver. Neither a successful load nor a source plan is necessary. -/
+structure Returning (j : Build) (k : Transfer) : Prop where
+  path : HostedCompile.Run HostedCompile.B.entry (requestState k.caller) HostedCompile.B.halt
+    k.compiler k.calls
+  services : HostedCompile.Services j.seed j.fuel j.input j.world k.calls
+  issue : k.result 75 = 0 → FileCall k.publish j.rd j.wr k.output k.packets
+
+theorem HandOff.returning (h : HandOff j x k) : Returning j k :=
+  ⟨h.compiled.path,h.compiled.services,h.issue⟩
+
+theorem Returning.realize (h : Returning j k) (ok : LinuxSeed.verify j.seed = true) (stack : Stack w) (deep : Deep w depth)
     (iso : Isolated w) (valid : Allowed k ev) (req : Request j.seed w ev ip a) :
     ∃ exit v, Body j k w ev ip a exit v ∧ HostPort.CheckedIO.Endpoint j.seed w ev ip a exit v := by
   have frame : Deep w 256 := deep.shorten (by decide)
   cases valid with
   | compiler =>
-    obtain ⟨_,run⟩ := h.compiled.services.invoke (call := k.compile) (z := k.compiler) h.compiled.path rfl rfl req o.verified stack deep iso frame
+    obtain ⟨_,run⟩ := h.services.invoke (call := k.compile) (z := k.compiler) h.path rfl rfl req ok stack deep iso frame
     exact ⟨_,_,.compiler rfl run,run.endpoint⟩
   | file yes =>
-    obtain ⟨_,run⟩ := (h.issue yes).nested req o.verified stack frame iso
+    obtain ⟨_,run⟩ := (h.issue yes).nested req ok stack frame iso
     exact ⟨_,_,.file rfl yes run,run.endpoint⟩
   | stdout p =>
-    obtain ⟨_,run⟩ := req.log_possible o.verified stack p.print p.bounds
+    obtain ⟨_,run⟩ := req.log_possible ok stack p.print p.bounds
       (deep.shorten (Nat.le_trans p.short (by decide)))
     exact ⟨_,_,.stdout p.print.command run,run.endpoint⟩
   | stderr cmd packet bounds =>
-    obtain ⟨_,run⟩ := req.stderr_possible o.verified stack cmd packet bounds
+    obtain ⟨_,run⟩ := req.stderr_possible ok stack cmd packet bounds
       (deep.shorten (Nat.le_trans bounds.cap (by decide)))
     exact ⟨_,_,.stderr cmd run,run.endpoint⟩
+
+theorem Allowed.contract (calls : ∀ e ∈ es, Allowed k e) (replies : HostPort.Replies es) :
+    HostPort.Contract (service k) es := by
+  refine ⟨?_,fun _ hit => (calls _ hit).command,replies⟩
+  suffices ∀ logs, (∀ e ∈ logs, Allowed k e) → ∀ hist, HostPort.Dialogue (service k) hist logs from
+    this _ calls []
+  intro logs
+  induction logs with
+  | nil => exact fun _ _ => .nil
+  | cons e tail ih => exact fun yes _ => .cons (yes _ (.head _)) (ih (fun _ m => yes _ (.tail _ m)) _)
+
+theorem Returning.provide (h : Returning j k) (ok : LinuxSeed.verify j.seed = true) (stack : Stack w) (deep : Deep w depth)
+    (iso : Isolated w) (calls : ∀ e ∈ es, Allowed k e) :
+    HostPort.Provides j.seed w (implementation j k w) [] es := by
+  intro pre ev rest eq ip a req
+  have allowed := calls ev (eq.symm ▸ List.mem_append_right _ (.head _))
+  exact h.realize ok stack deep iso allowed req
+
+theorem HandOff.realize (h : HandOff j x k) (o : Origin j) (stack : Stack w) (deep : Deep w depth)
+    (iso : Isolated w) (valid : Allowed k ev) (req : Request j.seed w ev ip a) :
+    ∃ exit v, Body j k w ev ip a exit v ∧ HostPort.CheckedIO.Endpoint j.seed w ev ip a exit v :=
+  h.returning.realize o.verified stack deep iso valid req
 
 namespace Conclusion
 variable (h : Conclusion j x k t es) (blame : Blame k)
@@ -106,20 +139,12 @@ theorem allowed : ∀ ev ∈ k.issued ++ es, Allowed k ev := by
   have p := (h.failure pass).printReady (h.hand.stderr pass blame)
   exact .stderr (p.command ev log) (p.packet ev log) (p.bounds ev log)
 
-theorem contract : HostPort.Contract (service k) (k.issued ++ es) := by
-  refine ⟨?_,fun _ hit => (h.allowed blame _ hit).command,h.replies⟩
-  suffices ∀ logs, (∀ e ∈ logs, Allowed k e) → ∀ hist, HostPort.Dialogue (service k) hist logs from
-    this _ (h.allowed blame) []
-  intro logs
-  induction logs with
-  | nil => exact fun _ _ => .nil
-  | cons e tail ih => exact fun yes _ => .cons (yes _ (.head _)) (ih (fun _ m => yes _ (.tail _ m)) _)
+theorem contract : HostPort.Contract (service k) (k.issued ++ es) :=
+  Allowed.contract (h.allowed blame) h.replies
 
 theorem provide (o : Origin j) (stack : Stack w) (deep : Deep w depth) (iso : Isolated w) :
-    HostPort.Provides j.seed w (implementation j k w) [] (k.issued ++ es) := by
-  intro pre ev rest eq ip a req
-  have allowed := h.allowed blame ev (eq.symm ▸ List.mem_append_right _ (.head _))
-  exact h.hand.realize o stack deep iso allowed req
+    HostPort.Provides j.seed w (implementation j k w) [] (k.issued ++ es) :=
+  h.hand.returning.provide o.verified stack deep iso (h.allowed blame)
 
 end Conclusion
 

@@ -25,6 +25,29 @@ variable {j : Build} {x s t : St} {k : Transfer} {z : HostedCompile.St} {f : Hos
 def Blame (k : Transfer) := k.result 75 = 60 ∨ k.result 75 = 61 →
   Reporting.Buffer k.result (k.result 12010) (k.result 12011) ∧ 12014 < k.result 12010
 
+namespace Launch
+variable {m : Mem} (h : Launch j x s) (frame : ∀ i, DriverWord i → m i = header s i)
+include h frame
+
+theorem errorText {id : Nat} (sel : (21 ≤ id ∧ id ≤ 97) ∨ id = 99 ∨ id = 140) :
+    LogLiteral m id := by
+  obtain ⟨t,idx,parsed⟩ := h.indexed
+  apply (idx.error sel).transfer (by omega)
+  intro i region
+  have cell : DriverWord i := by unfold DriverWord; omega
+  rw [frame i cell,header,compile_frame _ _ _ (.inr (by omega)) (by omega)]
+  exact parsed.frame _ (by omega) (by omega)
+
+theorem punctuation : m 3000 = 10 ∧ m 3001 = 32 := by
+  obtain ⟨_,_,parsed⟩ := h.indexed
+  have keep (i : Nat) (lo : 3000 ≤ i) (hi : i ≤ 3001) : m i = s.mem i := by
+    rw [frame i (by unfold DriverWord; omega),header]
+    exact compile_frame _ _ _ (.inr (by omega)) (by omega)
+  rw [keep 3000 (by decide) (by decide),keep 3001 (by decide) (by decide)]
+  exact ⟨parsed.stores.2.1,parsed.stores.2.2.1⟩
+
+end Launch
+
 namespace HandOff
 variable (h : HandOff j x k) (bad : ¬k.Passed)
 include h bad
@@ -38,21 +61,10 @@ theorem failureFrame : ∀ i, DriverWord i → k.final.mem i = header k.caller i
   exact h.compileFrame
 
 theorem errorText {id : Nat} (sel : (21 ≤ id ∧ id ≤ 97) ∨ id = 99 ∨ id = 140) :
-    LogLiteral k.final.mem id := by
-  obtain ⟨t,idx,parsed⟩ := h.launch.indexed
-  apply (idx.error sel).transfer (by omega)
-  intro i region
-  have cell : DriverWord i := by unfold DriverWord; omega
-  rw [h.failureFrame bad i cell,header,compile_frame _ _ _ (.inr (by omega)) (by omega)]
-  exact parsed.frame _ (by omega) (by omega)
+    LogLiteral k.final.mem id := h.launch.errorText (h.failureFrame bad) sel
 
-theorem punctuation : k.final.mem 3000 = 10 ∧ k.final.mem 3001 = 32 := by
-  obtain ⟨_,_,parsed⟩ := h.launch.indexed
-  have keep (i : Nat) (lo : 3000 ≤ i) (hi : i ≤ 3001) : k.final.mem i = k.caller.mem i := by
-    rw [h.failureFrame bad i (by unfold DriverWord; omega),header]
-    exact compile_frame _ _ _ (.inr (by omega)) (by omega)
-  rw [keep 3000 (by decide) (by decide),keep 3001 (by decide) (by decide)]
-  exact ⟨parsed.stores.2.1,parsed.stores.2.2.1⟩
+theorem punctuation : k.final.mem 3000 = 10 ∧ k.final.mem 3001 = 32 :=
+  h.launch.punctuation (h.failureFrame bad)
 
 omit h in
 theorem name (blame : Blame k) (named : k.final.regs R.err = 60 ∨ k.final.regs R.err = 61) :
