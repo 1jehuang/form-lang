@@ -131,10 +131,20 @@ def Clean (seed : Bytes) (cmd : Nat) (r : Invocation) := clear seed cmd r = true
 abbrev Recorded (seed : Bytes) (es : List Event) := Calls seed es (Clean seed)
 
 
-theorem Executed.monitored (done : Executed h io s es) (fallback : Invocation)
-    (calls : Recorded seed es) : ∃ t, Projection seed h io es t (Clean seed) ∧ Monitored seed h io t := by
-  obtain ⟨t,p⟩ := done.project fallback calls
-  refine ⟨t,p,p.invoked,Trace.clean_iff.mpr ⟨?_,?_⟩⟩
+theorem Projection.weaken {extra' : Nat → Invocation → Prop} {t : Trace}
+    (p : Projection seed h io es t extra) (change : ∀ cmd r, extra cmd r → extra' cmd r) :
+    Projection seed h io es t extra' := by
+  constructor
+  · intro j hit
+    obtain ⟨e,mem,req,nest,ok⟩ := p.parse j hit
+    exact ⟨e,mem,req,nest,change _ _ ok⟩
+  · intro j hit
+    obtain ⟨e,mem,req,nest,ok⟩ := p.check j hit
+    exact ⟨e,mem,req,nest,change _ _ ok⟩
+
+theorem Projection.monitored {t : Trace} (p : Projection seed h io es t (Clean seed))
+    (done : Executed h io s es) : Monitored seed h io t := by
+  refine ⟨p.invoked,Trace.clean_iff.mpr ⟨?_,?_⟩⟩
   · intro j hit
     obtain ⟨_,_,_,_,ok⟩ := p.parse j hit
     have bounds := done.ordered.kinds hit
@@ -143,5 +153,10 @@ theorem Executed.monitored (done : Executed h io s es) (fallback : Invocation)
   · intro j hit term
     obtain ⟨_,_,_,_,ok⟩ := p.check j hit
     simpa [Clean,clear,parser,term] using ok
+
+theorem Executed.monitored (done : Executed h io s es) (fallback : Invocation)
+    (calls : Recorded seed es) : ∃ t, Projection seed h io es t (Clean seed) ∧ Monitored seed h io t := by
+  obtain ⟨t,p⟩ := done.project fallback calls
+  exact ⟨t,p,p.monitored done⟩
 
 end FormLang.Stage2.HostedProof
