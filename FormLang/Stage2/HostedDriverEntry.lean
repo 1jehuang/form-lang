@@ -114,8 +114,8 @@ private theorem mounted (h : Input e r a x) (idx : Table.Indexed x.mem t) (parse
 
 /-- Executing the real table scan followed by ordinary argv parsing suffices
 for both the slot 23 entry contract and all caller-side reporting inputs. -/
-theorem prepare (initial : Input e r a x) :
-    ∃ s, Run B.entry x B.normal s [] ∧ Ready e r a s := by
+theorem prepare_indexed (initial : Input e r a x) :
+    ∃ s, Run B.entry x B.normal s [] ∧ Ready e r a s ∧ ∃ t, Table.Indexed x.mem t ∧ ArgvResult t s := by
   obtain ⟨t,scan,idx⟩ := Table.options x initial.bounded initial.text initial.empty
   obtain ⟨s,run,parsed⟩ := argv_run (argv initial idx)
   have src := parsed.src.trans (low idx 2 (by decide) (by decide))
@@ -131,9 +131,14 @@ theorem prepare (initial : Input e r a x) :
   have bounded := parsed.bounded idx.bounded (by rw [← resourceSize,Table.codes_length]; decide)
   have status : header s 64 = 1 :=
     (compile_frame _ _ _ (.inl (by decide)) (by decide)).trans parsed.status
-  exact ⟨s,scan.thenSilent run,parsed.normal,bounded,mounted initial idx parsed source sourceEnd,
+  exact ⟨s,scan.thenSilent run,⟨parsed.normal,bounded,mounted initial idx parsed source sourceEnd,
     out,source,target,sourceEnd,targetEnd,nonempty initial.src initial.root,
     nonempty initial.dst initial.out.words,punctuation parsed,logLiteral parsed 10 (by decide) idx.elf,
-    logLiteral parsed 141 (by decide) idx.bytes,status⟩
+    logLiteral parsed 141 (by decide) idx.bytes,status⟩,t,idx,parsed⟩
+
+theorem prepare (initial : Input e r a x) :
+    ∃ s, Run B.entry x B.normal s [] ∧ Ready e r a s := by
+  obtain ⟨s,path,ready,_⟩ := prepare_indexed initial
+  exact ⟨s,path,ready⟩
 
 end FormLang.Stage2.HostedDriver.Entry
