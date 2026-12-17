@@ -1,5 +1,6 @@
 import FormLang.Stage2.RegisterGuestCompile
 import FormLang.Stage2.RegisterGuestLinux
+import FormLang.Stage2.RegisterGuestSafety
 import FormLang.Stage2.HostPathScan
 
 /-!
@@ -74,16 +75,16 @@ theorem assemble {s : St} (input : At s.mem 524288 (xs ++ [0])) :
   · exact compile_scalar ok input
   · exact compile_vector ok input
 
-theorem verified (ok : verify bs = true) (entry : Entry w x) (safe : Safe w x)
+theorem verified (ok : verify bs = true) (entry : Entry w x)
     (input : At (view w x).mem 524288 (xs ++ [0])) : ∃ y, Native bs w x y xs ws code := by
   obtain ⟨t,path,out⟩ := src.assemble (s := named w x) input
-  obtain ⟨y,call⟩ := verified_run ok entry safe path
+  obtain ⟨y,call⟩ := verified_run ok entry (safe_of_entry ok entry) path
   exact ⟨y,input,⟨t,call,out⟩,call.finished out,(call.finished out).packet⟩
 
-theorem execute (ok : verify bs = true) (entry : Entry w x) (safe : Safe w (staged w x xs)) :
+theorem execute (ok : verify bs = true) (entry : Entry w x) :
     ∃ y, Native bs w (staged w x xs) y xs ws code := by
   obtain ⟨start,input⟩ := install_span entry src.span
-  exact src.verified ok start safe input
+  exact src.verified ok start input
 
 theorem replay (ok : verify bs = true) (entry : Entry w x) (slot : address bs 8 = some (imageBase+a))
     (actual : TermGuest.replay bs w.env n a (staged w x xs) = some y) :
@@ -99,14 +100,14 @@ end Produced
 /-- In particular, the assembler reassembles its own source to the same
 instruction list as the separately named seed and verified guest slot.
 This is instruction identity, not equality of decimal whitespace. -/
-theorem self_compile (ok : verify bs = true) (entry : Entry w x) (safe : Safe w (staged w x source.raw)) :
+theorem self_compile (ok : verify bs = true) (entry : Entry w x) :
     ∃ y text, Native bs w (staged w x source.raw) y source.raw [] program.code ∧
       packet (view w y).mem = some ([],text) ∧ Front.parse text = some (.asm program.code) ∧
       Front.parseString LinuxSeed.registerSeed = some (.asm program.code) ∧
       LinuxSeed.extract bs 8 = some program.code := by
   obtain ⟨admitted,slot⟩ := verified_code ok
   have made : Produced source.raw [] program.code := .inl ⟨_,admitted,rfl,rfl⟩
-  obtain ⟨y,native⟩ := made.execute ok entry safe
+  obtain ⟨y,native⟩ := made.execute ok entry
   exact ⟨_,_,native,native.read,NamedScalar.parse_sysA _,verified_seed ok,slot⟩
 
 end FormLang.Stage2.RegisterGuest

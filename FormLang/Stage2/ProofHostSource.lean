@@ -25,7 +25,7 @@ open HostPath (Parts)
 
 universe u
 
-open RegisterGuest (Native Produced staged Safe)
+open RegisterGuest (Native Produced staged)
 open NamedScalar (sysA)
 open ProofVector (upper lowerRAM reenter)
 
@@ -35,13 +35,6 @@ variable {b : Host} {v w : Window} {x y z : State} {d : Work} {files : Files}
 variable {c : Check}
 variable {ws : List Nat} {q : NamedVector.Program}
 
-/-- This resource condition is needed only for a reached named assembly.
-It says nothing about the return, translation, checks or file outcome. -/
-def AssemblerSafe (b : Host) :=
-  ∀ ⦃files p⦄, ProofInbox.load (Vector.observed b) b.reads.path = some files → From true files p →
-    p.source.language = 2 → ∀ ⦃ws code⦄, Produced p.source.program ws code →
-      Safe b.window (staged b.window b.initial p.source.program)
-
 inductive Supply (b : Host) (p : Plan) : List Nat → List Nat → Prop where
   | raw (lang : p.source.language = 1) (more : p.source.program ≠ []) : Supply b p [] p.source.program
   | assembled {a : State} {records : List Nat} {code : List Isa.Instr}
@@ -50,15 +43,14 @@ inductive Supply (b : Host) (p : Plan) : List Nat → List Nat → Prop where
         p.source.program records code)
       (read : RegisterGuest.packet (b.mem a) = some (records,sysA code)) : Supply b p records (sysA code)
 
-theorem supply_assembly (boot : Vector.Boot b v) (safe : AssemblerSafe b)
-    (loaded : ProofInbox.load (Vector.observed b) b.reads.path = some files) (origin : From true files p)
+theorem supply_assembly (boot : Vector.Boot b v)
     (lang : p.source.language = 2) {code : List Isa.Instr} (made : Produced p.source.program ws code) :
     Supply b p ws (sysA code) := by
-  obtain ⟨_,native⟩ := made.execute boot.mounted.verified boot.entry (safe loaded origin lang made)
+  obtain ⟨_,native⟩ := made.execute boot.mounted.verified boot.entry
   exact .assembled lang made native native.read
 
-theorem supply_scalar (boot : Vector.Boot b v) (safe : AssemblerSafe b)
-    (src : Scalar.Source b files cs y cells) (origin : From true files p) (sel : Selected p cs) :
+theorem supply_scalar (boot : Vector.Boot b v)
+    (sel : Selected p cs) :
     Supply b p [] cs := by
   have named := sel.named_source
   cases sel with
@@ -66,7 +58,7 @@ theorem supply_scalar (boot : Vector.Boot b v) (safe : AssemblerSafe b)
   | named lang _ _ _ =>
     obtain ⟨prog,admitted,eq⟩ := named lang
     rw [eq]
-    exact supply_assembly boot safe (launch_iff.mp src.link.input.started).2.1 origin lang
+    exact supply_assembly boot lang
       (.inl ⟨prog,admitted,rfl,rfl⟩)
 
 /-- The argument to the SIMD guest, expressed only in terms of the two
@@ -86,17 +78,17 @@ structure Feed (b : Host) (v : Window) (d : Work) (ws cs : List Nat) (y : State)
     d.memory = upper v (ProofVector.copy v z) ∧
     HostFile.candidate (upper v (ProofVector.copy v z)) cs.length = some d.file
 
-theorem Built.feed (a : Built b v d) (boot : Vector.Boot b v) (safe : AssemblerSafe b) :
+theorem Built.feed (a : Built b v d) (boot : Vector.Boot b v) :
     ∃ ws cs y, Feed b v d ws cs y := by
   cases a with
   | scalar src launch =>
     have loaded := (launch_iff.mp src.link.input.started).2.1
     exact ⟨[],_,_,Vector.read boot.mounted loaded,launch.source,
-      supply_scalar boot safe src launch.source launch.selected,src.link.linux.machine,rfl,
+      supply_scalar boot launch.selected,src.link.linux.machine,rfl,
       fun _ => rfl,fun bad => False.elim (bad rfl)⟩
   | @vector d origin =>
     have supply : Supply b d.plan d.program.records d.program.text :=
-      supply_assembly boot safe origin.input.loaded origin.source.source origin.source.named
+      supply_assembly boot origin.source.named
         (.inr ⟨d.program,origin.source.admitted,rfl,rfl⟩)
     have compiler := origin.both.linux
     rw [boot.mapping] at compiler
@@ -107,11 +99,11 @@ theorem Built.feed (a : Built b v d) (boot : Vector.Boot b v) (safe : AssemblerS
 
 /-- A scalar refusal may itself be downstream of a complete assembly.
 The failure is at compiler slot 7, not retroactively a parser failure. -/
-theorem rejected_feed (boot : Vector.Boot b v) (safe : AssemblerSafe b)
+theorem rejected_feed (boot : Vector.Boot b v)
     (src : Scalar.Source b files cs y cells) :
     ∃ p, From true files p ∧ Supply b p [] cs ∧ XCompiler b.seed cs b.window b.initial y := by
   obtain ⟨_,_,p,origin,sel⟩ := launch_iff.mp src.link.input.started
-  exact ⟨p,origin,supply_scalar boot safe src origin sel,src.link.linux.machine⟩
+  exact ⟨p,origin,supply_scalar boot sel,src.link.linux.machine⟩
 
 /-- The mode is recovered from the source language bit, independently
 of the status subsequently produced by the driver and filesystem. -/

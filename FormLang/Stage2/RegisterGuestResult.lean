@@ -5,8 +5,8 @@ import FormLang.Stage2.RegisterGuestDecision
 
 The guest sees the prefix before the first NUL. It can therefore accept
 a valid prefix followed by an invisible invalid suffix. Scanning RAM past
-the permitted source span is not required. Only entry, seed identity and
-actual instruction safety are needed for the forward result. A competing
+the permitted source span is not required. Seed identity and entry suffice
+to establish instruction safety, including on bad inputs. A competing
 terminal execution at any instruction count has the very same result.
 -/
 namespace FormLang.Stage2.RegisterGuest
@@ -69,21 +69,21 @@ theorem Invocation.report (call : Invocation bs w x y t) (ok : verify bs = true)
 
 /-- No assumption that either language parses, the assembler returns a
 nonzero total, or the supplied data is free of embedded NUL words. -/
-theorem verified_decision (ok : verify bs = true) (entry : Entry w x) (safe : Safe w x)
+theorem verified_decision (ok : verify bs = true) (entry : Entry w x)
     (input : At (view w x).mem 524288 (xs ++ [0])) :
     ∃ y t, Invocation bs w x y t ∧ Report (visible xs) (view w y).mem := by
   have frame := visible_input input
   have clean := (visibility xs).1
   obtain ⟨t,run,_⟩ := decision (s := named w x) clean frame
-  obtain ⟨y,call⟩ := verified_run ok entry safe run
+  obtain ⟨y,call⟩ := verified_run ok entry (safe_of_entry ok entry) run
   exact ⟨y,t,call,call.report ok clean frame⟩
 
 
-theorem observed_decision {ip : Nat} (ok : verify bs = true) (entry : Entry w x) (safe : Safe w x)
+theorem observed_decision {ip : Nat} (ok : verify bs = true) (entry : Entry w x)
     (input : At (view w x).mem 524288 (xs ++ [0])) (slot : address bs 8 = some (imageBase+a))
     (steps : Steps bs w.env a x ip y n) (stop : LinuxExec.Boundary ip) :
     ip = returnIP ∧ Report (visible xs) (view w y).mem := by
-  obtain ⟨z,_,call,res⟩ := verified_decision ok entry safe input
+  obtain ⟨z,_,call,res⟩ := verified_decision ok entry input
   obtain ⟨rfl,rfl⟩ := call.endpoint ok slot steps stop
   exact ⟨rfl,res⟩
 
@@ -91,8 +91,8 @@ theorem replay_decision (ok : verify bs = true) (entry : Entry w x)
     (input : At (view w x).mem 524288 (xs ++ [0])) (slot : address bs 8 = some (imageBase+a))
     (checked : TermGuest.replay bs w.env n a x = some y) :
     Steps bs w.env a x returnIP y n ∧ Report (visible xs) (view w y).mem := by
-  obtain ⟨steps,clean⟩ := (TermGuest.replay_iff ok).mp checked
-  exact ⟨steps,(observed_decision ok entry (safe_of_return ok entry slot steps clean) input
+  obtain ⟨steps,_⟩ := (TermGuest.replay_iff ok).mp checked
+  exact ⟨steps,(observed_decision ok entry input
     slot steps (.inl rfl)).2⟩
 
 end FormLang.Stage2.RegisterGuest
