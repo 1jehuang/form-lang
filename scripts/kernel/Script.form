@@ -1,0 +1,155 @@
+system
+# Serial staging until buildStack: four 256-byte lines then 1025 pointers.
+space scriptStage 9224
+
+# Copy after the magic, accepting LF or EOF within the first 256 bytes.
+# Reject embedded NUL. linkResolve starts relative names at cwd. Space and tab
+# delimit the interpreter. Internal whitespace in its single argument stays.
+proc scriptLine data size dst
+local i p c last first
+last = dst
+i = 2
+scan:
+if i == size goto trim
+if i >= 256 goto invalid
+p = data + i
+c = load8 p
+if c == 10 goto trim
+if c == 0 goto invalid
+store8 last c
+last = last + 1
+i = i + 1
+goto scan
+trim:
+if last == dst goto invalid
+p = last - 1
+c = load8 p
+if c == 32 goto shorten
+if c == 9 goto shorten
+store8 last 0
+first = dst
+goto leading
+shorten:
+last = p
+goto trim
+leading:
+c = load8 first
+if c == 32 goto advance
+if c == 9 goto advance
+return first
+advance:
+first = first + 1
+goto leading
+invalid:
+return 0
+end
+
+proc scriptSplit p
+local c
+scan:
+c = load8 p
+if c == 0 goto none
+if c == 32 goto split
+if c == 9 goto split
+p = p + 1
+goto scan
+split:
+store8 p 0
+skip:
+p = p + 1
+c = load8 p
+if c == 32 goto skip
+if c == 9 goto skip
+return p
+none:
+return 0
+end
+
+proc scriptExec info
+local path argv argc node mode bits data size magic depth line head arg tail bytes count err state
+path = load64 info
+argv = load64 info 8
+argc = load64 info 16
+if argc > 1024 goto large
+line = addr scriptStage
+tail = line + 9216
+count = argc - 1
+bytes = count * 8
+tail = tail - bytes
+head = path
+depth = 0
+lookup:
+node = call fsNode path
+if node == 0 goto missing
+mode = load64 node 32
+bits = mode & 0xf000
+if bits != 0x8000 goto denied
+bits = mode & 0x49
+if bits == 0 goto denied
+data = load64 node 8
+if data == 0 goto denied
+size = load64 node 16
+if size < 2 goto finish
+magic = load16 data
+if magic != 0x2123 goto finish
+if depth >= 4 goto looped
+# Build backwards. Reserve argv[0] for the final interpreter spelling.
+if depth != 0 goto prepend
+head = load64 node
+if bytes == 0 goto prepend
+argv = argv + 8
+call kCopy tail argv bytes
+prepend:
+if count >= 1023 goto large
+tail = tail - 8
+store64 tail head
+count = count + 1
+head = call scriptLine data size line
+if head == 0 goto malformed
+arg = call scriptSplit head
+if arg == 0 goto resolve
+if count >= 1023 goto large
+tail = tail - 8
+store64 tail arg
+count = count + 1
+resolve:
+path = call linkResolve head
+if path == 0 goto pathError
+depth = depth + 1
+line = line + 256
+goto lookup
+finish:
+if depth == 0 goto publish
+argv = tail - 8
+store64 argv head
+argc = count + 1
+bytes = argc * 8
+tail = argv + bytes
+store64 tail 0
+publish:
+path = load64 node
+store64 info path
+store64 info argv 8
+store64 info argc 16
+return 0
+pathError:
+state = addr nsState
+err = load64 state 64
+err = 0 -% err
+return err
+missing:
+err = 0 -% 2
+return err
+denied:
+err = 0 -% 13
+return err
+looped:
+err = 0 -% 40
+return err
+large:
+err = 0 -% 7
+return err
+malformed:
+err = 0 -% 8
+return err
+end
