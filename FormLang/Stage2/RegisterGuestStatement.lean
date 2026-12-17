@@ -74,16 +74,33 @@ theorem label_reject {x : Bytes} (a : Input d ns vs ts s)
   obtain ⟨head,name,_,colon,tight⟩ := label_info a form room
   exact duplicate head colon tight (by rw [name]; exact used)
 
-private theorem branch_step {x : Bytes} {test : NamedControl.Test ns.length} (a : Input d ns vs ts s)
+theorem Input.conditional {x : Bytes} {test : NamedControl.Test ns.length} (a : Input d ns vs ts s)
     (form : NamedControl.Form ns ts (.branch test x))
-    (room : s.regs R.pc + 4*(Cmd.branch test x).width < 75536) (ok : test.ok = true) :
-    ∃ t, Step d (m := vs.length) (.control (.branch test x)) ts s t := by
+    (room : s.regs R.pc < 75536) : Run B.next_line s B.condition (start s) ∧ d x ≠ 0 := by
   obtain ⟨name,tight,other,nz⟩ := Branch.condition_head a.sym a.tape form
   have testTag : Dispatch.tag s = s.mem 1500003 := name.trans a.keys.ifKey.symm
   have notGo : Dispatch.tag s ≠ s.mem 1500006 := by
     rw [testTag,a.keys.ifKey,a.keys.gotoKey,ne_eq,a.sym.name_eq a.keys.ifKey_ne]; decide
   have hi : 2000000 ≤ s.mem (pos s) := by rw [name]; exact (a.sym.bounds _ a.keys.ifKey_ne).1
-  have edge := condition ⟨⟨a.lf,by omega⟩,hi,tight⟩ other notGo testTag
+  exact ⟨condition ⟨⟨a.lf,room⟩,hi,tight⟩ other notGo testTag,nz⟩
+
+theorem Input.direct {x : Bytes} (a : Input d ns vs ts s) (form : NamedControl.Form ns ts (.jump x))
+    (room : s.regs R.pc < 75536) : Run B.next_line s B.jump (start s) ∧ d x ≠ 0 := by
+  obtain ⟨name,tight,other,nz⟩ := Branch.jump_head a.sym a.tape form
+  have hi : 2000000 ≤ s.mem (pos s) := by rw [name]; exact (a.sym.bounds _ a.keys.gotoKey_ne).1
+  exact ⟨jump ⟨⟨a.lf,room⟩,hi,tight⟩ other (name.trans a.keys.gotoKey.symm),nz⟩
+
+theorem Input.assign {dst : Fin ns.length} {e : NamedScalar.Expr ns.length true}
+    (a : Input d ns vs ts s) (form : NamedControl.Form ns ts (.scalar (.assign dst e)))
+    (room : s.regs R.pc < 75536) : Run B.next_line s B.assignment (assignStart (start s) dst.val) := by
+  obtain ⟨hi,tight,other,go,test,field⟩ := assign_head dst e a.sym a.keys a.tape form
+  exact scalar ⟨⟨⟨a.lf,room⟩,hi,tight⟩,other,go,test⟩ field (by have := a.sym.table.2.1; omega)
+
+private theorem branch_step {x : Bytes} {test : NamedControl.Test ns.length} (a : Input d ns vs ts s)
+    (form : NamedControl.Form ns ts (.branch test x))
+    (room : s.regs R.pc + 4*(Cmd.branch test x).width < 75536) (ok : test.ok = true) :
+    ∃ t, Step d (m := vs.length) (.control (.branch test x)) ts s t := by
+  obtain ⟨edge,nz⟩ := a.conditional form (by omega)
   obtain ⟨t,run,out⟩ := Branch.condition (s := start s) expr_operand a.sym a.keys a.tape form
     a.count a.lo a.pc room ok
   refine ⟨_,edge.trans run,out,?_,fun _ h => nomatch h⟩
@@ -105,17 +122,14 @@ theorem step (a : Input d ns vs ts s) (form : NamedVector.Form ns vs ts c) (ok :
     | label x => exact label_step a form h.room (fresh x rfl)
     | branch => exact branch_step a form room ok
     | jump x =>
-      obtain ⟨name,tight,other,nz⟩ := Branch.jump_head a.sym a.tape form
-      have hi : 2000000 ≤ s.mem (pos s) := by rw [name]; exact (a.sym.bounds _ a.keys.gotoKey_ne).1
-      have edge := jump ⟨h,hi,tight⟩ other (name.trans a.keys.gotoKey.symm)
+      obtain ⟨edge,nz⟩ := a.direct form h.room
       obtain ⟨_,run,out⟩ := Branch.jump (s := start s) a.sym a.tape form
       refine ⟨_,edge.trans run,out,?_,fun _ h => nomatch h⟩
       intro y eq; cases (Option.some.inj (show some x = some y from eq)); exact nz
     | scalar l =>
       cases l with
       | assign dst e =>
-        obtain ⟨hi,tight,other,go,test,field⟩ := assign_head dst e a.sym a.keys a.tape form
-        have edge := scalar ⟨⟨h,hi,tight⟩,other,go,test⟩ field (by have := a.sym.table.2.1; omega)
+        have edge := a.assign form h.room
         obtain ⟨_,run,out⟩ := scalar_assign (s := start s) dst e a.sym a.tape form a.count a.lo a.pc room ok
         exact ⟨_,edge.trans run,out,(fun _ h => nomatch h),fun _ h => nomatch h⟩
       | store addr val =>
