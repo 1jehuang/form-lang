@@ -29,6 +29,12 @@ structure Checked (seed : Bytes) (fuel : Nat) (files : Files) (p : Plan) (s z : 
     (es : List Event) (e : Event) (snap : Snapshot) (file : Bytes) : Prop where
   chain : ∃ t, Built seed files p s t es snap file ∧ Judged seed fuel p t z e
 
+/-- From the module return through the final status store, including a
+proof refusal, the caller's argument window is unchanged. -/
+theorem Checked.arguments (h : Checked seed fuel files p s z es e snap file) : Resolve.Arguments s z := by
+  obtain ⟨_,b,j⟩ := h.chain
+  exact b.args.trans j.arguments
+
 theorem Driver.bounded (d : Driver seed fuel e) : HostPort.Bounded e.after := by
   obtain ⟨_,_,_,_,y,_,_,_,eq⟩ := d.execution
   rw [eq]

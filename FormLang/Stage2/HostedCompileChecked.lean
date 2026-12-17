@@ -1,6 +1,7 @@
 import FormLang.Stage2.HostedCompilePacket
 import FormLang.Stage2.HostedCompileCandidate
 import FormLang.Stage2.HostedCompileGate
+import FormLang.Stage2.HostedCompileInvariant
 import FormLang.Stage2.ProofBudgetNative
 import FormLang.Stage2.ProofBudgetStability
 
@@ -84,6 +85,11 @@ theorem decision (ok : LinuxSeed.verify seed = true) (src : From true files p) :
 
 theorem keep (i : Nat) (off : i ≠ 75) (safe : HostedProof.Protected i) :
     t.mem i = e.before i := by rw [j.final,Isa.upd,ite_eq_right off,j.driver.preserved i safe]
+
+theorem arguments : Resolve.Arguments s t := by
+  intro i lo hi
+  exact (j.keep i (by omega) (by unfold HostedProof.Protected; omega)).trans
+    (j.layout.preserved (by omega) (by omega))
 
 theorem candidate : t.mem 72 = 3700000 ∧ t.mem 73 = 4 * (Candidate.elf s).length ∧ t.mem 74 = 4 ∧
     At t.mem 3700000 (Candidate.elf s) ∧ At t.mem 3705120 (Candidate.payload s) ∧
