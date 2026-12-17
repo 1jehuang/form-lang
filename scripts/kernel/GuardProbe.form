@@ -1,0 +1,110 @@
+system
+# Standalone x86-64 Linux guest. One private page and one child at a time.
+space scratch 16
+string passed "FORM GUARD PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Four explicit syscall arguments. Anonymous mmap ignores fd, offset zero.
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine xor %r8d, %r8d
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+proc revoke page buf
+local r reader writer fault
+r = call raw 22 buf 0 0 0
+if r != 0 goto bad
+reader = load32 buf
+writer = load32 buf 4
+# Queue one byte before revocation so the read cannot block.
+r = call raw 1 writer page 1 0
+if r != 1 goto bad
+r = call raw 10 page 4096 0 0
+if r != 0 goto bad
+fault = 0 -% 14
+r = call raw 1 writer page 1 0
+if r != fault goto bad
+r = call raw 0 reader page 1 0
+if r != fault goto bad
+r = call raw 3 writer 0 0 0
+if r != 0 goto bad
+r = call raw 3 reader 0 0 0
+if r != 0 goto bad
+return 0
+bad:
+return 1
+end
+
+proc probe
+local buf round page p limit pid r marker text
+buf = addr scratch
+round = 4
+again:
+page = call raw 9 0 4096 3 34
+if page == 0 goto bad
+if page >= 0x800000000000 goto bad
+limit = page + 4096
+marker = 0xababababababab00 + round
+p = page
+fill:
+store64 p marker
+p = p + 8
+if p < limit goto fill
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto bad
+store32 buf 1
+r = call raw 61 pid buf 0 0
+if r != pid goto bad
+r = load32 buf
+if r != 0 goto bad
+r = load64 page
+if r != marker goto bad
+r = call revoke page buf
+if r != 0 goto bad
+# MAP_FIXED replaces only the still-owned PROT_NONE page.
+r = call raw 9 page 4096 3 50
+if r != page goto bad
+p = page
+scan:
+r = load64 p
+if r != 0 goto bad
+p = p + 8
+if p < limit goto scan
+r = call raw 11 page 4096 0 0
+if r != 0 goto bad
+round = round - 1
+if round != 0 goto again
+text = addr passed
+r = load64 text
+store64 buf r
+r = load64 text 8
+store64 buf r 8
+store8 buf 10 15
+r = call raw 1 1 buf 16 0
+if r != 16 goto bad
+return 0
+child:
+r = load64 page
+if r != marker goto bad
+store64 page 42
+r = load64 page
+if r != 42 goto bad
+return 0
+bad:
+return 1
+end
