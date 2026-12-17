@@ -1,0 +1,79 @@
+system
+# Single disposable relay, entered with stdio and the inheritable initrd on fd 4.
+space relayPipe 8
+space relayBuffer 16384
+string relayNull "/dev/null"
+const relayInterrupted 0xfffffffffffffffc
+
+proc relayStart cmd
+local owner pair rd wr pid buf r failed status word path nullfd
+owner = call runSys 0 0 0 0 39
+if owner > 0x7fffffff goto bad
+pair = addr relayPipe
+r = call runSys pair 0x80000 0 0 293
+if r != 0 goto bad
+rd = load32 pair
+wr = load32 pair 4
+pid = call runSys 0 0 0 0 57
+if pid == 0 goto launch
+r = call runSys wr 0 0 0 3
+if pid > 0x7fffffff goto noChild
+if r != 0 goto abort
+buf = addr relayBuffer
+readLoop:
+r = call runSys rd buf 16384 0 0
+if r == relayInterrupted goto readLoop
+if r > 16384 goto abort
+if r == 0 goto eof
+r = call wireFeed buf r
+if r == 1 goto readLoop
+abort:
+call runSys rd 0 0 0 3
+goto killChild
+eof:
+r = call runSys rd 0 0 0 3
+if r != 0 goto killChild
+failed = 0
+goto reap
+killChild:
+failed = 1
+call runSys pid 9 0 0 62
+reap:
+# Reuse the closed pipe slots for wait4's int status.
+r = call runSys pid pair 0 0 61
+if r == relayInterrupted goto reap
+if r != pid goto bad
+if failed != 0 goto bad
+status = load32 pair
+r = status & 255
+if r != 0 goto bad
+status = status >> 8
+if status < 3 goto bad
+if status > 255 goto bad
+r = status & 1
+if r == 0 goto bad
+word = status >> 1
+r = call wireEnd word
+if r > 255 goto bad
+return r
+noChild:
+call runSys rd 0 0 0 3
+bad:
+return 126
+launch:
+r = call runGuard owner
+if r != 1 goto die
+# Both original pipe descriptors and the null source close on exec.
+r = call runSys wr 1 0 0 33
+if r != 1 goto die
+path = addr relayNull
+nullfd = call runSys path 0x80000 0 0 2
+if nullfd > 0x7fffffff goto die
+r = call runSys nullfd 0 0 0 33
+if r != 0 goto die
+path = load64 cmd
+call runSys path cmd 0 0 59
+die:
+call runSys 126 0 0 0 60
+goto die
+end
