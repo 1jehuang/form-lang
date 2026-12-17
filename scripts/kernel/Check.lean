@@ -4,6 +4,7 @@ import FormLang.Architecture.ServiceResidentWipeCode
 import FormLang.Architecture.ServiceResidentAdmissionCode
 import FormLang.Architecture.ServiceResidentPrologue
 import FormLang.Architecture.ServiceResidentResetCode
+import FormLang.Architecture.ServiceResidentReclaimDrive
 import FormLang.Architecture.ServiceResidentScrubCached
 import FormLang.Architecture.ServiceResidentBusRun
 import FormLang.Architecture.ServiceResidentDma
@@ -955,6 +956,74 @@ private def checkGate (base : FormLang.Backend.X64.XSt) : IO Unit := do
 
 #print axioms checkGate
 
+-- Synthetic post-guest state, fixed 64-bit projection. Cache loaded code
+-- words beneath the live updates, never decoded instructions or next PCs.
+private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
+  let sp := 0x11af90
+  let data := 0x11b900
+  let poison := 0xdeadbeefcafebabe
+  let cache := fun (m : Prime.Mem) (p : Nat) =>
+    let ws := Array.ofFn (fun i : Fin 16 => m (p+8*i.val))
+    fun a => if p ≤ a && a < p+128 && a%8 == 0 then ws[(a-p)/8]! else m a
+  let code := cache (cache base.m.mem 0x1006c0) 0x11e710
+  let mem := fun a => if data ≤ a && a < data+2048 then poison else code a
+  let x := {base with m := {base.m with
+    mem := ServicePilotIretReady.view mem
+    cr3 := base.m.mem 0x109008}}
+  let x := (((x.set 4 sp).set 0 1).set 2 0x42).set 14 0x1234000000ab
+  let x := ((x.setM (sp+24) (data/8)).setM (sp+40) 0).set 9 17
+  let x := ServiceResidentPacked.store x (sp+39) 0x5a
+  let x := (x.setM (data-8) 0xfeed).setM (data+2048) 0xbeef
+  let start : Gate.S := ⟨0x11e713, ServiceResidentReset.prime x⟩
+  let cut := fun (s : Gate.S) (n pc : Nat) => do
+    let some t := Reclaim.drive n s | throw (IO.userError s!"reclaim {s.pc} + {n}")
+    require s!"reclaim expected {pc}, got {t.pc}" (t.pc == pc)
+    pure t
+  let mutate := fun (s : Gate.S) (next : Nat) => do
+    let bad := {s with cpu := ServiceResidentPacked.store s.cpu s.pc 0xff}
+    require s!"reclaim mutation {s.pc}" ((Reclaim.advance bad).map (·.pc) != some next)
+  let call ← cut start 4 0x11e727
+  mutate call 0x1006c0
+  let entry ← cut call 1 0x1006c0
+  require "reclaim CALL" (entry.cpu.r 4 == sp-8 && entry.cpu.m.mem (sp-8) == 0x11e72c &&
+    entry.cpu.r 7 == data/8 && entry.cpu.r 6 == 256)
+  -- Fourteen instructions precede the first store. Each iteration costs eleven.
+  let first ← cut entry 14 0x1006fd
+  require "reclaim first pending" (first.cpu.m.mem data == poison &&
+    (Reclaim.bodyFetch first).map Prod.snd == some 3)
+  mutate first 0x100700
+  let one ← cut first 1 0x100700
+  require "reclaim first written" (one.cpu.m.mem data == 0 && one.cpu.m.mem (data+8) == poison)
+  let last ← cut one (255*11-1) 0x1006fd
+  require "reclaim last pending" (last.cpu.m.mem (data+2040) == poison)
+  let cleared ← cut last 1 0x100700
+  require "reclaim last written" (cleared.cpu.m.mem (data+2040) == 0)
+  let ret ← cut cleared 15 0x100723 -- tick 2840
+  require "reclaim RET pending" (ret.cpu.r 4 == sp-8 && ret.cpu.m.mem (sp-8) == 0x11e72c)
+  mutate ret 0x11e72c
+  let _ ← cut {ret with cpu := ret.cpu.setM (sp-8) 0x11e450} 1 0x11e450
+  let back ← cut ret 1 0x11e72c
+  require "reclaim popped" (back.cpu.r 4 == sp)
+  let scan ← cut back 5 0x11e771
+  require "reclaim reload" (scan.cpu.r 0 == 1 && scan.cpu.r 2 == 0x42 &&
+    scan.cpu.r 8 == 0x5a && scan.cpu.r 9 == 0)
+  mutate scan 0x11e77a
+  let pending ← cut scan 1279 0x11e76b
+  let done ← cut pending 1 0x11ea01
+  require "reclaim clean exit" (done.cpu.r 9 == 256 && (Reclaim.advance done).isNone &&
+    done.cpu.m.mem (data-8) == 0xfeed && done.cpu.m.mem (data+2048) == 0xbeef)
+  for i in [0:256] do
+    require s!"reclaim word {i}" (done.cpu.m.mem (data+8*i) == 0)
+  -- Fault injections at scan entry only, not claimed reachable from the guest.
+  for i in [0, 127, 255] do
+    let dirty := {scan with cpu := scan.cpu.setM (data+8*i) (2^63)}
+    let before ← cut dirty (5*i+3) 0x11e77f
+    let refused ← cut before 1 0x11e450
+    require s!"reclaim refusal {i}" (refused.cpu.r 9 == i && refused.cpu.r 1 == 0xab &&
+      (Reclaim.advance refused).isNone)
+
+#print axioms checkReclaim
+
 private def checkPrime (b : ByteArray) : IO Unit := do
   let ram := busLoad b (fun _ => 0xa5)
   let mem := fun a =>
@@ -968,6 +1037,7 @@ private def checkPrime (b : ByteArray) : IO Unit := do
     reg, mem, cr3 := 0,
     tlb := fun _ _ => none, btb := fun _ => none, specCtrl := 0}}
   checkGate x
+  checkReclaim x
   checkRelay x
   let s := Prime.start x
   let [_, walk, _, _, _, _] := ServiceResidentDma.boundaryEvents
