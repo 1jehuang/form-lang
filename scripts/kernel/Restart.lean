@@ -1,5 +1,4 @@
-import FormLang.Architecture.ServiceResidentRestartWire
-import FormLang.Architecture.ServiceResidentRosterDefs
+import FormLang.Architecture.ServiceResidentRosterJoint
 import FormLang.Architecture.ServiceResidentReuseLedger
 import FormLang.Architecture.ServiceResidentReuseGap
 
@@ -26,7 +25,7 @@ private def wire (v : Visit) (complete : Bool) (rx tx : Bytes) : Bool := Id.run 
   return tr.entries.length == 2 && issued.map (·.frame.owner) == [0,1].take n &&
     issued.flatMap (Entry.bytes h.nonce) == (tx.drop h.ready.length).take (35*n)
 
-private def checkRoster (x y : Bytes) (seed first other last finalB : Rate.Snapshot) : IO Unit := do
+private def checkRoster (x y firstRx secondRx : Bytes) (seed first other last finalB : Rate.Snapshot) : IO Unit := do
   let seats := [(0,42),(1,93)]
   let rotated := [(0,93),(1,42)]
   let some b := Roster.read? seats 1 x | throw (IO.userError "first roster capture")
@@ -36,13 +35,48 @@ private def checkRoster (x y : Bytes) (seed first other last finalB : Rate.Snaps
     (d 42).any (same l) && (d 93).any (same r)
   let some seen := b.apply? a | throw (IO.userError "first roster approval")
   require "first roster balances" (balances seen first other)
-  require "joint roster replay" ((Roster.run a [.boot b,.boot c]).any fun d => balances d last finalB)
+  let events := [Roster.Event.boot b, .boot c]
+  require "joint roster replay" ((Roster.run a events).any fun d => balances d last finalB && (d 94).isNone)
+  -- Project one common pair of received prefixes, not the complete forecasts.
+  let paid := Charge.ledger firstRx
+  let recovered := Charge.ledger secondRx
+  let cuts := [paid, recovered]
+  let issued := fun p => (Roster.history p events cuts).map fun e => (e.frame.owner, e.charge, e.post.epoch)
+  require "joint pre-ACK and restart attribution" (issued 42 == [(0,1,1),(1,2,2)] &&
+    issued 93 == [(0,1,2)] && (issued 94).isEmpty)
+  -- A third, unseated principal can have a separate abandoned reservation.
+  -- This is a synthetic checkpoint, not another observed publication.
+  let extra : Roster.Directory := fun p => if p = 94 then some seed else a p
+  let packet := FormLang.Sys.KService.Wire.encode ⟨0,0,41,[1],false⟩
+  let gap := fun db => Roster.Event.gap 94 ⟨packet,123,true,db⟩
+  let between := fun db => [Roster.Event.boot b, gap db, .boot c]
+  require "unseated preservation" ((Roster.run extra events).any fun d => (d 94).any (same seed))
+  let some endBook := Roster.run extra (between first) | throw (IO.userError "joint gap replay")
+  require "joint gap debit" (balances endBook last finalB && (endBook 94).any (same first))
+  let predict := fun (v : Roster.Boot) => Stream.predict? v.header (v.turns.map Review.Exchange.data) [0,0]
+  let some left := predict b | throw (IO.userError "first forecast")
+  let some right := predict c | throw (IO.userError "second forecast")
+  let withGap := [paid, [], recovered]
+  let absent := (Roster.missed [left.entries,[],right.entries] withGap).flatten
+  require "missed pre-ACK cancellation" (
+    absent.map (fun e => (e.frame.owner,e.charge,e.post.epoch)) == [(1,0,1)])
+  let ps := Roster.principals (between first)
+  let gaps := Roster.abandoned extra (between first) ps
+  let bill := (withGap.flatten.map Entry.charge).sum + (absent.map Entry.charge).sum +
+    (gaps.map (fun j => FormLang.Sys.KServiceRecovery.price j.q)).sum
+  require "joint totals including synthetic gap" (ps.length == 3 && gaps.length == 1 && bill == 5 &&
+    bill + Roster.balance endBook ps == Roster.balance extra ps &&
+    Roster.epochs extra ps + withGap.flatten.length + absent.length + gaps.length == Roster.epochs endBook ps)
+  require "unknown or stale gap" ((Roster.run a (between first)).isNone &&
+    (Roster.run extra (between seed)).isNone)
   -- Equal seeds cannot authenticate supplied labels: swapping them swaps the fuel debit.
   let relabel := fun s => ({b with seats := s} : Roster.Boot).apply? a
   require "ambiguous first assignment" ((relabel rotated).any fun d => balances d other first)
   require "wrong second assignment" ((({c with seats := seats} : Roster.Boot).apply? seen).isNone)
   require "duplicate principal" (relabel [(0,42),(1,42)]).isNone
   require "missing slot" (relabel [(0,42)]).isNone
+  require "duplicate slot" (relabel [(0,42),(0,93)]).isNone
+  require "wrong slot order" (relabel [(1,93),(0,42)]).isNone
   require "unknown payer" (relabel [(0,42),(1,94)]).isNone
   require "stale roster" (b.apply? seen).isNone
 
@@ -58,7 +92,7 @@ private def check (x y firstRx firstTx secondRx secondTx : Bytes) : IO Unit := d
     (⟨⟨epoch,fuel⟩,some ⟨123,tokens * Rate.period⟩⟩ : Rate.Snapshot)
   let first := snap 1 7 7
   let last := snap 2 5 6
-  checkRoster x y seed first (snap 1 8 7) last (snap 2 7 6)
+  checkRoster x y firstRx secondRx seed first (snap 1 8 7) last (snap 2 7 6)
   require "first approved balances" ((a.run seed).any (same first) &&
     (b.run seed).any (same (snap 1 8 7)))
   require "reordered A and B" ((replay 42 seed [.boot a,.boot a']).any (same last) &&

@@ -985,6 +985,44 @@ This is not authentication, durable storage or a proof that the host
 supplied the latest checkpoint. The supervisor and protected anchor
 remain trusted.
 
+### Can a restart record tell us who owns a slot?
+
+**No, not in general.** On the first captured boot, principals 42 and 93
+start with identical checkpoints. Interchanging their labels passes the
+same checks but moves the one-unit debit to the other principal. On the
+second boot their checkpoints differ, and retaining the old slot order
+fails. [Roster.ambiguous](../FormLang/Architecture/ServiceResidentRosterAmbiguity.lean)
+proves the general limitation: even given the starting directory, slot,
+turn count, private bytes and a common publication prefix, a deterministic
+choice of principal can be wrong when two checkpoints agree. Conversely,
+[distinct checkpoints](../FormLang/Architecture/ServiceResidentRosterDistinct.lean)
+force a unique assignment for the same header and initial book. This is
+not a way to authenticate either input.
+
+[Boot.apply?](../FormLang/Architecture/ServiceResidentRosterDefs.lean)
+checks all enabled slots together against an externally supplied assignment
+in slot order. A duplicate principal, absent or extra slot, unknown account,
+wrong checkpoint or failed batch review rejects the whole boot. `Roster.run`
+also accepts checked reservations abandoned between boots. It preserves
+accounts outside the history and carries a single directory through each
+[restart boundary](../FormLang/Architecture/ServiceResidentRoster.lean).
+
+[Roster.execute](../FormLang/Architecture/ServiceResidentRosterJoint.lean)
+fixes one complete forecast per checked boot. A cut chooses **one prefix
+per boot for everyone**, not a different history for each account. For a
+[projected publication](../FormLang/Architecture/ServiceResidentRosterPublication.lean)
+the consumed bytes and RAM balance refer to the same checked payer.
+`Joint.conserve` counts each participating principal once across all slot
+changes. Starting fuel equals final fuel plus observed charges, omitted
+forecast charges and debits on abandoned paths. Epoch growth counts the
+same three kinds of work, including zero-fuel cancellations.
+
+The [restart fixture](../scripts/kernel/Restart.lean) checks both accounts
+against the same two UART captures. It separately tests a synthetic
+abandoned debit for a third account not seated in either boot. These are
+development checks of the fixed 64-bit projection. No directory, clock,
+external identity or rollback protection is established by this checker.
+
 ## Cleanup and isolation
 
 [Linked cleanup](../FormLang/Architecture/ServiceResidentScrub.lean) uses
