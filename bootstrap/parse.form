@@ -46,6 +46,8 @@ if ch == 45 goto arrow
 if ch == 61 goto maps
 if ch == 95 goto identifier
 if ch == 64 goto image_token
+if ch < 48 goto invalid
+if ch <= 57 goto decimal
 if ch < 65 goto invalid
 if ch <= 90 goto identifier
 if ch < 97 goto invalid
@@ -163,6 +165,27 @@ type_kw:
 tag = 2
 val = 1
 goto emit_token
+# Decimal Count. Bound each prefix before reading another digit.
+decimal:
+if pc >= 524288 + budget goto invalid
+tmp = val + val
+tmp = tmp + tmp
+tmp = tmp + tmp
+val = tmp + val + val + ch - 48
+if val > 65535 goto invalid
+pc = pc + 1
+ch = [pc]
+if ch < 48 goto number_end
+if ch <= 57 goto decimal
+if ch == 95 goto invalid
+if ch < 65 goto number_end
+if ch <= 90 goto invalid
+if ch < 97 goto number_end
+if ch <= 122 goto invalid
+number_end:
+tag = 13
+goto emit_token
+
 # @image, @source and @payload. Exact spelling with an identifier
 # boundary. The operand identifies which immutable snapshot to fold.
 image_token:
@@ -414,15 +437,22 @@ tok = tok + 3
 domain:
 if [tok] != 40 goto invalid
 if [tok + 3] != 1 goto invalid
-if [tok + 6] != 58 goto invalid
+# Keep the name cursor and first domain action across nested parses.
+[stack + 2000] = tok + 3
+[stack + 3000] = out
 [stack] = 3
 [stack + 2] = [tok + 4]
 [stack + 3] = tag
 stack = stack + 4
-tok = tok + 9
-goto term_start
+tok = tok + 6
+group_names:
+if [tok] == 58 goto body
+if [tok] != 1 goto invalid
+tok = tok + 3
+goto group_names
 
 atom:
+if [tok] == 13 goto count_atom
 if [tok] == 40 goto paren
 if [tok] == 2 goto sort
 if [tok] == 12 goto reflect
@@ -487,6 +517,7 @@ if [tok + 2] == 0 goto returned
 if [tok] == 1 goto another
 if [tok] == 2 goto another
 if [tok] == 12 goto another
+if [tok] == 13 goto another
 if [tok] == 40 goto another
 goto returned
 another:
@@ -514,6 +545,43 @@ tag = [stack + 3]
 stack = stack + 4
 if stack > 10516 goto deep
 if [tok] == 45 goto body
+slot = [stack + 1996] + 3
+if [slot] == 58 goto group_done
+# Replay the preceding domain under one more binder. OPEN and closes
+# track internal depth, so only free local references shift by one.
+[stack + 2000] = slot
+[stack + 2] = [slot + 1]
+[stack + 3] = tag
+[stack] = 5
+start = [stack + 2996]
+[stack + 3000] = out
+base = out - 2
+width = 0
+replay:
+if n >= budget goto invalid
+key = [start]
+val = [start + 1]
+if key == 3 goto deeper
+if key == 4 goto shallower
+if key == 5 goto shallower
+if key != 1 goto replay_write
+if val <= width goto replay_write
+val = val + 1
+goto replay_write
+deeper:
+width = width + 1
+goto replay_write
+shallower:
+width = width - 1
+replay_write:
+[out] = key
+[out + 1] = val
+out = out + 2
+n = n + 1
+start = start + 2
+if start < base goto replay
+goto open
+group_done:
 tok = tok + 3
 if [tok] == 40 goto domain
 if tag == 5 goto lambda_body
@@ -579,6 +647,52 @@ finish:
 [524286] = 0
 [524287] = out - 1048576
 goto halt
+# Closed Church Count: Type1 OPEN (X OPEN X PI) OPEN X OPEN,
+# n copies of f, z, n applications and three lambda closes.
+count_atom:
+val = [tok + 1]
+n = n + 13 + val + val
+if n > budget goto invalid
+[out] = 0
+[out + 1] = 2
+[out + 2] = 3
+[out + 3] = 0
+[out + 4] = 1
+[out + 5] = 1
+[out + 6] = 3
+[out + 7] = 0
+[out + 8] = 1
+[out + 9] = 2
+[out + 10] = 4
+[out + 11] = 0
+[out + 12] = 3
+[out + 13] = 0
+[out + 14] = 1
+[out + 15] = 2
+[out + 16] = 3
+[out + 17] = 0
+out = out + 18
+slot = val
+count_f:
+if slot == 0 goto count_z
+[out] = 1
+[out + 1] = 2
+out = out + 2
+slot = slot - 1
+goto count_f
+count_z:
+[out] = 1
+[out + 1] = 1
+out = out + 2
+ch = 3
+count_apply:
+if val == 0 goto wrap_image
+[out] = 6
+[out + 1] = 0
+out = out + 2
+val = val - 1
+goto count_apply
+
 # Closed right fold, one row per ISA quad or per byte. The seven binders
 # (W I even odd zero row nil), nil and seven closes cost 31 + 3*width
 # actions. Each row costs 2 + 2*width, plus two per significant field bit.
