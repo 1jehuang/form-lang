@@ -447,7 +447,9 @@ class FormKernel(unittest.TestCase):
                             ('StorageProbe', 'STORAGE'),
                             ('ClockProbe', 'CLOCK'),
                             ('ByteLockProbe', 'LOCK'),
-                            ('PacketProbe', 'PACKET')]:
+                            ('PacketProbe', 'PACKET'),
+                            ('LoopProbe', 'LOOP'),
+                            ('MoveProbe', 'MOVE')]:
             with self.subTest(name=name):
                 path = self.artifacts / name
                 native = self.execute(path)
