@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentResumeDelivery
 import FormLang.Architecture.ServiceResidentRepeatClock
 import FormLang.Architecture.ServiceResidentRefillClock
 import FormLang.Architecture.ServiceResidentNotifyClock
@@ -1043,6 +1044,18 @@ private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
   let some join := Answer.run 9 done | throw (IO.userError "reset to answer")
   require "reloaded answer" (join.pc == 0x11e80a && join.cpu.r 6 == 3 &&
     join.cpu.r 8 == 0x42 && join.cpu.r 5 == done.cpu.r 5)
+  -- Synthetic caller sentinel at an unaligned table key, not a guest trace.
+  let old := (base.setM 0x103001 poison).m.mem
+  let drive := Resume.drive base false (fun _ => 0) (fun _ => 0) (fun _ => none)
+  let some (.answer c entry) := drive 1 (.reset ⟨7,23,[0xaa]⟩ old pending)
+    | throw (IO.userError "resume reset exit")
+  require "resume raw caller" (entry.pc == 0x11ea01 && done.cpu.m.mem 0x103001 != poison &&
+    entry.cpu.m.mem 0x103001 == poison && entry.cpu.m.mem 0x103008 == done.cpu.m.mem 0x103001 &&
+    entry.cpu.m.mem (data+2040) == 0)
+  let some (.answer io next) := drive 9 (.answer c entry)
+    | throw (IO.userError "resume reset response")
+  require "resume reset answer" (next.pc == join.pc && next.cpu.r 6 == 3 && next.cpu.r 8 == 0x42 &&
+    next.cpu.m.mem 0x103001 == poison && io.reads == 7 && io.rx == 23 && io.sent == [0xaa])
   -- Fault injections at scan entry only, not claimed reachable from the guest.
   for i in [0, 127, 255] do
     let dirty := {scan with cpu := scan.cpu.setM (data+8*i) (2^63)}
@@ -1310,6 +1323,68 @@ private def checkRepeat (y v : Enroll.S) : IO Unit := do
 
 #print axioms checkRepeat
 
+open ServicePilotWirePoll (Status) in
+private def checkResume (origin : FormLang.Backend.X64.XSt) (v : Enroll.S)
+    (drive : Nat → Resume.Phase → Option Resume.Phase) : IO Unit := do
+  let same := fun (c : Repeat.Channels) => c.reads == v.reads && c.rx == v.rx && c.sent == v.sent
+  let put := ServiceResidentPacked.store
+  let corrupt := fun (s : Gate.S) => {s with cpu := put s.cpu s.pc 0xff}
+  let p := ServiceResidentPacked.base 15
+  let serial := v.base.m.mem 0x11b400
+  let some (.answer c a) := drive (280+15+2) (Resume.latch (Repeat.enter v))
+    | throw (IO.userError "resume short")
+  require "resume reject" (same c && a.pc == 0x11e80a && a.cpu.r 5 == 15 &&
+    a.cpu.r 6 == 0 && a.cpu.r 8 == 0 && a.cpu.m.mem 0x11b400 == serial &&
+    (drive 1 (.answer c (corrupt a))).isNone)
+  let some (.answer d b) := drive 680 (.answer c a) | throw (IO.userError "resume scrub")
+  require "resume before publish" (same d && b.cpu.m.mem 0x11b400 == serial &&
+    (drive 1 (.answer d (corrupt b))).isNone)
+  let some (.answer e z) := drive 1 (.answer d b) | throw (IO.userError "resume publish")
+  let byte := Prime.image z.cpu.m.mem
+  require "resume published" (same e && z.pc == 0x11e848 && z.cpu.m.mem 0x11b400 == serial+1 &&
+    (drive 1 (.answer e z)).isNone && z.cpu.m.mem 0x600400 == 1 && z.cpu.m.mem 0x6005e0 == 0 &&
+    [p-1,p+271,0x11c100,0x11c101,0x11c102].all fun i => byte i == Prime.image v.base.m.mem i)
+  for i in [:271] do
+    require "resume owner clear" (byte (p+i) == 0)
+  let ticket := Answer.ticket z.cpu
+  let ready : Status := fun i => if i < e.reads then 0x22 else 0x21
+  let ack : Status := fun i => if i < e.rx then 0xff else ticket[i-e.rx]?.getD 0xff
+  let wire := fun st => Resume.wire origin false st ack (fun _ => none)
+  require "resume not published" ((wire ready 0 (.answer d b)).isNone)
+  let some (.ack accepted) := wire ready 773 (.answer e z)
+    | throw (IO.userError "resume ACK")
+  require "resume reply" (ticket.length == 17 && accepted.reads == e.reads+52 &&
+    accepted.rx == e.rx+17 && accepted.sent == e.sent ++ Answer.record z.cpu &&
+    (accepted.pc == 0x11eb05 || accepted.pc == 0x11e541))
+  let some (.fault reads rx sent g) := wire (fun _ => 0x22) 8 (.answer e z)
+    | throw (IO.userError "resume line error")
+  require "resume TX fault" (g.pc == 0x11e77c && reads == e.reads+1 && rx == e.rx && sent == e.sent)
+  -- Synthetic ticket, three-byte body and credit before the same scan. Stop at guest entry.
+  let frame : List UInt8 := [15,0,7,0,0,0,0,0,0,0,0,0xe5,3,0,0xff,0x82,5]
+  let mut x := (v.base.setM 0x11b8f0 7).setM 0x11b8f8 17
+  for i in [:frame.length] do
+    x := put x (p+1+i) frame[i]!
+  let enter := fun base => Resume.latch (Repeat.enter {v with base})
+  let some (.answer h cancel) := drive (280+27+80) (enter (put x (p+11) 1))
+    | throw (IO.userError "resume cancel")
+  require "resume cancelled" (same h && cancel.pc == 0x11e80a && cancel.cpu.r 6 == 1 &&
+    cancel.cpu.m.mem 0x11b8f0 == 8 && cancel.cpu.m.mem 0x11b8f8 == 17)
+  let some (.stage f call) := drive (280+27+83+27) (enter x)
+    | throw (IO.userError "resume paid")
+  require "resume CALL" (same f && call.pc == 0x11e70e && (drive 1 (.stage f (corrupt call))).isNone)
+  let some (.stage g t) := drive 1 (.stage f call) | throw (IO.userError "resume guest")
+  let y := t.cpu
+  require "resume guest entry" (same g && t.pc == 0x10040f && (drive 1 (.stage g t)).isNone &&
+    y.r 4 == 0x11af88 && y.m.mem 0x11af88 == 0x11e713 && y.r 7 == 0xe5 &&
+    y.r 6 == 0x11b900/8 && y.r 1 == 3 && y.r 2 == 3 && y.m.mem 0x11afa8 == 0x11b900/8 &&
+    y.m.mem 0x11afb0 == x.m.mem 0x11afb0 % 2^56 && y.m.mem 0x11afb8 == 0 &&
+    y.m.mem 0x11b8f0 == 8 && y.m.mem 0x11b8f8 == 14 && y.m.mem 0x11b400 == serial &&
+    y.m.mem 0x11c100 == x.m.mem 0x11c100)
+  for i in [:3] do
+    require "resume staged payload" (y.m.mem (0x11b900+8*i) == payload i)
+
+#print axioms checkResume
+
 -- Synthetic linked frame only. Row 15 still has the dirty fixture sentinel.
 open ServicePilotWirePoll (Status) in
 private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (prior : List UInt8) : IO Unit := do
@@ -1355,6 +1430,7 @@ private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (pr
       u.di == 16 && u.si == 64 && u.base.r 14 == 0 && u.bp == 0x8001 &&
       byte u last == 1 && byte u (last+1) == 1 && byte u (last+2) == 0 &&
       byte u (last+3) == 0x73 && u.base.m.mem flag == 1 && (run 1 (.read (.active u))).isNone)
+    checkResume v u (Resume.drive v false st d (fun _ => none))
     checkRepeat y u
     checkJoined call u (Repeat.drive v false st d (fun _ => none))
   -- Error polling the high length byte of row 15, after publishing row 0.

@@ -926,6 +926,40 @@ subsequent guest runs or replies on the joined clock. The proof is about
 the fixed 64-bit projection, not C reachability, hardware timing or
 physical cache isolation.
 
+### Publishing after the refill
+
+[Resume.atIndex](../FormLang/Architecture/ServiceResidentResume.lean) uses
+the boot and intake that produced the original dispatch. At a round-ending
+reply it classifies every subsequent tape: early return and wipe, a new
+reply attempt, or an unbounded or blocked first-mask wait. The new attempt
+requires exactly the same successful refill and available sequence number
+as the decision above. It does **not** require a successful ACK or enough
+sequence numbers to finish the new batch.
+
+[Controller execution](../FormLang/Architecture/ServiceResidentResumeDelivery.lean)
+continues from the selected CPU. A refusal or cancellation goes straight
+to the 681-step writer. A paid call stops at guest entry. Only a matching
+[invocation and return](../FormLang/Architecture/ServiceResidentResumeJump.lean)
+connect it to the second segment. This uses the projected guest charge
+`steps + 3`, the reset entry view and the caller's raw table view after
+4126 reset steps. The guest is not a single controller tick. The proof
+checks the [first segment](../FormLang/Architecture/ServiceResidentResumePrefix.lean),
+[return segment](../FormLang/Architecture/ServiceResidentResumeObserve.lean) and
+[wire prefixes](../FormLang/Architecture/ServiceResidentResumeWireCut.lean)
+separately, including word-by-word clearing and preservation of other accounts.
+
+From the refill CALL target through [publication](../FormLang/Architecture/ServiceResidentResumePrice.lean)
+the reference cost is 754–30913. A bypass costs at most 1086 and a paid
+call at least 4994. Including the [wire attempt](../FormLang/Architecture/ServiceResidentResumeAccount.lean)
+it is 1527–416051825, at most 416031297 on a good ACK. These bounds exclude
+the preceding mask wait and intake. A [good ACK](../FormLang/Architecture/ServiceResidentResumeAck.lean)
+requires the actual reply and ACK polls and matching bytes at the retained
+cursor. It preserves the timer credit, settled accounts and pending tail.
+Otherwise [failure OUT](../FormLang/Architecture/ServiceResidentResumeOutcome.lean)
+follows cleanup. The tests use synthetic guest-entry and return inputs;
+neither they nor these projected costs establish C reachability, physical
+memory isolation or a deadline in seconds.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
