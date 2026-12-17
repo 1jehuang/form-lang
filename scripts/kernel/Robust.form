@@ -1,0 +1,123 @@
+import Frame
+
+system
+# IF clear on one CPU: no competing user store between comparison and update.
+proc robustDeath t node delta pending
+local word v owner waiters group ok magnitude
+if delta >= 0x8000000000000000 goto negative
+word = node + delta
+if word < node goto done
+goto check
+negative:
+magnitude = 0 -% delta
+if magnitude > node goto done
+word = node - magnitude
+check:
+v = word & 3
+if v != 0 goto done
+ok = call userOk word 4 0
+if ok == 0 goto done
+v = load32 word
+owner = v & 0x3fffffff
+# An unlock may have cleared ownership but not yet woken its waiter.
+if pending == 0 goto owned
+if owner == 0 goto wake
+owned:
+ok = load64 t 8
+if owner != ok goto done
+ok = call userOk word 4 1
+if ok == 0 goto done
+waiters = v & 0x80000000
+v = waiters | 0x40000000
+store32 word v
+if waiters == 0 goto done
+wake:
+group = load64 t 16
+call futexWake group word 1 0xffffffff
+done:
+return 0
+end
+
+proc robustExit
+local tls head link delta pending deferred t left node pi ok
+tls = addr tlsState
+head = load64 tls 8
+store64 tls 0 8
+if head == 0 goto done
+ok = call userOk head 24 0
+if ok == 0 goto done
+link = load64 head
+delta = load64 head 8
+pending = load64 head 16
+deferred = pending & 0xfffffffffffffffe
+t = call taskSelf
+left = 2048
+walk:
+if left == 0 goto finish
+left = left - 1
+node = link & 0xfffffffffffffffe
+if node == head goto finish
+ok = call userOk node 8 0
+if ok == 0 goto finish
+# Snapshot next before a malicious offset can overwrite the link.
+pi = link & 1
+link = load64 node
+if pi != 0 goto walk
+if node == deferred goto walk
+call robustDeath t node delta 0
+goto walk
+finish:
+if pending != deferred goto done
+if pending == 0 goto done
+if pending == head goto done
+ok = call userOk pending 8 0
+if ok == 0 goto done
+call robustDeath t pending delta 1
+done:
+return 0
+end
+
+proc robustGet frame
+local tid self group i t v tls head out len
+tid = load32 frame Frame_rdi
+self = call taskSelf
+if tid == 0 goto current
+v = load64 self 8
+if tid == v goto current
+group = load64 self 16
+i = 0
+scan:
+if i >= 64 goto missing
+t = call taskAt i
+i = i + 1
+if t == 0 goto missing
+v = load64 t
+if v == 0 goto scan
+if v == 4 goto scan
+if v == 5 goto scan
+v = load64 t 8
+if v != tid goto scan
+v = load64 t 16
+if v != group goto denied
+head = load64 t 136
+goto output
+current:
+tls = addr tlsState
+head = load64 tls 8
+output:
+len = load64 frame Frame_rdx
+out = load64 frame Frame_rsi
+v = call userOk len 8 1
+if v == 0 goto fault
+store64 len 24
+v = call userOk out 8 1
+if v == 0 goto fault
+store64 out head
+return 0
+missing:
+return 0xfffffffffffffffd
+denied:
+return 0xffffffffffffffff
+fault:
+return 0xfffffffffffffff2
+end
