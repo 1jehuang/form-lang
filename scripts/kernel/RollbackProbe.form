@@ -1,0 +1,119 @@
+system
+# Private writable, executable cwd. Never unlink a preexisting file.
+string target ".form-rollback-73af"
+string missing "/nonexistent"
+string passed "FORM ROLLBACK PASS"
+space state 64
+const DATA 0x4847464544434241
+const USR1 512
+const MAXFD 0x7fffffff
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+# state: canary, requested mask, observed mask, argv[2], empty env, read buffer.
+proc attempt path fd errno
+local p argv env mask buf r expected
+p = addr state
+argv = p + 24
+env = p + 40
+mask = p + 16
+buf = p + 48
+store64 argv path
+store64 mask 0
+store64 buf 0
+expected = 0 -% errno
+r = call raw 59 path argv env 0
+if r != expected goto fail
+r = load64 p
+if r != 0x1234abcd goto fail
+r = call raw 14 2 0 mask 8
+if r != 0 goto fail
+r = load64 mask
+if r != USR1 goto fail
+# F_GETFD must still report FD_CLOEXEC. Read at the inherited offset.
+r = call raw 72 fd 1 0 0
+if r != 1 goto fail
+r = call raw 0 fd buf 9 0
+if r != 8 goto fail
+r = load64 buf
+if r != DATA goto fail
+r = call raw 8 fd 0 0 0
+return r
+fail:
+return 1
+end
+
+proc exercise path writer
+local p mask r src fd absent
+p = addr state
+store64 p 0x1234abcd
+store64 p DATA 48
+mask = p + 8
+store64 mask USR1
+r = call raw 14 2 mask 0 8
+if r != 0 goto fail
+r = p + 48
+r = call raw 1 writer r 8 0
+if r != 8 goto fail
+# Close all writable handles before execve to avoid ETXTBSY.
+r = call raw 3 writer 0 0 0
+if r != 0 goto fail
+src = call raw 2 path 0 0 0
+if src > MAXFD goto fail
+# Reserve a descriptor we own before redirecting it with dup3.
+fd = call raw 32 src 0 0 0
+if fd > MAXFD goto fail
+r = call raw 292 src fd 0x80000 0
+if r != fd goto fail
+r = call raw 3 src 0 0 0
+if r != 0 goto fail
+absent = addr missing
+r = call attempt absent fd 2
+if r != 0 goto fail
+r = call attempt path fd 8
+if r != 0 goto fail
+r = call raw 3 fd 0 0 0
+return r
+fail:
+return 1
+end
+
+proc probe
+local path fd result r msg p
+path = addr target
+fd = call raw 2 path 193 448 0
+if fd > MAXFD goto fail
+result = call exercise path fd
+r = call raw 87 path 0 0 0
+if r != 0 goto fail
+if result != 0 goto fail
+msg = addr passed
+p = addr state
+r = load64 msg
+store64 p r
+r = load64 msg 8
+store64 p r 8
+r = load16 msg 16
+store16 p r 16
+store8 p 10 18
+r = call raw 1 1 p 19 0
+if r != 19 goto fail
+return 0
+fail:
+return 1
+end
