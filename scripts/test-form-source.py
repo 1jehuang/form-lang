@@ -393,6 +393,15 @@ theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k
     assert asm == native(access + layout + offsets, '--assembly')
     assert b'movq 8(%rax),%rax\n' in asm and b'movw %cx,16(%rax)\n' in asm, asm
 
+    # Privileged assembly can use the exact same checked offsets, without
+    # mirroring numbers in .set directives or trusting symbol resolution.
+    raw = 'import Packet\nsystem\nconst Hex 0xAF\nmachine mov @{Packet_tail}-@{Packet_data}(%rsp),%rax\n'
+    text = native(raw + 'machine mov $@{Hex},%rdx\n', '--assembly')
+    assert text == b'mov 16-8(%rsp),%rax\nmov $0xAF,%rdx\n', text
+    for name in ('@{Packet_unknown}', '@{packet_tail}', '@{1}', '@{}', '@{Packet_size'):
+        native(raw.replace('@{Packet_tail}', name), '--assembly',
+               error='invalid or excessive x86-64 assembly expansion')
+
     def flow(body, error=None):
         native('system\nproc path x\nlocal z\n' + body + 'return z\nend\n',
                '--assembly', error=error)
