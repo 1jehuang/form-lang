@@ -1,0 +1,203 @@
+system
+# x86-64 compatibility identity. Release describes the ABI, not provenance.
+string platformSys "Linux"
+string platformNode "form-kernel"
+string platformRelease "6.1.0-form"
+string platformVersion "Form Kernel"
+string platformArch "x86_64"
+string platformDomain "(none)"
+
+proc platformUname out
+local ok src dst err
+ok = call userOk out 390 1
+if ok == 0 goto fault
+call kZero out 390
+src = addr platformSys
+call kCopy out src 5
+dst = out + 65
+src = addr platformNode
+call kCopy dst src 11
+dst = out + 130
+src = addr platformRelease
+call kCopy dst src 10
+dst = out + 195
+src = addr platformVersion
+call kCopy dst src 11
+dst = out + 260
+src = addr platformArch
+call kCopy dst src 6
+dst = out + 325
+src = addr platformDomain
+call kCopy dst src 6
+return 0
+fault:
+err = 0 -% 14
+return err
+end
+
+proc platformCall frame
+local nr a b c d ok err id value ticks seconds fraction flags
+nr = load64 frame 112
+a = load64 frame 72
+b = load64 frame 80
+c = load64 frame 88
+d = load64 frame 40
+id = a & 0xffffffff
+if nr == 63 goto uname
+if nr == 96 goto unsupported
+if nr == 97 goto getlimit
+if nr == 98 goto usage
+if nr == 99 goto info
+if nr == 100 goto times
+if nr == 201 goto unsupported
+if nr == 204 goto affinity
+if nr == 228 goto clock
+if nr == 229 goto clock
+if nr == 302 goto prlimit
+if nr == 309 goto cpu
+if nr == 318 goto random
+err = 0 -% 38
+return err
+uname:
+value = call platformUname a
+return value
+getlimit:
+d = b
+if d == 0 goto fault
+goto limit
+prlimit:
+if id > 1 goto missing
+id = b & 0xffffffff
+if c == 0 goto limit
+ok = call userOk c 16 0
+if ok == 0 goto fault
+if id >= 16 goto invalid
+# No mutable limit state shared with the enforcing subsystems.
+goto unsupported
+limit:
+if id >= 16 goto invalid
+value = 8388608
+if id == 3 goto copylimit
+value = 1024
+if id != 7 goto unsupported
+copylimit:
+if d == 0 goto success
+ok = call userOk d 16 1
+if ok == 0 goto fault
+store64 d value
+store64 d value 8
+return 0
+usage:
+# No task accounting yet. Do not charge boot or idle ticks as process time.
+if id == 0 goto unsupported
+if id == 1 goto unsupported
+if id == 0xffffffff goto unsupported
+goto invalid
+times:
+if a != 0 goto unsupported
+ticks = call kTicks
+return ticks
+info:
+ok = call userOk a 112 1
+if ok == 0 goto fault
+# No load-average sampler. Untracked and absent fields remain zero.
+call kZero a 112
+ticks = call kTicks
+seconds = ticks / 100
+store64 a seconds
+value = call kMemory
+store64 a value 32
+value = call kAvailable
+store64 a value 40
+store16 a 1 80
+store32 a 1 104
+return 0
+affinity:
+if id > 1 goto missing
+b = b & 0xffffffff
+if b < 8 goto invalid
+value = b & 7
+if value != 0 goto invalid
+ok = call userOk c 8 1
+if ok == 0 goto fault
+store64 c 1
+return 8
+clock:
+# Monotonic, raw, coarse monotonic and boottime coincide without
+# clock discipline or suspend. No epoch, CPU clocks or alarm clocks.
+if id == 1 goto monotonic
+if id == 4 goto monotonic
+if id == 6 goto monotonic
+if id == 7 goto monotonic
+if id <= 9 goto unsupported
+if id == 11 goto unsupported
+goto invalid
+monotonic:
+if nr == 228 goto sample
+if b == 0 goto success
+ticks = 1
+goto stamp
+sample:
+ticks = call kTicks
+stamp:
+ok = call userOk b 16 1
+if ok == 0 goto fault
+seconds = ticks / 100
+fraction = ticks % 100
+fraction = fraction * 10000000
+store64 b seconds
+store64 b fraction 8
+return 0
+cpu:
+# Third argument is obsolete in the Linux ABI. Both outputs optional.
+if a == 0 goto nodecheck
+ok = call userOk a 4 1
+if ok == 0 goto fault
+nodecheck:
+if b == 0 goto cpucopy
+ok = call userOk b 4 1
+if ok == 0 goto fault
+cpucopy:
+if a == 0 goto nodecopy
+store32 a 0
+nodecopy:
+if b == 0 goto success
+store32 b 0
+return 0
+random:
+flags = c & 0xffffffff
+if flags >= 6 goto invalid
+if b == 0 goto success
+# Bound interrupt-disabled work via a permitted short read. All valid
+# modes use the same nonblocking entropy source, never a weak fallback.
+if b <= 256 goto generate
+b = 256
+generate:
+ok = call userOk a b 1
+if ok == 0 goto fault
+ok = call getEntropy a b
+if ok == 1 goto generated
+value = flags & 1
+if value == 1 goto again
+err = 0 -% 5
+return err
+generated:
+return b
+again:
+err = 0 -% 11
+return err
+missing:
+err = 0 -% 3
+return err
+unsupported:
+err = 0 -% 95
+return err
+fault:
+err = 0 -% 14
+return err
+invalid:
+err = 0 -% 22
+return err
+success:
+return 0
+end
