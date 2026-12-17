@@ -15,14 +15,14 @@ open ProofJobs ProofSource SelfHost SelfHost.Stage1
 variable {trie : TrieAPI} {prior : List Decl} {n xs ys : Cells} {p : Logic} {gs : List Cells}
   {s t u : St}
 
-private def initialized (s : St) : St :=
+def initialized (s : St) : St :=
   let a := setReg (setReg s R.uses 0) R.cut (s.regs R.split - s.regs R.target)
   setReg (store a 5005 (s.regs R.out)) R.p (s.regs R.proof)
 
-private theorem start_run (s : St) : Run B.uses_start s B.proof_space (initialized s) :=
+theorem start_run (s : St) : Run B.uses_start s B.proof_space (initialized s) :=
   .assign (.assign (.store (.assign (.label .refl))))
 
-private theorem scratch (s : St) : Wrote s (initialized s) 5005 [s.regs R.out] := Wrote.one rfl
+theorem scratch (s : St) : Wrote s (initialized s) 5005 [s.regs R.out] := Wrote.one rfl
 
 private theorem scratch_table (s : St) : TableFrame s (initialized s) :=
   (scratch s).table rfl (by decide) (by simp)
@@ -45,7 +45,7 @@ private theorem lookup (marked : trie.Marked prior n (s.regs R.name) s)
   exact scan mark cmd deps words limit (by rw [cut]; exact fit.2)
     (by change 0 + gs.length < 8192; simpa using fit.1) lo room
 
-private theorem at_goal (src : LogicSlice p s) (limit : s.regs R.stop ≤ 9286433)
+theorem at_goal (src : LogicSlice p s) (limit : s.regs R.stop ≤ 9286433)
     (h : Scanned gs p.tactics (initialized s) t) (hi : t.regs R.out ≤ 2097152) : AtGoal p gs t := by
   have target : t.regs R.target = s.regs R.target := h.emit.fixed.target
   have split : t.regs R.split = s.regs R.split := h.emit.fixed.split

@@ -9,14 +9,14 @@ open ProofJobs ProofSource SelfHost SelfHost.Stage1
 variable {trie : TrieAPI} {prior : List Decl} {n dep g rest xs tactics : Cells} {node : Nat}
   {gs parts ns : List Cells} {s t u : St}
 
-private structure Consumed (g rest : Cells) (s t : St) : Prop where
+structure Consumed (g rest : Cells) (s t : St) : Prop where
   run : Run B.proof_space s B.proof_space t
   emit : Emit s t (premise g)
   cut : t.regs R.cut = s.regs R.cut + g.length
   uses : t.regs R.uses = s.regs R.uses + 1
   slice : Slice t R.p rest
 
-private theorem consume (marked : trie.Marked prior n node s) (start : Ready s u xs)
+theorem consume (marked : trie.Marked prior n node s) (start : Ready s u xs)
     (earlier : Earlier prior dep g) (parsed : readName xs 59 = some (dep,rest))
     (limit : s.regs R.stop ≤ 9286433) (size : s.regs R.cut + g.length ≤ 131072)
     (count : s.regs R.uses + 1 < 8192) (lo : 1048576 ≤ s.regs R.out)
@@ -51,6 +51,12 @@ structure Scanned (gs : List Cells) (tactics : Cells) (s t : St) : Prop where
   slice : Slice t R.proof tactics
   nonempty : tactics ≠ []
 
+theorem Scanned.cons (done : Scanned gs tactics u t) (one : Consumed g rest s u) :
+    Scanned (g :: gs) tactics s t := by
+  refine ⟨one.run.trans done.run,?_,?_,done.slice,done.nonempty⟩
+  · rw [List.flatMap_cons]; exact one.emit.append done.emit
+  · rw [done.uses,one.uses,List.length_cons]; omega
+
 theorem scan (marked : trie.Marked prior n node s) (cmd : Uses parts ns tactics)
     (deps : Dependencies prior ns gs) (src : Slice s R.p (join parts))
     (limit : s.regs R.stop ≤ 9286433) (size : s.regs R.cut + (gs.map List.length).sum ≤ 131072)
@@ -78,8 +84,6 @@ theorem scan (marked : trie.Marked prior n node s) (cmd : Uses parts ns tactics)
       have mark := trie.marked_frame marked (one.emit.table lo (by omega))
       obtain ⟨t,done⟩ := ih mark more one.slice (by rwa [one.emit.fixed.stop])
         (by rw [one.cut]; omega) (by rw [one.uses]; omega) (by omega) (by omega)
-      refine ⟨t,one.run.trans done.run,?_,?_,done.slice,done.nonempty⟩
-      · rw [List.flatMap_cons]; exact one.emit.append done.emit
-      · rw [done.uses,one.uses,List.length_cons]; omega
+      exact ⟨t,done.cons one⟩
 
 end FormLang.Stage2.ModuleGuest.Expansion
