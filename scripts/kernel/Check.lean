@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentRenewClock
 import FormLang.Architecture.ServiceResidentNotifyClock
 import FormLang.Architecture.ServiceResidentAdvanceClock
 import FormLang.Architecture.ServiceResidentRefusalRun
@@ -1192,11 +1193,44 @@ private def checkAdvance (z : Echo.S) (start : Advance.State)
 
 #print axioms checkAdvance
 
+-- Synthetic fixed 64-bit projection. Continue the live reader without resetting its frame.
+open ServicePilotWirePoll (Status) in
+private def checkRenew (v : FormLang.Backend.X64.XSt) (ready data : Status) (t : Enroll.S) : IO Unit := do
+  let bytes := fun (mask i : Nat) => if i == 40 then mask.toUInt8 else
+    if i == 41 then (mask/256).toUInt8 else data i
+  let run := fun st mask => Renew.drive v false st (bytes mask) (fun _ => none)
+  let start := Notify.post (.active t)
+  let count := v.m.mem 0x11b400
+  let some (.shared (.wire (.post (.active pre)))) := run ready 0 216 start
+    | throw (IO.userError "renew DONE")
+  require "renew before RET" (count != 0 && pre.pc == 0x11e47a && pre.sp == 0x11b018)
+  let finish := fun st mask n s reads rx ax out => do
+    let some (.shared (.wire (.post (.scrub r w)))) := run st mask n s
+      | throw (IO.userError "renew RET")
+    require "renew result" (r.pc == 0x1003da && w.pc == r.pc && r.sp == 0x11b020 &&
+      r.ax == ax && r.reads == reads && r.rx == rx && r.sent == t.sent ++ out &&
+      r.base.m.mem 0x11b400 == count)
+  finish ready 0 1 (Notify.post (.active pre)) 85 42 1 (FormLang.Sys.KResident.done count)
+  finish ready 2 45 start 73 42 0 []
+  finish (fun i => if i == 72 then 0x23 else ready i) 0 29 start 73 41 0 []
+  let quiet := run (fun i => if i == 71 then 0x20 else ready i) 0
+  require "renew missing IRQ" ((quiet 11 start).isSome && (quiet 12 start).isNone)
+  let bad := {t with base := ServiceResidentPacked.store t.base t.pc 0xff}
+  require "renew fetch" (run ready 0 1 (Notify.post (.active bad))).isNone
+  let some (.shared (.wire (.post (.active u)))) := run ready 0x8000 36 start
+    | throw (IO.userError "renew selection")
+  let some z := Submit.run ready (bytes 0x8000) (3+15*7) u | throw (IO.userError "renew search")
+  require "renew row 15" (u.pc == 0x11e4c0 && u.bp == 0x8000 && z.pc == 0x11e4ce &&
+    z.r9 == 15 && z.reads == 73 && z.rx == 42 && z.sent == t.sent)
+
+#print axioms checkRenew
+
 -- Synthetic caller frame, fixed 64-bit sequential projection only. No reachability claim.
 open ServicePilotWirePoll (Status) in
 private def checkRefusal (v : FormLang.Backend.X64.XSt) (prior reply : List UInt8) : IO Unit := do
   let v := (v.set 14 0).setM 0x11b018 0x1003da
   let owner := v.r 5
+  let v := if owner == 0 then v.set 15 0x8001 else v
   let mut v := (v.setM 0x6001e0 (64+4*owner)).setM 0x11af98 0xabcdef12ffffffff
   for i in [0:16] do
     v := v.setM (0x600218+32*i) (64+4*((i+1)%16))
@@ -1217,11 +1251,13 @@ private def checkRefusal (v : FormLang.Backend.X64.XSt) (prior reply : List UInt
   let cycle := fun st => Notify.drive v false st data (fun _ => none)
   let beginAt := Notify.beginAt v 7 23 prior
   if owner == 0 then
-    let some (.send b) := cycle ready 1059 beginAt | throw (IO.userError "NEXT handoff")
+    let renew := Renew.drive v false ready data (fun _ => none)
+    let some (.send b) := renew 1059 beginAt | throw (IO.userError "NEXT handoff")
     require "NEXT cursor" (b.pc == 0x11eb26 && b.reads == 59 && b.rx == 40 && b.sent == prior ++ reply)
-    let some (.send t) := cycle ready 173 (.send b) | throw (IO.userError "NEXT joined")
+    let some (.shared (.wire (.post (.active t)))) := renew 173 (.send b) | throw (IO.userError "NEXT joined")
     require "NEXT reader" (t.pc == 0x11e428 && t.reads == 71 && t.rx == b.rx &&
       t.sent == b.sent ++ Notify.payload (v.m.mem 0x11b400) && (cycle ready 1 (.send t)).isNone)
+    checkRenew v ready data t
     for i in [0,11] do
       let fail : Status := fun q => if q == 59+i then 0x23 else ready q
       let steps := 8 + 14*i + (if i < 4 then 0 else 1)
