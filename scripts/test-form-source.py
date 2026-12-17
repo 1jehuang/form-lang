@@ -101,6 +101,53 @@ def main(tmp):
         ':= fun (A : Type) (B : A -> Type) (f : forall (a : A), B a) (x : A) (y : A) => f x',
     ):
         check(equality + '\n' + bad, 'declaration bad failed type checking')
+    rules = """def State : Type := Prop
+structure Lease (P : Prop) (Q : Prop) : Prop where
+  access : P; paid : Q
+inductive Reach : State -> Prop where
+  | pure (P : State) (x : P) : Reach P
+  | bind (P : State) (x : Reach P) : Reach P
+theorem again (P Q : Prop) (h : Lease P Q) : Reach Q :=
+  have r : Reach Q := Reach_pure Q (Lease_paid P Q h); Reach_bind Q r
+"""
+    # Fold Reach with the identity motive, using the induction hypothesis at bind.
+    proof = """import Rules
+theorem sound (P : State) (r : Reach P) : P :=
+  let step : forall (X : State), X -> X := fun (X : State) (x : X) => x;
+  r (fun (X : State) => X) step step
+theorem paid (P Q : Prop) (h : Lease P Q) : Q := sound Q (again P Q h)
+def first : forall (A : Type) (x y : A), A := fun (A : Type) (x y : A) => x
+"""
+    (tmp/'Rules.form').write_text(rules)
+    check(proof, imported=9)  # State, four Lease declarations, three Reach declarations, again
+    check(proof.replace('step step', 'step'), 'sound failed type checking')
+    check(proof.replace('step step', 'step step; step'), 'invalid term syntax')
+    check('import Rules junk', 'expected import NAME')
+    for old, new, error in (
+        ('Lease_paid', 'Lease_access', 'again failed type checking'),
+        ('; Reach_bind Q r', '; Reach_bind Q r; r', 'invalid term syntax'),
+        ('(x : Reach P)', '(x : Reach P -> P)', 'invalid or excessive indexed proposition'),
+        (': Reach P\ntheorem', ': Reach P |\ntheorem', 'invalid or excessive indexed proposition'),
+        ('paid : Q', 'paid : Q;', 'invalid or excessive structure'),
+        ('paid : Q', '; '.join(f'f{i} : Q' for i in range(16)), 'invalid or excessive structure'),
+    ):
+        assert rules.count(old) == 1
+        (tmp/'Rules.form').write_text(rules.replace(old, new))
+        check(proof, error)
+
+    # Substitution under a grouped binder must retain the outer x.
+    check('import Equality\ntheorem bad (A : Type) (x y : A) : Eq A ((fun (u v : A) => u) x y) y := '
+          'let f : A -> A -> A := fun (u v : A) => u; refl A (f x y)',
+          'bad failed type checking')
+    count = 'def Count : Type2 := forall (X : Type1), (X -> X) -> X -> X\ndef n : Count := '
+    twice = ('\ndef iter (A : Type) (f : (A -> A) -> (A -> A)) : '
+             'n Type (fun (B : Type) => B -> B) A := f')
+    check(count + '2' + twice)
+    check(count + '1' + twice, 'iter failed type checking')
+    check(count + '65536', 'invalid term syntax')
+    check(count + '2x', 'invalid term syntax')
+    print('PASS: imported indexed folds, records, grouped binders, local proofs and Count')
+
     named = 'registers x y result\nresult = x + y\n'
     combined = named + 'theorem add : out2 = in0 + in1 by affine\n' + equality
     assert run(combined) == run('P 2 0 1')
