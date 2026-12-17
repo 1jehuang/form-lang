@@ -1,0 +1,124 @@
+system
+const StackTop 0x7ffffff00000
+const StackBytes 8388608
+const StackTextBytes 131072
+string stackPlatform "x86_64"
+
+# Append one vector into the checked writable stack window. Return the
+# next free string byte or zero. The shared limit includes every NUL.
+proc stackVector vec count slot text limit
+local src ch
+nextItem:
+if count == 0 goto done
+src = load64 vec
+store64 slot text
+nextByte:
+if text >= limit goto failed
+ch = load8 src
+store8 text ch
+text = text + 1
+src = src + 1
+if ch != 0 goto nextByte
+vec = vec + 8
+slot = slot + 8
+count = count - 1
+goto nextItem
+done:
+store64 slot 0
+return text
+failed:
+return 0
+end
+
+proc buildStack ctx argv argc env envc
+local bottom guard ok randomPtr platformPtr platformSrc firstText
+local size sp slot cursor aux phdr phnum entry bias
+if argc == 0 goto failed
+if argc > 1024 goto failed
+if envc > 1024 goto failed
+bottom = StackTop - StackBytes
+guard = bottom - 4096
+ok = call vmUsed guard 4096
+if ok != 0 goto failed
+ok = call vmMap bottom StackBytes 3 0
+if ok != 1 goto failed
+
+# Above the vectors reserve a fixed string arena and 32 bytes for
+# platform and entropy. Below it: argc, two NULLs and 16 aux pairs.
+randomPtr = StackTop - 16
+platformPtr = randomPtr - 16
+firstText = platformPtr - StackTextBytes
+size = argc + envc
+size = size + 35
+size = size * 8
+sp = firstText - size
+sp = sp & 0xfffffffffffffff0
+if sp < bottom goto release
+size = StackTop - sp
+ok = call userOk sp size 1
+if ok != 1 goto release
+store64 sp argc
+slot = sp + 8
+cursor = call stackVector argv argc slot firstText platformPtr
+if cursor == 0 goto release
+size = argc * 8
+slot = slot + size
+slot = slot + 8
+cursor = call stackVector env envc slot cursor platformPtr
+if cursor == 0 goto release
+platformSrc = addr stackPlatform
+call kCopy platformPtr platformSrc 7
+ok = call getEntropy randomPtr 16
+if ok != 1 goto release
+
+size = envc * 8
+aux = slot + size
+aux = aux + 8
+phdr = load64 ctx 8
+phnum = load64 ctx 16
+entry = load64 ctx 24
+bias = load64 ctx 32
+# PHDR, PHENT, PHNUM, PAGESZ, BASE, ENTRY
+store64 aux 3
+store64 aux phdr 8
+store64 aux 4 16
+store64 aux 56 24
+store64 aux 5 32
+store64 aux phnum 40
+store64 aux 6 48
+store64 aux 4096 56
+store64 aux 7 64
+store64 aux bias 72
+store64 aux 9 80
+store64 aux entry 88
+# UID, EUID, GID, EGID
+store64 aux 11 96
+store64 aux 1000 104
+store64 aux 12 112
+store64 aux 1000 120
+store64 aux 13 128
+store64 aux 1000 136
+store64 aux 14 144
+store64 aux 1000 152
+# PLATFORM, CLKTCK, SECURE, RANDOM, EXECFN, NULL
+store64 aux 15 160
+store64 aux platformPtr 168
+store64 aux 17 176
+store64 aux 100 184
+store64 aux 23 192
+store64 aux 0 200
+store64 aux 25 208
+store64 aux randomPtr 216
+store64 aux 31 224
+store64 aux firstText 232
+store64 aux 0 240
+store64 aux 0 248
+store64 ctx sp 48
+store64 ctx firstText 56
+store64 ctx randomPtr 64
+return 1
+release:
+call vmFree bottom StackBytes
+failed:
+return 0
+end
