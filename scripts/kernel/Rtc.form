@@ -1,0 +1,83 @@
+system
+# Single-threaded host boot snapshot. Register bytes 0..13, state at 14
+# (0 untouched, 1 unavailable, 2 ready), Linux timespec at 16.
+space rtcData 32
+
+proc vmRtc reg
+local p bit state ts rc sec ns value days year leap length month
+if reg > 13 goto fail
+bit = 1 << reg
+bit = bit & 0x2f95
+if bit == 0 goto fail
+p = addr rtcData
+state = load8 p 14
+if state == 2 goto read
+if state != 0 goto fail
+store8 p 1 14
+ts = p + 16
+# Linux AMD64 clock_gettime(CLOCK_REALTIME, ts). Cache failures too.
+rc = call runSys 0 ts 0 0 228
+if rc != 0 goto fail
+sec = load64 ts
+ns = load64 ts 8
+if ns >= 1000000000 goto fail
+# UTC [2000-01-01, 2100-01-01). Unsigned upper bound rejects negatives.
+if sec < 946684800 goto fail
+if sec >= 4102444800 goto fail
+sec = sec - 946684800
+value = sec % 60
+store8 p value
+sec = sec / 60
+value = sec % 60
+store8 p value 2
+sec = sec / 60
+value = sec % 24
+store8 p value 4
+days = sec / 24
+# In this century every fourth year including 2000 is leap.
+year = 0
+years:
+leap = year % 4
+length = 365
+if leap != 0 goto yearSize
+length = 366
+yearSize:
+if days < length goto startMonth
+days = days - length
+year = year + 1
+goto years
+startMonth:
+month = 1
+months:
+length = 30
+if month == 4 goto monthSize
+if month == 6 goto monthSize
+if month == 9 goto monthSize
+if month == 11 goto monthSize
+length = 31
+if month != 2 goto monthSize
+length = 28
+if leap != 0 goto monthSize
+length = 29
+monthSize:
+if days < length goto publish
+days = days - length
+month = month + 1
+goto months
+publish:
+value = days + 1
+store8 p value 7
+store8 p month 8
+store8 p year 9
+# No update in progress, binary 24-hour mode, valid clock.
+store8 p 0 10
+store8 p 6 11
+store8 p 128 13
+store8 p 2 14
+read:
+p = p + reg
+value = load8 p
+return value
+fail:
+return 256
+end
