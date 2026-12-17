@@ -121,27 +121,29 @@ theorem Advance.input (adv : Advance s t src rest) (inp : Input s src) : Input t
   ⟨adv.source.bytes, adv.source.text, adv.source.start, by rw [adv.cursor]; exact inp.stop,
     adv.pending.trans inp.pending, by rw [adv.sp]; exact inp.stack, by rw [adv.out]; exact inp.output⟩
 
-private theorem handoff (inp : Input s src) (adv : Advance s t src rest) (span : Span t row)
-    (saved : Skip.Saved t u name) : Reference s u src name rest := by
+/-- A prefix of blank rows may precede the row containing the name. -/
+theorem Skip.Saved.handoff (saved : Skip.Saved t u name) (inp : Input s src) (adv : Stable s t)
+    (suffix : Source t rest) (leftLine : s.regs R.p ≤ t.regs R.line)
+    (cursor : t.regs R.p + rest.length = s.regs R.p + src.length) (span : Span t row) :
+    Reference s u src name rest := by
   have mem : u.mem = Isa.upd s.mem (s.regs R.sp + 1) (t.regs R.p) := by
     rw [saved.mem, adv.mem, adv.sp]
   have slot : u.mem (s.regs R.sp + 1) = t.regs R.p := by rw [mem]; simp [Isa.upd]
   have gap : u.regs R.stop ≤ t.regs R.p := saved.stop ▸ span.bound
   have left : s.regs R.p < u.regs R.start := by
-    rw [← adv.line]; exact Nat.lt_of_le_of_lt span.start saved.start
+    exact Nat.lt_of_le_of_lt (Nat.le_trans leftLine span.start) saved.start
   refine ⟨adv.toFrame.trans saved.toFrame, saved.out.trans adv.out, ?_, Nat.le_of_lt left,
     saved.p, saved.len, saved.span, by rw [slot]; exact gap,
-    by rw [slot]; exact Nat.le_of_eq adv.cursor, ?_, adv.source.bytes, ?_⟩
+    by rw [slot]; exact Nat.le_of_eq cursor, ?_, suffix.bytes, ?_⟩
   · intro i ne
     rw [mem]; exact ite_eq_right ne
   · rw [slot, mem]
-    have source := adv.source.text
+    have source := suffix.text
     rw [adv.mem] at source
     have := inp.stack.2
-    have := adv.source.start
+    have := suffix.start
     exact At_upd_out source (.inl (by omega))
   · have := saved.len
-    have := adv.cursor
     omega
 
 private theorem precede (adv : Advance s t src rest) (ref : Reference t u rest name more) :
@@ -192,7 +194,9 @@ theorem reference {refs : List Cells} {body : Cells} {bad : Bool} (inp : Input s
         obtain ⟨eq, suffix⟩ := parse_prepend parsed
         obtain ⟨u, enter, saved⟩ := Skip.enter (span empty) kw nonempty
           (adv.pending.trans inp.pending) (adv.input inp).stack.2
-        exact ⟨u, rest, path.trans enter, eq ▸ handoff inp adv (span empty) saved, suffix⟩
+        have result := saved.handoff inp adv.toStable adv.source (Nat.le_of_eq adv.line.symm)
+          adv.cursor (span empty)
+        exact ⟨u, rest, path.trans enter, eq ▸ result, suffix⟩
       · cases parsed
     · have no := (remaining_bounds (({} : History).more row) rest).2
         (History.nonempty {} empty)
