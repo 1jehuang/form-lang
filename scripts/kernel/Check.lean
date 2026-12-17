@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentInterruptDecode
 import FormLang.Architecture.ServiceResidentConformCheck
 import FormLang.Architecture.ServiceResidentResumeDelivery
 import FormLang.Architecture.ServiceResidentRepeatClock
@@ -1992,6 +1993,40 @@ private def checkBus (b : ByteArray) : IO Unit := do
 #print axioms share_eq
 #print axioms checkScrub
 
+-- Synthetic post-shim registers, zero length (RDX). No handler or admission modeled.
+private def checkInterrupt (b : ByteArray) : IO Unit := do
+  let start := fun image =>
+    let ram := busLoad image (fun _ => 0xa5)
+    let text := Array.ofFn (fun i : Fin 53 => BootByteWalk.word ram (0x200000 + 8*i.val))
+    let mem := fun a =>
+      if a == 0x300000 then 0xfeed
+      else if 0x200000 ≤ a ∧ a < 0x2001a8 ∧ a % 8 = 0 then text[(a-0x200000)/8]!
+      else BootByteWalk.word ram a
+    let reg := fun i : Nat => if i == 4 then 0x204ff8 else if i == 2 then 0 else i+100
+    -- Warm writable stack translation for the six PUSHes and POPs.
+    let tlb := fun (_ v : Nat) => if v == 0x204 then some 0x108067 else none
+    ({m := {reg, mem, cr3 := 0, cpl := 3, tlb, btb := fun _ => none,
+            specCtrl := 0}} : FormLang.Backend.X64.XSt)
+  let x := start b
+  let some (pc, cut) := Interrupt.drive 6 0x200030 x | throw (IO.userError "Invoke pushes")
+  let slots := [0x108ff0,0x108fe8,0x108fe0,0x108fd8,0x108fd0,0x108fc8]
+  require "Invoke saved stack" (pc == 0x20003a && cut.m.reg 4 == 0x204fc8 &&
+    slots.map cut.m.mem == [103,105,112,113,114,115] && cut.m.mem 0x300000 == 0xfeed)
+  let view := fun (s : FormLang.Backend.X64.XSt) =>
+    ((List.range 16).map s.m.reg, slots.map s.m.mem, s.m.mem 0x300000)
+  let some (q, still) := Interrupt.drive 0 pc cut | throw (IO.userError "Invoke zero")
+  require "Invoke zero cut" (q == pc && view still == view cut)
+  let some (r, resumed) := Interrupt.drive 16 q still | throw (IO.userError "Invoke resume")
+  let some (p, whole) := Interrupt.drive 22 0x200030 x | throw (IO.userError "Invoke direct")
+  require "Invoke composition" (r == p && p == 0x2001a1 && view resumed == view whole &&
+    whole.m.reg 4 == 0x204ff8 && whole.m.mem 0x300000 == 0xfeed)
+  require "Invoke pending RET" ((Interrupt.drive 1 p whole).isNone)
+  let bad := start (b.set! 0x19031 0xcc)
+  require "Invoke second opcode" ((Interrupt.drive 1 0x200030 bad).isSome &&
+    (Interrupt.drive 2 0x200030 bad).isNone)
+
+#print axioms checkInterrupt
+
 def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "usage: Check.lean resident.elf")
   let b ← IO.FS.readBinFile path
@@ -2031,6 +2066,7 @@ def main (args : List String) : IO Unit := do
     for (a,z) in ranges do
       for i in [a:z] do
         require s!"{name} mutation at offset {i}" (!test (b.set! i (b[i]! ^^^ 1)))
+  checkInterrupt b
   checkPrime b
   checkBus b
   checkScrub b
