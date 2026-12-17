@@ -4,7 +4,10 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
+import signal
+import stat
 import struct
 import subprocess
 import tempfile
@@ -12,6 +15,69 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = 'demo-copy/toy-v6/exact-scope'
+
+
+def check_publication(kit, name):
+    """Exercise mode 3 on the rebuilt host, without mocking the publisher."""
+    image = (kit/f'out/{name}.elf').read_bytes()
+    if not image.startswith(b'\x7fELF'):
+        raise AssertionError(f'{name}: expected a nonempty ELF')
+    with tempfile.TemporaryDirectory(dir=kit/'out') as tmp:
+        parent = Path(tmp)
+        dest = parent/'program'
+        old = parent/'prior'
+        old.write_bytes(b'prior bytes')
+        prior = old.lstat()
+        args = ['./out/form3', f'examples/{name}.form', dest.relative_to(kit)]
+
+        def publish(limit, success):
+            # Set only in the single-threaded test's child. Allow write to
+            # report an error instead of terminating the host with SIGXFSZ.
+            def restrict_file():
+                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+            result = subprocess.run(args, cwd=kit, env={'PATH': ''}, capture_output=True,
+                                    preexec_fn=restrict_file, timeout=240)
+            if result.returncode != (0 if success else 1) or (
+                    not success and result.stderr != b'file publication failed\n'):
+                raise AssertionError((name, limit, result.returncode, result.stderr))
+
+        def check_prior():
+            if not os.path.samestat(old.lstat(), prior) or old.read_bytes() != b'prior bytes':
+                raise AssertionError(f'{name}: publication changed the old inode or its contents')
+
+        # A full write would fit. Neither a live nor a dangling symlink is
+        # a regular destination, and neither link may be followed or replaced.
+        for target in (old.name, 'missing'):
+            dest.symlink_to(target)
+            link = dest.lstat()
+            publish(len(image), False)
+            if (set(parent.iterdir()) != {old, dest} or not os.path.samestat(dest.lstat(), link)
+                    or os.readlink(dest) != target):
+                raise AssertionError(f'{name}: publication changed a symlink destination')
+            check_prior()
+            dest.unlink()
+
+        for exists in (False, True):
+            if exists:
+                os.link(old, dest)
+            for limit in (0, len(image) - 1):  # write error and short write
+                publish(limit, False)
+                if set(parent.iterdir()) != ({old, dest} if exists else {old}):
+                    raise AssertionError(f'{name}: failed publication changed directory entries')
+                if exists and not os.path.samestat(dest.lstat(), prior):
+                    raise AssertionError(f'{name}: failed publication replaced the old inode')
+                check_prior()
+
+            publish(len(image), True)
+            installed = dest.lstat()
+            if (set(parent.iterdir()) != {old, dest} or os.path.samestat(installed, prior) or
+                    not stat.S_ISREG(installed.st_mode) or stat.S_IMODE(installed.st_mode) != 0o600 or
+                    dest.read_bytes() != image):
+                raise AssertionError(f'{name}: wrong inode, mode or bytes after exact-limit install')
+            check_prior()
+            dest.unlink()
 
 
 def check(kit):
@@ -86,6 +152,9 @@ def check(kit):
     run('--kind', 'serialized', 'bootstrap/stage1.form', 'out/replay', '--reference', 'out/stage1.ser')
     run('examples/double.form', 'out/double.elf', host='./out/form3')
     run('examples/simd.form', 'out/simd.elf', host='./out/form3')
+    for name in ('double', 'simd'):
+        check_publication(kit, name)
+    print('PASS: scalar and vector host publication, symlink refusal, zero, short and exact file limits')
     run('examples/simd.form', 'out/simd-again.elf', '--reference', 'out/simd.elf')
     run('--kind', 'form', 'examples/simd.form', 'out/simd.bin', host='./out/form3')
     if (kit/'out/simd.bin').read_bytes()[:32] != struct.pack('<4Q', 16, 3, 0, 0):
