@@ -98,7 +98,7 @@ private theorem claim_high (h : s.regs R.node + 6 ≤ 8500000) (a : Nat) (big : 
   rw [claim_memory _ (by omega) (by omega) (by omega)]
   exact ite_eq_right (by omega)
 
-private theorem register (loc : LineAt d s) (read : ProofSource.read d.line = some d)
+private theorem register (loc : LineAt d s) (read : readName (d.line.dropWhile (!space ·)) 58 = some (d.name,body))
     (b : Begun d.line s t) (f : Fresh d.name body t u)
     (mark : trie.Marked prior d.name (u.regs R.node) (store u (u.regs R.node + 3) 1)) :
     Registered trie prior d s (claim u) := by
@@ -113,8 +113,11 @@ private theorem register (loc : LineAt d s) (read : ProofSource.read d.line = so
     have node := f.node
     rw [upd_apply,ite_eq_right (by omega),f.frame a ok.1 ok.2.2.2,b.mem]
   have data : SourceData d (claim u) := by
-    have len := name_shorter read
-    refine ⟨f.start,f.link,?_,?_,?_,?_,?_,(read_exact read).2.2.1,?_⟩
+    obtain ⟨ne,_,lead,gap,eq⟩ := name_span read
+    have len := congrArg List.length (line_split d)
+    rw [eq] at len
+    simp only [List.length_append,List.length_cons] at len
+    refine ⟨f.start,f.link,?_,?_,?_,?_,?_,ne,?_⟩
     · exact At_frame f.name fun a lo _ => claim_high f.node.2 a (Nat.le_trans f.start lo)
     · exact line.symm ▸ loc.low
     · change u.regs R.stop = u.regs R.line + d.line.length
@@ -138,13 +141,12 @@ structure Claimed (trie : TrieAPI) (prior : List Decl) (d : Decl) (body : Cells)
   text : At t.mem (t.regs R.p + 1) body
   stop : t.regs R.p + 1 + body.length = t.regs R.stop
 
-theorem run (root : RootAPI) (spec : Opening prior d) (loc : LineAt d s)
-    (live : trie.Live prior s)
+/-- Reservation precedes rule search. Only the identifier and colon need
+have parsed, even if the remainder of the statement will be refused. -/
+theorem reserve (loc : LineAt d s) (live : trie.Live prior s) (b : Begun d.line s t)
+    (fresh : d.name ∉ prior.map Decl.name) (heap : nameSize prior + d.name.length ≤ 786432)
     (read : readName (d.line.dropWhile (!space ·)) 58 = some (d.name,body)) :
-    ∃ t, Claimed trie prior d body s t := by
-  obtain ⟨sep,last,data⟩ := loc.words
-  obtain ⟨_,head⟩ := root.header spec.parsed spec.clean last data loc.mode
-  obtain ⟨t,b⟩ := start head
+    ∃ u, Claimed trie prior d body s u := by
   have line := loc.data
   have eq := line_split d
   rw [←eq] at line
@@ -153,7 +155,7 @@ theorem run (root : RootAPI) (spec : Opening prior d) (loc : LineAt d s)
   have len := congrArg List.length eq
   rw [List.length_append] at len
   have active : trie.Live prior t := trie.live_frame live (.of_eq b.mem b.heap)
-  obtain ⟨u,f,mark⟩ := trie.fresh active spec.fresh spec.heap read
+  obtain ⟨u,f,mark⟩ := trie.fresh active fresh heap read
     (by rw [b.p]; have := loc.low; omega) (by rw [b.p,b.stop]; omega)
     (by rw [b.stop]; exact loc.high) raw
   have arg : u.regs R.arg = 0 := (f.regs _ (by decide) (by decide) (by decide)
@@ -164,8 +166,17 @@ theorem run (root : RootAPI) (spec : Opening prior d) (loc : LineAt d s)
     (by decide) (by decide) (by decide)
   have start := f.start; have link := f.link; have punct := f.punct
   exact ⟨claim u,b.run.trans (f.run.trans (claim_path arg f.colon f.free)),
-    register loc spec.parsed b f mark,by change u.regs R.kind = 3 ↔ _; rw [kind,b.kind],
+    register loc read b f mark,by change u.regs R.kind = 3 ↔ _; rw [kind,b.kind],
     At_frame (a := u.regs R.p + 1) f.body (fun a lo _ => claim_high f.node.2 a (by omega)),f.stop.trans stop.symm⟩
+
+theorem run (root : RootAPI) (spec : Opening prior d) (loc : LineAt d s)
+    (live : trie.Live prior s)
+    (read : readName (d.line.dropWhile (!space ·)) 58 = some (d.name,body)) :
+    ∃ t, Claimed trie prior d body s t := by
+  obtain ⟨sep,last,data⟩ := loc.words
+  obtain ⟨_,head⟩ := root.header spec.parsed spec.clean last data loc.mode
+  obtain ⟨t,b⟩ := start head
+  exact reserve loc live b spec.fresh spec.heap read
 
 end HeaderPath
 end FormLang.Stage2.ModuleGuest
