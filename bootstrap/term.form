@@ -264,7 +264,13 @@ if arg == 0 goto pi
 if arg >= [ctx + 2] goto pi
 arg = [ctx + 2]
 pi:
+# Pi tags 2 and 6 differ only in a fact checked by open: is the
+# domain a proposition? In particular Prop itself lives in Type and
+# does NOT get this mark. No actions can supply or edit these tags.
 tag = 2
+if [ctx + 2] != 0 goto pi_kind
+tag = 6
+pi_kind:
 [k] = 1
 k = k + 1
 goto intern
@@ -279,6 +285,9 @@ with_function_type:
 [sp] = node
 sp = sp + 1
 tag = 2
+if [ctx + 2] != 0 goto function_kind
+tag = 6
+function_kind:
 a = [ctx + 1]
 b = [sp]
 goto push
@@ -287,13 +296,21 @@ apply:
 if sp < floor + 4 goto reject
 sp = sp - 4
 p = [sp + 1]
+if [p] == 6 goto argument
 if [p] != 2 goto reject
+argument:
 if [p + 1] == [sp + 3] goto applied
 node = [p + 1]
 [9903] = [sp + 3]
 goto convert
 applied:
+# Tag 5 certifies that the *checked argument* is a proof. Keep the
+# actual argument for beta, substitution, free variables and replay.
+p = [sp + 1]
 tag = 4
+if [p] != 6 goto application
+tag = 5
+application:
 a = [sp]
 b = [sp + 2]
 [k] = 4
@@ -323,7 +340,9 @@ goto intern
 intern:
 if fuel == 0 goto reject
 fuel = fuel - 1
+if tag == 5 goto contract
 if tag != 4 goto bucket
+contract:
 if [a] != 3 goto bucket
 # Beta contraction, also for redexes created deep inside a substitution.
 node = [a + 2]
@@ -345,15 +364,19 @@ if node != 0 goto search
 goto lookup
 
 # Split the newer child's bucket by tag for the first 25000 nodes. Later
-# children retain the original single bucket. The partition never changes,
-# so no key moves and no search chain can get longer.
+# children retain the original single bucket. Tags 5,6 share a bucket
+# with applications; allocation and reindex compare the full tags.
 composite:
 p = a
 if a >= b goto split
 p = b
 split:
 if p >= 2750000 goto fallback
+if tag > 4 goto marked
 p = p + 14010000 + tag
+goto lookup
+marked:
+p = p + 14010004
 goto lookup
 fallback:
 p = p + 4
@@ -402,6 +425,7 @@ q = a
 if tag == 1 goto free_index
 q = [b + 5]
 if tag == 4 goto max_index
+if tag == 5 goto max_index
 q = q - 1
 max_index:
 if q >= [a + 5] goto free_index
@@ -418,8 +442,9 @@ goto result
 # beta normals. On a mismatch, contract function eta on *both* normals,
 # without replacing the checked terms or feeding guessed types to apply.
 # All traversal and interning shares the fuel, continuation and heap caps.
-# Scratch 9903..9905 is outside the sort and variable buckets (9900..1).
+# Scratch 9903..9909 is outside the sort and variable buckets (9900..1).
 convert:
+[9908] = node
 [k] = 8
 k = k + 1
 goto eta
@@ -430,9 +455,56 @@ node = [9903]
 k = k + 1
 goto eta
 converted_right:
-if [9904] != node goto reject
+if [9904] == node goto equal
+# Proof irrelevance is only used for conversion of types. Compare the
+# two full spines, omitting the argument at applications with tag 5.
+# A common function fixes a common domain: both arguments already
+# checked against it. Neither a proposition nor a data index is omitted.
+# Also try on the original pair: eta can shorten (fun x => f x) but
+# not (fun x => f h) for two proofs x,h of the same proposition.
+[9909] = 0
+[9906] = node
+node = [9904]
+project:
+[k] = 14
+k = k + 1
+goto skeleton
+projected_left:
+[9907] = node
+node = [9906]
+[k] = 15
+k = k + 1
+goto skeleton
+projected_right:
+if [9907] == node goto equal
+if [9909] != 0 goto reject
+[9909] = 1
+node = [9908]
+[9906] = [9903]
+goto project
+equal:
 if op == 6 goto applied
 goto checked
+
+# sub=3: comparison-only skeletons never enter the operand stack.
+# Use a duplicate head as a fixed second child of the marked neutral;
+# keep all previous arguments, and never contract a new redex here.
+skeleton:
+sub = 3
+cut = 0
+lift = 0
+goto rewrite
+proof_child:
+[k] = 13
+k = k + 1
+node = [node + 1]
+goto rewrite
+proof_app:
+if [node] == 3 goto reject
+tag = 5
+a = node
+b = node
+goto intern
 
 # sub=2: eta postorder, under domains and bodies as well as applications.
 # sub=1: attempt to drop binder 1. Neither is a possible heap pointer.
@@ -455,7 +527,9 @@ tag = [k]
 a = [k + 1]
 b = node
 if tag != 3 goto intern
+if [b] == 5 goto eta_arg
 if [b] != 4 goto intern
+eta_arg:
 p = [b + 2]
 if [p] != 1 goto intern
 if [p + 1] != 1 goto intern
@@ -493,6 +567,7 @@ if fuel == 0 goto reject
 fuel = fuel - 1
 tag = [node]
 if sub == 2 goto eta_visit
+if sub == 3 goto eta_visit
 if [node + 5] <= cut goto result
 if tag == 1 goto variable
 goto memo
@@ -552,6 +627,9 @@ k = k + 6
 [k] = tag
 [k + 1] = [node + 2]
 if sub == 2 goto eta_children
+if sub != 3 goto children
+if tag == 5 goto proof_child
+children:
 [k + 2] = sub
 [k + 3] = cut
 [k + 4] = lift
@@ -590,7 +668,9 @@ p = [k - 4]
 sub = [k - 3]
 cut = [k - 2]
 lift = [k - 1]
+if sub == 3 goto right
 if [k - 5] == 4 goto right
+if [k - 5] == 5 goto right
 cut = cut + 1
 right:
 [k - 4] = node
@@ -621,6 +701,9 @@ if p == 9 goto converted_right
 if p == 10 goto eta_left
 if p == 11 goto eta_right
 if p == 12 goto eta_drop
+if p == 13 goto proof_app
+if p == 14 goto projected_left
+if p == 15 goto projected_right
 if p != 0 goto reject
 [sp] = node
 sp = sp + 1

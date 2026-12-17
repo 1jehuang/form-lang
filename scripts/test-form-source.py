@@ -66,9 +66,19 @@ def main(tmp):
         'theorem bad (A : Type) (P : (A -> A) -> Prop) (B : A -> Type) (y : A) (g : Type -> A -> A) (h : P (g (B y -> A))) : P (fun (x : A) => g (B x -> A) x) := h',
         'theorem bad (A : Type) (P : (A -> A) -> Prop) (f : A -> A) (g : A -> A) (Q : Prop) (q : P f -> Q) (h : P (fun (x : A) => g x)) : Q := q h',
         'theorem bad (P Q : Prop) (h : P) : Q := h',
+        # Proof irrelevance must not identify propositions, heads or data.
+        'theorem bad (P Q : Prop) (F : Prop -> Prop) (h : F P) : F Q := h',
+        'theorem bad (A : Type) (F : A -> Prop) (a b : A) (h : F a) : F b := h',
+        'theorem bad (P : Prop) (F G : P -> Prop) (a b : P) (h : F a) : G b := h',
+        'theorem bad (A : Type) (P : A -> Prop) (F : forall (x : A), P x -> Prop) (x y : A) (p : P x) (q : P y) (h : F x p) : F y q := h',
+        'theorem bad (P Q : Prop) (F : P -> Prop) (p : P) (q : Q) (h : F p) : F q := h',
+        'theorem bad (P : Prop) (F : P -> Prop) (p : P) (h : F p) : F h := h',
+        'def bad (P : Prop) (B : P -> Type) (a b : P) (u v : B a) (F : B b -> Prop) (h : F u) : F v := h',
+        'theorem bad (P : Prop) (F : P -> Prop -> Prop) (x y : P) (Q R : Prop) (h : F x Q) : F y R := h',
+        'theorem bad (A : Type) (F : (A -> A) -> Prop) (f : A -> A) (p : A) (h : F (fun (x : A) => f p)) : F (fun (x : A) => f x) := h',
     ]:
         check(bad, 'bad failed type checking')
-    print('PASS: dependent eta at application and commit; reject capture and false conversion')
+    print('PASS: dependent eta and proof arguments at application and commit; reject capture, data and head changes')
 
     equality = (ROOT/'FormLang/Equality.form').read_text()
     check(equality)
