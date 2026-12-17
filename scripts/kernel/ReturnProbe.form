@@ -1,0 +1,129 @@
+system
+# Single-threaded Linux x86-64. Empty nonblocking eventfd gives a safe EAGAIN.
+space savedSP 8
+space buffer 24
+string passed "FORM RETURN PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine jmp finish
+machine failed:
+machine mov $1, %edi
+machine finish:
+machine mov $60, %eax
+machine syscall
+machine jmp failed
+
+machine fk_4_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine syscall
+machine ret
+
+# checked(number, arg1, arg2, arg3, arithmeticAndDirectionBits)
+# Save expected bits separately so a damaged register cannot change the oracle.
+machine fk_5_checked:
+machine push %rbp
+machine push %rbx
+machine push %r12
+machine push %r13
+machine push %r14
+machine push %r15
+machine push %r8
+machine mov %rsp, savedSP(%rip)
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov $0x1234567800000001, %rbp
+machine mov $0x2345678900000002, %rbx
+machine mov $0x3456789a00000003, %r12
+machine mov $0x456789ab00000004, %r13
+machine mov $0x56789abc00000005, %r14
+machine mov $0x6789abcd00000006, %r15
+# Change only CF PF AF ZF SF DF OF.
+machine pushfq
+machine andq $-3286, (%rsp)
+machine or %r8, (%rsp)
+machine popfq
+machine syscall
+machine nextPC:
+machine pushfq
+machine cld
+machine pop %r10
+machine cmp savedSP(%rip), %rsp
+machine jne failed
+machine lea nextPC(%rip), %r9
+machine cmp %r9, %rcx
+machine jne failed
+machine and $0xcd5, %r10
+machine and $0xcd5, %r11
+machine cmp (%rsp), %r10
+machine jne failed
+machine cmp (%rsp), %r11
+machine jne failed
+machine mov $0x1234567800000001, %r9
+machine cmp %r9, %rbp
+machine jne failed
+machine mov $0x2345678900000002, %r9
+machine cmp %r9, %rbx
+machine jne failed
+machine mov $0x3456789a00000003, %r9
+machine cmp %r9, %r12
+machine jne failed
+machine mov $0x456789ab00000004, %r9
+machine cmp %r9, %r13
+machine jne failed
+machine mov $0x56789abc00000005, %r9
+machine cmp %r9, %r14
+machine jne failed
+machine mov $0x6789abcd00000006, %r9
+machine cmp %r9, %r15
+machine jne failed
+machine pop %r8
+machine pop %r15
+machine pop %r14
+machine pop %r13
+machine pop %r12
+machine pop %rbx
+machine pop %rbp
+machine ret
+
+proc probe
+local pid fd p n flags r expected text
+pid = call raw 39 0 0 0
+if pid == 0 goto bad
+if pid > 0x7fffffff goto bad
+fd = call raw 290 0 2048 0
+if fd > 0x7fffffff goto bad
+p = addr buffer
+expected = 0 -% 11
+flags = 0xcd5
+n = 1024
+again:
+r = call checked 39 0 0 0 flags
+if r != pid goto bad
+r = call checked 0 fd p 8 flags
+if r != expected goto bad
+flags = flags ^ 0xcd5
+n = n - 1
+if n != 0 goto again
+r = call raw 3 fd 0 0
+if r != 0 goto bad
+text = addr passed
+r = load64 text
+store64 p r
+r = load64 text 8
+store64 p r 8
+store8 p 10 16
+r = call raw 1 1 p 17
+if r != 17 goto bad
+return 0
+bad:
+return 1
+end
