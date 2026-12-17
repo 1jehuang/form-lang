@@ -1341,6 +1341,41 @@ are rejected. This fixed sequential projection does not show physical
 interrupt delivery, DMA enforcement, C reachability or the later outer
 reset and publication on changed RAM.
 
+### Can the scheduler reuse the actual machine after that return?
+
+[Rejoin.execute](../FormLang/Architecture/ServiceResidentRejoin.lean)
+starts at a paid publication in the booted run. A replacement script
+reaches the ordinary return and finishes the wire exchange exactly when
+it executes the guest's instruction count and delivers fewer than three
+timers. Device requests consume neither budget. Finishing the exchange
+does **not** imply that its ACK succeeded.
+
+* [Reset and publication](../FormLang/Architecture/ServiceResidentRejoinArrival.lean)
+  take 4,813 or 4,816 modeled steps from the software return. Only the
+  caller's page-table representation is restored, not a stale RAM image.
+  [Every cut](../FormLang/Architecture/ServiceResidentRejoinObserved.lean)
+  preserves the exterior writes and ordered device replies. All 271 bytes
+  of the selected slot are cleared before the serial advances.
+* [The exchange](../FormLang/Architecture/ServiceResidentRejoinReceipt.lean)
+  starts from the new publication. On the original tapes its ACK decision
+  agrees with the recorded one. The success branch retains both absolute
+  cursors and the sent bytes. A short send or rejected ACK runs through
+  the error OUT, including the actual scrub stores.
+* [The remaining batch](../FormLang/Architecture/ServiceResidentRejoinResult.lean)
+  runs from that ACK without supplying another schedule or bank. There
+  are at most 15 more publications. No later selection or publication in
+  **this batch** charges that owner again. The endpoint is ready for NEXT
+  with a ledger history, or is a scrubbed error OUT, including on serial
+  exhaustion. The 5,586–416,025,728 step bound covers reset through the
+  current exchange only, not later work, waiting or hardware time.
+
+The linked-byte regression starts at a synthetic post-call state, not
+a proved hardware entry. It checks an exterior write and denied crossing,
+distinguishes a stale snapshot, and follows owner 15 through restoration,
+slot clearing and publication. These results cover a single substituted
+visit in the fixed 64-bit projection, not reboot replay protection,
+caller authentication, C execution or physical device enforcement.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final

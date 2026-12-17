@@ -1165,9 +1165,26 @@ private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
   let x := ((x.setM (sp+24) (data/8)).setM (sp+40) 0).set 9 17
   let x := ServiceResidentPacked.store x (sp+39) 0x5a
   let x := (x.setM (data-8) 0xfeed).setM (data+2048) 0xbeef
-  let start : Gate.S := ⟨0x11e713, ServiceResidentReset.prime x⟩
+  -- Synthetic post-call cut only, with a dirty last owner byte.
+  let owner := ServiceResidentPacked.base 15
+  let x := ServiceResidentPacked.store (x.set 5 15) (owner+270) 0xa5
+  let [wr, cross, _, rd] := ServiceResidentDma.requests ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "reclaim boundary requests")
+  let some (pc, live, replies) := Burst.run [.io wr, .io cross, .io rd] 0x11e713 x
+    | throw (IO.userError "reclaim burst")
+  require "reclaim replies" (match replies with
+    | [.written, .writeFault (.fault .permission 1), .read (.ok 0x5a)] => true
+    | _ => false)
+  let fresh := fun (y : FormLang.Backend.X64.XSt) => ServicePilotLiveDecode.bytes y 0xfffff == 0x5a
+  let regs := fun (y : FormLang.Backend.X64.XSt) => (List.range 16).map y.m.reg
+  let slots := [sp+24,sp+32,sp+40,data,data+2040,0x100000,0x103001,0x11b400]
+  require "reclaim live not stale" (!fresh x && fresh live && pc == 0x11e713 &&
+    live.m.cpl == x.m.cpl && live.m.cr3 == x.m.cr3 && regs live == regs x &&
+    slots.map live.m.mem == slots.map x.m.mem)
+  let start : Gate.S := ⟨pc, ServiceResidentReset.prime live⟩
   let cut := fun (s : Gate.S) (n pc : Nat) => do
     let some t := Reclaim.drive n s | throw (IO.userError s!"reclaim {s.pc} + {n}")
+    require s!"reclaim exterior {t.pc}" (fresh t.cpu)
     require s!"reclaim expected {pc}, got {t.pc}" (t.pc == pc)
     pure t
   let mutate := fun (s : Gate.S) (next : Nat) => do
@@ -1214,13 +1231,29 @@ private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
   let drive := Resume.drive base false (fun _ => 0) (fun _ => 0) (fun _ => none)
   let some (.answer c entry) := drive 1 (.reset ⟨7,23,[0xaa]⟩ old pending)
     | throw (IO.userError "resume reset exit")
-  require "resume raw caller" (entry.pc == 0x11ea01 && done.cpu.m.mem 0x103001 != poison &&
+  require "resume stale caller rejected" (!fresh {entry.cpu with m := {entry.cpu.m with mem := old}})
+  require "resume raw caller" (entry.pc == 0x11ea01 && fresh entry.cpu &&
+    old 0xffff8 != entry.cpu.m.mem 0xffff8 && regs entry.cpu == regs done.cpu && done.cpu.m.mem 0x103001 != poison &&
     entry.cpu.m.mem 0x103001 == poison && entry.cpu.m.mem 0x103008 == done.cpu.m.mem 0x103001 &&
     entry.cpu.m.mem (data+2040) == 0)
   let some (.answer io next) := drive 9 (.answer c entry)
     | throw (IO.userError "resume reset response")
   require "resume reset answer" (next.pc == join.pc && next.cpu.r 6 == 3 && next.cpu.r 8 == 0x42 &&
     next.cpu.m.mem 0x103001 == poison && io.reads == 7 && io.rx == 23 && io.sent == [0xaa])
+  require "resume live join" (fresh next.cpu && regs next.cpu == regs join.cpu && next.cpu.r 5 == 15)
+  let some (.answer d pre) := drive 680 (.answer io next)
+    | throw (IO.userError "resume reset scrub")
+  let serial := x.m.mem 0x11b400
+  require "resume reset pending" (pre.pc == 0x11e840 && fresh pre.cpu && pre.cpu.m.mem 0x11b400 == serial &&
+    ServicePilotLiveDecode.bytes next.cpu (owner+270) == 0xa5)
+  let some (.answer e pub) := drive 1 (.answer d pre)
+    | throw (IO.userError "resume reset publication")
+  require "resume reset published" (pub.pc == 0x11e848 && fresh pub.cpu &&
+    pub.cpu.m.mem 0x11b400 == (serial+1)%2^64 && pub.cpu.r 5 == 15 &&
+    pub.cpu.r 6 == 3 && pub.cpu.r 8 == 0x42 && pub.cpu.m.mem 0x103001 == poison &&
+    e.reads == 7 && e.rx == 23 && e.sent == [0xaa] && (drive 1 (.answer e pub)).isNone)
+  for i in [:271] do
+    require "resume reset owner" (ServicePilotLiveDecode.bytes pub.cpu (owner+i) == 0)
   -- Fault injections at scan entry only, not claimed reachable from the guest.
   for i in [0, 127, 255] do
     let dirty := {scan with cpu := scan.cpu.setM (data+8*i) (2^63)}
