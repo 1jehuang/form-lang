@@ -1,4 +1,4 @@
-import FormLang.Stage2.RegisterGuestExprSpec
+import FormLang.Stage2.RegisterGuestExprCapacity
 
 /-!
 # Frames for partial reductions at `atom`
@@ -89,23 +89,23 @@ theorem thenPlain (pre : Delta s t a n bs) (post : Delta t u a k [])
     (lo : 10000 ≤ s.regs R.pc) : Delta s u a (n+k) bs := by
   simpa only [List.append_nil] using pre.append post lo
 
-theorem high (h : Delta s t a n bs) (room : t.regs R.pc < 75536) :
+theorem high (h : Delta s t a n bs) (room : t.regs R.pc < 75672) :
     ∀ i, 1500000 ≤ i → t.mem i = s.mem i := by
   intro i low
   exact h.same _ (.inr (by omega)) (.inr (by omega))
 
-theorem env (h : Delta s t a n bs) (start : Env d ns vs s) (room : t.regs R.pc < 75536) :
+theorem env (h : Delta s t a n bs) (start : Env d ns vs s) (room : t.regs R.pc < 75672) :
     Env d ns vs t := by
   refine ⟨start.sym.frame (fun i lo _ => h.high room _ (by omega)), ?_, ?_⟩
   · rw [h.p]; exact Nat.le_trans start.lo (Nat.le_add_right _ _)
   · rw [h.pc]; exact Nat.le_trans start.pc (Nat.le_add_right _ _)
 
-theorem text (h : Delta s t a n bs) (lo : 1500000 ≤ s.regs R.p) (room : t.regs R.pc < 75536)
+theorem text (h : Delta s t a n bs) (lo : 1500000 ≤ s.regs R.p) (room : t.regs R.pc < 75672)
     (tape : Text d s.mem (s.regs R.p + 3*n) xs) : Text d t.mem (t.regs R.p) xs := by
   rw [h.p]
   exact tape.frame fun i low => h.high room _ (by omega)
 
-theorem look (h : Delta s t a n bs) (lo : 1500000 ≤ s.regs R.p) (room : t.regs R.pc < 75536) :
+theorem look (h : Delta s t a n bs) (lo : 1500000 ≤ s.regs R.p) (room : t.regs R.pc < 75672) :
     t.mem (t.regs R.p) = s.mem (s.regs R.p + 3*n) := by
   rw [h.p]; exact h.high room _ (by omega)
 
@@ -121,7 +121,7 @@ structure Select (s : St) (n base dest : Nat) (bind : Bool) : Prop where
 variable {base dest : Nat} {bind : Bool}
 
 theorem Select.here (sel : Select s n base dest bind) (out : Delta s t a n bs)
-    (lo : 1500000 ≤ s.regs R.p) (room : t.regs R.pc < 75536)
+    (lo : 1500000 ≤ s.regs R.p) (room : t.regs R.pc < 75672)
     (sp : t.regs R.sp = s.regs R.sp) (op : t.regs R.op = s.regs R.op) :
     Select t 0 base dest bind := by
   refine ⟨?_, ?_⟩

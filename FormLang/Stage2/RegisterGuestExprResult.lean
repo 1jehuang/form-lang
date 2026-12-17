@@ -20,7 +20,7 @@ theorem length_eq {xs : NamedParse.Row} (spell : erase ts = xs) : xs.length = ts
 
 theorem at_entry (e : Expr ns.length true) (env : Env d ns vs s)
     (tape : Tape d s.mem (s.regs R.p) ts) (spell : erase ts = expression ns e)
-    (room : s.regs R.pc + 4*(e.expand base dest 0).code.length < 75536) (tmp : s.regs R.tmp = base)
+    (room : s.regs R.pc + 4*exprLast e < 75536) (tmp : s.regs R.tmp = base)
     (sel : Select (entryState s) ts.length base dest bind) (ok : (e.expand base dest 0).ok = true) :
     ∃ t, Run B.expression s (endAt bind e.held) t ∧
       Reduced (entryState s) t ts.length (e.expand base dest 0).code
@@ -59,10 +59,10 @@ theorem minus_delta (s : St) : Delta s (minus s) 5200 0 [] := by
 from `item` to `left` before the mode dispatch. -/
 theorem to_result (r : Reduced (entryState s) t n bs src next)
     (run : Run B.expression s B.combine t) (lo : 1500000 ≤ s.regs R.p)
-    (pc : 10000 ≤ s.regs R.pc) (room : s.regs R.pc + 4*bs.length < 75536)
+    (pc : 10000 ≤ s.regs R.pc) (room : s.regs R.pc + 4*bs.length < 75672)
     (stop : s.mem (s.regs R.p + 3*n) ≠ 43 ∧ s.mem (s.regs R.p + 3*n) ≠ 45) :
     Run B.expression s B.result (minus t) ∧ Delta (entryState s) (minus t) 5200 n bs := by
-  have cap : t.regs R.pc < 75536 := by rw [r.pc]; exact room
+  have cap : t.regs R.pc < 75672 := by rw [r.pc]; exact room
   have done : t.mem (t.regs R.p) ≠ 43 ∧ t.mem (t.regs R.p) ≠ 45 := by
     rw [r.look lo cap]; exact stop
   exact ⟨run.trans (first_result r.op done r.sp), r.toDelta.thenPlain (minus_delta _) pc⟩

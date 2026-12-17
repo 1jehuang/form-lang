@@ -81,7 +81,7 @@ theorem literal (lo : 1500000 ≤ s.regs R.p) (pc : 10000 ≤ s.regs R.pc)
     have t : r ≠ R.tmp := fun eq => free (by rw [eq]; decide)
     simp [litState, read, setReg, p, item, t]
   exact r.write (i := .li dest v) ((atom_constant room tok).trans
-    (constant_write (by omega) payload (by omega))) sel lo pc room rfl
+    (constant_write (by omega) payload (by omega))) sel lo pc (show s.regs R.pc < 75672 by omega) rfl
 
 /-- `first` considers both arithmetic tokens before the stack test. -/
 private def plus (s : St) : St := setReg (setReg s R.left (s.regs R.item)) R.op 1

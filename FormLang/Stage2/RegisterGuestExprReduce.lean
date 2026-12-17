@@ -25,7 +25,7 @@ inherits the pending operation and may start one slot above `dst`. -/
 def Handles (ns : Names) {b : Bool} (e : Expr ns.length b) : Prop :=
   ∀ {d : Dict} {vs : Names} {s : St} {base dest depth : Nat} {bind : Bool},
     Env d ns vs s → Context s b base depth → Text d s.mem (s.regs R.p) (expression ns e) →
-    s.regs R.pc + 4*(e.expand base dest depth).code.length < 75536 →
+    s.regs R.pc + 4*exprLast e < 75536 →
     Select s (expression ns e).length base dest bind → (e.expand base dest depth).ok = true →
     ∃ t, Run B.atom s (endAt bind e.held) t ∧
       Reduced s t (expression ns e).length (e.expand base dest depth).code
@@ -42,7 +42,7 @@ theorem load_push (env : Env d ns vs s) (ctx : Context s b base depth) {xs : Row
       Context t true base (depth+1) ∧ Text d t.mem (t.regs R.p) xs := by
   have sp := ctx.sp
   obtain ⟨t, run, out⟩ := push_run room text.1 (by omega)
-  have room' : t.regs R.pc < 75536 := by rw [out.pc]; exact room
+  have room' : t.regs R.pc < 75672 := by rw [out.pc]; exact Nat.lt_trans room (by decide)
   refine ⟨_, run, out, out.env env room', ⟨out.tmp.trans ctx.tmp, ?_,
     fun _ => ⟨out.op, out.dst.trans ctx.tmp⟩⟩, out.text env.lo room' text.2.2⟩
   rw [out.sp]; omega
@@ -52,16 +52,15 @@ private theorem handles_load {e : Expr ns.length true} (child : Handles ns e) :
   intro d vs s base dest depth bind env ctx text room sel ok
   simp only [Expr.expand, Bool.and_eq_true, decide_eq_true_eq] at ok
   obtain ⟨⟨stack, admit⟩, space⟩ := ok
-  simp only [Expr.expand,List.length_append,List.length_singleton] at room
+  rw [exprLast] at room
   rw [expression] at text
   obtain ⟨t, run, push, env', ctx', tape⟩ := load_push env ctx text (by omega) stack
   obtain ⟨input, tail⟩ := Text.append.mp tape
-  have room' : t.regs R.pc + 4*(e.expand base base (depth+1)).code.length < 75536 := by
-    rw [push.pc]; simp only [List.length_nil,Nat.mul_zero,Nat.add_zero]; omega
+  have room' : t.regs R.pc + 4*exprLast e < 75536 := by rw [push.pc]; exact room
   have inner : t.regs R.sp ≠ 5200 := by rw [ctx'.sp]; omega
   obtain ⟨u, path, out⟩ := child env' ctx' input room' (.internal (.inl inner)) admit
   rw [internalEnd] at path
-  have cap : u.regs R.pc < 75536 := out.pc ▸ room'
+  have cap : u.regs R.pc < 75672 := out.pc ▸ expr_end_bound room' admit
   have close : u.mem (u.regs R.p) = 93 := (out.look env'.lo cap).trans tail.1
   rw [load_count] at sel ⊢
   exact load_run push out run path (by rw [ctx.sp]; omega) env.lo env.pc cap close ctx.tmp space sel
@@ -100,7 +99,7 @@ an assignment the prefix cannot redirect to the named target. -/
 theorem left_run {x : Expr ns.length true} {ys : Row} (left : Handles ns x)
     (env : Env d ns vs s) (ctx : Context s true base depth)
     (text : Text d s.mem (s.regs R.p) (expression ns x ++ .sym (byte o) :: ys))
-    (room : s.regs R.pc + 4*(x.expand base base depth).code.length < 75536)
+    (room : s.regs R.pc + 4*exprLast x < 75536)
     (ok : (x.expand base base depth).ok = true) :
     ∃ t, Run B.atom s B.atom t ∧ Pending s t (expression ns x).length
       (x.expand base base depth).code (x.expand base base depth).src (x.expand base base depth).next o ∧
@@ -111,9 +110,9 @@ theorem left_run {x : Expr ns.length true} {ys : Row} (left : Handles ns x)
   have no : s.mem (s.regs R.p + 3*(expression ns x).length) ≠ 10 := by rw [tok]; exact byte_ne _
   obtain ⟨t,path,out⟩ := left env ctx input room (.internal (.inr (.inr no))) ok
   rw [internalEnd] at path
-  have cap : t.regs R.pc < 75536 := out.pc ▸ room
+  have cap : t.regs R.pc < 75672 := out.pc ▸ expr_end_bound room ok
   obtain ⟨u,edge,pend⟩ := shift_after out (ctx.first rfl).1 env.pc ((out.look env.lo cap).trans tok)
-  have last : u.regs R.pc < 75536 := pend.pc ▸ room
+  have last : u.regs R.pc < 75672 := pend.pc ▸ expr_end_bound room ok
   refine ⟨_,path.trans edge,pend,pend.env env last,
     ⟨pend.tmp,pend.sp.trans ctx.sp,by intro h; contradiction⟩, pend.text env.lo last ?_⟩
   rw [show s.regs R.p + 3*((expression ns x).length+1) =
@@ -123,7 +122,7 @@ theorem left_run {x : Expr ns.length true} {ys : Row} (left : Handles ns x)
 private theorem bin_run (a : Pending s t n bs src next o) (b : Reduced t u k cs arg last)
     (start : Run B.atom s B.atom t) (body : Run B.atom t B.combine u)
     (env : Env d ns vs s) (zero : s.regs R.op = 0) (dst : s.regs R.dst = base)
-    (space : base < 27) (room : u.regs R.pc < 75536) (sel : Select s (n+1+k) base dest bind) :
+    (space : base < 27) (room : u.regs R.pc < 75672) (sel : Select s (n+1+k) base dest bind) :
     ∃ v, Run B.atom s (written bind) v ∧
       Reduced s v (n+1+k) (bs ++ cs ++ [o.instr dest src arg]) base (base+1) := by
   have live : u.regs R.op ≠ 0 := by rw [b.op]; exact a.op_ne
@@ -141,15 +140,14 @@ private theorem handles_bin {x : Expr ns.length true} {y : Expr ns.length false}
   intro d vs s base dest depth bind env ctx text room sel ok
   simp only [Expr.expand,Bool.and_eq_true,decide_eq_true_eq] at ok
   obtain ⟨⟨okx,oky⟩,space⟩ := ok
-  simp only [Expr.expand,List.length_append,List.length_singleton] at room
+  rw [exprLast] at room
+  have last := (expr_tail x).1
   rw [bin_tokens] at text
   obtain ⟨t,run,pend,env',ctx',rhs⟩ := left_run left env ctx text (by omega) okx
-  let a := x.expand base base depth
-  have room' : t.regs R.pc + 4*(y.expand a.next a.next depth).code.length < 75536 := by
-    rw [pend.pc]; unfold a; omega
+  have room' : t.regs R.pc + 4*exprLast y < 75536 := by rw [pend.pc,expr_rows]; omega
   obtain ⟨u,path,out⟩ := right env' ctx' rhs room' (.internal (.inr (.inl pend.op_ne))) oky
   rw [internalEnd] at path
-  have cap : u.regs R.pc < 75536 := out.pc ▸ room'
+  have cap : u.regs R.pc < 75672 := out.pc ▸ expr_end_bound room' oky
   rw [bin_count] at sel ⊢
   exact bin_run pend out run path env (ctx.first rfl).1 (ctx.first rfl).2 space cap sel
 

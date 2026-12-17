@@ -73,7 +73,7 @@ private theorem publish_delta {i : Basic} (s : St) (enc : encode (.basic i) = [o
 arithmetic `combine` branch. Only the encoding and pre-staged path vary. -/
 theorem Reduced.write {i : Basic} (r : Reduced s t n bs base (base+1))
     (run : Run B.atom s B.write_value (stage t op x y)) (sel : Select s n base dest bind)
-    (lo : 1500000 ≤ s.regs R.p) (pc : 10000 ≤ s.regs R.pc) (room : t.regs R.pc < 75536)
+    (lo : 1500000 ≤ s.regs R.p) (pc : 10000 ≤ s.regs R.pc) (room : t.regs R.pc < 75672)
     (enc : encode (.basic i) = [op,dest,x,y]) :
     ∃ u, Run B.atom s (written bind) u ∧ Reduced s u n (bs ++ [i]) base (base+1) := by
   have here := sel.here r.toDelta lo room r.sp r.op

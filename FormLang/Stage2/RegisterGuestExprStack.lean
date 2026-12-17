@@ -132,7 +132,7 @@ private theorem restored_run (outer : Pushed s t) (inner : Reduced t u n bs src 
 theorem load_run (outer : Pushed s t) (inner : Reduced t u n bs src next)
     (openPath : Run B.atom s B.atom t) (body : Run B.atom t B.combine u)
     (low : 5200 ≤ s.regs R.sp) (lo : 1500000 ≤ s.regs R.p) (pc : 10000 ≤ s.regs R.pc)
-    (room : u.regs R.pc < 75536) (close : u.mem (u.regs R.p) = 93)
+    (room : u.regs R.pc < 75672) (close : u.mem (u.regs R.p) = 93)
     (tmp : s.regs R.tmp = base) (space : base < 27) (sel : Select s (1+n+1) base dest bind) :
     ∃ v, Run B.atom s (written bind) v ∧ Reduced s v (1+n+1) (bs ++ [.ld dest src]) base (base+1) := by
   have le : s.regs R.sp ≤ t.regs R.sp := by rw [outer.sp]; omega
