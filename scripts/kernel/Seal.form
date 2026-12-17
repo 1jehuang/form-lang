@@ -1,0 +1,251 @@
+system
+# Linux host filter for the GNU objcopy supervisor profile. Derive all
+# boundaries from program headers, never from symbols or section names.
+machine .globl _start
+machine _start:
+machine mov (%rsp), %rdi
+machine call seal
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine fk_3_fetch:
+machine xor %eax, %eax
+machine syscall
+machine ret
+machine fk_3_sendBytes:
+machine mov $1, %eax
+machine syscall
+machine ret
+
+space image 8388609
+space line 64
+const INTERRUPTED 0xfffffffffffffffc
+
+proc decimal p n
+local q digit
+q = n / 10
+if q == 0 goto last
+p = call decimal p q
+last:
+digit = n % 10
+digit = digit + 48
+store8 p digit
+p = p + 1
+return p
+end
+
+proc report ro rw limit
+local p stop size n
+p = addr line
+stop = call decimal p ro
+store8 stop 32
+stop = stop + 1
+stop = call decimal stop rw
+store8 stop 32
+stop = stop + 1
+stop = call decimal stop limit
+store8 stop 10
+stop = stop + 1
+again:
+size = stop - p
+n = call sendBytes 1 p size
+if n == INTERRUPTED goto again
+if n == 0 goto bad
+if n > size goto bad
+p = p + n
+if p < stop goto again
+return 0
+bad:
+return 1
+end
+
+# Complete trailing section table, with one writable NOBITS section
+# contained in the zero-fill tail. All ELF32 span sums widen to u64.
+proc sections base size dataEnd limit
+local off count index p kind start len stop flags found
+ off = load32 base 32
+ count = load16 base 48
+ index = load16 base 50
+ if index == 0 goto bad
+ if index >= count goto bad
+ stop = count * 40
+ stop = stop + off
+ if stop != size goto bad
+ p = base + off
+ found = 0
+loop:
+ kind = load32 p 4
+ len = load32 p 20
+ if kind == 8 goto bss
+ start = load32 p 16
+ stop = start + len
+ if stop > off goto bad
+ goto next
+bss:
+ if found != 0 goto bad
+ found = 1
+ flags = load32 p 8
+ if flags != 3 goto bad
+ start = load32 p 12
+ if start < dataEnd goto bad
+ if len == 0 goto bad
+ stop = start + len
+ if stop != limit goto bad
+next:
+ p = p + 40
+ count = count - 1
+ if count != 0 goto loop
+ return found
+bad:
+ return 0
+end
+
+proc seal argc
+local base size p left n x count tableEnd shoff i kind off va pa files mem flags align fileEnd limit prevFile prevMem ro rw roOff roEnd dataEnd
+if argc != 1 goto bad
+base = addr image
+size = 0
+readMore:
+p = base + size
+left = 8388609 - size
+n = call fetch 0 p left
+if n == INTERRUPTED goto readMore
+if n > left goto bad
+size = size + n
+if size > 8388608 goto bad
+if n != 0 goto readMore
+if size < 4109 goto bad
+# ELF32 little endian System V, ET_EXEC / EM_386.
+x = load64 base
+if x != 0x00010101464c457f goto bad
+x = load64 base 8
+if x != 0 goto bad
+x = load32 base 16
+if x != 0x30002 goto bad
+x = load32 base 20
+if x != 1 goto bad
+x = load32 base 24
+if x != 0x10000c goto bad
+x = load32 base 28
+if x != 52 goto bad
+shoff = load32 base 32
+if shoff > size goto bad
+x = load32 base 36
+if x != 0 goto bad
+x = load16 base 40
+if x != 52 goto bad
+x = load16 base 42
+if x != 32 goto bad
+count = load16 base 44
+if count == 5 goto profile
+if count != 7 goto bad
+profile:
+x = load16 base 46
+if x != 40 goto bad
+tableEnd = count * 32
+tableEnd = tableEnd + 52
+x = load32 base 4096
+if x != 0x1badb002 goto bad
+x = load32 base 4100
+if x != 3 goto bad
+x = load32 base 4104
+if x != 0xe4524ffb goto bad
+p = base + 52
+i = 0
+prevFile = 0
+prevMem = 0
+ro = 0
+roOff = 0
+roEnd = 0
+rw = 0
+dataEnd = 0
+segment:
+kind = load32 p
+off = load32 p 4
+va = load32 p 8
+pa = load32 p 12
+files = load32 p 16
+mem = load32 p 20
+flags = load32 p 24
+align = load32 p 28
+if va != pa goto bad
+if files > mem goto bad
+fileEnd = off + files
+if fileEnd > shoff goto bad
+limit = va + mem
+if limit > 0x400000 goto bad
+if i >= 4 goto metadata
+if kind != 1 goto bad
+if files == 0 goto bad
+if align != 4096 goto bad
+x = off | va
+x = x & 4095
+if x != 0 goto bad
+if off < prevFile goto bad
+if va < prevMem goto bad
+prevFile = fileEnd
+prevMem = limit
+if i == 3 goto writable
+if mem != files goto bad
+if i == 1 goto text
+if flags != 4 goto bad
+if i == 2 goto readonly
+if off != 0 goto bad
+if va != 0xff000 goto bad
+if files != tableEnd goto bad
+goto next
+text:
+if flags != 5 goto bad
+if off != 4096 goto bad
+if va != 0x100000 goto bad
+if files <= 12 goto bad
+goto next
+readonly:
+ro = va
+roOff = off
+roEnd = fileEnd
+goto next
+writable:
+if flags != 6 goto bad
+if files >= mem goto bad
+rw = va
+dataEnd = va + files
+goto next
+metadata:
+# Optional GNU property note pair inside R, then mandatory GNU_STACK.
+x = i + 1
+if x == count goto stack
+if flags != 4 goto bad
+if align != 8 goto bad
+if files == 0 goto bad
+if files != mem goto bad
+if off < roOff goto bad
+if fileEnd > roEnd goto bad
+x = off - roOff
+x = x + ro
+if va != x goto bad
+if i == 5 goto property
+if kind != 4 goto bad
+goto next
+property:
+if kind != 0x6474e553 goto bad
+goto next
+next:
+i = i + 1
+p = p + 32
+goto segment
+stack:
+if kind != 0x6474e551 goto bad
+if flags != 6 goto bad
+if align != 4 goto bad
+if va != 0 goto bad
+if off != 0 goto bad
+if mem != 0 goto bad
+x = call sections base size dataEnd prevMem
+if x == 0 goto bad
+x = call report ro rw prevMem
+return x
+bad:
+return 1
+end
