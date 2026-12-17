@@ -189,4 +189,36 @@ theorem query_reads {i j : T} {n m : Nat} {ys : List (D T)} {rs : List (Nat × T
     rw [arg_get ys _ _ h] at obs
     exact obs
 
+private def selectTip (x : D T) (p : Token T → Prop) : D T where
+  has t := p t.tip ∧ x.has t
+  closed h seen := ⟨h.view.2.2 ▸ seen.1, x.closed h seen.2⟩
+
+/-- The restriction to covers of neutral spines is essential. For arbitrary
+realizers, split a spine into its empty-request mark and all other marks.
+Both parts are proper, even for the empty spine. -/
+theorem spine_split (i : T) (xs : List (D T)) :
+    ∃ f g, xs.foldl app (atom i) = join f g ∧
+      ¬ xs.foldl app (atom i) ≤ f ∧ ¬ xs.foldl app (atom i) ≤ g := by
+  let x := xs.foldl app (atom i)
+  refine ⟨selectTip x (· = .mark i []), selectTip x (· ≠ .mark i []), ?_, ?_, ?_⟩
+  · apply D.ext
+    intro t
+    constructor
+    · intro ht
+      by_cases h : t.tip = .mark i []
+      · exact .inl ⟨h, ht⟩
+      · exact .inr ⟨h, ht⟩
+    · rintro (⟨_, ht⟩ | ⟨_, ht⟩) <;> exact ht
+  · intro le
+    have hit : x.has (query i xs.length xs.length []) :=
+      query_hit (Nat.le_refl _) (fun _ h => nomatch h)
+    have eq := (le hit).1
+    rw [query, pulse_tip] at eq
+    nomatch (Token.mark.inj eq).2
+  · intro le
+    have hit : (xs.foldl app (atom i)).has (.mark i []) := by
+      rw [atom, foldl_state, List.nil_append]
+      exact ⟨[], rfl, fun _ h => nomatch h⟩
+    exact (le hit).1 rfl
+
 end FormLang.Stage2.TermKernel.TermOpenOrder
