@@ -956,16 +956,32 @@ private def checkGate (base : FormLang.Backend.X64.XSt) : IO Unit := do
 
 #print axioms checkGate
 
--- Synthetic post-guest state, fixed 64-bit projection. Cache loaded code
--- words beneath the live updates, never decoded instructions or next PCs.
+-- Compute the two snapshots in the IO block, not inside a partially
+-- applied reader. Live writes (including mutations) shadow these words.
+private def cachedWords (m : Prime.Mem) (p : Nat) (ws : Array Nat) (a : Nat) : Nat :=
+  if p ≤ a ∧ a < p+128 ∧ (a-p)%8 = 0 then ws[(a-p)/8]! else m a
+
+private theorem cachedWords_eq (m : Prime.Mem) (p : Nat) :
+    cachedWords m p (Array.ofFn fun i : Fin 16 => m (p+8*i.val)) = m := by
+  funext a
+  unfold cachedWords
+  split
+  · rw [getElem!_pos _ _ (by simp; omega), Array.getElem_ofFn]
+    change m (p+8*((a-p)/8)) = m a
+    rw [show p+8*((a-p)/8) = a by omega]
+  · rfl
+
+#print axioms cachedWords_eq
+
+-- Synthetic post-guest state in the fixed 64-bit projection.
 private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
   let sp := 0x11af90
   let data := 0x11b900
   let poison := 0xdeadbeefcafebabe
-  let cache := fun (m : Prime.Mem) (p : Nat) =>
-    let ws := Array.ofFn (fun i : Fin 16 => m (p+8*i.val))
-    fun a => if p ≤ a && a < p+128 && a%8 == 0 then ws[(a-p)/8]! else m a
-  let code := cache (cache base.m.mem 0x1006c0) 0x11e710
+  let left := Array.ofFn (fun i : Fin 16 => base.m.mem (0x1006c0+8*i.val))
+  let withLeft := cachedWords base.m.mem 0x1006c0 left
+  let right := Array.ofFn (fun i : Fin 16 => withLeft (0x11e710+8*i.val))
+  let code := cachedWords withLeft 0x11e710 right
   let mem := fun a => if data ≤ a && a < data+2048 then poison else code a
   let x := {base with m := {base.m with
     mem := ServicePilotIretReady.view mem
