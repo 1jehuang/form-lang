@@ -112,22 +112,37 @@ theorem ModuleReady.select (pre : ModuleReady p s) (ok : verify seed = true)
   obtain ⟨_,_,path,calls,order,_,input⟩ := pre.select_framed ok src yes
   exact ⟨_,_,path,calls,order,input⟩
 
-theorem ModuleReady.denied (pre : ModuleReady p s) (ok : verify seed = true)
+theorem ModuleReady.denied_framed (pre : ModuleReady p s) (ok : verify seed = true)
     (src : From true files p) (no : supply p = none) :
-    ∃ u es, Run B.after_242 s B.halt u es ∧ Locals seed es ∧
+    ∃ u es, Run B.after_242 s B.halt u es ∧ Locals seed es ∧ Resolve.Arguments s u ∧
       (if p.source.program = [] then es = [] ∧ u.mem 75 = 34
        else es.map HostPort.Event.command = [1,8] ∧ u.mem 75 = 35) := by
   by_cases empty : p.source.program = []
   · obtain ⟨_,path,copy⟩ := Jobs.refuse src pre.toInput empty
-    exact ⟨_,_,path,(fun _ h => nomatch h),by rw [ite_eq_left empty]; exact ⟨rfl,copy.status⟩⟩
+    refine ⟨_,_,path,(fun _ h => nomatch h),?_,by rw [ite_eq_left empty]; exact ⟨rfl,copy.status⟩⟩
+    intro i cell
+    unfold Resolve.DriverWord at cell
+    exact copy.low (by omega) (by omega) (by omega) (by omega) (by omega) (by omega)
   rw [supply,ite_eq_right empty] at no
   split at no
   · cases no
   rename_i lang
   obtain ⟨_,path,copy⟩ := Jobs.language src pre.toInput empty
   have text : Text p.source.program := (Jobs.bounds src).text
-  obtain ⟨_,_,step,calls,order,status⟩ := Assemble.reject ok (copy.assembly src empty lang)
+  obtain ⟨_,_,step,calls,order,status,low⟩ := Assemble.reject_framed ok (copy.assembly src empty lang)
     (fun c hit => Nat.lt_trans (text.fits c hit) (by decide)) (by rwa [text.visible])
-  exact ⟨_,_,Run.silentThen path step,calls,by rw [ite_eq_right empty]; exact ⟨order,status⟩⟩
+  refine ⟨_,_,Run.silentThen path step,calls,?_,by rw [ite_eq_right empty]; exact ⟨order,status⟩⟩
+  intro i cell
+  unfold Resolve.DriverWord at cell
+  exact (low i (by omega) (by omega) (by omega)).trans
+    (copy.low (by omega) (by omega) (by omega) (by omega) (by omega) (by omega))
+
+theorem ModuleReady.denied (pre : ModuleReady p s) (ok : verify seed = true)
+    (src : From true files p) (no : supply p = none) :
+    ∃ u es, Run B.after_242 s B.halt u es ∧ Locals seed es ∧
+      (if p.source.program = [] then es = [] ∧ u.mem 75 = 34
+       else es.map HostPort.Event.command = [1,8] ∧ u.mem 75 = 35) := by
+  obtain ⟨_,_,path,calls,_,status⟩ := pre.denied_framed ok src no
+  exact ⟨_,_,path,calls,status⟩
 
 end FormLang.Stage2.HostedCompile

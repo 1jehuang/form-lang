@@ -71,15 +71,27 @@ theorem Assemble.accept (ok : verify seed = true) (pre : Input s xs)
 
 /-- In particular the compiler is not reached on a late vector failure
 with a nonzero plan prefix but an unpublished total. -/
+theorem Assemble.reject_framed (ok : verify seed = true) (pre : Input s xs)
+    (fits : ∀ c ∈ xs, c < 2^64) (bad : translation (visible xs) = none) :
+    ∃ t es, Run B.language s B.halt t es ∧ Locals seed es ∧ es.map HostPort.Event.command = [1,8] ∧
+      t.mem 75 = 35 ∧ ∀ i, i < 16777216 → i ≠ 75 → i ≠ 9999 → t.mem i = s.mem i := by
+  obtain ⟨g,ran,report⟩ := decision ok pre.bound fits
+  have zeroed := report.total
+  rw [bad] at zeroed
+  change g 524287 = 0 at zeroed
+  obtain ⟨_,_,path,reset,dispatch⟩ := run pre g
+  rw [result,ite_eq_left zeroed] at path
+  refine ⟨_,_,path,Locals.pair reset dispatch ran,by simp [reset.command,dispatch.command],rfl,?_⟩
+  intro i lo off port
+  exact (show (withTotal (returned s xs g) g).mem i = (returned s xs g).mem i from
+    ite_eq_right off).trans (returned_low s xs g lo port)
+
 theorem Assemble.reject (ok : verify seed = true) (pre : Input s xs)
     (fits : ∀ c ∈ xs, c < 2^64) (bad : translation (visible xs) = none) :
     ∃ t es, Run B.language s B.halt t es ∧ Locals seed es ∧ es.map HostPort.Event.command = [1,8] ∧
       t.mem 75 = 35 := by
-  obtain ⟨_,ran,report⟩ := decision ok pre.bound fits
-  have zeroed := report.total
-  rw [bad] at zeroed
-  obtain ⟨_,_,_,path,reset,dispatch,status⟩ := zero pre zeroed
-  exact ⟨_,_,path,Locals.pair reset dispatch ran,by simp [reset.command,dispatch.command],status⟩
+  obtain ⟨_,_,path,calls,order,status,_⟩ := reject_framed ok pre fits bad
+  exact ⟨_,_,path,calls,order,status⟩
 
 theorem Raw.run (ok : verify seed = true) (pre : Input s cs) (text : Text cs) (localSeed : s.mem 131 = 0) :
     ∃ g es, Run B.raw s B.compiled (returned s cs g) es ∧ Locals seed es ∧
