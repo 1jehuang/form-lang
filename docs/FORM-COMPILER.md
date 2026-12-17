@@ -93,7 +93,11 @@ connects legal plans to packed rows and patched bytes. Under `Entry` (GP
 base and vector support), stable fetch and no interference, `Correct.simulate`
 transfers finite paths. Reversing termination or unbounded execution also
 requires reachable scalar accesses to target RAM (`ScalarRAM`). This model
-does not verify the named assembler, running patcher, boot or trap delivery.
+does not by itself verify the named assembler, running patcher or boot.
+The [ordinary host proof](M1-IO.md#compiler) composes those stages with
+[actual fetch and store traces](../FormLang/Stage2/ProofVectorLiveFrame.lean)
+through normal retirement and the first pending instruction. It does not
+model partial effects of faulting vector stores or delivery of a trap.
 
 ## Image reflection
 

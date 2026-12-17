@@ -33,6 +33,9 @@ checking. [Proof framing](../bootstrap/proofs.form) supplies the ISA words,
 normalized program and RV64 payload from offset `0x5000`. The parser expands
 quotes into ordinary terms. Correct quotation, staging and output still
 matter: the checker does not independently decode the published file.
+For `./form SOURCE OUTPUT`, the [ordinary command proof](M1-IO.md#ordinary-linux-command)
+links this snapshot, the actual mode-3 syscall history and the installed ELF.
+It spells out the mount, instruction-audit and local storage assumptions.
 
 | Per check | Ordinary build, `--check`, audit root | Sealed toy proof |
 | --- | ---: | ---: |

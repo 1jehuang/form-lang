@@ -208,14 +208,20 @@ theorem claim : out26 = 18446744073709551615 + 1 by affine
 
 ## Trust boundary
 
-No proof above derives its premises from an exit status or establishes
-consistency. Connecting the [host](FORM-HOST.md) to these models still
-requires faithful parsing and [staging](../bootstrap/proofs.form) (including
-atom identity, specialization tables and the original instruction image),
-instruction traces, nonwrapping addresses, valid stack and heap accesses,
-stable fields within each epoch, reindexing, memo resets and correct failure
-publication. Model success does not guarantee enough fuel or space. A
-resource failure is not acceptance.
+The Form proofs above concern checker models. They do not derive their
+premises from an exit status. Separately, the [Lean host proof](M1-IO.md#proof-checking)
+connects the ordinary ELF command's mounted sources, actual proof jobs,
+[staging](../bootstrap/proofs.form), instruction traces, heap and first-failure
+behavior. It is not a proof of every CLI mode or an equivalence between
+two kernels. An incomplete instruction or arithmetic audit gives a physical
+prefix, not a refusal or an acceptance.
+
+[Installed truth](../FormLang/Stage2/LinuxStartTruth.lean) relates the raw
+term declarations to their checked witnesses in a fixed nontrivial model,
+conditional on explicit size bounds for the universe hierarchy. This is
+relative soundness, not an unconditional consistency claim. The reference
+bootstrap also replays the library's explicit term witnesses independently.
+Neither result promises enough fuel or space for an arbitrary declaration.
 
 For separate RV64 observations with Python 3, `bootstrap/native.elf` and
 `qemu-system-riscv64` on `PATH` (or set `QEMU` to its path), run:

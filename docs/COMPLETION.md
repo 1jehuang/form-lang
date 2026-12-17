@@ -95,7 +95,19 @@ lower bound, exhibit an attaining design or report the gap.
 - [x] M1.2 Match parsing and Form generation or rejection on framed bytes (`load_text`, `agreement`).
 - [x] M1.3 Bound arithmetic, buffers and stack. Exclude UART on compiler paths (`protected_all`, `protected_ram`).
 - [ ] M1.4 Verify production strings, snapshots, publication and failure preservation beyond the host protocol.
+  - [x] Ordinary ELF command: argv and mounted read bytes, mode-3 publication,
+    close and cleanup histories. The public name is unchanged until successful
+    rename under the [local storage contract](M1-IO.md#io-and-execution).
+  - [ ] Extend the process result to other CLI and publication modes. Justify
+    deployed path, descriptor, snapshot and syscall behavior against the contract.
 - [ ] M1.5 Connect encoding, ELF and runtime through the actual host and target beyond the scalar machine contracts.
+  - [x] [Ordinary Linux execution](M1-IO.md#ordinary-linux-command) through the
+    actual proof and file calls to installed scalar/RVV bytes and their cold,
+    live-RAM consumers. Rejection and incomplete measurement are distinct.
+  - [ ] Discharge or enforce the remaining guest measurement conditions. Establish
+    deployed reset, translation/coherence, fault and device behavior, including
+    partial vector faults and real delivery. Authenticate the initial checkout
+    and seed separately.
 - [x] M1.6 Reproduce complete native compiler ELFs across two generations (`self_hosted`, bootstrap comparisons).
 - [x] M1.7 Remove Lean and external parser dependencies from ordinary builds (`scripts/check-lean-free.py`).
 - [x] M1.8 Audit native roots and independently rebuild the pinned seed (`./form --audit`, `scripts/bootstrap.sh --check-reference`). This does not authenticate the checkout.

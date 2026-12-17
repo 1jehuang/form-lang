@@ -7,11 +7,14 @@ Lean and RV64/QEMU. Matching bytes alone proves neither correctness nor origin.
 
 Start with the [native prerequisites](FORM-HOST.md#reproduce-a-checkout).
 For independent checks add Bash, Python 3, GNU coreutils, `cmp`, the pinned
-Lean/Lake and `qemu-system-riscv64` (`QEMU` can name it). Use private, fresh
-outputs. Do not refresh a pin just to make a changed seed pass.
+Lean/Lake and `qemu-system-riscv64` on `PATH` or set `QEMU` to its absolute
+path. The Lean encoder test needs the executable path. Use a private, executable
+temporary filesystem. Do not refresh a pin just to make a changed seed pass.
 
 ```bash
 set -eu
+QEMU=$(command -v "${QEMU:-qemu-system-riscv64}")
+export QEMU
 d=$(mktemp -d)
 sha256sum -c bootstrap/native.sha256
 python3 scripts/check-lean-free.py
@@ -19,10 +22,20 @@ scripts/bootstrap.sh --check-reference "$d/reference"
 cmp bootstrap/native.elf "$d/reference/native2.elf"
 cmp "$d/reference/native2.elf" "$d/reference/native3.elf"
 scripts/check-native-compiler.sh "$d/encoder"
+PATH='' ./form --bootstrap "$d/host"
+cmp form "$d/host/form3"
+PATH='' "$d/host/form3" --audit
+for f in native2.elf native3.elf pipeline.elf compiler2.bin compiler3.bin stage1.ser stage2.bin stage3.bin; do
+  cmp "$d/reference/$f" "$d/host/$f"
+done
 ```
 
 - `check-lean-free.py` reconstructs the Linux host from the cold monitor and
   texts, tests the script-free kit with empty `PATH` and rejects stale witnesses.
+  For each scalar and vector ELF it sets `RLIMIT_FSIZE` only in the child.
+  Zero and one-byte-short limits preserve absence or the previous inode.
+  An exact limit installs a regular `0600` file with the expected bytes,
+  leaving an old hard link intact. Live and dangling symlinks are refused.
 - [Reference bootstrap](../scripts/reference-bootstrap.sh) boots the pinned ELF
   on `bootstrap/native.form`, then boots its output on the same text. Generation
   three rebuilds `bootstrap/seed.elf` from `pipeline.form`. Compare **whole**
@@ -32,8 +45,10 @@ scripts/check-native-compiler.sh "$d/encoder"
   `nativeSafeCheck`. [NativeAudit](../scripts/NativeAudit.lean) checks transitive
   dependencies of declarations in its imported FormLang modules, including
   private helpers, against `propext`, `Classical.choice`, `Quot.sound`. This is
-  not a whole-repository audit. The reference run at `9024131` reproduced the
-  seed identified by [native.sha256](../bootstrap/native.sha256).
+  not a whole-repository audit. The reference run with proof tree `6198c1dd`
+  audited 73,151 declarations across 1,591 modules and reproduced the pinned
+  [native seed](../bootstrap/native.sha256). All eight outputs matched an
+  independent empty-`PATH` bootstrap. These counts describe that run only.
 - `check-native-compiler.sh` is a separate straight-line encoder diagnostic
   with a host-built monitor/ELF shell. `NativeRuntime.total` covers up to 2,048
   complete four-word records, short literals, add, truncated subtract, word
@@ -61,21 +76,77 @@ see `Sys.Call.BSteps.bounded`, `tri_peak`, `Sys.Data.Triple.matchT`,
 `Sys.Arena.alloc_arena` and `Sys.WpCtl.Triple.of_D`. The tight `2*n+1` stack
 example for `tri` is not a universal inferred depth budget.
 
-To isolate frontend, guard and codegen regressions or build later Linux and
-vector proofs not guaranteed by the bootstrap audit:
+For a proof-only rebuild of the same roots and separate execution controls:
 
 ```bash
 set -e
-lake build FormLang.Stage2.{ValidationSys,SysValidate,SysCodegen,ProofInstalled,SimdGuestCall}
+mapfile -t roots < <(sed -n 's/^import \(FormLang\..*\)/\1/p' scripts/NativeAudit.lean)
+lake build "${roots[@]}"
+lake env lean scripts/NativeAudit.lean
 for test in M1Validation SysValidate SysCodegen; do
   lake env lean --run "scripts/$test.lean"
 done
+lake env lean --run FormLang/Stage2/LinuxExecCheck.lean
+lake env lean --run FormLang/Stage2/LinuxPackCheck.lean
+python3 scripts/test-logic-native.py
+python3 scripts/test-affine-native.py
 ```
 
 ## Toolchain acceptance
 
-Checks below apply to the stated semantics. The open [M1 rows](COMPLETION.md#m1-self-hosting)
-include making the real host and devices meet those semantics.
+A check below applies to the named semantics and preconditions. It does not
+certify a platform. The [M1 rows](COMPLETION.md#m1-self-hosting) retain the
+outstanding deployment and coverage requirements.
+
+### Ordinary Linux command
+
+For `./form SOURCE OUTPUT` (no flags), start at
+[ordinary_process](../FormLang/Stage2/LinuxStartOrdinary.lean) and apply
+[Machine.toolchain](../FormLang/Stage2/LinuxStartToolchain.lean). The witness
+starts at offset `0x100`, reads three argument pointers, copies the resource
+table, and follows the driver, compiler and nested services on the same
+translated stack. It takes no file list, parsed plan, proof transcript, ELF,
+audit success or exit code as input. The initial conditions are:
+
+- Exact `LinuxSeed.verify` image, immutable instruction bytes and the modeled
+  x86 operations, stack, depth, mappings and isolation. `Args.Initial` requires
+  the three mapped C strings, sufficient space for the copied arguments,
+  DF clear and zeroed host BSS. The source must have a root name, root
+  reads follow the final component, neither operand starts with `-` and
+  the destination has a legal mode-3 basename and fewer than 4,096 bytes.
+- `Resolve.Mounted` supplies honest observations of a stable input world and
+  word bounds on reached metadata and replies. It does **not** promise that
+  files exist or reads succeed. File replies are external data. A directory
+  interpretation of output is needed only after deriving the syscall trace.
+
+The [partition](../FormLang/Stage2/LinuxStartPartition.lean) distinguishes:
+
+1. Failed acquisition or normalization. The first has no slot 16 call. The
+   second has one measured normalizer rejection. Both reach exit 1 without
+   a proof or output invocation. A successful slot-20 read can still supply
+   unusable source, e.g. an empty file or an embedded NUL.
+2. [Incomplete measurement](../FormLang/Stage2/LinuxStartGuest.lean). Enter
+   slot 21 and its first uncleared guest on the real caller stack. There is
+   no invented reply, refusal or exit. `FirstCall.diagnosis` distinguishes
+   exhausting the allowance, stuck fetch/step and a returning guest with
+   a monitored carry. The latter two preclude clearance at **any** limit
+   for this packet. The allowance measures guest instructions externally,
+   not an implemented timeout or the term kernel's reduction fuel.
+3. A completed compiler refusal. Exit 1, no publication call, and either
+   no verifiable candidate or the first failed mandatory proof job. Earlier
+   compiler file calls are **reads**, not output submissions.
+4. A [submission](../FormLang/Stage2/LinuxStartPublisher.lean). Exit 0 iff
+   its actual `renameat` returned zero. This is not inferred from comparing
+   old and new file contents. A failed publication exits 1. The exit point
+   is the input to syscall 60 at `0x177`, not evidence of parent notification
+   or that all log bytes were delivered.
+
+After successful normalization, [Setup.threshold](../FormLang/Stage2/LinuxStartThreshold.lean)
+characterizes which limits admit a completed process. If there is one, there is a least
+one, and a single completed run works at every larger limit. A positive
+minimum pins the first excessive invocation and its proper instruction
+prefix at each smaller limit. This neither assumes deterministic OS results
+nor proves that some limit always suffices.
 
 ### Compiler
 
@@ -97,12 +168,23 @@ include making the real host and devices meet those semantics.
   assuming termination. Require fitting lowering, related initial registers
   and byte RAM, `ReachableSafe`, `AvoidsUART` and confined assembly (`AsmWF` for
   reverse transfer). Observations cover homed registers and mapped data.
-- [ ] **C4.** Transfer `NamedParse` and `NamedControl` to the complete running
-  assembler, including labels, scratch, proof erasure, malformed input and limits.
-- [ ] **C5.** Verify all production transformations through RVV execution,
-  relocation, wrapping, aliasing, faults and refusal. `SimdGuest.verified_legal`
-  reaches Linux slot 37 RET with a legal staged packet and `Safe`, not arbitrary
-  vector programs. See the [compiler](FORM-COMPILER.md).
+- [x] **C4.** [RegisterGuest.verified_decision](../FormLang/Stage2/RegisterGuestResult.lean)
+  covers the actual slot-8 caller-visible result for the visible prefix,
+  including malformed input, labels, register/scratch limits and output
+  bounds. `RegisterGuest.self_compile` identifies the assembler's own
+  instruction list. `Decided.quoted` binds the proof-erased source, ISA and
+  application payload. For admitted named scalar programs, `named_correct`
+  relates forward and backward labels and source paths to the cold file,
+  subject to the arithmetic, data mapping and UART conditions above.
+- [x] **C5 (mixed machine).** `SimdGuest.safe_of_entry` discharges the
+  instruction-safety premise for slot 37. `ProofVector.Verified` and
+  `Simd.VectorMixed.Correct` bind reserved rows, patching, relocation and
+  wrapping four-lane operations including aliases to the installed payload.
+  [Live.Consumer](../FormLang/Stage2/ProofVectorLive.lean) under `ScalarRAM`
+  gives either arbitrarily long normal prefixes or a first stop (setup,
+  ECALL or a failing source row and pending instruction). `Live.prefix_frame`
+  identifies the last translated scalar store or active lane writing each
+  changed byte. This is not fault delivery or partial-fault store semantics.
 
 ### Proof checking
 
@@ -113,14 +195,28 @@ include making the real host and devices meet those semantics.
 - [x] **K2.** `LogicCheck.verify_sound` and `LogicLedger.module_sound` cover
   decoded tactics and resolved jobs, including empty index domains, hypothesis
   scope, specialization, ledger induction and ordered `use`.
-- [ ] **K3.** `TermKernel.verifyWith_sound` derives typing. `verifyWith_consistent`
-  excludes targets convertible to `∀ P : Prop, P`. Prove mathematical soundness
-  relative to a stated foundation, not just this syntactic exclusion. Retain
-  independent witness replay. See the [kernel boundary](FORM-KERNEL.md).
-- [ ] **K4.** `ProofGate.replay_iff` binds claims to sources and one snapshot.
-  Complete actual input-to-verdict transfer across imports, parsing, elaboration,
-  frames, memoization and collection. Prove all mandatory checks bind the same
-  ISA and payload and that a failing check always blocks publication.
+- [x] **K3 (relative).** `TermKernel.verifyWith_sound` derives typing.
+  [installed_truth_of_bounds](../FormLang/Stage2/LinuxStartTruth.lean)
+  constructs a nontrivial interpretation on `Nat` **before** the run and
+  relates each raw term declaration to its checked heap root and truth in
+  both the original and countable models. `Issued.truth` uses that submission's
+  snapshot. The foundation is Lean plus **explicit hypotheses**, not new
+  axioms: an increasing hierarchy of size bounds with an infinite first
+  bound and closure below each bound under dependent sums and power sets.
+  `CardinalCuts.sizes_iff` characterizes this construction's size parameter.
+  Neither existence of this hierarchy nor unconditional consistency follows.
+  The same reference run independently replayed 8,999 explicit declarations
+  (4,761 theorems) in 520 modules. Separate controls covered the 13 non-term
+  claims, eight complete proof replays including installed ELFs, 29 rejected
+  mutations and four CLI failures that left the prior output intact.
+- [x] **K4 (measured path).** [Decided.decision](../FormLang/Stage2/LinuxStartResult.lean)
+  and `Transaction.link` bind the physical driver verdict to `Walk`, `Claims`
+  and `CheckedHeap`, including imports, elaboration, memoization, compaction
+  and final roots. Mandatory names occur once, with the same source, ISA
+  and bytes after the ELF's `0x5000` header. `Decided.no_file` blocks output
+  on a first fault. `Submission.substitutions` fixes the receipt under
+  agreement on reached paths, not an assumption of equal whole directories.
+  A receipt alone is not execution evidence. See [kernel](FORM-KERNEL.md).
 
 ### I/O and execution
 
@@ -129,24 +225,63 @@ include making the real host and devices meet those semantics.
   bounded transfers, narrowing and readback at the model and command boundaries.
   Widths are 1, 4 and 8 bytes. Reject partial cells, but compare even the
   final padded scratch word for empty or unaligned byte lengths.
-- [ ] **F2 (M1.4).** `HostFile.install_exact`, `LinuxFile.read_refines` and
-  `publish_refines` use descriptor, memory and OS contracts. Verify the complete
-  caller, path identity, short transfers, close, readback and rename failure
-  handling on the normal `bootstrap/files.form` path.
+- [x] **F2 (M1.4, ordinary mode 3).** [Reads.occurrence](../FormLang/Stage2/LinuxStartReads.lean)
+  and `SourceAt.body` pair each successful read with its mapped lookup,
+  size-plus-one probe, actual RAX, kernel bytes and caller cells, even for
+  repeated paths. Once the probe is reached, [InputTrace.probed](../FormLang/Stage2/HostedCompileReadBytes.lean)
+  proves that success is equivalent to exact length and a successful close.
+  `EarlyFiles.traces` retains the optional final failed request, including a
+  malformed path with no syscall.
+  [Issued.at_prefix](../FormLang/Stage2/LinuxStartJournal.lean) and
+  `final_state` replay the actual slot-20 registers, names and bytes. Every
+  cut preserves unrelated names. The public entry changes only on successful
+  rename. The private entry can remain after cleanup failure. The descriptor
+  binding is gone on return. A failed parent close cannot undo a commit.
+  `Publication.create_origin` derives the sibling from the preceding sixteen
+  returned random bytes, not an assumed collision-free name.
+
+  The [storage contract](../FormLang/Stage2/ProofFileObservation.lean) covers
+  exclusive creation, the observed write result, post-write size and the
+  bytes returned by offset-zero pread, including its untouched buffer suffix.
+  It does not assume successful calls, matching contents or a correct verdict.
+  The program clears and compares the scratch window. Interpretation uses a
+  pinned, stable local parent, stable descriptor bindings, no competing changes,
+  synchronous unambiguous rename/unlink and no hidden directory effects. It
+  does not cover crashes, races, durable writes or all CLI file modes.
 - [x] **E1 (M1.5).** [read_build_live](../FormLang/Stage2/NativeTrapRun.lean)
   connects the same read, compiler halt, installed scalar bytes and fresh cold
   consumer under C3's safety conditions and `Reliable`. `Application.reflect_trace`
   recovers evaluation. The [Form ELF](FORM-ELF.md) proof is separate.
-- [ ] **E2 (M1.5).** `RamHalt` uses byte RAM throughout the payload, with
-  immutable decoded code and static mapping. Justify actual reset, PMP/Sv39,
-  coherent fetch, live translation, absence of interference, uninterrupted trap
-  routing and responsive devices. `ignored_shutdown` shows why a retired
-  store cannot imply poweroff.
-- [ ] **E3.** [Scalar.Setup.end_to_end](../FormLang/Stage2/ProofInstalled.lean)
-  and `Installed.cold` link the audited scalar algorithm to the installed file
-  under mounted storage, ABI, hardware and checked-call hypotheses. Derive
-  those premises and inter-command control from Linux execution. Authenticate
-  the initial checkout and seed separately.
+- [x] **E2 (M1.5, live machine).** [NativeLive.Consumer](../FormLang/Stage2/NativeLiveCold.lean)
+  derives decoded fetch and translated data access throughout the scalar
+  run from installed bytes. `NativeFetch.halt_iff` and the vector live
+  proofs use the evolving byte RAM, not an independently supplied immutable
+  payload. Assume the modeled reset, PMP/Sv39 and coherent single-hart RAM
+  without interfering writes or stale translations. `Reliable` supplies
+  uninterrupted routing and responsive devices. `ignored_shutdown` shows
+  why a retired store alone cannot establish shutdown.
+- [x] **E3 (ordinary ELF).** `Machine.toolchain` gives the process cases above.
+  On a successful submission under the storage contract, `Issued.delivery`
+  and `Issued.consume` identify the installed file with the checked candidate,
+  its mounted receipt and its [scalar or vector consumer](../FormLang/Stage2/LinuxStartInstall.lean).
+  Only claims that concern the program establish properties of it. No arbitrary
+  payload termination, physical-platform conformance or seed authentication follows.
+
+### Limits that affect acceptance
+
+- A parsed and scoped input is not necessarily an encodable proof job.
+  [separator_limit](../FormLang/Stage2/ModuleGuestDecideWireLimit.lean)
+  exhibits two sections totaling 786,432 cells. Inserting the LF takes the
+  term job one byte over its limit even though the total wire fits.
+- A finite memory prefix is not the entire reservation.
+  [native_prefix](../FormLang/Stage2/SimdGuestDecisionBoundary.lean) shows
+  why omitting the terminal relocation word can make an independent list
+  validator reject a prefix of a frame the running guest actually accepts.
+- The remaining [M1.4 and M1.5 obligations](COMPLETION.md#m1-self-hosting)
+  include other invocation modes, checking or enforcing guest measurement
+  for arbitrary inputs, and justifying the assumed OS, translation, fault
+  and device behavior on the deployed system. No theorem authenticates the
+  initial checkout. A boot request or shutdown store is not delivery.
 
 ## Independent QEMU adapter
 

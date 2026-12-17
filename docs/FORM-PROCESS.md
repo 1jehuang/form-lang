@@ -72,8 +72,14 @@ unambiguous local rename. Cleanup may fail. If initial stage stat fails
 after exclusive creation, cleanup relies on stable paths rather than an
 identity check. This does not prove real syscall delivery, packing, randomness,
 termination, power-loss safety or a transaction over multiple files.
-See [positive cases](../FormLang/FileClients.form), [refusals](../FormLang/FileReject.form)
-and the [reference adapter](M1-IO.md).
+See [positive cases](../FormLang/FileClients.form) and [refusals](../FormLang/FileReject.form).
+
+For the ordinary ELF command, the [separate Lean result](M1-IO.md#io-and-execution)
+replays the actual mode-3 syscall arguments, mapped bytes and raw returns.
+It links the read occurrences and the compiler's submitted bytes to the
+public name at every syscall cut. The local storage contract is explicit.
+This is not a proof of Linux itself or of mode 4 or 5 in their full callers.
+The [Python reference adapter](M1-IO.md#independent-qemu-adapter) is a different publisher.
 
 ## Git and Lake calls
 
