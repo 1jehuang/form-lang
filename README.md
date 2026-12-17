@@ -5,47 +5,77 @@
   <img src="assets/form-mark.png" alt="Form's nested Platonic solids" width="152">
 </picture>
 
-# form-lang
+# Form
 
-**Prove what code does and what it costs.**
-
-Form is a self-hosted systems language. Proofs can inspect the [RISC-V bytes](docs/FORM-ELF.md#checked-sys-add) the compiler emits.
+**Write low-level code. Prove what it does and what it costs.**
 
 [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-HOST.md#follow-a-proof) · [Design goals](https://jcode.sh/form-lang)
 
 </div>
 
+Form is a systems programming language for writing low-level code and mathematical proofs together. Our goal is software that is correct by construction and as fast as the hardware allows.
+
+**In Form, the abstraction is a proof.** You choose the registers, memory accesses and branches. Once you prove that [four instructions implement a snapshot](#what-does-a-snapshot-cost) in a memory model, you can reason about snapshots instead of registers. That abstraction adds no instructions to the program.
+
+The compiler’s main job is to check the mathematics. Most `.form` files in the [library](FormLang/) contain only definitions and proofs, with no binary to emit. When you do build an executable, Form translates your code without an optimization pass. Your proofs can inspect the [source and instructions](docs/FORM-COMPILER.md#image-reflection) and even the [RISC-V bytes](docs/FORM-ELF.md#checked-sys-add) from that same build.
+
 ## Quickstart
 
-From a trusted checkout on **Linux x86-64**, build a **bare-metal RV64** image. No installation required.
+Here’s a program and a proof about it:
+
+```text
+registers x y result
+result = x + y
+
+theorem sum : out2 = in0 + in1 by affine
+```
+
+Form numbers registers from zero. `in0` and `in1` are the initial values of `x` and `y`. `out2` is the final value of `result`. The [affine checker](docs/FORM-LANGUAGE.md#arithmetic) proves that the emitted Form instruction puts the sum in `result` for **every pair of 64-bit inputs**, including wraparound.
+
+The [full example](examples/image.form) adds a second theorem, `exact_row`, that specifies the instruction down to the order of its operands. From a trusted checkout on **Linux x86-64**, check both proofs without installing anything or writing a binary:
+
+```sh
+./form --check examples/image.form
+```
+
+### Do the proofs change the binary?
+
+Build a **bare-metal RV64** executable, then build the same program without either proof. `--reference` requires the two files to match byte for byte.
 
 ```sh
 work=$(mktemp -d)
-cp examples/image.form "$work/sum.form"
-./form "$work/sum.form" "$work/sum.elf"
+./form examples/image.form "$work/sum.elf"
+printf 'registers x y result\nresult = x + y\n' > "$work/plain.form"
+./form --reference "$work/sum.elf" "$work/plain.form" "$work/plain.elf"
 ```
 
-[The example](examples/image.form) computes `result = x + y`. Its `sum` theorem proves the answer for every pair of 64-bit inputs, including wraparound. `exact_row` also checks operand order in the emitted instruction.
+The files are identical. Form checks proofs at build time and erases them. Proofs are optional, so a successful build alone doesn’t establish correctness.
 
-Swap the operands and rebuild against the same output:
+### What if the answer is right but the instruction is wrong?
+
+Swap the operands and rebuild:
 
 ```sh
-sed 's/result = x + y/result = y + x/' "$work/sum.form" > "$work/swapped.form"
+sed 's/result = x + y/result = y + x/' examples/image.form > "$work/swapped.form"
 ./form "$work/swapped.form" "$work/sum.elf"
 ```
 
-Expect a failed build:
+The build fails:
 
 ```text
 checked sum by affine
 declaration exact_row failed type checking
 ```
 
-The answer stayed the same, but the instruction changed. Form leaves the original `sum.elf` untouched.
+Addition commutes, so `sum` still holds. The instruction reads its operands in the opposite order, so `exact_row` fails. Form leaves the original `sum.elf` untouched.
 
 ## What does a snapshot cost?
 
-In Form’s [memory model](docs/FORM-MATH.md#snapshot-cost), one page-table entry covers a workspace. Mark it read-only and flush the translation cache (TLB). **No pages are copied.**
+Performance can be part of the specification. You can prove how much work an implementation does, then ask whether any correct implementation could do less.
+
+In Form’s [memory model](docs/FORM-MATH.md#snapshot-cost), one page-table entry covers a workspace. The snapshot implementation sets up the address and value, marks the entry read-only and flushes the translation cache (TLB). **It copies no pages.**
+
+Suppose the entry must change and the TLB holds its old value. Every correct implementation in this model needs at least one write and one flush. The table compares the implementation with the proven lower bounds for that case.
 
 | Resource | [Exact cost](FormLang/Snapshot.form) | [Lower bound](FormLang/SnapshotBound.form) |
 | :--- | ---: | ---: |
@@ -55,9 +85,14 @@ In Form’s [memory model](docs/FORM-MATH.md#snapshot-cost), one page-table entr
 | Page-table writes | 1 | 1 |
 | TLB flushes | 1 | 1 |
 
-If the entry must change and the TLB holds its old value, every correct implementation in this model needs a write and a flush. The other two instructions set up the address and value. These are not CPU cycles.
+Can we close the gap between four instructions and two? When the registers already hold the address and value, a [second implementation](FormLang/SnapshotClients.form#L95-L172) skips setup and reaches the **two-instruction minimum**. The model counts operations, not CPU cycles.
 
-Check the bound with `./form --check FormLang/SnapshotBound.form`.
+The [caller proof](FormLang/SnapshotCaller.form) treats the original four instructions as a single operation with the same cost. A [loop](FormLang/SnapshotClients.form#L62-L93) checks twice whether the entry is zero. Starting from zero, the first iteration sets the entry to one, so the second skips the work. The loop pays for exactly one snapshot.
+
+```sh
+./form --check FormLang/SnapshotBound.form
+./form --check FormLang/SnapshotClients.form
+```
 
 ## Self-hosting
 
@@ -71,6 +106,6 @@ PATH='' "$d/build/form3" --audit
 
 Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow several minutes. Neither needs Lean, Python or a system compiler. To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
 
-Form is experimental and [source-available](LICENSE). Builds check the proofs you supply. [Release certification](docs/RUNTIME-RELEASE.md) is separate.
+Form is experimental and [source-available](LICENSE). [Release certification](docs/RUNTIME-RELEASE.md) is separate from proof checking.
 
 [Examples](examples/) · [CLI and kit](docs/FORM-HOST.md) · [Lean reference](docs/LEAN-REFERENCE.md) · [Kernel demos](docs/SERVERLESS.md) · [Roadmap](docs/COMPLETION.md)
