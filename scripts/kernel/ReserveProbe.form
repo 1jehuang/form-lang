@@ -1,0 +1,113 @@
+system
+# 514 MiB of address space, only two data pages touched.
+const span 0x20200000
+const halfway 0x10100000
+const page 4096
+const anonPrivate 34
+const anonFixed 50
+const rw 3
+space statusWord 4
+string passed "FORM RESERVE PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Four syscall arguments. Anonymous mmap ignores fd, offset is zero.
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine xor %r8d, %r8d
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+proc probe
+local base mid other r pid status msg
+base = call raw 9 0 span 0 anonPrivate
+if base >= 0xfffffffffffff001 goto fail
+mid = base + halfway
+other = mid + page
+r = call raw 10 mid page rw 0
+if r != 0 goto fail
+store64 mid 41
+r = call raw 10 mid page 0 0
+if r != 0 goto fail
+r = call raw 10 mid page rw 0
+if r != 0 goto fail
+r = load64 mid
+if r != 41 goto fail
+
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto fail
+status = addr statusWord
+store32 status 1
+r = call raw 61 pid status 0 0
+if r != pid goto fail
+r = load32 status
+if r != 0 goto fail
+# Neither the child's private write nor its hole should propagate.
+r = load64 mid
+if r != 41 goto fail
+r = call raw 10 other page rw 0
+if r != 0 goto fail
+r = load64 other
+if r != 0 goto fail
+
+# Replace only our own mapping, discarding its backing.
+r = call raw 9 base span 0 anonFixed
+if r != base goto fail
+r = call raw 10 mid page rw 0
+if r != 0 goto fail
+r = load64 mid
+if r != 0 goto fail
+store64 mid 77
+r = call raw 11 other page 0 0
+if r != 0 goto fail
+r = call raw 11 base span 0 0
+if r != 0 goto fail
+
+# Hint at the old address but allow Linux to choose another free span.
+base = call raw 9 base span 0 anonPrivate
+if base >= 0xfffffffffffff001 goto fail
+mid = base + halfway
+r = call raw 10 mid page rw 0
+if r != 0 goto fail
+r = load64 mid
+if r != 0 goto fail
+r = call raw 11 base span 0 0
+if r != 0 goto fail
+msg = addr passed
+r = call raw 1 1 msg 17 0
+if r != 17 goto fail
+store8 status 10
+r = call raw 1 1 status 1 0
+if r != 1 goto fail
+return 0
+
+child:
+r = load64 mid
+if r != 41 goto fail
+store64 mid 42
+r = call raw 9 other page 0 anonFixed
+if r != other goto fail
+r = call raw 10 other page rw 0
+if r != 0 goto fail
+store64 other 99
+r = call raw 11 other page 0 0
+if r != 0 goto fail
+r = load64 mid
+if r != 42 goto fail
+return 0
+fail:
+return 1
+end
