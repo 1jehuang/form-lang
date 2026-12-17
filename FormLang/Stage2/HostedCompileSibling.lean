@@ -113,9 +113,12 @@ theorem placed : Fixed u q r ∧ Arguments s u := by
   · intro i cell
     unfold protectedCell at cell
     refine read.frame i ⟨?_,?_,?_,?_,?_⟩ ?_ ?_ <;> omega
-  · intro i small top
-    exact (read.frame i (HostedFile.caller small (by omega)) (by omega) (.inl (by omega))).trans
-      (prepared.frame i (by omega) (by omega) (.inl top) (.inl (Nat.lt_of_lt_of_le (by omega : i < 400000) (Nat.le_add_right _ _))))
+  · intro i cell
+    unfold DriverWord at cell
+    have caller : HostedFile.Caller i := by constructor <;> omega
+    have lower : 400000 ≤ (cursor files).free := Nat.le_add_right _ _
+    exact (read.frame i caller (by omega) (.inl (by omega))).trans
+      (prepared.frame i (by omega) (by omega) (by omega) (.inl (by omega)))
 
 theorem next : Queue u q r (files ++ [(name,src)]) more := by
   have inc := prepared.start

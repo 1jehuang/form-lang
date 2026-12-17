@@ -79,7 +79,8 @@ theorem ModuleReady.build (pre : ModuleReady p s) (ok : LinuxSeed.verify seed = 
       · obtain ⟨_,_,build⟩ := good.build
         obtain ⟨last,product⟩ := c.result.scalar src rfl build
         exact .inr ⟨_,es,_,_,⟨_,_,_,_,_,_,c,.scalar,last,(List.append_nil es).symm⟩,
-          product,Agrees.scalar src sel build,c.args.trans (fun i lo _ => Simd.scalar_frame t i (by omega))⟩
+          product,Agrees.scalar src sel build,c.args.trans (fun i cell =>
+            Simd.scalar_frame t i (by unfold Resolve.DriverWord at cell; omega))⟩
       obtain ⟨_,path,bad⟩ := c.result.failure good
       refine .inl ⟨_,_,Run.thenSilent c.path path,c.calls,?_,denied_scalar src sel good⟩
       simp only [List.mem_cons,List.not_mem_nil,or_false]

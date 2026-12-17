@@ -114,7 +114,7 @@ theorem fill (page : Page) (wr : WriteReplies) (mount : Mounted e world)
   induction more generalizing before s with
   | nil =>
     rw [List.append_nil]
-    exact ⟨s,[],Run.refl,.nil,h.toHeld,fun _ _ _ => rfl⟩
+    exact ⟨s,[],Run.refl,.nil,h.toHeld,fun _ _ => rfl⟩
   | cons f rest ih =>
     obtain ⟨name,src⟩ := f
     obtain ⟨u,ev,path,read,next,args⟩ := advance page wr mount (locate prior b) h

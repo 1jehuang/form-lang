@@ -63,7 +63,10 @@ theorem ModuleReady.compile (pre : ModuleReady p s) (ok : verify seed = true)
   obtain ⟨u,_,path,calls,order,args,h⟩ := pre.select_framed ok src yes
   obtain ⟨g,_,last,more,cmds,report⟩ := Raw.run ok h.input h.text h.internal
   exact ⟨_,_,_,yes,Run.trans path last,calls.append more,by rw [List.map_append,order,cmds],
-    h.finish src report,args.trans (fun i lo hi => Raw.keep u cs g i (by omega) (by omega))⟩
+    h.finish src report,args.trans (by
+      intro i cell
+      unfold Resolve.DriverWord at cell
+      rw [Raw.frame _ _ _ (by omega) (by omega),Raw.counted,Isa.upd,ite_eq_right (by omega)])⟩
 
 theorem Compilation.fits (c : Compilation seed p s ws cs t g es) (fit : HostPort.Fits s) :
     HostPort.Fits t := c.path.fits fit c.calls.replies

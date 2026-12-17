@@ -90,9 +90,10 @@ theorem keep (i : Nat) (off : i ≠ 75) (safe : HostedProof.Protected i) :
     t.mem i = e.before i := by rw [j.final,Isa.upd,ite_eq_right off,j.driver.preserved i safe]
 
 theorem arguments : Resolve.Arguments s t := by
-  intro i lo hi
+  intro i cell
+  unfold Resolve.DriverWord at cell
   exact (j.keep i (by omega) (by unfold HostedProof.Protected; omega)).trans
-    (j.layout.preserved (by omega) (by omega))
+    (j.layout.low (by omega) (by omega) (by omega) (by omega) (by omega) (by omega))
 
 theorem candidate : t.mem 72 = 3700000 ∧ t.mem 73 = 4 * (Candidate.elf s).length ∧ t.mem 74 = 4 ∧
     At t.mem 3700000 (Candidate.elf s) ∧ At t.mem 3705120 (Candidate.payload s) ∧

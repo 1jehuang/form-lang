@@ -70,7 +70,8 @@ theorem ModuleReady.select_framed (pre : ModuleReady p s) (ok : verify seed = tr
   rename_i more
   obtain ⟨t,path,copy⟩ := Jobs.language src pre.toInput more
   have args : Resolve.Arguments s t := by
-    intro i lo hi
+    intro i cell
+    unfold Resolve.DriverWord at cell
     exact copy.low (by omega) (by omega) (by omega) (by omega) (by omega) (by omega)
   have pending := copy.pending pre.mode
   have ctrl : t.mem 131 = 0 :=
@@ -95,7 +96,10 @@ theorem ModuleReady.select_framed (pre : ModuleReady p s) (ok : verify seed = tr
   have low (i : Nat) (lo : 12000 ≤ i) (hi : i < 2100000) : u.mem i = t.mem i :=
     ready.low i (by omega) (by omega) (by omega)
   refine ⟨_,_,Run.silentThen path step,calls,by rwa [beforeRaw,ite_eq_right lang],
-    args.trans (fun i lo hi => low i (by omega) (by omega)),
+    args.trans (by
+      intro i cell
+      unfold Resolve.DriverWord at cell
+      exact ready.low i (by omega) (by omega) (by omega)),
     ⟨ready.base.trans copy.base,ready.text,ready.n,ready.pos,ready.bound⟩,bytes,
     (ready.low _ (by decide) (by decide) (by decide)).trans ctrl,ready.kind.trans copy.kind,
     ready.image.trans (copy.image.trans pre.image),?_,pending.keep src low,ready.planBound,ready.split,ready.plan⟩

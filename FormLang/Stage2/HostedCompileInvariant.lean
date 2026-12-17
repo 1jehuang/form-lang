@@ -32,10 +32,18 @@ open Artifact (Bytes)
 variable {seed : Bytes} {q : Path} {r : Root} {u : St} {more : List File}
 open ProofImports (stems)
 
-def Arguments (s t : St) : Prop := ∀ i, 100000 ≤ i → i < 200000 → t.mem i = s.mem i
+/-- Live driver state during compilation: exit status, literal indices,
+formatting scratch, argument strings and the indexed resource table. -/
+def DriverWord (i : Nat) := i = 64 ∨ (1000 ≤ i ∧ i < 4000) ∨
+    (100000 ≤ i ∧ i < 200000) ∨ (300000 ≤ i ∧ i < 332768)
+
+def Arguments (s t : St) : Prop := ∀ i, DriverWord i → t.mem i = s.mem i
+
+theorem Arguments.argv (a : Arguments s t) (i : Nat) (lo : 100000 ≤ i) (hi : i < 200000) :
+    t.mem i = s.mem i := a i (.inr (.inr (.inl ⟨lo,hi⟩)))
 
 theorem Arguments.trans (a : Arguments s t) (b : Arguments t u) : Arguments s u :=
-  fun i lo hi => (b i lo hi).trans (a i lo hi)
+  fun i cell => (b i cell).trans (a i cell)
 
 structure Fixed (s : St) (q : Path) (r : Root) : Prop where
   valid : r.Valid q

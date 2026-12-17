@@ -100,7 +100,8 @@ theorem attempt (ok : LinuxSeed.verify seed = true) (h : Held s q r files)
     · exact .reset rst
     · exact back.served dispatch
   · simp only [List.map_cons,List.map_nil,rst.command,dispatch.command]
-  · intro i lo hi
+  · intro i cell
+    unfold DriverWord at cell
     exact (low s files g (i := i) (by omega) (by omega)).trans
       (by rw [marked,Isa.upd,ite_eq_right (by omega)])
 

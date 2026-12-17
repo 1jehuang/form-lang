@@ -74,8 +74,10 @@ private theorem preserveRoot (initial : Initial e r s) (first : ProofInbox.First
     exact ⟨ready.keep literal (initial.literalApart.forRoot first),literal.low,literal.high,literal.apart⟩
   · rw [path]; exact initial.pathApart.toApart
   · rw [ready.literal]; exact initial.literalApart.toApart
-  · intro i lo hi
-    exact ready.preserved i (HostedFile.caller lo (by omega)) ⟨by omega,by omega,by omega⟩
+  · intro i cell
+    unfold DriverWord at cell
+    have caller : HostedFile.Caller i := by constructor <;> omega
+    exact ready.preserved i caller ⟨by omega,by omega,by omega⟩
       (by omega) (by omega) (by omega) (.inl (by omega))
 
 theorem outcome {d n : Nat} (got : ProofInbox.source (observations e.env) q d n = some src) :

@@ -80,7 +80,8 @@ theorem normalized (ok : LinuxSeed.verify seed = true) (h : Closed s imp root)
     · exact back.served dispatch
   · simp only [List.map_cons,List.map_nil,rst.command,dispatch.command]
   · rw [frame.ext]; exact h.ext
-  · intro i lo hi
+  · intro i cell
+    unfold DriverWord at cell
     exact Normalize.low s imp root g (by omega) (by omega) (.inl (by omega))
 
 end Resolve
