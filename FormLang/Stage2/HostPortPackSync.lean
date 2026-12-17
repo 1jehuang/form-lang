@@ -108,7 +108,7 @@ theorem zero (u : UInt64) : (u == 0) = decide (u.toNat = 0) := by
 /-- Replay of a successful step must agree at the exact next PC and
 preserve *every* physical byte outside host RAM, including private stack. -/
 def Replay (w : Window) (x : State) (model : Option (Nat × XSt)) (physical : Option (Nat × State)) :=
-  ∀ {pc b}, model = some (pc,b) → ∃ y, physical = some (pc,y) ∧ Sync w b y ∧
+  ∀ ⦃pc b⦄, model = some (pc,b) → ∃ y, physical = some (pc,y) ∧ Sync w b y ∧
     ∀ p, OffRAM w p → y.mem p = x.mem p
 
 theorem Replay.ok {pc : Nat} (h : Sync w b y) (frame : ∀ p, OffRAM w p → y.mem p = x.mem p) :
