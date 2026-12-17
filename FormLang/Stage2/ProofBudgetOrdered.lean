@@ -7,10 +7,11 @@ import FormLang.Stage2.ProofBudgetExact
 Filter only the reset and report traffic out of the ordered dialogue. A
 guest's index is the number of guest events in its actual thread prefix,
 so even identical requests at different positions are counted separately.
-This concerns the guest instructions of a returning `Direct` execution,
-not host overhead or elapsed time. Seed verification and the audit of the
-same input and fuel remain explicit, as do the LinuxExec assumptions of
-the physical path. No successful proof verdict is required.
+The slot alignment uses only the ordered `Visit`. The guest instruction
+counts of a returning `Direct` execution additionally require verified
+seed bytes and the audit of the same input and fuel, with the LinuxExec
+assumptions of the physical path. These are not host overhead or elapsed
+time. No successful proof verdict is required.
 -/
 namespace FormLang.Stage2.ProofGate.Port
 open Artifact (Bytes)
@@ -103,6 +104,24 @@ private theorem ordered (ord : Ordered h io a js es) :
       List.flatMap_cons,ite_eq_left (attempt_iff.mp passed).1]
     exact .cons ⟨j,p⟩ (.cons ⟨j,c⟩ ih)
 
+/-- Every reached slot has a corresponding guest event, with the same
+rank and staged input. A dispatch here is the ordered dialogue with the
+budget ports, not evidence that the bounded invocation returned. -/
+theorem Visit.guest_order {registers : Registers} (v : Visit h (ports seed fuel) registers s es) :
+    (guestEvents es).length = (reachedSlots seed fuel h).length ∧
+    ∀ {i : Nat} {e}, (guestEvents es)[i]? = some e → ∃ j m,
+      (reachedSlots seed fuel h)[i]? = some (e.command,m) ∧
+      Dispatch e.command m (ports seed fuel j e.command m) e := by
+  have calls : Aligned (Matched (ports seed fuel)) (guestEvents es) (reachedSlots seed fuel h) :=
+    ordered v.done.ordered
+  refine ⟨calls.length,?_⟩
+  intro i e hit
+  obtain ⟨⟨cmd,m⟩,slot,j,obs⟩ := calls.get hit
+  change Dispatch cmd m (ports seed fuel j cmd m) e at obs
+  have command := obs.command
+  subst cmd
+  exact ⟨j,m,slot,obs⟩
+
 /-- A successful audit prevents `filterMap` from dropping any count. -/
 private theorem measured (tests : audit seed fuel h = true) :
     Aligned (fun slot n => ∃ b, invoke seed fuel slot.1 slot.2 = some b ∧ b.count = n)
@@ -162,16 +181,12 @@ structure CountOrder (seed : Bytes) (w : Window) (fuel : Nat) (x : State) (h : R
 theorem Direct.count_order (direct : Direct seed w fuel x h s es tr y)
     (ok : LinuxSeed.verify seed = true) (tests : audit seed fuel h = true) :
     CountOrder seed w fuel x h es y := by
-  have calls : Aligned (Matched (ports seed fuel)) (guestEvents es) (reachedSlots seed fuel h) :=
-    ordered direct.observed.done.ordered
+  obtain ⟨len,calls⟩ := direct.observed.toVisit.guest_order
   have counts := measured tests
-  refine ⟨calls.length,calls.length.trans counts.length,?_⟩
+  refine ⟨len,len.trans counts.length,?_⟩
   intro pre e rest pos guest
   have hit := guestEvents_get_iff.mpr ⟨pre,rest,pos,rfl,guest⟩
-  obtain ⟨⟨cmd,m⟩,slot,j,obs⟩ := calls.get hit
-  change Dispatch cmd m (ports seed fuel j cmd m) e at obs
-  have command := obs.command
-  subst cmd
+  obtain ⟨j,m,slot,obs⟩ := calls hit
   obtain ⟨_,count,b,eval,rfl⟩ := counts.get slot
   obtain ⟨r,here,_⟩ := direct.physical_at pos guest
   have call : Physical seed w fuel x y es e r := ⟨guest,pre,rest,pos,here⟩
