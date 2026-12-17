@@ -363,6 +363,40 @@ theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k
     native(single.replace('←h', 'h'), '--port', error='explicit Lean declarations')
 
     kernel = ROOT/'scripts/kernel'
+    record = """structure Pair (P Q : Prop) : Prop where left right : P; last : Q
+theorem take (P Q : Prop) (p : P) (q : Q) : Q := Pair_last P Q (Pair_mk P Q p p q)
+"""
+    explicit = record.replace('(P Q : Prop)', '(P : Prop) (Q : Prop)', 1).replace(
+        'left right : P', 'left : P; right : P')
+    assert native(record, '--proof-frame') == native(explicit, '--proof-frame')
+    check(record, imported=5)
+    check(record.replace('p p q', 'p q p'), 'take failed type checking')
+    for old, new in (
+        ('P Q : Prop', 'P P : Prop'), ('left right', 'left left'),
+        ('left right', 'left Q'), ('left right : P', 'left right : left'),
+        ('P Q : Prop', 'P Q : P'),
+        ('P Q', 'P Q ' + ' '.join(f'p{i}' for i in range(15))),
+        ('left right', ' '.join(f'f{i}' for i in range(16))),
+    ):
+        native(record.replace(old, new, 1), '--proof-frame', error='invalid or excessive structure')
+
+    steps = count.splitlines()[0] + """
+inductive Steps : Count -> Prop where
+  | start : Steps 0
+  | next (h : Steps 0) : Steps 1
+theorem one : Steps 1 := Steps_next Steps_start
+"""
+    check(steps, imported=3)
+    check(steps.replace('Steps_next Steps_start', 'Steps_start'), 'one failed type checking')
+    for site in ('start : Steps 0', 'h : Steps 0'):
+        for bad in ('0x', '65536', '18446744073709551616'):
+            native(steps.replace(site, site[:-1] + bad), '--proof-frame',
+                   error='invalid or excessive indexed proposition')
+    charges = (kernel/'Charges.form').read_text()
+    native(charges, '--proof-frame')
+    native(charges.replace('start : Charges 0', 'start : Charges 1', 1), '--proof-frame',
+           error='everyPrefix failed type checking')
+
     logic = (kernel/'Logic.form').read_text() + '\n'
     formula = 'def formula (P Q R : Prop) : Prop := '
     infix = r'~P /\ Q /\ R \/ P -> Q <-> R <-> P'
