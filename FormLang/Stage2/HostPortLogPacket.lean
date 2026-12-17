@@ -28,6 +28,7 @@ structure Ready (bs : Bytes) (w : Window) (ev : Event) (ip : Nat) (x : State)
     (data : Cells) (u : State) : Prop where
   request : Request bs w ev ip x
   print : HostedProof.Print (ev.before 9996) data ev
+  bounds : Print.Bounds (ev.before 9996) data
   dispatch : Dispatch.Steps bs 0x180 x 0x19c (x.setFlags true false) 6
   setup : CheckedIO.Steps bs w.env 0x19c (x.setFlags true false) 0x29a u (10+14+data.length*3+3)
   args : Raw.args u = arguments w x data.length
@@ -89,7 +90,8 @@ theorem Request.log_ready (req : Request bs w ev ip x) (ok : verify bs = true)
   rw [ite_eq_right (Nat.ne_of_gt bounds.positive)] at start
   have code : v.reg .r8 = 2 := by rw [cur.code,cmd.command]; rfl
   have body := ((opened.loaded.reads.trans start).trans copy).trans (Log.setup ok w code)
-  exact ⟨Log.prepare v,req,by rw [cmd.addr]; exact cmd,opened.loaded.dispatch,body,
-    Log.args req cur.toSaved code bounds deep,Log.saved cur.toSaved,deep,cur.written⟩
+  exact ⟨Log.prepare v,req,by rw [cmd.addr]; exact cmd,by rw [cmd.addr]; exact bounds,
+    opened.loaded.dispatch,body,Log.args req cur.toSaved code bounds deep,Log.saved cur.toSaved,deep,
+    cur.written⟩
 
 end FormLang.Stage2.HostPort
