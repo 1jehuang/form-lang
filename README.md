@@ -9,7 +9,7 @@
 
 **Write low-level code. Prove what it does and what it costs.**
 
-[Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-HOST.md#follow-a-proof) · [Design goals](https://jcode.sh/form-lang)
+[Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Design goals](https://jcode.sh/form-lang)
 
 </div>
 
@@ -17,7 +17,9 @@ Form is a systems programming language for writing low-level code and mathematic
 
 **In Form, the abstraction is a proof.** You choose the registers, memory accesses and branches. Once you prove that [four instructions implement a snapshot](#what-does-a-snapshot-cost) in a memory model, you can reason about snapshots instead of registers. That abstraction adds no instructions to the program.
 
-The compiler’s main job is to check the mathematics. Most `.form` files in the [library](FormLang/) contain only definitions and proofs, with no binary to emit. When you do build an executable, Form translates your code without an optimization pass. Your proofs can inspect the [source and instructions](docs/FORM-COMPILER.md#image-reflection) and even the [RISC-V bytes](docs/FORM-ELF.md#checked-sys-add) from that same build.
+**The proof is linked to the implementation by construction.** A theorem can refer directly to the normalized source (`@source`), Form instructions (`@image`) and RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). Change the code, and Form checks the proof against the new code. If the proof no longer holds, the build fails.
+
+The compiler’s main job is to check the mathematics. Most `.form` files in the [library](FormLang/) contain only definitions and proofs, with no binary to emit. When you do build an executable, Form translates your code without an optimization pass and erases the proofs.
 
 ## Quickstart
 
@@ -30,7 +32,7 @@ result = x + y
 theorem sum : out2 = in0 + in1 by affine
 ```
 
-Form numbers registers from zero. `in0` and `in1` are the initial values of `x` and `y`. `out2` is the final value of `result`. The [affine checker](docs/FORM-LANGUAGE.md#arithmetic) proves that the emitted Form instruction puts the sum in `result` for **every pair of 64-bit inputs**, including wraparound.
+Form numbers registers from zero. `in0` and `in1` are the initial values of `x` and `y`. `out2` is the final value of `result`. The `affine` checker proves that the emitted Form instruction puts the sum in `result` for **every pair of 64-bit inputs**, including wraparound.
 
 The [full example](examples/image.form) adds a second theorem, `exact_row`, that specifies the instruction down to the order of its operands. From a trusted checkout on **Linux x86-64**, check both proofs without installing anything or writing a binary:
 
@@ -49,7 +51,7 @@ printf 'registers x y result\nresult = x + y\n' > "$work/plain.form"
 ./form --reference "$work/sum.elf" "$work/plain.form" "$work/plain.elf"
 ```
 
-The files are identical. Form checks proofs at build time and erases them. Proofs are optional, so a successful build alone doesn’t establish correctness.
+The files are identical. The proofs add no runtime code.
 
 ### What if the answer is right but the instruction is wrong?
 
@@ -67,13 +69,17 @@ checked sum by affine
 declaration exact_row failed type checking
 ```
 
-Addition commutes, so `sum` still holds. The instruction reads its operands in the opposite order, so `exact_row` fails. Form leaves the original `sum.elf` untouched.
+Addition commutes, so `sum` still holds. But `exact_row` compares the expected instruction with `@image` from **this build**. The operands changed places, so the proof fails and Form leaves the original `sum.elf` untouched.
+
+The [register copy proof](FormLang/ReflectedCopy.form#L5-L22) connects all three representations to a mathematical model of execution. This prevents the code and the model from silently drifting apart: if you change the implementation but keep the same theorem, you must still prove that the new code satisfies it.
+
+Proofs are optional. Each guarantee depends on what the theorem states and assumes.
 
 ## What does a snapshot cost?
 
 Performance can be part of the specification. You can prove how much work an implementation does, then ask whether any correct implementation could do less.
 
-In Form’s [memory model](docs/FORM-MATH.md#snapshot-cost), one page-table entry covers a workspace. The snapshot implementation sets up the address and value, marks the entry read-only and flushes the translation cache (TLB). **It copies no pages.**
+In Form’s [memory model](FormLang/MemoryIsa.form), one page-table entry covers a workspace. The snapshot implementation sets up the address and value, marks the entry read-only and flushes the translation cache (TLB). **It copies no pages.**
 
 Suppose the entry must change and the TLB holds its old value. Every correct implementation in this model needs at least one write and one flush. The table compares the implementation with the proven lower bounds for that case.
 
