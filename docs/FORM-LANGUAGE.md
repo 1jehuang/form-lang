@@ -164,6 +164,42 @@ and term proofs, but cannot supply program statements.
 Each is read once per closure. Cycles, forward references and duplicate names
 fail. Run `./form --check FormLang/Core.form` for a client.
 
+### Symbolic universes in dependent terms
+
+`Sort{0}` is `Prop`. `Type{v}` means `Sort{succ(v)}`, so `Type{0}` is
+`Type`. Write each braced expression without whitespace. A level is `u`,
+`v`, `w`, `z`, a decimal literal from `0` to `31` without leading zeros,
+or a nested expression built with `succ(a)`, `max(a,b)` and `imax(a,b)`.
+The literal limit does not bound the parameters. Parsing and checking still
+have finite nesting, level stack, storage and reduction budgets.
+
+```text
+def Keep (A : Sort{u}) (x : A) : A := x
+def Product (A : Sort{u}) (B : Sort{v}) : Sort{imax(u,v)} := A -> B
+def Big (A : Type{u}) (B : Type{v}) : Type{max(u,v)} := A -> B
+```
+
+The four parameters range independently over all natural numbers. Each
+name has one meaning throughout a proof frame, including imported globals.
+Calling `Keep` does not specialize `u` afresh: given only `B : Sort{v}`
+and `y : B`, `Keep B y` fails because `v` need not equal `u`. Conversion
+requires equality, not just an upper bound.
+
+For `forall` and `->`, the result level is `imax(domain,codomain)`:
+zero if the codomain level is zero, otherwise the maximum. Replacing
+`imax` with `max` in `Product` fails at `u = 1, v = 0`. In `Big` both
+levels are successors, so the zero case cannot occur. See
+[BurstLaw.form](../scripts/kernel/BurstLaw.form) for nested arrows.
+
+The kernel compares level functions exactly, not by sampling. It splits
+assignments into 16 regions according to which parameters are zero. In
+each region it writes each positive parameter as `1 + t` for its own
+unbounded natural `t`. A level becomes the maximum of its value at all
+`t = 0` and any present affine terms `t + c` (one per parameter, `c > 0`).
+Successor increments each component and `max` combines them componentwise.
+The baseline is zero exactly when the level is zero throughout the region,
+so it decides the branch of `imax`. Conversion compares all 16 normalized rows.
+
 ### Explicit scripts
 
 ```text
