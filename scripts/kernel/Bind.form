@@ -1,0 +1,656 @@
+system
+# One process, one closure. argv and trusted directory trees (including
+# symlinks) must stay stable through packing. Never retain mapped pointers.
+machine fk_1_bindOpen:
+machine mov $2304, %esi
+machine mov $2, %eax
+machine syscall
+machine ret
+machine fk_1_bindClose:
+machine mov $3, %eax
+machine syscall
+machine ret
+machine fk_2_bindStat:
+machine mov $5, %eax
+machine syscall
+machine ret
+machine fk_2_bindMap:
+machine mov %rdi, %r8
+machine xor %edi, %edi
+machine mov $1, %edx
+machine mov $2, %r10d
+machine xor %r9d, %r9d
+machine mov $9, %eax
+machine syscall
+machine ret
+machine fk_2_bindUnmap:
+machine mov $11, %eax
+machine syscall
+machine ret
+
+# State: record count, directory count, queue tail, resolution work, end of explicit records.
+space bindState 40
+space bindInfo 144
+space bindDirs 1120
+space bindRecords 196608
+space bindIndex 262144
+space bindQueue 65536
+space bindPaths 67108864
+space bindGuest 4096
+space bindHost 4096
+string bindUsr "/usr/lib"
+string bindLib "/lib"
+string bindMulti "/lib/x86_64-linux-gnu"
+string bindUsrMulti "/usr/lib/x86_64-linux-gnu"
+string bindLib64 "/lib64"
+string bindUsr64 "/usr/lib64"
+string bindLd "/lib64/ld-linux-x86-64.so.2"
+string bindLdMulti "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+string bindLdUsr "/usr/lib/ld-linux-x86-64.so.2"
+
+proc bindRegular fd
+local p x
+p = addr bindInfo
+x = call bindStat fd p
+if x != 0 goto bad
+x = load32 p 24
+x = x & 61440
+if x != 32768 goto bad
+x = load64 p 48
+if x > 1073741824 goto bad
+return x
+bad:
+return 0
+end
+
+proc bindDirectory p
+local c
+c = load8 p
+if c != 47 goto bad
+c = load8 p 1
+if c == 0 goto root
+c = call validPath p
+return c
+root:
+return 1
+bad:
+return 0
+end
+
+proc bindRoot g h
+local s n p x
+s = addr bindState
+n = load64 s 8
+p = n * 16
+x = addr bindDirs
+p = x + p
+store64 p g
+store64 p h 8
+n = n + 1
+store64 s n 8
+return 1
+end
+
+proc bindDir g h
+local s x
+s = addr bindState
+x = load64 s
+if x != 0 goto bad
+x = load64 s 8
+if x >= 64 goto bad
+x = call bindDirectory g
+if x == 0 goto bad
+x = call bindDirectory h
+if x == 0 goto bad
+call bindRoot g h
+return 1
+bad:
+return 0
+end
+
+# Return address of matching or empty hash slot. At most 1/4 full.
+proc bindSlot g
+local h p x i r
+h = 5381
+p = g
+hash:
+x = load8 p
+if x == 0 goto probe
+h = h * 33
+h = h ^ x
+p = p + 1
+goto hash
+probe:
+i = h & 32767
+i = i * 8
+p = addr bindIndex
+p = p + i
+r = load64 p
+if r == 0 goto found
+x = load64 r
+x = call sameName g x
+if x != 0 goto found
+h = h + 1
+goto probe
+found:
+return p
+end
+
+# Record kind: 0 raw, 1 executable or DSO, 2 must be DSO,
+# 3 inspected executable only, 4 dynamic ET_DYN. Enqueue each at most once.
+proc bindRequire r kind
+local s n q x
+x = load64 r 16
+if kind == 0 goto good
+if x == 0 goto enqueue
+if x == 3 goto executable
+if x != 1 goto good
+store64 r kind 16
+goto good
+executable:
+if kind == 2 goto bad
+goto good
+enqueue:
+store64 r kind 16
+s = addr bindState
+n = load64 s 16
+x = n * 8
+q = addr bindQueue
+q = q + x
+store64 q r
+n = n + 1
+store64 s n 16
+good:
+return 1
+bad:
+return 0
+end
+
+proc bindCopy dst src
+local c
+loop:
+c = load8 src
+store8 dst c
+if c == 0 goto done
+src = src + 1
+dst = dst + 1
+goto loop
+done:
+return dst
+end
+
+proc bindAdd g h kind
+local s n slot r p x
+s = addr bindState
+n = load64 s
+if n >= 8192 goto bad
+slot = call bindSlot g
+x = load64 slot
+if x != 0 goto bad
+if kind != 2 goto insert
+x = n * 8192
+p = addr bindPaths
+p = p + x
+call bindCopy p g
+g = p
+p = p + 4096
+call bindCopy p h
+h = p
+insert:
+x = n * 24
+r = addr bindRecords
+r = r + x
+store64 slot r
+store64 r g
+store64 r h 8
+n = n + 1
+store64 s n
+x = call bindRequire r kind
+return x
+bad:
+return 0
+end
+
+proc bindFile g h elf
+local x
+if elf > 1 goto bad
+x = load8 h
+if x == 0 goto bad
+x = call validPath g
+if x == 0 goto bad
+x = call bindAdd g h elf
+return x
+bad:
+return 0
+end
+
+# Leave space for slash, 255 byte basename and NUL.
+proc bindJoin dst dir name
+local p endp c
+p = dst
+endp = dst + 3839
+loop:
+c = load8 dir
+if c == 0 goto slash
+if p >= endp goto bad
+store8 p c
+p = p + 1
+dir = dir + 1
+goto loop
+slash:
+dst = dst + 1
+if p == dst goto append
+store8 p 47
+p = p + 1
+append:
+call bindCopy p name
+return 1
+bad:
+return 0
+end
+
+# Pass zero checks every guest candidate before pass one touches the host.
+proc bindNeeded name limit
+local c prev endp p s n d g h x pass fd boundary candidate
+p = name
+endp = name + 255
+prev = 0
+scan:
+if p >= limit goto bad
+c = load8 p
+if c == 0 goto ready
+if p == endp goto bad
+if c == 46 goto dot
+if c == 43 goto next
+if c == 45 goto next
+if c == 95 goto next
+if c < 48 goto bad
+if c <= 57 goto next
+c = c | 32
+if c < 97 goto bad
+if c > 122 goto bad
+goto next
+dot:
+if prev == 46 goto bad
+next:
+prev = c
+p = p + 1
+goto scan
+ready:
+if p == name goto bad
+x = p - name
+if x != 1 goto start
+if prev == 46 goto bad
+start:
+s = addr bindState
+g = addr bindGuest
+h = addr bindHost
+candidate = 0
+boundary = load64 s 32
+pass = 0
+restart:
+n = load64 s 8
+d = addr bindDirs
+loop:
+if n == 0 goto again
+x = load64 s 24
+if x >= 262144 goto bad
+x = x + 1
+store64 s x 24
+x = load64 d
+x = call bindJoin g x name
+if x == 0 goto bad
+if pass != 0 goto host
+x = call bindSlot g
+x = load64 x
+if x == 0 goto advance
+if x < boundary goto require
+if candidate != 0 goto advance
+candidate = x
+goto advance
+require:
+x = call bindRequire x 2
+return x
+host:
+x = load64 d 8
+x = call bindJoin h x name
+if x == 0 goto bad
+fd = call bindOpen h
+if fd == 0xfffffffffffffffe goto advance
+if fd > 2147483647 goto bad
+x = call bindRegular fd
+call bindClose fd
+if x == 0 goto bad
+x = call bindAdd g h 2
+return x
+advance:
+d = d + 16
+n = n - 1
+goto loop
+again:
+if pass != 0 goto bad
+x = candidate
+if x != 0 goto require
+pass = 1
+goto restart
+bad:
+return 0
+end
+
+proc bindInterpreter p size
+local q x
+if size < 2 goto bad
+if size > 4096 goto bad
+q = p
+loop:
+x = load8 q
+size = size - 1
+if x == 0 goto found
+if size == 0 goto bad
+q = q + 1
+goto loop
+found:
+if size != 0 goto bad
+x = call bindSlot p
+x = load64 x
+if x == 0 goto allow
+x = call bindRequire x 2
+return x
+allow:
+q = addr bindLd
+x = call sameName p q
+if x != 0 goto add
+q = addr bindLdMulti
+x = call sameName p q
+if x != 0 goto add
+q = addr bindLdUsr
+x = call sameName p q
+if x == 0 goto bad
+add:
+x = call bindAdd q q 2
+return x
+bad:
+return 0
+end
+
+# Translate a whole nonempty virtual range through one file-backed LOAD.
+# All program headers have already passed file bounds checks.
+proc bindTranslate base ph stop va len
+local x delta span result
+result = 0
+loop:
+if ph == stop goto done
+x = load32 ph
+if x != 1 goto next
+x = load64 ph 16
+if va < x goto next
+delta = va - x
+span = load64 ph 32
+if delta >= span goto next
+span = span - delta
+if len > span goto bad
+if result != 0 goto bad
+x = load64 ph 8
+result = base + x
+result = result + delta
+next:
+ph = ph + 56
+goto loop
+done:
+return result
+bad:
+return 0
+end
+
+# First locate DT_STRTAB and DT_STRSZ, then process DT_NEEDED only.
+# No loader environment, search tags, sections or code are consulted.
+proc bindDynamic base ph stop dyn
+local x len va start p limit tag strings size seen strend
+x = load64 dyn 8
+start = base + x
+va = load64 dyn 16
+len = load64 dyn 32
+if len == 0 goto bad
+if len > 1048576 goto bad
+x = len & 15
+if x != 0 goto bad
+x = call bindTranslate base ph stop va len
+if x != start goto bad
+limit = start + len
+p = start
+seen = 0
+size = 0
+va = 0
+scan:
+if p == limit goto bad
+tag = load64 p
+if tag == 0 goto resolve
+if tag == 5 goto table
+if tag == 10 goto length
+goto next
+table:
+if seen != 0 goto bad
+seen = 1
+va = load64 p 8
+goto next
+length:
+if size != 0 goto bad
+size = load64 p 8
+if size == 0 goto bad
+next:
+p = p + 16
+goto scan
+resolve:
+if seen == 0 goto bad
+if size == 0 goto bad
+strings = call bindTranslate base ph stop va size
+if strings == 0 goto bad
+x = load8 strings
+if x != 0 goto bad
+strend = strings + size
+x = strend - 1
+x = load8 x
+if x != 0 goto bad
+limit = p
+p = start
+needed:
+if p == limit goto done
+tag = load64 p
+if tag != 1 goto advance
+x = load64 p 8
+if x >= size goto bad
+x = strings + x
+x = call bindNeeded x strend
+if x == 0 goto bad
+advance:
+p = p + 16
+goto needed
+done:
+return 1
+bad:
+return 0
+end
+
+# Return inspected kind. Bound offsets by subtraction before pointer addition.
+proc bindElf base size
+local x kind off n ph stop p tag len va mem align dyn interp loads last
+if size < 64 goto bad
+x = load32 base
+if x != 0x464c457f goto bad
+x = load16 base 4
+if x != 258 goto bad
+x = load8 base 6
+if x != 1 goto bad
+kind = load16 base 16
+if kind < 2 goto bad
+if kind > 3 goto bad
+x = load16 base 18
+if x != 62 goto bad
+x = load32 base 20
+if x != 1 goto bad
+x = load16 base 52
+if x != 64 goto bad
+x = load16 base 54
+if x != 56 goto bad
+n = load16 base 56
+if n == 0 goto bad
+if n > 1170 goto bad
+off = load64 base 32
+if off < 64 goto bad
+if off > size goto bad
+x = size - off
+n = n * 56
+if n > x goto bad
+ph = base + off
+stop = ph + n
+p = ph
+dyn = 0
+interp = 0
+loads = 0
+last = 0
+loop:
+if p == stop goto finish
+tag = load32 p
+if tag == 0 goto next
+off = load64 p 8
+len = load64 p 32
+if off > size goto bad
+x = size - off
+if len > x goto bad
+if tag == 3 goto interpreter
+if tag == 2 goto dynamic
+if tag != 1 goto next
+va = load64 p 16
+mem = load64 p 40
+if mem < len goto bad
+if va < last goto bad
+last = va + mem
+if last < va goto bad
+align = load64 p 48
+if align <= 1 goto page
+x = align - 1
+align = align & x
+if align != 0 goto bad
+align = va ^ off
+align = align & x
+if align != 0 goto bad
+page:
+x = va ^ off
+x = x & 4095
+if x != 0 goto bad
+if len == 0 goto next
+loads = 1
+goto next
+interpreter:
+if interp != 0 goto bad
+interp = p
+goto next
+dynamic:
+if dyn != 0 goto bad
+x = load64 p 40
+if x < len goto bad
+dyn = p
+next:
+p = p + 56
+goto loop
+finish:
+if loads == 0 goto bad
+if interp == 0 goto dependencies
+if dyn == 0 goto bad
+x = load64 interp 8
+x = base + x
+len = load64 interp 32
+x = call bindInterpreter x len
+if x == 0 goto bad
+dependencies:
+if dyn == 0 goto static
+x = call bindDynamic base ph stop dyn
+if x == 0 goto bad
+x = kind + 1
+return x
+static:
+# Static PIE may be ET_DYN, but cannot satisfy a library requirement.
+return 3
+bad:
+return 0
+end
+
+proc bindInspect path
+local fd size base x result
+fd = call bindOpen path
+if fd > 2147483647 goto bad
+size = call bindRegular fd
+if size < 64 goto closeBad
+base = call bindMap fd size
+call bindClose fd
+if base >= 0xfffffffffffff001 goto bad
+result = call bindElf base size
+x = call bindUnmap base size
+if x != 0 goto bad
+return result
+closeBad:
+call bindClose fd
+bad:
+return 0
+end
+
+proc bindFinish table
+local s q i n x r kind result
+s = addr bindState
+x = load64 s 8
+if x > 64 goto bad
+x = load64 s 32
+if x != 0 goto bad
+x = load64 s
+x = x * 24
+r = addr bindRecords
+x = r + x
+store64 s x 32
+x = addr bindMulti
+call bindRoot x x
+x = addr bindUsrMulti
+call bindRoot x x
+x = addr bindUsr
+call bindRoot x x
+x = addr bindLib
+call bindRoot x x
+x = addr bindLib64
+call bindRoot x x
+x = addr bindUsr64
+call bindRoot x x
+q = addr bindQueue
+i = 0
+loop:
+n = load64 s 16
+if i == n goto output
+r = load64 q
+x = load64 r 8
+result = call bindInspect x
+if result == 0 goto bad
+kind = load64 r 16
+if kind == 1 goto record
+if result != 4 goto bad
+record:
+store64 r result 16
+i = i + 1
+q = q + 8
+goto loop
+output:
+r = addr bindRecords
+n = load64 s
+i = 0
+copy:
+if i == n goto done
+x = load64 r
+store64 table x
+x = load64 r 8
+store64 table x 8
+r = r + 24
+table = table + 16
+i = i + 1
+goto copy
+done:
+return n
+bad:
+return 0
+end
