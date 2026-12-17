@@ -81,32 +81,47 @@ private theorem test (left : s.mem (s.regs R.p) = prev)
   · rw [ite_eq_right (fun hit => close (hit.2.2.2.resolve_left small))]
     exact .yes (decide_eq_true (show s.mem (s.regs R.p + 1 - 1) ≠ 41 by omega)) .refl
 
-private theorem probe (found : findRule (prev :: seen) xs = some (rev,suffix))
-    (ok : ∀ c ∈ xs, c ≤ 127) (line : s.regs R.line < s.regs R.p)
-    (left : s.mem (s.regs R.p) = prev) (data : At s.mem (s.regs R.p + 1) xs)
-    (stop : s.regs R.p + 1 + xs.length = s.regs R.stop) :
-    ∃ t, Probe B.by s t (s.regs R.p + 1) (marker (prev :: seen) xs) := by
-  obtain ⟨a,b,sep,tail,rfl,ne⟩ := room found
+/-- A full lookahead window either gives the source marker result, or
+enters the marker's space loop with no keyword left to read. -/
+theorem probeWindow (live : s.regs R.p + 4 < s.regs R.stop)
+    (ok : ∀ c ∈ a :: b :: sep :: xs, c ≤ 127) (line : s.regs R.line < s.regs R.p)
+    (left : s.mem (s.regs R.p) = prev) (data : At s.mem (s.regs R.p + 1) (a :: b :: sep :: xs))
+    (stop : s.regs R.p + 1 + (a :: b :: sep :: xs).length = s.regs R.stop) :
+    (∃ t, Probe B.by s t (s.regs R.p + 1) (marker (prev :: seen) (a :: b :: sep :: xs))) ∨
+    (strip xs = [] ∧ Run B.by s B.marker (setReg s R.p (s.regs R.p + 1))) := by
   obtain ⟨first,bytes⟩ := At_cons.mp data
   obtain ⟨second,bytes⟩ := At_cons.mp bytes
   obtain ⟨third,rest⟩ := At_cons.mp bytes
-  have nonempty : tail ≠ [] := by intro eq; apply ne; rw [eq]; rfl
-  have len := List.length_pos_iff.mpr nonempty
-  simp only [List.length_cons] at stop
-  have path := test left first second third (by omega)
+  have path := test left first second third live
   let u := setReg s R.p (s.regs R.p + 1)
   have frame : Frame s u := ⟨rfl,fun _ p _ _ _ _ => ite_eq_right p⟩
   rw [marker_eq]
   split
   · rename_i hit
     rw [ite_eq_left hit] at path
+    by_cases empty : strip xs = []
+    · exact .inr ⟨empty,path⟩
+    simp only [List.length_cons] at stop
     simp only [List.forall_mem_cons] at ok
-    obtain ⟨t,out⟩ := readTag (s := u) ne ok.2.2.2
-      (Nat.lt_succ_of_lt line) rest (by change s.regs R.p + 4 + tail.length = s.regs R.stop; omega)
-    exact ⟨t,out.prepend path frame⟩
+    obtain ⟨t,out⟩ := readTag (s := u) empty ok.2.2.2
+      (Nat.lt_succ_of_lt line) rest (by change s.regs R.p + 4 + xs.length = s.regs R.stop; omega)
+    exact .inl ⟨t,out.prepend path frame⟩
   · rename_i miss
     rw [ite_eq_right miss] at path
-    exact ⟨u,path,frame,rfl⟩
+    exact .inl ⟨u,path,frame,rfl⟩
+
+private theorem probe (found : findRule (prev :: seen) xs = some (rev,suffix))
+    (ok : ∀ c ∈ xs, c ≤ 127) (line : s.regs R.line < s.regs R.p)
+    (left : s.mem (s.regs R.p) = prev) (data : At s.mem (s.regs R.p + 1) xs)
+    (stop : s.regs R.p + 1 + xs.length = s.regs R.stop) :
+    ∃ t, Probe B.by s t (s.regs R.p + 1) (marker (prev :: seen) xs) := by
+  obtain ⟨a,b,sep,tail,rfl,ne⟩ := room found
+  have live : s.regs R.p + 4 < s.regs R.stop := by
+    have nonempty : tail ≠ [] := by intro eq; apply ne; rw [eq]; rfl
+    have len := List.length_pos_iff.mpr nonempty
+    simp only [List.length_cons] at stop
+    omega
+  exact (probeWindow live ok line left data stop).resolve_right (fun h => ne h.1)
 
 private theorem loop (found : findRule (prev :: seen) xs = some (rev,suffix))
     (ok : ∀ c ∈ xs, c ≤ 127) (line : s.regs R.line < s.regs R.p)
