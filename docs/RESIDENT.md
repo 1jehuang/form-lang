@@ -1033,6 +1033,42 @@ both STOP through RET and another packet CALL from the same reader, along
 with a changed-opcode control. These are fixed 64-bit projection results,
 not hardware timing, real-device erasure or C reachability guarantees.
 
+### From the first byte to the last publication
+
+[Bootstrap.execute](../FormLang/Architecture/ServiceResidentBootstrap.lean)
+starts with the armed boot witness instead of an approved dispatch. The
+initial pulse machine may wait indefinitely, park on a missing wake, or
+reach a first stopping point. At that point it has either issued OUT with
+[cleared CPU and RAM](../FormLang/Architecture/ServiceResidentBootstrapRelease.lean)
+or reached the first scheduler CALL. The latter supplies the actual CPU,
+stack, exterior overlay and absolute I/O cursors to the entire session.
+The [consumed bytes](../FormLang/Architecture/ServiceResidentBootstrapInput.lean)
+are precisely the header and first batch. Parsing this prefix does not
+depend on later data and does not authenticate its sender.
+
+The initial selector starts at cursor 15 with serial zero. For each
+[publication position](../FormLang/Architecture/ServiceResidentBootstrapLocated.lean),
+the selector input and the selected CPU hold the 16 balances obtained by
+replaying **all** preceding entries from the header. A publication with a
+failed ACK counts; an exhausted serial check does not. The same history
+establishes [per-owner isolation](../FormLang/Architecture/ServiceResidentBootstrapIsolate.lean)
+at every publication prefix, not secrecy of timing or wire traffic. On a
+successful stop the [transcript](../FormLang/Architecture/ServiceResidentBootstrapTranscript.lean)
+includes the banner, nonce, replies, NEXT messages and final cumulative DONE.
+
+[Every billed offset](../FormLang/Architecture/ServiceResidentBootstrapCut.lean)
+is covered without paying for the initial CALL twice. The
+[bound](../FormLang/Architecture/ServiceResidentBootstrapBudget.lean) is
+43,504,555,506 units plus 41,312,552,167 per later turn, **plus** the
+initial mask and subsequent mask/stop costs. There are fewer than `2^64`
+later turns; this does not bound the wait for a mask byte. Guest work is
+charged at reference cost. Interleaved exterior pulses are modeled through
+the initial CALL, not throughout later service. The ELF regression follows
+a mixed pulse trace through that CALL, an owner-0 bypass, publication and
+ACK with unchanged balances and owner 15 still pending. Separate fixtures
+exercise subsequent batches and STOP. These are fixed 64-bit projection
+checks, not hardware or C reachability claims.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
