@@ -1,0 +1,254 @@
+system
+# Single active image: heap floor, exact break, next placement hint.
+space memState 24
+const MEM_LOW 0x400000
+const MEM_TOP 0x800000000000
+const MEM_BASE 0x400000000000
+const MEM_MASK 0xfffffffffffff000
+# Bound each page walk to 32768 pages.
+const MEM_LIMIT 0x8000000
+
+proc memInit brkEnd
+local s
+s = addr memState
+store64 s brkEnd
+store64 s brkEnd 8
+store64 s MEM_BASE 16
+return 1
+end
+
+# Caller bounds n before rounding.
+proc memRound n
+local t
+t = n + 4095
+t = t & MEM_MASK
+return t
+end
+
+proc memBreak target
+local s floor old a b n ok
+s = addr memState
+floor = load64 s
+old = load64 s 8
+if floor < MEM_LOW goto reject
+if target < floor goto reject
+if target >= 0x100000000 goto reject
+a = call memRound old
+b = call memRound target
+if a == b goto accept
+if a > b goto shrink
+n = b - a
+if n > MEM_LIMIT goto reject
+ok = call vmMap a n 3 0
+if ok == 0 goto reject
+goto accept
+shrink:
+n = a - b
+if n > MEM_LIMIT goto reject
+ok = call vmFree b n
+if ok == 0 goto reject
+accept:
+store64 s target 8
+return target
+reject:
+return old
+end
+
+# Try the rounded hint first. Skip occupied windows in disjoint strides,
+# with a total search budget of 65536 pages beyond the hint.
+proc memPlace hint n
+local s a last busy budget
+last = MEM_TOP - n
+a = hint & MEM_MASK
+if a < MEM_LOW goto cursor
+if a > last goto cursor
+busy = call vmUsed a n
+if busy == 0 goto found
+cursor:
+s = addr memState
+a = load64 s 16
+budget = 0x10000000
+scan:
+if budget < n goto fail
+if a > last goto fail
+busy = call vmUsed a n
+if busy == 0 goto found
+a = a + n
+budget = budget - n
+goto scan
+found:
+return a
+fail:
+return 0
+end
+
+proc memMap a n prot flags fd off
+local t replace fixed src count s err
+if n == 0 goto invalid
+if n > MEM_LIMIT goto oom
+n = call memRound n
+if prot > 7 goto invalid
+t = prot & 6
+if t == 6 goto denied
+t = off & 4095
+if t != 0 goto invalid
+t = flags & 15
+if t == 0 goto invalid
+if t != 2 goto unsupported
+# PRIVATE, FIXED, ANONYMOUS, DENYWRITE, EXECUTABLE, NORESERVE,
+# STACK and FIXED_NOREPLACE. Legacy hints impose no extra obligations.
+t = flags & 0x125832
+if t != flags goto unsupported
+replace = 0
+fixed = flags & 0x100010
+if fixed == 0 goto choose
+t = a & 4095
+if t != 0 goto invalid
+if a < MEM_LOW goto denied
+t = MEM_TOP - n
+if a > t goto oom
+if fixed == 16 goto overwrite
+t = call vmUsed a n
+if t != 0 goto conflict
+goto source
+overwrite:
+replace = 1
+goto source
+choose:
+a = call memPlace a n
+if a == 0 goto oom
+source:
+count = 0
+t = flags & 32
+if t == 0 goto filemap
+if off != 0 goto invalid
+goto install
+filemap:
+src = call fdData fd
+if src == 0 goto badfd
+count = call fdSize fd
+if off >= count goto unsupported
+count = count - off
+# Eager private snapshot. Include the final partial page's file bytes.
+# Refuse whole pages past EOF rather than inventing SIGBUS semantics.
+if count >= n goto truncate
+t = call memRound count
+if t < n goto unsupported
+goto offset
+truncate:
+count = n
+offset:
+t = src + off
+if t < src goto invalid
+src = t
+t = src + count
+if t < src goto invalid
+install:
+t = call vmMap a n prot replace
+if t == 0 goto oom
+if count == 0 goto done
+t = call vmCopy a src count
+if t != 0 goto done
+call vmFree a n
+goto oom
+done:
+if fixed != 0 goto success
+s = addr memState
+t = load64 s 16
+if a < t goto success
+if a > 0x5fff00000000 goto success
+t = a + n
+store64 s t 16
+success:
+return a
+badfd:
+err = 0 -% 9
+return err
+conflict:
+err = 0 -% 17
+return err
+unsupported:
+err = 0 -% 95
+return err
+denied:
+err = 0 -% 13
+return err
+invalid:
+err = 0 -% 22
+return err
+oom:
+err = 0 -% 12
+return err
+end
+
+proc memCall frame
+local nr a n p flags fd off t err
+nr = load64 frame 112
+a = load64 frame 72
+n = load64 frame 80
+p = load64 frame 88
+if nr == 9 goto mapping
+if nr == 12 goto heap
+if nr == 25 goto unsupported
+if nr == 10 goto range
+if nr == 11 goto range
+if nr == 28 goto range
+err = 0 -% 38
+return err
+mapping:
+flags = load64 frame 24
+fd = load64 frame 56
+off = load64 frame 48
+t = call memMap a n p flags fd off
+return t
+heap:
+t = call memBreak a
+return t
+range:
+t = a & 4095
+if t != 0 goto invalid
+if a < MEM_LOW goto oom
+if a >= MEM_TOP goto oom
+if n > MEM_LIMIT goto oom
+n = call memRound n
+t = MEM_TOP - a
+if n > t goto oom
+if nr == 11 goto release
+if nr == 28 goto advice
+if p > 7 goto invalid
+t = p & 6
+if t == 6 goto denied
+if n == 0 goto success
+t = call vmProtect a n p
+goto check
+release:
+if n == 0 goto invalid
+t = call vmFree a n
+check:
+if t == 0 goto oom
+return 0
+advice:
+# NORMAL, RANDOM, SEQUENTIAL, WILLNEED: already resident, no eviction.
+if p > 3 goto unsupported
+walk:
+if n == 0 goto success
+t = call vmUsed a 4096
+if t == 0 goto oom
+a = a + 4096
+n = n - 4096
+goto walk
+success:
+return 0
+unsupported:
+err = 0 -% 95
+return err
+denied:
+err = 0 -% 13
+return err
+invalid:
+err = 0 -% 22
+return err
+oom:
+err = 0 -% 12
+return err
+end
