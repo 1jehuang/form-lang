@@ -110,4 +110,87 @@ theorem Exec.store_bytes (step : Exec d t e op i c j u) (start : Start file d t)
   exact ⟨p,acc,fun b hb => ⟨eq b hb,acc.bytes start image b hb,
     (acc.retain start image later).bytes start later b hb⟩⟩
 
+/-- No fetched instruction at a retirement count strictly below `n` from
+this state targets `q`. In particular, a pending store at `n` does not count. -/
+def Unwritten (d : Input) (t : NativeBootStub.State) (e : Env)
+    (i : Nat) (c : CPU) (n q : Nat) : Prop :=
+  ∀ {m k s op}, m < n → Run d t e i c k s m → fetch t s.ram k = some op →
+    ¬ WritesByte d t s op q
+
+private theorem Unwritten.step (no : Unwritten d t e j u n q)
+    (word : fetch t c.ram i = some op) (step : Exec d t e op i c j u)
+    (miss : ¬ WritesByte d t c op q) : Unwritten d t e i c (n+1) q := by
+  intro m k s op' lt run hit
+  cases run with
+  | refl =>
+    cases Option.some.inj (word.symm.trans hit)
+    exact miss
+  | step first exec tail =>
+    cases Option.some.inj (word.symm.trans first)
+    obtain ⟨rfl,rfl⟩ := step.unique exec
+    exact no (Nat.lt_of_succ_lt_succ lt) tail hit
+
+/-- An actual retirement with exact prefix and suffix lengths. The suffix
+has no later store to the byte, not merely the same final byte value. -/
+structure LastStore (d : Input) (t : NativeBootStub.State) (e : Env)
+    (i : Nat) (c : CPU) (j : Nat) (u : CPU) (n q : Nat) where
+  before : Nat
+  pc : Nat
+  state : CPU
+  op : Op
+  next : Nat
+  result : CPU
+  after : Nat
+  va : Nat
+  pa : Nat
+  value : Word
+  offset : Nat
+  count : before + 1 + after = n
+  earlier : Run d t e i c pc state before
+  fetched : fetch t state.ram pc = some op
+  exec : Exec d t e op pc state next result
+  source : StoreSource state op va value
+  access : Access d t state.ram va pa
+  bound : offset < 8
+  address : q = pa + offset
+  later : Run d t e next result j u after
+  unwritten : Unwritten d t e next result after q
+
+theorem LastStore.writes (last : LastStore d t e i c j u n q) :
+    WritesByte d t last.state last.op q :=
+  ⟨_,_,_,_,last.source,last.access,last.bound,last.address⟩
+
+/-- Inspect the suffix first. Even a store which leaves the queried byte
+unchanged supersedes any earlier writer to that byte. -/
+theorem Run.last_store (run : Run d t e i c j u n) (q : Nat) :
+    (Unwritten d t e i c n q ∧ u.ram q = c.ram q) ∨
+      Nonempty (LastStore d t e i c j u n q) := by
+  induction run with
+  | refl => exact .inl ⟨by intro _ _ _ _ lt; exact (Nat.not_lt_zero _ lt).elim,rfl⟩
+  | @step i c op j u k s n word step tail ih =>
+    rcases ih with ⟨no,eq⟩ | ⟨⟨last⟩⟩
+    · by_cases hit : WritesByte d t c op q
+      · obtain ⟨va,pa,w,b,src,acc,hb,addr⟩ := hit
+        exact .inr ⟨{
+          before := 0, pc := i, state := c, op := op, next := j, result := u, after := n
+          va := va, pa := pa, value := w, offset := b, count := by omega
+          earlier := .refl, fetched := word, exec := step, source := src, access := acc
+          bound := hb, address := addr, later := tail, unwritten := no }⟩
+      · exact .inl ⟨no.step word step hit,eq.trans (step.byte_frame hit)⟩
+    · exact .inr ⟨{ last with
+        before := last.before + 1
+        count := by have := last.count; omega
+        earlier := .step word step last.earlier }⟩
+
+/-- Every subprefix of a write-free segment keeps the initial byte. -/
+theorem Unwritten.frame {m : Nat} (no : Unwritten d t e i c n q) (len : m ≤ n)
+    (run : Run d t e i c j u m) : u.ram q = c.ram q := by
+  rcases run.last_store q with ⟨_,eq⟩ | ⟨⟨last⟩⟩
+  · exact eq
+  have lt : last.before < n := by have := last.count; omega
+  exact (no lt last.earlier last.fetched last.writes).elim
+
+theorem LastStore.same (last : LastStore d t e i c j u n q) : u.ram q = last.result.ram q :=
+  Unwritten.frame last.unwritten (Nat.le_refl _) last.later
+
 end FormLang.Stage2.ProofVector.Live
