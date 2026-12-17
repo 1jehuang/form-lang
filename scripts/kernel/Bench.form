@@ -1,0 +1,139 @@
+system
+# Standalone Linux ABI guest. Raw TSC ticks include timing wrapper overhead.
+const Trials 100000
+space lineBuf 128
+string heading "BENCH"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call fk_0_benchmark
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+machine fk_0_pidRead:
+machine mov $39, %eax
+machine syscall
+machine ret
+
+machine fk_3_emit:
+machine mov $1, %eax
+machine syscall
+machine ret
+
+machine fk_0_ticks:
+machine lfence
+machine rdtsc
+machine lfence
+machine shl $32, %rdx
+machine or %rdx, %rax
+machine ret
+
+# Append one space and up to 20 decimal digits, most significant first.
+proc fieldAt dst value
+local digit divisor
+store8 dst 32
+divisor = 10000000000000000000
+skip:
+if divisor == 1 goto digits
+if divisor <= value goto digits
+divisor = divisor / 10
+goto skip
+digits:
+digit = value / divisor
+digit = digit + 48
+dst = dst + 1
+store8 dst digit
+value = value % divisor
+divisor = divisor / 10
+if divisor != 0 goto digits
+dst = dst + 1
+return dst
+end
+
+# BENCH block iterations baseline_ticks getpid_ticks mix_ticks
+proc report block baseline calls mix
+local buf dst src ch size sent
+buf = addr lineBuf
+dst = buf
+src = addr heading
+copy:
+ch = load8 src
+if ch == 0 goto fields
+store8 dst ch
+src = src + 1
+dst = dst + 1
+goto copy
+fields:
+dst = call fieldAt dst block
+dst = call fieldAt dst Trials
+dst = call fieldAt dst baseline
+dst = call fieldAt dst calls
+dst = call fieldAt dst mix
+store8 dst 10
+size = dst - buf
+size = size + 1
+sent = call emit 1 buf size
+if sent != size goto failed
+return 0
+failed:
+return 1
+end
+
+proc benchmark
+local pid observed block i startTick stopTick baseline calls mix x shifted status
+pid = call pidRead
+if pid == 0 goto failed
+if pid > 0x7fffffff goto failed
+# Block zero warms all three paths and checks results without reporting.
+block = 0
+sample:
+i = 0
+startTick = call ticks
+countLoop:
+i = i + 1
+if i < Trials goto countLoop
+stopTick = call ticks
+if i != Trials goto failed
+if stopTick <= startTick goto failed
+baseline = stopTick - startTick
+
+i = 0
+startTick = call ticks
+pidLoop:
+observed = call pidRead
+if observed != pid goto failed
+i = i + 1
+if i < Trials goto pidLoop
+stopTick = call ticks
+if i != Trials goto failed
+if stopTick <= startTick goto failed
+calls = stopTick - startTick
+
+i = 0
+x = 1
+startTick = call ticks
+mixLoop:
+x = x ^ i
+x = x * 1099511628211
+shifted = x >> 31
+x = x ^ shifted
+i = i + 1
+if i < Trials goto mixLoop
+stopTick = call ticks
+if i != Trials goto failed
+if x != 0xf9114acfd1f7e969 goto failed
+if stopTick <= startTick goto failed
+mix = stopTick - startTick
+if block == 0 goto advance
+status = call report block baseline calls mix
+if status != 0 goto failed
+advance:
+block = block + 1
+if block <= 9 goto sample
+return 0
+failed:
+return 1
+end
