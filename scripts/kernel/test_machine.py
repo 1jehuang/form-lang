@@ -3,6 +3,7 @@ and independent owner-order, balance, tag and bytecode computations."""
 import argparse
 from contextlib import nullcontext
 import fcntl
+import json
 import os
 from pathlib import Path
 import random
@@ -503,6 +504,98 @@ class FormKernel(unittest.TestCase):
                     else:
                         expected = (126, self.banner + b'Form Kernel: executable refused\n', b'')
                     self.assertEqual((result.returncode, result.stdout, result.stderr), expected)
+
+
+class FormApplications(unittest.TestCase):
+    """Explicit KVM workstation profile, independent of resident TCG tests."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
+        self.addCleanup(tmp.cleanup)
+        self.cwd = Path(tmp.name)
+        self.args = [FormKernel.artifacts / 'form-kernel', '--kvm', '--memory', '3072']
+
+    def elf(self, guest, host=None):
+        self.args.extend(['--elf', guest, host or guest])
+
+    def data(self, guest, host=None):
+        self.args.extend(['--file', guest, host or guest])
+
+    def launch(self, *cmd, **env):
+        for key, value in env.items():
+            self.args.extend(['--env', f'{key}={value}'])
+        result = subprocess.run([*self.args, '--', *cmd], cwd=self.cwd, env={'PATH': '/usr/bin:/bin'},
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        trailer = '\nForm Kernel: exit 0x0 \n'
+        self.assertTrue(result.stdout.endswith(trailer), result.stdout)
+        return result.stdout.removesuffix(trailer)
+
+    def test_cargo_offline(self):
+        archive = subprocess.check_output(['/usr/bin/cc', '-print-libgcc-file-name'],
+                                          stdin=subprocess.DEVNULL, text=True, timeout=5,
+                                          env={'PATH': '/usr/bin:/bin'}).strip()
+        gcc = Path(archive).parent
+        lib = Path('/usr/lib')
+        self.assertEqual(gcc.parent, lib / 'gcc/x86_64-pc-linux-gnu')
+        for path in ['/bin/sh', '/usr/bin/rustc', '/usr/bin/cc', '/usr/bin/as', '/usr/bin/ld',
+                     '/bin/cat', gcc / 'collect2']:
+            self.elf(path)
+        for path in (lib / 'rustlib/x86_64-unknown-linux-gnu/lib').iterdir():
+            if path.suffix in ('.rlib', '.rmeta') and 'rustc_public' not in path.name:
+                self.data(path)
+        names = ['libc.so', 'libc_nonshared.a', 'libdl.a', 'librt.a', 'libm.so', 'libmvec.so.1',
+                 'libpthread.a', 'libutil.a', 'libpthread.so.0', 'libdl.so.2', 'libgcc_s.so']
+        for path in [*gcc.glob('crt*.o'), *gcc.glob('libgcc*.a'), *gcc.glob('libgcc*.so'),
+                     *lib.glob('*crt*.o'), *(lib / name for name in names)]:
+            if path.is_file():
+                self.data(path)
+        source = self.cwd / 'main.rs'
+        source.write_text('fn main(){let a=(1..=10).map(|i|i*i).sum::<u32>();println!("GUEST RUST {a}");}\n')
+        self.data('/hello.rs', source)
+        self.elf(gcc / 'liblto_plugin.so')
+        self.elf('/usr/bin/ld.bfd')
+        self.elf('/usr/bin/cargo')
+        manifest = self.cwd / 'Cargo.toml'
+        manifest.write_text('[package]\nname="guest"\nversion="0.1.0"\nedition="2021"\n')
+        self.data('/demo/Cargo.toml', manifest)
+        self.data('/demo/src/main.rs', source)
+        out = self.launch('/bin/sh', '-c', 'cd /demo && cargo build -j1 --offline && ./target/debug/guest',
+                          CARGO_NET_OFFLINE='true', CARGO_HOME='/tmp/cargo', RUSTC='/usr/bin/rustc',
+                          RUSTFLAGS='-C linker=/usr/bin/cc -C link-arg=-fuse-ld=bfd',
+                          CARGO_INCREMENTAL='0', RUST_BACKTRACE='0')
+        self.assertIn('GUEST RUST 385', out.splitlines())
+
+    def test_jcode_memory(self):
+        self.elf('/bin/sh')
+        self.elf('/bin/cat')
+        self.elf('/bin/jcode', Path.home() / '.local/bin/jcode')
+        stamp = '2026-12-17T12:00:00Z'
+        item = dict(access_count=0, category='fact', content='Form Kernel offline test',
+                    created_at=stamp, id='form-kernel', scope='global', tags=['offline'], updated_at=stamp)
+        cmd = (f"echo '{json.dumps([item])}' > /tmp/in && jcode memory import /tmp/in && "
+               'jcode memory stats && jcode memory export /tmp/out && cat /tmp/out')
+        out = self.launch('/bin/sh', '-c', cmd, HOME='/tmp', LANG='C', PATH='/usr/bin:/bin',
+                          JCODE_NO_TELEMETRY='1')
+        stats, marker, payload = out.partition('\nExported 1 memories to /tmp/out\n')
+        self.assertTrue(marker, out)
+        for line in ['Imported 1 memories (0 skipped)', '  Project memories: 0',
+                     '  Global memories:  1', '  Total:            1', '  Unique tags:      1']:
+            self.assertIn(line, stats.splitlines())
+        entries = json.loads(payload)
+        self.assertIsInstance(entries, list)
+        self.assertEqual(len(entries), 1)
+        for key in ('id', 'content'):
+            self.assertEqual(entries[0][key], item[key])
+
+    def test_node_loopback(self):
+        self.elf('/usr/bin/node')
+        script = ("const http = require('node:http');const svc=http.createServer((req,res)=>res.end('form:42'));"
+                  "svc.listen(0,'127.0.0.1',()=>{const a=svc.address();"
+                  "http.get('http://127.0.0.1:'+a.port+'/',{agent:false},r=>{let s='';r.on('data',b=>s+=b);"
+                  "r.on('end',()=>{if(s!='form:42')process.exit(2); console.log('Form loopback: '+s);svc.close()})})})")
+        out = self.launch('/usr/bin/node', '--jitless', '-e', script)
+        self.assertIn('Form loopback: form:42', out.splitlines())
 
 
 if __name__ == '__main__':
