@@ -50,6 +50,8 @@ machine ret
 
 # Host-only sparse BSS. Reserved fields start zero. No output until all inputs fit.
 const CAP 1073741824
+const STDIN_CAP 16777216
+space packStdin 8
 space archive 1073741824
 space metadata 144
 space probe 1
@@ -221,11 +223,46 @@ bad:
 return 0
 end
 
+# Return the new archive end or zero. At either limit read into probe,
+# never past the archive. Only Linux -EINTR is retryable.
+proc appendStdin pos
+local left dst n
+left = CAP - pos
+if left <= STDIN_CAP goto ready
+left = STDIN_CAP
+ready:
+dst = addr archive
+dst = dst + pos
+readMore:
+if left == 0 goto probeEnd
+n = call readInput 0 dst left
+if n == 0xfffffffffffffffc goto readMore
+if n > left goto bad
+if n == 0 goto done
+pos = pos + n
+dst = dst + n
+left = left - n
+goto readMore
+probeEnd:
+dst = addr probe
+n = call readInput 0 dst 1
+if n == 0xfffffffffffffffc goto probeEnd
+if n != 0 goto bad
+done:
+return pos
+bad:
+return 0
+end
+
 # Single invocation. No publication until all files and metadata validate.
 # The direct monitor registers these pages read-only without a second copy.
 proc packImage count args
 local ticks trace argc envc vectors pairs files slot base table records pos limit budget p rc prior name host after
+local stdinFlag
 if count < 8 goto bad
+stdinFlag = addr packStdin
+stdinFlag = load64 stdinFlag
+if stdinFlag > 1 goto bad
 slot = args + 8
 ticks = call decimalArg slot
 if ticks == 0 goto bad
@@ -300,6 +337,13 @@ table = table + 32
 files = files - 1
 goto fileLoop
 emit:
+store64 base 0 56
+if stdinFlag == 0 goto publish
+after = call appendStdin pos
+if after == 0 goto bad
+store64 base pos 56
+pos = after
+publish:
 store64 base pos 8
 return pos
 bad:
