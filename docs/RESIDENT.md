@@ -608,6 +608,36 @@ for `n > 0`. Only a paid 256-byte program takes 1,420. The
 already includes staging. Add only the remaining guest and reset costs to
 this longer controller count.
 
+### Live post-guest reset
+
+[`Issue.Dispatch.reclaimed`](../FormLang/Architecture/ServiceResidentReclaim.lean)
+uses the boot and terminal relay witnesses of the issued stream. Each paid
+entry keeps its own device index, guest return, response and invoice, even
+when several entries have the same owner. Rejected and cancelled entries
+retain their no-call receipts. No separate reset image is assumed per job.
+
+The [live driver](../FormLang/Architecture/ServiceResidentReclaimDrive.lean)
+starts at `0x11e713` after the invocation's explicit cache preparation.
+It takes **4,126 projected instructions** to reach the answer test at
+`0x11ea01`: five through CALL, 2,835 in the reset body, one translated
+RET, five reload and jump instructions, and 1,280 readback instructions.
+This is the reset already counted in the service invoice, not an extra cost.
+The [path certificate](../FormLang/Architecture/ServiceResidentReclaimWhole.lean)
+uses the same CPU and RAM at each boundary. At every [defined cut](../FormLang/Architecture/ServiceResidentReclaimObserve.lean)
+the remaining steps resume from that state. The [backend accesses](../FormLang/Architecture/ServiceResidentReclaimBoundary.lean)
+before RET stay in six save slots or the staging area. The caller also
+writes two spills and the return slot.
+
+At [tick `20 + 11*i`](../FormLang/Architecture/ServiceResidentReclaimErasure.lean)
+word `i` of the 256-word staging area becomes zero. Each byte keeps its
+entry value before its word's store. All 2,048 bytes are zero by tick
+2,825, and not earlier if the last word was dirty. Starting instead at
+readback with a first dirty word at `i` [reaches refusal](../FormLang/Architecture/ServiceResidentReclaimFailure.lean)
+in `5*i + 4` steps and cannot reach the answer test. This is a separate
+input to the readback loop, not a reachable fault on the certified path.
+The proof concerns the sequential projection, not physical erasure, arbitrary
+interrupts during cleanup, or execution of the following C instructions.
+
 ### Controller prefix isolation
 
 [Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
@@ -1159,6 +1189,12 @@ reach refusal. Five opcode mutations block their respective steps.
 Two more cases interrupt the second row before its high length byte or last
 payload byte. Both check the published first row and unchanged tail across
 RET. The latter continues through the mapped failure wipe.
+
+The [reset fixture](../scripts/kernel/Check.lean) checks both sides of the
+first and last staging stores, the translated RET and a changed return
+slot, reloaded registers, neighboring sentinel words and all 256 cleared
+words. It mutates the CALL, a store, RET and the comparison. It also injects
+a dirty word at scan indices 0, 127 and 255 and checks the refusal cuts.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the
