@@ -406,6 +406,48 @@ theorem one : Steps 1 := Steps_next Steps_start
     native(logic + formula + 'P /\\', '--proof-frame', error='invalid term syntax')
     native(logic + formula.replace('P Q R', 'And P Q R') + infix,
            '--proof-frame', error='invalid term syntax')
+    connectives = """theorem swap (P Q : Prop) (h : P ∧ Q) : Q ∧ P := @And.intro Q P (@And.right P Q h) (@And.left P Q h)
+theorem nested (P Q R : Prop) (h : P ∧ Q ∧ R) : Q := @And.left Q R (@And.right P (Q ∧ R) h)
+theorem inject (P Q : Prop) (p : P) : P ∨ Q := @Or.inl P Q p
+theorem neg (P : Prop) (h : ¬P) : P → False := h
+def formula (P Q R : Prop) : Prop := ¬P ∧ Q ∨ P → Q ↔ R
+theorem yes : True := @True.intro
+theorem no (P : Prop) (h : False) : P := @False.elim P h
+theorem other (P Q : Prop) (q : Q) : P ∨ Q := @Or.inr P Q q
+theorem use (P Q : Prop) (h : P ↔ Q) : P → Q := @Iff.mp P Q h
+theorem back (P Q : Prop) (h : P ↔ Q) : Q → P := @Iff.mpr P Q h
+theorem both (P Q : Prop) (f : P → Q) (g : Q → P) : P ↔ Q := @Iff.intro P Q f g
+"""
+    converted = native(connectives, '--port').decode()
+    for line in connectives.splitlines():
+        assert converted.count(' '.join(line.split()[:2]) + ' ') == 1, line
+    check(converted)
+    native(connectives.replace('@And.right', '@And.left'), '--port', error='swap failed type checking')
+    native(connectives.replace('P ∨ Q', 'P ∨'), '--port', error='invalid term syntax')
+
+    (tmp/'Logic.form').write_text(logic)
+    live = r"""import Logic
+import Equality
+theorem swap (P Q : Prop) (h : P /\ Q) : Q /\ P := by tauto
+theorem contra (P Q : Prop) : (P -> Q) -> ~Q -> ~P := by tauto
+theorem liftProp (A : Type) (x y : A) (P : A -> Prop) (h : Eq A x y) (hx : P x) : P y := by rw [<- h]; exact hx
+theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) (f y) := by rw [h]
+"""
+    check(live, imported=declarations(logic) + declarations(equality))
+    check(live + r'theorem em (P : Prop) : P \/ ~P := by tauto', 'invalid or excessive structured proof')
+    check(live.replace(': P y :=', ': P x :='), 'invalid or excessive equality proof')
+
+    def wide(n):
+        names = ' '.join(f'x{i}' for i in range(n))
+        return f'def wide ({names} : Prop) : Prop := x0'
+
+    check(wide(1024))
+    check(wide(1025), 'invalid or excessive module source or proof expansion')
+    shadow = ('theorem deep (P Q : Prop) (x : P) (y : Q) : Q := ' +
+              'let x : P := x; ' * 150 + 'let x : Q := y; x')
+    check(shadow)
+    check(shadow.replace('let x : Q', 'let z : Q'), 'deep failed type checking')
+
     permissions = (kernel/'Permissions.form').read_text()
     native(permissions, '--proof-frame')
     for extra in ('6', '7', '6; 7'):
