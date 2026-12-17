@@ -1,0 +1,117 @@
+system
+# BuildBench /absolute/executable [args...] for trusted workloads.
+# Raw TSC interval includes fork, execve and wait4, not reporting.
+space statusWord 4
+space lineBuf 32
+string heading "BUILD "
+const Interrupted 0xfffffffffffffffc
+
+machine .text
+machine .globl _start
+machine _start:
+machine mov %rsp, %rdi
+machine call fk_1_benchmark
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+machine fk_0_ticks:
+machine lfence
+machine rdtsc
+machine lfence
+machine shl $32, %rdx
+machine or %rdx, %rax
+machine ret
+
+# Fill backwards: newline, up to twenty digits, space, single block digit, prefix.
+proc report block delta
+local base ptr digit prefix count n
+base = addr lineBuf
+ptr = base + 31
+store8 ptr 10
+digits:
+digit = delta % 10
+digit = digit + 48
+ptr = ptr - 1
+store8 ptr digit
+delta = delta / 10
+if delta != 0 goto digits
+ptr = ptr - 2
+digit = block + 48
+store8 ptr digit
+store8 ptr 32 1
+prefix = addr heading
+count = 6
+copy:
+count = count - 1
+n = prefix + count
+digit = load8 n
+ptr = ptr - 1
+store8 ptr digit
+if count != 0 goto copy
+count = base + 32
+count = count - ptr
+writeMore:
+n = call raw 1 1 ptr count 0
+if n == Interrupted goto writeMore
+if n == 0 goto failed
+if n > count goto failed
+ptr = ptr + n
+count = count - n
+if count != 0 goto writeMore
+return 0
+failed:
+return 1
+end
+
+proc benchmark stack
+local argc argv env path first status trial start pid result stop delta block
+argc = load64 stack
+if argc < 2 goto failed
+# Skip argc and argv[0]. Original argv terminator precedes envp.
+argv = stack + 16
+env = argc * 8
+env = argv + env
+path = load64 argv
+first = load8 path
+if first != 47 goto failed
+status = addr statusWord
+trial = 0
+run:
+start = call ticks
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto failed
+waitChild:
+result = call raw 61 pid status 0 0
+if result == Interrupted goto waitChild
+stop = call ticks
+if result != pid goto failed
+result = load32 status
+if result != 0 goto failed
+if stop <= start goto failed
+if trial == 0 goto advance
+block = trial - 1
+delta = stop - start
+result = call report block delta
+if result != 0 goto failed
+advance:
+trial = trial + 1
+if trial < 8 goto run
+return 0
+child:
+call raw 59 path argv env 0
+# Only reached on exec failure. Return to _start for exit(1).
+failed:
+return 1
+end
