@@ -221,17 +221,6 @@ private theorem follow {j p x q y k} (h : Inv j p x) (warm : Warm j x)
 def Startup (a : Nat) :=
   (0x10cf08 ≤ a ∧ a < 0x10cf38) ∨ (0x600200 ≤ a ∧ a < 0x600270)
 
-private def launch : Shape where
-  top := 0x10cf38
-  base := 0xc0040
-  count := 14
-  region := Startup
-  big := by decide
-  align := by decide
-  small := by decide
-  slots := fun _ lo hi => Or.inl ⟨lo,hi⟩
-  words := by intros; right; omega
-
 private theorem project {j : Shape} {x : XSt} {p y k} (init : Inv j 0 x)
     (hot : Warm j x) (run : XSteps reset 0 x p y k) :
     Stable x y ∧ Frame j x y ∧
@@ -250,6 +239,26 @@ private theorem project {j : Shape} {x : XSt} {p y k} (init : Inv j 0 x)
   have u := covers t hd
   exact ⟨u,translate (s.hit (hot _ u w))⟩
 
+/-- The same instruction invariant for any bounded range. The caller
+chooses the allowed bytes and must supply a hit for every one, including
+all six save slots. No suffix or successful-return hypothesis is needed. -/
+theorem bounded {x : XSt} {top base count : Nat} {region : Nat → Prop} {p y k}
+    (sp : x.r RSP = top) (arg : x.r 7 = base) (len : x.r 6 = count)
+    (big : 48 ≤ top) (align : top % 8 = 0) (small : count ≤ 1024)
+    (slots : ∀ a, top - 48 ≤ a → a < top → region a)
+    (words : ∀ i, i < count → ∀ d, d < 8 → region (8*(base+i)+d))
+    (hot : ∀ a, region a → ∀ w, Dispatch.Low.Hit x.m a w)
+    (run : XSteps reset 0 x p y k) :
+    Dispatch.Low.Stable x y ∧ (∀ a, ¬region a → y.m.mem a = x.m.mem a) ∧
+    ∀ i, fetchX reset p = some i → allowed p i ∧ ∀ a w, attempt y i = some (a,w) →
+      a % 8 = 0 ∧ ∀ d < 8, region (a+d) ∧
+        X86.xlate y.m (a+d) w = (some (a+d),y.m.tlb,0,y.m.mem) := by
+  let j : Shape := ⟨top,base,count,region,big,align,small,slots,words⟩
+  have init : Inv j 0 x := by simp [Inv,j,sp,arg,len]
+  exact project init hot run
+
+#print axioms bounded
+
 theorem startup {x : XSt} {p y k} (sp : x.r RSP = 0x10cf38) (arg : x.r 7 = 0xc0040)
     (len : x.r 6 = 14) (hot : ∀ a, Startup a → ∀ w, Dispatch.Low.Hit x.m a w)
     (run : XSteps reset 0 x p y k) :
@@ -257,8 +266,8 @@ theorem startup {x : XSt} {p y k} (sp : x.r RSP = 0x10cf38) (arg : x.r 7 = 0xc00
     ∀ i, fetchX reset p = some i → allowed p i ∧ ∀ a w, attempt y i = some (a,w) →
       a % 8 = 0 ∧ ∀ d < 8, Startup (a+d) ∧
         X86.xlate y.m (a+d) w = (some (a+d),y.m.tlb,0,y.m.mem) := by
-  have init : Inv launch 0 x := by simp [Inv,launch,sp,arg,len]
-  exact project init hot run
+  exact bounded sp arg len (by decide) (by decide) (by decide)
+    (fun _ lo hi => Or.inl ⟨lo,hi⟩) (by intros; right; omega) hot run
 
 -- A dirty writable identity hit covers either access on the same low page.
 private theorem pageHit {m a b} (h : Hit m a true) (low : b < X86.KBASE)
