@@ -667,6 +667,50 @@ result = 0 -% 30
 return result
 end
 
+# close_range(unsigned first, unsigned last, unsigned flags). Like close,
+# invalidate byte locks before releasing the last description reference.
+# CLOEXEC is local to the slot and must NOT drop locks. Processes already
+# own private tables; unsharing a genuinely shared table is unsupported.
+proc fdRange first last flags
+local bits t leader alone mark slot desc err
+first = first & 0xffffffff
+last = last & 0xffffffff
+flags = flags & 0xffffffff
+bits = flags & 0xfffffff9
+if bits != 0 goto invalid
+if first > last goto invalid
+bits = flags & 2
+if bits == 0 goto begin
+t = call taskSelf
+leader = load64 t 16
+alone = call taskAlone leader
+if alone == 0 goto shared
+begin:
+mark = flags & 4
+loop:
+if first >= FD_MAX goto done
+if first > last goto done
+slot = call fdSlot first
+desc = load64 slot
+if desc == 0 goto step
+if mark != 0 goto set
+call fdAssign first 0 0
+goto step
+set:
+store64 slot 1 8
+step:
+first = first + 1
+goto loop
+done:
+return 0
+invalid:
+err = 0 -% 22
+return err
+shared:
+err = 0 -% 95
+return err
+end
+
 proc fdCall frame
 local op a b c d num desc node kind tmp result
 op = load64 frame Frame_rax
@@ -675,6 +719,7 @@ b = load64 frame Frame_rsi
 c = load64 frame Frame_rdx
 d = load64 frame Frame_r10
 num = a & 0xffffffff
+if op == 436 goto range
 if op == 2 goto openfile
 if op == 85 goto create
 if op == 257 goto openat
@@ -696,6 +741,9 @@ if op == 75 goto lookup
 if op == 77 goto lookup
 if op == 292 goto lookup
 result = 0 -% 38
+return result
+range:
+result = call fdRange num b c
 return result
 create:
 c = b

@@ -452,7 +452,10 @@ class FormKernel(unittest.TestCase):
                             ('LoopProbe', 'LOOP'),
                             ('MoveProbe', 'MOVE'),
                             ('ReturnProbe', 'RETURN'),
-                            ('GuardProbe', 'GUARD')]:
+                            ('GuardProbe', 'GUARD'),
+                            ('PolicyProbe', 'POLICY'),
+                            ('RollbackProbe', 'ROLLBACK'),
+                            ('CloseProbe', 'CLOSE')]:
             with self.subTest(name=name):
                 path = self.artifacts / name
                 native = self.execute(path)
@@ -581,30 +584,60 @@ class FormApplications(unittest.TestCase):
         self.assertTrue(result.stdout.endswith(trailer), result.stdout)
         return result.stdout.removesuffix(trailer)
 
-    def test_cargo_offline(self):
+    def toolchain(self):
         archive = subprocess.check_output(['/usr/bin/cc', '-print-libgcc-file-name'],
                                           stdin=subprocess.DEVNULL, text=True, timeout=5,
                                           env={'PATH': '/usr/bin:/bin'}).strip()
         gcc = Path(archive).parent
         lib = Path('/usr/lib')
         self.assertEqual(gcc.parent, lib / 'gcc/x86_64-pc-linux-gnu')
-        for path in ['/bin/sh', '/usr/bin/rustc', '/usr/bin/cc', '/usr/bin/as', '/usr/bin/ld',
+        for path in ['/bin/sh', '/usr/bin/cc', '/usr/bin/as', '/usr/bin/ld',
                      '/bin/cat', gcc / 'collect2']:
             self.elf(path)
-        for path in (lib / 'rustlib/x86_64-unknown-linux-gnu/lib').iterdir():
-            if path.suffix in ('.rlib', '.rmeta') and 'rustc_public' not in path.name:
-                self.data(path)
         names = ['libc.so', 'libc_nonshared.a', 'libdl.a', 'librt.a', 'libm.so', 'libmvec.so.1',
                  'libpthread.a', 'libutil.a', 'libpthread.so.0', 'libdl.so.2', 'libgcc_s.so']
         for path in [*gcc.glob('crt*.o'), *gcc.glob('libgcc*.a'), *gcc.glob('libgcc*.so'),
                      *lib.glob('*crt*.o'), *(lib / name for name in names)]:
             if path.is_file():
                 self.data(path)
+        self.elf(gcc / 'liblto_plugin.so')
+        self.elf('/usr/bin/ld.bfd')
+        return lib, gcc
+
+    def test_gcc(self):
+        lib, gcc = self.toolchain()
+        self.elf(gcc / 'cc1')
+        for path in (lib/'libgcc_s.so.1', lib/'libatomic.so.1', gcc/'libatomic.so', gcc/'libatomic_asneeded.so'):
+            if path.is_file():
+                self.data(path)
+        # Ask the trusted host compiler for header names only. All compilation,
+        # linking and execution of the new program happen inside the guest.
+        headers = subprocess.check_output(['/usr/bin/cc', '-O2', '-M', '-x', 'c', '-'],
+                                          input='#include <stdio.h>\n', text=True, timeout=10,
+                                          env={'PATH': '/usr/bin:/bin'}).split()
+        self.assertEqual(headers.pop(0), '-:')
+        for name in dict.fromkeys(headers):
+            if name == '\\':
+                continue
+            path = Path(name).resolve(strict=True)
+            self.assertTrue(path.is_relative_to('/usr/include') or path.is_relative_to(gcc / 'include'))
+            self.data(path)
+        source = self.cwd / 'demo.c'
+        source.write_text('#include <stdio.h>\nint main(void){int n=0; for(int i=1;i<=10;i++) n+=i*i; '
+                          'printf("GUEST C %d\\n",n); return n!=385;}\n')
+        self.data('/demo.c', source)
+        out = self.launch('/bin/sh', '-c', 'cc -O2 -Wall -Werror /demo.c -o /tmp/demo && /tmp/demo')
+        self.assertIn('GUEST C 385', out.splitlines())
+
+    def test_cargo_offline(self):
+        lib, _ = self.toolchain()
+        self.elf('/usr/bin/rustc')
+        for path in (lib / 'rustlib/x86_64-unknown-linux-gnu/lib').iterdir():
+            if path.suffix in ('.rlib', '.rmeta') and 'rustc_public' not in path.name:
+                self.data(path)
         source = self.cwd / 'main.rs'
         source.write_text('fn main(){let a=(1..=10).map(|i|i*i).sum::<u32>();println!("GUEST RUST {a}");}\n')
         self.data('/hello.rs', source)
-        self.elf(gcc / 'liblto_plugin.so')
-        self.elf('/usr/bin/ld.bfd')
         self.elf('/usr/bin/cargo')
         manifest = self.cwd / 'Cargo.toml'
         manifest.write_text('[package]\nname="guest"\nversion="0.1.0"\nedition="2021"\n')
@@ -637,6 +670,58 @@ class FormApplications(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         for key in ('id', 'content', 'category', 'tags'):
             self.assertEqual(entries[0][key], item[key])
+
+    def test_python(self):
+        # Bind only the standard-library packages for this offline workload,
+        # never the caller's environment, site-packages or home directory.
+        exe = '/usr/bin/python3'
+        lib = Path(subprocess.check_output([exe, '-IBS', '-c',
+                       'import sysconfig; print(sysconfig.get_path("stdlib"))'],
+                       stdin=subprocess.DEVNULL, text=True, timeout=5,
+                       env={'PATH': '/usr/bin:/bin'}).strip())
+        self.assertEqual(lib.parent, Path('/usr/lib'))
+        self.elf(exe)
+        self.elf('/usr/bin/echo')
+        for package in ('.', 'encodings', 'string', 'json', 're', 'collections', 'concurrent',
+                        'concurrent/futures', 'asyncio', 'logging', 'email', 'email/mime',
+                        'urllib', 'http', 'importlib', 'pathlib', 'sqlite3'):
+            for source in sorted((lib / package).glob('*.py')):
+                self.data(source)
+        modules = {'_asyncio', '_heapq', '_interpreters', '_json', '_posixsubprocess', '_socket',
+                   '_sqlite3', '_ssl', '_struct', 'binascii', 'fcntl', 'grp', 'math', 'select'}
+        for ext in sorted((lib / 'lib-dynload').glob('*.so')):
+            if ext.name.split('.')[0] in modules:
+                self.elf(ext)
+        code = r"""
+import asyncio, json, pathlib, socket, sqlite3, subprocess, threading
+p = pathlib.Path('/tmp/data')
+p.write_text(json.dumps(list(range(10))))
+x, y = socket.socketpair()
+assert x.getsockname() == y.getpeername() == ''
+x.close(); y.close()
+assert subprocess.check_output(['/usr/bin/echo', 'child']) == b'child\n'
+def populate():
+    c = sqlite3.connect('/tmp/db')
+    c.execute('create table demo (id integer)')
+    c.executemany('insert into demo values (?)', [(i,) for i in json.loads(p.read_text())])
+    c.commit(); c.close()
+t = threading.Thread(target=populate)
+t.start(); t.join()
+assert sqlite3.connect('/tmp/db').execute('select sum(id) from demo').fetchone() == (45,)
+async def plus(reader, writer):
+    n = int(await reader.readline())
+    writer.write(str(n + 1).encode()); await writer.drain(); writer.close()
+async def main():
+    srv = await asyncio.start_server(plus, '127.0.0.1', 0)
+    r, w = await asyncio.open_connection(*srv.sockets[0].getsockname())
+    w.write(b'41\n'); await w.drain()
+    assert await r.read() == b'42'
+    w.close(); srv.close(); await srv.wait_closed()
+asyncio.run(main())
+print('GUEST PYTHON PASS')
+"""
+        out = self.launch(exe, '-IBSu', '-c', code)
+        self.assertEqual(out.splitlines(), ['Form Kernel: x86_64', 'GUEST PYTHON PASS'])
 
     def test_node_loopback(self):
         self.elf('/usr/bin/node')
