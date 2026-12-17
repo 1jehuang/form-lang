@@ -674,7 +674,7 @@ node = load64 desc
 kind = load64 desc 24
 if op == 3 goto closefile
 if op == 8 goto seek
-if op == 16 goto notty
+if op == 16 goto controlIO
 if op == 74 goto syncfile
 if op == 75 goto syncfile
 if op == 77 goto truncate
@@ -726,8 +726,56 @@ return 0
 pipe:
 result = 0 -% 29
 return result
+controlIO:
+b = b & 0xffffffff
+if b == 0x5421 goto nonblocking
+if b == 0x5450 goto closeOnExec
+if b == 0x5451 goto closeOnExec
+if b != 0x541b goto notty
+# FIONREAD: byte count, not the readiness mask. Console is output-only.
+if kind == 0 goto available
+if kind == 5 goto buffered
+if kind == 6 goto buffered
+if kind != 9 goto notty
+tmp = load64 desc 8
+result = load64 tmp 16
+goto count
+buffered:
+tmp = load64 desc 8
+result = load64 tmp 8
+goto count
+available:
+tmp = load64 node 8
+if tmp == 0 goto notty
+result = load64 node 16
+tmp = load64 desc 8
+result = result - tmp
+count:
+tmp = call userOk c 4 1
+if tmp == 0 goto fault
+store32 c result
+return 0
+nonblocking:
+tmp = call userOk c 4 0
+if tmp == 0 goto fault
+result = load32 c
+tmp = load64 desc 16
+tmp = tmp & 0xfffffffffffff7ff
+if result == 0 goto update
+tmp = tmp | 2048
+update:
+store64 desc tmp 16
+return 0
+closeOnExec:
+tmp = call fdSlot num
+result = b & 1
+store64 tmp result 8
+return 0
 notty:
 result = 0 -% 25
+return result
+fault:
+result = 0 -% 14
 return result
 bad:
 result = 0 -% 9
