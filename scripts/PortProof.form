@@ -1,17 +1,23 @@
 system
 # PF1 structural importer. Type checking belongs to the receiving kernel.
 space cursor 8
-space finalBytes 131072
+space finalBytes 16777216
+space ceiling 8
 space total 8
-space input 1048577
-space symbols 262144
+space input 8388609
+space symbols 4194304
 space output 131072
 space used 8
 machine .text
 machine .globl _start
 machine _start:
+machine xor %edi, %edi
 machine cmpq $1, (%rsp)
+machine je runImporter
+machine cmpq $2, (%rsp)
 machine jne reject
+machine mov 16(%rsp), %rdi
+machine runImporter:
 machine call generate
 machine xor %edi, %edi
 machine jmp quit
@@ -61,7 +67,9 @@ proc appendByte c
 local a n p
 a = addr total
 n = load64 a
-if n >= 131072 goto bad
+p = addr ceiling
+p = load64 p
+if n >= p goto bad
 p = addr finalBytes
 p = p + n
 store8 p c
@@ -188,12 +196,16 @@ return 0
 end
 
 proc name
-local start p c size slot prev ok
+local start p c size slot prev ok hash index
+hash = 0
 start = call token
 p = start
 loop:
 c = load8 p
 if c == 0 goto unique
+hash = hash * 131
+hash = hash + c
+hash = hash % 524288
 size = p - start
 if size >= 60 goto bad
 if c == 95 goto step
@@ -208,15 +220,18 @@ if c > 122 goto bad
 step:
 p = p + 1
 goto loop
-# Every completed declaration takes > 8 output bytes, so slots cannot run out.
+# At most 262144 declarations in 524288 slots. Compare exact names on collision.
 unique:
-slot = addr symbols
 probe:
+slot = addr symbols
+index = hash * 8
+slot = slot + index
 prev = load64 slot
 if prev == 0 goto save
 ok = call equal start prev
 if ok != 0 goto bad
-slot = slot + 8
+hash = hash + 1
+hash = hash % 524288
 goto probe
 save:
 store64 slot start
@@ -482,10 +497,18 @@ len = len - 1
 if len != 0 goto copy
 return 0
 end
-proc generate
-local p n d limit a s c
+string bundleFlag "--bundle"
+proc generate flag
+local p n d limit a s c count frame start cap ok
 p = addr input
 n = 1048577
+cap = 131072
+if flag == 0 goto readMore
+s = addr bundleFlag
+ok = call equal flag s
+if ok == 0 goto bad
+n = 8388609
+cap = 16777216
 readMore:
 d = call transfer 0 p n
 if d == 18446744073709551612 goto readMore
@@ -519,8 +542,34 @@ goto lex
 begin:
 s = addr header
 call need s
+count = 0
+frame = 0
 next:
+if count >= 262144 goto bad
+count = count + 1
+s = addr total
+start = load64 s
+n = cap
+if flag == 0 goto setLimit
+# Reserve an unaligned little-endian length in the staged x86-64 stream.
+if start > 16777208 goto bad
+frame = addr finalBytes
+frame = frame + start
+start = start + 8
+store64 s start
+n = start + 131072
+if n <= cap goto setLimit
+n = cap
+setLimit:
+s = addr ceiling
+store64 s n
 call declaration
+if flag == 0 goto scanTail
+s = addr total
+n = load64 s
+n = n - start
+store64 frame n
+scanTail:
 p = load64 a
 trailing:
 if p == limit goto emit
