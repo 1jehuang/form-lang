@@ -41,6 +41,12 @@ theorem length : es.length = if s.regs R.err = 60 ∨ s.regs R.err = 61 then 6 e
   rw [← List.length_map (f := logPair), h.packets, diagnosticPairs, diagnosticPrefix]
   split <;> rfl
 
+/-- Receipt errors never print a name or a prefix. The two command-3
+descriptors are exactly the selected resource and the newline slot. -/
+theorem receipt_pairs (err : (21 ≤ s.regs R.err ∧ s.regs R.err ≤ 32) ∨ s.regs R.err = 64) :
+    es.map logPair = [(s.mem (1000 + s.regs R.err), s.mem (2000 + s.regs R.err)), (3000, 1)] := by
+  rw [h.packets, diagnosticPairs, diagnosticPrefix, ite_eq_right (by omega), List.nil_append]
+
 end Diagnostic
 
 namespace Reporting
@@ -70,7 +76,7 @@ private theorem stderr {p q : Code} {s : St} {a n : Nat} {x : NamedScalar.Expr 2
 
 /-- No range extension or usage block follows these stop values. -/
 private theorem finishLine (s : St) (stop : s.regs R.stop = s.regs R.err)
-    (lo : 34 ≤ s.regs R.err) (hi : s.regs R.err ≤ 99) :
+    (lo : 21 ≤ s.regs R.err) (hi : s.regs R.err ≤ 99) :
     Run B.after_508 s B.halt (setReg s R.err (s.regs R.err + 1)) [] := by
   refine Run.assign ⟨trivial, trivial, show s.regs R.err + 1 < 2^64 by omega⟩ ?_
   refine Run.no (decide_eq_false (show ¬ s.regs R.err + 1 ≤ s.regs R.stop by omega)) trivial trivial ?_
@@ -81,7 +87,7 @@ private theorem finishLine (s : St) (stop : s.regs R.stop = s.regs R.err)
   exact Run.yes (l := .halt) (decide_eq_true (show s.regs R.stop ≠ 19 by omega)) trivial trivial Run.refl
 
 private theorem singleLine (s : St) (log : s.regs R.log = 3)
-    (lo : 34 ≤ s.regs R.err) (hi : s.regs R.err ≤ 99) :
+    (lo : 21 ≤ s.regs R.err) (hi : s.regs R.err ≤ 99) :
     ∃ t es, Trace 3 B.single s B.halt t es ∧
       es.map logPair = [(s.mem (1000 + s.regs R.err), s.mem (2000 + s.regs R.err)), (3000, 1)] := by
   let a := setReg s R.stop (s.regs R.err)
@@ -166,7 +172,7 @@ end Reporting
 /-- Actual checked control for the bounded error range, including empty,
 invalid or unbounded packet descriptors. The `Run` is not a claim of Linux
 service success. Word 64 is preserved, not initialized by this suffix. -/
-theorem fail_diagnostic (s : St) (lo : 34 ≤ s.regs R.err) (hi : s.regs R.err ≤ 99) :
+theorem fail_diagnostic (s : St) (lo : 21 ≤ s.regs R.err) (hi : s.regs R.err ≤ 99) :
     ∃ t es, Run B.fail s B.halt t es ∧ Diagnostic s t es := by
   obtain ⟨u, front, head, log, err, pre⟩ := Reporting.toSingle s
   obtain ⟨t, back, tail, line⟩ := Reporting.singleLine u log (err.symm ▸ lo) (err.symm ▸ hi)
@@ -175,5 +181,14 @@ theorem fail_diagnostic (s : St) (lo : 34 ≤ s.regs R.err) (hi : s.regs R.err �
   rw [List.map_append, pre, line, err, diagnosticPairs,
     head.frame (1000 + s.regs R.err) (by unfold LogStable; omega),
     head.frame (2000 + s.regs R.err) (by unfold LogStable; omega)]
+
+/-- With returning print replies, every receipt error reaches `halt` after
+just those two commands. This does not assume or establish payload bounds. -/
+theorem fail_receipt_diagnostic (s : St)
+    (err : (21 ≤ s.regs R.err ∧ s.regs R.err ≤ 32) ∨ s.regs R.err = 64) :
+    ∃ t es, Run B.fail s B.halt t es ∧ Diagnostic s t es ∧
+      es.map logPair = [(s.mem (1000 + s.regs R.err), s.mem (2000 + s.regs R.err)), (3000, 1)] := by
+  obtain ⟨t, es, run, h⟩ := fail_diagnostic s (by omega) (by omega)
+  exact ⟨t, es, run, h, h.receipt_pairs err⟩
 
 end FormLang.Stage2.HostedDriver

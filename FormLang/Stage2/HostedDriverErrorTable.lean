@@ -96,7 +96,7 @@ private theorem row_literal {rs : List Row} {m : Mem} {t : St} {r : Row}
 
 /-- `host.txt` skips 098 between 097 and 099. ID 140 is the theorem label. -/
 theorem Indexed.error {m : Mem} {t : St} (idx : Indexed m t) {id : Nat}
-    (sel : (34 ≤ id ∧ id ≤ 97) ∨ id = 99 ∨ id = 140) : LogLiteral t.mem id := by
+    (sel : (21 ≤ id ∧ id ≤ 97) ∨ id = 99 ∨ id = 140) : LogLiteral t.mem id := by
   obtain ⟨rs,h,done⟩ := idx.layout
   have ids := prefix_headers
   rw [chars (s := LinuxSeed.hostText) h,ordered_headers h.ordered] at ids
