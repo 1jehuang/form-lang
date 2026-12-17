@@ -16,12 +16,11 @@ variable {seed : Artifact.Bytes} {files : List File} {imp root : Cells} {code n 
 
 namespace Normalize
 
-/-- The section bounds come from resolution, not a successful module plan.
-The same final state witnesses the replayable service and all three words. -/
-theorem rejected (ok : LinuxSeed.verify seed = true)
-    (res : Resolved true files imp root) (bad : ModuleGuest.Rejected imp root code n) :
-    ∃ y, Returned seed 16 (input imp root) (view window y).mem ∧
-      ModuleGuest.NativeDiagnostic seed window (start (input imp root)) y code n := by
+/-- Both section terminators and the large-mailbox selector are staged
+from resolver bytes, independently of any successful plan or diagnostic. -/
+theorem resolvedInput (res : Resolved true files imp root) :
+    (∀ c ∈ span imp root, c < 2^64) ∧
+    ModuleGuest.Input imp root (ModuleGuest.named window (start (input imp root))) := by
   obtain ⟨len,left,right⟩ := ProofImports.resolve_bounds (ProofImports.resolve_iff.mpr res)
   have bound : (span imp root).length ≤ 786434 := by
     change imp.length + root.length ≤ 786432 at len
@@ -31,8 +30,15 @@ theorem rejected (ok : LinuxSeed.verify seed = true)
     List.forall_mem_append.mpr ⟨fun c hit => Nat.lt_of_le_of_lt (left c hit).2 (by decide),
       List.forall_mem_cons.mpr ⟨by decide,Large.terminated _ right⟩⟩
   obtain ⟨large,data⟩ := fresh bound finite
-  have loaded : ModuleGuest.Input imp root (ModuleGuest.named window (start (input imp root))) :=
-    ⟨large,data⟩
+  exact ⟨finite,large,data⟩
+
+/-- The section bounds come from resolution, not a successful module plan.
+The same final state witnesses the replayable service and all three words. -/
+theorem rejected (ok : LinuxSeed.verify seed = true)
+    (res : Resolved true files imp root) (bad : ModuleGuest.Rejected imp root code n) :
+    ∃ y, Returned seed 16 (input imp root) (view window y).mem ∧
+      ModuleGuest.NativeDiagnostic seed window (start (input imp root)) y code n := by
+  obtain ⟨finite,loaded⟩ := resolvedInput res
   obtain ⟨y,_,_,addr,steps,done⟩ := bad.fetched ok (ProofDriver.Budget.entry _) loaded
   exact ⟨y,Returned.sparse (Large.fits (a := 8500000) finite) addr steps,done⟩
 

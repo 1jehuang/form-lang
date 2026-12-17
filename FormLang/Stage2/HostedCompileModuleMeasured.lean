@@ -31,14 +31,7 @@ theorem Normalize.measured (ok : LinuxSeed.verify seed = true) (res : Resolved t
     (nz : (view r.window r.final).mem 524286 ≠ 0) :
     Returned seed 16 (input imp root) (view r.window r.final).mem ∧
       ProofGate.plan true files = none := by
-  obtain ⟨len,left,right⟩ := ProofImports.resolve_bounds (ProofImports.resolve_iff.mpr res)
-  have bound : (span imp root).length ≤ 786434 := by
-    change imp.length + root.length ≤ 786432 at len
-    simp only [span,List.length_append,List.length_cons,List.length_nil]
-    omega
-  have finite : ∀ c ∈ span imp root, c < 2^64 :=
-    List.forall_mem_append.mpr ⟨fun c hit => Nat.lt_of_le_of_lt (left c hit).2 (by decide),
-      List.forall_mem_cons.mpr ⟨by decide,Large.terminated _ right⟩⟩
+  obtain ⟨finite,loaded⟩ := resolvedInput res
   have ret := (Budget.invoke_iff ok).mp eval
   have steps := ret.steps
   rw [ret.bank,ret.input] at steps
@@ -49,9 +42,8 @@ theorem Normalize.measured (ok : LinuxSeed.verify seed = true) (res : Resolved t
   cases source : ProofSource.build true imp root with
   | none => rfl
   | some p =>
-    obtain ⟨large,data⟩ := fresh bound finite
     obtain ⟨_,done⟩ := ModuleGuest.verified_plan ok (Budget.entry (input imp root))
-      (ProofSource.build_iff.mp source) ⟨large,data⟩
+      (ProofSource.build_iff.mp source) loaded
     exact False.elim (nz (done.unique ok ret.slot steps ▸ done.status))
 
 namespace Resolve
