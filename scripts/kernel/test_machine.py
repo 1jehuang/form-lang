@@ -800,6 +800,54 @@ ld -o /tmp/app /tmp/a.o
                           CARGO_INCREMENTAL='0', RUST_BACKTRACE='0')
         self.assertIn('GUEST RUST 385', out.splitlines())
 
+    def test_jcode_tool(self):
+        """Real agent and shell, deterministic two-turn provider, entirely in the VM."""
+        self.args.remove('--report')
+        self.args.extend(['--wall-ms', '15000'])
+        self.elf('/bin/jcode', Path.home() / '.local/bin/jcode')
+        for exe in ['/bin/sh', '/bin/bash', '/usr/bin/bash', '/usr/bin/as', '/usr/bin/ld']:
+            self.elf(exe)
+        self.data('/usr/bin/form', machine.ROOT / 'form')
+        self.data('/srv', FormKernel.artifacts / 'ToolService')
+        for name, value in [('hosts', '127.0.0.1 localhost\n'), ('nsswitch.conf', 'hosts: files\n')]:
+            path = self.cwd / name
+            path.write_text(value)
+            self.data('/etc/' + name, path)
+        for setting in ['HOME=/tmp', 'JCODE_NO_TELEMETRY=1', 'JCODE_NO_UPDATE=1', 'TERM=dumb',
+                        'LANG=C', 'PATH=/usr/bin:/bin', 'LMSTUDIO_BASE_URL=http://127.0.0.1:1234/v1',
+                        'LMSTUDIO_API_BASE=http://127.0.0.1:1234/v1']:
+            self.args.extend(['--env', setting])
+        # The service returns DONE only after receiving a tool response with
+        # the assembly, execution and exit markers. Don't accept chat text alone.
+        script = '''
+/srv | {
+    read -r ready; test "$ready" = READY
+    jcode run --no-update --no-serverless --provider lmstudio -m local --tools bash --json \
+        'Compile and execute the Form probe using the supplied build command, and report the result.' </dev/null &
+    job=$!
+    read -r result || exit 71
+    test "$result" = DONE
+    wait "$job"
+}
+'''
+        probe = self.cwd / 'probe.form'
+        self.data('/probe.form', probe)
+        source = (machine.ROOT / 'scripts/kernel/Probe.form').read_bytes()
+        for good in [True, False]:
+            probe.write_bytes(source if good else source.replace(b'FORM PROBE PASS', b'FORM PROBE MISS'))
+            result = subprocess.run([*self.args, '--', '/bin/sh', '-ec', script], cwd=self.cwd,
+                                    env={'PATH': '/usr/bin:/bin'}, stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0 if good else 71, result.stderr[-500:])
+            if not good:
+                self.assertNotIn(b'FORM GUEST', result.stdout)
+                continue
+            self.assertEqual(result.stderr, b'')
+            turn = json.loads(result.stdout)
+            self.assertTrue(turn['session_id'])
+            self.assertEqual((turn['provider'], turn['model'], turn['text']),
+                             ('lmstudio', 'local', 'FORM GUEST'))
+
     def test_jcode_memory(self):
         self.elf('/bin/sh')
         self.elf('/bin/cat')
