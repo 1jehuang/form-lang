@@ -454,12 +454,51 @@ private def checkSubmit (t : Enroll.S) : IO Unit := do
 #print axioms checkSubmit
 
 -- Continue from the IO-marked READY cut, including both absolute UART cursors.
+open ServicePilotWirePoll (Status) in
+private def checkResponsive (stopped : Enroll.S) (d : Status) : IO Unit := do
+  let first := stopped.reads
+  let misses := fun i => i == first || i == first+1
+  let status : Status := fun i => if misses i then 0x20 else 0x21
+  let irq : FormLang.Hardware.DeviceBoundary.Irq := ⟨true, fun v => v == 32⟩
+  let supply : Mask.Supply := fun i => if misses i then some irq else none
+  let old := stopped.base.m.mem 0x11afc8
+  -- First CALL at 11, wake at 12, second CALL seven instructions later.
+  let some idle := Mask.follow status d supply 19 stopped
+    | throw (IO.userError "responsive second CALL")
+  require "responsive parked" (idle.pc == 0x1005f9 && idle.reads == first+2 &&
+    idle.rx == stopped.rx && idle.sent == stopped.sent && idle.base.m.mem 0x11afc8 == old)
+  for second in [none, some {irq with enabled := false}, some {irq with pending := fun v => v == 33}] do
+    let bad : Mask.Supply := fun i => if i == first+1 then second else supply i
+    require "responsive blocked at 19" ((Mask.follow status d bad 19 stopped).isSome &&
+      (Mask.follow status d bad 20 stopped).isNone)
+  let some retry := Mask.advance status d supply idle
+    | throw (IO.userError "responsive second wake")
+  require "responsive retry at 20" (retry.pc == 0x11e484 && retry.reads == first+2 &&
+    retry.rx == stopped.rx && retry.sent == stopped.sent && retry.base.m.mem 0x11afc8 == old)
+  for accept in [true, false] do
+    let st : Status := fun i => if !accept && i == first+2 then 0x23 else status i
+    let n := if accept then 36 else 15
+    let some t := Mask.follow st d supply n retry
+      | throw (IO.userError s!"responsive clock {20+n}")
+    require s!"responsive exit {20+n}" ((Mask.advance st d supply t).isNone &&
+      t.sent == stopped.sent && Prime.image t.base.m.mem 0xfffff == 0x5a)
+    if accept then
+      require "responsive selection" (t.pc == 0x11e4c0 && t.sp == stopped.sp &&
+        t.reads == first+4 && t.rx == stopped.rx+2 && d t.rx == 0xa5 &&
+        t.bp == 0x8001 && t.base.r 13 == 0x8001 && t.base.m.mem 0x11afc8 / 2^48 == 0x8001)
+    else
+      require "responsive error RET" (t.pc == 0x1003da && t.sp == 0x11b020 && t.ax == 0 &&
+        t.reads == first+3 && t.rx == stopped.rx && t.base.m.mem 0x11afc8 == old)
+
+#print axioms checkResponsive
+
 private def checkMask (stopped : Enroll.S) : IO Unit := do
   let ready := fun i : Nat => if i >= stopped.reads then (0x21 : UInt8) else 0x23
   let bytes := fun (w i : Nat) => if i == stopped.rx then w.toUInt8
     else if i == stopped.rx+1 then (w/256).toUInt8 else 0xa5
   checkDone stopped ready (bytes 0)
   let d := bytes 0x8001
+  checkResponsive stopped d
   let mem := stopped.base.m.mem
   let old := mem 0x11afc8
   let low := old % 2^48 + 2^48 + old / 2^56 * 2^56
