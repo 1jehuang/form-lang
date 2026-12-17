@@ -12,13 +12,13 @@ structure LineAt (d : Decl) (s : St) : Prop where
   high : s.regs R.line + d.line.length ≤ 9286433
   words : ∃ sep, (sep = 10 ∨ sep = 0) ∧ At s.mem (s.regs R.line) (d.line ++ [sep])
 
-structure Begun (d : Decl) (s t : St) : Prop where
+structure Begun (text : Cells) (s t : St) : Prop where
   run : Run B.row s B.name_space t
   mem : t.mem = s.mem
-  kind : t.regs R.kind = 3 ↔ token d.line = ascii "def"
+  kind : t.regs R.kind = 3 ↔ token text = ascii "def"
   arg : t.regs R.arg = 0
-  p : t.regs R.p = s.regs R.line + (token d.line).length
-  stop : t.regs R.stop = s.regs R.line + d.line.length
+  p : t.regs R.p = s.regs R.line + (token text).length
+  stop : t.regs R.stop = s.regs R.line + text.length
   line : t.regs R.line = s.regs R.line
   mode : t.regs R.mode = s.regs R.mode
   heap : t.regs R.heap = s.regs R.heap
@@ -46,7 +46,7 @@ theorem RowSpec.opening (spec : RowSpec src xs x) : Opening (previous xs) x.decl
 
 namespace HeaderPath
 
-theorem start (h : Header d.line s t) : ∃ u, Begun d s u := by
+theorem start {line : Cells} (h : Header line s t) : ∃ u, Begun line s u := by
   have line : t.regs R.line = s.regs R.line := h.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)
   have mode : t.regs R.mode = s.regs R.mode := h.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)
   have heap : t.regs R.heap = s.regs R.heap := h.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)
@@ -99,7 +99,7 @@ private theorem claim_high (h : s.regs R.node + 6 ≤ 8500000) (a : Nat) (big : 
   exact ite_eq_right (by omega)
 
 private theorem register (loc : LineAt d s) (read : ProofSource.read d.line = some d)
-    (b : Begun d s t) (f : Fresh d.name body t u)
+    (b : Begun d.line s t) (f : Fresh d.name body t u)
     (mark : trie.Marked prior d.name (u.regs R.node) (store u (u.regs R.node + 3) 1)) :
     Registered trie prior d s (claim u) := by
   have line : u.regs R.line = s.regs R.line := (f.regs _ (by decide) (by decide) (by decide)
@@ -144,7 +144,7 @@ theorem run (root : RootAPI) (spec : Opening prior d) (loc : LineAt d s)
     ∃ t, Claimed trie prior d body s t := by
   obtain ⟨sep,last,data⟩ := loc.words
   obtain ⟨_,head⟩ := root.header spec.parsed spec.clean last data loc.mode
-  obtain ⟨t,b⟩ := start (d := d) head
+  obtain ⟨t,b⟩ := start head
   have line := loc.data
   have eq := line_split d
   rw [←eq] at line
