@@ -425,11 +425,87 @@ class Guest(unittest.TestCase):
               f'{len(log.received)} TX bytes, RX ledger, full Oracle replay and 5 controls', flush=True)
 
 
+class FormKernel(unittest.TestCase):
+    artifacts = machine.ROOT / '.lake/serverless'
+    banner = b'Form Kernel: x86_64\n'
+
+    def execute(self, *args):
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as cwd:
+            return subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=45)
+
+    def guest(self, *args, memory=128, output=b'', status=0):
+        result = self.execute(self.artifacts / 'form-kernel', '--tcg', '--memory',
+                              str(memory), *args)
+        expected = self.banner + output + f'\nForm Kernel: exit {status:#x} \n'.encode()
+        self.assertEqual((result.returncode, result.stdout), (status, expected), result.stderr)
+
+    def test_static(self):
+        for name, label in [('Probe', 'PROBE'), ('Threads', 'THREADS'),
+                            ('SignalProbe', 'SIGNAL'), ('SweepProbe', 'SWEEP'),
+                            ('ReserveProbe', 'RESERVE')]:
+            with self.subTest(name=name):
+                path = self.artifacts / name
+                native = self.execute(path)
+                self.assertEqual(native.returncode, 0, native.stderr)
+                self.assertEqual(native.stdout, f'FORM {label} PASS\n'.encode())
+                self.guest('--file', '/probe', path, '--', '/probe', output=native.stdout)
+
+    def test_dynamic(self):
+        self.guest('--', '/usr/bin/echo', 'hello world', output=b'hello world\n')
+        self.guest('--', '/usr/bin/false', status=1)
+
+    def test_make(self):
+        recipe = ('--eval=build:;@form --assembly /prog.form /tmp/a.s >/tmp/build.log && '
+                  'as -o /tmp/a.o /tmp/a.s >/tmp/build.log && ld -o /tmp/app /tmp/a.o && /tmp/app')
+        self.guest('--elf', '/bin/sh', '/bin/sh', '--elf', '/usr/bin/as', '/usr/bin/as',
+                   '--elf', '/usr/bin/ld', '/usr/bin/ld', '--file', '/usr/bin/form',
+                   machine.ROOT / 'form', '--file', '/prog.form', machine.ROOT / 'scripts/kernel/Probe.form',
+                   '--', '/usr/bin/make', recipe, 'build', memory=512, output=b'FORM PROBE PASS\n')
+
+    def test_rejections(self):
+        probe = self.artifacts / 'Probe'
+        image = bytearray(probe.read_bytes())
+        entry, headers = struct.unpack_from('<QQ', image, 24)
+        size, count = struct.unpack_from('<HH', image, 54)
+        for pos in range(headers, headers + size * count, size):
+            kind, flags, offset, address, _, length = struct.unpack_from('<IIQQQQ', image, pos)
+            if kind == 1 and flags == 5 and address <= entry <= address + length - 2:
+                break
+        else:
+            self.fail('no executable Probe entry')
+        wx = image.copy()
+        struct.pack_into('<I', wx, pos + 4, flags | 2)
+        start = offset + entry - address
+        image[start:start+2] = b'\xeb\xfe'  # x86 jmp to self, guest only
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            bad = Path(tmp) / 'bad'
+            for name, data, options in [
+                ('invalid', b'not ELF', []), ('wx', wx, []), ('loop', image, ['--ticks', '10']),
+                ('missing', Path('/usr/bin/echo').read_bytes(), []),
+                ('duplicate', probe.read_bytes(), ['--file', '/probe', probe]),
+                ('wrong', probe.read_bytes(), ['--file', '/../bad', probe]),
+            ]:
+                with self.subTest(name=name):
+                    bad.write_bytes(data)
+                    result = self.execute(self.artifacts / 'form-kernel', '--tcg', '--memory', '128',
+                                          *options, '--file', '/probe', bad, '--', '/probe')
+                    if name in ('duplicate', 'wrong'):
+                        expected = (1, b'', b'form-kernel: invalid arguments or bindings (see --help)\n')
+                    elif name == 'loop':
+                        expected = (124, self.banner + b'Form Kernel: tick limit\n', b'')
+                    else:
+                        expected = (126, self.banner + b'Form Kernel: executable refused\n', b'')
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), expected)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--kvm', action='store_true', help='require KVM, never fall back')
     args = parser.parse_args()
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Guest)
+    if not args.kvm:
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(FormKernel))
     profile = nullcontext()
     if args.kvm:
         from kvm_accept import command
