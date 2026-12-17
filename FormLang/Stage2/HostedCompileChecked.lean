@@ -119,10 +119,10 @@ theorem candidate : t.mem 72 = 3700000 ∧ t.mem 73 = 4 * (Candidate.elf s).leng
 
 end Judged
 
-theorem judge (ok : LinuxSeed.verify seed = true) (src : From true files p)
+theorem judge_at (ok : LinuxSeed.verify seed = true) (src : From true files p)
     (pre : Candidate.Input s) (pending : Pending p s.mem) (fit : Fits s)
     (path : Run B.final_image s B.before_487 t []) (copy : Candidate.Copied s t)
-    (tests : audit seed fuel (sent t) = true) : ∃ z e, Judged seed fuel p s z e := by
+    (tests : audit seed fuel (sent t) = true) : ∃ z, ∃ e : Event, e.before = sent t ∧ Judged seed fuel p s z e := by
   have packetReady : Prepared p (packet p s) (sent t) (sent t) :=
     copy.request.prepared copy.valid pre.bound src pending
   have fits := path.fits fit (fun _ mem => nomatch mem)
@@ -134,7 +134,14 @@ theorem judge (ok : LinuxSeed.verify seed = true) (src : From true files p)
   let ev : Event := ⟨21,sent t,(HostPort.view window y).mem⟩
   have driver : Driver seed fuel ev := ⟨rfl,tests,x,state,es,tr,y,frame.entry,frame.mapped,fresh,run,rfl⟩
   obtain ⟨z,finish,final,_⟩ := Gate.run t ev.after
-  exact ⟨z,ev,pre,copy.valid,copy.request,packetReady,⟨t,path,copy,rfl⟩,path.silentThen finish,driver,final⟩
+  exact ⟨z,ev,rfl,pre,copy.valid,copy.request,packetReady,⟨t,path,copy,rfl⟩,path.silentThen finish,driver,final⟩
+
+theorem judge (ok : LinuxSeed.verify seed = true) (src : From true files p)
+    (pre : Candidate.Input s) (pending : Pending p s.mem) (fit : Fits s)
+    (path : Run B.final_image s B.before_487 t []) (copy : Candidate.Copied s t)
+    (tests : audit seed fuel (sent t) = true) : ∃ z e, Judged seed fuel p s z e := by
+  obtain ⟨_,_,_,done⟩ := judge_at ok src pre pending fit path copy tests
+  exact ⟨_,_,done⟩
 
 /-- A failed candidate guard never sends a proof command. A missing
 certificate of bounded execution is *not* a claim about the proof flag. -/
