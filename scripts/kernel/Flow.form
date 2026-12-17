@@ -1,0 +1,328 @@
+import Frame
+
+system
+const FLOW_CAP 65536
+
+# Shutdown bits 1/2 local read/write, 4/8 peer write/read.
+proc flowMark s bits
+local old next delta gen
+old = load64 s 72
+next = old | bits
+store64 s next 72
+delta = next ^ old
+bits = delta & 5
+if bits == 0 goto writer
+gen = load64 s 32
+gen = gen + 1
+store64 s gen 32
+writer:
+bits = delta & 10
+if bits == 0 goto done
+gen = load64 s 40
+gen = gen + 1
+store64 s gen 40
+done:
+return 0
+end
+
+proc flowGone s
+local peer
+peer = load64 s 8
+if peer == 0 goto done
+call flowMark peer 12
+store64 peer 0 8
+store64 s 0 8
+done:
+return 0
+end
+
+proc flowReady desc
+local s state peer flags mask x
+s = load64 desc 8
+state = load64 s
+if state == 2 goto listener
+if state != 3 goto idle
+peer = load64 s 8
+flags = load64 s 72
+mask = 0
+x = flags & 5
+if x != 0 goto eof
+x = load64 s 64
+if x == 0 goto output
+mask = 0x41
+goto output
+eof:
+mask = 0x2041
+x = flags & 10
+if x == 0 goto output
+mask = mask | 16
+output:
+x = flags & 10
+if x != 0 goto writable
+if peer == 0 goto writable
+x = load64 peer 64
+if x == FLOW_CAP goto done
+writable:
+mask = mask | 0x104
+done:
+return mask
+listener:
+x = load64 s 96
+if x == 0 goto empty
+return 0x41
+empty:
+return 0
+idle:
+return 0x114
+end
+
+proc flowIO desc buf count writing
+local rc
+rc = call flowTransfer desc buf count writing 0
+return rc
+end
+
+# Only the counted interval is visible, including after record reuse.
+proc flowTransfer desc buf n writing msg
+local s peer flags rc q used room pos ring first rest tail ptr gen access
+s = load64 desc 8
+rc = load64 s
+if rc != 3 goto disconnected
+peer = load64 s 8
+flags = load64 s 72
+if writing != 0 goto send
+if n == 0 goto zero
+q = s
+used = load64 q 64
+if used != 0 goto available
+rc = flags & 5
+if rc == 0 goto block
+zero:
+return 0
+available:
+pos = load64 q 56
+if n <= used goto check
+n = used
+goto check
+send:
+rc = flags & 10
+if rc != 0 goto broken
+if peer == 0 goto broken
+if n == 0 goto zero
+q = peer
+used = load64 q 64
+room = FLOW_CAP - used
+if room == 0 goto block
+pos = load64 q 56
+pos = pos + used
+pos = pos % FLOW_CAP
+if n <= room goto check
+n = room
+check:
+access = 1 - writing
+rc = call userOk buf n access
+if rc == 0 goto fault
+ring = load64 q 48
+if ring != 0 goto split
+ring = call kAlloc FLOW_CAP
+if ring == 0 goto nomem
+store64 q ring 48
+split:
+first = FLOW_CAP - pos
+if first <= n goto copy
+first = n
+copy:
+rest = n - first
+tail = buf + first
+ptr = ring + pos
+if writing != 0 goto append
+call kCopy buf ptr first
+if rest == 0 goto consume
+call kCopy tail ring rest
+consume:
+rc = msg & 2
+if rc != 0 goto done
+pos = pos + n
+pos = pos % FLOW_CAP
+store64 q pos 56
+rc = used - n
+store64 q rc 64
+if used != FLOW_CAP goto done
+if peer == 0 goto done
+gen = load64 peer 40
+gen = gen + 1
+store64 peer gen 40
+done:
+return n
+append:
+call kCopy ptr buf first
+if rest == 0 goto publish
+call kCopy ring tail rest
+publish:
+used = used + n
+store64 q used 64
+gen = load64 q 32
+gen = gen + 1
+store64 q gen 32
+return n
+block:
+rc = load64 desc 16
+rc = rc & 2048
+if rc != 0 goto again
+rc = msg & 64
+if rc != 0 goto again
+return 0xfffffffffffff000
+again:
+rc = 0 -% 11
+return rc
+disconnected:
+if writing != 0 goto broken
+rc = 0 -% 107
+return rc
+broken:
+rc = msg & 0x4000
+if rc != 0 goto pipeError
+# Queue SIGPIPE unless ignored. Signal delivery belongs to the supervisor.
+ptr = addr sigState
+rc = load64 ptr 448
+if rc == 1 goto pipeError
+rc = load64 ptr 8
+rc = rc | 4096
+store64 ptr rc 8
+pipeError:
+rc = 0 -% 32
+return rc
+fault:
+rc = 0 -% 14
+return rc
+nomem:
+rc = 0 -% 105
+return rc
+end
+
+proc flowCall frame
+local nr fd desc s rc buf n msg a len size peer bits port packed i dst
+nr = load64 frame Frame_rax
+if nr == 44 goto lookup
+if nr == 45 goto lookup
+if nr == 48 goto lookup
+rc = 0 -% 38
+return rc
+lookup:
+fd = load32 frame Frame_rdi
+desc = call fdEntry fd
+if desc == 0 goto bad
+rc = load64 desc 24
+if rc != 11 goto notSocket
+s = load64 desc 8
+if nr == 48 goto shutdown
+buf = load64 frame Frame_rsi
+n = load64 frame Frame_rdx
+msg = load32 frame Frame_r10
+a = load64 frame Frame_r8
+len = load64 frame Frame_r9
+if nr == 45 goto receive
+rc = msg & 0x4040
+if rc != msg goto unsupported
+if a == 0 goto send
+len = len & 0xffffffff
+if len > 128 goto invalid
+if len == 0 goto send
+rc = call userOk a len 0
+if rc == 0 goto fault
+# A connected stream never redirects. Require the actual loopback peer.
+if len < 16 goto invalid
+rc = load16 a
+if rc != 2 goto mismatch
+rc = load32 a 4
+if rc != 0x0100007f goto mismatch
+port = load8 a 2
+port = port << 8
+rc = load8 a 3
+port = port | rc
+rc = load64 s 24
+if rc != port goto mismatch
+send:
+rc = call flowTransfer desc buf n 1 msg
+return rc
+receive:
+rc = msg & 0x4042
+if rc != msg goto unsupported
+size = 0
+if a == 0 goto read
+# Snapshot capacity before payload copy, even if user ranges alias.
+rc = call userOk len 4 0
+if rc == 0 goto fault
+rc = call userOk len 4 1
+if rc == 0 goto fault
+size = load32 len
+if size > 0x7fffffff goto invalid
+if size <= 16 goto bounded
+size = 16
+bounded:
+if size == 0 goto read
+rc = call userOk a size 1
+if rc == 0 goto fault
+read:
+rc = call flowTransfer desc buf n 0 msg
+if rc > FLOW_CAP goto done
+if a == 0 goto done
+port = load64 s 24
+packed = port >> 8
+packed = packed << 16
+i = port & 255
+i = i << 24
+packed = packed | i
+packed = packed | 0x0100007f00000002
+i = 0
+emit:
+if i == size goto length
+dst = a + i
+store8 dst packed
+packed = packed >> 8
+i = i + 1
+goto emit
+length:
+store32 len 16
+done:
+return rc
+shutdown:
+bits = load32 frame Frame_rsi
+if bits > 2 goto invalid
+rc = load64 s
+if rc != 3 goto disconnected
+bits = bits + 1
+call flowMark s bits
+peer = load64 s 8
+if peer == 0 goto success
+rc = bits & 1
+if rc == 0 goto writeSide
+call flowMark peer 8
+writeSide:
+rc = bits & 2
+if rc == 0 goto success
+call flowMark peer 4
+success:
+return 0
+bad:
+rc = 0 -% 9
+return rc
+notSocket:
+rc = 0 -% 88
+return rc
+disconnected:
+rc = 0 -% 107
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+mismatch:
+rc = 0 -% 106
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
