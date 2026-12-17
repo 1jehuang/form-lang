@@ -126,32 +126,34 @@ theorem term (ctx : Context h j a n) (pre : Active h j a n s) (kind : j.kind = 3
   let x := 524288 + (j.text ++ [0]).length
   let y := x + (counted (snapshot h).image).length
   let z := y + (counted (snapshot h).source).length
-  have fit : z + (counted (snapshot h).payload).length < 2300000 := by
+  have fit : z + (counted (snapshot h).payload).length < 16777216 := by
     have room := packet_room ctx.layout.bounded ctx.valid
     rw [packet,ite_eq_left kind] at room
-    simp only [z,y,x,List.length_append] at room ⊢
-    omega
-  have xy : x < y := by simp [y,counted]
-  have yz : y < z := by simp [z,counted]
+    apply Nat.lt_trans _ (show 2300000 < 16777216 by decide)
+    simpa only [z,y,x,List.length_append,Nat.add_assoc] using room
+  have hz : z < 16777216 := Nat.lt_of_le_of_lt (Nat.le_add_right ..) fit
+  have hy : y < 16777216 := Nat.lt_of_le_of_lt (Nat.le_add_right ..) hz
+  have hx : x < 16777216 := Nat.lt_of_le_of_lt (Nat.le_add_right ..) hy
   have last : s.regs R.job = s.regs R.end := by rw [pre.job,pre.live.regs.end,ctx.last kind]
   have d : s.regs R.dst + 1 = 16777216 + x := by
     simp only [x,List.length_append,List.length_cons,List.length_nil]; omega
-  have first := Span.imageHeader last d (by omega)
+  have first := Span.imageHeader last d hx
+  have lo : 16777216 ≤ s.regs R.dst := by
+    rw [dst]; exact Nat.le_trans (show 16777216 ≤ 17301504 by decide) (Nat.le_add_right ..)
   obtain ⟨u,isa,cu,du,_,image⟩ := Span.afterHeader .image ctx.layout pre mem (k := x)
-    (by omega) (by change s.regs R.dst + 2 = _; omega) (show y ≤ 16777216 by omega)
+    lo (congrArg (· + 1) d) (Nat.le_of_lt hy)
   have d' : u.regs R.dst + 2 + u.regs R.size = 16777216 + y := by
     simp only [cu.live.regs.size,y,counted,List.length_cons,snapshot,read_length]; omega
-  have second := Span.sourceHeader d' (by omega)
+  have second := Span.sourceHeader d' hy
   obtain ⟨v,src,cv,dv,pv,source⟩ := Span.afterHeader .source ctx.layout
-    (activeDst cu (16777216 + y)) image (k := y) (Nat.le_add_right ..) rfl (show z ≤ 16777216 by omega)
+    (activeDst cu (16777216 + y)) image (k := y) (Nat.le_add_right ..) rfl (Nat.le_of_lt hz)
   have d'' : v.regs R.dst + 1 + v.regs R.p = 16777216 + z := by
     change v.regs R.dst = 16777216 + y at dv
     change v.regs R.p = (snapshot h).source.length at pv
     simp only [z,counted,List.length_cons]; omega
-  have third := Span.payloadHeader d'' (by omega)
+  have third := Span.payloadHeader d'' hz
   obtain ⟨t,body,ct,_,_,payload⟩ := Span.afterHeader .payload ctx.layout
-    (activeDst cv (16777216 + z)) source (k := z) (Nat.le_add_right ..) rfl
-    (show z + (counted (snapshot h).payload).length ≤ 16777216 by omega)
+    (activeDst cv (16777216 + z)) source (k := z) (Nat.le_add_right ..) rfl (Nat.le_of_lt fit)
   refine ⟨t,Run.silentThen first (Run.silentThen isa (Run.silentThen second
     (Run.silentThen src (Run.silentThen third body)))),ct,?_⟩
   rw [packet,ite_eq_left kind,writeAppend,writeAppend,writeAppend]
