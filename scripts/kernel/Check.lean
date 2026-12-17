@@ -1062,6 +1062,7 @@ private def checkEcho (t : Transmit.S) : IO Unit := do
   let terminal := fun (s : Echo.S) pc polls bytes => do
     require s!"ACK {pc}/{polls}/{bytes} got {s.pc}/{s.reads}/{s.rx}" (s.pc == pc &&
       s.reads == t.reads + polls && s.rx == rx + bytes && s.sent == t.sent &&
+      (pc != 0x11e77c || s.mask == start.mask) &&
       s.sp == 0x11af90 && s.bp == owner && s.r12 == 0x3f8 && (Echo.step ready data s).isNone)
   let success := fun (s : Echo.S) quiet => do
     terminal s (if owner == 0 then 0x11eb05 else 0x11e541) (17+quiet) 17
@@ -1093,6 +1094,8 @@ private def checkEcho (t : Transmit.S) : IO Unit := do
       0x11e77c (bytes+1) bytes
   let mut s := start
   for n in [0:284] do
+    require s!"ACK permit at {n}" (s.mask ==
+      (if n < 283 then start.mask else if owner == 0 then 0 else 2))
     if [0,5,15,115,119,120,129,137,237,241,246,276,282,283].contains n then
       let bad := ServiceResidentPacked.store s.base s.pc 0xff
       require s!"ACK mutation {s.pc}" (Echo.step ready data {s with base := bad}).isNone

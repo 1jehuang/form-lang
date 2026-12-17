@@ -246,8 +246,35 @@ Every [cut](../FormLang/Architecture/ServiceResidentTransmitReplay.lean) resumes
 exactly the remaining steps. Replay needs only the statuses already read.
 [Memory, sanitized slots, accounts and the ticket](../FormLang/Architecture/ServiceResidentTransmitSent.lean)
 are preserved throughout. [Controls](../scripts/kernel/Check.lean) cover owners
-0 and 15, resumption, port changes and faults. The following receipt is still
-a device walk, not a proof of ACK execution or physical delivery.
+0 and 15, resumption, port changes and faults.
+
+### Checking the 17-byte ACK
+
+[Dispatch.acknowledged](../FormLang/Architecture/ServiceResidentEcho.lean)
+starts each ACK on the CPU reached by the corresponding send. It uses the
+same status cursor and the receive tape offered at launch. The
+[intervals](../FormLang/Architecture/ServiceResidentEchoSeparate.lean) for
+different occurrences do not overlap, even when an owner repeats. The
+reader compares the eight-byte nonce, eight-byte sequence and one-byte
+owner in order. A short read or the [first mismatched field](../FormLang/Architecture/ServiceResidentEchoCases.lean)
+ends the attempt at `0x11e77c` without clearing the owner bit.
+
+On success the [penultimate instruction](../FormLang/Architecture/ServiceResidentEchoVisibility.lean)
+clears the bit. The final branch goes to `0x11e541` if another owner remains,
+otherwise to `0x11eb05`. [Every prefix](../FormLang/Architecture/ServiceResidentEchoAlternative.lean)
+preserves the sanitized slots, accounts and bytes already sent. Replaying
+[the reply and an ACK prefix](../FormLang/Architecture/ServiceResidentEchoDuplex.lean)
+requires agreement only on the statuses and data already consumed.
+These are per-occurrence instruction paths, not proof of physical delivery
+or continuous execution of the controller between occurrences.
+
+[Success](../FormLang/Architecture/ServiceResidentEchoClock.lean) costs
+`8 × polls + 148 + 3 × delayed helper bytes` (284–136000175 instructions).
+At most nine bytes use the helper. [Refusal](../FormLang/Architecture/ServiceResidentEchoReject.lean)
+costs 9–136000169. A first-poll line error costs 9; silence on the first
+byte costs 8000004. [Both extremes](../FormLang/Architecture/ServiceResidentEchoSharp.lean)
+have symbolic execution witnesses, including a wrong last byte after
+17 million polls.
 
 ## Cleanup and isolation
 
@@ -287,7 +314,10 @@ before RET. Fuel counts bytes, not this data-dependent time.
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
-status cursor. This still excludes other UART work, startup and shutdown.
+status cursor. Including [ACK execution](../FormLang/Architecture/ServiceResidentEchoInvoice.lean)
+raises these bounds to `1806R` and `min(6656020119R, 20119R + 8j)` plus
+service once. TX and ACK share the same `8j` allowance. Other UART work,
+startup and shutdown are excluded.
 
 For `R` batches the wire bound is `300 + 5166R` bytes. With clean status
 within `B ≤ 1000000` polls per bounded transfer and `D` for the first mask
