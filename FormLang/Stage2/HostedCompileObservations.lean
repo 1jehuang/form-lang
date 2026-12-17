@@ -82,7 +82,7 @@ theorem Finished.observations (h : Finished seed fuel e world r files p s z es) 
     rw [split,List.filterMap_append,List.filterMap_append,front.calls.observed,built.silent]
     simp [fetch,proof]
 
-variable {d : Deep w 256} {exit : Nat} {q : Path} {last : State}
+variable {d : Deep w 256} {exit : Nat}
 
 theorem Execution.read_only (h : Execution seed w fuel e world ev ip x exit y) (cmd : ev.command = 20) :
     exit = 0x348 ∧ ∃ q src wr f packets, Resolve.Read e world q src ev ∧
@@ -98,13 +98,13 @@ theorem Execution.read_only (h : Execution seed w fuel e world ev ip x exit y) (
 
 /-- The observed bytes are supplied by *this* nested file run on the
 shared host window. No unframed continuation or read is assumed. -/
-theorem file_at (run : thread seed w fuel e world [] start a returnIP b (es ++ ev :: fs))
+theorem file_at {stop : Nat} (run : thread seed w fuel e world [] start a stop b (es ++ ev :: fs))
     (cmd : ev.command = 20) (d : Deep w 256) :
     ∃ q src ip caller u v post wr f packets,
       thread seed w fuel e world [] start a (ip+31) caller es ∧
       Action seed w (fun _ => Service seed fuel e world) es ev ip caller u 0x348 v post ∧
       FileRun seed d ev ip u v (HostedFile.Ingress.canonical (e.packet q)) wr f packets ∧
-      thread seed w fuel e world (es ++ [ev]) (ip+40) post returnIP b fs ∧
+      thread seed w fuel e world (es ++ [ev]) (ip+40) post stop b fs ∧
       ev.before 50000 ≤ 2 ∧ fetch ev = some (q,src) ∧
       world q = some (e.packet q).body ∧ src = Artifact.codes (e.packet q).body := by
   obtain ⟨_,_,_,_,_,_,before,act,body,after⟩ := run.at_event
