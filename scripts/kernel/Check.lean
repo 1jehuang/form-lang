@@ -19,7 +19,7 @@ import FormLang.Architecture.ServiceResidentSubmitMixed
 import FormLang.Architecture.ServiceResidentGateRun
 import FormLang.Architecture.ServiceResidentPacketChain
 import FormLang.Architecture.ServiceResidentIssueRun
-import FormLang.Architecture.ServiceResidentTransferDefs
+import FormLang.Architecture.ServiceResidentTransferDrive
 import FormLang.Architecture.ServiceResidentRelayDefs
 import FormLang.Architecture.ServiceResidentRelayLatch
 open FormLang.Architecture
@@ -806,20 +806,21 @@ private def checkPacket (base : FormLang.Backend.X64.XSt) (owner : Nat) : IO Uni
 private def payload (k : Nat) := (0xff + 131*k) % 256
 
 -- Fixed live-RAM projection, starting at the actual debit edge.
-private def checkTransfer (s : Gate.S) (len : Nat) : IO Unit := do
+private def checkTransfer (gate s : Gate.S) (len : Nat) : IO Unit := do
   let total := if len == 0 then 12 else 13 + 5*len
   let k := len/2
   let cut := if len == 0 then 2 else 3 + 5*k
-  let some mid := Transfer.run cut s | throw (IO.userError "transfer prefix")
+  -- Cross the debit boundary without injecting the expected next PC.
+  let some mid := Transfer.drive (127+cut) gate | throw (IO.userError "transfer prefix")
   require s!"transfer cut {len}" (mid.pc == (if len == 0 then 0x11e6e8 else 0x11e6d2) &&
     mid.cpu.m.mem (0x11b900 + 8*k) == 0xdead)
   for i in [:k] do
     require s!"transfer prefix {i}" (mid.cpu.m.mem (0x11b900 + 8*i) == payload i)
   let some call := Transfer.run (total-cut-1) mid | throw (IO.userError "transfer suffix")
-  let some t := Transfer.step call | throw (IO.userError "transfer call")
+  let some t := Transfer.advance call | throw (IO.userError "transfer call")
   let y := t.cpu
   require s!"transfer entry {len}" (call.pc == 0x11e70e && t.pc == 0x10040f &&
-    (Transfer.step t).isNone && y.r 4 == 0x11af88 && y.m.mem 0x11af88 == 0x11e713 &&
+    (Transfer.step t).isNone && (Transfer.advance t).isNone && y.r 4 == 0x11af88 && y.m.mem 0x11af88 == 0x11e713 &&
     y.r 7 == 0xe5 && y.r 6 == 0x11b900/8 && y.r 1 == len && y.r 2 == len &&
     y.m.mem 0x11afa8 == 0x11b900/8 && y.m.mem 0x11afb0 == 0x0011223344556677 &&
     y.m.mem 0x11afb8 == 0 && y.m.mem 0x11c100 == s.cpu.m.mem 0x11c100)
@@ -849,7 +850,8 @@ private def checkIssue (ready : FormLang.Backend.X64.XSt) (owner : Nat) : IO Uni
   let paid := ticket epoch
   let low := paid.setM (bank+8) 2
   let check := fun (x : FormLang.Backend.X64.XSt) (len initial n next fuel status : Nat) => do
-    let some s := Packet.drive 44 (Gate.entry (x.setM bank initial))
+    let gate := Gate.entry (x.setM bank initial)
+    let some s := Packet.drive 44 gate
       | throw (IO.userError s!"issue packet {owner}/{n}")
     let some r := Issue.run 69 s | throw (IO.userError "issue restore")
     let z := r.cpu
@@ -867,7 +869,12 @@ private def checkIssue (ready : FormLang.Backend.X64.XSt) (owner : Nat) : IO Uni
     if n == 83 then
       require "issue epoch before debit" (u.pc == 0x11e6c4 && u.cpu.m.mem bank == next &&
         u.cpu.m.mem (bank+8) == len+14 && y.r 0 == next)
-      checkTransfer t len
+      checkTransfer gate t len
+    else
+      let some early := Transfer.drive (44+n) gate | throw (IO.userError "transfer early")
+      require s!"transfer skip {owner}/{n}" (early.pc == 0x11e80a &&
+        (Transfer.advance early).isNone && early.cpu.m.mem bank == next &&
+        early.cpu.m.mem (bank+8) == fuel && early.cpu.r 6 == status)
   for len in [3, 0, 256] do
     let put16 := fun x a (v : Nat) => put (put x a v.toUInt8) (a+1) (v/256).toUInt8
     let x := put (put16 (put16 paid (p+1) (12+len)) (p+13) len) (p+12) 0xe5

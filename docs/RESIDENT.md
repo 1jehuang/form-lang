@@ -579,6 +579,35 @@ supplies the ordered prices, final balances, last poll, RET and the mapped
 20,524-step cleanup certificate. Later intake and publication remain
 projected effects, not a continuous C execution or a hardware timing claim.
 
+### From a paid decision to the guest CALL
+
+Apply [`Issue.Result.transfers`](../FormLang/Architecture/ServiceResidentTransfer.lean)
+to that same dispatch result. Each receipt starts at the guard after the
+scheduler RET. The [driver](../FormLang/Architecture/ServiceResidentTransferDrive.lean)
+follows PCs through parsing and payment. Rejection and cancellation stop at
+`0x11e80a` without staging. On payment, the next instruction is fetched from
+the reached RAM at `0x11e6cb`. The callee at `0x10040f` is the input to the
+[recorded invocation and reset](../FormLang/Architecture/ServiceResidentTransferGuest.lean),
+not a newly initialized CPU.
+
+At every [cut](../FormLang/Architecture/ServiceResidentTransferCuts.lean),
+execution resumes for exactly the remaining instructions. During staging,
+[loads](../FormLang/Architecture/ServiceResidentTransferReadback.lean) see
+only the selected packet's input and declared code bytes. [Between MOVZX
+and the word store](../FormLang/Architecture/ServiceResidentTransferBoundary.lean)
+the destination still contains its old word. The epoch and fuel
+[stay committed](../FormLang/Architecture/ServiceResidentTransferBank.lean).
+Writes are confined to the declared staging words, three spill cells and the
+return slot. The proof concerns byte operands and qword updates in the fixed
+64-bit model, not cache-line reads, interrupt timing or physical erasure.
+
+The guard-to-endpoint count is **34 to 1,420 projected instructions**.
+Payment takes 127 through the debit, then 12 for empty code or `13 + 5*n`
+for `n > 0`. Only a paid 256-byte program takes 1,420. The
+[service invoice](../FormLang/Architecture/ServiceResidentTransferInvoice.lean)
+already includes staging. Add only the remaining guest and reset costs to
+this longer controller count.
+
 ### Controller prefix isolation
 
 [Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
