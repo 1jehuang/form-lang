@@ -63,7 +63,7 @@ theorem Scan.intern (a : Scan files name stack st src d s) (r : Line.Reference s
   have small : Room u (fuel files name stack st.done rest) := by
     obtain ⟨out,req,heap⟩ := space; exact ⟨by omega,by omega,by omega⟩
   refine ⟨e,u,run.trans last,⟨active,r.bytes,text,output,small⟩,loc.present,loc.name,
-    by rw [b.start]; omega,by rw [b.stop,b.start,stop],?_,valid,space,?_⟩
+    by rw [b.start]; omega,by rw [b.stop,b.start,stop],by rw [b.stop]; omega,?_,valid,space,?_⟩
   · rw [b.start]; exact At_frame r.span fun _ _ _ => b.same _ (by omega) (by omega)
   · rw [b.requests,r.requests]
     have := available.requests

@@ -64,6 +64,7 @@ structure Lookup (files : List File) (name : Cells) (stack : Stack) (st : State)
   cursor : s.regs R.node = d key
   start : 2700000 ≤ s.regs R.start
   stop : s.regs R.stop = s.regs R.start + key.length
+  span : s.regs R.stop < 4797152
   data : At s.mem (s.regs R.start) key
   keyValid : identifier key = true
   descend : Room s (fuel files name stack st.done rest + 1)
