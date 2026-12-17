@@ -1,0 +1,105 @@
+# Single solo replaceCall, interrupts disabled. Two distinct valid roots:
+# old (initially active and published), fresh (inactive at pgTake).
+# Assume switches, valid inactive drops and commit operations are infallible.
+# No machine, allocator, ELF, privilege or hardware refinement is claimed.
+# State observations: active and published are new?, pending vfork loan,
+# lender resumed with heap snapshot, image ready, stack ready, robustExit,
+# old and fresh root drop counts. The two readiness bits are scratch.
+def ExBit : Type := Prop -> Prop -> Prop
+def exYes : ExBit := fun (p q : Prop) => p
+def exNo : ExBit := fun (p q : Prop) => q
+def ExVoid : Prop := forall (p : Prop), p
+def ExCount : Type1 := forall (X : Type), (X -> X) -> X -> X
+def exZero : ExCount := fun (X : Type) (f : X -> X) (x : X) => x
+def exInc (n : ExCount) : ExCount := fun (X : Type) (f : X -> X) (x : X) => f (n X f x)
+def exOne : ExCount := exInc exZero
+def ExPost : Type1 := ExBit -> ExBit -> ExBit -> ExBit -> ExBit -> ExBit -> ExBit -> ExCount -> ExCount -> Prop
+def ExCode : Type1 := ExPost -> ExPost
+def seq (u v : ExCode) : ExCode := fun (k : ExPost) => u (v k)
+def skip : ExCode := fun (k : ExPost) => k
+# Weakest preconditions check safety at the instruction, not just on return.
+def switchTo (b : ExBit) : ExCode := fun (k : ExPost) (a p l w i s r : ExBit) (o n : ExCount) => k b p l w i s r o n
+def dropNew : ExCode := fun (k : ExPost) (a p l w i s r : ExBit) (o n : ExCount) =>
+  a ExVoid (k a p l w i s r o (exInc n))
+def dropOld : ExCode := fun (k : ExPost) (a p l w i s r : ExBit) (o n : ExCount) =>
+  a (l ExVoid (w ExVoid (p (k a p l w i s r (exInc o) n) ExVoid))) ExVoid
+# spBuild operates on the inactive candidate without switching. Arbitrary
+# finite walks abstract copying/allocating pages not visible in this state.
+def buildPage : ExCode := fun (k : ExPost) (a p l w i s r : ExBit) (o n : ExCount) =>
+  a ExVoid (k a p l w i s r o n)
+inductive Walk : ExCode -> Prop where
+  | empty : Walk skip
+  | page (u : ExCode) (h : Walk u) : Walk (seq buildPage u)
+def initial (b : ExBit) (k : ExPost) : Prop := k exNo exNo b exNo exNo exNo exNo exZero exZero
+theorem inactive (u : ExCode) (h : Walk u) (b : ExBit) (k : ExPost) : initial b k -> initial b (u k) :=
+  h (fun (v : ExCode) => initial b k -> initial b (v k))
+    (fun (x : initial b k) => x)
+    (fun (v : ExCode) (ih : initial b k -> initial b (v k)) => ih)
+
+def image (ok : ExBit) : ExCode := fun (k : ExPost) (a p l w i s r : ExBit) (o n : ExCount) =>
+  a (k a p l w ok s r o n) ExVoid
+def stack (ok : ExBit) : ExCode := fun (k : ExPost) (a p l w i s r : ExBit) (o n : ExCount) =>
+  a (i (k a p l w i ok r o n) ExVoid) ExVoid
+def robust : ExCode := fun (k : ExPost) (a p l w i s r : ExBit) (o n : ExCount) =>
+  a ExVoid (i (s (k a p l w i s exYes o n) ExVoid) ExVoid)
+# taskReleaseVfork transfers metadata before waking the serialized lender.
+def releaseLoan : ExCode := fun (k : ExPost) (a p l w i s r : ExBit) (o n : ExCount) =>
+  a (r (k a p exNo l i s r o n) ExVoid) ExVoid
+def publish : ExCode := fun (k : ExPost) (a p l w i s r : ExBit) (o n : ExCount) =>
+  a (i (s (r (k a exYes l w i s r o n) ExVoid) ExVoid) ExVoid) ExVoid
+def retire : ExCode := fun (k : ExPost) (a p l w i s r : ExBit) (o n : ExCount) =>
+  w (k a p l w i s r o n) (dropOld k a p l w i s r o n)
+def commit : ExCode := seq (switchTo exNo) (seq robust (seq (switchTo exYes) (seq releaseLoan (seq publish retire))))
+def rollback : ExCode := seq (switchTo exNo) dropNew
+def tryImage : ExCode := seq (switchTo exYes) (seq (image exNo) rollback)
+def tryStack (ok : ExBit) (tail : ExCode) : ExCode :=
+  seq (switchTo exYes) (seq (image exYes) (seq (stack ok) tail))
+
+# Inputs: Clone loan mode, return success, pgTake succeeded, executed code.
+# Early errors include preflight and pgTake failure. spWalk failure drops
+# internally in spBuild. kSwitch has no error branch in replaceCall.
+inductive Replace : ExBit -> ExBit -> ExBit -> ExCode -> Prop where
+  | early (b : ExBit) : Replace b exNo exNo skip
+  | partialBuild (b : ExBit) (u : ExCode) (h : Walk u) : Replace b exNo exYes (seq u dropNew)
+  | badImage (b : ExBit) (u : ExCode) (h : Walk u) : Replace b exNo exYes (seq u tryImage)
+  | badStack (b : ExBit) (u : ExCode) (h : Walk u) : Replace b exNo exYes (seq u (tryStack exNo rollback))
+  | own (u : ExCode) (h : Walk u) : Replace exNo exYes exYes (seq u (tryStack exYes commit))
+  | loan (u : ExCode) (h : Walk u) : Replace exYes exYes exYes (seq u (tryStack exYes commit))
+
+# A client may distinguish every persistent field and both counts, but
+# not failed scratch writes. Successful observations also require both
+# readiness bits. Expected results below do not run the implementation.
+def observe (k : ExPost) : ExPost := fun (a p l w i s r : ExBit) (o n : ExCount) =>
+  p (i (s (k a p l w i s r o n) ExVoid) ExVoid) (k a p l w exNo exNo r o n)
+def expected (b ok took : ExBit) (k : ExPost) : Prop :=
+  ok (b (k exYes exYes exNo exYes exYes exYes exYes exZero exZero)
+        (k exYes exYes exNo exNo exYes exYes exYes exOne exZero))
+     (took (k exNo exNo b exNo exNo exNo exNo exZero exOne) (initial b k))
+def ExactSwap (b ok took : ExBit) (u : ExCode) : Prop :=
+  forall (k : ExPost), expected b ok took k -> initial b (u (observe k))
+theorem transactional (b ok took : ExBit) (u : ExCode) (h : Replace b ok took u) : ExactSwap b ok took u :=
+  h ExactSwap
+    (fun (m : ExBit) (k : ExPost) (x : initial m k) => x)
+    (fun (m : ExBit) (v : ExCode) (hv : Walk v) (k : ExPost) => inactive v hv m (dropNew (observe k)))
+    (fun (m : ExBit) (v : ExCode) (hv : Walk v) (k : ExPost) => inactive v hv m (tryImage (observe k)))
+    (fun (m : ExBit) (v : ExCode) (hv : Walk v) (k : ExPost) => inactive v hv m (tryStack exNo rollback (observe k)))
+    (fun (v : ExCode) (hv : Walk v) (k : ExPost) => inactive v hv exNo (tryStack exYes commit (observe k)))
+    (fun (v : ExCode) (hv : Walk v) (k : ExPost) => inactive v hv exYes (tryStack exYes commit (observe k)))
+
+# Ignore accounting to isolate failed-swap identity on process state.
+def ProcessPost : Type := ExBit -> ExBit -> ExBit -> ExBit -> ExBit -> Prop
+def processOnly (q : ProcessPost) : ExPost := fun (a p l w i s r : ExBit) (o n : ExCount) => q a p l w r
+theorem failedSwap (b : ExBit) (u : ExCode) (h : Replace b exNo exYes u) (q : ProcessPost)
+    (before : q exNo exNo b exNo exNo) : initial b (u (observe (processOnly q))) :=
+  transactional b exNo exYes u h (processOnly q) before
+
+def twoPages : ExCode := seq buildPage (seq buildPage skip)
+theorem walked : Walk twoPages := Walk_page (seq buildPage skip) (Walk_page skip Walk_empty)
+theorem ordinarySuccess : Replace exNo exYes exYes (seq twoPages (tryStack exYes commit)) :=
+  Replace_own twoPages walked
+theorem parentResumes : Replace exYes exYes exYes (seq twoPages (tryStack exYes commit)) :=
+  Replace_loan twoPages walked
+theorem parentStillBlocked : Replace exYes exNo exYes (seq twoPages (tryStack exNo rollback)) :=
+  Replace_badStack exYes twoPages walked
+theorem loadFailure : Replace exNo exNo exYes (seq twoPages tryImage) := Replace_badImage exNo twoPages walked
+theorem buildFailure : Replace exYes exNo exYes (seq twoPages dropNew) := Replace_partialBuild exYes twoPages walked
