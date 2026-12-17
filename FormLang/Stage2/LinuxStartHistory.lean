@@ -113,7 +113,7 @@ theorem Incomplete.reads (gap : Incomplete j w prog x) :
         HostCall j.seed f 21 (HostedCompile.sent u) site sender target entered ∧
         ProofDriver.Budget.Incomplete j.seed j.fuel (HostedCompile.sent u) := by
   obtain ⟨_,_,_,_,_,_,_,pending,problem,h⟩ := gap.cut
-  obtain ⟨d,e,f,_,_,_,_,_,_,_,_,_,_,_,_,_,_,path,call⟩ := h.chain
+  obtain ⟨d,e,f,_,_,_,_,_,_,_,_,_,_,_,_,_,_,path,call,_⟩ := h.chain
   exact ⟨_,_,d,e,f,_,_,_,_,_,_,LinuxStart.reads f pending.sources (pending_observations pending) path,call,problem⟩
 
 end FormLang.Stage2.LinuxStart

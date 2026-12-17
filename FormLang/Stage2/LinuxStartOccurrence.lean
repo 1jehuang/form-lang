@@ -77,13 +77,15 @@ theorem Incomplete.occurrence (gap : Incomplete j w prog x) (m : Measurement j r
         Occurrence j.seed e.host j.fuel j.input j.world start b (site+31) sender es j.root j.files
           j.plan (requestState s) r true ∧
         HostCall j.seed f 21 (sent u) site sender target entered ∧
-        (es.map Event.command).count 16 = 1 ∧ (es.map Event.command).count 21 = 0 := by
+        (es.map Event.command).count 16 = 1 ∧ (es.map Event.command).count 21 = 0 ∧
+        ∃ i guest staged addr cpu, ProofGate.Port.FirstCall j.seed f.host j.fuel entered
+          (sent u) target i guest staged addr cpu := by
   obtain ⟨_,_,_,_,_,l,launch,pending,bad,physical⟩ := gap.cut
-  obtain ⟨d,e,f,_,_,_,_,_,_,_,_,_,_,_,init,steps,compile,inner,call⟩ := physical.chain
+  obtain ⟨d,e,f,_,_,_,_,_,_,_,_,_,_,_,init,steps,compile,inner,call,first⟩ := physical.chain
   have h := pending.occurrence m inner
   exact ⟨_,_,_,_,_,l,launch,pending,bad,d,e,f,_,_,_,_,_,_,_,_,_,_,_,init,steps,compile,inner,
     LinuxStart.reads f pending.sources (pending_observations pending) inner,h,call,
-    h.counts.2.1,h.counts.2.2 rfl⟩
+    h.counts.2.1,h.counts.2.2 rfl,first⟩
 
 /-- The cut is in the nested run that returns to the actual driver. In
 the judged case the proof link uses the same launch, return and slots. -/

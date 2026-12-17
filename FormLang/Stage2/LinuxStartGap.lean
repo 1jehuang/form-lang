@@ -1,9 +1,11 @@
 import FormLang.Stage2.LinuxStartCommand
+import FormLang.Stage2.HostedCompileResume
+import FormLang.Stage2.ProofBudgetCut
 
 /-!
 # The Linux command at an incomplete proof audit
 
-Stop at entry to slot 21. The driver and compiler use the actual nested
+Stop at the first unaudited guest inside slot 21. The callers use the nested
 stacks, and every earlier compiler service runs on its caller's machine.
 Neither the proof service nor the compiler is required to return.
 -/
@@ -96,8 +98,8 @@ theorem HostCall.audit (compile : HostCall j.seed d 23 (requestState s).mem ip c
     entry.stack f entry.rel (path.trans gate) services.contract.fragment provide (by decide) (by decide)⟩
 
 /-- One physical prefix from the Linux driver's launch through entry to
-the proof service. Both intermediate PCs and CPUs are shared, not just
-their views of the ABI. -/
+the first guest without clearance. Intermediate PCs and CPUs are shared,
+not just their views of the ABI. No reply at the gap is required. -/
 structure PhysicalGap (j : Build) (w : Window) (z : State) (s : HostedDriver.St)
     (u : HostedCompile.St) (es : List Event) : Prop where
   chain : ∃ d : Deep w 256, ∃ e : Deep d.host 256, ∃ f : Deep e.host 256,
@@ -106,7 +108,9 @@ structure PhysicalGap (j : Build) (w : Window) (z : State) (s : HostedDriver.St)
       LinuxExec.Steps j.seed d.host.env pc a (ip+31) caller n ∧
       HostCall j.seed e 23 (requestState s).mem ip caller start b ∧
       HostedCompile.thread j.seed e.host j.fuel j.input j.world [] start b (site+31) sender es ∧
-      HostCall j.seed f 21 (HostedCompile.sent u) site sender target entered
+      HostCall j.seed f 21 (HostedCompile.sent u) site sender target entered ∧
+      ∃ i guest m addr cpu, ProofGate.Port.FirstCall j.seed f.host j.fuel entered
+        (HostedCompile.sent u) target i guest m addr cpu
 
 /-- Missing measurement, not an observed rejection or a returned status. -/
 structure Incomplete (j : Build) (w : Window) (prog : Bytes) (x : State) : Prop where
@@ -126,8 +130,13 @@ theorem Loaded.incomplete (l : Loaded j w prog x y z) (h : Setup j w prog x)
   obtain ⟨ip,caller,start,b,n,before,compile⟩ := run.compiler launch e
   obtain ⟨problem,f,site,sender,target,entered,thread,call⟩ :=
     compile.audit pending deep (h.isolated.host d)
+  obtain ⟨_,src,prepared⟩ := pending.prepared
+  have beginProof := call.start (HostedCompile.sent u)
+  have room : Deep f.host 131072 := f.host_deep (e.host_deep deep)
+  have first := ProofGate.Port.first_call run.verified src prepared problem beginProof.stack room
+    beginProof.entry beginProof.mapped beginProof.slot
   exact ⟨y,z,s,u,es,l,launch,pending,problem,d,e,f,pc,a,ip,caller,start,b,n,site,sender,target,entered,
-    run,before,compile,thread,call⟩
+    run,before,compile,thread,call,first⟩
 
 /-- Even in the original process's translation, every mapped word at
 dispatch and at proof entry agrees with the request whose audit failed. -/
@@ -141,7 +150,7 @@ theorem Incomplete.request (h : Incomplete j w prog x) :
       Mapped w (push e.host site sender).mem (HostedCompile.sent u) ∧
       Mapped w entered.mem (HostedCompile.sent u) := by
   obtain ⟨_,_,_,u,_,_,_,_,problem,physical⟩ := h.cut
-  obtain ⟨d,e,f,_,_,_,_,_,_,_,site,sender,target,entered,run,_,_,_,call⟩ := physical.chain
+  obtain ⟨d,e,f,_,_,_,_,_,_,_,site,sender,target,entered,run,_,_,_,call,_⟩ := physical.chain
   obtain ⟨rax,rdx,dispatch,entry⟩ := call.abi
   exact ⟨u,d,e,f,site,sender,target,entered,call,
     (ProofDriver.Budget.incomplete_iff run.verified).mp problem,rax,rdx,
