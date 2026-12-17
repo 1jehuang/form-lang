@@ -7,8 +7,12 @@ all three unpublished error branches. -/
 namespace FormLang.Stage2.ImportsGuest
 open ProofJobs ProofImports SelfHost SelfHost.Stage1
 
-abbrev Reply (s : St) (value : Except Stop (Cells × Cells)) :=
-  Published s (ProofImports.publish value).1 (ProofImports.publish value).2
+/-- The guest pays for each request on the import line, even for a
+partial batch returned on the depth boundary. This does not assume that
+the host can answer it or that its subsequent path checks will pass. -/
+structure Reply (s : St) (value : Except Stop (Cells × Cells)) : Prop extends
+    Published s (ProofImports.publish value).1 (ProofImports.publish value).2 where
+  batchBound : (ProofImports.publish value).1 = 1 → (ProofImports.publish value).2.length ≤ 786432
 
 namespace Dfs
 
@@ -22,12 +26,12 @@ theorem Exit.pre (tail : Exit q t e) (first : Run p s q t) : Exit p s e := by
   exact ⟨u,first.trans run,b⟩
 
 theorem badImport (zero : s.mem 524287 = 0) : Exit B.bad_import s .badImport :=
-  ⟨_,Run.store (Run.jump (l := .halt) Run.refl),rfl,zero,At_nil _ _⟩
+  ⟨_,Run.store (Run.jump (l := .halt) Run.refl),⟨rfl,zero,At_nil _ _⟩,fun e => by contradiction⟩
 
 theorem Lookup.activeCycle (a : Lookup files name stack st key rest d s)
     (hit : key ∈ path name stack) : Exit B.lookup s .cycle := by
   have stop : Exit B.cycle s .cycle :=
-    ⟨_,Run.store (Run.jump (l := .halt) Run.refl),rfl,a.unpublished,At_nil _ _⟩
+    ⟨_,Run.store (Run.jump (l := .halt) Run.refl),⟨rfl,a.unpublished,At_nil _ _⟩,fun e => by contradiction⟩
   exact stop.pre (a.cycle hit)
 
 /-- The batch copy overwrites earlier normalized output but never its own
@@ -49,7 +53,7 @@ theorem Queue.batch (a : Queue s missing) (ne : missing ≠ []) :
   have out : Written w (asked missing) :=
     ⟨At_upd_out (show At v.mem 1048576 (asked missing) from copied.data) (.inl (by decide)),copied.out⟩
   obtain ⟨t,tail,result⟩ := ImportsGuest.publish out (code := 1) rfl
-  exact ⟨t,begin.trans (run.trans (label.trans tail)),result⟩
+  exact ⟨t,begin.trans (run.trans (label.trans tail)),result,fun _ => size⟩
 
 theorem Lookup.noSpace (a : Lookup files name stack st key rest d s) (full : stack.length = 63) :
     Exit B.checkDepth s (if st.missing.isEmpty then .depth else .batch st.missing.reverse) := by
@@ -59,7 +63,7 @@ theorem Lookup.noSpace (a : Lookup files name stack st key rest d s) (full : sta
     have none := a.queue.empty.mpr (List.isEmpty_iff.mp empty)
     have stop : Exit B.deep s .depth :=
       ⟨_,Run.no (decide_eq_false (fun ne => ne none)) (Run.store (Run.label Run.refl)),
-        rfl,a.unpublished,At_nil _ _⟩
+        ⟨rfl,a.unpublished,At_nil _ _⟩,fun e => by contradiction⟩
     exact stop.pre fallback
   · rename_i nonempty
     have ne : st.missing ≠ [] := mt List.isEmpty_iff.mpr nonempty
@@ -77,7 +81,7 @@ theorem Done.publish (a : Done files name [] st body d s) :
   split
   · rename_i none
     obtain ⟨t,tail,result⟩ := finish (q.empty.mpr (List.isEmpty_iff.mp none)) empty w
-    exact ⟨t,done.trans tail,result⟩
+    exact ⟨t,done.trans tail,result,fun e => by contradiction⟩
   · rename_i someNames
     have ne : st.missing ≠ [] := mt List.isEmpty_iff.mpr someNames
     obtain ⟨t,path,result⟩ := q.batch ne
