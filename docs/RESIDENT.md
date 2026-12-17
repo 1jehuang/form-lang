@@ -533,6 +533,23 @@ The first selector, RET, guard and parser take `56 + 16*i` plus the frame's
 execute the rest of admission, service, publication or later intake as one
 continuous instruction stream.
 
+### Live account decisions
+
+[`Issue.Execution.run`](../FormLang/Architecture/ServiceResidentIssueExecution.lean)
+follows the guard, packet parser and account decision from the same scheduler
+return. A malformed frame skips the scratch writes and leaves memory as it
+was after the ready flag was cleared. For a decoded request the controller
+reconstructs the epoch from eight bytes. A paid request uses two separate
+stores: [one instruction before the debit](../FormLang/Architecture/ServiceResidentIssueDebit.lean)
+the selected epoch has advanced but fuel is unchanged. Both stores preserve
+every other account.
+
+The [projected path](../FormLang/Architecture/ServiceResidentIssueCost.lean)
+takes 34 to 127 instructions, reaching 127 exactly when the request runs.
+[`Issue.settle`](../FormLang/Architecture/ServiceResidentIssueSettle.lean)
+connects that decision to service and the projected reply for the same
+delivery. This is not a proof of continuous C execution or hardware timing.
+
 ### Controller prefix isolation
 
 [Grant.execute_prefix](../FormLang/Architecture/ServiceResidentReview.lean)
@@ -948,6 +965,8 @@ selector RETs and every successful 17-instruction guard gives a
 per batch and a lower bound of 335. This replaces the selector-only slice,
 not an extra charge on top of 886. Adding the [packet checks](#live-packet-checks)
 for the same hits gives [350 to 1,607 per batch](../FormLang/Architecture/ServiceResidentPacketAggregate.lean).
+Including [account decisions](../FormLang/Architecture/ServiceResidentIssueAggregate.lean)
+brings the combined bound to 352 to 2,935 instructions per batch.
 These bounds exclude other caller instructions, serial waits, application
 work and wall time. Per paid program the
 other counted slices are staging, guest invocation including CALL/RET/INT and
