@@ -73,8 +73,26 @@ result = call fxScan group word count mask 0 0
 return result
 end
 
+# Convert an absolute UTC deadline (hundredths of a second, rounded up)
+# to the same monotone PIT domain the scheduler uses. Saturation below
+# zero denotes an expired wait. No UTC sample is needed for infinite waits.
+proc fxAbsolute ticks
+local epoch now
+epoch = call wallSeconds
+if epoch == 0 goto unsupported
+now = call kTicks
+now = now / 100
+epoch = epoch - now
+epoch = epoch * 100
+ticks = ticks - epoch
+return ticks
+unsupported:
+return FX_UNSUPPORTED
+end
+
 proc futexCall frame
-local nr word op val extra target bits mask t group v ticks now deadline
+local nr word op val extra target bits mask t group v ticks now deadline utc
+utc = 0
 nr = load64 frame 112
 word = load64 frame 72
 op = load32 frame 80
@@ -82,7 +100,10 @@ if nr == 35 goto nano
 if nr == 230 goto clockSleep
 if nr != 202 goto unknown
 op = op & 0xffffff7f
-if op == 265 goto unsupported
+if op != 265 goto flags
+op = 9
+utc = 1
+flags:
 if op == 256 goto unsupported
 mask = FX_ALL
 bits = load32 frame 48
@@ -132,6 +153,10 @@ now = 0
 if extra == 0 goto compare
 ticks = call fxTime extra
 if ticks >= 0x8000000000000000 goto timeError
+if utc == 0 goto timed
+ticks = call fxAbsolute ticks
+if ticks >= 0x8000000000000000 goto timeError
+timed:
 now = call kTicks
 deadline = ticks
 if op == 9 goto compare
@@ -156,7 +181,7 @@ if op > 1 goto invalid
 if word == 1 goto request
 if word != 0 goto unsupported
 # Relative CLOCK_REALTIME sleeps require no wall clock origin.
-if op == 1 goto unsupported
+utc = op
 request:
 word = load64 frame 88
 goto sleep
@@ -170,6 +195,10 @@ if deadline != 0 goto resume
 ticks = call fxTime word
 if ticks >= 0x8000000000000000 goto timeError
 if op == 0 goto delay
+if utc == 0 goto absolute
+ticks = call fxAbsolute ticks
+if ticks >= 0x8000000000000000 goto timeError
+absolute:
 now = call kTicks
 ticks = ticks - now
 goto delay

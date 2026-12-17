@@ -44,12 +44,12 @@ c = load64 frame 88
 d = load64 frame 40
 id = a & 0xffffffff
 if nr == 63 goto uname
-if nr == 96 goto unsupported
+if nr == 96 goto timeval
 if nr == 97 goto getlimit
 if nr == 98 goto usage
 if nr == 99 goto info
 if nr == 100 goto times
-if nr == 201 goto unsupported
+if nr == 201 goto unix
 if nr == 204 goto affinity
 if nr == 228 goto clock
 if nr == 229 goto clock
@@ -66,7 +66,10 @@ d = b
 if d == 0 goto fault
 goto limit
 prlimit:
-if id > 1 goto missing
+if id == 0 goto current
+value = call taskPid
+if id != value goto missing
+current:
 id = b & 0xffffffff
 if c == 0 goto limit
 ok = call userOk c 16 0
@@ -113,7 +116,10 @@ store16 a 1 80
 store32 a 1 104
 return 0
 affinity:
-if id > 1 goto missing
+if id == 0 goto mask
+value = call taskTid
+if id != value goto missing
+mask:
 b = b & 0xffffffff
 if b < 8 goto invalid
 value = b & 7
@@ -122,9 +128,40 @@ ok = call userOk c 8 1
 if ok == 0 goto fault
 store64 c 1
 return 8
+unix:
+seconds = call wallSeconds
+if seconds == 0 goto unsupported
+if a == 0 goto report
+ok = call userOk a 8 1
+if ok == 0 goto fault
+store64 a seconds
+report:
+return seconds
+timeval:
+if b == 0 goto tod
+ok = call userOk b 8 1
+if ok == 0 goto fault
+tod:
+if a == 0 goto timezone
+seconds = call wallSeconds
+if seconds == 0 goto unsupported
+ok = call userOk a 16 1
+if ok == 0 goto fault
+ticks = call kTicks
+fraction = ticks % 100
+fraction = fraction * 10000
+store64 a seconds
+store64 a fraction 8
+timezone:
+if b == 0 goto success
+store64 b 0
+return 0
 clock:
-# Monotonic, raw, coarse monotonic and boottime coincide without
-# clock discipline or suspend. No epoch, CPU clocks or alarm clocks.
+# CLOCK_REALTIME from the validated UTC snapshot plus delivered ticks.
+# Raw, coarse monotonic and boottime coincide without suspend or discipline.
+if id == 0 goto monotonic
+if id == 5 goto monotonic
+if id == 2 goto monotonic
 if id == 1 goto monotonic
 if id == 4 goto monotonic
 if id == 6 goto monotonic
@@ -139,10 +176,21 @@ ticks = 1
 goto stamp
 sample:
 ticks = call kTicks
+if id != 2 goto stamp
+value = call taskSelf
+value = load64 value 16
+ticks = load64 value 1080
 stamp:
 ok = call userOk b 16 1
 if ok == 0 goto fault
 seconds = ticks / 100
+if nr != 228 goto fractionPart
+if id == 0 goto realtime
+if id != 5 goto fractionPart
+realtime:
+seconds = call wallSeconds
+if seconds == 0 goto unsupported
+fractionPart:
 fraction = ticks % 100
 fraction = fraction * 10000000
 store64 b seconds

@@ -77,8 +77,12 @@ if refs != 0 goto done
 call eventForget desc
 kind = load64 desc 24
 if kind < 5 goto done
+if kind == 9 goto stream
 if kind >= 7 goto event
 call pipeClose desc
+return 0
+stream:
+call localClose desc
 return 0
 event:
 call eventClose desc
@@ -361,6 +365,7 @@ store64 desc next 8
 done:
 return count
 device:
+if kind == 9 goto stream
 if kind >= 7 goto eventIO
 if kind >= 5 goto pipeIO
 if count == 0 goto eof
@@ -385,6 +390,9 @@ buf = buf + 1
 idx = idx + 1
 if idx < count goto console
 return count
+stream:
+err = call localIO desc buf count writing
+return err
 eventIO:
 err = call eventIO desc buf count writing
 return err
@@ -568,6 +576,52 @@ err = 0 -% 9
 return err
 end
 
+# Permission changes affect only scratch files and directories. Bound archives
+# stay immutable even if a caller holds an open descriptor to their data.
+proc fdMode op dir path mode
+local p node cap result type
+if op == 91 goto descriptor
+if op == 268 goto resolve
+mode = path
+path = dir
+dir = 0xffffff9c
+resolve:
+p = call fsPath dir path 0
+if p == 0 goto pathError
+node = call fsNode p
+if node != 0 goto change
+result = 0 -% 2
+return result
+descriptor:
+p = call fdEntry dir
+if p == 0 goto bad
+node = load64 p
+mode = path
+if node == 0 goto protected
+change:
+p = addr nsState
+cap = load64 p 40
+result = load64 node 40
+if result <= cap goto protected
+type = load64 node 32
+type = type & 0xf000
+mode = mode & 511
+mode = mode | type
+store64 node mode 32
+return 0
+bad:
+result = 0 -% 9
+return result
+pathError:
+p = addr nsState
+result = load64 p 64
+result = 0 -% result
+return result
+protected:
+result = 0 -% 30
+return result
+end
+
 proc fdCall frame
 local op a b c d num desc node kind tmp result
 op = load64 frame 112
@@ -579,6 +633,9 @@ num = a & 0xffffffff
 if op == 2 goto openfile
 if op == 85 goto create
 if op == 257 goto openat
+if op == 90 goto mode
+if op == 91 goto mode
+if op == 268 goto mode
 if op <= 3 goto lookup
 if op == 8 goto lookup
 if op == 16 goto lookup
@@ -603,6 +660,9 @@ result = call fdOpen 0xffffff9c a b c
 return result
 openat:
 result = call fdOpen num b c d
+return result
+mode:
+result = call fdMode op a b c
 return result
 lookup:
 desc = call fdEntry num
