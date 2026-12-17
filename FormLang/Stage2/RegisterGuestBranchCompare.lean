@@ -120,8 +120,8 @@ private theorem decode_run (tape : Tape d s.mem (s.regs R.p) (c.spelling g))
   | ne | eq => exact equals_run tape.2.1
 
 /-- `target` holds the first source throughout mode four. `tmp` is not
-reset between operands. The only new memory observations are on `tape`.
--/
+reset between operands. `stop` supplies the single-token lookahead for
+the two short comparison spellings. -/
 theorem comparison (tape : Tape d s.mem (s.regs R.p) (c.spelling g))
     (stop : s.mem (s.regs R.p + 3*(c.spelling g).length) ≠ 61) :
     ∃ t, Run B.comparison s B.expression t ∧ Emitted s t (c.spelling g) [] [] ∧

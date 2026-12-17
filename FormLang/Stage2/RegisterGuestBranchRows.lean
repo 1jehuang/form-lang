@@ -9,7 +9,7 @@ last jump is deliberately *not* linked: it carries the interned name in
 its second cell. The same jump block serves an unconditional `goto`.
 -/
 namespace FormLang.Stage2.RegisterGuest.Branch
-open NamedControl (Cmd Cmp Test Form MarkedRow gate gate_rows)
+open NamedControl (Cmd Cmp Form MarkedRow gate gate_rows)
 open NamedParse (Bytes Names gotoKey)
 open Isa SelfHost SelfHost.Stage1
 
@@ -75,6 +75,8 @@ theorem jump_head (sym : Symbols d ns vs m) (tape : Tape d m p (ts ++ [lf]))
   have high := (sym.bounds _ hit.2).1
   exact ⟨tape.1.code, tape.1.gap, by rw [hit.1]; omega, hit.2⟩
 
+/-- The jump reads both target cells before writing anything. Unlike a
+branch, this block needs no separation premise for its own execution. -/
 theorem jump (sym : Symbols d ns vs s.mem) (tape : Tape d s.mem (s.regs R.p) (ts ++ [lf]))
     (form : Form ns ts (.jump x)) : ∃ t, Run B.jump s B.next_line t ∧
       Emitted s t ts (Wire.words d (Wire.cmd (Cmd.jump (n := ns.length) x))) [] := by
