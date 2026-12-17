@@ -8,6 +8,61 @@ src=$root/scripts/kernel
 mkdir -p .lake/serverless
 d=$(mktemp -d "$root/.lake/serverless/resident.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
+# The general Linux-ABI target has no Lean dependency. It uses the same
+# pinned host as the object-checked leaves below, but is a distinct image:
+# never substitute it for the resident ELF in the proof/release pipeline.
+case ":$#:${1-}" in
+  :0:|:1:form-kernel) ;;
+  *) echo 'usage: scripts/kernel/build.sh [form-kernel]' >&2; exit 2 ;;
+esac
+sha256sum -c bootstrap/form.sha256
+build_abi() (
+  mkdir "$d/abi"
+  cd "$d/abi"
+  assemble() {
+    "$root/form" --assembly "$src/$1.form" "$1.s" >"$1.log" || {
+      tail -10 "$1.log"; return 1;
+    }
+    as --64 -o "$1.o" "$1.s"
+  }
+  objects=()
+  for name in Entry Supervisor Linux Archive Exec Stack Pages Memory Names Stat Fd Platform \
+              Local Wall AddressSpace Arguments Signals Event Poll Pipe Replace Futex Wait \
+              Task Clone Locks Robust Delivery Pending; do
+    assemble "$name"
+    objects+=("$name.o")
+  done
+  ld -m elf_x86_64 -Ttext 0x100000 -e _start -z max-page-size=4096 -z noexecstack \
+     -o kernel "${objects[@]}"
+  # The Multiboot header must be at the beginning of .text, inside the
+  # first 8 KiB. Keep kernel storage out of the entire user range.
+  end=$(nm -n kernel | awk '$3 == "_end" {print $1}')
+  [[ $end =~ ^[0-9A-Fa-f]+$ ]] && (( 16#$end <= 0x400000 )) || {
+    echo 'Form Kernel: supervisor image out of bounds' >&2; exit 1;
+  }
+  objcopy -O elf32-i386 kernel form-kernel.elf
+  [[ $(od -An -tx4 -N12 -j4096 form-kernel.elf | xargs) == '1badb002 00000003 e4524ffb' ]] || {
+    echo 'Form Kernel: missing Multiboot header' >&2; exit 1;
+  }
+  assemble Pack
+  assemble Run
+  assemble Bind
+  ld -z noexecstack -o pack Pack.o
+  objcopy --redefine-sym _start=packStart Pack.o PackLib.o
+  ld -z noexecstack -o form-kernel Run.o Bind.o PackLib.o
+  for name in Probe Threads SignalProbe SweepProbe ReserveProbe Bench; do
+    assemble "$name"
+    ld -z noexecstack -o "$name" "$name.o"
+  done
+  # Publish only complete, linked files; use the launcher from this build.
+  for name in pack Probe Threads SignalProbe SweepProbe ReserveProbe Bench form-kernel.elf form-kernel; do
+    mv -T "$name" "$root/.lake/serverless/$name"
+  done
+)
+build_abi
+printf 'Built Form Kernel: .lake/serverless/form-kernel\n'
+if [[ $# != 0 ]]; then exit 0; fi
+
 mapfile -t modules < <(awk '$1 == "import" && $2 ~ /^FormLang\./ {print $2}' \
     scripts/kernel/{Audit,Charges,Check,Invoice,Oracle,Ready}.lean scripts/formboot/Dispatch.lean scripts/serverless/emit.lean | sort -u)
 # The reference publisher seals the exact project lakefile. Extend it only
