@@ -1,0 +1,189 @@
+system
+# Static Linux x86-64 guest. Requires a private writable working directory.
+string pathName ".form-sweep-b271.tmp"
+string passed "FORM SWEEP PASS"
+space childStack 32768
+space timeout 16
+space tidWord 4
+space gate 4
+space head 24
+space node 12
+space descriptors 16
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $231, %eax
+machine syscall
+machine ud2
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine xor %r8d, %r8d
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+# CLONE_VM/FS/FILES/SIGHAND/THREAD, PARENT_SETTID and CHILD_CLEARTID.
+machine fk_2_spawn:
+machine mov %rsi, %rdx
+machine mov %rsi, %r10
+machine mov %rdi, %rsi
+machine mov $0x310f00, %edi
+machine mov $56, %eax
+machine syscall
+machine test %rax, %rax
+machine jz childStart
+machine ret
+machine childStart:
+machine call owner
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+proc lockTest
+local path cwd first other alias r again
+path = addr pathName
+cwd = 0 -% 100
+again = 0 -% 11
+first = call raw 257 cwd path 194 384
+if first > 0x7fffffff goto bad
+other = call raw 257 cwd path 2 0
+r = call raw 87 path 0 0 0
+if r != 0 goto bad
+if other > 0x7fffffff goto bad
+alias = call raw 32 first 0 0 0
+if alias > 0x7fffffff goto bad
+r = call raw 73 first 2 0 0
+if r != 0 goto bad
+# Same description can repeat LOCK_EX even through a duplicate.
+r = call raw 73 alias 6 0 0
+if r != 0 goto bad
+r = call raw 73 other 6 0 0
+if r != again goto bad
+r = call raw 3 first 0 0 0
+if r != 0 goto bad
+r = call raw 73 other 6 0 0
+if r != again goto bad
+r = call raw 3 alias 0 0 0
+if r != 0 goto bad
+r = call raw 73 other 6 0 0
+if r != 0 goto bad
+r = call raw 73 other 8 0 0
+if r != 0 goto bad
+return other
+bad:
+return 0xffffffffffffffff
+end
+
+proc owner
+local p h g t tid expected r again d fd copy
+g = addr gate
+t = addr timeout
+again = 0 -% 11
+r = call raw 202 g 0 0 t
+if r == again goto ready
+if r != 0 goto bad
+ready:
+r = load32 g
+if r != 1 goto bad
+tid = call raw 186 0 0 0 0
+expected = tid | 0x80000000
+p = addr node
+r = load32 p 8
+if r != expected goto bad
+# Circular robust_list_head, futex_offset = 8, no pending operation.
+h = addr head
+store64 h p
+store64 h 8 8
+store64 p h
+r = call raw 273 h 24 0 0
+if r != 0 goto bad
+# No yield between changing the shared table and exiting.
+d = addr descriptors
+fd = load64 d
+copy = call raw 32 fd 0 0 0
+if copy > 0x7fffffff goto bad
+r = call raw 3 fd 0 0 0
+if r != 0 goto bad
+store64 d copy 8
+return 0
+bad:
+return 1
+end
+
+proc probe
+local fd d t stack word tid p expected g r again copy text attempts wake
+fd = call lockTest
+if fd > 0x7fffffff goto bad
+attempts = 8
+retry:
+g = addr gate
+store32 g 0
+d = addr descriptors
+store64 d fd
+store64 d 0xffffffffffffffff 8
+t = addr timeout
+store64 t 2
+stack = addr childStack
+stack = stack + 32768
+word = addr tidWord
+tid = call spawn stack word
+if tid == 0 goto bad
+if tid > 0x3fffffff goto bad
+r = load32 word
+if r != tid goto bad
+# Publish the child's owned lock before letting it register and exit.
+p = addr node
+p = p + 8
+expected = tid | 0x80000000
+store32 p expected
+store32 g 1
+r = call raw 202 g 1 1 0
+if r > 1 goto bad
+# Require an actual robust wake, not just a changed memory word.
+again = 0 -% 11
+wake = call raw 202 p 0 expected t
+if wake == again goto inspect
+if wake != 0 goto bad
+inspect:
+r = load32 p
+if r != 0xc0000000 goto bad
+r = call raw 202 word 0 tid t
+if r == again goto joined
+if r != 0 goto bad
+joined:
+r = load32 word
+if r != 0 goto bad
+copy = load64 d 8
+if copy > 0x7fffffff goto bad
+if copy == fd goto bad
+r = call raw 3 fd 0 0 0
+expected = 0 -% 9
+if r != expected goto bad
+# If exit beat FUTEX_WAIT, repeat with the surviving description.
+if wake == 0 goto done
+fd = copy
+attempts = attempts - 1
+if attempts != 0 goto retry
+goto bad
+done:
+r = call raw 3 copy 0 0 0
+if r != 0 goto bad
+text = addr passed
+r = call raw 1 1 text 15 0
+if r != 15 goto bad
+store8 d 10
+r = call raw 1 1 d 1 0
+if r != 1 goto bad
+return 0
+bad:
+return 1
+end
