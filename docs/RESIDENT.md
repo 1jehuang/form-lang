@@ -548,7 +548,36 @@ The [projected path](../FormLang/Architecture/ServiceResidentIssueCost.lean)
 takes 34 to 127 instructions, reaching 127 exactly when the request runs.
 [`Issue.settle`](../FormLang/Architecture/ServiceResidentIssueSettle.lean)
 connects that decision to service and the projected reply for the same
-delivery. This is not a proof of continuous C execution or hardware timing.
+delivery. The [fixture](../scripts/kernel/Check.lean) checks owners 0 and 15
+with the high bit set in every epoch byte. It covers payment, cancellation,
+stale and terminal epochs, insufficient fuel, the cut between stores and four
+instruction mutations.
+
+### From first intake to shutdown
+
+[`Grant.execute_issued`](../FormLang/Architecture/ServiceResidentIssue.lean)
+starts from the boot image and a reviewed stream. For a nonempty stream
+with a stopped receipt, the [dispatch proof](../FormLang/Architecture/ServiceResidentIssueDispatch.lean)
+applies to any mixed schedule that reaches the terminal first CALL. The
+receipt alone does not guarantee that an idle CPU receives an interrupt.
+
+The [first sweep](../FormLang/Architecture/ServiceResidentIssueComplete.lean)
+uses the packets already loaded. Each next selection starts on the CPU
+returned by the previous service and publication. [Later batches](../FormLang/Architecture/ServiceResidentIssueDrain.lean)
+load on the machine returned by the preceding idle selector. There is no
+second first intake or reset between batches. The proof equates the guest
+invoice with the earlier projection, not the two final CPUs.
+
+Use [`Result.atIndex`](../FormLang/Architecture/ServiceResidentIssueActual.lean)
+to select an occurrence even when an owner repeats. At every [admission
+cut](../FormLang/Architecture/ServiceResidentIssueCutSafe.lean) execution
+resumes for exactly the remaining steps. Before step 17 no words change.
+Relative to the post-clear CPU, later writes are confined to two scratch
+words and the selected epoch and fuel. Each completed publication has a
+sanitized slot. The [same trace](../FormLang/Architecture/ServiceResidentIssueReport.lean)
+supplies the ordered prices, final balances, last poll, RET and the mapped
+20,524-step cleanup certificate. Later intake and publication remain
+projected effects, not a continuous C execution or a hardware timing claim.
 
 ### Controller prefix isolation
 
