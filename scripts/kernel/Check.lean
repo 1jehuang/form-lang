@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentBurstRun
 import FormLang.Architecture.ServiceResidentInterruptDecode
 import FormLang.Architecture.ServiceResidentConformCheck
 import FormLang.Architecture.ServiceResidentResumeDelivery
@@ -2024,6 +2025,19 @@ private def checkInterrupt (b : ByteArray) : IO Unit := do
   let bad := start (b.set! 0x19031 0xcc)
   require "Invoke second opcode" ((Interrupt.drive 1 0x200030 bad).isSome &&
     (Interrupt.drive 2 0x200030 bad).isNone)
+  let [wr, cross, _, rd] := ServiceResidentDma.requests ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "Invoke boundary requests")
+  let pushes : List Burst.Action := [.cpu, .io rd] ++ List.replicate 5 .cpu
+  let mixed := pushes ++ [.io wr, .cpu, .io cross, .cpu, .io rd] ++ List.replicate 14 .cpu
+  let some (endPC, live, replies) := Burst.run mixed 0x200030 x
+    | throw (IO.userError "Invoke mixed")
+  require "Invoke checked replies" (match replies with
+    | [.read (.ok 0xa5), .written, .writeFault (.fault .permission 1), .read (.ok 0x5a)] => true
+    | _ => false)
+  require "Invoke mixed state" (endPC == p && view live == view whole &&
+    ServicePilotLiveDecode.bytes live 0xfffff == 0x5a)
+  require "Invoke mixed pending RET" (Burst.run [.cpu] endPC live).isNone
+  require "Invoke mixed second opcode" (Burst.run pushes 0x200030 bad).isNone
 
 #print axioms checkInterrupt
 
