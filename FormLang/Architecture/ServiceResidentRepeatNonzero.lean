@@ -14,11 +14,10 @@ open ServicePilotLiveDecode (bytes)
 variable {ram : BootByteWalk.Bytes} {origin : XSt} {h : Header}
 variable {i count : Nat} {bank : Bank} {s y v : S}
 variable {u w : Status} {b : Batch} {m j k : Nat}
-variable {f st d l ops x e a pub fs t n z} {c : Call} {irq : Mask.Supply}
-variable {r : Notify.Row ram origin f h.nonce st d l ops x e c [] a pub bank fs t n z}
+variable {f nonce st d l ops x e a pub fs t n z} {c : Call}
 
-theorem fit (p : Permit.Accepted r h.enabled u w irq k s) : e.number < 2^64 := by
-  clear p -- The row itself already witnesses the bound.
+theorem fit (r : Notify.Row ram origin f nonce st d l ops x e c [] a pub bank fs t n z) :
+    e.number < 2^64 := by
   obtain ⟨_, _, _, _, _, _, _, _, settled, _⟩ := r.visit.receipt.sent.origin.path
   obtain ⟨_, _, delivery⟩ := settled.projected
   exact delivery.limit

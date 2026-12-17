@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentRepeatPrefix
 import FormLang.Architecture.ServiceResidentRepeatExact
 import FormLang.Architecture.ServiceResidentRepeatLeg
 import FormLang.Architecture.ServiceResidentRepeatEpilogue
@@ -13,53 +14,14 @@ open Sys.KReady.Progress (Call Round Drain drain_play maskFlag)
 open ServicePilotRecurring (counter)
 open ServicePilotLiveDecode (bytes)
 
-private inductive Front : Phase → Prop where
-  | scan (io p) : Front (.scan io p)
-  | issue (io p) : Front (.issue io p)
-
-private theorem trapped {x ie u w g n p io t}
-    (h : drive x ie u w g n (.failed p) = some (.issue io t)) : False := by
-  induction n generalizing p with
-  | zero => rw [drive] at h; cases h
-  | succ n ih =>
-    rw [drive,tick] at h
-    cases e : Refusal.step x ie u w g p with
-    | none => rw [e] at h; contradiction
-    | some r => rw [e] at h; exact ih (p := r) h
-
-private theorem frontCut {x ie u w g n p io t k} (start : Front p)
-    (h : drive x ie u w g n p = some (.issue io t)) (le : k ≤ n)
-    (st d : Status) (g' : Mask.Supply) :
-    drive x ie st d g' k p = drive x ie u w g k p := by
-  induction k generalizing n p with
-  | zero => rfl
-  | succ k ih =>
-    cases n with
-    | zero => omega
-    | succ n =>
-      have same : tick x ie st d g' p = tick x ie u w g p := by cases start <;> rfl
-      rw [drive,drive,same]
-      rw [drive] at h
-      cases e : tick x ie u w g p with
-      | none => rfl
-      | some r =>
-        rw [e] at h
-        change drive x ie u w g n r = some (.issue io t) at h
-        refine ih (n := n) ?_ h (Nat.le_of_succ_le_succ le)
-        cases start with
-        | scan a b =>
-          rw [tick] at e
-          obtain ⟨z,_,rfl⟩ := Option.map_eq_some_iff.mp e
-          unfold route
-          split
-          · split <;> constructor
-          · constructor
-        | issue a b =>
-          rw [tick] at e
-          obtain ⟨z,_,rfl⟩ := Option.map_eq_some_iff.mp e
-          unfold branch at h ⊢; split at h <;> rename_i c
-          · exact (trapped h).elim
-          · rw [ite_eq_right c]; constructor
+private theorem issueCut {x ie u w g n io s t k}
+    (run : drive x ie u w g n (.issue io s) = some (.issue io t))
+    (le : k ≤ n) (st d : Status) (g' : Mask.Supply)
+    (other : drive x ie st d g' n (.issue io s) = some (.issue io t)) :
+    drive x ie st d g' k (.issue io s) = drive x ie u w g k (.issue io s) := by
+  obtain ⟨_,left,a⟩ := issue_prefix run k le
+  obtain ⟨_,right,b⟩ := issue_prefix other k le
+  rw [left,right,Option.some.inj (a.symm.trans b)]
 
 private theorem recoveryCut {x y u w i r out v} (c : Code y.m.mem)
     (a : Refusal.Recovery x y u w i r out v) (ie : Bool) (g : Mask.Supply)
@@ -93,8 +55,9 @@ private theorem tailCut {ram x f nonce i count bank v sel e last xs u w n t}
     drive x ie st d g' k p = drive x ie u w g k p := by
   intro p
   have path := (a.execute ie u w g).1
+  have replayed := (a.execute ie st d g').1
   cases a with
-  | ready => exact frontCut (.issue _ _) path le st d g'
+  | ready => exact issueCut path le st d g' replayed
   | exhausted _ _ overflow recov _ _ =>
     by_cases lo : k < 2
     · cases k with
@@ -118,7 +81,11 @@ theorem Leg.stable {ram origin h i count bank s u w b j y v f o}
       some (.issue (channels v) (Packet.entry o.sel)) := locate a.loaded a.pick ie s b g
   have eq : drive origin ie st d irq' k (enter v) = drive origin ie u w irq k (enter v) := by
     by_cases le : k ≤ o.scan
-    · exact frontCut (.scan _ _) (front u w irq) le st d irq'
+    · have path := (native a.loaded a.pick).2.path
+      obtain ⟨q,ran⟩ := Option.ne_none_iff_exists'.mp
+        ((Advance.first path (.inr rfl) k).1.mpr le)
+      rw [enter,cache a.loaded.scan]
+      exact (scan ran origin ie st d irq' (channels v)).trans (scan ran origin ie u w irq (channels v)).symm
     obtain ⟨path,out⟩ := a.execute ie u w irq
     have bound := (exact_time path out k).1.mp (by rw [run]; exact nofun)
     obtain ⟨m,rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_ge le)
