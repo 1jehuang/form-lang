@@ -20,6 +20,7 @@ open ServiceResidentDma (reserved)
 open Preemption (Device)
 open Fence (Outside Alike Probes)
 open Interrupt (Mark Line Change Track Cut Visit Observed Sound Located)
+open Burst (put)
 
 /-- A blocked action exhausts its own allowance in the resident projection. -/
 theorem reason {n j : Nat} {ps : List Action} {t : Action}
