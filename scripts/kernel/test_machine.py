@@ -573,7 +573,7 @@ class FormApplications(unittest.TestCase):
         stamp = '2026-12-17T12:00:00Z'
         item = dict(access_count=0, category='fact', content='Form Kernel offline test',
                     created_at=stamp, id='form-kernel', scope='global', tags=['offline'], updated_at=stamp)
-        cmd = (f"echo '{json.dumps([item])}' > /tmp/in && jcode memory import /tmp/in && "
+        cmd = (f"echo '{json.dumps([item])}' > /tmp/in && jcode memory import --scope global /tmp/in && "
                'jcode memory stats && jcode memory export /tmp/out && cat /tmp/out')
         out = self.launch('/bin/sh', '-c', cmd, HOME='/tmp', LANG='C', PATH='/usr/bin:/bin',
                           JCODE_NO_TELEMETRY='1')
@@ -585,7 +585,7 @@ class FormApplications(unittest.TestCase):
         entries = json.loads(payload)
         self.assertIsInstance(entries, list)
         self.assertEqual(len(entries), 1)
-        for key in ('id', 'content'):
+        for key in ('id', 'content', 'category', 'tags'):
             self.assertEqual(entries[0][key], item[key])
 
     def test_node_loopback(self):
