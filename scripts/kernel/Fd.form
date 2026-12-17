@@ -1,0 +1,612 @@
+system
+# 256 slots (description, CLOEXEC), then 256 descriptions with private refs,
+# then a snapshot of up to 1024 iovecs. Single CPU, no syscall reentry.
+space fdStore 30720
+string fdNullPath "/dev/null"
+string fdRandomPath "/dev/urandom"
+const FD_MAX 256
+const FD_LIMIT 67108864
+const FD_SIGN 0x8000000000000000
+const FD_CLO 0x80000
+
+proc fdSlot num
+local p
+p = addr fdStore
+num = num * 16
+p = p + num
+return p
+end
+
+proc fdEntry num
+local p
+num = num & 0xffffffff
+if num >= FD_MAX goto bad
+p = call fdSlot num
+p = load64 p
+return p
+bad:
+return 0
+end
+
+proc fdData num
+local p
+p = call fdEntry num
+if p == 0 goto done
+p = load64 p
+if p == 0 goto done
+p = load64 p 8
+done:
+return p
+end
+
+proc fdSize num
+local p
+p = call fdEntry num
+if p == 0 goto done
+p = load64 p
+if p == 0 goto done
+p = load64 p 16
+done:
+return p
+end
+
+proc fdFree num
+local p
+again:
+if num >= FD_MAX goto full
+p = call fdEntry num
+if p == 0 goto done
+num = num + 1
+goto again
+full:
+num = 0 -% 24
+done:
+return num
+end
+
+# Only called with a checked slot. Increment first for dup2 aliases.
+proc fdAssign num desc clo
+local p old refs
+p = call fdSlot num
+old = load64 p
+if desc == 0 goto drop
+refs = load64 desc 32
+refs = refs + 1
+store64 desc refs 32
+drop:
+if old == 0 goto install
+refs = load64 old 32
+refs = refs - 1
+store64 old refs 32
+install:
+store64 p desc
+store64 p clo 8
+return num
+end
+
+proc fdInstall num node flags kind
+local p refs idx clo
+p = addr fdStore
+p = p + 4096
+idx = 0
+scan:
+refs = load64 p 32
+if refs == 0 goto found
+p = p + 40
+idx = idx + 1
+if idx < FD_MAX goto scan
+idx = 0 -% 24
+return idx
+found:
+clo = flags & FD_CLO
+clo = clo >> 19
+flags = flags & 0x119c03
+store64 p node
+store64 p 0 8
+store64 p flags 16
+store64 p kind 24
+idx = call fdAssign num p clo
+return idx
+end
+
+proc fdInit
+local p
+p = addr fdStore
+call kZero p 30720
+call fdInstall 0 0 0 1
+call fdInstall 1 0 1 2
+call fdInstall 2 0 1 2
+return 1
+end
+
+# Shrink only changes size. Zero every newly exposed byte on growth.
+proc fdResize node size
+local cap prev data fresh gap err
+cap = load64 node 24
+if cap == 0 goto ro
+if size > FD_LIMIT goto large
+prev = load64 node 16
+if size <= prev goto update
+data = load64 node 8
+if size <= cap goto clear
+if cap >= 4096 goto grow
+cap = 4096
+grow:
+if cap >= size goto alloc
+cap = cap * 2
+if cap <= FD_LIMIT goto grow
+cap = FD_LIMIT
+alloc:
+fresh = call kAlloc cap
+if fresh == 0 goto full
+call kCopy fresh data prev
+store64 node fresh 8
+store64 node cap 24
+goto update
+clear:
+data = data + prev
+gap = size - prev
+call kZero data gap
+update:
+store64 node size 16
+return 0
+ro:
+err = 0 -% 30
+return err
+large:
+err = 0 -% 27
+return err
+full:
+err = 0 -% 28
+return err
+end
+
+proc fdOpen dir path flags mode
+local num node kind bits access canon err check
+flags = flags & 0xffffffff
+access = flags & 3
+if access == 3 goto invalid
+# access, create/excl/noctty/trunc, append/nonblock, dsync/largefile,
+# directory/nofollow, cloexec, sync. No symlinks in this VFS.
+bits = flags & 0xffe4603c
+if bits != 0 goto invalid
+bits = flags & 0x10040
+if bits == 0x10040 goto invalid
+num = call fdFree 0
+if num >= FD_MAX goto full
+canon = call fsPath dir path 0
+if canon == 0 goto fault
+node = call fsNode canon
+kind = 3
+check = addr fdNullPath
+check = call kStrEq canon check
+if check != 0 goto device
+kind = 4
+check = addr fdRandomPath
+check = call kStrEq canon check
+if check != 0 goto device
+kind = 0
+if node != 0 goto existing
+bits = flags & 64
+if bits == 0 goto missing
+mode = mode & 0x1ff
+mode = mode | 0x8000
+node = call fsCreate canon mode
+if node == 0 goto denied
+goto regular
+device:
+node = 0
+bits = flags & 0x10000
+if bits != 0 goto notdir
+existing:
+bits = flags & 0xc0
+if bits == 0xc0 goto exists
+if kind != 0 goto install
+bits = load64 node 8
+if bits != 0 goto regular
+bits = flags & 0x243
+if bits != 0 goto isdir
+goto install
+regular:
+bits = flags & 0x10000
+if bits != 0 goto notdir
+bits = flags & 0x203
+if bits == 0 goto install
+bits = load64 node 24
+if bits == 0 goto ro
+bits = flags & 512
+if bits == 0 goto install
+err = call fdResize node 0
+if err != 0 goto done
+install:
+err = call fdInstall num node flags kind
+done:
+return err
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
+missing:
+err = 0 -% 2
+return err
+denied:
+err = 0 -% 13
+return err
+notdir:
+err = 0 -% 20
+return err
+isdir:
+err = 0 -% 21
+return err
+exists:
+err = 0 -% 17
+return err
+ro:
+err = 0 -% 30
+return err
+full:
+return num
+end
+
+# pos == UINT64_MAX denotes sequential I/O. Caller rejects negative offsets.
+proc fdTransfer desc buf count writing pos
+local kind node off data size next tmp err flags byte idx
+kind = load64 desc 24
+node = load64 desc
+off = pos
+if pos < FD_SIGN goto positioned
+off = load64 desc 8
+goto start
+positioned:
+if kind == 1 goto pipe
+if kind == 2 goto pipe
+start:
+if kind != 0 goto device
+data = load64 node 8
+if data == 0 goto isdir
+if count == 0 goto eof
+size = load64 node 16
+if writing != 0 goto output
+if off >= size goto eof
+tmp = size - off
+if count <= tmp goto input
+count = tmp
+input:
+tmp = call userOk buf count 1
+if tmp == 0 goto fault
+data = data + off
+call kCopy buf data count
+goto advance
+output:
+flags = load64 desc 16
+tmp = flags & 1024
+if tmp == 0 goto checksize
+off = size
+checksize:
+if off >= FD_LIMIT goto large
+tmp = FD_LIMIT - off
+if count <= tmp goto validate
+count = tmp
+validate:
+tmp = call userOk buf count 0
+if tmp == 0 goto fault
+next = off + count
+if next <= size goto copy
+err = call fdResize node next
+if err != 0 goto failure
+data = load64 node 8
+copy:
+data = data + off
+call kCopy data buf count
+advance:
+if pos < FD_SIGN goto done
+next = off + count
+store64 desc next 8
+done:
+return count
+device:
+if count == 0 goto eof
+if writing != 0 goto send
+if kind != 4 goto eof
+tmp = call userOk buf count 1
+if tmp == 0 goto fault
+tmp = call getEntropy buf count
+if tmp != 0 goto done
+err = 0 -% 5
+return err
+send:
+tmp = call userOk buf count 0
+if tmp == 0 goto fault
+if kind == 3 goto done
+if kind == 4 goto unsupported
+idx = 0
+console:
+byte = load8 buf
+call putByte byte
+buf = buf + 1
+idx = idx + 1
+if idx < count goto console
+return count
+eof:
+return 0
+pipe:
+err = 0 -% 29
+return err
+unsupported:
+err = 0 -% 95
+return err
+large:
+err = 0 -% 27
+return err
+fault:
+err = 0 -% 14
+return err
+isdir:
+err = 0 -% 21
+failure:
+return err
+end
+
+proc fdIO desc op buf count pos
+local flags access writing limit kind tmp vec total len result base
+flags = load64 desc 16
+access = flags & 3
+writing = 0
+if op == 1 goto writeop
+if op == 18 goto writeop
+if op == 20 goto writeop
+if access == 1 goto bad
+goto bounds
+writeop:
+if access == 0 goto bad
+writing = 1
+bounds:
+limit = 1048576
+kind = load64 desc 24
+if kind != 2 goto dispatch
+limit = 16384
+dispatch:
+if op == 19 goto vector
+if op == 20 goto vector
+if op == 17 goto explicit
+if op == 18 goto explicit
+pos = 0 -% 1
+goto scalar
+explicit:
+if pos >= FD_SIGN goto invalid
+scalar:
+if count >= FD_SIGN goto invalid
+if count <= limit goto single
+count = limit
+single:
+result = call fdTransfer desc buf count writing pos
+return result
+vector:
+if count > 1024 goto invalid
+if count == 0 goto empty
+len = count * 16
+tmp = call userOk buf len 0
+if tmp == 0 goto fault
+# readv destinations can overwrite the user vector itself.
+vec = addr fdStore
+vec = vec + 14336
+call kCopy vec buf len
+base = vec
+len = vec + len
+check:
+tmp = load64 base 8
+if tmp >= FD_SIGN goto invalid
+base = base + 16
+if base < len goto check
+pos = 0 -% 1
+total = 0
+again:
+base = load64 vec
+tmp = load64 vec 8
+count = limit - total
+if tmp >= count goto part
+count = tmp
+part:
+result = call fdTransfer desc base count writing pos
+if result >= FD_SIGN goto failed
+total = total + result
+if result < count goto done
+if total == limit goto done
+vec = vec + 16
+if vec < len goto again
+done:
+return total
+failed:
+if total != 0 goto done
+return result
+empty:
+return 0
+bad:
+result = 0 -% 9
+return result
+invalid:
+result = 0 -% 22
+return result
+fault:
+result = 0 -% 14
+return result
+end
+
+proc fdControl num desc op arg value
+local slot flags bits clo target err
+arg = arg & 0xffffffff
+clo = 0
+if op == 32 goto duplicate
+if op == 33 goto dupTwo
+if op == 292 goto dupThree
+slot = call fdSlot num
+if arg == 0 goto minimum
+if arg == 1030 goto minimumClo
+if arg == 1 goto getfd
+if arg == 2 goto setfd
+if arg == 3 goto getfl
+if arg == 4 goto setfl
+goto invalid
+getfd:
+bits = load64 slot 8
+return bits
+setfd:
+bits = value & 1
+store64 slot bits 8
+return 0
+getfl:
+flags = load64 desc 16
+return flags
+setfl:
+# Only append and nonblocking are mutable in this VFS.
+bits = value & 0xffee63fc
+if bits != 0 goto invalid
+flags = load64 desc 16
+flags = flags & 0xfffff3ff
+bits = value & 0xc00
+flags = flags | bits
+store64 desc flags 16
+return 0
+dupTwo:
+if arg == num goto same
+goto replace
+dupThree:
+if arg == num goto invalid
+value = value & 0xffffffff
+if value == 0 goto replace
+if value != FD_CLO goto invalid
+clo = 1
+replace:
+if arg >= FD_MAX goto bad
+target = arg
+goto assign
+same:
+return num
+duplicate:
+value = 0
+goto minimum
+minimumClo:
+clo = 1
+minimum:
+value = value & 0xffffffff
+if value >= FD_MAX goto invalid
+target = call fdFree value
+if target >= FD_MAX goto full
+assign:
+target = call fdAssign target desc clo
+full:
+return target
+invalid:
+err = 0 -% 22
+return err
+bad:
+err = 0 -% 9
+return err
+end
+
+proc fdCall frame
+local op a b c d num desc node kind tmp result
+op = load64 frame 112
+a = load64 frame 72
+b = load64 frame 80
+c = load64 frame 88
+d = load64 frame 40
+num = a & 0xffffffff
+if op == 2 goto openfile
+if op == 85 goto create
+if op == 257 goto openat
+if op <= 3 goto lookup
+if op == 8 goto lookup
+if op == 16 goto lookup
+if op == 17 goto lookup
+if op == 18 goto lookup
+if op == 19 goto lookup
+if op == 20 goto lookup
+if op == 32 goto lookup
+if op == 33 goto lookup
+if op == 72 goto lookup
+if op == 74 goto lookup
+if op == 75 goto lookup
+if op == 77 goto lookup
+if op == 292 goto lookup
+result = 0 -% 38
+return result
+create:
+c = b
+b = 577
+openfile:
+result = call fdOpen 0xffffff9c a b c
+return result
+openat:
+result = call fdOpen num b c d
+return result
+lookup:
+desc = call fdEntry num
+if desc == 0 goto bad
+node = load64 desc
+kind = load64 desc 24
+if op == 3 goto closefile
+if op == 8 goto seek
+if op == 16 goto notty
+if op == 74 goto syncfile
+if op == 75 goto syncfile
+if op == 77 goto truncate
+if op >= 32 goto control
+result = call fdIO desc op b c d
+return result
+control:
+result = call fdControl num desc op b c
+return result
+closefile:
+call fdAssign num 0 0
+return 0
+syncfile:
+# RAM vnodes are already coherent, without a persistent backing store.
+if node == 0 goto invalid
+return 0
+truncate:
+if b >= FD_SIGN goto invalid
+if node == 0 goto invalid
+tmp = load64 node 8
+if tmp == 0 goto invalid
+tmp = load64 desc 16
+tmp = tmp & 3
+if tmp == 0 goto invalid
+result = call fdResize node b
+return result
+seek:
+if kind == 1 goto pipe
+if kind == 2 goto pipe
+if kind != 0 goto zero
+c = c & 0xffffffff
+if c == 0 goto absolute
+if c == 1 goto relative
+if c != 2 goto invalid
+tmp = load64 node 16
+goto addoff
+relative:
+tmp = load64 desc 8
+addoff:
+# Nonnegative signed base plus signed delta fits iff sign bit clear.
+b = tmp + b
+absolute:
+if b >= FD_SIGN goto invalid
+store64 desc b 8
+return b
+zero:
+return 0
+pipe:
+result = 0 -% 29
+return result
+notty:
+result = 0 -% 25
+return result
+bad:
+result = 0 -% 9
+return result
+invalid:
+result = 0 -% 22
+return result
+end
