@@ -188,6 +188,48 @@ done:
 return 0
 end
 
+# Serialized scan: signalSend can wake a sleeper but cannot change masks
+# or live membership. Only the slot selected by signalTarget sends, even
+# when the process leader has drained and a sibling is still running.
+proc signalBroadcast selector sig
+local sender pgid i t state g pid group target result rc
+sender = call taskPid
+pgid = 0x100000000 - selector
+if selector != 0 goto start
+t = call taskSelf
+g = load64 t 16
+pgid = load64 g Job_pgid
+start:
+result = 0 -% 3
+i = 0
+scan:
+t = call taskAt i
+state = load64 t
+if state == 0 goto next
+if state == 4 goto next
+if state == 5 goto next
+g = load64 t 16
+pid = load64 g 8
+if selector != 0xffffffff goto matchGroup
+if pid == 1 goto next
+if pid == sender goto next
+goto select
+matchGroup:
+group = load64 g Job_pgid
+if group != pgid goto next
+select:
+target = call signalTarget pid 0 sig
+if target != t goto next
+rc = call signalSend t sig 0 0 sender
+# Any success wins. Otherwise preserve a queue error over ESRCH.
+if result == 0 goto next
+result = rc
+next:
+i = i + 1
+if i < 64 goto scan
+return result
+end
+
 proc signalRequest frame
 local nr pid tid sig t code sender rc
 nr = load64 frame Frame_rax
@@ -197,7 +239,7 @@ pid = pid & 0xffffffff
 sig = load64 frame Frame_rsi
 tid = 0
 code = 0
-if nr == 62 goto process
+if nr == 62 goto send
 code = 0 -% 6
 if nr == 200 goto single
 if pid >= 0x80000000 goto invalid
@@ -211,14 +253,13 @@ pid = 0
 thread:
 if tid >= 0x80000000 goto invalid
 if tid == 0 goto invalid
-goto send
-process:
-# No host or foreign namespace targets. Group broadcasts are unsupported.
-if pid >= 0x80000000 goto unsupported
-if pid == 0 goto unsupported
 send:
 sig = sig & 0xffffffff
 if sig > 64 goto invalid
+if tid != 0 goto direct
+if pid == 0 goto broadcast
+if pid >= 0x80000000 goto broadcast
+direct:
 t = call signalTarget pid tid sig
 if t == 0 goto missing
 sender = call taskPid
@@ -238,8 +279,8 @@ return rc
 missing:
 rc = 0 -% 3
 return rc
-unsupported:
-rc = 0 -% 95
+broadcast:
+rc = call signalBroadcast pid sig
 return rc
 end
 
