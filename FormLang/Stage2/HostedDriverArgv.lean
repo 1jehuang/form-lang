@@ -122,4 +122,40 @@ theorem argv_run {s : St} (h : Argv s) : ∃ t, Run B.options s B.normal t [] �
   change argvMem s.mem (s.regs R.p - 300000) = _
   rw [h.endPos, Nat.add_sub_cancel_left]
 
+private theorem stores_of_eq {a m : Mem} {n : Nat} (h : a = argvMem m n) :
+    a 8814 = n ∧ a 3000 = 10 ∧ a 3001 = 32 ∧ a 3002 = 45 ∧ a 3003 = 62 ∧ a 3004 = 32 := by
+  rw [h]
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Pin each overwritten word separately from the frame. -/
+theorem ArgvResult.stores {s t : St} (h : ArgvResult s t) :
+    t.mem 8814 = (LinuxSeed.resourceWords LinuxSeed.hostText).length ∧
+    t.mem 3000 = 10 ∧ t.mem 3001 = 32 ∧ t.mem 3002 = 45 ∧ t.mem 3003 = 62 ∧ t.mem 3004 = 32 :=
+  stores_of_eq h.mem
+
+/-- Any dirty release word, including 131 with its separate mode check,
+diverts the two positional arguments to `usage` before any port event. -/
+theorem argv_dirty {s : St} (argc : s.mem 0 = 3) (src : Operand s.mem (s.mem 2))
+    (out : Operand s.mem (s.mem 3)) {i : Nat} (lo : 131 ≤ i) (hi : i ≤ 135) (dirty : s.mem i ≠ 0) :
+    ∃ t, Run B.options s B.usage t [] ∧ t.mem i = s.mem i ∧
+      t.mem = argvMem s.mem (s.regs R.p - 300000) := by
+  have go := guards s src.ne_zero
+  have bad : ¬ clear s.mem := fun ok => dirty (clear_iff.mp ok i lo hi)
+  rw [ite_eq_right bad] at go
+  exact ⟨parsed s, (scan s argc src out).thenSilent go,
+    argvMem_frame s.mem (s.regs R.p - 300000) i (by omega) (.inl (by omega)), rfl⟩
+
+/-- An empty output argument is rejected at the byte test, not assigned
+as a target. There are no hypotheses on the release words in this case. -/
+theorem argv_empty_out {s : St} (argc : s.mem 0 = 3) (src : Operand s.mem (s.mem 2))
+    (lo : 100000 ≤ s.mem 3) (hi : s.mem 3 < 200000) (empty : s.mem (s.mem 3) = 0) :
+    ∃ t, Run B.options s B.usage t [] ∧ t.regs R.src = s.mem 2 ∧ t.regs R.out = 0 ∧
+      t.mem = argvMem s.mem (s.regs R.p - 300000) := by
+  have zero := (argvMem_frame s.mem (s.regs R.p - 300000) (s.mem 3)
+    (by omega) (.inr (by omega))).trans empty
+  have read := Nat.lt_trans hi (by decide : 200000 < 33554432)
+  refine ⟨advance (withSource s), ?_, rfl, rfl, rfl⟩
+  refine (first s argc src).thenSilent ((fetch (withSource s) argc (Nat.le_refl 3)).thenSilent ?_)
+  exact Run.yes (l := .usage) (decide_eq_true zero) ⟨trivial, read⟩ trivial Run.refl
+
 end FormLang.Stage2.HostedDriver
