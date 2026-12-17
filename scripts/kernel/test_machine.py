@@ -450,13 +450,15 @@ class FormKernel(unittest.TestCase):
                             ('ByteLockProbe', 'LOCK'),
                             ('PacketProbe', 'PACKET'),
                             ('LoopProbe', 'LOOP'),
-                            ('MoveProbe', 'MOVE')]:
+                            ('MoveProbe', 'MOVE'),
+                            ('ReturnProbe', 'RETURN')]:
             with self.subTest(name=name):
                 path = self.artifacts / name
                 native = self.execute(path)
                 self.assertEqual(native.returncode, 0, native.stderr)
                 self.assertEqual(native.stdout, f'FORM {label} PASS\n'.encode())
-                self.guest('--file', '/probe', path, '--', '/probe', output=native.stdout)
+                args = ('legacy',) if name == 'ReturnProbe' else ()
+                self.guest('--file', '/probe', path, '--', '/probe', *args, output=native.stdout)
 
     def test_dynamic(self):
         self.guest('--', '/usr/bin/echo', 'hello world', output=b'hello world\n')
