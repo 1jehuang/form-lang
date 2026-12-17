@@ -20,7 +20,7 @@ def out (e : Inputs) (q : Path) (d m : Nat) := (observations e.env q).bind (Host
 variable {e : Inputs} {world : Directory} {q : Path} {g : ProofGate.Ingress.Page} {d m : Nat}
   {a : Mem} {o : ReadReplies} {wr : WriteReplies} {t : St} {es : List HostPort.Event} {src : List Nat}
 
-private theorem opened (pass : (e.packet q).passed) :
+theorem port_of_pass (pass : (e.packet q).passed) :
     e.env q = some ((e.packet q).port (e.follow q)) := by
   rw [Inputs.env,ite_eq_left pass]
 
@@ -33,7 +33,7 @@ theorem out_some (got : out e q d m = some src) :
     · exact pass
     rw [observations,Inputs.env,ite_eq_right pass] at found
     contradiction
-  rw [observations,opened pass,Option.bind_some,ReadPort.report] at found
+  rw [observations,port_of_pass pass,Option.bind_some,ReadPort.report] at found
   split at found <;> try contradiction
   cases found
   obtain ⟨_,_,size,_,_,packed⟩ := HostFile.read_exact read
@@ -56,7 +56,7 @@ theorem Packets.os (p : Packets (e.packet q) m o) (call : ReadCall (observations
   obtain ⟨fd,same⟩ := selected_iff.mp sel
   simp only [LinuxMetadata.matchesFile,Bool.and_eq_true] at same
   have reg : Regular (e.packet q).input.file := same.1.1
-  obtain ⟨_,_,ran,_⟩ := h.read.command call (opened sel.1) sel.2
+  obtain ⟨_,_,ran,_⟩ := h.read.command call (port_of_pass sel.1) sel.2
   have io := ran.readOS
   refine ⟨fun _ => ?_,fun _ => ⟨(p.probe sel.1 sel.2).trans io.count,fun ok => ?_,?_⟩⟩
   · have entry := p.entry.fields fd.1.1
@@ -86,7 +86,7 @@ theorem Packets.refines (p : Packets (e.packet q) m o) (call : ReadCall (observa
   · have sel := (p.reached call r).mp hit
     have io := p.os call h r hit
     rw [post.read_refines r.accepted r.reading io, r.data,r.limit,r.width,out,observations,
-      opened sel.1,Option.bind_some,ReadPort.report]
+      port_of_pass sel.1,Option.bind_some,ReadPort.report]
     simp only [observed hit,true_and]
     split <;> rfl
   have fail : t.mem 50005 ≠ 1 := by

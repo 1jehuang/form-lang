@@ -58,6 +58,16 @@ theorem original (h : Packed seed e q d m g) :
     (ProofGate.FileABI.place g.l g.x (ptr g.root d) q) (op e d) (ptr g.root d) d m 1
   exact ⟨mode,path,data,limit,width,by rw [parts]; exact pack.accepted,h.request⟩
 
+theorem Request.transfer {b : Mem} (r : Request g e q d m a)
+    (mode : b 50000 = a 50000) (path : b 50001 = a 50001) (data : b 50002 = a 50002)
+    (limit : b 50003 = a 50003) (width : b 50004 = a 50004)
+    (words : HostPath.Through b (a 50001) (HostPath.parts q).raw) : Request g e q d m b := by
+  have ok := HostPath.request_exact.mp r.accepted
+  refine ⟨mode.trans r.mode,path.trans r.path,data.trans r.data,limit.trans r.limit,width.trans r.width,?_,?_⟩
+  · rw [HostPath.request_exact,HostPath.Header,mode,path,limit,width]
+    exact ⟨ok.1,words,ok.2.window,ok.2.separated,ok.2.legal⟩
+  · rw [← r.args,readRequest,readRequest,mode,data,limit,width]
+
 private theorem low_path {p : Nat} (h : HostPath.Through a p q) :
     HostPath.Through (fun i => a i % 2^64) p q := by
   induction q generalizing p with
@@ -80,14 +90,7 @@ theorem request (call : ReadCall (observations e.env) e.path q d m) (h : Packed 
   have width := r.width
   have eq (i : Nat) (lt : ram g.l (g.start e q d m) i < 2^64) :
       raw g e q d m i = ram g.l (g.start e q d m) i := Nat.mod_eq_of_lt lt
-  have op' := eq 50000 (by omega)
-  have ptr' := eq 50001 (by omega)
-  have d' := eq 50002 (by omega)
-  have m' := eq 50003 (by omega)
-  have w' := eq 50004 (by omega)
-  refine ⟨op'.trans r.mode,ptr'.trans r.path,d'.trans data,m'.trans cap,w'.trans width,?_,?_⟩
-  · rw [HostPath.request_exact, HostPath.Header, op',ptr',m',w']
-    exact ⟨accepted.1,low_path accepted.2.words,accepted.2.window,accepted.2.separated,accepted.2.legal⟩
-  · rw [← h.request,readRequest,readRequest,op',d',m',w']
+  exact r.transfer (eq 50000 (by omega)) (eq 50001 (by omega)) (eq 50002 (by omega))
+    (eq 50003 (by omega)) (eq 50004 (by omega)) (low_path accepted.2.words)
 
 end FormLang.Stage2.HostedFile.Ingress

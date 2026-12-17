@@ -86,8 +86,7 @@ theorem ready_iff (call : ReadCall (observations e.env) e.path q d m) (h : e.Hon
     b 50005 = 1 ↔ (e.packet q).ready ∧ (e.packet q).input.path.raw.size ≤ m := by
   rw [r.pass_iff]
   by_cases sel : (e.packet q).passed ∧ (e.packet q).input.path.raw.size ≤ m
-  · have opened : e.env q = some ((e.packet q).port (e.follow q)) := by
-      rw [Inputs.env,ite_eq_left sel.1]
+  · have opened := port_of_pass sel.1
     obtain ⟨_,_,ran,_⟩ := h.read.command call opened sel.2
     rw [out,observations,opened,Option.bind_some,← ran.refines,ran.exact,← Inputs.available_iff]
     refine ⟨fun ok => ⟨⟨_,opened,ok⟩,sel.2⟩,?_⟩
@@ -107,8 +106,7 @@ theorem measured (call : ReadCall (observations e.env) e.path q d m)
     ProofGate.InputPayload seed e world q d m (cells b d (b 50006)) := by
   obtain ⟨ready,within⟩ := (r.ready_iff call h).mp ok
   obtain ⟨len,bytes,_⟩ := r.success ok
-  have opened : e.env q = some ((e.packet q).port (e.follow q)) := by
-    rw [Inputs.env,ite_eq_left ready.1]
+  have opened := port_of_pass ready.1
   rw [bytes]
   exact ProofGate.InputPayload.reached (Inputs.unpack_exact verified h maps)
     ⟨call,opened,within,ready.2.2.1,ready.2.2.2,fun zero =>

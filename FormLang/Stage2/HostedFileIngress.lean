@@ -21,14 +21,24 @@ open HostPort (Window Event)
 variable {seed : Bytes} {e : Inputs} {world : Directory} {q : Path} {d m : Nat} {g : Page}
   {w : Window} {x y : State} {s : St} {es : List Event} {wr : WriteReplies}
 
+/-- The five request words and every pathname word through NUL are in
+the mapped arena. No claim about addresses outside that arena is used. -/
+theorem Request.mapped {a : Mem} (r : Request g e q d m a) (start : HostPort.Mapped w x.mem a) :
+    Request g e q d m (mem w x) := by
+  have path := (HostPath.request_exact.mp r.accepted).2
+  have hi := path.window.2.2
+  obtain ⟨clean,words⟩ := HostPath.through_exact.mp path.words
+  refine r.transfer (start _ (by decide)) (start _ (by decide)) (start _ (by decide))
+    (start _ (by decide)) (start _ (by decide)) (HostPath.through_exact.mpr ⟨clean,?_⟩)
+  exact (cells_eq fun _ _ => start _ (by unfold LinuxSeed.hostWords; omega)).trans words
+
 /-- The four physical report cells and the transfer at the returned
 count. The path and destination may overlap in the caller's RAM. -/
-theorem native (call : ReadCall (observations e.env) e.path q d m) (h : e.Honest world)
-    (packed : Packed seed e q d m g) (fits : Fits (e.packet q) m)
-    (run : Native seed w x (raw g e q d m) (canonical (e.packet q)) wr s es y) :
+theorem Packets.native {a : Mem} {o : ReadReplies} (p : Packets (e.packet q) m o)
+    (call : ReadCall (observations e.env) e.path q d m) (h : e.Honest world)
+    (req : Request g e q d m a) (run : Native seed w x a o wr s es y) :
     Result e world q d m (mem w y) := by
-  have r := post call h packed fits run.post
-  have req := request call packed
+  have r := p.result call h req run.post
   have size : mem w y 50006 = s.mem 50006 := run.ret.ram _ (by decide)
   have diag : mem w y 50007 = s.mem 50007 := run.ret.ram _ (by decide)
   have missing : mem w y 50008 = s.mem 50008 := run.ret.ram _ (by decide)
@@ -42,6 +52,12 @@ theorem native (call : ReadCall (observations e.env) e.path q d m) (h : e.Honest
     have physical := run.read_data req.reading ok
     rw [ProofGate.FileSlot.data,req.data,req.width,size,Nat.div_one,count] at physical
     exact ⟨physical.trans cells,bytes,entry⟩
+
+theorem native (call : ReadCall (observations e.env) e.path q d m) (h : e.Honest world)
+    (packed : Packed seed e q d m g) (fits : Fits (e.packet q) m)
+    (run : Native seed w x (raw g e q d m) (canonical (e.packet q)) wr s es y) :
+    Result e world q d m (mem w y) :=
+  (fits.packets call h).native call h (request call packed) run
 
 theorem possible (verified : LinuxSeed.verify seed = true)
     (call : ReadCall (observations e.env) e.path q d m) (h : e.Honest world)
@@ -59,8 +75,8 @@ theorem Result.physical {a : Mem} (r : Result e world q d m (mem w y)) (req : Re
 
 /-- The Linux trace returns the cells read back from the native RET.
 The absent bit has a witness at the initial path stat, not at open or
-any subsequent syscall. The actual read guard selects exactly the pair
-of descriptor and post-read state carried by the survey. -/
+any subsequent syscall. The actual read guard passes exactly when the
+survey carries a reader and a post-read state. -/
 def Linked (e : Inputs) (q : Path) (d m : Nat) (g : Page) (w : Window) (y : State) : Prop :=
   let p := e.packet q
   let a := raw g e q d m
