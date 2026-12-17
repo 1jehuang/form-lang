@@ -27,7 +27,7 @@ theorem guest_low (a : Nat) (lt : a < 0x101000)
     (inv : Preemption.Invocation ram q c dev u z out steps)
     (done : ServiceResidentReset.Complete q w c out y) :
     (ServiceResidentReset.prime out).m.mem a = c.m.mem a := by
-  clear done -- The invocation alone suffices below the tables.
+  have _ := done -- Keep the same handoff interface as guest_code.
   obtain ⟨_,_,cl,_,_,p,_,_,ep,exit⟩ := inv.run
   rw [inv.fills.off _ (by
         intro t; cases t <;> simp only [ServicePilotDenied.TableByte, Sys.KBootPages.root] <;> omega),
