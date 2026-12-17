@@ -83,7 +83,7 @@ return 0
 end
 
 proc memMap a n prot flags fd off
-local t replace fixed src count s err
+local t replace fixed src count s err tail
 if n == 0 goto invalid
 if n > MEM_LIMIT goto oom
 n = call memRound n
@@ -118,6 +118,7 @@ choose:
 a = call memPlace a n
 if a == 0 goto oom
 source:
+tail = n
 count = 0
 t = flags & 32
 if t == 0 goto filemap
@@ -130,10 +131,10 @@ count = call fdSize fd
 if off >= count goto unsupported
 count = count - off
 # Eager private snapshot. Include the final partial page's file bytes.
-# Refuse whole pages past EOF rather than inventing SIGBUS semantics.
+# The loader reserves a whole DSO with its initial file mapping. Keep
+# whole pages beyond EOF inaccessible until replaced, not anonymous RW.
 if count >= n goto truncate
-t = call memRound count
-if t < n goto unsupported
+tail = call memRound count
 goto offset
 truncate:
 count = n
@@ -148,7 +149,13 @@ t = call vmMap a n prot replace
 if t == 0 goto oom
 if count == 0 goto done
 t = call vmCopy a src count
-if t != 0 goto done
+if t == 0 goto discard
+if tail == n goto done
+t = a + tail
+count = n - tail
+t = call vmFileEnd t count
+if t == 1 goto done
+discard:
 call vmFree a n
 goto oom
 done:
@@ -196,7 +203,7 @@ if nr == 28 goto range
 err = 0 -% 38
 return err
 mapping:
-flags = load64 frame 24
+flags = load64 frame 40
 fd = load64 frame 56
 off = load64 frame 48
 t = call memMap a n p flags fd off

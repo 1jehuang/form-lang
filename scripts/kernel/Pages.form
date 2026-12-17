@@ -135,6 +135,12 @@ tmp = bits & 4
 if tmp == 0 goto abort
 if mode == 0 goto abort
 if mode == 5 goto abort
+# Reserved beyond-file leaves are nonpresent and remain so through
+# mprotect. Only full replacement or unmap can reclaim them.
+if mode == 1 goto next
+if mode == 4 goto next
+tmp = bits & 256
+if tmp != 0 goto next
 if mode != 2 goto next
 prior = bits >> 9
 prior = prior & 7
@@ -176,6 +182,8 @@ merged = perms
 if mode == 4 goto remove
 if bits == 0 goto install
 if mode == 1 goto clear
+tmp = bits & 256
+if tmp != 0 goto advance
 if mode != 2 goto publish
 prior = bits >> 9
 prior = prior & 7
@@ -243,6 +251,29 @@ proc vmFree start count
 local result
 result = call pgEdit start count 0 4
 return result
+end
+
+# Called on the page-aligned tail of a freshly installed private file
+# mapping. Bit 8 is a software marker only while P=0, never a global TLB
+# entry. Access raises a guest fault; this profile does not deliver SIGBUS.
+proc vmFileEnd start count
+local slot bits limit ok
+ok = call pgEdit start count 0 3
+if ok == 0 goto failed
+limit = start + count
+again:
+slot = call pgWalk start 0
+if slot < pgBase goto failed
+bits = load64 slot
+ok = bits & 5
+if ok != 4 goto failed
+bits = bits | 256
+store64 slot bits
+start = start + 4096
+if start < limit goto again
+return 1
+failed:
+return 0
 end
 
 proc vmProtect start count perms

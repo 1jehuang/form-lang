@@ -1,0 +1,327 @@
+system
+# Trusted single-core Multiboot v1 adapter. Kernel allocations are monotone
+# within a boot. No guest pointer may become an allocator or loader cursor.
+const KDirect 0xffff800000000000
+const KPageMask 0xfffffffffffff000
+space arena 128
+space runContext 80
+space startFrame 176
+string banner "Form Kernel: x86_64"
+string setupError "Form Kernel: invalid boot data"
+string badObject "Form Kernel: executable refused"
+string badStack "Form Kernel: stack unavailable"
+string doneText "Form Kernel: exit "
+string faultText "Form Kernel: trap vector/error/ip/address "
+string timeoutText "Form Kernel: tick limit"
+string callText "sys "
+string hexDigits "0123456789abcdef"
+
+proc kPuts p
+local ch
+again:
+ch = load8 p
+if ch == 0 goto done
+call putByte ch
+p = p + 1
+goto again
+done:
+return 0
+end
+
+proc kHex value
+local digits shift part addrp digit
+call putByte 48
+call putByte 120
+digits = addr hexDigits
+shift = 60
+again:
+part = value >> shift
+part = part & 15
+if part != 0 goto emit
+if shift == 0 goto emit
+shift = shift - 4
+goto again
+emit:
+addrp = digits + part
+digit = load8 addrp
+call putByte digit
+if shift == 0 goto done
+shift = shift - 4
+part = value >> shift
+part = part & 15
+goto emit
+done:
+call putByte 32
+return 0
+end
+
+proc kMemory
+local p limit
+p = addr arena
+limit = load64 p 8
+return limit
+end
+
+proc kAvailable
+local p cursor limit
+p = addr arena
+cursor = load64 p
+limit = load64 p 8
+limit = limit - cursor
+return limit
+end
+
+proc kAlloc bytes
+local p cursor limit room ptr
+if bytes == 0 goto bad
+p = addr arena
+cursor = load64 p
+limit = load64 p 8
+room = limit - cursor
+if bytes > room goto bad
+bytes = bytes + 4095
+bytes = bytes & KPageMask
+if bytes > room goto bad
+ptr = cursor + KDirect
+cursor = cursor + bytes
+store64 p cursor
+call kZero ptr bytes
+return ptr
+bad:
+return 0
+end
+
+# Caller supplies a kernel buffer of at least cap bytes. Check the whole
+# next page fragment before touching it, and stop precisely at the NUL.
+proc userText source dst cap
+local room chunk ok ch used
+used = 0
+page:
+if cap == 0 goto failed
+room = source & 4095
+chunk = 4096 - room
+if chunk <= cap goto check
+chunk = cap
+check:
+ok = call userOk source chunk 0
+if ok == 0 goto failed
+copy:
+ch = load8 source
+store8 dst ch
+used = used + 1
+if ch == 0 goto done
+dst = dst + 1
+source = source + 1
+cap = cap - 1
+chunk = chunk - 1
+if chunk != 0 goto copy
+goto page
+failed:
+return 0
+done:
+return used
+end
+
+# Obtain independent words from the platform. Reject missing CPUID support
+# or failure after ten attempts; never substitute a timestamp or constant.
+machine .text
+machine .globl fk_2_getEntropy
+machine fk_2_getEntropy:
+machine test %rsi,%rsi
+machine jz entropyOK
+machine push %rbx
+machine mov $1,%eax
+machine cpuid
+machine pop %rbx
+machine test $0x40000000,%ecx
+machine jz entropyBad
+machine entropyWord:
+machine mov $10,%ecx
+machine entropyTry:
+machine rdrand %rax
+machine jc entropyHave
+machine loop entropyTry
+machine entropyBad:
+machine xor %eax,%eax
+machine ret
+machine entropyHave:
+machine mov $8,%ecx
+machine entropyByte:
+machine mov %al,(%rdi)
+machine inc %rdi
+machine dec %rsi
+machine jz entropyOK
+machine shr $8,%rax
+machine loop entropyByte
+machine jmp entropyWord
+machine entropyOK:
+machine mov $1,%eax
+machine ret
+
+proc kTicks
+local p ticks
+p = addr arena
+ticks = load64 p 32
+return ticks
+end
+
+proc execPath
+local p path
+p = addr arena
+path = load64 p 40
+return path
+end
+
+proc kExit status
+local msg
+status = status & 255
+msg = addr doneText
+call putByte 10
+call kPuts msg
+call kHex status
+call putByte 10
+call kHalt status
+return 0
+end
+
+# Multiboot fields are physical addresses, never user addresses. QEMU PC
+# supplies contiguous low RAM, one module and a supervisor-linked image
+# below 4 MiB. The build checks the linked image before making it bootable.
+proc kernelStart mbi
+local msg info flags ok mem mods ptr bytes high cursor argvec envvec argc envc path
+local p ctx brkEnd frame ip sp budget log
+msg = addr banner
+call kPuts msg
+call putByte 10
+msg = addr setupError
+if mbi == 0 goto refuse
+if mbi > 0xbfffffe0 goto refuse
+info = mbi + KDirect
+flags = load32 info
+flags = flags & 9
+if flags != 9 goto refuse
+mem = load32 info 8
+mem = mem + 1024
+mem = mem << 10
+if mem <= 0xc0000000 goto memory
+mem = 0xc0000000
+memory:
+mem = mem & KPageMask
+if mem <= 0x400000 goto refuse
+mods = load32 info 20
+if mods != 1 goto refuse
+mods = load32 info 24
+ok = mods + 16
+if ok > mem goto refuse
+mods = mods + KDirect
+ptr = load32 mods
+high = load32 mods 4
+if ptr < 0x100000 goto refuse
+if high <= ptr goto refuse
+if high > mem goto refuse
+cursor = high + 4095
+cursor = cursor & KPageMask
+if cursor >= 0x400000 goto alloc
+cursor = 0x400000
+alloc:
+p = addr arena
+store64 p cursor
+store64 p mem 8
+bytes = high - ptr
+ptr = ptr + KDirect
+ok = call imageInit ptr bytes
+if ok == 0 goto refuse
+argc = load64 ptr 24
+envc = load64 ptr 32
+budget = load64 ptr 40
+log = load64 ptr 48
+store64 p budget 16
+store64 p log 24
+argvec = call imageArgv
+envvec = call imageEnv
+path = load64 argvec
+store64 p path 40
+ok = call fsInit
+if ok == 0 goto refuse
+ok = call fdInit
+if ok == 0 goto refuse
+msg = addr badObject
+ctx = addr runContext
+ok = call loadExec path ctx
+if ok == 0 goto refuse
+brkEnd = load64 ctx 40
+ok = call memInit brkEnd
+if ok == 0 goto refuse
+msg = addr badStack
+ok = call buildStack ctx argvec argc envvec envc
+if ok == 0 goto refuse
+frame = addr startFrame
+ip = load64 ctx
+sp = load64 ctx 48
+store64 frame ip 136
+store64 frame 0x23 144
+store64 frame 0x202 152
+store64 frame sp 160
+store64 frame 0x1b 168
+call kEnter frame
+refuse:
+call kPuts msg
+call putByte 10
+call kHalt 126
+return 0
+end
+
+proc kernelTrap frame
+local vector error ip fault ticks max p log msg arg result cs
+vector = load64 frame 120
+cs = load64 frame 144
+if cs != 0x23 goto failed
+p = addr arena
+if vector == 32 goto tick
+if vector != 256 goto failed
+log = load64 p 24
+if log == 0 goto syscall
+msg = addr callText
+call kPuts msg
+arg = load64 frame 112
+call kHex arg
+arg = load64 frame 72
+call kHex arg
+arg = load64 frame 80
+call kHex arg
+arg = load64 frame 88
+call kHex arg
+syscall:
+result = call linuxCall frame
+store64 frame result 112
+if log == 0 goto complete
+call putByte 61
+call kHex result
+call putByte 10
+complete:
+return 0
+tick:
+ticks = load64 p 32
+max = load64 p 16
+ticks = ticks + 1
+store64 p ticks 32
+if ticks < max goto complete
+msg = addr timeoutText
+call kPuts msg
+call putByte 10
+call kHalt 124
+return 0
+failed:
+msg = addr faultText
+call kPuts msg
+call kHex vector
+error = load64 frame 128
+call kHex error
+ip = load64 frame 136
+call kHex ip
+fault = call readFault
+call kHex fault
+call putByte 10
+call kHalt 125
+return 0
+end
