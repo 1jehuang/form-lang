@@ -787,6 +787,34 @@ from publication are 832–416,000,667 steps to another guard or
 instructions, not elapsed time or a continuous session trace. The selector
 and guard overlap existing control charges; do not add them twice.
 
+### Sending NEXT after the last acknowledgment
+
+[Dispatch.notified](../FormLang/Architecture/ServiceResidentNotify.lean)
+uses the same schedule for the reply, ACK and any NEXT. The
+[indexed row](../FormLang/Architecture/ServiceResidentNotifySeries.lean)
+keeps the original probe, receipt and successor. With work pending, the
+[extended clock](../FormLang/Architecture/ServiceResidentNotifyClock.lean)
+still ends at the next guard. When the selector finds no work, this clock
+continues from its returned CPU without another tick or a fresh tape.
+
+On the [approved path](../FormLang/Architecture/ServiceResidentNotifyScheduled.lean)
+the writer loads the four linked marker bytes and the live eight-byte
+sequence, then reaches the mask reader at `0x11e428`. It preserves the
+receive cursor. A failed write keeps the emitted prefix, jumps directly
+to the nine-step epilogue and takes the 20,523-step
+[refusal wipe](../FormLang/Architecture/ServiceResidentNotifyErase.lean).
+[Every prefix](../FormLang/Architecture/ServiceResidentNotifyAll.lean)
+resumes with its exact remaining budget. Replay requires agreement only
+on consumed samples. During the wipe the CPU view is the frozen input;
+the ordered store history describes the changing RAM.
+
+[From publication](../FormLang/Architecture/ServiceResidentNotifyBounds.lean),
+a drained success takes 1,232–512,000,747 projected instructions.
+The [longest refusal](../FormLang/Architecture/ServiceResidentNotifyMaximum.lean)
+takes 512,021,272, including cleanup: the last NEXT byte times out after
+11 were emitted. These local extrema preserve earlier tape history. They
+are not hardware timings or a proof of one continuous run across batches.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
