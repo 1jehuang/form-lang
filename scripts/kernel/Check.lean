@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentResumeClock
 import FormLang.Architecture.ServiceResidentRepeatClock
 import FormLang.Architecture.ServiceResidentRefillClock
 import FormLang.Architecture.ServiceResidentNotifyClock
@@ -1310,6 +1311,54 @@ private def checkRepeat (y v : Enroll.S) : IO Unit := do
 
 #print axioms checkRepeat
 
+private def checkResume (v : Enroll.S)
+    (drive : Nat → Resume.Phase → Option Resume.Phase) : IO Unit := do
+  let same := fun (c : Repeat.Channels) => c.reads == v.reads && c.rx == v.rx && c.sent == v.sent
+  let put := ServiceResidentPacked.store
+  let corrupt := fun (s : Gate.S) => {s with cpu := put s.cpu s.pc 0xff}
+  let p := ServiceResidentPacked.base 15
+  let serial := v.base.m.mem 0x11b400
+  let some (.answer c a) := drive (280+15+2) (Resume.latch (Repeat.enter v))
+    | throw (IO.userError "resume short")
+  require "resume reject" (same c && a.pc == 0x11e80a && a.cpu.r 5 == 15 &&
+    a.cpu.r 6 == 0 && a.cpu.r 8 == 0 && a.cpu.m.mem 0x11b400 == serial &&
+    (drive 1 (.answer c (corrupt a))).isNone)
+  let some (.answer d b) := drive 680 (.answer c a) | throw (IO.userError "resume scrub")
+  require "resume before publish" (same d && b.cpu.m.mem 0x11b400 == serial &&
+    (drive 1 (.answer d (corrupt b))).isNone)
+  let some (.answer e z) := drive 1 (.answer d b) | throw (IO.userError "resume publish")
+  let byte := Prime.image z.cpu.m.mem
+  require "resume published" (same e && z.pc == 0x11e848 && z.cpu.m.mem 0x11b400 == serial+1 &&
+    (drive 1 (.answer e z)).isNone && z.cpu.m.mem 0x600400 == 1 && z.cpu.m.mem 0x6005e0 == 0 &&
+    [p-1,p+271,0x11c100,0x11c101,0x11c102].all fun i => byte i == Prime.image v.base.m.mem i)
+  for i in [:271] do
+    require "resume owner clear" (byte (p+i) == 0)
+  -- Synthetic ticket, three-byte body and credit before the same scan. Stop at guest entry.
+  let frame : List UInt8 := [15,0,7,0,0,0,0,0,0,0,0,0xe5,3,0,0xff,0x82,5]
+  let mut x := (v.base.setM 0x11b8f0 7).setM 0x11b8f8 17
+  for i in [:frame.length] do
+    x := put x (p+1+i) frame[i]!
+  let enter := fun base => Resume.latch (Repeat.enter {v with base})
+  let some (.answer h cancel) := drive (280+27+80) (enter (put x (p+11) 1))
+    | throw (IO.userError "resume cancel")
+  require "resume cancelled" (same h && cancel.pc == 0x11e80a && cancel.cpu.r 6 == 1 &&
+    cancel.cpu.m.mem 0x11b8f0 == 8 && cancel.cpu.m.mem 0x11b8f8 == 17)
+  let some (.stage f call) := drive (280+27+83+27) (enter x)
+    | throw (IO.userError "resume paid")
+  require "resume CALL" (same f && call.pc == 0x11e70e && (drive 1 (.stage f (corrupt call))).isNone)
+  let some (.stage g t) := drive 1 (.stage f call) | throw (IO.userError "resume guest")
+  let y := t.cpu
+  require "resume guest entry" (same g && t.pc == 0x10040f && (drive 1 (.stage g t)).isNone &&
+    y.r 4 == 0x11af88 && y.m.mem 0x11af88 == 0x11e713 && y.r 7 == 0xe5 &&
+    y.r 6 == 0x11b900/8 && y.r 1 == 3 && y.r 2 == 3 && y.m.mem 0x11afa8 == 0x11b900/8 &&
+    y.m.mem 0x11afb0 == x.m.mem 0x11afb0 % 2^56 && y.m.mem 0x11afb8 == 0 &&
+    y.m.mem 0x11b8f0 == 8 && y.m.mem 0x11b8f8 == 14 && y.m.mem 0x11b400 == serial &&
+    y.m.mem 0x11c100 == x.m.mem 0x11c100)
+  for i in [:3] do
+    require "resume staged payload" (y.m.mem (0x11b900+8*i) == payload i)
+
+#print axioms checkResume
+
 -- Synthetic linked frame only. Row 15 still has the dirty fixture sentinel.
 open ServicePilotWirePoll (Status) in
 private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (prior : List UInt8) : IO Unit := do
@@ -1355,6 +1404,7 @@ private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (pr
       u.di == 16 && u.si == 64 && u.base.r 14 == 0 && u.bp == 0x8001 &&
       byte u last == 1 && byte u (last+1) == 1 && byte u (last+2) == 0 &&
       byte u (last+3) == 0x73 && u.base.m.mem flag == 1 && (run 1 (.read (.active u))).isNone)
+    checkResume u (Resume.drive v false st d (fun _ => none))
     checkRepeat y u
     checkJoined call u (Repeat.drive v false st d (fun _ => none))
   -- Error polling the high length byte of row 15, after publishing row 0.
