@@ -160,9 +160,10 @@ theorem earlySiblingExact (rounds : ReadRounds (observations e.env) e.path r fil
 theorem earlyModuleExact (loaded : load (observations e.env) e.path = some files)
     (res : Resolved true files imp root) (bad : ModuleGuest.Rejected imp root code count) :
     ∃ z u pre mid, Early seed e world s z (pre ++ mid) ∧
-      Resolve.Acquired seed e world r files s u pre imp root ∧ Resolve.ModuleFailure seed code count u z mid := by
+      Resolve.Acquired seed e world r files s u pre imp root ∧
+      Resolve.ModuleFailureExact seed imp root code count u z mid := by
   obtain ⟨u,pre,h⟩ := Resolve.acquire ok page wr mount initial loaded res
-  obtain ⟨z,mid,c⟩ := Resolve.module_failure ok h.ready res bad
+  obtain ⟨z,mid,c⟩ := Resolve.module_failure_exact ok h.ready res bad
   have := c.bound
   have silent : Schedule seed e world [] mid := by
     simpa using (Schedule.prepend (e := e) (world := world) c.localCalls .nil)
