@@ -1,0 +1,60 @@
+import Permissions
+import Logic
+
+policy FillRead where 1; 2; 3; 4; 5
+policy FillWrite where 2; 3
+policy FillExec where 4; 5
+policy FaultCode where 4; 6; 20
+
+theorem FillReadAllowed (n : PageAllowed_Key) (h : FillRead n) : PageAllowed n :=
+  h PageAllowed PageAllowed_1 PageAllowed_2 PageAllowed_3 PageAllowed_4 PageAllowed_5
+theorem FillWriteReadable (n : PageAllowed_Key) (h : FillWrite n) : FillRead n := h FillRead FillRead_2 FillRead_3
+theorem FillExecReadable (n : PageAllowed_Key) (h : FillExec n) : FillRead n := h FillRead FillRead_4 FillRead_5
+theorem FillWriteAllowed (n : PageAllowed_Key) (h : FillWrite n) : PageAllowed n := FillReadAllowed n (FillWriteReadable n h)
+theorem FillExecAllowed (n : PageAllowed_Key) (h : FillExec n) : PageAllowed n := FillReadAllowed n (FillExecReadable n h)
+theorem FillReadSafe (n : PageAllowed_Key) (h : FillRead n) : PermNoWX n := PermSafe n (FillReadAllowed n h)
+theorem FillWriteSafe (n : PageAllowed_Key) (h : FillWrite n) : PermNoWX n := PermSafe n (FillWriteAllowed n h)
+theorem FillExecSafe (n : PageAllowed_Key) (h : FillExec n) : PermNoWX n := PermSafe n (FillExecAllowed n h)
+theorem FillWriteBit (n : PageAllowed_Key) (h : FillWrite n) : PermWrite n := h PermWrite PermSet PermSet
+theorem FillExecBit (n : PageAllowed_Key) (h : FillExec n) : PermExec n := h PermExec PermSet PermSet
+theorem FaultCodeCases (n : FaultCode_Key) (h : FaultCode n) (P : FaultCode_Key -> Prop) : P 4 -> P 6 -> P 20 -> P n := h P
+
+# Follow either fork branch. Indices: permission, owned, unwritten since
+# fill, one arbitrary cell. Unbacked storage can hold arbitrary stale data.
+# Fresh fill sets every observed cell to zero before ownership. Fork assumes
+# isolated copies, protection preserves contents, revoke leaves no access.
+def SlotFlag : Type := Prop
+def SlotNil : PageAllowed_Key := 0
+inductive SlotLife : PageAllowed_Key -> SlotFlag -> SlotFlag -> PageAllowed_Key -> Prop where
+  | reserve (n v : PageAllowed_Key) (ok : PageAllowed n) : SlotLife n False True v
+  | fill (n v : PageAllowed_Key) (readable : FillRead n) (p : SlotLife n False True v) : SlotLife n True True SlotNil
+  | write (n v x : PageAllowed_Key) (c : SlotFlag) (w : FillWrite n) (p : SlotLife n True c v) : SlotLife n True False x
+  | fork (n v : PageAllowed_Key) (o c : SlotFlag) (p : SlotLife n o c v) : SlotLife n o c v
+  | protect (n v m : PageAllowed_Key) (o c : SlotFlag) (ok : PageAllowed m) (p : SlotLife n o c v) : SlotLife m o c v
+  | discard (n v : PageAllowed_Key) (o c : SlotFlag) (p : SlotLife n o c v) : SlotLife n False True v
+  | replace (n v m x : PageAllowed_Key) (o c : SlotFlag) (ok : PageAllowed m) (p : SlotLife n o c v) : SlotLife m False True x
+  | revoke (n v : PageAllowed_Key) (o c : SlotFlag) (p : SlotLife n o c v) : SlotLife SlotNil False True v
+
+def CellZero (v : PageAllowed_Key) : Prop := forall (P : PageAllowed_Key -> Prop), P 0 -> P v
+structure SlotGood (n : PageAllowed_Key) (o : SlotFlag) (c : SlotFlag) (v : PageAllowed_Key) : Prop where
+  allowed : PageAllowed n; fresh : o -> c -> CellZero v
+
+theorem SlotEmpty (n v : PageAllowed_Key) (ok : PageAllowed n) : SlotGood n False True v :=
+  SlotGood_mk n False True v ok (fun (bad : False) => bad (True -> CellZero v))
+theorem SlotInvariant (k : PageAllowed_Key) (a b : SlotFlag) (y : PageAllowed_Key) (h : SlotLife k a b y) : SlotGood k a b y :=
+  h SlotGood SlotEmpty
+    (fun (n v : PageAllowed_Key) (r : FillRead n) (ih : SlotGood n False True v) =>
+      SlotGood_mk n True True 0 (FillReadAllowed n r) (fun (o c : True) (P : PageAllowed_Key -> Prop) (z : P 0) => z))
+    (fun (n v x : PageAllowed_Key) (c : SlotFlag) (w : FillWrite n) (ih : SlotGood n True c v) =>
+      SlotGood_mk n True False x (FillWriteAllowed n w) (fun (o : True) (bad : False) => bad (CellZero x)))
+    (fun (n v : PageAllowed_Key) (o c : SlotFlag) (ih : SlotGood n o c v) => ih)
+    (fun (n v m : PageAllowed_Key) (o c : SlotFlag) (ok : PageAllowed m) (ih : SlotGood n o c v) =>
+      SlotGood_mk m o c v ok (SlotGood_fresh n o c v ih))
+    (fun (n v : PageAllowed_Key) (o c : SlotFlag) (ih : SlotGood n o c v) => SlotEmpty n v (SlotGood_allowed n o c v ih))
+    (fun (n v m x : PageAllowed_Key) (o c : SlotFlag) (ok : PageAllowed m) (ih : SlotGood n o c v) => SlotEmpty m x ok)
+    (fun (n v : PageAllowed_Key) (o c : SlotFlag) (ih : SlotGood n o c v) => SlotEmpty 0 v PageAllowed_0)
+
+theorem SlotUnwrittenZero (n v : PageAllowed_Key) (h : SlotLife n True True v) : CellZero v :=
+  SlotGood_fresh n True True v (SlotInvariant n True True v h) True_intro True_intro
+theorem SlotSafe (n : PageAllowed_Key) (o c : SlotFlag) (v : PageAllowed_Key) (h : SlotLife n o c v) : PermNoWX n :=
+  PermSafe n (SlotGood_allowed n o c v (SlotInvariant n o c v h))
