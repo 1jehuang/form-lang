@@ -1,0 +1,154 @@
+import Frame
+
+system
+# Unreaped leaders still have an identity. Ignore stale ids in free slots.
+proc identityExists tid
+local i t v
+if tid == 0 goto yes
+i = 0
+scan:
+t = call taskAt i
+v = load64 t
+if v == 0 goto next
+v = load64 t 8
+if v == tid goto yes
+next:
+i = i + 1
+if i < 64 goto scan
+return 0
+yes:
+return 1
+end
+
+proc identityCall frame
+local n a b c id ok err p t len byte
+n = load64 frame Frame_rax
+a = load64 frame Frame_rdi
+b = load64 frame Frame_rsi
+id = a & 0xffffffff
+if n == 111 goto group
+if n == 115 goto groups
+if n == 118 goto ids
+if n == 120 goto ids
+if n == 121 goto lookup
+if n == 124 goto lookup
+if n == 140 goto priority
+if n == 143 goto param
+if n == 145 goto sched
+if n == 146 goto bounds
+if n == 147 goto bounds
+if n == 148 goto sched
+if n == 157 goto control
+err = 0 -% 38
+return err
+
+groups:
+# Primary gid only, no supplementary memberships.
+if id > 0x7fffffff goto invalid
+return 0
+ids:
+c = load64 frame Frame_rdx
+ok = call userOk a 4 1
+if ok == 0 goto fault
+store32 a 1000
+ok = call userOk b 4 1
+if ok == 0 goto fault
+store32 b 1000
+ok = call userOk c 4 1
+if ok == 0 goto fault
+store32 c 1000
+return 0
+
+priority:
+b = b & 0xffffffff
+if id > 2 goto invalid
+if b == 0 goto nice
+if id == 0 goto process
+if id == 1 goto pg
+if b != 1000 goto missing
+goto nice
+pg:
+if b != 1 goto missing
+goto nice
+process:
+ok = call identityExists b
+if ok == 0 goto missing
+nice:
+# Raw syscall encodes 20 minus nice, all tasks have equal weight.
+return 20
+
+bounds:
+# Linux ABI ranges only. This does not enable policy changes.
+if id == 1 goto realtime
+if id == 2 goto realtime
+if id == 4 goto invalid
+if id > 6 goto invalid
+return 0
+realtime:
+if n == 146 goto maximum
+return 1
+maximum:
+return 99
+param:
+if b == 0 goto invalid
+sched:
+if id > 0x7fffffff goto invalid
+lookup:
+ok = call identityExists id
+if ok == 0 goto missing
+if n == 143 goto writeParam
+if n == 145 goto other
+if n == 148 goto interval
+group:
+return 1
+writeParam:
+ok = call userOk b 4 1
+if ok == 0 goto fault
+store32 b 0
+other:
+return 0
+interval:
+# Supervisor switches on each 100 Hz PIT tick. Nominal quantum only.
+ok = call userOk b 16 1
+if ok == 0 goto fault
+store64 b 0
+store64 b 10000000 8
+return 0
+
+control:
+t = call taskSelf
+t = t + 104
+if id == 15 goto setName
+if id != 16 goto invalid
+ok = call userOk b 16 1
+if ok == 0 goto fault
+call kCopy b t 16
+return 0
+setName:
+# Validate through NUL or truncation before modifying the task.
+len = 0
+scan:
+p = b + len
+if p < b goto fault
+ok = call userOk p 1 0
+if ok == 0 goto fault
+byte = load8 p
+if byte == 0 goto commit
+len = len + 1
+if len < 15 goto scan
+commit:
+call kZero t 16
+if len == 0 goto done
+call kCopy t b len
+done:
+return 0
+missing:
+err = 0 -% 3
+return err
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
+end
