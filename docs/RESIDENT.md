@@ -997,6 +997,42 @@ and checks publication, clearing, matching and mismatched ACKs, a changed
 instruction and the final selector miss. These are checks of the fixed
 64-bit projection, not a hardware deadline or a C reachability result.
 
+### Reusing the same resident across batches
+
+[Roundtrip.atIndex](../FormLang/Architecture/ServiceResidentRoundtrip.lean)
+starts at a drained occurrence of the dispatch above. If its exchange
+fails, the machine takes the scrubbed error exit. Otherwise the returned
+selector CPU enters NEXT. The continuation may use arbitrary inputs at the
+absolute offsets of that publication. Once chosen, the status, data and
+interrupt streams are shared across [every turn](../FormLang/Architecture/ServiceResidentRoundtripTurn.lean).
+A turn sends NEXT, reads the new mask, and either stops, waits, or reads
+packets and runs the next batch. Only another successful drain can start
+another turn. No header, account, counter or CPU is reinstalled.
+
+[One history](../FormLang/Architecture/ServiceResidentRoundtripHistory.lean)
+covers all published rows, including a final failed exchange. Reconstructing
+a bank at a batch boundary requires equality only on the 16 addressable slots.
+[Fuel and epochs](../FormLang/Architecture/ServiceResidentRoundtripAccount.lean)
+are checked against actual RAM at the two live endpoints. On every publication
+prefix, [owner isolation](../FormLang/Architecture/ServiceResidentRoundtripIsolate.lean)
+compares responses and balances for equal initial credit and equal frames
+of that owner. It does not hide traffic, authenticate the caller, or protect
+against rollback of this volatile state. On success the [output](../FormLang/Architecture/ServiceResidentRoundtripTraffic.lean)
+ends in DONE with the cumulative serial, not the initial batch length.
+
+The [finite horizon](../FormLang/Architecture/ServiceResidentRoundtripHorizon.lean)
+follows from strict serial growth. From count `n`, at most `2^64 - n` turns
+are possible including a final attempt. This is not a time bound: permanent
+silence and a [missing wake](../FormLang/Architecture/ServiceResidentRoundtripIdle.lean)
+are distinct non-exit cases. Each turn charges at most 41,312,552,167
+projected units **outside** the variable mask and DONE clock. The
+[cut theorem](../FormLang/Architecture/ServiceResidentRoundtripCut.lean)
+locates each billed offset; guest units remain reference charges. The
+linked regression continues the two-owner trace through NEXT, then checks
+both STOP through RET and another packet CALL from the same reader, along
+with a changed-opcode control. These are fixed 64-bit projection results,
+not hardware timing, real-device erasure or C reachability guarantees.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
