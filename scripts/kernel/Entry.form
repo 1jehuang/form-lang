@@ -302,16 +302,38 @@ machine out %al,$32
 machine cmpq $8,144(%rsp)
 machine jne bootDispatch
 machine incq arena+32(%rip)
-machine jmp bootPop
+machine jmp bootIret
+# Machine statements are raw GAS. Mirror Frame.form offsets here.
+machine .set Frame_vector,120
+machine .set Frame_ip,136
+machine .set Frame_sp,160
+machine .set Frame_flags,152
+machine .set Frame_rax,112
+machine .set Frame_rcx,96
+machine .set Frame_r11,32
 machine bootDispatch:
+# Saved user GPRs are already on the stack. Keep entry provenance in
+# SysV callee-saved registers across dispatch, including scheduling.
+machine mov Frame_vector(%rsp),%r12
+machine cmpq $15,Frame_rax(%rsp)
+machine jne bootSnapshot
+# rt_sigreturn can supply even a matching RCX and R11.
+machine xor %r12d,%r12d
+machine bootSnapshot:
+machine mov Frame_ip(%rsp),%r13
+machine mov Frame_sp(%rsp),%r14
+machine mov Frame_flags(%rsp),%r15
 machine mov %rsp,%rdi
 machine call kernelTrap
 machine cmpq $35,144(%rsp)
 machine jne bootFatal
 machine mov %rsp,%rdi
+machine jmp bootValidate
 # Trusted writable kernel frame only. Force CPL3 and IF, reject noncanonical returns.
 machine .globl fk_1_kEnter
 machine fk_1_kEnter:
+machine xor %r12d,%r12d
+machine bootValidate:
 machine mov %rdi,%rsp
 machine mov 136(%rsp),%rax
 machine or 160(%rsp),%rax
@@ -319,8 +341,35 @@ machine shr $47,%rax
 machine jnz bootFatal
 machine movq $35,144(%rsp)
 machine movq $27,168(%rsp)
+machine mov Frame_flags(%rsp),%rdx
 machine andq $0x250dd5,152(%rsp)
 machine orq $0x202,152(%rsp)
+# STAR high dword 0x130008 gives SYSRETQ CS 0x23 and SS 0x1b,
+# exactly the forced selectors above. Require unchanged control state.
+machine cmp $256,%r12
+machine jne bootIret
+machine cmpq $256,Frame_vector(%rsp)
+machine jne bootIret
+machine cmp Frame_ip(%rsp),%r13
+machine jne bootIret
+machine cmp Frame_rcx(%rsp),%r13
+machine jne bootIret
+machine cmp Frame_sp(%rsp),%r14
+machine jne bootIret
+machine cmp %rdx,%r15
+machine jne bootIret
+machine cmp Frame_flags(%rsp),%r15
+machine jne bootIret
+machine cmp Frame_r11(%rsp),%r15
+machine jne bootIret
+# Only arithmetic flags, fixed bit 1 and IF. Exclude TF, RF, DF, AC, ID.
+machine test $~0xad7,%r15
+machine jnz bootIret
+# POP of a GPR preserves carry. No scratch GPR needed after restoration.
+machine stc
+machine jmp bootPop
+machine bootIret:
+machine clc
 machine bootPop:
 machine pop %r15
 machine pop %r14
@@ -337,6 +386,13 @@ machine pop %rdx
 machine pop %rcx
 machine pop %rbx
 machine pop %rax
+machine jnc bootSlowReturn
+# Single CPU only, IF=0 through SYSRETQ. Require no NMI or other
+# asynchronous exception in either stack switch window (no IST).
+# RSP now points at vector on the kernel stack. Never touch user memory.
+machine mov Frame_sp-Frame_vector(%rsp),%rsp
+machine sysretq
+machine bootSlowReturn:
 machine add $16,%rsp
 machine iretq
 # SysV leaf helpers. Trusted ranges, DF clear, nonoverlapping copy.
