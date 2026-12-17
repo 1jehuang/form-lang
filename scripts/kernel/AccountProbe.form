@@ -1,0 +1,184 @@
+system
+# Static single-threaded x86-64 guest. Each fork gets private snapshots.
+space usage 144
+space stamp 16
+space ticks 32
+space status 4
+string passed "FORM ACCOUNT PASS"
+const children 0xffffffffffffffff
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine jmp finish
+machine fk_0_fail:
+machine mov $1, %edi
+machine finish:
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+# Convert normalized timespec or timeval to the requested subsecond unit.
+proc value p scale
+local sec part
+sec = load64 p
+part = load64 p 8
+if part < scale goto valid
+call fail
+valid:
+sec = sec * scale
+sec = sec + part
+return sec
+end
+
+proc cpu id
+local p r
+p = addr stamp
+store64 p 1000000000 8
+r = call raw 228 id p 0 0
+if r == 0 goto ok
+call fail
+ok:
+r = call value p 1000000000
+return r
+end
+
+proc user who
+local p r
+p = addr usage
+store64 p 1000000 8
+r = call raw 98 who p 0 0
+if r == 0 goto ok
+call fail
+ok:
+r = call value p 1000000
+return r
+end
+
+proc userTicks offset
+local p r
+p = addr ticks
+r = call raw 100 p 0 0 0
+if r < 0xfffffffffffff001 goto ok
+call fail
+ok:
+p = p + offset
+r = load64 p
+return r
+end
+
+# Require both 30 ms of thread CPU and 30 ms of user work. Poll only
+# between batches, with a hard limit even if the clocks are frozen.
+proc work
+local process thread self task start n i x now
+process = call cpu 2
+thread = call cpu 3
+self = call user 0
+task = call user 1
+start = call userTicks 0
+thread = thread + 30000000
+self = self + 30000
+task = task + 30000
+n = 8192
+x = 1
+batch:
+i = 16384
+spin:
+x = x * 1664525
+x = x + 1013904223
+i = i - 1
+if i != 0 goto spin
+now = call cpu 3
+if now < thread goto retry
+now = call user 0
+if now < self goto retry
+now = call user 1
+if now < task goto retry
+now = call cpu 2
+if now <= process goto bad
+now = call userTicks 0
+if now <= start goto bad
+return 0
+retry:
+n = n - 1
+if n != 0 goto batch
+bad:
+return 1
+end
+
+# Both workers burn CPU. The middle process reaps the leaf before exit,
+# so the outer wait and cumulative child usage must cover both burns.
+proc family depth
+local before start pid r s p minimum waited total next
+afterFork:
+if depth == 2 goto spawn
+r = call work
+if r != 0 goto bad
+if depth == 0 goto done
+spawn:
+before = call user children
+start = call userTicks 16
+pid = call raw 57 0 0 0 0
+if pid >= 0xfffffffffffff001 goto bad
+if pid != 0 goto reap
+depth = depth - 1
+goto afterFork
+reap:
+s = addr status
+store32 s 255
+p = addr usage
+store64 p 1000000 8
+r = call raw 61 pid s 0 p
+if r != pid goto bad
+r = load32 s
+if r != 0 goto bad
+waited = call value p 1000000
+minimum = depth * 30000
+if waited < minimum goto bad
+total = call user children
+total = total - before
+if total < minimum goto bad
+next = call userTicks 16
+if next <= start goto bad
+if depth == 2 goto parent
+done:
+return 0
+parent:
+return 2
+bad:
+return 1
+end
+
+proc probe
+local r p
+p = addr usage
+r = call raw 98 2 p 0 0
+if r != 0xffffffffffffffea goto bad
+r = call raw 98 0 0 0 0
+if r != 0xfffffffffffffff2 goto bad
+r = call family 2
+if r != 2 goto child
+p = addr passed
+r = call raw 1 1 p 17 0
+if r != 17 goto bad
+p = addr status
+store8 p 10
+r = call raw 1 1 p 1 0
+if r != 1 goto bad
+return 0
+child:
+return r
+bad:
+return 1
+end
