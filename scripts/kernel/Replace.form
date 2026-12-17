@@ -1,0 +1,81 @@
+system
+
+# Single CPU, interrupts disabled. Only scratch and the candidate address
+# space may change until both the ELF and the stack are ready.
+space replaceCtx 80
+
+proc replaceCall frame
+local self leader ok path argv env argc envc info node mode bits ctx old candidate shared heap state err
+self = call taskSelf
+leader = load64 self 16
+ok = call taskSolo leader
+if ok != 1 goto busy
+path = load64 frame 72
+argv = load64 frame 80
+env = load64 frame 88
+err = call execArgs path argv env
+if err != 0 goto failed
+info = addr argInfo
+path = load64 info
+node = call fsNode path
+if node == 0 goto missing
+mode = load64 node 32
+bits = mode & 0xf000
+if bits != 0x8000 goto denied
+bits = mode & 0x49
+if bits == 0 goto denied
+# Vnode names are permanent kernel strings, even after rename or unlink.
+path = load64 node
+if path == 0 goto missing
+argv = load64 info 8
+argc = load64 info 16
+env = load64 info 24
+envc = load64 info 32
+ctx = addr replaceCtx
+call kZero ctx 80
+old = call kRoot
+candidate = call spaceNew
+if candidate == 0 goto exhausted
+call kSwitch candidate
+err = 0 -% 8
+ok = call loadExec path ctx
+if ok != 1 goto rollback
+err = 0 -% 12
+ok = call buildStack ctx argv argc env envc
+if ok != 1 goto rollback
+
+# Infallible commit. A suspended parent needs the old memory metadata
+# and keeps ownership of the shared address space.
+shared = call taskReleaseVfork leader
+store64 leader candidate 24
+if shared != 0 goto install
+call spaceDrop old
+install:
+heap = load64 ctx 40
+call memInit heap
+state = addr arena
+store64 state path 40
+call sigExec
+call taskClear
+call fdSweep 1
+call taskFrame frame ctx
+return 0
+
+rollback:
+call kSwitch old
+call spaceDrop candidate
+failed:
+return err
+busy:
+err = 0 -% 16
+return err
+missing:
+err = 0 -% 2
+return err
+denied:
+err = 0 -% 13
+return err
+exhausted:
+err = 0 -% 12
+return err
+end
