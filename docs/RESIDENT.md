@@ -374,6 +374,35 @@ takes 512,021,272, including cleanup: the last NEXT byte times out after
 11 were emitted. These local extrema preserve earlier tape history. They
 are not hardware timings or a proof of one continuous run across batches.
 
+### Reading the next mask and closing a session
+
+[Dispatch.renewed](../FormLang/Architecture/ServiceResidentRenew.lean)
+indexes the replies and their returned CPUs on one approved schedule.
+After a complete NEXT, the projection reads the next mask from the same
+input cursor. A permitted nonzero mask reaches the
+[search loop](../FormLang/Architecture/ServiceResidentRenewSearch.lean)
+with the live account bank, scheduler cursor and clean staging area.
+Authorization here is relative to the live allowed mask. This result
+stops at search, before intake of the next batch.
+
+On the [last indexed reply](../FormLang/Architecture/ServiceResidentRenewSession.lean),
+the approved suffix contains STOP and a 12-byte DONE with the total
+number of entries, even when owners repeat. The projected terminal state
+exists **if and only if** the idle reader gets a wake for each quiet
+low-byte poll. At that state the input, output and final status cursor
+match the original schedule, and the successful wipe has reached OUT.
+From this publication through OUT, [the minimum](../FormLang/Architecture/ServiceResidentRenewCharge.lean)
+is 21,973 instructions, exactly when there are 78 status reads. With `p`
+reads, successful shutdown costs at most `8p + 21383` instructions.
+A projected wake does not bound physical interrupt latency.
+
+[Every defined prefix](../FormLang/Architecture/ServiceResidentRenewPrefix.lean)
+on arbitrary tapes has a replayable view, including a missing wake or
+indefinite silence. Neither case implies cleanup. A terminal refusal or
+success has [erased RAM and registers](../FormLang/Architecture/ServiceResidentRenewErase.lean)
+within the cleanup scope below. These are results from each publication,
+not a continuous execution from boot across multiple batches.
+
 ## Cleanup and isolation
 
 [Linked cleanup](../FormLang/Architecture/ServiceResidentScrub.lean) uses
