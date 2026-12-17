@@ -7,7 +7,12 @@ registers p end start ch next depth line out key tag phase parens block n src go
 # Borrow the driver's not-yet-written snapshot area. Module flag,
 # declaration flag, domain, left, right, first rewrite, current endpoint.
 [400005] = 0
-# 64 (kind, source, length) frames after the equality table.
+# Scope frames save the variable token limit. 401816..401829 are
+# controls, 402000..402767 holds 256 local (key, prefix, used) triples.
+# 403000..427575 holds 4096 active (start,p,src,n,key,tag) tokens.
+[401816] = 403000
+[401817] = 403000
+[401818] = 0
 [401556] = 401560
 [401557] = 0
 [401558] = 0
@@ -84,6 +89,7 @@ if ch == 41 goto close
 if ch == 44 goto raw
 if ch == 59 goto raw
 if ch == 58 goto colon
+if ch == 60 goto backwards
 if ch == 45 goto arrow
 if ch == 91 goto bracket
 if ch == 93 goto bracket
@@ -270,7 +276,7 @@ if key == 234631918 goto halt
 # export
 if key == 3502782544244 goto halt
 # variable
-if key == 66858650416232037 goto halt
+if key == 66858650416232037 goto variables_open
 # variables
 if key == 8557907253277700851 goto halt
 # universe
@@ -411,6 +417,12 @@ if phase != 2 goto halt
 if parens != 0 goto halt
 tag = 1
 goto raw
+backwards:
+if next != 45 goto halt
+p = p + 1
+reverse_token:
+tag = 11
+goto raw
 arrow:
 if next != 62 goto halt
 p = p + 1
@@ -431,6 +443,7 @@ src = 14800
 n = 6
 goto ordinary
 right:
+if [p - 1] == 144 goto reverse_token
 if [p - 1] != 146 goto halt
 src = 14809
 n = 2
@@ -463,6 +476,9 @@ goto directive
 section_open:
 tag = 2
 goto directive
+variables_open:
+tag = 4
+goto directive
 scope_end:
 tag = 3
 directive:
@@ -478,6 +494,7 @@ visible:
 [401559] = 0
 boundary:
 if parens != 0 goto halt
+if phase == 14 goto check_variables
 if phase == 0 goto first
 if phase == 12 goto complete_line
 if phase != 6 goto halt
@@ -493,7 +510,12 @@ emit_line:
 [out] = 10
 out = out + 1
 if start == end goto publish
+goto first
+check_variables:
+if [401816] == [401819] goto halt
+if [401820] != 41 goto halt
 first:
+if [401559] == 4 goto collect
 if [401559] == 0 goto begin_decl
 phase = 0
 scope_space:
@@ -538,18 +560,22 @@ scope_done:
 n = p - start
 i = [401556]
 if [401559] == 3 goto pop_scope
-if i >= 401752 goto halt
+if i >= 401816 goto halt
 if [401559] == 2 goto push_scope
 if n == 0 goto halt
 push_scope:
 [i] = [401559]
 [i + 1] = start
 [i + 2] = n
-[401556] = i + 3
+[i + 3] = [401816]
+[401556] = i + 4
 goto scope_tail
 pop_scope:
 if i == 401560 goto halt
-i = i - 3
+i = i - 4
+if [401817] < [401816] goto halt
+[401816] = [i + 3]
+[401817] = [401816]
 [401556] = i
 if [i] != 1 goto match_scope
 if out == 6000000 goto match_scope
@@ -576,7 +602,14 @@ goto scan
 tail_more:
 p = p + 1
 goto scope_tail
+collect:
+phase = 14
+[401819] = [401816]
+goto scan
 begin_decl:
+[401821] = 0
+[401829] = 0
+[401822] = 402000
 [400013] = 0
 last = 400020
 [400006] = 0
@@ -592,6 +625,135 @@ ordinary:
 if [401558] != 0 goto halt
 if phase == 0 goto halt
 if start == line goto halt
+if phase == 14 goto remember
+if [401816] == 403000 goto signature
+if phase >= 3 goto context_body
+# Context signatures allow only first-order groups and binder-free
+# domains/results. Hence occurrences cannot be hidden by local binders.
+# All prefix names must be used. Counting dependencies in later prefix
+# groups is sound by backwards induction (no forward/self references).
+if [401821] == 0 goto context_name
+if tag == 1 goto context_check
+if [401821] == 1 goto context_group
+if [401821] == 2 goto context_names
+if [start] == 40 goto context_nested
+if [start] == 41 goto context_close
+if tag == 8 goto signature
+if [start] == 45 goto signature
+if src == 14809 goto signature
+if tag != 4 goto halt
+if n > 9 goto halt
+if key == 178157669 goto context_atom
+if key == 169654256 goto context_atom
+goto context_lookup
+context_nested:
+[401829] = [401829] + 1
+goto signature
+context_close:
+if [401829] == 0 goto context_outer
+[401829] = [401829] - 1
+goto signature
+context_outer:
+if [401821] != 3 goto halt
+if [401825] == 0 goto halt
+[401821] = 1
+goto signature
+context_group:
+if [start] == 58 goto context_result
+if [start] != 40 goto halt
+[401823] = [401822]
+[401821] = 2
+goto signature
+context_result:
+if [401818] != 0 goto halt
+[401823] = [401822]
+[401821] = 4
+goto signature
+context_names:
+if [start] != 58 goto context_identifier
+if n != 1 goto halt
+if [401823] == [401822] goto halt
+[401825] = 0
+[401821] = 3
+goto signature
+context_name:
+if tag != 4 goto halt
+[401824] = key
+if n <= 9 goto context_identifier
+# Longer declaration names cannot coincide with bounded locals.
+[401824] = 0
+goto signature
+context_identifier:
+if tag != 4 goto halt
+if n > 9 goto halt
+if key == 178157669 goto halt
+if key == 169654256 goto halt
+context_lookup:
+if key == 1782516 goto halt
+if key == 3534730327660 goto halt
+if key == 1686254 goto halt
+if [401821] == 0 goto signature
+i = 402000
+context_loop:
+if i == [401822] goto context_missing
+if [i] == key goto context_found
+i = i + 3
+goto context_loop
+context_missing:
+if [401821] != 2 goto halt
+if key == [401824] goto halt
+if i >= 402768 goto halt
+[i] = key
+[i + 1] = [401818]
+[i + 2] = 0
+[401822] = i + 3
+goto signature
+context_found:
+if i >= [401823] goto halt
+if [401821] == 2 goto halt
+[i + 2] = 1
+context_atom:
+[401825] = 1
+goto signature
+context_check:
+if [401829] != 0 goto halt
+if [401821] != 4 goto halt
+i = 402000
+check_used:
+if i == [401822] goto signature
+if [i + 1] == 0 goto signature
+if [i + 2] == 0 goto halt
+i = i + 3
+goto check_used
+context_body:
+if tag == 5 goto halt
+if src == 14806 goto halt
+if src == 14800 goto halt
+if tag != 4 goto signature
+if n > 9 goto signature
+if key == 1782516 goto halt
+if key == 1686254 goto halt
+if key == 3534730327660 goto halt
+goto signature
+remember:
+# Equality expansion exits directly to scan. Keep equality hypotheses
+# explicit in the declaration, never inside a replayed group.
+if tag >= 8 goto halt
+i = [401816]
+if i >= 427576 goto halt
+if i != [401819] goto save_token
+if [start] != 40 goto halt
+save_token:
+[i] = start
+[i + 1] = p
+[i + 2] = src
+[i + 3] = n
+[i + 4] = key
+[i + 5] = tag
+[401820] = [start]
+[401816] = i + 6
+goto scan
+signature:
 # Recognize a strict signature in parallel with the old lexical bridge.
 # Any deviation disables equality for this declaration, without changing
 # the ordinary path. Records are (exact key, source, length, carrier,
@@ -756,6 +918,7 @@ if [400013] == 6 goto proof_start
 if [400013] == 7 goto list_open
 if [400013] == 9 goto delimiter
 if [400013] == 11 goto list_end
+if tag == 11 goto reverse_edge
 if tag != 4 goto halt
 if n > 64 goto halt
 i = 400020
@@ -774,10 +937,22 @@ goto edge
 edge_next:
 i = i + 6
 goto edge_lookup
+reverse_edge:
+if [401827] != 0 goto halt
+[401827] = 1
+goto scan
 edge:
+if [401827] != 0 goto backwards_edge
 if [i + 4] != [400011] goto halt
 [400011] = [i + 5]
+goto edge_done
+backwards_edge:
+if [i + 5] != [400011] goto halt
+[400011] = [i + 4]
+edge_done:
 if [400013] == 10 goto second_edge
+[401828] = [401827]
+[401827] = 0
 [400010] = i
 [400013] = 9
 goto scan
@@ -796,6 +971,7 @@ if key != 14711 goto halt
 [400013] = 7
 goto scan
 list_open:
+[401827] = 0
 if [start] != 91 goto halt
 [400011] = [400008]
 [400013] = 8
@@ -809,6 +985,8 @@ list_end:
 if [start] != 93 goto halt
 if [400011] != [400009] goto halt
 if out + 270 > 6131072 goto halt
+if [401828] != 0 goto directed
+if [401827] != 0 goto directed
 [out + 0] = 32
 out = out + 1
 if [400013] == 9 goto single_edge
@@ -857,6 +1035,44 @@ first_copy:
 out = out + 1
 ch = ch + 1
 if ch < next goto first_copy
+goto proof_done
+# Keep forward-only output byte identical. For directed chains use
+# checked subst syntax, at most 8 + 2*(3+64) + 2 bytes.
+directed:
+[out] = 32
+[out + 1] = 98
+[out + 2] = 121
+[out + 3] = 32
+[out + 4] = 114
+[out + 5] = 119
+[out + 6] = 32
+[out + 7] = 91
+out = out + 8
+i = [400010]
+if [401828] == 0 goto directed_name
+directed_arrow:
+[out] = 60
+[out + 1] = 45
+[out + 2] = 32
+out = out + 3
+directed_name:
+ch = [i + 1]
+next = ch + [i + 2]
+directed_copy:
+[out] = [ch]
+out = out + 1
+ch = ch + 1
+if ch < next goto directed_copy
+if [400013] == 9 goto directed_end
+[400013] = 9
+[out] = 44
+out = out + 1
+i = [400012]
+if [401827] != 0 goto directed_arrow
+goto directed_name
+directed_end:
+[out] = 93
+out = out + 1
 goto proof_done
 reflexivity:
 if phase == 3 goto reflexive
@@ -1149,10 +1365,37 @@ out = out + 1
 src = src + 1
 n = n - 1
 if n != 0 goto byte
+# Replay after the declaration name through both signature parsers.
+if [401818] != 0 goto replay_next
+if phase != 1 goto scan
+if [401816] == 403000 goto scan
+if [401821] != 0 goto scan
+if [400013] == 0 goto scan
+if [400013] != 1 goto halt
+[401821] = 1
+[401826] = p
+[401818] = 403000
+replay_next:
+i = [401818]
+if i == [401816] goto replay_done
+start = [i]
+p = [i + 1]
+src = [i + 2]
+n = [i + 3]
+key = [i + 4]
+tag = [i + 5]
+[401818] = i + 6
+goto ordinary
+replay_done:
+if [401821] != 1 goto halt
+[401818] = 0
+[401817] = [401816]
+p = [401826]
 goto scan
 finish:
 if [401556] != 401560 goto halt
 if [401558] != 0 goto halt
+if [401817] != [401816] goto halt
 if out == 6000000 goto halt
 start = end
 if depth != 0 goto halt
