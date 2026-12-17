@@ -1,6 +1,6 @@
 import FormLang.Stage2.NativeFetchBytes
 import FormLang.Stage2.NativeFetchPC
-import FormLang.Stage2.NativeLiveExec
+import FormLang.Stage2.NativeLiveRun
 
 /-! Fetching the ordinary scalar ELF, with no list of decoded instructions
 provided to the executing machine. See `NativeFetchBytes` for the platform
@@ -115,6 +115,27 @@ theorem run_iff {C xs s t u m q v b n} (ok : lowerA C = .ok xs) (size : xs.lengt
   ⟨fun path => path.to_ram ok size ready image (Inside.zero C),
     of_ram ready image (image_fits size) (reload_tables xs size) (decode_image ok size)⟩
 
+/-- Inspect any numbered transition of the live trace. Both walks use `c`,
+the physical result of exactly `k` retirements. The next fetch will use `d`,
+the result of this very instruction's data effects. -/
+theorem Run.at_step {C xs s t u m q v b n} (path : Run t 0 u m q v b n)
+    (ok : lowerA C = .ok xs) (size : xs.length * 4 ≤ 0xec000)
+    (ready : NativeBootStub.Ready s t) (image : Resident (compilerImage xs).data.toList m)
+    {k : Nat} (lt : k < n) :
+    ∃ x r c i y w d, Run t 0 u m x r c k ∧ fetchR (xs.map NativeDecode.canonical) x = some i ∧
+      Fetched t c x i ∧ next i x r = some y ∧ NativeLive.Exec t i r c w d ∧
+      Run t y w d q v b (n-(k+1)) ∧ NativeLive.Intact t (compilerImage xs).data.toList m c ∧
+      NativeLive.Intact t (compilerImage xs).data.toList m d := by
+  have fit := image_fits size
+  have tables := reload_tables xs size
+  have dec := decode_image ok size
+  have ram := (run_iff ok size ready image).mp path
+  obtain ⟨_, _, _, _, _, _, _, pre, hit, branch, _, op, rest, before, after⟩ :=
+    (NativeLive.throughout image fit tables ready ram).step k lt
+  exact ⟨_, _, _, _, _, _, _, of_ram ready image fit tables dec pre, hit,
+    fetched ready before.resident fit tables dec hit, branch, op,
+    of_ram ready after.resident fit tables dec rest, before, after⟩
+
 theorem halt_iff {C xs s t u m q v b n} (ok : lowerA C = .ok xs) (size : xs.length * 4 ≤ 0xec000)
     (ready : NativeBootStub.Ready s t) (image : Resident (compilerImage xs).data.toList m) :
     Halt t u m q v b n ↔ RamHalt (compilerImage xs).data.toList u m q v b n := by
@@ -168,5 +189,64 @@ theorem production {C xs} (ok : lowerA C = .ok xs) (size : xs.length * 4 ≤ 0xe
   · intro q v b n
     rw [ready.entry]
     exact halt_iff ok size ready resident
+
+/-- Replace the flags byte of the production code PTE, 0xcf, by 0xc7. -/
+def withoutX (m : Bytes) : Bytes := fun a => if a = ROOT + 8*2 then 0xc7 else m a
+
+private theorem withoutX_frame {m : Bytes} {p : Nat} (lo : ROOT + 8*2 < p) (n : Nat) :
+    readLE (withoutX m) p n = readLE m p n := by
+  induction n generalizing p with
+  | zero => rfl
+  | succ n ih =>
+    have same : withoutX m p = m p := ite_eq_right (Nat.ne_of_gt lo)
+    rw [readLE, readLE, same, ih (by omega)]
+
+private theorem nx_at_entry {s t m} (ready : NativeBootStub.Ready s t)
+    (actual : readLE m (ROOT + 8*2) 8 = pteLeafRWX RAM) :
+    fetch t (withoutX m) 0 = none := by
+  have pte : readLE (withoutX m) (ROOT + 8*2) 8 = pteLeafRW RAM := by
+    rw [readLE, show pteLeafRWX RAM = 0xcf + 256*0x200000 by decide] at actual
+    have low : (withoutX m (ROOT + 8*2)).toNat = 0xc7 := by simp [withoutX]
+    rw [readLE, low, withoutX_frame (by omega),
+      show pteLeafRW RAM = 0xc7 + 256*0x200000 by decide]
+    have := (m (ROOT + 8*2)).toNat_lt
+    omega
+  have slot : NativeLive.entry (withoutX m) ROOT 2 = some (pteLeafRW RAM) := by
+    rw [NativeLive.entry, pte]; decide
+  have denied : translate t (withoutX m) t.pc = none := by
+    unfold translate
+    split
+    · simp only [ready.pc, NativeLive.boot_root ready,
+        show PAYLOAD / 0x40000000 % 512 = 2 by decide, slot, Option.bind_eq_bind, Option.bind_some]
+      rfl
+    · rfl
+  unfold fetch word
+  dsimp only [Int.toNat_zero, Nat.mul_zero, Nat.add_zero]
+  split
+  · rw [read, denied]; rfl
+  · rfl
+
+/-- Regression at both boundaries: the empty program fetches ECALL without
+retiring a payload instruction. Clearing X in its installed PTE preserves
+the physical ECALL word but prevents the very same fetch. This perturbation
+is external to `Run`, not an allowed scalar store. -/
+theorem execute_bit (text : List Nat) (m : Bytes) (counter : Nat) :
+    let b := place (compilerImage [.ecall]).data.toList m
+    let nx := withoutX b
+    ∃ t, coldStart text b counter = some t ∧ NativeBootStub.Ready (cold text) t ∧
+      Halt t t.cpu b 0 t.cpu b 0 ∧ Fetched t b 0 .ecall ∧
+      readLE nx PAYLOAD 4 = ecall ∧ fetch t nx 0 = none := by
+  intro b nx
+  have ok : lowerA [] = .ok [.ecall] := rfl
+  have size : [RInstr.ecall].length * 4 ≤ 0xec000 := by decide
+  have resident : Resident (compilerImage [.ecall]).data.toList b := placed _ _
+  obtain ⟨t, start, ready⟩ := cold_start resident (reload_boot _ size) text counter
+  have first : Fetched t b 0 .ecall :=
+    fetched ready resident (image_fits size) (reload_tables _ size) (decode_image ok size) rfl
+  have pte := NativeLive.code_pte resident (reload_tables _ size)
+  refine ⟨t, start, ready, ⟨.refl, first.decoded⟩, first, ?_, nx_at_entry ready pte⟩
+  have physical := first.physical
+  rw [ready.pc] at physical
+  exact (withoutX_frame (m := b) (p := PAYLOAD) (by decide) 4).trans physical
 
 end FormLang.Stage2.NativeFetch
