@@ -1,13 +1,13 @@
 # Module 47: Church folds for indexed propositions. No environment effects.
 # inductive F : (Index ->)* Prop where (| C (x : D)* : F args)+
-# Index is an identifier or Type. Domains are flat nonempty applications
+# Index is an identifier or Type. Domains are nonempty applications (up to 32 nested groups)
 # of identifiers, Prop or Type. F must occur only as a fully applied head
-# (one atom per index). Name lengths are capped at 63. Global resolution,
+# (one atom or group per index). Name lengths are capped at 63. Global resolution,
 # type checking and duplicate global detection remain ordinary module jobs.
 #
 # Token columns: kind (punctuation, keyword or trie node), start, end,
-# next binder, recursive flag. At most 8192 tokens and 26 indices/cases.
-registers p end out t ch node link start n family arity count c b head rec k mode i j a z key
+# next binder or exclusive result end, recursive flag. At most 8192 tokens and 26 indices/cases.
+registers p end out t ch node link start n family arity count c b depth rec k mode i j a z key
 [75] = 717
 p = [14500]
 end = [14501]
@@ -198,15 +198,31 @@ t = t + 1
 if [t] != 58 goto halt
 result:
 t = t + 1
-head = t
+depth = 0
+k = 0
 rec = 0
 if [t] == family goto recursive
 if [b] == 58 goto halt
-goto atom
+goto arguments
 recursive:
 rec = 1
 t = t + 1
+# Count only outer arguments. An opening parenthesis starts one atom,
+# and every inner name still passes through the same scope checks.
 arguments:
+if [t] == 40 goto group
+if [t] != 41 goto simple
+if depth == 0 goto domain_end
+j = t - 1
+if [j] == 40 goto halt
+depth = depth - 1
+goto advance_token
+group:
+if depth >= 32 goto halt
+depth = depth + 1
+if depth > 1 goto advance_token
+goto count_arg
+simple:
 if [t] == 3 goto atom
 if [t] == 4 goto atom
 if [t] < 3200001 goto domain_end
@@ -223,11 +239,19 @@ if [node + 3] == count + 1 goto accepted
 if [node + 3] > 1 goto halt
 [node + 3] = 1
 accepted:
+if depth != 0 goto advance_token
+count_arg:
+k = k + 1
+advance_token:
 t = t + 1
 goto arguments
 domain_end:
-if rec == 0 goto checked
-if t != head + arity + 1 goto halt
+if depth != 0 goto halt
+if rec == 1 goto saturated
+if k == 0 goto halt
+goto checked
+saturated:
+if k != arity goto halt
 checked:
 if [b] == 58 goto rule_end
 if [t] != 41 goto halt
@@ -242,6 +266,7 @@ t = t + 1
 [b + 30000] = t
 goto binder
 rule_end:
+[b + 30000] = t
 if [t] != 0 goto rule
 
 # Emit the definition first. Mode 0 builds the product of handlers,
@@ -387,7 +412,7 @@ out = out + 1
 b = [b + 30000]
 goto header
 header_result:
-j = b + arity + 1
+j = [b + 30000] - 1
 a = [b + 10000]
 z = [j + 20000]
 copy282:
@@ -520,7 +545,7 @@ if out + 9 > [14503] goto halt
 out = out + 9
 j = b + 4
 replace_arg:
-if [j] == 41 goto close
+if j + 1 == [b + 30000] goto close
 if out >= [14503] goto halt
 [out] = 32
 out = out + 1
@@ -563,7 +588,7 @@ if out + 6 > [14503] goto halt
 out = out + 6
 j = b + 2
 target_arg:
-if j > b + arity + 1 goto handler_end
+if j == [b + 30000] goto handler_end
 if out >= [14503] goto halt
 [out] = 32
 out = out + 1
