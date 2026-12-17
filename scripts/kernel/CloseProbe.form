@@ -1,0 +1,111 @@
+system
+# Private descriptor table. pipe2 and dup allocate lowest free slots in order.
+space pair 8
+space msg 16
+string passed "FORM CLOSE PASS"
+const EINVAL 0xffffffffffffffea
+const EBADF 0xfffffffffffffff7
+const EAGAIN 0xfffffffffffffff5
+const RANGE 436
+const GETFD 1
+const CLOEXEC 4
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+machine fk_4_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine syscall
+machine ret
+
+proc probe
+local p reader first last keep r hi lo buf src word
+p = addr pair
+buf = addr msg
+# O_NONBLOCK distinguishes a live empty pipe from EOF without hanging.
+r = call raw 293 p 2048 0
+if r != 0 goto fail
+reader = load32 p
+first = load32 p 4
+if reader < 3 goto fail
+if first <= reader goto fail
+last = call raw 32 first 0 0
+if last <= first goto fail
+keep = call raw 32 first 0 0
+if keep <= last goto fail
+if keep >= 256 goto fail
+
+r = call raw RANGE last first 0
+if r != EINVAL goto fail
+r = call raw RANGE first keep 1
+if r != EINVAL goto fail
+r = call raw 72 first GETFD 0
+if r != 0 goto fail
+r = call raw 72 last GETFD 0
+if r != 0 goto fail
+
+# Only low 32 bits count, even when the full-width first exceeds last.
+lo = first | 0x200000000
+hi = last | 0x100000000
+r = call raw RANGE lo hi 0x100000004
+if r != 0 goto fail
+r = call raw 72 first GETFD 0
+if r != 1 goto fail
+r = call raw 72 last GETFD 0
+if r != 1 goto fail
+r = call raw 72 reader GETFD 0
+if r != 0 goto fail
+r = call raw 72 keep GETFD 0
+if r != 0 goto fail
+store8 buf 83
+r = call raw 1 last buf 1
+if r != 1 goto fail
+
+r = call raw RANGE first last 0
+if r != 0 goto fail
+r = call raw 72 first GETFD 0
+if r != EBADF goto fail
+r = call raw 72 last GETFD 0
+if r != EBADF goto fail
+store8 buf 0
+r = call raw 0 reader buf 1
+if r != 1 goto fail
+word = load8 buf
+if word != 83 goto fail
+r = call raw 0 reader buf 1
+if r != EAGAIN goto fail
+r = call raw 72 keep GETFD 0
+if r != 0 goto fail
+
+r = call raw RANGE keep 0xffffffff 0
+if r != 0 goto fail
+r = call raw 72 keep GETFD 0
+if r != EBADF goto fail
+r = call raw 0 reader buf 1
+if r != 0 goto fail
+r = call raw RANGE reader reader 0
+if r != 0 goto fail
+r = call raw 72 reader GETFD 0
+if r != EBADF goto fail
+
+src = addr passed
+word = load64 src
+store64 buf word
+word = load64 src 8
+store64 buf word 8
+store8 buf 10 15
+r = call raw 1 1 buf 16
+if r != 16 goto fail
+return 0
+fail:
+return 1
+end
