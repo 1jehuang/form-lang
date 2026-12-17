@@ -95,4 +95,55 @@ theorem run_checked (h : Checked seed fuel files p s z es e snap file) (src : Fr
     ⟨fun _ => show 0 < 2^64 by decide,publish_bounded bounded small⟩ rd wr
   exact ⟨t,evs,run,post,prepare_checked h src path,file_frame post⟩
 
+open HostedFile.Install
+
+/-- Only the independent check and reference fields are policy. `request`
+supplies the name, suffix and I/O observation from the actual packets. -/
+def checkedPolicy (seed : Bytes) (fuel : Nat) (files : Files) (p : Plan) (e : Event) :
+    HostFile.Request :=
+  ⟨[],[],ProofGate.verifyAny files (ProofGate.evidence p e.before (ProofDriver.Budget.ports seed fuel)),
+    .omitted,none⟩
+
+/-- The host publication model operates directly on the live file, not a
+second candidate reconstructed from an unrelated bootstrap memory. -/
+def publicResult (d : Directory) (a : Parts) (file : Bytes) (wr : WriteReplies) (f : Device) :
+    Bool × Directory :=
+  HostFile.publish d (key a.name)
+    (key (HostPath.hex (HostedFile.bytes wr.opening.random.words 55000 16)))
+    .regular file (projection wr f)
+
+/-- Under the file service's existing OS contract, the actual report bit
+decides the public rename. Failure preserves the old target. The private
+sibling is deliberately excluded from the unrelated-name guarantee. -/
+theorem install_checked {d : Directory} {f : Device} (h : Checked seed fuel files p s z es e snap file)
+    (ok : LinuxSeed.verify seed = true) (src : From true files p) (yes : z.mem 75 = 0)
+    (path : HostPath.Valid z.mem out 3 a)
+    (post : HostedFile.Post (publishRequest z.mem out) rd wr t evs) (os : OS d a file wr f) :
+    Published t d a wr f (checkedPolicy seed fuel files p e) file (publicResult d a file wr f) := by
+  let policy := checkedPolicy seed fuel files p e
+  let r := request a wr f policy
+  have check : policy.check file = true := (h.accepted ok src yes).1
+  have prep := prepare_checked h src path
+  have cap : file.length ≤ 8388608 := by
+    have valid := HostPath.prepare_exact.mp prep
+    rw [valid.length]
+    exact valid.header.2.2.1
+  have pass : t.mem 50005 = 1 ↔ HostFile.Accepted d r file := by
+    rw [post.write_pass prep,(publish_header z.mem out).1]
+    exact (accept_iff cap check rfl os).symm
+  obtain ⟨ready,target⟩ := HostFile.publish_exact d r.name r.suffix .regular file r.io
+  have success : (publicResult d a file wr f).1 = true ↔ t.mem 50005 = 1 := by
+    rw [pass]
+    exact ready.trans ⟨fun reached => ⟨check,rfl,reached⟩,fun acc => acc.2.2⟩
+  refine ⟨pass,success,?_,?_,fun hit => exact_contents (pass.mp hit),?_⟩
+  · simp only [← success]
+    exact target
+  · intro k other tmp
+    have off : k ≠ HostFile.sibling r.name r.suffix := by
+      rw [show HostFile.sibling r.name r.suffix = _ from sibling a wr f policy]
+      exact tmp
+    exact HostFile.publish_frame other off
+  · intro _ supplied
+    cases supplied
+
 end FormLang.Stage2.HostedDriver
