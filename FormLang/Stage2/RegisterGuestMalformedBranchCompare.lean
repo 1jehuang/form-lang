@@ -1,7 +1,8 @@
 import FormLang.Stage2.RegisterGuestBranchCompare
+import FormLang.Stage2.RegisterGuestMalformedExprAtom
 
 /-!
-# The comparison cut on an arbitrary physical line
+# The condition and comparison cuts on an arbitrary physical line
 
 The left operand has stopped. Decode the next one or two cells with the
 actual guards at `comparison`, `order` and `equals`. In particular an
@@ -9,8 +10,9 @@ adjacent third `=` is *not* an assumption violation: it becomes the first
 cell of the right operand. A separated second `=` fails at `equals`.
 -/
 namespace FormLang.Stage2.RegisterGuest.MalformedBranch
-open NamedControl (Cmp MarkedRow)
-open NamedParse (Names Token)
+open NamedControl (Cmp MarkedRow gap)
+open NamedParse (Names Token Bytes ifKey)
+open ExprExec.Malformed (punctuation)
 
 variable {d : Dict} {ns vs : Names} {ts xs ys : MarkedRow} {s t : St}
   {m : Nat → Nat} {p : Nat}
@@ -45,23 +47,37 @@ theorem Input.skip (h : Input d ns vs s ts) (eq : ts = xs ++ ys)
   · intro tok mem
     exact h.clean tok (by rw [eq]; exact List.mem_append_right _ mem)
 
-private theorem punctuation {b : Nat} (sym : Symbols d ns vs m)
-    (tape : Tape d m p (ts ++ [lf])) (code : m p = b) (lo : 32 < b) (hi : b ≤ 127) :
-    ∃ g us, ts = (.sym b,g) :: us := by
+theorem keyword {k : Bytes} (sym : Symbols d ns vs m) (hit : d k ≠ 0)
+    (tape : Tape d m p (ts ++ [lf])) (code : m p = d k) :
+    ∃ g us, ts = (.name k,g) :: us := by
   cases ts with
   | nil =>
-    have line : m p = 10 := tape.1.code
-    omega
+    have impossible := (sym.token_eq tape.1 hit).mp code
+    contradiction
   | cons tok ts =>
-    have hit := tape.1.code.symm.trans code
-    have ok := tape.1.ok
-    refine ⟨tok.2,ts,congrArg (· :: ts) (Prod.ext ?_ rfl)⟩
-    cases h : tok.1 <;> rw [h] at hit ok <;> simp only [tag,known] at hit ok
-    · have := (sym.bounds _ ok).1
-      omega
-    · omega
-    · exact congrArg Token.sym hit
-    · omega
+    exact ⟨tok.2,ts,congrArg (· :: ts) (Prod.ext ((sym.token_eq tape.1 hit).mp code) rfl)⟩
+
+theorem condition_or_halt (h : Input d ns vs s ts) (head : s.mem (s.regs R.p) = d ifKey)
+    (tight : s.mem (s.regs R.p + 1) = 0) : Stops B.condition s ∨
+    ∃ us t, ts = (.name ifKey,false) :: us ∧ Run B.condition s B.expression t ∧
+      t.mem = s.mem ∧ Input d ns vs t us ∧ t.regs R.mode = 3 ∧ gap us = true := by
+  obtain ⟨g,us,rfl⟩ := keyword h.sym h.keys.ifKey_ne h.tape head
+  have zero : g.toNat = 0 := h.tape.1.gap.symm.trans tight
+  have : g = false := by cases g <;> simp at zero ⊢
+  subst g
+  let q := setReg (setReg s R.mode 3) R.p (s.regs R.p + 3)
+  by_cases missing : s.mem (s.regs R.p + 3 + 1) = 0
+  · exact .inl ⟨q,Run.assign (Run.assign (Run.yes (l := .halt) (decide_eq_true missing)
+      Run.refl)),rfl,rfl⟩
+  refine .inr ⟨us,q,rfl,Run.assign (Run.assign (Run.no (decide_eq_false missing)
+    (Run.jump (l := .expression) Run.refl))),rfl,?_,rfl,?_⟩
+  · exact h.skip (xs := [(.name ifKey,false)]) rfl rfl h.pc (fun _ _ => rfl)
+  · cases us with
+    | nil => exact False.elim (missing h.tape.2.1.gap)
+    | cons tok ts =>
+      change tok.2 = true
+      rw [← Bool.not_eq_false]
+      exact fun e => missing (by rw [h.tape.2.1.gap,e]; rfl)
 
 private def save (s : St) : St :=
   setReg (setReg (setReg s R.target (s.regs R.left)) R.cmp (s.mem (s.regs R.p)))
