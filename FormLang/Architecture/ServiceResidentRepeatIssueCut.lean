@@ -11,6 +11,7 @@ open Sys.KService (Bank)
 open Sys.KResident (Header Batch Entry State play Store play_history)
 open Sys.KReady.Progress (Call Round Drain drain_play maskFlag)
 open ServicePilotRecurring (counter)
+open ServicePilotLiveDecode (bytes)
 
 /-- Every packet and admission prefix preserves words away from the selected owner. -/
 theorem Leg.issue_cut {ram origin h i count bank s u w b j y v f o}
