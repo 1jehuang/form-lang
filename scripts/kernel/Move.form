@@ -31,17 +31,20 @@ scan:
 slot = call pgWalk pos 0
 if slot < moveBase goto fault
 bits = load64 slot
-p = 0
-if bits == 4 goto compare
+p = bits >> 9
+p = p & 7
+t = call PageAllowed p
+if t == 0 goto fault
+if bits >= 4096 goto backed
+t = bits & 511
+if t != 4 goto fault
+goto compare
+backed:
 t = bits & 0x10000000000100
 if t != 0 goto unsupported
 phys = bits & 0xffffffffff000
 if phys < 0x400000 goto fault
 if phys >= 0xc0000000 goto fault
-p = bits >> 9
-p = p & 7
-t = call PageAllowed p
-if t == 0 goto fault
 t = call pgEntry phys p
 bits = bits & 0xffffffffffffff9f
 if bits != t goto fault
@@ -56,12 +59,7 @@ if flags == 3 goto fixed
 if size == old goto same
 if size < old goto shrink
 n = size - old
-if prot == 0 goto lazy
-t = call vmMap limit n prot 0
-goto check
-lazy:
-t = call vmReserve limit n 0
-check:
+t = call vmDemand limit n prot 0
 if t != 0 goto same
 if flags == 0 goto oom
 dst = call memPlace 0 size
@@ -80,16 +78,11 @@ vacant:
 t = call vmUsed dst size
 if t != 0 goto unsupported
 reserve:
-t = call vmReserve dst size 0
+t = call vmDemand dst size prot 0
 if t == 0 goto oom
 keep = size
 if size <= old goto commit
 keep = old
-if prot == 0 goto commit
-tail = dst + old
-n = size - old
-t = call vmProtect tail n prot
-if t == 0 goto rollback
 commit:
 # Serialized tree: scan and reservation guarantee both walks return
 # slots, not missing-level shifts. No allocation or pruning from here.
@@ -112,9 +105,6 @@ n = old - size
 call vmFree tail n
 moved:
 return dst
-rollback:
-call vmFree dst size
-goto oom
 shrink:
 tail = src + size
 n = old - size

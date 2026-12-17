@@ -1,4 +1,4 @@
-import Permissions
+import Deferred
 
 system
 # Single CPU, serialized edits. Low boot ancestors must be private to
@@ -115,12 +115,128 @@ done:
 return bits
 end
 
-# Modes 0..2 map, 3 protect, 4 release, 5 probe vacant, 6 reserve
-# anonymous inaccessible pages, 7 replace with fresh reservations.
+# The only demand marker is a nonzero unbacked leaf (never P, never a
+# file, never PA zero) carrying U plus the software permission field.
+# The caller has walked the active space, and no other execution can
+# replace the leaf. No allocation on a denied operation. No publication
+# on allocation failure. Both fresh and recycled frames are zeroed.
+proc pgFill va slot bits error
+local perms ok phys
+if bits >= 4096 goto bad
+ok = bits & 511
+if ok != pgBlank goto bad
+perms = bits >> 9
+if error == 4 goto read
+if error == 6 goto write
+if error != 20 goto bad
+ok = call FillExec perms
+goto check
+write:
+ok = call FillWrite perms
+goto check
+read:
+ok = call FillRead perms
+check:
+if ok == 0 goto bad
+phys = call pgTake
+if phys == 0 goto bad
+phys = phys - pgBase
+bits = call pgEntry phys perms
+store64 slot bits
+call kInvalidate va
+return 1
+bad:
+return 0
+end
+
+# A CPL3 #PF alone can enter here. Only an ordinary not-present load,
+# store or instruction fetch may acquire backing. 1 retries exactly the
+# original frame; 2 denotes access denied, 7 a whole page beyond EOF.
+proc pgFault va error
+local slot bits ok
+if va < 0x400000 goto bad
+if va >= pgTop goto bad
+ok = call FaultCode error
+if ok == 0 goto bad
+slot = call pgWalk va 0
+if slot < pgBase goto bad
+bits = load64 slot
+ok = bits & 4
+if ok == 0 goto bad
+ok = bits & 256
+if ok != 0 goto eof
+ok = call pgFill va slot bits error
+if ok == 0 goto denied
+return 1
+denied:
+return 2
+eof:
+return 7
+bad:
+return 0
+end
+
+# Fast path for an entirely vacant range. Build empty intermediate
+# tables first. Walk once per leaf table per pass, never treating two
+# adjacent virtual runs as contiguous physical pages. The second walk
+# cannot allocate or fail in the serialized tree. No leaf changes if
+# any table allocation fails or any part of the range is occupied.
+proc vmDemand start count perms replace
+local limit va slot n i words marker phase ok
+if replace > 1 goto bad
+if replace != 0 goto overwrite
+limit = call pgLimit start count
+if limit == 0 goto bad
+ok = start & 4095
+if ok != 0 goto bad
+ok = call PageAllowed perms
+if ok == 0 goto bad
+marker = perms << 9
+marker = marker | pgBlank
+phase = 1
+restart:
+va = start
+words = count + 4095
+words = words >> 12
+span:
+slot = call pgWalk va phase
+if slot < pgBase goto bad
+i = va >> 12
+i = i & 511
+n = 512 - i
+if n <= words goto fit
+n = words
+fit:
+if phase == 0 goto publish
+ok = call kVacant slot n
+if ok == 0 goto bad
+goto advance
+publish:
+call kSetWords slot marker n
+advance:
+words = words - n
+n = n << 12
+va = va + n
+if words != 0 goto span
+if phase == 0 goto done
+phase = 0
+goto restart
+done:
+call kFlush
+return 1
+overwrite:
+ok = call pgEdit start count perms 6
+return ok
+bad:
+return 0
+end
+
+# Modes 0..2 map, 3 protect, 4 release, 5 probe vacant, 6 replace
+# with a new deferred reservation (including PROT_NONE).
 # First pass checks conflicts without editing. Second pass reserves
 # all data before changing leaves. Empty intermediate tables persist.
 proc pgEdit start count perms mode
-local limit va slot bits tmp prior pool frame link head phys merged phase need
+local limit va slot bits tmp prior pool frame link head phys merged phase
 limit = call pgLimit start count
 if limit == 0 goto bad
 tmp = start & 4095
@@ -131,7 +247,6 @@ tmp = call PageAllowed perms
 if tmp == 0 goto bad
 head = addr pgPool
 pool = 0
-need = 0
 phase = 0
 restart:
 va = start
@@ -146,13 +261,15 @@ tmp = bits & 4
 if tmp == 0 goto abort
 if mode == 0 goto abort
 if mode == 5 goto abort
-if mode == 6 goto abort
-if mode == 7 goto next
-if bits != pgBlank goto owned
+if mode == 6 goto next
+if bits >= 4096 goto owned
 if mode == 4 goto next
-if mode != 3 goto allocate
-if perms == 0 goto next
-need = 1
+if mode == 3 goto next
+if mode != 2 goto allocate
+prior = bits >> 9
+tmp = prior | perms
+tmp = call PageAllowed tmp
+if tmp == 0 goto abort
 goto allocate
 owned:
 # Reserved beyond-file leaves are nonpresent and remain so through
@@ -189,9 +306,7 @@ goto scan
 finish:
 if mode == 5 goto ok
 if mode == 4 goto commit
-if mode != 3 goto prepare
-if need == 0 goto commit
-prepare:
+if mode == 3 goto commit
 if phase == 1 goto commit
 phase = 1
 goto restart
@@ -207,9 +322,11 @@ merged = perms
 if mode == 4 goto remove
 if mode >= 6 goto reservation
 if bits == 0 goto install
-if bits != pgBlank goto backed
-if mode != 3 goto install
-if perms == 0 goto advance
+if bits >= 4096 goto backed
+if mode == 3 goto reservation
+if mode != 2 goto install
+prior = bits >> 9
+merged = perms | prior
 goto install
 backed:
 if mode == 1 goto clear
@@ -239,13 +356,14 @@ bits = bits | tmp
 store64 slot bits
 goto advance
 reservation:
-store64 slot pgBlank
+tmp = perms << 9
+tmp = tmp | pgBlank
+store64 slot tmp
 goto oldFrame
 remove:
 store64 slot 0
 oldFrame:
-if bits == 0 goto advance
-if bits == pgBlank goto advance
+if bits < 4096 goto advance
 frame = pgBase + phys
 store64 frame pool
 pool = frame
@@ -288,16 +406,6 @@ bad:
 return 0
 end
 
-proc vmReserve start count replace
-local mode result
-if replace > 1 goto bad
-mode = 6 + replace
-result = call pgEdit start count 0 mode
-return result
-bad:
-return 0
-end
-
 proc vmFree start count
 local result
 result = call pgEdit start count 0 4
@@ -316,7 +424,7 @@ again:
 slot = call pgWalk start 0
 if slot < pgBase goto failed
 bits = load64 slot
-if bits == pgBlank goto failed
+if bits < 4096 goto failed
 ok = bits & 5
 if ok != 4 goto failed
 bits = bits | 256
@@ -340,7 +448,7 @@ mark:
 slot = call pgWalk va 0
 if slot < pgBase goto fail
 bits = load64 slot
-if bits == pgBlank goto fail
+if bits < 4096 goto fail
 t = bits & 4
 if t != 4 goto fail
 bits = bits | pgFile
@@ -353,10 +461,10 @@ fail:
 return 0
 end
 
-# MADV_DONTNEED for fully backed private anonymous pages. Before changing
+# MADV_DONTNEED for private anonymous pages. Before changing
 # any byte classify every leaf, including PROT_NONE and beyond-EOF pages.
 proc vmDiscard va count
-local limit pos slot bits flags ok err
+local limit pos slot bits flags ok err head pool frame
 if count == 0 goto done
 limit = call pgLimit va count
 if limit == 0 goto gap
@@ -375,8 +483,31 @@ flags = bits & 0x10000000000100
 if flags != 0 goto file
 pos = pos + 4096
 if pos < limit goto probe
-ok = call vmZero va count
-if ok == 0 goto gap
+pool = 0
+release:
+slot = call pgWalk va 0
+bits = load64 slot
+if bits < 4096 goto skip
+frame = bits & pgMask
+frame = frame + pgBase
+flags = bits & 0xe00
+flags = flags | pgBlank
+store64 slot flags
+store64 frame pool
+pool = frame
+skip:
+va = va + 4096
+if va < limit goto release
+if pool == 0 goto done
+call kFlush
+head = addr pgPool
+recycle:
+frame = load64 pool
+ok = load64 head
+store64 pool ok
+store64 head pool
+pool = frame
+if pool != 0 goto recycle
 done:
 return 0
 file:
@@ -419,8 +550,15 @@ if pos >= limit goto checked
 slot = call pgWalk pos 0
 if slot < pgBase goto bad
 bits = load64 slot
-if bits != pgBlank goto rights
-if mode != 3 goto bad
+if bits >= 4096 goto rights
+if mode == 3 goto rights
+if mode >= 2 goto bad
+# Validate and fault in user buffers before any supervisor access.
+flags = mode << 1
+flags = flags + 4
+flags = call pgFill pos slot bits flags
+if flags == 0 goto bad
+bits = load64 slot
 rights:
 flags = bits & mask
 if flags != mask goto bad
@@ -437,7 +575,7 @@ if chunk <= count goto ready
 chunk = count
 ready:
 # Zeroing part of an unmaterialized all-zero reservation is a no-op.
-if bits == pgBlank goto advance
+if bits < 4096 goto advance
 frame = bits & pgMask
 frame = frame + pgBase
 frame = frame + offset

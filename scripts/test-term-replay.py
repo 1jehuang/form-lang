@@ -274,13 +274,13 @@ def migrated(work):
 
 def hosted(work, modules):
     importers = [p for p in sorted(SYSTEM.glob('*.form'))
-                 if re.search(rb'(?m)^[ \t]*import[ \t]+(?:Frame|Permissions|Samples)[ \t]*(?:#.*)?\r?$',
+                 if re.search(rb'(?m)^[ \t]*import[ \t]+(?:Frame|Permissions|Samples|Deferred)[ \t]*(?:#.*)?\r?$',
                               native.sibling(p, native.MAX_TEXT))]
     if not importers:
         raise ValueError('missing system Frame importers')
     roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
              native.ROOT/'examples/conversion.form', SYSTEM/'Frame.form', SYSTEM/'Permissions.form',
-             SYSTEM/'Logic.form', SYSTEM/'Charges.form', SYSTEM/'Samples.form',
+             SYSTEM/'Logic.form', SYSTEM/'Charges.form', SYSTEM/'Samples.form', SYSTEM/'Deferred.form',
              *importers, *migrated(work)]
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         results = [emitted(path, Path(tmp)/f'raw{i}') for i, path in enumerate(roots)]
