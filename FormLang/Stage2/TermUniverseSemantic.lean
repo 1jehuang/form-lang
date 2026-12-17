@@ -103,7 +103,7 @@ theorem level_raise (h : H.level i a) (le : i ≤ j) : H.level j a := by
 theorem level_univ (H : Sizes V) (n : Nat) : H.level (n+1) (H.univ n) := Layer.sort
 
 theorem pi_unit (all : ∀ x, H.elems a x → b x = H.unit) : H.pi a b = H.unit := by
-  rw [pi, if_pos all]
+  rw [pi, ite_eq_left all]
 
 theorem pi_void (bad : ∃ x, H.elems a x ∧ b x = H.void) : H.pi a b = H.void := by
   have no : ¬ ∀ x, H.elems a x → b x = H.unit := by
