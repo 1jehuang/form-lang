@@ -732,6 +732,41 @@ check, not a hardware guest trace. Exterior traffic is joined through
 the first handoff only. Later service uses the fixed 64-bit projection;
 this is not an authentication, physical timing or C reachability claim.
 
+### What can a checked device observe after the scheduler CALL?
+
+[Fence.execute](../FormLang/Architecture/ServiceResidentFence.lean)
+uses the same boot, input and service witnesses as Fulfill. Take the
+ordered list of checked requests from the original pulse stream. Run
+just those requests on the **incoming RAM**, without loading the ELF.
+This is the reference for every exterior byte (outside the half-open
+range [0x100000, 0x800000)) and every device reply. Page operations and
+CPU ticks need not be present in that reference.
+
+Through the first CALL or an early exit the device pulses are live.
+After that handoff, [the cut relation](../FormLang/Architecture/ServiceResidentFenceCut.lean)
+exposes the selector, admission, staging, reset, publication, reply,
+NEXT, mask reader, resubmission and final selector paths. It uses the
+actual acknowledged CPU for the next selection. A refused reply still
+counts as a publication but cannot start another selection. During a
+wipe the byte image includes the stores already issued, not just the
+frozen input. A silent or parked reader is not a scrubbed exit.
+
+At any of these cuts append a finite burst of checked reads and
+writes. [Probes](../FormLang/Architecture/ServiceResidentFenceDeviceRun.lean)
+proves that every reply and exterior byte matches the reference with
+that burst appended, and every reserved byte keeps its value at the
+cut. This permits comparing different service runs with the same
+external requests and initial exterior, without equating private RAM.
+On a successful or failed OUT the burst preserves all 13 fields of
+[Cleared](../FormLang/Architecture/ServiceResidentWipeMemory.lean).
+
+The executable control follows the 0x5a handoff byte through selection,
+publication and ACK. It checks a denied straddling write, a denied read,
+and a permitted exterior write whose 0x39 readback changes the comparison.
+These are observations of the fixed model. They do not resume later CPU
+work on the mutated snapshot, assign a machine state to each unit of a
+guest reference charge, or establish physical device isolation.
+
 ## Cleanup and isolation
 
 [Linked cleanup](../FormLang/Architecture/ServiceResidentScrub.lean) uses
