@@ -165,4 +165,83 @@ theorem parse_clean {src : Cells} (bytes : Bytes src) :
   have clean := clean_lines (s := {}) (by simp [Clean, Bytes]) h
   simpa only [Clean,parse,Bytes,List.mem_reverse] using clean
 
+private theorem lf_split (src : Cells) :
+    ∀ row ∈ src.splitOn 10, 10 ∉ row ∧ row.Sublist src := by
+  induction src with
+  | nil => simp
+  | cons x xs ih =>
+    have old : ∀ r ∈ xs.splitOn 10, 10 ∉ r ∧ r.Sublist (x :: xs) := fun r mem =>
+      ⟨(ih r mem).1,.cons x (ih r mem).2⟩
+    rw [List.splitOn_cons_eq_ite_modifyHead]
+    split
+    · exact List.forall_mem_cons.mpr ⟨by simp,old⟩
+    · rename_i diff
+      obtain ⟨r,rs,eq⟩ := List.exists_cons_of_ne_nil (List.splitOn_ne_nil 10 xs)
+      rw [eq] at ih old ⊢
+      obtain ⟨clean,sub⟩ := ih r (.head _)
+      have ne : 10 ≠ x := fun h => diff (beq_iff_eq.mpr h.symm)
+      exact List.forall_mem_cons.mpr ⟨⟨by simp [ne,clean],.cons_cons x sub⟩,
+        (List.forall_mem_cons.mp old).2⟩
+
+private theorem row_split {src row : Cells} (mem : row ∈ ProofSource.rows src) :
+    src ≠ [] ∧ row ∈ src.splitOn 10 := by
+  unfold ProofSource.rows at mem
+  split at mem
+  · contradiction
+  · rename_i ne
+    exact ⟨fun eq => ne (List.isEmpty_iff.mpr eq),mem⟩
+
+theorem row_sublist {src row : Cells} (mem : row ∈ ProofSource.rows src) : row.Sublist src :=
+  (lf_split src row (row_split mem).2).2
+
+-- Quantify over an LF-free continuation so a joined proof line can extend
+-- the last row without reconstructing the earlier output of the fold.
+private def Filled (s : Cursor) : Prop :=
+  s.out ≠ [] → ∀ tail : Cells, 10 ∉ tail → ∀ r ∈ (s.out.reverse ++ tail).splitOn 10, r ≠ []
+
+private theorem step_filled {s : Cursor} {row : Cells} (ok : Filled s) (no : 10 ∉ row) :
+    Filled (step s row) := by
+  unfold step
+  dsimp only
+  split
+  · exact ok
+  rename_i active
+  split
+  · split <;> exact ok
+  · have ne : text row ≠ [] := by intro eq; simp [eq] at active
+    have noText : 10 ∉ text row := fun h => no ((text_sublist row).subset h)
+    intro _ tail clean
+    have none : 10 ∉ text row ++ tail := by simp [noText,clean]
+    have last : ∀ l ∈ (text row ++ tail).splitOn 10, l ≠ [] := by
+      rw [List.splitOn_eq_singleton none]
+      simp [ne]
+    simp only [List.reverse_append,List.reverse_reverse,List.append_assoc]
+    split
+    · simpa using last
+    · rename_i notEmpty
+      have prev : s.out ≠ [] := fun h => notEmpty (List.isEmpty_iff.mpr h)
+      rw [List.reverse_cons,List.append_assoc,List.singleton_append]
+      split
+      · exact ok prev _ (by simp [none])
+      · rw [List.splitOn_append_cons_self]
+        exact List.forall_mem_append.mpr ⟨by simpa using ok prev [] (by simp),last⟩
+
+private theorem filled_lines {s : Cursor} {rs : List Cells} (ok : Filled s)
+    (clean : ∀ r ∈ rs, 10 ∉ r) : Filled (rs.foldl step s) := by
+  induction rs generalizing s with
+  | nil => exact ok
+  | cons r rs ih =>
+    obtain ⟨head,tail⟩ := List.forall_mem_cons.mp clean
+    exact ih (step_filled ok head) tail
+
+/-- Normalization can emit an empty body, but not an empty row. This holds
+even for the body prefix retained on a bad import. -/
+theorem parse_rows (src : Cells) : ∀ r ∈ ProofSource.rows (parse src).body, r ≠ [] := by
+  have ok := filled_lines (s := {}) (rs := lines src) (by simp [Filled])
+    (fun r mem => (lf_split _ r mem).1)
+  intro r mem
+  obtain ⟨ne,member⟩ := row_split mem
+  have prev : ((lines src).foldl step {}).out ≠ [] := fun eq => ne (by simp [parse,eq])
+  exact ok prev [] (by simp) r (by simpa only [List.append_nil,parse] using member)
+
 end FormLang.Stage2.ProofImports
