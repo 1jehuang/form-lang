@@ -15,24 +15,20 @@ def unitN : Count := succN zeroN
 
 # Indices: phase, extra members, root refs, table refs, root drops, table sweeps.
 # Releasing consumes the two references and increments both event counters.
-# Explicit indexed induction principle so indices can contain succN terms.
 def Finished (s : Phase) : Prop := s VoidP VoidP (VoidP -> VoidP)
 def Running (s : Phase) : Prop := Finished s -> VoidP
-def History : Type2 := Phase -> Count -> Count -> Count -> Count -> Count -> Prop
-def CloneStep (P : History) : Prop :=
-  forall (s : Phase) (n a b x y : Count), Running s -> P s n a b x y -> P s (succN n) a b x y
-def WorkerExit (P : History) : Prop :=
-  forall (s : Phase) (n a b x y : Count), Running s -> P s (succN n) a b x y -> P s n a b x y
-def LeaderExit (P : History) : Prop :=
-  forall (n a b x y : Count), P live (succN n) a b x y -> P draining n a b x y
-def FinalExit (P : History) : Prop :=
-  forall (s : Phase) (a b x y : Count), Running s -> P s zeroN a b x y -> P reaped zeroN zeroN zeroN (succN x) (succN y)
-def AbortGroup (P : History) : Prop :=
-  forall (s : Phase) (n a b x y : Count), Running s -> P s (succN n) a b x y -> P reaped zeroN zeroN zeroN (succN x) (succN y)
-
-def Epoch (t : Phase) (m r f u v : Count) : Prop :=
-  forall (P : History), P live zeroN unitN unitN zeroN zeroN ->
-  CloneStep P -> WorkerExit P -> LeaderExit P -> FinalExit P -> AbortGroup P -> P t m r f u v
+inductive Epoch : Phase -> Count -> Count -> Count -> Count -> Count -> Prop where
+  | init : Epoch live zeroN unitN unitN zeroN zeroN
+  | spawn (s : Phase) (n : Count) (a : Count) (b : Count) (x : Count) (y : Count) (h : Running s)
+      (p : Epoch s n a b x y) : Epoch s (succN n) a b x y
+  | leave (s : Phase) (n : Count) (a : Count) (b : Count) (x : Count) (y : Count) (h : Running s)
+      (p : Epoch s (succN n) a b x y) : Epoch s n a b x y
+  | lead (n : Count) (a : Count) (b : Count) (x : Count) (y : Count)
+      (p : Epoch live (succN n) a b x y) : Epoch draining n a b x y
+  | finish (s : Phase) (a : Count) (b : Count) (x : Count) (y : Count) (h : Running s)
+      (p : Epoch s zeroN a b x y) : Epoch reaped zeroN zeroN zeroN (succN x) (succN y)
+  | abort (s : Phase) (n : Count) (a : Count) (b : Count) (x : Count) (y : Count) (h : Running s)
+      (p : Epoch s (succN n) a b x y) : Epoch reaped zeroN zeroN zeroN (succN x) (succN y)
 
 structure Ledger (a : Count) (b : Count) (x : Count) (y : Count) (refs : Count) (drops : Count) : Prop where
   root : EqN a refs; table : EqN b refs; spaces : EqN x drops; sweeps : EqN y drops
@@ -70,19 +66,17 @@ theorem ownership (t : Phase) (m r f u v : Count) (p : Epoch t m r f u v) : Bala
     (fun (s : Phase) (n a b x y : Count) (h : Running s) (ih : Balance s (succN n) a b x y) =>
       cleanup a b x y (Balance_held s (succN n) a b x y ih h))
 
+def firstClone : Epoch live unitN unitN unitN zeroN zeroN :=
+  Epoch_spawn live zeroN unitN unitN zeroN zeroN runningNow Epoch_init
+
 # Two clones, leader leaves, one worker leaves, survivor retires the group.
 theorem drainPath : Epoch reaped zeroN zeroN zeroN unitN unitN :=
-  fun (P : History) (init : P live zeroN unitN unitN zeroN zeroN) (spawn : CloneStep P)
-      (leave : WorkerExit P) (lead : LeaderExit P) (finish : FinalExit P) (abort : AbortGroup P) =>
-    finish draining unitN unitN zeroN zeroN runningNow
-      (leave draining zeroN unitN unitN zeroN zeroN runningNow
-        (lead unitN unitN unitN zeroN zeroN
-          (spawn live unitN unitN unitN zeroN zeroN runningNow
-            (spawn live zeroN unitN unitN zeroN zeroN runningNow init))))
+  let pair : Epoch draining unitN unitN unitN zeroN zeroN :=
+    Epoch_lead unitN unitN unitN zeroN zeroN
+      (Epoch_spawn live unitN unitN unitN zeroN zeroN runningNow firstClone);
+  Epoch_finish draining unitN unitN zeroN zeroN runningNow
+    (Epoch_leave draining zeroN unitN unitN zeroN zeroN runningNow pair)
 
 # Whole-group abort with both members still present.
 theorem cancelPath : Epoch reaped zeroN zeroN zeroN unitN unitN :=
-  fun (P : History) (init : P live zeroN unitN unitN zeroN zeroN) (spawn : CloneStep P)
-      (leave : WorkerExit P) (lead : LeaderExit P) (finish : FinalExit P) (abort : AbortGroup P) =>
-    abort live zeroN unitN unitN zeroN zeroN runningNow
-      (spawn live zeroN unitN unitN zeroN zeroN runningNow init)
+  Epoch_abort live zeroN unitN unitN zeroN zeroN runningNow firstClone
