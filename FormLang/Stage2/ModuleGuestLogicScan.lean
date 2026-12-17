@@ -16,6 +16,14 @@ structure Consumed (g rest : Cells) (s t : St) : Prop where
   uses : t.regs R.uses = s.regs R.uses + 1
   slice : Slice t R.p rest
 
+/-- Neither prefix recognition nor trie lookup changes the counters
+checked at `punctuation`. Both branches use the same incoming budget. -/
+theorem Ready.lookup_regs (start : Ready s u xs) (hit : Used g rest u t) :
+    t.regs R.arg = 1 ∧ t.regs R.cut = s.regs R.cut ∧
+    t.regs R.uses = s.regs R.uses ∧ t.regs R.out = s.regs R.out := by
+  refine ⟨Eq.trans ?_ start.arg,Eq.trans ?_ start.cut,Eq.trans ?_ start.uses,Eq.trans ?_ start.out⟩
+  all_goals exact hit.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)
+
 theorem consume (marked : trie.Marked prior n node s) (start : Ready s u xs)
     (earlier : Earlier prior dep g) (parsed : readName xs 59 = some (dep,rest))
     (limit : s.regs R.stop ≤ 9286433) (size : s.regs R.cut + g.length ≤ 131072)
@@ -26,14 +34,7 @@ theorem consume (marked : trie.Marked prior n node s) (start : Ready s u xs)
     (by rwa [start.fixed.stop]) start.slice.data
   have fixed : Fixed u v := by
     constructor <;> exact hit.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)
-  have arg : v.regs R.arg = 1 :=
-    (hit.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans start.arg
-  have cut : v.regs R.cut = s.regs R.cut :=
-    (hit.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans start.cut
-  have uses : v.regs R.uses = s.regs R.uses :=
-    (hit.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans start.uses
-  have out : v.regs R.out = s.regs R.out :=
-    (hit.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans start.out
+  obtain ⟨arg,cut,uses,out⟩ := start.lookup_regs hit
   have before : Emit s v [] :=
     ⟨start.fixed.trans fixed,Wrote.nil (hit.mem.trans start.mem),out⟩
   obtain ⟨t,p⟩ := print_premise hit arg (by rwa [cut]) (by rwa [uses]) (by rwa [out]) (by rwa [out])

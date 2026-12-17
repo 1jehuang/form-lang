@@ -48,14 +48,7 @@ private theorem full_premise (marked : Trie.Marked prior n node s) (start : Read
     Blocked B.proof_space s := by
   have mark := marked.frame (.of_eq start.mem start.fixed.heap)
   obtain ⟨v,hit⟩ := mark.use earlier parsed start.slice.lo start.slice.stop start.slice.data
-  have arg : v.regs R.arg = 1 :=
-    (hit.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans start.arg
-  have cut : v.regs R.cut = s.regs R.cut :=
-    (hit.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans start.cut
-  have uses : v.regs R.uses = s.regs R.uses :=
-    (hit.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans start.uses
-  have out : v.regs R.out = s.regs R.out :=
-    (hit.regs _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans start.out
+  obtain ⟨arg,cut,uses,out⟩ := start.lookup_regs hit
   obtain ⟨t,path,frame⟩ := premise_overflow hit arg (by rwa [out]) (by rwa [cut,out,uses])
   have stop := Blocked.bounds.before path (frame _ (by omega)) (frame _ (by omega))
   exact stop.same (start.run.trans hit.run) (hit.mem.trans start.mem)
@@ -98,11 +91,12 @@ private theorem inspect {xs : Cells} {s : St} (marked : Trie.Marked prior n node
     Scannable prior xs s ∨ Blocked B.proof_space s := by
   by_cases empty : strip xs = []
   · exact .inr (empty_script src empty)
-  by_cases miss : ¬ HasUse (strip xs)
-  · obtain ⟨t,path,emit,uses,slice⟩ := end_uses src rfl empty miss
-    exact .inl ⟨[],strip xs,[],t,readUses_no_use empty miss,.nil,
+  by_cases command : HasUse (strip xs)
+  case neg =>
+    obtain ⟨t,path,emit,uses,slice⟩ := end_uses src rfl empty command
+    exact .inl ⟨[],strip xs,[],t,readUses_no_use empty command,.nil,
       ⟨path,emit,uses,slice,empty⟩,short,by rwa [uses],by rw [emit.out]; exact hi⟩
-  obtain ⟨c,tail,eq,small⟩ := Classical.not_not.mp miss
+  obtain ⟨c,tail,eq,small⟩ := command
   obtain ⟨u,start⟩ := begin_use src eq small
   have shorter := before_name eq
   by_cases found : ∃ dep rest g, readName (c :: tail) 59 = some (dep,rest) ∧ Earlier prior dep g
