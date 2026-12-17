@@ -1,0 +1,88 @@
+import Nat
+
+# One ordinary (non-vfork) group from creation until reuse. A fixed root
+# and table belong to its leader slot, not to individual threads. Count
+# outstanding owner references and cumulative releases separately for each.
+# Live and draining have n extra members beyond one survivor (blocked counts).
+# Draining means the leader exited but its slot still holds shared state.
+# Group retirement abstracts fdSweep, switch away and spaceDrop atomically.
+# No exec, borrowed roots, interleaving inside retirement or CPU refinement.
+def Phase : Type := Prop -> Prop -> Prop -> Prop
+def live : Phase := fun (l d r : Prop) => l
+def draining : Phase := fun (l d r : Prop) => d
+def reaped : Phase := fun (l d r : Prop) => r
+def unitN : Count := succN zeroN
+
+# Indices: phase, extra members, root refs, table refs, root drops, table sweeps.
+# Releasing consumes the two references and increments both event counters.
+# Explicit indexed induction principle so indices can contain succN terms.
+def Finished (s : Phase) : Prop := s VoidP VoidP (VoidP -> VoidP)
+def Running (s : Phase) : Prop := Finished s -> VoidP
+def History : Type2 := Phase -> Count -> Count -> Count -> Count -> Count -> Prop
+def CloneStep (P : History) : Prop :=
+  forall (s : Phase) (n a b x y : Count), Running s -> P s n a b x y -> P s (succN n) a b x y
+def WorkerExit (P : History) : Prop :=
+  forall (s : Phase) (n a b x y : Count), Running s -> P s (succN n) a b x y -> P s n a b x y
+def LeaderExit (P : History) : Prop :=
+  forall (n a b x y : Count), P live (succN n) a b x y -> P draining n a b x y
+def FinalExit (P : History) : Prop :=
+  forall (s : Phase) (a b x y : Count), Running s -> P s zeroN a b x y -> P reaped zeroN zeroN zeroN (succN x) (succN y)
+def AbortGroup (P : History) : Prop :=
+  forall (s : Phase) (n a b x y : Count), Running s -> P s (succN n) a b x y -> P reaped zeroN zeroN zeroN (succN x) (succN y)
+
+def Epoch (t : Phase) (m r f u v : Count) : Prop :=
+  forall (P : History), P live zeroN unitN unitN zeroN zeroN ->
+  CloneStep P -> WorkerExit P -> LeaderExit P -> FinalExit P -> AbortGroup P -> P t m r f u v
+
+structure Ledger (a : Count) (b : Count) (x : Count) (y : Count) (refs : Count) (drops : Count) : Prop where
+  root : EqN a refs; table : EqN b refs; spaces : EqN x drops; sweeps : EqN y drops
+structure Balance (s : Phase) (n : Count) (a : Count) (b : Count) (x : Count) (y : Count) : Prop where
+  held : Running s -> Ledger a b x y unitN zeroN; gone : Finished s -> Both (EqN n zeroN) (Ledger a b x y zeroN unitN)
+
+def activeBalance (s : Phase) (n a b x y : Count) (l : Ledger a b x y unitN zeroN)
+    (h : Finished s -> VoidP) : Balance s n a b x y :=
+  Balance_mk s n a b x y (fun (r : Running s) => l)
+    (fun (f : Finished s) => h f (Both (EqN n zeroN) (Ledger a b x y zeroN unitN)))
+
+def runningNow : VoidP -> VoidP := fun (v : VoidP) => v
+
+theorem cleanup (a b x y : Count) (l : Ledger a b x y unitN zeroN) :
+    Balance reaped zeroN zeroN zeroN (succN x) (succN y) :=
+  Balance_mk reaped zeroN zeroN zeroN (succN x) (succN y)
+    (fun (r : Running reaped) => r runningNow (Ledger zeroN zeroN (succN x) (succN y) unitN zeroN))
+    (fun (f : Finished reaped) => both_intro (EqN zeroN zeroN) (Ledger zeroN zeroN (succN x) (succN y) zeroN unitN)
+      (nat_refl zeroN) (Ledger_mk zeroN zeroN (succN x) (succN y) zeroN unitN (nat_refl zeroN) (nat_refl zeroN)
+        (nat_congr succN x zeroN (Ledger_spaces a b x y unitN zeroN l))
+        (nat_congr succN y zeroN (Ledger_sweeps a b x y unitN zeroN l))))
+
+theorem ownership (t : Phase) (m r f u v : Count) (p : Epoch t m r f u v) : Balance t m r f u v :=
+  p Balance
+    (activeBalance live zeroN unitN unitN zeroN zeroN
+      (Ledger_mk unitN unitN zeroN zeroN unitN zeroN (nat_refl unitN) (nat_refl unitN) (nat_refl zeroN) (nat_refl zeroN)) runningNow)
+    (fun (s : Phase) (n a b x y : Count) (h : Running s) (ih : Balance s n a b x y) =>
+      activeBalance s (succN n) a b x y (Balance_held s n a b x y ih h) h)
+    (fun (s : Phase) (n a b x y : Count) (h : Running s) (ih : Balance s (succN n) a b x y) =>
+      activeBalance s n a b x y (Balance_held s (succN n) a b x y ih h) h)
+    (fun (n a b x y : Count) (ih : Balance live (succN n) a b x y) =>
+      activeBalance draining n a b x y (Balance_held live (succN n) a b x y ih runningNow) runningNow)
+    (fun (s : Phase) (a b x y : Count) (h : Running s) (ih : Balance s zeroN a b x y) =>
+      cleanup a b x y (Balance_held s zeroN a b x y ih h))
+    (fun (s : Phase) (n a b x y : Count) (h : Running s) (ih : Balance s (succN n) a b x y) =>
+      cleanup a b x y (Balance_held s (succN n) a b x y ih h))
+
+# Two clones, leader leaves, one worker leaves, survivor retires the group.
+theorem drainPath : Epoch reaped zeroN zeroN zeroN unitN unitN :=
+  fun (P : History) (init : P live zeroN unitN unitN zeroN zeroN) (spawn : CloneStep P)
+      (leave : WorkerExit P) (lead : LeaderExit P) (finish : FinalExit P) (abort : AbortGroup P) =>
+    finish draining unitN unitN zeroN zeroN runningNow
+      (leave draining zeroN unitN unitN zeroN zeroN runningNow
+        (lead unitN unitN unitN zeroN zeroN
+          (spawn live unitN unitN unitN zeroN zeroN runningNow
+            (spawn live zeroN unitN unitN zeroN zeroN runningNow init))))
+
+# Whole-group abort with both members still present.
+theorem cancelPath : Epoch reaped zeroN zeroN zeroN unitN unitN :=
+  fun (P : History) (init : P live zeroN unitN unitN zeroN zeroN) (spawn : CloneStep P)
+      (leave : WorkerExit P) (lead : LeaderExit P) (finish : FinalExit P) (abort : AbortGroup P) =>
+    abort live zeroN unitN unitN zeroN zeroN runningNow
+      (spawn live zeroN unitN unitN zeroN zeroN runningNow init)
