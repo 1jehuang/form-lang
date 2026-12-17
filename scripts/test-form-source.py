@@ -352,6 +352,32 @@ theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k
     eq_body = native(equations, '--port').decode()
     assert eq_body.count('def Eq ') == 1 and 'fwd' in eq_body
     check(eq_body)
+    reverse = ('section Paths\nvariable (A : Type) (x y z : A)\n'
+               'theorem back (h : y = x) (k : y = z) : x = z := by rw [←h,k]\n'
+               'end Paths\n' + lean)
+    check(native(reverse, '--port').decode())
+    native(reverse.replace('←h', 'h'), '--port', error='explicit Lean declarations')
+    single = ('section Paths\nvariable (A : Type) (x y : A)\n'
+              'theorem back (h : y = x) : x = y := by rw [←h]\nend Paths\n')
+    check(native(single, '--port').decode())
+    native(single.replace('←h', 'h'), '--port', error='explicit Lean declarations')
+
+    kernel = ROOT/'scripts/kernel'
+    logic = (kernel/'Logic.form').read_text() + '\n'
+    formula = 'def formula (P Q R : Prop) : Prop := '
+    infix = r'~P /\ Q /\ R \/ P -> Q <-> R <-> P'
+    prefix = 'Iff (Or (And (Not P) (And Q R)) P -> Q) (Iff R P)'
+    assert native(logic + formula + infix, '--proof-frame') == native(
+        logic + formula + prefix, '--proof-frame')
+    native(logic + formula + 'P /\\', '--proof-frame', error='invalid term syntax')
+    native(logic + formula.replace('P Q R', 'And P Q R') + infix,
+           '--proof-frame', error='invalid term syntax')
+    permissions = (kernel/'Permissions.form').read_text()
+    native(permissions, '--proof-frame')
+    for extra in ('6', '7', '6; 7'):
+        native(permissions.replace('; 5\n', f'; 5; {extra}\n', 1), '--proof-frame',
+               error='PermSafe failed type checking')
+
     scoped = ('namespace Kernel.Frame\nsection Fields\n/-- endpoint equality -/\n'
               'private theorem same (Carrier : Type) (registerNumber : Carrier) : '
               'registerNumber = registerNumber := rfl\nend Fields\nend Kernel.Frame\n')
@@ -430,6 +456,22 @@ theorem fwd (A : Type) (x y z : A) (h : x = y) (k : y = z) : x = z := by rw [h,k
     asm = native('import Packet\n' + access + offsets, '--assembly')
     assert asm == native(access + layout + offsets, '--assembly')
     assert b'movq 8(%rax),%rax\n' in asm and b'movw %cx,16(%rax)\n' in asm, asm
+
+    emit = 'system\nmachine mov $@{Block_tag},%rax\nmachine mov $@{Block_size},%rcx\n'
+    for origin in (0, 432, 1080, 8191):
+        absolute = f'layout Block at {origin} where tag : 1\n'
+        assert native(emit + absolute, '--assembly') == (
+            f'mov ${origin},%rax\nmov ${origin + 1},%rcx\n'.encode())
+    for origin, width in ((8192, 1), (8191, 2), ('01', 1)):
+        native(emit + f'layout Block at {origin} where tag : {width}\n', '--assembly',
+               error='invalid or excessive native byte layout')
+
+    for slots, size in ((0, 0), (1, 16), (2, 16), (3, 32), (120, 960)):
+        lines = ['system', 'proc frame' + (' arg' if slots else '')]
+        for start in range(1, slots, 8):
+            lines.append('local ' + ' '.join(f'v{i}' for i in range(start, min(start + 8, slots))))
+        assembly = native('\n'.join(lines) + '\nreturn 0\nend\n', '--assembly')
+        assert f'pushq %rbp\nmovq %rsp,%rbp\nsubq ${size:3},%rsp\n'.encode() in assembly, assembly
 
     # Finite policies: one ordered key set produces a checked eliminator,
     # typed membership evidence and a range-guarded executable predicate.
