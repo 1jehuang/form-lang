@@ -31,7 +31,9 @@ done
 ```
 
 - `check-lean-free.py` reconstructs the Linux host from the cold monitor and
-  texts, tests the script-free kit with empty `PATH` and rejects stale witnesses.
+  live texts. Separately it mounts the frozen controls below, runs that cold
+  compiler on the live checkout with empty `PATH` and compares the entire
+  rebuilt `form` to the installed file. It tests the script-free kit with empty `PATH` and rejects stale witnesses.
   For each scalar and vector ELF it sets `RLIMIT_FSIZE` only in the child.
   Zero and one-byte-short limits preserve absence or the previous inode.
   An exact limit installs a regular `0600` file with the expected bytes,
@@ -88,6 +90,8 @@ for test in M1Validation SysValidate SysCodegen; do
 done
 lake env lean --run FormLang/Stage2/LinuxExecCheck.lean
 lake env lean --run FormLang/Stage2/LinuxPackCheck.lean
+python3 scripts/test-proof-replay.py
+python3 scripts/test-term-replay.py
 python3 scripts/test-logic-native.py
 python3 scripts/test-affine-native.py
 ```
@@ -100,7 +104,17 @@ outstanding deployment and coverage requirements.
 
 ### Ordinary Linux command
 
-For `./form SOURCE OUTPUT` (no flags), start at
+[LinuxSeed](../FormLang/Stage2/LinuxSeedSource.lean) reconstructs two complete
+images. `LinuxSeed.verify` uses [frozen controls](../bootstrap/core/) mounted
+as `bootstrap/{imports,parse,term,module,driver,compile}.form` (slots 9, 10,
+11, 16, 22, 23 respectively). `LinuxSeed.Live.verify` uses the production
+files at those paths. `shared_code` gives identical extracted code for the
+other listed programs when both checks pass. Neither check authenticates
+the checkout or proves execution of the host emitter. The core is a build
+stage, not a selectable CLI mode.
+
+The command and installed-truth results below concern **the core image**,
+not production `./form` on extended syntax. For `CORE SOURCE OUTPUT` (no flags), start at
 [ordinary_process](../FormLang/Stage2/LinuxStartOrdinary.lean) and apply
 [Machine.toolchain](../FormLang/Stage2/LinuxStartToolchain.lean). The witness
 starts at offset `0x100`, reads three argument pointers, copies the resource
@@ -205,10 +219,12 @@ nor proves that some limit always suffices.
   bound and closure below each bound under dependent sums and power sets.
   `CardinalCuts.sizes_iff` characterizes this construction's size parameter.
   Neither existence of this hierarchy nor unconditional consistency follows.
-  The same reference run independently replayed 8,999 explicit declarations
-  (4,761 theorems) in 520 modules. Separate controls covered the 13 non-term
-  claims, eight complete proof replays including installed ELFs, 29 rejected
-  mutations and four CLI failures that left the prior output intact.
+  Observed term replay: 8,999 explicit declarations (4,761 theorems) in
+  520 FormLang modules, excluding non-term claims. Hosted extension frames
+  are tested separately. On the common grammar, eight positive captures
+  exercised both hosts (six ELF comparisons against RV64 and two proof-only
+  cases). Replay rejected 29 mutations. Four CLI failures preserved the
+  previous file. These are regression results, not coverage guarantees.
 - [x] **K4 (measured path).** [Decided.decision](../FormLang/Stage2/LinuxStartResult.lean)
   and `Transaction.link` bind the physical driver verdict to `Walk`, `Claims`
   and `CheckedHeap`, including imports, elaboration, memoization, compaction
@@ -216,7 +232,7 @@ nor proves that some limit always suffices.
   and bytes after the ELF's `0x5000` header. `Decided.no_file` blocks output
   on a first fault. `Submission.substitutions` fixes the receipt under
   agreement on reached paths, not an assumption of equal whole directories.
-  A receipt alone is not execution evidence. See [kernel](FORM-KERNEL.md).
+  A receipt alone is not execution evidence. See [checker boundaries](FORM-KERNEL.md#trust-boundary).
 
 ### I/O and execution
 

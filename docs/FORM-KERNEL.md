@@ -1,5 +1,6 @@
 # What the Form checkers prove
 
+This page covers proof checkers, not the Form Kernel operating system.
 For writing proofs, start with the [language guide](FORM-LANGUAGE.md).
 To exercise all three checkers, run `./form --check examples/mixed.form`
 from a trusted checkout on Linux x86-64. This checks the source without
@@ -210,7 +211,8 @@ theorem claim : out26 = 18446744073709551615 + 1 by affine
 
 The Form proofs above concern checker models. They do not derive their
 premises from an exit status. Separately, the [Lean host proof](M1-IO.md#proof-checking)
-connects the ordinary ELF command's mounted sources, actual proof jobs,
+connects the [cold core](M1-IO.md#ordinary-linux-command) ELF command’s
+mounted sources, actual proof jobs,
 [staging](../bootstrap/proofs.form), instruction traces, heap and first-failure
 behavior. It is not a proof of every CLI mode or an equivalence between
 two kernels. An incomplete instruction or arithmetic audit gives a physical
@@ -219,9 +221,23 @@ prefix, not a refusal or an acceptance.
 [Installed truth](../FormLang/Stage2/LinuxStartTruth.lean) relates the raw
 term declarations to their checked witnesses in a fixed nontrivial model,
 conditional on explicit size bounds for the universe hierarchy. This is
-relative soundness, not an unconditional consistency claim. The reference
-bootstrap also replays the library's explicit term witnesses independently.
-Neither result promises enough fuel or space for an arbitrary declaration.
+relative soundness for the core, not unconditional consistency. The bounds
+are hypotheses, not new axioms.
+
+[checkedBuild](../FormLang/Stage2/ProofUnifiedReceipt.lean) combines exact
+live image verification with a core receipt for the resolver’s ordered
+import closure, transcript and scalar or vector ELF. [Proof replay](../scripts/ProofReplay.lean)
+checks both source mounts and images, reconstructs the closure from captured
+bytes and checks the artifact or a nonempty proof-only transcript. It models
+complete reads, not the process’s actual descriptors.
+
+[Term replay](../scripts/test-term-replay.py) compares explicit library frames
+from RV64 with a syntax oracle and independently checks raw witnesses in Lean.
+It also tests selected hosted exports and corrupted frames. Checking an
+expanded term does not verify that production imports, typed tactics,
+structures or inductives elaborate to the intended statement. The core
+execution theorem does not transfer to the changed frontend.
+No check promises enough fuel or space for an arbitrary declaration.
 
 For separate RV64 observations with Python 3, `bootstrap/native.elf` and
 `qemu-system-riscv64` on `PATH` (or set `QEMU` to its path), run:
