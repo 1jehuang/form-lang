@@ -9,6 +9,7 @@ open Sys.KService (Bank)
 open Sys.KResident (Header Batch Entry State play Store play_history)
 open Sys.KReady.Progress (Call Round Drain drain_play maskFlag)
 open ServicePilotRecurring (counter)
+open ServicePilotLiveDecode (bytes)
 
 theorem Blocked.position {ram origin f nonce n bank x cs es bad xs a k}
     (h : Blocked ram origin f nonce n bank x cs es bad xs a k) :
