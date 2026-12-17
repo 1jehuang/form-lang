@@ -730,6 +730,39 @@ private def checkHello (x : FormLang.Backend.X64.XSt) (e : Prime.S) : IO Unit :=
   require "hello mutated greeting" (changed.pc == 0x11e21d && changed.reads == 7 &&
     changed.sent == "GORM16\n".toUTF8.toList)
 
+open ServicePilotWirePoll (Status) in
+private def checkBootstrap (x : FormLang.Backend.X64.XSt) (t : Enroll.S)
+    (status data : Status) (absent : Mask.Supply) : IO Unit := do
+  let drive := Resume.drive x false status data absent
+  let same := fun (c : Repeat.Channels) => c.reads == t.reads && c.rx == t.rx && c.sent == t.sent
+  let serial := t.base.m.mem 0x11b400
+  let some (.answer c a) := drive (56+15+2) (Resume.latch (Repeat.enter t))
+    | throw (IO.userError "bootstrap bypass")
+  let bad := {a with cpu := ServiceResidentPacked.store a.cpu a.pc 0xff}
+  require "bootstrap malformed" (same c && a.pc == 0x11e80a && a.cpu.r 5 == 0 &&
+    Packet.count a.cpu 0 == 0 && a.cpu.r 6 == 0 && a.cpu.r 8 == 0 &&
+    a.cpu.m.mem 0x11b400 == serial && (drive 1 (.answer c bad)).isNone)
+  let some (.answer e z) := drive 681 (.answer c a)
+    | throw (IO.userError "bootstrap publication")
+  let stable := fun (u : FormLang.Backend.X64.XSt) => u.m.mem 0x11b400 == serial+1 &&
+    u.m.mem 0x600400 == 0 && u.m.mem 0x6005e0 == 1 &&
+    (List.range 32).all fun i => u.m.mem (0x11b800+8*i) == t.base.m.mem (0x11b800+8*i)
+  require "bootstrap published" (same e && z.pc == 0x11e848 && stable z.cpu)
+  let byte := Prime.image z.cpu.m.mem
+  let last := ServiceResidentPacked.base 15
+  for i in [:271] do
+    require "bootstrap rows" (byte (0x11c100+i) == 0 &&
+      byte (last+i) == Prime.image t.base.m.mem (last+i))
+  let ticket := Answer.ticket z.cpu
+  let ack : Status := fun i => if i < e.rx then data i else ticket[i-e.rx]?.getD 0xff
+  let some (.ack done) := Resume.wire x false status ack absent 773 (.answer e z)
+    | throw (IO.userError "bootstrap ACK")
+  require "bootstrap reply" (ticket.length == 17 && done.reads == t.reads+52 &&
+    done.rx == t.rx+17 && done.sent == t.sent ++ Answer.record z.cpu &&
+    done.pc == 0x11e541 && stable (Echo.machine done))
+
+#print axioms checkBootstrap
+
 -- One pulse stream per outcome. The exterior write precedes mask acceptance,
 -- and the matching read follows the scheduler CALL or the refusal RET.
 open ServiceResidentBus in
@@ -762,6 +795,7 @@ private def checkRelay (x : FormLang.Backend.X64.XSt) : IO Unit := do
       | .active t => do
         require "relay probe" (accept && t.pc == 0x11ec40 && t.sp == 0x11af88 &&
           t.base.m.mem t.sp == 0x11e550 && (Relay.step x false status data absent v).isNone)
+        checkBootstrap x t status data absent
         pure t
       | .scrub t w => do
         require "relay RET" (!accept && t.pc == 0x1003da && w.pc == t.pc &&
