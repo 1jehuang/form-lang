@@ -125,6 +125,11 @@ ignore propositions or data indices, identify logically equivalent types,
 or discard arguments during substitution. No axioms or implicit arguments
 are needed. Terms and proofs are erased.
 
+The dependent parser allows 1536 frames and a declaration header allows
+1024 binders. These are separate ceilings, not a promise that both fit:
+expanded binders contribute nesting, and token, term and reduction budgets
+can run out first. Split large proofs into named lemmas.
+
 In dependent terms, precedence from tightest to loosest is application,
 `~` (`Not`), `/\` (`And`), `\/` (`Or`), `->`, `<->` (`Iff`). Binary
 operators associate right. Each named head must be an earlier, unshadowed
@@ -165,6 +170,21 @@ theorem alias (A : Type) (x : A) (P : A -> Prop) (h : P x) : P x :=
 `theorem keepLast (P : Prop) (h : P) : P := by assumption` uses the final
 header binder with matching atomic goal, not a search. Native `intro` needs a type.
 
+With `Logic` as a sibling, finish a constructive propositional proof with
+`tauto`. It can split conjunctions, reason by cases on disjunctions and
+apply implications. For example:
+
+```text
+import Logic
+theorem swap (P Q : Prop) (h : P /\ Q) : Q /\ P := by tauto
+theorem contra (P Q : Prop) : (P -> Q) -> ~Q -> ~P := by tauto
+```
+
+Search builds a checked term, not a truth table. It cannot supply excluded
+middle (`P \/ ~P`) for arbitrary `P`. Even constructive proofs can exceed
+26 search frames or 512 search steps. Avoid `ZZ` names and give an
+explicit term if search fails.
+
 With the Leibniz `Eq` from `Equality`, use a complete outer script:
 
 ```text
@@ -174,14 +194,28 @@ theorem via (A : Type) (x y z : A) (h : Eq A x y) (k : Eq A z y) :
 
 `rw` chains 1–64 simple names for `Eq` or [EqN](../FormLang/Nat.form).
 Prefix any step with `<-` to reverse it. The directed endpoints must line
-up from start to finish. This transports one predicate, not subterms. `by rfl` checks convertible endpoints for `Eq A x y`,
+up from start to finish. A single header equality can also rewrite inside
+a binder-free application. Append these examples to the `Equality` client:
+
+```text
+theorem liftProp (A : Type) (x y : A) (P : A -> Prop) (h : Eq A x y) (hx : P x) :
+  P y := by rw [<- h]; exact hx
+theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) :
+  Eq B (f x) (f y) := by rw [h]
+```
+
+The first step changes the goal to `P x`, which `hx` proves. The second
+uses congruence: rewriting `x` to `y` makes the two sides agree. This is
+not a general rewrite under binders or in hypotheses.
+
+`by rfl` checks convertible endpoints for `Eq A x y`,
 `EqN x y` or `At x y`. Use atoms or parenthesized
 terms as arguments, avoid `ZZ` in these declarations and append no commands.
 
 ### Structures and inductive propositions
 
 ```text
-structure Lease (P : Prop) (Q : Prop) : Prop where
+structure Lease (P Q : Prop) : Prop where
   access : P; paid : Q
 def State : Type := Prop
 inductive Reach : State -> Prop where
@@ -194,7 +228,10 @@ theorem start (P Q : Prop) (h : Lease P Q) : Reach Q :=
 Both expand to functions, not runtime storage. Constructor binders can
 group names: `(P Q : State)` expands to `(P : State) (Q : State)`.
 Use distinct names that do not capture the shared domain. `Lease_mk P Q p q` builds
-a pair. Structures allow up to 16 parameters and 1–16 fields. Types use
+a pair. Structure parameters and independent fields can also share a type:
+`access paid : P` expands to `access : P; paid : P` and takes two proofs
+in that order. Count names after expansion: up to 16 parameters and 1–16
+fields. Types use
 application, parentheses and arrows. Later types may use earlier parameters,
 never fields. The result is `Prop` or `Type1` through `Type9` (not bare
 `Type`), with a selector returning into `Prop` or the preceding universe.
@@ -207,6 +244,18 @@ occurrences must head a fully applied domain, never hide inside an index.
 Later types and indices cannot use recursive evidence. To consume `r : Reach P`,
 apply `r` to a proposition-valued motive and one handler per case in order.
 The `bind` handler receives the induction hypothesis instead of `x`.
+
+Constructor domains and results accept decimal index atoms from 0 through
+65535. They still need the right type. Here `Steps_start` alone cannot
+prove `Steps 1`:
+
+```text
+def Count : Type2 := forall (X : Type1), (X -> X) -> X -> X
+inductive Steps : Count -> Prop where
+  | start : Steps 0
+  | next (h : Steps 0) : Steps 1
+theorem one : Steps 1 := Steps_next Steps_start
+```
 
 ### Church data in Type1
 
@@ -247,6 +296,19 @@ at column zero and indent continuations. For example:
 ```text
 theorem keep (P : Prop) (h : P) : P := by exact h
 ```
+
+For logical terms, write `True`, `False`, `¬`, `∧`, `∨`, `→` and `↔`
+and supply the proposition arguments explicitly. For example, port this
+as a standalone file without `import Logic`:
+
+```text
+theorem inject (P Q : Prop) (p : P) : P ∨ Q := @Or.inl P Q p
+theorem both (P Q : Prop) (f : P → Q) (g : Q → P) : P ↔ Q := @Iff.intro P Q f g
+```
+
+The bridge supplies Form definitions. Other explicit heads include
+`@True.intro`, `@False.elim`, `@And.intro`, `@And.left`, `@And.right`,
+`@Or.inr`, `@Iff.mp` and `@Iff.mpr`. Do not rely on implicit inference.
 
 `by exact h` becomes `h`. Use explicit binders, applications, `forall`,
 arrows and `fun`. The bridge can also translate these standalone declarations:
