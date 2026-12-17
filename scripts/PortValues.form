@@ -1,6 +1,9 @@
 system
 # Selected ASCII declarations only. Buffered emission, no proof oracle.
 # 128 KiB source, 4096 declarations, 60-byte names, unary counts <= 4096.
+# Select dispatchWords/systemWords inside namespace LinuxPort ... end LinuxPort.
+# Outside that block references require LinuxPort. Names remain globally unique.
+# Width tags: theorem 0, Nat 1 (bounded u64), UInt8 8, UInt64 64.
 space input 131080
 space cursor 8
 space symbols 262144
@@ -182,8 +185,16 @@ call fail
 return 0
 end
 
+# Byte 62 records membership in the explicit LinuxPort block.
 proc nameV r
+local scope
+scope = load8 r 62
+if scope == 0 goto plain
+call putByte 81
+goto suffix
+plain:
 call putByte 86
+suffix:
 call putByte 95
 r = r + 1
 call put r
@@ -292,9 +303,26 @@ end
 string leftV "["
 string rightV "]"
 string commaV ","
-string utfV ".toUTF8.toList.length"
-proc sequence width
-local s n p x a ok cap
+string utfV ".toUTF8.toList"
+string dataV ".toUTF8.data.toList"
+string plusV "++"
+string prefixV "LinuxPort."
+string applyV " X c ("
+proc finishChunk chunk
+local s
+if chunk == 0 goto done
+call putByte 120
+chunk = chunk + 1
+call closeV chunk
+s = addr applyV
+call put s
+done:
+return 0
+end
+# Compose Church folds over the same algebra, without expanding references.
+proc sequence width slot scope
+local s n p x a ok cap ref qualified chunk
+chunk = 0
 s = addr listV
 call put s
 n = 1
@@ -304,19 +332,58 @@ if width != 8 goto begin
 cap = 255
 begin:
 s = addr leftV
-call need s
+ok = call take s
+if ok != 0 goto item
+if slot == 0 goto bad
+s = addr prefixV
+qualified = call take s
+if qualified == 0 goto unqualified
+p = call skip
+a = p - 1
+x = load8 a
+if x != 46 goto bad
+goto resolve
+unqualified:
+qualified = scope
+resolve:
+ref = call symbol slot 0
+x = load8 ref 62
+if x != qualified goto bad
+x = load8 ref
+if x != width goto bad
+call nameV ref
+s = addr applyV
+call put s
+n = n + 1
+goto more
 item:
 s = addr rightV
 ok = call take s
-if ok != 0 goto done
+if ok != 0 goto more
+if chunk != 16 goto checkChunk
+call finishChunk chunk
+chunk = 0
+checkChunk:
+if chunk != 0 goto value
+s = addr listV
+call put s
+n = n + 1
+value:
+chunk = chunk + 1
 x = call number cap
 call wordV x
-n = n + 1
 s = addr commaV
 ok = call take s
 if ok != 0 goto item
 s = addr rightV
 call need s
+more:
+call finishChunk chunk
+chunk = 0
+if slot == 0 goto done
+s = addr plusV
+ok = call take s
+if ok != 0 goto begin
 goto done
 ascii:
 p = call skip
@@ -342,6 +409,13 @@ p = p + 1
 a = addr cursor
 store64 a p
 s = addr utfV
+ok = call take s
+if ok != 0 goto stringDone
+s = addr dataV
+call need s
+stringDone:
+if slot != 0 goto done
+s = addr lengthK
 call need s
 done:
 call putByte 120
@@ -378,12 +452,19 @@ string eqCount " : forall (P : CountV -> Prop), P ("
 string sizeOut "sizeV "
 string rhsOut ") -> P "
 string unaryOut "(fun (X : Type1) (f : X -> X) (x : X) => "
+string twiceDef "def twiceV : forall (X : Type1), (X -> X) -> X -> X := fun (X : Type1) (f : X -> X) (x : X) => f (f x)"
+string twiceOut "twiceV X f ("
 string succOut "f ("
 string proofSeq " := fun (P : SeqV -> Prop) (h : P ("
 string proofCount " := fun (P : CountV -> Prop) (h : P ("
 string proofEnd ")) => h"
 
-proc declaration slot
+string namespaceV "namespace"
+string portV "LinuxPort"
+string endV "end"
+string dispatchV "dispatchWords"
+string systemV "systemWords"
+proc declaration slot scope
 local s ok defn width r ref p c length count a start stop
 s = addr priv
 call take s
@@ -393,7 +474,28 @@ if defn != 0 goto named
 s = addr thmK
 call need s
 named:
+if scope == 0 goto declare
+if defn == 0 goto bad
+p = call skip
+s = addr dispatchV
+ok = call take s
+if ok != 0 goto rewind
+s = addr systemV
+call need s
+rewind:
+a = addr cursor
+store64 a p
+declare:
 r = call symbol slot 1
+store8 r scope 62
+if defn == 0 goto typed
+s = addr assignK
+ok = call take s
+if ok == 0 goto typed
+store8 r 8
+width = 0
+goto outputDef
+typed:
 s = addr colonK
 call need s
 if defn == 0 goto theoremV
@@ -407,18 +509,20 @@ width = 64
 s = addr wideK
 ok = call take s
 if ok != 0 goto domain
+width = 1
 s = addr natK
 call need s
 domain:
 store8 r width
 s = addr assignK
 call need s
+outputDef:
 s = addr defOut
 call put s
 call nameV r
 s = addr declOut
 call put s
-call sequence width
+call sequence width slot scope
 goto done
 theoremV:
 s = addr theoremOut
@@ -431,6 +535,8 @@ length = 1
 width = 0
 if c == 34 goto predicate
 ref = call symbol slot 0
+c = load8 ref 62
+if c != 0 goto bad
 width = load8 ref
 s = addr lengthK
 length = call take s
@@ -446,7 +552,7 @@ if length == 0 goto reference
 s = addr sizeOut
 call put s
 if width != 0 goto reference
-call sequence 0
+call sequence 0 0 0
 goto rhs
 reference:
 call nameV ref
@@ -461,10 +567,16 @@ count = call number 4096
 s = addr unaryOut
 call put s
 c = count
-s = addr succOut
+count = 0
 loop:
 if c == 0 goto base
+s = addr succOut
+if c == 1 goto step
+s = addr twiceOut
+c = c - 1
+step:
 call put s
+count = count + 1
 c = c - 1
 goto loop
 base:
@@ -474,7 +586,7 @@ call closeV count
 s = addr proofCount
 goto proof
 literal:
-call sequence width
+call sequence width 0 0
 s = addr proofSeq
 proof:
 call put s
@@ -502,10 +614,13 @@ call take s
 done:
 call putByte 10
 return 0
+bad:
+call fail
+return 0
 end
 
 proc generate
-local p n d limit a s slot c
+local p n d limit a s slot c scope first
 p = addr input
 n = 131073
 readMore:
@@ -536,15 +651,42 @@ call putByte 10
 s = addr pairDef
 call put s
 call putByte 10
+s = addr twiceDef
+call put s
+call putByte 10
 slot = addr symbols
 n = 4096
+first = slot
+scope = 0
 next:
+s = addr namespaceV
+c = call take s
+if c == 0 goto checkEnd
+if scope != 0 goto bad
+scope = 1
+first = slot
+s = addr portV
+call need s
+goto next
+checkEnd:
+s = addr endV
+c = call take s
+if c == 0 goto decl
+if scope == 0 goto bad
+if slot == first goto bad
+scope = 0
+s = addr portV
+call need s
+goto tail
+decl:
 if n == 0 goto bad
-call declaration slot
+call declaration slot scope
 slot = slot + 64
 n = n - 1
+tail:
 p = call skip
 if p != limit goto next
+if scope != 0 goto bad
 p = addr output
 a = addr used
 n = load64 a
