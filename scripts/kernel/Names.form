@@ -1,0 +1,618 @@
+system
+# Single CPU. State: records, count, hash table, cwd node, umask,
+# first mutable index, packed name cursor and remaining bytes, path errno.
+space nsState 72
+space nsBuffers 12288
+string nsRoot "/"
+string nsTmp "/tmp"
+string nsProc "/proc"
+string nsSelf "/proc/self"
+const NS_CWD 0xffffff9c
+
+proc fsAt i
+local s n p
+s = addr nsState
+n = load64 s 8
+if i >= n goto bad
+p = load64 s
+i = i * 64
+p = p + i
+return p
+bad:
+return 0
+end
+
+# Linear probing with tombstone 1. Bound even after many renames.
+proc nsSlot path
+local s table p h c i slot v q same freeSlot
+s = addr nsState
+table = load64 s 16
+p = path
+h = 5381
+hash:
+c = load8 p
+if c == 0 goto start
+h = h * 33
+h = h ^ c
+p = p + 1
+goto hash
+start:
+i = 0
+freeSlot = 0
+probe:
+if i == 131072 goto done
+h = h & 131071
+slot = h * 8
+slot = table + slot
+v = load64 slot
+if v == 0 goto vacant
+if v == 1 goto dead
+q = load64 v
+same = call kStrEq path q
+if same != 0 goto found
+goto nextSlot
+dead:
+if freeSlot != 0 goto nextSlot
+freeSlot = slot
+nextSlot:
+h = h + 1
+i = i + 1
+goto probe
+vacant:
+if freeSlot != 0 goto done
+found:
+return slot
+done:
+return freeSlot
+end
+
+proc fsNode path
+local slot v
+if path == 0 goto bad
+slot = call nsSlot path
+if slot == 0 goto bad
+v = load64 slot
+if v == 1 goto bad
+return v
+bad:
+return 0
+end
+
+proc nsLen p
+local q c n
+q = p
+again:
+c = load8 q
+if c == 0 goto done
+q = q + 1
+goto again
+done:
+n = q - p
+return n
+end
+
+proc nsSave path
+local s n p left nextPtr
+s = addr nsState
+n = call nsLen path
+if n >= 4096 goto bad
+n = n + 1
+left = load64 s 56
+p = load64 s 48
+if n <= left goto fit
+p = call kAlloc 16384
+if p == 0 goto bad
+left = 16384
+fit:
+call kCopy p path n
+nextPtr = p + n
+left = left - n
+store64 s nextPtr 48
+store64 s left 56
+return p
+bad:
+return 0
+end
+
+proc nsAdd path mode data size cap
+local s n slot v saved offset
+s = addr nsState
+n = load64 s 8
+if n >= 65536 goto bad
+slot = call nsSlot path
+if slot == 0 goto bad
+v = load64 slot
+if v > 1 goto bad
+saved = call nsSave path
+if saved == 0 goto bad
+v = load64 s
+offset = n * 64
+v = v + offset
+n = n + 1
+store64 v saved
+store64 v data 8
+store64 v size 16
+store64 v cap 24
+store64 v mode 32
+store64 v n 40
+store64 slot v
+store64 s n 8
+return v
+bad:
+return 0
+end
+
+proc nsDir path mode
+local v data
+v = call fsNode path
+if v == 0 goto createDir
+data = load64 v 8
+if data != 0 goto bad
+return v
+createDir:
+v = call nsAdd path mode 0 0 0
+return v
+bad:
+return 0
+end
+
+proc fsInit
+local s p q buf v i data size c n
+s = addr nsState
+p = call kAlloc 4194304
+if p == 0 goto bad
+store64 s p
+p = call kAlloc 1048576
+if p == 0 goto bad
+store64 s p 16
+store64 s 18 32
+p = addr nsRoot
+v = call nsDir p 0x41ed
+if v == 0 goto bad
+store64 s v 24
+p = addr nsTmp
+v = call nsDir p 0x43ff
+if v == 0 goto bad
+p = addr nsProc
+v = call nsDir p 0x416d
+if v == 0 goto bad
+p = addr nsSelf
+v = call nsDir p 0x416d
+if v == 0 goto bad
+buf = addr nsBuffers
+i = 0
+fileLoop:
+p = call imagePath i
+if p == 0 goto done
+n = call nsLen p
+if n >= 4096 goto bad
+n = n + 1
+call kCopy buf p n
+q = buf
+scan:
+q = q + 1
+c = load8 q
+if c == 0 goto file
+if c != 47 goto scan
+store8 q 0
+v = call nsDir buf 0x41ed
+if v == 0 goto bad
+store8 q 47
+goto scan
+file:
+data = call imageFile p
+if data == 0 goto bad
+size = call imageSize p
+v = call nsAdd p 0x81ed data size 0
+if v == 0 goto bad
+i = i + 1
+goto fileLoop
+done:
+n = load64 s 8
+store64 s n 40
+return 1
+bad:
+return 0
+end
+
+proc fsCwd
+local s v p
+s = addr nsState
+v = load64 s 24
+p = load64 v
+return p
+end
+
+# Return length after dropping the last component, clamped at root.
+proc nsUp p n
+local q c
+loop:
+if n <= 1 goto root
+n = n - 1
+q = p + n
+c = load8 q
+if c != 47 goto loop
+if n == 0 goto root
+return n
+root:
+return 1
+end
+
+proc fsPath fd src which
+local p
+p = call nsResolve fd src which 0
+return p
+end
+
+# kind 1 allows mkdir's missing final directory with trailing slashes.
+# Mutation kinds reject final dot and dot-dot instead of modifying their targets.
+proc nsResolve fd src which kind
+local s buf p n c q v data base first len total err slash
+s = addr nsState
+err = 14
+if which > 1 goto bad
+buf = addr nsBuffers
+p = buf + 8192
+n = call userText src p 4096
+if n == 0 goto bad
+err = 2
+if n == 1 goto bad
+which = which * 4096
+buf = buf + which
+c = load8 p
+if c == 47 goto absolute
+fd = fd & 0xffffffff
+if fd == NS_CWD goto cwd
+err = 9
+v = call fdEntry fd
+if v == 0 goto bad
+v = load64 v
+err = 20
+if v == 0 goto bad
+data = load64 v 8
+if data != 0 goto bad
+base = load64 v
+goto relative
+cwd:
+base = call fsCwd
+relative:
+err = 2
+if base == 0 goto bad
+n = call nsLen base
+call kCopy buf base n
+goto component
+absolute:
+store8 buf 47
+n = 1
+component:
+c = load8 p
+if c == 0 goto done
+if c != 47 goto beginPart
+p = p + 1
+goto component
+beginPart:
+first = p
+scan:
+p = p + 1
+c = load8 p
+if c == 0 goto boundary
+if c != 47 goto scan
+boundary:
+slash = c
+len = p - first
+skip:
+c = load8 p
+if c != 47 goto classify
+p = p + 1
+goto skip
+classify:
+q = load8 first
+if q != 46 goto append
+if len == 1 goto dot
+if len != 2 goto append
+q = load8 first 1
+if q != 46 goto append
+n = call nsUp buf n
+dot:
+if kind == 0 goto component
+if c != 0 goto component
+err = 22
+goto bad
+append:
+q = buf + n
+if n == 1 goto copyPart
+store8 q 47
+n = n + 1
+q = q + 1
+copyPart:
+err = 36
+total = n + len
+if total >= 4096 goto bad
+call kCopy q first len
+n = total
+if slash == 0 goto done
+q = buf + n
+store8 q 0
+v = call fsNode buf
+if v != 0 goto checkDir
+if c != 0 goto missing
+if kind == 1 goto done
+missing:
+err = 2
+goto bad
+checkDir:
+err = 20
+data = load64 v 8
+if data != 0 goto bad
+goto component
+done:
+q = buf + n
+store8 q 0
+return buf
+bad:
+store64 s err 64
+return 0
+end
+
+# Trusted canonical input. Recheck parent even for callers outside fsMeta.
+proc fsCreate path mode
+local s n buf q parent v data cap mask typ
+s = addr nsState
+n = load64 s 8
+if n >= 65536 goto bad
+v = call fsNode path
+if v != 0 goto bad
+n = call nsLen path
+if n >= 4096 goto bad
+if n < 2 goto bad
+n = call nsUp path n
+buf = addr nsBuffers
+buf = buf + 8192
+call kCopy buf path n
+q = buf + n
+store8 q 0
+parent = call fsNode buf
+if parent == 0 goto bad
+data = load64 parent 8
+if data != 0 goto bad
+cap = 0
+mask = load64 s 32
+mask = mask ^ 511
+typ = mode & 0xf000
+mode = mode & mask
+mode = mode | typ
+if typ == 0x4000 goto addNode
+if typ != 0x8000 goto bad
+cap = 4096
+data = call kAlloc cap
+if data == 0 goto bad
+addNode:
+v = call nsAdd path mode data 0 cap
+return v
+bad:
+return 0
+end
+
+proc nsEmpty path
+local i v p q r a b
+i = 0
+again:
+v = call fsAt i
+if v == 0 goto yes
+i = i + 1
+p = load64 v
+if p == 0 goto again
+q = path
+r = p
+compare:
+a = load8 q
+b = load8 r
+if a == 0 goto boundary
+if a != b goto again
+q = q + 1
+r = r + 1
+goto compare
+boundary:
+if b != 47 goto again
+return 0
+yes:
+return 1
+end
+
+# Limit rename to scratch regular files. Reuse one destination page per
+# renamed inode, indexed separately so reserved vnode words remain untouched.
+space nsRenamePages 8
+proc nsMove v dest flags
+local s slot oldSlot p target ino limit data pages cell saved n err
+s = addr nsState
+data = load64 v 8
+err = 38
+if data == 0 goto bad
+slot = call nsSlot dest
+err = 28
+if slot == 0 goto bad
+target = load64 slot
+if target <= 1 goto prepare
+err = 17
+if flags != 0 goto bad
+if target == v goto done
+ino = load64 target 40
+limit = load64 s 40
+err = 30
+if ino <= limit goto bad
+data = load64 target 8
+err = 21
+if data == 0 goto bad
+prepare:
+err = 12
+p = addr nsRenamePages
+pages = load64 p
+if pages != 0 goto ready
+pages = call kAlloc 524288
+if pages == 0 goto bad
+store64 p pages
+ready:
+ino = load64 v 40
+ino = ino - 1
+cell = ino * 8
+cell = pages + cell
+saved = load64 cell
+if saved != 0 goto publish
+saved = call kAlloc 4096
+if saved == 0 goto bad
+store64 cell saved
+publish:
+p = load64 v
+oldSlot = call nsSlot p
+n = call nsLen dest
+n = n + 1
+call kCopy saved dest n
+store64 oldSlot 1
+if target <= 1 goto linkNew
+store64 target 0
+linkNew:
+store64 v saved
+store64 slot v
+done:
+return 0
+bad:
+err = 0 -% err
+return err
+end
+
+proc fsMeta frame
+local s nr a b c d flags fd src fd2 src2 mode kind path v data err n ok ino limit slot dest
+s = addr nsState
+nr = load64 frame 112
+a = load64 frame 72
+b = load64 frame 80
+c = load64 frame 88
+d = load64 frame 40
+if nr == 79 goto getcwd
+if nr == 95 goto umask
+if nr == 81 goto fchdir
+fd = NS_CWD
+src = a
+fd2 = NS_CWD
+src2 = b
+mode = b
+flags = 0
+kind = 2
+if nr == 80 goto chdir
+if nr == 82 goto resolve
+if nr == 83 goto mkdir
+if nr == 84 goto resolve
+if nr == 87 goto resolve
+fd = a
+src = b
+mode = c
+fd2 = c
+src2 = d
+if nr == 258 goto mkdir
+if nr == 263 goto unlinkat
+if nr == 264 goto resolve
+err = 38
+if nr != 316 goto bad
+flags = load32 frame 56
+err = 22
+if flags > 1 goto bad
+goto resolve
+unlinkat:
+c = c & 0xffffffff
+nr = 87
+if c == 0 goto resolve
+err = 22
+if c != 512 goto bad
+nr = 84
+goto resolve
+chdir:
+kind = 0
+goto resolve
+mkdir:
+kind = 1
+resolve:
+path = call nsResolve fd src 0 kind
+if path == 0 goto pathError
+v = call fsNode path
+if kind == 1 goto createDir
+err = 2
+if v == 0 goto bad
+if nr == 80 goto setcwd
+ino = load64 v 40
+limit = load64 s 40
+err = 30
+if ino <= limit goto bad
+if nr == 84 goto removeDir
+if nr == 87 goto unlinkFile
+dest = call nsResolve fd2 src2 1 2
+if dest == 0 goto pathError
+ok = call nsMove v dest flags
+return ok
+createDir:
+err = 17
+if v != 0 goto bad
+mode = mode & 511
+mode = mode | 0x4000
+v = call fsCreate path mode
+err = 28
+if v == 0 goto bad
+return 0
+removeDir:
+data = load64 v 8
+err = 20
+if data != 0 goto bad
+data = load64 s 24
+err = 16
+if data == v goto bad
+ok = call nsEmpty path
+err = 39
+if ok == 0 goto bad
+goto remove
+unlinkFile:
+data = load64 v 8
+err = 21
+if data == 0 goto bad
+remove:
+slot = call nsSlot path
+store64 slot 1
+store64 v 0
+return 0
+fchdir:
+a = a & 0xffffffff
+v = call fdEntry a
+err = 9
+if v == 0 goto bad
+v = load64 v
+err = 20
+if v == 0 goto bad
+path = load64 v
+err = 2
+if path == 0 goto bad
+setcwd:
+data = load64 v 8
+err = 20
+if data != 0 goto bad
+store64 s v 24
+return 0
+getcwd:
+path = call fsCwd
+n = call nsLen path
+n = n + 1
+err = 34
+if b < n goto bad
+ok = call userOk a n 1
+err = 14
+if ok == 0 goto bad
+call kCopy a path n
+return n
+umask:
+mode = load64 s 32
+a = a & 511
+store64 s a 32
+return mode
+pathError:
+err = load64 s 64
+bad:
+err = 0 -% err
+return err
+end
