@@ -105,24 +105,37 @@ theorem advance (page : Page) (wr : WriteReplies) (mount : Mounted e world)
   exact ⟨t,_,path.silentThen route,⟨rfl,⟨page,_,_,site.call,header.ingress site.call page,
     read.result,read.outcome⟩,f,es,wr,read.file,read.post,rfl⟩,saved,(h.placed prepared read).2⟩
 
+-- Strengthen `fill` with a command equality. A `Schedule` alone permits
+-- additional local calls between the sibling reads.
+theorem fillCommands (page : Page) (wr : WriteReplies) (mount : Mounted e world)
+    (prior : ReadRounds (observations e.env) e.path r files)
+    (batch : Batch (observations e.env) r.dir files (before ++ more))
+    (h : Queue s e.path r (files ++ before) more) :
+    ∃ t es, Run (resume more) s B.resolve t es ∧ Schedule seed e world (filesAt r.dir more) es ∧
+      Held t e.path r (files ++ before ++ more) ∧ Arguments s t ∧
+      es.map HostPort.Event.command = List.replicate more.length 20 := by
+  induction more generalizing before s with
+  | nil =>
+    rw [List.append_nil]
+    exact ⟨s,[],Run.refl,.nil,h.toHeld,fun _ _ => rfl,rfl⟩
+  | cons f rest ih =>
+    obtain ⟨name,src⟩ := f
+    obtain ⟨u,ev,path,read,next,args⟩ := advance page wr mount (locate prior batch) h
+    rw [List.append_assoc] at next
+    obtain ⟨t,es,tail,order,last,kept,cmds⟩ := ih (before := before ++ [(name,src)])
+      (by simpa only [List.append_assoc,List.singleton_append] using batch) next
+    refine ⟨_,ev :: es,path.trans tail,.file read order,?_,args.trans kept,?_⟩
+    · simpa only [List.append_assoc,List.singleton_append] using last
+    · rw [List.map_cons,read.command,cmds,List.length_cons,List.replicate_succ]
+
 theorem fill (page : Page) (wr : WriteReplies) (mount : Mounted e world)
     (prior : ReadRounds (observations e.env) e.path r files)
     (b : Batch (observations e.env) r.dir files (before ++ more))
     (h : Queue s e.path r (files ++ before) more) :
     ∃ t es, Run (resume more) s B.resolve t es ∧ Schedule seed e world (filesAt r.dir more) es ∧
       Held t e.path r (files ++ before ++ more) ∧ Arguments s t := by
-  induction more generalizing before s with
-  | nil =>
-    rw [List.append_nil]
-    exact ⟨s,[],Run.refl,.nil,h.toHeld,fun _ _ => rfl⟩
-  | cons f rest ih =>
-    obtain ⟨name,src⟩ := f
-    obtain ⟨u,ev,path,read,next,args⟩ := advance page wr mount (locate prior b) h
-    rw [List.append_assoc] at next
-    obtain ⟨t,es,tail,order,last,kept⟩ := ih (before := before ++ [(name,src)])
-      (by simpa only [List.append_assoc,List.singleton_append] using b) next
-    refine ⟨_,ev :: es,path.trans tail,.file read order,?_,args.trans kept⟩
-    simpa only [List.append_assoc,List.singleton_append] using last
+  obtain ⟨_,_,path,order,last,args,_⟩ := fillCommands (seed := seed) page wr mount prior b h
+  exact ⟨_,_,path,order,last,args⟩
 
 end Resolve
 end FormLang.Stage2.HostedCompile

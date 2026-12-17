@@ -47,6 +47,17 @@ variable {name : Cells} {f : HostedFile.St} {regs0 : Fin 21 → Nat}
   {before after prior : List File}
 variable {final : List File} {result : Option (List File)} {z : St}
 
+open ProofInbox (Observations First)
+open Artifact (codes)
+
+/-- The command projection up to, but not including, the next resolver call.
+Each retry is followed by exactly one slot 20 call per requested sibling. -/
+inductive RoundCommands (obs : Observations) (q : Path) (r : Root) :
+    List File → List Nat → Prop where
+  | first {src : Cells} : First obs q r src → RoundCommands obs q r [(codes r.stem,src)] [20]
+  | retry {files more : List File} {cmds : List Nat} : RoundCommands obs q r files cmds → Batch obs r.dir files more →
+      RoundCommands obs q r (files ++ more) (cmds ++ ([1,9] ++ List.replicate more.length 20))
+
 private theorem snapshot (rounds : ReadRounds obs q r files) : Snapshot true files := by
   cases rounds with
   | first first => exact first.snapshot
@@ -58,6 +69,9 @@ structure Completed (seed : Bytes) (e : Inputs) (world : Directory) (r : Root)
   order : ∃ more, final = files ++ more ∧ Schedule seed e world (filesAt r.dir more) es
   ready : Closed t imp root
   args : Arguments s t
+  commands : ∀ cmds, RoundCommands (observations e.env) e.path r files cmds →
+    ∃ last, RoundCommands (observations e.env) e.path r final last ∧
+      cmds ++ es.map HostPort.Event.command = last ++ [1,9]
 
 theorem complete (ok : LinuxSeed.verify seed = true) (page : Page) (wr : WriteReplies)
     (mount : Mounted e world) (history : ReadRounds (observations e.env) e.path r files)
@@ -72,11 +86,12 @@ theorem complete (ok : LinuxSeed.verify seed = true) (page : Page) (wr : WriteRe
     obtain ⟨path,closed⟩ := call.accept res
     have clients : Schedule seed e world [] es := by
       simpa using (Schedule.prepend (e := e) (world := world) call.localCalls .nil)
-    exact ⟨t,es,path,⟨[],(List.append_nil _).symm,clients⟩,closed,call.args⟩
+    exact ⟨t,es,path,⟨[],(List.append_nil _).symm,clients⟩,closed,call.args,
+      fun cmds rounds => ⟨cmds,rounds,by rw [call.commands]⟩⟩
   | @retry files added out b _ ih =>
     obtain ⟨t,es,call⟩ := attempt ok h (snapshot history)
     obtain ⟨ask,queue⟩ := call.ask b
-    obtain ⟨u,fs,filled,calls,held,args⟩ := fill (seed := seed) page wr mount history
+    obtain ⟨u,fs,filled,calls,held,args,cmds⟩ := fillCommands (seed := seed) page wr mount history
       (before := []) (more := added) b (by simpa using queue)
     have start : resume added = B.request := by
       have ne := b.fresh.1
@@ -88,9 +103,14 @@ theorem complete (ok : LinuxSeed.verify seed = true) (page : Page) (wr : WriteRe
     obtain ⟨z,gs,last⟩ := ih (.retry history b) successful held
     obtain ⟨suffix,eq,sched⟩ := last.order
     refine ⟨z,_,ask.trans (filled.trans last.path),⟨added ++ suffix,by rwa [←List.append_assoc],?_⟩,
-      last.ready,call.args.trans (args.trans last.args)⟩
-    rw [filesAt,List.map_append]
-    exact .prepend call.localCalls (calls.append sched)
+      last.ready,call.args.trans (args.trans last.args),?_⟩
+    · rw [filesAt,List.map_append]
+      exact .prepend call.localCalls (calls.append sched)
+    intro ns rounds
+    obtain ⟨out,steps,eq⟩ := last.commands _ (.retry rounds b)
+    refine ⟨out,steps,?_⟩
+    rw [List.map_append,List.map_append,call.commands,cmds,←eq]
+    simp only [List.append_assoc]
 
 /-- Name and body of the root, then all siblings in their acquired order. -/
 def names (path dir : Path) : List File → List Fetch
@@ -104,6 +124,8 @@ structure Acquired (seed : Bytes) (e : Inputs) (world : Directory) (r : Root)
   resolved : Resolved true files imp root
   ready : Closed t imp root
   args : Arguments s t
+  commands : ∃ prior, RoundCommands (observations e.env) e.path r files prior ∧
+    es.map HostPort.Event.command = prior ++ [1,9]
 
 theorem acquire (ok : LinuxSeed.verify seed = true) (page : Page) (wr : WriteReplies)
     (mount : Mounted e world) (initial : Initial e r s)
@@ -116,9 +138,11 @@ theorem acquire (ok : LinuxSeed.verify seed = true) (page : Page) (wr : WriteRep
   obtain ⟨u,ev,entry⟩ := rootRead page wr mount initial first
   obtain ⟨t,es,done⟩ := complete ok page wr mount (.first first) rest rfl res entry.toHeld
   obtain ⟨tail,order,calls⟩ := done.order
-  refine ⟨_,_,entry.path.trans done.path,?_,res,done.ready,entry.args.trans done.args⟩
-  rw [order]
-  exact .file entry.read calls
+  refine ⟨_,_,entry.path.trans done.path,?_,res,done.ready,entry.args.trans done.args,?_⟩
+  · rw [order]
+    exact .file entry.read calls
+  rw [List.map_append,List.map_singleton,entry.read.command]
+  exact done.commands _ (.first first)
 
 end Resolve
 end FormLang.Stage2.HostedCompile

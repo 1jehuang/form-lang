@@ -62,6 +62,9 @@ structure Stopped (seed : Bytes) (files : Files) (s t : St) (es : List Event) : 
   status : t.mem 75 ∈ [34,35,36,37,99]
   denied : Denied files
   args : Resolve.Arguments s t
+  commands : let ns := es.map HostPort.Event.command
+    (ns = [] ∧ t.mem 75 = 34) ∨ (ns = [1,8] ∧ t.mem 75 = 35) ∨
+    (ns = [1,7] ∨ ns = [1,8,1,7]) ∧ (t.mem 75 = 36 ∨ t.mem 75 = 37 ∨ t.mem 75 = 99)
 
 theorem ModuleReady.build (pre : ModuleReady p s) (ok : LinuxSeed.verify seed = true)
     (src : From true files p) (fit : Fits s) :
@@ -69,8 +72,11 @@ theorem ModuleReady.build (pre : ModuleReady p s) (ok : LinuxSeed.verify seed = 
   cases select : supply p with
   | none =>
     obtain ⟨t,_,path,calls,keep,exit⟩ := pre.denied_framed ok src select
-    refine .inl ⟨_,_,path,calls,?_,denied_input src select,keep⟩
-    split at exit <;> simp [exit.2]
+    refine .inl ⟨_,_,path,calls,?_,denied_input src select,keep,?_⟩
+    · split at exit <;> simp [exit.2]
+    split at exit
+    · exact .inl ⟨by rw [exit.1]; rfl,exit.2⟩
+    · exact .inr (.inl exit)
   | some arg =>
     obtain ⟨ws,cs⟩ := arg
     obtain ⟨t,g,es,c⟩ := pre.compile ok src select
@@ -83,9 +89,12 @@ theorem ModuleReady.build (pre : ModuleReady p s) (ok : LinuxSeed.verify seed = 
           product,Agrees.scalar src sel build,c.args.trans (fun i cell =>
             Simd.scalar_frame t i (by unfold Resolve.DriverWord at cell; omega))⟩
       obtain ⟨_,path,keep,bad⟩ := c.result.failure_framed good
-      refine .inl ⟨_,_,Run.thenSilent c.path path,c.calls,?_,denied_scalar src sel good,c.args.trans keep⟩
-      simp only [List.mem_cons,List.not_mem_nil,or_false]
-      exact .inr (.inr bad)
+      refine .inl ⟨_,_,Run.thenSilent c.path path,c.calls,?_,denied_scalar src sel good,c.args.trans keep,?_⟩
+      · simp only [List.mem_cons,List.not_mem_nil,or_false]
+        exact .inr (.inr bad)
+      refine .inr (.inr ⟨?_,bad⟩)
+      rw [c.commands,beforeRaw]
+      split <;> simp
     | vector source =>
       obtain ⟨_,_,_,lower,_,hit,raw,call,handoff,product⟩ :=
         c.result.vector ok src source.admitted (c.fits fit)

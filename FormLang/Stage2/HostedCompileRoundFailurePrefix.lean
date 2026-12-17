@@ -41,43 +41,12 @@ theorem load_none_of_step (rounds : ReadRounds obs q r files)
   obtain ⟨bad,noBatch⟩ := (ProofInbox.step_none_iff fits).mp stuck
   exact load_none_of_rounds rounds (.reject bad noBatch)
 
-/-- The command projection up to, but not including, the next resolver call.
-Each retry is followed by exactly one slot 20 call per requested sibling. -/
-inductive RoundCommands (obs : Observations) (q : Path) (r : Root) :
-    List File → List Nat → Prop where
-  | first {src} : First obs q r src → RoundCommands obs q r [(codes r.stem,src)] [20]
-  | retry {files more cmds} : RoundCommands obs q r files cmds → Batch obs r.dir files more →
-      RoundCommands obs q r (files ++ more) (cmds ++ ([1,9] ++ List.replicate more.length 20))
-
 structure ReachedRounds (seed : Bytes) (e : Inputs) (world : Directory) (r : Root)
     (files : List File) (s t : St) (es : List Event) : Prop extends Held t e.path r files where
   path : Run B.entry s B.resolve t es
   calls : Schedule seed e world (names e.path r.dir files) es
   args : Arguments s t
   commands : RoundCommands (observations e.env) e.path r files (es.map HostPort.Event.command)
-
--- Strengthen `fill` with a command equality. A `Schedule` alone permits
--- additional local calls between the sibling reads.
-private theorem fillCommands (page : Page) (wr : WriteReplies) (mount : Mounted e world)
-    (prior : ReadRounds (observations e.env) e.path r files)
-    (batch : Batch (observations e.env) r.dir files (before ++ more))
-    (h : Queue s e.path r (files ++ before) more) :
-    ∃ t es, Run (resume more) s B.resolve t es ∧ Schedule seed e world (filesAt r.dir more) es ∧
-      Held t e.path r (files ++ before ++ more) ∧ Arguments s t ∧
-      es.map HostPort.Event.command = List.replicate more.length 20 := by
-  induction more generalizing before s with
-  | nil =>
-    rw [List.append_nil]
-    exact ⟨s,[],Run.refl,.nil,h.toHeld,fun _ _ => rfl,rfl⟩
-  | cons f rest ih =>
-    obtain ⟨name,src⟩ := f
-    obtain ⟨u,ev,path,read,next,args⟩ := advance page wr mount (locate prior batch) h
-    rw [List.append_assoc] at next
-    obtain ⟨t,es,tail,order,last,kept,cmds⟩ := ih (before := before ++ [(name,src)])
-      (by simpa only [List.append_assoc,List.singleton_append] using batch) next
-    refine ⟨_,ev :: es,path.trans tail,.file read order,?_,args.trans kept,?_⟩
-    · simpa only [List.append_assoc,List.singleton_append] using last
-    · rw [List.map_cons,read.command,cmds,List.length_cons,List.replicate_succ]
 
 private theorem names_append (snap : Snapshot true files) (path dir : Path) (more : List File) :
     names path dir (files ++ more) = names path dir files ++ filesAt dir more := by
