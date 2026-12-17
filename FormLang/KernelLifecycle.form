@@ -1,0 +1,62 @@
+# One arbitrary address, within a single ownership epoch. E means in
+# the permitted user region and backed outside the trusted Entry frame.
+# Initial placement is a premise. Fresh allocations start new epochs.
+# This is a policy model, not a refinement proof for assembly or the CPU.
+# Read abstracts pgLimit + successful walk + pgBytes mask 5 (P and U),
+# not U alone. Write adds W (mask 7), execute adds absence of NX.
+def Denied : Prop := forall (Z : Prop), Z
+def State : Type := (Prop -> Prop -> Prop -> Prop) -> Prop
+def leaf (r w x : Prop) : State := fun (k : Prop -> Prop -> Prop -> Prop) => k r w x
+def Read (s : State) : Prop := s (fun (r w x : Prop) => r)
+def W (s : State) : Prop := s (fun (r w x : Prop) => w)
+def X (s : State) : Prop := s (fun (r w x : Prop) => x)
+structure Write (s : State) : Prop where
+  read : Read s; bit : W s
+structure Execute (s : State) : Prop where
+  read : Read s; bit : X s
+structure Safe (E : Prop) (s : State) : Prop where
+  region : Read s -> E; exclusive : W s -> X s -> Denied
+
+# Guest accesses, traps and returns preserve permissions or drop rights.
+# Kernel reprotection may switch W to X or vice versa, but cannot
+# restore revoked access. Split pgEdit's rejection of W|X into two
+# allowed cases. Unrelated page edits stutter at this address.
+structure Drop (s : State) (t : State) : Prop where
+  read : Read t -> Read s; write : W t -> W s; exec : X t -> X s
+def Restrict (s t : State) : Prop := Read t -> Read s
+def NX (t : State) : Prop := X t -> Denied
+def RO (t : State) : Prop := W t -> Denied
+inductive Reach : State -> State -> Prop where
+  | start (s : State) : Reach s s
+  | guest (a : State) (s : State) (t : State) (p : Reach a s) (d : Drop s t) : Reach a t
+  | nx (a : State) (s : State) (t : State) (p : Reach a s) (r : Restrict s t) (n : NX t) : Reach a t
+  | ro (a : State) (s : State) (t : State) (p : Reach a s) (r : Restrict s t) (n : RO t) : Reach a t
+
+theorem preserve (E : Prop) (a b : State) (p : Reach a b) : Safe E a -> Safe E b :=
+  let pull : forall (s t : State), (Read t -> Read s) -> Safe E s -> Read t -> E :=
+    fun (s t : State) (r : Read t -> Read s) (h : Safe E s) (u : Read t) => Safe_region E s h (r u);
+  p (fun (s t : State) => Safe E s -> Safe E t)
+    (fun (s : State) (h : Safe E s) => h)
+    (fun (i s t : State) (ih : Safe E i -> Safe E s) (d : Drop s t) (h : Safe E i) =>
+      have hs : Safe E s := ih h;
+      Safe_mk E t (pull s t (Drop_read s t d) hs)
+        (fun (w : W t) (x : X t) => Safe_exclusive E s hs (Drop_write s t d w) (Drop_exec s t d x)))
+    (fun (i s t : State) (ih : Safe E i -> Safe E s) (r : Read t -> Read s) (n : X t -> Denied) (h : Safe E i) =>
+      Safe_mk E t (pull s t r (ih h)) (fun (w : W t) => n))
+    (fun (i s t : State) (ih : Safe E i -> Safe E s) (r : Read t -> Read s) (n : W t -> Denied) (h : Safe E i) =>
+      Safe_mk E t (pull s t r (ih h)) (fun (w : W t) (x : X t) => n w))
+
+theorem noFrameWrite (E : Prop) (a b : State) (p : Reach a b) (h : Safe E a)
+    (outside : E -> Denied) (w : Write b) : Denied :=
+  outside (Safe_region E b (preserve E a b p h) (Write_read b w))
+theorem noWX (E : Prop) (a b : State) (p : Reach a b) (h : Safe E a)
+    (w : Write b) (x : Execute b) : Denied :=
+  Safe_exclusive E b (preserve E a b p h) (Write_bit b w) (Execute_bit b x)
+
+def revoked : State := leaf Denied Denied Denied
+theorem revoke (a b : State) (p : Reach a b) : Reach a revoked :=
+  Reach_nx a b revoked p (fun (r : Denied) => r (Read b)) (fun (x : Denied) => x)
+theorem staysRevoked (b : State) (p : Reach revoked b) : Read b -> Denied :=
+  let id : Denied -> Denied := fun (d : Denied) => d;
+  Safe_region Denied b (preserve Denied revoked b p
+    (Safe_mk Denied revoked id (fun (w : Denied) => id)))
