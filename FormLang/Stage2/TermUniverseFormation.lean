@@ -77,10 +77,10 @@ theorem universal (fam : ∀ x, mem x (instanceD.univ 0) → mem (app b x) (inst
 /-- Testing the whole positive shell does not require a second truth
 condition. Every product in the shell is comparable through another
 product to one specific *typed* product. -/
-theorem shell (n : Nat)
+theorem shell_saturated (n : Nat)
     (fam : ∀ x, Window.possibleCode n x → mem (app b x) (instanceD.univ 0)) :
-    mem (pair (instanceD.univ (n+1)) b) (instanceD.univ 0) := by
-  refine tested (.high n) fam ?_
+    (∀ x, (Window.high n).must x → mem K (app b x)) →
+      ∀ x, (Window.high n).may x → mem K (app b x) := by
   rintro h _ (rfl | rfl | ⟨a, d, rfl⟩)
   · exact h _ (.inl rfl)
   · exact h _ (.inr (.inl rfl))
@@ -90,5 +90,10 @@ theorem shell (n : Nat)
         (mono_right pairing hx) (le_refl d))))
     exact (cmp a (into_union_left _ _)).mpr ((cmp _ (into_union_right _ _)).mp
       (h _ (.inr (.inr ⟨d, rfl⟩))))
+
+theorem shell (n : Nat)
+    (fam : ∀ x, Window.possibleCode n x → mem (app b x) (instanceD.univ 0)) :
+    mem (pair (instanceD.univ (n+1)) b) (instanceD.univ 0) :=
+  tested (.high n) fam (shell_saturated n fam)
 
 end FormLang.Stage2.TermKernel.TermAlgebra.Ordered.Tables.Guarded
