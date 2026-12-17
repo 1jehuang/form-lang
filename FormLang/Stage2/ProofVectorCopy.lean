@@ -1,4 +1,5 @@
 import FormLang.Stage2.ProofVectorMemory
+import FormLang.Stage2.SimdGuestSafety
 
 /-!
 # From two compiled reservations to one physical SIMD result
@@ -69,10 +70,10 @@ theorem Copied.quote_eq (c : Copied seed v x y z p m rows file) (q : ProofSource
 variable (both : Both seed v.toWindow x y hw counter p m rows input image body file)
 include both
 
-theorem Both.copied (src : Source files q p) (ok : LinuxSeed.verify seed = true)
-    (safe : SimdGuest.Safe v (start v x y p)) : ∃ z, Copied seed v x y z p m rows file := by
+theorem Both.copied (src : Source files q p) (ok : LinuxSeed.verify seed = true) :
+    ∃ z, Copied seed v x y z p m rows file := by
   obtain ⟨entry,up,data⟩ := both.entry
-  obtain ⟨z,run,got⟩ := both.simd_run src ok entry safe data
+  obtain ⟨z,run,got⟩ := both.simd_run src ok entry (SimdGuest.safe_of_entry ok entry) data
   have same : Same (upper v z) (upper v y) := fun _ hi => (run.upper _ hi).trans (up _ hi)
   have sizeEq : (readPayload (lowerRAM v z)).length = (raw (upper v y)).length :=
     (congrArg List.length got.payload).trans both.emit.scalar.size.2

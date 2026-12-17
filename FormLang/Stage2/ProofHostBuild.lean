@@ -83,8 +83,8 @@ theorem Built.candidate (a : Built b v d) : HostFile.candidate d.memory d.length
   | scalar _ launch => exact launch.candidate
   | vector o => exact o.copied.candidate
 
-/-- Mounted reads and a compiler entry lead to a definite branch; slot
-37 safety is required only on an actually prepared vector packet. -/
+/-- Mounted reads and a compiler entry lead to a definite branch.
+The vector path derives slot 37 safety from its physical entry. -/
 theorem dispatch (setup : Vector.Boot b v) :
     Survey b.seed b.reads ∧ (Stopped b ∨ ∃ d, Built b v d) := by
   refine ⟨setup.mounted.survey,?_⟩

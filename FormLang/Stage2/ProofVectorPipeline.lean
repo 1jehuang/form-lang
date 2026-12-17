@@ -68,16 +68,13 @@ theorem Origin.receipt_iff (o : Origin b v d) {tr : Transcript} {file : Bytes} :
       Passed true d.plan (d.snapshot v) tr ∧ d.file = file := by
   rw [o.input.receipt o.source,o.both.verify_iff o.source o.copied]
 
-/-- Mappings extend the scalar window. Dynamic safety is needed at the
-actual staged slot-37 input only. No proof or target service is needed. -/
+/-- Mappings extend the scalar window. Slot 37 dynamic safety follows
+from entry. No proof or target service is needed to produce the image. -/
 structure Boot (b : Host) (v : Window) : Prop where
   mounted : Mounted b.seed b.reads b.target.store b.root
   mapping : v.toWindow = b.window
   entry : LinuxExec.Entry b.window b.initial
   hardware : NativeTrapRun.Reliable b.hw
-  safe : ∀ ⦃fs q p⦄, Read b fs → ProofVector.Source fs q p → ∀ ⦃y m rs i a body file⦄,
-    Both b.seed v.toWindow b.initial y b.hw b.counter p m rs i a body file →
-      SimdGuest.Safe v (start v b.initial y p)
 
 theorem Boot.begin (setup : Boot b v) (selection : attempt b = some (files,ws,cs)) :
     ∃ d, Origin b v d ∧ d.files = files ∧ d.program.records = ws ∧ d.program.text = cs := by
@@ -85,7 +82,7 @@ theorem Boot.begin (setup : Boot b v) (selection : attempt b = some (files,ws,cs
   have input := read setup.mounted got
   have entry : LinuxExec.Entry v.toWindow b.initial := setup.mapping.symm ▸ setup.entry
   obtain ⟨y,m,rows,i,a,body,file,both⟩ := src.both ok entry b.counter setup.hardware
-  obtain ⟨z,c⟩ := both.copied src ok (setup.safe input src both)
+  obtain ⟨z,c⟩ := both.copied src ok
   obtain ⟨h,ready⟩ := both.prepared src c b.dirty
   exact ⟨⟨files,q,p,y,m,rows,i,a,body,file,z,h⟩,⟨input,src,both,c,ready⟩,rfl,rfl,rfl⟩
 
