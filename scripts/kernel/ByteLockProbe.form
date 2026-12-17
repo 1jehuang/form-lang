@@ -1,0 +1,164 @@
+system
+# Static Linux x86-64 guest. Run in a private writable directory.
+string pathName ".form-byte-lock.tmp"
+string passed "FORM LOCK PASS"
+space record 32
+space statusWord 4
+const GETLK 5
+const SETLK 6
+const WRITE_LOCK 1
+const UNLOCK 2
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+# Reinitialize struct flock for every request, including SEEK_SET and pid.
+proc region fd cmd kind start length
+local p r
+p = addr record
+store64 p kind
+store64 p start 8
+store64 p length 16
+store64 p 0 24
+r = call raw 72 fd cmd p 0
+return r
+end
+
+# Query one interior byte, require the entire conflicting fragment.
+proc fragment fd owner start
+local pos p r
+pos = start + 1
+r = call region fd GETLK WRITE_LOCK pos 1
+if r != 0 goto fail
+p = addr record
+r = load32 p
+if r != WRITE_LOCK goto fail
+r = load64 p 8
+if r != start goto fail
+r = load64 p 16
+if r != 10 goto fail
+r = load32 p 24
+if r != owner goto fail
+return 0
+fail:
+return 1
+end
+
+proc child fd owner
+local r err p
+r = call fragment fd owner 10
+if r != 0 goto fail
+r = call fragment fd owner 30
+if r != 0 goto fail
+r = call region fd SETLK WRITE_LOCK 19 2
+err = 0 -% 11
+if r == err goto blocked
+err = 0 -% 13
+if r != err goto fail
+blocked:
+r = call region fd GETLK WRITE_LOCK 20 10
+if r != 0 goto fail
+p = addr record
+r = load16 p
+if r != UNLOCK goto fail
+# Keep this lock until exit, with the parent's open description still live.
+r = call region fd SETLK WRITE_LOCK 20 10
+if r != 0 goto fail
+return 0
+fail:
+return 1
+end
+
+proc reaped pid
+local p r
+p = addr statusWord
+store32 p 0xffffffff
+r = call raw 61 pid p 0 0
+if r != pid goto fail
+r = load32 p
+if r != 0 goto fail
+return 0
+fail:
+return 1
+end
+
+proc probe
+local path fd owner pid r err copy p text i byte
+path = addr pathName
+# O_RDWR | O_CREAT | O_EXCL, mode 0600.
+fd = call raw 2 path 194 384 0
+if fd > 0x7fffffff goto fail
+r = call raw 87 path 0 0 0
+if r != 0 goto fail
+owner = call raw 39 0 0 0 0
+if owner == 0 goto fail
+if owner > 0x7fffffff goto fail
+# SEEK_SET starting before byte zero must fail with EINVAL.
+r = call region fd SETLK WRITE_LOCK 0xffffffffffffffff 1
+err = 0 -% 22
+if r != err goto fail
+r = call region fd SETLK WRITE_LOCK 10 30
+if r != 0 goto fail
+r = call region fd SETLK UNLOCK 20 10
+if r != 0 goto fail
+pid = call raw 57 0 0 0 0
+if pid == 0 goto firstChild
+if pid > 0x7fffffff goto fail
+r = call reaped pid
+if r != 0 goto fail
+# Child exit freed the middle. Refill it, then close only a duplicate.
+r = call region fd SETLK WRITE_LOCK 20 10
+if r != 0 goto fail
+copy = call raw 32 fd 0 0 0
+if copy > 0x7fffffff goto fail
+if copy == fd goto fail
+r = call raw 3 copy 0 0 0
+if r != 0 goto fail
+# A different process must now be able to lock the entire original range.
+pid = call raw 57 0 0 0 0
+if pid == 0 goto secondChild
+if pid > 0x7fffffff goto fail
+r = call reaped pid
+if r != 0 goto fail
+r = call raw 3 fd 0 0 0
+if r != 0 goto fail
+text = addr passed
+p = addr record
+i = 0
+emit:
+byte = load8 text
+store8 p byte
+text = text + 1
+p = p + 1
+i = i + 1
+if i < 14 goto emit
+store8 p 10
+p = addr record
+r = call raw 1 1 p 15 0
+if r != 15 goto fail
+return 0
+firstChild:
+r = call child fd owner
+return r
+secondChild:
+r = call region fd SETLK WRITE_LOCK 10 30
+if r != 0 goto fail
+return 0
+fail:
+return 1
+end
