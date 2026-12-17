@@ -1,0 +1,301 @@
+system
+# Templates encode quotes, backslashes, CR and LF as %, ~, @ and !.
+space endpoint 16
+space packet 131072
+space output 2048
+string readyMsg "READY!"
+string doneMsg "DONE!"
+string getLine "GET /v1/models HTTP/1.1"
+string postLine "POST /v1/chat/completions HTTP/1.1"
+string lengthKey "content-length:"
+string transferKey "transfer-encoding:"
+string models "HTTP/1.1 200 OK@!Connection: close@!Content-Type: application/json@!Content-Length: 58@!@!{%object%:%list%,%data%:[{%id%:%local%,%object%:%model%}]}"
+string invoke "HTTP/1.1 200 OK@!Connection: close@!Content-Type: text/event-stream@!Content-Length: 627@!@!data: {%id%:%chatcmpl-local%,%object%:%chat.completion.chunk%,%created%:12345,%model%:%local%,%choices%:[{%index%:0,%delta%:{%role%:%assistant%,%tool_calls%:[{%index%:0,%id%:%test-id%,%type%:%function%,%function%:{%name%:%bash%,%arguments%:%{~%command~%:~%cd /tmp && form --assembly /probe.form unit.s && as --64 -o unit.o unit.s && ld -o unit unit.o && ./unit~%,~%intent~%:~%Compile and execute the isolated Form probe~%}%}}]},%finish_reason%:null}]}!!data: {%id%:%chatcmpl-local%,%object%:%chat.completion.chunk%,%created%:12345,%model%:%local%,%choices%:[{%index%:0,%delta%:{},%finish_reason%:%tool_calls%}]}!!data: [DONE]!!"
+string answer "HTTP/1.1 200 OK@!Connection: close@!Content-Type: text/event-stream@!Content-Length: 361@!@!data: {%id%:%chatcmpl-local%,%object%:%chat.completion.chunk%,%created%:12345,%model%:%local%,%choices%:[{%index%:0,%delta%:{%role%:%assistant%,%content%:%FORM GUEST%},%finish_reason%:null}]}!!data: {%id%:%chatcmpl-local%,%object%:%chat.completion.chunk%,%created%:12345,%model%:%local%,%choices%:[{%index%:0,%delta%:{},%finish_reason%:%stop%}]}!!data: [DONE]!!"
+string shellName "bash"
+string toolRole "%role%:%tool%"
+string toolKey "%tool_call_id%"
+string toolId "%tool_call_id%:%test-id%"
+string success "FORM PROBE PASS"
+string statusText "Command finished with exit code: 0"
+string assemblyText "/probe.form -> unit.s"
+
+proc reply fd phase body limit
+local s r
+if phase == 1 goto result
+s = addr shellName
+r = call contains body limit s
+if r == 0 goto fail
+s = addr toolRole
+r = call contains body limit s
+if r == 1 goto fail
+s = addr toolKey
+r = call contains body limit s
+if r == 1 goto fail
+s = addr invoke
+goto send
+result:
+s = addr toolRole
+r = call contains body limit s
+if r == 0 goto fail
+s = addr toolId
+r = call contains body limit s
+if r == 0 goto fail
+s = addr success
+r = call contains body limit s
+if r == 0 goto fail
+s = addr statusText
+r = call contains body limit s
+if r == 0 goto fail
+s = addr assemblyText
+r = call contains body limit s
+if r == 0 goto fail
+s = addr answer
+goto send
+send:
+r = call emit fd s
+if r == 0 goto fail
+return 2
+fail:
+return 0
+end
+
+machine .text
+machine .globl _start
+machine _start:
+machine call serve
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine fk_4_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine syscall
+machine ret
+
+proc decode c
+if c == 37 goto quote
+if c == 126 goto slash
+if c == 64 goto cr
+if c == 33 goto lf
+return c
+quote:
+return 34
+slash:
+return 92
+cr:
+return 13
+lf:
+return 10
+end
+
+proc emit fd text
+local p q c n r
+p = addr output
+q = p
+copy:
+c = load8 text
+if c == 0 goto send
+c = call decode c
+store8 q c
+q = q + 1
+text = text + 1
+goto copy
+send:
+n = q - p
+r = call raw 1 fd p n
+if r == 0 goto fail
+if r > n goto fail
+p = p + r
+if p < q goto send
+return 1
+fail:
+return 0
+end
+
+# Return pointer past match or zero.
+proc prefix p limit pattern
+local c b
+loop:
+c = load8 pattern
+if c == 0 goto ok
+if p >= limit goto fail
+b = load8 p
+c = call decode c
+if b != c goto fail
+p = p + 1
+pattern = pattern + 1
+goto loop
+ok:
+return p
+fail:
+return 0
+end
+
+proc contains p limit pattern
+local r
+loop:
+if p >= limit goto absent
+r = call prefix p limit pattern
+if r != 0 goto found
+p = p + 1
+goto loop
+found:
+return 1
+absent:
+return 0
+end
+
+# Discovery returns 1, chat returns 2, any error returns zero.
+proc request fd phase
+local base line p limit cap n r c post seen size s q target
+base = addr packet
+cap = base + 131072
+line = base
+p = base
+limit = base
+post = 0
+seen = 0
+size = 0
+scan:
+n = limit - p
+if n >= 2 goto byte
+n = cap - limit
+if n == 0 goto fail
+r = call raw 0 fd limit n
+if r == 0 goto fail
+if r > n goto fail
+limit = limit + r
+goto scan
+byte:
+c = load16 p
+if c == 2573 goto boundary
+c = load8 p
+if c == 9 goto advance
+if c < 32 goto fail
+if c == 127 goto fail
+advance:
+p = p + 1
+goto scan
+boundary:
+if line != base goto header
+s = addr getLine
+r = call prefix line p s
+if r == p goto next
+s = addr postLine
+r = call prefix line p s
+if r != p goto fail
+post = 1
+goto next
+header:
+if line == p goto payload
+q = line
+fold:
+if q >= p goto fail
+c = load8 q
+if c == 58 goto key
+if c <= 32 goto fail
+if c < 65 goto step
+if c > 90 goto step
+c = c + 32
+store8 q c
+step:
+q = q + 1
+goto fold
+key:
+if q == line goto fail
+s = addr transferKey
+r = call prefix line p s
+if r != 0 goto fail
+s = addr lengthKey
+q = call prefix line p s
+if q == 0 goto next
+if seen != 0 goto fail
+seen = 1
+skip:
+if q >= p goto fail
+c = load8 q
+if c == 32 goto spaceByte
+if c != 9 goto digit
+spaceByte:
+q = q + 1
+goto skip
+digit:
+c = load8 q
+if c < 48 goto fail
+if c > 57 goto fail
+c = c - 48
+size = size * 10
+size = size + c
+if size > 131072 goto fail
+q = q + 1
+if q < p goto digit
+next:
+p = p + 2
+line = p
+goto scan
+payload:
+p = p + 2
+target = p + size
+if target > cap goto fail
+if limit > target goto fail
+if post == 1 goto receive
+if size != 0 goto fail
+s = addr models
+r = call emit fd s
+return r
+receive:
+if size == 0 goto fail
+if limit == target goto complete
+n = target - limit
+r = call raw 0 fd limit n
+if r == 0 goto fail
+if r > n goto fail
+limit = limit + r
+goto receive
+complete:
+r = call reply fd phase p limit
+return r
+fail:
+return 0
+end
+
+proc serve
+local sock a r fd phase count kind
+sock = call raw 41 2 1 0
+if sock > 2147483647 goto fail
+a = addr endpoint
+store16 a 2
+store16 a 0xd204 2
+store32 a 0x0100007f 4
+r = call raw 49 sock a 16
+if r != 0 goto fail
+r = call raw 50 sock 4 0
+if r != 0 goto fail
+a = addr readyMsg
+r = call emit 1 a
+if r == 0 goto fail
+phase = 0
+count = 0
+acceptNext:
+if count >= 16 goto fail
+count = count + 1
+fd = call raw 43 sock 0 0
+if fd > 2147483647 goto fail
+kind = call request fd phase
+r = call raw 3 fd 0 0
+if r != 0 goto fail
+if kind == 0 goto fail
+if kind == 1 goto acceptNext
+phase = phase + 1
+if phase < 2 goto acceptNext
+a = addr doneMsg
+r = call emit 1 a
+if r == 0 goto fail
+return 0
+fail:
+return 1
+end
