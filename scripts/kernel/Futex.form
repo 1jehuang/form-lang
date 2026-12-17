@@ -1,0 +1,198 @@
+system
+# Single CPU, IF clear: comparison and publication cannot race a wake.
+const FX_ALL 0xffffffff
+const FX_FOREVER 0xffffffffffffffff
+const FX_FAULT 0xfffffffffffffff2
+const FX_INVALID 0xffffffffffffffea
+const FX_UNSUPPORTED 0xffffffffffffffa1
+const FX_AGAIN 0xfffffffffffffff5
+
+# Round up to PIT ticks. Reserve the upper half for errors and infinity.
+proc fxTime ptr
+local ok sec ns ticks
+ok = call userOk ptr 16 0
+if ok == 0 goto fault
+sec = load64 ptr
+ns = load64 ptr 8
+if ns >= 1000000000 goto invalid
+if sec >= 0x8000000000000000 goto invalid
+if sec > 92233720368547757 goto overflow
+ticks = sec * 100
+ns = ns + 9999999
+ns = ns / 10000000
+ticks = ticks + ns
+return ticks
+overflow:
+return 0xffffffffffffffb5
+invalid:
+return FX_INVALID
+fault:
+return FX_FAULT
+end
+
+# Scan in task slot order. Requeue preserves mask and absolute deadline.
+proc fxScan group word count mask target moves
+local i total t v
+i = 0
+total = 0
+scan:
+if i >= 64 goto done
+if count != 0 goto inspect
+if moves == 0 goto done
+inspect:
+t = call taskAt i
+i = i + 1
+if t == 0 goto done
+v = load64 t
+if v != 3 goto scan
+v = load64 t 16
+if v != group goto scan
+v = load64 t 64
+if v != word goto scan
+v = load64 t 72
+v = v & mask
+if v == 0 goto scan
+total = total + 1
+if count == 0 goto move
+count = count - 1
+store64 t 0 368
+store64 t 0 56
+store64 t 1
+goto scan
+move:
+moves = moves - 1
+store64 t target 64
+goto scan
+done:
+return total
+end
+
+proc futexWake group word count mask
+local result
+result = call fxScan group word count mask 0 0
+return result
+end
+
+proc futexCall frame
+local nr word op val extra target bits mask t group v ticks now deadline
+nr = load64 frame 112
+word = load64 frame 72
+op = load32 frame 80
+if nr == 35 goto nano
+if nr == 230 goto clockSleep
+if nr != 202 goto unknown
+op = op & 0xffffff7f
+if op == 265 goto unsupported
+if op == 256 goto unsupported
+mask = FX_ALL
+bits = load32 frame 48
+if op == 9 goto bitset
+if op == 10 goto bitset
+if op == 0 goto check
+if op == 1 goto check
+if op == 3 goto check
+if op != 4 goto unknown
+goto check
+bitset:
+if bits == 0 goto invalid
+mask = bits
+check:
+v = word & 3
+if v != 0 goto invalid
+v = call userOk word 4 0
+if v == 0 goto fault
+t = call taskSelf
+group = load64 t 16
+val = load32 frame 88
+extra = load64 frame 40
+if op == 0 goto wait
+if op == 9 goto wait
+if val > 0x7fffffff goto invalid
+if op == 1 goto wake
+if op == 10 goto wake
+extra = extra & FX_ALL
+if extra > 0x7fffffff goto invalid
+target = load64 frame 56
+v = target & 3
+if v != 0 goto invalid
+v = call userOk target 4 0
+if v == 0 goto fault
+if op == 3 goto requeue
+v = load32 word
+if v != bits goto again
+requeue:
+v = call fxScan group word val mask target extra
+return v
+wake:
+v = call futexWake group word val mask
+return v
+wait:
+deadline = FX_FOREVER
+now = 0
+if extra == 0 goto compare
+ticks = call fxTime extra
+if ticks >= 0x8000000000000000 goto timeError
+now = call kTicks
+deadline = ticks
+if op == 9 goto compare
+deadline = now + ticks
+if deadline < now goto overflow
+if deadline == FX_FOREVER goto overflow
+compare:
+v = load32 word
+if v != val goto again
+if extra == 0 goto block
+if deadline <= now goto expired
+block:
+store64 t deadline 56
+store64 t word 64
+store64 t mask 72
+store64 frame 0 112
+store64 t 3
+return 0xffffffffffffefff
+clockSleep:
+word = word & FX_ALL
+if op > 1 goto invalid
+if word == 1 goto request
+if word != 0 goto unsupported
+# Relative CLOCK_REALTIME sleeps require no wall clock origin.
+if op == 1 goto unsupported
+request:
+word = load64 frame 88
+goto sleep
+nano:
+op = 0
+sleep:
+# On retry the request may have changed or been unmapped by a sibling.
+t = call taskSelf
+deadline = load64 t 56
+if deadline != 0 goto resume
+ticks = call fxTime word
+if ticks >= 0x8000000000000000 goto timeError
+if op == 0 goto delay
+now = call kTicks
+ticks = ticks - now
+goto delay
+resume:
+now = call kTicks
+ticks = deadline - now
+delay:
+v = call kSleep ticks
+return v
+timeError:
+return ticks
+overflow:
+return 0xffffffffffffffb5
+expired:
+return 0xffffffffffffff92
+again:
+return FX_AGAIN
+invalid:
+return FX_INVALID
+fault:
+return FX_FAULT
+unsupported:
+return FX_UNSUPPORTED
+unknown:
+return 0xffffffffffffffda
+end
