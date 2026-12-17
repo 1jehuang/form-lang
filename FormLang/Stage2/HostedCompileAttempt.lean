@@ -1,3 +1,4 @@
+import FormLang.Stage2.ImportsGuestSafeNative
 import FormLang.Stage2.HostedCompileInvariant
 import FormLang.Stage2.HostedCompileNormalize
 
@@ -49,6 +50,7 @@ structure Attempt (seed : Bytes) (q : Path) (r : Root) (files : List File)
   boundSize : (answer files).2.length ≤ 786434
   payload : At t.mem 17825792 (answer files).2
   oldError : t.mem 75 = 26
+  args : Arguments s t
 
 def received (s : St) (files : List File) (g : RAM) :=
   readback (returned s files g) (answer files).1 (answer files).2.length
@@ -75,9 +77,9 @@ private theorem preserve (h : Held s q r files) (snap : Snapshot true files) (g 
     exact keep a (by omega) (by omega) (by omega)
 
 theorem attempt (ok : LinuxSeed.verify seed = true) (h : Held s q r files)
-    (snap : Snapshot true files) (safe : ImportsGuest.Safe window (Budget.start (input files))) :
+    (snap : Snapshot true files) :
     ∃ t es, Attempt seed q r files s t es := by
-  obtain ⟨y,done⟩ := ImportsGuest.verified_execute_of_safe ok (Budget.entry _) safe snap (fresh snap)
+  obtain ⟨y,done⟩ := ImportsGuest.verified_execute ok (Budget.entry _) snap (fresh snap)
   obtain ⟨_,_,addr,steps⟩ := done.steps
   have back := Returned.sparse (Large.fits (a := 2700000) (small snap)) addr steps
   let g := (view window y).mem
@@ -91,13 +93,16 @@ theorem attempt (ok : LinuxSeed.verify seed = true) (h : Held s q r files)
   have read := load base same (code := (answer files).1) (count := (answer files).2.length)
     done.status done.size
   refine ⟨received s files g,[a,b],saved,path.thenSilent read,?_,?_,rfl,rfl,width,
-    map_span same (a := 1048576) done.data (by omega),low s files g (i := 75) (by decide) (by decide)⟩
+    map_span same (a := 1048576) done.data (by omega),low s files g (i := 75) (by decide) (by decide),?_⟩
   · intro ev hit
     simp only [List.mem_cons,List.not_mem_nil,or_false] at hit
     rcases hit with rfl | rfl
     · exact .reset rst
     · exact back.served dispatch
   · simp only [List.map_cons,List.map_nil,rst.command,dispatch.command]
+  · intro i lo hi
+    exact (low s files g (i := i) (by omega) (by omega)).trans
+      (by rw [marked,Isa.upd,ite_eq_right (by omega)])
 
 end Resolve
 end FormLang.Stage2.HostedCompile

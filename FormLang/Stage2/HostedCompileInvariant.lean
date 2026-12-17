@@ -32,6 +32,11 @@ open Artifact (Bytes)
 variable {seed : Bytes} {q : Path} {r : Root} {u : St} {more : List File}
 open ProofImports (stems)
 
+def Arguments (s t : St) : Prop := ∀ i, 100000 ≤ i → i < 200000 → t.mem i = s.mem i
+
+theorem Arguments.trans (a : Arguments s t) (b : Arguments t u) : Arguments s u :=
+  fun i lo hi => (b i lo hi).trans (a i lo hi)
+
 structure Fixed (s : St) (q : Path) (r : Root) : Prop where
   valid : r.Valid q
   base : s.regs R.base = 17301504
