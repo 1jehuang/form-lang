@@ -14,7 +14,7 @@ abbrev join (parts : List Cells) := [59].intercalate parts
 def HasUse (xs : Cells) : Prop :=
   ∃ c rest, xs = 117 :: 115 :: 101 :: c :: rest ∧ c ≤ 32
 
-private theorem use_iff : HasUse xs ↔ token xs = ascii "use" ∧ xs.length > 3 := by
+theorem use_iff : HasUse xs ↔ token xs = ascii "use" ∧ xs.length > 3 := by
   constructor
   · rintro ⟨c,rest,rfl,small⟩
     change token _ = [117,115,101] ∧ _
@@ -44,23 +44,25 @@ private theorem strip_sep (xs ys : Cells) : strip (xs ++ 59 :: ys) = strip xs ++
 
 /-- The actual name scanner sees the rest of the script after `;`, not
 just the one semicolon used by `readUses` to check an isolated command. -/
-private theorem read_more (ok : readName (xs ++ [59]) 59 = some (n,[])) (ys : Cells) :
-    readName (xs ++ 59 :: ys) 59 = some (n,ys) := by
-  unfold readName at ok ⊢
+theorem readName_sep_iff (ys : Cells) :
+    readName (xs ++ 59 :: ys) 59 = some (n,ys) ↔
+    readName (xs ++ [59]) 59 = some (n,[]) := by
+  unfold readName
   simp only [strip_sep,(stop_at identChar rfl (strip xs) []).1,
     (stop_at identChar rfl (strip xs) []).2,(stop_at identChar rfl (strip xs) ys).1,
-    (stop_at identChar rfl (strip xs) ys).2] at ok ⊢
-  cases h : strip ((strip xs).dropWhile identChar) with
+    (stop_at identChar rfl (strip xs) ys).2]
+  cases strip ((strip xs).dropWhile identChar) with
   | nil =>
-    rw [h] at ok
-    simp only [List.nil_append] at ok ⊢
-    split at ok <;> try contradiction
-    cases ok
-    rw [ite_eq_left (by assumption)]
+    simp only [List.nil_append]
+    split <;> simp
   | cons c cs =>
-    rw [h] at ok
-    simp only [List.cons_append] at ok
-    split at ok <;> simp_all
+    have longer : cs ++ 59 :: ys ≠ ys := by
+      intro h
+      have len := congrArg List.length h
+      simp only [List.length_append,List.length_cons] at len
+      omega
+    simp only [List.cons_append]
+    split <;> simp [longer]
 
 private theorem joined (part : Cells) (ne : parts ≠ []) :
     join (part :: parts) = part ++ 59 :: join parts := by
@@ -96,6 +98,6 @@ theorem use_command (key : token (strip part) = ascii "use") (len : (strip part)
   obtain ⟨c,cs,eq,small⟩ := use_iff.mpr ⟨key,len⟩
   rw [joined _ ne,strip_sep,eq]
   rw [eq] at parsed
-  exact ⟨c,cs ++ 59 :: join parts,rfl,small,read_more (xs := c :: cs) parsed _⟩
+  exact ⟨c,cs ++ 59 :: join parts,rfl,small,(readName_sep_iff (xs := c :: cs) _).mpr parsed⟩
 
 end FormLang.Stage2.ModuleGuest.Expansion
