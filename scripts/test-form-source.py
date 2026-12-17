@@ -213,6 +213,61 @@ def first : forall (A : Type) (x y : A), A := fun (A : Type) (x y : A) => x
             assert run(tiny + quote, kind=kind) == run(tiny, kind=kind)
     print('PASS: root-only source and payload quotes and erasure')
 
+    def native(text, *args, error=None):
+        path = source.with_suffix('.lean') if args[0] == '--port' else source
+        output = tmp/('out.form' if args[0] == '--port' else 'out')
+        path.write_text(text)
+        output.write_bytes(b'prior')
+        result = subprocess.run([ROOT/'form', *args, path, output],
+                                capture_output=True, text=True, timeout=45)
+        data = output.read_bytes()
+        if error:
+            assert result.returncode == 1 and error in result.stderr, (text, result)
+            assert data == b'prior', result
+        else:
+            assert result.returncode == 0 and data not in (b'', b'prior'), result
+            return data
+
+    lean = 'theorem keep (P : Prop) (h : P) : P := by exact h\n'
+    translated = native(lean, '--port').decode()
+    assert translated.strip() == 'theorem keep ( P : Prop ) ( h : P ) : P := h', translated
+    check(translated)
+    for bad in (lean + 'axiom fake : Prop', lean.replace('exact h', 'assumption')):
+        native(bad, '--port', error='explicit Lean declarations')
+
+    system = 'system\nproc diff x y\nlocal z\nz = x - y\nreturn z\nend\n'
+    assembly = native(system, '--assembly')
+    assert b'fk_2_diff:' in assembly and b'cmovbq' in assembly, assembly
+    reference = tmp/'expected.s'
+    reference.write_bytes(assembly)
+    check(system + translated)
+    assert native(system + translated, '--assembly', '--reference', reference) == assembly
+    native(system.replace(' - ', ' -% '), '--assembly', '--reference', reference,
+           error='differs from bootstrap reference')
+    native(system + image, '--assembly', error='invalid term syntax')
+    native(system + translated.replace(':= h', ':= P'), '--assembly', error='keep failed')
+    for bad in ('retrun x', 'return typo', 'call diff 1 2 3 4 5 6 7\nreturn x'):
+        native(system.replace('return z', bad), '--assembly', error='invalid statement')
+    native(system.replace('return z', f'return {full + 1}'), '--assembly', error='invalid system')
+    native(system.replace('return z', 'goto missing'), '--assembly', error='invalid system')
+    for bad in ('machine nop; .include "bad"', 'proc f a b c d e f g\nreturn a\nend',
+                'proc f\na:\na:\nreturn 1\nend',
+                'proc f\na:\nreturn 1\nend\nproc g\ngoto a\nend'):
+        native(system + bad + '\n', '--assembly', error='invalid system')
+
+    obj = ('--object', 'leaf', '--return', '26')
+    leaf = 'L 26 7\n'
+    direct = native(leaf, *obj)
+    # ELF text begins at 64. Check movabs 7 to RAX without executing code.
+    assert direct.startswith(bytes.fromhex('7f454c46')) and bytes.fromhex('48b8') + struct.pack('<Q', 7) in direct[64:120]
+    pressure = 'S ' * 12 + ' '.join(f'L {r} {r}' for r in range(12)) + ' ' + leaf
+    spilled = native(pressure, *obj)
+    assert spilled[64:87] == b'\x31\xc0' + b'\x50' * 21
+    native(tiny, *obj, error='used return register')
+    native(leaf + byte_fold + 'def quoted : ByteFold := @payload\n', *obj,
+           error='invalid term syntax')
+    print('PASS: checked port, system assembly, object homes and stack fallback')
+
     ledger = (ROOT/'FormLang/Ledger.form').read_text()
     check(ledger)
     check((ROOT/'FormLang/BoundLedger.form').read_text())
