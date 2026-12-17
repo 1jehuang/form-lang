@@ -1,0 +1,140 @@
+import Frame
+
+system
+# TCP boolean preferences at +128 reuseaddr, +136 keepalive, +144 nodelay.
+# Advisory only: no port sharing, probes or packet coalescing. Local pairs
+# have no preference storage. Both transports use fixed 64 KiB rings.
+proc optionCall frame
+local nr fd desc kind sock level opt buf arg n ok cell value state err
+nr = load64 frame Frame_rax
+if nr == 54 goto lookup
+if nr != 55 goto missing
+lookup:
+fd = load32 frame Frame_rdi
+desc = call fdEntry fd
+if desc == 0 goto badfd
+kind = load64 desc 24
+if kind == 11 goto socket
+if kind != 9 goto notsock
+socket:
+sock = load64 desc 8
+level = load32 frame Frame_rsi
+opt = load32 frame Frame_rdx
+buf = load64 frame Frame_r10
+arg = load64 frame Frame_r8
+if nr == 55 goto getlen
+n = arg & 0xffffffff
+if n > 0x7fffffff goto invalid
+goto select
+getlen:
+ok = call userOk arg 4 0
+if ok == 0 goto fault
+n = load32 arg
+if n > 0x7fffffff goto invalid
+select:
+value = 0
+if level == 1 goto sol
+if level != 6 goto unknown
+if kind != 11 goto unknown
+if opt != 1 goto unknown
+cell = sock + 144
+goto preference
+sol:
+if opt == 2 goto reuse
+if opt == 9 goto keep
+if nr == 54 goto unknown
+# Errors are synchronous, no pending error queue.
+if opt == 4 goto output
+if opt == 3 goto style
+if opt == 7 goto capacity
+if opt == 8 goto capacity
+if opt == 30 goto listening
+if opt == 38 goto protocol
+if opt != 39 goto unknown
+value = 1
+if kind == 9 goto output
+value = 2
+goto output
+style:
+value = 1
+if kind == 11 goto output
+value = load64 sock 48
+goto output
+capacity:
+value = 65536
+goto output
+listening:
+if kind == 9 goto output
+state = load64 sock
+if state != 2 goto output
+value = 1
+goto output
+protocol:
+if kind == 9 goto output
+value = 6
+goto output
+reuse:
+cell = sock + 128
+goto preference
+keep:
+cell = sock + 136
+preference:
+if kind == 9 goto fixed
+if nr == 54 goto change
+value = load64 cell
+goto output
+fixed:
+if nr == 54 goto unknown
+goto output
+change:
+if n < 4 goto invalid
+ok = call userOk buf 4 0
+if ok == 0 goto fault
+value = load32 buf
+if value == 0 goto save
+value = 1
+save:
+store64 cell value
+return 0
+output:
+ok = call userOk arg 4 1
+if ok == 0 goto fault
+if n == 0 goto finish
+if n <= 4 goto check
+n = 4
+check:
+ok = call userOk buf n 1
+if ok == 0 goto fault
+# Truncate the little-endian int without touching adjacent bytes.
+store8 buf value
+if n == 1 goto finish
+value = value >> 8
+store8 buf value 1
+if n == 2 goto finish
+value = value >> 8
+store8 buf value 2
+if n == 3 goto finish
+value = value >> 8
+store8 buf value 3
+finish:
+store32 arg n
+return 0
+badfd:
+err = 0 -% 9
+return err
+notsock:
+err = 0 -% 88
+return err
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
+unknown:
+err = 0 -% 92
+return err
+missing:
+err = 0 -% 38
+return err
+end
