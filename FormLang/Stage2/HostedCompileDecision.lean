@@ -36,7 +36,7 @@ theorem Checked.arguments (h : Checked seed fuel files p s z es e snap file) : R
   exact b.args.trans j.arguments
 
 theorem Driver.bounded (d : Driver seed fuel e) : HostPort.Bounded e.after := by
-  obtain ⟨_,_,_,_,y,_,_,_,eq⟩ := d.execution
+  obtain ⟨_,_,_,_,y,_,_,_,_,eq⟩ := d.execution
   rw [eq]
   exact (HostPort.view_fits SimdGuest.Host.Witness.window y (n := 23) (by decide)).mem
 

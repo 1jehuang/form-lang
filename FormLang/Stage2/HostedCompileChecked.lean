@@ -2,6 +2,7 @@ import FormLang.Stage2.HostedCompilePacket
 import FormLang.Stage2.HostedCompileCandidate
 import FormLang.Stage2.HostedCompileGate
 import FormLang.Stage2.HostedCompileInvariant
+import FormLang.Stage2.HostedCompileNestedProofFresh
 import FormLang.Stage2.ProofBudgetNative
 import FormLang.Stage2.ProofBudgetStability
 
@@ -32,15 +33,17 @@ open LinuxExec (State)
 universe u
 variable {seed : Bytes} {fuel : Nat} {e : Event} {x y : State} {tr : ProofDriver.Trace}
 
-/-- Physical proof driver at one compiler call. Guest invocations within
-this driver are on its actual mapping; the final return supplies the reply. -/
+/-- Physical proof driver at one compiler call. Record its initial homes
+so that the same source dialogue can run at a nested host entry. Guest
+invocations use the driver's mapping and its return supplies the reply. -/
 structure Driver (seed : Bytes) (fuel : Nat) (e : Event) : Prop where
   command : e.command = 21
   execution : ∃ x s es tr y, HostPort.Entry window x ∧ HostPort.Mapped window x.mem e.before ∧
-    Port.Direct seed window fuel x e.before s es tr y ∧ e.after = (HostPort.view window y).mem
+    Port.regs window x = (fun _ => 0) ∧ Port.Direct seed window fuel x e.before s es tr y ∧
+    e.after = (HostPort.view window y).mem
 
 theorem Driver.preserved (d : Driver seed fuel e) : HostedProof.Preserved e.before e.after := by
-  obtain ⟨_,_,_,_,_,_,_,a,eq⟩ := d.execution
+  obtain ⟨_,_,_,_,_,_,_,_,a,eq⟩ := d.execution
   rw [eq]
   intro i hi
   exact (a.result.ram i (by unfold HostedProof.Protected LinuxSeed.hostWords at *; omega)).trans
@@ -52,7 +55,7 @@ theorem Driver.verdict (d : Driver seed fuel e) (ok : LinuxSeed.verify seed = tr
       Claims.{u} true files p snap (evidence p e.before (ports seed fuel)) ∧
       CheckedHeap.{u} p snap e.before (ports seed fuel)) ∧
     (e.after 12005 ≠ 1 ↔ FirstFault p e.before (ports seed fuel)) := by
-  obtain ⟨_,state,_,_,last,_,_,a,eq⟩ := d.execution
+  obtain ⟨_,state,_,_,last,_,_,_,a,eq⟩ := d.execution
   have flag : e.after 12005 = state.mem 12005 := by rw [eq]; exact a.result.ram _ (by decide)
   have v := a.observed.verdict.{u} ok src ready
   rw [flag,and_iff_right v.accepted,← v.rejected,v.flag]
@@ -120,11 +123,12 @@ theorem judge (ok : LinuxSeed.verify seed = true) (src : From true files p)
     copy.request.prepared copy.valid pre.bound src pending
   have fits := path.fits fit (fun _ mem => nomatch mem)
   have room : HostPort.Bounded (sent t) := fits.mem.upd 9999 (by decide : 21 < 2^64)
-  obtain ⟨x,frame⟩ := Port.representable.mpr room
+  obtain ⟨x,frame,cleared⟩ := Port.representable_fresh room
+  have fresh : Port.regs window x = fun _ => 0 := funext fun i => cleared i.val (by omega)
   obtain ⟨state,es,tr,y,run⟩ := Port.execute_direct ok src packetReady tests frame.stack
     (HostPort.Witness.deep (Nat.le_refl _)) frame.entry frame.mapped
   let ev : Event := ⟨21,sent t,(HostPort.view window y).mem⟩
-  have driver : Driver seed fuel ev := ⟨rfl,x,state,es,tr,y,frame.entry,frame.mapped,run,rfl⟩
+  have driver : Driver seed fuel ev := ⟨rfl,x,state,es,tr,y,frame.entry,frame.mapped,fresh,run,rfl⟩
   obtain ⟨z,finish,final,_⟩ := Gate.run t ev.after
   exact ⟨z,ev,pre,copy.valid,copy.request,packetReady,path.silentThen finish,driver,final⟩
 
