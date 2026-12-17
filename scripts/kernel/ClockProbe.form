@@ -1,0 +1,139 @@
+system
+space comm 16
+space status 4
+space spec 32
+space event 8
+space count 8
+string parentName "clock-p"
+string childName "clock-c"
+string passed "FORM CLOCK PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine xor %r8d, %r8d
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+# Both expected names occupy exactly eight bytes including the NUL.
+proc checkName expected
+local p r actual wanted
+p = addr comm
+store64 p 0
+r = call raw 157 16 p 0 0
+if r != 0 goto fail
+actual = load64 p
+wanted = load64 expected
+if actual != wanted goto fail
+return 0
+fail:
+return 1
+end
+
+proc timer
+local fd r s p c again invalid
+again = 0 -% 11
+invalid = 0 -% 22
+s = addr spec
+p = addr event
+c = addr count
+# CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC, then F_GETFD.
+fd = call raw 283 1 0x80800 0 0
+if fd > 0x7fffffff goto fail
+r = call raw 72 fd 1 0 0
+if r != 1 goto fail
+store64 s 1000000000 24
+r = call raw 286 fd 0 s 0
+if r != invalid goto fail
+r = call raw 0 fd c 8 0
+if r != again goto fail
+# One-shot expiry stays readable until consumed, even after a late wakeup.
+store64 s 20000000 24
+r = call raw 286 fd 0 s 0
+if r != 0 goto fail
+store32 p fd
+store16 p 1 4
+r = call raw 7 p 1 2000 0
+if r != 1 goto fail
+r = load16 p 6
+if r != 1 goto fail
+r = call raw 0 fd c 8 0
+if r != 8 goto fail
+r = load64 c
+if r != 1 goto fail
+r = call raw 0 fd c 8 0
+if r != again goto fail
+# Arm again and explicitly cancel. Query the remaining time after cancellation.
+r = call raw 286 fd 0 s 0
+if r != 0 goto fail
+store64 s 0 24
+r = call raw 286 fd 0 s 0
+if r != 0 goto fail
+store64 s 1 16
+store64 s 1 24
+r = call raw 287 fd s 0 0
+if r != 0 goto fail
+r = load64 s 16
+if r != 0 goto fail
+r = load64 s 24
+if r != 0 goto fail
+r = call raw 0 fd c 8 0
+if r != again goto fail
+r = call raw 3 fd 0 0 0
+if r != 0 goto fail
+return 0
+fail:
+return 1
+end
+
+proc probe
+local name pid r p msg word
+name = addr parentName
+r = call raw 157 15 name 0 0
+if r != 0 goto fail
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto fail
+p = addr status
+store32 p 1
+r = call raw 61 pid p 0 0
+if r != pid goto fail
+r = load32 p
+if r != 0 goto fail
+r = call checkName name
+if r != 0 goto fail
+r = call timer
+if r != 0 goto fail
+msg = addr passed
+p = addr comm
+word = load64 msg
+store64 p word
+word = load64 msg 8
+store64 p word 8
+store8 p 10 15
+r = call raw 1 1 p 16 0
+if r != 16 goto fail
+return 0
+child:
+r = call checkName name
+if r != 0 goto fail
+name = addr childName
+r = call raw 157 15 name 0 0
+if r != 0 goto fail
+r = call checkName name
+return r
+fail:
+return 1
+end
