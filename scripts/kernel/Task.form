@@ -1,0 +1,413 @@
+system
+# Single CPU. Slots are reused only after reaping; IDs never wrap. An
+# ordinary live or blocked thread owns its private 1 KiB (including the
+# saved frame at 256 and FXSAVE at 512). Its leader owns the address space,
+# heap cursor, cwd, dispositions and file table in the remaining 7 KiB.
+# While running, these fields live in the kernel globals. Interrupts are
+# disabled when switching them. A blocked call is retried with the saved
+# syscall arguments, not a jump back into potentially changed user code.
+space taskMap 32
+space emptyFP 512
+const TASK_COUNT 64
+const TASK_SIZE 8192
+const TASK_RUN 1
+const TASK_RETRY 2
+const TASK_FUTEX 3
+const TASK_ZOMBIE 4
+const TASK_DRAIN 5
+const TASK_VFORK 6
+const K_WAIT 0xfffffffffffff000
+const K_SCHEDULE 0xffffffffffffefff
+const K_FOREVER 0xffffffffffffffff
+
+proc taskAt i
+local base t
+if i >= TASK_COUNT goto absent
+base = addr taskMap
+base = load64 base
+t = i * TASK_SIZE
+t = t + base
+return t
+absent:
+return 0
+end
+
+proc taskSelf
+local t
+t = addr taskMap
+t = load64 t 8
+return t
+end
+
+proc taskTid
+local t
+t = call taskSelf
+t = load64 t 8
+return t
+end
+
+proc taskPid
+local t
+t = call taskSelf
+t = load64 t 16
+t = load64 t 8
+return t
+end
+
+proc taskNext
+local p n
+p = addr taskMap
+n = load64 p 16
+if n >= 0x7fffffff goto full
+n = n + 1
+store64 p n 16
+return n
+full:
+return 0
+end
+
+proc taskVacant
+local i t state
+i = 1
+scan:
+t = call taskAt i
+state = load64 t
+if state == 0 goto done
+i = i + 1
+if i < TASK_COUNT goto scan
+return 0
+done:
+return t
+end
+
+# True when no other live task depends on this thread group.
+proc taskAlone leader
+local t i s other self
+self = call taskSelf
+i = 0
+scan:
+t = call taskAt i
+if t == self goto next
+s = load64 t
+if s == 0 goto next
+if s == TASK_ZOMBIE goto next
+if s == TASK_DRAIN goto next
+other = load64 t 16
+if other == leader goto no
+next:
+i = i + 1
+if i < TASK_COUNT goto scan
+return 1
+no:
+return 0
+end
+
+proc taskSolo leader
+local t ok
+t = call taskSelf
+if t != leader goto no
+ok = call taskAlone leader
+return ok
+no:
+return 0
+end
+
+proc taskClear
+local p
+p = addr tlsState
+call kZero p 64
+p = addr emptyFP
+store16 p 0x37f
+store32 p 0x1f80 24
+call kLoadFP p
+call kSetFS 0
+call kSetGS 0
+return 0
+end
+
+proc taskInit
+local t p root
+t = call kAlloc 524288
+if t == 0 goto bad
+root = call spaceNew
+if root == 0 goto bad
+p = addr taskMap
+store64 p t
+store64 p t 8
+store64 p 1 16
+store64 t TASK_RUN
+store64 t 1 8
+store64 t t 16
+store64 t root 24
+call kSwitch root
+call sigInit
+call taskClear
+return 1
+bad:
+return 0
+end
+
+proc taskFrame frame ctx
+local ip sp
+call kZero frame 176
+ip = load64 ctx
+sp = load64 ctx 48
+store64 frame ip 136
+store64 frame 0x23 144
+store64 frame 0x202 152
+store64 frame sp 160
+store64 frame 0x1b 168
+return 0
+end
+
+proc taskSave t frame
+local g dst src tmp
+g = load64 t 16
+tmp = call kGetFS
+store64 t tmp 80
+tmp = call kGetGS
+store64 t tmp 88
+dst = t + 128
+src = addr tlsState
+call kCopy dst src 64
+dst = t + 192
+src = addr sigState
+call kCopy dst src 64
+dst = t + 256
+call kCopy dst frame 176
+dst = t + 512
+call kSaveFP dst
+dst = g + 1024
+src = addr memState
+call kCopy dst src 24
+dst = g + 1048
+src = addr nsState
+src = src + 24
+call kCopy dst src 16
+tmp = call execPath
+store64 g tmp 1064
+dst = g + 2048
+src = addr sigState
+src = src + 64
+call kCopy dst src 2048
+dst = g + 4096
+src = addr fdStore
+call kCopy dst src 4096
+return 0
+end
+
+proc taskRestore t frame
+local g p dst src tmp root
+p = addr taskMap
+store64 p t 8
+g = load64 t 16
+root = load64 g 24
+tmp = call kRoot
+if root == tmp goto thread
+call kSwitch root
+thread:
+tmp = load64 t 80
+call kSetFS tmp
+tmp = load64 t 88
+call kSetGS tmp
+src = t + 128
+dst = addr tlsState
+call kCopy dst src 64
+src = t + 192
+dst = addr sigState
+call kCopy dst src 64
+src = t + 256
+call kCopy frame src 176
+src = t + 512
+call kLoadFP src
+src = g + 1024
+dst = addr memState
+call kCopy dst src 24
+src = g + 1048
+dst = addr nsState
+dst = dst + 24
+call kCopy dst src 16
+tmp = load64 g 1064
+dst = addr arena
+store64 dst tmp 40
+src = g + 2048
+dst = addr sigState
+dst = dst + 64
+call kCopy dst src 2048
+src = g + 4096
+dst = addr fdStore
+call kCopy dst src 4096
+return 0
+end
+
+# vfork borrows the address space, never its descriptor table. Copy the
+# final heap metadata before waking the lender on either exec or exit.
+proc taskReleaseVfork leader
+local waiter src dst
+waiter = load64 leader 48
+if waiter == 0 goto no
+src = addr memState
+dst = waiter + 1024
+call kCopy dst src 24
+store64 leader 0 48
+store64 waiter TASK_RUN
+return 1
+no:
+return 0
+end
+
+proc kSleep ticks
+local t when now
+t = call taskSelf
+when = load64 t 56
+now = call kTicks
+if when != 0 goto check
+when = now + ticks
+if when >= now goto save
+when = K_FOREVER
+save:
+store64 t when 56
+check:
+if when <= now goto expired
+return K_WAIT
+expired:
+return 0
+end
+
+# State after an initial syscall or an I/O retry. A retry never publishes
+# either a sentinel or a speculative result into a user register.
+proc taskComplete frame result
+local t
+t = call taskSelf
+if result == K_SCHEDULE goto switch
+if result == K_WAIT goto wait
+store64 frame result 112
+store64 t TASK_RUN
+store64 t 0 56
+return 0
+wait:
+store64 t TASK_RETRY
+switch:
+return 1
+end
+
+# Normal exit of one thread clears its own child_tid in the same user
+# address space. Failure to write (e.g. the page was unmapped) is benign.
+proc taskRetire status groupExit
+local t g ptr ok pid i other state parent root borrowed result owner
+t = call taskSelf
+g = load64 t 16
+pid = load64 g 8
+if groupExit != 0 goto group
+ptr = addr tlsState
+ptr = load64 ptr
+if ptr == 0 goto alone
+ok = call userOk ptr 4 1
+if ok == 0 goto alone
+store32 ptr 0
+call futexWake g ptr 1 0xffffffff
+alone:
+ok = call taskAlone g
+if ok != 0 goto group
+if g == t goto draining
+store64 t 0
+return K_SCHEDULE
+draining:
+store64 g TASK_DRAIN
+store64 g status 40
+return K_SCHEDULE
+group:
+# The process owns precisely one live file table. Drop that once, not per
+# task. The root can be reclaimed only after switching away from it.
+call fdSweep 0
+borrowed = call taskReleaseVfork g
+root = load64 g 24
+ptr = addr bootRoot
+call kSwitch ptr
+if borrowed != 0 goto detached
+call spaceDrop root
+detached:
+store64 g 0 24
+store64 g status 40
+store64 g TASK_ZOMBIE
+i = 0
+scan:
+other = call taskAt i
+if other == g goto next
+state = load64 other
+if state == 0 goto next
+owner = load64 other 16
+if owner != g goto child
+store64 other 0
+goto next
+child:
+if owner != other goto next
+parent = load64 other 32
+if parent != pid goto next
+store64 other 1 32
+next:
+i = i + 1
+if i < TASK_COUNT goto scan
+if pid != 1 goto switch
+result = status & 127
+if result != 0 goto signal
+result = status >> 8
+call kExit result
+return 0
+signal:
+result = result + 128
+call kExit result
+return 0
+switch:
+return K_SCHEDULE
+end
+
+# Each pass tries a blocked stream at most once. If no thread can run,
+# sleep in CPL0 until the next tick; even a deadlocked job has a tick cap.
+proc taskSchedule frame
+local t i p state remaining base now when value
+t = call taskSelf
+p = addr taskMap
+base = load64 p
+i = t - base
+i = i / TASK_SIZE
+state = load64 t
+if state == 0 goto sweep
+if state == TASK_ZOMBIE goto sweep
+if state == TASK_DRAIN goto sweep
+call taskSave t frame
+sweep:
+remaining = TASK_COUNT
+now = call kTicks
+next:
+i = i + 1
+i = i & 63
+t = call taskAt i
+state = load64 t
+if state == TASK_RUN goto restore
+if state == TASK_RETRY goto restore
+if state != TASK_FUTEX goto skip
+when = load64 t 56
+if when == 0 goto skip
+if when > now goto skip
+state = TASK_RUN
+store64 t state
+store64 t 0 56
+value = 0 -% 110
+store64 t value 368
+restore:
+call taskRestore t frame
+if state == TASK_RUN goto done
+value = call linuxCall frame
+value = call taskComplete frame value
+if value == 0 goto done
+call taskSave t frame
+skip:
+remaining = remaining - 1
+if remaining != 0 goto next
+call kIdle
+call kCheckBudget
+goto sweep
+done:
+return 0
+end

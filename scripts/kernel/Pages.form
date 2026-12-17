@@ -5,6 +5,8 @@ const pgBase 0xffff800000000000
 const pgTop 0x800000000000
 const pgMask 0xffffffffff000
 const pgNX 0x8000000000000000
+# PTE bit 52 is ignored by the four-level walker, outside pgMask.
+const pgFile 0x10000000000000
 space pgPool 8
 
 proc pgLimit va count
@@ -199,7 +201,12 @@ pool = load64 frame
 store64 frame 0
 phys = frame - pgBase
 publish:
+tmp = bits & pgFile
+if mode >= 2 goto preserve
+tmp = 0
+preserve:
 bits = call pgEntry phys merged
+bits = bits | tmp
 store64 slot bits
 goto advance
 remove:
@@ -274,6 +281,64 @@ if start < limit goto again
 return 1
 failed:
 return 0
+end
+
+# Mark the complete pages touched by an already mapped private file.
+# A later mprotect preserves provenance. A replacement does not.
+proc vmMarkFile va count
+local limit slot bits t
+if count == 0 goto success
+limit = call pgLimit va count
+if limit == 0 goto fail
+va = va & 0xfffffffffffff000
+mark:
+slot = call pgWalk va 0
+if slot < pgBase goto fail
+bits = load64 slot
+t = bits & 4
+if t != 4 goto fail
+bits = bits | pgFile
+store64 slot bits
+va = va + 4096
+if va < limit goto mark
+success:
+return 1
+fail:
+return 0
+end
+
+# MADV_DONTNEED for fully backed private anonymous pages. Before changing
+# any byte classify every leaf, including PROT_NONE and beyond-EOF pages.
+proc vmDiscard va count
+local limit pos slot bits flags ok err
+if count == 0 goto done
+limit = call pgLimit va count
+if limit == 0 goto gap
+flags = va & 4095
+if flags != 0 goto gap
+flags = count & 4095
+if flags != 0 goto gap
+pos = va
+probe:
+slot = call pgWalk pos 0
+if slot < pgBase goto gap
+bits = load64 slot
+flags = bits & 4
+if flags == 0 goto gap
+flags = bits & 0x10000000000100
+if flags != 0 goto file
+pos = pos + 4096
+if pos < limit goto probe
+ok = call vmZero va count
+if ok == 0 goto gap
+done:
+return 0
+file:
+err = 0 -% 95
+return err
+gap:
+err = 0 -% 12
+return err
 end
 
 proc vmProtect start count perms

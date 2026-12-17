@@ -189,7 +189,7 @@ end
 # below 4 MiB. The build checks the linked image before making it bootable.
 proc kernelStart mbi
 local msg info flags ok mem mods ptr bytes high cursor argvec envvec argc envc path
-local p ctx brkEnd frame ip sp budget log
+local p ctx brkEnd frame budget log
 msg = addr banner
 call kPuts msg
 call putByte 10
@@ -245,6 +245,8 @@ ok = call fsInit
 if ok == 0 goto refuse
 ok = call fdInit
 if ok == 0 goto refuse
+ok = call taskInit
+if ok == 0 goto refuse
 msg = addr badObject
 ctx = addr runContext
 ok = call loadExec path ctx
@@ -256,13 +258,7 @@ msg = addr badStack
 ok = call buildStack ctx argvec argc envvec envc
 if ok == 0 goto refuse
 frame = addr startFrame
-ip = load64 ctx
-sp = load64 ctx 48
-store64 frame ip 136
-store64 frame 0x23 144
-store64 frame 0x202 152
-store64 frame sp 160
-store64 frame 0x1b 168
+call taskFrame frame ctx
 call kEnter frame
 refuse:
 call kPuts msg
@@ -271,8 +267,22 @@ call kHalt 126
 return 0
 end
 
+proc kCheckBudget
+local ticks p max msg
+p = addr arena
+ticks = load64 p 32
+max = load64 p 16
+if ticks < max goto done
+msg = addr timeoutText
+call kPuts msg
+call putByte 10
+call kHalt 124
+done:
+return 0
+end
+
 proc kernelTrap frame
-local vector error ip fault ticks max p log msg arg result cs
+local vector error ip fault ticks p log msg arg result cs t
 vector = load64 frame 120
 cs = load64 frame 144
 if cs != 0x23 goto failed
@@ -293,24 +303,28 @@ arg = load64 frame 88
 call kHex arg
 syscall:
 result = call linuxCall frame
-store64 frame result 112
-if log == 0 goto complete
+if log == 0 goto finish
 call putByte 61
 call kHex result
 call putByte 10
+finish:
+result = call taskComplete frame result
+if result == 0 goto complete
+switch:
+call taskSchedule frame
 complete:
 return 0
 tick:
 ticks = load64 p 32
-max = load64 p 16
 ticks = ticks + 1
 store64 p ticks 32
-if ticks < max goto complete
-msg = addr timeoutText
-call kPuts msg
-call putByte 10
-call kHalt 124
-return 0
+call kCheckBudget
+t = call taskSelf
+t = load64 t 16
+ticks = load64 t 1080
+ticks = ticks + 1
+store64 t ticks 1080
+goto switch
 failed:
 msg = addr faultText
 call kPuts msg
@@ -322,6 +336,20 @@ call kHex ip
 fault = call readFault
 call kHex fault
 call putByte 10
+if cs != 0x23 goto fatal
+t = call taskPid
+if t == 1 goto fatal
+arg = 11
+if vector == 6 goto illegal
+if vector != 0 goto die
+arg = 8
+goto die
+illegal:
+arg = 4
+die:
+call taskRetire arg 1
+goto switch
+fatal:
 call kHalt 125
 return 0
 end
