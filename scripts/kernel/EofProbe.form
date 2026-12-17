@@ -1,0 +1,154 @@
+system
+# Static Linux x86-64 guest, private writable cwd, 4096-byte pages.
+space dataBuf 4100
+space statusWord 4
+string path ".form-eof-19be.tmp"
+string passed "FORM EOF PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Up to five arguments. mmap always uses offset zero.
+machine fk_6_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine mov %r9, %r8
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+proc expectBus p
+local pid status r
+pid = call raw 57 0 0 0 0 0
+if pid == 0 goto child
+if pid > 2147483647 goto bad
+status = addr statusWord
+store32 status 0
+r = call raw 61 pid status 0 0 0
+if r != pid goto bad
+r = load32 status
+# Ignore only the core-dump flag.
+r = r & 0xffffff7f
+if r != 7 goto bad
+return 0
+child:
+r = load8 p
+call raw 60 r 0 0 0 0
+bad:
+return 1
+end
+
+proc allZero p limit
+local b
+loop:
+if p == limit goto done
+b = load8 p
+if b != 0 goto bad
+p = p + 1
+goto loop
+done:
+return 0
+bad:
+return 1
+end
+
+proc exercise
+local name fd buf base tail hole limit r
+name = addr path
+fd = call raw 2 name 0xc2 0x180 0 0
+if fd > 2147483647 goto bad
+r = call raw 87 name 0 0 0 0
+if r != 0 goto bad
+buf = addr dataBuf
+store32 buf 0x44332211 4095
+r = call raw 1 fd buf 4099 0 0
+if r != 4099 goto bad
+base = call raw 9 0 12288 3 2 fd
+if base >= 0xfffffffffffff001 goto bad
+tail = base + 4099
+hole = base + 8192
+limit = hole + 4096
+r = load32 base 4095
+if r != 0x44332211 goto bad
+r = call allZero tail hole
+if r != 0 goto bad
+store8 base 85 4098
+store8 base 99 8191
+r = call expectBus hole
+if r != 0 goto bad
+r = call raw 10 base 12288 0 0 0
+if r != 0 goto bad
+r = call raw 10 base 12288 3 0 0
+if r != 0 goto bad
+r = call expectBus hole
+if r != 0 goto bad
+# MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, strictly inside our mapping.
+r = call raw 9 hole 4096 3 0x32 0xffffffffffffffff
+if r != hole goto bad
+r = call allZero hole limit
+if r != 0 goto bad
+store8 hole 77
+r = load8 hole
+if r != 77 goto bad
+r = load8 base 8191
+if r != 99 goto bad
+r = load32 base 4095
+if r != 0x55332211 goto bad
+# Seek and read past EOF to check both original data and length.
+r = call raw 8 fd 4095 0 0 0
+if r != 4095 goto bad
+store32 buf 0
+r = call raw 0 fd buf 5 0 0
+if r != 4 goto bad
+r = load32 buf
+if r != 0x44332211 goto bad
+r = call raw 11 base 12288 0 0 0
+if r != 0 goto bad
+r = call raw 3 fd 0 0 0 0
+if r != 0 goto bad
+return 0
+bad:
+return 1
+end
+
+# Convert unexpected faults in readable regions into a silent failure.
+proc probe
+local pid status r msg buf i p b
+pid = call raw 57 0 0 0 0 0
+if pid == 0 goto child
+if pid > 2147483647 goto bad
+status = addr statusWord
+store32 status 1
+r = call raw 61 pid status 0 0 0
+if r != pid goto bad
+r = load32 status
+if r != 0 goto bad
+msg = addr passed
+buf = addr dataBuf
+i = 0
+copy:
+p = msg + i
+b = load8 p
+p = buf + i
+store8 p b
+i = i + 1
+if i < 13 goto copy
+store8 buf 10 13
+r = call raw 1 1 buf 14 0 0
+if r != 14 goto bad
+return 0
+child:
+r = call exercise
+return r
+bad:
+return 1
+end
