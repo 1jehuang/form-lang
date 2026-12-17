@@ -1,5 +1,5 @@
 import FormLang.Stage2.TermOpenAlgebra
-import FormLang.Stage2.TermAlgebraCombinators
+import FormLang.Stage2.TermOpenAlgebraSpine
 
 /-!
 # Neutral spines in the finite-observation algebra
@@ -38,4 +38,51 @@ theorem foldl_eval (xs : List (R T)) (f : R T) (k : T) :
   | nil => rfl
   | cons x xs ih => exact ih (app f x)
 
+def atom (i : T) : R T := fun k => TermOpenSpine.head (k = i)
+
+/-- The head itself supplies the coordinate needed to distinguish list shapes.
+There is no nonemptiness assumption on `T`. -/
+private theorem list_ext (k : T) {xs ys : List (R T)}
+    (h : ∀ j, xs.map (fun x => x j) = ys.map (fun y => y j)) : xs = ys := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons => nomatch h k
+  | cons x xs ih =>
+    cases ys with
+    | nil => nomatch h k
+    | cons y ys =>
+      have e (j : T) : x j = y j ∧ xs.map (fun x => x j) = ys.map (fun y => y j) :=
+        List.cons.inj (h j)
+      rw [show x = y from funext fun j => (e j).1, ih fun j => (e j).2]
+
+theorem spine_inj {i j : T} {xs ys : List (R T)}
+    (h : xs.foldl app (atom i) = ys.foldl app (atom j)) : i = j ∧ xs = ys := by
+  have read (k : T) : (k = i ↔ k = j) ∧ xs.map (fun x => x k) = ys.map (fun y => y k) := by
+    have e := congrFun h k
+    rw [foldl_eval, foldl_eval] at e
+    exact TermOpenSpine.foldl_inj e
+  exact ⟨(read i).1.mp rfl, list_ext i fun k => (read k).2⟩
+
+/-- An explicit same-universe witness for any type of labels. -/
+def algebra (T : Type u) : NeutralAlgebra (R T) T where
+  app := app
+  K := K
+  S := S
+  appK := appK
+  appS := appS
+  extensional := extensional
+  atom := atom
+  spine_inj := spine_inj
+
 end FormLang.Stage2.TermKernel.TermOpenAlgebra
+
+namespace FormLang.Stage2.TermKernel
+
+universe u
+
+theorem exists_neutralAlgebra (T : Type u) : ∃ R : Type u, Nonempty (NeutralAlgebra R T) :=
+  ⟨TermOpenAlgebra.R T, ⟨TermOpenAlgebra.algebra T⟩⟩
+
+end FormLang.Stage2.TermKernel
