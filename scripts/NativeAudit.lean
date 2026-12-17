@@ -3,6 +3,21 @@ import FormLang.Stage2.NativeCheckedHandoff
 import FormLang.Stage2.NativeInputHandoff
 import FormLang.Stage2.NativeTranslation
 import FormLang.Stage2.NativeDelivery
+import FormLang.Stage2.LinuxStartProcess
+import FormLang.Stage2.NativeLiveCold
+import FormLang.Stage2.ProofBudgetPipeline
+import FormLang.Stage2.SimdGuestDecisionCases
+import FormLang.Stage2.ImportsGuest
+import FormLang.Stage2.HostPortResetAt
+import FormLang.Stage2.HostedCompileIssue
+import FormLang.Stage2.HostedDriverDiagnosticSafe
+import FormLang.Stage2.TermOpaque
+import FormLang.Stage2.TermOpenAlgebraInstance
+import FormLang.Stage2.TermUniverseBoundary
+import FormLang.Stage2.TermUniverseInversion
+import FormLang.Stage2.TermUniverseLevels
+import FormLang.Stage2.TermUniverseShell
+import FormLang.Stage2.TermUniverseModel
 import FormLang.Stage2.HostPath
 import FormLang.Stage2.AffineGuest
 import FormLang.Stage2.LogicLedger
@@ -87,6 +102,36 @@ example (b : Scalar.Host) (v : HostPort.Window) (boot : Vector.Boot b v)
       (after.1 = true → ∃ s file d c, Toolchain.Installed b v after s file d c ∧
         Claims.{0} true d.files d.plan d.snapshot (d.evidence b) ∧ Cold.{0} b d file) :=
   Toolchain.end_to_end boot calls target
+
+-- The ordinary Linux path starts at argv. Neither the compiler verdict, a
+-- checked service transcript, the candidate, nor a return from an unmeasured
+-- proof may become an input. Installation still uses the explicit OS model.
+open FormLang.Stage2 FormLang.Stage2.LinuxStart in
+example {j : HostedDriver.Build} {w : HostPort.Window} {prog : Artifact.Bytes}
+    {x : LinuxExec.State} (boot : Setup j w prog x) : Incomplete j w prog x ∨
+    ∃ final k logs, Completed.{0} j w prog x final k logs := boot.process
+
+#print axioms FormLang.Stage2.LinuxStart.Setup.process
+#print axioms FormLang.Stage2.LinuxStart.Incomplete.request
+#print axioms FormLang.Stage2.LinuxStart.Incomplete.reads
+#print axioms FormLang.Stage2.LinuxStart.Command.history
+#print axioms FormLang.Stage2.LinuxStart.Completed.installed
+#print axioms FormLang.Stage2.LinuxStart.Submission.projection
+#print axioms FormLang.Stage2.LinuxStart.Submission.substitutions
+#print axioms FormLang.Stage2.HostedCompile.file_at
+#print axioms FormLang.Stage2.HostedCompile.Transaction.link
+#print axioms FormLang.Stage2.HostedDriver.Motion.stdout
+#print axioms FormLang.Stage2.HostedDriver.Motion.stderr
+#print axioms FormLang.Stage2.NativeLive.valid_bit
+#print axioms FormLang.Stage2.NativeTrapRun.Runnable.live_data
+#print axioms FormLang.Stage2.NativeBootstrap.read_build_live_data
+#print axioms FormLang.Stage2.NativeFetch.production
+#print axioms FormLang.Stage2.NativeFetch.halt_iff
+#print axioms FormLang.Stage2.NativeFetch.Run.at_step
+#print axioms FormLang.Stage2.NativeFetch.execute_bit
+#print axioms FormLang.Stage2.TermKernel.exists_neutralOrder
+#print axioms FormLang.Stage2.TermKernel.Sizes.interpretation
+#print axioms FormLang.Stage2.TermKernel.Sizes.exists_model
 
 #print axioms FormLang.Stage2.NativeBootstrap.self_hosted
 #print axioms FormLang.Stage2.NativeBootstrap.compile_file
