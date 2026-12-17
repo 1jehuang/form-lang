@@ -69,9 +69,8 @@ theorem Origin.receipt_iff (o : Origin b v d) {tr : Transcript} {file : Bytes} :
   rw [o.input.receipt o.source,o.both.verify_iff o.source o.copied]
 
 /-- Mappings extend the scalar window. Dynamic safety is needed at the
-actual staged slot-37 input only. The target contract applies only if the
-ordinary proof status and publication policy have passed. -/
-structure Setup (b : Host) (v : Window) : Prop where
+actual staged slot-37 input only. No proof or target service is needed. -/
+structure Boot (b : Host) (v : Window) : Prop where
   mounted : Mounted b.seed b.reads b.target.store b.root
   mapping : v.toWindow = b.window
   entry : LinuxExec.Entry b.window b.initial
@@ -79,9 +78,8 @@ structure Setup (b : Host) (v : Window) : Prop where
   safe : ∀ ⦃fs q p⦄, Read b fs → ProofVector.Source fs q p → ∀ ⦃y m rs i a body file⦄,
     Both b.seed v.toWindow b.initial y b.hw b.counter p m rs i a body file →
       SimdGuest.Safe v (start v b.initial y p)
-  target : ∀ ⦃d⦄, Origin b v d → d.allow b = true → b.target.Ready b.seed (d.mem v) d.file
 
-theorem Setup.begin (setup : Setup b v) (selection : attempt b = some (files,ws,cs)) :
+theorem Boot.begin (setup : Boot b v) (selection : attempt b = some (files,ws,cs)) :
     ∃ d, Origin b v d ∧ d.files = files ∧ d.program.records = ws ∧ d.program.text = cs := by
   obtain ⟨ok,got,q,p,src,rfl,rfl⟩ := launch_iff.mp selection
   have input := read setup.mounted got
@@ -91,6 +89,9 @@ theorem Setup.begin (setup : Setup b v) (selection : attempt b = some (files,ws,
   obtain ⟨h,ready⟩ := both.prepared src c b.dirty
   exact ⟨⟨files,q,p,y,m,rows,i,a,body,file,z,h⟩,⟨input,src,both,c,ready⟩,rfl,rfl,rfl⟩
 
+/-- The target contract applies only on publication. -/
+structure Setup (b : Host) (v : Window) : Prop extends Boot b v where
+  target : ∀ ⦃d⦄, Origin b v d → d.allow b = true → b.target.Ready b.seed (d.mem v) d.file
 
 structure Jobs (b : Host) (v : Window) (d : Batch) (t : Trace) : Prop where
   origin : Origin b v d
