@@ -62,8 +62,8 @@ private theorem imported (ok : Parsed true imp root p.source) (input : Input imp
     fun _ => ok.imports⟩
   rw [primed.line,eq]; exact At_frame data (fun _ lo _ => primed.high lo)
 
-private theorem switch (start : Stage trie p.source xs s) (mode : s.regs R.mode = 1) :
-    ∃ t, Run B.section_done s B.row t ∧ Stage trie p.source xs t ∧ RowFrame s t ∧
+theorem Stage.switchToLocals {src : Source} (start : Stage trie src xs s) (mode : s.regs R.mode = 1) :
+    ∃ t, Run B.section_done s B.row t ∧ Stage trie src xs t ∧ RowFrame s t ∧
       t.regs R.mode = 2 ∧ t.regs R.line = s.mem 5002 := by
   let t := setReg (setReg s R.line (s.mem 5002)) R.mode 2
   have path : Run B.section_done s B.row t := .yes (decide_eq_true mode) (.assign (.assign (.jump .refl)))
@@ -88,7 +88,7 @@ private theorem locals (ok : Parsed true imp root p.source) (input : Input imp r
   intro k h _
   exact (fr.high done (by omega)).trans (prime.high (by omega))
 
-private theorem finish (mode : s.regs R.mode = 2) : Run B.section_done s B.finish s :=
+theorem finish_locals (mode : s.regs R.mode = 2) : Run B.section_done s B.finish s :=
   .no (decide_eq_false (show s.regs R.mode ≠ 1 by omega)) (.yes (decide_eq_true mode) .refl)
 
 private theorem gather_frame (a : Primed trie p imp root s t) (b : RowFrame t u)
@@ -107,7 +107,7 @@ theorem gather (r : RootAPI) (rules : RuleAPI) (api : LogicAPI trie)
   obtain ⟨w,b⟩ := section_run r rules api ok (ys := p.assigned) (rest := p.source.locals)
     rfl a.stage (imported ok.parsed input a) ok.scope
   obtain ⟨xs,ys,pos,stage,scope⟩ := b.rest
-  obtain ⟨u,path,localStage,frame,mode,line⟩ := switch (p := p) stage (b.mode.trans a.mode)
+  obtain ⟨u,path,localStage,frame,mode,line⟩ := stage.switchToLocals (b.mode.trans a.mode)
   have ptr := (line.trans (b.frame.low a.stage (by decide) (by unfold Apart; decide))).trans a.localPtr
   have data := locals ok.parsed input a (b.frame.trans frame) localStage mode ptr
   obtain ⟨t,c⟩ := section_run r rules api ok pos localStage data (rest := [])
@@ -116,7 +116,7 @@ theorem gather (r : RootAPI) (rules : RuleAPI) (api : LogicAPI trie)
   cases empty
   rw [List.append_nil] at all
   rw [←all] at complete
-  exact ⟨t,a.run.trans (b.run.trans (path.trans (c.run.trans (finish (c.mode.trans mode))))),complete,
+  exact ⟨t,a.run.trans (b.run.trans (path.trans (c.run.trans (finish_locals (c.mode.trans mode))))),complete,
     gather_frame a (b.frame.trans (frame.trans c.frame))⟩
 
 end FormLang.Stage2.ModuleGuest
