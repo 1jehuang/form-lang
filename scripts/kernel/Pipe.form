@@ -1,0 +1,199 @@
+system
+# Live record: head, byte count, reader live, writer live, ring bytes.
+# Free records use head for the next pointer. Only counted bytes are readable.
+space pipePool 8
+const PIPE_SIZE 65536
+
+proc pipeCall frame
+local nr flags bits out ok rd wr rc pool p d
+nr = load64 frame 112
+flags = 0
+if nr == 22 goto create
+if nr == 293 goto options
+rc = 0 -% 38
+return rc
+options:
+flags = load32 frame 80
+bits = flags & 0x80800
+if bits == flags goto create
+rc = 0 -% 22
+return rc
+create:
+out = load64 frame 72
+ok = call userOk out 8 1
+if ok == 0 goto fault
+rd = call fdFree 0
+if rd >= 256 goto noRead
+wr = rd + 1
+wr = call fdFree wr
+if wr >= 256 goto noWrite
+pool = addr pipePool
+p = load64 pool
+if p != 0 goto reuse
+p = call kAlloc 65568
+if p == 0 goto oom
+store64 pool p
+reuse:
+rc = call fdInstall rd 0 flags 5
+if rc >= 256 goto failed
+d = call fdEntry rd
+store64 d p 8
+bits = load64 p
+store64 pool bits
+store64 p 0
+store64 p 0 8
+store64 p 1 16
+store64 p 0 24
+flags = flags | 1
+rc = call fdInstall wr 0 flags 6
+if rc >= 256 goto rollback
+d = call fdEntry wr
+store64 d p 8
+store64 p 1 24
+store32 out rd
+store32 out wr 4
+return 0
+rollback:
+call fdAssign rd 0 0
+failed:
+return rc
+noRead:
+return rd
+noWrite:
+return wr
+fault:
+rc = 0 -% 14
+return rc
+oom:
+rc = 0 -% 12
+return rc
+end
+
+# fdAssign calls this only at the last reference to an endpoint.
+proc pipeClose desc
+local p kind peer pool next
+p = load64 desc 8
+kind = load64 desc 24
+if kind == 6 goto writer
+store64 p 0 16
+peer = load64 p 24
+goto check
+writer:
+store64 p 0 24
+peer = load64 p 16
+check:
+if peer != 0 goto done
+pool = addr pipePool
+next = load64 pool
+store64 p next
+store64 pool p
+done:
+return 0
+end
+
+proc pipeReady desc
+local p kind used peer mask
+p = load64 desc 8
+kind = load64 desc 24
+used = load64 p 8
+mask = 0
+if kind == 6 goto writer
+peer = load64 p 24
+if peer != 0 goto readable
+mask = 16
+readable:
+if used == 0 goto done
+mask = mask | 0x41
+return mask
+writer:
+peer = load64 p 16
+if peer != 0 goto writable
+mask = 8
+writable:
+if used == PIPE_SIZE goto done
+mask = mask | 0x104
+done:
+return mask
+end
+
+proc pipeIO desc buf count writing
+local p kind head used peer room pos n first rest ring ptr tail ok rc access
+kind = load64 desc 24
+access = 5 + writing
+if kind != access goto bad
+if count == 0 goto zero
+p = load64 desc 8
+head = load64 p
+used = load64 p 8
+n = count
+if writing != 0 goto write
+if used == 0 goto empty
+pos = head
+if n <= used goto transfer
+n = used
+goto transfer
+empty:
+peer = load64 p 24
+if peer != 0 goto block
+zero:
+return 0
+write:
+peer = load64 p 16
+if peer == 0 goto broken
+room = PIPE_SIZE - used
+if room == 0 goto block
+pos = head + used
+pos = pos % PIPE_SIZE
+if n <= room goto transfer
+if n <= 4096 goto block
+n = room
+transfer:
+# Validate the whole selected prefix before copying either ring segment.
+access = 1 - writing
+ok = call userOk buf n access
+if ok == 0 goto fault
+first = PIPE_SIZE - pos
+if first <= n goto split
+first = n
+split:
+rest = n - first
+ring = p + 32
+ptr = ring + pos
+tail = buf + first
+if writing != 0 goto append
+call kCopy buf ptr first
+if rest == 0 goto consume
+call kCopy tail ring rest
+consume:
+head = head + n
+head = head % PIPE_SIZE
+store64 p head
+used = used - n
+store64 p used 8
+return n
+append:
+call kCopy ptr buf first
+if rest == 0 goto publish
+call kCopy ring tail rest
+publish:
+used = used + n
+store64 p used 8
+return n
+block:
+rc = load64 desc 16
+rc = rc & 0x800
+if rc != 0 goto again
+return 0xfffffffffffff000
+again:
+rc = 0 -% 11
+return rc
+bad:
+rc = 0 -% 9
+return rc
+broken:
+rc = 0 -% 32
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
