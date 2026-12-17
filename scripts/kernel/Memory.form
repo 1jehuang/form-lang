@@ -7,8 +7,9 @@ const MEM_LOW 0x400000
 const MEM_TOP 0x800000000000
 const MEM_BASE 0x400000000000
 const MEM_MASK 0xfffffffffffff000
-# Bound each page walk to 32768 pages.
-const MEM_LIMIT 0x8000000
+# Large DSOs and CodeRange use bounded contiguous virtual reservations.
+# PROT_NONE anonymous reservations initially allocate only page tables.
+const MEM_LIMIT 0x40000000
 
 proc memInit brkEnd
 local s
@@ -57,7 +58,7 @@ return old
 end
 
 # Try the rounded hint first. Skip occupied windows in disjoint strides,
-# with a total search budget of 65536 pages beyond the hint.
+# with at most 65536 further pages of placement attempts.
 proc memPlace hint n
 local s a last busy budget
 last = MEM_TOP - n
@@ -69,7 +70,7 @@ if busy == 0 goto found
 cursor:
 s = addr memState
 a = load64 s 16
-budget = 0x10000000
+budget = n + 0x10000000
 scan:
 if budget < n goto fail
 if a > last goto fail
@@ -126,7 +127,10 @@ count = 0
 t = flags & 32
 if t == 0 goto filemap
 if off != 0 goto invalid
-goto install
+if prot != 0 goto install
+t = call vmReserve a n replace
+if t == 0 goto oom
+goto done
 filemap:
 src = call fdEntry fd
 if src == 0 goto badfd

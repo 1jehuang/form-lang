@@ -7,6 +7,10 @@ const pgMask 0xffffffffff000
 const pgNX 0x8000000000000000
 # PTE bit 52 is ignored by the four-level walker, outside pgMask.
 const pgFile 0x10000000000000
+# Nonpresent, user-owned virtual reservation with NO physical frame.
+# Distinct from both zero (a hole) and a protected backed leaf: all
+# allocatable frames are at or above 4 MiB. Never follow this as PA 0.
+const pgBlank 4
 space pgPool 8
 
 proc pgLimit va count
@@ -109,11 +113,12 @@ done:
 return bits
 end
 
-# Modes 0..2 map, 3 protect, 4 release, 5 probe vacant.
+# Modes 0..2 map, 3 protect, 4 release, 5 probe vacant, 6 reserve
+# anonymous inaccessible pages, 7 replace with fresh reservations.
 # First pass checks conflicts without editing. Second pass reserves
 # all data before changing leaves. Empty intermediate tables persist.
 proc pgEdit start count perms mode
-local limit va slot bits tmp prior pool frame link head phys merged phase
+local limit va slot bits tmp prior pool frame link head phys merged phase need
 limit = call pgLimit start count
 if limit == 0 goto bad
 tmp = start & 4095
@@ -123,6 +128,7 @@ tmp = perms & 6
 if tmp == 6 goto bad
 head = addr pgPool
 pool = 0
+need = 0
 phase = 0
 restart:
 va = start
@@ -137,6 +143,15 @@ tmp = bits & 4
 if tmp == 0 goto abort
 if mode == 0 goto abort
 if mode == 5 goto abort
+if mode == 6 goto abort
+if mode == 7 goto next
+if bits != pgBlank goto owned
+if mode == 4 goto next
+if mode != 3 goto allocate
+if perms == 0 goto next
+need = 1
+goto allocate
+owned:
 # Reserved beyond-file leaves are nonpresent and remain so through
 # mprotect. Only full replacement or unmap can reclaim them.
 if mode == 1 goto next
@@ -157,7 +172,9 @@ va = va + 1
 va = va << slot
 goto scan
 empty:
-if mode == 3 goto bad
+if mode == 3 goto abort
+if mode >= 6 goto next
+allocate:
 if phase == 0 goto next
 frame = call pgTake
 if frame == 0 goto abort
@@ -168,7 +185,10 @@ va = va + 4096
 goto scan
 finish:
 if mode == 5 goto ok
-if mode >= 3 goto commit
+if mode == 4 goto commit
+if mode != 3 goto prepare
+if need == 0 goto commit
+prepare:
 if phase == 1 goto commit
 phase = 1
 goto restart
@@ -182,7 +202,13 @@ bits = load64 slot
 phys = bits & pgMask
 merged = perms
 if mode == 4 goto remove
+if mode >= 6 goto reservation
 if bits == 0 goto install
+if bits != pgBlank goto backed
+if mode != 3 goto install
+if perms == 0 goto advance
+goto install
+backed:
 if mode == 1 goto clear
 tmp = bits & 256
 if tmp != 0 goto advance
@@ -209,9 +235,14 @@ bits = call pgEntry phys merged
 bits = bits | tmp
 store64 slot bits
 goto advance
+reservation:
+store64 slot pgBlank
+goto oldFrame
 remove:
-if bits == 0 goto advance
 store64 slot 0
+oldFrame:
+if bits == 0 goto advance
+if bits == pgBlank goto advance
 frame = pgBase + phys
 store64 frame pool
 pool = frame
@@ -254,6 +285,16 @@ bad:
 return 0
 end
 
+proc vmReserve start count replace
+local mode result
+if replace > 1 goto bad
+mode = 6 + replace
+result = call pgEdit start count 0 mode
+return result
+bad:
+return 0
+end
+
 proc vmFree start count
 local result
 result = call pgEdit start count 0 4
@@ -262,7 +303,7 @@ end
 
 # Called on the page-aligned tail of a freshly installed private file
 # mapping. Bit 8 is a software marker only while P=0, never a global TLB
-# entry. Access raises a guest fault; this profile does not deliver SIGBUS.
+# entry. A guest access is distinguishable from an unmapped hole.
 proc vmFileEnd start count
 local slot bits limit ok
 ok = call pgEdit start count 0 3
@@ -272,6 +313,7 @@ again:
 slot = call pgWalk start 0
 if slot < pgBase goto failed
 bits = load64 slot
+if bits == pgBlank goto failed
 ok = bits & 5
 if ok != 4 goto failed
 bits = bits | 256
@@ -295,6 +337,7 @@ mark:
 slot = call pgWalk va 0
 if slot < pgBase goto fail
 bits = load64 slot
+if bits == pgBlank goto fail
 t = bits & 4
 if t != 4 goto fail
 bits = bits | pgFile
@@ -373,6 +416,9 @@ if pos >= limit goto checked
 slot = call pgWalk pos 0
 if slot < pgBase goto bad
 bits = load64 slot
+if bits != pgBlank goto rights
+if mode != 3 goto bad
+rights:
 flags = bits & mask
 if flags != mask goto bad
 pos = pos + 4096
@@ -382,14 +428,16 @@ if mode < 2 goto ok
 transfer:
 slot = call pgWalk va 0
 bits = load64 slot
-frame = bits & pgMask
-frame = frame + pgBase
 offset = va & 4095
-frame = frame + offset
 chunk = 4096 - offset
 if chunk <= count goto ready
 chunk = count
 ready:
+# Zeroing part of an unmaterialized all-zero reservation is a no-op.
+if bits == pgBlank goto advance
+frame = bits & pgMask
+frame = frame + pgBase
+frame = frame + offset
 if mode == 3 goto zeroPage
 call kCopy frame src chunk
 src = src + chunk
