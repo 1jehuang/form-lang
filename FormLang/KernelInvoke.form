@@ -1,0 +1,51 @@
+import ImageWords
+
+# r0 trusted byte, r1 stable readable word span, r2 length, r3 gas.
+# r4,r5 return (1,byte) or (0,0). Consumes r1..3, scratches r16..19.
+# Test length before gas and gas before fetch. Opcodes are full words.
+S
+  S L 16 1 S L 17 255 S L 4 1 S L 5 0 P 5 0 5
+  W 2 I 3
+    S L 2 0 S L 4 0 L 5 0
+    S
+      S R 18 1 S P 1 1 16 S M 2 2 16 M 3 3 16
+      I 18 A 0
+        S M 18 18 16 I 18
+          S M 19 17 5 I 19 L 5 0 P 5 5 16
+          S M 18 18 16 I 18
+            I 5 L 5 255 M 5 5 16
+            S L 2 0 S L 4 0 L 5 0
+
+# Independent flat layout. Each block prepends instructions to its successor.
+def ki16 : Count := addN w8 w8
+def ki17 : Count := succN ki16
+def ki18 : Count := succN ki17
+def ki19 : Count := succN ki18
+def kiMax : Count := addN (timesI ki16 (addN w8 w7)) (addN w8 w7)
+def kiIns : Instr -> Words -> Words := fun (i : Instr) => catW (fields (encode i))
+def kiOp : Basic -> Words -> Words := fun (b : Basic) => kiIns (ibasic b)
+def kiReject : Words -> Words := fun (tail : Words) =>
+  kiOp (li w2 zeroN) (kiOp (li w4 zeroN) (kiOp (li w5 zeroN) tail))
+
+# 30..35: skip empty arm, bypass gas rejection, reject, loop to row 5.
+def kiTail : Words := kiIns (jmp w1) (kiIns (jmp w4)
+  (kiReject (fields (encode (back (addN ki19 (addN w5 w5)))))))
+# 25..29: increment with wrap.
+def kiInc : Words := kiOp (subI ki19 ki17 w5) (kiIns (bz ki19 w3)
+  (kiOp (addI w5 w5 ki16) (kiIns (jmp w2) (kiOp (li w5 zeroN) kiTail))))
+# 20..24: decrement with wrap.
+def kiDec : Words := kiIns (bz w5 w3) (kiOp (subI w5 w5 ki16)
+  (kiIns (jmp w2) (kiOp (li w5 kiMax) (kiIns (jmp w6) kiInc))))
+# 11..19: distinguish 0, 1, 2 and reject every other word.
+def kiDispatch : Words := kiIns (bz ki18 (succN ki19)) (kiOp (subI ki18 ki18 ki16)
+  (kiIns (bz ki18 (addN w6 w6)) (kiOp (subI ki18 ki18 ki16)
+    (kiIns (bz ki18 w5) (kiReject (kiIns (jmp w5) kiDec))))))
+# 5..10: guard both counters before the read.
+def kiLoop : Words := kiIns (bz w2 (addN ki16 (addN w8 w7))) (kiIns (bz w3 (addN ki18 w8))
+  (kiOp (ld ki18 w1) (kiOp (addI w1 w1 ki16)
+    (kiOp (subI w2 w2 ki16) (kiOp (subI w3 w3 ki16) kiDispatch)))))
+def kiExpected : Words := kiOp (li ki16 w1) (kiOp (li ki17 kiMax)
+  (kiOp (li w4 w1) (kiOp (li w5 zeroN) (kiOp (addI w5 zeroN w5) kiLoop))))
+def kiImage : Words := imageWords @image
+theorem kernel_invoke_rows : forall (P : Words -> Prop), P kiExpected -> P kiImage
+  by term fun (P : Words -> Prop) (h : P kiExpected) => h
