@@ -127,4 +127,60 @@ private theorem inspect {xs : Cells} {s : St} (marked : Trie.Marked prior n node
   exact .inr (stop.same start.run start.mem)
 termination_by xs.length
 
+private theorem initial_cut (raw : RawLogic goal args s) :
+    (initialized s).regs R.cut = goal.length := by
+  change s.regs R.split - s.regs R.target = _
+  rw [raw.split]; omega
+
+private theorem final_guards (marked : Trie.Marked prior n (s.regs R.name) s)
+    (raw : RawLogic goal args s) (limit : s.regs R.stop ≤ 9286433) (lo : 1048576 ≤ s.regs R.out)
+    (ok : Scannable prior args (initialized s)) (bad : ¬ Expandable prior goal args (s.regs R.out)) :
+    Blocked B.proof_space (initialized s) := by
+  obtain ⟨deps,script,gs,t,read,resolved,scan,size,count,hi⟩ := ok
+  let p : Logic := ⟨goal,deps,script⟩
+  have src : LogicSlice p s := ⟨raw.goalAt,raw.nonempty,raw.lo,raw.split,raw.hi,
+    args,raw.data,raw.stop,uses_iff.mp read⟩
+  have reached := at_goal src limit scan hi
+  rw [reached.count] at count
+  rw [initial_cut raw] at size
+  have fit : fits p gs := ⟨count,size⟩
+  have node : 3700000 ≤ t.regs R.name := by
+    have name : t.regs R.name = s.regs R.name := scan.emit.fixed.name
+    obtain ⟨d,b,_,nz,eq⟩ := marked
+    rw [name,eq]
+    exact (b.heap.bounds _ nz).1
+  have saved : t.mem 5005 = s.regs R.out := by
+    rw [scan.emit.wrote.frame _ (.inl (show 5005 < s.regs R.out by omega))]
+    exact (At_cons.mp (scratch s).data).1
+  have out : t.regs R.out = s.regs R.out + (gs.flatMap premise).length := scan.emit.out
+  have failed : ¬ (t.regs R.out + (body p gs).length ≤ t.mem 5005 + 262144 ∧
+      t.regs R.out + (body p gs).length + 1 ≤ 2097152) := by
+    rintro ⟨cap,room⟩
+    apply bad
+    refine ⟨deps,script,gs,read,resolved,fit,?_⟩
+    change (p.payload gs).length ≤ 262144 ∧ s.regs R.out + (p.payload gs).length + 1 ≤ 2097152
+    rw [payload_eq,List.length_append]
+    constructor <;> omega
+  obtain ⟨v,path,frame⟩ := goal_overflow reached node failed
+  have stop := Blocked.bounds.before path (frame _ (by decide)) (frame _ (by decide))
+  exact before_emit stop scan.run scan.emit lo
+
+/-- The root span bounds the original goal (`short`), even for a script
+with no `use` and hence no visit to `resolve`. No parse or lookup success
+is assumed. Failure at any guard reaches the actual named halt. -/
+theorem blocked (marked : Trie.Marked prior n (s.regs R.name) s) (raw : RawLogic goal args s)
+    (limit : s.regs R.stop ≤ 9286433) (size : nameSize prior + n.length + args.length ≤ 786432)
+    (short : goal.length ≤ 131072) (lo : 1048576 ≤ s.regs R.out) (hi : s.regs R.out ≤ 2097152)
+    (bad : ¬ Expandable prior goal args (s.regs R.out)) : Blocked B.uses_start s := by
+  have pos : 8500000 ≤ s.regs R.proof := by
+    have a := raw.lo; have b := raw.split; have c := raw.hi; omega
+  have src : Slice (initialized s) R.p args :=
+    ⟨(scratch s).keep (b := s.regs R.proof) raw.data (.inr (by simp; omega)),pos,raw.stop⟩
+  have mark := marked.frame ((scratch s).table rfl (by decide) (by simp))
+  refine Blocked.before ?_ (start_run s) ((scratch s).frame _ (.inr (by simp)))
+    ((scratch s).frame _ (.inr (by simp)))
+  rcases inspect mark src limit size (by rwa [initial_cut raw]) (show 0 < 8192 by decide) lo hi with ok | stop
+  · exact final_guards marked raw limit lo ok bad
+  exact stop
+
 end FormLang.Stage2.ModuleGuest.Expansion
