@@ -103,7 +103,4 @@ theorem add_symbol (h : Symbols d (scalars vec base xs) (groups vec xs) m)
   · intro y present
     simp only [tag_snoc ok, Isa.upd, Nat.add_right_cancel_iff, h.home y present, h.name_eq present]
 
-theorem map_names {ns vs : Names} (same : ns.map Token.name = vs.map Token.name) : ns = vs :=
-  (List.map_inj_right (fun _ _ => Token.name.inj)).mp same
-
 end FormLang.Stage2.RegisterGuest.Pass
