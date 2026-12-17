@@ -36,6 +36,7 @@ universe v
 operation, byte count and bytes are recovered from the calling RAM. -/
 structure Reads (j : Build) (w : Window) (start : Nat) (a : State) (stop : Nat) (b : State)
     (calls : List Event) : Prop where
+  sources : HostedCompile.Sources j.input j.world calls
   order : calls.filterMap fetch = names j.input.path j.root.dir j.files
   physical : ∀ pre ev after, calls = pre ++ ev :: after → ev.command = 20 →
     ∃ d : Deep w 256, ∃ q src ip caller u v post wr f packets,
@@ -52,7 +53,7 @@ theorem reads {start stop : Nat} {calls : List Event} (deep : Deep w 256)
     (ordered : calls.filterMap fetch = names j.input.path j.root.dir j.files)
     (path : HostedCompile.thread j.seed w j.fuel j.input j.world [] start a stop b calls) :
     Reads j w start a stop b calls := by
-  refine ⟨ordered,?_⟩
+  refine ⟨success,ordered,?_⟩
   intro pre ev after split cmd
   rw [split] at path success
   exact ⟨deep,HostedCompile.file_at path success cmd deep⟩
