@@ -227,15 +227,27 @@ accounts and nonce. Sequence changes only at tick 681 modulo 2^64.
 The [35-byte reply and 17-byte ticket](../FormLang/Architecture/ServiceResidentAnswerAtWire.lean)
 are ready at `0x11e848`.
 
-Given startup, a [terminal relay CALL](../FormLang/Architecture/ServiceResidentTransmitBoot.lean)
-and the selected submission and issue trace, [the proof](../FormLang/Architecture/ServiceResidentTransmitOrdered.lean)
-pairs each verified answer with both live UART operands. A [send walk](../FormLang/Architecture/ServiceResidentTransmitSplit.lean)
-emits a prefix, the full record only on success. Its [success cost](../FormLang/Architecture/ServiceResidentTransmitBounds.lean)
-is `8 × status reads + 209`, minimum 489 at 35 reads. For a [trail to an exit](../FormLang/Architecture/ServiceResidentTransmitCuts.lean),
-every earlier cut resumes with exactly the remaining steps. [Replay](../FormLang/Architecture/ServiceResidentTransmitCausal.lean)
-needs agreement only on the consumed status interval. [Controls](../scripts/kernel/Check.lean)
-exercise slots 0 and 15, resume, port changes and faults. Neither the model
-nor the tests establish physical delivery or ACK.
+### Sending the 35-byte reply
+
+Given startup and an approved nonempty dispatch whose relay reached the
+scheduler CALL, [Dispatch.transmitted](../FormLang/Architecture/ServiceResidentTransmit.lean)
+pairs each issued CPU with its [chronological slot](../FormLang/Architecture/ServiceResidentTransmitIndex.lean),
+not just its owner. This works for repeat owners. Both UART ports come from
+the preceding trace. From `0x11e848` the code sends nonce, sequence, owner,
+tag, value, post-epoch and fuel in order, with little-endian words.
+
+For any status stream, the [first exit](../FormLang/Architecture/ServiceResidentTransmitOutcome.lean)
+reaches ACK setup at `0x11ea31` with all 35 bytes, or the failure epilogue
+at `0x11e77c` with a strict prefix. [Success costs](../FormLang/Architecture/ServiceResidentTransmitLimits.lean)
+`8 × status reads + 209` projected steps (489–280000209); failure costs
+8–280000205. A first-poll error beats ready in 8 steps. A million quiet
+polls on the first byte take 8000003. Neither needs a fairness assumption.
+Every [cut](../FormLang/Architecture/ServiceResidentTransmitReplay.lean) resumes with
+exactly the remaining steps. Replay needs only the statuses already read.
+[Memory, sanitized slots, accounts and the ticket](../FormLang/Architecture/ServiceResidentTransmitSent.lean)
+are preserved throughout. [Controls](../scripts/kernel/Check.lean) cover owners
+0 and 15, resumption, port changes and faults. The following receipt is still
+a device walk, not a proof of ACK execution or physical delivery.
 
 ## Cleanup and isolation
 
@@ -272,6 +284,10 @@ bill once**, excluding UART, startup and shutdown. Staging, guest invocation
 and reset with readback cost 4163–16960 per paid job, zero for a skip. A `bitset`
 or `hamming` job of `n` bits with answer `v` costs [22 + 21n + 17v](../FormLang/Architecture/ServiceResidentBitPrice.lean)
 before RET. Fuel counts bytes, not this data-dependent time.
+Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
+the same components for `R` successful batches cost between `1522R` and
+`min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
+status cursor. This still excludes other UART work, startup and shutdown.
 
 For `R` batches the wire bound is `300 + 5166R` bytes. With clean status
 within `B ≤ 1000000` polls per bounded transfer and `D` for the first mask

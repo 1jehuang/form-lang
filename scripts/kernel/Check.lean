@@ -1071,7 +1071,9 @@ private def checkTransmit (v : FormLang.Backend.X64.XSt) : IO Unit := do
   let mut s := start
   for _ in [0:489] do
     if s.pc == 0x11e867 then
-      terminal (← cut (fun _ => 0) 7 {s with cx := 1}) 0x11e77c 8 0
+      terminal (← cut (fun _ => 0) 7 {s with cx := 1}) 0x11e77c (s.reads+1) (s.reads-7)
+    if s.pc == 0x11e97f then
+      terminal (← cut (fun _ => 0) 7 {s with di := 1}) 0x11e77c (s.reads+1) (s.reads-7)
     if [0x11e86a,0x11e878,0x11e87c].contains s.pc then
       let bad := ServiceResidentPacked.store s.base s.pc 0
       require s!"TX mutation {s.pc}" (Transmit.step ready {s with base := bad}).isNone
