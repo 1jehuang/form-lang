@@ -4,7 +4,7 @@ system
 # A disposable VM per guarded child; all mappings and descriptors die
 # with that process. No guest-provided pathname, host service call, disk,
 # or packet channel. The only exits serviced here are the entry code's
-# framed debugcon output, RTC I/O and the terminal debug-exit word.
+# framed stream output, RTC I/O and the terminal debug-exit word.
 # Reference: Linux KVM API v12, x86-64 <linux/kvm.h> and <asm/kvm.h>.
 string vmPath "/dev/kvm"
 string vmUnsupported "form-kernel: KVM, vCPU or timer setup failed"
@@ -92,7 +92,10 @@ if t != 1 goto bad
 p = ram + 0x9000
 n = top >> 10
 n = n - 1024
-store32 p 9 Mbi_flags
+# The boot loader name negotiates one additional debug transport: a
+# complete low-memory payload record per OUT. No host pointer in RAM.
+store32 p 0x209 Mbi_flags
+store32 p 0x9200 Loader_name
 store32 p 640 Mbi_lower
 store32 p n Mbi_upper
 store32 p 1 Mbi_count
@@ -101,6 +104,9 @@ p = ram + 0x9100
 modLimit = vmLow + size
 store32 p vmLow Initial_start
 store32 p modLimit Initial_limit
+p = ram + 0x9200
+store64 p 0x314d564b6d726f46
+store8 p 0 8
 t = call vmRegister vm 0 0 vmLow ram 0
 if t == 0 goto bad
 archivePtr = addr archive
@@ -109,7 +115,8 @@ if t == 0 goto bad
 p = ram + limit
 n = top - limit
 t = call vmRegister vm 2 limit n p 0
-return t
+if t != 1 goto bad
+return ram
 bad:
 return 0
 end
@@ -150,7 +157,7 @@ return 0
 end
 
 proc vmBoot kernel memory count args
-local kvm vm cpu length p rc size top msg
+local kvm vm cpu length p rc size top msg ram
 msg = addr vmRejected
 if memory < 128 goto fail
 if memory > 3072 goto fail
@@ -172,8 +179,8 @@ if vm > 2147483647 goto fail
 rc = call vmPlatform vm
 if rc == 0 goto fail
 msg = addr vmRejected
-rc = call vmLayout vm kernel top size
-if rc == 0 goto fail
+ram = call vmLayout vm kernel top size
+if ram == 0 goto fail
 msg = addr vmUnsupported
 cpu = call runSys vm 0xae41 0 0 16
 if cpu > 2147483647 goto fail
@@ -193,7 +200,7 @@ if rc != 0 goto fail
 rc = load32 p ExitHeader_reason
 if rc == 10 goto resume
 if rc != 2 goto fail
-rc = call vmIo p length
+rc = call vmIo p length ram
 if rc == 0 goto resume
 if rc > 256 goto fail
 rc = rc - 1

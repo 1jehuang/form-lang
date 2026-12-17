@@ -1,4 +1,5 @@
 import Samples
+import Virtual
 
 system
 # Trusted single-core Multiboot v1 adapter. Kernel allocations are monotone
@@ -6,6 +7,8 @@ system
 const KDirect 0xffff800000000000
 const KPageMask 0xfffffffffffff000
 space arena 128
+space burstEnabled 1
+space burstRecord 16387
 space runContext 80
 space startFrame 176
 string banner "Form Kernel: x86_64"
@@ -17,6 +20,46 @@ string faultText "Form Kernel: trap vector/error/ip/address "
 string timeoutText "Form Kernel: tick limit"
 string callText "sys "
 string hexDigits "0123456789abcdef"
+
+# An alternate loader always uses debugcon. Accept only our exact named
+# monitor in the reserved low pages; never chase a boot loader pointer.
+proc selectTransport mbi
+local mode p v
+if mbi != 0x9000 goto done
+p = mbi + KDirect
+v = load32 p Mbi_flags
+if v != 0x209 goto done
+v = load32 p Loader_name
+if v != 0x9200 goto done
+p = KDirect + 0x9200
+v = load64 p
+if v != 0x314d564b6d726f46 goto done
+v = load8 p 8
+if v != 0 goto done
+mode = addr burstEnabled
+store8 mode 1
+done:
+return 0
+end
+
+# fdTransfer validated tag, source and length. The direct monitor reads
+# this aligned supervisor slot while the only CPU is stopped at OUT.
+proc emitBytes tag source count
+local p v
+p = addr burstEnabled
+v = load8 p
+if v == 0 goto debug
+p = addr burstRecord
+store8 p tag
+store16 p count 1
+v = p + 3
+call kCopy v source count
+call burstBytes p
+return 0
+debug:
+call debugBytes tag source count
+return 0
+end
 
 proc kPuts p
 local ch
@@ -198,6 +241,7 @@ call putByte 10
 msg = addr setupError
 if mbi == 0 goto refuse
 if mbi > 0xbfffffe0 goto refuse
+call selectTransport mbi
 info = mbi + KDirect
 flags = load32 info
 flags = flags & 9
