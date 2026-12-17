@@ -357,6 +357,7 @@ if [tok + 1] != [4995] goto ordinary
 local_prefix:
 if [tok + 3] != 1 goto ordinary
 if [tok + 6] != 58 goto ordinary
+[stack + 1001] = [tok + 1]
 [stack] = 6
 [stack + 2] = [tok + 4]
 stack = stack + 4
@@ -378,6 +379,13 @@ stack = stack + 4
 goto body
 local_value:
 if [tok] != 59 goto invalid
+if n >= budget goto invalid
+# Parallel scope slots point only to live let frames. Their value spans
+# precede every nested rotation and stay fixed until the body closes.
+[scope + 1000] = 0
+if [stack + 1001] != [4994] goto opaque_local
+[scope + 1000] = stack
+opaque_local:
 [scope] = [stack + 2]
 scope = scope + 1
 [stack] = 8
@@ -452,6 +460,7 @@ tok = tok + 3
 goto group_names
 
 atom:
+if n >= budget goto invalid
 if [tok] == 13 goto count_atom
 if [tok] == 40 goto paren
 if [tok] == 2 goto sort
@@ -463,9 +472,18 @@ lookup:
 if slot == 20000 goto global
 slot = slot - 1
 if [slot] != val goto lookup
+if [slot + 1000] != 0 goto expand_local
 tag = 1
 val = scope - slot
 goto write_atom
+expand_local:
+# Lift past the let itself and every intervening binder.
+pc = scope - slot
+slot = [slot + 1000]
+start = [slot + 3]
+base = [slot + 1000]
+width = 0
+goto replay
 global:
 tag = 2
 val = [val + 3]
@@ -501,6 +519,7 @@ if app == 0 goto first
 if peak >= tmp goto apply
 peak = tmp
 apply:
+if n >= budget goto invalid
 peak = peak + 1
 [out] = 6
 [out + 1] = 0
@@ -534,6 +553,8 @@ domain_done:
 if [tok] != 41 goto invalid
 [stack] = 5
 open:
+if n >= budget goto invalid
+[scope + 1000] = 0
 [scope] = [stack + 2]
 scope = scope + 1
 [out] = 3
@@ -555,6 +576,8 @@ if [slot] == 58 goto group_done
 [stack] = 5
 start = [stack + 2996]
 [stack + 3000] = out
+slot = 0
+pc = 1
 base = out - 2
 width = 0
 replay:
@@ -566,12 +589,13 @@ if key == 4 goto shallower
 if key == 5 goto shallower
 if key != 1 goto replay_write
 if val <= width goto replay_write
-val = val + 1
+val = val + pc
 goto replay_write
 deeper:
 width = width + 1
 goto replay_write
 shallower:
+if width == 0 goto invalid
 width = width - 1
 replay_write:
 [out] = key
@@ -580,7 +604,11 @@ out = out + 2
 n = n + 1
 start = start + 2
 if start < base goto replay
-goto open
+if width != 0 goto invalid
+if slot == 0 goto open
+tmp = [slot + 2]
+tok = tok + 3
+goto after_atom
 group_done:
 tok = tok + 3
 if [tok] == 40 goto domain
@@ -593,6 +621,7 @@ body:
 tok = tok + 3
 goto term_start
 body_done:
+if n >= budget goto invalid
 scope = scope - 1
 [out] = [stack + 3]
 [out + 1] = 0
