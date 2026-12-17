@@ -683,6 +683,41 @@ class FormApplications(unittest.TestCase):
         self.elf('/usr/bin/ld.bfd')
         return lib, gcc
 
+    def test_self_host(self):
+        """Rebuild the running compiler twice, then the builder and its entire supervisor."""
+        self.args.remove('--report')
+        root = machine.ROOT
+        self.data('/form', root / 'form')
+        for name in ['/bin/sh', '/usr/bin/as', '/usr/bin/ld', '/usr/bin/objcopy', '/usr/bin/cat']:
+            self.elf(name)
+        for rel, base in [('bootstrap', root / 'bootstrap'), ('src', root / 'scripts/kernel')]:
+            for source in sorted(base.glob('*.form')):
+                self.data(f'/{rel}/{source.name}', source)
+        self.data('/bootstrap/host.txt', root / 'bootstrap/host.txt')
+        # Supply neither the host builder nor the linked image to the VM. A
+        # wrong generation must not be able to copy the expected outputs.
+        script = '''
+/form --rebuild next --reference form >&2
+/next --rebuild third --reference next >&2
+/third --assembly /src/Build.form Build.s >log
+as --64 -o Build.o Build.s
+ld -z noexecstack -o Build Build.o
+/Build /third /src >log
+cat next third Build form-kernel.elf
+'''
+        result = subprocess.run([*self.args, '--env', 'LC_ALL=C', '--', '/bin/sh', '-ec', script],
+                                stdin=subprocess.DEVNULL, cwd=self.cwd, env={'PATH': '/usr/bin:/bin'},
+                                capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr[-500:])
+        offset = 0
+        for path in [root / 'form', root / 'form', FormKernel.artifacts / 'Build',
+                     FormKernel.artifacts / 'form-kernel.elf']:
+            expected = path.read_bytes()
+            self.assertTrue(result.stdout[offset:offset + len(expected)] == expected,
+                            f'guest {path.name} differs at stream segment {offset}')
+            offset += len(expected)
+        self.assertEqual(len(result.stdout), offset)
+
     def test_gcc(self):
         lib, gcc = self.toolchain()
         self.elf(gcc / 'cc1')

@@ -25,23 +25,16 @@ build_abi() (
     }
     as --64 -o "$1.o" "$1.s"
   }
-  objects=()
-  for name in Entry Supervisor Linux Archive Exec Stack Pages Memory Names Stat Fd Platform \
-              Local Wall AddressSpace Arguments Signals Event Poll Pipe Replace Futex Wait \
-              Task Clone Locks Robust Delivery Pending Links RecordLocks Identity Timer Storage Loop Flow SockOpts Move Script Rights; do
-    assemble "$name"
-    objects+=("$name.o")
-  done
-  ld -m elf_x86_64 -Ttext 0x100000 -e _start -z max-page-size=4096 -z noexecstack \
-     --defsym='__fk_ro=ADDR(.rodata)' --defsym='__fk_rw=ADDR(.data)' \
-     -o kernel "${objects[@]}"
+  # The guest self-host check uses this same builder and object order.
+  assemble Build
+  ld -z noexecstack -o Build Build.o
+  ./Build "$root/form" "$src" >kernel.log || { tail -10 kernel.log; exit 1; }
   # The Multiboot header must be at the beginning of .text, inside the
   # first 8 KiB. Keep kernel storage out of the entire user range.
   end=$(nm -n kernel | awk '$3 == "_end" {print $1}')
   [[ $end =~ ^[0-9A-Fa-f]+$ ]] && (( 16#$end <= 0x400000 )) || {
     echo 'Form Kernel: supervisor image out of bounds' >&2; exit 1;
   }
-  objcopy -O elf32-i386 kernel form-kernel.elf
   [[ $(od -An -tx4 -N12 -j4096 form-kernel.elf | xargs) == '1badb002 00000003 e4524ffb' ]] || {
     echo 'Form Kernel: missing Multiboot header' >&2; exit 1;
   }
@@ -76,7 +69,7 @@ build_abi() (
     ld -z noexecstack -o "$name" "$name.o"
   done
   # Publish only complete, linked files; use the launcher from this build.
-  for name in seal pack Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RollbackProbe CloseProbe AccountProbe DemandProbe FaultProbe PrivateProbe EofProbe StreamProbe Bench BuildBench form-kernel.elf form-kernel; do
+  for name in seal pack Build Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RollbackProbe CloseProbe AccountProbe DemandProbe FaultProbe PrivateProbe EofProbe StreamProbe Bench BuildBench form-kernel.elf form-kernel; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )
