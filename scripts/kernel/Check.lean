@@ -23,6 +23,7 @@ import FormLang.Architecture.ServiceResidentIssueRun
 import FormLang.Architecture.ServiceResidentTransferDrive
 import FormLang.Architecture.ServiceResidentRelayDefs
 import FormLang.Architecture.ServiceResidentRelayLatch
+import FormLang.Architecture.ServiceResidentAnswerRun
 open FormLang.Architecture
 open FormLang.Architecture.ServiceResidentWitnessElf
 
@@ -1040,6 +1041,64 @@ private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
 
 #print axioms checkReclaim
 
+-- Synthetic register cuts on loaded text, not a reachability check.
+private def checkAnswer (base : FormLang.Backend.X64.XSt) : IO Unit := do
+  let hot := Array.ofFn (fun i : Fin 16 => base.m.mem (0x11e808+8*i.val))
+  let code := cachedWords base.m.mem 0x11e808 hot
+  let mem := fun a => if 0x11c0f8 ≤ a && a ≤ 0x11d1f0 then 0xa5a5a5a5a5a5a5a5 else code a
+  let loaded := {base with m := {base.m with mem}}
+  let cut := fun n (s : Gate.S) => do
+    let some t := Answer.run n s | throw (IO.userError s!"answer stopped from {s.pc} +{n}")
+    pure t
+  let mutate := fun (s : Gate.S) d => do
+    let a := s.pc+d
+    let bad := ServiceResidentPacked.store s.cpu a ((FormLang.Backend.X64.Scrub.Low.byte s.cpu a).toUInt8 ^^^ 1)
+    require s!"answer mutation {a}" (Answer.run 1 ⟨s.pc,bad⟩).isNone
+  for owner in [0,15] do
+    let first := ServiceResidentPacked.base owner
+    let serial := if owner == 0 then 37 else 2^64-1
+    let x := ((loaded.set 5 owner).setM 0x11b400 serial).set 8 0
+    let paid := fun ax dx => Gate.S.mk 0x11ea01 (((x.set 0 ax).set 2 dx).set 6 99)
+    for (ax,dx,n) in [(0,1,4),(2,0,4),(1,256,6)] do
+      let refused ← cut n (paid ax dx)
+      require s!"answer refusal {owner}/{ax}/{dx}" (refused.pc == 0x11e77c &&
+        (Answer.run 1 refused).isNone && refused.cpu.m.mem 0x11b400 == serial)
+      for j in [0:544] do
+        let a := 0x11c0f8+8*j
+        require s!"answer refusal RAM {a}" (refused.cpu.m.mem a == x.m.mem a)
+    for (tag,value,n) in [(0,0,0),(1,0,0),(2,0,6),(3,255,9)] do
+      let start : Gate.S := if n == 0 then ⟨0x11e80a,x.set 6 tag⟩ else paid (tag-2) value
+      let join ← cut n start
+      let label := s!"answer {owner}/{tag}"
+      require label (join.pc == 0x11e80a && join.cpu.r 6 == tag && join.cpu.r 8 == value &&
+        join.cpu.m.mem 0x11b400 == serial)
+      if owner == 0 && tag == 3 then
+        mutate start 0                         -- test AX
+        mutate (← cut 4 start) 3              -- bound immediate
+      let mut s := join
+      for tick in [1:682] do
+        if owner == 0 && tag == 3 then
+          match tick with
+          | 2 => mutate s 2                   -- tag displacement
+          | 8 => mutate s 2                   -- right store displacement
+          | 10 => mutate s 1                  -- loop back edge
+          | 681 => mutate s 3                 -- RIP-relative sequence displacement
+          | _ => pure ()
+        s ← cut 1 s
+        let byte := FormLang.Backend.X64.Scrub.Low.byte s.cpu
+        require s!"{label} tick {tick}" (
+          byte first == (if tick < 2 then 0xa5 else 0) &&
+          byte (first+270) == (if tick < 678 then 0xa5 else 0) &&
+          byte (first-1) == 0xa5 && byte (first+271) == 0xa5 &&
+          s.cpu.m.mem 0x11b400 == (if tick < 681 then serial else (serial+1)%2^64))
+      require label (s.pc == 0x11e848 && (Answer.run 1 s).isNone)
+      for d in [0:4336] do
+        let a := 0x11c100+d
+        require s!"{label} packed byte {d}" (FormLang.Backend.X64.Scrub.Low.byte s.cpu a ==
+          (if first ≤ a && a < first+271 then 0 else 0xa5))
+
+#print axioms checkAnswer
+
 private def checkPrime (b : ByteArray) : IO Unit := do
   let ram := busLoad b (fun _ => 0xa5)
   let mem := fun a =>
@@ -1054,6 +1113,7 @@ private def checkPrime (b : ByteArray) : IO Unit := do
     tlb := fun _ _ => none, btb := fun _ => none, specCtrl := 0}}
   checkGate x
   checkReclaim x
+  checkAnswer x
   checkRelay x
   let s := Prime.start x
   let [_, walk, _, _, _, _] := ServiceResidentDma.boundaryEvents
