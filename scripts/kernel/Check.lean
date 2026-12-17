@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentEchoRun
 import FormLang.Architecture.ServiceResidentTransmitRun
 import FormLang.Architecture.ServiceResidentWitnessImage
 import FormLang.Architecture.ServiceResidentIdle
@@ -1047,12 +1048,70 @@ private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
 #print axioms checkReclaim
 
 -- Fixed 64-bit sequential projection only, not hardware timing or C reachability.
+open ServicePilotWirePoll (Status) in
+private def checkEcho (t : Transmit.S) : IO Unit := do
+  let rx := 23
+  let start := Echo.initial (Transmit.machine t) t.reads rx t.sent
+  let owner := start.bp
+  let ack := (t.sent.drop 2).take 17
+  let data : Status := fun i => if i < rx then 0xff else ack[i-rx]?.getD 0xff
+  let ready : Status := fun i => if i < t.reads then 3 else 1
+  let cut := fun st d n (s : Echo.S) => do
+    let some u := Echo.run st d n s | throw (IO.userError s!"ACK stopped from {s.pc} +{n}")
+    pure u
+  let terminal := fun (s : Echo.S) pc polls bytes => do
+    require s!"ACK {pc}/{polls}/{bytes} got {s.pc}/{s.reads}/{s.rx}" (s.pc == pc &&
+      s.reads == t.reads + polls && s.rx == rx + bytes && s.sent == t.sent &&
+      (pc != 0x11e77c || s.mask == start.mask) &&
+      s.sp == 0x11af90 && s.bp == owner && s.r12 == 0x3f8 && (Echo.step ready data s).isNone)
+  let success := fun (s : Echo.S) quiet => do
+    terminal s (if owner == 0 then 0x11eb05 else 0x11e541) (17+quiet) 17
+    let m := s.base.m.mem
+    require "ACK mask and spills" (s.mask == (if owner == 0 then 0 else 2) &&
+      m 0x11af88 == 0x11eadd && m 0x11af70 == owner && m 0x11af78 == 0x3f8)
+    require "ACK packed fields" (m 0x11afd0 == start.base.m.mem 0x11b408 &&
+      m 0x11afd8 == start.base.m.mem 0x11b400 &&
+      m 0x11afc8 == 0xa5a5a5a500a5a5a5 + owner*2^24)
+  -- Resume inside the first call with its actual return address on the stack.
+  let called ← cut ready data 120 start
+  require "ACK call" (called.pc == 0x11e0c0 && called.sp == 0x11af88 &&
+    called.base.m.mem 0x11af88 == 0x11eab2)
+  success (← cut ready data 164 called) 0
+  -- One quiet inline poll, two on the first helper byte and one on the owner.
+  let delayed : Status := fun i => if [0,9,10,19].contains (i-t.reads) then 0 else ready i
+  success (← cut delayed data (284+4*8+2*3) start) 4
+  for (offset,n,bytes) in [(0,117,8),(8,243,16),(16,278,17)] do
+    let wrong := fun i => if i == rx+offset then data i ^^^ 1 else data i
+    terminal (← cut ready wrong n start) 0x11e77c bytes bytes
+  for (bytes,n) in [(0,5),(8,129),(16,256)] do
+    let poll ← cut ready data n start
+    for err in [2,0x11] do
+      terminal (← cut (fun _ => err) data (if bytes == 0 then 4 else 10) poll)
+        0x11e77c (bytes+1) bytes
+    -- Reach DEC through the quiet path, then substitute the last remaining try.
+    let dec ← cut (fun _ => 0) data (if bytes == 0 then 5 else 8) poll
+    terminal (← cut ready data (if bytes == 0 then 2 else 9) {dec with cx := 1})
+      0x11e77c (bytes+1) bytes
+  let mut s := start
+  for n in [0:284] do
+    require s!"ACK permit at {n}" (s.mask ==
+      (if n < 283 then start.mask else if owner == 0 then 0 else 2))
+    if [0,5,15,115,119,120,129,137,237,241,246,276,282,283].contains n then
+      let bad := ServiceResidentPacked.store s.base s.pc 0xff
+      require s!"ACK mutation {s.pc}" (Echo.step ready data {s with base := bad}).isNone
+    s ← cut ready data 1 s
+  success s 0
+
+#print axioms checkEcho
+
 open Transmit in
 private def checkTransmit (v : FormLang.Backend.X64.XSt) : IO Unit := do
   let prior : List UInt8 := [0xaa,0xbb]
   let owner := v.r 5
   let reply : List UInt8 := [1,2,3,4,5,6,7,8, if owner == 0 then 38 else 0,
     0,0,0,0,0,0,0,owner.toUInt8,3,255,17,18,19,20,21,22,23,24,33,34,35,36,37,38,39,40]
+  let v := ((v.set 4 0x11af90).set 13 (if owner == 0 then 1 else 0x8002)).setM
+    0x11afc8 0xa5a5a5a5a5a5a5a5
   let start := initial v 7 prior
   let ready : ServicePilotWirePoll.Status := fun i => if i < 7 then 0x22 else 0x20
   let cut := fun st n (s : Transmit.S) => do
@@ -1063,7 +1122,9 @@ private def checkTransmit (v : FormLang.Backend.X64.XSt) : IO Unit := do
       s.sent == prior ++ reply.take count && (Transmit.step ready s).isNone)
     for a in [0x11b400,0x11b408,0x11b800+16*owner,0x11b808+16*owner] do
       require s!"TX RAM {a}" (s.base.m.mem a == v.m.mem a)
-  terminal (← cut ready 489 start) 0x11ea31 42 35
+  let done ← cut ready 489 start
+  terminal done 0x11ea31 42 35
+  checkEcho done
   let mid ← cut ready 13 start
   require "TX resume" (mid.reads == 8 && mid.sent == prior ++ [1])
   terminal (← cut ready 476 mid) 0x11ea31 42 35
