@@ -2054,16 +2054,30 @@ private def checkExpiration (b : ByteArray) : IO Unit := do
       {m := {reg, mem, cr3 := 0x102000, cpl := 0,
              tlb, btb := fun _ => none, specCtrl := 0}}
     BootInterrupt.install s false ⟨32,0,0x200030,0x202,0x204ff8,0x1b,reg,false⟩
+  let [wr, cross, _, rd] := ServiceResidentDma.requests ServiceResidentDma.boundaryEvents
+    | throw (IO.userError "timer boundary requests")
   for n in [3,2,1] do
-    let some r := ServicePilotHandler.handle b (incoming n) | throw (IO.userError s!"timer {n}")
+    let start := incoming n
+    let some (pc, x, replies) := Burst.run [.io wr, .io cross, .io rd] 0x101246 start
+      | throw (IO.userError s!"timer burst {n}")
+    require s!"timer replies {n}" (match replies with
+      | [.written, .writeFault (.fault .permission 1), .read (.ok 0x5a)] => true
+      | _ => false)
+    let job := BootPair.token false
+    require s!"timer state {n}" (pc == 0x101246 &&
+      ServicePilotLiveDecode.bytes start 0xfffff != 0x5a &&
+      ServicePilotLiveDecode.bytes x 0xfffff == 0x5a &&
+      x.m.mem BootInterrupt.current == job && x.m.cr3 == 0x102000 &&
+      x.m.mem (job+8) == x.m.cr3 && x.m.mem (job+40) == n)
+    let some r := ServicePilotHandler.handle b x | throw (IO.userError s!"timer {n}")
     require s!"timer {n}" (r.eoi && r.remaining == n-1 &&
       decide (r.dest = if n == 1 then .retire else .dispatch))
-  let x := incoming 1
-  let badCS := {x with m := {x.m with mem := fun a =>
-    if a == (x.m.reg 4 + 24) then 8 else x.m.mem a}}
-  require "timer saved CS" (ServicePilotHandler.handle b badCS).isNone
-  require "timer root" (ServicePilotHandler.handle b {x with m := {x.m with cr3 := 0x103000}}).isNone
-  require "timer opcode" (ServicePilotHandler.handle (b.set! 0x1246 0xcc) x).isNone
+    if n == 1 then
+      let badCS := {x with m := {x.m with mem := fun a =>
+        if a == (x.m.reg 4 + 24) then 8 else x.m.mem a}}
+      require "timer saved CS" (ServicePilotHandler.handle b badCS).isNone
+      require "timer root" (ServicePilotHandler.handle b {x with m := {x.m with cr3 := 0x103000}}).isNone
+      require "timer opcode" (ServicePilotHandler.handle (b.set! 0x1246 0xcc) x).isNone
 
 #print axioms checkExpiration
 
