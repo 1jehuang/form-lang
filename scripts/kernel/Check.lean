@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentConformCheck
 import FormLang.Architecture.ServiceResidentResumeDelivery
 import FormLang.Architecture.ServiceResidentRepeatClock
 import FormLang.Architecture.ServiceResidentRefillClock
@@ -770,6 +771,32 @@ private def checkHello (x : FormLang.Backend.X64.XSt) (e : Prime.S) : IO Unit :=
     changed.sent == "GORM16\n".toUTF8.toList)
 
 open ServicePilotWirePoll (Status) in
+private def checkConform (data ack : Status) (rx doneRx : Nat) (record : List UInt8) : IO Unit := do
+  let nonce := (List.range 8).map fun i => (i+1).toUInt8
+  let header := nonce ++ [1, 0x80] ++ (List.range 32).map fun i => (10+i).toUInt8
+  -- Owners 0 and 15, with an empty packet followed by "stu".
+  let batch : List UInt8 := [1, 0x80, 0, 0, 3, 0, 0x73, 0x74, 0x75]
+  let some plan := FormLang.Sys.KResident.Stream.predict? header [batch] [0, 0]
+    | throw (IO.userError "conform prediction")
+  let input := plan.input
+  require "conform publication" (plan.entries.length == 2 &&
+    (plan.output.drop ("FORM16\nREADY".utf8ByteSize + nonce.length)).take 35 == record)
+  require "conform prefixes" (rx == header.length + batch.length && doneRx == rx + 17 &&
+    Conform.overlap data 0 rx input && Conform.overlap ack 0 doneRx input)
+  let change := fun (i : Nat) => input.set i (input[i]?.getD 0 ^^^ 1)
+  for i in [0, 10, 42, 44, 50] do
+    require s!"conform mismatch {i}" (!Conform.overlap data 0 rx (change i))
+  require "conform ACK boundary" (Conform.overlap data 0 rx (change rx) &&
+    !Conform.overlap ack 0 doneRx (change rx) &&
+    !Conform.overlap ack 0 doneRx (change (doneRx-1)) &&
+    Conform.overlap ack 0 doneRx (change doneRx))
+  require "conform shifted and truncated" (Conform.overlap ack rx doneRx (input.drop rx) &&
+    !Conform.overlap ack (rx+1) doneRx (input.drop rx) &&
+    Conform.overlap ack 0 doneRx (input.take rx))
+
+#print axioms checkConform
+
+open ServicePilotWirePoll (Status) in
 private def checkBootstrap (x : FormLang.Backend.X64.XSt) (t : Enroll.S)
     (status data : Status) (absent : Mask.Supply) : IO Unit := do
   let drive := Resume.drive x false status data absent
@@ -799,6 +826,7 @@ private def checkBootstrap (x : FormLang.Backend.X64.XSt) (t : Enroll.S)
   require "bootstrap reply" (ticket.length == 17 && done.reads == t.reads+52 &&
     done.rx == t.rx+17 && done.sent == t.sent ++ Answer.record z.cpu &&
     done.pc == 0x11e541 && stable (Echo.machine done))
+  checkConform data ack t.rx done.rx (Answer.record z.cpu)
 
 #print axioms checkBootstrap
 
