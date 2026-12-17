@@ -1,0 +1,217 @@
+system
+# Active bank, spare bank, active byte count. Each bank holds 512 records
+# (vnode, pid, type, inclusive start, exclusive limit). IF=0 serializes swaps.
+space rlBanks 24
+const RL_TOP 0x8000000000000000
+const RL_BYTES 20480
+
+proc rlAppend dst node pid kind lo hi
+store64 dst node
+store64 dst pid 8
+store64 dst kind 16
+store64 dst lo 24
+store64 dst hi 32
+dst = dst + 40
+return dst
+end
+
+# Same-owner intervals are disjoint and equal types never touch. Thus
+# absorbing a matching neighbor cannot expose another matching neighbor.
+proc rlReplace node pid kind lo hi
+local state src spare size p stop dst bound a b t v err
+state = addr rlBanks
+src = load64 state
+if src != 0 goto ready
+if kind == 2 goto done
+src = call kAlloc 40960
+if src == 0 goto full
+spare = src + RL_BYTES
+store64 state src
+store64 state spare 8
+ready:
+spare = load64 state 8
+size = load64 state 16
+p = src
+stop = src + size
+dst = spare
+bound = spare + RL_BYTES
+scan:
+if p == stop goto finish
+v = load64 p
+if v != node goto keep
+v = load64 p 8
+if v != pid goto keep
+a = load64 p 24
+b = load64 p 32
+if b < lo goto keep
+if a > hi goto keep
+t = load64 p 16
+if t != kind goto trim
+if a >= lo goto right
+lo = a
+right:
+if b <= hi goto next
+hi = b
+goto next
+trim:
+if a >= lo goto tail
+if dst == bound goto full
+dst = call rlAppend dst node pid t a lo
+tail:
+if b <= hi goto next
+if dst == bound goto full
+dst = call rlAppend dst node pid t hi b
+goto next
+keep:
+if dst == bound goto full
+call kCopy dst p 40
+dst = dst + 40
+next:
+p = p + 40
+goto scan
+finish:
+if kind == 2 goto publish
+if dst == bound goto full
+dst = call rlAppend dst node pid kind lo hi
+publish:
+size = dst - spare
+store64 state spare
+store64 state src 8
+store64 state size 16
+done:
+return 0
+full:
+err = 0 -% 37
+return err
+end
+
+proc recordClose desc
+local node pid state size
+state = addr rlBanks
+size = load64 state 16
+if size == 0 goto done
+node = load64 desc
+if node == 0 goto done
+pid = call taskPid
+call rlReplace node pid 2 0 RL_TOP
+done:
+return 0
+end
+
+proc recordLock desc op ptr
+local node flags access ok kind whence base delta len lo hi pid state p size stop v a b t err
+if op < 5 goto invalid
+if op > 7 goto invalid
+flags = load64 desc 16
+v = flags & 0x200000
+if v != 0 goto badfd
+node = load64 desc
+if node == 0 goto badfd
+v = load64 node 32
+v = v & 0xf000
+if v != 0x8000 goto badfd
+ok = call userOk ptr 32 0
+if ok == 0 goto fault
+kind = load16 ptr
+if kind > 2 goto invalid
+if op != 5 goto seek
+if kind == 2 goto invalid
+seek:
+whence = load16 ptr 2
+base = 0
+if whence == 0 goto offset
+base = load64 desc 8
+if whence == 1 goto offset
+if whence != 2 goto invalid
+base = load64 node 16
+offset:
+if base >= RL_TOP goto overflow
+delta = load64 ptr 8
+lo = base + delta
+# Reject both negative offsets and wrapped signed starts.
+if lo >= RL_TOP goto invalid
+len = load64 ptr 16
+hi = RL_TOP
+if len == 0 goto range
+if len >= RL_TOP goto backward
+hi = lo + len
+if hi > RL_TOP goto overflow
+goto range
+backward:
+hi = lo
+lo = hi + len
+if lo >= RL_TOP goto invalid
+range:
+pid = call taskPid
+if op == 5 goto query
+if kind == 2 goto replace
+access = flags & 3
+if access == 3 goto badfd
+if kind == 1 goto writing
+if access == 1 goto badfd
+goto search
+writing:
+if access == 0 goto badfd
+goto search
+query:
+ok = call userOk ptr 32 1
+if ok == 0 goto fault
+search:
+state = addr rlBanks
+p = load64 state
+size = load64 state 16
+stop = p + size
+scan:
+if p == stop goto clear
+v = load64 p
+if v != node goto next
+v = load64 p 8
+if v == pid goto next
+a = load64 p 24
+if a >= hi goto next
+b = load64 p 32
+if b <= lo goto next
+t = load64 p 16
+if t != 0 goto conflict
+if kind != 0 goto conflict
+next:
+p = p + 40
+goto scan
+conflict:
+if op == 7 goto retry
+if op == 6 goto busy
+len = b - a
+if b != RL_TOP goto report
+len = 0
+report:
+store16 ptr t
+store16 ptr 0 2
+store64 ptr a 8
+store64 ptr len 16
+store32 ptr v 24
+return 0
+clear:
+if op != 5 goto replace
+store16 ptr 2
+return 0
+replace:
+v = call rlReplace node pid kind lo hi
+return v
+retry:
+return 0xfffffffffffff000
+busy:
+err = 0 -% 11
+return err
+badfd:
+err = 0 -% 9
+return err
+fault:
+err = 0 -% 14
+return err
+overflow:
+err = 0 -% 75
+return err
+invalid:
+err = 0 -% 22
+return err
+end
