@@ -1,0 +1,268 @@
+system
+# Published base, records, argv, env, hash slots. Base is the ready marker.
+space archiveState 40
+
+proc kStrEq a b
+local x y
+again:
+x = load8 a
+y = load8 b
+if x != y goto different
+if x == 0 goto equal
+a = a + 1
+b = b + 1
+goto again
+different:
+return 0
+equal:
+return 1
+end
+
+# Absolute regular file name. Count segment length and non-dot bytes.
+proc archivePathOk p limit
+local c n other left
+c = load8 p
+if c != 47 goto bad
+p = p + 1
+left = 4095
+segment:
+n = 0
+other = 0
+scan:
+if p >= limit goto bad
+if left == 0 goto bad
+left = left - 1
+c = load8 p
+p = p + 1
+if c == 0 goto boundary
+if c == 47 goto boundary
+n = n + 1
+if c == 46 goto scan
+other = 1
+goto scan
+boundary:
+if n == 0 goto bad
+if n > 2 goto valid
+if other == 0 goto bad
+valid:
+if c != 0 goto segment
+return 1
+bad:
+return 0
+end
+
+# Return matching or vacant slot. Odd stride visits every slot in the
+# power-of-two table, which is at most half full. Equality is always exact.
+proc archiveSlot base slots path
+local h p c stride i slot rec name same
+h = 0xcbf29ce484222325
+p = path
+hash:
+c = load8 p
+if c == 0 goto probeStart
+h = h ^ c
+h = h * 0x100000001b3
+p = p + 1
+goto hash
+probeStart:
+stride = h >> 32
+stride = stride | 1
+i = h
+probe:
+i = i & 16383
+slot = i * 8
+slot = slots + slot
+rec = load64 slot
+if rec == 0 goto found
+name = load64 rec
+name = base + name
+same = call kStrEq name path
+if same != 0 goto found
+i = i + stride
+goto probe
+found:
+return slot
+end
+
+proc imageInit ptr size
+local state limit x files argc envc count table body vec env out budget i p off rec slots name slot remaining
+state = addr archiveState
+store64 state 0
+if ptr == 0 goto bad
+if size < 64 goto bad
+if size > 1073741824 goto bad
+limit = ptr + size
+if limit < ptr goto bad
+x = load64 ptr
+if x != 0x314942414d524f46 goto bad
+x = load64 ptr 8
+if x != size goto bad
+files = load64 ptr 16
+if files == 0 goto bad
+if files > 8192 goto bad
+argc = load64 ptr 24
+if argc == 0 goto bad
+if argc > 1024 goto bad
+envc = load64 ptr 32
+if envc > 1024 goto bad
+x = load64 ptr 40
+if x == 0 goto bad
+if x > 360000 goto bad
+x = load64 ptr 48
+if x > 1 goto bad
+x = load64 ptr 56
+if x != 0 goto bad
+# Bounded counts make table and allocation arithmetic nonwrapping.
+count = argc + envc
+table = count * 8
+table = table + 64
+body = files * 32
+body = table + body
+if body >= size goto bad
+table = ptr + table
+# Zeroed allocation includes both terminating slots and the hash table.
+x = count + 2
+x = x * 8
+remaining = x + 131072
+vec = call kAlloc remaining
+if vec == 0 goto bad
+slots = vec + x
+env = argc + 1
+env = env * 8
+env = vec + env
+out = vec
+budget = 131072
+i = 0
+vector:
+if i == count goto records
+if i != argc goto readArg
+out = env
+readArg:
+p = i * 8
+p = ptr + p
+off = load64 p 64
+if off < body goto bad
+if off >= size goto bad
+p = ptr + off
+store64 out p
+out = out + 8
+i = i + 1
+scanArg:
+if budget == 0 goto bad
+if p >= limit goto bad
+budget = budget - 1
+x = load8 p
+p = p + 1
+if x != 0 goto scanArg
+goto vector
+records:
+rec = table
+nextRecord:
+x = load64 rec 24
+if x != 0 goto bad
+off = load64 rec 8
+if off < body goto bad
+if off > size goto bad
+remaining = size - off
+x = load64 rec 16
+if x > remaining goto bad
+off = load64 rec
+if off < body goto bad
+if off >= size goto bad
+name = ptr + off
+x = call archivePathOk name limit
+if x == 0 goto bad
+slot = call archiveSlot ptr slots name
+x = load64 slot
+if x != 0 goto bad
+store64 slot rec
+rec = rec + 32
+files = files - 1
+if files != 0 goto nextRecord
+name = load64 vec
+slot = call archiveSlot ptr slots name
+x = load64 slot
+if x == 0 goto bad
+store64 state table 8
+store64 state vec 16
+store64 state env 24
+store64 state slots 32
+store64 state ptr
+return 1
+bad:
+return 0
+end
+
+proc imageArgv
+local state x
+state = addr archiveState
+x = load64 state
+if x == 0 goto done
+x = load64 state 16
+done:
+return x
+end
+
+proc imageEnv
+local state x
+state = addr archiveState
+x = load64 state
+if x == 0 goto done
+x = load64 state 24
+done:
+return x
+end
+
+proc imagePath index
+local state base n rec off
+state = addr archiveState
+base = load64 state
+if base == 0 goto missing
+n = load64 base 16
+if index >= n goto missing
+rec = load64 state 8
+off = index * 32
+rec = rec + off
+off = load64 rec
+off = base + off
+return off
+missing:
+return 0
+end
+
+proc archiveLookup path
+local state base slots slot rec
+state = addr archiveState
+base = load64 state
+if base == 0 goto missing
+if path == 0 goto missing
+slots = load64 state 32
+slot = call archiveSlot base slots path
+rec = load64 slot
+return rec
+missing:
+return 0
+end
+
+proc imageFile path
+local rec state base off
+rec = call archiveLookup path
+if rec == 0 goto missing
+state = addr archiveState
+base = load64 state
+off = load64 rec 8
+off = base + off
+return off
+missing:
+return 0
+end
+
+proc imageSize path
+local rec n
+rec = call archiveLookup path
+if rec == 0 goto missing
+n = load64 rec 16
+return n
+missing:
+return 0
+end
