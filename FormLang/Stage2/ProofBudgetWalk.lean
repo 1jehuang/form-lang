@@ -65,52 +65,67 @@ theorem reached (ord : Ordered h (ports bs fuel) (h 12000) (run h (ports bs fuel
   · exact evaluated parse both.1
   exact evaluated check (by simpa only [allowed,bne_self_eq_false,Bool.false_or] using both.2)
 
-/-- This intermediate result does not require any premise about the
-representation of the argument. Use it first to derive that representation. -/
-private theorem raw (ok : LinuxSeed.verify bs = true)
-    (ord : Ordered h (ports bs fuel) (h 12000) (run h (ports bs fuel)).seen es)
-    (tests : audit bs fuel h = true) (hit : e ∈ es) (guest : GuestCommand e) :
-    ∃ g r, Return bs fuel e.command g r ∧ Guest e.before g ∧
-      Guest e.after (view r.window r.final).mem ∧ Clean bs e.command r := by
-  obtain ⟨j,g,dispatch,test⟩ := reached ord tests hit guest
-  obtain ⟨r,eval,checked⟩ := clear_iff.mp test
-  refine ⟨g,r,(invoke_iff ok).mp eval,dispatch.input,?_,checked⟩
-  rw [dispatch.after,ports,eval]
-  exact HostedProof.guest_overlay _ _
+private theorem overlay_reply {g : RAM} (after : e.after = HostedProof.overlay e.before g)
+    (words : ∀ k, k < 16777216 → g k < 2^64) (before : HostPort.Bounded e.before) :
+    HostPort.Bounded e.after := by
+  intro i hi
+  rw [after,HostedProof.overlay]
+  split
+  · exact words _ (by omega)
+  exact before _ hi
 
-theorem replies (ok : LinuxSeed.verify bs = true)
-    (ord : Ordered h (ports bs fuel) (h 12000) (run h (ports bs fuel)).seen es)
-    (tests : audit bs fuel h = true) : HostPort.Replies es := by
+private theorem dispatch_reply {j : Job} (req : Dispatch cmd m (ports bs fuel j cmd m) e)
+    (before : HostPort.Bounded e.before) : HostPort.Bounded e.after := by
+  refine overlay_reply req.after ?_ before
+  intro k hk
+  unfold ports
+  cases invoke bs fuel cmd m with
+  | none => exact (by decide : 0 < 2^64)
+  | some r => exact r.window.word_lt (.ram hk) _
+
+/-- A word bound for lowering the logical caller, not a return certificate.
+Even when a guest fails to return within the budget, its dummy reply fits. -/
+theorem logical_replies {a : Nat} {js : List Job} (ord : Ordered h (ports bs fuel) a js es) :
+    HostPort.Replies es := by
   intro ev hit before
   cases ord.ops _ hit with
   | print p => rwa [p.after]
-  | reset p =>
+  | reset p => exact overlay_reply p.after (fun _ _ => by decide) before
+  | invoke cmd _ =>
+    obtain ⟨j,_,called⟩ := ord.dispatch hit cmd
+    rcases called with parse|⟨_,check⟩
+    · exact dispatch_reply parse before
+    exact dispatch_reply check before
+
+/-- The previous audited interface, now a specialization of `logical_replies`. -/
+theorem replies : (ok : LinuxSeed.verify bs = true) →
+    (ord : Ordered h (ports bs fuel) (h 12000) (run h (ports bs fuel)).seen es) →
+    (tests : audit bs fuel h = true) → HostPort.Replies es :=
+  fun _ ord _ => logical_replies ord
+
+/-- Only the selected call must pass the monitor. Its bounded caller image
+ensures that staging the input does not truncate any argument word. -/
+theorem simulate_dispatch {j : Job} (ok : LinuxSeed.verify bs = true)
+    (bounded : HostPort.Bounded e.before)
+    (dispatch : Dispatch e.command m (ports bs fuel j e.command m) e)
+    (test : clear bs fuel e.command m = true) : ∃ r, Simulated bs fuel e r := by
+  obtain ⟨r,eval,checked⟩ := clear_iff.mp test
+  have ret := (invoke_iff ok).mp eval
+  refine ⟨r,⟨?_,?_,ret.slot,ret.steps,?_⟩,?_,ret.count,checked⟩
+  · rw [ret.bank,ret.input]; exact entry _
+  · rw [ret.bank,ret.input]
     intro i hi
-    rw [p.after,HostedProof.overlay]
-    split
-    · decide
-    exact before i hi
-  | invoke cmd kept =>
-    obtain ⟨_,r,_,_,words,_⟩ := raw ok ord tests hit cmd
-    intro i hi
-    by_cases lo : i < 16777216
-    · rw [kept _ lo]; exact before i hi
-    obtain ⟨k,hk,rfl⟩ : ∃ k, k < 16777216 ∧ i = 16777216+k := ⟨i-16777216,by omega,by omega⟩
-    rw [words k hk]
-    exact r.window.word_lt (.ram hk) _
+    rw [word _ hi,← dispatch.input i hi,Nat.mod_eq_of_lt (bounded _ (by omega))]
+  · rw [dispatch.after,ports,eval]
+    exact HostedProof.guest_overlay _ _
+  · unfold HostPort.Invoke.Fresh
+    rw [ret.bank,ret.input]
+    exact fresh _
 
 theorem simulate (ok : LinuxSeed.verify bs = true) (tests : audit bs fuel h = true)
     (fit : HostPort.Fits (n := 22) ⟨regs,h⟩) (v : Visit h (ports bs fuel) regs s es)
     (hit : e ∈ es) (guest : GuestCommand e) : ∃ r, Simulated bs fuel e r := by
-  have bounded := v.path.requests fit (replies ok v.done.ordered tests) e hit
-  obtain ⟨g,r,ret,src,dst,checked⟩ := raw ok v.done.ordered tests hit guest
-  refine ⟨r,⟨?_,?_,ret.slot,ret.steps,dst⟩,?_,ret.count,checked⟩
-  · rw [ret.bank,ret.input]; exact entry _
-  · rw [ret.bank,ret.input]
-    intro i hi
-    rw [word _ hi,← src i hi,Nat.mod_eq_of_lt (bounded _ (by omega))]
-  · unfold HostPort.Invoke.Fresh
-    rw [ret.bank,ret.input]
-    exact fresh _
+  obtain ⟨_,_,dispatch,test⟩ := reached v.done.ordered tests hit guest
+  exact simulate_dispatch ok (v.path.requests fit (logical_replies v.done.ordered) e hit) dispatch test
 
 end FormLang.Stage2.ProofDriver.Budget
