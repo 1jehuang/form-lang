@@ -1,10 +1,10 @@
-import Frame
+import Samples
 
 system
 # Unreaped leaders still have an identity. Ignore stale ids in free slots.
-proc identityExists tid
+proc identityTask tid
 local i t v
-if tid == 0 goto yes
+if tid == 0 goto current
 i = 0
 scan:
 t = call taskAt i
@@ -16,17 +16,45 @@ next:
 i = i + 1
 if i < 64 goto scan
 return 0
+current:
+t = call taskSelf
 yes:
+return t
+end
+
+# A group survives its original leader. Check all occupied leaders,
+# including unreaped processes. A zero session means any session.
+proc identityGroup pgid sid
+local i t v
+i = 0
+scan:
+t = call taskAt i
+v = load64 t
+if v == 0 goto next
+v = load64 t 16
+if v != t goto next
+v = load64 t Job_pgid
+if v != pgid goto next
+if sid == 0 goto found
+v = load64 t Job_sid
+if v == sid goto found
+next:
+i = i + 1
+if i < 64 goto scan
+return 0
+found:
 return 1
 end
 
 proc identityCall frame
-local n a b c id ok err p t len byte
+local n a b c id ok err p t len byte self pid sid
 n = load64 frame Frame_rax
 a = load64 frame Frame_rdi
 b = load64 frame Frame_rsi
 id = a & 0xffffffff
-if n == 111 goto group
+if n == 109 goto job
+if n == 111 goto job
+if n == 112 goto job
 if n == 115 goto groups
 if n == 118 goto ids
 if n == 120 goto ids
@@ -40,6 +68,58 @@ if n == 147 goto bounds
 if n == 148 goto sched
 if n == 157 goto control
 err = 0 -% 38
+return err
+
+job:
+self = call taskSelf
+self = load64 self 16
+if n == 112 goto newSession
+if n == 111 goto ownGroup
+b = b & 0xffffffff
+if b > 0x7fffffff goto invalid
+t = self
+if id == 0 goto target
+t = call identityTask id
+if t == 0 goto missing
+p = load64 t 16
+if p != t goto invalid
+target:
+sid = load64 self Job_sid
+if t == self goto change
+p = load64 t 32
+pid = load64 self 8
+if p != pid goto missing
+p = load64 t Job_sid
+if p != sid goto denied
+p = load64 t Job_execed
+if p != 0 goto accessed
+change:
+pid = load64 t 8
+if pid == sid goto denied
+if b != 0 goto checkGroup
+b = pid
+checkGroup:
+if b == pid goto assign
+ok = call identityGroup b sid
+if ok == 0 goto denied
+assign:
+store64 t b Job_pgid
+return 0
+newSession:
+pid = load64 self 8
+ok = call identityGroup pid 0
+if ok != 0 goto denied
+store64 self pid Job_sid
+store64 self pid Job_pgid
+return pid
+ownGroup:
+p = load64 self Job_pgid
+return p
+denied:
+err = 0 -% 1
+return err
+accessed:
+err = 0 -% 13
 return err
 
 groups:
@@ -68,10 +148,11 @@ if id == 1 goto pg
 if b != 1000 goto missing
 goto nice
 pg:
-if b != 1 goto missing
+ok = call identityGroup b 0
+if ok == 0 goto missing
 goto nice
 process:
-ok = call identityExists b
+ok = call identityTask b
 if ok == 0 goto missing
 nice:
 # Raw syscall encodes 20 minus nice, all tasks have equal weight.
@@ -94,13 +175,15 @@ if b == 0 goto invalid
 sched:
 if id > 0x7fffffff goto invalid
 lookup:
-ok = call identityExists id
+ok = call identityTask id
 if ok == 0 goto missing
 if n == 143 goto writeParam
 if n == 145 goto other
 if n == 148 goto interval
-group:
-return 1
+self = load64 ok 16
+if n == 121 goto ownGroup
+p = load64 self Job_sid
+return p
 writeParam:
 ok = call userOk b 4 1
 if ok == 0 goto fault
