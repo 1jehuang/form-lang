@@ -67,13 +67,14 @@ private theorem field_grow (hi : i < 16) (v : VectorFields s.mem i)
 private theorem field_loop {s : St} {i : Nat} (h : Input p raw) (ready : Setup p raw s)
     (hi : i < 16) (v : VectorFields s.mem i) (idx : s.regs R.i = i)
     (a : s.regs R.val = 256 * i) (b : s.regs R.j = 2097152 * i) (c : s.regs R.k = 65536 * i) :
-    ∃ t, Run B.fields s B.homes t ∧ Setup p raw t ∧ VectorFields t.mem 16 := by
-  have keep : Setup p raw (fieldStep s) := by
-    apply ready.keep h
-    · intro k hk
-      simp only [fieldStep, setReg, store, Isa.upd]
-      rw [ite_eq_right (by omega),ite_eq_right (by omega),ite_eq_right (by omega)]
-    · intro r wi wv wj wk; simp [fieldStep, setReg, store, wi, wv, wj, wk]
+    ∃ t, Run B.fields s B.homes t ∧ LowFrame s.mem t.mem ∧ Setup p raw t ∧ VectorFields t.mem 16 := by
+  have mem : ∀ k < 8950000, (fieldStep s).mem k = s.mem k := by
+    intro k hk
+    simp only [fieldStep, setReg, store, Isa.upd]
+    rw [ite_eq_right (by omega),ite_eq_right (by omega),ite_eq_right (by omega)]
+  have frame : LowFrame s.mem (fieldStep s).mem := fun k hk _ => mem k (by omega)
+  have keep : Setup p raw (fieldStep s) := ready.keep h mem (by
+    intro r wi wv wj wk; simp [fieldStep, setReg, store, wi, wv, wj, wk])
   have more := field_grow hi v idx a b c
   have j : (fieldStep s).regs R.i = i + 1 := congrArg (· + 1) idx
   by_cases step : i+1 < 16
@@ -83,13 +84,13 @@ private theorem field_loop {s : St} {i : Nat} (h : Input p raw) (ready : Setup p
       change s.regs R.j + 2097152 = _; omega
     have vc : (fieldStep s).regs R.k = 65536 * (i+1) := by
       change s.regs R.k + 65536 = _; omega
-    obtain ⟨t,run,done⟩ := field_loop h keep step more j va vb vc
+    obtain ⟨t,run,preserved,done⟩ := field_loop h keep step more j va vb vc
     have again : (fieldStep s).regs R.i < 16 := j.symm ▸ step
     exact ⟨t,.store (.store (.store (.assign (.assign (.assign (.assign
-      (.yes (decide_eq_true again) run))))))),done⟩
+      (.yes (decide_eq_true again) run))))))),frame.trans preserved,done⟩
   · have last : ¬ (fieldStep s).regs R.i < 16 := by omega
     exact ⟨fieldStep s,.store (.store (.store (.assign (.assign (.assign (.assign
-      (.no (decide_eq_false last) .refl))))))),keep,(show i+1 = 16 by omega) ▸ more⟩
+      (.no (decide_eq_false last) .refl))))))),frame,keep,(show i+1 = 16 by omega) ▸ more⟩
 termination_by 16 - i
 
 private def homeStep (s : St) :=
@@ -103,10 +104,12 @@ private def Homes (m : Nat → Nat) (i : Nat) :=
 private theorem home_loop {s : St} {i : Nat} (h : Input p raw) (ready : Setup p raw s)
     (v : VectorFields s.mem 16) (hi : i < 27) (rs : Homes s.mem i)
     (idx : s.regs R.i = i) (a : s.regs R.val = 163840 + 32768 * i) :
-    ∃ t, Run B.home s B.opcodes t ∧ Setup p raw t ∧ VectorFields t.mem 16 ∧ Homes t.mem 27 := by
+    ∃ t, Run B.home s B.opcodes t ∧ LowFrame s.mem t.mem ∧ Setup p raw t ∧
+      VectorFields t.mem 16 ∧ Homes t.mem 27 := by
   have mem : ∀ k < 8950300, (homeStep s).mem k = s.mem k := by
     intro k hk
     simp only [homeStep, setReg, store, Isa.upd, ite_eq_right (by omega : k ≠ 8950300 + s.regs R.i)]
+  have frame : LowFrame s.mem (homeStep s).mem := fun k hk _ => mem k (by omega)
   have keep : Setup p raw (homeStep s) := ready.keep h (fun k hk => mem k (by omega)) (by
     intro r wi wv _ _; simp [homeStep, setReg, store, wi, wv])
   have more : Homes (homeStep s).mem (i+1) := by
@@ -119,12 +122,12 @@ private theorem home_loop {s : St} {i : Nat} (h : Input p raw) (ready : Setup p 
   by_cases step : i+1 < 27
   · have va : (homeStep s).regs R.val = 163840 + 32768 * (i+1) := by
       change s.regs R.val + 32768 = _; omega
-    obtain ⟨t,run,done⟩ := home_loop h keep (v.keep mem) step more j va
+    obtain ⟨t,run,preserved,done⟩ := home_loop h keep (v.keep mem) step more j va
     have again : (homeStep s).regs R.i < 27 := j.symm ▸ step
-    exact ⟨t,.store (.assign (.assign (.yes (decide_eq_true again) run))),done⟩
+    exact ⟨t,.store (.assign (.assign (.yes (decide_eq_true again) run))),frame.trans preserved,done⟩
   · have last : ¬ (homeStep s).regs R.i < 27 := by omega
     exact ⟨homeStep s,.store (.assign (.assign (.no (decide_eq_false last) .refl))),
-      keep,v.keep mem,(show i+1 = 27 by omega) ▸ more⟩
+      frame,keep,v.keep mem,(show i+1 = 27 by omega) ▸ more⟩
 termination_by 27 - i
 
 private def constants (s : St) :=
@@ -135,14 +138,15 @@ private def constants (s : St) :=
 
 private theorem opcodes (h : Input p raw) (ready : Setup p raw s)
     (v : VectorFields s.mem 16) (rs : Homes s.mem 27) :
-    Run B.opcodes s B.cursors (constants s) ∧ Setup p raw (constants s) ∧ Tables (constants s).mem := by
+    Run B.opcodes s B.cursors (constants s) ∧ LowFrame s.mem (constants s).mem ∧
+      Setup p raw (constants s) ∧ Tables (constants s).mem := by
   have mem : ∀ k < 8950422, (constants s).mem k = s.mem k := by
     intro k hk
     simp only [constants, store, Isa.upd]
     repeat rw [ite_eq_right (by omega)]
   have new := v.keep (m' := (constants s).mem) fun k hk => mem k (by omega)
   refine ⟨.store (.store (.store (.store (.store (.store (.store (.store .refl))))))),
-    ready.keep h (fun k hk => mem k (by omega)) (by intros; rfl),
+    fun k hk _ => mem k (by omega),ready.keep h (fun k hk => mem k (by omega)) (by intros; rfl),
     new.vd,new.vs2,new.vs1,?_,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
   intro k hk; rw [mem _ (by omega),rs _ hk]
 
@@ -153,21 +157,26 @@ private def second (s : St) := setReg (setReg s R.i 0) R.val 163840
 
 /-- Both loops and the eight fixed opcode writes, independent of the old
 scratch contents, while retaining all staged counts and streams. -/
-theorem setup_tables (h : Input p raw) (ready : Setup p raw s) :
-    ∃ t, Run B.setup s B.cursors t ∧ Setup p raw t ∧ Tables t.mem := by
+theorem setup_tables_frame (h : Input p raw) (ready : Setup p raw s) :
+    ∃ t, Run B.setup s B.cursors t ∧ LowFrame s.mem t.mem ∧ Setup p raw t ∧ Tables t.mem := by
   have enter : Run B.setup s B.fields (initial s) :=
     .assign (.assign (.assign (.assign (.label .refl))))
   have first : Setup p raw (initial s) := ready.keep h (by intros; rfl) (by
     intro r wi wv wj wk; simp [initial, setReg, wi, wv, wj, wk])
-  obtain ⟨u,left,keep,v⟩ := field_loop h first (i := 0) (by decide)
+  obtain ⟨u,left,f1,keep,v⟩ := field_loop h first (i := 0) (by decide)
     ⟨by intros; omega,by intros; omega,by intros; omega⟩ rfl rfl rfl rfl
   have next : Run B.homes u B.home (second u) := .assign (.assign (.label .refl))
   have again : Setup p raw (second u) := keep.keep h (by intros; rfl) (by
     intro r wi wv _ _; simp [second, setReg, wi, wv])
-  obtain ⟨z,right,posted,v',rs⟩ := home_loop h again v (i := 0) (by decide)
+  obtain ⟨z,right,f2,posted,v',rs⟩ := home_loop h again v (i := 0) (by decide)
     (by intro j hj; omega) rfl rfl
-  obtain ⟨last,result⟩ := opcodes h posted v' rs
-  exact ⟨_,enter.trans (left.trans (next.trans (right.trans last))),result⟩
+  obtain ⟨last,f3,result⟩ := opcodes h posted v' rs
+  exact ⟨_,enter.trans (left.trans (next.trans (right.trans last))),f1.trans (f2.trans f3),result⟩
+
+theorem setup_tables (h : Input p raw) (ready : Setup p raw s) :
+    ∃ t, Run B.setup s B.cursors t ∧ Setup p raw t ∧ Tables t.mem := by
+  obtain ⟨_,path,_,result⟩ := setup_tables_frame h ready
+  exact ⟨_,path,result⟩
 
 private def cursors (s : St) :=
   let t := setReg (setReg s R.src (s.regs R.image)) R.rv (s.regs R.body)
@@ -175,14 +184,19 @@ private def cursors (s : St) :=
 
 /-- From the real packet, arbitrary dirty scratch and arbitrary registers
 to the very first `record` cursor. No empty table or output precondition. -/
-theorem startup (h : Input p raw) (data : At s.mem 8500000 (reservation p raw)) :
-    ∃ t, Run B.entry s B.record t ∧ Started p raw t := by
-  obtain ⟨u,prefixRun,ready⟩ := entry_setup h data
-  obtain ⟨z,fill,kept,tables⟩ := setup_tables h ready
+theorem startup_frame (h : Input p raw) (data : At s.mem 8500000 (reservation p raw)) :
+    ∃ t, Run B.entry s B.record t ∧ LowFrame s.mem t.mem ∧ Started p raw t := by
+  obtain ⟨u,prefixRun,ready,f1⟩ := entry_setup_frame h data
+  obtain ⟨z,fill,f2,kept,tables⟩ := setup_tables_frame h ready
   have last : Run B.cursors z B.record (cursors z) :=
     .assign (.assign (.assign (.assign (.assign (.label .refl)))))
-  exact ⟨_,prefixRun.trans (fill.trans last),kept.packet.plans,kept.packet.isa,
+  exact ⟨_,prefixRun.trans (fill.trans last),f1.trans f2,kept.packet.plans,kept.packet.isa,
     kept.packet.payload,kept.packet.entries,tables,kept.status,kept.plan,kept.image,
     kept.body,kept.stop,kept.table,kept.image,kept.body,rfl,rfl,rfl,kept.n⟩
+
+theorem startup (h : Input p raw) (data : At s.mem 8500000 (reservation p raw)) :
+    ∃ t, Run B.entry s B.record t ∧ Started p raw t := by
+  obtain ⟨_,path,_,result⟩ := startup_frame h data
+  exact ⟨_,path,result⟩
 
 end FormLang.Stage2.SimdGuest

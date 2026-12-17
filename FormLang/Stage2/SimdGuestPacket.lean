@@ -89,7 +89,7 @@ private theorem checked (h : Input p raw) (data : Packet p raw s.mem)
     (status : s.mem 524286 = 0) (plan : s.regs R.plan = 8500003)
     (image : s.regs R.image = imageBase p) (body : s.regs R.body = bodyBase p)
     (stop : s.regs R.end = tableBase p raw - 1) (table : s.regs R.table = tableBase p raw) :
-    ∃ t, Run B.markers s B.setup t ∧ Setup p raw t := by
+    ∃ t, Run B.markers s B.setup t ∧ t.mem = s.mem ∧ Setup p raw t := by
   obtain ⟨last,tag,fence,first,n⟩ := markers h data
   rw [← stop] at last
   rw [← plan] at tag
@@ -99,14 +99,22 @@ private theorem checked (h : Input p raw) (data : Packet p raw s.mem)
   have good := h.groups_ok
   have pos : ¬ s.mem (s.regs R.plan + 1) = 0 := by omega
   have le : ¬ s.mem (s.regs R.plan + 1) > 16 := by omega
-  refine ⟨setReg s R.n (s.mem (s.regs R.plan + 1)), ?_, data, status, plan, image, body,
+  refine ⟨setReg s R.n (s.mem (s.regs R.plan + 1)), ?_, rfl, data, status, plan, image, body,
     stop, table, count⟩
   exact .no (decide_eq_false (not_not_intro last)) (.no (decide_eq_false (not_not_intro tag))
     (.no (decide_eq_false (not_not_intro fence)) (.no (decide_eq_false (not_not_intro first))
     (.assign (.no (decide_eq_false pos) (.no (decide_eq_false le) .refl))))))
 
-theorem entry_setup (h : Input p raw) (data : At s.mem 8500000 (reservation p raw)) :
-    ∃ t, Run B.entry s B.setup t ∧ Setup p raw t := by
+/-- The counted input, scratch tables and output live above the caller's
+proof job area. Only the status triple may be written below the input. -/
+def LowFrame (m m' : Nat → Nat) :=
+  ∀ a, a < 8500000 → (a < 524285 ∨ 524287 < a) → m' a = m a
+
+theorem LowFrame.trans {u v : Nat → Nat} (left : LowFrame m u) (right : LowFrame u v) : LowFrame m v :=
+  fun a hi off => (right a hi off).trans (left a hi off)
+
+theorem entry_setup_frame (h : Input p raw) (data : At s.mem 8500000 (reservation p raw)) :
+    ∃ t, Run B.entry s B.setup t ∧ Setup p raw t ∧ LowFrame s.mem t.mem := by
   obtain ⟨start,rest⟩ := counts h data
   obtain ⟨a,b,c,packet⟩ := spans rest
   have go : Run B.pointers (reset s) B.markers (pointers (reset s)) :=
@@ -124,7 +132,17 @@ theorem entry_setup (h : Input p raw) (data : At s.mem 8500000 (reservation p ra
     change (pointers (reset s)).regs R.end + 1 = _
     rw [stop, tableBase]
     have := h.header; omega
-  obtain ⟨t,path,ready⟩ := checked (s := pointers (reset s)) h packet rfl base ib bb stop table
-  exact ⟨t,start.trans (go.trans path),ready⟩
+  obtain ⟨t,path,mem,ready⟩ := checked (s := pointers (reset s)) h packet rfl base ib bb stop table
+  refine ⟨t,start.trans (go.trans path),ready,?_⟩
+  intro i _ off
+  rw [mem]
+  change Isa.upd (Isa.upd (Isa.upd s.mem 524285 0) 524286 0) 524287 0 i = _
+  simp only [Isa.upd,ite_eq_right (by omega : i ≠ 524285),ite_eq_right (by omega : i ≠ 524286),
+    ite_eq_right (by omega : i ≠ 524287)]
+
+theorem entry_setup (h : Input p raw) (data : At s.mem 8500000 (reservation p raw)) :
+    ∃ t, Run B.entry s B.setup t ∧ Setup p raw t := by
+  obtain ⟨_,path,ready,_⟩ := entry_setup_frame h data
+  exact ⟨_,path,ready⟩
 
 end FormLang.Stage2.SimdGuest

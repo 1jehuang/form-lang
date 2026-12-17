@@ -1,5 +1,5 @@
 import FormLang.Stage2.SimdGuestFinishBranch
-import FormLang.Stage2.SimdGuestBounds
+import FormLang.Stage2.SimdGuestPacket
 
 /-!
 # Slot 37: relocation and publication of the guest output
@@ -113,7 +113,7 @@ private structure Payload (rows : List (List Nat)) (code : List Nat) (s : St) : 
 
 private theorem relocate (ok : Input p raw) (hit : compact p = some rows)
     (h : Finished p raw s) :
-    ∃ t, Run B.finish s B.payload t ∧ Payload rows (patched p raw) t := by
+    ∃ t, Run B.finish s B.payload t ∧ LowFrame s.mem t.mem ∧ Payload rows (patched p raw) t := by
   let u := setReg (setReg s R.i 0) R.j 9000000
   have enter : Run B.finish s B.branch u := by
     apply Run.no
@@ -131,7 +131,8 @@ private theorem relocate (ok : Input p raw) (hit : compact p = some rows)
   have room := ok.space
   rw [tableBase] at room
   have len := ok.scalar.size.2
-  refine ⟨t, enter.trans path, done.data, ?_, ?_, ?_, ?_,
+  refine ⟨t, enter.trans path, fun a hi _ => done.frame a (by change a < 9000000; omega),
+    done.data, ?_, ?_, ?_, ?_,
     (done.frame 524286 (by change 524286 < 9000000; decide)).trans h.status⟩
   · rw [(compact_size hit).2]; exact out
   · rw [body]
@@ -204,9 +205,9 @@ private theorem publish {code : List Nat} (data : At s.mem 9000000 (rows.flatten
     (out : s.regs R.out = 9000000 + rows.flatten.length)
     (total : s.regs R.limit = 9000000 + (rows.flatten.length + code.length))
     (status : s.mem 524286 = 0) :
-    ∃ t, Run B.publish s B.halt t ∧ Published rows code t.mem := by
+    ∃ t, Run B.publish s B.halt t ∧ LowFrame s.mem t.mem ∧ Published rows code t.mem := by
   let t := store (store s 524285 rows.flatten.length) 524287 (rows.flatten.length + code.length)
-  refine ⟨t, ?_, ?_, rfl, status, rfl⟩
+  refine ⟨t, ?_, ?_, ?_, rfl, status, rfl⟩
   · apply Run.store
     apply Run.store
     apply Run.label
@@ -214,11 +215,13 @@ private theorem publish {code : List Nat} (data : At s.mem 9000000 (rows.flatten
       (s.regs R.limit - 9000000)) B.halt t
     rw [out, total, Nat.add_sub_cancel_left, Nat.add_sub_cancel_left]
     exact .refl
+  · intro a _ off
+    exact (ite_eq_right (by omega : a ≠ 524287)).trans (ite_eq_right (by omega : a ≠ 524285))
   · exact At_upd_out (At_upd_out data (.inl (by decide))) (.inl (by decide))
 
 private theorem payload {code : List Nat} (h : Payload rows code s) (pos : 0 < code.length)
     (bound : ∀ w ∈ code, w < 2^32) :
-    ∃ t, Run B.payload s B.halt t ∧ Published rows code t.mem := by
+    ∃ t, Run B.payload s B.halt t ∧ LowFrame s.mem t.mem ∧ Published rows code t.mem := by
   let u := setReg s R.limit (s.regs R.out)
   have enter : Run B.payload s (copyAt code) u := by
     have first : copyAt code = B.copy := by cases code <;> first | rfl | contradiction
@@ -232,20 +235,27 @@ private theorem payload {code : List Nat} (h : Payload rows code s) (pos : 0 < c
   have total := done.limit
   rw [limit, Nat.add_assoc] at total
   have status := (done.frame 524286 (by rw [limit]; omega)).trans h.status
-  obtain ⟨v, last, pub⟩ := publish data (done.out.trans h.out) total status
-  exact ⟨v, enter.trans (path.trans last), pub⟩
+  obtain ⟨v, last, post, pub⟩ := publish data (done.out.trans h.out) total status
+  have keep : LowFrame s.mem t.mem := fun a hi _ => done.frame a (by rw [limit]; omega)
+  exact ⟨v, enter.trans (path.trans last), keep.trans post, pub⟩
 
 end FinishPass
 
 /-- From the record pass's pending rows, marker map and in-place patched
 input, execute the remaining guest and expose both output spans and all
 three status cells. The scalar emission supplies the size and word bounds. -/
-theorem finish : FinishCut := by
-  intro p raw rows s ok hit h
-  obtain ⟨t, path, ready⟩ := FinishPass.relocate ok hit h
+theorem finish_frame {p : List Row} {rows : List (List Nat)} {raw : List Nat} {s : St}
+    (ok : Input p raw) (hit : compact p = some rows) (h : Finished p raw s) :
+    ∃ t, Run B.finish s B.halt t ∧ LowFrame s.mem t.mem ∧ Published rows (patched p raw) t.mem := by
+  obtain ⟨t, path, first, ready⟩ := FinishPass.relocate ok hit h
   have pos : 0 < (patched p raw).length := by
     rw [ok.scalar.size.2, ok.scalar.size.1]; omega
-  obtain ⟨u, more, pub⟩ := FinishPass.payload ready pos (ok.scalar.bound ok.valid.init_bound)
-  exact ⟨u, path.trans more, pub⟩
+  obtain ⟨u, more, last, pub⟩ := FinishPass.payload ready pos (ok.scalar.bound ok.valid.init_bound)
+  exact ⟨u, path.trans more, first.trans last, pub⟩
+
+theorem finish : FinishCut := by
+  intro p raw rows s ok hit h
+  obtain ⟨_,path,_,pub⟩ := finish_frame ok hit h
+  exact ⟨_,path,pub⟩
 
 end FormLang.Stage2.SimdGuest
