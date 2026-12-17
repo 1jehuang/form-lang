@@ -11,6 +11,7 @@ open Sys.KReady.Progress (Call Round Drain drain_play maskFlag)
 open ServicePilotRecurring (counter)
 open ServicePilotLiveDecode (bytes)
 
+/-- Memory-only transport in the fixed 64-bit resident projection. -/
 theorem stable {ram nonce n bank fs x} {z : XSt}
     (l : Controller.Live ram nonce n bank fs x) (clean : Controller.CleanStage x)
     (mem : z.m.mem = x.m.mem) : Admission.Holds bank z ∧ Controller.CleanStage z ∧
@@ -21,5 +22,4 @@ theorem stable {ram nonce n bank fs x} {z : XSt}
   rw [← clean a lo hi, Scrub.Low.byte, Scrub.Low.byte, mem]
 
 #print axioms stable
-
 end FormLang.Architecture.ServiceResidentWitnessElf.Repeat
