@@ -53,6 +53,21 @@ private theorem publish_run (src : AtGoal p gs s) (node : 3700000 ≤ s.regs R.n
   refine .store (.store (.assign (.assign (.assign ?_))))
   exact .no (decide_eq_false small) (.no (decide_eq_false below) (.assign (.label .refl)))
 
+/-- Publication precedes both final guards. Only the aggregate check must
+leave room for the terminator, so the test on its endpoint is strict. -/
+theorem goal_overflow (src : AtGoal p gs s) (node : 3700000 ≤ s.regs R.name)
+    (bad : ¬ (s.regs R.out + (body p gs).length ≤ s.mem 5005 + 262144 ∧
+      s.regs R.out + (body p gs).length + 1 ≤ 2097152)) :
+    ∃ t, Run B.goal s B.bounds t ∧ ∀ k, k < 3700000 → t.mem k = s.mem k := by
+  have saved : (estimate s).mem 5005 = s.mem 5005 := (published_write s).frame _ (.inl (by omega))
+  have link := link_eq src
+  refine ⟨estimate s,.store (.store (.assign (.assign (.assign ?_)))),
+    fun k lt => (published_write s).frame _ (.inl (by omega))⟩
+  by_cases over : (estimate s).regs R.link > (estimate s).mem 5005 + 262144
+  · exact .yes (decide_eq_true over) .refl
+  have full : (estimate s).regs R.link ≥ 2097152 := by omega
+  exact .no (decide_eq_false over) (.yes (decide_eq_true full) .refl)
+
 private theorem after_stores (src : AtGoal p gs s) (node : s.regs R.name + 6 ≤ 8500000)
     (lo : 1048576 ≤ s.regs R.out) (hi : s.regs R.out + (body p gs).length + 1 ≤ 2097152) :
     ∃ t, Run B.copy_goal (prepared s) B.next t ∧ Emit (published s) t (body p gs ++ [0]) := by
