@@ -1,0 +1,126 @@
+system
+# Static Linux x86-64. Only the forked session leader probes its own group.
+space status 4
+space line 18
+string passed "FORM SESSION PASS"
+const EPERM 0xffffffffffffffff
+const ECHILD 0xfffffffffffffff6
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+proc leader
+local pid r group
+pid = call raw 39 0 0 0 0
+if pid <= 1 goto bad
+if pid > 0x7fffffff goto bad
+r = call raw 112 0 0 0 0
+if r != pid goto bad
+r = call raw 121 0 0 0 0
+if r != pid goto bad
+r = call raw 124 pid 0 0 0
+if r != pid goto bad
+r = call raw 111 0 0 0 0
+if r != pid goto bad
+group = 0 -% pid
+r = call raw 62 group 0 0 0
+if r != 0 goto bad
+r = call raw 112 0 0 0 0
+if r != EPERM goto bad
+r = call raw 109 0 0 0 0
+if r != EPERM goto bad
+return 23
+bad:
+return 1
+end
+
+# WNOHANG with sched_yield. Neither child depends on parent progress.
+proc reap selector pid expected
+local n r p
+p = addr status
+store32 p 0xffffffff
+n = 65536
+again:
+r = call raw 61 selector p 1 0
+if r == pid goto done
+if r != 0 goto bad
+call raw 24 0 0 0 0
+n = n - 1
+if n != 0 goto again
+bad:
+return 1
+done:
+r = load32 p
+if r != expected goto bad
+return 0
+end
+
+proc probe
+local pid r p group n src dst b
+p = addr status
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto bad
+if pid == 1 goto cleanup
+# Unreaped children retain their session and group even after exit.
+n = 65536
+poll:
+r = call raw 124 pid 0 0 0
+if r == pid goto ready
+call raw 24 0 0 0 0
+n = n - 1
+if n != 0 goto poll
+goto cleanup
+ready:
+r = call raw 121 pid 0 0 0
+if r != pid goto cleanup
+r = call raw 109 pid pid 0 0
+if r != EPERM goto cleanup
+r = call raw 61 0 p 1 0
+if r != ECHILD goto cleanup
+group = 0 -% pid
+r = call reap group pid 0x1700
+if r != 0 goto cleanup
+pid = call raw 57 0 0 0 0
+if pid == 0 goto inherited
+if pid > 0x7fffffff goto bad
+r = call reap 0 pid 0x1900
+if r != 0 goto cleanup
+src = addr passed
+dst = addr line
+n = 17
+copy:
+b = load8 src
+store8 dst b
+src = src + 1
+dst = dst + 1
+n = n - 1
+if n != 0 goto copy
+store8 dst 10
+dst = addr line
+r = call raw 1 1 dst 18 0
+if r != 18 goto bad
+return 0
+child:
+r = call leader
+return r
+inherited:
+return 25
+cleanup:
+call reap pid pid 0
+bad:
+return 1
+end
