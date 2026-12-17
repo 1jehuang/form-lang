@@ -1,0 +1,137 @@
+import Frame
+
+system
+# No VMA boundaries: adjacent identical anonymous mappings (including
+# untagged heap/stack pages) are indistinguishable. Require canonical
+# Pages leaves modulo hardware A/D bits. Never move file or EOF leaves.
+const moveBase 0xffff800000000000
+const moveCap 0x40000000
+
+proc moveCall frame
+local src old size flags dst limit stop pos slot bits phys prot p t keep tail n other err
+src = load64 frame Frame_rdi
+old = load64 frame Frame_rsi
+size = load64 frame Frame_rdx
+flags = load64 frame Frame_r10
+if flags > 3 goto invalid
+if flags == 2 goto invalid
+if old == 0 goto invalid
+if size == 0 goto invalid
+if old > moveCap goto oom
+if size > moveCap goto oom
+t = src & 4095
+if t != 0 goto invalid
+old = call memRound old
+size = call memRound size
+limit = call pgLimit src old
+if limit == 0 goto fault
+pos = src
+prot = 8
+scan:
+slot = call pgWalk pos 0
+if slot < moveBase goto fault
+bits = load64 slot
+p = 0
+if bits == 4 goto compare
+t = bits & 0x10000000000100
+if t != 0 goto unsupported
+phys = bits & 0xffffffffff000
+if phys < 0x400000 goto fault
+if phys >= 0xc0000000 goto fault
+p = bits >> 9
+p = p & 7
+t = p & 6
+if t == 6 goto fault
+t = call pgEntry phys p
+bits = bits & 0xffffffffffffff9f
+if bits != t goto fault
+compare:
+if prot == 8 goto first
+if prot != p goto fault
+first:
+prot = p
+pos = pos + 4096
+if pos < limit goto scan
+if flags == 3 goto fixed
+if size == old goto same
+if size < old goto shrink
+n = size - old
+if prot == 0 goto lazy
+t = call vmMap limit n prot 0
+goto check
+lazy:
+t = call vmReserve limit n 0
+check:
+if t != 0 goto same
+if flags == 0 goto oom
+dst = call memPlace 0 size
+if dst == 0 goto oom
+goto reserve
+fixed:
+dst = load64 frame Frame_r8
+t = dst & 4095
+if t != 0 goto invalid
+stop = call pgLimit dst size
+if stop == 0 goto invalid
+if dst >= limit goto vacant
+if stop > src goto invalid
+vacant:
+# FIXED replacement of occupied targets is deliberately unsupported.
+t = call vmUsed dst size
+if t != 0 goto unsupported
+reserve:
+t = call vmReserve dst size 0
+if t == 0 goto oom
+keep = size
+if size <= old goto commit
+keep = old
+if prot == 0 goto commit
+tail = dst + old
+n = size - old
+t = call vmProtect tail n prot
+if t == 0 goto rollback
+commit:
+# Serialized tree: scan and reservation guarantee both walks return
+# slots, not missing-level shifts. No allocation or pruning from here.
+pos = 0
+transfer:
+t = src + pos
+slot = call pgWalk t 0
+t = dst + pos
+other = call pgWalk t 0
+bits = load64 slot
+store64 slot 0
+store64 other bits
+pos = pos + 4096
+if pos < keep goto transfer
+call kFlush
+if size >= old goto moved
+# The discarded suffix was validated and remains disjoint.
+tail = src + size
+n = old - size
+call vmFree tail n
+moved:
+return dst
+rollback:
+call vmFree dst size
+goto oom
+shrink:
+tail = src + size
+n = old - size
+t = call vmFree tail n
+if t == 0 goto fault
+same:
+return src
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
+unsupported:
+err = 0 -% 95
+return err
+oom:
+err = 0 -% 12
+return err
+end
