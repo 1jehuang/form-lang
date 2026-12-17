@@ -11,13 +11,22 @@ open Simd.Relocation Simd.Relocation.VectorPlan SelfHost
 
 variable {p : List Row} {raw : List Nat} {s : St} {rows : List (List Nat)}
 
+theorem run_frame (h : Input p raw) (hit : compact p = some rows)
+    (data : At s.mem 8500000 (reservation p raw)) :
+    ∃ t, Run B.entry s B.halt t ∧ LowFrame s.mem t.mem ∧ Published rows (patched p raw) t.mem := by
+  obtain ⟨u,init,start,prepared⟩ := startup_frame h data
+  obtain ⟨v,loop,done,frame⟩ := records_frame vector scalar h prepared
+  obtain ⟨t,last,post,result⟩ := finish_frame h hit done
+  have keep : LowFrame u.mem v.mem := by
+    intro a hi _
+    exact frame a (.inl (by unfold bodyBase imageBase; omega)) (.inl (by omega)) (.inl (by omega))
+  exact ⟨t,init.trans (loop.trans last),start.trans (keep.trans post),result⟩
+
 theorem run (h : Input p raw) (hit : compact p = some rows)
     (data : At s.mem 8500000 (reservation p raw)) :
     ∃ t, Run B.entry s B.halt t ∧ Published rows (patched p raw) t.mem := by
-  obtain ⟨u,init,prepared⟩ := startup h data
-  obtain ⟨v,loop,done⟩ := records vector scalar h prepared
-  obtain ⟨t,last,result⟩ := finish h hit done
-  exact ⟨t,init.trans (loop.trans last),result⟩
+  obtain ⟨_,path,_,result⟩ := run_frame h hit data
+  exact ⟨_,path,result⟩
 
 /-- `compact` is not an extra acceptance assumption. It fixes the names
 of the rows the caller receives. The same rows are returned by `runWords`. -/

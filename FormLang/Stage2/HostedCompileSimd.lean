@@ -65,7 +65,7 @@ theorem invocation_guest (pre : Input s) (h : Ready s) (guest : Guest s.mem g)
   exact (HostPort.view_upper w y i).trans ((call.upper i hi).trans
     ((HostPort.view_upper w x i).symm.trans (eq.trans (request_guest pre h guest i hi))))
 
-private theorem physical_input (guest : Guest s.mem g) (source : plan s = p.records)
+theorem physical_input (guest : Guest s.mem g) (source : plan s = p.records)
     (size : s.regs R.n = p.text.length) (admit : NamedVector.Admitted src p)
     (posted : ProofVector.Staged p.records g p.text.length input rs code)
     (emit : Emission p.image (ProofVector.raw g) rs input image body)

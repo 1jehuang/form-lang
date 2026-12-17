@@ -42,6 +42,21 @@ theorem Invocation.upper (call : Invocation bs w x y) :
   obtain ⟨_,_,_,_,_,_,_,ret,_⟩ := call.execution
   exact fun _ ha => ret.upper ha
 
+/-- Unlike upper-window independence, this lower-window frame uses the
+actual image and the legal input. It covers the command word, the proof
+header and both caller spans, but excludes all three status cells. -/
+theorem Invocation.low_frame (call : Invocation bs w x y) (ok : LinuxSeed.verify bs = true)
+    (h : Input p raw) (hit : compact p = some rows)
+    (data : At (view w x).mem 8500000 (reservation p raw)) :
+    LowFrame (view w x).mem (view w y).mem := by
+  have lower : NamedControl.lower B.entry = some program.code := (verified_code ok).1.lowered
+  obtain ⟨_,⟨_,path⟩,kept,_⟩ := run_frame (s := NamedScalar.view 22 (view w x)) h hit data
+  obtain ⟨_,steps,rfl⟩ := NamedControl.lower_correct lower path
+  obtain ⟨_,_,_,_,_,actual,_,ret,_⟩ := call.execution
+  obtain ⟨rfl,_⟩ := Isa.Steps.det (Isa.fetch_end _) steps actual
+  intro i hi off
+  exact (ret.ram i (by unfold LinuxSeed.guestWords; omega)).trans (kept i hi off)
+
 theorem Invocation.unique (call : Invocation bs w x y) (ok : LinuxSeed.verify bs = true)
     {z : State} (addr : LinuxSeed.address bs 37 = some (LinuxSeed.imageBase + start))
     (steps : Steps bs w.env start x returnIP z n) : y = z := by
