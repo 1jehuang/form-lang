@@ -11,14 +11,13 @@ open ProofJobs ProofSource SelfHost SelfHost.Stage1
 
 variable {imp root : Cells} {src : Source} {s t u : St}
 
-private theorem program_data (ok : Parsed true imp root src) (input : RootInput imp root s)
+private theorem program_data (ok : ProgramRows imp root src) (input : RootInput imp root s)
     (found : Cut imp root src s t) :
     At t.mem (t.regs R.root) src.program ∧ 1048577 + src.program.length ≤ t.regs R.root := by
-  have eq : [10].intercalate (src.body ++ src.locals.map Decl.line) = root :=
-    congrArg Prod.snd ok.exact
+  have eq := ok.join
   have init : ∃ rest, root = src.program ++ rest := by
     by_cases no : src.locals = []
-    · exact ⟨[],by rw [ok.no_proofs no,List.append_nil]⟩
+    · exact ⟨[],by rw [ok.raw no,List.append_nil]⟩
     by_cases empty : src.body = []
     · exact ⟨root,by simp [Source.program,empty]⟩
     rw [join_append empty (by simp [no])] at eq
@@ -51,15 +50,21 @@ private theorem imported (input : RootInput imp root s) (found : Cut imp root sr
     rw [wrote.frame a (by rw [List.length_singleton]; omega),sent.wrote.frame a outside,
       found.stable.frame a seen]
 
+/-- Publication uses the physical cut and source bounds, not the contents
+of a declaration that the guest has not yet read. -/
+theorem publishCut (ok : ProgramRows imp root src) (input : RootInput imp root s)
+    (found : Cut imp root src s t) : ∃ u, RootDone imp root src s u := by
+  obtain ⟨bytes,sep⟩ := program_data ok input found
+  obtain ⟨u,sent⟩ := publish bytes found.kind
+    (by rw [found.stable.root,input.rootPtr,found.cut]) sep
+  exact imported input found sent
+
 /-- Program extraction preserves the exact source bytes and stores the
 local resume pointer before switching to the imported declaration pass. -/
 theorem run (ok : Parsed true imp root src) (input : RootInput imp root s) :
     ∃ t, RootDone imp root src s t := by
   obtain ⟨t,found⟩ := cut ok input
-  obtain ⟨bytes,sep⟩ := program_data ok input found
-  obtain ⟨u,sent⟩ := publish bytes found.kind
-    (by rw [found.stable.root,input.rootPtr,found.cut]) sep
-  exact imported input found sent
+  exact publishCut (.ofParsed ok) input found
 
 theorem api : RootAPI := ⟨run,header⟩
 
