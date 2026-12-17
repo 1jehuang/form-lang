@@ -4,6 +4,9 @@
 registers p end start ch next depth line out key tag phase parens block n src goal limit last size wraps prev i script
 [75] = 719
 [14701] = 0
+# Borrow the driver's not-yet-written snapshot area. Module flag,
+# declaration flag, domain, left, right, first rewrite, current endpoint.
+[400005] = 0
 if [14700] == 0 goto halt
 if [14700] > 131072 goto halt
 p = 3500000
@@ -78,7 +81,16 @@ if ch == 44 goto raw
 if ch == 59 goto raw
 if ch == 58 goto colon
 if ch == 45 goto arrow
-if ch == 61 goto arrow
+if ch == 91 goto bracket
+if ch == 93 goto bracket
+if ch != 61 goto other_token
+if next == 62 goto arrow
+tag = 8
+goto raw
+bracket:
+tag = 9
+goto raw
+other_token:
 if ch == 226 goto unicode
 if ch == 206 goto lambda
 if ch < 65 goto halt
@@ -348,7 +360,10 @@ if key == 180073716 goto halt
 # Int
 if key == 1210228 goto halt
 # rfl
-if key == 1880940 goto halt
+if key != 1880940 goto not_rfl
+tag = 10
+goto raw
+not_rfl:
 # trivial
 if key == 514118840381676 goto halt
 goto raw
@@ -438,7 +453,9 @@ emit_line:
 out = out + 1
 if start == end goto publish
 first:
-last = 0
+[400013] = 0
+last = 400020
+[400006] = 0
 script = 0
 phase = 1
 src = start
@@ -450,6 +467,332 @@ n = p - start
 ordinary:
 if phase == 0 goto halt
 if start == line goto halt
+# Recognize a strict signature in parallel with the old lexical bridge.
+# Any deviation disables equality for this declaration, without changing
+# the ordinary path. Records are (exact key, source, length, carrier,
+# left, right). Carrier 1 denotes Type. Only completed groups are visible.
+# last and size are the table end and current group base until split.
+# 400013: 0 declaration name, 1 between groups, 2 binder names,
+# 3 domain head, 4 after head, 5 RHS, 6 completed equality,
+# 7..11 rewrite list, 99 ordinary bridge. 400014 saves the table end.
+if phase >= 3 goto proof_token
+if [400013] == 99 goto legacy
+if [400013] == 1 goto after_group
+if [400013] == 4 goto after_domain
+if [400013] == 6 goto after_equation
+if [400013] != 2 goto identifier
+if [start] != 58 goto identifier
+if last == size goto unsupported
+[400013] = 3
+goto legacy
+identifier:
+if tag != 4 goto unsupported
+# Declaration names are not used for resolution. Long names cannot
+# collide with any generated name.
+if n <= 9 goto small_name
+if [400013] == 0 goto named
+goto unsupported
+small_name:
+# Reserve generated predicate and witness, and non-variable atoms.
+if key == 30299437648 goto unsupported
+if key == 30299437656 goto unsupported
+if key == 169654256 goto unsupported
+if key == 3534730327660 goto unsupported
+if key == 1686254 goto unsupported
+if key != 178157669 goto lookup
+if [400013] != 3 goto unsupported
+[400007] = 1
+[400013] = 4
+goto legacy
+lookup:
+i = 400020
+lookup_loop:
+if i == last goto missing
+if [i] == key goto resolved
+i = i + 6
+goto lookup_loop
+missing:
+if [400013] == 0 goto named
+if [400013] != 2 goto unsupported
+if last >= 401556 goto unsupported
+[last] = key
+[last + 1] = start
+[last + 2] = n
+last = last + 6
+goto legacy
+named:
+[400013] = 1
+goto legacy
+after_group:
+size = last
+if [start] == 58 goto result_domain
+if [start] != 40 goto unsupported
+[400013] = 2
+goto legacy
+result_domain:
+[400013] = 3
+goto legacy
+resolved:
+if i >= size goto unsupported
+if [400013] == 5 goto rhs
+if [400013] != 3 goto unsupported
+[400007] = i
+[400013] = 4
+goto legacy
+after_domain:
+if tag == 8 goto equation
+if [400007] == 1 goto plain
+i = [400007]
+if [i + 3] != 1 goto unsupported
+plain:
+[400008] = 0
+[400009] = 0
+goto close_domain
+equation:
+i = [400007]
+if i == 1 goto halt
+if [i + 3] <= 1 goto halt
+[400008] = i
+[400007] = [i + 3]
+[400006] = 1
+[400005] = 1
+[400013] = 5
+# Replace the just-emitted left atom by Eq A x. At most 3+9+1+9 bytes.
+out = out - [i + 2]
+if out + 22 > 6131072 goto halt
+[out + 0] = 69
+[out + 1] = 113
+[out + 2] = 32
+out = out + 3
+i = [400007]
+ch = [i + 1]
+next = ch + [i + 2]
+carrier_copy:
+[out] = [ch]
+out = out + 1
+ch = ch + 1
+if ch < next goto carrier_copy
+[out + 0] = 32
+out = out + 1
+i = [400008]
+ch = [i + 1]
+next = ch + [i + 2]
+left_copy:
+[out] = [ch]
+out = out + 1
+ch = ch + 1
+if ch < next goto left_copy
+goto scan
+rhs:
+if [i + 3] != [400007] goto halt
+[400009] = i
+[400013] = 6
+goto legacy
+after_equation:
+if tag == 8 goto halt
+close_domain:
+if size == last goto close_result
+if [start] != 41 goto unsupported
+i = size
+bind_group:
+[i + 3] = [400007]
+if [400008] == 0 goto store_edges
+[i + 3] = 0
+store_edges:
+[i + 4] = [400008]
+[i + 5] = [400009]
+i = i + 6
+if i < last goto bind_group
+[400013] = 1
+goto legacy
+close_result:
+if tag != 1 goto unsupported
+if [400013] == 6 goto legacy
+[400013] = 99
+goto legacy
+unsupported:
+if [400006] != 0 goto halt
+[400013] = 99
+goto legacy
+proof_token:
+if [400013] >= 99 goto legacy
+if [400013] == 6 goto proof_start
+if [400013] == 7 goto list_open
+if [400013] == 9 goto delimiter
+if [400013] == 11 goto list_end
+if tag != 4 goto halt
+if n > 9 goto halt
+i = 400020
+edge_lookup:
+if i == [400014] goto halt
+if [i] == key goto edge
+i = i + 6
+goto edge_lookup
+edge:
+if [i + 4] != [400011] goto halt
+[400011] = [i + 5]
+if [400013] == 10 goto second_edge
+[400010] = i
+[400013] = 9
+goto scan
+second_edge:
+[400012] = i
+[400013] = 11
+goto scan
+proof_start:
+if phase >= 6 goto legacy
+if tag == 10 goto reflexivity
+if phase != 4 goto legacy
+if tag == 3 goto legacy
+if tag != 4 goto halt
+if n != 2 goto halt
+if key != 14711 goto halt
+[400013] = 7
+goto scan
+list_open:
+if [start] != 91 goto halt
+[400011] = [400008]
+[400013] = 8
+goto scan
+delimiter:
+if [start] == 93 goto list_end
+if [start] != 44 goto halt
+[400013] = 10
+goto scan
+list_end:
+if [start] != 93 goto halt
+if [400011] != [400009] goto halt
+if out + 50 > 6131072 goto halt
+[out + 0] = 32
+out = out + 1
+if [400013] == 9 goto single_edge
+# Forward transitivity: k (Eq A x) h.
+i = [400012]
+ch = [i + 1]
+next = ch + [i + 2]
+second_copy:
+[out] = [ch]
+out = out + 1
+ch = ch + 1
+if ch < next goto second_copy
+[out + 0] = 32
+[out + 1] = 40
+[out + 2] = 69
+[out + 3] = 113
+[out + 4] = 32
+out = out + 5
+i = [400007]
+ch = [i + 1]
+next = ch + [i + 2]
+rw_type:
+[out] = [ch]
+out = out + 1
+ch = ch + 1
+if ch < next goto rw_type
+[out + 0] = 32
+out = out + 1
+i = [400008]
+ch = [i + 1]
+next = ch + [i + 2]
+rw_left:
+[out] = [ch]
+out = out + 1
+ch = ch + 1
+if ch < next goto rw_left
+[out + 0] = 41
+[out + 1] = 32
+out = out + 2
+single_edge:
+i = [400010]
+ch = [i + 1]
+next = ch + [i + 2]
+first_copy:
+[out] = [ch]
+out = out + 1
+ch = ch + 1
+if ch < next goto first_copy
+goto proof_done
+reflexivity:
+if phase == 3 goto reflexive
+if phase != 4 goto halt
+reflexive:
+if [400008] != [400009] goto halt
+if out + 80 > 6131072 goto halt
+# fun (portP : A -> Prop) (portX : portP x) => portX
+[out + 0] = 32
+[out + 1] = 102
+[out + 2] = 117
+[out + 3] = 110
+[out + 4] = 32
+[out + 5] = 40
+[out + 6] = 112
+[out + 7] = 111
+[out + 8] = 114
+[out + 9] = 116
+[out + 10] = 80
+[out + 11] = 32
+[out + 12] = 58
+[out + 13] = 32
+out = out + 14
+i = [400007]
+ch = [i + 1]
+next = ch + [i + 2]
+refl_type:
+[out] = [ch]
+out = out + 1
+ch = ch + 1
+if ch < next goto refl_type
+[out + 0] = 32
+[out + 1] = 45
+[out + 2] = 62
+[out + 3] = 32
+[out + 4] = 80
+[out + 5] = 114
+[out + 6] = 111
+[out + 7] = 112
+[out + 8] = 41
+[out + 9] = 32
+[out + 10] = 40
+[out + 11] = 112
+[out + 12] = 111
+[out + 13] = 114
+[out + 14] = 116
+[out + 15] = 88
+[out + 16] = 32
+[out + 17] = 58
+[out + 18] = 32
+[out + 19] = 112
+[out + 20] = 111
+[out + 21] = 114
+[out + 22] = 116
+[out + 23] = 80
+[out + 24] = 32
+out = out + 25
+i = [400008]
+ch = [i + 1]
+next = ch + [i + 2]
+refl_left:
+[out] = [ch]
+out = out + 1
+ch = ch + 1
+if ch < next goto refl_left
+[out + 0] = 41
+[out + 1] = 32
+[out + 2] = 61
+[out + 3] = 62
+[out + 4] = 32
+[out + 5] = 112
+[out + 6] = 111
+[out + 7] = 114
+[out + 8] = 116
+[out + 9] = 88
+out = out + 10
+proof_done:
+phase = 12
+[400013] = 99
+goto scan
+legacy:
+if tag >= 8 goto halt
 if phase == 4 goto command
 if phase >= 7 goto prefix
 if script == 0 goto simple
@@ -468,6 +811,8 @@ body:
 phase = 6
 goto space
 split:
+[400014] = last
+last = 0
 limit = out
 phase = 3
 goto space
@@ -667,6 +1012,135 @@ if phase == 12 goto complete_line
 if phase != 6 goto halt
 goto complete_line
 publish:
+if [400005] == 0 goto ready
+# Prepend the closed Eq definition once. Eq is already reserved by scan.
+if out + 115 > 6131072 goto halt
+i = out
+shift_module:
+i = i - 1
+[i + 115] = [i]
+if i > 6000000 goto shift_module
+last = out
+out = 6000000
+# def Eq : forall (A : Type), A -> A -> Prop := fun (A : Type) (x : A) (y : A) => forall (P : A -> Prop), P x -> P y
+[out + 0] = 100
+[out + 1] = 101
+[out + 2] = 102
+[out + 3] = 32
+[out + 4] = 69
+[out + 5] = 113
+[out + 6] = 32
+[out + 7] = 58
+[out + 8] = 32
+[out + 9] = 102
+[out + 10] = 111
+[out + 11] = 114
+[out + 12] = 97
+[out + 13] = 108
+[out + 14] = 108
+[out + 15] = 32
+[out + 16] = 40
+[out + 17] = 65
+[out + 18] = 32
+[out + 19] = 58
+[out + 20] = 32
+[out + 21] = 84
+[out + 22] = 121
+[out + 23] = 112
+[out + 24] = 101
+[out + 25] = 41
+[out + 26] = 44
+[out + 27] = 32
+[out + 28] = 65
+[out + 29] = 32
+[out + 30] = 45
+[out + 31] = 62
+[out + 32] = 32
+[out + 33] = 65
+[out + 34] = 32
+[out + 35] = 45
+[out + 36] = 62
+[out + 37] = 32
+[out + 38] = 80
+[out + 39] = 114
+[out + 40] = 111
+[out + 41] = 112
+[out + 42] = 32
+[out + 43] = 58
+[out + 44] = 61
+[out + 45] = 32
+[out + 46] = 102
+[out + 47] = 117
+[out + 48] = 110
+[out + 49] = 32
+[out + 50] = 40
+[out + 51] = 65
+[out + 52] = 32
+[out + 53] = 58
+[out + 54] = 32
+[out + 55] = 84
+[out + 56] = 121
+[out + 57] = 112
+[out + 58] = 101
+[out + 59] = 41
+[out + 60] = 32
+[out + 61] = 40
+[out + 62] = 120
+[out + 63] = 32
+[out + 64] = 58
+[out + 65] = 32
+[out + 66] = 65
+[out + 67] = 41
+[out + 68] = 32
+[out + 69] = 40
+[out + 70] = 121
+[out + 71] = 32
+[out + 72] = 58
+[out + 73] = 32
+[out + 74] = 65
+[out + 75] = 41
+[out + 76] = 32
+[out + 77] = 61
+[out + 78] = 62
+[out + 79] = 32
+[out + 80] = 102
+[out + 81] = 111
+[out + 82] = 114
+[out + 83] = 97
+[out + 84] = 108
+[out + 85] = 108
+[out + 86] = 32
+[out + 87] = 40
+[out + 88] = 80
+[out + 89] = 32
+[out + 90] = 58
+[out + 91] = 32
+[out + 92] = 65
+[out + 93] = 32
+[out + 94] = 45
+[out + 95] = 62
+[out + 96] = 32
+[out + 97] = 80
+[out + 98] = 114
+[out + 99] = 111
+[out + 100] = 112
+[out + 101] = 41
+[out + 102] = 44
+[out + 103] = 32
+[out + 104] = 80
+[out + 105] = 32
+[out + 106] = 120
+[out + 107] = 32
+[out + 108] = 45
+[out + 109] = 62
+[out + 110] = 32
+[out + 111] = 80
+[out + 112] = 32
+[out + 113] = 121
+[out + 114] = 10
+out = out + 115
+out = last + 115
+ready:
 [14701] = out - 6000000
 [75] = 0
 halt:
