@@ -72,9 +72,12 @@ theorem scalar_universe : codes 0 = Simple.Has Scalar .prop := by
     fun ⟨P, p⟩ => ⟨_, P, p, rfl⟩⟩
 
 theorem lower (hx : (Window.high n).must x) : codes (n+1) x := by
-  rcases hx with rfl | rfl
+  rcases hx with rfl | rfl | ⟨b, rfl⟩
   · exact point _
   · exact ⟨_, atLevel_sort⟩
+  · have h : atLevel 0 (bit false) (fun _ => false = true) := ⟨_, .atom false, rfl⟩
+    refine ⟨_, atLevel_pi (j := n+1) (Y := fun _ _ => True) (Nat.succ_ne_zero _) h ?_⟩
+    exact fun _ e => False.elim (Bool.false_ne_true e)
 
 theorem upper (hx : codes (n+1) x) : (Window.high n).may x := by
   obtain ⟨X, hx⟩ := hx

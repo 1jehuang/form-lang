@@ -29,7 +29,7 @@ mutual
   /-- Every actual extension of the indicated shape contains these. -/
   def must : Window → D → Prop
     | .small s, x => ∃ v, x = s.probe v
-    | .high n, x => x = bit true ∨ x = instanceD.univ n
+    | .high n, x => x = bit true ∨ x = instanceD.univ n ∨ ∃ b, x = pair (bit false) b
     | .maps p q, f => ∀ x, p.may x → q.must (app f x)
 
   /-- Every actual element lies inside this upper bound. -/
@@ -52,7 +52,7 @@ variable {p q : Window} {x : D}
 theorem within (h : p.must x) : p.may x := by
   induction p generalizing x with
   | small => trivial
-  | high => exact h.imp_right Or.inl
+  | high => exact h.imp_right (fun e => e.imp_right fun ⟨_, eq⟩ => ⟨_, _, eq⟩)
   | maps a b ih ik => exact fun y hy => ik (h y (ih hy))
 
 theorem tested (h : p.must x) : p.tests x := by
