@@ -1,101 +1,89 @@
-import FormLang.Stage2.HostedCompileProtocol
-import FormLang.Stage2.HostedCompileNestedVector
-import FormLang.Stage2.HostedCompileNestedProof
+import FormLang.Stage2.HostedCompileDecision
 import FormLang.Stage2.HostedCompileSource
+import FormLang.Stage2.HostPortIssue
 
 /-!
-# The service bodies of slot 23
+# Compiler execution at actual instruction offsets
 
-Realize each event *at* its caller state. The file body includes the
-canonical replies for the selected mount and the actual inner operations.
-The proof body's direct observation uses the same pair of physical states
-as the branch and return sequence. There is no delegated exit effect.
+Use the installed program for every instruction and keep the full
+relation of the suspended caller. All local command effects are realized
+on the actual machine, not merely at isolated guest entries. For an outer
+host request we prove the command write, comparison and CALL, separately
+retaining the checked continuation after its logical reply.
 -/
 namespace FormLang.Stage2.HostedCompile
+open SelfHost SelfHost.Stage1 ProofGate
+open ProofDriver (RAM)
 open Artifact (Bytes)
-open LinuxExec (State returnIP)
-open LinuxSeed (verify address imageBase)
-open HostPort (Window Stack Deep Request Realized)
-open HostPort.Nested (Isolated)
-open HostPort.CheckedIO (Endpoint)
-open ProofGate
-
-variable {seed : Bytes} {ev : Event} {w : Window} {ip start : Nat} {x a b y : State}
-  {rd : HostedFile.ReadReplies} {wr : HostedFile.WriteReplies} {f : HostedFile.St} {es : List Event}
-
+open HostPort (Fits)
 open ProofSource (Plan)
-open ProofInbox (Path Root Directory)
-open ProofInbox.Metadata (Inputs)
-open Resolve (Frontend Schedule Mounted Initial Arguments)
-open HostPort (Provides Action Fits Replies Command)
-open ProofDriver.Budget (ports)
+open TermQuote (Snapshot)
 
-variable {e : Inputs} {world : Directory} {files : Files} {p : Plan} {r : Root} {src : List Nat}
-  {file : Bytes} {snap : TermQuote.Snapshot} {s t u z : St} {fs gs : List Event} {fuel : Nat}
+variable {seed file : Bytes} {files : Files} {p : Plan} {snap : Snapshot} {s t u z : St}
+  {g : RAM} {e : Event} {es fs : List Event} {ws cs : List Nat} {fuel : Nat}
+open HostPort (Window Stack Deep Rel Trace Installed Realized)
+open LinuxExec (State place returnIP)
+open NamedControl (Here offset)
+open NamedScalar (view)
 
-variable {exit : Nat} {d : Deep w 256} {q : Path}
+variable {initial x y : State} {a b : Isa.MSt} {w : Window} {q r : Code} {start : Nat}
 
-structure ProofRun (seed : Bytes) (fuel : Nat) {w : Window} (d : Deep w 256)
-    (ev : Event) (ip : Nat) (x y : State) : Prop where
-  ran : ∃ es start a b, HostPort.Nested.Run seed d ev ip x y (Port.service seed)
-    (Port.impl seed d.host fuel) es start a b ∧
-    ∃ state tr, Port.Direct seed d.host fuel a ev.before state es tr b
+theorem Label.here (l : Label) : Here B.entry l.cursor := by
+  refine ⟨B.entry.take l.index ++ [.label l.bytes],?_⟩
+  rw [List.append_assoc]
+  exact l.anchor
 
-inductive Physical (seed : Bytes) (w : Window) (fuel : Nat) (ev : Event) (ip : Nat) (x : State) :
-    Nat → State → Prop where
-  | fresh {pc v} : Local seed ev → Body seed w ev ip x pc v → Physical seed w fuel ev ip x pc v
-  | read {d : Deep w 256} {e : Inputs} {world : Directory} {q : Path} {src : List Nat}
-      {wr : HostedFile.WriteReplies} {f : HostedFile.St} {es : List Event} {v} :
-      Resolve.Read e world q src ev →
-      FileRun seed d ev ip x v (HostedFile.Ingress.canonical (e.packet q)) wr f es →
-      Physical seed w fuel ev ip x 0x348 v
-  | vector {d : Deep w 256} {start : Nat} {a b v : State} : VectorCall seed ev →
-      HostPort.Nested.Run seed d ev ip x v (fun _ _ => False) (fun _ _ _ _ _ _ => False) [] start a b →
-      Physical seed w fuel ev ip x 0x348 v
-  | proof {d : Deep w 256} {v} : ev.command = 21 → ProofRun seed fuel d ev ip x v →
-      Physical seed w fuel ev ip x 0x348 v
+theorem skip_here (h : Here B.entry q) (k : Nat) : Here B.entry (q.drop k) := by
+  obtain ⟨before,eq⟩ := h
+  exact ⟨before ++ q.take k,by rw [List.append_assoc,List.take_append_drop,← eq]⟩
 
-abbrev implementation (seed : Bytes) (w : Window) (fuel : Nat) : HostPort.Implementation :=
-  fun _ => Physical seed w fuel
+theorem module_here : Here B.entry B.after_242 := skip_here (Label.here .restore) 4
 
-abbrev thread (seed : Bytes) (w : Window) (fuel : Nat) :=
-  Realized seed w (fun _ => Service seed fuel) (implementation seed w fuel)
+def pc (q : Code) : Int := offset B.entry q
 
-theorem Physical.proof_only (h : Physical seed w fuel ev ip x exit y) (cmd : ev.command = 21) :
-    exit = 0x348 ∧ ProofRun seed fuel d ev ip x y := by
-  cases h with
-  | fresh call =>
-    cases call with
-    | reset r => have := r.command; omega
-    | guest lo hi => omega
-  | read h => have := h.command; omega
-  | vector h => have := h.command; omega
-  | proof _ ran => exact ⟨rfl,ran⟩
+theorem Run.lower_at (path : Run q s r t es) (ok : LinuxSeed.verify seed = true)
+    (here : Here B.entry q) (rep : view 23 a = s) (fit : Fits s) (reply : HostPort.Replies es) :
+    Here B.entry r ∧ ∃ b, Trace true program.code (pc q) a (pc r) b es ∧ view 23 b = t := by
+  have valid : NamedControl.Valid B.entry := (verified_code ok).1.valid
+  exact path.simulate valid here rep fit reply
 
-theorem Service.realize (h : Service seed fuel ev) (ok : verify seed = true)
-    (stack : Stack w) (deep : Deep w (256+131072)) (iso : Isolated w) (req : Request seed w ev ip x) :
-    ∃ exit y, Physical seed w fuel ev ip x exit y ∧ Endpoint seed w ev ip x exit y := by
-  have d : Deep w 256 := deep.shorten (by decide)
-  cases h with
-  | fresh call =>
-    obtain ⟨_,_,body,edge⟩ := call.realize ok stack (deep.shorten (by decide)) req
-    exact ⟨_,_,.fresh call body,edge⟩
-  | read r =>
-    obtain ⟨f,es,wr,path,post,last⟩ := r.nested
-    have call := FileCall.mk r.command path post last
-    obtain ⟨y,run⟩ := call.nested req ok stack d iso
-    exact ⟨_,y,.read r run,run.endpoint⟩
-  | vector call =>
-    obtain ⟨y,_,_,_,run⟩ := call.nestedWith req ok stack d iso (fun _ _ => False) (fun _ _ _ _ _ _ => False)
-    exact ⟨_,y,.vector call run,run.endpoint⟩
-  | proof src j =>
-    obtain ⟨y,es,start,a,b,run,direct⟩ := j.nested src req ok stack deep iso d
-    exact ⟨_,y,.proof (d := d) j.driver.command ⟨es,start,a,b,run,direct⟩,run.endpoint⟩
+abbrev Physical (seed : Bytes) (w : Window) :=
+  Realized seed w (fun _ => Local seed) (fun _ => Body seed w) []
 
-theorem Services.provide (h : Services seed fuel es) (ok : verify seed = true) (stack : Stack w)
-    (deep : Deep w (256+131072)) (iso : Isolated w) :
-    Provides seed w (implementation seed w fuel) [] es := by
-  intro pre ev rest eq ip x req
-  exact (h ev (eq.symm ▸ List.mem_append_right _ (.head _))).realize ok stack deep iso req
+theorem Locals.execute (calls : Locals seed es) (path : Run q s r t es)
+    (machine : Installed seed 23 start program.code) (stack : Stack w) (deep : Deep w 248)
+    (here : Here B.entry q) (rel : Rel w initial a x) (rep : view 23 a = s) :
+    ∃ b y, Physical seed w (place start (pc q)) x (place start (pc r)) y es ∧
+      Rel w initial b y ∧ view 23 b = t := by
+  have fit : Fits s := rep ▸ rel.fits (by decide : 23 ≤ 26)
+  obtain ⟨_,b,trace,last⟩ := path.lower_at machine.verified here rep fit calls.replies
+  obtain ⟨y,run,after⟩ := machine.realized stack trace rel calls.contract.fragment
+    (calls.provide machine.verified stack deep)
+  exact ⟨b,y,run,after,last⟩
+
+theorem Locals.finish (calls : Locals seed es) (path : Run q s B.halt t es)
+    (machine : Installed seed 23 start program.code) (stack : Stack w) (deep : Deep w 248)
+    (here : Here B.entry q) (entry : HostPort.Entry w initial)
+    (rel : Rel w initial a x) (rep : view 23 a = s) :
+    ∃ y, Physical seed w (place start (pc q)) x returnIP y es ∧ HostPort.Returned w initial t y := by
+  obtain ⟨_,_,run,after,last⟩ := calls.execute path machine stack deep here rel rep
+  have endAt : pc B.halt = (program.code.length : Int) := by
+    change (offset B.entry [] : Int) = ((NamedControl.render B.entry).length : Int)
+    rw [NamedControl.length_render,offset,show NamedControl.size ([] : Code) = 0 from rfl,Nat.sub_zero]
+  rw [endAt] at run
+  have ret := run.trans (.silent (SimdGuest.Host.ret machine.ret after.toEntry))
+  rw [List.append_nil] at ret
+  exact ⟨_,ret,after.returned entry (by decide : 23 ≤ 26) last⟩
+
+/-- In particular failed builds return physically without any host-to-host
+service after the module split, at the exact diagnostic proved above. -/
+theorem Stopped.physical (h : Stopped seed files s t es) (ok : LinuxSeed.verify seed = true)
+    (stack : Stack w) (deep : Deep w 248) (entry : HostPort.Entry w initial)
+    (rel : Rel w initial a x) (rep : view 23 a = s) :
+    ∃ start y, LinuxSeed.address seed 23 = some (LinuxSeed.imageBase+start) ∧
+      Physical seed w (place start (pc B.after_242)) x returnIP y es ∧ HostPort.Returned w initial t y := by
+  obtain ⟨_,machine⟩ := HostPort.installed ok (by decide : 20 ≤ 23) (verified_code ok).2
+  obtain ⟨_,run,ret⟩ := h.calls.finish h.path machine stack deep module_here entry rel rep
+  exact ⟨_,_,machine.address,run,ret⟩
 
 end FormLang.Stage2.HostedCompile
