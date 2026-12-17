@@ -85,6 +85,22 @@ theorem Request.replay_exact (req : Request bs w ev ip x) (ok : verify bs = true
   obtain ⟨y,run⟩ := h.at_event req stack back same
   exact ⟨y,_,run,rfl,check⟩
 
+/-- Exact residual boundary for a fixed event and observed count. A
+return on the caller's own translation supplies the fresh witness in the
+reverse projection. No independent witness of that physical run is needed
+in the construction, including for a failing arithmetic monitor. -/
+theorem Request.replay_iff (req : Request bs w ev ip x) (ok : verify bs = true)
+    (stack : Stack w) (d : Deep w 248) (cmd : GuestCommand ev) (n : Nat) (verdict : Bool) :
+    (∃ y s, Invoke.Run bs d ev ip x y s ∧ s.count = n ∧ HostedProof.clear bs ev.command s = verdict) ↔
+    (∀ i, i < guestWords → ev.after i = ev.before i) ∧
+      ∃ r, Nested bs ev r ∧ Invoke.Fresh r ∧ r.count = n ∧ HostedProof.clear bs ev.command r = verdict := by
+  constructor
+  · rintro ⟨_,s,run,count,test⟩
+    exact ⟨(Invoke.matches_iff.mp run.matches).1,s,run.nested,run.fresh,count,test⟩
+  · rintro ⟨kept,r,call,fresh,count,test⟩
+    obtain ⟨y,s,run,steps,check⟩ := req.replay_exact ok stack d cmd kept call fresh
+    exact ⟨y,s,run,steps.trans count,(Bool.eq_iff_iff.mpr check.symm).trans test⟩
+
 /-- The endpoint for composing with the caller from this post-CALL state.
 The new `Nested` is `run.nested`, and `run.memory` identifies every
 physical byte at the service RET with the actual guest's return memory. -/
