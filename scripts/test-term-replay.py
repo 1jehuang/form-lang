@@ -20,6 +20,10 @@ import form_terms
 native = importlib.import_module('native-build')
 COMPILER = native.ROOT/'bootstrap/native.elf'
 LIBRARY = native.ROOT/'FormLang'
+FORM = native.ROOT/'form'
+SYSTEM = native.ROOT/'scripts/kernel'
+HOSTED = {'KernelDispatch', 'KernelInvoke', 'KernelLifecycle', 'KernelRanges',
+          'KernelReady', 'KernelReset', 'KernelThreads'}
 
 
 @dataclass
@@ -33,6 +37,8 @@ class Source:
 def inventory():
     modules = {}
     for path in sorted(LIBRARY.glob('*.form')):
+        if path.stem in HOSTED:  # Checked separately, outside the bare grammar.
+            continue
         data = native.sibling(path, native.MAX_TEXT)
         imports, local = [], []
         for line in form_source.declarations(data):
@@ -163,6 +169,65 @@ def parsed(*lines):
     return module.frame()
 
 
+def emitted(path, output):
+    with tempfile.TemporaryFile(dir=output.parent) as log:
+        subprocess.run([FORM, '--proof-frame', path, output], cwd=native.ROOT,
+                       stdout=log, check=True, timeout=60)
+        if log.tell() > native.MAX_ACTIONS * 16:
+            raise ValueError(f'{path}: oversized checker transcript')
+        log.seek(0)
+        records = log.read().decode('ascii').splitlines()
+    with output.open('rb') as stream:
+        data = stream.read(9 + 16*native.MAX_ACTIONS)
+    if len(data) < 8:
+        raise ValueError(f'{path}: missing frame header')
+    count, = struct.unpack_from('<Q', data)
+    if not 0 < count <= native.MAX_ACTIONS or len(data) != 8 + 16*count:
+        raise ValueError(f'{path}: invalid frame length')
+    if not records or records.pop() != f'{path} -> {output} ({len(data)} term action frame bytes)':
+        raise ValueError(f'{path}: inconsistent emission report')
+    names = []
+    for record in records:
+        match = re.fullmatch(r'checked ([A-Za-z_]\w*) by term', record)
+        if not match:
+            raise ValueError(f'{path}: unexpected record {record!r}')
+        names.append(match[1])
+    commits = [op for op, _ in struct.iter_unpack('<2Q', data[8:]) if op in (7, 8)]
+    proofs = commits.count(8)
+    if not proofs or not len(commits) == len(names) == len(set(names)) <= 16384:
+        raise ValueError(f'{path}: inconsistent declaration or theorem count')
+    return data, f'ok {len(names)} {proofs}', names
+
+
+def hosted(work, modules):
+    importers = [p for p in sorted(SYSTEM.glob('*.form'))
+                 if re.search(rb'(?m)^[ \t]*import[ \t]+Frame[ \t]*(?:#.*)?\r?$',
+                              native.sibling(p, native.MAX_TEXT))]
+    if not importers:
+        raise ValueError('missing system Frame importers')
+    roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
+             SYSTEM/'Frame.form', *importers]
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        results = [emitted(path, Path(tmp)/f'raw{i}') for i, path in enumerate(roots)]
+    eq = modules['Equality'].terms
+    if results[0][0] != parsed(*eq.values()) or results[0][2] != [n.decode() for n in eq]:
+        raise AssertionError('hosted Equality differs from bare oracle')
+    distinct = {}
+    for path, (data, verdict, names) in zip(roots, results):
+        distinct.setdefault(data, (data, verdict, [f'{path.stem}.{n}' for n in names]))
+    cases = list(distinct.values())
+    check(work, cases, 0)
+    # Destroy the first commit without changing the frame length or declaration body.
+    negative = []
+    for data, _, labels in cases:
+        offset = next(i for i in range(8, len(data), 16)
+                      if struct.unpack_from('<Q', data, i)[0] in (7, 8))
+        bad = data[:offset] + struct.pack('<Q', 9) + data[offset+8:]
+        negative.append((bad, 'reject 1 opcode', labels))
+    check(work, negative, 1)
+    print(f'PASS: {len(roots)} hosted roots, {len(cases)} distinct Lean replays and mutations')
+
+
 def controls(modules):
     # The target's type is definitionally, not syntactically, Prop. The last
     # commit uses a checked theorem as a global in the same frame.
@@ -235,6 +300,7 @@ def check(work, cases, exit_code):
 
 def test(work):
     modules = inventory()
+    hosted(work, modules)
     cases, covered = [], set()
     for group in batches(modules):
         cases.append(library_frame(group, work))
