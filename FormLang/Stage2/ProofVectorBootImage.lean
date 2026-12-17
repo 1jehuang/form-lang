@@ -133,11 +133,12 @@ theorem Image.instruction (img : Image file) {i w : Nat}
     (hit : (code file ram)[i]? = some w) :
     PAYLOAD + 4*i + 4 ≤ DIGITS ∧ readLE ram (PAYLOAD + 4*i) 4 = w := by
   obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp hit
-  simp only [code,wordsAt,List.getElem_map,List.getElem_range]
-  rw [code,wordsAt,List.length_map,List.length_range,List.length_drop] at lt
-  have room := img.fits
-  rw [Fits,List.length_drop] at room
-  unfold PAYLOAD
-  exact ⟨by omega,True.intro⟩
+  constructor
+  · rw [code,wordsAt,List.length_map,List.length_range,List.length_drop] at lt
+    have room := img.fits
+    rw [Fits,List.length_drop] at room
+    unfold PAYLOAD
+    omega
+  · simp only [code,wordsAt,List.getElem_map,List.getElem_range]
 
 end FormLang.Stage2.ProofVector.Boot

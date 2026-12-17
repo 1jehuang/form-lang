@@ -21,6 +21,7 @@ reservation witnesses the origin of the patch but is never fetched. -/
 structure Boot.Launch (p : NamedVector.Program) (isa file : Bytes) (d : Boot.Input)
     (t : NativeBootStub.State) : Prop extends Boot.Start file d t where
   correct : Correct p.image isa (file.drop 0x5000)
+  payloadRead : NativeBootstrap.payloadWords file = some (Boot.code file (Boot.bytes t))
   payload : ∃ raw, ScalarPayload p.image raw ∧ Boot.code file (Boot.bytes t) = patched p.image raw
 
 variable {files : ProofGate.Files} {tr : ProofGate.Transcript} {file isa body input : Bytes}
@@ -31,10 +32,12 @@ theorem Verified.boot (ok : Verified files tr file q p m rows input isa body)
     (scalar : Scalar hw counter p m) (d : Boot.Input) : ∃ t, Boot.Launch p isa file d t := by
   obtain ⟨_,_,fits,commit⟩ := scalar.committed
   obtain ⟨t,start⟩ := (Boot.image commit fits ok.reloaded).start d
-  refine ⟨t,start,ok.correct,raw m,ok.emission.scalar,?_⟩
-  have packed := ok.emission.payload
-  rw [start.code_eq,ok.reloaded.suffix,unpack,HostPacking.pack_length packed,
-    Nat.mul_div_cancel_left _ (by decide : 0 < 4),HostPacking.unpack_pack packed]
+  have words : Boot.code file (Boot.bytes t) = patched p.image (raw m) := by
+    have packed := ok.emission.payload
+    rw [start.code_eq,ok.reloaded.suffix,unpack,HostPacking.pack_length packed,
+      Nat.mul_div_cancel_left _ (by decide : 0 < 4),HostPacking.unpack_pack packed]
+  exact ⟨t,start,ok.correct,ok.reloaded.words.trans (congrArg some words.symm),
+    raw m,ok.emission.scalar,words⟩
 
 namespace Boot
 variable {d : Input} {t : NativeBootStub.State} {e : Env}
