@@ -5,52 +5,83 @@
   <img src="assets/form-mark.png" alt="Form's nested Platonic solids" width="152">
 </picture>
 
-# form-lang
+# Form
 
-**Prove what code does and what it costs.**
+**Write low-level code. Prove what it does and what it costs.**
 
-Form is a self-hosted systems language. Proofs can inspect the [RISC-V bytes](docs/FORM-RETIRE.md) the compiler emits.
-
-[Website](https://jcode.sh/form-lang) · [Guide](docs/FORM-LANGUAGE.md) · [Proofs](docs/FORM-SELFHOST.md) · [Self-hosting](#self-hosting)
+[Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Design goals](https://jcode.sh/form-lang)
 
 </div>
 
+Form is a systems programming language for writing low-level code and mathematical proofs together. Our goal is software that is correct by construction and as fast as the hardware allows.
+
+**In Form, the abstraction is a proof.** You choose the registers, memory accesses and branches. Once you prove that [four instructions implement a snapshot](#what-does-a-snapshot-cost) in a memory model, you can reason about snapshots instead of registers. That abstraction adds no instructions to the program.
+
+**The proof is linked to the implementation by construction.** A theorem can refer directly to the normalized source (`@source`), Form instructions (`@image`) and RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). Change the code, and Form checks the proof against the new code. If the proof no longer holds, the build fails.
+
+The compiler’s main job is to check the mathematics. Most `.form` files in the [library](FormLang/) contain only definitions and proofs, with no binary to emit. When you do build an executable, Form translates your code without an optimization pass and erases the proofs.
+
 ## Quickstart
 
-On **Linux x86-64**, build a bare-metal RV64 image from a trusted checkout. No installation required.
-
-```sh
-cp examples/image.form sum.form
-./form sum.form sum.elf
-```
-
-The [example](examples/image.form) adds two registers. Here’s the program and its first proof:
+Here’s a program and a proof about it:
 
 ```text
 registers x y result
 result = x + y
 
-theorem sum : out2 = in0 + in1
-  by affine
+theorem sum : out2 = in0 + in1 by affine
 ```
 
-`sum` proves that register 2 holds the sum of registers 0 and 1 for **every pair of 64-bit inputs**, including wraparound.
-The second proof, `exact_row`, checks the operand order in the emitted Form instruction.
+Form numbers registers from zero. `in0` and `in1` are the initial values of `x` and `y`. `out2` is the final value of `result`. The `affine` checker proves that the emitted Form instruction puts the sum in `result` for **every pair of 64-bit inputs**, including wraparound.
 
-Now swap the operands in `sum.form`:
+The [full example](examples/image.form) adds a second theorem, `exact_row`, that specifies the instruction down to the order of its operands. From a trusted checkout on **Linux x86-64**, check both proofs without installing anything or writing a binary:
 
-```diff
-- result = x + y
-+ result = y + x
+```sh
+./form --check examples/image.form
 ```
 
-Run `./form sum.form sum.elf` again. **`sum` passes, but `exact_row` fails.**
-The answer is the same, but the instruction changed. Form leaves the original `sum.elf` untouched.
+### Do the proofs change the binary?
+
+Build a **bare-metal RV64** executable, then build the same program without either proof. `--reference` requires the two files to match byte for byte.
+
+```sh
+work=$(mktemp -d)
+./form examples/image.form "$work/sum.elf"
+printf 'registers x y result\nresult = x + y\n' > "$work/plain.form"
+./form --reference "$work/sum.elf" "$work/plain.form" "$work/plain.elf"
+```
+
+The files are identical. The proofs add no runtime code.
+
+### What if the answer is right but the instruction is wrong?
+
+Swap the operands and rebuild:
+
+```sh
+sed 's/result = x + y/result = y + x/' examples/image.form > "$work/swapped.form"
+./form "$work/swapped.form" "$work/sum.elf"
+```
+
+The build fails:
+
+```text
+checked sum by affine
+declaration exact_row failed type checking
+```
+
+Addition commutes, so `sum` still holds. But `exact_row` compares the expected instruction with `@image` from **this build**. The operands changed places, so the proof fails and Form leaves the original `sum.elf` untouched.
+
+The [register copy proof](FormLang/ReflectedCopy.form#L5-L22) connects all three representations to a mathematical model of execution. This prevents the code and the model from silently drifting apart: if you change the implementation but keep the same theorem, you must still prove that the new code satisfies it.
+
+Proofs are optional. Each guarantee depends on what the theorem states and assumes.
 
 ## What does a snapshot cost?
 
-In Form’s [memory model](docs/FORM-SNAPSHOT.md), one page-table entry covers a whole workspace.
-Taking a snapshot marks that entry read-only and flushes the translation cache (TLB). **No pages are copied.**
+Performance can be part of the specification. You can prove how much work an implementation does, then ask whether any correct implementation could do less.
+
+In Form’s [memory model](FormLang/MemoryIsa.form), one page-table entry covers a workspace. The snapshot implementation sets up the address and value, marks the entry read-only and flushes the translation cache (TLB). **It copies no pages.**
+
+Suppose the entry must change and the TLB holds its old value. Every correct implementation in this model needs at least one write and one flush. The table compares the implementation with the proven lower bounds for that case.
 
 | Resource | [Exact cost](FormLang/Snapshot.form) | [Lower bound](FormLang/SnapshotBound.form) |
 | :--- | ---: | ---: |
@@ -60,27 +91,27 @@ Taking a snapshot marks that entry read-only and flushes the translation cache (
 | Page-table writes | 1 | 1 |
 | TLB flushes | 1 | 1 |
 
-If the entry must change and the TLB holds its old value, every correct implementation in this model needs a write and a flush.
-The two extra instructions set up the address and value. These counts say nothing about CPU cycles.
+Can we close the gap between four instructions and two? When the registers already hold the address and value, a [second implementation](FormLang/SnapshotClients.form#L95-L172) skips setup and reaches the **two-instruction minimum**. The model counts operations, not CPU cycles.
 
-Check the proof with `./form --check FormLang/SnapshotBound.form`.
+The [caller proof](FormLang/SnapshotCaller.form) treats the original four instructions as a single operation with the same cost. A [loop](FormLang/SnapshotClients.form#L62-L93) checks twice whether the entry is zero. Starting from zero, the first iteration sets the entry to one, so the second skips the work. The loop pays for exactly one snapshot.
+
+```sh
+./form --check FormLang/SnapshotBound.form
+./form --check FormLang/SnapshotClients.form
+```
 
 ## Self-hosting
 
-The [compiler and proof checker](bootstrap/) are written in Form. Rebuild with an empty `PATH` and a fresh directory name:
+The [compiler and proof checker](bootstrap/) are written in Form. Rebuild on an executable filesystem with an empty `PATH`:
 
 ```sh
-PATH='' ./form --bootstrap build
-PATH='' ./build/form3 --audit
+d=$(mktemp -d)
+PATH='' ./form --bootstrap "$d/build"
+PATH='' "$d/build/form3" --audit
 ```
 
-`--bootstrap` builds two generations and checks that all three executables match byte for byte.
-`--audit` checks the [proof library](FormLang/) with the rebuilt compiler. Neither needs Lean, Python or a system compiler.
+Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow several minutes. Neither needs Lean, Python or a system compiler. To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
 
-To start without the bundled executable, use the [Linux cold start](docs/FORM-COLD.md) or [bare RV64 monitor](docs/FORM-BARE.md).
+Form is experimental and [source-available](LICENSE). [Release certification](docs/RUNTIME-RELEASE.md) is separate from proof checking.
 
----
-
-Form is experimental and [source-available](LICENSE). Builds check the proofs you supply. [Release certification](docs/RUNTIME-RELEASE.md) is separate.
-
-[Examples](examples/) · [Compiler guide](docs/FORM-COMPILER.md) · [Development kit](docs/FORM-PACKAGE.md) · [Lean reference](docs/LEAN-REFERENCE.md) · [Roadmap](docs/COMPLETION.md)
+[Examples](examples/) · [CLI and kit](docs/FORM-HOST.md) · [Lean reference](docs/LEAN-REFERENCE.md) · [Kernel demos](docs/SERVERLESS.md) · [Roadmap](docs/COMPLETION.md)
