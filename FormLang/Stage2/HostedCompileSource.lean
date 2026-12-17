@@ -5,11 +5,12 @@ import FormLang.Stage2.LinuxExecSeed
 /-! Bind the complete slot 23 listing to the shipped `bootstrap/compile.form`.
 The kernel parses this one fixed source. Actual admission and instruction
 extraction follow from the independent production check of the image bytes. -/
+-- This listing describes the mounted cold-stage program, not the extended frontend.
 namespace FormLang.Stage2.HostedCompile
 open NamedControl
 
 def source : LinuxSeed.Source :=
-  ⟨23, "bootstrap/compile.form", include_str "../../bootstrap/compile.form", true⟩
+  ⟨23, "bootstrap/compile.form", include_str "../../bootstrap/core/compile.form", true⟩
 
 def program : Program := ⟨names, B.entry⟩
 

@@ -1,0 +1,555 @@
+# Dependent proof kernel, compiled by the same native Sys compiler as the code.
+# Input: count followed by (action, operand) pairs. Each declaration builds its
+# target and witness separately. No inferred types or equality answers are input.
+# Output: (declaration count, 1) or (first failed declaration, 0).
+registers pc end sp floor ctx globals heap fuel op arg tag a b node sub cut lift k p q slots
+
+# Memory addresses are word offsets. Context frames contain (prior floor,
+# domain, domain sort). Operand stack carries (normal term, normal type).
+# Globals are transparent closed pairs, accessible only after type checking.
+globals = 0
+lift = 0
+pc = 524288
+# The large hosted frame holds at most 524288 pairs, ending before
+# 1600000. Keep the operand stack below the first action even on a bad
+# prefix, and reserve a separate 900000 words for rewrites.
+fuel = 48000000
+if [524284] != 524288 goto small
+if [pc] > 524288 goto reject
+fuel = 192000000
+goto frame
+small:
+if [pc] > 131072 goto reject
+frame:
+end = [pc] + [pc] + pc + 1
+pc = pc + 1
+sp = 100000
+floor = sp
+ctx = 50000
+heap = 2600000
+# Next collection watermark. It advances by at least 600000 fresh nodes
+# after each sweep. Even if the live set fills RAM, allocation fails shut.
+[9902] = 9800000
+# Meter the entire ordered import closure, not just the root module. The
+# old 3M cap nearly ran out checking Refine alone. Keep one finite budget
+# across declarations, including every collision and substitution traversal.
+# Heap, continuation stack and source limits remain independent fail-stops.
+k = 1600000
+[9900] = 0
+[9901] = 0
+slots = 0
+
+# Direct-mapped rewrite results, local to this frame. Empty the key in
+# every slot even when running on dirty RAM. No canonical node is zero.
+# [2500100,2598404) lies above the last continuation and below the heap.
+cold:
+p = 2500100
+clear_memo:
+[p] = 0
+p = p + 6
+if p < 2598404 goto clear_memo
+
+read:
+if k != 1600000 goto reject
+if pc == end goto finish
+if sp > 524282 goto reject
+op = [pc]
+arg = [pc + 1]
+pc = pc + 2
+if op == 0 goto universe
+if op == 1 goto local
+if op == 2 goto global
+if arg != 0 goto reject
+if op == 3 goto open
+if op <= 5 goto close
+if op == 6 goto apply
+if op > 8 goto reject
+
+# Commit a definition (7) or a theorem (8). Only a proposition can be a
+# theorem. The normal type of the supplied proof must equal the target.
+if ctx != 50000 goto reject
+if sp != 100004 goto reject
+if globals >= 16384 goto reject
+p = [sp - 3]
+if [p] != 0 goto reject
+if op == 7 goto compare
+if [p + 1] != 0 goto reject
+compare:
+if [sp - 4] != [sp - 1] goto reject
+p = 10000 + globals + globals
+[p] = [sp - 2]
+[p + 1] = [sp - 4]
+globals = globals + 1
+sp = floor
+if heap < [9902] goto read
+if pc == end goto read
+
+# This is the only collection point. We have just committed both checked
+# globals, and ctx, operand and rewrite stacks are empty. No addresses are
+# exposed in later actions: a global operand is an index. Charge six units
+# per allocated record, covering four bounded scans, at most 2*16384 root
+# slots twice and a cold memo (at least 600000 records at each collection).
+p = heap - 2600000
+if fuel < p goto reject
+fuel = fuel - p
+node = 2600000
+unmark:
+[node + 3] = 0
+node = node + 6
+if node < heap goto unmark
+p = 10000
+arg = 10000 + globals + globals
+roots:
+node = [p]
+[node + 3] = 1
+p = p + 1
+if p < arg goto roots
+
+# Every child was interned before its parent. Descending order therefore
+# closes the mark set in one pass. Sorts and variables have scalar fields.
+node = heap
+trace:
+node = node - 6
+if [node + 3] == 0 goto older
+if [node] < 2 goto older
+a = [node + 1]
+b = [node + 2]
+[a + 3] = 1
+[b + 3] = 1
+older:
+if node > 2600000 goto trace
+
+# In increasing order each live record moves to its live rank, never up.
+# Slot +3 of each OLD record holds its forwarding address. Do not copy or
+# overwrite that slot at the destination until all roots have been moved.
+p = 2600000
+move:
+if [node + 3] == 0 goto skip_move
+tag = [node]
+a = [node + 1]
+b = [node + 2]
+if tag < 2 goto moved
+a = [a + 3]
+b = [b + 3]
+if a < 2600000 goto reject
+if b < 2600000 goto reject
+if a >= p goto reject
+if b >= p goto reject
+moved:
+[node + 3] = p
+[p] = tag
+[p + 1] = a
+[p + 2] = b
+[p + 5] = [node + 5]
+p = p + 6
+skip_move:
+node = node + 6
+if node < heap goto move
+heap = p
+[9902] = heap + 3600000
+p = 10000
+relocate:
+node = [p]
+q = [node + 3]
+if q < 2600000 goto reject
+if q >= heap goto reject
+[p] = q
+p = p + 1
+if p < arg goto relocate
+
+# Rebuild all indices using the same bucket function as allocation. A
+# node's bucket is in a strictly older child, initialized on its own turn.
+# Internal op 9 cannot enter from the input (read rejects every op > 8).
+[9900] = 0
+[9901] = 0
+slots = 0
+op = 9
+node = 2600000
+reindex:
+tag = [node]
+a = [node + 1]
+b = [node + 2]
+goto bucket
+next_index:
+node = node + 6
+if node < heap goto reindex
+goto cold
+
+universe:
+if arg > 31 goto reject
+tag = 0
+a = arg
+b = 0
+arg = arg + 1
+[k] = 1
+k = k + 1
+goto intern
+
+# Sort u : Sort (u+1). Formation of a Pi computes its sort instead.
+with_sort:
+[sp] = node
+sp = sp + 1
+tag = 0
+a = arg
+b = 0
+goto push
+
+local:
+if arg == 0 goto reject
+if arg > 8192 goto reject
+p = ctx - arg - arg - arg
+if p < 50000 goto reject
+tag = 1
+a = arg
+b = 0
+[k] = 2
+k = k + 1
+goto intern
+
+# The stored type lives outside this variable's binder. Move it under all
+# intervening binders, including its own, without capturing any free indices.
+with_local_type:
+[sp] = node
+sp = sp + 1
+p = ctx - arg - arg - arg
+node = [p + 1]
+sub = 0
+cut = 0
+lift = arg
+[k] = 0
+k = k + 1
+goto rewrite
+
+global:
+if arg == 0 goto reject
+if arg > globals goto reject
+p = 9998 + arg + arg
+[sp] = [p]
+[sp + 1] = [p + 1]
+sp = sp + 2
+goto read
+
+open:
+if sp < floor + 2 goto reject
+if ctx >= 74576 goto reject
+sp = sp - 2
+p = [sp + 1]
+if [p] != 0 goto reject
+[ctx] = floor
+[ctx + 1] = [sp]
+[ctx + 2] = [p + 1]
+ctx = ctx + 3
+floor = sp
+goto read
+
+close:
+if ctx == 50000 goto reject
+if sp != floor + 2 goto reject
+ctx = ctx - 3
+floor = [ctx]
+sp = sp - 2
+a = [ctx + 1]
+b = [sp]
+if op == 5 goto lambda
+# Pi (x : A), B : Sort (imax u v). Prop is impredicative, higher sorts
+# are predicative. This kernel does not silently insert universe coercions.
+p = [sp + 1]
+if [p] != 0 goto reject
+arg = [p + 1]
+if arg == 0 goto pi
+if arg >= [ctx + 2] goto pi
+arg = [ctx + 2]
+pi:
+tag = 2
+[k] = 1
+k = k + 1
+goto intern
+
+lambda:
+tag = 3
+[k] = 3
+k = k + 1
+goto intern
+
+with_function_type:
+[sp] = node
+sp = sp + 1
+tag = 2
+a = [ctx + 1]
+b = [sp]
+goto push
+
+apply:
+if sp < floor + 4 goto reject
+sp = sp - 4
+p = [sp + 1]
+if [p] != 2 goto reject
+if [p + 1] != [sp + 3] goto reject
+tag = 4
+a = [sp]
+b = [sp + 2]
+[k] = 4
+k = k + 1
+goto intern
+
+# f : Pi (x : A), B and v : A imply f v : B[v/x].
+with_result_type:
+[sp] = node
+sp = sp + 1
+p = [sp]
+node = [p + 2]
+sub = [sp + 1]
+cut = 0
+[k] = 0
+k = k + 1
+goto rewrite
+
+push:
+[k] = 0
+k = k + 1
+goto intern
+
+# Normal forms are hash-consed. Each six-word record stores (tag,a,b,next,
+# bucket head,largest free index). Always compare the whole triple, even on
+# a cache hit. Only the bucket head can change after interning.
+intern:
+if fuel == 0 goto reject
+fuel = fuel - 1
+if tag != 4 goto bucket
+if [a] != 3 goto bucket
+# Beta contraction, also for redexes created deep inside a substitution.
+node = [a + 2]
+sub = b
+cut = 0
+goto rewrite
+
+bucket:
+p = 9900 + tag
+if tag == 0 goto lookup
+if tag != 1 goto composite
+if op == 9 goto link_node
+# A variable node is just (1,index,0), not its context-dependent type.
+# A cached pointer starts search at that exact node. On a cold or sparse
+# index, search the complete list, including nodes older than the slot.
+if a >= slots goto lookup
+node = [75000 + a]
+if node != 0 goto search
+goto lookup
+
+# Split the newer child's bucket by tag for the first 25000 nodes. Later
+# children retain the original single bucket. The partition never changes,
+# so no key moves and no search chain can get longer.
+composite:
+p = a
+if a >= b goto split
+p = b
+split:
+if p >= 2750000 goto fallback
+p = p + 14010000 + tag
+goto lookup
+fallback:
+p = p + 4
+lookup:
+if op == 9 goto link_node
+node = [p]
+search:
+if node == 0 goto allocate
+if [node] != tag goto next
+if [node + 1] != a goto next
+if [node + 2] == b goto found
+next:
+if fuel == 0 goto reject
+fuel = fuel - 1
+node = [node + 3]
+goto search
+
+allocate:
+if heap >= 16600000 goto reject
+node = heap
+heap = heap + 6
+[node] = tag
+[node + 1] = a
+[node + 2] = b
+link_node:
+[node + 3] = [p]
+[node + 4] = 0
+[p] = node
+# Initialize one variable slot and this child's three heads before use.
+# At node 2600000 + 6*i, slots = i until the side tables fill. Variable
+# slots fit between context and stack [75000,100000). Tag heads occupy
+# [16610000,16760000), past the last heap record (16600003 inclusive)
+# and below the 16777216-word RAM limit. No zeroed RAM required.
+if node >= 2750000 goto free_start
+[75000 + slots] = 0
+slots = slots + 1
+q = node + 14010000
+[q + 2] = 0
+[q + 3] = 0
+[q + 4] = 0
+free_start:
+if op == 9 goto next_index
+q = 0
+if tag == 0 goto free_index
+q = a
+if tag == 1 goto free_index
+q = [b + 5]
+if tag == 4 goto max_index
+q = q - 1
+max_index:
+if q >= [a + 5] goto free_index
+q = [a + 5]
+free_index:
+[node + 5] = q
+found:
+if tag != 1 goto result
+if a >= slots goto result
+[75000 + a] = node
+goto result
+
+# Capture-avoiding de Bruijn rewriting. With sub=0, lift free indices by
+# lift. Otherwise substitute for index cut+1 and remove that binder. Nested
+# binders raise cut in the body but not the domain. Arguments are lifted on
+# insertion. Rebuilding applications via intern restores beta normal form.
+rewrite:
+if fuel == 0 goto reject
+fuel = fuel - 1
+if [node + 5] <= cut goto result
+tag = [node]
+if tag == 1 goto variable
+# A normal form is a DAG. Rewriting an open shared subtree from scratch
+# at every occurrence can exhaust fuel even on a small final proof.
+# Index by node number modulo 16384. Addresses are 2600000 + 6*i, so
+# subtract multiples of 6*16384, largest first. The heap span is smaller
+# than 256 such blocks. A collision is a miss, never a claim of equality.
+p = node - 2600000
+if p < 12582912 goto below128
+p = p - 12582912
+below128:
+if p < 6291456 goto below64
+p = p - 6291456
+below64:
+if p < 3145728 goto below32
+p = p - 3145728
+below32:
+if p < 1572864 goto below16
+p = p - 1572864
+below16:
+if p < 786432 goto below8
+p = p - 786432
+below8:
+if p < 393216 goto below4
+p = p - 393216
+below4:
+if p < 196608 goto below2
+p = p - 196608
+below2:
+if p < 98304 goto below1
+p = p - 98304
+below1:
+p = p + 2500100
+if [p] != node goto miss
+if [p + 1] != sub goto miss
+if [p + 2] != cut goto miss
+if [p + 3] != lift goto miss
+node = [p + 4]
+goto result
+
+# Save the full key on the continuation stack, not in the slot. A nested
+# reduction may reuse the very same slot before this one returns. Reserve
+# the six-word return and six-word traversal frames together.
+miss:
+if k >= 2499994 goto reject
+[k] = node
+[k + 1] = sub
+[k + 2] = cut
+[k + 3] = lift
+[k + 4] = p
+[k + 5] = 7
+k = k + 6
+[k] = tag
+[k + 1] = [node + 2]
+[k + 2] = sub
+[k + 3] = cut
+[k + 4] = lift
+[k + 5] = 5
+k = k + 6
+node = [node + 1]
+goto rewrite
+
+variable:
+a = [node + 1]
+b = 0
+if sub != 0 goto substitute
+a = a + lift
+goto intern
+substitute:
+if a == cut + 1 goto insert
+a = a - 1
+goto intern
+insert:
+node = sub
+if cut == 0 goto result
+lift = cut
+cut = 0
+sub = 0
+goto rewrite
+
+left_done:
+p = [k - 4]
+sub = [k - 3]
+cut = [k - 2]
+lift = [k - 1]
+if [k - 5] == 4 goto right
+cut = cut + 1
+right:
+[k - 4] = node
+node = p
+[k - 3] = 6
+k = k - 2
+goto rewrite
+
+right_done:
+k = k - 2
+tag = [k]
+a = [k + 1]
+b = node
+goto intern
+
+result:
+k = k - 1
+p = [k]
+if p == 1 goto with_sort
+if p == 2 goto with_local_type
+if p == 3 goto with_function_type
+if p == 4 goto with_result_type
+if p == 5 goto left_done
+if p == 6 goto right_done
+if p == 7 goto remember
+if p != 0 goto reject
+[sp] = node
+sp = sp + 1
+goto read
+
+# Only completed rewrites reach here. The node is already canonical,
+# including beta reductions triggered while rebuilding an application.
+remember:
+k = k - 5
+p = [k + 4]
+[p] = [k]
+[p + 1] = [k + 1]
+[p + 2] = [k + 2]
+[p + 3] = [k + 3]
+[p + 4] = node
+goto result
+
+finish:
+if globals == 0 goto reject
+if ctx != 50000 goto reject
+if sp != 100000 goto reject
+[524286] = globals
+[524287] = 1
+goto halt
+reject:
+[524286] = globals + 1
+[524287] = 0
+halt:

@@ -80,6 +80,38 @@ def check_publication(kit, name):
             dest.unlink()
 
 
+def cross_build(work):
+    """Rebuild the exact current host with the checked, fixed control programs.
+
+    The mounted names are the manifest keys of LinuxSeed.Stage.core.  This is
+    a build stage only; no legacy command mode is installed or selected by
+    the frontend.  The direct, current-source monitor test below is separate.
+    """
+    mount = work/'cold'
+    tree = mount/'bootstrap'
+    shutil.copytree(ROOT/'bootstrap', tree, ignore=shutil.ignore_patterns('*.elf'))
+    roles = {'imports', 'parse', 'term', 'module', 'driver', 'compile'}
+    if {p.name for p in (tree/'core').iterdir()} != {f'{role}.form' for role in roles}:
+        raise AssertionError('unexpected set of cold control programs')
+    for role in sorted(roles):
+        shutil.copyfile(tree/f'core/{role}.form', tree/f'{role}.form')
+    monitor = mount/'monitor'
+    monitor.write_bytes(bytes.fromhex((tree/'zero/monitor.hex').read_text()))
+    monitor.chmod(0o700)
+    image = subprocess.run([monitor], cwd=mount, env={'PATH': ''}, stdout=subprocess.PIPE,
+                           check=True, timeout=90).stdout
+    core, rebuilt = mount/'core', mount/'rebuilt'
+    core.write_bytes(image)
+    core.chmod(0o700)
+    # The running compiler is the isolated first stage. Its inputs here are
+    # ALL the live sources, not the copies mounted for the monitor above.
+    subprocess.run([core, '--rebuild', rebuilt, '--reference', 'form'], cwd=ROOT,
+                   stdout=subprocess.PIPE, env={'PATH': ''}, timeout=90, check=True)
+    if rebuilt.read_bytes() != (ROOT/'form').read_bytes():
+        raise AssertionError('first stage did not reproduce the entire installed host')
+    return core
+
+
 def check(kit):
     def run(*args, ok=True, host='./form', fail_at=None):
         result = subprocess.run([host, *args], cwd=kit, env={'PATH': ''},
@@ -100,6 +132,9 @@ def check(kit):
                           stdout=subprocess.PIPE, check=True, timeout=90).stdout
     if cold != (ROOT/'form').read_bytes():
         raise AssertionError('cold reconstruction differs from pinned host')
+    with tempfile.TemporaryDirectory(dir=kit) as tmp:
+        cross_build(Path(tmp))
+    print('PASS: cold control programs rebuilt the exact live host with empty PATH', flush=True)
     seed = kit/'bootstrap/registers-seed.form'
     text = seed.read_bytes()
     seed.write_bytes(text + b'\n')

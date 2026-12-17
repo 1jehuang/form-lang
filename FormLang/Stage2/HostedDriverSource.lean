@@ -5,11 +5,12 @@ import FormLang.Stage2.LinuxExecSeed
 /-! Bind the slot 22 command stream to `bootstrap/driver.form`. The source
 parse is a closed check on the literal file. Admission and code extraction
 use the production verifier on the supplied Linux image. -/
+-- This listing describes the mounted cold-stage program, not the extended frontend.
 namespace FormLang.Stage2.HostedDriver
 open NamedControl
 
 def source : LinuxSeed.Source :=
-  ⟨22, "bootstrap/driver.form", include_str "../../bootstrap/driver.form", true⟩
+  ⟨22, "bootstrap/driver.form", include_str "../../bootstrap/core/driver.form", true⟩
 
 def program : Program := ⟨names, B.entry⟩
 

@@ -1,0 +1,663 @@
+# Parse explicit Form terms into the ordered actions consumed by term.form.
+# Input at 524288: one byte per word, newline between declarations, zero end.
+# After NUL: counted Form ISA words, counted normalized source bytes, then
+# counted 32-bit ELF payload words. Length zero means absent. Snapshot
+# above the trie (last possible cell 7845731) before writing actions.
+# Output at 1048576: (count, action/argument pairs). The result word at
+# 524287 is zero on failure and otherwise the complete output length in words.
+# The hosted aggregate frame sets [524284] = 524288. Lex completely before
+# writing actions. The 768 KiB text cap is separate from the action cap.
+# At most 786433 token triples end before 4700000. Each source byte
+# can allocate at most one four-word trie node.
+registers pc tok ch val key heap slot start spaced tmp tag globals decl name stack scope out peak app n budget width base
+
+# Intern identifiers in a trie. Each node stores first child, next sibling,
+# character, and global ID (zero until the declaration is complete).
+pc = 524288
+tok = 2300000
+heap = 4700004
+[4700000] = 0
+[4999] = 0
+[4998] = 0
+[4997] = 0
+spaced = 0
+globals = 0
+[524286] = 1
+budget = 131072
+if [524284] != 524288 goto lex
+budget = 786432
+lex:
+if pc > 524288 + budget goto invalid
+ch = [pc]
+if ch == 32 goto space
+if ch == 9 goto space
+val = 0
+tag = ch
+if ch == 0 goto emit_token
+if ch == 10 goto punctuation
+if ch == 40 goto punctuation
+if ch == 41 goto punctuation
+if ch == 44 goto punctuation
+if ch == 58 goto colon
+if ch == 45 goto arrow
+if ch == 61 goto maps
+if ch == 95 goto identifier
+if ch == 64 goto image_token
+if ch < 65 goto invalid
+if ch <= 90 goto identifier
+if ch < 97 goto invalid
+if ch > 122 goto invalid
+identifier:
+start = pc
+val = 4700000
+key = 0
+letter:
+if pc >= 524288 + budget goto invalid
+# A base-128 key is injective for the keywords (at most seven letters).
+key = key + key
+key = key + key
+key = key + key
+key = key + key
+key = key + key
+key = key + key
+key = key + key + ch
+slot = [val]
+find_child:
+if slot == 0 goto new_child
+if [slot + 2] == ch goto child
+slot = [slot + 1]
+goto find_child
+new_child:
+slot = heap
+heap = heap + 4
+[slot] = 0
+[slot + 1] = [val]
+[slot + 2] = ch
+[slot + 3] = 0
+[val] = slot
+child:
+val = slot
+pc = pc + 1
+ch = [pc]
+if ch == 95 goto letter
+if ch < 48 goto classify
+if ch <= 57 goto letter
+if ch < 65 goto classify
+if ch <= 90 goto letter
+if ch < 97 goto classify
+if ch <= 122 goto letter
+classify:
+tag = 1
+n = pc - start
+if n > 7 goto type_suffix
+# def, theorem, by, term, forall, fun, Prop, Type respectively.
+if key == 1651430 goto definition
+if key == 513774154724077 goto theorem_kw
+if key == 12665 goto by_kw
+if key == 244939117 goto term_kw
+if key == 3534730327660 goto product
+if key == 1686254 goto abstraction
+if key == 169654256 goto prop
+if key == 178157669 goto type_kw
+type_suffix:
+if n < 5 goto emit_token
+if [start] != 84 goto emit_token
+if [start + 1] != 121 goto emit_token
+if [start + 2] != 112 goto emit_token
+if [start + 3] != 101 goto emit_token
+# Reserve Type followed entirely by digits, including out-of-range spellings.
+slot = start + 4
+digit:
+if [slot] < 48 goto emit_token
+if [slot] > 57 goto emit_token
+slot = slot + 1
+if slot < pc goto digit
+if n > 6 goto invalid
+if [start + 4] == 48 goto invalid
+val = [start + 4] - 48
+if n == 5 goto level
+tmp = val + val
+tmp = tmp + tmp
+tmp = tmp + tmp
+val = tmp + val + val + [start + 5] - 48
+if val > 30 goto invalid
+level:
+val = val + 1
+tag = 2
+goto emit_token
+definition:
+tag = 7
+goto emit_token
+theorem_kw:
+tag = 8
+goto emit_token
+by_kw:
+tag = 9
+goto emit_token
+term_kw:
+tag = 11
+goto emit_token
+product:
+tag = 4
+goto emit_token
+abstraction:
+tag = 5
+goto emit_token
+prop:
+tag = 2
+val = 0
+goto emit_token
+type_kw:
+tag = 2
+val = 1
+goto emit_token
+# @image, @source and @payload. Exact spelling with an identifier
+# boundary. The operand identifies which immutable snapshot to fold.
+image_token:
+if pc + 6 > 524288 + budget goto invalid
+if [pc + 1] == 115 goto source_token
+if [pc + 1] == 112 goto payload_token
+if [pc + 1] != 105 goto invalid
+if [pc + 2] != 109 goto invalid
+if [pc + 3] != 97 goto invalid
+if [pc + 4] != 103 goto invalid
+if [pc + 5] != 101 goto invalid
+pc = pc + 6
+goto quote_end
+source_token:
+if pc + 7 > 524288 + budget goto invalid
+if [pc + 2] != 111 goto invalid
+if [pc + 3] != 117 goto invalid
+if [pc + 4] != 114 goto invalid
+if [pc + 5] != 99 goto invalid
+if [pc + 6] != 101 goto invalid
+val = 1
+pc = pc + 7
+goto quote_end
+payload_token:
+if pc + 8 > 524288 + budget goto invalid
+if [pc + 2] != 97 goto invalid
+if [pc + 3] != 121 goto invalid
+if [pc + 4] != 108 goto invalid
+if [pc + 5] != 111 goto invalid
+if [pc + 6] != 97 goto invalid
+if [pc + 7] != 100 goto invalid
+val = 2
+pc = pc + 8
+quote_end:
+ch = [pc]
+if ch == 95 goto invalid
+if ch < 48 goto emit_image
+if ch <= 57 goto invalid
+if ch < 65 goto emit_image
+if ch <= 90 goto invalid
+if ch < 97 goto emit_image
+if ch <= 122 goto invalid
+emit_image:
+[4999] = 1
+[4999 - val] = 1
+tag = 12
+goto emit_token
+space:
+spaced = 1
+pc = pc + 1
+goto lex
+colon:
+if [pc + 1] != 61 goto punctuation
+tag = 61
+pc = pc + 1
+goto punctuation
+maps:
+tag = 62
+arrow:
+if [pc + 1] != 62 goto invalid
+pc = pc + 1
+punctuation:
+pc = pc + 1
+emit_token:
+[tok] = tag
+[tok + 1] = val
+[tok + 2] = spaced
+tok = tok + 3
+spaced = 0
+if tag != 0 goto lex
+
+if [4999] == 0 goto begin_parse
+[4999] = [pc + 1]
+if [4999] == 0 goto invalid
+if [4999] > 524288 goto invalid
+tmp = 0
+copy_image:
+if tmp + 4 > [4999] goto invalid
+[8000000 + tmp] = [pc + 2 + tmp]
+[8000001 + tmp] = [pc + 3 + tmp]
+[8000002 + tmp] = [pc + 4 + tmp]
+[8000003 + tmp] = [pc + 5 + tmp]
+tmp = tmp + 4
+if tmp < [4999] goto copy_image
+if [4998] != 0 goto source_span
+if [4997] == 0 goto begin_parse
+source_span:
+pc = pc + 2 + tmp
+[4998] = [pc]
+if [4998] == 0 goto invalid
+if [4998] > 131072 goto invalid
+tmp = 0
+copy_source:
+ch = [pc + 1 + tmp]
+if ch == 0 goto invalid
+if ch > 255 goto invalid
+[8600000 + tmp] = ch
+tmp = tmp + 1
+if tmp < [4998] goto copy_source
+if [4997] == 0 goto begin_parse
+
+# Unpack each checked cell high bit first into four descending byte slots.
+# Never mask an oversized cell or discard the final ECALL or zero octets.
+pc = pc + 1 + tmp
+if [pc] == 0 goto invalid
+if [pc] > 241664 goto invalid
+start = pc + [pc]
+base = 8800000
+unpack:
+pc = pc + 1
+val = [pc]
+if val > 4294967295 goto invalid
+slot = base + 4
+octet:
+slot = slot - 1
+ch = 0
+key = 8
+read_bit:
+ch = ch + ch
+if val < 2147483648 goto next_bit
+val = val - 2147483648
+ch = ch + 1
+next_bit:
+val = val + val
+key = key - 1
+if key != 0 goto read_bit
+[slot] = ch
+if slot != base goto octet
+base = base + 4
+if pc < start goto unpack
+[4997] = base - 8800000
+
+begin_parse:
+# Once lexing and snapshots finish, enforce the existing action limit,
+# including expansions, independently of the source text size.
+if budget == 131072 goto action_limit
+budget = 524288
+action_limit:
+# Stack frames are (continuation, previous peak, binder name or application
+# flag, closing action). Names in scope are trie addresses. An anonymous
+# arrow introduces a zero slot so outer de Bruijn indices shift too.
+tok = 2300000
+stack = 10000
+scope = 20000
+out = 1048577
+n = 0
+peak = 0
+declaration:
+if globals >= 16384 goto invalid
+decl = [tok]
+if decl == 7 goto header
+if decl != 8 goto invalid
+header:
+if [tok + 3] != 1 goto invalid
+name = [tok + 4]
+if [name + 3] != 0 goto duplicate
+if [tok + 6] != 58 goto invalid
+tok = tok + 9
+[stack] = 1
+stack = stack + 4
+term_start:
+if stack > 10516 goto deep
+if [tok] == 4 goto binder
+if [tok] == 5 goto binder
+app = 0
+goto atom
+
+binder:
+tag = [tok]
+tok = tok + 3
+domain:
+if [tok] != 40 goto invalid
+if [tok + 3] != 1 goto invalid
+if [tok + 6] != 58 goto invalid
+[stack] = 3
+[stack + 2] = [tok + 4]
+[stack + 3] = tag
+stack = stack + 4
+tok = tok + 9
+goto term_start
+
+atom:
+if [tok] == 40 goto paren
+if [tok] == 2 goto sort
+if [tok] == 12 goto reflect
+if [tok] != 1 goto invalid
+val = [tok + 1]
+slot = scope
+lookup:
+if slot == 20000 goto global
+slot = slot - 1
+if [slot] != val goto lookup
+tag = 1
+val = scope - slot
+goto write_atom
+global:
+tag = 2
+val = [val + 3]
+if val == 0 goto unknown
+goto write_atom
+sort:
+tag = 0
+val = [tok + 1]
+write_atom:
+[out] = tag
+[out + 1] = val
+out = out + 2
+n = n + 1
+tok = tok + 3
+tmp = 0
+goto after_atom
+
+paren:
+[stack] = 4
+[stack + 1] = peak
+[stack + 2] = app
+stack = stack + 4
+tok = tok + 3
+goto term_start
+paren_done:
+if [tok] != 41 goto invalid
+tok = tok + 3
+tmp = peak + 1
+peak = [stack + 1]
+app = [stack + 2]
+after_atom:
+if app == 0 goto first
+if peak >= tmp goto apply
+peak = tmp
+apply:
+peak = peak + 1
+[out] = 6
+[out + 1] = 0
+out = out + 2
+n = n + 1
+goto suffix
+first:
+peak = tmp
+suffix:
+if peak > 128 goto deep
+if [tok] == 45 goto anonymous
+if [tok + 2] == 0 goto returned
+if [tok] == 1 goto another
+if [tok] == 2 goto another
+if [tok] == 12 goto another
+if [tok] == 40 goto another
+goto returned
+another:
+app = 1
+goto atom
+
+anonymous:
+[stack + 2] = 0
+[stack + 3] = 4
+# Both the domain and codomain move under the newly constructed Pi node.
+[stack] = 5
+goto open
+domain_done:
+if [tok] != 41 goto invalid
+[stack] = 5
+open:
+[scope] = [stack + 2]
+scope = scope + 1
+[out] = 3
+[out + 1] = 0
+out = out + 2
+n = n + 1
+[stack + 1] = peak
+tag = [stack + 3]
+stack = stack + 4
+if stack > 10516 goto deep
+if [tok] == 45 goto body
+tok = tok + 3
+if [tok] == 40 goto domain
+if tag == 5 goto lambda_body
+if [tok] != 44 goto invalid
+goto body
+lambda_body:
+if [tok] != 62 goto invalid
+body:
+tok = tok + 3
+goto term_start
+body_done:
+scope = scope - 1
+[out] = [stack + 3]
+[out + 1] = 0
+out = out + 2
+n = n + 1
+if peak >= [stack + 1] goto wrap
+peak = [stack + 1]
+wrap:
+peak = peak + 1
+returned:
+if n > budget goto invalid
+if peak > 128 goto deep
+stack = stack - 4
+tag = [stack]
+if tag == 5 goto body_done
+if tag == 4 goto paren_done
+if tag == 3 goto domain_done
+if scope != 20000 goto invalid
+if tag == 2 goto witness_done
+if decl == 7 goto def_value
+if [tok] != 9 goto invalid
+if [tok + 3] != 11 goto invalid
+tok = tok + 3
+goto witness
+def_value:
+if [tok] != 61 goto invalid
+witness:
+[stack] = 2
+stack = stack + 4
+tok = tok + 3
+goto term_start
+witness_done:
+if [tok] == 0 goto commit
+if [tok] != 10 goto invalid
+commit:
+if n >= budget goto invalid
+[out] = decl
+[out + 1] = 0
+out = out + 2
+n = n + 1
+globals = globals + 1
+[name + 3] = globals
+if [tok] == 0 goto finish
+tok = tok + 3
+goto declaration
+finish:
+[1048576] = n
+[524285] = globals
+[524286] = 0
+[524287] = out - 1048576
+goto halt
+# Closed right fold, one row per ISA quad or per byte. The seven binders
+# (W I even odd zero row nil), nil and seven closes cost 31 + 3*width
+# actions. Each row costs 2 + 2*width, plus two per significant field bit.
+# The whole expansion is one surface atom, with normal kernel limits.
+reflect:
+val = [tok + 1]
+width = 4
+base = 8000000
+if val == 0 goto bind_fold
+width = 1
+base = 8600000
+if val == 1 goto bind_fold
+base = 8800000
+bind_fold:
+[4996] = [4999 - val]
+n = n + 31 + width + width + width
+if n > budget goto invalid
+# W : Type2
+[out] = 0
+[out + 1] = 3
+[out + 2] = 3
+[out + 3] = 0
+# I : Type3
+[out + 4] = 0
+[out + 5] = 4
+[out + 6] = 3
+[out + 7] = 0
+# even : W -> W
+[out + 8] = 1
+[out + 9] = 2
+[out + 10] = 3
+[out + 11] = 0
+[out + 12] = 1
+[out + 13] = 3
+[out + 14] = 4
+[out + 15] = 0
+[out + 16] = 3
+[out + 17] = 0
+# odd : W -> W
+[out + 18] = 1
+[out + 19] = 3
+[out + 20] = 3
+[out + 21] = 0
+[out + 22] = 1
+[out + 23] = 4
+[out + 24] = 4
+[out + 25] = 0
+[out + 26] = 3
+[out + 27] = 0
+# zero : W
+[out + 28] = 1
+[out + 29] = 4
+[out + 30] = 3
+[out + 31] = 0
+out = out + 32
+# row : W -> ... -> W -> I -> I. Each anonymous binder shifts W and I.
+slot = 0
+row_domain:
+[out] = 1
+[out + 1] = 5 + slot
+[out + 2] = 3
+[out + 3] = 0
+out = out + 4
+slot = slot + 1
+if slot < width goto row_domain
+[out] = 1
+[out + 1] = 4 + width
+[out + 2] = 3
+[out + 3] = 0
+[out + 4] = 1
+[out + 5] = 5 + width
+out = out + 6
+row_arrow:
+[out] = 4
+[out + 1] = 0
+out = out + 2
+if slot == 0 goto bind_row
+slot = slot - 1
+goto row_arrow
+bind_row:
+[out] = 3
+[out + 1] = 0
+# nil : I
+[out + 2] = 1
+[out + 3] = 5
+[out + 4] = 3
+[out + 5] = 0
+out = out + 6
+pc = 0
+image_row:
+n = n + 2 + width + width
+if n > budget goto invalid
+[out] = 1
+[out + 1] = 2
+out = out + 2
+slot = width
+image_field:
+val = [base + pc]
+pc = pc + 1
+ch = 0
+if val == 0 goto emit_zero
+# Collect the significant bits high to low by shifting the RV64 word.
+# The least significant bit is the outermost application, so emit the
+# variables in reverse and then apply them to zero from high to low.
+key = 64
+start = 5000
+bit:
+if val >= 9223372036854775808 goto one
+if start == 5000 goto shift
+[start] = 5
+goto digit_done
+one:
+[start] = 4
+digit_done:
+start = start + 1
+shift:
+val = val + val
+key = key - 1
+if key != 0 goto bit
+ch = start - 5000
+n = n + ch + ch
+if n > budget goto invalid
+emit_bit:
+if start == 5000 goto emit_zero
+start = start - 1
+[out] = 1
+[out + 1] = [start]
+out = out + 2
+goto emit_bit
+emit_zero:
+[out] = 1
+[out + 1] = 3
+out = out + 2
+# One extra application consumes this field as a row argument.
+ch = ch + 1
+apply_bit:
+[out] = 6
+[out + 1] = 0
+out = out + 2
+ch = ch - 1
+if ch != 0 goto apply_bit
+slot = slot - 1
+if slot != 0 goto image_field
+if pc < [4996] goto image_row
+[out] = 1
+[out + 1] = 1
+out = out + 2
+apply_row:
+[out] = 6
+[out + 1] = 0
+out = out + 2
+pc = pc - width
+if pc != 0 goto apply_row
+ch = 7
+wrap_image:
+[out] = 5
+[out + 1] = 0
+out = out + 2
+ch = ch - 1
+if ch != 0 goto wrap_image
+tok = tok + 3
+tmp = 0
+goto after_atom
+
+unknown:
+[524286] = 2
+goto invalid
+duplicate:
+[524286] = 3
+goto invalid
+deep:
+[524286] = 4
+invalid:
+[524285] = globals + 1
+[524287] = 0
+halt:

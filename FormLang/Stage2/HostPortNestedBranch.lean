@@ -20,7 +20,7 @@ variable {bs : Bytes} {w : Window} {x : State} {id start ip : Nat} {ev : Event}
   {code : List Isa.Instr}
 
 /-- No extraction, address or branch hypothesis is required from the caller. -/
-theorem resolve_host (ok : verify bs = true) (lo : 20 ≤ id) (hi : id ≤ 43) :
+theorem resolve_host (ok : verify bs = true) (lo : 20 ≤ id) (hi : id ≤ 60) :
     ∃ start code, Installed bs id start code := by
   obtain ⟨b,_,file⟩ := LinuxSeed.verify_iff.mp ok
   have inside : id ∈ b.modules.map LinuxSeed.Module.slot := by
@@ -41,7 +41,7 @@ private theorem fits (g : Installed bs id start code) : imageBase+start < 2^64 :
 
 /-- Both failure edges are ruled out from the checked table, not from a
 postulated intended destination of the indirect CALL. -/
-private theorem lookup (g : Installed bs id start code) (hi : id ≤ 43)
+private theorem lookup (g : Installed bs id start code) (hi : id ≤ 60)
     (cmd : (x.reg .rdx).toNat = id) (w : Window) :
     Invoke.Steps bs w.env 0x2f0 x 0x30b
       ((x.set .rbx (UInt64.ofNat (imageBase+start))).setFlags false false) 5 := by
@@ -68,7 +68,7 @@ private theorem lookup (g : Installed bs id start code) (hi : id ≤ 43)
 /-- The zero flag varies between 20 and the higher commands. JAE uses
 only carry. The register file is unchanged across these two instructions. -/
 theorem branch (ok : verify bs = true) (w : Window) (lo : 20 ≤ (x.reg .rdx).toNat)
-    (hi : (x.reg .rdx).toNat ≤ 43) :
+    (hi : (x.reg .rdx).toNat ≤ 60) :
     Invoke.Steps bs w.env 0x310 x 0x321 (x.setFlags false ((x.reg .rdx).toNat = 20)) 2 := by
   refine .step (op := .cmp 32 20) (len := 3) (next := 0x313)
     (y := x.setFlags false ((x.reg .rdx).toNat = 20)) (fetched ok rfl) ?_
@@ -114,7 +114,7 @@ structure Clearing {w : Window} (d : Deep w 248) (x : State) (start : Nat) (z : 
 /-- Both the process entry and the command-port route arrive at the same
 host prologue. Neither comparison flags, the port address in RAX, nor a
 previous service request are needed for its first fifteen instructions. -/
-theorem launch_prologue (d : Deep w 248) (g : Installed bs id start code) (hi : id ≤ 43)
+theorem launch_prologue (d : Deep w 248) (g : Installed bs id start code) (hi : id ≤ 60)
     (cmdId : (x.reg .rdx).toNat = id) (sp : (x.reg .rsp).toNat = w.sp-8)
     (base : (x.reg .r15).toNat = hostBase) (limit : (x.reg .r14).toNat = hostWords)
     (df : x.df = false) :
@@ -142,7 +142,7 @@ theorem launch_prologue (d : Deep w 248) (g : Installed bs id start code) (hi : 
   · exact (congrArg UInt64.toNat (keep .rbx (by decide))).trans (Nat.mod_eq_of_lt (fits g))
 
 theorem prologue (req : Request bs w ev ip x) (d : Deep w 248)
-    (g : Installed bs ev.command start code) (hi : ev.command ≤ 43) :
+    (g : Installed bs ev.command start code) (hi : ev.command ≤ 60) :
     ∃ z, Invoke.Steps bs w.env 0x2f0 (route x) 0x337 z 15 ∧ Clearing d x start z 0 := by
   obtain ⟨z,path,c⟩ := launch_prologue (x := route x) d g hi req.rdx req.sp req.base req.limit req.df
   exact ⟨z,path,c.sp,c.bp,c.base,c.limit,c.df,c.addr,c.keep12,c.keep13,

@@ -56,11 +56,16 @@ def capture(work, path, siblings=(), *, proof_only=False, reservations=None):
         assert elf[0x5000:] == payload
         artifact = list(elf)
         out = work/f'{path.stem}.elf.out'
-        out.write_bytes(b'prior')
         args = [path, out]
-    subprocess.run([ROOT/'form', *args], check=True, env={'PATH': ''}, timeout=60)
-    if not proof_only and out.read_bytes() != elf:
-        raise AssertionError(f'{path}: installed ELF differs from RV64 run')
+    # Replay the common grammar on the exact cold core as well as the live
+    # command. Independent RV64 runs determine the expected ELF, not either
+    # candidate. Never accept a prior publication as a fresh one.
+    for host in [work/'cold/core', ROOT/'form']:
+        if not proof_only:
+            out.write_bytes(b'prior')
+        subprocess.run([host, *args], check=True, env={'PATH': ''}, timeout=60)
+        if not proof_only and out.read_bytes() != elf:
+            raise AssertionError(f'{path}: {host.name} installed ELF differs from RV64 run')
 
     for rule, names, text in jobs:
         if rule == 'term':
@@ -183,6 +188,7 @@ def check_denials(work):
 
 
 def main(work):
+    core = importlib.import_module('check-lean-free').cross_build(work)
     check_denials(work)
     path = work/'Mixed.form'
     lib = work/'Base.form'
@@ -238,7 +244,7 @@ def patched : ByteFold := @payload
         target = work/f'capture{i}.json'
         target.write_text(json.dumps(c, separators=(',', ':')))
         paths.append(target)
-    result = subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/ProofReplay.lean', *paths],
+    result = subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/ProofReplay.lean', core, *paths],
                             cwd=ROOT, text=True, stdout=subprocess.PIPE, timeout=200, check=True)
     answers = result.stdout.splitlines()
     if len(answers) != len(cases):
@@ -247,7 +253,7 @@ def patched : ByteFold := @payload
                 if actual != ('ok' if i < len(positive) else 'reject')]
     if failures:
         raise AssertionError(failures)
-    print(f'PASS: {len(positive)} complete proof replays including installed ELFs, '
+    print(f'PASS: {len(positive)} proof replays with verified core and live ELFs, '
           f'{len(negative)} rejected mutations; 4 CLI failures preserved the prior file')
 
 

@@ -7,13 +7,14 @@ import FormLang.Stage2.LinuxExecSeed
 
 The only computation here is the kernel check of the fixed 14 KiB source
 against its resolved statements. Admission (including widths, labels and
-limits) follows from production verification, not a second pinned binary.
+limits) follows from cold-stage verification, not a second pinned binary.
 -/
+-- This listing describes the mounted cold-stage program, not the extended frontend.
 namespace FormLang.Stage2.TermParserGuest
 open NamedControl
 
 def source : LinuxSeed.Source :=
-  ⟨10, "bootstrap/parse.form", include_str "../../bootstrap/parse.form", true⟩
+  ⟨10, "bootstrap/parse.form", include_str "../../bootstrap/core/parse.form", true⟩
 
 def program : Program := ⟨names, B.entry⟩
 

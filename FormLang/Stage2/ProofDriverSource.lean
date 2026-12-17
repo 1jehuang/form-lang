@@ -4,11 +4,12 @@ import FormLang.Stage2.LinuxPortBytes
 /-! Pin the actual named driver and its invocation in `compile.form`. These
 are exact source/seed identities, not a proof that the host-side ported
 slots execute the algorithm, or that either path is reached at runtime. -/
+-- This listing describes the mounted cold-stage program, not the extended frontend.
 namespace FormLang.Stage2.ProofDriver
 open LinuxSeed
 
 def driver : Source := ⟨21,"bootstrap/proofs.form",include_str "../../bootstrap/proofs.form",true⟩
-def caller : Source := ⟨23,"bootstrap/compile.form",include_str "../../bootstrap/compile.form",true⟩
+def caller : Source := ⟨23,"bootstrap/compile.form",include_str "../../bootstrap/core/compile.form",true⟩
 
 private theorem named {bs s} (verified : verify bs = true) (listed : s ∈ sources)
     (isNamed : Source.named s = true) :

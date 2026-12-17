@@ -25,6 +25,20 @@ theorem receiptAny_iff : receiptAny seed obs path t bs = true ↔
         (verify files t bs = true ∨ ProofVector.verify files t bs = true) := by
   simp only [checksAny,LinuxSeed.verify_iff,verifyAny_iff]
 
+/-- Release evidence for the shared fragment: the cold-stage receipt and
+an independent *live* whole-file reconstruction. Neither receipt establishes
+execution of the extended parser on inputs outside this fragment. -/
+def checkedBuild (core host : Bytes) (obs : Observations) (path : Path) (t : Transcript)
+    (bs : Bytes) : Bool :=
+  LinuxSeed.Live.verify host && receiptAny core obs path t bs
+
+theorem checkedBuild_iff {core host} : checkedBuild core host obs path t bs = true ↔
+    (∃ b, LinuxSeed.Live.Shipped b ∧ LinuxSeed.decode host = some b) ∧
+    (∃ b, LinuxSeed.Shipped b ∧ LinuxSeed.decode core = some b) ∧
+      ∃ files, load obs path = some files ∧
+        (verify files t bs = true ∨ ProofVector.verify files t bs = true) := by
+  rw [checkedBuild, Bool.and_eq_true, LinuxSeed.verify_iff, receiptAny_iff]
+
 theorem receiptAny_exclusive (pass : receiptAny seed obs path t bs = true) :
     ∃ files, load obs path = some files ∧
       ((receipt seed obs path t bs = true ∧ ∀ u other, ProofVector.verify files u other = false) ∨

@@ -256,6 +256,8 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Stage2.LinuxSeed.verified_extract
 #print axioms FormLang.Stage2.LinuxSeed.verified_source
 #print axioms FormLang.Stage2.LinuxSeed.verified_programs
+#print axioms FormLang.Stage2.LinuxSeed.shared_code
+#print axioms FormLang.Stage2.ProofGate.checkedBuild_iff
 #print axioms FormLang.Stage2.LinuxPort.execute
 #print axioms FormLang.Stage2.LinuxFile.read_refines
 #print axioms FormLang.Stage2.LinuxFile.publish_refines

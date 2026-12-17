@@ -4,7 +4,7 @@ import FormLang.Stage2.LinuxSeedSource
 /-! Execution of the source-verified Linux seed, from the private `invoke`
 call boundary. The whole-file check recovers both the program and its
 position, without a trusted map of addresses or a separately supplied ISA
-image. There are thirteen no-port modules. The other 24 have a different
+image. There are thirteen no-port modules. The other 41 have a different
 store sequence and are deliberately not treated as sandboxed guests. -/
 namespace FormLang.Stage2.LinuxExec
 open Artifact (Bytes)

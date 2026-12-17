@@ -10,7 +10,7 @@ open HostPort
 theorem Allowed.command {e : Event} (ok : Allowed e) : Command e := by
   cases ok with
   | sys s r =>
-    change 1 ≤ 4 ∧ 4 ≤ 43 ∧ (4 = 5 ∨ 4 = 6 → _)
+    change 1 ≤ 4 ∧ 4 ≤ 60 ∧ (4 = 5 ∨ 4 = 6 → _)
     exact ⟨by decide,by decide,fun h => False.elim (by omega)⟩
   | @unpack s dst src n w args _ _ _ _ _ _ width =>
     refine ⟨of_decide_eq_true rfl,of_decide_eq_true rfl,fun _ _ => ?_⟩

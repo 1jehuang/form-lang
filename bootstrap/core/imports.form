@@ -1,0 +1,331 @@
+# Resolve sibling modules. At 524288: (stem NUL source NUL)* NUL, root
+# first, one byte per word. The 393216-word snapshot includes at most
+# 131072 source bytes. At 1048576 return either imports NUL root NUL
+# (code 0) or a batch of missing names, each NUL terminated (code 1).
+# Publish the word count at 524287 only for a complete result. Otherwise
+# 524286 reports bad import (2), cycle (3), depth (4) or bad snapshot (5).
+# For the hosted proof path only, [524284] = 524288 selects a 768 KiB
+# aggregate at 2700000, still <=128 KiB per file. The output ABI is
+# unchanged. Requests at 1850000 and the trie at 4800000 are disjoint
+# from both layouts. The 2 Miword snapshot covers the raw text plus all
+# requested stems (each charged to its import line), root stem and NULs.
+# Even five words per framed byte end at 15285760, below 16 Miwords.
+registers p ch start stop mode node link heap raw root out requests sp line split pending kind limit budget
+
+[524286] = 5
+[524287] = 0
+[5000] = 0
+heap = 4800000
+p = 524288
+limit = 917504
+budget = 131072
+if [524284] != 524288 goto init
+p = 2700000
+limit = 4797152
+budget = 786432
+init:
+raw = 0
+mode = 0
+
+# Index the snapshot before traversal. The same trie is used for the root
+# stem (mode 0), sibling stems (1) and references in import lines (2).
+# Nodes are (byte, sibling, child, source pointer, DFS state). At most one
+# allocation per input byte: stems and visited import names are disjoint.
+stem:
+start = p
+stop = limit
+intern:
+link = 5000
+letter:
+if p >= limit goto halt
+if p == stop goto lookup
+ch = [p]
+if ch == 0 goto indexed_name
+if ch > 255 goto halt
+if mode == 0 goto accepted
+if ch == 95 goto accepted
+if ch > 122 goto bad_name
+if ch >= 97 goto accepted
+if ch > 90 goto bad_name
+if ch >= 65 goto accepted
+if p == start goto bad_name
+if ch > 57 goto bad_name
+if ch < 48 goto bad_name
+accepted:
+node = [link]
+sibling:
+if node == 0 goto allocate
+if [node] == ch goto matched
+link = node + 1
+node = [link]
+goto sibling
+allocate:
+node = heap
+heap = heap + 5
+[link] = node
+[node] = ch
+[node + 1] = 0
+[node + 2] = 0
+[node + 3] = 0
+[node + 4] = 0
+matched:
+link = node + 2
+p = p + 1
+goto letter
+
+indexed_name:
+if p == start goto halt
+if p > start + 255 goto halt
+if [node + 3] != 0 goto halt
+if mode != 0 goto source
+root = node
+source:
+p = p + 1
+[node + 3] = p
+span:
+if p >= limit goto halt
+ch = [p]
+if ch == 0 goto next_file
+if ch > 255 goto halt
+raw = raw + 1
+if raw > budget goto halt
+if p >= [node + 3] + 131072 goto halt
+p = p + 1
+goto span
+next_file:
+if p == [node + 3] goto halt
+p = p + 1
+if p >= limit goto halt
+mode = 1
+if [p] != 0 goto stem
+
+# Preserve the pinned bootstrap sources exactly. A nonblank root made
+# entirely of Sys opcodes, digits and whitespace needs no normalization.
+out = 1048576
+p = [root + 3]
+start = p
+kind = 0
+sys:
+ch = [p]
+if ch == 0 goto sys_end
+p = p + 1
+if ch == 32 goto sys
+if ch < 9 goto resolve
+if ch <= 13 goto sys
+if ch == 65 goto opcode
+if ch == 70 goto opcode
+if ch == 73 goto opcode
+if ch == 76 goto opcode
+if ch == 77 goto opcode
+if ch == 80 goto opcode
+if ch == 82 goto opcode
+if ch == 83 goto opcode
+if ch == 84 goto opcode
+if ch == 87 goto opcode
+if ch < 48 goto resolve
+if ch > 57 goto resolve
+opcode:
+kind = 1
+goto sys
+sys_end:
+if kind == 0 goto resolve
+[out] = 0
+out = out + 1
+copy_sys:
+[out] = [start]
+out = out + 1
+start = start + 1
+if start < p goto copy_sys
+goto success
+
+# The stack holds (file node, resume cursor) pairs. Since imports must
+# precede locals, a resumed parent never has a pending declaration. Write
+# lines directly in DFS postorder, restarting continuation state per file.
+# Each separator replaces an omitted line break or import, so all output
+# before the two NULs fits in the selected source budget.
+resolve:
+mode = 2
+requests = 1850000
+sp = 5002
+node = root
+visit:
+[sp] = node
+[node + 4] = 1
+p = [node + 3]
+begin_file:
+pending = 0
+next_line:
+if [p] == 0 goto done
+line = p
+start = 0
+stop = 0
+split = 0
+
+# Locate the stripped span and end of its first word. Only CR and LF
+# break lines. A blank line or comment leaves pending proofs untouched.
+scan:
+ch = [p]
+if ch == 0 goto classify
+p = p + 1
+if ch == 10 goto classify
+if ch == 13 goto classify
+if ch == 35 goto comment
+if ch == 32 goto space
+if ch < 9 goto content
+if ch <= 13 goto space
+content:
+if start != 0 goto extend
+start = p - 1
+extend:
+stop = p
+goto scan
+space:
+if split != 0 goto scan
+split = stop
+goto scan
+comment:
+ch = [p]
+if ch == 0 goto classify
+p = p + 1
+if ch == 10 goto classify
+if ch != 13 goto comment
+classify:
+if start == 0 goto next_line
+if split != 0 goto keyword
+split = stop
+keyword:
+kind = 1
+if split == start + 3 goto definition
+if split == start + 7 goto theorem_kw
+if split != start + 6 goto local
+if [start] != 105 goto local
+if [start + 1] != 109 goto local
+if [start + 2] != 112 goto local
+if [start + 3] != 111 goto local
+if [start + 4] != 114 goto local
+if [start + 5] != 116 goto local
+if pending != 0 goto bad_import
+if split == stop goto bad_import
+[sp + 1] = p
+p = split
+skip:
+p = p + 1
+ch = [p]
+if ch == 32 goto skip
+if ch < 9 goto name
+if ch <= 13 goto skip
+name:
+start = p
+goto intern
+
+# 0 unseen, 1 visiting, 2 complete or already requested. Each distinct
+# missing name takes less space than the import line which requested it.
+lookup:
+if [node + 4] == 1 goto cycle
+if [node + 4] == 2 goto resume
+if sp == 5128 goto deep
+if [node + 3] == 0 goto missing
+sp = sp + 2
+goto visit
+missing:
+[node + 4] = 2
+request:
+[requests] = [start]
+requests = requests + 1
+start = start + 1
+if start < stop goto request
+[requests] = 0
+requests = requests + 1
+goto resume
+
+definition:
+if [start] != 100 goto local
+if [start + 1] != 101 goto local
+if [start + 2] != 102 goto local
+goto proof
+theorem_kw:
+if [start] != 116 goto local
+if [start + 1] != 104 goto local
+if [start + 2] != 101 goto local
+if [start + 3] != 111 goto local
+if [start + 4] != 114 goto local
+if [start + 5] != 101 goto local
+if [start + 6] != 109 goto local
+proof:
+kind = 2
+
+# pending: 0 no locals, 1 ordinary line, 2 def/theorem with possible
+# continuations. Join only indented non-keywords to an open proof.
+local:
+if pending == 0 goto first
+if pending != 2 goto newline
+if kind == 2 goto newline
+if [line] == 32 goto join
+if [line] != 9 goto newline
+join:
+kind = 2
+[out] = 32
+goto separator
+first:
+if sp == 5002 goto boundary
+if out == 1048576 goto copy
+newline:
+[out] = 10
+goto separator
+boundary:
+[out] = 0
+separator:
+out = out + 1
+copy:
+pending = kind
+copy_line:
+[out] = [start]
+out = out + 1
+start = start + 1
+if start < stop goto copy_line
+goto next_line
+
+done:
+node = [sp]
+[node + 4] = 2
+if sp == 5002 goto finish
+sp = sp - 2
+resume:
+p = [sp + 1]
+goto begin_file
+finish:
+if requests != 1850000 goto batch
+if pending != 0 goto success
+[out] = 0
+out = out + 1
+success:
+[out] = 0
+out = out + 1
+[524286] = 0
+goto publish
+batch:
+out = 1048576
+p = 1850000
+copy_request:
+[out] = [p]
+out = out + 1
+p = p + 1
+if p < requests goto copy_request
+[524286] = 1
+publish:
+[524287] = out - 1048576
+goto halt
+bad_name:
+if mode != 2 goto halt
+bad_import:
+[524286] = 2
+goto halt
+cycle:
+[524286] = 3
+goto halt
+deep:
+# A missing earlier dependency could visit this child first. Recheck
+# depth after filling that gap instead of rejecting a shared dependency.
+if requests != 1850000 goto batch
+[524286] = 4
+halt:
