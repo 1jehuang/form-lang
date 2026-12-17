@@ -3,7 +3,9 @@
 # intro (x y : A); apply f; have h : A := t; let x : B := u; exact v
 # Each prefix is optional/repeatable. apply supplies one final argument.
 # Assertions are typed lambda applications (not definitional lets).
-# Bare assumption only for a trailing header (h : P) : P with atomic P.
+# Plain first intro h k; infers complete Pi groups and outer arrows.
+# Bare assumption matches the last inferred atomic domain or a trailing
+# header (h : P) : P with atomic P.
 # Only terminal tauto searches and generates fresh names. The ordinary term
 # parser and kernel must still accept all binders, types and proof terms.
 registers p end out depth ch split start key mode a z b cut sp i j goal last t ctx node q heap
@@ -17,6 +19,7 @@ if end > 18612226 goto halt
 if out < 800000 goto halt
 if out >= [14503] goto halt
 if [14503] > 1586434 goto halt
+q = 0
 sp = 2100000
 depth = 0
 split = 0
@@ -112,6 +115,9 @@ p = p + 1
 if p == end goto halt
 if [p] == 32 goto spaces
 a = p
+if mode != 2 goto ordinary
+if [p] != 40 goto plain
+ordinary:
 cut = 0
 depth = 0
 argument:
@@ -261,7 +267,10 @@ if p != start + 5 goto halt
 goto tauto
 assumption:
 if key == 31343868527 goto tauto_word
-if sp != 2100000 goto halt
+if sp == 2100000 goto bare
+if sp != 2100002 goto halt
+if q == 0 goto halt
+bare:
 if p != start + 10 goto halt
 if [start] != 97 goto halt
 if [start + 1] != 115 goto halt
@@ -281,6 +290,12 @@ goto trailing
 # Match the exact suffix (name : atom) : atom before :=, rejecting
 # shadowing of the atom by name. No intervening tactic binders allowed.
 header:
+if sp == 2100000 goto old_header
+a = ctx
+z = heap
+mode = 5
+goto terminal
+old_header:
 i = split
 trim:
 if i <= [14500] goto halt
@@ -335,6 +350,229 @@ i = i + 1
 j = j + 1
 if i < z goto shadow
 goto halt
+# First command only: reuse the tauto token arena before pushing any
+# continuation. Lex header and names separately with a zero sentinel.
+plain:
+if sp != 2100000 goto halt
+mode = 7
+t = 2100000
+p = [14500]
+goto lex_next
+plain_names:
+if t < 2100012 goto halt
+if [2100000] != 513774154724077 goto halt
+if [2100003] < 65 goto halt
+node = t
+t = t + 3
+ctx = t
+split = a
+semicolon:
+if split >= end goto halt
+if [split] == 59 goto names_ready
+split = split + 1
+goto semicolon
+names_ready:
+p = a
+mode = 8
+goto lex_next
+telescope:
+heap = t
+if ctx >= heap goto halt
+p = split + 1
+goal = 2100006
+last = node
+depth = 0
+result_colon:
+if goal >= last goto halt
+if [goal] == 40 goto deeper
+if [goal] == 41 goto shallower
+if depth != 0 goto skip_header
+if [goal] == 58 goto result_start
+goto halt
+deeper:
+depth = depth + 1
+goto skip_header
+shallower:
+if depth == 0 goto halt
+depth = depth - 1
+skip_header:
+goal = goal + 3
+goto result_colon
+result_start:
+goal = goal + 3
+if out + 6 > [14503] goto halt
+[out] = 32
+[out + 1] = 40
+[out + 2] = 102
+[out + 3] = 117
+[out + 4] = 110
+[out + 5] = 32
+out = out + 6
+peel:
+if goal >= last goto halt
+if [goal] != 40 goto peeled
+i = goal
+depth = 0
+outer:
+if i >= last goto halt
+if [i] != 40 goto outer_close
+depth = depth + 1
+outer_close:
+if [i] != 41 goto outer_step
+depth = depth - 1
+outer_step:
+i = i + 3
+if depth != 0 goto outer
+if i != last goto peeled
+goal = goal + 3
+last = last - 3
+goto peel
+peeled:
+if ctx == heap goto inferred
+if [goal] != 3534730327660 goto anonymous
+goal = goal + 3
+pi_group:
+cut = ctx
+if goal >= last goto halt
+if [goal] != 40 goto halt
+goal = goal + 3
+pi_name:
+if ctx >= heap goto halt
+if goal >= last goto halt
+key = [ctx]
+if key < 65 goto halt
+if key == 95 goto halt
+if key != [goal] goto halt
+# No shadowing, including preceding header or telescope identifiers.
+i = 2100006
+pi_fresh:
+if i == goal goto pi_next
+if [i] == key goto halt
+i = i + 3
+goto pi_fresh
+pi_next:
+ctx = ctx + 3
+goal = goal + 3
+if goal >= last goto halt
+if [goal] != 58 goto pi_name
+b = goal + 3
+mode = 8
+goto domain
+anonymous:
+cut = ctx
+key = [ctx]
+if key < 65 goto halt
+if key == 95 goto halt
+# Stronger than free-variable checking: exclude every occurrence in
+# the entire signature, including future Pi names and their domains.
+i = 2100006
+fresh:
+if i == node goto prior
+if [i] == key goto halt
+i = i + 3
+goto fresh
+prior:
+i = node + 3
+prior_loop:
+if i == ctx goto arrow_domain
+if [i] == key goto halt
+i = i + 3
+goto prior_loop
+arrow_domain:
+ctx = ctx + 3
+b = goal
+mode = 7
+domain:
+z = b
+depth = 0
+domain_scan:
+if z >= last goto halt
+key = [z]
+if key == 40 goto domain_open
+if key == 41 goto domain_close
+if depth != 0 goto domain_step
+if key == 3534730327660 goto halt
+if key == 44 goto halt
+if key == 58 goto halt
+if mode == 8 goto domain_step
+if key == 14 goto halt
+if key == 15 goto emit_name
+goto domain_step
+domain_open:
+depth = depth + 1
+goto domain_step
+domain_close:
+if depth == 0 goto end_pi
+depth = depth - 1
+domain_step:
+z = z + 3
+goto domain_scan
+end_pi:
+if mode != 8 goto halt
+# Group expansion must not rebind a name used by its own domain.
+i = cut
+check_group:
+j = b
+check_domain:
+if j >= z goto next_group_name
+if [i] == [j] goto halt
+j = j + 3
+goto check_domain
+next_group_name:
+i = i + 3
+if i < ctx goto check_group
+emit_name:
+if z <= b goto halt
+if out >= [14503] goto halt
+[out] = 40
+out = out + 1
+i = [cut + 1]
+j = [ctx - 1]
+copy_names:
+if out >= [14503] goto halt
+[out] = [i]
+out = out + 1
+i = i + 1
+if i < j goto copy_names
+if out + 3 > [14503] goto halt
+[out] = 32
+[out + 1] = 58
+[out + 2] = 32
+out = out + 3
+i = [b + 1]
+j = [z - 1]
+copy_domain:
+if out >= [14503] goto halt
+[out] = [i]
+out = out + 1
+i = i + 1
+if i < j goto copy_domain
+if out + 2 > [14503] goto halt
+[out] = 41
+[out + 1] = 32
+out = out + 2
+goal = z + 3
+if mode == 7 goto peel
+if goal >= last goto halt
+if [goal] == 40 goto pi_group
+if [goal] != 44 goto halt
+goal = goal + 3
+goto peel
+inferred:
+# Only the final introduced local at an identical atomic result.
+q = 0
+if last != goal + 3 goto inferred_done
+if z != b + 3 goto inferred_done
+if [b] < 65 goto inferred_done
+if [b] != [goal] goto inferred_done
+q = 1
+inferred_done:
+heap = [ctx - 1]
+ctx = [ctx - 2]
+[sp] = 0
+sp = sp + 2
+if out + 3 > [14503] goto halt
+goto arrow
 # Terminal tauto only. Token triples (key, begin, end) below 2101000.
 # Identifier keys are injective up to eight bytes. Longer theorem names
 # need no key. Reserve ZZ for the fresh branch variables.
@@ -345,6 +583,7 @@ if [p] != 32 goto halt
 p = p + 1
 goto tauto
 lex_header:
+mode = 0
 p = [14500]
 t = 2100000
 lex_next:
@@ -358,6 +597,11 @@ key = ch
 if ch == 40 goto token
 if ch == 41 goto token
 if ch == 58 goto token
+if mode == 7 goto punctuation
+if mode != 8 goto logic
+punctuation:
+if ch == 44 goto token
+logic:
 if ch == 126 goto unary
 if ch == 47 goto both
 if ch == 92 goto either
@@ -433,6 +677,8 @@ goto lex_next
 
 tokens_done:
 [t] = 0
+if mode == 7 goto plain_names
+if mode == 8 goto telescope
 if t < 2100012 goto halt
 if [2100000] != 513774154724077 goto halt
 if [2100003] < 65 goto halt
