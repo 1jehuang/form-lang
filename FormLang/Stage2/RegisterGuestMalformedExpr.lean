@@ -101,4 +101,73 @@ theorem expr_prefix_or_halt (sym : Symbols d ns vs s.mem)
   · exact .inl found
   · exact .inr ⟨_,(entry_run _).trans halt,split,total⟩
 
+namespace ExprExec.Malformed
+
+theorem nonlf {m : Nat → Nat} {p : Nat} {tok : NamedControl.Marked}
+    (sym : Symbols d ns vs m) (cell : Cell d m p tok) (ne : tok.1 ≠ .eol) : m p ≠ 10 := by
+  rw [cell.code]
+  have ok := cell.ok
+  cases eq : tok.1 with
+  | name x => rw [eq] at ok; have := (sym.bounds x ok).1; rw [tag]; omega
+  | lit => rw [tag]; decide
+  | sym c => rw [eq,known] at ok; rw [tag]; omega
+  | eol => exact False.elim (ne eq)
+
+/-- With non-LF lookahead, even a computed assignment takes the copy
+path. The two extra rows, if written, cannot reach the tape or sizes. -/
+private theorem extra_result (mode : s.regs R.mode = 0) (extra : s.mem (s.regs R.p) ≠ 10)
+    (lo : 1500000 ≤ s.regs R.p) (cap : s.regs R.pc < 75672) :
+    ∃ t, Run B.result s B.halt t ∧ t.mem 524285 = s.mem 524285 ∧ t.mem 524287 = s.mem 524287 := by
+  have edge : Run B.result s B.copy s := dispatch mode (by decide)
+  by_cases full : 27 ≤ s.regs R.tmp
+  · exact ⟨_,edge.trans (Run.yes (l := .halt) (decide_eq_true full) Run.refl),rfl,rfl⟩
+  obtain ⟨t,run,out,_⟩ := ExprExec.copy (s := s) rfl rfl rfl (Nat.lt_of_not_ge full)
+  have pc : t.regs R.pc = s.regs R.pc + 8 := out.pc
+  have same (i : Nat) (high : 75680 ≤ i) : t.mem i = s.mem i :=
+    out.same i (.inr (by omega)) (.inr (by omega))
+  have miss : t.mem (t.regs R.p) ≠ 10 := by rw [out.p,same _ (by omega)]; exact extra
+  have halt : Run B.next_line t B.halt t := Run.yes (l := .halt) (decide_eq_true miss) Run.refl
+  exact ⟨_,(edge.trans run).trans halt,same _ (by decide),same _ (by decide)⟩
+
+private theorem extra_assign (env : Env d ns vs s) (mode : s.regs R.mode = 0)
+    (e : Expr ns.length true) (tape : Tape d s.mem (s.regs R.p) xs)
+    (spell : erase xs = expression ns e) (extra : s.mem (s.regs R.p + 3*xs.length) ≠ 10)
+    (stop : s.mem (s.regs R.p + 3*xs.length) ≠ 43 ∧ s.mem (s.regs R.p + 3*xs.length) ≠ 45) :
+    ∃ t, Run B.expression s B.halt t ∧ t.mem 524285 = s.mem 524285 ∧ t.mem 524287 = s.mem 524287 := by
+  let base := s.regs R.tmp
+  by_cases good : s.regs R.pc + 4*exprLast e < 75536 ∧ (e.expand base base 0).ok = true
+  · have sel : Select (entryState s) xs.length base base false := .internal (.inr (.inr extra))
+    obtain ⟨t,path,out⟩ := at_entry e env tape spell good.1 rfl sel good.2
+    rw [internalEnd] at path
+    have bound := expr_end_bound good.1 good.2
+    obtain ⟨run,delta⟩ := to_result out path env.lo env.pc bound stop
+    have cap : (minus t).regs R.pc < 75672 := by rw [delta.pc]; exact bound
+    have lo : 1500000 ≤ (minus t).regs R.p := by
+      rw [delta.p]; exact Nat.le_trans env.lo (Nat.le_add_right _ _)
+    obtain ⟨_,halt,split,total⟩ := extra_result (delta.mode.trans mode)
+      (by rw [delta.look env.lo cap]; exact extra) lo cap
+    exact ⟨_,run.trans halt,split.trans (kept delta (.inl cap) _ (by decide)),
+      total.trans (kept delta (.inl cap) _ (by decide))⟩
+  · obtain ⟨_,halt,out⟩ := expr_refuse e base base env.sym tape spell env.lo env.pc rfl good
+    exact ⟨_,halt,out.split,out.total⟩
+
+end ExprExec.Malformed
+
+/-- Mode zero requires an exact spelling. The no-EOL premise ensures a
+proper prefix cannot redirect the final write as a complete assignment. -/
+theorem expr_assign_malformed (sym : Symbols d ns vs s.mem)
+    (tape : Tape d s.mem (s.regs R.p) (ts ++ [lf])) (lo : 1500000 ≤ s.regs R.p)
+    (pc : 10000 ≤ s.regs R.pc) (clean : ∀ tok ∈ ts, tok.1 ≠ .eol) (mode : s.regs R.mode = 0)
+    (bad : ¬∃ e : Expr ns.length true, erase ts = expression ns e) :
+    ∃ t, Run B.expression s B.halt t ∧ t.mem 524285 = s.mem 524285 ∧ t.mem 524287 = s.mem 524287 := by
+  obtain ⟨xs,ys,e,rfl,spell,stop⟩ | halt := expr_prefix_or_halt sym tape lo pc
+  · cases ys with
+    | nil => exact False.elim (bad ⟨e,by rw [List.append_nil]; exact spell⟩)
+    | cons tok rest =>
+      rw [List.append_assoc] at tape
+      obtain ⟨input,tail⟩ := Tape.append_iff.mp tape
+      have ne := clean tok (List.mem_append_right _ (.head _))
+      exact Malformed.extra_assign ⟨sym,lo,pc⟩ mode e input spell (Malformed.nonlf sym tail.1 ne) stop
+  · exact halt
+
 end FormLang.Stage2.RegisterGuest
