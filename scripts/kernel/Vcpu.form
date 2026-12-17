@@ -1,0 +1,153 @@
+system
+# Single fresh BSP. Linux x86 kvm_cpuid2: header + 256 entries of 40 bytes.
+space vrSupported 10248
+space vrGuest 168
+space vrSpecial 312
+space vrGeneral 144
+const vrGetSupported 0xc008ae05
+const vrSetCpuid 0x4008ae90
+const vrGetSpecial 0x8138ae83
+const vrSetSpecial 0x4138ae84
+const vrSetGeneral 0x4090ae82
+
+# Construct only scalar leaves 0, 1, 80000000 and 80000001. No nested
+# virtualization, hypervisor leaves, extended state or AVX-family features.
+proc vrFeatures kvm vcpu
+local src dst n seen fn flags bit x rc
+src = addr vrSupported
+dst = addr vrGuest
+store64 src 256
+rc = call runSys kvm vrGetSupported src 0 16
+if rc != 0 goto fail
+n = load64 src
+if n > 256 goto fail
+store64 dst 4
+seen = 0
+src = src + 8
+next:
+if n == 0 goto finish
+fn = load32 src
+flags = load32 src 8
+if flags > 7 goto fail
+x = flags & 6
+if x == 4 goto fail
+if x == 0 goto dispatch
+if fn != 2 goto fail
+dispatch:
+if fn == 0 goto basic
+if fn == 1 goto features
+if fn == 0x80000000 goto extended
+if fn == 0x80000001 goto longMode
+goto advance
+basic:
+bit = 1
+x = load32 src 12
+if x < 1 goto fail
+store32 dst 1 20
+x = load64 src 16
+store64 dst x 24
+x = load32 src 24
+store32 dst x 32
+goto record
+features:
+bit = 2
+store32 dst 1 48
+x = load32 src 12
+store32 dst x 60
+x = load32 src 16
+x = x & 0xff00
+store32 dst x 64
+x = load32 src 20
+x = x & 0x40000000
+if x == 0 goto fail
+store32 dst x 68
+# Require FXSR, SSE and SSE2. Retain baseline integer, paging and APIC bits.
+x = load32 src 24
+rc = x & 0x07000000
+if rc != 0x07000000 goto fail
+x = x & 0x078bfbff
+store32 dst x 72
+goto record
+extended:
+bit = 4
+x = load32 src 12
+if x < 0x80000001 goto fail
+store32 dst 0x80000000 88
+store32 dst 0x80000001 100
+goto record
+longMode:
+bit = 8
+x = load32 src 24
+x = x & 0x20100800
+if x != 0x20100800 goto fail
+store32 dst 0x80000001 128
+store32 dst x 152
+record:
+if flags != 0 goto fail
+x = load32 src 4
+if x != 0 goto fail
+x = seen & bit
+if x != 0 goto fail
+seen = seen | bit
+advance:
+src = src + 40
+n = n - 1
+goto next
+finish:
+if seen != 15 goto fail
+rc = call runSys vcpu vrSetCpuid dst 0 16
+if rc != 0 goto fail
+return 1
+fail:
+return 0
+end
+
+proc vrFlat p selector kind
+store64 p 0
+store32 p 0xffffffff 8
+store16 p selector 12
+store8 p kind 14
+store8 p 1 15
+# DPL=0, DB=S=G=1, L=AVL=unusable=padding=0.
+store64 p 0x0100010100 16
+return 0
+end
+
+proc vmRegisters kvm vcpu
+local s p endp r rc
+rc = call vrFeatures kvm vcpu
+if rc != 1 goto fail
+s = addr vrSpecial
+rc = call runSys vcpu vrGetSpecial s 0 16
+if rc != 0 goto fail
+call vrFlat s 8 11
+p = s + 24
+endp = s + 144
+data:
+call vrFlat p 16 3
+p = p + 24
+if p < endp goto data
+# Preserve reset system descriptors and BSP APIC base. PE|ET, no paging.
+store64 s 0x11 224
+store64 s 0 232
+store64 s 0 240
+store64 s 0 248
+store64 s 0 256
+store64 s 0 264
+store64 s 0 280
+store64 s 0 288
+store64 s 0 296
+store64 s 0 304
+rc = call runSys vcpu vrSetSpecial s 0 16
+if rc != 0 goto fail
+r = addr vrGeneral
+store64 r 0x2badb002
+store64 r 0x9000 8
+store64 r 0x10000c 128
+store64 r 2 136
+rc = call runSys vcpu vrSetGeneral r 0 16
+if rc != 0 goto fail
+return 1
+fail:
+return 0
+end
