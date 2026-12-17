@@ -461,6 +461,42 @@ class FormKernel(unittest.TestCase):
                 args = ('legacy',) if name == 'ReturnProbe' else ()
                 self.guest('--file', '/probe', path, '--', '/probe', *args, output=native.stdout)
 
+    def test_supervisor(self):
+        path = self.artifacts/'form-kernel.elf'
+        data = bytearray(path.read_bytes())
+        def seal(image):
+            return subprocess.run([self.artifacts/'seal'], input=image, capture_output=True, timeout=10)
+        result = seal(data)
+        self.assertEqual(result.returncode, 0, result)
+        ro, rw, end = map(int, result.stdout.split())
+        self.assertTrue(0x100000 < ro < rw < end <= 0x400000)
+        self.assertEqual((ro | rw) % 4096, 0)
+        # Keep the program and proof checks independent: these are copies
+        # of the final ELF only and are never booted.
+        for name, slot, field, word in [('text+w', 1, 24, 7), ('ro+x', 2, 24, 5),
+                                        ('data+x', 3, 24, 7), ('alias', 3, 12, ro),
+                                        ('overlap', 1, 20, rw), ('bss', 3, 20, 0x400000)]:
+            with self.subTest(name=name):
+                bad = data.copy()
+                struct.pack_into('<I', bad, 52 + 32*slot + field, word)
+                result = seal(bad)
+                self.assertEqual((result.returncode, result.stdout), (1, b''))
+
+    def test_interpreters(self):
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            outer, inner = Path(tmp)/'outer', Path(tmp)/'inner'
+            # Preserve one shebang argument including embedded whitespace.
+            outer.write_bytes(b'#! ./mid  abc X\n')
+            inner.write_bytes(b'#! /usr/bin/echo\t one two\t \n')
+            self.guest('--file', '/start', outer, '--file', '/mid', inner,
+                       '--elf', '/usr/bin/echo', '/usr/bin/echo', '--', '/start', 'foo',
+                       output=b'one two ./mid abc X /start foo\n')
+            # execve, not just the initial loader. The interpreter is dynamic.
+            outer.write_bytes(b'#!/bin/sh\nprintf "ok:%s/%s/%s\\n" "$0" "$1" "$VAR"\n')
+            self.guest('--env', 'VAR=world', '--file', '/start', outer, '--elf', '/bin/sh',
+                       '/bin/sh', '--', '/bin/sh', '-c', 'exec /start hello',
+                       output=b'ok:/start/hello/world\n')
+
     def test_dynamic(self):
         self.guest('--', '/usr/bin/echo', 'hello world', output=b'hello world\n')
         self.guest('--', '/usr/bin/false', status=1)
@@ -492,6 +528,9 @@ class FormKernel(unittest.TestCase):
             bad = Path(tmp) / 'bad'
             for name, data, options in [
                 ('invalid', b'not ELF', []), ('wx', wx, []), ('loop', image, ['--ticks', '10']),
+                ('cycle', b'#!/probe\n', []), ('empty', b'#! \t\n', []),
+                ('nul', b'#!/probe\0bad\n', []), ('absent', b'#!/missing\n', []),
+                ('header', b'#!/' + b'x'*255 + b'\n', []),
                 ('wall', image, ['--ticks', '360000', '--wall-ms', '120']),
                 ('zero', image, ['--wall-ms', '0']),
                 ('huge', image, ['--wall-ms', '3600001']),

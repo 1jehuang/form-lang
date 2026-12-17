@@ -28,11 +28,12 @@ build_abi() (
   objects=()
   for name in Entry Supervisor Linux Archive Exec Stack Pages Memory Names Stat Fd Platform \
               Local Wall AddressSpace Arguments Signals Event Poll Pipe Replace Futex Wait \
-              Task Clone Locks Robust Delivery Pending Links RecordLocks Identity Timer Storage Loop Flow SockOpts Move; do
+              Task Clone Locks Robust Delivery Pending Links RecordLocks Identity Timer Storage Loop Flow SockOpts Move Script Rights; do
     assemble "$name"
     objects+=("$name.o")
   done
   ld -m elf_x86_64 -Ttext 0x100000 -e _start -z max-page-size=4096 -z noexecstack \
+     --defsym='__fk_ro=ADDR(.rodata)' --defsym='__fk_rw=ADDR(.data)' \
      -o kernel "${objects[@]}"
   # The Multiboot header must be at the beginning of .text, inside the
   # first 8 KiB. Keep kernel storage out of the entire user range.
@@ -43,6 +44,17 @@ build_abi() (
   objcopy -O elf32-i386 kernel form-kernel.elf
   [[ $(od -An -tx4 -N12 -j4096 form-kernel.elf | xargs) == '1badb002 00000003 e4524ffb' ]] || {
     echo 'Form Kernel: missing Multiboot header' >&2; exit 1;
+  }
+  # Check file-backed segment boundaries independently of the symbols used
+  # by Entry and Rights. Reject mismatched, writable-code or truncated images
+  # before publishing the guest or the launcher.
+  assemble Seal
+  ld -z noexecstack -o seal Seal.o
+  ro=$(nm -n kernel | awk '$3 == "__fk_ro" {print $1}')
+  rw=$(nm -n kernel | awk '$3 == "__fk_rw" {print $1}')
+  [[ $ro =~ ^[0-9A-Fa-f]+$ && $rw =~ ^[0-9A-Fa-f]+$ ]]
+  ranges=$(./seal <form-kernel.elf) && [[ $ranges == "$((16#$ro)) $((16#$rw)) $((16#$end))" ]] || {
+    echo 'Form Kernel: invalid supervisor load permissions or linker ranges' >&2; exit 1;
   }
   assemble Pack
   assemble Run
@@ -56,7 +68,7 @@ build_abi() (
     ld -z noexecstack -o "$name" "$name.o"
   done
   # Publish only complete, linked files; use the launcher from this build.
-  for name in pack Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe Bench form-kernel.elf form-kernel; do
+  for name in seal pack Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe Bench form-kernel.elf form-kernel; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )
