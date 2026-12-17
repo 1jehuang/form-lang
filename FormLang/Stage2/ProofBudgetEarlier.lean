@@ -42,24 +42,17 @@ structure Earlier (seed : Bytes) (w : Window) (fuel : Nat) (h : RAM)
       Dispatch e.command m (LinuxExec.view b.window b.final).mem e ∧
       r.count = b.count ∧ r.count ≤ fuel ∧ Clean seed e.command r
 
-theorem Visit.earlier (v : Visit h (ports seed fuel) regs0 a es)
-    (ok : LinuxSeed.verify seed = true) (part : List.IsPrefix pre es)
-    (prior : ∀ i < (guestEvents pre).length, ∃ cmd g,
-      (reachedSlots seed fuel h)[i]? = some (cmd,g) ∧ clear seed fuel cmd g = true)
-    (run : Thread seed w fuel [] pc x dst y pre) : Earlier seed w fuel h pc x dst y pre := by
+theorem Earlier.of_rank (ok : LinuxSeed.verify seed = true)
+    (run : Thread seed w fuel [] pc x dst y pre)
+    (aligned : ∀ {i : Nat} {e}, (guestEvents pre)[i]? = some e → ∃ m b,
+      (reachedSlots seed fuel h)[i]? = some (e.command,m) ∧ invoke seed fuel e.command m = some b ∧
+      Dispatch e.command m (LinuxExec.view b.window b.final).mem e) : Earlier seed w fuel h pc x dst y pre := by
   refine ⟨run,?_⟩
   intro i lt
   have found := List.getElem?_eq_getElem (l := guestEvents pre) lt
   obtain ⟨before,after,pos,rank,guest⟩ := guestEvents_get_iff.mp found
-  obtain ⟨tail,rfl⟩ := part
-  have same : guestEvents (pre ++ tail) = guestEvents pre ++ guestEvents tail := List.filter_append ..
-  obtain ⟨_,m,atSlot,dispatch⟩ := v.guest_order.2
-    (show (guestEvents (pre ++ tail))[i]? = _ by rw [same,List.getElem?_append_left lt]; exact found)
-  obtain ⟨_,_,hit,passed⟩ := prior i lt
-  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (hit.symm.trans atSlot))
-  obtain ⟨b,eval,_⟩ := ProofDriver.Budget.clear_iff.mp passed
+  obtain ⟨m,b,atSlot,eval,dispatch⟩ := aligned found
   have request := dispatch.input
-  rw [ProofDriver.Budget.ports,eval] at dispatch
   rw [pos] at run
   obtain ⟨_,_,_,_,_,_,head,act,body,last⟩ := run.at_event
   cases body with
@@ -69,6 +62,24 @@ theorem Visit.earlier (v : Visit h (ports seed fuel) regs0 a es)
     have count := invoke_count ok guest call.nested call.fresh request eval
     exact ⟨_,_,_,_,_,_,_,_,_,_,_,_,pos,rank,guest,head,act,call,call.memory,last,atSlot,eval,
       dispatch,count,bound,monitor⟩
+
+theorem Visit.earlier (v : Visit h (ports seed fuel) regs0 a es)
+    (ok : LinuxSeed.verify seed = true) (part : List.IsPrefix pre es)
+    (prior : ∀ i < (guestEvents pre).length, ∃ cmd g,
+      (reachedSlots seed fuel h)[i]? = some (cmd,g) ∧ clear seed fuel cmd g = true)
+    (run : Thread seed w fuel [] pc x dst y pre) : Earlier seed w fuel h pc x dst y pre := by
+  apply Earlier.of_rank ok run
+  intro i _ found
+  obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp found
+  obtain ⟨tail,rfl⟩ := part
+  have same : guestEvents (pre ++ tail) = guestEvents pre ++ guestEvents tail := List.filter_append ..
+  obtain ⟨_,m,atSlot,dispatch⟩ := v.guest_order.2
+    (show (guestEvents (pre ++ tail))[i]? = _ by rw [same,List.getElem?_append_left lt]; exact found)
+  obtain ⟨_,_,hit,passed⟩ := prior i lt
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (hit.symm.trans atSlot))
+  obtain ⟨b,eval,_⟩ := ProofDriver.Budget.clear_iff.mp passed
+  rw [ProofDriver.Budget.ports,eval] at dispatch
+  exact ⟨_,_,atSlot,eval,dispatch⟩
 
 /-- Lower on actual homes and launch from the real proof slot entry.
 Width of logical outputs permits lowering the source trace, but no
