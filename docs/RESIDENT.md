@@ -895,6 +895,37 @@ forever. From publication, a successful CALL takes at least [1,421 steps](../For
 These are fixed 64-bit projection results, not hardware times or a proof
 of continuous execution across arbitrary batches.
 
+### Selecting from a refilled batch
+
+[Repeat.atIndex](../FormLang/Architecture/ServiceResidentRepeat.lean) starts
+at the reply publication that drained a scheduled round. On the same clock,
+[the next admission decision](../FormLang/Architecture/ServiceResidentRepeatService.lean)
+is reachable exactly when the stream completes NEXT, supplies an allowed
+nonzero mask and its frames, and the next sequence number fits. This is a
+decision, **not** a promise to run the guest: malformed, canceled and
+unfunded requests can all end here. The low mask byte can still wait
+forever, or stop making progress for lack of a wake.
+
+From the returned CALL state, selection takes `40 + 16 × probes` steps with
+1–16 probes. The two argument loads and CALL are already paid for. With
+sequence space, [selection and admission](../FormLang/Architecture/ServiceResidentRepeatSpan.lean)
+take 73–406 steps in total. At the maximum count the compare refuses
+before admission. The extra 20,536 steps after selection include the
+compare, failure edge, return and 20,523-step mapped wipe through failure
+OUT. [Each defined prefix](../FormLang/Architecture/ServiceResidentRepeatCuts.lean)
+protects the other accounts and can be replayed using only consumed input.
+After CALL, the remaining projected steps need no further device inputs.
+During cleanup the snapshot is the input to the wipe, not its current RAM.
+
+The separate [batch replay](../FormLang/Architecture/ServiceResidentRepeatReplay.lean)
+settles [exactly](../FormLang/Architecture/ServiceResidentRepeatVolume.lean)
+`min(submitted, 2^64 − 1 − count)` entries in cyclic order. It charges no
+service for an unrepresentable entry. This uses the controller's modeled
+publication and completion between slots. It does not put all those slots,
+subsequent guest runs or replies on the joined clock. The proof is about
+the fixed 64-bit projection, not C reachability, hardware timing or
+physical cache isolation.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final

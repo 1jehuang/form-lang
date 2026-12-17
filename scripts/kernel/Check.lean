@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentRepeatClock
 import FormLang.Architecture.ServiceResidentRefillClock
 import FormLang.Architecture.ServiceResidentNotifyClock
 import FormLang.Architecture.ServiceResidentAdvanceClock
@@ -23,6 +24,7 @@ import FormLang.Architecture.ServiceResidentEnrollRun
 import FormLang.Architecture.ServiceResidentFabricPrefix
 import FormLang.Architecture.ServiceResidentMaskRun
 import FormLang.Architecture.ServiceResidentSubmitMixed
+import FormLang.Architecture.ServiceResidentSubmitNative
 import FormLang.Architecture.ServiceResidentGateRun
 import FormLang.Architecture.ServiceResidentPacketChain
 import FormLang.Architecture.ServiceResidentIssueRun
@@ -1242,6 +1244,72 @@ private def checkRenew (v : FormLang.Backend.X64.XSt) (ready data : Status) (t :
 
 #print axioms checkRenew
 
+private def checkJoined (call v : Enroll.S)
+    (drive : Nat → Repeat.Phase → Option Repeat.Phase) : IO Unit := do
+  let same := fun (c : Repeat.Channels) => c.reads == v.reads && c.rx == v.rx && c.sent == v.sent
+  let some (.scan c (.native 0 x)) := drive 1 (Repeat.latch (.read (.active call)))
+    | throw (IO.userError "joined CALL")
+  require "joined entry" (same c && x.r 4 == v.sp && x.m.mem v.sp == 0x11e550)
+  let bad := {call with base := ServiceResidentPacked.store call.base call.pc 0xff}
+  require "joined CALL fetch" (drive 1 (Repeat.latch (.read (.active bad)))).isNone
+  let charge := Packet.charge ⟨15,[0x73]⟩
+  let some (.issue io t) := drive (280 + charge + 2) (Repeat.enter v)
+    | throw (IO.userError "joined issue")
+  require "joined short packet" (charge == 15 && same io && t.pc == 0x11e80a &&
+    t.cpu.r 5 == 15 && t.cpu.r 6 == 0 && t.cpu.r 8 == 0 &&
+    (drive 1 (.issue io t)).isNone)
+  -- Synthetic exhaustion: change only the serial before the scan.
+  let full := {v with base := v.base.setM 0x11b400 (2^64-1)}
+  let some (.failed (.fault i r out g)) := drive 282 (Repeat.enter full)
+    | throw (IO.userError "joined fault")
+  require "joined no guest" (same ⟨i,r,out⟩ && g.pc == 0x11e77c && g.cpu.r 5 == 15 &&
+    g.cpu.m.mem 0x11b400 == 2^64-1 &&
+    [0x11b8f0,0x11b8f8].all fun a => g.cpu.m.mem a == v.base.m.mem a)
+  let broken := {g with cpu := ServiceResidentPacked.store g.cpu g.pc 0xff}
+  require "joined fault target fetch" (drive 1 (.failed (.fault i r out broken))).isNone
+  let some (.failed (.post (.scrub s w))) := drive 11 (.failed (.fault i r out g))
+    | throw (IO.userError "joined RET")
+  require "joined failure return" (s.pc == 0x1003da && w.pc == s.pc && s.ax == 0 &&
+    s.sp == 0x11b020 && same ⟨s.reads,s.rx,s.sent⟩)
+
+#print axioms checkJoined
+
+-- Fixed projection from the actual refill CALL, not a new scheduler installation.
+private def checkRepeat (y v : Enroll.S) : IO Unit := do
+  let x := Submit.translated (Enroll.machine y) (Enroll.machine v)
+  let flag := 0x600400 + 32*15
+  let probes := 15
+  let ticks := 40 + 16*probes
+  require "repeat input" (x.m.mem 0x6001e0 == 64 && x.m.mem flag == 1 && x.m.mem 0x600400 == 1)
+  let some (.gate pre) := Advance.run (ticks-1) (.native 0 x)
+    | throw (IO.userError "repeat before clear")
+  require "repeat pending" (pre.pc == 0x11e5a1 && pre.cpu.m.mem flag == 1)
+  let some (.gate guardState) := Advance.run 1 (.gate pre)
+    | throw (IO.userError "repeat clear")
+  let u := guardState.cpu
+  require "repeat selection" (guardState.pc == 0x11e5ad && u.r 5 == 15 && u.r 4 == y.sp &&
+    u.m.mem 0x6001e0 == 124 && u.m.mem flag == 0 && u.m.mem 0x600400 == 1 &&
+    (Advance.run 1 (.gate guardState)).isNone)
+  -- Native fetch uses the fixed program. Its byte check is at the CALL boundary.
+  let unlinked := ServiceResidentPacked.store (Enroll.machine y) 0x11ec40 0xff
+  require "repeat link mutation" (Advance.run 3 (.caller ⟨y.pc,unlinked⟩)).isNone
+  let badClear := ServiceResidentPacked.store x 0x11e5a1 0xff
+  require "repeat clear mutation" (Advance.run ticks (.native 0 badClear)).isNone
+  for exhausted in [false,true] do
+    let start := if exhausted then u.setM 0x11b400 (2^64-1) else u
+    let some t := Packet.run 2 (Packet.entry start) | throw (IO.userError "repeat sequence")
+    require "repeat branch" (t.pc == (if exhausted then 0x11e77c else 0x11e5bb) &&
+      t.cpu.m.mem 0x11b400 == start.m.mem 0x11b400 && t.cpu.r 4 == y.sp)
+    for pc in [0x11e5ad,0x11e5b5] do
+      let bad := ServiceResidentPacked.store start pc 0xff
+      require s!"repeat guard mutation {pc}" (Packet.run 2 (Packet.entry bad)).isNone
+    for a in [0x11b400,0x11b408,0x117018,0x11af88,0x11af90,0x11b018] ++
+        (List.range 32).map (fun i => 0x11b800+8*i) ++
+        (List.range 542).map (fun i => 0x11c100+8*i) do
+      require s!"repeat RAM {a}" (u.m.mem a == x.m.mem a && t.cpu.m.mem a == start.m.mem a)
+
+#print axioms checkRepeat
+
 -- Synthetic linked frame only. Row 15 still has the dirty fixture sentinel.
 open ServicePilotWirePoll (Status) in
 private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (prior : List UInt8) : IO Unit := do
@@ -1264,7 +1332,8 @@ private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (pr
     byte s 0x11c102 == 0 && s.base.m.mem 0x600400 == 1
   let pending := fun (s : Enroll.S) => byte s last == 0 && s.base.m.mem flag == 0
   for delay in [0,1] do
-    let run := drive (fun i => if delay == 1 && i == t.reads then 0x20 else ready i)
+    let st : Status := fun i => if delay == 1 && i == t.reads then 0x20 else ready i
+    let run := drive st
     let cut := fun (s : Enroll.S) (n pc : Nat) => do
       let some (.read (.active u)) := run n (.read (.active s)) | throw (IO.userError s!"refill to {pc}")
       require s!"refill cut {pc}/{delay}" (u.pc == pc && retained u && empty u &&
@@ -1278,13 +1347,16 @@ private def checkRefill (v : FormLang.Backend.X64.XSt) (ready data : Status) (pr
     require "refill payload" (pending tag && byte tag (last+3) == 0x73)
     let gp ← cut tag 1 0x11e522
     require "refill tag" (byte gp last == 1 && gp.base.m.mem flag == 0)
-    let call ← cut gp 9 0x11e54b
+    let y ← cut gp 7 0x11e541
+    let call ← cut y 2 0x11e54b
     require "refill flag" (call.sp == t.sp && call.base.m.mem flag == 1)
     let u ← cut call 1 0x11ec40
     require "refill CALL" (u.sp == 0x11af88 && u.base.m.mem u.sp == 0x11e550 &&
       u.di == 16 && u.si == 64 && u.base.r 14 == 0 && u.bp == 0x8001 &&
       byte u last == 1 && byte u (last+1) == 1 && byte u (last+2) == 0 &&
       byte u (last+3) == 0x73 && u.base.m.mem flag == 1 && (run 1 (.read (.active u))).isNone)
+    checkRepeat y u
+    checkJoined call u (Repeat.drive v false st d (fun _ => none))
   -- Error polling the high length byte of row 15, after publishing row 0.
   let fail := drive (fun i => if i == 76 then 0x23 else ready i)
   let intact := fun (s : Enroll.S) => empty s && pending s && s.reads == 77 && s.rx == 45 &&
