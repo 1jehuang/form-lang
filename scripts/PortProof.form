@@ -87,7 +87,7 @@ end
 
 # Normalize only the four separators. An extra zero byte terminates the last token.
 space eofPtr 8
-proc token
+proc boundedToken bound
 local a p c start limit
 a = addr cursor
 p = load64 a
@@ -104,11 +104,22 @@ goto skip
 scan:
 start = p
 loop:
+if bound == 0 goto tooLong
+bound = bound - 1
 p = p + 1
 c = load8 p
 if c != 0 goto loop
 store64 a p
 return start
+tooLong:
+call fail
+return 0
+end
+
+proc token
+local p
+p = call boundedToken 512
+return p
 end
 
 proc equal p q
@@ -223,6 +234,85 @@ string colonText " : "
 string commaText "), "
 string arrowText ") => "
 
+string sortOpen "Sort{"
+string succOpen "succ("
+string maxOpen "max("
+string imaxOpen "imax("
+space levelBudget 8
+
+proc consumePrefix p q
+local c d
+loop:
+c = load8 q
+if c == 0 goto done
+d = load8 p
+if c != d goto bad
+p = p + 1
+q = q + 1
+goto loop
+done:
+return p
+bad:
+call fail
+return 0
+end
+
+# One postfix instruction per node. Left-first evaluation holds at most
+# one pending operand per ancestor, so depth also bounds stack use.
+proc level p depth
+local a n c q
+if depth == 0 goto bad
+depth = depth - 1
+a = addr levelBudget
+n = load64 a
+if n == 0 goto bad
+n = n - 1
+store64 a n
+c = load8 p
+if c == 117 goto atom
+if c == 118 goto atom
+if c == 119 goto atom
+if c == 122 goto atom
+if c == 115 goto unary
+q = addr maxOpen
+if c == 109 goto binary
+q = addr imaxOpen
+if c == 105 goto binary
+if c < 48 goto bad
+if c > 57 goto bad
+if c == 48 goto atom
+n = c - 48
+c = load8 p 1
+if c < 48 goto atom
+if c > 57 goto atom
+n = n * 10
+n = n + c
+n = n - 48
+if n > 31 goto bad
+p = p + 1
+atom:
+p = p + 1
+return p
+binary:
+p = call consumePrefix p q
+p = call level p depth
+c = load8 p
+if c != 44 goto bad
+p = p + 1
+goto last
+unary:
+q = addr succOpen
+p = call consumePrefix p q
+last:
+p = call level p depth
+c = load8 p
+if c != 41 goto bad
+goto atom
+bad:
+call fail
+return 0
+end
+
 # Only flatten applications in function position, never in argument position.
 proc expr deps scope fuel head
 local p op c n s
@@ -232,6 +322,7 @@ p = call token
 op = load8 p
 c = load8 p 1
 if c != 0 goto bad
+if op == 117 goto symbolic
 if op == 115 goto sort
 if op == 98 goto bound
 if op == 99 goto external
@@ -265,6 +356,19 @@ if head != 0 goto done
 close:
 call putByte 41
 done:
+return 0
+symbolic:
+# At most seven bytes per node, with one instruction reserved for Sort.
+p = call boundedToken 1785
+s = addr levelBudget
+store64 s 255
+s = call level p 64
+c = load8 s
+if c != 0 goto bad
+s = addr sortOpen
+call put s
+call put p
+call putByte 125
 return 0
 sort:
 n = call number 32
@@ -397,7 +501,6 @@ p = addr input
 store64 a p
 s = addr eofPtr
 store64 s limit
-n = 0
 lex:
 if p == limit goto begin
 c = load8 p
@@ -407,12 +510,9 @@ if c == 13 goto separator
 if c == 32 goto separator
 if c < 33 goto bad
 if c > 126 goto bad
-n = n + 1
-if n > 512 goto bad
 goto step
 separator:
 store8 p 0
-n = 0
 step:
 p = p + 1
 goto lex
