@@ -30,17 +30,22 @@ structure Argument (b : Host) (s : Parts) : Prop where
   lo : 100000 ≤ b.target.ptr
   off : b.target.ptr + s.raw.length < 3700000 ∨ 3946784 ≤ b.target.ptr
 
-theorem Argument.same (arg : Argument b s) (a : b.jobs files cs y p bs h)
-    {t : Parts} (sent : Egress.Issued b.target b.seed (b.mem y) bs b.req t after) : t = s := by
-  have hi := (HostFile.candidate_exact.mp a.candidate).2.1.2
-  change b.mem y 5242879 ≤ 5489664 at hi
-  have bound : NativePublication.count (b.mem y) ≤ 246784 := by
-    change b.mem y 5242879 - 5242880 ≤ 246784; omega
-  have law := Egress.split a.candidate arg.path arg.split arg.lo (by have := arg.off; omega)
+theorem Argument.candidate {m : RAM} {n : Nat} (arg : Argument b s)
+    (cand : HostFile.candidate m n = some bs)
+    {t : Parts} (sent : Egress.Issued b.target b.seed m bs b.req t after) : t = s := by
+  have hi := (HostFile.candidate_exact.mp cand).2.1.2
+  change m 5242879 ≤ 5489664 at hi
+  have bound : NativePublication.count m ≤ 246784 := by
+    change m 5242879 - 5242880 ≤ 246784; omega
+  have law := Egress.split cand arg.path arg.split arg.lo (by have := arg.off; omega)
   rw [sent.ready] at law
   split at law
   · exact (Prod.mk.inj (Option.some.inj law)).1
   · cases law
+
+theorem Argument.same (arg : Argument b s) (a : b.jobs files cs y p bs h)
+    {t : Parts} (sent : Egress.Issued b.target b.seed (b.mem y) bs b.req t after) : t = s :=
+  arg.candidate a.candidate sent
 
 /-- A rejection prior to service cannot affect even the temporary name.
 The final disjunct retains the *actual* cleanup and orphan classification. -/

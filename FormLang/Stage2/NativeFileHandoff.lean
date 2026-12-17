@@ -19,7 +19,7 @@ private theorem read_bound (m : NativePhysical.Bytes) (p n : Nat) : readLE m p n
 
 def ramCells (m : NativePhysical.Bytes) (a : Nat) := readLE m (wordPA a) 8
 
-private theorem unsigned (m : NativePhysical.Bytes) : NativeFileProtocol.Unsigned (ramCells m) :=
+theorem ramCells_unsigned (m : NativePhysical.Bytes) : NativeFileProtocol.Unsigned (ramCells m) :=
   ⟨read_bound m _ 8,read_bound m _ 8,fun _ _ => read_bound m _ 8⟩
 
 private theorem transfer {m v} (ram : Corresponds m v)
@@ -60,7 +60,7 @@ theorem Commit.ram {u size file m} (h : Commit (targetMemory GP_VA u) size file)
 cannot recover a stale candidate, even if the Form cursor is current. -/
 theorem extract_cleared {m : NativePhysical.Bytes} (zero : ramCells m (NativeElf.base-1) = 0)
     (size : Nat) : NativeFileProtocol.extract (ramCells m) size = none := by
-  rw [NativeFileProtocol.extract_refines (unsigned m),ite_eq_right]
+  rw [NativeFileProtocol.extract_refines (ramCells_unsigned m),ite_eq_right]
   rintro ⟨_,lo,_⟩
   rw [zero] at lo
   exact Nat.not_lt_zero _ lo
@@ -68,7 +68,7 @@ theorem extract_cleared {m : NativePhysical.Bytes} (zero : ramCells m (NativeElf
 theorem Commit.extract {m size file} (h : Commit (ramCells m) size file) :
     NativeFileProtocol.extract (ramCells m) size = some file := by
   obtain ⟨form, elf, narrow, out⟩ := h.valid
-  rw [NativeFileProtocol.extract_refines (unsigned m), ite_eq_left ⟨form,elf⟩]
+  rw [NativeFileProtocol.extract_refines (ramCells_unsigned m), ite_eq_left ⟨form,elf⟩]
   exact (Artifact.packElf_exact _ _).mpr ⟨narrow, out.symm⟩
 
 /-- The descriptor-based adapter checks the actual length of the bytes
@@ -81,7 +81,7 @@ theorem Commit.file {m size file} (h : Commit (ramCells m) size file)
         (true,some file) else (false,prior) := by
   have len : 4 * count (ramCells m) = file.length := by
     rw [← output_length, h.valid.2.2.2]
-  rw [NativeFileProtocol.run_refines (unsigned m), h, len]
+  rw [NativeFileProtocol.run_refines (ramCells_unsigned m), h, len]
   cases transport <;> simp
 
 /-- Once the stopped RAM matches the machine state, the only remaining
