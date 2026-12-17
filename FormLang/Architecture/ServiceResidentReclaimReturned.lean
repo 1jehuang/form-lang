@@ -24,10 +24,8 @@ theorem returned {x w} (pre : Ready x) (r : AtRet x w) (text : Code x.m.mem) :
   have sp : (exec1 .ret w).r RSP = x.r RSP := live.sp
   have lo := pre.lo
   have hi := pre.hi
-  have slotText : Code (X86.xlate w.m (w.r RSP) false).2.2.2 := by
-    rw [r.slot]
-    exact text.keep fun a l h => r.frame a (by unfold Written; omega)
-  rw [r.slot] at slotText
+  have slotText : Code w.m.mem :=
+    text.keep fun a l h => r.frame a (by unfold Written; omega)
   refine ⟨slotText, ⟨?_, fun a l h wr => r.stable.hit (pre.data a l h wr)⟩, ?_, sp⟩
   · intro a l h wr
     rw [sp] at l h

@@ -24,7 +24,7 @@ private theorem serviceLow {ram w d decision response b j}
     have stack := done.post.stack.lo
     refine Eq.trans (ServicePilotRestoreRaw.off _ _ (by unfold ServicePilotKeptMasked.Masked; omega)) ?_
     exact (done.post.frame u (by unfold Written; omega)).trans
-      ((guest_low u lo inv done).trans (hand.below u (by omega)))
+      ((guest_low u lo inv).trans (hand.below u (by omega)))
 
 /-- Settlement preserves the reset body in the fixed resident projection. -/
 theorem Object.after {ram f nonce n s t fs x e y w b j} (obj : Object x.m.mem)

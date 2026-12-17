@@ -24,10 +24,8 @@ theorem guest_code (text : Code c.m.mem) (inv : Preemption.Invocation ram q c de
 /-- Below the first table, preservation follows the interrupted guest path
 rather than the above-stack frame. -/
 theorem guest_low (a : Nat) (lt : a < 0x101000)
-    (inv : Preemption.Invocation ram q c dev u z out steps)
-    (done : ServiceResidentReset.Complete q w c out y) :
+    (inv : Preemption.Invocation ram q c dev u z out steps) :
     (ServiceResidentReset.prime out).m.mem a = c.m.mem a := by
-  have _ := done -- Keep the same handoff interface as guest_code.
   obtain ⟨_,_,cl,_,_,p,_,_,ep,exit⟩ := inv.run
   rw [inv.fills.off _ (by
         intro t; cases t <;> simp only [ServicePilotDenied.TableByte, Sys.KBootPages.root] <;> omega),
