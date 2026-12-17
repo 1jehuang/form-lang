@@ -146,6 +146,36 @@ def first : forall (A : Type) (x y : A), A := fun (A : Type) (x y : A) => x
     check(count + '1' + twice, 'iter failed type checking')
     check(count + '65536', 'invalid term syntax')
     check(count + '2x', 'invalid term syntax')
+    data = """inductive Box (A : Type) : Type1 where | empty : Box A | put (item : A) (rest : Box A) : Box A
+inductive Bit : Type1 where | zero : Bit | one : Bit
+theorem putLaw (A : Type) (x z : A) (f : A -> A -> A) (P : A -> Prop) (h : P (f x z)) :
+  P (Box_fold A (Box_put A x (Box_empty A)) A z f) by term h
+theorem bitLaw (A : Type) (x z : A) (P : A -> Prop) (h : P z) : P (Bit_fold Bit_one A x z) by term h
+"""
+    check(data, imported=8)  # two families, four constructors and two folds
+    check(data.replace('Bit_one', 'Bit_zero'), 'bitLaw failed type checking')
+    check(data.replace('f x z', 'f z x'), 'putLaw failed type checking')
+    check(data.replace('rest : Box A', 'rest : Box A -> A'), 'type constructor declaration')
+    (tmp/'Rules.form').write_text(rules)
+    check(proof + data, imported=9 + 8)
+
+    rewrite = (equality + '\ntheorem sameX (A : Type) (x : A) : Eq A x x := by rfl\n'
+               'theorem via (A : Type) (x y z : A) (h : Eq A x y) (k : Eq A y z) : '
+               'Eq A x z := by rw [h, k]')
+    check(rewrite)
+    check(rewrite.replace('[h, k]', '[k, h]'), 'via failed type checking')
+    check(rewrite.replace('[h, k]', '[h, x]'), 'via failed type checking')
+    check(rewrite.replace('via (A', 'via (ZZp : Prop) (A'), 'equality proof script')
+    check(rewrite + '; exact h', 'equality proof script')
+    for relation, carrier, left, right in (('EqN', 'Count', 'a', 'b'), ('At', 'Offset', 'b', 'a')):
+        law = (count.split('\n')[0].replace('Count', carrier) + '\n'
+               f'def {relation} (a b : {carrier}) : Prop := '
+               f'forall (P : {carrier} -> Prop), P {left} -> P {right}\n'
+               f'theorem fixed : {relation} 2 2 := by rfl')
+        check(law)
+        check(law.replace('2 2', '2 3'), 'fixed failed type checking')
+        check(law.replace('rfl', 'rw [fixed]'), 'equality proof script')
+    print('PASS: constructor folds, indexed compatibility and checked equality scripts')
     print('PASS: imported indexed folds, records, grouped binders, local proofs and Count')
 
     named = 'registers x y result\nresult = x + y\n'
@@ -234,6 +264,18 @@ def first : forall (A : Type) (x y : A), A := fun (A : Type) (x y : A) => x
     check(translated)
     for bad in (lean + 'axiom fake : Prop', lean.replace('exact h', 'assumption')):
         native(bad, '--port', error='explicit Lean declarations')
+
+    script = ('theorem go (P Q : Prop) (f : P -> Q) : P -> Q := by\n'
+              '  intro x; apply f; assumption\n')
+    plain = native(script, '--port').decode()
+    typed = native(script.replace('intro x', 'intro (x : P)'), '--port').decode()
+    assert plain == typed and '=> f ( x)' in plain, plain
+    check(plain)
+    check(typed)
+    for bad in (script.replace('intro x', 'intro (x : Q)'), script.replace('apply f; ', '')):
+        native(lean + bad, '--port', error='go failed type checking')
+    native(script.replace('assumption', 'assumption; exact x'), '--port',
+           error='explicit Lean declarations')
 
     system = 'system\nproc diff x y\nlocal z\nz = x - y\nreturn z\nend\n'
     assembly = native(system, '--assembly')
