@@ -114,4 +114,62 @@ theorem guest_gap (req : Request seed w e site u) (start : Start seed d u target
       clear seed e.command (invocation d target entered n z) = false :=
   (guest_problem_iff req start staged).mp bad
 
+/-- A failed ordinary transition bounds *all* paths from this entry.
+In particular the stuck alternative cannot also consume the full fuel. -/
+private theorem stuck_bound {pc stop k : Nat} {y : State}
+    (path : Steps seed w.env target entered pc z k)
+    (stuck : fetch seed pc = none ∨ ∃ op, fetch seed pc = some op ∧ tick w.env pc z op = none)
+    (other : Steps seed w.env target entered stop y n) : n ≤ k := by
+  induction path generalizing n with
+  | refl =>
+    cases other with
+    | refl => exact Nat.le_refl _
+    | step get move _ =>
+      rcases stuck with miss | ⟨op,hit,dead⟩
+      · rw [get] at miss; contradiction
+      cases Option.some.inj (hit.symm.trans get)
+      rw [dead] at move; contradiction
+  | step f t _ ih =>
+    cases other with
+    | refl => exact Nat.zero_le _
+    | step get move rest =>
+      cases Option.some.inj (f.symm.trans get)
+      cases Option.some.inj (t.symm.trans move)
+      exact Nat.succ_le_succ (ih stuck rest)
+
+/-- Extend a missed budget one ordinary instruction at a time. The first
+alternative leaves open a later return. In the second a specific failed
+fetch or tick rules out a return at *any* instruction count. -/
+theorem guest_prefix (miss : ¬ ∃ n z, n ≤ fuel ∧ Steps seed w.env target entered returnIP z n) :
+    (∃ pc z, Steps seed w.env target entered pc z fuel ∧ pc ≠ returnIP) ∨
+    ∃ k pc z, k < fuel ∧ Steps seed w.env target entered pc z k ∧ pc ≠ returnIP ∧
+      (fetch seed pc = none ∨ ∃ op, fetch seed pc = some op ∧ tick w.env pc z op = none) ∧
+      ¬ ∃ n y, Steps seed w.env target entered returnIP y n := by
+  induction fuel with
+  | zero =>
+    refine .inl ⟨target,entered,.refl,?_⟩
+    rintro rfl
+    exact miss ⟨0,entered,Nat.zero_le _,.refl⟩
+  | succ fuel ih =>
+    have prev : ¬ ∃ n y, n ≤ fuel ∧ Steps seed w.env target entered returnIP y n := by
+      rintro ⟨n,y,le,run⟩
+      exact miss ⟨n,y,Nat.le.step le,run⟩
+    rcases ih prev with ⟨pc,z,path,ne⟩ | ⟨k,pc,z,lt,rest⟩
+    · have next : (fetch seed pc = none ∨ ∃ op, fetch seed pc = some op ∧ tick w.env pc z op = none) ∨
+          ∃ j y, Steps seed w.env pc z j y 1 := by
+        cases get : fetch seed pc with
+        | none => exact .inl (.inl rfl)
+        | some op =>
+          cases move : tick w.env pc z op with
+          | none => exact .inl (.inr ⟨op,rfl,move⟩)
+          | some p => exact .inr ⟨p.1,p.2,.step get move .refl⟩
+      rcases next with stuck | ⟨j,y,step⟩
+      · refine .inr ⟨fuel,pc,z,Nat.lt_succ_self _,path,ne,stuck,?_⟩
+        rintro ⟨n,b,run⟩
+        exact prev ⟨n,b,stuck_bound path stuck run,run⟩
+      refine .inl ⟨j,y,path.trans step,?_⟩
+      rintro rfl
+      exact miss ⟨fuel+1,y,Nat.le_refl _,path.trans step⟩
+    exact .inr ⟨k,pc,z,Nat.lt_succ_of_lt lt,rest⟩
+
 end FormLang.Stage2.ProofGate.Port
