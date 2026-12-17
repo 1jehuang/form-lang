@@ -1,3 +1,4 @@
+import FormLang.Architecture.ServiceResidentRefusalRun
 import FormLang.Architecture.ServiceResidentEchoRun
 import FormLang.Architecture.ServiceResidentTransmitRun
 import FormLang.Architecture.ServiceResidentWitnessImage
@@ -1104,6 +1105,52 @@ private def checkEcho (t : Transmit.S) : IO Unit := do
 
 #print axioms checkEcho
 
+-- Synthetic caller frame, fixed 64-bit sequential projection only. No reachability claim.
+open ServicePilotWirePoll (Status) in
+private def checkRefusal (v : FormLang.Backend.X64.XSt) (prior reply : List UInt8) : IO Unit := do
+  let v := (v.set 14 0).setM 0x11b018 0x1003da
+  let owner := v.r 5
+  let start := Refusal.start v 7 23 prior
+  let ready : Status := fun _ => 0x21
+  let data : Status := fun i => if i < 23 then 0xff else reply[i-23]?.getD 0xff
+  let run := fun st d => Refusal.run v false st d (fun _ => none)
+  let some (.ack a) := run ready data 773 start | throw (IO.userError "refusal ACK")
+  require "refusal ACK terminal" (a.pc == (if owner == 0 then 0x11eb05 else 0x11e541) &&
+    a.mask == (if owner == 0 then 0 else 2) && a.reads == 59 && a.rx == 40 &&
+    a.sent == prior ++ reply && (run ready data 1 (.ack a)).isNone)
+  for late in [false,true] do
+    let st := fun i => if !late && i == 7 then 0x22 else ready i
+    let d := fun i => if late && i == 39 then data i ^^^ 1 else data i
+    let cut := run st d
+    let some (.fault i r out g) := cut (if late then 489+278 else 8) start
+      | throw (IO.userError "refusal fault")
+    require "refusal prefix" (g.pc == 0x11e77c && g.cpu.r 13 == v.r 13 &&
+      i == (if late then 59 else 8) && r == (if late then 40 else 23) &&
+      out == (if late then prior ++ reply else prior))
+    let some (.fault j q sent h) := cut 1 (.fault i r out g)
+      | throw (IO.userError "refusal MOV")
+    require "refusal MOV" (h.pc == 0x11e77f && h.cpu.r 1 == 0 && j == i && q == r && sent == out)
+    for t in [g,h] do
+      let bad := ServiceResidentPacked.store t.cpu t.pc 0xff
+      require s!"refusal mutation {t.pc}" (cut 1 (.fault i r out {t with cpu := bad})).isNone
+    let some (.post (.active b)) := cut 1 (.fault j q sent h)
+      | throw (IO.userError "refusal JMP")
+    require "refusal JMP" (b.pc == 0x11e450 && b.sp == 0x11af90 && b.cx == 0)
+    let some (.post (.active t)) := cut 8 (.post (.active b))
+      | throw (IO.userError "refusal epilogue")
+    require "refusal RET pending" (t.pc == 0x11e47a && t.sp == 0x11b018)
+    for u in [b,t] do
+      let bad := ServiceResidentPacked.store u.base u.pc 0xff
+      require s!"refusal mutation {u.pc}" (cut 1 (.post (.active {u with base := bad}))).isNone
+    let some (.post (.scrub s w)) := cut 1 (.post (.active t))
+      | throw (IO.userError "refusal RET")
+    require "refusal RET" (s.pc == 0x1003da && w.pc == s.pc && s.ax == 0 &&
+      s.sp == 0x11b020 && s.reads == i && s.rx == r && s.sent == out)
+    for addr in [0x11b018,0x11b400,0x11b408,0x11b800+16*owner,0x11b808+16*owner] do
+      require s!"refusal RAM {addr}" (s.base.m.mem addr == v.m.mem addr)
+
+#print axioms checkRefusal
+
 open Transmit in
 private def checkTransmit (v : FormLang.Backend.X64.XSt) : IO Unit := do
   let prior : List UInt8 := [0xaa,0xbb]
@@ -1112,6 +1159,7 @@ private def checkTransmit (v : FormLang.Backend.X64.XSt) : IO Unit := do
     0,0,0,0,0,0,0,owner.toUInt8,3,255,17,18,19,20,21,22,23,24,33,34,35,36,37,38,39,40]
   let v := ((v.set 4 0x11af90).set 13 (if owner == 0 then 1 else 0x8002)).setM
     0x11afc8 0xa5a5a5a5a5a5a5a5
+  checkRefusal v prior reply
   let start := initial v 7 prior
   let ready : ServicePilotWirePoll.Status := fun i => if i < 7 then 0x22 else 0x20
   let cut := fun st n (s : Transmit.S) => do
