@@ -56,18 +56,23 @@ structure Frontend (seed : Bytes) (e : Inputs) (world : Directory) (r : Root) (f
   calls : Schedule seed e world (names e.path r.dir files) es
   ready : ModuleReady p t
   args : Arguments s t
+  cut : ∃ u pre mid, es = pre ++ mid ∧
+    Acquired seed e world r files s u pre p.source.sections.1 p.source.sections.2 ∧
+    Normalized seed p u t mid
 
 theorem frontend (ok : LinuxSeed.verify seed = true) (page : Page) (wr : WriteReplies)
     (mount : Mounted e world) (initial : Initial e r s)
     (loaded : ProofInbox.load (observations e.env) e.path = some files) (src : From true files p) :
     ∃ t es, Frontend seed e world r files p s t es := by
   obtain ⟨resolved,plan⟩ := src
-  obtain ⟨u,_,acq⟩ := acquire ok page wr mount initial loaded resolved
+  obtain ⟨u,pre,acq⟩ := acquire ok page wr mount initial loaded resolved
   obtain ⟨t,fs,split⟩ := normalized ok acq.ready resolved plan
   have silent : Schedule seed e world [] fs := by
     simpa using (Schedule.prepend (e := e) (world := world) split.localCalls .nil)
-  exact ⟨_,_,loaded,.intro resolved plan,acq.path.trans split.path,
-    by simpa using acq.calls.append silent,split.ready,acq.args.trans split.args⟩
+  refine ⟨_,_,loaded,.intro resolved plan,acq.path.trans split.path,
+    by simpa using acq.calls.append silent,split.ready,acq.args.trans split.args,
+    u,pre,fs,rfl,?_,split⟩
+  rw [plan.parsed.exact]; exact acq
 
 namespace Frontend
 variable (h : Frontend seed e world r files p s t es)
