@@ -1,0 +1,280 @@
+system
+# Single CPU, interrupts disabled. Stage outputs until success, never across retries.
+space pollResults 512
+const pollForever 0xffffffffffffffff
+
+proc fdReady desc
+local kind bits
+if desc == 0 goto invalid
+kind = load64 desc 24
+if kind >= 7 goto eventFd
+if kind >= 5 goto pipeFd
+if kind == 1 goto input
+if kind == 2 goto output
+# Files and null/random devices: IN | RDNORM | OUT | WRNORM
+return 0x145
+input:
+return 0x41
+output:
+return 0x104
+pipeFd:
+bits = call pipeReady desc
+return bits
+eventFd:
+bits = call eventReady desc
+return bits
+invalid:
+return 32
+end
+
+proc pollBuffer ptr bytes
+local ok
+if bytes == 0 goto empty
+ok = call userOk ptr bytes 0
+if ok == 0 goto fail
+ok = call userOk ptr bytes 1
+return ok
+empty:
+return 1
+fail:
+return 0
+end
+
+proc pollArray ptr n ticks
+local bytes ok out i p fd desc bits mask count slot
+bytes = n * 8
+ok = call pollBuffer ptr bytes
+if ok == 0 goto fault
+out = addr pollResults
+slot = out
+p = ptr
+i = 0
+count = 0
+scan:
+if i == n goto checked
+fd = load32 p
+bits = 0
+if fd >= 0x80000000 goto save
+desc = call fdEntry fd
+bits = call fdReady desc
+mask = load16 p 4
+mask = mask | 56
+bits = bits & mask
+if bits == 0 goto save
+count = count + 1
+save:
+store16 slot bits
+slot = slot + 2
+p = p + 8
+i = i + 1
+goto scan
+checked:
+if count != 0 goto publish
+ok = call kSleep ticks
+if ok != 0 goto retry
+publish:
+i = 0
+copyLoop:
+if i == n goto done
+bits = load16 out
+store16 ptr bits 6
+out = out + 2
+ptr = ptr + 8
+i = i + 1
+goto copyLoop
+done:
+return count
+retry:
+return ok
+fault:
+ok = 0 -% 14
+return ok
+end
+
+# Kernel scratch holds three 256-bit sets, initially copied from userspace.
+proc pollSets frame n ticks
+local bytes base slot ptr i ok fd bit p requested desc bits count mask word
+bytes = n + 63
+bytes = bytes / 64
+bytes = bytes * 8
+base = addr pollResults
+call kZero base 96
+i = 0
+prepare:
+if i == 3 goto prepared
+slot = i * 8
+slot = slot + frame
+ptr = load64 slot 80
+if ptr == 0 goto nextSet
+ok = call pollBuffer ptr bytes
+if ok == 0 goto fault
+slot = i * 32
+slot = slot + base
+call kCopy slot ptr bytes
+nextSet:
+i = i + 1
+goto prepare
+prepared:
+count = 0
+fd = 0
+scan:
+p = fd / 8
+p = p + base
+i = fd % 8
+bit = 1 << i
+requested = 0
+i = 0
+checkSet:
+if i == 3 goto nextFd
+word = load8 p
+mask = word & bit
+if mask == 0 goto advance
+if fd >= n goto clearBit
+if requested != 0 goto ready
+desc = call fdEntry fd
+if desc == 0 goto badFd
+bits = call fdReady desc
+requested = 1
+ready:
+# read: IN, RDNORM, RDBAND, HUP, ERR. write: OUT, WRNORM, WRBAND, ERR.
+mask = 0xd9
+if i == 0 goto matchBits
+mask = 0x30c
+if i == 1 goto matchBits
+mask = 2
+matchBits:
+mask = mask & bits
+if mask == 0 goto clearBit
+count = count + 1
+goto advance
+clearBit:
+word = word ^ bit
+store8 p word
+advance:
+p = p + 32
+i = i + 1
+goto checkSet
+nextFd:
+fd = fd + 1
+if fd < 256 goto scan
+if count != 0 goto publish
+ok = call kSleep ticks
+if ok != 0 goto retry
+publish:
+i = 0
+copySet:
+if i == 3 goto done
+slot = i * 8
+slot = slot + frame
+ptr = load64 slot 80
+if ptr == 0 goto skip
+slot = i * 32
+slot = slot + base
+call kCopy ptr slot bytes
+skip:
+i = i + 1
+goto copySet
+done:
+return count
+retry:
+return ok
+badFd:
+ok = 0 -% 9
+return ok
+fault:
+ok = 0 -% 14
+return ok
+end
+
+proc pollCall frame
+local nr n ptr timeout ticks mask size ok sec frac unit limit result
+nr = load64 frame 112
+ptr = load64 frame 72
+n = load32 frame 80
+ticks = pollForever
+if nr == 7 goto millis
+if nr == 271 goto ppollArgs
+if nr == 23 goto selectArgs
+if nr == 270 goto selectArgs
+result = 0 -% 38
+return result
+millis:
+if n > 256 goto invalid
+frac = load32 frame 88
+if frac >= 0x80000000 goto array
+frac = frac + 9
+ticks = frac / 10
+goto array
+ppollArgs:
+if n > 256 goto invalid
+timeout = load64 frame 88
+mask = load64 frame 40
+size = load64 frame 56
+goto checkMask
+selectArgs:
+n = load32 frame 72
+if n > 256 goto invalid
+timeout = load64 frame 56
+if nr == 23 goto checkTime
+mask = load64 frame 48
+if mask == 0 goto checkTime
+ok = call userOk mask 16 0
+if ok == 0 goto fault
+size = load64 mask 8
+mask = load64 mask
+checkMask:
+if mask == 0 goto checkTime
+if size != 8 goto invalid
+ok = call userOk mask 8 0
+if ok == 0 goto fault
+mask = load64 mask
+if mask != 0 goto unsupported
+checkTime:
+if timeout == 0 goto dispatch
+ok = call userOk timeout 16 0
+if ok == 0 goto fault
+sec = load64 timeout
+frac = load64 timeout 8
+if sec >= 0x8000000000000000 goto invalid
+unit = 10000000
+if nr != 23 goto convert
+unit = 10000
+convert:
+limit = unit * 100
+if frac >= limit goto invalid
+frac = frac + unit
+frac = frac - 1
+frac = frac / unit
+# Clamp overflowing finite waits below the infinite sentinel.
+ticks = 0xfffffffffffffffe
+if sec > 184467440737095516 goto dispatch
+if sec < 184467440737095516 goto fits
+if frac > 14 goto dispatch
+fits:
+ticks = sec * 100
+ticks = ticks + frac
+dispatch:
+if nr == 271 goto array
+result = call pollSets frame n ticks
+goto finish
+array:
+result = call pollArray ptr n ticks
+if nr == 7 goto done
+finish:
+if result != 0 goto done
+if timeout == 0 goto done
+ok = call userOk timeout 16 1
+if ok == 0 goto done
+call kZero timeout 16
+done:
+return result
+invalid:
+result = 0 -% 22
+return result
+fault:
+result = 0 -% 14
+return result
+unsupported:
+result = 0 -% 95
+return result
+end
