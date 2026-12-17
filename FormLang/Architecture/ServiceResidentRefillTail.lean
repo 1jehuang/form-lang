@@ -19,11 +19,13 @@ theorem tail (p : Start ram origin h i count bank s) (bad : Submit.Rejected ram 
     ∃ t q, Slice origin ie u w s (k+j) (20532-j) t q := by
   obtain ⟨recov, lo, hi, first, last⟩ := recovery p bad
   obtain ⟨q, t, seen, rd, rx, sent, mem, clean, run⟩ := wipe recov ie le
-  refine ⟨t, q, seen, by rw [rd]; exact ⟨Nat.le_of_lt lo, hi⟩, by rw [rx]; exact ⟨first, Nat.le_of_lt last⟩,
-    sent.trans bad.quiet, ?_, clean, ?_⟩
-  · intro a ha
-    rw [mem]
-    exact bad.path.path.keep a ha
+  refine ⟨t, q, seen, ?_, ?_, sent.trans bad.quiet, ?_, clean, ?_⟩
+  · rw [rd]
+    exact ⟨Nat.le_of_lt lo, hi⟩
+  · rw [rx]
+    exact ⟨first, Nat.le_of_lt last⟩
+  · rw [mem]
+    exact bad.path.path.keep
   · intro u' w' g reads data
     rw [rd] at reads
     rw [rx] at data
