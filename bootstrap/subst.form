@@ -1,7 +1,7 @@
 # Module 60. Outer := by rfl (Eq A x y, EqN x y, At x y), or
-# := by rw [h, k, ...] (Eq only, forward, 1..64 simple names).
+# := by rw [h, k, ...] (Eq or EqN, optional <-, 1..64 simple names).
 # No suffix commands. Arguments are atoms or balanced parenthesized terms.
-# Reserve ZZ throughout handled lines for fresh ZZp and ZZx. As with apply,
+# Reserve ZZ throughout handled lines for fresh ZZp, ZZx, ZZv and ZZi. As with apply,
 # the core checker resolves names and checks every application, including
 # conversion at the endpoints. At transports backwards, so only rfl.
 registers p end out depth ch goal split bad rw sp a b x y n start i j mode count
@@ -88,6 +88,7 @@ if [p] != 32 goto halt
 p = p + 1
 goto bracket
 name:
+mode = 0
 if count >= 64 goto halt
 p = p + 1
 leading:
@@ -96,6 +97,14 @@ if [p] != 32 goto begin
 p = p + 1
 goto leading
 begin:
+if [p] != 60 goto identifier
+if mode != 0 goto halt
+if p + 2 >= end goto halt
+if [p + 1] != 45 goto halt
+mode = 1
+p = p + 2
+goto leading
+identifier:
 start = p
 letter:
 if p >= end goto halt
@@ -119,8 +128,15 @@ if p == start goto halt
 goto more
 delimiter:
 if p == start goto halt
+# Descending spans mark reverse without enlarging the stack.
+if mode == 0 goto forward
+[sp] = p
+[sp + 1] = start
+goto stored
+forward:
 [sp] = start
 [sp + 1] = p
+stored:
 sp = sp + 2
 count = count + 1
 separator:
@@ -140,6 +156,7 @@ goto tail
 target:
 if bad != 0 goto halt
 if goal == 0 goto halt
+mode = 0
 p = goal
 head:
 if p + 3 > split goto halt
@@ -157,7 +174,6 @@ if [p] == 78 goto natural
 n = 3
 goto space
 natural:
-if rw != 0 goto halt
 p = p + 1
 goto space
 offset:
@@ -219,6 +235,7 @@ p = p + 1
 goto rest
 # Copy the entire statement, including :=. Publish only after all writes.
 prefix:
+if mode == 4 goto evidence
 i = [14500]
 j = split + 2
 mode = 0
@@ -231,6 +248,10 @@ if i < j goto copy
 if mode == 1 goto predicate
 if mode == 2 goto body
 if mode == 3 goto apply
+if mode == 5 goto reverse
+if mode == 6 goto implication
+if mode == 7 goto identity
+if mode == 8 goto transport
 # " fun (ZZp : "
 if out + 12 > [14503] goto halt
 [out + 0] = 32
@@ -261,6 +282,7 @@ if out + 5 > [14503] goto halt
 [out + 3] = 110
 [out + 4] = 116
 out = out + 5
+if mode == 6 goto implication
 goto predicate
 offset_type:
 # "Offset"
@@ -316,6 +338,7 @@ if sp == 2100000 goto base
 sp = sp - 2
 i = [sp]
 j = [sp + 1]
+if i > j goto lookup
 mode = 3
 goto copy
 apply:
@@ -328,6 +351,173 @@ if out + 6 > [14503] goto halt
 [out + 4] = 32
 [out + 5] = 40
 out = out + 6
+goto chain
+# Search only complete names before the colon of outer header binders.
+lookup:
+p = [14500]
+seek:
+if p >= goal goto halt
+if [p] == 40 goto binder
+p = p + 1
+goto seek
+binder:
+p = p + 1
+candidate:
+if p >= goal goto halt
+if [p] == 32 goto binder
+i = [sp + 1]
+compare:
+if p >= goal goto halt
+if i == [sp] goto boundary
+if [p] != [i] goto mismatch
+i = i + 1
+p = p + 1
+goto compare
+boundary:
+if [p] == 32 goto matched
+if [p] == 58 goto matched
+mismatch:
+if p >= goal goto halt
+if [p] == 32 goto binder
+if [p] == 58 goto ignore
+if [p] == 40 goto ignore
+if [p] == 41 goto halt
+p = p + 1
+goto mismatch
+ignore:
+start = 0
+goto balance
+matched:
+if p >= goal goto halt
+if [p] == 58 goto declared
+if [p] == 40 goto halt
+if [p] == 41 goto halt
+p = p + 1
+goto matched
+declared:
+start = p + 1
+balance:
+depth = 1
+walk:
+if p >= goal goto halt
+if [p] == 40 goto deeper
+if [p] != 41 goto onward
+depth = depth - 1
+if depth == 0 goto balanced
+goto onward
+deeper:
+depth = depth + 1
+onward:
+p = p + 1
+goto walk
+balanced:
+if start != 0 goto source
+p = p + 1
+goto seek
+source:
+# Reuse goal argument checks bounded by the binder's closing parenthesis.
+split = p
+p = start
+mode = 4
+goto head
+evidence:
+i = [sp + 1]
+j = [sp]
+mode = 5
+goto copy
+# For h : Eq A u v, transport identity at u along h with
+# Q t := ZZp t -> ZZp u. The result consumes ZZp v.
+reverse:
+# " (fun (ZZv : "
+if out + 13 > [14503] goto halt
+[out + 0] = 32
+[out + 1] = 40
+[out + 2] = 102
+[out + 3] = 117
+[out + 4] = 110
+[out + 5] = 32
+[out + 6] = 40
+[out + 7] = 90
+[out + 8] = 90
+[out + 9] = 118
+[out + 10] = 32
+[out + 11] = 58
+[out + 12] = 32
+out = out + 13
+mode = 6
+if a == 0 goto count_type
+i = a
+j = b
+goto copy
+implication:
+# ") => ZZp ZZv -> ZZp "
+if out + 20 > [14503] goto halt
+[out + 0] = 41
+[out + 1] = 32
+[out + 2] = 61
+[out + 3] = 62
+[out + 4] = 32
+[out + 5] = 90
+[out + 6] = 90
+[out + 7] = 112
+[out + 8] = 32
+[out + 9] = 90
+[out + 10] = 90
+[out + 11] = 118
+[out + 12] = 32
+[out + 13] = 45
+[out + 14] = 62
+[out + 15] = 32
+[out + 16] = 90
+[out + 17] = 90
+[out + 18] = 112
+[out + 19] = 32
+out = out + 20
+i = x
+j = y
+mode = 7
+goto copy
+identity:
+# ") (fun (ZZi : ZZp "
+if out + 18 > [14503] goto halt
+[out + 0] = 41
+[out + 1] = 32
+[out + 2] = 40
+[out + 3] = 102
+[out + 4] = 117
+[out + 5] = 110
+[out + 6] = 32
+[out + 7] = 40
+[out + 8] = 90
+[out + 9] = 90
+[out + 10] = 105
+[out + 11] = 32
+[out + 12] = 58
+[out + 13] = 32
+[out + 14] = 90
+[out + 15] = 90
+[out + 16] = 112
+[out + 17] = 32
+out = out + 18
+i = x
+j = y
+mode = 8
+goto copy
+transport:
+# ") => ZZi) ("
+if out + 11 > [14503] goto halt
+[out + 0] = 41
+[out + 1] = 32
+[out + 2] = 61
+[out + 3] = 62
+[out + 4] = 32
+[out + 5] = 90
+[out + 6] = 90
+[out + 7] = 105
+[out + 8] = 41
+[out + 9] = 32
+[out + 10] = 40
+out = out + 11
 goto chain
 base:
 # "ZZx"
