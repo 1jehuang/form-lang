@@ -80,6 +80,40 @@ theorem success (ok : b 50005 = 1) : b 50006 = (e.packet q).body.length ∧
   have len := congrArg List.length bytes
   simpa only [cells_length,codes,List.length_map] using len
 
+/-- The raw count and close register, not a successful OS transcript,
+determine the result after the entry and descriptor guards. -/
+theorem ready_iff (call : ReadCall (observations e.env) e.path q d m) (h : e.Honest world) :
+    b 50005 = 1 ↔ (e.packet q).ready ∧ (e.packet q).input.path.raw.size ≤ m := by
+  rw [r.pass_iff]
+  by_cases sel : (e.packet q).passed ∧ (e.packet q).input.path.raw.size ≤ m
+  · have opened : e.env q = some ((e.packet q).port (e.follow q)) := by
+      rw [Inputs.env,ite_eq_left sel.1]
+    obtain ⟨_,_,ran,_⟩ := h.read.command call opened sel.2
+    rw [out,observations,opened,Option.bind_some,← ran.refines,ran.exact,← Inputs.available_iff]
+    refine ⟨fun ok => ⟨⟨_,opened,ok⟩,sel.2⟩,?_⟩
+    rintro ⟨⟨_,same,ok⟩,_⟩
+    cases Option.some.inj (opened.symm.trans same)
+    exact ok
+  refine iff_of_false (fun hit => ?_) (fun ok => sel ⟨ok.1.1,ok.2⟩)
+  obtain ⟨_,got⟩ := Option.isSome_iff_exists.mp hit
+  exact sel (out_some got).1
+
+/-- Match even a nonempty payload that later fails the NUL check. The
+measured command-6 RAM in `InputPayload` equals this returned slot range.
+Only this extra command witness needs the separate mapping contract. -/
+theorem measured (call : ReadCall (observations e.env) e.path q d m)
+    (verified : LinuxSeed.verify seed = true) (h : e.Honest world)
+    (maps : ProofInbox.ReadEnv.Mappings e.env e.path) (ok : b 50005 = 1) (nz : b 50006 ≠ 0) :
+    ProofGate.InputPayload seed e world q d m (cells b d (b 50006)) := by
+  obtain ⟨ready,within⟩ := (r.ready_iff call h).mp ok
+  obtain ⟨len,bytes,_⟩ := r.success ok
+  have opened : e.env q = some ((e.packet q).port (e.follow q)) := by
+    rw [Inputs.env,ite_eq_left ready.1]
+  rw [bytes]
+  exact ProofGate.InputPayload.reached (Inputs.unpack_exact verified h maps)
+    ⟨call,opened,within,ready.2.2.1,ready.2.2.2,fun zero =>
+      nz (len.trans ((h.read.opened opened).2.stable.trans zero))⟩
+
 theorem source : ProofInbox.source (observations e.env) q d m =
     if b 50005 = 1 then
       if b 50006 = 0 ∨ 0 ∈ cells b d (b 50006) then none else some (cells b d (b 50006))
