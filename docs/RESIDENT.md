@@ -628,6 +628,40 @@ ACK with unchanged balances and owner 15 still pending. Separate fixtures
 exercise subsequent batches and STOP. These are fixed 64-bit projection
 checks, not hardware or C reachability claims.
 
+### When does the resident reach OUT?
+
+[Responsive.execute](../FormLang/Architecture/ServiceResidentResponsive.lean)
+adds a conditional progress result to the unconditional classification.
+It needs two properties of the status and interrupt tapes:
+
+- Starting at every status offset, a sample eventually indicates RX data
+  or a line error. There is no fixed limit on this delay.
+- At each clean RX miss the interrupt supply offers enabled vector 32.
+  No offer is required at other offsets.
+
+A line error counts as a response, **not** a successful request. The
+[first boundary](../FormLang/Architecture/ServiceResidentResponsiveStart.lean)
+is finite. Every [executed pulse prefix](../FormLang/Architecture/ServiceResidentResponsiveTail.lean)
+can continue from its live CPU with the remaining CPU ticks and any ordered
+exterior events in that suffix. Both early failure and later service reach
+[OUT with cleared RAM, flags and registers](../FormLang/Architecture/ServiceResidentResponsiveExit.lean)
+as specified by the fixed projection. This is not a promise that an
+external scheduler will provide those ticks.
+
+If at most `C` successive status samples are clean RX misses, put
+`P = 8*C + 8,000,035`. With `m` later turns, [the full service charge](../FormLang/Architecture/ServiceResidentResponsiveLedger.lean)
+is at most `43,504,555,506 + 41,312,552,167*m + (m+1)*P + 96,000,085`.
+Only the last turn can pay for DONE. Substituting `2^64-1` for `m` also
+covers early exits. These are projected units, not elapsed hardware time.
+
+[Counterexamples](../FormLang/Architecture/ServiceResidentResponsiveMissing.lean)
+show why both conditions matter: even one clean miss can park without a
+wake, and IRQ offers cannot fix permanent UART silence. Even responsive
+inputs admit [arbitrarily long finite waits](../FormLang/Architecture/ServiceResidentResponsiveNoDeadline.lean).
+The linked fixture tests two clean misses, selection at step 56, a line
+error returning at 35, and a missing, disabled or wrong-vector second
+wake blocking at step 19, all relative to entry into the mask reader.
+
 ## Cleanup and isolation
 
 [Linked cleanup](../FormLang/Architecture/ServiceResidentScrub.lean) uses
