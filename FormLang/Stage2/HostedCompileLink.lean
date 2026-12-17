@@ -1,11 +1,14 @@
 import FormLang.Stage2.HostedCompileDispatch
+import FormLang.Stage2.ProofBudgetCalibration
+import FormLang.Stage2.ProofBudgetOrdered
 
 /-!
 # Physical proof verdict at the last compiler call
 
 Cut the caller at the last event, not a search for a matching command
 number. The monitor, proof projection, checked opcode budget and verdict
-all use the states between this particular nested CALL and RET. Equality
+all use the states between this particular nested CALL and RET. The
+ordered counts and exact per-invocation limit use these same states. Equality
 of the returned words is recovered from the two checked mappings.
 -/
 namespace FormLang.Stage2.HostedCompile
@@ -43,6 +46,8 @@ structure Link (seed : Bytes) (w : Window) (fuel : Nat) (e : Inputs) (world : Di
       HostPort.Nested.Run seed d ev ip x y (Port.service seed) (Port.impl seed d.host fuel)
         inner target a b ∧
       Port.Direct seed d.host fuel a ev.before state inner tr b ∧
+      Port.Calibration seed d.host fuel a ev.before inner b ∧
+      Port.CountOrder seed d.host fuel a ev.before inner b ∧
       Port.Verdict.{v} files p snap ev.before (ports seed fuel) state ∧
       (∀ i, i < LinuxSeed.hostWords → ev.after i = state.mem i) ∧
       (z.mem 75 = 0 ↔ state.mem 12005 = 1)
@@ -60,6 +65,8 @@ theorem Transaction.link (h : Transaction seed fuel e world r files p s z es ev 
   obtain ⟨_,_,_,pre,⟨_,built,j⟩,_⟩ := h.chain
   have ready : Prepared p snap ev.before ev.before := by rw [← built.product.snapshot]; exact j.prepared
   refine ⟨ip,caller,x,y,post,before,action,after,deep,inner,target,a,b,state,tr,run,direct,
+    direct.calibration run.launched.verified j.driver.measured ready.input,
+    direct.count_order run.launched.verified j.driver.measured,
     direct.observed.verdict run.launched.verified pre.source ready,same,?_⟩
   rw [j.final,← same _ (by decide)]
   exact Gate.success ev.after

@@ -63,6 +63,9 @@ theorem Driver.verdict (d : Driver seed fuel e) (ok : LinuxSeed.verify seed = tr
   rw [flag,and_iff_right v.accepted,← v.rejected,v.flag]
   rw [ProofDriver.reject_iff,ne_eq,ProofDriver.verdict_iff]
 
+/-- The exact memory that the store at line 487 transmits. -/
+def sent (s : St) : RAM := Isa.upd s.mem 9999 21
+
 /-- A packet made by the candidate loops, the proof call on that packet
 and the exact slot 23 return, with no frame hypothesis on the reply. -/
 structure Judged (seed : Bytes) (fuel : Nat) (p : Plan) (s t : St) (e : Event) : Prop where
@@ -70,6 +73,7 @@ structure Judged (seed : Bytes) (fuel : Nat) (p : Plan) (s t : St) (e : Event) :
   valid : Candidate.Valid s
   layout : Candidate.Layout s e.before
   prepared : Prepared p (packet p s) e.before e.before
+  copied : ∃ u, Run B.final_image s B.before_487 u [] ∧ Candidate.Copied s u ∧ e.before = sent u
   path : Run B.final_image s B.halt t [e]
   driver : Driver seed fuel e
   final : t.mem = Isa.upd e.after 75 (Gate.result e.after)
@@ -115,9 +119,6 @@ theorem candidate : t.mem 72 = 3700000 ∧ t.mem 73 = 4 * (Candidate.elf s).leng
 
 end Judged
 
-/-- The exact memory that the store at line 487 transmits. -/
-def sent (s : St) : RAM := Isa.upd s.mem 9999 21
-
 theorem judge (ok : LinuxSeed.verify seed = true) (src : From true files p)
     (pre : Candidate.Input s) (pending : Pending p s.mem) (fit : Fits s)
     (path : Run B.final_image s B.before_487 t []) (copy : Candidate.Copied s t)
@@ -133,7 +134,7 @@ theorem judge (ok : LinuxSeed.verify seed = true) (src : From true files p)
   let ev : Event := ⟨21,sent t,(HostPort.view window y).mem⟩
   have driver : Driver seed fuel ev := ⟨rfl,tests,x,state,es,tr,y,frame.entry,frame.mapped,fresh,run,rfl⟩
   obtain ⟨z,finish,final,_⟩ := Gate.run t ev.after
-  exact ⟨z,ev,pre,copy.valid,copy.request,packetReady,path.silentThen finish,driver,final⟩
+  exact ⟨z,ev,pre,copy.valid,copy.request,packetReady,⟨t,path,copy,rfl⟩,path.silentThen finish,driver,final⟩
 
 /-- A failed candidate guard never sends a proof command. A missing
 certificate of bounded execution is *not* a claim about the proof flag. -/
