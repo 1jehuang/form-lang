@@ -9,13 +9,13 @@ lanes are translated independently. No hardware ordering of their accesses,
 fault delivery or partial effects of faulting stores are specified here.
 -/
 namespace FormLang.Stage2.ProofVector.Live
-open Backend.Rv64 NativePhysical NativeTrapRun
+open Backend.Rv64 NativeBootstrap NativePhysical NativeTrapRun
 open Simd (Word Reg Lane Vec)
 open Simd.VectorPatch (Env Op)
 open Boot (Input Start)
 
 variable {file : Artifact.Bytes} {d : Input} {t : NativeBootStub.State} {e : Env}
-  {i j k n q va pa b : Nat} {c u s : CPU} {op : Op} {w : Word}
+  {i j n q va pa b : Nat} {c u : CPU} {op : Op} {w : Word}
 
 /-- Physical footprint of the mapped data words supplied by the caller.
 This predicate does not inspect the current contents of RAM. -/
@@ -192,5 +192,114 @@ theorem Unwritten.frame {m : Nat} (no : Unwritten d t e i c n q) (len : m ≤ n)
 
 theorem LastStore.same (last : LastStore d t e i c j u n q) : u.ram q = last.result.ram q :=
   Unwritten.frame last.unwritten (Nat.le_refl _) last.later
+
+/-- The physical footprint is exactly the union of the eight-byte spans
+accessible through the current resident tables, with a walk for each byte. -/
+theorem backed_byte_iff_walk {m : Bytes} (start : Start file d t) (image : Resident file m) :
+    BackedByte d q ↔ ∃ va pa b, Access d t m va pa ∧ b < 8 ∧ q = pa + b ∧
+      NativeLive.walk (t.csr CSR_SATP) m (va+b) = some q := by
+  constructor
+  · rintro ⟨a,b,ram,bk,hb,rfl⟩
+    have acc : Access d t m (GP_VA + 8*a) (wordPA a) :=
+      (access_iff start image).mpr ⟨a,ram,bk,rfl,rfl⟩
+    exact ⟨_,_,b,acc,hb,rfl,acc.bytes start image b hb⟩
+  · rintro ⟨va,pa,b,acc,hb,rfl,_⟩
+    obtain ⟨a,ram,bk,_,rfl⟩ := (access_iff start image).mp acc
+    exact ⟨a,b,ram,bk,hb,rfl⟩
+
+theorem WritesByte.backed (hit : WritesByte d t c op q) (start : Start file d t)
+    (image : Resident file c.ram) : BackedByte d q := by
+  obtain ⟨_,_,_,b,_,acc,hb,rfl⟩ := hit
+  exact (backed_byte_iff_walk start image).mpr ⟨_,_,_,acc,hb,rfl,acc.bytes start image b hb⟩
+
+/-- No normal retirement can even target a physical byte outside the
+footprint. This covers unmapped bytes and holes in the backing map. -/
+theorem Unwritten.of_outside (start : Start file d t) (image : Resident file c.ram)
+    (miss : ¬ BackedByte d q) : Unwritten d t e i c n q := by
+  intro _ _ _ _ _ earlier _ hit
+  exact miss (hit.backed start (earlier.resident start image))
+
+/-- At every reached count, every other physical byte retains its exact
+post-boot value. No address-range or observability premise is needed. -/
+theorem byte_frame (start : Start file d t) (run : Prefix d t e i c n)
+    (miss : ¬ BackedByte d q) : c.ram q = Boot.bytes t q :=
+  Unwritten.frame (Unwritten.of_outside start start.resident miss) (Nat.le_refl n) run
+
+/-- In particular a mapped but unavailable word still contains the caller's
+original bytes, even though it has no value in the mixed word projection. -/
+theorem unbacked_byte_frame {a : Nat} (start : Start file d t) (run : Prefix d t e i c n)
+    (ram : Simd.Ram a) (missing : d.backed a = false) (hb : b < 8) :
+    c.ram (wordPA a + b) = d.ram (wordPA a + b) := by
+  have miss : ¬ BackedByte d (wordPA a + b) := by
+    rintro ⟨_,_,_,bk,hx,eq⟩
+    obtain ⟨rfl,_⟩ := NativeMapping.wordPA_byte_injective hb hx eq
+    exact Bool.false_ne_true (missing.symm.trans bk)
+  have lo := (NativeMapping.wordPA_bounds ram).1
+  have : DIGITS ≤ DATA_PA := by decide
+  rw [byte_frame start run miss,start.memory,place_outside start.fits (.inr (by omega))]
+
+/-- A successful word access retains all eight translations through any
+number of further retirements, including stores to the same word. -/
+theorem Access.run_bytes (acc : Access d t c.ram va pa) (start : Start file d t)
+    (image : Resident file c.ram) (run : Run d t e i c j u n) :
+    ∀ b < 8, NativeLive.walk (t.csr CSR_SATP) u.ram (va+b) = some (pa+b) := by
+  have later := run.resident start image
+  exact (acc.retain start image later).bytes start later
+
+/-- The actual writer's address, source byte and translations, including
+the walk in the final RAM rather than just the RAM at instruction issue. -/
+structure LastStore.Translated (last : LastStore d t e i c j u n q) : Prop where
+  mapped : ∃ a, Simd.Ram a ∧ d.backed a = true ∧ last.va = GP_VA + 8*a ∧ last.pa = wordPA a
+  byte : u.ram q = digit last.value.toNat last.offset
+  atIssue : NativeLive.walk (t.csr CSR_SATP) last.state.ram (last.va + last.offset) = some q
+  atRetire : NativeLive.walk (t.csr CSR_SATP) last.result.ram (last.va + last.offset) = some q
+  current : NativeLive.walk (t.csr CSR_SATP) u.ram (last.va + last.offset) = some q
+
+theorem LastStore.translated (last : LastStore d t e i c j u n q) (start : Start file d t)
+    (image : Resident file c.ram) : last.Translated := by
+  have now := last.earlier.resident start image
+  obtain ⟨p,acc,bytes⟩ := last.exec.store_bytes start now last.source
+  have eq : p = last.pa := Option.some.inj (acc.1.2.2.symm.trans last.access.1.2.2)
+  subst p
+  obtain ⟨value,issue,retire⟩ := bytes last.offset last.bound
+  have current := last.access.run_bytes start now (.step last.fetched last.exec last.later)
+    last.offset last.bound
+  rw [← last.address] at value issue retire current
+  exact ⟨(access_iff start now).mp last.access,last.same.trans value,issue,retire,current⟩
+
+/-- Any changed physical byte was supplied by an actual reached SD or active
+unit-store lane. The suffix excludes even a second write of the same digit. -/
+theorem changed_byte (start : Start file d t) (run : Prefix d t e i c n)
+    (changed : c.ram q ≠ Boot.bytes t q) :
+    ∃ last : LastStore d t e 0 (CPU.initial d t) i c n q, last.Translated := by
+  rcases run.last_store q with ⟨_,eq⟩ | ⟨⟨last⟩⟩
+  · exact (changed eq).elim
+  exact ⟨last,last.translated start start.resident⟩
+
+open Simd.VectorMixed (Path ScalarRAM native unpack)
+open Boot (Launch code bytes)
+
+/-- The existing mixed path and reachable instruction are unchanged. For
+each changed byte, the writer itself is also a fetch from the installed
+code, with all four instruction translations in its then-current RAM.
+As in `project` and `next`, this reverse simulation requires `ScalarRAM`. -/
+theorem prefix_frame {p : NamedVector.Program} {isa : Artifact.Bytes}
+    (launch : Launch p isa file d t) (safe : ScalarRAM (unpack 8 isa) 0 d.source)
+    (run : Prefix d t e i c n) :
+    Path (native e (code file (bytes t))) 0 (d.project t) i (c.project d) n ∧
+    Resident file c.ram ∧
+    (∃ w op, Fetched t c.ram i w op ∧ Simd.VectorMixed.fetch (code file (bytes t)) i = some op) ∧
+    (∀ q, ¬ BackedByte d q → c.ram q = bytes t q) ∧
+    ∀ q, c.ram q ≠ bytes t q → ∃ last : LastStore d t e 0 (CPU.initial d t) i c n q,
+      last.Translated ∧ ∃ w, Fetched t last.state.ram last.pc w last.op ∧
+        Simd.VectorMixed.fetch (code file (bytes t)) last.pc = some last.op := by
+  obtain ⟨image,pc⟩ := next launch safe run
+  refine ⟨project launch safe run,image,pc,fun _ => byte_frame launch.toStart run,?_⟩
+  intro q changed
+  obtain ⟨last,ok⟩ := changed_byte launch.toStart run changed
+  obtain ⟨_,word,op,hit,dec⟩ := next launch safe last.earlier
+  have eq : op = last.op := Option.some.inj (hit.decoded.symm.trans last.fetched)
+  subst op
+  exact ⟨last,ok,word,hit,dec⟩
 
 end FormLang.Stage2.ProofVector.Live
