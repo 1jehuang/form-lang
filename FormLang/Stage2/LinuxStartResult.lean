@@ -30,7 +30,7 @@ universe v
 
 /-- A pure witness for the auxiliary word-addressed path-copy view. This
 layout is not used for physical loads, syscall arguments or guest RAM. -/
-private def scratch : ProofGate.Ingress.Page :=
+def scratch : ProofGate.Ingress.Page :=
   ⟨⟨fun a => 8*a,fun _ => by simp,fun eq => by omega⟩,0,
     { m := { reg := fun _ => 0, mem := fun _ => 0, cr3 := 0, tlb := fun _ _ => none,
              btb := fun _ => none, specCtrl := 0 } },100000⟩
