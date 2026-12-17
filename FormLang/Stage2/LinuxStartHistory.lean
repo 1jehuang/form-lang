@@ -1,6 +1,7 @@
 import FormLang.Stage2.LinuxStartGap
 import FormLang.Stage2.LinuxStartInstall
 import FormLang.Stage2.HostedCompileObservations
+import FormLang.Stage2.HostedCompileModuleOccurrence
 
 /-!
 # One compiler invocation inside the running process
@@ -71,6 +72,10 @@ structure History (j : Build) (w : Window) (prog : Bytes) (x final : State) (k :
       (HostedCompile.implementation j.seed e.host j.fuel j.input j.world) k.calls start l r ∧
     HostPort.Returned e.host l k.compiler r ∧
     Reads j e.host start l returnIP r k.calls ∧
+    (∀ m, HostedCompile.Normalize.Measured j.seed j.files j.plan.source.sections.1
+        j.plan.source.sections.2 m →
+      HostedCompile.Occurrence j.seed e.host j.fuel j.input j.world start l returnIP r k.calls
+        j.root j.files j.plan (HostedDriver.requestState k.caller) m false) ∧
     ∀ pre ev snap file, Decided j k pre ev snap file →
       HostedCompile.Link.{v} j.seed e.host j.fuel j.input j.world j.files j.plan snap
         start l r pre ev k.compiler
@@ -85,7 +90,8 @@ theorem Command.history (run : Command j w prog x final k logs) (setup : Setup j
   obtain ⟨_,_,_,call,ret⟩ := compiled.ran
   refine ⟨d,e,_,_,_,_,_,_,_,_,_,_,_,_,_,_,load,c,path,before,act,after,
     call,ret,reads (e.host_deep (room.shorten (by decide))) c.hand.compiled.sources
-      c.hand.compiled.observations call.interior,?_⟩
+      c.hand.compiled.observations call.interior,
+    fun _ m => c.hand.compiled.occurrence m call.interior,?_⟩
   intro pre ev snap file checked
   have interior := call.interior
   rw [checked.calls] at interior

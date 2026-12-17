@@ -63,7 +63,7 @@ theorem Limited.incomplete (h : Limited j w prog x k pre ev other) :
 
 theorem Decided.limited (h : Decided j k pre ev snap file) (run : Completed.{v} j w prog x final k logs)
     (low : other < peak j.seed j.fuel ev.before) : Limited j w prog x k pre ev other := by
-  obtain ⟨d,e,_,_,_,_,_,_,_,_,_,_,_,_,_,_,load,c,path,first,act,_,compile,_,_,links⟩ := run.history.chain
+  obtain ⟨d,e,_,_,_,_,_,_,_,_,_,_,_,_,_,_,load,c,path,first,act,_,compile,_,_,_,links⟩ := run.history.chain
   have ok := path.launched.verified
   have launched := hostCall d.host_stack act compile.launched
   obtain ⟨u,mem,pending⟩ := h.checked.short ok low
