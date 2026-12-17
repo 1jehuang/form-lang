@@ -1,0 +1,336 @@
+system
+# Single CPU, serialized edits. Low boot ancestors must be private to
+# the low half, with supervisor-only identity leaves. NXE required.
+const pgBase 0xffff800000000000
+const pgTop 0x800000000000
+const pgMask 0xffffffffff000
+const pgNX 0x8000000000000000
+space pgPool 8
+
+proc pgLimit va count
+local room limit
+if va < 0x400000 goto bad
+if va >= pgTop goto bad
+if count == 0 goto bad
+room = pgTop - va
+if count > room goto bad
+limit = va + count
+return limit
+bad:
+return 0
+end
+
+proc pgTake
+local head frame link
+head = addr pgPool
+frame = load64 head
+if frame == 0 goto fresh
+link = load64 frame
+store64 head link
+call kZero frame 4096
+return frame
+fresh:
+frame = call kAlloc 4096
+return frame
+end
+
+# Result: slot pointer, missing subtree shift, or 0 for collision.
+# Only create may upgrade boot ancestors. Never descend through PS.
+proc pgWalk va create
+local phys shift index slot bits flags frame span restricted
+phys = call kRoot
+phys = phys & pgMask
+shift = 39
+restricted = 0
+step:
+if phys >= 0xc0000000 goto bad
+index = va >> shift
+index = index & 511
+index = index * 8
+slot = pgBase + phys
+slot = slot + index
+if shift == 12 goto leaf
+bits = load64 slot
+if bits == 0 goto missing
+flags = bits & 0x8000000000000081
+if flags != 1 goto bad
+flags = bits & 7
+if flags == 7 goto descend
+span = va >> shift
+if span != 0 goto bad
+if create == 0 goto restrictPath
+bits = bits | 7
+store64 slot bits
+goto descend
+restrictPath:
+restricted = 1
+goto descend
+missing:
+if create == 0 goto absent
+frame = call pgTake
+if frame == 0 goto bad
+bits = frame - pgBase
+bits = bits | 7
+store64 slot bits
+descend:
+phys = bits & pgMask
+shift = shift - 9
+goto step
+absent:
+return shift
+leaf:
+if restricted == 0 goto found
+bits = load64 slot
+if bits != 0 goto bad
+found:
+return slot
+bad:
+return 0
+end
+
+# Software bits 9..11 retain requested permissions. U marks owned
+# leaves even when P is clear for PROT_NONE. W or X implies read.
+proc pgEntry phys perms
+local bits tmp
+bits = perms << 9
+bits = bits | phys
+bits = bits | 4
+if perms == 0 goto nx
+bits = bits | 1
+tmp = perms & 2
+bits = bits | tmp
+tmp = perms & 4
+if tmp != 0 goto done
+nx:
+bits = bits | pgNX
+done:
+return bits
+end
+
+# Modes 0..2 map, 3 protect, 4 release, 5 probe vacant.
+# First pass checks conflicts without editing. Second pass reserves
+# all data before changing leaves. Empty intermediate tables persist.
+proc pgEdit start count perms mode
+local limit va slot bits tmp prior pool frame link head phys merged phase
+limit = call pgLimit start count
+if limit == 0 goto bad
+tmp = start & 4095
+if tmp != 0 goto bad
+if perms > 7 goto bad
+tmp = perms & 6
+if tmp == 6 goto bad
+head = addr pgPool
+pool = 0
+phase = 0
+restart:
+va = start
+scan:
+if va >= limit goto finish
+slot = call pgWalk va phase
+if slot == 0 goto abort
+if slot < pgBase goto hole
+bits = load64 slot
+if bits == 0 goto empty
+tmp = bits & 4
+if tmp == 0 goto abort
+if mode == 0 goto abort
+if mode == 5 goto abort
+if mode != 2 goto next
+prior = bits >> 9
+prior = prior & 7
+tmp = prior | perms
+tmp = tmp & 6
+if tmp == 6 goto abort
+goto next
+hole:
+if mode == 3 goto bad
+va = va >> slot
+va = va + 1
+va = va << slot
+goto scan
+empty:
+if mode == 3 goto bad
+if phase == 0 goto next
+frame = call pgTake
+if frame == 0 goto abort
+store64 frame pool
+pool = frame
+next:
+va = va + 4096
+goto scan
+finish:
+if mode == 5 goto ok
+if mode >= 3 goto commit
+if phase == 1 goto commit
+phase = 1
+goto restart
+commit:
+va = start
+writePage:
+if va >= limit goto flush
+slot = call pgWalk va 0
+if slot < pgBase goto skip
+bits = load64 slot
+phys = bits & pgMask
+merged = perms
+if mode == 4 goto remove
+if bits == 0 goto install
+if mode == 1 goto clear
+if mode != 2 goto publish
+prior = bits >> 9
+prior = prior & 7
+merged = perms | prior
+goto publish
+clear:
+frame = pgBase + phys
+call kZero frame 4096
+goto publish
+install:
+frame = pool
+pool = load64 frame
+store64 frame 0
+phys = frame - pgBase
+publish:
+bits = call pgEntry phys merged
+store64 slot bits
+goto advance
+remove:
+if bits == 0 goto advance
+store64 slot 0
+frame = pgBase + phys
+store64 frame pool
+pool = frame
+advance:
+va = va + 4096
+goto writePage
+skip:
+va = va >> slot
+va = va + 1
+va = va << slot
+goto writePage
+abort:
+if phase == 0 goto bad
+phase = 2
+flush:
+call kFlush
+# Publish retired or unused frames only after invalidation.
+recycle:
+if pool == 0 goto result
+link = load64 pool
+tmp = load64 head
+store64 pool tmp
+store64 head pool
+pool = link
+goto recycle
+result:
+if phase == 2 goto bad
+ok:
+return 1
+bad:
+return 0
+end
+
+proc vmMap start count perms replace
+local result
+if replace > 2 goto bad
+result = call pgEdit start count perms replace
+return result
+bad:
+return 0
+end
+
+proc vmFree start count
+local result
+result = call pgEdit start count 0 4
+return result
+end
+
+proc vmProtect start count perms
+local result
+result = call pgEdit start count perms 3
+return result
+end
+
+proc vmUsed start count
+local result
+result = call pgEdit start count 0 5
+result = 1 - result
+return result
+end
+
+# Modes read, write, kernel copy, kernel zero. Validate the whole
+# destination before touching data, including both partial pages.
+proc pgBytes va src count mode
+local limit pos slot bits mask flags frame offset chunk
+if count == 0 goto ok
+limit = call pgLimit va count
+if limit == 0 goto bad
+mask = 4
+if mode >= 2 goto check
+mask = 5
+if mode == 0 goto check
+mask = 7
+check:
+pos = va & 0xfffffffffffff000
+scan:
+if pos >= limit goto checked
+slot = call pgWalk pos 0
+if slot < pgBase goto bad
+bits = load64 slot
+flags = bits & mask
+if flags != mask goto bad
+pos = pos + 4096
+goto scan
+checked:
+if mode < 2 goto ok
+transfer:
+slot = call pgWalk va 0
+bits = load64 slot
+frame = bits & pgMask
+frame = frame + pgBase
+offset = va & 4095
+frame = frame + offset
+chunk = 4096 - offset
+if chunk <= count goto ready
+chunk = count
+ready:
+if mode == 3 goto zeroPage
+call kCopy frame src chunk
+src = src + chunk
+goto advance
+zeroPage:
+call kZero frame chunk
+advance:
+va = va + chunk
+count = count - chunk
+if count != 0 goto transfer
+ok:
+return 1
+bad:
+return 0
+end
+
+proc userOk va count writing
+local result
+if writing > 1 goto bad
+result = call pgBytes va 0 count writing
+return result
+bad:
+return 0
+end
+
+proc vmCopy va src count
+local result room
+room = 0xffffffffffffffff - src
+if count > room goto bad
+result = call pgBytes va src count 2
+return result
+bad:
+return 0
+end
+
+proc vmZero va count
+local result
+result = call pgBytes va 0 count 3
+return result
+end
