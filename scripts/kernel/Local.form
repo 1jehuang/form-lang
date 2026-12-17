@@ -1,0 +1,333 @@
+system
+# Each pool slot retains two endpoint headers followed by their receive rings.
+# Header: peer, head, used, shutdown bits (read=1/write=2), read/write
+# generations, live description flag, ring base. Only recycle after both drops.
+space localPool 2048
+const LOCAL_CAP 65536
+
+proc localPair domain style protocol out
+local flags a b slot n p q r x y err
+if domain != 1 goto family
+if protocol != 0 goto proto
+flags = style & 0x80800
+x = flags | 1
+if x != style goto invalid
+flags = flags | 2
+x = call userOk out 8 1
+if x == 0 goto fault
+a = call fdFree 0
+if a >= 256 goto full
+x = a + 1
+b = call fdFree x
+if b >= 256 goto full
+slot = addr localPool
+n = 256
+scan:
+p = load64 slot
+if p == 0 goto allocate
+x = load64 p 48
+y = load64 p 112
+x = x | y
+if x == 0 goto init
+slot = slot + 8
+n = n - 1
+if n != 0 goto scan
+goto memory
+allocate:
+p = call kAlloc 131200
+if p == 0 goto memory
+store64 slot p
+init:
+call kZero p 128
+q = p + 64
+store64 p q
+store64 q p
+r = p + 128
+store64 p r 56
+r = r + LOCAL_CAP
+store64 q r 56
+err = call fdInstall a 0 flags 9
+if err != a goto failed
+x = call fdEntry a
+store64 x p 8
+store64 p 1 48
+err = call fdInstall b 0 flags 9
+if err != b goto rollback
+y = call fdEntry b
+store64 y q 8
+store64 q 1 48
+store32 out a
+store32 out b 4
+return 0
+rollback:
+call fdAssign a 0 0
+failed:
+return err
+family:
+err = 0 -% 97
+return err
+proto:
+err = 0 -% 93
+return err
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
+full:
+err = 0 -% 24
+return err
+memory:
+err = 0 -% 105
+return err
+end
+
+proc localReady desc
+local p q state mask n bit
+p = load64 desc 8
+q = load64 p
+state = load64 p 24
+mask = 0
+if state != 3 goto readSide
+mask = 16
+readSide:
+bit = state & 1
+if bit == 0 goto queued
+mask = mask | 0x2001
+goto writeSide
+queued:
+n = load64 p 16
+if n == 0 goto writeSide
+mask = mask | 1
+writeSide:
+bit = state & 2
+if bit != 0 goto writable
+n = load64 q 16
+if n == LOCAL_CAP goto done
+writable:
+mask = mask | 4
+done:
+return mask
+end
+
+# Shutdown is mirrored: shutting down reads disables writes at the peer.
+# A terminal direction stays poll-ready (EOF or EPIPE), even if full.
+proc localStop p bits
+local prev state delta gen
+prev = load64 p 24
+state = prev | bits
+if state == prev goto done
+store64 p state 24
+delta = state ^ prev
+if state == 3 goto reader
+if delta == 2 goto writer
+reader:
+gen = load64 p 32
+gen = gen + 1
+store64 p gen 32
+if delta == 1 goto done
+writer:
+gen = load64 p 40
+gen = gen + 1
+store64 p gen 40
+done:
+return 0
+end
+
+proc localShutdown p bits
+local q mirror
+q = load64 p
+mirror = 3
+if bits == 3 goto apply
+mirror = 3 - bits
+apply:
+call localStop p bits
+call localStop q mirror
+return 0
+end
+
+proc localClose desc
+local p
+p = load64 desc 8
+call localShutdown p 3
+store64 p 0 48
+return 0
+end
+
+proc localTransfer desc buf count writing opts
+local p q state bit head used room pos n base first rest ptr next gen err
+p = load64 desc 8
+q = load64 p
+state = load64 p 24
+if writing == 0 goto receive
+bit = state & 2
+if bit != 0 goto broken
+if count == 0 goto empty
+used = load64 q 16
+room = LOCAL_CAP - used
+if room == 0 goto waitIO
+head = load64 q 8
+pos = head + used
+pos = pos % LOCAL_CAP
+base = load64 q 56
+goto size
+receive:
+if count == 0 goto empty
+used = load64 p 16
+if used != 0 goto available
+bit = state & 1
+if bit == 0 goto waitIO
+empty:
+return 0
+available:
+room = used
+pos = load64 p 8
+base = load64 p 56
+size:
+n = room
+if count >= room goto check
+n = count
+check:
+bit = writing ^ 1
+bit = call userOk buf n bit
+if bit == 0 goto fault
+first = LOCAL_CAP - pos
+if first <= n goto copy
+first = n
+copy:
+rest = n - first
+ptr = base + pos
+next = buf + first
+if writing == 0 goto drain
+call kCopy ptr buf first
+if rest == 0 goto publish
+call kCopy base next rest
+publish:
+room = used + n
+store64 q room 16
+if used != 0 goto done
+gen = load64 q 32
+gen = gen + 1
+store64 q gen 32
+return n
+drain:
+call kCopy buf ptr first
+if rest == 0 goto consume
+call kCopy next base rest
+consume:
+head = pos + n
+head = head % LOCAL_CAP
+store64 p head 8
+room = used - n
+store64 p room 16
+if used != LOCAL_CAP goto done
+bit = state & 1
+if bit != 0 goto done
+gen = load64 q 40
+gen = gen + 1
+store64 q gen 40
+done:
+return n
+waitIO:
+bit = opts & 64
+if bit != 0 goto again
+bit = load64 desc 16
+bit = bit & 0x800
+if bit != 0 goto again
+return 0xfffffffffffff000
+again:
+err = 0 -% 11
+return err
+broken:
+err = 0 -% 32
+return err
+fault:
+err = 0 -% 14
+return err
+end
+
+proc localIO desc buf count writing
+local result
+result = call localTransfer desc buf count writing 0
+return result
+end
+
+proc localCall frame
+local nr a b c d e f desc kind x result
+nr = load64 frame 112
+a = load32 frame 72
+b = load64 frame 80
+c = load64 frame 88
+d = load64 frame 40
+if nr == 53 goto pair
+if nr == 44 goto socket
+if nr == 45 goto socket
+if nr == 48 goto socket
+result = 0 -% 38
+return result
+pair:
+b = b & 0xffffffff
+c = c & 0xffffffff
+result = call localPair a b c d
+return result
+socket:
+desc = call fdEntry a
+if desc == 0 goto badfd
+kind = load64 desc 24
+if kind != 9 goto notsocket
+if nr == 48 goto shutdownSide
+d = d & 0xffffffff
+x = d & 0x4040
+if x != d goto unsupported
+e = load64 frame 56
+f = load64 frame 48
+if nr == 45 goto recv
+f = f & 0xffffffff
+if e == 0 goto send
+if f != 0 goto connected
+send:
+result = call localTransfer desc b c 1 d
+return result
+recv:
+# Unnamed peer has zero address bytes. Check socklen before consuming.
+if e == 0 goto receive
+x = call userOk f 4 0
+if x == 0 goto fault
+x = call userOk f 4 1
+if x == 0 goto fault
+x = load32 f
+if x >= 0x80000000 goto invalid
+receive:
+result = call localTransfer desc b c 0 d
+if result > LOCAL_CAP goto done
+if e == 0 goto done
+store32 f 0
+done:
+return result
+shutdownSide:
+b = b & 0xffffffff
+if b > 2 goto invalid
+b = b + 1
+x = load64 desc 8
+call localShutdown x b
+return 0
+badfd:
+result = 0 -% 9
+return result
+notsocket:
+result = 0 -% 88
+return result
+unsupported:
+result = 0 -% 95
+return result
+connected:
+result = 0 -% 106
+return result
+invalid:
+result = 0 -% 22
+return result
+fault:
+result = 0 -% 14
+return result
+end
