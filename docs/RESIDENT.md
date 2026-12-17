@@ -576,8 +576,8 @@ Relative to the post-clear CPU, later writes are confined to two scratch
 words and the selected epoch and fuel. Each completed publication has a
 sanitized slot. The [same trace](../FormLang/Architecture/ServiceResidentIssueReport.lean)
 supplies the ordered prices, final balances, last poll, RET and the mapped
-20,524-step cleanup certificate. Later intake and publication remain
-projected effects, not a continuous C execution or a hardware timing claim.
+20,524-step cleanup certificate. Later intake, outgoing I/O and scheduler
+continuation still use projected effects, not continuous C execution.
 
 ### From a paid decision to the guest CALL
 
@@ -637,6 +637,37 @@ in `5*i + 4` steps and cannot reach the answer test. This is a separate
 input to the readback loop, not a reachable fault on the certified path.
 The proof concerns the sequential projection, not physical erasure, arbitrary
 interrupts during cleanup, or execution of the following C instructions.
+
+### Live answer and packed slot clearing
+
+[`Issue.Dispatch.answered`](../FormLang/Architecture/ServiceResidentAnswer.lean)
+keeps the same ordered admissions, devices, guest returns and service costs.
+A rejected or cancelled request enters the clear loop directly. A paid
+request [checks the returned pair](../FormLang/Architecture/ServiceResidentAnswerLink.lean)
+at `0x11ea01`: `(0,0)` encodes invalid in six instructions, and `(1,v)` with
+`v < 256` encodes a result in nine. Starting there instead with a
+[malformed pair](../FormLang/Architecture/ServiceResidentAnswerRefusal.lean)
+reaches `0x11e77c` in four or six instructions with unchanged RAM. That
+negative control does not assert a faulty return from a verified guest.
+
+Count from the first multiply at `0x11e80a`. The [byte stores](../FormLang/Architecture/ServiceResidentAnswerTiming.lean)
+clear offset 0 at tick 2, then offsets `1 + 2*i` and `2 + 2*i` at ticks
+`6 + 5*i` and `8 + 5*i` for `i < 135`. The entire 271-byte slot is
+[clean by tick 678](../FormLang/Architecture/ServiceResidentAnswerEarly.lean),
+not earlier if its last byte was dirty. At [every cut](../FormLang/Architecture/ServiceResidentAnswerService.lean)
+other slots retain their bytes even across a shared word. Staging stays
+zero and the account bank, nonce and guest freshness are preserved.
+The [sequence word](../FormLang/Architecture/ServiceResidentAnswerPrefix.lean)
+changes only at tick 681, modulo 2^64. The reached CPU at `0x11e848`
+contains the [35-byte reply and its 17-byte ticket](../FormLang/Architecture/ServiceResidentAnswerAtWire.lean)
+in live registers and memory. This establishes neither transmission nor
+receipt of the ticket.
+
+[Answer accounting](../FormLang/Architecture/ServiceResidentAnswerRate.lean)
+adds 681, 687 or 690 instructions per entry. The counted scheduler, gate,
+packet, admission and answer work totals 1,033–13,975 projected instructions
+per batch, plus the existing service bill once. This excludes UART traffic,
+startup and shutdown, and does not bound elapsed time.
 
 ### Controller prefix isolation
 
@@ -1195,6 +1226,11 @@ first and last staging stores, the translated RET and a changed return
 slot, reloaded registers, neighboring sentinel words and all 256 cleared
 words. It mutates the CALL, a store, RET and the comparison. It also injects
 a dirty word at scan indices 0, 127 and 255 and checks the refusal cuts.
+The successful reset feeds the answer guard directly; the reloaded result
+byte must replace the stale scratch byte. Separate [answer controls](../scripts/kernel/Check.lean)
+exercise all four responses and three malformed pairs for each of owners 0
+and 15, including sequence wrap, shared boundary bytes, all 4,336 slot bytes
+and six instruction mutations.
 
 The [linked terminal fixture](../scripts/kernel/Check.lean) ran all three
 routes on dirty data with poisoned registers. It checked both sides of the

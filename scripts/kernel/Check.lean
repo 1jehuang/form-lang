@@ -1031,6 +1031,10 @@ private def checkReclaim (base : FormLang.Backend.X64.XSt) : IO Unit := do
     done.cpu.m.mem (data-8) == 0xfeed && done.cpu.m.mem (data+2048) == 0xbeef)
   for i in [0:256] do
     require s!"reclaim word {i}" (done.cpu.m.mem (data+8*i) == 0)
+  -- Use the reset's actual reloaded pair, including the nonzero scratch byte.
+  let some join := Answer.run 9 done | throw (IO.userError "reset to answer")
+  require "reloaded answer" (join.pc == 0x11e80a && join.cpu.r 6 == 3 &&
+    join.cpu.r 8 == 0x42 && join.cpu.r 5 == done.cpu.r 5)
   -- Fault injections at scan entry only, not claimed reachable from the guest.
   for i in [0, 127, 255] do
     let dirty := {scan with cpu := scan.cpu.setM (data+8*i) (2^63)}
