@@ -19,6 +19,7 @@ import FormLang.Architecture.ServiceResidentSubmitMixed
 import FormLang.Architecture.ServiceResidentGateRun
 import FormLang.Architecture.ServiceResidentPacketChain
 import FormLang.Architecture.ServiceResidentIssueRun
+import FormLang.Architecture.ServiceResidentTransferDefs
 import FormLang.Architecture.ServiceResidentRelayDefs
 import FormLang.Architecture.ServiceResidentRelayLatch
 open FormLang.Architecture
@@ -802,8 +803,39 @@ private def checkPacket (base : FormLang.Backend.X64.XSt) (owner : Nat) : IO Uni
 
 #print axioms checkPacket
 
--- Extend the pre-guard packet (sequence 42) with a three-byte purchase.
--- All input changes precede Gate.entry, including the two poisoned spills.
+private def payload (k : Nat) := (0xff + 131*k) % 256
+
+-- Fixed live-RAM projection, starting at the actual debit edge.
+private def checkTransfer (s : Gate.S) (len : Nat) : IO Unit := do
+  let total := if len == 0 then 12 else 13 + 5*len
+  let k := len/2
+  let cut := if len == 0 then 2 else 3 + 5*k
+  let some mid := Transfer.run cut s | throw (IO.userError "transfer prefix")
+  require s!"transfer cut {len}" (mid.pc == (if len == 0 then 0x11e6e8 else 0x11e6d2) &&
+    mid.cpu.m.mem (0x11b900 + 8*k) == 0xdead)
+  for i in [:k] do
+    require s!"transfer prefix {i}" (mid.cpu.m.mem (0x11b900 + 8*i) == payload i)
+  let some call := Transfer.run (total-cut-1) mid | throw (IO.userError "transfer suffix")
+  let some t := Transfer.step call | throw (IO.userError "transfer call")
+  let y := t.cpu
+  require s!"transfer entry {len}" (call.pc == 0x11e70e && t.pc == 0x10040f &&
+    (Transfer.step t).isNone && y.r 4 == 0x11af88 && y.m.mem 0x11af88 == 0x11e713 &&
+    y.r 7 == 0xe5 && y.r 6 == 0x11b900/8 && y.r 1 == len && y.r 2 == len &&
+    y.m.mem 0x11afa8 == 0x11b900/8 && y.m.mem 0x11afb0 == 0x0011223344556677 &&
+    y.m.mem 0x11afb8 == 0 && y.m.mem 0x11c100 == s.cpu.m.mem 0x11c100)
+  for i in [:256] do
+    require s!"transfer array {len}/{i}" (y.m.mem (0x11b900 + 8*i) ==
+      (if i < len then payload i else 0xdead))
+  if len == 3 then
+    let some store := Transfer.step mid | throw (IO.userError "transfer load")
+    for edge in [mid, store, call] do
+      let bad := ServiceResidentPacked.store edge.cpu edge.pc 0xff
+      require s!"transfer mutation {edge.pc}" ((Transfer.fetch bad.m.mem edge.pc).isNone &&
+        (Transfer.step {edge with cpu := bad}).isNone)
+
+#print axioms checkTransfer
+
+-- All inputs, including the poisoned stack and destination, precede Gate.entry.
 private def checkIssue (ready : FormLang.Backend.X64.XSt) (owner : Nat) : IO Unit := do
   let put := ServiceResidentPacked.store
   let p := 0x11c100 + 271*owner
@@ -816,14 +848,14 @@ private def checkIssue (ready : FormLang.Backend.X64.XSt) (owner : Nat) : IO Uni
     put x (p+3+i) (v >>> (8*i)).toUInt8) seed
   let paid := ticket epoch
   let low := paid.setM (bank+8) 2
-  let check := fun (x : FormLang.Backend.X64.XSt) (initial n next fuel status : Nat) => do
+  let check := fun (x : FormLang.Backend.X64.XSt) (len initial n next fuel status : Nat) => do
     let some s := Packet.drive 44 (Gate.entry (x.setM bank initial))
       | throw (IO.userError s!"issue packet {owner}/{n}")
     let some r := Issue.run 69 s | throw (IO.userError "issue restore")
     let z := r.cpu
     require s!"issue restored {owner}/{n}" (s.pc == 0x11e63a && r.pc == 0x11e682 &&
       z.r 1 == p+3 && z.r 2 == owner && z.r 4 == 0x11af90 && z.r 6 == 1 &&
-      z.r 8 == s.cpu.r 8 && z.r 9 == 0 && z.r 11 == 3 && z.r 13 == x.r 13 &&
+      z.r 8 == s.cpu.r 8 && z.r 9 == 0 && z.r 11 == len && z.r 13 == x.r 13 &&
       z.m.mem 0x11af98 == 0 && z.m.mem 0x11afa0 == owner)
     let some u := Issue.run ((min n 82)-69) r | throw (IO.userError s!"issue run {n}")
     let some t := Issue.run (n-82) u | throw (IO.userError "issue final store")
@@ -834,12 +866,27 @@ private def checkIssue (ready : FormLang.Backend.X64.XSt) (owner : Nat) : IO Uni
       y.m.mem other == x.m.mem other && y.m.mem (other+8) == x.m.mem (other+8))
     if n == 83 then
       require "issue epoch before debit" (u.pc == 0x11e6c4 && u.cpu.m.mem bank == next &&
-        u.cpu.m.mem (bank+8) == 17 && y.r 0 == next)
-  check (paid.setM (bank+8) 17) epoch 83 (epoch+1) 14 14
-  check (put low (p+11) 1) epoch 80 (epoch+1) 2 1
-  check low (epoch+1) 76 (epoch+1) 2 0
-  check ((ticket (2^64-1)).setM (bank+8) 17) (2^64-1) 73 (2^64-1) 17 0
-  check low epoch 81 epoch 2 0
+        u.cpu.m.mem (bank+8) == len+14 && y.r 0 == next)
+      checkTransfer t len
+  for len in [3, 0, 256] do
+    let put16 := fun x a (v : Nat) => put (put x a v.toUInt8) (a+1) (v/256).toUInt8
+    let x := put (put16 (put16 paid (p+1) (12+len)) (p+13) len) (p+12) 0xe5
+    let x := ((x.setM 0x11afa8 1).setM 0x11afb0 0xff11223344556677).setM 0x11afb8 2
+    -- Pack only intersecting qwords on demand, preserving partial header cells.
+    let mem : Prime.Mem := fun a =>
+      if 0x11b900 ≤ a && a < 0x11c100 then 0xdead
+      else if p+15 < a+8 && a < p+15+len then
+        (List.range 8).foldl (fun acc j =>
+          let b := if p+15 ≤ a+j && a+j < p+15+len then payload (a+j-(p+15))
+            else (Prime.image x.m.mem (a+j)).toNat
+          acc + b * 256^j) 0
+      else x.m.mem a
+    let input := {x with m := {x.m with mem}}
+    check (input.setM (bank+8) (len+14)) len epoch 83 (epoch+1) 14 14
+  check (put low (p+11) 1) 3 epoch 80 (epoch+1) 2 1
+  check low 3 (epoch+1) 76 (epoch+1) 2 0
+  check ((ticket (2^64-1)).setM (bank+8) 17) 3 (2^64-1) 73 (2^64-1) 17 0
+  check low 3 epoch 81 epoch 2 0
   -- Corrupt the OR opcode, loop displacement, bank compare and final store.
   for (pc, offset) in [(0x11e663,1), (0x11e66a,1), (0x11e690,1), (0x11e6c4,1)] do
     let bad := put paid (pc+offset) 0xff
