@@ -1376,6 +1376,44 @@ slot clearing and publication. These results cover a single substituted
 visit in the fixed 64-bit projection, not reboot replay protection,
 caller authentication, C execution or physical device enforcement.
 
+### What happens to a charge if the ACK is lost or the VM reboots?
+
+A publication counts **before** the first ACK byte. For a boot whose
+consumed input agrees with a checked forecast on their common prefix,
+[Live.at_row](../FormLang/Architecture/ServiceResidentCustodyRead.lean)
+decodes the actual receive window up to that publication's absolute
+cursor. Its ledger is exactly the published prefix, including the current
+row. Neither successful transmission nor a future ACK is assumed.
+[Live.account](../FormLang/Architecture/ServiceResidentCustodyAccount.lean)
+reads the corresponding epoch and fuel in the projected publication RAM.
+[Live.service](../FormLang/Architecture/ServiceResidentCustodyGate.lean)
+ties that occurrence to its approved cancellation or guest work.
+
+[Custody.execute](../FormLang/Architecture/ServiceResidentCustody.lean)
+starts from a successful replay check for one principal. It supplies a
+complete publication history, realizable with immediate UART readiness
+on independently initialized projected boots. For arbitrary observed
+prefixes, the debit is the sum of three amounts:
+
+1. the principal's observed charges, in order across slot changes;
+2. approved boot publications absent from those prefixes;
+3. jobs debited on abandoned paths, including settlement before guest issue.
+
+The same partition counts epoch advances, even for zero-fuel jobs.
+At a restart boundary the preceding endpoint and the following starting
+snapshot must agree. With that snapshot, [the next review rejects a
+copied packet](../FormLang/Architecture/ServiceResidentCustodyStale.lean)
+even if the principal moves to another slot.
+
+**The guest alone cannot enforce this across reboots.** Two fresh
+[volatile runs](../FormLang/Architecture/ServiceResidentCustodyRepeat.lean)
+can repeat the same paid transcript. The separate replay checker rejects
+the duplicate visit when that principal has a charge. The regression
+compares synthetic forecasts, a lost ACK, an absent slot, rollback and a
+valid successor. This is not authentication, durable storage or a proof
+that the host supplied the latest checkpoint. The supervisor and protected
+anchor remain trusted.
+
 Including [reply TX](../FormLang/Architecture/ServiceResidentTransmitInvoice.lean),
 the same components for `R` successful batches cost between `1522R` and
 `min(4480017319R, 17319R + 8j)` plus service once, where `j` is the final
