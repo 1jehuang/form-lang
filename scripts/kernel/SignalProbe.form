@@ -1,0 +1,178 @@
+system
+# Static x86-64 guest. State: phase, self pid, USR1 mask, pending bits.
+space state 32
+space alternate 65536
+space stackSpec 24
+space action 32
+string passed "FORM SIGNAL PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine jmp finish
+machine failed:
+machine mov $1, %edi
+machine finish:
+machine mov $60, %eax
+machine syscall
+machine jmp failed
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+machine restore:
+machine mov $15, %eax
+machine syscall
+machine jmp failed
+
+# Pass actual handler entry RSP and deliberately destroy live register values.
+machine receive:
+machine mov %rsp, %rcx
+machine pxor %xmm3, %xmm3
+machine xor %r9d, %r9d
+machine jmp inspectSignal
+machine fk_0_abortProbe:
+machine jmp failed
+
+# First check the unblock syscall's return, then the edited fault context.
+machine fk_0_faultProbe:
+machine mov $12345, %r9d
+machine movq %r9, %xmm3
+machine mov $42, %eax
+machine faultSite:
+machine ud2
+machine resumeSite:
+machine cmp $73, %rax
+machine jne failed
+machine cmp $12345, %r9
+machine jne failed
+machine movq %xmm3, %rax
+machine ret
+
+proc inspectSignal sig info context sp
+local base top p phase v expected
+base = addr alternate
+top = base + 65536
+if sp < base goto bad
+if sp >= top goto bad
+v = sp & 15
+if v != 8 goto bad
+v = load32 info
+if v != sig goto bad
+p = addr state
+phase = load64 p
+v = load32 info 8
+if sig == 4 goto fault
+if sig != 10 goto bad
+if phase != 1 goto bad
+if v != 0 goto bad
+v = load32 info 16
+expected = load64 p 8
+if v != expected goto bad
+store64 p 2
+return 0
+fault:
+if phase != 2 goto bad
+if v != 2 goto bad
+expected = addr faultSite
+v = load64 info 16
+if v != expected goto bad
+# uc_mcontext.gregs[REG_RIP] and [REG_RAX]
+v = load64 context 168
+if v != expected goto bad
+v = load64 context 144
+if v != 42 goto bad
+v = addr resumeSite
+store64 context v 168
+store64 context 73 144
+store64 p 3
+return 0
+bad:
+call abortProbe
+return 1
+end
+
+proc probe
+local a s p mask pending v pid text
+s = addr stackSpec
+v = addr alternate
+store64 s v
+store64 s 65536 16
+v = call raw 131 s 0 0 0
+if v != 0 goto bad
+a = addr action
+v = addr receive
+store64 a v
+# SA_ONSTACK | SA_RESTORER | SA_SIGINFO
+store64 a 0x0c000004 8
+v = addr restore
+store64 a v 16
+v = call raw 13 10 a 0 8
+if v != 0 goto bad
+v = call raw 13 4 a 0 8
+if v != 0 goto bad
+p = addr state
+mask = p + 16
+pending = p + 24
+store64 mask 512
+v = call raw 14 2 mask 0 8
+if v != 0 goto bad
+pid = call raw 39 0 0 0 0
+if pid == 0 goto bad
+if pid > 0x7fffffff goto bad
+store64 p pid 8
+v = call raw 62 pid 10 0 0
+if v != 0 goto bad
+v = call raw 127 pending 8 0 0
+if v != 0 goto bad
+v = load64 pending
+if v != 512 goto bad
+v = load64 p
+if v != 0 goto bad
+store64 p 1
+v = call raw 14 1 mask 0 8
+if v != 0 goto bad
+v = load64 p
+if v != 2 goto bad
+v = call raw 127 pending 8 0 0
+if v != 0 goto bad
+v = load64 pending
+if v != 0 goto bad
+v = call faultProbe
+if v != 12345 goto bad
+v = load64 p
+if v != 3 goto bad
+v = call raw 14 0 0 mask 8
+if v != 0 goto bad
+v = load64 mask
+if v != 0 goto bad
+text = addr passed
+call writePass text
+return 0
+bad:
+return 1
+end
+
+machine .text
+machine fk_1_writePass:
+machine sub $24, %rsp
+machine movdqu (%rdi), %xmm0
+machine movdqu %xmm0, (%rsp)
+machine movb $10, 16(%rsp)
+machine mov $1, %eax
+machine mov $1, %edi
+machine mov %rsp, %rsi
+machine mov $17, %edx
+machine syscall
+machine cmp $17, %rax
+machine jne failed
+machine add $24, %rsp
+machine ret
