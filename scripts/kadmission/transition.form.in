@@ -1,0 +1,69 @@
+# Fixed-slot admission. Word addresses are relative to the third ABI argument.
+# r0 = epoch, r1 = requested charge, r16 = guard and final decision.
+# r17 holds a word address or its value, r18 a comparison operand, r19 room.
+# Each saturating difference in r16 must be zero to continue. Equality needs
+# both directions. The nonzero arms of I 16 follow the committing path.
+
+# The caller in protected CUR must own this row.
+S L 17 60
+S R 17 17
+S L 18 {owner}
+S M 16 17 18  I 16
+S M 16 18 17  I 16
+
+# Require the starting phase: free (0), queued (1), or running (2).
+S L 17 {phase_word}
+S R 17 17
+S L 18 {before}
+S M 16 17 18  I 16
+S M 16 18 17  I 16
+
+# Match the epoch and exclude the permanently retired maximum epoch.
+S L 17 {epoch_word}
+S R 17 17
+S M 16 17 0  I 16
+S M 16 0 17  I 16
+S L 18 18446744073709551614
+S M 16 0 18  I 16
+
+# Require a positive request. Reserve expects an empty slot, dispatch and
+# finish must repeat the exact amount that was reserved.
+S L 18 1
+S M 16 18 1  I 16
+S L 17 {charge_word}
+S R 17 17
+S L 18 0
+S M 16 17 {expected_charge_reg}  I 16
+S M 16 {expected_charge_reg} 17  I 16
+
+# Check the capacity bound, then subtract the peer charge rather than
+# adding untrusted amounts. If the peer alone exceeds capacity, room is 0.
+S L 17 {capacity_word}
+S R 17 17
+S L 18 18446744073709551615
+S M 16 17 18  I 16
+S L 18 {peer_charge_word}
+S R 18 18
+S M 19 17 18
+S M 16 1 19  I 16
+
+# Commit only this triple. Finish advances the epoch and releases the charge.
+S L 17 {phase_word}
+S L 16 {after}
+S T 17 16
+S L 17 {epoch_word}
+S L 18 {epoch_step}
+S P 16 0 18
+S T 17 16
+S L 17 {charge_word}
+S L 18 0
+S T 17 {new_charge_reg}
+L 16 1
+
+# Reject without a store, unwinding guards from innermost to outermost.
+L 16 0  L 16 0  # room, capacity bound
+L 16 0  L 16 0  # charge equality
+L 16 0  L 16 0  # positive request, epoch bound
+L 16 0  L 16 0  # epoch equality
+L 16 0  L 16 0  # phase equality
+L 16 0  L 16 0  # owner equality
