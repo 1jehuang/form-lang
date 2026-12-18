@@ -131,6 +131,7 @@ def verify(source, reject=None, reference=None):
                      stdout=sp.PIPE, stderr=sp.STDOUT, timeout=45)
         if reference is not None:
             require(run.returncode == 0 and b'checked pageMeasured by term\n' in run.stdout
+                    and b'checked pageDelivered by term\n' in run.stdout
                     and output.read_bytes() == reference.read_bytes(), 'measured program or proof differs')
     if reject:
         require(run.returncode == 1 and f'declaration {reject} failed type checking'.encode() in run.stdout,

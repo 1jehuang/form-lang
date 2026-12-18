@@ -1,0 +1,156 @@
+import XpsTrace
+import XpsBuffer
+
+# A fresh ordinary (not semaphore) 64-bit event counter. Successful
+# transfers are exclusive, full-width, with no intervening writer, signal,
+# cancellation, reuse or OS error. This proves the arithmetic interface,
+# not the kernel's implementation of eventfd, copies, scheduling or poll.
+# B = 2^32, so n*B+s is the unsigned two-field packing in Map.form.
+def xBase32 : XBits := xFourMore (xFourMore (xFourMore xHigh))
+def xPayload (b s n : Count) : Count := addN (timesI n b) s
+
+theorem xScaleRoom (d : XShift) (law : XDouble d) (x : Count) (hx : IsCount x)
+    (live : LeN 1 x) : LtN x (d x) :=
+  law x hx (LeN (succN x)) (nat_add_succ x zeroN hx (fun (n : Count) => LeN n (addN x x))
+    (nat_add_le_add_left 1 x x hx live))
+
+theorem xBaseNat : XWordNat xBase32 := xFourNat (xFourMore (xFourMore xHigh))
+  (xFourNat (xFourMore xHigh) (xFourNat xHigh xHighNat))
+
+theorem xHighPos (d : XShift) (law : XDouble d) : LeN 1 (xHigh d) :=
+  nat_le_trans 1 (xLow d) (xHigh d) (xLowPositive d law)
+    (nat_le_trans (xLow d) (xFourMore xLow d) (xHigh d) (xFourRaises xLow xLowNat d law)
+      (nat_le_trans (xFourMore xLow d) (xFourMore (xFourMore xLow) d) (xHigh d)
+        (xFourRaises (xFourMore xLow) (xFourNat xLow xLowNat) d law)
+        (xFourRaises (xFourMore (xFourMore xLow)) (xFourNat (xFourMore xLow) (xFourNat xLow xLowNat)) d law)))
+
+theorem xBaseRoom (d : XShift) (law : XDouble d) : LtN (succN (xHigh d)) (xBase32 d) := by
+  have hn : IsCount (xHigh d) := xHighNat d law;
+  have one : LeN 1 (xHigh d) := xHighPos d law;
+  have left : LtN (xHigh d) (d (xHigh d)) := xScaleRoom d law (xHigh d) hn one;
+  have h1 : IsCount (d (xHigh d)) := xTwiceCount d law (xHigh d) hn;
+  have right : LtN (d (xHigh d)) (d (d (xHigh d))) := xScaleRoom d law (d (xHigh d)) h1
+    (nat_le_trans 1 (xHigh d) (d (xHigh d)) one (xRaises d law (xHigh d) hn));
+  have small : LtN (succN (xHigh d)) (d (d (xHigh d))) :=
+    nat_lt_of_le_of_lt (succN (xHigh d)) (d (xHigh d)) (d (d (xHigh d))) left right;
+  have h2 : IsCount (d (d (xHigh d))) := xTwiceCount d law (d (xHigh d)) h1;
+  have two : LeN (d (d (xHigh d))) (xFourMore xHigh d) :=
+    nat_le_trans (d (d (xHigh d))) (d (d (d (xHigh d)))) (xFourMore xHigh d)
+      (xRaises d law (d (d (xHigh d))) h2) (xRaises d law (d (d (d (xHigh d))))
+        (xTwiceCount d law (d (d (xHigh d))) h2));
+  exact nat_le_trans (succN (succN (xHigh d))) (d (d (xHigh d))) (xBase32 d) small
+    (nat_le_trans (d (d (xHigh d))) (xFourMore xHigh d) (xBase32 d) two
+      (nat_le_trans (xFourMore xHigh d) (xFourMore (xFourMore xHigh) d) (xBase32 d)
+        (xFourRaises (xFourMore xHigh) (xFourNat xHigh xHighNat) d law)
+        (xFourRaises (xFourMore (xFourMore xHigh)) (xFourNat (xFourMore xHigh) (xFourNat xHigh xHighNat)) d law)))
+
+# 0 is not ready. B^2-1 is invalid. Positive payloads must be at
+# most B^2-2. DivRem also proves the mathematical inverse of packing.
+structure XFields (b s n : Count) : Prop where
+  decode : DivRem (xPayload b s n) b n s;
+  safe : LtN (succN (xPayload b s n)) (timesI b b)
+
+theorem xPackFields {s n b : Count} (hs : IsCount s) (hn : IsCount n) (hb : IsCount b)
+    (ls : LtN s b) (ln : LtN (succN n) b) : XFields b s n := by
+  have pos : LtN zeroN b := nat_le_trans 1 (succN s) b (nat_succ_le_succ zeroN s hs) ls;
+  have decode : DivRem (xPayload b s n) b n s :=
+    both_intro (IsCount n) (Both (IsCount s) (Both (LtN s b) (EqN (xPayload b s n) (xPayload b s n)))) hn
+      (both_intro (IsCount s) (Both (LtN s b) (EqN (xPayload b s n) (xPayload b s n))) hs
+        (both_intro (LtN s b) (EqN (xPayload b s n) (xPayload b s n)) ls (nat_refl (xPayload b s n))));
+  have top : LtN (xPayload b s n) (timesI (succN n) b) := divrem_high (xPayload b s n) b n s hb decode;
+  exact XFields_mk b s n decode (nat_lt_of_le_of_lt (succN (xPayload b s n)) (timesI (succN n) b)
+    (timesI b b) top (xOffsetStrict hb pos (is_succ n hn) ln))
+
+theorem xFieldsOfScan {d : XShift} {xs : XHistory} {s n : Count} (law : XDouble d)
+    (inv : XInvariant d xs s n) : XFields (xBase32 d) s n := by
+  have result : XSummary (xPicked d xs) s n := XInvariant_summary d xs s n inv;
+  have hs : IsCount s := XSummary_first (xPicked d xs) s n result;
+  have hn : IsCount n := XSummary_count (xPicked d xs) s n result;
+  exact xInvBound law inv (XFields (xBase32 d) s n) (fun (lo : LeN s (xHigh d)) (hi : LeN n (xHigh d)) =>
+    xPackFields hs hn (xBaseNat d law)
+      (nat_lt_of_le_of_lt s (succN (xHigh d)) (xBase32 d) (nat_le_step s (xHigh d) lo) (xBaseRoom d law))
+      (nat_lt_of_le_of_lt (succN n) (succN (xHigh d)) (xBase32 d)
+        (nat_succ_le_succ n (xHigh d) hi) (xBaseRoom d law)))
+
+theorem xPayloadZero {b s n : Count} (hb : IsCount b) (out : XFields b s n)
+    (eq : EqN (xPayload b s n) zeroN) : Both (EqN n zeroN) (EqN s zeroN) := by
+  have hit : DivRem (xPayload b s n) b n s := XFields_decode b s n out;
+  have pos : LtN zeroN b := divrem_elim (xPayload b s n) b n s hit (LtN zeroN b)
+    (fun (hn : IsCount n) (hs : IsCount s) (lt : LtN s b) (same : EqN (xPayload b s n) (xPayload b s n)) =>
+      nat_le_trans 1 (succN s) b (nat_succ_le_succ zeroN s hs) lt);
+  have zero : DivRem zeroN b zeroN zeroN :=
+    both_intro (IsCount zeroN) (Both (IsCount zeroN) (Both (LtN zeroN b) (EqN zeroN zeroN))) is_zero
+      (both_intro (IsCount zeroN) (Both (LtN zeroN b) (EqN zeroN zeroN)) is_zero
+        (both_intro (LtN zeroN b) (EqN zeroN zeroN) pos (nat_refl zeroN)));
+  exact divrem_unique zeroN b n s zeroN zeroN hb (eq (fun (v : Count) => DivRem v b n s) hit) zero
+
+# eventIO's ordinary successful write adds the word. A full read returns
+# the counter and removes the value read. Failures have no success witness.
+def XPutEvent (limit before word after : Count) : Prop :=
+  Both (LtN (succN (addN before word)) limit) (EqN (addN before word) after)
+def XTakeEvent (before word after : Count) : Prop :=
+  Both (LtN zeroN before) (Both (EqN before word) (Both (IsCount after) (EqN (addN word after) before)))
+def XRound (b s n ready sent rest : Count) : Prop :=
+  Both (XPutEvent (timesI b b) zeroN (xPayload b s n) ready) (XTakeEvent ready sent rest)
+
+theorem xRoundExists {b s n : Count} (hb : IsCount b) (f : XFields b s n) (pos : LtN zeroN n) :
+    XRound b s n (xPayload b s n) (xPayload b s n) zeroN := by
+  have w : IsCount (xPayload b s n) := divrem_count (xPayload b s n) b n s hb (XFields_decode b s n f);
+  have ready : LtN zeroN (xPayload b s n) := nat_le_cases zeroN (xPayload b s n) w (LtN zeroN (xPayload b s n))
+    (fun (e : EqN zeroN (xPayload b s n)) => nat_not_succ_le_zero zeroN
+      (both_left (EqN n zeroN) (EqN s zeroN) (xPayloadZero hb f (nat_symm zeroN (xPayload b s n) e)) (LeN 1) pos)
+      (LtN zeroN (xPayload b s n))) (fun (lt : LtN zeroN (xPayload b s n)) => lt);
+  exact both_intro (XPutEvent (timesI b b) zeroN (xPayload b s n) (xPayload b s n))
+    (XTakeEvent (xPayload b s n) (xPayload b s n) zeroN)
+    (both_intro (LtN (succN (xPayload b s n)) (timesI b b)) (EqN (xPayload b s n) (xPayload b s n))
+      (XFields_safe b s n f) (nat_refl (xPayload b s n)))
+    (both_intro (LtN zeroN (xPayload b s n))
+      (Both (EqN (xPayload b s n) (xPayload b s n)) (Both (IsCount zeroN) (EqN (xPayload b s n) (xPayload b s n)))) ready
+      (both_intro (EqN (xPayload b s n) (xPayload b s n)) (Both (IsCount zeroN) (EqN (xPayload b s n) (xPayload b s n)))
+        (nat_refl (xPayload b s n)) (both_intro (IsCount zeroN) (EqN (xPayload b s n) (xPayload b s n))
+          is_zero (nat_refl (xPayload b s n)))))
+
+theorem xDrained {ready sent rest : Count} (h : XTakeEvent ready sent rest) (live : IsCount ready) :
+    Both (EqN ready sent) (EqN rest zeroN) :=
+  h (Both (EqN ready sent) (EqN rest zeroN)) (fun (pos : LtN zeroN ready)
+      (pair : Both (EqN ready sent) (Both (IsCount rest) (EqN (addN sent rest) ready))) =>
+    pair (Both (EqN ready sent) (EqN rest zeroN)) (fun (eq : EqN ready sent)
+        (rem : Both (IsCount rest) (EqN (addN sent rest) ready)) =>
+      rem (Both (EqN ready sent) (EqN rest zeroN))
+        (fun (hr : IsCount rest) (sum : EqN (addN sent rest) ready) =>
+        both_intro (EqN ready sent) (EqN rest zeroN) eq
+          (cancel_prefix sent (eq IsCount live) rest zeroN hr is_zero
+            (nat_trans (addN sent rest) sent (addN sent zeroN)
+              (nat_trans (addN sent rest) ready sent sum eq)
+              (nat_symm (addN sent zeroN) sent (nat_add_zero sent (eq IsCount live))))))))
+
+theorem xRoundExact {b s n ready sent rest : Count} (hb : IsCount b) (f : XFields b s n)
+    (run : XRound b s n ready sent rest) : Both (DivRem sent b n s) (EqN rest zeroN) := by
+  have w : IsCount (xPayload b s n) := divrem_count (xPayload b s n) b n s hb (XFields_decode b s n f);
+  have put : XPutEvent (timesI b b) zeroN (xPayload b s n) ready :=
+    both_left (XPutEvent (timesI b b) zeroN (xPayload b s n) ready) (XTakeEvent ready sent rest) run;
+  have result : EqN (xPayload b s n) ready := both_right (LtN (succN (xPayload b s n)) (timesI b b))
+    (EqN (xPayload b s n) ready) put;
+  have take : XTakeEvent ready sent rest :=
+    both_right (XPutEvent (timesI b b) zeroN (xPayload b s n) ready) (XTakeEvent ready sent rest) run;
+  exact xDrained take (result IsCount w) (Both (DivRem sent b n s) (EqN rest zeroN))
+    (fun (e : EqN ready sent) (empty : EqN rest zeroN) => both_intro (DivRem sent b n s) (EqN rest zeroN)
+      (nat_trans (xPayload b s n) ready sent result e (fun (v : Count) => DivRem v b n s) (XFields_decode b s n f)) empty)
+
+# A successful handoff certifies the actual unpacked register values and
+# the drained counter. No assumptions about the event reply beyond the
+# two transaction rules or about the output of any leaf call are needed.
+def XDelivered (d : XShift) (xs : XHistory) (s n sent rest : Count) : Prop :=
+  Both (XSummary (xPicked d xs) s n) (Both (DivRem sent (xBase32 d) n s) (EqN rest zeroN))
+theorem xDeliver (d : XShift) (law : XDouble d) (run : XLeafRun) (engine : XEngine d run)
+    (xs : XHistory) (s n : Count) (tr : XTrace run xs s n) (ready sent rest : Count)
+    (events : XRound (xBase32 d) s n ready sent rest) : XDelivered d xs s n sent rest := by
+  have inv : XInvariant d xs s n := xTraceCorrect tr d law engine;
+  exact both_intro (XSummary (xPicked d xs) s n) (Both (DivRem sent (xBase32 d) n s) (EqN rest zeroN))
+    (XInvariant_summary d xs s n inv) (xRoundExact (xBaseNat d law) (xFieldsOfScan law inv) events)
+
+theorem xDeliveryExists (d : XShift) (law : XDouble d) (run : XLeafRun) (engine : XEngine d run)
+    (xs : XHistory) (s n : Count) (tr : XTrace run xs s n) (pos : LtN zeroN n) :
+    XRound (xBase32 d) s n (xPayload (xBase32 d) s n) (xPayload (xBase32 d) s n) zeroN :=
+  @xRoundExists (xBase32 d) s n (xBaseNat d law)
+    (@xFieldsOfScan d xs s n law (xTraceCorrect tr d law engine)) pos
