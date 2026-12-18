@@ -210,8 +210,8 @@ self-hosted frontends and checks it against the
 [Lean handler](../FormLang/Architecture/KernelCompiler.lean).
 
 [Score](../scripts/formrace/score.py) measures warm checks including startup, not
-authoring. Observed Lean lines (reference statement / spec and proof support):
-KCarve 8/63, KReady 11/176, KPipe 17/167, KMap 11/104. These exclude Form sources.
+authoring. Lean lines at `4d4c2892` (reference statement / spec and proof support):
+KCarve 8/100, KReady 11/196, KPipe 17/167, KMap 11/104. These exclude Form sources.
 For a matched comparison fix tasks, failures, ISA and emulator, recording failed
 attempts, time to first passing commit, proof assumptions and trusted glue. No Rust
 ranking follows.

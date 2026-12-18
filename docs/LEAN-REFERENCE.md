@@ -121,12 +121,13 @@ parts checked. Only `.form` files are published, in one rename after the
 survey. Keep the parent private and stable. The exporter refuses an
 existing path or an empty set of matches.
 
-To recheck the entire export in **one fresh KVM guest** after building the
-[launcher](RESIDENT.md#linux-applications), pass the tree and compiler,
-not the Lean environment. The longer limits allow for the full collection:
+To recheck a whole collection in **one fresh QEMU TCG guest**, build the
+[launcher](RESIDENT.md#linux-applications) and bind the exported files and
+compiler, not the Lean environment. The longer limits allow for the full
+collection. Substitute `"$out/sys"` for `"$out/resident"` to check Sys.
 
 ```sh
-.lake/serverless/form-kernel --kvm --ticks 60000 --wall-ms 650000 \
+.lake/serverless/form-kernel --tcg --ticks 360000 --wall-ms 3600000 \
   --file /form ./form --tree /proofs "$out/resident" \
   -- /bin/sh -ec 'for p in /proofs/*/Part*.form; do /form --check "$p"; done'
 ```
@@ -173,60 +174,120 @@ not the Lean environment. The longer limits allow for the full collection:
 
 ### Coverage and limits
 
-`python3 -Bu scripts/test-term-replay.py --ports` checks 58 selected
-modules (607 theorem entries, 25,458 typed parameter occurrences), both
-checked-in examples, single and batch publication and negative controls.
-For example, Form rejects a lookup operation substituted for indexing
-evidence, a shifted offset in
-[`Burst.unroll`](../FormLang/Architecture/ServiceResidentBurstLine.lean),
-a missing successor in
-[`Block.atIndex`](../FormLang/Architecture/ServiceResidentAdvanceBlocks.lean)
-and zero substituted for a branch proof in
-[`Abort.clock`](../FormLang/Architecture/ServiceResidentAbortBudget.lean).
-It also rejects changing a shared operand in just one of two successive
-[premises](../FormLang/Architecture/ServiceResidentResponsiveFirstBill.lean).
+`python3 -Bu scripts/test-term-replay.py --ports` requires **65 complete
+inventories** (797 theorem entries, 32,579 typed parameter occurrences),
+both checked-in examples, single and batch publication, and negative
+controls. The [resident suite](../scripts/check-resident.sh) runs this gate.
+A truncated inventory fails even if every supplied theorem checks.
 
-The [supplied-image proof](../FormLang/Sys/KImage.lean) is a separate
-control. Replacing the fetch base `OUT` with zero only in the use of
-`fetchW_load` leaves the theorem and the argument type unchanged. Linux
-and QEMU TCG both rejected `M_T3_execution` and preserved the previous
-719,480-byte frame. The generalized Form theorem still takes the loading
-lemma as a parameter. It does not prove the premise about memory.
+The gate includes [reset](../FormLang/Sys/KScrub.lean),
+[allocation](../FormLang/Sys/KCarve.lean), [scheduling](../FormLang/Sys/KReady.lean),
+[guest execution](../FormLang/Sys/KGuest.lean), [admission](../FormLang/Sys/KAdmission.lean)
+and the [dispatch](../FormLang/Architecture/BootDispatch.lean) and
+[allocation](../FormLang/Architecture/BootCarve.lean) boot plans.
+These seven ports account for 190 entries and 7,121 typed parameter
+occurrences. Comparing the compiled modules before and after simplifying
+the proofs (`0fc8f9b9` to `4d4c2892`) gave identical types for all 142
+original named declarations, including 52 theorems. All 81 definition
+bodies and 13 constructor types also matched. No original named declaration
+gained an axiom dependency.
 
-The `CirculateChannels` and `NotifySlice` cases originally exceeded the
-524,288 parser-action limit even though their expanded proofs fit. Removing
-single-use aliases let both complete inventories pass the same checks.
+Two controls change a single argument in a witness, not its statement:
 
-With the [printer](../scripts/PortProof.form) at `0638b900`, the survey
-matched **1,307 of 2,267** module inventories. It retained all 1,252 matches
-from 0.1.0, adding 55 complete inventories and 450 theorem entries. Counts
-are per compiled module: generated names can occur in several module tables.
+* Use zero instead of `OUT` in `fetchW_load` in the
+  [supplied-image proof](../FormLang/Sys/KImage.lean). The loading lemma
+  is a parameter, not a fact about memory established by this port.
+* Count one load instead of two in the idle case of `KReady.scan_spec`.
+  A blocked probe reads both the link and the flag.
 
-| Count | All surveyed modules | Complete matches |
+Both Linux and QEMU TCG rejected the edits in `M_T3_execution` and
+`M_T5_spec`, preserving the previous 719,480-byte and 1,001,224-byte
+frames. Other controls substitute lookup for indexing evidence, shift an
+offset in [`Burst.unroll`](../FormLang/Architecture/ServiceResidentBurstLine.lean),
+drop a successor in [`Block.atIndex`](../FormLang/Architecture/ServiceResidentAdvanceBlocks.lean),
+replace a branch proof in [`Abort.clock`](../FormLang/Architecture/ServiceResidentAbortBudget.lean)
+with zero or change just one of two [shared premises](../FormLang/Architecture/ServiceResidentResponsiveFirstBill.lean).
+
+#### Whole-module surveys
+
+At `4d4c2892` the two surveys gave these counts. Only **complete** matches
+contribute to the numerators or the typed parameter totals. Entries include
+private and generated theorems. A name can occur in several module tables.
+
+| Scope | Modules matched / surveyed | Theorem entries matched / total | Typed parameter occurrences |
+| --- | ---: | ---: | ---: |
+| All Sys | 32 / 156 | 408 / 6,835 | 17,208 |
+| Of which `Sys.K*` | 25 / 100 | 319 / 3,158 | 14,150 |
+| `Architecture.ServiceResident*` | 1,390 / 2,267 | 8,577 / 19,237 | 484,574 |
+| Sys portion of the resident audit | 13 / 41 | 119 / 1,080 | 5,258 |
+| **Fixed resident audit (two preceding rows)** | **1,403 / 2,308** | **8,696 / 20,317** | **489,832** |
+
+The [audit](../scripts/kernel/Audit.lean) includes `KReady*`, `KResident*`
+and `KServiceRecovery*` from Sys. Do not add all of Sys to the audit.
+Its 30,707 audited declarations include non-theorems. These figures do not
+measure how much of the service can be verified without Lean.
+
+| First refusal in each excluded module | All Sys | `ServiceResident*` |
 | --- | ---: | ---: |
-| Theorem entries, including private and generated | 19,237 | 8,071 |
-| Distinct theorem names | 17,182 | 8,010 |
+| Expression budget | 77 | 377 |
+| Native Form check | 27 | 279 |
+| Conversion budget | 13 | 94 |
+| Unsupported packet or size limit | 4 | 80 |
+| No theorems | 3 | 24 |
+| Reference resource limit | 0 | 23 |
 
-The matched entries used 433,423 typed parameter occurrences. The
-[batch publisher](../scripts/test-term-replay.py) emitted 2,137 source files
-(166,371,595 bytes); 226 use generated `let` bindings. We reused the compiled
-inputs from the survey, ran the updated printer on all 1,693 extracted
-packets, and repeated the Lean comparison for every changed or newly
-accepted inventory. All 2,137 published parts passed a fresh Linux check.
+These are not counts of false theorems. For example, the `CirculateChannels`
+and `NotifySlice` inventories originally reached the 524,288 parser-action
+limit. Removing single-use aliases let both pass without raising it.
 
-The one-guest command above reported all 8,071 theorem checks in order,
-without a Lean installation inside the guest. In a separate comparison on
-[Form Kernel](RESIDENT.md#linux-applications) at `ef27d762`, each published
-`--proof-frame` output matched Linux byte for byte on KVM and QEMU TCG
-(1,599,860,920 bytes in total per backend). We reused comparisons for
-1,620 byte-identical parts with matching source and frame digests, rerunning
-both backends on the remaining 517. This is agreement on these inputs, not
-a proof of hardware correctness or equivalence between proof kernels.
+#### What changed
 
-The other 960 modules stopped at an expression budget (541), native Form
-check (315), unsupported packet or size limit (51), no theorems (24),
-reference resource limit (20) or conversion budget (9).
-These are the **first failures per module**, not a count of false theorems.
+Both surveys retained every module matched at `0100be51` (23 Sys and
+1,252 `ServiceResident*`). The Sys survey grew from 153 to 156 modules,
+but all nine new matches were in the original set.
+
+At `041a7343`, before the proof edits, 27 of the 156 Sys modules matched.
+All five Sys leaves above hit the expression budget. They now contribute
+156 entries. The total across the same 156 modules fell from 7,001 to
+6,835 as private lemmas and generated equations changed.
+
+To isolate the [adapter](../scripts/TermReplay.lean) changes from
+the proof changes, we also ran the adapter from `8ebde55f` on the compiled
+inputs from `4d4c2892` with the same printer and native checker. The
+control grouped inputs in batches of 16 and checked each match in its own
+Lean environment. It covered both the accepted and rejected modules.
+Neither survey lost an earlier match.
+
+| Scope | Earlier adapter: modules / entries | Current adapter: modules / entries | Additional entries |
+| --- | ---: | ---: | ---: |
+| Sys | 28 / 347 | 32 / 408 | 61 |
+| `ServiceResident*` | 1,307 / 8,071 | 1,390 / 8,577 | 506 |
+
+The earlier adapter hit the expression budget in `Lower` and failed the
+Form check for `KCarve`, `KServiceAckWire` and `KServiceMailboxCancel`.
+Of the 138 resident additions since `0100be51`, it already matched 55.
+The remaining 83 (51,151 typed parameter occurrences) stopped at the
+expression budget (46) or the Form check (37). In a separate comparison
+of the seven refined ports, it accepted five (153 entries), missing
+`KCarve` and `BootDispatch`. The boot plans are outside both surveys.
+
+#### Standalone checks
+
+A fresh QEMU TCG guest per collection reported all 408 and 8,577 theorem
+checks in order, without Lean in the guest. In separate batches, Linux and
+[Form Kernel](RESIDENT.md#linux-applications) under TCG produced identical
+`--proof-frame` bytes for every part:
+
+| Published collection | Form files | Source bytes | Frame bytes per backend |
+| --- | ---: | ---: | ---: |
+| Sys | 86 | 7,148,890 | 69,587,216 |
+| `ServiceResident*` | 2,398 | 190,579,141 | 1,921,933,280 |
+
+We reran all Sys comparisons and reused the resident comparisons only after
+checking that the sources, compiler, launcher and guest image were byte
+identical. This is agreement on those inputs, not hardware qualification
+or a proof that two kernels are equivalent. The earlier KVM comparison
+covered the 8,071-entry collection, not the new additions.
 
 The [fixed service contract](../FormLang/Architecture/ServiceResident.lean)
 now ports in five parts (26 theorem entries). This models the serial
@@ -342,6 +403,13 @@ absent. This removes the staging dependency, **not Lean**, from those builds.
 takes an action-indexed family of statements. The [text compiler](../FormLang/Stage2/Pipeline.lean)
 also has a direct statement proof. [pipeline_gen](../FormLang/Stage2/Bootstrap.lean)
 separately proves equality with the staged compiler, including the end cursor.
+
+At `4d4c2892` the compiled Sys tables contained 49 definitions in ten
+modules returning the literal builder type, down from 99 in 33 modules at
+`0100be51`. None of those definitions or direct references to `Sys.gen`
+in types or values remained in `Sys.K*`. This count does not unfold aliases
+or count distinct executables. The import check above also covers indirect
+dependencies.
 
 [Execution rules](../FormLang/Sys/Exec.lean) describe the statement, not the
 generator. Use `simp_cost` or the
