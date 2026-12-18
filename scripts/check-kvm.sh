@@ -10,8 +10,8 @@ trap 'rm -rf -- "$d"' EXIT
 scripts/serverless.sh
 lake build FormLang.Sys.KCarveX64 FormLang.Backend.X64DispatchPlans >/dev/null
 python3 -B scripts/serverless/kvm_accept.py
-lake env lean --run scripts/formrace/emit.lean "$d/payload.o" >/dev/null
-lake env lean --run scripts/formboot/Dispatch.lean "$d/dispatch.o" >/dev/null
+python3 -B scripts/kernel/objects.py "$d" Carve Dispatch
+mv "$d/carve.o" "$d/payload.o"
 bash scripts/formboot/qemu.sh "$d" normal kvm
 bash scripts/formboot/qemu.sh "$d" spinner kvm
 scripts/kprocess/check.sh kvm

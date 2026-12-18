@@ -30,8 +30,8 @@ example : (List.range 4).map (fun n => (history.output n).mem result) =
     [token true, token false, token false, 0] := by decide
 
 example : ∀ n, n < 4 →
-    Steps (compile (gen dispatch)) 0 (history.input n)
-      (compile (gen dispatch)).length (history.output n) (history.cost n) := by
+    Steps (compile dispatch) 0 (history.input n)
+      (compile dispatch).length (history.output n) (history.cost n) := by
   intro n _
   exact evaluate_compiled _
 
@@ -50,8 +50,8 @@ example : (history.input 3).mem (slot true) = 0 :=
     (n := 2) (m := 3) (by decide) (by decide) (by decide)
 
 example {t : MSt} {c : Cost Res}
-    (run : Steps (compile (gen dispatch)) 0 (history.input 2)
-      (compile (gen dispatch)).length t c) :
+    (run : Steps (compile dispatch) 0 (history.input 2)
+      (compile dispatch).length t c) :
     t = history.output 2 ∧ c = history.cost 2 := compiled_agrees run
 
 example : ∀ i, (history.output 3).mem (slot i) = 0 :=

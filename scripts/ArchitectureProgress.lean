@@ -15,7 +15,7 @@ def counters (i : Bool) : Component Nat Unit where
   rely s t := t = s
   stable _ _ _ _ := trivial
   impl := {
-    program := fun _ => bump i
+    program := fun _ => gen (bump i)
     checked := by
       intro s _ _ _
       cases i <;> exact ⟨_, _, straight_eval _ rfl s, rfl, rfl⟩ }

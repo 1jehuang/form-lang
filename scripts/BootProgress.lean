@@ -13,7 +13,7 @@ def args (i : Bool) : Nat → Nat :=
 def memory : Nat → Nat :=
   fun j => if j = slot false then token false else if j = slot true then token true else 0
 
-def evaluate (s : MSt) := (Isa.exec 5 (gen dispatch) s).getD (s, 0)
+def evaluate (s : MSt) := (Isa.exec 5 dispatch s).getD (s, 0)
 
 def inputs : Nat → MSt
   | 0 => ⟨args false, memory⟩

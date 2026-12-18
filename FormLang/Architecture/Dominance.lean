@@ -1,5 +1,5 @@
 import FormLang.Pareto
-import FormLang.Sys.Core
+import FormLang.Sys.Exec
 
 namespace FormLang.Architecture.Synthesis
 open Isa

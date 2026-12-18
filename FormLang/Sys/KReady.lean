@@ -1,4 +1,5 @@
-import FormLang.Sys.Kernel
+import FormLang.Sys.Exec
+import FormLang.Sys.TenantTable
 
 /-!
 Bounded round robin over `Kernel.Ring`. Word 60 points to the current record.
@@ -10,24 +11,7 @@ pointer. A miss does not store. The caller can invoke the same code again.
 namespace FormLang.Sys.KReady
 open Isa Sys Kernel
 
-def schedule : Sys Exp := do
-  let cur ← imm CUR
-  let p ← load cur
-  let link ← imm 3
-  let one ← imm 1
-  let found ← var 0
-  let left ← add (arg 0) found
-  whileNz left do
-    let a ← add p link
-    emit (.basic (.ld p.reg a.reg))
-    let f ← add p (arg 1)
-    let ready ← load f
-    ifZero ready (setSub left left one) do
-      store cur p
-      setImm found 1
-      setImm left 0
-  return found
-
+-- Statement witness for KernelReady.form.
 private def setup : Stmt :=
   .seq (.seq (.seq (.seq (.seq (.basic (.li 16 CUR)) (.basic (.ld 17 16)))
     (.basic (.li 18 3))) (.basic (.li 19 1))) (.basic (.li 20 0))) (.basic (.add 21 0 20))
@@ -42,7 +26,7 @@ private def accept : Stmt :=
 private def scan : Stmt :=
   .whilenz 21 (.seq probe (.ifz 24 (.basic (.sub 21 21 19)) accept))
 
-private theorem code : gen schedule = .seq setup scan := rfl
+def schedule : Stmt := .seq setup scan
 
 /-- Candidate after skipping `k` successors. -/
 def candidate (N i k : Nat) := (i + k + 1) % N
@@ -141,11 +125,11 @@ def missCost (N : Nat) := mk (8*N+7) (2*N+1) 0 (3*N+1)
 
 /-- Source and compiled executions agree, including the entire cost vector. -/
 def Ran (s u : MSt) (c : Cost Res) : Prop :=
-  Eval (gen schedule) s u c ∧
-  Steps (compile (gen schedule)) 0 s (compile (gen schedule)).length u c
+  Eval schedule s u c ∧
+  Steps (compile schedule) 0 s (compile schedule).length u c
 
-private theorem ran {s u c} (e : Eval (gen schedule) s u c) : Ran s u c :=
-  ⟨e, sys_correct schedule e⟩
+private theorem ran {s u c} (e : Eval schedule s u c) : Ran s u c :=
+  ⟨e, compile_run e⟩
 
 def Selected (s u : MSt) (j : Nat) : Prop :=
   u.regs 20 = 1 ∧ u.regs 17 = rec j ∧ u.mem = upd s.mem CUR (rec j)
@@ -168,14 +152,14 @@ theorem schedule_spec {N i : Nat} (s : MSt) (hn : s.regs 0 = N)
   rcases scan_spec hr hi N 0 v inv (by omega) (by simp) with
     ⟨k,u,lt,first,e,out⟩ | ⟨all,u,e,hf,hp,hm⟩
   · refine .inl ⟨k,u,lt,first,ran ?_,out⟩
-    rw [code]
+    rw [schedule]
     refine recost (.seq init e) ?_
     apply cost_ext <;> simp [hitCost, mk] <;> omega
   · refine .inr ⟨?_,u,ran ?_,hf,hp.trans hc.symm,hm⟩
     · intro j hj
       obtain ⟨k,lt,rfl⟩ := covers hi hj
       exact all k lt
-    · rw [code]
+    · rw [schedule]
       refine recost (.seq init e) ?_
       apply cost_ext <;> simp [missCost, mk] <;> omega
 
@@ -231,7 +215,7 @@ private theorem kept {p s u c} (r : Nat) (e : Eval p s u c) :
 theorem register_frame {s u c} (h : Ran s u c) (r : Nat) (outside : r < 16 ∨ 24 < r) :
     u.regs r = s.regs r := by
   apply kept r h.1
-  simp [code, setup, scan, probe, accept, keeps, execB, upd,
+  simp [schedule, setup, scan, probe, accept, keeps, execB, upd,
     show r ≠ 16 by omega, show r ≠ 17 by omega, show r ≠ 18 by omega,
     show r ≠ 19 by omega, show r ≠ 20 by omega, show r ≠ 21 by omega,
     show r ≠ 22 by omega, show r ≠ 23 by omega, show r ≠ 24 by omega]
@@ -243,7 +227,7 @@ def sample (a b c : Nat) : MSt :=
        | 76 => a | 80 => b | 84 => c | _ => 0⟩
 
 private def checkSample (a b c : Nat) :=
-  (run schedule (sample a b c) 16).map fun (u, cost) =>
+  (exec 16 schedule (sample a b c)).map fun (u, cost) =>
     (u.regs 20, u.regs 17, u.mem CUR, cost.get .instr)
 
 #guard checkSample 1 1 0 == some (1, 64, 64, 26)

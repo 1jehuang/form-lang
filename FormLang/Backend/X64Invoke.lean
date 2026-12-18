@@ -15,7 +15,7 @@ open Isa Sys
 
 def results : List XInstr := [.movR 0 8, .movR 2 9]
 def suffix := results ++ epi
-def code := compile (gen KGuest.guest)
+def code := compile KGuest.guest
 def lowered := lowerA code (suffix ++ [XInstr.ret])
 
 def object : Except String ByteArray := do

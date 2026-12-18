@@ -40,12 +40,13 @@ private theorem lookup {C : List Instr} {i : Instr} {k j : Nat}
 -- This finite check depends on the emitted layout, not on request size or fuel.
 set_option maxHeartbeats 1000000 in
 private theorem checked : Check 0 guestCode := by
+  conv => arg 2; cbv
   repeat' first | exact True.intro | apply And.intro
   all_goals
     intro E s h r
-    simp only [stepI, arg]
+    simp only [stepI]
     try split
-    all_goals simp [compile, Inv, Safe, KAccess.Reads, execB, upd] at h r ⊢
+    all_goals simp [Inv, Safe, KAccess.Reads, execB, upd] at h r ⊢
     all_goals try exact h
     all_goals try unfold Win at r ⊢
     all_goals grind only

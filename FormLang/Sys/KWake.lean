@@ -193,7 +193,7 @@ inductive Trace (d : Channel) (initial : Nat → Nat) : (Nat → Nat) → Prop w
   | get {s t : MSt} {c} : Trace d initial s.mem → Args d s →
       Eval (gen (receive d)) s t c → Trace d initial t.mem
   | pick {s t : MSt} {c} : Trace d initial s.mem → SchedArgs d s →
-      Eval (gen KReady.schedule) s t c → Trace d initial t.mem
+      Eval KReady.schedule s t c → Trace d initial t.mem
 
 private theorem agrees {p : Sys Unit} {u : MSt} {c} (e : Eval (gen p) s t c)
     (run : Ran p s u) : t = u := by
@@ -256,7 +256,7 @@ def pipeArgs : Sys Unit := do
 def pick : Sys Unit := do
   setImm (arg 0) channel.n
   setImm (arg 1) (4*channel.n)
-  emit (gen KReady.schedule)
+  emit KReady.schedule
 
 def program : Sys Unit := do
   pipeArgs

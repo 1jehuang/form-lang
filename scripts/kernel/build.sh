@@ -108,12 +108,12 @@ port_leaf() {
   {
     if [[ $fn == schedule ]]; then
       awk '/^def CUR : Nat := [0-9]+$/ {print "const CUR " $6; n++}
-           END {if (n != 1) exit 1}' FormLang/Sys/Kernel.lean || return 1
+           END {if (n != 1) exit 1}' FormLang/Sys/TenantTable.lean || return 1
     fi
     awk -v fn="$fn" '
-      /^private def setup : Stmt :=$/ {n++; on=1}
+      /^private def (setup|reject) : Stmt :=$/ {n++; on=1}
       on {print}
-      /^private theorem code : gen .* := rfl$/ && $6 == fn && on {on=0; m++}
+      /^def [a-z]+ : Stmt := / && $2 == fn {on=0; m++}
       END {if (n != 1 || m != 1 || on) exit 1}' "FormLang/Sys/$src.lean"
   } >"$d/$name.stmt"
   {
@@ -128,11 +128,12 @@ port_leaf() {
   cmp "$d/reference/$name.o" "$d/ported/$name.o"
 }
 port_leaf KScrub scrub Reset
+port_leaf KGuest guest Invoke --return 4,5
 port_leaf KReady schedule Ready --base 6291456 --return 20
 # A truncated or unsupported block must never emit a partial program.
 if { cat "$d/reset.stmt"; echo '.unexpected'; } | "$d/port" >"$d/invalid"; then exit 1; fi
 [[ ! -s $d/invalid ]]
-echo 'PASS: selected scrub and ready witnesses ported to independently checked, byte-identical ELF objects'
+echo 'PASS: selected scrub, guest and ready witnesses ported to independently checked, byte-identical ELF objects'
 (
   cd "$d"
   cp "$src/fixture.inc" "$src/console.inc" .

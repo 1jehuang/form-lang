@@ -49,8 +49,8 @@ check_boot(*assemble('boot', source))
 print('PASS actual boot.S save and restore/IRET byte slices')
 
 # Link the real compiler-generated dispatcher and carve payload, not dummy RETs.
-run('lake', 'env', 'lean', '--run', 'scripts/formboot/Dispatch.lean', str(out / 'dispatch.o'))
-run('lake', 'env', 'lean', '--run', 'scripts/formrace/emit.lean', str(out / 'payload.o'))
+run(sys.executable, '-B', 'scripts/kernel/objects.py', str(out), 'Carve', 'Dispatch')
+(out / 'carve.o').rename(out / 'payload.o')
 kernel = out / 'kernel'
 run('ld', '-m', 'elf_x86_64', '-z', 'max-page-size=4096', '-T', str(boot.parent / 'kernel.ld'),
     '-o', str(kernel), str(out / 'boot.o'), str(out / 'dispatch.o'), str(out / 'payload.o'))

@@ -93,7 +93,7 @@ private theorem checked (p : Stmt) {f s} (h : agrees f s) (ok : (check p f).1) :
     | cons => contradiction
   | whilenz => contradiction
 
-def source (i : Bool) (op : Op) := gen (transition (idOf i) false op)
+def source (i : Bool) (op : Op) := transition (idOf i) false op
 private theorem verified (i op) : (check (source i op) (assign forget 0 (some 0))).1 = true := by
   cases i <;> cases op <;> rfl
 

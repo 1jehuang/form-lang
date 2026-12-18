@@ -14,11 +14,11 @@ inductive Action (n : Nat) where
 
 variable {n : Nat} (cap : n ≤ 65536)
 
-def program : Action n → Sys Unit
+def program : Action n → Stmt
   | .dispatch => PairedProcedures.source .dispatch
   | .invoke => PairedProcedures.source .invoke
   | .reset => PairedProcedures.source .reset
-  | .account i op => do let _ ← transition (index cap i) false op; pure ()
+  | .account i op => transition (index cap i) false op
 
 def Outside (a : Nat) := ∀ t : Tenant, ∀ j, j < 7 → row t + j ≠ a
 
@@ -81,9 +81,9 @@ theorem implements : Implements (spec cap) id (program cap) := by
   intro s a v en
   change Valid s.mem at v
   change enabled s a at en
-  change ∃ u c, Eval (gen (program cap a)) s u c ∧ effect cap a s u c
+  change ∃ u c, Eval (program cap a) s u c ∧ effect cap a s u c
   have existing (r : PairedProcedures.Role) (ok : PairedProcedures.requires r s) :
-      ∃ u c, Eval (gen (PairedProcedures.source r)) s u c ∧ PairedProcedures.ensures r s u c := by
+      ∃ u c, Eval (PairedProcedures.source r) s u c ∧ PairedProcedures.ensures r s u c := by
     obtain ⟨u,c,run,post⟩ := PairedProcedures.implements r s () ((PairedProcedures.spec r).initial s ok) ok
     exact ⟨u,c,run,post.1⟩
   cases a with
@@ -92,7 +92,7 @@ theorem implements : Implements (spec cap) id (program cap) := by
   | reset => exact existing .reset trivial
   | account i op =>
     obtain ⟨u,c,run,_⟩ := transition_spec (index cap i) false op s
-    exact ⟨u,c,run,machine_safe (t := index cap i) (b := false) (op := op) v (sys_correct _ run)⟩
+    exact ⟨u,c,run,machine_safe (t := index cap i) (b := false) (op := op) v (compile_run run)⟩
 
 def certified : Certified (spec cap) id := ⟨program cap, implements cap⟩
 
@@ -164,7 +164,7 @@ theorem metered {s u c} {a : Action n} (v : Valid s.mem) (en : enabled s a)
       (Nat.add_le_add_right (Nat.mul_le_mul_left 19 post.loads) 12)
   | account i op =>
     obtain ⟨t,k,ev,_⟩ := transition_spec (index cap i) false op s
-    have e : k = c := (Steps.det (fetch_end _) (sys_correct _ ev) run).2
+    have e : k = c := (Steps.det (fetch_end _) (compile_run ev) run).2
     rw [← e]
     apply Nat.le_trans (bounded ev ?_)
     · change longest _ ≤ 54
@@ -180,7 +180,7 @@ def pairedAction : PairedProcedures.Role → Action 2
 theorem paired_source (r : PairedProcedures.Role) :
     program (by decide) (pairedAction r) = PairedProcedures.source r := by
   cases r with
-  | account b op => simp only [pairedAction,program,paired,PairedProcedures.source]
+  | account b op => simp only [pairedAction,program,paired,PairedProcedures.source]; rfl
   | _ => rfl
 
 /-- Coverage in the reverse direction prevents adding an unbound action. -/
@@ -197,7 +197,7 @@ theorem covered (a : Action 2) : ∃ r ∈ PairedProcedures.roles, pairedAction 
 
 def Bound (b : ByteArray) (a : Action 2) : Prop :=
   ∃ r ∈ PairedProcedures.roles, pairedAction r = a ∧
-    compile (gen (program (by decide) a)) = PairedProcedures.code r ∧
+    compile (program (by decide) a) = PairedProcedures.code r ∧
     ∃ text, PairedProcedures.emit r = .ok text ∧ text.size ≠ 0 ∧
       b.extract (PairedProcedures.offset r) (PairedProcedures.offset r + text.size) = text
 

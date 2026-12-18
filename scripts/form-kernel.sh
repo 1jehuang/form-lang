@@ -16,8 +16,8 @@ if lake env lean --run scripts/formrace/Handler.lean check "$out/truncated.bin" 
     echo 'truncated handler accepted' >&2; exit 1
 fi
 grep -q 'handler byte mismatch' "$out/control"
-lake env lean --run scripts/formrace/emit.lean "$out/form_carve.o"
-cc -shared -nostdlib -o "$out/carve.so" "$out/form_carve.o"
+python3 -B scripts/kernel/objects.py "$out" Carve
+cc -shared -nostdlib -o "$out/carve.so" "$out/carve.o"
 python3 scripts/formrace/carve.py "$out/carve.so"
-scripts/form-boot-x64.sh "$out/form_carve.o"
+scripts/form-boot-x64.sh "$out/carve.o"
 python3 scripts/formrace/score.py

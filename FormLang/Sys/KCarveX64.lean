@@ -4,8 +4,8 @@ import FormLang.Backend.X64Invoke
 namespace FormLang.Sys.KCarve
 open Isa Backend.X64
 
-def carveCode := compile (gen Architecture.BootCarve.allocator)
-theorem selected_code : carveCode = compile (gen carve) := rfl
+def carveCode := compile Architecture.BootCarve.allocator
+theorem selected_code : carveCode = compile carve := rfl
 def program := (fnCode carveCode 0).toOption.getD []
 
 theorem lower_ok : fnCode carveCode 0 = .ok program := rfl
@@ -34,7 +34,6 @@ private theorem paths {E : Env} {s : MSt} (w : Accessible E s) (bounds : Fits64 
       (.step rfl rfl True.intro (.step rfl rfl w.flag .refl)))))))))), rfl⟩
     change (if s.regs 2 - remaining s = 0 then (6 : Int) else 3, _, _) = _
     rw [ite_eq_left hz]
-    rfl
   · rw [ite_eq_right fit]
     have hn : s.regs 2 - remaining s ≠ 0 := Nat.ne_of_gt (Nat.sub_pos_of_lt (by omega))
     refine ⟨_, _, _, .step rfl rfl w.left (.step rfl rfl True.intro
@@ -42,7 +41,6 @@ private theorem paths {E : Env} {s : MSt} (w : Accessible E s) (bounds : Fits64 
       (.step rfl rfl True.intro (.step rfl rfl w.flag (.step rfl rfl True.intro .refl))))), rfl⟩
     change (if s.regs 2 - remaining s = 0 then (6 : Int) else 3, _, _) = _
     rw [ite_eq_right hn]
-    rfl
 
 def Post (s t : MSt) : Prop := Preserved s t ∧
   (if s.regs 2 ≤ remaining s then Success s t else Failure s t)

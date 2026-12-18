@@ -42,14 +42,14 @@ def fast : Stmt :=
   .seq (.basic (.li 16 CUR)) (.seq (.basic (.ld 17 16))
     (.seq (.basic (.li 18 132)) (.seq (.basic (.sub 20 18 17)) (.basic (.st 16 20)))))
 
-def program : Plan → Unit → Sys Unit
-  | baseline, _ => do let _ ← Kernel.yield; pure ()
-  | arithmetic, _ => emit fast
+def program : Plan → Unit → Stmt
+  | baseline, _ => gen Kernel.yield
+  | arithmetic, _ => fast
 
-theorem straight (p : Plan) : Straight (gen (program p ())) = true := by cases p <;> rfl
+theorem straight (p : Plan) : Straight (program p ()) = true := by cases p <;> rfl
 
 theorem correct (p : Plan) (s : MSt) (hs : ready s) :
-    step s (srun (gen (program p ())) s) := by
+    step s (srun (program p ()) s) := by
   cases p with
   | baseline =>
     obtain ⟨hc, hr, hf, _⟩ := yield_spec s

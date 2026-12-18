@@ -1,4 +1,5 @@
 import FormLang.Sys.Alloc
+import FormLang.Sys.TenantTable
 
 /-!
 # A tiny multi-tenant kernel in `Sys`: tenant table, per-tenant allocator, scheduler
@@ -33,13 +34,6 @@ set_option linter.deprecated false
 
 namespace FormLang.Sys.Kernel
 open Isa Sys
-
-/-- Current tenant pointer. -/
-def CUR : Nat := 60
-/-- Tenant table base. -/
-def TT : Nat := 64
-/-- Record address of tenant `i`. -/
-def rec (i : Nat) : Nat := TT + 4 * i
 
 /-! ## Per-tenant allocator (record pointer in `r0`) -/
 
@@ -119,9 +113,6 @@ theorem yield_spec (st : MSt) :
   refine ⟨?_, ?_, ?_, yield_cost ▸ sys_straight yield rfl st⟩ <;>
     simp [yield_code, yieldCode, srun, execB, upd, CUR]
   intro j hj; simp [hj]
-
-/-- Well-formed ring of `N` tenants: each record's `next` points at the next one. -/
-def Ring (N : Nat) (mem : Nat → Nat) : Prop := ∀ i, i < N → mem (rec i + 3) = rec ((i + 1) % N)
 
 theorem yield_ring (N i : Nat) (st : MSt) (hR : Ring N st.mem) (hi : i < N)
     (hc : st.mem CUR = rec i) :

@@ -7,19 +7,6 @@ read from r1. Compare at r1 = 2*pairs. No change to the installed reset.
 namespace FormLang.Sys.KScrub.Plans
 open Isa Sys ByteMem Backend.X64
 
-/-- Two consecutive store/increment steps share one decrement and back edge. -/
-def paired (pairs : Nat) : Sys Unit := do
-  let one ← imm 1
-  let zero ← imm 0
-  let left ← imm pairs
-  let p ← add (arg 0) zero
-  whileNz left do
-    store p zero
-    setAdd p p one
-    store p zero
-    setAdd p p one
-    setSub left left one
-
 private def setup (n : Nat) : Stmt :=
   .seq (.seq (.seq (.basic (.li 16 1)) (.basic (.li 17 0))) (.basic (.li 18 n)))
     (.basic (.add 19 0 17))
@@ -27,7 +14,8 @@ private def step : Stmt := .seq (.basic (.st 19 17)) (.basic (.add 19 19 16))
 private def body : Stmt :=
   .seq (.seq (.seq step (.basic (.st 19 17))) (.basic (.add 19 19 16)))
     (.basic (.sub 18 18 16))
-private theorem code (n : Nat) : gen (paired n) = .seq (setup n) (.whilenz 18 body) := rfl
+/-- Two consecutive store/increment steps share one decrement and back edge. -/
+def paired (n : Nat) : Stmt := .seq (setup n) (.whilenz 18 body)
 
 def pairedCost (n : Nat) : Cost Res := mk (5 + 7*n) 0 (2*n) (2*n + 1) 0
 
@@ -62,7 +50,7 @@ private theorem advance {s t : MSt} {n k : Nat} (h : Inv s n (k+1) t) :
 
 private theorem guarded (s : MSt) (n : Nat) {g : Basic → MSt → Prop}
     (init : GOk g (setup n) s) (safe : ∀ k t, Inv s n (k+1) t → GOk g body t) :
-    ∃ u, GEval g (gen (paired n)) s u (pairedCost n) ∧ Cleared s u (2*n) ∧ Preserved s u := by
+    ∃ u, GEval g (paired n) s u (pairedCost n) ∧ Cleared s u (2*n) ∧ Preserved s u := by
   have start : Inv s n n (srun (setup n) s) := by
     constructor
     · exact Nat.le_refl _
@@ -79,24 +67,24 @@ private theorem guarded (s : MSt) (n : Nat) {g : Basic → MSt → Prop}
   obtain ⟨u, he, hu⟩ := gwhile_exact (g := g) (r := 18) (body := body) (c := scost body)
     (Inv s n) (fun _ h => h.left) (fun k t h =>
       ⟨by rw [h.left]; omega, _, gstraight _ _ (safe k t h), advance h⟩) _ _ start
-  rw [code, cost]
+  rw [paired, cost]
   exact ⟨u, .seq (gstraight _ _ init) he, hu.mem, hu.frame⟩
 
 theorem paired_spec (s : MSt) (n : Nat) :
-    ∃ u, Eval (gen (paired n)) s u (pairedCost n) ∧ Cleared s u (2*n) ∧ Preserved s u := by
+    ∃ u, Eval (paired n) s u (pairedCost n) ∧ Cleared s u (2*n) ∧ Preserved s u := by
   obtain ⟨u, he, hm, hf⟩ := guarded s n (g := fun _ _ => True)
     (by simp [GOk, setup]) (by intros; simp [GOk, body, step])
   exact ⟨u, he.eval, hm, hf⟩
 
 theorem paired_isa (s : MSt) (n : Nat) :
-    ∃ u, Steps (compile (gen (paired n))) 0 s (compile (gen (paired n))).length u (pairedCost n) ∧
+    ∃ u, Steps (compile (paired n)) 0 s (compile (paired n)).length u (pairedCost n) ∧
       Cleared s u (2*n) ∧ Preserved s u := by
   obtain ⟨u, he, hm, hf⟩ := paired_spec s n
-  exact ⟨u, sys_correct (paired n) he, hm, hf⟩
+  exact ⟨u, compile_run he, hm, hf⟩
 
 /-- Arbitrary completed runs on the same input agree on the entire memory. -/
 theorem equivalent {s t u : MSt} {n : Nat} {c d : Cost Res} (len : s.regs 1 = 2*n)
-    (old : Eval (gen scrub) s t c) (new : Eval (gen (paired n)) s u d) :
+    (old : Eval scrub s t c) (new : Eval (paired n) s u d) :
     t.mem = u.mem ∧ Preserved s u ∧ c = scrubCost (2*n) ∧ d = pairedCost n := by
   obtain ⟨v, hv, hm, hf⟩ := paired_spec s n
   obtain ⟨rfl, rfl⟩ := Eval.det new hv
@@ -128,8 +116,8 @@ private theorem len_setup {n : Nat} (h : n < W) : xs (setup n) = 4 := by
   simp only [xs, setup, compile, List.cons_append, List.nil_append, List.map_cons, xLen, immediate h]
   rfl
 
-theorem lowers {n : Nat} (h : n < W) : lowerA (compile (gen (paired n))) = .ok (image n) := by
-  simp only [code, setup, body, step, compile, List.cons_append, List.nil_append, lowerA,
+theorem lowers {n : Nat} (h : n < W) : lowerA (compile (paired n)) = .ok (image n) := by
+  simp only [paired, setup, body, step, compile, List.cons_append, List.nil_append, lowerA,
     lowerFrom, lowerI, immediate h, tgt, start, List.map_take, List.map_cons, xLen]
   rfl
 
@@ -154,7 +142,7 @@ theorem execute {E : Env} {s : MSt} {t : XSt} {n : Nat} (h : Rel E s t)
   obtain ⟨u, he, hm, hf⟩ := guarded s n (g := SafeG E)
     (by simp [GOk, setup, SafeG, Safe, srun, execB, upd]; omega) (fun _ _ => safe_body a)
   have hp := lowers hn
-  rw [code] at hp he
+  rw [paired] at hp he
   obtain ⟨k, ek, v, x, r, f⟩ := x64_run_loop rfl rfl hp he h
   have hk : k = n := by
     have := congrArg (fun c => c.get .branch) ek
@@ -182,8 +170,8 @@ theorem beats_scrub {E : Env} {s : MSt} {t : XSt} {n : Nat} (h : Rel E s t)
   exact ⟨x,y,u,v,hx,hy,rx,ry,funext fun j => (mx j).trans (my j).symm,fx,fy,by omega⟩
 
 /-- Size of the successfully encoded SysV function at GP zero. -/
-def wrappedBytes (p : Sys Unit) : Except String Nat := do
-  let code ← fnCode (compile (gen p)) 0
+def wrappedBytes (p : Stmt) : Except String Nat := do
+  let code ← fnCode (compile p) 0
   return (← encodeAll code).size
 
 /-- At GP 0 the 1024-word specialization trades 17 additional bytes of

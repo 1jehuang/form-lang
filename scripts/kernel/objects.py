@@ -6,9 +6,11 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from form_objects import ROOT, checked_object
+from kernel_artifacts import check_artifacts
 
 # Expected claim and its independent row expression, memory base, return registers.
 LEAVES = {
+    'Carve': ('carve_image', 'carveRows', 0, None),
     'Reset': ('reset_image', 'resetRows', 0, None),
     'Dispatch': ('dispatch_image', 'dispatchRows', 0, None),
     'Invoke': ('kernel_invoke_rows', 'kiExpected', 0, '4,5'),
@@ -25,6 +27,8 @@ def references(directory, leaves):
         subprocess.run([*lean, 'scripts/serverless/emit.lean', ref], cwd=ROOT, check=True)
     if 'Dispatch' in leaves:
         subprocess.run([*lean, 'scripts/formboot/Dispatch.lean', ref / 'dispatch.o'], cwd=ROOT, check=True)
+    if 'Carve' in leaves:
+        subprocess.run([*lean, 'scripts/formrace/emit.lean', ref / 'carve.o'], cwd=ROOT, check=True)
     if 'Ready' in leaves:
         subprocess.run([*lean, 'scripts/kernel/Ready.lean', ref / 'ready.o'], cwd=ROOT, check=True)
 
@@ -50,8 +54,12 @@ def main():
     parser.add_argument('leaves', nargs='+', choices=LEAVES)
     args = parser.parse_args()
     references(args.directory.absolute(), args.leaves)
+    sources = {}
     for stem in args.leaves:
-        build_leaf(args.directory, stem, ROOT / 'FormLang' / f'Kernel{stem}.form')
+        source = ROOT / 'FormLang' / f'Kernel{stem}.form'
+        build_leaf(args.directory, stem, source)
+        sources[stem.lower()] = source
+    check_artifacts(args.directory, sources)
 
 
 if __name__ == '__main__':

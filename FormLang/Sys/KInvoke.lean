@@ -13,8 +13,8 @@ Neither timing, speculative reads, faults, nor authentication is modeled here.
 namespace FormLang.Sys.KInvoke
 open Isa KService
 
-abbrev guestCode := compile (gen KGuest.guest)
-abbrev resetCode := compile (gen KScrub.scrub)
+abbrev guestCode := compile KGuest.guest
+abbrev resetCode := compile KScrub.scrub
 
 def loadCode (code : List UInt8) (i : Nat) := (code[i]?.getD 0).toNat
 

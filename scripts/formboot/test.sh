@@ -6,13 +6,13 @@ src=$PWD/scripts/formboot
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/formboot-test.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 lake build FormLang.Sys.KCarveX64
-lake env lean --run scripts/formrace/emit.lean "$d/payload.o" >"$d/carve-axioms"
+python3 -B scripts/kernel/objects.py "$d" Carve Dispatch >"$d/axioms"
+mv "$d/carve.o" "$d/payload.o"
 for name in Architecture.BootCarve.{unique,comparison,allocator_exact} Sys.KCarve.selected_code; do
-    grep -Eq "^'FormLang\.${name//./\\.}' (does not depend on any axioms|depends on axioms: \\[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\\])$" "$d/carve-axioms"
+    grep -Eq "^'FormLang\.${name//./\\.}' (does not depend on any axioms|depends on axioms: \\[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\\])$" "$d/axioms"
 done
 scripts/form-boot-x64.sh "$d/payload.o"
 
-lake env lean --run "$src/Dispatch.lean" "$d/dispatch.o" >"$d/axioms"
 for name in retire dispatch_isa; do
     grep -Eq "^'$name' depends on axioms: \\[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\\]$" "$d/axioms"
 done

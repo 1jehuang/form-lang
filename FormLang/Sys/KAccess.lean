@@ -47,12 +47,14 @@ private def SafeStep (p n g : Nat) (pc : Int) (i : Instr) : Prop :=
 
 set_option maxHeartbeats 2000000 in
 private theorem guest_check (p n g : Nat) : Checks (SafeStep p n g) 0 guestCode := by
+  conv => arg 3; cbv
   repeat' first | exact True.intro | apply And.intro
   all_goals
     intro k s h
-    simp [arg, compile, Inv, Reads, stepI, execB, upd, bcost, brC, mk] at h ⊢
+    simp [Inv, Reads, stepI, execB, upd, bcost, brC, mk] at h ⊢
+    try exact h
     repeat' split
-    all_goals try omega
+    all_goals omega
 
 def Writes (s : MSt) : Instr → Nat → Prop
   | .basic (.st a _), j => j = s.regs a
@@ -74,6 +76,7 @@ private theorem propagate {C : List Instr} {pc s pc' t c} (path : Steps C pc s p
     exact ih _ a
 
 private theorem no_stores : Checks (fun _ i => ∀ s j, ¬Writes s i j) 0 guestCode := by
+  conv => arg 3; cbv
   repeat' first | exact True.intro | apply And.intro | exact fun _ _ e => e
 
 /-- A load is exactly the next word of the request, never padding or peer data.
@@ -105,12 +108,14 @@ private def ResetStep (p n : Nat) (pc : Int) (i : Instr) : Prop :=
     ResetInv p n (k + next.2.2.get .store) next.1 next.2.1
 
 private theorem reset_check (p n : Nat) : Checks (ResetStep p n) 0 resetCode := by
+  conv => arg 3; cbv
   repeat' first | exact True.intro | apply And.intro
   all_goals
     intro k s h
-    simp [arg, compile, ResetInv, Reads, Writes, stepI, execB, upd, bcost, brC, mk] at h ⊢
+    simp [ResetInv, Reads, Writes, stepI, execB, upd, bcost, brC, mk] at h ⊢
+    try exact h
     repeat' split
-    all_goals try omega
+    all_goals omega
 
 theorem reset_prefix {s t : MSt} {pc c i} (path : Steps resetCode 0 s pc t c)
     (hf : fetch resetCode pc = some i) (j : Nat) :

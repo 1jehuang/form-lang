@@ -31,10 +31,10 @@ private def expect (r n : Nat) : Stmt := seq [li 12 n,
 private def word (a n : Nat) := seq [getWord 11 a, expect 11 n]
 
 private def reserve (n : Nat) := seq [li 0 100, li 1 101, li 2 n, li 3 102, li 4 103,
-  gen KCarve.carve]
+  KCarve.carve]
 private def table (v : Nat) (op : Stmt) := seq [li 0 110, li 1 v, li 3 1024, li 4 1536,
   li 5 4, op]
-private def pick := seq [li 0 3, li 1 12, gen KReady.schedule]
+private def pick := seq [li 0 3, li 1 12, KReady.schedule]
 private def send := seq [li 0 120, li 1 2, gen KPipe.send]
 private def receive := seq [li 0 120, li 1 2, gen KPipe.receive]
 

@@ -25,13 +25,13 @@ def homed : Instr → Bool
   | _ => false
 
 theorem transition_homed (t : Tenant) (b : Bool) (op : Op) :
-    (compile (gen (transition t b op))).all homed = true := by
+    (compile (transition t b op)).all homed = true := by
   cases op <;> rfl
 
 /-- SysV (epoch, charge, address of word zero) → decision. Unlike fnCode,
 load GP from the third argument instead of embedding an absolute address. -/
 def admissionBytes (t : Tenant) (b : Bool) (op : Op) : Except String ByteArray := do
-  let body ← lowerA (compile (gen (transition t b op))) (epi ++ [.ret])
+  let body ← lowerA (compile (transition t b op)) (epi ++ [.ret])
   let code := saved.map XInstr.push ++ [.movR GP 2] ++ body
   encodeAll code
 

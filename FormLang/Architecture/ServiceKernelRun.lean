@@ -127,7 +127,7 @@ theorem total (h : Ready cap j m) : Nonempty (Execution cap j m) := by
     (show j.q.input.toNat < 256 from j.q.input.toNat_lt)
   obtain ⟨u,e₄,_⟩ := KScrub.scrub_isa (KInvoke.prepareReset j.base t)
   obtain ⟨z,c₅,e₅,_⟩ := transition_spec (index cap j.lane) false .finish (j.args u.mem)
-  exact ⟨⟨a,b,t,u,z,c₁,c₂,c₃,_,c₅,e₁,e₂,⟨e₃,e₄⟩,sys_correct _ e₅⟩⟩
+  exact ⟨⟨a,b,t,u,z,c₁,c₂,c₃,_,c₅,e₁,e₂,⟨e₃,e₄⟩,compile_run e₅⟩⟩
 
 def Execution.cost (e : Execution cap j m) := e.c₁ + (e.c₂ + (e.c₃ + (e.c₄ + (e.c₅ + 0))))
 

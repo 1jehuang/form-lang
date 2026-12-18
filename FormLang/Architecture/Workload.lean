@@ -22,7 +22,7 @@ def totalPrice (i : I) : List A → Cost Res
 with the certified program, then sequence the resulting statements. -/
 def workloadCode (i : I) : List A → Stmt
   | [] => .asm []
-  | a :: as => .seq (gen ((F.build i).program a)) (workloadCode i as)
+  | a :: as => .seq ((F.build i).program a) (workloadCode i as)
 
 theorem eval_workload (i : I) (s : MSt) (as : List A)
     (hs : D.safe (view s)) (ha : EnabledWorkload D (view s) as) :
@@ -32,7 +32,7 @@ theorem eval_workload (i : I) (s : MSt) (as : List A)
   | cons a as ih =>
     obtain ⟨enabled, rest⟩ := ha
     obtain ⟨u, he⟩ := F.exactCost i s a hs enabled
-    have run : Run (F.build i).program s a u (F.price i a) := sys_correct _ he
+    have run : Run (F.build i).program s a u (F.price i a) := compile_run he
     obtain ⟨next, safe⟩ := (F.build i).checked.refines hs enabled run
     obtain ⟨t, tail, final⟩ := ih u safe (rest _ _ next)
     exact ⟨t, .seq he tail, final⟩

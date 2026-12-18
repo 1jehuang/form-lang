@@ -1,7 +1,7 @@
-import FormLang.Architecture
+import FormLang.Architecture.Core
 import FormLang.Architecture.Dominance
 
-/-! Verified search over generators sharing one M5 contract and observation map. -/
+/-! Verified search over statements sharing one M5 contract and observation map. -/
 namespace FormLang.Architecture.Synthesis
 open Isa Sys
 
@@ -13,23 +13,23 @@ structure Family (I : Type) {S A : Type} (D : Spec S A) (view : MSt → S) where
   build : I → Certified D view
   price : I → A → Cost Res
   exactCost : ∀ i s a, D.safe (view s) → D.enabled (view s) a →
-    ∃ t, Eval (gen ((build i).program a)) s t (price i a)
+    ∃ t, Eval ((build i).program a) s t (price i a)
 
 namespace Family
 variable (F : Family I D view)
 
 /-- Derive costs from code instead of accepting estimates. -/
 def straight (build : I → Certified D view)
-    (ok : ∀ i a, Straight (gen ((build i).program a)) = true) : Family I D view where
+    (ok : ∀ i a, Straight ((build i).program a) = true) : Family I D view where
   build := build
-  price i a := costOf ((build i).program a)
+  price i a := scost ((build i).program a)
   exactCost i s a _ _ := ⟨_, straight_eval _ (ok i a) s⟩
 
 theorem compiled (i : I) (s : MSt) (a : A) (hs : D.safe (view s)) (ha : D.enabled (view s) a) :
     ∃ t, Run (F.build i).program s a t (F.price i a) ∧
       D.next (view s) a (view t) (F.price i a) ∧ D.safe (view t) := by
   obtain ⟨t, he⟩ := F.exactCost i s a hs ha
-  have run : Run (F.build i).program s a t (F.price i a) := sys_correct _ he
+  have run : Run (F.build i).program s a t (F.price i a) := compile_run he
   exact ⟨t, run, (F.build i).checked.refines hs ha run⟩
 
 /-- Search one action at a time. Apply constraints before comparison. Equal

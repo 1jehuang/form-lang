@@ -59,7 +59,7 @@ def system (i : Bool) : Component MSt Bool where
       let empty := decide (s.mem (slot (!i)) = 0)
       have ha : spec.enabled s empty := by simp [spec, empty, args.2.1]
       obtain ⟨t, ev⟩ := family.exactCost selected s empty sep ha
-      have run := sys_correct _ ev
+      have run := compile_run ev
       have hn := (family.build selected).checked.refines sep ha run
       exact ⟨t, _, ev, post args hn.1.1⟩ }
 

@@ -1,4 +1,5 @@
-import FormLang.Sys.Kernel
+import FormLang.Sys.Exec
+import FormLang.Sys.TenantTable
 
 /-!
 Fixed-slot invocation admission. Specialize `transition` to a target tenant,
@@ -93,10 +94,9 @@ private def guards : List (List Basic) → Stmt → Stmt
   | [], k => k
   | x :: xs, k => .seq (chain x) (.ifz 16 (guards xs k) (.basic (.li 16 0)))
 
-/-- Standalone entry point with fixed ABI. -/
-def transition (t : Tenant) (b : Bool) (op : Op) : Sys Exp := do
-  emit (guards (checks t b op) (writeSlot (slot t b) op))
-  return arg 16
+/-- Statement model for the specialized Form template. The result is in r16. -/
+def transition (t : Tenant) (b : Bool) (op : Op) : Stmt :=
+  guards (checks t b op) (writeSlot (slot t b) op)
 
 private def Pass : List (List Basic) → MSt → Prop
   | [], _ => True
@@ -148,7 +148,7 @@ def Result (t : Tenant) (b : Bool) (op : Op) (s u : MSt) : Prop :=
 
 /-- Total, including malformed inputs. No invariant needed for exact rejection. -/
 theorem transition_spec (t : Tenant) (b : Bool) (op : Op) (s : MSt) :
-    ∃ u c, Eval (gen (transition t b op)) s u c ∧ Result t b op s u := by
+    ∃ u c, Eval (transition t b op) s u c ∧ Result t b op s u := by
   have clean : Clean (checks t b op) := by simp [Clean, checks, chain, srun, execB]
   obtain ⟨u,c,e,h⟩ := guarded _ s (writeSlot (slot t b) op) rfl clean
   refine ⟨u, c, e, ?_⟩
@@ -239,8 +239,8 @@ private theorem committed {t : Tenant} {b : Bool} {op : Op} {s : MSt}
 Both branches preserve the aggregate reservation invariant and isolation. -/
 theorem machine_safe {t : Tenant} {b : Bool} {op : Op} {s u : MSt} {c : Cost Res}
     (hv : Valid s.mem)
-    (run : Steps (compile (gen (transition t b op))) 0 s
-      (compile (gen (transition t b op))).length u c) :
+    (run : Steps (compile (transition t b op)) 0 s
+      (compile (transition t b op)).length u c) :
     Result t b op s u ∧ Valid u.mem ∧ Frame t b s.mem u.mem := by
   obtain ⟨v,_,e,h⟩ := transition_spec t b op s
   obtain rfl := (machine_eq_source e run).1
@@ -254,7 +254,7 @@ theorem machine_safe {t : Tenant} {b : Bool} {op : Op} {s u : MSt} {c : Cost Res
 /-- Even without a valid table, bad identity, epoch or quota cannot cause
 stores. The sum here is mathematical, not an instruction in the program. -/
 theorem reject {t : Tenant} {b : Bool} {op : Op} {s u : MSt} {c : Cost Res}
-    (e : Eval (gen (transition t b op)) s u c)
+    (e : Eval (transition t b op) s u c)
     (bad : s.mem CUR ≠ rec t.val ∨ s.regs 0 ≠ s.mem (slot t b + 1) ∨
       maxWord ≤ s.regs 0 ∨ s.mem (row t) < s.regs 1 + s.mem (slot t (!b) + 2)) :
     u.regs 16 = 0 ∧ u.mem = s.mem := by

@@ -54,7 +54,7 @@ theorem serialize (h : Movers L R) {x t a b} (run : Finish L R x t a b) :
 
 variable {I S A V B : Type} (P : System I S A)
 
-def code (e : I × A) := compile (gen ((P e.1).impl.program e.2))
+def code (e : I × A) := compile ((P e.1).impl.program e.2)
 
 /-- A two-call batch with a hidden left event and visible right event.
 Enabledness of the right event must survive the left call. The intermediate

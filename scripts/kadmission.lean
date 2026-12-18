@@ -13,7 +13,7 @@ private def attempt (m : Mem) (caller target : Tenant) (b : Bool) (op : Op)
     (epoch amount : Nat) (accept : Bool) : IO Mem := do
   let s : MSt := ⟨fun i => if i = 0 then epoch else if i = 1 then amount else 99,
     upd m CUR (rec caller.val)⟩
-  let some (u,c) := Sys.run (transition target b op) s 128
+  let some (u,c) := Isa.exec 128 (transition target b op) s
     | throw <| IO.userError "interpreter failed"
   let label := s!"caller={caller.val} target={target.val} slot={b} phase={op.before} epoch={epoch} amount={amount}"
   unless u.regs 16 == (if accept then 1 else 0) && c.get .store == (if accept then 3 else 0) do

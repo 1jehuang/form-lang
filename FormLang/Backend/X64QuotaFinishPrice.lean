@@ -50,16 +50,16 @@ private theorem success {p s u c} (ev : Eval p s u c) {tail : Bool}
 def bodyPrice (_ : Op) : Nat := 127
 
 private theorem successPrice {i op s u c}
-    (ev : Eval (gen (transition (idOf i) false op)) s u c) (bit : u.regs 16 = 1) :
-    (Branch.bill (gen (transition (idOf i) false op)) s).2 = bodyPrice op := by
-  have shape : shaped (gen (transition (idOf i) false op)) true = true := by
+    (ev : Eval (transition (idOf i) false op) s u c) (bit : u.regs 16 = 1) :
+    (Branch.bill (transition (idOf i) false op) s).2 = bodyPrice op := by
+  have shape : shaped (transition (idOf i) false op) true = true := by
     cases op <;> rfl
-  have cost : successCost (gen (transition (idOf i) false op)) = bodyPrice op := by
+  have cost : successCost (transition (idOf i) false op) = bodyPrice op := by
     cases i <;> cases op <;> decide +kernel
   exact (congrArg Prod.snd (success ev shape (fun _ => bit))).trans cost
 
 theorem launch {r m n i op} (call : Sys.KBootQuota.Call r i op m n 1) (scratch : Mem) :
-    (Branch.bill (gen (transition (idOf i) false op))
+    (Branch.bill (transition (idOf i) false op)
       (args scratch (arena m) 0 (m (KBootQuota.saved i)))).2 = bodyPrice op := by
   obtain ⟨u,c,ev,_⟩ := transition_spec (idOf i) false op
     (args scratch (arena m) 0 (m (KBootQuota.saved i)))
@@ -67,7 +67,7 @@ theorem launch {r m n i op} (call : Sys.KBootQuota.Call r i op m n 1) (scratch :
 
 theorem price {m i} (held : Held m i 1 false)
     (cur : m (base + Kernel.CUR) = Kernel.rec (idOf i).val) (scratch : Mem) :
-    (Branch.bill (gen (transition (idOf i) false .finish))
+    (Branch.bill (transition (idOf i) false .finish)
       (args scratch (arena m) 0 (m (KBootQuota.saved i)))).2 = 127 := by
   let s := args scratch (arena m) 0 (m (KBootQuota.saved i))
   have h := held.2.2

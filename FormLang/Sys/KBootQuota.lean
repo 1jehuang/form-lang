@@ -37,12 +37,12 @@ def setup (m : Mem) (i : Bool) :=
   upd (upd (select m i) (addr i) 257) (saved i) (m (data i + 2) + 1)
 
 def Call (r : Mem) (i : Bool) (op : Op) (m n : Mem) (bit : Nat) :=
-  ∃ u c, Eval (gen (transition (idOf i) false op)) (args r (arena m) 0 (m (saved i))) u c ∧
+  ∃ u c, Eval (transition (idOf i) false op) (args r (arena m) 0 (m (saved i))) u c ∧
     u.regs 16 = bit ∧ arena n = u.mem ∧ ∀ j < base, n j = m j
 
 /-- The witnesses are not favorable choices of scratch or execution. -/
 theorem Call.exact {r i op m n bit} (h : Call r i op m n bit) (scratch : Mem)
-    {v c} (ev : Eval (gen (transition (idOf i) false op))
+    {v c} (ev : Eval (transition (idOf i) false op)
       (args scratch (arena m) 0 (m (saved i))) v c) : v.regs 16 = bit ∧ v.mem = arena n := by
   obtain ⟨u,_,e,b,view,_⟩ := h
   obtain ⟨_,_,a,x⟩ := transition_spec (idOf i) false op (args r (arena m) 0 (m (saved i)))
@@ -154,7 +154,7 @@ theorem launch (r m : Mem) (i : Bool) (empty : Row m i 0 0 0 0)
 /-- The service retires epoch zero, not the slot. Even a different charge
 or operation cannot revive this epoch. -/
 theorem stale {m i fuel} (h : Held m i fuel true) (r : Mem) (q : Nat) (op : Op) :
-    ∃ u c, Eval (gen (transition (idOf i) false op)) (args r (arena m) 0 q) u c ∧
+    ∃ u c, Eval (transition (idOf i) false op) (args r (arena m) 0 q) u c ∧
       u.regs 16 = 0 ∧ u.mem = arena m := by
   obtain ⟨u,c,e,_⟩ := transition_spec (idOf i) false op (args r (arena m) 0 q)
   refine ⟨u,c,e,reject e (.inr (.inl ?_))⟩
@@ -162,7 +162,7 @@ theorem stale {m i fuel} (h : Held m i fuel true) (r : Mem) (q : Nat) (op : Op) 
   rw [h.2.2.epoch]; decide
 
 def Reset (r m : Mem) (start count : Nat) (n : Mem) :=
-  ∃ u, Eval (gen KScrub.scrub) (args r m start count) u (KScrub.scrubCost count) ∧
+  ∃ u, Eval KScrub.scrub (args r m start count) u (KScrub.scrubCost count) ∧
     n = u.mem ∧ ∀ j, n j = if start ≤ j ∧ j < start + count then 0 else m j
 
 private theorem reset (r m : Mem) (start count : Nat) : ∃ n, Reset r m start count n := by
@@ -269,8 +269,8 @@ def gas (b : ByteArray) (i : Bool) := BootPair.initialWord b (data i + 2)
 retirement branch the same dispatcher clears the token *after* end_service. -/
 def Schedule (r m : Mem) (i keep : Bool) (n : Mem) :=
   let s := BootExecution.setup ⟨r,m⟩ i keep
-  ∃ u c, Steps (compile (gen BootDispatch.dispatch)) 0 s
-    (compile (gen BootDispatch.dispatch)).length u c ∧ n = u.mem ∧
+  ∃ u c, Steps (compile BootDispatch.dispatch) 0 s
+    (compile BootDispatch.dispatch).length u c ∧ n = u.mem ∧
     n (BootPair.slot i) = BootPair.resume i keep ∧
     n (BootPair.slot (!i)) = m (BootPair.slot (!i)) ∧
     n BootPair.result = BootDispatch.pick (BootPair.resume i keep) (m (BootPair.slot (!i)))

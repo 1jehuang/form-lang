@@ -5,7 +5,7 @@ import FormLang.Backend.X64Enc
 namespace FormLang.Backend.X64.Dispatch
 open Isa Sys Architecture.BootDispatch
 
-abbrev code := compile (gen dispatch)
+abbrev code := compile dispatch
 
 def body : List XInstr := [
   .leaS 14 15 7, .st 14 2, .leaS 14 15 6, .ld 0 14, .test 0, .jz 4,

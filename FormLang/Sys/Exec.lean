@@ -199,3 +199,24 @@ theorem isa {P : MSt → Prop} {s : Stmt} {Q : MSt → Cost Res → Prop} (h : T
 end Triple
 
 end FormLang.Isa
+
+-- Cost equality belongs to the ISA semantics, independently of any builder.
+namespace FormLang.Sys
+open Isa
+
+/-- Cost vectors over `Res` are equal iff all five counts are. -/
+theorem cost_ext {a b : Cost Res} (h1 : a.get .instr = b.get .instr) (h2 : a.get .load = b.get .load)
+    (h3 : a.get .store = b.get .store) (h4 : a.get .branch = b.get .branch)
+    (h5 : a.get .flush = b.get .flush) : a = b :=
+  Cost.ext (funext fun r => by cases r <;> assumption)
+
+instance : DecidableEq (Cost Res) := fun a b =>
+  if h : a.get .instr = b.get .instr ∧ a.get .load = b.get .load ∧ a.get .store = b.get .store ∧
+      a.get .branch = b.get .branch ∧ a.get .flush = b.get .flush then
+    isTrue (cost_ext h.1 h.2.1 h.2.2.1 h.2.2.2.1 h.2.2.2.2)
+  else isFalse fun e => h (by subst e; exact ⟨rfl, rfl, rfl, rfl, rfl⟩)
+
+end FormLang.Sys
+
+/-- `simp_cost`: close straight-line cost equality goals by computation. -/
+macro "simp_cost" : tactic => `(tactic| (apply FormLang.Sys.cost_ext <;> rfl))

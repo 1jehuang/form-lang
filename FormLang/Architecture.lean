@@ -6,11 +6,6 @@ import FormLang.Sys.Examples
 namespace FormLang.Architecture
 open Isa Sys
 
-/-- Changing the implementation changes the type of the required evidence. -/
-structure Certified {S A : Type} (D : Spec S A) (view : MSt → S) where
-  program : A → Sys Unit
-  checked : Implements D view program
-
 namespace Example
 
 def counter : Spec Nat Unit where
@@ -22,10 +17,10 @@ def counter : Spec Nat Unit where
   preserve _ _ _ _ _ _ _ := trivial
 
 def implementation : Certified counter read where
-  program _ := inc
+  program _ := gen inc
   checked s _ _ _ := inc_spec s
 
-theorem rejected (s : MSt) : ¬ Implements counter read (fun _ => mutant) :=
+theorem rejected (s : MSt) : ¬ Implements counter read (fun _ => gen mutant) :=
   fun h => mutant_fails s (h s () trivial trivial)
 
 /-- Every dispatched counter action eventually makes the observed count larger. -/
@@ -54,7 +49,7 @@ def spec (reserved value : Nat) : Spec MSt Unit where
   preserve _ _ _ _ hs ha hn := (hn.2.2.1 reserved ha).trans hs
 
 def implementation (reserved value : Nat) : Certified (spec reserved value) id where
-  program _ := do let _ ← snapshot; pure ()
+  program _ := gen snapshot
   checked s _ _ _ := by
     obtain ⟨hroot, hreg, hmem, _⟩ := snapshot_spec s
     exact ⟨_, _, straight_eval (gen snapshot) rfl s, hroot, hreg, hmem, snapshot_cost⟩

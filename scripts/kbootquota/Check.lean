@@ -11,7 +11,7 @@ private def ensure (ok : Bool) (name : String) : IO Unit := do
   unless ok do throw (IO.userError name)
 
 private def resetAt (m : Mem) (p count : Nat) : IO Mem := do
-  let some (u,c) := Sys.run KScrub.scrub (args id m p count)
+  let some (u,c) := Isa.exec 100000 KScrub.scrub (args id m p count)
     | throw (IO.userError "reset fuel")
   ensure (c.get .store == count && u.mem (p-1) == m (p-1) && u.mem (p+count) == m (p+count)) "reset frame"
   for j in [p,p+2,p+count/2,p+count-1] do ensure (u.mem j == 0) "reset range"
@@ -19,7 +19,7 @@ private def resetAt (m : Mem) (p count : Nat) : IO Mem := do
 
 private def invoke (m : Mem) (i : Bool) (op : Op) (ok : Bool) (epoch := 0) : IO Mem := do
   let s := args id (arena m) epoch (m (saved i))
-  let some (u,c) := Sys.run (transition (idOf i) false op) s 128
+  let some (u,c) := Isa.exec 128 (transition (idOf i) false op) s
     | throw (IO.userError "admission fuel")
   ensure (u.regs 16 == ok.toNat && c.get .store == (if ok then 3 else 0)) "decision/stores"
   let n := fun j => if j < base then m j else u.mem (j-base)
@@ -33,7 +33,7 @@ private def checkRow (m : Mem) (i : Bool) (p e q : Nat) : IO Unit := do
 
 private def dispatch (m : Mem) (i keep : Bool) : IO Mem := do
   let s := BootExecution.setup ⟨id,m⟩ i keep
-  let some (u,_) := Sys.run BootDispatch.dispatch s 5 | throw (IO.userError "dispatch fuel")
+  let some (u,_) := Isa.exec 5 BootDispatch.dispatch s | throw (IO.userError "dispatch fuel")
   ensure (u.mem (BootPair.slot i) == BootPair.resume i keep) "token"
   for j in [false,true] do
     ensure (u.mem (saved j) == m (saved j)) "saved charge frame"

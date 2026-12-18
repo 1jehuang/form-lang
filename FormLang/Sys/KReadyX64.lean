@@ -64,7 +64,7 @@ private theorem perm_steps {C a s b t c} (h : Steps C a s b t c) :
       simp [fetch, pos, ix]
     · rw [perm_step, hs]
 
-def code := (compile (gen schedule)).map renameI
+def code := (compile schedule).map renameI
 
 /-- Both branches retain the source execution's exact Form ISA costs. -/
 theorem remapped {s t c} (h : Ran s t c) :

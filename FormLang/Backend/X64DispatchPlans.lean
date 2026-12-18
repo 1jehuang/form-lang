@@ -1,6 +1,6 @@
 import FormLang.Backend.X64DispatchWrapper
 
-/-! M6 comparison of the two production dispatcher generators after lowering
+/-! M6 comparison of the two dispatcher plans after lowering
 and SysV wrapping, on the same low-address machine. Cost is retired instructions
 to RET, not time. The competing reload plan is never emitted for deployment. -/
 namespace FormLang.Backend.X64.Dispatch.Low
@@ -11,7 +11,7 @@ def reloadBody : List XInstr := [
   .leaS 14 15 6, .ld 11 14, .leaS 14 15 1, .st 14 11, .jmp 5,
   .leaS 14 15 7, .ld 10 14, .leaS 14 15 1, .st 14 10]
 
-abbrev reloadCode := compile (gen (Architecture.BootDispatch.program .reload))
+abbrev reloadCode := compile (Architecture.BootDispatch.program .reload)
 
 theorem competitor : fnCode reloadCode 0 = .ok (wrappedCode reloadBody) := rfl
 

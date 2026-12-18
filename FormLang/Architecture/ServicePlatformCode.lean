@@ -47,7 +47,7 @@ theorem loaded {initial ram : BootByteWalk.Bytes} (h : ServicePlatform.Handoff i
 
 def Bound (ram : BootByteWalk.Bytes) (a : ServiceKernel.Action 2) : Prop :=
   ∃ r ∈ PairedProcedures.roles, pairedAction r = a ∧
-    compile (gen (program (by decide) a)) = PairedProcedures.code r ∧
+    compile (program (by decide) a) = PairedProcedures.code r ∧
     ∃ text, PairedProcedures.emit r = .ok text ∧ text.size ≠ 0 ∧
       staged.extract (offset r) (offset r + text.size) = text ∧
       ServiceLoader.block ram (physical r) text.size = text.data.toList

@@ -42,7 +42,7 @@ theorem correct (p : Plan) (s : MSt) (h : ready s) :
   | fenced _ ih => exact ih
 
 def build (p : Plan) : Certified spec id where
-  program _ := emit (code p)
+  program _ := code p
   checked s _ hs _ := ⟨_, _, straight_eval _ (straight p) s, correct p s hs⟩
 
 def family : Family Plan spec id := Family.straight build fun p _ => straight p
@@ -62,7 +62,7 @@ example : family.frontier () anyPlan [] = [] := by decide
 
 /-- The selected result emits the two adds, not merely a design label. -/
 example : (family.synthesize () noLoad pool).map
-    (fun r => compile (gen ((family.implementation r).program ()))) =
+    (fun r => compile ((family.implementation r).program ())) =
     [compile (code arithmetic)] := rfl
 
 /-- Any number of leading fences is represented by a no-costlier base case. -/

@@ -7,7 +7,7 @@ Word indices are relative to GP. Counts stop immediately before RET. -/
 namespace FormLang.Backend.X64.Scrub
 open Isa Sys KScrub
 
-abbrev code := compile (gen scrub)
+abbrev code := compile scrub
 
 def body : List XInstr := [
   .movI 0 1, .movI 10 0, .lea 11 6 10, .lea 3 7 10,

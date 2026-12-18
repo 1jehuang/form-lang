@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from objects import ROOT, build_leaf, references
+from kernel_artifacts import prove
 
 
 class LeafTests(unittest.TestCase):
@@ -61,6 +62,14 @@ class LeafTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Form object check failed'):
                 self.build()
             self.assertFalse(self.out.exists())
+
+    def test_malformed_and_wrong_isa(self):
+        # Test the semantic gate separately from both the Form claim and x86.
+        # A wrong address must not acquire a valid theorem, even at the right size.
+        with self.assertRaisesRegex(ValueError, 'exactly 9'):
+            prove(self.work, {'reset': bytes(9 * 32 - 1)})
+        with self.assertRaisesRegex(RuntimeError, 'kernel image contract failed'):
+            prove(self.work, {'reset': bytes(9 * 32)})
 
     def test_not_just_text(self):
         self.ref.write_bytes(self.expected[:-1] + bytes([self.expected[-1] ^ 1]))

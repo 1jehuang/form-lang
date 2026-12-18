@@ -30,11 +30,11 @@ def inspect : Plan → Stmt
   | arithmetic => .seq (.basic (.li 16 CUR)) (.seq (.basic (.ld 17 16))
       (.seq (.basic (.li 18 132)) (.basic (.sub 20 18 17))))
 
-def action (p : Plan) : Action → Sys Unit
+def action (p : Plan) : Action → Stmt
   | tick => Scheduler.program p ()
-  | peek => emit (inspect p)
+  | peek => inspect p
 
-theorem linear (p : Plan) (a : Action) : Straight (gen (action p a)) = true := by
+theorem linear (p : Plan) (a : Action) : Straight (action p a) = true := by
   cases a <;> cases p <;> rfl
 
 def certified (p : Plan) : Certified controller id where

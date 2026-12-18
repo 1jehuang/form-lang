@@ -10,22 +10,9 @@ inductive Plan where
   | eager | guarded
   deriving DecidableEq
 
-def program : Plan → Sys Unit
+def program : Plan → Stmt
   | .guarded => carve
-  | .eager => do
-    let left ← load (arg 1)
-    let flag ← sub (arg 2) left
-    let p ← load (arg 0)
-    ifZero flag (do
-      store (arg 3) p
-      setAdd p p (arg 2)
-      store (arg 0) p
-      setSub left left (arg 2)
-      store (arg 1) left
-      setImm flag 1
-      store (arg 4) flag) (do
-      setImm flag 0
-      store (arg 4) flag)
+  | .eager => .seq (.seq checkCode (.basic (.ld 18 0))) (.ifz 17 (commitCode (.basic (.st 3 18))) noCode)
 
 def spec : Spec MSt Bool where
   init := Separate
@@ -46,7 +33,7 @@ def price : Plan → Bool → Cost Res
 
 private theorem evaluate (p : Plan) (s : MSt) (fit : Bool)
     (d : Separate s) (ha : spec.enabled s fit) :
-    ∃ t c, Eval (gen (program p)) s t c ∧ spec.next s fit t c ∧ c = price p fit := by
+    ∃ t c, Eval (program p) s t c ∧ spec.next s fit t c ∧ c = price p fit := by
   change decide (s.regs 2 ≤ remaining s) = fit at ha
   cases p
   · let pre : Stmt := .seq (.seq (.basic (.ld 16 1)) (.basic (.sub 17 2 16))) (.basic (.ld 18 0))
@@ -65,7 +52,7 @@ private theorem evaluate (p : Plan) (s : MSt) (fit : Bool)
       · intro i hi
         simp [pre, srun, execB, upd, show i ≠ 16 by omega, show i ≠ 17 by omega,
           show i ≠ 18 by omega]
-      · simp [arg, Success, start, remaining, pre, srun, execB, upd, d.sr, d.sf, d.rf,
+      · simp [Success, start, remaining, pre, srun, execB, upd, d.sr, d.sf, d.rf,
           d.oflag, Ne.symm d.so, Ne.symm d.ro]
         intro j h0 h1 h3 h4
         simp [h0, h1, h3, h4]
@@ -102,7 +89,7 @@ theorem comparison : family.price selected true = family.price .eager true ∧
 
 theorem allocator_exact (s : MSt) (d : Separate s) :
     let fit := decide (s.regs 2 ≤ remaining s)
-    ∃ t, Steps (compile (gen allocator)) 0 s (compile (gen allocator)).length t
+    ∃ t, Steps (compile allocator) 0 s (compile allocator).length t
       (price selected fit) ∧ Preserved s t ∧ (if fit then Success s t else Failure s t) := by
   obtain ⟨t, run, hn, _⟩ := family.compiled selected s (decide (s.regs 2 ≤ remaining s)) d rfl
   exact ⟨t, run, hn⟩

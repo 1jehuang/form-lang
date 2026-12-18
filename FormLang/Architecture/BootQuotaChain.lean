@@ -130,7 +130,7 @@ theorem valid {m} {fuel : Bool → Nat} (both : ∀ i, Held m i (fuel i) true)
 
 /-- Epoch zero cannot be replayed, even with changed scratch, op or quantity. -/
 def NoReplay (m : Mem) (i : Bool) := ∀ r q op u c,
-  Eval (gen (transition (idOf i) false op)) (args r (arena m) 0 q) u c →
+  Eval (transition (idOf i) false op) (args r (arena m) 0 q) u c →
     u.regs 16 = 0 ∧ u.mem = arena m
 
 theorem noReplay {m i fuel} (h : Held m i fuel true) : NoReplay m i := by

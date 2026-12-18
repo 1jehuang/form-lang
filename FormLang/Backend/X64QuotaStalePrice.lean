@@ -20,7 +20,7 @@ private theorem reject {a b : Stmt} {s : MSt}
 /-- CUR and phase match in both directions. The stale epoch fails the fifth guard. -/
 theorem price {m i} (held : Held m i 1 true)
     (cur : m (base + Kernel.CUR) = Kernel.rec (idOf i).val) (scratch : Mem) :
-    (Branch.bill (gen (transition (idOf i) false .reserve))
+    (Branch.bill (transition (idOf i) false .reserve)
       (args scratch (arena m) 0 (m (KBootQuota.saved i)))).2 = 48 := by
   have phase : m (base + slot (idOf i) false) = 0 := held.2.2.phase
   have epoch : m (base + (slot (idOf i) false + 1)) = 1 := held.2.2.epoch

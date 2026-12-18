@@ -1,11 +1,11 @@
-import FormLang.Architecture.BootDispatch
+import FormLang.Architecture.KernelLeaf
 import FormLang.Backend.X64Dispatch
 import FormLang.Backend.X64Invoke
 import FormLang.Backend.X64ResetBytes
 import FormLang.Sys.KAdmissionX64
 
 /-! Typed registry of the nine generated paired SERVICE procedures. Every
-member has a source specification, proof about the actual generator, ABI
+member has a statement witness, a proof of its compiled contract, ABI
 lowering and position. Handwritten assembly remains separately checked. -/
 namespace FormLang.Architecture.PairedProcedures
 open Isa Sys Backend.X64
@@ -38,11 +38,13 @@ theorem unique : (roles.map offset).Nodup ∧ roles.length = 9 := by decide
 
 def tenant (i : Bool) : KAdmission.Tenant := if i then ⟨1,by decide⟩ else ⟨0,by decide⟩
 
-def source : Role → Sys Unit
-  | .dispatch => BootDispatch.dispatch
-  | .invoke => KGuest.guest
-  | .reset => KScrub.scrub
-  | .account i op => do let _ ← KAdmission.transition (tenant i) false op; pure ()
+def leaf : Role → KernelLeaf.Leaf
+  | .dispatch => KernelLeaf.dispatch
+  | .invoke => KernelLeaf.invoke
+  | .reset => KernelLeaf.reset
+  | .account i op => KernelLeaf.account (tenant i) false op
+
+def source (r : Role) : Stmt := (leaf r).witness
 
 def requires : Role → MSt → Prop
   | .dispatch => BootDispatch.separated
@@ -76,30 +78,20 @@ def spec (r : Role) : Spec MSt Unit where
 theorem implements (r : Role) : Implements (spec r) id (fun _ => source r) := by
   intro s _ _ en
   change requires r s at en
-  change ∃ u c, Eval (gen (source r)) s u c ∧ ensures r s u c ∧ safe r u
+  change ∃ u c, Eval (source r) s u c ∧ ensures r s u c ∧ safe r u
+  have pre : (leaf r).pre s := by cases r <;> first | exact en | trivial
+  obtain ⟨u,c,run,post⟩ := (leaf r).total s pre
+  refine ⟨u,c,run,?_⟩
   cases r with
-  | invoke =>
-    obtain ⟨u,c,run,post⟩ := KGuest.guest_correct s en
-    exact ⟨u,c,run,post,trivial⟩
-  | reset =>
-    obtain ⟨u,run,cleared,regs⟩ := KScrub.scrub_spec s
-    exact ⟨u,_,run,⟨cleared,regs,rfl⟩,trivial⟩
+  | invoke | reset => exact ⟨post,trivial⟩
   | account i op =>
-    obtain ⟨u,c,run,_⟩ := KAdmission.transition_spec (tenant i) false op s
-    have post := KAdmission.machine_safe (t := tenant i) (b := false) (op := op) (s := s)
-      en (sys_correct _ run)
-    exact ⟨u,c,run,post,post.2.1⟩
-  | dispatch =>
-    let empty := decide (s.mem (s.regs 1) = 0)
-    have enabled : BootDispatch.spec.enabled s empty := by simp [BootDispatch.spec,empty]
-    obtain ⟨u,run⟩ := BootDispatch.family.exactCost BootDispatch.selected s empty en enabled
-    have post := (BootDispatch.family.build BootDispatch.selected).checked.refines
-      (s := s) (a := empty) (t := u) en enabled (sys_correct _ run)
-    exact ⟨u,_,run,⟨post.1.1,rfl⟩,post.2⟩
+    have ok := post.2 en
+    exact ⟨⟨post.1,ok⟩,ok.1⟩
+  | dispatch => exact ⟨⟨post.1,post.2.1⟩,post.2.2.1⟩
 
 def certified (r : Role) : Certified (spec r) id := ⟨fun _ => source r,implements r⟩
 
-def code (r : Role) := compile (gen ((certified r).program ()))
+def code (r : Role) := compile ((certified r).program ())
 
 /-- Explicit ABI choice. `invoke` returns two registers and the accounting
 functions take the arena pointer in the third argument. -/

@@ -51,7 +51,7 @@ def link (h : Compatible P) : Certified (composed P) id where
   program e := (P e.1).impl.program e.2
   checked s e hs he := by
     obtain ⟨t, c, ev, post⟩ := (P e.1).impl.checked s e.2 (hs e.1) he
-    exact ⟨t, c, ev, post, h s e t c hs he (sys_correct _ ev)⟩
+    exact ⟨t, c, ev, post, h s e t c hs he (compile_run ev)⟩
 
 /-- A proof of stuttering refinement rather than an assertion that a hidden
 step never runs. Costs are retained even for the hidden events. -/

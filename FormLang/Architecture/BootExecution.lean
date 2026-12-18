@@ -16,19 +16,19 @@ theorem setup_abi (s : MSt) (i keep : Bool) : abi (setup s i keep) i keep := by
 
 /-- A failed interpreter would use the default, but `evaluate_sound` proves
 that the selected dispatcher always returns with this fixed fuel. -/
-def evaluate (s : MSt) := (Isa.exec 5 (gen dispatch) s).getD (s, 0)
+def evaluate (s : MSt) := (Isa.exec 5 dispatch s).getD (s, 0)
 
 theorem evaluate_sound (s : MSt) :
-    Eval (gen dispatch) s (evaluate s).1 (evaluate s).2 := by
+    Eval dispatch s (evaluate s).1 (evaluate s).2 := by
   apply exec_sound 5
   unfold evaluate
-  have code : gen dispatch = .seq (.seq (.basic (.st 0 2)) (.basic (.ld 16 1)))
+  have code : dispatch = .seq (.seq (.basic (.st 0 2)) (.basic (.ld 16 1)))
       (.ifz 16 (.basic (.st 3 2)) (.basic (.st 3 16))) := rfl
   simp only [code, Isa.exec, Option.bind_some, Option.map_some]
   split <;> rfl
 
 theorem evaluate_compiled (s : MSt) :
-    Steps (compile (gen dispatch)) 0 s (compile (gen dispatch)).length
+    Steps (compile dispatch) 0 s (compile dispatch).length
       (evaluate s).1 (evaluate s).2 :=
   compile_run (evaluate_sound s)
 
@@ -36,7 +36,7 @@ theorem evaluate_compiled (s : MSt) :
 and cost. Thus the driver is linked to supplied runs, not merely to a separately
 chosen abstract post-state. -/
 theorem compiled_agrees {s t : MSt} {c : Cost Res}
-    (run : Steps (compile (gen dispatch)) 0 s (compile (gen dispatch)).length t c) :
+    (run : Steps (compile dispatch) 0 s (compile dispatch).length t c) :
     t = (evaluate s).1 ∧ c = (evaluate s).2 :=
   Steps.det (fetch_end _) run (evaluate_compiled s)
 
