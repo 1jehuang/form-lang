@@ -16,7 +16,7 @@ namespace FormLang.Stage2.HostPort
 /-- Admitted commands in a verified seed. The launcher does not inspect
 the transfer width on a zero-length request. -/
 def Command (ev : Event) : Prop :=
-  1 ≤ ev.command ∧ ev.command ≤ 60 ∧
+  1 ≤ ev.command ∧ ev.command ≤ 61 ∧
     (ev.command = 5 ∨ ev.command = 6 → ev.before 9997 ≠ 0 → HostPacking.Width (ev.before 9998))
 
 structure Contract (service : Service) (es : List Event) : Prop where

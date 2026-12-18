@@ -114,7 +114,7 @@ end Nested
 /-- All verified host slots, including 20, 21 and 37. The command bound
 comes from the seed layout, not a claim about a branch or a table word. -/
 theorem Request.host_start (req : Request bs w ev ip x) (ok : verify bs = true) (d : Deep w 256)
-    (lo : 20 ≤ ev.command) (hi : ev.command ≤ 60) :
+    (lo : 20 ≤ ev.command) (hi : ev.command ≤ 61) :
     ∃ start a, Nested.Start bs d ev ip x start a := by
   obtain ⟨start,code,g⟩ := Nested.resolve_host ok lo hi
   obtain ⟨y,first,init⟩ := Nested.prologue req d.frame g hi
