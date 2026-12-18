@@ -775,7 +775,7 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
         f'theorem at_{name} : At {name} {value} := same {value}\n'
         for name, value in [('Bits_lo', 0), ('Bits_lo_width', 63), ('Bits_hi', 63),
                             ('Bits_hi_width', 1), ('Bits_size', 64), ('Word_all_width', 64)])
-    check('import Bits\n' + facts, imported=8)
+    check('import Bits\n' + facts, imported=11)
     masks = 'system\n'
     for name in ('Bits_lo', 'Bits_hi', 'Word_all'):
         masks += f'proc read_{name}\nlocal z\nz = {name}_mask\nreturn z\nend\n'
@@ -790,6 +790,50 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
                        'x : 1; x_width : 2', 'x_mask : 2; x : 1', 'x : 1;'):
             native(packed + f'bitlayout Bad where {fields}\n', mode,
                    error='invalid or excessive native byte layout')
+
+    # Compare closed literals under shadowing binders to explicit selector trees.
+    word = 'def Word64 : Type1 := forall (X : Type), ' + '(X -> X -> X) -> ' * 6 + 'X -> X -> X\n'
+    binders = '(X : Type) (b5 b4 b3 b2 b1 b0 : X -> X -> X) (t f : X)'
+    probe = word + f'def probe {binders} : Word64 := '
+    alternating = '(b0 f t)'
+    for level in range(1, 6):
+        alternating = f'(b{level} {alternating} {alternating})'
+    for value, tree in [
+        ('0x0', 'f'), ('0xffffffffffffffff', 't'),
+        ('0x1', 'b5 (b4 (b3 (b2 (b1 (b0 t f) f) f) f) f) f'),
+        ('0x8000000000000000', 'b5 f (b4 f (b3 f (b2 f (b1 f (b0 f t)))))'),
+        ('0xaaaaaaaaaaaaaaaa', alternating),
+    ]:
+        assert native(probe + value, '--proof-frame') == native(
+            probe + f'fun {binders} => {tree}', '--proof-frame')
+    for bad in ('0x', '0xg', '0x10000000000000000'):
+        native(probe + bad, '--proof-frame', error='invalid term syntax')
+
+    reflected = ('import Bits\nmask Seed 0x3\n'
+                 'mask Ends Bits_hi_mask | Seed\nmask Trim Ends ^ 0x2\n'
+                 'mask Result Word_all_mask & Trim\n')
+    law = ('def low (X : Type) (a b : X) : X := a\n'
+           'def first (w : Word64) (X : Type) (t f : X) : X := w X ' + '(low X) ' * 6 + 't f\n'
+           'theorem agrees (X : Type) (t f : X) (P : X -> Prop) (h : P t) : '
+           'P (first Result X t f) := h\n')
+    reader = 'proc readResult\nreturn Result\nend\n'
+    module = tmp/'Reflected.form'
+    module.write_text(reflected)
+    program = 'import Reflected\nsystem\n' + reader + word + law
+    assert b'movq $0x8000000000000001,%rax\n' in native(program, '--assembly')
+    native(program, '--proof-frame')
+    for mode in ('--assembly', '--proof-frame'):
+        module.write_text(reflected.replace('Seed 0x3', 'Seed 0x2'))
+        native(program, mode, error='agrees failed type checking')
+        for expr in ('0x', '0xg', '0x10000000000000000', '0x1 | 0x10000000000000000',
+                     '0x1 |', '0x1 + 0x2', '0x1 & 0x2 | 0x3', '1', '1 ^ Seed', 'Seed & 1',
+                     'Later | Seed', 'Bits_hi_width | Seed', 'Seed ^ Bits_hi', 'Missing & Seed'):
+            module.write_text(reflected + f'mask Bad {expr}\nmask Later 0x1\n')
+            native(program, mode, error='invalid or excessive reflected mask')
+        for forged in ('def Fake : Word64 := 0x1\n', 'const Fake 0x1\n',
+                       'def Fake : Word64 := 0x1\nconst Fake 0x1\n'):
+            module.write_text(reflected + word + forged + 'mask Bad Fake | Seed\n')
+            native(program.replace(word, ''), mode, error='invalid or excessive reflected mask')
 
     # Folded values use fixed-width hexadecimal even in raw machine text.
     prefix = 'import Bits\nsystem\n'
