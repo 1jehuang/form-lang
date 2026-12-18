@@ -49,16 +49,13 @@ private def refund (j : Job) : Stmt :=
   .seq (.basic (.add 20 20 18)) <|
   .seq (.basic (.st 19 20)) (.basic (.st 17 16))
 
-private def body (j : Job) : Stmt :=
+/-- Statement witness for `scripts/kbuffer/Buffer.form.in`. The result is in r16. -/
+def syscall (j : Job) : Stmt :=
   .seq (.basic (.li 16 0)) <|
   .seq (.basic (.li 17 (row j))) <|
   .seq (.basic (.ld 18 17)) <|
   .ifz 18 (.asm []) <|
   .seq (attempt j) (.ifz 16 (refund j) (.asm []))
-
-def syscall (j : Job) : Sys Exp := do
-  emit (body j)
-  return arg 16
 
 abbrev Mem := Nat → Nat
 
@@ -74,39 +71,42 @@ def spec (j : Job) (s : MSt) : Nat × Mem :=
   else if s.regs 0 = 1 ∧ s.regs 2 < 256 then (s.regs 2 + 1,write s.mem x (s.regs 2))
   else (0,release j s.mem)
 
-set_option maxHeartbeats 2000000 in
 theorem refines (j : Job) (s : MSt) :
-    ∃ t c, Eval (gen (syscall j)) s t c ∧ (t.regs 16,t.mem) = spec j s := by
-  suffices ∃ p, exec 24 (body j) s = some p ∧ (p.1.regs 16,p.1.mem) = spec j s by
-    obtain ⟨⟨t,c⟩,he,h⟩ := this
-    exact ⟨t,c,exec_sound _ _ _ _ _ he,h⟩
-  by_cases a : s.mem (row j) = 0
-  · simp [body,exec,execB,upd,spec,a]
-  by_cases b : s.regs 1 ≥ 256
-  · simp [body,attempt,refund,exec,execB,upd,spec,a,b,release,Nat.sub_eq_zero_of_le b]
-  have hb : 256 - s.regs 1 ≠ 0 := by omega
-  by_cases d : s.regs 0 = 0
-  · simp [body,attempt,exec,execB,upd,spec,a,b,hb,d,SW.bytes]
-  by_cases e : s.regs 0 = 1
-  · by_cases f : s.regs 2 < 256
-    · have hf : 256 - s.regs 2 ≠ 0 := by omega
-      simp [body,attempt,exec,execB,upd,spec,a,b,hb,e,f,hf,write,SW.bytes]
-    · have hf : 256 - s.regs 2 = 0 := by omega
-      simp [body,attempt,refund,exec,execB,upd,spec,a,b,hb,e,f,hf,release]
-  · have he : s.regs 0 - 1 ≠ 0 := by omega
-    simp [body,attempt,refund,exec,execB,upd,spec,a,b,hb,d,e,he,release]
+    ∃ t c, Eval (syscall j) s t c ∧ (t.regs 16,t.mem) = spec j s := by
+  -- Follow the control flow of the specification. In the final rejection
+  -- case the opcode may be wrong, or a write may carry an oversized byte.
+  simp only [spec,ge_iff_le,← Nat.sub_eq_zero_iff_le]
+  repeat' split
+  case' isFalse => by_cases op : s.regs 0 - 1 = 0
+  all_goals
+    apply Exists.intro
+    apply Exists.intro
+    apply And.intro
+    · repeat' first
+        | apply Eval.seq
+        | exact Eval.basic
+        | exact eval_skip _
+        | apply Eval.ifz_z
+          first
+            | rfl
+            | assumption
+            | change s.regs 0 - 1 = 0; omega
+            | change 256 - s.regs 2 = 0; omega
+        | apply Eval.ifz_nz
+          first | assumption | exact Nat.succ_ne_zero _ | change 256 - s.regs 2 ≠ 0; omega
+    rfl
 
-abbrev code (j : Job) := compile (gen (syscall j))
+abbrev code (j : Job) := compile (syscall j)
 
 theorem terminates (j : Job) (s : MSt) :
     ∃ t c, Steps (code j) 0 s (code j).length t c := by
   obtain ⟨t,c,e,_⟩ := refines j s
-  exact ⟨t,c,sys_correct _ e⟩
+  exact ⟨t,c,compile_run e⟩
 
 theorem contract {j s t c} (run : Steps (code j) 0 s (code j).length t c) :
     (t.regs 16,t.mem) = spec j s := by
   obtain ⟨u,d,e,h⟩ := refines j s
-  obtain ⟨rfl,rfl⟩ := Steps.det (by simp [fetch]) run (sys_correct _ e)
+  obtain ⟨rfl,rfl⟩ := machine_eq_source e run
   exact h
 
 theorem separation {j k s t c} (run : Steps (code j) 0 s (code j).length t c)
@@ -189,12 +189,17 @@ def Safe (j : Job) (i : Nat) (s : MSt) : Instr → Prop
     k = .b1 ∧ i < 256 ∧ s.regs a = base j + i
   | _ => True
 
+-- Select just the facts live at this PC. Steps that leave those facts
+-- unchanged preserve the predicate by reduction.
 private def Inv (j : Job) (i : Nat) (pc : Int) (s : MSt) : Prop :=
-  s.regs 1 = i ∧ (2 ≤ pc → s.regs 17 = row j) ∧
-  (pc = 5 → s.regs 19 = 256) ∧ (pc = 6 → s.regs 20 = 256 - i) ∧
-  (7 ≤ pc ∧ pc ≤ 22 → i < 256) ∧ (pc = 8 → s.regs 21 = base j) ∧
-  (9 ≤ pc ∧ pc ≤ 22 → s.regs 21 = base j + i) ∧
-  (26 ≤ pc ∧ pc ≤ 30 → s.regs 19 = row j + 1)
+  s.regs 1 = i ∧
+  if pc < 2 then True else
+  s.regs 17 = row j ∧
+  if pc = 5 then s.regs 19 = 256 else
+  if pc = 6 then s.regs 20 = 256 - i else
+  if 7 ≤ pc ∧ pc ≤ 22 then
+    i < 256 ∧ (if pc = 7 then True else s.regs 21 = (if pc = 8 then base j else base j + i))
+  else if 26 ≤ pc ∧ pc ≤ 30 then s.regs 19 = row j + 1 else True
 
 private def Check (j : Job) (i : Nat) (pc : Int) (op : Instr) : Prop :=
   ∀ s, Inv j i pc s → Safe j i s op ∧
@@ -218,14 +223,17 @@ private theorem lookup {P C} (h : All P 0 C) {pc op} (hf : fetch C pc = some op)
     | zero => simp at e; subst op; exact hc.1
     | succ n => rw [show k + n.succ = k+1+n by omega]; exact ih _ _ hc.2 e
 
-set_option maxHeartbeats 2000000 in
 private theorem checks (j : Job) (i : Nat) : All (Check j i) 0 (code j) := by
-  repeat' first | exact True.intro | apply And.intro
+  simp [code,syscall,attempt,refund,compile,All]
+  repeat' apply And.intro
   all_goals
     intro s h
-    simp [Inv,Safe,attempt,refund,compile,stepI,execB,upd] at h ⊢
+    simp only [stepI]
     repeat' split
-    all_goals first | trivial | omega
+    all_goals first
+      | exact ⟨trivial,h⟩
+      | simp [Inv,Safe,execB,upd] at h ⊢
+        first | exact h | simp [h] <;> omega
 
 theorem prefix_safe {j s t pc c op} (path : Steps (code j) 0 s pc t c)
     (hf : fetch (code j) pc = some op) : Safe j (s.regs 1) t op := by
