@@ -32,7 +32,7 @@ PORT_ROOTS = {'XpsTiming': 'FormLang.Hardware.TimingBoundary',
 HOSTED = {'Authority', 'KernelDispatch', 'KernelExec', 'KernelInvoke', 'KernelLifecycle', 'KernelRanges',
           'KernelReady', 'KernelReset', 'KernelThreads', 'XpsBridge', 'XpsBuffer', 'XpsCard', 'XpsDelete',
           'XpsEvent', 'XpsEvidence', 'XpsFold', 'XpsImage', 'XpsInterval', 'XpsPage', 'XpsRadix',
-          'XpsSelector', 'XpsSnapshot',
+          'XpsReply', 'XpsSelector', 'XpsSnapshot',
           'XpsSummary', 'XpsTable', 'XpsTrace', 'XpsWindow', *PORT_ROOTS}
 
 

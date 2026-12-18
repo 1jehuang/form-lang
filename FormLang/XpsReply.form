@@ -1,0 +1,130 @@
+import XpsEvent
+import XpsBridge
+
+# An independent representation of all eight little-endian reply bytes.
+# A proof appends exactly 32 bits to the 35-digit population. Three leading
+# zeros keep each field at the existing receipt width. Never expand 2^64.
+
+theorem xTimesTwice (n b : Count) (hn : IsCount n) (hb : IsCount b) :
+    EqN (timesI n (addN b b)) (addN (timesI n b) (timesI n b)) :=
+  hn (fun (m : Count) => Both (IsCount (timesI m b))
+      (EqN (timesI m (addN b b)) (addN (timesI m b) (timesI m b))))
+    (both_intro (IsCount zeroN) (EqN zeroN zeroN) is_zero (nat_refl zeroN))
+    (fun (m : Count) (ih : Both (IsCount (timesI m b))
+        (EqN (timesI m (addN b b)) (addN (timesI m b) (timesI m b)))) =>
+      ih (Both (IsCount (timesI (succN m) b))
+        (EqN (timesI (succN m) (addN b b)) (addN (timesI (succN m) b) (timesI (succN m) b))))
+        (fun (hm : IsCount (timesI m b)) (eq : EqN (timesI m (addN b b)) (addN (timesI m b) (timesI m b))) =>
+          both_intro (IsCount (timesI (succN m) b))
+            (EqN (timesI (succN m) (addN b b)) (addN (timesI (succN m) b) (timesI (succN m) b)))
+            (is_add b (timesI m b) hb hm)
+            (nat_symm (timesI m (addN b b)) (addN (timesI m b) (timesI m b)) eq
+              (fun (v : Count) => EqN (addN (addN b b) v) (addN (timesI (succN m) b) (timesI (succN m) b)))
+              (nat_add_shuffle b b (timesI m b) (timesI m b) hb hm))))
+    (EqN (timesI n (addN b b)) (addN (timesI n b) (timesI n b)))
+    (fun (h : IsCount (timesI n b)) (e : EqN (timesI n (addN b b)) (addN (timesI n b) (timesI n b))) => e)
+
+theorem xTimesShift (d : XShift) (law : XDouble d) (n b : Count) (hn : IsCount n) (hb : IsCount b) :
+    EqN (d (timesI n b)) (timesI n (d b)) :=
+  law b hb (fun (r : Count) => EqN (d (timesI n b)) (timesI n r))
+    (nat_symm (timesI n (addN b b)) (d (timesI n b))
+      (nat_trans (timesI n (addN b b)) (addN (timesI n b) (timesI n b)) (d (timesI n b))
+        (xTimesTwice n b hn hb) (law (timesI n b) (is_times n b hn hb))))
+
+# The high field stays fixed. The scale starts at one. Only appending a
+# digit to BOTH the low field and the reported word can double the scale.
+def xPad3 : XBits := xE (xE (xE xZ))
+inductive XJoin : XBits -> XBits -> XBits -> XBits -> Prop where
+  | start (n : XBits) : XJoin n xOneBit xPad3 n
+  | even (n b s w : XBits) (tail : XJoin n b s w) : XJoin n (xE b) (xE s) (xE w)
+  | odd (n b s w : XBits) (tail : XJoin n b s w) : XJoin n (xE b) (xO s) (xO w)
+theorem xj0 {n b s w : XBits} (p : XJoin n b s w) : XJoin n (xE b) (xE s) (xE w) :=
+  XJoin_even n b s w p
+theorem xj1 {n b s w : XBits} (p : XJoin n b s w) : XJoin n (xE b) (xO s) (xO w) :=
+  XJoin_odd n b s w p
+
+def XJoined (n b s w : XBits) : Prop := forall (d : XShift), XDouble d -> IsCount (n d) ->
+  Both (IsCount (b d)) (XSum (timesI (n d) (b d)) (s d) (w d) xId)
+theorem xJoinStart (n : XBits) : XJoined n xOneBit xPad3 n :=
+  fun (d : XShift) (law : XDouble d) (hn : IsCount (n d)) =>
+  have one : EqN (timesI (n d) 1) (n d) := hn (fun (m : Count) => EqN (timesI m 1) m)
+    (nat_refl zeroN) (fun (m : Count) => nat_congr succN (timesI m 1) m);
+  have pad : EqN zeroN (xPad3 d) := xPad (xPad (xPad xBaseEqual)) d law;
+  xOneBitValue d law (fun (b : Count) => Both (IsCount b) (XSum (timesI (n d) b) (xPad3 d) (n d) xId))
+    (both_intro (IsCount 1) (XSum (timesI (n d) 1) (xPad3 d) (n d) xId) xOne
+      (pad (fun (s : Count) => XSum (timesI (n d) 1) s (n d) xId)
+        (XSum_mk (timesI (n d) 1) zeroN (n d) xId (is_times (n d) 1 hn xOne) is_zero hn
+          (nat_trans (addN (timesI (n d) 1) zeroN) (timesI (n d) 1) (n d)
+            (nat_add_zero (timesI (n d) 1) (is_times (n d) 1 hn xOne)) one))))
+
+theorem xJoinEven (n b s w : XBits) (ih : XJoined n b s w) : XJoined n (xE b) (xE s) (xE w) :=
+  fun (d : XShift) (law : XDouble d) (hn : IsCount (n d)) =>
+    ih d law hn (Both (IsCount (xE b d)) (XSum (timesI (n d) (xE b d)) (xE s d) (xE w d) xId))
+      (fun (hb : IsCount (b d)) (h : XSum (timesI (n d) (b d)) (s d) (w d) xId) =>
+        both_intro (IsCount (xE b d)) (XSum (timesI (n d) (xE b d)) (xE s d) (xE w d) xId)
+          (xTwiceCount d law (b d) hb)
+          (xTimesShift d law (n d) (b d) hn hb (fun (x : Count) => XSum x (xE s d) (xE w d) xId)
+            (xDoubleSum d law (timesI (n d) (b d)) (s d) (w d) xId xId
+              (fun (x : Count) (hx : IsCount x) => nat_refl (addN x x)) h)))
+
+theorem xJoinOdd (n b s w : XBits) (ih : XJoined n b s w) : XJoined n (xE b) (xO s) (xO w) :=
+  fun (d : XShift) (law : XDouble d) (hn : IsCount (n d)) =>
+    xJoinEven n b s w ih d law hn (Both (IsCount (xE b d)) (XSum (timesI (n d) (xE b d)) (xO s d) (xO w d) xId))
+      (fun (hb : IsCount (xE b d)) (h : XSum (timesI (n d) (xE b d)) (xE s d) (xE w d) xId) =>
+        both_intro (IsCount (xE b d)) (XSum (timesI (n d) (xE b d)) (xO s d) (xO w d) xId) hb
+          (@xMoveRight (timesI (n d) (xE b d)) (xE s d) (xO w d) xId (xPlusOne h)))
+
+theorem xJoinSound {n b s w : XBits} (p : XJoin n b s w) : XJoined n b s w :=
+  p XJoined xJoinStart xJoinEven xJoinOdd
+
+theorem xReplyExact {n s w : XBits} (p : XJoin n xBase32 s w) (d : XShift) (law : XDouble d)
+    (hn : IsCount (n d)) : EqN (xPayload (xBase32 d) (s d) (n d)) (w d) :=
+  XSum_eq (timesI (n d) (xBase32 d)) (s d) (w d) xId
+    (both_right (IsCount (xBase32 d)) (XSum (timesI (n d) (xBase32 d)) (s d) (w d) xId)
+      (xJoinSound p d law hn))
+
+# One invariant supplies the exact fields, bounds, and decode. Construct
+# the transfer at the payload, then transport both conclusions to the
+# separately supplied word, not the other way around.
+def XReadback (xs : XTable) (first total word : XBits) : Prop :=
+  forall (d : XShift), XDouble d ->
+    Both (XRound (xBase32 d) (first d) (total d) (word d) (word d) zeroN)
+      (XDelivered d (xDecode d xs) (first d) (total d) (word d) zeroN)
+
+theorem xReadback (d : XShift) (law : XDouble d) (xs : XHistory) (first total word : XBits)
+    (inv : XInvariant d xs (first d) (total d)) (pos : LtN zeroN (total d))
+    (p : XJoin total xBase32 first word) :
+    Both (XRound (xBase32 d) (first d) (total d) (word d) (word d) zeroN)
+      (XDelivered d xs (first d) (total d) (word d) zeroN) := by
+  have summary : XSummary (xPicked d xs) (first d) (total d) := XInvariant_summary d xs (first d) (total d) inv;
+  have hn : IsCount (total d) := XSummary_count (xPicked d xs) (first d) (total d) summary;
+  have fields : XFields (xBase32 d) (first d) (total d) := xFieldsOfScan law inv;
+  have run : XRound (xBase32 d) (first d) (total d) (word d) (word d) zeroN :=
+    @xReplyExact total first word p d law hn
+      (fun (v : Count) => XRound (xBase32 d) (first d) (total d) v v zeroN)
+      (@xRoundExists (xBase32 d) (first d) (total d) (xBaseNat d law) fields pos);
+  exact both_intro (XRound (xBase32 d) (first d) (total d) (word d) (word d) zeroN)
+    (XDelivered d xs (first d) (total d) (word d) zeroN) run
+    (both_intro (XSummary (xPicked d xs) (first d) (total d))
+      (Both (DivRem (word d) (xBase32 d) (total d) (first d)) (EqN zeroN zeroN)) summary
+      (xRoundExact (xBaseNat d law) fields run))
+
+# Keep the input as one indexed witness until elimination. Specializing
+# all three large proof trees separately forces unnecessary reduction.
+inductive XPacket : XTable -> XBits -> XBits -> XBits -> XBits -> Prop where
+  | make (xs : XTable) (limit first total word : XBits)
+      (r : XFact (XConfirmed xs limit first total)) (pos : XFact (XBPos total))
+      (p : XJoin total xBase32 first word) : XPacket xs limit first total word
+
+# XSeen isolates the reflected scan from the numeric readback proof.
+def XSeen (xs : XTable) (first total : XBits) : Prop :=
+  forall (d : XShift), XDouble d -> XInvariant d (xDecode d xs) (first d) (total d)
+def XReceived (xs : XTable) (limit first total word : XBits) : Prop :=
+  XFact (XReadback xs first total word)
+
+
+# The two XFact layers are ordinary proof objects. Eliminate them to
+# recover the complete round and decoded answer without any extra premise.
+theorem xReadbackSound {xs : XTable} {limit first total word : XBits}
+    (r : XFact (XReceived xs limit first total word)) : XReadback xs first total word :=
+  @xUnpack (XReadback xs first total word) (@xUnpack (XReceived xs limit first total word) r)
