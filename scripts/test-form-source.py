@@ -150,6 +150,32 @@ def Step {args}
     case(stale, sealed.replace(b, stamp('B', stale)), '--proof-frame', name='B',
          reject=b'declaration ArchFlow_tick failed type checking')
 
+    # The build pins the required dialect as well as the profile digest.
+    # A v1 profile with an updated hash and no dependency model still
+    # checks as a partial project, but cannot be submitted as complete.
+    def request(profile):
+        return '2:' + sha256(profile.encode()).hexdigest() + ' A B'
+
+    downgraded = sealed.replace('architecture 2', 'architecture 1').replace('flow tick Last\n', '')
+    case(peer, downgraded, name='B', pin=request(downgraded)[2:])
+    for mode in ('--check', '--assembly', '--proof-frame'):
+        case(peer, sealed, mode, name='B', pin=request(sealed))
+        case(peer, downgraded, mode, name='B', pin=request(downgraded),
+             reject=b'architecture 2 requires')
+    for prefix in ('1:', '02:', '3:', '2::'):
+        case(run, sealed, '--check', pin=prefix + request(sealed)[2:], reject=True)
+
+    # Neither order of trust/proc rows can authorize a raw sibling in a
+    # modeled module. Check this also from an *unmodified* caller.
+    mixed = peer.replace('proc tick', 'machine .text\nmachine fk_0_extra:\nmachine ret\nproc tick')
+    for before in (True, False):
+        plan = sealed.replace(b, stamp('B', mixed))
+        trust = 'trust extra 0\n'
+        plan = plan.replace('proc tick', trust + 'proc tick') if before else plan + trust
+        case(mixed, plan.replace('architecture 2', 'architecture 1'), name='B')
+        case(mixed, plan, name='B', pin=request(plan), reject=b'architecture 2 requires')
+        case(run, plan, '--proof-frame', pin=request(plan), reject=b'architecture 2 requires')
+
     # Two cuts, one carrying no slots. The else edge enters a second cut
     # even when the first edge has bound the live-in under a local name.
     zero = 'import Words\n' + header + '''const unit 1
