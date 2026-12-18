@@ -122,7 +122,9 @@ if [8812] == 1 goto cold
 digest = 0
 revision = 0
 cursor = 1100000
-data = 1710000
+# Use one bounded file slot. Save and hash the exact bytes in the future
+# tar arena. No file service scratch is live there, even on a size+1 read.
+data = 23700000
 file:
 if item == limit goto recorded
 id = [item + 2]
@@ -135,11 +137,10 @@ if id != 682 goto read
 input = [1638]
 read:
 [75] = 629
-if data >= 10000000 goto halt
 [50000] = 2
 [50001] = input
-[50002] = data
-[50003] = 10000000 - data
+[50002] = 1710000
+[50003] = 6400000
 [50004] = 1
 [9999] = 20
 if [50005] == 1 goto got
@@ -151,27 +152,26 @@ goto read
 got:
 size = [50006]
 if size == 0 goto halt
+if data + size > 33530400 goto halt
+p = 0
+save:
+[data + p] = [1710000 + p]
+p = p + 1
+if p < size goto save
 if id != 683 goto hash
 # Only the exact running executable may enter the fork/exec validation.
-# Save the supplied bytes in the unused gzip arena and compare all bytes
-# to /proc/self/exe in the same file slot, before encoding the archive.
 [75] = 630
 [50000] = 1
 [50001] = [1093]
+[50002] = 1710000
 [50003] = size
-p = 0
-save_host:
-[16777216 + p] = [data + p]
-p = p + 1
-if p < size goto save_host
-[50002] = data
 [50004] = 1
 [9999] = 20
 if [50005] != 1 goto halt
 if [50006] != size goto halt
 p = 0
 compare_saved:
-if [16777216 + p] != [data + p] goto halt
+if [data + p] != [1710000 + p] goto halt
 p = p + 1
 if p < size goto compare_saved
 hash:
@@ -223,7 +223,8 @@ p = p + 1
 if [p] != 0 goto relative
 [cursor] = 10
 cursor = cursor + 1
-[item + 1] = data
+# Address after the move below, disjoint from manifest and revision.
+[item + 1] = data - 23700000 + 1710000
 [item + 2] = size
 data = data + size
 goto advance
@@ -251,16 +252,15 @@ if [81] == 0 goto publish
 [75] = 631
 [50000] = 2
 [50001] = [81]
-[50002] = data
+[50002] = 1710000
 [50003] = size
 [50004] = 1
-if data + size > 10000000 goto halt
 [9999] = 20
 if [50005] != 1 goto halt
 if [50006] != size goto halt
 p = 0
 match:
-if [data + p] != [1100000 + p] goto halt
+if [1710000 + p] != [1100000 + p] goto halt
 p = p + 1
 if p < size goto match
 [9000] = 1100000
@@ -275,6 +275,15 @@ if p < 64 goto identity
 [1070064] = 10
 [revision + 1] = 1070000
 [revision + 2] = 65
+
+# All file reads are complete. Their scratch can now hold the tail of
+# the saved payloads (up to 1710000 + 9830400). No file operation until
+# the readback has compared every byte and repointed all descriptors.
+p = 0
+relocate:
+[1710000 + p] = [23700000 + p]
+p = p + 1
+if 23700000 + p < data goto relocate
 
 # Decode into a different arena, compare every entry and run only the
 # decoded snapshot. Child cwd, output directory and scratch are private.
@@ -292,7 +301,7 @@ if size > 8388608 goto halt
 input = 1100000
 p = 0
 archive:
-[input + p] = [16777216 + p]
+[input + p] = [15300000 + p]
 p = p + 1
 if p < size goto archive
 goto publish

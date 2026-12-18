@@ -1,11 +1,12 @@
-# One deterministic ustar archive in a single stored-DEFLATE gzip member.
+# One deterministic ustar archive in a single fixed-DEFLATE gzip member.
 # [8800] = file count, descriptors at 1000000: full name pointer, data
-# pointer, byte length, mode. Input is widened bytes in [100000,10000000)
-# excluding the descriptor reservation. Caller includes any distribution
+# pointer, byte length, mode. Input is widened bytes in [100000,11540400)
+# excluding the descriptor reservation (names below 10000000). No file
+# service may run until readback finishes. Caller includes any distribution
 # prefix and supplies regular files in strictly increasing ASCII order.
-# [8801] = success, [8802] = gzip length at 16777216 (ignore on failure).
+# [8801] = success, [8802] = gzip length at 15300000 (ignore on failure).
 # Scratch: prefix flags 8820..8919, octal weights 8920..8930, XOR and
-# CRC tables from 15100000, raw tar from 25165824. No host commands.
+# CRC tables from 15100000, raw tar from 23700000. No host commands.
 registers entries index item name data size p q x y start out local state value dest c0 c1 c2 c3 limit bound
 
 [8801] = 0
@@ -27,7 +28,7 @@ goto weights
 begin:
 index = 0
 item = 1000000
-out = 25165824
+out = 23700000
 [8820] = 0
 file:
 name = [item]
@@ -47,14 +48,14 @@ if data < 100000 goto halt
 if size > 8388608 goto halt
 if data < 1000000 goto lower
 if data < 1016384 goto halt
-if data >= 10000000 goto halt
-if data + size > 10000000 goto halt
+if data >= 11540400 goto halt
+if data + size > 11540400 goto halt
 goto reserve
 lower:
 if data + size > 1000000 goto halt
 reserve:
-# Reserve header and rounded data, leaving two terminal records. Largest
-# 512 multiple fitting 8 MiB with 18 + 128*5 framing bytes is 8387584.
+# Reserve header, rounded data and two terminal records in 9830400
+# cells (19200 records). Bound the gzip stream separately.
 local = out
 limit = local + 512
 round:
@@ -62,7 +63,7 @@ if limit >= local + 512 + size goto reserved
 limit = limit + 512
 goto round
 reserved:
-if limit + 1024 > 25165824 + 8387584 goto halt
+if limit + 1024 > 33530400 goto halt
 clear:
 [out] = 0
 out = out + 1
@@ -290,7 +291,7 @@ x = x + 1
 if x < 256 goto lookup
 
 # Gzip: no optional fields, timestamp or extra flags. OS = Unix.
-out = 16777216
+out = 15300000
 [out] = 31
 [out + 1] = 139
 [out + 2] = 8
@@ -306,50 +307,96 @@ c0 = 255
 c1 = 255
 c2 = 255
 c3 = 255
-p = 25165824
-block:
-# Byte-aligned BTYPE=00, BFINAL only on the last block, followed by
-# little-endian LEN and one's complement NLEN. No empty final block.
-q = p + 65535
-if q >= limit goto final_block
-[out] = 0
-goto length
-final_block:
-q = limit
-[out] = 1
-length:
-x = q - p
-y = 0
-split:
-if x < 256 goto pair
-x = x - 256
-y = y + 1
-goto split
-pair:
-[out + 1] = x
-[out + 2] = y
-[out + 3] = 255 - x
-[out + 4] = 255 - y
-out = out + 5
-# Update reflected CRC over all raw bytes, including headers and padding.
+# Fixed DEFLATE, one final block. The three header bits are 1,1,0.
+# Codes are sent most-significant bit first, into low bits of the byte.
+# dest holds the current byte, state is its next free place value.
+x = 0
+y = 1
+powers:
+[15168200 + x] = y
+y = y + y
+x = x + 1
+if x < 12 goto powers
+dest = 3
+state = 8
+p = 23700000
+symbol:
+if p == limit goto end_code
+y = [p]
+q = p + 1
+if p == 23700000 goto literal
+if [p - 1] != y goto literal
+repeat:
+if q == limit goto measured_run
+if q == p + 10 goto measured_run
+if [q] != y goto measured_run
+q = q + 1
+goto repeat
+measured_run:
+if q < p + 3 goto literal
+# Greedy 3..10-byte repeats: seven-bit symbol 257..264, then five
+# zero bits (distance one). Neither code needs any extra bits.
+value = q - p - 2
+value = value + value
+value = value + value
+value = value + value
+value = value + value
+value = value + value
+size = 12
+goto bits
+literal:
+q = p + 1
+value = y + 48
+size = 8
+if y < 144 goto bits
+value = y + 256
+size = 9
+goto bits
+end_code:
+# Symbol 256 is seven zero bits. Flush only a nonempty final byte.
+value = 0
+size = 7
+bits:
+size = size - 1
+x = [15168200 + size]
+if value < x goto zero_bit
+value = value - x
+dest = dest + state
+zero_bit:
+state = state + state
+if state < 256 goto more_bits
+# Reserve the trailer before every byte, independently of the raw cap.
+if out >= 23688600 goto halt
+[out] = dest
+out = out + 1
+dest = 0
+state = 1
+more_bits:
+if size != 0 goto bits
+if p == limit goto finish
+# CRC over all original bytes, including repeated bytes and tar padding.
 stream:
 y = [p]
-[out] = y
 x = [[15166000 + c0] + y]
 c0 = [[15167000 + x] + c1]
 c1 = [[15167300 + x] + c2]
 c2 = [[15167600 + x] + c3]
 c3 = [15167900 + x]
-out = out + 1
 p = p + 1
 if p < q goto stream
-if p < limit goto block
+goto symbol
+finish:
+if state == 1 goto crc
+if out >= 23688600 goto halt
+[out] = dest
+out = out + 1
+crc:
 [out] = 255 - c0
 [out + 1] = 255 - c1
 [out + 2] = 255 - c2
 [out + 3] = 255 - c3
 # ISIZE is below 2^24 and a multiple of 512.
-value = limit - 25165824
+value = limit - 23700000
 x = 0
 y = 0
 high:
@@ -367,6 +414,6 @@ trailer:
 [out + 5] = y
 [out + 6] = x
 [out + 7] = 0
-[8802] = out + 8 - 16777216
+[8802] = out + 8 - 15300000
 [8801] = 1
 halt:

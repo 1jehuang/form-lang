@@ -135,10 +135,16 @@ PATH='' ./form --package kit.sha256 form-linux-x86_64.tar.gz
    `form` must match `/proc/self/exe` in full.
 2. `KIT.sha256` contains the reviewed manifest. `REVISION` is its SHA-256
    plus LF. Neither file appears in the manifest. This identifies contents, not authorship.
-   The stored-DEFLATE gzip contains USTAR files under `form-linux-x86_64/`
+   [The encoder](../bootstrap/tar.form) builds a USTAR archive under `form-linux-x86_64/`
    with zero uid, gid and time, mode 0755 for `form`, 0644 otherwise.
-   Limits: 4096 entries, 99-byte full names, 6400000 bytes per hashed file,
-   8 MiB encoded archive. Inputs must be nonempty regular files.
+   Its single gzip member uses one fixed-Huffman DEFLATE block. At each
+   byte, copy the longest run of 3–10 repeats of the preceding byte at
+   distance one if possible, otherwise emit a literal. This rule spans
+   record boundaries and the final padding. The reader rejects even a
+   decompressible alternative encoding of the same bytes.
+   Limits: 4096 entries, 99-byte full names, 6,400,000 bytes per hashed file,
+   9,830,400 bytes of USTAR including headers and padding, 8 MiB of gzip
+   including framing. Inputs must be nonempty regular files.
 3. [Readback](../bootstrap/untar.form) checks framing, CRC, headers, padding
    and contents. [The kit runner](../bootstrap/kitrun.form) extracts into a
    private sibling, bootstraps, audits with `form3` and checks `examples/mixed.form`

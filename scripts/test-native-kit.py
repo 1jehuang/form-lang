@@ -108,7 +108,7 @@ def fixed_controls():
 
 def canonical(entries):
     # Reference USTAR headers and payload padding, without tarfile's extra
-    # 10 KiB record padding. Gzip uses canonical uncompressed DEFLATE blocks.
+    # 10 KiB record padding. Encode a single fixed-code block.
     tar = bytearray()
     for name in sorted(entries):
         header = tarfile.TarInfo(PREFIX + name)
@@ -184,6 +184,75 @@ def cold_controls(work, kit, entries, names):
     print('PASS tool-free source export, changed table, size, empty, NUL, ASCII and symlink controls', flush=True)
 
 
+def codec_controls(work, kit, commit):
+    # Only a private test host has direct entry points for 40 and 42. The
+    # release and republication paths above and below never run this driver.
+    root = work/'codec'
+    shutil.copytree(kit/'bootstrap', root/'bootstrap')
+    (root/'bootstrap/driver.form').write_bytes(git('cat-file', 'blob', f'{commit}:scripts/KitProbe.form'))
+    run(root, '--rebuild', 'probe', executable=kit/'form')
+    (root/PREFIX).mkdir()
+    payload = root/PREFIX/'a'
+    wire = root/'wire'
+
+    def call(mode, rc):
+        result = subprocess.run(['./probe', mode, PREFIX+'a', PREFIX+'b', 'wire'],
+                                cwd=root, env={}, capture_output=True, timeout=90)
+        if result.returncode != rc or result.stdout or result.stderr:
+            raise AssertionError((mode, rc, result))
+
+    def pack(data, rc=0):
+        payload.write_bytes(data)
+        wire.unlink(missing_ok=True)
+        call('C', rc)
+        if rc == 0:
+            return wire.read_bytes()
+        if wire.exists():
+            raise AssertionError('published rejected archive')
+
+    data = bytes(range(256))
+    good = pack(data)
+    if good != canonical({'a': data, 'b': data}):
+        raise AssertionError('literal or repeat encoding')
+    call('D', 0)
+    # The 1280 trailing zeros end with distance-1 runs of 10 and 9.
+    # Swap them. This is still a valid gzip with identical tar and CRC.
+    bits = ''.join(f'{x:08b}'[::-1] for x in good[10:-8])
+    ten, nine = '000100000000', '000011100000'
+    pos = bits.rindex(ten + nine)
+    bits = bits[:pos] + nine + ten + bits[pos+24:]
+    swapped = bytes(int(bits[i:i+8][::-1], 2) for i in range(0, len(bits), 8))
+    alternate = good[:10] + swapped + good[-8:]
+    if zlib.decompress(alternate, 31) != zlib.decompress(good, 31):
+        raise AssertionError('invalid control')
+    for bad in (alternate, good[:10] + b'\0' + good[11:], good[:-8] + b'\0' + good[-8:],
+                good[:-9] + good[-8:], good[:-8] + bytes(4) + good[-4:], good[:-4] + bytes(4)):
+        wire.write_bytes(bad)
+        call('D', 5)
+    wire.write_bytes(good)
+    payload.write_bytes(data[::-1])
+    call('D', 5)
+
+    # Two identical members, two headers, two terminal records. Overflow
+    # by one payload byte requires another record, despite ample wire space.
+    n = (9_830_400 - 2048) // 2
+    if len(zlib.decompress(pack(bytes(n)), 31)) != 9_830_400:
+        raise AssertionError('raw archive limit')
+    pack(bytes(n+1), 4)
+    # Replacing four alternating literals in both copies adds eight bits
+    # without introducing a run or changing file sizes or header fields.
+    pairs = (4_194_304 - 512) // 2
+    extra = (8_388_608 - len(pack(b'xy' * pairs))) * 4
+    if not 0 < extra < pairs - 4:
+        raise AssertionError('unexpected wire margin')
+    data = b'\x90y' * extra + b'xy' * (pairs - extra)
+    wire_data = pack(data)
+    if len(wire_data) != 8_388_608 or len(zlib.decompress(wire_data, 31)) != 2*len(data)+2048:
+        raise AssertionError('encoded archive limit')
+    pack(data[:-8] + b'\x90y'*4, 4)
+    print('PASS fixed-wire canonicality, corruption, exact and overflowing tar and gzip limits', flush=True)
+
+
 def refuse(kit, work):
     target = work/'results'
     target.mkdir()
@@ -253,6 +322,7 @@ def test(work):
     with subprocess.Popen(['./form', '--package', 'KIT.sha256', '../repacked'],
                           cwd=kit, env={}) as repack:
         try:
+            codec_controls(work, kit, match[1])
             refuse(copy, work)
             if repack.wait(timeout=1200) or (work/'repacked').read_bytes() != archive.read_bytes():
                 raise AssertionError('standalone republication changed bytes')
