@@ -795,6 +795,12 @@ class FormApplications(unittest.TestCase):
                    b'WSame (pgPublish phys perms prior) (Spec_pgPublish phys perms prior) := by rfl')
         raw = results.read_bytes()
         self.assertEqual(raw.count(theorem), 1)
+        # The original proof is by rfl: actual and spec coincide definitionally.
+        # Make the spec disagree so reflexive evidence cannot satisfy ArchResult.
+        spec = (b'def Spec_pgPublish (phys perms prior : W64) : W64 :=\n'
+                b'  wOr (wAnd 0x0010000000000000 prior) (Spec_pgEntry phys perms)')
+        self.assertEqual(raw.count(spec), 1)
+        raw = raw.replace(spec, spec.replace(b'0x0010000000000000', b'0x0000000000000000'))
         results.write_bytes(raw.replace(theorem, theorem.replace(b'Spec_pgPublish', b'pgPublish')))
 
         # Re-pin only the snapshot so the generated result obligation decides admission.
