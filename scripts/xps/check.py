@@ -236,7 +236,7 @@ def check(d, portable):
         evidence['portable_fixture_entries'] = probe.calls
     else:
         report, rows, word = native.check(d, text)
-        receipt = snapshot.confirm(rows, word)
+        receipt = snapshot.confirm(rows, word, d / 'reference.o')
         confirm_snapshot(rows, word)
         evidence['xps'] = dict(report, kernel_confirmed_snapshot=True, form_snapshot=receipt,
                                hardware=hardware.check(d))

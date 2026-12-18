@@ -30,9 +30,10 @@ XPS = native.ROOT/'scripts/xps'
 PORT_ROOTS = {'XpsTiming': 'FormLang.Hardware.TimingBoundary',
               'ResidentAgenda': 'FormLang.Architecture.ServiceResidentAdvanceAgenda'}
 HOSTED = {'Authority', 'KernelDispatch', 'KernelExec', 'KernelInvoke', 'KernelLifecycle', 'KernelRanges',
-          'KernelReady', 'KernelReset', 'KernelThreads', 'XpsCard', 'XpsDelete', 'XpsEvidence',
-          'XpsImage', 'XpsInterval', 'XpsPage', 'XpsRadix', 'XpsSelector', 'XpsSnapshot',
-          'XpsSummary', 'XpsTable', 'XpsWindow', *PORT_ROOTS}
+          'KernelReady', 'KernelReset', 'KernelThreads', 'XpsBridge', 'XpsCard', 'XpsDelete',
+          'XpsEvidence', 'XpsFold', 'XpsImage', 'XpsInterval', 'XpsPage', 'XpsRadix',
+          'XpsSelector', 'XpsSnapshot',
+          'XpsSummary', 'XpsTable', 'XpsTrace', 'XpsWindow', *PORT_ROOTS}
 
 
 @dataclass

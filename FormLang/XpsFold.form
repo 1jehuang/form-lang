@@ -1,0 +1,183 @@
+import XpsSummary
+import XpsDelete
+import XpsWindow
+
+# Descriptor scan in page units. A snoc history is kept in most-recent
+# first order. No assumption about increasing physical addresses.
+def XHistory : Type3 := forall (T : Type2), T -> (Count -> Count -> Count -> Count -> T -> T) -> T
+def xBoot : XHistory := fun (T : Type2) (z : T) (f : Count -> Count -> Count -> Count -> T -> T) => z
+def xPush (xs : XHistory) (k r a n : Count) : XHistory :=
+  fun (T : Type2) (z : T) (f : Count -> Count -> Count -> Count -> T -> T) => f k r a n (xs T z f)
+def xPhysicalPages (xs : XHistory) : XSet := xs XSet xNone
+  (fun (k r a n : Count) => xUnion (xSpan a n))
+def xAllowed (d : XShift) (k r a n : Count) : XSet :=
+  xAdmits k r (xLow d) (xHigh d) a (addN a n)
+def xPicked (d : XShift) (xs : XHistory) : XSet := xs XSet xNone
+  (fun (k r a n : Count) => xUnion (xAllowed d k r a n))
+
+# overlaps loads the old first page. If not already beyond the new
+# interval it additionally checks old end <= new first. Equality on
+# either branch allows adjacent descriptors. Tags do not matter here.
+def XOutside (a b u v : Count) : Prop := XEither (LeN b u) (LeN v a)
+inductive XClear : XHistory -> Count -> Count -> Prop where
+  | nil (a b : Count) : XClear xBoot a b
+  | more (xs : XHistory) (k r u n a b : Count) (guard : XOutside a b u (addN u n))
+      (prior : XClear xs a b) : XClear (xPush xs k r u n) a b
+
+theorem xSeparated {a b u v : Count} (guard : XOutside a b u v) : XApart (xRange a b) (xRange u v) :=
+  fun (p : Count) (hp : IsCount p) (l : xRange a b p) (r : xRange u v p) => guard VoidP
+    (fun (le : LeN b u) => nat_lt_irrefl p hp (nat_le_trans (succN p) b p (xRangeHigh l)
+      (nat_le_trans b u p le (xRangeLow r))))
+    (fun (le : LeN v a) => nat_lt_irrefl p hp (nat_le_trans (succN p) v p (xRangeHigh r)
+      (nat_le_trans v a p le (xRangeLow l))))
+
+def XCleared (xs : XHistory) (a b : Count) : Prop := XApart (xRange a b) (xPhysicalPages xs)
+theorem xClearSound {xs : XHistory} {a b : Count} (h : XClear xs a b) : XCleared xs a b :=
+  h XCleared
+    (fun (s t p : Count) (hp : IsCount p) (l : xRange s t p) (v : VoidP) => v)
+    (fun (ys : XHistory) (k r u n s t : Count) (guard : XOutside s t u (addN u n)) (ih : XCleared ys s t)
+      (p : Count) (hp : IsCount p) (l : xRange s t p) (q : xPhysicalPages (xPush ys k r u n) p) =>
+        q VoidP (xSeparated guard p hp l) (ih p hp l))
+
+theorem xOverlapDenied {xs : XHistory} {a b p : Count} (hp : IsCount p) (m : xRange a b p)
+    (old : xPhysicalPages xs p) (h : XClear xs a b) : VoidP := xClearSound h p hp m old
+
+theorem xNonempty {a n : Count} (ha : IsCount a) (pos : LtN zeroN n) : xSpan a n a :=
+  @xRangeMake a (addN a n) a (nat_le_refl a)
+    (nat_add_succ a zeroN ha (fun (v : Count) => LeN v (addN a n)) (nat_add_le_add_left 1 n a ha pos))
+theorem xDuplicateDenied (xs : XHistory) (k r a n : Count) (ha : IsCount a) (pos : LtN zeroN n) :
+    XClear (xPush xs k r a n) a (addN a n) -> VoidP :=
+  @xOverlapDenied (xPush xs k r a n) a (addN a n) a ha (@xNonempty a n ha pos)
+    (xInL (xSpan a n a) (xPhysicalPages xs a) (@xNonempty a n ha pos))
+
+# Witness the exact branches on the leaf's empty result and the stored
+# minimum. The logical pair represents the two unpacked 32-bit fields.
+def XHasFirst (t : Count) : Prop := EqN t zeroN -> VoidP
+inductive XUpdate : Count -> Count -> Count -> Count -> Count -> Count -> Prop where
+  | skip (s n t m : Count) (zero : EqN n zeroN) : XUpdate s n t m t m
+  | start (s n t m : Count) (pos : LtN zeroN n) (empty : EqN t zeroN) : XUpdate s n t m s (addN n m)
+  | keep (s n t m : Count) (pos : LtN zeroN n) (live : XHasFirst t) (le : LeN t s) :
+      XUpdate s n t m t (addN n m)
+  | lower (s n t m : Count) (pos : LtN zeroN n) (live : XHasFirst t) (lt : LtN s t) :
+      XUpdate s n t m s (addN n m)
+
+def XStepOK (s n t m u v : Count) : Prop :=
+  forall (P Q : XSet), XSummary P s n -> XSummary Q t m -> XApart P Q -> XAfter 1 Q ->
+    XSummary (xUnion P Q) u v
+theorem xUpdateOK {s n t m u v : Count} (j : XUpdate s n t m u v) : XStepOK s n t m u v :=
+  j XStepOK
+    (fun (a b c e : Count) (zero : EqN b zeroN) (P Q : XSet) (l : XSummary P a b) (r : XSummary Q c e)
+      (sep : XApart P Q) (high : XAfter 1 Q) =>
+      @xSkip P Q c e (both_right (EqN a zeroN) (XSubset P xNone) (xMiss l zero)) r)
+    (fun (a b c e : Count) (pos : LtN zeroN b) (empty : EqN c zeroN) (P Q : XSet)
+      (l : XSummary P a b) (r : XSummary Q c e) (sep : XApart P Q) (high : XAfter 1 Q) =>
+      xSaveNew l r sep pos (xReplaceZero r high empty a))
+    (fun (a b c e : Count) (pos : LtN zeroN b) (live : EqN c zeroN -> VoidP) (le : LeN c a)
+      (P Q : XSet) (l : XSummary P a b) (r : XSummary Q c e) (sep : XApart P Q) (high : XAfter 1 Q) =>
+      xKeepOld l r sep pos live le)
+    (fun (a b c e : Count) (pos : LtN zeroN b) (live : EqN c zeroN -> VoidP) (lt : LtN a c)
+      (P Q : XSet) (l : XSummary P a b) (r : XSummary Q c e) (sep : XApart P Q) (high : XAfter 1 Q) =>
+      xSaveNew l r sep pos (xLower (xLeWeak lt) (XSummary_least Q c e r)))
+
+theorem xUpdateDecide (s n t m : Count) (hs : IsCount s) (hn : IsCount n) (ht : IsCount t)
+    (Z : Prop) (done : forall (u v : Count), XUpdate s n t m u v -> Z) : Z :=
+  nat_le_cases zeroN n hn Z (fun (e : EqN zeroN n) => done t m (XUpdate_skip s n t m (nat_symm zeroN n e)))
+    (fun (pos : LtN zeroN n) => nat_le_cases zeroN t ht Z
+      (fun (e : EqN zeroN t) => done s (addN n m) (XUpdate_start s n t m pos (nat_symm zeroN t e)))
+      (fun (live : LtN zeroN t) =>
+        have nz : EqN t zeroN -> VoidP := fun (eq : EqN t zeroN) => nat_not_succ_le_zero zeroN (eq (LeN 1) live);
+        nat_le_total t ht s hs Z
+          (fun (le : LeN t s) => done t (addN n m) (XUpdate_keep s n t m pos nz le))
+          (fun (le : LeN s t) => nat_le_cases s t le Z
+            (fun (eq : EqN s t) => done t (addN n m) (XUpdate_keep s n t m pos nz
+              (eq (fun (w : Count) => LeN w s) (nat_le_refl s))))
+            (fun (lt : LtN s t) => done s (addN n m) (XUpdate_lower s n t m pos nz lt)))))
+
+theorem xRaises (d : XShift) (law : XDouble d) (a : Count) (ha : IsCount a) : LeN a (d a) :=
+  law a ha (LeN a) (nat_le_add_right a a ha ha)
+theorem xFourRaises (x : XBits) (h : XWordNat x) (d : XShift) (law : XDouble d) :
+    LeN (x d) (xFourMore x d) := by
+  have h1 : IsCount (d (x d)) := xTwiceCount d law (x d) (h d law);
+  have h2 : IsCount (d (d (x d))) := xTwiceCount d law (d (x d)) h1;
+  have h3 : IsCount (d (d (d (x d)))) := xTwiceCount d law (d (d (x d))) h2;
+  exact nat_le_trans (x d) (d (x d)) (xFourMore x d) (xRaises d law (x d) (h d law))
+    (nat_le_trans (d (x d)) (d (d (x d))) (xFourMore x d) (xRaises d law (d (x d)) h1)
+      (nat_le_trans (d (d (x d))) (d (d (d (x d)))) (xFourMore x d)
+        (xRaises d law (d (d (x d))) h2) (xRaises d law (d (d (d (x d)))) h3)))
+theorem xLowPositive (d : XShift) (law : XDouble d) : LeN 1 (xLow d) := by
+  have one : XWordNat xOneBit := fun (f : XShift) (l : XDouble f) => xOddNat f l zeroN is_zero;
+  exact nat_le_trans 1 (xOneBit d) (xLow d) (xOneBitValue d law (LeN 1) (nat_le_refl 1))
+    (nat_le_trans (xOneBit d) (xFourMore xOneBit d) (xLow d) (xFourRaises xOneBit one d law)
+      (xFourRaises (xFourMore xOneBit) (xFourNat xOneBit one) d law))
+
+structure XInvariant (d : XShift) (xs : XHistory) (s n : Count) : Prop where
+  summary : XSummary (xPicked d xs) s n;
+  physical : XSubset (xPicked d xs) (xPhysicalPages xs);
+  window : XSubset (xPicked d xs) (xRange (xLow d) (xHigh d))
+
+theorem xInvBoot (d : XShift) : XInvariant d xBoot zeroN zeroN :=
+  XInvariant_mk d xBoot zeroN zeroN (xNoPages xNone (fun (p : Count) (hp : IsCount p) (h : VoidP) => h))
+    (fun (p : Count) (hp : IsCount p) (h : VoidP) => h)
+    (fun (p : Count) (hp : IsCount p) (h : VoidP) => h (xRange (xLow d) (xHigh d) p))
+
+theorem xAllowedCut (d : XShift) (k r a n p : Count) (m : xAllowed d k r a n p) :
+    xCut (xLow d) (xHigh d) a (addN a n) p :=
+  both_right (XType k r) (xCut (xLow d) (xHigh d) a (addN a n) p) m
+theorem xAllowedWithin (d : XShift) (k r a n p : Count) (m : xAllowed d k r a n p) : xSpan a n p :=
+  both_left (xSpan a n p) (xRange (xLow d) (xHigh d) p) (xAllowedCut d k r a n p m)
+
+theorem xInvStep (d : XShift) (law : XDouble d) (xs : XHistory) (k r a n s delta t m u v : Count)
+    (prior : XInvariant d xs t m) (clear : XClear xs a (addN a n))
+    (page : XSelected (xAllowed d k r a n) s delta) (step : XUpdate s delta t m u v) :
+    XInvariant d (xPush xs k r a n) u v := by
+  have phy : XSubset (xPicked d xs) (xPhysicalPages xs) := XInvariant_physical d xs t m prior;
+  have win : XSubset (xPicked d xs) (xRange (xLow d) (xHigh d)) := XInvariant_window d xs t m prior;
+  have sep : XApart (xAllowed d k r a n) (xPicked d xs) :=
+    fun (p : Count) (hp : IsCount p) (l : xAllowed d k r a n p) (q : xPicked d xs p) =>
+      xClearSound clear p hp (xAllowedWithin d k r a n p l) (phy p hp q);
+  have above : XAfter 1 (xPicked d xs) := fun (p : Count) (hp : IsCount p) (q : xPicked d xs p) =>
+    nat_le_trans 1 (xLow d) p (xLowPositive d law) (@xRangeLow (xLow d) (xHigh d) p (win p hp q));
+  exact XInvariant_mk d (xPush xs k r a n) u v
+    (xUpdateOK step (xAllowed d k r a n) (xPicked d xs) (xFromLeaf page)
+      (XInvariant_summary d xs t m prior) sep above)
+    (fun (p : Count) (hp : IsCount p) (h : xPicked d (xPush xs k r a n) p) =>
+      h (xPhysicalPages (xPush xs k r a n) p)
+        (fun (l : xAllowed d k r a n p) => xInL (xSpan a n p) (xPhysicalPages xs p) (xAllowedWithin d k r a n p l))
+        (fun (q : xPicked d xs p) => xInR (xSpan a n p) (xPhysicalPages xs p) (phy p hp q)))
+    (fun (p : Count) (hp : IsCount p) (h : xPicked d (xPush xs k r a n) p) =>
+      h (xRange (xLow d) (xHigh d) p) (fun (l : xAllowed d k r a n p) =>
+        both_right (xSpan a n p) (xRange (xLow d) (xHigh d) p) (xAllowedCut d k r a n p l)) (win p hp))
+
+# This is a bound on EVERY prefix, not only the returned total. Counts
+# stay below 2^32 even in unsorted maps. With both fields <= 2^20,
+# neither packing nor a successful intermediate sum needs wraparound.
+theorem xInvBound {d : XShift} {xs : XHistory} {s n : Count} (law : XDouble d) (r : XInvariant d xs s n) :
+    Both (LeN s (xHigh d)) (LeN n (xHigh d)) := by
+  have result : XSummary (xPicked d xs) s n := XInvariant_summary d xs s n r;
+  have first : IsCount s := XSummary_first (xPicked d xs) s n result;
+  have bound : forall (p : Count), IsCount p -> xPicked d xs p -> LtN p (xHigh d) :=
+    fun (p : Count) (hp : IsCount p) (m : xPicked d xs p) => @xRangeHigh (xLow d) (xHigh d) p
+      (XInvariant_window d xs s n r p hp m);
+  have num : LeN n (xHigh d) := @xCardBelow (xPicked d xs) n (xHigh d)
+    (XSummary_card (xPicked d xs) s n result) (xHighNat d law) bound;
+  exact both_intro (LeN s (xHigh d)) (LeN n (xHigh d))
+    (nat_le_cases zeroN s first (LeN s (xHigh d))
+      (fun (e : EqN zeroN s) => e (fun (v : Count) => LeN v (xHigh d)) (xHighNat d law))
+      (fun (pos : LtN zeroN s) => @xLeWeak s (xHigh d) (bound s first
+        (xLiveMinimum result (fun (e : EqN s zeroN) => nat_not_succ_le_zero zeroN (e (LeN 1) pos)))))) num
+
+theorem xLeastUnique {P : XSet} {s t n : Count} (l : XSummary P s n) (r : XSummary P t n) : EqN s t :=
+  nat_le_cases zeroN n (XSummary_count P s n l) (EqN s t)
+    (fun (eq : EqN zeroN n) => nat_trans s zeroN t
+      (both_left (EqN s zeroN) (XSubset P xNone) (xMiss l (nat_symm zeroN n eq)))
+      (nat_symm t zeroN (both_left (EqN t zeroN) (XSubset P xNone) (xMiss r (nat_symm zeroN n eq)))))
+    (fun (pos : LtN zeroN n) => nat_le_antisymm s t (XSummary_first P s n l)
+      (XSummary_least P s n l t (XSummary_first P t n r) (xHit r pos))
+      (XSummary_least P t n r s (XSummary_first P s n l) (xHit l pos)))
+
+theorem xSameAnswer {P Q : XSet} {s n t m : Count} (l : XSummary P s n) (r : XSummary Q t m)
+    (into : XSubset P Q) (back : XSubset Q P) : Both (EqN s t) (EqN n m) := by
+  have alt : XSummary P t m := xSummaryAs back into r;
+  have size : EqN n m := xCardUnique (XSummary_card P s n l) (XSummary_card P t m alt);
+  exact both_intro (EqN s t) (EqN n m)
+    (@xLeastUnique P s t m (size (XSummary P s) l) alt) size

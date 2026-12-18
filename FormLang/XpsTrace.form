@@ -1,0 +1,64 @@
+import XpsFold
+
+# Leaf run relation on kind, runtime, first, pages and the two returned
+# registers. The engine must produce a result and justify EVERY reached
+# result. The caller instantiates this with the reflected XpsPage image.
+def XLeafRun : Type2 := Count -> Count -> Count -> Count -> Count -> Count -> Prop
+structure XInput (k r a n : Count) : Prop where
+  kind : IsCount k; runtime : IsCount r; first : IsCount a; size : IsCount n; pos : LtN zeroN n
+def XCanRun (run : XLeafRun) (k r a n : Count) : Prop :=
+  forall (Z : Prop), (forall (s delta : Count), run k r a n s delta -> Z) -> Z
+def XAllRuns (d : XShift) (run : XLeafRun) (k r a n : Count) : Prop :=
+  forall (s delta : Count), run k r a n s delta -> XSelected (xAllowed d k r a n) s delta
+
+def XEngine (d : XShift) (run : XLeafRun) : Prop :=
+  forall (k r a n : Count), XInput k r a n -> Both (XCanRun run k r a n) (XAllRuns d run k r a n)
+
+# Guarded input histories and successful executions are distinct. Histories
+# require no answers, step proofs carry all reached register pairs.
+inductive XData : XHistory -> Prop where
+  | empty : XData xBoot
+  | push (xs : XHistory) (k r a n : Count) (i : XInput k r a n)
+      (clear : XClear xs a (addN a n)) (tail : XData xs) : XData (xPush xs k r a n)
+inductive XTrace : XLeafRun -> XHistory -> Count -> Count -> Prop where
+  | init (run : XLeafRun) : XTrace run xBoot zeroN zeroN
+  | step (run : XLeafRun) (xs : XHistory) (k r a n s delta t m u v : Count) (i : XInput k r a n)
+      (clear : XClear xs a (addN a n)) (call : run k r a n s delta) (j : XUpdate s delta t m u v)
+      (tail : XTrace run xs t m) : XTrace run (xPush xs k r a n) u v
+
+def XSafeTrace (run : XLeafRun) (xs : XHistory) (s n : Count) : Prop :=
+  forall (d : XShift), XDouble d -> XEngine d run -> XInvariant d xs s n
+
+theorem xTraceCorrect {run : XLeafRun} {xs : XHistory} {s n : Count} (h : XTrace run xs s n) :
+    XSafeTrace run xs s n :=
+  h XSafeTrace (fun (step : XLeafRun) (d : XShift) (law : XDouble d) (eng : XEngine d step) => xInvBoot d)
+    (fun (step : XLeafRun) (ys : XHistory) (k r a width start delta t m u v : Count)
+      (i : XInput k r a width) (clear : XClear ys a (addN a width)) (call : step k r a width start delta)
+      (j : XUpdate start delta t m u v) (ih : XSafeTrace step ys t m)
+      (d : XShift) (law : XDouble d) (eng : XEngine d step) =>
+      xInvStep d law ys k r a width start delta t m u v (ih d law eng) clear
+        (both_right (XCanRun step k r a width) (XAllRuns d step k r a width)
+          (eng k r a width i) start delta call) j)
+
+def XCompletes (xs : XHistory) : Prop :=
+  forall (d : XShift) (run : XLeafRun), XDouble d -> XEngine d run -> forall (Z : Prop),
+    (forall (s n : Count), XTrace run xs s n -> Z) -> Z
+
+theorem xTraceMore (xs : XHistory) (k r a n : Count) (i : XInput k r a n)
+    (clear : XClear xs a (addN a n)) (ih : XCompletes xs) : XCompletes (xPush xs k r a n) :=
+  fun (d : XShift) (run : XLeafRun) (law : XDouble d) (eng : XEngine d run) (Z : Prop)
+    (done : forall (u v : Count), XTrace run (xPush xs k r a n) u v -> Z) =>
+  ih d run law eng Z (fun (t m : Count) (tail : XTrace run xs t m) =>
+    have prior : XSummary (xPicked d xs) t m := XInvariant_summary d xs t m (xTraceCorrect tail d law eng);
+    eng k r a n i Z (fun (exec : XCanRun run k r a n) (all : XAllRuns d run k r a n) =>
+      exec Z (fun (s delta : Count) (call : run k r a n s delta) =>
+        have page : XSelected (xAllowed d k r a n) s delta := all s delta call;
+        xUpdateDecide s delta t m (XSelected_first (xAllowed d k r a n) s delta page)
+          (XSelected_count (xAllowed d k r a n) s delta page) (XSummary_first (xPicked d xs) t m prior) Z
+          (fun (u v : Count) (j : XUpdate s delta t m u v) => done u v
+            (XTrace_step run xs k r a n s delta t m u v i clear call j tail)))))
+
+theorem xTraceTotal {xs : XHistory} (h : XData xs) : XCompletes xs :=
+  h XCompletes (fun (d : XShift) (run : XLeafRun) (law : XDouble d) (eng : XEngine d run)
+    (Z : Prop) (done : forall (s n : Count), XTrace run xBoot s n -> Z) => done zeroN zeroN (XTrace_init run))
+    xTraceMore

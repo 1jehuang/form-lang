@@ -1,0 +1,55 @@
+import XpsTrace
+import XpsSnapshot
+
+# The history is most recent first, so these are the exact records fed
+# by the reversed (stride-48) fixture. Preserve even filtered-out rows.
+def xDecode (d : XShift) (xs : XTable) : XHistory :=
+  fun (T : Type2) (z : T) (f : Count -> Count -> Count -> Count -> T -> T) =>
+    xs T z (fun (k : Count) (a n : XBits) => f k zeroN (a d) (n d))
+
+def XDecoded (d : XShift) (xs : XTable) (limit : Count) : Prop :=
+  Both (XData (xDecode d xs)) (forall (a b : Count), LeN b limit -> XClear (xDecode d xs) a b)
+
+theorem xDecoded {d : XShift} {xs : XTable} {limit : Count} (h : XOrdered d xs limit) :
+    XDecoded d xs limit :=
+  h XDecoded
+    (fun (f : XShift) => both_intro (XData xBoot) (forall (a b : Count), LeN b (xTop f) -> XClear xBoot a b)
+      XData_empty (fun (a b : Count) (le : LeN b (xTop f)) => XClear_nil a b))
+    (fun (f : XShift) (k : Count) (ys : XTable) (u n : XBits) (top : Count) (hk : IsCount k)
+      (hu : IsCount (u f)) (hn : IsCount (n f)) (pos : LtN zeroN (n f))
+      (fits : LeN (addN (u f) (n f)) top) (ih : XDecoded f ys top) =>
+      ih (XDecoded f (xCons k u n ys) (u f))
+        (fun (data : XData (xDecode f ys)) (prior : forall (a b : Count), LeN b top -> XClear (xDecode f ys) a b) =>
+          both_intro (XData (xDecode f (xCons k u n ys)))
+            (forall (a b : Count), LeN b (u f) -> XClear (xDecode f (xCons k u n ys)) a b)
+            (XData_push (xDecode f ys) k zeroN (u f) (n f)
+              (XInput_mk k zeroN (u f) (n f) hk is_zero hu hn pos)
+              (prior (u f) (addN (u f) (n f)) fits) data)
+            (fun (a b : Count) (le : LeN b (u f)) => XClear_more (xDecode f ys) k zeroN (u f) (n f) a b
+              (xInL (LeN b (u f)) (LeN (addN (u f) (n f)) a) le)
+              (prior a b (nat_le_trans b (u f) top le (nat_le_trans (u f) (addN (u f) (n f)) top
+                (nat_le_add_right (u f) (n f) hu hn) fits))))))
+
+theorem xTraceAnswer (d : XShift) (law : XDouble d) (run : XLeafRun) (engine : XEngine d run)
+    (xs : XTable) (f t : Count) (target : XSummary (xEligible d xs) f t)
+    (s n : Count) (trace : XTrace run (xDecode d xs) s n) : XTrace run (xDecode d xs) f t := by
+  have answer : XSummary (xEligible d xs) s n :=
+    XInvariant_summary d (xDecode d xs) s n (xTraceCorrect trace d law engine);
+  have id : XSubset (xEligible d xs) (xEligible d xs) :=
+    fun (p : Count) (hp : IsCount p) (mem : xEligible d xs p) => mem;
+  exact xSameAnswer answer target id id (XTrace run (xDecode d xs) f t)
+    (fun (l : EqN s f) (u : EqN n t) =>
+      u (XTrace run (xDecode d xs) f) (l (fun (v : Count) => XTrace run (xDecode d xs) v n) trace))
+
+theorem xConfirmedRun (d : XShift) (law : XDouble d) (run : XLeafRun) (engine : XEngine d run)
+    (xs : XTable) (limit first total : XBits) (r : XFact (XConfirmed xs limit first total)) :
+    XTrace run (xDecode d xs) (first d) (total d) := by
+  have seen : XReport d xs (limit d) (first d) (total d) := xReceiptSound r d law;
+  have order : XOrdered d xs (limit d) := both_left (XOrdered d xs (limit d))
+    (XSummary (xEligible d xs) (first d) (total d)) seen;
+  have target : XSummary (xEligible d xs) (first d) (total d) := both_right (XOrdered d xs (limit d))
+    (XSummary (xEligible d xs) (first d) (total d)) seen;
+  have data : XData (xDecode d xs) := both_left (XData (xDecode d xs))
+    (forall (a b : Count), LeN b (limit d) -> XClear (xDecode d xs) a b) (xDecoded order);
+  exact xTraceTotal data d run law engine (XTrace run (xDecode d xs) (first d) (total d))
+    (xTraceAnswer d law run engine xs (first d) (total d) target)

@@ -27,7 +27,7 @@ def digits(a, b, carry=0):
 
 
 def gap(a, b):
-    return f'(xGap {digits(a, b-a)})'
+    return f'(xGap {digits(a, b - a)})'
 
 
 def positive(n):
@@ -71,7 +71,8 @@ def certificate(rows, word):
                 why = f'xBelowProof {A} {B} {gap(b,LO)}'
             else:
                 why = f'xAboveProof {A} {B} {gap(HI,a)}'
-            step = f'XProof_skip {args} {k} {A} {N} {B} room{i} ({why}) {proof}'
+            kind = 'xSeven' if k else 'is_zero'
+            step = f'XProof_skip {args} {k} {A} {N} {B} {kind} room{i} ({why}) {proof}'
         else:
             s, t = max(a, LO), min(b, HI)
             delta = t - s
@@ -103,30 +104,48 @@ def dependencies(d, stem='XpsSnapshot'):
             if line.startswith('import '):
                 dependencies(d, line.split()[1])
 
-def verify(source, reject=None):
+
+def verify(source, reject=None, reference=None):
     # Restrict input lifetime to this private workspace. No original addresses
     # in logs, reports, repository files or error messages. The checker is
     # invoked without Python, an external solver or the Lean toolchain in PATH.
     with tempfile.TemporaryDirectory(prefix='xps-proof-', dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         d = Path(tmp).resolve()
-        dependencies(d)
         path = d / 'Observed.form'
+        if reference is None:
+            dependencies(d)
+            cmd = ['--check', path]
+        else:
+            # One native job checks pageMeasured and the exact concrete
+            # premise it requires. Reassemble the reflected program including
+            # the new proof, and compare all object bytes to the reference.
+            dependencies(d, 'XpsPage')
+            root = (d / 'XpsPage.form').read_text()
+            header, body = source.split('\n', 1)
+            require(header == 'import XpsSnapshot', 'unexpected snapshot import')
+            source = root + '\n' + body
+            output = d / 'measured.o'
+            cmd = ['--object', 'form_page', '--return', '4,5', '--reference', reference, path, output]
         path.write_text(source)
-        run = sp.run([ROOT / 'form', '--check', path], cwd=d, env={'PATH': ''},
+        run = sp.run([ROOT / 'form', *cmd], cwd=d, env={'PATH': ''},
                      stdout=sp.PIPE, stderr=sp.STDOUT, timeout=45)
+        if reference is not None:
+            require(run.returncode == 0 and b'checked pageMeasured by term\n' in run.stdout
+                    and output.read_bytes() == reference.read_bytes(), 'measured program or proof differs')
     if reject:
         require(run.returncode == 1 and f'declaration {reject} failed type checking'.encode() in run.stdout,
                 'expected rejection at ' + reject)
     else:
-        require(run.returncode == 0 and run.stdout.endswith(b'checked measured by term\n'),
+        require(run.returncode == 0 and b'checked measured by term' in run.stdout.splitlines(),
                 'native Form could not confirm the complete normalized snapshot')
 
 
-def confirm(rows, word):
-    verify(certificate(rows, word))
+def confirm(rows, word, reference):
+    verify(certificate(rows, word), reference=reference)
     verify(certificate(rows, word ^ 1), 'measured')
     verify(certificate(rows, word ^ (1 << 32)), 'measured')
-    return dict(ordered_rows=len(rows), result_fields=2, altered_results_rejected=2)
+    return dict(ordered_rows=len(rows), result_fields=2, altered_results_rejected=2,
+                checked_with_image=True)
 
 
 def controls():

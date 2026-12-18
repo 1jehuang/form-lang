@@ -1,4 +1,5 @@
 import XpsImage
+import XpsBridge
 
 # SysV arguments: EFI type, runtime bit, first page, page count.
 # Return (first page, count) in RAX:RDX, or (0,0). Work in page
@@ -60,3 +61,35 @@ theorem pageExecuted (f : XShift) (law : XDouble f) (k r a pages : Count)
       have ok : xPost k r a pages (xLow f) (xHigh f) s n :=
         run (xPost k r a pages (xLow f) (xHigh f)) (pageSelected f law k r a pages hk hr ha hp);
       result s n run ok (xSelectedCard (xAdmits k r (xLow f) (xHigh f) a (addN a pages)) s n ok))
+
+# Connect the exact pinned leaf instructions to every iteration. XTrace
+# models the scan logic, not the encoding of the enclosing x86 loops.
+theorem pageEngine (d : XShift) (law : XDouble d) : XEngine d (XReaches @image d) :=
+  fun (k r a n : Count) (i : XInput k r a n) =>
+    have hk : IsCount k := XInput_kind k r a n i;
+    have hr : IsCount r := XInput_runtime k r a n i;
+    have ha : IsCount a := XInput_first k r a n i;
+    have hn : IsCount n := XInput_size k r a n i;
+    both_intro (XCanRun (XReaches @image d) k r a n) (XAllRuns d (XReaches @image d) k r a n)
+      (fun (Z : Prop) (next : forall (s delta : Count), XReaches @image d k r a n s delta -> Z) =>
+        pageExecuted d law k r a n hk hr ha hn Z
+          (fun (s delta : Count) (run : XReaches @image d k r a n s delta)
+            (ok : xPost k r a n (xLow d) (xHigh d) s delta) (pop : XCard (xAllowed d k r a n) delta) =>
+              next s delta run))
+      (fun (s delta : Count) (run : XReaches @image d k r a n s delta) =>
+        run (xPost k r a n (xLow d) (xHigh d)) (pageSelected d law k r a n hk hr ha hn))
+
+theorem pageScan (d : XShift) (law : XDouble d) (xs : XHistory) (h : XData xs)
+    (Z : Prop) (done : forall (s n : Count), XTrace (XReaches @image d) xs s n ->
+      XSummary (xPicked d xs) s n -> Both (LeN s (xHigh d)) (LeN n (xHigh d)) -> Z) : Z :=
+  xTraceTotal h d (XReaches @image d) law (pageEngine d law) Z
+    (fun (s n : Count) (run : XTrace (XReaches @image d) xs s n) =>
+      have inv : XInvariant d xs s n := xTraceCorrect run d law (pageEngine d law);
+      done s n run (XInvariant_summary d xs s n inv) (xInvBound law inv))
+
+# A checked concrete receipt determines not only the mathematical answer,
+# but an inhabited scan of these exact rows with these exact leaf calls.
+theorem pageMeasured (d : XShift) (law : XDouble d) (xs : XTable) (limit first total : XBits)
+    (r : XFact (XConfirmed xs limit first total)) :
+    XTrace (XReaches @image d) (xDecode d xs) (first d) (total d) :=
+  xConfirmedRun d law (XReaches @image d) (pageEngine d law) xs limit first total r
