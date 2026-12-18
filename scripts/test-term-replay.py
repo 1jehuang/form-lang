@@ -28,8 +28,9 @@ FORM = native.ROOT/'form'
 SYSTEM = native.ROOT/'scripts/kernel'
 PORT_ROOTS = {'XpsTiming': 'FormLang.Hardware.TimingBoundary',
               'ResidentAgenda': 'FormLang.Architecture.ServiceResidentAdvanceAgenda'}
-HOSTED = {'KernelDispatch', 'KernelExec', 'KernelInvoke', 'KernelLifecycle', 'KernelRanges',
-          'KernelReady', 'KernelReset', 'KernelThreads', *PORT_ROOTS}
+HOSTED = {'Authority', 'KernelDispatch', 'KernelExec', 'KernelInvoke', 'KernelLifecycle', 'KernelRanges',
+          'KernelReady', 'KernelReset', 'KernelThreads', 'XpsCard', 'XpsImage',
+          'XpsInterval', 'XpsPage', 'XpsRadix', 'XpsSelector', *PORT_ROOTS}
 
 
 @dataclass

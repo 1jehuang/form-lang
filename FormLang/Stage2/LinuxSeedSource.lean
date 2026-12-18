@@ -137,9 +137,11 @@ def Stage.sources (s : Stage) : List Source :=
    seedFile(58, "bootstrap/layout.form", true),
    seedFile(59, "bootstrap/data.form", true),
    seedFile(60, "bootstrap/subst.form", true),
-   seedFile(61, "bootstrap/route.form", true)]
+   seedFile(61, "bootstrap/route.form", true),
+   seedFile(62, "bootstrap/architecture.form", true),
+   seedFile(63, "bootstrap/obligations.form", true)]
 
-theorem Stage.slots (s : Stage) : s.sources.map Source.slot = List.range' 7 55 := by
+theorem Stage.slots (s : Stage) : s.sources.map Source.slot = List.range' 7 57 := by
   cases s <;> rfl
 
 theorem stage_keys : Stage.core.sources.map Source.key = Stage.live.sources.map Source.key := by
@@ -147,7 +149,7 @@ theorem stage_keys : Stage.core.sources.map Source.key = Stage.live.sources.map 
 
 abbrev sources := Stage.core.sources
 
-theorem source_slots : sources.map Source.slot = List.range' 7 55 := Stage.core.slots
+theorem source_slots : sources.map Source.slot = List.range' 7 57 := Stage.core.slots
 
 /-- In addition to the physical source files, independently cross-check the
 compiler and affine proof's programs and the plain Sys assembler seed. The
@@ -228,8 +230,8 @@ theorem reject_change {bs other} (ok : stage.verify bs = true) (different : othe
   exact fun h => different (Option.some.inj h.symm)
 
 theorem verified_slots {bs b} (ok : stage.verify bs = true) (file : decode bs = some b) :
-    b.modules.map Module.slot = List.range' 7 55 ∧ b.resources = resourceWords hostText ∧
-    Sections bs b ∧ (∀ id, id < 64 → (address bs id = some 0 ↔ id < 7 ∨ 61 < id)) := by
+    b.modules.map Module.slot = List.range' 7 57 ∧ b.resources = resourceWords hostText ∧
+    Sections bs b ∧ (∀ id, id < 64 → (address bs id = some 0 ↔ id < 7)) := by
   obtain ⟨d,shipped,decoded⟩ := verify_iff.mp ok
   cases Option.some.inj (decoded.symm.trans file)
   have ids := shipped.built.slots.trans stage.slots
@@ -238,7 +240,7 @@ theorem verified_slots {bs b} (ok : stage.verify bs = true) (file : decode bs = 
   rw [address_zero file idx, ids, List.mem_range']
   constructor
   · intro absent
-    by_cases inside : 7 ≤ id ∧ id ≤ 61
+    by_cases inside : 7 ≤ id
     · exact (absent ⟨id-7,by omega,by omega⟩).elim
     · omega
   · rintro out ⟨i,lt,eq⟩; omega

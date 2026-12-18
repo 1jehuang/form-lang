@@ -121,8 +121,8 @@ def bytesText : List Nat := [98,121,116,101,115,41]
 structure Literal (xs : List Nat) (rs : List Row) : Prop where
   exactWords : xs = raw rs
   ordered : Ordered 0 rs
-  count : rs.length = 611
-  size : xs.length = 23021
+  count : rs.length = 658
+  size : xs.length = 26456
   small : ∀ x ∈ raw rs, x ≤ 127
   offset : (raw (rs.take 12)).length = 153
   suffix : Identifies rs 12 13 (Artifact.codes ProofInbox.suffix)
@@ -130,8 +130,8 @@ structure Literal (xs : List Nat) (rs : List Row) : Prop where
   bytes : Identifies rs 108 141 bytesText
 
 private def check (xs : List Char) : Bool :=
-  (readRows 611 0 xs).any fun rs =>
-    xs.length == 23021 && (raw (rs.take 12)).length == 153 &&
+  (readRows 658 0 xs).any fun rs =>
+    xs.length == 26456 && (raw (rs.take 12)).length == 153 &&
     entry rs 12 13 (Artifact.codes ProofInbox.suffix) &&
     entry rs 9 10 elfText && entry rs 108 141 bytesText
 
@@ -149,7 +149,7 @@ private theorem check_sound {s : String} (ok : check s.toList = true) :
   exact ⟨rs,eq,ordered,count,(List.length_map _).trans size,small,offset,
     entry_sound suffix,entry_sound elf,entry_sound bytes⟩
 
--- The only closed computation traverses 23021 characters and checks each
+-- The only closed computation traverses 26456 characters and checks each
 -- header against the preceding ID. No RAM states or ID pairs are enumerated.
 set_option maxRecDepth 65536 in
 set_option maxHeartbeats 4000000 in
@@ -159,7 +159,7 @@ private theorem checked : check LinuxSeed.hostText.toList = true := by
 
 theorem literal : ∃ rs, Literal codes rs := check_sound checked
 
-theorem codes_length : codes.length = 23021 := by
+theorem codes_length : codes.length = 26456 := by
   obtain ⟨_,h⟩ := literal
   exact h.size
 

@@ -28,7 +28,7 @@ private theorem span {index id : Nat} {value : List Nat} (h : Literal codes rs)
   have nonempty := (h.ordered.member mem).1.nonempty
   have eq := congrArg raw split
   rw [raw_append,raw_cons] at eq
-  have size : (raw rs).length = 23021 := by rw [← h.exactWords,h.size]
+  have size := (congrArg List.length h.exactWords).symm.trans h.size
   rw [eq,List.length_append,List.length_append,r.size] at size
   rw [ptr,len]
   refine ⟨by omega,by omega,List.length_pos_iff.mpr nonempty,?_⟩

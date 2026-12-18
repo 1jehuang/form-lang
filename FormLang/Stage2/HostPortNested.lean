@@ -87,7 +87,7 @@ end Nested
 inner execution and determines the caller's post-RET mapped memory. -/
 theorem Request.host_trace (req : Request bs w ev ip x) (ok : verify bs = true)
     (stack : Stack w) (d : Deep w 256) (iso : Nested.Isolated w)
-    (lo : 20 ≤ ev.command) (hi : ev.command ≤ 61) (get : extract bs ev.command = some code)
+    (lo : 20 ≤ ev.command) (hi : ev.command ≤ 63) (get : extract bs ev.command = some code)
     (path : Trace true code 0 (Nested.input ev) code.length t es)
     (contract : Contract service es) (provide : Provides bs d.host body [] es) :
     ∃ start a b y, Nested.Run bs d {ev with after := t.mem} ip x y service body es start a b := by

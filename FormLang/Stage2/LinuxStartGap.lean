@@ -41,7 +41,7 @@ private theorem issue {n id pc : Nat} {p q : List (NamedControl.Cmd n)} {a : Sta
     (stack : Stack w) (d : Deep w 256) (rel : HostPort.Rel w a init a)
     (path : HostPort.SafePath p p (NamedScalar.view n init) q t (es ++ [⟨cmd,m,fun _ => 0⟩]))
     (events : HostPort.Fragment service [] es) (provide : HostPort.Provides bs w body [] es)
-    (lo : 20 ≤ cmd) (hi : cmd ≤ 61) :
+    (lo : 20 ≤ cmd) (hi : cmd ≤ 63) :
     ∃ ip caller target entered,
       HostPort.Realized bs w service body [] pc a (ip+31) caller es ∧
       HostCall bs d cmd m ip caller target entered := by
