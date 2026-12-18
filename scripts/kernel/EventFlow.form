@@ -1,0 +1,392 @@
+import Words
+
+# flow evCreate Plan_evCreate evRecords
+# cut evCreate seek Plan_evCreate_seek kind initial flags sem fd p stop
+# flow eventClose Plan_eventClose
+# flow eventForget Plan_eventForget evRecords
+# cut eventForget records Plan_eventForget_records desc p stop
+# cut eventForget watches Plan_eventForget_watches desc p stop w limit
+# flow eventIO Plan_eventIO
+# flow evCtl Plan_evCtl
+# cut evCtl loop Plan_evCtl_loop op fd arg d kind w limit freeSlot
+# cut evCtl setup Plan_evCtl_setup fd arg d kind w
+# flow evScan Plan_evScan
+# cut evScan loop Plan_evScan_loop p out maxout i left base n rg wg
+# cut evScan deliver Plan_evScan_deliver p out maxout i left base n rg wg w mask bits
+# flow eventReady Plan_eventReady
+# flow eventCall Plan_eventCall
+# cut eventCall lookup Plan_eventCall_lookup frame nr a b
+
+# Separate the semaphore bit from descriptor flags before searching for a record.
+def Plan_evCreate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (freeFd : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (clearTable : V -> V -> (V -> R) -> R)
+    (seek : V -> V -> V -> V -> V -> V -> V -> R)
+    (records kind initial flags : V) : R :=
+  let mode := bor (band flags (lit 0xfffffffe)) (lit 0x2);
+  freeFd (lit 0x0) (fun (fd : V) =>
+    lt (lit 0xff) fd (ret fd)
+      (seek kind initial mode (band flags (lit 0x1)) fd records (plus records (lit 0x3000))))
+
+# Only poll objects need a cleared watch array. Install before publishing the link.
+def Plan_evCreate_seek (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (freeFd : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (clearTable : V -> V -> (V -> R) -> R)
+    (seek : V -> V -> V -> V -> V -> V -> V -> R)
+    (records kind initial flags sem fd p stop : V) : R :=
+  let z := lit 0x0;
+  let size := lit 0x3000;
+  let publish := install fd z flags kind (fun (status : V) =>
+    lt (lit 0xff) status (ret status)
+      (entry fd (fun (desc : V) =>
+        write64 desc (lit 0x8) p
+        (write64 p z kind
+        (write64 p (lit 0x8) initial
+        (write64 p (lit 0x10) sem
+        (write64 p (lit 0x20) z (write64 p (lit 0x28) z (ret fd)))))))));
+  let prepare := read64 p (lit 0x18) (fun (table : V) =>
+    eq table z
+      (alloc size (fun (fresh : V) =>
+        eq fresh z (ret (wrap z (lit 0xc))) (write64 p (lit 0x18) fresh publish)))
+      (clearTable table size (fun (ignored : V) => publish)));
+  let following := plus p (lit 0x30);
+  read64 p z (fun (tag : V) =>
+    eq tag z (eq kind (lit 0x7) publish prepare)
+      (lt following stop (seek kind initial flags sem fd following stop) (ret (wrap z (lit 0x17)))))
+
+# Close frees the tag, retaining the array for reuse.
+def Plan_eventClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V) : R :=
+  let z := lit 0x0;
+  read64 desc (lit 0x8) (fun (p : V) => write64 p z z (ret z))
+
+def Plan_eventForget (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (visit : V -> V -> V -> R)
+    (inspect : V -> V -> V -> V -> V -> R)
+    (records desc : V) : R :=
+  visit desc records (plus records (lit 0x3000))
+
+def Plan_eventForget_records (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (visit : V -> V -> V -> R)
+    (inspect : V -> V -> V -> V -> V -> R)
+    (records desc p stop : V) : R :=
+  let z := lit 0x0;
+  let following := plus p (lit 0x30);
+  read64 p z (fun (tag : V) =>
+    eq tag (lit 0x8)
+      (read64 p (lit 0x18) (fun (table : V) =>
+        inspect desc p stop table (plus table (lit 0x3000))))
+      (lt following stop (visit desc following stop) (ret z)))
+
+# Unlike control operations, forgetting removes every alias regardless of registration fd.
+def Plan_eventForget_watches (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (visit : V -> V -> V -> R)
+    (inspect : V -> V -> V -> V -> V -> R)
+    (records desc p stop w limit : V) : R :=
+  let z := lit 0x0;
+  let following := plus p (lit 0x30);
+  let slot := plus w (lit 0x30);
+  let resume := lt slot limit (inspect desc p stop slot limit)
+    (lt following stop (visit desc following stop) (ret z));
+  read64 w z (fun (target : V) => eq target desc (write64 w z z resume) resume)
+
+# Successful transfers bump the opposite readiness generation before updating the count.
+def Plan_eventIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (desc buf count writing : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let width := lit 0x8;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let blocked := read64 desc (lit 0x10) (fun (flags : V) =>
+    eq (band flags (lit 0x800)) z (ret (lit 0xfffffffffffff000)) (ret (wrap z (lit 0xb))));
+  read64 desc (lit 0x18) (fun (tag : V) =>
+  eq tag (lit 0x7) (lt count width invalid
+    (read64 desc width (fun (p : V) =>
+    read64 p width (fun (n : V) =>
+      let commitCount := fun (offset total : V) =>
+        read64 p offset (fun (gen : V) =>
+          write64 p offset (plus gen one) (write64 p width total (ret width)));
+      let consume := fun (amount : V) =>
+        write64 buf z amount (commitCount (lit 0x28) (sat n amount));
+      let takeValue := eq n z blocked (userOk buf width one (fun (ok : V) =>
+        eq ok z fault (read64 p (lit 0x10) (fun (sem : V) =>
+          eq sem z (consume n) (consume one)))));
+      let deposit := userOk buf width z (fun (ok : V) =>
+        eq ok z fault (read64 buf z (fun (amount : V) =>
+          eq amount (lit 0xffffffffffffffff) invalid
+            (lt (sat (lit 0xfffffffffffffffe) n) amount blocked
+              (commitCount (lit 0x20) (plus n amount))))));
+      eq writing z takeValue deposit)))) invalid)
+
+def Plan_evCtl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setup : V -> V -> V -> V -> V -> R)
+    (p op fd arg : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  entry fd (fun (desc : V) =>
+    eq desc z (ret (wrap z (lit 0x9))) (read64 desc (lit 0x18) (fun (kind : V) =>
+      eq kind (lit 0x8) invalid (eq kind z (ret (wrap z (lit 0x1)))
+        (lt op (lit 0x1) invalid (lt (lit 0x3) op invalid
+          (read64 p (lit 0x18) (fun (table : V) =>
+            search op fd arg desc kind table (plus table (lit 0x3000)) z))))))))
+
+# Remember the last vacancy but search the entire array for the pair (description, fd).
+def Plan_evCtl_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setup : V -> V -> V -> V -> V -> R)
+    (op fd arg desc kind w limit vacant : V) : R :=
+  let z := lit 0x0;
+  let following := plus w (lit 0x30);
+  let advance := fun (slot : V) =>
+    lt following limit (search op fd arg desc kind following limit slot)
+      (eq op (lit 0x1)
+        (eq slot z (ret (wrap z (lit 0x1c))) (setup fd arg desc kind slot))
+        (ret (wrap z (lit 0x2))));
+  let found := eq op (lit 0x1) (ret (wrap z (lit 0x11)))
+    (eq op (lit 0x3) (setup fd arg desc kind w) (write64 w z z (ret z)));
+  read64 w z (fun (target : V) =>
+    eq target z (advance w) (eq target desc
+      (read64 w (lit 0x8) (fun (key : V) => eq key fd found (advance vacant)))
+      (advance vacant)))
+
+# Edge watches start one generation behind, including at wraparound.
+def Plan_evCtl_setup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (search : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setup : V -> V -> V -> V -> V -> R)
+    (fd arg desc kind w : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let invalid := ret (wrap z (lit 0x16));
+  userOk arg (lit 0xc) z (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (read32 arg z (fun (mask : V) =>
+    read64 arg (lit 0x4) (fun (token : V) =>
+      let save := write64 w z desc (write64 w (lit 0x8) fd
+        (write64 w (lit 0x10) (bor mask (lit 0x18)) (write64 w (lit 0x18) token (ret z))));
+      let edge := read64 desc (lit 0x8) (fun (source : V) =>
+        read64 source (lit 0x20) (fun (rg : V) =>
+          write64 w (lit 0x20) (wrap rg one) (read64 source (lit 0x28) (fun (wg : V) =>
+            write64 w (lit 0x28) (wrap wg one) save))));
+      eq (band mask (lit 0x3fffdfc0)) z
+        (eq (band mask (lit 0x80000000)) z save
+          (eq kind (lit 0xb) edge (eq kind (lit 0x9) edge (eq kind (lit 0x7) edge invalid))))
+        invalid))))
+
+def Plan_evScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ready : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p out capacity : V) : R :=
+  let z := lit 0x0;
+  read64 p (lit 0x8) (fun (cursor : V) =>
+    read64 p (lit 0x18) (fun (table : V) =>
+      scan p out capacity cursor (lit 0x100) table z z z))
+
+# An edge on either selected direction delivers the whole masked readiness word.
+def Plan_evScan_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ready : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p out capacity cursor left table n oldRead oldWrite : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let w := plus table (mul cursor (lit 0x30));
+  let following := band (plus cursor one) (lit 0xff);
+  let remaining := sat left one;
+  let skip := fun (rg wg : V) => eq remaining z (ret n)
+    (scan p out capacity following remaining table n rg wg);
+  let absent := skip oldRead oldWrite;
+  read64 w z (fun (desc : V) => eq desc z absent
+    (read64 w (lit 0x10) (fun (mask : V) => eq mask z absent
+      (ready desc (fun (available : V) =>
+        let bits := band available mask;
+        let emit := fun (rg wg : V) =>
+          deliver p out capacity following left table n rg wg w mask bits;
+        let edge := read64 desc (lit 0x8) (fun (source : V) =>
+          read64 source (lit 0x20) (fun (rg : V) =>
+          read64 source (lit 0x28) (fun (wg : V) =>
+            let changed := emit rg wg;
+            let unchanged := skip rg wg;
+            let writable := eq (band bits (lit 0x4)) z unchanged
+              (read64 w (lit 0x28) (fun (seen : V) => eq seen wg unchanged changed));
+            eq (band bits (lit 0x2019)) z writable
+              (read64 w (lit 0x20) (fun (seen : V) => eq seen rg writable changed)))));
+        eq bits z absent (eq (band mask (lit 0x80000000)) z (emit oldRead oldWrite) edge))))))
+
+# A probe consumes nothing. A later copy fault preserves the number already published.
+def Plan_evScan_deliver (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ready : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p out capacity cursor left table n rg wg w mask bits : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let stride := lit 0xc;
+  let total := plus n one;
+  let remaining := sat left one;
+  let resume := eq remaining z (ret total)
+    (scan p (plus out stride) capacity cursor remaining table total rg wg);
+  let rotate := write64 p (lit 0x8) cursor (eq total capacity (ret total) resume);
+  let once := eq (band mask (lit 0x40000000)) z rotate (write64 w (lit 0x10) z rotate);
+  let acknowledge := eq (band mask (lit 0x80000000)) z once
+    (write64 w (lit 0x20) rg (write64 w (lit 0x28) wg once));
+  let publish := write32 out z bits (read64 w (lit 0x18) (fun (token : V) =>
+    write64 out (lit 0x4) token acknowledge));
+  eq capacity z (ret one) (userOk out stride one (fun (ok : V) =>
+    eq ok z (eq n z (ret (wrap z (lit 0xe))) (ret n)) publish))
+
+def Plan_eventReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (desc : V) : R :=
+  let z := lit 0x0;
+  read64 desc (lit 0x8) (fun (p : V) =>
+    read64 desc (lit 0x18) (fun (kind : V) =>
+      eq kind (lit 0x8) (probe p z z (fun (result : V) => ret result))
+        (read64 p (lit 0x8) (fun (count : V) =>
+          eq count z (ret (lit 0x4))
+            (eq count (lit 0xfffffffffffffffe) (ret (lit 0x1)) (ret (lit 0x5)))))))
+
+# Legacy constructors discard flags. Non-null pwait masks are checked but unsupported.
+def Plan_eventCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (create : V -> V -> V -> (V -> R) -> R)
+    (control : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> (V -> R) -> R)
+    (entry : V -> (V -> R) -> R)
+    (sleep : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let word := lit 0xffffffff;
+  let sign := lit 0x80000000;
+  let invalid := ret (wrap z (lit 0x16));
+  let unsupported := ret (wrap z (lit 0x26));
+  let finish := fun (result : V) => ret result;
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (first : V) =>
+  read64 frame (lit 0x50) (fun (second : V) =>
+    let arg := band first word;
+    let counter := fun (raw : V) =>
+      let flags := band raw word;
+      eq (band flags (lit 0xfff7f7fe)) z (create (lit 0x7) arg flags finish) invalid;
+    let poll := fun (flags : V) =>
+      eq (band flags (lit 0xfff7ffff)) z (create (lit 0x8) z flags finish) invalid;
+    let legacyPoll := eq arg z invalid (lt arg sign (poll z) invalid);
+    let dispatch := lookup frame nr arg second;
+    let pwait := read64 frame (lit 0x38) (fun (sig : V) =>
+      eq sig z dispatch (read64 frame (lit 0x30) (fun (size : V) =>
+        eq size (lit 0x8) (userOk sig (lit 0x8) z (fun (ok : V) =>
+          eq ok z (ret (wrap z (lit 0xe))) unsupported)) invalid)));
+    eq nr (lit 0x11c) (counter z) (eq nr (lit 0x122) (counter second)
+      (eq nr (lit 0xd5) legacyPoll (eq nr (lit 0x123) (poll arg)
+        (eq nr (lit 0xe8) dispatch (eq nr (lit 0xe9) dispatch
+          (eq nr (lit 0x119) pwait unsupported)))))))))
+
+# Wait sleeps only after an empty scan. Round positive milliseconds up to ticks.
+def Plan_eventCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (create : V -> V -> V -> (V -> R) -> R)
+    (control : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> (V -> R) -> R)
+    (entry : V -> (V -> R) -> R)
+    (sleep : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> V -> R)
+    (frame nr fd second : V) : R :=
+  let z := lit 0x0;
+  let word := lit 0xffffffff;
+  let invalid := ret (wrap z (lit 0x16));
+  let finish := fun (result : V) => ret result;
+  let pause := fun (ticks : V) => sleep ticks finish;
+  entry fd (fun (desc : V) =>
+    eq desc z (ret (wrap z (lit 0x9))) (read64 desc (lit 0x18) (fun (kind : V) =>
+    eq kind (lit 0x8) (read64 desc (lit 0x8) (fun (p : V) =>
+      read64 frame (lit 0x58) (fun (third : V) =>
+      read64 frame (lit 0x28) (fun (fourth : V) =>
+        let count := band third word;
+        let timeout := band fourth word;
+        let delay := lt timeout (lit 0x80000000)
+          (quot (plus timeout (lit 0x9)) (lit 0xa) pause) (pause (lit 0xffffffffffffffff));
+        let wait := eq count z invalid (lt (lit 0xaaaaaaa) count invalid
+          (scan p second count (fun (n : V) => eq n z (eq timeout z (ret n) delay) (ret n))));
+        eq nr (lit 0xe9) (control p (band second word) count fourth finish) wait)))) invalid)))
