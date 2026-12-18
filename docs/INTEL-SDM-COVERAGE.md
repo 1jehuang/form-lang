@@ -79,11 +79,11 @@ one binary strictly below a lower bound for the other, valid in every
 allowed world. Measurements on the XPS or a specific EC2 bare-metal host
 are observations, not guarantees of those bounds.
 
-To [port the original TimingBoundary theorem inventory](LEAN-REFERENCE.md#port-a-theorem-inventory), run:
-
-```sh
-python3 -Bu scripts/test-term-replay.py --port FormLang.Hardware.TimingBoundary NEW_DIRECTORY
-```
+[XpsTiming.form](../FormLang/XpsTiming.form) contains the automatic port of
+both original `TimingBoundary` proofs with explicit typed dependencies.
+Run `./form --check FormLang/XpsTiming.form` without Lean, or
+[regenerate and compare the sources](LEAN-REFERENCE.md#port-a-theorem-inventory)
+against the compiled Lean declarations.
 
 ## Model boundaries
 

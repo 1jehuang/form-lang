@@ -34,23 +34,38 @@ Keep measurements separate from proved bounds.
 
 For a small [explicit term](FORM-LANGUAGE.md#porting-explicit-terms) use
 `./form --port`. For an existing Lean module with tactics, start from the
-**elaborated proofs**, not a line-by-line translation. From a trusted Linux
-x86-64 checkout with the pinned toolchain, Lake, Python 3 and GNU binutils:
+**elaborated proofs**, not a line-by-line translation. Two generated modules
+are checked in. Recheck them directly, without installing Lean:
 
 ```sh
-out=$(mktemp -d)/timing
-python3 -Bu scripts/test-term-replay.py --port FormLang.Hardware.TimingBoundary "$out"
-for part in "$out"/Part*.form; do ./form --check "$part"; done
+./form --check FormLang/XpsTiming.form
+./form --check FormLang/ResidentAgenda.form
 ```
 
-This example ports [both timing theorems](../FormLang/Hardware/TimingBoundary.lean)
-as `M_T0_ranking` and `M_T1_bounds` with 51 typed parameters in total. It
-proves neither a measured speedup nor the premises of the comparison. See
-[the standalone Form model](../FormLang/XpsBounds.form) for a separate
-proof about rankings. Use a **new** output directory in an existing,
-stable private parent. The driver builds the selected module, checks every
-part, then publishes only the Form sources together. It refuses an existing
-directory or a partial inventory. Checking the resulting files needs no Lean.
+* [XpsTiming](../FormLang/XpsTiming.form) ports [both timing theorems](../FormLang/Hardware/TimingBoundary.lean)
+  as `M_T0_ranking` and `M_T1_bounds` with 51 typed parameters in total.
+  It proves neither a measured speedup nor the premises of the comparison.
+  [XpsBounds](../FormLang/XpsBounds.form) is a separate, native Form model.
+* [ResidentAgenda](../FormLang/ResidentAgenda.form) ports [two induction proofs](../FormLang/Architecture/ServiceResidentAdvanceAgenda.lean)
+  with 81 typed parameters in total. `M_T0_append` combines two aligned
+  agendas. Given an entry at an index, `M_T1_atIndex` recovers the matching
+  rows, suffix decomposition and ticket at that index.
+
+To regenerate them, use a trusted Linux x86-64 checkout with the pinned
+toolchain, Lake, Python 3 and GNU binutils:
+
+```sh
+out=$(mktemp -d)
+python3 -Bu scripts/test-term-replay.py --port FormLang.Hardware.TimingBoundary "$out/timing"
+cmp "$out/timing/Part000000.form" FormLang/XpsTiming.form
+python3 -Bu scripts/test-term-replay.py --port FormLang.Architecture.ServiceResidentAdvanceAgenda "$out/agenda"
+cmp "$out/agenda/Part000000.form" FormLang/ResidentAgenda.form
+```
+
+Use a **new** output directory in an existing, stable private parent. The
+driver builds the selected module and checks every part before publishing
+the Form sources together. It refuses an existing destination or a partial
+inventory. Larger modules can produce multiple `Part*.form` files.
 
 What a successful port means:
 
@@ -59,8 +74,9 @@ What a successful port means:
    and private theorems. It takes the statement **and the proof term**,
    giving each theorem an explicit telescope of typed dependencies. These
    can include constants, literals, projections and specialized eliminators.
-   It can reduce constructor cases and expose definitions needed for
-   conversion. It does not replay a tactic script or port all implementations.
+   It can expose definitions, reduce constructor cases, list operations
+   and literal decisions, and specialize data arguments while retaining
+   proof premises. It does not replay tactics or port all implementations.
 2. [PortProof.form](../scripts/PortProof.form) turns the PF1 packet into
    ordinary Form declarations. [The driver](../scripts/test-term-replay.py)
    groups complete declarations into parts and calls the installed compiler's
@@ -74,18 +90,22 @@ What a successful port means:
    Form check alone cannot establish the connection to that environment.
 
 Use `python3 -Bu scripts/test-term-replay.py --ports` for selected complete
-modules and negative controls (including changed proofs and missing parts).
+modules, byte-for-byte regeneration and negative controls. For example,
+replacing the lawful indexing witness with the lookup operation still
+produces syntactically valid source, but Form rejects `M_T1_atIndex`.
 `--sweep` reports successes **and refusals** for tracked
 `FormLang/Architecture/ServiceResident*.lean` files; it does not publish
 sources. A successful sweep exit means the survey finished, not that every
 module passed.
 
-At `372c8499` the sweep matched **411 of 2,267** inventories (1,997 theorems,
-58,161 typed parameter occurrences). The other 1,856 stopped at an expression
-budget (1,019), native type check (439), conversion budget (251), packet
-limit or unsupported form (120), no theorem declarations (24) or reference
-resource limit (3). These are first failures per module, not counts of false
-theorems. Extraction admits up to four universes and 1,024 dependencies per
+At `e737cdef` the sweep matched **494 of 2,267** inventories (2,252 theorems,
+71,987 typed parameter occurrences), including all 411 matches at `372c8499`.
+The other 1,773 stopped at an expression budget (806), native Form check
+(604), conversion budget (251), packet limit or unsupported form (86), no
+theorem declarations (24) or reference resource limit (2). These are first
+failures per module, not counts of false theorems.
+
+Extraction admits up to four universes and 1,024 dependencies per
 theorem, 40 conversion attempts and 65,536 expression visits per attempt.
 The bundle has an 8 MiB input limit, 128 KiB per generated source and 16 MiB
 framed output limit. Both kernels still enforce their own limits. This is

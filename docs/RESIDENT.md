@@ -29,6 +29,23 @@ and its sibling `form-kernel.elf` together. The [build](../scripts/kernel/build.
 runs the [Form builder](../scripts/kernel/Build.form), checks the Multiboot
 entry, bounds and load permissions and supplies one supervisor to both backends.
 
+To compile, link and run [a Form program](../scripts/kernel/Probe.form)
+entirely in the guest, give it the compiler, source and both tools:
+
+```sh
+"$k" --file /form ./form --file /Probe.form scripts/kernel/Probe.form \
+  --elf /usr/bin/as /usr/bin/as --elf /usr/bin/ld /usr/bin/ld \
+  -- /bin/sh -ec '
+    /form --assembly /Probe.form demo.s
+    as -o demo.o demo.s
+    ld -z noexecstack -o demo demo.o
+    ./demo'
+```
+
+The last line should be `FORM PROBE PASS`. The shell is the main program,
+so the launcher includes it automatically. The assembler, linker and their
+libraries are guest inputs. The generated files disappear on exit.
+
 ### Supplying a job
 
 Use `"$k" --help` for the option list. After `--` give an absolute guest path
@@ -101,6 +118,11 @@ cover Git, Make, GCC, a parallel Ninja/C++ build, offline Cargo/rustc, CPython
 subprocesses, timers and sockets, SQLite transactions across processes, and
 Node loopback. One case rebuilds the compiler twice, then the builder and
 supervisor inside the VM, and compares the returned artifacts byte-for-byte.
+Another runs Form on [two migrated theorem inventories](LEAN-REFERENCE.md#port-a-theorem-inventory).
+The KVM guest returned the same proof frames as Linux (49,000 bytes for
+`XpsTiming`, 206,504 for `ResidentAgenda`). With an incorrect indexing
+witness the guest rejected the proof and preserved the last good frame.
+
 Jcode imports/exports disposable memories and runs a real shell tool to
 compile, link and execute a Form program. The [two-turn provider](../scripts/kernel/ToolService.form)
 is a deterministic loopback fixture, **not** model inference or a remote API.
@@ -116,16 +138,26 @@ classifier and also tests out-of-range words. These checks can catch drift;
 they are not a proof that the emitted table or handler code refines the model.
 
 For page tables, the [bit ranges](../scripts/kernel/Pte.form) determine the
-[masks](../scripts/kernel/PageMasks.form). Six [pure word functions](FORM-LANGUAGE.md#pure-word-functions)
-in [Leaves](../scripts/kernel/Leaves.form) define the entry encoder, rights
-decoder, demand-zero and past-EOF markers, protection changes and reset.
-The page walker calls these same definitions. In the word model,
-[LeafWriteNX](../scripts/kernel/LeafGuard.form) proves that for every masked
-frame and every key admitted by the [page policy](../scripts/kernel/Permissions.form),
-a writable entry has the no-execute bit set. Grouped `finite_cases` branches
-must cover the policy in order. [LeafProbe](../scripts/kernel/LeafProbe.form)
-exercises the executable functions on all eight raw protection values,
-including the two excluded by policy.
+[masks](../scripts/kernel/PageMasks.form). The [page walker](../scripts/kernel/Pages.form)
+uses nine [pure word functions](FORM-LANGUAGE.md#pure-word-functions) from
+[Leaves](../scripts/kernel/Leaves.form). They encode and decode entries,
+mark demand-zero and past-EOF pages, change protections and reset pages.
+Three of them compose the others: `pgFileEntry` sets the file tag (bit 52),
+`pgViewEntry` also sets the borrowed tag (bit 53), and `pgPublish` carries
+forward only the file tag from the old entry. `pgDetachView` proves that
+replacing a borrowed view this way agrees with a private file entry at all
+64 bit positions.
+
+In the word model, [LeafWriteNX](../scripts/kernel/LeafGuard.form) proves
+that for every masked frame and every key admitted by the
+[page policy](../scripts/kernel/Permissions.form), a writable entry has the
+no-execute bit set. `LeafFileSafe`, `LeafViewSafe` and `LeafPublishSafe` rule
+out simultaneous write and execute for the composed entries. With the
+narrower `ViewRights` policy, `LeafViewReadOnly` rules out writes. Grouped
+`finite_cases` branches must cover the policy in order.
+[LeafProbe](../scripts/kernel/LeafProbe.form) exercises the executable
+functions on all eight raw protection values, including the two excluded
+by policy, and checks publication with noisy prior entries.
 
 Other checked interfaces include [deferred fills](../scripts/kernel/Deferred.form),
 [accounting](../scripts/kernel/Charges.form), [interval timers](../scripts/kernel/AlarmLaw.form)
@@ -145,19 +177,21 @@ taskset -c 3 python3 -B scripts/kernel/test_machine.py --benchmark 24
 Choose an available CPU on other machines. The harness records affinity,
 kernel version, hashes and quartiles. It alternates Linux and direct KVM,
 checks exact program output and times the same tools and source. One run
-at `14905521` on [the XPS](INTEL-SDM-COVERAGE.md#machine-targets), Linux
+at `aab99201` on [the XPS](INTEL-SDM-COVERAGE.md#machine-targets), Linux
 `7.3.6-arch1-2`, logical CPU 3:
 
 | Median | Linux | Form Kernel (KVM) |
 | --- | ---: | ---: |
 | Counter loop, TSC ticks/iteration | 6.85 | 6.86 |
 | Integer mix, TSC ticks/iteration | 6.59 | 6.60 |
-| `getpid` loop, TSC ticks/iteration | 351.19 | 161.42 |
-| Warm Make → Form → as → ld → run, million TSC ticks | 30.05 | 16.79 |
-| Eight builds including launch and teardown, ms | 62.16 | 57.59 |
+| `getpid` loop, TSC ticks/iteration | 352.28 | 161.72 |
+| Warm Make → Form → as → ld → run, million TSC ticks | 30.91 | 17.21 |
+| Eight builds including launch and teardown, ms | 62.88 | 55.68 |
 
 24 launch pairs, 216 timed loop blocks and 168 timed builds per side. Wall
-time includes the warmup build. Linux uses the host filesystem; the VM uses
+time includes the warmup build. The median for the eight-build job was
+11.5% lower under KVM; the two compute loops were nearly unchanged.
+Linux uses the host filesystem; the VM uses
 disposable RAM files and a narrower ABI. This does not equate durability or
 establish a universal speedup. TSC ticks are not core cycles. Remeasure your
 actual workload rather than extrapolating.
