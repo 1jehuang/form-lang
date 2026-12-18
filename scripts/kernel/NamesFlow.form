@@ -1,0 +1,326 @@
+import Words
+
+# flow fsCreate Plan_fsCreate nsState nsBuffers
+# flow nsEmpty Plan_nsEmpty
+# cut nsEmpty again Plan_nsEmpty_again path i
+# cut nsEmpty compare Plan_nsEmpty_compare path i q r
+# flow nsInside Plan_nsInside
+# cut nsInside loop Plan_nsInside_loop dir path
+# flow nsMove Plan_nsMove nsState
+# cut nsMove prepare Plan_nsMove_prepare v dest old data limit target
+# cut nsMove scan Plan_nsMove_scan dest old limit target stem base save bytes i
+# flow fsMeta Plan_fsMeta nsState
+# cut fsMeta resolve Plan_fsMeta_resolve s nr fd src fd2 src2 mode flags kind
+
+# Even canonical names require a missing leaf and a live directory parent.
+def Plan_fsCreate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R)
+    (up : V -> V -> (V -> R) -> R)
+    (state buffers path mode : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let page := lit 0x1000;
+  let buf := plus buffers (lit 0x2000);
+  let typ := band mode (lit 0xf000);
+  let install := fun (data : V) => fun (mask : V) =>
+    let perms := bor (band mode (bxor mask (lit 0x1ff))) typ;
+    let add := fun (ptr : V) => fun (cap : V) =>
+      insert path perms ptr z cap (fun (node : V) => ret node);
+    eq typ (lit 0x4000) (add data z)
+      (eq typ (lit 0x8000)
+        (alloc page (fun (ptr : V) => eq ptr z bad (add ptr page))) bad);
+  let parent := fun (n : V) =>
+    copy buf path n (fun (ignored : V) =>
+      write8 (plus buf n) z z (lookup buf (fun (dir : V) =>
+        eq dir z bad (read64 dir (lit 0x8) (fun (data : V) =>
+          eq data z (read64 state (lit 0x20) (install data)) bad)))));
+  read64 state (lit 0x8) (fun (count : V) =>
+    lt count (lit 0x10000)
+      (lookup path (fun (node : V) => eq node z
+        (length path (fun (n : V) => lt n page
+          (lt n (lit 0x2) bad (up path n parent)) bad)) bad)) bad)
+
+# Skip deleted records. Only a slash after the entire prefix witnesses a child.
+def Plan_nsEmpty (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (rowAt : V -> (V -> R) -> R)
+    (again : V -> V -> R)
+    (compare : V -> V -> V -> V -> R)
+    (path : V) : R :=
+  again path (lit 0x0)
+
+def Plan_nsEmpty_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (rowAt : V -> (V -> R) -> R)
+    (again : V -> V -> R)
+    (compare : V -> V -> V -> V -> R)
+    (path index : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := plus index one;
+  rowAt index (fun (row : V) => eq row z (ret one)
+    (read64 row z (fun (name : V) =>
+      eq name z (again path next) (compare path next path name))))
+
+def Plan_nsEmpty_compare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (rowAt : V -> (V -> R) -> R)
+    (again : V -> V -> R)
+    (compare : V -> V -> V -> V -> R)
+    (path next prefix candidate : V) : R :=
+  let z := lit 0x0;
+  let advance := fun (p : V) => plus p (lit 0x1);
+  let skip := again path next;
+  read8 prefix z (fun (a : V) => read8 candidate z (fun (b : V) =>
+    eq a z (eq b (lit 0x2f) (ret z) skip)
+      (eq a b (compare path next (advance prefix) (advance candidate)) skip)))
+
+# Subtree membership also includes the directory itself.
+def Plan_nsInside (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (recur : V -> V -> R)
+    (dir path : V) : R :=
+  recur dir path
+
+def Plan_nsInside_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (recur : V -> V -> R)
+    (dir path : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let yes := ret one;
+  let no := ret z;
+  read8 dir z (fun (a : V) => read8 path z (fun (b : V) =>
+    eq a z (eq b z yes (eq b (lit 0x2f) yes no))
+      (eq a b (recur (plus dir one) (plus path one)) no)))
+
+# No-replace takes precedence even over identity. Replacing a distinct inode
+# requires mutability, matching directory status and an empty directory victim.
+def Plan_nsMove (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (rowAt : V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (emptyDir : V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R)
+    (saveName : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state node dest flags : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (code : W64) => ret (wrap z (lit code));
+  read64 node z (fun (old : V) => read64 node (lit 0x8) (fun (data : V) =>
+    read64 state (lit 0x28) (fun (limit : V) => lookup dest (fun (target : V) =>
+      let allow := prepare node dest old data limit target;
+      let compatible := fun (other : V) => eq data z
+        (eq other z (emptyDir dest (fun (ok : V) => eq ok z (fail 0x27) allow)) (fail 0x14))
+        (eq other z (fail 0x15) allow);
+      eq target z allow (eq flags z (eq target node (ret z)
+        (read64 target (lit 0x28) (fun (ino : V) =>
+          lt limit ino (read64 target (lit 0x8) compatible) (fail 0x1e)))) (fail 0x11))))))
+
+def Plan_nsMove_prepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (rowAt : V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (emptyDir : V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R)
+    (saveName : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state node dest old data limit target : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (code : W64) => ret (wrap z (lit code));
+  let tree := inside old dest (fun (cycle : V) => eq cycle z
+    (length old (fun (stem : V) => length dest (fun (base : V) =>
+      scan dest old limit target stem base z z z))) (fail 0x16));
+  let done := ret z;
+  let retire := eq target z done (store target z z done);
+  eq data z tree (saveName dest (fun (saved : V) => eq saved z (fail 0xc)
+    (slot old (fun (src : V) => slot dest (fun (dst : V) =>
+      store src z (lit 0x1) (store node z saved (store dst z node retire)))))))
+
+# A null pool selects preflight. Count the terminating NUL for each replacement.
+# Only after allocation detach the victim and restart at record zero to publish.
+def Plan_nsMove_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (rowAt : V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (emptyDir : V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R)
+    (saveName : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state dest old limit target stem base pool bytes index : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := fun (code : W64) => ret (wrap z (lit code));
+  let resume := scan dest old limit target stem base;
+  let finish := eq pool z (alloc bytes (fun (block : V) =>
+    let restart := resume block bytes z;
+    eq block z (fail 0xc) (eq target z restart
+      (slot dest (fun (dst : V) => store dst z one (store target z z restart)))))) (ret z);
+  let next := plus index one;
+  let skip := resume pool bytes next;
+  let charge := fun (size : V) => lt limit next
+    (lt (lit 0x1000) size (fail 0x24) (resume pool (plus bytes size) next)) (fail 0x1e);
+  let publish := fun (row : V) => fun (name : V) => fun (size : V) =>
+    let suffix := plus pool base;
+    slot name (fun (src : V) => store src z one
+      (copy pool dest base (fun (ignored : V) =>
+        copy suffix (plus name stem) size (fun (copied : V) =>
+          slot pool (fun (dst : V) => store row z pool (store dst z row
+            (resume (plus suffix size) bytes next)))))));
+  rowAt index (fun (row : V) => eq row z finish
+    (read64 row z (fun (name : V) => eq name z skip
+      (inside old name (fun (member : V) => eq member z skip
+        (length name (fun (n : V) =>
+          let size := plus (sat n stem) one;
+          eq pool z (charge (plus base size)) (publish row name size))))))))
+
+# Decode legacy and *at requests into the same two-path interface. Only
+# renameat2 reads r8. Only unlinkat interprets the third argument as flags.
+def Plan_fsMeta (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (create : V -> V -> (V -> R) -> R)
+    (getCwd : (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (emptyDir : V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R)
+    (move : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let cwd := lit 0xffffff9c;
+  let low := fun (x : V) => band x (lit 0xffffffff);
+  let fail := fun (code : W64) => ret (wrap z (lit code));
+  let change := fun (fd : V) => fdEntry (low fd) (fun (entry : V) =>
+    eq entry z (fail 0x9) (read64 entry z (fun (node : V) =>
+      eq node z (fail 0x14) (read64 node z (fun (path : V) =>
+        eq path z (fail 0x2) (read64 node (lit 0x8) (fun (data : V) =>
+          eq data z (store state (lit 0x18) node (ret z)) (fail 0x14))))))));
+  let get := fun (buf : V) => fun (cap : V) => getCwd (fun (path : V) =>
+    eq path z (fail 0x2) (length path (fun (len : V) =>
+      let n := plus len one;
+      lt cap n (fail 0x22) (userOk buf n one (fun (ok : V) =>
+        eq ok z (fail 0xe) (copy buf path n (fun (ignored : V) => ret n)))))));
+  read64 frame (lit 0x70) (fun (nr : V) => read64 frame (lit 0x48) (fun (a : V) =>
+    read64 frame (lit 0x50) (fun (b : V) => read64 frame (lit 0x58) (fun (c : V) =>
+      read64 frame (lit 0x28) (fun (d : V) =>
+        let mask := read64 state (lit 0x20) (fun (prev : V) =>
+          store state (lit 0x20) (band a (lit 0x1ff)) (ret prev));
+        let legacy := resolve state nr cwd a cwd b b z;
+        let relative := fun (op : V) => resolve state op a b c d c;
+        let unlink := eq (low c) z (relative (lit 0x57) z two)
+          (eq (low c) (lit 0x200) (relative (lit 0x54) z two) (fail 0x16));
+        let rename := read64 frame (lit 0x38) (fun (raw : V) =>
+          lt one (low raw) (fail 0x16) (relative nr (low raw) two));
+        eq nr (lit 0x4f) (get a b)
+        (eq nr (lit 0x5f) mask
+        (eq nr (lit 0x51) (change a)
+        (eq nr (lit 0x50) (legacy z)
+        (eq nr (lit 0x52) (legacy two)
+        (eq nr (lit 0x53) (legacy one)
+        (eq nr (lit 0x54) (legacy two)
+        (eq nr (lit 0x57) (legacy two)
+        (eq nr (lit 0x102) (relative nr z one)
+        (eq nr (lit 0x107) unlink
+        (eq nr (lit 0x108) (relative nr z two)
+        (eq nr (lit 0x13c) rename (fail 0x26)))))))))))))))))
+
+# Creation needs absence. Chdir needs a directory but not a mutable inode.
+# Every removal and rename must clear the immutable prefix check first.
+def Plan_fsMeta_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (create : V -> V -> (V -> R) -> R)
+    (getCwd : (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (emptyDir : V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R)
+    (move : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state s nr fd src fd2 src2 mode flags kind : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret z;
+  let fail := fun (code : W64) => ret (wrap z (lit code));
+  let pathError := read64 s (lit 0x40) (fun (err : V) => ret (wrap z err));
+  walk fd src z kind (fun (path : V) => eq path z pathError
+    (lookup path (fun (node : V) =>
+      let perms := bor (band mode (lit 0x1ff)) (lit 0x4000);
+      let mkdir := eq node z
+        (create path perms (fun (newNode : V) => eq newNode z (fail 0x1c) done)) (fail 0x11);
+      let change := read64 node (lit 0x8) (fun (data : V) =>
+        eq data z (store s (lit 0x18) node done) (fail 0x14));
+      let detach := slot path (fun (cell : V) => store cell z one (store node z z done));
+      let removeDir := read64 node (lit 0x8) (fun (data : V) => eq data z
+        (read64 s (lit 0x18) (fun (cwd : V) => eq cwd node (fail 0x10)
+          (emptyDir path (fun (ok : V) => eq ok z (fail 0x27) detach)))) (fail 0x14));
+      let unlink := read64 node (lit 0x8) (fun (data : V) => eq data z (fail 0x15) detach);
+      let rename := walk fd2 src2 one (lit 0x2) (fun (dest : V) => eq dest z pathError
+        (move node dest flags (fun (result : V) => ret result)));
+      let mutate := read64 node (lit 0x28) (fun (ino : V) =>
+        read64 s (lit 0x28) (fun (limit : V) => lt limit ino
+          (eq nr (lit 0x54) removeDir (eq nr (lit 0x57) unlink rename)) (fail 0x1e)));
+      eq kind one mkdir (eq node z (fail 0x2) (eq nr (lit 0x50) change mutate)))))
