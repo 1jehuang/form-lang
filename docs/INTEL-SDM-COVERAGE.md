@@ -61,6 +61,10 @@ DMI, online CPUs 0 to 15, required flags and sysfs cache reports against
 [Xps388H](../FormLang/Hardware/Xps388H.lean). Revalidate if topology,
 numbering or virtualization changes. An omitted cache or flag is unknown.
 
+The [returning XPS UEFI probe](XPS-UEFI.md) runs the same executable bytes
+under Linux on each logical CPU and in OVMF guests. It checks the normalized
+Linux snapshot result in Lean without booting the laptop into the probe.
+
 `footprint_exact` counts distinct 64-byte line numbers touched by a byte
 interval. `footprint64` accepts empty intervals and rejects wraparound.
 It does not establish program accesses, resolve aliases across address
