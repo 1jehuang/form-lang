@@ -481,6 +481,38 @@ class FormKernel(unittest.TestCase):
                 args = ('legacy',) if name == 'ReturnProbe' else ()
                 self.guest('--file', '/probe', path, '--', '/probe', *args, output=native.stdout)
 
+    def test_page_proof(self):
+        """A stale ownership bit must not clobber the checked Pages frame."""
+        compiler = machine.ROOT / 'form'
+        kernel = machine.ROOT / 'scripts/kernel'
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            frame = Path(tmp) / 'frame'
+            subprocess.run([compiler, '--proof-frame', kernel / 'Pages.form', frame],
+                           cwd=tmp, capture_output=True, check=True, timeout=30)
+            expected = frame.read_bytes()
+            self.assertTrue(expected)
+
+            src = Path(tmp) / 'src'
+            src.mkdir()
+            for source in kernel.glob('*.form'):
+                shutil.copyfile(source, src / source.name)
+            leaves = (src / 'Leaves.form').read_bytes()
+            old = b'filetag = Pte_file_mask & prior;'
+            self.assertEqual(leaves.count(old), 1)
+            (src / 'Bad.form').write_bytes(leaves.replace(old, b'filetag = Pte_borrow_mask & prior;'))
+            script = """
+/form --proof-frame /src/Pages.form frame >&2
+if /form --proof-frame /src/Bad.form frame >&2; then exit 1; fi
+/usr/bin/cat frame
+"""
+            result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory', '1024',
+                                  '--file', '/form', compiler, '--tree', '/src', src,
+                                  '--elf', '/usr/bin/cat', '/usr/bin/cat', '--elf', '/bin/sh', '/bin/sh',
+                                  '--', '/bin/sh', '-ec', script)
+            self.assertEqual(result.returncode, 0, result.stderr[-500:])
+            self.assertIn(b'declaration pgPublishedFields failed type checking', result.stderr)
+            self.assertTrue(result.stdout == expected, 'guest Pages frame mismatch')
+
     def test_binary_channels(self):
         cli = [self.artifacts/'form-kernel', self.backend, '--memory', '128']
         data = bytes((71*i+17) & 255 for i in range(65539))
