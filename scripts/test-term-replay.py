@@ -282,6 +282,7 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.KScrub',
               'FormLang.Sys.KReady',
               'FormLang.Sys.KGuest',
+              'FormLang.Sys.KAdmission',
               'FormLang.Sys.KCarve',
               'FormLang.Architecture.BootDispatch',
               'FormLang.Architecture.BootCarve']
