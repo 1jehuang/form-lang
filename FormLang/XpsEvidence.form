@@ -1,0 +1,134 @@
+import XpsTable
+
+# Certificates use 35 digits, including the one-past-the-end 2^34.
+# A leading zero is not a definitional equality for an abstract doubling
+# operation. Prove it from XDouble instead of assuming padding invisible.
+def XEqual (x y : XBits) : Prop := forall (d : XShift), XDouble d -> EqN (x d) (y d)
+theorem xPad {a : XBits} (h : XEqual xZ a) : XEqual xZ (xE a) :=
+  fun (d : XShift) (law : XDouble d) => h d law (fun (n : Count) => EqN zeroN (d n)) (law zeroN is_zero)
+theorem xPad4 {a : XBits} (h : XEqual xZ a) : XEqual xZ (xFourMore a) := xPad (xPad (xPad (xPad h)))
+theorem xBaseEqual : XEqual xZ xZ := fun (d : XShift) (law : XDouble d) => nat_refl zeroN
+
+def xFourteen : XBits := xFourMore (xFourMore (xFourMore (xE (xE xZ))))
+def xPad12 (a : XBits) : XBits := xFourMore (xFourMore (xFourMore a))
+def xTwentySix : XBits := xPad12 xFourteen
+def xZeros : XBits := xFourMore (xFourMore (xE xTwentySix))
+def xMinBits : XBits := xFourMore (xFourMore (xO xTwentySix))
+def xCapBits : XBits := xPad12 (xFourMore (xFourMore (xO xFourteen)))
+theorem xPad14 : XEqual xZ xFourteen := xPad4 (xPad4 (xPad4 (xPad (xPad xBaseEqual))))
+theorem xPad26 : XEqual xZ xTwentySix := xPad4 (xPad4 (xPad4 xPad14))
+theorem xPad35 : XEqual xZ xZeros := xPad4 (xPad4 (xPad xPad26))
+theorem xPadMin : XEqual xLow xMinBits :=
+  fun (d : XShift) (law : XDouble d) => nat_congr
+    (fun (z : Count) => xFourMore (xFourMore (xO (fun (f : XShift) => z))) d)
+      zeroN (xTwentySix d) (xPad26 d law)
+theorem xPadCap : XEqual xHigh xCapBits :=
+  fun (d : XShift) (law : XDouble d) => nat_congr
+    (fun (z : Count) => xPad12 (xFourMore (xFourMore (xO (fun (f : XShift) => z)))) d)
+      zeroN (xFourteen d) (xPad14 d law)
+
+# Proof-only interfaces. Leave the digit trees folded until after the
+# entire observed proposition has been type checked. Both the witness A
+# and its transformation are required. xUnpack recovers B without axioms.
+def XFact (B : Prop) : Prop := forall (Q : Prop), (forall (A : Prop), A -> (A -> B) -> Q) -> Q
+theorem xUnpack {B : Prop} (h : XFact B) : B := h B (fun (A : Prop) (a : A) (f : A -> B) => f a)
+theorem xPack {A B : Prop} (a : A) (ab : A -> B) : XFact B :=
+  fun (Q : Prop) (use : forall (T : Prop), T -> (T -> B) -> Q) => use A a ab
+
+def XBLe (a b : XBits) : Prop := forall (d : XShift), XDouble d -> LeN (a d) (b d)
+def XBPos (n : XBits) : Prop := forall (d : XShift), XDouble d -> LtN zeroN (n d)
+theorem xGap {a g b : XBits} (h : XDigits a g b xId) : XFact (XBLe a b) :=
+  @xPack (XDigits a g b xId) (XBLe a b) h
+    (fun (p : XDigits a g b xId) (d : XShift) (law : XDouble d) =>
+      @xLe (a d) (g d) (b d) (xDigitSound a g b xId p d law))
+theorem xPositive {n g : XBits} (h : XDigits xZeros g n succN) : XFact (XBPos n) :=
+  @xPack (XDigits xZeros g n succN) (XBPos n) h
+    (fun (p : XDigits xZeros g n succN) (d : XShift) (law : XDouble d) =>
+      nat_symm zeroN (xZeros d) (xPad35 d law) (fun (v : Count) => LtN v (n d))
+        (@xLt (xZeros d) (g d) (n d) (xDigitSound xZeros g n succN p d law)))
+
+# Each relation is an indexed proof object. The least / count of every
+# suffix occur in the type; constructors cannot replace an entire suffix
+# or silently change a length. Ignore rules do not bypass physical checks.
+inductive XSpace : XBits -> XBits -> XBits -> XBits -> Prop where
+  | make (a n b limit : XBits) (plus : XDigits a n b xId)
+      (pos : XFact (XBPos n)) (gap : XFact (XBLe b limit)) : XSpace a n b limit
+
+def XSpaceOK (a n b limit : XBits) : Prop :=
+  forall (d : XShift), XDouble d -> XRoom (a d) (n d) (b d) (limit d)
+theorem xSpaceOK {a n b limit : XBits} (space : XSpace a n b limit) : XSpaceOK a n b limit :=
+  space XSpaceOK (fun (x y z top : XBits) (plus : XDigits x y z xId)
+      (pos : XFact (XBPos y)) (gap : XFact (XBLe z top)) (d : XShift) (law : XDouble d) =>
+    have p : XSum (x d) (y d) (z d) xId := xDigitSound x y z xId plus d law;
+    XRoom_mk (x d) (y d) (z d) (top d) (XSum_left (x d) (y d) (z d) xId p)
+      (XSum_right (x d) (y d) (z d) xId p) (xUnpack pos d law) (XSum_eq (x d) (y d) (z d) xId p)
+      (xUnpack gap d law))
+
+def XDeny (k : Count) (a b : XBits) : Prop := forall (d : XShift), XDouble d ->
+    XSubset (xAdmits k zeroN (xLow d) (xHigh d) (a d) (b d)) xNone
+theorem xReserved (a b : XBits) : XDeny zeroN a b :=
+  fun (d : XShift) (law : XDouble d) (p : Count) (hp : IsCount p)
+      (h : xAdmits zeroN zeroN (xLow d) (xHigh d) (a d) (b d) p) =>
+    h VoidP (fun (tag : XType zeroN zeroN) (cut : xCut (xLow d) (xHigh d) (a d) (b d) p) =>
+      nat_not_succ_le_zero 6 (both_left (EqN zeroN 7) (EqN zeroN zeroN) tag
+        (fun (n : Count) => LeN n zeroN) (nat_le_refl zeroN)))
+theorem xBelow (a b : XBits) (l : XFact (XBLe b xMinBits)) : XDeny 7 a b :=
+  fun (d : XShift) (law : XDouble d) (p : Count) (hp : IsCount p)
+      (h : xAdmits 7 zeroN (xLow d) (xHigh d) (a d) (b d) p) =>
+    @xOutsideLeft (xLow d) (xHigh d) (a d) (b d)
+      (nat_symm (xLow d) (xMinBits d) (xPadMin d law) (LeN (b d)) (xUnpack l d law)) p hp
+      (both_right (XType 7 zeroN) (xCut (xLow d) (xHigh d) (a d) (b d) p) h)
+theorem xAbove (a b : XBits) (u : XFact (XBLe xCapBits a)) : XDeny 7 a b :=
+  fun (d : XShift) (law : XDouble d) (p : Count) (hp : IsCount p)
+      (h : xAdmits 7 zeroN (xLow d) (xHigh d) (a d) (b d) p) =>
+    @xOutsideRight (xLow d) (xHigh d) (a d) (b d)
+      (nat_symm (xHigh d) (xCapBits d) (xPadCap d law) (fun (v : Count) => LeN v (a d)) (xUnpack u d law)) p hp
+      (both_right (XType 7 zeroN) (xCut (xLow d) (xHigh d) (a d) (b d) p) h)
+
+def XBegin (a s : XBits) : Prop := forall (d : XShift), XDouble d -> XMax (a d) (xLow d) (s d)
+def XStop (b t : XBits) : Prop := forall (d : XShift), XDouble d -> XMin (b d) (xHigh d) (t d)
+theorem xBeginAt {a : XBits} (h : XFact (XBLe xMinBits a)) : XBegin a a :=
+  fun (d : XShift) (law : XDouble d) => @xMaxL (a d) (xLow d)
+    (nat_symm (xLow d) (xMinBits d) (xPadMin d law) (fun (v : Count) => LeN v (a d)) (xUnpack h d law))
+theorem xBeginMin {a : XBits} (h : XFact (XBLe a xMinBits)) : XBegin a xMinBits :=
+  fun (d : XShift) (law : XDouble d) => nat_symm (xLow d) (xMinBits d) (xPadMin d law)
+    (fun (v : Count) => XMax (a d) v (xMinBits d)) (@xMaxR (a d) (xMinBits d) (xUnpack h d law))
+theorem xEndAt {b : XBits} (h : XFact (XBLe b xCapBits)) : XStop b b :=
+  fun (d : XShift) (law : XDouble d) => @xMinL (b d) (xHigh d)
+    (nat_symm (xHigh d) (xCapBits d) (xPadCap d law) (LeN (b d)) (xUnpack h d law))
+theorem xEndCap {b : XBits} (h : XFact (XBLe xCapBits b)) : XStop b xCapBits :=
+  fun (d : XShift) (law : XDouble d) => nat_symm (xHigh d) (xCapBits d) (xPadCap d law)
+    (fun (v : Count) => XMin (b d) v (xCapBits d)) (@xMinR (b d) (xCapBits d) (xUnpack h d law))
+
+# Keep all specialization under one proof-producing closure, including
+# the clipping predicates. Otherwise an eager checker may expand the
+# arithmetic soundness proof once per node in a large digit tree.
+theorem xFromMin {a : XBits} (h : XFact (XBLe xMinBits a)) : XFact (XBegin a a) :=
+  @xPack (XFact (XBLe xMinBits a)) (XBegin a a) h (@xBeginAt a)
+theorem xAtMin {a : XBits} (h : XFact (XBLe a xMinBits)) : XFact (XBegin a xMinBits) :=
+  @xPack (XFact (XBLe a xMinBits)) (XBegin a xMinBits) h (@xBeginMin a)
+theorem xToCap {b : XBits} (h : XFact (XBLe b xCapBits)) : XFact (XStop b b) :=
+  @xPack (XFact (XBLe b xCapBits)) (XStop b b) h (@xEndAt b)
+theorem xAtCap {b : XBits} (h : XFact (XBLe xCapBits b)) : XFact (XStop b xCapBits) :=
+  @xPack (XFact (XBLe xCapBits b)) (XStop b xCapBits) h (@xEndCap b)
+
+inductive XCutProof : XBits -> XBits -> XBits -> XBits -> XBits -> Prop where
+  | make (a b s t n : XBits) (l : XFact (XBegin a s)) (u : XFact (XStop b t))
+      (w : XDigits s n t xId) (p : XFact (XBPos n)) : XCutProof a b s t n
+
+def XCutOK (a b s t n : XBits) : Prop := forall (d : XShift), XDouble d ->
+  XClipped (xLow d) (xHigh d) (a d) (b d) (s d) (t d) (n d)
+theorem xCutOK {a b s t n : XBits} (pr : XCutProof a b s t n) : XCutOK a b s t n :=
+  pr XCutOK (fun (x y z v m : XBits) (l : XFact (XBegin x z)) (u : XFact (XStop y v))
+    (w : XDigits z m v xId) (p : XFact (XBPos m)) (d : XShift) (law : XDouble d) =>
+    have width : XSum (z d) (m d) (v d) xId := xDigitSound z m v xId w d law;
+    XClipped_mk (xLow d) (xHigh d) (x d) (y d) (z d) (v d) (m d) (xUnpack l d law) (xUnpack u d law)
+      (XSum_left (z d) (m d) (v d) xId width) (XSum_right (z d) (m d) (v d) xId width)
+      (xUnpack p d law) (XSum_eq (z d) (m d) (v d) xId width))
+
+theorem xReservedProof (a b : XBits) : XFact (XDeny zeroN a b) :=
+  @xPack (XDeny zeroN a b) (XDeny zeroN a b) (xReserved a b) (fun (h : XDeny zeroN a b) => h)
+theorem xBelowProof (a b : XBits) (h : XFact (XBLe b xMinBits)) : XFact (XDeny 7 a b) :=
+  @xPack (XFact (XBLe b xMinBits)) (XDeny 7 a b) h (xBelow a b)
+theorem xAboveProof (a b : XBits) (h : XFact (XBLe xCapBits a)) : XFact (XDeny 7 a b) :=
+  @xPack (XFact (XBLe xCapBits a)) (XDeny 7 a b) h (xAbove a b)

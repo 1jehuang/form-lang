@@ -14,7 +14,9 @@ import sys
 import tempfile
 import time
 
+import hardware
 import native
+import snapshot
 from native import BANNER, HERE, require
 
 ROOT = HERE.parents[1]
@@ -225,7 +227,7 @@ def check(d, portable):
     media(d, image)
     evidence = dict(efi_sha256=digest(image), text_sha256=digest(text),
                     text_bytes=len(text), lean_span_bytes=spans, ovmf_sha256=firmware_hash,
-                    form_sha256=form_hash, physical_boot=False)
+                    form_sha256=form_hash, physical_boot=False, snapshot_controls=snapshot.controls())
     if portable:
         probe = native.Probe(d, text)
         probe.controls()
@@ -233,8 +235,10 @@ def check(d, portable):
         evidence['portable_fixture_entries'] = probe.calls
     else:
         report, rows, word = native.check(d, text)
+        receipt = snapshot.confirm(rows, word)
         confirm_snapshot(rows, word)
-        evidence['xps'] = dict(report, kernel_confirmed_snapshot=True)
+        evidence['xps'] = dict(report, kernel_confirmed_snapshot=True, form_snapshot=receipt,
+                               hardware=hardware.check(d))
     boots = []
     for accel in (['tcg'] if portable else ['kvm', 'tcg']):
         with ThreadPoolExecutor(max_workers=2) as pool:
